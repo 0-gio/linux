@@ -24,12 +24,16 @@
  *
  *  To do:
  *    1. Multicast support.
- *
- *  Initial 2.5 cleanup Alan Cox <alan@redhat.com>  2002/10/28
  */
 
+#ifdef MODULE
 #include <linux/module.h>
+#include <linux/version.h>
+#endif
+
+#include <linux/config.h>
 #include <linux/kernel.h>
+#include <linux/sched.h>
 #include <linux/types.h>
 #include <linux/fcntl.h>
 #include <linux/interrupt.h>
@@ -39,21 +43,21 @@
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/time.h>
+#include <asm/system.h>
+#include <asm/bitops.h>
+#include <asm/io.h>
+#include <asm/dma.h>
+#include <asm/irq.h>
 #include <linux/errno.h>
 #include <linux/init.h>
 #include <linux/pci.h>
-#include <linux/mca-legacy.h>
+#include <linux/mca.h>
 #include <linux/delay.h>
+
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/skbuff.h>
 #include <linux/trdevice.h>
-#include <linux/bitops.h>
-
-#include <asm/system.h>
-#include <asm/io.h>
-#include <asm/dma.h>
-#include <asm/irq.h>
 
 #if BITS_PER_LONG == 64
 #error FIXME: driver does not support 64-bit platforms
@@ -68,7 +72,14 @@ static const char cardname[] = "smctr";
 
 #define SMCTR_IO_EXTENT   20
 
-#ifdef CONFIG_MCA_LEGACY
+/* A zero-terminated list of I/O addresses to be probed. */
+static unsigned int smctr_portlist[] __initdata = {
+        0x200, 0x220, 0x240, 0x260, 0x280, 0x2A0, 0x2C0, 0x2E0, 0x300,
+        0x320, 0x340, 0x360, 0x380,
+        0
+};
+
+#ifdef CONFIG_MCA
 static unsigned int smctr_posid = 0x6ec6;
 #endif
 
@@ -76,7 +87,7 @@ static int ringspeed;
 
 /* SMC Name of the Adapter. */
 static char smctr_name[] = "SMC TokenCard";
-static char *smctr_model = "Unknown";
+char *smctr_model = "Unknown";
 
 /* Use 0 for production, 1 for verification, 2 for debug, and
  * 3 for very verbose debug.
@@ -134,6 +145,7 @@ static int smctr_hardware_send_packet(struct net_device *dev,
 /* I */
 static int smctr_init_acbs(struct net_device *dev);
 static int smctr_init_adapter(struct net_device *dev);
+static int __init smctr_init_card(struct net_device *dev);
 static int smctr_init_card_real(struct net_device *dev);
 static int smctr_init_rx_bdbs(struct net_device *dev);
 static int smctr_init_rx_fcbs(struct net_device *dev);
@@ -141,7 +153,7 @@ static int smctr_init_shared_memory(struct net_device *dev);
 static int smctr_init_tx_bdbs(struct net_device *dev);
 static int smctr_init_tx_fcbs(struct net_device *dev);
 static int smctr_internal_self_test(struct net_device *dev);
-static irqreturn_t smctr_interrupt(int irq, void *dev_id);
+static void smctr_interrupt(int irq, void *dev_id, struct pt_regs *regs);
 static int smctr_issue_enable_int_cmd(struct net_device *dev,
         __u16 interrupt_enable_mask);
 static int smctr_issue_int_ack(struct net_device *dev, __u16 iack_code,
@@ -211,7 +223,7 @@ static int smctr_open(struct net_device *dev);
 static int smctr_open_tr(struct net_device *dev);
 
 /* P */
-struct net_device *smctr_probe(int unit);
+int __init smctr_probe (struct net_device *dev);
 static int __init smctr_probe1(struct net_device *dev, int ioaddr);
 static int smctr_process_rx_packet(MAC_HEADER *rmf, __u16 size,
         struct net_device *dev, __u16 rx_status);
@@ -326,10 +338,10 @@ static int smctr_wait_while_cbusy(struct net_device *dev);
  */
 static int smctr_alloc_shared_memory(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_alloc_shared_memory\n", dev->name);
+                printk("%s: smctr_alloc_shared_memory\n", dev->name);
 
         /* Allocate initial System Control Block pointer.
          * This pointer is located in the last page, last offset - 4.
@@ -407,7 +419,7 @@ static int smctr_alloc_shared_memory(struct net_device *dev)
         tp->tx_buff_end[BUG_QUEUE] = (__u16 *)smctr_malloc(dev, 0);
 
         /* Allocate MAC receive data buffers.
-         * MAC Rx buffer doesn't have to be on a 256 byte boundary.
+         * MAC Rx buffer doesn't have to be on a 256 byte boundry.
          */
         tp->rx_buff_head[MAC_QUEUE] = (__u16 *)smctr_malloc(dev,
                 RX_DATA_BUFFER_SIZE * tp->num_rx_bdbs[MAC_QUEUE]);
@@ -428,7 +440,7 @@ static int smctr_alloc_shared_memory(struct net_device *dev)
          * To guarantee a minimum of 256 contigous memory to
          * UM_Receive_Packet's lookahead pointer, before a page
          * change or ring end is encountered, place each rx buffer on
-         * a 256 byte boundary.
+         * a 256 byte boundry.
          */
         smctr_malloc(dev, TO_256_BYTE_BOUNDRY(tp->sh_mem_used));
         tp->rx_buff_head[NON_MAC_QUEUE] = (__u16 *)smctr_malloc(dev,
@@ -444,20 +456,21 @@ static int smctr_bypass_state(struct net_device *dev)
         int err;
 
 	if(smctr_debug > 10)
-        	printk(KERN_DEBUG "%s: smctr_bypass_state\n", dev->name);
+        	printk("%s: smctr_bypass_state\n", dev->name);
 
-        err = smctr_setup_single_cmd(dev, ACB_CMD_CHANGE_JOIN_STATE, JS_BYPASS_STATE);
+        err = smctr_setup_single_cmd(dev, ACB_CMD_CHANGE_JOIN_STATE,
+                JS_BYPASS_STATE);
 
         return (err);
 }
 
 static int smctr_checksum_firmware(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         __u16 i, checksum = 0;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_checksum_firmware\n", dev->name);
+                printk("%s: smctr_checksum_firmware\n", dev->name);
 
         smctr_enable_adapter_ctrl_store(dev);
 
@@ -476,10 +489,10 @@ static int smctr_checksum_firmware(struct net_device *dev)
         return (0);
 }
 
-static int __init smctr_chk_mca(struct net_device *dev)
+static int smctr_chk_mca(struct net_device *dev)
 {
-#ifdef CONFIG_MCA_LEGACY
-	struct net_local *tp = netdev_priv(dev);
+#ifdef CONFIG_MCA
+	struct net_local *tp = (struct net_local *)dev->priv;
 	int current_slot;
 	__u8 r1, r2, r3, r4, r5;
 
@@ -531,18 +544,25 @@ static int __init smctr_chk_mca(struct net_device *dev)
 			dev->irq = 15;
                		break;
 	}
-	if (request_irq(dev->irq, smctr_interrupt, IRQF_SHARED, smctr_name, dev)) {
-		release_region(dev->base_addr, SMCTR_IO_EXTENT);
-		return -ENODEV;
-	}
+	if(request_irq(dev->irq, smctr_interrupt, SA_SHIRQ, smctr_name, dev))
+                return (-ENODEV);
 
 	/* Get RAM base */
 	r3 = mca_read_stored_pos(tp->slot_num, 3);
-	tp->ram_base = ((__u32)(r3 & 0x7) << 13) + 0x0C0000;
-	if (r3 & 0x8)
-		tp->ram_base += 0x010000;
-	if (r3 & 0x80)
-		tp->ram_base += 0xF00000;
+	if(r3 & 0x8) 
+	{ 
+        	if(r3 & 0x80)
+               		tp->ram_base = ((__u32)(r3 & 0x7) << 13) + 0xFD0000;
+            	else
+			tp->ram_base = ((__u32)(r3 & 0x7) << 13) + 0x0D0000;
+        }
+	else 
+	{
+            	if(r3 & 0x80)
+               		tp->ram_base = ((__u32)(r3 & 0x7) << 13) + 0xFC0000;
+            	else
+			tp->ram_base = ((__u32)(r3 & 0x7) << 13) + 0x0C0000;
+        }
 
 	/* Get Ram Size */
 	r3 &= 0x30;
@@ -553,24 +573,26 @@ static int __init smctr_chk_mca(struct net_device *dev)
 	tp->board_id |= TOKEN_MEDIA;
 
 	r4 = mca_read_stored_pos(tp->slot_num, 4);
-	tp->rom_base = ((__u32)(r4 & 0x7) << 13) + 0x0C0000;
-	if (r4 & 0x8)
-		tp->rom_base += 0x010000;
+	if(r4 & 0x8)
+		tp->rom_base = ((__u32)(r4 & 0x7) << 13) + 0xD0000;
+	else
+		tp->rom_base = ((__u32)(r4 & 0x7) << 13) + 0xC0000;
 
 	/* Get ROM size. */
 	r4 >>= 4;
-	switch (r4) {
-		case 0:
-			tp->rom_size = CNFG_SIZE_8KB;
-			break;
-		case 1:
+	if(r4 == 0)
+		tp->rom_size = CNFG_SIZE_8KB;
+	else
+	{
+		if(r4 == 1)
 			tp->rom_size = CNFG_SIZE_16KB;
-			break;
-		case 2:
-			tp->rom_size = CNFG_SIZE_32KB;
-			break;
-		default:
-			tp->rom_size = ROM_DISABLE;
+		else
+		{
+			if(r4 == 2)
+				tp->rom_size = CNFG_SIZE_32KB;
+			else
+				tp->rom_size = ROM_DISABLE;
+		}
 	}
 
 	/* Get Media Type. */
@@ -625,16 +647,16 @@ static int __init smctr_chk_mca(struct net_device *dev)
 	return (0);
 #else
 	return (-1);
-#endif /* CONFIG_MCA_LEGACY */
+#endif /* CONFIG_MCA */
 }
 
 static int smctr_chg_rx_mask(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int err = 0;
 
         if(smctr_debug > 10)
-		printk(KERN_DEBUG "%s: smctr_chg_rx_mask\n", dev->name);
+		printk("%s: smctr_chg_rx_mask\n", dev->name);
 
         smctr_enable_16bit(dev);
         smctr_set_page(dev, (__u8 *)tp->ram_access);
@@ -693,7 +715,7 @@ static int smctr_chg_rx_mask(struct net_device *dev)
 
 static int smctr_clear_int(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         outb((tp->trc_mask | CSR_CLRTINT), dev->base_addr + CSR);
 
@@ -715,12 +737,16 @@ static int smctr_clear_trc_reset(int ioaddr)
  */
 static int smctr_close(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         struct sk_buff *skb;
         int err;
 
 	netif_stop_queue(dev);
 	
+#ifdef MODULE
+        MOD_DEC_USE_COUNT;
+#endif
+
 	tp->cleanup = 1;
 
         /* Check to see if adapter is already in a closed state. */
@@ -751,7 +777,7 @@ static int smctr_close(struct net_device *dev)
 
 static int smctr_decode_firmware(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         short bit = 0x80, shift = 12;
         DECODE_TREE_NODE *tree;
         short branch, tsize;
@@ -761,7 +787,7 @@ static int smctr_decode_firmware(struct net_device *dev)
         __u16 *mem;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_decode_firmware\n", dev->name);
+                printk("%s: smctr_decode_firmware\n", dev->name);
 
         weight  = *(long *)(tp->ptr_ucode + WEIGHT_OFFSET);
         tsize   = *(__u8 *)(tp->ptr_ucode + TREE_SIZE_OFFSET);
@@ -822,11 +848,11 @@ static int smctr_disable_16bit(struct net_device *dev)
  */
 static int smctr_disable_adapter_ctrl_store(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int ioaddr = dev->base_addr;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_disable_adapter_ctrl_store\n", dev->name);
+                printk("%s: smctr_disable_adapter_ctrl_store\n", dev->name);
 
         tp->trc_mask |= CSR_WCSS;
         outb(tp->trc_mask, ioaddr + CSR);
@@ -836,7 +862,7 @@ static int smctr_disable_adapter_ctrl_store(struct net_device *dev)
 
 static int smctr_disable_bic_int(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int ioaddr = dev->base_addr;
 
         tp->trc_mask = CSR_MSK_ALL | CSR_MSKCBUSY
@@ -848,7 +874,7 @@ static int smctr_disable_bic_int(struct net_device *dev)
 
 static int smctr_enable_16bit(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         __u8    r;
 
         if(tp->adapter_bus == BUS_ISA16_TYPE)
@@ -868,11 +894,11 @@ static int smctr_enable_16bit(struct net_device *dev)
  */
 static int smctr_enable_adapter_ctrl_store(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int ioaddr = dev->base_addr;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_enable_adapter_ctrl_store\n", dev->name);
+                printk("%s: smctr_enable_adapter_ctrl_store\n", dev->name);
 
         smctr_set_trc_reset(ioaddr);
         smctr_enable_adapter_ram(dev);
@@ -889,7 +915,7 @@ static int smctr_enable_adapter_ram(struct net_device *dev)
         __u8 r;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_enable_adapter_ram\n", dev->name);
+                printk("%s: smctr_enable_adapter_ram\n", dev->name);
 
         r = inb(ioaddr + MSR);
         outb(MSR_MEMB | r, ioaddr + MSR);
@@ -899,7 +925,7 @@ static int smctr_enable_adapter_ram(struct net_device *dev)
 
 static int smctr_enable_bic_int(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int ioaddr = dev->base_addr;
         __u8 r;
 
@@ -925,24 +951,17 @@ static int smctr_enable_bic_int(struct net_device *dev)
 
 static int __init smctr_chk_isa(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int ioaddr = dev->base_addr;
         __u8 r1, r2, b, chksum = 0;
         __u16 r;
 	int i;
-	int err = -ENODEV;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_chk_isa %#4x\n", dev->name, ioaddr);
+                printk("%s: smctr_chk_isa %#4x\n", dev->name, ioaddr);
 
 	if((ioaddr & 0x1F) != 0)
-                goto out;
-
-        /* Grab the region so that no one else tries to probe our ioports. */
-	if (!request_region(ioaddr, SMCTR_IO_EXTENT, smctr_name)) {
-		err = -EBUSY;
-		goto out;
-	}
+                return (-ENODEV);
 
         /* Checksum SMC node address */
         for(i = 0; i < 8; i++)
@@ -951,14 +970,17 @@ static int __init smctr_chk_isa(struct net_device *dev)
                 chksum += b;
         }
 
-        if (chksum != NODE_ADDR_CKSUM)
-                goto out2;
+        if(chksum != NODE_ADDR_CKSUM)
+                return (-ENODEV);            /* Adapter Not Found */
+
+        /* Grab the region so that no one else tries to probe our ioports. */
+        request_region(ioaddr, SMCTR_IO_EXTENT, smctr_name);
 
         b = inb(ioaddr + BDID);
 	if(b != BRD_ID_8115T)
         {
-                printk(KERN_ERR "%s: The adapter found is not supported\n", dev->name);
-                goto out2;
+                printk("%s: The adapter found is not supported\n", dev->name);
+                return (-1);
         }
 
         /* Check for 8115T Board ID */
@@ -971,7 +993,7 @@ static int __init smctr_chk_isa(struct net_device *dev)
 
         /* value of RegF adds up the sum to 0xFF */
         if((r2 != 0xFF) && (r2 != 0xEE))
-                goto out2;
+                return (-1);
 
         /* Get adapter ID */
         tp->board_id = smctr_get_boardid(dev, 0);
@@ -1057,12 +1079,12 @@ static int __init smctr_chk_isa(struct net_device *dev)
                         break;
 
                 default:
-                        printk(KERN_ERR "%s: No IRQ found aborting\n", dev->name);
-                        goto out2;
+                        printk("%s: No IRQ found aborting\n", dev->name);
+                        return(-1);
          }
 
-        if (request_irq(dev->irq, smctr_interrupt, IRQF_SHARED, smctr_name, dev))
-                goto out2;
+        if(request_irq(dev->irq, smctr_interrupt, SA_SHIRQ, smctr_name, dev))
+                return (-ENODEV);
 
         /* Get 58x Rom Base */
         r1 = inb(ioaddr + CNFG_BIO_583);
@@ -1137,24 +1159,18 @@ static int __init smctr_chk_isa(struct net_device *dev)
                 /* see if the chip is corrupted
                 if(smctr_read_584_chksum(ioaddr))
                 {
-                        printk(KERN_ERR "%s: EEPROM Checksum Failure\n", dev->name);
-			free_irq(dev->irq, dev);
-                        goto out2;
+                        printk("%s: EEPROM Checksum Failure\n", dev->name);
+                        return(-1);
                 }
 		*/
         }
 
         return (0);
-
-out2:
-	release_region(ioaddr, SMCTR_IO_EXTENT);
-out:
-	return err;
 }
 
 static int __init smctr_get_boardid(struct net_device *dev, int mca)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int ioaddr = dev->base_addr;
         __u8 r, r1, IdByte;
         __u16 BoardIdMask;
@@ -1272,7 +1288,7 @@ static int smctr_get_functional_address(struct net_device *dev)
  */
 static unsigned int smctr_get_num_rx_bdbs(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int mem_used = 0;
 
         /* Allocate System Control Blocks. */
@@ -1318,7 +1334,7 @@ static unsigned int smctr_get_num_rx_bdbs(struct net_device *dev)
         mem_used += tp->tx_buff_size[BUG_QUEUE];
 
         /* Allocate MAC receive data buffers.
-         * MAC receive buffers don't have to be on a 256 byte boundary.
+         * MAC receive buffers don't have to be on a 256 byte boundry.
          */
         mem_used += RX_DATA_BUFFER_SIZE * tp->num_rx_bdbs[MAC_QUEUE];
 
@@ -1335,7 +1351,7 @@ static unsigned int smctr_get_num_rx_bdbs(struct net_device *dev)
          *
          * Make sure the mem_used offset at this point is the
          * same as in allocate_shared memory or the following
-         * boundary adjustment will be incorrect (i.e. not allocating
+         * boundry adjustment will be incorrect (i.e. not allocating
          * the non-mac receive buffers above cannot change the 256
          * byte offset).
          *
@@ -1357,7 +1373,7 @@ static int smctr_get_physical_drop_number(struct net_device *dev)
 
 static __u8 * smctr_get_rx_pointer(struct net_device *dev, short queue)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         BDBlock *bdb;
 
         bdb = (BDBlock *)((__u32)tp->ram_access
@@ -1381,7 +1397,7 @@ static int smctr_get_station_id(struct net_device *dev)
  */
 static struct net_device_stats *smctr_get_stats(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         return ((struct net_device_stats *)&tp->MacStat);
 }
@@ -1389,14 +1405,14 @@ static struct net_device_stats *smctr_get_stats(struct net_device *dev)
 static FCBlock *smctr_get_tx_fcb(struct net_device *dev, __u16 queue,
         __u16 bytes_count)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         FCBlock *pFCB;
         BDBlock *pbdb;
         unsigned short alloc_size;
         unsigned short *temp;
 
         if(smctr_debug > 20)
-                printk(KERN_DEBUG "smctr_get_tx_fcb\n");
+                printk("smctr_get_tx_fcb\n");
 
         /* check if there is enough FCB blocks */
         if(tp->num_tx_fcbs_used[queue] >= tp->num_tx_fcbs[queue])
@@ -1465,7 +1481,7 @@ static int smctr_hardware_send_packet(struct net_device *dev,
         FCBlock *fcb;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG"%s: smctr_hardware_send_packet\n", dev->name);
+                printk("%s: smctr_hardware_send_packet\n", dev->name);
 
         if(tp->status != OPEN)
                 return (-1);
@@ -1512,12 +1528,12 @@ static int smctr_hardware_send_packet(struct net_device *dev,
 
 static int smctr_init_acbs(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int i;
         ACBlock *acb;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_init_acbs\n", dev->name);
+                printk("%s: smctr_init_acbs\n", dev->name);
 
         acb                     = tp->acb_head;
         acb->cmd_done_status    = (ACB_COMMAND_DONE | ACB_COMMAND_SUCCESSFUL);
@@ -1556,11 +1572,11 @@ static int smctr_init_acbs(struct net_device *dev)
 
 static int smctr_init_adapter(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int err;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_init_adapter\n", dev->name);
+                printk("%s: smctr_init_adapter\n", dev->name);
 
         tp->status              = CLOSED;
         tp->page_offset_mask    = (tp->ram_usable * 1024) - 1;
@@ -1589,12 +1605,12 @@ static int smctr_init_adapter(struct net_device *dev)
 
         if(smctr_checksum_firmware(dev))
 	{
-                printk(KERN_ERR "%s: Previously loaded firmware is missing\n",dev->name);                return (-ENOENT);
+                printk("%s: Previously loaded firmware is missing\n",dev->name);                return (-ENOENT);
         }
 
         if((err = smctr_ram_memory_test(dev)))
 	{
-                printk(KERN_ERR "%s: RAM memory test failed.\n", dev->name);
+                printk("%s: RAM memory test failed.\n", dev->name);
                 return (-EIO);
         }
 
@@ -1605,7 +1621,7 @@ static int smctr_init_adapter(struct net_device *dev)
         smctr_reset_adapter(dev);
         if((err = smctr_init_card_real(dev)))
 	{
-                printk(KERN_ERR "%s: Initialization of card failed (%d)\n",
+                printk("%s: Initialization of card failed (%d)\n",
                         dev->name, err);
                 return (-EINVAL);
         }
@@ -1613,7 +1629,7 @@ static int smctr_init_adapter(struct net_device *dev)
         /* This routine clobbers the TRC's internal registers. */
         if((err = smctr_internal_self_test(dev)))
 	{
-                printk(KERN_ERR "%s: Card failed internal self test (%d)\n",
+                printk("%s: Card failed internal self test (%d)\n",
                         dev->name, err);
                 return (-EINVAL);
         }
@@ -1622,7 +1638,7 @@ static int smctr_init_adapter(struct net_device *dev)
         smctr_reset_adapter(dev);
         if((err = smctr_init_card_real(dev)))
 	{
-                printk(KERN_ERR "%s: Initialization of card failed (%d)\n",
+                printk("%s: Initialization of card failed (%d)\n",
                         dev->name, err);
                 return (-EINVAL);
         }
@@ -1637,13 +1653,22 @@ static int smctr_init_adapter(struct net_device *dev)
         return (0);
 }
 
+/* Dummy function */
+static int __init smctr_init_card(struct net_device *dev)
+{
+        if(smctr_debug > 10)
+                printk("%s: smctr_init_card\n", dev->name);
+
+        return (0);
+}
+
 static int smctr_init_card_real(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int err = 0;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_init_card_real\n", dev->name);
+                printk("%s: smctr_init_card_real\n", dev->name);
 
         tp->sh_mem_used = 0;
         tp->num_acbs    = NUM_OF_ACBS;
@@ -1706,7 +1731,7 @@ static int smctr_init_card_real(struct net_device *dev)
 
         if((err = smctr_issue_init_txrx_cmd(dev)))
 	{
-                printk(KERN_ERR "%s: Hardware failure\n", dev->name);
+                printk("%s: Hardware failure\n", dev->name);
                 return (err);
         }
 
@@ -1715,13 +1740,13 @@ static int smctr_init_card_real(struct net_device *dev)
 
 static int smctr_init_rx_bdbs(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int i, j;
         BDBlock *bdb;
         __u16 *buf;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_init_rx_bdbs\n", dev->name);
+                printk("%s: smctr_init_rx_bdbs\n", dev->name);
 
         for(i = 0; i < NUM_RX_QS_USED; i++)
         {
@@ -1767,7 +1792,7 @@ static int smctr_init_rx_bdbs(struct net_device *dev)
 
 static int smctr_init_rx_fcbs(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int i, j;
         FCBlock *fcb;
 
@@ -1817,12 +1842,12 @@ static int smctr_init_rx_fcbs(struct net_device *dev)
 
 static int smctr_init_shared_memory(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int i;
         __u32 *iscpb;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_init_shared_memory\n", dev->name);
+                printk("%s: smctr_init_shared_memory\n", dev->name);
 
         smctr_set_page(dev, (__u8 *)(unsigned int)tp->iscpb_ptr);
 
@@ -1875,7 +1900,7 @@ static int smctr_init_shared_memory(struct net_device *dev)
 
 static int smctr_init_tx_bdbs(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int i, j;
         BDBlock *bdb;
 
@@ -1905,7 +1930,7 @@ static int smctr_init_tx_bdbs(struct net_device *dev)
 
 static int smctr_init_tx_fcbs(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int i, j;
         FCBlock *fcb;
 
@@ -1944,7 +1969,7 @@ static int smctr_init_tx_fcbs(struct net_device *dev)
 
 static int smctr_internal_self_test(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int err;
 
         if((err = smctr_issue_test_internal_rom_cmd(dev)))
@@ -1980,7 +2005,7 @@ static int smctr_internal_self_test(struct net_device *dev)
 /*
  * The typical workload of the driver: Handle the network interface interrupts.
  */
-static irqreturn_t smctr_interrupt(int irq, void *dev_id)
+static void smctr_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
         struct net_device *dev = dev_id;
         struct net_local *tp;
@@ -1990,14 +2015,18 @@ static irqreturn_t smctr_interrupt(int irq, void *dev_id)
         __u8 isb_type, isb_subtype;
         __u16 isb_index;
 
+        if(dev == NULL)
+        {
+                printk("%s: irq %d for unknown device.\n", dev->name, irq);
+                return;
+        }
+
         ioaddr = dev->base_addr;
-        tp = netdev_priv(dev);
+        tp = (struct net_local *)dev->priv;
 
         if(tp->status == NOT_INITIALIZED)
-                return IRQ_NONE;
+                return;
 
-        spin_lock(&tp->lock);
-        
         smctr_disable_bic_int(dev);
         smctr_enable_16bit(dev);
 
@@ -2017,8 +2046,7 @@ static irqreturn_t smctr_interrupt(int irq, void *dev_id)
                 if(isb_type >= 0x10)
                 {
                         smctr_disable_16bit(dev);
-		        spin_unlock(&tp->lock);
-                        return IRQ_HANDLED;
+                        return;
                 }
 
                 err = HARDWARE_FAILED;
@@ -2035,45 +2063,56 @@ static irqreturn_t smctr_interrupt(int irq, void *dev_id)
                                 switch(isb_subtype)
                                 {
                                         case 0:
-                                                tp->monitor_state = MS_MONITOR_FSM_INACTIVE;
-                                               break;
+                                                tp->monitor_state
+                                                = MS_MONITOR_FSM_INACTIVE;
+                                                break;
 
                                         case 1:
-                                                tp->monitor_state = MS_REPEAT_BEACON_STATE;
+                                                tp->monitor_state
+                                                = MS_REPEAT_BEACON_STATE;
                                                 break;
 
                                         case 2:
-                                                tp->monitor_state = MS_REPEAT_CLAIM_TOKEN_STATE;
+                                                tp->monitor_state
+                                                = MS_REPEAT_CLAIM_TOKEN_STATE;
                                                 break;
 
                                         case 3:
-                                                tp->monitor_state = MS_TRANSMIT_CLAIM_TOKEN_STATE;                                                break;
+                                                tp->monitor_state
+                                                = MS_TRANSMIT_CLAIM_TOKEN_STATE;                                                break;
 
                                         case 4:
-                                                tp->monitor_state = MS_STANDBY_MONITOR_STATE;
+                                                tp->monitor_state
+                                                = MS_STANDBY_MONITOR_STATE;
                                                 break;
 
                                         case 5:
-                                                tp->monitor_state = MS_TRANSMIT_BEACON_STATE;
+                                                tp->monitor_state
+                                                = MS_TRANSMIT_BEACON_STATE;
                                                 break;
 
                                         case 6:
-                                                tp->monitor_state = MS_ACTIVE_MONITOR_STATE;
+                                                tp->monitor_state
+                                                = MS_ACTIVE_MONITOR_STATE;
                                                 break;
 
                                         case 7:
-                                                tp->monitor_state = MS_TRANSMIT_RING_PURGE_STATE;
+                                                tp->monitor_state
+                                                = MS_TRANSMIT_RING_PURGE_STATE;
                                                 break;
 
                                         case 8:   /* diagnostic state */
                                                 break;
 
                                         case 9:
-                                                tp->monitor_state = MS_BEACON_TEST_STATE;
+                                                tp->monitor_state
+                                                = MS_BEACON_TEST_STATE;
                                                 if(smctr_lobe_media_test(dev))
                                                 {
-                                                        tp->ring_status_flags = RING_STATUS_CHANGED;
-                                                        tp->ring_status = AUTO_REMOVAL_ERROR;
+                                                        tp->ring_status_flags
+                                                        = RING_STATUS_CHANGED;
+                                                        tp->ring_status
+                                                        = AUTO_REMOVAL_ERROR;
                                                         smctr_ring_status_chg(dev);
                                                         smctr_bypass_state(dev);
                                                 }
@@ -2123,14 +2162,16 @@ static irqreturn_t smctr_interrupt(int irq, void *dev_id)
                                 /* BUG QUEUE for TRC stuck receive BUG */
                                 if(isb_subtype & TX_PENDING_PRIORITY_2)
                                 {
-                                        if((err = smctr_tx_complete(dev, BUG_QUEUE)) != SUCCESS)
+                                        if((err = smctr_tx_complete(dev,
+                                                BUG_QUEUE)) != SUCCESS)
                                                 break;
                                 }
 
                                 /* NON-MAC frames only */
                                 if(isb_subtype & TX_PENDING_PRIORITY_1)
                                 {
-                                        if((err = smctr_tx_complete(dev, NON_MAC_QUEUE)) != SUCCESS)
+                                        if((err = smctr_tx_complete(dev,
+                                                NON_MAC_QUEUE)) != SUCCESS)
                                                 break;
                                 }
 
@@ -2148,31 +2189,40 @@ static irqreturn_t smctr_interrupt(int irq, void *dev_id)
                                          */
                                         interrupt_unmask_bits |= 0x800;
 
-                                        tp->tx_queue_status[BUG_QUEUE] = NOT_TRANSMITING;
-                                        if((err = smctr_tx_complete(dev, BUG_QUEUE)) != SUCCESS)
+                                        tp->tx_queue_status[BUG_QUEUE]
+                                                = NOT_TRANSMITING;
+                                        if((err = smctr_tx_complete(dev,
+                                                BUG_QUEUE)) != SUCCESS)
                                                 break;
-                                        if((err = smctr_restart_tx_chain(dev, BUG_QUEUE)) != SUCCESS)
+                                        if((err = smctr_restart_tx_chain(dev,
+                                                BUG_QUEUE)) != SUCCESS)
                                                 break;
                                 }
 
                                 /* NON-MAC queue only */
                                 if(isb_subtype & TX_PENDING_PRIORITY_1)
                                 {
-                                        tp->tx_queue_status[NON_MAC_QUEUE] = NOT_TRANSMITING;
-                                        if((err = smctr_tx_complete(dev, NON_MAC_QUEUE)) != SUCCESS)
+                                        tp->tx_queue_status[NON_MAC_QUEUE]
+                                                = NOT_TRANSMITING;
+                                        if((err = smctr_tx_complete(dev,
+                                                NON_MAC_QUEUE)) != SUCCESS)
                                                 break;
-                                        if((err = smctr_restart_tx_chain(dev, NON_MAC_QUEUE)) != SUCCESS)
+                                        if((err = smctr_restart_tx_chain(dev,
+                                                NON_MAC_QUEUE)) != SUCCESS)
                                                 break;
                                 }
 
                                 /* MAC queue only */
                                 if(isb_subtype & TX_PENDING_PRIORITY_0)
                                 {
-                                        tp->tx_queue_status[MAC_QUEUE] = NOT_TRANSMITING;
-                                        if((err = smctr_tx_complete(dev, MAC_QUEUE)) != SUCCESS)
+                                        tp->tx_queue_status[MAC_QUEUE]
+                                                = NOT_TRANSMITING;
+                                        if((err = smctr_tx_complete(dev,
+                                                MAC_QUEUE)) != SUCCESS)
                                                 break;
 
-                                        err = smctr_restart_tx_chain(dev, MAC_QUEUE);
+                                        err = smctr_restart_tx_chain(dev,
+                                                MAC_QUEUE);
                                 }
                                 break;
 
@@ -2278,7 +2328,7 @@ static irqreturn_t smctr_interrupt(int irq, void *dev_id)
                                                  * complete posted
                                                  */
                                                 interrupt_unmask_bits &= (~0x800);
-                                                printk(KERN_CRIT "Jay please send bug\n");//                                              smctr_send_bug(dev);
+                                                printk("Jay please send bug\n");//                                              smctr_send_bug(dev);
                                         }
 
                                         if(tp->ptr_rx_fifo_overruns)
@@ -2296,7 +2346,7 @@ static irqreturn_t smctr_interrupt(int irq, void *dev_id)
                                 err = SUCCESS;
                                 if(tp->acb_head->cmd == ACB_CMD_HIC_NOP)
                                 {
-                                        printk(KERN_ERR "i1\n");
+                                        printk("i1\n");
                                         smctr_disable_16bit(dev);
 
                                         /* XXXXXXXXXXXXXXXXX */
@@ -2337,7 +2387,8 @@ static irqreturn_t smctr_interrupt(int irq, void *dev_id)
 
                                                         if(err != SUCCESS)
                                                         {
-                                                                tp->acb_pending = 0;
+                                                                tp->acb_pending
+= 0;
                                                                 break;
                                                         }
                                                 }
@@ -2346,14 +2397,18 @@ static irqreturn_t smctr_interrupt(int irq, void *dev_id)
                                                 {
                                                         if(tp->ptr_una)
                                                         {
-                                                                tp->ptr_una[0] = SWAP_BYTES(((SBlock *)tp->misc_command_data)->UNA[0]);
-                                                                tp->ptr_una[1] = SWAP_BYTES(((SBlock *)tp->misc_command_data)->UNA[1]);
-                                                                tp->ptr_una[2] = SWAP_BYTES(((SBlock *)tp->misc_command_data)->UNA[2]);
+                                                                tp->ptr_una[0]
+                                                                        = SWAP_BYTES(((SBlock *)tp->misc_command_data)->UNA[0]);
+                                                                tp->ptr_una[1]
+                                                                        = SWAP_BYTES(((SBlock *)tp->misc_command_data)->UNA[1]);
+                                                                tp->ptr_una[2]
+                                                                        = SWAP_BYTES(((SBlock *)tp->misc_command_data)->UNA[2]);
                                                         }
 
                                                 }
 
-                                                if(((SBlock *)tp->misc_command_data)->Status_CHG_Indicate & READY_TO_SEND_RQ_INIT)                                                {
+                                                if(((SBlock *)tp->misc_command_data)->Status_CHG_Indicate
+                                                        & READY_TO_SEND_RQ_INIT)                                                {
                                                         err = smctr_send_rq_init(dev);
                                                 }
                                         }
@@ -2391,37 +2446,45 @@ static irqreturn_t smctr_interrupt(int irq, void *dev_id)
                                                 break;
 
                                         case 1:
-                                                tp->join_state = JS_LOBE_TEST_STATE;
+                                                tp->join_state
+                                                        = JS_LOBE_TEST_STATE;
                                                 break;
 
                                         case 2:
-                                                tp->join_state = JS_DETECT_MONITOR_PRESENT_STATE;
+                                                tp->join_state
+                                                        = JS_DETECT_MONITOR_PRESENT_STATE;
                                                 break;
 
                                         case 3:
-                                                tp->join_state = JS_AWAIT_NEW_MONITOR_STATE;
+                                                tp->join_state
+                                                        = JS_AWAIT_NEW_MONITOR_STATE;
                                                 break;
 
                                         case 4:
-                                                tp->join_state = JS_DUPLICATE_ADDRESS_TEST_STATE;
+                                                tp->join_state
+                                                        = JS_DUPLICATE_ADDRESS_TEST_STATE;
                                                 break;
 
                                         case 5:
-                                                tp->join_state = JS_NEIGHBOR_NOTIFICATION_STATE;
+                                                tp->join_state
+                                                        = JS_NEIGHBOR_NOTIFICATION_STATE;
                                                 break;
 
                                         case 6:
-                                                tp->join_state = JS_REQUEST_INITIALIZATION_STATE;
+                                                tp->join_state
+                                                        = JS_REQUEST_INITIALIZATION_STATE;
                                                 break;
 
                                         case 7:
-                                                tp->join_state = JS_JOIN_COMPLETE_STATE;
+                                                tp->join_state
+                                                        = JS_JOIN_COMPLETE_STATE;
                                                 tp->status = OPEN;
                                                 err = smctr_status_chg(dev);
                                                 break;
 
                                         case 8:
-                                                tp->join_state = JS_BYPASS_WAIT_STATE;
+                                                tp->join_state
+                                                        = JS_BYPASS_WAIT_STATE;
                                                 break;
                                 }
                                 break ;
@@ -2451,42 +2514,46 @@ static irqreturn_t smctr_interrupt(int irq, void *dev_id)
          * but we still want to issue ack to ISB
          */
         if(!(interrupt_ack_code & 0xff00))
-                smctr_issue_int_ack(dev, interrupt_ack_code, interrupt_unmask_bits);
+                smctr_issue_int_ack(dev, interrupt_ack_code,
+                        interrupt_unmask_bits);
 
         smctr_disable_16bit(dev);
         smctr_enable_bic_int(dev);
-        spin_unlock(&tp->lock);
 
-        return IRQ_HANDLED;
+        return;
 }
 
 static int smctr_issue_enable_int_cmd(struct net_device *dev,
         __u16 interrupt_enable_mask)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int err;
 
         if((err = smctr_wait_while_cbusy(dev)))
                 return (err);
 
         tp->sclb_ptr->int_mask_control  = interrupt_enable_mask;
-        tp->sclb_ptr->valid_command     = SCLB_VALID | SCLB_CMD_CLEAR_INTERRUPT_MASK;
+        tp->sclb_ptr->valid_command     = SCLB_VALID
+                | SCLB_CMD_CLEAR_INTERRUPT_MASK;
 
         smctr_set_ctrl_attention(dev);
 
         return (0);
 }
 
-static int smctr_issue_int_ack(struct net_device *dev, __u16 iack_code, __u16 ibits)
+static int smctr_issue_int_ack(struct net_device *dev, __u16 iack_code,
+        __u16 ibits)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         if(smctr_wait_while_cbusy(dev))
                 return (-1);
 
         tp->sclb_ptr->int_mask_control = ibits;
         tp->sclb_ptr->iack_code = iack_code << 1; /* use the offset from base */        tp->sclb_ptr->resume_control = 0;
-        tp->sclb_ptr->valid_command = SCLB_VALID | SCLB_IACK_CODE_VALID | SCLB_CMD_CLEAR_INTERRUPT_MASK;
+        tp->sclb_ptr->valid_command =
+                SCLB_VALID | SCLB_IACK_CODE_VALID
+                | SCLB_CMD_CLEAR_INTERRUPT_MASK;
 
         smctr_set_ctrl_attention(dev);
 
@@ -2495,7 +2562,7 @@ static int smctr_issue_int_ack(struct net_device *dev, __u16 iack_code, __u16 ib
 
 static int smctr_issue_init_timers_cmd(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int i;
         int err;
         __u16 *pTimer_Struc = (__u16 *)tp->misc_command_data;
@@ -2652,7 +2719,7 @@ static int smctr_issue_init_timers_cmd(struct net_device *dev)
 
 static int smctr_issue_init_txrx_cmd(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int i;
         int err;
         void **txrx_ptrs = (void *)tp->misc_command_data;
@@ -2662,7 +2729,7 @@ static int smctr_issue_init_txrx_cmd(struct net_device *dev)
 
         if((err = smctr_wait_cmd(dev)))
 	{
-                printk(KERN_ERR "%s: Hardware failure\n", dev->name);
+                printk("%s: Hardware failure\n", dev->name);
                 return (err);
         }
 
@@ -2740,7 +2807,7 @@ static int smctr_issue_read_word_cmd(struct net_device *dev, __u16 aword_cnt)
 
 static int smctr_issue_remove_cmd(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int err;
 
         if((err = smctr_wait_while_cbusy(dev)))
@@ -2756,7 +2823,7 @@ static int smctr_issue_remove_cmd(struct net_device *dev)
 
 static int smctr_issue_resume_acb_cmd(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int err;
 
         if((err = smctr_wait_while_cbusy(dev)))
@@ -2774,7 +2841,7 @@ static int smctr_issue_resume_acb_cmd(struct net_device *dev)
 
 static int smctr_issue_resume_rx_bdb_cmd(struct net_device *dev, __u16 queue)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int err;
 
         if((err = smctr_wait_while_cbusy(dev)))
@@ -2794,10 +2861,10 @@ static int smctr_issue_resume_rx_bdb_cmd(struct net_device *dev, __u16 queue)
 
 static int smctr_issue_resume_rx_fcb_cmd(struct net_device *dev, __u16 queue)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_issue_resume_rx_fcb_cmd\n", dev->name);
+                printk("%s: smctr_issue_resume_rx_fcb_cmd\n", dev->name);
 
         if(smctr_wait_while_cbusy(dev))
                 return (-1);
@@ -2816,10 +2883,10 @@ static int smctr_issue_resume_rx_fcb_cmd(struct net_device *dev, __u16 queue)
 
 static int smctr_issue_resume_tx_fcb_cmd(struct net_device *dev, __u16 queue)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_issue_resume_tx_fcb_cmd\n", dev->name);
+                printk("%s: smctr_issue_resume_tx_fcb_cmd\n", dev->name);
 
         if(smctr_wait_while_cbusy(dev))
                 return (-1);
@@ -2885,7 +2952,7 @@ static int smctr_issue_tri_loopback_cmd(struct net_device *dev)
 static int smctr_issue_write_byte_cmd(struct net_device *dev,
         short aword_cnt, void *byte)
 {
-	struct net_local *tp = netdev_priv(dev);
+	struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int iword, ibyte;
 	int err;
 
@@ -2909,7 +2976,7 @@ static int smctr_issue_write_byte_cmd(struct net_device *dev,
 static int smctr_issue_write_word_cmd(struct net_device *dev,
         short aword_cnt, void *word)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int i, err;
 
         if((err = smctr_wait_while_cbusy(dev)))
@@ -2939,7 +3006,7 @@ static int smctr_join_complete_state(struct net_device *dev)
 
 static int smctr_link_tx_fcbs_to_bdbs(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int i, j;
         FCBlock *fcb;
         BDBlock *bdb;
@@ -2963,12 +3030,12 @@ static int smctr_link_tx_fcbs_to_bdbs(struct net_device *dev)
 
 static int smctr_load_firmware(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         __u16 i, checksum = 0;
         int err = 0;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_load_firmware\n", dev->name);
+                printk("%s: smctr_load_firmware\n", dev->name);
 
         tp->ptr_ucode           = smctr_code;
         tp->num_of_tx_buffs     = 4;
@@ -3034,12 +3101,28 @@ static int smctr_load_node_addr(struct net_device *dev)
         unsigned int i;
         __u8 r;
 
-        for(i = 0; i < 6; i++)
+        /* Check if node address has been specified by user. (non-0) */
+        for(i = 0; ((i < 6) && (dev->dev_addr[i] == 0)); i++);
         {
-                r = inb(ioaddr + LAR0 + i);
-                dev->dev_addr[i] = (char)r;
+                if(i != 6)
+                {
+                        for(i = 0; i < 6; i++)
+                        {
+                                r = inb(ioaddr + LAR0 + i);
+                                dev->dev_addr[i] = (char)r;
+                        }
+                        dev->addr_len = 6;
+                }
+                else    /* Node addr. not given by user, read it from board. */
+                {
+                        for(i = 0; i < 6; i++)
+                        {
+                                r = inb(ioaddr + LAR0 + i);
+                                dev->dev_addr[i] = (char)r;
+                        }
+                        dev->addr_len = 6;
+                }
         }
-        dev->addr_len = 6;
 
         return (0);
 }
@@ -3063,12 +3146,12 @@ static int smctr_load_node_addr(struct net_device *dev)
  */
 static int smctr_lobe_media_test(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int i, perror = 0;
         unsigned short saved_rcv_mask;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_lobe_media_test\n", dev->name);
+                printk("%s: smctr_lobe_media_test\n", dev->name);
 
         /* Clear receive mask for lobe test. */
         saved_rcv_mask          = tp->receive_mask;
@@ -3138,11 +3221,11 @@ static int smctr_lobe_media_test(struct net_device *dev)
 
 static int smctr_lobe_media_test_cmd(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int err;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_lobe_media_test_cmd\n", dev->name);
+                printk("%s: smctr_lobe_media_test_cmd\n", dev->name);
 
         /* Change to lobe media test state. */
         if(tp->monitor_state != MS_BEACON_TEST_STATE)
@@ -3150,7 +3233,7 @@ static int smctr_lobe_media_test_cmd(struct net_device *dev)
                 smctr_lobe_media_test_state(dev);
                 if(smctr_wait_cmd(dev))
                 {
-                        printk(KERN_ERR "Lobe Failed test state\n");
+                        printk("Lobe Failed test state\n");
                         return (LOBE_MEDIA_TEST_FAILED);
                 }
         }
@@ -3222,7 +3305,7 @@ static int smctr_make_8025_hdr(struct net_device *dev,
 
 static int smctr_make_access_pri(struct net_device *dev, MAC_SUB_VECTOR *tsv)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         tsv->svi = AUTHORIZED_ACCESS_PRIORITY;
         tsv->svl = S_AUTHORIZED_ACCESS_PRIORITY;
@@ -3247,7 +3330,7 @@ static int smctr_make_addr_mod(struct net_device *dev, MAC_SUB_VECTOR *tsv)
 static int smctr_make_auth_funct_class(struct net_device *dev,
         MAC_SUB_VECTOR *tsv)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         tsv->svi = AUTHORIZED_FUNCTION_CLASS;
         tsv->svl = S_AUTHORIZED_FUNCTION_CLASS;
@@ -3272,7 +3355,7 @@ static int smctr_make_corr(struct net_device *dev,
 
 static int smctr_make_funct_addr(struct net_device *dev, MAC_SUB_VECTOR *tsv)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         smctr_get_functional_address(dev);
 
@@ -3290,7 +3373,7 @@ static int smctr_make_funct_addr(struct net_device *dev, MAC_SUB_VECTOR *tsv)
 
 static int smctr_make_group_addr(struct net_device *dev, MAC_SUB_VECTOR *tsv)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         smctr_get_group_address(dev);
 
@@ -3316,7 +3399,7 @@ static int smctr_make_group_addr(struct net_device *dev, MAC_SUB_VECTOR *tsv)
 static int smctr_make_phy_drop_num(struct net_device *dev,
         MAC_SUB_VECTOR *tsv)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         smctr_get_physical_drop_number(dev);
 
@@ -3347,7 +3430,7 @@ static int smctr_make_product_id(struct net_device *dev, MAC_SUB_VECTOR *tsv)
 
 static int smctr_make_station_id(struct net_device *dev, MAC_SUB_VECTOR *tsv)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         smctr_get_station_id(dev);
 
@@ -3385,7 +3468,7 @@ static int smctr_make_ring_station_status(struct net_device *dev,
 static int smctr_make_ring_station_version(struct net_device *dev,
         MAC_SUB_VECTOR *tsv)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         tsv->svi = RING_STATION_VERSION_NUMBER;
         tsv->svl = S_RING_STATION_VERSION_NUMBER;
@@ -3425,7 +3508,7 @@ static int smctr_make_tx_status_code(struct net_device *dev,
 static int smctr_make_upstream_neighbor_addr(struct net_device *dev,
         MAC_SUB_VECTOR *tsv)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         smctr_get_upstream_neighbor_addr(dev);
 
@@ -3465,11 +3548,15 @@ static int smctr_open(struct net_device *dev)
         int err;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_open\n", dev->name);
+                printk("%s: smctr_open\n", dev->name);
 
         err = smctr_init_adapter(dev);
         if(err < 0)
                 return (err);
+
+#ifdef MODULE
+        MOD_INC_USE_COUNT;
+#endif
 
         return (err);
 }
@@ -3477,12 +3564,12 @@ static int smctr_open(struct net_device *dev)
 /* Interrupt driven open of Token card. */
 static int smctr_open_tr(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned long flags;
         int err;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_open_tr\n", dev->name);
+                printk("%s: smctr_open_tr\n", dev->name);
 
         /* Now we can actually open the adapter. */
         if(tp->status == OPEN)
@@ -3490,10 +3577,9 @@ static int smctr_open_tr(struct net_device *dev)
         if(tp->status != INITIALIZED)
                 return (-1);
 
-	/* FIXME: it would work a lot better if we masked the irq sources
-	   on the card here, then we could skip the locking and poll nicely */
-	spin_lock_irqsave(&tp->lock, flags);
-	
+        save_flags(flags);
+        cli();
+
         smctr_set_page(dev, (__u8 *)tp->ram_access);
 
         if((err = smctr_issue_resume_rx_fcb_cmd(dev, (short)MAC_QUEUE)))
@@ -3556,84 +3642,69 @@ static int smctr_open_tr(struct net_device *dev)
 				else
                                 {
                                         if(err == LOBE_MEDIA_TEST_FAILED)
-                                                printk(KERN_WARNING "%s: Lobe Media Test Failure - Check cable?\n", dev->name);
+                                                printk("%s: Lobe Media Test Failure - Check cable?\n", dev->name);
                                 }
                         }
                 }
         }
 
 out:
-        spin_unlock_irqrestore(&tp->lock, flags);
+        restore_flags(flags);
 
         return (err);
 }
 
-/* Check for a network adapter of this type, 
- * and return device structure if one exists.
+/* Check for a network adapter of this type, and return '0 if one exists.
+ * If dev->base_addr == 0, probe all likely locations.
+ * If dev->base_addr == 1, always return failure.
  */
-struct net_device __init *smctr_probe(int unit)
+int __init smctr_probe (struct net_device *dev)
 {
-	struct net_device *dev = alloc_trdev(sizeof(struct net_local));
-	static const unsigned ports[] = {
-		0x200, 0x220, 0x240, 0x260, 0x280, 0x2A0, 0x2C0, 0x2E0, 0x300,
-		0x320, 0x340, 0x360, 0x380, 0
-	};
-	const unsigned *port;
-        int err = 0;
+        int i;
+        int base_addr = dev ? dev->base_addr : 0;
 
-	if (!dev)
-		return ERR_PTR(-ENOMEM);
+        if(base_addr > 0x1ff)    /* Check a single specified location. */
+                return (smctr_probe1(dev, base_addr));
+        else if(base_addr != 0)  /* Don't probe at all. */
+                return (-ENXIO);
 
-	SET_MODULE_OWNER(dev);
+        for(i = 0; smctr_portlist[i]; i++)
+        {
+                int ioaddr = smctr_portlist[i];
+                if(check_region(ioaddr, SMCTR_IO_EXTENT))
+                        continue;
+                if (!smctr_probe1(dev, ioaddr))
+                        return (0);
+        }
 
-	if (unit >= 0) {
-		sprintf(dev->name, "tr%d", unit);
-		netdev_boot_setup_check(dev);
-	}
-
-        if (dev->base_addr > 0x1ff)    /* Check a single specified location. */
-		err = smctr_probe1(dev, dev->base_addr);
-        else if(dev->base_addr != 0)  /* Don't probe at all. */
-                err =-ENXIO;
-	else {
-		for (port = ports; *port; port++) {
-			err = smctr_probe1(dev, *port);
-			if (!err)
-				break;
-		}
-	}
-	if (err)
-		goto out;
-	err = register_netdev(dev);
-	if (err)
-		goto out1;
-	return dev;
-out1:
-#ifdef CONFIG_MCA_LEGACY
-	{ struct net_local *tp = netdev_priv(dev);
-	  if (tp->slot_num)
-		mca_mark_as_unused(tp->slot_num);
-	}
-#endif
-	release_region(dev->base_addr, SMCTR_IO_EXTENT);
-	free_irq(dev->irq, dev);
-out:
-	free_netdev(dev);
-	return ERR_PTR(err);
+        return (-ENODEV);
 }
-
 
 static int __init smctr_probe1(struct net_device *dev, int ioaddr)
 {
         static unsigned version_printed;
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp;
         int err;
         __u32 *ram;
 
         if(smctr_debug && version_printed++ == 0)
                 printk(version);
 
-        spin_lock_init(&tp->lock);
+#ifndef MODULE
+        dev = init_trdev(dev, 0);
+        if(dev == NULL)
+                return (-ENOMEM);
+#endif
+
+        /* Setup this devices private information structure */
+        tp = (struct net_local *)kmalloc(sizeof(struct net_local),
+                GFP_KERNEL);
+        if(tp == NULL) {
+		err = -ENOMEM;
+		goto out;
+	}
+        memset(tp, 0, sizeof(struct net_local));
+        dev->priv = tp;
         dev->base_addr = ioaddr;
 
 	/* Actually detect an adapter now. */
@@ -3642,13 +3713,13 @@ static int __init smctr_probe1(struct net_device *dev, int ioaddr)
         {
 		if ((err = smctr_chk_mca(dev)) < 0) {
 			err = -ENODEV;
-			goto out;
+			goto out_tp;
 		}
         }
 
-        tp = netdev_priv(dev);
-        dev->mem_start = tp->ram_base;
-        dev->mem_end = dev->mem_start + 0x10000;
+        tp = (struct net_local *)dev->priv;
+        dev->rmem_start = dev->mem_start = tp->ram_base;
+        dev->rmem_end = dev->mem_end = dev->mem_start + 0x10000;
         ram = (__u32 *)phys_to_virt(dev->mem_start);
         tp->ram_access = *(__u32 *)&ram;
 	tp->status = NOT_INITIALIZED;
@@ -3656,9 +3727,9 @@ static int __init smctr_probe1(struct net_device *dev, int ioaddr)
         err = smctr_load_firmware(dev);
         if(err != UCODE_PRESENT && err != SUCCESS)
         {
-                printk(KERN_ERR "%s: Firmware load failed (%d)\n", dev->name, err);
+                printk("%s: Firmware load failed (%d)\n", dev->name, err);
 		err = -EIO;
-		goto out;
+		goto out_tp;
         }
 
 	/* Allow user to specify ring speed on module insert. */
@@ -3667,11 +3738,13 @@ static int __init smctr_probe1(struct net_device *dev, int ioaddr)
 	else
 		tp->media_type = MEDIA_UTP_16;
 
-        printk(KERN_INFO "%s: %s %s at Io %#4x, Irq %d, Rom %#4x, Ram %#4x.\n",
+        printk("%s: %s %s at Io %#4x, Irq %d, Rom %#4x, Ram %#4x.\n",
                 dev->name, smctr_name, smctr_model,
                 (unsigned int)dev->base_addr,
                 dev->irq, tp->rom_base, tp->ram_base);
 
+	/* AKPM: there's no point in this */
+        dev->init               = smctr_init_card;
         dev->open               = smctr_open;
         dev->stop               = smctr_close;
         dev->hard_start_xmit    = smctr_send_packet;
@@ -3681,6 +3754,8 @@ static int __init smctr_probe1(struct net_device *dev, int ioaddr)
         dev->set_multicast_list = &smctr_set_multicast_list;
         return (0);
 
+out_tp:
+	kfree(tp);
 out:
 	return err;
 }
@@ -3688,7 +3763,7 @@ out:
 static int smctr_process_rx_packet(MAC_HEADER *rmf, __u16 size,
         struct net_device *dev, __u16 rx_status)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         struct sk_buff *skb;
         __u16 rcode, correlator;
         int err = 0;
@@ -3702,7 +3777,8 @@ static int smctr_process_rx_packet(MAC_HEADER *rmf, __u16 size,
                 {
                         /* Received MAC Frames Processed by RS. */
                         case INIT:
-                                if((rcode = smctr_rcv_init(dev, rmf, &correlator)) == HARDWARE_FAILED)
+                                if((rcode = smctr_rcv_init(dev, rmf,
+                                        &correlator)) == HARDWARE_FAILED)
                                 {
                                         return (rcode);
                                 }
@@ -3906,10 +3982,10 @@ static int smctr_process_rx_packet(MAC_HEADER *rmf, __u16 size,
         return (err);
 }
 
-/* Adapter RAM test. Incremental word ODD boundary data test. */
+/* Adapter RAM test. Incremental word ODD boundry data test. */
 static int smctr_ram_memory_test(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         __u16 page, pages_of_ram, start_pattern = 0, word_pattern = 0,
                 word_read = 0, err_word = 0, err_pattern = 0;
         unsigned int err_offset;
@@ -3917,13 +3993,13 @@ static int smctr_ram_memory_test(struct net_device *dev)
         __u8 err = 0;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_ram_memory_test\n", dev->name);
+                printk("%s: smctr_ram_memory_test\n", dev->name);
 
         start_pattern   = 0x0001;
         pages_of_ram    = tp->ram_size / tp->ram_usable;
         pword           = tp->ram_access;
 
-        /* Incremental word ODD boundary test. */
+        /* Incremental word ODD boundry test. */
         for(page = 0; (page < pages_of_ram) && (~err);
                 page++, start_pattern += 0x8000)
         {
@@ -4302,7 +4378,7 @@ static int smctr_rcv_unknown(struct net_device *dev, MAC_HEADER *rmf,
  */
 static int smctr_reset_adapter(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int ioaddr = dev->base_addr;
 
         /* Reseting the NIC will put it in a halted and un-initialized state. */        smctr_set_trc_reset(ioaddr);
@@ -4321,11 +4397,11 @@ static int smctr_reset_adapter(struct net_device *dev)
 
 static int smctr_restart_tx_chain(struct net_device *dev, short queue)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int err = 0;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_restart_tx_chain\n", dev->name);
+                printk("%s: smctr_restart_tx_chain\n", dev->name);
 
         if(tp->num_tx_fcbs_used[queue] != 0
                 && tp->tx_queue_status[queue] == NOT_TRANSMITING)
@@ -4339,10 +4415,10 @@ static int smctr_restart_tx_chain(struct net_device *dev, short queue)
 
 static int smctr_ring_status_chg(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_ring_status_chg\n", dev->name);
+                printk("%s: smctr_ring_status_chg\n", dev->name);
 
         /* Check for ring_status_flag: whenever MONITOR_STATE_BIT
          * Bit is set, check value of monitor_state, only then we
@@ -4426,7 +4502,7 @@ static int smctr_ring_status_chg(struct net_device *dev)
                         break;
 
                 case SIGNAL_LOSS:
-                        printk(KERN_INFO "%s: Signal Loss\n", dev->name);
+                        printk(KERN_INFO "%s: Singal Loss\n", dev->name);
                         tp->current_ring_status |= SIGNAL_LOSS;
                         break;
 
@@ -4441,13 +4517,14 @@ static int smctr_ring_status_chg(struct net_device *dev)
 
 static int smctr_rx_frame(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         __u16 queue, status, rx_size, err = 0;
         __u8 *pbuff;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_rx_frame\n", dev->name);
+                printk("%s: smctr_rx_frame\n", dev->name);
 
+        cli();
         queue = tp->receive_queue_number;
 
         while((status = tp->rx_fcb_curr[queue]->frame_status) != SUCCESS)
@@ -4477,6 +4554,7 @@ static int smctr_rx_frame(struct net_device *dev)
                                 	skb_put(skb, rx_size);
 
                                 	memcpy(skb->data, pbuff, rx_size);
+                                	sti();
 
                                 	/* Update Counters */
                                 	tp->MacStat.rx_packets++;
@@ -4488,6 +4566,7 @@ static int smctr_rx_frame(struct net_device *dev)
                                 	netif_rx(skb);
 					dev->last_rx = jiffies;
 				} else {
+                                	sti();
 				}
                         }
                         else
@@ -4508,13 +4587,13 @@ static int smctr_rx_frame(struct net_device *dev)
 
 static int smctr_send_dat(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int i, err;
         MAC_HEADER *tmf;
         FCBlock *fcb;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_send_dat\n", dev->name);
+                printk("%s: smctr_send_dat\n", dev->name);
 
         if((fcb = smctr_get_tx_fcb(dev, MAC_QUEUE,
                 sizeof(MAC_HEADER))) == (FCBlock *)(-1L))
@@ -4588,10 +4667,10 @@ static void smctr_timeout(struct net_device *dev)
  */
 static int smctr_send_packet(struct sk_buff *skb, struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_send_packet\n", dev->name);
+                printk("%s: smctr_send_packet\n", dev->name);
 
         /*
          * Block a transmit overlap
@@ -4613,7 +4692,7 @@ static int smctr_send_packet(struct sk_buff *skb, struct net_device *dev)
 
 static int smctr_send_lobe_media_test(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 	MAC_SUB_VECTOR *tsv;
 	MAC_HEADER *tmf;
         FCBlock *fcb;
@@ -4621,7 +4700,7 @@ static int smctr_send_lobe_media_test(struct net_device *dev)
 	int err;
 
         if(smctr_debug > 15)
-                printk(KERN_DEBUG "%s: smctr_send_lobe_media_test\n", dev->name);
+                printk("%s: smctr_send_lobe_media_test\n", dev->name);
 
         if((fcb = smctr_get_tx_fcb(dev, MAC_QUEUE, sizeof(struct trh_hdr)
                 + S_WRAP_DATA + S_WRAP_DATA)) == (FCBlock *)(-1L))
@@ -4909,7 +4988,7 @@ static int smctr_send_rsp(struct net_device *dev, MAC_HEADER *rmf,
 
 static int smctr_send_rq_init(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         MAC_HEADER *tmf;
         MAC_SUB_VECTOR *tsv;
         FCBlock *fcb;
@@ -4931,7 +5010,7 @@ static int smctr_send_rq_init(struct net_device *dev)
                 tmf->dc_sc = DC_RPS | SC_RS;
                 tmf->vl    = 4;
 
-                smctr_make_8025_hdr(dev, NULL, tmf, AC_FC_RQ_INIT);
+                smctr_make_8025_hdr(dev, 0L, tmf, AC_FC_RQ_INIT);
 
                 tsv = (MAC_SUB_VECTOR *)((__u32)tmf + sizeof(MAC_HEADER));
                 smctr_make_product_id(dev, tsv);
@@ -4993,7 +5072,7 @@ static int smctr_send_rq_init(struct net_device *dev)
 static int smctr_send_tx_forward(struct net_device *dev, MAC_HEADER *rmf,
         __u16 *tx_fstatus)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         FCBlock *fcb;
         unsigned int i;
 	int err;
@@ -5057,7 +5136,7 @@ static int smctr_send_tx_forward(struct net_device *dev, MAC_HEADER *rmf,
 static int smctr_set_auth_access_pri(struct net_device *dev,
         MAC_SUB_VECTOR *rsv)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         if(rsv->svl != S_AUTHORIZED_ACCESS_PRIORITY)
                 return (E_SUB_VECTOR_LENGTH_ERROR);
@@ -5070,7 +5149,7 @@ static int smctr_set_auth_access_pri(struct net_device *dev,
 static int smctr_set_auth_funct_class(struct net_device *dev,
         MAC_SUB_VECTOR *rsv)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         if(rsv->svl != S_AUTHORIZED_FUNCTION_CLASS)
                 return (E_SUB_VECTOR_LENGTH_ERROR);
@@ -5131,7 +5210,7 @@ static int smctr_set_frame_forward(struct net_device *dev,
 static int smctr_set_local_ring_num(struct net_device *dev,
         MAC_SUB_VECTOR *rsv)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         if(rsv->svl != S_LOCAL_RING_NUMBER)
                 return (E_SUB_VECTOR_LENGTH_ERROR);
@@ -5145,7 +5224,7 @@ static int smctr_set_local_ring_num(struct net_device *dev,
 
 static unsigned short smctr_set_ctrl_attention(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int ioaddr = dev->base_addr;
 
         if(tp->bic_type == BIC_585_CHIP)
@@ -5162,14 +5241,14 @@ static unsigned short smctr_set_ctrl_attention(struct net_device *dev)
 static void smctr_set_multicast_list(struct net_device *dev)
 {
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_set_multicast_list\n", dev->name);
+                printk("%s: smctr_set_multicast_list\n", dev->name);
 
         return;
 }
 
 static int smctr_set_page(struct net_device *dev, __u8 *buf)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         __u8 amask;
         __u32 tptr;
 
@@ -5199,7 +5278,7 @@ static int smctr_set_phy_drop(struct net_device *dev, MAC_SUB_VECTOR *rsv)
  */
 static int smctr_set_ring_speed(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 	int err;
 
         if(tp->media_type == MEDIA_UTP_16)
@@ -5227,11 +5306,11 @@ static int smctr_set_ring_speed(struct net_device *dev)
 
 static int smctr_set_rx_look_ahead(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         __u16 sword, rword;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_set_rx_look_ahead_flag\n", dev->name);
+                printk("%s: smctr_set_rx_look_ahead_flag\n", dev->name);
 
         tp->adapter_flags &= ~(FORCED_16BIT_MODE);
         tp->adapter_flags |= RX_VALID_LOOKAHEAD;
@@ -5270,11 +5349,11 @@ static int smctr_set_trc_reset(int ioaddr)
 static int smctr_setup_single_cmd(struct net_device *dev,
         __u16 command, __u16 subcommand)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int err;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_setup_single_cmd\n", dev->name);
+                printk("%s: smctr_setup_single_cmd\n", dev->name);
 
         if((err = smctr_wait_while_cbusy(dev)))
                 return (err);
@@ -5297,7 +5376,7 @@ static int smctr_setup_single_cmd(struct net_device *dev,
 static int smctr_setup_single_cmd_w_data(struct net_device *dev,
         __u16 command, __u16 subcommand)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         tp->acb_head->cmd_done_status   = ACB_COMMAND_NOT_DONE;
         tp->acb_head->cmd               = command;
@@ -5310,7 +5389,7 @@ static int smctr_setup_single_cmd_w_data(struct net_device *dev,
 
 static char *smctr_malloc(struct net_device *dev, __u16 size)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         char *m;
 
         m = (char *)(tp->ram_access + tp->sh_mem_used);
@@ -5321,10 +5400,10 @@ static char *smctr_malloc(struct net_device *dev, __u16 size)
 
 static int smctr_status_chg(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_status_chg\n", dev->name);
+                printk("%s: smctr_status_chg\n", dev->name);
 
         switch(tp->status)
         {
@@ -5357,11 +5436,11 @@ static int smctr_status_chg(struct net_device *dev)
 static int smctr_trc_send_packet(struct net_device *dev, FCBlock *fcb,
         __u16 queue)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         int err = 0;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_trc_send_packet\n", dev->name);
+                printk("%s: smctr_trc_send_packet\n", dev->name);
 
         fcb->info = FCB_CHAIN_END | FCB_ENABLE_TFS;
         if(tp->num_tx_fcbs[queue] != 1)
@@ -5378,12 +5457,12 @@ static int smctr_trc_send_packet(struct net_device *dev, FCBlock *fcb,
 
 static __u16 smctr_tx_complete(struct net_device *dev, __u16 queue)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         __u16 status, err = 0;
         int cstatus;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_tx_complete\n", dev->name);
+                printk("%s: smctr_tx_complete\n", dev->name);
 
         while((status = tp->tx_fcb_end[queue]->frame_status) != SUCCESS)
         {
@@ -5433,13 +5512,13 @@ static __u16 smctr_tx_complete(struct net_device *dev, __u16 queue)
 static unsigned short smctr_tx_move_frame(struct net_device *dev,
         struct sk_buff *skb, __u8 *pbuff, unsigned int bytes)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int ram_usable;
         __u32 flen, len, offset = 0;
         __u8 *frag, *page;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_tx_move_frame\n", dev->name);
+                printk("%s: smctr_tx_move_frame\n", dev->name);
 
         ram_usable = ((unsigned int)tp->ram_usable) << 10;
         frag       = skb->data;
@@ -5474,7 +5553,7 @@ static unsigned short smctr_tx_move_frame(struct net_device *dev,
 /* Update the error statistic counters for this adapter. */
 static int smctr_update_err_stats(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         struct tr_statistics *tstat = &tp->MacStat;
 
         if(tstat->internal_errors)
@@ -5516,7 +5595,7 @@ static int smctr_update_err_stats(struct net_device *dev)
 
 static int smctr_update_rx_chain(struct net_device *dev, __u16 queue)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         FCBlock *fcb;
         BDBlock *bdb;
         __u16 size, len;
@@ -5554,10 +5633,10 @@ static int smctr_update_rx_chain(struct net_device *dev, __u16 queue)
 static int smctr_update_tx_chain(struct net_device *dev, FCBlock *fcb,
         __u16 queue)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
 
         if(smctr_debug > 20)
-                printk(KERN_DEBUG "smctr_update_tx_chain\n");
+                printk("smctr_update_tx_chain\n");
 
         if(tp->num_tx_fcbs_used[queue] <= 0)
                 return (HARDWARE_FAILED);
@@ -5574,7 +5653,7 @@ static int smctr_update_tx_chain(struct net_device *dev, FCBlock *fcb,
                 /* if all transmit buffer are cleared
                  * need to set the tx_buff_curr[] to tx_buff_head[]
                  * otherwise, tx buffer will be segregate and cannot
-                 * accommodate and buffer greater than (curr - head) and
+                 * accomodate and buffer greater than (curr - head) and
                  * (end - curr) since we do not allow wrap around allocation.
                  */
                 if(tp->tx_buff_used[queue] == 0)
@@ -5590,11 +5669,11 @@ static int smctr_update_tx_chain(struct net_device *dev, FCBlock *fcb,
 
 static int smctr_wait_cmd(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int loop_count = 0x20000;
 
         if(smctr_debug > 10)
-                printk(KERN_DEBUG "%s: smctr_wait_cmd\n", dev->name);
+                printk("%s: smctr_wait_cmd\n", dev->name);
 
         while(loop_count)
         {
@@ -5615,7 +5694,7 @@ static int smctr_wait_cmd(struct net_device *dev)
 
 static int smctr_wait_while_cbusy(struct net_device *dev)
 {
-        struct net_local *tp = netdev_priv(dev);
+        struct net_local *tp = (struct net_local *)dev->priv;
         unsigned int timeout = 0x20000;
         int ioaddr = dev->base_addr;
         __u8 r;
@@ -5652,82 +5731,75 @@ static int smctr_wait_while_cbusy(struct net_device *dev)
 static struct net_device* dev_smctr[SMCTR_MAX_ADAPTERS];
 static int io[SMCTR_MAX_ADAPTERS];
 static int irq[SMCTR_MAX_ADAPTERS];
+static int mem[SMCTR_MAX_ADAPTERS];
 
 MODULE_LICENSE("GPL");
 
-module_param_array(io, int, NULL, 0);
-module_param_array(irq, int, NULL, 0);
-module_param(ringspeed, int, 0);
+MODULE_PARM(io,  "1-" __MODULE_STRING(SMCTR_MAX_ADAPTERS) "i");
+MODULE_PARM(irq, "1-" __MODULE_STRING(SMCTR_MAX_ADAPTERS) "i");
+MODULE_PARM(mem, "1-" __MODULE_STRING(SMCTR_MAX_ADAPTERS) "i");
+MODULE_PARM(ringspeed, "1-" __MODULE_STRING(SMCTR_MAX_ADAPTERS) "i");
 
-static struct net_device * __init setup_card(int n)
+int init_module(void)
 {
-	struct net_device *dev = alloc_trdev(sizeof(struct net_local));
-	int err;
-	
-	if (!dev)
-		return ERR_PTR(-ENOMEM);
+        int i;
 
-	dev->irq = irq[n];
-	err = smctr_probe1(dev, io[n]);
-	if (err) 
-		goto out;
-		
-	err = register_netdev(dev);
-	if (err)
-		goto out1;
-	return dev;
- out1:
-#ifdef CONFIG_MCA_LEGACY
-	{ struct net_local *tp = netdev_priv(dev);
-	  if (tp->slot_num)
-		mca_mark_as_unused(tp->slot_num);
-	}
-#endif
-	release_region(dev->base_addr, SMCTR_IO_EXTENT);
-	free_irq(dev->irq, dev);
-out:
-	free_netdev(dev);
-	return ERR_PTR(err);
-}
+        for(i = 0; i < SMCTR_MAX_ADAPTERS; i++)
+        {
+                irq[i] = 0;
+                mem[i] = 0;
+                dev_smctr[i] = NULL;
+                dev_smctr[i] = init_trdev(dev_smctr[i], 0);
+                if(dev_smctr[i] == NULL)
+                        return (-ENOMEM);
 
-int __init init_module(void)
-{
-        int i, found = 0;
-	struct net_device *dev;
+                dev_smctr[i]->base_addr = io[i];
+                dev_smctr[i]->irq       = irq[i];
+                dev_smctr[i]->mem_start = mem[i];
+                dev_smctr[i]->init      = &smctr_probe;
 
-        for(i = 0; i < SMCTR_MAX_ADAPTERS; i++) {
-		dev = io[0]? setup_card(i) : smctr_probe(-1);
-		if (!IS_ERR(dev)) {
-			++found;
-			dev_smctr[i] = dev;
-		}
+                if(register_trdev(dev_smctr[i]) != 0)
+                {
+                        kfree(dev_smctr[i]);
+                        dev_smctr[i] = NULL;
+                        if(i == 0)
+                        {
+                                printk("%s: register_trdev() returned (<0).\n",
+                                        cardname);
+                                return (-EIO);
+                        }
+                        else
+                                return (0);
+                }
         }
 
-        return found ? 0 : -ENODEV;
+        return (0);
 }
 
 void cleanup_module(void)
 {
         int i;
 
-        for(i = 0; i < SMCTR_MAX_ADAPTERS; i++) {
-		struct net_device *dev = dev_smctr[i];
-
-		if (dev) {
-
-			unregister_netdev(dev);
-#ifdef CONFIG_MCA_LEGACY
-			{ struct net_local *tp = netdev_priv(dev);
-			if (tp->slot_num)
+        for(i = 0; i < SMCTR_MAX_ADAPTERS; i++)
+        {
+                if(dev_smctr[i])
+                {
+#ifdef CONFIG_MCA
+			struct net_local *tp 
+				= (struct net_local *)dev_smctr[i]->priv;
+			if(tp->slot_num)
 				mca_mark_as_unused(tp->slot_num);
-			}
 #endif
-			release_region(dev->base_addr, SMCTR_IO_EXTENT);
-			if (dev->irq)
-				free_irq(dev->irq, dev);
-
-			free_netdev(dev);
-		}
+                        unregister_trdev(dev_smctr[i]);
+                        release_region(dev_smctr[i]->base_addr,
+                                SMCTR_IO_EXTENT);
+                        if(dev_smctr[i]->irq)
+                                free_irq(dev_smctr[i]->irq, dev_smctr[i]);
+                        if(dev_smctr[i]->priv)
+                                kfree(dev_smctr[i]->priv);
+                        kfree(dev_smctr[i]);
+                        dev_smctr[i] = NULL;
+                }
         }
 }
 #endif /* MODULE */

@@ -7,8 +7,6 @@
  * Written by Wout Klaren.
  */
 
-#include <asm/scatterlist.h>
-
 struct pci_ops;
 
 /*
@@ -32,30 +30,22 @@ struct pci_bus_info
 	struct pci_ops *m68k_pci_ops;
 
 	void (*fixup)(int pci_modify);
-	void (*conf_device)(struct pci_dev *dev);
+	void (*conf_device)(unsigned char bus, unsigned char device_fn);
 };
 
 #define pcibios_assign_all_busses()	0
-#define pcibios_scan_all_fns(a, b)	0
 
-static inline void pcibios_set_master(struct pci_dev *dev)
+extern inline void pcibios_set_master(struct pci_dev *dev)
 {
 	/* No special bus mastering setup handling */
 }
 
-static inline void pcibios_penalize_isa_irq(int irq, int active)
+extern inline void pcibios_penalize_isa_irq(int irq)
 {
 	/* We don't do dynamic PCI IRQ allocation */
 }
 
-/* The PCI address space does equal the physical memory
- * address space.  The networking and block device layers use
- * this boolean for bounce buffer decisions.
- */
-#define PCI_DMA_BUS_IS_PHYS	(1)
-
-static inline void pcibios_add_platform_entries(struct pci_dev *dev)
-{
-}
+/* Return the index of the PCI controller for device PDEV. */
+#define pci_controller_num(PDEV)	(0)
 
 #endif /* _ASM_M68K_PCI_H */

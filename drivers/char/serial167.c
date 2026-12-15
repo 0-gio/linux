@@ -9,7 +9,7 @@
  * ==============================================================
  *
  * static char rcsid[] =
- * "$Revision: 1.36.1.4 $$Date: 1995/03/29 06:14:14 $";
+ * "$Revision: 1.1.1.1 $$Date: 2003/06/23 22:18:26 $";
  *
  *  linux/kernel/cyclades.c
  *
@@ -23,7 +23,14 @@
  *
  * This version does not support shared irq's.
  *
- * $Log: cyclades.c,v $
+ * This module exports the following rs232 io functions:
+ *   int cy_init(void);
+ *   int  cy_open(struct tty_struct *tty, struct file *filp);
+ *
+ * $Log: serial167.c,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:26  jharrell
+ * Imported kernel sources
+ *
  * Revision 1.36.1.4  1995/03/29  06:14:14  bentson
  * disambiguate between Cyclom-16Y and Cyclom-32Ye;
  *
@@ -39,11 +46,9 @@
  * - don't use the panic function in serial167_init
  * - do resource release on failure on serial167_init
  * - include missing restore_flags in mvme167_serial_console_setup
- *
- * Kars de Jong <jongk@linux-m68k.org> - 2004/09/06
- * - replace bottom half handler with task queue handler
  */
 
+#include <linux/config.h>
 #include <linux/errno.h>
 #include <linux/signal.h>
 #include <linux/sched.h>
@@ -60,12 +65,11 @@
 #include <linux/major.h>
 #include <linux/mm.h>
 #include <linux/console.h>
-#include <linux/module.h>
-#include <linux/bitops.h>
-#include <linux/tty_flip.h>
 
 #include <asm/system.h>
 #include <asm/io.h>
+#include <asm/segment.h>
+#include <asm/bitops.h>
 #include <asm/mvme16xhw.h>
 #include <asm/bootinfo.h>
 #include <asm/setup.h>
@@ -73,6 +77,7 @@
 #include <linux/types.h>
 #include <linux/kernel.h>
 
+#include <linux/version.h>
 #include <asm/uaccess.h>
 #include <linux/init.h>
 
@@ -86,13 +91,21 @@
 #undef  CYCLOM_16Y_HACK
 #define  CYCLOM_ENABLE_MONITORING
 
+#ifndef MIN
+#define MIN(a,b)	((a) < (b) ? (a) : (b))
+#endif
+
 #define WAKEUP_CHARS 256
 
 #define STD_COM_FLAGS (0)
 
 #define SERIAL_TYPE_NORMAL  1
+#define SERIAL_TYPE_CALLOUT 2
 
-static struct tty_driver *cy_serial_driver;
+
+DECLARE_TASK_QUEUE(tq_cyclades);
+
+struct tty_driver cy_serial_driver, cy_callout_driver;
 extern int serial_console;
 static struct cyclades_port *serial_console_info = NULL;
 static unsigned int serial_console_cflag = 0;
@@ -117,7 +130,26 @@ struct cyclades_port cy_port[] = {
         {-1 },      /* ttyS2 */
         {-1 },      /* ttyS3 */
 };
-#define NR_PORTS        ARRAY_SIZE(cy_port)
+#define NR_PORTS        (sizeof(cy_port)/sizeof(struct cyclades_port))
+
+static int serial_refcount;
+
+static struct tty_struct *serial_table[NR_PORTS];
+static struct termios *serial_termios[NR_PORTS];
+static struct termios *serial_termios_locked[NR_PORTS];
+
+
+/*
+ * tmp_buf is used as a temporary buffer by serial_write.  We need to
+ * lock it in case the copy_from_user blocks while swapping in a page,
+ * and some other program tries to do a serial write at the same time.
+ * Since the lock will only come under contention when the system is
+ * swapping and available memory is low, it makes sense to share one
+ * buffer across all the serial ports, since it significantly saves
+ * memory if large numbers of serial ports are open.
+ */
+static unsigned char *tmp_buf = 0;
+DECLARE_MUTEX(tmp_buf_sem);
 
 /*
  * This is used to look up the divisor speeds and the timeouts
@@ -208,30 +240,30 @@ void my_udelay (long us)
 }
 
 static inline int
-serial_paranoia_check(struct cyclades_port *info, char *name,
-		      const char *routine)
+serial_paranoia_check(struct cyclades_port *info,
+			dev_t device, const char *routine)
 {
 #ifdef SERIAL_PARANOIA_CHECK
     static const char *badmagic =
-	"Warning: bad magic number for serial struct (%s) in %s\n";
+	"Warning: bad magic number for serial struct (%d, %d) in %s\n";
     static const char *badinfo =
-	"Warning: null cyclades_port for (%s) in %s\n";
+	"Warning: null cyclades_port for (%d, %d) in %s\n";
     static const char *badrange =
-	"Warning: cyclades_port out of range for (%s) in %s\n";
+	"Warning: cyclades_port out of range for (%d, %d) in %s\n";
 
     if (!info) {
-	printk(badinfo, name, routine);
+	printk(badinfo, MAJOR(device), MINOR(device), routine);
 	return 1;
     }
 
     if( (long)info < (long)(&cy_port[0])
     || (long)(&cy_port[NR_PORTS]) < (long)info ){
-	printk(badrange, name, routine);
+	printk(badrange, MAJOR(device), MINOR(device), routine);
 	return 1;
     }
 
     if (info->magic != CYCLADES_MAGIC) {
-	printk(badmagic, name, routine);
+	printk(badmagic, MAJOR(device), MINOR(device), routine);
 	return 1;
     }
 #endif
@@ -245,18 +277,18 @@ serial_paranoia_check(struct cyclades_port *info, char *name,
 void
 SP(char *data){
   unsigned long flags;
-    local_irq_save(flags);
+    save_flags(flags); cli();
         console_print(data);
-    local_irq_restore(flags);
+    restore_flags(flags);
 }
 char scrn[2];
 void
 CP(char data){
   unsigned long flags;
-    local_irq_save(flags);
+    save_flags(flags); cli();
         scrn[0] = data;
         console_print(scrn);
-    local_irq_restore(flags);
+    restore_flags(flags);
 }/* CP */
 
 void CP1(int data) { (data<10)?  CP(data+'0'): CP(data+'A'-10); }/* CP1 */
@@ -276,7 +308,7 @@ write_cy_cmd(volatile u_char *base_addr, u_char cmd)
   unsigned long flags;
   volatile int  i;
 
-    local_irq_save(flags);
+    save_flags(flags); cli();
 	/* Check to see that the previous command has completed */
 	for(i = 0 ; i < 100 ; i++){
 	    if (base_addr[CyCCR] == 0){
@@ -287,13 +319,13 @@ write_cy_cmd(volatile u_char *base_addr, u_char cmd)
 	/* if the CCR never cleared, the previous command
 	    didn't finish within the "reasonable time" */
 	if ( i == 10 ) {
-	    local_irq_restore(flags);
+	    restore_flags(flags);
 	    return (-1);
 	}
 
 	/* Issue the new command */
 	base_addr[CyCCR] = cmd;
-    local_irq_restore(flags);
+    restore_flags(flags);
     return(0);
 } /* write_cy_cmd */
 
@@ -310,18 +342,18 @@ cy_stop(struct tty_struct *tty)
   unsigned long flags;
 
 #ifdef SERIAL_DEBUG_OTHER
-    printk("cy_stop %s\n", tty->name); /* */
+    printk("cy_stop ttyS%d\n", info->line); /* */
 #endif
 
-    if (serial_paranoia_check(info, tty->name, "cy_stop"))
+    if (serial_paranoia_check(info, tty->device, "cy_stop"))
 	return;
 	
     channel = info->line;
 
-    local_irq_save(flags);
+    save_flags(flags); cli();
         base_addr[CyCAR] = (u_char)(channel); /* index channel */
         base_addr[CyIER] &= ~(CyTxMpty|CyTxRdy);
-    local_irq_restore(flags);
+    restore_flags(flags);
 
     return;
 } /* cy_stop */
@@ -335,18 +367,18 @@ cy_start(struct tty_struct *tty)
   unsigned long flags;
 
 #ifdef SERIAL_DEBUG_OTHER
-    printk("cy_start %s\n", tty->name); /* */
+    printk("cy_start ttyS%d\n", info->line); /* */
 #endif
 
-    if (serial_paranoia_check(info, tty->name, "cy_start"))
+    if (serial_paranoia_check(info, tty->device, "cy_start"))
 	return;
 	
     channel = info->line;
 
-    local_irq_save(flags);
+    save_flags(flags); cli();
         base_addr[CyCAR] = (u_char)(channel);
         base_addr[CyIER] |= CyTxMpty;
-    local_irq_restore(flags);
+    restore_flags(flags);
 
     return;
 } /* cy_start */
@@ -362,7 +394,8 @@ static inline void
 cy_sched_event(struct cyclades_port *info, int event)
 {
     info->event |= 1 << event; /* remember what kind of event and who */
-    schedule_work(&info->tqueue);
+    queue_task(&info->tqueue, &tq_cyclades); /* it belongs to */
+    mark_bh(CYCLADES_BH);                       /* then trigger event */
 } /* cy_sched_event */
 
 
@@ -370,8 +403,8 @@ cy_sched_event(struct cyclades_port *info, int event)
    whenever the card wants its hand held--chars
    received, out buffer empty, modem change, etc.
  */
-static irqreturn_t
-cd2401_rxerr_interrupt(int irq, void *dev_id)
+static void
+cd2401_rxerr_interrupt(int irq, void *dev_id, struct pt_regs *fp)
 {
     struct tty_struct *tty;
     struct cyclades_port *info;
@@ -388,7 +421,7 @@ cd2401_rxerr_interrupt(int irq, void *dev_id)
     if ((err = base_addr[CyRISR]) & CyTIMEOUT) {
 	/* This is a receive timeout interrupt, ignore it */
 	base_addr[CyREOIR] = CyNOTRANS;
-	return IRQ_HANDLED;
+	return;
     }
 
     /* Read a byte of data if there is any - assume the error
@@ -402,58 +435,66 @@ cd2401_rxerr_interrupt(int irq, void *dev_id)
     /* if there is nowhere to put the data, discard it */
     if(info->tty == 0) {
 	base_addr[CyREOIR] = rfoc ? 0 : CyNOTRANS;
-	return IRQ_HANDLED;
+	return;
     }
     else { /* there is an open port for this data */
 	tty = info->tty;
 	if(err & info->ignore_status_mask){
 	    base_addr[CyREOIR] = rfoc ? 0 : CyNOTRANS;
-	    return IRQ_HANDLED;
+	    return;
 	}
-	if (tty_buffer_request_room(tty, 1) != 0){
+	if (tty->flip.count < TTY_FLIPBUF_SIZE){
+	    tty->flip.count++;
 	    if (err & info->read_status_mask){
 		if(err & CyBREAK){
-		    tty_insert_flip_char(tty, data, TTY_BREAK);
+		    *tty->flip.flag_buf_ptr++ = TTY_BREAK;
+		    *tty->flip.char_buf_ptr++ = data;
 		    if (info->flags & ASYNC_SAK){
 			do_SAK(tty);
 		    }
 		}else if(err & CyFRAME){
-		    tty_insert_flip_char(tty, data, TTY_FRAME);
+		    *tty->flip.flag_buf_ptr++ = TTY_FRAME;
+		    *tty->flip.char_buf_ptr++ = data;
 		}else if(err & CyPARITY){
-		    tty_insert_flip_char(tty, data, TTY_PARITY);
+		    *tty->flip.flag_buf_ptr++ = TTY_PARITY;
+		    *tty->flip.char_buf_ptr++ = data;
 		}else if(err & CyOVERRUN){
-		    tty_insert_flip_char(tty, 0, TTY_OVERRUN);
+		    *tty->flip.flag_buf_ptr++ = TTY_OVERRUN;
+		    *tty->flip.char_buf_ptr++ = 0;
 		    /*
 		       If the flip buffer itself is
 		       overflowing, we still loose
 		       the next incoming character.
 		     */
-		    if (tty_buffer_request_room(tty, 1) != 0){
-			tty_insert_flip_char(tty, data, TTY_FRAME);
+		    if(tty->flip.count < TTY_FLIPBUF_SIZE){
+			tty->flip.count++;
+			*tty->flip.flag_buf_ptr++ = TTY_NORMAL;
+			*tty->flip.char_buf_ptr++ = data;
 		    }
 		/* These two conditions may imply */
 		/* a normal read should be done. */
 		/* else if(data & CyTIMEOUT) */
 		/* else if(data & CySPECHAR) */
 		}else{
-		    tty_insert_flip_char(tty, 0, TTY_NORMAL);
+		    *tty->flip.flag_buf_ptr++ = 0;
+		    *tty->flip.char_buf_ptr++ = 0;
 		}
 	    }else{
-		tty_insert_flip_char(tty, data, TTY_NORMAL);
+		*tty->flip.flag_buf_ptr++ = 0;
+		*tty->flip.char_buf_ptr++ = 0;
 	    }
 	}else{
 	    /* there was a software buffer overrun
 	       and nothing could be done about it!!! */
 	}
     }
-    tty_schedule_flip(tty);
+    queue_task(&tty->flip.tqueue, &tq_timer);
     /* end of service */
     base_addr[CyREOIR] = rfoc ? 0 : CyNOTRANS;
-    return IRQ_HANDLED;
 } /* cy_rxerr_interrupt */
 
-static irqreturn_t
-cd2401_modem_interrupt(int irq, void *dev_id)
+static void
+cd2401_modem_interrupt(int irq, void *dev_id, struct pt_regs *fp)
 {
     struct cyclades_port *info;
     volatile unsigned char *base_addr = (unsigned char *)BASE_ADDR;
@@ -478,7 +519,8 @@ cd2401_modem_interrupt(int irq, void *dev_id)
 	    if(mdm_status & CyDCD){
 /* CP('!'); */
 		cy_sched_event(info, Cy_EVENT_OPEN_WAKEUP);
-	    } else {
+	    }else if(!((info->flags & ASYNC_CALLOUT_ACTIVE)
+		     &&(info->flags & ASYNC_CALLOUT_NOHUP))){
 /* CP('@'); */
 		cy_sched_event(info, Cy_EVENT_HANGUP);
 	    }
@@ -504,11 +546,10 @@ cd2401_modem_interrupt(int irq, void *dev_id)
 	}
     }
     base_addr[CyMEOIR] = 0;
-    return IRQ_HANDLED;
 } /* cy_modem_interrupt */
 
-static irqreturn_t
-cd2401_tx_interrupt(int irq, void *dev_id)
+static void
+cd2401_tx_interrupt(int irq, void *dev_id, struct pt_regs *fp)
 {
     struct cyclades_port *info;
     volatile unsigned char *base_addr = (unsigned char *)BASE_ADDR;
@@ -531,7 +572,7 @@ cd2401_tx_interrupt(int irq, void *dev_id)
     if( (channel < 0) || (NR_PORTS <= channel) ){
 	base_addr[CyIER] &= ~(CyTxMpty|CyTxRdy);
 	base_addr[CyTEOIR] = CyNOTRANS;
-	return IRQ_HANDLED;
+	return;
     }
     info->last_active = jiffies;
     if(info->tty == 0){
@@ -540,7 +581,7 @@ cd2401_tx_interrupt(int irq, void *dev_id)
 	    cy_sched_event(info, Cy_EVENT_WRITE_WAKEUP);
         }
 	base_addr[CyTEOIR] = CyNOTRANS;
-	return IRQ_HANDLED;
+	return;
     }
 
     /* load the on-chip space available for outbound data */
@@ -624,11 +665,10 @@ cd2401_tx_interrupt(int irq, void *dev_id)
 	cy_sched_event(info, Cy_EVENT_WRITE_WAKEUP);
     }
     base_addr[CyTEOIR] = (char_count != saved_cnt) ? 0 : CyNOTRANS;
-    return IRQ_HANDLED;
 } /* cy_tx_interrupt */
 
-static irqreturn_t
-cd2401_rx_interrupt(int irq, void *dev_id)
+static void
+cd2401_rx_interrupt(int irq, void *dev_id, struct pt_regs *fp)
 {
     struct tty_struct *tty;
     struct cyclades_port *info;
@@ -637,7 +677,6 @@ cd2401_rx_interrupt(int irq, void *dev_id)
     char data;
     int char_count;
     int save_cnt;
-    int len;
 
     /* determine the channel and change to that context */
     channel = (u_short ) (base_addr[CyLICR] >> 2);
@@ -670,26 +709,29 @@ cd2401_rx_interrupt(int irq, void *dev_id)
 	    info->mon.char_max = char_count;
 	info->mon.char_last = char_count;
 #endif
-	len = tty_buffer_request_room(tty, char_count);
-	while(len--){
+	while(char_count--){
 	    data = base_addr[CyRDR];
-	    tty_insert_flip_char(tty, data, TTY_NORMAL);
+	    if (tty->flip.count >= TTY_FLIPBUF_SIZE){
+		continue;
+	    }
+	    tty->flip.count++;
+	    *tty->flip.flag_buf_ptr++ = TTY_NORMAL;
+	    *tty->flip.char_buf_ptr++ = data;
 #ifdef CYCLOM_16Y_HACK
 	    udelay(10L);
 #endif
         }
-	tty_schedule_flip(tty);
+	queue_task(&tty->flip.tqueue, &tq_timer);
     }
     /* end of service */
     base_addr[CyREOIR] = save_cnt ? 0 : CyNOTRANS;
-    return IRQ_HANDLED;
 } /* cy_rx_interrupt */
 
 /*
  * This routine is used to handle the "bottom half" processing for the
  * serial driver, known also the "software interrupt" processing.
  * This processing is done at the kernel interrupt level, after the
- * cy#/_interrupt() has returned, BUT WITH INTERRUPTS TURNED ON.  This
+ * cy_interrupt() has returned, BUT WITH INTERRUPTS TURNED ON.  This
  * is where time-consuming activities which can not be done in the
  * interrupt driver proper are done; the interrupt driver schedules
  * them using cy_sched_event(), and they get done here.
@@ -697,7 +739,9 @@ cd2401_rx_interrupt(int irq, void *dev_id)
  * This is done through one level of indirection--the task queue.
  * When a hardware interrupt service routine wants service by the
  * driver's bottom half, it enqueues the appropriate tq_struct (one
- * per port) to the keventd work queue and sets a request flag
+ * per port) to the tq_cyclades work queue and sets a request flag
+ * via mark_bh for processing that queue.  When the time is right,
+ * do_cyclades_bh is called (because of the mark_bh) and it requests
  * that the work queue be processed.
  *
  * Although this may seem unwieldy, it gives the system a way to
@@ -705,6 +749,12 @@ cd2401_rx_interrupt(int irq, void *dev_id)
  * structure) to the bottom half of the driver.  Previous kernels
  * had to poll every port to see if that port needed servicing.
  */
+static void
+do_cyclades_bh(void)
+{
+    run_task_queue(&tq_cyclades);
+} /* do_cyclades_bh */
+
 static void
 do_softint(void *private_)
 {
@@ -718,13 +768,18 @@ do_softint(void *private_)
     if (test_and_clear_bit(Cy_EVENT_HANGUP, &info->event)) {
 	tty_hangup(info->tty);
 	wake_up_interruptible(&info->open_wait);
-	info->flags &= ~ASYNC_NORMAL_ACTIVE;
+	info->flags &= ~(ASYNC_NORMAL_ACTIVE|
+			     ASYNC_CALLOUT_ACTIVE);
     }
     if (test_and_clear_bit(Cy_EVENT_OPEN_WAKEUP, &info->event)) {
 	wake_up_interruptible(&info->open_wait);
     }
     if (test_and_clear_bit(Cy_EVENT_WRITE_WAKEUP, &info->event)) {
-    	tty_wakeup(tty);
+	if((tty->flags & (1<< TTY_DO_WRITE_WAKEUP))
+	&& tty->ldisc.write_wakeup){
+	    (tty->ldisc.write_wakeup)(tty);
+	}
+	wake_up_interruptible(&tty->write_wait);
     }
 } /* do_softint */
 
@@ -750,7 +805,7 @@ startup(struct cyclades_port * info)
 	return 0;
     }
     if (!info->xmit_buf){
-	info->xmit_buf = (unsigned char *) get_zeroed_page (GFP_KERNEL);
+	info->xmit_buf = (unsigned char *) get_free_page (GFP_KERNEL);
 	if (!info->xmit_buf){
 	    return -ENOMEM;
 	}
@@ -764,7 +819,7 @@ startup(struct cyclades_port * info)
     printk("startup channel %d\n", channel);
 #endif
 
-    local_irq_save(flags);
+    save_flags(flags); cli();
 	base_addr[CyCAR] = (u_char)channel;
 	write_cy_cmd(base_addr,CyENB_RCVR|CyENB_XMTR);
 
@@ -786,7 +841,7 @@ startup(struct cyclades_port * info)
 	}
 	info->xmit_cnt = info->xmit_head = info->xmit_tail = 0;
 
-    local_irq_restore(flags);
+    restore_flags(flags);
 
 #ifdef SERIAL_DEBUG_OPEN
     printk(" done\n");
@@ -802,10 +857,10 @@ start_xmit( struct cyclades_port *info )
   int channel;
 
     channel = info->line;
-    local_irq_save(flags);
+    save_flags(flags); cli();
 	base_addr[CyCAR] = channel;
 	base_addr[CyIER] |= CyTxMpty;
-    local_irq_restore(flags);
+    restore_flags(flags);
 } /* start_xmit */
 
 /*
@@ -836,10 +891,10 @@ shutdown(struct cyclades_port * info)
        Other choices are to delay some fixed interval
        or schedule some later processing.
      */
-    local_irq_save(flags);
+    save_flags(flags); cli();
 	if (info->xmit_buf){
 	    free_page((unsigned long) info->xmit_buf);
-	    info->xmit_buf = NULL;
+	    info->xmit_buf = 0;
 	}
 
 	base_addr[CyCAR] = (u_char)channel;
@@ -860,7 +915,7 @@ shutdown(struct cyclades_port * info)
 	    set_bit(TTY_IO_ERROR, &info->tty->flags);
 	}
 	info->flags &= ~ASYNC_INITIALIZED;
-    local_irq_restore(flags);
+    restore_flags(flags);
 
 #ifdef SERIAL_DEBUG_OPEN
     printk(" done\n");
@@ -1027,7 +1082,7 @@ config_setup(struct cyclades_port * info)
 
     channel = info->line;
 
-    local_irq_save(flags);
+    save_flags(flags); cli();
 	base_addr[CyCAR] = (u_char)channel;
 
 	/* CyCMR set once only in mvme167_init_serial() */
@@ -1107,7 +1162,7 @@ config_setup(struct cyclades_port * info)
 	    clear_bit(TTY_IO_ERROR, &info->tty->flags);
 	}
 
-    local_irq_restore(flags);
+    restore_flags(flags);
 
 } /* config_setup */
 
@@ -1119,25 +1174,25 @@ cy_put_char(struct tty_struct *tty, unsigned char ch)
   unsigned long flags;
 
 #ifdef SERIAL_DEBUG_IO
-    printk("cy_put_char %s(0x%02x)\n", tty->name, ch);
+    printk("cy_put_char ttyS%d(0x%02x)\n", info->line, ch);
 #endif
 
-    if (serial_paranoia_check(info, tty->name, "cy_put_char"))
+    if (serial_paranoia_check(info, tty->device, "cy_put_char"))
 	return;
 
-    if (!info->xmit_buf)
+    if (!tty || !info->xmit_buf)
 	return;
 
-    local_irq_save(flags);
+    save_flags(flags); cli();
 	if (info->xmit_cnt >= PAGE_SIZE - 1) {
-	    local_irq_restore(flags);
+	    restore_flags(flags);
 	    return;
 	}
 
 	info->xmit_buf[info->xmit_head++] = ch;
 	info->xmit_head &= PAGE_SIZE - 1;
 	info->xmit_cnt++;
-    local_irq_restore(flags);
+    restore_flags(flags);
 } /* cy_put_char */
 
 
@@ -1150,10 +1205,10 @@ cy_flush_chars(struct tty_struct *tty)
   int channel;
 				
 #ifdef SERIAL_DEBUG_IO
-    printk("cy_flush_chars %s\n", tty->name); /* */
+    printk("cy_flush_chars ttyS%d\n", info->line); /* */
 #endif
 
-    if (serial_paranoia_check(info, tty->name, "cy_flush_chars"))
+    if (serial_paranoia_check(info, tty->device, "cy_flush_chars"))
 	return;
 
     if (info->xmit_cnt <= 0 || tty->stopped
@@ -1162,10 +1217,10 @@ cy_flush_chars(struct tty_struct *tty)
 
     channel = info->line;
 
-    local_irq_save(flags);
+    save_flags(flags); cli();
 	base_addr[CyCAR] = channel;
 	base_addr[CyIER] |= CyTxMpty;
-    local_irq_restore(flags);
+    restore_flags(flags);
 } /* cy_flush_chars */
 
 
@@ -1176,7 +1231,7 @@ cy_flush_chars(struct tty_struct *tty)
     port is already active, there is no need to kick it.
  */
 static int
-cy_write(struct tty_struct * tty,
+cy_write(struct tty_struct * tty, int from_user,
            const unsigned char *buf, int count)
 {
   struct cyclades_port *info = (struct cyclades_port *)tty->driver_data;
@@ -1184,34 +1239,64 @@ cy_write(struct tty_struct * tty,
   int c, total = 0;
 
 #ifdef SERIAL_DEBUG_IO
-    printk("cy_write %s\n", tty->name); /* */
+    printk("cy_write ttyS%d\n", info->line); /* */
 #endif
 
-    if (serial_paranoia_check(info, tty->name, "cy_write")){
+    if (serial_paranoia_check(info, tty->device, "cy_write")){
 	return 0;
     }
 	
-    if (!info->xmit_buf){
+    if (!tty || !info->xmit_buf || !tmp_buf){
         return 0;
     }
 
-    while (1) {
-	    local_irq_save(flags);
-	    c = min_t(int, count, min(SERIAL_XMIT_SIZE - info->xmit_cnt - 1,
-				      SERIAL_XMIT_SIZE - info->xmit_head));
-	    if (c <= 0) {
-		    local_irq_restore(flags);
-		    break;
+    if (from_user) {
+	    down(&tmp_buf_sem);
+	    while (1) {
+		    c = MIN(count, MIN(SERIAL_XMIT_SIZE - info->xmit_cnt - 1,
+				       SERIAL_XMIT_SIZE - info->xmit_head));
+		    if (c <= 0)
+			    break;
+
+		    c -= copy_from_user(tmp_buf, buf, c);
+		    if (!c) {
+			    if (!total)
+				    total = -EFAULT;
+			    break;
+		    }
+
+		    cli();
+		    c = MIN(c, MIN(SERIAL_XMIT_SIZE - info->xmit_cnt - 1,
+				   SERIAL_XMIT_SIZE - info->xmit_head));
+		    memcpy(info->xmit_buf + info->xmit_head, tmp_buf, c);
+		    info->xmit_head = (info->xmit_head + c) & (SERIAL_XMIT_SIZE-1);
+		    info->xmit_cnt += c;
+		    restore_flags(flags);
+
+		    buf += c;
+		    count -= c;
+		    total += c;
 	    }
+	    up(&tmp_buf_sem);
+    } else {
+	    while (1) {
+		    cli();
+		    c = MIN(count, MIN(SERIAL_XMIT_SIZE - info->xmit_cnt - 1,
+				       SERIAL_XMIT_SIZE - info->xmit_head));
+		    if (c <= 0) {
+			    restore_flags(flags);
+			    break;
+		    }
 
-	    memcpy(info->xmit_buf + info->xmit_head, buf, c);
-	    info->xmit_head = (info->xmit_head + c) & (SERIAL_XMIT_SIZE-1);
-	    info->xmit_cnt += c;
-	    local_irq_restore(flags);
+		    memcpy(info->xmit_buf + info->xmit_head, buf, c);
+		    info->xmit_head = (info->xmit_head + c) & (SERIAL_XMIT_SIZE-1);
+		    info->xmit_cnt += c;
+		    restore_flags(flags);
 
-	    buf += c;
-	    count -= c;
-	    total += c;
+		    buf += c;
+		    count -= c;
+		    total += c;
+	    }
     }
 
     if (info->xmit_cnt
@@ -1230,10 +1315,10 @@ cy_write_room(struct tty_struct *tty)
   int	ret;
 				
 #ifdef SERIAL_DEBUG_IO
-    printk("cy_write_room %s\n", tty->name); /* */
+    printk("cy_write_room ttyS%d\n", info->line); /* */
 #endif
 
-    if (serial_paranoia_check(info, tty->name, "cy_write_room"))
+    if (serial_paranoia_check(info, tty->device, "cy_write_room"))
 	return 0;
     ret = PAGE_SIZE - info->xmit_cnt - 1;
     if (ret < 0)
@@ -1248,10 +1333,10 @@ cy_chars_in_buffer(struct tty_struct *tty)
   struct cyclades_port *info = (struct cyclades_port *)tty->driver_data;
 				
 #ifdef SERIAL_DEBUG_IO
-    printk("cy_chars_in_buffer %s %d\n", tty->name, info->xmit_cnt); /* */
+    printk("cy_chars_in_buffer ttyS%d %d\n", info->line, info->xmit_cnt); /* */
 #endif
 
-    if (serial_paranoia_check(info, tty->name, "cy_chars_in_buffer"))
+    if (serial_paranoia_check(info, tty->device, "cy_chars_in_buffer"))
 	return 0;
 
     return info->xmit_cnt;
@@ -1265,15 +1350,18 @@ cy_flush_buffer(struct tty_struct *tty)
   unsigned long flags;
 				
 #ifdef SERIAL_DEBUG_IO
-    printk("cy_flush_buffer %s\n", tty->name); /* */
+    printk("cy_flush_buffer ttyS%d\n", info->line); /* */
 #endif
 
-    if (serial_paranoia_check(info, tty->name, "cy_flush_buffer"))
+    if (serial_paranoia_check(info, tty->device, "cy_flush_buffer"))
 	return;
-    local_irq_save(flags);
+    save_flags(flags); cli();
 	info->xmit_cnt = info->xmit_head = info->xmit_tail = 0;
-    local_irq_restore(flags);
-    tty_wakeup(tty);
+    restore_flags(flags);
+    wake_up_interruptible(&tty->write_wait);
+    if ((tty->flags & (1 << TTY_DO_WRITE_WAKEUP))
+    && tty->ldisc.write_wakeup)
+	(tty->ldisc.write_wakeup)(tty);
 } /* cy_flush_buffer */
 
 
@@ -1292,12 +1380,12 @@ cy_throttle(struct tty_struct * tty)
 #ifdef SERIAL_DEBUG_THROTTLE
   char buf[64];
 	
-    printk("throttle %s: %d....\n", tty_name(tty, buf),
+    printk("throttle %s: %d....\n", _tty_name(tty, buf),
 	   tty->ldisc.chars_in_buffer(tty));
-    printk("cy_throttle %s\n", tty->name);
+    printk("cy_throttle ttyS%d\n", info->line);
 #endif
 
-    if (serial_paranoia_check(info, tty->name, "cy_nthrottle")){
+    if (serial_paranoia_check(info, tty->device, "cy_nthrottle")){
 	    return;
     }
 
@@ -1308,10 +1396,10 @@ cy_throttle(struct tty_struct * tty)
 
     channel = info->line;
 
-    local_irq_save(flags);
+    save_flags(flags); cli();
 	base_addr[CyCAR] = (u_char)channel;
 	base_addr[CyMSVR1] = 0;
-    local_irq_restore(flags);
+    restore_flags(flags);
 
     return;
 } /* cy_throttle */
@@ -1328,12 +1416,12 @@ cy_unthrottle(struct tty_struct * tty)
 #ifdef SERIAL_DEBUG_THROTTLE
   char buf[64];
 	
-    printk("throttle %s: %d....\n", tty_name(tty, buf),
+    printk("throttle %s: %d....\n", _tty_name(tty, buf),
 	   tty->ldisc.chars_in_buffer(tty));
-    printk("cy_unthrottle %s\n", tty->name);
+    printk("cy_unthrottle ttyS%d\n", info->line);
 #endif
 
-    if (serial_paranoia_check(info, tty->name, "cy_nthrottle")){
+    if (serial_paranoia_check(info, tty->device, "cy_nthrottle")){
 	    return;
     }
 
@@ -1344,17 +1432,17 @@ cy_unthrottle(struct tty_struct * tty)
 
     channel = info->line;
 
-    local_irq_save(flags);
+    save_flags(flags); cli();
 	base_addr[CyCAR] = (u_char)channel;
 	base_addr[CyMSVR1] = CyRTS;
-    local_irq_restore(flags);
+    restore_flags(flags);
 
     return;
 } /* cy_unthrottle */
 
 static int
 get_serial_info(struct cyclades_port * info,
-                           struct serial_struct __user * retinfo)
+                           struct serial_struct * retinfo)
 {
   struct serial_struct tmp;
 
@@ -1376,7 +1464,7 @@ get_serial_info(struct cyclades_port * info,
 
 static int
 set_serial_info(struct cyclades_port * info,
-                           struct serial_struct __user * new_info)
+                           struct serial_struct * new_info)
 {
   struct serial_struct new_serial;
   struct cyclades_port old_info;
@@ -1388,7 +1476,7 @@ set_serial_info(struct cyclades_port * info,
 	    return -EFAULT;
     old_info = *info;
 
-    if (!capable(CAP_SYS_ADMIN)) {
+    if (!suser()) {
 	    if ((new_serial.close_delay != info->close_delay) ||
 		((new_serial.flags & ASYNC_FLAGS & ~ASYNC_USR_MASK) !=
 		 (info->flags & ASYNC_FLAGS & ~ASYNC_USR_MASK)))
@@ -1419,47 +1507,52 @@ check_and_exit:
 } /* set_serial_info */
 
 static int
-cy_tiocmget(struct tty_struct *tty, struct file *file)
+get_modem_info(struct cyclades_port * info, unsigned int *value)
 {
-  struct cyclades_port * info = (struct cyclades_port *)tty->driver_data;
   int channel;
   volatile unsigned char *base_addr = (u_char *)BASE_ADDR;
   unsigned long flags;
   unsigned char status;
+  unsigned int result;
 
     channel = info->line;
 
-    local_irq_save(flags);
+    save_flags(flags); cli();
         base_addr[CyCAR] = (u_char)channel;
         status = base_addr[CyMSVR1] | base_addr[CyMSVR2];
-    local_irq_restore(flags);
+    restore_flags(flags);
 
-    return    ((status  & CyRTS) ? TIOCM_RTS : 0)
+    result =  ((status  & CyRTS) ? TIOCM_RTS : 0)
             | ((status  & CyDTR) ? TIOCM_DTR : 0)
             | ((status  & CyDCD) ? TIOCM_CAR : 0)
             | ((status  & CyDSR) ? TIOCM_DSR : 0)
             | ((status  & CyCTS) ? TIOCM_CTS : 0);
-} /* cy_tiocmget */
+    return put_user(result,(unsigned int *) value);
+} /* get_modem_info */
 
 static int
-cy_tiocmset(struct tty_struct *tty, struct file *file,
-	    unsigned int set, unsigned int clear)
+set_modem_info(struct cyclades_port * info, unsigned int cmd,
+                          unsigned int *value)
 {
-  struct cyclades_port * info = (struct cyclades_port *)tty->driver_data;
   int channel;
   volatile unsigned char *base_addr = (u_char *)BASE_ADDR;
   unsigned long flags;
+  unsigned int arg;
 	  
+    if (get_user(arg, (unsigned long *) value))
+	return -EFAULT;
     channel = info->line;
 
-	if (set & TIOCM_RTS){
-	    local_irq_save(flags);
+    switch (cmd) {
+    case TIOCMBIS:
+	if (arg & TIOCM_RTS){
+	    save_flags(flags); cli();
 		base_addr[CyCAR] = (u_char)channel;
 		base_addr[CyMSVR1] = CyRTS;
-	    local_irq_restore(flags);
+	    restore_flags(flags);
 	}
-	if (set & TIOCM_DTR){
-	    local_irq_save(flags);
+	if (arg & TIOCM_DTR){
+	    save_flags(flags); cli();
 	    base_addr[CyCAR] = (u_char)channel;
 /* CP('S');CP('2'); */
 	    base_addr[CyMSVR2] = CyDTR;
@@ -1467,17 +1560,18 @@ cy_tiocmset(struct tty_struct *tty, struct file *file,
             printk("cyc: %d: raising DTR\n", __LINE__);
             printk("     status: 0x%x, 0x%x\n", base_addr[CyMSVR1], base_addr[CyMSVR2]);
 #endif
-	    local_irq_restore(flags);
+	    restore_flags(flags);
 	}
-
-	if (clear & TIOCM_RTS){
-	    local_irq_save(flags);
+	break;
+    case TIOCMBIC:
+	if (arg & TIOCM_RTS){
+	    save_flags(flags); cli();
 		base_addr[CyCAR] = (u_char)channel;
 		base_addr[CyMSVR1] = 0;
-	    local_irq_restore(flags);
+	    restore_flags(flags);
 	}
-	if (clear & TIOCM_DTR){
-	    local_irq_save(flags);
+	if (arg & TIOCM_DTR){
+	    save_flags(flags); cli();
 	    base_addr[CyCAR] = (u_char)channel;
 /* CP('C');CP('2'); */
 	    base_addr[CyMSVR2] = 0;
@@ -1485,9 +1579,46 @@ cy_tiocmset(struct tty_struct *tty, struct file *file,
             printk("cyc: %d: dropping DTR\n", __LINE__);
             printk("     status: 0x%x, 0x%x\n", base_addr[CyMSVR1], base_addr[CyMSVR2]);
 #endif
-	    local_irq_restore(flags);
+	    restore_flags(flags);
 	}
-
+	break;
+    case TIOCMSET:
+	if (arg & TIOCM_RTS){
+	    save_flags(flags); cli();
+		base_addr[CyCAR] = (u_char)channel;
+		base_addr[CyMSVR1] = CyRTS;
+	    restore_flags(flags);
+	}else{
+	    save_flags(flags); cli();
+		base_addr[CyCAR] = (u_char)channel;
+		base_addr[CyMSVR1] = 0;
+	    restore_flags(flags);
+	}
+	if (arg & TIOCM_DTR){
+	    save_flags(flags); cli();
+	    base_addr[CyCAR] = (u_char)channel;
+/* CP('S');CP('3'); */
+	    base_addr[CyMSVR2] = CyDTR;
+#ifdef SERIAL_DEBUG_DTR
+            printk("cyc: %d: raising DTR\n", __LINE__);
+            printk("     status: 0x%x, 0x%x\n", base_addr[CyMSVR1], base_addr[CyMSVR2]);
+#endif
+	    restore_flags(flags);
+	}else{
+	    save_flags(flags); cli();
+	    base_addr[CyCAR] = (u_char)channel;
+/* CP('C');CP('3'); */
+	    base_addr[CyMSVR2] = 0;
+#ifdef SERIAL_DEBUG_DTR
+            printk("cyc: %d: dropping DTR\n", __LINE__);
+            printk("     status: 0x%x, 0x%x\n", base_addr[CyMSVR1], base_addr[CyMSVR2]);
+#endif
+	    restore_flags(flags);
+	}
+	break;
+    default:
+		return -EINVAL;
+        }
     return 0;
 } /* set_modem_info */
 
@@ -1503,7 +1634,7 @@ send_break( struct cyclades_port * info, int duration)
 } /* send_break */
 
 static int
-get_mon_info(struct cyclades_port * info, struct cyclades_monitor __user * mon)
+get_mon_info(struct cyclades_port * info, struct cyclades_monitor * mon)
 {
 
    if (copy_to_user(mon, &info->mon, sizeof(struct cyclades_monitor)))
@@ -1516,7 +1647,7 @@ get_mon_info(struct cyclades_port * info, struct cyclades_monitor __user * mon)
 }
 
 static int
-set_threshold(struct cyclades_port * info, unsigned long __user *arg)
+set_threshold(struct cyclades_port * info, unsigned long *arg)
 {
    volatile unsigned char *base_addr = (u_char *)BASE_ADDR;
    unsigned long value;
@@ -1533,7 +1664,7 @@ set_threshold(struct cyclades_port * info, unsigned long __user *arg)
 }
 
 static int
-get_threshold(struct cyclades_port * info, unsigned long __user *value)
+get_threshold(struct cyclades_port * info, unsigned long *value)
 {
    volatile unsigned char *base_addr = (u_char *)BASE_ADDR;
    int channel;
@@ -1546,7 +1677,7 @@ get_threshold(struct cyclades_port * info, unsigned long __user *value)
 }
 
 static int
-set_default_threshold(struct cyclades_port * info, unsigned long __user *arg)
+set_default_threshold(struct cyclades_port * info, unsigned long *arg)
 {
    unsigned long value;
 
@@ -1558,13 +1689,13 @@ set_default_threshold(struct cyclades_port * info, unsigned long __user *arg)
 }
 
 static int
-get_default_threshold(struct cyclades_port * info, unsigned long __user *value)
+get_default_threshold(struct cyclades_port * info, unsigned long *value)
 {
    return put_user(info->default_threshold,value);
 }
 
 static int
-set_timeout(struct cyclades_port * info, unsigned long __user *arg)
+set_timeout(struct cyclades_port * info, unsigned long *arg)
 {
    volatile unsigned char *base_addr = (u_char *)BASE_ADDR;
    int channel;
@@ -1581,7 +1712,7 @@ set_timeout(struct cyclades_port * info, unsigned long __user *arg)
 }
 
 static int
-get_timeout(struct cyclades_port * info, unsigned long __user *value)
+get_timeout(struct cyclades_port * info, unsigned long *value)
 {
    volatile unsigned char *base_addr = (u_char *)BASE_ADDR;
    int channel;
@@ -1601,7 +1732,7 @@ set_default_timeout(struct cyclades_port * info, unsigned long value)
 }
 
 static int
-get_default_timeout(struct cyclades_port * info, unsigned long __user *value)
+get_default_timeout(struct cyclades_port * info, unsigned long *value)
 {
    return put_user(info->default_timeout,value);
 }
@@ -1613,36 +1744,35 @@ cy_ioctl(struct tty_struct *tty, struct file * file,
   unsigned long val;
   struct cyclades_port * info = (struct cyclades_port *)tty->driver_data;
   int ret_val = 0;
-  void __user *argp = (void __user *)arg;
 
 #ifdef SERIAL_DEBUG_OTHER
-    printk("cy_ioctl %s, cmd = %x arg = %lx\n", tty->name, cmd, arg); /* */
+    printk("cy_ioctl ttyS%d, cmd = %x arg = %lx\n", info->line, cmd, arg); /* */
 #endif
 
     switch (cmd) {
         case CYGETMON:
-            ret_val = get_mon_info(info, argp);
+            ret_val = get_mon_info(info, (struct cyclades_monitor *)arg);
 	    break;
         case CYGETTHRESH:
-	    ret_val = get_threshold(info, argp);
+	    ret_val = get_threshold(info, (unsigned long *)arg);
  	    break;
         case CYSETTHRESH:
-            ret_val = set_threshold(info, argp);
+            ret_val = set_threshold(info, (unsigned long *)arg);
 	    break;
         case CYGETDEFTHRESH:
-	    ret_val = get_default_threshold(info, argp);
+	    ret_val = get_default_threshold(info, (unsigned long *)arg);
  	    break;
         case CYSETDEFTHRESH:
-            ret_val = set_default_threshold(info, argp);
+            ret_val = set_default_threshold(info, (unsigned long *)arg);
 	    break;
         case CYGETTIMEOUT:
-	    ret_val = get_timeout(info, argp);
+	    ret_val = get_timeout(info, (unsigned long *)arg);
  	    break;
         case CYSETTIMEOUT:
-            ret_val = set_timeout(info, argp);
+            ret_val = set_timeout(info, (unsigned long *)arg);
 	    break;
         case CYGETDEFTIMEOUT:
-	    ret_val = get_default_timeout(info, argp);
+	    ret_val = get_default_timeout(info, (unsigned long *)arg);
  	    break;
         case CYSETDEFTIMEOUT:
             ret_val = set_default_timeout(info, (unsigned long)arg);
@@ -1662,23 +1792,32 @@ cy_ioctl(struct tty_struct *tty, struct file * file,
             tty_wait_until_sent(tty,0);
             send_break(info, arg ? arg*(HZ/10) : HZ/4);
             break;
+        case TIOCMBIS:
+        case TIOCMBIC:
+        case TIOCMSET:
+            ret_val = set_modem_info(info, cmd, (unsigned int *) arg);
+            break;
 
 /* The following commands are incompletely implemented!!! */
         case TIOCGSOFTCAR:
-            ret_val = put_user(C_CLOCAL(tty) ? 1 : 0, (unsigned long __user *) argp);
+            ret_val = put_user(C_CLOCAL(tty) ? 1 : 0, (unsigned long *) arg);
             break;
         case TIOCSSOFTCAR:
-            ret_val = get_user(val, (unsigned long __user *) argp);
+            ret_val = get_user(val, (unsigned long *) arg);
 	    if (ret_val)
 		    break;
             tty->termios->c_cflag =
                     ((tty->termios->c_cflag & ~CLOCAL) | (val ? CLOCAL : 0));
             break;
+        case TIOCMGET:
+            ret_val = get_modem_info(info, (unsigned int *) arg);
+            break;
         case TIOCGSERIAL:
-            ret_val = get_serial_info(info, argp);
+            ret_val = get_serial_info(info, (struct serial_struct *) arg);
             break;
         case TIOCSSERIAL:
-            ret_val = set_serial_info(info, argp);
+            ret_val = set_serial_info(info,
+                                   (struct serial_struct *) arg);
             break;
         default:
 	    ret_val = -ENOIOCTLCMD;
@@ -1700,7 +1839,7 @@ cy_set_termios(struct tty_struct *tty, struct termios * old_termios)
   struct cyclades_port *info = (struct cyclades_port *)tty->driver_data;
 
 #ifdef SERIAL_DEBUG_OTHER
-    printk("cy_set_termios %s\n", tty->name);
+    printk("cy_set_termios ttyS%d\n", info->line);
 #endif
 
     if (tty->termios->c_cflag == old_termios->c_cflag)
@@ -1729,15 +1868,15 @@ cy_close(struct tty_struct * tty, struct file * filp)
 
 /* CP('C'); */
 #ifdef SERIAL_DEBUG_OTHER
-    printk("cy_close %s\n", tty->name);
+    printk("cy_close ttyS%d\n", info->line);
 #endif
 
     if (!info
-    || serial_paranoia_check(info, tty->name, "cy_close")){
+    || serial_paranoia_check(info, tty->device, "cy_close")){
         return;
     }
 #ifdef SERIAL_DEBUG_OPEN
-    printk("cy_close %s, count = %d\n", tty->name, info->count);
+    printk("cy_close ttyS%d, count = %d\n", info->line, info->count);
 #endif
 
     if ((tty->count == 1) && (info->count != 1)) {
@@ -1766,21 +1905,40 @@ cy_close(struct tty_struct * tty, struct file * filp)
     if (info->count)
 	return;
     info->flags |= ASYNC_CLOSING;
+    /*
+     * Save the termios structure, since this port may have
+     * separate termios for callout and dialin.
+     */
+    if (info->flags & ASYNC_NORMAL_ACTIVE)
+	info->normal_termios = *tty->termios;
+    if (info->flags & ASYNC_CALLOUT_ACTIVE)
+	info->callout_termios = *tty->termios;
     if (info->flags & ASYNC_INITIALIZED)
 	tty_wait_until_sent(tty, 3000); /* 30 seconds timeout */
     shutdown(info);
-    if (tty->driver->flush_buffer)
-	tty->driver->flush_buffer(tty);
-    tty_ldisc_flush(tty);
+    if (tty->driver.flush_buffer)
+	tty->driver.flush_buffer(tty);
+    if (tty->ldisc.flush_buffer)
+	tty->ldisc.flush_buffer(tty);
     info->event = 0;
-    info->tty = NULL;
+    info->tty = 0;
+    if (tty->ldisc.num != ldiscs[N_TTY].num) {
+	if (tty->ldisc.close)
+	    (tty->ldisc.close)(tty);
+	tty->ldisc = ldiscs[N_TTY];
+	tty->termios->c_line = N_TTY;
+	if (tty->ldisc.open)
+	    (tty->ldisc.open)(tty);
+    }
     if (info->blocked_open) {
 	if (info->close_delay) {
-	    msleep_interruptible(jiffies_to_msecs(info->close_delay));
+	    current->state = TASK_INTERRUPTIBLE;
+	    schedule_timeout(info->close_delay);
 	}
 	wake_up_interruptible(&info->open_wait);
     }
-    info->flags &= ~(ASYNC_NORMAL_ACTIVE|ASYNC_CLOSING);
+    info->flags &= ~(ASYNC_NORMAL_ACTIVE|ASYNC_CALLOUT_ACTIVE|
+		     ASYNC_CLOSING);
     wake_up_interruptible(&info->close_wait);
 
 #ifdef SERIAL_DEBUG_OTHER
@@ -1799,10 +1957,10 @@ cy_hangup(struct tty_struct *tty)
   struct cyclades_port * info = (struct cyclades_port *)tty->driver_data;
 	
 #ifdef SERIAL_DEBUG_OTHER
-    printk("cy_hangup %s\n", tty->name); /* */
+    printk("cy_hangup ttyS%d\n", info->line); /* */
 #endif
 
-    if (serial_paranoia_check(info, tty->name, "cy_hangup"))
+    if (serial_paranoia_check(info, tty->device, "cy_hangup"))
 	return;
     
     shutdown(info);
@@ -1814,7 +1972,7 @@ cy_hangup(struct tty_struct *tty)
 #endif
     info->tty = 0;
 #endif
-    info->flags &= ~ASYNC_NORMAL_ACTIVE;
+    info->flags &= ~(ASYNC_NORMAL_ACTIVE|ASYNC_CALLOUT_ACTIVE);
     wake_up_interruptible(&info->open_wait);
 } /* cy_hangup */
 
@@ -1850,10 +2008,35 @@ block_til_ready(struct tty_struct *tty, struct file * filp,
     }
 
     /*
+     * If this is a callout device, then just make sure the normal
+     * device isn't being used.
+     */
+    if (tty->driver.subtype == SERIAL_TYPE_CALLOUT) {
+	if (info->flags & ASYNC_NORMAL_ACTIVE){
+	    return -EBUSY;
+	}
+	if ((info->flags & ASYNC_CALLOUT_ACTIVE) &&
+	    (info->flags & ASYNC_SESSION_LOCKOUT) &&
+	    (info->session != current->session)){
+	    return -EBUSY;
+	}
+	if ((info->flags & ASYNC_CALLOUT_ACTIVE) &&
+	    (info->flags & ASYNC_PGRP_LOCKOUT) &&
+	    (info->pgrp != current->pgrp)){
+	    return -EBUSY;
+	}
+	info->flags |= ASYNC_CALLOUT_ACTIVE;
+	return 0;
+    }
+
+    /*
      * If non-blocking mode is set, then make the check up front
      * and then exit.
      */
     if (filp->f_flags & O_NONBLOCK) {
+	if (info->flags & ASYNC_CALLOUT_ACTIVE){
+	    return -EBUSY;
+	}
 	info->flags |= ASYNC_NORMAL_ACTIVE;
 	return 0;
     }
@@ -1868,8 +2051,8 @@ block_til_ready(struct tty_struct *tty, struct file * filp,
     retval = 0;
     add_wait_queue(&info->open_wait, &wait);
 #ifdef SERIAL_DEBUG_OPEN
-    printk("block_til_ready before block: %s, count = %d\n",
-	   tty->name, info->count);/**/
+    printk("block_til_ready before block: ttyS%d, count = %d\n",
+	   info->line, info->count);/**/
 #endif
     info->count--;
 #ifdef SERIAL_DEBUG_COUNT
@@ -1880,16 +2063,18 @@ block_til_ready(struct tty_struct *tty, struct file * filp,
     channel = info->line;
 
     while (1) {
-	local_irq_save(flags);
-	base_addr[CyCAR] = (u_char)channel;
-	base_addr[CyMSVR1] = CyRTS;
+	save_flags(flags); cli();
+	    if (!(info->flags & ASYNC_CALLOUT_ACTIVE)){
+		base_addr[CyCAR] = (u_char)channel;
+		base_addr[CyMSVR1] = CyRTS;
 /* CP('S');CP('4'); */
-	base_addr[CyMSVR2] = CyDTR;
+		base_addr[CyMSVR2] = CyDTR;
 #ifdef SERIAL_DEBUG_DTR
-	printk("cyc: %d: raising DTR\n", __LINE__);
-	printk("     status: 0x%x, 0x%x\n", base_addr[CyMSVR1], base_addr[CyMSVR2]);
+                printk("cyc: %d: raising DTR\n", __LINE__);
+                printk("     status: 0x%x, 0x%x\n", base_addr[CyMSVR1], base_addr[CyMSVR2]);
 #endif
-	local_irq_restore(flags);
+	    }
+	restore_flags(flags);
 	set_current_state(TASK_INTERRUPTIBLE);
 	if (tty_hung_up_p(filp)
 	|| !(info->flags & ASYNC_INITIALIZED) ){
@@ -1900,23 +2085,24 @@ block_til_ready(struct tty_struct *tty, struct file * filp,
 	    }
 	    break;
 	}
-	local_irq_save(flags);
+	save_flags(flags); cli();
 	    base_addr[CyCAR] = (u_char)channel;
 /* CP('L');CP1(1 && C_CLOCAL(tty)); CP1(1 && (base_addr[CyMSVR1] & CyDCD) ); */
-	    if (!(info->flags & ASYNC_CLOSING)
+	    if (!(info->flags & ASYNC_CALLOUT_ACTIVE)
+	    && !(info->flags & ASYNC_CLOSING)
 	    && (C_CLOCAL(tty)
 	        || (base_addr[CyMSVR1] & CyDCD))) {
-		    local_irq_restore(flags);
+		    restore_flags(flags);
 		    break;
 	    }
-	local_irq_restore(flags);
+	restore_flags(flags);
 	if (signal_pending(current)) {
 	    retval = -ERESTARTSYS;
 	    break;
 	}
 #ifdef SERIAL_DEBUG_OPEN
-	printk("block_til_ready blocking: %s, count = %d\n",
-	       tty->name, info->count);/**/
+	printk("block_til_ready blocking: ttyS%d, count = %d\n",
+	       info->line, info->count);/**/
 #endif
 	schedule();
     }
@@ -1930,8 +2116,8 @@ block_til_ready(struct tty_struct *tty, struct file * filp,
     }
     info->blocked_open--;
 #ifdef SERIAL_DEBUG_OPEN
-    printk("block_til_ready after blocking: %s, count = %d\n",
-	   tty->name, info->count);/**/
+    printk("block_til_ready after blocking: ttyS%d, count = %d\n",
+	   info->line, info->count);/**/
 #endif
     if (retval)
 	    return retval;
@@ -1950,7 +2136,7 @@ cy_open(struct tty_struct *tty, struct file * filp)
   int retval, line;
 
 /* CP('O'); */
-    line = tty->index;
+    line = MINOR(tty->device) - tty->driver.minor_start;
     if ((line < 0) || (NR_PORTS <= line)){
         return -ENODEV;
     }
@@ -1959,13 +2145,13 @@ cy_open(struct tty_struct *tty, struct file * filp)
         return -ENODEV;
     }
 #ifdef SERIAL_DEBUG_OTHER
-    printk("cy_open %s\n", tty->name); /* */
+    printk("cy_open ttyS%d\n", info->line); /* */
 #endif
-    if (serial_paranoia_check(info, tty->name, "cy_open")){
+    if (serial_paranoia_check(info, tty->device, "cy_open")){
         return -ENODEV;
     }
 #ifdef SERIAL_DEBUG_OPEN
-    printk("cy_open %s, count = %d\n", tty->name, info->count);/**/
+    printk("cy_open ttyS%d, count = %d\n", info->line, info->count);/**/
 #endif
     info->count++;
 #ifdef SERIAL_DEBUG_COUNT
@@ -1974,6 +2160,19 @@ cy_open(struct tty_struct *tty, struct file * filp)
     tty->driver_data = info;
     info->tty = tty;
 
+    if (!tmp_buf) {
+	tmp_buf = (unsigned char *) get_free_page(GFP_KERNEL);
+	if (!tmp_buf){
+	    return -ENOMEM;
+        }
+    }
+
+    if ((info->count == 1) && (info->flags & ASYNC_SPLIT_TERMIOS)) {
+	if (tty->driver.subtype == SERIAL_TYPE_NORMAL)
+	    *tty->termios = info->normal_termios;
+	else 
+	    *tty->termios = info->callout_termios;
+    }
     /*
      * Start up serial port
      */
@@ -1990,6 +2189,9 @@ cy_open(struct tty_struct *tty, struct file * filp)
 #endif
 	return retval;
     }
+
+    info->session = current->session;
+    info->pgrp = current->pgrp;
 
 #ifdef SERIAL_DEBUG_OPEN
     printk("cy_open done\n");/**/
@@ -2039,7 +2241,7 @@ mvme167_serial_console_setup(int cflag)
 	u_char rcor, rbpr, badspeed = 0;
 	unsigned long flags;
 
-	local_irq_save(flags);
+	save_flags(flags); cli();
 
 	/*
 	 * First probe channel zero of the chip, to see what speed has
@@ -2064,7 +2266,7 @@ mvme167_serial_console_setup(int cflag)
 
         my_udelay(20000L);	/* Allow time for any active o/p to complete */
         if(base_addr[CyCCR] != 0x00){
-            local_irq_restore(flags);
+            restore_flags(flags);
             /* printk(" chip is never idle (CCR != 0)\n"); */
             return;
         }
@@ -2073,7 +2275,7 @@ mvme167_serial_console_setup(int cflag)
         my_udelay(1000L);
 
         if(base_addr[CyGFRCR] == 0x00){
-            local_irq_restore(flags);
+            restore_flags(flags);
             /* printk(" chip is not responding (GFRCR stayed 0)\n"); */
             return;
         }
@@ -2132,7 +2334,7 @@ mvme167_serial_console_setup(int cflag)
 	base_addr[CyIER] = CyRxData;
 	write_cy_cmd(base_addr,CyENB_RCVR|CyENB_XMTR);
 
-	local_irq_restore(flags);
+	restore_flags(flags);
 
 	my_udelay(20000L);	/* Let it all settle down */
 
@@ -2142,25 +2344,6 @@ mvme167_serial_console_setup(int cflag)
 					rcor >> 5, rbpr);
 } /* serial_console_init */
 
-static const struct tty_operations cy_ops = {
-	.open = cy_open,
-	.close = cy_close,
-	.write = cy_write,
-	.put_char = cy_put_char,
-	.flush_chars = cy_flush_chars,
-	.write_room = cy_write_room,
-	.chars_in_buffer = cy_chars_in_buffer,
-	.flush_buffer = cy_flush_buffer,
-	.ioctl = cy_ioctl,
-	.throttle = cy_throttle,
-	.unthrottle = cy_unthrottle,
-	.set_termios = cy_set_termios,
-	.stop = cy_stop,
-	.start = cy_start,
-	.hangup = cy_hangup,
-	.tiocmget = cy_tiocmget,
-	.tiocmset = cy_tiocmset,
-};
 /* The serial driver boot-time initialization code!
     Hardware I/O ports are mapped to character special devices on a
     first found, first allocated manner.  That is, this code searches
@@ -2177,7 +2360,7 @@ static const struct tty_operations cy_ops = {
     If there are more cards with more ports than have been statically
     allocated above, a warning is printed and the extra ports are ignored.
  */
-static int __init
+int
 serial167_init(void)
 {
   struct cyclades_port *info;
@@ -2192,10 +2375,6 @@ serial167_init(void)
 
     if (!(mvme16x_config &MVME16x_CONFIG_GOT_CD2401))
 	return 0;
-
-    cy_serial_driver = alloc_tty_driver(NR_PORTS);
-    if (!cy_serial_driver)
-	return -ENOMEM;
 
 #if 0
 scrn[1] = '\0';
@@ -2217,24 +2396,59 @@ scrn[1] = '\0';
 
     /* Initialize the tty_driver structure */
     
-    cy_serial_driver->owner = THIS_MODULE;
-    cy_serial_driver->name = "ttyS";
-    cy_serial_driver->major = TTY_MAJOR;
-    cy_serial_driver->minor_start = 64;
-    cy_serial_driver->type = TTY_DRIVER_TYPE_SERIAL;
-    cy_serial_driver->subtype = SERIAL_TYPE_NORMAL;
-    cy_serial_driver->init_termios = tty_std_termios;
-    cy_serial_driver->init_termios.c_cflag =
+    memset(&cy_serial_driver, 0, sizeof(struct tty_driver));
+    cy_serial_driver.magic = TTY_DRIVER_MAGIC;
+    cy_serial_driver.name = "ttyS";
+    cy_serial_driver.major = TTY_MAJOR;
+    cy_serial_driver.minor_start = 64;
+    cy_serial_driver.num = NR_PORTS;
+    cy_serial_driver.type = TTY_DRIVER_TYPE_SERIAL;
+    cy_serial_driver.subtype = SERIAL_TYPE_NORMAL;
+    cy_serial_driver.init_termios = tty_std_termios;
+    cy_serial_driver.init_termios.c_cflag =
 	    B9600 | CS8 | CREAD | HUPCL | CLOCAL;
-    cy_serial_driver->flags = TTY_DRIVER_REAL_RAW;
-    tty_set_operations(cy_serial_driver, &cy_ops);
+    cy_serial_driver.flags = TTY_DRIVER_REAL_RAW;
+    cy_serial_driver.refcount = &serial_refcount;
+    cy_serial_driver.table = serial_table;
+    cy_serial_driver.termios = serial_termios;
+    cy_serial_driver.termios_locked = serial_termios_locked;
+    cy_serial_driver.open = cy_open;
+    cy_serial_driver.close = cy_close;
+    cy_serial_driver.write = cy_write;
+    cy_serial_driver.put_char = cy_put_char;
+    cy_serial_driver.flush_chars = cy_flush_chars;
+    cy_serial_driver.write_room = cy_write_room;
+    cy_serial_driver.chars_in_buffer = cy_chars_in_buffer;
+    cy_serial_driver.flush_buffer = cy_flush_buffer;
+    cy_serial_driver.ioctl = cy_ioctl;
+    cy_serial_driver.throttle = cy_throttle;
+    cy_serial_driver.unthrottle = cy_unthrottle;
+    cy_serial_driver.set_termios = cy_set_termios;
+    cy_serial_driver.stop = cy_stop;
+    cy_serial_driver.start = cy_start;
+    cy_serial_driver.hangup = cy_hangup;
 
-    ret = tty_register_driver(cy_serial_driver);
+    /*
+     * The callout device is just like normal device except for
+     * major number and the subtype code.
+     */
+    cy_callout_driver = cy_serial_driver;
+    cy_callout_driver.name = "cua";
+    cy_callout_driver.major = TTYAUX_MAJOR;
+    cy_callout_driver.subtype = SERIAL_TYPE_CALLOUT;
+
+    ret = tty_register_driver(&cy_serial_driver);
     if (ret) {
 	    printk(KERN_ERR "Couldn't register MVME166/7 serial driver\n");
-	    put_tty_driver(cy_serial_driver);
 	    return ret;
     }
+    ret = tty_register_driver(&cy_callout_driver);
+    if (ret) {
+	    printk(KERN_ERR "Couldn't register MVME166/7 callout driver\n");
+	    goto cleanup_serial_driver;
+    }
+
+    init_bh(CYCLADES_BH, do_cyclades_bh);
 
     port_num = 0;
     info = cy_port;
@@ -2250,7 +2464,7 @@ scrn[1] = '\0';
 		info->card = index;
 		info->line = port_num;
 		info->flags = STD_COM_FLAGS;
-		info->tty = NULL;
+		info->tty = 0;
 		info->xmit_fifo_size = 12;
 		info->cor1 = CyPARITY_NONE|Cy_8_BITS;
 		info->cor2 = CyETC;
@@ -2273,7 +2487,10 @@ scrn[1] = '\0';
 		info->blocked_open = 0;
 		info->default_threshold = 0;
 		info->default_timeout = 0;
-		INIT_WORK(&info->tqueue, do_softint, info);
+		info->tqueue.routine = do_softint;
+		info->tqueue.data = info;
+		info->callout_termios =cy_callout_driver.init_termios;
+		info->normal_termios = cy_serial_driver.init_termios;
 		init_waitqueue_head(&info->open_wait);
 		init_waitqueue_head(&info->close_wait);
 		/* info->session */
@@ -2283,7 +2500,7 @@ scrn[1] = '\0';
                                        | CyPARITY| CyFRAME| CyOVERRUN;
 		/* info->timeout */
 
-		printk("ttyS%d ", info->line);
+		printk("ttyS%1d ", info->line);
 		port_num++;info++;
 		if(!(port_num & 7)){
 		    printk("\n               ");
@@ -2303,7 +2520,7 @@ scrn[1] = '\0';
 				"cd2401_errors", cd2401_rxerr_interrupt);
     if (ret) {
 	    printk(KERN_ERR "Could't get cd2401_errors IRQ");
-	    goto cleanup_serial_driver;
+	    goto cleanup_callout_driver;
     }
 
     ret = request_irq(MVME167_IRQ_SER_MODEM, cd2401_modem_interrupt, 0,
@@ -2342,14 +2559,14 @@ cleanup_irq_cd2401_modem:
     free_irq(MVME167_IRQ_SER_MODEM, cd2401_modem_interrupt);
 cleanup_irq_cd2401_errors:
     free_irq(MVME167_IRQ_SER_ERR, cd2401_rxerr_interrupt);
+cleanup_callout_driver:
+    if (tty_unregister_driver(&cy_callout_driver))
+	    printk(KERN_ERR "Couldn't unregister MVME166/7 callout driver\n");
 cleanup_serial_driver:
-    if (tty_unregister_driver(cy_serial_driver))
+    if (tty_unregister_driver(&cy_serial_driver))
 	    printk(KERN_ERR "Couldn't unregister MVME166/7 serial driver\n");
-    put_tty_driver(cy_serial_driver);
     return ret;
 } /* serial167_init */
-
-module_init(serial167_init);
 
 
 #ifdef CYCLOM_SHOW_STATUS
@@ -2380,11 +2597,11 @@ show_status(int line_num)
              info->close_delay, info->event, info->count);
     printk("  x_char blocked_open = %x %x\n",
              info->x_char, info->blocked_open);
-    printk("  open_wait = %lx %lx %lx\n",
-             (long)info->open_wait);
+    printk("  session pgrp open_wait = %lx %lx %lx\n",
+             info->session, info->pgrp, (long)info->open_wait);
 
 
-    local_irq_save(flags);
+    save_flags(flags); cli();
 
 /* Global Registers */
 
@@ -2442,7 +2659,7 @@ show_status(int line_num)
 	printk(" CyTBPR %x\n", base_addr[CyTBPR]);
 	printk(" CyTCOR %x\n", base_addr[CyTCOR]);
 
-    local_irq_restore(flags);
+    restore_flags(flags);
 } /* show_status */
 #endif
 
@@ -2542,7 +2759,7 @@ void serial167_console_write(struct console *co, const char *str, unsigned count
 	u_char do_lf = 0;
 	int i = 0;
 
-	local_irq_save(flags);
+	save_flags(flags); cli();
 
 	/* Ensure transmitter is enabled! */
 
@@ -2589,13 +2806,64 @@ void serial167_console_write(struct console *co, const char *str, unsigned count
 
 	base_addr[CyIER] = ier;
 
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
-static struct tty_driver *serial167_console_device(struct console *c, int *index)
+/* This is a hack; if there are multiple chars waiting in the chip we
+ * discard all but the last one, and return that.  The cd2401 is not really
+ * designed to be driven in polled mode.
+ */
+
+int serial167_console_wait_key(struct console *co)
 {
-	*index = c->index;
-	return cy_serial_driver;
+	volatile unsigned char *base_addr = (u_char *)BASE_ADDR;
+	unsigned long flags;
+	volatile u_char sink;
+	u_char ier;
+	int port;
+	int keypress = 0;
+
+	save_flags(flags); cli();
+
+	/* Ensure receiver is enabled! */
+
+	port = 0;
+	base_addr[CyCAR] = (u_char)port;
+	while (base_addr[CyCCR])
+		;
+	base_addr[CyCCR] = CyENB_RCVR;
+	ier = base_addr[CyIER];
+	base_addr[CyIER] = CyRxData;
+
+	while (!keypress) {
+		if (pcc2chip[PccSCCRICR] & 0x20)
+		{
+			/* We have an Rx int. Acknowledge it */
+			sink = pcc2chip[PccRPIACKR];
+			if ((base_addr[CyLICR] >> 2) == port) {
+				int cnt = base_addr[CyRFOC];
+				while (cnt-- > 0)
+				{
+					keypress = base_addr[CyRDR];
+				}
+				base_addr[CyREOIR] = 0;
+			}
+			else
+				base_addr[CyREOIR] = CyNOTRANS;
+		}
+	}
+
+	base_addr[CyIER] = ier;
+
+	restore_flags(flags);
+
+	return keypress;
+}
+
+
+static kdev_t serial167_console_device(struct console *c)
+{
+	return MKDEV(TTY_MAJOR, 64 + c->index);
 }
 
 
@@ -2606,16 +2874,17 @@ static int __init serial167_console_setup(struct console *co, char *options)
 
 
 static struct console sercons = {
-	.name		= "ttyS",
-	.write		= serial167_console_write,
-	.device		= serial167_console_device,
-	.setup		= serial167_console_setup,
-	.flags		= CON_PRINTBUFFER,
-	.index		= -1,
+	name:		"ttyS",
+	write:		serial167_console_write,
+	device:		serial167_console_device,
+	wait_key:	serial167_console_wait_key,
+	setup:		serial167_console_setup,
+	flags:		CON_PRINTBUFFER,
+	index:		-1,
 };
 
 
-static int __init serial167_console_init(void)
+void __init serial167_console_init(void)
 {
 	if (vme_brdtype == VME_TYPE_MVME166 ||
 			vme_brdtype == VME_TYPE_MVME167 ||
@@ -2623,9 +2892,7 @@ static int __init serial167_console_init(void)
 		mvme167_serial_console_setup(0);
 		register_console(&sercons);
 	}
-	return 0;
 }
-console_initcall(serial167_console_init);
 
 #ifdef CONFIG_REMOTE_DEBUG
 void putDebugChar (int c)
@@ -2636,7 +2903,7 @@ void putDebugChar (int c)
 	u_char ier;
 	int port;
 
-	local_irq_save(flags);
+	save_flags(flags); cli();
 
 	/* Ensure transmitter is enabled! */
 
@@ -2666,7 +2933,7 @@ void putDebugChar (int c)
 
 	base_addr[CyIER] = ier;
 
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 int getDebugChar()
@@ -2688,7 +2955,7 @@ int getDebugChar()
 	}
 	/* OK, nothing in queue, wait in poll loop */
 
-	local_irq_save(flags);
+	save_flags(flags); cli();
 
 	/* Ensure receiver is enabled! */
 
@@ -2734,7 +3001,7 @@ int getDebugChar()
 
 	base_addr[CyIER] = ier;
 
-	local_irq_restore(flags);
+	restore_flags(flags);
 
 	return (c);
 }
@@ -2760,7 +3027,7 @@ debug_setup()
 
     cflag = B19200;
 
-    local_irq_save(flags);
+    save_flags(flags); cli();
 
     for (i = 0; i < 4; i++)
     {
@@ -2815,7 +3082,7 @@ debug_setup()
 
     base_addr[CyIER] = CyRxData;
 
-    local_irq_restore(flags);
+    restore_flags(flags);
 
 } /* debug_setup */
 

@@ -1,4 +1,4 @@
-/*  $Id: loop.s,v 1.23 2000/03/20 09:49:06 warner Exp $
+/*  $Id: keyspan_pda.S,v 1.1.1.1 2003/06/23 22:18:36 jharrell Exp $
  * 
  *  Firmware for the Keyspan PDA Serial Adapter, a USB serial port based on
  *  the EzUSB microcontroller.
@@ -970,9 +970,9 @@ start_in__have_work:
 	mov r1, #1		; INbuf size counter
 start_in__loop:
 	mov a, rx_ring_in
-	cjne a, rx_ring_out, start_inlocal_irq_enablell_copying
+	cjne a, rx_ring_out, start_in__still_copying
 	sjmp start_in__kick
-start_inlocal_irq_enablell_copying:
+start_in__still_copying:
 	inc rx_ring_out
 	mov dpl, rx_ring_out
 	movx a, @dptr

@@ -14,6 +14,7 @@
  */
 
 #include <linux/module.h>
+#include <linux/config.h>
 #include <linux/kdev_t.h>
 #include <asm/io.h>
 #include <linux/kernel.h>
@@ -28,6 +29,8 @@
 #include <linux/fcntl.h>
 #include <linux/major.h>
 #include <linux/delay.h>
+#include <linux/tqueue.h>
+#include <linux/version.h>
 #include <linux/slab.h>
 #include <linux/miscdevice.h>
 #include <linux/console.h>
@@ -81,17 +84,21 @@ static int scc_ioctl(struct tty_struct * tty, struct file * filp,
                      unsigned int cmd, unsigned long arg);
 static void scc_throttle(struct tty_struct *tty);
 static void scc_unthrottle(struct tty_struct *tty);
-static irqreturn_t scc_tx_int(int irq, void *data);
-static irqreturn_t scc_rx_int(int irq, void *data);
-static irqreturn_t scc_stat_int(int irq, void *data);
-static irqreturn_t scc_spcond_int(int irq, void *data);
+static void scc_tx_int(int irq, void *data, struct pt_regs *fp);
+static void scc_rx_int(int irq, void *data, struct pt_regs *fp);
+static void scc_stat_int(int irq, void *data, struct pt_regs *fp);
+static void scc_spcond_int(int irq, void *data, struct pt_regs *fp);
 static void scc_setsignals(struct scc_port *port, int dtr, int rts);
 static void scc_break_ctl(struct tty_struct *tty, int break_state);
 
-static struct tty_driver *scc_driver;
+static struct tty_driver scc_driver, scc_callout_driver;
 
+static struct tty_struct *scc_table[2] = { NULL, };
+static struct termios * scc_termios[2];
+static struct termios * scc_termios_locked[2];
 struct scc_port scc_ports[2];
 
+int scc_refcount;
 int scc_initialized = 0;
 
 /*---------------------------------------------------------------------------
@@ -113,25 +120,6 @@ static struct real_driver scc_real_driver = {
 };
 
 
-static const struct tty_operations scc_ops = {
-	.open	= scc_open,
-	.close = gs_close,
-	.write = gs_write,
-	.put_char = gs_put_char,
-	.flush_chars = gs_flush_chars,
-	.write_room = gs_write_room,
-	.chars_in_buffer = gs_chars_in_buffer,
-	.flush_buffer = gs_flush_buffer,
-	.ioctl = scc_ioctl,
-	.throttle = scc_throttle,
-	.unthrottle = scc_unthrottle,
-	.set_termios = gs_set_termios,
-	.stop = gs_stop,
-	.start = gs_start,
-	.hangup = gs_hangup,
-	.break_ctl = scc_break_ctl,
-};
-
 /*----------------------------------------------------------------------------
  * vme_scc_init() and support functions
  *---------------------------------------------------------------------------*/
@@ -140,26 +128,55 @@ static int scc_init_drivers(void)
 {
 	int error;
 
-	scc_driver = alloc_tty_driver(2);
-	if (!scc_driver)
-		return -ENOMEM;
-	scc_driver->owner = THIS_MODULE;
-	scc_driver->driver_name = "scc";
-	scc_driver->name = "ttyS";
-	scc_driver->major = TTY_MAJOR;
-	scc_driver->minor_start = SCC_MINOR_BASE;
-	scc_driver->type = TTY_DRIVER_TYPE_SERIAL;
-	scc_driver->subtype = SERIAL_TYPE_NORMAL;
-	scc_driver->init_termios = tty_std_termios;
-	scc_driver->init_termios.c_cflag =
+	memset(&scc_driver, 0, sizeof(scc_driver));
+	scc_driver.magic = TTY_DRIVER_MAGIC;
+	scc_driver.driver_name = "scc";
+	scc_driver.name = "ttyS";
+	scc_driver.major = TTY_MAJOR;
+	scc_driver.minor_start = SCC_MINOR_BASE;
+	scc_driver.num = 2;
+	scc_driver.type = TTY_DRIVER_TYPE_SERIAL;
+	scc_driver.subtype = SERIAL_TYPE_NORMAL;
+	scc_driver.init_termios = tty_std_termios;
+	scc_driver.init_termios.c_cflag =
 	  B9600 | CS8 | CREAD | HUPCL | CLOCAL;
-	scc_driver->flags = TTY_DRIVER_REAL_RAW;
-	tty_set_operations(scc_driver, &scc_ops);
+	scc_driver.flags = TTY_DRIVER_REAL_RAW;
+	scc_driver.refcount = &scc_refcount;
+	scc_driver.table = scc_table;
+	scc_driver.termios = scc_termios;
+	scc_driver.termios_locked = scc_termios_locked;
 
-	if ((error = tty_register_driver(scc_driver))) {
+	scc_driver.open	= scc_open;
+	scc_driver.close = gs_close;
+	scc_driver.write = gs_write;
+	scc_driver.put_char = gs_put_char;
+	scc_driver.flush_chars = gs_flush_chars;
+	scc_driver.write_room = gs_write_room;
+	scc_driver.chars_in_buffer = gs_chars_in_buffer;
+	scc_driver.flush_buffer = gs_flush_buffer;
+	scc_driver.ioctl = scc_ioctl;
+	scc_driver.throttle = scc_throttle;
+	scc_driver.unthrottle = scc_unthrottle;
+	scc_driver.set_termios = gs_set_termios;
+	scc_driver.stop = gs_stop;
+	scc_driver.start = gs_start;
+	scc_driver.hangup = gs_hangup;
+	scc_driver.break_ctl = scc_break_ctl;
+
+	scc_callout_driver = scc_driver;
+	scc_callout_driver.name = "cua";
+	scc_callout_driver.major = TTYAUX_MAJOR;
+	scc_callout_driver.subtype = SERIAL_TYPE_CALLOUT;
+
+	if ((error = tty_register_driver(&scc_driver))) {
 		printk(KERN_ERR "scc: Couldn't register scc driver, error = %d\n",
 		       error);
-		put_tty_driver(scc_driver);
+		return 1;
+	}
+	if ((error = tty_register_driver(&scc_callout_driver))) {
+		tty_unregister_driver(&scc_driver);
+		printk(KERN_ERR "scc: Couldn't register scc callout driver, error = %d\n",
+		       error);
 		return 1;
 	}
 
@@ -177,12 +194,14 @@ static void scc_init_portstructs(void)
 
 	for (i = 0; i < 2; i++) {
 		port = scc_ports + i;
+		port->gs.callout_termios = tty_std_termios;
+		port->gs.normal_termios = tty_std_termios;
 		port->gs.magic = SCC_MAGIC;
 		port->gs.close_delay = HZ/2;
 		port->gs.closing_wait = 30 * HZ;
 		port->gs.rd = &scc_real_driver;
 #ifdef NEW_WRITE_LOCKING
-		port->gs.port_write_mutex = MUTEX;
+		port->gs.port_write_sem = MUTEX;
 #endif
 		init_waitqueue_head(&port->gs.open_wait);
 		init_waitqueue_head(&port->gs.close_wait);
@@ -195,7 +214,7 @@ static int mvme147_scc_init(void)
 {
 	struct scc_port *port;
 
-	printk(KERN_INFO "SCC: MVME147 Serial Driver\n");
+	printk("SCC: MVME147 Serial Driver\n");
 	/* Init channel A */
 	port = &scc_ports[0];
 	port->channel = CHANNEL_A;
@@ -203,13 +222,13 @@ static int mvme147_scc_init(void)
 	port->datap = port->ctrlp + 1;
 	port->port_a = &scc_ports[0];
 	port->port_b = &scc_ports[1];
-	request_irq(MVME147_IRQ_SCCA_TX, scc_tx_int, IRQF_DISABLED,
+	request_irq(MVME147_IRQ_SCCA_TX, scc_tx_int, SA_INTERRUPT,
 		            "SCC-A TX", port);
-	request_irq(MVME147_IRQ_SCCA_STAT, scc_stat_int, IRQF_DISABLED,
+	request_irq(MVME147_IRQ_SCCA_STAT, scc_stat_int, SA_INTERRUPT,
 		            "SCC-A status", port);
-	request_irq(MVME147_IRQ_SCCA_RX, scc_rx_int, IRQF_DISABLED,
+	request_irq(MVME147_IRQ_SCCA_RX, scc_rx_int, SA_INTERRUPT,
 		            "SCC-A RX", port);
-	request_irq(MVME147_IRQ_SCCA_SPCOND, scc_spcond_int, IRQF_DISABLED,
+	request_irq(MVME147_IRQ_SCCA_SPCOND, scc_spcond_int, SA_INTERRUPT,
 		            "SCC-A special cond", port);
 	{
 		SCC_ACCESS_INIT(port);
@@ -230,13 +249,13 @@ static int mvme147_scc_init(void)
 	port->datap = port->ctrlp + 1;
 	port->port_a = &scc_ports[0];
 	port->port_b = &scc_ports[1];
-	request_irq(MVME147_IRQ_SCCB_TX, scc_tx_int, IRQF_DISABLED,
+	request_irq(MVME147_IRQ_SCCB_TX, scc_tx_int, SA_INTERRUPT,
 		            "SCC-B TX", port);
-	request_irq(MVME147_IRQ_SCCB_STAT, scc_stat_int, IRQF_DISABLED,
+	request_irq(MVME147_IRQ_SCCB_STAT, scc_stat_int, SA_INTERRUPT,
 		            "SCC-B status", port);
-	request_irq(MVME147_IRQ_SCCB_RX, scc_rx_int, IRQF_DISABLED,
+	request_irq(MVME147_IRQ_SCCB_RX, scc_rx_int, SA_INTERRUPT,
 		            "SCC-B RX", port);
-	request_irq(MVME147_IRQ_SCCB_SPCOND, scc_spcond_int, IRQF_DISABLED,
+	request_irq(MVME147_IRQ_SCCB_SPCOND, scc_spcond_int, SA_INTERRUPT,
 		            "SCC-B special cond", port);
 	{
 		SCC_ACCESS_INIT(port);
@@ -265,7 +284,7 @@ static int mvme162_scc_init(void)
 	if (!(mvme16x_config & MVME16x_CONFIG_GOT_SCCA))
 		return (-ENODEV);
 
-	printk(KERN_INFO "SCC: MVME162 Serial Driver\n");
+	printk("SCC: MVME162 Serial Driver\n");
 	/* Init channel A */
 	port = &scc_ports[0];
 	port->channel = CHANNEL_A;
@@ -273,13 +292,13 @@ static int mvme162_scc_init(void)
 	port->datap = port->ctrlp + 2;
 	port->port_a = &scc_ports[0];
 	port->port_b = &scc_ports[1];
-	request_irq(MVME162_IRQ_SCCA_TX, scc_tx_int, IRQF_DISABLED,
+	request_irq(MVME162_IRQ_SCCA_TX, scc_tx_int, SA_INTERRUPT,
 		            "SCC-A TX", port);
-	request_irq(MVME162_IRQ_SCCA_STAT, scc_stat_int, IRQF_DISABLED,
+	request_irq(MVME162_IRQ_SCCA_STAT, scc_stat_int, SA_INTERRUPT,
 		            "SCC-A status", port);
-	request_irq(MVME162_IRQ_SCCA_RX, scc_rx_int, IRQF_DISABLED,
+	request_irq(MVME162_IRQ_SCCA_RX, scc_rx_int, SA_INTERRUPT,
 		            "SCC-A RX", port);
-	request_irq(MVME162_IRQ_SCCA_SPCOND, scc_spcond_int, IRQF_DISABLED,
+	request_irq(MVME162_IRQ_SCCA_SPCOND, scc_spcond_int, SA_INTERRUPT,
 		            "SCC-A special cond", port);
 	{
 		SCC_ACCESS_INIT(port);
@@ -300,13 +319,13 @@ static int mvme162_scc_init(void)
 	port->datap = port->ctrlp + 2;
 	port->port_a = &scc_ports[0];
 	port->port_b = &scc_ports[1];
-	request_irq(MVME162_IRQ_SCCB_TX, scc_tx_int, IRQF_DISABLED,
+	request_irq(MVME162_IRQ_SCCB_TX, scc_tx_int, SA_INTERRUPT,
 		            "SCC-B TX", port);
-	request_irq(MVME162_IRQ_SCCB_STAT, scc_stat_int, IRQF_DISABLED,
+	request_irq(MVME162_IRQ_SCCB_STAT, scc_stat_int, SA_INTERRUPT,
 		            "SCC-B status", port);
-	request_irq(MVME162_IRQ_SCCB_RX, scc_rx_int, IRQF_DISABLED,
+	request_irq(MVME162_IRQ_SCCB_RX, scc_rx_int, SA_INTERRUPT,
 		            "SCC-B RX", port);
-	request_irq(MVME162_IRQ_SCCB_SPCOND, scc_spcond_int, IRQF_DISABLED,
+	request_irq(MVME162_IRQ_SCCB_SPCOND, scc_spcond_int, SA_INTERRUPT,
 		            "SCC-B special cond", port);
 
 	{
@@ -333,7 +352,7 @@ static int bvme6000_scc_init(void)
 {
 	struct scc_port *port;
 
-	printk(KERN_INFO "SCC: BVME6000 Serial Driver\n");
+	printk("SCC: BVME6000 Serial Driver\n");
 	/* Init channel A */
 	port = &scc_ports[0];
 	port->channel = CHANNEL_A;
@@ -341,13 +360,13 @@ static int bvme6000_scc_init(void)
 	port->datap = port->ctrlp + 4;
 	port->port_a = &scc_ports[0];
 	port->port_b = &scc_ports[1];
-	request_irq(BVME_IRQ_SCCA_TX, scc_tx_int, IRQF_DISABLED,
+	request_irq(BVME_IRQ_SCCA_TX, scc_tx_int, SA_INTERRUPT,
 		            "SCC-A TX", port);
-	request_irq(BVME_IRQ_SCCA_STAT, scc_stat_int, IRQF_DISABLED,
+	request_irq(BVME_IRQ_SCCA_STAT, scc_stat_int, SA_INTERRUPT,
 		            "SCC-A status", port);
-	request_irq(BVME_IRQ_SCCA_RX, scc_rx_int, IRQF_DISABLED,
+	request_irq(BVME_IRQ_SCCA_RX, scc_rx_int, SA_INTERRUPT,
 		            "SCC-A RX", port);
-	request_irq(BVME_IRQ_SCCA_SPCOND, scc_spcond_int, IRQF_DISABLED,
+	request_irq(BVME_IRQ_SCCA_SPCOND, scc_spcond_int, SA_INTERRUPT,
 		            "SCC-A special cond", port);
 	{
 		SCC_ACCESS_INIT(port);
@@ -368,13 +387,13 @@ static int bvme6000_scc_init(void)
 	port->datap = port->ctrlp + 4;
 	port->port_a = &scc_ports[0];
 	port->port_b = &scc_ports[1];
-	request_irq(BVME_IRQ_SCCB_TX, scc_tx_int, IRQF_DISABLED,
+	request_irq(BVME_IRQ_SCCB_TX, scc_tx_int, SA_INTERRUPT,
 		            "SCC-B TX", port);
-	request_irq(BVME_IRQ_SCCB_STAT, scc_stat_int, IRQF_DISABLED,
+	request_irq(BVME_IRQ_SCCB_STAT, scc_stat_int, SA_INTERRUPT,
 		            "SCC-B status", port);
-	request_irq(BVME_IRQ_SCCB_RX, scc_rx_int, IRQF_DISABLED,
+	request_irq(BVME_IRQ_SCCB_RX, scc_rx_int, SA_INTERRUPT,
 		            "SCC-B RX", port);
-	request_irq(BVME_IRQ_SCCB_SPCOND, scc_spcond_int, IRQF_DISABLED,
+	request_irq(BVME_IRQ_SCCB_SPCOND, scc_spcond_int, SA_INTERRUPT,
 		            "SCC-B special cond", port);
 
 	{
@@ -393,10 +412,14 @@ static int bvme6000_scc_init(void)
 #endif
 
 
-static int vme_scc_init(void)
+int vme_scc_init(void)
 {
 	int res = -ENODEV;
+	static int called = 0;
 
+	if (called)
+		return res;
+	called = 1;
 #ifdef CONFIG_MVME147_SCC
 	if (MACH_IS_MVME147)
 		res = mvme147_scc_init();
@@ -412,14 +435,12 @@ static int vme_scc_init(void)
 	return res;
 }
 
-module_init(vme_scc_init);
-
 
 /*---------------------------------------------------------------------------
  * Interrupt handlers
  *--------------------------------------------------------------------------*/
 
-static irqreturn_t scc_rx_int(int irq, void *data)
+static void scc_rx_int(int irq, void *data, struct pt_regs *fp)
 {
 	unsigned char	ch;
 	struct scc_port *port = data;
@@ -428,11 +449,17 @@ static irqreturn_t scc_rx_int(int irq, void *data)
 
 	ch = SCCread_NB(RX_DATA_REG);
 	if (!tty) {
-		printk(KERN_WARNING "scc_rx_int with NULL tty!\n");
+		printk ("scc_rx_int with NULL tty!\n");
 		SCCwrite_NB(COMMAND_REG, CR_HIGHEST_IUS_RESET);
-		return IRQ_HANDLED;
+		return;
 	}
-	tty_insert_flip_char(tty, ch, 0);
+	if (tty->flip.count < TTY_FLIPBUF_SIZE) {
+		*tty->flip.char_buf_ptr = ch;
+		*tty->flip.flag_buf_ptr = 0;
+		tty->flip.flag_buf_ptr++;
+		tty->flip.char_buf_ptr++;
+		tty->flip.count++;
+	}
 
 	/* Check if another character is already ready; in that case, the
 	 * spcond_int() function must be used, because this character may have an
@@ -440,18 +467,17 @@ static irqreturn_t scc_rx_int(int irq, void *data)
 	 */
 	if (SCCread(INT_PENDING_REG) &
 	    (port->channel == CHANNEL_A ? IPR_A_RX : IPR_B_RX)) {
-		scc_spcond_int (irq, data);
-		return IRQ_HANDLED;
+		scc_spcond_int (irq, data, fp);
+		return;
 	}
 
 	SCCwrite_NB(COMMAND_REG, CR_HIGHEST_IUS_RESET);
 
 	tty_flip_buffer_push(tty);
-	return IRQ_HANDLED;
 }
 
 
-static irqreturn_t scc_spcond_int(int irq, void *data)
+static void scc_spcond_int(int irq, void *data, struct pt_regs *fp)
 {
 	struct scc_port *port = data;
 	struct tty_struct *tty = port->gs.tty;
@@ -461,10 +487,10 @@ static irqreturn_t scc_spcond_int(int irq, void *data)
 	SCC_ACCESS_INIT(port);
 	
 	if (!tty) {
-		printk(KERN_WARNING "scc_spcond_int with NULL tty!\n");
+		printk ("scc_spcond_int with NULL tty!\n");
 		SCCwrite(COMMAND_REG, CR_ERROR_RESET);
 		SCCwrite_NB(COMMAND_REG, CR_HIGHEST_IUS_RESET);
-		return IRQ_HANDLED;
+		return;
 	}
 	do {
 		stat = SCCread(SPCOND_STATUS_REG);
@@ -479,7 +505,13 @@ static irqreturn_t scc_spcond_int(int irq, void *data)
 		else
 			err = 0;
 
-		tty_insert_flip_char(tty, ch, err);
+		if (tty->flip.count < TTY_FLIPBUF_SIZE) {
+			*tty->flip.char_buf_ptr = ch;
+			*tty->flip.flag_buf_ptr = err;
+			tty->flip.flag_buf_ptr++;
+			tty->flip.char_buf_ptr++;
+			tty->flip.count++;
+		}
 
 		/* ++TeSche: *All* errors have to be cleared manually,
 		 * else the condition persists for the next chars
@@ -492,21 +524,20 @@ static irqreturn_t scc_spcond_int(int irq, void *data)
 	SCCwrite_NB(COMMAND_REG, CR_HIGHEST_IUS_RESET);
 
 	tty_flip_buffer_push(tty);
-	return IRQ_HANDLED;
 }
 
 
-static irqreturn_t scc_tx_int(int irq, void *data)
+static void scc_tx_int(int irq, void *data, struct pt_regs *fp)
 {
 	struct scc_port *port = data;
 	SCC_ACCESS_INIT(port);
 
 	if (!port->gs.tty) {
-		printk(KERN_WARNING "scc_tx_int with NULL tty!\n");
+		printk ("scc_tx_int with NULL tty!\n");
 		SCCmod (INT_AND_DMA_REG, ~IDR_TX_INT_ENAB, 0);
 		SCCwrite(COMMAND_REG, CR_TX_PENDING_RESET);
 		SCCwrite_NB(COMMAND_REG, CR_HIGHEST_IUS_RESET);
-		return IRQ_HANDLED;
+		return;
 	}
 	while ((SCCread_NB(STATUS_REG) & SR_TX_BUF_EMPTY)) {
 		if (port->x_char) {
@@ -530,15 +561,18 @@ static irqreturn_t scc_tx_int(int irq, void *data)
 		SCCwrite(COMMAND_REG, CR_TX_PENDING_RESET);   /* disable tx_int on next tx underrun? */
 		port->gs.flags &= ~GS_TX_INTEN;
 	}
-	if (port->gs.tty && port->gs.xmit_cnt <= port->gs.wakeup_chars)
-		tty_wakeup(port->gs.tty);
+	if (port->gs.tty && port->gs.xmit_cnt <= port->gs.wakeup_chars) {
+		if ((port->gs.tty->flags & (1 << TTY_DO_WRITE_WAKEUP)) &&
+				port->gs.tty->ldisc.write_wakeup)
+			(port->gs.tty->ldisc.write_wakeup)(port->gs.tty);
+		wake_up_interruptible(&port->gs.tty->write_wait);
+	}
 
 	SCCwrite_NB(COMMAND_REG, CR_HIGHEST_IUS_RESET);
-	return IRQ_HANDLED;
 }
 
 
-static irqreturn_t scc_stat_int(int irq, void *data)
+static void scc_stat_int(int irq, void *data, struct pt_regs *fp)
 {
 	struct scc_port *port = data;
 	unsigned channel = port->channel;
@@ -554,16 +588,22 @@ static irqreturn_t scc_stat_int(int irq, void *data)
 		if (!(port->gs.flags & ASYNC_CHECK_CD))
 			;	/* Don't report DCD changes */
 		else if (port->c_dcd) {
-			wake_up_interruptible(&port->gs.open_wait);
+			if (~(port->gs.flags & ASYNC_NORMAL_ACTIVE) ||
+				~(port->gs.flags & ASYNC_CALLOUT_ACTIVE)) {
+				/* Are we blocking in open?*/
+				wake_up_interruptible(&port->gs.open_wait);
+			}
 		}
 		else {
-			if (port->gs.tty)
-				tty_hangup (port->gs.tty);
+			if (!((port->gs.flags & ASYNC_CALLOUT_ACTIVE) &&
+					(port->gs.flags & ASYNC_CALLOUT_NOHUP))) {
+				if (port->gs.tty)
+					tty_hangup (port->gs.tty);
+			}
 		}
 	}
 	SCCwrite(COMMAND_REG, CR_EXTSTAT_RESET);
 	SCCwrite_NB(COMMAND_REG, CR_HIGHEST_IUS_RESET);
-	return IRQ_HANDLED;
 }
 
 
@@ -577,10 +617,11 @@ static void scc_disable_tx_interrupts(void *ptr)
 	unsigned long	flags;
 	SCC_ACCESS_INIT(port);
 
-	local_irq_save(flags);
+	save_flags(flags);
+	cli();
 	SCCmod(INT_AND_DMA_REG, ~IDR_TX_INT_ENAB, 0);
 	port->gs.flags &= ~GS_TX_INTEN;
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 
@@ -590,11 +631,12 @@ static void scc_enable_tx_interrupts(void *ptr)
 	unsigned long	flags;
 	SCC_ACCESS_INIT(port);
 
-	local_irq_save(flags);
+	save_flags(flags);
+	cli();
 	SCCmod(INT_AND_DMA_REG, 0xff, IDR_TX_INT_ENAB);
 	/* restart the transmitter */
-	scc_tx_int (0, port);
-	local_irq_restore(flags);
+	scc_tx_int (0, port, 0);
+	restore_flags(flags);
 }
 
 
@@ -604,10 +646,11 @@ static void scc_disable_rx_interrupts(void *ptr)
 	unsigned long	flags;
 	SCC_ACCESS_INIT(port);
 
-	local_irq_save(flags);
+	save_flags(flags);
+	cli();
 	SCCmod(INT_AND_DMA_REG,
 	    ~(IDR_RX_INT_MASK|IDR_PARERR_AS_SPCOND|IDR_EXTSTAT_INT_ENAB), 0);
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 
@@ -617,10 +660,11 @@ static void scc_enable_rx_interrupts(void *ptr)
 	unsigned long	flags;
 	SCC_ACCESS_INIT(port);
 
-	local_irq_save(flags);
+	save_flags(flags);
+	cli();
 	SCCmod(INT_AND_DMA_REG, 0xff,
 		IDR_EXTSTAT_INT_ENAB|IDR_PARERR_AS_SPCOND|IDR_RX_INT_ALL);
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 
@@ -666,15 +710,16 @@ static int scc_set_real_termios (void *ptr)
 
 	if (baud == 0) {
 		/* speed == 0 -> drop DTR */
-		local_irq_save(flags);
+		save_flags(flags);
+		cli();
 		SCCmod(TX_CTRL_REG, ~TCR_DTR, 0);
-		local_irq_restore(flags);
+		restore_flags(flags);
 		return 0;
 	}
 	else if ((MACH_IS_MVME16x && (baud < 50 || baud > 38400)) ||
 		 (MACH_IS_MVME147 && (baud < 50 || baud > 19200)) ||
 		 (MACH_IS_BVME6000 &&(baud < 50 || baud > 76800))) {
-		printk(KERN_NOTICE "SCC: Bad speed requested, %d\n", baud);
+		printk("SCC: Bad speed requested, %d\n", baud);
 		return 0;
 	}
 
@@ -686,17 +731,20 @@ static int scc_set_real_termios (void *ptr)
 #ifdef CONFIG_MVME147_SCC
 	if (MACH_IS_MVME147)
 		brgval = (M147_SCC_PCLK + baud/2) / (16 * 2 * baud) - 2;
+	else
 #endif
 #ifdef CONFIG_MVME162_SCC
 	if (MACH_IS_MVME16x)
 		brgval = (MVME_SCC_PCLK + baud/2) / (16 * 2 * baud) - 2;
+	else
 #endif
 #ifdef CONFIG_BVME6000_SCC
 	if (MACH_IS_BVME6000)
 		brgval = (BVME_SCC_RTxC + baud/2) / (16 * 2 * baud) - 2;
 #endif
 	/* Now we have all parameters and can go to set them: */
-	local_irq_save(flags);
+	save_flags(flags);
+	cli();
 
 	/* receiver's character size and auto-enables */
 	SCCmod(RX_CTRL_REG, ~(RCR_CHSIZE_MASK|RCR_AUTO_ENAB_MODE),
@@ -720,7 +768,7 @@ static int scc_set_real_termios (void *ptr)
 	/* BRG enable, and clock source never changes */
 	SCCmod(DPLL_CTRL_REG, 0xff, DCR_BRG_ENAB);
 
-	local_irq_restore(flags);
+	restore_flags(flags);
 
 	return 0;
 }
@@ -735,19 +783,11 @@ static int scc_chars_in_buffer (void *ptr)
 }
 
 
-/* Comment taken from sx.c (2.4.0):
-   I haven't the foggiest why the decrement use count has to happen
-   here. The whole linux serial drivers stuff needs to be redesigned.
-   My guess is that this is a hack to minimize the impact of a bug
-   elsewhere. Thinking about it some more. (try it sometime) Try
-   running minicom on a serial port that is driven by a modularized
-   driver. Have the modem hangup. Then remove the driver module. Then
-   exit minicom.  I expect an "oops".  -- REW */
-
 static void scc_hungup(void *ptr)
 {
 	scc_disable_tx_interrupts(ptr);
 	scc_disable_rx_interrupts(ptr);
+	MOD_DEC_USE_COUNT;
 }
 
 
@@ -768,12 +808,12 @@ static void scc_setsignals(struct scc_port *port, int dtr, int rts)
 	unsigned char t;
 	SCC_ACCESS_INIT(port);
 
-	local_irq_save(flags);
+	save_flags(flags);
 	t = SCCread(TX_CTRL_REG);
 	if (dtr >= 0) t = dtr? (t | TCR_DTR): (t & ~TCR_DTR);
 	if (rts >= 0) t = rts? (t | TCR_RTS): (t & ~TCR_RTS);
 	SCCwrite(TX_CTRL_REG, t);
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 
@@ -793,7 +833,7 @@ static void scc_send_xchar(struct tty_struct *tty, char ch)
 
 static int scc_open (struct tty_struct * tty, struct file * filp)
 {
-	int line = tty->index;
+	int line = MINOR(tty->device) - SCC_MINOR_BASE;
 	int retval;
 	struct scc_port *port = &scc_ports[line];
 	int i, channel = port->channel;
@@ -858,16 +898,17 @@ static int scc_open (struct tty_struct * tty, struct file * filp)
 	};
 #endif
 	if (!(port->gs.flags & ASYNC_INITIALIZED)) {
-		local_irq_save(flags);
+		save_flags(flags);
+		cli();
 #if defined(CONFIG_MVME147_SCC) || defined(CONFIG_MVME162_SCC)
 		if (MACH_IS_MVME147 || MACH_IS_MVME16x) {
-			for (i = 0; i < ARRAY_SIZE(mvme_init_tab); ++i)
+			for (i=0; i<sizeof(mvme_init_tab)/sizeof(*mvme_init_tab); ++i)
 				SCCwrite(mvme_init_tab[i].reg, mvme_init_tab[i].val);
 		}
 #endif
 #if defined(CONFIG_BVME6000_SCC)
 		if (MACH_IS_BVME6000) {
-			for (i = 0; i < ARRAY_SIZE(bvme_init_tab); ++i)
+			for (i=0; i<sizeof(bvme_init_tab)/sizeof(*bvme_init_tab); ++i)
 				SCCwrite(bvme_init_tab[i].reg, bvme_init_tab[i].val);
 		}
 #endif
@@ -877,7 +918,7 @@ static int scc_open (struct tty_struct * tty, struct file * filp)
 
 		port->c_dcd = 0;	/* Prevent initial 1->0 interrupt */
 		scc_setsignals (port, 1,1);
-		local_irq_restore(flags);
+		restore_flags(flags);
 	}
 
 	tty->driver_data = port;
@@ -889,13 +930,27 @@ static int scc_open (struct tty_struct * tty, struct file * filp)
 		return retval;
 	}
 	port->gs.flags |= GS_ACTIVE;
-	retval = gs_block_til_ready(port, filp);
+	if (port->gs.count == 1) {
+		MOD_INC_USE_COUNT;
+	}
+	retval = block_til_ready(port, filp);
 
 	if (retval) {
+		MOD_DEC_USE_COUNT;
 		port->gs.count--;
 		return retval;
 	}
 
+	if ((port->gs.count == 1) && (port->gs.flags & ASYNC_SPLIT_TERMIOS)) {
+		if (tty->driver.subtype == SERIAL_TYPE_NORMAL)
+			*tty->termios = port->gs.normal_termios;
+		else 
+			*tty->termios = port->gs.callout_termios;
+		scc_set_real_termios (port);
+	}
+
+	port->gs.session = current->session;
+	port->gs.pgrp = current->pgrp;
 	port->c_dcd = scc_get_CD (port);
 
 	scc_enable_rx_interrupts(port);
@@ -911,9 +966,10 @@ static void scc_throttle (struct tty_struct * tty)
 	SCC_ACCESS_INIT(port);
 
 	if (tty->termios->c_cflag & CRTSCTS) {
-		local_irq_save(flags);
+		save_flags(flags);
+		cli();
 		SCCmod(TX_CTRL_REG, ~TCR_RTS, 0);
-		local_irq_restore(flags);
+		restore_flags(flags);
 	}
 	if (I_IXOFF(tty))
 		scc_send_xchar(tty, STOP_CHAR(tty));
@@ -927,9 +983,10 @@ static void scc_unthrottle (struct tty_struct * tty)
 	SCC_ACCESS_INIT(port);
 
 	if (tty->termios->c_cflag & CRTSCTS) {
-		local_irq_save(flags);
+		save_flags(flags);
+		cli();
 		SCCmod(TX_CTRL_REG, 0xff, TCR_RTS);
-		local_irq_restore(flags);
+		restore_flags(flags);
 	}
 	if (I_IXOFF(tty))
 		scc_send_xchar(tty, START_CHAR(tty));
@@ -949,10 +1006,11 @@ static void scc_break_ctl(struct tty_struct *tty, int break_state)
 	unsigned long	flags;
 	SCC_ACCESS_INIT(port);
 
-	local_irq_save(flags);
+	save_flags(flags);
+	cli();
 	SCCmod(TX_CTRL_REG, ~TCR_SEND_BREAK, 
 			break_state ? TCR_SEND_BREAK : 0);
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 
@@ -995,7 +1053,8 @@ static void scc_console_write (struct console *co, const char *str, unsigned cou
 {
 	unsigned long	flags;
 
-	local_irq_save(flags);
+	save_flags(flags);
+	cli();
 
 	while (count--)
 	{
@@ -1003,13 +1062,47 @@ static void scc_console_write (struct console *co, const char *str, unsigned cou
 			scc_ch_write ('\r');
 		scc_ch_write (*str++);
 	}
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
-static struct tty_driver *scc_console_device(struct console *c, int *index)
+
+static int scc_console_wait_key(struct console *co)
 {
-	*index = c->index;
-	return scc_driver;
+	unsigned long	flags;
+	volatile char *p = NULL;
+	int c;
+	
+#ifdef CONFIG_MVME147_SCC
+	if (MACH_IS_MVME147)
+		p = (volatile char *)M147_SCC_A_ADDR;
+#endif
+#ifdef CONFIG_MVME162_SCC
+	if (MACH_IS_MVME16x)
+		p = (volatile char *)MVME_SCC_A_ADDR;
+#endif
+#ifdef CONFIG_BVME6000_SCC
+	if (MACH_IS_BVME6000)
+		p = (volatile char *)BVME_SCC_A_ADDR;
+#endif
+
+	save_flags(flags);
+	cli();
+
+	/* wait for rx buf filled */
+	while ((*p & 0x01) == 0)
+		;
+
+	*p = 8;
+	scc_delay();
+	c = *p;
+	restore_flags(flags);
+	return c;
+}
+
+
+static kdev_t scc_console_device(struct console *c)
+{
+	return MKDEV(TTY_MAJOR, SCC_MINOR_BASE + c->index);
 }
 
 
@@ -1020,16 +1113,17 @@ static int __init scc_console_setup(struct console *co, char *options)
 
 
 static struct console sercons = {
-	.name		= "ttyS",
-	.write		= scc_console_write,
-	.device		= scc_console_device,
-	.setup		= scc_console_setup,
-	.flags		= CON_PRINTBUFFER,
-	.index		= -1,
+	name:		"ttyS",
+	write:		scc_console_write,
+	device:		scc_console_device,
+	wait_key:	scc_console_wait_key,
+	setup:		scc_console_setup,
+	flags:		CON_PRINTBUFFER,
+	index:		-1,
 };
 
 
-static int __init vme_scc_console_init(void)
+void __init vme_scc_console_init(void)
 {
 	if (vme_brdtype == VME_TYPE_MVME147 ||
 			vme_brdtype == VME_TYPE_MVME162 ||
@@ -1037,6 +1131,5 @@ static int __init vme_scc_console_init(void)
 			vme_brdtype == VME_TYPE_BVME4000 ||
 			vme_brdtype == VME_TYPE_BVME6000)
 		register_console(&sercons);
-	return 0;
 }
-console_initcall(vme_scc_console_init);
+

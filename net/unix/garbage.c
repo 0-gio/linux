@@ -76,33 +76,32 @@
 #include <linux/netdevice.h>
 #include <linux/file.h>
 #include <linux/proc_fs.h>
-#include <linux/mutex.h>
 
 #include <net/sock.h>
+#include <net/tcp.h>
 #include <net/af_unix.h>
 #include <net/scm.h>
-#include <net/tcp_states.h>
 
 /* Internal data structures and random procedures: */
 
-#define GC_HEAD		((struct sock *)(-1))
-#define GC_ORPHAN	((struct sock *)(-3))
+#define GC_HEAD		((unix_socket *)(-1))
+#define GC_ORPHAN	((unix_socket *)(-3))
 
-static struct sock *gc_current = GC_HEAD; /* stack of objects to mark */
+static unix_socket *gc_current=GC_HEAD;	/* stack of objects to mark */
 
 atomic_t unix_tot_inflight = ATOMIC_INIT(0);
 
 
-static struct sock *unix_get_socket(struct file *filp)
+extern inline unix_socket *unix_get_socket(struct file *filp)
 {
-	struct sock *u_sock = NULL;
+	unix_socket * u_sock = NULL;
 	struct inode *inode = filp->f_dentry->d_inode;
 
 	/*
 	 *	Socket ?
 	 */
-	if (S_ISSOCK(inode->i_mode)) {
-		struct socket * sock = SOCKET_I(inode);
+	if (inode->i_sock) {
+		struct socket * sock = &inode->u.socket_i;
 		struct sock * s = sock->sk;
 
 		/*
@@ -121,18 +120,18 @@ static struct sock *unix_get_socket(struct file *filp)
  
 void unix_inflight(struct file *fp)
 {
-	struct sock *s = unix_get_socket(fp);
+	unix_socket *s=unix_get_socket(fp);
 	if(s) {
-		atomic_inc(&unix_sk(s)->inflight);
+		atomic_inc(&s->protinfo.af_unix.inflight);
 		atomic_inc(&unix_tot_inflight);
 	}
 }
 
 void unix_notinflight(struct file *fp)
 {
-	struct sock *s = unix_get_socket(fp);
+	unix_socket *s=unix_get_socket(fp);
 	if(s) {
-		atomic_dec(&unix_sk(s)->inflight);
+		atomic_dec(&s->protinfo.af_unix.inflight);
 		atomic_dec(&unix_tot_inflight);
 	}
 }
@@ -142,26 +141,24 @@ void unix_notinflight(struct file *fp)
  *	Garbage Collector Support Functions
  */
 
-static inline struct sock *pop_stack(void)
+extern inline unix_socket *pop_stack(void)
 {
-	struct sock *p = gc_current;
-	gc_current = unix_sk(p)->gc_tree;
+	unix_socket *p=gc_current;
+	gc_current = p->protinfo.af_unix.gc_tree;
 	return p;
 }
 
-static inline int empty_stack(void)
+extern inline int empty_stack(void)
 {
 	return gc_current == GC_HEAD;
 }
 
-static void maybe_unmark_and_push(struct sock *x)
+extern inline void maybe_unmark_and_push(unix_socket *x)
 {
-	struct unix_sock *u = unix_sk(x);
-
-	if (u->gc_tree != GC_ORPHAN)
+	if (x->protinfo.af_unix.gc_tree != GC_ORPHAN)
 		return;
 	sock_hold(x);
-	u->gc_tree = gc_current;
+	x->protinfo.af_unix.gc_tree = gc_current;
 	gc_current = x;
 }
 
@@ -170,9 +167,9 @@ static void maybe_unmark_and_push(struct sock *x)
 
 void unix_gc(void)
 {
-	static DEFINE_MUTEX(unix_gc_sem);
+	static DECLARE_MUTEX(unix_gc_sem);
 	int i;
-	struct sock *s;
+	unix_socket *s;
 	struct sk_buff_head hitlist;
 	struct sk_buff *skb;
 
@@ -180,14 +177,14 @@ void unix_gc(void)
 	 *	Avoid a recursive GC.
 	 */
 
-	if (!mutex_trylock(&unix_gc_sem))
+	if (down_trylock(&unix_gc_sem))
 		return;
 
-	spin_lock(&unix_table_lock);
+	read_lock(&unix_table_lock);
 
 	forall_unix_sockets(i, s)
 	{
-		unix_sk(s)->gc_tree = GC_ORPHAN;
+		s->protinfo.af_unix.gc_tree=GC_ORPHAN;
 	}
 	/*
 	 *	Everything is now marked 
@@ -208,21 +205,12 @@ void unix_gc(void)
 
 	forall_unix_sockets(i, s)
 	{
-		int open_count = 0;
-
 		/*
 		 *	If all instances of the descriptor are not
 		 *	in flight we are in use.
-		 *
-		 *	Special case: when socket s is embrion, it may be
-		 *	hashed but still not in queue of listening socket.
-		 *	In this case (see unix_create1()) we set artificial
-		 *	negative inflight counter to close race window.
-		 *	It is trick of course and dirty one.
 		 */
-		if (s->sk_socket && s->sk_socket->file)
-			open_count = file_count(s->sk_socket->file);
-		if (open_count > atomic_read(&unix_sk(s)->inflight))
+		if(s->socket && s->socket->file &&
+		   file_count(s->socket->file) > atomic_read(&s->protinfo.af_unix.inflight))
 			maybe_unmark_and_push(s);
 	}
 
@@ -232,17 +220,18 @@ void unix_gc(void)
 
 	while (!empty_stack())
 	{
-		struct sock *x = pop_stack();
-		struct sock *sk;
+		unix_socket *x = pop_stack();
+		unix_socket *sk;
 
-		spin_lock(&x->sk_receive_queue.lock);
-		skb = skb_peek(&x->sk_receive_queue);
+		spin_lock(&x->receive_queue.lock);
+		skb=skb_peek(&x->receive_queue);
 		
 		/*
 		 *	Loop through all but first born 
 		 */
 		
-		while (skb && skb != (struct sk_buff *)&x->sk_receive_queue) {
+		while(skb && skb != (struct sk_buff *)&x->receive_queue)
+		{
 			/*
 			 *	Do we have file descriptors ?
 			 */
@@ -266,11 +255,12 @@ void unix_gc(void)
 				}
 			}
 			/* We have to scan not-yet-accepted ones too */
-			if (x->sk_state == TCP_LISTEN)
+			if (x->state == TCP_LISTEN) {
 				maybe_unmark_and_push(skb->sk);
+			}
 			skb=skb->next;
 		}
-		spin_unlock(&x->sk_receive_queue.lock);
+		spin_unlock(&x->receive_queue.lock);
 		sock_put(x);
 	}
 
@@ -278,36 +268,34 @@ void unix_gc(void)
 
 	forall_unix_sockets(i, s)
 	{
-		struct unix_sock *u = unix_sk(s);
-
-		if (u->gc_tree == GC_ORPHAN) {
+		if (s->protinfo.af_unix.gc_tree == GC_ORPHAN)
+		{
 			struct sk_buff *nextsk;
-
-			spin_lock(&s->sk_receive_queue.lock);
-			skb = skb_peek(&s->sk_receive_queue);
-			while (skb &&
-			       skb != (struct sk_buff *)&s->sk_receive_queue) {
-				nextsk = skb->next;
+			spin_lock(&s->receive_queue.lock);
+			skb=skb_peek(&s->receive_queue);
+			while(skb && skb != (struct sk_buff *)&s->receive_queue)
+			{
+				nextsk=skb->next;
 				/*
 				 *	Do we have file descriptors ?
 				 */
-				if (UNIXCB(skb).fp) {
-					__skb_unlink(skb,
-						     &s->sk_receive_queue);
-					__skb_queue_tail(&hitlist, skb);
+				if(UNIXCB(skb).fp)
+				{
+					__skb_unlink(skb, skb->list);
+					__skb_queue_tail(&hitlist,skb);
 				}
-				skb = nextsk;
+				skb=nextsk;
 			}
-			spin_unlock(&s->sk_receive_queue.lock);
+			spin_unlock(&s->receive_queue.lock);
 		}
-		u->gc_tree = GC_ORPHAN;
+		s->protinfo.af_unix.gc_tree = GC_ORPHAN;
 	}
-	spin_unlock(&unix_table_lock);
+	read_unlock(&unix_table_lock);
 
 	/*
 	 *	Here we are. Hitlist is filled. Die.
 	 */
 
 	__skb_queue_purge(&hitlist);
-	mutex_unlock(&unix_gc_sem);
+	up(&unix_gc_sem);
 }

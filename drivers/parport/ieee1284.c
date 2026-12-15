@@ -1,7 +1,7 @@
-/* $Id: parport_ieee1284.c,v 1.4 1997/10/19 21:37:21 philip Exp $
+/* $Id: ieee1284.c,v 1.1.1.1 2003/06/23 22:18:31 jharrell Exp $
  * IEEE-1284 implementation for parport.
  *
- * Authors: Phil Blundell <philb@gnu.org>
+ * Authors: Phil Blundell <Philip.Blundell@pobox.com>
  *          Carsten Gross <carsten@sol.wohnheim.uni-ulm.de>
  *	    Jose Renau <renau@acm.org>
  *          Tim Waugh <tim@cyberelk.demon.co.uk> (largely rewritten)
@@ -16,14 +16,12 @@
  * Various hacks, Fred Barnes <frmb2@ukc.ac.uk>, 04/2000
  */
 
-#include <linux/module.h>
+#include <linux/config.h>
 #include <linux/threads.h>
 #include <linux/parport.h>
 #include <linux/delay.h>
 #include <linux/kernel.h>
 #include <linux/interrupt.h>
-#include <linux/timer.h>
-#include <linux/sched.h>
 
 #undef DEBUG /* undef me for production */
 
@@ -39,7 +37,7 @@
 
 /* Make parport_wait_peripheral wake up.
  * It will be useful to call this from an interrupt handler. */
-static void parport_ieee1284_wakeup (struct parport *port)
+void parport_ieee1284_wakeup (struct parport *port)
 {
 	up (&port->physport->ieee1284.irq);
 }
@@ -60,10 +58,10 @@ static void timeout_waiting_on_port (unsigned long cookie)
  *	set to zero, it returns immediately.
  *
  *	If an interrupt occurs before the timeout period elapses, this
- *	function returns zero immediately.  If it times out, it returns
- *	one.  An error code less than zero indicates an error (most
- *	likely a pending signal), and the calling code should finish
- *	what it's doing as soon as it can.
+ *	function returns one immediately.  If it times out, it returns
+ *	a value greater than zero.  An error code less than zero
+ *	indicates an error (most likely a pending signal), and the
+ *	calling code should finish what it's doing as soon as it can.
  */
 
 int parport_wait_event (struct parport *port, signed long timeout)
@@ -109,7 +107,7 @@ int parport_wait_event (struct parport *port, signed long timeout)
  *
  *	If the status lines take on the desired values before the
  *	timeout period elapses, parport_poll_peripheral() returns zero
- *	immediately.  A return value greater than zero indicates
+ *	immediately.  A zero return value greater than zero indicates
  *	a timeout.  An error code (less than zero) indicates an error,
  *	most likely a signal that arrived, and the caller should
  *	finish what it is doing as soon as possible.
@@ -130,7 +128,7 @@ int parport_poll_peripheral(struct parport *port,
 			return 0;
 		if (signal_pending (current))
 			return -EINTR;
-		if (need_resched())
+		if (current->need_resched)
 			break;
 		if (i >= 2)
 			udelay (5);
@@ -170,7 +168,7 @@ int parport_wait_peripheral(struct parport *port,
 {
 	int ret;
 	int usec;
-	unsigned long deadline;
+	long deadline;
 	unsigned char status;
 
 	usec = port->physport->spintime; /* usecs of fast polling */
@@ -195,7 +193,7 @@ int parport_wait_peripheral(struct parport *port,
 		return 1;
 
 	/* 40ms of slow polling. */
-	deadline = jiffies + msecs_to_jiffies(40);
+	deadline = jiffies + (HZ + 24) / 25;
 	while (time_before (jiffies, deadline)) {
 		int ret;
 
@@ -204,7 +202,7 @@ int parport_wait_peripheral(struct parport *port,
 
 		/* Wait for 10ms (or until an interrupt occurs if
 		 * the handler is set) */
-		if ((ret = parport_wait_event (port, msecs_to_jiffies(10))) < 0)
+		if ((ret = parport_wait_event (port, (HZ + 99) / 100)) < 0)
 			return ret;
 
 		status = parport_read_status (port);
@@ -215,7 +213,8 @@ int parport_wait_peripheral(struct parport *port,
 			/* parport_wait_event didn't time out, but the
 			 * peripheral wasn't actually ready either.
 			 * Wait for another 10ms. */
-			schedule_timeout_interruptible(msecs_to_jiffies(10));
+			__set_current_state (TASK_INTERRUPTIBLE);
+			schedule_timeout ((HZ+ 99) / 100);
 		}
 	}
 
@@ -571,7 +570,7 @@ static int parport_ieee1284_ack_data_avail (struct parport *port)
 #endif /* IEEE1284 support */
 
 /* Handle an interrupt. */
-void parport_ieee1284_interrupt (int which, void *handle)
+void parport_ieee1284_interrupt (int which, void *handle, struct pt_regs *regs)
 {
 	struct parport *port = handle;
 	parport_ieee1284_wakeup (port);
@@ -805,13 +804,3 @@ long parport_set_timeout (struct pardevice *dev, long inactivity)
 
 	return old;
 }
-
-/* Exported symbols for modules. */
-
-EXPORT_SYMBOL(parport_negotiate);
-EXPORT_SYMBOL(parport_write);
-EXPORT_SYMBOL(parport_read);
-EXPORT_SYMBOL(parport_wait_peripheral);
-EXPORT_SYMBOL(parport_wait_event);
-EXPORT_SYMBOL(parport_set_timeout);
-EXPORT_SYMBOL(parport_ieee1284_interrupt);

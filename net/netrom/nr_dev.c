@@ -1,11 +1,25 @@
 /*
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
+ *	NET/ROM release 007
  *
- * Copyright Jonathan Naylor G4KLX (g4klx@g4klx.demon.co.uk)
+ *	This code REQUIRES 2.1.15 or higher/ NET3.038
+ *
+ *	This module:
+ *		This module is free software; you can redistribute it and/or
+ *		modify it under the terms of the GNU General Public License
+ *		as published by the Free Software Foundation; either version
+ *		2 of the License, or (at your option) any later version.
+ *
+ *	History
+ *	NET/ROM 001	Jonathan(G4KLX)	Cloned from loopback.c
+ *	NET/ROM 002	Steve Whitehouse(GW7RRM) fixed the set_mac_address
+ *	NET/ROM 003	Jonathan(G4KLX)	Put nr_rebuild_header into line with
+ *					ax25_rebuild_header
+ *	NET/ROM 004	Jonathan(G4KLX)	Callsign registration with AX.25.
+ *	NET/ROM 006	Hans(PE1AYX)	Fixed interface to IP layer.
  */
+
+#include <linux/config.h>
+#define __NO_VERSION__
 #include <linux/module.h>
 #include <linux/proc_fs.h>
 #include <linux/kernel.h>
@@ -37,16 +51,18 @@
 #include <net/ax25.h>
 #include <net/netrom.h>
 
+#ifdef CONFIG_INET
+
 /*
  *	Only allow IP over NET/ROM frames through if the netrom device is up.
  */
 
 int nr_rx_ip(struct sk_buff *skb, struct net_device *dev)
 {
-	struct net_device_stats *stats = netdev_priv(dev);
+	struct net_device_stats *stats = (struct net_device_stats *)dev->priv;
 
 	if (!netif_running(dev)) {
-		stats->rx_dropped++;
+		stats->rx_errors++;
 		return 0;
 	}
 
@@ -57,23 +73,27 @@ int nr_rx_ip(struct sk_buff *skb, struct net_device *dev)
 
 	/* Spoof incoming device */
 	skb->dev      = dev;
-	skb->mac.raw  = skb->nh.raw;
+	skb->h.raw    = skb->data;
 	skb->nh.raw   = skb->data;
 	skb->pkt_type = PACKET_HOST;
 
-	netif_rx(skb);
+	ip_rcv(skb, skb->dev, NULL);
 
 	return 1;
 }
 
-#ifdef CONFIG_INET
 
 static int nr_rebuild_header(struct sk_buff *skb)
 {
+	struct net_device *dev = skb->dev;
+	struct net_device_stats *stats = (struct net_device_stats *)dev->priv;
+	struct sk_buff *skbn;
 	unsigned char *bp = skb->data;
+	int len;
 
-	if (arp_find(bp + 7, skb))
+	if (arp_find(bp + 7, skb)) {
 		return 1;
+	}
 
 	bp[6] &= ~AX25_CBIT;
 	bp[6] &= ~AX25_EBIT;
@@ -84,7 +104,27 @@ static int nr_rebuild_header(struct sk_buff *skb)
 	bp[6] |= AX25_EBIT;
 	bp[6] |= AX25_SSSID_SPARE;
 
-	return 0;
+	if ((skbn = skb_clone(skb, GFP_ATOMIC)) == NULL) {
+		kfree_skb(skb);
+		return 1;
+	}
+
+	if (skb->sk != NULL)
+		skb_set_owner_w(skbn, skb->sk);
+
+	kfree_skb(skb);
+
+	len = skbn->len;
+	
+	if (!nr_route_frame(skbn, NULL)) {
+		kfree_skb(skbn);
+		stats->tx_errors++;
+	}
+
+	stats->tx_packets++;
+	stats->tx_bytes += len;
+
+	return 1;
 }
 
 #else
@@ -132,19 +172,18 @@ static int nr_set_mac_address(struct net_device *dev, void *addr)
 {
 	struct sockaddr *sa = addr;
 
-	if (dev->flags & IFF_UP)
-		ax25_listen_release((ax25_address *)dev->dev_addr, NULL);
+	ax25_listen_release((ax25_address *)dev->dev_addr, NULL);
 
 	memcpy(dev->dev_addr, sa->sa_data, dev->addr_len);
 
-	if (dev->flags & IFF_UP)
-		ax25_listen_register((ax25_address *)dev->dev_addr, NULL);
+	ax25_listen_register((ax25_address *)dev->dev_addr, NULL);
 
 	return 0;
 }
 
 static int nr_open(struct net_device *dev)
 {
+	MOD_INC_USE_COUNT;
 	netif_start_queue(dev);
 	ax25_listen_register((ax25_address *)dev->dev_addr, NULL);
 	return 0;
@@ -152,37 +191,26 @@ static int nr_open(struct net_device *dev)
 
 static int nr_close(struct net_device *dev)
 {
-	ax25_listen_release((ax25_address *)dev->dev_addr, NULL);
 	netif_stop_queue(dev);
+	ax25_listen_release((ax25_address *)dev->dev_addr, NULL);
+	MOD_DEC_USE_COUNT;
 	return 0;
 }
 
 static int nr_xmit(struct sk_buff *skb, struct net_device *dev)
 {
-	struct nr_private *nr = netdev_priv(dev);
-	struct net_device_stats *stats = &nr->stats;
-	unsigned int len = skb->len;
-
-	if (!nr_route_frame(skb, NULL)) {
-		kfree_skb(skb);
-		stats->tx_errors++;
-		return 0;
-	}
-
-	stats->tx_packets++;
-	stats->tx_bytes += len;
-
+	struct net_device_stats *stats = (struct net_device_stats *)dev->priv;
+	dev_kfree_skb(skb);
+	stats->tx_errors++;
 	return 0;
 }
 
 static struct net_device_stats *nr_get_stats(struct net_device *dev)
 {
-	struct nr_private *nr = netdev_priv(dev);
-
-	return &nr->stats;
+	return (struct net_device_stats *)dev->priv;
 }
 
-void nr_setup(struct net_device *dev)
+int nr_init(struct net_device *dev)
 {
 	dev->mtu		= NR_MAX_PACKET_SIZE;
 	dev->hard_start_xmit	= nr_xmit;
@@ -190,14 +218,21 @@ void nr_setup(struct net_device *dev)
 	dev->stop		= nr_close;
 
 	dev->hard_header	= nr_header;
-	dev->hard_header_len	= NR_NETWORK_LEN + NR_TRANSPORT_LEN;
+	dev->hard_header_len	= AX25_BPQ_HEADER_LEN + AX25_MAX_HEADER_LEN + NR_NETWORK_LEN + NR_TRANSPORT_LEN;
 	dev->addr_len		= AX25_ADDR_LEN;
 	dev->type		= ARPHRD_NETROM;
 	dev->rebuild_header	= nr_rebuild_header;
 	dev->set_mac_address    = nr_set_mac_address;
 
 	/* New-style flags. */
-	dev->flags		= IFF_NOARP;
+	dev->flags		= 0;
 
-	dev->get_stats 		= nr_get_stats;
-}
+	if ((dev->priv = kmalloc(sizeof(struct net_device_stats), GFP_KERNEL)) == NULL)
+		return -ENOMEM;
+
+	memset(dev->priv, 0, sizeof(struct net_device_stats));
+
+	dev->get_stats = nr_get_stats;
+
+	return 0;
+};

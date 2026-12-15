@@ -1,4 +1,4 @@
-/* $Id: solerrno.h,v 1.5 1996/04/25 06:13:32 davem Exp $
+/* $Id: solerrno.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  * solerrno.h: Solaris error return codes for compatibility.
  *
  * Copyright (C) 1995 David S. Miller (davem@caip.rutgers.edu)

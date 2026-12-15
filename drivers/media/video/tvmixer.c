@@ -1,8 +1,4 @@
-/*
- */
-
 #include <linux/module.h>
-#include <linux/moduleparam.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/string.h>
@@ -12,19 +8,23 @@
 #include <linux/slab.h>
 #include <linux/i2c.h>
 #include <linux/videodev.h>
+#include <asm/semaphore.h>
 #include <linux/init.h>
-#include <linux/kdev_t.h>
+
 #include <linux/sound.h>
 #include <linux/soundcard.h>
-
-#include <asm/semaphore.h>
 #include <asm/uaccess.h>
 
+#include "audiochip.h"
+#include "id.h"
 
 #define DEV_MAX  4
 
+static int debug = 0;
 static int devnr = -1;
-module_param(devnr, int, 0644);
+
+MODULE_PARM(debug,"i");
+MODULE_PARM(devnr,"i");
 
 MODULE_AUTHOR("Gerd Knorr");
 MODULE_LICENSE("GPL");
@@ -79,36 +79,34 @@ static int tvmixer_ioctl(struct inode *inode, struct file *file, unsigned int cm
 {
 	struct video_audio va;
 	int left,right,ret,val = 0;
-	struct TVMIXER *mix = file->private_data;
+        struct TVMIXER *mix = file->private_data;
 	struct i2c_client *client = mix->dev;
-	void __user *argp = (void __user *)arg;
-	int __user *p = argp;
 
 	if (NULL == client)
 		return -ENODEV;
-
-	if (cmd == SOUND_MIXER_INFO) {
-		mixer_info info;
-		strlcpy(info.id, "tv card", sizeof(info.id));
-		strlcpy(info.name, client->name, sizeof(info.name));
-		info.modify_counter = 42 /* FIXME */;
-		if (copy_to_user(argp, &info, sizeof(info)))
-			return -EFAULT;
-		return 0;
-	}
-	if (cmd == SOUND_OLD_MIXER_INFO) {
-		_old_mixer_info info;
-		strlcpy(info.id, "tv card", sizeof(info.id));
-		strlcpy(info.name, client->name, sizeof(info.name));
-		if (copy_to_user(argp, &info, sizeof(info)))
-			return -EFAULT;
-		return 0;
-	}
-	if (cmd == OSS_GETVERSION)
-		return put_user(SOUND_VERSION, p);
+	
+        if (cmd == SOUND_MIXER_INFO) {
+                mixer_info info;
+                strncpy(info.id, "tv card", sizeof(info.id));
+                strncpy(info.name, client->name, sizeof(info.name));
+                info.modify_counter = 42 /* FIXME */;
+                if (copy_to_user((void *)arg, &info, sizeof(info)))
+                        return -EFAULT;
+                return 0;
+        }
+        if (cmd == SOUND_OLD_MIXER_INFO) {
+                _old_mixer_info info;
+                strncpy(info.id, "tv card", sizeof(info.id));
+                strncpy(info.name, client->name, sizeof(info.name));
+                if (copy_to_user((void *)arg, &info, sizeof(info)))
+                        return -EFAULT;
+                return 0;
+        }
+        if (cmd == OSS_GETVERSION)
+                return put_user(SOUND_VERSION, (int *)arg);
 
 	if (_SIOC_DIR(cmd) & _SIOC_WRITE)
-		if (get_user(val, p))
+		if (get_user(val, (int *)arg))
 			return -EFAULT;
 
 	/* read state */
@@ -137,22 +135,20 @@ static int tvmixer_ioctl(struct inode *inode, struct file *file, unsigned int cm
 	case MIXER_WRITE(SOUND_MIXER_VOLUME):
 		left  = mix_to_v4l(val);
 		right = mix_to_v4l(val >> 8);
-		va.volume  = max(left,right);
-		va.balance = (32768*min(left,right)) / (va.volume ? va.volume : 1);
+		va.volume  = MAX(left,right);
+		va.balance = (32768*MIN(left,right)) / (va.volume ? va.volume : 1);
 		va.balance = (left<right) ? (65535-va.balance) : va.balance;
-		if (va.volume)
-			va.flags &= ~VIDEO_AUDIO_MUTE;
 		client->driver->command(client,VIDIOCSAUDIO,&va);
 		client->driver->command(client,VIDIOCGAUDIO,&va);
 		/* fall throuth */
 	case MIXER_READ(SOUND_MIXER_VOLUME):
-		left  = (min(65536 - va.balance,32768) *
+		left  = (MIN(65536 - va.balance,32768) *
 			 va.volume) / 32768;
-		right = (min(va.balance,(u16)32768) *
+		right = (MIN(va.balance,32768) *
 			 va.volume) / 32768;
 		ret = v4l_to_mix2(left,right);
 		break;
-
+		
 	case MIXER_WRITE(SOUND_MIXER_BASS):
 		va.bass = mix_to_v4l(val);
 		client->driver->command(client,VIDIOCSAUDIO,&va);
@@ -174,15 +170,15 @@ static int tvmixer_ioctl(struct inode *inode, struct file *file, unsigned int cm
 	default:
 		return -EINVAL;
 	}
-	if (put_user(ret, p))
+	if (put_user(ret, (int *)arg))
 		return -EFAULT;
 	return 0;
 }
 
 static int tvmixer_open(struct inode *inode, struct file *file)
 {
-	int i, minor = iminor(inode);
-	struct TVMIXER *mix = NULL;
+        int i, minor = MINOR(inode->i_rdev);
+        struct TVMIXER *mix = NULL;
 	struct i2c_client *client = NULL;
 
 	for (i = 0; i < DEV_MAX; i++) {
@@ -198,9 +194,9 @@ static int tvmixer_open(struct inode *inode, struct file *file)
 
 	/* lock bttv in memory while the mixer is in use  */
 	file->private_data = mix;
-	if (client->adapter->owner)
-		try_module_get(client->adapter->owner);
-	return 0;
+	if (client->adapter->inc_use)
+		client->adapter->inc_use(client->adapter);
+        return 0;
 }
 
 static int tvmixer_release(struct inode *inode, struct file *file)
@@ -213,39 +209,40 @@ static int tvmixer_release(struct inode *inode, struct file *file)
 		return -ENODEV;
 	}
 
-	if (client->adapter->owner)
-		module_put(client->adapter->owner);
+	if (client->adapter->dec_use)
+		client->adapter->dec_use(client->adapter);
 	return 0;
 }
 
+
 static struct i2c_driver driver = {
-	.driver = {
-		.name    = "tvmixer",
-	},
-	.id              = I2C_DRIVERID_TVMIXER,
-	.detach_adapter  = tvmixer_adapters,
-	.attach_adapter  = tvmixer_adapters,
-	.detach_client   = tvmixer_clients,
+	name:            "tv card mixer driver",
+        id:              I2C_DRIVERID_TVMIXER,
+	flags:           I2C_DF_DUMMY,
+        attach_adapter:  tvmixer_adapters,
+        detach_client:   tvmixer_clients,
 };
 
 static struct file_operations tvmixer_fops = {
-	.owner		= THIS_MODULE,
-	.llseek         = no_llseek,
-	.ioctl          = tvmixer_ioctl,
-	.open           = tvmixer_open,
-	.release        = tvmixer_release,
+	owner:		THIS_MODULE,
+	llseek:         no_llseek,
+	ioctl:          tvmixer_ioctl,
+	open:           tvmixer_open,
+	release:        tvmixer_release,
 };
 
 /* ----------------------------------------------------------------------- */
 
 static int tvmixer_adapters(struct i2c_adapter *adap)
 {
-	struct list_head  *item;
-	struct i2c_client *client;
+	int i;
 
-	list_for_each(item,&adap->clients) {
-		client = list_entry(item, struct i2c_client, list);
-		tvmixer_clients(client);
+	if (debug)
+		printk("tvmixer: adapter %s\n",adap->name);
+	for (i=0; i<I2C_CLIENT_MAX; i++) {
+		if (!adap->clients[i])
+			continue;
+		tvmixer_clients(adap->clients[i]);
 	}
 	return 0;
 }
@@ -255,8 +252,14 @@ static int tvmixer_clients(struct i2c_client *client)
 	struct video_audio va;
 	int i,minor;
 
-	if (!(client->adapter->class & I2C_CLASS_TV_ANALOG))
+	/* TV card ??? */
+	if (client->adapter->id != (I2C_ALGO_BIT | I2C_HW_B_BT848)) {
+		if (debug)
+			printk("tvmixer: %s is not a tv card\n",
+			       client->adapter->name);
 		return -1;
+	}
+	printk("tvmixer: debug: %s\n",client->name);
 
 	/* unregister ?? */
 	for (i = 0; i < DEV_MAX; i++) {
@@ -265,8 +268,7 @@ static int tvmixer_clients(struct i2c_client *client)
 			unregister_sound_mixer(devices[i].minor);
 			devices[i].dev = NULL;
 			devices[i].minor = -1;
-			printk("tvmixer: %s unregistered (#1)\n",
-			       client->name);
+			printk("tvmixer: %s unregistered (#1)\n",client->name);
 			return 0;
 		}
 	}
@@ -281,13 +283,25 @@ static int tvmixer_clients(struct i2c_client *client)
 	}
 
 	/* audio chip with mixer ??? */
-	if (NULL == client->driver->command)
+	if (NULL == client->driver->command) {
+		if (debug)
+			printk("tvmixer: %s: driver->command is NULL\n",
+			       client->driver->name);
 		return -1;
+	}
 	memset(&va,0,sizeof(va));
-	if (0 != client->driver->command(client,VIDIOCGAUDIO,&va))
+	if (0 != client->driver->command(client,VIDIOCGAUDIO,&va)) {
+		if (debug)
+			printk("tvmixer: %s: VIDIOCGAUDIO failed\n",
+			       client->name);
 		return -1;
-	if (0 == (va.flags & VIDEO_AUDIO_VOLUME))
+	}
+	if (0 == (va.flags & VIDEO_AUDIO_VOLUME)) {
+		if (debug)
+			printk("tvmixer: %s: has no volume control\n",
+			       client->name);
 		return -1;
+	}
 
 	/* everything is fine, register */
 	if ((minor = register_sound_mixer(&tvmixer_fops,devnr)) < 0) {
@@ -300,26 +314,26 @@ static int tvmixer_clients(struct i2c_client *client)
 	devices[i].dev   = client;
 	printk("tvmixer: %s (%s) registered with minor %d\n",
 	       client->name,client->adapter->name,minor);
-
+	
 	return 0;
 }
 
 /* ----------------------------------------------------------------------- */
 
-static int __init tvmixer_init_module(void)
+int tvmixer_init_module(void)
 {
 	int i;
-
+	
 	for (i = 0; i < DEV_MAX; i++)
 		devices[i].minor = -1;
-
-	return i2c_add_driver(&driver);
+	i2c_add_driver(&driver);
+	return 0;
 }
 
-static void __exit tvmixer_cleanup_module(void)
+void tvmixer_cleanup_module(void)
 {
 	int i;
-
+	
 	i2c_del_driver(&driver);
 	for (i = 0; i < DEV_MAX; i++) {
 		if (devices[i].minor != -1) {

@@ -6,17 +6,19 @@
  *  Joliet: Microsoft's Unicode extensions to iso9660
  */
 
-#include <linux/types.h>
+#include <linux/string.h>
 #include <linux/nls.h>
-#include "isofs.h"
+#include <linux/slab.h>
+#include <linux/iso_fs.h>
+#include <asm/unaligned.h>
 
 /*
- * Convert Unicode 16 to UTF-8 or ASCII.
+ * Convert Unicode 16 to UTF8 or ASCII.
  */
 static int
-uni16_to_x8(unsigned char *ascii, __be16 *uni, int len, struct nls_table *nls)
+uni16_to_x8(unsigned char *ascii, u16 *uni, int len, struct nls_table *nls)
 {
-	__be16 *ip, ch;
+	wchar_t *ip, ch;
 	unsigned char *op;
 
 	ip = uni;
@@ -24,8 +26,8 @@ uni16_to_x8(unsigned char *ascii, __be16 *uni, int len, struct nls_table *nls)
 
 	while ((ch = get_unaligned(ip)) && len) {
 		int llen;
-		llen = nls->uni2char(be16_to_cpu(ch), op, NLS_MAX_CHARSET_SIZE);
-		if (llen > 0)
+		ch = be16_to_cpu(ch);
+		if ((llen = nls->uni2char(ch, op, NLS_MAX_CHARSET_SIZE)) > 0)
 			op += llen;
 		else
 			*op++ = '?';
@@ -75,14 +77,14 @@ get_joliet_filename(struct iso_directory_record * de, unsigned char *outname, st
 	struct nls_table *nls;
 	unsigned char len = 0;
 
-	utf8 = ISOFS_SB(inode->i_sb)->s_utf8;
-	nls = ISOFS_SB(inode->i_sb)->s_nls_iocharset;
+	utf8 = inode->i_sb->u.isofs_sb.s_utf8;
+	nls = inode->i_sb->u.isofs_sb.s_nls_iocharset;
 
 	if (utf8) {
 		len = wcsntombs_be(outname, de->name,
 				   de->name_len[0] >> 1, PAGE_SIZE);
 	} else {
-		len = uni16_to_x8(outname, (__be16 *) de->name,
+		len = uni16_to_x8(outname, (u16 *) de->name,
 				  de->name_len[0] >> 1, nls);
 	}
 	if ((len > 2) && (outname[len-2] == ';') && (outname[len-1] == '1')) {

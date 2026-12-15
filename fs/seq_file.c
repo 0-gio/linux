@@ -1,17 +1,15 @@
 /*
  * linux/fs/seq_file.c
  *
- * helper functions for making synthetic files from sequences of records.
+ * helper functions for making syntetic files from sequences of records.
  * initial implementation -- AV, Oct 2001.
  */
 
 #include <linux/fs.h>
-#include <linux/module.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 
 #include <asm/uaccess.h>
-#include <asm/page.h>
 
 /**
  *	seq_open -	initialize sequential file
@@ -28,41 +26,23 @@
  */
 int seq_open(struct file *file, struct seq_operations *op)
 {
-	struct seq_file *p = file->private_data;
-
-	if (!p) {
-		p = kmalloc(sizeof(*p), GFP_KERNEL);
-		if (!p)
-			return -ENOMEM;
-		file->private_data = p;
-	}
+	struct seq_file *p = kmalloc(sizeof(*p), GFP_KERNEL);
+	if (!p)
+		return -ENOMEM;
 	memset(p, 0, sizeof(*p));
-	mutex_init(&p->lock);
+	sema_init(&p->sem, 1);
 	p->op = op;
-
-	/*
-	 * Wrappers around seq_open(e.g. swaps_open) need to be
-	 * aware of this. If they set f_version themselves, they
-	 * should call seq_open first and then set f_version.
-	 */
-	file->f_version = 0;
-
-	/* SEQ files support lseek, but not pread/pwrite */
-	file->f_mode &= ~(FMODE_PREAD | FMODE_PWRITE);
+	file->private_data = p;
 	return 0;
 }
-EXPORT_SYMBOL(seq_open);
 
 /**
  *	seq_read -	->read() method for sequential files.
- *	@file: the file to read from
- *	@buf: the buffer to read to
- *	@size: the maximum number of bytes to read
- *	@ppos: the current position in the file
+ *	@file, @buf, @size, @ppos: see file_operations method
  *
  *	Ready-made ->f_op->read()
  */
-ssize_t seq_read(struct file *file, char __user *buf, size_t size, loff_t *ppos)
+ssize_t seq_read(struct file *file, char *buf, size_t size, loff_t *ppos)
 {
 	struct seq_file *m = (struct seq_file *)file->private_data;
 	size_t copied = 0;
@@ -71,19 +51,10 @@ ssize_t seq_read(struct file *file, char __user *buf, size_t size, loff_t *ppos)
 	void *p;
 	int err = 0;
 
-	mutex_lock(&m->lock);
-	/*
-	 * seq_file->op->..m_start/m_stop/m_next may do special actions
-	 * or optimisations based on the file->f_version, so we want to
-	 * pass the file->f_version to those methods.
-	 *
-	 * seq_file->version is just copy of f_version, and seq_file
-	 * methods can treat it simply as file version.
-	 * It is copied in first and copied out after all operations.
-	 * It is convenient to have it as  part of structure to avoid the
-	 * need of passing another argument to all the seq_file methods.
-	 */
-	m->version = file->f_version;
+	if (ppos != &file->f_pos)
+		return -EPIPE;
+
+	down(&m->sem);
 	/* grab buffer if we didn't have one */
 	if (!m->buf) {
 		m->buf = kmalloc(m->size = PAGE_SIZE, GFP_KERNEL);
@@ -123,11 +94,8 @@ ssize_t seq_read(struct file *file, char __user *buf, size_t size, loff_t *ppos)
 		m->buf = kmalloc(m->size <<= 1, GFP_KERNEL);
 		if (!m->buf)
 			goto Enomem;
-		m->count = 0;
-		m->version = 0;
 	}
 	m->op->stop(m, p);
-	m->count = 0;
 	goto Done;
 Fill:
 	/* they want more? let's try to get some more */
@@ -163,8 +131,7 @@ Done:
 		copied = err;
 	else
 		*ppos += copied;
-	file->f_version = m->version;
-	mutex_unlock(&m->lock);
+	up(&m->sem);
 	return copied;
 Enomem:
 	err = -ENOMEM;
@@ -173,7 +140,6 @@ Efault:
 	err = -EFAULT;
 	goto Done;
 }
-EXPORT_SYMBOL(seq_read);
 
 static int traverse(struct seq_file *m, loff_t offset)
 {
@@ -181,7 +147,6 @@ static int traverse(struct seq_file *m, loff_t offset)
 	int error = 0;
 	void *p;
 
-	m->version = 0;
 	m->index = 0;
 	m->count = m->from = 0;
 	if (!offset)
@@ -226,9 +191,7 @@ Eoverflow:
 
 /**
  *	seq_lseek -	->llseek() method for sequential files.
- *	@file: the file in question
- *	@offset: new position
- *	@origin: 0 for absolute, 1 for relative position
+ *	@file, @offset, @origin: see file_operations method
  *
  *	Ready-made ->f_op->llseek()
  */
@@ -237,8 +200,7 @@ loff_t seq_lseek(struct file *file, loff_t offset, int origin)
 	struct seq_file *m = (struct seq_file *)file->private_data;
 	long long retval = -EINVAL;
 
-	mutex_lock(&m->lock);
-	m->version = file->f_version;
+	down(&m->sem);
 	switch (origin) {
 		case 1:
 			offset += file->f_pos;
@@ -250,9 +212,8 @@ loff_t seq_lseek(struct file *file, loff_t offset, int origin)
 				while ((retval=traverse(m, offset)) == -EAGAIN)
 					;
 				if (retval) {
-					/* with extreme prejudice... */
+					/* with extreme perjudice... */
 					file->f_pos = 0;
-					m->version = 0;
 					m->index = 0;
 					m->count = 0;
 				} else {
@@ -260,11 +221,9 @@ loff_t seq_lseek(struct file *file, loff_t offset, int origin)
 				}
 			}
 	}
-	mutex_unlock(&m->lock);
-	file->f_version = m->version;
+	up(&m->sem);
 	return retval;
 }
-EXPORT_SYMBOL(seq_lseek);
 
 /**
  *	seq_release -	free the structures associated with sequential file.
@@ -281,7 +240,6 @@ int seq_release(struct inode *inode, struct file *file)
 	kfree(m);
 	return 0;
 }
-EXPORT_SYMBOL(seq_release);
 
 /**
  *	seq_escape -	print string into buffer, escaping some characters
@@ -289,7 +247,7 @@ EXPORT_SYMBOL(seq_release);
  *	@s:	string
  *	@esc:	set of characters that need escaping
  *
- *	Puts string into buffer, replacing each occurrence of character from
+ *	Puts string into buffer, replacing each occurence of character from
  *	@esc with usual octal escape.  Returns 0 in case of success, -1 - in
  *	case of overflow.
  */
@@ -317,7 +275,6 @@ int seq_escape(struct seq_file *m, const char *s, const char *esc)
 	m->count = p - m->buf;
         return 0;
 }
-EXPORT_SYMBOL(seq_escape);
 
 int seq_printf(struct seq_file *m, const char *f, ...)
 {
@@ -336,114 +293,3 @@ int seq_printf(struct seq_file *m, const char *f, ...)
 	m->count = m->size;
 	return -1;
 }
-EXPORT_SYMBOL(seq_printf);
-
-int seq_path(struct seq_file *m,
-	     struct vfsmount *mnt, struct dentry *dentry,
-	     char *esc)
-{
-	if (m->count < m->size) {
-		char *s = m->buf + m->count;
-		char *p = d_path(dentry, mnt, s, m->size - m->count);
-		if (!IS_ERR(p)) {
-			while (s <= p) {
-				char c = *p++;
-				if (!c) {
-					p = m->buf + m->count;
-					m->count = s - m->buf;
-					return s - p;
-				} else if (!strchr(esc, c)) {
-					*s++ = c;
-				} else if (s + 4 > p) {
-					break;
-				} else {
-					*s++ = '\\';
-					*s++ = '0' + ((c & 0300) >> 6);
-					*s++ = '0' + ((c & 070) >> 3);
-					*s++ = '0' + (c & 07);
-				}
-			}
-		}
-	}
-	m->count = m->size;
-	return -1;
-}
-EXPORT_SYMBOL(seq_path);
-
-static void *single_start(struct seq_file *p, loff_t *pos)
-{
-	return NULL + (*pos == 0);
-}
-
-static void *single_next(struct seq_file *p, void *v, loff_t *pos)
-{
-	++*pos;
-	return NULL;
-}
-
-static void single_stop(struct seq_file *p, void *v)
-{
-}
-
-int single_open(struct file *file, int (*show)(struct seq_file *, void *),
-		void *data)
-{
-	struct seq_operations *op = kmalloc(sizeof(*op), GFP_KERNEL);
-	int res = -ENOMEM;
-
-	if (op) {
-		op->start = single_start;
-		op->next = single_next;
-		op->stop = single_stop;
-		op->show = show;
-		res = seq_open(file, op);
-		if (!res)
-			((struct seq_file *)file->private_data)->private = data;
-		else
-			kfree(op);
-	}
-	return res;
-}
-EXPORT_SYMBOL(single_open);
-
-int single_release(struct inode *inode, struct file *file)
-{
-	struct seq_operations *op = ((struct seq_file *)file->private_data)->op;
-	int res = seq_release(inode, file);
-	kfree(op);
-	return res;
-}
-EXPORT_SYMBOL(single_release);
-
-int seq_release_private(struct inode *inode, struct file *file)
-{
-	struct seq_file *seq = file->private_data;
-
-	kfree(seq->private);
-	seq->private = NULL;
-	return seq_release(inode, file);
-}
-EXPORT_SYMBOL(seq_release_private);
-
-int seq_putc(struct seq_file *m, char c)
-{
-	if (m->count < m->size) {
-		m->buf[m->count++] = c;
-		return 0;
-	}
-	return -1;
-}
-EXPORT_SYMBOL(seq_putc);
-
-int seq_puts(struct seq_file *m, const char *s)
-{
-	int len = strlen(s);
-	if (m->count + len < m->size) {
-		memcpy(m->buf + m->count, s, len);
-		m->count += len;
-		return 0;
-	}
-	m->count = m->size;
-	return -1;
-}
-EXPORT_SYMBOL(seq_puts);

@@ -1,75 +1,77 @@
-#ifndef _LINUX_VMALLOC_H
-#define _LINUX_VMALLOC_H
+#ifndef __LINUX_VMALLOC_H
+#define __LINUX_VMALLOC_H
 
+#include <linux/sched.h>
+#include <linux/mm.h>
 #include <linux/spinlock.h>
-#include <asm/page.h>		/* pgprot_t */
 
-struct vm_area_struct;
+#include <asm/pgtable.h>
 
 /* bits in vm_struct->flags */
 #define VM_IOREMAP	0x00000001	/* ioremap() and friends */
 #define VM_ALLOC	0x00000002	/* vmalloc() */
-#define VM_MAP		0x00000004	/* vmap()ed pages */
-#define VM_USERMAP	0x00000008	/* suitable for remap_vmalloc_range */
-#define VM_VPAGES	0x00000010	/* buffer for pages was vmalloc'ed */
-/* bits [20..32] reserved for arch specific ioremap internals */
-
-/*
- * Maximum alignment for ioremap() regions.
- * Can be overriden by arch-specific value.
- */
-#ifndef IOREMAP_MAX_ORDER
-#define IOREMAP_MAX_ORDER	(7 + PAGE_SHIFT)	/* 128 pages */
-#endif
 
 struct vm_struct {
-	void			*addr;
-	unsigned long		size;
-	unsigned long		flags;
-	struct page		**pages;
-	unsigned int		nr_pages;
-	unsigned long		phys_addr;
-	struct vm_struct	*next;
+	unsigned long flags;
+	void * addr;
+	unsigned long size;
+	struct vm_struct * next;
 };
 
+extern struct vm_struct * get_vm_area (unsigned long size, unsigned long flags);
+extern void vfree(void * addr);
+extern long vread(char *buf, char *addr, unsigned long count);
+extern void vmfree_area_pages(unsigned long address, unsigned long size);
+extern int vmalloc_area_pages(unsigned long address, unsigned long size,
+                              int gfp_mask, pgprot_t prot);
+
+#if defined (CONFIG_AVM_MEM_MONITORING)
+
+extern void * __vmalloc (unsigned long size, int gfp_mask, pgprot_t prot, const char * file);
+
+#define	vmalloc(s)	__vmalloc((s),GFP_KERNEL|__GFP_HIGHMEM,PAGE_KERNEL,__FILE__)
+#define	vmalloc_dma(s)	__vmalloc((s),GFP_KERNEL|GFP_DMA,PAGE_KERNEL,__FILE__)
+#define	vmalloc_32(s)	__vmalloc((s),GFP_KERNEL,PAGE_KERNEL,__FILE__);
+
+#else
+
+extern void * __vmalloc (unsigned long size, int gfp_mask, pgprot_t prot);
+
 /*
- *	Highlevel APIs for driver use
+ *	Allocate any pages
  */
-extern void *vmalloc(unsigned long size);
-extern void *vmalloc_user(unsigned long size);
-extern void *vmalloc_node(unsigned long size, int node);
-extern void *vmalloc_exec(unsigned long size);
-extern void *vmalloc_32(unsigned long size);
-extern void *vmalloc_32_user(unsigned long size);
-extern void *__vmalloc(unsigned long size, gfp_t gfp_mask, pgprot_t prot);
-extern void *__vmalloc_area(struct vm_struct *area, gfp_t gfp_mask,
-				pgprot_t prot);
-extern void vfree(void *addr);
-
-extern void *vmap(struct page **pages, unsigned int count,
-			unsigned long flags, pgprot_t prot);
-extern void vunmap(void *addr);
-
-extern int remap_vmalloc_range(struct vm_area_struct *vma, void *addr,
-							unsigned long pgoff);
  
-/*
- *	Lowlevel-APIs (not for driver use!)
- */
-extern struct vm_struct *get_vm_area(unsigned long size, unsigned long flags);
-extern struct vm_struct *__get_vm_area(unsigned long size, unsigned long flags,
-					unsigned long start, unsigned long end);
-extern struct vm_struct *get_vm_area_node(unsigned long size,
-					unsigned long flags, int node);
-extern struct vm_struct *remove_vm_area(void *addr);
-extern int map_vm_area(struct vm_struct *area, pgprot_t prot,
-			struct page ***pages);
-extern void unmap_vm_area(struct vm_struct *area);
+static inline void * vmalloc (unsigned long size)
+{
+	return __vmalloc(size, GFP_KERNEL | __GFP_HIGHMEM, PAGE_KERNEL);
+}
 
 /*
- *	Internals.  Dont't use..
+ *	Allocate ISA addressable pages for broke crap
+ */
+
+static inline void * vmalloc_dma (unsigned long size)
+{
+	return __vmalloc(size, GFP_KERNEL|GFP_DMA, PAGE_KERNEL);
+}
+
+/*
+ *	vmalloc 32bit PA addressable pages - eg for PCI 32bit devices
+ */
+ 
+static inline void * vmalloc_32(unsigned long size)
+{
+	return __vmalloc(size, GFP_KERNEL, PAGE_KERNEL);
+}
+
+#endif
+
+/*
+ * vmlist_lock is a read-write spinlock that protects vmlist
+ * Used in mm/vmalloc.c (get_vm_area() and vfree()) and fs/proc/kcore.c.
  */
 extern rwlock_t vmlist_lock;
-extern struct vm_struct *vmlist;
 
-#endif /* _LINUX_VMALLOC_H */
+extern struct vm_struct * vmlist;
+#endif
+

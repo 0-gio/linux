@@ -1,6 +1,6 @@
 /*
  * linux/fs/transaction.c
- *
+ * 
  * Written by Stephen C. Tweedie <sct@redhat.com>, 1998
  *
  * Copyright 1998 Red Hat corp --- All Rights Reserved
@@ -10,22 +10,24 @@
  * option, any later version, incorporated herein by reference.
  *
  * Generic filesystem transaction handling code; part of the ext2fs
- * journaling system.
+ * journaling system.  
  *
  * This file manages transactions (compound commits managed by the
  * journaling code) and handles (individual atomic operations by the
  * filesystem).
  */
 
-#include <linux/time.h>
+#include <linux/sched.h>
 #include <linux/fs.h>
 #include <linux/jbd.h>
 #include <linux/errno.h>
 #include <linux/slab.h>
+#include <linux/locks.h>
 #include <linux/timer.h>
 #include <linux/smp_lock.h>
 #include <linux/mm.h>
-#include <linux/highmem.h>
+
+extern spinlock_t journal_datalist_lock;
 
 /*
  * get_transaction: obtain a new transaction_t object.
@@ -39,24 +41,30 @@
  *	The journal MUST be locked.  We don't perform atomic mallocs on the
  *	new transaction	and we can't block without protecting against other
  *	processes trying to touch the journal while it is in transition.
- *
- * Called under j_state_lock
  */
 
-static transaction_t *
-get_transaction(journal_t *journal, transaction_t *transaction)
+static transaction_t * get_transaction (journal_t * journal, int is_try)
 {
+	transaction_t * transaction;
+
+	transaction = jbd_kmalloc (sizeof (transaction_t), GFP_NOFS);
+	if (!transaction)
+		return NULL;
+	
+	memset (transaction, 0, sizeof (transaction_t));
+	
 	transaction->t_journal = journal;
 	transaction->t_state = T_RUNNING;
 	transaction->t_tid = journal->j_transaction_sequence++;
 	transaction->t_expires = jiffies + journal->j_commit_interval;
-	spin_lock_init(&transaction->t_handle_lock);
 
 	/* Set up the commit timer for the new transaction. */
-	journal->j_commit_timer.expires = transaction->t_expires;
-	add_timer(&journal->j_commit_timer);
-
-	J_ASSERT(journal->j_running_transaction == NULL);
+	J_ASSERT (!journal->j_commit_timer_active);
+	journal->j_commit_timer_active = 1;
+	journal->j_commit_timer->expires = transaction->t_expires;
+	add_timer(journal->j_commit_timer);
+	
+	J_ASSERT (journal->j_running_transaction == NULL);
 	journal->j_running_transaction = transaction;
 
 	return transaction;
@@ -74,7 +82,7 @@ get_transaction(journal_t *journal, transaction_t *transaction)
  * start_this_handle: Given a handle, deal with any locking or stalling
  * needed to make sure that there is enough journal space for the handle
  * to begin.  Attach the handle to a transaction and set up the
- * transaction's buffer credits.
+ * transaction's buffer credits.  
  */
 
 static int start_this_handle(journal_t *journal, handle_t *handle)
@@ -82,107 +90,66 @@ static int start_this_handle(journal_t *journal, handle_t *handle)
 	transaction_t *transaction;
 	int needed;
 	int nblocks = handle->h_buffer_credits;
-	transaction_t *new_transaction = NULL;
-	int ret = 0;
-
-	if (nblocks > journal->j_max_transaction_buffers) {
-		printk(KERN_ERR "JBD: %s wants too many credits (%d > %d)\n",
-		       current->comm, nblocks,
-		       journal->j_max_transaction_buffers);
-		ret = -ENOSPC;
-		goto out;
-	}
-
-alloc_transaction:
-	if (!journal->j_running_transaction) {
-		new_transaction = jbd_kmalloc(sizeof(*new_transaction),
-						GFP_NOFS);
-		if (!new_transaction) {
-			ret = -ENOMEM;
-			goto out;
-		}
-		memset(new_transaction, 0, sizeof(*new_transaction));
-	}
-
+	
 	jbd_debug(3, "New handle %p going live.\n", handle);
 
 repeat:
 
-	/*
-	 * We need to hold j_state_lock until t_updates has been incremented,
-	 * for proper journal barrier handling
-	 */
-	spin_lock(&journal->j_state_lock);
+	lock_journal(journal);
+
 repeat_locked:
+
 	if (is_journal_aborted(journal) ||
 	    (journal->j_errno != 0 && !(journal->j_flags & JFS_ACK_ERR))) {
-		spin_unlock(&journal->j_state_lock);
-		ret = -EROFS;
-		goto out;
+		unlock_journal(journal);
+		return -EROFS; 
 	}
 
 	/* Wait on the journal's transaction barrier if necessary */
 	if (journal->j_barrier_count) {
-		spin_unlock(&journal->j_state_lock);
-		wait_event(journal->j_wait_transaction_locked,
-				journal->j_barrier_count == 0);
+		unlock_journal(journal);
+		sleep_on(&journal->j_wait_transaction_locked);
 		goto repeat;
 	}
-
-	if (!journal->j_running_transaction) {
-		if (!new_transaction) {
-			spin_unlock(&journal->j_state_lock);
-			goto alloc_transaction;
-		}
-		get_transaction(journal, new_transaction);
-		new_transaction = NULL;
-	}
-
+	
+	if (!journal->j_running_transaction)
+		get_transaction(journal, 0);
+	/* @@@ Error? */
+	J_ASSERT(journal->j_running_transaction);
+	
 	transaction = journal->j_running_transaction;
 
-	/*
-	 * If the current transaction is locked down for commit, wait for the
-	 * lock to be released.
-	 */
-	if (transaction->t_state == T_LOCKED) {
-		DEFINE_WAIT(wait);
+	/* If the current transaction is locked down for commit, wait
+	 * for the lock to be released. */
 
-		prepare_to_wait(&journal->j_wait_transaction_locked,
-					&wait, TASK_UNINTERRUPTIBLE);
-		spin_unlock(&journal->j_state_lock);
-		schedule();
-		finish_wait(&journal->j_wait_transaction_locked, &wait);
+	if (transaction->t_state == T_LOCKED) {
+		unlock_journal(journal);
+		jbd_debug(3, "Handle %p stalling...\n", handle);
+		sleep_on(&journal->j_wait_transaction_locked);
 		goto repeat;
 	}
+	
+	/* If there is not enough space left in the log to write all
+	 * potential buffers requested by this operation, we need to
+	 * stall pending a log checkpoint to free some more log
+	 * space. */
 
-	/*
-	 * If there is not enough space left in the log to write all potential
-	 * buffers requested by this operation, we need to stall pending a log
-	 * checkpoint to free some more log space.
-	 */
-	spin_lock(&transaction->t_handle_lock);
 	needed = transaction->t_outstanding_credits + nblocks;
 
 	if (needed > journal->j_max_transaction_buffers) {
-		/*
-		 * If the current transaction is already too large, then start
-		 * to commit it: we can then go back and attach this handle to
-		 * a new transaction.
-		 */
-		DEFINE_WAIT(wait);
-
+		/* If the current transaction is already too large, then
+		 * start to commit it: we can then go back and attach
+		 * this handle to a new transaction. */
+		
 		jbd_debug(2, "Handle %p starting new commit...\n", handle);
-		spin_unlock(&transaction->t_handle_lock);
-		prepare_to_wait(&journal->j_wait_transaction_locked, &wait,
-				TASK_UNINTERRUPTIBLE);
-		__log_start_commit(journal, transaction->t_tid);
-		spin_unlock(&journal->j_state_lock);
-		schedule();
-		finish_wait(&journal->j_wait_transaction_locked, &wait);
-		goto repeat;
+		log_start_commit(journal, transaction);
+		unlock_journal(journal);
+		sleep_on(&journal->j_wait_transaction_locked);
+		lock_journal(journal);
+		goto repeat_locked;
 	}
 
-	/*
+	/* 
 	 * The commit code assumes that it can get enough log space
 	 * without forcing a checkpoint.  This is *critical* for
 	 * correctness: a checkpoint of a buffer which is also
@@ -191,7 +158,7 @@ repeat_locked:
 	 *
 	 * We must therefore ensure the necessary space in the journal
 	 * *before* starting to dirty potentially checkpointed buffers
-	 * in the new transaction.
+	 * in the new transaction. 
 	 *
 	 * The worst part is, any transaction currently committing can
 	 * reduce the free space arbitrarily.  Be careful to account for
@@ -207,10 +174,14 @@ repeat_locked:
 	 * Also, this test is inconsitent with the matching one in
 	 * journal_extend().
 	 */
-	if (__log_space_left(journal) < jbd_space_needed(journal)) {
+	needed = journal->j_max_transaction_buffers;
+	if (journal->j_committing_transaction) 
+		needed += journal->j_committing_transaction->
+					t_outstanding_credits;
+	
+	if (log_space_left(journal) < needed) {
 		jbd_debug(2, "Handle %p waiting for checkpoint...\n", handle);
-		spin_unlock(&transaction->t_handle_lock);
-		__log_wait_for_space(journal);
+		log_wait_for_space(journal, needed);
 		goto repeat_locked;
 	}
 
@@ -223,47 +194,31 @@ repeat_locked:
 	transaction->t_handle_count++;
 	jbd_debug(4, "Handle %p given %d credits (total %d, free %d)\n",
 		  handle, nblocks, transaction->t_outstanding_credits,
-		  __log_space_left(journal));
-	spin_unlock(&transaction->t_handle_lock);
-	spin_unlock(&journal->j_state_lock);
-out:
-	if (unlikely(new_transaction))		/* It's usually NULL */
-		kfree(new_transaction);
-	return ret;
+		  log_space_left(journal));
+
+	unlock_journal(journal);
+	
+	return 0;
 }
 
-/* Allocate a new handle.  This should probably be in a slab... */
-static handle_t *new_handle(int nblocks)
-{
-	handle_t *handle = jbd_alloc_handle(GFP_NOFS);
-	if (!handle)
-		return NULL;
-	memset(handle, 0, sizeof(*handle));
-	handle->h_buffer_credits = nblocks;
-	handle->h_ref = 1;
-
-	return handle;
-}
-
-/**
- * handle_t *journal_start() - Obtain a new handle.
- * @journal: Journal to start transaction on.
- * @nblocks: number of block buffer we might modify
+/*
+ * Obtain a new handle.  
  *
  * We make sure that the transaction can guarantee at least nblocks of
  * modified buffers in the log.  We block until the log can guarantee
- * that much space.
+ * that much space.  
  *
- * This function is visible to journal users (like ext3fs), so is not
+ * This function is visible to journal users (like ext2fs), so is not
  * called with the journal already locked.
  *
  * Return a pointer to a newly allocated handle, or NULL on failure
  */
+
 handle_t *journal_start(journal_t *journal, int nblocks)
 {
 	handle_t *handle = journal_current_handle();
 	int err;
-
+	
 	if (!journal)
 		return ERR_PTR(-EROFS);
 
@@ -272,34 +227,142 @@ handle_t *journal_start(journal_t *journal, int nblocks)
 		handle->h_ref++;
 		return handle;
 	}
-
-	handle = new_handle(nblocks);
+	
+	handle = jbd_kmalloc(sizeof (handle_t), GFP_NOFS);
 	if (!handle)
 		return ERR_PTR(-ENOMEM);
+	memset (handle, 0, sizeof (handle_t));
 
+	handle->h_buffer_credits = nblocks;
+	handle->h_ref = 1;
 	current->journal_info = handle;
 
 	err = start_this_handle(journal, handle);
 	if (err < 0) {
-		jbd_free_handle(handle);
+		kfree(handle);
 		current->journal_info = NULL;
-		handle = ERR_PTR(err);
+		return ERR_PTR(err);
 	}
+
 	return handle;
 }
 
-/**
- * int journal_extend() - extend buffer credits.
- * @handle:  handle to 'extend'
- * @nblocks: nr blocks to try to extend by.
+/*
+ * Return zero on success
+ */
+static int try_start_this_handle(journal_t *journal, handle_t *handle)
+{
+	transaction_t *transaction;
+	int needed;
+	int nblocks = handle->h_buffer_credits;
+	int ret = 0;
+
+	jbd_debug(3, "New handle %p maybe going live.\n", handle);
+
+	lock_journal(journal);
+
+	if (is_journal_aborted(journal) ||
+	    (journal->j_errno != 0 && !(journal->j_flags & JFS_ACK_ERR))) {
+		ret = -EROFS;
+		goto fail_unlock;
+	}
+
+	if (journal->j_barrier_count)
+		goto fail_unlock;
+
+	if (!journal->j_running_transaction && get_transaction(journal, 1) == 0)
+		goto fail_unlock;
+	
+	transaction = journal->j_running_transaction;
+	if (transaction->t_state == T_LOCKED)
+		goto fail_unlock;
+	
+	needed = transaction->t_outstanding_credits + nblocks;
+	/* We could run log_start_commit here */
+	if (needed > journal->j_max_transaction_buffers)
+		goto fail_unlock;
+
+	needed = journal->j_max_transaction_buffers;
+	if (journal->j_committing_transaction) 
+		needed += journal->j_committing_transaction->
+						t_outstanding_credits;
+	
+	if (log_space_left(journal) < needed)
+		goto fail_unlock;
+
+	handle->h_transaction = transaction;
+	transaction->t_outstanding_credits += nblocks;
+	transaction->t_updates++;
+	jbd_debug(4, "Handle %p given %d credits (total %d, free %d)\n",
+		  handle, nblocks, transaction->t_outstanding_credits,
+		  log_space_left(journal));
+	unlock_journal(journal);
+	return 0;
+
+fail_unlock:
+	unlock_journal(journal);
+	if (ret >= 0)
+		ret = -1;
+	return ret;
+}
+
+/*
+ * Try to start a handle, but non-blockingly.  If we weren't able
+ * to, return an ERR_PTR value.
+ */
+handle_t *journal_try_start(journal_t *journal, int nblocks)
+{
+	handle_t *handle = journal_current_handle();
+	int err;
+	
+	if (!journal)
+		return ERR_PTR(-EROFS);
+
+	if (handle) {
+		jbd_debug(4, "h_ref %d -> %d\n",
+				handle->h_ref,
+				handle->h_ref + 1);
+		J_ASSERT(handle->h_transaction->t_journal == journal);
+		if (is_handle_aborted(handle))
+			return ERR_PTR(-EIO);
+		handle->h_ref++;
+		return handle;
+	} else {
+		jbd_debug(4, "no current transaction\n");
+	}
+	
+	if (is_journal_aborted(journal))
+		return ERR_PTR(-EIO);
+	
+	handle = jbd_kmalloc(sizeof (handle_t), GFP_NOFS);
+	if (!handle)
+		return ERR_PTR(-ENOMEM);
+	memset (handle, 0, sizeof (handle_t));
+
+	handle->h_buffer_credits = nblocks;
+	handle->h_ref = 1;
+	current->journal_info = handle;
+
+	err = try_start_this_handle(journal, handle);
+	if (err < 0) {
+		kfree(handle);
+		current->journal_info = NULL;
+		return ERR_PTR(err);
+	}
+
+	return handle;
+}
+
+/*
+ * journal_extend: extend buffer credits.
  *
  * Some transactions, such as large extends and truncates, can be done
  * atomically all at once or in several stages.  The operation requests
  * a credit for a number of buffer modications in advance, but can
- * extend its credit if it needs more.
+ * extend its credit if it needs more.  
  *
  * journal_extend tries to give the running handle more buffer credits.
- * It does not guarantee that allocation - this is a best-effort only.
+ * It does not guarantee that allocation: this is a best-effort only.
  * The calling process MUST be able to deal cleanly with a failure to
  * extend here.
  *
@@ -308,63 +371,57 @@ handle_t *journal_start(journal_t *journal, int nblocks)
  * return code < 0 implies an error
  * return code > 0 implies normal transaction-full status.
  */
-int journal_extend(handle_t *handle, int nblocks)
+
+int journal_extend (handle_t *handle, int nblocks)
 {
 	transaction_t *transaction = handle->h_transaction;
 	journal_t *journal = transaction->t_journal;
 	int result;
 	int wanted;
 
+	lock_journal (journal);
+
 	result = -EIO;
 	if (is_handle_aborted(handle))
-		goto out;
+		goto error_out;
 
 	result = 1;
-
-	spin_lock(&journal->j_state_lock);
-
+	       
 	/* Don't extend a locked-down transaction! */
 	if (handle->h_transaction->t_state != T_RUNNING) {
 		jbd_debug(3, "denied handle %p %d blocks: "
 			  "transaction not running\n", handle, nblocks);
 		goto error_out;
 	}
-
-	spin_lock(&transaction->t_handle_lock);
+	
 	wanted = transaction->t_outstanding_credits + nblocks;
-
+	
 	if (wanted > journal->j_max_transaction_buffers) {
 		jbd_debug(3, "denied handle %p %d blocks: "
 			  "transaction too large\n", handle, nblocks);
-		goto unlock;
+		goto error_out;
 	}
 
-	if (wanted > __log_space_left(journal)) {
+	if (wanted > log_space_left(journal)) {
 		jbd_debug(3, "denied handle %p %d blocks: "
 			  "insufficient log space\n", handle, nblocks);
-		goto unlock;
+		goto error_out;
 	}
-
+	
 	handle->h_buffer_credits += nblocks;
 	transaction->t_outstanding_credits += nblocks;
 	result = 0;
 
 	jbd_debug(3, "extended handle %p by %d\n", handle, nblocks);
-unlock:
-	spin_unlock(&transaction->t_handle_lock);
+	
 error_out:
-	spin_unlock(&journal->j_state_lock);
-out:
+	unlock_journal (journal);
 	return result;
 }
 
 
-/**
- * int journal_restart() - restart a handle .
- * @handle:  handle to restart
- * @nblocks: nr credits requested
- *
- * Restart a handle for a multi-transaction filesystem
+/*
+ * journal_restart: restart a handle for a multi-transaction filesystem
  * operation.
  *
  * If the journal_extend() call above fails to grant new buffer credits
@@ -384,26 +441,21 @@ int journal_restart(handle_t *handle, int nblocks)
 	 * actually doing the restart! */
 	if (is_handle_aborted(handle))
 		return 0;
+	
+	/* First unlink the handle from its current transaction, and
+	 * start the commit on that. */
+	
+	J_ASSERT (transaction->t_updates > 0);
+	J_ASSERT (journal_current_handle() == handle);
 
-	/*
-	 * First unlink the handle from its current transaction, and start the
-	 * commit on that.
-	 */
-	J_ASSERT(transaction->t_updates > 0);
-	J_ASSERT(journal_current_handle() == handle);
-
-	spin_lock(&journal->j_state_lock);
-	spin_lock(&transaction->t_handle_lock);
 	transaction->t_outstanding_credits -= handle->h_buffer_credits;
 	transaction->t_updates--;
 
 	if (!transaction->t_updates)
 		wake_up(&journal->j_wait_updates);
-	spin_unlock(&transaction->t_handle_lock);
 
 	jbd_debug(2, "restarting handle %p\n", handle);
-	__log_start_commit(journal, transaction->t_tid);
-	spin_unlock(&journal->j_state_lock);
+	log_start_commit(journal, transaction);
 
 	handle->h_buffer_credits = nblocks;
 	ret = start_this_handle(journal, handle);
@@ -411,9 +463,8 @@ int journal_restart(handle_t *handle, int nblocks)
 }
 
 
-/**
- * void journal_lock_updates () - establish a transaction barrier.
- * @journal:  Journal to establish a barrier on.
+/* 
+ * Barrier operation: establish a transaction barrier. 
  *
  * This locks out any further updates from being started, and blocks
  * until all existing updates have completed, returning only once the
@@ -421,94 +472,56 @@ int journal_restart(handle_t *handle, int nblocks)
  *
  * The journal lock should not be held on entry.
  */
-void journal_lock_updates(journal_t *journal)
-{
-	DEFINE_WAIT(wait);
 
-	spin_lock(&journal->j_state_lock);
+void journal_lock_updates (journal_t *journal)
+{
+	lock_journal(journal);
 	++journal->j_barrier_count;
 
 	/* Wait until there are no running updates */
 	while (1) {
 		transaction_t *transaction = journal->j_running_transaction;
-
 		if (!transaction)
 			break;
-
-		spin_lock(&transaction->t_handle_lock);
-		if (!transaction->t_updates) {
-			spin_unlock(&transaction->t_handle_lock);
+		if (!transaction->t_updates)
 			break;
-		}
-		prepare_to_wait(&journal->j_wait_updates, &wait,
-				TASK_UNINTERRUPTIBLE);
-		spin_unlock(&transaction->t_handle_lock);
-		spin_unlock(&journal->j_state_lock);
-		schedule();
-		finish_wait(&journal->j_wait_updates, &wait);
-		spin_lock(&journal->j_state_lock);
+		
+		unlock_journal(journal);
+		sleep_on(&journal->j_wait_updates);
+		lock_journal(journal);
 	}
-	spin_unlock(&journal->j_state_lock);
 
-	/*
-	 * We have now established a barrier against other normal updates, but
-	 * we also need to barrier against other journal_lock_updates() calls
-	 * to make sure that we serialise special journal-locked operations
-	 * too.
-	 */
-	mutex_lock(&journal->j_barrier);
+	unlock_journal(journal);
+
+	/* We have now established a barrier against other normal
+	 * updates, but we also need to barrier against other
+	 * journal_lock_updates() calls to make sure that we serialise
+	 * special journal-locked operations too. */
+	down(&journal->j_barrier);
 }
 
-/**
- * void journal_unlock_updates (journal_t* journal) - release barrier
- * @journal:  Journal to release the barrier on.
- *
+/*
  * Release a transaction barrier obtained with journal_lock_updates().
  *
  * Should be called without the journal lock held.
  */
+
 void journal_unlock_updates (journal_t *journal)
 {
-	J_ASSERT(journal->j_barrier_count != 0);
+	lock_journal(journal);
 
-	mutex_unlock(&journal->j_barrier);
-	spin_lock(&journal->j_state_lock);
+	J_ASSERT (journal->j_barrier_count != 0);
+	
+	up(&journal->j_barrier);
 	--journal->j_barrier_count;
-	spin_unlock(&journal->j_state_lock);
 	wake_up(&journal->j_wait_transaction_locked);
+	unlock_journal(journal);
 }
 
 /*
- * Report any unexpected dirty buffers which turn up.  Normally those
- * indicate an error, but they can occur if the user is running (say)
- * tune2fs to modify the live filesystem, so we need the option of
- * continuing as gracefully as possible.  #
+ * journal_get_write_access: notify intent to modify a buffer for metadata
+ * (not data) update.
  *
- * The caller should already hold the journal lock and
- * j_list_lock spinlock: most callers will need those anyway
- * in order to probe the buffer's journaling state safely.
- */
-static void jbd_unexpected_dirty_buffer(struct journal_head *jh)
-{
-	int jlist;
-
-	/* If this buffer is one which might reasonably be dirty
-	 * --- ie. data, or not part of this journal --- then
-	 * we're OK to leave it alone, but otherwise we need to
-	 * move the dirty bit to the journal's own internal
-	 * JBDDirty bit. */
-	jlist = jh->b_jlist;
-
-	if (jlist == BJ_Metadata || jlist == BJ_Reserved ||
-	    jlist == BJ_Shadow || jlist == BJ_Forget) {
-		struct buffer_head *bh = jh2bh(jh);
-
-		if (test_clear_buffer_dirty(bh))
-			set_buffer_jbddirty(bh);
-	}
-}
-
-/*
  * If the buffer is already part of the current transaction, then there
  * is nothing we need to do.  If it is already part of a prior
  * transaction which we are still committing to disk, then we need to
@@ -517,99 +530,113 @@ static void jbd_unexpected_dirty_buffer(struct journal_head *jh)
  * the handle's metadata buffer credits (unless the buffer is already
  * part of the transaction, that is).
  *
+ * Returns an error code or 0 on success.
+ *
+ * In full data journalling mode the buffer may be of type BJ_AsyncData,
+ * because we're write()ing a buffer which is also part of a shared mapping.
  */
+
 static int
-do_get_write_access(handle_t *handle, struct journal_head *jh,
-			int force_copy)
+do_get_write_access(handle_t *handle, struct journal_head *jh, int force_copy) 
 {
-	struct buffer_head *bh;
-	transaction_t *transaction;
-	journal_t *journal;
+	transaction_t *transaction = handle->h_transaction;
+	journal_t *journal = transaction->t_journal;
 	int error;
 	char *frozen_buffer = NULL;
 	int need_copy = 0;
-
-	if (is_handle_aborted(handle))
-		return -EROFS;
-
-	transaction = handle->h_transaction;
-	journal = transaction->t_journal;
 
 	jbd_debug(5, "buffer_head %p, force_copy %d\n", jh, force_copy);
 
 	JBUFFER_TRACE(jh, "entry");
 repeat:
-	bh = jh2bh(jh);
-
 	/* @@@ Need to check for errors here at some point. */
 
-	lock_buffer(bh);
-	jbd_lock_bh_state(bh);
-
-	/* We now hold the buffer lock so it is safe to query the buffer
-	 * state.  Is the buffer dirty?
+	/*
+	 * AKPM: neither bdflush nor kupdate run with the BKL.   There's
+	 * nothing we can do to prevent them from starting writeout of a
+	 * BUF_DIRTY buffer at any time.  And checkpointing buffers are on
+	 * BUF_DIRTY.  So.  We no longer assert that the buffer is unlocked.
 	 *
-	 * If so, there are two possibilities.  The buffer may be
-	 * non-journaled, and undergoing a quite legitimate writeback.
-	 * Otherwise, it is journaled, and we don't expect dirty buffers
-	 * in that state (the buffers should be marked JBD_Dirty
-	 * instead.)  So either the IO is being done under our own
-	 * control and this is a bug, or it's a third party IO such as
-	 * dump(8) (which may leave the buffer scheduled for read ---
-	 * ie. locked but not dirty) or tune2fs (which may actually have
-	 * the buffer dirtied, ugh.)  */
+	 * However.  It is very wrong for us to allow ext3 to start directly
+	 * altering the ->b_data of buffers which may at that very time be
+	 * undergoing writeout to the client filesystem.  This can leave
+	 * the filesystem in an inconsistent, transient state if we crash.
+	 * So what we do is to steal the buffer if it is in checkpoint
+	 * mode and dirty.  The journal lock will keep out checkpoint-mode
+	 * state transitions within journal_remove_checkpoint() and the buffer
+	 * is locked to keep bdflush/kupdate/whoever away from it as well.
+	 *
+	 * AKPM: we have replaced all the lock_journal_bh_wait() stuff with a
+	 * simple lock_journal().  This code here will care for locked buffers.
+	 */
+	/*
+	 * The buffer_locked() || buffer_dirty() tests here are simply an
+	 * optimisation tweak.  If anyone else in the system decides to
+	 * lock this buffer later on, we'll blow up.  There doesn't seem
+	 * to be a good reason why they should do this.
+	 */
+	if (jh->b_cp_transaction &&
+	    (buffer_locked(jh2bh(jh)) || buffer_dirty(jh2bh(jh)))) {
+		unlock_journal(journal);
+		lock_buffer(jh2bh(jh));
+		spin_lock(&journal_datalist_lock);
+		if (jh->b_cp_transaction && buffer_dirty(jh2bh(jh))) {
+			/* OK, we need to steal it */
+			JBUFFER_TRACE(jh, "stealing from checkpoint mode");
+			J_ASSERT_JH(jh, jh->b_next_transaction == NULL);
+			J_ASSERT_JH(jh, jh->b_frozen_data == NULL);
 
-	if (buffer_dirty(bh)) {
-		/*
-		 * First question: is this buffer already part of the current
-		 * transaction or the existing committing transaction?
-		 */
-		if (jh->b_transaction) {
-			J_ASSERT_JH(jh,
-				jh->b_transaction == transaction ||
-				jh->b_transaction ==
-					journal->j_committing_transaction);
-			if (jh->b_next_transaction)
-				J_ASSERT_JH(jh, jh->b_next_transaction ==
-							transaction);
+			J_ASSERT(handle->h_buffer_credits > 0);
+			handle->h_buffer_credits--;
+
+			/* This will clear BH_Dirty and set BH_JBDDirty. */
+			JBUFFER_TRACE(jh, "file as BJ_Reserved");
+			__journal_file_buffer(jh, transaction, BJ_Reserved);
+
+			/* And pull it off BUF_DIRTY, onto BUF_CLEAN */
+			refile_buffer(jh2bh(jh));
+
+			/*
+			 * The buffer is now hidden from bdflush.   It is
+			 * metadata against the current transaction.
+			 */
+			JBUFFER_TRACE(jh, "steal from cp mode is complete");
 		}
-		/*
-		 * In any case we need to clean the dirty flag and we must
-		 * do it under the buffer lock to be sure we don't race
-		 * with running write-out.
-		 */
-		JBUFFER_TRACE(jh, "Unexpected dirty buffer");
-		jbd_unexpected_dirty_buffer(jh);
+		spin_unlock(&journal_datalist_lock);
+		unlock_buffer(jh2bh(jh));
+		lock_journal(journal);
+		goto repeat;
 	}
 
-	unlock_buffer(bh);
+	J_ASSERT_JH(jh, !buffer_locked(jh2bh(jh)));
 
 	error = -EROFS;
-	if (is_handle_aborted(handle)) {
-		jbd_unlock_bh_state(bh);
-		goto out;
-	}
+	if (is_handle_aborted(handle)) 
+		goto out_unlocked;
 	error = 0;
 
-	/*
-	 * The buffer is already part of this transaction if b_transaction or
-	 * b_next_transaction points to it
-	 */
+	spin_lock(&journal_datalist_lock);
+
+	/* The buffer is already part of this transaction if
+	 * b_transaction or b_next_transaction points to it. */
+
 	if (jh->b_transaction == transaction ||
 	    jh->b_next_transaction == transaction)
-		goto done;
+		goto done_locked;
 
-	/*
-	 * If there is already a copy-out version of this buffer, then we don't
-	 * need to make another one
-	 */
+	/* If there is already a copy-out version of this buffer, then
+	 * we don't need to make another one. */
+
 	if (jh->b_frozen_data) {
 		JBUFFER_TRACE(jh, "has frozen data");
 		J_ASSERT_JH(jh, jh->b_next_transaction == NULL);
 		jh->b_next_transaction = transaction;
-		goto done;
-	}
 
+		J_ASSERT_JH(jh, handle->h_buffer_credits > 0);
+		handle->h_buffer_credits--;
+		goto done_locked;
+	}
+	
 	/* Is there data here we need to preserve? */
 
 	if (jh->b_transaction && jh->b_transaction != transaction) {
@@ -628,32 +655,22 @@ repeat:
 		 * disk then we cannot do copy-out here. */
 
 		if (jh->b_jlist == BJ_Shadow) {
-			DEFINE_WAIT_BIT(wait, &bh->b_state, BH_Unshadow);
-			wait_queue_head_t *wqh;
-
-			wqh = bit_waitqueue(&bh->b_state, BH_Unshadow);
-
 			JBUFFER_TRACE(jh, "on shadow: sleep");
-			jbd_unlock_bh_state(bh);
+			spin_unlock(&journal_datalist_lock);
+			unlock_journal(journal);
 			/* commit wakes up all shadow buffers after IO */
-			for ( ; ; ) {
-				prepare_to_wait(wqh, &wait.wait,
-						TASK_UNINTERRUPTIBLE);
-				if (jh->b_jlist != BJ_Shadow)
-					break;
-				schedule();
-			}
-			finish_wait(wqh, &wait.wait);
+			sleep_on(&jh2bh(jh)->b_wait);
+			lock_journal(journal);
 			goto repeat;
 		}
-
+			
 		/* Only do the copy if the currently-owning transaction
 		 * still needs it.  If it is on the Forget list, the
 		 * committing transaction is past that stage.  The
 		 * buffer had better remain locked during the kmalloc,
 		 * but that should be true --- we hold the journal lock
 		 * still and the buffer is already on the BUF_JOURNAL
-		 * list so won't be flushed.
+		 * list so won't be flushed. 
 		 *
 		 * Subtle point, though: if this is a get_undo_access,
 		 * then we will be relying on the frozen_data to contain
@@ -665,21 +682,22 @@ repeat:
 			JBUFFER_TRACE(jh, "generate frozen data");
 			if (!frozen_buffer) {
 				JBUFFER_TRACE(jh, "allocate memory for buffer");
-				jbd_unlock_bh_state(bh);
-				frozen_buffer =
-					jbd_slab_alloc(jh2bh(jh)->b_size,
-							 GFP_NOFS);
+				spin_unlock(&journal_datalist_lock);
+				unlock_journal(journal);
+				frozen_buffer = jbd_kmalloc(jh2bh(jh)->b_size,
+							    GFP_NOFS);
+				lock_journal(journal);
 				if (!frozen_buffer) {
-					printk(KERN_EMERG
-					       "%s: OOM for frozen_buffer\n",
-					       __FUNCTION__);
+					printk(KERN_EMERG __FUNCTION__
+						"OOM for frozen_buffer\n");
 					JBUFFER_TRACE(jh, "oom!");
 					error = -ENOMEM;
-					jbd_lock_bh_state(bh);
-					goto done;
+					spin_lock(&journal_datalist_lock);
+					goto done_locked;
 				}
 				goto repeat;
 			}
+
 			jh->b_frozen_data = frozen_buffer;
 			frozen_buffer = NULL;
 			need_copy = 1;
@@ -687,74 +705,63 @@ repeat:
 		jh->b_next_transaction = transaction;
 	}
 
+	J_ASSERT(handle->h_buffer_credits > 0);
+	handle->h_buffer_credits--;
 
-	/*
-	 * Finally, if the buffer is not journaled right now, we need to make
-	 * sure it doesn't get written to disk before the caller actually
-	 * commits the new data
-	 */
+	/* Finally, if the buffer is not journaled right now, we need to
+	 * make sure it doesn't get written to disk before the caller
+	 * actually commits the new data. */
+
 	if (!jh->b_transaction) {
 		JBUFFER_TRACE(jh, "no transaction");
 		J_ASSERT_JH(jh, !jh->b_next_transaction);
 		jh->b_transaction = transaction;
 		JBUFFER_TRACE(jh, "file as BJ_Reserved");
-		spin_lock(&journal->j_list_lock);
 		__journal_file_buffer(jh, transaction, BJ_Reserved);
-		spin_unlock(&journal->j_list_lock);
 	}
-
-done:
+	
+done_locked:
+	spin_unlock(&journal_datalist_lock);
 	if (need_copy) {
 		struct page *page;
 		int offset;
 		char *source;
 
-		J_EXPECT_JH(jh, buffer_uptodate(jh2bh(jh)),
-			    "Possible IO failure.\n");
+		J_ASSERT_JH(jh, buffer_uptodate(jh2bh(jh)));
 		page = jh2bh(jh)->b_page;
 		offset = ((unsigned long) jh2bh(jh)->b_data) & ~PAGE_MASK;
-		source = kmap_atomic(page, KM_USER0);
+		source = kmap(page);
 		memcpy(jh->b_frozen_data, source+offset, jh2bh(jh)->b_size);
-		kunmap_atomic(source, KM_USER0);
+		kunmap(page);
 	}
-	jbd_unlock_bh_state(bh);
+	
 
-	/*
-	 * If we are about to journal a buffer, then any revoke pending on it is
-	 * no longer valid
-	 */
+	/* If we are about to journal a buffer, then any revoke pending
+           on it is no longer valid. */
 	journal_cancel_revoke(handle, jh);
 
-out:
-	if (unlikely(frozen_buffer))	/* It's usually NULL */
-		jbd_slab_free(frozen_buffer, bh->b_size);
+out_unlocked:
+	if (frozen_buffer)
+		kfree(frozen_buffer);
 
 	JBUFFER_TRACE(jh, "exit");
 	return error;
 }
 
-/**
- * int journal_get_write_access() - notify intent to modify a buffer for metadata (not data) update.
- * @handle: transaction to add buffer modifications to
- * @bh:     bh to be used for metadata writes
- * @credits: variable that will receive credits for the buffer
- *
- * Returns an error code or 0 on success.
- *
- * In full data journalling mode the buffer may be of type BJ_AsyncData,
- * because we're write()ing a buffer which is also part of a shared mapping.
- */
-
-int journal_get_write_access(handle_t *handle, struct buffer_head *bh)
+int journal_get_write_access (handle_t *handle, struct buffer_head *bh) 
 {
+	transaction_t *transaction = handle->h_transaction;
+	journal_t *journal = transaction->t_journal;
 	struct journal_head *jh = journal_add_journal_head(bh);
 	int rc;
 
 	/* We do not want to get caught playing with fields which the
 	 * log thread also manipulates.  Make sure that the buffer
 	 * completes any outstanding IO before proceeding. */
+	lock_journal(journal);
 	rc = do_get_write_access(handle, jh, 0);
-	journal_put_journal_head(jh);
+	journal_unlock_journal_head(jh);
+	unlock_journal(journal);
 	return rc;
 }
 
@@ -765,60 +772,55 @@ int journal_get_write_access(handle_t *handle, struct buffer_head *bh)
  * manually rather than reading off disk), then we need to keep the
  * buffer_head locked until it has been completely filled with new
  * data.  In this case, we should be able to make the assertion that
- * the bh is not already part of an existing transaction.
- *
+ * the bh is not already part of an existing transaction.  
+ * 
  * The buffer should already be locked by the caller by this point.
  * There is no lock ranking violation: it was a newly created,
  * unlocked buffer beforehand. */
 
-/**
- * int journal_get_create_access () - notify intent to use newly created bh
- * @handle: transaction to new buffer to
- * @bh: new buffer.
- *
- * Call this if you create a new bh.
- */
-int journal_get_create_access(handle_t *handle, struct buffer_head *bh)
+int journal_get_create_access (handle_t *handle, struct buffer_head *bh) 
 {
 	transaction_t *transaction = handle->h_transaction;
 	journal_t *journal = transaction->t_journal;
 	struct journal_head *jh = journal_add_journal_head(bh);
 	int err;
-
+	
 	jbd_debug(5, "journal_head %p\n", jh);
+	lock_journal(journal);
 	err = -EROFS;
 	if (is_handle_aborted(handle))
 		goto out;
 	err = 0;
-
+	
 	JBUFFER_TRACE(jh, "entry");
-	/*
-	 * The buffer may already belong to this transaction due to pre-zeroing
-	 * in the filesystem's new_block code.  It may also be on the previous,
-	 * committing transaction's lists, but it HAS to be in Forget state in
-	 * that case: the transaction must have deleted the buffer for it to be
-	 * reused here.
-	 */
-	jbd_lock_bh_state(bh);
-	spin_lock(&journal->j_list_lock);
+	/* The buffer may already belong to this transaction due to
+	 * pre-zeroing in the filesystem's new_block code.  It may also
+	 * be on the previous, committing transaction's lists, but it
+	 * HAS to be in Forget state in that case: the transaction must
+	 * have deleted the buffer for it to be reused here. */
 	J_ASSERT_JH(jh, (jh->b_transaction == transaction ||
-		jh->b_transaction == NULL ||
-		(jh->b_transaction == journal->j_committing_transaction &&
+			 jh->b_transaction == NULL ||
+			 (jh->b_transaction == journal->j_committing_transaction &&
 			  jh->b_jlist == BJ_Forget)));
 
 	J_ASSERT_JH(jh, jh->b_next_transaction == NULL);
 	J_ASSERT_JH(jh, buffer_locked(jh2bh(jh)));
 
+	J_ASSERT_JH(jh, handle->h_buffer_credits > 0);
+	handle->h_buffer_credits--;
+
+	spin_lock(&journal_datalist_lock);
 	if (jh->b_transaction == NULL) {
 		jh->b_transaction = transaction;
 		JBUFFER_TRACE(jh, "file as BJ_Reserved");
 		__journal_file_buffer(jh, transaction, BJ_Reserved);
+		JBUFFER_TRACE(jh, "refile");
+		refile_buffer(jh2bh(jh));
 	} else if (jh->b_transaction == journal->j_committing_transaction) {
 		JBUFFER_TRACE(jh, "set next transaction");
 		jh->b_next_transaction = transaction;
 	}
-	spin_unlock(&journal->j_list_lock);
-	jbd_unlock_bh_state(bh);
+	spin_unlock(&journal_datalist_lock);
 
 	/*
 	 * akpm: I added this.  ext3_alloc_branch can pick up new indirect
@@ -829,112 +831,112 @@ int journal_get_create_access(handle_t *handle, struct buffer_head *bh)
 	 */
 	JBUFFER_TRACE(jh, "cancelling revoke");
 	journal_cancel_revoke(handle, jh);
-	journal_put_journal_head(jh);
+	journal_unlock_journal_head(jh);
 out:
+	unlock_journal(journal);
 	return err;
 }
 
-/**
- * int journal_get_undo_access() -  Notify intent to modify metadata with
- *     non-rewindable consequences
- * @handle: transaction
- * @bh: buffer to undo
- * @credits: store the number of taken credits here (if not NULL)
+
+
+/*
+ * journal_get_undo_access: Notify intent to modify metadata with non-
+ * rewindable consequences
  *
  * Sometimes there is a need to distinguish between metadata which has
  * been committed to disk and that which has not.  The ext3fs code uses
- * this for freeing and allocating space, we have to make sure that we
+ * this for freeing and allocating space: we have to make sure that we
  * do not reuse freed space until the deallocation has been committed,
  * since if we overwrote that space we would make the delete
  * un-rewindable in case of a crash.
- *
+ * 
  * To deal with that, journal_get_undo_access requests write access to a
  * buffer for parts of non-rewindable operations such as delete
  * operations on the bitmaps.  The journaling code must keep a copy of
  * the buffer's contents prior to the undo_access call until such time
  * as we know that the buffer has definitely been committed to disk.
- *
+ * 
  * We never need to know which transaction the committed data is part
- * of, buffers touched here are guaranteed to be dirtied later and so
+ * of: buffers touched here are guaranteed to be dirtied later and so
  * will be committed to a new transaction in due course, at which point
  * we can discard the old committed data pointer.
  *
- * Returns error number or 0 on success.
+ * Returns error number or 0 on success.  
  */
-int journal_get_undo_access(handle_t *handle, struct buffer_head *bh)
+
+int journal_get_undo_access (handle_t *handle, struct buffer_head *bh)
 {
+	journal_t *journal = handle->h_transaction->t_journal;
 	int err;
 	struct journal_head *jh = journal_add_journal_head(bh);
-	char *committed_data = NULL;
 
 	JBUFFER_TRACE(jh, "entry");
+	lock_journal(journal);
 
-	/*
-	 * Do this first --- it can drop the journal lock, so we want to
+	/* Do this first --- it can drop the journal lock, so we want to
 	 * make sure that obtaining the committed_data is done
-	 * atomically wrt. completion of any outstanding commits.
-	 */
-	err = do_get_write_access(handle, jh, 1);
+	 * atomically wrt. completion of any outstanding commits. */
+	err = do_get_write_access (handle, jh, 1);
 	if (err)
 		goto out;
-
-repeat:
-	if (!jh->b_committed_data) {
-		committed_data = jbd_slab_alloc(jh2bh(jh)->b_size, GFP_NOFS);
-		if (!committed_data) {
-			printk(KERN_EMERG "%s: No memory for committed data\n",
-				__FUNCTION__);
-			err = -ENOMEM;
-			goto out;
-		}
-	}
-
-	jbd_lock_bh_state(bh);
+	
 	if (!jh->b_committed_data) {
 		/* Copy out the current buffer contents into the
 		 * preserved, committed copy. */
 		JBUFFER_TRACE(jh, "generate b_committed data");
-		if (!committed_data) {
-			jbd_unlock_bh_state(bh);
-			goto repeat;
+		jh->b_committed_data = jbd_kmalloc(jh2bh(jh)->b_size, 
+						   GFP_NOFS);
+		if (!jh->b_committed_data) {
+			printk(KERN_EMERG __FUNCTION__
+				": No memory for committed data!\n");
+			err = -ENOMEM;
+			goto out;
 		}
-
-		jh->b_committed_data = committed_data;
-		committed_data = NULL;
-		memcpy(jh->b_committed_data, bh->b_data, bh->b_size);
+		
+		memcpy (jh->b_committed_data, jh2bh(jh)->b_data,
+				jh2bh(jh)->b_size);
 	}
-	jbd_unlock_bh_state(bh);
+
 out:
-	journal_put_journal_head(jh);
-	if (unlikely(committed_data))
-		jbd_slab_free(committed_data, bh->b_size);
+	if (!err)
+		J_ASSERT_JH(jh, jh->b_committed_data);
+	journal_unlock_journal_head(jh);
+	unlock_journal(journal);
 	return err;
 }
 
-/**
- * int journal_dirty_data() -  mark a buffer as containing dirty data which
- *                             needs to be flushed before we can commit the
- *                             current transaction.
- * @handle: transaction
- * @bh: bufferhead to mark
+/* 
+ * journal_dirty_data: mark a buffer as containing dirty data which
+ * needs to be flushed before we can commit the current transaction.  
  *
  * The buffer is placed on the transaction's data list and is marked as
  * belonging to the transaction.
  *
- * Returns error number or 0 on success.
+ * If `async' is set then the writebask will be initiated by the caller
+ * using submit_bh -> end_buffer_io_async.  We put the buffer onto
+ * t_async_datalist.
+ * 
+ * Returns error number or 0 on success.  
  *
  * journal_dirty_data() can be called via page_launder->ext3_writepage
- * by kswapd.
+ * by kswapd.  So it cannot block.  Happily, there's nothing here
+ * which needs lock_journal if `async' is set.
+ *
+ * When the buffer is on the current transaction we freely move it
+ * between BJ_AsyncData and BJ_SyncData according to who tried to
+ * change its state last.
  */
-int journal_dirty_data(handle_t *handle, struct buffer_head *bh)
+
+int journal_dirty_data (handle_t *handle, struct buffer_head *bh, int async)
 {
 	journal_t *journal = handle->h_transaction->t_journal;
 	int need_brelse = 0;
+	int wanted_jlist = async ? BJ_AsyncData : BJ_SyncData;
 	struct journal_head *jh;
 
 	if (is_handle_aborted(handle))
 		return 0;
-
+	
 	jh = journal_add_journal_head(bh);
 	JBUFFER_TRACE(jh, "entry");
 
@@ -946,15 +948,15 @@ int journal_dirty_data(handle_t *handle, struct buffer_head *bh)
 
 	/*
 	 * What if the buffer is already part of a running transaction?
-	 *
+	 * 
 	 * There are two cases:
 	 * 1) It is part of the current running transaction.  Refile it,
 	 *    just in case we have allocated it as metadata, deallocated
-	 *    it, then reallocated it as data.
+	 *    it, then reallocated it as data. 
 	 * 2) It is part of the previous, still-committing transaction.
 	 *    If all we want to do is to guarantee that the buffer will be
 	 *    written to disk before this new transaction commits, then
-	 *    being sure that the *previous* transaction has this same
+	 *    being sure that the *previous* transaction has this same 
 	 *    property is sufficient for us!  Just leave it on its old
 	 *    transaction.
 	 *
@@ -965,8 +967,7 @@ int journal_dirty_data(handle_t *handle, struct buffer_head *bh)
 	 * never, ever allow this to happen: there's nothing we can do
 	 * about it in this layer.
 	 */
-	jbd_lock_bh_state(bh);
-	spin_lock(&journal->j_list_lock);
+	spin_lock(&journal_datalist_lock);
 	if (jh->b_transaction) {
 		JBUFFER_TRACE(jh, "has transaction");
 		if (jh->b_transaction != handle->h_transaction) {
@@ -1009,7 +1010,7 @@ int journal_dirty_data(handle_t *handle, struct buffer_head *bh)
 			 */
 			if (jh->b_jlist != BJ_None &&
 					jh->b_jlist != BJ_SyncData &&
-					jh->b_jlist != BJ_Locked) {
+					jh->b_jlist != BJ_AsyncData) {
 				JBUFFER_TRACE(jh, "Not stealing");
 				goto no_journal;
 			}
@@ -1020,14 +1021,13 @@ int journal_dirty_data(handle_t *handle, struct buffer_head *bh)
 			 * again because that can cause the write-out loop in
 			 * commit to never terminate.
 			 */
-			if (buffer_dirty(bh)) {
-				get_bh(bh);
-				spin_unlock(&journal->j_list_lock);
-				jbd_unlock_bh_state(bh);
+			if (!async && buffer_dirty(bh)) {
+				atomic_inc(&bh->b_count);
+				spin_unlock(&journal_datalist_lock);
 				need_brelse = 1;
-				sync_dirty_buffer(bh);
-				jbd_lock_bh_state(bh);
-				spin_lock(&journal->j_list_lock);
+				ll_rw_block(WRITE, 1, &bh);
+				wait_on_buffer(bh);
+				spin_lock(&journal_datalist_lock);
 				/* The buffer may become locked again at any
 				   time if it is redirtied */
 			}
@@ -1035,12 +1035,8 @@ int journal_dirty_data(handle_t *handle, struct buffer_head *bh)
 			/* journal_clean_data_list() may have got there first */
 			if (jh->b_transaction != NULL) {
 				JBUFFER_TRACE(jh, "unfile from commit");
-				__journal_temp_unlink_buffer(jh);
-				/* It still points to the committing
-				 * transaction; move it to this one so
-				 * that the refile assert checks are
-				 * happy. */
-				jh->b_transaction = handle->h_transaction;
+				__journal_unfile_buffer(jh);
+				jh->b_transaction = NULL;
 			}
 			/* The buffer will be refiled below */
 
@@ -1051,51 +1047,47 @@ int journal_dirty_data(handle_t *handle, struct buffer_head *bh)
 		 * committing transaction, so might still be left on that
 		 * transaction's metadata lists.
 		 */
-		if (jh->b_jlist != BJ_SyncData && jh->b_jlist != BJ_Locked) {
+		if (jh->b_jlist != wanted_jlist) {
 			JBUFFER_TRACE(jh, "not on correct data list: unfile");
 			J_ASSERT_JH(jh, jh->b_jlist != BJ_Shadow);
-			__journal_temp_unlink_buffer(jh);
-			jh->b_transaction = handle->h_transaction;
+			__journal_unfile_buffer(jh);
+			jh->b_transaction = NULL;
 			JBUFFER_TRACE(jh, "file as data");
 			__journal_file_buffer(jh, handle->h_transaction,
-						BJ_SyncData);
+						wanted_jlist);
 		}
 	} else {
 		JBUFFER_TRACE(jh, "not on a transaction");
-		__journal_file_buffer(jh, handle->h_transaction, BJ_SyncData);
+		__journal_file_buffer(jh, handle->h_transaction, wanted_jlist);
 	}
 no_journal:
-	spin_unlock(&journal->j_list_lock);
-	jbd_unlock_bh_state(bh);
+	spin_unlock(&journal_datalist_lock);
 	if (need_brelse) {
 		BUFFER_TRACE(bh, "brelse");
 		__brelse(bh);
 	}
 	JBUFFER_TRACE(jh, "exit");
-	journal_put_journal_head(jh);
+	journal_unlock_journal_head(jh);
 	return 0;
 }
 
-/**
- * int journal_dirty_metadata() -  mark a buffer as containing dirty metadata
- * @handle: transaction to add buffer to.
- * @bh: buffer to mark
- *
- * mark dirty metadata which needs to be journaled as part of the current
- * transaction.
+/* 
+ * journal_dirty_metadata: mark a buffer as containing dirty metadata
+ * which needs to be journaled as part of the current transaction.
  *
  * The buffer is placed on the transaction's metadata list and is marked
- * as belonging to the transaction.
- *
- * Returns error number or 0 on success.
+ * as belonging to the transaction.  
  *
  * Special care needs to be taken if the buffer already belongs to the
  * current committing transaction (in which case we should have frozen
  * data present for that commit).  In that case, we don't relink the
  * buffer: that only gets done when the old transaction finally
  * completes its commit.
+ * 
+ * Returns error number or 0 on success.  
  */
-int journal_dirty_metadata(handle_t *handle, struct buffer_head *bh)
+
+int journal_dirty_metadata (handle_t *handle, struct buffer_head *bh)
 {
 	transaction_t *transaction = handle->h_transaction;
 	journal_t *journal = transaction->t_journal;
@@ -1103,44 +1095,23 @@ int journal_dirty_metadata(handle_t *handle, struct buffer_head *bh)
 
 	jbd_debug(5, "journal_head %p\n", jh);
 	JBUFFER_TRACE(jh, "entry");
+	lock_journal(journal);
 	if (is_handle_aborted(handle))
-		goto out;
+		goto out_unlock;
+	
+	spin_lock(&journal_datalist_lock);
+	set_bit(BH_JBDDirty, &bh->b_state);
+	set_buffer_flushtime(bh);
 
-	jbd_lock_bh_state(bh);
-
-	if (jh->b_modified == 0) {
-		/*
-		 * This buffer's got modified and becoming part
-		 * of the transaction. This needs to be done
-		 * once a transaction -bzzz
-		 */
-		jh->b_modified = 1;
-		J_ASSERT_JH(jh, handle->h_buffer_credits > 0);
-		handle->h_buffer_credits--;
-	}
-
-	/*
-	 * fastpath, to avoid expensive locking.  If this buffer is already
-	 * on the running transaction's metadata list there is nothing to do.
-	 * Nobody can take it off again because there is a handle open.
-	 * I _think_ we're OK here with SMP barriers - a mistaken decision will
-	 * result in this test being false, so we go in and take the locks.
-	 */
-	if (jh->b_transaction == transaction && jh->b_jlist == BJ_Metadata) {
-		JBUFFER_TRACE(jh, "fastpath");
-		J_ASSERT_JH(jh, jh->b_transaction ==
-					journal->j_running_transaction);
-		goto out_unlock_bh;
-	}
-
-	set_buffer_jbddirty(bh);
-
-	/*
+	J_ASSERT_JH(jh, jh->b_transaction != NULL);
+	
+	/* 
 	 * Metadata already on the current transaction list doesn't
 	 * need to be filed.  Metadata on another transaction's list must
 	 * be committing, and will be refiled once the commit completes:
-	 * leave it alone for now.
+	 * leave it alone for now. 
 	 */
+
 	if (jh->b_transaction != transaction) {
 		JBUFFER_TRACE(jh, "already on other transaction");
 		J_ASSERT_JH(jh, jh->b_transaction ==
@@ -1148,81 +1119,90 @@ int journal_dirty_metadata(handle_t *handle, struct buffer_head *bh)
 		J_ASSERT_JH(jh, jh->b_next_transaction == transaction);
 		/* And this case is illegal: we can't reuse another
 		 * transaction's data buffer, ever. */
-		goto out_unlock_bh;
+		/* FIXME: writepage() should be journalled */
+		J_ASSERT_JH(jh, jh->b_jlist != BJ_SyncData);
+		goto done_locked;
 	}
 
 	/* That test should have eliminated the following case: */
 	J_ASSERT_JH(jh, jh->b_frozen_data == 0);
 
 	JBUFFER_TRACE(jh, "file as BJ_Metadata");
-	spin_lock(&journal->j_list_lock);
 	__journal_file_buffer(jh, handle->h_transaction, BJ_Metadata);
-	spin_unlock(&journal->j_list_lock);
-out_unlock_bh:
-	jbd_unlock_bh_state(bh);
-out:
+
+done_locked:
+	spin_unlock(&journal_datalist_lock);
 	JBUFFER_TRACE(jh, "exit");
+out_unlock:
+	unlock_journal(journal);
 	return 0;
 }
 
-/*
+#if 0
+/* 
  * journal_release_buffer: undo a get_write_access without any buffer
  * updates, if the update decided in the end that it didn't need access.
  *
- */
-void
-journal_release_buffer(handle_t *handle, struct buffer_head *bh)
-{
-	BUFFER_TRACE(bh, "entry");
-}
+ * journal_get_write_access() can block, so it is quite possible for a
+ * journaling component to decide after the write access is returned
+ * that global state has changed and the update is no longer required.  */
 
-/**
- * void journal_forget() - bforget() for potentially-journaled buffers.
- * @handle: transaction handle
- * @bh:     bh to 'forget'
- *
- * We can only do the bforget if there are no commits pending against the
+void journal_release_buffer (handle_t *handle, struct buffer_head *bh)
+{
+	transaction_t *transaction = handle->h_transaction;
+	journal_t *journal = transaction->t_journal;
+	struct journal_head *jh = bh2jh(bh);
+
+	lock_journal(journal);
+	JBUFFER_TRACE(jh, "entry");
+
+	/* If the buffer is reserved but not modified by this
+	 * transaction, then it is safe to release it.  In all other
+	 * cases, just leave the buffer as it is. */
+
+	spin_lock(&journal_datalist_lock);
+	if (jh->b_jlist == BJ_Reserved && jh->b_transaction == transaction &&
+	    !buffer_jdirty(jh2bh(jh))) {
+		JBUFFER_TRACE(jh, "unused: refiling it");
+		handle->h_buffer_credits++;
+		__journal_refile_buffer(jh);
+	}
+	spin_unlock(&journal_datalist_lock);
+
+	JBUFFER_TRACE(jh, "exit");
+	unlock_journal(journal);
+}
+#endif
+
+/* 
+ * journal_forget: bforget() for potentially-journaled buffers.  We can
+ * only do the bforget if there are no commits pending against the
  * buffer.  If the buffer is dirty in the current running transaction we
- * can safely unlink it.
+ * can safely unlink it. 
  *
  * bh may not be a journalled buffer at all - it may be a non-JBD
  * buffer which came off the hashtable.  Check for this.
  *
  * Decrements bh->b_count by one.
- *
+ * 
  * Allow this call even if the handle has aborted --- it may be part of
  * the caller's cleanup after an abort.
  */
-int journal_forget (handle_t *handle, struct buffer_head *bh)
+
+void journal_forget (handle_t *handle, struct buffer_head *bh)
 {
 	transaction_t *transaction = handle->h_transaction;
 	journal_t *journal = transaction->t_journal;
 	struct journal_head *jh;
-	int drop_reserve = 0;
-	int err = 0;
 
 	BUFFER_TRACE(bh, "entry");
 
-	jbd_lock_bh_state(bh);
-	spin_lock(&journal->j_list_lock);
+	lock_journal(journal);
+	spin_lock(&journal_datalist_lock);
 
 	if (!buffer_jbd(bh))
 		goto not_jbd;
 	jh = bh2jh(bh);
-
-	/* Critical error: attempting to delete a bitmap buffer, maybe?
-	 * Don't do any jbd operations, and return an error. */
-	if (!J_EXPECT_JH(jh, !jh->b_committed_data,
-			 "inconsistent data on disk")) {
-		err = -EIO;
-		goto not_jbd;
-	}
-
-	/*
-	 * The buffer's going from the transaction, we must drop
-	 * all references -bzzz
-	 */
-	jh->b_modified = 0;
 
 	if (jh->b_transaction == handle->h_transaction) {
 		J_ASSERT_JH(jh, !jh->b_frozen_data);
@@ -1230,14 +1210,16 @@ int journal_forget (handle_t *handle, struct buffer_head *bh)
 		/* If we are forgetting a buffer which is already part
 		 * of this transaction, then we can just drop it from
 		 * the transaction immediately. */
-		clear_buffer_dirty(bh);
-		clear_buffer_jbddirty(bh);
+		clear_bit(BH_Dirty, &bh->b_state);
+		clear_bit(BH_JBDDirty, &bh->b_state);
 
 		JBUFFER_TRACE(jh, "belongs to current transaction: unfile");
+		J_ASSERT_JH(jh, !jh->b_committed_data);
 
-		drop_reserve = 1;
+		__journal_unfile_buffer(jh);
+		jh->b_transaction = 0;
 
-		/*
+		/* 
 		 * We are no longer going to journal this buffer.
 		 * However, the commit of this transaction is still
 		 * important to the buffer: the delete that we are now
@@ -1246,25 +1228,24 @@ int journal_forget (handle_t *handle, struct buffer_head *bh)
 		 *
 		 * So, if we have a checkpoint on the buffer, we should
 		 * now refile the buffer on our BJ_Forget list so that
-		 * we know to remove the checkpoint after we commit.
+		 * we know to remove the checkpoint after we commit. 
 		 */
 
 		if (jh->b_cp_transaction) {
-			__journal_temp_unlink_buffer(jh);
 			__journal_file_buffer(jh, transaction, BJ_Forget);
 		} else {
-			__journal_unfile_buffer(jh);
-			journal_remove_journal_head(bh);
+			__journal_remove_journal_head(bh);
 			__brelse(bh);
 			if (!buffer_jbd(bh)) {
-				spin_unlock(&journal->j_list_lock);
-				jbd_unlock_bh_state(bh);
+				spin_unlock(&journal_datalist_lock);
+				unlock_journal(journal);
 				__bforget(bh);
-				goto drop;
+				return;
 			}
 		}
+		
 	} else if (jh->b_transaction) {
-		J_ASSERT_JH(jh, (jh->b_transaction ==
+		J_ASSERT_JH(jh, (jh->b_transaction == 
 				 journal->j_committing_transaction));
 		/* However, if the buffer is still owned by a prior
 		 * (committing) transaction, we can't drop it yet... */
@@ -1275,26 +1256,78 @@ int journal_forget (handle_t *handle, struct buffer_head *bh)
 		if (jh->b_next_transaction) {
 			J_ASSERT(jh->b_next_transaction == transaction);
 			jh->b_next_transaction = NULL;
-			drop_reserve = 1;
 		}
 	}
 
 not_jbd:
-	spin_unlock(&journal->j_list_lock);
-	jbd_unlock_bh_state(bh);
+	spin_unlock(&journal_datalist_lock);
+	unlock_journal(journal);
 	__brelse(bh);
-drop:
-	if (drop_reserve) {
-		/* no need to reserve log space for this block -bzzz */
-		handle->h_buffer_credits++;
-	}
-	return err;
+	return;
 }
 
-/**
- * int journal_stop() - complete a transaction
- * @handle: tranaction to complete.
+#if 0	/* Unused */
+/*
+ * journal_sync_buffer: flush a potentially-journaled buffer to disk.
  *
+ * Used for O_SYNC filesystem operations.  If the buffer is journaled,
+ * we need to complete the O_SYNC by waiting for the transaction to
+ * complete.  It is an error to call journal_sync_buffer before
+ * journal_stop!
+ */
+
+void journal_sync_buffer(struct buffer_head *bh)
+{
+	transaction_t *transaction;
+	journal_t *journal;
+	long sequence;
+	struct journal_head *jh;
+
+	/* If the buffer isn't journaled, this is easy: just sync it to
+	 * disk.  */
+	BUFFER_TRACE(bh, "entry");
+
+	spin_lock(&journal_datalist_lock);
+	if (!buffer_jbd(bh)) {
+		spin_unlock(&journal_datalist_lock);
+		return;
+	}
+	jh = bh2jh(bh);
+	if (jh->b_transaction == NULL) {
+		/* If the buffer has already been journaled, then this
+		 * is a noop. */
+		if (jh->b_cp_transaction == NULL) {
+			spin_unlock(&journal_datalist_lock);
+			return;
+		}
+		atomic_inc(&bh->b_count);
+		spin_unlock(&journal_datalist_lock);
+		ll_rw_block (WRITE, 1, &bh);
+		wait_on_buffer(bh);
+		__brelse(bh);
+		goto out;
+	}
+	
+	/* Otherwise, just wait until the transaction is synced to disk. */
+	transaction = jh->b_transaction;
+	journal = transaction->t_journal;
+	sequence = transaction->t_tid;
+	spin_unlock(&journal_datalist_lock);
+
+	jbd_debug(2, "requesting commit for jh %p\n", jh);
+	log_start_commit (journal, transaction);
+	
+	while (tid_gt(sequence, journal->j_commit_sequence)) {
+		wake_up(&journal->j_wait_done_commit);
+		sleep_on(&journal->j_wait_done_commit);
+	}
+	JBUFFER_TRACE(jh, "exit");
+out:
+	return;
+}
+#endif
+
+/*
  * All done for a particular handle.
  *
  * There is not much action needed here.  We just return any remaining
@@ -1303,26 +1336,28 @@ drop:
  * filesystem is marked for synchronous update.
  *
  * journal_stop itself will not usually return an error, but it may
- * do so in unusual circumstances.  In particular, expect it to
+ * do so in unusual circumstances.  In particular, expect it to 
  * return -EIO if a journal_abort has been executed since the
  * transaction began.
  */
+
 int journal_stop(handle_t *handle)
 {
 	transaction_t *transaction = handle->h_transaction;
 	journal_t *journal = transaction->t_journal;
 	int old_handle_count, err;
-	pid_t pid;
+	
+	if (!handle)
+		return 0;
 
-	J_ASSERT(journal_current_handle() == handle);
-
+	J_ASSERT (transaction->t_updates > 0);
+	J_ASSERT (journal_current_handle() == handle);
+	
 	if (is_handle_aborted(handle))
 		err = -EIO;
-	else {
-		J_ASSERT(transaction->t_updates > 0);
+	else
 		err = 0;
-	}
-
+	
 	if (--handle->h_ref > 0) {
 		jbd_debug(4, "h_ref %d -> %d\n", handle->h_ref + 1,
 			  handle->h_ref);
@@ -1339,24 +1374,17 @@ int journal_stop(handle_t *handle)
 	 * It doesn't cost much - we're about to run a commit and sleep
 	 * on IO anyway.  Speeds up many-threaded, many-dir operations
 	 * by 30x or more...
-	 *
-	 * But don't do this if this process was the most recent one to
-	 * perform a synchronous write.  We do this to detect the case where a
-	 * single process is doing a stream of sync writes.  No point in waiting
-	 * for joiners in that case.
 	 */
-	pid = current->pid;
-	if (handle->h_sync && journal->j_last_sync_writer != pid) {
-		journal->j_last_sync_writer = pid;
+	if (handle->h_sync) {
 		do {
 			old_handle_count = transaction->t_handle_count;
-			schedule_timeout_uninterruptible(1);
+			set_current_state(TASK_RUNNING);
+			current->policy |= SCHED_YIELD;
+			schedule();
 		} while (old_handle_count != transaction->t_handle_count);
 	}
 
 	current->journal_info = NULL;
-	spin_lock(&journal->j_state_lock);
-	spin_lock(&transaction->t_handle_lock);
 	transaction->t_outstanding_credits -= handle->h_buffer_credits;
 	transaction->t_updates--;
 	if (!transaction->t_updates) {
@@ -1365,7 +1393,7 @@ int journal_stop(handle_t *handle)
 			wake_up(&journal->j_wait_transaction_locked);
 	}
 
-	/*
+	/* 
 	 * If the handle is marked SYNC, we need to set another commit
 	 * going!  We also want to force a commit if the current
 	 * transaction is occupying too much of the log, or if the
@@ -1374,53 +1402,48 @@ int journal_stop(handle_t *handle)
 	if (handle->h_sync ||
 			transaction->t_outstanding_credits >
 				journal->j_max_transaction_buffers ||
-			time_after_eq(jiffies, transaction->t_expires)) {
+	    		time_after_eq(jiffies, transaction->t_expires)) {
 		/* Do this even for aborted journals: an abort still
 		 * completes the commit thread, it just doesn't write
 		 * anything to disk. */
 		tid_t tid = transaction->t_tid;
-
-		spin_unlock(&transaction->t_handle_lock);
+		
 		jbd_debug(2, "transaction too old, requesting commit for "
 					"handle %p\n", handle);
 		/* This is non-blocking */
-		__log_start_commit(journal, transaction->t_tid);
-		spin_unlock(&journal->j_state_lock);
-
+		log_start_commit(journal, transaction);
+		
 		/*
 		 * Special case: JFS_SYNC synchronous updates require us
-		 * to wait for the commit to complete.
+		 * to wait for the commit to complete.  
 		 */
 		if (handle->h_sync && !(current->flags & PF_MEMALLOC))
-			err = log_wait_commit(journal, tid);
-	} else {
-		spin_unlock(&transaction->t_handle_lock);
-		spin_unlock(&journal->j_state_lock);
+			log_wait_commit(journal, tid);
 	}
-
-	jbd_free_handle(handle);
+	kfree(handle);
 	return err;
 }
 
-/**int journal_force_commit() - force any uncommitted transactions
- * @journal: journal to force
- *
- * For synchronous operations: force any uncommitted transactions
+/*
+ * For synchronous operations: force any uncommitted trasnactions
  * to disk.  May seem kludgy, but it reuses all the handle batching
  * code in a very simple manner.
  */
 int journal_force_commit(journal_t *journal)
 {
 	handle_t *handle;
-	int ret;
+	int ret = 0;
 
+	lock_kernel();
 	handle = journal_start(journal, 1);
 	if (IS_ERR(handle)) {
 		ret = PTR_ERR(handle);
-	} else {
-		handle->h_sync = 1;
-		ret = journal_stop(handle);
+		goto out;
 	}
+	handle->h_sync = 1;
+	journal_stop(handle);
+out:
+	unlock_kernel();
 	return ret;
 }
 
@@ -1434,13 +1457,10 @@ int journal_force_commit(journal_t *journal)
 /*
  * Append a buffer to a transaction list, given the transaction's list head
  * pointer.
- *
- * j_list_lock is held.
- *
- * jbd_lock_bh_state(jh2bh(jh)) is held.
+ * journal_datalist_lock is held.
  */
 
-static inline void
+static inline void 
 __blist_add_buffer(struct journal_head **list, struct journal_head *jh)
 {
 	if (!*list) {
@@ -1455,13 +1475,12 @@ __blist_add_buffer(struct journal_head **list, struct journal_head *jh)
 	}
 }
 
-/*
+/* 
  * Remove a buffer from a transaction list, given the transaction's list
  * head pointer.
  *
- * Called with j_list_lock held, and the journal may not be locked.
- *
- * jbd_lock_bh_state(jh2bh(jh)) is held.
+ * Called with journal_datalist_lock held, and the journal may not
+ * be locked.
  */
 
 static inline void
@@ -1470,35 +1489,38 @@ __blist_del_buffer(struct journal_head **list, struct journal_head *jh)
 	if (*list == jh) {
 		*list = jh->b_tnext;
 		if (*list == jh)
-			*list = NULL;
+			*list = 0;
 	}
 	jh->b_tprev->b_tnext = jh->b_tnext;
 	jh->b_tnext->b_tprev = jh->b_tprev;
 }
 
-/*
+/* 
  * Remove a buffer from the appropriate transaction list.
  *
  * Note that this function can *change* the value of
- * bh->b_transaction->t_sync_datalist, t_buffers, t_forget,
+ * bh->b_transaction->t_sync_datalist, t_async_datalist, t_buffers, t_forget,
  * t_iobuf_list, t_shadow_list, t_log_list or t_reserved_list.  If the caller
  * is holding onto a copy of one of thee pointers, it could go bad.
  * Generally the caller needs to re-read the pointer from the transaction_t.
  *
- * Called under j_list_lock.  The journal may not be locked.
+ * If bh->b_jlist is BJ_SyncData or BJ_AsyncData then we may have been called
+ * via journal_try_to_free_buffer() or journal_clean_data_list().  In that
+ * case, journal_datalist_lock will be held, and the journal may not be locked.
  */
-void __journal_temp_unlink_buffer(struct journal_head *jh)
+void __journal_unfile_buffer(struct journal_head *jh)
 {
-	struct journal_head **list = NULL;
-	transaction_t *transaction;
-	struct buffer_head *bh = jh2bh(jh);
+	struct journal_head **list = 0;
+	transaction_t * transaction;
 
-	J_ASSERT_JH(jh, jbd_is_locked_bh_state(bh));
+	assert_spin_locked(&journal_datalist_lock);
 	transaction = jh->b_transaction;
-	if (transaction)
-		assert_spin_locked(&transaction->t_journal->j_list_lock);
 
+#ifdef __SMP__
+	J_ASSERT (current->lock_depth >= 0);
+#endif
 	J_ASSERT_JH(jh, jh->b_jlist < BJ_Types);
+
 	if (jh->b_jlist != BJ_None)
 		J_ASSERT_JH(jh, transaction != 0);
 
@@ -1507,6 +1529,9 @@ void __journal_temp_unlink_buffer(struct journal_head *jh)
 		return;
 	case BJ_SyncData:
 		list = &transaction->t_sync_datalist;
+		break;
+	case BJ_AsyncData:
+		list = &transaction->t_async_datalist;
 		break;
 	case BJ_Metadata:
 		transaction->t_nr_buffers--;
@@ -1528,89 +1553,87 @@ void __journal_temp_unlink_buffer(struct journal_head *jh)
 	case BJ_Reserved:
 		list = &transaction->t_reserved_list;
 		break;
-	case BJ_Locked:
-		list = &transaction->t_locked_list;
-		break;
 	}
-
+	
 	__blist_del_buffer(list, jh);
 	jh->b_jlist = BJ_None;
-	if (test_clear_buffer_jbddirty(bh))
-		mark_buffer_dirty(bh);	/* Expose it to the VM */
+	if (test_and_clear_bit(BH_JBDDirty, &jh2bh(jh)->b_state)) {
+		set_bit(BH_Dirty, &jh2bh(jh)->b_state);
+	}
 }
 
-void __journal_unfile_buffer(struct journal_head *jh)
+void journal_unfile_buffer(struct journal_head *jh)
 {
-	__journal_temp_unlink_buffer(jh);
-	jh->b_transaction = NULL;
-}
-
-void journal_unfile_buffer(journal_t *journal, struct journal_head *jh)
-{
-	jbd_lock_bh_state(jh2bh(jh));
-	spin_lock(&journal->j_list_lock);
+	spin_lock(&journal_datalist_lock);
 	__journal_unfile_buffer(jh);
-	spin_unlock(&journal->j_list_lock);
-	jbd_unlock_bh_state(jh2bh(jh));
+	spin_unlock(&journal_datalist_lock);
 }
 
 /*
- * Called from journal_try_to_free_buffers().
+ * Called from journal_try_to_free_buffers().  The journal is not
+ * locked. lru_list_lock is not held.
  *
- * Called under jbd_lock_bh_state(bh)
+ * Here we see why journal_datalist_lock is global and not per-journal.
+ * We cannot get back to this buffer's journal pointer without locking
+ * out journal_clean_data_list() in some manner.
+ *
+ * One could use journal_datalist_lock to get unracy access to a
+ * per-journal lock.
+ *
+ * Called with journal_datalist_lock held.
+ *
+ * Returns non-zero iff we were able to free the journal_head.
  */
-static void
-__journal_try_to_free_buffer(journal_t *journal, struct buffer_head *bh)
+static int __journal_try_to_free_buffer(struct buffer_head *bh,
+					int *locked_or_dirty)
 {
 	struct journal_head *jh;
 
+	assert_spin_locked(&journal_datalist_lock);
+
 	jh = bh2jh(bh);
 
-	if (buffer_locked(bh) || buffer_dirty(bh))
+	if (buffer_locked(bh) || buffer_dirty(bh)) {
+		*locked_or_dirty = 1;
+		goto out;
+	}
+
+	if (!buffer_uptodate(bh))
 		goto out;
 
 	if (jh->b_next_transaction != 0)
 		goto out;
 
-	spin_lock(&journal->j_list_lock);
 	if (jh->b_transaction != 0 && jh->b_cp_transaction == 0) {
-		if (jh->b_jlist == BJ_SyncData || jh->b_jlist == BJ_Locked) {
+		if (jh->b_jlist == BJ_SyncData || jh->b_jlist==BJ_AsyncData) {
 			/* A written-back ordered data buffer */
 			JBUFFER_TRACE(jh, "release data");
 			__journal_unfile_buffer(jh);
-			journal_remove_journal_head(bh);
+			jh->b_transaction = 0;
+			__journal_remove_journal_head(bh);
 			__brelse(bh);
 		}
-	} else if (jh->b_cp_transaction != 0 && jh->b_transaction == 0) {
+	}
+	else if (jh->b_cp_transaction != 0 && jh->b_transaction == 0) {
 		/* written-back checkpointed metadata buffer */
 		if (jh->b_jlist == BJ_None) {
 			JBUFFER_TRACE(jh, "remove from checkpoint list");
 			__journal_remove_checkpoint(jh);
-			journal_remove_journal_head(bh);
+			__journal_remove_journal_head(bh);
 			__brelse(bh);
 		}
 	}
-	spin_unlock(&journal->j_list_lock);
+	return !buffer_jbd(bh);
+
 out:
-	return;
+	return 0;
 }
 
-
-/**
- * int journal_try_to_free_buffers() - try to free page buffers.
- * @journal: journal for operation
- * @page: to try and free
- * @unused_gfp_mask: unused
- *
- *
- * For all the buffers on this page,
+/*
+ * journal_try_to_free_buffers().  For all the buffers on this page,
  * if they are fully written out ordered data, move them onto BUF_CLEAN
- * so try_to_free_buffers() can reap them.
- *
- * This function returns non-zero if we wish try_to_free_buffers()
- * to be called. We do this if the page is releasable by try_to_free_buffers().
- * We also do it if the page has locked or dirty buffers and the caller wants
- * us to perform sync or async writeout.
+ * so try_to_free_buffers() can reap them.  Called with lru_list_lock
+ * not held.  Does its own locking.
  *
  * This complicates JBD locking somewhat.  We aren't protected by the
  * BKL here.  We wish to remove the buffer from its committing or
@@ -1629,40 +1652,47 @@ out:
  * journal_try_to_free_buffer() is changing its state.  But that
  * cannot happen because we never reallocate freed data as metadata
  * while the data is part of a transaction.  Yes?
+ *
+ * This function returns non-zero if we wish try_to_free_buffers()
+ * to be called. We do this is the page is releasable by try_to_free_buffers().
+ * We also do it if the page has locked or dirty buffers and the caller wants
+ * us to perform sync or async writeout.
  */
-int journal_try_to_free_buffers(journal_t *journal,
-				struct page *page, gfp_t unused_gfp_mask)
+int journal_try_to_free_buffers(journal_t *journal, 
+				struct page *page, int gfp_mask)
 {
-	struct buffer_head *head;
 	struct buffer_head *bh;
-	int ret = 0;
+	struct buffer_head *tmp;
+	int locked_or_dirty = 0;
+	int call_ttfb = 1;
 
 	J_ASSERT(PageLocked(page));
 
-	head = page_buffers(page);
-	bh = head;
+	bh = page->buffers;
+	tmp = bh;
+	spin_lock(&journal_datalist_lock);
 	do {
-		struct journal_head *jh;
+		struct buffer_head *p = tmp;
 
-		/*
-		 * We take our own ref against the journal_head here to avoid
-		 * having to add tons of locking around each instance of
-		 * journal_remove_journal_head() and journal_put_journal_head().
-		 */
-		jh = journal_grab_journal_head(bh);
-		if (!jh)
-			continue;
+		tmp = tmp->b_this_page;
+		if (buffer_jbd(p))
+			if (!__journal_try_to_free_buffer(p, &locked_or_dirty))
+				call_ttfb = 0;
+	} while (tmp != bh);
+	spin_unlock(&journal_datalist_lock);
 
-		jbd_lock_bh_state(bh);
-		__journal_try_to_free_buffer(journal, bh);
-		journal_put_journal_head(jh);
-		jbd_unlock_bh_state(bh);
-		if (buffer_jbd(bh))
-			goto busy;
-	} while ((bh = bh->b_this_page) != head);
-	ret = try_to_free_buffers(page);
-busy:
-	return ret;
+	if (!(gfp_mask & (__GFP_IO|__GFP_WAIT)))
+		goto out;
+	if (!locked_or_dirty)
+		goto out;
+	/*
+	 * The VM wants us to do writeout, or to block on IO, or both.
+	 * So we allow try_to_free_buffers to be called even if the page
+	 * still has journalled buffers.
+	 */
+	call_ttfb = 1;
+out:
+	return call_ttfb;
 }
 
 /*
@@ -1672,49 +1702,49 @@ busy:
  * this transaction commits.  If the buffer isn't on a checkpoint list, we
  * release it.
  * Returns non-zero if JBD no longer has an interest in the buffer.
- *
- * Called under j_list_lock.
- *
- * Called under jbd_lock_bh_state(bh).
  */
-static int __dispose_buffer(struct journal_head *jh, transaction_t *transaction)
+static int dispose_buffer(struct journal_head *jh,
+		transaction_t *transaction)
 {
 	int may_free = 1;
 	struct buffer_head *bh = jh2bh(jh);
 
+	spin_lock(&journal_datalist_lock);
 	__journal_unfile_buffer(jh);
+	jh->b_transaction = 0;
 
 	if (jh->b_cp_transaction) {
 		JBUFFER_TRACE(jh, "on running+cp transaction");
 		__journal_file_buffer(jh, transaction, BJ_Forget);
-		clear_buffer_jbddirty(bh);
+		clear_bit(BH_JBDDirty, &bh->b_state);
 		may_free = 0;
 	} else {
 		JBUFFER_TRACE(jh, "on running transaction");
-		journal_remove_journal_head(bh);
+		__journal_remove_journal_head(bh);
 		__brelse(bh);
 	}
+	spin_unlock(&journal_datalist_lock);
 	return may_free;
 }
 
 /*
- * journal_invalidatepage
+ * journal_flushpage 
  *
  * This code is tricky.  It has a number of cases to deal with.
  *
  * There are two invariants which this code relies on:
  *
- * i_size must be updated on disk before we start calling invalidatepage on the
+ * i_size must be updated on disk before we start calling flushpage on the
  * data.
- *
+ * 
  *  This is done in ext3 by defining an ext3_setattr method which
  *  updates i_size before truncate gets going.  By maintaining this
  *  invariant, we can be sure that it is safe to throw away any buffers
  *  attached to the current transaction: once the transaction commits,
  *  we know that the data will not be needed.
- *
+ * 
  *  Note however that we can *not* throw away data belonging to the
- *  previous, committing transaction!
+ *  previous, committing transaction!  
  *
  * Any disk blocks which *are* part of the previous, committing
  * transaction (and which therefore cannot be discarded immediately) are
@@ -1733,7 +1763,7 @@ static int __dispose_buffer(struct journal_head *jh, transaction_t *transaction)
  * don't make guarantees about the order in which data hits disk --- in
  * particular we don't guarantee that new dirty data is flushed before
  * transaction commit --- so it is always safe just to discard data
- * immediately in that mode.  --sct
+ * immediately in that mode.  --sct 
  */
 
 /*
@@ -1749,27 +1779,21 @@ static int journal_unmap_buffer(journal_t *journal, struct buffer_head *bh)
 	transaction_t *transaction;
 	struct journal_head *jh;
 	int may_free = 1;
-	int ret;
 
 	BUFFER_TRACE(bh, "entry");
 
-	/*
-	 * It is safe to proceed here without the j_list_lock because the
-	 * buffers cannot be stolen by try_to_free_buffers as long as we are
-	 * holding the page lock. --sct
-	 */
+	if (!buffer_mapped(bh))
+		return 1;
+
+	/* It is safe to proceed here without the
+	 * journal_datalist_spinlock because the buffers cannot be
+	 * stolen by try_to_free_buffers as long as we are holding the
+	 * page lock. --sct */
 
 	if (!buffer_jbd(bh))
-		goto zap_buffer_unlocked;
+		goto zap_buffer;
 
-	spin_lock(&journal->j_state_lock);
-	jbd_lock_bh_state(bh);
-	spin_lock(&journal->j_list_lock);
-
-	jh = journal_grab_journal_head(bh);
-	if (!jh)
-		goto zap_buffer_no_jh;
-
+	jh = bh2jh(bh);
 	transaction = jh->b_transaction;
 	if (transaction == NULL) {
 		/* First case: not on any transaction.  If it
@@ -1780,7 +1804,7 @@ static int journal_unmap_buffer(journal_t *journal, struct buffer_head *bh)
 			JBUFFER_TRACE(jh, "not on any transaction: zap");
 			goto zap_buffer;
 		}
-
+		
 		if (!buffer_dirty(bh)) {
 			/* bdflush has written it.  We can drop it now */
 			goto zap_buffer;
@@ -1795,13 +1819,8 @@ static int journal_unmap_buffer(journal_t *journal, struct buffer_head *bh)
 			 * committed, the buffer won't be needed any
 			 * longer. */
 			JBUFFER_TRACE(jh, "checkpointed: add to BJ_Forget");
-			ret = __dispose_buffer(jh,
+			return dispose_buffer(jh,
 					journal->j_running_transaction);
-			journal_put_journal_head(jh);
-			spin_unlock(&journal->j_list_lock);
-			jbd_unlock_bh_state(bh);
-			spin_unlock(&journal->j_state_lock);
-			return ret;
 		} else {
 			/* There is no currently-running transaction. So the
 			 * orphan record which we wrote for this file must have
@@ -1809,46 +1828,26 @@ static int journal_unmap_buffer(journal_t *journal, struct buffer_head *bh)
 			 * the committing transaction, if it exists. */
 			if (journal->j_committing_transaction) {
 				JBUFFER_TRACE(jh, "give to committing trans");
-				ret = __dispose_buffer(jh,
+				return dispose_buffer(jh,
 					journal->j_committing_transaction);
-				journal_put_journal_head(jh);
-				spin_unlock(&journal->j_list_lock);
-				jbd_unlock_bh_state(bh);
-				spin_unlock(&journal->j_state_lock);
-				return ret;
 			} else {
 				/* The orphan record's transaction has
 				 * committed.  We can cleanse this buffer */
-				clear_buffer_jbddirty(bh);
+				clear_bit(BH_JBDDirty, &bh->b_state);
 				goto zap_buffer;
 			}
 		}
 	} else if (transaction == journal->j_committing_transaction) {
-		if (jh->b_jlist == BJ_Locked) {
-			/*
-			 * The buffer is on the committing transaction's locked
-			 * list.  We have the buffer locked, so I/O has
-			 * completed.  So we can nail the buffer now.
-			 */
-			may_free = __dispose_buffer(jh, transaction);
-			goto zap_buffer;
-		}
-		/*
-		 * If it is committing, we simply cannot touch it.  We
+		/* If it is committing, we simply cannot touch it.  We
 		 * can remove it's next_transaction pointer from the
 		 * running transaction if that is set, but nothing
 		 * else. */
 		JBUFFER_TRACE(jh, "on committing transaction");
-		set_buffer_freed(bh);
 		if (jh->b_next_transaction) {
 			J_ASSERT(jh->b_next_transaction ==
 					journal->j_running_transaction);
 			jh->b_next_transaction = NULL;
 		}
-		journal_put_journal_head(jh);
-		spin_unlock(&journal->j_list_lock);
-		jbd_unlock_bh_state(bh);
-		spin_unlock(&journal->j_state_lock);
 		return 0;
 	} else {
 		/* Good, the buffer belongs to the running transaction.
@@ -1858,58 +1857,49 @@ static int journal_unmap_buffer(journal_t *journal, struct buffer_head *bh)
 		 * i_size already for this truncate so recovery will not
 		 * expose the disk blocks we are discarding here.) */
 		J_ASSERT_JH(jh, transaction == journal->j_running_transaction);
-		may_free = __dispose_buffer(jh, transaction);
+		may_free = dispose_buffer(jh, transaction);
 	}
 
-zap_buffer:
-	journal_put_journal_head(jh);
-zap_buffer_no_jh:
-	spin_unlock(&journal->j_list_lock);
-	jbd_unlock_bh_state(bh);
-	spin_unlock(&journal->j_state_lock);
-zap_buffer_unlocked:
-	clear_buffer_dirty(bh);
-	J_ASSERT_BH(bh, !buffer_jbddirty(bh));
-	clear_buffer_mapped(bh);
-	clear_buffer_req(bh);
-	clear_buffer_new(bh);
-	bh->b_bdev = NULL;
+zap_buffer:	
+	if (buffer_dirty(bh))
+		mark_buffer_clean(bh);
+	J_ASSERT_BH(bh, !buffer_jdirty(bh));
+	clear_bit(BH_Uptodate, &bh->b_state);
+	clear_bit(BH_Mapped, &bh->b_state);
+	clear_bit(BH_Req, &bh->b_state);
+	clear_bit(BH_New, &bh->b_state);
 	return may_free;
 }
 
-/**
- * void journal_invalidatepage()
- * @journal: journal to use for flush...
- * @page:    page to flush
- * @offset:  length of page to invalidate.
- *
- * Reap page buffers containing data after offset in page.
- *
+/*
+ * Return non-zero if the page's buffers were successfully reaped
  */
-void journal_invalidatepage(journal_t *journal,
-		      struct page *page,
+int journal_flushpage(journal_t *journal, 
+		      struct page *page, 
 		      unsigned long offset)
 {
 	struct buffer_head *head, *bh, *next;
 	unsigned int curr_off = 0;
 	int may_free = 1;
-
+		
 	if (!PageLocked(page))
 		BUG();
-	if (!page_has_buffers(page))
-		return;
+	if (!page->buffers)
+		return 1;
 
 	/* We will potentially be playing with lists other than just the
 	 * data lists (especially for journaled data mode), so be
 	 * cautious in our locking. */
+	lock_journal(journal);
 
-	head = bh = page_buffers(page);
+	head = bh = page->buffers;
 	do {
 		unsigned int next_off = curr_off + bh->b_size;
 		next = bh->b_this_page;
 
+		/* AKPM: doing lock_buffer here may be overly paranoid */
 		if (offset <= curr_off) {
-			/* This block is wholly outside the truncation point */
+		 	/* This block is wholly outside the truncation point */
 			lock_buffer(bh);
 			may_free &= journal_unmap_buffer(journal, bh);
 			unlock_buffer(bh);
@@ -1919,46 +1909,40 @@ void journal_invalidatepage(journal_t *journal,
 
 	} while (bh != head);
 
+	unlock_journal(journal);
+
 	if (!offset) {
-		if (may_free && try_to_free_buffers(page))
-			J_ASSERT(!page_has_buffers(page));
+		if (!may_free || !try_to_free_buffers(page, 0))
+			return 0;
+		J_ASSERT(page->buffers == NULL);
 	}
+	return 1;
 }
 
-/*
- * File a buffer on the given transaction list.
+/* 
+ * File a buffer on the given transaction list. 
  */
 void __journal_file_buffer(struct journal_head *jh,
 			transaction_t *transaction, int jlist)
 {
-	struct journal_head **list = NULL;
-	int was_dirty = 0;
-	struct buffer_head *bh = jh2bh(jh);
+	struct journal_head **list = 0;
 
-	J_ASSERT_JH(jh, jbd_is_locked_bh_state(bh));
-	assert_spin_locked(&transaction->t_journal->j_list_lock);
-
+	assert_spin_locked(&journal_datalist_lock);
+	
+#ifdef __SMP__
+	J_ASSERT (current->lock_depth >= 0);
+#endif
 	J_ASSERT_JH(jh, jh->b_jlist < BJ_Types);
 	J_ASSERT_JH(jh, jh->b_transaction == transaction ||
 				jh->b_transaction == 0);
 
-	if (jh->b_transaction && jh->b_jlist == jlist)
-		return;
-
-	/* The following list of buffer states needs to be consistent
-	 * with __jbd_unexpected_dirty_buffer()'s handling of dirty
-	 * state. */
-
-	if (jlist == BJ_Metadata || jlist == BJ_Reserved ||
-	    jlist == BJ_Shadow || jlist == BJ_Forget) {
-		if (test_clear_buffer_dirty(bh) ||
-		    test_clear_buffer_jbddirty(bh))
-			was_dirty = 1;
+	if (jh->b_transaction) {
+		if (jh->b_jlist == jlist)
+			return;
+		__journal_unfile_buffer(jh);
+	} else {
+		jh->b_transaction = transaction;
 	}
-
-	if (jh->b_transaction)
-		__journal_temp_unlink_buffer(jh);
-	jh->b_transaction = transaction;
 
 	switch (jlist) {
 	case BJ_None:
@@ -1967,6 +1951,9 @@ void __journal_file_buffer(struct journal_head *jh,
 		return;
 	case BJ_SyncData:
 		list = &transaction->t_sync_datalist;
+		break;
+	case BJ_AsyncData:
+		list = &transaction->t_async_datalist;
 		break;
 	case BJ_Metadata:
 		transaction->t_nr_buffers++;
@@ -1987,68 +1974,56 @@ void __journal_file_buffer(struct journal_head *jh,
 	case BJ_Reserved:
 		list = &transaction->t_reserved_list;
 		break;
-	case BJ_Locked:
-		list =  &transaction->t_locked_list;
-		break;
 	}
 
 	__blist_add_buffer(list, jh);
 	jh->b_jlist = jlist;
 
-	if (was_dirty)
-		set_buffer_jbddirty(bh);
+	if (jlist == BJ_Metadata || jlist == BJ_Reserved || 
+	    jlist == BJ_Shadow || jlist == BJ_Forget) {
+		if (atomic_set_buffer_clean(jh2bh(jh))) {
+			set_bit(BH_JBDDirty, &jh2bh(jh)->b_state);
+		}
+	}
 }
 
 void journal_file_buffer(struct journal_head *jh,
 				transaction_t *transaction, int jlist)
 {
-	jbd_lock_bh_state(jh2bh(jh));
-	spin_lock(&transaction->t_journal->j_list_lock);
+	spin_lock(&journal_datalist_lock);
 	__journal_file_buffer(jh, transaction, jlist);
-	spin_unlock(&transaction->t_journal->j_list_lock);
-	jbd_unlock_bh_state(jh2bh(jh));
+	spin_unlock(&journal_datalist_lock);
 }
 
-/*
+/* 
  * Remove a buffer from its current buffer list in preparation for
  * dropping it from its current transaction entirely.  If the buffer has
  * already started to be used by a subsequent transaction, refile the
  * buffer on that transaction's metadata list.
- *
- * Called under journal->j_list_lock
- *
- * Called under jbd_lock_bh_state(jh2bh(jh))
  */
+
 void __journal_refile_buffer(struct journal_head *jh)
 {
-	int was_dirty;
-	struct buffer_head *bh = jh2bh(jh);
+	assert_spin_locked(&journal_datalist_lock);
+#ifdef __SMP__
+	J_ASSERT_JH(jh, current->lock_depth >= 0);
+#endif
+	__journal_unfile_buffer(jh);
 
-	J_ASSERT_JH(jh, jbd_is_locked_bh_state(bh));
-	if (jh->b_transaction)
-		assert_spin_locked(&jh->b_transaction->t_journal->j_list_lock);
+	/* If the buffer is now unused, just drop it.  If it has been
+	   modified by a later transaction, add it to the new
+	   transaction's metadata list. */
 
-	/* If the buffer is now unused, just drop it. */
-	if (jh->b_next_transaction == NULL) {
-		__journal_unfile_buffer(jh);
-		return;
-	}
-
-	/*
-	 * It has been modified by a later transaction: add it to the new
-	 * transaction's metadata list.
-	 */
-
-	was_dirty = test_clear_buffer_jbddirty(bh);
-	__journal_temp_unlink_buffer(jh);
 	jh->b_transaction = jh->b_next_transaction;
 	jh->b_next_transaction = NULL;
-	__journal_file_buffer(jh, jh->b_transaction,
-				was_dirty ? BJ_Metadata : BJ_Reserved);
-	J_ASSERT_JH(jh, jh->b_transaction->t_state == T_RUNNING);
 
-	if (was_dirty)
-		set_buffer_jbddirty(bh);
+	if (jh->b_transaction != NULL) {
+		__journal_file_buffer(jh, jh->b_transaction, BJ_Metadata);
+		J_ASSERT_JH(jh, jh->b_transaction->t_state == T_RUNNING);
+	} else {
+		/* Onto BUF_DIRTY for writeback */
+		refile_buffer(jh2bh(jh));
+	}
 }
 
 /*
@@ -2061,21 +2036,20 @@ void __journal_refile_buffer(struct journal_head *jh)
  * to the caller to remove the journal_head if necessary.  For the
  * unlocked journal_refile_buffer call, the caller isn't going to be
  * doing anything else to the buffer so we need to do the cleanup
- * ourselves to avoid a jh leak.
+ * ourselves to avoid a jh leak. 
  *
  * *** The journal_head may be freed by this call! ***
  */
-void journal_refile_buffer(journal_t *journal, struct journal_head *jh)
+void journal_refile_buffer(struct journal_head *jh)
 {
-	struct buffer_head *bh = jh2bh(jh);
+	struct buffer_head *bh;
 
-	jbd_lock_bh_state(bh);
-	spin_lock(&journal->j_list_lock);
+	spin_lock(&journal_datalist_lock);
+	bh = jh2bh(jh);
 
 	__journal_refile_buffer(jh);
-	jbd_unlock_bh_state(bh);
-	journal_remove_journal_head(bh);
+	__journal_remove_journal_head(bh);
 
-	spin_unlock(&journal->j_list_lock);
+	spin_unlock(&journal_datalist_lock);
 	__brelse(bh);
 }

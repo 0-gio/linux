@@ -23,10 +23,21 @@
 /* Constants */
 /*************/
 
-/* Device major numbers - since version 2.0.26. */
-#define IP2_TTY_MAJOR      71
-#define IP2_CALLOUT_MAJOR  72
-#define IP2_IPL_MAJOR      73
+/* Device major numbers
+ * The first set are the major numbers allocated from the Linux Device Registry.
+ * This was expanded from 64 to 128 with version 2.0.26. If this code is built
+ * under earlier versions we use majors from the LOCAL/EXPERIMENTAL range.
+ */
+#if MAX_CHRDEV > 64
+#	define IP2_TTY_MAJOR      71
+#	define IP2_CALLOUT_MAJOR  72
+#	define IP2_IPL_MAJOR      73
+#else
+#	define IP2_TTY_MAJOR      60
+#	define IP2_CALLOUT_MAJOR  61
+#	define IP2_IPL_MAJOR      62
+#endif
+
 
 /* Board configuration array.
  * This array defines the hardware irq and address for up to IP2_MAX_BOARDS
@@ -59,7 +70,7 @@
  * console warning.
  
  * When the driver is loaded as a module these setting can be overridden on the 
- * modprobe command line or on an option line in /etc/modprobe.conf.
+ * modprobe command line or on an option line in /etc/modules.conf.
  * If the driver is built-in the configuration must be 
  * set here for ISA cards and address set to 1 and 2 for PCI and EISA.
  *
@@ -80,7 +91,7 @@
 
  /* this structure is zeroed out because the suggested method is to configure
   * the driver as a module, set up the parameters with an options line in
-  * /etc/modprobe.conf and load with modprobe or kmod, the kernel
+  * /etc/modules.conf and load with modprobe, kerneld or kmod, the kernel
   * module loader
   */
 

@@ -1,8 +1,6 @@
 /*
- * Copyright (C) 1999, 2000, 2004, 2005  MIPS Technologies, Inc.
- *	All rights reserved.
- *	Authors: Carsten Langgaard <carstenl@mips.com>
- *		 Maciej W. Rozycki <macro@mips.com>
+ * Carsten Langgaard, carstenl@mips.com
+ * Copyright (C) 1999,2000 MIPS Technologies, Inc.  All rights reserved.
  *
  *  This program is free software; you can distribute it and/or modify it
  *  under the terms of the GNU General Public License (Version 2) as
@@ -19,91 +17,67 @@
  *
  * PROM library initialisation code.
  */
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/string.h>
 #include <linux/kernel.h>
 
-#include <asm/bootinfo.h>
-#ifdef CONFIG_MIPS_GT64120
-#include <asm/gt64120.h>
-#endif
 #include <asm/io.h>
-#include <asm/system.h>
-#include <asm/cacheflush.h>
-#include <asm/traps.h>
-
 #include <asm/mips-boards/prom.h>
 #include <asm/mips-boards/generic.h>
-#include <asm/mips-boards/bonito64.h>
-#include <asm/mips-boards/msc01_pci.h>
-
-#ifdef CONFIG_MIPS_MALTA
+#include <asm/gt64120.h>
 #include <asm/mips-boards/malta.h>
-#endif
-#include <linux/env.h>
 
-#ifdef CONFIG_KGDB
-extern int rs_kgdb_hook(int, int);
-extern int rs_putDebugChar(char);
-extern char rs_getDebugChar(void);
-extern int saa9730_kgdb_hook(int);
-extern int saa9730_putDebugChar(char);
-extern char saa9730_getDebugChar(void);
+#ifdef CONFIG_MIPS_AVALANCHE_PSPBOOT
+#include <asm/avalanche/generic/env_backcmpt.h>
 #endif
+
 
 int prom_argc;
-int *_prom_argv;
-/*--- , *_prom_envp; ---*/
-
-/*
- * YAMON (32-bit PROM) pass arguments and environment as 32-bit pointer.
- * This macro take care of sign extension, if running in 64-bit mode.
- */
-/*--- #define prom_envp(index) ((char *)(long)_prom_envp[(index)]) ---*/
+char **prom_argv, **prom_envp;
 
 int init_debug = 0;
 
-unsigned int mips_revision_corid;
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#include <asm/avalanche/generic/avm_urlader_env.h>
 
-/* Bonito64 system controller register base. */
-unsigned long _pcictrl_bonito;
-unsigned long _pcictrl_bonito_pcicfg;
+typedef struct _avm_urlader_env {
+	char *Name;
+	char *Value;
+} t_avm_urlader_env;
 
-/* GT64120 system controller register base */
-unsigned long _pcictrl_gt64120;
+static t_avm_urlader_env local_envp[MAX_ENV_ENTRY];
 
-/* MIPS System controller register base */
-unsigned long _pcictrl_msc;
+/* */
+extern int avalanche_mtd_ready;
 
-#if 0
-char *prom_getenv(char *envname)
-{
-	/*
-	 * Return a pointer to the given environment variable.
-	 * In 64-bit mode: we're using 64-bit pointers, but all pointers
-	 * in the PROM structures are only 32-bit, so we need some
-	 * workarounds, if we are running in 64-bit mode.
-	 */
-	int i, index=0;
+/*------------------------------------------------------------------------------------------*\
+    get an environment variable from the flash region
+\*------------------------------------------------------------------------------------------*/
+char *prom_getenv(char *search_name) {
+    unsigned int count   = 0;
+	t_avm_urlader_env *E = (t_avm_urlader_env *)local_envp;
+	int i;
 
-	i = strlen(envname);
+	i = strlen(search_name);
 
-	while (prom_envp(index)) {
-		if(strncmp(envname, prom_envp(index), i) == 0) {
-			return(prom_envp(index+1));
+	while(E->Name) {
+		if(strncmp(search_name, E->Name, i) == 0) {
+			return(E->Value);
 		}
-		index += 2;
+		E++, count++;
 	}
-
-	return NULL;
+	return(NULL);
 }
-#endif
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static inline unsigned char str2hexnum(unsigned char c)
 {
-	if (c >= '0' && c <= '9')
+	if(c >= '0' && c <= '9')
 		return c - '0';
-	if (c >= 'a' && c <= 'f')
+	if(c >= 'a' && c <= 'f')
 		return c - 'a' + 10;
 	return 0; /* foo */
 }
@@ -112,7 +86,7 @@ static inline void str2eaddr(unsigned char *ea, unsigned char *str)
 {
 	int i;
 
-	for (i = 0; i < 6; i++) {
+	for(i = 0; i < 6; i++) {
 		unsigned char num;
 
 		if((*str == '.') || (*str == ':'))
@@ -145,309 +119,92 @@ int get_ethernet_addr(char *ethernet_addr)
 	return 0;
 }
 
-#ifdef CONFIG_SERIAL_8250_CONSOLE
-static void __init console_config(void)
-{
-	char console_string[40];
-	int baud = 0;
-	char parity = '\0', bits = '\0', flow = '\0';
-	char *s;
-
-	if ((strstr(prom_getcmdline(), "console=ttyS")) == NULL) {
-		s = prom_getenv("modetty0");
-		if (s) {
-			while (*s >= '0' && *s <= '9')
-				baud = baud*10 + *s++ - '0';
-			if (*s == ',') s++;
-			if (*s) parity = *s++;
-			if (*s == ',') s++;
-			if (*s) bits = *s++;
-			if (*s == ',') s++;
-			if (*s == 'h') flow = 'r';
-		}
-		if (baud == 0)
-			baud = 38400;
-		if (parity != 'n' && parity != 'o' && parity != 'e')
-			parity = 'n';
-		if (bits != '7' && bits != '8')
-			bits = '8';
-		if (flow == '\0')
-			flow = 'r';
-		sprintf (console_string, " console=ttyS0,%d%c%c%c", baud, parity, bits, flow);
-		strcat (prom_getcmdline(), console_string);
-		prom_printf("Config serial console:%s\n", console_string);
-	}
-}
-#endif
-
-#ifdef CONFIG_KGDB
-void __init kgdb_config (void)
-{
-	extern int (*generic_putDebugChar)(char);
-	extern char (*generic_getDebugChar)(void);
-	char *argptr;
-	int line, speed;
-
-	argptr = prom_getcmdline();
-	if ((argptr = strstr(argptr, "kgdb=ttyS")) != NULL) {
-		argptr += strlen("kgdb=ttyS");
-		if (*argptr != '0' && *argptr != '1')
-			printk("KGDB: Unknown serial line /dev/ttyS%c, "
-			       "falling back to /dev/ttyS1\n", *argptr);
-		line = *argptr == '0' ? 0 : 1;
-		printk("KGDB: Using serial line /dev/ttyS%d for session\n", line);
-
-		speed = 0;
-		if (*++argptr == ',')
-		{
-			int c;
-			while ((c = *++argptr) && ('0' <= c && c <= '9'))
-				speed = speed * 10 + c - '0';
-		}
-#ifdef CONFIG_MIPS_ATLAS
-		if (line == 1) {
-			speed = saa9730_kgdb_hook(speed);
-			generic_putDebugChar = saa9730_putDebugChar;
-			generic_getDebugChar = saa9730_getDebugChar;
-		}
-		else
-#endif
-		{
-			speed = rs_kgdb_hook(line, speed);
-			generic_putDebugChar = rs_putDebugChar;
-			generic_getDebugChar = rs_getDebugChar;
-		}
-
-		prom_printf("KGDB: Using serial line /dev/ttyS%d at %d for session, "
-			    "please connect your debugger\n", line ? 1 : 0, speed);
-
-		{
-			char *s;
-			for (s = "Please connect GDB to this port\r\n"; *s; )
-				generic_putDebugChar (*s++);
-		}
-
-		/* Breakpoint is invoked after interrupts are initialised */
-	}
-}
-#endif
-
-void __init mips_nmi_setup (void)
-{
-	void *base;
-	extern char except_vec_nmi;
-
-	base = cpu_has_veic ?
-		(void *)(CAC_BASE + 0xa80) :
-		(void *)(CAC_BASE + 0x380);
-	memcpy(base, &except_vec_nmi, 0x80);
-	flush_icache_range((unsigned long)base, (unsigned long)base + 0x80);
-}
-
-void __init mips_ejtag_setup (void)
-{
-	void *base;
-	extern char except_vec_ejtag_debug;
-
-	base = cpu_has_veic ?
-		(void *)(CAC_BASE + 0xa00) :
-		(void *)(CAC_BASE + 0x300);
-	memcpy(base, &except_vec_ejtag_debug, 0x80);
-	flush_icache_range((unsigned long)base, (unsigned long)base + 0x80);
-}
-
 /*------------------------------------------------------------------------------------------*\
- * der Urlader übergibt dem Kernel 4 Parameter
- *      fw_arg0 = argc
- *      fw_arg1 = argv[]
- *      fw_arg2 = penvironment
- *      fw_arg3 = pConfig - z.Z. nur beim UR8
 \*------------------------------------------------------------------------------------------*/
-static char env_buffer[2048];
-#define DEBUG_PROM_INIT
-void __init prom_init(void)
-{
-	u32 start, map, mask, data;
+int __init prom_init(int argc, char **argv, char **envp) {
+	int i;
+    t_avm_urlader_env *E = (t_avm_urlader_env *)envp;
+    static char local_env_buffer[2 * 1024];
     char *p;
-#if defined(DEBUG_PROM_INIT)
-    int i;
-#endif
 
-	prom_argc = fw_arg0;
-	_prom_argv = (int *) fw_arg1;
+	/* TODO: Do we need to save the args locally also? */
+	prom_argc = argc;
+	prom_argv = argv;
 
-#if defined(DEBUG_PROM_INIT)
-    prom_printf("[prom_init] 0\n");
-#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
+	/* Copy what we need locally so we are not dependent on 
+	 * bootloader RAM.  In Adam2, the environment paramters
+	 * are in flash but the table that references them is in
+	 * RAM.   */
+    /*--- printk("prom_init: max %u entries\n", MAX_ENV_ENTRY); ---*/
+	for(i = 0, p = local_env_buffer ; i < MAX_ENV_ENTRY ; i++, E++) {
+		if( E->Name ) {
+            int name_len;
+            int val_len;
+            name_len = strlen(E->Name) + 1;
+            val_len  = strlen(E->Value) + 1;
+            if(p + name_len + val_len > local_env_buffer + sizeof(local_env_buffer)) {
+                printk("prom_init: local_env_buffer too small for (%s = %s)\n", E->Name, E->Value);
+                local_envp[i].Name  = NULL;
+                local_envp[i].Value = NULL;
+                continue;
+            }
 
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
-    /*--------------------------------------------------------------------------------------*\
-    \*--------------------------------------------------------------------------------------*/
-    env_buffer[0] = '\0';
-    p = env_buffer;
-#if defined(DEBUG_PROM_INIT)
-    for(i = 0 ; i < prom_argc ; i++) {
-        prom_printf("[prom_init] argv[%u]=%s\n", i, _prom_argv[i]);
-    }
-#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
+            local_envp[i].Name  = p;
+            memcpy(p, E->Name, name_len);
+            p += name_len;
 
-    env_init((int *)fw_arg2, ENV_LOCATION_FLASH);
-#if defined(CONFIG_MIPS_UR8)
-#if defined(DEBUG_PROM_INIT)
-    prom_printf("[prom_init] fw_arg3 0x%x\n", fw_arg3);
-#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
-    set_wlan_dect_config_address((unsigned int *)fw_arg3);
-#endif
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+            local_envp[i].Value = p;
+            memcpy(p, E->Value, val_len);
+            p += val_len;
 
-    /*--------------------------------------------------------------------------------------*\
-    \*--------------------------------------------------------------------------------------*/
+			/*--- local_envp[i].name=E->Name; ---*/
+			/*--- local_envp[i].val  = E->Value; ---*/
+            /*--- printk("prom_init[%u]: %s = %s\n", i, local_envp[i].name, local_envp[i].val); ---*/
+		} else {
+			local_envp[i].Name  = NULL;
+			local_envp[i].Value = NULL;
+		}
+	}
+    /*--- printk("prom_init: done\n"); ---*/
+
+    printk("prom_init: local_env_buffer %u used (max %u)\n", (unsigned int)p - (unsigned int)local_env_buffer, sizeof(local_env_buffer));
+
 	mips_display_message("LINUX");
 
-#ifdef CONFIG_MIPS_SEAD
-	set_io_port_base(KSEG1);
-#elif defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
-	set_io_port_base(KSEG1); 
-#else
 	/*
-	 * early setup of _pcictrl_bonito so that we can determine
-	 * the system controller on a CORE_EMUL board
+	 * Setup the North bridge to do Master byte-lane swapping when
+	 * running in bigendian.
 	 */
-#if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_AR7) && !defined(CONFIG_MIPS_UR8)
-	_pcictrl_bonito = (unsigned long)ioremap(BONITO_REG_BASE, BONITO_REG_SIZE);
-
-	mips_revision_corid = MIPS_REVISION_CORID;
-
-	if (mips_revision_corid == MIPS_REVISION_CORID_CORE_EMUL) {
-		if (BONITO_PCIDID == 0x0001df53 ||
-		    BONITO_PCIDID == 0x0003df53)
-			mips_revision_corid = MIPS_REVISION_CORID_CORE_EMUL_BON;
-		else
-			mips_revision_corid = MIPS_REVISION_CORID_CORE_EMUL_MSC;
-	}
-	switch(mips_revision_corid) {
-	case MIPS_REVISION_CORID_QED_RM5261:
-	case MIPS_REVISION_CORID_CORE_LV:
-	case MIPS_REVISION_CORID_CORE_FPGA:
-	case MIPS_REVISION_CORID_CORE_FPGAR2:
-		/*
-		 * Setup the North bridge to do Master byte-lane swapping
-		 * when running in bigendian.
-		 */
-		_pcictrl_gt64120 = (unsigned long)ioremap(MIPS_GT_BASE, 0x2000);
-
-#ifdef CONFIG_CPU_LITTLE_ENDIAN
-		GT_WRITE(GT_PCI0_CMD_OFS, GT_PCI0_CMD_MBYTESWAP_BIT |
-			 GT_PCI0_CMD_SBYTESWAP_BIT);
+#if defined(CONFIG_MIPS_AVALANCHE_SOC)
+        /*nothing*/
 #else
-		GT_WRITE(GT_PCI0_CMD_OFS, 0);
-#endif
-		/* Fix up PCI I/O mapping if necessary (for Atlas).  */
-		start = GT_READ(GT_PCI0IOLD_OFS);
-		map = GT_READ(GT_PCI0IOREMAP_OFS);
-		if ((start & map) != 0) {
-			map &= ~start;
-			GT_WRITE(GT_PCI0IOREMAP_OFS, map);
-		}
-
-#ifdef CONFIG_MIPS_MALTA
-		set_io_port_base(MALTA_GT_PORT_BASE);
+#if defined(__MIPSEL__)
+	GT_WRITE(GT_PCI0_CMD_OFS, GT_PCI0_CMD_MBYTESWAP_BIT |
+		 GT_PCI0_CMD_SBYTESWAP_BIT);
 #else
-		set_io_port_base((unsigned long)ioremap(0, 0x20000000));
-#endif
-		break;
+	GT_WRITE(GT_PCI0_CMD_OFS, 0);
+#endif /* __MIPSEL__ */
 
-	case MIPS_REVISION_CORID_CORE_EMUL_BON:
-	case MIPS_REVISION_CORID_BONITO64:
-	case MIPS_REVISION_CORID_CORE_20K:
-		_pcictrl_bonito_pcicfg = (unsigned long)ioremap(BONITO_PCICFG_BASE, BONITO_PCICFG_SIZE);
-
-		/*
-		 * Disable Bonito IOBC.
-		 */
-		BONITO_PCIMEMBASECFG = BONITO_PCIMEMBASECFG &
-			~(BONITO_PCIMEMBASECFG_MEMBASE0_CACHED |
-			  BONITO_PCIMEMBASECFG_MEMBASE1_CACHED);
-
-		/*
-		 * Setup the North bridge to do Master byte-lane swapping
-		 * when running in bigendian.
-		 */
-#ifdef CONFIG_CPU_LITTLE_ENDIAN
-		BONITO_BONGENCFG = BONITO_BONGENCFG &
-			~(BONITO_BONGENCFG_MSTRBYTESWAP |
-			  BONITO_BONGENCFG_BYTESWAP);
+#if defined(CONFIG_MIPS_MALTA)
+	set_io_port_base(MALTA_PORT_BASE);
 #else
-		BONITO_BONGENCFG = BONITO_BONGENCFG |
-			BONITO_BONGENCFG_MSTRBYTESWAP |
-			BONITO_BONGENCFG_BYTESWAP;
-#endif
+	set_io_port_base(KSEG1);
+#endif /* CONFIG_MIPS_MALTA     */
+#endif /* CONFIG_MIPS_AVALANCHE_SOC */
 
-#ifdef CONFIG_MIPS_MALTA
-		set_io_port_base(MALTA_BONITO_PORT_BASE);
-#else
-		set_io_port_base((unsigned long)ioremap(0, 0x20000000));
-#endif
-		break;
+#if defined(CONFIG_MIPS_AVALANCHE_SOC)
+        set_io_port_base(0);
+#endif /* CONFIG_MIPS_AVALANCHE_SOC */
 
-	case MIPS_REVISION_CORID_CORE_MSC:
-	case MIPS_REVISION_CORID_CORE_FPGA2:
-	case MIPS_REVISION_CORID_CORE_FPGA3:
-	case MIPS_REVISION_CORID_CORE_24K:
-	case MIPS_REVISION_CORID_CORE_EMUL_MSC:
-		_pcictrl_msc = (unsigned long)ioremap(MIPS_MSC01_PCI_REG_BASE, 0x2000);
 
-		mb();
-		MSC_READ(MSC01_PCI_CFG, data);
-		MSC_WRITE(MSC01_PCI_CFG, data & ~MSC01_PCI_CFG_EN_BIT);
-		wmb();
-
-		/* Fix up lane swapping.  */
-#ifdef CONFIG_CPU_LITTLE_ENDIAN
-		MSC_WRITE(MSC01_PCI_SWAP, MSC01_PCI_SWAP_NOSWAP);
-#else
-		MSC_WRITE(MSC01_PCI_SWAP,
-			  MSC01_PCI_SWAP_BYTESWAP << MSC01_PCI_SWAP_IO_SHF |
-			  MSC01_PCI_SWAP_BYTESWAP << MSC01_PCI_SWAP_MEM_SHF |
-			  MSC01_PCI_SWAP_BYTESWAP << MSC01_PCI_SWAP_BAR0_SHF);
-#endif
-		/* Fix up target memory mapping.  */
-		MSC_READ(MSC01_PCI_BAR0, mask);
-		MSC_WRITE(MSC01_PCI_P2SCMSKL, mask & MSC01_PCI_BAR0_SIZE_MSK);
-
-		/* Don't handle target retries indefinitely.  */
-		if ((data & MSC01_PCI_CFG_MAXRTRY_MSK) ==
-		    MSC01_PCI_CFG_MAXRTRY_MSK)
-			data = (data & ~(MSC01_PCI_CFG_MAXRTRY_MSK <<
-					 MSC01_PCI_CFG_MAXRTRY_SHF)) |
-			       ((MSC01_PCI_CFG_MAXRTRY_MSK - 1) <<
-				MSC01_PCI_CFG_MAXRTRY_SHF);
-
-		wmb();
-		MSC_WRITE(MSC01_PCI_CFG, data);
-		mb();
-
-#ifdef CONFIG_MIPS_MALTA
-		set_io_port_base(MALTA_MSC_PORT_BASE);
-#else
-		set_io_port_base((unsigned long)ioremap(0, 0x20000000));
-#endif
-		break;
-
-	default:
-		/* Unknown Core card */
-		mips_display_message("CC Error");
-		while(1);   /* We die here... */
-	}
-#endif
-#endif /*--- #if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_AR7) && !defined(CONFIG_MIPS_UR8) ---*/
-	board_nmi_handler_setup = mips_nmi_setup;
-	board_ejtag_handler_setup = mips_ejtag_setup;
-
+	setup_prom_printf(0);
 	prom_printf("\nLINUX started...\n");
 	prom_init_cmdline();
 	prom_meminit();
-#ifdef CONFIG_SERIAL_8250_CONSOLE
-	console_config();
-#endif
+
+	return 0;
 }
+
+
+
+

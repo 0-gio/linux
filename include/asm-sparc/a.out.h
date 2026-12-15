@@ -1,4 +1,4 @@
-/* $Id: a.out.h,v 1.13 2000/01/09 10:46:53 anton Exp $ */
+/* $Id: a.out.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $ */
 #ifndef __SPARC_A_OUT_H__
 #define __SPARC_A_OUT_H__
 
@@ -91,7 +91,7 @@ struct relocation_info /* used when header.a_machtype == M_SPARC */
 
 #include <asm/page.h>
 
-#define __STACK_TOP	(PAGE_OFFSET - PAGE_SIZE)
+#define STACK_TOP	(PAGE_OFFSET - PAGE_SIZE)
 
 #endif /* __KERNEL__ */
 

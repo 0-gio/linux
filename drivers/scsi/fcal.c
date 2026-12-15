@@ -9,10 +9,11 @@
 #include <linux/types.h>
 #include <linux/string.h>
 #include <linux/slab.h>
-#include <linux/blkdev.h>
+#include <linux/blk.h>
 #include <linux/proc_fs.h>
 #include <linux/stat.h>
 #include <linux/init.h>
+#include <linux/config.h>
 #ifdef CONFIG_KMOD
 #include <linux/kmod.h>
 #endif
@@ -20,7 +21,7 @@
 #include <asm/irq.h>
 
 #include "scsi.h"
-#include <scsi/scsi_host.h>
+#include "hosts.h"
 #include "../fc4/fcp_impl.h"
 #include "fcal.h"
 
@@ -69,26 +70,22 @@ static unsigned char target2alpa[] = {
 
 static int fcal_encode_addr(Scsi_Cmnd *SCpnt, u16 *addr, fc_channel *fc, fcp_cmnd *fcmd);
 
-int fcal_slave_configure(struct scsi_device *device)
+static void fcal_select_queue_depths(struct Scsi_Host *host, Scsi_Device *devlist)
 {
-	int depth_to_use;
+	Scsi_Device *device;
 	
-	if (device->tagged_supported)
-		depth_to_use = /* 254 */ 8;
-	else
-		depth_to_use = 2;
-
-	scsi_adjust_queue_depth(device,
-				(device->tagged_supported ?
-				 MSG_SIMPLE_TAG : 0),
-				depth_to_use);
-
-	return 0;
+	for (device = devlist; device; device = device->next) {
+		if (device->host != host) continue;
+		if (device->tagged_supported)
+			device->queue_depth = /* 254 */ 8;
+		else
+			device->queue_depth = 2;
+	}
 }
 
 /* Detect all FC Arbitrated Loops attached to the machine.
    fc4 module has done all the work for us... */
-int __init fcal_detect(struct scsi_host_template *tpnt)
+int __init fcal_detect(Scsi_Host_Template *tpnt)
 {
 	int nfcals = 0;
 	fc_channel *fc;
@@ -137,13 +134,9 @@ int __init fcal_detect(struct scsi_host_template *tpnt)
 			continue;
 		}
 				
-		if (!try_module_get(fc->module)) {
-			kfree(ages);
-			scsi_unregister(host);
-			continue;
-		}
-	
 		nfcals++;
+				
+		if (fc->module) __MOD_INC_USE_COUNT(fc->module);
 				
 		fcal = (struct fcal *)host->hostdata;
 		
@@ -172,6 +165,7 @@ int __init fcal_detect(struct scsi_host_template *tpnt)
 #ifdef __sparc_v9__
 		host->unchecked_isa_dma = 1;
 #endif
+		host->select_queue_depths = fcal_select_queue_depths;
 
 		fc->channels = 1;
 		fc->targets = 127;
@@ -196,7 +190,7 @@ int fcal_release(struct Scsi_Host *host)
 	struct fcal *fcal = (struct fcal *)host->hostdata;
 	fc_channel *fc = fcal->fc;
 
-	module_put(fc->module);
+	if (fc->module) __MOD_DEC_USE_COUNT(fc->module);
 	
 	fc->fcp_register(fc, TYPE_SCSI_FCP, 1);
 	FCALND((" releasing fcal.\n"));
@@ -208,12 +202,19 @@ int fcal_release(struct Scsi_Host *host)
 #undef SPRINTF
 #define SPRINTF(args...) { if (pos < (buffer + length)) pos += sprintf (pos, ## args); }
 
-int fcal_proc_info (struct Scsi_Host *host, char *buffer, char **start, off_t offset, int length, int inout)
+int fcal_proc_info (char *buffer, char **start, off_t offset, int length, int hostno, int inout)
 {
+	struct Scsi_Host *host = NULL;
 	struct fcal *fcal;
 	fc_channel *fc;
 	char *pos = buffer;
 	int i, j;
+
+	for (host=scsi_hostlist; host; host=host->next)
+		if (host->host_no == hostno)
+                      break;
+
+	if (!host) return -ESRCH;
 
 	if (inout) return length;
     
@@ -227,7 +228,7 @@ int fcal_proc_info (struct Scsi_Host *host, char *buffer, char **start, off_t of
 #endif
 	SPRINTF ("Initiator AL-PA: %02x\n", fc->sid);
 
-	SPRINTF ("\nAttached devices:\n");
+	SPRINTF ("\nAttached devices: %s\n", host->host_queue ? "" : "none");
 	
 	for (i = 0; i < fc->posmap->len; i++) {
 		unsigned char alpa = fc->posmap->list[i];
@@ -243,12 +244,13 @@ int fcal_proc_info (struct Scsi_Host *host, char *buffer, char **start, off_t of
 			SPRINTF ("  [AL-PA: %02x, Port WWN: %08x%08x, Node WWN: %08x%08x] Not responded to PRLI\n",
 				 alpa, u1[0], u1[1], u2[0], u2[1]);
 		} else {
-			struct scsi_device *scd;
-			shost_for_each_device(scd, host)
-				if (scd->id == target) {
+			Scsi_Device *scd;
+			for (scd = host->host_queue ; scd; scd = scd->next)
+				if (scd->host->host_no == hostno && scd->id == target) {
 					SPRINTF ("  [AL-PA: %02x, Id: %02d, Port WWN: %08x%08x, Node WWN: %08x%08x]  ",
 						alpa, target, u1[0], u1[1], u2[0], u2[1]);
-					SPRINTF ("%s ", scsi_device_type(scd->type));
+					SPRINTF ("%s ", (scd->type < MAX_SCSI_DEVICE_CODE) ?
+						scsi_device_types[(short) scd->type] : "Unknown device");
 
 					for (j = 0; (j < 8) && (scd->vendor[j] >= 0x20); j++)
 						SPRINTF ("%c", scd->vendor[j]);
@@ -285,33 +287,17 @@ static int fcal_encode_addr(Scsi_Cmnd *SCpnt, u16 *addr, fc_channel *fc, fcp_cmn
 	if (SCpnt->cmnd[1] & 0xe0) return -EINVAL;
 	/* FC-PLDA tells us... */
 	memset(addr, 0, 8);
-	f = (struct fcal *)SCpnt->device->host->hostdata;
-	if (!f->map[SCpnt->device->id])
-		return -EINVAL;
+	f = (struct fcal *)SCpnt->host->hostdata;
+	if (!f->map[SCpnt->target]) return -EINVAL;
 	/* Now, determine DID: It will be Native Identifier, so we zero upper
 	   2 bytes of the 3 byte DID, lowest byte will be AL-PA */
-	fcmd->did = target2alpa[SCpnt->device->id];
+	fcmd->did = target2alpa[SCpnt->target];
 	FCALD(("trying DID %06x\n", fcmd->did))
 	return 0;
 }
 
-static struct scsi_host_template driver_template = {
-	.name			= "Fibre Channel Arbitrated Loop",
-	.detect			= fcal_detect,
-	.release		= fcal_release,	
-	.proc_info		= fcal_proc_info,
-	.queuecommand		= fcp_scsi_queuecommand,
-	.slave_configure	= fcal_slave_configure,
-	.can_queue		= FCAL_CAN_QUEUE,
-	.this_id		= -1,
-	.sg_tablesize		= 1,
-	.cmd_per_lun		= 1,
-	.use_clustering		= ENABLE_CLUSTERING,
-	.eh_abort_handler	= fcp_scsi_abort,
-	.eh_device_reset_handler = fcp_scsi_dev_reset,
-	.eh_host_reset_handler	= fcp_scsi_host_reset,
-};
+static Scsi_Host_Template driver_template = FCAL;
+
 #include "scsi_module.c"
 
-MODULE_LICENSE("GPL");
-
+EXPORT_NO_SYMBOLS;

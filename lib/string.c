@@ -13,16 +13,11 @@
  * * Fri Jun 25 1999, Ingo Oeser <ioe@informatik.tu-chemnitz.de>
  * -  Added strsep() which will replace strtok() soon (because strsep() is
  *    reentrant and should be faster). Use only strsep() in new code, please.
- *
- * * Sat Feb 09 2002, Jason Thomas <jason@topic.com.au>,
- *                    Matthew Hawkins <matt@mh.dropbear.id.au>
- * -  Kissed strtok() goodbye
  */
-
+ 
 #include <linux/types.h>
 #include <linux/string.h>
 #include <linux/ctype.h>
-#include <linux/module.h>
 
 #ifndef __HAVE_ARCH_STRNICMP
 /**
@@ -36,13 +31,11 @@ int strnicmp(const char *s1, const char *s2, size_t len)
 	/* Yes, Virginia, it had better be unsigned */
 	unsigned char c1, c2;
 
-	c1 = c2 = 0;
+	c1 = 0;	c2 = 0;
 	if (len) {
 		do {
-			c1 = *s1;
-			c2 = *s2;
-			s1++;
-			s2++;
+			c1 = *s1; c2 = *s2;
+			s1++; s2++;
 			if (!c1)
 				break;
 			if (!c2)
@@ -57,8 +50,9 @@ int strnicmp(const char *s1, const char *s2, size_t len)
 	}
 	return (int)c1 - (int)c2;
 }
-EXPORT_SYMBOL(strnicmp);
 #endif
+
+char * ___strtok;
 
 #ifndef __HAVE_ARCH_STRCPY
 /**
@@ -66,8 +60,7 @@ EXPORT_SYMBOL(strnicmp);
  * @dest: Where to copy the string to
  * @src: Where to copy the string from
  */
-#undef strcpy
-char *strcpy(char *dest, const char *src)
+char * strcpy(char * dest,const char *src)
 {
 	char *tmp = dest;
 
@@ -75,7 +68,6 @@ char *strcpy(char *dest, const char *src)
 		/* nothing */;
 	return tmp;
 }
-EXPORT_SYMBOL(strcpy);
 #endif
 
 #ifndef __HAVE_ARCH_STRNCPY
@@ -85,52 +77,19 @@ EXPORT_SYMBOL(strcpy);
  * @src: Where to copy the string from
  * @count: The maximum number of bytes to copy
  *
- * The result is not %NUL-terminated if the source exceeds
+ * Note that unlike userspace strncpy, this does not %NUL-pad the buffer.
+ * However, the result is not %NUL-terminated if the source exceeds
  * @count bytes.
- *
- * In the case where the length of @src is less than  that  of
- * count, the remainder of @dest will be padded with %NUL.
- *
  */
-char *strncpy(char *dest, const char *src, size_t count)
+char * strncpy(char * dest,const char *src,size_t count)
 {
 	char *tmp = dest;
 
-	while (count) {
-		if ((*tmp = *src) != 0)
-			src++;
-		tmp++;
-		count--;
-	}
-	return dest;
-}
-EXPORT_SYMBOL(strncpy);
-#endif
+	while (count-- && (*dest++ = *src++) != '\0')
+		/* nothing */;
 
-#ifndef __HAVE_ARCH_STRLCPY
-/**
- * strlcpy - Copy a %NUL terminated string into a sized buffer
- * @dest: Where to copy the string to
- * @src: Where to copy the string from
- * @size: size of destination buffer
- *
- * Compatible with *BSD: the result is always a valid
- * NUL-terminated string that fits in the buffer (unless,
- * of course, the buffer size is zero). It does not pad
- * out the result like strncpy() does.
- */
-size_t strlcpy(char *dest, const char *src, size_t size)
-{
-	size_t ret = strlen(src);
-
-	if (size) {
-		size_t len = (ret >= size) ? size - 1 : ret;
-		memcpy(dest, src, len);
-		dest[len] = '\0';
-	}
-	return ret;
+	return tmp;
 }
-EXPORT_SYMBOL(strlcpy);
 #endif
 
 #ifndef __HAVE_ARCH_STRCAT
@@ -139,8 +98,7 @@ EXPORT_SYMBOL(strlcpy);
  * @dest: The string to be appended to
  * @src: The string to append to it
  */
-#undef strcat
-char *strcat(char *dest, const char *src)
+char * strcat(char * dest, const char * src)
 {
 	char *tmp = dest;
 
@@ -148,9 +106,9 @@ char *strcat(char *dest, const char *src)
 		dest++;
 	while ((*dest++ = *src++) != '\0')
 		;
+
 	return tmp;
 }
-EXPORT_SYMBOL(strcat);
 #endif
 
 #ifndef __HAVE_ARCH_STRNCAT
@@ -163,50 +121,23 @@ EXPORT_SYMBOL(strcat);
  * Note that in contrast to strncpy, strncat ensures the result is
  * terminated.
  */
-char *strncat(char *dest, const char *src, size_t count)
+char * strncat(char *dest, const char *src, size_t count)
 {
 	char *tmp = dest;
 
 	if (count) {
 		while (*dest)
 			dest++;
-		while ((*dest++ = *src++) != 0) {
+		while ((*dest++ = *src++)) {
 			if (--count == 0) {
 				*dest = '\0';
 				break;
 			}
 		}
 	}
+
 	return tmp;
 }
-EXPORT_SYMBOL(strncat);
-#endif
-
-#ifndef __HAVE_ARCH_STRLCAT
-/**
- * strlcat - Append a length-limited, %NUL-terminated string to another
- * @dest: The string to be appended to
- * @src: The string to append to it
- * @count: The size of the destination buffer.
- */
-size_t strlcat(char *dest, const char *src, size_t count)
-{
-	size_t dsize = strlen(dest);
-	size_t len = strlen(src);
-	size_t res = dsize + len;
-
-	/* This would be a bug */
-	BUG_ON(dsize >= count);
-
-	dest += dsize;
-	count -= dsize;
-	if (len >= count)
-		len = count-1;
-	memcpy(dest, src, len);
-	dest[len] = 0;
-	return res;
-}
-EXPORT_SYMBOL(strlcat);
 #endif
 
 #ifndef __HAVE_ARCH_STRCMP
@@ -215,18 +146,17 @@ EXPORT_SYMBOL(strlcat);
  * @cs: One string
  * @ct: Another string
  */
-#undef strcmp
-int strcmp(const char *cs, const char *ct)
+int strcmp(const char * cs,const char * ct)
 {
-	signed char __res;
+	register signed char __res;
 
 	while (1) {
 		if ((__res = *cs - *ct++) != 0 || !*cs++)
 			break;
 	}
+
 	return __res;
 }
-EXPORT_SYMBOL(strcmp);
 #endif
 
 #ifndef __HAVE_ARCH_STRNCMP
@@ -236,18 +166,18 @@ EXPORT_SYMBOL(strcmp);
  * @ct: Another string
  * @count: The maximum number of bytes to compare
  */
-int strncmp(const char *cs, const char *ct, size_t count)
+int strncmp(const char * cs,const char * ct,size_t count)
 {
-	signed char __res = 0;
+	register signed char __res = 0;
 
 	while (count) {
 		if ((__res = *cs - *ct++) != 0 || !*cs++)
 			break;
 		count--;
 	}
+
 	return __res;
 }
-EXPORT_SYMBOL(strncmp);
 #endif
 
 #ifndef __HAVE_ARCH_STRCHR
@@ -256,14 +186,13 @@ EXPORT_SYMBOL(strncmp);
  * @s: The string to be searched
  * @c: The character to search for
  */
-char *strchr(const char *s, int c)
+char * strchr(const char * s, int c)
 {
-	for (; *s != (char)c; ++s)
+	for(; *s != (char) c; ++s)
 		if (*s == '\0')
 			return NULL;
-	return (char *)s;
+	return (char *) s;
 }
-EXPORT_SYMBOL(strchr);
 #endif
 
 #ifndef __HAVE_ARCH_STRRCHR
@@ -272,7 +201,7 @@ EXPORT_SYMBOL(strchr);
  * @s: The string to be searched
  * @c: The character to search for
  */
-char *strrchr(const char *s, int c)
+char * strrchr(const char * s, int c)
 {
        const char *p = s + strlen(s);
        do {
@@ -281,62 +210,14 @@ char *strrchr(const char *s, int c)
        } while (--p >= s);
        return NULL;
 }
-EXPORT_SYMBOL(strrchr);
 #endif
-
-#ifndef __HAVE_ARCH_STRNCHR
-/**
- * strnchr - Find a character in a length limited string
- * @s: The string to be searched
- * @count: The number of characters to be searched
- * @c: The character to search for
- */
-char *strnchr(const char *s, size_t count, int c)
-{
-	for (; count-- && *s != '\0'; ++s)
-		if (*s == (char)c)
-			return (char *)s;
-	return NULL;
-}
-EXPORT_SYMBOL(strnchr);
-#endif
-
-/**
- * strstrip - Removes leading and trailing whitespace from @s.
- * @s: The string to be stripped.
- *
- * Note that the first trailing whitespace is replaced with a %NUL-terminator
- * in the given string @s. Returns a pointer to the first non-whitespace
- * character in @s.
- */
-char *strstrip(char *s)
-{
-	size_t size;
-	char *end;
-
-	size = strlen(s);
-
-	if (!size)
-		return s;
-
-	end = s + size - 1;
-	while (end != s && isspace(*end))
-		end--;
-	*(end + 1) = '\0';
-
-	while (*s && isspace(*s))
-		s++;
-
-	return s;
-}
-EXPORT_SYMBOL(strstrip);
 
 #ifndef __HAVE_ARCH_STRLEN
 /**
  * strlen - Find the length of a string
  * @s: The string to be sized
  */
-size_t strlen(const char *s)
+size_t strlen(const char * s)
 {
 	const char *sc;
 
@@ -344,7 +225,6 @@ size_t strlen(const char *s)
 		/* nothing */;
 	return sc - s;
 }
-EXPORT_SYMBOL(strlen);
 #endif
 
 #ifndef __HAVE_ARCH_STRNLEN
@@ -353,7 +233,7 @@ EXPORT_SYMBOL(strlen);
  * @s: The string to be sized
  * @count: The maximum number of bytes to search
  */
-size_t strnlen(const char *s, size_t count)
+size_t strnlen(const char * s, size_t count)
 {
 	const char *sc;
 
@@ -361,7 +241,6 @@ size_t strnlen(const char *s, size_t count)
 		/* nothing */;
 	return sc - s;
 }
-EXPORT_SYMBOL(strnlen);
 #endif
 
 #ifndef __HAVE_ARCH_STRSPN
@@ -386,35 +265,9 @@ size_t strspn(const char *s, const char *accept)
 			return count;
 		++count;
 	}
+
 	return count;
 }
-
-EXPORT_SYMBOL(strspn);
-#endif
-
-#ifndef __HAVE_ARCH_STRCSPN
-/**
- * strcspn - Calculate the length of the initial substring of @s which does
- * 	not contain letters in @reject
- * @s: The string to be searched
- * @reject: The string to avoid
- */
-size_t strcspn(const char *s, const char *reject)
-{
-	const char *p;
-	const char *r;
-	size_t count = 0;
-
-	for (p = s; *p != '\0'; ++p) {
-		for (r = reject; *r != '\0'; ++r) {
-			if (*p == *r)
-				return count;
-		}
-		++count;
-	}
-	return count;
-}
-EXPORT_SYMBOL(strcspn);
 #endif
 
 #ifndef __HAVE_ARCH_STRPBRK
@@ -423,19 +276,47 @@ EXPORT_SYMBOL(strcspn);
  * @cs: The string to be searched
  * @ct: The characters to search for
  */
-char *strpbrk(const char *cs, const char *ct)
+char * strpbrk(const char * cs,const char * ct)
 {
-	const char *sc1, *sc2;
+	const char *sc1,*sc2;
 
-	for (sc1 = cs; *sc1 != '\0'; ++sc1) {
-		for (sc2 = ct; *sc2 != '\0'; ++sc2) {
+	for( sc1 = cs; *sc1 != '\0'; ++sc1) {
+		for( sc2 = ct; *sc2 != '\0'; ++sc2) {
 			if (*sc1 == *sc2)
-				return (char *)sc1;
+				return (char *) sc1;
 		}
 	}
 	return NULL;
 }
-EXPORT_SYMBOL(strpbrk);
+#endif
+
+#ifndef __HAVE_ARCH_STRTOK
+/**
+ * strtok - Split a string into tokens
+ * @s: The string to be searched
+ * @ct: The characters to search for
+ *
+ * WARNING: strtok is deprecated, use strsep instead.
+ */
+char * strtok(char * s,const char * ct)
+{
+	char *sbegin, *send;
+
+	sbegin  = s ? s : ___strtok;
+	if (!sbegin) {
+		return NULL;
+	}
+	sbegin += strspn(sbegin,ct);
+	if (*sbegin == '\0') {
+		___strtok = NULL;
+		return( NULL );
+	}
+	send = strpbrk( sbegin, ct);
+	if (send && *send != '\0')
+		*send++ = '\0';
+	___strtok = send;
+	return (sbegin);
+}
 #endif
 
 #ifndef __HAVE_ARCH_STRSEP
@@ -450,10 +331,9 @@ EXPORT_SYMBOL(strpbrk);
  * of that name. In fact, it was stolen from glibc2 and de-fancy-fied.
  * Same semantics, slimmer shape. ;)
  */
-char *strsep(char **s, const char *ct)
+char * strsep(char **s, const char *ct)
 {
-	char *sbegin = *s;
-	char *end;
+	char *sbegin = *s, *end;
 
 	if (sbegin == NULL)
 		return NULL;
@@ -462,9 +342,9 @@ char *strsep(char **s, const char *ct)
 	if (end)
 		*end++ = '\0';
 	*s = end;
+
 	return sbegin;
 }
-EXPORT_SYMBOL(strsep);
 #endif
 
 #ifndef __HAVE_ARCH_MEMSET
@@ -476,15 +356,39 @@ EXPORT_SYMBOL(strsep);
  *
  * Do not use memset() to access IO space, use memset_io() instead.
  */
-void *memset(void *s, int c, size_t count)
+void * memset(void * s,int c, size_t count)
 {
-	char *xs = s;
+	char *xs = (char *) s;
 
 	while (count--)
 		*xs++ = c;
+
 	return s;
 }
-EXPORT_SYMBOL(memset);
+#endif
+
+#ifndef __HAVE_ARCH_BCOPY
+/**
+ * bcopy - Copy one area of memory to another
+ * @src: Where to copy from
+ * @dest: Where to copy to
+ * @count: The size of the area.
+ *
+ * Note that this is the same as memcpy(), with the arguments reversed.
+ * memcpy() is the standard, bcopy() is a legacy BSD function.
+ *
+ * You should not use this function to access IO space, use memcpy_toio()
+ * or memcpy_fromio() instead.
+ */
+char * bcopy(const char * src, char * dest, int count)
+{
+	char *tmp = dest;
+
+	while (count--)
+		*tmp++ = *src++;
+
+	return dest;
+}
 #endif
 
 #ifndef __HAVE_ARCH_MEMCPY
@@ -497,16 +401,15 @@ EXPORT_SYMBOL(memset);
  * You should not use this function to access IO space, use memcpy_toio()
  * or memcpy_fromio() instead.
  */
-void *memcpy(void *dest, const void *src, size_t count)
+void * memcpy(void * dest,const void *src,size_t count)
 {
-	char *tmp = dest;
-	const char *s = src;
+	char *tmp = (char *) dest, *s = (char *) src;
 
 	while (count--)
 		*tmp++ = *s++;
+
 	return dest;
 }
-EXPORT_SYMBOL(memcpy);
 #endif
 
 #ifndef __HAVE_ARCH_MEMMOVE
@@ -518,27 +421,25 @@ EXPORT_SYMBOL(memcpy);
  *
  * Unlike memcpy(), memmove() copes with overlapping areas.
  */
-void *memmove(void *dest, const void *src, size_t count)
+void * memmove(void * dest,const void *src,size_t count)
 {
-	char *tmp;
-	const char *s;
+	char *tmp, *s;
 
 	if (dest <= src) {
-		tmp = dest;
-		s = src;
+		tmp = (char *) dest;
+		s = (char *) src;
 		while (count--)
 			*tmp++ = *s++;
-	} else {
-		tmp = dest;
-		tmp += count;
-		s = src;
-		s += count;
+		}
+	else {
+		tmp = (char *) dest + count;
+		s = (char *) src + count;
 		while (count--)
 			*--tmp = *--s;
-	}
+		}
+
 	return dest;
 }
-EXPORT_SYMBOL(memmove);
 #endif
 
 #ifndef __HAVE_ARCH_MEMCMP
@@ -548,18 +449,16 @@ EXPORT_SYMBOL(memmove);
  * @ct: Another area of memory
  * @count: The size of the area.
  */
-#undef memcmp
-int memcmp(const void *cs, const void *ct, size_t count)
+int memcmp(const void * cs,const void * ct,size_t count)
 {
 	const unsigned char *su1, *su2;
-	int res = 0;
+	signed char res = 0;
 
-	for (su1 = cs, su2 = ct; 0 < count; ++su1, ++su2, count--)
+	for( su1 = cs, su2 = ct; 0 < count; ++su1, ++su2, count--)
 		if ((res = *su1 - *su2) != 0)
 			break;
 	return res;
 }
-EXPORT_SYMBOL(memcmp);
 #endif
 
 #ifndef __HAVE_ARCH_MEMSCAN
@@ -572,19 +471,19 @@ EXPORT_SYMBOL(memcmp);
  * returns the address of the first occurrence of @c, or 1 byte past
  * the area if @c is not found
  */
-void *memscan(void *addr, int c, size_t size)
+void * memscan(void * addr, int c, size_t size)
 {
-	unsigned char *p = addr;
+	unsigned char * p = (unsigned char *) addr;
+	unsigned char * e = p + size;
 
-	while (size) {
-		if (*p == c)
-			return (void *)p;
+	while (p != e) {
+		if (*p == (unsigned char)c)
+			return (void *) p;
 		p++;
-		size--;
 	}
-  	return (void *)p;
+
+	return (void *) p;
 }
-EXPORT_SYMBOL(memscan);
 #endif
 
 #ifndef __HAVE_ARCH_STRSTR
@@ -593,23 +492,22 @@ EXPORT_SYMBOL(memscan);
  * @s1: The string to be searched
  * @s2: The string to search for
  */
-char *strstr(const char *s1, const char *s2)
+char * strstr(const char * s1,const char * s2)
 {
 	int l1, l2;
 
 	l2 = strlen(s2);
 	if (!l2)
-		return (char *)s1;
+		return (char *) s1;
 	l1 = strlen(s1);
 	while (l1 >= l2) {
 		l1--;
-		if (!memcmp(s1, s2, l2))
-			return (char *)s1;
+		if (!memcmp(s1,s2,l2))
+			return (char *) s1;
 		s1++;
 	}
 	return NULL;
 }
-EXPORT_SYMBOL(strstr);
 #endif
 
 #ifndef __HAVE_ARCH_MEMCHR
@@ -627,10 +525,10 @@ void *memchr(const void *s, int c, size_t n)
 	const unsigned char *p = s;
 	while (n-- != 0) {
         	if ((unsigned char)c == *p++) {
-			return (void *)(p - 1);
+			return (void *)(p-1);
 		}
 	}
 	return NULL;
 }
-EXPORT_SYMBOL(memchr);
+
 #endif

@@ -22,12 +22,13 @@
 #ifndef __HISAX_DEBUG_H__
 #define __HISAX_DEBUG_H__
 
+#include <linux/config.h>
 
 #ifdef CONFIG_HISAX_DEBUG
 
 #define DBG(level, format, arg...) do { \
 if (level & __debug_variable) \
-printk(KERN_DEBUG "%s: " format "\n" , __FUNCTION__ , ## arg); \
+printk(KERN_DEBUG __FUNCTION__ ": " format "\n" , ## arg); \
 } while (0)
 
 #define DBG_PACKET(level,data,count) \

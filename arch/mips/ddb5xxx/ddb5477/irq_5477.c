@@ -1,4 +1,4 @@
-/*
+/***********************************************************************
  * Copyright 2001 MontaVista Software Inc.
  * Author: Jun Sun, jsun@mvista.com or jsun@junsun.net
  *
@@ -9,7 +9,7 @@
  * under  the terms of  the GNU General  Public License as published by the
  * Free Software Foundation;  either version 2 of the  License, or (at your
  * option) any later version.
- *
+ ***********************************************************************
  */
 
 /*
@@ -19,7 +19,7 @@
  *	vrc5477_irq_init(u32 irq_base);
  */
 
-#include <linux/interrupt.h>
+#include <linux/irq.h>
 #include <linux/types.h>
 #include <linux/ptrace.h>
 
@@ -30,10 +30,10 @@
 /* number of total irqs supported by Vrc5477 */
 #define	NUM_5477_IRQ		32
 
-static int vrc5477_irq_base = -1;
+static int vrc5477_irq_base=-1;
 
 
-static void
+static void 
 vrc5477_irq_enable(unsigned int irq)
 {
 	db_assert(vrc5477_irq_base != -1);
@@ -43,7 +43,7 @@ vrc5477_irq_enable(unsigned int irq)
 	ll_vrc5477_irq_enable(irq - vrc5477_irq_base);
 }
 
-static void
+static void 
 vrc5477_irq_disable(unsigned int irq)
 {
 	db_assert(vrc5477_irq_base != -1);
@@ -86,31 +86,43 @@ vrc5477_irq_end(unsigned int irq)
 	db_assert(irq < vrc5477_irq_base + NUM_5477_IRQ);
 
 	if(!(irq_desc[irq].status & (IRQ_DISABLED | IRQ_INPROGRESS)))
-		ll_vrc5477_irq_enable( irq - vrc5477_irq_base);
+	ll_vrc5477_irq_enable( irq - vrc5477_irq_base);
 }
 
-struct irq_chip vrc5477_irq_controller = {
-	.typename = "vrc5477_irq",
-	.startup = vrc5477_irq_startup,
-	.shutdown = vrc5477_irq_shutdown,
-	.enable = vrc5477_irq_enable,
-	.disable = vrc5477_irq_disable,
-	.ack = vrc5477_irq_ack,
-	.end = vrc5477_irq_end
+hw_irq_controller vrc5477_irq_controller = {
+	"vrc5477_irq",
+	vrc5477_irq_startup,
+	vrc5477_irq_shutdown,
+	vrc5477_irq_enable,
+	vrc5477_irq_disable,
+	vrc5477_irq_ack,
+	vrc5477_irq_end,
+	NULL			/* no affinity stuff for UP */
 };
 
-void __init vrc5477_irq_init(u32 irq_base)
+void 
+vrc5477_irq_init(u32 irq_base)
 {
+	extern irq_desc_t irq_desc[];
 	u32 i;
 
 	for (i= irq_base; i< irq_base+ NUM_5477_IRQ; i++) {
 		irq_desc[i].status = IRQ_DISABLED;
 		irq_desc[i].action = NULL;
 		irq_desc[i].depth = 1;
-		irq_desc[i].chip = &vrc5477_irq_controller;
+		irq_desc[i].handler = &vrc5477_irq_controller;
 	}
-
+	
 	vrc5477_irq_base = irq_base;
+}
+
+
+int vrc5477_irq_to_irq(int irq)
+{
+	db_assert(irq >= 0);
+	db_assert(irq < NUM_5477_IRQ);
+
+	return irq + vrc5477_irq_base;
 }
 
 void ll_vrc5477_irq_route(int vrc5477_irq, int ip)

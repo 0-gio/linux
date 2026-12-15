@@ -5,7 +5,7 @@
  *	Authors:
  *	Pedro Roque		<roque@di.fc.ul.pt>
  *
- *	$Id: icmp.c,v 1.38 2002/02/08 03:57:19 davem Exp $
+ *	$Id: icmp.c,v 1.1.1.1 2003/06/23 22:18:45 jharrell Exp $
  *
  *	Based on net/ipv4/icmp.c
  *
@@ -25,12 +25,9 @@
  *					add more length checks and other fixes.
  *	yoshfuji		:	ensure to sent parameter problem for
  *					fragments.
- *	YOSHIFUJI Hideaki @USAGI:	added sysctl for icmp rate limit.
- *	Randy Dunlap and
- *	YOSHIFUJI Hideaki @USAGI:	Per-interface statistics support
- *	Kazunori MIYAZAWA @USAGI:       change output process to use ip6_append_data
  */
 
+#define __NO_VERSION__
 #include <linux/module.h>
 #include <linux/errno.h>
 #include <linux/types.h>
@@ -42,11 +39,6 @@
 #include <linux/net.h>
 #include <linux/skbuff.h>
 #include <linux/init.h>
-#include <linux/netfilter.h>
-
-#ifdef CONFIG_SYSCTL
-#include <linux/sysctl.h>
-#endif
 
 #include <linux/inet.h>
 #include <linux/netdevice.h>
@@ -56,7 +48,7 @@
 #include <net/sock.h>
 
 #include <net/ipv6.h>
-#include <net/ip6_checksum.h>
+#include <net/checksum.h>
 #include <net/protocol.h>
 #include <net/raw.h>
 #include <net/rawv6.h>
@@ -68,44 +60,107 @@
 #include <asm/uaccess.h>
 #include <asm/system.h>
 
-DEFINE_SNMP_STAT(struct icmpv6_mib, icmpv6_statistics) __read_mostly;
+struct icmpv6_mib icmpv6_statistics[NR_CPUS*2];
 
 /*
- *	The ICMP socket(s). This is the most convenient way to flow control
- *	our ICMP output as well as maintain a clean interface throughout
- *	all layers. All Socketless IP sends will soon be gone.
- *
- *	On SMP we have one ICMP socket per-cpu.
+ *	ICMP socket for flow control.
  */
-static DEFINE_PER_CPU(struct socket *, __icmpv6_socket) = NULL;
-#define icmpv6_socket	__get_cpu_var(__icmpv6_socket)
 
-static int icmpv6_rcv(struct sk_buff **pskb);
+struct socket *icmpv6_socket;
 
-static struct inet6_protocol icmpv6_protocol = {
-	.handler	=	icmpv6_rcv,
-	.flags		=	INET6_PROTO_FINAL,
+int icmpv6_rcv(struct sk_buff *skb);
+
+static struct inet6_protocol icmpv6_protocol = 
+{
+	icmpv6_rcv,		/* handler		*/
+	NULL,			/* error control	*/
+	NULL,			/* next			*/
+	IPPROTO_ICMPV6,		/* protocol ID		*/
+	0,			/* copy			*/
+	NULL,			/* data			*/
+	"ICMPv6"	       	/* name			*/
 };
+
+struct icmpv6_msg {
+	struct icmp6hdr		icmph;
+	struct sk_buff		*skb;
+	int			offset;
+	struct in6_addr		*daddr;
+	int			len;
+	__u32			csum;
+};
+
+
+static int icmpv6_xmit_holder = -1;
+
+static int icmpv6_xmit_lock_bh(void)
+{
+	if (!spin_trylock(&icmpv6_socket->sk->lock.slock)) {
+		if (icmpv6_xmit_holder == smp_processor_id())
+			return -EAGAIN;
+		spin_lock(&icmpv6_socket->sk->lock.slock);
+	}
+	icmpv6_xmit_holder = smp_processor_id();
+	return 0;
+}
 
 static __inline__ int icmpv6_xmit_lock(void)
 {
+	int ret;
 	local_bh_disable();
-
-	if (unlikely(!spin_trylock(&icmpv6_socket->sk->sk_lock.slock))) {
-		/* This can happen if the output path (f.e. SIT or
-		 * ip6ip6 tunnel) signals dst_link_failure() for an
-		 * outgoing ICMP6 packet.
-		 */
+	ret = icmpv6_xmit_lock_bh();
+	if (ret)
 		local_bh_enable();
-		return 1;
-	}
-	return 0;
+	return ret;
+}
+
+static void icmpv6_xmit_unlock_bh(void)
+{
+	icmpv6_xmit_holder = -1;
+	spin_unlock(&icmpv6_socket->sk->lock.slock);
 }
 
 static __inline__ void icmpv6_xmit_unlock(void)
 {
-	spin_unlock_bh(&icmpv6_socket->sk->sk_lock.slock);
+	icmpv6_xmit_unlock_bh();
+	local_bh_enable();
 }
+
+
+
+/*
+ *	getfrag callback
+ */
+
+static int icmpv6_getfrag(const void *data, struct in6_addr *saddr, 
+			   char *buff, unsigned int offset, unsigned int len)
+{
+	struct icmpv6_msg *msg = (struct icmpv6_msg *) data;
+	struct icmp6hdr *icmph;
+	__u32 csum;
+
+	if (offset) {
+		csum = skb_copy_and_csum_bits(msg->skb, msg->offset +
+					      (offset - sizeof(struct icmp6hdr)),
+					      buff, len, msg->csum);
+		msg->csum = csum;
+		return 0;
+	}
+
+	csum = csum_partial_copy_nocheck((void *) &msg->icmph, buff,
+					 sizeof(struct icmp6hdr), msg->csum);
+
+	csum = skb_copy_and_csum_bits(msg->skb, msg->offset,
+				      buff + sizeof(struct icmp6hdr),
+				      len - sizeof(struct icmp6hdr), csum);
+
+	icmph = (struct icmp6hdr *) buff;
+
+	icmph->icmp6_cksum = csum_ipv6_magic(saddr, msg->daddr, msg->len,
+					     IPPROTO_ICMPV6, csum);
+	return 0; 
+}
+
 
 /* 
  * Slightly more convenient version of icmpv6_send.
@@ -136,22 +191,20 @@ static int is_ineligible(struct sk_buff *skb)
 	if (len < 0)
 		return 1;
 
-	ptr = ipv6_skip_exthdr(skb, ptr, &nexthdr);
+	ptr = ipv6_skip_exthdr(skb, ptr, &nexthdr, len);
 	if (ptr < 0)
 		return 0;
 	if (nexthdr == IPPROTO_ICMPV6) {
-		u8 _type, *tp;
-		tp = skb_header_pointer(skb,
-			ptr+offsetof(struct icmp6hdr, icmp6_type),
-			sizeof(_type), &_type);
-		if (tp == NULL ||
-		    !(*tp & ICMPV6_INFOMSG_MASK))
+		u8 type;
+		if (skb_copy_bits(skb, ptr+offsetof(struct icmp6hdr, icmp6_type),
+				  &type, 1)
+		    || !(type & 0x80))
 			return 1;
 	}
 	return 0;
 }
 
-static int sysctl_icmpv6_time __read_mostly = 1*HZ;
+int sysctl_icmpv6_time = 1*HZ; 
 
 /* 
  * Check the ICMP output rate limit 
@@ -163,7 +216,7 @@ static inline int icmpv6_xrlim_allow(struct sock *sk, int type,
 	int res = 0;
 
 	/* Informational messages are not limited. */
-	if (type & ICMPV6_INFOMSG_MASK)
+	if (type & 0x80)
 		return 1;
 
 	/* Do not limit pmtu discovery, it would break it. */
@@ -177,7 +230,7 @@ static inline int icmpv6_xrlim_allow(struct sock *sk, int type,
 	 */
 	dst = ip6_route_output(sk, fl);
 	if (dst->error) {
-		IP6_INC_STATS(IPSTATS_MIB_OUTNOROUTES);
+		IP6_INC_STATS(Ip6OutNoRoutes);
 	} else if (dst->dev && (dst->dev->flags&IFF_LOOPBACK)) {
 		res = 1;
 	} else {
@@ -203,119 +256,29 @@ static inline int icmpv6_xrlim_allow(struct sock *sk, int type,
 
 static __inline__ int opt_unrec(struct sk_buff *skb, __u32 offset)
 {
-	u8 _optval, *op;
+	u8 optval;
 
 	offset += skb->nh.raw - skb->data;
-	op = skb_header_pointer(skb, offset, sizeof(_optval), &_optval);
-	if (op == NULL)
+	if (skb_copy_bits(skb, offset, &optval, 1))
 		return 1;
-	return (*op & 0xC0) == 0x80;
+	return (optval&0xC0) == 0x80;
 }
-
-static int icmpv6_push_pending_frames(struct sock *sk, struct flowi *fl, struct icmp6hdr *thdr, int len)
-{
-	struct sk_buff *skb;
-	struct icmp6hdr *icmp6h;
-	int err = 0;
-
-	if ((skb = skb_peek(&sk->sk_write_queue)) == NULL)
-		goto out;
-
-	icmp6h = (struct icmp6hdr*) skb->h.raw;
-	memcpy(icmp6h, thdr, sizeof(struct icmp6hdr));
-	icmp6h->icmp6_cksum = 0;
-
-	if (skb_queue_len(&sk->sk_write_queue) == 1) {
-		skb->csum = csum_partial((char *)icmp6h,
-					sizeof(struct icmp6hdr), skb->csum);
-		icmp6h->icmp6_cksum = csum_ipv6_magic(&fl->fl6_src,
-						      &fl->fl6_dst,
-						      len, fl->proto,
-						      skb->csum);
-	} else {
-		u32 tmp_csum = 0;
-
-		skb_queue_walk(&sk->sk_write_queue, skb) {
-			tmp_csum = csum_add(tmp_csum, skb->csum);
-		}
-
-		tmp_csum = csum_partial((char *)icmp6h,
-					sizeof(struct icmp6hdr), tmp_csum);
-		tmp_csum = csum_ipv6_magic(&fl->fl6_src,
-					   &fl->fl6_dst,
-					   len, fl->proto, tmp_csum);
-		icmp6h->icmp6_cksum = tmp_csum;
-	}
-	if (icmp6h->icmp6_cksum == 0)
-		icmp6h->icmp6_cksum = -1;
-	ip6_push_pending_frames(sk);
-out:
-	return err;
-}
-
-struct icmpv6_msg {
-	struct sk_buff	*skb;
-	int		offset;
-	uint8_t		type;
-};
-
-static int icmpv6_getfrag(void *from, char *to, int offset, int len, int odd, struct sk_buff *skb)
-{
-	struct icmpv6_msg *msg = (struct icmpv6_msg *) from;
-	struct sk_buff *org_skb = msg->skb;
-	__u32 csum = 0;
-
-	csum = skb_copy_and_csum_bits(org_skb, msg->offset + offset,
-				      to, len, csum);
-	skb->csum = csum_block_add(skb->csum, csum, odd);
-	if (!(msg->type & ICMPV6_INFOMSG_MASK))
-		nf_ct_attach(skb, org_skb);
-	return 0;
-}
-
-#ifdef CONFIG_IPV6_MIP6
-static void mip6_addr_swap(struct sk_buff *skb)
-{
-	struct ipv6hdr *iph = skb->nh.ipv6h;
-	struct inet6_skb_parm *opt = IP6CB(skb);
-	struct ipv6_destopt_hao *hao;
-	struct in6_addr tmp;
-	int off;
-
-	if (opt->dsthao) {
-		off = ipv6_find_tlv(skb, opt->dsthao, IPV6_TLV_HAO);
-		if (likely(off >= 0)) {
-			hao = (struct ipv6_destopt_hao *)(skb->nh.raw + off);
-			ipv6_addr_copy(&tmp, &iph->saddr);
-			ipv6_addr_copy(&iph->saddr, &hao->addr);
-			ipv6_addr_copy(&hao->addr, &tmp);
-		}
-	}
-}
-#else
-static inline void mip6_addr_swap(struct sk_buff *skb) {}
-#endif
 
 /*
  *	Send an ICMP message in response to a packet in error
  */
+
 void icmpv6_send(struct sk_buff *skb, int type, int code, __u32 info, 
 		 struct net_device *dev)
 {
-	struct inet6_dev *idev = NULL;
 	struct ipv6hdr *hdr = skb->nh.ipv6h;
-	struct sock *sk;
-	struct ipv6_pinfo *np;
+	struct sock *sk = icmpv6_socket->sk;
 	struct in6_addr *saddr = NULL;
-	struct dst_entry *dst;
-	struct icmp6hdr tmp_hdr;
-	struct flowi fl;
-	struct icmpv6_msg msg;
 	int iif = 0;
+	struct icmpv6_msg msg;
+	struct flowi fl;
 	int addr_type = 0;
 	int len;
-	int hlimit, tclass;
-	int err = 0;
 
 	if ((u8*)hdr < skb->head || (u8*)(hdr+1) > skb->tail)
 		return;
@@ -328,7 +291,7 @@ void icmpv6_send(struct sk_buff *skb, int type, int code, __u32 info,
 	 */
 	addr_type = ipv6_addr_type(&hdr->daddr);
 
-	if (ipv6_chk_addr(&hdr->daddr, skb->dev, 0))
+	if (ipv6_chk_addr(&hdr->daddr, skb->dev))
 		saddr = &hdr->daddr;
 
 	/*
@@ -355,13 +318,12 @@ void icmpv6_send(struct sk_buff *skb, int type, int code, __u32 info,
 		iif = skb->dev->ifindex;
 
 	/*
-	 *	Must not send error if the source does not uniquely
-	 *	identify a single node (RFC2463 Section 2.4).
-	 *	We check unspecified / multicast addresses here,
-	 *	and anycast addresses will be checked later.
+	 *	Must not send if we know that source is Anycast also.
+	 *	for now we don't know that.
 	 */
 	if ((addr_type == IPV6_ADDR_ANY) || (addr_type & IPV6_ADDR_MULTICAST)) {
-		LIMIT_NETDEBUG(KERN_DEBUG "icmpv6_send: addr_any/mcast source\n");
+		if (net_ratelimit())
+			printk(KERN_DEBUG "icmpv6_send: addr_any/mcast source\n");
 		return;
 	}
 
@@ -369,190 +331,102 @@ void icmpv6_send(struct sk_buff *skb, int type, int code, __u32 info,
 	 *	Never answer to a ICMP packet.
 	 */
 	if (is_ineligible(skb)) {
-		LIMIT_NETDEBUG(KERN_DEBUG "icmpv6_send: no reply to icmp error\n");
+		if (net_ratelimit())
+			printk(KERN_DEBUG "icmpv6_send: no reply to icmp error\n"); 
 		return;
 	}
 
-	mip6_addr_swap(skb);
-
-	memset(&fl, 0, sizeof(fl));
 	fl.proto = IPPROTO_ICMPV6;
-	ipv6_addr_copy(&fl.fl6_dst, &hdr->saddr);
-	if (saddr)
-		ipv6_addr_copy(&fl.fl6_src, saddr);
+	fl.nl_u.ip6_u.daddr = &hdr->saddr;
+	fl.nl_u.ip6_u.saddr = saddr;
 	fl.oif = iif;
-	fl.fl_icmp_type = type;
-	fl.fl_icmp_code = code;
-	security_skb_classify_flow(skb, &fl);
+	fl.fl6_flowlabel = 0;
+	fl.uli_u.icmpt.type = type;
+	fl.uli_u.icmpt.code = code;
 
 	if (icmpv6_xmit_lock())
 		return;
 
-	sk = icmpv6_socket->sk;
-	np = inet6_sk(sk);
-
 	if (!icmpv6_xrlim_allow(sk, type, &fl))
 		goto out;
 
-	tmp_hdr.icmp6_type = type;
-	tmp_hdr.icmp6_code = code;
-	tmp_hdr.icmp6_cksum = 0;
-	tmp_hdr.icmp6_pointer = htonl(info);
-
-	if (!fl.oif && ipv6_addr_is_multicast(&fl.fl6_dst))
-		fl.oif = np->mcast_oif;
-
-	err = ip6_dst_lookup(sk, &dst, &fl);
-	if (err)
-		goto out;
-
 	/*
-	 * We won't send icmp if the destination is known
-	 * anycast.
+	 *	ok. kick it. checksum will be provided by the 
+	 *	getfrag_t callback.
 	 */
-	if (((struct rt6_info *)dst)->rt6i_flags & RTF_ANYCAST) {
-		LIMIT_NETDEBUG(KERN_DEBUG "icmpv6_send: acast source\n");
-		goto out_dst_release;
-	}
 
-	if ((err = xfrm_lookup(&dst, &fl, sk, 0)) < 0)
-		goto out;
-
-	if (ipv6_addr_is_multicast(&fl.fl6_dst))
-		hlimit = np->mcast_hops;
-	else
-		hlimit = np->hop_limit;
-	if (hlimit < 0)
-		hlimit = dst_metric(dst, RTAX_HOPLIMIT);
-	if (hlimit < 0)
-		hlimit = ipv6_get_hoplimit(dst->dev);
-
-	tclass = np->tclass;
-	if (tclass < 0)
-		tclass = 0;
+	msg.icmph.icmp6_type = type;
+	msg.icmph.icmp6_code = code;
+	msg.icmph.icmp6_cksum = 0;
+	msg.icmph.icmp6_pointer = htonl(info);
 
 	msg.skb = skb;
 	msg.offset = skb->nh.raw - skb->data;
-	msg.type = type;
+	msg.csum = 0;
+	msg.daddr = &hdr->saddr;
 
-	len = skb->len - msg.offset;
-	len = min_t(unsigned int, len, IPV6_MIN_MTU - sizeof(struct ipv6hdr) -sizeof(struct icmp6hdr));
+	len = skb->len - msg.offset + sizeof(struct icmp6hdr);
+	len = min_t(unsigned int, len, IPV6_MIN_MTU - sizeof(struct ipv6hdr));
+
 	if (len < 0) {
-		LIMIT_NETDEBUG(KERN_DEBUG "icmp: len problem\n");
-		goto out_dst_release;
+		if (net_ratelimit())
+			printk(KERN_DEBUG "icmp: len problem\n");
+		goto out;
 	}
 
-	idev = in6_dev_get(skb->dev);
+	msg.len = len;
 
-	err = ip6_append_data(sk, icmpv6_getfrag, &msg,
-			      len + sizeof(struct icmp6hdr),
-			      sizeof(struct icmp6hdr),
-			      hlimit, tclass, NULL, &fl, (struct rt6_info*)dst,
-			      MSG_DONTWAIT);
-	if (err) {
-		ip6_flush_pending_frames(sk);
-		goto out_put;
-	}
-	err = icmpv6_push_pending_frames(sk, &fl, &tmp_hdr, len + sizeof(struct icmp6hdr));
-
+	ip6_build_xmit(sk, icmpv6_getfrag, &msg, &fl, len, NULL, -1,
+		       MSG_DONTWAIT);
 	if (type >= ICMPV6_DEST_UNREACH && type <= ICMPV6_PARAMPROB)
-		ICMP6_INC_STATS_OFFSET_BH(idev, ICMP6_MIB_OUTDESTUNREACHS, type - ICMPV6_DEST_UNREACH);
-	ICMP6_INC_STATS_BH(idev, ICMP6_MIB_OUTMSGS);
-
-out_put:
-	if (likely(idev != NULL))
-		in6_dev_put(idev);
-out_dst_release:
-	dst_release(dst);
+		(&(icmpv6_statistics[smp_processor_id()*2].Icmp6OutDestUnreachs))[type-1]++;
+	ICMP6_INC_STATS_BH(Icmp6OutMsgs);
 out:
 	icmpv6_xmit_unlock();
 }
 
 static void icmpv6_echo_reply(struct sk_buff *skb)
 {
-	struct sock *sk;
-	struct inet6_dev *idev;
-	struct ipv6_pinfo *np;
-	struct in6_addr *saddr = NULL;
+	struct sock *sk = icmpv6_socket->sk;
 	struct icmp6hdr *icmph = (struct icmp6hdr *) skb->h.raw;
-	struct icmp6hdr tmp_hdr;
-	struct flowi fl;
+	struct in6_addr *saddr;
 	struct icmpv6_msg msg;
-	struct dst_entry *dst;
-	int err = 0;
-	int hlimit;
-	int tclass;
+	struct flowi fl;
 
 	saddr = &skb->nh.ipv6h->daddr;
 
-	if (!ipv6_unicast_destination(skb))
+	if (ipv6_addr_type(saddr) & IPV6_ADDR_MULTICAST)
 		saddr = NULL;
 
-	memcpy(&tmp_hdr, icmph, sizeof(tmp_hdr));
-	tmp_hdr.icmp6_type = ICMPV6_ECHO_REPLY;
-
-	memset(&fl, 0, sizeof(fl));
-	fl.proto = IPPROTO_ICMPV6;
-	ipv6_addr_copy(&fl.fl6_dst, &skb->nh.ipv6h->saddr);
-	if (saddr)
-		ipv6_addr_copy(&fl.fl6_src, saddr);
-	fl.oif = skb->dev->ifindex;
-	fl.fl_icmp_type = ICMPV6_ECHO_REPLY;
-	security_skb_classify_flow(skb, &fl);
-
-	if (icmpv6_xmit_lock())
-		return;
-
-	sk = icmpv6_socket->sk;
-	np = inet6_sk(sk);
-
-	if (!fl.oif && ipv6_addr_is_multicast(&fl.fl6_dst))
-		fl.oif = np->mcast_oif;
-
-	err = ip6_dst_lookup(sk, &dst, &fl);
-	if (err)
-		goto out;
-	if ((err = xfrm_lookup(&dst, &fl, sk, 0)) < 0)
-		goto out;
-
-	if (ipv6_addr_is_multicast(&fl.fl6_dst))
-		hlimit = np->mcast_hops;
-	else
-		hlimit = np->hop_limit;
-	if (hlimit < 0)
-		hlimit = dst_metric(dst, RTAX_HOPLIMIT);
-	if (hlimit < 0)
-		hlimit = ipv6_get_hoplimit(dst->dev);
-
-	tclass = np->tclass;
-	if (tclass < 0)
-		tclass = 0;
-
-	idev = in6_dev_get(skb->dev);
+	msg.icmph.icmp6_type = ICMPV6_ECHO_REPLY;
+	msg.icmph.icmp6_code = 0;
+	msg.icmph.icmp6_cksum = 0;
+	msg.icmph.icmp6_identifier = icmph->icmp6_identifier;
+	msg.icmph.icmp6_sequence = icmph->icmp6_sequence;
 
 	msg.skb = skb;
 	msg.offset = 0;
-	msg.type = ICMPV6_ECHO_REPLY;
+	msg.csum = 0;
+	msg.len = skb->len + sizeof(struct icmp6hdr);
+	msg.daddr =  &skb->nh.ipv6h->saddr;
 
-	err = ip6_append_data(sk, icmpv6_getfrag, &msg, skb->len + sizeof(struct icmp6hdr),
-				sizeof(struct icmp6hdr), hlimit, tclass, NULL, &fl,
-				(struct rt6_info*)dst, MSG_DONTWAIT);
+	fl.proto = IPPROTO_ICMPV6;
+	fl.nl_u.ip6_u.daddr = msg.daddr;
+	fl.nl_u.ip6_u.saddr = saddr;
+	fl.oif = skb->dev->ifindex;
+	fl.fl6_flowlabel = 0;
+	fl.uli_u.icmpt.type = ICMPV6_ECHO_REPLY;
+	fl.uli_u.icmpt.code = 0;
 
-	if (err) {
-		ip6_flush_pending_frames(sk);
-		goto out_put;
-	}
-	err = icmpv6_push_pending_frames(sk, &fl, &tmp_hdr, skb->len + sizeof(struct icmp6hdr));
+	if (icmpv6_xmit_lock_bh())
+		return;
 
-        ICMP6_INC_STATS_BH(idev, ICMP6_MIB_OUTECHOREPLIES);
-        ICMP6_INC_STATS_BH(idev, ICMP6_MIB_OUTMSGS);
+	ip6_build_xmit(sk, icmpv6_getfrag, &msg, &fl, msg.len, NULL, -1,
+		       MSG_DONTWAIT);
+	ICMP6_INC_STATS_BH(Icmp6OutEchoReplies);
+	ICMP6_INC_STATS_BH(Icmp6OutMsgs);
 
-out_put: 
-	if (likely(idev != NULL))
-		in6_dev_put(idev);
-	dst_release(dst);
-out: 
-	icmpv6_xmit_unlock();
+	icmpv6_xmit_unlock_bh();
 }
 
 static void icmpv6_notify(struct sk_buff *skb, int type, int code, u32 info)
@@ -570,7 +444,7 @@ static void icmpv6_notify(struct sk_buff *skb, int type, int code, u32 info)
 	nexthdr = ((struct ipv6hdr *)skb->data)->nexthdr;
 	if (ipv6_ext_hdr(nexthdr)) {
 		/* now skip over extension headers */
-		inner_offset = ipv6_skip_exthdr(skb, sizeof(struct ipv6hdr), &nexthdr);
+		inner_offset = ipv6_skip_exthdr(skb, sizeof(struct ipv6hdr), &nexthdr, skb->len - sizeof(struct ipv6hdr));
 		if (inner_offset<0)
 			return;
 	} else {
@@ -593,18 +467,21 @@ static void icmpv6_notify(struct sk_buff *skb, int type, int code, u32 info)
 
 	hash = nexthdr & (MAX_INET_PROTOS - 1);
 
-	rcu_read_lock();
-	ipprot = rcu_dereference(inet6_protos[hash]);
-	if (ipprot && ipprot->err_handler)
-		ipprot->err_handler(skb, NULL, type, code, inner_offset, info);
-	rcu_read_unlock();
+	for (ipprot = (struct inet6_protocol *) inet6_protos[hash]; 
+	     ipprot != NULL; 
+	     ipprot=(struct inet6_protocol *)ipprot->next) {
+		if (ipprot->protocol != nexthdr)
+			continue;
+
+		if (ipprot->err_handler)
+			ipprot->err_handler(skb, NULL, type, code, inner_offset, info);
+	}
 
 	read_lock(&raw_v6_lock);
-	if ((sk = sk_head(&raw_v6_htable[hash])) != NULL) {
-		while((sk = __raw_v6_lookup(sk, nexthdr, daddr, saddr,
-					    IP6CB(skb)->iif))) {
+	if ((sk = raw_v6_htable[hash]) != NULL) {
+		while((sk = __raw_v6_lookup(sk, nexthdr, daddr, saddr))) {
 			rawv6_err(sk, skb, NULL, type, code, inner_offset, info);
-			sk = sk_next(sk);
+			sk = sk->next;
 		}
 	}
 	read_unlock(&raw_v6_lock);
@@ -614,34 +491,50 @@ static void icmpv6_notify(struct sk_buff *skb, int type, int code, u32 info)
  *	Handle icmp messages
  */
 
-static int icmpv6_rcv(struct sk_buff **pskb)
+int icmpv6_rcv(struct sk_buff *skb)
 {
-	struct sk_buff *skb = *pskb;
 	struct net_device *dev = skb->dev;
-	struct inet6_dev *idev = __in6_dev_get(dev);
 	struct in6_addr *saddr, *daddr;
 	struct ipv6hdr *orig_hdr;
 	struct icmp6hdr *hdr;
 	int type;
 
-	ICMP6_INC_STATS_BH(idev, ICMP6_MIB_INMSGS);
+	ICMP6_INC_STATS_BH(Icmp6InMsgs);
 
 	saddr = &skb->nh.ipv6h->saddr;
 	daddr = &skb->nh.ipv6h->daddr;
 
 	/* Perform checksum. */
-	switch (skb->ip_summed) {
-	case CHECKSUM_COMPLETE:
-		if (!csum_ipv6_magic(saddr, daddr, skb->len, IPPROTO_ICMPV6,
-				     skb->csum))
-			break;
-		/* fall through */
-	case CHECKSUM_NONE:
-		skb->csum = ~csum_ipv6_magic(saddr, daddr, skb->len,
-					     IPPROTO_ICMPV6, 0);
-		if (__skb_checksum_complete(skb)) {
-			LIMIT_NETDEBUG(KERN_DEBUG "ICMPv6 checksum failed [" NIP6_FMT " > " NIP6_FMT "]\n",
-				       NIP6(*saddr), NIP6(*daddr));
+	if (skb->ip_summed == CHECKSUM_HW) {
+		skb->ip_summed = CHECKSUM_UNNECESSARY;
+		if (csum_ipv6_magic(saddr, daddr, skb->len, IPPROTO_ICMPV6,
+				    skb->csum)) {
+			if (net_ratelimit())
+				printk(KERN_DEBUG "ICMPv6 hw checksum failed\n");
+			skb->ip_summed = CHECKSUM_NONE;
+		}
+	}
+	if (skb->ip_summed == CHECKSUM_NONE) {
+		if (csum_ipv6_magic(saddr, daddr, skb->len, IPPROTO_ICMPV6,
+				    skb_checksum(skb, 0, skb->len, 0))) {
+			if (net_ratelimit())
+				printk(KERN_DEBUG "ICMPv6 checksum failed [%04x:%04x:%04x:%04x:%04x:%04x:%04x:%04x > %04x:%04x:%04x:%04x:%04x:%04x:%04x:%04x]\n",
+				       ntohs(saddr->in6_u.u6_addr16[0]),
+				       ntohs(saddr->in6_u.u6_addr16[1]),
+				       ntohs(saddr->in6_u.u6_addr16[2]),
+				       ntohs(saddr->in6_u.u6_addr16[3]),
+				       ntohs(saddr->in6_u.u6_addr16[4]),
+				       ntohs(saddr->in6_u.u6_addr16[5]),
+				       ntohs(saddr->in6_u.u6_addr16[6]),
+				       ntohs(saddr->in6_u.u6_addr16[7]),
+				       ntohs(daddr->in6_u.u6_addr16[0]),
+				       ntohs(daddr->in6_u.u6_addr16[1]),
+				       ntohs(daddr->in6_u.u6_addr16[2]),
+				       ntohs(daddr->in6_u.u6_addr16[3]),
+				       ntohs(daddr->in6_u.u6_addr16[4]),
+				       ntohs(daddr->in6_u.u6_addr16[5]),
+				       ntohs(daddr->in6_u.u6_addr16[6]),
+				       ntohs(daddr->in6_u.u6_addr16[7]));
 			goto discard_it;
 		}
 	}
@@ -654,9 +547,9 @@ static int icmpv6_rcv(struct sk_buff **pskb)
 	type = hdr->icmp6_type;
 
 	if (type >= ICMPV6_DEST_UNREACH && type <= ICMPV6_PARAMPROB)
-		ICMP6_INC_STATS_OFFSET_BH(idev, ICMP6_MIB_INDESTUNREACHS, type - ICMPV6_DEST_UNREACH);
+		(&icmpv6_statistics[smp_processor_id()*2].Icmp6InDestUnreachs)[type-ICMPV6_DEST_UNREACH]++;
 	else if (type >= ICMPV6_ECHO_REQUEST && type <= NDISC_REDIRECT)
-		ICMP6_INC_STATS_OFFSET_BH(idev, ICMP6_MIB_INECHOS, type - ICMPV6_ECHO_REQUEST);
+		(&icmpv6_statistics[smp_processor_id()*2].Icmp6InEchos)[type-ICMPV6_ECHO_REQUEST]++;
 
 	switch (type) {
 	case ICMPV6_ECHO_REQUEST:
@@ -664,7 +557,7 @@ static int icmpv6_rcv(struct sk_buff **pskb)
 		break;
 
 	case ICMPV6_ECHO_REPLY:
-		/* we couldn't care less */
+		/* we coulnd't care less */
 		break;
 
 	case ICMPV6_PKT_TOOBIG:
@@ -695,6 +588,12 @@ static int icmpv6_rcv(struct sk_buff **pskb)
 	case NDISC_NEIGHBOUR_SOLICITATION:
 	case NDISC_NEIGHBOUR_ADVERTISEMENT:
 	case NDISC_REDIRECT:
+		if (skb_is_nonlinear(skb) &&
+		    skb_linearize(skb, GFP_ATOMIC) != 0) {
+			kfree_skb(skb);
+			return 0;
+		}
+
 		ndisc_rcv(skb);
 		break;
 
@@ -707,24 +606,18 @@ static int icmpv6_rcv(struct sk_buff **pskb)
 		break;
 
 	case ICMPV6_MGM_REDUCTION:
-	case ICMPV6_NI_QUERY:
-	case ICMPV6_NI_REPLY:
-	case ICMPV6_MLD2_REPORT:
-	case ICMPV6_DHAAD_REQUEST:
-	case ICMPV6_DHAAD_REPLY:
-	case ICMPV6_MOBILE_PREFIX_SOL:
-	case ICMPV6_MOBILE_PREFIX_ADV:
 		break;
 
 	default:
-		LIMIT_NETDEBUG(KERN_DEBUG "icmpv6: msg of unknown type\n");
+		if (net_ratelimit())
+			printk(KERN_DEBUG "icmpv6: msg of unkown type\n");
 
 		/* informational */
-		if (type & ICMPV6_INFOMSG_MASK)
+		if (type & 0x80)
 			break;
 
 		/* 
-		 * error of unknown type. 
+		 * error of unkown type. 
 		 * must pass to upper level 
 		 */
 
@@ -734,105 +627,61 @@ static int icmpv6_rcv(struct sk_buff **pskb)
 	return 0;
 
 discard_it:
-	ICMP6_INC_STATS_BH(idev, ICMP6_MIB_INERRORS);
+	ICMP6_INC_STATS_BH(Icmp6InErrors);
 	kfree_skb(skb);
 	return 0;
 }
 
-/*
- * Special lock-class for __icmpv6_socket:
- */
-static struct lock_class_key icmpv6_socket_sk_dst_lock_key;
-
 int __init icmpv6_init(struct net_proto_family *ops)
 {
 	struct sock *sk;
-	int err, i, j;
+	int err;
 
-	for_each_possible_cpu(i) {
-		err = sock_create_kern(PF_INET6, SOCK_RAW, IPPROTO_ICMPV6,
-				       &per_cpu(__icmpv6_socket, i));
-		if (err < 0) {
-			printk(KERN_ERR
-			       "Failed to initialize the ICMP6 control socket "
-			       "(err %d).\n",
-			       err);
-			goto fail;
-		}
+	icmpv6_socket = sock_alloc();
+	if (icmpv6_socket == NULL) {
+		printk(KERN_ERR
+		       "Failed to create the ICMP6 control socket.\n");
+		return -1;
+	}
+	icmpv6_socket->inode->i_uid = 0;
+	icmpv6_socket->inode->i_gid = 0;
+	icmpv6_socket->type = SOCK_RAW;
 
-		sk = per_cpu(__icmpv6_socket, i)->sk;
-		sk->sk_allocation = GFP_ATOMIC;
-		/*
-		 * Split off their lock-class, because sk->sk_dst_lock
-		 * gets used from softirqs, which is safe for
-		 * __icmpv6_socket (because those never get directly used
-		 * via userspace syscalls), but unsafe for normal sockets.
-		 */
-		lockdep_set_class(&sk->sk_dst_lock,
-				  &icmpv6_socket_sk_dst_lock_key);
-
-		/* Enough space for 2 64K ICMP packets, including
-		 * sk_buff struct overhead.
-		 */
-		sk->sk_sndbuf =
-			(2 * ((64 * 1024) + sizeof(struct sk_buff)));
-
-		sk->sk_prot->unhash(sk);
+	if ((err = ops->create(icmpv6_socket, IPPROTO_ICMPV6)) < 0) {
+		printk(KERN_ERR
+		       "Failed to initialize the ICMP6 control socket (err %d).\n",
+		       err);
+		sock_release(icmpv6_socket);
+		icmpv6_socket = NULL; /* for safety */
+		return err;
 	}
 
+	sk = icmpv6_socket->sk;
+	sk->allocation = GFP_ATOMIC;
+	sk->sndbuf = SK_WMEM_MAX*2;
+	sk->prot->unhash(sk);
 
-	if (inet6_add_protocol(&icmpv6_protocol, IPPROTO_ICMPV6) < 0) {
-		printk(KERN_ERR "Failed to register ICMP6 protocol\n");
-		err = -EAGAIN;
-		goto fail;
-	}
+	inet6_add_protocol(&icmpv6_protocol);
 
 	return 0;
-
- fail:
-	for (j = 0; j < i; j++) {
-		if (!cpu_possible(j))
-			continue;
-		sock_release(per_cpu(__icmpv6_socket, j));
-	}
-
-	return err;
 }
 
 void icmpv6_cleanup(void)
 {
-	int i;
-
-	for_each_possible_cpu(i) {
-		sock_release(per_cpu(__icmpv6_socket, i));
-	}
-	inet6_del_protocol(&icmpv6_protocol, IPPROTO_ICMPV6);
+	sock_release(icmpv6_socket);
+	icmpv6_socket = NULL; /* For safety. */
+	inet6_del_protocol(&icmpv6_protocol);
 }
 
-static const struct icmp6_err {
+static struct icmp6_err {
 	int err;
 	int fatal;
 } tab_unreach[] = {
-	{	/* NOROUTE */
-		.err	= ENETUNREACH,
-		.fatal	= 0,
-	},
-	{	/* ADM_PROHIBITED */
-		.err	= EACCES,
-		.fatal	= 1,
-	},
-	{	/* Was NOT_NEIGHBOUR, now reserved */
-		.err	= EHOSTUNREACH,
-		.fatal	= 0,
-	},
-	{	/* ADDR_UNREACH	*/
-		.err	= EHOSTUNREACH,
-		.fatal	= 0,
-	},
-	{	/* PORT_UNREACH	*/
-		.err	= ECONNREFUSED,
-		.fatal	= 1,
-	},
+	{ ENETUNREACH,	0},	/* NOROUTE		*/
+	{ EACCES,	1},	/* ADM_PROHIBITED	*/
+	{ EHOSTUNREACH,	0},	/* Was NOT_NEIGHBOUR, now reserved */
+	{ EHOSTUNREACH,	0},	/* ADDR_UNREACH		*/
+	{ ECONNREFUSED,	1},	/* PORT_UNREACH		*/
 };
 
 int icmpv6_err_convert(int type, int code, int *err)
@@ -866,18 +715,3 @@ int icmpv6_err_convert(int type, int code, int *err)
 
 	return fatal;
 }
-
-#ifdef CONFIG_SYSCTL
-ctl_table ipv6_icmp_table[] = {
-	{
-		.ctl_name	= NET_IPV6_ICMP_RATELIMIT,
-		.procname	= "ratelimit",
-		.data		= &sysctl_icmpv6_time,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= &proc_dointvec
-	},
-	{ .ctl_name = 0 },
-};
-#endif
-

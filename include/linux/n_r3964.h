@@ -12,16 +12,9 @@
  * Author:
  * L. Haag
  *
- * $Log: r3964.h,v $
- * Revision 1.4  2005/12/21 19:54:24  Kurt Huwig <kurt huwig de>
- * Fixed HZ usage on 2.6 kernels
- * Removed unnecessary include
- *
- * Revision 1.3  2001/03/18 13:02:24  dwmw2
- * Fix timer usage, use spinlocks properly.
- *
- * Revision 1.2  2001/03/18 12:53:15  dwmw2
- * Merge changes in 2.4.2
+ * $Log: n_r3964.h,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:42  jharrell
+ * Imported kernel sources
  *
  * Revision 1.1.1.1  1998/10/13 16:43:14  dwmw2
  * This'll screw the version control
@@ -49,11 +42,9 @@
 #define __LINUX_N_R3964_H__
 
 /* line disciplines for r3964 protocol */
+#include <asm/termios.h>
 
 #ifdef __KERNEL__
-
-#include <linux/param.h>
-
 /*
  * Common ascii handshake characters:
  */
@@ -64,14 +55,14 @@
 #define NAK 0x15
 
 /*
- * Timeouts (from milliseconds to jiffies)
+ * Timeouts (msecs/10 msecs per timer interrupt):
  */
 
-#define R3964_TO_QVZ ((550)*HZ/1000)
-#define R3964_TO_ZVZ ((220)*HZ/1000)
-#define R3964_TO_NO_BUF ((400)*HZ/1000)
-#define R3964_NO_TX_ROOM ((100)*HZ/1000)
-#define R3964_TO_RX_PANIC ((4000)*HZ/1000)
+#define R3964_TO_QVZ 550/10
+#define R3964_TO_ZVZ 220/10
+#define R3964_TO_NO_BUF 400/10
+#define R3964_NO_TX_ROOM 100/10
+#define R3964_TO_RX_PANIC 4000/10
 #define R3964_MAX_RETRIES 5
 
 #endif
@@ -115,9 +106,8 @@ enum { R3964_IDLE,
 struct r3964_message;
 
 struct r3964_client_info {
-	spinlock_t     lock;
 	pid_t          pid;
-	unsigned int   sig_flags;
+    unsigned int   sig_flags;
 
 	struct r3964_client_info *next;
 
@@ -171,7 +161,7 @@ struct r3964_block_header
 {
 	unsigned int length;             /* length in chars without header */
 	unsigned char *data;             /* usually data is located 
-                                        immediately behind this struct */
+                                        immediatly behind this struct */
 	unsigned int locks;              /* only used in rx_buffer */
 	  
     struct r3964_block_header *next;
@@ -199,7 +189,6 @@ struct r3964_block_header
 
 
 struct r3964_info {
-	spinlock_t     lock;
 	struct tty_struct *tty;
 	unsigned char priority;
 	unsigned char *rx_buf;            /* ring buffer */
@@ -223,8 +212,11 @@ struct r3964_info {
 	unsigned int state;
 	unsigned int flags;
 
-	struct timer_list tmr;
-	int nRetry;
+	int count_down;
+    int nRetry;
+
+    struct tq_struct bh_1;
+    struct tq_struct bh_2;
 };
 
 #endif	

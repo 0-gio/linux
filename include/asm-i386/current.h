@@ -1,14 +1,14 @@
 #ifndef _I386_CURRENT_H
 #define _I386_CURRENT_H
 
-#include <linux/thread_info.h>
-
 struct task_struct;
 
-static __always_inline struct task_struct * get_current(void)
+static inline struct task_struct * get_current(void)
 {
-	return current_thread_info()->task;
-}
+	struct task_struct *current;
+	__asm__("andl %%esp,%0; ":"=r" (current) : "0" (~8191UL));
+	return current;
+ }
  
 #define current get_current()
 

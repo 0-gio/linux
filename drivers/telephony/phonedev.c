@@ -14,10 +14,11 @@
  *              phone_register_device now works with unit!=PHONE_UNIT_ANY
  */
 
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
-#include <linux/fs.h>
+#include <linux/sched.h>
 #include <linux/mm.h>
 #include <linux/string.h>
 #include <linux/errno.h>
@@ -28,7 +29,7 @@
 
 #include <linux/kmod.h>
 #include <linux/sem.h>
-#include <linux/mutex.h>
+
 
 #define PHONE_NUM_DEVICES	256
 
@@ -37,7 +38,7 @@
  */
 
 static struct phone_device *phone_device[PHONE_NUM_DEVICES];
-static DEFINE_MUTEX(phone_lock);
+static DECLARE_MUTEX(phone_lock);
 
 /*
  *    Open a phone device.
@@ -45,22 +46,25 @@ static DEFINE_MUTEX(phone_lock);
 
 static int phone_open(struct inode *inode, struct file *file)
 {
-	unsigned int minor = iminor(inode);
+	unsigned int minor = MINOR(inode->i_rdev);
 	int err = 0;
 	struct phone_device *p;
-	const struct file_operations *old_fops, *new_fops = NULL;
+	struct file_operations *old_fops, *new_fops = NULL;
 
 	if (minor >= PHONE_NUM_DEVICES)
 		return -ENODEV;
 
-	mutex_lock(&phone_lock);
+	down(&phone_lock);
 	p = phone_device[minor];
 	if (p)
 		new_fops = fops_get(p->f_op);
 	if (!new_fops) {
-		mutex_unlock(&phone_lock);
-		request_module("char-major-%d-%d", PHONE_MAJOR, minor);
-		mutex_lock(&phone_lock);
+		char modname[32];
+
+		up(&phone_lock);
+		sprintf(modname, "char-major-%d-%d", PHONE_MAJOR, minor);
+		request_module(modname);
+		down(&phone_lock);
 		p = phone_device[minor];
 		if (p == NULL || (new_fops = fops_get(p->f_op)) == NULL)
 		{
@@ -78,7 +82,7 @@ static int phone_open(struct inode *inode, struct file *file)
 	}
 	fops_put(old_fops);
 end:
-	mutex_unlock(&phone_lock);
+	up(&phone_lock);
 	return err;
 }
 
@@ -100,16 +104,17 @@ int phone_register_device(struct phone_device *p, int unit)
 		end = unit + 1;  /* enter the loop at least one time */
 	}
 	
-	mutex_lock(&phone_lock);
+	down(&phone_lock);
 	for (i = base; i < end; i++) {
 		if (phone_device[i] == NULL) {
 			phone_device[i] = p;
 			p->minor = i;
-			mutex_unlock(&phone_lock);
+			MOD_INC_USE_COUNT;
+			up(&phone_lock);
 			return 0;
 		}
 	}
-	mutex_unlock(&phone_lock);
+	up(&phone_lock);
 	return -ENFILE;
 }
 
@@ -119,18 +124,19 @@ int phone_register_device(struct phone_device *p, int unit)
 
 void phone_unregister_device(struct phone_device *pfd)
 {
-	mutex_lock(&phone_lock);
+	down(&phone_lock);
 	if (phone_device[pfd->minor] != pfd)
 		panic("phone: bad unregister");
 	phone_device[pfd->minor] = NULL;
-	mutex_unlock(&phone_lock);
+	up(&phone_lock);
+	MOD_DEC_USE_COUNT;
 }
 
 
 static struct file_operations phone_fops =
 {
-	.owner		= THIS_MODULE,
-	.open		= phone_open,
+	owner:		THIS_MODULE,
+	open:		phone_open,
 };
 
 /*

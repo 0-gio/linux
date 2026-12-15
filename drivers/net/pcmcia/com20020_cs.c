@@ -33,30 +33,32 @@
  */
 #include <linux/kernel.h>
 #include <linux/init.h>
+#include <linux/sched.h>
 #include <linux/ptrace.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/timer.h>
 #include <linux/delay.h>
 #include <linux/module.h>
+#include <asm/io.h>
+#include <asm/system.h>
+
 #include <linux/netdevice.h>
 #include <linux/arcdevice.h>
 #include <linux/com20020.h>
 
+#include <pcmcia/version.h>
 #include <pcmcia/cs_types.h>
 #include <pcmcia/cs.h>
 #include <pcmcia/cistpl.h>
 #include <pcmcia/ds.h>
-
-#include <asm/io.h>
-#include <asm/system.h>
 
 #define VERSION "arcnet: COM20020 PCMCIA support loaded.\n"
 
 #ifdef PCMCIA_DEBUG
 
 static int pc_debug = PCMCIA_DEBUG;
-module_param(pc_debug, int, 0);
+MODULE_PARM(pc_debug, "i");
 #define DEBUG(n, args...) if (pc_debug>(n)) printk(KERN_DEBUG args)
 
 static void regdump(struct net_device *dev)
@@ -108,27 +110,66 @@ static int backplane;
 static int clockp;
 static int clockm;
 
-module_param(node, int, 0);
-module_param(timeout, int, 0);
-module_param(backplane, int, 0);
-module_param(clockp, int, 0);
-module_param(clockm, int, 0);
+MODULE_PARM(node, "i");
+MODULE_PARM(timeout, "i");
+MODULE_PARM(backplane, "i");
+MODULE_PARM(clockp, "i");
+MODULE_PARM(clockm, "i");
 
-MODULE_LICENSE("GPL");
+/* Bit map of interrupts to choose from */
+static u_int irq_mask = 0xdeb8;
+static int irq_list[4] = { -1 };
+
+MODULE_PARM(irq_mask, "i");
+MODULE_PARM(irq_list, "1-4i");
 
 /*====================================================================*/
 
-static int com20020_config(struct pcmcia_device *link);
-static void com20020_release(struct pcmcia_device *link);
+static void com20020_config(dev_link_t *link);
+static void com20020_release(u_long arg);
+static int com20020_event(event_t event, int priority,
+                       event_callback_args_t *args);
 
-static void com20020_detach(struct pcmcia_device *p_dev);
+static dev_info_t dev_info = "com20020_cs";
+
+static dev_link_t *com20020_attach(void);
+static void com20020_detach(dev_link_t *);
+
+static dev_link_t *dev_list;
 
 /*====================================================================*/
 
 typedef struct com20020_dev_t {
     struct net_device       *dev;
+    int dev_configured;
     dev_node_t          node;
 } com20020_dev_t;
+
+/*======================================================================
+
+    This bit of code is used to avoid unregistering network devices
+    at inappropriate times.  2.2 and later kernels are fairly picky
+    about when this can happen.
+    
+======================================================================*/
+
+static void flush_stale_links(void)
+{
+    dev_link_t *link, *next;
+    for (link = dev_list; link; link = next) {
+	next = link->next;
+	if (link->state & DEV_STALE_LINK)
+	    com20020_detach(link);
+    }
+}
+
+/*====================================================================*/
+
+static void cs_error(client_handle_t handle, int func, int ret)
+{
+    error_info_t err = { func, ret };
+    CardServices(ReportError, handle, &err);
+}
 
 /*======================================================================
 
@@ -138,52 +179,104 @@ typedef struct com20020_dev_t {
 
 ======================================================================*/
 
-static int com20020_probe(struct pcmcia_device *p_dev)
+static void com20020cs_open_close(struct net_device *dev, bool open)
 {
+    if (open)
+	MOD_INC_USE_COUNT;
+    else
+	MOD_DEC_USE_COUNT;
+}
+
+static dev_link_t *com20020_attach(void)
+{
+    client_reg_t client_reg;
+    dev_link_t *link;
     com20020_dev_t *info;
     struct net_device *dev;
+    int i, ret;
     struct arcnet_local *lp;
-
+    
     DEBUG(0, "com20020_attach()\n");
+    flush_stale_links();
 
     /* Create new network device */
+    link = kmalloc(sizeof(struct dev_link_t), GFP_KERNEL);
+    if (!link)
+	return NULL;
+
     info = kmalloc(sizeof(struct com20020_dev_t), GFP_KERNEL);
     if (!info)
 	goto fail_alloc_info;
 
-    dev = alloc_arcdev("");
+    lp =  kmalloc(sizeof(struct arcnet_local), GFP_KERNEL);
+    if (!lp)
+	goto fail_alloc_lp;
+
+    dev = dev_alloc("arc%d", &ret);
     if (!dev)
 	goto fail_alloc_dev;
 
     memset(info, 0, sizeof(struct com20020_dev_t));
-    lp = dev->priv;
+    memset(lp, 0, sizeof(struct arcnet_local));
+    memset(link, 0, sizeof(struct dev_link_t));
+    dev->priv = lp;
+
+    link->release.function = &com20020_release;
+    link->release.data = (u_long)link;
+    link->io.Attributes1 = IO_DATA_PATH_WIDTH_8;
+    link->io.NumPorts1 = 16;
+    link->io.IOAddrLines = 16;
+    link->irq.Attributes = IRQ_TYPE_EXCLUSIVE;
+    link->irq.IRQInfo1 = IRQ_INFO2_VALID|IRQ_LEVEL_ID;
+    if (irq_list[0] == -1)
+	link->irq.IRQInfo2 = irq_mask;
+    else
+	for (i = 0; i < 4; i++)
+	    link->irq.IRQInfo2 |= 1 << irq_list[i];
+    link->conf.Attributes = CONF_ENABLE_IRQ;
+    link->conf.Vcc = 50;
+    link->conf.IntType = INT_MEMORY_AND_IO;
+    link->conf.Present = PRESENT_OPTION;
+
+    /* fill in our module parameters as defaults */
+    dev->dev_addr[0] = node;
     lp->timeout = timeout;
     lp->backplane = backplane;
     lp->clockp = clockp;
     lp->clockm = clockm & 3;
-    lp->hw.owner = THIS_MODULE;
+    lp->hw.open_close_ll = com20020cs_open_close;
 
-    /* fill in our module parameters as defaults */
-    dev->dev_addr[0] = node;
+    link->irq.Instance = info->dev = dev;
+    link->priv = info;
 
-    p_dev->io.Attributes1 = IO_DATA_PATH_WIDTH_8;
-    p_dev->io.NumPorts1 = 16;
-    p_dev->io.IOAddrLines = 16;
-    p_dev->irq.Attributes = IRQ_TYPE_EXCLUSIVE;
-    p_dev->irq.IRQInfo1 = IRQ_LEVEL_ID;
-    p_dev->conf.Attributes = CONF_ENABLE_IRQ;
-    p_dev->conf.IntType = INT_MEMORY_AND_IO;
-    p_dev->conf.Present = PRESENT_OPTION;
+    /* Register with Card Services */
+    link->next = dev_list;
+    dev_list = link;
+    client_reg.dev_info = &dev_info;
+    client_reg.Attributes = INFO_IO_CLIENT | INFO_CARD_SHARE;
+    client_reg.EventMask =
+        CS_EVENT_CARD_INSERTION | CS_EVENT_CARD_REMOVAL |
+        CS_EVENT_RESET_PHYSICAL | CS_EVENT_CARD_RESET |
+        CS_EVENT_PM_SUSPEND | CS_EVENT_PM_RESUME;
+    client_reg.event_handler = &com20020_event;
+    client_reg.Version = 0x0210;
+    client_reg.event_callback_args.client_data = link;
+    ret = CardServices(RegisterClient, &link->handle, &client_reg);
+    if (ret != 0) {
+        cs_error(link->handle, RegisterClient, ret);
+        com20020_detach(link);
+        return NULL;
+    }
 
-    p_dev->irq.Instance = info->dev = dev;
-    p_dev->priv = info;
-
-    return com20020_config(p_dev);
+    return link;
 
 fail_alloc_dev:
+    kfree(lp);
+fail_alloc_lp:
     kfree(info);
 fail_alloc_info:
-    return -ENOMEM;
+    kfree(link);
+    return NULL;
 } /* com20020_attach */
 
 /*======================================================================
@@ -195,43 +288,72 @@ fail_alloc_info:
 
 ======================================================================*/
 
-static void com20020_detach(struct pcmcia_device *link)
+static void com20020_detach(dev_link_t *link)
 {
     struct com20020_dev_t *info = link->priv;
-    struct net_device *dev = info->dev;
-
+    dev_link_t **linkp;
+    struct net_device *dev; 
+    
     DEBUG(1,"detach...\n");
 
     DEBUG(0, "com20020_detach(0x%p)\n", link);
 
-    if (link->dev_node) {
-	DEBUG(1,"unregister...\n");
+    /* Locate device structure */
+    for (linkp = &dev_list; *linkp; linkp = &(*linkp)->next)
+        if (*linkp == link) break;
+    if (*linkp == NULL)
+        return;
 
-	unregister_netdev(dev);
+    dev = info->dev;
 
-	/*
-	 * this is necessary because we register our IRQ separately
-	 * from card services.
-	 */
-	if (dev->irq)
-	    free_irq(dev->irq, dev);
+    if (link->state & DEV_CONFIG) {
+        com20020_release((u_long)link);
+        if (link->state & DEV_STALE_CONFIG) {
+            link->state |= DEV_STALE_LINK;
+            return;
+        }
     }
 
-    com20020_release(link);
+    if (link->handle)
+        CardServices(DeregisterClient, link->handle);
 
     /* Unlink device structure, free bits */
     DEBUG(1,"unlinking...\n");
+    *linkp = link->next;
     if (link->priv)
     {
 	dev = info->dev;
 	if (dev)
 	{
+	    if (info->dev_configured)
+	    {
+		DEBUG(1,"unregister...\n");
+
+		if (netif_running(dev))
+		    dev->stop(dev);
+	    
+		/*
+		 * this is necessary because we register our IRQ separately
+		 * from card services.
+		 */
+		if (dev->irq)
+		    free_irq(dev->irq, dev);
+		
+		/* ...but I/O ports are done automatically by card services */
+		
+		unregister_netdev(dev);
+		MOD_DEC_USE_COUNT;
+	    }
+	    
 	    DEBUG(1,"kfree...\n");
-	    free_netdev(dev);
+	    kfree(dev->priv);
+	    kfree(dev);
 	}
 	DEBUG(1,"kfree2...\n");
 	kfree(info);
     }
+    DEBUG(1,"kfree3...\n");
+    kfree(link);
 
 } /* com20020_detach */
 
@@ -243,12 +365,13 @@ static void com20020_detach(struct pcmcia_device *link)
 
 ======================================================================*/
 
-#define CS_CHECK(fn, ret) \
-do { last_fn = (fn); if ((last_ret = (ret)) != 0) goto cs_failed; } while (0)
+#define CS_CHECK(fn, args...) \
+while ((last_ret=CardServices(last_fn=(fn), args))!=0) goto cs_failed
 
-static int com20020_config(struct pcmcia_device *link)
+static void com20020_config(dev_link_t *link)
 {
     struct arcnet_local *lp;
+    client_handle_t handle;
     tuple_t tuple;
     cisparse_t parse;
     com20020_dev_t *info;
@@ -257,6 +380,7 @@ static int com20020_config(struct pcmcia_device *link)
     u_char buf[64];
     int ioaddr;
 
+    handle = link->handle;
     info = link->priv;
     dev = info->dev;
 
@@ -269,10 +393,14 @@ static int com20020_config(struct pcmcia_device *link)
     tuple.TupleDataMax = 64;
     tuple.TupleOffset = 0;
     tuple.DesiredTuple = CISTPL_CONFIG;
-    CS_CHECK(GetFirstTuple, pcmcia_get_first_tuple(link, &tuple));
-    CS_CHECK(GetTupleData, pcmcia_get_tuple_data(link, &tuple));
-    CS_CHECK(ParseTuple, pcmcia_parse_tuple(link, &tuple, &parse));
+    CS_CHECK(GetFirstTuple, handle, &tuple);
+    CS_CHECK(GetTupleData, handle, &tuple);
+    CS_CHECK(ParseTuple, handle, &tuple, &parse);
     link->conf.ConfigBase = parse.config.base;
+
+    /* Configure card */
+    link->state |= DEV_CONFIG;
+    strcpy(info->node.dev_name, dev->name);
 
     DEBUG(1,"arcnet: baseport1 is %Xh\n", link->io.BasePort1);
     i = !CS_SUCCESS;
@@ -281,13 +409,13 @@ static int com20020_config(struct pcmcia_device *link)
 	for (ioaddr = 0x100; ioaddr < 0x400; ioaddr += 0x10)
 	{
 	    link->io.BasePort1 = ioaddr;
-	    i = pcmcia_request_io(link, &link->io);
+	    i = CardServices(RequestIO, link->handle, &link->io);
 	    if (i == CS_SUCCESS)
 		break;
 	}
     }
     else
-	i = pcmcia_request_io(link, &link->io);
+	i = CardServices(RequestIO, link->handle, &link->io);
     
     if (i != CS_SUCCESS)
     {
@@ -301,7 +429,7 @@ static int com20020_config(struct pcmcia_device *link)
     DEBUG(1,"arcnet: request IRQ %d (%Xh/%Xh)\n",
 	   link->irq.AssignedIRQ,
 	   link->irq.IRQInfo1, link->irq.IRQInfo2);
-    i = pcmcia_request_irq(link, &link->irq);
+    i = CardServices(RequestIRQ, link->handle, &link->irq);
     if (i != CS_SUCCESS)
     {
 	DEBUG(1,"arcnet: requestIRQ failed totally!\n");
@@ -310,7 +438,7 @@ static int com20020_config(struct pcmcia_device *link)
 
     dev->irq = link->irq.AssignedIRQ;
 
-    CS_CHECK(RequestConfiguration, pcmcia_request_configuration(link, &link->conf));
+    CS_CHECK(RequestConfiguration, link->handle, &link->conf);
 
     if (com20020_check(dev))
     {
@@ -318,33 +446,32 @@ static int com20020_config(struct pcmcia_device *link)
 	goto failed;
     }
     
+    MOD_INC_USE_COUNT;
+
     lp = dev->priv;
     lp->card_name = "PCMCIA COM20020";
     lp->card_flags = ARC_CAN_10MBIT; /* pretend all of them can 10Mbit */
 
-    link->dev_node = &info->node;
-    SET_NETDEV_DEV(dev, &handle_to_dev(link));
-
-    i = com20020_found(dev, 0);	/* calls register_netdev */
+    i = com20020_found(dev, 0);
     
     if (i != 0) {
 	DEBUG(1,KERN_NOTICE "com20020_cs: com20020_found() failed\n");
-	link->dev_node = NULL;
 	goto failed;
     }
 
-    strcpy(info->node.dev_name, dev->name);
+    info->dev_configured = 1;
+    link->dev = &info->node;
+    link->state &= ~DEV_CONFIG_PENDING;
 
     DEBUG(1,KERN_INFO "%s: port %#3lx, irq %d\n",
            dev->name, dev->base_addr, dev->irq);
-    return 0;
+    return;
 
 cs_failed:
-    cs_error(link, last_fn, last_ret);
+    cs_error(link->handle, last_fn, last_ret);
 failed:
     DEBUG(1,"com20020_config failed...\n");
-    com20020_release(link);
-    return -ENODEV;
+    com20020_release((u_long)link);
 } /* com20020_config */
 
 /*======================================================================
@@ -355,66 +482,113 @@ failed:
 
 ======================================================================*/
 
-static void com20020_release(struct pcmcia_device *link)
+static void com20020_release(u_long arg)
 {
-	DEBUG(0, "com20020_release(0x%p)\n", link);
-	pcmcia_disable_device(link);
-}
+    dev_link_t *link = (dev_link_t *)arg;
 
-static int com20020_suspend(struct pcmcia_device *link)
+    DEBUG(1,"release...\n");
+
+    DEBUG(0, "com20020_release(0x%p)\n", link);
+
+    if (link->open) {
+	DEBUG(1,"postpone...\n");
+	DEBUG(1, "com20020_cs: release postponed, device stll open\n");
+        link->state |= DEV_STALE_CONFIG;
+        return;
+    }
+
+    CardServices(ReleaseConfiguration, link->handle);
+    CardServices(ReleaseIO, link->handle, &link->io);
+    CardServices(ReleaseIRQ, link->handle, &link->irq);
+
+    link->state &= ~(DEV_CONFIG | DEV_RELEASE_PENDING);
+
+} /* com20020_release */
+
+/*======================================================================
+
+    The card status event handler.  Mostly, this schedules other
+    stuff to run after an event is received.  A CARD_REMOVAL event
+    also sets some flags to discourage the net drivers from trying
+    to talk to the card any more.
+
+======================================================================*/
+
+static int com20020_event(event_t event, int priority,
+			  event_callback_args_t *args)
 {
-	com20020_dev_t *info = link->priv;
-	struct net_device *dev = info->dev;
+    dev_link_t *link = args->client_data;
+    com20020_dev_t *info = link->priv;
+    struct net_device *dev = info->dev;
 
-	if (link->open)
-		netif_device_detach(dev);
-
-	return 0;
-}
-
-static int com20020_resume(struct pcmcia_device *link)
-{
-	com20020_dev_t *info = link->priv;
-	struct net_device *dev = info->dev;
-
-	if (link->open) {
+    DEBUG(1, "com20020_event(0x%06x)\n", event);
+    
+    switch (event) {
+    case CS_EVENT_CARD_REMOVAL:
+        link->state &= ~DEV_PRESENT;
+        if (link->state & DEV_CONFIG) {
+            netif_device_detach(dev);
+            link->release.expires = jiffies + HZ/20;
+            link->state |= DEV_RELEASE_PENDING;
+            add_timer(&link->release);
+        }
+        break;
+    case CS_EVENT_CARD_INSERTION:
+        link->state |= DEV_PRESENT;
+	com20020_config(link); 
+	break;
+    case CS_EVENT_PM_SUSPEND:
+        link->state |= DEV_SUSPEND;
+        /* Fall through... */
+    case CS_EVENT_RESET_PHYSICAL:
+        if (link->state & DEV_CONFIG) {
+            if (link->open) {
+                netif_device_detach(dev);
+            }
+            CardServices(ReleaseConfiguration, link->handle);
+        }
+        break;
+    case CS_EVENT_PM_RESUME:
+        link->state &= ~DEV_SUSPEND;
+        /* Fall through... */
+    case CS_EVENT_CARD_RESET:
+        if (link->state & DEV_CONFIG) {
+            CardServices(RequestConfiguration, link->handle, &link->conf);
+            if (link->open) {
 		int ioaddr = dev->base_addr;
-		struct arcnet_local *lp = dev->priv;
+		struct arcnet_local *lp = (struct arcnet_local *)dev->priv;
 		ARCRESET;
-	}
+            }
+        }
+        break;
+    }
+    return 0;
+} /* com20020_event */
 
-	return 0;
-}
 
-static struct pcmcia_device_id com20020_ids[] = {
-	PCMCIA_DEVICE_PROD_ID12("Contemporary Control Systems, Inc.",
-			"PCM20 Arcnet Adapter", 0x59991666, 0x95dfffaf),
-	PCMCIA_DEVICE_PROD_ID12("SoHard AG",
-			"SH ARC PCMCIA", 0xf8991729, 0x69dff0c7),
-	PCMCIA_DEVICE_NULL
-};
-MODULE_DEVICE_TABLE(pcmcia, com20020_ids);
-
-static struct pcmcia_driver com20020_cs_driver = {
-	.owner		= THIS_MODULE,
-	.drv		= {
-		.name	= "com20020_cs",
-	},
-	.probe		= com20020_probe,
-	.remove		= com20020_detach,
-	.id_table	= com20020_ids,
-	.suspend	= com20020_suspend,
-	.resume		= com20020_resume,
-};
+/*====================================================================*/
 
 static int __init init_com20020_cs(void)
 {
-	return pcmcia_register_driver(&com20020_cs_driver);
+    servinfo_t serv;
+
+    DEBUG(0, "%s\n", VERSION);
+    CardServices(GetCardServicesInfo, &serv);
+    if (serv.Revision != CS_RELEASE_CODE) {
+	printk(KERN_NOTICE "com20020_cs: Card Services release "
+	       "does not match!\n");
+        return -1;
+    }
+    register_pccard_driver(&dev_info, &com20020_attach, &com20020_detach);
+    return 0;
 }
 
 static void __exit exit_com20020_cs(void)
 {
-	pcmcia_unregister_driver(&com20020_cs_driver);
+    DEBUG(0, "com20020_cs: unloading\n");
+    unregister_pccard_driver(&dev_info);
+    while (dev_list != NULL)
+        com20020_detach(dev_list);
 }
 
 module_init(init_com20020_cs);

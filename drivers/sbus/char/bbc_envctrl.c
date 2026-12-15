@@ -1,14 +1,17 @@
-/* $Id: bbc_envctrl.c,v 1.4 2001/04/06 16:48:08 davem Exp $
+/* $Id: bbc_envctrl.c,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $
  * bbc_envctrl.c: UltraSPARC-III environment control driver.
  *
  * Copyright (C) 2001 David S. Miller (davem@redhat.com)
  */
 
-#include <linux/kthread.h>
-#include <linux/delay.h>
-#include <linux/kmod.h>
+#include <linux/kernel.h>
+#include <linux/sched.h>
+#include <linux/slab.h>
 #include <asm/oplib.h>
 #include <asm/ebus.h>
+#define __KERNEL_SYSCALLS__
+static int errno;
+#include <asm/unistd.h>
 
 #include "bbc_i2c.h"
 #include "max1617.h"
@@ -27,7 +30,7 @@
  *
  * The max1617 is capable of being programmed with power-off
  * temperature values, one low limit and one high limit.  These
- * can be controlled independently for the cpu or ambient temperature.
+ * can be controlled independantly for the cpu or ambient temperature.
  * If a limit is violated, the power is simply shut off.  The frequency
  * with which the max1617 does temperature sampling can be controlled
  * as well.
@@ -56,7 +59,7 @@
  * before the hardware based power-off event is triggered.
  */
 
-/* These settings are in Celsius.  We use these defaults only
+/* These settings are in celcius.  We use these defaults only
  * if we cannot interrogate the cpu-fru SEEPROM.
  */
 struct temp_limits {
@@ -195,7 +198,7 @@ static void do_envctrl_shutdown(struct bbc_cpu_temperature *tp)
 	printk(KERN_CRIT "kenvctrld: Shutting down the system now.\n");
 
 	shutting_down = 1;
-	if (call_usermodehelper("/sbin/shutdown", argv, envp, 0) < 0)
+	if (execve("/sbin/shutdown", argv, envp) < 0)
 		printk(KERN_CRIT "envctrl: shutdown execution failed\n");
 }
 
@@ -448,20 +451,26 @@ static void fans_full_blast(void)
 	}
 }
 
-#define POLL_INTERVAL	(5 * 1000)
+#define POLL_INTERVAL	(5 * HZ)
 static unsigned long last_warning_jiffies;
 static struct task_struct *kenvctrld_task;
 
 static int kenvctrld(void *__unused)
 {
+	daemonize();
+	strcpy(current->comm, "kenvctrld");
+	kenvctrld_task = current;
+
 	printk(KERN_INFO "bbc_envctrl: kenvctrld starting...\n");
 	last_warning_jiffies = jiffies - WARN_INTERVAL;
 	for (;;) {
 		struct bbc_cpu_temperature *tp;
 		struct bbc_fan_control *fp;
 
-		msleep_interruptible(POLL_INTERVAL);
-		if (kthread_should_stop())
+		current->state = TASK_INTERRUPTIBLE;
+		schedule_timeout(POLL_INTERVAL);
+		current->state = TASK_RUNNING;
+		if (signal_pending(current))
 			break;
 
 		for (tp = all_bbc_temps; tp; tp = tp->next) {
@@ -562,7 +571,7 @@ static void attach_one_fan(struct linux_ebus_child *echild, int fan_idx)
 	set_fan_speeds(fp);
 }
 
-int bbc_envctrl_init(void)
+void bbc_envctrl_init(void)
 {
 	struct linux_ebus_child *echild;
 	int temp_index = 0;
@@ -570,18 +579,13 @@ int bbc_envctrl_init(void)
 	int devidx = 0;
 
 	while ((echild = bbc_i2c_getdev(devidx++)) != NULL) {
-		if (!strcmp(echild->prom_node->name, "temperature"))
+		if (!strcmp(echild->prom_name, "temperature"))
 			attach_one_temp(echild, temp_index++);
-		if (!strcmp(echild->prom_node->name, "fan-control"))
+		if (!strcmp(echild->prom_name, "fan-control"))
 			attach_one_fan(echild, fan_index++);
 	}
-	if (temp_index != 0 && fan_index != 0) {
-		kenvctrld_task = kthread_run(kenvctrld, NULL, "kenvctrld");
-		if (IS_ERR(kenvctrld_task))
-			return PTR_ERR(kenvctrld_task);
-	}
-
-	return 0;
+	if (temp_index != 0 && fan_index != 0)
+		kernel_thread(kenvctrld, NULL, CLONE_FS | CLONE_FILES);
 }
 
 static void destroy_one_temp(struct bbc_cpu_temperature *tp)
@@ -601,7 +605,28 @@ void bbc_envctrl_cleanup(void)
 	struct bbc_cpu_temperature *tp;
 	struct bbc_fan_control *fp;
 
-	kthread_stop(kenvctrld_task);
+	if (kenvctrld_task != NULL) {
+		force_sig(SIGKILL, kenvctrld_task);
+		for (;;) {
+			struct task_struct *p;
+			int found = 0;
+
+			read_lock(&tasklist_lock);
+			for_each_task(p) {
+				if (p == kenvctrld_task) {
+					found = 1;
+					break;
+				}
+			}
+			read_unlock(&tasklist_lock);
+			if (!found)
+				break;
+			current->state = TASK_INTERRUPTIBLE;
+			schedule_timeout(HZ);
+			current->state = TASK_RUNNING;
+		}
+		kenvctrld_task = NULL;
+	}
 
 	tp = all_bbc_temps;
 	while (tp != NULL) {

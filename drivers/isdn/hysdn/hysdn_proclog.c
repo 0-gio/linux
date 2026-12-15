@@ -1,4 +1,4 @@
-/* $Id: hysdn_proclog.c,v 1.9.6.3 2001/09/23 22:24:54 kai Exp $
+/* $Id: hysdn_proclog.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * Linux driver for HYSDN cards, /proc/net filesystem log functions.
  *
@@ -10,7 +10,9 @@
  *
  */
 
+#define __NO_VERSION__
 #include <linux/module.h>
+#include <linux/version.h>
 #include <linux/poll.h>
 #include <linux/proc_fs.h>
 #include <linux/pci.h>
@@ -21,14 +23,12 @@
 /* the proc subdir for the interface is defined in the procconf module */
 extern struct proc_dir_entry *hysdn_proc_entry;
 
-static void put_log_buffer(hysdn_card * card, char *cp);
-
 /*************************************************/
 /* structure keeping ascii log for device output */
 /*************************************************/
 struct log_data {
 	struct log_data *next;
-	unsigned long usage_cnt;/* number of files still to work */
+	ulong usage_cnt;	/* number of files still to work */
 	void *proc_ctrl;	/* pointer to own control procdata structure */
 	char log_start[2];	/* log string start (final len aligned by size) */
 };
@@ -42,7 +42,7 @@ struct procdata {
 	struct log_data *log_head, *log_tail;	/* head and tail for queue */
 	int if_used;		/* open count for interface */
 	int volatile del_lock;	/* lock for delete operations */
-	unsigned char logtmp[LOG_MAX_LINELEN];
+	uchar logtmp[LOG_MAX_LINELEN];
 	wait_queue_head_t rd_queue;
 };
 
@@ -94,13 +94,12 @@ hysdn_addlog(hysdn_card * card, char *fmt,...)
 /* opened for read got the contents.        */
 /* Flushes buffers not longer in use.       */
 /********************************************/
-static void
+void
 put_log_buffer(hysdn_card * card, char *cp)
 {
 	struct log_data *ib;
 	struct procdata *pd = card->proclog;
-	int i;
-	unsigned long flags;
+	int i, flags;
 
 	if (!pd)
 		return;
@@ -116,7 +115,8 @@ put_log_buffer(hysdn_card * card, char *cp)
 	strcpy(ib->log_start, cp);	/* set output string */
 	ib->next = NULL;
 	ib->proc_ctrl = pd;	/* point to own control structure */
-	spin_lock_irqsave(&card->hysdn_lock, flags);
+	save_flags(flags);
+	cli();
 	ib->usage_cnt = pd->if_used;
 	if (!pd->log_head)
 		pd->log_head = ib;	/* new head */
@@ -124,7 +124,7 @@ put_log_buffer(hysdn_card * card, char *cp)
 		pd->log_tail->next = ib;	/* follows existing messages */
 	pd->log_tail = ib;	/* new tail */
 	i = pd->del_lock++;	/* get lock state */
-	spin_unlock_irqrestore(&card->hysdn_lock, flags);
+	restore_flags(flags);
 
 	/* delete old entrys */
 	if (!i)
@@ -150,13 +150,16 @@ put_log_buffer(hysdn_card * card, char *cp)
 /* write log file -> set log level bits */
 /****************************************/
 static ssize_t
-hysdn_log_write(struct file *file, const char __user *buf, size_t count, loff_t * off)
+hysdn_log_write(struct file *file, const char *buf, size_t count, loff_t * off)
 {
-	unsigned long u = 0;
+	ulong u = 0;
 	int found = 0;
-	unsigned char *cp, valbuf[128];
+	uchar *cp, valbuf[128];
 	long base = 10;
 	hysdn_card *card = (hysdn_card *) file->private_data;
+
+	if (&file->f_pos != off)	/* fs error check */
+		return (-ESPIPE);
 
 	if (count > (sizeof(valbuf) - 1))
 		count = sizeof(valbuf) - 1;	/* limit length */
@@ -200,11 +203,11 @@ hysdn_log_write(struct file *file, const char __user *buf, size_t count, loff_t 
 /* read log file */
 /******************/
 static ssize_t
-hysdn_log_read(struct file *file, char __user *buf, size_t count, loff_t * off)
+hysdn_log_read(struct file *file, char *buf, size_t count, loff_t * off)
 {
 	struct log_data *inf;
 	int len;
-	struct proc_dir_entry *pde = PDE(file->f_dentry->d_inode);
+	word ino;
 	struct procdata *pd = NULL;
 	hysdn_card *card;
 
@@ -213,10 +216,11 @@ hysdn_log_read(struct file *file, char __user *buf, size_t count, loff_t * off)
 			return (-EAGAIN);
 
 		/* sorry, but we need to search the card */
+		ino = file->f_dentry->d_inode->i_ino & 0xFFFF;	/* low-ino */
 		card = card_root;
 		while (card) {
 			pd = card->proclog;
-			if (pd->log == pde)
+			if (pd->log->low_ino == ino)
 				break;
 			card = card->next;	/* search next entry */
 		}
@@ -230,11 +234,11 @@ hysdn_log_read(struct file *file, char __user *buf, size_t count, loff_t * off)
 		return (0);
 
 	inf->usage_cnt--;	/* new usage count */
-	file->private_data = &inf->next;	/* next structure */
+	(struct log_data **) file->private_data = &inf->next;	/* next structure */
 	if ((len = strlen(inf->log_start)) <= count) {
 		if (copy_to_user(buf, inf->log_start, len))
 			return -EFAULT;
-		*off += len;
+		file->f_pos += len;
 		return (len);
 	}
 	return (0);
@@ -248,13 +252,13 @@ hysdn_log_open(struct inode *ino, struct file *filep)
 {
 	hysdn_card *card;
 	struct procdata *pd = NULL;
-	unsigned long flags;
+	ulong flags;
 
 	lock_kernel();
 	card = card_root;
 	while (card) {
 		pd = card->proclog;
-		if (pd->log == PDE(ino))
+		if (pd->log->low_ino == (ino->i_ino & 0xFFFF))
 			break;
 		card = card->next;	/* search next entry */
 	}
@@ -269,19 +273,20 @@ hysdn_log_open(struct inode *ino, struct file *filep)
 	} else if ((filep->f_mode & (FMODE_READ | FMODE_WRITE)) == FMODE_READ) {
 
 		/* read access -> log/debug read */
-		spin_lock_irqsave(&card->hysdn_lock, flags);
+		save_flags(flags);
+		cli();
 		pd->if_used++;
 		if (pd->log_head)
-			filep->private_data = &pd->log_tail->next;
+			(struct log_data **) filep->private_data = &(pd->log_tail->next);
 		else
-			filep->private_data = &pd->log_head;
-		spin_unlock_irqrestore(&card->hysdn_lock, flags);
+			(struct log_data **) filep->private_data = &(pd->log_head);
+		restore_flags(flags);
 	} else {		/* simultaneous read/write access forbidden ! */
 		unlock_kernel();
 		return (-EPERM);	/* no permission this time */
 	}
 	unlock_kernel();
-	return nonseekable_open(ino, filep);
+	return (0);
 }				/* hysdn_log_open */
 
 /*******************************************************************************/
@@ -297,9 +302,8 @@ hysdn_log_close(struct inode *ino, struct file *filep)
 	struct log_data *inf;
 	struct procdata *pd;
 	hysdn_card *card;
-	int retval = 0;
-	unsigned long flags;
-	spinlock_t hysdn_lock = SPIN_LOCK_UNLOCKED;
+	int flags, retval = 0;
+
 
 	lock_kernel();
 	if ((filep->f_mode & (FMODE_READ | FMODE_WRITE)) == FMODE_WRITE) {
@@ -309,7 +313,8 @@ hysdn_log_close(struct inode *ino, struct file *filep)
 		/* read access -> log/debug read, mark one further file as closed */
 
 		pd = NULL;
-		spin_lock_irqsave(&hysdn_lock, flags);
+		save_flags(flags);
+		cli();
 		inf = *((struct log_data **) filep->private_data);	/* get first log entry */
 		if (inf)
 			pd = (struct procdata *) inf->proc_ctrl;	/* still entries there */
@@ -318,7 +323,7 @@ hysdn_log_close(struct inode *ino, struct file *filep)
 			card = card_root;
 			while (card) {
 				pd = card->proclog;
-				if (pd->log == PDE(ino))
+				if (pd->log->low_ino == (ino->i_ino & 0xFFFF))
 					break;
 				card = card->next;	/* search next entry */
 			}
@@ -332,7 +337,7 @@ hysdn_log_close(struct inode *ino, struct file *filep)
 			inf->usage_cnt--;	/* decrement usage count for buffers */
 			inf = inf->next;
 		}
-		spin_unlock_irqrestore(&hysdn_lock, flags);
+		restore_flags(flags);
 
 		if (pd)
 			if (pd->if_used <= 0)	/* delete buffers if last file closed */
@@ -354,7 +359,7 @@ static unsigned int
 hysdn_log_poll(struct file *file, poll_table * wait)
 {
 	unsigned int mask = 0;
-	struct proc_dir_entry *pde = PDE(file->f_dentry->d_inode);
+	word ino;
 	hysdn_card *card;
 	struct procdata *pd = NULL;
 
@@ -362,10 +367,11 @@ hysdn_log_poll(struct file *file, poll_table * wait)
 		return (mask);	/* no polling for write supported */
 
 	/* we need to search the card */
+	ino = file->f_dentry->d_inode->i_ino & 0xFFFF;	/* low-ino */
 	card = card_root;
 	while (card) {
 		pd = card->proclog;
-		if (pd->log == pde)
+		if (pd->log->low_ino == ino)
 			break;
 		card = card->next;	/* search next entry */
 	}
@@ -385,12 +391,12 @@ hysdn_log_poll(struct file *file, poll_table * wait)
 /**************************************************/
 static struct file_operations log_fops =
 {
-	.llseek         = no_llseek,
-	.read           = hysdn_log_read,
-	.write          = hysdn_log_write,
-	.poll           = hysdn_log_poll,
-	.open           = hysdn_log_open,
-	.release        = hysdn_log_close,                                        
+	llseek:         no_llseek,
+	read:           hysdn_log_read,
+	write:          hysdn_log_write,
+	poll:           hysdn_log_poll,
+	open:           hysdn_log_open,
+	release:        hysdn_log_close,                                        
 };
 
 

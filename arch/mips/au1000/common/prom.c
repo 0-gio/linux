@@ -1,13 +1,14 @@
 /*
  *
  * BRIEF MODULE DESCRIPTION
- *    PROM library initialisation code, supports YAMON and U-Boot.
+ *    PROM library initialisation code, assuming a version of
+ *    pmon is the boot code.
  *
- * Copyright 2000, 2001, 2006 MontaVista Software Inc.
+ * Copyright 2000,2001 MontaVista Software Inc.
  * Author: MontaVista Software, Inc.
  *         	ppopov@mvista.com or source@mvista.com
  *
- * This file was derived from Carsten Langgaard's
+ * This file was derived from Carsten Langgaard's 
  * arch/mips/mips-boards/xx files.
  *
  * Carsten Langgaard, carstenl@mips.com
@@ -43,8 +44,15 @@
 
 /* #define DEBUG_CMDLINE */
 
+char arcs_cmdline[COMMAND_LINE_SIZE];
 extern int prom_argc;
 extern char **prom_argv, **prom_envp;
+
+typedef struct
+{
+    char *name;
+/*    char *val; */
+}t_env_var;
 
 
 char * prom_getcmdline(void)
@@ -68,8 +76,7 @@ void  prom_init_cmdline(void)
 	}
 	if (cp != &(arcs_cmdline[0])) /* get rid of trailing space */
 		--cp;
-	if (prom_argc > 1)
-		*cp = '\0';
+	*cp = '\0';
 
 }
 
@@ -78,34 +85,29 @@ char *prom_getenv(char *envname)
 {
 	/*
 	 * Return a pointer to the given environment variable.
-	 * YAMON uses "name", "value" pairs, while U-Boot uses "name=value".
+	 * Environment variables are stored in the form of "memsize=64".
 	 */
 
-	char **env = prom_envp;
-	int i = strlen(envname);
-	int yamon = (*env && strchr(*env, '=') == NULL);
+	t_env_var *env = (t_env_var *)prom_envp;
+	int i;
 
-	while (*env) {
-		if (yamon) {
-			if (strcmp(envname, *env++) == 0)
-				return *env;
-		} else {
-			if (strncmp(envname, *env, i) == 0 && (*env)[i] == '=')
-				return *env + i + 1;
+	i = strlen(envname);
+
+	while(env->name) {
+		if(strncmp(envname, env->name, i) == 0) {
+			return(env->name + strlen(envname) + 1);
 		}
 		env++;
 	}
-	return NULL;
+	return(NULL);
 }
 
 inline unsigned char str2hexnum(unsigned char c)
 {
 	if(c >= '0' && c <= '9')
-		return c - '0';
+	return c - '0';
 	if(c >= 'a' && c <= 'f')
-		return c - 'a' + 10;
-	if(c >= 'A' && c <= 'F')
-		return c - 'A' + 10;
+	return c - 'a' + 10;
 	return 0; /* foo */
 }
 
@@ -123,9 +125,10 @@ inline void str2eaddr(unsigned char *ea, unsigned char *str)
 		ea[i] = num;
 	}
 }
-
+ 
 int get_ethernet_addr(char *ethernet_addr)
 {
+	int i;
         char *ethaddr_str;
 
         ethaddr_str = prom_getenv("ethaddr");
@@ -136,24 +139,15 @@ int get_ethernet_addr(char *ethernet_addr)
 	str2eaddr(ethernet_addr, ethaddr_str);
 
 #if 0
-	{
-		int i;
-
 	printk("get_ethernet_addr: ");
 	for (i=0; i<5; i++)
 		printk("%02x:", (unsigned char)*(ethernet_addr+i));
 	printk("%02x\n", *(ethernet_addr+i));
-	}
 #endif
 
 	return 0;
 }
 
-unsigned long __init prom_free_prom_memory(void)
-{
-	return 0;
-}
-
+void prom_free_prom_memory (void) {}
 EXPORT_SYMBOL(prom_getcmdline);
 EXPORT_SYMBOL(get_ethernet_addr);
-EXPORT_SYMBOL(str2eaddr);

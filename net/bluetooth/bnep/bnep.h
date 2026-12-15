@@ -17,15 +17,16 @@
 */
 
 /*
- * $Id: bnep.h,v 1.5 2002/08/04 21:23:58 maxk Exp $
+ * $Id: bnep2.h,v 1.9 2002/07/14 07:09:19 maxk Exp $
  */
 
 #ifndef _BNEP_H
 #define _BNEP_H
 
 #include <linux/types.h>
-#include <linux/crc32.h>
 #include <net/bluetooth/bluetooth.h>
+
+#include "crc32.h"
 
 // Limits
 #define BNEP_MAX_PROTO_FILTERS     5
@@ -139,7 +140,7 @@ struct bnep_conninfo {
 
 struct bnep_connlist_req {
 	__u32  cnum;
-	struct bnep_conninfo __user *ci;
+	struct bnep_conninfo *ci;
 };
 
 struct bnep_proto_filter {
@@ -168,17 +169,17 @@ struct bnep_session {
 	u64    mc_filter;
 	
 	struct socket    *sock;
-	struct net_device *dev;
+	struct net_device dev;
 	struct net_device_stats stats;
 };
 
-void bnep_net_setup(struct net_device *dev);
+int bnep_net_init(struct net_device *dev);
 int bnep_sock_init(void);
 int bnep_sock_cleanup(void);
 
 static inline int bnep_mc_hash(__u8 *addr)
 {
-        return (crc32_be(~0, addr, ETH_ALEN) >> 26);
+        return (bnep_crc32(~0, addr, ETH_ALEN) >> 26);
 }
 
 #endif

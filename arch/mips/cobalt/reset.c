@@ -1,58 +1,55 @@
 /*
- * Cobalt Reset operations
- *
- * This file is subject to the terms and conditions of the GNU General Public
- * License.  See the file "COPYING" in the main directory of this archive
- * for more details.
- *
- * Copyright (C) 1995, 1996, 1997 by Ralf Baechle
- * Copyright (C) 2001 by Liam Davies (ldavies@agile.tv)
+ *  Reset a Cobalt Qube.
  */
+#include <linux/config.h>
 #include <linux/sched.h>
 #include <linux/mm.h>
-#include <asm/cacheflush.h>
 #include <asm/io.h>
+#include <asm/pgtable.h>
 #include <asm/processor.h>
 #include <asm/reboot.h>
 #include <asm/system.h>
 #include <asm/mipsregs.h>
-#include <asm/mach-cobalt/cobalt.h>
-
-void cobalt_machine_halt(void)
-{
-	int state, last, diff;
-	unsigned long mark;
-
-	/*
-	 * turn off bar on Qube, flash power off LED on RaQ (0.5Hz)
-	 *
-	 * restart if ENTER and SELECT are pressed
-	 */
-
-	last = COBALT_KEY_PORT;
-
-	for (state = 0;;) {
-
-		state ^= COBALT_LED_POWER_OFF;
-		COBALT_LED_PORT = state;
-
-		diff = COBALT_KEY_PORT ^ last;
-		last ^= diff;
-
-		if((diff & (COBALT_KEY_ENTER | COBALT_KEY_SELECT)) && !(~last & (COBALT_KEY_ENTER | COBALT_KEY_SELECT)))
-			COBALT_LED_PORT = COBALT_LED_RESET;
-
-		for (mark = jiffies; jiffies - mark < HZ;)
-			;
-	}
-}
 
 void cobalt_machine_restart(char *command)
 {
-	COBALT_LED_PORT = COBALT_LED_RESET;
+	*(volatile char *)0xbc000000 = 0x0f;
 
-	/* we should never get here */
-	cobalt_machine_halt();
+       /*
+        * Ouch, we're still alive ... This time we take the silver bullet ...
+        * ... and find that we leave the hardware in a state in which the
+        * kernel in the flush locks up somewhen during of after the PCI
+        * detection stuff.
+        */
+       	set_cp0_status(ST0_BEV | ST0_ERL);
+       	set_cp0_config(CONF_CM_UNCACHED);
+       	flush_cache_all();
+       	write_32bit_cp0_register(CP0_WIRED, 0);
+       	__asm__ __volatile__(
+        	"jr\t%0"
+               	:
+               	: "r" (0xbfc00000));
+}
+
+extern int led_state;
+#define kLED            0xBC000000
+#define LEDSet(x)       (*(volatile unsigned char *) kLED) = ((unsigned char)x)
+
+void cobalt_machine_halt(void)
+{
+      	int mark;
+
+       	// Blink our cute little LED (number 3)...
+       	while (1) {
+               	led_state = led_state | ( 1 << 3 );
+               	LEDSet(led_state);
+               	mark = jiffies;
+               	while (jiffies<(mark+HZ));
+               	led_state = led_state & ~( 1 << 3 );
+               	LEDSet(led_state);
+               	mark = jiffies;
+               	while (jiffies<(mark+HZ));
+       	}
 }
 
 /*
@@ -60,6 +57,6 @@ void cobalt_machine_restart(char *command)
  */
 void cobalt_machine_power_off(void)
 {
-	printk("You can switch the machine off now.\n");
-	cobalt_machine_halt();
+       	printk("You can switch the machine off now.\n");
+       	cobalt_machine_halt();
 }

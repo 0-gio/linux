@@ -2,30 +2,16 @@
  * linux/kernel/capability.c
  *
  * Copyright (C) 1997  Andrew Main <zefram@fysh.org>
- *
  * Integrated into 2.1.97+,  Andrew G. Morgan <morgan@transmeta.com>
- * 30 May 2002:	Cleanup, Robert M. Love <rml@tech9.net>
  */ 
 
-#include <linux/capability.h>
 #include <linux/mm.h>
-#include <linux/module.h>
-#include <linux/security.h>
-#include <linux/syscalls.h>
-#include <linux/grsecurity.h>
 #include <asm/uaccess.h>
 
-unsigned securebits = SECUREBITS_DEFAULT; /* systemwide security settings */
 kernel_cap_t cap_bset = CAP_INIT_EFF_SET;
 
-EXPORT_SYMBOL(securebits);
-EXPORT_SYMBOL(cap_bset);
-
-/*
- * This lock protects task->cap_* for all tasks including current.
- * Locking rule: acquire this prior to tasklist_lock.
- */
-static DEFINE_SPINLOCK(task_capability_lock);
+/* Note: never hold tasklist_lock while spinning for this one */
+spinlock_t task_capability_lock = SPIN_LOCK_UNLOCKED;
 
 /*
  * For sys_getproccap() and sys_setproccap(), any of the three
@@ -33,155 +19,126 @@ static DEFINE_SPINLOCK(task_capability_lock);
  * uninteresting and/or not to be changed.
  */
 
-/**
- * sys_capget - get the capabilities of a given process.
- * @header: pointer to struct that contains capability version and
- *	target pid data
- * @dataptr: pointer to struct that contains the effective, permitted,
- *	and inheritable capabilities that are returned
- *
- * Returns 0 on success and < 0 on error.
- */
 asmlinkage long sys_capget(cap_user_header_t header, cap_user_data_t dataptr)
 {
-     int ret = 0;
-     pid_t pid;
+     int error, pid;
      __u32 version;
      struct task_struct *target;
      struct __user_cap_data_struct data;
 
      if (get_user(version, &header->version))
 	     return -EFAULT;
-
+	     
+     error = -EINVAL; 
      if (version != _LINUX_CAPABILITY_VERSION) {
-	     if (put_user(_LINUX_CAPABILITY_VERSION, &header->version))
-		     return -EFAULT; 
-             return -EINVAL;
+             version = _LINUX_CAPABILITY_VERSION;
+	     if (put_user(version, &header->version))
+		     error = -EFAULT; 
+             return error;
      }
 
      if (get_user(pid, &header->pid))
-	     return -EFAULT;
+	     return -EFAULT; 
 
      if (pid < 0) 
              return -EINVAL;
 
+     error = 0;
+
      spin_lock(&task_capability_lock);
-     read_lock(&tasklist_lock); 
 
      if (pid && pid != current->pid) {
-	     target = find_task_by_pid(pid);
-	     if (!target) {
-	          ret = -ESRCH;
-	          goto out;
-	     }
-     } else
-	     target = current;
+	     read_lock(&tasklist_lock); 
+             target = find_task_by_pid(pid);  /* identify target of query */
+             if (!target) 
+                     error = -ESRCH;
+     } else {
+             target = current;
+     }
 
-     ret = security_capget(target, &data.effective, &data.inheritable, &data.permitted);
+     if (!error) { 
+	     data.permitted = cap_t(target->cap_permitted);
+	     data.inheritable = cap_t(target->cap_inheritable); 
+	     data.effective = cap_t(target->cap_effective);
+     }
 
-out:
-     read_unlock(&tasklist_lock); 
+     if (target != current)
+	     read_unlock(&tasklist_lock); 
      spin_unlock(&task_capability_lock);
 
-     if (!ret && copy_to_user(dataptr, &data, sizeof data))
-          return -EFAULT; 
+     if (!error) {
+	     if (copy_to_user(dataptr, &data, sizeof data))
+		     return -EFAULT; 
+     }
 
-     return ret;
+     return error;
 }
 
-/*
- * cap_set_pg - set capabilities for all processes in a given process
- * group.  We call this holding task_capability_lock and tasklist_lock.
- */
-static inline int cap_set_pg(int pgrp, kernel_cap_t *effective,
-			      kernel_cap_t *inheritable,
-			      kernel_cap_t *permitted)
+/* set capabilities for all processes in a given process group */
+
+static void cap_set_pg(int pgrp,
+                    kernel_cap_t *effective,
+                    kernel_cap_t *inheritable,
+                    kernel_cap_t *permitted)
 {
-	struct task_struct *g, *target;
-	int ret = -EPERM;
-	int found = 0;
+     struct task_struct *target;
 
-	do_each_task_pid(pgrp, PIDTYPE_PGID, g) {
-		target = g;
-		while_each_thread(g, target) {
-			if (!security_capset_check(target, effective,
-							inheritable,
-							permitted)) {
-				security_capset_set(target, effective,
-							inheritable,
-							permitted);
-				ret = 0;
-			}
-			found = 1;
-		}
-	} while_each_task_pid(pgrp, PIDTYPE_PGID, g);
-
-	if (!found)
-	     ret = 0;
-	return ret;
-}
-
-/*
- * cap_set_all - set capabilities for all processes other than init
- * and self.  We call this holding task_capability_lock and tasklist_lock.
- */
-static inline int cap_set_all(kernel_cap_t *effective,
-			       kernel_cap_t *inheritable,
-			       kernel_cap_t *permitted)
-{
-     struct task_struct *g, *target;
-     int ret = -EPERM;
-     int found = 0;
-
-     do_each_thread(g, target) {
-             if (target == current || is_init(target))
+     /* FIXME: do we need to have a write lock here..? */
+     read_lock(&tasklist_lock);
+     for_each_task(target) {
+             if (target->pgrp != pgrp)
                      continue;
-             found = 1;
-	     if (security_capset_check(target, effective, inheritable,
-						permitted))
-		     continue;
-	     ret = 0;
-	     security_capset_set(target, effective, inheritable, permitted);
-     } while_each_thread(g, target);
-
-     if (!found)
-	     ret = 0;
-     return ret;
+             target->cap_effective   = *effective;
+             target->cap_inheritable = *inheritable;
+             target->cap_permitted   = *permitted;
+     }
+     read_unlock(&tasklist_lock);
 }
 
-/**
- * sys_capset - set capabilities for a process or a group of processes
- * @header: pointer to struct that contains capability version and
- *	target pid data
- * @data: pointer to struct that contains the effective, permitted,
- *	and inheritable capabilities
- *
- * Set capabilities for a given process, all processes, or all
- * processes in a given process group.
- *
+/* set capabilities for all processes other than 1 and self */
+
+static void cap_set_all(kernel_cap_t *effective,
+                     kernel_cap_t *inheritable,
+                     kernel_cap_t *permitted)
+{
+     struct task_struct *target;
+
+     /* FIXME: do we need to have a write lock here..? */
+     read_lock(&tasklist_lock);
+     /* ALL means everyone other than self or 'init' */
+     for_each_task(target) {
+             if (target == current || target->pid == 1)
+                     continue;
+             target->cap_effective   = *effective;
+             target->cap_inheritable = *inheritable;
+             target->cap_permitted   = *permitted;
+     }
+     read_unlock(&tasklist_lock);
+}
+
+/*
  * The restrictions on setting capabilities are specified as:
  *
  * [pid is for the 'target' task.  'current' is the calling task.]
  *
- * I: any raised capabilities must be a subset of the (old current) permitted
+ * I: any raised capabilities must be a subset of the (old current) Permitted
  * P: any raised capabilities must be a subset of the (old current) permitted
- * E: must be set to a subset of (new target) permitted
- *
- * Returns 0 on success and < 0 on error.
+ * E: must be set to a subset of (new target) Permitted
  */
+
 asmlinkage long sys_capset(cap_user_header_t header, const cap_user_data_t data)
 {
      kernel_cap_t inheritable, permitted, effective;
      __u32 version;
      struct task_struct *target;
-     int ret;
-     pid_t pid;
+     int error, pid;
 
      if (get_user(version, &header->version))
 	     return -EFAULT; 
 
      if (version != _LINUX_CAPABILITY_VERSION) {
-	     if (put_user(_LINUX_CAPABILITY_VERSION, &header->version))
+             version = _LINUX_CAPABILITY_VERSION;
+	     if (put_user(version, &header->version))
 		     return -EFAULT; 
              return -EINVAL;
      }
@@ -189,7 +146,7 @@ asmlinkage long sys_capset(cap_user_header_t header, const cap_user_data_t data)
      if (get_user(pid, &header->pid))
 	     return -EFAULT; 
 
-     if (pid && pid != current->pid && !capable(CAP_SETPCAP))
+     if (pid && !capable(CAP_SETPCAP))
              return -EPERM;
 
      if (copy_from_user(&effective, &data->effective, sizeof(effective)) ||
@@ -197,68 +154,63 @@ asmlinkage long sys_capset(cap_user_header_t header, const cap_user_data_t data)
 	 copy_from_user(&permitted, &data->permitted, sizeof(permitted)))
 	     return -EFAULT; 
 
+     error = -EPERM;
      spin_lock(&task_capability_lock);
-     read_lock(&tasklist_lock);
 
      if (pid > 0 && pid != current->pid) {
-          target = find_task_by_pid(pid);
-          if (!target) {
-               ret = -ESRCH;
-               goto out;
-          }
-     } else
-               target = current;
+             read_lock(&tasklist_lock);
+             target = find_task_by_pid(pid);  /* identify target of query */
+             if (!target) {
+                     error = -ESRCH;
+		     goto out;
+	     }
+     } else {
+             target = current;
+     }
 
-     ret = 0;
+
+     /* verify restrictions on target's new Inheritable set */
+     if (!cap_issubset(inheritable,
+                       cap_combine(target->cap_inheritable,
+                                   current->cap_permitted))) {
+             goto out;
+     }
+
+     /* verify restrictions on target's new Permitted set */
+     if (!cap_issubset(permitted,
+                       cap_combine(target->cap_permitted,
+                                   current->cap_permitted))) {
+             goto out;
+     }
+
+     /* verify the _new_Effective_ is a subset of the _new_Permitted_ */
+     if (!cap_issubset(effective, permitted)) {
+             goto out;
+     }
 
      /* having verified that the proposed changes are legal,
            we now put them into effect. */
+     error = 0;
+
      if (pid < 0) {
              if (pid == -1)  /* all procs other than current and init */
-                     ret = cap_set_all(&effective, &inheritable, &permitted);
+                     cap_set_all(&effective, &inheritable, &permitted);
 
              else            /* all procs in process group */
-                     ret = cap_set_pg(-pid, &effective, &inheritable,
-		     					&permitted);
+                     cap_set_pg(-pid, &effective, &inheritable, &permitted);
+             goto spin_out;
      } else {
-	     ret = security_capset_check(target, &effective, &inheritable,
-	     						&permitted);
-	     if (!ret)
-		     security_capset_set(target, &effective, &inheritable,
-		     					&permitted);
+             /* FIXME: do we need to have a write lock here..? */
+             target->cap_effective   = effective;
+             target->cap_inheritable = inheritable;
+             target->cap_permitted   = permitted;
      }
 
 out:
-     read_unlock(&tasklist_lock);
+     if (target != current) {
+             read_unlock(&tasklist_lock);
+     }
+spin_out:
      spin_unlock(&task_capability_lock);
-
-     return ret;
+     return error;
 }
-
-extern int gr_task_is_capable(struct task_struct *task, const int cap);
-extern int gr_is_capable_nolog(const int cap);
-
-int __capable(struct task_struct *t, int cap)
-{
-	if ((security_capable(t, cap) == 0) && gr_task_is_capable(t, cap)) {
-		t->flags |= PF_SUPERPRIV;
-		return 1;
-	}
-	return 0;
-}
-int capable_nolog(int cap)
-{
-	if ((security_capable(current, cap) == 0) && gr_is_capable_nolog(cap)) {
-		current->flags |= PF_SUPERPRIV;
-		return 1;
-	}
-	return 0;
-}
-EXPORT_SYMBOL(__capable);
-
-int capable(int cap)
-{
-	return __capable(current, cap);
-}
-EXPORT_SYMBOL(capable);
-EXPORT_SYMBOL(capable_nolog);

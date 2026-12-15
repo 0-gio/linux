@@ -24,43 +24,43 @@
 /*
  * RFCOMM sockets.
  *
- * $Id: sock.c,v 1.24 2002/10/03 01:00:34 maxk Exp $
+ * $Id: sock.c,v 1.30 2002/10/18 20:12:12 maxk Exp $
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
+#include <linux/major.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/poll.h>
 #include <linux/fcntl.h>
 #include <linux/init.h>
+#include <linux/skbuff.h>
 #include <linux/interrupt.h>
 #include <linux/socket.h>
 #include <linux/skbuff.h>
 #include <linux/list.h>
-#include <linux/device.h>
 #include <net/sock.h>
 
 #include <asm/system.h>
 #include <asm/uaccess.h>
 
 #include <net/bluetooth/bluetooth.h>
-#include <net/bluetooth/hci_core.h>
-#include <net/bluetooth/l2cap.h>
 #include <net/bluetooth/rfcomm.h>
 
-#ifndef CONFIG_BT_RFCOMM_DEBUG
+#ifndef CONFIG_BLUEZ_RFCOMM_DEBUG
 #undef  BT_DBG
 #define BT_DBG(D...)
 #endif
 
-static const struct proto_ops rfcomm_sock_ops;
+static struct proto_ops rfcomm_sock_ops;
 
-static struct bt_sock_list rfcomm_sk_list = {
-	.lock = RW_LOCK_UNLOCKED
+static struct bluez_sock_list rfcomm_sk_list = {
+	lock: RW_LOCK_UNLOCKED
 };
 
 static void rfcomm_sock_close(struct sock *sk);
@@ -76,11 +76,11 @@ static void rfcomm_sk_data_ready(struct rfcomm_dlc *d, struct sk_buff *skb)
 	if (!sk)
 		return;
 
-	atomic_add(skb->len, &sk->sk_rmem_alloc);
-	skb_queue_tail(&sk->sk_receive_queue, skb);
-	sk->sk_data_ready(sk, skb->len);
+	atomic_add(skb->len, &sk->rmem_alloc);
+	skb_queue_tail(&sk->receive_queue, skb);
+	sk->data_ready(sk, skb->len);
 
-	if (atomic_read(&sk->sk_rmem_alloc) >= sk->sk_rcvbuf)
+	if (atomic_read(&sk->rmem_alloc) >= sk->rcvbuf)
 		rfcomm_dlc_throttle(d);
 }
 
@@ -95,47 +95,32 @@ static void rfcomm_sk_state_change(struct rfcomm_dlc *d, int err)
 	bh_lock_sock(sk);
 
 	if (err)
-		sk->sk_err = err;
+		sk->err = err;
+	sk->state = d->state;
 
-	sk->sk_state = d->state;
-
-	parent = bt_sk(sk)->parent;
-	if (parent) {
-		if (d->state == BT_CLOSED) {
-			sock_set_flag(sk, SOCK_ZAPPED);
-			bt_accept_unlink(sk);
-		}
-		parent->sk_data_ready(parent, 0);
-	} else {
+	parent = bluez_pi(sk)->parent;
+	if (!parent) {
 		if (d->state == BT_CONNECTED)
-			rfcomm_session_getaddr(d->session, &bt_sk(sk)->src, NULL);
-		sk->sk_state_change(sk);
-	}
+			rfcomm_session_getaddr(d->session, &bluez_pi(sk)->src, NULL);
+		sk->state_change(sk);
+	} else
+		parent->data_ready(parent, 0);
 
 	bh_unlock_sock(sk);
-
-	if (parent && sock_flag(sk, SOCK_ZAPPED)) {
-		/* We have to drop DLC lock here, otherwise
-		 * rfcomm_sock_destruct() will dead lock. */
-		rfcomm_dlc_unlock(d);
-		rfcomm_sock_kill(sk);
-		rfcomm_dlc_lock(d);
-	}
 }
 
 /* ---- Socket functions ---- */
 static struct sock *__rfcomm_get_sock_by_addr(u8 channel, bdaddr_t *src)
 {
-	struct sock *sk = NULL;
-	struct hlist_node *node;
+	struct sock *sk;
 
-	sk_for_each(sk, node, &rfcomm_sk_list.head) {
+	for (sk = rfcomm_sk_list.head; sk; sk = sk->next) {
 		if (rfcomm_pi(sk)->channel == channel && 
-				!bacmp(&bt_sk(sk)->src, src))
+				!bacmp(&bluez_pi(sk)->src, src))
 			break;
 	}
 
-	return node ? sk : NULL;
+	return sk;
 }
 
 /* Find socket with channel and source bdaddr.
@@ -143,24 +128,23 @@ static struct sock *__rfcomm_get_sock_by_addr(u8 channel, bdaddr_t *src)
  */
 static struct sock *__rfcomm_get_sock_by_channel(int state, u8 channel, bdaddr_t *src)
 {
-	struct sock *sk = NULL, *sk1 = NULL;
-	struct hlist_node *node;
+	struct sock *sk, *sk1 = NULL;
 
-	sk_for_each(sk, node, &rfcomm_sk_list.head) {
-		if (state && sk->sk_state != state)
+	for (sk = rfcomm_sk_list.head; sk; sk = sk->next) {
+		if (state && sk->state != state)
 			continue;
 
 		if (rfcomm_pi(sk)->channel == channel) {
 			/* Exact match. */
-			if (!bacmp(&bt_sk(sk)->src, src))
+			if (!bacmp(&bluez_pi(sk)->src, src))
 				break;
 
 			/* Closest match */
-			if (!bacmp(&bt_sk(sk)->src, BDADDR_ANY))
+			if (!bacmp(&bluez_pi(sk)->src, BDADDR_ANY))
 				sk1 = sk;
 		}
 	}
-	return node ? sk : sk1;
+	return sk ? sk : sk1;
 }
 
 /* Find socket with given address (channel, src).
@@ -181,18 +165,20 @@ static void rfcomm_sock_destruct(struct sock *sk)
 
 	BT_DBG("sk %p dlc %p", sk, d);
 
-	skb_queue_purge(&sk->sk_receive_queue);
-	skb_queue_purge(&sk->sk_write_queue);
+	skb_queue_purge(&sk->receive_queue);
+	skb_queue_purge(&sk->write_queue);
 
 	rfcomm_dlc_lock(d);
 	rfcomm_pi(sk)->dlc = NULL;
-
+	
 	/* Detach DLC if it's owned by this socket */
 	if (d->owner == sk)
 		d->owner = NULL;
 	rfcomm_dlc_unlock(d);
 
 	rfcomm_dlc_put(d);
+
+	MOD_DEC_USE_COUNT;
 }
 
 static void rfcomm_sock_cleanup_listen(struct sock *parent)
@@ -202,13 +188,13 @@ static void rfcomm_sock_cleanup_listen(struct sock *parent)
 	BT_DBG("parent %p", parent);
 
 	/* Close not yet accepted dlcs */
-	while ((sk = bt_accept_dequeue(parent, NULL))) {
+	while ((sk = bluez_accept_dequeue(parent, NULL))) {
 		rfcomm_sock_close(sk);
 		rfcomm_sock_kill(sk);
 	}
 
-	parent->sk_state  = BT_CLOSED;
-	sock_set_flag(parent, SOCK_ZAPPED);
+	parent->state  = BT_CLOSED;
+	parent->zapped = 1;
 }
 
 /* Kill socket (only if zapped and orphan)
@@ -216,14 +202,14 @@ static void rfcomm_sock_cleanup_listen(struct sock *parent)
  */
 static void rfcomm_sock_kill(struct sock *sk)
 {
-	if (!sock_flag(sk, SOCK_ZAPPED) || sk->sk_socket)
+	if (!sk->zapped || sk->socket)
 		return;
 
-	BT_DBG("sk %p state %d refcnt %d", sk, sk->sk_state, atomic_read(&sk->sk_refcnt));
+	BT_DBG("sk %p state %d refcnt %d", sk, sk->state, atomic_read(&sk->refcnt));
 
 	/* Kill poor orphan */
-	bt_sock_unlink(&rfcomm_sk_list, sk);
-	sock_set_flag(sk, SOCK_DEAD);
+	bluez_sock_unlink(&rfcomm_sk_list, sk);
+	sk->dead = 1;
 	sock_put(sk);
 }
 
@@ -231,9 +217,9 @@ static void __rfcomm_sock_close(struct sock *sk)
 {
 	struct rfcomm_dlc *d = rfcomm_pi(sk)->dlc;
 
-	BT_DBG("sk %p state %d socket %p", sk, sk->sk_state, sk->sk_socket);
+	BT_DBG("sk %p state %d socket %p", sk, sk->state, sk->socket);
 
-	switch (sk->sk_state) {
+	switch (sk->state) {
 	case BT_LISTEN:
 		rfcomm_sock_cleanup_listen(sk);
 		break;
@@ -245,7 +231,7 @@ static void __rfcomm_sock_close(struct sock *sk)
 		rfcomm_dlc_close(d, 0);
 
 	default:
-		sock_set_flag(sk, SOCK_ZAPPED);
+		sk->zapped = 1;
 		break;
 	}
 }
@@ -262,64 +248,50 @@ static void rfcomm_sock_close(struct sock *sk)
 
 static void rfcomm_sock_init(struct sock *sk, struct sock *parent)
 {
-	struct rfcomm_pinfo *pi = rfcomm_pi(sk);
-
 	BT_DBG("sk %p", sk);
 
-	if (parent) {
-		sk->sk_type = parent->sk_type;
-		pi->link_mode = rfcomm_pi(parent)->link_mode;
-	} else {
-		pi->link_mode = 0;
-	}
-
-	pi->dlc->link_mode = pi->link_mode;
+	if (parent) 
+		sk->type = parent->type;
 }
 
-static struct proto rfcomm_proto = {
-	.name		= "RFCOMM",
-	.owner		= THIS_MODULE,
-	.obj_size	= sizeof(struct rfcomm_pinfo)
-};
-
-static struct sock *rfcomm_sock_alloc(struct socket *sock, int proto, gfp_t prio)
+static struct sock *rfcomm_sock_alloc(struct socket *sock, int proto, int prio)
 {
 	struct rfcomm_dlc *d;
 	struct sock *sk;
 
-	sk = sk_alloc(PF_BLUETOOTH, prio, &rfcomm_proto, 1);
+	sk = sk_alloc(PF_BLUETOOTH, prio, 1);
 	if (!sk)
 		return NULL;
-
-	sock_init_data(sock, sk);
-	INIT_LIST_HEAD(&bt_sk(sk)->accept_q);
 
 	d = rfcomm_dlc_alloc(prio);
 	if (!d) {
 		sk_free(sk);
 		return NULL;
 	}
-
 	d->data_ready   = rfcomm_sk_data_ready;
 	d->state_change = rfcomm_sk_state_change;
 
 	rfcomm_pi(sk)->dlc = d;
 	d->owner = sk;
 
-	sk->sk_destruct = rfcomm_sock_destruct;
-	sk->sk_sndtimeo = RFCOMM_CONN_TIMEOUT;
+	bluez_sock_init(sock, sk);
 
-	sk->sk_sndbuf   = RFCOMM_MAX_CREDITS * RFCOMM_DEFAULT_MTU * 10;
-	sk->sk_rcvbuf   = RFCOMM_MAX_CREDITS * RFCOMM_DEFAULT_MTU * 10;
+	sk->zapped   = 0;
 
-	sock_reset_flag(sk, SOCK_ZAPPED);
+	sk->destruct = rfcomm_sock_destruct;
+	sk->sndtimeo = RFCOMM_CONN_TIMEOUT;
 
-	sk->sk_protocol = proto;
-	sk->sk_state	= BT_OPEN;
+	sk->sndbuf   = RFCOMM_MAX_CREDITS * RFCOMM_DEFAULT_MTU * 10;
+	sk->rcvbuf   = RFCOMM_MAX_CREDITS * RFCOMM_DEFAULT_MTU * 10;
 
-	bt_sock_link(&rfcomm_sk_list, sk);
+	sk->protocol = proto;
+	sk->state    = BT_OPEN;
+
+	bluez_sock_link(&rfcomm_sk_list, sk);
 
 	BT_DBG("sk %p", sk);
+
+	MOD_INC_USE_COUNT;
 	return sk;
 }
 
@@ -336,8 +308,7 @@ static int rfcomm_sock_create(struct socket *sock, int protocol)
 
 	sock->ops = &rfcomm_sock_ops;
 
-	sk = rfcomm_sock_alloc(sock, protocol, GFP_ATOMIC);
-	if (!sk)
+	if (!(sk = rfcomm_sock_alloc(sock, protocol, GFP_KERNEL)))
 		return -ENOMEM;
 
 	rfcomm_sock_init(sk, NULL);
@@ -357,13 +328,8 @@ static int rfcomm_sock_bind(struct socket *sock, struct sockaddr *addr, int addr
 
 	lock_sock(sk);
 
-	if (sk->sk_state != BT_OPEN) {
+	if (sk->state != BT_OPEN) {
 		err = -EBADFD;
-		goto done;
-	}
-
-	if (sk->sk_type != SOCK_STREAM) {
-		err = -EINVAL;
 		goto done;
 	}
 
@@ -373,9 +339,9 @@ static int rfcomm_sock_bind(struct socket *sock, struct sockaddr *addr, int addr
 		err = -EADDRINUSE;
 	} else {
 		/* Save source address */
-		bacpy(&bt_sk(sk)->src, &sa->rc_bdaddr);
+		bacpy(&bluez_pi(sk)->src, &sa->rc_bdaddr);
 		rfcomm_pi(sk)->channel = sa->rc_channel;
-		sk->sk_state = BT_BOUND;
+		sk->state = BT_BOUND;
 	}
 
 	write_unlock_bh(&rfcomm_sk_list.lock);
@@ -397,33 +363,28 @@ static int rfcomm_sock_connect(struct socket *sock, struct sockaddr *addr, int a
 	if (addr->sa_family != AF_BLUETOOTH || alen < sizeof(struct sockaddr_rc))
 		return -EINVAL;
 
+	if (sk->state != BT_OPEN && sk->state != BT_BOUND)
+		return -EBADFD;
+
+	if (sk->type != SOCK_STREAM)
+		return -EINVAL;
+
 	lock_sock(sk);
 
-	if (sk->sk_state != BT_OPEN && sk->sk_state != BT_BOUND) {
-		err = -EBADFD;
-		goto done;
-	}
-
-	if (sk->sk_type != SOCK_STREAM) {
-		err = -EINVAL;
-		goto done;
-	}
-
-	sk->sk_state = BT_CONNECT;
-	bacpy(&bt_sk(sk)->dst, &sa->rc_bdaddr);
+	sk->state = BT_CONNECT;
+	bacpy(&bluez_pi(sk)->dst, &sa->rc_bdaddr);
 	rfcomm_pi(sk)->channel = sa->rc_channel;
-
-	err = rfcomm_dlc_open(d, &bt_sk(sk)->src, &sa->rc_bdaddr, sa->rc_channel);
+	
+	err = rfcomm_dlc_open(d, &bluez_pi(sk)->src, &sa->rc_bdaddr, sa->rc_channel);
 	if (!err)
-		err = bt_sock_wait_state(sk, BT_CONNECTED,
+		err = bluez_sock_wait_state(sk, BT_CONNECTED,
 				sock_sndtimeo(sk, flags & O_NONBLOCK));
 
-done:
 	release_sock(sk);
 	return err;
 }
 
-static int rfcomm_sock_listen(struct socket *sock, int backlog)
+int rfcomm_sock_listen(struct socket *sock, int backlog)
 {
 	struct sock *sk = sock->sk;
 	int err = 0;
@@ -432,47 +393,21 @@ static int rfcomm_sock_listen(struct socket *sock, int backlog)
 
 	lock_sock(sk);
 
-	if (sk->sk_state != BT_BOUND) {
+	if (sk->state != BT_BOUND) {
 		err = -EBADFD;
 		goto done;
 	}
 
-	if (sk->sk_type != SOCK_STREAM) {
-		err = -EINVAL;
-		goto done;
-	}
-
-	if (!rfcomm_pi(sk)->channel) {
-		bdaddr_t *src = &bt_sk(sk)->src;
-		u8 channel;
-
-		err = -EINVAL;
-
-		write_lock_bh(&rfcomm_sk_list.lock);
-
-		for (channel = 1; channel < 31; channel++)
-			if (!__rfcomm_get_sock_by_addr(channel, src)) {
-				rfcomm_pi(sk)->channel = channel;
-				err = 0;
-				break;
-			}
-
-		write_unlock_bh(&rfcomm_sk_list.lock);
-
-		if (err < 0)
-			goto done;
-	}
-
-	sk->sk_max_ack_backlog = backlog;
-	sk->sk_ack_backlog = 0;
-	sk->sk_state = BT_LISTEN;
+	sk->max_ack_backlog = backlog;
+	sk->ack_backlog = 0;
+	sk->state = BT_LISTEN;
 
 done:
 	release_sock(sk);
 	return err;
 }
 
-static int rfcomm_sock_accept(struct socket *sock, struct socket *newsock, int flags)
+int rfcomm_sock_accept(struct socket *sock, struct socket *newsock, int flags)
 {
 	DECLARE_WAITQUEUE(wait, current);
 	struct sock *sk = sock->sk, *nsk;
@@ -481,13 +416,8 @@ static int rfcomm_sock_accept(struct socket *sock, struct socket *newsock, int f
 
 	lock_sock(sk);
 
-	if (sk->sk_state != BT_LISTEN) {
+	if (sk->state != BT_LISTEN) {
 		err = -EBADFD;
-		goto done;
-	}
-
-	if (sk->sk_type != SOCK_STREAM) {
-		err = -EINVAL;
 		goto done;
 	}
 
@@ -496,8 +426,8 @@ static int rfcomm_sock_accept(struct socket *sock, struct socket *newsock, int f
 	BT_DBG("sk %p timeo %ld", sk, timeo);
 
 	/* Wait for an incoming connection. (wake-one). */
-	add_wait_queue_exclusive(sk->sk_sleep, &wait);
-	while (!(nsk = bt_accept_dequeue(sk, newsock))) {
+	add_wait_queue_exclusive(sk->sleep, &wait);
+	while (!(nsk = bluez_accept_dequeue(sk, newsock))) {
 		set_current_state(TASK_INTERRUPTIBLE);
 		if (!timeo) {
 			err = -EAGAIN;
@@ -508,7 +438,7 @@ static int rfcomm_sock_accept(struct socket *sock, struct socket *newsock, int f
 		timeo = schedule_timeout(timeo);
 		lock_sock(sk);
 
-		if (sk->sk_state != BT_LISTEN) {
+		if (sk->state != BT_LISTEN) {
 			err = -EBADFD;
 			break;
 		}
@@ -519,7 +449,7 @@ static int rfcomm_sock_accept(struct socket *sock, struct socket *newsock, int f
 		}
 	}
 	set_current_state(TASK_RUNNING);
-	remove_wait_queue(sk->sk_sleep, &wait);
+	remove_wait_queue(sk->sleep, &wait);
 
 	if (err)
 		goto done;
@@ -543,27 +473,27 @@ static int rfcomm_sock_getname(struct socket *sock, struct sockaddr *addr, int *
 	sa->rc_family  = AF_BLUETOOTH;
 	sa->rc_channel = rfcomm_pi(sk)->channel;
 	if (peer)
-		bacpy(&sa->rc_bdaddr, &bt_sk(sk)->dst);
+		bacpy(&sa->rc_bdaddr, &bluez_pi(sk)->dst);
 	else
-		bacpy(&sa->rc_bdaddr, &bt_sk(sk)->src);
+		bacpy(&sa->rc_bdaddr, &bluez_pi(sk)->src);
 
 	*len = sizeof(struct sockaddr_rc);
 	return 0;
 }
 
-static int rfcomm_sock_sendmsg(struct kiocb *iocb, struct socket *sock,
-			       struct msghdr *msg, size_t len)
+static int rfcomm_sock_sendmsg(struct socket *sock, struct msghdr *msg, int len,
+			       struct scm_cookie *scm)
 {
 	struct sock *sk = sock->sk;
 	struct rfcomm_dlc *d = rfcomm_pi(sk)->dlc;
 	struct sk_buff *skb;
-	int err;
+	int err, size;
 	int sent = 0;
 
 	if (msg->msg_flags & MSG_OOB)
 		return -EOPNOTSUPP;
 
-	if (sk->sk_shutdown & SEND_SHUTDOWN)
+	if (sk->shutdown & SEND_SHUTDOWN)
 		return -EPIPE;
 
 	BT_DBG("sock %p, sk %p", sock, sk);
@@ -571,7 +501,7 @@ static int rfcomm_sock_sendmsg(struct kiocb *iocb, struct socket *sock,
 	lock_sock(sk);
 
 	while (len) {
-		size_t size = min_t(size_t, len, d->mtu);
+		size = min_t(uint, len, d->mtu);
 		
 		skb = sock_alloc_send_skb(sk, size + RFCOMM_SKB_RESERVE,
 				msg->msg_flags & MSG_DONTWAIT, &err);
@@ -605,35 +535,31 @@ static long rfcomm_sock_data_wait(struct sock *sk, long timeo)
 {
 	DECLARE_WAITQUEUE(wait, current);
 
-	add_wait_queue(sk->sk_sleep, &wait);
+	add_wait_queue(sk->sleep, &wait);
 	for (;;) {
 		set_current_state(TASK_INTERRUPTIBLE);
 
-		if (!skb_queue_empty(&sk->sk_receive_queue) ||
-		    sk->sk_err ||
-		    (sk->sk_shutdown & RCV_SHUTDOWN) ||
-		    signal_pending(current) ||
-		    !timeo)
+		if (skb_queue_len(&sk->receive_queue) || sk->err || (sk->shutdown & RCV_SHUTDOWN) ||
+				signal_pending(current) || !timeo)
 			break;
 
-		set_bit(SOCK_ASYNC_WAITDATA, &sk->sk_socket->flags);
+		set_bit(SOCK_ASYNC_WAITDATA, &sk->socket->flags);
 		release_sock(sk);
 		timeo = schedule_timeout(timeo);
 		lock_sock(sk);
-		clear_bit(SOCK_ASYNC_WAITDATA, &sk->sk_socket->flags);
+		clear_bit(SOCK_ASYNC_WAITDATA, &sk->socket->flags);
 	}
 
 	__set_current_state(TASK_RUNNING);
-	remove_wait_queue(sk->sk_sleep, &wait);
+	remove_wait_queue(sk->sleep, &wait);
 	return timeo;
 }
 
-static int rfcomm_sock_recvmsg(struct kiocb *iocb, struct socket *sock,
-			       struct msghdr *msg, size_t size, int flags)
+static int rfcomm_sock_recvmsg(struct socket *sock, struct msghdr *msg, int size,
+			       int flags, struct scm_cookie *scm)
 {
 	struct sock *sk = sock->sk;
-	int err = 0;
-	size_t target, copied = 0;
+	int target, err = 0, copied = 0;
 	long timeo;
 
 	if (flags & MSG_OOB)
@@ -652,14 +578,14 @@ static int rfcomm_sock_recvmsg(struct kiocb *iocb, struct socket *sock,
 		struct sk_buff *skb;
 		int chunk;
 
-		skb = skb_dequeue(&sk->sk_receive_queue);
+		skb = skb_dequeue(&sk->receive_queue);
 		if (!skb) {
 			if (copied >= target)
 				break;
 
 			if ((err = sock_error(sk)) != 0)
 				break;
-			if (sk->sk_shutdown & RCV_SHUTDOWN)
+			if (sk->shutdown & RCV_SHUTDOWN)
 				break;
 
 			err = -EAGAIN;
@@ -677,7 +603,7 @@ static int rfcomm_sock_recvmsg(struct kiocb *iocb, struct socket *sock,
 
 		chunk = min_t(unsigned int, skb->len, size);
 		if (memcpy_toiovec(msg->msg_iov, skb->data, chunk)) {
-			skb_queue_head(&sk->sk_receive_queue, skb);
+			skb_queue_head(&sk->receive_queue, skb);
 			if (!copied)
 				copied = -EFAULT;
 			break;
@@ -686,65 +612,53 @@ static int rfcomm_sock_recvmsg(struct kiocb *iocb, struct socket *sock,
 		size   -= chunk;
 
 		if (!(flags & MSG_PEEK)) {
-			atomic_sub(chunk, &sk->sk_rmem_alloc);
+			atomic_sub(chunk, &sk->rmem_alloc);
 
 			skb_pull(skb, chunk);
 			if (skb->len) {
-				skb_queue_head(&sk->sk_receive_queue, skb);
+				skb_queue_head(&sk->receive_queue, skb);
 				break;
 			}
 			kfree_skb(skb);
 
 		} else {
 			/* put message back and return */
-			skb_queue_head(&sk->sk_receive_queue, skb);
+			skb_queue_head(&sk->receive_queue, skb);
 			break;
 		}
 	} while (size);
 
 out:
-	if (atomic_read(&sk->sk_rmem_alloc) <= (sk->sk_rcvbuf >> 2))
+	if (atomic_read(&sk->rmem_alloc) <= (sk->rcvbuf >> 2))
 		rfcomm_dlc_unthrottle(rfcomm_pi(sk)->dlc);
 
 	release_sock(sk);
 	return copied ? : err;
 }
 
-static int rfcomm_sock_setsockopt(struct socket *sock, int level, int optname, char __user *optval, int optlen)
+static int rfcomm_sock_setsockopt(struct socket *sock, int level, int optname, char *optval, int optlen)
 {
 	struct sock *sk = sock->sk;
 	int err = 0;
-	u32 opt;
 
 	BT_DBG("sk %p", sk);
 
 	lock_sock(sk);
 
 	switch (optname) {
-	case RFCOMM_LM:
-		if (get_user(opt, (u32 __user *) optval)) {
-			err = -EFAULT;
-			break;
-		}
-
-		rfcomm_pi(sk)->link_mode = opt;
-		break;
-
 	default:
 		err = -ENOPROTOOPT;
 		break;
-	}
+	};
 
 	release_sock(sk);
 	return err;
 }
 
-static int rfcomm_sock_getsockopt(struct socket *sock, int level, int optname, char __user *optval, int __user *optlen)
+static int rfcomm_sock_getsockopt(struct socket *sock, int level, int optname, char *optval, int *optlen)
 {
 	struct sock *sk = sock->sk;
-	struct sock *l2cap_sk;
-	struct rfcomm_conninfo cinfo;
-	int len, err = 0;
+	int len, err = 0; 
 
 	BT_DBG("sk %p", sk);
 
@@ -754,32 +668,10 @@ static int rfcomm_sock_getsockopt(struct socket *sock, int level, int optname, c
 	lock_sock(sk);
 
 	switch (optname) {
-	case RFCOMM_LM:
-		if (put_user(rfcomm_pi(sk)->link_mode, (u32 __user *) optval))
-			err = -EFAULT;
-		break;
-
-	case RFCOMM_CONNINFO:
-		if (sk->sk_state != BT_CONNECTED) {
-			err = -ENOTCONN;
-			break;
-		}
-
-		l2cap_sk = rfcomm_pi(sk)->dlc->session->sock->sk;
-
-		cinfo.hci_handle = l2cap_pi(l2cap_sk)->conn->hcon->handle;
-		memcpy(cinfo.dev_class, l2cap_pi(l2cap_sk)->conn->hcon->dev_class, 3);
-
-		len = min_t(unsigned int, len, sizeof(cinfo));
-		if (copy_to_user(optval, (char *) &cinfo, len))
-			err = -EFAULT;
-
-		break;
-
 	default:
 		err = -ENOPROTOOPT;
 		break;
-	}
+	};
 
 	release_sock(sk);
 	return err;
@@ -792,13 +684,14 @@ static int rfcomm_sock_ioctl(struct socket *sock, unsigned int cmd, unsigned lon
 
 	lock_sock(sk);
 
-#ifdef CONFIG_BT_RFCOMM_TTY
-	err = rfcomm_dev_ioctl(sk, cmd, (void __user *)arg);
+#ifdef CONFIG_BLUEZ_RFCOMM_TTY
+	err = rfcomm_dev_ioctl(sk, cmd, arg);
 #else
 	err = -EOPNOTSUPP;
 #endif
 
 	release_sock(sk);
+
 	return err;
 }
 
@@ -812,12 +705,12 @@ static int rfcomm_sock_shutdown(struct socket *sock, int how)
 	if (!sk) return 0;
 
 	lock_sock(sk);
-	if (!sk->sk_shutdown) {
-		sk->sk_shutdown = SHUTDOWN_MASK;
+	if (!sk->shutdown) {
+		sk->shutdown = SHUTDOWN_MASK;
 		__rfcomm_sock_close(sk);
 
-		if (sock_flag(sk, SOCK_LINGER) && sk->sk_lingertime)
-			err = bt_sock_wait_state(sk, BT_CLOSED, sk->sk_lingertime);
+		if (sk->linger)
+			err = bluez_sock_wait_state(sk, BT_CLOSED, sk->lingertime);
 	}
 	release_sock(sk);
 	return err;
@@ -826,7 +719,7 @@ static int rfcomm_sock_shutdown(struct socket *sock, int how)
 static int rfcomm_sock_release(struct socket *sock)
 {
 	struct sock *sk = sock->sk;
-	int err;
+	int err = 0;
 
 	BT_DBG("sock %p, sk %p", sock, sk);
 
@@ -854,14 +747,14 @@ int rfcomm_connect_ind(struct rfcomm_session *s, u8 channel, struct rfcomm_dlc *
 
 	rfcomm_session_getaddr(s, &src, &dst);
 
-	/* Check if we have socket listening on channel */
+	/* Check if we have socket listening on this channel */
 	parent = rfcomm_get_sock_by_channel(BT_LISTEN, channel, &src);
 	if (!parent)
 		return 0;
 
 	/* Check for backlog size */
-	if (sk_acceptq_is_full(parent)) {
-		BT_DBG("backlog full %d", parent->sk_ack_backlog); 
+	if (parent->ack_backlog > parent->max_ack_backlog) {
+		BT_DBG("backlog full %d", parent->ack_backlog); 
 		goto done;
 	}
 
@@ -870,12 +763,12 @@ int rfcomm_connect_ind(struct rfcomm_session *s, u8 channel, struct rfcomm_dlc *
 		goto done;
 
 	rfcomm_sock_init(sk, parent);
-	bacpy(&bt_sk(sk)->src, &src);
-	bacpy(&bt_sk(sk)->dst, &dst);
+	bacpy(&bluez_pi(sk)->src, &src);
+	bacpy(&bluez_pi(sk)->dst, &dst);
 	rfcomm_pi(sk)->channel = channel;
 
-	sk->sk_state = BT_CONFIG;
-	bt_accept_enqueue(parent, sk);
+	sk->state = BT_CONFIG;
+	bluez_accept_enqueue(parent, sk);
 
 	/* Accept connection and return socket DLC */
 	*d = rfcomm_pi(sk)->dlc;
@@ -886,84 +779,69 @@ done:
 	return result;
 }
 
-static ssize_t rfcomm_sock_sysfs_show(struct class *dev, char *buf)
+/* ---- Proc fs support ---- */
+int rfcomm_sock_dump(char *buf)
 {
+	struct bluez_sock_list *list = &rfcomm_sk_list;
+	struct rfcomm_pinfo *pi;
 	struct sock *sk;
-	struct hlist_node *node;
-	char *str = buf;
+	char *ptr = buf;
 
-	read_lock_bh(&rfcomm_sk_list.lock);
+	write_lock_bh(&list->lock);
 
-	sk_for_each(sk, node, &rfcomm_sk_list.head) {
-		str += sprintf(str, "%s %s %d %d\n",
-				batostr(&bt_sk(sk)->src), batostr(&bt_sk(sk)->dst),
-				sk->sk_state, rfcomm_pi(sk)->channel);
+	for (sk = list->head; sk; sk = sk->next) {
+		pi = rfcomm_pi(sk);
+		ptr += sprintf(ptr, "sk  %s %s %d %d\n",
+				batostr(&bluez_pi(sk)->src), batostr(&bluez_pi(sk)->dst),
+				sk->state, rfcomm_pi(sk)->channel);
 	}
 
-	read_unlock_bh(&rfcomm_sk_list.lock);
+	write_unlock_bh(&list->lock);
 
-	return (str - buf);
+	return ptr - buf;
 }
 
-static CLASS_ATTR(rfcomm, S_IRUGO, rfcomm_sock_sysfs_show, NULL);
-
-static const struct proto_ops rfcomm_sock_ops = {
-	.family		= PF_BLUETOOTH,
-	.owner		= THIS_MODULE,
-	.release	= rfcomm_sock_release,
-	.bind		= rfcomm_sock_bind,
-	.connect	= rfcomm_sock_connect,
-	.listen		= rfcomm_sock_listen,
-	.accept		= rfcomm_sock_accept,
-	.getname	= rfcomm_sock_getname,
-	.sendmsg	= rfcomm_sock_sendmsg,
-	.recvmsg	= rfcomm_sock_recvmsg,
-	.shutdown	= rfcomm_sock_shutdown,
-	.setsockopt	= rfcomm_sock_setsockopt,
-	.getsockopt	= rfcomm_sock_getsockopt,
-	.ioctl		= rfcomm_sock_ioctl,
-	.poll		= bt_sock_poll,
-	.socketpair	= sock_no_socketpair,
-	.mmap		= sock_no_mmap
+static struct proto_ops rfcomm_sock_ops = {
+	family:		PF_BLUETOOTH,
+	release:	rfcomm_sock_release,
+	bind:		rfcomm_sock_bind,
+	connect:	rfcomm_sock_connect,
+	listen:		rfcomm_sock_listen,
+	accept:		rfcomm_sock_accept,
+	getname:	rfcomm_sock_getname,
+	sendmsg:	rfcomm_sock_sendmsg,
+	recvmsg:	rfcomm_sock_recvmsg,
+	shutdown:	rfcomm_sock_shutdown,
+	setsockopt:	rfcomm_sock_setsockopt,
+	getsockopt:	rfcomm_sock_getsockopt,
+	ioctl:		rfcomm_sock_ioctl,
+	poll:		bluez_sock_poll,
+	socketpair:	sock_no_socketpair,
+	mmap:		sock_no_mmap
 };
 
 static struct net_proto_family rfcomm_sock_family_ops = {
-	.family		= PF_BLUETOOTH,
-	.owner		= THIS_MODULE,
-	.create		= rfcomm_sock_create
+	family:		PF_BLUETOOTH,
+	create:		rfcomm_sock_create
 };
 
-int __init rfcomm_init_sockets(void)
+int rfcomm_init_sockets(void)
 {
 	int err;
 
-	err = proto_register(&rfcomm_proto, 0);
-	if (err < 0)
+	if ((err = bluez_sock_register(BTPROTO_RFCOMM, &rfcomm_sock_family_ops))) {
+		BT_ERR("Can't register RFCOMM socket layer");
 		return err;
-
-	err = bt_sock_register(BTPROTO_RFCOMM, &rfcomm_sock_family_ops);
-	if (err < 0)
-		goto error;
-
-	if (class_create_file(bt_class, &class_attr_rfcomm) < 0)
-		BT_ERR("Failed to create RFCOMM info file");
-
-	BT_INFO("RFCOMM socket layer initialized");
+	}
 
 	return 0;
-
-error:
-	BT_ERR("RFCOMM socket layer registration failed");
-	proto_unregister(&rfcomm_proto);
-	return err;
 }
 
-void __exit rfcomm_cleanup_sockets(void)
+void rfcomm_cleanup_sockets(void)
 {
-	class_remove_file(bt_class, &class_attr_rfcomm);
+	int err;
 
-	if (bt_sock_unregister(BTPROTO_RFCOMM) < 0)
-		BT_ERR("RFCOMM socket layer unregistration failed");
-
-	proto_unregister(&rfcomm_proto);
+	/* Unregister socket, protocol and notifier */
+	if ((err = bluez_sock_unregister(BTPROTO_RFCOMM)))
+		BT_ERR("Can't unregister RFCOMM socket layer %d", err);
 }

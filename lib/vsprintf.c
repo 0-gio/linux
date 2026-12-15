@@ -12,18 +12,14 @@
 /* 
  * Fri Jul 13 2001 Crutcher Dunnavant <crutcher+kernel@datastacks.com>
  * - changed to provide snprintf and vsnprintf functions
- * So Feb  1 16:51:32 CET 2004 Juergen Quade <quade@hsnr.de>
- * - scnprintf and vscnprintf
  */
 
 #include <stdarg.h>
-#include <linux/module.h>
 #include <linux/types.h>
 #include <linux/string.h>
 #include <linux/ctype.h>
 #include <linux/kernel.h>
 
-#include <asm/page.h>		/* for PAGE_SIZE */
 #include <asm/div64.h>
 
 /**
@@ -41,14 +37,11 @@ unsigned long simple_strtoul(const char *cp,char **endp,unsigned int base)
 		if (*cp == '0') {
 			base = 8;
 			cp++;
-			if ((toupper(*cp) == 'X') && isxdigit(cp[1])) {
+			if ((*cp == 'x') && isxdigit(cp[1])) {
 				cp++;
 				base = 16;
 			}
 		}
-	} else if (base == 16) {
-		if (cp[0] == '0' && toupper(cp[1]) == 'X')
-			cp += 2;
 	}
 	while (isxdigit(*cp) &&
 	       (value = isdigit(*cp) ? *cp-'0' : toupper(*cp)-'A'+10) < base) {
@@ -59,8 +52,6 @@ unsigned long simple_strtoul(const char *cp,char **endp,unsigned int base)
 		*endp = (char *)cp;
 	return result;
 }
-
-EXPORT_SYMBOL(simple_strtoul);
 
 /**
  * simple_strtol - convert a string to a signed long
@@ -74,8 +65,6 @@ long simple_strtol(const char *cp,char **endp,unsigned int base)
 		return -simple_strtoul(cp+1,endp,base);
 	return simple_strtoul(cp,endp,base);
 }
-
-EXPORT_SYMBOL(simple_strtol);
 
 /**
  * simple_strtoull - convert a string to an unsigned long long
@@ -92,14 +81,11 @@ unsigned long long simple_strtoull(const char *cp,char **endp,unsigned int base)
 		if (*cp == '0') {
 			base = 8;
 			cp++;
-			if ((toupper(*cp) == 'X') && isxdigit(cp[1])) {
+			if ((*cp == 'x') && isxdigit(cp[1])) {
 				cp++;
 				base = 16;
 			}
 		}
-	} else if (base == 16) {
-		if (cp[0] == '0' && toupper(cp[1]) == 'X')
-			cp += 2;
 	}
 	while (isxdigit(*cp) && (value = isdigit(*cp) ? *cp-'0' : (islower(*cp)
 	    ? toupper(*cp) : *cp)-'A'+10) < base) {
@@ -110,8 +96,6 @@ unsigned long long simple_strtoull(const char *cp,char **endp,unsigned int base)
 		*endp = (char *)cp;
 	return result;
 }
-
-EXPORT_SYMBOL(simple_strtoull);
 
 /**
  * simple_strtoll - convert a string to a signed long long
@@ -142,27 +126,26 @@ static int skip_atoi(const char **s)
 #define LEFT	16		/* left justified */
 #define SPECIAL	32		/* 0x */
 #define LARGE	64		/* use 'ABCDEF' instead of 'abcdef' */
-#define DOPPELPUNKT	128		/* nur bei %:<n><m>B */
 
-static char * number(char * buf, char * end, unsigned long long num, int base, int size, int precision, int type)
+static char * number(char * buf, char * end, long long num, int base, int size, int precision, int type)
 {
 	char c,sign,tmp[66];
 	const char *digits;
-	static const char small_digits[] = "0123456789abcdefghijklmnopqrstuvwxyz";
-	static const char large_digits[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+	const char small_digits[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+	const char large_digits[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 	int i;
 
 	digits = (type & LARGE) ? large_digits : small_digits;
 	if (type & LEFT)
 		type &= ~ZEROPAD;
 	if (base < 2 || base > 36)
-		return NULL;
+		return 0;
 	c = (type & ZEROPAD) ? '0' : ' ';
 	sign = 0;
 	if (type & SIGN) {
-		if ((signed long long) num < 0) {
+		if (num < 0) {
 			sign = '-';
-			num = - (signed long long) num;
+			num = -num;
 			size--;
 		} else if (type & PLUS) {
 			sign = '+';
@@ -188,49 +171,49 @@ static char * number(char * buf, char * end, unsigned long long num, int base, i
 	size -= precision;
 	if (!(type&(ZEROPAD+LEFT))) {
 		while(size-->0) {
-			if (buf < end)
+			if (buf <= end)
 				*buf = ' ';
 			++buf;
 		}
 	}
 	if (sign) {
-		if (buf < end)
+		if (buf <= end)
 			*buf = sign;
 		++buf;
 	}
 	if (type & SPECIAL) {
 		if (base==8) {
-			if (buf < end)
+			if (buf <= end)
 				*buf = '0';
 			++buf;
 		} else if (base==16) {
-			if (buf < end)
+			if (buf <= end)
 				*buf = '0';
 			++buf;
-			if (buf < end)
+			if (buf <= end)
 				*buf = digits[33];
 			++buf;
 		}
 	}
 	if (!(type & LEFT)) {
 		while (size-- > 0) {
-			if (buf < end)
+			if (buf <= end)
 				*buf = c;
 			++buf;
 		}
 	}
 	while (i < precision--) {
-		if (buf < end)
+		if (buf <= end)
 			*buf = '0';
 		++buf;
 	}
 	while (i-- > 0) {
-		if (buf < end)
+		if (buf <= end)
 			*buf = tmp[i];
 		++buf;
 	}
 	while (size-- > 0) {
-		if (buf < end)
+		if (buf <= end)
 			*buf = ' ';
 		++buf;
 	}
@@ -238,22 +221,14 @@ static char * number(char * buf, char * end, unsigned long long num, int base, i
 }
 
 /**
- * vsnprintf - Format a string and place it in a buffer
- * @buf: The buffer to place the result into
- * @size: The size of the buffer, including the trailing null space
- * @fmt: The format string to use
- * @args: Arguments for the format string
- *
- * The return value is the number of characters which would
- * be generated for the given input, excluding the trailing
- * '\0', as per ISO C99. If you want to have the exact
- * number of characters written into @buf as return value
- * (not including the trailing '\0'), use vscnprintf. If the
- * return is greater than or equal to @size, the resulting
- * string is truncated.
- *
- * Call this function if you are already dealing with a va_list.
- * You probably want snprintf instead.
+* vsnprintf - Format a string and place it in a buffer
+* @buf: The buffer to place the result into
+* @size: The size of the buffer, including the trailing null space
+* @fmt: The format string to use
+* @args: Arguments for the format string
+*
+* Call this function if you are already dealing with a va_list.
+* You probably want snprintf instead.
  */
 int vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
 {
@@ -271,30 +246,18 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
 	int qualifier;		/* 'h', 'l', or 'L' for integer fields */
 				/* 'z' support added 23/7/1999 S.H.    */
 				/* 'z' changed to 'Z' --davidm 1/25/99 */
-				/* 't' added for ptrdiff_t */
-
-	/* Reject out-of-range values early.  Large positive sizes are
-	   used for unknown buffer sizes. */
-	if (unlikely((int) size < 0)) {
-		/* There can be only one.. */
-		static int warn = 1;
-		WARN_ON(warn);
-		warn = 0;
-		return 0;
-	}
 
 	str = buf;
-	end = buf + size;
+	end = buf + size - 1;
 
-	/* Make sure end is always >= buf */
-	if (end < buf) {
-		end = ((void *)-1);
-		size = end - buf;
+	if (end < buf - 1) {
+		end = ((void *) -1);
+		size = end - buf + 1;
 	}
 
 	for (; *fmt ; ++fmt) {
 		if (*fmt != '%') {
-			if (str < end)
+			if (str <= end)
 				*str = *fmt;
 			++str;
 			continue;
@@ -310,7 +273,6 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
 				case ' ': flags |= SPACE; goto repeat;
 				case '#': flags |= SPECIAL; goto repeat;
 				case '0': flags |= ZEROPAD; goto repeat;
-				case ':': flags |= DOPPELPUNKT; goto repeat;
 			}
 
 		/* get field width */
@@ -344,8 +306,7 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
 
 		/* get the conversion qualifier */
 		qualifier = -1;
-		if (*fmt == 'h' || *fmt == 'l' || *fmt == 'L' ||
-		    *fmt =='Z' || *fmt == 'z' || *fmt == 't') {
+		if (*fmt == 'h' || *fmt == 'l' || *fmt == 'L' || *fmt =='Z') {
 			qualifier = *fmt;
 			++fmt;
 			if (qualifier == 'l' && *fmt == 'l') {
@@ -358,82 +319,20 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
 		base = 10;
 
 		switch (*fmt) {
-            case 'B':  /*--- format %[-+#:]<field_width>.<precision>B ---*/
-                {
-                    unsigned char *ptr = va_arg(args, unsigned char *);
-                    unsigned int once = 1;
-                    if(field_width <= 0)
-                        field_width = 0;
-                    if(precision <= 0)
-                        precision = 1;
-
-                    if(flags & LEFT) {
-                        if(field_width > precision) {
-                            ptr += field_width - precision;
-                        } else {
-                            field_width = 0;
-                        }
-                    } 
-                    while(field_width) {
-                        if((str + 7) >= end) {
-                            if((str + 3) >= end) {
-                                break;
-                            }
-					        *str++ = '.';
-					        *str++ = '.';
-					        *str++ = '.';
-					        *str++ = '.';
-                            break;
-                        }
-                        if(once == 1) {
-                            once = 0;
-                        } else {
-                            if(flags & DOPPELPUNKT) {
-                                *str++ = ':';
-                            } else if(flags & SPACE) {
-                                *str++ = ' ';
-                            }
-                        }
-                        if(flags & SPECIAL) {
-                            *str++ = '0';
-                            *str++ = 'x';
-                        }
-                        if(flags & PLUS) {
-                            signed int i;
-                            for(i = 0 ; (i < precision) && (field_width) && ((str + 7) < end) ; i++, field_width--) {
-                                *str++ = ((ptr[i] >> 4) & 0x0F) > 9 ? ((ptr[i] >> 4) & 0x0F) + 'A' - 10 : ((ptr[i] >> 4) & 0x0F) + '0';
-                                *str++ = ((ptr[i] >> 0) & 0x0F) > 9 ? ((ptr[i] >> 0) & 0x0F) + 'A' - 10 : ((ptr[i] >> 0) & 0x0F) + '0';
-                            }
-                        } else {
-                            signed int i;
-                            for(i = precision - 1 ; (i >= 0) && (field_width) && ((str + 7) < end) ; i--, field_width--) {
-                                *str++ = ((ptr[i] >> 4) & 0x0F) > 9 ? ((ptr[i] >> 4) & 0x0F) + 'A' - 10 : ((ptr[i] >> 4) & 0x0F) + '0';
-                                *str++ = ((ptr[i] >> 0) & 0x0F) > 9 ? ((ptr[i] >> 0) & 0x0F) + 'A' - 10 : ((ptr[i] >> 0) & 0x0F) + '0';
-                            }
-                        }
-                        if(flags & LEFT) {
-                            ptr -= precision;
-                        } else {
-                            ptr += precision;
-                        }
-                    }
-                }
-                continue;
-
-            case 'c':
+			case 'c':
 				if (!(flags & LEFT)) {
 					while (--field_width > 0) {
-						if (str < end)
+						if (str <= end)
 							*str = ' ';
 						++str;
 					}
 				}
 				c = (unsigned char) va_arg(args, int);
-				if (str < end)
+				if (str <= end)
 					*str = c;
 				++str;
 				while (--field_width > 0) {
-					if (str < end)
+					if (str <= end)
 						*str = ' ';
 					++str;
 				}
@@ -441,25 +340,25 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
 
 			case 's':
 				s = va_arg(args, char *);
-				if ((unsigned long)s < PAGE_SIZE)
+				if (!s)
 					s = "<NULL>";
 
 				len = strnlen(s, precision);
 
 				if (!(flags & LEFT)) {
 					while (len < field_width--) {
-						if (str < end)
+						if (str <= end)
 							*str = ' ';
 						++str;
 					}
 				}
 				for (i = 0; i < len; ++i) {
-					if (str < end)
+					if (str <= end)
 						*str = *s;
 					++str; ++s;
 				}
 				while (len < field_width--) {
-					if (str < end)
+					if (str <= end)
 						*str = ' ';
 					++str;
 				}
@@ -482,7 +381,7 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
 				if (qualifier == 'l') {
 					long * ip = va_arg(args, long *);
 					*ip = (str - buf);
-				} else if (qualifier == 'Z' || qualifier == 'z') {
+				} else if (qualifier == 'Z') {
 					size_t * ip = va_arg(args, size_t *);
 					*ip = (str - buf);
 				} else {
@@ -492,7 +391,7 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
 				continue;
 
 			case '%':
-				if (str < end)
+				if (str <= end)
 					*str = '%';
 				++str;
 				continue;
@@ -515,11 +414,11 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
 				break;
 
 			default:
-				if (str < end)
+				if (str <= end)
 					*str = '%';
 				++str;
 				if (*fmt) {
-					if (str < end)
+					if (str <= end)
 						*str = *fmt;
 					++str;
 				} else {
@@ -533,10 +432,8 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
 			num = va_arg(args, unsigned long);
 			if (flags & SIGN)
 				num = (signed long) num;
-		} else if (qualifier == 'Z' || qualifier == 'z') {
+		} else if (qualifier == 'Z') {
 			num = va_arg(args, size_t);
-		} else if (qualifier == 't') {
-			num = va_arg(args, ptrdiff_t);
 		} else if (qualifier == 'h') {
 			num = (unsigned short) va_arg(args, int);
 			if (flags & SIGN)
@@ -549,41 +446,16 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
 		str = number(str, end, num, base,
 				field_width, precision, flags);
 	}
-	if (size > 0) {
-		if (str < end)
-			*str = '\0';
-		else
-			end[-1] = '\0';
-	}
-	/* the trailing null byte doesn't count towards the total */
+	if (str <= end)
+		*str = '\0';
+	else if (size > 0)
+		/* don't write out a null byte if the buf size is zero */
+		*end = '\0';
+	/* the trailing null byte doesn't count towards the total
+	* ++str;
+	*/
 	return str-buf;
 }
-
-EXPORT_SYMBOL(vsnprintf);
-
-/**
- * vscnprintf - Format a string and place it in a buffer
- * @buf: The buffer to place the result into
- * @size: The size of the buffer, including the trailing null space
- * @fmt: The format string to use
- * @args: Arguments for the format string
- *
- * The return value is the number of characters which have been written into
- * the @buf not including the trailing '\0'. If @size is <= 0 the function
- * returns 0.
- *
- * Call this function if you are already dealing with a va_list.
- * You probably want scnprintf instead.
- */
-int vscnprintf(char *buf, size_t size, const char *fmt, va_list args)
-{
-	int i;
-
-	i=vsnprintf(buf,size,fmt,args);
-	return (i >= size) ? (size - 1) : i;
-}
-
-EXPORT_SYMBOL(vscnprintf);
 
 /**
  * snprintf - Format a string and place it in a buffer
@@ -591,11 +463,6 @@ EXPORT_SYMBOL(vscnprintf);
  * @size: The size of the buffer, including the trailing null space
  * @fmt: The format string to use
  * @...: Arguments for the format string
- *
- * The return value is the number of characters which would be
- * generated for the given input, excluding the trailing null,
- * as per ISO C99.  If the return is greater than or equal to
- * @size, the resulting string is truncated.
  */
 int snprintf(char * buf, size_t size, const char *fmt, ...)
 {
@@ -608,61 +475,26 @@ int snprintf(char * buf, size_t size, const char *fmt, ...)
 	return i;
 }
 
-EXPORT_SYMBOL(snprintf);
-
-/**
- * scnprintf - Format a string and place it in a buffer
- * @buf: The buffer to place the result into
- * @size: The size of the buffer, including the trailing null space
- * @fmt: The format string to use
- * @...: Arguments for the format string
- *
- * The return value is the number of characters written into @buf not including
- * the trailing '\0'. If @size is <= 0 the function returns 0. If the return is
- * greater than or equal to @size, the resulting string is truncated.
- */
-
-int scnprintf(char * buf, size_t size, const char *fmt, ...)
-{
-	va_list args;
-	int i;
-
-	va_start(args, fmt);
-	i = vsnprintf(buf, size, fmt, args);
-	va_end(args);
-	return (i >= size) ? (size - 1) : i;
-}
-EXPORT_SYMBOL(scnprintf);
-
 /**
  * vsprintf - Format a string and place it in a buffer
  * @buf: The buffer to place the result into
  * @fmt: The format string to use
  * @args: Arguments for the format string
  *
- * The function returns the number of characters written
- * into @buf. Use vsnprintf or vscnprintf in order to avoid
- * buffer overflows.
- *
  * Call this function if you are already dealing with a va_list.
  * You probably want sprintf instead.
  */
 int vsprintf(char *buf, const char *fmt, va_list args)
 {
-	return vsnprintf(buf, INT_MAX, fmt, args);
+	return vsnprintf(buf, 0xFFFFFFFFUL, fmt, args);
 }
 
-EXPORT_SYMBOL(vsprintf);
 
 /**
  * sprintf - Format a string and place it in a buffer
  * @buf: The buffer to place the result into
  * @fmt: The format string to use
  * @...: Arguments for the format string
- *
- * The function returns the number of characters written
- * into @buf. Use snprintf or scnprintf in order to avoid
- * buffer overflows.
  */
 int sprintf(char * buf, const char *fmt, ...)
 {
@@ -670,12 +502,10 @@ int sprintf(char * buf, const char *fmt, ...)
 	int i;
 
 	va_start(args, fmt);
-	i=vsnprintf(buf, INT_MAX, fmt, args);
+	i=vsprintf(buf,fmt,args);
 	va_end(args);
 	return i;
 }
-
-EXPORT_SYMBOL(sprintf);
 
 /**
  * vsscanf - Unformat a buffer into a list of arguments
@@ -687,11 +517,10 @@ int vsscanf(const char * buf, const char * fmt, va_list args)
 {
 	const char *str = buf;
 	char *next;
-	char digit;
 	int num = 0;
 	int qualifier;
 	int base;
-	int field_width;
+	int field_width = -1;
 	int is_sign = 0;
 
 	while(*fmt && *str) {
@@ -729,24 +558,14 @@ int vsscanf(const char * buf, const char * fmt, va_list args)
 		}
 
 		/* get field width */
-		field_width = -1;
 		if (isdigit(*fmt))
 			field_width = skip_atoi(&fmt);
 
 		/* get conversion qualifier */
 		qualifier = -1;
-		if (*fmt == 'h' || *fmt == 'l' || *fmt == 'L' ||
-		    *fmt == 'Z' || *fmt == 'z') {
-			qualifier = *fmt++;
-			if (unlikely(qualifier == *fmt)) {
-				if (qualifier == 'h') {
-					qualifier = 'H';
-					fmt++;
-				} else if (qualifier == 'l') {
-					qualifier = 'L';
-					fmt++;
-				}
-			}
+		if (*fmt == 'h' || *fmt == 'l' || *fmt == 'L' || *fmt == 'Z') {
+			qualifier = *fmt;
+			fmt++;
 		}
 		base = 10;
 		is_sign = 0;
@@ -762,7 +581,7 @@ int vsscanf(const char * buf, const char * fmt, va_list args)
 				field_width = 1;
 			do {
 				*s++ = *str++;
-			} while (--field_width > 0 && *str);
+			} while(field_width-- > 0 && *str);
 			num++;
 		}
 		continue;
@@ -797,9 +616,8 @@ int vsscanf(const char * buf, const char * fmt, va_list args)
 		case 'X':
 			base = 16;
 			break;
-		case 'i':
-                        base = 0;
 		case 'd':
+		case 'i':
 			is_sign = 1;
 		case 'u':
 			break;
@@ -819,27 +637,15 @@ int vsscanf(const char * buf, const char * fmt, va_list args)
 		while (isspace(*str))
 			str++;
 
-		digit = *str;
-		if (is_sign && digit == '-')
-			digit = *(str + 1);
-
-		if (!digit
-                    || (base == 16 && !isxdigit(digit))
-                    || (base == 10 && !isdigit(digit))
-                    || (base == 8 && (!isdigit(digit) || digit > '7'))
-                    || (base == 0 && !isdigit(digit)))
-				break;
+		if (!*str // Changed by Demiurg. patch from 2.5 kernel
+			|| (base == 16 && !isxdigit(*str))
+			|| (base == 10 && !isdigit(*str))
+			|| (base == 8 && (!isdigit(*str) || *str > '7'))
+			|| (base == 0 && !isdigit(*str)))
+//		if (!*str || !isdigit(*str))
+			break;
 
 		switch(qualifier) {
-		case 'H':	/* that's 'hh' in format */
-			if (is_sign) {
-				signed char *s = (signed char *) va_arg(args,signed char *);
-				*s = (signed char) simple_strtol(str,&next,base);
-			} else {
-				unsigned char *s = (unsigned char *) va_arg(args, unsigned char *);
-				*s = (unsigned char) simple_strtoul(str, &next, base);
-			}
-			break;
 		case 'h':
 			if (is_sign) {
 				short *s = (short *) va_arg(args,short *);
@@ -868,7 +674,6 @@ int vsscanf(const char * buf, const char * fmt, va_list args)
 			}
 			break;
 		case 'Z':
-		case 'z':
 		{
 			size_t *s = (size_t*) va_arg(args,size_t*);
 			*s = (size_t) simple_strtoul(str,&next,base);
@@ -893,8 +698,6 @@ int vsscanf(const char * buf, const char * fmt, va_list args)
 	return num;
 }
 
-EXPORT_SYMBOL(vsscanf);
-
 /**
  * sscanf - Unformat a buffer into a list of arguments
  * @buf:	input buffer
@@ -911,28 +714,3 @@ int sscanf(const char * buf, const char * fmt, ...)
 	va_end(args);
 	return i;
 }
-
-EXPORT_SYMBOL(sscanf);
-
-
-/* Simplified asprintf. */
-char *kasprintf(gfp_t gfp, const char *fmt, ...)
-{
-	va_list ap;
-	unsigned int len;
-	char *p;
-
-	va_start(ap, fmt);
-	len = vsnprintf(NULL, 0, fmt, ap);
-	va_end(ap);
-
-	p = kmalloc(len+1, gfp);
-	if (!p)
-		return NULL;
-	va_start(ap, fmt);
-	vsnprintf(p, len+1, fmt, ap);
-	va_end(ap);
-	return p;
-}
-
-EXPORT_SYMBOL(kasprintf);

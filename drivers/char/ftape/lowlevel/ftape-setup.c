@@ -16,21 +16,28 @@
  the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
 
  *
- * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/ftape-setup.c,v $
- * $Revision: 1.7 $
- * $Date: 1997/10/10 09:57:06 $
+ * $Source: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/char/ftape/lowlevel/ftape-setup.c,v $
+ * $Revision: 1.1.1.1 $
+ * $Date: 2003/06/23 22:18:26 $
  *
  *      This file contains the code for processing the kernel command
  *      line options for the QIC-40/80/3010/3020 floppy-tape driver
  *      "ftape" for Linux.
  */
 
+#include <linux/config.h>
 #include <linux/string.h>
 #include <linux/errno.h>
 #include <linux/mm.h>
+#include <asm/segment.h>
 
 #include <linux/ftape.h>
+#if LINUX_VERSION_CODE >= KERNEL_VER(2,1,16)
 #include <linux/init.h>
+#else
+#define __initdata
+#define __initfunc(__arg) __arg
+#endif
 #include "../lowlevel/ftape-tracing.h"
 #include "../lowlevel/fdc-io.h"
 

@@ -27,6 +27,8 @@
  * SUCH DAMAGE.
  */
 
+#ident "$Id: vxfs_super.c,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $"
+
 /*
  * Veritas filesystem driver - superblock related routines.
  */
@@ -35,12 +37,9 @@
 
 #include <linux/blkdev.h>
 #include <linux/fs.h>
-#include <linux/buffer_head.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/stat.h>
-#include <linux/vfs.h>
-#include <linux/mount.h>
 
 #include "vxfs.h"
 #include "vxfs_extern.h"
@@ -52,20 +51,29 @@ MODULE_AUTHOR("Christoph Hellwig");
 MODULE_DESCRIPTION("Veritas Filesystem (VxFS) driver");
 MODULE_LICENSE("Dual BSD/GPL");
 
-MODULE_ALIAS("vxfs"); /* makes mount -t vxfs autoload the module */
-
 
 static void		vxfs_put_super(struct super_block *);
-static int		vxfs_statfs(struct dentry *, struct kstatfs *);
-static int		vxfs_remount(struct super_block *, int *, char *);
+static int		vxfs_statfs(struct super_block *, struct statfs *);
 
 static struct super_operations vxfs_super_ops = {
 	.read_inode =		vxfs_read_inode,
-	.clear_inode =		vxfs_clear_inode,
+	.put_inode =		vxfs_put_inode,
 	.put_super =		vxfs_put_super,
 	.statfs =		vxfs_statfs,
-	.remount_fs =		vxfs_remount,
 };
+
+static __inline__ u_long
+vxfs_validate_bsize(kdev_t dev)
+{
+	u_long			bsize;
+	
+	bsize = get_hardsect_size(dev);
+	if (bsize < BLOCK_SIZE)
+		bsize = BLOCK_SIZE;
+
+	set_blocksize(dev, bsize);
+	return (bsize);
+}
 
 /**
  * vxfs_put_super - free superblock resources
@@ -91,29 +99,29 @@ vxfs_put_super(struct super_block *sbp)
 
 /**
  * vxfs_statfs - get filesystem information
- * @dentry:	VFS dentry to locate superblock
+ * @sbp:	VFS superblock
  * @bufp:	output buffer
  *
  * Description:
  *   vxfs_statfs fills the statfs buffer @bufp with information
- *   about the filesystem described by @dentry.
+ *   about the filesystem described by @sbp.
  *
  * Returns:
  *   Zero.
  *
  * Locking:
- *   No locks held.
+ *   We are under bkl and @sbp->s_lock.
  *
  * Notes:
  *   This is everything but complete...
  */
 static int
-vxfs_statfs(struct dentry *dentry, struct kstatfs *bufp)
+vxfs_statfs(struct super_block *sbp, struct statfs *bufp)
 {
-	struct vxfs_sb_info		*infp = VXFS_SBI(dentry->d_sb);
+	struct vxfs_sb_info		*infp = VXFS_SBI(sbp);
 
 	bufp->f_type = VXFS_SUPER_MAGIC;
-	bufp->f_bsize = dentry->d_sb->s_blocksize;
+	bufp->f_bsize = sbp->s_blocksize;
 	bufp->f_blocks = infp->vsi_raw->vs_dsize;
 	bufp->f_bfree = infp->vsi_raw->vs_free;
 	bufp->f_bavail = 0;
@@ -121,12 +129,6 @@ vxfs_statfs(struct dentry *dentry, struct kstatfs *bufp)
 	bufp->f_ffree = infp->vsi_raw->vs_ifree;
 	bufp->f_namelen = VXFS_NAMELEN;
 
-	return 0;
-}
-
-static int vxfs_remount(struct super_block *sb, int *flags, char *data)
-{
-	*flags |= MS_RDONLY;
 	return 0;
 }
 
@@ -146,30 +148,26 @@ static int vxfs_remount(struct super_block *sb, int *flags, char *data)
  * Locking:
  *   We are under the bkl and @sbp->s_lock.
  */
-static int vxfs_fill_super(struct super_block *sbp, void *dp, int silent)
+static struct super_block *
+vxfs_read_super(struct super_block *sbp, void *dp, int silent)
 {
 	struct vxfs_sb_info	*infp;
 	struct vxfs_sb		*rsbp;
-	struct buffer_head	*bp = NULL;
+	struct buffer_head	*bp;
 	u_long			bsize;
-	struct inode *root;
+	kdev_t			dev = sbp->s_dev;
 
-	sbp->s_flags |= MS_RDONLY;
-
-	infp = kzalloc(sizeof(*infp), GFP_KERNEL);
+	infp = kmalloc(sizeof(struct vxfs_sb_info), GFP_KERNEL);
 	if (!infp) {
 		printk(KERN_WARNING "vxfs: unable to allocate incore superblock\n");
-		return -ENOMEM;
+		return NULL;
 	}
+	memset(infp, 0, sizeof(struct vxfs_sb_info));
 
-	bsize = sb_min_blocksize(sbp, BLOCK_SIZE);
-	if (!bsize) {
-		printk(KERN_WARNING "vxfs: unable to set blocksize\n");
-		goto out;
-	}
+	bsize = vxfs_validate_bsize(dev);
 
-	bp = sb_bread(sbp, 1);
-	if (!bp || !buffer_mapped(bp)) {
+	bp = bread(dev, 1, bsize);
+	if (!bp) {
 		if (!silent) {
 			printk(KERN_WARNING
 				"vxfs: unable to read disk superblock\n");
@@ -196,15 +194,31 @@ static int vxfs_fill_super(struct super_block *sbp, void *dp, int silent)
 #endif
 
 	sbp->s_magic = rsbp->vs_magic;
-	sbp->s_fs_info = infp;
+	sbp->s_blocksize = rsbp->vs_bsize;
+	sbp->u.generic_sbp = (void *)infp;
 
 	infp->vsi_raw = rsbp;
 	infp->vsi_bp = bp;
 	infp->vsi_oltext = rsbp->vs_oltext[0];
 	infp->vsi_oltsize = rsbp->vs_oltsize;
+	
 
-	if (!sb_set_blocksize(sbp, rsbp->vs_bsize)) {
-		printk(KERN_WARNING "vxfs: unable to set final block size\n");
+	switch (rsbp->vs_bsize) {
+	case 1024:
+		sbp->s_blocksize_bits = 10;
+		break;
+	case 2048:
+		sbp->s_blocksize_bits = 11;
+		break;
+	case 4096:
+		sbp->s_blocksize_bits = 12;
+		break;
+	default:
+		if (!silent) {
+			printk(KERN_WARNING
+				"vxfs: unsupported blocksise: %d\n",
+				rsbp->vs_bsize);
+		}
 		goto out;
 	}
 
@@ -219,15 +233,13 @@ static int vxfs_fill_super(struct super_block *sbp, void *dp, int silent)
 	}
 
 	sbp->s_op = &vxfs_super_ops;
-	root = iget(sbp, VXFS_ROOT_INO);
-	sbp->s_root = d_alloc_root(root);
+	sbp->s_root = d_alloc_root(iget(sbp, VXFS_ROOT_INO));
 	if (!sbp->s_root) {
-		iput(root);
 		printk(KERN_WARNING "vxfs: unable to get root dentry.\n");
 		goto out_free_ilist;
 	}
 
-	return 0;
+	return (sbp);
 	
 out_free_ilist:
 	vxfs_put_fake_inode(infp->vsi_fship);
@@ -236,41 +248,22 @@ out_free_ilist:
 out:
 	brelse(bp);
 	kfree(infp);
-	return -EINVAL;
+	return NULL;
 }
 
 /*
  * The usual module blurb.
  */
-static int vxfs_get_sb(struct file_system_type *fs_type,
-	int flags, const char *dev_name, void *data, struct vfsmount *mnt)
-{
-	return get_sb_bdev(fs_type, flags, dev_name, data, vxfs_fill_super,
-			   mnt);
-}
-
-static struct file_system_type vxfs_fs_type = {
-	.owner		= THIS_MODULE,
-	.name		= "vxfs",
-	.get_sb		= vxfs_get_sb,
-	.kill_sb	= kill_block_super,
-	.fs_flags	= FS_REQUIRES_DEV,
-};
+static DECLARE_FSTYPE_DEV(vxfs_fs_type, "vxfs", vxfs_read_super);
 
 static int __init
 vxfs_init(void)
 {
-	int rv;
-
 	vxfs_inode_cachep = kmem_cache_create("vxfs_inode",
-			sizeof(struct vxfs_inode_info), 0, 
-			SLAB_RECLAIM_ACCOUNT|SLAB_MEM_SPREAD, NULL, NULL);
-	if (!vxfs_inode_cachep)
-		return -ENOMEM;
-	rv = register_filesystem(&vxfs_fs_type);
-	if (rv < 0)
-		kmem_cache_destroy(vxfs_inode_cachep);
-	return rv;
+			sizeof(struct vxfs_inode_info), 0, 0, NULL, NULL);
+	if (vxfs_inode_cachep)
+		return (register_filesystem(&vxfs_fs_type));
+	return -ENOMEM;
 }
 
 static void __exit

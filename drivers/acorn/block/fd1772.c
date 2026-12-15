@@ -99,7 +99,7 @@
  *                Removed the busy wait loop in do_fd_request and replaced
  *                by a routine on tq_immediate; only 11% cpu on a dd off the
  *                raw disc - but the speed is the same.
- *	1/ 9/96 - Idea (failed!) - set the 'disable spin-up sequence'
+ *	1/ 9/96 - Idea (failed!) - set the 'disable spin-up seqeunce'
  *		  when we read the track if we know the motor is on; didn't
  *		  help - perhaps we have to do it in stepping as well.
  *		  Nope. Still doesn't help.
@@ -131,16 +131,16 @@
 #include <linux/kernel.h>
 #include <linux/interrupt.h>
 #include <linux/timer.h>
-#include <linux/workqueue.h>
+#include <linux/tqueue.h>
 #include <linux/fd.h>
 #include <linux/fd1772.h>
 #include <linux/errno.h>
 #include <linux/types.h>
 #include <linux/delay.h>
 #include <linux/mm.h>
-#include <linux/bitops.h>
 
 #include <asm/arch/oldlatches.h>
+#include <asm/bitops.h>
 #include <asm/dma.h>
 #include <asm/hardware.h>
 #include <asm/hardware/ioc.h>
@@ -151,6 +151,10 @@
 #include <asm/system.h>
 #include <asm/uaccess.h>
 
+
+#define MAJOR_NR FLOPPY_MAJOR
+#define FLOPPY_DMA 0
+#include <linux/blk.h>
 
 /* Note: FD_MAX_UNITS could be redefined to 2 for the Atari (with
  * little additional rework in this file). But I'm not yet sure if
@@ -172,14 +176,6 @@
 #else
 #define DPRINT(a)
 #endif
-
-static struct request_queue *floppy_queue;
-
-#define MAJOR_NR FLOPPY_MAJOR
-#define FLOPPY_DMA 0
-#define DEVICE_NAME "floppy"
-#define QUEUE (floppy_queue)
-#define CURRENT elv_next_request(floppy_queue)
 
 /* Disk types: DD */
 static struct archy_disk_type {
@@ -205,7 +201,8 @@ static struct archy_disk_type {
  */
 #define MAX_DISK_SIZE 720
 
-static struct gendisk *disks[FD_MAX_UNIT];
+static int floppy_sizes[256];
+static int floppy_blocksizes[256];
 
 /* current info on each unit */
 static struct archy_floppy_struct {
@@ -326,7 +323,8 @@ static unsigned long changed_floppies = 0xff, fake_change = 0;
 
 static void fd1772_checkint(void);
 
-DECLARE_WORK(fd1772_tq, (void *)fd1772_checkint, NULL);
+struct tq_struct fd1772_tq = 
+{ 0,0, (void *)fd1772_checkint, 0 };
 /*
  * The driver is trying to determine the correct media format
  * while Probing is set. fd_rwsec_done() clears it after a
@@ -334,7 +332,7 @@ DECLARE_WORK(fd1772_tq, (void *)fd1772_checkint, NULL);
  */
 static int Probing = 0;
 
-/* This flag is set when a dummy seek is necessary to make the WP
+/* This flag is set when a dummy seek is necesary to make the WP
  * status bit accessible.
  */
 static int NeedSeek = 0;
@@ -347,6 +345,8 @@ static void fd_select_drive(int drive);
 static void fd_deselect(void);
 static void fd_motor_off_timer(unsigned long dummy);
 static void check_change(unsigned long dummy);
+static __inline__ void set_head_settle_flag(void);
+static __inline__ int get_head_settle_flag(void);
 static void floppy_irqconsequencehandler(void);
 static void fd_error(void);
 static void do_fd_action(int drive);
@@ -363,6 +363,7 @@ static void fd_times_out(unsigned long dummy);
 static void finish_fdc(void);
 static void finish_fdc_done(int dummy);
 static void floppy_off(unsigned int nr);
+static __inline__ void copy_buffer(void *from, void *to);
 static void setup_req_params(int drive);
 static void redo_fd_request(void);
 static int fd_ioctl(struct inode *inode, struct file *filp, unsigned int
@@ -372,19 +373,26 @@ static int fd_test_drive_present(int drive);
 static void config_types(void);
 static int floppy_open(struct inode *inode, struct file *filp);
 static int floppy_release(struct inode *inode, struct file *filp);
-static void do_fd_request(request_queue_t *);
 
 /************************* End of Prototypes **************************/
 
-static DEFINE_TIMER(motor_off_timer, fd_motor_off_timer, 0, 0);
+static struct timer_list motor_off_timer = {
+	function:	fd_motor_off_timer,
+};
 
 #ifdef TRACKBUFFER
-static DEFINE_TIMER(readtrack_timer, fd_readtrack_check, 0, 0);
+static struct timer_list readtrack_timer = {
+	function: 	fd_readtrack_check,
+};
 #endif
 
-static DEFINE_TIMER(timeout_timer, fd_times_out, 0, 0);
+static struct timer_list timeout_timer = {
+	function:	fd_times_out,
+};
 
-static DEFINE_TIMER(fd_timer, check_change, 0, 0);
+static struct timer_list fd_timer = {
+	function:	check_change,
+};
 
 /* DAG: Haven't got a clue what this is? */
 int stdma_islocked(void)
@@ -534,12 +542,12 @@ static void check_change(unsigned long dummy)
  * seek operation, because we don't use seeks with verify.
  */
 
-static inline void set_head_settle_flag(void)
+static __inline__ void set_head_settle_flag(void)
 {
 	HeadSettleFlag = FDC1772CMDADD_E;
 }
 
-static inline int get_head_settle_flag(void)
+static __inline__ int get_head_settle_flag(void)
 {
 	int tmp = HeadSettleFlag;
 	HeadSettleFlag = 0;
@@ -550,15 +558,6 @@ static inline int get_head_settle_flag(void)
 
 
 /* General Interrupt Handling */
-
-static inline void copy_buffer(void *from, void *to)
-{
-	ulong *p1 = (ulong *) from, *p2 = (ulong *) to;
-	int cnt;
-
-	for (cnt = 512 / 4; cnt; cnt--)
-		*p2++ = *p1++;
-}
 
 static void (*FloppyIRQHandler) (int status) = NULL;
 
@@ -592,12 +591,12 @@ static void fd_error(void)
 {
 	printk("FDC1772: fd_error\n");
 	/*panic("fd1772: fd_error"); *//* DAG tmp */
-	if (!CURRENT)
+	if (QUEUE_EMPTY)
 		return;
 	CURRENT->errors++;
 	if (CURRENT->errors >= MAX_ERRORS) {
 		printk("fd%d: too many errors.\n", SelectedDrive);
-		end_request(CURRENT, 0);
+		end_request(0);
 	} else if (CURRENT->errors == RECALIBRATE_ERRORS) {
 		printk("fd%d: recalibrating\n", SelectedDrive);
 		if (SelectedDrive != -1)
@@ -622,25 +621,23 @@ static void fd_error(void)
 
 static void do_fd_action(int drive)
 {
-	struct request *req;
 	DPRINT(("do_fd_action unit[drive].track=%d\n", unit[drive].track));
 
 #ifdef TRACKBUFFER
 repeat:
 
 	if (IS_BUFFERED( drive, ReqSide, ReqTrack )) {
-		req = CURRENT;
 		if (ReqCmd == READ) {
 			copy_buffer( SECTOR_BUFFER(ReqSector), ReqData );
-			if (++ReqCnt < req->current_nr_sectors) {
+			if (++ReqCnt < CURRENT->current_nr_sectors) {
 				/* read next sector */
 				setup_req_params( drive );
 				goto repeat;
 			} else {
 				/* all sectors finished */
-				req->nr_sectors -= req->current_nr_sectors;
-				req->sector += req->current_nr_sectors;
-				end_request(req, 1);
+				CURRENT->nr_sectors -= CURRENT->current_nr_sectors;
+				CURRENT->sector += CURRENT->current_nr_sectors;
+				end_request( 1 );
 				redo_fd_request();
 				return;
 			}
@@ -961,16 +958,16 @@ static void fd_rwsec_done(int status)
 			if (unit[SelectedDrive].disktype > disk_type) {
 				/* try another disk type */
 				unit[SelectedDrive].disktype--;
-				set_capacity(disks[SelectedDrive],
-				    unit[SelectedDrive].disktype->blocks);
+				floppy_sizes[SelectedDrive]
+				    = unit[SelectedDrive].disktype->blocks >> 1;
 			} else
 				Probing = 0;
 		} else {
 			/* record not found, but not probing. Maybe stretch wrong ? Restart probing */
 			if (unit[SelectedDrive].autoprobe) {
 				unit[SelectedDrive].disktype = disk_type + NUM_DISK_TYPES - 1;
-				set_capacity(disks[SelectedDrive],
-				    unit[SelectedDrive].disktype->blocks);
+				floppy_sizes[SelectedDrive]
+				    = unit[SelectedDrive].disktype->blocks >> 1;
 				Probing = 1;
 			}
 		}
@@ -1023,7 +1020,7 @@ static void fd_rwsec_done(int status)
 		/* all sectors finished */
 		CURRENT->nr_sectors -= CURRENT->current_nr_sectors;
 		CURRENT->sector += CURRENT->current_nr_sectors;
-		end_request(CURRENT, 1);
+		end_request(1);
 		redo_fd_request();
 	}
 	return;
@@ -1075,7 +1072,7 @@ static void finish_fdc(void)
 		MotorOn = 1;
 		START_TIMEOUT();
 		/* we must wait for the IRQ here, because the ST-DMA is
-		 * released immediately afterwards and the interrupt may be
+		 * released immediatly afterwards and the interrupt may be
 		 * delivered to the wrong driver.
 		 */
 	}
@@ -1117,6 +1114,16 @@ static void finish_fdc_done(int dummy)
 static int fd_ref[4];
 static int fd_device[4];
 
+/*
+ * Current device number. Taken either from the block header or from the
+ * format request descriptor.
+ */
+#define CURRENT_DEVICE (CURRENT->rq_dev)
+
+/* Current error count. */
+#define CURRENT_ERRORS (CURRENT->errors)
+
+
 /* dummy for blk.h */
 static void floppy_off(unsigned int nr)
 {
@@ -1134,11 +1141,14 @@ static void floppy_off(unsigned int nr)
    - but if it sees a disc change line go high (?) it flips to using
    it. Well  maybe I'll add that in the future (!?)
 */
-static int check_floppy_change(struct gendisk *disk)
+static int check_floppy_change(dev_t dev)
 {
-	struct archy_floppy_struct *p = disk->private_data;
-	unsigned int drive = p - unit;
+	unsigned int drive = (dev & 0x03);
 
+	if (MAJOR(dev) != MAJOR_NR) {
+		printk("floppy_changed: not a floppy\n");
+		return 0;
+	}
 	if (test_bit(drive, &fake_change)) {
 		/* simulated change (e.g. after formatting) */
 		return 1;
@@ -1147,7 +1157,7 @@ static int check_floppy_change(struct gendisk *disk)
 		/* surely changed (the WP signal changed at least once) */
 		return 1;
 	}
-	if (p->wpstat) {
+	if (unit[drive].wpstat) {
 		/* WP is on -> could be changed: to be sure, buffers should be
 		   * invalidated...
 		 */
@@ -1156,10 +1166,9 @@ static int check_floppy_change(struct gendisk *disk)
 	return 1; /* DAG - was 0 */
 }
 
-static int floppy_revalidate(struct gendisk *disk)
+static int floppy_revalidate(dev_t dev)
 {
-	struct archy_floppy_struct *p = disk->private_data;
-	unsigned int drive = p - unit;
+	int drive = dev & 3;
 
 	if (test_bit(drive, &changed_floppies) || test_bit(drive, &fake_change)
 	    || unit[drive].disktype == 0) {
@@ -1168,10 +1177,20 @@ static int floppy_revalidate(struct gendisk *disk)
 #endif
 		clear_bit(drive, &fake_change);
 		clear_bit(drive, &changed_floppies);
-		p->disktype = 0;
+		unit[drive].disktype = 0;
 	}
 	return 0;
 }
+
+static __inline__ void copy_buffer(void *from, void *to)
+{
+	ulong *p1 = (ulong *) from, *p2 = (ulong *) to;
+	int cnt;
+
+	for (cnt = 512 / 4; cnt; cnt--)
+		*p2++ = *p1++;
+}
+
 
 /* This sets up the global variables describing the current request. */
 
@@ -1186,7 +1205,7 @@ static void setup_req_params(int drive)
 	ReqData = ReqBuffer + 512 * ReqCnt;
 
 #ifdef TRACKBUFFER
-	read_track = (ReqCmd == READ && CURRENT->errors == 0);
+	read_track = (ReqCmd == READ && CURRENT_ERRORS == 0);
 #endif
 
 	DPRINT(("Request params: Si=%d Tr=%d Se=%d Data=%08lx\n", ReqSide,
@@ -1196,33 +1215,44 @@ static void setup_req_params(int drive)
 
 static void redo_fd_request(void)
 {
-	int drive, type;
+	int device, drive, type;
 	struct archy_floppy_struct *floppy;
 
-	DPRINT(("redo_fd_request: CURRENT=%p dev=%s CURRENT->sector=%ld\n",
-		CURRENT, CURRENT ? CURRENT->rq_disk->disk_name : "",
-		CURRENT ? CURRENT->sector : 0));
+	DPRINT(("redo_fd_request: CURRENT=%08lx CURRENT->rq_dev=%04x CURRENT->sector=%ld\n",
+		(unsigned long) CURRENT, CURRENT ? CURRENT->rq_dev : 0,
+		!QUEUE_EMPTY ? CURRENT->sector : 0));
+
+	if (!QUEUE_EMPTY && CURRENT->rq_status == RQ_INACTIVE)
+		goto the_end;
 
 repeat:
 
-	if (!CURRENT)
+	if (QUEUE_EMPTY)
 		goto the_end;
 
-	floppy = CURRENT->rq_disk->private_data;
-	drive = floppy - unit;
-	type = fd_device[drive];
+	if (MAJOR(CURRENT->rq_dev) != MAJOR_NR)
+		panic(DEVICE_NAME ": request list destroyed");
+
+	if (CURRENT->bh) {
+		if (!buffer_locked(CURRENT->bh))
+			panic(DEVICE_NAME ": block not locked");
+	}
+	device = MINOR(CURRENT_DEVICE);
+	drive = device & 3;
+	type = device >> 2;
+	floppy = &unit[drive];
 
 	if (!floppy->connected) {
 		/* drive not connected */
 		printk("Unknown Device: fd%d\n", drive);
-		end_request(CURRENT, 0);
+		end_request(0);
 		goto repeat;
 	}
 	if (type == 0) {
 		if (!floppy->disktype) {
 			Probing = 1;
 			floppy->disktype = disk_type + NUM_DISK_TYPES - 1;
-			set_capacity(disks[drive], floppy->disktype->blocks);
+			floppy_sizes[drive] = floppy->disktype->blocks >> 1;
 			floppy->autoprobe = 1;
 		}
 	} else {
@@ -1230,16 +1260,16 @@ repeat:
 		--type;
 		if (type >= NUM_DISK_TYPES) {
 			printk("fd%d: invalid disk format", drive);
-			end_request(CURRENT, 0);
+			end_request(0);
 			goto repeat;
 		}
 		floppy->disktype = &disk_type[type];
-		set_capacity(disks[drive], floppy->disktype->blocks);
+		floppy_sizes[drive] = disk_type[type].blocks >> 1;
 		floppy->autoprobe = 0;
 	}
 
 	if (CURRENT->sector + 1 > floppy->disktype->blocks) {
-		end_request(CURRENT, 0);
+		end_request(0);
 		goto repeat;
 	}
 	/* stop deselect timer */
@@ -1267,11 +1297,12 @@ static void fd1772_checkint(void)
 		floppy_irqconsequencehandler();
 	if ((MultReadInProgress) && (fdc1772_bytestogo==0)) fd_readtrack_check(0);
 	if (fdc_busy) {
-		schedule_work(&fd1772_tq);
+		queue_task(&fd1772_tq,&tq_immediate);
+		mark_bh(IMMEDIATE_BH);
 	}
 }
 
-static void do_fd_request(request_queue_t* q)
+void do_fd_request(request_queue_t* q)
 {
 	unsigned long flags;
 
@@ -1279,7 +1310,8 @@ static void do_fd_request(request_queue_t* q)
 	if (fdc_busy) return;
 	save_flags(flags);
 	cli();
-	wait_event(fdc_wait, !fdc_busy);
+	while (fdc_busy)
+		sleep_on(&fdc_wait);
 	fdc_busy = 1;
 	ENABLE_IRQ();
 	restore_flags(flags);
@@ -1288,37 +1320,50 @@ static void do_fd_request(request_queue_t* q)
 
 	redo_fd_request();
 
-	schedule_work(&fd1772_tq);
+	queue_task(&fd1772_tq,&tq_immediate);
+	mark_bh(IMMEDIATE_BH);
 }
 
 
-static int invalidate_drive(struct block_device *bdev)
+static int invalidate_drive(int rdev)
 {
-	struct archy_floppy_struct *p = bdev->bd_disk->private_data;
 	/* invalidate the buffer track to force a reread */
 #ifdef TRACKBUFFER
 	BufferDrive = -1;
 #endif
 
-	set_bit(p - unit, &fake_change);
+	set_bit(rdev & 3, &fake_change);
+	check_disk_change(rdev);
 	return 0;
 }
 
 static int fd_ioctl(struct inode *inode, struct file *filp,
 		    unsigned int cmd, unsigned long param)
 {
-	struct block_device *bdev = inode->i_bdev;
+	int drive, device;
 
+	device = inode->i_rdev;
+	drive = MINOR(device);
 	switch (cmd) {
-	case FDFMTEND:
-	case FDFLUSH:
-		invalidate_drive(bdev);
-		check_disk_change(bdev);
 	case FDFMTBEG:
 		return 0;
+		/* case FDC1772LRPRM:  ??? DAG what does this do?? 
+		   unit[drive].disktype = NULL;
+		   floppy_sizes[drive] = MAX_DISK_SIZE;
+		   return invalidate_drive (device); */
+	case FDFMTEND:
+	case FDFLUSH:
+		return invalidate_drive(drive);
+	}
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (drive < 0 || drive > 3)
+		return -EINVAL;
+	switch (cmd) {
 	default:
 		return -EINVAL;
 	}
+	return 0;
 }
 
 
@@ -1450,12 +1495,22 @@ static void config_types(void)
 
 static int floppy_open(struct inode *inode, struct file *filp)
 {
-	int drive = iminor(inode) & 3;
-	int type =  iminor(inode) >> 2;
-	int old_dev = fd_device[drive];
+	int drive;
+	int old_dev;
 
-	if (fd_ref[drive] && old_dev != type)
-		return -EBUSY;
+	if (!filp) {
+		DPRINT(("Weird, open called with filp=0\n"));
+		return -EIO;
+	}
+	drive = MINOR(inode->i_rdev) & 3;
+	if ((MINOR(inode->i_rdev) >> 2) > NUM_DISK_TYPES)
+		return -ENXIO;
+
+	old_dev = fd_device[drive];
+
+	if (fd_ref[drive])
+		if (old_dev != inode->i_rdev)
+			return -EBUSY;
 
 	if (fd_ref[drive] == -1 || (fd_ref[drive] && filp->f_flags & O_EXCL))
 		return -EBUSY;
@@ -1465,13 +1520,16 @@ static int floppy_open(struct inode *inode, struct file *filp)
 	else
 		fd_ref[drive]++;
 
-	fd_device[drive] = type;
+	fd_device[drive] = inode->i_rdev;
+
+	if (old_dev && old_dev != inode->i_rdev)
+		invalidate_buffers(old_dev);
 
 	if (filp->f_flags & O_NDELAY)
 		return 0;
 
 	if (filp->f_mode & 3) {
-		check_disk_change(inode->i_bdev);
+		check_disk_change(inode->i_rdev);
 		if (filp->f_mode & 2) {
 			if (unit[drive].wpstat) {
 				floppy_release(inode, filp);
@@ -1485,7 +1543,7 @@ static int floppy_open(struct inode *inode, struct file *filp)
 
 static int floppy_release(struct inode *inode, struct file *filp)
 {
-	int drive = iminor(inode) & 3;
+	int drive = MINOR(inode->i_rdev) & 3;
 
 	if (fd_ref[drive] < 0)
 		fd_ref[drive] = 0;
@@ -1499,50 +1557,37 @@ static int floppy_release(struct inode *inode, struct file *filp)
 
 static struct block_device_operations floppy_fops =
 {
-	.open		= floppy_open,
-	.release	= floppy_release,
-	.ioctl		= fd_ioctl,
-	.media_changed	= check_floppy_change,
-	.revalidate_disk= floppy_revalidate,
+	open:			floppy_open,
+	release:		floppy_release,
+	ioctl:			fd_ioctl,
+	check_media_change:	check_floppy_change,
+	revalidate:		floppy_revalidate,
 };
 
-static struct kobject *floppy_find(dev_t dev, int *part, void *data)
-{
-	int drive = *part & 3;
-	if ((*part >> 2) > NUM_DISK_TYPES || drive >= FD_MAX_UNITS)
-		return NULL;
-	*part = 0;
-	return get_disk(disks[drive]);
-}
 
 int fd1772_init(void)
 {
-	static DEFINE_SPINLOCK(lock);
-	int i, err = -ENOMEM;
+	int i;
 
 	if (!machine_is_archimedes())
 		return 0;
 
-	for (i = 0; i < FD_MAX_UNITS; i++) {
-		disks[i] = alloc_disk(1);
-		if (!disks[i])
-			goto err_disk;
+	if (register_blkdev(MAJOR_NR, "fd", &floppy_fops)) {
+		printk("Unable to get major %d for floppy\n", MAJOR_NR);
+		return 1;
 	}
 
-	err = register_blkdev(MAJOR_NR, "fd");
-	if (err)
-		goto err_disk;
-
-	err = -EBUSY;
 	if (request_dma(FLOPPY_DMA, "fd1772")) {
 		printk("Unable to grab DMA%d for the floppy (1772) driver\n", FLOPPY_DMA);
-		goto err_blkdev;
+		return 1;
 	};
 
 	if (request_dma(FIQ_FD1772, "fd1772 end")) {
 		printk("Unable to grab DMA%d for the floppy (1772) driver\n", FIQ_FD1772);
-		goto err_dma1;
+		free_dma(FLOPPY_DMA);
+		return 1;
 	};
+	enable_dma(FIQ_FD1772);	/* This inserts a call to our command end routine */
 
 	/* initialize variables */
 	SelectedDrive = -1;
@@ -1556,49 +1601,26 @@ int fd1772_init(void)
 	   out of some special memory... */
 	DMABuffer = (char *) kmalloc(2048);	/* Copes with pretty large sectors */
 #endif
-	err = -ENOMEM;
-	if (!DMAbuffer)
-		goto err_dma2;
-
-	enable_dma(FIQ_FD1772);	/* This inserts a call to our command end routine */
-
-	floppy_queue = blk_init_queue(do_fd_request, &lock);
-	if (!floppy_queue)
-		goto err_queue;
 
 	for (i = 0; i < FD_MAX_UNITS; i++) {
 		unit[i].track = -1;
-		disks[i]->major = MAJOR_NR;
-		disks[i]->first_minor = 0;
-		disks[i]->fops = &floppy_fops;
-		sprintf(disks[i]->disk_name, "fd%d", i);
-		disks[i]->private_data = &unit[i];
-		disks[i]->queue = floppy_queue;
-		set_capacity(disks[i], MAX_DISK_SIZE * 2);
 	}
-	blk_register_region(MKDEV(MAJOR_NR, 0), 256, THIS_MODULE,
-				floppy_find, NULL, NULL);
 
-	for (i = 0; i < FD_MAX_UNITS; i++)
-		add_disk(disks[i]);
+	for (i = 0; i < 256; i++)
+		if ((i >> 2) > 0 && (i >> 2) <= NUM_DISK_TYPES)
+			floppy_sizes[i] = disk_type[(i >> 2) - 1].blocks >> 1;
+		else
+			floppy_sizes[i] = MAX_DISK_SIZE;
+
+	blk_size[MAJOR_NR] = floppy_sizes;
+	blksize_size[MAJOR_NR] = floppy_blocksizes;
+	blk_init_queue(BLK_DEFAULT_QUEUE(MAJOR_NR), DEVICE_REQUEST);
 
 	config_types();
 
 	return 0;
+}
 
- err_queue:
-	kfree(DMAbuffer);
- err_dma2:
-	free_dma(FIQ_FD1772);
-
- err_dma1:
-	free_dma(FLOPPY_DMA);
-
- err_blkdev:
-	unregister_blkdev(MAJOR_NR, "fd");
-
- err_disk:
-	while (i--)
-		put_disk(disks[i]);
-	return err;
+void floppy_eject(void)
+{
 }

@@ -28,7 +28,6 @@
 #include <linux/pci.h>
 #include <linux/slab.h>
 #include <linux/init.h>
-#include <linux/interrupt.h>
 
 #include <linux/adb.h>
 #include <linux/pmu.h>
@@ -102,12 +101,12 @@ static int pmu_kind = PMU_UNKNOWN;
 static int pmu_fully_inited = 0;
 
 int asleep;
-BLOCKING_NOTIFIER_HEAD(sleep_notifier_list);
+struct notifier_block *sleep_notifier_list;
 
 static int pmu_probe(void);
 static int pmu_init(void);
 static void pmu_start(void);
-static irqreturn_t pmu_interrupt(int irq, void *arg);
+static void pmu_interrupt(int irq, void *arg, struct pt_regs *regs);
 static int pmu_send_request(struct adb_request *req, int sync);
 static int pmu_autopoll(int devs);
 void pmu_poll(void);
@@ -118,10 +117,9 @@ static void pmu_start(void);
 static void send_byte(int x);
 static void recv_byte(void);
 static void pmu_done(struct adb_request *req);
-static void pmu_handle_data(unsigned char *data, int len);
+static void pmu_handle_data(unsigned char *data, int len,
+			    struct pt_regs *regs);
 static void set_volume(int level);
-static void pmu_enable_backlight(int on);
-static void pmu_set_brightness(int level);
 
 struct adb_driver via_pmu_driver = {
 	"68K PMU",
@@ -176,7 +174,7 @@ static s8 pmu_data_len[256][2] = {
 /*f8*/	{-1,-1},{-1,-1},{-1,-1},{-1,-1},{-1,-1},{-1,-1},{-1,-1},{-1,-1},
 };
 
-int pmu_probe(void)
+int pmu_probe()
 {
 	if (macintosh_config->adb_type == MAC_ADB_PB1) {
 		pmu_kind = PMU_68K_V1;
@@ -221,7 +219,7 @@ pmu_init(void)
 		}
 		if (pmu_state == idle) {
 			adb_int_pending = 1;
-			pmu_interrupt(0, NULL);
+			pmu_interrupt(0, NULL, NULL);
 		}
 		pmu_poll();
 		udelay(10);
@@ -492,10 +490,10 @@ pmu_queue_request(struct adb_request *req)
 		return -EINVAL;
 	}
 
-	req->next = NULL;
+	req->next = 0;
 	req->sent = 0;
 	req->complete = 0;
-	local_irq_save(flags);
+	save_flags(flags); cli();
 
 	if (current_req != 0) {
 		last_req->next = req;
@@ -507,7 +505,7 @@ pmu_queue_request(struct adb_request *req)
 			pmu_start();
 	}
 
-	local_irq_restore(flags);
+	restore_flags(flags);
 	return 0;
 }
 
@@ -520,7 +518,7 @@ send_byte(int x)
 }
 
 static void 
-recv_byte(void)
+recv_byte()
 {
 	char c;
 
@@ -530,14 +528,14 @@ recv_byte(void)
 }
 
 static void 
-pmu_start(void)
+pmu_start()
 {
 	unsigned long flags;
 	struct adb_request *req;
 
 	/* assert pmu_state == idle */
 	/* get the packet to send */
-	local_irq_save(flags);
+	save_flags(flags); cli();
 	req = current_req;
 	if (req == 0 || pmu_state != idle
 	    || (req->reply_expected && req_awaiting_reply))
@@ -551,28 +549,29 @@ pmu_start(void)
 	send_byte(req->data[0]);
 
 out:
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 void 
-pmu_poll(void)
+pmu_poll()
 {
-	unsigned long flags;
+	unsigned long cpu_flags;
 
-	local_irq_save(flags);
+	save_flags(cpu_flags);
+	cli();
 	if (via1[IFR] & SR_INT) {
 		via1[IFR] = SR_INT;
-		pmu_interrupt(IRQ_MAC_ADB_SR, NULL);
+		pmu_interrupt(IRQ_MAC_ADB_SR, NULL, NULL);
 	}
 	if (via1[IFR] & CB1_INT) {
 		via1[IFR] = CB1_INT;
-		pmu_interrupt(IRQ_MAC_ADB_CL, NULL);
+		pmu_interrupt(IRQ_MAC_ADB_CL, NULL, NULL);
 	}
-	local_irq_restore(flags);
+	restore_flags(cpu_flags);
 }
 
-static irqreturn_t
-pmu_interrupt(int irq, void *dev_id)
+static void 
+pmu_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	struct adb_request *req;
 	int timeout, bite = 0;	/* to prevent compiler warning */
@@ -656,7 +655,7 @@ pmu_interrupt(int irq, void *dev_id)
 			}
 
 			if (pmu_state == reading_intr) {
-				pmu_handle_data(interrupt_data, data_index);
+				pmu_handle_data(interrupt_data, data_index, regs);
 			} else {
 				req = current_req;
 				current_req = req->next;
@@ -687,7 +686,6 @@ finish:
 	printk("pmu_interrupt: exit state %d acr %02X, b %02X data_index %d/%d adb_int_pending %d\n",
 		pmu_state, (uint) via1[ACR], (uint) via2[B], data_index, data_len, adb_int_pending);
 #endif
-	return IRQ_HANDLED;
 }
 
 static void 
@@ -700,7 +698,7 @@ pmu_done(struct adb_request *req)
 
 /* Interrupt data could be the result data from an ADB cmd */
 static void 
-pmu_handle_data(unsigned char *data, int len)
+pmu_handle_data(unsigned char *data, int len, struct pt_regs *regs)
 {
 	static int show_pmu_ints = 1;
 
@@ -716,7 +714,7 @@ pmu_handle_data(unsigned char *data, int len)
 				printk(KERN_ERR "PMU: extra ADB reply\n");
 				return;
 			}
-			req_awaiting_reply = NULL;
+			req_awaiting_reply = 0;
 			if (len <= 2)
 				req->reply_len = 0;
 			else {
@@ -725,7 +723,7 @@ pmu_handle_data(unsigned char *data, int len)
 			}
 			pmu_done(req);
 		} else {
-			adb_input(data+1, len-1, 1);
+			adb_input(data+1, len-1, regs, 1);
 		}
 	} else {
 		if (data[0] == 0x08 && len == 3) {
@@ -748,7 +746,7 @@ int backlight_enabled = 0;
 
 #define LEVEL_TO_BRIGHT(lev)	((lev) < 1? 0x7f: 0x4a - ((lev) << 1))
 
-static void 
+void 
 pmu_enable_backlight(int on)
 {
 	struct adb_request req;
@@ -782,7 +780,7 @@ pmu_enable_backlight(int on)
 	backlight_enabled = on;
 }
 
-static void 
+void 
 pmu_set_brightness(int level)
 {
 	int bright;
@@ -834,15 +832,15 @@ static struct pci_save {
 } *pbook_pci_saves;
 static int n_pbook_pci_saves;
 
-static inline void
+static inline void __openfirmware
 pbook_pci_save(void)
 {
 	int npci;
-	struct pci_dev *pd = NULL;
+	struct pci_dev *pd;
 	struct pci_save *ps;
 
 	npci = 0;
-	while ((pd = pci_get_device(PCI_ANY_ID, PCI_ANY_ID, pd)) != NULL)
+	for (pd = pci_devices; pd != NULL; pd = pd->next)
 		++npci;
 	n_pbook_pci_saves = npci;
 	if (npci == 0)
@@ -852,8 +850,7 @@ pbook_pci_save(void)
 	if (ps == NULL)
 		return;
 
-	pd = NULL;
-	while ((pd = pci_get_device(PCI_ANY_ID, PCI_ANY_ID, pd)) != NULL) {
+	for (pd = pci_devices; pd != NULL && npci != 0; pd = pd->next) {
 		pci_read_config_word(pd, PCI_COMMAND, &ps->command);
 		pci_read_config_word(pd, PCI_CACHE_LINE_SIZE, &ps->cache_lat);
 		pci_read_config_word(pd, PCI_INTERRUPT_LINE, &ps->intr);
@@ -862,15 +859,15 @@ pbook_pci_save(void)
 	}
 }
 
-static inline void
+static inline void __openfirmware
 pbook_pci_restore(void)
 {
 	u16 cmd;
 	struct pci_save *ps = pbook_pci_saves;
-	struct pci_dev *pd = NULL;
+	struct pci_dev *pd;
 	int j;
 
-	while ((pd = pci_get_device(PCI_ANY_ID, PCI_ANY_ID, pd)) != NULL) {
+	for (pd = pci_devices; pd != NULL; pd = pd->next, ++ps) {
 		if (ps->command == 0)
 			continue;
 		pci_read_config_word(pd, PCI_COMMAND, &cmd);
@@ -901,7 +898,7 @@ pbook_pci_restore(void)
 #define IRQ_ENABLE	((unsigned int *)0xf3000024)
 #define MEM_CTRL	((unsigned int *)0xf8000070)
 
-int powerbook_sleep(void)
+int __openfirmware powerbook_sleep(void)
 {
 	int ret, i, x;
 	static int save_backlight;
@@ -912,15 +909,14 @@ int powerbook_sleep(void)
 	struct adb_request sleep_req;
 
 	/* Notify device drivers */
-	ret = blocking_notifier_call_chain(&sleep_notifier_list,
-			PBOOK_SLEEP, NULL);
+	ret = notifier_call_chain(&sleep_notifier_list, PBOOK_SLEEP, NULL);
 	if (ret & NOTIFY_STOP_MASK)
 		return -EBUSY;
 
 	/* Sync the disks. */
 	/* XXX It would be nice to have some way to ensure that
 	 * nobody is dirtying any new buffers while we wait. */
-	sys_sync();
+	fsync_dev(0);
 
 	/* Turn off the display backlight */
 	save_backlight = backlight_enabled;
@@ -965,9 +961,9 @@ int powerbook_sleep(void)
 	asm volatile("mfspr %0,1008" : "=r" (hid0) :);
 	hid0 = (hid0 & ~(HID0_NAP | HID0_DOZE)) | HID0_SLEEP;
 	asm volatile("mtspr 1008,%0" : : "r" (hid0));
-	local_save_flags(msr);
+	save_flags(msr);
 	msr |= MSR_POW | MSR_EE;
-	local_irq_restore(msr);
+	restore_flags(msr);
 	udelay(10);
 
 	/* OK, we're awake again, start restoring things */
@@ -984,7 +980,7 @@ int powerbook_sleep(void)
 			enable_irq(i);
 
 	/* Notify drivers */
-	blocking_notifier_call_chain(&sleep_notifier_list, PBOOK_WAKE, NULL);
+	notifier_call_chain(&sleep_notifier_list, PBOOK_WAKE, NULL);
 
 	/* reenable ADB autopoll */
 	pmu_adb_autopoll(adb_dev_map);
@@ -1001,24 +997,25 @@ int powerbook_sleep(void)
 /*
  * Support for /dev/pmu device
  */
-static int pmu_open(struct inode *inode, struct file *file)
+static int __openfirmware pmu_open(struct inode *inode, struct file *file)
 {
 	return 0;
 }
 
-static ssize_t pmu_read(struct file *file, char *buf,
+static ssize_t __openfirmware pmu_read(struct file *file, char *buf,
 			size_t count, loff_t *ppos)
 {
 	return 0;
 }
 
-static ssize_t pmu_write(struct file *file, const char *buf,
+static ssize_t __openfirmware pmu_write(struct file *file, const char *buf,
 			 size_t count, loff_t *ppos)
 {
 	return 0;
 }
 
-static int pmu_ioctl(struct inode * inode, struct file *filp,
+/* Note: removed __openfirmware here since it causes link errors */
+static int /*__openfirmware*/ pmu_ioctl(struct inode * inode, struct file *filp,
 		     u_int cmd, u_long arg)
 {
 	int error;
@@ -1041,10 +1038,10 @@ static int pmu_ioctl(struct inode * inode, struct file *filp,
 }
 
 static struct file_operations pmu_device_fops = {
-	.read		= pmu_read,
-	.write		= pmu_write,
-	.ioctl		= pmu_ioctl,
-	.open		= pmu_open,
+	read:		pmu_read,
+	write:		pmu_write,
+	ioctl:		pmu_ioctl,
+	open:		pmu_open,
 };
 
 static struct miscdevice pmu_device = {
@@ -1053,10 +1050,8 @@ static struct miscdevice pmu_device = {
 
 void pmu_device_init(void)
 {
-	if (!via)
-		return;
-	if (misc_register(&pmu_device) < 0)
-		printk(KERN_ERR "via-pmu68k: cannot register misc device.\n");
+	if (via)
+		misc_register(&pmu_device);
 }
 #endif /* CONFIG_PMAC_PBOOK */
 

@@ -1,4 +1,4 @@
-/* $Id: sportster.c,v 1.16.2.4 2004/01/13 23:48:39 keil Exp $
+/* $Id: sportster.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * low level stuff for USR Sportster internal TA
  *
@@ -12,6 +12,7 @@
  *
  *
  */
+#define __NO_VERSION__
 #include <linux/init.h>
 #include "hisax.h"
 #include "isac.h"
@@ -19,7 +20,7 @@
 #include "isdnl1.h"
 
 extern const char *CardType[];
-static const char *sportster_revision = "$Revision: 1.16.2.4 $";
+const char *sportster_revision = "$Revision: 1.1.1.1 $";
 
 #define byteout(addr,val) outb(val,addr)
 #define bytein(addr) inb(addr)
@@ -98,14 +99,16 @@ WriteHSCX(struct IsdnCardState *cs, int hscx, u_char offset, u_char value)
 
 #include "hscx_irq.c"
 
-static irqreturn_t
-sportster_interrupt(int intno, void *dev_id)
+static void
+sportster_interrupt(int intno, void *dev_id, struct pt_regs *regs)
 {
 	struct IsdnCardState *cs = dev_id;
 	u_char val;
-	u_long flags;
 
-	spin_lock_irqsave(&cs->lock, flags);
+	if (!cs) {
+		printk(KERN_WARNING "Sportster: Spurious interrupt!\n");
+		return;
+	}
 	val = READHSCX(cs, 1, HSCX_ISTA);
       Start_HSCX:
 	if (val)
@@ -128,11 +131,9 @@ sportster_interrupt(int intno, void *dev_id)
 	}
 	/* get a new irq impulse if there any pending */
 	bytein(cs->hw.spt.cfg_reg + SPORTSTER_RES_IRQ +1);
-	spin_unlock_irqrestore(&cs->lock, flags);
-	return IRQ_HANDLED;
 }
 
-static void
+void
 release_io_sportster(struct IsdnCardState *cs)
 {
 	int i, adr;
@@ -144,39 +145,39 @@ release_io_sportster(struct IsdnCardState *cs)
 	}
 }
 
-static void
+void
 reset_sportster(struct IsdnCardState *cs)
 {
+	long flags;
+
 	cs->hw.spt.res_irq |= SPORTSTER_RESET; /* Reset On */
 	byteout(cs->hw.spt.cfg_reg + SPORTSTER_RES_IRQ, cs->hw.spt.res_irq);
-	mdelay(10);
+	save_flags(flags);
+	sti();
+	set_current_state(TASK_UNINTERRUPTIBLE);
+	schedule_timeout((10*HZ)/1000);
 	cs->hw.spt.res_irq &= ~SPORTSTER_RESET; /* Reset Off */
 	byteout(cs->hw.spt.cfg_reg + SPORTSTER_RES_IRQ, cs->hw.spt.res_irq);
-	mdelay(10);
+	set_current_state(TASK_UNINTERRUPTIBLE);
+	schedule_timeout((10*HZ)/1000);
+	restore_flags(flags);
 }
 
 static int
 Sportster_card_msg(struct IsdnCardState *cs, int mt, void *arg)
 {
-	u_long flags;
-
 	switch (mt) {
 		case CARD_RESET:
-			spin_lock_irqsave(&cs->lock, flags);
 			reset_sportster(cs);
-			spin_unlock_irqrestore(&cs->lock, flags);
 			return(0);
 		case CARD_RELEASE:
 			release_io_sportster(cs);
 			return(0);
 		case CARD_INIT:
-			spin_lock_irqsave(&cs->lock, flags);
-			reset_sportster(cs);
 			inithscxisac(cs, 1);
 			cs->hw.spt.res_irq |= SPORTSTER_INTE; /* IRQ On */
 			byteout(cs->hw.spt.cfg_reg + SPORTSTER_RES_IRQ, cs->hw.spt.res_irq);
 			inithscxisac(cs, 2);
-			spin_unlock_irqrestore(&cs->lock, flags);
 			return(0);
 		case CARD_TEST:
 			return(0);
@@ -184,19 +185,20 @@ Sportster_card_msg(struct IsdnCardState *cs, int mt, void *arg)
 	return(0);
 }
 
-static int __devinit
+static int __init
 get_io_range(struct IsdnCardState *cs)
 {
 	int i, j, adr;
 	
 	for (i=0;i<64;i++) {
 		adr = cs->hw.spt.cfg_reg + i *1024;
-		if (!request_region(adr, 8, "sportster")) {
+		if (check_region(adr, 8)) {
 			printk(KERN_WARNING
 				"HiSax: %s config port %x-%x already in use\n",
 				CardType[cs->typ], adr, adr + 8);
 			break;
-		} 
+		} else
+			request_region(adr, 8, "sportster");
 	}
 	if (i==64)
 		return(1);
@@ -209,7 +211,7 @@ get_io_range(struct IsdnCardState *cs)
 	}
 }
 
-int __devinit
+int __init
 setup_sportster(struct IsdnCard *card)
 {
 	struct IsdnCardState *cs = card->cs;
@@ -247,9 +249,12 @@ setup_sportster(struct IsdnCard *card)
 			printk(KERN_WARNING "Sportster: wrong IRQ\n");
 			return(0);
 	}
-	printk(KERN_INFO "HiSax: %s config irq:%d cfg:0x%X\n",
-		CardType[cs->typ], cs->irq, cs->hw.spt.cfg_reg);
-	setup_isac(cs);
+	reset_sportster(cs);
+	printk(KERN_INFO
+	       "HiSax: %s config irq:%d cfg:0x%X\n",
+	       CardType[cs->typ], cs->irq,
+	       cs->hw.spt.cfg_reg);
+
 	cs->readisac = &ReadISAC;
 	cs->writeisac = &WriteISAC;
 	cs->readisacfifo = &ReadISACfifo;

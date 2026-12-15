@@ -7,8 +7,10 @@
  *
  * Copyright (c) 1998 Harald Koerfgen
  */
-#ifndef __ASM_DEC_TC_H
-#define __ASM_DEC_TC_H
+#ifndef ASM_TC_H
+#define ASM_TC_H
+
+extern unsigned long system_base;
 
 /*
  * Search for a TURBOchannel Option Module
@@ -26,7 +28,7 @@ extern void claim_tc_card(int);
  */
 extern void release_tc_card(int);
 /*
- * Return base address of card in slot
+ * Return base address of card in slot 
  */
 extern unsigned long get_tc_base_addr(int);
 /*
@@ -34,8 +36,8 @@ extern unsigned long get_tc_base_addr(int);
  */
 extern unsigned long get_tc_irq_nr(int);
 /*
- * Return TURBOchannel clock frequency in Hz
+ * Return TURBOchannel clock frequency in hz
  */
 extern unsigned long get_tc_speed(void);
 
-#endif /* __ASM_DEC_TC_H */
+#endif

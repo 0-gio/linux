@@ -6,7 +6,7 @@
 *
 * Author:	Arnaldo Carvalho de Melo <acme@conectiva.com.br>
 *
-* Copyright:	(c) 1998-2003 Arnaldo Carvalho de Melo
+* Copyright:	(c) 1998-2000 Arnaldo Carvalho de Melo
 *
 * Based on sdladrv.c by Gene Kozin <genek@compuserve.com>
 *
@@ -56,7 +56,7 @@
 #include <linux/sched.h>	/* for jiffies, HZ, etc. */
 #include <linux/cycx_drv.h>	/* API definitions */
 #include <linux/cycx_cfm.h>	/* CYCX firmware module definitions */
-#include <linux/delay.h>	/* udelay, msleep_interruptible */
+#include <linux/delay.h>	/* udelay */
 #include <asm/io.h>		/* read[wl], write[wl], ioremap, iounmap */
 
 #define	MOD_VERSION	0
@@ -66,39 +66,54 @@ MODULE_AUTHOR("Arnaldo Carvalho de Melo");
 MODULE_DESCRIPTION("Cyclom 2x Sync Card Driver");
 MODULE_LICENSE("GPL");
 
-/* Hardware-specific functions */
-static int load_cyc2x(struct cycx_hw *hw, struct cycx_firmware *cfm, u32 len);
-static void cycx_bootcfg(struct cycx_hw *hw);
 
-static int reset_cyc2x(void __iomem *addr);
-static int detect_cyc2x(void __iomem *addr);
+/* Function Prototypes */
+/* Module entry points. These are called by the OS and must be public. */
+int init_module(void);
+void cleanup_module(void);
+
+/* Hardware-specific functions */
+static int load_cyc2x(cycxhw_t *hw, cfm_t *cfm, u32 len);
+static void cycx_bootcfg(cycxhw_t *hw);
+
+static int reset_cyc2x(u32 addr);
+static int detect_cyc2x(u32 addr);
 
 /* Miscellaneous functions */
-static int get_option_index(long *optlist, long optval);
+static void delay_cycx(int sec);
+static int get_option_index(u32 *optlist, u32 optval);
 static u16 checksum(u8 *buf, u32 len);
 
 #define wait_cyc(addr) cycx_exec(addr + CMD_OFFSET)
+
+#define cyc2x_readb(b) readb(b)
+#define cyc2x_readw(b) readw(b)
+#define cyc2x_writeb(b, addr) writeb(b, addr)
+#define cyc2x_writew(w, addr) writew(w, addr)
+#define cyc2x_memcpy_toio(addr, buf, len) memcpy_toio((addr), buf, len)
+#define cyc2x_memcpy_fromio(buf, addr, len) memcpy_fromio(buf, (addr), len)
 
 /* Global Data */
 
 /* private data */
 static char modname[] = "cycx_drv";
 static char fullname[] = "Cyclom 2X Support Module";
-static char copyright[] = "(c) 1998-2003 Arnaldo Carvalho de Melo "
+static char copyright[] = "(c) 1998-2000 Arnaldo Carvalho de Melo "
 			  "<acme@conectiva.com.br>";
 
 /* Hardware configuration options.
  * These are arrays of configuration options used by verification routines.
  * The first element of each array is its size (i.e. number of options).
  */
-static long cyc2x_dpmbase_options[] = {
+static u32 cyc2x_dpmbase_options[] =
+{
 	20,
 	0xA0000, 0xA4000, 0xA8000, 0xAC000, 0xB0000, 0xB4000, 0xB8000,
 	0xBC000, 0xC0000, 0xC4000, 0xC8000, 0xCC000, 0xD0000, 0xD4000,
 	0xD8000, 0xDC000, 0xE0000, 0xE4000, 0xE8000, 0xEC000
 };
 
-static long cycx_2x_irq_options[]  = { 7, 3, 5, 9, 10, 11, 12, 15 };
+static u32 cycx_2x_irq_options[]  = { 7, 3, 5, 9, 10, 11, 12, 15 };
 
 /* Kernel Loadable Module Entry Points */
 /* Module 'insert' entry point.
@@ -109,7 +124,7 @@ static long cycx_2x_irq_options[]  = { 7, 3, 5, 9, 10, 11, 12, 15 };
  *		< 0	error.
  * Context:	process */
 
-static int __init cycx_drv_init(void)
+int __init cycx_drv_init(void)
 {
 	printk(KERN_INFO "%s v%u.%u %s\n", fullname, MOD_VERSION, MOD_RELEASE,
 			 copyright);
@@ -119,7 +134,7 @@ static int __init cycx_drv_init(void)
 
 /* Module 'remove' entry point.
  * o release all remaining system resources */
-static void cycx_drv_cleanup(void)
+void cycx_drv_cleanup(void)
 {
 }
 
@@ -134,28 +149,29 @@ static void cycx_drv_cleanup(void)
  * Return:	0	ok.
  *		< 0	error */
 EXPORT_SYMBOL(cycx_setup);
-int cycx_setup(struct cycx_hw *hw, void *cfm, u32 len, unsigned long dpmbase)
+int cycx_setup(cycxhw_t *hw, void *cfm, u32 len)
 {
+	unsigned long dpmbase = hw->dpmbase;
 	int err;
 
 	/* Verify IRQ configuration options */
 	if (!get_option_index(cycx_2x_irq_options, hw->irq)) {
-		printk(KERN_ERR "%s: IRQ %d is invalid!\n", modname, hw->irq);
+		printk(KERN_ERR "%s: IRQ %d is illegal!\n", modname, hw->irq);
 		return -EINVAL;
-	}
+	} 
 
 	/* Setup adapter dual-port memory window and test memory */
-	if (!dpmbase) {
+	if (!hw->dpmbase) {
 		printk(KERN_ERR "%s: you must specify the dpm address!\n",
 				modname);
  		return -EINVAL;
-	} else if (!get_option_index(cyc2x_dpmbase_options, dpmbase)) {
-		printk(KERN_ERR "%s: memory address 0x%lX is invalid!\n",
+	} else if (!get_option_index(cyc2x_dpmbase_options, hw->dpmbase)) {
+		printk(KERN_ERR "%s: memory address 0x%lX is illegal!\n",
 				modname, dpmbase);
 		return -EINVAL;
 	}
 
-	hw->dpmbase = ioremap(dpmbase, CYCX_WINDOWSIZE);
+	hw->dpmbase = (u32)ioremap(dpmbase, CYCX_WINDOWSIZE);
 	hw->dpmsize = CYCX_WINDOWSIZE;
 
 	if (!detect_cyc2x(hw->dpmbase)) {
@@ -174,40 +190,42 @@ int cycx_setup(struct cycx_hw *hw, void *cfm, u32 len, unsigned long dpmbase)
 		cycx_down(hw);         /* shutdown adapter */
 
 	return err;
-}
+} 
 
 EXPORT_SYMBOL(cycx_down);
-int cycx_down(struct cycx_hw *hw)
+int cycx_down(cycxhw_t *hw)
 {
-	iounmap(hw->dpmbase);
+	iounmap((u32 *)hw->dpmbase);
+
 	return 0;
 }
 
 /* Enable interrupt generation.  */
-static void cycx_inten(struct cycx_hw *hw)
+EXPORT_SYMBOL(cycx_inten);
+void cycx_inten(cycxhw_t *hw)
 {
-	writeb(0, hw->dpmbase);
+	cyc2x_writeb(0, hw->dpmbase);
 }
 
 /* Generate an interrupt to adapter's CPU. */
 EXPORT_SYMBOL(cycx_intr);
-void cycx_intr(struct cycx_hw *hw)
+void cycx_intr(cycxhw_t *hw)
 {
-	writew(0, hw->dpmbase + GEN_CYCX_INTR);
+	cyc2x_writew(0, hw->dpmbase + GEN_CYCX_INTR);
 }
 
 /* Execute Adapter Command.
  * o Set exec flag.
  * o Busy-wait until flag is reset. */
 EXPORT_SYMBOL(cycx_exec);
-int cycx_exec(void __iomem *addr)
+int cycx_exec(u32 addr)
 {
 	u16 i = 0;
 	/* wait till addr content is zeroed */
 
-	while (readw(addr)) {
+	while (cyc2x_readw(addr)) {
 		udelay(1000);
-
+		
 		if (++i > 50)
 			return -1;
 	}
@@ -218,12 +236,12 @@ int cycx_exec(void __iomem *addr)
 /* Read absolute adapter memory.
  * Transfer data from adapter's memory to data buffer. */
 EXPORT_SYMBOL(cycx_peek);
-int cycx_peek(struct cycx_hw *hw, u32 addr, void *buf, u32 len)
+int cycx_peek(cycxhw_t *hw, u32 addr, void *buf, u32 len)
 {
 	if (len == 1)
-		*(u8*)buf = readb(hw->dpmbase + addr);
+		*(u8*)buf = cyc2x_readb(hw->dpmbase + addr);
 	else
-		memcpy_fromio(buf, hw->dpmbase + addr, len);
+		cyc2x_memcpy_fromio(buf, hw->dpmbase + addr, len);
 
 	return 0;
 }
@@ -231,12 +249,12 @@ int cycx_peek(struct cycx_hw *hw, u32 addr, void *buf, u32 len)
 /* Write Absolute Adapter Memory.
  * Transfer data from data buffer to adapter's memory. */
 EXPORT_SYMBOL(cycx_poke);
-int cycx_poke(struct cycx_hw *hw, u32 addr, void *buf, u32 len)
+int cycx_poke(cycxhw_t *hw, u32 addr, void *buf, u32 len)
 {
 	if (len == 1)
-		writeb(*(u8*)buf, hw->dpmbase + addr);
+		cyc2x_writeb(*(u8*)buf, hw->dpmbase + addr);
 	else
-		memcpy_toio(hw->dpmbase + addr, buf, len);
+		cyc2x_memcpy_toio(hw->dpmbase + addr, buf, len);
 
 	return 0;
 }
@@ -246,100 +264,100 @@ int cycx_poke(struct cycx_hw *hw, u32 addr, void *buf, u32 len)
 /* Load Aux Routines */
 /* Reset board hardware.
    return 1 if memory exists at addr and 0 if not. */
-static int memory_exists(void __iomem *addr)
+static int memory_exists(u32 addr)
 {
 	int tries = 0;
 
 	for (; tries < 3 ; tries++) {
-		writew(TEST_PATTERN, addr + 0x10);
+		cyc2x_writew(TEST_PATTERN, addr + 0x10);
 
-		if (readw(addr + 0x10) == TEST_PATTERN)
-			if (readw(addr + 0x10) == TEST_PATTERN)
+		if (cyc2x_readw(addr + 0x10) == TEST_PATTERN)
+			if (cyc2x_readw(addr + 0x10) == TEST_PATTERN)
 				return 1;
 
-		msleep_interruptible(1 * 1000);
+		delay_cycx(1);
 	}
 
 	return 0;
 }
 
 /* Load reset code. */
-static void reset_load(void __iomem *addr, u8 *buffer, u32 cnt)
+static void reset_load(u32 addr, u8 *buffer, u32 cnt)
 {
-	void __iomem *pt_code = addr + RESET_OFFSET;
+	u32 pt_code = addr + RESET_OFFSET;
 	u16 i; /*, j; */
 
 	for (i = 0 ; i < cnt ; i++) {
 /*		for (j = 0 ; j < 50 ; j++); Delay - FIXME busy waiting... */
-		writeb(*buffer++, pt_code++);
+		cyc2x_writeb(*buffer++, pt_code++);
 	}
 }
 
 /* Load buffer using boot interface.
  * o copy data from buffer to Cyclom-X memory
  * o wait for reset code to copy it to right portion of memory */
-static int buffer_load(void __iomem *addr, u8 *buffer, u32 cnt)
+static int buffer_load(u32 addr, u8 *buffer, u32 cnt)
 {
-	memcpy_toio(addr + DATA_OFFSET, buffer, cnt);
-	writew(GEN_BOOT_DAT, addr + CMD_OFFSET);
+	cyc2x_memcpy_toio(addr + DATA_OFFSET, buffer, cnt);
+	cyc2x_writew(GEN_BOOT_DAT, addr + CMD_OFFSET);
 
 	return wait_cyc(addr);
 }
 
 /* Set up entry point and kick start Cyclom-X CPU. */
-static void cycx_start(void __iomem *addr)
+static void cycx_start(u32 addr)
 {
 	/* put in 0x30 offset the jump instruction to the code entry point */
-	writeb(0xea, addr + 0x30);
-	writeb(0x00, addr + 0x31);
-	writeb(0xc4, addr + 0x32);
-	writeb(0x00, addr + 0x33);
-	writeb(0x00, addr + 0x34);
+	cyc2x_writeb(0xea, addr + 0x30);
+	cyc2x_writeb(0x00, addr + 0x31);
+	cyc2x_writeb(0xc4, addr + 0x32);
+	cyc2x_writeb(0x00, addr + 0x33);
+	cyc2x_writeb(0x00, addr + 0x34);
 
 	/* cmd to start executing code */
-	writew(GEN_START, addr + CMD_OFFSET);
-}
+	cyc2x_writew(GEN_START, addr + CMD_OFFSET);
+}         
 
 /* Load and boot reset code. */
-static void cycx_reset_boot(void __iomem *addr, u8 *code, u32 len)
+static void cycx_reset_boot(u32 addr, u8 *code, u32 len)
 {
-	void __iomem *pt_start = addr + START_OFFSET;
+	u32 pt_start = addr + START_OFFSET;
 
-	writeb(0xea, pt_start++); /* jmp to f000:3f00 */
-	writeb(0x00, pt_start++);
-	writeb(0xfc, pt_start++);
-	writeb(0x00, pt_start++);
-	writeb(0xf0, pt_start);
+        cyc2x_writeb(0xea, pt_start++); /* jmp to f000:3f00 */
+        cyc2x_writeb(0x00, pt_start++);
+        cyc2x_writeb(0xfc, pt_start++);
+        cyc2x_writeb(0x00, pt_start++);
+        cyc2x_writeb(0xf0, pt_start);
 	reset_load(addr, code, len);
 
 	/* 80186 was in hold, go */
-	writeb(0, addr + START_CPU);
-	msleep_interruptible(1 * 1000);
+	cyc2x_writeb(0, addr + START_CPU);
+	delay_cycx(1);
 }
 
 /* Load data.bin file through boot (reset) interface. */
-static int cycx_data_boot(void __iomem *addr, u8 *code, u32 len)
+static int cycx_data_boot(u32 addr, u8 *code, u32 len)
 {
-	void __iomem *pt_boot_cmd = addr + CMD_OFFSET;
+	u32 pt_boot_cmd = addr + CMD_OFFSET;
 	u32 i;
 
 	/* boot buffer lenght */
-	writew(CFM_LOAD_BUFSZ, pt_boot_cmd + sizeof(u16));
-	writew(GEN_DEFPAR, pt_boot_cmd);
+	cyc2x_writew(CFM_LOAD_BUFSZ, pt_boot_cmd + sizeof(u16));
+	cyc2x_writew(GEN_DEFPAR, pt_boot_cmd);
 
 	if (wait_cyc(addr) < 0)
 		return -1;
 
-	writew(0, pt_boot_cmd + sizeof(u16));
-	writew(0x4000, pt_boot_cmd + 2 * sizeof(u16));
-	writew(GEN_SET_SEG, pt_boot_cmd);
+	cyc2x_writew(0, pt_boot_cmd + sizeof(u16));
+	cyc2x_writew(0x4000, pt_boot_cmd + 2 * sizeof(u16));
+	cyc2x_writew(GEN_SET_SEG, pt_boot_cmd);
 
 	if (wait_cyc(addr) < 0)
 		return -1;
 
 	for (i = 0 ; i < len ; i += CFM_LOAD_BUFSZ)
 		if (buffer_load(addr, code + i,
-				min_t(u32, CFM_LOAD_BUFSZ, (len - i))) < 0) {
+				MIN(CFM_LOAD_BUFSZ, (len - i))) < 0) {
 			printk(KERN_ERR "%s: Error !!\n", modname);
 			return -1;
 		}
@@ -349,28 +367,27 @@ static int cycx_data_boot(void __iomem *addr, u8 *code, u32 len)
 
 
 /* Load code.bin file through boot (reset) interface. */
-static int cycx_code_boot(void __iomem *addr, u8 *code, u32 len)
+static int cycx_code_boot(u32 addr, u8 *code, u32 len)
 {
-	void __iomem *pt_boot_cmd = addr + CMD_OFFSET;
+	u32 pt_boot_cmd = addr + CMD_OFFSET;
 	u32 i;
 
 	/* boot buffer lenght */
-	writew(CFM_LOAD_BUFSZ, pt_boot_cmd + sizeof(u16));
-	writew(GEN_DEFPAR, pt_boot_cmd);
+	cyc2x_writew(CFM_LOAD_BUFSZ, pt_boot_cmd + sizeof(u16));
+	cyc2x_writew(GEN_DEFPAR, pt_boot_cmd);
 
 	if (wait_cyc(addr) < 0)
 		return -1;
 
-	writew(0x0000, pt_boot_cmd + sizeof(u16));
-	writew(0xc400, pt_boot_cmd + 2 * sizeof(u16));
-	writew(GEN_SET_SEG, pt_boot_cmd);
+	cyc2x_writew(0x0000, pt_boot_cmd + sizeof(u16));
+	cyc2x_writew(0xc400, pt_boot_cmd + 2 * sizeof(u16));
+	cyc2x_writew(GEN_SET_SEG, pt_boot_cmd);
 
 	if (wait_cyc(addr) < 0)
 		return -1;
 
 	for (i = 0 ; i < len ; i += CFM_LOAD_BUFSZ)
-		if (buffer_load(addr, code + i,
-				min_t(u32, CFM_LOAD_BUFSZ, (len - i)))) {
+		if (buffer_load(addr, code + i,MIN(CFM_LOAD_BUFSZ,(len - i)))) {
 			printk(KERN_ERR "%s: Error !!\n", modname);
 			return -1;
 		}
@@ -378,17 +395,17 @@ static int cycx_code_boot(void __iomem *addr, u8 *code, u32 len)
 	return 0;
 }
 
-/* Load adapter from the memory image of the CYCX firmware module.
+/* Load adapter from the memory image of the CYCX firmware module. 
  * o verify firmware integrity and compatibility
  * o start adapter up */
-static int load_cyc2x(struct cycx_hw *hw, struct cycx_firmware *cfm, u32 len)
+static int load_cyc2x(cycxhw_t *hw, cfm_t *cfm, u32 len)
 {
 	int i, j;
-	struct cycx_fw_header *img_hdr;
+	cycx_header_t *img_hdr;
 	u8 *reset_image,
 	   *data_image,
 	   *code_image;
-	void __iomem *pt_cycld = hw->dpmbase + 0x400;
+	u32 pt_cycld = hw->dpmbase + 0x400;
 	u16 cksum;
 
 	/* Announce */
@@ -406,44 +423,44 @@ static int load_cyc2x(struct cycx_hw *hw, struct cycx_firmware *cfm, u32 len)
 
 	/* Verify firmware module format version */
 	if (cfm->version != CFM_VERSION) {
-		printk(KERN_ERR "%s:%s: firmware format %u rejected! "
+		printk(KERN_ERR "%s:" __FUNCTION__ ": firmware format %u rejected! "
 				"Expecting %u.\n",
-				modname, __FUNCTION__, cfm->version, CFM_VERSION);
+				modname, cfm->version, CFM_VERSION);
 		return -EINVAL;
 	}
 
 	/* Verify firmware module length and checksum */
-	cksum = checksum((u8*)&cfm->info, sizeof(struct cycx_fw_info) +
-					  cfm->info.codesize);
+	cksum = checksum((u8*)&cfm->info, sizeof(cfm_info_t) +
+					      cfm->info.codesize);
 /*
-	FIXME cfm->info.codesize is off by 2
-	if (((len - sizeof(struct cycx_firmware) - 1) != cfm->info.codesize) ||
+        FIXME cfm->info.codesize is off by 2
+	if (((len - sizeof(cfm_t) - 1) != cfm->info.codesize) ||
 */
 	if (cksum != cfm->checksum) {
-		printk(KERN_ERR "%s:%s: firmware corrupted!\n",
-				modname, __FUNCTION__);
+		printk(KERN_ERR "%s:" __FUNCTION__ ": firmware corrupted!\n",
+				modname);
 		printk(KERN_ERR " cdsize = 0x%x (expected 0x%lx)\n",
-				len - (int)sizeof(struct cycx_firmware) - 1,
-				cfm->info.codesize);
-		printk(KERN_ERR " chksum = 0x%x (expected 0x%x)\n",
+				len - sizeof(cfm_t) - 1, cfm->info.codesize);
+                printk(KERN_ERR " chksum = 0x%x (expected 0x%x)\n",
 				cksum, cfm->checksum);
 		return -EINVAL;
 	}
 
 	/* If everything is ok, set reset, data and code pointers */
-	img_hdr = (struct cycx_fw_header *)&cfm->image;
+
+	img_hdr = (cycx_header_t*)(((u8*)cfm) + sizeof(cfm_t) - 1);
 #ifdef FIRMWARE_DEBUG
-	printk(KERN_INFO "%s:%s: image sizes\n", __FUNCTION__, modname);
+	printk(KERN_INFO "%s:" __FUNCTION__ ": image sizes\n", modname);
 	printk(KERN_INFO " reset=%lu\n", img_hdr->reset_size);
 	printk(KERN_INFO "  data=%lu\n", img_hdr->data_size);
 	printk(KERN_INFO "  code=%lu\n", img_hdr->code_size);
 #endif
-	reset_image = ((u8 *)img_hdr) + sizeof(struct cycx_fw_header);
+	reset_image = ((u8 *)img_hdr) + sizeof(cycx_header_t);
 	data_image = reset_image + img_hdr->reset_size;
 	code_image = data_image + img_hdr->data_size;
 
 	/*---- Start load ----*/
-	/* Announce */
+        /* Announce */
 	printk(KERN_INFO "%s: loading firmware %s (ID=%u)...\n", modname,
 			 cfm->descr[0] ? cfm->descr : "unknown firmware",
 			 cfm->info.codeid);
@@ -457,16 +474,16 @@ static int load_cyc2x(struct cycx_hw *hw, struct cycx_firmware *cfm, u32 len)
 		}
 
 		/* Load reset.bin */
-		cycx_reset_boot(hw->dpmbase, reset_image, img_hdr->reset_size);
+                cycx_reset_boot(hw->dpmbase, reset_image, img_hdr->reset_size);
 		/* reset is waiting for boot */
-		writew(GEN_POWER_ON, pt_cycld);
-		msleep_interruptible(1 * 1000);
+		cyc2x_writew(GEN_POWER_ON, pt_cycld);
+		delay_cycx(1);
 
 		for (j = 0 ; j < 3 ; j++)
-			if (!readw(pt_cycld))
+			if (!cyc2x_readw(pt_cycld))
 				goto reset_loaded;
 			else
-				msleep_interruptible(1 * 1000);
+				delay_cycx(1);
 	}
 
 	printk(KERN_ERR "%s: reset not started.\n", modname);
@@ -493,11 +510,11 @@ reset_loaded:
 
 	/* Arthur Ganzert's tip: wait a while after the firmware loading...
 	   seg abr 26 17:17:12 EST 1999 - acme */
-	msleep_interruptible(7 * 1000);
+	delay_cycx(7);
 	printk(KERN_INFO "%s: firmware loaded!\n", modname);
 
 	/* enable interrupts */
-	cycx_inten(hw);
+        cycx_inten(hw);
 
 	return 0;
 }
@@ -508,10 +525,10 @@ reset_loaded:
    - As of now, only static buffers are available to the user.
      So, the bit VD_RXDIRC must be set in 'valid'. That means that user
      wants to use the static transmission and reception buffers. */
-static void cycx_bootcfg(struct cycx_hw *hw)
+static void cycx_bootcfg(cycxhw_t *hw)
 {
 	/* use fixed buffers */
-	writeb(FIXED_BUFFERS, hw->dpmbase + CONF_OFFSET);
+	cyc2x_writeb(FIXED_BUFFERS, hw->dpmbase + CONF_OFFSET); 
 }
 
 /* Detect Cyclom 2x adapter.
@@ -520,7 +537,7 @@ static void cycx_bootcfg(struct cycx_hw *hw)
  *	Return 1 if detected o.k. or 0 if failed.
  *	Note:	This test is destructive! Adapter will be left in shutdown
  *		state after the test. */
-static int detect_cyc2x(void __iomem *addr)
+static int detect_cyc2x(u32 addr)
 {
 	reset_cyc2x(addr);
 
@@ -530,7 +547,7 @@ static int detect_cyc2x(void __iomem *addr)
 /* Miscellaneous */
 /* Get option's index into the options list.
  *	Return option's index (1 .. N) or zero if option is invalid. */
-static int get_option_index(long *optlist, long optval)
+static int get_option_index(u32 *optlist, u32 optval)
 {
 	int i = 1;
 
@@ -542,14 +559,21 @@ static int get_option_index(long *optlist, long optval)
 }
 
 /* Reset adapter's CPU. */
-static int reset_cyc2x(void __iomem *addr)
+static int reset_cyc2x(u32 addr)
 {
-	writeb(0, addr + RST_ENABLE);
-	msleep_interruptible(2 * 1000);
-	writeb(0, addr + RST_DISABLE);
-	msleep_interruptible(2 * 1000);
+	cyc2x_writeb(0, addr + RST_ENABLE);
+	delay_cycx(2);
+	cyc2x_writeb(0, addr + RST_DISABLE);
+	delay_cycx(2);
 
 	return memory_exists(addr);
+}
+
+/* Delay */
+static void delay_cycx(int sec)
+{
+	set_current_state(TASK_INTERRUPTIBLE);
+	schedule_timeout(sec*HZ);
 }
 
 /* Calculate 16-bit CRC using CCITT polynomial. */

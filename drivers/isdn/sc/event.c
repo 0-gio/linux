@@ -1,4 +1,4 @@
-/* $Id: event.c,v 1.4.8.1 2001/09/23 22:24:59 kai Exp $
+/* $Id: event.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * Copyright (C) 1996  SpellCaster Telecommunications Inc.
  *
@@ -15,13 +15,14 @@
  *     +1 (416) 297-6433 Facsimile
  */
 
+#define __NO_VERSION__
 #include "includes.h"
 #include "hardware.h"
 #include "message.h"
 #include "card.h"
 
 extern int cinst;
-extern board *sc_adapter[];
+extern board *adapter[];
 
 #ifdef DEBUG
 static char *events[] = { "ISDN_STAT_STAVAIL",
@@ -45,12 +46,10 @@ int indicate_status(int card, int event,ulong Channel,char *Data)
 {
 	isdn_ctrl cmd;
 
-#ifdef DEBUG
 	pr_debug("%s: Indicating event %s on Channel %d\n",
-		sc_adapter[card]->devicename, events[event-256], Channel);
-#endif
+		adapter[card]->devicename, events[event-256], Channel);
 	if (Data != NULL){
-		pr_debug("%s: Event data: %s\n", sc_adapter[card]->devicename,
+		pr_debug("%s: Event data: %s\n", adapter[card]->devicename,
 			Data);
 		switch (event) {
 			case ISDN_STAT_BSENT:
@@ -65,7 +64,7 @@ int indicate_status(int card, int event,ulong Channel,char *Data)
 	}
 
 	cmd.command = event;
-	cmd.driver = sc_adapter[card]->driverId;
+	cmd.driver = adapter[card]->driverId;
 	cmd.arg = Channel;
-	return sc_adapter[card]->card->statcallb(&cmd);
+	return adapter[card]->card->statcallb(&cmd);
 }

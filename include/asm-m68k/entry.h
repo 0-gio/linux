@@ -1,6 +1,7 @@
 #ifndef __M68K_ENTRY_H
 #define __M68K_ENTRY_H
 
+#include <linux/config.h>
 #include <asm/setup.h>
 #include <asm/page.h>
 
@@ -33,13 +34,13 @@
 /* the following macro is used when enabling interrupts */
 #if defined(MACH_ATARI_ONLY) && !defined(CONFIG_HADES)
 	/* block out HSYNC on the atari */
-#define ALLOWINT	(~0x400)
+#define ALLOWINT 0xfbff
 #define	MAX_NOINT_IPL	3
 #else
 	/* portable version */
-#define ALLOWINT	(~0x700)
+#define ALLOWINT 0xf8ff
 #define	MAX_NOINT_IPL	0
-#endif /* machine compilation types */
+#endif /* machine compilation types */ 
 
 #ifdef __ASSEMBLY__
 
@@ -108,9 +109,8 @@ PT_DTRACE_BIT = 2
 
 .macro	get_current reg=%d0
 	movel	%sp,\reg
-	andw	#-THREAD_SIZE,\reg
+	andw	#-KTHREAD_SIZE,\reg
 	movel	\reg,%curptr
-	movel	%curptr@,%curptr
 .endm
 
 #else /* C source */
@@ -128,9 +128,8 @@ PT_DTRACE_BIT = 2
 	"moveml	%%d1-%%d5/%%a0-%%a2,%%sp@-"
 #define GET_CURRENT(tmp) \
 	"movel	%%sp,"#tmp"\n\t" \
-	"andw	#-"STR(THREAD_SIZE)","#tmp"\n\t" \
-	"movel	"#tmp",%%a2\n\t" \
-	"movel	%%a2@,%%a2"
+	"andw	#-"STR(KTHREAD_SIZE)","#tmp"\n\t" \
+	"movel	"#tmp",%%a2"
 
 #endif
 

@@ -14,7 +14,7 @@
  *		0.15	Mike Mclagan	Packet freeing, bug in kmalloc call
  *					DLCI_RET handling
  *		0.20	Mike McLagan	More conservative on which packets
- *					are returned for retry and which are
+ *					are returned for retry and whic are
  *					are dropped.  If DLCI_RET_DROP is
  *					returned from the FRAD, the packet is
  *				 	sent back to Linux for re-transmission
@@ -28,36 +28,93 @@
  *		2 of the License, or (at your option) any later version.
  */
 
+#include <linux/config.h> /* for CONFIG_DLCI_COUNT */
 #include <linux/module.h>
+
 #include <linux/kernel.h>
+#include <linux/sched.h>
 #include <linux/types.h>
 #include <linux/fcntl.h>
 #include <linux/interrupt.h>
 #include <linux/ptrace.h>
 #include <linux/ioport.h>
 #include <linux/in.h>
-#include <linux/init.h>
 #include <linux/slab.h>
 #include <linux/string.h>
-#include <linux/errno.h>
-#include <linux/netdevice.h>
-#include <linux/skbuff.h>
-#include <linux/if_arp.h>
-#include <linux/if_frad.h>
-#include <linux/bitops.h>
-
-#include <net/sock.h>
-
+#include <linux/init.h>
 #include <asm/system.h>
+#include <asm/bitops.h>
 #include <asm/io.h>
 #include <asm/dma.h>
 #include <asm/uaccess.h>
 
+#include <linux/errno.h>
+
+#include <linux/netdevice.h>
+#include <linux/skbuff.h>
+#include <linux/if_arp.h>
+#include <linux/if_frad.h>
+
+#include <net/sock.h>
+
+static const char devname[] = "dlci";
 static const char version[] = "DLCI driver v0.35, 4 Jan 1997, mike.mclagan@linux.org";
 
-static LIST_HEAD(dlci_devs);
+static struct net_device *open_dev[CONFIG_DLCI_COUNT];
 
-static void dlci_setup(struct net_device *);
+static char *basename[16];
+
+int dlci_init(struct net_device *dev);
+
+/* allow FRAD's to register their name as a valid FRAD */
+int register_frad(const char *name)
+{
+	int i;
+
+	if (!name)
+		return(-EINVAL);
+
+	for (i=0;i<sizeof(basename) / sizeof(char *);i++)
+	{
+		if (!basename[i])
+			break;
+
+		/* take care of multiple registrations */
+		if (strcmp(basename[i], name) == 0)
+			return(0);
+	}
+
+	if (i == sizeof(basename) / sizeof(char *))
+		return(-EMLINK);
+
+	basename[i] = kmalloc(strlen(name) + 1, GFP_KERNEL);
+	if (!basename[i])
+		return(-ENOMEM);
+
+	strcpy(basename[i], name);
+
+	return(0);
+}
+
+int unregister_frad(const char *name)
+{
+	int i;
+
+	if (!name)
+		return(-EINVAL);
+
+	for (i=0;i<sizeof(basename) / sizeof(char *);i++)
+		if (basename[i] && (strcmp(basename[i], name) == 0))
+			break;
+
+	if (i == sizeof(basename) / sizeof(char *))
+		return(-EINVAL);
+
+	kfree(basename[i]);
+	basename[i] = NULL;
+
+	return(0);
+}
 
 /* 
  * these encapsulate the RFC 1490 requirements as well as 
@@ -111,14 +168,6 @@ static void dlci_receive(struct sk_buff *skb, struct net_device *dev)
 	int					process, header;
 
 	dlp = dev->priv;
-	if (!pskb_may_pull(skb, sizeof(*hdr))) {
-		printk(KERN_NOTICE "%s: invalid data no header\n",
-		       dev->name);
-		dlp->stats.rx_errors++;
-		kfree_skb(skb);
-		return;
-	}
-
 	hdr = (struct frhdr *) skb->data;
 	process = 0;
 	header = 0;
@@ -228,7 +277,7 @@ static int dlci_transmit(struct sk_buff *skb, struct net_device *dev)
 	return(ret);
 }
 
-static int dlci_config(struct net_device *dev, struct dlci_conf __user *conf, int get)
+int dlci_config(struct net_device *dev, struct dlci_conf *conf, int get)
 {
 	struct dlci_conf	config;
 	struct dlci_local	*dlp;
@@ -262,7 +311,7 @@ static int dlci_config(struct net_device *dev, struct dlci_conf __user *conf, in
 	return(0);
 }
 
-static int dlci_dev_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
+int dlci_dev_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 {
 	struct dlci_local *dlp;
 
@@ -285,7 +334,7 @@ static int dlci_dev_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 			if (!*(short *)(dev->dev_addr))
 				return(-EINVAL);
 
-			return(dlci_config(dev, ifr->ifr_data, cmd == DLCI_GET_CONF));
+			return(dlci_config(dev, (struct dlci_conf *) ifr->ifr_data, cmd == DLCI_GET_CONF));
 			break;
 
 		default: 
@@ -352,108 +401,122 @@ static struct net_device_stats *dlci_get_stats(struct net_device *dev)
 	return(&dlp->stats);
 }
 
-static int dlci_add(struct dlci_add *dlci)
+int dlci_add(struct dlci_add *dlci)
 {
-	struct net_device	*master, *slave;
+	struct net_device		*master, *slave;
 	struct dlci_local	*dlp;
 	struct frad_local	*flp;
-	int			err = -EINVAL;
-
+	int			err, i;
+	char			buf[10];
 
 	/* validate slave device */
-	slave = dev_get_by_name(dlci->devname);
+	slave = __dev_get_by_name(dlci->devname);
 	if (!slave)
-		return -ENODEV;
+		return(-ENODEV);
 
-	if (slave->type != ARPHRD_FRAD || slave->priv == NULL)
-		goto err1;
+	if (slave->type != ARPHRD_FRAD)
+		return(-EINVAL);
+
+	/* check for registration */
+	for (i=0;i<sizeof(basename) / sizeof(char *); i++)
+		if ((basename[i]) && 
+			 (strncmp(dlci->devname, basename[i], strlen(basename[i])) == 0) && 
+			 (strlen(dlci->devname) > strlen(basename[i])))
+			break;
+
+	if (i == sizeof(basename) / sizeof(char *))
+		return(-EINVAL);
+
+	/* check for too many open devices : should this be dynamic ? */
+	for(i=0;i<CONFIG_DLCI_COUNT;i++)
+		if (!open_dev[i])
+			break;
+
+	if (i == CONFIG_DLCI_COUNT)
+		return(-ENOSPC);  /*  #### Alan: Comments on this?? */
 
 	/* create device name */
-	master = alloc_netdev( sizeof(struct dlci_local), "dlci%d",
-			      dlci_setup);
-	if (!master) {
-		err = -ENOMEM;
-		goto err1;
-	}
+	sprintf(buf, "%s%02i", devname, i);
 
-	/* make sure same slave not already registered */
-	rtnl_lock();
-	list_for_each_entry(dlp, &dlci_devs, list) {
-		if (dlp->slave == slave) {
-			err = -EBUSY;
-			goto err2;
-		}
-	}
+	master = kmalloc(sizeof(*master), GFP_KERNEL);
+	if (!master)
+		return(-ENOMEM);
 
-	err = dev_alloc_name(master, master->name);
+	memset(master, 0, sizeof(*master));
+
+	strcpy(master->name, buf);
+	master->init = dlci_init;
+	master->flags = 0;
+
+	err = register_netdev(master);
 	if (err < 0)
-		goto err2;
+	{
+		kfree(master);
+		return(err);
+	}
 
 	*(short *)(master->dev_addr) = dlci->dlci;
 
 	dlp = (struct dlci_local *) master->priv;
 	dlp->slave = slave;
-	dlp->master = master;
 
 	flp = slave->priv;
-	err = (*flp->assoc)(slave, master);
+	err = flp ? (*flp->assoc)(slave, master) : -EINVAL;
 	if (err < 0)
-		goto err2;
+	{
+		unregister_netdev(master);
+		kfree(master->priv);
+		kfree(master);
+		return(err);
+	}
 
-	err = register_netdevice(master);
-	if (err < 0) 
-		goto err2;
-
-	strcpy(dlci->devname, master->name);
-
-	list_add(&dlp->list, &dlci_devs);
-	rtnl_unlock();
-
+	strcpy(dlci->devname, buf);
+	open_dev[i] = master;
+	MOD_INC_USE_COUNT;
 	return(0);
-
- err2:
-	rtnl_unlock();
-	free_netdev(master);
- err1:
-	dev_put(slave);
-	return(err);
 }
 
-static int dlci_del(struct dlci_add *dlci)
+int dlci_del(struct dlci_add *dlci)
 {
 	struct dlci_local	*dlp;
 	struct frad_local	*flp;
-	struct net_device	*master, *slave;
-	int			err;
+	struct net_device		*master, *slave;
+	int			i, err;
 
 	/* validate slave device */
 	master = __dev_get_by_name(dlci->devname);
 	if (!master)
 		return(-ENODEV);
 
-	if (netif_running(master)) {
+	if (netif_running(master))
 		return(-EBUSY);
-	}
 
 	dlp = master->priv;
 	slave = dlp->slave;
 	flp = slave->priv;
 
-	rtnl_lock();
 	err = (*flp->deassoc)(slave, master);
-	if (!err) {
-		list_del(&dlp->list);
+	if (err)
+		return(err);
 
-		unregister_netdevice(master);
+	unregister_netdev(master);
 
-		dev_put(slave);
-	}
-	rtnl_unlock();
+	for(i=0;i<CONFIG_DLCI_COUNT;i++)
+		if (master == open_dev[i])
+			break;
 
-	return(err);
+	if (i<CONFIG_DLCI_COUNT)
+		open_dev[i] = NULL;
+
+	kfree(master->priv);
+	kfree(master);
+
+	MOD_DEC_USE_COUNT;
+
+	return(0);
 }
 
-static int dlci_ioctl(unsigned int cmd, void __user *arg)
+int dlci_ioctl(unsigned int cmd, void *arg)
 {
 	struct dlci_add add;
 	int err;
@@ -485,9 +548,16 @@ static int dlci_ioctl(unsigned int cmd, void __user *arg)
 	return(err);
 }
 
-static void dlci_setup(struct net_device *dev)
+int dlci_init(struct net_device *dev)
 {
-	struct dlci_local *dlp = dev->priv;
+	struct dlci_local *dlp;
+
+	dev->priv = kmalloc(sizeof(struct dlci_local), GFP_KERNEL);
+	if (!dev->priv)
+		return(-ENOMEM);
+
+	memset(dev->priv, 0, sizeof(struct dlci_local));
+	dlp = dev->priv;
 
 	dev->flags		= 0;
 	dev->open		= dlci_open;
@@ -497,68 +567,48 @@ static void dlci_setup(struct net_device *dev)
 	dev->hard_header	= dlci_header;
 	dev->get_stats		= dlci_get_stats;
 	dev->change_mtu		= dlci_change_mtu;
-	dev->destructor		= free_netdev;
 
 	dlp->receive		= dlci_receive;
 
 	dev->type		= ARPHRD_DLCI;
 	dev->hard_header_len	= sizeof(struct frhdr);
 	dev->addr_len		= sizeof(short);
+	memset(dev->dev_addr, 0, sizeof(dev->dev_addr));
 
+	return(0);
 }
 
-/* if slave is unregistering, then cleanup master */
-static int dlci_dev_event(struct notifier_block *unused,
-			  unsigned long event, void *ptr)
+int __init dlci_setup(void)
 {
-	struct net_device *dev = (struct net_device *) ptr;
-
-	if (event == NETDEV_UNREGISTER) {
-		struct dlci_local *dlp;
-
-		list_for_each_entry(dlp, &dlci_devs, list) {
-			if (dlp->slave == dev) {
-				list_del(&dlp->list);
-				unregister_netdevice(dlp->master);
-				dev_put(dlp->slave);
-				break;
-			}
-		}
-	}
-	return NOTIFY_DONE;
-}
-
-static struct notifier_block dlci_notifier = {
-	.notifier_call = dlci_dev_event,
-};
-
-static int __init init_dlci(void)
-{
-	dlci_ioctl_set(dlci_ioctl);
-	register_netdevice_notifier(&dlci_notifier);
+	int i;
 
 	printk("%s.\n", version);
-
-	return 0;
-}
-
-static void __exit dlci_exit(void)
-{
-	struct dlci_local	*dlp, *nxt;
 	
-	dlci_ioctl_set(NULL);
-	unregister_netdevice_notifier(&dlci_notifier);
+	for(i=0;i<CONFIG_DLCI_COUNT;i++)
+		open_dev[i] = NULL;
 
-	rtnl_lock();
-	list_for_each_entry_safe(dlp, nxt, &dlci_devs, list) {
-		unregister_netdevice(dlp->master);
-		dev_put(dlp->slave);
-	}
-	rtnl_unlock();
+	for(i=0;i<sizeof(basename) / sizeof(char *);i++)
+		basename[i] = NULL;
+
+	return(0);
 }
 
-module_init(init_dlci);
-module_exit(dlci_exit);
+#ifdef MODULE
+
+extern int (*dlci_ioctl_hook)(unsigned int, void *);
+
+int init_module(void)
+{
+	dlci_ioctl_hook = dlci_ioctl;
+
+	return(dlci_setup());
+}
+
+void cleanup_module(void)
+{
+	dlci_ioctl_hook = NULL;
+}
+#endif /* MODULE */
 
 MODULE_AUTHOR("Mike McLagan");
 MODULE_DESCRIPTION("Frame Relay DLCI layer");

@@ -19,8 +19,6 @@
  * this code.
  */
 
-#include <linux/compiler.h>
-#include <asm/thread_info.h>
 #include <asm/uaccess.h>
 
 #define hades_dma_ctrl		(*(unsigned char *) 0xffff8717)
@@ -110,7 +108,7 @@ static inline void set_restdata_reg(unsigned char *cur_addr)
 }
 
 /*
- * void hades_dma_emulator(int irq, void *dummy)
+ * void hades_dma_emulator(int irq, void *dummy, struct pt_regs *fp)
  * 
  * This code emulates TT SCSI DMA on the Hades.
  * 
@@ -140,7 +138,7 @@ static inline void set_restdata_reg(unsigned char *cur_addr)
  *    increased with one.
  */
 
-static irqreturn_t hades_dma_emulator(int irq, void *dummy)
+static void hades_dma_emulator(int irq, void *dummy, struct pt_regs *fp)
 {
 	unsigned long dma_base;
 	register unsigned long dma_cnt asm ("d3");
@@ -168,7 +166,7 @@ static irqreturn_t hades_dma_emulator(int irq, void *dummy)
 	if ((tt_scsi_dma.dma_ctrl & 2) == 0)
 	{
 		atari_enable_irq(IRQ_TT_MFP_SCSI);
-		return IRQ_HANDLED;
+		return;
 	}
 
 	if (dma_cnt == 0)
@@ -176,7 +174,7 @@ static irqreturn_t hades_dma_emulator(int irq, void *dummy)
 		printk(KERN_NOTICE "DMA emulation: count is zero.\n");
 		tt_scsi_dma.dma_ctrl &= 0xfd;	/* DMA ready. */
 		atari_enable_irq(IRQ_TT_MFP_SCSI);
-		return IRQ_HANDLED;
+		return;
 	}
 
 	/*
@@ -340,7 +338,7 @@ scsi_end:
 
 	atari_enable_irq(IRQ_TT_MFP_SCSI);
 
-	return IRQ_HANDLED;
+	return;
 
 scsi_bus_error:
 	/*

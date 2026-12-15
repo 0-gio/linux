@@ -1,7 +1,7 @@
 /* Rubin encoder/decoder header       */
 /* work started at   : aug   3, 1994  */
 /* last modification : aug  15, 1994  */
-/* $Id: compr_rubin.h,v 1.7 2005/11/07 11:14:38 gleixner Exp $ */
+/* $Id: compr_rubin.h,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $ */
 
 #include "pushpull.h"
 
@@ -11,11 +11,18 @@
 
 
 struct rubin_state {
-	unsigned long p;
-	unsigned long q;
+	unsigned long p;		
+	unsigned long q;	
 	unsigned long rec_q;
 	long bit_number;
 	struct pushpull pp;
 	int bit_divider;
 	int bits[8];
 };
+
+
+void init_rubin (struct rubin_state *rs, int div, int *bits);
+int encode (struct rubin_state *, long, long, int);
+void end_rubin (struct rubin_state *);
+void init_decode (struct rubin_state *, int div, int *bits);
+int decode (struct rubin_state *, long, long);

@@ -1,63 +1,52 @@
 
 /******************************************************************************
  *
- * Module Name: exregion - ACPI default op_region (address space) handlers
+ * Module Name: exregion - ACPI default Op_region (address space) handlers
+ *              $Revision: 1.1.1.1 $
  *
  *****************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2006, R. Byron Moore
- * All rights reserved.
+ *  Copyright (C) 2000, 2001 R. Byron Moore
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions, and the following disclaimer,
- *    without modification.
- * 2. Redistributions in binary form must reproduce at minimum a disclaimer
- *    substantially similar to the "NO WARRANTY" disclaimer below
- *    ("Disclaimer") and any redistribution must be conditioned upon
- *    including a substantially similar Disclaimer requirement for further
- *    binary redistribution.
- * 3. Neither the names of the above-listed copyright holders nor the names
- *    of any contributors may be used to endorse or promote products derived
- *    from this software without specific prior written permission.
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
  *
- * Alternatively, this software may be distributed under the terms of the
- * GNU General Public License ("GPL") version 2 as published by the Free
- * Software Foundation.
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
  *
- * NO WARRANTY
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
- * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTIBILITY AND FITNESS FOR
- * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
- * HOLDERS OR CONTRIBUTORS BE LIABLE FOR SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
- * STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
- * IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGES.
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program; if not, write to the Free Software
+ *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
-#include <acpi/acpi.h>
-#include <acpi/acinterp.h>
+
+#include "acpi.h"
+#include "acinterp.h"
+#include "amlcode.h"
+#include "acnamesp.h"
+#include "achware.h"
+#include "acevents.h"
+
 
 #define _COMPONENT          ACPI_EXECUTER
-ACPI_MODULE_NAME("exregion")
+	 MODULE_NAME         ("exregion")
+
 
 /*******************************************************************************
  *
- * FUNCTION:    acpi_ex_system_memory_space_handler
+ * FUNCTION:    Acpi_ex_system_memory_space_handler
  *
  * PARAMETERS:  Function            - Read or Write operation
  *              Address             - Where in the space to read or write
- *              bit_width           - Field width in bits (8, 16, or 32)
+ *              Bit_width           - Field width in bits (8, 16, or 32)
  *              Value               - Pointer to in or out value
- *              handler_context     - Pointer to Handler's context
- *              region_context      - Pointer to context specific to the
+ *              Handler_context     - Pointer to Handler's context
+ *              Region_context      - Pointer to context specific to the
  *                                    accessed region
  *
  * RETURN:      Status
@@ -65,23 +54,24 @@ ACPI_MODULE_NAME("exregion")
  * DESCRIPTION: Handler for the System Memory address space (Op Region)
  *
  ******************************************************************************/
-acpi_status
-acpi_ex_system_memory_space_handler(u32 function,
-				    acpi_physical_address address,
-				    u32 bit_width,
-				    acpi_integer * value,
-				    void *handler_context, void *region_context)
-{
-	acpi_status status = AE_OK;
-	void *logical_addr_ptr = NULL;
-	struct acpi_mem_space_context *mem_info = region_context;
-	u32 length;
-	acpi_size window_size;
-#ifdef ACPI_MISALIGNMENT_NOT_SUPPORTED
-	u32 remainder;
-#endif
 
-	ACPI_FUNCTION_TRACE(ex_system_memory_space_handler);
+acpi_status
+acpi_ex_system_memory_space_handler (
+	u32                     function,
+	ACPI_PHYSICAL_ADDRESS   address,
+	u32                     bit_width,
+	u32                     *value,
+	void                    *handler_context,
+	void                    *region_context)
+{
+	acpi_status             status = AE_OK;
+	void                    *logical_addr_ptr = NULL;
+	acpi_mem_space_context  *mem_info = region_context;
+	u32                     length;
+
+
+	FUNCTION_TRACE ("Ex_system_memory_space_handler");
+
 
 	/* Validate and translate the bit width */
 
@@ -98,27 +88,13 @@ acpi_ex_system_memory_space_handler(u32 function,
 		length = 4;
 		break;
 
-	case 64:
-		length = 8;
-		break;
-
 	default:
-		ACPI_ERROR((AE_INFO, "Invalid SystemMemory width %d",
-			    bit_width));
-		return_ACPI_STATUS(AE_AML_OPERAND_VALUE);
+		ACPI_DEBUG_PRINT ((ACPI_DB_ERROR, "Invalid System_memory width %d\n",
+			bit_width));
+		return_ACPI_STATUS (AE_AML_OPERAND_VALUE);
+		break;
 	}
 
-#ifdef ACPI_MISALIGNMENT_NOT_SUPPORTED
-	/*
-	 * Hardware does not support non-aligned data transfers, we must verify
-	 * the request.
-	 */
-	(void)acpi_ut_short_divide((acpi_integer) address, length, NULL,
-				   &remainder);
-	if (remainder != 0) {
-		return_ACPI_STATUS(AE_AML_ALIGNMENT);
-	}
-#endif
 
 	/*
 	 * Does the request fit into the cached memory mapping?
@@ -126,146 +102,111 @@ acpi_ex_system_memory_space_handler(u32 function,
 	 *    2) Address beyond the current mapping?
 	 */
 	if ((address < mem_info->mapped_physical_address) ||
-	    (((acpi_integer) address + length) > ((acpi_integer)
-						  mem_info->
-						  mapped_physical_address +
-						  mem_info->mapped_length))) {
+		(((acpi_integer) address + length) >
+			((acpi_integer) mem_info->mapped_physical_address + mem_info->mapped_length))) {
 		/*
 		 * The request cannot be resolved by the current memory mapping;
 		 * Delete the existing mapping and create a new one.
 		 */
 		if (mem_info->mapped_length) {
-
 			/* Valid mapping, delete it */
 
-			acpi_os_unmap_memory(mem_info->mapped_logical_address,
-					     mem_info->mapped_length);
+			acpi_os_unmap_memory (mem_info->mapped_logical_address,
+					   mem_info->mapped_length);
 		}
 
-		/*
-		 * Don't attempt to map memory beyond the end of the region, and
-		 * constrain the maximum mapping size to something reasonable.
-		 */
-		window_size = (acpi_size)
-		    ((mem_info->address + mem_info->length) - address);
-
-		if (window_size > ACPI_SYSMEM_REGION_WINDOW_SIZE) {
-			window_size = ACPI_SYSMEM_REGION_WINDOW_SIZE;
-		}
+		mem_info->mapped_length = 0; /* In case of failure below */
 
 		/* Create a new mapping starting at the address given */
 
-		status = acpi_os_map_memory(address, window_size,
-					    (void **)&mem_info->
-					    mapped_logical_address);
-		if (ACPI_FAILURE(status)) {
-			ACPI_ERROR((AE_INFO,
-				    "Could not map memory at %8.8X%8.8X, size %X",
-				    ACPI_FORMAT_UINT64(address),
-				    (u32) window_size));
-			mem_info->mapped_length = 0;
-			return_ACPI_STATUS(status);
+		status = acpi_os_map_memory (address, SYSMEM_REGION_WINDOW_SIZE,
+				  (void **) &mem_info->mapped_logical_address);
+		if (ACPI_FAILURE (status)) {
+			return_ACPI_STATUS (status);
 		}
 
 		/* Save the physical address and mapping size */
 
 		mem_info->mapped_physical_address = address;
-		mem_info->mapped_length = window_size;
+		mem_info->mapped_length = SYSMEM_REGION_WINDOW_SIZE;
 	}
+
 
 	/*
 	 * Generate a logical pointer corresponding to the address we want to
 	 * access
 	 */
+
+	/* TBD: should these pointers go to 64-bit in all cases ? */
+
 	logical_addr_ptr = mem_info->mapped_logical_address +
-	    ((acpi_integer) address -
-	     (acpi_integer) mem_info->mapped_physical_address);
+			  ((acpi_integer) address - (acpi_integer) mem_info->mapped_physical_address);
 
-	ACPI_DEBUG_PRINT((ACPI_DB_INFO,
-			  "System-Memory (width %d) R/W %d Address=%8.8X%8.8X\n",
-			  bit_width, function, ACPI_FORMAT_UINT64(address)));
+	ACPI_DEBUG_PRINT ((ACPI_DB_INFO,
+		"System_memory %d (%d width) Address=%8.8X%8.8X\n", function, bit_width,
+		HIDWORD (address), LODWORD (address)));
 
-	/*
-	 * Perform the memory read or write
-	 *
-	 * Note: For machines that do not support non-aligned transfers, the target
-	 * address was checked for alignment above.  We do not attempt to break the
-	 * transfer up into smaller (byte-size) chunks because the AML specifically
-	 * asked for a transfer width that the hardware may require.
-	 */
+   /* Perform the memory read or write */
+
 	switch (function) {
-	case ACPI_READ:
 
-		*value = 0;
-		switch (bit_width) {
-		case 8:
-			*value = (acpi_integer) ACPI_GET8(logical_addr_ptr);
-			break;
-
-		case 16:
-			*value = (acpi_integer) ACPI_GET16(logical_addr_ptr);
-			break;
-
-		case 32:
-			*value = (acpi_integer) ACPI_GET32(logical_addr_ptr);
-			break;
-
-#if ACPI_MACHINE_WIDTH != 16
-		case 64:
-			*value = (acpi_integer) ACPI_GET64(logical_addr_ptr);
-			break;
-#endif
-		default:
-			/* bit_width was already validated */
-			break;
-		}
-		break;
-
-	case ACPI_WRITE:
+	case ACPI_READ_ADR_SPACE:
 
 		switch (bit_width) {
 		case 8:
-			ACPI_SET8(logical_addr_ptr) = (u8) * value;
+			*value = (u32)* (u8 *) logical_addr_ptr;
 			break;
 
 		case 16:
-			ACPI_SET16(logical_addr_ptr) = (u16) * value;
+			MOVE_UNALIGNED16_TO_32 (value, logical_addr_ptr);
 			break;
 
 		case 32:
-			ACPI_SET32(logical_addr_ptr) = (u32) * value;
-			break;
-
-#if ACPI_MACHINE_WIDTH != 16
-		case 64:
-			ACPI_SET64(logical_addr_ptr) = (u64) * value;
-			break;
-#endif
-
-		default:
-			/* bit_width was already validated */
+			MOVE_UNALIGNED32_TO_32 (value, logical_addr_ptr);
 			break;
 		}
+
 		break;
+
+
+	case ACPI_WRITE_ADR_SPACE:
+
+		switch (bit_width) {
+		case 8:
+			*(u8 *) logical_addr_ptr = (u8) *value;
+			break;
+
+		case 16:
+			MOVE_UNALIGNED16_TO_16 (logical_addr_ptr, value);
+			break;
+
+		case 32:
+			MOVE_UNALIGNED32_TO_32 (logical_addr_ptr, value);
+			break;
+		}
+
+		break;
+
 
 	default:
 		status = AE_BAD_PARAMETER;
 		break;
 	}
 
-	return_ACPI_STATUS(status);
+	return_ACPI_STATUS (status);
 }
+
 
 /*******************************************************************************
  *
- * FUNCTION:    acpi_ex_system_io_space_handler
+ * FUNCTION:    Acpi_ex_system_io_space_handler
  *
  * PARAMETERS:  Function            - Read or Write operation
  *              Address             - Where in the space to read or write
- *              bit_width           - Field width in bits (8, 16, or 32)
+ *              Bit_width           - Field width in bits (8, 16, or 32)
  *              Value               - Pointer to in or out value
- *              handler_context     - Pointer to Handler's context
- *              region_context      - Pointer to context specific to the
+ *              Handler_context     - Pointer to Handler's context
+ *              Region_context      - Pointer to context specific to the
  *                                    accessed region
  *
  * RETURN:      Status
@@ -275,55 +216,60 @@ acpi_ex_system_memory_space_handler(u32 function,
  ******************************************************************************/
 
 acpi_status
-acpi_ex_system_io_space_handler(u32 function,
-				acpi_physical_address address,
-				u32 bit_width,
-				acpi_integer * value,
-				void *handler_context, void *region_context)
+acpi_ex_system_io_space_handler (
+	u32                     function,
+	ACPI_PHYSICAL_ADDRESS   address,
+	u32                     bit_width,
+	u32                     *value,
+	void                    *handler_context,
+	void                    *region_context)
 {
-	acpi_status status = AE_OK;
-	u32 value32;
+	acpi_status             status = AE_OK;
 
-	ACPI_FUNCTION_TRACE(ex_system_io_space_handler);
 
-	ACPI_DEBUG_PRINT((ACPI_DB_INFO,
-			  "System-IO (width %d) R/W %d Address=%8.8X%8.8X\n",
-			  bit_width, function, ACPI_FORMAT_UINT64(address)));
+	FUNCTION_TRACE ("Ex_system_io_space_handler");
+
+
+	ACPI_DEBUG_PRINT ((ACPI_DB_INFO,
+		"System_iO %d (%d width) Address=%8.8X%8.8X\n", function, bit_width,
+		HIDWORD (address), LODWORD (address)));
 
 	/* Decode the function parameter */
 
 	switch (function) {
-	case ACPI_READ:
 
-		status = acpi_os_read_port((acpi_io_address) address,
-					   &value32, bit_width);
-		*value = value32;
+	case ACPI_READ_ADR_SPACE:
+
+		*value = 0;
+		status = acpi_os_read_port ((ACPI_IO_ADDRESS) address, value, bit_width);
 		break;
 
-	case ACPI_WRITE:
 
-		status = acpi_os_write_port((acpi_io_address) address,
-					    (u32) * value, bit_width);
+	case ACPI_WRITE_ADR_SPACE:
+
+		status = acpi_os_write_port ((ACPI_IO_ADDRESS) address, *value, bit_width);
 		break;
+
 
 	default:
 		status = AE_BAD_PARAMETER;
 		break;
 	}
 
-	return_ACPI_STATUS(status);
+	return_ACPI_STATUS (status);
 }
+
 
 /*******************************************************************************
  *
- * FUNCTION:    acpi_ex_pci_config_space_handler
+ * FUNCTION:    Acpi_ex_pci_config_space_handler
  *
  * PARAMETERS:  Function            - Read or Write operation
  *              Address             - Where in the space to read or write
- *              bit_width           - Field width in bits (8, 16, or 32)
+ *              Bit_width           - Field width in bits (8, 16, or 32)
  *              Value               - Pointer to in or out value
- *              handler_context     - Pointer to Handler's context
- *              region_context      - Pointer to context specific to the
+ *              Handler_context     - Pointer to Handler's context
+ *              Region_context      - Pointer to context specific to the
  *                                    accessed region
  *
  * RETURN:      Status
@@ -333,51 +279,56 @@ acpi_ex_system_io_space_handler(u32 function,
  ******************************************************************************/
 
 acpi_status
-acpi_ex_pci_config_space_handler(u32 function,
-				 acpi_physical_address address,
-				 u32 bit_width,
-				 acpi_integer * value,
-				 void *handler_context, void *region_context)
+acpi_ex_pci_config_space_handler (
+	u32                     function,
+	ACPI_PHYSICAL_ADDRESS   address,
+	u32                     bit_width,
+	u32                     *value,
+	void                    *handler_context,
+	void                    *region_context)
 {
-	acpi_status status = AE_OK;
-	struct acpi_pci_id *pci_id;
-	u16 pci_register;
+	acpi_status             status = AE_OK;
+	acpi_pci_id             *pci_id;
+	u16                     pci_register;
 
-	ACPI_FUNCTION_TRACE(ex_pci_config_space_handler);
+
+	FUNCTION_TRACE ("Ex_pci_config_space_handler");
+
 
 	/*
-	 *  The arguments to acpi_os(Read|Write)pci_configuration are:
+	 *  The arguments to Acpi_os(Read|Write)Pci_cfg(Byte|Word|Dword) are:
 	 *
-	 *  pci_segment is the PCI bus segment range 0-31
-	 *  pci_bus     is the PCI bus number range 0-255
-	 *  pci_device  is the PCI device number range 0-31
-	 *  pci_function is the PCI device function number
-	 *  pci_register is the Config space register range 0-255 bytes
+	 *  Pci_segment is the PCI bus segment range 0-31
+	 *  Pci_bus     is the PCI bus number range 0-255
+	 *  Pci_device  is the PCI device number range 0-31
+	 *  Pci_function is the PCI device function number
+	 *  Pci_register is the Config space register range 0-255 bytes
 	 *
 	 *  Value - input value for write, output address for read
 	 *
 	 */
-	pci_id = (struct acpi_pci_id *)region_context;
-	pci_register = (u16) (u32) address;
+	pci_id      = (acpi_pci_id *) region_context;
+	pci_register = (u16) address;
 
-	ACPI_DEBUG_PRINT((ACPI_DB_INFO,
-			  "Pci-Config %d (%d) Seg(%04x) Bus(%04x) Dev(%04x) Func(%04x) Reg(%04x)\n",
-			  function, bit_width, pci_id->segment, pci_id->bus,
-			  pci_id->device, pci_id->function, pci_register));
+	ACPI_DEBUG_PRINT ((ACPI_DB_INFO,
+		"Pci_config %d (%d) Seg(%04x) Bus(%04x) Dev(%04x) Func(%04x) Reg(%04x)\n",
+		function, bit_width, pci_id->segment, pci_id->bus, pci_id->device,
+		pci_id->function, pci_register));
 
 	switch (function) {
-	case ACPI_READ:
+
+	case ACPI_READ_ADR_SPACE:
 
 		*value = 0;
-		status = acpi_os_read_pci_configuration(pci_id, pci_register,
-							value, bit_width);
+		status = acpi_os_read_pci_configuration (pci_id, pci_register, value, bit_width);
 		break;
 
-	case ACPI_WRITE:
 
-		status = acpi_os_write_pci_configuration(pci_id, pci_register,
-							 *value, bit_width);
+	case ACPI_WRITE_ADR_SPACE:
+
+		status = acpi_os_write_pci_configuration (pci_id, pci_register, *value, bit_width);
 		break;
+
 
 	default:
 
@@ -385,19 +336,20 @@ acpi_ex_pci_config_space_handler(u32 function,
 		break;
 	}
 
-	return_ACPI_STATUS(status);
+	return_ACPI_STATUS (status);
 }
+
 
 /*******************************************************************************
  *
- * FUNCTION:    acpi_ex_cmos_space_handler
+ * FUNCTION:    Acpi_ex_cmos_space_handler
  *
  * PARAMETERS:  Function            - Read or Write operation
  *              Address             - Where in the space to read or write
- *              bit_width           - Field width in bits (8, 16, or 32)
+ *              Bit_width           - Field width in bits (8, 16, or 32)
  *              Value               - Pointer to in or out value
- *              handler_context     - Pointer to Handler's context
- *              region_context      - Pointer to context specific to the
+ *              Handler_context     - Pointer to Handler's context
+ *              Region_context      - Pointer to context specific to the
  *                                    accessed region
  *
  * RETURN:      Status
@@ -407,93 +359,57 @@ acpi_ex_pci_config_space_handler(u32 function,
  ******************************************************************************/
 
 acpi_status
-acpi_ex_cmos_space_handler(u32 function,
-			   acpi_physical_address address,
-			   u32 bit_width,
-			   acpi_integer * value,
-			   void *handler_context, void *region_context)
+acpi_ex_cmos_space_handler (
+	u32                     function,
+	ACPI_PHYSICAL_ADDRESS   address,
+	u32                     bit_width,
+	u32                     *value,
+	void                    *handler_context,
+	void                    *region_context)
 {
-	acpi_status status = AE_OK;
+	acpi_status             status = AE_OK;
 
-	ACPI_FUNCTION_TRACE(ex_cmos_space_handler);
 
-	return_ACPI_STATUS(status);
+	FUNCTION_TRACE ("Ex_cmos_space_handler");
+
+
+	return_ACPI_STATUS (status);
 }
+
 
 /*******************************************************************************
  *
- * FUNCTION:    acpi_ex_pci_bar_space_handler
+ * FUNCTION:    Acpi_ex_pci_bar_space_handler
  *
  * PARAMETERS:  Function            - Read or Write operation
  *              Address             - Where in the space to read or write
- *              bit_width           - Field width in bits (8, 16, or 32)
+ *              Bit_width           - Field width in bits (8, 16, or 32)
  *              Value               - Pointer to in or out value
- *              handler_context     - Pointer to Handler's context
- *              region_context      - Pointer to context specific to the
+ *              Handler_context     - Pointer to Handler's context
+ *              Region_context      - Pointer to context specific to the
  *                                    accessed region
  *
  * RETURN:      Status
  *
- * DESCRIPTION: Handler for the PCI bar_target address space (Op Region)
+ * DESCRIPTION: Handler for the PCI Bar_target address space (Op Region)
  *
  ******************************************************************************/
 
 acpi_status
-acpi_ex_pci_bar_space_handler(u32 function,
-			      acpi_physical_address address,
-			      u32 bit_width,
-			      acpi_integer * value,
-			      void *handler_context, void *region_context)
+acpi_ex_pci_bar_space_handler (
+	u32                     function,
+	ACPI_PHYSICAL_ADDRESS   address,
+	u32                     bit_width,
+	u32                     *value,
+	void                    *handler_context,
+	void                    *region_context)
 {
-	acpi_status status = AE_OK;
+	acpi_status             status = AE_OK;
 
-	ACPI_FUNCTION_TRACE(ex_pci_bar_space_handler);
 
-	return_ACPI_STATUS(status);
+	FUNCTION_TRACE ("Ex_pci_bar_space_handler");
+
+
+	return_ACPI_STATUS (status);
 }
 
-/*******************************************************************************
- *
- * FUNCTION:    acpi_ex_data_table_space_handler
- *
- * PARAMETERS:  Function            - Read or Write operation
- *              Address             - Where in the space to read or write
- *              bit_width           - Field width in bits (8, 16, or 32)
- *              Value               - Pointer to in or out value
- *              handler_context     - Pointer to Handler's context
- *              region_context      - Pointer to context specific to the
- *                                    accessed region
- *
- * RETURN:      Status
- *
- * DESCRIPTION: Handler for the Data Table address space (Op Region)
- *
- ******************************************************************************/
-
-acpi_status
-acpi_ex_data_table_space_handler(u32 function,
-				 acpi_physical_address address,
-				 u32 bit_width,
-				 acpi_integer * value,
-				 void *handler_context, void *region_context)
-{
-	ACPI_FUNCTION_TRACE(ex_data_table_space_handler);
-
-	/* Perform the memory read or write */
-
-	switch (function) {
-	case ACPI_READ:
-
-		ACPI_MEMCPY(ACPI_CAST_PTR(char, value),
-			    ACPI_PHYSADDR_TO_PTR(address),
-			    ACPI_DIV_8(bit_width));
-		break;
-
-	case ACPI_WRITE:
-	default:
-
-		return_ACPI_STATUS(AE_SUPPORT);
-	}
-
-	return_ACPI_STATUS(AE_OK);
-}

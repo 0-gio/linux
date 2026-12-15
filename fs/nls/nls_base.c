@@ -1,5 +1,5 @@
 /*
- * linux/fs/nls/nls_base.c
+ * linux/fs/nls.c
  *
  * Native language support--charsets and unicode translations.
  * By Gordon Chaffee 1996, 1997
@@ -8,19 +8,20 @@
  *
  */
 
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/string.h>
+#include <linux/config.h>
 #include <linux/nls.h>
-#include <linux/kernel.h>
+#include <linux/slab.h>
 #include <linux/errno.h>
 #ifdef CONFIG_KMOD
 #include <linux/kmod.h>
 #endif
 #include <linux/spinlock.h>
 
-static struct nls_table default_table;
-static struct nls_table *tables = &default_table;
-static DEFINE_SPINLOCK(nls_lock);
+static struct nls_table *tables;
+static spinlock_t nls_lock = SPIN_LOCK_UNLOCKED;
 
 /*
  * Sample implementation from Unicode home page.
@@ -42,7 +43,7 @@ static struct utf8_table utf8_table[] =
     {0xF8,  0xF0,   3*6,    0x1FFFFF,       0x10000,   /* 4 byte sequence */},
     {0xFC,  0xF8,   4*6,    0x3FFFFFF,      0x200000,  /* 5 byte sequence */},
     {0xFE,  0xFC,   5*6,    0x7FFFFFFF,     0x4000000, /* 6 byte sequence */},
-    {   0,     0,     0,             0,             0  /* end of table    */}
+    {0,						       /* end of table    */}
 };
 
 int
@@ -92,13 +93,12 @@ utf8_mbstowcs(wchar_t *pwcs, const __u8 *s, int n)
 				ip++;
 				n--;
 			} else {
-				op++;
+				op += size;
 				ip += size;
 				n -= size;
 			}
 		} else {
 			*op++ = *ip++;
-			n--;
 		}
 	}
 	return (op - pwcs);
@@ -163,6 +163,8 @@ int register_nls(struct nls_table * nls)
 {
 	struct nls_table ** tmp = &tables;
 
+	if (!nls)
+		return -EINVAL;
 	if (nls->next)
 		return -EBUSY;
 
@@ -201,13 +203,10 @@ static struct nls_table *find_nls(char *charset)
 {
 	struct nls_table *nls;
 	spin_lock(&nls_lock);
-	for (nls = tables; nls; nls = nls->next) {
-		if (!strcmp(nls->charset, charset))
+	for (nls = tables; nls; nls = nls->next)
+		if (! strcmp(nls->charset, charset))
 			break;
-		if (nls->alias && !strcmp(nls->alias, charset))
-			break;
-	}
-	if (nls && !try_module_get(nls->owner))
+	if (nls && !try_inc_mod_count(nls->owner))
 		nls = NULL;
 	spin_unlock(&nls_lock);
 	return nls;
@@ -217,6 +216,7 @@ struct nls_table *load_nls(char *charset)
 {
 	struct nls_table *nls;
 #ifdef CONFIG_KMOD
+	char buf[40];
 	int ret;
 #endif
 
@@ -225,7 +225,14 @@ struct nls_table *load_nls(char *charset)
 		return nls;
 
 #ifdef CONFIG_KMOD
-	ret = request_module("nls_%s", charset);
+	if (strlen(charset) > sizeof(buf) - sizeof("nls_")) {
+		printk("Unable to load NLS charset %s: name too long\n",
+			charset);
+		return NULL;
+	}
+		
+	sprintf(buf, "nls_%s", charset);
+	ret = request_module(buf);
 	if (ret != 0) {
 		printk("Unable to load NLS charset %s\n", charset);
 		return NULL;
@@ -237,10 +244,11 @@ struct nls_table *load_nls(char *charset)
 
 void unload_nls(struct nls_table *nls)
 {
-	module_put(nls->owner);
+	if (nls->owner)
+		__MOD_DEC_USE_COUNT(nls->owner);
 }
 
-static wchar_t charset2uni[256] = {
+wchar_t charset2uni[256] = {
 	/* 0x00*/
 	0x0000, 0x0001, 0x0002, 0x0003,
 	0x0004, 0x0005, 0x0006, 0x0007,
@@ -462,11 +470,12 @@ static int char2uni(const unsigned char *rawstring, int boundlen, wchar_t *uni)
 }
 
 static struct nls_table default_table = {
-	.charset	= "default",
-	.uni2char	= uni2char,
-	.char2uni	= char2uni,
-	.charset2lower	= charset2lower,
-	.charset2upper	= charset2upper,
+	"default",
+	uni2char,
+	char2uni,
+	charset2lower,
+	charset2upper,
+	NULL,
 };
 
 /* Returns a simple default translation table */
@@ -478,7 +487,7 @@ struct nls_table *load_nls_default(void)
 	if (default_nls != NULL)
 		return default_nls;
 	else
-		return &default_table;
+               return &default_table;
 }
 
 EXPORT_SYMBOL(register_nls);
@@ -490,5 +499,3 @@ EXPORT_SYMBOL(utf8_mbtowc);
 EXPORT_SYMBOL(utf8_mbstowcs);
 EXPORT_SYMBOL(utf8_wctomb);
 EXPORT_SYMBOL(utf8_wcstombs);
-
-MODULE_LICENSE("Dual BSD/GPL");

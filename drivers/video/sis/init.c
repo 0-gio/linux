@@ -1,4245 +1,3784 @@
-/* $XFree86$ */
-/* $XdotOrg$ */
-/*
- * Mode initializing code (CRT1 section) for
- * for SiS 300/305/540/630/730,
- *     SiS 315/550/[M]650/651/[M]661[FGM]X/[M]74x[GX]/330/[M]76x[GX],
- *     XGI Volari V3XT/V5/V8, Z7
- * (Universal module for Linux kernel framebuffer and X.org/XFree86 4.x)
- *
- * Copyright (C) 2001-2005 by Thomas Winischhofer, Vienna, Austria
- *
- * If distributed as part of the Linux kernel, the following license terms
- * apply:
- *
- * * This program is free software; you can redistribute it and/or modify
- * * it under the terms of the GNU General Public License as published by
- * * the Free Software Foundation; either version 2 of the named License,
- * * or any later version.
- * *
- * * This program is distributed in the hope that it will be useful,
- * * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * * GNU General Public License for more details.
- * *
- * * You should have received a copy of the GNU General Public License
- * * along with this program; if not, write to the Free Software
- * * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307, USA
- *
- * Otherwise, the following license terms apply:
- *
- * * Redistribution and use in source and binary forms, with or without
- * * modification, are permitted provided that the following conditions
- * * are met:
- * * 1) Redistributions of source code must retain the above copyright
- * *    notice, this list of conditions and the following disclaimer.
- * * 2) Redistributions in binary form must reproduce the above copyright
- * *    notice, this list of conditions and the following disclaimer in the
- * *    documentation and/or other materials provided with the distribution.
- * * 3) The name of the author may not be used to endorse or promote products
- * *    derived from this software without specific prior written permission.
- * *
- * * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
- * * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
- * * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
- * * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
- * * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
- * * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
- * * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
- * * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
- * * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
- * * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- *
- * Author: 	Thomas Winischhofer <thomas@winischhofer.net>
- *
- * Formerly based on non-functional code-fragements for 300 series by SiS, Inc.
- * Used by permission.
- */
-
-#ifdef HAVE_CONFIG_H
-#include "config.h"
-#endif
+/* Function: Support NT X.0  MM function  */
+/* Version : V 0.80      [ynlai] 04/12/98 */
 
 #include "init.h"
-
-#ifdef SIS300
+#ifdef CONFIG_FB_SIS_300
 #include "300vtbl.h"
 #endif
-
-#ifdef SIS315H
+#ifdef CONFIG_FB_SIS_315
 #include "310vtbl.h"
 #endif
 
+BOOLEAN SiSInit (PSIS_HW_DEVICE_INFO HwDeviceExtension);
+BOOLEAN SiSSetMode (PSIS_HW_DEVICE_INFO HwDeviceExtension, USHORT ModeNo);
+
 #if defined(ALLOC_PRAGMA)
 #pragma alloc_text(PAGE,SiSSetMode)
+#pragma alloc_text(PAGE,SiSInit)
 #endif
 
-/*********************************************/
-/*         POINTER INITIALIZATION            */
-/*********************************************/
+void SiS_SetReg1 (USHORT, USHORT, USHORT);
+void SiS_SetReg2 (USHORT, USHORT, USHORT);
+void SiS_SetReg3 (USHORT, USHORT);
+void SiS_SetReg4 (USHORT, ULONG);
+UCHAR SiS_GetReg1 (USHORT, USHORT);
+UCHAR SiS_GetReg2 (USHORT);
+ULONG SiS_GetReg3 (USHORT);
+void SiS_ClearDAC (ULONG);
 
-#if defined(SIS300) || defined(SIS315H)
-static void
-InitCommonPointer(struct SiS_Private *SiS_Pr)
+#ifdef CONFIG_FB_SIS_300
+void
+InitTo300Pointer (void)
 {
-   SiS_Pr->SiS_SModeIDTable  = SiS_SModeIDTable;
-   SiS_Pr->SiS_StResInfo     = SiS_StResInfo;
-   SiS_Pr->SiS_ModeResInfo   = SiS_ModeResInfo;
-   SiS_Pr->SiS_StandTable    = SiS_StandTable;
+	SiS_SModeIDTable = (SiS_StStruct *) SiS300_SModeIDTable;
+	SiS_VBModeIDTable = (SiS_VBModeStruct *) SiS300_VBModeIDTable;	/*add for 300 oem util */
+	SiS_StandTable = (SiS_StandTableStruct *) SiS300_StandTable;
+	SiS_EModeIDTable = (SiS_ExtStruct *) SiS300_EModeIDTable;
+	SiS_RefIndex = (SiS_Ext2Struct *) SiS300_RefIndex;
+	SiS_CRT1Table = (SiS_CRT1TableStruct *) SiS300_CRT1Table;
+	SiS_MCLKData = (SiS_MCLKDataStruct *) SiS300_MCLKData;
+	SiS_ECLKData = (SiS_ECLKDataStruct *) SiS300_ECLKData;
+	SiS_VCLKData = (SiS_VCLKDataStruct *) SiS300_VCLKData;
+	SiS_VBVCLKData = (SiS_VBVCLKDataStruct *) SiS300_VCLKData;
+	SiS_ScreenOffset = SiS300_ScreenOffset;
+	SiS_StResInfo = (SiS_StResInfoStruct *) SiS300_StResInfo;
+	SiS_ModeResInfo = (SiS_ModeResInfoStruct *) SiS300_ModeResInfo;
 
-   SiS_Pr->SiS_NTSCTiming     = SiS_NTSCTiming;
-   SiS_Pr->SiS_PALTiming      = SiS_PALTiming;
-   SiS_Pr->SiS_HiTVSt1Timing  = SiS_HiTVSt1Timing;
-   SiS_Pr->SiS_HiTVSt2Timing  = SiS_HiTVSt2Timing;
+	pSiS_OutputSelect = &SiS300_OutputSelect;
+	pSiS_SoftSetting = &SiS300_SoftSetting;
+	pSiS_SR07 = &SiS300_SR07;
+	SiS_SR15 = SiS300_SR15;
+	SiS_CR40 = SiS300_CR40;
+	SiS_CR49 = SiS300_CR49;
+	pSiS_SR1F = &SiS300_SR1F;
+	pSiS_SR21 = &SiS300_SR21;
+	pSiS_SR22 = &SiS300_SR22;
+	pSiS_SR23 = &SiS300_SR23;
+	pSiS_SR24 = &SiS300_SR24;
+	SiS_SR25 = SiS300_SR25;
+	pSiS_SR31 = &SiS300_SR31;
+	pSiS_SR32 = &SiS300_SR32;
+	pSiS_SR33 = &SiS300_SR33;
+	pSiS_CRT2Data_1_2 = &SiS300_CRT2Data_1_2;
+	pSiS_CRT2Data_4_D = &SiS300_CRT2Data_4_D;
+	pSiS_CRT2Data_4_E = &SiS300_CRT2Data_4_E;
+	pSiS_CRT2Data_4_10 = &SiS300_CRT2Data_4_10;
+	pSiS_RGBSenseData = &SiS300_RGBSenseData;
+	pSiS_VideoSenseData = &SiS300_VideoSenseData;
+	pSiS_YCSenseData = &SiS300_YCSenseData;
+	pSiS_RGBSenseData2 = &SiS300_RGBSenseData2;
+	pSiS_VideoSenseData2 = &SiS300_VideoSenseData2;
+	pSiS_YCSenseData2 = &SiS300_YCSenseData2;
 
-   SiS_Pr->SiS_HiTVExtTiming  = SiS_HiTVExtTiming;
-   SiS_Pr->SiS_HiTVGroup3Data = SiS_HiTVGroup3Data;
-   SiS_Pr->SiS_HiTVGroup3Simu = SiS_HiTVGroup3Simu;
-#if 0
-   SiS_Pr->SiS_HiTVTextTiming = SiS_HiTVTextTiming;
-   SiS_Pr->SiS_HiTVGroup3Text = SiS_HiTVGroup3Text;
-#endif
+	SiS_NTSCPhase = SiS300_NTSCPhase;
+	SiS_PALPhase = SiS300_PALPhase;
+	SiS_NTSCPhase2 = SiS300_NTSCPhase2;
+	SiS_PALPhase2 = SiS300_PALPhase2;
+	SiS_PALMPhase = SiS300_PALMPhase;	/*add for PALMN */
+	SiS_PALNPhase = SiS300_PALNPhase;
 
-   SiS_Pr->SiS_StPALData   = SiS_StPALData;
-   SiS_Pr->SiS_ExtPALData  = SiS_ExtPALData;
-   SiS_Pr->SiS_StNTSCData  = SiS_StNTSCData;
-   SiS_Pr->SiS_ExtNTSCData = SiS_ExtNTSCData;
-   SiS_Pr->SiS_St1HiTVData = SiS_StHiTVData;
-   SiS_Pr->SiS_St2HiTVData = SiS_St2HiTVData;
-   SiS_Pr->SiS_ExtHiTVData = SiS_ExtHiTVData;
-   SiS_Pr->SiS_St525iData  = SiS_StNTSCData;
-   SiS_Pr->SiS_St525pData  = SiS_St525pData;
-   SiS_Pr->SiS_St750pData  = SiS_St750pData;
-   SiS_Pr->SiS_Ext525iData = SiS_ExtNTSCData;
-   SiS_Pr->SiS_Ext525pData = SiS_ExtNTSCData;
-   SiS_Pr->SiS_Ext750pData = SiS_Ext750pData;
+	SiS_StLCD1024x768Data = (SiS_LCDDataStruct *) SiS300_StLCD1024x768Data;
+	SiS_ExtLCD1024x768Data =
+	    (SiS_LCDDataStruct *) SiS300_ExtLCD1024x768Data;
+	SiS_St2LCD1024x768Data =
+	    (SiS_LCDDataStruct *) SiS300_St2LCD1024x768Data;
+	SiS_StLCD1280x1024Data =
+	    (SiS_LCDDataStruct *) SiS300_StLCD1280x1024Data;
+	SiS_ExtLCD1280x1024Data =
+	    (SiS_LCDDataStruct *) SiS300_ExtLCD1280x1024Data;
+	SiS_St2LCD1280x1024Data =
+	    (SiS_LCDDataStruct *) SiS300_St2LCD1280x1024Data;
+	SiS_NoScaleData = (SiS_LCDDataStruct *) SiS300_NoScaleData;
+	SiS_LCD1280x960Data = (SiS_LCDDataStruct *) SiS300_LCD1280x960Data;
+	SiS_StPALData = (SiS_TVDataStruct *) SiS300_StPALData;
+	SiS_ExtPALData = (SiS_TVDataStruct *) SiS300_ExtPALData;
+	SiS_StNTSCData = (SiS_TVDataStruct *) SiS300_StNTSCData;
+	SiS_ExtNTSCData = (SiS_TVDataStruct *) SiS300_ExtNTSCData;
+	SiS_St1HiTVData = (SiS_TVDataStruct *) SiS300_St1HiTVData;
+	SiS_St2HiTVData = (SiS_TVDataStruct *) SiS300_St2HiTVData;
+	SiS_ExtHiTVData = (SiS_TVDataStruct *) SiS300_ExtHiTVData;
+	SiS_NTSCTiming = SiS300_NTSCTiming;
+	SiS_PALTiming = SiS300_PALTiming;
+	SiS_HiTVSt1Timing = SiS300_HiTVSt1Timing;
+	SiS_HiTVSt2Timing = SiS300_HiTVSt2Timing;
+	SiS_HiTVTextTiming = SiS300_HiTVTextTiming;
+	SiS_HiTVGroup3Data = SiS300_HiTVGroup3Data;
+	SiS_HiTVGroup3Simu = SiS300_HiTVGroup3Simu;
+	SiS_HiTVGroup3Text = SiS300_HiTVGroup3Text;
 
-   SiS_Pr->pSiS_OutputSelect = &SiS_OutputSelect;
-   SiS_Pr->pSiS_SoftSetting  = &SiS_SoftSetting;
-
-   SiS_Pr->SiS_LCD1280x720Data      = SiS_LCD1280x720Data;
-   SiS_Pr->SiS_StLCD1280x768_2Data  = SiS_StLCD1280x768_2Data;
-   SiS_Pr->SiS_ExtLCD1280x768_2Data = SiS_ExtLCD1280x768_2Data;
-   SiS_Pr->SiS_LCD1280x800Data      = SiS_LCD1280x800Data;
-   SiS_Pr->SiS_LCD1280x800_2Data    = SiS_LCD1280x800_2Data;
-   SiS_Pr->SiS_LCD1280x854Data      = SiS_LCD1280x854Data;
-   SiS_Pr->SiS_LCD1280x960Data      = SiS_LCD1280x960Data;
-   SiS_Pr->SiS_StLCD1400x1050Data   = SiS_StLCD1400x1050Data;
-   SiS_Pr->SiS_ExtLCD1400x1050Data  = SiS_ExtLCD1400x1050Data;
-   SiS_Pr->SiS_LCD1680x1050Data     = SiS_LCD1680x1050Data;
-   SiS_Pr->SiS_StLCD1600x1200Data   = SiS_StLCD1600x1200Data;
-   SiS_Pr->SiS_ExtLCD1600x1200Data  = SiS_ExtLCD1600x1200Data;
-   SiS_Pr->SiS_NoScaleData          = SiS_NoScaleData;
-
-   SiS_Pr->SiS_LVDS320x240Data_1   = SiS_LVDS320x240Data_1;
-   SiS_Pr->SiS_LVDS320x240Data_2   = SiS_LVDS320x240Data_2;
-   SiS_Pr->SiS_LVDS640x480Data_1   = SiS_LVDS640x480Data_1;
-   SiS_Pr->SiS_LVDS800x600Data_1   = SiS_LVDS800x600Data_1;
-   SiS_Pr->SiS_LVDS1024x600Data_1  = SiS_LVDS1024x600Data_1;
-   SiS_Pr->SiS_LVDS1024x768Data_1  = SiS_LVDS1024x768Data_1;
-
-   SiS_Pr->SiS_LVDSCRT1320x240_1     = SiS_LVDSCRT1320x240_1;
-   SiS_Pr->SiS_LVDSCRT1320x240_2     = SiS_LVDSCRT1320x240_2;
-   SiS_Pr->SiS_LVDSCRT1320x240_2_H   = SiS_LVDSCRT1320x240_2_H;
-   SiS_Pr->SiS_LVDSCRT1320x240_3     = SiS_LVDSCRT1320x240_3;
-   SiS_Pr->SiS_LVDSCRT1320x240_3_H   = SiS_LVDSCRT1320x240_3_H;
-   SiS_Pr->SiS_LVDSCRT1640x480_1     = SiS_LVDSCRT1640x480_1;
-   SiS_Pr->SiS_LVDSCRT1640x480_1_H   = SiS_LVDSCRT1640x480_1_H;
-#if 0
-   SiS_Pr->SiS_LVDSCRT11024x600_1    = SiS_LVDSCRT11024x600_1;
-   SiS_Pr->SiS_LVDSCRT11024x600_1_H  = SiS_LVDSCRT11024x600_1_H;
-   SiS_Pr->SiS_LVDSCRT11024x600_2    = SiS_LVDSCRT11024x600_2;
-   SiS_Pr->SiS_LVDSCRT11024x600_2_H  = SiS_LVDSCRT11024x600_2_H;
-#endif
-
-   SiS_Pr->SiS_CHTVUNTSCData = SiS_CHTVUNTSCData;
-   SiS_Pr->SiS_CHTVONTSCData = SiS_CHTVONTSCData;
-
-   SiS_Pr->SiS_PanelMinLVDS   = Panel_800x600;    /* lowest value LVDS/LCDA */
-   SiS_Pr->SiS_PanelMin301    = Panel_1024x768;   /* lowest value 301 */
+	SiS_PanelDelayTbl = (SiS_PanelDelayTblStruct *) SiS300_PanelDelayTbl;
+	SiS_LVDS800x600Data_1 = (SiS_LVDSDataStruct *) SiS300_LVDS800x600Data_1;
+	SiS_LVDS800x600Data_2 = (SiS_LVDSDataStruct *) SiS300_LVDS800x600Data_2;
+	SiS_LVDS1024x768Data_1 =
+	    (SiS_LVDSDataStruct *) SiS300_LVDS1024x768Data_1;
+	SiS_LVDS1024x768Data_2 =
+	    (SiS_LVDSDataStruct *) SiS300_LVDS1024x768Data_2;
+	SiS_LVDS1280x1024Data_1 =
+	    (SiS_LVDSDataStruct *) SiS300_LVDS1280x1024Data_1;
+	SiS_LVDS1280x1024Data_2 =
+	    (SiS_LVDSDataStruct *) SiS300_LVDS1280x1024Data_2;
+	SiS_LVDS640x480Data_1 = (SiS_LVDSDataStruct *) SiS300_LVDS640x480Data_1;
+	SiS_CHTVUNTSCData = (SiS_LVDSDataStruct *) SiS300_CHTVUNTSCData;
+	SiS_CHTVONTSCData = (SiS_LVDSDataStruct *) SiS300_CHTVONTSCData;
+	SiS_CHTVUPALData = (SiS_LVDSDataStruct *) SiS300_CHTVUPALData;
+	SiS_CHTVOPALData = (SiS_LVDSDataStruct *) SiS300_CHTVOPALData;
+	SiS_PanelType00_1 = (SiS_LVDSDesStruct *) SiS300_PanelType00_1;
+	SiS_PanelType01_1 = (SiS_LVDSDesStruct *) SiS300_PanelType01_1;
+	SiS_PanelType02_1 = (SiS_LVDSDesStruct *) SiS300_PanelType02_1;
+	SiS_PanelType03_1 = (SiS_LVDSDesStruct *) SiS300_PanelType03_1;
+	SiS_PanelType04_1 = (SiS_LVDSDesStruct *) SiS300_PanelType04_1;
+	SiS_PanelType05_1 = (SiS_LVDSDesStruct *) SiS300_PanelType05_1;
+	SiS_PanelType06_1 = (SiS_LVDSDesStruct *) SiS300_PanelType06_1;
+	SiS_PanelType07_1 = (SiS_LVDSDesStruct *) SiS300_PanelType07_1;
+	SiS_PanelType08_1 = (SiS_LVDSDesStruct *) SiS300_PanelType08_1;
+	SiS_PanelType09_1 = (SiS_LVDSDesStruct *) SiS300_PanelType09_1;
+	SiS_PanelType0a_1 = (SiS_LVDSDesStruct *) SiS300_PanelType0a_1;
+	SiS_PanelType0b_1 = (SiS_LVDSDesStruct *) SiS300_PanelType0b_1;
+	SiS_PanelType0c_1 = (SiS_LVDSDesStruct *) SiS300_PanelType0c_1;
+	SiS_PanelType0d_1 = (SiS_LVDSDesStruct *) SiS300_PanelType0d_1;
+	SiS_PanelType0e_1 = (SiS_LVDSDesStruct *) SiS300_PanelType0e_1;
+	SiS_PanelType0f_1 = (SiS_LVDSDesStruct *) SiS300_PanelType0f_1;
+	SiS_PanelType00_2 = (SiS_LVDSDesStruct *) SiS300_PanelType00_2;
+	SiS_PanelType01_2 = (SiS_LVDSDesStruct *) SiS300_PanelType01_2;
+	SiS_PanelType02_2 = (SiS_LVDSDesStruct *) SiS300_PanelType02_2;
+	SiS_PanelType03_2 = (SiS_LVDSDesStruct *) SiS300_PanelType03_2;
+	SiS_PanelType04_2 = (SiS_LVDSDesStruct *) SiS300_PanelType04_2;
+	SiS_PanelType05_2 = (SiS_LVDSDesStruct *) SiS300_PanelType05_2;
+	SiS_PanelType06_2 = (SiS_LVDSDesStruct *) SiS300_PanelType06_2;
+	SiS_PanelType07_2 = (SiS_LVDSDesStruct *) SiS300_PanelType07_2;
+	SiS_PanelType08_2 = (SiS_LVDSDesStruct *) SiS300_PanelType08_2;
+	SiS_PanelType09_2 = (SiS_LVDSDesStruct *) SiS300_PanelType09_2;
+	SiS_PanelType0a_2 = (SiS_LVDSDesStruct *) SiS300_PanelType0a_2;
+	SiS_PanelType0b_2 = (SiS_LVDSDesStruct *) SiS300_PanelType0b_2;
+	SiS_PanelType0c_2 = (SiS_LVDSDesStruct *) SiS300_PanelType0c_2;
+	SiS_PanelType0d_2 = (SiS_LVDSDesStruct *) SiS300_PanelType0d_2;
+	SiS_PanelType0e_2 = (SiS_LVDSDesStruct *) SiS300_PanelType0e_2;
+	SiS_PanelType0f_2 = (SiS_LVDSDesStruct *) SiS300_PanelType0f_2;
+	SiS_CHTVUNTSCDesData = (SiS_LVDSDesStruct *) SiS300_CHTVUNTSCDesData;
+	SiS_CHTVONTSCDesData = (SiS_LVDSDesStruct *) SiS300_CHTVONTSCDesData;
+	SiS_CHTVUPALDesData = (SiS_LVDSDesStruct *) SiS300_CHTVUPALDesData;
+	SiS_CHTVOPALDesData = (SiS_LVDSDesStruct *) SiS300_CHTVOPALDesData;
+	SiS_LVDSCRT1800x600_1 =
+	    (SiS_LVDSCRT1DataStruct *) SiS300_LVDSCRT1800x600_1;
+	SiS_LVDSCRT11024x768_1 =
+	    (SiS_LVDSCRT1DataStruct *) SiS300_LVDSCRT11024x768_1;
+	SiS_LVDSCRT11280x1024_1 =
+	    (SiS_LVDSCRT1DataStruct *) SiS300_LVDSCRT11280x1024_1;
+	SiS_LVDSCRT1800x600_1_H =
+	    (SiS_LVDSCRT1DataStruct *) SiS300_LVDSCRT1800x600_1_H;
+	SiS_LVDSCRT11024x768_1_H =
+	    (SiS_LVDSCRT1DataStruct *) SiS300_LVDSCRT11024x768_1_H;
+	SiS_LVDSCRT11280x1024_1_H =
+	    (SiS_LVDSCRT1DataStruct *) SiS300_LVDSCRT11280x1024_1_H;
+	SiS_LVDSCRT1800x600_2 =
+	    (SiS_LVDSCRT1DataStruct *) SiS300_LVDSCRT1800x600_2;
+	SiS_LVDSCRT11024x768_2 =
+	    (SiS_LVDSCRT1DataStruct *) SiS300_LVDSCRT11024x768_2;
+	SiS_LVDSCRT11280x1024_2 =
+	    (SiS_LVDSCRT1DataStruct *) SiS300_LVDSCRT11280x1024_2;
+	SiS_LVDSCRT1800x600_2_H =
+	    (SiS_LVDSCRT1DataStruct *) SiS300_LVDSCRT1800x600_2_H;
+	SiS_LVDSCRT11024x768_2_H =
+	    (SiS_LVDSCRT1DataStruct *) SiS300_LVDSCRT11024x768_2_H;
+	SiS_LVDSCRT11280x1024_2_H =
+	    (SiS_LVDSCRT1DataStruct *) SiS300_LVDSCRT11280x1024_2_H;
+	SiS_CHTVCRT1UNTSC = (SiS_LVDSCRT1DataStruct *) SiS300_CHTVCRT1UNTSC;
+	SiS_CHTVCRT1ONTSC = (SiS_LVDSCRT1DataStruct *) SiS300_CHTVCRT1ONTSC;
+	SiS_CHTVCRT1UPAL = (SiS_LVDSCRT1DataStruct *) SiS300_CHTVCRT1UPAL;
+	SiS_CHTVCRT1OPAL = (SiS_LVDSCRT1DataStruct *) SiS300_CHTVCRT1OPAL;
+	SiS_CHTVReg_UNTSC = (SiS_CHTVRegDataStruct *) SiS300_CHTVReg_UNTSC;
+	SiS_CHTVReg_ONTSC = (SiS_CHTVRegDataStruct *) SiS300_CHTVReg_ONTSC;
+	SiS_CHTVReg_UPAL = (SiS_CHTVRegDataStruct *) SiS300_CHTVReg_UPAL;
+	SiS_CHTVReg_OPAL = (SiS_CHTVRegDataStruct *) SiS300_CHTVReg_OPAL;
+	SiS_CHTVVCLKUNTSC = SiS300_CHTVVCLKUNTSC;
+	SiS_CHTVVCLKONTSC = SiS300_CHTVVCLKONTSC;
+	SiS_CHTVVCLKUPAL = SiS300_CHTVVCLKUPAL;
+	SiS_CHTVVCLKOPAL = SiS300_CHTVVCLKOPAL;
+	/* 300 customization related */
 }
 #endif
 
-#ifdef SIS300
-static void
-InitTo300Pointer(struct SiS_Private *SiS_Pr)
+#ifdef CONFIG_FB_SIS_315
+void
+InitTo310Pointer (void)
 {
-   InitCommonPointer(SiS_Pr);
+	SiS_SModeIDTable = (SiS_StStruct *) SiS310_SModeIDTable;
+	SiS_StandTable = (SiS_StandTableStruct *) SiS310_StandTable;
+	SiS_EModeIDTable = (SiS_ExtStruct *) SiS310_EModeIDTable;
+	SiS_RefIndex = (SiS_Ext2Struct *) SiS310_RefIndex;
+	SiS_CRT1Table = (SiS_CRT1TableStruct *) SiS310_CRT1Table;
+	SiS_MCLKData = (SiS_MCLKDataStruct *) SiS310_MCLKData;
+	SiS_ECLKData = (SiS_ECLKDataStruct *) SiS310_ECLKData;
+	SiS_VCLKData = (SiS_VCLKDataStruct *) SiS310_VCLKData;
+	SiS_VBVCLKData = (SiS_VBVCLKDataStruct *) SiS310_VBVCLKData;
+	SiS_ScreenOffset = SiS310_ScreenOffset;
+	SiS_StResInfo = (SiS_StResInfoStruct *) SiS310_StResInfo;
+	SiS_ModeResInfo = (SiS_ModeResInfoStruct *) SiS310_ModeResInfo;
 
-   SiS_Pr->SiS_VBModeIDTable = SiS300_VBModeIDTable;
-   SiS_Pr->SiS_EModeIDTable  = SiS300_EModeIDTable;
-   SiS_Pr->SiS_RefIndex      = SiS300_RefIndex;
-   SiS_Pr->SiS_CRT1Table     = SiS300_CRT1Table;
-   if(SiS_Pr->ChipType == SIS_300) {
-      SiS_Pr->SiS_MCLKData_0 = SiS300_MCLKData_300; /* 300 */
-   } else {
-      SiS_Pr->SiS_MCLKData_0 = SiS300_MCLKData_630; /* 630, 730 */
-   }
-   SiS_Pr->SiS_VCLKData      = SiS300_VCLKData;
-   SiS_Pr->SiS_VBVCLKData    = (struct SiS_VBVCLKData *)SiS300_VCLKData;
+	pSiS_OutputSelect = &SiS310_OutputSelect;
+	pSiS_SoftSetting = &SiS310_SoftSetting;
+	pSiS_SR07 = &SiS310_SR07;
+	SiS_SR15 = SiS310_SR15;
+	SiS_CR40 = SiS310_CR40;
+	SiS_CR49 = SiS310_CR49;
+	pSiS_SR1F = &SiS310_SR1F;
+	pSiS_SR21 = &SiS310_SR21;
+	pSiS_SR22 = &SiS310_SR22;
+	pSiS_SR23 = &SiS310_SR23;
+	pSiS_SR24 = &SiS310_SR24;
+	SiS_SR25 = SiS310_SR25;
+	pSiS_SR31 = &SiS310_SR31;
+	pSiS_SR32 = &SiS310_SR32;
+	pSiS_SR33 = &SiS310_SR33;
+	pSiS_CRT2Data_1_2 = &SiS310_CRT2Data_1_2;
+	pSiS_CRT2Data_4_D = &SiS310_CRT2Data_4_D;
+	pSiS_CRT2Data_4_E = &SiS310_CRT2Data_4_E;
+	pSiS_CRT2Data_4_10 = &SiS310_CRT2Data_4_10;
+	pSiS_RGBSenseData = &SiS310_RGBSenseData;
+	pSiS_VideoSenseData = &SiS310_VideoSenseData;
+	pSiS_YCSenseData = &SiS310_YCSenseData;
+	pSiS_RGBSenseData2 = &SiS310_RGBSenseData2;
+	pSiS_VideoSenseData2 = &SiS310_VideoSenseData2;
+	pSiS_YCSenseData2 = &SiS310_YCSenseData2;
+	SiS_NTSCPhase = SiS310_NTSCPhase;
+	SiS_PALPhase = SiS310_PALPhase;
+	SiS_NTSCPhase2 = SiS310_NTSCPhase2;
+	SiS_PALPhase2 = SiS310_PALPhase2;
+	SiS_PALMPhase = SiS310_PALMPhase;	/*add for PALMN */
+	SiS_PALNPhase = SiS310_PALNPhase;
 
-   SiS_Pr->SiS_SR15  = SiS300_SR15;
+	SiS_StLCD1024x768Data = (SiS_LCDDataStruct *) SiS310_StLCD1024x768Data;
+	SiS_ExtLCD1024x768Data =
+	    (SiS_LCDDataStruct *) SiS310_ExtLCD1024x768Data;
+	SiS_St2LCD1024x768Data =
+	    (SiS_LCDDataStruct *) SiS310_St2LCD1024x768Data;
+	SiS_StLCD1280x1024Data =
+	    (SiS_LCDDataStruct *) SiS310_StLCD1280x1024Data;
+	SiS_ExtLCD1280x1024Data =
+	    (SiS_LCDDataStruct *) SiS310_ExtLCD1280x1024Data;
+	SiS_St2LCD1280x1024Data =
+	    (SiS_LCDDataStruct *) SiS310_St2LCD1280x1024Data;
+	SiS_NoScaleData = (SiS_LCDDataStruct *) SiS310_NoScaleData;
+	SiS_LCD1280x960Data = (SiS_LCDDataStruct *) SiS310_LCD1280x960Data;
+	SiS_StPALData = (SiS_TVDataStruct *) SiS310_StPALData;
+	SiS_ExtPALData = (SiS_TVDataStruct *) SiS310_ExtPALData;
+	SiS_StNTSCData = (SiS_TVDataStruct *) SiS310_StNTSCData;
+	SiS_ExtNTSCData = (SiS_TVDataStruct *) SiS310_ExtNTSCData;
+	SiS_St1HiTVData = (SiS_TVDataStruct *) SiS310_St1HiTVData;
+	SiS_St2HiTVData = (SiS_TVDataStruct *) SiS310_St2HiTVData;
+	SiS_ExtHiTVData = (SiS_TVDataStruct *) SiS310_ExtHiTVData;
+	SiS_NTSCTiming = SiS310_NTSCTiming;
+	SiS_PALTiming = SiS310_PALTiming;
+	SiS_HiTVSt1Timing = SiS310_HiTVSt1Timing;
+	SiS_HiTVSt2Timing = SiS310_HiTVSt2Timing;
+	SiS_HiTVTextTiming = SiS310_HiTVTextTiming;
+	SiS_HiTVGroup3Data = SiS310_HiTVGroup3Data;
+	SiS_HiTVGroup3Simu = SiS310_HiTVGroup3Simu;
+	SiS_HiTVGroup3Text = SiS310_HiTVGroup3Text;
 
-   SiS_Pr->SiS_PanelDelayTbl     = SiS300_PanelDelayTbl;
-   SiS_Pr->SiS_PanelDelayTblLVDS = SiS300_PanelDelayTbl;
+	SiS_PanelDelayTbl = (SiS_PanelDelayTblStruct *) SiS310_PanelDelayTbl;
+	SiS_LVDS800x600Data_1 = (SiS_LVDSDataStruct *) SiS310_LVDS800x600Data_1;
+	SiS_LVDS800x600Data_2 = (SiS_LVDSDataStruct *) SiS310_LVDS800x600Data_2;
+	SiS_LVDS1024x768Data_1 =
+	    (SiS_LVDSDataStruct *) SiS310_LVDS1024x768Data_1;
+	SiS_LVDS1024x768Data_2 =
+	    (SiS_LVDSDataStruct *) SiS310_LVDS1024x768Data_2;
+	SiS_LVDS1280x1024Data_1 =
+	    (SiS_LVDSDataStruct *) SiS310_LVDS1280x1024Data_1;
+	SiS_LVDS1280x1024Data_2 =
+	    (SiS_LVDSDataStruct *) SiS310_LVDS1280x1024Data_2;
+	SiS_LVDS640x480Data_1 = (SiS_LVDSDataStruct *) SiS310_LVDS640x480Data_1;
+	SiS_CHTVUNTSCData = (SiS_LVDSDataStruct *) SiS310_CHTVUNTSCData;
+	SiS_CHTVONTSCData = (SiS_LVDSDataStruct *) SiS310_CHTVONTSCData;
+	SiS_CHTVUPALData = (SiS_LVDSDataStruct *) SiS310_CHTVUPALData;
+	SiS_CHTVOPALData = (SiS_LVDSDataStruct *) SiS310_CHTVOPALData;
+	SiS_PanelType00_1 = (SiS_LVDSDesStruct *) SiS310_PanelType00_1;
+	SiS_PanelType01_1 = (SiS_LVDSDesStruct *) SiS310_PanelType01_1;
+	SiS_PanelType02_1 = (SiS_LVDSDesStruct *) SiS310_PanelType02_1;
+	SiS_PanelType03_1 = (SiS_LVDSDesStruct *) SiS310_PanelType03_1;
+	SiS_PanelType04_1 = (SiS_LVDSDesStruct *) SiS310_PanelType04_1;
+	SiS_PanelType05_1 = (SiS_LVDSDesStruct *) SiS310_PanelType05_1;
+	SiS_PanelType06_1 = (SiS_LVDSDesStruct *) SiS310_PanelType06_1;
+	SiS_PanelType07_1 = (SiS_LVDSDesStruct *) SiS310_PanelType07_1;
+	SiS_PanelType08_1 = (SiS_LVDSDesStruct *) SiS310_PanelType08_1;
+	SiS_PanelType09_1 = (SiS_LVDSDesStruct *) SiS310_PanelType09_1;
+	SiS_PanelType0a_1 = (SiS_LVDSDesStruct *) SiS310_PanelType0a_1;
+	SiS_PanelType0b_1 = (SiS_LVDSDesStruct *) SiS310_PanelType0b_1;
+	SiS_PanelType0c_1 = (SiS_LVDSDesStruct *) SiS310_PanelType0c_1;
+	SiS_PanelType0d_1 = (SiS_LVDSDesStruct *) SiS310_PanelType0d_1;
+	SiS_PanelType0e_1 = (SiS_LVDSDesStruct *) SiS310_PanelType0e_1;
+	SiS_PanelType0f_1 = (SiS_LVDSDesStruct *) SiS310_PanelType0f_1;
+	SiS_PanelType00_2 = (SiS_LVDSDesStruct *) SiS310_PanelType00_2;
+	SiS_PanelType01_2 = (SiS_LVDSDesStruct *) SiS310_PanelType01_2;
+	SiS_PanelType02_2 = (SiS_LVDSDesStruct *) SiS310_PanelType02_2;
+	SiS_PanelType03_2 = (SiS_LVDSDesStruct *) SiS310_PanelType03_2;
+	SiS_PanelType04_2 = (SiS_LVDSDesStruct *) SiS310_PanelType04_2;
+	SiS_PanelType05_2 = (SiS_LVDSDesStruct *) SiS310_PanelType05_2;
+	SiS_PanelType06_2 = (SiS_LVDSDesStruct *) SiS310_PanelType06_2;
+	SiS_PanelType07_2 = (SiS_LVDSDesStruct *) SiS310_PanelType07_2;
+	SiS_PanelType08_2 = (SiS_LVDSDesStruct *) SiS310_PanelType08_2;
+	SiS_PanelType09_2 = (SiS_LVDSDesStruct *) SiS310_PanelType09_2;
+	SiS_PanelType0a_2 = (SiS_LVDSDesStruct *) SiS310_PanelType0a_2;
+	SiS_PanelType0b_2 = (SiS_LVDSDesStruct *) SiS310_PanelType0b_2;
+	SiS_PanelType0c_2 = (SiS_LVDSDesStruct *) SiS310_PanelType0c_2;
+	SiS_PanelType0d_2 = (SiS_LVDSDesStruct *) SiS310_PanelType0d_2;
+	SiS_PanelType0e_2 = (SiS_LVDSDesStruct *) SiS310_PanelType0e_2;
+	SiS_PanelType0f_2 = (SiS_LVDSDesStruct *) SiS310_PanelType0f_2;
+	/*301b */
+	LVDS1024x768Des_1 = (SiS_LVDSDesStruct *) SiS310_PanelType1076_1;
+	LVDS1280x1024Des_1 = (SiS_LVDSDesStruct *) SiS310_PanelType1210_1;
+	LVDS1280x960Des_1 = (SiS_LVDSDesStruct *) SiS310_PanelType1296_1;
+	LVDS1024x768Des_2 = (SiS_LVDSDesStruct *) SiS310_PanelType1076_2;
+	LVDS1280x1024Des_2 = (SiS_LVDSDesStruct *) SiS310_PanelType1210_2;
+	LVDS1280x960Des_2 = (SiS_LVDSDesStruct *) SiS310_PanelType1296_2;
+	/*end 301b */
 
-   SiS_Pr->SiS_ExtLCD1024x768Data   = SiS300_ExtLCD1024x768Data;
-   SiS_Pr->SiS_St2LCD1024x768Data   = SiS300_St2LCD1024x768Data;
-   SiS_Pr->SiS_ExtLCD1280x1024Data  = SiS300_ExtLCD1280x1024Data;
-   SiS_Pr->SiS_St2LCD1280x1024Data  = SiS300_St2LCD1280x1024Data;
+	SiS_CHTVUNTSCDesData = (SiS_LVDSDesStruct *) SiS310_CHTVUNTSCDesData;
+	SiS_CHTVONTSCDesData = (SiS_LVDSDesStruct *) SiS310_CHTVONTSCDesData;
+	SiS_CHTVUPALDesData = (SiS_LVDSDesStruct *) SiS310_CHTVUPALDesData;
+	SiS_CHTVOPALDesData = (SiS_LVDSDesStruct *) SiS310_CHTVOPALDesData;
+	SiS_LVDSCRT1800x600_1 =
+	    (SiS_LVDSCRT1DataStruct *) SiS310_LVDSCRT1800x600_1;
+	SiS_LVDSCRT11024x768_1 =
+	    (SiS_LVDSCRT1DataStruct *) SiS310_LVDSCRT11024x768_1;
+	SiS_LVDSCRT11280x1024_1 =
+	    (SiS_LVDSCRT1DataStruct *) SiS310_LVDSCRT11280x1024_1;
+	SiS_LVDSCRT1800x600_1_H =
+	    (SiS_LVDSCRT1DataStruct *) SiS310_LVDSCRT1800x600_1_H;
+	SiS_LVDSCRT11024x768_1_H =
+	    (SiS_LVDSCRT1DataStruct *) SiS310_LVDSCRT11024x768_1_H;
+	SiS_LVDSCRT11280x1024_1_H =
+	    (SiS_LVDSCRT1DataStruct *) SiS310_LVDSCRT11280x1024_1_H;
+	SiS_LVDSCRT1800x600_2 =
+	    (SiS_LVDSCRT1DataStruct *) SiS310_LVDSCRT1800x600_2;
+	SiS_LVDSCRT11024x768_2 =
+	    (SiS_LVDSCRT1DataStruct *) SiS310_LVDSCRT11024x768_2;
+	SiS_LVDSCRT11280x1024_2 =
+	    (SiS_LVDSCRT1DataStruct *) SiS310_LVDSCRT11280x1024_2;
+	SiS_LVDSCRT1800x600_2_H =
+	    (SiS_LVDSCRT1DataStruct *) SiS310_LVDSCRT1800x600_2_H;
+	SiS_LVDSCRT11024x768_2_H =
+	    (SiS_LVDSCRT1DataStruct *) SiS310_LVDSCRT11024x768_2_H;
+	SiS_LVDSCRT11280x1024_2_H =
+	    (SiS_LVDSCRT1DataStruct *) SiS310_LVDSCRT11280x1024_2_H;
+	SiS_CHTVCRT1UNTSC = (SiS_LVDSCRT1DataStruct *) SiS310_CHTVCRT1UNTSC;
+	SiS_CHTVCRT1ONTSC = (SiS_LVDSCRT1DataStruct *) SiS310_CHTVCRT1ONTSC;
+	SiS_CHTVCRT1UPAL = (SiS_LVDSCRT1DataStruct *) SiS310_CHTVCRT1UPAL;
+	SiS_CHTVCRT1OPAL = (SiS_LVDSCRT1DataStruct *) SiS310_CHTVCRT1OPAL;
+	SiS_CHTVReg_UNTSC = (SiS_CHTVRegDataStruct *) SiS310_CHTVReg_UNTSC;
+	SiS_CHTVReg_ONTSC = (SiS_CHTVRegDataStruct *) SiS310_CHTVReg_ONTSC;
+	SiS_CHTVReg_UPAL = (SiS_CHTVRegDataStruct *) SiS310_CHTVReg_UPAL;
+	SiS_CHTVReg_OPAL = (SiS_CHTVRegDataStruct *) SiS310_CHTVReg_OPAL;
+	/*add for LCDA */
+	SiS_LCDACRT1800x600_1 =
+	    (SiS_LCDACRT1DataStruct *) SiS310_LCDACRT1800x600_1;
+	SiS_LCDACRT11024x768_1 =
+	    (SiS_LCDACRT1DataStruct *) SiS310_LCDACRT11024x768_1;
+	SiS_LCDACRT11280x1024_1 =
+	    (SiS_LCDACRT1DataStruct *) SiS310_LCDACRT11280x1024_1;
+	SiS_LCDACRT1800x600_1_H =
+	    (SiS_LCDACRT1DataStruct *) SiS310_LCDACRT1800x600_1_H;
+	SiS_LCDACRT11024x768_1_H =
+	    (SiS_LCDACRT1DataStruct *) SiS310_LCDACRT11024x768_1_H;
+	SiS_LCDACRT11280x1024_1_H =
+	    (SiS_LCDACRT1DataStruct *) SiS310_LCDACRT11280x1024_1_H;
+	SiS_LCDACRT1800x600_2 =
+	    (SiS_LCDACRT1DataStruct *) SiS310_LCDACRT1800x600_2;
+	SiS_LCDACRT11024x768_2 =
+	    (SiS_LCDACRT1DataStruct *) SiS310_LCDACRT11024x768_2;
+	SiS_LCDACRT11280x1024_2 =
+	    (SiS_LCDACRT1DataStruct *) SiS310_LCDACRT11280x1024_2;
+	SiS_LCDACRT1800x600_2_H =
+	    (SiS_LCDACRT1DataStruct *) SiS310_LCDACRT1800x600_2_H;
+	SiS_LCDACRT11024x768_2_H =
+	    (SiS_LCDACRT1DataStruct *) SiS310_LCDACRT11024x768_2_H;
+	SiS_LCDACRT11280x1024_2_H =
+	    (SiS_LCDACRT1DataStruct *) SiS310_LCDACRT11280x1024_2_H;
+	/*end for 301b */
 
-   SiS_Pr->SiS_CRT2Part2_1024x768_1  = SiS300_CRT2Part2_1024x768_1;
-   SiS_Pr->SiS_CRT2Part2_1024x768_2  = SiS300_CRT2Part2_1024x768_2;
-   SiS_Pr->SiS_CRT2Part2_1024x768_3  = SiS300_CRT2Part2_1024x768_3;
+	SiS_CHTVVCLKUNTSC = SiS310_CHTVVCLKUNTSC;
+	SiS_CHTVVCLKONTSC = SiS310_CHTVVCLKONTSC;
+	SiS_CHTVVCLKUPAL = SiS310_CHTVVCLKUPAL;
+	SiS_CHTVVCLKOPAL = SiS310_CHTVVCLKOPAL;
+	/* 310 customization related */
 
-   SiS_Pr->SiS_CHTVUPALData  = SiS300_CHTVUPALData;
-   SiS_Pr->SiS_CHTVOPALData  = SiS300_CHTVOPALData;
-   SiS_Pr->SiS_CHTVUPALMData = SiS_CHTVUNTSCData;    /* not supported on 300 series */
-   SiS_Pr->SiS_CHTVOPALMData = SiS_CHTVONTSCData;    /* not supported on 300 series */
-   SiS_Pr->SiS_CHTVUPALNData = SiS300_CHTVUPALData;  /* not supported on 300 series */
-   SiS_Pr->SiS_CHTVOPALNData = SiS300_CHTVOPALData;  /* not supported on 300 series */
-   SiS_Pr->SiS_CHTVSOPALData = SiS300_CHTVSOPALData;
-
-   SiS_Pr->SiS_LVDS848x480Data_1   = SiS300_LVDS848x480Data_1;
-   SiS_Pr->SiS_LVDS848x480Data_2   = SiS300_LVDS848x480Data_2;
-   SiS_Pr->SiS_LVDSBARCO1024Data_1 = SiS300_LVDSBARCO1024Data_1;
-   SiS_Pr->SiS_LVDSBARCO1366Data_1 = SiS300_LVDSBARCO1366Data_1;
-   SiS_Pr->SiS_LVDSBARCO1366Data_2 = SiS300_LVDSBARCO1366Data_2;
-
-   SiS_Pr->SiS_PanelType04_1a = SiS300_PanelType04_1a;
-   SiS_Pr->SiS_PanelType04_2a = SiS300_PanelType04_2a;
-   SiS_Pr->SiS_PanelType04_1b = SiS300_PanelType04_1b;
-   SiS_Pr->SiS_PanelType04_2b = SiS300_PanelType04_2b;
-
-   SiS_Pr->SiS_CHTVCRT1UNTSC = SiS300_CHTVCRT1UNTSC;
-   SiS_Pr->SiS_CHTVCRT1ONTSC = SiS300_CHTVCRT1ONTSC;
-   SiS_Pr->SiS_CHTVCRT1UPAL  = SiS300_CHTVCRT1UPAL;
-   SiS_Pr->SiS_CHTVCRT1OPAL  = SiS300_CHTVCRT1OPAL;
-   SiS_Pr->SiS_CHTVCRT1SOPAL = SiS300_CHTVCRT1SOPAL;
-   SiS_Pr->SiS_CHTVReg_UNTSC = SiS300_CHTVReg_UNTSC;
-   SiS_Pr->SiS_CHTVReg_ONTSC = SiS300_CHTVReg_ONTSC;
-   SiS_Pr->SiS_CHTVReg_UPAL  = SiS300_CHTVReg_UPAL;
-   SiS_Pr->SiS_CHTVReg_OPAL  = SiS300_CHTVReg_OPAL;
-   SiS_Pr->SiS_CHTVReg_UPALM = SiS300_CHTVReg_UNTSC;  /* not supported on 300 series */
-   SiS_Pr->SiS_CHTVReg_OPALM = SiS300_CHTVReg_ONTSC;  /* not supported on 300 series */
-   SiS_Pr->SiS_CHTVReg_UPALN = SiS300_CHTVReg_UPAL;   /* not supported on 300 series */
-   SiS_Pr->SiS_CHTVReg_OPALN = SiS300_CHTVReg_OPAL;   /* not supported on 300 series */
-   SiS_Pr->SiS_CHTVReg_SOPAL = SiS300_CHTVReg_SOPAL;
-   SiS_Pr->SiS_CHTVVCLKUNTSC = SiS300_CHTVVCLKUNTSC;
-   SiS_Pr->SiS_CHTVVCLKONTSC = SiS300_CHTVVCLKONTSC;
-   SiS_Pr->SiS_CHTVVCLKUPAL  = SiS300_CHTVVCLKUPAL;
-   SiS_Pr->SiS_CHTVVCLKOPAL  = SiS300_CHTVVCLKOPAL;
-   SiS_Pr->SiS_CHTVVCLKUPALM = SiS300_CHTVVCLKUNTSC;  /* not supported on 300 series */
-   SiS_Pr->SiS_CHTVVCLKOPALM = SiS300_CHTVVCLKONTSC;  /* not supported on 300 series */
-   SiS_Pr->SiS_CHTVVCLKUPALN = SiS300_CHTVVCLKUPAL;   /* not supported on 300 series */
-   SiS_Pr->SiS_CHTVVCLKOPALN = SiS300_CHTVVCLKOPAL;   /* not supported on 300 series */
-   SiS_Pr->SiS_CHTVVCLKSOPAL = SiS300_CHTVVCLKSOPAL;
-}
-#endif
-
-#ifdef SIS315H
-static void
-InitTo310Pointer(struct SiS_Private *SiS_Pr)
-{
-   InitCommonPointer(SiS_Pr);
-
-   SiS_Pr->SiS_EModeIDTable  = SiS310_EModeIDTable;
-   SiS_Pr->SiS_RefIndex      = SiS310_RefIndex;
-   SiS_Pr->SiS_CRT1Table     = SiS310_CRT1Table;
-   if(SiS_Pr->ChipType >= SIS_340) {
-      SiS_Pr->SiS_MCLKData_0 = SiS310_MCLKData_0_340;  /* 340 + XGI */
-   } else if(SiS_Pr->ChipType >= SIS_761) {
-      SiS_Pr->SiS_MCLKData_0 = SiS310_MCLKData_0_761;  /* 761 - preliminary */
-   } else if(SiS_Pr->ChipType >= SIS_760) {
-      SiS_Pr->SiS_MCLKData_0 = SiS310_MCLKData_0_760;  /* 760 */
-   } else if(SiS_Pr->ChipType >= SIS_661) {
-      SiS_Pr->SiS_MCLKData_0 = SiS310_MCLKData_0_660;  /* 661/741 */
-   } else if(SiS_Pr->ChipType == SIS_330) {
-      SiS_Pr->SiS_MCLKData_0 = SiS310_MCLKData_0_330;  /* 330 */
-   } else if(SiS_Pr->ChipType > SIS_315PRO) {
-      SiS_Pr->SiS_MCLKData_0 = SiS310_MCLKData_0_650;  /* 550, 650, 740 */
-   } else {
-      SiS_Pr->SiS_MCLKData_0 = SiS310_MCLKData_0_315;  /* 315 */
-   }
-   if(SiS_Pr->ChipType >= SIS_340) {
-      SiS_Pr->SiS_MCLKData_1 = SiS310_MCLKData_1_340;
-   } else {
-      SiS_Pr->SiS_MCLKData_1 = SiS310_MCLKData_1;
-   }
-   SiS_Pr->SiS_VCLKData      = SiS310_VCLKData;
-   SiS_Pr->SiS_VBVCLKData    = SiS310_VBVCLKData;
-
-   SiS_Pr->SiS_SR15  = SiS310_SR15;
-
-   SiS_Pr->SiS_PanelDelayTbl     = SiS310_PanelDelayTbl;
-   SiS_Pr->SiS_PanelDelayTblLVDS = SiS310_PanelDelayTblLVDS;
-
-   SiS_Pr->SiS_St2LCD1024x768Data   = SiS310_St2LCD1024x768Data;
-   SiS_Pr->SiS_ExtLCD1024x768Data   = SiS310_ExtLCD1024x768Data;
-   SiS_Pr->SiS_St2LCD1280x1024Data  = SiS310_St2LCD1280x1024Data;
-   SiS_Pr->SiS_ExtLCD1280x1024Data  = SiS310_ExtLCD1280x1024Data;
-
-   SiS_Pr->SiS_CRT2Part2_1024x768_1  = SiS310_CRT2Part2_1024x768_1;
-
-   SiS_Pr->SiS_CHTVUPALData  = SiS310_CHTVUPALData;
-   SiS_Pr->SiS_CHTVOPALData  = SiS310_CHTVOPALData;
-   SiS_Pr->SiS_CHTVUPALMData = SiS310_CHTVUPALMData;
-   SiS_Pr->SiS_CHTVOPALMData = SiS310_CHTVOPALMData;
-   SiS_Pr->SiS_CHTVUPALNData = SiS310_CHTVUPALNData;
-   SiS_Pr->SiS_CHTVOPALNData = SiS310_CHTVOPALNData;
-   SiS_Pr->SiS_CHTVSOPALData = SiS310_CHTVSOPALData;
-
-   SiS_Pr->SiS_CHTVCRT1UNTSC = SiS310_CHTVCRT1UNTSC;
-   SiS_Pr->SiS_CHTVCRT1ONTSC = SiS310_CHTVCRT1ONTSC;
-   SiS_Pr->SiS_CHTVCRT1UPAL  = SiS310_CHTVCRT1UPAL;
-   SiS_Pr->SiS_CHTVCRT1OPAL  = SiS310_CHTVCRT1OPAL;
-   SiS_Pr->SiS_CHTVCRT1SOPAL = SiS310_CHTVCRT1OPAL;
-
-   SiS_Pr->SiS_CHTVReg_UNTSC = SiS310_CHTVReg_UNTSC;
-   SiS_Pr->SiS_CHTVReg_ONTSC = SiS310_CHTVReg_ONTSC;
-   SiS_Pr->SiS_CHTVReg_UPAL  = SiS310_CHTVReg_UPAL;
-   SiS_Pr->SiS_CHTVReg_OPAL  = SiS310_CHTVReg_OPAL;
-   SiS_Pr->SiS_CHTVReg_UPALM = SiS310_CHTVReg_UPALM;
-   SiS_Pr->SiS_CHTVReg_OPALM = SiS310_CHTVReg_OPALM;
-   SiS_Pr->SiS_CHTVReg_UPALN = SiS310_CHTVReg_UPALN;
-   SiS_Pr->SiS_CHTVReg_OPALN = SiS310_CHTVReg_OPALN;
-   SiS_Pr->SiS_CHTVReg_SOPAL = SiS310_CHTVReg_OPAL;
-
-   SiS_Pr->SiS_CHTVVCLKUNTSC = SiS310_CHTVVCLKUNTSC;
-   SiS_Pr->SiS_CHTVVCLKONTSC = SiS310_CHTVVCLKONTSC;
-   SiS_Pr->SiS_CHTVVCLKUPAL  = SiS310_CHTVVCLKUPAL;
-   SiS_Pr->SiS_CHTVVCLKOPAL  = SiS310_CHTVVCLKOPAL;
-   SiS_Pr->SiS_CHTVVCLKUPALM = SiS310_CHTVVCLKUPALM;
-   SiS_Pr->SiS_CHTVVCLKOPALM = SiS310_CHTVVCLKOPALM;
-   SiS_Pr->SiS_CHTVVCLKUPALN = SiS310_CHTVVCLKUPALN;
-   SiS_Pr->SiS_CHTVVCLKOPALN = SiS310_CHTVVCLKOPALN;
-   SiS_Pr->SiS_CHTVVCLKSOPAL = SiS310_CHTVVCLKOPAL;
 }
 #endif
 
 BOOLEAN
-SiSInitPtr(struct SiS_Private *SiS_Pr)
+SiSInit (PSIS_HW_DEVICE_INFO HwDeviceExtension)
 {
-   if(SiS_Pr->ChipType < SIS_315H) {
-#ifdef SIS300
-      InitTo300Pointer(SiS_Pr);
-#else
-      return FALSE;
+	ULONG ROMAddr = (ULONG) HwDeviceExtension->pjVirtualRomBase;
+	ULONG FBAddr = (ULONG) HwDeviceExtension->pjVideoMemoryAddress;
+	USHORT BaseAddr = (USHORT) HwDeviceExtension->ulIOAddress;
+	UCHAR i, temp = 0;
+	UCHAR SR11, temp1;
+	ULONG base;
+	UCHAR SR12 = 0, SR13 = 0, SR14 = 0, SR16 = 0, SR17 = 0, SR18 = 0, SR19 =
+	    0, SR1A = 0;
+#ifdef CONFIG_FB_SIS_315
+	/* ULONG   j, k;   */
+	UCHAR CR39 = 0, CR3A = 0, CR3B = 0, CR3C = 0, CR3D = 0, CR3E = 0, CR3F =
+	    0;
+	UCHAR CR79 = 0, CR7A = 0, CR7B = 0, CR7C = 0;
+	PSIS_DSReg pSR;
+	ULONG Temp;
 #endif
-   } else {
-#ifdef SIS315H
-      InitTo310Pointer(SiS_Pr);
-#else
-      return FALSE;
-#endif
-   }
-   return TRUE;
-}
+	UCHAR VBIOSVersion[5];
 
-/*********************************************/
-/*            HELPER: Get ModeID             */
-/*********************************************/
+/* if(ROMAddr==0)   return (FALSE);*/
+	if (FBAddr == 0)
+		return (FALSE);
+	if (BaseAddr == 0)
+		return (FALSE);
 
-#ifndef SIS_XORG_XF86
-static
-#endif
-unsigned short
-SiS_GetModeID(int VGAEngine, unsigned int VBFlags, int HDisplay, int VDisplay,
-		int Depth, BOOLEAN FSTN, int LCDwidth, int LCDheight)
-{
-   unsigned short ModeIndex = 0;
-
-   switch(HDisplay)
-   {
-	case 320:
-		if(VDisplay == 200) ModeIndex = ModeIndex_320x200[Depth];
-		else if(VDisplay == 240) {
-			if((VBFlags & CRT2_LCD) && (FSTN))
-				ModeIndex = ModeIndex_320x240_FSTN[Depth];
-			else
-				ModeIndex = ModeIndex_320x240[Depth];
-		}
-		break;
-	case 400:
-		if((!(VBFlags & CRT1_LCDA)) || ((LCDwidth >= 800) && (LCDwidth >= 600))) {
-			if(VDisplay == 300) ModeIndex = ModeIndex_400x300[Depth];
-		}
-		break;
-	case 512:
-		if((!(VBFlags & CRT1_LCDA)) || ((LCDwidth >= 1024) && (LCDwidth >= 768))) {
-			if(VDisplay == 384) ModeIndex = ModeIndex_512x384[Depth];
-		}
-		break;
-	case 640:
-		if(VDisplay == 480)      ModeIndex = ModeIndex_640x480[Depth];
-		else if(VDisplay == 400) ModeIndex = ModeIndex_640x400[Depth];
-		break;
-	case 720:
-		if(VDisplay == 480)      ModeIndex = ModeIndex_720x480[Depth];
-		else if(VDisplay == 576) ModeIndex = ModeIndex_720x576[Depth];
-		break;
-	case 768:
-		if(VDisplay == 576) ModeIndex = ModeIndex_768x576[Depth];
-		break;
-	case 800:
-		if(VDisplay == 600)      ModeIndex = ModeIndex_800x600[Depth];
-		else if(VDisplay == 480) ModeIndex = ModeIndex_800x480[Depth];
-		break;
-	case 848:
-		if(VDisplay == 480) ModeIndex = ModeIndex_848x480[Depth];
-		break;
-	case 856:
-		if(VDisplay == 480) ModeIndex = ModeIndex_856x480[Depth];
-		break;
-	case 960:
-		if(VGAEngine == SIS_315_VGA) {
-			if(VDisplay == 540)      ModeIndex = ModeIndex_960x540[Depth];
-			else if(VDisplay == 600) ModeIndex = ModeIndex_960x600[Depth];
-		}
-		break;
-	case 1024:
-		if(VDisplay == 576)      ModeIndex = ModeIndex_1024x576[Depth];
-		else if(VDisplay == 768) ModeIndex = ModeIndex_1024x768[Depth];
-		else if(VGAEngine == SIS_300_VGA) {
-			if(VDisplay == 600) ModeIndex = ModeIndex_1024x600[Depth];
-		}
-		break;
-	case 1152:
-		if(VDisplay == 864) ModeIndex = ModeIndex_1152x864[Depth];
-		if(VGAEngine == SIS_300_VGA) {
-			if(VDisplay == 768) ModeIndex = ModeIndex_1152x768[Depth];
-		}
-		break;
-	case 1280:
-		switch(VDisplay) {
-			case 720:
-				ModeIndex = ModeIndex_1280x720[Depth];
-				break;
-			case 768:
-				if(VGAEngine == SIS_300_VGA) {
-					ModeIndex = ModeIndex_300_1280x768[Depth];
-				} else {
-					ModeIndex = ModeIndex_310_1280x768[Depth];
-				}
-				break;
-			case 800:
-				if(VGAEngine == SIS_315_VGA) {
-					ModeIndex = ModeIndex_1280x800[Depth];
-				}
-				break;
-			case 854:
-				if(VGAEngine == SIS_315_VGA) {
-					ModeIndex = ModeIndex_1280x854[Depth];
-				}
-				break;
-			case 960:
-				ModeIndex = ModeIndex_1280x960[Depth];
-				break;
-			case 1024:
-				ModeIndex = ModeIndex_1280x1024[Depth];
-				break;
-		}
-		break;
-	case 1360:
-		if(VDisplay == 768) ModeIndex = ModeIndex_1360x768[Depth];
-		if(VGAEngine == SIS_300_VGA) {
-			if(VDisplay == 1024) ModeIndex = ModeIndex_300_1360x1024[Depth];
-		}
-		break;
-	case 1400:
-		if(VGAEngine == SIS_315_VGA) {
-			if(VDisplay == 1050) {
-				ModeIndex = ModeIndex_1400x1050[Depth];
-			}
-		}
-		break;
-	case 1600:
-		if(VDisplay == 1200) ModeIndex = ModeIndex_1600x1200[Depth];
-		break;
-	case 1680:
-		if(VGAEngine == SIS_315_VGA) {
-			if(VDisplay == 1050) ModeIndex = ModeIndex_1680x1050[Depth];
-		}
-		break;
-	case 1920:
-		if(VDisplay == 1440) ModeIndex = ModeIndex_1920x1440[Depth];
-		else if(VGAEngine == SIS_315_VGA) {
-			if(VDisplay == 1080) ModeIndex = ModeIndex_1920x1080[Depth];
-		}
-		break;
-	case 2048:
-		if(VDisplay == 1536) {
-			if(VGAEngine == SIS_300_VGA) {
-				ModeIndex = ModeIndex_300_2048x1536[Depth];
-			} else {
-				ModeIndex = ModeIndex_310_2048x1536[Depth];
-			}
-		}
-		break;
-   }
-
-   return ModeIndex;
-}
-
-unsigned short
-SiS_GetModeID_LCD(int VGAEngine, unsigned int VBFlags, int HDisplay, int VDisplay,
-		int Depth, BOOLEAN FSTN, unsigned short CustomT, int LCDwidth, int LCDheight,
-		unsigned int VBFlags2)
-{
-   unsigned short ModeIndex = 0;
-
-   if(VBFlags2 & (VB2_LVDS | VB2_30xBDH)) {
-
-      switch(HDisplay)
-      {
-	case 320:
-	     if((CustomT != CUT_PANEL848) && (CustomT != CUT_PANEL856)) {
-		if(VDisplay == 200) {
-		   if(!FSTN) ModeIndex = ModeIndex_320x200[Depth];
-		} else if(VDisplay == 240) {
-		   if(!FSTN) ModeIndex = ModeIndex_320x240[Depth];
-		   else if(VGAEngine == SIS_315_VGA) {
-		      ModeIndex = ModeIndex_320x240_FSTN[Depth];
-		   }
-		}
-	     }
-	     break;
-	case 400:
-	     if((CustomT != CUT_PANEL848) && (CustomT != CUT_PANEL856)) {
-		if(!((VGAEngine == SIS_300_VGA) && (VBFlags2 & VB2_TRUMPION))) {
-		   if(VDisplay == 300) ModeIndex = ModeIndex_400x300[Depth];
-		}
-	     }
-	     break;
-	case 512:
-	     if((CustomT != CUT_PANEL848) && (CustomT != CUT_PANEL856)) {
-		if(!((VGAEngine == SIS_300_VGA) && (VBFlags2 & VB2_TRUMPION))) {
-		   if(LCDwidth >= 1024 && LCDwidth != 1152 && LCDheight >= 768) {
-		      if(VDisplay == 384) {
-		         ModeIndex = ModeIndex_512x384[Depth];
-		      }
-		   }
-		}
-	     }
-	     break;
-	case 640:
-	     if(VDisplay == 480) ModeIndex = ModeIndex_640x480[Depth];
-	     else if(VDisplay == 400) {
-		if((CustomT != CUT_PANEL848) && (CustomT != CUT_PANEL856))
-		   ModeIndex = ModeIndex_640x400[Depth];
-	     }
-	     break;
-	case 800:
-	     if(VDisplay == 600) ModeIndex = ModeIndex_800x600[Depth];
-	     break;
-	case 848:
-	     if(CustomT == CUT_PANEL848) {
-	        if(VDisplay == 480) ModeIndex = ModeIndex_848x480[Depth];
-	     }
-	     break;
-	case 856:
-	     if(CustomT == CUT_PANEL856) {
-	        if(VDisplay == 480) ModeIndex = ModeIndex_856x480[Depth];
-	     }
-	     break;
-	case 1024:
-	     if(VDisplay == 768) ModeIndex = ModeIndex_1024x768[Depth];
-	     else if(VGAEngine == SIS_300_VGA) {
-		if((VDisplay == 600) && (LCDheight == 600)) {
-		   ModeIndex = ModeIndex_1024x600[Depth];
-		}
-	     }
-	     break;
-	case 1152:
-	     if(VGAEngine == SIS_300_VGA) {
-		if((VDisplay == 768) && (LCDheight == 768)) {
-		   ModeIndex = ModeIndex_1152x768[Depth];
-		}
-	     }
-	     break;
-        case 1280:
-	     if(VDisplay == 1024) ModeIndex = ModeIndex_1280x1024[Depth];
-	     else if(VGAEngine == SIS_315_VGA) {
-		if((VDisplay == 768) && (LCDheight == 768)) {
-		   ModeIndex = ModeIndex_310_1280x768[Depth];
-		}
-	     }
-	     break;
-	case 1360:
-	     if(VGAEngine == SIS_300_VGA) {
-		if(CustomT == CUT_BARCO1366) {
-		   if(VDisplay == 1024) ModeIndex = ModeIndex_300_1360x1024[Depth];
-		}
-	     }
-	     if(CustomT == CUT_PANEL848) {
-		if(VDisplay == 768) ModeIndex = ModeIndex_1360x768[Depth];
-	     }
-	     break;
-	case 1400:
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VDisplay == 1050) ModeIndex = ModeIndex_1400x1050[Depth];
-	     }
-	     break;
-	case 1600:
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VDisplay == 1200) ModeIndex = ModeIndex_1600x1200[Depth];
-	     }
-	     break;
-      }
-
-   } else if(VBFlags2 & VB2_SISBRIDGE) {
-
-      switch(HDisplay)
-      {
-	case 320:
-	     if(VDisplay == 200)      ModeIndex = ModeIndex_320x200[Depth];
-	     else if(VDisplay == 240) ModeIndex = ModeIndex_320x240[Depth];
-	     break;
-	case 400:
-	     if(LCDwidth >= 800 && LCDheight >= 600) {
-		if(VDisplay == 300) ModeIndex = ModeIndex_400x300[Depth];
-	     }
-	     break;
-	case 512:
-	     if(LCDwidth >= 1024 && LCDheight >= 768 && LCDwidth != 1152) {
-		if(VDisplay == 384) ModeIndex = ModeIndex_512x384[Depth];
-	     }
-	     break;
-	case 640:
-	     if(VDisplay == 480)      ModeIndex = ModeIndex_640x480[Depth];
-	     else if(VDisplay == 400) ModeIndex = ModeIndex_640x400[Depth];
-	     break;
-	case 720:
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VDisplay == 480)      ModeIndex = ModeIndex_720x480[Depth];
-		else if(VDisplay == 576) ModeIndex = ModeIndex_720x576[Depth];
-	     }
-	     break;
-	case 768:
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VDisplay == 576) ModeIndex = ModeIndex_768x576[Depth];
-	     }
-	     break;
-	case 800:
-	     if(VDisplay == 600) ModeIndex = ModeIndex_800x600[Depth];
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VDisplay == 480) ModeIndex = ModeIndex_800x480[Depth];
-	     }
-	     break;
-	case 848:
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VDisplay == 480) ModeIndex = ModeIndex_848x480[Depth];
-	     }
-	     break;
-	case 856:
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VDisplay == 480) ModeIndex = ModeIndex_856x480[Depth];
-	     }
-	     break;
-	case 960:
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VDisplay == 540)      ModeIndex = ModeIndex_960x540[Depth];
-		else if(VDisplay == 600) ModeIndex = ModeIndex_960x600[Depth];
-	     }
-	     break;
-	case 1024:
-	     if(VDisplay == 768) ModeIndex = ModeIndex_1024x768[Depth];
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VDisplay == 576) ModeIndex = ModeIndex_1024x576[Depth];
-	     }
-	     break;
-	case 1152:
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VDisplay == 864) ModeIndex = ModeIndex_1152x864[Depth];
-	     }
-	     break;
-	case 1280:
-	     switch(VDisplay) {
-	     case 720:
-		ModeIndex = ModeIndex_1280x720[Depth];
-	     case 768:
-		if(VGAEngine == SIS_300_VGA) {
-		   ModeIndex = ModeIndex_300_1280x768[Depth];
-		} else {
-		   ModeIndex = ModeIndex_310_1280x768[Depth];
-		}
-		break;
-	     case 800:
-		if(VGAEngine == SIS_315_VGA) {
-		   ModeIndex = ModeIndex_1280x800[Depth];
-		}
-		break;
-	     case 854:
-		if(VGAEngine == SIS_315_VGA) {
-		   ModeIndex = ModeIndex_1280x854[Depth];
-		}
-		break;
-	     case 960:
-		ModeIndex = ModeIndex_1280x960[Depth];
-		break;
-	     case 1024:
-		ModeIndex = ModeIndex_1280x1024[Depth];
-		break;
-	     }
-	     break;
-	case 1360:
-	     if(VGAEngine == SIS_315_VGA) {  /* OVER1280 only? */
-		if(VDisplay == 768) ModeIndex = ModeIndex_1360x768[Depth];
-	     }
-	     break;
-	case 1400:
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VBFlags2 & VB2_LCDOVER1280BRIDGE) {
-		   if(VDisplay == 1050) ModeIndex = ModeIndex_1400x1050[Depth];
-		}
-	     }
-	     break;
-	case 1600:
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VBFlags2 & VB2_LCDOVER1280BRIDGE) {
-		   if(VDisplay == 1200) ModeIndex = ModeIndex_1600x1200[Depth];
-		}
-	     }
-	     break;
-#ifndef VB_FORBID_CRT2LCD_OVER_1600
-	case 1680:
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VBFlags2 & VB2_LCDOVER1280BRIDGE) {
-		   if(VDisplay == 1050) ModeIndex = ModeIndex_1680x1050[Depth];
-		}
-	     }
-	     break;
-	case 1920:
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VBFlags2 & VB2_LCDOVER1600BRIDGE) {
-		   if(VDisplay == 1440) ModeIndex = ModeIndex_1920x1440[Depth];
-		}
-	     }
-	     break;
-	case 2048:
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VBFlags2 & VB2_LCDOVER1600BRIDGE) {
-		   if(VDisplay == 1536) ModeIndex = ModeIndex_310_2048x1536[Depth];
-		}
-	     }
-	     break;
-#endif
-      }
-   }
-
-   return ModeIndex;
-}
-
-unsigned short
-SiS_GetModeID_TV(int VGAEngine, unsigned int VBFlags, int HDisplay, int VDisplay, int Depth,
-			unsigned int VBFlags2)
-{
-   unsigned short ModeIndex = 0;
-
-   if(VBFlags2 & VB2_CHRONTEL) {
-
-      switch(HDisplay)
-      {
-	case 512:
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VDisplay == 384) ModeIndex = ModeIndex_512x384[Depth];
-	     }
-	     break;
-	case 640:
-	     if(VDisplay == 480)      ModeIndex = ModeIndex_640x480[Depth];
-	     else if(VDisplay == 400) ModeIndex = ModeIndex_640x400[Depth];
-	     break;
-	case 800:
-	     if(VDisplay == 600) ModeIndex = ModeIndex_800x600[Depth];
-	     break;
-	case 1024:
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VDisplay == 768) ModeIndex = ModeIndex_1024x768[Depth];
-	     }
-	     break;
-      }
-
-   } else if(VBFlags2 & VB2_SISTVBRIDGE) {
-
-      switch(HDisplay)
-      {
-	case 320:
-	     if(VDisplay == 200)      ModeIndex = ModeIndex_320x200[Depth];
-	     else if(VDisplay == 240) ModeIndex = ModeIndex_320x240[Depth];
-	     break;
-	case 400:
-	     if(VDisplay == 300) ModeIndex = ModeIndex_400x300[Depth];
-	     break;
-	case 512:
-	     if( ((VBFlags & TV_YPBPR) && (VBFlags & (TV_YPBPR750P | TV_YPBPR1080I))) ||
-		 (VBFlags & TV_HIVISION) 					      ||
-		 ((!(VBFlags & (TV_YPBPR | TV_PALM))) && (VBFlags & TV_PAL)) ) {
-		if(VDisplay == 384) ModeIndex = ModeIndex_512x384[Depth];
-	     }
-	     break;
-	case 640:
-	     if(VDisplay == 480)      ModeIndex = ModeIndex_640x480[Depth];
-	     else if(VDisplay == 400) ModeIndex = ModeIndex_640x400[Depth];
-	     break;
-	case 720:
-	     if((!(VBFlags & TV_HIVISION)) && (!((VBFlags & TV_YPBPR) && (VBFlags & TV_YPBPR1080I)))) {
-		if(VDisplay == 480) {
-		   ModeIndex = ModeIndex_720x480[Depth];
-		} else if(VDisplay == 576) {
-		   if( ((VBFlags & TV_YPBPR) && (VBFlags & TV_YPBPR750P)) ||
-		       ((!(VBFlags & (TV_YPBPR | TV_PALM))) && (VBFlags & TV_PAL)) )
-		      ModeIndex = ModeIndex_720x576[Depth];
-		}
-	     }
-             break;
-	case 768:
-	     if((!(VBFlags & TV_HIVISION)) && (!((VBFlags & TV_YPBPR) && (VBFlags & TV_YPBPR1080I)))) {
-		if( ((VBFlags & TV_YPBPR) && (VBFlags & TV_YPBPR750P)) ||
-		    ((!(VBFlags & (TV_YPBPR | TV_PALM))) && (VBFlags & TV_PAL)) ) {
-		   if(VDisplay == 576) ModeIndex = ModeIndex_768x576[Depth];
-		}
-             }
-	     break;
-	case 800:
-	     if(VDisplay == 600) ModeIndex = ModeIndex_800x600[Depth];
-	     else if(VDisplay == 480) {
-		if(!((VBFlags & TV_YPBPR) && (VBFlags & TV_YPBPR750P))) {
-		   ModeIndex = ModeIndex_800x480[Depth];
-		}
-	     }
-	     break;
-	case 960:
-	     if(VGAEngine == SIS_315_VGA) {
-		if(VDisplay == 600) {
-		   if((VBFlags & TV_HIVISION) || ((VBFlags & TV_YPBPR) && (VBFlags & TV_YPBPR1080I))) {
-		      ModeIndex = ModeIndex_960x600[Depth];
-		   }
-		}
-	     }
-	     break;
-	case 1024:
-	     if(VDisplay == 768) {
-		if(VBFlags2 & VB2_30xBLV) {
-		   ModeIndex = ModeIndex_1024x768[Depth];
-		}
-	     } else if(VDisplay == 576) {
-		if( (VBFlags & TV_HIVISION) ||
-		    ((VBFlags & TV_YPBPR) && (VBFlags & TV_YPBPR1080I)) ||
-		    ((VBFlags2 & VB2_30xBLV) &&
-		     ((!(VBFlags & (TV_YPBPR | TV_PALM))) && (VBFlags & TV_PAL))) ) {
-		   ModeIndex = ModeIndex_1024x576[Depth];
-		}
-	     }
-	     break;
-	case 1280:
-	     if(VDisplay == 720) {
-		if((VBFlags & TV_HIVISION) ||
-		   ((VBFlags & TV_YPBPR) && (VBFlags & (TV_YPBPR1080I | TV_YPBPR750P)))) {
-		   ModeIndex = ModeIndex_1280x720[Depth];
-		}
-	     } else if(VDisplay == 1024) {
-		if((VBFlags & TV_HIVISION) ||
-		   ((VBFlags & TV_YPBPR) && (VBFlags & TV_YPBPR1080I))) {
-		   ModeIndex = ModeIndex_1280x1024[Depth];
-		}
-	     }
-	     break;
-      }
-   }
-   return ModeIndex;
-}
-
-unsigned short
-SiS_GetModeID_VGA2(int VGAEngine, unsigned int VBFlags, int HDisplay, int VDisplay, int Depth,
-			unsigned int VBFlags2)
-{
-   if(!(VBFlags2 & VB2_SISVGA2BRIDGE)) return 0;
-
-   if(HDisplay >= 1920) return 0;
-
-   switch(HDisplay)
-   {
-	case 1600:
-		if(VDisplay == 1200) {
-			if(VGAEngine != SIS_315_VGA) return 0;
-			if(!(VBFlags2 & VB2_30xB)) return 0;
-		}
-		break;
-	case 1680:
-		if(VDisplay == 1050) {
-			if(VGAEngine != SIS_315_VGA) return 0;
-			if(!(VBFlags2 & VB2_30xB)) return 0;
-		}
-		break;
-   }
-
-   return SiS_GetModeID(VGAEngine, 0, HDisplay, VDisplay, Depth, FALSE, 0, 0);
-}
-
-
-/*********************************************/
-/*          HELPER: SetReg, GetReg           */
-/*********************************************/
-
-void
-SiS_SetReg(SISIOADDRESS port, unsigned short index, unsigned short data)
-{
-   OutPortByte(port, index);
-   OutPortByte(port + 1, data);
-}
-
-void
-SiS_SetRegByte(SISIOADDRESS port, unsigned short data)
-{
-   OutPortByte(port, data);
-}
-
-void
-SiS_SetRegShort(SISIOADDRESS port, unsigned short data)
-{
-   OutPortWord(port, data);
-}
-
-void
-SiS_SetRegLong(SISIOADDRESS port, unsigned int data)
-{
-   OutPortLong(port, data);
-}
-
-unsigned char
-SiS_GetReg(SISIOADDRESS port, unsigned short index)
-{
-   OutPortByte(port, index);
-   return(InPortByte(port + 1));
-}
-
-unsigned char
-SiS_GetRegByte(SISIOADDRESS port)
-{
-   return(InPortByte(port));
-}
-
-unsigned short
-SiS_GetRegShort(SISIOADDRESS port)
-{
-   return(InPortWord(port));
-}
-
-unsigned int
-SiS_GetRegLong(SISIOADDRESS port)
-{
-   return(InPortLong(port));
-}
-
-void
-SiS_SetRegANDOR(SISIOADDRESS Port, unsigned short Index, unsigned short DataAND, unsigned short DataOR)
-{
-   unsigned short temp;
-
-   temp = SiS_GetReg(Port, Index);
-   temp = (temp & (DataAND)) | DataOR;
-   SiS_SetReg(Port, Index, temp);
-}
-
-void
-SiS_SetRegAND(SISIOADDRESS Port, unsigned short Index, unsigned short DataAND)
-{
-   unsigned short temp;
-
-   temp = SiS_GetReg(Port, Index);
-   temp &= DataAND;
-   SiS_SetReg(Port, Index, temp);
-}
-
-void
-SiS_SetRegOR(SISIOADDRESS Port, unsigned short Index, unsigned short DataOR)
-{
-   unsigned short temp;
-
-   temp = SiS_GetReg(Port, Index);
-   temp |= DataOR;
-   SiS_SetReg(Port, Index, temp);
-}
-
-/*********************************************/
-/*      HELPER: DisplayOn, DisplayOff        */
-/*********************************************/
-
-void
-SiS_DisplayOn(struct SiS_Private *SiS_Pr)
-{
-   SiS_SetRegAND(SiS_Pr->SiS_P3c4,0x01,0xDF);
-}
-
-void
-SiS_DisplayOff(struct SiS_Private *SiS_Pr)
-{
-   SiS_SetRegOR(SiS_Pr->SiS_P3c4,0x01,0x20);
-}
-
-
-/*********************************************/
-/*        HELPER: Init Port Addresses        */
-/*********************************************/
-
-void
-SiSRegInit(struct SiS_Private *SiS_Pr, SISIOADDRESS BaseAddr)
-{
-   SiS_Pr->SiS_P3c4 = BaseAddr + 0x14;
-   SiS_Pr->SiS_P3d4 = BaseAddr + 0x24;
-   SiS_Pr->SiS_P3c0 = BaseAddr + 0x10;
-   SiS_Pr->SiS_P3ce = BaseAddr + 0x1e;
-   SiS_Pr->SiS_P3c2 = BaseAddr + 0x12;
-   SiS_Pr->SiS_P3ca = BaseAddr + 0x1a;
-   SiS_Pr->SiS_P3c6 = BaseAddr + 0x16;
-   SiS_Pr->SiS_P3c7 = BaseAddr + 0x17;
-   SiS_Pr->SiS_P3c8 = BaseAddr + 0x18;
-   SiS_Pr->SiS_P3c9 = BaseAddr + 0x19;
-   SiS_Pr->SiS_P3cb = BaseAddr + 0x1b;
-   SiS_Pr->SiS_P3cc = BaseAddr + 0x1c;
-   SiS_Pr->SiS_P3cd = BaseAddr + 0x1d;
-   SiS_Pr->SiS_P3da = BaseAddr + 0x2a;
-   SiS_Pr->SiS_Part1Port = BaseAddr + SIS_CRT2_PORT_04;
-   SiS_Pr->SiS_Part2Port = BaseAddr + SIS_CRT2_PORT_10;
-   SiS_Pr->SiS_Part3Port = BaseAddr + SIS_CRT2_PORT_12;
-   SiS_Pr->SiS_Part4Port = BaseAddr + SIS_CRT2_PORT_14;
-   SiS_Pr->SiS_Part5Port = BaseAddr + SIS_CRT2_PORT_14 + 2;
-   SiS_Pr->SiS_DDC_Port  = BaseAddr + 0x14;
-   SiS_Pr->SiS_VidCapt   = BaseAddr + SIS_VIDEO_CAPTURE;
-   SiS_Pr->SiS_VidPlay   = BaseAddr + SIS_VIDEO_PLAYBACK;
-}
-
-/*********************************************/
-/*             HELPER: GetSysFlags           */
-/*********************************************/
-
-static void
-SiS_GetSysFlags(struct SiS_Private *SiS_Pr)
-{
-   unsigned char cr5f, temp1, temp2;
-
-   /* 661 and newer: NEVER write non-zero to SR11[7:4] */
-   /* (SR11 is used for DDC and in enable/disablebridge) */
-   SiS_Pr->SiS_SensibleSR11 = FALSE;
-   SiS_Pr->SiS_MyCR63 = 0x63;
-   if(SiS_Pr->ChipType >= SIS_330) {
-      SiS_Pr->SiS_MyCR63 = 0x53;
-      if(SiS_Pr->ChipType >= SIS_661) {
-         SiS_Pr->SiS_SensibleSR11 = TRUE;
-      }
-   }
-
-   /* You should use the macros, not these flags directly */
-
-   SiS_Pr->SiS_SysFlags = 0;
-   if(SiS_Pr->ChipType == SIS_650) {
-      cr5f = SiS_GetReg(SiS_Pr->SiS_P3d4,0x5f) & 0xf0;
-      SiS_SetRegAND(SiS_Pr->SiS_P3d4,0x5c,0x07);
-      temp1 = SiS_GetReg(SiS_Pr->SiS_P3d4,0x5c) & 0xf8;
-      SiS_SetRegOR(SiS_Pr->SiS_P3d4,0x5c,0xf8);
-      temp2 = SiS_GetReg(SiS_Pr->SiS_P3d4,0x5c) & 0xf8;
-      if((!temp1) || (temp2)) {
-	 switch(cr5f) {
-	    case 0x80:
-	    case 0x90:
-	    case 0xc0:
-	       SiS_Pr->SiS_SysFlags |= SF_IsM650;
-	       break;
-	    case 0xa0:
-	    case 0xb0:
-	    case 0xe0:
-	       SiS_Pr->SiS_SysFlags |= SF_Is651;
-	       break;
-	 }
-      } else {
-	 switch(cr5f) {
-	    case 0x90:
-	       temp1 = SiS_GetReg(SiS_Pr->SiS_P3d4,0x5c) & 0xf8;
-	       switch(temp1) {
-		  case 0x00: SiS_Pr->SiS_SysFlags |= SF_IsM652; break;
-		  case 0x40: SiS_Pr->SiS_SysFlags |= SF_IsM653; break;
-		  default:   SiS_Pr->SiS_SysFlags |= SF_IsM650; break;
-	       }
-	       break;
-	    case 0xb0:
-	       SiS_Pr->SiS_SysFlags |= SF_Is652;
-	       break;
-	    default:
-	       SiS_Pr->SiS_SysFlags |= SF_IsM650;
-	       break;
-	 }
-      }
-   }
-
-   if(SiS_Pr->ChipType >= SIS_760 && SiS_Pr->ChipType <= SIS_761) {
-      if(SiS_GetReg(SiS_Pr->SiS_P3d4,0x78) & 0x30) {
-         SiS_Pr->SiS_SysFlags |= SF_760LFB;
-      }
-      if(SiS_GetReg(SiS_Pr->SiS_P3d4,0x79) & 0xf0) {
-         SiS_Pr->SiS_SysFlags |= SF_760UMA;
-      }
-   }
-}
-
-/*********************************************/
-/*         HELPER: Init PCI & Engines        */
-/*********************************************/
-
-static void
-SiSInitPCIetc(struct SiS_Private *SiS_Pr)
-{
-   switch(SiS_Pr->ChipType) {
-#ifdef SIS300
-   case SIS_300:
-   case SIS_540:
-   case SIS_630:
-   case SIS_730:
-      /* Set - PCI LINEAR ADDRESSING ENABLE (0x80)
-       *     - RELOCATED VGA IO ENABLED (0x20)
-       *     - MMIO ENABLED (0x01)
-       * Leave other bits untouched.
-       */
-      SiS_SetRegOR(SiS_Pr->SiS_P3c4,0x20,0xa1);
-      /*  - Enable 2D (0x40)
-       *  - Enable 3D (0x02)
-       *  - Enable 3D Vertex command fetch (0x10) ?
-       *  - Enable 3D command parser (0x08) ?
-       */
-      SiS_SetRegOR(SiS_Pr->SiS_P3c4,0x1E,0x5A);
-      break;
-#endif
-#ifdef SIS315H
-   case SIS_315H:
-   case SIS_315:
-   case SIS_315PRO:
-   case SIS_650:
-   case SIS_740:
-   case SIS_330:
-   case SIS_661:
-   case SIS_741:
-   case SIS_660:
-   case SIS_760:
-   case SIS_761:
-   case SIS_340:
-   case XGI_40:
-      /* See above */
-      SiS_SetRegOR(SiS_Pr->SiS_P3c4,0x20,0xa1);
-      /*  - Enable 3D G/L transformation engine (0x80)
-       *  - Enable 2D (0x40)
-       *  - Enable 3D vertex command fetch (0x10)
-       *  - Enable 3D command parser (0x08)
-       *  - Enable 3D (0x02)
-       */
-      SiS_SetRegOR(SiS_Pr->SiS_P3c4,0x1E,0xDA);
-      break;
-   case XGI_20:
-   case SIS_550:
-      /* See above */
-      SiS_SetRegOR(SiS_Pr->SiS_P3c4,0x20,0xa1);
-      /* No 3D engine ! */
-      /*  - Enable 2D (0x40)
-       *  - disable 3D
-       */
-      SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x1E,0x60,0x40);
-      break;
-#endif
-   default:
-      break;
-   }
-}
-
-/*********************************************/
-/*             HELPER: SetLVDSetc            */
-/*********************************************/
-
-#ifdef SIS_LINUX_KERNEL
-static
-#endif
-void
-SiSSetLVDSetc(struct SiS_Private *SiS_Pr)
-{
-   unsigned short temp;
-
-   SiS_Pr->SiS_IF_DEF_LVDS = 0;
-   SiS_Pr->SiS_IF_DEF_TRUMPION = 0;
-   SiS_Pr->SiS_IF_DEF_CH70xx = 0;
-   SiS_Pr->SiS_IF_DEF_CONEX = 0;
-
-   SiS_Pr->SiS_ChrontelInit = 0;
-
-   if(SiS_Pr->ChipType == XGI_20) return;
-
-   /* Check for SiS30x first */
-   temp = SiS_GetReg(SiS_Pr->SiS_Part4Port,0x00);
-   if((temp == 1) || (temp == 2)) return;
-
-   switch(SiS_Pr->ChipType) {
-#ifdef SIS300
-   case SIS_540:
-   case SIS_630:
-   case SIS_730:
-	temp = (SiS_GetReg(SiS_Pr->SiS_P3d4,0x37) & 0x0e) >> 1;
-	if((temp >= 2) && (temp <= 5))	SiS_Pr->SiS_IF_DEF_LVDS = 1;
-	if(temp == 3)			SiS_Pr->SiS_IF_DEF_TRUMPION = 1;
-	if((temp == 4) || (temp == 5)) {
-		/* Save power status (and error check) - UNUSED */
-		SiS_Pr->SiS_Backup70xx = SiS_GetCH700x(SiS_Pr, 0x0e);
-		SiS_Pr->SiS_IF_DEF_CH70xx = 1;
+	SiS_SetReg3 ((USHORT) (BaseAddr + 0x12), 0x67);	/* 3c2 <- 67 ,ynlai */
+#ifdef CONFIG_FB_SIS_315
+	/*if(HwDeviceExtension->jChipType > SIS_315H) */
+	if (HwDeviceExtension->jChipType > SIS_315PRO) {
+		if (!HwDeviceExtension->bIntegratedMMEnabled)
+			return (FALSE);	/* alan  */
 	}
-	break;
-#endif
-#ifdef SIS315H
-   case SIS_550:
-   case SIS_650:
-   case SIS_740:
-   case SIS_330:
-	temp = (SiS_GetReg(SiS_Pr->SiS_P3d4,0x37) & 0x0e) >> 1;
-	if((temp >= 2) && (temp <= 3))	SiS_Pr->SiS_IF_DEF_LVDS = 1;
-	if(temp == 3)			SiS_Pr->SiS_IF_DEF_CH70xx = 2;
-	break;
-   case SIS_661:
-   case SIS_741:
-   case SIS_660:
-   case SIS_760:
-   case SIS_761:
-   case SIS_340:
-   case XGI_20:
-   case XGI_40:
-	temp = (SiS_GetReg(SiS_Pr->SiS_P3d4,0x38) & 0xe0) >> 5;
-	if((temp >= 2) && (temp <= 3)) 	SiS_Pr->SiS_IF_DEF_LVDS = 1;
-	if(temp == 3)			SiS_Pr->SiS_IF_DEF_CH70xx = 2;
-	if(temp == 4)			SiS_Pr->SiS_IF_DEF_CONEX = 1;  /* Not yet supported */
-	break;
-#endif
-   default:
-	break;
-   }
-}
-
-/*********************************************/
-/*          HELPER: Enable DSTN/FSTN         */
-/*********************************************/
-
-void
-SiS_SetEnableDstn(struct SiS_Private *SiS_Pr, int enable)
-{
-   SiS_Pr->SiS_IF_DEF_DSTN = enable ? 1 : 0;
-}
-
-void
-SiS_SetEnableFstn(struct SiS_Private *SiS_Pr, int enable)
-{
-   SiS_Pr->SiS_IF_DEF_FSTN = enable ? 1 : 0;
-}
-
-/*********************************************/
-/*            HELPER: Get modeflag           */
-/*********************************************/
-
-unsigned short
-SiS_GetModeFlag(struct SiS_Private *SiS_Pr, unsigned short ModeNo,
-		unsigned short ModeIdIndex)
-{
-   if(SiS_Pr->UseCustomMode) {
-      return SiS_Pr->CModeFlag;
-   } else if(ModeNo <= 0x13) {
-      return SiS_Pr->SiS_SModeIDTable[ModeIdIndex].St_ModeFlag;
-   } else {
-      return SiS_Pr->SiS_EModeIDTable[ModeIdIndex].Ext_ModeFlag;
-   }
-}
-
-/*********************************************/
-/*        HELPER: Determine ROM usage        */
-/*********************************************/
-
-BOOLEAN
-SiSDetermineROMLayout661(struct SiS_Private *SiS_Pr)
-{
-   unsigned char  *ROMAddr  = SiS_Pr->VirtualRomBase;
-   unsigned short romversoffs, romvmaj = 1, romvmin = 0;
-
-   if(SiS_Pr->ChipType >= XGI_20) {
-      /* XGI ROMs don't qualify */
-      return FALSE;
-   } else if(SiS_Pr->ChipType >= SIS_761) {
-      /* I very much assume 761, 340 and newer will use new layout */
-      return TRUE;
-   } else if(SiS_Pr->ChipType >= SIS_661) {
-      if((ROMAddr[0x1a] == 'N') &&
-	 (ROMAddr[0x1b] == 'e') &&
-	 (ROMAddr[0x1c] == 'w') &&
-	 (ROMAddr[0x1d] == 'V')) {
-	 return TRUE;
-      }
-      romversoffs = ROMAddr[0x16] | (ROMAddr[0x17] << 8);
-      if(romversoffs) {
-	 if((ROMAddr[romversoffs+1] == '.') || (ROMAddr[romversoffs+4] == '.')) {
-	    romvmaj = ROMAddr[romversoffs] - '0';
-	    romvmin = ((ROMAddr[romversoffs+2] -'0') * 10) + (ROMAddr[romversoffs+3] - '0');
-	 }
-      }
-      if((romvmaj != 0) || (romvmin >= 92)) {
-	 return TRUE;
-      }
-   } else if(IS_SIS650740) {
-      if((ROMAddr[0x1a] == 'N') &&
-	 (ROMAddr[0x1b] == 'e') &&
-	 (ROMAddr[0x1c] == 'w') &&
-	 (ROMAddr[0x1d] == 'V')) {
-	 return TRUE;
-      }
-   }
-   return FALSE;
-}
-
-static void
-SiSDetermineROMUsage(struct SiS_Private *SiS_Pr)
-{
-   unsigned char  *ROMAddr  = SiS_Pr->VirtualRomBase;
-   unsigned short romptr = 0;
-
-   SiS_Pr->SiS_UseROM = FALSE;
-   SiS_Pr->SiS_ROMNew = FALSE;
-   SiS_Pr->SiS_PWDOffset = 0;
-
-   if(SiS_Pr->ChipType >= XGI_20) return;
-
-   if((ROMAddr) && (SiS_Pr->UseROM)) {
-      if(SiS_Pr->ChipType == SIS_300) {
-	 /* 300: We check if the code starts below 0x220 by
-	  * checking the jmp instruction at the beginning
-	  * of the BIOS image.
-	  */
-	 if((ROMAddr[3] == 0xe9) && ((ROMAddr[5] << 8) | ROMAddr[4]) > 0x21a)
-	    SiS_Pr->SiS_UseROM = TRUE;
-      } else if(SiS_Pr->ChipType < SIS_315H) {
-	 /* Sony's VAIO BIOS 1.09 follows the standard, so perhaps
-	  * the others do as well
-	  */
-	 SiS_Pr->SiS_UseROM = TRUE;
-      } else {
-	 /* 315/330 series stick to the standard(s) */
-	 SiS_Pr->SiS_UseROM = TRUE;
-	 if((SiS_Pr->SiS_ROMNew = SiSDetermineROMLayout661(SiS_Pr))) {
-	    SiS_Pr->SiS_EMIOffset = 14;
-	    SiS_Pr->SiS_PWDOffset = 17;
-	    SiS_Pr->SiS661LCD2TableSize = 36;
-	    /* Find out about LCD data table entry size */
-	    if((romptr = SISGETROMW(0x0102))) {
-	       if(ROMAddr[romptr + (32 * 16)] == 0xff)
-		  SiS_Pr->SiS661LCD2TableSize = 32;
-	       else if(ROMAddr[romptr + (34 * 16)] == 0xff)
-		  SiS_Pr->SiS661LCD2TableSize = 34;
-	       else if(ROMAddr[romptr + (36 * 16)] == 0xff)	   /* 0.94, 2.05.00+ */
-		  SiS_Pr->SiS661LCD2TableSize = 36;
-	       else if( (ROMAddr[romptr + (38 * 16)] == 0xff) ||   /* 2.00.00 - 2.02.00 */
-		 	(ROMAddr[0x6F] & 0x01) ) {		   /* 2.03.00 - <2.05.00 */
-		  SiS_Pr->SiS661LCD2TableSize = 38;		   /* UMC data layout abandoned at 2.05.00 */
-		  SiS_Pr->SiS_EMIOffset = 16;
-		  SiS_Pr->SiS_PWDOffset = 19;
-	       }
-	    }
-	 }
-      }
-   }
-}
-
-/*********************************************/
-/*        HELPER: SET SEGMENT REGISTERS      */
-/*********************************************/
-
-static void
-SiS_SetSegRegLower(struct SiS_Private *SiS_Pr, unsigned short value)
-{
-   unsigned short temp;
-
-   value &= 0x00ff;
-   temp = SiS_GetRegByte(SiS_Pr->SiS_P3cb) & 0xf0;
-   temp |= (value >> 4);
-   SiS_SetRegByte(SiS_Pr->SiS_P3cb, temp);
-   temp = SiS_GetRegByte(SiS_Pr->SiS_P3cd) & 0xf0;
-   temp |= (value & 0x0f);
-   SiS_SetRegByte(SiS_Pr->SiS_P3cd, temp);
-}
-
-static void
-SiS_SetSegRegUpper(struct SiS_Private *SiS_Pr, unsigned short value)
-{
-   unsigned short temp;
-
-   value &= 0x00ff;
-   temp = SiS_GetRegByte(SiS_Pr->SiS_P3cb) & 0x0f;
-   temp |= (value & 0xf0);
-   SiS_SetRegByte(SiS_Pr->SiS_P3cb, temp);
-   temp = SiS_GetRegByte(SiS_Pr->SiS_P3cd) & 0x0f;
-   temp |= (value << 4);
-   SiS_SetRegByte(SiS_Pr->SiS_P3cd, temp);
-}
-
-static void
-SiS_SetSegmentReg(struct SiS_Private *SiS_Pr, unsigned short value)
-{
-   SiS_SetSegRegLower(SiS_Pr, value);
-   SiS_SetSegRegUpper(SiS_Pr, value);
-}
-
-static void
-SiS_ResetSegmentReg(struct SiS_Private *SiS_Pr)
-{
-   SiS_SetSegmentReg(SiS_Pr, 0);
-}
-
-static void
-SiS_SetSegmentRegOver(struct SiS_Private *SiS_Pr, unsigned short value)
-{
-   unsigned short temp = value >> 8;
-
-   temp &= 0x07;
-   temp |= (temp << 4);
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x1d,temp);
-   SiS_SetSegmentReg(SiS_Pr, value);
-}
-
-static void
-SiS_ResetSegmentRegOver(struct SiS_Private *SiS_Pr)
-{
-   SiS_SetSegmentRegOver(SiS_Pr, 0);
-}
-
-static void
-SiS_ResetSegmentRegisters(struct SiS_Private *SiS_Pr)
-{
-   if((IS_SIS65x) || (SiS_Pr->ChipType >= SIS_661)) {
-      SiS_ResetSegmentReg(SiS_Pr);
-      SiS_ResetSegmentRegOver(SiS_Pr);
-   }
-}
-
-/*********************************************/
-/*             HELPER: GetVBType             */
-/*********************************************/
-
-#ifdef SIS_LINUX_KERNEL
-static
-#endif
-void
-SiS_GetVBType(struct SiS_Private *SiS_Pr)
-{
-   unsigned short flag = 0, rev = 0, nolcd = 0;
-   unsigned short p4_0f, p4_25, p4_27;
-
-   SiS_Pr->SiS_VBType = 0;
-
-   if((SiS_Pr->SiS_IF_DEF_LVDS) || (SiS_Pr->SiS_IF_DEF_CONEX))
-      return;
-
-   if(SiS_Pr->ChipType == XGI_20)
-      return;
-
-   flag = SiS_GetReg(SiS_Pr->SiS_Part4Port,0x00);
-
-   if(flag > 3)
-      return;
-
-   rev = SiS_GetReg(SiS_Pr->SiS_Part4Port,0x01);
-
-   if(flag >= 2) {
-      SiS_Pr->SiS_VBType = VB_SIS302B;
-   } else if(flag == 1) {
-      if(rev >= 0xC0) {
-	 SiS_Pr->SiS_VBType = VB_SIS301C;
-      } else if(rev >= 0xB0) {
-	 SiS_Pr->SiS_VBType = VB_SIS301B;
-	 /* Check if 30xB DH version (no LCD support, use Panel Link instead) */
-	 nolcd = SiS_GetReg(SiS_Pr->SiS_Part4Port,0x23);
-	 if(!(nolcd & 0x02)) SiS_Pr->SiS_VBType |= VB_NoLCD;
-      } else {
-	 SiS_Pr->SiS_VBType = VB_SIS301;
-      }
-   }
-   if(SiS_Pr->SiS_VBType & (VB_SIS301B | VB_SIS301C | VB_SIS302B)) {
-      if(rev >= 0xE0) {
-	 flag = SiS_GetReg(SiS_Pr->SiS_Part4Port,0x39);
-	 if(flag == 0xff) SiS_Pr->SiS_VBType = VB_SIS302LV;
-	 else 	 	  SiS_Pr->SiS_VBType = VB_SIS301C;  /* VB_SIS302ELV; */
-      } else if(rev >= 0xD0) {
-	 SiS_Pr->SiS_VBType = VB_SIS301LV;
-      }
-   }
-   if(SiS_Pr->SiS_VBType & (VB_SIS301C | VB_SIS301LV | VB_SIS302LV | VB_SIS302ELV)) {
-      p4_0f = SiS_GetReg(SiS_Pr->SiS_Part4Port,0x0f);
-      p4_25 = SiS_GetReg(SiS_Pr->SiS_Part4Port,0x25);
-      p4_27 = SiS_GetReg(SiS_Pr->SiS_Part4Port,0x27);
-      SiS_SetRegAND(SiS_Pr->SiS_Part4Port,0x0f,0x7f);
-      SiS_SetRegOR(SiS_Pr->SiS_Part4Port,0x25,0x08);
-      SiS_SetRegAND(SiS_Pr->SiS_Part4Port,0x27,0xfd);
-      if(SiS_GetReg(SiS_Pr->SiS_Part4Port,0x26) & 0x08) {
-         SiS_Pr->SiS_VBType |= VB_UMC;
-      }
-      SiS_SetReg(SiS_Pr->SiS_Part4Port,0x27,p4_27);
-      SiS_SetReg(SiS_Pr->SiS_Part4Port,0x25,p4_25);
-      SiS_SetReg(SiS_Pr->SiS_Part4Port,0x0f,p4_0f);
-   }
-}
-
-/*********************************************/
-/*           HELPER: Check RAM size          */
-/*********************************************/
-
-#ifdef SIS_LINUX_KERNEL
-static BOOLEAN
-SiS_CheckMemorySize(struct SiS_Private *SiS_Pr, unsigned short ModeNo,
-		unsigned short ModeIdIndex)
-{
-   unsigned short AdapterMemSize = SiS_Pr->VideoMemorySize / (1024*1024);
-   unsigned short modeflag = SiS_GetModeFlag(SiS_Pr, ModeNo, ModeIdIndex);
-   unsigned short memorysize = ((modeflag & MemoryInfoFlag) >> MemorySizeShift) + 1;
-
-   if(!AdapterMemSize) return TRUE;
-
-   if(AdapterMemSize < memorysize) return FALSE;
-   return TRUE;
-}
 #endif
 
-/*********************************************/
-/*           HELPER: Get DRAM type           */
-/*********************************************/
+	SiS_MemoryCopy (VBIOSVersion, HwDeviceExtension->szVBIOSVer, 4);
 
-#ifdef SIS315H
-static unsigned char
-SiS_Get310DRAMType(struct SiS_Private *SiS_Pr)
-{
-   unsigned char data;
+	VBIOSVersion[4] = 0x0;
+	/* 09/07/99 modify by domao */
 
-   if((*SiS_Pr->pSiS_SoftSetting) & SoftDRAMType) {
-      data = (*SiS_Pr->pSiS_SoftSetting) & 0x03;
-   } else {
-      if(SiS_Pr->ChipType >= XGI_20) {
-         /* Do I need this? SR17 seems to be zero anyway... */
-	 data = 0;
-      } else if(SiS_Pr->ChipType >= SIS_340) {
-	 /* TODO */
-	 data = 0;
-      } if(SiS_Pr->ChipType >= SIS_661) {
-	 if(SiS_Pr->SiS_ROMNew) {
-	    data = ((SiS_GetReg(SiS_Pr->SiS_P3d4,0x78) & 0xc0) >> 6);
-	 } else {
-	    data = SiS_GetReg(SiS_Pr->SiS_P3d4,0x78) & 0x07;
-	 }
-      } else if(IS_SIS550650740) {
-	 data = SiS_GetReg(SiS_Pr->SiS_P3c4,0x13) & 0x07;
-      } else {	/* 315, 330 */
-	 data = SiS_GetReg(SiS_Pr->SiS_P3c4,0x3a) & 0x03;
-	 if(SiS_Pr->ChipType == SIS_330) {
-	    if(data > 1) {
-	       switch(SiS_GetReg(SiS_Pr->SiS_P3d4,0x5f) & 0x30) {
-	       case 0x00: data = 1; break;
-	       case 0x10: data = 3; break;
-	       case 0x20: data = 3; break;
-	       case 0x30: data = 2; break;
-	       }
-	    } else {
-	       data = 0;
-	    }
-	 }
-      }
-   }
-
-   return data;
-}
-
-static unsigned short
-SiS_GetMCLK(struct SiS_Private *SiS_Pr)
-{
-   unsigned char  *ROMAddr = SiS_Pr->VirtualRomBase;
-   unsigned short index;
-
-   index = SiS_Get310DRAMType(SiS_Pr);
-   if(SiS_Pr->ChipType >= SIS_661) {
-      if(SiS_Pr->SiS_ROMNew) {
-	 return((unsigned short)(SISGETROMW((0x90 + (index * 5) + 3))));
-      }
-      return(SiS_Pr->SiS_MCLKData_0[index].CLOCK);
-   } else if(index >= 4) {
-      return(SiS_Pr->SiS_MCLKData_1[index - 4].CLOCK);
-   } else {
-      return(SiS_Pr->SiS_MCLKData_0[index].CLOCK);
-   }
-}
+#ifdef CONFIG_FB_SIS_315
+	if ((HwDeviceExtension->jChipType == SIS_315H) ||
+	    (HwDeviceExtension->jChipType == SIS_315PRO) ||
+	    (HwDeviceExtension->jChipType == SIS_550) ||	/* 05/02/01 ynlai for 550 */
+	    (HwDeviceExtension->jChipType == SIS_640) ||	/* 08/20/01 chiawen for 640/740 */
+	    (HwDeviceExtension->jChipType == SIS_740))	/* 09/03/01 chiawen for 650 */
+		InitTo310Pointer ();
 #endif
 
-/*********************************************/
-/*           HELPER: ClearBuffer             */
-/*********************************************/
-
-#ifdef SIS_LINUX_KERNEL
-static void
-SiS_ClearBuffer(struct SiS_Private *SiS_Pr, unsigned short ModeNo)
-{
-   unsigned char  SISIOMEMTYPE *memaddr = SiS_Pr->VideoMemoryAddress;
-   unsigned int   memsize = SiS_Pr->VideoMemorySize;
-   unsigned short SISIOMEMTYPE *pBuffer;
-   int i;
-
-   if(!memaddr || !memsize) return;
-
-   if(SiS_Pr->SiS_ModeType >= ModeEGA) {
-      if(ModeNo > 0x13) {
-	 SiS_SetMemory(memaddr, memsize, 0);
-      } else {
-	 pBuffer = (unsigned short SISIOMEMTYPE *)memaddr;
-	 for(i = 0; i < 0x4000; i++) writew(0x0000, &pBuffer[i]);
-      }
-   } else if(SiS_Pr->SiS_ModeType < ModeCGA) {
-      pBuffer = (unsigned short SISIOMEMTYPE *)memaddr;
-      for(i = 0; i < 0x4000; i++) writew(0x0720, &pBuffer[i]);
-   } else {
-      SiS_SetMemory(memaddr, 0x8000, 0);
-   }
-}
+#ifdef CONFIG_FB_SIS_300
+	if ((HwDeviceExtension->jChipType == SIS_540) ||
+	    (HwDeviceExtension->jChipType == SIS_630) ||
+	    (HwDeviceExtension->jChipType == SIS_730) ||
+	    (HwDeviceExtension->jChipType == SIS_300))
+		InitTo300Pointer ();
 #endif
 
-/*********************************************/
-/*           HELPER: SearchModeID            */
-/*********************************************/
+	SiS_P3c4 = BaseAddr + 0x14;
+	SiS_P3d4 = BaseAddr + 0x24;
+	SiS_P3c0 = BaseAddr + 0x10;
+	SiS_P3ce = BaseAddr + 0x1e;
+	SiS_P3c2 = BaseAddr + 0x12;
+	SiS_P3ca = BaseAddr + 0x1a;
+	SiS_P3c6 = BaseAddr + 0x16;
+	SiS_P3c7 = BaseAddr + 0x17;
+	SiS_P3c8 = BaseAddr + 0x18;
+	SiS_P3c9 = BaseAddr + 0x19;
+	SiS_P3da = BaseAddr + 0x2A;
+	SiS_Part1Port = BaseAddr + SIS_CRT2_PORT_04;
+	SiS_Part2Port = BaseAddr + SIS_CRT2_PORT_10;
+	SiS_Part3Port = BaseAddr + SIS_CRT2_PORT_12;
+	SiS_Part4Port = BaseAddr + SIS_CRT2_PORT_14;
+	SiS_Part5Port = BaseAddr + SIS_CRT2_PORT_14 + 2;
+	SiS_Set_LVDS_TRUMPION (HwDeviceExtension);	/*2/29/00 by Mars Wen for LVDS and Trumpion  */
 
-BOOLEAN
-SiS_SearchModeID(struct SiS_Private *SiS_Pr, unsigned short *ModeNo,
-		unsigned short *ModeIdIndex)
-{
-   unsigned char VGAINFO = SiS_Pr->SiS_VGAINFO;
+	SiS_SetReg1 (SiS_P3c4, 0x05, 0x86);	/* 1.Openkey  */
 
-   if((*ModeNo) <= 0x13) {
-
-      if((*ModeNo) <= 0x05) (*ModeNo) |= 0x01;
-
-      for((*ModeIdIndex) = 0; ;(*ModeIdIndex)++) {
-	 if(SiS_Pr->SiS_SModeIDTable[(*ModeIdIndex)].St_ModeID == (*ModeNo)) break;
-	 if(SiS_Pr->SiS_SModeIDTable[(*ModeIdIndex)].St_ModeID == 0xFF) return FALSE;
-      }
-
-      if((*ModeNo) == 0x07) {
-	  if(VGAINFO & 0x10) (*ModeIdIndex)++;   /* 400 lines */
-	  /* else 350 lines */
-      }
-      if((*ModeNo) <= 0x03) {
-	 if(!(VGAINFO & 0x80)) (*ModeIdIndex)++;
-	 if(VGAINFO & 0x10)    (*ModeIdIndex)++; /* 400 lines  */
-	 /* else 350 lines  */
-      }
-      /* else 200 lines  */
-
-   } else {
-
-      for((*ModeIdIndex) = 0; ;(*ModeIdIndex)++) {
-	 if(SiS_Pr->SiS_EModeIDTable[(*ModeIdIndex)].Ext_ModeID == (*ModeNo)) break;
-	 if(SiS_Pr->SiS_EModeIDTable[(*ModeIdIndex)].Ext_ModeID == 0xFF) return FALSE;
-      }
-
-   }
-   return TRUE;
-}
-
-/*********************************************/
-/*            HELPER: GetModePtr             */
-/*********************************************/
-
-unsigned short
-SiS_GetModePtr(struct SiS_Private *SiS_Pr, unsigned short ModeNo, unsigned short ModeIdIndex)
-{
-   unsigned short index;
-
-   if(ModeNo <= 0x13) {
-      index = SiS_Pr->SiS_SModeIDTable[ModeIdIndex].St_StTableIndex;
-   } else {
-      if(SiS_Pr->SiS_ModeType <= ModeEGA) index = 0x1B;
-      else index = 0x0F;
-   }
-   return index;
-}
-
-/*********************************************/
-/*         HELPERS: Get some indices         */
-/*********************************************/
-
-unsigned short
-SiS_GetRefCRTVCLK(struct SiS_Private *SiS_Pr, unsigned short Index, int UseWide)
-{
-   if(SiS_Pr->SiS_RefIndex[Index].Ext_InfoFlag & HaveWideTiming) {
-      if(UseWide == 1) {
-         return SiS_Pr->SiS_RefIndex[Index].Ext_CRTVCLK_WIDE;
-      } else {
-         return SiS_Pr->SiS_RefIndex[Index].Ext_CRTVCLK_NORM;
-      }
-   } else {
-      return SiS_Pr->SiS_RefIndex[Index].Ext_CRTVCLK;
-   }
-}
-
-unsigned short
-SiS_GetRefCRT1CRTC(struct SiS_Private *SiS_Pr, unsigned short Index, int UseWide)
-{
-   if(SiS_Pr->SiS_RefIndex[Index].Ext_InfoFlag & HaveWideTiming) {
-      if(UseWide == 1) {
-         return SiS_Pr->SiS_RefIndex[Index].Ext_CRT1CRTC_WIDE;
-      } else {
-         return SiS_Pr->SiS_RefIndex[Index].Ext_CRT1CRTC_NORM;
-      }
-   } else {
-      return SiS_Pr->SiS_RefIndex[Index].Ext_CRT1CRTC;
-   }
-}
-
-/*********************************************/
-/*           HELPER: LowModeTests            */
-/*********************************************/
-
-static BOOLEAN
-SiS_DoLowModeTest(struct SiS_Private *SiS_Pr, unsigned short ModeNo)
-{
-   unsigned short temp, temp1, temp2;
-
-   if((ModeNo != 0x03) && (ModeNo != 0x10) && (ModeNo != 0x12))
-      return TRUE;
-   temp = SiS_GetReg(SiS_Pr->SiS_P3d4,0x11);
-   SiS_SetRegOR(SiS_Pr->SiS_P3d4,0x11,0x80);
-   temp1 = SiS_GetReg(SiS_Pr->SiS_P3d4,0x00);
-   SiS_SetReg(SiS_Pr->SiS_P3d4,0x00,0x55);
-   temp2 = SiS_GetReg(SiS_Pr->SiS_P3d4,0x00);
-   SiS_SetReg(SiS_Pr->SiS_P3d4,0x00,temp1);
-   SiS_SetReg(SiS_Pr->SiS_P3d4,0x11,temp);
-   if((SiS_Pr->ChipType >= SIS_315H) ||
-      (SiS_Pr->ChipType == SIS_300)) {
-      if(temp2 == 0x55) return FALSE;
-      else return TRUE;
-   } else {
-      if(temp2 != 0x55) return TRUE;
-      else {
-	 SiS_SetRegOR(SiS_Pr->SiS_P3d4,0x35,0x01);
-	 return FALSE;
-      }
-   }
-}
-
-static void
-SiS_SetLowModeTest(struct SiS_Private *SiS_Pr, unsigned short ModeNo)
-{
-   if(SiS_DoLowModeTest(SiS_Pr, ModeNo)) {
-      SiS_Pr->SiS_SetFlag |= LowModeTests;
-   }
-}
-
-/*********************************************/
-/*        HELPER: OPEN/CLOSE CRT1 CRTC       */
-/*********************************************/
-
-static void
-SiS_OpenCRTC(struct SiS_Private *SiS_Pr)
-{
-   if(IS_SIS650) {
-      SiS_SetRegAND(SiS_Pr->SiS_P3d4,0x51,0x1f);
-      if(IS_SIS651) SiS_SetRegOR(SiS_Pr->SiS_P3d4,0x51,0x20);
-      SiS_SetRegAND(SiS_Pr->SiS_P3d4,0x56,0xe7);
-   } else if(IS_SIS661741660760) {
-      SiS_SetRegAND(SiS_Pr->SiS_P3d4,0x61,0xf7);
-      SiS_SetRegAND(SiS_Pr->SiS_P3d4,0x51,0x1f);
-      SiS_SetRegAND(SiS_Pr->SiS_P3d4,0x56,0xe7);
-      if(!SiS_Pr->SiS_ROMNew) {
-	 SiS_SetRegAND(SiS_Pr->SiS_P3d4,0x3a,0xef);
-      }
-   }
-}
-
-static void
-SiS_CloseCRTC(struct SiS_Private *SiS_Pr)
-{
-#if 0 /* This locks some CRTC registers. We don't want that. */
-   unsigned short temp1 = 0, temp2 = 0;
-
-   if(IS_SIS661741660760) {
-      if(SiS_Pr->SiS_VBInfo & SetCRT2ToLCDA) {
-         temp1 = 0xa0; temp2 = 0x08;
-      }
-      SiS_SetRegANDOR(SiS_Pr->SiS_P3d4,0x51,0x1f,temp1);
-      SiS_SetRegANDOR(SiS_Pr->SiS_P3d4,0x56,0xe7,temp2);
-   }
+#ifdef LINUX_KERNEL
+#ifdef CONFIG_FB_SIS_300	/* add to set SR14 */
+	if ((HwDeviceExtension->jChipType == SIS_540) ||
+	    (HwDeviceExtension->jChipType == SIS_630) ||
+	    (HwDeviceExtension->jChipType == SIS_730)) {
+		base = 0x80000060;
+		OutPortLong (base, 0xcf8);
+		temp1 = InPortLong (0xcfc);
+		temp1 = temp1 >> (16 + 8 + 4);
+		temp1 = temp1 & (0x07);
+		temp1 = temp1 + 1;
+		temp1 = 1 << temp1;
+		SR14 = temp1 - 1;
+		base = 0x80000064;
+		OutPortLong (base, 0xcf8);
+		temp1 = InPortLong (0xcfc);
+		temp1 = temp1 & (0x00000020);
+		if (temp1)
+			SR14 = (0x10000000) | SR14;
+		else
+			SR14 = (0x01000000) | SR14;
+	}
 #endif
-}
 
-static void
-SiS_HandleCRT1(struct SiS_Private *SiS_Pr)
-{
-   /* Enable CRT1 gating */
-   SiS_SetRegAND(SiS_Pr->SiS_P3d4,SiS_Pr->SiS_MyCR63,0xbf);
-#if 0
-   if(!(SiS_GetReg(SiS_Pr->SiS_P3c4,0x15) & 0x01)) {
-      if((SiS_GetReg(SiS_Pr->SiS_P3c4,0x15) & 0x0a) ||
-         (SiS_GetReg(SiS_Pr->SiS_P3c4,0x16) & 0x01)) {
-         SiS_SetRegOR(SiS_Pr->SiS_P3d4,SiS_Pr->SiS_MyCR63,0x40);
-      }
-   }
+#ifdef CONFIG_FB_SIS_315	/* add to set SR14 */
+	if ((HwDeviceExtension->jChipType == SIS_550)) {
+		base = 0x80000060;
+		OutPortLong (base, 0xcf8);
+		temp1 = InPortLong (0xcfc);
+		temp1 = temp1 >> (16 + 8 + 4);
+		temp1 = temp1 & (0x07);
+		temp1 = temp1 + 1;
+		temp1 = 1 << temp1;
+		SR14 = temp1 - 1;
+		base = 0x80000064;
+		OutPortLong (base, 0xcf8);
+		temp1 = InPortLong (0xcfc);
+		temp1 = temp1 & (0x00000020);
+		if (temp1)
+			SR14 = (0x10000000) | SR14;
+		else
+			SR14 = (0x01000000) | SR14;
+	}
+
+	if ((HwDeviceExtension->jChipType == SIS_640)
+	    || (HwDeviceExtension->jChipType == SIS_740)) {
+		base = 0x80000064;
+		OutPortLong (base, 0xcf8);
+		temp1 = InPortLong (0xcfc);
+		temp1 = temp >> 4;
+		temp1 = temp1 & (0x07);
+		if (temp1 > 2) {
+			temp = temp1;
+			switch (temp) {
+			case 3:
+				temp1 = 0x07;
+				break;
+			case 4:
+				temp1 = 0x0F;
+				break;
+			case 5:
+				temp1 = 0x1F;
+				break;
+			case 6:
+				temp1 = 0x05;
+				break;
+			case 7:
+				temp1 = 0x17;
+				break;
+			case 8:
+				break;
+			case 9:
+				break;
+			}
+		}
+		SR14 = temp1;
+		base = 0x8000007C;
+		OutPortLong (base, 0xcf8);
+		temp1 = InPortLong (0xcfc);
+		temp1 = temp1 & (0x00000020);
+		if (temp1)
+			SR14 = (0x10000000) | SR14;
+	}
 #endif
-}
 
-/*********************************************/
-/*           HELPER: GetColorDepth           */
-/*********************************************/
-
-unsigned short
-SiS_GetColorDepth(struct SiS_Private *SiS_Pr, unsigned short ModeNo,
-		unsigned short ModeIdIndex)
-{
-   static const unsigned short ColorDepth[6] = { 1, 2, 4, 4, 6, 8 };
-   unsigned short modeflag;
-   short index;
-
-   /* Do NOT check UseCustomMode, will skrew up FIFO */
-   if(ModeNo == 0xfe) {
-      modeflag = SiS_Pr->CModeFlag;
-   } else if(ModeNo <= 0x13) {
-      modeflag = SiS_Pr->SiS_SModeIDTable[ModeIdIndex].St_ModeFlag;
-   } else {
-      modeflag = SiS_Pr->SiS_EModeIDTable[ModeIdIndex].Ext_ModeFlag;
-   }
-
-   index = (modeflag & ModeTypeMask) - ModeEGA;
-   if(index < 0) index = 0;
-   return ColorDepth[index];
-}
-
-/*********************************************/
-/*             HELPER: GetOffset             */
-/*********************************************/
-
-unsigned short
-SiS_GetOffset(struct SiS_Private *SiS_Pr, unsigned short ModeNo,
-		unsigned short ModeIdIndex, unsigned short RRTI)
-{
-   unsigned short xres, temp, colordepth, infoflag;
-
-   if(SiS_Pr->UseCustomMode) {
-      infoflag = SiS_Pr->CInfoFlag;
-      xres = SiS_Pr->CHDisplay;
-   } else {
-      infoflag = SiS_Pr->SiS_RefIndex[RRTI].Ext_InfoFlag;
-      xres = SiS_Pr->SiS_RefIndex[RRTI].XRes;
-   }
-
-   colordepth = SiS_GetColorDepth(SiS_Pr, ModeNo, ModeIdIndex);
-
-   temp = xres / 16;
-   if(infoflag & InterlaceMode) temp <<= 1;
-   temp *= colordepth;
-   if(xres % 16) temp += (colordepth >> 1);
-
-   return temp;
-}
-
-/*********************************************/
-/*                   SEQ                     */
-/*********************************************/
-
-static void
-SiS_SetSeqRegs(struct SiS_Private *SiS_Pr, unsigned short StandTableIndex)
-{
-   unsigned char SRdata;
-   int i;
-
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x00,0x03);
-
-   /* or "display off"  */
-   SRdata = SiS_Pr->SiS_StandTable[StandTableIndex].SR[0] | 0x20;
-
-   /* determine whether to force x8 dotclock */
-   if((SiS_Pr->SiS_VBType & VB_SISVB) || (SiS_Pr->SiS_IF_DEF_LVDS)) {
-
-      if(SiS_Pr->SiS_VBInfo & (SetCRT2ToLCD | SetCRT2ToTV)) {
-         if(SiS_Pr->SiS_VBInfo & SetInSlaveMode)    SRdata |= 0x01;
-      } else if(SiS_Pr->SiS_VBInfo & SetCRT2ToLCDA) SRdata |= 0x01;
-
-   }
-
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x01,SRdata);
-
-   for(i = 2; i <= 4; i++) {
-      SRdata = SiS_Pr->SiS_StandTable[StandTableIndex].SR[i - 1];
-      SiS_SetReg(SiS_Pr->SiS_P3c4,i,SRdata);
-   }
-}
-
-/*********************************************/
-/*                  MISC                     */
-/*********************************************/
-
-static void
-SiS_SetMiscRegs(struct SiS_Private *SiS_Pr, unsigned short StandTableIndex)
-{
-   unsigned char Miscdata;
-
-   Miscdata = SiS_Pr->SiS_StandTable[StandTableIndex].MISC;
-
-   if(SiS_Pr->ChipType < SIS_661) {
-      if(SiS_Pr->SiS_VBType & VB_SIS30xBLV) {
-	 if(SiS_Pr->SiS_VBInfo & SetCRT2ToLCDA) {
-	   Miscdata |= 0x0C;
-	 }
-      }
-   }
-
-   SiS_SetRegByte(SiS_Pr->SiS_P3c2,Miscdata);
-}
-
-/*********************************************/
-/*                  CRTC                     */
-/*********************************************/
-
-static void
-SiS_SetCRTCRegs(struct SiS_Private *SiS_Pr, unsigned short StandTableIndex)
-{
-   unsigned char  CRTCdata;
-   unsigned short i;
-
-   /* Unlock CRTC */
-   SiS_SetRegAND(SiS_Pr->SiS_P3d4,0x11,0x7f);
-
-   for(i = 0; i <= 0x18; i++) {
-      CRTCdata = SiS_Pr->SiS_StandTable[StandTableIndex].CRTC[i];
-      SiS_SetReg(SiS_Pr->SiS_P3d4,i,CRTCdata);
-   }
-
-   if(SiS_Pr->ChipType >= SIS_661) {
-      SiS_OpenCRTC(SiS_Pr);
-      for(i = 0x13; i <= 0x14; i++) {
-	 CRTCdata = SiS_Pr->SiS_StandTable[StandTableIndex].CRTC[i];
-	 SiS_SetReg(SiS_Pr->SiS_P3d4,i,CRTCdata);
-      }
-   } else if( ( (SiS_Pr->ChipType == SIS_630) ||
-	        (SiS_Pr->ChipType == SIS_730) )  &&
-	      (SiS_Pr->ChipRevision >= 0x30) ) {
-      if(SiS_Pr->SiS_VBInfo & SetInSlaveMode) {
-	 if(SiS_Pr->SiS_VBInfo & (SetCRT2ToLCD | SetCRT2ToTV)) {
-	    SiS_SetReg(SiS_Pr->SiS_P3d4,0x18,0xFE);
-	 }
-      }
-   }
-}
-
-/*********************************************/
-/*                   ATT                     */
-/*********************************************/
-
-static void
-SiS_SetATTRegs(struct SiS_Private *SiS_Pr, unsigned short StandTableIndex)
-{
-   unsigned char  ARdata;
-   unsigned short i;
-
-   for(i = 0; i <= 0x13; i++) {
-      ARdata = SiS_Pr->SiS_StandTable[StandTableIndex].ATTR[i];
-
-      if(i == 0x13) {
-	 /* Pixel shift. If screen on LCD or TV is shifted left or right,
-	  * this might be the cause.
-	  */
-	 if(SiS_Pr->SiS_VBType & VB_SIS30xBLV) {
-	    if(SiS_Pr->SiS_VBInfo & SetCRT2ToLCDA) ARdata = 0;
-	 }
-	 if(SiS_Pr->SiS_IF_DEF_LVDS == 1) {
-	    if(SiS_Pr->SiS_IF_DEF_CH70xx != 0) {
-	       if(SiS_Pr->SiS_VBInfo & SetCRT2ToTV) {
-		  if(SiS_Pr->SiS_VBInfo & SetInSlaveMode) ARdata = 0;
-	       }
-	    }
-	 }
-	 if(SiS_Pr->ChipType >= SIS_661) {
-	    if(SiS_Pr->SiS_VBInfo & (SetCRT2ToTV | SetCRT2ToLCD)) {
-	       if(SiS_Pr->SiS_VBInfo & SetInSlaveMode) ARdata = 0;
-	    }
-	 } else if(SiS_Pr->SiS_VBInfo & SetCRT2ToLCD) {
-	    if(SiS_Pr->ChipType >= SIS_315H) {
-	       if(IS_SIS550650740660) {
-		  /* 315, 330 don't do this */
-		  if(SiS_Pr->SiS_VBType & VB_SIS30xB) {
-		     if(SiS_Pr->SiS_VBInfo & SetInSlaveMode) ARdata = 0;
-		  } else {
-		     ARdata = 0;
-		  }
-	       }
-	    } else {
-	       if(SiS_Pr->SiS_VBInfo & SetInSlaveMode) ARdata = 0;
-	    }
-	 }
-      }
-      SiS_GetRegByte(SiS_Pr->SiS_P3da);		/* reset 3da  */
-      SiS_SetRegByte(SiS_Pr->SiS_P3c0,i);	/* set index  */
-      SiS_SetRegByte(SiS_Pr->SiS_P3c0,ARdata);	/* set data   */
-   }
-
-   SiS_GetRegByte(SiS_Pr->SiS_P3da);		/* reset 3da  */
-   SiS_SetRegByte(SiS_Pr->SiS_P3c0,0x14);	/* set index  */
-   SiS_SetRegByte(SiS_Pr->SiS_P3c0,0x00);	/* set data   */
-
-   SiS_GetRegByte(SiS_Pr->SiS_P3da);
-   SiS_SetRegByte(SiS_Pr->SiS_P3c0,0x20);	/* Enable Attribute  */
-   SiS_GetRegByte(SiS_Pr->SiS_P3da);
-}
-
-/*********************************************/
-/*                   GRC                     */
-/*********************************************/
-
-static void
-SiS_SetGRCRegs(struct SiS_Private *SiS_Pr, unsigned short StandTableIndex)
-{
-   unsigned char  GRdata;
-   unsigned short i;
-
-   for(i = 0; i <= 0x08; i++) {
-      GRdata = SiS_Pr->SiS_StandTable[StandTableIndex].GRC[i];
-      SiS_SetReg(SiS_Pr->SiS_P3ce,i,GRdata);
-   }
-
-   if(SiS_Pr->SiS_ModeType > ModeVGA) {
-      /* 256 color disable */
-      SiS_SetRegAND(SiS_Pr->SiS_P3ce,0x05,0xBF);
-   }
-}
-
-/*********************************************/
-/*          CLEAR EXTENDED REGISTERS         */
-/*********************************************/
-
-static void
-SiS_ClearExt1Regs(struct SiS_Private *SiS_Pr, unsigned short ModeNo)
-{
-   unsigned short i;
-
-   for(i = 0x0A; i <= 0x0E; i++) {
-      SiS_SetReg(SiS_Pr->SiS_P3c4,i,0x00);
-   }
-
-   if(SiS_Pr->ChipType >= SIS_315H) {
-      SiS_SetRegAND(SiS_Pr->SiS_P3c4,0x37,0xFE);
-      if(ModeNo <= 0x13) {
-	 if(ModeNo == 0x06 || ModeNo >= 0x0e) {
-	    SiS_SetReg(SiS_Pr->SiS_P3c4,0x0e,0x20);
-	 }
-      }
-   }
-}
-
-/*********************************************/
-/*                 RESET VCLK                */
-/*********************************************/
-
-static void
-SiS_ResetCRT1VCLK(struct SiS_Private *SiS_Pr)
-{
-   if(SiS_Pr->ChipType >= SIS_315H) {
-      if(SiS_Pr->ChipType < SIS_661) {
-	 if(SiS_Pr->SiS_IF_DEF_LVDS == 0) return;
-      }
-   } else {
-      if((SiS_Pr->SiS_IF_DEF_LVDS == 0) &&
-	 (!(SiS_Pr->SiS_VBType & VB_SIS30xBLV)) ) {
-	 return;
-      }
-   }
-
-   SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x31,0xcf,0x20);
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x2B,SiS_Pr->SiS_VCLKData[1].SR2B);
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x2C,SiS_Pr->SiS_VCLKData[1].SR2C);
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x2D,0x80);
-   SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x31,0xcf,0x10);
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x2B,SiS_Pr->SiS_VCLKData[0].SR2B);
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x2C,SiS_Pr->SiS_VCLKData[0].SR2C);
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x2D,0x80);
-}
-
-/*********************************************/
-/*                  SYNC                     */
-/*********************************************/
-
-static void
-SiS_SetCRT1Sync(struct SiS_Private *SiS_Pr, unsigned short RRTI)
-{
-   unsigned short sync;
-
-   if(SiS_Pr->UseCustomMode) {
-      sync = SiS_Pr->CInfoFlag >> 8;
-   } else {
-      sync = SiS_Pr->SiS_RefIndex[RRTI].Ext_InfoFlag >> 8;
-   }
-
-   sync &= 0xC0;
-   sync |= 0x2f;
-   SiS_SetRegByte(SiS_Pr->SiS_P3c2,sync);
-}
-
-/*********************************************/
-/*                  CRTC/2                   */
-/*********************************************/
-
-static void
-SiS_SetCRT1CRTC(struct SiS_Private *SiS_Pr, unsigned short ModeNo,
-		unsigned short ModeIdIndex, unsigned short RRTI)
-{
-   unsigned short temp, i, j, modeflag;
-   unsigned char  *crt1data = NULL;
-
-   modeflag = SiS_GetModeFlag(SiS_Pr, ModeNo, ModeIdIndex);
-
-   if(SiS_Pr->UseCustomMode) {
-
-      crt1data = &SiS_Pr->CCRT1CRTC[0];
-
-   } else {
-
-      temp = SiS_GetRefCRT1CRTC(SiS_Pr, RRTI, SiS_Pr->SiS_UseWide);
-
-      /* Alternate for 1600x1200 LCDA */
-      if((temp == 0x20) && (SiS_Pr->Alternate1600x1200)) temp = 0x57;
-
-      crt1data = (unsigned char *)&SiS_Pr->SiS_CRT1Table[temp].CR[0];
-
-   }
-
-   /* unlock cr0-7 */
-   SiS_SetRegAND(SiS_Pr->SiS_P3d4,0x11,0x7f);
-
-   for(i = 0, j = 0; i <= 7; i++, j++) {
-      SiS_SetReg(SiS_Pr->SiS_P3d4,j,crt1data[i]);
-   }
-   for(j = 0x10; i <= 10; i++, j++) {
-      SiS_SetReg(SiS_Pr->SiS_P3d4,j,crt1data[i]);
-   }
-   for(j = 0x15; i <= 12; i++, j++) {
-      SiS_SetReg(SiS_Pr->SiS_P3d4,j,crt1data[i]);
-   }
-   for(j = 0x0A; i <= 15; i++, j++) {
-      SiS_SetReg(SiS_Pr->SiS_P3c4,j,crt1data[i]);
-   }
-
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x0E,crt1data[16] & 0xE0);
-
-   temp = (crt1data[16] & 0x01) << 5;
-   if(modeflag & DoubleScanMode) temp |= 0x80;
-   SiS_SetRegANDOR(SiS_Pr->SiS_P3d4,0x09,0x5F,temp);
-
-   if(SiS_Pr->SiS_ModeType > ModeVGA) {
-      SiS_SetReg(SiS_Pr->SiS_P3d4,0x14,0x4F);
-   }
-
-#ifdef SIS315H
-   if(SiS_Pr->ChipType == XGI_20) {
-      SiS_SetReg(SiS_Pr->SiS_P3d4,0x04,crt1data[4] - 1);
-      if(!(temp = crt1data[5] & 0x1f)) {
-         SiS_SetRegAND(SiS_Pr->SiS_P3c4,0x0c,0xfb);
-      }
-      SiS_SetRegANDOR(SiS_Pr->SiS_P3d4,0x05,0xe0,((temp - 1) & 0x1f));
-      temp = (crt1data[16] >> 5) + 3;
-      if(temp > 7) temp -= 7;
-      SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x0e,0x1f,(temp << 5));
-   }
 #endif
-}
 
-/*********************************************/
-/*               OFFSET & PITCH              */
-/*********************************************/
-/*  (partly overruled by SetPitch() in XF86) */
-/*********************************************/
-
-static void
-SiS_SetCRT1Offset(struct SiS_Private *SiS_Pr, unsigned short ModeNo,
-		unsigned short ModeIdIndex, unsigned short RRTI)
-{
-   unsigned short temp, DisplayUnit, infoflag;
-
-   if(SiS_Pr->UseCustomMode) {
-      infoflag = SiS_Pr->CInfoFlag;
-   } else {
-      infoflag = SiS_Pr->SiS_RefIndex[RRTI].Ext_InfoFlag;
-   }
-
-   DisplayUnit = SiS_GetOffset(SiS_Pr, ModeNo, ModeIdIndex, RRTI);
-
-   temp = (DisplayUnit >> 8) & 0x0f;
-   SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x0E,0xF0,temp);
-
-   SiS_SetReg(SiS_Pr->SiS_P3d4,0x13,DisplayUnit & 0xFF);
-
-   if(infoflag & InterlaceMode) DisplayUnit >>= 1;
-
-   DisplayUnit <<= 5;
-   temp = (DisplayUnit >> 8) + 1;
-   if(DisplayUnit & 0xff) temp++;
-   if(SiS_Pr->ChipType == XGI_20) {
-      if(ModeNo == 0x4a || ModeNo == 0x49) temp--;
-   }
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x10,temp);
-}
-
-/*********************************************/
-/*                  VCLK                     */
-/*********************************************/
-
-static void
-SiS_SetCRT1VCLK(struct SiS_Private *SiS_Pr, unsigned short ModeNo,
-		unsigned short ModeIdIndex, unsigned short RRTI)
-{
-   unsigned short index = 0, clka, clkb;
-
-   if(SiS_Pr->UseCustomMode) {
-      clka = SiS_Pr->CSR2B;
-      clkb = SiS_Pr->CSR2C;
-   } else {
-      index = SiS_GetVCLK2Ptr(SiS_Pr, ModeNo, ModeIdIndex, RRTI);
-      if((SiS_Pr->SiS_VBType & VB_SIS30xBLV) &&
-	 (SiS_Pr->SiS_VBInfo & SetCRT2ToLCDA)) {
-	 /* Alternate for 1600x1200 LCDA */
-	 if((index == 0x21) && (SiS_Pr->Alternate1600x1200)) index = 0x72;
-	 clka = SiS_Pr->SiS_VBVCLKData[index].Part4_A;
-	 clkb = SiS_Pr->SiS_VBVCLKData[index].Part4_B;
-      } else {
-	 clka = SiS_Pr->SiS_VCLKData[index].SR2B;
-	 clkb = SiS_Pr->SiS_VCLKData[index].SR2C;
-      }
-   }
-
-   SiS_SetRegAND(SiS_Pr->SiS_P3c4,0x31,0xCF);
-
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x2b,clka);
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x2c,clkb);
-
-   if(SiS_Pr->ChipType >= SIS_315H) {
-#ifdef SIS315H
-      SiS_SetReg(SiS_Pr->SiS_P3c4,0x2D,0x01);
-      if(SiS_Pr->ChipType == XGI_20) {
-         unsigned short mf = SiS_GetModeFlag(SiS_Pr, ModeNo, ModeIdIndex);
-	 if(mf & HalfDCLK) {
-	    SiS_SetReg(SiS_Pr->SiS_P3c4,0x2b,SiS_GetReg(SiS_Pr->SiS_P3c4,0x2b));
-	    clkb = SiS_GetReg(SiS_Pr->SiS_P3c4,0x2c);
-	    clkb = (((clkb & 0x1f) << 1) + 1) | (clkb & 0xe0);
-	    SiS_SetReg(SiS_Pr->SiS_P3c4,0x2c,clkb);
-	 }
-      }
+#ifdef CONFIG_FB_SIS_300
+	if ((HwDeviceExtension->jChipType == SIS_540) ||
+	    (HwDeviceExtension->jChipType == SIS_630) ||
+	    (HwDeviceExtension->jChipType == SIS_730)) {
+		SR12 = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x12);
+		SR13 = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x13);
+		SR14 = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x14);
+		SR16 = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x16);
+		SR17 = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x17);
+		SR18 = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x18);
+		SR19 = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x19);
+		SR1A = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x1A);
+	} else {
+		SR13 = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x13);
+		SR14 = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x14);
+	}
 #endif
-   } else {
-      SiS_SetReg(SiS_Pr->SiS_P3c4,0x2D,0x80);
-   }
-}
+#ifdef CONFIG_FB_SIS_315
+	if ((HwDeviceExtension->jChipType == SIS_550)) {
+		CR39 = (UCHAR) SiS_GetReg1 (SiS_P3d4, 0x39);
+		CR3A = (UCHAR) SiS_GetReg1 (SiS_P3d4, 0x3A);
+		CR3B = (UCHAR) SiS_GetReg1 (SiS_P3d4, 0x3B);
+		CR3C = (UCHAR) SiS_GetReg1 (SiS_P3d4, 0x3C);
+		CR3D = (UCHAR) SiS_GetReg1 (SiS_P3d4, 0x3D);
+		CR3E = (UCHAR) SiS_GetReg1 (SiS_P3d4, 0x3E);
+		CR3F = (UCHAR) SiS_GetReg1 (SiS_P3d4, 0x3F);
+		CR79 = (UCHAR) SiS_GetReg1 (SiS_P3d4, 0x79);
+		CR7A = (UCHAR) SiS_GetReg1 (SiS_P3d4, 0x7A);
+		CR7B = (UCHAR) SiS_GetReg1 (SiS_P3d4, 0x7B);
+		CR7C = (UCHAR) SiS_GetReg1 (SiS_P3d4, 0x7C);
+	} else if ((HwDeviceExtension->jChipType == SIS_640) ||	/* 08/20/01 chiawen for 640/740 */
+		   (HwDeviceExtension->jChipType == SIS_740)) {
+		SR12 = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x12);
+		SR13 = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x13);
+		SR14 = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x14);
+		SR16 = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x16);
+		SR17 = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x17);
+		SR18 = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x18);
+		SR19 = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x19);
+		SR1A = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x1A);
+	}
+#endif
+/* ResetExtReg begin */
+	for (i = 0x06; i < 0x20; i++)
+		SiS_SetReg1 (SiS_P3c4, i, 0);	/* 2.Reset Extended register */
+	for (i = 0x21; i <= 0x27; i++)
+		SiS_SetReg1 (SiS_P3c4, i, 0);	/*   Reset Extended register */
+	for (i = 0x31; i <= 0x3D; i++)
+		SiS_SetReg1 (SiS_P3c4, i, 0);
 
-/*********************************************/
-/*                  FIFO                     */
-/*********************************************/
+#ifdef CONFIG_FB_SIS_300H
+	for (i = 0x38; i <= 0x3F; i++)
+		SiS_SetReg1 (SiS_P3d4, i, 0);
+#endif
 
-#ifdef SIS300
-void
-SiS_GetFIFOThresholdIndex300(struct SiS_Private *SiS_Pr, unsigned short *idx1,
-		unsigned short *idx2)
-{
-   unsigned short temp1, temp2;
-   static const unsigned char ThTiming[8] = {
-		1, 2, 2, 3, 0, 1, 1, 2
-   };
+#ifdef CONFIG_FB_SIS_315
+	for (i = 0x37; i <= 0x3F; i++)
+		SiS_SetReg1 (SiS_P3d4, i, 0);
+	for (i = 0x79; i <= 0x7C; i++)
+		SiS_SetReg1 (SiS_P3d4, i, 0);
+#endif
+/* ResetExtReg end */
+#ifdef CONFIG_FB_SIS_300
+	if ((HwDeviceExtension->jChipType == SIS_540) ||
+	    (HwDeviceExtension->jChipType == SIS_630) ||
+	    (HwDeviceExtension->jChipType == SIS_730)) {
+		SiS_SetReg1 (SiS_P3c4, 0x12, SR12);
+		SiS_SetReg1 (SiS_P3c4, 0x13, SR13);
+		SiS_SetReg1 (SiS_P3c4, 0x14, SR14);
+		SiS_SetReg1 (SiS_P3c4, 0x16, SR16);
+		SiS_SetReg1 (SiS_P3c4, 0x17, SR17);
+		SiS_SetReg1 (SiS_P3c4, 0x18, SR18);
+		SiS_SetReg1 (SiS_P3c4, 0x19, SR19);
+		SiS_SetReg1 (SiS_P3c4, 0x1A, SR1A);
+	}
+#endif
+#ifdef CONFIG_FB_SIS_315
+	if ((HwDeviceExtension->jChipType == SIS_550)) {
+		SiS_SetReg1 (SiS_P3d4, 0x39, CR39);
+		SiS_SetReg1 (SiS_P3d4, 0x3A, CR3A);
+		SiS_SetReg1 (SiS_P3d4, 0x3B, CR3B);
+		SiS_SetReg1 (SiS_P3d4, 0x3C, CR3C);
+		SiS_SetReg1 (SiS_P3d4, 0x3D, CR3D);
+		SiS_SetReg1 (SiS_P3d4, 0x3E, CR3E);
+		SiS_SetReg1 (SiS_P3d4, 0x3F, CR3F);
+		SiS_SetReg1 (SiS_P3d4, 0x79, CR79);
+		SiS_SetReg1 (SiS_P3d4, 0x7A, CR7A);
+		SiS_SetReg1 (SiS_P3d4, 0x7B, CR7B);
+		SiS_SetReg1 (SiS_P3d4, 0x7C, CR7C);
+	} else if ((HwDeviceExtension->jChipType == SIS_640) ||	/* 08/20/01 chiawen for 640/740 */
+		   (HwDeviceExtension->jChipType == SIS_740)) {
+		SiS_SetReg1 (SiS_P3c4, 0x12, SR12);
+		SiS_SetReg1 (SiS_P3c4, 0x13, SR13);
+		SiS_SetReg1 (SiS_P3c4, 0x14, SR14);
+		SiS_SetReg1 (SiS_P3c4, 0x16, SR16);
+		SiS_SetReg1 (SiS_P3c4, 0x17, SR17);
+		SiS_SetReg1 (SiS_P3c4, 0x18, SR18);
+		SiS_SetReg1 (SiS_P3c4, 0x19, SR19);
+		SiS_SetReg1 (SiS_P3c4, 0x1A, SR1A);
+	}
+#endif
 
-   temp1 = temp2 = (SiS_GetReg(SiS_Pr->SiS_P3c4,0x18) & 0x62) >> 1;
-   (*idx2) = (unsigned short)(ThTiming[((temp2 >> 3) | temp1) & 0x07]);
-   (*idx1) = (unsigned short)(SiS_GetReg(SiS_Pr->SiS_P3c4,0x16) >> 6) & 0x03;
-   (*idx1) |= (unsigned short)(((SiS_GetReg(SiS_Pr->SiS_P3c4,0x14) >> 4) & 0x0c));
-   (*idx1) <<= 1;
-}
+/* detect ExtChip Type */
+	SiS_Set_LVDS_TRUMPION (HwDeviceExtension);	/*2/29/00 by Mars Wen for LVDS and Trumpion  */
 
-static unsigned short
-SiS_GetFIFOThresholdA300(unsigned short idx1, unsigned short idx2)
-{
-   static const unsigned char ThLowA[8 * 3] = {
-		61, 3,52, 5,68, 7,100,11,
-		43, 3,42, 5,54, 7, 78,11,
-		34, 3,37, 5,47, 7, 67,11
-   };
+#ifdef CONFIG_FB_SIS_300
+	if ((HwDeviceExtension->jChipType == SIS_540) ||
+	    (HwDeviceExtension->jChipType == SIS_630) ||
+	    (HwDeviceExtension->jChipType == SIS_730)) {
+		temp = (UCHAR) SR1A;
+	} else
+#endif
+	{
+		if ((*pSiS_SoftSetting & SoftDRAMType) == 0) {
+			temp = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x3A);
+		}
+	}
 
-   return (unsigned short)((ThLowA[idx1 + 1] * idx2) + ThLowA[idx1]);
-}
+	SiS_RAMType = temp & 0x03;
+	SiS_SetMemoryClock (ROMAddr);
 
-unsigned short
-SiS_GetFIFOThresholdB300(unsigned short idx1, unsigned short idx2)
-{
-   static const unsigned char ThLowB[8 * 3] = {
-		81, 4,72, 6,88, 8,120,12,
-		55, 4,54, 6,66, 8, 90,12,
-		42, 4,45, 6,55, 8, 75,12
-   };
+/* SetDefExt1Regs  begin */
+	SiS_SetReg1 (SiS_P3c4, 0x07, *pSiS_SR07);
+	if ((HwDeviceExtension->jChipType != SIS_540) &&
+	    (HwDeviceExtension->jChipType != SIS_630) &&
+	    (HwDeviceExtension->jChipType != SIS_730)) {
+		for (i = 0x15; i < 0x1C; i++) {
+			SiS_SetReg1 (SiS_P3c4, i,
+				     SiS_SR15[i - 0x15][SiS_RAMType]);
+		}
+	}
+#ifdef CONFIG_FB_SIS_315
+	if ((HwDeviceExtension->jChipType == SIS_315H) ||
+	    (HwDeviceExtension->jChipType == SIS_315PRO)) {
+		for (i = 0x40; i <= 0x44; i++) {
+			SiS_SetReg1 (SiS_P3d4, i,
+				     SiS_CR40[i - 0x40][SiS_RAMType]);
+		}
+		SiS_SetReg1 (SiS_P3d4, 0x48, 0x23);
+		SiS_SetReg1 (SiS_P3d4, 0x49, SiS_CR49[0]);
+		/* /SiS_SetReg1(SiS_P3c4,0x25,SiS_SR25[0]);  */
+	}
+#endif
 
-   return (unsigned short)((ThLowB[idx1 + 1] * idx2) + ThLowB[idx1]);
-}
+	SiS_SetReg1 (SiS_P3c4, 0x1F, *pSiS_SR1F);
+	/*SiS_SetReg1(SiS_P3c4,0x20,0x20); */
+	SiS_SetReg1 (SiS_P3c4, 0x20, 0xA0);	/* alan, 2001/6/26 Frame buffer can read/write */
+	SiS_SetReg1 (SiS_P3c4, 0x23, *pSiS_SR23);
+	SiS_SetReg1 (SiS_P3c4, 0x24, *pSiS_SR24);
+	SiS_SetReg1 (SiS_P3c4, 0x25, SiS_SR25[0]);
+#ifdef CONFIG_FB_SIS_300
+	if (HwDeviceExtension->jChipType == SIS_300) {
+		SiS_SetReg1 (SiS_P3c4, 0x21, 0x84);
+		SiS_SetReg1 (SiS_P3c4, 0x22, 0x00);
+	}
+#endif
+	SR11 = 0x0F;
+	SiS_SetReg1 (SiS_P3c4, 0x11, SR11);
 
-static unsigned short
-SiS_DoCalcDelay(struct SiS_Private *SiS_Pr, unsigned short MCLK, unsigned short VCLK,
-		unsigned short colordepth, unsigned short key)
-{
-   unsigned short idx1, idx2;
-   unsigned int   longtemp = VCLK * colordepth;
+	SiS_UnLockCRT2 (HwDeviceExtension, BaseAddr);
+	SiS_SetReg1 (SiS_Part1Port, 0x00, 0x00);
+	SiS_SetReg1 (SiS_Part1Port, 0x02, *pSiS_CRT2Data_1_2);
+#ifdef CONFIG_FB_SIS_315	/* 05/02/01 ynlai  for sis550 */
+	if ((HwDeviceExtension->jChipType == SIS_315H) ||
+	    (HwDeviceExtension->jChipType == SIS_315PRO) ||
+	    (HwDeviceExtension->jChipType == SIS_550) ||
+	    (HwDeviceExtension->jChipType == SIS_640) ||	/* 08/20/01 chiawen for 640/740 */
+	    (HwDeviceExtension->jChipType == SIS_740))
+		/* 09/03/01 chiawen for 650 */
+		SiS_SetReg1 (SiS_Part1Port, 0x2E, 0x08);	/* use VB */
+#endif
 
-   SiS_GetFIFOThresholdIndex300(SiS_Pr, &idx1, &idx2);
+	temp = *pSiS_SR32;
+	if (SiS_BridgeIsOn (BaseAddr)) {
+		temp = temp & 0xEF;
+	}
+	SiS_SetReg1 (SiS_P3c4, 0x32, temp);
 
-   if(key == 0) {
-      longtemp *= SiS_GetFIFOThresholdA300(idx1, idx2);
-   } else {
-      longtemp *= SiS_GetFIFOThresholdB300(idx1, idx2);
-   }
-   idx1 = longtemp % (MCLK * 16);
-   longtemp /= (MCLK * 16);
-   if(idx1) longtemp++;
-   return (unsigned short)longtemp;
-}
+#ifdef CONFIG_FB_SIS_315
+	if ((HwDeviceExtension->jChipType == SIS_315H) ||
+	    (HwDeviceExtension->jChipType == SIS_315PRO)) {
+		HwDeviceExtension->pQueryVGAConfigSpace (HwDeviceExtension,
+							 0x50, 0, &Temp);	/* Get */
 
-static unsigned short
-SiS_CalcDelay(struct SiS_Private *SiS_Pr, unsigned short VCLK,
-		unsigned short colordepth, unsigned short MCLK)
-{
-   unsigned short temp1, temp2;
+		Temp >>= 20;
+		Temp &= 0xF;
+		if (Temp != 1) {
+			SiS_SetReg1 (SiS_P3c4, 0x25, SiS_SR25[1]);
+			SiS_SetReg1 (SiS_P3d4, 0x49, SiS_CR49[1]);
+		}
 
-   temp2 = SiS_DoCalcDelay(SiS_Pr, MCLK, VCLK, colordepth, 0);
-   temp1 = SiS_DoCalcDelay(SiS_Pr, MCLK, VCLK, colordepth, 1);
-   if(temp1 < 4) temp1 = 4;
-   temp1 -= 4;
-   if(temp2 < temp1) temp2 = temp1;
-   return temp2;
-}
+		SiS_SetReg1 (SiS_P3c4, 0x27, 0x1F);
 
-static void
-SiS_SetCRT1FIFO_300(struct SiS_Private *SiS_Pr, unsigned short ModeNo,
-		unsigned short RefreshRateTableIndex)
-{
-   unsigned short ThresholdLow = 0;
-   unsigned short temp, index, VCLK, MCLK, colorth;
-   static const unsigned short colortharray[6] = { 1, 1, 2, 2, 3, 4 };
+		SiS_SetReg1 (SiS_P3c4, 0x31, *pSiS_SR31);
+		SiS_SetReg1 (SiS_P3c4, 0x32, *pSiS_SR32);
+		SiS_SetReg1 (SiS_P3c4, 0x33, *pSiS_SR33);
+	}
+#endif
 
-   if(ModeNo > 0x13) {
+	if (SiS_BridgeIsOn (BaseAddr) == 1) {
+		if (SiS_IF_DEF_LVDS == 0) {
+			SiS_SetReg1 (SiS_Part2Port, 0x00, 0x1C);
+			SiS_SetReg1 (SiS_Part4Port, 0x0D, *pSiS_CRT2Data_4_D);
+			SiS_SetReg1 (SiS_Part4Port, 0x0E, *pSiS_CRT2Data_4_E);
+			SiS_SetReg1 (SiS_Part4Port, 0x10, *pSiS_CRT2Data_4_10);
+			SiS_SetReg1 (SiS_Part4Port, 0x0F, 0x3F);
+		}
+		SiS_LockCRT2 (HwDeviceExtension, BaseAddr);
+	}
+	SiS_SetReg1 (SiS_P3d4, 0x83, 0x00);
+/*   SetDefExt1Regs end */
 
-      /* Get VCLK  */
-      if(SiS_Pr->UseCustomMode) {
-	 VCLK = SiS_Pr->CSRClock;
-      } else {
-	 index = SiS_GetRefCRTVCLK(SiS_Pr, RefreshRateTableIndex, SiS_Pr->SiS_UseWide);
-	 VCLK = SiS_Pr->SiS_VCLKData[index].CLOCK;
-      }
-
-      /* Get half colordepth */
-      colorth = colortharray[(SiS_Pr->SiS_ModeType - ModeEGA)];
-
-      /* Get MCLK  */
-      index = SiS_GetReg(SiS_Pr->SiS_P3c4,0x3A) & 0x07;
-      MCLK = SiS_Pr->SiS_MCLKData_0[index].CLOCK;
-
-      temp = SiS_GetReg(SiS_Pr->SiS_P3d4,0x35) & 0xc3;
-      SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x16,0x3c,temp);
-
-      do {
-	 ThresholdLow = SiS_CalcDelay(SiS_Pr, VCLK, colorth, MCLK) + 1;
-	 if(ThresholdLow < 0x13) break;
-	 SiS_SetRegAND(SiS_Pr->SiS_P3c4,0x16,0xfc);
-	 ThresholdLow = 0x13;
-	 temp = SiS_GetReg(SiS_Pr->SiS_P3c4,0x16) >> 6;
-	 if(!temp) break;
-	 SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x16,0x3f,((temp - 1) << 6));
-      } while(0);
-
-   } else ThresholdLow = 2;
-
-   /* Write CRT/CPU threshold low, CRT/Engine threshold high */
-   temp = (ThresholdLow << 4) | 0x0f;
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x08,temp);
-
-   temp = (ThresholdLow & 0x10) << 1;
-   if(ModeNo > 0x13) temp |= 0x40;
-   SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x0f,0x9f,temp);
-
-   /* What is this? */
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x3B,0x09);
-
-   /* Write CRT/CPU threshold high */
-   temp = ThresholdLow + 3;
-   if(temp > 0x0f) temp = 0x0f;
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x09,temp);
-}
-
-unsigned short
-SiS_GetLatencyFactor630(struct SiS_Private *SiS_Pr, unsigned short index)
-{
-   static const unsigned char LatencyFactor[] = {
-		97, 88, 86, 79, 77,  0,       /* 64  bit    BQ=2   */
-		 0, 87, 85, 78, 76, 54,       /* 64  bit    BQ=1   */
-		97, 88, 86, 79, 77,  0,       /* 128 bit    BQ=2   */
-		 0, 79, 77, 70, 68, 48,       /* 128 bit    BQ=1   */
-		80, 72, 69, 63, 61,  0,       /* 64  bit    BQ=2   */
-		 0, 70, 68, 61, 59, 37,       /* 64  bit    BQ=1   */
-		86, 77, 75, 68, 66,  0,       /* 128 bit    BQ=2   */
-		 0, 68, 66, 59, 57, 37        /* 128 bit    BQ=1   */
-   };
-   static const unsigned char LatencyFactor730[] = {
-		 69, 63, 61,
-		 86, 79, 77,
-		103, 96, 94,
-		120,113,111,
-		137,130,128
-   };
-
-   if(SiS_Pr->ChipType == SIS_730) {
-      return (unsigned short)LatencyFactor730[index];
-   } else {
-      return (unsigned short)LatencyFactor[index];
-   }
-}
-
-static unsigned short
-SiS_CalcDelay2(struct SiS_Private *SiS_Pr, unsigned char key)
-{
-   unsigned short index;
-
-   if(SiS_Pr->ChipType == SIS_730) {
-      index = ((key & 0x0f) * 3) + ((key & 0xc0) >> 6);
-   } else {
-      index = (key & 0xe0) >> 5;
-      if(key & 0x10)    index +=  6;
-      if(!(key & 0x01)) index += 24;
-      if(SiS_GetReg(SiS_Pr->SiS_P3c4,0x14) & 0x80) index += 12;
-   }
-   return SiS_GetLatencyFactor630(SiS_Pr, index);
-}
-
-static void
-SiS_SetCRT1FIFO_630(struct SiS_Private *SiS_Pr, unsigned short ModeNo,
-                    unsigned short RefreshRateTableIndex)
-{
-   unsigned short  ThresholdLow = 0;
-   unsigned short  i, data, VCLK, MCLK16, colorth = 0;
-   unsigned int    templ, datal;
-   const unsigned char *queuedata = NULL;
-   static const unsigned char FQBQData[21] = {
-		0x01,0x21,0x41,0x61,0x81,
-		0x31,0x51,0x71,0x91,0xb1,
-		0x00,0x20,0x40,0x60,0x80,
-		0x30,0x50,0x70,0x90,0xb0,
-		0xff
-   };
-   static const unsigned char FQBQData730[16] = {
-		0x34,0x74,0xb4,
-		0x23,0x63,0xa3,
-		0x12,0x52,0x92,
-		0x01,0x41,0x81,
-		0x00,0x40,0x80,
-		0xff
-   };
-   static const unsigned short colortharray[6] = {
-		1, 1, 2, 2, 3, 4
-   };
-
-   i = 0;
-
-   if(ModeNo > 0x13) {
-
-      /* Get VCLK  */
-      if(SiS_Pr->UseCustomMode) {
-	 VCLK = SiS_Pr->CSRClock;
-      } else {
-	 data = SiS_GetRefCRTVCLK(SiS_Pr, RefreshRateTableIndex, SiS_Pr->SiS_UseWide);
-	 VCLK = SiS_Pr->SiS_VCLKData[data].CLOCK;
-      }
-
-      /* Get MCLK * 16 */
-      data = SiS_GetReg(SiS_Pr->SiS_P3c4,0x1A) & 0x07;
-      MCLK16 = SiS_Pr->SiS_MCLKData_0[data].CLOCK * 16;
-
-      /* Get half colordepth */
-      colorth = colortharray[(SiS_Pr->SiS_ModeType - ModeEGA)];
-
-      if(SiS_Pr->ChipType == SIS_730) {
-	 queuedata = &FQBQData730[0];
-      } else {
-	 queuedata = &FQBQData[0];
-      }
-
-      do {
-	 templ = SiS_CalcDelay2(SiS_Pr, queuedata[i]) * VCLK * colorth;
-
-	 datal = templ % MCLK16;
-	 templ = (templ / MCLK16) + 1;
-	 if(datal) templ++;
-
-	 if(templ > 0x13) {
-	    if(queuedata[i + 1] == 0xFF) {
-	       ThresholdLow = 0x13;
-	       break;
-	    }
-	    i++;
-	 } else {
-	    ThresholdLow = templ;
-	    break;
-	 }
-      } while(queuedata[i] != 0xFF);
-
-   } else {
-
-      if(SiS_Pr->ChipType != SIS_730) i = 9;
-      ThresholdLow = 0x02;
-
-   }
-
-   /* Write CRT/CPU threshold low, CRT/Engine threshold high */
-   data = ((ThresholdLow & 0x0f) << 4) | 0x0f;
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x08,data);
-
-   data = (ThresholdLow & 0x10) << 1;
-   SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x0F,0xDF,data);
-
-   /* What is this? */
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x3B,0x09);
-
-   /* Write CRT/CPU threshold high (gap = 3) */
-   data = ThresholdLow + 3;
-   if(data > 0x0f) data = 0x0f;
-   SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x09,0x80,data);
-
-  /* Write foreground and background queue */
-#ifdef SIS_LINUX_KERNEL
-   templ = sisfb_read_nbridge_pci_dword(SiS_Pr, 0x50);
+#ifdef CONFIG_FB_SIS_315
+	if ((HwDeviceExtension->jChipType == SIS_315H) ||
+	    (HwDeviceExtension->jChipType == SIS_315PRO)
+	    ) {			/* 05/02/01 ynlai */
+		/* For SiS 300,310 Chip  */
+		if (HwDeviceExtension->bSkipDramSizing == TRUE) {
+			SiS_SetDRAMModeRegister (ROMAddr);
+			pSR = HwDeviceExtension->pSR;
+			if (pSR != NULL) {
+				while (pSR->jIdx != 0xFF) {
+					SiS_SetReg1 (SiS_P3c4, pSR->jIdx,
+						     pSR->jVal);
+					pSR++;
+				}
+			}
+		} else
+			SiS_SetDRAMSize_310 (HwDeviceExtension);
+	}
+#endif
+#ifdef CONFIG_FB_SIS_315
+	if ((HwDeviceExtension->jChipType == SIS_550)) {	/* 05/02/01 ynlai For SiS 550 */
+		/* SetDRAMConfig begin */
+/*     SiS_SetReg1(SiS_P3c4,0x12,SR12);
+       SiS_SetReg1(SiS_P3c4,0x13,SR13);
+       SiS_SetReg1(SiS_P3c4,0x14,SR14);
+       SiS_SetReg1(SiS_P3c4,0x16,SR16);
+       SiS_SetReg1(SiS_P3c4,0x17,SR17);
+       SiS_SetReg1(SiS_P3c4,0x18,SR18);
+       SiS_SetReg1(SiS_P3c4,0x19,SR19);
+       SiS_SetReg1(SiS_P3c4,0x1A,SR1A);   */
+		/* SetDRAMConfig end */
+	}
+#endif
+#ifdef CONFIG_FB_SIS_300
+	if (HwDeviceExtension->jChipType == SIS_300) {	/* For SiS 300 Chip  */
+		if (HwDeviceExtension->bSkipDramSizing == TRUE) {
+/*       SiS_SetDRAMModeRegister(ROMAddr);
+         temp = (HwDeviceExtension->pSR)->jVal;
+         SiS_SetReg1(SiS_P3c4,0x13,temp);
+         temp = (HwDeviceExtension->pSR)->jVal;
+         SiS_SetReg1(SiS_P3c4,0x14,temp);   */
+		} else {
+#ifdef TC
+			SiS_SetReg1 (SiS_P3c4, 0x13, SR13);
+			SiS_SetReg1 (SiS_P3c4, 0x14, SR14);
+			SiS_SetRegANDOR (SiS_P3c4, 0x15, 0xFF, 0x04);
 #else
-   templ = pciReadLong(0x00000000, 0x50);
+			SiS_SetDRAMSize_300 (HwDeviceExtension);
+			SiS_SetDRAMSize_300 (HwDeviceExtension);
+#endif
+		}
+	}
+	if ((HwDeviceExtension->jChipType == SIS_540) ||	/* For SiS 630/540/730 Chip  */
+	    (HwDeviceExtension->jChipType == SIS_630) ||
+	    (HwDeviceExtension->jChipType == SIS_730)) {
+		/* SetDRAMConfig begin */
+/*     SiS_SetReg1(SiS_P3c4,0x12,SR12);
+       SiS_SetReg1(SiS_P3c4,0x13,SR13);
+       SiS_SetReg1(SiS_P3c4,0x14,SR14);
+       SiS_SetReg1(SiS_P3c4,0x16,SR16);
+       SiS_SetReg1(SiS_P3c4,0x17,SR17);
+       SiS_SetReg1(SiS_P3c4,0x18,SR18);
+       SiS_SetReg1(SiS_P3c4,0x19,SR19);
+       SiS_SetReg1(SiS_P3c4,0x1A,SR1A);    */
+		/* SetDRAMConfig end */
+	}
+/* SetDRAMSize end */
 #endif
 
-   if(SiS_Pr->ChipType == SIS_730) {
+/*   SetDefExt2Regs begin  */
+/* AGP=1;
+   temp=(UCHAR)SiS_GetReg1(SiS_P3c4,0x3A);
+   temp=temp&0x30;
+   if(temp==0x30) AGP=0;
+   if(AGP==0) *pSiS_SR21=*pSiS_SR21&0xEF;
+   SiS_SetReg1(SiS_P3c4,0x21,*pSiS_SR21);
+   if(AGP==1) *pSiS_SR22=*pSiS_SR22&0x20;
+   SiS_SetReg1(SiS_P3c4,0x22,*pSiS_SR22);  */
 
-      templ &= 0xfffff9ff;
-      templ |= ((queuedata[i] & 0xc0) << 3);
+	SiS_SetReg1 (SiS_P3c4, 0x21, *pSiS_SR21);
+	SiS_SetReg1 (SiS_P3c4, 0x22, *pSiS_SR22);
+/*   SetDefExt2Regs end  */
 
-   } else {
+/* SiS_SetReg3(SiS_P3c6,0xff);
+   SiS_ClearDAC(SiS_P3c8);        [ynlai] 05/22/01            */
 
-      templ &= 0xf0ffffff;
-      if( (ModeNo <= 0x13) &&
-          (SiS_Pr->ChipType == SIS_630) &&
-	  (SiS_Pr->ChipRevision >= 0x30) ) {
-	 templ |= 0x0b000000;
-      } else {
-         templ |= ((queuedata[i] & 0xf0) << 20);
-      }
+	SiS_DetectMonitor (HwDeviceExtension, BaseAddr);
+	SiS_GetSenseStatus (HwDeviceExtension, ROMAddr);	/* sense CRT2 */
 
-   }
-
-#ifdef SIS_LINUX_KERNEL
-   sisfb_write_nbridge_pci_dword(SiS_Pr, 0x50, templ);
-   templ = sisfb_read_nbridge_pci_dword(SiS_Pr, 0xA0);
-#else
-   pciWriteLong(0x00000000, 0x50, templ);
-   templ = pciReadLong(0x00000000, 0xA0);
-#endif
-
-   /* GUI grant timer (PCI config 0xA3) */
-   if(SiS_Pr->ChipType == SIS_730) {
-
-      templ &= 0x00ffffff;
-      datal = queuedata[i] << 8;
-      templ |= (((datal & 0x0f00) | ((datal & 0x3000) >> 8)) << 20);
-
-   } else {
-
-      templ &= 0xf0ffffff;
-      templ |= ((queuedata[i] & 0x0f) << 24);
-
-   }
-
-#ifdef SIS_LINUX_KERNEL
-   sisfb_write_nbridge_pci_dword(SiS_Pr, 0xA0, templ);
-#else
-   pciWriteLong(0x00000000, 0xA0, templ);
-#endif
-}
-#endif /* SIS300 */
-
-#ifdef SIS315H
-static void
-SiS_SetCRT1FIFO_310(struct SiS_Private *SiS_Pr, unsigned short ModeNo, unsigned short ModeIdIndex)
-{
-   unsigned short modeflag;
-
-   /* disable auto-threshold */
-   SiS_SetRegAND(SiS_Pr->SiS_P3c4,0x3D,0xFE);
-
-   modeflag = SiS_GetModeFlag(SiS_Pr, ModeNo, ModeIdIndex);
-
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x08,0xAE);
-   SiS_SetRegAND(SiS_Pr->SiS_P3c4,0x09,0xF0);
-   if(ModeNo > 0x13) {
-      if(SiS_Pr->ChipType >= XGI_20) {
-	 SiS_SetReg(SiS_Pr->SiS_P3c4,0x08,0x34);
-	 SiS_SetRegOR(SiS_Pr->SiS_P3c4,0x3D,0x01);
-      } else if(SiS_Pr->ChipType >= SIS_661) {
-	 if(!(modeflag & HalfDCLK)) {
-	    SiS_SetReg(SiS_Pr->SiS_P3c4,0x08,0x34);
-	    SiS_SetRegOR(SiS_Pr->SiS_P3c4,0x3D,0x01);
-	 }
-      } else {
-	 if((!(modeflag & DoubleScanMode)) || (!(modeflag & HalfDCLK))) {
-	    SiS_SetReg(SiS_Pr->SiS_P3c4,0x08,0x34);
-	    SiS_SetRegOR(SiS_Pr->SiS_P3c4,0x3D,0x01);
-	 }
-      }
-   }
-}
-#endif
-
-/*********************************************/
-/*              MODE REGISTERS               */
-/*********************************************/
-
-static void
-SiS_SetVCLKState(struct SiS_Private *SiS_Pr, unsigned short ModeNo,
-		unsigned short RefreshRateTableIndex, unsigned short ModeIdIndex)
-{
-   unsigned short data = 0, VCLK = 0, index = 0;
-
-   if(ModeNo > 0x13) {
-      if(SiS_Pr->UseCustomMode) {
-         VCLK = SiS_Pr->CSRClock;
-      } else {
-         index = SiS_GetVCLK2Ptr(SiS_Pr, ModeNo, ModeIdIndex, RefreshRateTableIndex);
-         VCLK = SiS_Pr->SiS_VCLKData[index].CLOCK;
-      }
-   }
-
-   if(SiS_Pr->ChipType < SIS_315H) {
-#ifdef SIS300
-      if(VCLK > 150) data |= 0x80;
-      SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x07,0x7B,data);
-
-      data = 0x00;
-      if(VCLK >= 150) data |= 0x08;
-      SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x32,0xF7,data);
-#endif
-   } else if(SiS_Pr->ChipType < XGI_20) {
-#ifdef SIS315H
-      if(VCLK >= 166) data |= 0x0c;
-      SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x32,0xf3,data);
-
-      if(VCLK >= 166) {
-         SiS_SetRegAND(SiS_Pr->SiS_P3c4,0x1f,0xe7);
-      }
-#endif
-   } else {
-#ifdef SIS315H
-      if(VCLK >= 200) data |= 0x0c;
-      if(SiS_Pr->ChipType == XGI_20) data &= ~0x04;
-      SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x32,0xf3,data);
-      if(SiS_Pr->ChipType != XGI_20) {
-         data = SiS_GetReg(SiS_Pr->SiS_P3c4,0x1f) & 0xe7;
-	 if(VCLK < 200) data |= 0x10;
-	 SiS_SetReg(SiS_Pr->SiS_P3c4,0x1f,data);
-      }
-#endif
-   }
-
-   /* DAC speed */
-   if(SiS_Pr->ChipType >= SIS_661) {
-
-      SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x07,0xE8,0x10);
-
-   } else {
-
-      data = 0x03;
-      if(VCLK >= 260)      data = 0x00;
-      else if(VCLK >= 160) data = 0x01;
-      else if(VCLK >= 135) data = 0x02;
-
-      if(SiS_Pr->ChipType == SIS_540) {
-         if((VCLK == 203) || (VCLK < 234)) data = 0x02;
-      }
-
-      if(SiS_Pr->ChipType < SIS_315H) {
-         SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x07,0xFC,data);
-      } else {
-         if(SiS_Pr->ChipType > SIS_315PRO) {
-            if(ModeNo > 0x13) data &= 0xfc;
-         }
-         SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x07,0xF8,data);
-      }
-
-   }
-}
-
-static void
-SiS_SetCRT1ModeRegs(struct SiS_Private *SiS_Pr, unsigned short ModeNo,
-		unsigned short ModeIdIndex, unsigned short RRTI)
-{
-   unsigned short data, infoflag = 0, modeflag, resindex;
-#ifdef SIS315H
-   unsigned char  *ROMAddr  = SiS_Pr->VirtualRomBase;
-   unsigned short data2, data3;
-#endif
-
-   modeflag = SiS_GetModeFlag(SiS_Pr, ModeNo, ModeIdIndex);
-
-   if(SiS_Pr->UseCustomMode) {
-      infoflag = SiS_Pr->CInfoFlag;
-   } else {
-      resindex = SiS_GetResInfo(SiS_Pr, ModeNo, ModeIdIndex);
-      if(ModeNo > 0x13) {
-	 infoflag = SiS_Pr->SiS_RefIndex[RRTI].Ext_InfoFlag;
-      }
-   }
-
-   /* Disable DPMS */
-   SiS_SetRegAND(SiS_Pr->SiS_P3c4,0x1F,0x3F);
-
-   data = 0;
-   if(ModeNo > 0x13) {
-      if(SiS_Pr->SiS_ModeType > ModeEGA) {
-         data |= 0x02;
-         data |= ((SiS_Pr->SiS_ModeType - ModeVGA) << 2);
-      }
-      if(infoflag & InterlaceMode) data |= 0x20;
-   }
-   SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x06,0xC0,data);
-
-   if(SiS_Pr->ChipType != SIS_300) {
-      data = 0;
-      if(infoflag & InterlaceMode) {
-	 /* data = (Hsync / 8) - ((Htotal / 8) / 2) + 3 */
-	 int hrs = (SiS_GetReg(SiS_Pr->SiS_P3d4,0x04) |
-		    ((SiS_GetReg(SiS_Pr->SiS_P3c4,0x0b) & 0xc0) << 2)) - 3;
-	 int hto = (SiS_GetReg(SiS_Pr->SiS_P3d4,0x00) |
-		    ((SiS_GetReg(SiS_Pr->SiS_P3c4,0x0b) & 0x03) << 8)) + 5;
-	 data = hrs - (hto >> 1) + 3;
-      }
-      SiS_SetReg(SiS_Pr->SiS_P3d4,0x19,data);
-      SiS_SetRegANDOR(SiS_Pr->SiS_P3d4,0x1a,0xFC,((data >> 8) & 0x03));
-   }
-
-   if(modeflag & HalfDCLK) {
-      SiS_SetRegOR(SiS_Pr->SiS_P3c4,0x01,0x08);
-   }
-
-   data = 0;
-   if(modeflag & LineCompareOff) data = 0x08;
-   if(SiS_Pr->ChipType == SIS_300) {
-      SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x0F,0xF7,data);
-   } else {
-      if(SiS_Pr->ChipType >= XGI_20) data |= 0x20;
-      if(SiS_Pr->SiS_ModeType == ModeEGA) {
-	 if(ModeNo > 0x13) {
-	    data |= 0x40;
-	 }
-      }
-      SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x0F,0xB7,data);
-   }
-
-#ifdef SIS315H
-   if(SiS_Pr->ChipType >= SIS_315H) {
-      SiS_SetRegAND(SiS_Pr->SiS_P3c4,0x31,0xfb);
-   }
-
-   if(SiS_Pr->ChipType == SIS_315PRO) {
-
-      data = SiS_Pr->SiS_SR15[(2 * 4) + SiS_Get310DRAMType(SiS_Pr)];
-      if(SiS_Pr->SiS_ModeType == ModeText) {
-	 data &= 0xc7;
-      } else {
-	 data2 = SiS_GetOffset(SiS_Pr, ModeNo, ModeIdIndex, RRTI) >> 1;
-	 if(infoflag & InterlaceMode) data2 >>= 1;
-	 data3 = SiS_GetColorDepth(SiS_Pr, ModeNo, ModeIdIndex) >> 1;
-	 if(data3) data2 /= data3;
-	 if(data2 >= 0x50) {
-	    data &= 0x0f;
-	    data |= 0x50;
-	 }
-      }
-      SiS_SetReg(SiS_Pr->SiS_P3c4,0x17,data);
-
-   } else if((SiS_Pr->ChipType == SIS_330) || (SiS_Pr->SiS_SysFlags & SF_760LFB)) {
-
-      data = SiS_Get310DRAMType(SiS_Pr);
-      if(SiS_Pr->ChipType == SIS_330) {
-	 data = SiS_Pr->SiS_SR15[(2 * 4) + data];
-      } else {
-	 if(SiS_Pr->SiS_ROMNew)	     data = ROMAddr[0xf6];
-	 else if(SiS_Pr->SiS_UseROM) data = ROMAddr[0x100 + data];
-	 else			     data = 0xba;
-      }
-      if(SiS_Pr->SiS_ModeType <= ModeEGA) {
-	 data &= 0xc7;
-      } else {
-	 if(SiS_Pr->UseCustomMode) {
-	    data2 = SiS_Pr->CSRClock;
-	 } else {
-	    data2 = SiS_GetVCLK2Ptr(SiS_Pr, ModeNo, ModeIdIndex, RRTI);
-	    data2 = SiS_Pr->SiS_VCLKData[data2].CLOCK;
-	 }
-
-	 data3 = SiS_GetColorDepth(SiS_Pr, ModeNo, ModeIdIndex) >> 1;
-	 if(data3) data2 *= data3;
-
-	 data2 = ((unsigned int)(SiS_GetMCLK(SiS_Pr) * 1024)) / data2;
-
-	 if(SiS_Pr->ChipType == SIS_330) {
-	    if(SiS_Pr->SiS_ModeType != Mode16Bpp) {
-	       if     (data2 >= 0x19c) data = 0xba;
-	       else if(data2 >= 0x140) data = 0x7a;
-	       else if(data2 >= 0x101) data = 0x3a;
-	       else if(data2 >= 0xf5)  data = 0x32;
-	       else if(data2 >= 0xe2)  data = 0x2a;
-	       else if(data2 >= 0xc4)  data = 0x22;
-	       else if(data2 >= 0xac)  data = 0x1a;
-	       else if(data2 >= 0x9e)  data = 0x12;
-	       else if(data2 >= 0x8e)  data = 0x0a;
-	       else                    data = 0x02;
-	    } else {
-	       if(data2 >= 0x127)      data = 0xba;
-	       else                    data = 0x7a;
-	    }
-	 } else {  /* 76x+LFB */
-	    if     (data2 >= 0x190) data = 0xba;
-	    else if(data2 >= 0xff)  data = 0x7a;
-	    else if(data2 >= 0xd3)  data = 0x3a;
-	    else if(data2 >= 0xa9)  data = 0x1a;
-	    else if(data2 >= 0x93)  data = 0x0a;
-	    else                    data = 0x02;
-	 }
-      }
-      SiS_SetReg(SiS_Pr->SiS_P3c4,0x17,data);
-
-   }
-      /* XGI: Nothing. */
-      /* TODO: Check SiS340 */
-#endif
-
-   data = 0x60;
-   if(SiS_Pr->SiS_ModeType != ModeText) {
-      data ^= 0x60;
-      if(SiS_Pr->SiS_ModeType != ModeEGA) {
-         data ^= 0xA0;
-      }
-   }
-   SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x21,0x1F,data);
-
-   SiS_SetVCLKState(SiS_Pr, ModeNo, RRTI, ModeIdIndex);
-
-#ifdef SIS315H
-   if(((SiS_Pr->ChipType >= SIS_315H) && (SiS_Pr->ChipType < SIS_661)) ||
-       (SiS_Pr->ChipType == XGI_40)) {
-      if(SiS_GetReg(SiS_Pr->SiS_P3d4,0x31) & 0x40) {
-         SiS_SetReg(SiS_Pr->SiS_P3d4,0x52,0x2c);
-      } else {
-         SiS_SetReg(SiS_Pr->SiS_P3d4,0x52,0x6c);
-      }
-   } else if(SiS_Pr->ChipType == XGI_20) {
-      if(SiS_GetReg(SiS_Pr->SiS_P3d4,0x31) & 0x40) {
-         SiS_SetReg(SiS_Pr->SiS_P3d4,0x52,0x33);
-      } else {
-         SiS_SetReg(SiS_Pr->SiS_P3d4,0x52,0x73);
-      }
-      SiS_SetReg(SiS_Pr->SiS_P3d4,0x51,0x02);
-   }
-#endif
-}
-
-#ifdef SIS315H
-static void
-SiS_SetupDualChip(struct SiS_Private *SiS_Pr)
-{
-#if 0
-   /* TODO: Find out about IOAddress2 */
-   SISIOADDRESS P2_3c2 = SiS_Pr->IOAddress2 + 0x12;
-   SISIOADDRESS P2_3c4 = SiS_Pr->IOAddress2 + 0x14;
-   SISIOADDRESS P2_3ce = SiS_Pr->IOAddress2 + 0x1e;
-   int i;
-
-   if((SiS_Pr->ChipRevision != 0) ||
-      (!(SiS_GetReg(SiS_Pr->SiS_P3c4,0x3a) & 0x04)))
-      return;
-
-   for(i = 0; i <= 4; i++) {					/* SR00 - SR04 */
-      SiS_SetReg(P2_3c4,i,SiS_GetReg(SiS_Pr->SiS_P3c4,i));
-   }
-   for(i = 0; i <= 8; i++) {					/* GR00 - GR08 */
-      SiS_SetReg(P2_3ce,i,SiS_GetReg(SiS_Pr->SiS_P3ce,i));
-   }
-   SiS_SetReg(P2_3c4,0x05,0x86);
-   SiS_SetReg(P2_3c4,0x06,SiS_GetReg(SiS_Pr->SiS_P3c4,0x06));	/* SR06 */
-   SiS_SetReg(P2_3c4,0x21,SiS_GetReg(SiS_Pr->SiS_P3c4,0x21));	/* SR21 */
-   SiS_SetRegByte(P2_3c2,SiS_GetRegByte(SiS_Pr->SiS_P3cc));	/* MISC */
-   SiS_SetReg(P2_3c4,0x05,0x00);
-#endif
-}
-#endif
-
-/*********************************************/
-/*                 LOAD DAC                  */
-/*********************************************/
-
-static void
-SiS_WriteDAC(struct SiS_Private *SiS_Pr, SISIOADDRESS DACData, unsigned short shiftflag,
-             unsigned short dl, unsigned short ah, unsigned short al, unsigned short dh)
-{
-   unsigned short d1, d2, d3;
-
-   switch(dl) {
-   case  0: d1 = dh; d2 = ah; d3 = al; break;
-   case  1: d1 = ah; d2 = al; d3 = dh; break;
-   default: d1 = al; d2 = dh; d3 = ah;
-   }
-   SiS_SetRegByte(DACData, (d1 << shiftflag));
-   SiS_SetRegByte(DACData, (d2 << shiftflag));
-   SiS_SetRegByte(DACData, (d3 << shiftflag));
+	return (TRUE);
 }
 
 void
-SiS_LoadDAC(struct SiS_Private *SiS_Pr, unsigned short ModeNo, unsigned short ModeIdIndex)
+SiS_Set_LVDS_TRUMPION (PSIS_HW_DEVICE_INFO HwDeviceExtension)
 {
-   unsigned short data, data2, time, i, j, k, m, n, o;
-   unsigned short si, di, bx, sf;
-   SISIOADDRESS DACAddr, DACData;
-   const unsigned char *table = NULL;
+	USHORT temp;
 
-   data = SiS_GetModeFlag(SiS_Pr, ModeNo, ModeIdIndex) & DACInfoFlag;
-
-   j = time = 64;
-   if(data == 0x00)      table = SiS_MDA_DAC;
-   else if(data == 0x08) table = SiS_CGA_DAC;
-   else if(data == 0x10) table = SiS_EGA_DAC;
-   else if(data == 0x18) {
-      j = 16;
-      time = 256;
-      table = SiS_VGA_DAC;
-   }
-
-   if( ( (SiS_Pr->SiS_VBInfo & SetCRT2ToLCD) &&        /* 301B-DH LCD */
-         (SiS_Pr->SiS_VBType & VB_NoLCD) )        ||
-       (SiS_Pr->SiS_VBInfo & SetCRT2ToLCDA)       ||   /* LCDA */
-       (!(SiS_Pr->SiS_SetFlag & ProgrammingCRT2)) ) {  /* Programming CRT1 */
-      SiS_SetRegByte(SiS_Pr->SiS_P3c6,0xFF);
-      DACAddr = SiS_Pr->SiS_P3c8;
-      DACData = SiS_Pr->SiS_P3c9;
-      sf = 0;
-   } else {
-      DACAddr = SiS_Pr->SiS_Part5Port;
-      DACData = SiS_Pr->SiS_Part5Port + 1;
-      sf = 2;
-   }
-
-   SiS_SetRegByte(DACAddr,0x00);
-
-   for(i = 0; i < j; i++) {
-      data = table[i];
-      for(k = 0; k < 3; k++) {
-	data2 = 0;
-	if(data & 0x01) data2 += 0x2A;
-	if(data & 0x02) data2 += 0x15;
-	SiS_SetRegByte(DACData, (data2 << sf));
-	data >>= 2;
-      }
-   }
-
-   if(time == 256) {
-      for(i = 16; i < 32; i++) {
-	 data = table[i] << sf;
-	 for(k = 0; k < 3; k++) SiS_SetRegByte(DACData, data);
-      }
-      si = 32;
-      for(m = 0; m < 9; m++) {
-	 di = si;
-	 bx = si + 4;
-	 for(n = 0; n < 3; n++) {
-	    for(o = 0; o < 5; o++) {
-	       SiS_WriteDAC(SiS_Pr, DACData, sf, n, table[di], table[bx], table[si]);
-	       si++;
-	    }
-	    si -= 2;
-	    for(o = 0; o < 3; o++) {
-	       SiS_WriteDAC(SiS_Pr, DACData, sf, n, table[di], table[si], table[bx]);
-	       si--;
-	    }
-	 }            /* for n < 3 */
-	 si += 5;
-      }               /* for m < 9 */
-   }
-}
-
-/*********************************************/
-/*         SET CRT1 REGISTER GROUP           */
-/*********************************************/
-
-static void
-SiS_SetCRT1Group(struct SiS_Private *SiS_Pr, unsigned short ModeNo, unsigned short ModeIdIndex)
-{
-   unsigned short StandTableIndex, RefreshRateTableIndex;
-
-   SiS_Pr->SiS_CRT1Mode = ModeNo;
-
-   StandTableIndex = SiS_GetModePtr(SiS_Pr, ModeNo, ModeIdIndex);
-
-   if(SiS_Pr->SiS_SetFlag & LowModeTests) {
-      if(SiS_Pr->SiS_VBInfo & (SetSimuScanMode | SwitchCRT2)) {
-         SiS_DisableBridge(SiS_Pr);
-      }
-   }
-
-   SiS_ResetSegmentRegisters(SiS_Pr);
-
-   SiS_SetSeqRegs(SiS_Pr, StandTableIndex);
-   SiS_SetMiscRegs(SiS_Pr, StandTableIndex);
-   SiS_SetCRTCRegs(SiS_Pr, StandTableIndex);
-   SiS_SetATTRegs(SiS_Pr, StandTableIndex);
-   SiS_SetGRCRegs(SiS_Pr, StandTableIndex);
-   SiS_ClearExt1Regs(SiS_Pr, ModeNo);
-   SiS_ResetCRT1VCLK(SiS_Pr);
-
-   SiS_Pr->SiS_SelectCRT2Rate = 0;
-   SiS_Pr->SiS_SetFlag &= (~ProgrammingCRT2);
-
-#ifdef SIS_XORG_XF86
-   xf86DrvMsgVerb(0, X_PROBED, 4, "(init: VBType=0x%04x, VBInfo=0x%04x)\n",
-                    SiS_Pr->SiS_VBType, SiS_Pr->SiS_VBInfo);
-#endif
-
-   if(SiS_Pr->SiS_VBInfo & SetSimuScanMode) {
-      if(SiS_Pr->SiS_VBInfo & SetInSlaveMode) {
-         SiS_Pr->SiS_SetFlag |= ProgrammingCRT2;
-      }
-   }
-
-   if(SiS_Pr->SiS_VBInfo & SetCRT2ToLCDA) {
-      SiS_Pr->SiS_SetFlag |= ProgrammingCRT2;
-   }
-
-   RefreshRateTableIndex = SiS_GetRatePtr(SiS_Pr, ModeNo, ModeIdIndex);
-
-   if(!(SiS_Pr->SiS_VBInfo & SetCRT2ToLCDA)) {
-      SiS_Pr->SiS_SetFlag &= ~ProgrammingCRT2;
-   }
-
-   if(RefreshRateTableIndex != 0xFFFF) {
-      SiS_SetCRT1Sync(SiS_Pr, RefreshRateTableIndex);
-      SiS_SetCRT1CRTC(SiS_Pr, ModeNo, ModeIdIndex, RefreshRateTableIndex);
-      SiS_SetCRT1Offset(SiS_Pr, ModeNo, ModeIdIndex, RefreshRateTableIndex);
-      SiS_SetCRT1VCLK(SiS_Pr, ModeNo, ModeIdIndex, RefreshRateTableIndex);
-   }
-
-   switch(SiS_Pr->ChipType) {
-#ifdef SIS300
-   case SIS_300:
-      SiS_SetCRT1FIFO_300(SiS_Pr, ModeNo, RefreshRateTableIndex);
-      break;
-   case SIS_540:
-   case SIS_630:
-   case SIS_730:
-      SiS_SetCRT1FIFO_630(SiS_Pr, ModeNo, RefreshRateTableIndex);
-      break;
-#endif
-   default:
-#ifdef SIS315H
-      if(SiS_Pr->ChipType == XGI_20) {
-         unsigned char sr2b = 0, sr2c = 0;
-         switch(ModeNo) {
-	 case 0x00:
-	 case 0x01: sr2b = 0x4e; sr2c = 0xe9; break;
-	 case 0x04:
-	 case 0x05:
-	 case 0x0d: sr2b = 0x1b; sr2c = 0xe3; break;
-	 }
-	 if(sr2b) {
-            SiS_SetReg(SiS_Pr->SiS_P3c4,0x2b,sr2b);
-	    SiS_SetReg(SiS_Pr->SiS_P3c4,0x2c,sr2c);
-	    SiS_SetRegByte(SiS_Pr->SiS_P3c2,(SiS_GetRegByte(SiS_Pr->SiS_P3cc) | 0x0c));
-	 }
-      }
-      SiS_SetCRT1FIFO_310(SiS_Pr, ModeNo, ModeIdIndex);
-#endif
-      break;
-   }
-
-   SiS_SetCRT1ModeRegs(SiS_Pr, ModeNo, ModeIdIndex, RefreshRateTableIndex);
-
-#ifdef SIS315H
-   if(SiS_Pr->ChipType == XGI_40) {
-      SiS_SetupDualChip(SiS_Pr);
-   }
-#endif
-
-   SiS_LoadDAC(SiS_Pr, ModeNo, ModeIdIndex);
-
-#ifdef SIS_LINUX_KERNEL
-   if(SiS_Pr->SiS_flag_clearbuffer) {
-      SiS_ClearBuffer(SiS_Pr, ModeNo);
-   }
-#endif
-
-   if(!(SiS_Pr->SiS_VBInfo & (SetSimuScanMode | SwitchCRT2 | SetCRT2ToLCDA))) {
-      SiS_WaitRetrace1(SiS_Pr);
-      SiS_DisplayOn(SiS_Pr);
-   }
-}
-
-/*********************************************/
-/*       HELPER: VIDEO BRIDGE PROG CLK       */
-/*********************************************/
-
-static void
-SiS_InitVB(struct SiS_Private *SiS_Pr)
-{
-   unsigned char *ROMAddr = SiS_Pr->VirtualRomBase;
-
-   SiS_Pr->Init_P4_0E = 0;
-   if(SiS_Pr->SiS_ROMNew) {
-      SiS_Pr->Init_P4_0E = ROMAddr[0x82];
-   } else if(SiS_Pr->ChipType >= XGI_40) {
-      if(SiS_Pr->SiS_XGIROM) {
-         SiS_Pr->Init_P4_0E = ROMAddr[0x80];
-      }
-   }
-}
-
-static void
-SiS_ResetVB(struct SiS_Private *SiS_Pr)
-{
-#ifdef SIS315H
-   unsigned char  *ROMAddr = SiS_Pr->VirtualRomBase;
-   unsigned short temp;
-
-   /* VB programming clock */
-   if(SiS_Pr->SiS_UseROM) {
-      if(SiS_Pr->ChipType < SIS_330) {
-	 temp = ROMAddr[VB310Data_1_2_Offset] | 0x40;
-	 if(SiS_Pr->SiS_ROMNew) temp = ROMAddr[0x80] | 0x40;
-	 SiS_SetReg(SiS_Pr->SiS_Part1Port,0x02,temp);
-      } else if(SiS_Pr->ChipType >= SIS_661 && SiS_Pr->ChipType < XGI_20) {
-	 temp = ROMAddr[0x7e] | 0x40;
-	 if(SiS_Pr->SiS_ROMNew) temp = ROMAddr[0x80] | 0x40;
-	 SiS_SetReg(SiS_Pr->SiS_Part1Port,0x02,temp);
-      }
-   } else if(SiS_Pr->ChipType >= XGI_40) {
-      temp = 0x40;
-      if(SiS_Pr->SiS_XGIROM) temp |= ROMAddr[0x7e];
-      /* Can we do this on any chipset? */
-      SiS_SetReg(SiS_Pr->SiS_Part1Port,0x02,temp);
-   }
-#endif
-}
-
-/*********************************************/
-/*    HELPER: SET VIDEO/CAPTURE REGISTERS    */
-/*********************************************/
-
-static void
-SiS_StrangeStuff(struct SiS_Private *SiS_Pr)
-{
-   /* SiS65x and XGI set up some sort of "lock mode" for text
-    * which locks CRT2 in some way to CRT1 timing. Disable
-    * this here.
-    */
-#ifdef SIS315H
-   if((IS_SIS651) || (IS_SISM650) ||
-      SiS_Pr->ChipType == SIS_340 ||
-      SiS_Pr->ChipType == XGI_40) {
-      SiS_SetReg(SiS_Pr->SiS_VidCapt, 0x3f, 0x00);   /* Fiddle with capture regs */
-      SiS_SetReg(SiS_Pr->SiS_VidCapt, 0x00, 0x00);
-      SiS_SetReg(SiS_Pr->SiS_VidPlay, 0x00, 0x86);   /* (BIOS does NOT unlock) */
-      SiS_SetRegAND(SiS_Pr->SiS_VidPlay, 0x30, 0xfe); /* Fiddle with video regs */
-      SiS_SetRegAND(SiS_Pr->SiS_VidPlay, 0x3f, 0xef);
-   }
-   /* !!! This does not support modes < 0x13 !!! */
-#endif
-}
-
-/*********************************************/
-/*     HELPER: SET AGP TIMING FOR SiS760     */
-/*********************************************/
-
-static void
-SiS_Handle760(struct SiS_Private *SiS_Pr)
-{
-#ifdef SIS315H
-   unsigned int somebase;
-   unsigned char temp1, temp2, temp3;
-
-   if( (SiS_Pr->ChipType != SIS_760)                         ||
-       ((SiS_GetReg(SiS_Pr->SiS_P3d4, 0x5c) & 0xf8) != 0x80) ||
-       (!(SiS_Pr->SiS_SysFlags & SF_760LFB))                 ||
-       (!(SiS_Pr->SiS_SysFlags & SF_760UMA)) )
-      return;
-
-#ifdef SIS_LINUX_KERNEL
-   somebase = sisfb_read_mio_pci_word(SiS_Pr, 0x74);
+#ifdef CONFIG_FB_SIS_300
+	if ((HwDeviceExtension->jChipType == SIS_540) ||
+	    (HwDeviceExtension->jChipType == SIS_630) ||
+	    (HwDeviceExtension->jChipType == SIS_730)) {
+		temp = (UCHAR) SiS_GetReg1 (SiS_P3c4, 0x1A);
+		temp = (temp & 0xE0) >> 4;
+		SiS_SetRegANDOR (SiS_P3d4, 0x37, 0xF1, temp);
+		temp = temp >> 1;
+		if ((temp == 0) || (temp == 1)) {	/* for 301 */
+			SiS_IF_DEF_LVDS = 0;
+			SiS_IF_DEF_CH7005 = 0;
+			SiS_IF_DEF_TRUMPION = 0;
+		}
+		if ((temp >= 2) && (temp <= 5)) {
+			SiS_IF_DEF_LVDS = 1;
+		}
+		if (temp == 3)
+			SiS_IF_DEF_TRUMPION = 1;
+		if ((temp == 4) || (temp == 5))
+			SiS_IF_DEF_CH7005 = 1;
+	} else {
+		SiS_IF_DEF_LVDS = 0;
+		SiS_IF_DEF_TRUMPION = 0;
+		SiS_IF_DEF_CH7005 = 0;
+	}
 #else
-   somebase = pciReadWord(0x00001000, 0x74);
-#endif
-   somebase &= 0xffff;
-
-   if(somebase == 0) return;
-
-   temp3 = SiS_GetRegByte((somebase + 0x85)) & 0xb7;
-
-   if(SiS_GetReg(SiS_Pr->SiS_P3d4,0x31) & 0x40) {
-      temp1 = 0x21;
-      temp2 = 0x03;
-      temp3 |= 0x08;
-   } else {
-      temp1 = 0x25;
-      temp2 = 0x0b;
-   }
-
-#ifdef SIS_LINUX_KERNEL
-   sisfb_write_nbridge_pci_byte(SiS_Pr, 0x7e, temp1);
-   sisfb_write_nbridge_pci_byte(SiS_Pr, 0x8d, temp2);
-#else
-   pciWriteByte(0x00000000, 0x7e, temp1);
-   pciWriteByte(0x00000000, 0x8d, temp2);
-#endif
-
-   SiS_SetRegByte((somebase + 0x85), temp3);
+	if ((HwDeviceExtension->jChipType == SIS_550) ||
+	    (HwDeviceExtension->jChipType == SIS_640) ||	/* 08/20/01 chiawen for 640/740 */
+	    (HwDeviceExtension->jChipType == SIS_740))
+	 {			/* 09/03/01 chiawen for 650 */
+		SiS_IF_DEF_LVDS = 0;
+		SiS_IF_DEF_TRUMPION = 0;
+		SiS_IF_DEF_CH7005 = 0;
+	}
 #endif
 }
 
-/*********************************************/
-/*      X.org/XFree86: SET SCREEN PITCH      */
-/*********************************************/
-
-#ifdef SIS_XORG_XF86
-static void
-SiS_SetPitchCRT1(struct SiS_Private *SiS_Pr, ScrnInfoPtr pScrn)
-{
-   SISPtr pSiS = SISPTR(pScrn);
-   unsigned short HDisplay = pSiS->scrnPitch >> 3;
-
-   SiS_SetReg(SiS_Pr->SiS_P3d4,0x13,(HDisplay & 0xFF));
-   SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x0E,0xF0,(HDisplay >> 8));
-}
-
-static void
-SiS_SetPitchCRT2(struct SiS_Private *SiS_Pr, ScrnInfoPtr pScrn)
-{
-   SISPtr pSiS = SISPTR(pScrn);
-   unsigned short HDisplay = pSiS->scrnPitch2 >> 3;
-
-    /* Unlock CRT2 */
-   if(pSiS->VGAEngine == SIS_315_VGA)
-      SiS_SetRegOR(SiS_Pr->SiS_Part1Port,0x2F, 0x01);
-   else
-      SiS_SetRegOR(SiS_Pr->SiS_Part1Port,0x24, 0x01);
-
-   SiS_SetReg(SiS_Pr->SiS_Part1Port,0x07,(HDisplay & 0xFF));
-   SiS_SetRegANDOR(SiS_Pr->SiS_Part1Port,0x09,0xF0,(HDisplay >> 8));
-}
-
-static void
-SiS_SetPitch(struct SiS_Private *SiS_Pr, ScrnInfoPtr pScrn)
-{
-   SISPtr pSiS = SISPTR(pScrn);
-   BOOLEAN isslavemode = FALSE;
-
-   if( (pSiS->VBFlags2 & VB2_VIDEOBRIDGE) &&
-       ( ((pSiS->VGAEngine == SIS_300_VGA) &&
-	  (SiS_GetReg(SiS_Pr->SiS_Part1Port,0x00) & 0xa0) == 0x20) ||
-	 ((pSiS->VGAEngine == SIS_315_VGA) &&
-	  (SiS_GetReg(SiS_Pr->SiS_Part1Port,0x00) & 0x50) == 0x10) ) ) {
-      isslavemode = TRUE;
-   }
-
-   /* We need to set pitch for CRT1 if bridge is in slave mode, too */
-   if((pSiS->VBFlags & DISPTYPE_DISP1) || (isslavemode)) {
-      SiS_SetPitchCRT1(SiS_Pr, pScrn);
-   }
-   /* We must not set the pitch for CRT2 if bridge is in slave mode */
-   if((pSiS->VBFlags & DISPTYPE_DISP2) && (!isslavemode)) {
-      SiS_SetPitchCRT2(SiS_Pr, pScrn);
-   }
-}
-#endif
-
-/*********************************************/
-/*                 SiSSetMode()              */
-/*********************************************/
-
-#ifdef SIS_XORG_XF86
-/* We need pScrn for setting the pitch correctly */
-BOOLEAN
-SiSSetMode(struct SiS_Private *SiS_Pr, ScrnInfoPtr pScrn, unsigned short ModeNo, BOOLEAN dosetpitch)
-#else
-BOOLEAN
-SiSSetMode(struct SiS_Private *SiS_Pr, unsigned short ModeNo)
-#endif
-{
-   SISIOADDRESS BaseAddr = SiS_Pr->IOAddress;
-   unsigned short RealModeNo, ModeIdIndex;
-   unsigned char  backupreg = 0;
-#ifdef SIS_LINUX_KERNEL
-   unsigned short KeepLockReg;
-
-   SiS_Pr->UseCustomMode = FALSE;
-   SiS_Pr->CRT1UsesCustomMode = FALSE;
-#endif
-
-   SiS_Pr->SiS_flag_clearbuffer = 0;
-
-   if(SiS_Pr->UseCustomMode) {
-      ModeNo = 0xfe;
-   } else {
-#ifdef SIS_LINUX_KERNEL
-      if(!(ModeNo & 0x80)) SiS_Pr->SiS_flag_clearbuffer = 1;
-#endif
-      ModeNo &= 0x7f;
-   }
-
-   /* Don't use FSTN mode for CRT1 */
-   RealModeNo = ModeNo;
-   if(ModeNo == 0x5b) ModeNo = 0x56;
-
-   SiSInitPtr(SiS_Pr);
-   SiSRegInit(SiS_Pr, BaseAddr);
-   SiS_GetSysFlags(SiS_Pr);
-
-   SiS_Pr->SiS_VGAINFO = 0x11;
-#if defined(SIS_XORG_XF86) && (defined(i386) || defined(__i386) || defined(__i386__) || defined(__AMD64__) || defined(__amd64__) || defined(__x86_64__))
-   if(pScrn) SiS_Pr->SiS_VGAINFO = SiS_GetSetBIOSScratch(pScrn, 0x489, 0xff);
-#endif
-
-#ifdef SIS_LINUX_KERNEL
-   KeepLockReg = SiS_GetReg(SiS_Pr->SiS_P3c4,0x05);
-#endif
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x05,0x86);
-
-   SiSInitPCIetc(SiS_Pr);
-   SiSSetLVDSetc(SiS_Pr);
-   SiSDetermineROMUsage(SiS_Pr);
-
-   SiS_UnLockCRT2(SiS_Pr);
-
-   if(!SiS_Pr->UseCustomMode) {
-      if(!(SiS_SearchModeID(SiS_Pr, &ModeNo, &ModeIdIndex))) return FALSE;
-   } else {
-      ModeIdIndex = 0;
-   }
-
-   SiS_GetVBType(SiS_Pr);
-
-   /* Init/restore some VB registers */
-   SiS_InitVB(SiS_Pr);
-   if(SiS_Pr->SiS_VBType & VB_SIS30xBLV) {
-      if(SiS_Pr->ChipType >= SIS_315H) {
-         SiS_ResetVB(SiS_Pr);
-	 SiS_SetRegOR(SiS_Pr->SiS_P3c4,0x32,0x10);
-	 SiS_SetRegOR(SiS_Pr->SiS_Part2Port,0x00,0x0c);
-         backupreg = SiS_GetReg(SiS_Pr->SiS_P3d4,0x38);
-      } else {
-         backupreg = SiS_GetReg(SiS_Pr->SiS_P3d4,0x35);
-      }
-   }
-
-   /* Get VB information (connectors, connected devices) */
-   SiS_GetVBInfo(SiS_Pr, ModeNo, ModeIdIndex, (SiS_Pr->UseCustomMode) ? 0 : 1);
-   SiS_SetYPbPr(SiS_Pr);
-   SiS_SetTVMode(SiS_Pr, ModeNo, ModeIdIndex);
-   SiS_GetLCDResInfo(SiS_Pr, ModeNo, ModeIdIndex);
-   SiS_SetLowModeTest(SiS_Pr, ModeNo);
-
-#ifdef SIS_LINUX_KERNEL
-   /* Check memory size (kernel framebuffer driver only) */
-   if(!SiS_CheckMemorySize(SiS_Pr, ModeNo, ModeIdIndex)) {
-      return FALSE;
-   }
-#endif
-
-   SiS_OpenCRTC(SiS_Pr);
-
-   if(SiS_Pr->UseCustomMode) {
-      SiS_Pr->CRT1UsesCustomMode = TRUE;
-      SiS_Pr->CSRClock_CRT1 = SiS_Pr->CSRClock;
-      SiS_Pr->CModeFlag_CRT1 = SiS_Pr->CModeFlag;
-   } else {
-      SiS_Pr->CRT1UsesCustomMode = FALSE;
-   }
-
-   /* Set mode on CRT1 */
-   if( (SiS_Pr->SiS_VBInfo & (SetSimuScanMode | SetCRT2ToLCDA)) ||
-       (!(SiS_Pr->SiS_VBInfo & SwitchCRT2)) ) {
-      SiS_SetCRT1Group(SiS_Pr, ModeNo, ModeIdIndex);
-   }
-
-   /* Set mode on CRT2 */
-   if(SiS_Pr->SiS_VBInfo & (SetSimuScanMode | SwitchCRT2 | SetCRT2ToLCDA)) {
-      if( (SiS_Pr->SiS_VBType & VB_SISVB)    ||
-	  (SiS_Pr->SiS_IF_DEF_LVDS     == 1) ||
-	  (SiS_Pr->SiS_IF_DEF_CH70xx   != 0) ||
-	  (SiS_Pr->SiS_IF_DEF_TRUMPION != 0) ) {
-	 SiS_SetCRT2Group(SiS_Pr, RealModeNo);
-      }
-   }
-
-   SiS_HandleCRT1(SiS_Pr);
-
-   SiS_StrangeStuff(SiS_Pr);
-
-   SiS_DisplayOn(SiS_Pr);
-   SiS_SetRegByte(SiS_Pr->SiS_P3c6,0xFF);
-
-#ifdef SIS315H
-   if(SiS_Pr->ChipType >= SIS_315H) {
-      if(SiS_Pr->SiS_IF_DEF_LVDS == 1) {
-	 if(!(SiS_IsDualEdge(SiS_Pr))) {
-	    SiS_SetRegAND(SiS_Pr->SiS_Part1Port,0x13,0xfb);
-	 }
-      }
-   }
-#endif
-
-   if(SiS_Pr->SiS_VBType & VB_SIS30xBLV) {
-      if(SiS_Pr->ChipType >= SIS_315H) {
-#ifdef SIS315H
-	 if(!SiS_Pr->SiS_ROMNew) {
-	    if(SiS_IsVAMode(SiS_Pr)) {
-	       SiS_SetRegOR(SiS_Pr->SiS_P3d4,0x35,0x01);
-	    } else {
-	       SiS_SetRegAND(SiS_Pr->SiS_P3d4,0x35,0xFE);
-	    }
-	 }
-
-	 SiS_SetReg(SiS_Pr->SiS_P3d4,0x38,backupreg);
-
-	 if((IS_SIS650) && (SiS_GetReg(SiS_Pr->SiS_P3d4,0x30) & 0xfc)) {
-	    if((ModeNo == 0x03) || (ModeNo == 0x10)) {
-	       SiS_SetRegOR(SiS_Pr->SiS_P3d4,0x51,0x80);
-	       SiS_SetRegOR(SiS_Pr->SiS_P3d4,0x56,0x08);
-	    }
-	 }
-
-	 if(SiS_GetReg(SiS_Pr->SiS_P3d4,0x30) & SetCRT2ToLCD) {
-	    SiS_SetRegAND(SiS_Pr->SiS_P3d4,0x38,0xfc);
-	 }
-#endif
-      } else if((SiS_Pr->ChipType == SIS_630) ||
-	        (SiS_Pr->ChipType == SIS_730)) {
-	 SiS_SetReg(SiS_Pr->SiS_P3d4,0x35,backupreg);
-      }
-   }
-
-#ifdef SIS_XORG_XF86
-   if(pScrn) {
-      /* SetPitch: Adapt to virtual size & position */
-      if((ModeNo > 0x13) && (dosetpitch)) {
-	 SiS_SetPitch(SiS_Pr, pScrn);
-      }
-
-      /* Backup/Set ModeNo in BIOS scratch area */
-      SiS_GetSetModeID(pScrn, ModeNo);
-   }
-#endif
-
-   SiS_CloseCRTC(SiS_Pr);
-
-   SiS_Handle760(SiS_Pr);
-
-#ifdef SIS_LINUX_KERNEL
-   /* We never lock registers in XF86 */
-   if(KeepLockReg != 0xA1) SiS_SetReg(SiS_Pr->SiS_P3c4,0x05,0x00);
-#endif
-
-   return TRUE;
-}
-
-/*********************************************/
-/*       X.org/XFree86: SiSBIOSSetMode()     */
-/*           for non-Dual-Head mode          */
-/*********************************************/
-
-#ifdef SIS_XORG_XF86
-BOOLEAN
-SiSBIOSSetMode(struct SiS_Private *SiS_Pr, ScrnInfoPtr pScrn,
-               DisplayModePtr mode, BOOLEAN IsCustom)
-{
-   SISPtr pSiS = SISPTR(pScrn);
-   unsigned short ModeNo = 0;
-
-   SiS_Pr->UseCustomMode = FALSE;
-
-   if((IsCustom) && (SiS_CheckBuildCustomMode(pScrn, mode, pSiS->VBFlags))) {
-
-      xf86DrvMsgVerb(pScrn->scrnIndex, X_INFO, 3, "Setting custom mode %dx%d\n",
-		SiS_Pr->CHDisplay,
-		(mode->Flags & V_INTERLACE ? SiS_Pr->CVDisplay * 2 :
-		   (mode->Flags & V_DBLSCAN ? SiS_Pr->CVDisplay / 2 :
-		      SiS_Pr->CVDisplay)));
-
-   } else {
-
-      /* Don't need vbflags here; checks done earlier */
-      ModeNo = SiS_GetModeNumber(pScrn, mode, pSiS->VBFlags);
-      if(!ModeNo) return FALSE;
-
-      xf86DrvMsgVerb(pScrn->scrnIndex, X_INFO, 3, "Setting standard mode 0x%x\n", ModeNo);
-
-   }
-
-   return(SiSSetMode(SiS_Pr, pScrn, ModeNo, TRUE));
-}
-
-/*********************************************/
-/*    X.org/XFree86: SiSBIOSSetModeCRT2()    */
-/*           for Dual-Head modes             */
-/*********************************************/
-
-BOOLEAN
-SiSBIOSSetModeCRT2(struct SiS_Private *SiS_Pr, ScrnInfoPtr pScrn,
-               DisplayModePtr mode, BOOLEAN IsCustom)
-{
-   SISIOADDRESS BaseAddr = SiS_Pr->IOAddress;
-   SISPtr  pSiS = SISPTR(pScrn);
-#ifdef SISDUALHEAD
-   SISEntPtr pSiSEnt = pSiS->entityPrivate;
-#endif
-   unsigned short ModeIdIndex;
-   unsigned short ModeNo = 0;
-   unsigned char  backupreg = 0;
-
-   SiS_Pr->UseCustomMode = FALSE;
-
-   /* Remember: Custom modes for CRT2 are ONLY supported
-    *     -) on the 30x/B/C, and
-    *     -) if CRT2 is LCD or VGA, or CRT1 is LCDA
-    */
-
-   if((IsCustom) && (SiS_CheckBuildCustomMode(pScrn, mode, pSiS->VBFlags))) {
-
-	 ModeNo = 0xfe;
-
-   } else {
-
-	 ModeNo = SiS_GetModeNumber(pScrn, mode, pSiS->VBFlags);
-	 if(!ModeNo) return FALSE;
-
-   }
-
-   SiSRegInit(SiS_Pr, BaseAddr);
-   SiSInitPtr(SiS_Pr);
-   SiS_GetSysFlags(SiS_Pr);
-#if defined(i386) || defined(__i386) || defined(__i386__) || defined(__AMD64__) || defined(__amd64__) || defined(__x86_64__)
-   SiS_Pr->SiS_VGAINFO = SiS_GetSetBIOSScratch(pScrn, 0x489, 0xff);
-#else
-   SiS_Pr->SiS_VGAINFO = 0x11;
-#endif
-
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x05,0x86);
-
-   SiSInitPCIetc(SiS_Pr);
-   SiSSetLVDSetc(SiS_Pr);
-   SiSDetermineROMUsage(SiS_Pr);
-
-   /* Save mode info so we can set it from within SetMode for CRT1 */
-#ifdef SISDUALHEAD
-   if(pSiS->DualHeadMode) {
-      pSiSEnt->CRT2ModeNo = ModeNo;
-      pSiSEnt->CRT2DMode = mode;
-      pSiSEnt->CRT2IsCustom = IsCustom;
-      pSiSEnt->CRT2CR30 = SiS_GetReg(SiS_Pr->SiS_P3d4,0x30);
-      pSiSEnt->CRT2CR31 = SiS_GetReg(SiS_Pr->SiS_P3d4,0x31);
-      pSiSEnt->CRT2CR35 = SiS_GetReg(SiS_Pr->SiS_P3d4,0x35);
-      pSiSEnt->CRT2CR38 = SiS_GetReg(SiS_Pr->SiS_P3d4,0x38);
-#if 0
-      /* We can't set CRT2 mode before CRT1 mode is set - says who...? */
-      if(pSiSEnt->CRT1ModeNo == -1) {
-	 xf86DrvMsgVerb(pScrn->scrnIndex, X_INFO, 3,
-		"Setting CRT2 mode delayed until after setting CRT1 mode\n");
-	 return TRUE;
-      }
-#endif
-      pSiSEnt->CRT2ModeSet = TRUE;
-   }
-#endif
-
-   if(SiS_Pr->UseCustomMode) {
-
-      unsigned short temptemp = SiS_Pr->CVDisplay;
-
-      if(SiS_Pr->CModeFlag & DoubleScanMode)     temptemp >>= 1;
-      else if(SiS_Pr->CInfoFlag & InterlaceMode) temptemp <<= 1;
-
-      xf86DrvMsgVerb(pScrn->scrnIndex, X_INFO, 3,
-	  "Setting custom mode %dx%d on CRT2\n",
-	  SiS_Pr->CHDisplay, temptemp);
-
-   } else {
-
-      xf86DrvMsgVerb(pScrn->scrnIndex, X_INFO, 3,
-	  "Setting standard mode 0x%x on CRT2\n", ModeNo);
-
-   }
-
-   SiS_UnLockCRT2(SiS_Pr);
-
-   if(!SiS_Pr->UseCustomMode) {
-      if(!(SiS_SearchModeID(SiS_Pr, &ModeNo, &ModeIdIndex))) return FALSE;
-   } else {
-      ModeIdIndex = 0;
-   }
-
-   SiS_GetVBType(SiS_Pr);
-
-   SiS_InitVB(SiS_Pr);
-   if(SiS_Pr->SiS_VBType & VB_SIS30xBLV) {
-      if(SiS_Pr->ChipType >= SIS_315H) {
-	 SiS_ResetVB(SiS_Pr);
-	 SiS_SetRegOR(SiS_Pr->SiS_P3c4,0x32,0x10);
-	 SiS_SetRegOR(SiS_Pr->SiS_Part2Port,0x00,0x0c);
-	 backupreg = SiS_GetReg(SiS_Pr->SiS_P3d4,0x38);
-      } else {
-	 backupreg = SiS_GetReg(SiS_Pr->SiS_P3d4,0x35);
-      }
-   }
-
-   /* Get VB information (connectors, connected devices) */
-   if(!SiS_Pr->UseCustomMode) {
-      SiS_GetVBInfo(SiS_Pr, ModeNo, ModeIdIndex, 1);
-   } else {
-      /* If this is a custom mode, we don't check the modeflag for CRT2Mode */
-      SiS_GetVBInfo(SiS_Pr, ModeNo, ModeIdIndex, 0);
-   }
-   SiS_SetYPbPr(SiS_Pr);
-   SiS_SetTVMode(SiS_Pr, ModeNo, ModeIdIndex);
-   SiS_GetLCDResInfo(SiS_Pr, ModeNo, ModeIdIndex);
-   SiS_SetLowModeTest(SiS_Pr, ModeNo);
-
-   SiS_ResetSegmentRegisters(SiS_Pr);
-
-   /* Set mode on CRT2 */
-   if( (SiS_Pr->SiS_VBType & VB_SISVB)    ||
-       (SiS_Pr->SiS_IF_DEF_LVDS     == 1) ||
-       (SiS_Pr->SiS_IF_DEF_CH70xx   != 0) ||
-       (SiS_Pr->SiS_IF_DEF_TRUMPION != 0) ) {
-      SiS_SetCRT2Group(SiS_Pr, ModeNo);
-   }
-
-   SiS_StrangeStuff(SiS_Pr);
-
-   SiS_DisplayOn(SiS_Pr);
-   SiS_SetRegByte(SiS_Pr->SiS_P3c6,0xFF);
-
-   if(SiS_Pr->ChipType >= SIS_315H) {
-      if(SiS_Pr->SiS_IF_DEF_LVDS == 1) {
-	 if(!(SiS_IsDualEdge(SiS_Pr))) {
-	    SiS_SetRegAND(SiS_Pr->SiS_Part1Port,0x13,0xfb);
-	 }
-      }
-   }
-
-   if(SiS_Pr->SiS_VBType & VB_SIS30xBLV) {
-      if(SiS_Pr->ChipType >= SIS_315H) {
-	 if(!SiS_Pr->SiS_ROMNew) {
-	    if(SiS_IsVAMode(SiS_Pr)) {
-	       SiS_SetRegOR(SiS_Pr->SiS_P3d4,0x35,0x01);
-	    } else {
-	       SiS_SetRegAND(SiS_Pr->SiS_P3d4,0x35,0xFE);
-	    }
-	 }
-
-	 SiS_SetReg(SiS_Pr->SiS_P3d4,0x38,backupreg);
-
-	 if(SiS_GetReg(SiS_Pr->SiS_P3d4,0x30) & SetCRT2ToLCD) {
-	    SiS_SetRegAND(SiS_Pr->SiS_P3d4,0x38,0xfc);
-	 }
-      } else if((SiS_Pr->ChipType == SIS_630) ||
-	        (SiS_Pr->ChipType == SIS_730)) {
-         SiS_SetReg(SiS_Pr->SiS_P3d4,0x35,backupreg);
-      }
-   }
-
-   /* SetPitch: Adapt to virtual size & position */
-   SiS_SetPitchCRT2(SiS_Pr, pScrn);
-
-   SiS_Handle760(SiS_Pr);
-
-   return TRUE;
-}
-
-/*********************************************/
-/*    X.org/XFree86: SiSBIOSSetModeCRT1()    */
-/*           for Dual-Head modes             */
-/*********************************************/
-
-BOOLEAN
-SiSBIOSSetModeCRT1(struct SiS_Private *SiS_Pr, ScrnInfoPtr pScrn,
-                   DisplayModePtr mode, BOOLEAN IsCustom)
-{
-   SISIOADDRESS BaseAddr = SiS_Pr->IOAddress;
-   SISPtr  pSiS = SISPTR(pScrn);
-   unsigned short ModeIdIndex, ModeNo = 0;
-   unsigned char  backupreg = 0;
-#ifdef SISDUALHEAD
-   SISEntPtr pSiSEnt = pSiS->entityPrivate;
-   unsigned char  backupcr30, backupcr31, backupcr38, backupcr35, backupp40d=0;
-   BOOLEAN backupcustom;
-#endif
-
-   SiS_Pr->UseCustomMode = FALSE;
-
-   if((IsCustom) && (SiS_CheckBuildCustomMode(pScrn, mode, pSiS->VBFlags))) {
-
-	 unsigned short temptemp = SiS_Pr->CVDisplay;
-
-	 if(SiS_Pr->CModeFlag & DoubleScanMode)     temptemp >>= 1;
-	 else if(SiS_Pr->CInfoFlag & InterlaceMode) temptemp <<= 1;
-
-	 xf86DrvMsgVerb(pScrn->scrnIndex, X_INFO, 3,
-	 	"Setting custom mode %dx%d on CRT1\n",
-	 	SiS_Pr->CHDisplay, temptemp);
-	 ModeNo = 0xfe;
-
-   } else {
-
-	 ModeNo = SiS_GetModeNumber(pScrn, mode, 0); /* don't give VBFlags */
-	 if(!ModeNo) return FALSE;
-
-	 xf86DrvMsgVerb(pScrn->scrnIndex, X_INFO, 3,
-	 	"Setting standard mode 0x%x on CRT1\n", ModeNo);
-   }
-
-   SiSInitPtr(SiS_Pr);
-   SiSRegInit(SiS_Pr, BaseAddr);
-   SiS_GetSysFlags(SiS_Pr);
-#if defined(i386) || defined(__i386) || defined(__i386__) || defined(__AMD64__) || defined(__amd64__) || defined(__x86_64__)
-   SiS_Pr->SiS_VGAINFO = SiS_GetSetBIOSScratch(pScrn, 0x489, 0xff);
-#else
-   SiS_Pr->SiS_VGAINFO = 0x11;
-#endif
-
-   SiS_SetReg(SiS_Pr->SiS_P3c4,0x05,0x86);
-
-   SiSInitPCIetc(SiS_Pr);
-   SiSSetLVDSetc(SiS_Pr);
-   SiSDetermineROMUsage(SiS_Pr);
-
-   SiS_UnLockCRT2(SiS_Pr);
-
-   if(!SiS_Pr->UseCustomMode) {
-      if(!(SiS_SearchModeID(SiS_Pr, &ModeNo, &ModeIdIndex))) return FALSE;
-   } else {
-      ModeIdIndex = 0;
-   }
-
-   /* Determine VBType */
-   SiS_GetVBType(SiS_Pr);
-
-   SiS_InitVB(SiS_Pr);
-   if(SiS_Pr->SiS_VBType & VB_SIS30xBLV) {
-      if(SiS_Pr->ChipType >= SIS_315H) {
-         backupreg = SiS_GetReg(SiS_Pr->SiS_P3d4,0x38);
-      } else {
-         backupreg = SiS_GetReg(SiS_Pr->SiS_P3d4,0x35);
-      }
-   }
-
-   /* Get VB information (connectors, connected devices) */
-   /* (We don't care if the current mode is a CRT2 mode) */
-   SiS_GetVBInfo(SiS_Pr, ModeNo, ModeIdIndex, 0);
-   SiS_SetYPbPr(SiS_Pr);
-   SiS_SetTVMode(SiS_Pr, ModeNo, ModeIdIndex);
-   SiS_GetLCDResInfo(SiS_Pr, ModeNo, ModeIdIndex);
-   SiS_SetLowModeTest(SiS_Pr, ModeNo);
-
-   SiS_OpenCRTC(SiS_Pr);
-
-   /* Set mode on CRT1 */
-   SiS_SetCRT1Group(SiS_Pr, ModeNo, ModeIdIndex);
-   if(SiS_Pr->SiS_VBInfo & SetCRT2ToLCDA) {
-      SiS_SetCRT2Group(SiS_Pr, ModeNo);
-   }
-
-   /* SetPitch: Adapt to virtual size & position */
-   SiS_SetPitchCRT1(SiS_Pr, pScrn);
-
-   SiS_HandleCRT1(SiS_Pr);
-
-   SiS_StrangeStuff(SiS_Pr);
-
-   SiS_CloseCRTC(SiS_Pr);
-
-#ifdef SISDUALHEAD
-   if(pSiS->DualHeadMode) {
-      pSiSEnt->CRT1ModeNo = ModeNo;
-      pSiSEnt->CRT1DMode = mode;
-   }
-#endif
-
-   if(SiS_Pr->UseCustomMode) {
-      SiS_Pr->CRT1UsesCustomMode = TRUE;
-      SiS_Pr->CSRClock_CRT1 = SiS_Pr->CSRClock;
-      SiS_Pr->CModeFlag_CRT1 = SiS_Pr->CModeFlag;
-   } else {
-      SiS_Pr->CRT1UsesCustomMode = FALSE;
-   }
-
-   /* Reset CRT2 if changing mode on CRT1 */
-#ifdef SISDUALHEAD
-   if(pSiS->DualHeadMode) {
-      if(pSiSEnt->CRT2ModeNo != -1) {
-	 xf86DrvMsgVerb(pScrn->scrnIndex, X_INFO, 3,
-				"(Re-)Setting mode for CRT2\n");
-	 backupcustom = SiS_Pr->UseCustomMode;
-	 backupcr30 = SiS_GetReg(SiS_Pr->SiS_P3d4,0x30);
-	 backupcr31 = SiS_GetReg(SiS_Pr->SiS_P3d4,0x31);
-	 backupcr35 = SiS_GetReg(SiS_Pr->SiS_P3d4,0x35);
-	 backupcr38 = SiS_GetReg(SiS_Pr->SiS_P3d4,0x38);
-	 if(SiS_Pr->SiS_VBType & VB_SISVB) {
-	    /* Backup LUT-enable */
-	    if(pSiSEnt->CRT2ModeSet) {
-	       backupp40d = SiS_GetReg(SiS_Pr->SiS_Part4Port,0x0d) & 0x08;
-	    }
-	 }
-	 if(SiS_Pr->SiS_VBInfo & SetCRT2ToLCDA) {
-	    SiS_SetReg(SiS_Pr->SiS_P3d4,0x30,pSiSEnt->CRT2CR30);
-	    SiS_SetReg(SiS_Pr->SiS_P3d4,0x31,pSiSEnt->CRT2CR31);
-	    SiS_SetReg(SiS_Pr->SiS_P3d4,0x35,pSiSEnt->CRT2CR35);
-	    SiS_SetReg(SiS_Pr->SiS_P3d4,0x38,pSiSEnt->CRT2CR38);
-	 }
-
-	 SiSBIOSSetModeCRT2(SiS_Pr, pSiSEnt->pScrn_1,
-			    pSiSEnt->CRT2DMode, pSiSEnt->CRT2IsCustom);
-
-	 SiS_SetReg(SiS_Pr->SiS_P3d4,0x30,backupcr30);
-	 SiS_SetReg(SiS_Pr->SiS_P3d4,0x31,backupcr31);
-	 SiS_SetReg(SiS_Pr->SiS_P3d4,0x35,backupcr35);
-	 SiS_SetReg(SiS_Pr->SiS_P3d4,0x38,backupcr38);
-	 if(SiS_Pr->SiS_VBType & VB_SISVB) {
-	    SiS_SetRegANDOR(SiS_Pr->SiS_Part4Port,0x0d, ~0x08, backupp40d);
-	 }
-	 SiS_Pr->UseCustomMode = backupcustom;
-      }
-   }
-#endif
-
-   /* Warning: From here, the custom mode entries in SiS_Pr are
-    * possibly overwritten
-    */
-
-   SiS_DisplayOn(SiS_Pr);
-   SiS_SetRegByte(SiS_Pr->SiS_P3c6,0xFF);
-
-   if(SiS_Pr->SiS_VBType & VB_SIS30xBLV) {
-      if(SiS_Pr->ChipType >= SIS_315H) {
-	 SiS_SetReg(SiS_Pr->SiS_P3d4,0x38,backupreg);
-      } else if((SiS_Pr->ChipType == SIS_630) ||
-                (SiS_Pr->ChipType == SIS_730)) {
-         SiS_SetReg(SiS_Pr->SiS_P3d4,0x35,backupreg);
-      }
-   }
-
-   SiS_Handle760(SiS_Pr);
-
-   /* Backup/Set ModeNo in BIOS scratch area */
-   SiS_GetSetModeID(pScrn,ModeNo);
-
-   return TRUE;
-}
-#endif /* Linux_XF86 */
-
-#ifndef GETBITSTR
-#define BITMASK(h,l)    	(((unsigned)(1U << ((h)-(l)+1))-1)<<(l))
-#define GENMASK(mask)   	BITMASK(1?mask,0?mask)
-#define GETBITS(var,mask)   	(((var) & GENMASK(mask)) >> (0?mask))
-#define GETBITSTR(val,from,to)  ((GETBITS(val,from)) << (0?to))
-#endif
-
+/* ===============  for 300 dram sizing begin  =============== */
+#ifdef CONFIG_FB_SIS_300
 void
-SiS_CalcCRRegisters(struct SiS_Private *SiS_Pr, int depth)
+SiS_SetDRAMSize_300 (PSIS_HW_DEVICE_INFO HwDeviceExtension)
 {
-   int x = 1; /* Fix sync */
+	/*ULONG   ROMAddr  = (ULONG)HwDeviceExtension->pjVirtualRomBase; */
+	ULONG FBAddr = (ULONG) HwDeviceExtension->pjVideoMemoryAddress;
+	/*USHORT  BaseAddr = (USHORT)HwDeviceExtension->ulIOAddress; */
+	USHORT SR13, SR14 = 0, buswidth, Done;
+	SHORT i, j, k;
+	USHORT data, TotalCapacity, PhysicalAdrOtherPage = 0;
+	ULONG Addr;
+	UCHAR temp;
 
-   SiS_Pr->CCRT1CRTC[0]  =  ((SiS_Pr->CHTotal >> 3) - 5) & 0xff;		/* CR0 */
-   SiS_Pr->CCRT1CRTC[1]  =  (SiS_Pr->CHDisplay >> 3) - 1;			/* CR1 */
-   SiS_Pr->CCRT1CRTC[2]  =  (SiS_Pr->CHBlankStart >> 3) - 1;			/* CR2 */
-   SiS_Pr->CCRT1CRTC[3]  =  (((SiS_Pr->CHBlankEnd >> 3) - 1) & 0x1F) | 0x80;	/* CR3 */
-   SiS_Pr->CCRT1CRTC[4]  =  (SiS_Pr->CHSyncStart >> 3) + 3;			/* CR4 */
-   SiS_Pr->CCRT1CRTC[5]  =  ((((SiS_Pr->CHBlankEnd >> 3) - 1) & 0x20) << 2) |	/* CR5 */
-			    (((SiS_Pr->CHSyncEnd >> 3) + 3) & 0x1F);
+	int PseudoRankCapacity, PseudoTotalCapacity, PseudoAdrPinCount;
+	int RankCapacity, AdrPinCount, BankNumHigh, BankNumMid, MB2Bank;
+	/*int PageCapacity,PhysicalAdrHigh,PhysicalAdrHalfPage,PhysicalAdrAnotherPage; */
+	int PageCapacity, PhysicalAdrHigh, PhysicalAdrHalfPage;
 
-   SiS_Pr->CCRT1CRTC[6]  =  (SiS_Pr->CVTotal       - 2) & 0xFF;			/* CR6 */
-   SiS_Pr->CCRT1CRTC[7]  =  (((SiS_Pr->CVTotal     - 2) & 0x100) >> 8)		/* CR7 */
-			  | (((SiS_Pr->CVDisplay   - 1) & 0x100) >> 7)
-			  | (((SiS_Pr->CVSyncStart - x) & 0x100) >> 6)
-			  | (((SiS_Pr->CVBlankStart- 1) & 0x100) >> 5)
-			  | 0x10
-			  | (((SiS_Pr->CVTotal     - 2) & 0x200) >> 4)
-			  | (((SiS_Pr->CVDisplay   - 1) & 0x200) >> 3)
-			  | (((SiS_Pr->CVSyncStart - x) & 0x200) >> 2);
+	SiSSetMode (HwDeviceExtension, 0x2e);
+	data = SiS_GetReg1 (SiS_P3c4, 0x1);
+	data = data | 0x20;
+	SiS_SetReg1 (SiS_P3c4, 0x01, data);	/* Turn OFF Display  */
 
-   SiS_Pr->CCRT1CRTC[16] = ((((SiS_Pr->CVBlankStart - 1) & 0x200) >> 4) >> 5); 	/* CR9 */
+	SiS_SetReg1 (SiS_P3c4, 0x13, 0x00);
+	SiS_SetReg1 (SiS_P3c4, 0x14, 0xBF);
+	buswidth = SiS_ChkBUSWidth_300 (FBAddr);
 
-   if(depth != 8) {
-      if(SiS_Pr->CHDisplay >= 1600)      SiS_Pr->CCRT1CRTC[16] |= 0x60;		/* SRE */
-      else if(SiS_Pr->CHDisplay >= 640)  SiS_Pr->CCRT1CRTC[16] |= 0x40;
-   }
+	MB2Bank = 16;
+	Done = 0;
+	for (i = 6; i >= 0; i--) {
+		if (Done == 1)
+			break;
+		PseudoRankCapacity = 1 << i;
+		for (j = 4; j >= 1; j--) {
+			if (Done == 1)
+				break;
+			PseudoTotalCapacity = PseudoRankCapacity * j;
+			PseudoAdrPinCount = 15 - j;
+			if (PseudoTotalCapacity <= 64) {
+				for (k = 0; k <= 16; k++) {
+					if (Done == 1)
+						break;
+					RankCapacity =
+					    buswidth * SiS_DRAMType[k][3];
+					AdrPinCount =
+					    SiS_DRAMType[k][2] +
+					    SiS_DRAMType[k][0];
+					if (RankCapacity == PseudoRankCapacity)
+						if (AdrPinCount <=
+						    PseudoAdrPinCount) {
+							if (j == 3) {	/* Rank No */
+								BankNumHigh =
+								    RankCapacity
+								    * MB2Bank *
+								    3 - 1;
+								BankNumMid =
+								    RankCapacity
+								    * MB2Bank *
+								    1 - 1;
+							} else {
+								BankNumHigh =
+								    RankCapacity
+								    * MB2Bank *
+								    j - 1;
+								BankNumMid =
+								    RankCapacity
+								    * MB2Bank *
+								    j / 2 - 1;
+							}
+							PageCapacity =
+							    (1 <<
+							     SiS_DRAMType[k][1])
+							    * buswidth * 4;
+							PhysicalAdrHigh =
+							    BankNumHigh;
+							PhysicalAdrHalfPage =
+							    (PageCapacity / 2 +
+							     PhysicalAdrHigh) %
+							    PageCapacity;
+							PhysicalAdrOtherPage =
+							    PageCapacity *
+							    SiS_DRAMType[k][2] +
+							    PhysicalAdrHigh;
+							/* Write data */
+							/*Test */
+							temp =
+							    (UCHAR)
+							    SiS_GetReg1
+							    (SiS_P3c4, 0x15);
+							SiS_SetReg1 (SiS_P3c4,
+								     0x15,
+								     (USHORT)
+								     (temp &
+								      0xFB));
 
-   SiS_Pr->CCRT1CRTC[8] =  (SiS_Pr->CVSyncStart  - x) & 0xFF;			/* CR10 */
-   SiS_Pr->CCRT1CRTC[9] =  ((SiS_Pr->CVSyncEnd   - x) & 0x0F) | 0x80;		/* CR11 */
-   SiS_Pr->CCRT1CRTC[10] = (SiS_Pr->CVDisplay    - 1) & 0xFF;			/* CR12 */
-   SiS_Pr->CCRT1CRTC[11] = (SiS_Pr->CVBlankStart - 1) & 0xFF;			/* CR15 */
-   SiS_Pr->CCRT1CRTC[12] = (SiS_Pr->CVBlankEnd   - 1) & 0xFF;			/* CR16 */
+							temp =
+							    (UCHAR)
+							    SiS_GetReg1
+							    (SiS_P3c4, 0x15);
+							SiS_SetReg1 (SiS_P3c4,
+								     0x15,
+								     (USHORT)
+								     (temp |
+								      0x04));
+							/*Test */
+							TotalCapacity =
+							    SiS_DRAMType[k][3] *
+							    buswidth;
+							SR13 =
+							    SiS_DRAMType[k][4];
+							if (buswidth == 4)
+								SR14 =
+								    (TotalCapacity
+								     -
+								     1) | 0x80;
+							if (buswidth == 2)
+								SR14 =
+								    (TotalCapacity
+								     -
+								     1) | 0x40;
+							if (buswidth == 1)
+								SR14 =
+								    (TotalCapacity
+								     -
+								     1) | 0x00;
+							SiS_SetReg1 (SiS_P3c4,
+								     0x13,
+								     SR13);
+							SiS_SetReg1 (SiS_P3c4,
+								     0x14,
+								     SR14);
 
-   SiS_Pr->CCRT1CRTC[13] =							/* SRA */
-			GETBITSTR((SiS_Pr->CVTotal     -2), 10:10, 0:0) |
-			GETBITSTR((SiS_Pr->CVDisplay   -1), 10:10, 1:1) |
-			GETBITSTR((SiS_Pr->CVBlankStart-1), 10:10, 2:2) |
-			GETBITSTR((SiS_Pr->CVSyncStart -x), 10:10, 3:3) |
-			GETBITSTR((SiS_Pr->CVBlankEnd  -1),   8:8, 4:4) |
-			GETBITSTR((SiS_Pr->CVSyncEnd     ),   4:4, 5:5) ;
+							Addr =
+							    FBAddr +
+							    (BankNumHigh) * 64 *
+							    1024 +
+							    PhysicalAdrHigh;
+							*((USHORT *) (Addr)) =
+							    (USHORT)
+							    PhysicalAdrHigh;
+							Addr =
+							    FBAddr +
+							    (BankNumMid) * 64 *
+							    1024 +
+							    PhysicalAdrHigh;
+							*((USHORT *) (Addr)) =
+							    (USHORT) BankNumMid;
+							Addr =
+							    FBAddr +
+							    (BankNumHigh) * 64 *
+							    1024 +
+							    PhysicalAdrHalfPage;
+							*((USHORT *) (Addr)) =
+							    (USHORT)
+							    PhysicalAdrHalfPage;
+							Addr =
+							    FBAddr +
+							    (BankNumHigh) * 64 *
+							    1024 +
+							    PhysicalAdrOtherPage;
+							*((USHORT *) (Addr)) =
+							    PhysicalAdrOtherPage;
 
-   SiS_Pr->CCRT1CRTC[14] =							/* SRB */
-			GETBITSTR((SiS_Pr->CHTotal      >> 3) - 5, 9:8, 1:0) |
-			GETBITSTR((SiS_Pr->CHDisplay    >> 3) - 1, 9:8, 3:2) |
-			GETBITSTR((SiS_Pr->CHBlankStart >> 3) - 1, 9:8, 5:4) |
-			GETBITSTR((SiS_Pr->CHSyncStart  >> 3) + 3, 9:8, 7:6) ;
-
-
-   SiS_Pr->CCRT1CRTC[15] =							/* SRC */
-			GETBITSTR((SiS_Pr->CHBlankEnd >> 3) - 1, 7:6, 1:0) |
-			GETBITSTR((SiS_Pr->CHSyncEnd  >> 3) + 3, 5:5, 2:2) ;
+							/* Read data */
+							Addr =
+							    FBAddr +
+							    (BankNumHigh) * 64 *
+							    1024 +
+							    PhysicalAdrHigh;
+							data =
+							    *((USHORT *)
+							      (Addr));
+							if (data ==
+							    PhysicalAdrHigh)
+								    Done = 1;
+						}	/* if struct */
+				}	/* for loop (k) */
+			}	/* if struct */
+		}		/* for loop (j) */
+	}			/* for loop (i) */
 }
 
-void
-SiS_CalcLCDACRT1Timing(struct SiS_Private *SiS_Pr, unsigned short ModeNo,
-		unsigned short ModeIdIndex)
+USHORT
+SiS_ChkBUSWidth_300 (ULONG FBAddress)
 {
-   unsigned short modeflag, tempax, tempbx = 0, remaining = 0;
-   unsigned short VGAHDE = SiS_Pr->SiS_VGAHDE;
-   int i, j;
+	/*USHORT  data; */
+	PULONG pVideoMemory;
 
-   /* 1:1 data: use data set by setcrt1crtc() */
-   if(SiS_Pr->SiS_LCDInfo & LCDPass11) return;
+	pVideoMemory = (PULONG) FBAddress;
 
-   modeflag = SiS_GetModeFlag(SiS_Pr, ModeNo, ModeIdIndex);
-
-   if(modeflag & HalfDCLK) VGAHDE >>= 1;
-
-   SiS_Pr->CHDisplay = VGAHDE;
-   SiS_Pr->CHBlankStart = VGAHDE;
-
-   SiS_Pr->CVDisplay = SiS_Pr->SiS_VGAVDE;
-   SiS_Pr->CVBlankStart = SiS_Pr->SiS_VGAVDE;
-
-   if(SiS_Pr->ChipType < SIS_315H) {
-#ifdef SIS300
-      tempbx = SiS_Pr->SiS_VGAHT;
-      if(SiS_Pr->SiS_LCDInfo & DontExpandLCD) {
-         tempbx = SiS_Pr->PanelHT;
-      }
-      if(modeflag & HalfDCLK) tempbx >>= 1;
-      remaining = tempbx % 8;
-#endif
-   } else {
-#ifdef SIS315H
-      /* OK for LCDA, LVDS */
-      tempbx = SiS_Pr->PanelHT - SiS_Pr->PanelXRes;
-      tempax = SiS_Pr->SiS_VGAHDE;  /* not /2 ! */
-      if(SiS_Pr->SiS_LCDInfo & DontExpandLCD) {
-         tempax = SiS_Pr->PanelXRes;
-      }
-      tempbx += tempax;
-      if(modeflag & HalfDCLK) tempbx -= VGAHDE;
-#endif
-   }
-   SiS_Pr->CHTotal = SiS_Pr->CHBlankEnd = tempbx;
-
-   if(SiS_Pr->ChipType < SIS_315H) {
-#ifdef SIS300
-      if(SiS_Pr->SiS_VGAHDE == SiS_Pr->PanelXRes) {
-	 SiS_Pr->CHSyncStart = SiS_Pr->SiS_VGAHDE + ((SiS_Pr->PanelHRS + 1) & ~1);
-	 SiS_Pr->CHSyncEnd = SiS_Pr->CHSyncStart + SiS_Pr->PanelHRE;
-	 if(modeflag & HalfDCLK) {
-	    SiS_Pr->CHSyncStart >>= 1;
-	    SiS_Pr->CHSyncEnd >>= 1;
-	 }
-      } else if(SiS_Pr->SiS_LCDInfo & DontExpandLCD) {
-	 tempax = (SiS_Pr->PanelXRes - SiS_Pr->SiS_VGAHDE) >> 1;
-	 tempbx = (SiS_Pr->PanelHRS + 1) & ~1;
-	 if(modeflag & HalfDCLK) {
-	    tempax >>= 1;
-	    tempbx >>= 1;
-	 }
-	 SiS_Pr->CHSyncStart = (VGAHDE + tempax + tempbx + 7) & ~7;
-	 tempax = SiS_Pr->PanelHRE + 7;
-	 if(modeflag & HalfDCLK) tempax >>= 1;
-	 SiS_Pr->CHSyncEnd = (SiS_Pr->CHSyncStart + tempax) & ~7;
-      } else {
-	 SiS_Pr->CHSyncStart = SiS_Pr->SiS_VGAHDE;
-	 if(modeflag & HalfDCLK) {
-	    SiS_Pr->CHSyncStart >>= 1;
-	    tempax = ((SiS_Pr->CHTotal - SiS_Pr->CHSyncStart) / 3) << 1;
-	    SiS_Pr->CHSyncEnd = SiS_Pr->CHSyncStart + tempax;
-	 } else {
-	    SiS_Pr->CHSyncEnd = (SiS_Pr->CHSyncStart + (SiS_Pr->CHTotal / 10) + 7) & ~7;
-	    SiS_Pr->CHSyncStart += 8;
-	 }
-      }
-#endif
-   } else {
-#ifdef SIS315H
-      tempax = VGAHDE;
-      if(SiS_Pr->SiS_LCDInfo & DontExpandLCD) {
-	 tempbx = SiS_Pr->PanelXRes;
-	 if(modeflag & HalfDCLK) tempbx >>= 1;
-	 tempax += ((tempbx - tempax) >> 1);
-      }
-      tempax += SiS_Pr->PanelHRS;
-      SiS_Pr->CHSyncStart = tempax;
-      tempax += SiS_Pr->PanelHRE;
-      SiS_Pr->CHSyncEnd = tempax;
-#endif
-   }
-
-   tempbx = SiS_Pr->PanelVT - SiS_Pr->PanelYRes;
-   tempax = SiS_Pr->SiS_VGAVDE;
-   if(SiS_Pr->SiS_LCDInfo & DontExpandLCD) {
-      tempax = SiS_Pr->PanelYRes;
-   } else if(SiS_Pr->ChipType < SIS_315H) {
-#ifdef SIS300
-      /* Stupid hack for 640x400/320x200 */
-      if(SiS_Pr->SiS_LCDResInfo == Panel_1024x768) {
-	 if((tempax + tempbx) == 438) tempbx += 16;
-      } else if((SiS_Pr->SiS_LCDResInfo == Panel_800x600) ||
-		(SiS_Pr->SiS_LCDResInfo == Panel_1024x600)) {
-	 tempax = 0;
-	 tempbx = SiS_Pr->SiS_VGAVT;
-      }
-#endif
-   }
-   SiS_Pr->CVTotal = SiS_Pr->CVBlankEnd = tempbx + tempax;
-
-   tempax = SiS_Pr->SiS_VGAVDE;
-   if(SiS_Pr->SiS_LCDInfo & DontExpandLCD) {
-      tempax += (SiS_Pr->PanelYRes - tempax) >> 1;
-   }
-   tempax += SiS_Pr->PanelVRS;
-   SiS_Pr->CVSyncStart = tempax;
-   tempax += SiS_Pr->PanelVRE;
-   SiS_Pr->CVSyncEnd = tempax;
-   if(SiS_Pr->ChipType < SIS_315H) {
-      SiS_Pr->CVSyncStart--;
-      SiS_Pr->CVSyncEnd--;
-   }
-
-   SiS_CalcCRRegisters(SiS_Pr, 8);
-   SiS_Pr->CCRT1CRTC[15] &= ~0xF8;
-   SiS_Pr->CCRT1CRTC[15] |= (remaining << 4);
-   SiS_Pr->CCRT1CRTC[16] &= ~0xE0;
-
-   SiS_SetRegAND(SiS_Pr->SiS_P3d4,0x11,0x7f);
-
-   for(i = 0, j = 0; i <= 7; i++, j++) {
-      SiS_SetReg(SiS_Pr->SiS_P3d4,j,SiS_Pr->CCRT1CRTC[i]);
-   }
-   for(j = 0x10; i <= 10; i++, j++) {
-      SiS_SetReg(SiS_Pr->SiS_P3d4,j,SiS_Pr->CCRT1CRTC[i]);
-   }
-   for(j = 0x15; i <= 12; i++, j++) {
-      SiS_SetReg(SiS_Pr->SiS_P3d4,j,SiS_Pr->CCRT1CRTC[i]);
-   }
-   for(j = 0x0A; i <= 15; i++, j++) {
-      SiS_SetReg(SiS_Pr->SiS_P3c4,j,SiS_Pr->CCRT1CRTC[i]);
-   }
-
-   tempax = SiS_Pr->CCRT1CRTC[16] & 0xE0;
-   SiS_SetRegANDOR(SiS_Pr->SiS_P3c4,0x0E,0x1F,tempax);
-
-   tempax = (SiS_Pr->CCRT1CRTC[16] & 0x01) << 5;
-   if(modeflag & DoubleScanMode) tempax |= 0x80;
-   SiS_SetRegANDOR(SiS_Pr->SiS_P3d4,0x09,0x5F,tempax);
-
-#ifdef SIS_XORG_XF86
-#ifdef TWDEBUG
-   xf86DrvMsg(0, X_INFO, "%d %d %d %d  %d %d %d %d  (%d %d %d %d)\n",
-	SiS_Pr->CHDisplay, SiS_Pr->CHSyncStart, SiS_Pr->CHSyncEnd, SiS_Pr->CHTotal,
-	SiS_Pr->CVDisplay, SiS_Pr->CVSyncStart, SiS_Pr->CVSyncEnd, SiS_Pr->CVTotal,
-	SiS_Pr->CHBlankStart, SiS_Pr->CHBlankEnd, SiS_Pr->CVBlankStart, SiS_Pr->CVBlankEnd);
-   xf86DrvMsg(0, X_INFO, " {{0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,\n",
-	SiS_Pr->CCRT1CRTC[0], SiS_Pr->CCRT1CRTC[1],
-	SiS_Pr->CCRT1CRTC[2], SiS_Pr->CCRT1CRTC[3],
-	SiS_Pr->CCRT1CRTC[4], SiS_Pr->CCRT1CRTC[5],
-	SiS_Pr->CCRT1CRTC[6], SiS_Pr->CCRT1CRTC[7]);
-   xf86DrvMsg(0, X_INFO, "   0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,\n",
-	SiS_Pr->CCRT1CRTC[8], SiS_Pr->CCRT1CRTC[9],
-	SiS_Pr->CCRT1CRTC[10], SiS_Pr->CCRT1CRTC[11],
-	SiS_Pr->CCRT1CRTC[12], SiS_Pr->CCRT1CRTC[13],
-	SiS_Pr->CCRT1CRTC[14], SiS_Pr->CCRT1CRTC[15]);
-   xf86DrvMsg(0, X_INFO, "   0x%02x}},\n", SiS_Pr->CCRT1CRTC[16]);
-#endif
-#endif
+	pVideoMemory[0] = 0x01234567L;
+	pVideoMemory[1] = 0x456789ABL;
+	pVideoMemory[2] = 0x89ABCDEFL;
+	pVideoMemory[3] = 0xCDEF0123L;
+	if (pVideoMemory[3] == 0xCDEF0123L) {	/*ChannelA128Bit */
+		return (4);
+	}
+	if (pVideoMemory[1] == 0x456789ABL) {	/*ChannelB64Bit */
+		return (2);
+	}
+	return (1);
 }
+#endif
 
-void
-SiS_Generic_ConvertCRData(struct SiS_Private *SiS_Pr, unsigned char *crdata,
-			int xres, int yres,
-#ifdef SIS_XORG_XF86
-			DisplayModePtr current
-#endif
-#ifdef SIS_LINUX_KERNEL
-			struct fb_var_screeninfo *var, BOOLEAN writeres
-#endif
-)
+/* ===============  for 300 dram sizing end    =============== */
+
+/* ============== alan ====================== */
+#ifdef CONFIG_FB_SIS_315
+UCHAR
+SiS_Get310DRAMType (ULONG ROMAddr)
 {
-   unsigned short HRE, HBE, HRS, HBS, HDE, HT;
-   unsigned short VRE, VBE, VRS, VBS, VDE, VT;
-   unsigned char  sr_data, cr_data, cr_data2;
-   int            A, B, C, D, E, F, temp;
+	UCHAR data;
 
-   sr_data = crdata[14];
-
-   /* Horizontal total */
-   HT =  crdata[0] | ((unsigned short)(sr_data & 0x03) << 8);
-   A = HT + 5;
-
-   /* Horizontal display enable end */
-   HDE = crdata[1] | ((unsigned short)(sr_data & 0x0C) << 6);
-   E = HDE + 1;
-
-   /* Horizontal retrace (=sync) start */
-   HRS = crdata[4] | ((unsigned short)(sr_data & 0xC0) << 2);
-   F = HRS - E - 3;
-
-   /* Horizontal blank start */
-   HBS = crdata[2] | ((unsigned short)(sr_data & 0x30) << 4);
-
-   sr_data = crdata[15];
-   cr_data = crdata[5];
-
-   /* Horizontal blank end */
-   HBE = (crdata[3] & 0x1f) |
-         ((unsigned short)(cr_data & 0x80) >> 2) |
-         ((unsigned short)(sr_data & 0x03) << 6);
-
-   /* Horizontal retrace (=sync) end */
-   HRE = (cr_data & 0x1f) | ((sr_data & 0x04) << 3);
-
-   temp = HBE - ((E - 1) & 255);
-   B = (temp > 0) ? temp : (temp + 256);
-
-   temp = HRE - ((E + F + 3) & 63);
-   C = (temp > 0) ? temp : (temp + 64);
-
-   D = B - F - C;
-
-#ifdef SIS_XORG_XF86
-   current->HDisplay   = (E * 8);
-   current->HSyncStart = (E * 8) + (F * 8);
-   current->HSyncEnd   = (E * 8) + (F * 8) + (C * 8);
-   current->HTotal     = (E * 8) + (F * 8) + (C * 8) + (D * 8);
-#ifdef TWDEBUG
-   xf86DrvMsg(0, X_INFO,
-		"H: A %d B %d C %d D %d E %d F %d  HT %d HDE %d HRS %d HBS %d HBE %d HRE %d\n",
-		A, B, C, D, E, F, HT, HDE, HRS, HBS, HBE, HRE);
-#else
-   (void)VBS;  (void)HBS;  (void)A;
-#endif
-#endif
-#ifdef SIS_LINUX_KERNEL
-   if(writeres) var->xres = xres = E * 8;
-   var->left_margin = D * 8;
-   var->right_margin = F * 8;
-   var->hsync_len = C * 8;
-#endif
-
-   /* Vertical */
-   sr_data = crdata[13];
-   cr_data = crdata[7];
-
-   /* Vertical total */
-   VT  = crdata[6] |
-	 ((unsigned short)(cr_data & 0x01) << 8) |
-	 ((unsigned short)(cr_data & 0x20) << 4) |
-	 ((unsigned short)(sr_data & 0x01) << 10);
-   A = VT + 2;
-
-   /* Vertical display enable end */
-   VDE = crdata[10] |
-	 ((unsigned short)(cr_data & 0x02) << 7) |
-	 ((unsigned short)(cr_data & 0x40) << 3) |
-	 ((unsigned short)(sr_data & 0x02) << 9);
-   E = VDE + 1;
-
-   /* Vertical retrace (=sync) start */
-   VRS = crdata[8] |
-	 ((unsigned short)(cr_data & 0x04) << 6) |
-	 ((unsigned short)(cr_data & 0x80) << 2) |
-	 ((unsigned short)(sr_data & 0x08) << 7);
-   F = VRS + 1 - E;
-
-   cr_data2 = (crdata[16] & 0x01) << 5;
-
-   /* Vertical blank start */
-   VBS = crdata[11] |
-	 ((unsigned short)(cr_data  & 0x08) << 5) |
-	 ((unsigned short)(cr_data2 & 0x20) << 4) |
-	 ((unsigned short)(sr_data  & 0x04) << 8);
-
-   /* Vertical blank end */
-   VBE = crdata[12] | ((unsigned short)(sr_data & 0x10) << 4);
-   temp = VBE - ((E - 1) & 511);
-   B = (temp > 0) ? temp : (temp + 512);
-
-   /* Vertical retrace (=sync) end */
-   VRE = (crdata[9] & 0x0f) | ((sr_data & 0x20) >> 1);
-   temp = VRE - ((E + F - 1) & 31);
-   C = (temp > 0) ? temp : (temp + 32);
-
-   D = B - F - C;
-
-#ifdef SIS_XORG_XF86
-   current->VDisplay   = VDE + 1;
-   current->VSyncStart = VRS + 1;
-   current->VSyncEnd   = ((VRS & ~0x1f) | VRE) + 1;
-   if(VRE <= (VRS & 0x1f)) current->VSyncEnd += 32;
-   current->VTotal     = E + D + C + F;
-#if 0
-   current->VDisplay   = E;
-   current->VSyncStart = E + D;
-   current->VSyncEnd   = E + D + C;
-   current->VTotal     = E + D + C + F;
-#endif
-#ifdef TWDEBUG
-   xf86DrvMsg(0, X_INFO,
-	"V: A %d B %d C %d D %d E %d F %d  VT %d VDE %d VRS %d VBS %d VBE %d VRE %d\n",
-	A, B, C, D, E, F, VT, VDE, VRS, VBS, VBE, VRE);
-#endif
-#endif
-#ifdef SIS_LINUX_KERNEL
-   if(writeres) var->yres = yres = E;
-   var->upper_margin = D;
-   var->lower_margin = F;
-   var->vsync_len = C;
-#endif
-
-   if((xres == 320) && ((yres == 200) || (yres == 240))) {
-	/* Terrible hack, but correct CRTC data for
-	 * these modes only produces a black screen...
-	 * (HRE is 0, leading into a too large C and
-	 * a negative D. The CRT controller does not
-	 * seem to like correcting HRE to 50)
+	/* 
+	   index=SiS_GetReg1(SiS_P3c4,0x1A);
+	   index=index&07;
 	 */
-#ifdef SIS_XORG_XF86
-      current->HDisplay   = 320;
-      current->HSyncStart = 328;
-      current->HSyncEnd   = 376;
-      current->HTotal     = 400;
-#endif
-#ifdef SIS_LINUX_KERNEL
-      var->left_margin = (400 - 376);
-      var->right_margin = (328 - 320);
-      var->hsync_len = (376 - 328);
-#endif
+	if (*pSiS_SoftSetting & SoftDRAMType)
+		data = *pSiS_SoftSetting & 0x03;
+	else
+		data = SiS_GetReg1 (SiS_P3c4, 0x3a) & 0x03;
 
-   }
+	return data;
+}
+
+void
+SiS_Delay15us (ULONG ulMicrsoSec)
+{
+}
+
+void
+SiS_SDR_MRS (void)
+{
+	USHORT data;
+
+	data = SiS_GetReg1 (SiS_P3c4, 0x16);
+	data = data & 0x3F;	/*/ SR16 D7=0,D6=0 */
+	SiS_SetReg1 (SiS_P3c4, 0x16, data);	/*/ enable mode register set(MRS) low */
+	SiS_Delay15us (0x100);
+	data = data | 0x80;	/*/ SR16 D7=1,D6=0 */
+	SiS_SetReg1 (SiS_P3c4, 0x16, data);	/*/ enable mode register set(MRS) high */
+	SiS_Delay15us (0x100);
+}
+
+void
+SiS_DDR_MRS (void)
+{
+	USHORT data;
+
+	/* SR16 <- 1F,DF,2F,AF */
+
+	/* enable DLL of DDR SD/SGRAM , SR16 D4=1 */
+	data = SiS_GetReg1 (SiS_P3c4, 0x16);
+	data &= 0x0F;
+	data |= 0x10;
+	SiS_SetReg1 (SiS_P3c4, 0x16, data);
+
+	if (!(SiS_SR15[1][SiS_RAMType] & 0x10)) {
+		data &= 0x0F;
+	}
+	/* SR16 D7=1,D6=1 */
+	data |= 0xC0;
+	SiS_SetReg1 (SiS_P3c4, 0x16, data);
+
+	/* SR16 D7=1,D6=0,D5=1,D4=0 */
+	data &= 0x0F;
+	data |= 0x20;
+	SiS_SetReg1 (SiS_P3c4, 0x16, data);
+	if (!(SiS_SR15[1][SiS_RAMType] & 0x10)) {
+		data &= 0x0F;
+	}
+	/* SR16 D7=1 */
+	data |= 0x80;
+	SiS_SetReg1 (SiS_P3c4, 0x16, data);
+}
+
+void
+SiS_SetDRAMModeRegister (ULONG ROMAddr)
+{
+
+	if (SiS_Get310DRAMType (ROMAddr) < 2) {
+		SiS_SDR_MRS ();
+	} else {
+		/* SR16 <- 0F,CF,0F,8F */
+		SiS_DDR_MRS ();
+	}
+}
+
+void
+SiS_DisableRefresh (void)
+{
+	USHORT data;
+
+	data = SiS_GetReg1 (SiS_P3c4, 0x17);
+	data &= 0xF8;
+	SiS_SetReg1 (SiS_P3c4, 0x17, data);
+
+	data = SiS_GetReg1 (SiS_P3c4, 0x19);
+	data |= 0x03;
+	SiS_SetReg1 (SiS_P3c4, 0x19, data);
 
 }
 
+void
+SiS_EnableRefresh (ULONG ROMAddr)
+{
 
+	SiS_SetReg1 (SiS_P3c4, 0x17, SiS_SR15[2][SiS_RAMType]);	/* SR17 */
 
+	SiS_SetReg1 (SiS_P3c4, 0x19, SiS_SR15[4][SiS_RAMType]);	/* SR19 */
 
+}
+
+void
+SiS_DisableChannelInterleaving (int index, USHORT SiS_DDRDRAM_TYPE[][5])
+{
+	USHORT data;
+
+	data = SiS_GetReg1 (SiS_P3c4, 0x15);
+	data &= 0x1F;
+	switch (SiS_DDRDRAM_TYPE[index][3]) {
+	case 64:
+		data |= 0;
+		break;
+	case 32:
+		data |= 0x20;
+		break;
+	case 16:
+		data |= 0x40;
+		break;
+	case 4:
+		data |= 0x60;
+		break;
+	}
+	SiS_SetReg1 (SiS_P3c4, 0x15, data);
+
+}
+
+void
+SiS_SetDRAMSizingType (int index, USHORT DRAMTYPE_TABLE[][5])
+{
+	USHORT data;
+
+	data = DRAMTYPE_TABLE[index][4];
+	SiS_SetReg1 (SiS_P3c4, 0x13, data);
+
+	/* should delay 50 ns */
+
+}
+
+void
+SiS_CheckBusWidth_310 (ULONG ROMAddress, ULONG FBAddress)
+{
+	USHORT data;
+	PULONG volatile pVideoMemory;
+
+	pVideoMemory = (PULONG) FBAddress;
+	if (SiS_Get310DRAMType (ROMAddress) < 2) {
+
+		SiS_SetReg1 (SiS_P3c4, 0x13, 0x00);
+		SiS_SetReg1 (SiS_P3c4, 0x14, 0x12);
+		/* should delay */
+		SiS_SDR_MRS ();
+
+		SiS_ChannelAB = 0;
+		SiS_DataBusWidth = 128;
+		pVideoMemory[0] = 0x01234567L;
+		pVideoMemory[1] = 0x456789ABL;
+		pVideoMemory[2] = 0x89ABCDEFL;
+		pVideoMemory[3] = 0xCDEF0123L;
+		pVideoMemory[4] = 0x55555555L;
+		pVideoMemory[5] = 0x55555555L;
+		pVideoMemory[6] = 0xFFFFFFFFL;
+		pVideoMemory[7] = 0xFFFFFFFFL;
+		if ((pVideoMemory[3] != 0xCDEF0123L)
+		    || (pVideoMemory[2] != 0x89ABCDEFL)) {
+			/*ChannelA64Bit */
+			SiS_DataBusWidth = 64;
+			SiS_ChannelAB = 0;
+			data = SiS_GetReg1 (SiS_P3c4, 0x14);
+			SiS_SetReg1 (SiS_P3c4, 0x14, (USHORT) (data & 0xFD));
+		}
+
+		if ((pVideoMemory[1] != 0x456789ABL)
+		    || (pVideoMemory[0] != 0x01234567L)) {
+			/*ChannelB64Bit */
+			SiS_DataBusWidth = 64;
+			SiS_ChannelAB = 1;
+			data = SiS_GetReg1 (SiS_P3c4, 0x14);
+			SiS_SetReg1 (SiS_P3c4, 0x14,
+				     (USHORT) ((data & 0xFD) | 0x01));
+		}
+		return;
+
+	} else {
+		/* DDR Dual channel */
+		SiS_SetReg1 (SiS_P3c4, 0x13, 0x00);
+		SiS_SetReg1 (SiS_P3c4, 0x14, 0x02);	/* Channel A, 64bit */
+		/* should delay */
+		SiS_DDR_MRS ();
+
+		SiS_ChannelAB = 0;
+		SiS_DataBusWidth = 64;
+		pVideoMemory[0] = 0x01234567L;
+		pVideoMemory[1] = 0x456789ABL;
+		pVideoMemory[2] = 0x89ABCDEFL;
+		pVideoMemory[3] = 0xCDEF0123L;
+		pVideoMemory[4] = 0x55555555L;
+		pVideoMemory[5] = 0x55555555L;
+		pVideoMemory[6] = 0xAAAAAAAAL;
+		pVideoMemory[7] = 0xAAAAAAAAL;
+
+		if (pVideoMemory[1] == 0x456789ABL) {
+			if (pVideoMemory[0] == 0x01234567L) {
+				/* Channel A 64bit */
+				return;
+			}
+		} else {
+			if (pVideoMemory[0] == 0x01234567L) {
+				/* Channel A 32bit */
+				SiS_DataBusWidth = 32;
+				SiS_SetReg1 (SiS_P3c4, 0x14, 0x00);
+				return;
+			}
+
+		}
+
+		SiS_SetReg1 (SiS_P3c4, 0x14, 0x03);	/* Channel B, 64bit */
+		SiS_DDR_MRS ();
+
+		SiS_ChannelAB = 1;
+		SiS_DataBusWidth = 64;
+		pVideoMemory[0] = 0x01234567L;
+		pVideoMemory[1] = 0x456789ABL;
+		pVideoMemory[2] = 0x89ABCDEFL;
+		pVideoMemory[3] = 0xCDEF0123L;
+		pVideoMemory[4] = 0x55555555L;
+		pVideoMemory[5] = 0x55555555L;
+		pVideoMemory[6] = 0xAAAAAAAAL;
+		pVideoMemory[7] = 0xAAAAAAAAL;
+		if (pVideoMemory[1] == 0x456789ABL) {
+			/* Channel B 64 */
+			if (pVideoMemory[0] == 0x01234567L) {
+				/* Channel B 64bit */
+				return;
+			} else {
+				/* error */
+			}
+		} else {
+			if (pVideoMemory[0] == 0x01234567L) {
+				/* Channel B 32 */
+				SiS_DataBusWidth = 32;
+				SiS_SetReg1 (SiS_P3c4, 0x14, 0x01);
+			} else {
+				/* error */
+			}
+		}
+	}
+}
+
+int
+SiS_SetRank (int index, UCHAR RankNo, UCHAR SiS_ChannelAB,
+	     USHORT DRAMTYPE_TABLE[][5])
+{
+	USHORT data;
+	int RankSize;
+
+	if ((RankNo == 2) && (DRAMTYPE_TABLE[index][0] == 2))
+		return 0;
+
+	RankSize = DRAMTYPE_TABLE[index][3] / 2 * SiS_DataBusWidth / 32;
+
+	if (RankNo * RankSize <= 128) {
+		data = 0;
+		while ((RankSize >>= 1) > 0) {
+			data += 0x10;
+		}
+		data |= (RankNo - 1) << 2;
+		data |= (SiS_DataBusWidth / 64) & 2;
+		data |= SiS_ChannelAB;
+		SiS_SetReg1 (SiS_P3c4, 0x14, data);
+		/* should delay */
+		SiS_SDR_MRS ();
+		return 1;
+	} else
+		return 0;
+
+}
+
+int
+SiS_SetDDRChannel (int index, UCHAR ChannelNo, UCHAR SiS_ChannelAB,
+		   USHORT DRAMTYPE_TABLE[][5])
+{
+	USHORT data;
+	int RankSize;
+
+	RankSize = DRAMTYPE_TABLE[index][3] / 2 * SiS_DataBusWidth / 32;
+	/* RankSize = DRAMTYPE_TABLE[index][3]; */
+	if (ChannelNo * RankSize <= 128) {
+		data = 0;
+		while ((RankSize >>= 1) > 0) {
+			data += 0x10;
+		}
+		if (ChannelNo == 2)
+			data |= 0x0C;
+
+		data |= (SiS_DataBusWidth / 32) & 2;
+		data |= SiS_ChannelAB;
+		SiS_SetReg1 (SiS_P3c4, 0x14, data);
+		/* should delay */
+		SiS_DDR_MRS ();
+		return 1;
+	} else
+		return 0;
+
+}
+
+int
+SiS_CheckColumn (int index, USHORT DRAMTYPE_TABLE[][5], ULONG FBAddress)
+{
+	int i;
+	ULONG Increment, Position;
+
+	/*Increment = 1<<(DRAMTYPE_TABLE[index][2] + SiS_DataBusWidth / 64 + 1); */
+	Increment = 1 << (10 + SiS_DataBusWidth / 64);
+
+	for (i = 0, Position = 0; i < 2; i++) {
+		*((PULONG) (FBAddress + Position)) = Position;
+		Position += Increment;
+	}
+
+	for (i = 0, Position = 0; i < 2; i++) {
+/*    if (FBAddress[Position]!=Position) */
+		if ((*(PULONG) (FBAddress + Position)) != Position)
+			return 0;
+		Position += Increment;
+	}
+	return 1;
+}
+
+int
+SiS_CheckBanks (int index, USHORT DRAMTYPE_TABLE[][5], ULONG FBAddress)
+{
+	int i;
+	ULONG Increment, Position;
+	Increment = 1 << (DRAMTYPE_TABLE[index][2] + SiS_DataBusWidth / 64 + 2);
+
+	for (i = 0, Position = 0; i < 4; i++) {
+/*    FBAddress[Position]=Position; */
+		*((PULONG) (FBAddress + Position)) = Position;
+		Position += Increment;
+	}
+
+	for (i = 0, Position = 0; i < 4; i++) {
+/*    if (FBAddress[Position]!=Position) */
+		if ((*(PULONG) (FBAddress + Position)) != Position)
+			return 0;
+		Position += Increment;
+	}
+	return 1;
+}
+
+int
+SiS_CheckRank (int RankNo, int index, USHORT DRAMTYPE_TABLE[][5],
+	       ULONG FBAddress)
+{
+	int i;
+	ULONG Increment, Position;
+	Increment = 1 << (DRAMTYPE_TABLE[index][2] + DRAMTYPE_TABLE[index][1] +
+			  DRAMTYPE_TABLE[index][0] + SiS_DataBusWidth / 64 +
+			  RankNo);
+
+	for (i = 0, Position = 0; i < 2; i++) {
+/*    FBAddress[Position]=Position; */
+		*((PULONG) (FBAddress + Position)) = Position;
+		/* *((PULONG)(FBAddress))=Position; */
+		Position += Increment;
+	}
+
+	for (i = 0, Position = 0; i < 2; i++) {
+/*    if (FBAddress[Position]!=Position) */
+		if ((*(PULONG) (FBAddress + Position)) != Position)
+			/*if ( (*(PULONG) (FBAddress )) !=Position) */
+			return 0;
+		Position += Increment;
+	}
+	return 1;
+
+}
+
+int
+SiS_CheckDDRRank (int RankNo, int index, USHORT DRAMTYPE_TABLE[][5],
+		  ULONG FBAddress)
+{
+	ULONG Increment, Position;
+	USHORT data;
+
+	Increment = 1 << (DRAMTYPE_TABLE[index][2] + DRAMTYPE_TABLE[index][1] +
+			  DRAMTYPE_TABLE[index][0] + SiS_DataBusWidth / 64 +
+			  RankNo);
+
+	Increment += Increment / 2;
+
+	Position = 0;
+	*((PULONG) (FBAddress + Position + 0)) = 0x01234567;
+	*((PULONG) (FBAddress + Position + 1)) = 0x456789AB;
+	*((PULONG) (FBAddress + Position + 2)) = 0x55555555;
+	*((PULONG) (FBAddress + Position + 3)) = 0x55555555;
+	*((PULONG) (FBAddress + Position + 4)) = 0xAAAAAAAA;
+	*((PULONG) (FBAddress + Position + 5)) = 0xAAAAAAAA;
+
+	if ((*(PULONG) (FBAddress + 1)) == 0x456789AB)
+		return 1;
+
+	if ((*(PULONG) (FBAddress + 0)) == 0x01234567)
+		return 0;
+
+	data = SiS_GetReg1 (SiS_P3c4, 0x14);
+	data &= 0xF3;
+	data |= 0x08;
+	SiS_SetReg1 (SiS_P3c4, 0x14, data);
+	data = SiS_GetReg1 (SiS_P3c4, 0x15);
+	data += 0x20;
+	SiS_SetReg1 (SiS_P3c4, 0x15, data);
+
+	return 1;
+
+}
+
+int
+SiS_CheckRanks (int RankNo, int index, USHORT DRAMTYPE_TABLE[][5],
+		ULONG FBAddress)
+{
+	int r;
+
+	for (r = RankNo; r >= 1; r--) {
+		if (!SiS_CheckRank (r, index, DRAMTYPE_TABLE, FBAddress))
+			return 0;
+	}
+	if (!SiS_CheckBanks (index, DRAMTYPE_TABLE, FBAddress))
+		return 0;
+
+	if (!SiS_CheckColumn (index, DRAMTYPE_TABLE, FBAddress))
+		return 0;
+	return 1;
+
+}
+
+int
+SiS_CheckDDRRanks (int RankNo, int index, USHORT DRAMTYPE_TABLE[][5],
+		   ULONG FBAddress)
+{
+	int r;
+
+	for (r = RankNo; r >= 1; r--) {
+		if (!SiS_CheckDDRRank (r, index, DRAMTYPE_TABLE, FBAddress))
+			return 0;
+	}
+	if (!SiS_CheckBanks (index, DRAMTYPE_TABLE, FBAddress))
+		return 0;
+
+	if (!SiS_CheckColumn (index, DRAMTYPE_TABLE, FBAddress))
+		return 0;
+	return 1;
+
+}
+
+int
+SiS_SDRSizing (ULONG FBAddress)
+{
+	int i;
+	UCHAR j;
+
+	for (i = 0; i < 13; i++) {
+		SiS_SetDRAMSizingType (i, SiS_SDRDRAM_TYPE);
+		for (j = 2; j > 0; j--) {
+
+			if (!SiS_SetRank
+			    (i, (UCHAR) j, SiS_ChannelAB,
+			     SiS_SDRDRAM_TYPE)) continue;
+			else {
+				if (SiS_CheckRanks
+				    (j, i, SiS_SDRDRAM_TYPE,
+				     FBAddress)) return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+int
+SiS_DDRSizing (ULONG FBAddress)
+{
+
+	int i;
+	UCHAR j;
+
+	for (i = 0; i < 4; i++) {
+		SiS_SetDRAMSizingType (i, SiS_DDRDRAM_TYPE);
+		SiS_DisableChannelInterleaving (i, SiS_DDRDRAM_TYPE);
+		for (j = 2; j > 0; j--) {
+			SiS_SetDDRChannel (i, j, SiS_ChannelAB,
+					   SiS_DDRDRAM_TYPE);
+			if (!SiS_SetRank
+			    (i, (UCHAR) j, SiS_ChannelAB,
+			     SiS_DDRDRAM_TYPE)) continue;
+			else {
+				if (SiS_CheckDDRRanks
+				    (j, i, SiS_DDRDRAM_TYPE,
+				     FBAddress)) return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+/*
+
+ check if read cache pointer is correct
+
+*/
+void
+SiS_VerifyMclk (ULONG FBAddr)
+{
+	PUCHAR pVideoMemory = (PUCHAR) FBAddr;
+	UCHAR i, j;
+	USHORT Temp, SR21;
+
+	pVideoMemory[0] = 0xaa;	/* alan */
+	pVideoMemory[16] = 0x55;	/* note: PCI read cache is off */
+
+	if ((pVideoMemory[0] != 0xaa) || (pVideoMemory[16] != 0x55)) {
+		for (i = 0, j = 16; i < 2; i++, j += 16) {
+			SR21 = SiS_GetReg1 (SiS_P3c4, 0x21);
+			Temp = SR21 & 0xFB;	/* disable PCI post write buffer empty gating */
+			SiS_SetReg1 (SiS_P3c4, 0x21, Temp);
+
+			Temp = SiS_GetReg1 (SiS_P3c4, 0x3C);
+			Temp = Temp | 0x01;	/*MCLK reset */
+			SiS_SetReg1 (SiS_P3c4, 0x3C, Temp);
+			Temp = SiS_GetReg1 (SiS_P3c4, 0x3C);
+			Temp = Temp & 0xFE;	/* MCLK normal operation */
+			SiS_SetReg1 (SiS_P3c4, 0x3C, Temp);
+			SiS_SetReg1 (SiS_P3c4, 0x21, SR21);
+
+			pVideoMemory[16 + j] = j;
+			if (pVideoMemory[16 + j] == j) {
+				pVideoMemory[j] = j;
+				break;
+			}
+		}
+	}
+
+}
+
+int
+Is315E (void)
+{
+	USHORT data;
+
+	data = SiS_GetReg1 (SiS_P3d4, 0x5F);
+	if (data & 0x10)
+		return 1;
+	else
+		return 0;
+}
+
+void
+SiS_SetDRAMSize_310 (PSIS_HW_DEVICE_INFO HwDeviceExtension)
+{
+	ULONG ROMAddr = (ULONG) HwDeviceExtension->pjVirtualRomBase;
+	ULONG FBAddr = (ULONG) HwDeviceExtension->pjVideoMemoryAddress;
+	/*USHORT  BaseAddr = (USHORT)HwDeviceExtension->ulIOAddress; */
+	USHORT data;
+
+#ifdef SIS301
+	/*SiS_SetReg1(SiS_P3d4,0x30,0x40);   */
+#endif
+#ifdef SIS302
+	SiS_SetReg1 (SiS_P3d4, 0x30, 0x4D);	/* alan,should change value */
+	SiS_SetReg1 (SiS_P3d4, 0x31, 0xc0);	/* alan,should change value */
+	SiS_SetReg1 (SiS_P3d4, 0x34, 0x3F);	/* alan,should change value */
+#endif
+
+	SiSSetMode (HwDeviceExtension, 0x2e);
+
+	data = SiS_GetReg1 (SiS_P3c4, 0x21);
+	SiS_SetReg1 (SiS_P3c4, 0x21, (USHORT) (data & 0xDF));	/* disable read cache */
+
+	data = SiS_GetReg1 (SiS_P3c4, 0x1);
+	data = data | 0x20;
+	SiS_SetReg1 (SiS_P3c4, 0x01, data);	/* Turn OFF Display */
+
+	data = SiS_GetReg1 (SiS_P3c4, 0x16);
+	SiS_SetReg1 (SiS_P3c4, 0x16, (USHORT) (data | 0x0F));	/* assume lowest speed DRAM */
+
+	SiS_SetDRAMModeRegister (ROMAddr);
+	SiS_DisableRefresh ();
+	SiS_CheckBusWidth_310 (ROMAddr, FBAddr);
+
+	SiS_VerifyMclk (FBAddr);	/* alan 2000/7/3 */
+
+	if (SiS_Get310DRAMType (ROMAddr) < 2) {
+		SiS_SDRSizing (FBAddr);
+	} else {
+		SiS_DDRSizing (FBAddr);
+	}
+
+	if (Is315E ()) {
+		data = SiS_GetReg1 (SiS_P3c4, 0x14);
+		if ((data & 0x0C) == 0x0C) {	/* dual channel */
+			if ((data & 0xF0) > 0x40)
+				data = (data & 0x0F) | 0x40;
+		} else {	/* single channel */
+
+			if ((data & 0xF0) > 0x50)
+				data = (data & 0x0F) | 0x50;
+		}
+
+	}
+
+	SiS_SetReg1 (SiS_P3c4, 0x16, SiS_SR15[1][SiS_RAMType]);	/* restore SR16 */
+
+	SiS_EnableRefresh (ROMAddr);
+	data = SiS_GetReg1 (SiS_P3c4, 0x21);
+	SiS_SetReg1 (SiS_P3c4, 0x21, (USHORT) (data | 0x20));	/* enable read cache */
+
+}
+#endif
+
+void
+SiS_SetMemoryClock (ULONG ROMAddr)
+{
+	SiS_SetReg1 (SiS_P3c4, 0x28, SiS_MCLKData[SiS_RAMType].SR28);
+	SiS_SetReg1 (SiS_P3c4, 0x29, SiS_MCLKData[SiS_RAMType].SR29);
+	SiS_SetReg1 (SiS_P3c4, 0x2A, SiS_MCLKData[SiS_RAMType].SR2A);
+	SiS_SetReg1 (SiS_P3c4, 0x2E, SiS_ECLKData[SiS_RAMType].SR2E);
+	SiS_SetReg1 (SiS_P3c4, 0x2F, SiS_ECLKData[SiS_RAMType].SR2F);
+	SiS_SetReg1 (SiS_P3c4, 0x30, SiS_ECLKData[SiS_RAMType].SR30);
+
+#ifdef CONFIG_FB_SIS_315
+	if (Is315E ()) {
+		SiS_SetReg1 (SiS_P3c4, 0x28, 0x3B);	/* 143 */
+		SiS_SetReg1 (SiS_P3c4, 0x29, 0x22);
+		SiS_SetReg1 (SiS_P3c4, 0x2E, 0x3B);	/* 143 */
+		SiS_SetReg1 (SiS_P3c4, 0x2F, 0x22);
+	}
+#endif
+
+}
+
+/*
+=========================================
+ ======== SiS SetMode Function  ==========
+=========================================
+*/
+BOOLEAN
+SiSSetMode (PSIS_HW_DEVICE_INFO HwDeviceExtension, USHORT ModeNo)
+{
+	ULONG temp;
+	USHORT ModeIdIndex, KeepLockReg;
+	ULONG ROMAddr = (ULONG) HwDeviceExtension->pjVirtualRomBase;
+	/*ULONG   FBAddr   = (ULONG)HwDeviceExtension->pjVideoMemoryAddress; */
+	USHORT BaseAddr = (USHORT) HwDeviceExtension->ulIOAddress;
+
+#ifdef CONFIG_FB_SIS_315
+	if ((HwDeviceExtension->jChipType == SIS_315H) ||	/* 05/02/01 ynlai for sis550 */
+	    (HwDeviceExtension->jChipType == SIS_315PRO) ||
+	    (HwDeviceExtension->jChipType == SIS_550) ||
+	    (HwDeviceExtension->jChipType == SIS_640) ||	/* 08/20/01 chiawen for 640/740 */
+	    (HwDeviceExtension->jChipType == SIS_740))	/* 09/03/01 chiawen for 650 */
+		InitTo310Pointer ();
+#endif
+
+#ifdef CONFIG_FB_SIS_300
+	if ((HwDeviceExtension->jChipType == SIS_540) ||
+	    (HwDeviceExtension->jChipType == SIS_630) ||
+	    (HwDeviceExtension->jChipType == SIS_730) ||
+	    (HwDeviceExtension->jChipType == SIS_300))
+		InitTo300Pointer ();
+#endif
+
+	SiS_P3c4 = BaseAddr + 0x14;
+	SiS_P3d4 = BaseAddr + 0x24;
+	SiS_P3c0 = BaseAddr + 0x10;
+	SiS_P3ce = BaseAddr + 0x1e;
+	SiS_P3c2 = BaseAddr + 0x12;
+	SiS_P3ca = BaseAddr + 0x1a;
+	SiS_P3c6 = BaseAddr + 0x16;
+	SiS_P3c7 = BaseAddr + 0x17;
+	SiS_P3c8 = BaseAddr + 0x18;
+	SiS_P3c9 = BaseAddr + 0x19;
+	SiS_P3da = BaseAddr + 0x2A;
+	SiS_Part1Port = BaseAddr + SIS_CRT2_PORT_04;
+	SiS_Part2Port = BaseAddr + SIS_CRT2_PORT_10;
+	SiS_Part3Port = BaseAddr + SIS_CRT2_PORT_12;
+	SiS_Part4Port = BaseAddr + SIS_CRT2_PORT_14;
+	SiS_Part5Port = BaseAddr + SIS_CRT2_PORT_14 + 2;
+
+	SiS_IF_DEF_LVDS = 0;
+	SiS_IF_DEF_CH7005 = 0;
+	SiS_IF_DEF_HiVision = 0;
+	SiS_IF_DEF_DSTN = 0;	/*for 550 dstn */
+	if ((HwDeviceExtension->jChipType == SIS_540) ||
+	    (HwDeviceExtension->jChipType == SIS_630) ||
+	    (HwDeviceExtension->jChipType == SIS_730) ||
+	    (HwDeviceExtension->jChipType == SIS_550) ||
+	    (HwDeviceExtension->jChipType == SIS_640) ||	/* 08/20/01 chiawen for 640/740 */
+	    (HwDeviceExtension->jChipType == SIS_740)) {	/* 09/03/01 chiawen for 650 */
+		temp = SiS_GetReg1 (SiS_P3d4, 0x37);
+		temp = (temp & 0x0E) >> 1;
+		if ((temp == 0) || (temp == 1)) {	/* for 301 */
+			SiS_IF_DEF_LVDS = 0;
+			SiS_IF_DEF_CH7005 = 0;
+			SiS_IF_DEF_TRUMPION = 0;
+		}
+		if ((temp >= 2) && (temp <= 5)) {
+			SiS_IF_DEF_LVDS = 1;
+		}
+		if (temp == 3)
+			SiS_IF_DEF_TRUMPION = 1;
+		if ((temp == 4) || (temp == 5))
+			SiS_IF_DEF_CH7005 = 1;
+	} else {
+		SiS_IF_DEF_LVDS = 0;
+		SiS_IF_DEF_TRUMPION = 0;
+		SiS_IF_DEF_CH7005 = 0;
+	}
+
+	if (ModeNo & 0x80) {
+		ModeNo = ModeNo & 0x7F;
+		flag_clearbuffer = 0;
+	} else {
+		flag_clearbuffer = 1;
+	}
+
+	SiS_PresetScratchregister (SiS_P3d4, HwDeviceExtension);	/*add for CRT2  */
+	KeepLockReg = SiS_GetReg1 (SiS_P3c4, 0x05);
+	SiS_SetReg1 (SiS_P3c4, 0x05, 0x86);	/* 1.Openkey */
+	temp = SiS_SearchModeID (ROMAddr, ModeNo, &ModeIdIndex);	/* 2.Get ModeID Table  */
+	if (temp == 0)
+		return (0);
+	/*301b */
+	SiS_GetVBType (BaseAddr);
+	/*end 301b */
+	SiS_GetVBInfo301 (BaseAddr, ROMAddr, ModeNo, ModeIdIndex, HwDeviceExtension);	/*add for CRT2 */
+	SiS_GetLCDResInfo301 (ROMAddr, SiS_P3d4, ModeNo, ModeIdIndex);	/*add for CRT2 */
+
+	temp = SiS_CheckMemorySize (ROMAddr, HwDeviceExtension, ModeNo, ModeIdIndex);	/*3.Check memory size */
+	if (temp == 0)
+		return (0);
+	if (SiS_VBInfo & (SetSimuScanMode | SetCRT2ToLCDA)) {	/*301b */
+		SiS_SetCRT1Group (ROMAddr, HwDeviceExtension, ModeNo,
+				  ModeIdIndex);
+	} else {
+		if (!(SiS_VBInfo & SwitchToCRT2)) {
+			SiS_SetCRT1Group (ROMAddr, HwDeviceExtension, ModeNo,
+					  ModeIdIndex);
+		}
+	}
+
+	if (SiS_VBInfo & (SetSimuScanMode | SwitchToCRT2 | SetCRT2ToLCDA)) {	/*301b */
+		switch (HwDeviceExtension->ujVBChipID) {
+/*karl*/
+		case VB_CHIP_301:
+		case VB_CHIP_301B:
+			SiS_SetCRT2Group301 (BaseAddr, ROMAddr, ModeNo, HwDeviceExtension);	/*add for CRT2 */
+			break;
+		case VB_CHIP_302:
+			SiS_SetCRT2Group301 (BaseAddr, ROMAddr, ModeNo,
+					     HwDeviceExtension);
+			break;
+		case VB_CHIP_303:
+/*        SetCRT2Group302(BaseAddr,ROMAddr,ModeNo, HwDeviceExtension);                       add for CRT2   */
+			break;
+		case VB_CHIP_UNKNOWN:	/*add for lvds ch7005 */
+			temp = SiS_GetReg1 (SiS_P3d4, 0x37);
+			if (temp &
+			    (ExtChipLVDS | ExtChipTrumpion | ExtChipCH7005)) {
+				SiS_SetCRT2Group301 (BaseAddr, ROMAddr, ModeNo,
+						     HwDeviceExtension);
+			}
+			break;
+		}
+	}
+	if (KeepLockReg == 0xA1)
+		SiS_SetReg1 (SiS_P3c4, 0x05, 0x86);	/* 05/02/01 ynlai */
+	else
+		SiS_SetReg1 (SiS_P3c4, 0x05, 0x00);
+	return TRUE;
+}
+
+void
+SiS_SetCRT1Group (ULONG ROMAddr, PSIS_HW_DEVICE_INFO HwDeviceExtension,
+		  USHORT ModeNo, USHORT ModeIdIndex)
+{
+	USHORT StandTableIndex, RefreshRateTableIndex;
+	USHORT temp;
+
+	/*SiS_SetReg1(SiS_P3d4,0x34,ModeNo); */
+	SiS_CRT1Mode = ModeNo;
+	/* set CR34->CRT1 ModeNofor CRT2 FIFO */
+	StandTableIndex = SiS_GetModePtr (ROMAddr, ModeNo, ModeIdIndex);	/* 4.GetModePtr  */
+	SiS_SetSeqRegs (ROMAddr, StandTableIndex);	/* 5.SetSeqRegs  */
+	SiS_SetMiscRegs (ROMAddr, StandTableIndex);	/* 6.SetMiscRegs */
+	SiS_SetCRTCRegs (ROMAddr, HwDeviceExtension, StandTableIndex);	/* 7.SetCRTCRegs */
+	SiS_SetATTRegs (ROMAddr, StandTableIndex);	/* 8.SetATTRegs  */
+	SiS_SetGRCRegs (ROMAddr, StandTableIndex);	/* 9.SetGRCRegs  */
+	SiS_ClearExt1Regs ();	/* 10.Clear Ext1Regs */
+	temp = ~ProgrammingCRT2;	/*       11.GetRatePtr  */
+	SiS_SetFlag = SiS_SetFlag & temp;
+	SiS_SelectCRT2Rate = 0;
+	/*301b */
+	if ((SiS_VBType & VB_SIS301B) || (SiS_VBType & VB_SIS302B)) {
+		if (SiS_VBInfo & SetCRT2ToLCDA) {
+			SiS_SetFlag = SiS_SetFlag | ProgrammingCRT2;
+			/*   SiS_SelectCRT2Rate=4; */
+		}
+	}
+	/*end 301b */
+
+	RefreshRateTableIndex = SiS_GetRatePtrCRT2 (ROMAddr, ModeNo, ModeIdIndex);	/* 11.GetRatePtr */
+
+	/*301b */
+	if ((SiS_VBType & VB_SIS301B) || (SiS_VBType & VB_SIS302B)) {
+		if (!(SiS_VBInfo & SetCRT2ToLCDA)) {
+			SiS_SetFlag = SiS_SetFlag & (~ProgrammingCRT2);
+		}
+	}
+	/*end 301b */
+
+	if (RefreshRateTableIndex != 0xFFFF) {
+		SiS_SetSync (ROMAddr, RefreshRateTableIndex);	/* 12.SetSync */
+		SiS_SetCRT1CRTC (ROMAddr, ModeNo, ModeIdIndex, RefreshRateTableIndex);	/* 13.SetCRT1CRTC  */
+		SiS_SetCRT1Offset (ROMAddr, ModeNo, ModeIdIndex,
+				   RefreshRateTableIndex, HwDeviceExtension);	/* 14.SetCRT1Offset */
+		SiS_SetCRT1VCLK (ROMAddr, ModeNo, ModeIdIndex,
+				 HwDeviceExtension, RefreshRateTableIndex);	/* 15.SetCRT1VCLK  */
+	}
+#ifdef CONFIG_FB_SIS_300
+	if ((HwDeviceExtension->jChipType == SIS_630) ||
+	    (HwDeviceExtension->jChipType == SIS_540)) {
+		SiS_SetCRT1FIFO2 (ROMAddr, ModeNo, HwDeviceExtension,
+				  RefreshRateTableIndex);
+	}
+#endif
+#ifdef CONFIG_FB_SIS_315
+	if (HwDeviceExtension->jChipType >= SIS_315H) {
+		SiS_SetCRT1FIFO (ROMAddr, ModeNo, HwDeviceExtension);
+	}
+#endif
+	SiS_SetCRT1ModeRegs (ROMAddr, HwDeviceExtension, ModeNo, ModeIdIndex,
+			     RefreshRateTableIndex);
+	SiS_SetVCLKState (ROMAddr, HwDeviceExtension, ModeNo,
+			  RefreshRateTableIndex);
+#ifdef CONFIG_FB_SIS_315
+	if (HwDeviceExtension->jChipType > SIS_315H)
+		SiS_SetInterlace (ROMAddr, ModeNo, RefreshRateTableIndex);
+#endif
+	SiS_LoadDAC (ROMAddr, ModeNo, ModeIdIndex);
+	if (flag_clearbuffer)
+		SiS_ClearBuffer (HwDeviceExtension, ModeNo);
+
+	if (!(SiS_VBInfo & (SetSimuScanMode | SwitchToCRT2 | SetCRT2ToLCDA))) {	/*301b */
+		SiS_LongWait ();
+		SiS_DisplayOn ();
+	}
+}
+
+void
+SiS_GetVBType (USHORT BaseAddr)
+{
+	USHORT flag;
+
+	flag = SiS_GetReg1 (SiS_Part4Port, 0x00);
+	if (flag >= 2)
+		SiS_VBType = VB_SIS302B;
+	else {
+		flag = SiS_GetReg1 (SiS_Part4Port, 0x01);
+		if (flag >= 0xB0)
+			SiS_VBType = VB_SIS301B;
+		else
+			SiS_VBType = VB_SIS301;
+
+		flag = SiS_GetReg1 (SiS_Part4Port, 0x23);	/*301dlvds */
+		if (!(flag & 0x02))
+			SiS_VBType = SiS_VBType | VB_NoLCD;
+	}
+
+}
+
+/* win2000 MM adapter not support standard mode  */
+BOOLEAN
+SiS_SearchModeID (ULONG ROMAddr, USHORT ModeNo, USHORT * ModeIdIndex)
+{
+	PUCHAR VGA_INFO = "\0x11";
+
+	if (ModeNo <= 5)
+		ModeNo |= 1;
+	if (ModeNo <= 0x13) {
+		/* for (*ModeIdIndex=0;*ModeIdIndex<sizeof(SiS_SModeIDTable)/sizeof(SiS_StStruct);(*ModeIdIndex)++) */
+		for (*ModeIdIndex = 0;; (*ModeIdIndex)++) {
+			if (SiS_SModeIDTable[*ModeIdIndex].St_ModeID == ModeNo)
+				break;
+			if (SiS_SModeIDTable[*ModeIdIndex].St_ModeID == 0xFF)
+				return FALSE;
+		}
+
+#ifdef TC
+		VGA_INFO = (PUCHAR) MK_FP (0, 0x489);
+#endif
+		if (ModeNo == 0x07) {
+			if ((*VGA_INFO & 0x10) != 0)
+				(*ModeIdIndex)++;	/* 400 lines */
+			/* else 350 lines */
+		}
+		if (ModeNo <= 3) {
+			if ((*VGA_INFO & 0x80) == 0) {
+				(*ModeIdIndex)++;
+				if ((*VGA_INFO & 0x10) != 0)
+					(*ModeIdIndex)++;;	/* 400 lines  */
+				/* else 350 lines  */
+			}
+			/* else 200 lines  */
+		}
+	} else {
+		/* for (*ModeIdIndex=0;*ModeIdIndex<sizeof(SiS_EModeIDTable)/sizeof(SiS_ExtStruct);(*ModeIdIndex)++) */
+		for (*ModeIdIndex = 0;; (*ModeIdIndex)++) {
+			if (SiS_EModeIDTable[*ModeIdIndex].Ext_ModeID == ModeNo)
+				break;
+			if (SiS_EModeIDTable[*ModeIdIndex].Ext_ModeID == 0xFF)
+				return FALSE;
+		}
+	}
+	return TRUE;
+}
+
+/*add for 300 oem util for search VBModeID*/
+BOOLEAN
+SiS_SearchVBModeID (ULONG ROMAddr, USHORT ModeNo)
+{
+	USHORT ModeIdIndex;
+
+	// PUCHAR VGA_INFO;
+
+	if (ModeNo <= 5)
+		ModeNo |= 1;
+	/* for (ModeIdIndex=0;ModeIdIndex<sizeof(SiS_SModeIDTable)/sizeof(SiS_StStruct);(*ModeIdIndex)++) */
+	for (ModeIdIndex = 0;; (ModeIdIndex)++) {
+		if (SiS_VBModeIDTable[ModeIdIndex].ModeID == ModeNo)
+			break;
+		if (SiS_VBModeIDTable[ModeIdIndex].ModeID == 0xFF)
+			return FALSE;
+	}
+#ifdef TC
+	VGA_INFO = (PUCHAR) MK_FP (0, 0x489);
+	if (ModeNo == 0x07) {
+		if ((*VGA_INFO & 0x10) != 0)
+			(ModeIdIndex)++;	/* 400 lines */
+		/* else 350 lines */
+	}
+	if (ModeNo <= 3) {
+		if ((*VGA_INFO & 0x80) == 0) {
+			(ModeIdIndex)++;
+			if ((*VGA_INFO & 0x10) != 0)
+				(ModeIdIndex)++;;	/* 400 lines  */
+			/* else 350 lines  */
+		}
+		/* else 200 lines  */
+	}
+#endif
+	return ((BOOLEAN) ModeIdIndex);
+}
+
+/*end*/
+
+/* win2000 MM adapter not support standard mode!  */
+
+BOOLEAN
+SiS_CheckMemorySize (ULONG ROMAddr, PSIS_HW_DEVICE_INFO HwDeviceExtension,
+		     USHORT ModeNo, USHORT ModeIdIndex)
+{
+	USHORT memorysize;
+	USHORT modeflag;
+	USHORT temp;
+
+	if (ModeNo <= 0x13) {
+		modeflag = SiS_SModeIDTable[ModeIdIndex].St_ModeFlag;
+	} else {
+		modeflag = SiS_EModeIDTable[ModeIdIndex].Ext_ModeFlag;
+	}
+
+/*  ModeType=modeflag&ModeInfoFlag;                           Get mode type  */
+
+	memorysize = modeflag & MemoryInfoFlag;
+	memorysize = memorysize > MemorySizeShift;
+	memorysize++;		/* Get memory size */
+
+	temp = SiS_GetReg1 (SiS_P3c4, 0x14);	/* Get DRAM Size    */
+	if ((HwDeviceExtension->jChipType == SIS_315H) ||
+	    (HwDeviceExtension->jChipType == SIS_315PRO)) {
+		temp = 1 << ((temp & 0x0F0) >> 4);
+		if ((temp & 0x0c) == 0x08) {	/* DDR asymetric */
+			temp += temp / 2;
+		} else {
+			if ((temp & 0x0c) != 0) {
+				temp <<= 1;
+			}
+		}
+	} else {		/* 300, 540 , 630 */
+
+		temp = temp & 0x3F;
+		temp++;
+		/*  temp=1 << ((temp&0x0F0)>>4); */
+	}
+
+	if ((HwDeviceExtension->jChipType == SIS_550) ||	/* 05/02/01 ynlai for sis550 */
+	    (HwDeviceExtension->jChipType == SIS_640) ||	/* 08/20/01 chiawen for 640/740 */
+	    (HwDeviceExtension->jChipType == SIS_740)) {	/* 09/03/01 chiawen for 650 */
+		return (TRUE);
+	}
+
+	if (temp < memorysize)
+		return (FALSE);
+	else
+		return (TRUE);
+}
+
+UCHAR
+SiS_GetModePtr (ULONG ROMAddr, USHORT ModeNo, USHORT ModeIdIndex)
+{
+	UCHAR index;
+
+	if (ModeNo <= 0x13) {
+		index = SiS_SModeIDTable[ModeIdIndex].St_StTableIndex;
+	} else {
+		if (SiS_ModeType <= 0x02)
+			index = 0x1B;	/* 02 -> ModeEGA  */
+		else
+			index = 0x0F;
+	}
+
+	return index;		/* Get SiS_StandTable index  */
+}
+
+void
+SiS_SetSeqRegs (ULONG ROMAddr, USHORT StandTableIndex)
+{
+	UCHAR SRdata;
+	USHORT i;
+
+	SiS_SetReg1 (SiS_P3c4, 0x00, 0x03);	/* Set SR0  */
+	SRdata = SiS_StandTable[StandTableIndex].SR[0];
+	/*301b */
+	if ((SiS_VBType & VB_SIS301B) || (SiS_VBType & VB_SIS302B)) {
+		if (SiS_VBInfo & SetCRT2ToLCDA) {
+			SRdata = SRdata | 0x01;
+		}
+	}
+
+	/*end 301b */
+
+	if (SiS_IF_DEF_LVDS == 1) {
+		if (SiS_IF_DEF_CH7005 == 1) {
+			if (SiS_VBInfo & SetCRT2ToTV) {
+				if (SiS_VBInfo & SetInSlaveMode) {
+					SRdata = SRdata | 0x01;	/* 8 dot clock  */
+				}
+			}
+		}
+		if (SiS_VBInfo & SetCRT2ToLCD) {
+			if (SiS_VBInfo & SetInSlaveMode) {
+				SRdata = SRdata | 0x01;	/* 8 dot clock  */
+			}
+		}
+	}
+
+	SRdata = SRdata | 0x20;	/* screen off  */
+	SiS_SetReg1 (SiS_P3c4, 0x01, SRdata);	/* Set SR1 */
+	for (i = 02; i <= 04; i++) {
+		SRdata = SiS_StandTable[StandTableIndex].SR[i - 1];	/* Get SR2,3,4 from file */
+		SiS_SetReg1 (SiS_P3c4, i, SRdata);	/* Set SR2 3 4 */
+	}
+}
+
+void
+SiS_SetMiscRegs (ULONG ROMAddr, USHORT StandTableIndex)
+{
+	UCHAR Miscdata;
+
+	Miscdata = SiS_StandTable[StandTableIndex].MISC;	/* Get Misc from file */
+	/*301b */
+	if ((SiS_VBType & VB_SIS301B) || (SiS_VBType & VB_SIS302B)) {
+		if (SiS_VBInfo & SetCRT2ToLCDA) {
+			Miscdata = Miscdata | 0x0C;
+		}
+	}
+	/*end 301b */
+	SiS_SetReg3 (SiS_P3c2, Miscdata);	/* Set Misc(3c2) */
+}
+
+void
+SiS_SetCRTCRegs (ULONG ROMAddr, PSIS_HW_DEVICE_INFO HwDeviceExtension,
+		 USHORT StandTableIndex)
+{
+	UCHAR CRTCdata;
+	USHORT i;
+
+	CRTCdata = (UCHAR) SiS_GetReg1 (SiS_P3d4, 0x11);
+	CRTCdata = CRTCdata & 0x7f;
+	SiS_SetReg1 (SiS_P3d4, 0x11, CRTCdata);	/* Unlock CRTC */
+
+	for (i = 0; i <= 0x18; i++) {
+		CRTCdata = SiS_StandTable[StandTableIndex].CRTC[i];	/* Get CRTC from file */
+		SiS_SetReg1 (SiS_P3d4, i, CRTCdata);	/* Set CRTC(3d4) */
+	}
+	if ((HwDeviceExtension->jChipType == SIS_630) &&
+	    (HwDeviceExtension->jChipRevision == 0x30)) {	/* for 630S0 */
+		if (SiS_VBInfo & SetInSlaveMode) {
+			if (SiS_VBInfo & (SetCRT2ToLCD | SetCRT2ToTV)) {
+				SiS_SetReg1 (SiS_P3d4, 0x18, 0xFE);
+			}
+		}
+	}
+}
+
+void
+SiS_SetATTRegs (ULONG ROMAddr, USHORT StandTableIndex)
+{
+	UCHAR ARdata;
+	USHORT i;
+
+	for (i = 0; i <= 0x13; i++) {
+		ARdata = SiS_StandTable[StandTableIndex].ATTR[i];	/* Get AR for file  */
+		/*301b */
+		if ((SiS_VBType & VB_SIS301B) || (SiS_VBType & VB_SIS302B)) {
+			if (SiS_VBInfo & SetCRT2ToLCDA) {
+				if (i == 0x13) {
+					ARdata = 0;
+				}
+			}
+		}
+		/*end 301b */
+		if (SiS_IF_DEF_LVDS == 1) {	/*for LVDS  */
+			if (SiS_IF_DEF_CH7005 == 1) {
+				if (SiS_VBInfo & SetCRT2ToTV) {
+					if (SiS_VBInfo & SetInSlaveMode) {
+						if (i == 0x13) {
+							ARdata = 0;
+						}
+					}
+				}
+			}
+			if (SiS_VBInfo & SetCRT2ToLCD) {
+				if (SiS_VBInfo & SetInSlaveMode) {
+					if (SiS_LCDInfo & LCDNonExpanding) {
+						if (i == 0x13) {
+							ARdata = 0;
+						}
+					}
+				}
+			}
+		}
+		SiS_GetReg2 (SiS_P3da);	/* reset 3da  */
+		SiS_SetReg3 (SiS_P3c0, i);	/* set index  */
+		SiS_SetReg3 (SiS_P3c0, ARdata);	/* set data   */
+	}
+	SiS_GetReg2 (SiS_P3da);	/* reset 3da  */
+	SiS_SetReg3 (SiS_P3c0, 0x14);	/* set index  */
+	SiS_SetReg3 (SiS_P3c0, 0x00);	/* set data   */
+
+	SiS_GetReg2 (SiS_P3da);	/* Enable Attribute  */
+	SiS_SetReg3 (SiS_P3c0, 0x20);
+}
+
+void
+SiS_SetGRCRegs (ULONG ROMAddr, USHORT StandTableIndex)
+{
+	UCHAR GRdata;
+	USHORT i;
+
+	for (i = 0; i <= 0x08; i++) {
+		GRdata = SiS_StandTable[StandTableIndex].GRC[i];	/* Get GR from file */
+		SiS_SetReg1 (SiS_P3ce, i, GRdata);	/* Set GR(3ce) */
+	}
+
+	if (SiS_ModeType > ModeVGA) {
+		GRdata = (UCHAR) SiS_GetReg1 (SiS_P3ce, 0x05);
+		GRdata = GRdata & 0xBF;	/* 256 color disable */
+		SiS_SetReg1 (SiS_P3ce, 0x05, GRdata);
+	}
+}
+
+void
+SiS_ClearExt1Regs ()
+{
+	USHORT i;
+
+	for (i = 0x0A; i <= 0x0E; i++)
+		SiS_SetReg1 (SiS_P3c4, i, 0x00);	/* Clear SR0A-SR0E */
+}
+
+void
+SiS_SetSync (ULONG ROMAddr, USHORT RefreshRateTableIndex)
+{
+	USHORT sync;
+	USHORT temp;
+
+	sync = SiS_RefIndex[RefreshRateTableIndex].Ext_InfoFlag >> 8;	/* di+0x00 */
+
+	sync = sync & 0xC0;
+	temp = 0x2F;
+	temp = temp | sync;
+	SiS_SetReg3 (SiS_P3c2, temp);	/* Set Misc(3c2) */
+}
+
+void
+SiS_SetCRT1CRTC (ULONG ROMAddr, USHORT ModeNo, USHORT ModeIdIndex,
+		 USHORT RefreshRateTableIndex)
+{
+	UCHAR index;
+	UCHAR data;
+	USHORT temp, tempah, i, modeflag, j;
+	USHORT ResInfo, DisplayType;
+	SiS_LCDACRT1DataStruct *LCDACRT1Ptr = NULL;
+	if ((SiS_VBType & VB_SIS302B) && (SiS_VBInfo & SetCRT2ToLCDA)) {
+		/*add crt1ptr */
+		if (ModeNo <= 0x13) {
+			modeflag = SiS_SModeIDTable[ModeIdIndex].St_ModeFlag;	/* si+St_ResInfo */
+		} else {
+			modeflag = SiS_EModeIDTable[ModeIdIndex].Ext_ModeFlag;	/* si+Ext_ResInfo */
+		}
+		temp =
+		    SiS_GetLCDACRT1Ptr (ROMAddr, ModeNo, ModeIdIndex,
+					RefreshRateTableIndex, &ResInfo,
+					&DisplayType);
+
+		switch (DisplayType) {
+		case 0:
+			LCDACRT1Ptr = SiS_LCDACRT1800x600_1;
+			break;
+		case 1:
+			LCDACRT1Ptr = SiS_LCDACRT11024x768_1;
+			break;
+		case 2:
+			LCDACRT1Ptr = SiS_LCDACRT11280x1024_1;
+			break;
+		case 3:
+			LCDACRT1Ptr = SiS_LCDACRT1800x600_1_H;
+			break;
+		case 4:
+			LCDACRT1Ptr = SiS_LCDACRT11024x768_1_H;
+			break;
+		case 5:
+			LCDACRT1Ptr = SiS_LCDACRT11280x1024_1_H;
+			break;
+		case 6:
+			LCDACRT1Ptr = SiS_LCDACRT1800x600_2;
+			break;
+		case 7:
+			LCDACRT1Ptr = SiS_LCDACRT11024x768_2;
+			break;
+		case 8:
+			LCDACRT1Ptr = SiS_LCDACRT11280x1024_2;
+			break;
+		case 9:
+			LCDACRT1Ptr = SiS_LCDACRT1800x600_2_H;
+			break;
+		case 10:
+			LCDACRT1Ptr = SiS_LCDACRT11024x768_2_H;
+			break;
+		case 11:
+			LCDACRT1Ptr = SiS_LCDACRT11280x1024_2_H;
+			break;
+			/*case 12: LCDACRT1Ptr = SiS_CHTVCRT1UNTSC;               break;
+			   case 13: LCDACRT1Ptr = SiS_CHTVCRT1ONTSC;               break;
+			   case 14: LCDACRT1Ptr = SiS_CHTVCRT1UPAL;                break;
+			   case 15: LCDACRT1Ptr = SiS_CHTVCRT1OPAL;                break; */
+		}
+
+		tempah = (UCHAR) SiS_GetReg1 (SiS_P3d4, 0x11);	/*unlock cr0-7  */
+		tempah = tempah & 0x7F;
+		SiS_SetReg1 (SiS_P3d4, 0x11, tempah);
+		tempah = (LCDACRT1Ptr + ResInfo)->CR[0];
+		SiS_SetReg1 (SiS_P3d4, 0x0, tempah);
+		for (i = 0x01, j = 1; i <= 0x07; i++, j++) {
+			tempah = (LCDACRT1Ptr + ResInfo)->CR[j];
+			SiS_SetReg1 (SiS_P3d4, i, tempah);
+		}
+/* for(i=0x06,j=5;i<=0x07;i++,j++){
+   tempah = (LCDACRT1Ptr+ResInfo)->CR[j];
+    SiS_SetReg1(SiS_P3d4,i,tempah);
+  }*/
+		for (i = 0x10, j = 8; i <= 0x12; i++, j++) {
+			tempah = (LCDACRT1Ptr + ResInfo)->CR[j];
+			SiS_SetReg1 (SiS_P3d4, i, tempah);
+		}
+		for (i = 0x15, j = 11; i <= 0x16; i++, j++) {
+			tempah = (LCDACRT1Ptr + ResInfo)->CR[j];
+			SiS_SetReg1 (SiS_P3d4, i, tempah);
+		}
+
+		for (i = 0x0A, j = 13; i <= 0x0C; i++, j++) {
+			tempah = (LCDACRT1Ptr + ResInfo)->CR[j];
+			SiS_SetReg1 (SiS_P3c4, i, tempah);
+		}
+
+		tempah = (LCDACRT1Ptr + ResInfo)->CR[16];
+		tempah = tempah & 0x0E0;
+		SiS_SetReg1 (SiS_P3c4, 0x0E, tempah);
+
+		tempah = (LCDACRT1Ptr + ResInfo)->CR[16];
+		tempah = tempah & 0x01;
+		tempah = tempah << 5;
+		if (modeflag & DoubleScanMode) {
+			tempah = tempah | 0x080;
+		}
+		SiS_SetRegANDOR (SiS_P3d4, 0x09, ~0x020, tempah);
+		if (SiS_ModeType > 0x03)
+			SiS_SetReg1 (SiS_P3d4, 0x14, 0x4F);
+/*end 301b*/
+	} else {
+		index = SiS_RefIndex[RefreshRateTableIndex].Ext_CRT1CRTC;	/* Get index */
+		index = index & 0x3F;
+
+		data = (UCHAR) SiS_GetReg1 (SiS_P3d4, 0x11);
+		data = data & 0x7F;
+		SiS_SetReg1 (SiS_P3d4, 0x11, data);	/* Unlock CRTC */
+
+		for (i = 0, j = 0; i <= 07; i++, j++) {
+			data = SiS_CRT1Table[index].CR[i];
+			SiS_SetReg1 (SiS_P3d4, j, data);
+		}
+		for (j = 0x10; i <= 10; i++, j++) {
+			data = SiS_CRT1Table[index].CR[i];
+			SiS_SetReg1 (SiS_P3d4, j, data);
+		}
+		for (j = 0x15; i <= 12; i++, j++) {
+			data = SiS_CRT1Table[index].CR[i];
+			SiS_SetReg1 (SiS_P3d4, j, data);
+		}
+		for (j = 0x0A; i <= 15; i++, j++) {
+			data = SiS_CRT1Table[index].CR[i];
+			SiS_SetReg1 (SiS_P3c4, j, data);
+		}
+
+		data = SiS_CRT1Table[index].CR[16];
+		data = data & 0xE0;
+		SiS_SetReg1 (SiS_P3c4, 0x0E, data);
+
+		data = (UCHAR) SiS_GetReg1 (SiS_P3d4, 0x09);
+		data = data & 0xDF;	/* clear CR9 D[5] */
+		i = SiS_CRT1Table[index].CR[16];
+		i = i & 0x01;
+		i = i << 5;
+		data = data | i;
+
+		if (ModeNo <= 0x13)
+			i = SiS_SModeIDTable[ModeIdIndex].St_ModeFlag;
+		else
+			i = SiS_EModeIDTable[ModeIdIndex].Ext_ModeFlag;
+
+		i = i & DoubleScanMode;
+		if (i)
+			data = data | 0x80;
+		SiS_SetReg1 (SiS_P3d4, 0x09, data);
+
+		if (SiS_ModeType > 0x03)
+			SiS_SetReg1 (SiS_P3d4, 0x14, 0x4F);
+	}
+}
+void
+SiS_SetCRT1Offset (ULONG ROMAddr, USHORT ModeNo, USHORT ModeIdIndex,
+		   USHORT RefreshRateTableIndex,
+		   PSIS_HW_DEVICE_INFO HwDeviceExtension)
+{
+	USHORT temp, ah, al;
+	USHORT temp2, i;
+	USHORT DisplayUnit;
+
+	/* Alan */
+	temp = SiS_EModeIDTable[ModeIdIndex].Ext_ModeInfo;
+	if (HwDeviceExtension->jChipType >= SIS_315H) {
+		temp = temp >> 8;	/* sis310 *//* index */
+	} else {
+		temp = temp >> 4;	/* sis300 *//* index */
+	}
+	temp = SiS_ScreenOffset[temp];
+	if ((ModeNo >= 0x7C) && (ModeNo <= 0x7E)) {
+		temp = 0x6B;
+		temp2 = ModeNo - 0x7C;
+	} else {
+		temp2 = SiS_RefIndex[RefreshRateTableIndex].Ext_InfoFlag;
+		temp2 = temp2 & InterlaceMode;
+		if (temp2)
+			temp = temp << 1;
+		temp2 = SiS_ModeType - ModeEGA;
+	}
+	switch (temp2) {
+	case 0:
+		temp2 = 1;
+		break;
+	case 1:
+		temp2 = 2;
+		break;
+	case 2:
+		temp2 = 4;
+		break;
+	case 3:
+		temp2 = 4;
+		break;
+	case 4:
+		temp2 = 6;
+		break;
+	case 5:
+		temp2 = 8;
+		break;
+	}
+	temp = temp * temp2;
+	DisplayUnit = temp;
+
+	temp2 = temp;
+	temp = temp >> 8;	/* ah */
+	temp = temp & 0x0F;
+	i = SiS_GetReg1 (SiS_P3c4, 0x0E);
+	i = i & 0xF0;
+	i = i | temp;
+	SiS_SetReg1 (SiS_P3c4, 0x0E, i);
+
+	temp = (UCHAR) temp2;
+	temp = temp & 0xFF;	/* al */
+	SiS_SetReg1 (SiS_P3d4, 0x13, temp);
+
+	temp2 = SiS_RefIndex[RefreshRateTableIndex].Ext_InfoFlag;
+	temp2 = temp2 & InterlaceMode;
+	if (temp2)
+		DisplayUnit >>= 1;
+
+	DisplayUnit = DisplayUnit << 5;
+	ah = (DisplayUnit & 0xff00) >> 8;
+	al = DisplayUnit & 0x00ff;
+	if (al == 0)
+		ah = ah + 1;
+	else
+		ah = ah + 2;
+	SiS_SetReg1 (SiS_P3c4, 0x10, ah);
+}
+
+void
+SiS_SetCRT1VCLK (ULONG ROMAddr, USHORT ModeNo, USHORT ModeIdIndex,
+		 PSIS_HW_DEVICE_INFO HwDeviceExtension,
+		 USHORT RefreshRateTableIndex)
+{
+	UCHAR index, data;
+	USHORT vclkindex;
+	if (SiS_IF_DEF_LVDS == 1) {
+		vclkindex =
+		    SiS_GetVCLK2Ptr (ROMAddr, ModeNo, ModeIdIndex,
+				     RefreshRateTableIndex, HwDeviceExtension);
+		data = SiS_GetReg1 (SiS_P3c4, 0x31) & 0xCF;
+		SiS_SetReg1 (SiS_P3c4, 0x31, data);
+
+		data = SiS_VCLKData[vclkindex].SR2B;
+		SiS_SetReg1 (SiS_P3c4, 0x2B, data);
+		data = SiS_VCLKData[vclkindex].SR2C;
+		SiS_SetReg1 (SiS_P3c4, 0x2C, data);
+
+		if (HwDeviceExtension->jChipType < SIS_315H)
+			SiS_SetReg1 (SiS_P3c4, 0x2D, 0x80);
+		else
+			SiS_SetReg1 (SiS_P3c4, 0x2D, 0x01);
+
+	}
+		else
+	    if (((SiS_VBType & VB_SIS301B) || (SiS_VBType & VB_SIS302B))
+		&& (SiS_VBInfo & SetCRT2ToLCDA) && (SiS_IF_DEF_LVDS == 0)) {
+		vclkindex =
+		    SiS_GetVCLK2Ptr (ROMAddr, ModeNo, ModeIdIndex,
+				     RefreshRateTableIndex, HwDeviceExtension);
+		data = SiS_GetReg1 (SiS_P3c4, 0x31) & 0xCF;
+		SiS_SetReg1 (SiS_P3c4, 0x31, data);
+
+		data = SiS_VBVCLKData[vclkindex].Part4_A;
+		SiS_SetReg1 (SiS_P3c4, 0x2B, data);
+		data = SiS_VBVCLKData[vclkindex].Part4_B;
+		SiS_SetReg1 (SiS_P3c4, 0x2C, data);
+
+		if (HwDeviceExtension->jChipType < SIS_315H)
+			SiS_SetReg1 (SiS_P3c4, 0x2D, 0x80);	/* for300 series */
+		else
+			SiS_SetReg1 (SiS_P3c4, 0x2D, 0x01);
+
+	} else {
+		index = SiS_RefIndex[RefreshRateTableIndex].Ext_CRTVCLK;
+		/*if(HwDeviceExtension->jChipType < SIS_315H) { */
+		index = index & 0x3F;
+		/*} */
+		data = SiS_GetReg1 (SiS_P3c4, 0x31) & 0xCF;
+/*SiS_SetReg1(SiS_P3c4,0x31,0x00); *//* for300 */
+		SiS_SetReg1 (SiS_P3c4, 0x31, data);
+		SiS_SetReg1 (SiS_P3c4, 0x2B, SiS_VCLKData[index].SR2B);
+		SiS_SetReg1 (SiS_P3c4, 0x2C, SiS_VCLKData[index].SR2C);
+		if (HwDeviceExtension->jChipType < SIS_315H)
+			SiS_SetReg1 (SiS_P3c4, 0x2D, 0x80);	/* for300 series */
+		else
+			SiS_SetReg1 (SiS_P3c4, 0x2D, 0x01);	/* for310 series */
+	}
+}
+void
+SiS_IsLowResolution (ULONG ROMAddr, USHORT ModeNo, USHORT ModeIdIndex)
+{
+	USHORT data;
+	USHORT ModeFlag;
+
+	data = SiS_GetReg1 (SiS_P3c4, 0x0F);
+	data = data & 0x7F;
+	SiS_SetReg1 (SiS_P3c4, 0x0F, data);
+
+	if (ModeNo > 0x13) {
+		ModeFlag = SiS_EModeIDTable[ModeIdIndex].Ext_ModeFlag;
+		if ((ModeFlag & HalfDCLK) && (ModeFlag & DoubleScanMode)) {
+			data = SiS_GetReg1 (SiS_P3c4, 0x0F);
+			data = data | 0x80;
+			SiS_SetReg1 (SiS_P3c4, 0x0F, data);
+			data = SiS_GetReg1 (SiS_P3c4, 0x01);
+			data = data & 0xF7;
+			SiS_SetReg1 (SiS_P3c4, 0x01, data);
+		}
+	}
+}
+
+void
+SiS_SetCRT1ModeRegs (ULONG ROMAddr, PSIS_HW_DEVICE_INFO HwDeviceExtension,
+		     USHORT ModeNo, USHORT ModeIdIndex,
+		     USHORT RefreshRateTableIndex)
+{
+	USHORT data, data2, data3;
+	USHORT infoflag = 0, modeflag;
+	USHORT resindex, xres;
+
+	if (ModeNo > 0x13) {
+		modeflag = SiS_EModeIDTable[ModeIdIndex].Ext_ModeFlag;
+		infoflag = SiS_RefIndex[RefreshRateTableIndex].Ext_InfoFlag;
+	} else {
+		modeflag = SiS_SModeIDTable[ModeIdIndex].St_ModeFlag;	/* si+St_ModeFlag */
+	}
+	SiS_SetRegANDOR (SiS_P3c4, 0x1F, 0x3F, 0x00);
+	if (ModeNo > 0x13)
+		data = infoflag;
+	else
+		data = 0;
+	data2 = 0;
+	if (ModeNo > 0x13) {
+		if (SiS_ModeType > 0x02) {
+			data2 = data2 | 0x02;
+			data3 = SiS_ModeType - ModeVGA;
+			data3 = data3 << 2;
+			data2 = data2 | data3;
+		}
+	}
+	data = data & InterlaceMode;
+	if (data)
+		data2 = data2 | 0x20;
+	SiS_SetReg1 (SiS_P3c4, 0x06, data2);
+	if ((HwDeviceExtension->jChipType == SIS_630) ||
+	    (HwDeviceExtension->jChipType == SIS_540) ||
+	    (HwDeviceExtension->jChipType == SIS_730)) {
+		resindex = SiS_GetResInfo (ROMAddr, ModeNo, ModeIdIndex);
+		if (ModeNo <= 0x13) {
+			xres = SiS_StResInfo[resindex].HTotal;
+		} else {
+			xres = SiS_ModeResInfo[resindex].HTotal;	/* xres->ax */
+		}
+		data = 0x0000;
+		if (infoflag & InterlaceMode) {
+			if (xres == 1024)
+				data = 0x0035;
+			if (xres == 1280)
+				data = 0x0048;
+		}
+		data2 = data & 0x00FF;
+		SiS_SetRegANDOR (SiS_P3d4, 0x19, 0xFF, data2);
+		data2 = (data & 0xFF00) >> 8;
+		SiS_SetRegANDOR (SiS_P3d4, 0x19, 0xFC, data2);
+	}
+	if (modeflag & HalfDCLK) {
+		SiS_SetRegANDOR (SiS_P3c4, 0x01, 0xFF, 0x01);
+	}
+
+	if ((HwDeviceExtension->jChipType == SIS_630) ||
+	    (HwDeviceExtension->jChipType == SIS_540) ||
+	    (HwDeviceExtension->jChipType == SIS_730)) {
+	} else {
+		if (modeflag & LineCompareOff) {
+			SiS_SetRegANDOR (SiS_P3c4, 0x0F, 0xF7, 0x08);
+		} else {
+			SiS_SetRegANDOR (SiS_P3c4, 0x0F, 0xF7, 0x00);
+		}
+	}
+
+	data = 0x60;
+	if (SiS_ModeType != ModeText) {
+		data = data ^ 0x60;
+		if (SiS_ModeType != ModeEGA) {
+			data = data ^ 0xA0;
+		}
+	}
+	SiS_SetRegANDOR (SiS_P3c4, 0x21, 0x1F, data);
+}
+
+void
+SiS_SetVCLKState (ULONG ROMAddr, PSIS_HW_DEVICE_INFO HwDeviceExtension,
+		  USHORT ModeNo, USHORT RefreshRateTableIndex)
+{
+	USHORT data, data2 = 0;
+	USHORT VCLK;
+	UCHAR index;
+
+	if (ModeNo <= 0x13)
+		VCLK = 0;
+	else {
+		index = SiS_RefIndex[RefreshRateTableIndex].Ext_CRTVCLK;
+		/*if(HwDeviceExtension->jChipType < SIS_315H) { */
+		index = index & 0x3F;
+		/*} */
+		VCLK = SiS_VCLKData[index].CLOCK;
+	}
+
+	if (HwDeviceExtension->jChipType < SIS_315H) {
+		data2 = 0x00;
+		if (VCLK > 150)
+			data2 = data2 | 0x80;
+		SiS_SetRegANDOR (SiS_P3c4, 0x07, 0x7B, data2);
+
+		data2 = 0x00;
+		if (VCLK >= 150)
+			data2 = data2 | 0x08;	/* VCLK > 150 */
+		SiS_SetRegANDOR (SiS_P3c4, 0x32, 0xF7, data2);
+	} else {		/* 310 series */
+
+		data = SiS_GetReg1 (SiS_P3c4, 0x32);
+		data = data & 0xf3;
+		if (VCLK >= 200)
+			data = data | 0x0c;	/* VCLK > 200 */
+		SiS_SetReg1 (SiS_P3c4, 0x32, data);
+		data = SiS_GetReg1 (SiS_P3c4, 0x1F);
+		data &= 0xE7;
+		if (VCLK < 200)
+			data |= 0x10;
+		SiS_SetReg1 (SiS_P3c4, 0x1F, data);
+	}
+
+	if ((VCLK >= 0) && (VCLK < 135))
+		data2 = 0x03;
+	if ((VCLK >= 135) && (VCLK < 160))
+		data2 = 0x02;
+	if ((VCLK >= 160) && (VCLK < 260))
+		data2 = 0x01;
+	if (VCLK > 260)
+		data2 = 0x00;
+	/* disable 24bit palette RAM gamma correction  */
+
+	if (HwDeviceExtension->jChipType == SIS_540) {
+		if ((VCLK == 203) || (VCLK < 234))
+			data2 = 0x02;
+	}
+	SiS_SetRegANDOR (SiS_P3c4, 0x07, 0xFC, data2);
+}
+
+void
+SiS_LoadDAC (ULONG ROMAddr, USHORT ModeNo, USHORT ModeIdIndex)
+{
+	USHORT data, data2;
+	USHORT time, i, j, k;
+	USHORT m, n, o;
+	USHORT si, di, bx, dl;
+	USHORT al, ah, dh;
+	USHORT *table = NULL;
+
+	if (ModeNo <= 0x13)
+		data = SiS_SModeIDTable[ModeIdIndex].St_ModeFlag;
+	else
+		data = SiS_EModeIDTable[ModeIdIndex].Ext_ModeFlag;
+
+	data = data & DACInfoFlag;
+	time = 64;
+	if (data == 0x00)
+		table = SiS_MDA_DAC;
+	if (data == 0x08)
+		table = SiS_CGA_DAC;
+	if (data == 0x10)
+		table = SiS_EGA_DAC;
+	if (data == 0x18) {
+		time = 256;
+		table = SiS_VGA_DAC;
+	}
+	if (time == 256)
+		j = 16;
+	else
+		j = time;
+
+	SiS_SetReg3 (SiS_P3c6, 0xFF);
+	SiS_SetReg3 (SiS_P3c8, 0x00);
+
+	for (i = 0; i < j; i++) {
+		data = table[i];
+		for (k = 0; k < 3; k++) {
+			data2 = 0;
+			if (data & 0x01)
+				data2 = 0x2A;
+			if (data & 0x02)
+				data2 = data2 + 0x15;
+			SiS_SetReg3 (SiS_P3c9, data2);
+			data = data >> 2;
+		}
+	}
+
+	if (time == 256) {
+		for (i = 16; i < 32; i++) {
+			data = table[i];
+			for (k = 0; k < 3; k++)
+				SiS_SetReg3 (SiS_P3c9, data);
+		}
+		si = 32;
+		for (m = 0; m < 9; m++) {
+			di = si;
+			bx = si + 0x04;
+			dl = 0;
+			for (n = 0; n < 3; n++) {
+				for (o = 0; o < 5; o++) {
+					dh = table[si];
+					ah = table[di];
+					al = table[bx];
+					si++;
+					SiS_WriteDAC (dl, ah, al, dh);
+				}	/* for 5 */
+				si = si - 2;
+				for (o = 0; o < 3; o++) {
+					dh = table[bx];
+					ah = table[di];
+					al = table[si];
+					si--;
+					SiS_WriteDAC (dl, ah, al, dh);
+				}	/* for 3 */
+				dl++;
+			}	/* for 3 */
+			si = si + 5;
+		}		/* for 9 */
+	}
+}
+
+void
+SiS_WriteDAC (USHORT dl, USHORT ah, USHORT al, USHORT dh)
+{
+	USHORT temp;
+	USHORT bh, bl;
+
+	bh = ah;
+	bl = al;
+	if (dl != 0) {
+		temp = bh;
+		bh = dh;
+		dh = temp;
+		if (dl == 1) {
+			temp = bl;
+			bl = dh;
+			dh = temp;
+		} else {
+			temp = bl;
+			bl = bh;
+			bh = temp;
+		}
+	}
+	SiS_SetReg3 (SiS_P3c9, (USHORT) dh);
+	SiS_SetReg3 (SiS_P3c9, (USHORT) bh);
+	SiS_SetReg3 (SiS_P3c9, (USHORT) bl);
+}
+
+void
+SiS_ClearBuffer (PSIS_HW_DEVICE_INFO HwDeviceExtension, USHORT ModeNo)
+{
+	PVOID VideoMemoryAddress =
+	    (PVOID) HwDeviceExtension->pjVideoMemoryAddress;
+	ULONG AdapterMemorySize = (ULONG) HwDeviceExtension->ulVideoMemorySize;
+	PUSHORT pBuffer;
+	int i;
+
+	if (SiS_ModeType >= ModeEGA) {
+		if (ModeNo > 0x13) {
+			SiS_SetMemory (VideoMemoryAddress, AdapterMemorySize,
+				       0);
+		} else {
+			pBuffer = VideoMemoryAddress;
+			for (i = 0; i < 0x4000; i++)
+				pBuffer[i] = 0x0000;
+		}
+	} else {
+		pBuffer = VideoMemoryAddress;
+		if (SiS_ModeType == ModeCGA) {
+			for (i = 0; i < 0x4000; i++)
+				pBuffer[i] = 0x0720;
+		} else {
+			for (i = 0; i < 0x4000; i++)
+				pBuffer[i] = 0x0000;
+		}
+	}
+}
+
+void
+SiS_DisplayOn (void)
+{
+
+	SiS_SetRegANDOR (SiS_P3c4, 0x01, 0xDF, 0x00);
+}
+
+void
+SiS_DisplayOff (void)
+{
+
+	SiS_SetRegANDOR (SiS_P3c4, 0x01, 0xDF, 0x20);
+}
+
+/* ========================================== */
+/*  SR CRTC GR */
+void
+SiS_SetReg1 (USHORT port, USHORT index, USHORT data)
+{
+	OutPortByte (port, index);
+	OutPortByte (port + 1, data);
+
+	/*
+	   _asm
+	   {
+	   mov      dx, port                      
+	   mov      ax, index                     
+	   mov      bx, data                      
+	   out      dx, al
+	   mov      ax, bx
+	   inc      dx
+	   out      dx, al
+	   }
+	 */
+
+}
+
+/* ========================================== */
+/*  AR(3C0) */
+void
+SiS_SetReg2 (USHORT port, USHORT index, USHORT data)
+{
+
+	InPortByte (port + 0x3da - 0x3c0);
+	OutPortByte (SiS_P3c0, index);
+	OutPortByte (SiS_P3c0, data);
+	OutPortByte (SiS_P3c0, 0x20);
+
+	/*
+	   _asm
+	   {
+	   mov      dx, port                      
+	   mov      cx, index                     
+	   mov      bx, data                      
+
+	   add      dx, 3dah-3c0h
+	   in       al, dx
+
+	   mov      ax, cx
+	   mov      dx, 3c0h
+	   out      dx, al
+	   mov      ax, bx
+	   out      dx, al
+
+	   mov      ax, 20h
+	   out      dx, al
+	   }
+	 */
+
+}
+
+/* ========================================== */
+void
+SiS_SetReg3 (USHORT port, USHORT data)
+{
+
+	OutPortByte (port, data);
+
+	/*
+	   _asm
+	   {
+	   mov      dx, port                      
+	   mov      ax, data                      
+	   out      dx, al
+
+	   }
+	 */
+
+}
+
+/* ========================================== */
+void
+SiS_SetReg4 (USHORT port, ULONG data)
+{
+
+	OutPortLong (port, data);
+
+	/*
+	   _asm
+	   {
+	   mov      dx, port                      ;; port
+	   mov      eax, data                      ;; data
+	   out      dx, eax
+
+	   }
+	 */
+}
+
+/* ========================================= */
+UCHAR SiS_GetReg1 (USHORT port, USHORT index)
+{
+	UCHAR data;
+
+	OutPortByte (port, index);
+	data = InPortByte (port + 1);
+
+	/*
+	   _asm
+	   {
+	   mov      dx, port                      ;; port
+	   mov      ax, index                     ;; index
+
+	   out      dx, al
+	   mov      ax, bx
+	   inc      dx
+	   xor      eax, eax
+	   in       al, dx
+	   mov      data, al
+	   }
+	 */
+	return (data);
+}
+
+/* ========================================== */
+UCHAR SiS_GetReg2 (USHORT port)
+{
+	UCHAR data;
+
+	data = InPortByte (port);
+
+	/*
+	   _asm
+	   {
+	   mov      dx, port                      ;; port
+	   xor      eax, eax
+	   in       al, dx
+	   mov      data, al
+	   }
+	 */
+	return (data);
+}
+
+/* ========================================== */
+ULONG SiS_GetReg3 (USHORT port)
+{
+	ULONG data;
+
+	data = InPortLong (port);
+
+	/*
+	   _asm
+	   {
+	   mov      dx, port                      ;; port
+	   xor      eax, eax
+	   in       eax, dx
+	   mov      data, eax
+	   }
+	 */
+	return (data);
+}
+
+/* ========================================== */
+void
+SiS_ClearDAC (ULONG port)
+{
+	int i;
+
+	OutPortByte (port, 0);
+	port++;
+	for (i = 0; i < 256 * 3; i++) {
+		OutPortByte (port, 0);
+	}
+
+}
+
+/*========================================== */
+
+void
+SiS_SetInterlace (ULONG ROMAddr, USHORT ModeNo, USHORT RefreshRateTableIndex)
+{
+	ULONG Temp;
+	USHORT data, Temp2;
+
+	Temp = (ULONG) SiS_GetReg1 (SiS_P3d4, 0x01);
+	Temp++;
+	Temp = Temp * 8;
+
+	if (Temp == 1024)
+		data = 0x0035;
+	else if (Temp == 1280)
+		data = 0x0048;
+	else
+		data = 0x0000;
+
+	Temp2 = SiS_RefIndex[RefreshRateTableIndex].Ext_InfoFlag;
+	Temp2 &= InterlaceMode;
+	if (Temp2 == 0)
+		data = 0x0000;
+
+	SiS_SetReg1 (SiS_P3d4, 0x19, data);
+
+	Temp = (ULONG) SiS_GetReg1 (SiS_P3d4, 0x1A);
+	Temp2 = (USHORT) (Temp & 0xFC);
+	SiS_SetReg1 (SiS_P3d4, 0x1A, (USHORT) Temp);
+
+	Temp = (ULONG) SiS_GetReg1 (SiS_P3c4, 0x0f);
+	Temp2 = (USHORT) Temp & 0xBF;
+	if (ModeNo == 0x37)
+		Temp2 = Temp2 | 0x40;
+	SiS_SetReg1 (SiS_P3d4, 0x1A, (USHORT) Temp2);
+}
+
+void
+SiS_SetCRT1FIFO (ULONG ROMAddr, USHORT ModeNo,
+		 PSIS_HW_DEVICE_INFO HwDeviceExtension)
+{
+
+	USHORT data;
+
+	data = SiS_GetReg1 (SiS_P3c4, 0x3D);
+	data &= 0xfe;
+	SiS_SetReg1 (SiS_P3c4, 0x3D, data);	/* diable auto-threshold */
+	if (ModeNo > 0x13) {
+		SiS_SetReg1 (SiS_P3c4, 0x08, 0x34);
+		data = SiS_GetReg1 (SiS_P3c4, 0x09);
+		data &= 0xF0;
+		SiS_SetReg1 (SiS_P3c4, 0x09, data);
+
+		data = SiS_GetReg1 (SiS_P3c4, 0x3D);
+		data |= 0x01;
+		SiS_SetReg1 (SiS_P3c4, 0x3D, data);
+	} else {
+		SiS_SetReg1 (SiS_P3c4, 0x08, 0xAE);
+		data = SiS_GetReg1 (SiS_P3c4, 0x09);
+		data &= 0xF0;
+		SiS_SetReg1 (SiS_P3c4, 0x09, data);
+	}
+
+}
+
+USHORT
+SiS_CalcDelay (ULONG ROMAddr, USHORT key)
+{
+	USHORT data, data2, temp0, temp1;
+	UCHAR ThLowA[] = { 61, 3, 52, 5, 68, 7, 100, 11,
+		43, 3, 42, 5, 54, 7, 78, 11,
+		34, 3, 37, 5, 47, 7, 67, 11
+	};
+	UCHAR ThLowB[] = { 81, 4, 72, 6, 88, 8, 120, 12,
+		55, 4, 54, 6, 66, 8, 90, 12,
+		42, 4, 45, 6, 55, 8, 75, 12
+	};
+	UCHAR ThTiming[] = { 1, 2, 2, 3, 0, 1, 1, 2 };
+
+	data = SiS_GetReg1 (SiS_P3c4, 0x16);
+	data = data >> 6;
+	data2 = SiS_GetReg1 (SiS_P3c4, 0x14);
+	data2 = (data2 >> 4) & 0x0C;
+	data = data | data2;
+	data = data < 1;
+	if (key == 0) {
+		temp0 = (USHORT) ThLowA[data];
+		temp1 = (USHORT) ThLowA[data + 1];
+	} else {
+		temp0 = (USHORT) ThLowB[data];
+		temp1 = (USHORT) ThLowB[data + 1];
+	}
+
+	data2 = 0;
+	data = SiS_GetReg1 (SiS_P3c4, 0x18);
+	if (data & 0x02)
+		data2 = data2 | 0x01;
+	if (data & 0x20)
+		data2 = data2 | 0x02;
+	if (data & 0x40)
+		data2 = data2 | 0x04;
+
+	data = temp1 * ThTiming[data2] + temp0;
+	return (data);
+}
+
+void
+SiS_SetCRT1FIFO2 (ULONG ROMAddr, USHORT ModeNo,
+		  PSIS_HW_DEVICE_INFO HwDeviceExtension,
+		  USHORT RefreshRateTableIndex)
+{
+	USHORT i, index, data, VCLK, data2, MCLK, colorth = 0;
+	USHORT ah, bl, B;
+	ULONG eax;
+	USHORT ThresholdLow = 0;
+	UCHAR FQBQData[] = { 0x01, 0x21, 0x41, 0x61, 0x81,
+		0x31, 0x51, 0x71, 0x91, 0xb1,
+		0x00, 0x20, 0x40, 0x60, 0x80,
+		0x30, 0x50, 0x70, 0x90, 0xb0, 0xFF
+	};
+
+	if (ModeNo >= 0x13) {
+		index = SiS_RefIndex[RefreshRateTableIndex].Ext_CRTVCLK;
+		if (HwDeviceExtension->jChipType < SIS_315H) {	/* for300 serial */
+			index = index & 0x3F;
+		}
+		VCLK = SiS_VCLKData[index].CLOCK;	/* Get VCLK  */
+		index = SiS_GetReg1 (SiS_P3c4, 0x1A);
+		index = index & 07;
+		MCLK = SiS_MCLKData[index].CLOCK;	/* Get MCLK  */
+		data2 = SiS_ModeType - 0x02;
+		switch (data2) {
+		case 0:
+			colorth = 1;
+			break;
+		case 1:
+			colorth = 2;
+			break;
+		case 2:
+			colorth = 4;
+			break;
+		case 3:
+			colorth = 4;
+			break;
+		case 4:
+			colorth = 6;
+			break;
+		case 5:
+			colorth = 8;
+			break;
+		}
+
+		i = 0;
+		do {
+			B =
+			    (SiS_CalcDelay2 (ROMAddr, FQBQData[i]) * VCLK *
+			     colorth);
+			bl = B / (16 * MCLK);
+			if (B == bl * 16 * MCLK) {
+				bl = bl + 1;
+			} else {
+				bl = bl + 1;
+			}
+
+			if (bl > 0x13) {
+				if (FQBQData[i + 1] == 0xFF) {
+					ThresholdLow = 0x13;
+					break;
+				}
+				i++;
+			} else {
+				ThresholdLow = bl;
+				break;
+			}
+		} while (FQBQData[i] != 0xFF);
+	} else {
+		ThresholdLow = 0x02;
+	}
+
+	data2 = FQBQData[i];
+	data2 = (data2 & 0xf0) >> 4;
+	data2 = data2 << 24;
+
+	SiS_SetReg4 (0xcf8, 0x80000050);
+	eax = SiS_GetReg3 (0xcfc);
+	eax = eax & 0x0f0ffffff;
+	eax = eax | data2;
+	SiS_SetReg4 (0xcfc, eax);
+
+	ah = ThresholdLow;
+	ah = ah << 4;
+	ah = ah | 0x0f;
+	SiS_SetReg1 (SiS_P3c4, 0x08, ah);
+
+	data = ThresholdLow;
+	data = data & 0x10;
+	data = data << 1;
+	SiS_SetRegANDOR (SiS_P3c4, 0x0F, 0xDF, data);
+	SiS_SetReg1 (SiS_P3c4, 0x3B, 0x09);
+
+	data = ThresholdLow + 3;
+	if (data > 0x0f)
+		data = 0x0f;
+	SiS_SetRegANDOR (SiS_P3c4, 0x09, 0x80, data);
+}
+
+USHORT
+SiS_CalcDelay2 (ULONG ROMAddr, UCHAR key)
+{
+	USHORT data, index;
+	UCHAR LatencyFactor[] = { 97, 88, 86, 79, 77, 00,	/*; 64  bit    BQ=2   */
+		00, 87, 85, 78, 76, 54,	/*; 64  bit    BQ=1   */
+		97, 88, 86, 79, 77, 00,	/*; 128 bit    BQ=2   */
+		00, 79, 77, 70, 68, 48,	/*; 128 bit    BQ=1   */
+		80, 72, 69, 63, 61, 00,	/*; 64  bit    BQ=2   */
+		00, 70, 68, 61, 59, 37,	/*; 64  bit    BQ=1   */
+		86, 77, 75, 68, 66, 00,	/*; 128 bit    BQ=2   */
+		00, 68, 66, 59, 57, 37
+	};			/*; 128 bit    BQ=1   */
+
+	index = (key & 0xE0) >> 5;
+	if (key & 0x10)
+		index = index + 6;
+	if (!(key & 0x01))
+		index = index + 24;
+	data = SiS_GetReg1 (SiS_P3c4, 0x14);
+	if (data & 0x0080)
+		index = index + 12;
+
+	data = LatencyFactor[index];
+	return (data);
+}
+
+void
+SiS_CRT2AutoThreshold (USHORT BaseAddr)
+{
+	USHORT temp1;
+	USHORT Part1Port;
+	Part1Port = BaseAddr + SIS_CRT2_PORT_04;
+	temp1 = SiS_GetReg1 (SiS_Part1Port, 0x1);
+	temp1 |= 0x40;
+	SiS_SetReg1 (SiS_Part1Port, 0x1, temp1);
+}
+
+/* =============  ynlai ============== */
+void
+SiS_DetectMonitor (PSIS_HW_DEVICE_INFO HwDeviceExtension, USHORT BaseAddr)
+{
+	UCHAR DAC_TEST_PARMS[] = { 0x0F, 0x0F, 0x0F };
+	UCHAR DAC_CLR_PARMS[] = { 0x00, 0x00, 0x00 };
+	USHORT SR1F;
+
+	SR1F = SiS_GetReg1 (SiS_P3c4, 0x1F);
+	SiS_SetRegANDOR (SiS_P3c4, 0x1F, 0xFF, 0x04);
+	if (SiS_IF_DEF_LVDS == 0) {
+		if (SiS_BridgeIsOn (BaseAddr)) {
+			SiS_SetReg1 (SiS_P3d4, 0x30, 0x41);
+		}
+	}
+	SiSSetMode (HwDeviceExtension, 0x03);	/* InitMode */
+	SiS_SetReg3 (SiS_P3c6, 0xff);
+	SiS_ClearDAC (SiS_P3c8);
+	SiS_LongWait ();
+	SiS_LongWait ();
+	SiS_SetRegANDOR (SiS_P3d4, 0x32, 0xDF, 0x00);
+	if (SiS_TestMonitorType
+	    (DAC_TEST_PARMS[0], DAC_TEST_PARMS[1], DAC_TEST_PARMS[2])) {
+		SiS_SetRegANDOR (SiS_P3d4, 0x32, 0xDF, 0x20);
+	}
+	if (SiS_TestMonitorType
+	    (DAC_TEST_PARMS[0], DAC_TEST_PARMS[1], DAC_TEST_PARMS[2])) {
+		SiS_SetRegANDOR (SiS_P3d4, 0x32, 0xDF, 0x20);
+	}
+	SiS_TestMonitorType (DAC_CLR_PARMS[0], DAC_CLR_PARMS[1],
+			     DAC_CLR_PARMS[2]);
+	SiS_SetReg1 (SiS_P3c4, 0x1F, SR1F);
+}
+
+USHORT
+SiS_TestMonitorType (UCHAR R_DAC, UCHAR G_DAC, UCHAR B_DAC)
+{
+	USHORT temp, tempbx;
+
+	tempbx = R_DAC * 0x4d + G_DAC * 0x97 + B_DAC * 0x1c;
+	if (tempbx > 0x80)
+		tempbx = tempbx + 0x100;
+	tempbx = (tempbx & 0xFF00) >> 8;
+	R_DAC = (UCHAR) tempbx;
+	G_DAC = (UCHAR) tempbx;
+	B_DAC = (UCHAR) tempbx;
+
+	SiS_SetReg3 (SiS_P3c8, 0x00);
+	SiS_SetReg3 (SiS_P3c9, R_DAC);
+	SiS_SetReg3 (SiS_P3c9, G_DAC);
+	SiS_SetReg3 (SiS_P3c9, B_DAC);
+	SiS_LongWait ();
+	temp = SiS_GetReg2 (SiS_P3c2);
+	if (temp & 0x10)
+		return (1);
+	else
+		return (0);
+}
+
+/* ---- test ----- */
+void
+SiS_GetSenseStatus (PSIS_HW_DEVICE_INFO HwDeviceExtension, ULONG ROMAddr)
+{
+	USHORT tempax = 0, tempbx, tempcx, temp;
+	USHORT P2reg0 = 0, SenseModeNo = 0, OutputSelect = *pSiS_OutputSelect;
+	USHORT ModeIdIndex, i;
+	USHORT BaseAddr = (USHORT) HwDeviceExtension->ulIOAddress;
+
+	if (SiS_IF_DEF_LVDS == 1) {
+		SiS_GetPanelID ();
+		temp = LCDSense;
+		temp = temp | SiS_SenseCHTV ();
+		tempbx = ~(LCDSense | AVIDEOSense | SVIDEOSense);
+		SiS_SetRegANDOR (SiS_P3d4, 0x32, tempbx, temp);
+	} else {		/* for 301 */
+		if (SiS_IF_DEF_HiVision == 1) {	/* for HiVision */
+			tempax = SiS_GetReg1 (SiS_P3c4, 0x38);
+			temp = tempax & 0x01;
+			tempax = SiS_GetReg1 (SiS_P3c4, 0x3A);
+			temp = temp | (tempax & 0x02);
+			SiS_SetRegANDOR (SiS_P3d4, 0x32, 0xA0, temp);
+		} else {
+			if (SiS_BridgeIsOn (BaseAddr)) {
+				P2reg0 = SiS_GetReg1 (SiS_Part2Port, 0x00);
+				if (!SiS_BridgeIsEnable
+				    (BaseAddr, HwDeviceExtension)) {
+					SenseModeNo = 0x2e;
+					temp =
+					    SiS_SearchModeID (ROMAddr,
+							      SenseModeNo,
+							      &ModeIdIndex);
+					SiS_SetFlag = 0x00;
+					SiS_ModeType = ModeVGA;
+					SiS_VBInfo =
+					    SetCRT2ToRAMDAC | LoadDACFlag |
+					    SetInSlaveMode;
+					SiS_SetCRT2Group301 (BaseAddr, ROMAddr,
+							     SenseModeNo,
+							     HwDeviceExtension);
+					for (i = 0; i < 20; i++) {
+						SiS_LongWait ();
+					}
+				}
+				SiS_SetReg1 (SiS_Part2Port, 0x00, 0x1c);
+				tempax = 0;
+				tempbx = *pSiS_RGBSenseData;
+				/*301b */
+				if (!(SiS_Is301B (BaseAddr))) {
+					tempbx = *pSiS_RGBSenseData2;
+				}
+				/*end 301b */
+				tempcx = 0x0E08;
+				if (SiS_Sense (SiS_Part4Port, tempbx, tempcx)) {
+					if (SiS_Sense
+					    (SiS_Part4Port, tempbx, tempcx)) {
+						tempax = tempax | Monitor2Sense;
+					}
+				}
+
+				tempbx = *pSiS_YCSenseData;
+				/*301b */
+				if (!(SiS_Is301B (BaseAddr))) {
+					tempbx = *pSiS_YCSenseData2;
+				}
+				/*301b */
+				tempcx = 0x0604;
+				if (SiS_Sense (SiS_Part4Port, tempbx, tempcx)) {
+					if (SiS_Sense
+					    (SiS_Part4Port, tempbx, tempcx)) {
+						tempax = tempax | SVIDEOSense;
+					}
+				}
+
+				if (OutputSelect & BoardTVType) {
+					tempbx = *pSiS_VideoSenseData;
+					/*301b */
+					if (!(SiS_Is301B (BaseAddr))) {
+						tempbx = *pSiS_VideoSenseData2;
+					}
+					/*end 301b */
+					tempcx = 0x0804;
+					if (SiS_Sense
+					    (SiS_Part4Port, tempbx, tempcx)) {
+						if (SiS_Sense
+						    (SiS_Part4Port, tempbx,
+						     tempcx)) {
+							tempax =
+							    tempax |
+							    AVIDEOSense;
+						}
+					}
+				} else {
+					if (!(tempax & SVIDEOSense)) {
+						tempbx = *pSiS_VideoSenseData;
+						/*301b */
+						if (!(SiS_Is301B (BaseAddr))) {
+							tempbx =
+							    *pSiS_VideoSenseData2;
+						}
+						/*end 301b */
+						tempcx = 0x0804;
+						if (SiS_Sense
+						    (SiS_Part4Port, tempbx,
+						     tempcx)) {
+							if (SiS_Sense
+							    (SiS_Part4Port,
+							     tempbx, tempcx)) {
+								tempax =
+								    tempax |
+								    AVIDEOSense;
+							}
+						}
+					}
+				}
+			}
+
+			if (SiS_SenseLCD (HwDeviceExtension)) {
+				tempax = tempax | LCDSense;
+			}
+
+			tempbx = 0;
+			tempcx = 0;
+			SiS_Sense (SiS_Part4Port, tempbx, tempcx);
+
+			SiS_SetRegANDOR (SiS_P3d4, 0x32, ~0xDF, tempax);
+			SiS_SetReg1 (SiS_Part2Port, 0x00, P2reg0);
+			if (!(P2reg0 & 0x20)) {
+				SiS_VBInfo = DisableCRT2Display;
+				SiS_SetCRT2Group301 (BaseAddr, ROMAddr,
+						     SenseModeNo,
+						     HwDeviceExtension);
+			}
+		}
+	}
+}
+
+BOOLEAN
+SiS_Sense (USHORT Part4Port, USHORT tempbx, USHORT tempcx)
+{
+	USHORT temp, i, tempch;
+
+	temp = tempbx & 0xFF;
+	SiS_SetReg1 (SiS_Part4Port, 0x11, temp);
+	temp = (tempbx & 0xFF00) >> 8;
+	temp = temp | (tempcx & 0x00FF);
+	SiS_SetRegANDOR (SiS_Part4Port, 0x10, ~0x1F, temp);
+
+	for (i = 0; i < 10; i++)
+		SiS_LongWait ();
+
+	tempch = (tempcx & 0x7F00) >> 8;	/*   ynlai [05/22/2001]  */
+	temp = SiS_GetReg1 (SiS_Part4Port, 0x03);
+	temp = temp ^ (0x0E);
+	temp = temp & tempch;	/*   ynlai [05/22/2001]  */
+	if (temp > 0)
+		return 1;
+	else
+		return 0;
+}
+
+USHORT
+SiS_SenseLCD (PSIS_HW_DEVICE_INFO HwDeviceExtension)
+{
+/*  USHORT SoftSetting; */
+	USHORT temp;
+
+	temp = SiS_GetPanelID ();
+	if (!temp)
+		temp = SiS_GetLCDDDCInfo (HwDeviceExtension);
+	return (temp);
+}
+
+BOOLEAN
+SiS_GetLCDDDCInfo (PSIS_HW_DEVICE_INFO HwDeviceExtension)
+{
+	USHORT temp;
+	//add lcd sense
+	if (HwDeviceExtension->ulCRT2LCDType == LCD_UNKNOWN)
+		return 0;
+	else {
+		temp = (USHORT) HwDeviceExtension->ulCRT2LCDType;
+		SiS_SetReg1 (SiS_P3d4, 0x36, temp);
+		return 1;
+	}
+}
+
+BOOLEAN
+SiS_GetPanelID (void)
+{
+	USHORT PanelTypeTable[16] =
+	    { SyncNN | PanelRGB18Bit | Panel800x600 | _PanelType00,
+		SyncNN | PanelRGB18Bit | Panel1024x768 | _PanelType01,
+		SyncPP | PanelRGB18Bit | Panel800x600 | _PanelType02,
+		SyncNN | PanelRGB18Bit | Panel640x480 | _PanelType03,
+		SyncNN | PanelRGB18Bit | Panel1024x768 | _PanelType04,
+		SyncNN | PanelRGB18Bit | Panel1024x768 | _PanelType05,
+		SyncNN | PanelRGB18Bit | Panel1024x768 | _PanelType06,
+		SyncNN | PanelRGB24Bit | Panel1024x768 | _PanelType07,
+		SyncNN | PanelRGB18Bit | Panel800x600 | _PanelType08,
+		SyncNN | PanelRGB18Bit | Panel1024x768 | _PanelType09,
+		SyncNN | PanelRGB18Bit | Panel800x600 | _PanelType0A,
+		SyncNN | PanelRGB18Bit | Panel1024x768 | _PanelType0B,
+		SyncNN | PanelRGB18Bit | Panel1024x768 | _PanelType0C,
+		SyncNN | PanelRGB24Bit | Panel1024x768 | _PanelType0D,
+		SyncNN | PanelRGB18Bit | Panel1024x768 | _PanelType0E,
+		SyncNN | PanelRGB18Bit | Panel1024x768 | _PanelType0F
+	};
+	USHORT tempax, tempbx, temp;
+/*  USHORT return_flag; */
+
+	tempax = SiS_GetReg1 (SiS_P3c4, 0x18);
+	tempbx = tempax & 0x0F;
+	if (!(tempax & 0x10)) {
+		if (SiS_IF_DEF_LVDS == 1) {
+			tempbx = 0;
+			temp = SiS_GetReg1 (SiS_P3c4, 0x38);
+			if (temp & 0x40)
+				tempbx = tempbx | 0x08;
+			if (temp & 0x20)
+				tempbx = tempbx | 0x02;
+			if (temp & 0x01)
+				tempbx = tempbx | 0x01;
+			temp = SiS_GetReg1 (SiS_P3c4, 0x39);
+			if (temp & 0x80)
+				tempbx = tempbx | 0x04;
+		} else {
+			return 0;
+		}
+	}
+
+	tempbx = tempbx << 1;
+	tempbx = PanelTypeTable[tempbx];
+	tempbx = tempbx | LCDSync;
+	temp = tempbx & 0x00FF;
+	SiS_SetReg1 (SiS_P3d4, 0x36, temp);
+	temp = (tempbx & 0xFF00) >> 8;
+	SiS_SetRegANDOR (SiS_P3d4, 0x37, ~(LCDSyncBit | LCDRGB18Bit), temp);
+	return 1;
+}
+
+USHORT
+SiS_SenseCHTV (void)
+{
+	USHORT temp, push0e, status;
+
+	status = 0;
+	push0e = SiS_GetCH7005 (0x0e);
+	push0e = (push0e << 8) | 0x0e;
+	SiS_SetCH7005 (0x0b0e);
+	SiS_SetCH7005 (0x0110);
+	SiS_SetCH7005 (0x0010);
+	temp = SiS_GetCH7005 (0x10);
+	if (temp & 0x08)
+		status = status | SVIDEOSense;
+	if (temp & 0x02)
+		status = status | AVIDEOSense;
+	SiS_SetCH7005 (push0e);
+	return (status);
+}
+
+/*  ==========================================  */
+#ifdef TC
+
+int
+INT1AReturnCode (union REGS regs)
+{
+	if (regs.x.cflag) {
+		/*printf("Error to find pci device!\n"); */
+		return 1;
+	}
+
+	switch (regs.h.ah) {
+	case 0:
+		return 0;
+		break;
+	case 0x81:
+		printf ("Function not support\n");
+		break;
+	case 0x83:
+		printf ("bad vendor id\n");
+		break;
+	case 0x86:
+		printf ("device not found\n");
+		break;
+	case 0x87:
+		printf ("bad register number\n");
+		break;
+	case 0x88:
+		printf ("set failed\n");
+		break;
+	case 0x89:
+		printf ("buffer too small");
+		break;
+	}
+	return 1;
+}
+
+unsigned
+FindPCIIOBase (unsigned index, unsigned deviceid)
+{
+	union REGS regs;
+
+	regs.h.ah = 0xb1;	/*PCI_FUNCTION_ID */
+	regs.h.al = 0x02;	/*FIND_PCI_DEVICE */
+	regs.x.cx = deviceid;
+	regs.x.dx = 0x1039;
+	regs.x.si = index;	/* find n-th device */
+
+	int86 (0x1A, &regs, &regs);
+
+	if (INT1AReturnCode (regs) != 0)
+		return 0;
+
+/* regs.h.bh *//* bus number */
+/* regs.h.bl *//* device number */
+	regs.h.ah = 0xb1;	/*PCI_FUNCTION_ID */
+	regs.h.al = 0x09;	/*READ_CONFIG_WORD */
+	regs.x.cx = deviceid;
+	regs.x.dx = 0x1039;
+	regs.x.di = 0x18;	/* register number */
+	int86 (0x1A, &regs, &regs);
+
+	if (INT1AReturnCode (regs) != 0)
+		return 0;
+	return regs.x.cx;
+}
+
+void
+main (int argc, char *argv[])
+/* void main() */
+{
+	SIS_HW_DEVICE_INFO HwDeviceExtension;
+	USHORT temp;
+	USHORT ModeNo;
+
+	/*HwDeviceExtension.pjVirtualRomBase =(PUCHAR) MK_FP(0xC000,0); */
+	/*HwDeviceExtension.pjVideoMemoryAddress = (PUCHAR)MK_FP(0xA000,0); */
+#ifdef CONFIG_FB_SIS_300
+	HwDeviceExtension.ulIOAddress =
+	    (FindPCIIOBase (0, 0x6300) & 0xFF80) + 0x30;
+	HwDeviceExtension.jChipType = SIS_630;
+#endif
+
+#ifdef CONFIG_FB_SIS_315
+//  HwDeviceExtension.ulIOAddress = (FindPCIIOBase(0,0x5315)&0xFF80) + 0x30;
+//  HwDeviceExtension.jChipType = SIS_550;
+	HwDeviceExtension.ulIOAddress =
+	    (FindPCIIOBase (0, 0x325) & 0xFF80) + 0x30;
+	HwDeviceExtension.jChipType = SIS_315H;
+#endif
+	HwDeviceExtension.ujVBChipID = VB_CHIP_301;
+	strcpy (HwDeviceExtension.szVBIOSVer, "0.84");
+	HwDeviceExtension.bSkipDramSizing = FALSE;
+	HwDeviceExtension.ulVideoMemorySize = 0;
+	if (argc == 2) {
+		ModeNo = atoi (argv[1]);
+	} else {
+		ModeNo = 0x2e;
+		/*ModeNo=0x37;  1024x768x 4bpp */
+		/*ModeNo=0x38;  1024x768x 8bpp */
+		/*ModeNo=0x4A;  1024x768x 16bpp */
+		/*ModeNo=0x47;  800x600x 16bpp */
+	}
+	// SiSInit(&HwDeviceExtension);
+	SiSSetMode (&HwDeviceExtension, ModeNo);
+
+}
+#endif

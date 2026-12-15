@@ -23,16 +23,12 @@
  *	It is especially useful for link sharing combined with QoS;
  *	pure RSVP doesn't need such a general approach and can use
  *	much simpler (and faster) schemes, sort of cls_rsvp.c.
- *
- *	JHS: We should remove the CONFIG_NET_CLS_IND from here
- *	eventually when the meta match extension is made available
- *
- *	nfmark match added by Catalin(ux aka Dino) BOIE <catab at umbrella.ro>
  */
 
 #include <asm/uaccess.h>
 #include <asm/system.h>
-#include <linux/bitops.h>
+#include <asm/bitops.h>
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
@@ -52,29 +48,22 @@
 #include <linux/rtnetlink.h>
 #include <net/ip.h>
 #include <net/route.h>
+#include <net/checksum.h>
 #include <linux/skbuff.h>
 #include <net/sock.h>
-#include <net/act_api.h>
-#include <net/pkt_cls.h>
+#include <net/pkt_sched.h>
+
 
 struct tc_u_knode
 {
 	struct tc_u_knode	*next;
 	u32			handle;
 	struct tc_u_hnode	*ht_up;
-	struct tcf_exts		exts;
-#ifdef CONFIG_NET_CLS_IND
-	char                     indev[IFNAMSIZ];
+#ifdef CONFIG_NET_CLS_POLICE
+	struct tcf_police	*police;
 #endif
-	u8			fshift;
 	struct tcf_result	res;
 	struct tc_u_hnode	*ht_down;
-#ifdef CONFIG_CLS_U32_PERF
-	struct tc_u32_pcnt	*pf;
-#endif
-#ifdef CONFIG_CLS_U32_MARK
-	struct tc_u32_mark	mark;
-#endif
 	struct tc_u32_sel	sel;
 };
 
@@ -82,10 +71,10 @@ struct tc_u_hnode
 {
 	struct tc_u_hnode	*next;
 	u32			handle;
-	u32			prio;
 	struct tc_u_common	*tp_c;
 	int			refcnt;
 	unsigned		divisor;
+	u32			hgenerator;
 	struct tc_u_knode	*ht[1];
 };
 
@@ -98,18 +87,40 @@ struct tc_u_common
 	u32			hgenerator;
 };
 
-static struct tcf_ext_map u32_ext_map = {
-	.action = TCA_U32_ACT,
-	.police = TCA_U32_POLICE
-};
-
 static struct tc_u_common *u32_list;
 
-static __inline__ unsigned u32_hash_fold(u32 key, struct tc_u32_sel *sel, u8 fshift)
+static __inline__ unsigned u32_hash_fold(u32 key, struct tc_u32_sel *sel)
 {
-	unsigned h = (key & sel->hmask)>>fshift;
+	unsigned h = key & sel->hmask;
 
+	h ^= h>>16;
+	h ^= h>>8;
 	return h;
+}
+
+static int u32_port_match(u8 *ptr, struct tc_u32_key *key, u32 off2)
+{
+	__u16 src_min, src_max, dst_min, dst_max;
+	__u16 src_port, dst_port;
+	__u32 value;
+			
+	/* Get min/max values for source and destination ports */	
+	src_min = (key->val & 0xffff0000) >> 16;
+	dst_min = key->val & 0x0000ffff;
+	src_max = (key->mask & 0xffff0000) >> 16;
+	dst_max = key->mask & 0x0000ffff;
+
+	/* Get source and destination port from the packet */
+	value = (*(u32*)(ptr+key->off+(off2&key->offmask)));
+	src_port = (value & 0xffff0000) >> 16;
+	dst_port = value & 0x0000ffff;
+				
+	/* The max value for src/dst is checked if it is zero, then 
+	 * corresponding classification is ignored. */
+	if (((src_max != 0) && (src_port < src_min || src_port > src_max)) ||
+		((dst_max != 0) && (dst_port < dst_min || dst_port > dst_max)))
+		return 0; /* match failed */
+	return 1; /* match success */
 }
 
 static int u32_classify(struct sk_buff *skb, struct tcf_proto *tp, struct tcf_result *res)
@@ -125,10 +136,37 @@ static int u32_classify(struct sk_buff *skb, struct tcf_proto *tp, struct tcf_re
 	int sdepth = 0;
 	int off2 = 0;
 	int sel = 0;
-#ifdef CONFIG_CLS_U32_PERF
-	int j;
+	int i;
+	u8  tos_set = 0;
+	u16 chk;
+
+#ifdef CONFIG_IP_NF_TARGET_MASQUERADE
+    u32 src;
 #endif
-	int i, r;
+
+#ifdef CONFIG_NET_SCH_PRIOWRR
+    /* This can happen for PPP Control packets. These packets are not IP packets so the
+     * IP header is NULL. This packet is classified to the EF2 queue.*/
+    if (ptr == NULL)
+    {
+        res->classid = 2;
+        return 0; 
+    }
+#endif
+
+    chk = skb->nh.iph->check;
+
+#ifdef CONFIG_IP_NF_TARGET_MASQUERADE
+	src = skb->nh.iph->saddr;
+	skb->nh.iph->saddr = *(__u32 *)skb->cb;
+#endif
+
+#if !defined(__i386__) && !defined(__mc68000__)
+	if ((unsigned long)ptr & 3)
+		return -1;
+#endif
+
+	skb->nh.iph->check = (u16)skb->__unused;
 
 next_ht:
 	n = ht->ht[sel];
@@ -136,53 +174,49 @@ next_ht:
 next_knode:
 	if (n) {
 		struct tc_u32_key *key = n->sel.keys;
-
-#ifdef CONFIG_CLS_U32_PERF
-		n->pf->rcnt +=1;
-		j = 0;
-#endif
-
-#ifdef CONFIG_CLS_U32_MARK
-		if ((skb->nfmark & n->mark.mask) != n->mark.val) {
-			n = n->next;
-			goto next_knode;
-		} else {
-			n->mark.success++;
-		}
-#endif
-
 		for (i = n->sel.nkeys; i>0; i--, key++) {
-
-			if ((*(u32*)(ptr+key->off+(off2&key->offmask))^key->val)&key->mask) {
+        	if (key->off == 0)
+            {
+        		skb->nh.iph->check = 0;
+                skb->nh.iph->tos = key->val >> 8; /* Write both Precedence and TOS bits */
+                tos_set = 1;
+            }
+			else if (key->off == 20)
+			{
+			   	if (!u32_port_match(ptr, key, off2)) {
+					n = n->next;
+					goto next_knode;
+				}
+			}
+			else if ((*(u32*)(ptr+key->off+(off2&key->offmask))^key->val)&key->mask) {
 				n = n->next;
 				goto next_knode;
 			}
-#ifdef CONFIG_CLS_U32_PERF
-			n->pf->kcnts[j] +=1;
-			j++;
-#endif
 		}
 		if (n->ht_down == NULL) {
 check_terminal:
 			if (n->sel.flags&TC_U32_TERMINAL) {
-
 				*res = n->res;
-#ifdef CONFIG_NET_CLS_IND
-				if (!tcf_match_indev(skb, n->indev)) {
-					n = n->next;
-					goto next_knode;
-				}
-#endif
-#ifdef CONFIG_CLS_U32_PERF
-				n->pf->rhit +=1;
-#endif
-				r = tcf_exts_exec(skb, &n->exts, res);
-				if (r < 0) {
-					n = n->next;
-					goto next_knode;
-				}
 
-				return r;
+#ifdef CONFIG_IP_NF_TARGET_MASQUERADE
+				skb->nh.iph->saddr = src;
+				*(__u32 *)skb->cb  = 0;
+#endif
+
+				if (tos_set == 1)
+					skb->nh.iph->check = ip_fast_csum((unsigned char *)skb->nh.iph, skb->nh.iph->ihl);
+				else
+					skb->nh.iph->check = chk;
+
+#ifdef CONFIG_NET_CLS_POLICE
+				if (n->police) {
+					int pol_res = tcf_police(skb, n->police);
+					if (pol_res >= 0)
+						return pol_res;
+				} 
+				else
+#endif
+					return 0;
 			}
 			n = n->next;
 			goto next_knode;
@@ -198,7 +232,7 @@ check_terminal:
 		ht = n->ht_down;
 		sel = 0;
 		if (ht->divisor)
-			sel = ht->divisor&u32_hash_fold(*(u32*)(ptr+n->sel.hoff), &n->sel,n->fshift);
+			sel = ht->divisor&u32_hash_fold(*(u32*)(ptr+n->sel.hoff), &n->sel);
 
 		if (!(n->sel.flags&(TC_U32_VAROFFSET|TC_U32_OFFSET|TC_U32_EAT)))
 			goto next_ht;
@@ -225,11 +259,25 @@ check_terminal:
 		ptr = stack[sdepth].ptr;
 		goto check_terminal;
 	}
+        skb->nh.iph->check = chk;
+
+#ifdef CONFIG_IP_NF_TARGET_MASQUERADE
+	skb->nh.iph->saddr = src;
+	//*(__u32 *)skb->cb  = 0;
+#endif
+
 	return -1;
 
 deadloop:
 	if (net_ratelimit())
 		printk("cls_u32: dead loop\n");
+        skb->nh.iph->check = chk;
+
+#ifdef CONFIG_IP_NF_TARGET_MASQUERADE
+	skb->nh.iph->saddr = src;
+	//*(__u32 *)skb->cb  = 0;
+#endif
+
 	return -1;
 }
 
@@ -249,17 +297,17 @@ static __inline__ struct tc_u_knode *
 u32_lookup_key(struct tc_u_hnode *ht, u32 handle)
 {
 	unsigned sel;
-	struct tc_u_knode *n = NULL;
+	struct tc_u_knode *n;
 
 	sel = TC_U32_HASH(handle);
 	if (sel > ht->divisor)
-		goto out;
+		return 0;
 
 	for (n = ht->ht[sel]; n; n = n->next)
 		if (n->handle == handle)
-			break;
-out:
-	return n;
+			return n;
+
+	return NULL;
 }
 
 
@@ -303,25 +351,30 @@ static int u32_init(struct tcf_proto *tp)
 	struct tc_u_hnode *root_ht;
 	struct tc_u_common *tp_c;
 
+	MOD_INC_USE_COUNT;
+
 	for (tp_c = u32_list; tp_c; tp_c = tp_c->next)
 		if (tp_c->q == tp->q)
 			break;
 
-	root_ht = kzalloc(sizeof(*root_ht), GFP_KERNEL);
-	if (root_ht == NULL)
+	root_ht = kmalloc(sizeof(*root_ht), GFP_KERNEL);
+	if (root_ht == NULL) {
+		MOD_DEC_USE_COUNT;
 		return -ENOBUFS;
-
+	}
+	memset(root_ht, 0, sizeof(*root_ht));
 	root_ht->divisor = 0;
 	root_ht->refcnt++;
 	root_ht->handle = tp_c ? gen_new_htid(tp_c) : 0x80000000;
-	root_ht->prio = tp->prio;
 
 	if (tp_c == NULL) {
-		tp_c = kzalloc(sizeof(*tp_c), GFP_KERNEL);
+		tp_c = kmalloc(sizeof(*tp_c), GFP_KERNEL);
 		if (tp_c == NULL) {
 			kfree(root_ht);
+			MOD_DEC_USE_COUNT;
 			return -ENOBUFS;
 		}
+		memset(tp_c, 0, sizeof(*tp_c));
 		tp_c->q = tp->q;
 		tp_c->next = u32_list;
 		u32_list = tp_c;
@@ -339,13 +392,15 @@ static int u32_init(struct tcf_proto *tp)
 
 static int u32_destroy_key(struct tcf_proto *tp, struct tc_u_knode *n)
 {
-	tcf_unbind_filter(tp, &n->res);
-	tcf_exts_destroy(tp, &n->exts);
+	unsigned long cl;
+
+	if ((cl = __cls_set_class(&n->res.class, 0)) != 0)
+		tp->q->ops->cl_ops->unbind_tcf(tp->q, cl);
+#ifdef CONFIG_NET_CLS_POLICE
+	tcf_police_release(n->police);
+#endif
 	if (n->ht_down)
 		n->ht_down->refcnt--;
-#ifdef CONFIG_CLS_U32_PERF
-	kfree(n->pf);
-#endif
 	kfree(n);
 	return 0;
 }
@@ -441,6 +496,7 @@ static void u32_destroy(struct tcf_proto *tp)
 		kfree(tp_c);
 	}
 
+	MOD_DEC_USE_COUNT;
 	tp->data = NULL;
 }
 
@@ -476,59 +532,55 @@ static u32 gen_new_kid(struct tc_u_hnode *ht, u32 handle)
 	return handle|(i>0xFFF ? 0xFFF : i);
 }
 
-static int u32_set_parms(struct tcf_proto *tp, unsigned long base,
+static int u32_set_parms(struct Qdisc *q, unsigned long base,
 			 struct tc_u_hnode *ht,
 			 struct tc_u_knode *n, struct rtattr **tb,
 			 struct rtattr *est)
 {
-	int err;
-	struct tcf_exts e;
-
-	err = tcf_exts_validate(tp, tb, est, &e, &u32_ext_map);
-	if (err < 0)
-		return err;
-
-	err = -EINVAL;
 	if (tb[TCA_U32_LINK-1]) {
 		u32 handle = *(u32*)RTA_DATA(tb[TCA_U32_LINK-1]);
 		struct tc_u_hnode *ht_down = NULL;
 
 		if (TC_U32_KEY(handle))
-			goto errout;
+			return -EINVAL;
 
 		if (handle) {
 			ht_down = u32_lookup_ht(ht->tp_c, handle);
 
 			if (ht_down == NULL)
-				goto errout;
+				return -EINVAL;
 			ht_down->refcnt++;
 		}
 
-		tcf_tree_lock(tp);
+		sch_tree_lock(q);
 		ht_down = xchg(&n->ht_down, ht_down);
-		tcf_tree_unlock(tp);
+		sch_tree_unlock(q);
 
 		if (ht_down)
 			ht_down->refcnt--;
 	}
 	if (tb[TCA_U32_CLASSID-1]) {
-		n->res.classid = *(u32*)RTA_DATA(tb[TCA_U32_CLASSID-1]);
-		tcf_bind_filter(tp, &n->res, base);
-	}
+		unsigned long cl;
 
-#ifdef CONFIG_NET_CLS_IND
-	if (tb[TCA_U32_INDEV-1]) {
-		int err = tcf_change_indev(tp, n->indev, tb[TCA_U32_INDEV-1]);
-		if (err < 0)
-			goto errout;
+		n->res.classid = *(u32*)RTA_DATA(tb[TCA_U32_CLASSID-1]);
+		sch_tree_lock(q);
+		cl = __cls_set_class(&n->res.class, q->ops->cl_ops->bind_tcf(q, base, n->res.classid));
+		sch_tree_unlock(q);
+		if (cl)
+			q->ops->cl_ops->unbind_tcf(q, cl);
+	}
+#ifdef CONFIG_NET_CLS_POLICE
+	if (tb[TCA_U32_POLICE-1]) {
+		struct tcf_police *police = tcf_police_locate(tb[TCA_U32_POLICE-1], est);
+
+		sch_tree_lock(q);
+		police = xchg(&n->police, police);
+		sch_tree_unlock(q);
+
+		tcf_police_release(police);
 	}
 #endif
-	tcf_exts_change(tp, &n->exts, &e);
-
 	return 0;
-errout:
-	tcf_exts_destroy(tp, &e);
-	return err;
 }
 
 static int u32_change(struct tcf_proto *tp, unsigned long base, u32 handle,
@@ -547,14 +599,14 @@ static int u32_change(struct tcf_proto *tp, unsigned long base, u32 handle,
 	if (opt == NULL)
 		return handle ? -EINVAL : 0;
 
-	if (rtattr_parse_nested(tb, TCA_U32_MAX, opt) < 0)
+	if (rtattr_parse(tb, TCA_U32_MAX, RTA_DATA(opt), RTA_PAYLOAD(opt)) < 0)
 		return -EINVAL;
 
 	if ((n = (struct tc_u_knode*)*arg) != NULL) {
 		if (TC_U32_KEY(n->handle) == 0)
 			return -EINVAL;
 
-		return u32_set_parms(tp, base, n->ht_up, n, tb, tca[TCA_RATE-1]);
+		return u32_set_parms(tp->q, base, n->ht_up, n, tb, tca[TCA_RATE-1]);
 	}
 
 	if (tb[TCA_U32_DIVISOR-1]) {
@@ -569,14 +621,14 @@ static int u32_change(struct tcf_proto *tp, unsigned long base, u32 handle,
 			if (handle == 0)
 				return -ENOMEM;
 		}
-		ht = kzalloc(sizeof(*ht) + divisor*sizeof(void*), GFP_KERNEL);
+		ht = kmalloc(sizeof(*ht) + divisor*sizeof(void*), GFP_KERNEL);
 		if (ht == NULL)
 			return -ENOBUFS;
+		memset(ht, 0, sizeof(*ht) + divisor*sizeof(void*));
 		ht->tp_c = tp_c;
 		ht->refcnt = 0;
 		ht->divisor = divisor;
 		ht->handle = handle;
-		ht->prio = tp->prio;
 		ht->next = tp_c->hlist;
 		tp_c->hlist = ht;
 		*arg = (unsigned long)ht;
@@ -613,52 +665,14 @@ static int u32_change(struct tcf_proto *tp, unsigned long base, u32 handle,
 		return -EINVAL;
 
 	s = RTA_DATA(tb[TCA_U32_SEL-1]);
-
-	n = kzalloc(sizeof(*n) + s->nkeys*sizeof(struct tc_u32_key), GFP_KERNEL);
+	n = kmalloc(sizeof(*n) + s->nkeys*sizeof(struct tc_u32_key), GFP_KERNEL);
 	if (n == NULL)
 		return -ENOBUFS;
-
-#ifdef CONFIG_CLS_U32_PERF
-	n->pf = kzalloc(sizeof(struct tc_u32_pcnt) + s->nkeys*sizeof(u64), GFP_KERNEL);
-	if (n->pf == NULL) {
-		kfree(n);
-		return -ENOBUFS;
-	}
-#endif
-
+	memset(n, 0, sizeof(*n) + s->nkeys*sizeof(struct tc_u32_key));
 	memcpy(&n->sel, s, sizeof(*s) + s->nkeys*sizeof(struct tc_u32_key));
 	n->ht_up = ht;
 	n->handle = handle;
-{
-	u8 i = 0;
-	u32 mask = s->hmask;
-	if (mask) {
-		while (!(mask & 1)) {
-			i++;
-			mask>>=1;
-		}
-	}
-	n->fshift = i;
-}
-
-#ifdef CONFIG_CLS_U32_MARK
-	if (tb[TCA_U32_MARK-1]) {
-		struct tc_u32_mark *mark;
-
-		if (RTA_PAYLOAD(tb[TCA_U32_MARK-1]) < sizeof(struct tc_u32_mark)) {
-#ifdef CONFIG_CLS_U32_PERF
-			kfree(n->pf);
-#endif
-			kfree(n);
-			return -EINVAL;
-		}
-		mark = RTA_DATA(tb[TCA_U32_MARK-1]);
-		memcpy(&n->mark, mark, sizeof(struct tc_u32_mark));
-		n->mark.success = 0;
-	}
-#endif
-
-	err = u32_set_parms(tp, base, ht, n, tb, tca[TCA_RATE-1]);
+	err = u32_set_parms(tp->q, base, ht, n, tb, tca[TCA_RATE-1]);
 	if (err == 0) {
 		struct tc_u_knode **ins;
 		for (ins = &ht->ht[TC_U32_HASH(handle)]; *ins; ins = &(*ins)->next)
@@ -672,9 +686,6 @@ static int u32_change(struct tcf_proto *tp, unsigned long base, u32 handle,
 		*arg = (unsigned long)n;
 		return 0;
 	}
-#ifdef CONFIG_CLS_U32_PERF
-	kfree(n->pf);
-#endif
 	kfree(n);
 	return err;
 }
@@ -690,8 +701,6 @@ static void u32_walk(struct tcf_proto *tp, struct tcf_walker *arg)
 		return;
 
 	for (ht = tp_c->hlist; ht; ht = ht->next) {
-		if (ht->prio != tp->prio)
-			continue;
 		if (arg->count >= arg->skip) {
 			if (arg->fn(tp, (unsigned long)ht, arg) < 0) {
 				arg->stop = 1;
@@ -746,30 +755,27 @@ static int u32_dump(struct tcf_proto *tp, unsigned long fh,
 			RTA_PUT(skb, TCA_U32_CLASSID, 4, &n->res.classid);
 		if (n->ht_down)
 			RTA_PUT(skb, TCA_U32_LINK, 4, &n->ht_down->handle);
+#ifdef CONFIG_NET_CLS_POLICE
+		if (n->police) {
+			struct rtattr * p_rta = (struct rtattr*)skb->tail;
 
-#ifdef CONFIG_CLS_U32_MARK
-		if (n->mark.val || n->mark.mask)
-			RTA_PUT(skb, TCA_U32_MARK, sizeof(n->mark), &n->mark);
-#endif
+			RTA_PUT(skb, TCA_U32_POLICE, 0, NULL);
 
-		if (tcf_exts_dump(skb, &n->exts, &u32_ext_map) < 0)
-			goto rtattr_failure;
+			if (tcf_police_dump(skb, n->police) < 0)
+				goto rtattr_failure;
 
-#ifdef CONFIG_NET_CLS_IND
-		if(strlen(n->indev))
-			RTA_PUT(skb, TCA_U32_INDEV, IFNAMSIZ, n->indev);
-#endif
-#ifdef CONFIG_CLS_U32_PERF
-		RTA_PUT(skb, TCA_U32_PCNT, 
-		sizeof(struct tc_u32_pcnt) + n->sel.nkeys*sizeof(u64),
-			n->pf);
+			p_rta->rta_len = skb->tail - (u8*)p_rta;
+		}
 #endif
 	}
 
 	rta->rta_len = skb->tail - b;
-	if (TC_U32_KEY(n->handle))
-		if (tcf_exts_dump_stats(skb, &n->exts, &u32_ext_map) < 0)
+#ifdef CONFIG_NET_CLS_POLICE
+	if (TC_U32_KEY(n->handle) && n->police) {
+		if (qdisc_copy_stats(skb, &n->police->stats))
 			goto rtattr_failure;
+	}
+#endif
 	return skb->len;
 
 rtattr_failure:
@@ -777,44 +783,30 @@ rtattr_failure:
 	return -1;
 }
 
-static struct tcf_proto_ops cls_u32_ops = {
-	.next		=	NULL,
-	.kind		=	"u32",
-	.classify	=	u32_classify,
-	.init		=	u32_init,
-	.destroy	=	u32_destroy,
-	.get		=	u32_get,
-	.put		=	u32_put,
-	.change		=	u32_change,
-	.delete		=	u32_delete,
-	.walk		=	u32_walk,
-	.dump		=	u32_dump,
-	.owner		=	THIS_MODULE,
+struct tcf_proto_ops cls_u32_ops = {
+	NULL,
+	"u32",
+	u32_classify,
+	u32_init,
+	u32_destroy,
+
+	u32_get,
+	u32_put,
+	u32_change,
+	u32_delete,
+	u32_walk,
+	u32_dump
 };
 
-static int __init init_u32(void)
+#ifdef MODULE
+int init_module(void)
 {
-	printk("u32 classifier\n");
-#ifdef CONFIG_CLS_U32_PERF
-	printk("    Performance counters on\n");
-#endif
-#ifdef CONFIG_NET_CLS_POLICE
-	printk("    OLD policer on \n");
-#endif
-#ifdef CONFIG_NET_CLS_IND
-	printk("    input device check on \n");
-#endif
-#ifdef CONFIG_NET_CLS_ACT
-	printk("    Actions configured \n");
-#endif
 	return register_tcf_proto_ops(&cls_u32_ops);
 }
 
-static void __exit exit_u32(void) 
+void cleanup_module(void) 
 {
 	unregister_tcf_proto_ops(&cls_u32_ops);
 }
-
-module_init(init_u32)
-module_exit(exit_u32)
+#endif
 MODULE_LICENSE("GPL");

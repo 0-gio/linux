@@ -1,130 +1,162 @@
 /******************************************************************************
  *
  * Module Name: tbutils - Table manipulation utilities
+ *              $Revision: 1.1.1.1 $
  *
  *****************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2006, R. Byron Moore
- * All rights reserved.
+ *  Copyright (C) 2000, 2001 R. Byron Moore
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions, and the following disclaimer,
- *    without modification.
- * 2. Redistributions in binary form must reproduce at minimum a disclaimer
- *    substantially similar to the "NO WARRANTY" disclaimer below
- *    ("Disclaimer") and any redistribution must be conditioned upon
- *    including a substantially similar Disclaimer requirement for further
- *    binary redistribution.
- * 3. Neither the names of the above-listed copyright holders nor the names
- *    of any contributors may be used to endorse or promote products derived
- *    from this software without specific prior written permission.
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
  *
- * Alternatively, this software may be distributed under the terms of the
- * GNU General Public License ("GPL") version 2 as published by the Free
- * Software Foundation.
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
  *
- * NO WARRANTY
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
- * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTIBILITY AND FITNESS FOR
- * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
- * HOLDERS OR CONTRIBUTORS BE LIABLE FOR SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
- * STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
- * IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGES.
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program; if not, write to the Free Software
+ *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
-#include <acpi/acpi.h>
-#include <acpi/actables.h>
+
+#include "acpi.h"
+#include "actables.h"
+#include "acinterp.h"
+
 
 #define _COMPONENT          ACPI_TABLES
-ACPI_MODULE_NAME("tbutils")
+	 MODULE_NAME         ("tbutils")
 
-/* Local prototypes */
-#ifdef ACPI_OBSOLETE_FUNCTIONS
-acpi_status
-acpi_tb_handle_to_object(u16 table_id, struct acpi_table_desc **table_desc);
-#endif
 
 /*******************************************************************************
  *
- * FUNCTION:    acpi_tb_is_table_installed
+ * FUNCTION:    Acpi_tb_handle_to_object
  *
- * PARAMETERS:  new_table_desc      - Descriptor for new table being installed
+ * PARAMETERS:  Table_id            - Id for which the function is searching
+ *              Table_desc          - Pointer to return the matching table
+ *                                      descriptor.
  *
- * RETURN:      Status - AE_ALREADY_EXISTS if the table is already installed
- *
- * DESCRIPTION: Determine if an ACPI table is already installed
- *
- * MUTEX:       Table data structures should be locked
+ * RETURN:      Search the tables to find one with a matching Table_id and
+ *              return a pointer to that table descriptor.
  *
  ******************************************************************************/
 
-acpi_status acpi_tb_is_table_installed(struct acpi_table_desc *new_table_desc)
+acpi_status
+acpi_tb_handle_to_object (
+	u16                     table_id,
+	acpi_table_desc         **table_desc)
 {
-	struct acpi_table_desc *table_desc;
+	u32                     i;
+	acpi_table_desc         *list_head;
 
-	ACPI_FUNCTION_TRACE(tb_is_table_installed);
 
-	/* Get the list descriptor and first table descriptor */
+	PROC_NAME ("Tb_handle_to_object");
 
-	table_desc = acpi_gbl_table_lists[new_table_desc->type].next;
 
-	/* Examine all installed tables of this type */
+	for (i = 0; i < ACPI_TABLE_MAX; i++) {
+		list_head = &acpi_gbl_acpi_tables[i];
+		do {
+			if (list_head->table_id == table_id) {
+				*table_desc = list_head;
+				return (AE_OK);
+			}
 
-	while (table_desc) {
-		/*
-		 * If the table lengths match, perform a full bytewise compare. This
-		 * means that we will allow tables with duplicate oem_table_id(s), as
-		 * long as the tables are different in some way.
-		 *
-		 * Checking if the table has been loaded into the namespace means that
-		 * we don't check for duplicate tables during the initial installation
-		 * of tables within the RSDT/XSDT.
-		 */
-		if ((table_desc->loaded_into_namespace) &&
-		    (table_desc->pointer->length ==
-		     new_table_desc->pointer->length)
-		    &&
-		    (!ACPI_MEMCMP
-		     (table_desc->pointer, new_table_desc->pointer,
-		      new_table_desc->pointer->length))) {
+			list_head = list_head->next;
 
-			/* Match: this table is already installed */
+		} while (list_head != &acpi_gbl_acpi_tables[i]);
+	}
 
-			ACPI_DEBUG_PRINT((ACPI_DB_TABLES,
-					  "Table [%4.4s] already installed: Rev %X OemTableId [%8.8s]\n",
-					  new_table_desc->pointer->signature,
-					  new_table_desc->pointer->revision,
-					  new_table_desc->pointer->
-					  oem_table_id));
 
-			new_table_desc->owner_id = table_desc->owner_id;
-			new_table_desc->installed_desc = table_desc;
+	ACPI_DEBUG_PRINT ((ACPI_DB_ERROR, "Table_id=%X does not exist\n", table_id));
+	return (AE_BAD_PARAMETER);
+}
 
-			return_ACPI_STATUS(AE_ALREADY_EXISTS);
+
+/*******************************************************************************
+ *
+ * FUNCTION:    Acpi_tb_system_table_pointer
+ *
+ * PARAMETERS:  *Where              - Pointer to be examined
+ *
+ * RETURN:      TRUE if Where is within the AML stream (in one of the ACPI
+ *              system tables such as the DSDT or an SSDT.)
+ *              FALSE otherwise
+ *
+ ******************************************************************************/
+
+u8
+acpi_tb_system_table_pointer (
+	void                    *where)
+{
+	u32                     i;
+	acpi_table_desc         *table_desc;
+	acpi_table_header       *table;
+
+
+	/* No function trace, called too often! */
+
+
+	/* Ignore null pointer */
+
+	if (!where) {
+		return (FALSE);
+	}
+
+
+	/* Check for a pointer within the DSDT */
+
+	if ((acpi_gbl_DSDT) &&
+		(IS_IN_ACPI_TABLE (where, acpi_gbl_DSDT))) {
+		return (TRUE);
+	}
+
+
+	/* Check each of the loaded SSDTs (if any)*/
+
+	table_desc = &acpi_gbl_acpi_tables[ACPI_TABLE_SSDT];
+
+	for (i = 0; i < acpi_gbl_acpi_tables[ACPI_TABLE_SSDT].count; i++) {
+		table = table_desc->pointer;
+
+		if (IS_IN_ACPI_TABLE (where, table)) {
+			return (TRUE);
 		}
-
-		/* Get next table on the list */
 
 		table_desc = table_desc->next;
 	}
 
-	return_ACPI_STATUS(AE_OK);
+
+	/* Check each of the loaded PSDTs (if any)*/
+
+	table_desc = &acpi_gbl_acpi_tables[ACPI_TABLE_PSDT];
+
+	for (i = 0; i < acpi_gbl_acpi_tables[ACPI_TABLE_PSDT].count; i++) {
+		table = table_desc->pointer;
+
+		if (IS_IN_ACPI_TABLE (where, table)) {
+			return (TRUE);
+		}
+
+		table_desc = table_desc->next;
+	}
+
+
+	/* Pointer does not point into any system table */
+
+	return (FALSE);
 }
+
 
 /*******************************************************************************
  *
- * FUNCTION:    acpi_tb_validate_table_header
+ * FUNCTION:    Acpi_tb_validate_table_header
  *
- * PARAMETERS:  table_header        - Logical pointer to the table
+ * PARAMETERS:  Table_header        - Logical pointer to the table
  *
  * RETURN:      Status
  *
@@ -136,207 +168,216 @@ acpi_status acpi_tb_is_table_installed(struct acpi_table_desc *new_table_desc)
  *             name
  *          3) Table must be readable for length specified in the header
  *          4) Table checksum must be valid (with the exception of the FACS
- *              which has no checksum because it contains variable fields)
+ *              which has no checksum for some odd reason)
  *
  ******************************************************************************/
 
 acpi_status
-acpi_tb_validate_table_header(struct acpi_table_header *table_header)
+acpi_tb_validate_table_header (
+	acpi_table_header       *table_header)
 {
-	acpi_name signature;
+	acpi_name               signature;
 
-	ACPI_FUNCTION_ENTRY();
+
+	PROC_NAME ("Tb_validate_table_header");
+
 
 	/* Verify that this is a valid address */
 
-	if (!acpi_os_readable(table_header, sizeof(struct acpi_table_header))) {
-		ACPI_ERROR((AE_INFO,
-			    "Cannot read table header at %p", table_header));
-
+	if (!acpi_os_readable (table_header, sizeof (acpi_table_header))) {
+		ACPI_DEBUG_PRINT ((ACPI_DB_ERROR,
+			"Cannot read table header at %p\n", table_header));
 		return (AE_BAD_ADDRESS);
 	}
 
+
 	/* Ensure that the signature is 4 ASCII characters */
 
-	ACPI_MOVE_32_TO_32(&signature, table_header->signature);
-	if (!acpi_ut_valid_acpi_name(signature)) {
-		ACPI_ERROR((AE_INFO, "Invalid table signature 0x%8.8X",
-			    signature));
+	MOVE_UNALIGNED32_TO_32 (&signature, &table_header->signature);
+	if (!acpi_ut_valid_acpi_name (signature)) {
+		ACPI_DEBUG_PRINT ((ACPI_DB_ERROR,
+			"Table signature at %p [%p] has invalid characters\n",
+			table_header, &signature));
 
-		ACPI_DUMP_BUFFER(table_header,
-				 sizeof(struct acpi_table_header));
+		REPORT_WARNING (("Invalid table signature %4.4s found\n", (char*)&signature));
+		DUMP_BUFFER (table_header, sizeof (acpi_table_header));
 		return (AE_BAD_SIGNATURE);
 	}
 
+
 	/* Validate the table length */
 
-	if (table_header->length < sizeof(struct acpi_table_header)) {
-		ACPI_ERROR((AE_INFO,
-			    "Invalid length 0x%X in table with signature %4.4s",
-			    (u32) table_header->length,
-			    ACPI_CAST_PTR(char, &signature)));
+	if (table_header->length < sizeof (acpi_table_header)) {
+		ACPI_DEBUG_PRINT ((ACPI_DB_ERROR,
+			"Invalid length in table header %p name %4.4s\n",
+			table_header, (char*)&signature));
 
-		ACPI_DUMP_BUFFER(table_header,
-				 sizeof(struct acpi_table_header));
+		REPORT_WARNING (("Invalid table header length found\n"));
+		DUMP_BUFFER (table_header, sizeof (acpi_table_header));
 		return (AE_BAD_HEADER);
 	}
 
 	return (AE_OK);
 }
 
-/*******************************************************************************
- *
- * FUNCTION:    acpi_tb_sum_table
- *
- * PARAMETERS:  Buffer              - Buffer to sum
- *              Length              - Size of the buffer
- *
- * RETURN:      8 bit sum of buffer
- *
- * DESCRIPTION: Computes an 8 bit sum of the buffer(length) and returns it.
- *
- ******************************************************************************/
-
-u8 acpi_tb_sum_table(void *buffer, u32 length)
-{
-	acpi_native_uint i;
-	u8 sum = 0;
-
-	if (!buffer || !length) {
-		return (0);
-	}
-
-	for (i = 0; i < length; i++) {
-		sum = (u8) (sum + ((u8 *) buffer)[i]);
-	}
-	return (sum);
-}
 
 /*******************************************************************************
  *
- * FUNCTION:    acpi_tb_generate_checksum
+ * FUNCTION:    Acpi_tb_map_acpi_table
  *
- * PARAMETERS:  Table               - Pointer to a valid ACPI table (with a
- *                                    standard ACPI header)
+ * PARAMETERS:  Physical_address        - Physical address of table to map
+ *              *Size                   - Size of the table.  If zero, the size
+ *                                        from the table header is used.
+ *                                        Actual size is returned here.
+ *              **Logical_address       - Logical address of mapped table
  *
- * RETURN:      8 bit checksum of buffer
+ * RETURN:      Logical address of the mapped table.
  *
- * DESCRIPTION: Computes an 8 bit checksum of the table.
- *
- ******************************************************************************/
-
-u8 acpi_tb_generate_checksum(struct acpi_table_header * table)
-{
-	u8 checksum;
-
-	/* Sum the entire table as-is */
-
-	checksum = acpi_tb_sum_table(table, table->length);
-
-	/* Subtract off the existing checksum value in the table */
-
-	checksum = (u8) (checksum - table->checksum);
-
-	/* Compute the final checksum */
-
-	checksum = (u8) (0 - checksum);
-	return (checksum);
-}
-
-/*******************************************************************************
- *
- * FUNCTION:    acpi_tb_set_checksum
- *
- * PARAMETERS:  Table               - Pointer to a valid ACPI table (with a
- *                                    standard ACPI header)
- *
- * RETURN:      None. Sets the table checksum field
- *
- * DESCRIPTION: Computes an 8 bit checksum of the table and inserts the
- *              checksum into the table header.
- *
- ******************************************************************************/
-
-void acpi_tb_set_checksum(struct acpi_table_header *table)
-{
-
-	table->checksum = acpi_tb_generate_checksum(table);
-}
-
-/*******************************************************************************
- *
- * FUNCTION:    acpi_tb_verify_table_checksum
- *
- * PARAMETERS:  *table_header           - ACPI table to verify
- *
- * RETURN:      8 bit checksum of table
- *
- * DESCRIPTION: Generates an 8 bit checksum of table and returns and compares
- *              it to the existing checksum value.
+ * DESCRIPTION: Maps the physical address of table into a logical address
  *
  ******************************************************************************/
 
 acpi_status
-acpi_tb_verify_table_checksum(struct acpi_table_header *table_header)
+acpi_tb_map_acpi_table (
+	ACPI_PHYSICAL_ADDRESS   physical_address,
+	u32                     *size,
+	acpi_table_header       **logical_address)
 {
-	u8 checksum;
+	acpi_table_header       *table;
+	u32                     table_size = *size;
+	acpi_status             status = AE_OK;
 
-	ACPI_FUNCTION_TRACE(tb_verify_table_checksum);
 
-	/* Compute the checksum on the table */
+	PROC_NAME ("Tb_map_acpi_table");
 
-	checksum = acpi_tb_generate_checksum(table_header);
 
-	/* Checksum ok? */
+	/* If size is zero, look at the table header to get the actual size */
 
-	if (checksum == table_header->checksum) {
-		return_ACPI_STATUS(AE_OK);
-	}
+	if ((*size) == 0) {
+		/* Get the table header so we can extract the table length */
 
-	ACPI_WARNING((AE_INFO,
-		      "Incorrect checksum in table [%4.4s] - is %2.2X, should be %2.2X",
-		      table_header->signature, table_header->checksum,
-		      checksum));
+		status = acpi_os_map_memory (physical_address, sizeof (acpi_table_header),
+				  (void **) &table);
+		if (ACPI_FAILURE (status)) {
+			return (status);
+		}
 
-	return_ACPI_STATUS(AE_BAD_CHECKSUM);
-}
+		/* Extract the full table length before we delete the mapping */
 
-#ifdef ACPI_OBSOLETE_FUNCTIONS
-/*******************************************************************************
- *
- * FUNCTION:    acpi_tb_handle_to_object
- *
- * PARAMETERS:  table_id            - Id for which the function is searching
- *              table_desc          - Pointer to return the matching table
- *                                      descriptor.
- *
- * RETURN:      Search the tables to find one with a matching table_id and
- *              return a pointer to that table descriptor.
- *
- ******************************************************************************/
+		table_size = table->length;
 
-acpi_status
-acpi_tb_handle_to_object(u16 table_id,
-			 struct acpi_table_desc **return_table_desc)
-{
-	u32 i;
-	struct acpi_table_desc *table_desc;
+		/*
+		 * Validate the header and delete the mapping.
+		 * We will create a mapping for the full table below.
+		 */
+		status = acpi_tb_validate_table_header (table);
 
-	ACPI_FUNCTION_NAME(tb_handle_to_object);
+		/* Always unmap the memory for the header */
 
-	for (i = 0; i < ACPI_TABLE_MAX; i++) {
-		table_desc = acpi_gbl_table_lists[i].next;
-		while (table_desc) {
-			if (table_desc->table_id == table_id) {
-				*return_table_desc = table_desc;
-				return (AE_OK);
-			}
+		acpi_os_unmap_memory (table, sizeof (acpi_table_header));
 
-			table_desc = table_desc->next;
+		/* Exit if header invalid */
+
+		if (ACPI_FAILURE (status)) {
+			return (status);
 		}
 	}
 
-	ACPI_ERROR((AE_INFO, "TableId=%X does not exist", table_id));
-	return (AE_BAD_PARAMETER);
+
+	/* Map the physical memory for the correct length */
+
+	status = acpi_os_map_memory (physical_address, table_size, (void **) &table);
+	if (ACPI_FAILURE (status)) {
+		return (status);
+	}
+
+	ACPI_DEBUG_PRINT ((ACPI_DB_INFO,
+		"Mapped memory for ACPI table, length=%d(%X) at %p\n",
+		table_size, table_size, table));
+
+	*size = table_size;
+	*logical_address = table;
+
+	return (status);
 }
-#endif
+
+
+/*******************************************************************************
+ *
+ * FUNCTION:    Acpi_tb_verify_table_checksum
+ *
+ * PARAMETERS:  *Table_header           - ACPI table to verify
+ *
+ * RETURN:      8 bit checksum of table
+ *
+ * DESCRIPTION: Does an 8 bit checksum of table and returns status.  A correct
+ *              table should have a checksum of 0.
+ *
+ ******************************************************************************/
+
+acpi_status
+acpi_tb_verify_table_checksum (
+	acpi_table_header       *table_header)
+{
+	u8                      checksum;
+	acpi_status             status = AE_OK;
+
+
+	FUNCTION_TRACE ("Tb_verify_table_checksum");
+
+
+	/* Compute the checksum on the table */
+
+	checksum = acpi_tb_checksum (table_header, table_header->length);
+
+	/* Return the appropriate exception */
+
+	if (checksum) {
+		REPORT_WARNING (("Invalid checksum (%X) in table %4.4s\n",
+			checksum, (char*)&table_header->signature));
+
+		status = AE_BAD_CHECKSUM;
+	}
+
+
+	return_ACPI_STATUS (status);
+}
+
+
+/*******************************************************************************
+ *
+ * FUNCTION:    Acpi_tb_checksum
+ *
+ * PARAMETERS:  Buffer              - Buffer to checksum
+ *              Length              - Size of the buffer
+ *
+ * RETURNS      8 bit checksum of buffer
+ *
+ * DESCRIPTION: Computes an 8 bit checksum of the buffer(length) and returns it.
+ *
+ ******************************************************************************/
+
+u8
+acpi_tb_checksum (
+	void                    *buffer,
+	u32                     length)
+{
+	u8                      *limit;
+	u8                      *rover;
+	u8                      sum = 0;
+
+
+	if (buffer && length) {
+		/*  Buffer and Length are valid   */
+
+		limit = (u8 *) buffer + length;
+
+		for (rover = buffer; rover < limit; rover++) {
+			sum = (u8) (sum + *rover);
+		}
+	}
+
+	return (sum);
+}
+
+

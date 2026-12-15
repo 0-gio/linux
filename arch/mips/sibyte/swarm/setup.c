@@ -1,6 +1,5 @@
 /*
- * Copyright (C) 2000, 2001, 2002, 2003, 2004 Broadcom Corporation
- * Copyright (C) 2004 by Ralf Baechle (ralf@linux-mips.org)
+ * Copyright (C) 2000, 2001 Broadcom Corporation
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -11,175 +10,473 @@
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
- *
+ * 
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 
 /*
- * Setup code for the SWARM board
+ * Setup code for the SWARM board 
  */
 
 #include <linux/spinlock.h>
+#include <linux/mc146818rtc.h>
 #include <linux/mm.h>
 #include <linux/bootmem.h>
-#include <linux/blkdev.h>
+#include <linux/blk.h>
 #include <linux/init.h>
-#include <linux/kernel.h>
-#include <linux/screen_info.h>
-#include <linux/initrd.h>
-
 #include <asm/irq.h>
 #include <asm/io.h>
 #include <asm/bootinfo.h>
-#include <asm/mipsregs.h>
-#include <asm/reboot.h>
-#include <asm/time.h>
-#include <asm/traps.h>
+#include <asm/addrspace.h>
+#include <asm/sibyte/swarm.h>
 #include <asm/sibyte/sb1250.h>
-#if defined(CONFIG_SIBYTE_BCM1x55) || defined(CONFIG_SIBYTE_BCM1x80)
-#include <asm/sibyte/bcm1480_regs.h>
-#elif defined(CONFIG_SIBYTE_SB1250) || defined(CONFIG_SIBYTE_BCM112X)
+#include <asm/sibyte/sb1250_defs.h>
 #include <asm/sibyte/sb1250_regs.h>
-#else
-#error invalid SiByte board configuation
+#include <asm/reboot.h>
+#include <linux/ide.h>
+
+#include "cfe_xiocb.h"
+#include "cfe_api.h"
+#include "cfe_error.h"
+
+extern struct rtc_ops swarm_rtc_ops;
+extern int cfe_console_handle;
+
+#ifdef CONFIG_BLK_DEV_IDE_SWARM
+struct ide_ops *ide_ops;
 #endif
-#include <asm/sibyte/sb1250_genbus.h>
-#include <asm/sibyte/board.h>
 
-#if defined(CONFIG_SIBYTE_BCM1x55) || defined(CONFIG_SIBYTE_BCM1x80)
-extern void bcm1480_setup(void);
-#elif defined(CONFIG_SIBYTE_SB1250) || defined(CONFIG_SIBYTE_BCM112X)
-extern void sb1250_setup(void);
-#else
-#error invalid SiByte board configuation
+
+#ifdef CONFIG_L3DEMO
+extern void *l3info;
 #endif
 
-extern int xicor_probe(void);
-extern int xicor_set_time(unsigned long);
-extern unsigned long xicor_get_time(void);
+/* Max ram addressable in 32-bit segments */
+#define MAX_RAM_SIZE (1024*1024*256)
 
-extern int m41t81_probe(void);
-extern int m41t81_set_time(unsigned long);
-extern unsigned long m41t81_get_time(void);
+#ifndef CONFIG_SWARM_STANDALONE
 
-const char *get_system_type(void)
+long swarm_mem_region_addrs[CONFIG_SIBYTE_SWARM_MAX_MEM_REGIONS];
+long swarm_mem_region_sizes[CONFIG_SIBYTE_SWARM_MAX_MEM_REGIONS];
+unsigned int swarm_mem_region_count;
+
+#endif
+
+
+#ifdef CONFIG_BLK_DEV_IDE_SWARM
+static int swarm_ide_default_irq(ide_ioreg_t base)
 {
-	return "SiByte " SIBYTE_BOARD_NAME;
+        return 0;
 }
 
-void __init swarm_time_init(void)
+static ide_ioreg_t swarm_ide_default_io_base(int index)
 {
-#if defined(CONFIG_SIBYTE_SB1250) || defined(CONFIG_SIBYTE_BCM112X)
-	/* Setup HPT */
-	sb1250_hpt_setup();
-#endif
+        return 0;
 }
 
-void __init plat_timer_setup(struct irqaction *irq)
+static void swarm_ide_init_hwif_ports (hw_regs_t *hw, ide_ioreg_t data_port,
+                                     ide_ioreg_t ctrl_port, int *irq)
 {
-        /*
-         * we don't set up irqaction, because we will deliver timer
-         * interrupts through low-level (direct) meachanism.
-         */
+	ide_ioreg_t reg = data_port;
+	int i;
 
-        /* We only need to setup the generic timer */
-#if defined(CONFIG_SIBYTE_BCM1x55) || defined(CONFIG_SIBYTE_BCM1x80)
-	bcm1480_time_init();
-#elif defined(CONFIG_SIBYTE_SB1250) || defined(CONFIG_SIBYTE_BCM112X)
-	sb1250_time_init();
-#else
-#error invalid SiByte board configuation
-#endif
-}
-
-int swarm_be_handler(struct pt_regs *regs, int is_fixup)
-{
-	if (!is_fixup && (regs->cp0_cause & 4)) {
-		/* Data bus error - print PA */
-		printk("DBE physical address: %010Lx\n",
-		       __read_64bit_c0_register($26, 1));
+	for (i = IDE_DATA_OFFSET; i <= IDE_STATUS_OFFSET; i++) {
+		hw->io_ports[i] = reg;
+		reg += 1;
 	}
-	return (is_fixup ? MIPS_BE_FIXUP : MIPS_BE_FATAL);
+	if (ctrl_port) {
+		hw->io_ports[IDE_CONTROL_OFFSET] = ctrl_port;
+	} else {
+		hw->io_ports[IDE_CONTROL_OFFSET] = hw->io_ports[IDE_DATA_OFFSET] + 0x206;
+	}
+	if (irq != NULL)
+		*irq = 0;
+	hw->io_ports[IDE_IRQ_OFFSET] = 0;
 }
 
-void __init plat_mem_setup(void)
+static int swarm_ide_request_irq(unsigned int irq,
+                                void (*handler)(int,void *, struct pt_regs *),
+                                unsigned long flags, const char *device,
+                                void *dev_id)
 {
-#if defined(CONFIG_SIBYTE_BCM1x55) || defined(CONFIG_SIBYTE_BCM1x80)
-	bcm1480_setup();
-#elif defined(CONFIG_SIBYTE_SB1250) || defined(CONFIG_SIBYTE_BCM112X)
-	sb1250_setup();
-#else
-#error invalid SiByte board configuation
+	return request_irq(irq, handler, flags, device, dev_id);
+}			
+
+static void swarm_ide_free_irq(unsigned int irq, void *dev_id)
+{
+	free_irq(irq, dev_id);
+}
+
+static int swarm_ide_check_region(ide_ioreg_t from, unsigned int extent)
+{
+    /* Note: "check_region" and friends do conflict management on ISA I/O
+       space.  Our disk is not in that space, so this check won't work */
+    /* return check_region(from, extent); */
+    return 0;
+}
+
+static void swarm_ide_request_region(ide_ioreg_t from, unsigned int extent,
+                                    const char *name)
+{
+    /* request_region(from, extent, name); */
+}
+
+static void swarm_ide_release_region(ide_ioreg_t from, unsigned int extent)
+{
+    /* release_region(from, extent); */
+}
+
+struct ide_ops swarm_ide_ops = {
+	&swarm_ide_default_irq,
+	&swarm_ide_default_io_base,
+	&swarm_ide_init_hwif_ports,
+	&swarm_ide_request_irq,
+	&swarm_ide_free_irq,
+	&swarm_ide_check_region,
+	&swarm_ide_request_region,
+	&swarm_ide_release_region
+};
 #endif
 
-	panic_timeout = 5;  /* For debug.  */
 
-	board_time_init = swarm_time_init;
-	board_be_handler = swarm_be_handler;
+static void stop_this_cpu(void *dummy)
+{
+	printk("Cpu %d stopping\n", smp_processor_id());
+	for (;;);
+}
 
-	if (xicor_probe()) {
-		printk("swarm setup: Xicor 1241 RTC detected.\n");
-		rtc_mips_get_time = xicor_get_time;
-		rtc_mips_set_time = xicor_set_time;
+static void smp_cpu0_exit(void)
+{
+	printk("cpu %d poked\n", smp_processor_id());
+	/* XXXKW we are in the mailbox handler... */
+	__asm__(".set push\n\t"
+		".set mips32\n\t"
+		"la $2, swarm_linux_exit\n\t"
+		"mtc0 $2, $24\n\t"
+		"eret\n\t"
+		".set pop"
+		::: "$2");
+}
+
+extern void (*smp_cpu0_finalize)(void);
+
+static void swarm_linux_exit(void)
+{
+	if (smp_processor_id()) {
+		/* Make cpu 0 do the swarm_linux_exit */
+		/* XXXKW this isn't quite there yet */
+		smp_cpu0_finalize = smp_cpu0_exit;
+		stop_this_cpu(NULL);
+	} else {
+		printk("swarm_linux_exit called...passing control back to CFE\n");
+		cfe_exit(1, 0);
+		printk("cfe_exit returned??\n");
+		while(1);
 	}
+}
 
-	if (m41t81_probe()) {
-		printk("swarm setup: M41T81 RTC detected.\n");
-		rtc_mips_get_time = m41t81_get_time;
-		rtc_mips_set_time = m41t81_set_time;
+void __init swarm_setup(void)
+{
+	extern int panic_timeout;
+	rtc_ops = &swarm_rtc_ops;
+	panic_timeout = 5;  /* For debug.  This should probably be raised later */
+	_machine_restart   = (void (*)(char *))swarm_linux_exit;
+	_machine_halt      = swarm_linux_exit;
+	_machine_power_off = swarm_linux_exit;
+
+#ifdef CONFIG_L3DEMO
+	if (l3info != NULL) {
+		printk("\n");
 	}
-
+#endif
 	printk("This kernel optimized for "
 #ifdef CONFIG_SIMULATION
 	       "simulation"
 #else
 	       "board"
 #endif
-	       " runs "
-#ifdef CONFIG_SIBYTE_CFE
-	       "with"
-#else
-	       "without"
-#endif
-	       " CFE\n");
+	       " runs\n");
 
-#ifdef CONFIG_VT
-	screen_info = (struct screen_info) {
-		0, 0,           /* orig-x, orig-y */
-		0,              /* unused */
-		52,             /* orig_video_page */
-		3,              /* orig_video_mode */
-		80,             /* orig_video_cols */
-		4626, 3, 9,     /* unused, ega_bx, unused */
-		25,             /* orig_video_lines */
-		0x22,           /* orig_video_isVGA */
-		16              /* orig_video_points */
-       };
-       /* XXXKW for CFE, get lines/cols from environment */
+#ifdef CONFIG_BLK_DEV_IDE_SWARM
+        ide_ops = &swarm_ide_ops;
+#endif
+
+}  
+
+/* This is the kernel command line.  Actually, it's 
+   copied, eventually, to command_line, and looks to be
+   quite redundant.  But not something to fix just now */
+extern char arcs_cmdline[];
+
+#ifdef CONFIG_EMBEDDED_RAMDISK
+/* These are symbols defined by the ramdisk linker script */
+extern unsigned char __rd_start;
+extern unsigned char __rd_end;  
+#endif
+
+static __init void prom_meminit(void)
+{
+	unsigned long addr, size;
+	long type;
+	unsigned int idx;
+	int rd_flag;
+
+#ifdef CONFIG_BLK_DEV_INITRD
+	unsigned long initrd_pstart; 
+	unsigned long initrd_pend; 
+
+#ifdef CONFIG_EMBEDDED_RAMDISK
+	/* If we're using an embedded ramdisk, then __rd_start and __rd_end
+	   are defined by the linker to be on either side of the ramdisk
+	   area.  Otherwise, initrd_start should be defined by kernel command
+	   line arguments */
+	if (initrd_start == 0) {
+		initrd_start = (unsigned long)&__rd_start;
+		initrd_end = (unsigned long)&__rd_end;
+	}
+#endif
+
+	initrd_pstart = __pa(initrd_start);
+	initrd_pend = __pa(initrd_end);
+	if (initrd_start &&
+	    ((initrd_pstart > MAX_RAM_SIZE)
+	     || (initrd_pend > MAX_RAM_SIZE))) {
+		setleds("INRD");
+		panic("initrd out of addressable memory");
+	}
+       
+#endif /* INITRD */
+		
+	for (idx = 0; cfe_enummem(idx, &addr, &size, &type) != CFE_ERR_NOMORE;
+	     idx++) {
+		rd_flag = 0;
+		if (type == CFE_MI_AVAILABLE) {
+			/*
+			 * See if this block contains (any portion of) the
+			 * ramdisk
+			 */
+#ifdef CONFIG_BLK_DEV_INITRD
+			if (initrd_start) {
+				if ((initrd_pstart > addr) &&
+				    (initrd_pstart < (addr + size))) {
+					add_memory_region(addr,
+					                  initrd_pstart - addr,
+					                  BOOT_MEM_RAM);
+					rd_flag = 1;
+				} 
+				if ((initrd_pend > addr) &&
+				    (initrd_pend < (addr + size))) {
+					add_memory_region(initrd_pend,
+						(addr + size) - initrd_pend,
+						 BOOT_MEM_RAM);
+					rd_flag = 1;
+				}
+			} 
+#endif
+			if (!rd_flag) {
+				if (addr < MAX_RAM_SIZE) {
+					if (size > MAX_RAM_SIZE) {
+						size = MAX_RAM_SIZE - addr;
+					}
+					add_memory_region(addr, size,
+					                  BOOT_MEM_RAM);
+				}
+			}
+			swarm_mem_region_addrs[swarm_mem_region_count] = addr;
+			swarm_mem_region_sizes[swarm_mem_region_count] = size;
+			swarm_mem_region_count++;
+			if (swarm_mem_region_count ==
+			    CONFIG_SIBYTE_SWARM_MAX_MEM_REGIONS) {
+				/*
+				 * Too many regions.  Need to configure more
+				 */
+				while(1);
+			}
+		}
+	}
+#ifdef CONFIG_BLK_DEV_INITRD
+	if (initrd_start) {
+		add_memory_region(initrd_pstart, initrd_pend - initrd_pstart,
+		                 BOOT_MEM_RESERVED);
+	}
 #endif
 }
 
-#ifdef LEDS_PHYS
 
-#ifdef CONFIG_SIBYTE_CARMEL
-/* XXXKW need to detect Monterey/LittleSur/etc */
-#undef LEDS_PHYS
-#define LEDS_PHYS MLEDS_PHYS
+#ifdef CONFIG_BLK_DEV_INITRD
+static int __init initrd_setup(char *str)
+{
+	/* 
+	 *Initrd location comes in the form "<hex size of ramdisk in bytes>@<location in memory>"
+	 *  e.g. initrd=3abfd@80010000.  This is set up by the loader.
+	 */
+	char *tmp, *endptr;
+	unsigned long initrd_size;
+	for (tmp = str; *tmp != '@'; tmp++) {
+		if (!*tmp) {
+			goto fail;
+		}
+	}
+	*tmp = 0;
+	tmp++;
+	if (!*tmp) {
+		goto fail;
+	}
+	initrd_size = simple_strtol(str, &endptr, 16);
+	if (*endptr) {
+		goto fail;
+	}
+	initrd_start = simple_strtol(tmp, &endptr, 16);
+	if (*endptr) {
+		goto fail;
+	}
+	initrd_end = initrd_start + initrd_size;
+	printk("Found initrd of %lx@%lx\n", initrd_size, initrd_start);
+	return 1;
+ fail:
+	printk("Bad initrd argument.  Disabling initrd\n");
+	initrd_start = 0;
+	initrd_end = 0;
+	return 1;
+}
+
 #endif
 
-#define setled(index, c) \
-  ((unsigned char *)(IOADDR(LEDS_PHYS)+0x20))[(3-(index))<<3] = (c)
+/*
+ * prom_init is called just after the cpu type is determined, from init_arch()
+ */
+__init int prom_init(int argc, char **argv, char **envp, int *prom_vec)
+{
+#ifdef CONFIG_SWARM_STANDALONE
+        strcpy(arcs_cmdline, "root=/dev/ram0 ");
+#else	
+	/* 
+	 * This should go away.  Detect if we're booting
+	 * straight from cfe without a loader.  If we
+	 * are, then we've got a prom vector in a0.  Otherwise,
+	 * argc (and argv and envp, for that matter) will be 0) 
+	 */
+	if (argc < 0) {
+		prom_vec = (int *)argc;
+        }
+        cfe_init((long)prom_vec);
+        cfe_open_console();
+        if (cfe_getenv("LINUX_CMDLINE", arcs_cmdline, COMMAND_LINE_SIZE) < 0) {
+                if (argc < 0) {
+			/*
+			 * It's OK for direct boot to not provide a
+			 *  command line
+			 */
+                        strcpy(arcs_cmdline, "root=/dev/ram0 ");
+                } else {
+			/* The loader should have set the command line */
+                        setleds("CMDL");
+			panic("LINUX_CMDLINE not defined in cfe.");
+		}
+	}
+	
+#ifdef CONFIG_BLK_DEV_INITRD
+	{
+		char *ptr;
+		/* Need to find out early whether we've got an initrd.  So scan
+		   the list looking now */
+		for (ptr = arcs_cmdline; *ptr; ptr++) {
+			while (*ptr == ' ') {
+				ptr++;
+			}
+			if (!strncmp(ptr, "initrd=", 7)) {
+				initrd_setup(ptr+7);
+				break;
+			} else {
+				while (*ptr && (*ptr != ' ')) {
+					ptr++;
+				}
+			}
+		}
+	}
+#endif /* CONFIG_BLK_DEV_INITRD */
+#endif /* CONFIG_SWARM_STANDALONE */
+
+	/* Not sure this is needed, but it's the safe way. */
+	arcs_cmdline[COMMAND_LINE_SIZE-1] = 0;
+
+	mips_machgroup = MACH_GROUP_SIBYTE;
+	prom_meminit();
+
+	return 0;
+}
+
+void prom_free_prom_memory(void)
+{
+	/* Not sure what I'm supposed to do here.  Nothing, I think */
+} 
+
+static void setled(unsigned int index, char c) 
+{
+	volatile unsigned char *led_ptr;
+
+	led_ptr = (unsigned char *)(IO_SPACE_BASE | LED_BASE_ADDR);
+	if (index < 4) {
+		led_ptr[(3-index)<<3] = c;
+	}
+}
+
 void setleds(char *str)
 {
 	int i;
 	for (i = 0; i < 4; i++) {
 		if (!str[i]) {
-			setled(i, ' ');
+			for (; i < 4; i++) { 
+				setled(' ', str[i]);
+			}
 		} else {
 			setled(i, str[i]);
 		}
 	}
 }
-#endif
+
+#include <linux/timer.h>
+
+static struct timer_list led_timer;
+static unsigned char default_led_msg[] =
+	"Today: the CSWARM.  Tomorrow: the WORLD!!!!           ";
+static unsigned char *led_msg = default_led_msg;
+static unsigned char *led_msg_ptr = default_led_msg;
+
+void set_led_msg(char *new_msg)
+{
+	led_msg = new_msg;
+	led_msg_ptr = new_msg;
+	setleds("    ");
+}
+
+static void move_leds(unsigned long arg) 
+{
+	int i;
+	unsigned char *tmp = led_msg_ptr;
+	for (i = 0; i < 4; i++) {
+		setled(i, *tmp);
+		tmp++;
+		if (!*tmp) { 
+			tmp = led_msg; 
+		}
+	}
+	led_msg_ptr++;
+	if (!*led_msg_ptr) { 
+ 		led_msg_ptr = led_msg; 
+	}
+	del_timer(&led_timer);
+	led_timer.expires = jiffies + (HZ/8);
+	add_timer(&led_timer);
+}
+
+void hack_leds(void) 
+{
+	init_timer(&led_timer);
+	led_timer.expires = jiffies + (HZ/8);
+	led_timer.data = 0;
+	led_timer.function = move_leds;
+	add_timer(&led_timer);
+}

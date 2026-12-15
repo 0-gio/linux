@@ -7,7 +7,7 @@
  * Original driver (sg.c):
  *        Copyright (C) 1992 Lawrence Foard
  * Version 2 and 3 extensions to driver:
- *        Copyright (C) 1998 - 2005 Douglas Gilbert
+ *        Copyright (C) 1998 - 2001 Douglas Gilbert
  *
  *  Modified  19-JAN-1998  Richard Gooch <rgooch@atnf.csiro.au>  Devfs support
  *
@@ -17,15 +17,28 @@
  * any later version.
  *
  */
-
-static int sg_version_num = 30534;	/* 2 digits for each component */
-#define SG_VERSION_STR "3.5.34"
-
+#include <linux/config.h>
+#ifdef CONFIG_PROC_FS
+ static char sg_version_str[] = "Version: 3.1.22 (20011208)";
+#endif
+ static int sg_version_num = 30122; /* 2 digits for each component */
 /*
  *  D. P. Gilbert (dgilbert@interlog.com, dougg@triode.net.au), notes:
  *      - scsi logging is available via SCSI_LOG_TIMEOUT macros. First
  *        the kernel/module needs to be built with CONFIG_SCSI_LOGGING
  *        (otherwise the macros compile to empty statements).
+ *        Then before running the program to be debugged enter:
+ *          # echo "scsi log timeout 7" > /proc/scsi/scsi
+ *        This will send copious output to the console and the log which
+ *        is usually /var/log/messages. To turn off debugging enter:
+ *          # echo "scsi log timeout 0" > /proc/scsi/scsi
+ *        The 'timeout' token was chosen because it is relatively unused.
+ *        The token 'hlcomplete' should be used but that triggers too
+ *        much output from the sd device driver. To dump the current
+ *        state of the SCSI mid level data structures enter:
+ *          # echo "scsi dump 1" > /proc/scsi/scsi
+ *        To dump the state of sg's data structures use:
+ *          # cat /proc/scsi/sg/debug
  *
  */
 #include <linux/module.h>
@@ -42,47 +55,34 @@ static int sg_version_num = 30534;	/* 2 digits for each component */
 #include <linux/init.h>
 #include <linux/poll.h>
 #include <linux/smp_lock.h>
-#include <linux/moduleparam.h>
-#include <linux/cdev.h>
-#include <linux/seq_file.h>
-#include <linux/blkdev.h>
-#include <linux/delay.h>
-#include <linux/scatterlist.h>
 
+#include <asm/io.h>
+#include <asm/uaccess.h>
+#include <asm/system.h>
+
+#include <linux/blk.h>
 #include "scsi.h"
-#include <scsi/scsi_dbg.h>
-#include <scsi/scsi_host.h>
-#include <scsi/scsi_driver.h>
+#include "hosts.h"
 #include <scsi/scsi_ioctl.h>
 #include <scsi/sg.h>
 
-#include "scsi_logging.h"
-
-#ifdef CONFIG_SCSI_PROC_FS
+#ifdef CONFIG_PROC_FS
 #include <linux/proc_fs.h>
-static char *sg_version_date = "20060920";
-
 static int sg_proc_init(void);
 static void sg_proc_cleanup(void);
 #endif
 
+#ifndef LINUX_VERSION_CODE
+#include <linux/version.h>
+#endif /* LINUX_VERSION_CODE */
+
 #define SG_ALLOW_DIO_DEF 0
-#define SG_ALLOW_DIO_CODE /* compile out by commenting this define */
+#define SG_ALLOW_DIO_CODE	/* compile out be commenting this define */
+#ifdef SG_ALLOW_DIO_CODE
+#include <linux/iobuf.h>
+#endif
 
-#define SG_MAX_DEVS 32768
-
-/*
- * Suppose you want to calculate the formula muldiv(x,m,d)=int(x * m / d)
- * Then when using 32 bit integers x * m may overflow during the calculation.
- * Replacing muldiv(x) by muldiv(x)=((x % d) * m) / d + int(x / d) * m
- * calculates the same, but prevents the overflow when both m and d
- * are "small" numbers (like HZ and USER_HZ).
- * Of course an overflow is inavoidable if the result of muldiv doesn't fit
- * in 32 bits.
- */
-#define MULDIV(X,MUL,DIV) ((((X % DIV) * MUL) / DIV) + ((X / DIV) * MUL))
-
-#define SG_DEFAULT_TIMEOUT MULDIV(SG_DEFAULT_TIMEOUT_USER, HZ, USER_HZ)
+#define SG_NEW_KIOVEC 0	/* use alloc_kiovec(), not alloc_kiovec_sz() */
 
 int sg_big_buff = SG_DEF_RESERVED_SIZE;
 /* N.B. This variable is readable and writeable via
@@ -91,2883 +91,2976 @@ int sg_big_buff = SG_DEF_RESERVED_SIZE;
    for use by this file descriptor. [Deprecated usage: this variable is also
    readable via /proc/sys/kernel/sg-big-buff if the sg driver is built into
    the kernel (i.e. it is not a module).] */
-static int def_reserved_size = -1;	/* picks up init parameter */
+static int def_reserved_size = -1;      /* picks up init parameter */
 static int sg_allow_dio = SG_ALLOW_DIO_DEF;
-
-static int scatter_elem_sz = SG_SCATTER_SZ;
-static int scatter_elem_sz_prev = SG_SCATTER_SZ;
 
 #define SG_SECTOR_SZ 512
 #define SG_SECTOR_MSK (SG_SECTOR_SZ - 1)
 
-#define SG_DEV_ARR_LUMP 32	/* amount to over allocate sg_dev_arr by */
+#define SG_LOW_POOL_THRESHHOLD 30
+#define SG_MAX_POOL_SECTORS 320  /* Max. number of pool sectors to take */
 
-static int sg_add(struct class_device *, struct class_interface *);
-static void sg_remove(struct class_device *, struct class_interface *);
+static int sg_pool_secs_avail = SG_MAX_POOL_SECTORS;
 
-static DEFINE_RWLOCK(sg_dev_arr_lock);	/* Also used to lock
-							   file descriptor list for device */
+#define SG_HEAP_PAGE 1  /* heap from kernel via get_free_pages() */
+#define SG_HEAP_KMAL 2  /* heap from kernel via kmalloc() */
+#define SG_HEAP_POOL 3  /* heap from scsi dma pool (mid-level) */
+#define SG_USER_MEM 4   /* memory belongs to user space */
 
-static struct class_interface sg_interface = {
-	.add		= sg_add,
-	.remove		= sg_remove,
+#define SG_DEV_ARR_LUMP 6 /* amount to over allocate sg_dev_arr by */
+
+
+static int sg_init(void);
+static int sg_attach(Scsi_Device *);
+static void sg_finish(void);
+static int sg_detect(Scsi_Device *);
+static void sg_detach(Scsi_Device *);
+
+static Scsi_Request * dummy_cmdp;	/* only used for sizeof */
+
+static rwlock_t sg_dev_arr_lock = RW_LOCK_UNLOCKED;  /* Also used to lock
+			file descriptor list for device */
+
+static struct Scsi_Device_Template sg_template =
+{
+      tag:"sg",
+      scsi_type:0xff,
+      major:SCSI_GENERIC_MAJOR,
+      detect:sg_detect,
+      init:sg_init,
+      finish:sg_finish,
+      attach:sg_attach,
+      detach:sg_detach
 };
 
-typedef struct sg_scatter_hold { /* holding area for scsi scatter gather info */
-	unsigned short k_use_sg; /* Count of kernel scatter-gather pieces */
-	unsigned short sglist_len; /* size of malloc'd scatter-gather list ++ */
-	unsigned bufflen;	/* Size of (aggregate) data buffer */
-	unsigned b_malloc_len;	/* actual len malloc'ed in buffer */
-	struct scatterlist *buffer;/* scatter list */
-	char dio_in_use;	/* 0->indirect IO (or mmap), 1->dio */
-	unsigned char cmd_opcode; /* first byte of command */
-} Sg_scatter_hold;
 
-struct sg_device;		/* forward declarations */
+typedef struct sg_scatter_hold  /* holding area for scsi scatter gather info */
+{
+    unsigned short k_use_sg;    /* Count of kernel scatter-gather pieces */
+    unsigned short sglist_len;  /* size of malloc'd scatter-gather list ++ */
+    unsigned bufflen;           /* Size of (aggregate) data buffer */
+    unsigned b_malloc_len;      /* actual len malloc'ed in buffer */
+    void * buffer;              /* Data buffer or scatter list + mem_src_arr */
+    struct kiobuf * kiobp;      /* for direct IO information */
+    char mapped;                /* indicates kiobp has locked pages */
+    char buffer_mem_src;        /* heap whereabouts of 'buffer' */
+    unsigned char cmd_opcode;   /* first byte of command */
+} Sg_scatter_hold;    /* 24 bytes long on i386 */
+
+struct sg_device;               /* forward declarations */
 struct sg_fd;
 
-typedef struct sg_request {	/* SG_MAX_QUEUE requests outstanding per file */
-	struct sg_request *nextrp;	/* NULL -> tail request (slist) */
-	struct sg_fd *parentfp;	/* NULL -> not in use */
-	Sg_scatter_hold data;	/* hold buffer, perhaps scatter list */
-	sg_io_hdr_t header;	/* scsi command+info, see <scsi/sg.h> */
-	unsigned char sense_b[SCSI_SENSE_BUFFERSIZE];
-	char res_used;		/* 1 -> using reserve buffer, 0 -> not ... */
-	char orphan;		/* 1 -> drop on sight, 0 -> normal */
-	char sg_io_owned;	/* 1 -> packet belongs to SG_IO */
-	volatile char done;	/* 0->before bh, 1->before read, 2->read */
-} Sg_request;
+typedef struct sg_request  /* SG_MAX_QUEUE requests outstanding per file */
+{
+    Scsi_Request * my_cmdp;     /* != 0  when request with lower levels */
+    struct sg_request * nextrp; /* NULL -> tail request (slist) */
+    struct sg_fd * parentfp;    /* NULL -> not in use */
+    Sg_scatter_hold data;       /* hold buffer, perhaps scatter list */
+    sg_io_hdr_t header;         /* scsi command+info, see <scsi/sg.h> */
+    unsigned char sense_b[sizeof(dummy_cmdp->sr_sense_buffer)];
+    char res_used;              /* 1 -> using reserve buffer, 0 -> not ... */
+    char orphan;                /* 1 -> drop on sight, 0 -> normal */
+    char sg_io_owned;           /* 1 -> packet belongs to SG_IO */
+    volatile char done;         /* 0->before bh, 1->before read, 2->read */
+} Sg_request; /* 168 bytes long on i386 */
 
-typedef struct sg_fd {		/* holds the state of a file descriptor */
-	struct sg_fd *nextfp;	/* NULL when last opened fd on this device */
-	struct sg_device *parentdp;	/* owning device */
-	wait_queue_head_t read_wait;	/* queue read until command done */
-	rwlock_t rq_list_lock;	/* protect access to list in req_arr */
-	int timeout;		/* defaults to SG_DEFAULT_TIMEOUT      */
-	int timeout_user;	/* defaults to SG_DEFAULT_TIMEOUT_USER */
-	Sg_scatter_hold reserve;	/* buffer held for this file descriptor */
-	unsigned save_scat_len;	/* original length of trunc. scat. element */
-	Sg_request *headrp;	/* head of request slist, NULL->empty */
-	struct fasync_struct *async_qp;	/* used by asynchronous notification */
-	Sg_request req_arr[SG_MAX_QUEUE];	/* used as singly-linked list */
-	char low_dma;		/* as in parent but possibly overridden to 1 */
-	char force_packid;	/* 1 -> pack_id input to read(), 0 -> ignored */
-	volatile char closed;	/* 1 -> fd closed but request(s) outstanding */
-	char cmd_q;		/* 1 -> allow command queuing, 0 -> don't */
-	char next_cmd_len;	/* 0 -> automatic (def), >0 -> use on next write() */
-	char keep_orphan;	/* 0 -> drop orphan (def), 1 -> keep for read() */
-	char mmap_called;	/* 0 -> mmap() never called on this fd */
-} Sg_fd;
+typedef struct sg_fd /* holds the state of a file descriptor */
+{
+    struct sg_fd * nextfp; /* NULL when last opened fd on this device */
+    struct sg_device * parentdp;     /* owning device */
+    wait_queue_head_t read_wait;     /* queue read until command done */
+    rwlock_t rq_list_lock;	     /* protect access to list in req_arr */
+    int timeout;                     /* defaults to SG_DEFAULT_TIMEOUT */
+    Sg_scatter_hold reserve;  /* buffer held for this file descriptor */
+    unsigned save_scat_len;   /* original length of trunc. scat. element */
+    Sg_request * headrp;      /* head of request slist, NULL->empty */
+    struct fasync_struct * async_qp; /* used by asynchronous notification */
+    Sg_request req_arr[SG_MAX_QUEUE]; /* used as singly-linked list */
+    char low_dma;       /* as in parent but possibly overridden to 1 */
+    char force_packid;  /* 1 -> pack_id input to read(), 0 -> ignored */
+    volatile char closed; /* 1 -> fd closed but request(s) outstanding */
+    char fd_mem_src;    /* heap whereabouts of this Sg_fd object */
+    char cmd_q;         /* 1 -> allow command queuing, 0 -> don't */
+    char next_cmd_len;  /* 0 -> automatic (def), >0 -> use on next write() */
+    char keep_orphan;   /* 0 -> drop orphan (def), 1 -> keep for read() */
+    char mmap_called;   /* 0 -> mmap() never called on this fd */
+} Sg_fd; /* 2760 bytes long on i386 */
 
-typedef struct sg_device { /* holds the state of each scsi generic device */
-	struct scsi_device *device;
-	wait_queue_head_t o_excl_wait;	/* queue open() when O_EXCL in use */
-	int sg_tablesize;	/* adapter's max scatter-gather table size */
-	Sg_fd *headfp;		/* first open fd belonging to this device */
-	volatile char detached;	/* 0->attached, 1->detached pending removal */
-	volatile char exclude;	/* opened for exclusive access */
-	char sgdebug;		/* 0->off, 1->sense, 9->dump dev, 10-> all devs */
-	struct gendisk *disk;
-	struct cdev * cdev;	/* char_dev [sysfs: /sys/cdev/major/sg<n>] */
-} Sg_device;
+typedef struct sg_device /* holds the state of each scsi generic device */
+{
+    Scsi_Device * device;
+    wait_queue_head_t o_excl_wait;   /* queue open() when O_EXCL in use */
+    int sg_tablesize;   /* adapter's max scatter-gather table size */
+    Sg_fd * headfp;     /* first open fd belonging to this device */
+    devfs_handle_t de;
+    kdev_t i_rdev;      /* holds device major+minor number */
+    volatile char detached;  /* 0->attached, 1->detached pending removal */
+    volatile char exclude;   /* opened for exclusive access */
+    char sgdebug;       /* 0->off, 1->sense, 9->dump dev, 10-> all devs */
+} Sg_device; /* 36 bytes long on i386 */
 
-static int sg_fasync(int fd, struct file *filp, int mode);
-/* tasklet or soft irq callback */
-static void sg_cmd_done(void *data, char *sense, int result, int resid);
+
+static int sg_fasync(int fd, struct file * filp, int mode);
+static void sg_cmd_done_bh(Scsi_Cmnd * SCpnt);
 static int sg_start_req(Sg_request * srp);
 static void sg_finish_rem_req(Sg_request * srp);
-static int sg_build_indirect(Sg_scatter_hold * schp, Sg_fd * sfp, int buff_size);
+static int sg_build_indi(Sg_scatter_hold * schp, Sg_fd * sfp, int buff_size);
 static int sg_build_sgat(Sg_scatter_hold * schp, const Sg_fd * sfp,
 			 int tablesize);
-static ssize_t sg_new_read(Sg_fd * sfp, char __user *buf, size_t count,
+static ssize_t sg_new_read(Sg_fd * sfp, char * buf, size_t count,
 			   Sg_request * srp);
-static ssize_t sg_new_write(Sg_fd * sfp, const char __user *buf, size_t count,
-			    int blocking, int read_only, Sg_request ** o_srp);
+static ssize_t sg_new_write(Sg_fd * sfp, const char * buf, size_t count,
+			int blocking, int read_only, Sg_request ** o_srp);
 static int sg_common_write(Sg_fd * sfp, Sg_request * srp,
-			   unsigned char *cmnd, int timeout, int blocking);
+			   unsigned char * cmnd, int timeout, int blocking);
 static int sg_u_iovec(sg_io_hdr_t * hp, int sg_num, int ind,
-		      int wr_xf, int *countp, unsigned char __user **up);
+		      int wr_xf, int * countp, unsigned char ** up);
 static int sg_write_xfer(Sg_request * srp);
 static int sg_read_xfer(Sg_request * srp);
-static int sg_read_oxfer(Sg_request * srp, char __user *outp, int num_read_xfer);
+static void sg_read_oxfer(Sg_request * srp, char * outp, int num_read_xfer);
 static void sg_remove_scat(Sg_scatter_hold * schp);
+static char * sg_get_sgat_msa(Sg_scatter_hold * schp);
 static void sg_build_reserve(Sg_fd * sfp, int req_size);
 static void sg_link_reserve(Sg_fd * sfp, Sg_request * srp, int size);
 static void sg_unlink_reserve(Sg_fd * sfp, Sg_request * srp);
-static struct page *sg_page_malloc(int rqSz, int lowDma, int *retSzp);
-static void sg_page_free(struct page *page, int size);
-static Sg_fd *sg_add_sfp(Sg_device * sdp, int dev);
+static char * sg_malloc(const Sg_fd * sfp, int size, int * retSzp,
+                        int * mem_srcp);
+static void sg_free(char * buff, int size, int mem_src);
+static char * sg_low_malloc(int rqSz, int lowDma, int mem_src,
+                            int * retSzp);
+static void sg_low_free(char * buff, int size, int mem_src);
+static Sg_fd * sg_add_sfp(Sg_device * sdp, int dev);
 static int sg_remove_sfp(Sg_device * sdp, Sg_fd * sfp);
 static void __sg_remove_sfp(Sg_device * sdp, Sg_fd * sfp);
-static Sg_request *sg_get_rq_mark(Sg_fd * sfp, int pack_id);
-static Sg_request *sg_add_request(Sg_fd * sfp);
+static Sg_request * sg_get_rq_mark(Sg_fd * sfp, int pack_id);
+static Sg_request * sg_add_request(Sg_fd * sfp);
 static int sg_remove_request(Sg_fd * sfp, Sg_request * srp);
 static int sg_res_in_use(Sg_fd * sfp);
+static int sg_ms_to_jif(unsigned int msecs);
+static inline unsigned sg_jif_to_ms(int jifs);
 static int sg_allow_access(unsigned char opcode, char dev_type);
-static int sg_build_direct(Sg_request * srp, Sg_fd * sfp, int dxfer_len);
-static Sg_device *sg_get_dev(int dev);
-#ifdef CONFIG_SCSI_PROC_FS
+static int sg_build_dir(Sg_request * srp, Sg_fd * sfp, int dxfer_len);
+static void sg_unmap_and(Sg_scatter_hold * schp, int free_also);
+static Sg_device * sg_get_dev(int dev);
+static inline int sg_alloc_kiovec(int nr, struct kiobuf **bufp, int *szp);
+static inline void sg_free_kiovec(int nr, struct kiobuf **bufp, int *szp);
+#ifdef CONFIG_PROC_FS
 static int sg_last_dev(void);
 #endif
 
-static Sg_device **sg_dev_arr = NULL;
-static int sg_dev_max;
-static int sg_nr_dev;
+static Sg_device ** sg_dev_arr = NULL;
 
 #define SZ_SG_HEADER sizeof(struct sg_header)
 #define SZ_SG_IO_HDR sizeof(sg_io_hdr_t)
 #define SZ_SG_IOVEC sizeof(sg_iovec_t)
 #define SZ_SG_REQ_INFO sizeof(sg_req_info_t)
 
-static int
-sg_open(struct inode *inode, struct file *filp)
+
+static int sg_open(struct inode * inode, struct file * filp)
 {
-	int dev = iminor(inode);
-	int flags = filp->f_flags;
-	struct request_queue *q;
-	Sg_device *sdp;
-	Sg_fd *sfp;
-	int res;
-	int retval;
+    int dev = MINOR(inode->i_rdev);
+    int flags = filp->f_flags;
+    Sg_device * sdp;
+    Sg_fd * sfp;
+    int res;
+    int retval = -EBUSY;
 
-	nonseekable_open(inode, filp);
-	SCSI_LOG_TIMEOUT(3, printk("sg_open: dev=%d, flags=0x%x\n", dev, flags));
-	sdp = sg_get_dev(dev);
-	if ((!sdp) || (!sdp->device))
-		return -ENXIO;
-	if (sdp->detached)
-		return -ENODEV;
+    SCSI_LOG_TIMEOUT(3, printk("sg_open: dev=%d, flags=0x%x\n", dev, flags));
+    sdp = sg_get_dev(dev);
+    if ((! sdp) || (! sdp->device))
+        return -ENXIO;
+    if (sdp->detached)
+    	return -ENODEV;
 
-	/* This driver's module count bumped by fops_get in <linux/fs.h> */
-	/* Prevent the device driver from vanishing while we sleep */
-	retval = scsi_device_get(sdp->device);
-	if (retval)
-		return retval;
+     /* This driver's module count bumped by fops_get in <linux/fs.h> */
+     /* Prevent the device driver from vanishing while we sleep */
+     if (sdp->device->host->hostt->module)
+        __MOD_INC_USE_COUNT(sdp->device->host->hostt->module);
+    sdp->device->access_count++;
 
-	if (!((flags & O_NONBLOCK) ||
-	      scsi_block_when_processing_errors(sdp->device))) {
-		retval = -ENXIO;
-		/* we are in error recovery for this device */
-		goto error_out;
-	}
+    if (! ((flags & O_NONBLOCK) ||
+	   scsi_block_when_processing_errors(sdp->device))) {
+        retval = -ENXIO;
+	/* we are in error recovery for this device */
+	goto error_out;
+    }
 
-	if (flags & O_EXCL) {
-		if (O_RDONLY == (flags & O_ACCMODE)) {
-			retval = -EPERM; /* Can't lock it with read only access */
-			goto error_out;
-		}
-		if (sdp->headfp && (flags & O_NONBLOCK)) {
-			retval = -EBUSY;
-			goto error_out;
-		}
-		res = 0;
-		__wait_event_interruptible(sdp->o_excl_wait,
-			((sdp->headfp || sdp->exclude) ? 0 : (sdp->exclude = 1)), res);
-		if (res) {
-			retval = res;	/* -ERESTARTSYS because signal hit process */
-			goto error_out;
-		}
-	} else if (sdp->exclude) {	/* some other fd has an exclusive lock on dev */
-		if (flags & O_NONBLOCK) {
-			retval = -EBUSY;
-			goto error_out;
-		}
-		res = 0;
-		__wait_event_interruptible(sdp->o_excl_wait, (!sdp->exclude),
-					   res);
-		if (res) {
-			retval = res;	/* -ERESTARTSYS because signal hit process */
-			goto error_out;
-		}
+    if (flags & O_EXCL) {
+        if (O_RDONLY == (flags & O_ACCMODE))  {
+            retval = -EACCES;   /* Can't lock it with read only access */
+	    goto error_out;
 	}
-	if (sdp->detached) {
-		retval = -ENODEV;
-		goto error_out;
-	}
-	if (!sdp->headfp) {	/* no existing opens on this device */
-		sdp->sgdebug = 0;
-		q = sdp->device->request_queue;
-		sdp->sg_tablesize = min(q->max_hw_segments,
-					q->max_phys_segments);
-	}
-	if ((sfp = sg_add_sfp(sdp, dev)))
-		filp->private_data = sfp;
-	else {
-		if (flags & O_EXCL)
-			sdp->exclude = 0;	/* undo if error */
-		retval = -ENOMEM;
-		goto error_out;
-	}
-	return 0;
+	if (sdp->headfp && (flags & O_NONBLOCK))
+            goto error_out;
+        res = 0; 
+	__wait_event_interruptible(sdp->o_excl_wait,
+	       ((sdp->headfp || sdp->exclude) ? 0 : (sdp->exclude = 1)),
+                                   res);
+        if (res) {
+            retval = res; /* -ERESTARTSYS because signal hit process */
+	    goto error_out;
+        }
+    }
+    else if (sdp->exclude) { /* some other fd has an exclusive lock on dev */
+        if (flags & O_NONBLOCK)
+            goto error_out;
+        res = 0; 
+        __wait_event_interruptible(sdp->o_excl_wait, (! sdp->exclude), res);
+        if (res) {
+            retval = res; /* -ERESTARTSYS because signal hit process */
+	    goto error_out;
+        }
+    }
+    if (sdp->detached) {
+    	retval = -ENODEV;
+	goto error_out;
+    }
+    if (! sdp->headfp) { /* no existing opens on this device */
+        sdp->sgdebug = 0;
+        sdp->sg_tablesize = sdp->device->host->sg_tablesize;
+    }
+    if ((sfp = sg_add_sfp(sdp, dev)))
+        filp->private_data = sfp;
+    else {
+        if (flags & O_EXCL) sdp->exclude = 0; /* undo if error */
+        retval = -ENOMEM;
+	goto error_out;
+    }
+    return 0;
 
-      error_out:
-	scsi_device_put(sdp->device);
-	return retval;
+error_out:
+    sdp->device->access_count--;
+    if ((! sdp->detached) && sdp->device->host->hostt->module)
+        __MOD_DEC_USE_COUNT(sdp->device->host->hostt->module);
+    return retval;
 }
 
 /* Following function was formerly called 'sg_close' */
-static int
-sg_release(struct inode *inode, struct file *filp)
+static int sg_release(struct inode * inode, struct file * filp)
 {
-	Sg_device *sdp;
-	Sg_fd *sfp;
+    Sg_device * sdp;
+    Sg_fd * sfp;
 
-	if ((!(sfp = (Sg_fd *) filp->private_data)) || (!(sdp = sfp->parentdp)))
-		return -ENXIO;
-	SCSI_LOG_TIMEOUT(3, printk("sg_release: %s\n", sdp->disk->disk_name));
-	sg_fasync(-1, filp, 0);	/* remove filp from async notification list */
-	if (0 == sg_remove_sfp(sdp, sfp)) {	/* Returns 1 when sdp gone */
-		if (!sdp->detached) {
-			scsi_device_put(sdp->device);
-		}
-		sdp->exclude = 0;
-		wake_up_interruptible(&sdp->o_excl_wait);
-	}
-	return 0;
+    lock_kernel();
+    if ((! (sfp = (Sg_fd *)filp->private_data)) || (! (sdp = sfp->parentdp))) {
+	unlock_kernel();
+        return -ENXIO;
+    }
+    SCSI_LOG_TIMEOUT(3, printk("sg_release: dev=%d\n", MINOR(sdp->i_rdev)));
+    sg_fasync(-1, filp, 0);   /* remove filp from async notification list */
+    if (0 == sg_remove_sfp(sdp, sfp)) { /* Returns 1 when sdp gone */
+        if (! sdp->detached) {
+            sdp->device->access_count--;
+            if (sdp->device->host->hostt->module)
+                __MOD_DEC_USE_COUNT(sdp->device->host->hostt->module);
+        }
+	sdp->exclude = 0;
+	wake_up_interruptible(&sdp->o_excl_wait);
+    }
+    unlock_kernel();
+    return 0;
 }
 
-static ssize_t
-sg_read(struct file *filp, char __user *buf, size_t count, loff_t * ppos)
+static ssize_t sg_read(struct file * filp, char * buf,
+                       size_t count, loff_t *ppos)
 {
-	Sg_device *sdp;
-	Sg_fd *sfp;
-	Sg_request *srp;
-	int req_pack_id = -1;
-	sg_io_hdr_t *hp;
-	struct sg_header *old_hdr = NULL;
-	int retval = 0;
+    int k, res;
+    Sg_device * sdp;
+    Sg_fd * sfp;
+    Sg_request * srp;
+    int req_pack_id = -1;
+    struct sg_header old_hdr;
+    sg_io_hdr_t new_hdr;
+    sg_io_hdr_t * hp;
 
-	if ((!(sfp = (Sg_fd *) filp->private_data)) || (!(sdp = sfp->parentdp)))
-		return -ENXIO;
-	SCSI_LOG_TIMEOUT(3, printk("sg_read: %s, count=%d\n",
-				   sdp->disk->disk_name, (int) count));
+    if ((! (sfp = (Sg_fd *)filp->private_data)) || (! (sdp = sfp->parentdp)))
+        return -ENXIO;
+    SCSI_LOG_TIMEOUT(3, printk("sg_read: dev=%d, count=%d\n",
+                               MINOR(sdp->i_rdev), (int)count));
+    if (ppos != &filp->f_pos)
+        ; /* FIXME: Hmm.  Seek to the right place, or fail?  */
+    if ((k = verify_area(VERIFY_WRITE, buf, count)))
+        return k;
+    if (sfp->force_packid && (count >= SZ_SG_HEADER)) {
+	__copy_from_user(&old_hdr, buf, SZ_SG_HEADER);
+	if (old_hdr.reply_len < 0) {
+	    if (count >= SZ_SG_IO_HDR) {
+		__copy_from_user(&new_hdr, buf, SZ_SG_IO_HDR);
+		req_pack_id = new_hdr.pack_id;
+	    }
+	}
+	else
+	    req_pack_id = old_hdr.pack_id;
+    }
+    srp = sg_get_rq_mark(sfp, req_pack_id);
+    if (! srp) { /* now wait on packet to arrive */
+	if (sdp->detached)
+	    return -ENODEV;
+        if (filp->f_flags & O_NONBLOCK)
+            return -EAGAIN;
+	while (1) {
+	    res = 0;  /* following is a macro that beats race condition */
+	    __wait_event_interruptible(sfp->read_wait, (sdp->detached || 
+		    (srp = sg_get_rq_mark(sfp, req_pack_id))), res);
+	    if (sdp->detached)
+		return -ENODEV;
+	    if (0 == res)
+		break;
+	    return res; /* -ERESTARTSYS because signal hit process */
+	}
+    }
+    if (srp->header.interface_id != '\0')
+	return sg_new_read(sfp, buf, count, srp);
 
-	if (!access_ok(VERIFY_WRITE, buf, count))
-		return -EFAULT;
-	if (sfp->force_packid && (count >= SZ_SG_HEADER)) {
-		old_hdr = kmalloc(SZ_SG_HEADER, GFP_KERNEL);
-		if (!old_hdr)
-			return -ENOMEM;
-		if (__copy_from_user(old_hdr, buf, SZ_SG_HEADER)) {
-			retval = -EFAULT;
-			goto free_old_hdr;
-		}
-		if (old_hdr->reply_len < 0) {
-			if (count >= SZ_SG_IO_HDR) {
-				sg_io_hdr_t *new_hdr;
-				new_hdr = kmalloc(SZ_SG_IO_HDR, GFP_KERNEL);
-				if (!new_hdr) {
-					retval = -ENOMEM;
-					goto free_old_hdr;
-				}
-				retval =__copy_from_user
-				    (new_hdr, buf, SZ_SG_IO_HDR);
-				req_pack_id = new_hdr->pack_id;
-				kfree(new_hdr);
-				if (retval) {
-					retval = -EFAULT;
-					goto free_old_hdr;
-				}
-			}
-		} else
-			req_pack_id = old_hdr->pack_id;
-	}
-	srp = sg_get_rq_mark(sfp, req_pack_id);
-	if (!srp) {		/* now wait on packet to arrive */
-		if (sdp->detached) {
-			retval = -ENODEV;
-			goto free_old_hdr;
-		}
-		if (filp->f_flags & O_NONBLOCK) {
-			retval = -EAGAIN;
-			goto free_old_hdr;
-		}
-		while (1) {
-			retval = 0; /* following macro beats race condition */
-			__wait_event_interruptible(sfp->read_wait,
-				(sdp->detached ||
-				(srp = sg_get_rq_mark(sfp, req_pack_id))), 
-				retval);
-			if (sdp->detached) {
-				retval = -ENODEV;
-				goto free_old_hdr;
-			}
-			if (0 == retval)
-				break;
-
-			/* -ERESTARTSYS as signal hit process */
-			goto free_old_hdr;
-		}
-	}
-	if (srp->header.interface_id != '\0') {
-		retval = sg_new_read(sfp, buf, count, srp);
-		goto free_old_hdr;
-	}
-
-	hp = &srp->header;
-	if (old_hdr == NULL) {
-		old_hdr = kmalloc(SZ_SG_HEADER, GFP_KERNEL);
-		if (! old_hdr) {
-			retval = -ENOMEM;
-			goto free_old_hdr;
-		}
-	}
-	memset(old_hdr, 0, SZ_SG_HEADER);
-	old_hdr->reply_len = (int) hp->timeout;
-	old_hdr->pack_len = old_hdr->reply_len; /* old, strange behaviour */
-	old_hdr->pack_id = hp->pack_id;
-	old_hdr->twelve_byte =
+    hp = &srp->header;
+    memset(&old_hdr, 0, SZ_SG_HEADER);
+    old_hdr.reply_len = (int)hp->timeout;
+    old_hdr.pack_len = old_hdr.reply_len;   /* very old, strange behaviour */
+    old_hdr.pack_id = hp->pack_id;
+    old_hdr.twelve_byte =
 	    ((srp->data.cmd_opcode >= 0xc0) && (12 == hp->cmd_len)) ? 1 : 0;
-	old_hdr->target_status = hp->masked_status;
-	old_hdr->host_status = hp->host_status;
-	old_hdr->driver_status = hp->driver_status;
-	if ((CHECK_CONDITION & hp->masked_status) ||
-	    (DRIVER_SENSE & hp->driver_status))
-		memcpy(old_hdr->sense_buffer, srp->sense_b,
-		       sizeof (old_hdr->sense_buffer));
-	switch (hp->host_status) {
-	/* This setup of 'result' is for backward compatibility and is best
-	   ignored by the user who should use target, host + driver status */
+    old_hdr.target_status = hp->masked_status;
+    old_hdr.host_status = hp->host_status;
+    old_hdr.driver_status = hp->driver_status;
+    if ((CHECK_CONDITION & hp->masked_status) ||
+	(DRIVER_SENSE & hp->driver_status))
+	memcpy(old_hdr.sense_buffer, srp->sense_b,
+	       sizeof(old_hdr.sense_buffer));
+    switch (hp->host_status)
+    { /* This setup of 'result' is for backward compatibility and is best
+	 ignored by the user who should use target, host + driver status */
 	case DID_OK:
 	case DID_PASSTHROUGH:
 	case DID_SOFT_ERROR:
-		old_hdr->result = 0;
-		break;
+	    old_hdr.result = 0;
+	    break;
 	case DID_NO_CONNECT:
 	case DID_BUS_BUSY:
 	case DID_TIME_OUT:
-		old_hdr->result = EBUSY;
-		break;
+	    old_hdr.result = EBUSY;
+	    break;
 	case DID_BAD_TARGET:
 	case DID_ABORT:
 	case DID_PARITY:
 	case DID_RESET:
 	case DID_BAD_INTR:
-		old_hdr->result = EIO;
-		break;
+	    old_hdr.result = EIO;
+	    break;
 	case DID_ERROR:
-		old_hdr->result = (srp->sense_b[0] == 0 && 
-				  hp->masked_status == GOOD) ? 0 : EIO;
-		break;
+	    old_hdr.result =
+	      (srp->sense_b[0] == 0 && hp->masked_status == GOOD) ? 0 : EIO;
+	    break;
 	default:
-		old_hdr->result = EIO;
-		break;
-	}
+	    old_hdr.result = EIO;
+	    break;
+    }
 
-	/* Now copy the result back to the user buffer.  */
-	if (count >= SZ_SG_HEADER) {
-		if (__copy_to_user(buf, old_hdr, SZ_SG_HEADER)) {
-			retval = -EFAULT;
-			goto free_old_hdr;
-		}
-		buf += SZ_SG_HEADER;
-		if (count > old_hdr->reply_len)
-			count = old_hdr->reply_len;
-		if (count > SZ_SG_HEADER) {
-			if (sg_read_oxfer(srp, buf, count - SZ_SG_HEADER)) {
-				retval = -EFAULT;
-				goto free_old_hdr;
-			}
-		}
-	} else
-		count = (old_hdr->result == 0) ? 0 : -EIO;
-	sg_finish_rem_req(srp);
-	retval = count;
-free_old_hdr:
-	kfree(old_hdr);
-	return retval;
+    /* Now copy the result back to the user buffer.  */
+    if (count >= SZ_SG_HEADER) {
+	__copy_to_user(buf, &old_hdr, SZ_SG_HEADER);
+        buf += SZ_SG_HEADER;
+	if (count > old_hdr.reply_len)
+	    count = old_hdr.reply_len;
+	if (count > SZ_SG_HEADER)
+	    sg_read_oxfer(srp, buf, count - SZ_SG_HEADER);
+    }
+    else
+	count = (old_hdr.result == 0) ? 0 : -EIO;
+    sg_finish_rem_req(srp);
+    return count;
 }
 
-static ssize_t
-sg_new_read(Sg_fd * sfp, char __user *buf, size_t count, Sg_request * srp)
+static ssize_t sg_new_read(Sg_fd * sfp, char * buf, size_t count,
+			   Sg_request * srp)
 {
-	sg_io_hdr_t *hp = &srp->header;
-	int err = 0;
-	int len;
+    sg_io_hdr_t * hp = &srp->header;
+    int err = 0;
+    int len;
 
-	if (count < SZ_SG_IO_HDR) {
-		err = -EINVAL;
+    if (count < SZ_SG_IO_HDR) {
+	err = -EINVAL;
+    	goto err_out;
+    }
+    hp->sb_len_wr = 0;
+    if ((hp->mx_sb_len > 0) && hp->sbp) {
+	if ((CHECK_CONDITION & hp->masked_status) ||
+	    (DRIVER_SENSE & hp->driver_status)) {
+	    int sb_len = sizeof(dummy_cmdp->sr_sense_buffer);
+	    sb_len = (hp->mx_sb_len > sb_len) ? sb_len : hp->mx_sb_len;
+	    len = 8 + (int)srp->sense_b[7]; /* Additional sense length field */
+	    len = (len > sb_len) ? sb_len : len;
+	    if ((err = verify_area(VERIFY_WRITE, hp->sbp, len)))
 		goto err_out;
+	    __copy_to_user(hp->sbp, srp->sense_b, len);
+	    hp->sb_len_wr = len;
 	}
-	hp->sb_len_wr = 0;
-	if ((hp->mx_sb_len > 0) && hp->sbp) {
-		if ((CHECK_CONDITION & hp->masked_status) ||
-		    (DRIVER_SENSE & hp->driver_status)) {
-			int sb_len = SCSI_SENSE_BUFFERSIZE;
-			sb_len = (hp->mx_sb_len > sb_len) ? sb_len : hp->mx_sb_len;
-			len = 8 + (int) srp->sense_b[7];	/* Additional sense length field */
-			len = (len > sb_len) ? sb_len : len;
-			if (copy_to_user(hp->sbp, srp->sense_b, len)) {
-				err = -EFAULT;
-				goto err_out;
-			}
-			hp->sb_len_wr = len;
-		}
-	}
-	if (hp->masked_status || hp->host_status || hp->driver_status)
-		hp->info |= SG_INFO_CHECK;
-	if (copy_to_user(buf, hp, SZ_SG_IO_HDR)) {
-		err = -EFAULT;
-		goto err_out;
-	}
-	err = sg_read_xfer(srp);
-      err_out:
-	sg_finish_rem_req(srp);
-	return (0 == err) ? count : err;
+    }
+    if (hp->masked_status || hp->host_status || hp->driver_status)
+	hp->info |= SG_INFO_CHECK;
+    copy_to_user(buf, hp, SZ_SG_IO_HDR);
+    err = sg_read_xfer(srp);
+err_out:
+    sg_finish_rem_req(srp);
+    return (0 == err) ? count : err;
 }
 
-static ssize_t
-sg_write(struct file *filp, const char __user *buf, size_t count, loff_t * ppos)
+
+static ssize_t sg_write(struct file * filp, const char * buf,
+                        size_t count, loff_t *ppos)
 {
-	int mxsize, cmd_size, k;
-	int input_size, blocking;
-	unsigned char opcode;
-	Sg_device *sdp;
-	Sg_fd *sfp;
-	Sg_request *srp;
-	struct sg_header old_hdr;
-	sg_io_hdr_t *hp;
-	unsigned char cmnd[MAX_COMMAND_SIZE];
+    int                   mxsize, cmd_size, k;
+    int                   input_size, blocking;
+    unsigned char         opcode;
+    Sg_device           * sdp;
+    Sg_fd               * sfp;
+    Sg_request          * srp;
+    struct sg_header      old_hdr;
+    sg_io_hdr_t         * hp;
+    unsigned char         cmnd[sizeof(dummy_cmdp->sr_cmnd)];
 
-	if ((!(sfp = (Sg_fd *) filp->private_data)) || (!(sdp = sfp->parentdp)))
-		return -ENXIO;
-	SCSI_LOG_TIMEOUT(3, printk("sg_write: %s, count=%d\n",
-				   sdp->disk->disk_name, (int) count));
-	if (sdp->detached)
-		return -ENODEV;
-	if (!((filp->f_flags & O_NONBLOCK) ||
-	      scsi_block_when_processing_errors(sdp->device)))
-		return -ENXIO;
+    if ((! (sfp = (Sg_fd *)filp->private_data)) || (! (sdp = sfp->parentdp)))
+        return -ENXIO;
+    SCSI_LOG_TIMEOUT(3, printk("sg_write: dev=%d, count=%d\n",
+                               MINOR(sdp->i_rdev), (int)count));
+    if (sdp->detached)
+    	return -ENODEV;
+    if (! ((filp->f_flags & O_NONBLOCK) ||
+           scsi_block_when_processing_errors(sdp->device)))
+        return -ENXIO;
+    if (ppos != &filp->f_pos)
+        ; /* FIXME: Hmm.  Seek to the right place, or fail?  */
 
-	if (!access_ok(VERIFY_READ, buf, count))
-		return -EFAULT;	/* protects following copy_from_user()s + get_user()s */
-	if (count < SZ_SG_HEADER)
-		return -EIO;
-	if (__copy_from_user(&old_hdr, buf, SZ_SG_HEADER))
-		return -EFAULT;
-	blocking = !(filp->f_flags & O_NONBLOCK);
-	if (old_hdr.reply_len < 0)
-		return sg_new_write(sfp, buf, count, blocking, 0, NULL);
-	if (count < (SZ_SG_HEADER + 6))
-		return -EIO;	/* The minimum scsi command length is 6 bytes. */
+    if ((k = verify_area(VERIFY_READ, buf, count)))
+        return k;  /* protects following copy_from_user()s + get_user()s */
+    if (count < SZ_SG_HEADER)
+	return -EIO;
+    __copy_from_user(&old_hdr, buf, SZ_SG_HEADER);
+    blocking = !(filp->f_flags & O_NONBLOCK);
+    if (old_hdr.reply_len < 0)
+	return sg_new_write(sfp, buf, count, blocking, 0, NULL);
+    if (count < (SZ_SG_HEADER + 6))
+	return -EIO;   /* The minimum scsi command length is 6 bytes. */
 
-	if (!(srp = sg_add_request(sfp))) {
-		SCSI_LOG_TIMEOUT(1, printk("sg_write: queue full\n"));
-		return -EDOM;
-	}
-	buf += SZ_SG_HEADER;
-	__get_user(opcode, buf);
-	if (sfp->next_cmd_len > 0) {
-		if (sfp->next_cmd_len > MAX_COMMAND_SIZE) {
-			SCSI_LOG_TIMEOUT(1, printk("sg_write: command length too long\n"));
-			sfp->next_cmd_len = 0;
-			sg_remove_request(sfp, srp);
-			return -EIO;
-		}
-		cmd_size = sfp->next_cmd_len;
-		sfp->next_cmd_len = 0;	/* reset so only this write() effected */
-	} else {
-		cmd_size = COMMAND_SIZE(opcode);	/* based on SCSI command group */
-		if ((opcode >= 0xc0) && old_hdr.twelve_byte)
-			cmd_size = 12;
-	}
-	SCSI_LOG_TIMEOUT(4, printk(
-		"sg_write:   scsi opcode=0x%02x, cmd_size=%d\n", (int) opcode, cmd_size));
+    if (! (srp = sg_add_request(sfp))) {
+	SCSI_LOG_TIMEOUT(1, printk("sg_write: queue full\n"));
+	return -EDOM;
+    }
+    buf += SZ_SG_HEADER;
+    __get_user(opcode, buf);
+    if (sfp->next_cmd_len > 0) {
+        if (sfp->next_cmd_len > MAX_COMMAND_SIZE) {
+            SCSI_LOG_TIMEOUT(1, printk("sg_write: command length too long\n"));
+            sfp->next_cmd_len = 0;
+	    sg_remove_request(sfp, srp);
+            return -EIO;
+        }
+        cmd_size = sfp->next_cmd_len;
+        sfp->next_cmd_len = 0; /* reset so only this write() effected */
+    }
+    else {
+        cmd_size = COMMAND_SIZE(opcode); /* based on SCSI command group */
+	if ((opcode >= 0xc0) && old_hdr.twelve_byte)
+            cmd_size = 12;
+    }
+    SCSI_LOG_TIMEOUT(4, printk("sg_write:   scsi opcode=0x%02x, cmd_size=%d\n",
+                               (int)opcode, cmd_size));
 /* Determine buffer size.  */
-	input_size = count - cmd_size;
-	mxsize = (input_size > old_hdr.reply_len) ? input_size : old_hdr.reply_len;
-	mxsize -= SZ_SG_HEADER;
-	input_size -= SZ_SG_HEADER;
-	if (input_size < 0) {
-		sg_remove_request(sfp, srp);
-		return -EIO;	/* User did not pass enough bytes for this command. */
-	}
-	hp = &srp->header;
-	hp->interface_id = '\0';	/* indicator of old interface tunnelled */
-	hp->cmd_len = (unsigned char) cmd_size;
-	hp->iovec_count = 0;
-	hp->mx_sb_len = 0;
-	if (input_size > 0)
-		hp->dxfer_direction = (old_hdr.reply_len > SZ_SG_HEADER) ?
-		    SG_DXFER_TO_FROM_DEV : SG_DXFER_TO_DEV;
-	else
-		hp->dxfer_direction = (mxsize > 0) ? SG_DXFER_FROM_DEV : SG_DXFER_NONE;
-	hp->dxfer_len = mxsize;
-	hp->dxferp = (char __user *)buf + cmd_size;
-	hp->sbp = NULL;
-	hp->timeout = old_hdr.reply_len;	/* structure abuse ... */
-	hp->flags = input_size;	/* structure abuse ... */
-	hp->pack_id = old_hdr.pack_id;
-	hp->usr_ptr = NULL;
-	if (__copy_from_user(cmnd, buf, cmd_size))
-		return -EFAULT;
-	/*
-	 * SG_DXFER_TO_FROM_DEV is functionally equivalent to SG_DXFER_FROM_DEV,
-	 * but is is possible that the app intended SG_DXFER_TO_DEV, because there
-	 * is a non-zero input_size, so emit a warning.
-	 */
-	if (hp->dxfer_direction == SG_DXFER_TO_FROM_DEV)
-		if (printk_ratelimit())
-			printk(KERN_WARNING
-			       "sg_write: data in/out %d/%d bytes for SCSI command 0x%x--"
-			       "guessing data in;\n" KERN_WARNING "   "
-			       "program %s not setting count and/or reply_len properly\n",
-			       old_hdr.reply_len - (int)SZ_SG_HEADER,
-			       input_size, (unsigned int) cmnd[0],
-			       current->comm);
-	k = sg_common_write(sfp, srp, cmnd, sfp->timeout, blocking);
-	return (k < 0) ? k : count;
+    input_size = count - cmd_size;
+    mxsize = (input_size > old_hdr.reply_len) ? input_size :
+						old_hdr.reply_len;
+    mxsize -= SZ_SG_HEADER;
+    input_size -= SZ_SG_HEADER;
+    if (input_size < 0) {
+        sg_remove_request(sfp, srp);
+        return -EIO; /* User did not pass enough bytes for this command. */
+    }
+    hp = &srp->header;
+    hp->interface_id = '\0'; /* indicator of old interface tunnelled */
+    hp->cmd_len = (unsigned char)cmd_size;
+    hp->iovec_count = 0;
+    hp->mx_sb_len = 0;
+    if (input_size > 0)
+	hp->dxfer_direction = ((old_hdr.reply_len - SZ_SG_HEADER) > 0) ?
+			      SG_DXFER_TO_FROM_DEV : SG_DXFER_TO_DEV;
+    else
+	hp->dxfer_direction = (mxsize > 0) ? SG_DXFER_FROM_DEV :
+					     SG_DXFER_NONE;
+    hp->dxfer_len = mxsize;
+    hp->dxferp = (unsigned char *)buf + cmd_size;
+    hp->sbp = NULL;
+    hp->timeout = old_hdr.reply_len;    /* structure abuse ... */
+    hp->flags = input_size;             /* structure abuse ... */
+    hp->pack_id = old_hdr.pack_id;
+    hp->usr_ptr = NULL;
+    __copy_from_user(cmnd, buf, cmd_size);
+    k = sg_common_write(sfp, srp, cmnd, sfp->timeout, blocking);
+    return (k < 0) ? k : count;
 }
 
-static ssize_t
-sg_new_write(Sg_fd * sfp, const char __user *buf, size_t count,
-	     int blocking, int read_only, Sg_request ** o_srp)
+static ssize_t sg_new_write(Sg_fd * sfp, const char * buf, size_t count,
+			    int blocking, int read_only, Sg_request ** o_srp)
 {
-	int k;
-	Sg_request *srp;
-	sg_io_hdr_t *hp;
-	unsigned char cmnd[MAX_COMMAND_SIZE];
-	int timeout;
-	unsigned long ul_timeout;
+    int                   k;
+    Sg_request          * srp;
+    sg_io_hdr_t         * hp;
+    unsigned char         cmnd[sizeof(dummy_cmdp->sr_cmnd)];
+    int                   timeout;
 
-	if (count < SZ_SG_IO_HDR)
-		return -EINVAL;
-	if (!access_ok(VERIFY_READ, buf, count))
-		return -EFAULT; /* protects following copy_from_user()s + get_user()s */
+    if (count < SZ_SG_IO_HDR)
+	return -EINVAL;
+    if ((k = verify_area(VERIFY_READ, buf, count)))
+	return k;  /* protects following copy_from_user()s + get_user()s */
 
-	sfp->cmd_q = 1;	/* when sg_io_hdr seen, set command queuing on */
-	if (!(srp = sg_add_request(sfp))) {
-		SCSI_LOG_TIMEOUT(1, printk("sg_new_write: queue full\n"));
-		return -EDOM;
+    sfp->cmd_q = 1;  /* when sg_io_hdr seen, set command queuing on */
+    if (! (srp = sg_add_request(sfp))) {
+	SCSI_LOG_TIMEOUT(1, printk("sg_new_write: queue full\n"));
+	return -EDOM;
+    }
+    hp = &srp->header;
+    __copy_from_user(hp, buf, SZ_SG_IO_HDR);
+    if (hp->interface_id != 'S') {
+	sg_remove_request(sfp, srp);
+	return -ENOSYS;
+    }
+    if (hp->flags & SG_FLAG_MMAP_IO) {
+    	if (hp->dxfer_len > sfp->reserve.bufflen) {
+	    sg_remove_request(sfp, srp);
+	    return -ENOMEM;	/* MMAP_IO size must fit in reserve buffer */
 	}
-	hp = &srp->header;
-	if (__copy_from_user(hp, buf, SZ_SG_IO_HDR)) {
-		sg_remove_request(sfp, srp);
-		return -EFAULT;
+	if (hp->flags & SG_FLAG_DIRECT_IO) {
+	    sg_remove_request(sfp, srp);
+	    return -EINVAL;	/* either MMAP_IO or DIRECT_IO (not both) */
 	}
-	if (hp->interface_id != 'S') {
-		sg_remove_request(sfp, srp);
-		return -ENOSYS;
+	if (sg_res_in_use(sfp)) {
+	    sg_remove_request(sfp, srp);
+	    return -EBUSY;	/* reserve buffer already being used */
 	}
-	if (hp->flags & SG_FLAG_MMAP_IO) {
-		if (hp->dxfer_len > sfp->reserve.bufflen) {
-			sg_remove_request(sfp, srp);
-			return -ENOMEM;	/* MMAP_IO size must fit in reserve buffer */
-		}
-		if (hp->flags & SG_FLAG_DIRECT_IO) {
-			sg_remove_request(sfp, srp);
-			return -EINVAL;	/* either MMAP_IO or DIRECT_IO (not both) */
-		}
-		if (sg_res_in_use(sfp)) {
-			sg_remove_request(sfp, srp);
-			return -EBUSY;	/* reserve buffer already being used */
-		}
-	}
-	ul_timeout = msecs_to_jiffies(srp->header.timeout);
-	timeout = (ul_timeout < INT_MAX) ? ul_timeout : INT_MAX;
-	if ((!hp->cmdp) || (hp->cmd_len < 6) || (hp->cmd_len > sizeof (cmnd))) {
-		sg_remove_request(sfp, srp);
-		return -EMSGSIZE;
-	}
-	if (!access_ok(VERIFY_READ, hp->cmdp, hp->cmd_len)) {
-		sg_remove_request(sfp, srp);
-		return -EFAULT;	/* protects following copy_from_user()s + get_user()s */
-	}
-	if (__copy_from_user(cmnd, hp->cmdp, hp->cmd_len)) {
-		sg_remove_request(sfp, srp);
-		return -EFAULT;
-	}
-	if (read_only &&
-	    (!sg_allow_access(cmnd[0], sfp->parentdp->device->type))) {
-		sg_remove_request(sfp, srp);
-		return -EPERM;
-	}
-	k = sg_common_write(sfp, srp, cmnd, timeout, blocking);
-	if (k < 0)
-		return k;
-	if (o_srp)
-		*o_srp = srp;
-	return count;
+    }
+    timeout = sg_ms_to_jif(srp->header.timeout);
+    if ((! hp->cmdp) || (hp->cmd_len < 6) || (hp->cmd_len > sizeof(cmnd))) {
+	sg_remove_request(sfp, srp);
+	return -EMSGSIZE;
+    }
+    if ((k = verify_area(VERIFY_READ, hp->cmdp, hp->cmd_len))) {
+	sg_remove_request(sfp, srp);
+	return k;  /* protects following copy_from_user()s + get_user()s */
+    }
+    __copy_from_user(cmnd, hp->cmdp, hp->cmd_len);
+    if (read_only &&
+	(! sg_allow_access(cmnd[0], sfp->parentdp->device->type))) {
+	sg_remove_request(sfp, srp);
+	return -EACCES;
+    }
+    k = sg_common_write(sfp, srp, cmnd, timeout, blocking);
+    if (k < 0) return k;
+    if (o_srp) *o_srp = srp;
+    return count;
 }
 
-static int
-sg_common_write(Sg_fd * sfp, Sg_request * srp,
-		unsigned char *cmnd, int timeout, int blocking)
+static int sg_common_write(Sg_fd * sfp, Sg_request * srp,
+			   unsigned char * cmnd, int timeout, int blocking)
 {
-	int k, data_dir;
-	Sg_device *sdp = sfp->parentdp;
-	sg_io_hdr_t *hp = &srp->header;
+    int                   k;
+    Scsi_Request        * SRpnt;
+    Sg_device           * sdp = sfp->parentdp;
+    sg_io_hdr_t         * hp = &srp->header;
+    request_queue_t	* q;
 
-	srp->data.cmd_opcode = cmnd[0];	/* hold opcode of command */
-	hp->status = 0;
-	hp->masked_status = 0;
-	hp->msg_status = 0;
-	hp->info = 0;
-	hp->host_status = 0;
-	hp->driver_status = 0;
-	hp->resid = 0;
-	SCSI_LOG_TIMEOUT(4, printk("sg_common_write:  scsi opcode=0x%02x, cmd_size=%d\n",
-			  (int) cmnd[0], (int) hp->cmd_len));
+    srp->data.cmd_opcode = cmnd[0];  /* hold opcode of command */
+    hp->status = 0;
+    hp->masked_status = 0;
+    hp->msg_status = 0;
+    hp->info = 0;
+    hp->host_status = 0;
+    hp->driver_status = 0;
+    hp->resid = 0;
+    SCSI_LOG_TIMEOUT(4,
+	printk("sg_common_write:  scsi opcode=0x%02x, cmd_size=%d\n",
+	       (int)cmnd[0], (int)hp->cmd_len));
 
-	if ((k = sg_start_req(srp))) {
-		SCSI_LOG_TIMEOUT(1, printk("sg_write: start_req err=%d\n", k));
-		sg_finish_rem_req(srp);
-		return k;	/* probably out of space --> ENOMEM */
-	}
-	if ((k = sg_write_xfer(srp))) {
-		SCSI_LOG_TIMEOUT(1, printk("sg_write: write_xfer, bad address\n"));
-		sg_finish_rem_req(srp);
-		return k;
-	}
-	if (sdp->detached) {
-		sg_finish_rem_req(srp);
-		return -ENODEV;
-	}
+    if ((k = sg_start_req(srp))) {
+	SCSI_LOG_TIMEOUT(1, printk("sg_write: start_req err=%d\n", k));
+	sg_finish_rem_req(srp);
+        return k;    /* probably out of space --> ENOMEM */
+    }
+    if ((k = sg_write_xfer(srp))) {
+	SCSI_LOG_TIMEOUT(1, printk("sg_write: write_xfer, bad address\n"));
+	sg_finish_rem_req(srp);
+	return k;
+    }
+    if (sdp->detached) {
+    	sg_finish_rem_req(srp);
+    	return -ENODEV;
+    }
+    SRpnt = scsi_allocate_request(sdp->device);
+    if(SRpnt == NULL) {
+    	SCSI_LOG_TIMEOUT(1, printk("sg_write: no mem\n"));
+    	sg_finish_rem_req(srp);
+    	return -ENOMEM;
+    }
 
-	switch (hp->dxfer_direction) {
-	case SG_DXFER_TO_FROM_DEV:
-	case SG_DXFER_FROM_DEV:
-		data_dir = DMA_FROM_DEVICE;
-		break;
-	case SG_DXFER_TO_DEV:
-		data_dir = DMA_TO_DEVICE;
-		break;
-	case SG_DXFER_UNKNOWN:
-		data_dir = DMA_BIDIRECTIONAL;
-		break;
-	default:
-		data_dir = DMA_NONE;
-		break;
-	}
-	hp->duration = jiffies_to_msecs(jiffies);
+    srp->my_cmdp = SRpnt;
+    q = &SRpnt->sr_device->request_queue;
+    SRpnt->sr_request.rq_dev = sdp->i_rdev;
+    SRpnt->sr_request.rq_status = RQ_ACTIVE;
+    SRpnt->sr_sense_buffer[0] = 0;
+    SRpnt->sr_cmd_len = hp->cmd_len;
+    if (! (hp->flags & SG_FLAG_LUN_INHIBIT)) {
+	if (sdp->device->scsi_level <= SCSI_2)
+	    cmnd[1] = (cmnd[1] & 0x1f) | (sdp->device->lun << 5);
+    }
+    SRpnt->sr_use_sg = srp->data.k_use_sg;
+    SRpnt->sr_sglist_len = srp->data.sglist_len;
+    SRpnt->sr_bufflen = srp->data.bufflen;
+    SRpnt->sr_underflow = 0;
+    SRpnt->sr_buffer = srp->data.buffer;
+    switch (hp->dxfer_direction) {
+    case SG_DXFER_TO_FROM_DEV:
+    case SG_DXFER_FROM_DEV:
+	SRpnt->sr_data_direction = SCSI_DATA_READ; break;
+    case SG_DXFER_TO_DEV:
+	SRpnt->sr_data_direction = SCSI_DATA_WRITE; break;
+    case SG_DXFER_UNKNOWN:
+	SRpnt->sr_data_direction = SCSI_DATA_UNKNOWN; break;
+    default:
+	SRpnt->sr_data_direction = SCSI_DATA_NONE; break;
+    }
+    srp->data.k_use_sg = 0;
+    srp->data.sglist_len = 0;
+    srp->data.bufflen = 0;
+    srp->data.buffer = NULL;
+    hp->duration = jiffies;	/* unit jiffies now, millisecs after done */
 /* Now send everything of to mid-level. The next time we hear about this
-   packet is when sg_cmd_done() is called (i.e. a callback). */
-	if (scsi_execute_async(sdp->device, cmnd, hp->cmd_len, data_dir, srp->data.buffer,
-				hp->dxfer_len, srp->data.k_use_sg, timeout,
-				SG_DEFAULT_RETRIES, srp, sg_cmd_done,
-				GFP_ATOMIC)) {
-		SCSI_LOG_TIMEOUT(1, printk("sg_write: scsi_execute_async failed\n"));
-		/*
-		 * most likely out of mem, but could also be a bad map
-		 */
-		sg_finish_rem_req(srp);
-		return -ENOMEM;
-	} else
-		return 0;
-}
-
-static int
-sg_srp_done(Sg_request *srp, Sg_fd *sfp)
-{
-	unsigned long iflags;
-	int done;
-
-	read_lock_irqsave(&sfp->rq_list_lock, iflags);
-	done = srp->done;
-	read_unlock_irqrestore(&sfp->rq_list_lock, iflags);
-	return done;
-}
-
-static int
-sg_ioctl(struct inode *inode, struct file *filp,
-	 unsigned int cmd_in, unsigned long arg)
-{
-	void __user *p = (void __user *)arg;
-	int __user *ip = p;
-	int result, val, read_only;
-	Sg_device *sdp;
-	Sg_fd *sfp;
-	Sg_request *srp;
-	unsigned long iflags;
-
-	if ((!(sfp = (Sg_fd *) filp->private_data)) || (!(sdp = sfp->parentdp)))
-		return -ENXIO;
-	SCSI_LOG_TIMEOUT(3, printk("sg_ioctl: %s, cmd=0x%x\n",
-				   sdp->disk->disk_name, (int) cmd_in));
-	read_only = (O_RDWR != (filp->f_flags & O_ACCMODE));
-
-	switch (cmd_in) {
-	case SG_IO:
-		{
-			int blocking = 1;	/* ignore O_NONBLOCK flag */
-
-			if (sdp->detached)
-				return -ENODEV;
-			if (!scsi_block_when_processing_errors(sdp->device))
-				return -ENXIO;
-			if (!access_ok(VERIFY_WRITE, p, SZ_SG_IO_HDR))
-				return -EFAULT;
-			result =
-			    sg_new_write(sfp, p, SZ_SG_IO_HDR,
-					 blocking, read_only, &srp);
-			if (result < 0)
-				return result;
-			srp->sg_io_owned = 1;
-			while (1) {
-				result = 0;	/* following macro to beat race condition */
-				__wait_event_interruptible(sfp->read_wait,
-					(sdp->detached || sfp->closed || sg_srp_done(srp, sfp)),
-							   result);
-				if (sdp->detached)
-					return -ENODEV;
-				if (sfp->closed)
-					return 0;	/* request packet dropped already */
-				if (0 == result)
-					break;
-				srp->orphan = 1;
-				return result;	/* -ERESTARTSYS because signal hit process */
-			}
-			write_lock_irqsave(&sfp->rq_list_lock, iflags);
-			srp->done = 2;
-			write_unlock_irqrestore(&sfp->rq_list_lock, iflags);
-			result = sg_new_read(sfp, p, SZ_SG_IO_HDR, srp);
-			return (result < 0) ? result : 0;
-		}
-	case SG_SET_TIMEOUT:
-		result = get_user(val, ip);
-		if (result)
-			return result;
-		if (val < 0)
-			return -EIO;
-		if (val >= MULDIV (INT_MAX, USER_HZ, HZ))
-		    val = MULDIV (INT_MAX, USER_HZ, HZ);
-		sfp->timeout_user = val;
-		sfp->timeout = MULDIV (val, HZ, USER_HZ);
-
-		return 0;
-	case SG_GET_TIMEOUT:	/* N.B. User receives timeout as return value */
-				/* strange ..., for backward compatibility */
-		return sfp->timeout_user;
-	case SG_SET_FORCE_LOW_DMA:
-		result = get_user(val, ip);
-		if (result)
-			return result;
-		if (val) {
-			sfp->low_dma = 1;
-			if ((0 == sfp->low_dma) && (0 == sg_res_in_use(sfp))) {
-				val = (int) sfp->reserve.bufflen;
-				sg_remove_scat(&sfp->reserve);
-				sg_build_reserve(sfp, val);
-			}
-		} else {
-			if (sdp->detached)
-				return -ENODEV;
-			sfp->low_dma = sdp->device->host->unchecked_isa_dma;
-		}
-		return 0;
-	case SG_GET_LOW_DMA:
-		return put_user((int) sfp->low_dma, ip);
-	case SG_GET_SCSI_ID:
-		if (!access_ok(VERIFY_WRITE, p, sizeof (sg_scsi_id_t)))
-			return -EFAULT;
-		else {
-			sg_scsi_id_t __user *sg_idp = p;
-
-			if (sdp->detached)
-				return -ENODEV;
-			__put_user((int) sdp->device->host->host_no,
-				   &sg_idp->host_no);
-			__put_user((int) sdp->device->channel,
-				   &sg_idp->channel);
-			__put_user((int) sdp->device->id, &sg_idp->scsi_id);
-			__put_user((int) sdp->device->lun, &sg_idp->lun);
-			__put_user((int) sdp->device->type, &sg_idp->scsi_type);
-			__put_user((short) sdp->device->host->cmd_per_lun,
-				   &sg_idp->h_cmd_per_lun);
-			__put_user((short) sdp->device->queue_depth,
-				   &sg_idp->d_queue_depth);
-			__put_user(0, &sg_idp->unused[0]);
-			__put_user(0, &sg_idp->unused[1]);
-			return 0;
-		}
-	case SG_SET_FORCE_PACK_ID:
-		result = get_user(val, ip);
-		if (result)
-			return result;
-		sfp->force_packid = val ? 1 : 0;
-		return 0;
-	case SG_GET_PACK_ID:
-		if (!access_ok(VERIFY_WRITE, ip, sizeof (int)))
-			return -EFAULT;
-		read_lock_irqsave(&sfp->rq_list_lock, iflags);
-		for (srp = sfp->headrp; srp; srp = srp->nextrp) {
-			if ((1 == srp->done) && (!srp->sg_io_owned)) {
-				read_unlock_irqrestore(&sfp->rq_list_lock,
-						       iflags);
-				__put_user(srp->header.pack_id, ip);
-				return 0;
-			}
-		}
-		read_unlock_irqrestore(&sfp->rq_list_lock, iflags);
-		__put_user(-1, ip);
-		return 0;
-	case SG_GET_NUM_WAITING:
-		read_lock_irqsave(&sfp->rq_list_lock, iflags);
-		for (val = 0, srp = sfp->headrp; srp; srp = srp->nextrp) {
-			if ((1 == srp->done) && (!srp->sg_io_owned))
-				++val;
-		}
-		read_unlock_irqrestore(&sfp->rq_list_lock, iflags);
-		return put_user(val, ip);
-	case SG_GET_SG_TABLESIZE:
-		return put_user(sdp->sg_tablesize, ip);
-	case SG_SET_RESERVED_SIZE:
-		result = get_user(val, ip);
-		if (result)
-			return result;
-                if (val < 0)
-                        return -EINVAL;
-		if (val != sfp->reserve.bufflen) {
-			if (sg_res_in_use(sfp) || sfp->mmap_called)
-				return -EBUSY;
-			sg_remove_scat(&sfp->reserve);
-			sg_build_reserve(sfp, val);
-		}
-		return 0;
-	case SG_GET_RESERVED_SIZE:
-		val = (int) sfp->reserve.bufflen;
-		return put_user(val, ip);
-	case SG_SET_COMMAND_Q:
-		result = get_user(val, ip);
-		if (result)
-			return result;
-		sfp->cmd_q = val ? 1 : 0;
-		return 0;
-	case SG_GET_COMMAND_Q:
-		return put_user((int) sfp->cmd_q, ip);
-	case SG_SET_KEEP_ORPHAN:
-		result = get_user(val, ip);
-		if (result)
-			return result;
-		sfp->keep_orphan = val;
-		return 0;
-	case SG_GET_KEEP_ORPHAN:
-		return put_user((int) sfp->keep_orphan, ip);
-	case SG_NEXT_CMD_LEN:
-		result = get_user(val, ip);
-		if (result)
-			return result;
-		sfp->next_cmd_len = (val > 0) ? val : 0;
-		return 0;
-	case SG_GET_VERSION_NUM:
-		return put_user(sg_version_num, ip);
-	case SG_GET_ACCESS_COUNT:
-		/* faked - we don't have a real access count anymore */
-		val = (sdp->device ? 1 : 0);
-		return put_user(val, ip);
-	case SG_GET_REQUEST_TABLE:
-		if (!access_ok(VERIFY_WRITE, p, SZ_SG_REQ_INFO * SG_MAX_QUEUE))
-			return -EFAULT;
-		else {
-			sg_req_info_t *rinfo;
-			unsigned int ms;
-
-			rinfo = kmalloc(SZ_SG_REQ_INFO * SG_MAX_QUEUE,
-								GFP_KERNEL);
-			if (!rinfo)
-				return -ENOMEM;
-			read_lock_irqsave(&sfp->rq_list_lock, iflags);
-			for (srp = sfp->headrp, val = 0; val < SG_MAX_QUEUE;
-			     ++val, srp = srp ? srp->nextrp : srp) {
-				memset(&rinfo[val], 0, SZ_SG_REQ_INFO);
-				if (srp) {
-					rinfo[val].req_state = srp->done + 1;
-					rinfo[val].problem =
-					    srp->header.masked_status & 
-					    srp->header.host_status & 
-					    srp->header.driver_status;
-					if (srp->done)
-						rinfo[val].duration =
-							srp->header.duration;
-					else {
-						ms = jiffies_to_msecs(jiffies);
-						rinfo[val].duration =
-						    (ms > srp->header.duration) ?
-						    (ms - srp->header.duration) : 0;
-					}
-					rinfo[val].orphan = srp->orphan;
-					rinfo[val].sg_io_owned =
-							srp->sg_io_owned;
-					rinfo[val].pack_id =
-							srp->header.pack_id;
-					rinfo[val].usr_ptr =
-							srp->header.usr_ptr;
-				}
-			}
-			read_unlock_irqrestore(&sfp->rq_list_lock, iflags);
-			result = __copy_to_user(p, rinfo, 
-						SZ_SG_REQ_INFO * SG_MAX_QUEUE);
-			result = result ? -EFAULT : 0;
-			kfree(rinfo);
-			return result;
-		}
-	case SG_EMULATED_HOST:
-		if (sdp->detached)
-			return -ENODEV;
-		return put_user(sdp->device->host->hostt->emulated, ip);
-	case SG_SCSI_RESET:
-		if (sdp->detached)
-			return -ENODEV;
-		if (filp->f_flags & O_NONBLOCK) {
-			if (scsi_host_in_recovery(sdp->device->host))
-				return -EBUSY;
-		} else if (!scsi_block_when_processing_errors(sdp->device))
-			return -EBUSY;
-		result = get_user(val, ip);
-		if (result)
-			return result;
-		if (SG_SCSI_RESET_NOTHING == val)
-			return 0;
-		switch (val) {
-		case SG_SCSI_RESET_DEVICE:
-			val = SCSI_TRY_RESET_DEVICE;
-			break;
-		case SG_SCSI_RESET_BUS:
-			val = SCSI_TRY_RESET_BUS;
-			break;
-		case SG_SCSI_RESET_HOST:
-			val = SCSI_TRY_RESET_HOST;
-			break;
-		default:
-			return -EINVAL;
-		}
-		if (!capable(CAP_SYS_ADMIN) || !capable(CAP_SYS_RAWIO))
-			return -EACCES;
-		return (scsi_reset_provider(sdp->device, val) ==
-			SUCCESS) ? 0 : -EIO;
-	case SCSI_IOCTL_SEND_COMMAND:
-		if (sdp->detached)
-			return -ENODEV;
-		if (read_only) {
-			unsigned char opcode = WRITE_6;
-			Scsi_Ioctl_Command __user *siocp = p;
-
-			if (copy_from_user(&opcode, siocp->data, 1))
-				return -EFAULT;
-			if (!sg_allow_access(opcode, sdp->device->type))
-				return -EPERM;
-		}
-		return sg_scsi_ioctl(filp, sdp->device->request_queue, NULL, p);
-	case SG_SET_DEBUG:
-		result = get_user(val, ip);
-		if (result)
-			return result;
-		sdp->sgdebug = (char) val;
-		return 0;
-	case SCSI_IOCTL_GET_IDLUN:
-	case SCSI_IOCTL_GET_BUS_NUMBER:
-	case SCSI_IOCTL_PROBE_HOST:
-	case SG_GET_TRANSFORM:
-		if (sdp->detached)
-			return -ENODEV;
-		return scsi_ioctl(sdp->device, cmd_in, p);
-	default:
-		if (read_only)
-			return -EPERM;	/* don't know so take safe approach */
-		return scsi_ioctl(sdp->device, cmd_in, p);
-	}
-}
-
-#ifdef CONFIG_COMPAT
-static long sg_compat_ioctl(struct file *filp, unsigned int cmd_in, unsigned long arg)
-{
-	Sg_device *sdp;
-	Sg_fd *sfp;
-	struct scsi_device *sdev;
-
-	if ((!(sfp = (Sg_fd *) filp->private_data)) || (!(sdp = sfp->parentdp)))
-		return -ENXIO;
-
-	sdev = sdp->device;
-	if (sdev->host->hostt->compat_ioctl) { 
-		int ret;
-
-		ret = sdev->host->hostt->compat_ioctl(sdev, cmd_in, (void __user *)arg);
-
-		return ret;
-	}
-	
-	return -ENOIOCTLCMD;
-}
+   packet is when sg_cmd_done_bh() is called (i.e. a callback). */
+    scsi_do_req(SRpnt, (void *)cmnd,
+		(void *)SRpnt->sr_buffer, hp->dxfer_len,
+		sg_cmd_done_bh, timeout, SG_DEFAULT_RETRIES);
+    /* dxfer_len overwrites SRpnt->sr_bufflen, hence need for b_malloc_len */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,4,1)
+    generic_unplug_device(q);
 #endif
+    return 0;
+}
 
-static unsigned int
-sg_poll(struct file *filp, poll_table * wait)
+static int sg_ioctl(struct inode * inode, struct file * filp,
+                    unsigned int cmd_in, unsigned long arg)
 {
-	unsigned int res = 0;
-	Sg_device *sdp;
-	Sg_fd *sfp;
-	Sg_request *srp;
-	int count = 0;
-	unsigned long iflags;
+    int result, val, read_only;
+    Sg_device * sdp;
+    Sg_fd * sfp;
+    Sg_request * srp;
+    unsigned long iflags;
 
-	if ((!(sfp = (Sg_fd *) filp->private_data)) || (!(sdp = sfp->parentdp))
-	    || sfp->closed)
-		return POLLERR;
-	poll_wait(filp, &sfp->read_wait, wait);
+    if ((! (sfp = (Sg_fd *)filp->private_data)) || (! (sdp = sfp->parentdp)))
+        return -ENXIO;
+    SCSI_LOG_TIMEOUT(3, printk("sg_ioctl: dev=%d, cmd=0x%x\n",
+                               MINOR(sdp->i_rdev), (int)cmd_in));
+    read_only = (O_RDWR != (filp->f_flags & O_ACCMODE));
+
+    switch(cmd_in)
+    {
+    case SG_IO:
+	{
+	    int blocking = 1;   /* ignore O_NONBLOCK flag */
+
+	    if (sdp->detached)
+		return -ENODEV;
+	    if(! scsi_block_when_processing_errors(sdp->device) )
+		return -ENXIO;
+	    result = verify_area(VERIFY_WRITE, (void *)arg, SZ_SG_IO_HDR);
+	    if (result) return result;
+	    result = sg_new_write(sfp, (const char *)arg, SZ_SG_IO_HDR,
+				  blocking, read_only, &srp);
+	    if (result < 0) return result;
+	    srp->sg_io_owned = 1;
+	    while (1) {
+		result = 0;  /* following macro to beat race condition */
+		__wait_event_interruptible(sfp->read_wait,
+		       (sdp->detached || sfp->closed || srp->done), result);
+		if (sdp->detached)
+		    return -ENODEV;
+		if (sfp->closed)
+		    return 0;       /* request packet dropped already */
+		if (0 == result)
+		    break;
+		srp->orphan = 1;
+		return result; /* -ERESTARTSYS because signal hit process */
+	    }
+	    srp->done = 2;
+	    result = sg_new_read(sfp, (char *)arg, SZ_SG_IO_HDR, srp);
+	    return (result < 0) ? result : 0;
+	}
+    case SG_SET_TIMEOUT:
+        result =  get_user(val, (int *)arg);
+        if (result) return result;
+        if (val < 0)
+            return -EIO;
+        sfp->timeout = val;
+        return 0;
+    case SG_GET_TIMEOUT:  /* N.B. User receives timeout as return value */
+        return sfp->timeout; /* strange ..., for backward compatibility */
+    case SG_SET_FORCE_LOW_DMA:
+        result = get_user(val, (int *)arg);
+        if (result) return result;
+        if (val) {
+            sfp->low_dma = 1;
+            if ((0 == sfp->low_dma) && (0 == sg_res_in_use(sfp))) {
+                val = (int)sfp->reserve.bufflen;
+                sg_remove_scat(&sfp->reserve);
+                sg_build_reserve(sfp, val);
+            }
+        }
+        else {
+	    if (sdp->detached)
+		return -ENODEV;
+            sfp->low_dma = sdp->device->host->unchecked_isa_dma;
+	}
+        return 0;
+    case SG_GET_LOW_DMA:
+        return put_user((int)sfp->low_dma, (int *)arg);
+    case SG_GET_SCSI_ID:
+	result = verify_area(VERIFY_WRITE, (void *)arg, sizeof(sg_scsi_id_t));
+        if (result) return result;
+        else {
+	    sg_scsi_id_t * sg_idp = (sg_scsi_id_t *)arg;
+
+	    if (sdp->detached)
+		return -ENODEV;
+            __put_user((int)sdp->device->host->host_no, &sg_idp->host_no);
+            __put_user((int)sdp->device->channel, &sg_idp->channel);
+            __put_user((int)sdp->device->id, &sg_idp->scsi_id);
+            __put_user((int)sdp->device->lun, &sg_idp->lun);
+            __put_user((int)sdp->device->type, &sg_idp->scsi_type);
+	    __put_user((short)sdp->device->host->cmd_per_lun,
+                       &sg_idp->h_cmd_per_lun);
+	    __put_user((short)sdp->device->queue_depth,
+                       &sg_idp->d_queue_depth);
+	    __put_user(0, &sg_idp->unused[0]);
+	    __put_user(0, &sg_idp->unused[1]);
+            return 0;
+        }
+    case SG_SET_FORCE_PACK_ID:
+        result = get_user(val, (int *)arg);
+        if (result) return result;
+        sfp->force_packid = val ? 1 : 0;
+        return 0;
+    case SG_GET_PACK_ID:
+        result = verify_area(VERIFY_WRITE, (void *) arg, sizeof(int));
+        if (result) return result;
 	read_lock_irqsave(&sfp->rq_list_lock, iflags);
 	for (srp = sfp->headrp; srp; srp = srp->nextrp) {
-		/* if any read waiting, flag it */
-		if ((0 == res) && (1 == srp->done) && (!srp->sg_io_owned))
-			res = POLLIN | POLLRDNORM;
-		++count;
-	}
+	    if ((1 == srp->done) && (! srp->sg_io_owned)) {
+		read_unlock_irqrestore(&sfp->rq_list_lock, iflags);
+                __put_user(srp->header.pack_id, (int *)arg);
+                return 0;
+            }
+        }
 	read_unlock_irqrestore(&sfp->rq_list_lock, iflags);
-
-	if (sdp->detached)
-		res |= POLLHUP;
-	else if (!sfp->cmd_q) {
-		if (0 == count)
-			res |= POLLOUT | POLLWRNORM;
-	} else if (count < SG_MAX_QUEUE)
-		res |= POLLOUT | POLLWRNORM;
-	SCSI_LOG_TIMEOUT(3, printk("sg_poll: %s, res=0x%x\n",
-				   sdp->disk->disk_name, (int) res));
-	return res;
-}
-
-static int
-sg_fasync(int fd, struct file *filp, int mode)
-{
-	int retval;
-	Sg_device *sdp;
-	Sg_fd *sfp;
-
-	if ((!(sfp = (Sg_fd *) filp->private_data)) || (!(sdp = sfp->parentdp)))
-		return -ENXIO;
-	SCSI_LOG_TIMEOUT(3, printk("sg_fasync: %s, mode=%d\n",
-				   sdp->disk->disk_name, mode));
-
-	retval = fasync_helper(fd, filp, mode, &sfp->async_qp);
-	return (retval < 0) ? retval : 0;
-}
-
-static struct page *
-sg_vma_nopage(struct vm_area_struct *vma, unsigned long addr, int *type)
-{
-	Sg_fd *sfp;
-	struct page *page = NOPAGE_SIGBUS;
-	unsigned long offset, len, sa;
-	Sg_scatter_hold *rsv_schp;
-	struct scatterlist *sg;
-	int k;
-
-	if ((NULL == vma) || (!(sfp = (Sg_fd *) vma->vm_private_data)))
-		return page;
-	rsv_schp = &sfp->reserve;
-	offset = addr - vma->vm_start;
-	if (offset >= rsv_schp->bufflen)
-		return page;
-	SCSI_LOG_TIMEOUT(3, printk("sg_vma_nopage: offset=%lu, scatg=%d\n",
-				   offset, rsv_schp->k_use_sg));
-	sg = rsv_schp->buffer;
-	sa = vma->vm_start;
-	for (k = 0; (k < rsv_schp->k_use_sg) && (sa < vma->vm_end);
-	     ++k, ++sg) {
-		len = vma->vm_end - sa;
-		len = (len < sg->length) ? len : sg->length;
-		if (offset < len) {
-			page = virt_to_page(page_address(sg->page) + offset);
-			get_page(page);	/* increment page count */
-			break;
+        __put_user(-1, (int *)arg);
+        return 0;
+    case SG_GET_NUM_WAITING:
+	read_lock_irqsave(&sfp->rq_list_lock, iflags);
+        for (val = 0, srp = sfp->headrp; srp; srp = srp->nextrp) {
+	    if ((1 == srp->done) && (! srp->sg_io_owned))
+                ++val;
+        }
+	read_unlock_irqrestore(&sfp->rq_list_lock, iflags);
+        return put_user(val, (int *)arg);
+    case SG_GET_SG_TABLESIZE:
+        return put_user(sdp->sg_tablesize, (int *)arg);
+    case SG_SET_RESERVED_SIZE:
+        result = get_user(val, (int *)arg);
+        if (result) return result;
+        if (val != sfp->reserve.bufflen) {
+            if (sg_res_in_use(sfp) || sfp->mmap_called)
+                return -EBUSY;
+            sg_remove_scat(&sfp->reserve);
+            sg_build_reserve(sfp, val);
+        }
+        return 0;
+    case SG_GET_RESERVED_SIZE:
+        val = (int)sfp->reserve.bufflen;
+        return put_user(val, (int *)arg);
+    case SG_SET_COMMAND_Q:
+        result = get_user(val, (int *)arg);
+        if (result) return result;
+        sfp->cmd_q = val ? 1 : 0;
+        return 0;
+    case SG_GET_COMMAND_Q:
+        return put_user((int)sfp->cmd_q, (int *)arg);
+    case SG_SET_KEEP_ORPHAN:
+        result = get_user(val, (int *)arg);
+        if (result) return result;
+	sfp->keep_orphan = val;
+        return 0;
+    case SG_GET_KEEP_ORPHAN:
+	return put_user((int)sfp->keep_orphan, (int *)arg);
+    case SG_NEXT_CMD_LEN:
+        result = get_user(val, (int *)arg);
+        if (result) return result;
+        sfp->next_cmd_len = (val > 0) ? val : 0;
+        return 0;
+    case SG_GET_VERSION_NUM:
+        return put_user(sg_version_num, (int *)arg);
+    case SG_GET_ACCESS_COUNT:
+    	val = (sdp->device ? sdp->device->access_count : 0);
+	return put_user(val, (int *)arg);
+    case SG_GET_REQUEST_TABLE:
+	result = verify_area(VERIFY_WRITE, (void *) arg,
+			     SZ_SG_REQ_INFO * SG_MAX_QUEUE);
+	if (result) return result;
+	else {
+	    sg_req_info_t rinfo[SG_MAX_QUEUE];
+	    Sg_request * srp;
+	    read_lock_irqsave(&sfp->rq_list_lock, iflags);
+	    for (srp = sfp->headrp, val = 0; val < SG_MAX_QUEUE;
+		 ++val, srp = srp ? srp->nextrp : srp) {
+		memset(&rinfo[val], 0, SZ_SG_REQ_INFO);
+		if (srp) {
+		    rinfo[val].req_state = srp->done + 1;
+		    rinfo[val].problem = srp->header.masked_status &
+			srp->header.host_status & srp->header.driver_status;
+		    rinfo[val].duration = srp->done ?
+			    srp->header.duration :
+			    sg_jif_to_ms(jiffies - srp->header.duration);
+		    rinfo[val].orphan = srp->orphan;
+		    rinfo[val].sg_io_owned = srp->sg_io_owned;
+		    rinfo[val].pack_id = srp->header.pack_id;
+		    rinfo[val].usr_ptr = srp->header.usr_ptr;
 		}
-		sa += len;
-		offset -= len;
+	    }
+	    read_unlock_irqrestore(&sfp->rq_list_lock, iflags);
+	    __copy_to_user((void *)arg, rinfo, SZ_SG_REQ_INFO * SG_MAX_QUEUE);
+	    return 0;
 	}
+    case SG_EMULATED_HOST:
+	if (sdp->detached)
+	    return -ENODEV;
+        return put_user(sdp->device->host->hostt->emulated, (int *)arg);
+    case SG_SCSI_RESET:
+	if (sdp->detached)
+	    return -ENODEV;
+        if (filp->f_flags & O_NONBLOCK) {
+	    if (sdp->device->host->in_recovery)
+		return -EBUSY;
+	}
+	else if (! scsi_block_when_processing_errors(sdp->device))
+            return -EBUSY;
+        result = get_user(val, (int *)arg);
+        if (result) return result;
+	if (SG_SCSI_RESET_NOTHING == val)
+	    return 0;
+#ifdef SCSI_TRY_RESET_DEVICE
+	switch (val)
+	{
+	case SG_SCSI_RESET_DEVICE:
+	    val = SCSI_TRY_RESET_DEVICE;
+	    break;
+	case SG_SCSI_RESET_BUS:
+	    val = SCSI_TRY_RESET_BUS;
+	    break;
+	case SG_SCSI_RESET_HOST:
+	    val = SCSI_TRY_RESET_HOST;
+	    break;
+	default:
+	    return -EINVAL;
+	}
+	if (!capable(CAP_SYS_ADMIN) || !capable(CAP_SYS_RAWIO))
+	    return -EACCES;
+	return (scsi_reset_provider(sdp->device, val) == SUCCESS) ? 0 : -EIO;
+#else
+	SCSI_LOG_TIMEOUT(1, printk("sg_ioctl: SG_RESET_SCSI not supported\n"));
+	result = -EINVAL;
+#endif
+    case SCSI_IOCTL_SEND_COMMAND:
+	if (sdp->detached)
+	    return -ENODEV;
+	if (read_only) {
+	    unsigned char opcode = WRITE_6;
+	    Scsi_Ioctl_Command * siocp = (void *)arg;
 
-	if (type)
-		*type = VM_FAULT_MINOR;
+	    copy_from_user(&opcode, siocp->data, 1);
+	    if (! sg_allow_access(opcode, sdp->device->type))
+		return -EACCES;
+	}
+        return scsi_ioctl_send_command(sdp->device, (void *)arg);
+    case SG_SET_DEBUG:
+        result = get_user(val, (int *)arg);
+        if (result) return result;
+        sdp->sgdebug = (char)val;
+        return 0;
+    case SCSI_IOCTL_GET_IDLUN:
+    case SCSI_IOCTL_GET_BUS_NUMBER:
+    case SCSI_IOCTL_PROBE_HOST:
+    case SG_GET_TRANSFORM:
+	if (sdp->detached)
+	    return -ENODEV;
+        return scsi_ioctl(sdp->device, cmd_in, (void *)arg);
+    default:
+	if (read_only)
+            return -EACCES; /* don't know so take safe approach */
+        return scsi_ioctl(sdp->device, cmd_in, (void *)arg);
+    }
+}
+
+static unsigned int sg_poll(struct file * filp, poll_table * wait)
+{
+    unsigned int res = 0;
+    Sg_device * sdp;
+    Sg_fd * sfp;
+    Sg_request * srp;
+    int count = 0;
+    unsigned long iflags;
+
+    if ((! (sfp = (Sg_fd *)filp->private_data)) || (! (sdp = sfp->parentdp))
+    	|| sfp->closed)
+        return POLLERR;
+    poll_wait(filp, &sfp->read_wait, wait);
+    read_lock_irqsave(&sfp->rq_list_lock, iflags);
+    for (srp = sfp->headrp; srp; srp = srp->nextrp) {   
+    	/* if any read waiting, flag it */
+	if ((0 == res) && (1 == srp->done) && (! srp->sg_io_owned))
+            res = POLLIN | POLLRDNORM;
+        ++count;
+    }
+    read_unlock_irqrestore(&sfp->rq_list_lock, iflags);
+
+    if (sdp->detached)
+	res |= POLLHUP;
+    else if (! sfp->cmd_q) {
+        if (0 == count)
+            res |= POLLOUT | POLLWRNORM;
+    }
+    else if (count < SG_MAX_QUEUE)
+        res |= POLLOUT | POLLWRNORM;
+    SCSI_LOG_TIMEOUT(3, printk("sg_poll: dev=%d, res=0x%x\n",
+                        MINOR(sdp->i_rdev), (int)res));
+    return res;
+}
+
+static int sg_fasync(int fd, struct file * filp, int mode)
+{
+    int retval;
+    Sg_device * sdp;
+    Sg_fd * sfp;
+
+    if ((! (sfp = (Sg_fd *)filp->private_data)) || (! (sdp = sfp->parentdp)))
+        return -ENXIO;
+    SCSI_LOG_TIMEOUT(3, printk("sg_fasync: dev=%d, mode=%d\n",
+                               MINOR(sdp->i_rdev), mode));
+
+    retval = fasync_helper(fd, filp, mode, &sfp->async_qp);
+    return (retval < 0) ? retval : 0;
+}
+
+static void sg_rb_correct4mmap(Sg_scatter_hold * rsv_schp, int startFinish)
+{
+    void * page_ptr;
+    struct page * page;
+    int k, m;
+
+    SCSI_LOG_TIMEOUT(3, printk("sg_rb_correct4mmap: startFinish=%d, "
+			   "scatg=%d\n", startFinish, rsv_schp->k_use_sg)); 
+    /* N.B. correction _not_ applied to base page of aech allocation */
+    if (rsv_schp->k_use_sg) { /* reserve buffer is a scatter gather list */
+        struct scatterlist * sclp = rsv_schp->buffer;
+
+        for (k = 0; k < rsv_schp->k_use_sg; ++k, ++sclp) {
+	    for (m = PAGE_SIZE; m < sclp->length; m += PAGE_SIZE) {
+		page_ptr = (unsigned char *)sclp->address + m;
+		page = virt_to_page(page_ptr);
+		if (startFinish)
+		    get_page(page);	/* increment page count */
+		else {
+		    if (page_count(page) > 0)
+			put_page_testzero(page); /* decrement page count */
+		}
+	    }
+        }
+    }
+    else { /* reserve buffer is just a single allocation */
+	for (m = PAGE_SIZE; m < rsv_schp->bufflen; m += PAGE_SIZE) {
+	    page_ptr = (unsigned char *)rsv_schp->buffer + m;
+	    page = virt_to_page(page_ptr);
+	    if (startFinish)
+		get_page(page);	/* increment page count */
+	    else {
+		if (page_count(page) > 0)
+		    put_page_testzero(page); /* decrement page count */
+	    }
+	}
+    }
+}
+
+static struct page * sg_vma_nopage(struct vm_area_struct *vma, 
+				   unsigned long addr, int unused)
+{
+    Sg_fd * sfp;
+    struct page * page = NOPAGE_SIGBUS;
+    void * page_ptr = NULL;
+    unsigned long offset;
+    Sg_scatter_hold * rsv_schp;
+
+    if ((NULL == vma) || (! (sfp = (Sg_fd *)vma->vm_private_data)))
 	return page;
+    rsv_schp = &sfp->reserve;
+    offset = addr - vma->vm_start;
+    if (offset >= rsv_schp->bufflen)
+	return page;
+    SCSI_LOG_TIMEOUT(3, printk("sg_vma_nopage: offset=%lu, scatg=%d\n", 
+			       offset, rsv_schp->k_use_sg));
+    if (rsv_schp->k_use_sg) { /* reserve buffer is a scatter gather list */
+        int k;
+        unsigned long sa = vma->vm_start;
+        unsigned long len;
+        struct scatterlist * sclp = rsv_schp->buffer;
+
+        for (k = 0; (k < rsv_schp->k_use_sg) && (sa < vma->vm_end);
+             ++k, ++sclp) {
+            len = vma->vm_end - sa;
+            len = (len < sclp->length) ? len : sclp->length;
+	    if (offset < len) {
+		page_ptr = (unsigned char *)sclp->address + offset;
+		page = virt_to_page(page_ptr);
+		get_page(page);	/* increment page count */
+		break;
+	    }
+            sa += len;
+	    offset -= len;
+        }
+    }
+    else { /* reserve buffer is just a single allocation */
+        page_ptr = (unsigned char *)rsv_schp->buffer + offset;
+	page = virt_to_page(page_ptr);
+	get_page(page);	/* increment page count */
+    }
+    return page;
 }
 
 static struct vm_operations_struct sg_mmap_vm_ops = {
-	.nopage = sg_vma_nopage,
+    nopage : sg_vma_nopage,
 };
 
-static int
-sg_mmap(struct file *filp, struct vm_area_struct *vma)
+static int sg_mmap(struct file * filp, struct vm_area_struct *vma)
 {
-	Sg_fd *sfp;
-	unsigned long req_sz, len, sa;
-	Sg_scatter_hold *rsv_schp;
-	int k;
-	struct scatterlist *sg;
+    Sg_fd * sfp;
+    unsigned long req_sz = vma->vm_end - vma->vm_start;
+    Sg_scatter_hold * rsv_schp;
 
-	if ((!filp) || (!vma) || (!(sfp = (Sg_fd *) filp->private_data)))
-		return -ENXIO;
-	req_sz = vma->vm_end - vma->vm_start;
-	SCSI_LOG_TIMEOUT(3, printk("sg_mmap starting, vm_start=%p, len=%d\n",
-				   (void *) vma->vm_start, (int) req_sz));
-	if (vma->vm_pgoff)
-		return -EINVAL;	/* want no offset */
-	rsv_schp = &sfp->reserve;
-	if (req_sz > rsv_schp->bufflen)
-		return -ENOMEM;	/* cannot map more than reserved buffer */
+    if ((! filp) || (! vma) || (! (sfp = (Sg_fd *)filp->private_data)))
+        return -ENXIO;
+    SCSI_LOG_TIMEOUT(3, printk("sg_mmap starting, vm_start=%p, len=%d\n", 
+			       (void *)vma->vm_start, (int)req_sz));
+    if (vma->vm_pgoff)
+    	return -EINVAL;		/* want no offset */
+    rsv_schp = &sfp->reserve;
+    if (req_sz > rsv_schp->bufflen)
+    	return -ENOMEM;		/* cannot map more than reserved buffer */
 
-	sa = vma->vm_start;
-	sg = rsv_schp->buffer;
-	for (k = 0; (k < rsv_schp->k_use_sg) && (sa < vma->vm_end);
-	     ++k, ++sg) {
-		len = vma->vm_end - sa;
-		len = (len < sg->length) ? len : sg->length;
-		sa += len;
+    if (rsv_schp->k_use_sg) { /* reserve buffer is a scatter gather list */
+    	int k;
+	unsigned long sa = vma->vm_start;
+	unsigned long len;
+	struct scatterlist * sclp = rsv_schp->buffer;
+
+	for (k = 0; (k < rsv_schp->k_use_sg) && (sa < vma->vm_end); 
+	     ++k, ++sclp) {
+	    if ((unsigned long)sclp->address & (PAGE_SIZE - 1))
+	    	return -EFAULT;     /* non page aligned memory ?? */
+	    len = vma->vm_end - sa;
+	    len = (len < sclp->length) ? len : sclp->length;
+	    sa += len;
 	}
-
+    }
+    else { /* reserve buffer is just a single allocation */
+    	if ((unsigned long)rsv_schp->buffer & (PAGE_SIZE - 1))
+	    return -EFAULT;	/* non page aligned memory ?? */
+    }
+    if (0 == sfp->mmap_called) {
+    	sg_rb_correct4mmap(rsv_schp, 1);  /* do only once per fd lifetime */
 	sfp->mmap_called = 1;
-	vma->vm_flags |= VM_RESERVED;
-	vma->vm_private_data = sfp;
-	vma->vm_ops = &sg_mmap_vm_ops;
-	return 0;
+    }
+    vma->vm_flags |= (VM_RESERVED | VM_IO);
+    vma->vm_private_data = sfp;
+    vma->vm_ops = &sg_mmap_vm_ops;
+    return 0;
 }
 
 /* This function is a "bottom half" handler that is called by the
  * mid level when a command is completed (or has failed). */
-static void
-sg_cmd_done(void *data, char *sense, int result, int resid)
+static void sg_cmd_done_bh(Scsi_Cmnd * SCpnt)
 {
-	Sg_request *srp = data;
-	Sg_device *sdp = NULL;
-	Sg_fd *sfp;
-	unsigned long iflags;
-	unsigned int ms;
+    Scsi_Request * SRpnt = SCpnt->sc_request;
+    int dev = MINOR(SRpnt->sr_request.rq_dev);
+    Sg_device * sdp = NULL;
+    Sg_fd * sfp;
+    Sg_request * srp = NULL;
 
-	if (NULL == srp) {
-		printk(KERN_ERR "sg_cmd_done: NULL request\n");
-		return;
+    read_lock(&sg_dev_arr_lock);
+    if (sg_dev_arr && (dev >= 0)) {
+	if (dev < sg_template.dev_max)
+	    sdp = sg_dev_arr[dev];
+    }
+    if ((NULL == sdp) || sdp->detached) {
+	read_unlock(&sg_dev_arr_lock);
+	SCSI_LOG_TIMEOUT(1, printk("sg...bh: dev=%d gone\n", dev));
+        scsi_release_request(SRpnt);
+        SRpnt = NULL;
+        return;
+    }
+    sfp = sdp->headfp;
+    while (sfp) {
+	read_lock(&sfp->rq_list_lock);
+	for (srp = sfp->headrp; srp; srp = srp->nextrp) {
+            if (SRpnt == srp->my_cmdp)
+                break;
+        }
+	read_unlock(&sfp->rq_list_lock);
+        if (srp)
+            break;
+        sfp = sfp->nextfp;
+    }
+    if (! srp) {
+	read_unlock(&sg_dev_arr_lock);
+	SCSI_LOG_TIMEOUT(1, printk("sg...bh: req missing, dev=%d\n", dev));
+        scsi_release_request(SRpnt);
+        SRpnt = NULL;
+        return;
+    }
+    /* First transfer ownership of data buffers to sg_device object. */
+    srp->data.k_use_sg = SRpnt->sr_use_sg;
+    srp->data.sglist_len = SRpnt->sr_sglist_len;
+    srp->data.bufflen = SRpnt->sr_bufflen;
+    srp->data.buffer = SRpnt->sr_buffer;
+    /* now clear out request structure */
+    SRpnt->sr_use_sg = 0;
+    SRpnt->sr_sglist_len = 0;
+    SRpnt->sr_bufflen = 0;
+    SRpnt->sr_buffer = NULL;
+    SRpnt->sr_underflow = 0;
+    SRpnt->sr_request.rq_dev = MKDEV(0, 0);  /* "sg" _disowns_ request blk */
+
+    srp->my_cmdp = NULL;
+    srp->done = 1;
+    read_unlock(&sg_dev_arr_lock);
+
+    SCSI_LOG_TIMEOUT(4, printk("sg...bh: dev=%d, pack_id=%d, res=0x%x\n",
+		     dev, srp->header.pack_id, (int)SRpnt->sr_result));
+    srp->header.resid = SCpnt->resid;
+    /* sg_unmap_and(&srp->data, 0); */     /* unmap locked pages a.s.a.p. */
+    /* N.B. unit of duration changes here from jiffies to millisecs */
+    srp->header.duration = sg_jif_to_ms(jiffies - (int)srp->header.duration);
+    if (0 != SRpnt->sr_result) {
+	memcpy(srp->sense_b, SRpnt->sr_sense_buffer, sizeof(srp->sense_b));
+	srp->header.status = 0xff & SRpnt->sr_result;
+	srp->header.masked_status  = status_byte(SRpnt->sr_result);
+	srp->header.msg_status  = msg_byte(SRpnt->sr_result);
+	srp->header.host_status = host_byte(SRpnt->sr_result);
+	srp->header.driver_status = driver_byte(SRpnt->sr_result);
+	if ((sdp->sgdebug > 0) &&
+	    ((CHECK_CONDITION == srp->header.masked_status) ||
+	     (COMMAND_TERMINATED == srp->header.masked_status)))
+	    print_req_sense("sg_cmd_done_bh", SRpnt);
+
+	/* Following if statement is a patch supplied by Eric Youngdale */
+	if (driver_byte(SRpnt->sr_result) != 0
+	    && (SRpnt->sr_sense_buffer[0] & 0x7f) == 0x70
+	    && (SRpnt->sr_sense_buffer[2] & 0xf) == UNIT_ATTENTION
+	    && sdp->device->removable) {
+	    /* Detected disc change. Set the bit - this may be used if */
+	    /* there are filesystems using this device. */
+	    sdp->device->changed = 1;
 	}
-	sfp = srp->parentfp;
-	if (sfp)
-		sdp = sfp->parentdp;
-	if ((NULL == sdp) || sdp->detached) {
-		printk(KERN_INFO "sg_cmd_done: device detached\n");
-		return;
-	}
+    }
+    /* Rely on write phase to clean out srp status values, so no "else" */
 
-
-	SCSI_LOG_TIMEOUT(4, printk("sg_cmd_done: %s, pack_id=%d, res=0x%x\n",
-		sdp->disk->disk_name, srp->header.pack_id, result));
-	srp->header.resid = resid;
-	ms = jiffies_to_msecs(jiffies);
-	srp->header.duration = (ms > srp->header.duration) ?
-				(ms - srp->header.duration) : 0;
-	if (0 != result) {
-		struct scsi_sense_hdr sshdr;
-
-		memcpy(srp->sense_b, sense, sizeof (srp->sense_b));
-		srp->header.status = 0xff & result;
-		srp->header.masked_status = status_byte(result);
-		srp->header.msg_status = msg_byte(result);
-		srp->header.host_status = host_byte(result);
-		srp->header.driver_status = driver_byte(result);
-		if ((sdp->sgdebug > 0) &&
-		    ((CHECK_CONDITION == srp->header.masked_status) ||
-		     (COMMAND_TERMINATED == srp->header.masked_status)))
-			__scsi_print_sense("sg_cmd_done", sense,
-					   SCSI_SENSE_BUFFERSIZE);
-
-		/* Following if statement is a patch supplied by Eric Youngdale */
-		if (driver_byte(result) != 0
-		    && scsi_normalize_sense(sense, SCSI_SENSE_BUFFERSIZE, &sshdr)
-		    && !scsi_sense_is_deferred(&sshdr)
-		    && sshdr.sense_key == UNIT_ATTENTION
-		    && sdp->device->removable) {
-			/* Detected possible disc change. Set the bit - this */
-			/* may be used if there are filesystems using this device */
-			sdp->device->changed = 1;
-		}
-	}
-	/* Rely on write phase to clean out srp status values, so no "else" */
-
-	if (sfp->closed) {	/* whoops this fd already released, cleanup */
-		SCSI_LOG_TIMEOUT(1, printk("sg_cmd_done: already closed, freeing ...\n"));
-		sg_finish_rem_req(srp);
-		srp = NULL;
-		if (NULL == sfp->headrp) {
-			SCSI_LOG_TIMEOUT(1, printk("sg...bh: already closed, final cleanup\n"));
-			if (0 == sg_remove_sfp(sdp, sfp)) {	/* device still present */
-				scsi_device_put(sdp->device);
-			}
-			sfp = NULL;
-		}
-	} else if (srp && srp->orphan) {
-		if (sfp->keep_orphan)
-			srp->sg_io_owned = 0;
-		else {
-			sg_finish_rem_req(srp);
-			srp = NULL;
-		}
-	}
-	if (sfp && srp) {
-		/* Now wake up any sg_read() that is waiting for this packet. */
-		kill_fasync(&sfp->async_qp, SIGPOLL, POLL_IN);
-		write_lock_irqsave(&sfp->rq_list_lock, iflags);
-		srp->done = 1;
-		wake_up_interruptible(&sfp->read_wait);
-		write_unlock_irqrestore(&sfp->rq_list_lock, iflags);
-	}
+    scsi_release_request(SRpnt);
+    SRpnt = NULL;
+    if (sfp->closed) { /* whoops this fd already released, cleanup */
+        SCSI_LOG_TIMEOUT(1,
+	       printk("sg...bh: already closed, freeing ...\n"));
+	sg_finish_rem_req(srp);
+	srp = NULL;
+	if (NULL == sfp->headrp) {
+            SCSI_LOG_TIMEOUT(1,
+		printk("sg...bh: already closed, final cleanup\n"));
+            if (0 == sg_remove_sfp(sdp, sfp)) { /* device still present */
+		sdp->device->access_count--;
+		if (sdp->device->host->hostt->module)
+		    __MOD_DEC_USE_COUNT(sdp->device->host->hostt->module);
+	    }
+	    if (sg_template.module)
+		    __MOD_DEC_USE_COUNT(sg_template.module);
+	    sfp = NULL;
+        }
+    }
+    else if (srp && srp->orphan) {
+	if (sfp->keep_orphan)
+	    srp->sg_io_owned = 0;
+	else {
+	    sg_finish_rem_req(srp);
+	    srp = NULL;
+        }
+    }
+    if (sfp && srp) {
+	/* Now wake up any sg_read() that is waiting for this packet. */
+	wake_up_interruptible(&sfp->read_wait);
+	kill_fasync(&sfp->async_qp, SIGPOLL, POLL_IN);
+    }
 }
 
 static struct file_operations sg_fops = {
-	.owner = THIS_MODULE,
-	.read = sg_read,
-	.write = sg_write,
-	.poll = sg_poll,
-	.ioctl = sg_ioctl,
-#ifdef CONFIG_COMPAT
-	.compat_ioctl = sg_compat_ioctl,
-#endif
-	.open = sg_open,
-	.mmap = sg_mmap,
-	.release = sg_release,
-	.fasync = sg_fasync,
+	owner:		THIS_MODULE,
+	read:		sg_read,
+	write:		sg_write,
+	poll:		sg_poll,
+	ioctl:		sg_ioctl,
+	open:		sg_open,
+	mmap:		sg_mmap,
+	release:	sg_release,
+	fasync:		sg_fasync,
 };
 
-static struct class *sg_sysfs_class;
 
-static int sg_sysfs_valid = 0;
-
-static int sg_alloc(struct gendisk *disk, struct scsi_device *scsidp)
+static int sg_detect(Scsi_Device * scsidp)
 {
-	struct request_queue *q = scsidp->request_queue;
-	Sg_device *sdp;
-	unsigned long iflags;
-	void *old_sg_dev_arr = NULL;
-	int k, error;
-
-	sdp = kzalloc(sizeof(Sg_device), GFP_KERNEL);
-	if (!sdp) {
-		printk(KERN_WARNING "kmalloc Sg_device failure\n");
-		return -ENOMEM;
-	}
-
-	write_lock_irqsave(&sg_dev_arr_lock, iflags);
-	if (unlikely(sg_nr_dev >= sg_dev_max)) {	/* try to resize */
-		Sg_device **tmp_da;
-		int tmp_dev_max = sg_nr_dev + SG_DEV_ARR_LUMP;
-		write_unlock_irqrestore(&sg_dev_arr_lock, iflags);
-
-		tmp_da = kzalloc(tmp_dev_max * sizeof(Sg_device *), GFP_KERNEL);
-		if (unlikely(!tmp_da))
-			goto expand_failed;
-
-		write_lock_irqsave(&sg_dev_arr_lock, iflags);
-		memcpy(tmp_da, sg_dev_arr, sg_dev_max * sizeof(Sg_device *));
-		old_sg_dev_arr = sg_dev_arr;
-		sg_dev_arr = tmp_da;
-		sg_dev_max = tmp_dev_max;
-	}
-
-	for (k = 0; k < sg_dev_max; k++)
-		if (!sg_dev_arr[k])
-			break;
-	if (unlikely(k >= SG_MAX_DEVS))
-		goto overflow;
-
-	SCSI_LOG_TIMEOUT(3, printk("sg_alloc: dev=%d \n", k));
-	sprintf(disk->disk_name, "sg%d", k);
-	disk->first_minor = k;
-	sdp->disk = disk;
-	sdp->device = scsidp;
-	init_waitqueue_head(&sdp->o_excl_wait);
-	sdp->sg_tablesize = min(q->max_hw_segments, q->max_phys_segments);
-
-	sg_nr_dev++;
-	sg_dev_arr[k] = sdp;
-	write_unlock_irqrestore(&sg_dev_arr_lock, iflags);
-	error = k;
-
- out:
-	if (error < 0)
-		kfree(sdp);
-	kfree(old_sg_dev_arr);
-	return error;
-
- expand_failed:
-	printk(KERN_WARNING "sg_alloc: device array cannot be resized\n");
-	error = -ENOMEM;
-	goto out;
-
- overflow:
-	write_unlock_irqrestore(&sg_dev_arr_lock, iflags);
-	sdev_printk(KERN_WARNING, scsidp,
-		    "Unable to attach sg device type=%d, minor "
-		    "number exceeds %d\n", scsidp->type, SG_MAX_DEVS - 1);
-	error = -ENODEV;
-	goto out;
+    sg_template.dev_noticed++;
+    return 1;
 }
 
-static int
-sg_add(struct class_device *cl_dev, struct class_interface *cl_intf)
+/* Driver initialization */
+static int sg_init()
 {
-	struct scsi_device *scsidp = to_scsi_device(cl_dev->dev);
-	struct gendisk *disk;
-	Sg_device *sdp = NULL;
-	struct cdev * cdev = NULL;
-	int error, k;
-	unsigned long iflags;
+    static int sg_registered = 0;
+    unsigned long iflags;
 
-	disk = alloc_disk(1);
-	if (!disk) {
-		printk(KERN_WARNING "alloc_disk failed\n");
-		return -ENOMEM;
-	}
-	disk->major = SCSI_GENERIC_MAJOR;
+    if ((sg_template.dev_noticed == 0) || sg_dev_arr)
+    	return 0;
 
-	error = -ENOMEM;
-	cdev = cdev_alloc();
-	if (!cdev) {
-		printk(KERN_WARNING "cdev_alloc failed\n");
-		goto out;
-	}
-	cdev->owner = THIS_MODULE;
-	cdev->ops = &sg_fops;
+    write_lock_irqsave(&sg_dev_arr_lock, iflags);
+    if(!sg_registered) {
+	if (devfs_register_chrdev(SCSI_GENERIC_MAJOR,"sg",&sg_fops))
+        {
+            printk(KERN_ERR "Unable to get major %d for generic SCSI device\n",
+                   SCSI_GENERIC_MAJOR);
+	    write_unlock_irqrestore(&sg_dev_arr_lock, iflags);
+            return 1;
+        }
+        sg_registered++;
+    }
 
-	error = sg_alloc(disk, scsidp);
-	if (error < 0) {
-		printk(KERN_WARNING "sg_alloc failed\n");
-		goto out;
-	}
-	k = error;
-	sdp = sg_dev_arr[k];
+    SCSI_LOG_TIMEOUT(3, printk("sg_init\n"));
+    sg_template.dev_max = sg_template.dev_noticed + SG_DEV_ARR_LUMP;
+    sg_dev_arr = (Sg_device **)kmalloc(sg_template.dev_max * 
+    					sizeof(Sg_device *), GFP_ATOMIC);
+    if (NULL == sg_dev_arr) {
+        printk(KERN_ERR "sg_init: no space for sg_dev_arr\n");
+	write_unlock_irqrestore(&sg_dev_arr_lock, iflags);
+        return 1;
+    }
+    memset(sg_dev_arr, 0, sg_template.dev_max * sizeof(Sg_device *));
+    write_unlock_irqrestore(&sg_dev_arr_lock, iflags);
+#ifdef CONFIG_PROC_FS
+    sg_proc_init();
+#endif  /* CONFIG_PROC_FS */
+    return 0;
+}
 
-	error = cdev_add(cdev, MKDEV(SCSI_GENERIC_MAJOR, k), 1);
-	if (error)
-		goto cdev_add_err;
+#ifndef MODULE
+static int __init sg_def_reserved_size_setup(char *str)
+{
+    int tmp;
 
-	sdp->cdev = cdev;
-	if (sg_sysfs_valid) {
-		struct class_device * sg_class_member;
-
-		sg_class_member = class_device_create(sg_sysfs_class, NULL,
-				MKDEV(SCSI_GENERIC_MAJOR, k), 
-				cl_dev->dev, "%s", 
-				disk->disk_name);
-		if (IS_ERR(sg_class_member))
-			printk(KERN_WARNING "sg_add: "
-				"class_device_create failed\n");
-		class_set_devdata(sg_class_member, sdp);
-		error = sysfs_create_link(&scsidp->sdev_gendev.kobj, 
-					  &sg_class_member->kobj, "generic");
-		if (error)
-			printk(KERN_ERR "sg_add: unable to make symlink "
-					"'generic' back to sg%d\n", k);
-	} else
-		printk(KERN_WARNING "sg_add: sg_sys INvalid\n");
-
-	sdev_printk(KERN_NOTICE, scsidp,
-		    "Attached scsi generic sg%d type %d\n", k,scsidp->type);
-
+    if (get_option(&str, &tmp) == 1) {
+	def_reserved_size = tmp;
+	if (tmp >= 0)
+	    sg_big_buff = tmp;
+	return 1;
+    } else {
+	printk(KERN_WARNING "sg_def_reserved_size : usage "
+	    "sg_def_reserved_size=n (n could be 65536, 131072 or 262144)\n");
 	return 0;
-
-cdev_add_err:
-	write_lock_irqsave(&sg_dev_arr_lock, iflags);
-	kfree(sg_dev_arr[k]);
-	sg_dev_arr[k] = NULL;
-	sg_nr_dev--;
-	write_unlock_irqrestore(&sg_dev_arr_lock, iflags);
-
-out:
-	put_disk(disk);
-	if (cdev)
-		cdev_del(cdev);
-	return error;
+    }
 }
 
-static void
-sg_remove(struct class_device *cl_dev, struct class_interface *cl_intf)
+__setup("sg_def_reserved_size=", sg_def_reserved_size_setup);
+#endif
+
+
+static int sg_attach(Scsi_Device * scsidp)
 {
-	struct scsi_device *scsidp = to_scsi_device(cl_dev->dev);
-	Sg_device *sdp = NULL;
-	unsigned long iflags;
-	Sg_fd *sfp;
-	Sg_fd *tsfp;
-	Sg_request *srp;
-	Sg_request *tsrp;
-	int k, delay;
+    Sg_device * sdp;
+    unsigned long iflags;
+    int k;
 
-	if (NULL == sg_dev_arr)
-		return;
-	delay = 0;
-	write_lock_irqsave(&sg_dev_arr_lock, iflags);
-	for (k = 0; k < sg_dev_max; k++) {
-		sdp = sg_dev_arr[k];
-		if ((NULL == sdp) || (sdp->device != scsidp))
-			continue;	/* dirty but lowers nesting */
-		if (sdp->headfp) {
-			sdp->detached = 1;
-			for (sfp = sdp->headfp; sfp; sfp = tsfp) {
-				tsfp = sfp->nextfp;
-				for (srp = sfp->headrp; srp; srp = tsrp) {
-					tsrp = srp->nextrp;
-					if (sfp->closed || (0 == sg_srp_done(srp, sfp)))
-						sg_finish_rem_req(srp);
-				}
-				if (sfp->closed) {
-					scsi_device_put(sdp->device);
-					__sg_remove_sfp(sdp, sfp);
-				} else {
-					delay = 1;
-					wake_up_interruptible(&sfp->read_wait);
-					kill_fasync(&sfp->async_qp, SIGPOLL,
-						    POLL_HUP);
-				}
-			}
-			SCSI_LOG_TIMEOUT(3, printk("sg_detach: dev=%d, dirty\n", k));
-			if (NULL == sdp->headfp) {
-				sg_dev_arr[k] = NULL;
-			}
-		} else {	/* nothing active, simple case */
-			SCSI_LOG_TIMEOUT(3, printk("sg_detach: dev=%d\n", k));
-			sg_dev_arr[k] = NULL;
-		}
-		sg_nr_dev--;
-		break;
+    write_lock_irqsave(&sg_dev_arr_lock, iflags);
+    if (sg_template.nr_dev >= sg_template.dev_max) { /* try to resize */
+    	Sg_device ** tmp_da;
+	int tmp_dev_max = sg_template.nr_dev + SG_DEV_ARR_LUMP;
+
+	tmp_da = (Sg_device **)kmalloc(tmp_dev_max * 
+    					sizeof(Sg_device *), GFP_ATOMIC);
+	if (NULL == tmp_da) {
+	    scsidp->attached--;
+	    write_unlock_irqrestore(&sg_dev_arr_lock, iflags);
+	    printk(KERN_ERR "sg_attach: device array cannot be resized\n");
+	    return 1;
 	}
+	memset(tmp_da, 0, tmp_dev_max * sizeof(Sg_device *));
+	memcpy(tmp_da, sg_dev_arr, sg_template.dev_max * sizeof(Sg_device *));
+	kfree((char *)sg_dev_arr);
+	sg_dev_arr = tmp_da;
+	sg_template.dev_max = tmp_dev_max;
+    }
+
+    for(k = 0; k < sg_template.dev_max; k++)
+        if(! sg_dev_arr[k]) break;
+    if (k > MINORMASK) {
+	scsidp->attached--;
 	write_unlock_irqrestore(&sg_dev_arr_lock, iflags);
+	printk(KERN_WARNING "Unable to attach sg device <%d, %d, %d, %d>"
+	       " type=%d, minor number exceed %d\n", scsidp->host->host_no, 
+	       scsidp->channel, scsidp->id, scsidp->lun, scsidp->type,
+	       MINORMASK);
+	return 1;
+    }
+    if(k < sg_template.dev_max)
+    	sdp = (Sg_device *)kmalloc(sizeof(Sg_device), GFP_ATOMIC);
+    else
+    	sdp = NULL;
+    if (NULL == sdp) {
+	scsidp->attached--;
+	write_unlock_irqrestore(&sg_dev_arr_lock, iflags);
+	printk(KERN_ERR "sg_attach: Sg_device cannot be allocated\n");
+	return 1;
+    }
 
-	if (sdp) {
-		sysfs_remove_link(&scsidp->sdev_gendev.kobj, "generic");
-		class_device_destroy(sg_sysfs_class, MKDEV(SCSI_GENERIC_MAJOR, k));
-		cdev_del(sdp->cdev);
-		sdp->cdev = NULL;
-		put_disk(sdp->disk);
-		sdp->disk = NULL;
-		if (NULL == sdp->headfp)
-			kfree((char *) sdp);
-	}
-
-	if (delay)
-		msleep(10);	/* dirty detach so delay device destruction */
+    SCSI_LOG_TIMEOUT(3, printk("sg_attach: dev=%d \n", k));
+    sdp->device = scsidp;
+    init_waitqueue_head(&sdp->o_excl_wait);
+    sdp->headfp= NULL;
+    sdp->exclude = 0;
+    sdp->sgdebug = 0;
+    sdp->detached = 0;
+    sdp->sg_tablesize = scsidp->host ? scsidp->host->sg_tablesize : 0;
+    sdp->i_rdev = MKDEV(SCSI_GENERIC_MAJOR, k);
+    sdp->de = devfs_register (scsidp->de, "generic", DEVFS_FL_DEFAULT,
+                             SCSI_GENERIC_MAJOR, k,
+                             S_IFCHR | S_IRUSR | S_IWUSR | S_IRGRP,
+                             &sg_fops, sdp);
+    sg_template.nr_dev++;
+    sg_dev_arr[k] = sdp;
+    write_unlock_irqrestore(&sg_dev_arr_lock, iflags);
+    switch (scsidp->type) {
+	case TYPE_DISK:
+	case TYPE_MOD:
+	case TYPE_ROM:
+	case TYPE_WORM:
+	case TYPE_TAPE: break;
+	default:
+	    printk(KERN_NOTICE "Attached scsi generic sg%d at scsi%d, channel"
+	    	   " %d, id %d, lun %d,  type %d\n", k, scsidp->host->host_no, 
+		   scsidp->channel, scsidp->id, scsidp->lun, scsidp->type);
+    }
+    return 0;
 }
 
-module_param_named(scatter_elem_sz, scatter_elem_sz, int, S_IRUGO | S_IWUSR);
-module_param_named(def_reserved_size, def_reserved_size, int,
-		   S_IRUGO | S_IWUSR);
-module_param_named(allow_dio, sg_allow_dio, int, S_IRUGO | S_IWUSR);
+/* Called at 'finish' of init process, after all attaches */
+static void sg_finish(void)
+{ }
+
+static void sg_detach(Scsi_Device * scsidp)
+{
+    Sg_device * sdp;
+    unsigned long iflags;
+    Sg_fd * sfp;
+    Sg_fd * tsfp;
+    Sg_request * srp;
+    Sg_request * tsrp;
+    int k, delay;
+
+    if (NULL == sg_dev_arr)
+    	return;
+    delay = 0;
+    write_lock_irqsave(&sg_dev_arr_lock, iflags);
+    for (k = 0; k < sg_template.dev_max; k++) {
+    	sdp = sg_dev_arr[k];
+        if ((NULL == sdp) || (sdp->device != scsidp))
+            continue;   /* dirty but lowers nesting */
+        if (sdp->headfp) {
+	    sdp->detached = 1;
+	    for (sfp = sdp->headfp; sfp; sfp = tsfp) {
+	    	tsfp = sfp->nextfp;
+		for (srp = sfp->headrp; srp; srp = tsrp) {
+		    tsrp = srp->nextrp;
+		    if (sfp->closed || (0 == srp->done))
+			sg_finish_rem_req(srp);
+		}
+		if (sfp->closed) {
+		    sdp->device->access_count--;
+		    if (sg_template.module)
+			__MOD_DEC_USE_COUNT(sg_template.module);
+		    if (sdp->device->host->hostt->module)
+			__MOD_DEC_USE_COUNT(sdp->device->host->hostt->module);
+		    __sg_remove_sfp(sdp, sfp);
+		}
+		else {
+		    delay = 1;
+		    wake_up_interruptible(&sfp->read_wait);
+		    kill_fasync(&sfp->async_qp, SIGPOLL, POLL_HUP);
+		}
+            }
+	    SCSI_LOG_TIMEOUT(3, printk("sg_detach: dev=%d, dirty\n", k));
+	    devfs_unregister (sdp->de);
+	    sdp->de = NULL;
+	    if (NULL == sdp->headfp) {
+		kfree((char *)sdp);
+		sg_dev_arr[k] = NULL;
+	    }
+        }
+        else { /* nothing active, simple case */
+            SCSI_LOG_TIMEOUT(3, printk("sg_detach: dev=%d\n", k));
+	    devfs_unregister (sdp->de);
+	    kfree((char *)sdp);
+	    sg_dev_arr[k] = NULL;
+        }
+        scsidp->attached--;
+        sg_template.nr_dev--;
+        sg_template.dev_noticed--;	/* from <dan@lectra.fr> */
+        break;
+    }
+    write_unlock_irqrestore(&sg_dev_arr_lock, iflags);
+    if (delay)
+	scsi_sleep(2);	/* dirty detach so delay device destruction */
+}
 
 MODULE_AUTHOR("Douglas Gilbert");
 MODULE_DESCRIPTION("SCSI generic (sg) driver");
+
+#ifdef MODULE_LICENSE
 MODULE_LICENSE("GPL");
-MODULE_VERSION(SG_VERSION_STR);
-MODULE_ALIAS_CHARDEV_MAJOR(SCSI_GENERIC_MAJOR);
-
-MODULE_PARM_DESC(scatter_elem_sz, "scatter gather element "
-                "size (default: max(SG_SCATTER_SZ, PAGE_SIZE))");
-MODULE_PARM_DESC(def_reserved_size, "size of buffer reserved for each fd");
-MODULE_PARM_DESC(allow_dio, "allow direct I/O (default: 0 (disallow))");
-
-static int __init
-init_sg(void)
-{
-	int rc;
-
-	if (scatter_elem_sz < PAGE_SIZE) {
-		scatter_elem_sz = PAGE_SIZE;
-		scatter_elem_sz_prev = scatter_elem_sz;
-	}
-	if (def_reserved_size >= 0)
-		sg_big_buff = def_reserved_size;
-	else
-		def_reserved_size = sg_big_buff;
-
-	rc = register_chrdev_region(MKDEV(SCSI_GENERIC_MAJOR, 0), 
-				    SG_MAX_DEVS, "sg");
-	if (rc)
-		return rc;
-        sg_sysfs_class = class_create(THIS_MODULE, "scsi_generic");
-        if ( IS_ERR(sg_sysfs_class) ) {
-		rc = PTR_ERR(sg_sysfs_class);
-		goto err_out;
-        }
-	sg_sysfs_valid = 1;
-	rc = scsi_register_interface(&sg_interface);
-	if (0 == rc) {
-#ifdef CONFIG_SCSI_PROC_FS
-		sg_proc_init();
-#endif				/* CONFIG_SCSI_PROC_FS */
-		return 0;
-	}
-	class_destroy(sg_sysfs_class);
-err_out:
-	unregister_chrdev_region(MKDEV(SCSI_GENERIC_MAJOR, 0), SG_MAX_DEVS);
-	return rc;
-}
-
-static void __exit
-exit_sg(void)
-{
-#ifdef CONFIG_SCSI_PROC_FS
-	sg_proc_cleanup();
-#endif				/* CONFIG_SCSI_PROC_FS */
-	scsi_unregister_interface(&sg_interface);
-	class_destroy(sg_sysfs_class);
-	sg_sysfs_valid = 0;
-	unregister_chrdev_region(MKDEV(SCSI_GENERIC_MAJOR, 0),
-				 SG_MAX_DEVS);
-	kfree((char *)sg_dev_arr);
-	sg_dev_arr = NULL;
-	sg_dev_max = 0;
-}
-
-static int
-sg_start_req(Sg_request * srp)
-{
-	int res;
-	Sg_fd *sfp = srp->parentfp;
-	sg_io_hdr_t *hp = &srp->header;
-	int dxfer_len = (int) hp->dxfer_len;
-	int dxfer_dir = hp->dxfer_direction;
-	Sg_scatter_hold *req_schp = &srp->data;
-	Sg_scatter_hold *rsv_schp = &sfp->reserve;
-
-	SCSI_LOG_TIMEOUT(4, printk("sg_start_req: dxfer_len=%d\n", dxfer_len));
-	if ((dxfer_len <= 0) || (dxfer_dir == SG_DXFER_NONE))
-		return 0;
-	if (sg_allow_dio && (hp->flags & SG_FLAG_DIRECT_IO) &&
-	    (dxfer_dir != SG_DXFER_UNKNOWN) && (0 == hp->iovec_count) &&
-	    (!sfp->parentdp->device->host->unchecked_isa_dma)) {
-		res = sg_build_direct(srp, sfp, dxfer_len);
-		if (res <= 0)	/* -ve -> error, 0 -> done, 1 -> try indirect */
-			return res;
-	}
-	if ((!sg_res_in_use(sfp)) && (dxfer_len <= rsv_schp->bufflen))
-		sg_link_reserve(sfp, srp, dxfer_len);
-	else {
-		res = sg_build_indirect(req_schp, sfp, dxfer_len);
-		if (res) {
-			sg_remove_scat(req_schp);
-			return res;
-		}
-	}
-	return 0;
-}
-
-static void
-sg_finish_rem_req(Sg_request * srp)
-{
-	Sg_fd *sfp = srp->parentfp;
-	Sg_scatter_hold *req_schp = &srp->data;
-
-	SCSI_LOG_TIMEOUT(4, printk("sg_finish_rem_req: res_used=%d\n", (int) srp->res_used));
-	if (srp->res_used)
-		sg_unlink_reserve(sfp, srp);
-	else
-		sg_remove_scat(req_schp);
-	sg_remove_request(sfp, srp);
-}
-
-static int
-sg_build_sgat(Sg_scatter_hold * schp, const Sg_fd * sfp, int tablesize)
-{
-	int sg_bufflen = tablesize * sizeof(struct scatterlist);
-	gfp_t gfp_flags = GFP_ATOMIC | __GFP_NOWARN;
-
-	/*
-	 * TODO: test without low_dma, we should not need it since
-	 * the block layer will bounce the buffer for us
-	 *
-	 * XXX(hch): we shouldn't need GFP_DMA for the actual S/G list.
-	 */
-	if (sfp->low_dma)
-		 gfp_flags |= GFP_DMA;
-	schp->buffer = kzalloc(sg_bufflen, gfp_flags);
-	if (!schp->buffer)
-		return -ENOMEM;
-	schp->sglist_len = sg_bufflen;
-	return tablesize;	/* number of scat_gath elements allocated */
-}
-
-#ifdef SG_ALLOW_DIO_CODE
-/* vvvvvvvv  following code borrowed from st driver's direct IO vvvvvvvvv */
-	/* TODO: hopefully we can use the generic block layer code */
-
-/* Pin down user pages and put them into a scatter gather list. Returns <= 0 if
-   - mapping of all pages not successful
-   (i.e., either completely successful or fails)
-*/
-static int 
-st_map_user_pages(struct scatterlist *sgl, const unsigned int max_pages, 
-	          unsigned long uaddr, size_t count, int rw)
-{
-	unsigned long end = (uaddr + count + PAGE_SIZE - 1) >> PAGE_SHIFT;
-	unsigned long start = uaddr >> PAGE_SHIFT;
-	const int nr_pages = end - start;
-	int res, i, j;
-	struct page **pages;
-
-	/* User attempted Overflow! */
-	if ((uaddr + count) < uaddr)
-		return -EINVAL;
-
-	/* Too big */
-        if (nr_pages > max_pages)
-		return -ENOMEM;
-
-	/* Hmm? */
-	if (count == 0)
-		return 0;
-
-	if ((pages = kmalloc(max_pages * sizeof(*pages), GFP_ATOMIC)) == NULL)
-		return -ENOMEM;
-
-        /* Try to fault in all of the necessary pages */
-	down_read(&current->mm->mmap_sem);
-        /* rw==READ means read from drive, write into memory area */
-	res = get_user_pages(
-		current,
-		current->mm,
-		uaddr,
-		nr_pages,
-		rw == READ,
-		0, /* don't force */
-		pages,
-		NULL);
-	up_read(&current->mm->mmap_sem);
-
-	/* Errors and no page mapped should return here */
-	if (res < nr_pages)
-		goto out_unmap;
-
-        for (i=0; i < nr_pages; i++) {
-                /* FIXME: flush superflous for rw==READ,
-                 * probably wrong function for rw==WRITE
-                 */
-		flush_dcache_page(pages[i]);
-		/* ?? Is locking needed? I don't think so */
-		/* if (TestSetPageLocked(pages[i]))
-		   goto out_unlock; */
-        }
-
-	sgl[0].page = pages[0];
-	sgl[0].offset = uaddr & ~PAGE_MASK;
-	if (nr_pages > 1) {
-		sgl[0].length = PAGE_SIZE - sgl[0].offset;
-		count -= sgl[0].length;
-		for (i=1; i < nr_pages ; i++) {
-			sgl[i].page = pages[i]; 
-			sgl[i].length = count < PAGE_SIZE ? count : PAGE_SIZE;
-			count -= PAGE_SIZE;
-		}
-	}
-	else {
-		sgl[0].length = count;
-	}
-
-	kfree(pages);
-	return nr_pages;
-
- out_unmap:
-	if (res > 0) {
-		for (j=0; j < res; j++)
-			page_cache_release(pages[j]);
-		res = 0;
-	}
-	kfree(pages);
-	return res;
-}
-
-
-/* And unmap them... */
-static int 
-st_unmap_user_pages(struct scatterlist *sgl, const unsigned int nr_pages,
-		    int dirtied)
-{
-	int i;
-
-	for (i=0; i < nr_pages; i++) {
-		struct page *page = sgl[i].page;
-
-		if (dirtied)
-			SetPageDirty(page);
-		/* unlock_page(page); */
-		/* FIXME: cache flush missing for rw==READ
-		 * FIXME: call the correct reference counting function
-		 */
-		page_cache_release(page);
-	}
-
-	return 0;
-}
-
-/* ^^^^^^^^  above code borrowed from st driver's direct IO ^^^^^^^^^ */
 #endif
 
+MODULE_PARM(def_reserved_size, "i");
+MODULE_PARM_DESC(def_reserved_size, "size of buffer reserved for each fd");
 
-/* Returns: -ve -> error, 0 -> done, 1 -> try indirect */
-static int
-sg_build_direct(Sg_request * srp, Sg_fd * sfp, int dxfer_len)
+static int __init init_sg(void) {
+    if (def_reserved_size >= 0)
+	sg_big_buff = def_reserved_size;
+    sg_template.module = THIS_MODULE;
+    return scsi_register_module(MODULE_SCSI_DEV, &sg_template);
+}
+
+static void __exit exit_sg( void)
+{
+#ifdef CONFIG_PROC_FS
+    sg_proc_cleanup();
+#endif  /* CONFIG_PROC_FS */
+    scsi_unregister_module(MODULE_SCSI_DEV, &sg_template);
+    devfs_unregister_chrdev(SCSI_GENERIC_MAJOR, "sg");
+    if(sg_dev_arr != NULL) {
+	kfree((char *)sg_dev_arr);
+        sg_dev_arr = NULL;
+    }
+    sg_template.dev_max = 0;
+}
+
+
+static int sg_start_req(Sg_request * srp)
+{
+    int res;
+    Sg_fd * sfp = srp->parentfp;
+    sg_io_hdr_t * hp = &srp->header;
+    int dxfer_len = (int)hp->dxfer_len;
+    int dxfer_dir = hp->dxfer_direction;
+    Sg_scatter_hold * req_schp = &srp->data;
+    Sg_scatter_hold * rsv_schp = &sfp->reserve;
+
+    SCSI_LOG_TIMEOUT(4, printk("sg_start_req: dxfer_len=%d\n", dxfer_len));
+    if ((dxfer_len <= 0) || (dxfer_dir == SG_DXFER_NONE))
+    	return 0;
+    if (sg_allow_dio && (hp->flags & SG_FLAG_DIRECT_IO) && 
+	(dxfer_dir != SG_DXFER_UNKNOWN) && (0 == hp->iovec_count) &&
+	(! sfp->parentdp->device->host->unchecked_isa_dma)) {
+	res = sg_build_dir(srp, sfp, dxfer_len);
+	if (res <= 0)   /* -ve -> error, 0 -> done, 1 -> try indirect */
+	    return res;
+    }
+    if ((! sg_res_in_use(sfp)) && (dxfer_len <= rsv_schp->bufflen))
+	sg_link_reserve(sfp, srp, dxfer_len);
+    else {
+	res = sg_build_indi(req_schp, sfp, dxfer_len);
+        if (res) {
+            sg_remove_scat(req_schp);
+            return res;
+        }
+    }
+    return 0;
+}
+
+static void sg_finish_rem_req(Sg_request * srp)
+{
+    Sg_fd * sfp = srp->parentfp;
+    Sg_scatter_hold * req_schp = &srp->data;
+
+    SCSI_LOG_TIMEOUT(4, printk("sg_finish_rem_req: res_used=%d\n",
+			       (int)srp->res_used));
+    sg_unmap_and(&srp->data, 1);
+    if (srp->res_used)
+        sg_unlink_reserve(sfp, srp);
+    else
+        sg_remove_scat(req_schp);
+    sg_remove_request(sfp, srp);
+}
+
+static int sg_build_sgat(Sg_scatter_hold * schp, const Sg_fd * sfp,
+			 int tablesize)
+{
+    int mem_src, ret_sz;
+    int elem_sz = sizeof(struct scatterlist) + sizeof(char);
+    /* scatter gather array, followed by mem_src_arr (array of chars) */
+    int sg_bufflen = tablesize * elem_sz;
+    int mx_sc_elems = tablesize;
+
+    mem_src = SG_HEAP_KMAL;
+    schp->buffer = sg_malloc(sfp, sg_bufflen, &ret_sz, &mem_src);
+    if (! schp->buffer)
+	return -ENOMEM;
+    else if (ret_sz != sg_bufflen) {
+	sg_bufflen = ret_sz;
+	mx_sc_elems = sg_bufflen / elem_sz;
+    }
+    schp->buffer_mem_src = (char)mem_src;
+    schp->sglist_len = sg_bufflen;
+    memset(schp->buffer, 0, sg_bufflen);
+    return mx_sc_elems; /* number of scat_gath elements allocated */
+}
+
+static void sg_unmap_and(Sg_scatter_hold * schp, int free_also)
 {
 #ifdef SG_ALLOW_DIO_CODE
-	sg_io_hdr_t *hp = &srp->header;
-	Sg_scatter_hold *schp = &srp->data;
-	int sg_tablesize = sfp->parentdp->sg_tablesize;
-	int mx_sc_elems, res;
-	struct scsi_device *sdev = sfp->parentdp->device;
+    int nbhs = 0;
 
-	if (((unsigned long)hp->dxferp &
-			queue_dma_alignment(sdev->request_queue)) != 0)
-		return 1;
-
-	mx_sc_elems = sg_build_sgat(schp, sfp, sg_tablesize);
-        if (mx_sc_elems <= 0) {
-                return 1;
-        }
-	res = st_map_user_pages(schp->buffer, mx_sc_elems,
-				(unsigned long)hp->dxferp, dxfer_len, 
-				(SG_DXFER_TO_DEV == hp->dxfer_direction) ? 1 : 0);
-	if (res <= 0) {
-		sg_remove_scat(schp);
-		return 1;
+    if (schp && schp->kiobp) {
+	if (schp->mapped) {
+	    unmap_kiobuf(schp->kiobp);
+	    schp->mapped = 0;
 	}
-	schp->k_use_sg = res;
-	schp->dio_in_use = 1;
+	if (free_also) {
+	    sg_free_kiovec(1, &schp->kiobp, &nbhs);
+	    schp->kiobp = NULL;
+	}
+    }
+#endif
+}
+
+static int sg_build_dir(Sg_request * srp, Sg_fd * sfp, int dxfer_len)
+{
+#ifdef SG_ALLOW_DIO_CODE
+    int res, k, split, offset, num, mx_sc_elems, rem_sz;
+    struct kiobuf * kp;
+    char * mem_src_arr;
+    struct scatterlist * sclp;
+    unsigned long addr, prev_addr;
+    sg_io_hdr_t * hp = &srp->header;
+    Sg_scatter_hold * schp = &srp->data;
+    int sg_tablesize = sfp->parentdp->sg_tablesize;
+    int nbhs = 0;
+
+    res = sg_alloc_kiovec(1, &schp->kiobp, &nbhs);
+    if (0 != res) {
+	SCSI_LOG_TIMEOUT(5, printk("sg_build_dir: sg_alloc_kiovec res=%d\n", 
+			 res));
+	return 1;
+    }
+    res = map_user_kiobuf((SG_DXFER_TO_DEV == hp->dxfer_direction) ? 1 : 0,
+			  schp->kiobp, (unsigned long)hp->dxferp, dxfer_len);
+    if (0 != res) {
+	SCSI_LOG_TIMEOUT(5,
+		printk("sg_build_dir: map_user_kiobuf res=%d\n", res));
+	sg_unmap_and(schp, 1);
+	return 1;
+    }
+    schp->mapped = 1;
+    kp = schp->kiobp;
+    prev_addr = (unsigned long) page_address(kp->maplist[0]);
+    for (k = 1, split = 0; k < kp->nr_pages; ++k, prev_addr = addr) {
+	addr = (unsigned long) page_address(kp->maplist[k]);
+	if ((prev_addr + PAGE_SIZE) != addr) {
+	    split = k;
+	    break;
+	}
+    }
+    if (! split) {
+	schp->k_use_sg = 0;
+	schp->buffer = page_address(kp->maplist[0]) + kp->offset;
+	schp->bufflen = dxfer_len;
+	schp->buffer_mem_src = SG_USER_MEM;
+	schp->b_malloc_len = dxfer_len;
 	hp->info |= SG_INFO_DIRECT_IO;
 	return 0;
-#else
+    }
+    mx_sc_elems = sg_build_sgat(schp, sfp, sg_tablesize);
+    if (mx_sc_elems <= 1) {
+	sg_unmap_and(schp, 1);
+	sg_remove_scat(schp);
 	return 1;
+    }
+    mem_src_arr = schp->buffer + (mx_sc_elems * sizeof(struct scatterlist));
+    for (k = 0, sclp = schp->buffer, rem_sz = dxfer_len;
+	 (rem_sz > 0) && (k < mx_sc_elems);
+	 ++k, ++sclp) {
+	offset = (0 == k) ? kp->offset : 0;
+	num = (rem_sz > (PAGE_SIZE - offset)) ? (PAGE_SIZE - offset) :
+						rem_sz;
+	sclp->address = page_address(kp->maplist[k]) + offset;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,4,13)
+	sclp->page = NULL;
 #endif
+	sclp->length = num;
+	mem_src_arr[k] = SG_USER_MEM;
+	rem_sz -= num;
+	SCSI_LOG_TIMEOUT(5,
+	    printk("sg_build_dir: k=%d, a=0x%p, len=%d, ms=%d\n",
+	    k, sclp->address, num, mem_src_arr[k]));
+    }
+    schp->k_use_sg = k;
+    SCSI_LOG_TIMEOUT(5,
+	printk("sg_build_dir: k_use_sg=%d, rem_sz=%d\n", k, rem_sz));
+    schp->bufflen = dxfer_len;
+    if (rem_sz > 0) {   /* must have failed */
+	sg_unmap_and(schp, 1);
+	sg_remove_scat(schp);
+	return 1;   /* out of scatter gather elements, try indirect */
+    }
+    hp->info |= SG_INFO_DIRECT_IO;
+    return 0;
+#else
+    return 1;
+#endif /* SG_ALLOW_DIO_CODE */
 }
 
-static int
-sg_build_indirect(Sg_scatter_hold * schp, Sg_fd * sfp, int buff_size)
+static int sg_build_indi(Sg_scatter_hold * schp, Sg_fd * sfp, int buff_size)
 {
-	struct scatterlist *sg;
-	int ret_sz = 0, k, rem_sz, num, mx_sc_elems;
-	int sg_tablesize = sfp->parentdp->sg_tablesize;
-	int blk_size = buff_size;
-	struct page *p = NULL;
+    int ret_sz, mem_src;
+    int blk_size = buff_size;
+    char * p = NULL;
 
-	if ((blk_size < 0) || (!sfp))
-		return -EFAULT;
-	if (0 == blk_size)
-		++blk_size;	/* don't know why */
+    if ((blk_size < 0) || (! sfp))
+        return -EFAULT;
+    if (0 == blk_size)
+        ++blk_size;             /* don't know why */
 /* round request up to next highest SG_SECTOR_SZ byte boundary */
-	blk_size = (blk_size + SG_SECTOR_MSK) & (~SG_SECTOR_MSK);
-	SCSI_LOG_TIMEOUT(4, printk("sg_build_indirect: buff_size=%d, blk_size=%d\n",
-				   buff_size, blk_size));
+    blk_size = (blk_size + SG_SECTOR_MSK) & (~SG_SECTOR_MSK);
+    SCSI_LOG_TIMEOUT(4, printk("sg_build_indi: buff_size=%d, blk_size=%d\n",
+                               buff_size, blk_size));
+    if (blk_size <= SG_SCATTER_SZ) {
+        mem_src = SG_HEAP_PAGE;
+        p = sg_malloc(sfp, blk_size, &ret_sz, &mem_src);
+        if (! p)
+            return -ENOMEM;
+        if (blk_size == ret_sz) { /* got it on the first attempt */
+	    schp->k_use_sg = 0;
+            schp->buffer = p;
+            schp->bufflen = blk_size;
+	    schp->buffer_mem_src = (char)mem_src;
+            schp->b_malloc_len = blk_size;
+            return 0;
+        }
+    }
+    else {
+        mem_src = SG_HEAP_PAGE;
+        p = sg_malloc(sfp, SG_SCATTER_SZ, &ret_sz, &mem_src);
+        if (! p)
+            return -ENOMEM;
+    }
+/* Want some local declarations, so start new block ... */
+    {   /* lets try and build a scatter gather list */
+        struct scatterlist * sclp;
+	int k, rem_sz, num;
+	int mx_sc_elems;
+        int sg_tablesize = sfp->parentdp->sg_tablesize;
+        int first = 1;
+	char * mem_src_arr;
 
-	/* N.B. ret_sz carried into this block ... */
+        /* N.B. ret_sz and mem_src carried into this block ... */
 	mx_sc_elems = sg_build_sgat(schp, sfp, sg_tablesize);
 	if (mx_sc_elems < 0)
-		return mx_sc_elems;	/* most likely -ENOMEM */
+	    return mx_sc_elems; /* most likely -ENOMEM */
+	mem_src_arr = schp->buffer +
+		      (mx_sc_elems * sizeof(struct scatterlist));
 
-	num = scatter_elem_sz;
-	if (unlikely(num != scatter_elem_sz_prev)) {
-		if (num < PAGE_SIZE) {
-			scatter_elem_sz = PAGE_SIZE;
-			scatter_elem_sz_prev = PAGE_SIZE;
-		} else
-			scatter_elem_sz_prev = num;
-	}
-	for (k = 0, sg = schp->buffer, rem_sz = blk_size;
+	for (k = 0, sclp = schp->buffer, rem_sz = blk_size;
 	     (rem_sz > 0) && (k < mx_sc_elems);
-	     ++k, rem_sz -= ret_sz, ++sg) {
-		
-		num = (rem_sz > scatter_elem_sz_prev) ?
-		      scatter_elem_sz_prev : rem_sz;
-		p = sg_page_malloc(num, sfp->low_dma, &ret_sz);
-		if (!p)
-			return -ENOMEM;
-
-		if (num == scatter_elem_sz_prev) {
-			if (unlikely(ret_sz > scatter_elem_sz_prev)) {
-				scatter_elem_sz = ret_sz;
-				scatter_elem_sz_prev = ret_sz;
-			}
-		}
-		sg->page = p;
-		sg->length = ret_sz;
-
-		SCSI_LOG_TIMEOUT(5, printk("sg_build_build: k=%d, a=0x%p, len=%d\n",
-				  k, p, ret_sz));
-	}		/* end of for loop */
-
-	schp->k_use_sg = k;
-	SCSI_LOG_TIMEOUT(5, printk("sg_build_indirect: k_use_sg=%d, rem_sz=%d\n", k, rem_sz));
-
-	schp->bufflen = blk_size;
-	if (rem_sz > 0)	/* must have failed */
-		return -ENOMEM;
-
-	return 0;
-}
-
-static int
-sg_write_xfer(Sg_request * srp)
-{
-	sg_io_hdr_t *hp = &srp->header;
-	Sg_scatter_hold *schp = &srp->data;
-	struct scatterlist *sg = schp->buffer;
-	int num_xfer = 0;
-	int j, k, onum, usglen, ksglen, res;
-	int iovec_count = (int) hp->iovec_count;
-	int dxfer_dir = hp->dxfer_direction;
-	unsigned char *p;
-	unsigned char __user *up;
-	int new_interface = ('\0' == hp->interface_id) ? 0 : 1;
-
-	if ((SG_DXFER_UNKNOWN == dxfer_dir) || (SG_DXFER_TO_DEV == dxfer_dir) ||
-	    (SG_DXFER_TO_FROM_DEV == dxfer_dir)) {
-		num_xfer = (int) (new_interface ? hp->dxfer_len : hp->flags);
-		if (schp->bufflen < num_xfer)
-			num_xfer = schp->bufflen;
-	}
-	if ((num_xfer <= 0) || (schp->dio_in_use) ||
-	    (new_interface
-	     && ((SG_FLAG_NO_DXFER | SG_FLAG_MMAP_IO) & hp->flags)))
-		return 0;
-
-	SCSI_LOG_TIMEOUT(4, printk("sg_write_xfer: num_xfer=%d, iovec_count=%d, k_use_sg=%d\n",
-			  num_xfer, iovec_count, schp->k_use_sg));
-	if (iovec_count) {
-		onum = iovec_count;
-		if (!access_ok(VERIFY_READ, hp->dxferp, SZ_SG_IOVEC * onum))
-			return -EFAULT;
-	} else
-		onum = 1;
-
-	ksglen = sg->length;
-	p = page_address(sg->page);
-	for (j = 0, k = 0; j < onum; ++j) {
-		res = sg_u_iovec(hp, iovec_count, j, 1, &usglen, &up);
-		if (res)
-			return res;
-
-		for (; p; ++sg, ksglen = sg->length,
-		     p = page_address(sg->page)) {
-			if (usglen <= 0)
-				break;
-			if (ksglen > usglen) {
-				if (usglen >= num_xfer) {
-					if (__copy_from_user(p, up, num_xfer))
-						return -EFAULT;
-					return 0;
-				}
-				if (__copy_from_user(p, up, usglen))
-					return -EFAULT;
-				p += usglen;
-				ksglen -= usglen;
-				break;
-			} else {
-				if (ksglen >= num_xfer) {
-					if (__copy_from_user(p, up, num_xfer))
-						return -EFAULT;
-					return 0;
-				}
-				if (__copy_from_user(p, up, ksglen))
-					return -EFAULT;
-				up += ksglen;
-				usglen -= ksglen;
-			}
-			++k;
-			if (k >= schp->k_use_sg)
-				return 0;
-		}
-	}
-
-	return 0;
-}
-
-static int
-sg_u_iovec(sg_io_hdr_t * hp, int sg_num, int ind,
-	   int wr_xf, int *countp, unsigned char __user **up)
-{
-	int num_xfer = (int) hp->dxfer_len;
-	unsigned char __user *p = hp->dxferp;
-	int count;
-
-	if (0 == sg_num) {
-		if (wr_xf && ('\0' == hp->interface_id))
-			count = (int) hp->flags;	/* holds "old" input_size */
-		else
-			count = num_xfer;
-	} else {
-		sg_iovec_t iovec;
-		if (__copy_from_user(&iovec, p + ind*SZ_SG_IOVEC, SZ_SG_IOVEC))
-			return -EFAULT;
-		p = iovec.iov_base;
-		count = (int) iovec.iov_len;
-	}
-	if (!access_ok(wr_xf ? VERIFY_READ : VERIFY_WRITE, p, count))
-		return -EFAULT;
-	if (up)
-		*up = p;
-	if (countp)
-		*countp = count;
-	return 0;
-}
-
-static void
-sg_remove_scat(Sg_scatter_hold * schp)
-{
-	SCSI_LOG_TIMEOUT(4, printk("sg_remove_scat: k_use_sg=%d\n", schp->k_use_sg));
-	if (schp->buffer && (schp->sglist_len > 0)) {
-		struct scatterlist *sg = schp->buffer;
-
-		if (schp->dio_in_use) {
-#ifdef SG_ALLOW_DIO_CODE
-			st_unmap_user_pages(sg, schp->k_use_sg, TRUE);
+             ++k, rem_sz -= ret_sz, ++sclp) {
+	    if (first)
+                first = 0;
+            else {
+                num = (rem_sz > SG_SCATTER_SZ) ? SG_SCATTER_SZ : rem_sz;
+                mem_src = SG_HEAP_PAGE;
+                p = sg_malloc(sfp, num, &ret_sz, &mem_src);
+                if (! p)
+                    break;
+            }
+            sclp->address = p;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,4,13)
+	    sclp->page = NULL;
 #endif
-		} else {
-			int k;
+            sclp->length = ret_sz;
+	    mem_src_arr[k] = mem_src;
 
-			for (k = 0; (k < schp->k_use_sg) && sg->page;
-			     ++k, ++sg) {
-				SCSI_LOG_TIMEOUT(5, printk(
-				    "sg_remove_scat: k=%d, a=0x%p, len=%d\n",
-				    k, sg->page, sg->length));
-				sg_page_free(sg->page, sg->length);
-			}
-		}
-		kfree(schp->buffer);
-	}
-	memset(schp, 0, sizeof (*schp));
+	    SCSI_LOG_TIMEOUT(5,
+		printk("sg_build_build: k=%d, a=0x%p, len=%d, ms=%d\n",
+                k, sclp->address, ret_sz, mem_src));
+        } /* end of for loop */
+	schp->k_use_sg = k;
+	SCSI_LOG_TIMEOUT(5,
+	    printk("sg_build_indi: k_use_sg=%d, rem_sz=%d\n", k, rem_sz));
+        schp->bufflen = blk_size;
+        if (rem_sz > 0)   /* must have failed */
+            return -ENOMEM;
+    }
+    return 0;
 }
 
-static int
-sg_read_xfer(Sg_request * srp)
+static int sg_write_xfer(Sg_request * srp)
 {
-	sg_io_hdr_t *hp = &srp->header;
-	Sg_scatter_hold *schp = &srp->data;
-	struct scatterlist *sg = schp->buffer;
-	int num_xfer = 0;
-	int j, k, onum, usglen, ksglen, res;
-	int iovec_count = (int) hp->iovec_count;
-	int dxfer_dir = hp->dxfer_direction;
-	unsigned char *p;
-	unsigned char __user *up;
-	int new_interface = ('\0' == hp->interface_id) ? 0 : 1;
+    sg_io_hdr_t * hp = &srp->header;
+    Sg_scatter_hold * schp = &srp->data;
+    int num_xfer = 0;
+    int j, k, onum, usglen, ksglen, res, ok;
+    int iovec_count = (int)hp->iovec_count;
+    int dxfer_dir = hp->dxfer_direction;
+    unsigned char * p;
+    unsigned char * up;
+    int new_interface = ('\0' == hp->interface_id) ? 0 : 1;
 
-	if ((SG_DXFER_UNKNOWN == dxfer_dir) || (SG_DXFER_FROM_DEV == dxfer_dir)
-	    || (SG_DXFER_TO_FROM_DEV == dxfer_dir)) {
-		num_xfer = hp->dxfer_len;
-		if (schp->bufflen < num_xfer)
-			num_xfer = schp->bufflen;
+    if ((SG_DXFER_UNKNOWN == dxfer_dir) || (SG_DXFER_TO_DEV == dxfer_dir) ||
+	(SG_DXFER_TO_FROM_DEV == dxfer_dir)) {
+	num_xfer = (int)(new_interface ?  hp->dxfer_len : hp->flags);
+	if (schp->bufflen < num_xfer)
+	    num_xfer = schp->bufflen;
+    }
+    if ((num_xfer <= 0) || 
+    	(new_interface && ((SG_FLAG_NO_DXFER | SG_FLAG_MMAP_IO) & hp->flags)))
+	return 0;
+
+    SCSI_LOG_TIMEOUT(4,
+	 printk("sg_write_xfer: num_xfer=%d, iovec_count=%d, k_use_sg=%d\n",
+		num_xfer, iovec_count, schp->k_use_sg));
+    if (iovec_count) {
+	onum = iovec_count;
+	if ((k = verify_area(VERIFY_READ, hp->dxferp,
+			     SZ_SG_IOVEC * onum)))
+	    return k;
+    }
+    else
+	onum = 1;
+
+    if (0 == schp->k_use_sg) {  /* kernel has single buffer */
+	if (SG_USER_MEM != schp->buffer_mem_src) { /* else nothing to do */
+
+	    for (j = 0, p = schp->buffer; j < onum; ++j) {
+		res = sg_u_iovec(hp, iovec_count, j, 1, &usglen, &up);
+		if (res) return res;
+		usglen = (num_xfer > usglen) ? usglen : num_xfer;
+		__copy_from_user(p, up, usglen);
+		p += usglen;
+		num_xfer -= usglen;
+		if (num_xfer <= 0)
+		    return 0;
+            }
 	}
-	if ((num_xfer <= 0) || (schp->dio_in_use) ||
-	    (new_interface
-	     && ((SG_FLAG_NO_DXFER | SG_FLAG_MMAP_IO) & hp->flags)))
-		return 0;
+    }
+    else {      /* kernel using scatter gather list */
+	struct scatterlist * sclp = (struct scatterlist *)schp->buffer;
+	char * mem_src_arr = sg_get_sgat_msa(schp);
+	ksglen = (int)sclp->length;
+	p = sclp->address;
 
-	SCSI_LOG_TIMEOUT(4, printk("sg_read_xfer: num_xfer=%d, iovec_count=%d, k_use_sg=%d\n",
-			  num_xfer, iovec_count, schp->k_use_sg));
-	if (iovec_count) {
-		onum = iovec_count;
-		if (!access_ok(VERIFY_READ, hp->dxferp, SZ_SG_IOVEC * onum))
-			return -EFAULT;
-	} else
-		onum = 1;
-
-	p = page_address(sg->page);
-	ksglen = sg->length;
 	for (j = 0, k = 0; j < onum; ++j) {
+	    res = sg_u_iovec(hp, iovec_count, j, 1, &usglen, &up);
+	    if (res) return res;
+
+	    for (; (k < schp->k_use_sg) && p;
+		 ++k, ++sclp, ksglen = (int)sclp->length, p = sclp->address) {
+		ok = (SG_USER_MEM != mem_src_arr[k]);
+		if (usglen <= 0)
+		    break;
+		if (ksglen > usglen) {
+		    if (usglen >= num_xfer) {
+			if (ok) __copy_from_user(p, up, num_xfer);
+			return 0;
+		    }
+		    if (ok) __copy_from_user(p, up, usglen);
+		    p += usglen;
+		    ksglen -= usglen;
+                    break;
+		}
+		else {
+		    if (ksglen >= num_xfer) {
+			if (ok) __copy_from_user(p, up, num_xfer);
+			return 0;
+		    }
+		    if (ok) __copy_from_user(p, up, ksglen);
+		    up += ksglen;
+		    usglen -= ksglen;
+		}
+            }
+        }
+    }
+    return 0;
+}
+
+static int sg_u_iovec(sg_io_hdr_t * hp, int sg_num, int ind,
+		      int wr_xf, int * countp, unsigned char ** up)
+{
+    int num_xfer = (int)hp->dxfer_len;
+    unsigned char * p;
+    int count, k;
+    sg_iovec_t u_iovec;
+
+    if (0 == sg_num) {
+	p = (unsigned char *)hp->dxferp;
+	if (wr_xf && ('\0' == hp->interface_id))
+	    count = (int)hp->flags; /* holds "old" input_size */
+	else
+	    count = num_xfer;
+    }
+    else {
+	__copy_from_user(&u_iovec,
+			 (unsigned char *)hp->dxferp + (ind * SZ_SG_IOVEC),
+			 SZ_SG_IOVEC);
+	p = (unsigned char *)u_iovec.iov_base;
+	count = (int)u_iovec.iov_len;
+    }
+    if ((k = verify_area(wr_xf ? VERIFY_READ : VERIFY_WRITE, p, count)))
+	return k;
+    if (up) *up = p;
+    if (countp) *countp = count;
+    return 0;
+}
+
+static char * sg_get_sgat_msa(Sg_scatter_hold * schp)
+{
+    int elem_sz = sizeof(struct scatterlist) + sizeof(char);
+    int mx_sc_elems = schp->sglist_len / elem_sz;
+    return schp->buffer + (sizeof(struct scatterlist) * mx_sc_elems);
+}
+
+static void sg_remove_scat(Sg_scatter_hold * schp)
+{
+    SCSI_LOG_TIMEOUT(4, printk("sg_remove_scat: k_use_sg=%d\n",
+			       schp->k_use_sg));
+    if (schp->buffer && schp->sglist_len) {
+        int k, mem_src;
+        struct scatterlist * sclp = (struct scatterlist *)schp->buffer;
+	char * mem_src_arr = sg_get_sgat_msa(schp);
+
+	for (k = 0; (k < schp->k_use_sg) && sclp->address; ++k, ++sclp) {
+	    mem_src = mem_src_arr[k];
+	    SCSI_LOG_TIMEOUT(5,
+		printk("sg_remove_scat: k=%d, a=0x%p, len=%d, ms=%d\n",
+                       k, sclp->address, sclp->length, mem_src));
+            sg_free(sclp->address, sclp->length, mem_src);
+            sclp->address = NULL;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,4,13)
+	    sclp->page = NULL;
+#endif
+            sclp->length = 0;
+        }
+	sg_free(schp->buffer, schp->sglist_len, schp->buffer_mem_src);
+    }
+    else if (schp->buffer)
+	sg_free(schp->buffer, schp->b_malloc_len, schp->buffer_mem_src);
+    memset(schp, 0, sizeof(*schp));
+}
+
+static int sg_read_xfer(Sg_request * srp)
+{
+    sg_io_hdr_t * hp = &srp->header;
+    Sg_scatter_hold * schp = &srp->data;
+    int num_xfer = 0;
+    int j, k, onum, usglen, ksglen, res, ok;
+    int iovec_count = (int)hp->iovec_count;
+    int dxfer_dir = hp->dxfer_direction;
+    unsigned char * p;
+    unsigned char * up;
+    int new_interface = ('\0' == hp->interface_id) ? 0 : 1;
+
+    if ((SG_DXFER_UNKNOWN == dxfer_dir) || (SG_DXFER_FROM_DEV == dxfer_dir) ||
+	(SG_DXFER_TO_FROM_DEV == dxfer_dir)) {
+	num_xfer =  hp->dxfer_len;
+	if (schp->bufflen < num_xfer)
+	    num_xfer = schp->bufflen;
+    }
+    if ((num_xfer <= 0) || 
+    	(new_interface && ((SG_FLAG_NO_DXFER | SG_FLAG_MMAP_IO) & hp->flags)))
+	return 0;
+
+    SCSI_LOG_TIMEOUT(4,
+	 printk("sg_read_xfer: num_xfer=%d, iovec_count=%d, k_use_sg=%d\n",
+		num_xfer, iovec_count, schp->k_use_sg));
+    if (iovec_count) {
+	onum = iovec_count;
+	if ((k = verify_area(VERIFY_READ, hp->dxferp,
+			     SZ_SG_IOVEC * onum)))
+	    return k;
+    }
+    else
+	onum = 1;
+
+    if (0 == schp->k_use_sg) {  /* kernel has single buffer */
+	if (SG_USER_MEM != schp->buffer_mem_src) { /* else nothing to do */
+
+	    for (j = 0, p = schp->buffer; j < onum; ++j) {
 		res = sg_u_iovec(hp, iovec_count, j, 0, &usglen, &up);
-		if (res)
-			return res;
+		if (res) return res;
+		usglen = (num_xfer > usglen) ? usglen : num_xfer;
+		__copy_to_user(up, p, usglen);
+		p += usglen;
+		num_xfer -= usglen;
+		if (num_xfer <= 0)
+		    return 0;
+	    }
+	}
+    }
+    else {      /* kernel using scatter gather list */
+	struct scatterlist * sclp = (struct scatterlist *)schp->buffer;
+	char * mem_src_arr = sg_get_sgat_msa(schp);
+	ksglen = (int)sclp->length;
+	p = sclp->address;
 
-		for (; p; ++sg, ksglen = sg->length,
-		     p = page_address(sg->page)) {
-			if (usglen <= 0)
-				break;
-			if (ksglen > usglen) {
-				if (usglen >= num_xfer) {
-					if (__copy_to_user(up, p, num_xfer))
-						return -EFAULT;
-					return 0;
-				}
-				if (__copy_to_user(up, p, usglen))
-					return -EFAULT;
-				p += usglen;
-				ksglen -= usglen;
-				break;
-			} else {
-				if (ksglen >= num_xfer) {
-					if (__copy_to_user(up, p, num_xfer))
-						return -EFAULT;
-					return 0;
-				}
-				if (__copy_to_user(up, p, ksglen))
-					return -EFAULT;
-				up += ksglen;
-				usglen -= ksglen;
-			}
-			++k;
-			if (k >= schp->k_use_sg)
-				return 0;
+	for (j = 0, k = 0; j < onum; ++j) {
+	    res = sg_u_iovec(hp, iovec_count, j, 0, &usglen, &up);
+	    if (res) return res;
+
+	    for (; (k < schp->k_use_sg) && p;
+		 ++k, ++sclp, ksglen = (int)sclp->length, p = sclp->address) {
+		ok = (SG_USER_MEM != mem_src_arr[k]);
+		if (usglen <= 0)
+		    break;
+		if (ksglen > usglen) {
+		    if (usglen >= num_xfer) {
+			if (ok) __copy_to_user(up, p, num_xfer);
+			return 0;
+		    }
+		    if (ok) __copy_to_user(up, p, usglen);
+		    p += usglen;
+		    ksglen -= usglen;
+		    break;
 		}
-	}
-
-	return 0;
-}
-
-static int
-sg_read_oxfer(Sg_request * srp, char __user *outp, int num_read_xfer)
-{
-	Sg_scatter_hold *schp = &srp->data;
-	struct scatterlist *sg = schp->buffer;
-	int k, num;
-
-	SCSI_LOG_TIMEOUT(4, printk("sg_read_oxfer: num_read_xfer=%d\n",
-				   num_read_xfer));
-	if ((!outp) || (num_read_xfer <= 0))
-		return 0;
-
-	for (k = 0; (k < schp->k_use_sg) && sg->page; ++k, ++sg) {
-		num = sg->length;
-		if (num > num_read_xfer) {
-			if (__copy_to_user(outp, page_address(sg->page),
-					   num_read_xfer))
-				return -EFAULT;
-			break;
-		} else {
-			if (__copy_to_user(outp, page_address(sg->page),
-					   num))
-				return -EFAULT;
-			num_read_xfer -= num;
-			if (num_read_xfer <= 0)
-				break;
-			outp += num;
+		else {
+		    if (ksglen >= num_xfer) {
+			if (ok) __copy_to_user(up, p, num_xfer);
+			return 0;
+		    }
+		    if (ok) __copy_to_user(up, p, ksglen);
+		    up += ksglen;
+		    usglen -= ksglen;
 		}
+	    }
 	}
-
-	return 0;
+    }
+    return 0;
 }
 
-static void
-sg_build_reserve(Sg_fd * sfp, int req_size)
+static void sg_read_oxfer(Sg_request * srp, char * outp, int num_read_xfer)
 {
-	Sg_scatter_hold *schp = &sfp->reserve;
+    Sg_scatter_hold * schp = &srp->data;
 
-	SCSI_LOG_TIMEOUT(4, printk("sg_build_reserve: req_size=%d\n", req_size));
-	do {
-		if (req_size < PAGE_SIZE)
-			req_size = PAGE_SIZE;
-		if (0 == sg_build_indirect(schp, sfp, req_size))
-			return;
-		else
-			sg_remove_scat(schp);
-		req_size >>= 1;	/* divide by 2 */
-	} while (req_size > (PAGE_SIZE / 2));
+    SCSI_LOG_TIMEOUT(4, printk("sg_read_oxfer: num_read_xfer=%d\n",
+			       num_read_xfer));
+    if ((! outp) || (num_read_xfer <= 0))
+        return;
+    if(schp->k_use_sg > 0) {
+        int k, num;
+        struct scatterlist * sclp = (struct scatterlist *)schp->buffer;
+
+	for (k = 0; (k < schp->k_use_sg) && sclp->address; ++k, ++sclp) {
+            num = (int)sclp->length;
+            if (num > num_read_xfer) {
+                __copy_to_user(outp, sclp->address, num_read_xfer);
+                break;
+            }
+            else {
+                __copy_to_user(outp, sclp->address, num);
+                num_read_xfer -= num;
+                if (num_read_xfer <= 0)
+                    break;
+                outp += num;
+            }
+        }
+    }
+    else
+        __copy_to_user(outp, schp->buffer, num_read_xfer);
 }
 
-static void
-sg_link_reserve(Sg_fd * sfp, Sg_request * srp, int size)
+static void sg_build_reserve(Sg_fd * sfp, int req_size)
 {
-	Sg_scatter_hold *req_schp = &srp->data;
-	Sg_scatter_hold *rsv_schp = &sfp->reserve;
-	struct scatterlist *sg = rsv_schp->buffer;
-	int k, num, rem;
+    Sg_scatter_hold * schp = &sfp->reserve;
 
-	srp->res_used = 1;
-	SCSI_LOG_TIMEOUT(4, printk("sg_link_reserve: size=%d\n", size));
-	rem = size;
+    SCSI_LOG_TIMEOUT(4, printk("sg_build_reserve: req_size=%d\n", req_size));
+    do {
+        if (req_size < PAGE_SIZE)
+            req_size = PAGE_SIZE;
+	if (0 == sg_build_indi(schp, sfp, req_size))
+            return;
+        else
+            sg_remove_scat(schp);
+        req_size >>= 1; /* divide by 2 */
+    } while (req_size >  (PAGE_SIZE / 2));
+}
 
-	for (k = 0; k < rsv_schp->k_use_sg; ++k, ++sg) {
-		num = sg->length;
-		if (rem <= num) {
-			sfp->save_scat_len = num;
-			sg->length = rem;
-			req_schp->k_use_sg = k + 1;
-			req_schp->sglist_len = rsv_schp->sglist_len;
-			req_schp->buffer = rsv_schp->buffer;
+static void sg_link_reserve(Sg_fd * sfp, Sg_request * srp, int size)
+{
+    Sg_scatter_hold * req_schp = &srp->data;
+    Sg_scatter_hold * rsv_schp = &sfp->reserve;
 
-			req_schp->bufflen = size;
-			req_schp->b_malloc_len = rsv_schp->b_malloc_len;
-			break;
-		} else
-			rem -= num;
-	}
+    srp->res_used = 1;
+    SCSI_LOG_TIMEOUT(4, printk("sg_link_reserve: size=%d\n", size));
+    size = (size + 1) & (~1);    /* round to even for aha1542 */
+    if (rsv_schp->k_use_sg > 0) {
+        int k, num;
+        int rem = size;
+        struct scatterlist * sclp = (struct scatterlist *)rsv_schp->buffer;
 
+	for (k = 0; k < rsv_schp->k_use_sg; ++k, ++sclp) {
+            num = (int)sclp->length;
+            if (rem <= num) {
+		if (0 == k) {
+		    req_schp->k_use_sg = 0;
+		    req_schp->buffer = sclp->address;
+		}
+		else {
+    		    sfp->save_scat_len = num;
+    		    sclp->length = (unsigned)rem;
+    		    req_schp->k_use_sg = k + 1;
+    		    req_schp->sglist_len = rsv_schp->sglist_len;
+    		    req_schp->buffer = rsv_schp->buffer;
+		}
+		req_schp->bufflen = size;
+		req_schp->buffer_mem_src = rsv_schp->buffer_mem_src;
+		req_schp->b_malloc_len = rsv_schp->b_malloc_len;
+		break;
+            }
+            else
+                rem -= num;
+        }
 	if (k >= rsv_schp->k_use_sg)
-		SCSI_LOG_TIMEOUT(1, printk("sg_link_reserve: BAD size\n"));
-}
-
-static void
-sg_unlink_reserve(Sg_fd * sfp, Sg_request * srp)
-{
-	Sg_scatter_hold *req_schp = &srp->data;
-	Sg_scatter_hold *rsv_schp = &sfp->reserve;
-
-	SCSI_LOG_TIMEOUT(4, printk("sg_unlink_reserve: req->k_use_sg=%d\n",
-				   (int) req_schp->k_use_sg));
-	if ((rsv_schp->k_use_sg > 0) && (req_schp->k_use_sg > 0)) {
-		struct scatterlist *sg = rsv_schp->buffer;
-
-		if (sfp->save_scat_len > 0)
-			(sg + (req_schp->k_use_sg - 1))->length =
-			    (unsigned) sfp->save_scat_len;
-		else
-			SCSI_LOG_TIMEOUT(1, printk ("sg_unlink_reserve: BAD save_scat_len\n"));
-	}
+	    SCSI_LOG_TIMEOUT(1, printk("sg_link_reserve: BAD size\n"));
+    }
+    else {
 	req_schp->k_use_sg = 0;
-	req_schp->bufflen = 0;
-	req_schp->buffer = NULL;
-	req_schp->sglist_len = 0;
-	sfp->save_scat_len = 0;
-	srp->res_used = 0;
+        req_schp->bufflen = size;
+        req_schp->buffer = rsv_schp->buffer;
+	req_schp->buffer_mem_src = rsv_schp->buffer_mem_src;
+        req_schp->b_malloc_len = rsv_schp->b_malloc_len;
+    }
 }
 
-static Sg_request *
-sg_get_rq_mark(Sg_fd * sfp, int pack_id)
+static void sg_unlink_reserve(Sg_fd * sfp, Sg_request * srp)
 {
-	Sg_request *resp;
-	unsigned long iflags;
+    Sg_scatter_hold * req_schp = &srp->data;
+    Sg_scatter_hold * rsv_schp = &sfp->reserve;
 
-	write_lock_irqsave(&sfp->rq_list_lock, iflags);
-	for (resp = sfp->headrp; resp; resp = resp->nextrp) {
-		/* look for requests that are ready + not SG_IO owned */
-		if ((1 == resp->done) && (!resp->sg_io_owned) &&
-		    ((-1 == pack_id) || (resp->header.pack_id == pack_id))) {
-			resp->done = 2;	/* guard against other readers */
-			break;
-		}
+    SCSI_LOG_TIMEOUT(4, printk("sg_unlink_reserve: req->k_use_sg=%d\n",
+			       (int)req_schp->k_use_sg));
+    if ((rsv_schp->k_use_sg > 0) && (req_schp->k_use_sg > 0)) {
+        struct scatterlist * sclp = (struct scatterlist *)rsv_schp->buffer;
+
+	if (sfp->save_scat_len > 0)
+	    (sclp + (req_schp->k_use_sg - 1))->length =
+                                        (unsigned)sfp->save_scat_len;
+        else
+            SCSI_LOG_TIMEOUT(1, printk(
+			"sg_unlink_reserve: BAD save_scat_len\n"));
+    }
+    req_schp->k_use_sg = 0;
+    req_schp->bufflen = 0;
+    req_schp->buffer = NULL;
+    req_schp->sglist_len = 0;
+    sfp->save_scat_len = 0;
+    srp->res_used = 0;
+}
+
+static Sg_request * sg_get_rq_mark(Sg_fd * sfp, int pack_id)
+{
+    Sg_request * resp;
+    unsigned long iflags;
+
+    write_lock_irqsave(&sfp->rq_list_lock, iflags);
+    for (resp = sfp->headrp; resp; resp = resp->nextrp) { 
+	/* look for requests that are ready + not SG_IO owned */
+	if ((1 == resp->done) && (! resp->sg_io_owned) &&
+            ((-1 == pack_id) || (resp->header.pack_id == pack_id))) {
+	    resp->done = 2;   /* guard against other readers */
+            break;
 	}
-	write_unlock_irqrestore(&sfp->rq_list_lock, iflags);
-	return resp;
+    }
+    write_unlock_irqrestore(&sfp->rq_list_lock, iflags);
+    return resp;
 }
 
-#ifdef CONFIG_SCSI_PROC_FS
-static Sg_request *
-sg_get_nth_request(Sg_fd * sfp, int nth)
+#ifdef CONFIG_PROC_FS
+static Sg_request * sg_get_nth_request(Sg_fd * sfp, int nth)
 {
-	Sg_request *resp;
-	unsigned long iflags;
-	int k;
+    Sg_request * resp;
+    unsigned long iflags;
+    int k;
 
-	read_lock_irqsave(&sfp->rq_list_lock, iflags);
-	for (k = 0, resp = sfp->headrp; resp && (k < nth);
-	     ++k, resp = resp->nextrp) ;
-	read_unlock_irqrestore(&sfp->rq_list_lock, iflags);
-	return resp;
+    read_lock_irqsave(&sfp->rq_list_lock, iflags);
+    for (k = 0, resp = sfp->headrp; resp && (k < nth); 
+	 ++k, resp = resp->nextrp)
+	;
+    read_unlock_irqrestore(&sfp->rq_list_lock, iflags);
+    return resp;
 }
 #endif
 
 /* always adds to end of list */
-static Sg_request *
-sg_add_request(Sg_fd * sfp)
+static Sg_request * sg_add_request(Sg_fd * sfp)
 {
-	int k;
-	unsigned long iflags;
-	Sg_request *resp;
-	Sg_request *rp = sfp->req_arr;
+    int k;
+    unsigned long iflags;
+    Sg_request * resp;
+    Sg_request * rp =  sfp->req_arr;
 
-	write_lock_irqsave(&sfp->rq_list_lock, iflags);
-	resp = sfp->headrp;
-	if (!resp) {
-		memset(rp, 0, sizeof (Sg_request));
+    write_lock_irqsave(&sfp->rq_list_lock, iflags);
+    resp = sfp->headrp;
+    if (! resp) {
+	memset(rp, 0, sizeof(Sg_request));
+	rp->parentfp = sfp;
+	resp = rp;
+	sfp->headrp = resp;
+    }
+    else {
+        if (0 == sfp->cmd_q)
+            resp = NULL;   /* command queuing disallowed */
+        else {
+            for (k = 0; k < SG_MAX_QUEUE; ++k, ++rp) {
+                if (! rp->parentfp)
+                    break;
+            }
+            if (k < SG_MAX_QUEUE) {
+		memset(rp, 0, sizeof(Sg_request));
 		rp->parentfp = sfp;
+		while (resp->nextrp) 
+		    resp = resp->nextrp;
+		resp->nextrp = rp;
 		resp = rp;
-		sfp->headrp = resp;
-	} else {
-		if (0 == sfp->cmd_q)
-			resp = NULL;	/* command queuing disallowed */
-		else {
-			for (k = 0; k < SG_MAX_QUEUE; ++k, ++rp) {
-				if (!rp->parentfp)
-					break;
-			}
-			if (k < SG_MAX_QUEUE) {
-				memset(rp, 0, sizeof (Sg_request));
-				rp->parentfp = sfp;
-				while (resp->nextrp)
-					resp = resp->nextrp;
-				resp->nextrp = rp;
-				resp = rp;
-			} else
-				resp = NULL;
-		}
-	}
-	if (resp) {
-		resp->nextrp = NULL;
-		resp->header.duration = jiffies_to_msecs(jiffies);
-	}
-	write_unlock_irqrestore(&sfp->rq_list_lock, iflags);
-	return resp;
+            }
+            else
+                resp = NULL;
+        }
+    }
+    if (resp) {
+        resp->nextrp = NULL;
+	resp->header.duration = jiffies;
+        resp->my_cmdp = NULL;
+	resp->data.kiobp = NULL;
+    }
+    write_unlock_irqrestore(&sfp->rq_list_lock, iflags);
+    return resp;
 }
 
 /* Return of 1 for found; 0 for not found */
-static int
-sg_remove_request(Sg_fd * sfp, Sg_request * srp)
+static int sg_remove_request(Sg_fd * sfp, Sg_request * srp)
 {
-	Sg_request *prev_rp;
-	Sg_request *rp;
-	unsigned long iflags;
-	int res = 0;
+    Sg_request * prev_rp;
+    Sg_request * rp;
+    unsigned long iflags;
+    int res = 0;
 
-	if ((!sfp) || (!srp) || (!sfp->headrp))
-		return res;
-	write_lock_irqsave(&sfp->rq_list_lock, iflags);
-	prev_rp = sfp->headrp;
-	if (srp == prev_rp) {
-		sfp->headrp = prev_rp->nextrp;
-		prev_rp->parentfp = NULL;
+    if ((! sfp) || (! srp) || (! sfp->headrp))
+        return res;
+    write_lock_irqsave(&sfp->rq_list_lock, iflags);
+    prev_rp = sfp->headrp;
+    if (srp == prev_rp) {
+        sfp->headrp = prev_rp->nextrp;
+        prev_rp->parentfp = NULL;
+        res = 1;
+    }
+    else {
+	while ((rp = prev_rp->nextrp)) {
+	    if (srp == rp) {
+		prev_rp->nextrp = rp->nextrp;
+		rp->parentfp = NULL;
 		res = 1;
-	} else {
-		while ((rp = prev_rp->nextrp)) {
-			if (srp == rp) {
-				prev_rp->nextrp = rp->nextrp;
-				rp->parentfp = NULL;
-				res = 1;
-				break;
-			}
-			prev_rp = rp;
-		}
+		break;
+	    }
+	    prev_rp = rp;
 	}
-	write_unlock_irqrestore(&sfp->rq_list_lock, iflags);
-	return res;
+    }
+    write_unlock_irqrestore(&sfp->rq_list_lock, iflags);
+    return res;
 }
 
-#ifdef CONFIG_SCSI_PROC_FS
-static Sg_fd *
-sg_get_nth_sfp(Sg_device * sdp, int nth)
+#ifdef CONFIG_PROC_FS
+static Sg_fd * sg_get_nth_sfp(Sg_device * sdp, int nth)
 {
-	Sg_fd *resp;
-	unsigned long iflags;
-	int k;
+    Sg_fd * resp;
+    unsigned long iflags;
+    int k;
 
-	read_lock_irqsave(&sg_dev_arr_lock, iflags);
-	for (k = 0, resp = sdp->headfp; resp && (k < nth);
-	     ++k, resp = resp->nextfp) ;
-	read_unlock_irqrestore(&sg_dev_arr_lock, iflags);
-	return resp;
+    read_lock_irqsave(&sg_dev_arr_lock, iflags);
+    for (k = 0, resp = sdp->headfp; resp && (k < nth); 
+	 ++k, resp = resp->nextfp)
+	;
+    read_unlock_irqrestore(&sg_dev_arr_lock, iflags);
+    return resp;
 }
 #endif
 
-static Sg_fd *
-sg_add_sfp(Sg_device * sdp, int dev)
+static Sg_fd * sg_add_sfp(Sg_device * sdp, int dev)
 {
-	Sg_fd *sfp;
-	unsigned long iflags;
+    Sg_fd * sfp;
+    unsigned long iflags;
 
-	sfp = kzalloc(sizeof(*sfp), GFP_ATOMIC | __GFP_NOWARN);
-	if (!sfp)
-		return NULL;
+    sfp = (Sg_fd *)sg_low_malloc(sizeof(Sg_fd), 0, SG_HEAP_KMAL, 0);
+    if (! sfp)
+        return NULL;
+    memset(sfp, 0, sizeof(Sg_fd));
+    sfp->fd_mem_src = SG_HEAP_KMAL;
+    init_waitqueue_head(&sfp->read_wait);
+    sfp->rq_list_lock = RW_LOCK_UNLOCKED;
 
-	init_waitqueue_head(&sfp->read_wait);
-	rwlock_init(&sfp->rq_list_lock);
-
-	sfp->timeout = SG_DEFAULT_TIMEOUT;
-	sfp->timeout_user = SG_DEFAULT_TIMEOUT_USER;
-	sfp->force_packid = SG_DEF_FORCE_PACK_ID;
-	sfp->low_dma = (SG_DEF_FORCE_LOW_DMA == 0) ?
-	    sdp->device->host->unchecked_isa_dma : 1;
-	sfp->cmd_q = SG_DEF_COMMAND_Q;
-	sfp->keep_orphan = SG_DEF_KEEP_ORPHAN;
-	sfp->parentdp = sdp;
-	write_lock_irqsave(&sg_dev_arr_lock, iflags);
-	if (!sdp->headfp)
-		sdp->headfp = sfp;
-	else {			/* add to tail of existing list */
-		Sg_fd *pfp = sdp->headfp;
-		while (pfp->nextfp)
-			pfp = pfp->nextfp;
-		pfp->nextfp = sfp;
-	}
-	write_unlock_irqrestore(&sg_dev_arr_lock, iflags);
-	SCSI_LOG_TIMEOUT(3, printk("sg_add_sfp: sfp=0x%p\n", sfp));
-	if (unlikely(sg_big_buff != def_reserved_size))
-		sg_big_buff = def_reserved_size;
-
-	sg_build_reserve(sfp, sg_big_buff);
-	SCSI_LOG_TIMEOUT(3, printk("sg_add_sfp:   bufflen=%d, k_use_sg=%d\n",
+    sfp->timeout = SG_DEFAULT_TIMEOUT;
+    sfp->force_packid = SG_DEF_FORCE_PACK_ID;
+    sfp->low_dma = (SG_DEF_FORCE_LOW_DMA == 0) ?
+                   sdp->device->host->unchecked_isa_dma : 1;
+    sfp->cmd_q = SG_DEF_COMMAND_Q;
+    sfp->keep_orphan = SG_DEF_KEEP_ORPHAN;
+    sfp->parentdp = sdp;
+    write_lock_irqsave(&sg_dev_arr_lock, iflags);
+    if (! sdp->headfp)
+        sdp->headfp = sfp;
+    else {    /* add to tail of existing list */
+	Sg_fd * pfp = sdp->headfp;
+	while (pfp->nextfp)
+	    pfp = pfp->nextfp;
+	pfp->nextfp = sfp;
+    }
+    write_unlock_irqrestore(&sg_dev_arr_lock, iflags);
+    SCSI_LOG_TIMEOUT(3, printk("sg_add_sfp: sfp=0x%p, m_s=%d\n",
+			       sfp, (int)sfp->fd_mem_src));
+    sg_build_reserve(sfp, sg_big_buff);
+    SCSI_LOG_TIMEOUT(3, printk("sg_add_sfp:   bufflen=%d, k_use_sg=%d\n",
 			   sfp->reserve.bufflen, sfp->reserve.k_use_sg));
-	return sfp;
+    return sfp;
 }
 
-static void
-__sg_remove_sfp(Sg_device * sdp, Sg_fd * sfp)
+static void __sg_remove_sfp(Sg_device * sdp, Sg_fd * sfp)
 {
-	Sg_fd *fp;
-	Sg_fd *prev_fp;
+    Sg_fd * fp;
+    Sg_fd * prev_fp;
 
-	prev_fp = sdp->headfp;
-	if (sfp == prev_fp)
-		sdp->headfp = prev_fp->nextfp;
-	else {
-		while ((fp = prev_fp->nextfp)) {
-			if (sfp == fp) {
-				prev_fp->nextfp = fp->nextfp;
-				break;
-			}
-			prev_fp = fp;
-		}
+    prev_fp =  sdp->headfp;
+    if (sfp == prev_fp)
+	sdp->headfp = prev_fp->nextfp;
+    else {
+	while ((fp = prev_fp->nextfp)) {
+	    if (sfp == fp) {
+		prev_fp->nextfp = fp->nextfp;
+		break;
+	    }
+	    prev_fp = fp;
 	}
-	if (sfp->reserve.bufflen > 0) {
-		SCSI_LOG_TIMEOUT(6, 
-			printk("__sg_remove_sfp:    bufflen=%d, k_use_sg=%d\n",
-			(int) sfp->reserve.bufflen, (int) sfp->reserve.k_use_sg));
-		sg_remove_scat(&sfp->reserve);
-	}
-	sfp->parentdp = NULL;
-	SCSI_LOG_TIMEOUT(6, printk("__sg_remove_sfp:    sfp=0x%p\n", sfp));
-	kfree(sfp);
+    }
+    if (sfp->reserve.bufflen > 0) {
+    SCSI_LOG_TIMEOUT(6, printk("__sg_remove_sfp:    bufflen=%d, k_use_sg=%d\n",
+	     (int)sfp->reserve.bufflen, (int)sfp->reserve.k_use_sg));
+	if (sfp->mmap_called)
+	    sg_rb_correct4mmap(&sfp->reserve, 0); /* undo correction */
+	sg_remove_scat(&sfp->reserve);
+    }
+    sfp->parentdp = NULL;
+    SCSI_LOG_TIMEOUT(6, printk("__sg_remove_sfp:    sfp=0x%p\n", sfp));
+    sg_low_free((char *)sfp, sizeof(Sg_fd), sfp->fd_mem_src);
 }
 
 /* Returns 0 in normal case, 1 when detached and sdp object removed */
-static int
-sg_remove_sfp(Sg_device * sdp, Sg_fd * sfp)
+static int sg_remove_sfp(Sg_device * sdp, Sg_fd * sfp)
 {
-	Sg_request *srp;
-	Sg_request *tsrp;
-	int dirty = 0;
-	int res = 0;
+    Sg_request * srp;
+    Sg_request * tsrp;
+    int dirty = 0;
+    int res = 0;
 
-	for (srp = sfp->headrp; srp; srp = tsrp) {
-		tsrp = srp->nextrp;
-		if (sg_srp_done(srp, sfp))
-			sg_finish_rem_req(srp);
-		else
-			++dirty;
-	}
-	if (0 == dirty) {
-		unsigned long iflags;
-
-		write_lock_irqsave(&sg_dev_arr_lock, iflags);
-		__sg_remove_sfp(sdp, sfp);
-		if (sdp->detached && (NULL == sdp->headfp)) {
-			int k, maxd;
-
-			maxd = sg_dev_max;
-			for (k = 0; k < maxd; ++k) {
-				if (sdp == sg_dev_arr[k])
-					break;
-			}
-			if (k < maxd)
-				sg_dev_arr[k] = NULL;
-			kfree((char *) sdp);
-			res = 1;
-		}
-		write_unlock_irqrestore(&sg_dev_arr_lock, iflags);
-	} else {
-		/* MOD_INC's to inhibit unloading sg and associated adapter driver */
-		/* only bump the access_count if we actually succeeded in
-		 * throwing another counter on the host module */
-		scsi_device_get(sdp->device);	/* XXX: retval ignored? */	
-		sfp->closed = 1;	/* flag dirty state on this fd */
-		SCSI_LOG_TIMEOUT(1, printk("sg_remove_sfp: worrisome, %d writes pending\n",
-				  dirty));
-	}
-	return res;
-}
-
-static int
-sg_res_in_use(Sg_fd * sfp)
-{
-	const Sg_request *srp;
+    for (srp = sfp->headrp; srp; srp = tsrp) {
+	tsrp = srp->nextrp;
+	if (srp->done)
+	    sg_finish_rem_req(srp);
+	else
+	    ++dirty;
+    }
+    if (0 == dirty) {
 	unsigned long iflags;
 
-	read_lock_irqsave(&sfp->rq_list_lock, iflags);
-	for (srp = sfp->headrp; srp; srp = srp->nextrp)
-		if (srp->res_used)
-			break;
-	read_unlock_irqrestore(&sfp->rq_list_lock, iflags);
-	return srp ? 1 : 0;
-}
+	write_lock_irqsave(&sg_dev_arr_lock, iflags);
+	__sg_remove_sfp(sdp, sfp);
+	if (sdp->detached && (NULL == sdp->headfp)) {
+	    int k, maxd;
 
-/* The size fetched (value output via retSzp) set when non-NULL return */
-static struct page *
-sg_page_malloc(int rqSz, int lowDma, int *retSzp)
-{
-	struct page *resp = NULL;
-	gfp_t page_mask;
-	int order, a_size;
-	int resSz;
-
-	if ((rqSz <= 0) || (NULL == retSzp))
-		return resp;
-
-	if (lowDma)
-		page_mask = GFP_ATOMIC | GFP_DMA | __GFP_COMP | __GFP_NOWARN;
-	else
-		page_mask = GFP_ATOMIC | __GFP_COMP | __GFP_NOWARN;
-
-	for (order = 0, a_size = PAGE_SIZE; a_size < rqSz;
-	     order++, a_size <<= 1) ;
-	resSz = a_size;		/* rounded up if necessary */
-	resp = alloc_pages(page_mask, order);
-	while ((!resp) && order) {
-		--order;
-		a_size >>= 1;	/* divide by 2, until PAGE_SIZE */
-		resp =  alloc_pages(page_mask, order);	/* try half */
-		resSz = a_size;
+	    maxd = sg_template.dev_max;
+	    for (k = 0; k < maxd; ++k) {
+	    	if (sdp == sg_dev_arr[k])
+		    break;
+	    }
+	    if (k < maxd)
+		sg_dev_arr[k] = NULL;
+	    kfree((char *)sdp);
+	    res = 1;
 	}
-	if (resp) {
-		if (!capable(CAP_SYS_ADMIN) || !capable(CAP_SYS_RAWIO))
-			memset(page_address(resp), 0, resSz);
-		*retSzp = resSz;
-	}
-	return resp;
+	write_unlock_irqrestore(&sg_dev_arr_lock, iflags);
+    }
+    else {
+        sfp->closed = 1; /* flag dirty state on this fd */
+	sdp->device->access_count++;
+	/* MOD_INC's to inhibit unloading sg and associated adapter driver */
+	if (sg_template.module)
+	    __MOD_INC_USE_COUNT(sg_template.module);
+	if (sdp->device->host->hostt->module)
+	    __MOD_INC_USE_COUNT(sdp->device->host->hostt->module);
+        SCSI_LOG_TIMEOUT(1, printk(
+          "sg_remove_sfp: worrisome, %d writes pending\n", dirty));
+    }
+    return res;
 }
 
-static void
-sg_page_free(struct page *page, int size)
+static int sg_res_in_use(Sg_fd * sfp)
 {
-	int order, a_size;
+    const Sg_request * srp;
+    unsigned long iflags;
 
-	if (!page)
-		return;
-	for (order = 0, a_size = PAGE_SIZE; a_size < size;
-	     order++, a_size <<= 1) ;
-	__free_pages(page, order);
+    read_lock_irqsave(&sfp->rq_list_lock, iflags);
+    for (srp = sfp->headrp; srp; srp = srp->nextrp)
+        if (srp->res_used) break;
+    read_unlock_irqrestore(&sfp->rq_list_lock, iflags);
+    return srp ? 1 : 0;
 }
 
-#ifndef MAINTENANCE_IN_CMD
-#define MAINTENANCE_IN_CMD 0xa3
+/* If retSzp==NULL want exact size or fail */
+static char * sg_low_malloc(int rqSz, int lowDma, int mem_src, int * retSzp)
+{
+    char * resp = NULL;
+    int page_mask = lowDma ? (GFP_ATOMIC | GFP_DMA) : GFP_ATOMIC;
+
+    if (rqSz <= 0)
+        return resp;
+    if (SG_HEAP_KMAL == mem_src) {
+        resp = kmalloc(rqSz, page_mask);
+        if (resp && retSzp) *retSzp = rqSz;
+        return resp;
+    }
+    if (SG_HEAP_POOL == mem_src) {
+        int num_sect = rqSz / SG_SECTOR_SZ;
+
+        if (0 != (rqSz & SG_SECTOR_MSK)) {
+            if (! retSzp)
+                return resp;
+            ++num_sect;
+            rqSz = num_sect * SG_SECTOR_SZ;
+        }
+        while (num_sect > 0) {
+            if ((num_sect <= sg_pool_secs_avail) &&
+                (scsi_dma_free_sectors > (SG_LOW_POOL_THRESHHOLD + num_sect))) {
+                resp = scsi_malloc(rqSz);
+                if (resp) {
+                    if (retSzp) *retSzp = rqSz;
+                    sg_pool_secs_avail -= num_sect;
+                    return resp;
+                }
+            }
+            if (! retSzp)
+                return resp;
+            num_sect /= 2;      /* try half as many */
+            rqSz = num_sect * SG_SECTOR_SZ;
+        }
+    }
+    else if (SG_HEAP_PAGE == mem_src) {
+        int order, a_size;
+        int resSz = rqSz;
+
+        for (order = 0, a_size = PAGE_SIZE;
+             a_size < rqSz; order++, a_size <<= 1)
+            ;
+        resp = (char *)__get_free_pages(page_mask, order);
+        while ((! resp) && order && retSzp) {
+            --order;
+            a_size >>= 1;   /* divide by 2, until PAGE_SIZE */
+            resp = (char *)__get_free_pages(page_mask, order); /* try half */
+            resSz = a_size;
+        }
+        if (retSzp) *retSzp = resSz;
+    }
+    else
+        printk(KERN_ERR "sg_low_malloc: bad mem_src=%d, rqSz=%df\n", 
+	       mem_src, rqSz);
+    return resp;
+}
+
+static char * sg_malloc(const Sg_fd * sfp, int size, int * retSzp,
+                        int * mem_srcp)
+{
+    char * resp = NULL;
+
+    if (retSzp) *retSzp = size;
+    if (size <= 0)
+        ;
+    else {
+        int low_dma = sfp->low_dma;
+        int l_ms = -1;  /* invalid value */
+
+	switch (*mem_srcp)
+        {
+        case SG_HEAP_PAGE:
+            l_ms = (size < PAGE_SIZE) ? SG_HEAP_POOL : SG_HEAP_PAGE;
+            resp = sg_low_malloc(size, low_dma, l_ms, 0);
+            if (resp)
+                break;
+            resp = sg_low_malloc(size, low_dma, l_ms, &size);
+            if (! resp) {
+                l_ms = (SG_HEAP_POOL == l_ms) ? SG_HEAP_PAGE : SG_HEAP_POOL;
+                resp = sg_low_malloc(size, low_dma, l_ms, &size);
+                if (! resp) {
+                    l_ms = SG_HEAP_KMAL;
+                    resp = sg_low_malloc(size, low_dma, l_ms, &size);
+                }
+            }
+            if (resp && retSzp) *retSzp = size;
+            break;
+        case SG_HEAP_KMAL:
+            l_ms = SG_HEAP_KMAL; /* was SG_HEAP_PAGE */
+            resp = sg_low_malloc(size, low_dma, l_ms, 0);
+            if (resp)
+                break;
+            l_ms = SG_HEAP_POOL;
+            resp = sg_low_malloc(size, low_dma, l_ms, &size);
+            if (resp && retSzp) *retSzp = size;
+            break;
+        default:
+            SCSI_LOG_TIMEOUT(1, printk("sg_malloc: bad ms=%d\n", *mem_srcp));
+            break;
+        }
+        if (resp) *mem_srcp = l_ms;
+    }
+    SCSI_LOG_TIMEOUT(6, printk("sg_malloc: size=%d, ms=%d, ret=0x%p\n",
+                               size, *mem_srcp, resp));
+    return resp;
+}
+
+static inline int sg_alloc_kiovec(int nr, struct kiobuf **bufp, int *szp)
+{
+#if SG_NEW_KIOVEC
+    return alloc_kiovec_sz(nr, bufp, szp);
+#else
+    return alloc_kiovec(nr, bufp);
+#endif
+}
+
+static void sg_low_free(char * buff, int size, int mem_src)
+{
+    if (! buff) return;
+    switch (mem_src) {
+    case SG_HEAP_POOL:
+	{
+	    int num_sect = size / SG_SECTOR_SZ;
+
+	    scsi_free(buff, size);
+	    sg_pool_secs_avail += num_sect;
+	}
+	break;
+    case SG_HEAP_KMAL:
+	kfree(buff);    /* size not used */
+	break;
+    case SG_HEAP_PAGE:
+	{
+	    int order, a_size;
+	    for (order = 0, a_size = PAGE_SIZE;
+		 a_size < size; order++, a_size <<= 1)
+		;
+	    free_pages((unsigned long)buff, order);
+	}
+	break;
+    case SG_USER_MEM:
+	break; /* nothing to do */
+    default:
+	printk(KERN_ERR "sg_low_free: bad mem_src=%d, buff=0x%p, rqSz=%d\n",
+               mem_src, buff, size);
+	break;
+    }
+}
+
+static void sg_free(char * buff, int size, int mem_src)
+{
+    SCSI_LOG_TIMEOUT(6,
+        printk("sg_free: buff=0x%p, size=%d\n", buff, size));
+    if ((! buff) || (size <= 0))
+        ;
+    else
+        sg_low_free(buff, size, mem_src);
+}
+
+static inline void sg_free_kiovec(int nr, struct kiobuf **bufp, int *szp)
+{
+#if SG_NEW_KIOVEC
+    free_kiovec_sz(nr, bufp, szp);
+#else
+    free_kiovec(nr, bufp);
+#endif
+}
+
+static int sg_ms_to_jif(unsigned int msecs)
+{
+    if ((UINT_MAX / 2U) < msecs)
+	return INT_MAX;      /* special case, set largest possible */
+    else
+	return ((int)msecs < (INT_MAX / 1000)) ? (((int)msecs * HZ) / 1000)
+					       : (((int)msecs / 1000) * HZ);
+}
+
+static inline unsigned sg_jif_to_ms(int jifs)
+{
+    if (jifs <= 0)
+	return 0U;
+    else {
+	unsigned int j = (unsigned int)jifs;
+	return (j < (UINT_MAX / 1000)) ? ((j * 1000) / HZ) : ((j / HZ) * 1000);
+    }
+}
+
+static unsigned char allow_ops[] = {TEST_UNIT_READY, INQUIRY,
+READ_CAPACITY, READ_BUFFER, READ_6, READ_10, READ_12,
+MODE_SENSE, MODE_SENSE_10};
+
+static int sg_allow_access(unsigned char opcode, char dev_type)
+{
+    int k;
+
+    if (TYPE_SCANNER == dev_type) /* TYPE_ROM maybe burner */
+	return 1;
+    for (k = 0; k < sizeof(allow_ops); ++k) {
+	if (opcode == allow_ops[k])
+	    return 1;
+    }
+    return 0;
+}
+
+
+#ifdef CONFIG_PROC_FS
+static int sg_last_dev()
+{
+    int k;
+    unsigned long iflags;
+
+    read_lock_irqsave(&sg_dev_arr_lock, iflags);
+    for (k = sg_template.dev_max - 1; k >= 0; --k)
+	if (sg_dev_arr[k] && sg_dev_arr[k]->device) break;
+    read_unlock_irqrestore(&sg_dev_arr_lock, iflags);
+    return k + 1;   /* origin 1 */
+}
 #endif
 
-static unsigned char allow_ops[] = { TEST_UNIT_READY, REQUEST_SENSE,
-	INQUIRY, READ_CAPACITY, READ_BUFFER, READ_6, READ_10, READ_12,
-	READ_16, MODE_SENSE, MODE_SENSE_10, LOG_SENSE, REPORT_LUNS,
-	SERVICE_ACTION_IN, RECEIVE_DIAGNOSTIC, READ_LONG, MAINTENANCE_IN_CMD
-};
-
-static int
-sg_allow_access(unsigned char opcode, char dev_type)
+static Sg_device * sg_get_dev(int dev)
 {
-	int k;
+    Sg_device * sdp = NULL;
+    unsigned long iflags;
 
-	if (TYPE_SCANNER == dev_type)	/* TYPE_ROM maybe burner */
-		return 1;
-	for (k = 0; k < sizeof (allow_ops); ++k) {
-		if (opcode == allow_ops[k])
-			return 1;
-	}
-	return 0;
-}
-
-#ifdef CONFIG_SCSI_PROC_FS
-static int
-sg_last_dev(void)
-{
-	int k;
-	unsigned long iflags;
-
+    if (sg_dev_arr && (dev >= 0))
+    {
 	read_lock_irqsave(&sg_dev_arr_lock, iflags);
-	for (k = sg_dev_max - 1; k >= 0; --k)
-		if (sg_dev_arr[k] && sg_dev_arr[k]->device)
-			break;
+	if (dev < sg_template.dev_max)
+	    sdp = sg_dev_arr[dev];
 	read_unlock_irqrestore(&sg_dev_arr_lock, iflags);
-	return k + 1;		/* origin 1 */
+    }
+    return sdp;
 }
-#endif
 
-static Sg_device *
-sg_get_dev(int dev)
+#ifdef CONFIG_PROC_FS
+
+static struct proc_dir_entry * sg_proc_sgp = NULL;
+
+static char sg_proc_sg_dirname[] = "sg";
+static const char * sg_proc_leaf_names[] = {"allow_dio", "def_reserved_size",
+		"debug", "devices", "device_hdr", "device_strs",
+		"hosts", "host_hdr", "host_strs", "version"};
+
+static int sg_proc_adio_read(char * buffer, char ** start, off_t offset,
+			     int size, int * eof, void * data);
+static int sg_proc_adio_info(char * buffer, int * len, off_t * begin,
+			     off_t offset, int size);
+static int sg_proc_adio_write(struct file * filp, const char * buffer,
+			      unsigned long count, void * data);
+static int sg_proc_dressz_read(char * buffer, char ** start, off_t offset,
+			       int size, int * eof, void * data);
+static int sg_proc_dressz_info(char * buffer, int * len, off_t * begin,
+			       off_t offset, int size);
+static int sg_proc_dressz_write(struct file * filp, const char * buffer,
+				unsigned long count, void * data);
+static int sg_proc_debug_read(char * buffer, char ** start, off_t offset,
+			      int size, int * eof, void * data);
+static int sg_proc_debug_info(char * buffer, int * len, off_t * begin,
+			      off_t offset, int size);
+static int sg_proc_dev_read(char * buffer, char ** start, off_t offset,
+			    int size, int * eof, void * data);
+static int sg_proc_dev_info(char * buffer, int * len, off_t * begin,
+			    off_t offset, int size);
+static int sg_proc_devhdr_read(char * buffer, char ** start, off_t offset,
+			       int size, int * eof, void * data);
+static int sg_proc_devhdr_info(char * buffer, int * len, off_t * begin,
+			       off_t offset, int size);
+static int sg_proc_devstrs_read(char * buffer, char ** start, off_t offset,
+				int size, int * eof, void * data);
+static int sg_proc_devstrs_info(char * buffer, int * len, off_t * begin,
+				off_t offset, int size);
+static int sg_proc_host_read(char * buffer, char ** start, off_t offset,
+			     int size, int * eof, void * data);
+static int sg_proc_host_info(char * buffer, int * len, off_t * begin,
+			     off_t offset, int size);
+static int sg_proc_hosthdr_read(char * buffer, char ** start, off_t offset,
+				int size, int * eof, void * data);
+static int sg_proc_hosthdr_info(char * buffer, int * len, off_t * begin,
+				off_t offset, int size);
+static int sg_proc_hoststrs_read(char * buffer, char ** start, off_t offset,
+				 int size, int * eof, void * data);
+static int sg_proc_hoststrs_info(char * buffer, int * len, off_t * begin,
+				 off_t offset, int size);
+static int sg_proc_version_read(char * buffer, char ** start, off_t offset,
+				int size, int * eof, void * data);
+static int sg_proc_version_info(char * buffer, int * len, off_t * begin,
+				off_t offset, int size);
+static read_proc_t * sg_proc_leaf_reads[] = {
+	     sg_proc_adio_read, sg_proc_dressz_read, sg_proc_debug_read,
+	     sg_proc_dev_read, sg_proc_devhdr_read, sg_proc_devstrs_read,
+	     sg_proc_host_read, sg_proc_hosthdr_read, sg_proc_hoststrs_read,
+	     sg_proc_version_read};
+static write_proc_t * sg_proc_leaf_writes[] = {
+	     sg_proc_adio_write, sg_proc_dressz_write, 0, 0, 0, 0, 0, 0, 0, 0};
+
+#define PRINT_PROC(fmt,args...)                                 \
+    do {                                                        \
+	*len += sprintf(buffer + *len, fmt, ##args);            \
+	if (*begin + *len > offset + size)                      \
+	    return 0;                                           \
+	if (*begin + *len < offset) {                           \
+	    *begin += *len;                                     \
+	    *len = 0;                                           \
+	}                                                       \
+    } while(0)
+
+#define SG_PROC_READ_FN(infofp)                                 \
+    do {                                                        \
+	int len = 0;                                            \
+	off_t begin = 0;                                        \
+	*eof = infofp(buffer, &len, &begin, offset, size);      \
+	if (offset >= (begin + len))                            \
+	    return 0;                                           \
+	*start = buffer + offset - begin;			\
+	return (size < (begin + len - offset)) ?                \
+				size : begin + len - offset;    \
+    } while(0)
+
+
+static int sg_proc_init()
 {
-	Sg_device *sdp = NULL;
-	unsigned long iflags;
+    int k, mask;
+    int leaves = sizeof(sg_proc_leaf_names) / sizeof(sg_proc_leaf_names[0]);
+    struct proc_dir_entry * pdep;
 
-	if (sg_dev_arr && (dev >= 0)) {
-		read_lock_irqsave(&sg_dev_arr_lock, iflags);
-		if (dev < sg_dev_max)
-			sdp = sg_dev_arr[dev];
-		read_unlock_irqrestore(&sg_dev_arr_lock, iflags);
+    if (! proc_scsi)
+	return 1;
+    sg_proc_sgp = create_proc_entry(sg_proc_sg_dirname,
+				    S_IFDIR | S_IRUGO | S_IXUGO, proc_scsi);
+    if (! sg_proc_sgp)
+	return 1;
+    for (k = 0; k < leaves; ++k) {
+	mask = sg_proc_leaf_writes[k] ? S_IRUGO | S_IWUSR : S_IRUGO;
+	pdep = create_proc_entry(sg_proc_leaf_names[k], mask, sg_proc_sgp);
+	if (pdep) {
+	    pdep->read_proc = sg_proc_leaf_reads[k];
+	    if (sg_proc_leaf_writes[k])
+		pdep->write_proc = sg_proc_leaf_writes[k];
 	}
-	return sdp;
+    }
+    return 0;
 }
 
-#ifdef CONFIG_SCSI_PROC_FS
-
-static struct proc_dir_entry *sg_proc_sgp = NULL;
-
-static char sg_proc_sg_dirname[] = "scsi/sg";
-
-static int sg_proc_seq_show_int(struct seq_file *s, void *v);
-
-static int sg_proc_single_open_adio(struct inode *inode, struct file *file);
-static ssize_t sg_proc_write_adio(struct file *filp, const char __user *buffer,
-			          size_t count, loff_t *off);
-static struct file_operations adio_fops = {
-	/* .owner, .read and .llseek added in sg_proc_init() */
-	.open = sg_proc_single_open_adio,
-	.write = sg_proc_write_adio,
-	.release = single_release,
-};
-
-static int sg_proc_single_open_dressz(struct inode *inode, struct file *file);
-static ssize_t sg_proc_write_dressz(struct file *filp, 
-		const char __user *buffer, size_t count, loff_t *off);
-static struct file_operations dressz_fops = {
-	.open = sg_proc_single_open_dressz,
-	.write = sg_proc_write_dressz,
-	.release = single_release,
-};
-
-static int sg_proc_seq_show_version(struct seq_file *s, void *v);
-static int sg_proc_single_open_version(struct inode *inode, struct file *file);
-static struct file_operations version_fops = {
-	.open = sg_proc_single_open_version,
-	.release = single_release,
-};
-
-static int sg_proc_seq_show_devhdr(struct seq_file *s, void *v);
-static int sg_proc_single_open_devhdr(struct inode *inode, struct file *file);
-static struct file_operations devhdr_fops = {
-	.open = sg_proc_single_open_devhdr,
-	.release = single_release,
-};
-
-static int sg_proc_seq_show_dev(struct seq_file *s, void *v);
-static int sg_proc_open_dev(struct inode *inode, struct file *file);
-static void * dev_seq_start(struct seq_file *s, loff_t *pos);
-static void * dev_seq_next(struct seq_file *s, void *v, loff_t *pos);
-static void dev_seq_stop(struct seq_file *s, void *v);
-static struct file_operations dev_fops = {
-	.open = sg_proc_open_dev,
-	.release = seq_release,
-};
-static struct seq_operations dev_seq_ops = {
-	.start = dev_seq_start,
-	.next  = dev_seq_next,
-	.stop  = dev_seq_stop,
-	.show  = sg_proc_seq_show_dev,
-};
-
-static int sg_proc_seq_show_devstrs(struct seq_file *s, void *v);
-static int sg_proc_open_devstrs(struct inode *inode, struct file *file);
-static struct file_operations devstrs_fops = {
-	.open = sg_proc_open_devstrs,
-	.release = seq_release,
-};
-static struct seq_operations devstrs_seq_ops = {
-	.start = dev_seq_start,
-	.next  = dev_seq_next,
-	.stop  = dev_seq_stop,
-	.show  = sg_proc_seq_show_devstrs,
-};
-
-static int sg_proc_seq_show_debug(struct seq_file *s, void *v);
-static int sg_proc_open_debug(struct inode *inode, struct file *file);
-static struct file_operations debug_fops = {
-	.open = sg_proc_open_debug,
-	.release = seq_release,
-};
-static struct seq_operations debug_seq_ops = {
-	.start = dev_seq_start,
-	.next  = dev_seq_next,
-	.stop  = dev_seq_stop,
-	.show  = sg_proc_seq_show_debug,
-};
-
-
-struct sg_proc_leaf {
-	const char * name;
-	struct file_operations * fops;
-};
-
-static struct sg_proc_leaf sg_proc_leaf_arr[] = {
-	{"allow_dio", &adio_fops},
-	{"debug", &debug_fops},
-	{"def_reserved_size", &dressz_fops},
-	{"device_hdr", &devhdr_fops},
-	{"devices", &dev_fops},
-	{"device_strs", &devstrs_fops},
-	{"version", &version_fops}
-};
-
-static int
-sg_proc_init(void)
+static void sg_proc_cleanup()
 {
-	int k, mask;
-	int num_leaves = ARRAY_SIZE(sg_proc_leaf_arr);
-	struct proc_dir_entry *pdep;
-	struct sg_proc_leaf * leaf;
+    int k;
+    int leaves = sizeof(sg_proc_leaf_names) / sizeof(sg_proc_leaf_names[0]);
 
-	sg_proc_sgp = proc_mkdir(sg_proc_sg_dirname, NULL);
-	if (!sg_proc_sgp)
-		return 1;
-	for (k = 0; k < num_leaves; ++k) {
-		leaf = &sg_proc_leaf_arr[k];
-		mask = leaf->fops->write ? S_IRUGO | S_IWUSR : S_IRUGO;
-		pdep = create_proc_entry(leaf->name, mask, sg_proc_sgp);
-		if (pdep) {
-			leaf->fops->owner = THIS_MODULE,
-			leaf->fops->read = seq_read,
-			leaf->fops->llseek = seq_lseek,
-			pdep->proc_fops = leaf->fops;
-		}
-	}
-	return 0;
+    if ((! proc_scsi) || (! sg_proc_sgp))
+	return;
+    for (k = 0; k < leaves; ++k)
+	remove_proc_entry(sg_proc_leaf_names[k], sg_proc_sgp);
+    remove_proc_entry(sg_proc_sg_dirname, proc_scsi);
 }
 
-static void
-sg_proc_cleanup(void)
-{
-	int k;
-	int num_leaves = ARRAY_SIZE(sg_proc_leaf_arr);
+static int sg_proc_adio_read(char * buffer, char ** start, off_t offset,
+			       int size, int * eof, void * data)
+{ SG_PROC_READ_FN(sg_proc_adio_info); }
 
-	if (!sg_proc_sgp)
-		return;
-	for (k = 0; k < num_leaves; ++k)
-		remove_proc_entry(sg_proc_leaf_arr[k].name, sg_proc_sgp);
-	remove_proc_entry(sg_proc_sg_dirname, NULL);
+static int sg_proc_adio_info(char * buffer, int * len, off_t * begin,
+			     off_t offset, int size)
+{
+    PRINT_PROC("%d\n", sg_allow_dio);
+    return 1;
 }
 
-
-static int sg_proc_seq_show_int(struct seq_file *s, void *v)
+static int sg_proc_adio_write(struct file * filp, const char * buffer,
+			      unsigned long count, void * data)
 {
-	seq_printf(s, "%d\n", *((int *)s->private));
-	return 0;
+    int num;
+    char buff[11];
+
+    if (!capable(CAP_SYS_ADMIN) || !capable(CAP_SYS_RAWIO))
+	return -EACCES;
+    num = (count < 10) ? count : 10;
+    copy_from_user(buff, buffer, num);
+    buff[num] = '\0';
+    sg_allow_dio = simple_strtoul(buff, 0, 10) ? 1 : 0;
+    return count;
 }
 
-static int sg_proc_single_open_adio(struct inode *inode, struct file *file)
+static int sg_proc_dressz_read(char * buffer, char ** start, off_t offset,
+			       int size, int * eof, void * data)
+{ SG_PROC_READ_FN(sg_proc_dressz_info); }
+
+static int sg_proc_dressz_info(char * buffer, int * len, off_t * begin,
+			       off_t offset, int size)
 {
-	return single_open(file, sg_proc_seq_show_int, &sg_allow_dio);
+    PRINT_PROC("%d\n", sg_big_buff);
+    return 1;
 }
 
-static ssize_t 
-sg_proc_write_adio(struct file *filp, const char __user *buffer,
-		   size_t count, loff_t *off)
+static int sg_proc_dressz_write(struct file * filp, const char * buffer,
+				unsigned long count, void * data)
 {
-	int num;
-	char buff[11];
+    int num;
+    unsigned long k = ULONG_MAX;
+    char buff[11];
 
-	if (!capable(CAP_SYS_ADMIN) || !capable(CAP_SYS_RAWIO))
-		return -EACCES;
-	num = (count < 10) ? count : 10;
-	if (copy_from_user(buff, buffer, num))
-		return -EFAULT;
-	buff[num] = '\0';
-	sg_allow_dio = simple_strtoul(buff, NULL, 10) ? 1 : 0;
+    if (!capable(CAP_SYS_ADMIN) || !capable(CAP_SYS_RAWIO))
+	return -EACCES;
+    num = (count < 10) ? count : 10;
+    copy_from_user(buff, buffer, num);
+    buff[num] = '\0';
+    k = simple_strtoul(buff, 0, 10);
+    if (k <= 1048576) {
+	sg_big_buff = k;
 	return count;
+    }
+    return -ERANGE;
 }
 
-static int sg_proc_single_open_dressz(struct inode *inode, struct file *file)
+static int sg_proc_debug_read(char * buffer, char ** start, off_t offset,
+			      int size, int * eof, void * data)
+{ SG_PROC_READ_FN(sg_proc_debug_info); }
+
+static int sg_proc_debug_info(char * buffer, int * len, off_t * begin,
+			      off_t offset, int size)
 {
-	return single_open(file, sg_proc_seq_show_int, &sg_big_buff);
-}
+    Sg_device * sdp;
+    const sg_io_hdr_t * hp;
+    int j, max_dev, new_interface;
 
-static ssize_t 
-sg_proc_write_dressz(struct file *filp, const char __user *buffer,
-		     size_t count, loff_t *off)
-{
-	int num;
-	unsigned long k = ULONG_MAX;
-	char buff[11];
+    if (NULL == sg_dev_arr) {
+	PRINT_PROC("sg_dev_arr NULL, driver not initialized\n");
+	return 1;
+    }
+    max_dev = sg_last_dev();
+    PRINT_PROC("dev_max(currently)=%d max_active_device=%d (origin 1)\n",
+	       sg_template.dev_max, max_dev);
+    PRINT_PROC(" scsi_dma_free_sectors=%u sg_pool_secs_aval=%d "
+	       "def_reserved_size=%d\n",
+	       scsi_dma_free_sectors, sg_pool_secs_avail, sg_big_buff);
+    for (j = 0; j < max_dev; ++j) {
+	if ((sdp = sg_get_dev(j))) {
+	    Sg_fd * fp;
+	    Sg_request * srp;
+	    struct scsi_device * scsidp;
+	    int dev, k, m, blen, usg;
+ 
+	    scsidp = sdp->device;
+	    if (NULL == scsidp) {
+		PRINT_PROC("device %d detached ??\n", j);
+		continue;
+	    }
+	    dev = MINOR(sdp->i_rdev);
 
-	if (!capable(CAP_SYS_ADMIN) || !capable(CAP_SYS_RAWIO))
-		return -EACCES;
-	num = (count < 10) ? count : 10;
-	if (copy_from_user(buff, buffer, num))
-		return -EFAULT;
-	buff[num] = '\0';
-	k = simple_strtoul(buff, NULL, 10);
-	if (k <= 1048576) {	/* limit "big buff" to 1 MB */
-		sg_big_buff = k;
-		return count;
-	}
-	return -ERANGE;
-}
-
-static int sg_proc_seq_show_version(struct seq_file *s, void *v)
-{
-	seq_printf(s, "%d\t%s [%s]\n", sg_version_num, SG_VERSION_STR,
-		   sg_version_date);
-	return 0;
-}
-
-static int sg_proc_single_open_version(struct inode *inode, struct file *file)
-{
-	return single_open(file, sg_proc_seq_show_version, NULL);
-}
-
-static int sg_proc_seq_show_devhdr(struct seq_file *s, void *v)
-{
-	seq_printf(s, "host\tchan\tid\tlun\ttype\topens\tqdepth\tbusy\t"
-		   "online\n");
-	return 0;
-}
-
-static int sg_proc_single_open_devhdr(struct inode *inode, struct file *file)
-{
-	return single_open(file, sg_proc_seq_show_devhdr, NULL);
-}
-
-struct sg_proc_deviter {
-	loff_t	index;
-	size_t	max;
-};
-
-static void * dev_seq_start(struct seq_file *s, loff_t *pos)
-{
-	struct sg_proc_deviter * it = kmalloc(sizeof(*it), GFP_KERNEL);
-
-	s->private = it;
-	if (! it)
-		return NULL;
-
-	if (NULL == sg_dev_arr)
-		return NULL;
-	it->index = *pos;
-	it->max = sg_last_dev();
-	if (it->index >= it->max)
-		return NULL;
-	return it;
-}
-
-static void * dev_seq_next(struct seq_file *s, void *v, loff_t *pos)
-{
-	struct sg_proc_deviter * it = s->private;
-
-	*pos = ++it->index;
-	return (it->index < it->max) ? it : NULL;
-}
-
-static void dev_seq_stop(struct seq_file *s, void *v)
-{
-	kfree(s->private);
-}
-
-static int sg_proc_open_dev(struct inode *inode, struct file *file)
-{
-        return seq_open(file, &dev_seq_ops);
-}
-
-static int sg_proc_seq_show_dev(struct seq_file *s, void *v)
-{
-	struct sg_proc_deviter * it = (struct sg_proc_deviter *) v;
-	Sg_device *sdp;
-	struct scsi_device *scsidp;
-
-	sdp = it ? sg_get_dev(it->index) : NULL;
-	if (sdp && (scsidp = sdp->device) && (!sdp->detached))
-		seq_printf(s, "%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n",
-			      scsidp->host->host_no, scsidp->channel,
-			      scsidp->id, scsidp->lun, (int) scsidp->type,
-			      1,
-			      (int) scsidp->queue_depth,
-			      (int) scsidp->device_busy,
-			      (int) scsi_device_online(scsidp));
-	else
-		seq_printf(s, "-1\t-1\t-1\t-1\t-1\t-1\t-1\t-1\t-1\n");
-	return 0;
-}
-
-static int sg_proc_open_devstrs(struct inode *inode, struct file *file)
-{
-        return seq_open(file, &devstrs_seq_ops);
-}
-
-static int sg_proc_seq_show_devstrs(struct seq_file *s, void *v)
-{
-	struct sg_proc_deviter * it = (struct sg_proc_deviter *) v;
-	Sg_device *sdp;
-	struct scsi_device *scsidp;
-
-	sdp = it ? sg_get_dev(it->index) : NULL;
-	if (sdp && (scsidp = sdp->device) && (!sdp->detached))
-		seq_printf(s, "%8.8s\t%16.16s\t%4.4s\n",
-			   scsidp->vendor, scsidp->model, scsidp->rev);
-	else
-		seq_printf(s, "<no active device>\n");
-	return 0;
-}
-
-static void sg_proc_debug_helper(struct seq_file *s, Sg_device * sdp)
-{
-	int k, m, new_interface, blen, usg;
-	Sg_request *srp;
-	Sg_fd *fp;
-	const sg_io_hdr_t *hp;
-	const char * cp;
-	unsigned int ms;
-
-	for (k = 0; (fp = sg_get_nth_sfp(sdp, k)); ++k) {
-		seq_printf(s, "   FD(%d): timeout=%dms bufflen=%d "
+	    if (sg_get_nth_sfp(sdp, 0)) {
+		PRINT_PROC(" >>> device=sg%d ", dev);
+		if (sdp->detached)
+		    PRINT_PROC("detached pending close ");
+		else
+		    PRINT_PROC("scsi%d chan=%d id=%d lun=%d   em=%d",
+		       scsidp->host->host_no, scsidp->channel,
+		       scsidp->id, scsidp->lun, scsidp->host->hostt->emulated);
+		PRINT_PROC(" sg_tablesize=%d excl=%d\n", sdp->sg_tablesize, 
+			   sdp->exclude);
+	    }
+	    for (k = 0; (fp = sg_get_nth_sfp(sdp, k)); ++k) {
+		PRINT_PROC("   FD(%d): timeout=%dms bufflen=%d "
 			   "(res)sgat=%d low_dma=%d\n", k + 1,
-			   jiffies_to_msecs(fp->timeout),
-			   fp->reserve.bufflen,
-			   (int) fp->reserve.k_use_sg,
-			   (int) fp->low_dma);
-		seq_printf(s, "   cmd_q=%d f_packid=%d k_orphan=%d closed=%d\n",
-			   (int) fp->cmd_q, (int) fp->force_packid,
-			   (int) fp->keep_orphan, (int) fp->closed);
+			   sg_jif_to_ms(fp->timeout), fp->reserve.bufflen,
+			   (int)fp->reserve.k_use_sg, (int)fp->low_dma);
+		PRINT_PROC("   cmd_q=%d f_packid=%d k_orphan=%d closed=%d\n",
+			   (int)fp->cmd_q, (int)fp->force_packid,
+			   (int)fp->keep_orphan, (int)fp->closed);
 		for (m = 0; (srp = sg_get_nth_request(fp, m)); ++m) {
-			hp = &srp->header;
-			new_interface = (hp->interface_id == '\0') ? 0 : 1;
-			if (srp->res_used) {
-				if (new_interface && 
-				    (SG_FLAG_MMAP_IO & hp->flags))
-					cp = "     mmap>> ";
-				else
-					cp = "     rb>> ";
-			} else {
-				if (SG_INFO_DIRECT_IO_MASK & hp->info)
-					cp = "     dio>> ";
-				else
-					cp = "     ";
-			}
-			seq_printf(s, cp);
-			blen = srp->data.bufflen;
-			usg = srp->data.k_use_sg;
-			seq_printf(s, srp->done ? 
-				   ((1 == srp->done) ?  "rcv:" : "fin:")
-				   : "act:");
-			seq_printf(s, " id=%d blen=%d",
-				   srp->header.pack_id, blen);
-			if (srp->done)
-				seq_printf(s, " dur=%d", hp->duration);
-			else {
-				ms = jiffies_to_msecs(jiffies);
-				seq_printf(s, " t_o/elap=%d/%d",
-					(new_interface ? hp->timeout :
-						  jiffies_to_msecs(fp->timeout)),
-					(ms > hp->duration ? ms - hp->duration : 0));
-			}
-			seq_printf(s, "ms sgat=%d op=0x%02x\n", usg,
-				   (int) srp->data.cmd_opcode);
+		    hp = &srp->header;
+		    new_interface = (hp->interface_id == '\0') ? 0 : 1;
+/* stop indenting so far ... */
+	PRINT_PROC(srp->res_used ? ((new_interface && 
+	    (SG_FLAG_MMAP_IO & hp->flags)) ? "     mmap>> " : "     rb>> ") :
+	    ((SG_INFO_DIRECT_IO_MASK & hp->info) ? "     dio>> " : "     "));
+	blen = srp->my_cmdp ? srp->my_cmdp->sr_bufflen : srp->data.bufflen;
+	usg = srp->my_cmdp ? srp->my_cmdp->sr_use_sg : srp->data.k_use_sg;
+	PRINT_PROC(srp->done ? ((1 == srp->done) ? "rcv:" : "fin:") 
+			     : (srp->my_cmdp ? "act:" : "prior:"));
+	PRINT_PROC(" id=%d blen=%d", srp->header.pack_id, blen);
+	if (srp->done)
+	    PRINT_PROC(" dur=%d", hp->duration);
+	else
+	    PRINT_PROC(" t_o/elap=%d/%d", new_interface ? hp->timeout :
+			sg_jif_to_ms(fp->timeout),
+		  sg_jif_to_ms(hp->duration ? (jiffies - hp->duration) : 0));
+	PRINT_PROC("ms sgat=%d op=0x%02x\n", usg, (int)srp->data.cmd_opcode);
+/* reset indenting */
 		}
 		if (0 == m)
-			seq_printf(s, "     No requests active\n");
+		    PRINT_PROC("     No requests active\n");
+	    }
 	}
+    }
+    return 1;
 }
 
-static int sg_proc_open_debug(struct inode *inode, struct file *file)
+static int sg_proc_dev_read(char * buffer, char ** start, off_t offset,
+			    int size, int * eof, void * data)
+{ SG_PROC_READ_FN(sg_proc_dev_info); }
+
+static int sg_proc_dev_info(char * buffer, int * len, off_t * begin,
+			    off_t offset, int size)
 {
-        return seq_open(file, &debug_seq_ops);
+    Sg_device * sdp;
+    int j, max_dev;
+    struct scsi_device * scsidp;
+
+    max_dev = sg_last_dev();
+    for (j = 0; j < max_dev; ++j) {
+	sdp = sg_get_dev(j);
+	if (sdp && (scsidp = sdp->device) && (! sdp->detached))
+	    PRINT_PROC("%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n",
+	       scsidp->host->host_no, scsidp->channel, scsidp->id,
+	       scsidp->lun, (int)scsidp->type, (int)scsidp->access_count,
+	       (int)scsidp->queue_depth, (int)scsidp->device_busy,
+	       (int)scsidp->online);
+	else
+	    PRINT_PROC("-1\t-1\t-1\t-1\t-1\t-1\t-1\t-1\t-1\n");
+    }
+    return 1;
 }
 
-static int sg_proc_seq_show_debug(struct seq_file *s, void *v)
+static int sg_proc_devhdr_read(char * buffer, char ** start, off_t offset,
+			       int size, int * eof, void * data)
+{ SG_PROC_READ_FN(sg_proc_devhdr_info); }
+
+static int sg_proc_devhdr_info(char * buffer, int * len, off_t * begin,
+			       off_t offset, int size)
 {
-	struct sg_proc_deviter * it = (struct sg_proc_deviter *) v;
-	Sg_device *sdp;
-
-	if (it && (0 == it->index)) {
-		seq_printf(s, "dev_max(currently)=%d max_active_device=%d "
-			   "(origin 1)\n", sg_dev_max, (int)it->max);
-		seq_printf(s, " def_reserved_size=%d\n", sg_big_buff);
-	}
-	sdp = it ? sg_get_dev(it->index) : NULL;
-	if (sdp) {
-		struct scsi_device *scsidp = sdp->device;
-
-		if (NULL == scsidp) {
-			seq_printf(s, "device %d detached ??\n", 
-				   (int)it->index);
-			return 0;
-		}
-
-		if (sg_get_nth_sfp(sdp, 0)) {
-			seq_printf(s, " >>> device=%s ",
-				sdp->disk->disk_name);
-			if (sdp->detached)
-				seq_printf(s, "detached pending close ");
-			else
-				seq_printf
-				    (s, "scsi%d chan=%d id=%d lun=%d   em=%d",
-				     scsidp->host->host_no,
-				     scsidp->channel, scsidp->id,
-				     scsidp->lun,
-				     scsidp->host->hostt->emulated);
-			seq_printf(s, " sg_tablesize=%d excl=%d\n",
-				   sdp->sg_tablesize, sdp->exclude);
-		}
-		sg_proc_debug_helper(s, sdp);
-	}
-	return 0;
+    PRINT_PROC("host\tchan\tid\tlun\ttype\topens\tqdepth\tbusy\tonline\n");
+    return 1;
 }
 
-#endif				/* CONFIG_SCSI_PROC_FS */
+static int sg_proc_devstrs_read(char * buffer, char ** start, off_t offset,
+				int size, int * eof, void * data)
+{ SG_PROC_READ_FN(sg_proc_devstrs_info); }
+
+static int sg_proc_devstrs_info(char * buffer, int * len, off_t * begin,
+				off_t offset, int size)
+{
+    Sg_device * sdp;
+    int j, max_dev;
+    struct scsi_device * scsidp;
+
+    max_dev = sg_last_dev();
+    for (j = 0; j < max_dev; ++j) {
+	sdp = sg_get_dev(j);
+	if (sdp && (scsidp = sdp->device) && (! sdp->detached))
+	    PRINT_PROC("%8.8s\t%16.16s\t%4.4s\n",
+		       scsidp->vendor, scsidp->model, scsidp->rev);
+	else
+	    PRINT_PROC("<no active device>\n");
+    }
+    return 1;
+}
+
+static int sg_proc_host_read(char * buffer, char ** start, off_t offset,
+			     int size, int * eof, void * data)
+{ SG_PROC_READ_FN(sg_proc_host_info); }
+
+static int sg_proc_host_info(char * buffer, int * len, off_t * begin,
+			     off_t offset, int size)
+{
+    struct Scsi_Host * shp;
+    int k;
+
+    for (k = 0, shp = scsi_hostlist; shp; shp = shp->next, ++k) {
+    	for ( ; k < shp->host_no; ++k)
+	    PRINT_PROC("-1\t-1\t-1\t-1\t-1\t-1\n");
+	PRINT_PROC("%u\t%hu\t%hd\t%hu\t%d\t%d\n",
+		   shp->unique_id, shp->host_busy, shp->cmd_per_lun,
+		   shp->sg_tablesize, (int)shp->unchecked_isa_dma,
+		   (int)shp->hostt->emulated);
+    }
+    return 1;
+}
+
+static int sg_proc_hosthdr_read(char * buffer, char ** start, off_t offset,
+				int size, int * eof, void * data)
+{ SG_PROC_READ_FN(sg_proc_hosthdr_info); }
+
+static int sg_proc_hosthdr_info(char * buffer, int * len, off_t * begin,
+				off_t offset, int size)
+{
+    PRINT_PROC("uid\tbusy\tcpl\tscatg\tisa\temul\n");
+    return 1;
+}
+
+static int sg_proc_hoststrs_read(char * buffer, char ** start, off_t offset,
+				 int size, int * eof, void * data)
+{ SG_PROC_READ_FN(sg_proc_hoststrs_info); }
+
+static int sg_proc_hoststrs_info(char * buffer, int * len, off_t * begin,
+				 off_t offset, int size)
+{
+    struct Scsi_Host * shp;
+    int k;
+
+    for (k = 0, shp = scsi_hostlist; shp; shp = shp->next, ++k) {
+    	for ( ; k < shp->host_no; ++k)
+	    PRINT_PROC("<no active host>\n");
+	PRINT_PROC("%s\n", shp->hostt->info ? shp->hostt->info(shp) :
+		    (shp->hostt->name ? shp->hostt->name : "<no name>"));
+    }
+    return 1;
+}
+
+static int sg_proc_version_read(char * buffer, char ** start, off_t offset,
+				int size, int * eof, void * data)
+{ SG_PROC_READ_FN(sg_proc_version_info); }
+
+static int sg_proc_version_info(char * buffer, int * len, off_t * begin,
+				off_t offset, int size)
+{
+    PRINT_PROC("%d\t%s\n", sg_version_num, sg_version_str);
+    return 1;
+}
+#endif  /* CONFIG_PROC_FS */
+
 
 module_init(init_sg);
 module_exit(exit_sg);

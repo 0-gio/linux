@@ -22,22 +22,30 @@
    SOFTWARE IS DISCLAIMED.
 */
 
-/* Bluetooth SCO sockets. */
+/*
+ * BlueZ SCO sockets.
+ *
+ * $Id: sco.c,v 1.4 2002/07/22 20:32:54 maxk Exp $
+ */
+#define VERSION "0.3"
 
+#include <linux/config.h>
 #include <linux/module.h>
 
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
+#include <linux/major.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/poll.h>
 #include <linux/fcntl.h>
 #include <linux/init.h>
+#include <linux/skbuff.h>
 #include <linux/interrupt.h>
 #include <linux/socket.h>
 #include <linux/skbuff.h>
-#include <linux/device.h>
+#include <linux/proc_fs.h>
 #include <linux/list.h>
 #include <net/sock.h>
 
@@ -48,37 +56,36 @@
 #include <net/bluetooth/hci_core.h>
 #include <net/bluetooth/sco.h>
 
-#ifndef CONFIG_BT_SCO_DEBUG
+#ifndef SCO_DEBUG
 #undef  BT_DBG
-#define BT_DBG(D...)
+#define BT_DBG( A... )
 #endif
 
-#define VERSION "0.5"
+static struct proto_ops sco_sock_ops;
 
-static const struct proto_ops sco_sock_ops;
-
-static struct bt_sock_list sco_sk_list = {
-	.lock = RW_LOCK_UNLOCKED
+static struct bluez_sock_list sco_sk_list = {
+	lock: RW_LOCK_UNLOCKED
 };
 
-static void __sco_chan_add(struct sco_conn *conn, struct sock *sk, struct sock *parent);
+static inline int sco_chan_add(struct sco_conn *conn, struct sock *sk, struct sock *parent);
 static void sco_chan_del(struct sock *sk, int err);
+static inline struct sock * sco_chan_get(struct sco_conn *conn);
 
 static int  sco_conn_del(struct hci_conn *conn, int err);
 
 static void sco_sock_close(struct sock *sk);
 static void sco_sock_kill(struct sock *sk);
 
-/* ---- SCO timers ---- */
+/* ----- SCO timers ------ */
 static void sco_sock_timeout(unsigned long arg)
 {
 	struct sock *sk = (struct sock *) arg;
 
-	BT_DBG("sock %p state %d", sk, sk->sk_state);
+	BT_DBG("sock %p state %d", sk, sk->state);
 
 	bh_lock_sock(sk);
-	sk->sk_err = ETIMEDOUT;
-	sk->sk_state_change(sk);
+	sk->err = ETIMEDOUT;
+	sk->state_change(sk);
 	bh_unlock_sock(sk);
 
 	sco_sock_kill(sk);
@@ -87,35 +94,42 @@ static void sco_sock_timeout(unsigned long arg)
 
 static void sco_sock_set_timer(struct sock *sk, long timeout)
 {
-	BT_DBG("sock %p state %d timeout %ld", sk, sk->sk_state, timeout);
-	sk_reset_timer(sk, &sk->sk_timer, jiffies + timeout);
+	BT_DBG("sock %p state %d timeout %ld", sk, sk->state, timeout);
+
+	if (!mod_timer(&sk->timer, jiffies + timeout))
+		sock_hold(sk);
 }
 
 static void sco_sock_clear_timer(struct sock *sk)
 {
-	BT_DBG("sock %p state %d", sk, sk->sk_state);
-	sk_stop_timer(sk, &sk->sk_timer);
+	BT_DBG("sock %p state %d", sk, sk->state);
+
+	if (timer_pending(&sk->timer) && del_timer(&sk->timer))
+		__sock_put(sk);
 }
 
 static void sco_sock_init_timer(struct sock *sk)
 {
-	init_timer(&sk->sk_timer);
-	sk->sk_timer.function = sco_sock_timeout;
-	sk->sk_timer.data = (unsigned long)sk;
+	init_timer(&sk->timer);
+	sk->timer.function = sco_sock_timeout;
+	sk->timer.data = (unsigned long)sk;
 }
 
-/* ---- SCO connections ---- */
+/* -------- SCO connections --------- */
 static struct sco_conn *sco_conn_add(struct hci_conn *hcon, __u8 status)
 {
 	struct hci_dev *hdev = hcon->hdev;
-	struct sco_conn *conn = hcon->sco_data;
+	struct sco_conn *conn;
 
-	if (conn || status)
+	if ((conn = hcon->sco_data))
 		return conn;
 
-	conn = kzalloc(sizeof(struct sco_conn), GFP_ATOMIC);
-	if (!conn)
+	if (status)
+		return conn;
+
+	if (!(conn = kmalloc(sizeof(struct sco_conn), GFP_ATOMIC)))
 		return NULL;
+	memset(conn, 0, sizeof(struct sco_conn));
 
 	spin_lock_init(&conn->lock);
 
@@ -124,7 +138,7 @@ static struct sco_conn *sco_conn_add(struct hci_conn *hcon, __u8 status)
 
 	conn->src = &hdev->bdaddr;
 	conn->dst = &hcon->dst;
-
+	
 	if (hdev->sco_mtu > 0)
 		conn->mtu = hdev->sco_mtu;
 	else
@@ -132,16 +146,8 @@ static struct sco_conn *sco_conn_add(struct hci_conn *hcon, __u8 status)
 
 	BT_DBG("hcon %p conn %p", hcon, conn);
 
+	MOD_INC_USE_COUNT;
 	return conn;
-}
-
-static inline struct sock *sco_chan_get(struct sco_conn *conn)
-{
-	struct sock *sk = NULL;
-	sco_conn_lock(conn);
-	sk = conn->sk;
-	sco_conn_unlock(conn);
-	return sk;
 }
 
 static int sco_conn_del(struct hci_conn *hcon, int err)
@@ -165,27 +171,15 @@ static int sco_conn_del(struct hci_conn *hcon, int err)
 
 	hcon->sco_data = NULL;
 	kfree(conn);
+
+	MOD_DEC_USE_COUNT;
 	return 0;
 }
 
-static inline int sco_chan_add(struct sco_conn *conn, struct sock *sk, struct sock *parent)
+int sco_connect(struct sock *sk)
 {
-	int err = 0;
-
-	sco_conn_lock(conn);
-	if (conn->sk) {
-		err = -EBUSY;
-	} else {
-		__sco_chan_add(conn, sk, parent);
-	}
-	sco_conn_unlock(conn);
-	return err;
-}
-
-static int sco_connect(struct sock *sk)
-{
-	bdaddr_t *src = &bt_sk(sk)->src;
-	bdaddr_t *dst = &bt_sk(sk)->dst;
+	bdaddr_t *src = &bluez_pi(sk)->src;
+	bdaddr_t *dst = &bluez_pi(sk)->dst;
 	struct sco_conn *conn;
 	struct hci_conn *hcon;
 	struct hci_dev  *hdev;
@@ -219,10 +213,10 @@ static int sco_connect(struct sock *sk)
 
 	if (hcon->state == BT_CONNECTED) {
 		sco_sock_clear_timer(sk);
-		sk->sk_state = BT_CONNECTED;
+		sk->state = BT_CONNECTED;
 	} else {
-		sk->sk_state = BT_CONNECT;
-		sco_sock_set_timer(sk, sk->sk_sndtimeo);
+		sk->state = BT_CONNECT;
+		sco_sock_set_timer(sk, sk->sndtimeo);
 	}
 done:
 	hci_dev_unlock_bh(hdev);
@@ -242,8 +236,8 @@ static inline int sco_send_frame(struct sock *sk, struct msghdr *msg, int len)
 
 	BT_DBG("sk %p len %d", sk, len);
 
-	count = min_t(unsigned int, conn->mtu, len);
-	if (!(skb = bt_skb_send_alloc(sk, count, msg->msg_flags & MSG_DONTWAIT, &err)))
+	count = MIN(conn->mtu, len);
+	if (!(skb = bluez_skb_send_alloc(sk, count, msg->msg_flags & MSG_DONTWAIT, &err)))
 		return err;
 
 	if (memcpy_fromiovec(skb_put(skb, count), msg->msg_iov, count)) {
@@ -252,7 +246,7 @@ static inline int sco_send_frame(struct sock *sk, struct msghdr *msg, int len)
 	}
 
 	if ((err = hci_send_sco(conn->hcon, skb)) < 0)
-		return err;
+		goto fail;
 
 	return count;
 
@@ -270,7 +264,7 @@ static inline void sco_recv_frame(struct sco_conn *conn, struct sk_buff *skb)
 
 	BT_DBG("sk %p len %d", sk, skb->len);
 
-	if (sk->sk_state != BT_CONNECTED)
+	if (sk->state != BT_CONNECTED)
 		goto drop;
 
 	if (!sock_queue_rcv_skb(sk, skb))
@@ -285,13 +279,12 @@ drop:
 static struct sock *__sco_get_sock_by_addr(bdaddr_t *ba)
 {
 	struct sock *sk;
-	struct hlist_node *node;
 
-	sk_for_each(sk, node, &sco_sk_list.head)
-		if (!bacmp(&bt_sk(sk)->src, ba))
-			goto found;
-	sk = NULL;
-found:
+	for (sk = sco_sk_list.head; sk; sk = sk->next) {
+		if (!bacmp(&bluez_pi(sk)->src, ba))
+			break;
+	}
+
 	return sk;
 }
 
@@ -300,35 +293,36 @@ found:
  */
 static struct sock *sco_get_sock_listen(bdaddr_t *src)
 {
-	struct sock *sk = NULL, *sk1 = NULL;
-	struct hlist_node *node;
+	struct sock *sk, *sk1 = NULL;
 
 	read_lock(&sco_sk_list.lock);
 
-	sk_for_each(sk, node, &sco_sk_list.head) {
-		if (sk->sk_state != BT_LISTEN)
+	for (sk = sco_sk_list.head; sk; sk = sk->next) {
+		if (sk->state != BT_LISTEN)
 			continue;
 
 		/* Exact match. */
-		if (!bacmp(&bt_sk(sk)->src, src))
+		if (!bacmp(&bluez_pi(sk)->src, src))
 			break;
 
 		/* Closest match */
-		if (!bacmp(&bt_sk(sk)->src, BDADDR_ANY))
+		if (!bacmp(&bluez_pi(sk)->src, BDADDR_ANY))
 			sk1 = sk;
 	}
 
 	read_unlock(&sco_sk_list.lock);
 
-	return node ? sk : sk1;
+	return sk ? sk : sk1;
 }
 
 static void sco_sock_destruct(struct sock *sk)
 {
 	BT_DBG("sk %p", sk);
 
-	skb_queue_purge(&sk->sk_receive_queue);
-	skb_queue_purge(&sk->sk_write_queue);
+	skb_queue_purge(&sk->receive_queue);
+	skb_queue_purge(&sk->write_queue);
+
+	MOD_DEC_USE_COUNT;
 }
 
 static void sco_sock_cleanup_listen(struct sock *parent)
@@ -338,13 +332,13 @@ static void sco_sock_cleanup_listen(struct sock *parent)
 	BT_DBG("parent %p", parent);
 
 	/* Close not yet accepted channels */
-	while ((sk = bt_accept_dequeue(parent, NULL))) {
+	while ((sk = bluez_accept_dequeue(parent, NULL))) {
 		sco_sock_close(sk);
 		sco_sock_kill(sk);
 	}
 
-	parent->sk_state  = BT_CLOSED;
-	sock_set_flag(parent, SOCK_ZAPPED);
+	parent->state  = BT_CLOSED;
+	parent->zapped = 1;
 }
 
 /* Kill socket (only if zapped and orphan)
@@ -352,14 +346,14 @@ static void sco_sock_cleanup_listen(struct sock *parent)
  */
 static void sco_sock_kill(struct sock *sk)
 {
-	if (!sock_flag(sk, SOCK_ZAPPED) || sk->sk_socket)
+	if (!sk->zapped || sk->socket)
 		return;
 
-	BT_DBG("sk %p state %d", sk, sk->sk_state);
+	BT_DBG("sk %p state %d", sk, sk->state);
 
 	/* Kill poor orphan */
-	bt_sock_unlink(&sco_sk_list, sk);
-	sock_set_flag(sk, SOCK_DEAD);
+	bluez_sock_unlink(&sco_sk_list, sk);
+	sk->dead = 1;
 	sock_put(sk);
 }
 
@@ -376,9 +370,9 @@ static void sco_sock_close(struct sock *sk)
 
 	conn = sco_pi(sk)->conn;
 
-	BT_DBG("sk %p state %d conn %p socket %p", sk, sk->sk_state, conn, sk->sk_socket);
+	BT_DBG("sk %p state %d conn %p socket %p", sk, sk->state, conn, sk->socket);
 
-	switch (sk->sk_state) {
+	switch (sk->state) {
 	case BT_LISTEN:
 		sco_sock_cleanup_listen(sk);
 		break;
@@ -391,13 +385,11 @@ static void sco_sock_close(struct sock *sk)
 		break;
 
 	default:
-		sock_set_flag(sk, SOCK_ZAPPED);
+		sk->zapped = 1;
 		break;
 	};
 
 	release_sock(sk);
-
-	sco_sock_kill(sk);
 }
 
 static void sco_sock_init(struct sock *sk, struct sock *parent)
@@ -405,37 +397,31 @@ static void sco_sock_init(struct sock *sk, struct sock *parent)
 	BT_DBG("sk %p", sk);
 
 	if (parent) 
-		sk->sk_type = parent->sk_type;
+		sk->type = parent->type;
 }
 
-static struct proto sco_proto = {
-	.name		= "SCO",
-	.owner		= THIS_MODULE,
-	.obj_size	= sizeof(struct sco_pinfo)
-};
-
-static struct sock *sco_sock_alloc(struct socket *sock, int proto, gfp_t prio)
+static struct sock *sco_sock_alloc(struct socket *sock, int proto, int prio)
 {
 	struct sock *sk;
 
-	sk = sk_alloc(PF_BLUETOOTH, prio, &sco_proto, 1);
-	if (!sk)
+	if (!(sk = sk_alloc(PF_BLUETOOTH, prio, 1)))
 		return NULL;
 
-	sock_init_data(sock, sk);
-	INIT_LIST_HEAD(&bt_sk(sk)->accept_q);
+	bluez_sock_init(sock, sk);
 
-	sk->sk_destruct = sco_sock_destruct;
-	sk->sk_sndtimeo = SCO_CONN_TIMEOUT;
+	sk->zapped   = 0;
 
-	sock_reset_flag(sk, SOCK_ZAPPED);
+	sk->destruct = sco_sock_destruct;
+	sk->sndtimeo = SCO_CONN_TIMEOUT;
 
-	sk->sk_protocol = proto;
-	sk->sk_state    = BT_OPEN;
+	sk->protocol = proto;
+	sk->state    = BT_OPEN;
 
 	sco_sock_init_timer(sk);
 
-	bt_sock_link(&sco_sk_list, sk);
+	bluez_sock_link(&sco_sk_list, sk);
+
+	MOD_INC_USE_COUNT;
 	return sk;
 }
 
@@ -452,8 +438,7 @@ static int sco_sock_create(struct socket *sock, int protocol)
 
 	sock->ops = &sco_sock_ops;
 
-	sk = sco_sock_alloc(sock, protocol, GFP_ATOMIC);
-	if (!sk)
+	if (!(sk = sco_sock_alloc(sock, protocol, GFP_KERNEL)))
 		return -ENOMEM;
 
 	sco_sock_init(sk, NULL);
@@ -474,7 +459,7 @@ static int sco_sock_bind(struct socket *sock, struct sockaddr *addr, int addr_le
 
 	lock_sock(sk);
 
-	if (sk->sk_state != BT_OPEN) {
+	if (sk->state != BT_OPEN) {
 		err = -EBADFD;
 		goto done;
 	}
@@ -485,14 +470,15 @@ static int sco_sock_bind(struct socket *sock, struct sockaddr *addr, int addr_le
 		err = -EADDRINUSE;
 	} else {
 		/* Save source address */
-		bacpy(&bt_sk(sk)->src, &sa->sco_bdaddr);
-		sk->sk_state = BT_BOUND;
+		bacpy(&bluez_pi(sk)->src, &sa->sco_bdaddr);
+		sk->state = BT_BOUND;
 	}
 
 	write_unlock_bh(&sco_sk_list.lock);
 
 done:
 	release_sock(sk);
+
 	return err;
 }
 
@@ -508,21 +494,21 @@ static int sco_sock_connect(struct socket *sock, struct sockaddr *addr, int alen
 	if (addr->sa_family != AF_BLUETOOTH || alen < sizeof(struct sockaddr_sco))
 		return -EINVAL;
 
-	if (sk->sk_state != BT_OPEN && sk->sk_state != BT_BOUND)
+	if (sk->state != BT_OPEN && sk->state != BT_BOUND)
 		return -EBADFD;
 
-	if (sk->sk_type != SOCK_SEQPACKET)
+	if (sk->type != SOCK_SEQPACKET)
 		return -EINVAL;
 
 	lock_sock(sk);
 
 	/* Set destination address and psm */
-	bacpy(&bt_sk(sk)->dst, &sa->sco_bdaddr);
+	bacpy(&bluez_pi(sk)->dst, &sa->sco_bdaddr);
 
 	if ((err = sco_connect(sk)))
 		goto done;
 
-	err = bt_sock_wait_state(sk, BT_CONNECTED, 
+	err = bluez_sock_wait_state(sk, BT_CONNECTED,
 			sock_sndtimeo(sk, flags & O_NONBLOCK));
 
 done:
@@ -530,7 +516,7 @@ done:
 	return err;
 }
 
-static int sco_sock_listen(struct socket *sock, int backlog)
+int sco_sock_listen(struct socket *sock, int backlog)
 {
 	struct sock *sk = sock->sk;
 	int err = 0;
@@ -539,21 +525,21 @@ static int sco_sock_listen(struct socket *sock, int backlog)
 
 	lock_sock(sk);
 
-	if (sk->sk_state != BT_BOUND || sock->type != SOCK_SEQPACKET) {
+	if (sk->state != BT_BOUND || sock->type != SOCK_SEQPACKET) {
 		err = -EBADFD;
 		goto done;
 	}
 
-	sk->sk_max_ack_backlog = backlog;
-	sk->sk_ack_backlog = 0;
-	sk->sk_state = BT_LISTEN;
+	sk->max_ack_backlog = backlog;
+	sk->ack_backlog = 0;
+	sk->state = BT_LISTEN;
 
 done:
 	release_sock(sk);
 	return err;
 }
 
-static int sco_sock_accept(struct socket *sock, struct socket *newsock, int flags)
+int sco_sock_accept(struct socket *sock, struct socket *newsock, int flags)
 {
 	DECLARE_WAITQUEUE(wait, current);
 	struct sock *sk = sock->sk, *ch;
@@ -562,7 +548,7 @@ static int sco_sock_accept(struct socket *sock, struct socket *newsock, int flag
 
 	lock_sock(sk);
 
-	if (sk->sk_state != BT_LISTEN) {
+	if (sk->state != BT_LISTEN) {
 		err = -EBADFD;
 		goto done;
 	}
@@ -572,8 +558,8 @@ static int sco_sock_accept(struct socket *sock, struct socket *newsock, int flag
 	BT_DBG("sk %p timeo %ld", sk, timeo);
 
 	/* Wait for an incoming connection. (wake-one). */
-	add_wait_queue_exclusive(sk->sk_sleep, &wait);
-	while (!(ch = bt_accept_dequeue(sk, newsock))) {
+	add_wait_queue_exclusive(sk->sleep, &wait);
+	while (!(ch = bluez_accept_dequeue(sk, newsock))) {
 		set_current_state(TASK_INTERRUPTIBLE);
 		if (!timeo) {
 			err = -EAGAIN;
@@ -584,7 +570,7 @@ static int sco_sock_accept(struct socket *sock, struct socket *newsock, int flag
 		timeo = schedule_timeout(timeo);
 		lock_sock(sk);
 
-		if (sk->sk_state != BT_LISTEN) {
+		if (sk->state != BT_LISTEN) {
 			err = -EBADFD;
 			break;
 		}
@@ -595,7 +581,7 @@ static int sco_sock_accept(struct socket *sock, struct socket *newsock, int flag
 		}
 	}
 	set_current_state(TASK_RUNNING);
-	remove_wait_queue(sk->sk_sleep, &wait);
+	remove_wait_queue(sk->sleep, &wait);
 
 	if (err)
 		goto done;
@@ -620,31 +606,29 @@ static int sco_sock_getname(struct socket *sock, struct sockaddr *addr, int *len
 	*len = sizeof(struct sockaddr_sco);
 
 	if (peer)
-		bacpy(&sa->sco_bdaddr, &bt_sk(sk)->dst);
+		bacpy(&sa->sco_bdaddr, &bluez_pi(sk)->dst);
 	else
-		bacpy(&sa->sco_bdaddr, &bt_sk(sk)->src);
+		bacpy(&sa->sco_bdaddr, &bluez_pi(sk)->src);
 
 	return 0;
 }
 
-static int sco_sock_sendmsg(struct kiocb *iocb, struct socket *sock, 
-			    struct msghdr *msg, size_t len)
+static int sco_sock_sendmsg(struct socket *sock, struct msghdr *msg, int len, struct scm_cookie *scm)
 {
 	struct sock *sk = sock->sk;
 	int err = 0;
 
 	BT_DBG("sock %p, sk %p", sock, sk);
 
-	err = sock_error(sk);
-	if (err)
-		return err;
+	if (sk->err)
+		return sock_error(sk);
 
 	if (msg->msg_flags & MSG_OOB)
 		return -EOPNOTSUPP;
 
 	lock_sock(sk);
 
-	if (sk->sk_state == BT_CONNECTED)
+	if (sk->state == BT_CONNECTED)
 		err = sco_send_frame(sk, msg, len);
 	else
 		err = -ENOTCONN;
@@ -653,7 +637,7 @@ static int sco_sock_sendmsg(struct kiocb *iocb, struct socket *sock,
 	return err;
 }
 
-static int sco_sock_setsockopt(struct socket *sock, int level, int optname, char __user *optval, int optlen)
+int sco_sock_setsockopt(struct socket *sock, int level, int optname, char *optval, int optlen)
 {
 	struct sock *sk = sock->sk;
 	int err = 0;
@@ -666,13 +650,13 @@ static int sco_sock_setsockopt(struct socket *sock, int level, int optname, char
 	default:
 		err = -ENOPROTOOPT;
 		break;
-	}
+	};
 
 	release_sock(sk);
 	return err;
 }
 
-static int sco_sock_getsockopt(struct socket *sock, int level, int optname, char __user *optval, int __user *optlen)
+int sco_sock_getsockopt(struct socket *sock, int level, int optname, char *optval, int *optlen)
 {
 	struct sock *sk = sock->sk;
 	struct sco_options opts;
@@ -688,31 +672,30 @@ static int sco_sock_getsockopt(struct socket *sock, int level, int optname, char
 
 	switch (optname) {
 	case SCO_OPTIONS:
-		if (sk->sk_state != BT_CONNECTED) {
+		if (sk->state != BT_CONNECTED) {
 			err = -ENOTCONN;
 			break;
 		}
-
+		
 		opts.mtu = sco_pi(sk)->conn->mtu;
 
 		BT_DBG("mtu %d", opts.mtu);
 
-		len = min_t(unsigned int, len, sizeof(opts));
+		len = MIN(len, sizeof(opts));
 		if (copy_to_user(optval, (char *)&opts, len))
 			err = -EFAULT;
 
 		break;
 
 	case SCO_CONNINFO:
-		if (sk->sk_state != BT_CONNECTED) {
+		if (sk->state != BT_CONNECTED) {
 			err = -ENOTCONN;
 			break;
 		}
 
 		cinfo.hci_handle = sco_pi(sk)->conn->hcon->handle;
-		memcpy(cinfo.dev_class, sco_pi(sk)->conn->hcon->dev_class, 3);
 
-		len = min_t(unsigned int, len, sizeof(cinfo));
+		len = MIN(len, sizeof(cinfo));
 		if (copy_to_user(optval, (char *)&cinfo, len))
 			err = -EFAULT;
 
@@ -721,7 +704,7 @@ static int sco_sock_getsockopt(struct socket *sock, int level, int optname, char
 	default:
 		err = -ENOPROTOOPT;
 		break;
-	}
+	};
 
 	release_sock(sk);
 	return err;
@@ -738,10 +721,9 @@ static int sco_sock_release(struct socket *sock)
 		return 0;
 
 	sco_sock_close(sk);
-
-	if (sock_flag(sk, SOCK_LINGER) && sk->sk_lingertime) {
+	if (sk->linger) {
 		lock_sock(sk);
-		err = bt_sock_wait_state(sk, BT_CLOSED, sk->sk_lingertime);
+		err = bluez_sock_wait_state(sk, BT_CLOSED, sk->lingertime);
 		release_sock(sk);
 	}
 
@@ -758,7 +740,30 @@ static void __sco_chan_add(struct sco_conn *conn, struct sock *sk, struct sock *
 	conn->sk = sk;
 
 	if (parent)
-		bt_accept_enqueue(parent, sk);
+		bluez_accept_enqueue(parent, sk);
+}
+
+static inline int sco_chan_add(struct sco_conn *conn, struct sock *sk, struct sock *parent)
+{
+	int err = 0;
+
+	sco_conn_lock(conn);
+	if (conn->sk) {
+		err = -EBUSY;
+	} else {
+		__sco_chan_add(conn, sk, parent);
+	}
+	sco_conn_unlock(conn);
+	return err;
+}
+
+static inline struct sock * sco_chan_get(struct sco_conn *conn)
+{
+	struct sock *sk = NULL;
+	sco_conn_lock(conn);
+	sk = conn->sk;
+	sco_conn_unlock(conn);
+	return sk;
 }
 
 /* Delete channel. 
@@ -779,11 +784,11 @@ static void sco_chan_del(struct sock *sk, int err)
 		hci_conn_put(conn->hcon);
 	}
 
-	sk->sk_state = BT_CLOSED;
-	sk->sk_err   = err;
-	sk->sk_state_change(sk);
+	sk->state = BT_CLOSED;
+	sk->err   = err;
+	sk->state_change(sk);
 
-	sock_set_flag(sk, SOCK_ZAPPED);
+	sk->zapped = 1;
 }
 
 static void sco_conn_ready(struct sco_conn *conn)
@@ -797,8 +802,8 @@ static void sco_conn_ready(struct sco_conn *conn)
 	if ((sk = conn->sk)) {
 		sco_sock_clear_timer(sk);
 		bh_lock_sock(sk);
-		sk->sk_state = BT_CONNECTED;
-		sk->sk_state_change(sk);
+		sk->state = BT_CONNECTED;
+		sk->state_change(sk);
 		bh_unlock_sock(sk);
 	} else {
 		parent = sco_get_sock_listen(conn->src);
@@ -810,23 +815,23 @@ static void sco_conn_ready(struct sco_conn *conn)
 		sk = sco_sock_alloc(NULL, BTPROTO_SCO, GFP_ATOMIC);
 		if (!sk) {
 			bh_unlock_sock(parent);
-			goto done;
+                	goto done;
 		}
 
 		sco_sock_init(sk, parent);
 
-		bacpy(&bt_sk(sk)->src, conn->src);
-		bacpy(&bt_sk(sk)->dst, conn->dst);
+		bacpy(&bluez_pi(sk)->src, conn->src);
+		bacpy(&bluez_pi(sk)->dst, conn->dst);
 
 		hci_conn_hold(conn->hcon);
-		__sco_chan_add(conn, sk, parent);
+        	__sco_chan_add(conn, sk, parent);
 
-		sk->sk_state = BT_CONNECTED;
+        	sk->state = BT_CONNECTED;
 
 		/* Wake up parent */
-		parent->sk_data_ready(parent, 1);
-
-		bh_unlock_sock(parent);
+		parent->data_ready(parent, 1);
+	
+        	bh_unlock_sock(parent);
 	}
 
 done:
@@ -834,7 +839,7 @@ done:
 }
 
 /* ----- SCO interface with lower layer (HCI) ----- */
-static int sco_connect_ind(struct hci_dev *hdev, bdaddr_t *bdaddr, __u8 type)
+int sco_connect_ind(struct hci_dev *hdev, bdaddr_t *bdaddr, __u8 type)
 {
 	BT_DBG("hdev %s, bdaddr %s", hdev->name, batostr(bdaddr));
 
@@ -842,7 +847,7 @@ static int sco_connect_ind(struct hci_dev *hdev, bdaddr_t *bdaddr, __u8 type)
 	return HCI_LM_ACCEPT;
 }
 
-static int sco_connect_cfm(struct hci_conn *hcon, __u8 status)
+int sco_connect_cfm(struct hci_conn *hcon, __u8 status)
 {
 	BT_DBG("hcon %p bdaddr %s status %d", hcon, batostr(&hcon->dst), status);
 
@@ -856,23 +861,23 @@ static int sco_connect_cfm(struct hci_conn *hcon, __u8 status)
 		if (conn)
 			sco_conn_ready(conn);
 	} else 
-		sco_conn_del(hcon, bt_err(status));
-
+		sco_conn_del(hcon, bterr(status));
+	
 	return 0;
 }
 
-static int sco_disconn_ind(struct hci_conn *hcon, __u8 reason)
+int sco_disconn_ind(struct hci_conn *hcon, __u8 reason)
 {
 	BT_DBG("hcon %p reason %d", hcon, reason);
 
 	if (hcon->type != SCO_LINK)
 		return 0;
 
-	sco_conn_del(hcon, bt_err(reason));
+	sco_conn_del(hcon, bterr(reason));
 	return 0;
 }
 
-static int sco_recv_scodata(struct hci_conn *hcon, struct sk_buff *skb)
+int sco_recv_scodata(struct hci_conn *hcon, struct sk_buff *skb)
 {
 	struct sco_conn *conn = hcon->sco_data;
 
@@ -891,114 +896,124 @@ drop:
 	return 0;
 }
 
-static ssize_t sco_sysfs_show(struct class *dev, char *buf)
+/* ----- Proc fs support ------ */
+static int sco_sock_dump(char *buf, struct bluez_sock_list *list)
 {
+	struct sco_pinfo *pi;
 	struct sock *sk;
-	struct hlist_node *node;
-	char *str = buf;
+	char *ptr = buf;
 
-	read_lock_bh(&sco_sk_list.lock);
+	write_lock_bh(&list->lock);
 
-	sk_for_each(sk, node, &sco_sk_list.head) {
-		str += sprintf(str, "%s %s %d\n",
-				batostr(&bt_sk(sk)->src), batostr(&bt_sk(sk)->dst),
-				sk->sk_state);
+	for (sk = list->head; sk; sk = sk->next) {
+		pi = sco_pi(sk);
+		ptr += sprintf(ptr, "%s %s %d\n",
+				batostr(&bluez_pi(sk)->src), batostr(&bluez_pi(sk)->dst),
+				sk->state); 
 	}
 
-	read_unlock_bh(&sco_sk_list.lock);
+	write_unlock_bh(&list->lock);
 
-	return (str - buf);
+	ptr += sprintf(ptr, "\n");
+
+	return ptr - buf;
 }
 
-static CLASS_ATTR(sco, S_IRUGO, sco_sysfs_show, NULL);
+static int sco_read_proc(char *buf, char **start, off_t offset, int count, int *eof, void *priv)
+{
+	char *ptr = buf;
+	int len;
 
-static const struct proto_ops sco_sock_ops = {
-	.family		= PF_BLUETOOTH,
-	.owner		= THIS_MODULE,
-	.release	= sco_sock_release,
-	.bind		= sco_sock_bind,
-	.connect	= sco_sock_connect,
-	.listen		= sco_sock_listen,
-	.accept		= sco_sock_accept,
-	.getname	= sco_sock_getname,
-	.sendmsg	= sco_sock_sendmsg,
-	.recvmsg	= bt_sock_recvmsg,
-	.poll		= bt_sock_poll,
-	.ioctl		= sock_no_ioctl,
-	.mmap		= sock_no_mmap,
-	.socketpair	= sock_no_socketpair,
-	.shutdown	= sock_no_shutdown,
-	.setsockopt	= sco_sock_setsockopt,
-	.getsockopt	= sco_sock_getsockopt
+	BT_DBG("count %d, offset %ld", count, offset);
+
+	ptr += sco_sock_dump(ptr, &sco_sk_list);
+	len  = ptr - buf;
+
+	if (len <= count + offset)
+		*eof = 1;
+
+	*start = buf + offset;
+	len -= offset;
+
+	if (len > count)
+		len = count;
+	if (len < 0)
+		len = 0;
+
+	return len;
+}
+
+static struct proto_ops sco_sock_ops = {
+	family:		PF_BLUETOOTH,
+	release:	sco_sock_release,
+	bind:		sco_sock_bind,
+	connect:	sco_sock_connect,
+	listen:		sco_sock_listen,
+	accept:		sco_sock_accept,
+	getname:	sco_sock_getname,
+	sendmsg:	sco_sock_sendmsg,
+	recvmsg:	bluez_sock_recvmsg,
+	poll:		bluez_sock_poll,
+	socketpair:	sock_no_socketpair,
+	ioctl:		sock_no_ioctl,
+	shutdown:	sock_no_shutdown,
+	setsockopt:	sco_sock_setsockopt,
+	getsockopt:	sco_sock_getsockopt,
+	mmap:		sock_no_mmap
 };
 
 static struct net_proto_family sco_sock_family_ops = {
-	.family	= PF_BLUETOOTH,
-	.owner	= THIS_MODULE,
-	.create	= sco_sock_create,
+	family:		PF_BLUETOOTH,
+	create:		sco_sock_create
 };
 
 static struct hci_proto sco_hci_proto = {
-	.name		= "SCO",
-	.id		= HCI_PROTO_SCO,
-	.connect_ind	= sco_connect_ind,
-	.connect_cfm	= sco_connect_cfm,
-	.disconn_ind	= sco_disconn_ind,
-	.recv_scodata	= sco_recv_scodata
+	name:		"SCO",
+	id:		HCI_PROTO_SCO,
+	connect_ind:	sco_connect_ind,
+	connect_cfm:	sco_connect_cfm,
+	disconn_ind:	sco_disconn_ind,
+	recv_scodata:	sco_recv_scodata,
 };
 
-static int __init sco_init(void)
+int __init sco_init(void)
 {
 	int err;
 
-	err = proto_register(&sco_proto, 0);
-	if (err < 0)
+	if ((err = bluez_sock_register(BTPROTO_SCO, &sco_sock_family_ops))) {
+		BT_ERR("Can't register SCO socket layer");
 		return err;
-
-	err = bt_sock_register(BTPROTO_SCO, &sco_sock_family_ops);
-	if (err < 0) {
-		BT_ERR("SCO socket registration failed");
-		goto error;
 	}
 
-	err = hci_register_proto(&sco_hci_proto);
-	if (err < 0) {
-		BT_ERR("SCO protocol registration failed");
-		bt_sock_unregister(BTPROTO_SCO);
-		goto error;
+	if ((err = hci_register_proto(&sco_hci_proto))) {
+		BT_ERR("Can't register SCO protocol");
+		return err;
 	}
 
-	if (class_create_file(bt_class, &class_attr_sco) < 0)
-		BT_ERR("Failed to create SCO info file");
+	create_proc_read_entry("bluetooth/sco", 0, 0, sco_read_proc, NULL);
 
-	BT_INFO("SCO (Voice Link) ver %s", VERSION);
-	BT_INFO("SCO socket layer initialized");
-
+	BT_INFO("BlueZ SCO ver %s Copyright (C) 2000,2001 Qualcomm Inc", VERSION);
+	BT_INFO("Written 2000,2001 by Maxim Krasnyansky <maxk@qualcomm.com>");
 	return 0;
-
-error:
-	proto_unregister(&sco_proto);
-	return err;
 }
 
-static void __exit sco_exit(void)
+void sco_cleanup(void)
 {
-	class_remove_file(bt_class, &class_attr_sco);
+	int err;
 
-	if (bt_sock_unregister(BTPROTO_SCO) < 0)
-		BT_ERR("SCO socket unregistration failed");
+	remove_proc_entry("bluetooth/sco", NULL);
 
-	if (hci_unregister_proto(&sco_hci_proto) < 0)
-		BT_ERR("SCO protocol unregistration failed");
+	/* Unregister socket, protocol and notifier */
+	if ((err = bluez_sock_unregister(BTPROTO_SCO)))
+		BT_ERR("Can't unregister SCO socket layer %d", err);
 
-	proto_unregister(&sco_proto);
+	if ((err = hci_unregister_proto(&sco_hci_proto)))
+		BT_ERR("Can't unregister SCO protocol %d", err);
 }
 
 module_init(sco_init);
-module_exit(sco_exit);
+module_exit(sco_cleanup);
 
-MODULE_AUTHOR("Maxim Krasnyansky <maxk@qualcomm.com>, Marcel Holtmann <marcel@holtmann.org>");
-MODULE_DESCRIPTION("Bluetooth SCO ver " VERSION);
-MODULE_VERSION(VERSION);
+MODULE_AUTHOR("Maxim Krasnyansky <maxk@qualcomm.com>");
+MODULE_DESCRIPTION("BlueZ SCO ver " VERSION);
 MODULE_LICENSE("GPL");
-MODULE_ALIAS("bt-proto-2");

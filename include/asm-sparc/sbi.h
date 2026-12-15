@@ -1,4 +1,4 @@
-/* $Id: sbi.h,v 1.2 1998/03/09 14:04:48 jj Exp $
+/* $Id: sbi.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  * sbi.h:  SBI (Sbus Interface on sun4d) definitions
  *
  * Copyright (C) 1997 Jakub Jelinek <jj@sunsite.mff.cuni.cz>
@@ -65,7 +65,7 @@ struct sbi_regs {
 
 #ifndef __ASSEMBLY__
 
-static inline int acquire_sbi(int devid, int mask)
+extern __inline__ int acquire_sbi(int devid, int mask)
 {
 	__asm__ __volatile__ ("swapa [%2] %3, %0" :
 			      "=r" (mask) :
@@ -75,7 +75,7 @@ static inline int acquire_sbi(int devid, int mask)
 	return mask;
 }
 
-static inline void release_sbi(int devid, int mask)
+extern __inline__ void release_sbi(int devid, int mask)
 {
 	__asm__ __volatile__ ("sta %0, [%1] %2" : :
 			      "r" (mask),
@@ -83,7 +83,7 @@ static inline void release_sbi(int devid, int mask)
 			      "i" (ASI_M_CTL));
 }
 
-static inline void set_sbi_tid(int devid, int targetid)
+extern __inline__ void set_sbi_tid(int devid, int targetid)
 {
 	__asm__ __volatile__ ("sta %0, [%1] %2" : :
 			      "r" (targetid),
@@ -91,7 +91,7 @@ static inline void set_sbi_tid(int devid, int targetid)
 			      "i" (ASI_M_CTL));
 }
 
-static inline int get_sbi_ctl(int devid, int cfgno)
+extern __inline__ int get_sbi_ctl(int devid, int cfgno)
 {
 	int cfg;
 	
@@ -102,7 +102,7 @@ static inline int get_sbi_ctl(int devid, int cfgno)
 	return cfg;
 }
 
-static inline void set_sbi_ctl(int devid, int cfgno, int cfg)
+extern __inline__ void set_sbi_ctl(int devid, int cfgno, int cfg)
 {
 	__asm__ __volatile__ ("sta %0, [%1] %2" : :
 			      "r" (cfg),

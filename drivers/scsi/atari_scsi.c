@@ -65,6 +65,7 @@
 
 
 
+#include <linux/config.h>
 #include <linux/module.h>
 
 #define NDEBUG (0)
@@ -85,12 +86,11 @@
 #include <linux/ctype.h>
 #include <linux/delay.h>
 #include <linux/mm.h>
-#include <linux/blkdev.h>
+#include <linux/blk.h>
 #include <linux/sched.h>
 #include <linux/interrupt.h>
 #include <linux/init.h>
 #include <linux/nvram.h>
-#include <linux/bitops.h>
 
 #include <asm/setup.h>
 #include <asm/atarihw.h>
@@ -99,11 +99,13 @@
 #include <asm/pgtable.h>
 #include <asm/irq.h>
 #include <asm/traps.h>
+#include <asm/bitops.h>
 
 #include "scsi.h"
-#include <scsi/scsi_host.h>
+#include "hosts.h"
 #include "atari_scsi.h"
 #include "NCR5380.h"
+#include "constants.h"
 #include <asm/atari_stdma.h>
 #include <asm/atari_stram.h>
 #include <asm/io.h>
@@ -194,8 +196,8 @@ static int falcon_classify_cmd( Scsi_Cmnd *cmd );
 static unsigned long atari_dma_xfer_len( unsigned long wanted_len,
                                          Scsi_Cmnd *cmd, int write_flag );
 #endif
-static irqreturn_t scsi_tt_intr( int irq, void *dummy);
-static irqreturn_t scsi_falcon_intr( int irq, void *dummy);
+static void scsi_tt_intr( int irq, void *dummy, struct pt_regs *fp);
+static void scsi_falcon_intr( int irq, void *dummy, struct pt_regs *fp);
 static void falcon_release_lock_if_possible( struct NCR5380_hostdata *
                                              hostdata );
 static void falcon_get_lock( void );
@@ -238,17 +240,17 @@ static int atari_read_overruns = 0;
 #endif
 
 static int setup_can_queue = -1;
-module_param(setup_can_queue, int, 0);
+MODULE_PARM(setup_can_queue, "i");
 static int setup_cmd_per_lun = -1;
-module_param(setup_cmd_per_lun, int, 0);
+MODULE_PARM(setup_cmd_per_lun, "i");
 static int setup_sg_tablesize = -1;
-module_param(setup_sg_tablesize, int, 0);
+MODULE_PARM(setup_sg_tablesize, "i");
 #ifdef SUPPORT_TAGS
 static int setup_use_tagged_queuing = -1;
-module_param(setup_use_tagged_queuing, int, 0);
+MODULE_PARM(setup_use_tagged_queuing, "i");
 #endif
 static int setup_hostid = -1;
-module_param(setup_hostid, int, 0);
+MODULE_PARM(setup_hostid, "i");
 
 
 #if defined(CONFIG_TT_DMA_EMUL)
@@ -285,7 +287,7 @@ static int scsi_dma_is_ignored_buserr( unsigned char dma_stat )
  * end-of-DMA, both SCSI ints are triggered simultaneously, so the NCR int has
  * to clear the DMA int pending bit before it allows other level 6 interrupts.
  */
-static void scsi_dma_buserr (int irq, void *dummy)
+static void scsi_dma_buserr (int irq, void *dummy, struct pt_regs *fp)
 {
 	unsigned char	dma_stat = tt_scsi_dma.dma_ctrl;
 
@@ -314,7 +316,7 @@ static void scsi_dma_buserr (int irq, void *dummy)
 #endif
 
 
-static irqreturn_t scsi_tt_intr (int irq, void *dummy)
+static void scsi_tt_intr (int irq, void *dummy, struct pt_regs *fp)
 {
 #ifdef REAL_DMA
 	int dma_stat;
@@ -402,11 +404,10 @@ static irqreturn_t scsi_tt_intr (int irq, void *dummy)
 	/* To be sure the int is not masked */
 	atari_enable_irq( IRQ_TT_MFP_SCSI );
 #endif
-	return IRQ_HANDLED;
 }
 
 
-static irqreturn_t scsi_falcon_intr (int irq, void *dummy)
+static void scsi_falcon_intr (int irq, void *dummy, struct pt_regs *fp)
 {
 #ifdef REAL_DMA
 	int dma_stat;
@@ -463,7 +464,6 @@ static irqreturn_t scsi_falcon_intr (int irq, void *dummy)
 #endif /* REAL_DMA */
 
 	NCR5380_intr (0, 0, 0);
-	return IRQ_HANDLED;
 }
 
 
@@ -509,11 +509,12 @@ static int falcon_dont_release = 0;
 static void
 falcon_release_lock_if_possible( struct NCR5380_hostdata * hostdata )
 {
-	unsigned long flags;
+	unsigned long	oldflags;
 		
 	if (IS_A_TT()) return;
 	
-	local_irq_save(flags);
+	save_flags(oldflags);
+	cli();
 
 	if (falcon_got_lock &&
 		!hostdata->disconnected_queue &&
@@ -524,7 +525,7 @@ falcon_release_lock_if_possible( struct NCR5380_hostdata * hostdata )
 #if 0
 			printk("WARNING: Lock release not allowed. Ignored\n");
 #endif
-			local_irq_restore(flags);
+			restore_flags(oldflags);
 			return;
 		}
 		falcon_got_lock = 0;
@@ -532,7 +533,7 @@ falcon_release_lock_if_possible( struct NCR5380_hostdata * hostdata )
 		wake_up( &falcon_fairness_wait );
 	}
 
-	local_irq_restore(flags);
+	restore_flags(oldflags);
 }
 
 /* This function manages the locking of the ST-DMA.
@@ -552,11 +553,12 @@ falcon_release_lock_if_possible( struct NCR5380_hostdata * hostdata )
 
 static void falcon_get_lock( void )
 {
-	unsigned long flags;
+	unsigned long	oldflags;
 
 	if (IS_A_TT()) return;
 
-	local_irq_save(flags);
+	save_flags(oldflags);
+	cli();
 
 	while( !in_interrupt() && falcon_got_lock && stdma_others_waiting() )
 		sleep_on( &falcon_fairness_wait );
@@ -576,7 +578,7 @@ static void falcon_get_lock( void )
 		}
 	}	
 
-	local_irq_restore(flags);
+	restore_flags(oldflags);
 	if (!falcon_got_lock)
 		panic("Falcon SCSI: someone stole the lock :-(\n");
 }
@@ -599,7 +601,7 @@ int atari_queue_command (Scsi_Cmnd *cmd, void (*done)(Scsi_Cmnd *))
 #endif
 
 
-int atari_scsi_detect (struct scsi_host_template *host)
+int atari_scsi_detect (Scsi_Host_Template *host)
 {
 	static int called = 0;
 	struct Scsi_Host *instance;
@@ -820,11 +822,11 @@ void __init atari_scsi_setup(char *str, int *ints)
 #endif
 }
 
-int atari_scsi_bus_reset(Scsi_Cmnd *cmd)
+int atari_scsi_reset( Scsi_Cmnd *cmd, unsigned int reset_flags)
 {
 	int		rv;
 	struct NCR5380_hostdata *hostdata =
-		(struct NCR5380_hostdata *)cmd->device->host->hostdata;
+		(struct NCR5380_hostdata *)cmd->host->hostdata;
 
 	/* For doing the reset, SCSI interrupts must be disabled first,
 	 * since the 5380 raises its IRQ line while _RST is active and we
@@ -846,7 +848,7 @@ int atari_scsi_bus_reset(Scsi_Cmnd *cmd)
 #endif /* REAL_DMA */
 	}
 
-	rv = NCR5380_bus_reset(cmd);
+	rv = NCR5380_reset(cmd, reset_flags);
 
 	/* Re-enable ints */
 	if (IS_A_TT()) {
@@ -1140,23 +1142,5 @@ static void atari_scsi_falcon_reg_write( unsigned char reg, unsigned char value 
 
 #include "atari_NCR5380.c"
 
-static struct scsi_host_template driver_template = {
-	.proc_info		= atari_scsi_proc_info,
-	.name			= "Atari native SCSI",
-	.detect			= atari_scsi_detect,
-	.release		= atari_scsi_release,
-	.info			= atari_scsi_info,
-	.queuecommand		= atari_scsi_queue_command,
-	.eh_abort_handler	= atari_scsi_abort,
-	.eh_bus_reset_handler	= atari_scsi_bus_reset,
-	.can_queue		= 0, /* initialized at run-time */
-	.this_id		= 0, /* initialized at run-time */
-	.sg_tablesize		= 0, /* initialized at run-time */
-	.cmd_per_lun		= 0, /* initialized at run-time */
-	.use_clustering		= DISABLE_CLUSTERING
-};
-
-
+static Scsi_Host_Template driver_template = ATARI_SCSI;
 #include "scsi_module.c"
-
-MODULE_LICENSE("GPL");

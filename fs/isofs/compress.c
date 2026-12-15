@@ -16,13 +16,32 @@
  * Transparent decompression of files on an iso9660 filesystem
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
+
+#include <linux/stat.h>
+#include <linux/sched.h>
+#include <linux/iso_fs.h>
+#include <linux/kernel.h>
+#include <linux/major.h>
+#include <linux/mm.h>
+#include <linux/string.h>
+#include <linux/locks.h>
+#include <linux/slab.h>
+#include <linux/errno.h>
+#include <linux/cdrom.h>
 #include <linux/init.h>
-
+#include <linux/nls.h>
+#include <linux/ctype.h>
+#include <linux/smp_lock.h>
+#include <linux/blkdev.h>
 #include <linux/vmalloc.h>
-#include <linux/zlib.h>
+#include <linux/zlib_fs.h>
 
-#include "isofs.h"
+#include <asm/system.h>
+#include <asm/uaccess.h>
+#include <asm/semaphore.h>
+
 #include "zisofs.h"
 
 /* This should probably be global. */
@@ -53,8 +72,8 @@ static int zisofs_readpage(struct file *file, struct page *page)
 	unsigned long bufmask  = bufsize - 1;
 	int err = -EIO;
 	int i;
-	unsigned int header_size = ISOFS_I(inode)->i_format_parm[0];
-	unsigned int zisofs_block_shift = ISOFS_I(inode)->i_format_parm[1];
+	unsigned int header_size = inode->u.isofs_i.i_format_parm[0];
+	unsigned int zisofs_block_shift = inode->u.isofs_i.i_format_parm[1];
 	/* unsigned long zisofs_block_size = 1UL << zisofs_block_shift; */
 	unsigned int zisofs_block_page_shift = zisofs_block_shift-PAGE_CACHE_SHIFT;
 	unsigned long zisofs_block_pages = 1UL << zisofs_block_page_shift;
@@ -95,7 +114,7 @@ static int zisofs_readpage(struct file *file, struct page *page)
 	blockendptr = blockptr + 4;
 
 	indexblocks = ((blockptr^blockendptr) >> bufshift) ? 2 : 1;
-	ptrbh[0] = ptrbh[1] = NULL;
+	ptrbh[0] = ptrbh[1] = 0;
 
 	if ( isofs_get_blocks(inode, blockptr >> bufshift, ptrbh, indexblocks) != indexblocks ) {
 		if ( ptrbh[0] ) brelse(ptrbh[0]);
@@ -113,7 +132,7 @@ static int zisofs_readpage(struct file *file, struct page *page)
 			brelse(ptrbh[1]);
 		goto eio;
 	}
-	cstart = le32_to_cpu(*(__le32 *)(bh->b_data + (blockptr & bufmask)));
+	cstart = le32_to_cpu(*(u32 *)(bh->b_data + (blockptr & bufmask)));
 
 	if ( indexblocks == 2 ) {
 		/* We just crossed a block boundary.  Switch to the next block */
@@ -125,16 +144,10 @@ static int zisofs_readpage(struct file *file, struct page *page)
 			goto eio;
 		}
 	}
-	cend = le32_to_cpu(*(__le32 *)(bh->b_data + (blockendptr & bufmask)));
+	cend = le32_to_cpu(*(u32 *)(bh->b_data + (blockendptr & bufmask)));
 	brelse(bh);
 
-	if (cstart > cend)
-		goto eio;
-		
 	csize = cend-cstart;
-
-	if (csize > deflateBound(1UL << zisofs_block_shift))
-		goto eio;
 
 	/* Now page[] contains an array of pages, any of which can be NULL,
 	   and the locks on which we hold.  We should now read the data and
@@ -151,7 +164,7 @@ static int zisofs_readpage(struct file *file, struct page *page)
 				flush_dcache_page(page);
 				SetPageUptodate(page);
 				kunmap(page);
-				unlock_page(page);
+				UnlockPage(page);
 				if ( fpage == xpage )
 					err = 0; /* The critical page */
 				else
@@ -196,7 +209,7 @@ static int zisofs_readpage(struct file *file, struct page *page)
 		stream.workspace = zisofs_zlib_workspace;
 		down(&zisofs_zlib_semaphore);
 		
-		zerr = zlib_inflateInit(&stream);
+		zerr = zlib_fs_inflateInit(&stream);
 		if ( zerr != Z_OK ) {
 			if ( err && zerr == Z_MEM_ERROR )
 				err = -ENOMEM;
@@ -237,7 +250,7 @@ static int zisofs_readpage(struct file *file, struct page *page)
 					}
 				}
 				ao = stream.avail_out;  ai = stream.avail_in;
-				zerr = zlib_inflate(&stream, Z_SYNC_FLUSH);
+				zerr = zlib_fs_inflate(&stream, Z_SYNC_FLUSH);
 				left_out = stream.avail_out;
 				if ( zerr == Z_BUF_ERROR && stream.avail_in == 0 )
 					continue;
@@ -269,7 +282,7 @@ static int zisofs_readpage(struct file *file, struct page *page)
 					flush_dcache_page(page);
 					SetPageUptodate(page);
 					kunmap(page);
-					unlock_page(page);
+					UnlockPage(page);
 					if ( fpage == xpage )
 						err = 0; /* The critical page */
 					else
@@ -278,7 +291,7 @@ static int zisofs_readpage(struct file *file, struct page *page)
 				fpage++;
 			}
 		}
-		zlib_inflateEnd(&stream);
+		zlib_fs_inflateEnd(&stream);
 
 	z_eio:
 		up(&zisofs_zlib_semaphore);
@@ -300,7 +313,7 @@ eio:
 			if ( fpage == xpage )
 				SetPageError(page);
 			kunmap(page);
-			unlock_page(page);
+			UnlockPage(page);
 			if ( fpage != xpage )
 				page_cache_release(page);
 		}
@@ -311,13 +324,13 @@ eio:
 	return err;
 }
 
-const struct address_space_operations zisofs_aops = {
-	.readpage = zisofs_readpage,
+struct address_space_operations zisofs_aops = {
+	readpage: zisofs_readpage,
 	/* No sync_page operation supported? */
 	/* No bmap operation supported */
 };
 
-static int initialized;
+static int initialized = 0;
 
 int __init zisofs_init(void)
 {
@@ -326,7 +339,7 @@ int __init zisofs_init(void)
 		return 0;
 	}
 
-	zisofs_zlib_workspace = vmalloc(zlib_inflate_workspacesize());
+	zisofs_zlib_workspace = vmalloc(zlib_fs_inflate_workspacesize());
 	if ( !zisofs_zlib_workspace )
 		return -ENOMEM;
 	init_MUTEX(&zisofs_zlib_semaphore);
@@ -335,7 +348,7 @@ int __init zisofs_init(void)
 	return 0;
 }
 
-void zisofs_cleanup(void)
+void __exit zisofs_cleanup(void)
 {
 	if ( !initialized ) {
 		printk("zisofs_cleanup: called without initialization\n");

@@ -1,5 +1,5 @@
 /*
- *  linux/net/sunrpc/clnt.c
+ *  linux/net/sunrpc/rpcclnt.c
  *
  *  This file contains the high-level RPC interface.
  *  It is modeled as a finite state machine to support both synchronous
@@ -7,7 +7,7 @@
  *
  *  -	RPC header generation and argument serialization.
  *  -	Credential refresh.
- *  -	TCP connect handling.
+ *  -	TCP reconnect handling (when finished).
  *  -	Retry of operation when it is suspected the operation failed because
  *	of uid squashing on the server, or when the credentials were stale
  *	and need to be refreshed, or when a packet was damaged in transit.
@@ -23,19 +23,18 @@
 
 #include <asm/system.h>
 
-#include <linux/module.h>
 #include <linux/types.h>
 #include <linux/mm.h>
 #include <linux/slab.h>
+#include <linux/in.h>
 #include <linux/utsname.h>
-#include <linux/workqueue.h>
 
 #include <linux/sunrpc/clnt.h>
-#include <linux/sunrpc/rpc_pipe_fs.h>
-#include <linux/sunrpc/metrics.h>
+
+#include <linux/nfs.h>
 
 
-#define RPC_SLACK_SPACE		(1024)	/* total overkill */
+#define RPC_SLACK_SPACE		512	/* total overkill */
 
 #ifdef RPC_DEBUG
 # define RPCDBG_FACILITY	RPCDBG_CALL
@@ -44,238 +43,91 @@
 static DECLARE_WAIT_QUEUE_HEAD(destroy_wait);
 
 
-static void	call_start(struct rpc_task *task);
 static void	call_reserve(struct rpc_task *task);
 static void	call_reserveresult(struct rpc_task *task);
 static void	call_allocate(struct rpc_task *task);
 static void	call_encode(struct rpc_task *task);
 static void	call_decode(struct rpc_task *task);
 static void	call_bind(struct rpc_task *task);
-static void	call_bind_status(struct rpc_task *task);
 static void	call_transmit(struct rpc_task *task);
 static void	call_status(struct rpc_task *task);
-static void	call_transmit_status(struct rpc_task *task);
 static void	call_refresh(struct rpc_task *task);
 static void	call_refreshresult(struct rpc_task *task);
 static void	call_timeout(struct rpc_task *task);
-static void	call_connect(struct rpc_task *task);
-static void	call_connect_status(struct rpc_task *task);
-static __be32 *	call_header(struct rpc_task *task);
-static __be32 *	call_verify(struct rpc_task *task);
+static void	call_reconnect(struct rpc_task *task);
+static void	child_reconnect(struct rpc_task *);
+static void	child_reconnect_status(struct rpc_task *);
+static u32 *	call_header(struct rpc_task *task);
+static u32 *	call_verify(struct rpc_task *task);
 
 
-static int
-rpc_setup_pipedir(struct rpc_clnt *clnt, char *dir_name)
-{
-	static uint32_t clntid;
-	int error;
-
-	clnt->cl_vfsmnt = ERR_PTR(-ENOENT);
-	clnt->cl_dentry = ERR_PTR(-ENOENT);
-	if (dir_name == NULL)
-		return 0;
-
-	clnt->cl_vfsmnt = rpc_get_mount();
-	if (IS_ERR(clnt->cl_vfsmnt))
-		return PTR_ERR(clnt->cl_vfsmnt);
-
-	for (;;) {
-		snprintf(clnt->cl_pathname, sizeof(clnt->cl_pathname),
-				"%s/clnt%x", dir_name,
-				(unsigned int)clntid++);
-		clnt->cl_pathname[sizeof(clnt->cl_pathname) - 1] = '\0';
-		clnt->cl_dentry = rpc_mkdir(clnt->cl_pathname, clnt);
-		if (!IS_ERR(clnt->cl_dentry))
-			return 0;
-		error = PTR_ERR(clnt->cl_dentry);
-		if (error != -EEXIST) {
-			printk(KERN_INFO "RPC: Couldn't create pipefs entry %s, error %d\n",
-					clnt->cl_pathname, error);
-			rpc_put_mount();
-			return error;
-		}
-	}
-}
-
-static struct rpc_clnt * rpc_new_client(struct rpc_xprt *xprt, char *servname, struct rpc_program *program, u32 vers, rpc_authflavor_t flavor)
+/*
+ * Create an RPC client
+ * FIXME: This should also take a flags argument (as in task->tk_flags).
+ * It's called (among others) from pmap_create_client, which may in
+ * turn be called by an async task. In this case, rpciod should not be
+ * made to sleep too long.
+ */
+struct rpc_clnt *
+rpc_create_client(struct rpc_xprt *xprt, char *servname,
+		  struct rpc_program *program, u32 vers, int flavor)
 {
 	struct rpc_version	*version;
 	struct rpc_clnt		*clnt = NULL;
-	struct rpc_auth		*auth;
-	int err;
-	int len;
 
 	dprintk("RPC: creating %s client for %s (xprt %p)\n",
 		program->name, servname, xprt);
 
-	err = -EINVAL;
+#ifdef RPC_DEBUG
+	rpc_register_sysctl();
+#endif
+
 	if (!xprt)
-		goto out_no_xprt;
+		goto out;
 	if (vers >= program->nrvers || !(version = program->version[vers]))
-		goto out_err;
+		goto out;
 
-	err = -ENOMEM;
-	clnt = kzalloc(sizeof(*clnt), GFP_KERNEL);
+	clnt = (struct rpc_clnt *) rpc_allocate(0, sizeof(*clnt));
 	if (!clnt)
-		goto out_err;
+		goto out_no_clnt;
+	memset(clnt, 0, sizeof(*clnt));
 	atomic_set(&clnt->cl_users, 0);
-	atomic_set(&clnt->cl_count, 1);
-	clnt->cl_parent = clnt;
-
-	clnt->cl_server = clnt->cl_inline_name;
-	len = strlen(servname) + 1;
-	if (len > sizeof(clnt->cl_inline_name)) {
-		char *buf = kmalloc(len, GFP_KERNEL);
-		if (buf != 0)
-			clnt->cl_server = buf;
-		else
-			len = sizeof(clnt->cl_inline_name);
-	}
-	strlcpy(clnt->cl_server, servname, len);
 
 	clnt->cl_xprt     = xprt;
 	clnt->cl_procinfo = version->procs;
 	clnt->cl_maxproc  = version->nrprocs;
+	clnt->cl_server   = servname;
 	clnt->cl_protname = program->name;
+	clnt->cl_port     = xprt->addr.sin_port;
 	clnt->cl_prog     = program->number;
 	clnt->cl_vers     = version->number;
+	clnt->cl_prot     = xprt->prot;
 	clnt->cl_stats    = program->stats;
-	clnt->cl_metrics  = rpc_alloc_iostats(clnt);
+	clnt->cl_bindwait = RPC_INIT_WAITQ("bindwait");
 
-	if (!xprt_bound(clnt->cl_xprt))
+	if (!clnt->cl_port)
 		clnt->cl_autobind = 1;
 
-	clnt->cl_rtt = &clnt->cl_rtt_default;
-	rpc_init_rtt(&clnt->cl_rtt_default, xprt->timeout.to_initval);
-
-	err = rpc_setup_pipedir(clnt, program->pipe_dir_name);
-	if (err < 0)
-		goto out_no_path;
-
-	auth = rpcauth_create(flavor, clnt);
-	if (IS_ERR(auth)) {
-		printk(KERN_INFO "RPC: Couldn't create auth handle (flavor %u)\n",
-				flavor);
-		err = PTR_ERR(auth);
+	if (!rpcauth_create(flavor, clnt))
 		goto out_no_auth;
-	}
 
 	/* save the nodename */
-	clnt->cl_nodelen = strlen(utsname()->nodename);
+	clnt->cl_nodelen = strlen(system_utsname.nodename);
 	if (clnt->cl_nodelen > UNX_MAXNODENAME)
 		clnt->cl_nodelen = UNX_MAXNODENAME;
-	memcpy(clnt->cl_nodename, utsname()->nodename, clnt->cl_nodelen);
+	memcpy(clnt->cl_nodename, system_utsname.nodename, clnt->cl_nodelen);
+out:
 	return clnt;
 
-out_no_auth:
-	if (!IS_ERR(clnt->cl_dentry)) {
-		rpc_rmdir(clnt->cl_dentry);
-		rpc_put_mount();
-	}
-out_no_path:
-	if (clnt->cl_server != clnt->cl_inline_name)
-		kfree(clnt->cl_server);
-	kfree(clnt);
-out_err:
-	xprt_put(xprt);
-out_no_xprt:
-	return ERR_PTR(err);
-}
-
-/*
- * rpc_create - create an RPC client and transport with one call
- * @args: rpc_clnt create argument structure
- *
- * Creates and initializes an RPC transport and an RPC client.
- *
- * It can ping the server in order to determine if it is up, and to see if
- * it supports this program and version.  RPC_CLNT_CREATE_NOPING disables
- * this behavior so asynchronous tasks can also use rpc_create.
- */
-struct rpc_clnt *rpc_create(struct rpc_create_args *args)
-{
-	struct rpc_xprt *xprt;
-	struct rpc_clnt *clnt;
-
-	xprt = xprt_create_transport(args->protocol, args->address,
-					args->addrsize, args->timeout);
-	if (IS_ERR(xprt))
-		return (struct rpc_clnt *)xprt;
-
-	/*
-	 * By default, kernel RPC client connects from a reserved port.
-	 * CAP_NET_BIND_SERVICE will not be set for unprivileged requesters,
-	 * but it is always enabled for rpciod, which handles the connect
-	 * operation.
-	 */
-	xprt->resvport = 1;
-	if (args->flags & RPC_CLNT_CREATE_NONPRIVPORT)
-		xprt->resvport = 0;
-
-	dprintk("RPC:       creating %s client for %s (xprt %p)\n",
-		args->program->name, args->servername, xprt);
-
-	clnt = rpc_new_client(xprt, args->servername, args->program,
-				args->version, args->authflavor);
-	if (IS_ERR(clnt))
-		return clnt;
-
-	if (!(args->flags & RPC_CLNT_CREATE_NOPING)) {
-		int err = rpc_ping(clnt, RPC_TASK_SOFT|RPC_TASK_NOINTR);
-		if (err != 0) {
-			rpc_shutdown_client(clnt);
-			return ERR_PTR(err);
-		}
-	}
-
-	clnt->cl_softrtry = 1;
-	if (args->flags & RPC_CLNT_CREATE_HARDRTRY)
-		clnt->cl_softrtry = 0;
-
-	if (args->flags & RPC_CLNT_CREATE_INTR)
-		clnt->cl_intr = 1;
-	if (args->flags & RPC_CLNT_CREATE_AUTOBIND)
-		clnt->cl_autobind = 1;
-	if (args->flags & RPC_CLNT_CREATE_ONESHOT)
-		clnt->cl_oneshot = 1;
-
-	return clnt;
-}
-EXPORT_SYMBOL_GPL(rpc_create);
-
-/*
- * This function clones the RPC client structure. It allows us to share the
- * same transport while varying parameters such as the authentication
- * flavour.
- */
-struct rpc_clnt *
-rpc_clone_client(struct rpc_clnt *clnt)
-{
-	struct rpc_clnt *new;
-
-	new = kmalloc(sizeof(*new), GFP_KERNEL);
-	if (!new)
-		goto out_no_clnt;
-	memcpy(new, clnt, sizeof(*new));
-	atomic_set(&new->cl_count, 1);
-	atomic_set(&new->cl_users, 0);
-	new->cl_parent = clnt;
-	atomic_inc(&clnt->cl_count);
-	new->cl_xprt = xprt_get(clnt->cl_xprt);
-	/* Turn off autobind on clones */
-	new->cl_autobind = 0;
-	new->cl_oneshot = 0;
-	new->cl_dead = 0;
-	if (!IS_ERR(new->cl_dentry))
-		dget(new->cl_dentry);
-	rpc_init_rtt(&new->cl_rtt_default, clnt->cl_xprt->timeout.to_initval);
-	if (new->cl_auth)
-		atomic_inc(&new->cl_auth->au_count);
-	new->cl_metrics = rpc_alloc_iostats(clnt);
-	return new;
 out_no_clnt:
-	printk(KERN_INFO "RPC: out of memory in %s\n", __FUNCTION__);
-	return ERR_PTR(-ENOMEM);
+	printk(KERN_INFO "RPC: out of memory in rpc_create_client\n");
+	goto out;
+out_no_auth:
+	printk(KERN_INFO "RPC: Couldn't create auth handle (flavor %d)\n",
+		flavor);
+	rpc_free(clnt);
+	clnt = NULL;
+	goto out;
 }
 
 /*
@@ -287,28 +139,19 @@ out_no_clnt:
 int
 rpc_shutdown_client(struct rpc_clnt *clnt)
 {
-	dprintk("RPC: shutting down %s client for %s, tasks=%d\n",
-			clnt->cl_protname, clnt->cl_server,
-			atomic_read(&clnt->cl_users));
-
-	while (atomic_read(&clnt->cl_users) > 0) {
+	dprintk("RPC: shutting down %s client for %s\n",
+		clnt->cl_protname, clnt->cl_server);
+	while (atomic_read(&clnt->cl_users)) {
+#ifdef RPC_DEBUG
+		dprintk("RPC: rpc_shutdown_client: client %s, tasks=%d\n",
+			clnt->cl_protname, atomic_read(&clnt->cl_users));
+#endif
 		/* Don't let rpc_release_client destroy us */
 		clnt->cl_oneshot = 0;
 		clnt->cl_dead = 0;
 		rpc_killall_tasks(clnt);
-		wait_event_timeout(destroy_wait,
-			!atomic_read(&clnt->cl_users), 1*HZ);
+		sleep_on_timeout(&destroy_wait, 1*HZ);
 	}
-
-	if (atomic_read(&clnt->cl_users) < 0) {
-		printk(KERN_ERR "RPC: rpc_shutdown_client clnt %p tasks=%d\n",
-				clnt, atomic_read(&clnt->cl_users));
-#ifdef RPC_DEBUG
-		rpc_show_tasks();
-#endif
-		BUG();
-	}
-
 	return rpc_destroy_client(clnt);
 }
 
@@ -318,33 +161,18 @@ rpc_shutdown_client(struct rpc_clnt *clnt)
 int
 rpc_destroy_client(struct rpc_clnt *clnt)
 {
-	if (!atomic_dec_and_test(&clnt->cl_count))
-		return 1;
-	BUG_ON(atomic_read(&clnt->cl_users) != 0);
-
 	dprintk("RPC: destroying %s client for %s\n",
 			clnt->cl_protname, clnt->cl_server);
+
 	if (clnt->cl_auth) {
 		rpcauth_destroy(clnt->cl_auth);
 		clnt->cl_auth = NULL;
 	}
-	if (clnt->cl_parent != clnt) {
-		if (!IS_ERR(clnt->cl_dentry))
-			dput(clnt->cl_dentry);
-		rpc_destroy_client(clnt->cl_parent);
-		goto out_free;
+	if (clnt->cl_xprt) {
+		xprt_destroy(clnt->cl_xprt);
+		clnt->cl_xprt = NULL;
 	}
-	if (!IS_ERR(clnt->cl_dentry)) {
-		rpc_rmdir(clnt->cl_dentry);
-		rpc_put_mount();
-	}
-	if (clnt->cl_server != clnt->cl_inline_name)
-		kfree(clnt->cl_server);
-out_free:
-	rpc_free_iostats(clnt->cl_metrics);
-	clnt->cl_metrics = NULL;
-	xprt_put(clnt->cl_xprt);
-	kfree(clnt);
+	rpc_free(clnt);
 	return 0;
 }
 
@@ -364,98 +192,92 @@ rpc_release_client(struct rpc_clnt *clnt)
 		rpc_destroy_client(clnt);
 }
 
-/**
- * rpc_bind_new_program - bind a new RPC program to an existing client
- * @old - old rpc_client
- * @program - rpc program to set
- * @vers - rpc program version
- *
- * Clones the rpc client and sets up a new RPC program. This is mainly
- * of use for enabling different RPC programs to share the same transport.
- * The Sun NFSv2/v3 ACL protocol can do this.
- */
-struct rpc_clnt *rpc_bind_new_program(struct rpc_clnt *old,
-				      struct rpc_program *program,
-				      int vers)
-{
-	struct rpc_clnt *clnt;
-	struct rpc_version *version;
-	int err;
-
-	BUG_ON(vers >= program->nrvers || !program->version[vers]);
-	version = program->version[vers];
-	clnt = rpc_clone_client(old);
-	if (IS_ERR(clnt))
-		goto out;
-	clnt->cl_procinfo = version->procs;
-	clnt->cl_maxproc  = version->nrprocs;
-	clnt->cl_protname = program->name;
-	clnt->cl_prog     = program->number;
-	clnt->cl_vers     = version->number;
-	clnt->cl_stats    = program->stats;
-	err = rpc_ping(clnt, RPC_TASK_SOFT|RPC_TASK_NOINTR);
-	if (err != 0) {
-		rpc_shutdown_client(clnt);
-		clnt = ERR_PTR(err);
-	}
-out:	
-	return clnt;
-}
-
 /*
  * Default callback for async RPC calls
  */
 static void
-rpc_default_callback(struct rpc_task *task, void *data)
+rpc_default_callback(struct rpc_task *task)
 {
 }
-
-static const struct rpc_call_ops rpc_default_ops = {
-	.rpc_call_done = rpc_default_callback,
-};
 
 /*
- *	Export the signal mask handling for synchronous code that
+ *	Export the signal mask handling for aysnchronous code that
  *	sleeps on RPC calls
  */
-#define RPC_INTR_SIGNALS (sigmask(SIGHUP) | sigmask(SIGINT) | sigmask(SIGQUIT) | sigmask(SIGTERM))
  
-static void rpc_save_sigmask(sigset_t *oldset, int intr)
-{
-	unsigned long	sigallow = sigmask(SIGKILL);
-	sigset_t sigmask;
-
-	/* Block all signals except those listed in sigallow */
-	if (intr)
-		sigallow |= RPC_INTR_SIGNALS;
-	siginitsetinv(&sigmask, sigallow);
-	sigprocmask(SIG_BLOCK, &sigmask, oldset);
-}
-
-static inline void rpc_task_sigmask(struct rpc_task *task, sigset_t *oldset)
-{
-	rpc_save_sigmask(oldset, !RPC_TASK_UNINTERRUPTIBLE(task));
-}
-
-static inline void rpc_restore_sigmask(sigset_t *oldset)
-{
-	sigprocmask(SIG_SETMASK, oldset, NULL);
-}
-
 void rpc_clnt_sigmask(struct rpc_clnt *clnt, sigset_t *oldset)
 {
-	rpc_save_sigmask(oldset, clnt->cl_intr);
+	unsigned long	sigallow = sigmask(SIGKILL);
+	unsigned long	irqflags;
+	
+	/* Turn off various signals */
+	if (clnt->cl_intr) {
+		struct k_sigaction *action = current->sig->action;
+		if (action[SIGINT-1].sa.sa_handler == SIG_DFL)
+			sigallow |= sigmask(SIGINT);
+		if (action[SIGQUIT-1].sa.sa_handler == SIG_DFL)
+			sigallow |= sigmask(SIGQUIT);
+	}
+	spin_lock_irqsave(&current->sigmask_lock, irqflags);
+	*oldset = current->blocked;
+	siginitsetinv(&current->blocked, sigallow & ~oldset->sig[0]);
+	recalc_sigpending(current);
+	spin_unlock_irqrestore(&current->sigmask_lock, irqflags);
 }
 
 void rpc_clnt_sigunmask(struct rpc_clnt *clnt, sigset_t *oldset)
 {
-	rpc_restore_sigmask(oldset);
+	unsigned long	irqflags;
+	
+	spin_lock_irqsave(&current->sigmask_lock, irqflags);
+	current->blocked = *oldset;
+	recalc_sigpending(current);
+	spin_unlock_irqrestore(&current->sigmask_lock, irqflags);
 }
 
 /*
  * New rpc_call implementation
  */
 int rpc_call_sync(struct rpc_clnt *clnt, struct rpc_message *msg, int flags)
+{
+	struct rpc_task	my_task, *task = &my_task;
+	sigset_t	oldset;
+	int		status;
+
+	/* If this client is slain all further I/O fails */
+	if (clnt->cl_dead) 
+		return -EIO;
+
+	if (flags & RPC_TASK_ASYNC) {
+		printk("rpc_call_sync: Illegal flag combination for synchronous task\n");
+		flags &= ~RPC_TASK_ASYNC;
+	}
+
+	rpc_clnt_sigmask(clnt, &oldset);		
+
+	/* Create/initialize a new RPC task */
+	rpc_init_task(task, clnt, NULL, flags);
+	rpc_call_setup(task, msg, 0);
+
+	/* Set up the call info struct and execute the task */
+	if (task->tk_status == 0)
+		status = rpc_execute(task);
+	else {
+		status = task->tk_status;
+		rpc_release_task(task);
+	}
+
+	rpc_clnt_sigunmask(clnt, &oldset);		
+
+	return status;
+}
+
+/*
+ * New rpc_call implementation
+ */
+int
+rpc_call_async(struct rpc_clnt *clnt, struct rpc_message *msg, int flags,
+	       rpc_action callback, void *data)
 {
 	struct rpc_task	*task;
 	sigset_t	oldset;
@@ -465,72 +287,31 @@ int rpc_call_sync(struct rpc_clnt *clnt, struct rpc_message *msg, int flags)
 	if (clnt->cl_dead) 
 		return -EIO;
 
-	BUG_ON(flags & RPC_TASK_ASYNC);
-
-	status = -ENOMEM;
-	task = rpc_new_task(clnt, flags, &rpc_default_ops, NULL);
-	if (task == NULL)
-		goto out;
-
-	/* Mask signals on RPC calls _and_ GSS_AUTH upcalls */
-	rpc_task_sigmask(task, &oldset);
-
-	rpc_call_setup(task, msg, 0);
-
-	/* Set up the call info struct and execute the task */
-	status = task->tk_status;
-	if (status == 0) {
-		atomic_inc(&task->tk_count);
-		status = rpc_execute(task);
-		if (status == 0)
-			status = task->tk_status;
-	}
-	rpc_restore_sigmask(&oldset);
-	rpc_release_task(task);
-out:
-	return status;
-}
-
-/*
- * New rpc_call implementation
- */
-int
-rpc_call_async(struct rpc_clnt *clnt, struct rpc_message *msg, int flags,
-	       const struct rpc_call_ops *tk_ops, void *data)
-{
-	struct rpc_task	*task;
-	sigset_t	oldset;
-	int		status;
-
-	/* If this client is slain all further I/O fails */
-	status = -EIO;
-	if (clnt->cl_dead) 
-		goto out_release;
-
 	flags |= RPC_TASK_ASYNC;
 
-	/* Create/initialize a new RPC task */
-	status = -ENOMEM;
-	if (!(task = rpc_new_task(clnt, flags, tk_ops, data)))
-		goto out_release;
+	rpc_clnt_sigmask(clnt, &oldset);		
 
-	/* Mask signals on GSS_AUTH upcalls */
-	rpc_task_sigmask(task, &oldset);		
+	/* Create/initialize a new RPC task */
+	if (!callback)
+		callback = rpc_default_callback;
+	status = -ENOMEM;
+	if (!(task = rpc_new_task(clnt, callback, flags)))
+		goto out;
+	task->tk_calldata = data;
 
 	rpc_call_setup(task, msg, 0);
 
 	/* Set up the call info struct and execute the task */
-	status = task->tk_status;
-	if (status == 0)
-		rpc_execute(task);
-	else
+	if (task->tk_status == 0)
+		status = rpc_execute(task);
+	else {
+		status = task->tk_status;
 		rpc_release_task(task);
+	}
 
-	rpc_restore_sigmask(&oldset);		
-	return status;
-out_release:
-	if (tk_ops->rpc_release != NULL)
-		tk_ops->rpc_release(data);
+out:
+	rpc_clnt_sigunmask(clnt, &oldset);		
+
 	return status;
 }
 
@@ -541,84 +322,20 @@ rpc_call_setup(struct rpc_task *task, struct rpc_message *msg, int flags)
 	task->tk_msg   = *msg;
 	task->tk_flags |= flags;
 	/* Bind the user cred */
-	if (task->tk_msg.rpc_cred != NULL)
+	if (task->tk_msg.rpc_cred != NULL) {
 		rpcauth_holdcred(task);
-	else
+	} else
 		rpcauth_bindcred(task);
 
 	if (task->tk_status == 0)
-		task->tk_action = call_start;
+		task->tk_action = call_reserve;
 	else
-		task->tk_action = rpc_exit_task;
-}
+		task->tk_action = NULL;
 
-/**
- * rpc_peeraddr - extract remote peer address from clnt's xprt
- * @clnt: RPC client structure
- * @buf: target buffer
- * @size: length of target buffer
- *
- * Returns the number of bytes that are actually in the stored address.
- */
-size_t rpc_peeraddr(struct rpc_clnt *clnt, struct sockaddr *buf, size_t bufsize)
-{
-	size_t bytes;
-	struct rpc_xprt *xprt = clnt->cl_xprt;
-
-	bytes = sizeof(xprt->addr);
-	if (bytes > bufsize)
-		bytes = bufsize;
-	memcpy(buf, &clnt->cl_xprt->addr, bytes);
-	return xprt->addrlen;
+	/* Increment call count */
+	if (task->tk_msg.rpc_proc < task->tk_client->cl_maxproc)
+		rpcproc_count(task->tk_client, task->tk_msg.rpc_proc)++;
 }
-EXPORT_SYMBOL_GPL(rpc_peeraddr);
-
-/**
- * rpc_peeraddr2str - return remote peer address in printable format
- * @clnt: RPC client structure
- * @format: address format
- *
- */
-char *rpc_peeraddr2str(struct rpc_clnt *clnt, enum rpc_display_format_t format)
-{
-	struct rpc_xprt *xprt = clnt->cl_xprt;
-	return xprt->ops->print_addr(xprt, format);
-}
-EXPORT_SYMBOL_GPL(rpc_peeraddr2str);
-
-void
-rpc_setbufsize(struct rpc_clnt *clnt, unsigned int sndsize, unsigned int rcvsize)
-{
-	struct rpc_xprt *xprt = clnt->cl_xprt;
-	if (xprt->ops->set_buffer_size)
-		xprt->ops->set_buffer_size(xprt, sndsize, rcvsize);
-}
-
-/*
- * Return size of largest payload RPC client can support, in bytes
- *
- * For stream transports, this is one RPC record fragment (see RFC
- * 1831), as we don't support multi-record requests yet.  For datagram
- * transports, this is the size of an IP packet minus the IP, UDP, and
- * RPC header sizes.
- */
-size_t rpc_max_payload(struct rpc_clnt *clnt)
-{
-	return clnt->cl_xprt->max_payload;
-}
-EXPORT_SYMBOL_GPL(rpc_max_payload);
-
-/**
- * rpc_force_rebind - force transport to check that remote port is unchanged
- * @clnt: client to rebind
- *
- */
-void rpc_force_rebind(struct rpc_clnt *clnt)
-{
-	if (clnt->cl_autobind)
-		xprt_clear_bound(clnt->cl_xprt);
-}
-EXPORT_SYMBOL_GPL(rpc_force_rebind);
 
 /*
  * Restart an (async) RPC call. Usually called from within the
@@ -630,28 +347,8 @@ rpc_restart_call(struct rpc_task *task)
 	if (RPC_ASSASSINATED(task))
 		return;
 
-	task->tk_action = call_start;
-}
-
-/*
- * 0.  Initial state
- *
- *     Other FSM states can be visited zero or more times, but
- *     this state is visited exactly once for each RPC.
- */
-static void
-call_start(struct rpc_task *task)
-{
-	struct rpc_clnt	*clnt = task->tk_client;
-
-	dprintk("RPC: %4d call_start %s%d proc %d (%s)\n", task->tk_pid,
-		clnt->cl_protname, clnt->cl_vers, task->tk_msg.rpc_proc->p_proc,
-		(RPC_IS_ASYNC(task) ? "async" : "sync"));
-
-	/* Increment call count */
-	task->tk_msg.rpc_proc->p_count++;
-	clnt->cl_stats->rpccnt++;
 	task->tk_action = call_reserve;
+	rpcproc_count(task->tk_client, task->tk_msg.rpc_proc)++;
 }
 
 /*
@@ -660,8 +357,16 @@ call_start(struct rpc_task *task)
 static void
 call_reserve(struct rpc_task *task)
 {
-	dprintk("RPC: %4d call_reserve\n", task->tk_pid);
+	struct rpc_clnt	*clnt = task->tk_client;
 
+	if (task->tk_msg.rpc_proc > clnt->cl_maxproc) {
+		printk(KERN_WARNING "%s (vers %d): bad procedure number %d\n",
+			clnt->cl_protname, clnt->cl_vers, task->tk_msg.rpc_proc);
+		rpc_exit(task, -EIO);
+		return;
+	}
+
+	dprintk("RPC: %4d call_reserve\n", task->tk_pid);
 	if (!rpcauth_uptodatecred(task)) {
 		task->tk_action = call_refresh;
 		return;
@@ -669,6 +374,8 @@ call_reserve(struct rpc_task *task)
 
 	task->tk_status  = 0;
 	task->tk_action  = call_reserveresult;
+	task->tk_timeout = clnt->cl_timeout.to_resrvval;
+	clnt->cl_stats->rpccnt++;
 	xprt_reserve(task);
 }
 
@@ -682,74 +389,65 @@ call_reserveresult(struct rpc_task *task)
 
 	dprintk("RPC: %4d call_reserveresult (status %d)\n",
 				task->tk_pid, task->tk_status);
-
 	/*
 	 * After a call to xprt_reserve(), we must have either
 	 * a request slot or else an error status.
 	 */
+	if ((task->tk_status >= 0 && !task->tk_rqstp) ||
+	    (task->tk_status < 0 && task->tk_rqstp))
+		printk(KERN_ERR "call_reserveresult: status=%d, request=%p??\n",
+		 task->tk_status, task->tk_rqstp);
+
+	if (task->tk_status >= 0) {
+		task->tk_action = call_allocate;
+		return;
+	}
+
 	task->tk_status = 0;
-	if (status >= 0) {
-		if (task->tk_rqstp) {
-			task->tk_action = call_allocate;
-			return;
-		}
-
-		printk(KERN_ERR "%s: status=%d, but no request slot, exiting\n",
-				__FUNCTION__, status);
-		rpc_exit(task, -EIO);
-		return;
-	}
-
-	/*
-	 * Even though there was an error, we may have acquired
-	 * a request slot somehow.  Make sure not to leak it.
-	 */
-	if (task->tk_rqstp) {
-		printk(KERN_ERR "%s: status=%d, request allocated anyway\n",
-				__FUNCTION__, status);
-		xprt_release(task);
-	}
-
 	switch (status) {
-	case -EAGAIN:	/* woken up; retry */
+	case -EAGAIN:
+	case -ENOBUFS:
+		task->tk_timeout = task->tk_client->cl_timeout.to_resrvval;
 		task->tk_action = call_reserve;
-		return;
-	case -EIO:	/* probably a shutdown */
+		break;
+	case -ETIMEDOUT:
+		dprintk("RPC: task timed out\n");
+		task->tk_action = call_timeout;
 		break;
 	default:
-		printk(KERN_ERR "%s: unrecognized error %d, exiting\n",
-				__FUNCTION__, status);
-		break;
+		if (!task->tk_rqstp) {
+			printk(KERN_INFO "RPC: task has no request, exit EIO\n");
+			rpc_exit(task, -EIO);
+		} else
+			rpc_exit(task, status);
 	}
-	rpc_exit(task, status);
 }
 
 /*
  * 2.	Allocate the buffer. For details, see sched.c:rpc_malloc.
- *	(Note: buffer memory is freed in xprt_release).
+ *	(Note: buffer memory is freed in rpc_task_release).
  */
 static void
 call_allocate(struct rpc_task *task)
 {
-	struct rpc_rqst *req = task->tk_rqstp;
-	struct rpc_xprt *xprt = task->tk_xprt;
+	struct rpc_clnt	*clnt = task->tk_client;
 	unsigned int	bufsiz;
 
 	dprintk("RPC: %4d call_allocate (status %d)\n", 
 				task->tk_pid, task->tk_status);
-	task->tk_action = call_bind;
-	if (req->rq_buffer)
+	task->tk_action = call_encode;
+	if (task->tk_buffer)
 		return;
 
 	/* FIXME: compute buffer requirements more exactly using
 	 * auth->au_wslack */
-	bufsiz = task->tk_msg.rpc_proc->p_bufsiz + RPC_SLACK_SPACE;
+	bufsiz = rpcproc_bufsiz(clnt, task->tk_msg.rpc_proc) + RPC_SLACK_SPACE;
 
-	if (xprt->ops->buf_alloc(task, bufsiz << 1) != NULL)
+	if ((task->tk_buffer = rpc_malloc(task, bufsiz << 1)) != NULL)
 		return;
 	printk(KERN_INFO "RPC: buffer allocation failed for task %p\n", task); 
 
-	if (RPC_IS_ASYNC(task) || !signalled()) {
+	if (RPC_IS_ASYNC(task) || !(task->tk_client->cl_intr && signalled())) {
 		xprt_release(task);
 		task->tk_action = call_reserve;
 		rpc_delay(task, HZ>>4);
@@ -759,65 +457,48 @@ call_allocate(struct rpc_task *task)
 	rpc_exit(task, -ERESTARTSYS);
 }
 
-static inline int
-rpc_task_need_encode(struct rpc_task *task)
-{
-	return task->tk_rqstp->rq_snd_buf.len == 0;
-}
-
-static inline void
-rpc_task_force_reencode(struct rpc_task *task)
-{
-	task->tk_rqstp->rq_snd_buf.len = 0;
-}
-
 /*
  * 3.	Encode arguments of an RPC call
  */
 static void
 call_encode(struct rpc_task *task)
 {
+	struct rpc_clnt	*clnt = task->tk_client;
 	struct rpc_rqst	*req = task->tk_rqstp;
-	struct xdr_buf *sndbuf = &req->rq_snd_buf;
-	struct xdr_buf *rcvbuf = &req->rq_rcv_buf;
 	unsigned int	bufsiz;
 	kxdrproc_t	encode;
-	__be32		*p;
+	int		status;
+	u32		*p;
 
 	dprintk("RPC: %4d call_encode (status %d)\n", 
 				task->tk_pid, task->tk_status);
 
+	task->tk_action = call_bind;
+
 	/* Default buffer setup */
-	bufsiz = req->rq_bufsize >> 1;
-	sndbuf->head[0].iov_base = (void *)req->rq_buffer;
-	sndbuf->head[0].iov_len  = bufsiz;
-	sndbuf->tail[0].iov_len  = 0;
-	sndbuf->page_len	 = 0;
-	sndbuf->len		 = 0;
-	sndbuf->buflen		 = bufsiz;
-	rcvbuf->head[0].iov_base = (void *)((char *)req->rq_buffer + bufsiz);
-	rcvbuf->head[0].iov_len  = bufsiz;
-	rcvbuf->tail[0].iov_len  = 0;
-	rcvbuf->page_len	 = 0;
-	rcvbuf->len		 = 0;
-	rcvbuf->buflen		 = bufsiz;
+	bufsiz = rpcproc_bufsiz(clnt, task->tk_msg.rpc_proc)+RPC_SLACK_SPACE;
+	req->rq_svec[0].iov_base = (void *)task->tk_buffer;
+	req->rq_svec[0].iov_len  = bufsiz;
+	req->rq_slen		 = 0;
+	req->rq_snr		 = 1;
+	req->rq_rvec[0].iov_base = (void *)((char *)task->tk_buffer + bufsiz);
+	req->rq_rvec[0].iov_len  = bufsiz;
+	req->rq_rlen		 = bufsiz;
+	req->rq_rnr		 = 1;
+
+	/* Zero buffer so we have automatic zero-padding of opaque & string */
+	memset(task->tk_buffer, 0, bufsiz);
 
 	/* Encode header and provided arguments */
-	encode = task->tk_msg.rpc_proc->p_encode;
+	encode = rpcproc_encode(clnt, task->tk_msg.rpc_proc);
 	if (!(p = call_header(task))) {
 		printk(KERN_INFO "RPC: call_header failed, exit EIO\n");
 		rpc_exit(task, -EIO);
-		return;
-	}
-	if (encode == NULL)
-		return;
-
-	task->tk_status = rpcauth_wrap_req(task, encode, req, p,
-			task->tk_msg.rpc_argp);
-	if (task->tk_status == -ENOMEM) {
-		/* XXX: Is this sane? */
-		rpc_delay(task, 3*HZ);
-		task->tk_status = -EAGAIN;
+	} else
+	if (encode && (status = encode(req, p, task->tk_msg.rpc_argp)) < 0) {
+		printk(KERN_WARNING "%s: can't encode arguments: %d\n",
+				clnt->cl_protname, -status);
+		rpc_exit(task, status);
 	}
 }
 
@@ -827,121 +508,56 @@ call_encode(struct rpc_task *task)
 static void
 call_bind(struct rpc_task *task)
 {
-	struct rpc_xprt *xprt = task->tk_xprt;
+	struct rpc_clnt	*clnt = task->tk_client;
+	struct rpc_xprt *xprt = clnt->cl_xprt;
 
-	dprintk("RPC: %4d call_bind (status %d)\n",
-				task->tk_pid, task->tk_status);
+	task->tk_action = (xprt_connected(xprt)) ? call_transmit : call_reconnect;
 
-	task->tk_action = call_connect;
-	if (!xprt_bound(xprt)) {
-		task->tk_action = call_bind_status;
-		task->tk_timeout = xprt->bind_timeout;
-		xprt->ops->rpcbind(task);
+	if (!clnt->cl_port) {
+		task->tk_action = call_reconnect;
+		task->tk_timeout = clnt->cl_timeout.to_maxval;
+		rpc_getport(task, clnt);
 	}
 }
 
 /*
- * 4a.	Sort out bind result
+ * 4a.	Reconnect to the RPC server (TCP case)
  */
 static void
-call_bind_status(struct rpc_task *task)
-{
-	int status = -EACCES;
-
-	if (task->tk_status >= 0) {
-		dprintk("RPC: %4d call_bind_status (status %d)\n",
-					task->tk_pid, task->tk_status);
-		task->tk_status = 0;
-		task->tk_action = call_connect;
-		return;
-	}
-
-	switch (task->tk_status) {
-	case -EACCES:
-		dprintk("RPC: %4d remote rpcbind: RPC program/version unavailable\n",
-				task->tk_pid);
-		rpc_delay(task, 3*HZ);
-		goto retry_timeout;
-	case -ETIMEDOUT:
-		dprintk("RPC: %4d rpcbind request timed out\n",
-				task->tk_pid);
-		goto retry_timeout;
-	case -EPFNOSUPPORT:
-		dprintk("RPC: %4d remote rpcbind service unavailable\n",
-				task->tk_pid);
-		break;
-	case -EPROTONOSUPPORT:
-		dprintk("RPC: %4d remote rpcbind version 2 unavailable\n",
-				task->tk_pid);
-		break;
-	default:
-		dprintk("RPC: %4d unrecognized rpcbind error (%d)\n",
-				task->tk_pid, -task->tk_status);
-		status = -EIO;
-	}
-
-	rpc_exit(task, status);
-	return;
-
-retry_timeout:
-	task->tk_action = call_timeout;
-}
-
-/*
- * 4b.	Connect to the RPC server
- */
-static void
-call_connect(struct rpc_task *task)
-{
-	struct rpc_xprt *xprt = task->tk_xprt;
-
-	dprintk("RPC: %4d call_connect xprt %p %s connected\n",
-			task->tk_pid, xprt,
-			(xprt_connected(xprt) ? "is" : "is not"));
-
-	task->tk_action = call_transmit;
-	if (!xprt_connected(xprt)) {
-		task->tk_action = call_connect_status;
-		if (task->tk_status < 0)
-			return;
-		xprt_connect(task);
-	}
-}
-
-/*
- * 4c.	Sort out connect result
- */
-static void
-call_connect_status(struct rpc_task *task)
+call_reconnect(struct rpc_task *task)
 {
 	struct rpc_clnt *clnt = task->tk_client;
-	int status = task->tk_status;
+	struct rpc_task *child;
 
-	dprintk("RPC: %5u call_connect_status (status %d)\n", 
+	dprintk("RPC: %4d call_reconnect status %d\n",
 				task->tk_pid, task->tk_status);
 
+	task->tk_action = call_transmit;
+	if (task->tk_status < 0 || !clnt->cl_xprt->stream)
+		return;
+
+	/* Run as a child to ensure it runs as an rpciod task */
+	child = rpc_new_child(clnt, task);
+	if (child) {
+		child->tk_action = child_reconnect;
+		rpc_run_child(task, child, NULL);
+	}
+}
+
+static void child_reconnect(struct rpc_task *task)
+{
+	task->tk_client->cl_stats->netreconn++;
 	task->tk_status = 0;
-	if (status >= 0) {
-		clnt->cl_stats->netreconn++;
-		task->tk_action = call_transmit;
-		return;
-	}
+	task->tk_action = child_reconnect_status;
+	xprt_reconnect(task);
+}
 
-	/* Something failed: remote service port may have changed */
-	rpc_force_rebind(clnt);
-
-	switch (status) {
-	case -ENOTCONN:
-	case -EAGAIN:
-		task->tk_action = call_bind;
-		if (!RPC_IS_SOFT(task))
-			return;
-		/* if soft mounted, test if we've timed out */
-	case -ETIMEDOUT:
-		task->tk_action = call_timeout;
-		return;
-	}
-	rpc_exit(task, -EIO);
+static void child_reconnect_status(struct rpc_task *task)
+{
+	if (task->tk_status == -EAGAIN)
+		task->tk_action = child_reconnect;
+	else
+		task->tk_action = NULL;
 }
 
 /*
@@ -950,53 +566,19 @@ call_connect_status(struct rpc_task *task)
 static void
 call_transmit(struct rpc_task *task)
 {
+	struct rpc_clnt	*clnt = task->tk_client;
+
 	dprintk("RPC: %4d call_transmit (status %d)\n", 
 				task->tk_pid, task->tk_status);
 
 	task->tk_action = call_status;
 	if (task->tk_status < 0)
 		return;
-	task->tk_status = xprt_prepare_transmit(task);
-	if (task->tk_status != 0)
-		return;
-	task->tk_action = call_transmit_status;
-	/* Encode here so that rpcsec_gss can use correct sequence number. */
-	if (rpc_task_need_encode(task)) {
-		BUG_ON(task->tk_rqstp->rq_bytes_sent != 0);
-		call_encode(task);
-		/* Did the encode result in an error condition? */
-		if (task->tk_status != 0)
-			return;
-	}
 	xprt_transmit(task);
-	if (task->tk_status < 0)
-		return;
-	/*
-	 * On success, ensure that we call xprt_end_transmit() before sleeping
-	 * in order to allow access to the socket to other RPC requests.
-	 */
-	call_transmit_status(task);
-	if (task->tk_msg.rpc_proc->p_decode != NULL)
-		return;
-	task->tk_action = rpc_exit_task;
-	rpc_wake_up_task(task);
-}
-
-/*
- * 5a.	Handle cleanup after a transmission
- */
-static void
-call_transmit_status(struct rpc_task *task)
-{
-	task->tk_action = call_status;
-	/*
-	 * Special case: if we've been waiting on the socket's write_space()
-	 * callback, then don't call xprt_end_transmit().
-	 */
-	if (task->tk_status == -EAGAIN)
-		return;
-	xprt_end_transmit(task);
-	rpc_task_force_reencode(task);
+	if (!rpcproc_decode(clnt, task->tk_msg.rpc_proc)) {
+		task->tk_action = NULL;
+		rpc_wake_up_task(task);
+	}
 }
 
 /*
@@ -1006,48 +588,49 @@ static void
 call_status(struct rpc_task *task)
 {
 	struct rpc_clnt	*clnt = task->tk_client;
-	struct rpc_rqst	*req = task->tk_rqstp;
-	int		status;
-
-	if (req->rq_received > 0 && !req->rq_bytes_sent)
-		task->tk_status = req->rq_received;
+	struct rpc_xprt *xprt = clnt->cl_xprt;
+	struct rpc_rqst	*req;
+	int		status = task->tk_status;
 
 	dprintk("RPC: %4d call_status (status %d)\n", 
 				task->tk_pid, task->tk_status);
 
-	status = task->tk_status;
 	if (status >= 0) {
 		task->tk_action = call_decode;
 		return;
 	}
 
 	task->tk_status = 0;
+	req = task->tk_rqstp;
 	switch(status) {
-	case -EHOSTDOWN:
-	case -EHOSTUNREACH:
-	case -ENETUNREACH:
-		/*
-		 * Delay any retries for 3 seconds, then handle as if it
-		 * were a timeout.
-		 */
-		rpc_delay(task, 3*HZ);
 	case -ETIMEDOUT:
 		task->tk_action = call_timeout;
 		break;
 	case -ECONNREFUSED:
 	case -ENOTCONN:
-		rpc_force_rebind(clnt);
-		task->tk_action = call_bind;
-		break;
+		req->rq_bytes_sent = 0;
+		if (clnt->cl_autobind || !clnt->cl_port) {
+			clnt->cl_port = 0;
+			task->tk_action = call_bind;
+			break;
+		}
+		if (xprt->stream) {
+			task->tk_action = call_reconnect;
+			break;
+		}
+		/*
+		 * Sleep and dream of an open connection
+		 */
+		task->tk_timeout = 5 * HZ;
+		rpc_sleep_on(&xprt->sending, task, NULL, NULL);
+	case -ENOMEM:
 	case -EAGAIN:
 		task->tk_action = call_transmit;
-		break;
-	case -EIO:
-		/* shutdown or soft timeout */
-		rpc_exit(task, status);
+		clnt->cl_stats->rpcretrans++;
 		break;
 	default:
-		printk("%s: RPC call returned error %d\n",
+		if (clnt->cl_chatty)
+			printk("%s: RPC call returned error %d\n",
 			       clnt->cl_protname, -status);
 		rpc_exit(task, status);
 	}
@@ -1062,32 +645,54 @@ static void
 call_timeout(struct rpc_task *task)
 {
 	struct rpc_clnt	*clnt = task->tk_client;
+	struct rpc_rqst	*req = task->tk_rqstp;
 
-	if (xprt_adjust_timeout(task->tk_rqstp) == 0) {
-		dprintk("RPC: %4d call_timeout (minor)\n", task->tk_pid);
-		goto retry;
+	if (req) {
+		struct rpc_timeout *to = &req->rq_timeout;
+
+		if (xprt_adjust_timeout(to)) {
+			dprintk("RPC: %4d call_timeout (minor timeo)\n",
+				task->tk_pid);
+			goto minor_timeout;
+		}
+		to->to_retries = clnt->cl_timeout.to_retries;
 	}
 
-	dprintk("RPC: %4d call_timeout (major)\n", task->tk_pid);
-	task->tk_timeouts++;
-
-	if (RPC_IS_SOFT(task)) {
-		printk(KERN_NOTICE "%s: server %s not responding, timed out\n",
+	dprintk("RPC: %4d call_timeout (major timeo)\n", task->tk_pid);
+	if (clnt->cl_softrtry) {
+		if (clnt->cl_chatty && !task->tk_exit)
+			printk(KERN_NOTICE "%s: server %s not responding, timed out\n",
 				clnt->cl_protname, clnt->cl_server);
 		rpc_exit(task, -EIO);
 		return;
 	}
-
-	if (!(task->tk_flags & RPC_CALL_MAJORSEEN)) {
+	if (clnt->cl_chatty && !(task->tk_flags & RPC_CALL_MAJORSEEN)) {
 		task->tk_flags |= RPC_CALL_MAJORSEEN;
-		printk(KERN_NOTICE "%s: server %s not responding, still trying\n",
-			clnt->cl_protname, clnt->cl_server);
+		if (req)
+			printk(KERN_NOTICE "%s: server %s not responding, still trying\n",
+				clnt->cl_protname, clnt->cl_server);
+#ifdef RPC_DEBUG				
+		else
+			printk(KERN_NOTICE "%s: task %d can't get a request slot\n",
+				clnt->cl_protname, task->tk_pid);
+#endif				
 	}
-	rpc_force_rebind(clnt);
+	if (clnt->cl_autobind)
+		clnt->cl_port = 0;
 
-retry:
-	clnt->cl_stats->rpcretrans++;
-	task->tk_action = call_bind;
+minor_timeout:
+	if (!req)
+		task->tk_action = call_reserve;
+	else if (!clnt->cl_port) {
+		task->tk_action = call_bind;
+		clnt->cl_stats->rpcretrans++;
+	} else if (!xprt_connected(clnt->cl_xprt)) {
+		task->tk_action = call_reconnect;
+		clnt->cl_stats->rpcretrans++;
+	} else {
+		task->tk_action = call_transmit;
+		clnt->cl_stats->rpcretrans++;
+	}
 	task->tk_status = 0;
 }
 
@@ -1099,60 +704,55 @@ call_decode(struct rpc_task *task)
 {
 	struct rpc_clnt	*clnt = task->tk_client;
 	struct rpc_rqst	*req = task->tk_rqstp;
-	kxdrproc_t	decode = task->tk_msg.rpc_proc->p_decode;
-	__be32		*p;
+	kxdrproc_t	decode = rpcproc_decode(clnt, task->tk_msg.rpc_proc);
+	u32		*p;
 
 	dprintk("RPC: %4d call_decode (status %d)\n", 
 				task->tk_pid, task->tk_status);
 
-	if (task->tk_flags & RPC_CALL_MAJORSEEN) {
+	if (clnt->cl_chatty && (task->tk_flags & RPC_CALL_MAJORSEEN)) {
 		printk(KERN_NOTICE "%s: server %s OK\n",
 			clnt->cl_protname, clnt->cl_server);
 		task->tk_flags &= ~RPC_CALL_MAJORSEEN;
 	}
 
 	if (task->tk_status < 12) {
-		if (!RPC_IS_SOFT(task)) {
-			task->tk_action = call_bind;
+		if (!clnt->cl_softrtry) {
+			task->tk_action = call_transmit;
 			clnt->cl_stats->rpcretrans++;
-			goto out_retry;
+		} else {
+			printk(KERN_WARNING "%s: too small RPC reply size (%d bytes)\n",
+				clnt->cl_protname, task->tk_status);
+			rpc_exit(task, -EIO);
 		}
-		dprintk("%s: too small RPC reply size (%d bytes)\n",
-			clnt->cl_protname, task->tk_status);
-		task->tk_action = call_timeout;
-		goto out_retry;
-	}
-
-	/*
-	 * Ensure that we see all writes made by xprt_complete_rqst()
-	 * before it changed req->rq_received.
-	 */
-	smp_rmb();
-	req->rq_rcv_buf.len = req->rq_private_buf.len;
-
-	/* Check that the softirq receive buffer is valid */
-	WARN_ON(memcmp(&req->rq_rcv_buf, &req->rq_private_buf,
-				sizeof(req->rq_rcv_buf)) != 0);
-
-	/* Verify the RPC header */
-	p = call_verify(task);
-	if (IS_ERR(p)) {
-		if (p == ERR_PTR(-EAGAIN))
-			goto out_retry;
 		return;
 	}
 
-	task->tk_action = rpc_exit_task;
+	/* Verify the RPC header */
+	if (!(p = call_verify(task)))
+		return;
+
+	/*
+	 * The following is an NFS-specific hack to cater for setuid
+	 * processes whose uid is mapped to nobody on the server.
+	 */
+	if (task->tk_client->cl_droppriv && 
+            (ntohl(*p) == NFSERR_ACCES || ntohl(*p) == NFSERR_PERM)) {
+		if (RPC_IS_SETUID(task) && task->tk_suid_retry) {
+			dprintk("RPC: %4d retry squashed uid\n", task->tk_pid);
+			task->tk_flags ^= RPC_CALL_REALUID;
+			task->tk_action = call_encode;
+			task->tk_suid_retry--;
+			return;
+		}
+	}
+
+	task->tk_action = NULL;
 
 	if (decode)
-		task->tk_status = rpcauth_unwrap_resp(task, decode, req, p,
-						      task->tk_msg.rpc_resp);
+		task->tk_status = decode(req, p, task->tk_msg.rpc_resp);
 	dprintk("RPC: %4d call_decode result %d\n", task->tk_pid,
 					task->tk_status);
-	return;
-out_retry:
-	req->rq_received = req->rq_private_buf.len = 0;
-	task->tk_status = 0;
 }
 
 /*
@@ -1176,100 +776,61 @@ call_refresh(struct rpc_task *task)
 static void
 call_refreshresult(struct rpc_task *task)
 {
-	int status = task->tk_status;
 	dprintk("RPC: %4d call_refreshresult (status %d)\n", 
 				task->tk_pid, task->tk_status);
 
-	task->tk_status = 0;
-	task->tk_action = call_reserve;
-	if (status >= 0 && rpcauth_uptodatecred(task))
-		return;
-	if (status == -EACCES) {
+	if (task->tk_status < 0)
 		rpc_exit(task, -EACCES);
-		return;
-	}
-	task->tk_action = call_refresh;
-	if (status != -ETIMEDOUT)
-		rpc_delay(task, 3*HZ);
-	return;
+	else
+		task->tk_action = call_reserve;
 }
 
 /*
  * Call header serialization
  */
-static __be32 *
+static u32 *
 call_header(struct rpc_task *task)
 {
 	struct rpc_clnt *clnt = task->tk_client;
+	struct rpc_xprt *xprt = clnt->cl_xprt;
 	struct rpc_rqst	*req = task->tk_rqstp;
-	__be32		*p = req->rq_svec[0].iov_base;
+	u32		*p = req->rq_svec[0].iov_base;
 
 	/* FIXME: check buffer size? */
-
-	p = xprt_skip_transport_header(task->tk_xprt, p);
+	if (xprt->stream)
+		*p++ = 0;		/* fill in later */
 	*p++ = req->rq_xid;		/* XID */
 	*p++ = htonl(RPC_CALL);		/* CALL */
 	*p++ = htonl(RPC_VERSION);	/* RPC version */
 	*p++ = htonl(clnt->cl_prog);	/* program number */
 	*p++ = htonl(clnt->cl_vers);	/* program version */
-	*p++ = htonl(task->tk_msg.rpc_proc->p_proc);	/* procedure */
-	p = rpcauth_marshcred(task, p);
-	req->rq_slen = xdr_adjust_iovec(&req->rq_svec[0], p);
-	return p;
+	*p++ = htonl(task->tk_msg.rpc_proc);	/* procedure */
+	return rpcauth_marshcred(task, p);
 }
 
 /*
  * Reply header verification
  */
-static __be32 *
+static u32 *
 call_verify(struct rpc_task *task)
 {
-	struct kvec *iov = &task->tk_rqstp->rq_rcv_buf.head[0];
-	int len = task->tk_rqstp->rq_rcv_buf.len >> 2;
-	__be32	*p = iov->iov_base;
-	u32 n;
-	int error = -EACCES;
+	u32	*p = task->tk_rqstp->rq_rvec[0].iov_base, n;
 
-	if ((task->tk_rqstp->rq_rcv_buf.len & 3) != 0) {
-		/* RFC-1014 says that the representation of XDR data must be a
-		 * multiple of four bytes
-		 * - if it isn't pointer subtraction in the NFS client may give
-		 *   undefined results
-		 */
-		printk(KERN_WARNING
-		       "call_verify: XDR representation not a multiple of"
-		       " 4 bytes: 0x%x\n", task->tk_rqstp->rq_rcv_buf.len);
-		goto out_eio;
-	}
-	if ((len -= 3) < 0)
-		goto out_overflow;
 	p += 1;	/* skip XID */
 
 	if ((n = ntohl(*p++)) != RPC_REPLY) {
 		printk(KERN_WARNING "call_verify: not an RPC reply: %x\n", n);
-		goto out_garbage;
+		goto garbage;
 	}
 	if ((n = ntohl(*p++)) != RPC_MSG_ACCEPTED) {
-		if (--len < 0)
-			goto out_overflow;
-		switch ((n = ntohl(*p++))) {
-			case RPC_AUTH_ERROR:
-				break;
-			case RPC_MISMATCH:
-				dprintk("%s: RPC call version mismatch!\n", __FUNCTION__);
-				error = -EPROTONOSUPPORT;
-				goto out_err;
-			default:
-				dprintk("%s: RPC call rejected, unknown error: %x\n", __FUNCTION__, n);
-				goto out_eio;
-		}
-		if (--len < 0)
-			goto out_overflow;
+		int	error = -EACCES;
+
+		if ((n = ntohl(*p++)) != RPC_AUTH_ERROR) {
+			printk(KERN_WARNING "call_verify: RPC call rejected: %x\n", n);
+		} else
 		switch ((n = ntohl(*p++))) {
 		case RPC_AUTH_REJECTEDCRED:
 		case RPC_AUTH_REJECTEDVERF:
-		case RPCSEC_GSS_CREDPROBLEM:
-		case RPCSEC_GSS_CTXPROBLEM:
 			if (!task->tk_cred_retry)
 				break;
 			task->tk_cred_retry--;
@@ -1277,7 +838,7 @@ call_verify(struct rpc_task *task)
 							task->tk_pid);
 			rpcauth_invalcred(task);
 			task->tk_action = call_refresh;
-			goto out_retry;
+			return NULL;
 		case RPC_AUTH_BADCRED:
 		case RPC_AUTH_BADVERF:
 			/* possibly garbled cred/verf? */
@@ -1286,11 +847,11 @@ call_verify(struct rpc_task *task)
 			task->tk_garb_retry--;
 			dprintk("RPC: %4d call_verify: retry garbled creds\n",
 							task->tk_pid);
-			task->tk_action = call_bind;
-			goto out_retry;
+			task->tk_action = call_encode;
+			return NULL;
 		case RPC_AUTH_TOOWEAK:
-			printk(KERN_NOTICE "call_verify: server %s requires stronger "
-			       "authentication.\n", task->tk_client->cl_server);
+			printk(KERN_NOTICE "call_verify: server requires stronger "
+			       "authentication.\n");
 			break;
 		default:
 			printk(KERN_WARNING "call_verify: unknown auth error: %x\n", n);
@@ -1298,90 +859,33 @@ call_verify(struct rpc_task *task)
 		}
 		dprintk("RPC: %4d call_verify: call rejected %d\n",
 						task->tk_pid, n);
-		goto out_err;
+		rpc_exit(task, error);
+		return NULL;
 	}
 	if (!(p = rpcauth_checkverf(task, p))) {
 		printk(KERN_WARNING "call_verify: auth check failed\n");
-		goto out_garbage;		/* bad verifier, retry */
+		goto garbage;		/* bad verifier, retry */
 	}
-	len = p - (__be32 *)iov->iov_base - 1;
-	if (len < 0)
-		goto out_overflow;
 	switch ((n = ntohl(*p++))) {
 	case RPC_SUCCESS:
 		return p;
-	case RPC_PROG_UNAVAIL:
-		dprintk("RPC: call_verify: program %u is unsupported by server %s\n",
-				(unsigned int)task->tk_client->cl_prog,
-				task->tk_client->cl_server);
-		error = -EPFNOSUPPORT;
-		goto out_err;
-	case RPC_PROG_MISMATCH:
-		dprintk("RPC: call_verify: program %u, version %u unsupported by server %s\n",
-				(unsigned int)task->tk_client->cl_prog,
-				(unsigned int)task->tk_client->cl_vers,
-				task->tk_client->cl_server);
-		error = -EPROTONOSUPPORT;
-		goto out_err;
-	case RPC_PROC_UNAVAIL:
-		dprintk("RPC: call_verify: proc %p unsupported by program %u, version %u on server %s\n",
-				task->tk_msg.rpc_proc,
-				task->tk_client->cl_prog,
-				task->tk_client->cl_vers,
-				task->tk_client->cl_server);
-		error = -EOPNOTSUPP;
-		goto out_err;
 	case RPC_GARBAGE_ARGS:
-		dprintk("RPC: %4d %s: server saw garbage\n", task->tk_pid, __FUNCTION__);
 		break;			/* retry */
 	default:
 		printk(KERN_WARNING "call_verify: server accept status: %x\n", n);
 		/* Also retry */
 	}
 
-out_garbage:
+garbage:
+	dprintk("RPC: %4d call_verify: server saw garbage\n", task->tk_pid);
 	task->tk_client->cl_stats->rpcgarbage++;
 	if (task->tk_garb_retry) {
 		task->tk_garb_retry--;
-		dprintk("RPC %s: retrying %4d\n", __FUNCTION__, task->tk_pid);
-		task->tk_action = call_bind;
-out_retry:
-		return ERR_PTR(-EAGAIN);
+		dprintk(KERN_WARNING "RPC: garbage, retrying %4d\n", task->tk_pid);
+		task->tk_action = call_encode;
+		return NULL;
 	}
-	printk(KERN_WARNING "RPC %s: retry failed, exit EIO\n", __FUNCTION__);
-out_eio:
-	error = -EIO;
-out_err:
-	rpc_exit(task, error);
-	return ERR_PTR(error);
-out_overflow:
-	printk(KERN_WARNING "RPC %s: server reply was truncated.\n", __FUNCTION__);
-	goto out_garbage;
-}
-
-static int rpcproc_encode_null(void *rqstp, __be32 *data, void *obj)
-{
-	return 0;
-}
-
-static int rpcproc_decode_null(void *rqstp, __be32 *data, void *obj)
-{
-	return 0;
-}
-
-static struct rpc_procinfo rpcproc_null = {
-	.p_encode = rpcproc_encode_null,
-	.p_decode = rpcproc_decode_null,
-};
-
-int rpc_ping(struct rpc_clnt *clnt, int flags)
-{
-	struct rpc_message msg = {
-		.rpc_proc = &rpcproc_null,
-	};
-	int err;
-	msg.rpc_cred = authnull_ops.lookup_cred(NULL, NULL, 0);
-	err = rpc_call_sync(clnt, &msg, flags);
-	put_rpccred(msg.rpc_cred);
-	return err;
+	printk(KERN_WARNING "RPC: garbage, exit EIO\n");
+	rpc_exit(task, -EIO);
+	return NULL;
 }

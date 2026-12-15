@@ -7,10 +7,11 @@
 #include <linux/module.h>
 #include <linux/delay.h>
 #include <linux/tty.h>
+#include <linux/sched.h>
 #include <linux/init.h>
-#include <linux/spinlock.h>
 
 #include <net/irda/irda.h>
+#include <net/irda/irmod.h>
 #include <net/irda/irda_device.h>
 
 #include <asm/io.h>
@@ -24,22 +25,20 @@ static void ep7211_ir_close(dongle_t *self);
 static int  ep7211_ir_change_speed(struct irda_task *task);
 static int  ep7211_ir_reset(struct irda_task *task);
 
-static DEFINE_SPINLOCK(ep7211_lock);
-
 static struct dongle_reg dongle = {
-	.type = IRDA_EP7211_IR,
-	.open = ep7211_ir_open,
-	.close = ep7211_ir_close,
-	.reset = ep7211_ir_reset,
-	.change_speed = ep7211_ir_change_speed,
-	.owner = THIS_MODULE,
+	Q_NULL,
+	IRDA_EP7211_IR,
+	ep7211_ir_open,
+	ep7211_ir_close,
+	ep7211_ir_reset,
+	ep7211_ir_change_speed,
 };
 
 static void ep7211_ir_open(dongle_t *self, struct qos_info *qos)
 {
 	unsigned int syscon1, flags;
 
-	spin_lock_irqsave(&ep7211_lock, flags);
+	save_flags(flags); cli();
 
 	/* Turn on the SIR encoder. */
 	syscon1 = clps_readl(SYSCON1);
@@ -49,14 +48,16 @@ static void ep7211_ir_open(dongle_t *self, struct qos_info *qos)
 	/* XXX: We should disable modem status interrupts on the first
 		UART (interrupt #14). */
 
-	spin_unlock_irqrestore(&ep7211_lock, flags);
+	restore_flags(flags);
+
+	MOD_INC_USE_COUNT;
 }
 
 static void ep7211_ir_close(dongle_t *self)
 {
 	unsigned int syscon1, flags;
 
-	spin_lock_irqsave(&ep7211_lock, flags);
+	save_flags(flags); cli();
 
 	/* Turn off the SIR encoder. */
 	syscon1 = clps_readl(SYSCON1);
@@ -66,7 +67,9 @@ static void ep7211_ir_close(dongle_t *self)
 	/* XXX: If we've disabled the modem status interrupts, we should
 		reset them back to their original state. */
 
-	spin_unlock_irqrestore(&ep7211_lock, flags);
+	restore_flags(flags);
+
+	MOD_DEC_USE_COUNT;
 }
 
 /*
@@ -100,7 +103,7 @@ static int ep7211_ir_reset(struct irda_task *task)
  *    Initialize EP7211 I/R module
  *
  */
-static int __init ep7211_ir_init(void)
+int __init ep7211_ir_init(void)
 {
 	return irda_device_register_dongle(&dongle);
 }
@@ -119,7 +122,8 @@ static void __exit ep7211_ir_cleanup(void)
 MODULE_AUTHOR("Jon McClintock <jonm@bluemug.com>");
 MODULE_DESCRIPTION("EP7211 I/R driver");
 MODULE_LICENSE("GPL");
-MODULE_ALIAS("irda-dongle-8"); /* IRDA_EP7211_IR */
 		
+#ifdef MODULE
 module_init(ep7211_ir_init);
+#endif /* MODULE */
 module_exit(ep7211_ir_cleanup);

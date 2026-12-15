@@ -1,188 +1,210 @@
 /*
- * File...........: linux/fs/partitions/ibm.c
+ * File...........: linux/fs/partitions/ibm.c      
  * Author(s)......: Holger Smolinski <Holger.Smolinski@de.ibm.com>
  *                  Volker Sameske <sameske@de.ibm.com>
  * Bugreports.to..: <Linux390@de.ibm.com>
  * (C) IBM Corporation, IBM Deutschland Entwicklung GmbH, 1999,2000
+
+ * History of changes (starts July 2000)
+ * 07/10/00 Fixed detection of CMS formatted disks     
+ * 02/13/00 VTOC partition support added
  */
 
-#include <linux/buffer_head.h>
-#include <linux/hdreg.h>
+#include <linux/config.h>
+#include <linux/fs.h>
+#include <linux/genhd.h>
+#include <linux/kernel.h>
+#include <linux/major.h>
+#include <linux/string.h>
+#include <linux/blk.h>
 #include <linux/slab.h>
-#include <asm/dasd.h>
+#include <linux/hdreg.h>
+#include <linux/ioctl.h>
+#include <linux/version.h>
 #include <asm/ebcdic.h>
 #include <asm/uaccess.h>
+#include <asm/dasd.h>
+
+#include "ibm.h"
+#include "check.h"
 #include <asm/vtoc.h>
 
-#include "check.h"
-#include "ibm.h"
+typedef enum {
+  ibm_partition_lnx1 = 0,
+  ibm_partition_vol1 = 1,
+  ibm_partition_cms1 = 2,
+  ibm_partition_none = 3
+} ibm_partition_t;
+
+static char* part_names[] = {   [ibm_partition_lnx1] = "LNX1",
+			     [ibm_partition_vol1] = "VOL1",
+			     [ibm_partition_cms1] = "CMS1",
+			     [ibm_partition_none] = "(nonl)"
+};
+
+static ibm_partition_t
+get_partition_type ( char * type )
+{
+	int i;
+	for ( i = 0; i < 3; i ++) {
+		if ( ! strncmp (type,part_names[i],4) ) 
+			break;
+	}
+        return i;
+}
 
 /*
- * compute the block number from a
+ * add the two default partitions
+ * - whole dasd
+ * - whole dasd without "offset"
+ */
+static inline void
+two_partitions(struct gendisk *hd,
+	       int minor,
+	       int blocksize,
+	       int offset,
+	       int size) {
+
+        add_gd_partition( hd, minor, 0, size);
+	add_gd_partition( hd, minor+1, offset*blocksize, size-offset*blocksize);
+}
+
+
+/*
+ * compute the block number from a 
  * cyl-cyl-head-head structure
  */
 static inline int
-cchh2blk (struct vtoc_cchh *ptr, struct hd_geometry *geo) {
+cchh2blk (cchh_t *ptr, struct hd_geometry *geo) {
         return ptr->cc * geo->heads * geo->sectors +
 	       ptr->hh * geo->sectors;
 }
 
+
 /*
- * compute the block number from a
+ * compute the block number from a 
  * cyl-cyl-head-head-block structure
  */
 static inline int
-cchhb2blk (struct vtoc_cchhb *ptr, struct hd_geometry *geo) {
+cchhb2blk (cchhb_t *ptr, struct hd_geometry *geo) {
         return ptr->cc * geo->heads * geo->sectors +
 		ptr->hh * geo->sectors +
 		ptr->b;
 }
 
-/*
- */
-int
-ibm_partition(struct parsed_partitions *state, struct block_device *bdev)
+int 
+ibm_partition(struct gendisk *hd, struct block_device *bdev,
+		unsigned long first_sector, int first_part_minor)
 {
-	int blocksize, offset, size;
-	loff_t i_size;
-	dasd_information_t *info;
-	struct hd_geometry *geo;
+	Sector sect, sect2;
+	unsigned char *data;
+	ibm_partition_t partition_type;
 	char type[5] = {0,};
 	char name[7] = {0,};
-	union label_t {
-		struct vtoc_volume_label vol;
-		struct vtoc_cms_label cms;
-	} *label;
-	unsigned char *data;
-	Sector sect;
+	struct hd_geometry *geo;
+	int blocksize;
+	int offset=0, size=0, psize=0, counter=0;
+	unsigned int blk;
+	format1_label_t f1;
+	volume_label_t vlabel;
+	dasd_information_t *info;
+	kdev_t dev = to_kdev_t(bdev->bd_dev);
 
-	blocksize = bdev_hardsect_size(bdev);
-	if (blocksize <= 0)
+	if ( first_sector != 0 )
+		BUG();
+
+	info = (struct dasd_information_t *)kmalloc(sizeof(dasd_information_t),
+						    GFP_KERNEL);
+	if ( info == NULL )
 		return 0;
-	i_size = i_size_read(bdev->bd_inode);
-	if (i_size == 0)
+	if (ioctl_by_bdev(bdev, BIODASDINFO, (unsigned long)(info)))
 		return 0;
-
-	if ((info = kmalloc(sizeof(dasd_information_t), GFP_KERNEL)) == NULL)
-		goto out_noinfo;
-	if ((geo = kmalloc(sizeof(struct hd_geometry), GFP_KERNEL)) == NULL)
-		goto out_nogeo;
-	if ((label = kmalloc(sizeof(union label_t), GFP_KERNEL)) == NULL)
-		goto out_nolab;
-
-	if (ioctl_by_bdev(bdev, BIODASDINFO, (unsigned long)info) != 0 ||
-	    ioctl_by_bdev(bdev, HDIO_GETGEO, (unsigned long)geo) != 0)
-		goto out_noioctl;
-
-	/*
-	 * Get volume label, extract name and type.
-	 */
-	data = read_dev_sector(bdev, info->label_block*(blocksize/512), &sect);
-	if (data == NULL)
-		goto out_readerr;
+	geo = (struct hd_geometry *)kmalloc(sizeof(struct hd_geometry),
+					    GFP_KERNEL);
+	if ( geo == NULL )
+		return 0;
+	if (ioctl_by_bdev(bdev, HDIO_GETGEO, (unsigned long)geo);
+		return 0;
+	blocksize = hardsect_size[MAJOR(dev)][MINOR(dev)];
+	if ( blocksize <= 0 ) {
+		return 0;
+	}
+	blocksize >>= 9;
+	
+	data = read_dev_sector(bdev, inode->label_block*blocksize, &sect);
+	if (!data)
+		return 0;
 
 	strncpy (type, data, 4);
-	if ((!info->FBA_layout) && (!strcmp(info->type, "ECKD")))
-		strncpy(name, data + 8, 6);
-	else
-		strncpy(name, data + 4, 6);
-	memcpy(label, data, sizeof(union label_t));
-	put_dev_sector(sect);
-
-	EBCASC(type, 4);
-	EBCASC(name, 6);
-
-	/*
-	 * Three different types: CMS1, VOL1 and LNX1/unlabeled
-	 */
-	if (strncmp(type, "CMS1", 4) == 0) {
-		/*
-		 * VM style CMS1 labeled disk
-		 */
-		if (label->cms.disk_offset != 0) {
-			printk("CMS1/%8s(MDSK):", name);
-			/* disk is reserved minidisk */
-			blocksize = label->cms.block_size;
-			offset = label->cms.disk_offset;
-			size = (label->cms.block_count - 1) * (blocksize >> 9);
-		} else {
-			printk("CMS1/%8s:", name);
-			offset = (info->label_block + 1);
-			size = i_size >> 9;
-		}
-		put_partition(state, 1, offset*(blocksize >> 9),
-				 size-offset*(blocksize >> 9));
-	} else if ((strncmp(type, "VOL1", 4) == 0) &&
-		(!info->FBA_layout) && (!strcmp(info->type, "ECKD"))) {
-		/*
-		 * New style VOL1 labeled disk
-		 */
-		unsigned int blk;
-		int counter;
-
-		printk("VOL1/%8s:", name);
-
-		/* get block number and read then go through format1 labels */
-		blk = cchhb2blk(&label->vol.vtoc, geo) + 1;
-		counter = 0;
-		while ((data = read_dev_sector(bdev, blk*(blocksize/512),
-					       &sect)) != NULL) {
-			struct vtoc_format1_label f1;
-
-			memcpy(&f1, data, sizeof(struct vtoc_format1_label));
-			put_dev_sector(sect);
-
-			/* skip FMT4 / FMT5 / FMT7 labels */
-			if (f1.DS1FMTID == _ascebc['4']
-			    || f1.DS1FMTID == _ascebc['5']
-			    || f1.DS1FMTID == _ascebc['7']) {
-			        blk++;
-				continue;
-			}
-
-			/* only FMT1 valid at this point */
-			if (f1.DS1FMTID != _ascebc['1'])
-				break;
-
-			/* OK, we got valid partition data */
-		        offset = cchh2blk(&f1.DS1EXT1.llimit, geo);
-			size  = cchh2blk(&f1.DS1EXT1.ulimit, geo) -
-				offset + geo->sectors;
-			if (counter >= state->limit)
-				break;
-			put_partition(state, counter + 1,
-				      offset * (blocksize >> 9),
-				      size * (blocksize >> 9));
-			counter++;
-			blk++;
-		}
+	if ((!info->FBA_layout) && (!strcmp(info->type,"ECKD"))) {
+		strncpy ( name, data + 8, 6);
 	} else {
-		/*
-		 * Old style LNX1 or unlabeled disk
-		 */
-		if (strncmp(type, "LNX1", 4) == 0)
-			printk ("LNX1/%8s:", name);
-		else
-			printk("(nonl)/%8s:", name);
-		offset = (info->label_block + 1);
-		size = i_size >> 9;
-		put_partition(state, 1, offset*(blocksize >> 9),
-			      size-offset*(blocksize >> 9));
+		strncpy ( name, data + 4, 6);
 	}
+	memcpy (&vlabel, data, sizeof(volume_label_t));
 
-	printk("\n");
-	kfree(label);
-	kfree(geo);
-	kfree(info);
+	EBCASC(type,4);
+	EBCASC(name,6);
+	
+	partition_type = get_partition_type(type);
+	printk ( "%4s/%8s:",part_names[partition_type],name);
+	switch ( partition_type ) {
+	case ibm_partition_cms1:
+		if (* ((long *)data + 13) != 0) {
+			/* disk is reserved minidisk */
+			long *label=(long*)data;
+			blocksize = label[3]>>9;
+			offset = label[13];
+			size = (label[7]-1)*blocksize; 
+			printk ("(MDSK)");
+		} else {
+			offset = (info->label_block + 1);
+			size = hd -> sizes[MINOR(dev)]<<1;
+		}
+		two_partitions( hd, MINOR(dev), blocksize, offset, size);
+		break;
+	case ibm_partition_lnx1: 
+	case ibm_partition_none:
+		offset = (info->label_block + 1);
+		size = hd -> sizes[MINOR(dev)]<<1;
+		two_partitions( hd, MINOR(dev), blocksize, offset, size);
+		break;
+	case ibm_partition_vol1: 
+		size = hd -> sizes[MINOR(dev)]<<1;
+		add_gd_partition(hd, MINOR(dev), 0, size);
+		
+		/* get block number and read then first format1 label */
+		blk = cchhb2blk(&vlabel.vtoc, geo) + 1;
+		data = read_dev_sector(bdev, blk * blocksize, &sect2);
+		if (data) {
+		        memcpy (&f1, data, sizeof(format1_label_t));
+			put_dev_sector(sect2);
+		}
+		
+		while (f1.DS1FMTID == _ascebc['1']) {
+		        offset = cchh2blk(&f1.DS1EXT1.llimit, geo);
+			psize  = cchh2blk(&f1.DS1EXT1.ulimit, geo) - 
+				offset + geo->sectors;
+			
+			counter++;
+			add_gd_partition(hd, MINOR(dev) + counter, 
+					 offset * blocksize,
+					 psize * blocksize);
+			
+			blk++;
+			data = read_dev_sector(bdev, blk * blocksize, &sect2);
+			if (data) {
+			        memcpy (&f1, data, sizeof(format1_label_t));
+				put_dev_sector(sect2);
+			}
+		}
+		break;
+	default:
+		add_gd_partition( hd, MINOR(dev), 0, 0);
+		add_gd_partition( hd, MINOR(dev) + 1, 0, 0);
+	}
+	
+	printk ( "\n" );
+	put_dev_sector(sect);
 	return 1;
-
-out_readerr:
-out_noioctl:
-	kfree(label);
-out_nolab:
-	kfree(geo);
-out_nogeo:
-	kfree(info);
-out_noinfo:
-	return 0;
 }

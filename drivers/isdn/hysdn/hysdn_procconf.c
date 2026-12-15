@@ -1,4 +1,4 @@
-/* $Id: hysdn_procconf.c,v 1.8.6.4 2001/09/23 22:24:54 kai Exp $
+/* $Id: hysdn_procconf.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * Linux driver for HYSDN cards, /proc/net filesystem dir and conf functions.
  *
@@ -11,7 +11,9 @@
  *
  */
 
+#define __NO_VERSION__
 #include <linux/module.h>
+#include <linux/version.h>
 #include <linux/poll.h>
 #include <linux/proc_fs.h>
 #include <linux/pci.h>
@@ -19,7 +21,7 @@
 
 #include "hysdn_defs.h"
 
-static char *hysdn_procconf_revision = "$Revision: 1.8.6.4 $";
+static char *hysdn_procconf_revision = "$Revision: 1.1.1.1 $";
 
 #define INFO_OUT_LEN 80		/* length of info line including lf */
 
@@ -36,9 +38,9 @@ struct conf_writedata {
 	int buf_size;		/* actual number of bytes in the buffer */
 	int needed_size;	/* needed size when reading pof */
 	int state;		/* actual interface states from above constants */
-	unsigned char conf_line[CONF_LINE_LEN];	/* buffered conf line */
-	unsigned short channel;		/* active channel number */
-	unsigned char *pof_buffer;	/* buffer when writing pof */
+	uchar conf_line[CONF_LINE_LEN];		/* buffered conf line */
+	word channel;		/* active channel number */
+	uchar *pof_buffer;	/* buffer when writing pof */
 };
 
 /***********************************************************************/
@@ -49,7 +51,7 @@ struct conf_writedata {
 static int
 process_line(struct conf_writedata *cnf)
 {
-	unsigned char *cp = cnf->conf_line;
+	uchar *cp = cnf->conf_line;
 	int i;
 
 	if (cnf->card->debug_flags & LOG_CNF_LINE)
@@ -88,12 +90,14 @@ process_line(struct conf_writedata *cnf)
 /* write conf file -> boot or send cfg line to card */
 /****************************************************/
 static ssize_t
-hysdn_conf_write(struct file *file, const char __user *buf, size_t count, loff_t * off)
+hysdn_conf_write(struct file *file, const char *buf, size_t count, loff_t * off)
 {
 	struct conf_writedata *cnf;
 	int i;
-	unsigned char ch, *cp;
+	uchar ch, *cp;
 
+	if (&file->f_pos != off)	/* fs error check */
+		return (-ESPIPE);
 	if (!count)
 		return (0);	/* nothing to handle */
 
@@ -206,10 +210,13 @@ hysdn_conf_write(struct file *file, const char __user *buf, size_t count, loff_t
 /* read conf file -> output card info data */
 /*******************************************/
 static ssize_t
-hysdn_conf_read(struct file *file, char __user *buf, size_t count, loff_t * off)
+hysdn_conf_read(struct file *file, char *buf, size_t count, loff_t * off)
 {
 	char *cp;
 	int i;
+
+	if (off != &file->f_pos)	/* fs error check */
+		return -ESPIPE;
 
 	if (file->f_mode & FMODE_READ) {
 		if (!(cp = file->private_data))
@@ -248,7 +255,7 @@ hysdn_conf_open(struct inode *ino, struct file *filep)
 	card = card_root;
 	while (card) {
 		pd = card->procconf;
-		if (pd == PDE(ino))
+		if (pd->low_ino == (ino->i_ino & 0xFFFF))
 			break;
 		card = card->next;	/* search next entry */
 	}
@@ -314,7 +321,7 @@ hysdn_conf_open(struct inode *ino, struct file *filep)
 		return (-EPERM);	/* no permission this time */
 	}
 	unlock_kernel();
-	return nonseekable_open(ino, filep);
+	return (0);
 }				/* hysdn_conf_open */
 
 /***************************/
@@ -333,7 +340,7 @@ hysdn_conf_close(struct inode *ino, struct file *filep)
 	card = card_root;
 	while (card) {
 		pd = card->procconf;
-		if (pd == PDE(ino))
+		if (pd->low_ino == (ino->i_ino & 0xFFFF))
 			break;
 		card = card->next;	/* search next entry */
 	}
@@ -358,7 +365,8 @@ hysdn_conf_close(struct inode *ino, struct file *filep)
 	} else if ((filep->f_mode & (FMODE_READ | FMODE_WRITE)) == FMODE_READ) {
 		/* read access -> output card info data */
 
-		kfree(filep->private_data);	/* release memory */
+		if (filep->private_data)
+			kfree(filep->private_data);	/* release memory */
 	}
 	unlock_kernel();
 	return (retval);
@@ -369,11 +377,11 @@ hysdn_conf_close(struct inode *ino, struct file *filep)
 /******************************************************/
 static struct file_operations conf_fops =
 {
-	.llseek         = no_llseek,
-	.read           = hysdn_conf_read,
-	.write          = hysdn_conf_write,
-	.open           = hysdn_conf_open,
-	.release        = hysdn_conf_close,                                       
+	llseek:         no_llseek,
+	read:           hysdn_conf_read,
+	write:          hysdn_conf_write,
+	open:           hysdn_conf_open,
+	release:        hysdn_conf_close,                                       
 };
 
 /*****************************/
@@ -390,9 +398,9 @@ int
 hysdn_procconf_init(void)
 {
 	hysdn_card *card;
-	unsigned char conf_name[20];
+	uchar conf_name[20];
 
-	hysdn_proc_entry = proc_mkdir(PROC_SUBDIR_NAME, proc_net);
+	hysdn_proc_entry = create_proc_entry(PROC_SUBDIR_NAME, S_IFDIR | S_IRUGO | S_IXUGO, proc_net);
 	if (!hysdn_proc_entry) {
 		printk(KERN_ERR "HYSDN: unable to create hysdn subdir\n");
 		return (-1);
@@ -423,7 +431,7 @@ void
 hysdn_procconf_release(void)
 {
 	hysdn_card *card;
-	unsigned char conf_name[20];
+	uchar conf_name[20];
 
 	card = card_root;	/* start with first card */
 	while (card) {

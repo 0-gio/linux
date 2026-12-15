@@ -19,7 +19,6 @@
 *                                      Alan Cox.
 *               X25 socket Author: Jonathan Naylor.
 * ============================================================================
-* Mar 15, 2002  Arnaldo C. Melo  o Use wp_sk()->num, as it isnt anymore in sock
 * Apr 25, 2000  Nenad Corbic     o Added the ability to send zero length packets.
 * Mar 13, 2000  Nenad Corbic	 o Added a tx buffer check via ioctl call.
 * Mar 06, 2000  Nenad Corbic     o Fixed the corrupt sock lcn problem.
@@ -32,10 +31,11 @@
 *
 ******************************************************************************/
 
+#include <linux/version.h>
+#include <linux/config.h>
 #include <linux/types.h>
 #include <linux/sched.h>
 #include <linux/mm.h>
-#include <linux/capability.h>
 #include <linux/fcntl.h>
 #include <linux/socket.h>
 #include <linux/in.h>
@@ -54,10 +54,12 @@
 #include <asm/uaccess.h>
 #include <linux/module.h>
 #include <linux/init.h>
+#include <linux/wanpipe.h>
 #include <linux/if_wanpipe.h>
 #include <linux/pkt_sched.h>
-#include <linux/tcp_states.h>
+#include <linux/tcp.h>
 #include <linux/if_wanpipe_common.h>
+#include <linux/sdla_x25.h>
 
 #ifdef CONFIG_INET
 #include <net/inet_common.h>
@@ -73,7 +75,14 @@
 	#define DBG_PRINTK(format, a...)
 #endif      
 
-
+#if defined(LINUX_2_1)
+ #define dev_put(a)
+ #define __sock_put(a)
+ #define sock_hold(a)
+ #define DECLARE_WAITQUEUE(a,b) \
+		struct wait_queue a = { b, NULL }
+#endif
+		
 /* SECURE SOCKET IMPLEMENTATION 
  * 
  *   TRANSMIT:
@@ -81,12 +90,12 @@
  *      When the user sends a packet via send() system call
  *      the wanpipe_sendmsg() function is executed.  
  *      
- *      Each packet is enqueud into sk->sk_write_queue transmit
+ *      Each packet is enqueud into sk->write_queue transmit
  *      queue. When the packet is enqueued, a delayed transmit
  *      timer is triggerd which acts as a Bottom Half hander. 
  *
  *      wanpipe_delay_transmit() function (BH), dequeues packets
- *      from the sk->sk_write_queue transmit queue and sends it 
+ *      from the sk->write_queue transmit queue and sends it 
  *      to the deriver via dev->hard_start_xmit(skb, dev) function.  
  *      Note, this function is actual a function pointer of if_send()
  *      routine in the wanpipe driver.
@@ -96,12 +105,12 @@
  *         In order to provide 100% guaranteed packet delivery, 
  *         an atomic 'packet_sent' counter is implemented.  Counter 
  *         is incremented for each packet enqueued 
- *         into sk->sk_write_queue.  Counter is decremented each
+ *         into sk->write_queue.  Counter is decremented each
  *         time wanpipe_delayed_transmit() function successfuly 
  *         passes the packet to the driver. Before each send(), a poll
  *         routine checks the sock resources The maximum value of
  *         packet sent counter is 1, thus if one packet is queued, the
- *         application will block until that packet is passed to the
+ *         application will block untill that packet is passed to the
  *         driver.
  *
  *   RECEIVE:
@@ -110,9 +119,9 @@
  *      function, wanpipe_rcv() to queue the incoming packets
  *      into an AF_WANPIPE socket queue.  Based on wanpipe_rcv()
  *      return code, the driver knows whether the packet was
- *      successfully queued.  If the socket queue is full, 
+ *      sucessfully queued.  If the socket queue is full, 
  *      protocol flow control is used by the driver, if any, 
- *      to slow down the traffic until the sock queue is free.
+ *      to slow down the traffic untill the sock queue is free.
  *
  *      Every time a packet arrives into a socket queue the 
  *      socket wakes up processes which are waiting to receive
@@ -155,11 +164,11 @@ static void dbg_kfree(void * v, int line) {
 
 
 /* List of all wanpipe sockets. */
-HLIST_HEAD(wanpipe_sklist);
-static DEFINE_RWLOCK(wanpipe_sklist_lock);
+struct sock * wanpipe_sklist = NULL;
+static rwlock_t wanpipe_sklist_lock = RW_LOCK_UNLOCKED;
 
 atomic_t wanpipe_socks_nr;
-static unsigned long wanpipe_tx_critical;
+static unsigned long wanpipe_tx_critical=0;
 
 #if 0
 /* Private wanpipe socket structures. */
@@ -167,7 +176,7 @@ struct wanpipe_opt
 {
 	void   *mbox;		/* Mail box  */
 	void   *card; 		/* Card bouded to */
-	struct net_device *dev;	/* Bounded device */
+	netdevice_t *dev;	/* Bounded device */
 	unsigned short lcn;	/* Binded LCN */
 	unsigned char  svc;	/* 0=pvc, 1=svc */
 	unsigned char  timer;   /* flag for delayed transmit*/	
@@ -178,30 +187,29 @@ struct wanpipe_opt
 };
 #endif
 
-static int sk_count;
-extern const struct proto_ops wanpipe_ops;
-static unsigned long find_free_critical;
+static int sk_count=0;
+extern struct proto_ops wanpipe_ops;
+static unsigned long find_free_critical=0;
 
-static void wanpipe_unlink_driver(struct sock *sk);
-static void wanpipe_link_driver(struct net_device *dev, struct sock *sk);
+static void wanpipe_unlink_driver (struct sock *);
+static void wanpipe_link_driver (netdevice_t *,struct sock *sk);
 static void wanpipe_wakeup_driver(struct sock *sk);
 static int execute_command(struct sock *, unsigned char, unsigned int);
-static int check_dev(struct net_device *dev, sdla_t *card);
-struct net_device *wanpipe_find_free_dev(sdla_t *card);
+static int check_dev (netdevice_t *, sdla_t *);
+netdevice_t * wanpipe_find_free_dev (sdla_t *);
 static void wanpipe_unlink_card (struct sock *);
 static int wanpipe_link_card (struct sock *);
 static struct sock *wanpipe_make_new(struct sock *);
 static struct sock *wanpipe_alloc_socket(void);
-static inline int get_atomic_device(struct net_device *dev);
+static inline int get_atomic_device (netdevice_t *);
 static int wanpipe_exec_cmd(struct sock *, int, unsigned int);
 static int get_ioctl_cmd (struct sock *, void *);
 static int set_ioctl_cmd (struct sock *, void *);
-static void release_device(struct net_device *dev);
+static void release_device (netdevice_t *);
 static void wanpipe_kill_sock_timer (unsigned long data);
 static void wanpipe_kill_sock_irq (struct sock *);
 static void wanpipe_kill_sock_accept (struct sock *);
-static int wanpipe_do_bind(struct sock *sk, struct net_device *dev,
-			   int protocol);
+static int wanpipe_do_bind(struct sock *, netdevice_t *, int);
 struct sock * get_newsk_from_skb (struct sk_buff *);
 static int wanpipe_debug (struct sock *, void *);
 static void wanpipe_delayed_transmit (unsigned long data);
@@ -215,7 +223,7 @@ static int check_driver_busy (struct sock *);
  *
  *	Wanpipe socket bottom half handler.  This function
  *      is called by the WANPIPE device drivers to queue a
- *      incoming packet into the socket receive queue. 
+ *      incomming packet into the socket receive queue. 
  *      Once the packet is queued, all processes waiting to 
  *      read are woken up.
  *
@@ -223,8 +231,7 @@ static int check_driver_busy (struct sock *);
  *      WANPIPE driver private.
  *===========================================================*/
 
-static int wanpipe_rcv(struct sk_buff *skb, struct net_device *dev,
-		       struct sock *sk)
+static int wanpipe_rcv(struct sk_buff *skb, netdevice_t *dev,  struct sock *sk)
 {
 	struct wan_sockaddr_ll *sll = (struct wan_sockaddr_ll*)skb->cb;
 	wanpipe_common_t *chan = dev->priv;
@@ -260,16 +267,16 @@ static int wanpipe_rcv(struct sk_buff *skb, struct net_device *dev,
 			}
 			break;
 		case WAN_PACKET_CMD:
-			sk->sk_state = chan->state;
+			sk->state = chan->state;
 			/* Bug fix: update Mar6. 
                          * Do not set the sock lcn number here, since
          		 * cmd is not guaranteed to be executed on the
                          * board, thus Lcn could be wrong */
-			sk->sk_data_ready(sk, skb->len);
+			sk->data_ready(sk,skb->len);
 			kfree_skb(skb);
 			break;
 		case WAN_PACKET_ERR:
-			sk->sk_state = chan->state;
+			sk->state = chan->state;
 			if (sock_queue_err_skb(sk,skb)<0){
 				return -ENOMEM;
 			}
@@ -281,11 +288,11 @@ static int wanpipe_rcv(struct sk_buff *skb, struct net_device *dev,
 	}
 
 //??????????????????????
-//	if (sk->sk_state == WANSOCK_DISCONNECTED){
-//		if (sk->sk_zapped) {
+//	if (sk->state == WANSOCK_DISCONNECTED){
+//		if (sk->zapped){
 //			//printk(KERN_INFO "wansock: Disconnected, killing early\n");
 //			wanpipe_unlink_driver(sk);
-//			sk->sk_bound_dev_if = 0;
+//			sk->bound_dev_if = 0;
 //		}
 //	}
 
@@ -297,7 +304,7 @@ static int wanpipe_rcv(struct sk_buff *skb, struct net_device *dev,
  *
  *	Wanpipe LISTEN socket bottom half handler.  This function
  *      is called by the WANPIPE device drivers to queue an
- *      incoming call into the socket listening queue. 
+ *      incomming call into the socket listening queue. 
  *      Once the packet is queued, the waiting accept() process 
  *      is woken up.
  *
@@ -319,10 +326,10 @@ static int wanpipe_rcv(struct sk_buff *skb, struct net_device *dev,
 
 static int wanpipe_listen_rcv (struct sk_buff *skb,  struct sock *sk)
 {
-	wanpipe_opt *wp = wp_sk(sk), *newwp;
+
 	struct wan_sockaddr_ll *sll = (struct wan_sockaddr_ll*)skb->cb;
 	struct sock *newsk;
-	struct net_device *dev; 
+	netdevice_t *dev; 
 	sdla_t *card;
 	mbox_cmd_t *mbox_ptr;
 	wanpipe_common_t *chan;
@@ -330,7 +337,7 @@ static int wanpipe_listen_rcv (struct sk_buff *skb,  struct sock *sk)
 	/* Find a free device, if none found, all svc's are busy 
          */
 
-	card = (sdla_t*)wp->card;
+	card = (sdla_t*)sk->protinfo.af_wanpipe->card;
 	if (!card){
 		printk(KERN_INFO "wansock: LISTEN ERROR, No Card\n");
 		return -ENODEV;
@@ -356,9 +363,8 @@ static int wanpipe_listen_rcv (struct sk_buff *skb,  struct sock *sk)
 
 	/* Initialize the new sock structure 
 	 */
-	newsk->sk_bound_dev_if = dev->ifindex;
-	newwp = wp_sk(newsk);
-	newwp->card = wp->card;
+	newsk->bound_dev_if = dev->ifindex;
+	newsk->protinfo.af_wanpipe->card = sk->protinfo.af_wanpipe->card;
 
 	/* Insert the sock into the main wanpipe
          * sock list.
@@ -370,20 +376,21 @@ static int wanpipe_listen_rcv (struct sk_buff *skb,  struct sock *sk)
          * used by the ioctl call to read call information
          * and to execute commands. 
          */	
-	if ((mbox_ptr = kzalloc(sizeof(mbox_cmd_t), GFP_ATOMIC)) == NULL) {
+	if ((mbox_ptr = kmalloc(sizeof(mbox_cmd_t), GFP_ATOMIC)) == NULL) {
 		wanpipe_kill_sock_irq (newsk);
 		release_device(dev);		
 		return -ENOMEM;
 	}
+	memset(mbox_ptr, 0, sizeof(mbox_cmd_t));
 	memcpy(mbox_ptr,skb->data,skb->len);
 
 	/* Register the lcn on which incoming call came
          * from. Thus, if we have to clear it, we know
-         * which lcn to clear
+         * whic lcn to clear 
 	 */ 
 
-	newwp->lcn = mbox_ptr->cmd.lcn;
-	newwp->mbox = (void *)mbox_ptr;
+	newsk->protinfo.af_wanpipe->lcn = mbox_ptr->cmd.lcn;
+	newsk->protinfo.af_wanpipe->mbox = (void *)mbox_ptr;
 
 	DBG_PRINTK(KERN_INFO "NEWSOCK : Device %s, bind to lcn %i\n",
 			dev->name,mbox_ptr->cmd.lcn);
@@ -391,15 +398,15 @@ static int wanpipe_listen_rcv (struct sk_buff *skb,  struct sock *sk)
 	chan->lcn = mbox_ptr->cmd.lcn;
 	card->u.x.svc_to_dev_map[(chan->lcn%MAX_X25_LCN)] = dev;
 
-	sock_reset_flag(newsk, SOCK_ZAPPED);
-	newwp->num = htons(X25_PROT);
+	newsk->zapped=0;
+	newsk->num = htons(X25_PROT);
 
-	if (wanpipe_do_bind(newsk, dev, newwp->num)) {
+	if (wanpipe_do_bind(newsk,dev,newsk->num)){
 		wanpipe_kill_sock_irq (newsk);
 		release_device(dev);
 		return -EINVAL;
 	}
-	newsk->sk_state = WANSOCK_CONNECTING;
+	newsk->state = WANSOCK_CONNECTING;
 
 
 	/* Fill in the standard sock address info */
@@ -412,23 +419,23 @@ static int wanpipe_listen_rcv (struct sk_buff *skb,  struct sock *sk)
 	sll->sll_halen = 0;
 
 	skb->dev = dev;
-	sk->sk_ack_backlog++;
+	sk->ack_backlog++;
 
 	/* We must do this manually, since the sock_queue_rcv_skb()
 	 * function sets the skb->dev to NULL.  However, we use
 	 * the dev field in the accept function.*/ 
-	if (atomic_read(&sk->sk_rmem_alloc) + skb->truesize >= 
-	    (unsigned)sk->sk_rcvbuf) {
+	if (atomic_read(&sk->rmem_alloc) + skb->truesize >= 
+			(unsigned)sk->rcvbuf){
 
          	wanpipe_unlink_driver(newsk);
 		wanpipe_kill_sock_irq (newsk);
-		--sk->sk_ack_backlog;
+		--sk->ack_backlog;
 		return -ENOMEM;
 	}	
 
 	skb_set_owner_r(skb, sk);
-	skb_queue_tail(&sk->sk_receive_queue, skb);
-	sk->sk_data_ready(sk, skb->len);
+	skb_queue_tail(&sk->receive_queue, skb);
+	sk->data_ready(sk,skb->len);
 	
 	return 0;
 }
@@ -452,38 +459,25 @@ static struct sock *wanpipe_make_new(struct sock *osk)
 {
 	struct sock *sk;
 
-	if (osk->sk_type != SOCK_RAW)
+	if (osk->type != SOCK_RAW)
 		return NULL;
 
 	if ((sk = wanpipe_alloc_socket()) == NULL)
 		return NULL;
 
-	sk->sk_type	= osk->sk_type;
-	sk->sk_socket	= osk->sk_socket;
-	sk->sk_priority	= osk->sk_priority;
-	sk->sk_protocol	= osk->sk_protocol;
-	wp_sk(sk)->num	= wp_sk(osk)->num;
-	sk->sk_rcvbuf	= osk->sk_rcvbuf;
-	sk->sk_sndbuf	= osk->sk_sndbuf;
-	sk->sk_state	= WANSOCK_CONNECTING;
-	sk->sk_sleep	= osk->sk_sleep;
-
-	if (sock_flag(osk, SOCK_DBG))
-		sock_set_flag(sk, SOCK_DBG);
+	sk->type        = osk->type;
+	sk->socket      = osk->socket;
+	sk->priority    = osk->priority;
+	sk->protocol    = osk->protocol;
+	sk->num		= osk->num;
+	sk->rcvbuf      = osk->rcvbuf;
+	sk->sndbuf      = osk->sndbuf;
+	sk->debug       = osk->debug;
+	sk->state       = WANSOCK_CONNECTING;
+	sk->sleep       = osk->sleep;
 
 	return sk;
 }
-
-/* 
- * FIXME: wanpipe_opt has to include a sock in its definition and stop using
- * sk_protinfo, but this code is not even compilable now, so lets leave it for
- * later.
- */
-static struct proto wanpipe_proto = {
-	.name	  = "WANPIPE",
-	.owner	  = THIS_MODULE,
-	.obj_size = sizeof(struct sock),
-};
 
 /*============================================================
  * wanpipe_make_new
@@ -503,21 +497,24 @@ static struct sock *wanpipe_alloc_socket(void)
 	struct sock *sk;
 	struct wanpipe_opt *wan_opt;
 
-	if ((sk = sk_alloc(PF_WANPIPE, GFP_ATOMIC, &wanpipe_proto, 1)) == NULL)
+	if ((sk = sk_alloc(PF_WANPIPE, GFP_ATOMIC, 1)) == NULL)
 		return NULL;
 
-	if ((wan_opt = kzalloc(sizeof(struct wanpipe_opt), GFP_ATOMIC)) == NULL) {
+	if ((wan_opt = kmalloc(sizeof(struct wanpipe_opt), GFP_ATOMIC)) == NULL) {
 		sk_free(sk);
 		return NULL;
 	}
+	memset(wan_opt, 0x00, sizeof(struct wanpipe_opt));
 
-	wp_sk(sk) = wan_opt;
+	sk->protinfo.af_wanpipe = wan_opt;
+	sk->protinfo.destruct_hook = wan_opt;
 
 	/* Use timer to send data to the driver. This will act
          * as a BH handler for sendmsg functions */
-	init_timer(&wan_opt->tx_timer);
-	wan_opt->tx_timer.data	   = (unsigned long)sk;
-	wan_opt->tx_timer.function = wanpipe_delayed_transmit;
+	sk->protinfo.af_wanpipe->tx_timer.data=(unsigned long)sk;
+	sk->protinfo.af_wanpipe->tx_timer.function=wanpipe_delayed_transmit;
+
+	MOD_INC_USE_COUNT;
 
 	sock_init_data(NULL, sk);
 	return sk;
@@ -529,39 +526,38 @@ static struct sock *wanpipe_alloc_socket(void)
  *
  *	This function implements a sendto() system call,
  *      for AF_WANPIPE socket family. 
- *      During socket bind() sk->sk_bound_dev_if is initialized
+ *      During socket bind() sk->bound_dev_if is initialized
  *      to a correct network device. This number is used
  *      to find a network device to which the packet should
  *      be passed to.
  *
- *      Each packet is queued into sk->sk_write_queue and 
+ *      Each packet is queued into sk->write_queue and 
  *      delayed transmit bottom half handler is marked for 
  *      execution.
  *
  *      A socket must be in WANSOCK_CONNECTED state before
- *      a packet is queued into sk->sk_write_queue.
+ *      a packet is queued into sk->write_queue.
  *===========================================================*/
 
-static int wanpipe_sendmsg(struct kiocb *iocb, struct socket *sock,
-			   struct msghdr *msg, int len)
+static int wanpipe_sendmsg(struct socket *sock, struct msghdr *msg, int len,
+			  struct scm_cookie *scm)
 {
-	wanpipe_opt *wp;
 	struct sock *sk = sock->sk;
 	struct wan_sockaddr_ll *saddr=(struct wan_sockaddr_ll *)msg->msg_name;
 	struct sk_buff *skb;
-	struct net_device *dev;
+	netdevice_t *dev;
 	unsigned short proto;
 	unsigned char *addr;
 	int ifindex, err, reserve = 0;
 
 	
-	if (!sock_flag(sk, SOCK_ZAPPED))
+	if (!sk->zapped)
 		return -ENETDOWN;
 
-	if (sk->sk_state != WANSOCK_CONNECTED)
+	if (sk->state != WANSOCK_CONNECTED)
 		return -ENOTCONN;	
 
-	if (msg->msg_flags & ~(MSG_DONTWAIT|MSG_CMSG_COMPAT)) 
+	if (msg->msg_flags&~MSG_DONTWAIT) 
 		return(-EINVAL);
 
 	/* it was <=, now one can send
@@ -569,11 +565,9 @@ static int wanpipe_sendmsg(struct kiocb *iocb, struct socket *sock,
 	if (len < sizeof(x25api_hdr_t))
 		return -EINVAL;
 
-	wp = wp_sk(sk);
-
 	if (saddr == NULL) {
-		ifindex	= sk->sk_bound_dev_if;
-		proto	= wp->num;
+		ifindex	= sk->bound_dev_if;
+		proto	= sk->num;
 		addr	= NULL;
 
 	}else{
@@ -581,7 +575,7 @@ static int wanpipe_sendmsg(struct kiocb *iocb, struct socket *sock,
 			return -EINVAL;
 		}
 
-		ifindex = sk->sk_bound_dev_if;
+		ifindex = sk->bound_dev_if;
 		proto	= saddr->sll_protocol;
 		addr	= saddr->sll_addr;
 	}
@@ -600,14 +594,23 @@ static int wanpipe_sendmsg(struct kiocb *iocb, struct socket *sock,
   		return -EMSGSIZE;
 	}
 
-	skb = sock_alloc_send_skb(sk, len + LL_RESERVED_SPACE(dev),
+      #ifndef LINUX_2_4
+	dev_lock_list();
+      #endif
+      
+      #if LINUX_VERSION_CODE >= KERNEL_VERSION(2,4,3)
+	skb = sock_alloc_send_skb(sk, len+dev->hard_header_len+15, 
 				msg->msg_flags & MSG_DONTWAIT, &err);
+      #else
+	skb = sock_alloc_send_skb(sk, len+dev->hard_header_len+15, 0, 
+				msg->msg_flags & MSG_DONTWAIT, &err);
+      #endif
 
 	if (skb==NULL){
 		goto out_unlock;
 	}
 		
-	skb_reserve(skb, LL_RESERVED_SPACE(dev));
+	skb_reserve(skb, (dev->hard_header_len+15)&~15);
 	skb->nh.raw = skb->data;
 
 	/* Returns -EFAULT on error */
@@ -627,38 +630,47 @@ static int wanpipe_sendmsg(struct kiocb *iocb, struct socket *sock,
 
 	skb->protocol = proto;
 	skb->dev = dev;
-	skb->priority = sk->sk_priority;
+	skb->priority = sk->priority;
 	skb->pkt_type = WAN_PACKET_DATA;
 
 	err = -ENETDOWN;
 	if (!(dev->flags & IFF_UP))
 		goto out_free;
 
-	if (atomic_read(&sk->sk_wmem_alloc) + skb->truesize >
-	    (unsigned int)sk->sk_sndbuf){
+      #ifndef LINUX_2_4
+	dev_unlock_list();
+      #endif
+	
+	if (atomic_read(&sk->wmem_alloc) + skb->truesize > (unsigned int)sk->sndbuf){
 		kfree_skb(skb);
 		return -ENOBUFS;
 	}
 
-	skb_queue_tail(&sk->sk_write_queue,skb);
-	atomic_inc(&wp->packet_sent);
+	skb_queue_tail(&sk->write_queue,skb);
+	atomic_inc(&sk->protinfo.af_wanpipe->packet_sent);
 
-	if (!(test_and_set_bit(0, &wp->timer)))
-		mod_timer(&wp->tx_timer, jiffies + 1);
+	if (!(test_and_set_bit(0,&sk->protinfo.af_wanpipe->timer))){
+		del_timer(&sk->protinfo.af_wanpipe->tx_timer);
+		sk->protinfo.af_wanpipe->tx_timer.expires=jiffies+1;
+		add_timer(&sk->protinfo.af_wanpipe->tx_timer);
+	}	
 	
 	return(len);
 
 out_free:
 	kfree_skb(skb);
 out_unlock:
+#ifndef LINUX_2_4
+	dev_unlock_list();
+#endif
 	return err;
 }
 
 /*============================================================
  * wanpipe_delayed_tarnsmit
  *
- *	Transmit bottom half handler. It dequeues packets
- *      from sk->sk_write_queue and passes them to the 
+ *	Transmit bottom half handeler. It dequeues packets
+ *      from sk->write_queue and passes them to the 
  *      driver.  If the driver is busy, the packet is 
  *      re-enqueued.  
  *
@@ -671,18 +683,17 @@ static void wanpipe_delayed_transmit (unsigned long data)
 {
 	struct sock *sk=(struct sock *)data;
 	struct sk_buff *skb;
-	wanpipe_opt *wp = wp_sk(sk);
-	struct net_device *dev = wp->dev;
-	sdla_t *card = (sdla_t*)wp->card;
+	netdevice_t *dev = sk->protinfo.af_wanpipe->dev;
+	sdla_t *card = (sdla_t*)sk->protinfo.af_wanpipe->card;
 
 	if (!card || !dev){
-		clear_bit(0, &wp->timer);
+		clear_bit (0,&sk->protinfo.af_wanpipe->timer);
 		DBG_PRINTK(KERN_INFO "wansock: Transmit delay, no dev or card\n");
 		return;
 	}
 	
-	if (sk->sk_state != WANSOCK_CONNECTED || !sock_flag(sk, SOCK_ZAPPED)) {
-		clear_bit(0, &wp->timer);
+	if (sk->state != WANSOCK_CONNECTED || !sk->zapped){	
+		clear_bit (0,&sk->protinfo.af_wanpipe->timer);
 		DBG_PRINTK(KERN_INFO "wansock: Tx Timer, State not CONNECTED\n");
 		return;
 	}
@@ -692,8 +703,8 @@ static void wanpipe_delayed_transmit (unsigned long data)
          * pending command will never get a free buffer
          * to execute */ 	
 	if (atomic_read(&card->u.x.command_busy)){
-		wp->tx_timer.expires = jiffies + SLOW_BACKOFF;
-		add_timer(&wp->tx_timer);
+		sk->protinfo.af_wanpipe->tx_timer.expires=jiffies+SLOW_BACKOFF;
+		add_timer(&sk->protinfo.af_wanpipe->tx_timer);
 		DBG_PRINTK(KERN_INFO "wansock: Tx Timer, command bys BACKOFF\n");
 		return;
 	}
@@ -701,19 +712,19 @@ static void wanpipe_delayed_transmit (unsigned long data)
 	
 	if (test_and_set_bit(0,&wanpipe_tx_critical)){
 		printk(KERN_INFO "WanSock: Tx timer critical %s\n",dev->name);
-		wp->tx_timer.expires = jiffies + SLOW_BACKOFF;
-		add_timer(&wp->tx_timer);
+		sk->protinfo.af_wanpipe->tx_timer.expires=jiffies+SLOW_BACKOFF;
+		add_timer(&sk->protinfo.af_wanpipe->tx_timer);
 		return;
 	}	
 	
 	/* Check for a packet in the fifo and send */
-	if ((skb = skb_dequeue(&sk->sk_write_queue)) != NULL){
+	if ((skb=skb_dequeue(&sk->write_queue)) != NULL){
 
 		if (dev->hard_start_xmit(skb, dev) != 0){			
 
 			/* Driver failed to transmit, re-enqueue
                          * the packet and retry again later */
-			skb_queue_head(&sk->sk_write_queue,skb);
+			skb_queue_head(&sk->write_queue,skb);
 			clear_bit(0,&wanpipe_tx_critical);
 			return;
 		}else{
@@ -722,18 +733,18 @@ static void wanpipe_delayed_transmit (unsigned long data)
                          * if more packets, re-trigger the transmit routine 
                          * other wise exit
                          */
-			atomic_dec(&wp->packet_sent);
+			atomic_dec(&sk->protinfo.af_wanpipe->packet_sent);
 
-			if (skb_peek(&sk->sk_write_queue) == NULL) {
+			if (skb_peek(&sk->write_queue) == NULL){
 				/* If there is nothing to send, kick
 				 * the poll routine, which will trigger
 				 * the application to send more data */
-				sk->sk_data_ready(sk, 0);
-				clear_bit(0, &wp->timer);
+				sk->data_ready(sk,0);
+				clear_bit (0,&sk->protinfo.af_wanpipe->timer);
 			}else{
 				/* Reschedule as fast as possible */
-				wp->tx_timer.expires = jiffies + 1;
-				add_timer(&wp->tx_timer);
+				sk->protinfo.af_wanpipe->tx_timer.expires=jiffies+1;
+				add_timer(&sk->protinfo.af_wanpipe->tx_timer);
 			}
 		}
 	}
@@ -745,9 +756,9 @@ static void wanpipe_delayed_transmit (unsigned long data)
  *
  *	Execute x25api commands.  The atomic variable
  *      chan->command is used to indicate to the driver that
- *      command is pending for execution.  The acutal command
+ *      command is pending for exection.  The acutal command
  *      structure is placed into a sock mbox structure 
- *      (wp_sk(sk)->mbox).
+ *      (sk->protinfo.af_wanpipe->mbox).
  *
  *      The sock private structure, mbox is
  *      used as shared memory between sock and the driver.
@@ -763,16 +774,15 @@ static void wanpipe_delayed_transmit (unsigned long data)
 
 static int execute_command(struct sock *sk,  unsigned char cmd, unsigned int flags)
 {
-	wanpipe_opt *wp = wp_sk(sk);
-	struct net_device *dev;
+	netdevice_t *dev;
 	wanpipe_common_t *chan=NULL;
 	int err=0;
 	DECLARE_WAITQUEUE(wait, current);
 	
-	dev = dev_get_by_index(sk->sk_bound_dev_if);
+	dev = dev_get_by_index(sk->bound_dev_if);
 	if (dev == NULL){
 		printk(KERN_INFO "wansock: Exec failed no dev %i\n",
-			sk->sk_bound_dev_if);
+			sk->bound_dev_if);
 		return -ENODEV;
 	}
 	dev_put(dev);
@@ -788,14 +798,15 @@ static int execute_command(struct sock *sk,  unsigned char cmd, unsigned int fla
 		return -EINVAL;
 	}
 
-	if (!wp->mbox) {
+	if (!sk->protinfo.af_wanpipe->mbox){
 		printk(KERN_INFO "wansock: In execute without MBOX\n");
 		return -EINVAL;
 	}
 
-	((mbox_cmd_t*)wp->mbox)->cmd.command = cmd;	
-	((mbox_cmd_t*)wp->mbox)->cmd.lcn     = wp->lcn;
-	((mbox_cmd_t*)wp->mbox)->cmd.result  = 0x7F;
+	((mbox_cmd_t*)sk->protinfo.af_wanpipe->mbox)->cmd.command=cmd;	
+	((mbox_cmd_t*)sk->protinfo.af_wanpipe->mbox)->cmd.lcn = 
+					sk->protinfo.af_wanpipe->lcn;
+	((mbox_cmd_t*)sk->protinfo.af_wanpipe->mbox)->cmd.result=0x7F;
 
 
 	if (flags & O_NONBLOCK){
@@ -805,10 +816,10 @@ static int execute_command(struct sock *sk,  unsigned char cmd, unsigned int fla
 		atomic_set(&chan->command, cmd);
 	}
 
-	add_wait_queue(sk->sk_sleep,&wait);
+	add_wait_queue(sk->sleep,&wait);
 	current->state = TASK_INTERRUPTIBLE;
 	for (;;){
-		if (((mbox_cmd_t*)wp->mbox)->cmd.result != 0x7F) {
+		if (((mbox_cmd_t*)sk->protinfo.af_wanpipe->mbox)->cmd.result != 0x7F) {
 			err = 0;
 			break;
 		}
@@ -819,7 +830,7 @@ static int execute_command(struct sock *sk,  unsigned char cmd, unsigned int fla
 		schedule();
 	}
 	current->state = TASK_RUNNING;
-	remove_wait_queue(sk->sk_sleep,&wait);
+	remove_wait_queue(sk->sleep,&wait);
 	
 	return err;
 }
@@ -834,31 +845,35 @@ static int execute_command(struct sock *sk,  unsigned char cmd, unsigned int fla
 static void wanpipe_destroy_timer(unsigned long data)
 {
 	struct sock *sk=(struct sock *)data;
-	wanpipe_opt *wp = wp_sk(sk);
 
-	if ((!atomic_read(&sk->sk_wmem_alloc) &&
-	     !atomic_read(&sk->sk_rmem_alloc)) ||
-	    (++wp->force == 5)) {
+	if ((!atomic_read(&sk->wmem_alloc) && !atomic_read(&sk->rmem_alloc)) ||
+	    (++sk->protinfo.af_wanpipe->force == 5)) {
 
-		if (atomic_read(&sk->sk_wmem_alloc) ||
-		    atomic_read(&sk->sk_rmem_alloc))
+		if (atomic_read(&sk->wmem_alloc) || atomic_read(&sk->rmem_alloc))
 			printk(KERN_INFO "wansock: Warning, Packet Discarded due to sock shutdown!\n");
 
-		kfree(wp);
-		wp_sk(sk) = NULL;
+		if (sk->protinfo.af_wanpipe){
+			kfree(sk->protinfo.af_wanpipe);
+			sk->protinfo.af_wanpipe=NULL;
+		}
 		
-		if (atomic_read(&sk->sk_refcnt) != 1) {
-			atomic_set(&sk->sk_refcnt, 1);
+              #ifdef LINUX_2_4
+		if (atomic_read(&sk->refcnt) != 1){
+			atomic_set(&sk->refcnt,1);
 			DBG_PRINTK(KERN_INFO "wansock: Error, wrong reference count: %i ! :delay.\n",
-					atomic_read(&sk->sk_refcnt));
+					atomic_read(&sk->refcnt));
 		}
 		sock_put(sk);
+              #else
+		sk_free(sk);
+              #endif
 		atomic_dec(&wanpipe_socks_nr);
+		MOD_DEC_USE_COUNT;
 		return;
 	}
 
-	sk->sk_timer.expires = jiffies + 5 * HZ;
-	add_timer(&sk->sk_timer);
+	sk->timer.expires=jiffies+5*HZ;
+	add_timer(&sk->timer);
 	printk(KERN_INFO "wansock: packet sk destroy delayed\n");
 }
 
@@ -871,14 +886,14 @@ static void wanpipe_destroy_timer(unsigned long data)
  *===========================================================*/
 static void wanpipe_unlink_driver (struct sock *sk)
 {
-	struct net_device *dev;
+	netdevice_t *dev;
 	wanpipe_common_t *chan=NULL;
 
-	sock_reset_flag(sk, SOCK_ZAPPED);
-	sk->sk_state = WANSOCK_DISCONNECTED;
-	wp_sk(sk)->dev = NULL;
+	sk->zapped=0;
+	sk->state = WANSOCK_DISCONNECTED;
+	sk->protinfo.af_wanpipe->dev = NULL;
 
-	dev = dev_get_by_index(sk->sk_bound_dev_if);
+	dev = dev_get_by_index(sk->bound_dev_if);
 	if (!dev){
 		printk(KERN_INFO "wansock: No dev on release\n");
 		return;
@@ -911,19 +926,18 @@ static void wanpipe_unlink_driver (struct sock *sk)
  *      data up the socket.
  *===========================================================*/
 
-static void wanpipe_link_driver(struct net_device *dev, struct sock *sk)
+static void wanpipe_link_driver (netdevice_t *dev, struct sock *sk)
 {
-	wanpipe_opt *wp = wp_sk(sk);
 	wanpipe_common_t *chan = dev->priv;
 	if (!chan)
 		return;
 	set_bit(0,&chan->common_critical);
 	chan->sk=sk;
 	chan->func=wanpipe_rcv;
-	chan->mbox = wp->mbox;
-	chan->tx_timer = &wp->tx_timer;
-	wp->dev = dev;
-	sock_set_flag(sk, SOCK_ZAPPED);
+	chan->mbox=sk->protinfo.af_wanpipe->mbox;
+	chan->tx_timer = &sk->protinfo.af_wanpipe->tx_timer;
+	sk->protinfo.af_wanpipe->dev=dev;
+	sk->zapped = 1;
 	clear_bit(0,&chan->common_critical);
 }
 
@@ -936,7 +950,7 @@ static void wanpipe_link_driver(struct net_device *dev, struct sock *sk)
  *===========================================================*/
 
 
-static void release_device(struct net_device *dev)
+static void release_device (netdevice_t *dev)
 {
 	wanpipe_common_t *chan=dev->priv;
 	clear_bit(0,(void*)&chan->rw_bind);
@@ -950,15 +964,22 @@ static void release_device(struct net_device *dev)
  *      protocol entry in the device list.
  *===========================================================*/
 
+#ifdef LINUX_2_4
 static int wanpipe_release(struct socket *sock)
+#else
+static int wanpipe_release(struct socket *sock, struct socket *peersock)
+#endif
 {
-	wanpipe_opt *wp;
+	
+#ifndef LINUX_2_4
+	struct sk_buff	*skb;
+#endif
 	struct sock *sk = sock->sk;
+	struct sock **skp;
 	
 	if (!sk)
 		return 0;
 
-	wp = wp_sk(sk);
 	check_write_queue(sk);
 
 	/* Kill the tx timer, if we don't kill it now, the timer
@@ -966,28 +987,33 @@ static int wanpipe_release(struct socket *sock)
          * try to access the sock which has been killed and cause
          * kernel panic */
 
-	del_timer(&wp->tx_timer);
+	del_timer(&sk->protinfo.af_wanpipe->tx_timer);
 
 	/*
 	 *	Unhook packet receive handler.
 	 */
 
-	if (wp->num == htons(X25_PROT) &&
-	    sk->sk_state != WANSOCK_DISCONNECTED && sock_flag(sk, SOCK_ZAPPED)) {
-		struct net_device *dev = dev_get_by_index(sk->sk_bound_dev_if);
+	if (sk->num == htons(X25_PROT) && sk->state != WANSOCK_DISCONNECTED && sk->zapped){
+		netdevice_t *dev = dev_get_by_index(sk->bound_dev_if);
 		wanpipe_common_t *chan;
 		if (dev){
 			chan=dev->priv;
 			atomic_set(&chan->disconnect,1);
 			DBG_PRINTK(KERN_INFO "wansock: Sending Clear Indication %i\n",
-					sk->sk_state);
+					sk->state);
 			dev_put(dev);
 		}	
 	}
 
 	set_bit(1,&wanpipe_tx_critical);
 	write_lock(&wanpipe_sklist_lock);
-	sk_del_node_init(sk);
+	for (skp = &wanpipe_sklist; *skp; skp = &(*skp)->next) {
+		if (*skp == sk) {
+			*skp = sk->next;
+			__sock_put(sk);
+			break;
+		}
+	}
 	write_unlock(&wanpipe_sklist_lock);
 	clear_bit(1,&wanpipe_tx_critical);
 
@@ -1000,40 +1026,57 @@ static int wanpipe_release(struct socket *sock)
 	 *	Now the socket is dead. No more input will appear.
 	 */
 
-	sk->sk_state_change(sk);	/* It is useless. Just for sanity. */
+	sk->state_change(sk);	/* It is useless. Just for sanity. */
 
 	sock->sk = NULL;
-	sk->sk_socket = NULL;
-	sock_set_flag(sk, SOCK_DEAD);
+	sk->socket = NULL;
+	sk->dead = 1;
 
 	/* Purge queues */
-	skb_queue_purge(&sk->sk_receive_queue);
-	skb_queue_purge(&sk->sk_write_queue);
-	skb_queue_purge(&sk->sk_error_queue);
+#ifdef LINUX_2_4
+	skb_queue_purge(&sk->receive_queue);
+	skb_queue_purge(&sk->write_queue);
+	skb_queue_purge(&sk->error_queue);
+#else	
 
-	if (atomic_read(&sk->sk_rmem_alloc) ||
-	    atomic_read(&sk->sk_wmem_alloc)) {
-		del_timer(&sk->sk_timer);
+	while ((skb=skb_dequeue(&sk->receive_queue))!=NULL){
+		kfree_skb(skb);
+	}
+	while ((skb=skb_dequeue(&sk->error_queue))!=NULL){
+		kfree_skb(skb);
+	}
+	while ((skb=skb_dequeue(&sk->write_queue))!=NULL){
+		kfree_skb(skb);
+	}
+#endif	
+	if (atomic_read(&sk->rmem_alloc) || atomic_read(&sk->wmem_alloc)) {
+		del_timer(&sk->timer);
 		printk(KERN_INFO "wansock: Killing in Timer R %i , W %i\n",
-			atomic_read(&sk->sk_rmem_alloc),
-			atomic_read(&sk->sk_wmem_alloc));
-		sk->sk_timer.data	= (unsigned long)sk;
-		sk->sk_timer.expires	= jiffies + HZ;
-		sk->sk_timer.function	= wanpipe_destroy_timer;
-		add_timer(&sk->sk_timer);
+			atomic_read(&sk->rmem_alloc),atomic_read(&sk->wmem_alloc));
+		sk->timer.data=(unsigned long)sk;
+		sk->timer.expires=jiffies+HZ;
+		sk->timer.function=wanpipe_destroy_timer;
+		add_timer(&sk->timer);
 		return 0;
 	}
 
-	kfree(wp);
-	wp_sk(sk) = NULL;
+	if (sk->protinfo.af_wanpipe){
+		kfree(sk->protinfo.af_wanpipe);
+		sk->protinfo.af_wanpipe=NULL;
+	}
 
-	if (atomic_read(&sk->sk_refcnt) != 1) {
+      #ifdef LINUX_2_4
+	if (atomic_read(&sk->refcnt) != 1){
 		DBG_PRINTK(KERN_INFO "wansock: Error, wrong reference count: %i !:release.\n",
-					atomic_read(&sk->sk_refcnt));
-		atomic_set(&sk->sk_refcnt, 1);
+					atomic_read(&sk->refcnt));
+		atomic_set(&sk->refcnt,1);
 	}
 	sock_put(sk);
+      #else	
+	sk_free(sk);
+      #endif
 	atomic_dec(&wanpipe_socks_nr);
+	MOD_DEC_USE_COUNT;
 	return 0;
 }
 
@@ -1049,10 +1092,10 @@ static int wanpipe_release(struct socket *sock)
 static void check_write_queue(struct sock *sk)
 {
 
-	if (sk->sk_state != WANSOCK_CONNECTED)
+	if (sk->state != WANSOCK_CONNECTED)
 		return;
 
-	if (!atomic_read(&sk->sk_wmem_alloc))
+	if (!atomic_read(&sk->wmem_alloc))
 		return;
 
 	printk(KERN_INFO "wansock: MAJOR ERROR, Data lost on sock release !!!\n");
@@ -1070,34 +1113,33 @@ static void check_write_queue(struct sock *sk)
 
 static void release_driver(struct sock *sk)
 {
-	wanpipe_opt *wp;
 	struct sk_buff *skb=NULL;
 	struct sock *deadsk=NULL;
 
-	if (sk->sk_state == WANSOCK_LISTEN ||
-	    sk->sk_state == WANSOCK_BIND_LISTEN) {
-		while ((skb = skb_dequeue(&sk->sk_receive_queue)) != NULL) {
+	if (sk->state == WANSOCK_LISTEN || sk->state == WANSOCK_BIND_LISTEN){
+		while ((skb=skb_dequeue(&sk->receive_queue))!=NULL){
 			if ((deadsk = get_newsk_from_skb(skb))){
 				DBG_PRINTK (KERN_INFO "wansock: RELEASE: FOUND DEAD SOCK\n");
-				sock_set_flag(deadsk, SOCK_DEAD);
+				deadsk->dead=1;
 				start_cleanup_timer(deadsk);
 			}
 			kfree_skb(skb);
 		}
-		if (sock_flag(sk, SOCK_ZAPPED))
+		if (sk->zapped)
 			wanpipe_unlink_card(sk);
 	}else{
-		if (sock_flag(sk, SOCK_ZAPPED))
+		if (sk->zapped)
 			wanpipe_unlink_driver(sk);
 	}
-	sk->sk_state	    = WANSOCK_DISCONNECTED;
-	sk->sk_bound_dev_if = 0;
-	sock_reset_flag(sk, SOCK_ZAPPED);
-	wp = wp_sk(sk);
+	sk->state = WANSOCK_DISCONNECTED;
+	sk->bound_dev_if = 0;
+	sk->zapped=0;
 
-	if (wp) {
-		kfree(wp->mbox);
-		wp->mbox = NULL;
+	if (sk->protinfo.af_wanpipe){
+		if (sk->protinfo.af_wanpipe->mbox){
+			kfree(sk->protinfo.af_wanpipe->mbox);
+			sk->protinfo.af_wanpipe->mbox=NULL;
+		}
 	}
 }
 
@@ -1112,11 +1154,11 @@ static void release_driver(struct sock *sk)
 
 static void start_cleanup_timer (struct sock *sk)
 {
-	del_timer(&sk->sk_timer);
-	sk->sk_timer.data	= (unsigned long)sk;
-	sk->sk_timer.expires	= jiffies + HZ;
-	sk->sk_timer.function	= wanpipe_kill_sock_timer;
-	add_timer(&sk->sk_timer);
+	del_timer(&sk->timer);
+	sk->timer.data = (unsigned long)sk;
+	sk->timer.expires = jiffies + HZ;
+	sk->timer.function = wanpipe_kill_sock_timer;
+	add_timer(&sk->timer);
 }
 
 
@@ -1132,28 +1174,37 @@ static void wanpipe_kill_sock_timer (unsigned long data)
 {
 
 	struct sock *sk = (struct sock *)data;
+#ifndef LINUX_2_4
+	struct sk_buff *skb;
+#endif
+
 	struct sock **skp;
 
 	if (!sk)
 		return;
 
-	/* This function can be called from interrupt. We must use
+	/* This functin can be called from interrupt. We must use
 	 * appropriate locks */
 	
 	if (test_bit(1,&wanpipe_tx_critical)){
-		sk->sk_timer.expires = jiffies + 10;
-		add_timer(&sk->sk_timer);
+		sk->timer.expires=jiffies+10;
+		add_timer(&sk->timer);
 		return;
 	}
 	
 	write_lock(&wanpipe_sklist_lock);
-	sk_del_node_init(sk);
+	for (skp = &wanpipe_sklist; *skp; skp = &(*skp)->next) {
+		if (*skp == sk) {
+			*skp = sk->next;
+			__sock_put(sk);
+			break;
+		}
+	}
 	write_unlock(&wanpipe_sklist_lock);
 
 
-	if (wp_sk(sk)->num == htons(X25_PROT) &&
-	    sk->sk_state != WANSOCK_DISCONNECTED) {
-		struct net_device *dev = dev_get_by_index(sk->sk_bound_dev_if);
+	if (sk->num == htons(X25_PROT) && sk->state != WANSOCK_DISCONNECTED){
+		netdevice_t *dev = dev_get_by_index(sk->bound_dev_if);
 		wanpipe_common_t *chan;
 		if (dev){
 			chan=dev->priv;
@@ -1164,34 +1215,52 @@ static void wanpipe_kill_sock_timer (unsigned long data)
 
 	release_driver(sk);
 
-	sk->sk_socket = NULL;
+	sk->socket = NULL;
 
 	/* Purge queues */
-	skb_queue_purge(&sk->sk_receive_queue);
-	skb_queue_purge(&sk->sk_write_queue);
-	skb_queue_purge(&sk->sk_error_queue);
+#ifdef LINUX_2_4
+	skb_queue_purge(&sk->receive_queue);
+	skb_queue_purge(&sk->write_queue);
+	skb_queue_purge(&sk->error_queue);
+#else	
+	while ((skb=skb_dequeue(&sk->receive_queue)) != NULL){
+		kfree_skb(skb);
+	}
+	while ((skb=skb_dequeue(&sk->write_queue)) != NULL) {
+		kfree_skb(skb);
+	}
+	while ((skb=skb_dequeue(&sk->error_queue)) != NULL){
+		kfree_skb(skb);
+	}
+#endif
 	
-	if (atomic_read(&sk->sk_rmem_alloc) ||
-	    atomic_read(&sk->sk_wmem_alloc)) {
-		del_timer(&sk->sk_timer);
+	if (atomic_read(&sk->rmem_alloc) || atomic_read(&sk->wmem_alloc)) {
+		del_timer(&sk->timer);
 		printk(KERN_INFO "wansock: Killing SOCK in Timer\n");
-		sk->sk_timer.data	= (unsigned long)sk;
-		sk->sk_timer.expires	= jiffies + HZ;
-		sk->sk_timer.function	= wanpipe_destroy_timer;
-		add_timer(&sk->sk_timer);
+		sk->timer.data=(unsigned long)sk;
+		sk->timer.expires=jiffies+HZ;
+		sk->timer.function=wanpipe_destroy_timer;
+		add_timer(&sk->timer);
 		return;
 	}
 
-	kfree(wp_sk(sk));
-	wp_sk(sk) = NULL;
+	if (sk->protinfo.af_wanpipe){
+		kfree(sk->protinfo.af_wanpipe);
+		sk->protinfo.af_wanpipe=NULL;
+	}
 
-	if (atomic_read(&sk->sk_refcnt) != 1) {
-		atomic_set(&sk->sk_refcnt, 1);
+      #ifdef LINUX_2_4
+	if (atomic_read(&sk->refcnt) != 1){
+		atomic_set(&sk->refcnt,1);
 		DBG_PRINTK(KERN_INFO "wansock: Error, wrong reference count: %i ! :timer.\n",
-					atomic_read(&sk->sk_refcnt));
+					atomic_read(&sk->refcnt));
 	}
 	sock_put(sk);
+      #else
+	sk_free(sk);
+      #endif
 	atomic_dec(&wanpipe_socks_nr);
+	MOD_DEC_USE_COUNT;
 	return;
 }
 
@@ -1203,26 +1272,39 @@ static void wanpipe_kill_sock_accept (struct sock *sk)
 	if (!sk)
 		return;
 
-	/* This function can be called from interrupt. We must use
+	/* This functin can be called from interrupt. We must use
 	 * appropriate locks */
 	
 	write_lock(&wanpipe_sklist_lock);
-	sk_del_node_init(sk);
+	for (skp = &wanpipe_sklist; *skp; skp = &(*skp)->next) {
+		if (*skp == sk) {
+			*skp = sk->next;
+			__sock_put(sk);
+			break;
+		}
+	}
 	write_unlock(&wanpipe_sklist_lock);
 
-	sk->sk_socket = NULL;
+	sk->socket = NULL;
 
 
-	kfree(wp_sk(sk));
-	wp_sk(sk) = NULL;
+	if (sk->protinfo.af_wanpipe){
+		kfree(sk->protinfo.af_wanpipe);
+		sk->protinfo.af_wanpipe=NULL;
+	}
 
-	if (atomic_read(&sk->sk_refcnt) != 1) {
-		atomic_set(&sk->sk_refcnt, 1);
+      #ifdef LINUX_2_4
+	if (atomic_read(&sk->refcnt) != 1){
+		atomic_set(&sk->refcnt,1);
 		DBG_PRINTK(KERN_INFO "wansock: Error, wrong reference count: %i ! :timer.\n",
-					atomic_read(&sk->sk_refcnt));
+					atomic_read(&sk->refcnt));
 	}
 	sock_put(sk);
+      #else
+	sk_free(sk);
+      #endif
 	atomic_dec(&wanpipe_socks_nr);
+	MOD_DEC_USE_COUNT;
 	return;
 }
 
@@ -1233,18 +1315,26 @@ static void wanpipe_kill_sock_irq (struct sock *sk)
 	if (!sk)
 		return;
 
-	sk->sk_socket = NULL;
+	sk->socket = NULL;
 
-	kfree(wp_sk(sk));
-	wp_sk(sk) = NULL;
+	if (sk->protinfo.af_wanpipe){
+		kfree(sk->protinfo.af_wanpipe);
+		sk->protinfo.af_wanpipe=NULL;
+	}
 
-	if (atomic_read(&sk->sk_refcnt) != 1) {
-		atomic_set(&sk->sk_refcnt, 1);
+      #ifdef LINUX_2_4
+	if (atomic_read(&sk->refcnt) != 1){
+		atomic_set(&sk->refcnt,1);
 		DBG_PRINTK(KERN_INFO "wansock: Error, wrong reference count: %i !:listen.\n",
-					atomic_read(&sk->sk_refcnt));
+					atomic_read(&sk->refcnt));
 	}
 	sock_put(sk);
+      #else
+	sk_free(sk);
+      #endif
 	atomic_dec(&wanpipe_socks_nr);
+	MOD_DEC_USE_COUNT;
+	return;
 }
 
 
@@ -1257,19 +1347,17 @@ static void wanpipe_kill_sock_irq (struct sock *sk)
  *      sock to the driver.
  *===========================================================*/
 
-static int wanpipe_do_bind(struct sock *sk, struct net_device *dev,
-			   int protocol)
+static int wanpipe_do_bind(struct sock *sk, netdevice_t *dev, int protocol)
 {
-	wanpipe_opt *wp = wp_sk(sk);
 	wanpipe_common_t *chan=NULL;
 	int err=0;
 
-	if (sock_flag(sk, SOCK_ZAPPED)) {
+	if (sk->zapped){
 		err = -EALREADY;
 		goto bind_unlock_exit;
 	}
 
-	wp->num = protocol;
+	sk->num = protocol;
 
 	if (protocol == 0){
 		release_device(dev);
@@ -1280,29 +1368,29 @@ static int wanpipe_do_bind(struct sock *sk, struct net_device *dev,
 	if (dev) {
 		if (dev->flags&IFF_UP) {
 			chan=dev->priv;
-			sk->sk_state = chan->state;
+			sk->state = chan->state;
 
-			if (wp->num == htons(X25_PROT) && 
-			    sk->sk_state != WANSOCK_DISCONNECTED && 
-			    sk->sk_state != WANSOCK_CONNECTING) {
+			if (sk->num == htons(X25_PROT) && 
+			    sk->state != WANSOCK_DISCONNECTED && 
+			    sk->state != WANSOCK_CONNECTING){
 				DBG_PRINTK(KERN_INFO 
 					"wansock: Binding to Device not DISCONNECTED %i\n",
-						sk->sk_state);
+						sk->state);
 				release_device(dev);
 				err = -EAGAIN;
 				goto bind_unlock_exit;
 			}
 
 			wanpipe_link_driver(dev,sk);
-			sk->sk_bound_dev_if = dev->ifindex;
+			sk->bound_dev_if = dev->ifindex;
 
 			/* X25 Specific option */
-			if (wp->num == htons(X25_PROT))
-				wp_sk(sk)->svc = chan->svc;
+			if (sk->num == htons(X25_PROT))
+				sk->protinfo.af_wanpipe->svc = chan->svc;
 
 		} else {
-			sk->sk_err = ENETDOWN;
-			sk->sk_error_report(sk);
+			sk->err = ENETDOWN;
+			sk->error_report(sk);
 			release_device(dev);
 			err = -EINVAL;
 		}
@@ -1330,8 +1418,7 @@ static int wanpipe_bind(struct socket *sock, struct sockaddr *uaddr, int addr_le
 {
 	struct wan_sockaddr_ll *sll = (struct wan_sockaddr_ll*)uaddr;
 	struct sock *sk=sock->sk;
-	wanpipe_opt *wp = wp_sk(sk);
-	struct net_device *dev = NULL;
+	netdevice_t *dev = NULL;
 	sdla_t *card=NULL;
 	char name[15];
 
@@ -1353,7 +1440,7 @@ static int wanpipe_bind(struct socket *sock, struct sockaddr *uaddr, int addr_le
 		printk(KERN_INFO "wansock: Wanpipe card not found: %s\n",sll->sll_card);
 		return -ENODEV;
 	}else{
-		wp_sk(sk)->card = (void *)card;
+		sk->protinfo.af_wanpipe->card = (void *)card;
 	}
 
 	if (!strcmp(sll->sll_device,"svc_listen")){
@@ -1372,8 +1459,8 @@ static int wanpipe_bind(struct socket *sock, struct sockaddr *uaddr, int addr_le
 			return err;
 
 		if (sll->sll_protocol)
-			wp->num = sll->sll_protocol;
-		sk->sk_state = WANSOCK_BIND_LISTEN;
+			sk->num = sll->sll_protocol;
+		sk->state = WANSOCK_BIND_LISTEN;
 		return 0;
 
 	}else if (!strcmp(sll->sll_device,"svc_connect")){ 
@@ -1395,8 +1482,13 @@ static int wanpipe_bind(struct socket *sock, struct sockaddr *uaddr, int addr_le
 		/* Bind a socket to a interface name 
                  * This is used by PVC mostly
                  */
-		strlcpy(name,sll->sll_device,sizeof(name));
+		strncpy(name,sll->sll_device,14);
+		name[14]=0;
+#ifdef LINUX_2_4
 		dev = dev_get_by_name(name);
+#else
+		dev = dev_get(name);
+#endif
 		if (dev == NULL){
 			printk(KERN_INFO "wansock: Failed to get Dev from name: %s,\n",
 					name);
@@ -1414,7 +1506,7 @@ static int wanpipe_bind(struct socket *sock, struct sockaddr *uaddr, int addr_le
 			return -EINVAL;
 	}
 
-	return wanpipe_do_bind(sk, dev, sll->sll_protocol ? : wp->num);
+	return wanpipe_do_bind(sk, dev, sll->sll_protocol ? : sk->num);
 }
 
 /*============================================================
@@ -1425,7 +1517,7 @@ static int wanpipe_bind(struct socket *sock, struct sockaddr *uaddr, int addr_le
  *===========================================================*/
 
 
-static inline int get_atomic_device(struct net_device *dev)
+static inline int get_atomic_device (netdevice_t *dev)
 {
 	wanpipe_common_t *chan = dev->priv;
 	if (!test_and_set_bit(0,(void *)&chan->rw_bind)){
@@ -1440,12 +1532,11 @@ static inline int get_atomic_device(struct net_device *dev)
  *  	Check that device name belongs to a particular card.
  *===========================================================*/
 
-static int check_dev(struct net_device *dev, sdla_t *card)
+static int check_dev (netdevice_t *dev, sdla_t *card)
 {
-	struct net_device* tmp_dev;
+	netdevice_t* tmp_dev;
 
-	for (tmp_dev = card->wandev.dev; tmp_dev;
-	     tmp_dev = *((struct net_device **)tmp_dev->priv)) {
+	for (tmp_dev = card->wandev.dev; tmp_dev; tmp_dev=*((netdevice_t**)tmp_dev->priv)){
 		if (tmp_dev->ifindex == dev->ifindex){ 
 			return 0;	
 		}
@@ -1461,17 +1552,16 @@ static int check_dev(struct net_device *dev, sdla_t *card)
  *      X25API Specific.
  *===========================================================*/
 
-struct net_device *wanpipe_find_free_dev(sdla_t *card)
+netdevice_t * wanpipe_find_free_dev (sdla_t *card)
 {
-	struct net_device* dev;
+	netdevice_t* dev;
 	volatile wanpipe_common_t *chan;
 
 	if (test_and_set_bit(0,&find_free_critical)){
 		printk(KERN_INFO "CRITICAL in Find Free\n");
 	}	
 
-	for (dev = card->wandev.dev; dev;
-	     dev = *((struct net_device **)dev->priv)) {
+	for (dev = card->wandev.dev; dev; dev=*((netdevice_t**)dev->priv)){
 		chan = dev->priv;
 		if (!chan) 
 			continue;
@@ -1514,16 +1604,16 @@ static int wanpipe_create(struct socket *sock, int protocol)
 	if ((sk = wanpipe_alloc_socket()) == NULL)
 		return -ENOBUFS;
 
-	sk->sk_reuse = 1;
+	sk->reuse = 1;
 	sock->ops = &wanpipe_ops;
 	sock_init_data(sock,sk);
 
-	sock_reset_flag(sk, SOCK_ZAPPED);
-	sk->sk_family	    = PF_WANPIPE;
-	wp_sk(sk)->num	    = protocol;
-	sk->sk_state	    = WANSOCK_DISCONNECTED;
-	sk->sk_ack_backlog  = 0;
-	sk->sk_bound_dev_if = 0;
+	sk->zapped=0;
+	sk->family = PF_WANPIPE;
+	sk->num = protocol;
+	sk->state = WANSOCK_DISCONNECTED;
+	sk->ack_backlog = 0;
+	sk->bound_dev_if=0;
 
 	atomic_inc(&wanpipe_socks_nr);
 	
@@ -1531,7 +1621,9 @@ static int wanpipe_create(struct socket *sock, int protocol)
 	 * can also change the list */
 	set_bit(1,&wanpipe_tx_critical);
 	write_lock(&wanpipe_sklist_lock);
-	sk_add_node(sk, &wanpipe_sklist);
+	sk->next = wanpipe_sklist;
+	wanpipe_sklist = sk;
+	sock_hold(sk);
 	write_unlock(&wanpipe_sklist_lock);
 	clear_bit(1,&wanpipe_tx_critical);
 
@@ -1546,8 +1638,8 @@ static int wanpipe_create(struct socket *sock, int protocol)
  *      to the user. If necessary we block.
  *===========================================================*/
 
-static int wanpipe_recvmsg(struct kiocb *iocb, struct socket *sock,
-			   struct msghdr *msg, int len, int flags)
+static int wanpipe_recvmsg(struct socket *sock, struct msghdr *msg, int len,
+			  int flags, struct scm_cookie *scm)
 {
 	struct sock *sk = sock->sk;
 	struct sk_buff *skb;
@@ -1571,7 +1663,7 @@ static int wanpipe_recvmsg(struct kiocb *iocb, struct socket *sock,
 	 */
 
 	if (flags & MSG_OOB){	
-		skb = skb_dequeue(&sk->sk_error_queue);
+		skb=skb_dequeue(&sk->error_queue);
 	}else{
 		skb=skb_recv_datagram(sk,flags,1,&err);
 	}
@@ -1603,7 +1695,11 @@ static int wanpipe_recvmsg(struct kiocb *iocb, struct socket *sock,
 	if (err)
 		goto out_free;
 	
+#ifdef LINUX_2_1
+	sk->stamp=skb->stamp;
+#else
 	sock_recv_timestamp(msg, sk, skb);
+#endif
 	
 	if (msg->msg_name)
 		memcpy(msg->msg_name, skb->cb, msg->msg_namelen);
@@ -1635,10 +1731,10 @@ out:
 
 static void wanpipe_wakeup_driver(struct sock *sk)
 {
-	struct net_device *dev = NULL;
+	netdevice_t *dev=NULL;
 	wanpipe_common_t *chan=NULL;
 
-	dev = dev_get_by_index(sk->sk_bound_dev_if);
+	dev = dev_get_by_index(sk->bound_dev_if);
 	if (!dev)
 		return;
 
@@ -1648,8 +1744,7 @@ static void wanpipe_wakeup_driver(struct sock *sk)
 		return;
 	
 	if (atomic_read(&chan->receive_block)){  
-		if (atomic_read(&sk->sk_rmem_alloc) <
-		    ((unsigned)sk->sk_rcvbuf * 0.9)) {
+		if (atomic_read(&sk->rmem_alloc) < ((unsigned)sk->rcvbuf*0.9) ){
 			printk(KERN_INFO "wansock: Queuing task for wanpipe\n");
 			atomic_set(&chan->receive_block,0);
 			wanpipe_queue_tq(&chan->wanpipe_task);
@@ -1670,14 +1765,14 @@ static void wanpipe_wakeup_driver(struct sock *sk)
 static int wanpipe_getname(struct socket *sock, struct sockaddr *uaddr,
 			  int *uaddr_len, int peer)
 {
-	struct net_device *dev;
+	netdevice_t *dev;
 	struct sock *sk = sock->sk;
 	struct wan_sockaddr_ll *sll = (struct wan_sockaddr_ll*)uaddr;
 
 	sll->sll_family = AF_WANPIPE;
-	sll->sll_ifindex = sk->sk_bound_dev_if;
-	sll->sll_protocol = wp_sk(sk)->num;
-	dev = dev_get_by_index(sk->sk_bound_dev_if);
+	sll->sll_ifindex = sk->bound_dev_if;
+	sll->sll_protocol = sk->num;
+	dev = dev_get_by_index(sk->bound_dev_if);
 	if (dev) {
 		sll->sll_hatype = dev->type;
 		sll->sll_halen = dev->addr_len;
@@ -1708,13 +1803,12 @@ static int wanpipe_getname(struct socket *sock, struct sockaddr *uaddr,
 static int wanpipe_notifier(struct notifier_block *this, unsigned long msg, void *data)
 {
 	struct sock *sk;
-	hlist_node *node;
-	struct net_device *dev = (struct net_device *)data;
+	netdevice_t *dev = (netdevice_t*)data;
+	struct wanpipe_opt *po;
 
-	sk_for_each(sk, node, &wanpipe_sklist) {
-		struct wanpipe_opt *po = wp_sk(sk);
+	for (sk = wanpipe_sklist; sk; sk = sk->next) {
 
-		if (!po)
+		if ((po = sk->protinfo.af_wanpipe)==NULL)
 			continue;
 		if (dev == NULL)
 			continue;
@@ -1722,25 +1816,24 @@ static int wanpipe_notifier(struct notifier_block *this, unsigned long msg, void
 		switch (msg) {
 		case NETDEV_DOWN:
 		case NETDEV_UNREGISTER:
-			if (dev->ifindex == sk->sk_bound_dev_if) {
+			if (dev->ifindex == sk->bound_dev_if) {
 				printk(KERN_INFO "wansock: Device down %s\n",dev->name);
-				if (sock_flag(sk, SOCK_ZAPPED)) {
+				if (sk->zapped){
 					wanpipe_unlink_driver(sk);
-					sk->sk_err = ENETDOWN;
-					sk->sk_error_report(sk);
+					sk->err = ENETDOWN;
+					sk->error_report(sk);
 				}
 
 				if (msg == NETDEV_UNREGISTER) {
 					printk(KERN_INFO "wansock: Unregistering Device: %s\n",
 						 	  dev->name);
 					wanpipe_unlink_driver(sk);
-					sk->sk_bound_dev_if = 0;
+					sk->bound_dev_if = 0;
 				}
 			}
 			break;
 		case NETDEV_UP:
-			if (dev->ifindex == sk->sk_bound_dev_if &&
-			    po->num && !sock_flag(sk, SOCK_ZAPPED)) {
+			if (dev->ifindex == sk->bound_dev_if && sk->num && !sk->zapped) {
 				printk(KERN_INFO "wansock: Registering Device: %s\n",
 						dev->name);
 				wanpipe_link_driver(dev,sk);
@@ -1764,19 +1857,38 @@ static int wanpipe_ioctl(struct socket *sock, unsigned int cmd, unsigned long ar
 {
 	struct sock *sk = sock->sk;
 	int err;
+	int pid;
 
 	switch(cmd) 
 	{
+		case FIOSETOWN:
+		case SIOCSPGRP:
+			err = get_user(pid, (int *) arg);
+			if (err)
+				return err; 
+			if (current->pid != pid && current->pgrp != -pid && 
+			    !capable(CAP_NET_ADMIN))
+				return -EPERM;
+			sk->proc = pid;
+			return(0);
+		case FIOGETOWN:
+		case SIOCGPGRP:
+			return put_user(sk->proc, (int *)arg);
 		case SIOCGSTAMP:
-			return sock_get_timestamp(sk, (struct timeval __user *)arg);
+			if(sk->stamp.tv_sec==0)
+				return -ENOENT;
+			err = -EFAULT;
+			if (!copy_to_user((void *)arg, &sk->stamp, sizeof(struct timeval)))
+				err = 0;
+			return err;
 
 		case SIOC_WANPIPE_CHECK_TX:
 
-			return atomic_read(&sk->sk_wmem_alloc);
+			return atomic_read(&sk->wmem_alloc);
 
 		case SIOC_WANPIPE_SOCK_STATE:
 
-			if (sk->sk_state == WANSOCK_CONNECTED)
+			if (sk->state == WANSOCK_CONNECTED)
 				return 0;
 			
 			return 1;
@@ -1807,12 +1919,36 @@ static int wanpipe_ioctl(struct socket *sock, unsigned int cmd, unsigned long ar
 	
 		case SIOC_WANPIPE_SET_NONBLOCK:
 
-			if (sk->sk_state != WANSOCK_DISCONNECTED)
+			if (sk->state != WANSOCK_DISCONNECTED)
 				return -EINVAL;
 
 			sock->file->f_flags |= O_NONBLOCK;
 			return 0;
 	
+		case SIOCGIFFLAGS:
+#ifndef CONFIG_INET
+		case SIOCSIFFLAGS:
+#endif
+		case SIOCGIFCONF:
+		case SIOCGIFMETRIC:
+		case SIOCSIFMETRIC:
+		case SIOCGIFMEM:
+		case SIOCSIFMEM:
+		case SIOCGIFMTU:
+		case SIOCSIFMTU:
+		case SIOCSIFLINK:
+		case SIOCGIFHWADDR:
+		case SIOCSIFHWADDR:
+		case SIOCSIFMAP:
+		case SIOCGIFMAP:
+		case SIOCSIFSLAVE:
+		case SIOCGIFSLAVE:
+		case SIOCGIFINDEX:
+		case SIOCGIFNAME:
+		case SIOCGIFCOUNT:
+		case SIOCSIFHWBROADCAST:
+			return(dev_ioctl(cmd,(void *) arg));
+
 #ifdef CONFIG_INET
 		case SIOCADDRT:
 		case SIOCDELRT:
@@ -1831,11 +1967,21 @@ static int wanpipe_ioctl(struct socket *sock, unsigned int cmd, unsigned long ar
 		case SIOCGIFDSTADDR:
 		case SIOCSIFDSTADDR:
 		case SIOCSIFFLAGS:
+		case SIOCADDDLCI:
+		case SIOCDELDLCI:
 			return inet_dgram_ops.ioctl(sock, cmd, arg);
 #endif
 
 		default:
-			return -ENOIOCTLCMD;
+			if ((cmd >= SIOCDEVPRIVATE) &&
+			    (cmd <= (SIOCDEVPRIVATE + 15)))
+				return(dev_ioctl(cmd,(void *) arg));
+
+#ifdef CONFIG_NET_RADIO
+			if((cmd >= SIOCIWFIRST) && (cmd <= SIOCIWLAST))
+				return(dev_ioctl(cmd,(void *) arg));
+#endif
+			return -EOPNOTSUPP;
 	}
 	/*NOTREACHED*/
 }
@@ -1852,15 +1998,13 @@ static int wanpipe_ioctl(struct socket *sock, unsigned int cmd, unsigned long ar
 
 static int wanpipe_debug (struct sock *origsk, void *arg)
 {
-	struct sock *sk;
-	struct hlist_node *node;
-	struct net_device *dev = NULL;
+	struct sock *sk=NULL;
+	netdevice_t *dev=NULL;
 	wanpipe_common_t *chan=NULL;
 	int cnt=0, err=0;
 	wan_debug_t *dbg_data = (wan_debug_t *)arg;
 
-	sk_for_each(sk, node, &wanpipe_sklist) {
-		wanpipe_opt *wp = wp_sk(sk);
+	for (sk = wanpipe_sklist; sk; sk = sk->next){
 
 		if (sk == origsk){
 			continue;
@@ -1868,31 +2012,26 @@ static int wanpipe_debug (struct sock *origsk, void *arg)
 
 		if ((err=put_user(1, &dbg_data->debug[cnt].free)))
 			return err;
-		if ((err = put_user(sk->sk_state,
-				    &dbg_data->debug[cnt].state_sk)))
+		if ((err=put_user(sk->state, &dbg_data->debug[cnt].sk_state)))
 			return err;
-		if ((err = put_user(sk->sk_rcvbuf,
-				    &dbg_data->debug[cnt].rcvbuf)))
+		if ((err=put_user(sk->rcvbuf, &dbg_data->debug[cnt].rcvbuf)))
 			return err;
-		if ((err = put_user(atomic_read(&sk->sk_rmem_alloc),
-				    &dbg_data->debug[cnt].rmem)))
+		if ((err=put_user(atomic_read(&sk->rmem_alloc), &dbg_data->debug[cnt].rmem)))
 			return err;
-		if ((err = put_user(atomic_read(&sk->sk_wmem_alloc),
-				    &dbg_data->debug[cnt].wmem)))
+		if ((err=put_user(atomic_read(&sk->wmem_alloc), &dbg_data->debug[cnt].wmem)))
 			return err;
-		if ((err = put_user(sk->sk_sndbuf,
-				    &dbg_data->debug[cnt].sndbuf)))
+		if ((err=put_user(sk->sndbuf, &dbg_data->debug[cnt].sndbuf)))
 			return err;
 		if ((err=put_user(sk_count, &dbg_data->debug[cnt].sk_count)))
 			return err;
-		if ((err=put_user(wp->poll_cnt, &dbg_data->debug[cnt].poll_cnt)))
+		if ((err=put_user(sk->protinfo.af_wanpipe->poll_cnt, 
+						&dbg_data->debug[cnt].poll_cnt)))
 			return err;
-		if ((err = put_user(sk->sk_bound_dev_if,
-				    &dbg_data->debug[cnt].bound)))
+		if ((err=put_user(sk->bound_dev_if, &dbg_data->debug[cnt].bound)))
 			return err;
 
-		if (sk->sk_bound_dev_if) {
-			dev = dev_get_by_index(sk->sk_bound_dev_if);
+		if (sk->bound_dev_if){
+			dev = dev_get_by_index(sk->bound_dev_if);
 			if (!dev)	
 				continue;
 
@@ -1909,8 +2048,8 @@ static int wanpipe_debug (struct sock *origsk, void *arg)
 				return err;
 
 
-			if (wp){
-				sdla_t *card = (sdla_t*)wp->card;			
+			if (sk->protinfo.af_wanpipe){
+				sdla_t *card = (sdla_t*)sk->protinfo.af_wanpipe->card;			
 	
 				if (card){
 					if ((err=put_user(atomic_read(&card->u.x.command_busy), 
@@ -1918,11 +2057,11 @@ static int wanpipe_debug (struct sock *origsk, void *arg)
 						return err;
 				}
 
-				if ((err=put_user(wp->lcn, 
-						  &dbg_data->debug[cnt].lcn)))
+				if ((err=put_user(sk->protinfo.af_wanpipe->lcn, 
+								&dbg_data->debug[cnt].lcn)))
 					return err;
 				
-				if (wp->mbox) {
+				if (sk->protinfo.af_wanpipe->mbox){
 					if ((err=put_user(1, &dbg_data->debug[cnt].mbox)))
 						return err;
 				}
@@ -1957,11 +2096,11 @@ static int get_ioctl_cmd (struct sock *sk, void *arg)
 	if (usr_data == NULL)
 		return -EINVAL;
 
-	if (!wp_sk(sk)->mbox) {
+	if (!sk->protinfo.af_wanpipe->mbox){
 		return -EINVAL;
 	}
 
-	mbox_ptr = (mbox_cmd_t *)wp_sk(sk)->mbox;
+	mbox_ptr = (mbox_cmd_t *)sk->protinfo.af_wanpipe->mbox;
 
 	if ((err=put_user(mbox_ptr->cmd.qdm, &usr_data->hdr.qdm)))
 		return err;
@@ -2001,23 +2140,24 @@ static int set_ioctl_cmd (struct sock *sk, void *arg)
 	mbox_cmd_t *mbox_ptr;
 	int err;
 
-	if (!wp_sk(sk)->mbox) {
+	if (!sk->protinfo.af_wanpipe->mbox){
 		void *mbox_ptr;
-		struct net_device *dev = dev_get_by_index(sk->sk_bound_dev_if);
+		netdevice_t *dev = dev_get_by_index(sk->bound_dev_if);
 		if (!dev)
 			return -ENODEV;
 
 		dev_put(dev);
 		
-		if ((mbox_ptr = kzalloc(sizeof(mbox_cmd_t), GFP_ATOMIC)) == NULL)
+		if ((mbox_ptr = kmalloc(sizeof(mbox_cmd_t), GFP_ATOMIC)) == NULL)
 			return -ENOMEM;
 
-		wp_sk(sk)->mbox = mbox_ptr;
+		memset(mbox_ptr, 0, sizeof(mbox_cmd_t));
+		sk->protinfo.af_wanpipe->mbox = mbox_ptr;
 
 		wanpipe_link_driver(dev,sk);
 	}
 
-	mbox_ptr = (mbox_cmd_t*)wp_sk(sk)->mbox;
+	mbox_ptr = (mbox_cmd_t*)sk->protinfo.af_wanpipe->mbox;
 	memset(mbox_ptr, 0, sizeof(mbox_cmd_t));
 
 	if (usr_data == NULL){
@@ -2064,30 +2204,30 @@ unsigned int wanpipe_poll(struct file * file, struct socket *sock, poll_table *w
 	struct sock *sk = sock->sk;
 	unsigned int mask;
 
-	++wp_sk(sk)->poll_cnt;
+	++sk->protinfo.af_wanpipe->poll_cnt;
 
-	poll_wait(file, sk->sk_sleep, wait);
+	poll_wait(file, sk->sleep, wait);
 	mask = 0;
 
 	/* exceptional events? */
-	if (sk->sk_err || !skb_queue_empty(&sk->sk_error_queue)) {
+	if (sk->err || !skb_queue_empty(&sk->error_queue)){
 		mask |= POLLPRI;
 		return mask;
 	}
-	if (sk->sk_shutdown & RCV_SHUTDOWN)
+	if (sk->shutdown & RCV_SHUTDOWN)
 		mask |= POLLHUP;
 
 	/* readable? */
-	if (!skb_queue_empty(&sk->sk_receive_queue)) {
+	if (!skb_queue_empty(&sk->receive_queue)){
 		mask |= POLLIN | POLLRDNORM;
 	}
 
 	/* connection hasn't started yet */
-	if (sk->sk_state == WANSOCK_CONNECTING) {
+	if (sk->state == WANSOCK_CONNECTING){
 		return mask;
 	}
 
-	if (sk->sk_state == WANSOCK_DISCONNECTED) {
+	if (sk->state == WANSOCK_DISCONNECTED){
 		mask = POLLPRI;
 		return mask;
 	}
@@ -2099,8 +2239,8 @@ unsigned int wanpipe_poll(struct file * file, struct socket *sock, poll_table *w
          * where multiple packets can be pending in the socket 
          * transmit queue */
 
-	if (wp_sk(sk)->num == htons(X25_PROT)) {
-		if (atomic_read(&wp_sk(sk)->packet_sent))
+	if (sk->num == htons(X25_PROT)){
+		if (atomic_read(&sk->protinfo.af_wanpipe->packet_sent))
 			return mask;
 	}
 
@@ -2108,7 +2248,11 @@ unsigned int wanpipe_poll(struct file * file, struct socket *sock, poll_table *w
 	if (sock_writeable(sk)){
 		mask |= POLLOUT | POLLWRNORM | POLLWRBAND;
 	}else{
-		set_bit(SOCK_ASYNC_NOSPACE, &sk->sk_socket->flags);
+	      #ifdef LINUX_2_4
+		set_bit(SOCK_ASYNC_NOSPACE, &sk->socket->flags);
+	      #else
+ 		sk->socket->flags |= SO_NOSPACE;
+	      #endif
 	}
 		
 	return mask;
@@ -2127,13 +2271,13 @@ static int wanpipe_listen(struct socket *sock, int backlog)
 
  	/* This is x25 specific area if protocol doesn't
          * match, return error */
-	if (wp_sk(sk)->num != htons(X25_PROT))
+	if (sk->num != htons(X25_PROT))
 		return -EINVAL;
 
-	if (sk->sk_state == WANSOCK_BIND_LISTEN) {
+	if (sk->state == WANSOCK_BIND_LISTEN) {
 
-		sk->sk_max_ack_backlog = backlog;
-		sk->sk_state           = WANSOCK_LISTEN;
+		sk->max_ack_backlog = backlog;
+		sk->state           = WANSOCK_LISTEN;
 		return 0;
 	}else{
 		printk(KERN_INFO "wansock: Listening sock was not binded\n");
@@ -2150,8 +2294,9 @@ static int wanpipe_listen(struct socket *sock, int backlog)
 
 static int wanpipe_link_card (struct sock *sk)
 {
-	sdla_t *card = (sdla_t*)wp_sk(sk)->card;
+	sdla_t *card;
 
+	card = (sdla_t*)sk->protinfo.af_wanpipe->card;
 	if (!card)
 		return -ENOMEM;
 
@@ -2162,7 +2307,7 @@ static int wanpipe_link_card (struct sock *sk)
 
 	card->sk=sk;
 	card->func=wanpipe_listen_rcv;
-	sock_set_flag(sk, SOCK_ZAPPED);
+	sk->zapped=1;
  
 	return 0;
 }
@@ -2176,7 +2321,9 @@ static int wanpipe_link_card (struct sock *sk)
 
 static void wanpipe_unlink_card (struct sock *sk)
 {
-	sdla_t *card = (sdla_t*)wp_sk(sk)->card; 
+	sdla_t *card; 
+
+	card = (sdla_t*)sk->protinfo.af_wanpipe->card; 
 
 	if (card){
 		card->sk=NULL;
@@ -2195,8 +2342,7 @@ static void wanpipe_unlink_card (struct sock *sk)
 static int wanpipe_exec_cmd(struct sock *sk, int cmd, unsigned int flags)
 {
 	int err = -EINVAL;
-	wanpipe_opt *wp = wp_sk(sk);
-	mbox_cmd_t *mbox_ptr = (mbox_cmd_t*)wp->mbox;
+	mbox_cmd_t *mbox_ptr = (mbox_cmd_t*)sk->protinfo.af_wanpipe->mbox;
 
 	if (!mbox_ptr){
 		printk(KERN_INFO "NO MBOX PTR !!!!!\n");
@@ -2205,7 +2351,7 @@ static int wanpipe_exec_cmd(struct sock *sk, int cmd, unsigned int flags)
 	
 	/* This is x25 specific area if protocol doesn't
          * match, return error */
-	if (wp->num != htons(X25_PROT))
+	if (sk->num != htons(X25_PROT))
 		return -EINVAL;
 
 
@@ -2213,7 +2359,7 @@ static int wanpipe_exec_cmd(struct sock *sk, int cmd, unsigned int flags)
 
 		case SIOC_WANPIPE_ACCEPT_CALL:
 
-			if (sk->sk_state != WANSOCK_CONNECTING) {
+			if (sk->state != WANSOCK_CONNECTING){
 				err = -EHOSTDOWN;
 				break;
 			}
@@ -2226,35 +2372,35 @@ static int wanpipe_exec_cmd(struct sock *sk, int cmd, unsigned int flags)
                          * Do not set the sock lcn number here, since
                          * it is done in wanpipe_listen_rcv(). 
                          */ 
-		 	if (sk->sk_state == WANSOCK_CONNECTED) {
-				wp->lcn = ((mbox_cmd_t*)wp->mbox)->cmd.lcn;	
+		 	if (sk->state == WANSOCK_CONNECTED){
+				sk->protinfo.af_wanpipe->lcn =
+				((mbox_cmd_t*)sk->protinfo.af_wanpipe->mbox)->cmd.lcn;	
 				DBG_PRINTK(KERN_INFO "\nwansock: Accept OK %i\n",
-					wp->lcn);
+					sk->protinfo.af_wanpipe->lcn );
 				err = 0;
 
 			}else{
 				DBG_PRINTK (KERN_INFO "\nwansock: Accept Failed %i\n",
-					wp->lcn);
-				wp->lcn = 0;
+					sk->protinfo.af_wanpipe->lcn);
+				sk->protinfo.af_wanpipe->lcn = 0;
 				err = -ECONNREFUSED;
 			}
 			break;
 
 		case SIOC_WANPIPE_CLEAR_CALL:
 
-			if (sk->sk_state == WANSOCK_DISCONNECTED) {
+			if (sk->state == WANSOCK_DISCONNECTED){
 				err = -EINVAL;
 				break;
 			}
 
 
 			/* Check if data buffers are pending for transmission,
-                         * if so, check whether user wants to wait until data
+                         * if so, check wheter user wants to wait untill data
                          * is transmitted, or clear a call and drop packets */
                           
-			if (atomic_read(&sk->sk_wmem_alloc) ||
-			    check_driver_busy(sk)) {
-			  	mbox_cmd_t *mbox = wp->mbox;
+			if (atomic_read(&sk->wmem_alloc) || check_driver_busy(sk)){
+			  	mbox_cmd_t *mbox = sk->protinfo.af_wanpipe->mbox;
 				if (mbox->cmd.qdm & 0x80){
 					mbox->cmd.result = 0x35;
 					err = -EAGAIN;	
@@ -2262,36 +2408,35 @@ static int wanpipe_exec_cmd(struct sock *sk, int cmd, unsigned int flags)
 				}
 			}
 
-			sk->sk_state = WANSOCK_DISCONNECTING;
+			sk->state = WANSOCK_DISCONNECTING;
 
 			err = execute_command(sk,X25_CLEAR_CALL,0);
 			if (err < 0)
 				break;
 
 			err = -ECONNREFUSED;
-			if (sk->sk_state == WANSOCK_DISCONNECTED) {
+			if (sk->state == WANSOCK_DISCONNECTED){
 				DBG_PRINTK(KERN_INFO "\nwansock: CLEAR OK %i\n",
-					   wp->lcn);
-				wp->lcn = 0;
+					sk->protinfo.af_wanpipe->lcn);
+				sk->protinfo.af_wanpipe->lcn=0;
 				err = 0;
 			}
 			break;
 
 		case SIOC_WANPIPE_RESET_CALL:
 
-			if (sk->sk_state != WANSOCK_CONNECTED) {
+			if (sk->state != WANSOCK_CONNECTED){
 				err = -EINVAL;
 				break;
 			}
 
 
 			/* Check if data buffers are pending for transmission,
-                         * if so, check whether user wants to wait until data
+                         * if so, check wheter user wants to wait untill data
                          * is transmitted, or reset a call and drop packets */
                           
-			if (atomic_read(&sk->sk_wmem_alloc) ||
-			    check_driver_busy(sk)) {
-			  	mbox_cmd_t *mbox = wp->mbox;
+			if (atomic_read(&sk->wmem_alloc) || check_driver_busy(sk)){
+			  	mbox_cmd_t *mbox = sk->protinfo.af_wanpipe->mbox;
 				if (mbox->cmd.qdm & 0x80){
 					mbox->cmd.result = 0x35;
 					err = -EAGAIN;	
@@ -2314,19 +2459,20 @@ static int wanpipe_exec_cmd(struct sock *sk, int cmd, unsigned int flags)
 			if (err < 0)
 				break;
 
-			if (sk->sk_state == WANSOCK_CONNECTED) {
+			if (sk->state == WANSOCK_CONNECTED){
 
-				wp->lcn = ((mbox_cmd_t*)wp->mbox)->cmd.lcn;	
+				sk->protinfo.af_wanpipe->lcn =
+				((mbox_cmd_t*)sk->protinfo.af_wanpipe->mbox)->cmd.lcn;	
 
 				DBG_PRINTK(KERN_INFO "\nwansock: PLACE CALL OK %i\n",
-					wp->lcn);
+					sk->protinfo.af_wanpipe->lcn);
 				err = 0;
 
-			} else if (sk->sk_state == WANSOCK_CONNECTING &&
-				   (flags & O_NONBLOCK)) {
-				wp->lcn = ((mbox_cmd_t*)wp->mbox)->cmd.lcn;
+			}else if (sk->state == WANSOCK_CONNECTING && (flags & O_NONBLOCK)){
+				sk->protinfo.af_wanpipe->lcn = 
+				((mbox_cmd_t*)sk->protinfo.af_wanpipe->mbox)->cmd.lcn;
 				DBG_PRINTK(KERN_INFO "\nwansock: Place Call OK: Waiting %i\n",
-					wp->lcn);
+					sk->protinfo.af_wanpipe->lcn);
 
 				err = 0;
 
@@ -2346,7 +2492,7 @@ static int wanpipe_exec_cmd(struct sock *sk, int cmd, unsigned int flags)
 
 static int check_driver_busy (struct sock *sk)
 {
-	struct net_device *dev = dev_get_by_index(sk->sk_bound_dev_if);
+	netdevice_t *dev = dev_get_by_index(sk->bound_dev_if);
 	wanpipe_common_t *chan;
 
 	if (!dev)
@@ -2385,19 +2531,19 @@ static int wanpipe_accept(struct socket *sock, struct socket *newsock, int flags
 	if ((sk = sock->sk) == NULL)
 		return -EINVAL;
 
-	if (sk->sk_type != SOCK_RAW)
+	if (sk->type != SOCK_RAW)
 		return -EOPNOTSUPP;
 
-	if (sk->sk_state != WANSOCK_LISTEN)
+	if (sk->state != WANSOCK_LISTEN)
 		return -EINVAL;
 
-	if (wp_sk(sk)->num != htons(X25_PROT))
+	if (sk->num != htons(X25_PROT))
 		return -EINVAL;
 
-	add_wait_queue(sk->sk_sleep,&wait);
+	add_wait_queue(sk->sleep,&wait);
 	current->state = TASK_INTERRUPTIBLE;
 	for (;;){
-		skb = skb_dequeue(&sk->sk_receive_queue);
+		skb = skb_dequeue(&sk->receive_queue);
 		if (skb){
 			err=0;
 			break;
@@ -2409,7 +2555,7 @@ static int wanpipe_accept(struct socket *sock, struct socket *newsock, int flags
 		schedule();
 	}
 	current->state = TASK_RUNNING;
-	remove_wait_queue(sk->sk_sleep,&wait);
+	remove_wait_queue(sk->sleep,&wait);
 	
 	if (err != 0)
 		return err;
@@ -2421,21 +2567,23 @@ static int wanpipe_accept(struct socket *sock, struct socket *newsock, int flags
 
 	set_bit(1,&wanpipe_tx_critical);
 	write_lock(&wanpipe_sklist_lock);
-	sk_add_node(newsk, &wanpipe_sklist);
+	newsk->next = wanpipe_sklist;
+	wanpipe_sklist = newsk;
+	sock_hold(sk);
 	write_unlock(&wanpipe_sklist_lock);
 	clear_bit(1,&wanpipe_tx_critical);
 
-	newsk->sk_socket = newsock;
-	newsk->sk_sleep = &newsock->wait;
+	newsk->pair = NULL;
+	newsk->socket = newsock;
+	newsk->sleep = &newsock->wait;
 
 	/* Now attach up the new socket */
-	sk->sk_ack_backlog--;
+	sk->ack_backlog--;
 	newsock->sk = newsk;
 	
 	kfree_skb(skb);
 
-	DBG_PRINTK(KERN_INFO "\nwansock: ACCEPT Got LCN %i\n",
-		   wp_sk(newsk)->lcn);
+	DBG_PRINTK(KERN_INFO "\nwansock: ACCEPT Got LCN %i\n",newsk->protinfo.af_wanpipe->lcn);
 	return 0;
 }
 
@@ -2448,7 +2596,7 @@ static int wanpipe_accept(struct socket *sock, struct socket *newsock, int flags
 
 struct sock * get_newsk_from_skb (struct sk_buff *skb)
 {
-	struct net_device *dev = skb->dev;
+	netdevice_t *dev = skb->dev;
 	wanpipe_common_t *chan;	
 
 	if (!dev){
@@ -2478,22 +2626,22 @@ static int wanpipe_connect(struct socket *sock, struct sockaddr *uaddr, int addr
 {
 	struct sock *sk = sock->sk;
 	struct wan_sockaddr_ll *addr = (struct wan_sockaddr_ll*)uaddr;
-	struct net_device *dev;
+	netdevice_t *dev;
 	int err;
 
-	if (wp_sk(sk)->num != htons(X25_PROT))
+	if (sk->num != htons(X25_PROT))
 		return -EINVAL;
 
-	if (sk->sk_state == WANSOCK_CONNECTED)
+	if (sk->state == WANSOCK_CONNECTED)
 		return -EISCONN;	/* No reconnect on a seqpacket socket */
 
-	if (sk->sk_state != WAN_DISCONNECTED) {
+	if (sk->state != WAN_DISCONNECTED){
 		printk(KERN_INFO "wansock: Trying to connect on channel NON DISCONNECT\n");
 		return -ECONNREFUSED;
 	}
 
-	sk->sk_state = WANSOCK_DISCONNECTED;	
-	sock->state  = SS_UNCONNECTED;
+	sk->state   = WANSOCK_DISCONNECTED;	
+	sock->state = SS_UNCONNECTED;
 
 	if (addr_len != sizeof(struct wan_sockaddr_ll))
 		return -EINVAL;
@@ -2501,21 +2649,21 @@ static int wanpipe_connect(struct socket *sock, struct sockaddr *uaddr, int addr
 	if (addr->sll_family != AF_WANPIPE)
 		return -EINVAL;
 
-	if ((dev = dev_get_by_index(sk->sk_bound_dev_if)) == NULL)
+	if ((dev = dev_get_by_index(sk->bound_dev_if)) == NULL)
 		return -ENETUNREACH;
 
 	dev_put(dev);
 	
-	if (!sock_flag(sk, SOCK_ZAPPED)) /* Must bind first - autobinding does not work */
+	if (!sk->zapped)		/* Must bind first - autobinding does not work */
 		return -EINVAL;
 
 	sock->state   = SS_CONNECTING;
-	sk->sk_state  = WANSOCK_CONNECTING;
+	sk->state     = WANSOCK_CONNECTING;
 
-	if (!wp_sk(sk)->mbox) {
-		if (wp_sk (sk)->svc)
+	if (!sk->protinfo.af_wanpipe->mbox){
+		if (sk->protinfo.af_wanpipe->svc){
 			return -EINVAL;
-		else {
+		}else{
 			int err;
 			if ((err=set_ioctl_cmd(sk,NULL)) < 0)
 				return err;
@@ -2524,15 +2672,15 @@ static int wanpipe_connect(struct socket *sock, struct sockaddr *uaddr, int addr
 
 	if ((err=wanpipe_exec_cmd(sk, X25_PLACE_CALL,flags)) != 0){
 		sock->state = SS_UNCONNECTED;
-		sk->sk_state = WANSOCK_CONNECTED;
+		sk->state = WANSOCK_CONNECTED;
 		return err;
 	}
 
-	if (sk->sk_state != WANSOCK_CONNECTED && (flags & O_NONBLOCK)) {
+	if (sk->state != WANSOCK_CONNECTED && (flags & O_NONBLOCK)){
 		return 0;
 	}
 
-	if (sk->sk_state != WANSOCK_CONNECTED) {
+	if (sk->state != WANSOCK_CONNECTED) {
 		sock->state = SS_UNCONNECTED;
 		return -ECONNREFUSED; 
 	}
@@ -2541,33 +2689,58 @@ static int wanpipe_connect(struct socket *sock, struct sockaddr *uaddr, int addr
 	return 0;
 }
 
-const struct proto_ops wanpipe_ops = {
-	.family = 	PF_WANPIPE,
-	.owner =	THIS_MODULE,
-	.release = 	wanpipe_release,
-	.bind = 	wanpipe_bind,
-	.connect = 	wanpipe_connect,
-	.socketpair = 	sock_no_socketpair,
-	.accept = 	wanpipe_accept,
-	.getname = 	wanpipe_getname, 
-	.poll = 	wanpipe_poll,
-	.ioctl = 	wanpipe_ioctl,
-	.listen = 	wanpipe_listen, 
-	.shutdown = 	sock_no_shutdown,
-	.setsockopt = 	sock_no_setsockopt,
-	.getsockopt = 	sock_no_getsockopt,
-	.sendmsg = 	wanpipe_sendmsg,
-	.recvmsg = 	wanpipe_recvmsg
+#ifdef LINUX_2_4
+struct proto_ops wanpipe_ops = {
+	family: 	PF_WANPIPE,
+
+	release: 	wanpipe_release,
+	bind: 		wanpipe_bind,
+	connect: 	wanpipe_connect,
+	socketpair: 	sock_no_socketpair,
+	accept: 	wanpipe_accept,
+	getname: 	wanpipe_getname, 
+	poll: 		wanpipe_poll,
+	ioctl: 		wanpipe_ioctl,
+	listen: 	wanpipe_listen, 
+	shutdown: 	sock_no_shutdown,
+	setsockopt: 	sock_no_setsockopt,
+	getsockopt: 	sock_no_getsockopt,
+	sendmsg: 	wanpipe_sendmsg,
+	recvmsg: 	wanpipe_recvmsg
 };
+#else
+struct proto_ops wanpipe_ops = {
+	PF_WANPIPE,
+
+	sock_no_dup,
+	wanpipe_release,
+	wanpipe_bind,
+	wanpipe_connect,
+	sock_no_socketpair,
+	wanpipe_accept,
+	wanpipe_getname, 
+	wanpipe_poll,
+	wanpipe_ioctl,
+	wanpipe_listen, 
+	sock_no_shutdown,
+	sock_no_setsockopt,
+	sock_no_getsockopt,
+	sock_no_fcntl,
+	wanpipe_sendmsg,
+	wanpipe_recvmsg
+};
+#endif
+
 
 static struct net_proto_family wanpipe_family_ops = {
-	.family = PF_WANPIPE,
-	.create = wanpipe_create,
-	.owner	= THIS_MODULE,
+	PF_WANPIPE,
+	wanpipe_create
 };
 
-struct notifier_block wanpipe_netdev_notifier = {
-	.notifier_call = wanpipe_notifier,
+struct notifier_block wanpipe_netdev_notifier={
+	wanpipe_notifier,
+	NULL,
+	0
 };
 
 
@@ -2577,24 +2750,17 @@ void cleanup_module(void)
 	printk(KERN_INFO "wansock: Cleaning up \n");
 	unregister_netdevice_notifier(&wanpipe_netdev_notifier);
 	sock_unregister(PF_WANPIPE);
-	proto_unregister(&wanpipe_proto);
+	return;
 }
+
 
 int init_module(void)
 {
-	int rc;
 
 	printk(KERN_INFO "wansock: Registering Socket \n");
-
-	rc = proto_register(&wanpipe_proto, 0);
-	if (rc != 0)
-		goto out;
-
 	sock_register(&wanpipe_family_ops);
 	register_netdevice_notifier(&wanpipe_netdev_notifier);
-out:
-	return rc;
+	return 0;
 }
 #endif
 MODULE_LICENSE("GPL");
-MODULE_ALIAS_NETPROTO(PF_WANPIPE);

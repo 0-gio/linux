@@ -2,6 +2,10 @@
 # Makefile for the Linux /dev/pts virtual filesystem.
 #
 
-obj-$(CONFIG_UNIX98_PTYS)		+= devpts.o
+O_TARGET := devpts.o
 
-devpts-$(CONFIG_UNIX98_PTYS)		:= inode.o
+obj-y    := root.o inode.o
+
+obj-m    := $(O_TARGET)
+
+include $(TOPDIR)/Rules.make

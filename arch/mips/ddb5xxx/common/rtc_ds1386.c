@@ -20,15 +20,19 @@
 
 #include <linux/types.h>
 #include <linux/time.h>
-#include <linux/bcd.h>
 
 #include <asm/time.h>
 #include <asm/addrspace.h>
 
-#include <asm/mc146818rtc.h>
 #include <asm/debug.h>
 
 #define	EPOCH		2000
+
+#undef BCD_TO_BIN
+#define BCD_TO_BIN(val) (((val)&15) + ((val)>>4)*10)
+
+#undef BIN_TO_BCD
+#define BIN_TO_BCD(val) ((((val)/10)<<4) + (val)%10)
 
 #define	READ_RTC(x)	*(volatile unsigned char*)(rtc_base+x)
 #define	WRITE_RTC(x, y)	*(volatile unsigned char*)(rtc_base+x) = y
@@ -37,24 +41,22 @@ static unsigned long rtc_base;
 
 static unsigned long
 rtc_ds1386_get_time(void)
-{
+{	
 	u8 byte;
 	u8 temp;
 	unsigned int year, month, day, hour, minute, second;
-	unsigned long flags;
 
-	spin_lock_irqsave(&rtc_lock, flags);
 	/* let us freeze external registers */
 	byte = READ_RTC(0xB);
 	byte &= 0x3f;
 	WRITE_RTC(0xB, byte);
 
 	/* read time data */
-	year = BCD2BIN(READ_RTC(0xA)) + EPOCH;
-	month = BCD2BIN(READ_RTC(0x9) & 0x1f);
-	day = BCD2BIN(READ_RTC(0x8));
-	minute = BCD2BIN(READ_RTC(0x2));
-	second = BCD2BIN(READ_RTC(0x1));
+	year = BCD_TO_BIN(READ_RTC(0xA)) + EPOCH;
+	month = BCD_TO_BIN(READ_RTC(0x9) & 0x1f);
+	day = BCD_TO_BIN(READ_RTC(0x8));
+	minute = BCD_TO_BIN(READ_RTC(0x2));
+	second = BCD_TO_BIN(READ_RTC(0x1));
 
 	/* hour is special - deal with it later */
 	temp = READ_RTC(0x4);
@@ -62,31 +64,28 @@ rtc_ds1386_get_time(void)
 	/* enable time transfer */
 	byte |= 0x80;
 	WRITE_RTC(0xB, byte);
-	spin_unlock_irqrestore(&rtc_lock, flags);
 
 	/* calc hour */
 	if (temp & 0x40) {
 		/* 12 hour format */
-		hour = BCD2BIN(temp & 0x1f);
+		hour = BCD_TO_BIN(temp & 0x1f);
 		if (temp & 0x20) hour += 12; 		/* PM */
 	} else {
 		/* 24 hour format */
-		hour = BCD2BIN(temp & 0x3f);
+		hour = BCD_TO_BIN(temp & 0x3f);
 	}
 
 	return mktime(year, month, day, hour, minute, second);
 }
 
-static int
+static int 
 rtc_ds1386_set_time(unsigned long t)
 {
 	struct rtc_time tm;
 	u8 byte;
 	u8 temp;
 	u8 year, month, day, hour, minute, second;
-	unsigned long flags;
 
-	spin_lock_irqsave(&rtc_lock, flags);
 	/* let us freeze external registers */
 	byte = READ_RTC(0xB);
 	byte &= 0x3f;
@@ -95,21 +94,20 @@ rtc_ds1386_set_time(unsigned long t)
 	/* convert */
 	to_tm(t, &tm);
 
-
 	/* check each field one by one */
-	year = BIN2BCD(tm.tm_year - EPOCH);
+	year = BIN_TO_BCD(tm.tm_year - EPOCH);
 	if (year != READ_RTC(0xA)) {
 		WRITE_RTC(0xA, year);
 	}
 
 	temp = READ_RTC(0x9);
-	month = BIN2BCD(tm.tm_mon+1);	/* tm_mon starts from 0 to 11 */
+	month = BIN_TO_BCD(tm.tm_mon+1);	/* tm_mon starts from 0 to 11 */
 	if (month != (temp & 0x1f)) {
 		WRITE_RTC( 0x9,
 			   (month & 0x1f) | (temp & ~0x1f) );
 	}
 
-	day = BIN2BCD(tm.tm_mday);
+	day = BIN_TO_BCD(tm.tm_mday);
 	if (day != READ_RTC(0x8)) {
 		WRITE_RTC(0x8, day);
 	}
@@ -119,27 +117,26 @@ rtc_ds1386_set_time(unsigned long t)
 		/* 12 hour format */
 		hour = 0x40;
 		if (tm.tm_hour > 12) {
-			hour |= 0x20 | (BIN2BCD(hour-12) & 0x1f);
+			hour |= 0x20 | (BIN_TO_BCD(hour-12) & 0x1f);
 		} else {
-			hour |= BIN2BCD(tm.tm_hour);
+			hour |= BIN_TO_BCD(tm.tm_hour);
 		}
 	} else {
 		/* 24 hour format */
-		hour = BIN2BCD(tm.tm_hour) & 0x3f;
+		hour = BIN_TO_BCD(tm.tm_hour) & 0x3f;
 	}
 	if (hour != temp) WRITE_RTC(0x4, hour);
 
-	minute = BIN2BCD(tm.tm_min);
+	minute = BIN_TO_BCD(tm.tm_min);
 	if (minute != READ_RTC(0x2)) {
 		WRITE_RTC(0x2, minute);
 	}
 
-	second = BIN2BCD(tm.tm_sec);
+	second = BIN_TO_BCD(tm.tm_sec);
 	if (second != READ_RTC(0x1)) {
 		WRITE_RTC(0x1, second);
 	}
-	spin_unlock_irqrestore(&rtc_lock, flags);
-
+	
 	return 0;
 }
 
@@ -147,7 +144,7 @@ void
 rtc_ds1386_init(unsigned long base)
 {
 	unsigned char byte;
-
+	
 	/* remember the base */
 	rtc_base = base;
 	db_assert((rtc_base & 0xe0000000) == KSEG1);
@@ -165,6 +162,6 @@ rtc_ds1386_init(unsigned long base)
 	WRITE_RTC(0xB, byte);
 
 	/* set the function pointers */
-	rtc_mips_get_time = rtc_ds1386_get_time;
-	rtc_mips_set_time = rtc_ds1386_set_time;
+	rtc_get_time = rtc_ds1386_get_time;
+	rtc_set_time = rtc_ds1386_set_time;
 }

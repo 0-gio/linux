@@ -3,6 +3,11 @@
  * 
  * This include file is for the Linux kernel/module.
  *
+ * CONTACTS
+ *	E-mail regarding any portion of the Linux UDF file system should be
+ *	directed to the development team mailing list (run by majordomo):
+ *		linux_udf@hpesjro.fc.hp.com
+ *
  * COPYRIGHT
  *	This file is distributed under the terms of the GNU General Public
  *	License (GPL). Copies of the GPL can be obtained from:
@@ -10,10 +15,8 @@
  *	Each contributing author retains all rights to their own work.
  */
 
-#ifndef _UDF_FS_SB_H
-#define _UDF_FS_SB_H 1
-
-#include <linux/mutex.h>
+#if !defined(_LINUX_UDF_FS_SB_H)
+#define _LINUX_UDF_FS_SB_H
 
 #pragma pack(1)
 
@@ -94,7 +97,7 @@ struct udf_sb_info
 	uid_t			s_uid;
 
 	/* Root Info */
-	struct timespec		s_recordtime;
+	time_t			s_recordtime;
 
 	/* Fileset Info */
 	__u16			s_serialnum;
@@ -110,8 +113,6 @@ struct udf_sb_info
 
 	/* VAT inode */
 	struct inode		*s_vat;
-
-	struct mutex		s_alloc_mutex;
 };
 
-#endif /* _UDF_FS_SB_H */
+#endif /* !defined(_LINUX_UDF_FS_SB_H) */

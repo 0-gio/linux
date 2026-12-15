@@ -30,6 +30,8 @@
 #ifndef _VXFS_OLT_H_
 #define _VXFS_OLT_H_
 
+#ident "$Id: vxfs_olt.h,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $"
+
 /*
  * Veritas filesystem driver - Object Location Table data structures.
  *

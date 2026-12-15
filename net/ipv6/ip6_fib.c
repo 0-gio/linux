@@ -5,7 +5,7 @@
  *	Authors:
  *	Pedro Roque		<roque@di.fc.ul.pt>	
  *
- *	$Id: ip6_fib.c,v 1.25 2001/10/31 21:55:55 davem Exp $
+ *	$Id: ip6_fib.c,v 1.1.1.1 2003/06/23 22:18:45 jharrell Exp $
  *
  *	This program is free software; you can redistribute it and/or
  *      modify it under the terms of the GNU General Public License
@@ -13,13 +13,7 @@
  *      2 of the License, or (at your option) any later version.
  */
 
-/*
- * 	Changes:
- * 	Yuji SEKIYA @USAGI:	Support default route on router node;
- * 				remove ip6_null_entry from the top of
- * 				routing table.
- * 	Ville Nuorvala:		Fixed routing subtrees.
- */
+#include <linux/config.h>
 #include <linux/errno.h>
 #include <linux/types.h>
 #include <linux/net.h>
@@ -27,7 +21,6 @@
 #include <linux/netdevice.h>
 #include <linux/in6.h>
 #include <linux/init.h>
-#include <linux/list.h>
 
 #ifdef 	CONFIG_PROC_FS
 #include <linux/proc_fs.h>
@@ -41,6 +34,7 @@
 #include <net/ip6_route.h>
 
 #define RT6_DEBUG 2
+#undef CONFIG_IPV6_SUBTREES
 
 #if RT6_DEBUG >= 3
 #define RT6_TRACE(x...) printk(KERN_DEBUG x)
@@ -50,7 +44,7 @@
 
 struct rt6_statistics	rt6_stats;
 
-static kmem_cache_t * fib6_node_kmem __read_mostly;
+static kmem_cache_t * fib6_node_kmem;
 
 enum fib_walk_state_t
 {
@@ -70,56 +64,37 @@ struct fib6_cleaner_t
 	void *arg;
 };
 
-static DEFINE_RWLOCK(fib6_walker_lock);
+rwlock_t fib6_walker_lock = RW_LOCK_UNLOCKED;
+
 
 #ifdef CONFIG_IPV6_SUBTREES
 #define FWS_INIT FWS_S
+#define SUBTREE(fn) ((fn)->subtree)
 #else
 #define FWS_INIT FWS_L
+#define SUBTREE(fn) NULL
 #endif
 
 static void fib6_prune_clones(struct fib6_node *fn, struct rt6_info *rt);
-static struct rt6_info * fib6_find_prefix(struct fib6_node *fn);
 static struct fib6_node * fib6_repair_tree(struct fib6_node *fn);
-static int fib6_walk(struct fib6_walker_t *w);
-static int fib6_walk_continue(struct fib6_walker_t *w);
 
 /*
  *	A routing update causes an increase of the serial number on the
- *	affected subtree. This allows for cached routes to be asynchronously
+ *	afected subtree. This allows for cached routes to be asynchronously
  *	tested when modifications are made to the destination cache as a
  *	result of redirects, path MTU changes, etc.
  */
 
-static __u32 rt_sernum;
+static __u32	rt_sernum	= 0;
 
-static DEFINE_TIMER(ip6_fib_timer, fib6_run_gc, 0, 0);
+static struct timer_list ip6_fib_timer = { function: fib6_run_gc };
 
 static struct fib6_walker_t fib6_walker_list = {
-	.prev	= &fib6_walker_list,
-	.next	= &fib6_walker_list, 
+	&fib6_walker_list, &fib6_walker_list, 
 };
 
 #define FOR_WALKERS(w) for ((w)=fib6_walker_list.next; (w) != &fib6_walker_list; (w)=(w)->next)
 
-static inline void fib6_walker_link(struct fib6_walker_t *w)
-{
-	write_lock_bh(&fib6_walker_lock);
-	w->next = fib6_walker_list.next;
-	w->prev = &fib6_walker_list;
-	w->next->prev = w;
-	w->prev->next = w;
-	write_unlock_bh(&fib6_walker_lock);
-}
-
-static inline void fib6_walker_unlink(struct fib6_walker_t *w)
-{
-	write_lock_bh(&fib6_walker_lock);
-	w->next->prev = w->prev;
-	w->prev->next = w->next;
-	w->prev = w->next = w;
-	write_unlock_bh(&fib6_walker_lock);
-}
 static __inline__ u32 fib6_new_sernum(void)
 {
 	u32 n = ++rt_sernum;
@@ -136,6 +111,36 @@ static __inline__ u32 fib6_new_sernum(void)
  */
 
 /*
+ *	compare "prefix length" bits of an address
+ */
+
+static __inline__ int addr_match(void *token1, void *token2, int prefixlen)
+{
+	__u32 *a1 = token1;
+	__u32 *a2 = token2;
+	int pdw;
+	int pbi;
+
+	pdw = prefixlen >> 5;	  /* num of whole __u32 in prefix */
+	pbi = prefixlen &  0x1f;  /* num of bits in incomplete u32 in prefix */
+
+	if (pdw)
+		if (memcmp(a1, a2, pdw << 2))
+			return 0;
+
+	if (pbi) {
+		__u32 mask;
+
+		mask = htonl((0xffffffff) << (32 - pbi));
+
+		if ((a1[pdw] ^ a2[pdw]) & mask)
+			return 0;
+	}
+
+	return 1;
+}
+
+/*
  *	test bit
  */
 
@@ -144,6 +149,56 @@ static __inline__ int addr_bit_set(void *token, int fn_bit)
 	__u32 *addr = token;
 
 	return htonl(1 << ((~fn_bit)&0x1F)) & addr[fn_bit>>5];
+}
+
+/*
+ *	find the first different bit between two addresses
+ *	length of address must be a multiple of 32bits
+ */
+
+static __inline__ int addr_diff(void *token1, void *token2, int addrlen)
+{
+	__u32 *a1 = token1;
+	__u32 *a2 = token2;
+	int i;
+
+	addrlen >>= 2;
+
+	for (i = 0; i < addrlen; i++) {
+		__u32 xb;
+
+		xb = a1[i] ^ a2[i];
+
+		if (xb) {
+			int j = 31;
+
+			xb = ntohl(xb);
+
+			while ((xb & (1 << j)) == 0)
+				j--;
+
+			return (i * 32 + 31 - j);
+		}
+	}
+
+	/*
+	 *	we should *never* get to this point since that 
+	 *	would mean the addrs are equal
+	 *
+	 *	However, we do get to it 8) And exacly, when
+	 *	addresses are equal 8)
+	 *
+	 *	ip route add 1111::/128 via ...
+	 *	ip route add 1111::/64 via ...
+	 *	and we are here.
+	 *
+	 *	Ideally, this function should stop comparison
+	 *	at prefix length. It does not, but it is still OK,
+	 *	if returned value is greater than prefix length.
+	 *					--ANK (980803)
+	 */
+
+	return addrlen<<5;
 }
 
 static __inline__ struct fib6_node * node_alloc(void)
@@ -167,261 +222,11 @@ static __inline__ void rt6_release(struct rt6_info *rt)
 		dst_free(&rt->u.dst);
 }
 
-static struct fib6_table fib6_main_tbl = {
-	.tb6_id		= RT6_TABLE_MAIN,
-	.tb6_root	= {
-		.leaf		= &ip6_null_entry,
-		.fn_flags	= RTN_ROOT | RTN_TL_ROOT | RTN_RTINFO,
-	},
-};
-
-#ifdef CONFIG_IPV6_MULTIPLE_TABLES
-#define FIB_TABLE_HASHSZ 256
-#else
-#define FIB_TABLE_HASHSZ 1
-#endif
-static struct hlist_head fib_table_hash[FIB_TABLE_HASHSZ];
-
-static void fib6_link_table(struct fib6_table *tb)
-{
-	unsigned int h;
-
-	/*
-	 * Initialize table lock at a single place to give lockdep a key,
-	 * tables aren't visible prior to being linked to the list.
-	 */
-	rwlock_init(&tb->tb6_lock);
-
-	h = tb->tb6_id & (FIB_TABLE_HASHSZ - 1);
-
-	/*
-	 * No protection necessary, this is the only list mutatation
-	 * operation, tables never disappear once they exist.
-	 */
-	hlist_add_head_rcu(&tb->tb6_hlist, &fib_table_hash[h]);
-}
-
-#ifdef CONFIG_IPV6_MULTIPLE_TABLES
-static struct fib6_table fib6_local_tbl = {
-	.tb6_id		= RT6_TABLE_LOCAL,
-	.tb6_root 	= {
-		.leaf		= &ip6_null_entry,
-		.fn_flags	= RTN_ROOT | RTN_TL_ROOT | RTN_RTINFO,
-	},
-};
-
-static struct fib6_table *fib6_alloc_table(u32 id)
-{
-	struct fib6_table *table;
-
-	table = kzalloc(sizeof(*table), GFP_ATOMIC);
-	if (table != NULL) {
-		table->tb6_id = id;
-		table->tb6_root.leaf = &ip6_null_entry;
-		table->tb6_root.fn_flags = RTN_ROOT | RTN_TL_ROOT | RTN_RTINFO;
-	}
-
-	return table;
-}
-
-struct fib6_table *fib6_new_table(u32 id)
-{
-	struct fib6_table *tb;
-
-	if (id == 0)
-		id = RT6_TABLE_MAIN;
-	tb = fib6_get_table(id);
-	if (tb)
-		return tb;
-
-	tb = fib6_alloc_table(id);
-	if (tb != NULL)
-		fib6_link_table(tb);
-
-	return tb;
-}
-
-struct fib6_table *fib6_get_table(u32 id)
-{
-	struct fib6_table *tb;
-	struct hlist_node *node;
-	unsigned int h;
-
-	if (id == 0)
-		id = RT6_TABLE_MAIN;
-	h = id & (FIB_TABLE_HASHSZ - 1);
-	rcu_read_lock();
-	hlist_for_each_entry_rcu(tb, node, &fib_table_hash[h], tb6_hlist) {
-		if (tb->tb6_id == id) {
-			rcu_read_unlock();
-			return tb;
-		}
-	}
-	rcu_read_unlock();
-
-	return NULL;
-}
-
-static void __init fib6_tables_init(void)
-{
-	fib6_link_table(&fib6_main_tbl);
-	fib6_link_table(&fib6_local_tbl);
-}
-
-#else
-
-struct fib6_table *fib6_new_table(u32 id)
-{
-	return fib6_get_table(id);
-}
-
-struct fib6_table *fib6_get_table(u32 id)
-{
-	return &fib6_main_tbl;
-}
-
-struct dst_entry *fib6_rule_lookup(struct flowi *fl, int flags,
-				   pol_lookup_t lookup)
-{
-	return (struct dst_entry *) lookup(&fib6_main_tbl, fl, flags);
-}
-
-static void __init fib6_tables_init(void)
-{
-	fib6_link_table(&fib6_main_tbl);
-}
-
-#endif
-
-static int fib6_dump_node(struct fib6_walker_t *w)
-{
-	int res;
-	struct rt6_info *rt;
-
-	for (rt = w->leaf; rt; rt = rt->u.next) {
-		res = rt6_dump_route(rt, w->args);
-		if (res < 0) {
-			/* Frame is full, suspend walking */
-			w->leaf = rt;
-			return 1;
-		}
-		BUG_TRAP(res!=0);
-	}
-	w->leaf = NULL;
-	return 0;
-}
-
-static void fib6_dump_end(struct netlink_callback *cb)
-{
-	struct fib6_walker_t *w = (void*)cb->args[2];
-
-	if (w) {
-		cb->args[2] = 0;
-		kfree(w);
-	}
-	cb->done = (void*)cb->args[3];
-	cb->args[1] = 3;
-}
-
-static int fib6_dump_done(struct netlink_callback *cb)
-{
-	fib6_dump_end(cb);
-	return cb->done ? cb->done(cb) : 0;
-}
-
-static int fib6_dump_table(struct fib6_table *table, struct sk_buff *skb,
-			   struct netlink_callback *cb)
-{
-	struct fib6_walker_t *w;
-	int res;
-
-	w = (void *)cb->args[2];
-	w->root = &table->tb6_root;
-
-	if (cb->args[4] == 0) {
-		read_lock_bh(&table->tb6_lock);
-		res = fib6_walk(w);
-		read_unlock_bh(&table->tb6_lock);
-		if (res > 0)
-			cb->args[4] = 1;
-	} else {
-		read_lock_bh(&table->tb6_lock);
-		res = fib6_walk_continue(w);
-		read_unlock_bh(&table->tb6_lock);
-		if (res != 0) {
-			if (res < 0)
-				fib6_walker_unlink(w);
-			goto end;
-		}
-		fib6_walker_unlink(w);
-		cb->args[4] = 0;
-	}
-end:
-	return res;
-}
-
-int inet6_dump_fib(struct sk_buff *skb, struct netlink_callback *cb)
-{
-	unsigned int h, s_h;
-	unsigned int e = 0, s_e;
-	struct rt6_rtnl_dump_arg arg;
-	struct fib6_walker_t *w;
-	struct fib6_table *tb;
-	struct hlist_node *node;
-	int res = 0;
-
-	s_h = cb->args[0];
-	s_e = cb->args[1];
-
-	w = (void *)cb->args[2];
-	if (w == NULL) {
-		/* New dump:
-		 *
-		 * 1. hook callback destructor.
-		 */
-		cb->args[3] = (long)cb->done;
-		cb->done = fib6_dump_done;
-
-		/*
-		 * 2. allocate and initialize walker.
-		 */
-		w = kzalloc(sizeof(*w), GFP_ATOMIC);
-		if (w == NULL)
-			return -ENOMEM;
-		w->func = fib6_dump_node;
-		cb->args[2] = (long)w;
-	}
-
-	arg.skb = skb;
-	arg.cb = cb;
-	w->args = &arg;
-
-	for (h = s_h; h < FIB_TABLE_HASHSZ; h++, s_e = 0) {
-		e = 0;
-		hlist_for_each_entry(tb, node, &fib_table_hash[h], tb6_hlist) {
-			if (e < s_e)
-				goto next;
-			res = fib6_dump_table(tb, skb, cb);
-			if (res != 0)
-				goto out;
-next:
-			e++;
-		}
-	}
-out:
-	cb->args[1] = e;
-	cb->args[0] = h;
-
-	res = res < 0 ? res : skb->len;
-	if (res <= 0)
-		fib6_dump_end(cb);
-	return res;
-}
 
 /*
  *	Routing Table
  *
- *	return the appropriate node for a routing tree "add" operation
+ *	return the apropriate node for a routing tree "add" operation
  *	by either creating and inserting or by returning an existing
  *	node.
  */
@@ -443,6 +248,9 @@ static struct fib6_node * fib6_add_1(struct fib6_node *root, void *addr,
 
 	fn = root;
 
+	if (plen == 0)
+		return fn;
+
 	do {
 		key = (struct rt6key *)((u8 *)fn->leaf + offset);
 
@@ -450,7 +258,7 @@ static struct fib6_node * fib6_add_1(struct fib6_node *root, void *addr,
 		 *	Prefix match
 		 */
 		if (plen < fn->fn_bit ||
-		    !ipv6_prefix_equal(&key->addr, addr, fn->fn_bit))
+		    !addr_match(&key->addr, addr, fn->fn_bit))
 			goto insert_above;
 		
 		/*
@@ -515,11 +323,11 @@ insert_above:
 
 	/* find 1st bit in difference between the 2 addrs.
 
-	   See comment in __ipv6_addr_diff: bit may be an invalid value,
+	   See comment in addr_diff: bit may be an invalid value,
 	   but if it is >= plen, the value is ignored in any case.
 	 */
 	
-	bit = __ipv6_addr_diff(addr, &key->addr, addrlen);
+	bit = addr_diff(addr, &key->addr, addrlen);
 
 	/* 
 	 *		(intermediate)[in]	
@@ -612,21 +420,12 @@ insert_above:
  *	Insert routing information in a node.
  */
 
-static int fib6_add_rt2node(struct fib6_node *fn, struct rt6_info *rt,
-			    struct nl_info *info)
+static int fib6_add_rt2node(struct fib6_node *fn, struct rt6_info *rt)
 {
 	struct rt6_info *iter = NULL;
 	struct rt6_info **ins;
 
 	ins = &fn->leaf;
-
-	if (fn->fn_flags&RTN_TL_ROOT &&
-	    fn->leaf == &ip6_null_entry &&
-	    !(rt->rt6i_flags & (RTF_DEFAULT | RTF_ADDRCONF)) ){
-		fn->leaf = rt;
-		rt->u.next = NULL;
-		goto out;
-	}
 
 	for (iter = fn->leaf; iter; iter=iter->u.next) {
 		/*
@@ -638,10 +437,10 @@ static int fib6_add_rt2node(struct fib6_node *fn, struct rt6_info *rt,
 			 *	Same priority level
 			 */
 
-			if (iter->rt6i_dev == rt->rt6i_dev &&
-			    iter->rt6i_idev == rt->rt6i_idev &&
-			    ipv6_addr_equal(&iter->rt6i_gateway,
-					    &rt->rt6i_gateway)) {
+			if ((iter->rt6i_dev == rt->rt6i_dev) &&
+			    (iter->rt6i_flowr == rt->rt6i_flowr) &&
+			    (ipv6_addr_cmp(&iter->rt6i_gateway,
+					   &rt->rt6i_gateway) == 0)) {
 				if (!(iter->rt6i_flags&RTF_EXPIRES))
 					return -EEXIST;
 				iter->rt6i_expires = rt->rt6i_expires;
@@ -663,12 +462,11 @@ static int fib6_add_rt2node(struct fib6_node *fn, struct rt6_info *rt,
 	 *	insert node
 	 */
 
-out:
 	rt->u.next = iter;
 	*ins = rt;
 	rt->rt6i_node = fn;
 	atomic_inc(&rt->rt6i_ref);
-	inet6_rt_notify(RTM_NEWROUTE, rt, info);
+	inet6_rt_notify(RTM_NEWROUTE, rt);
 	rt6_stats.fib_rt_entries++;
 
 	if ((fn->fn_flags & RTN_RTINFO) == 0) {
@@ -686,30 +484,22 @@ static __inline__ void fib6_start_gc(struct rt6_info *rt)
 		mod_timer(&ip6_fib_timer, jiffies + ip6_rt_gc_interval);
 }
 
-void fib6_force_start_gc(void)
-{
-	if (ip6_fib_timer.expires == 0)
-		mod_timer(&ip6_fib_timer, jiffies + ip6_rt_gc_interval);
-}
-
 /*
  *	Add routing information to the routing tree.
  *	<destination addr>/<source addr>
  *	with source addr info in sub-trees
  */
 
-int fib6_add(struct fib6_node *root, struct rt6_info *rt, struct nl_info *info)
+int fib6_add(struct fib6_node *root, struct rt6_info *rt)
 {
-	struct fib6_node *fn, *pn = NULL;
+	struct fib6_node *fn;
 	int err = -ENOMEM;
 
 	fn = fib6_add_1(root, &rt->rt6i_dst.addr, sizeof(struct in6_addr),
-			rt->rt6i_dst.plen, offsetof(struct rt6_info, rt6i_dst));
+			rt->rt6i_dst.plen, (u8*) &rt->rt6i_dst - (u8*) rt);
 
 	if (fn == NULL)
 		goto out;
-
-	pn = fn;
 
 #ifdef CONFIG_IPV6_SUBTREES
 	if (rt->rt6i_src.plen) {
@@ -742,7 +532,7 @@ int fib6_add(struct fib6_node *root, struct rt6_info *rt, struct nl_info *info)
 
 			sn = fib6_add_1(sfn, &rt->rt6i_src.addr,
 					sizeof(struct in6_addr), rt->rt6i_src.plen,
-					offsetof(struct rt6_info, rt6i_src));
+					(u8*) &rt->rt6i_src - (u8*) rt);
 
 			if (sn == NULL) {
 				/* If it is failed, discard just allocated
@@ -756,60 +546,43 @@ int fib6_add(struct fib6_node *root, struct rt6_info *rt, struct nl_info *info)
 			/* Now link new subtree to main tree */
 			sfn->parent = fn;
 			fn->subtree = sfn;
+			if (fn->leaf == NULL) {
+				fn->leaf = rt;
+				atomic_inc(&rt->rt6i_ref);
+			}
 		} else {
 			sn = fib6_add_1(fn->subtree, &rt->rt6i_src.addr,
 					sizeof(struct in6_addr), rt->rt6i_src.plen,
-					offsetof(struct rt6_info, rt6i_src));
+					(u8*) &rt->rt6i_src - (u8*) rt);
 
 			if (sn == NULL)
 				goto st_failure;
 		}
 
-		if (fn->leaf == NULL) {
-			fn->leaf = rt;
-			atomic_inc(&rt->rt6i_ref);
-		}
 		fn = sn;
 	}
 #endif
 
-	err = fib6_add_rt2node(fn, rt, info);
+	err = fib6_add_rt2node(fn, rt);
 
 	if (err == 0) {
 		fib6_start_gc(rt);
 		if (!(rt->rt6i_flags&RTF_CACHE))
-			fib6_prune_clones(pn, rt);
+			fib6_prune_clones(fn, rt);
 	}
 
 out:
-	if (err) {
-#ifdef CONFIG_IPV6_SUBTREES
-		/*
-		 * If fib6_add_1 has cleared the old leaf pointer in the
-		 * super-tree leaf node we have to find a new one for it.
-		 */
-		if (pn != fn && !pn->leaf && !(pn->fn_flags & RTN_RTINFO)) {
-			pn->leaf = fib6_find_prefix(pn);
-#if RT6_DEBUG >= 2
-			if (!pn->leaf) {
-				BUG_TRAP(pn->leaf != NULL);
-				pn->leaf = &ip6_null_entry;
-			}
-#endif
-			atomic_inc(&pn->leaf->rt6i_ref);
-		}
-#endif
+	if (err)
 		dst_free(&rt->u.dst);
-	}
 	return err;
 
 #ifdef CONFIG_IPV6_SUBTREES
 	/* Subtree creation failed, probably main tree node
-	   is orphan. If it is, shoot it.
+	   is orphan. If it is, shot it.
 	 */
 st_failure:
-	if (fn && !(fn->fn_flags & (RTN_RTINFO|RTN_ROOT)))
-		fib6_repair_tree(fn);
+	if (fn && !(fn->fn_flags&RTN_RTINFO|RTN_ROOT))
+		fib_repair_tree(fn);
 	dst_free(&rt->u.dst);
 	return err;
 #endif
@@ -830,9 +603,6 @@ static struct fib6_node * fib6_lookup_1(struct fib6_node *root,
 {
 	struct fib6_node *fn;
 	int dir;
-
-	if (unlikely(args->offset == 0))
-		return NULL;
 
 	/*
 	 *	Descend on a tree
@@ -855,25 +625,32 @@ static struct fib6_node * fib6_lookup_1(struct fib6_node *root,
 		break;
 	}
 
-	while(fn) {
-		if (FIB6_SUBTREE(fn) || fn->fn_flags & RTN_RTINFO) {
+	while ((fn->fn_flags & RTN_ROOT) == 0) {
+#ifdef CONFIG_IPV6_SUBTREES
+		if (fn->subtree) {
+			struct fib6_node *st;
+			struct lookup_args *narg;
+
+			narg = args + 1;
+
+			if (narg->addr) {
+				st = fib6_lookup_1(fn->subtree, narg);
+
+				if (st && !(st->fn_flags & RTN_ROOT))
+					return st;
+			}
+		}
+#endif
+
+		if (fn->fn_flags & RTN_RTINFO) {
 			struct rt6key *key;
 
 			key = (struct rt6key *) ((u8 *) fn->leaf +
 						 args->offset);
 
-			if (ipv6_prefix_equal(&key->addr, args->addr, key->plen)) {
-#ifdef CONFIG_IPV6_SUBTREES
-				if (fn->subtree)
-					fn = fib6_lookup_1(fn->subtree, args + 1);
-#endif
-				if (!fn || fn->fn_flags & RTN_RTINFO)
-					return fn;
-			}
+			if (addr_match(&key->addr, args->addr, key->plen))
+				return fn;
 		}
-
-		if (fn->fn_flags & RTN_ROOT)
-			break;
 
 		fn = fn->parent;
 	}
@@ -884,33 +661,28 @@ static struct fib6_node * fib6_lookup_1(struct fib6_node *root,
 struct fib6_node * fib6_lookup(struct fib6_node *root, struct in6_addr *daddr,
 			       struct in6_addr *saddr)
 {
+	struct lookup_args args[2];
+	struct rt6_info *rt = NULL;
 	struct fib6_node *fn;
-	struct lookup_args args[] = {
-		{
-			.offset = offsetof(struct rt6_info, rt6i_dst),
-			.addr = daddr,
-		},
+
+	args[0].offset = (u8*) &rt->rt6i_dst - (u8*) rt;
+	args[0].addr = daddr;
+
 #ifdef CONFIG_IPV6_SUBTREES
-		{
-			.offset = offsetof(struct rt6_info, rt6i_src),
-			.addr = saddr,
-		},
+	args[1].offset = (u8*) &rt->rt6i_src - (u8*) rt;
+	args[1].addr = saddr;
 #endif
-		{
-			.offset = 0,	/* sentinel */
-		}
-	};
 
-	fn = fib6_lookup_1(root, daddr ? args : args + 1);
+	fn = fib6_lookup_1(root, args);
 
-	if (fn == NULL || fn->fn_flags & RTN_TL_ROOT)
+	if (fn == NULL)
 		fn = root;
 
 	return fn;
 }
 
 /*
- *	Get node with specified destination prefix (and source prefix,
+ *	Get node with sepciafied destination prefix (and source prefix,
  *	if subtrees are used)
  */
 
@@ -928,7 +700,7 @@ static struct fib6_node * fib6_locate_1(struct fib6_node *root,
 		 *	Prefix match
 		 */
 		if (plen < fn->fn_bit ||
-		    !ipv6_prefix_equal(&key->addr, addr, fn->fn_bit))
+		    !addr_match(&key->addr, addr, fn->fn_bit))
 			return NULL;
 
 		if (plen == fn->fn_bit)
@@ -949,17 +721,20 @@ struct fib6_node * fib6_locate(struct fib6_node *root,
 			       struct in6_addr *daddr, int dst_len,
 			       struct in6_addr *saddr, int src_len)
 {
+	struct rt6_info *rt = NULL;
 	struct fib6_node *fn;
 
 	fn = fib6_locate_1(root, daddr, dst_len,
-			   offsetof(struct rt6_info, rt6i_dst));
+			   (u8*) &rt->rt6i_dst - (u8*) rt);
 
 #ifdef CONFIG_IPV6_SUBTREES
 	if (src_len) {
 		BUG_TRAP(saddr!=NULL);
-		if (fn && fn->subtree)
-			fn = fib6_locate_1(fn->subtree, saddr, src_len,
-					   offsetof(struct rt6_info, rt6i_src));
+		if (fn == NULL)
+			fn = fn->subtree;
+		if (fn)
+			fn = fib6_locate_1(fn, saddr, src_len,
+					   (u8*) &rt->rt6i_src - (u8*) rt);
 	}
 #endif
 
@@ -987,7 +762,7 @@ static struct rt6_info * fib6_find_prefix(struct fib6_node *fn)
 		if(fn->right)
 			return fn->right->leaf;
 
-		fn = FIB6_SUBTREE(fn);
+		fn = SUBTREE(fn);
 	}
 	return NULL;
 }
@@ -1018,7 +793,7 @@ static struct fib6_node * fib6_repair_tree(struct fib6_node *fn)
 		if (fn->right) child = fn->right, children |= 1;
 		if (fn->left) child = fn->left, children |= 2;
 
-		if (children == 3 || FIB6_SUBTREE(fn)
+		if (children == 3 || SUBTREE(fn) 
 #ifdef CONFIG_IPV6_SUBTREES
 		    /* Subtree root (i.e. fn) may have one child */
 		    || (children && fn->fn_flags&RTN_ROOT)
@@ -1037,9 +812,9 @@ static struct fib6_node * fib6_repair_tree(struct fib6_node *fn)
 
 		pn = fn->parent;
 #ifdef CONFIG_IPV6_SUBTREES
-		if (FIB6_SUBTREE(pn) == fn) {
+		if (SUBTREE(pn) == fn) {
 			BUG_TRAP(fn->fn_flags&RTN_ROOT);
-			FIB6_SUBTREE(pn) = NULL;
+			SUBTREE(pn) = NULL;
 			nstate = FWS_L;
 		} else {
 			BUG_TRAP(!(fn->fn_flags&RTN_ROOT));
@@ -1087,7 +862,7 @@ static struct fib6_node * fib6_repair_tree(struct fib6_node *fn)
 		read_unlock(&fib6_walker_lock);
 
 		node_free(fn);
-		if (pn->fn_flags&RTN_RTINFO || FIB6_SUBTREE(pn))
+		if (pn->fn_flags&RTN_RTINFO || SUBTREE(pn))
 			return pn;
 
 		rt6_release(pn->leaf);
@@ -1096,8 +871,7 @@ static struct fib6_node * fib6_repair_tree(struct fib6_node *fn)
 	}
 }
 
-static void fib6_del_route(struct fib6_node *fn, struct rt6_info **rtp,
-			   struct nl_info *info)
+static void fib6_del_route(struct fib6_node *fn, struct rt6_info **rtp)
 {
 	struct fib6_walker_t *w;
 	struct rt6_info *rt = *rtp;
@@ -1108,7 +882,6 @@ static void fib6_del_route(struct fib6_node *fn, struct rt6_info **rtp,
 	*rtp = rt->u.next;
 	rt->rt6i_node = NULL;
 	rt6_stats.fib_rt_entries--;
-	rt6_stats.fib_discarded_routes++;
 
 	/* Adjust walkers */
 	read_lock(&fib6_walker_lock);
@@ -1123,9 +896,6 @@ static void fib6_del_route(struct fib6_node *fn, struct rt6_info **rtp,
 	read_unlock(&fib6_walker_lock);
 
 	rt->u.next = NULL;
-
-	if (fn->leaf == NULL && fn->fn_flags&RTN_TL_ROOT)
-		fn->leaf = &ip6_null_entry;
 
 	/* If it was last route, expunge its radix tree node */
 	if (fn->leaf == NULL) {
@@ -1149,22 +919,22 @@ static void fib6_del_route(struct fib6_node *fn, struct rt6_info **rtp,
 			}
 			fn = fn->parent;
 		}
-		/* No more references are possible at this point. */
+		/* No more references are possiible at this point. */
 		if (atomic_read(&rt->rt6i_ref) != 1) BUG();
 	}
 
-	inet6_rt_notify(RTM_DELROUTE, rt, info);
+	inet6_rt_notify(RTM_DELROUTE, rt);
 	rt6_release(rt);
 }
 
-int fib6_del(struct rt6_info *rt, struct nl_info *info)
+int fib6_del(struct rt6_info *rt)
 {
 	struct fib6_node *fn = rt->rt6i_node;
 	struct rt6_info **rtp;
 
 #if RT6_DEBUG >= 2
 	if (rt->u.dst.obsolete>0) {
-		BUG_TRAP(fn==NULL);
+		BUG_TRAP(fn==NULL || rt->u.dst.obsolete<=0);
 		return -ENOENT;
 	}
 #endif
@@ -1173,18 +943,8 @@ int fib6_del(struct rt6_info *rt, struct nl_info *info)
 
 	BUG_TRAP(fn->fn_flags&RTN_RTINFO);
 
-	if (!(rt->rt6i_flags&RTF_CACHE)) {
-		struct fib6_node *pn = fn;
-#ifdef CONFIG_IPV6_SUBTREES
-		/* clones of this route might be in another subtree */
-		if (rt->rt6i_src.plen) {
-			while (!(pn->fn_flags&RTN_ROOT))
-				pn = pn->parent;
-			pn = pn->parent;
-		}
-#endif
-		fib6_prune_clones(pn, rt);
-	}
+	if (!(rt->rt6i_flags&RTF_CACHE))
+		fib6_prune_clones(fn, rt);
 
 	/*
 	 *	Walk the leaf entries looking for ourself
@@ -1192,7 +952,7 @@ int fib6_del(struct rt6_info *rt, struct nl_info *info)
 
 	for (rtp = &fn->leaf; *rtp; rtp = &(*rtp)->u.next) {
 		if (*rtp == rt) {
-			fib6_del_route(fn, rtp, info);
+			fib6_del_route(fn, rtp);
 			return 0;
 		}
 	}
@@ -1200,7 +960,7 @@ int fib6_del(struct rt6_info *rt, struct nl_info *info)
 }
 
 /*
- *	Tree traversal function.
+ *	Tree transversal function.
  *
  *	Certainly, it is not interrupt safe.
  *	However, it is internally reenterable wrt itself and fib6_add/fib6_del.
@@ -1223,7 +983,7 @@ int fib6_del(struct rt6_info *rt, struct nl_info *info)
  *	<0  -> walk is terminated by an error.
  */
 
-static int fib6_walk_continue(struct fib6_walker_t *w)
+int fib6_walk_continue(struct fib6_walker_t *w)
 {
 	struct fib6_node *fn, *pn;
 
@@ -1240,8 +1000,8 @@ static int fib6_walk_continue(struct fib6_walker_t *w)
 		switch (w->state) {
 #ifdef CONFIG_IPV6_SUBTREES
 		case FWS_S:
-			if (FIB6_SUBTREE(fn)) {
-				w->node = FIB6_SUBTREE(fn);
+			if (SUBTREE(fn)) {
+				w->node = SUBTREE(fn);
 				continue;
 			}
 			w->state = FWS_L;
@@ -1275,7 +1035,7 @@ static int fib6_walk_continue(struct fib6_walker_t *w)
 			pn = fn->parent;
 			w->node = pn;
 #ifdef CONFIG_IPV6_SUBTREES
-			if (FIB6_SUBTREE(pn) == fn) {
+			if (SUBTREE(pn) == fn) {
 				BUG_TRAP(fn->fn_flags&RTN_ROOT);
 				w->state = FWS_L;
 				continue;
@@ -1297,7 +1057,7 @@ static int fib6_walk_continue(struct fib6_walker_t *w)
 	}
 }
 
-static int fib6_walk(struct fib6_walker_t *w)
+int fib6_walk(struct fib6_walker_t *w)
 {
 	int res;
 
@@ -1321,7 +1081,7 @@ static int fib6_clean_node(struct fib6_walker_t *w)
 		res = c->func(rt, c->arg);
 		if (res < 0) {
 			w->leaf = rt;
-			res = fib6_del(rt, NULL);
+			res = fib6_del(rt);
 			if (res) {
 #if RT6_DEBUG >= 2
 				printk(KERN_DEBUG "fib6_clean_node: del failed: rt=%p@%p err=%d\n", rt, rt->rt6i_node, res);
@@ -1347,9 +1107,9 @@ static int fib6_clean_node(struct fib6_walker_t *w)
  *	ignoring pure split nodes) will be scanned.
  */
 
-static void fib6_clean_tree(struct fib6_node *root,
-			    int (*func)(struct rt6_info *, void *arg),
-			    int prune, void *arg)
+void fib6_clean_tree(struct fib6_node *root,
+		     int (*func)(struct rt6_info *, void *arg),
+		     int prune, void *arg)
 {
 	struct fib6_cleaner_t c;
 
@@ -1360,25 +1120,6 @@ static void fib6_clean_tree(struct fib6_node *root,
 	c.arg = arg;
 
 	fib6_walk(&c.w);
-}
-
-void fib6_clean_all(int (*func)(struct rt6_info *, void *arg),
-		    int prune, void *arg)
-{
-	struct fib6_table *table;
-	struct hlist_node *node;
-	unsigned int h;
-
-	rcu_read_lock();
-	for (h = 0; h < FIB_TABLE_HASHSZ; h++) {
-		hlist_for_each_entry_rcu(table, node, &fib_table_hash[h],
-					 tb6_hlist) {
-			write_lock_bh(&table->tb6_lock);
-			fib6_clean_tree(&table->tb6_root, func, prune, arg);
-			write_unlock_bh(&table->tb6_lock);
-		}
-	}
-	rcu_read_unlock();
 }
 
 static int fib6_prune_clone(struct rt6_info *rt, void *arg)
@@ -1410,29 +1151,27 @@ static int fib6_age(struct rt6_info *rt, void *arg)
 {
 	unsigned long now = jiffies;
 
-	/*
-	 *	check addrconf expiration here.
-	 *	Routes are expired even if they are in use.
-	 *
-	 *	Also age clones. Note, that clones are aged out
-	 *	only if they are not in use now.
+	/* Age clones. Note, that clones are aged out
+	   only if they are not in use now.
 	 */
 
-	if (rt->rt6i_flags&RTF_EXPIRES && rt->rt6i_expires) {
-		if (time_after(now, rt->rt6i_expires)) {
-			RT6_TRACE("expiring %p\n", rt);
+	if (rt->rt6i_flags & RTF_CACHE) {
+		if (atomic_read(&rt->u.dst.__refcnt) == 0 &&
+		    (long)(now - rt->u.dst.lastuse) >= gc_args.timeout) {
+			RT6_TRACE("aging clone %p\n", rt);
 			return -1;
 		}
 		gc_args.more++;
-	} else if (rt->rt6i_flags & RTF_CACHE) {
-		if (atomic_read(&rt->u.dst.__refcnt) == 0 &&
-		    time_after_eq(now, rt->u.dst.lastuse + gc_args.timeout)) {
-			RT6_TRACE("aging clone %p\n", rt);
-			return -1;
-		} else if ((rt->rt6i_flags & RTF_GATEWAY) &&
-			   (!(rt->rt6i_nexthop->flags & NTF_ROUTER))) {
-			RT6_TRACE("purging route %p via non-router but gateway\n",
-				  rt);
+	}
+
+	/*
+	 *	check addrconf expiration here.
+	 *	They are expired even if they are in use.
+	 */
+
+	if (rt->rt6i_flags&RTF_EXPIRES && rt->rt6i_expires) {
+		if ((long)(now - rt->rt6i_expires) > 0) {
+			RT6_TRACE("expiring %p\n", rt);
 			return -1;
 		}
 		gc_args.more++;
@@ -1441,13 +1180,13 @@ static int fib6_age(struct rt6_info *rt, void *arg)
 	return 0;
 }
 
-static DEFINE_SPINLOCK(fib6_gc_lock);
+static spinlock_t fib6_gc_lock = SPIN_LOCK_UNLOCKED;
 
 void fib6_run_gc(unsigned long dummy)
 {
 	if (dummy != ~0UL) {
 		spin_lock_bh(&fib6_gc_lock);
-		gc_args.timeout = dummy ? (int)dummy : ip6_rt_gc_interval;
+		gc_args.timeout = (int)dummy;
 	} else {
 		local_bh_disable();
 		if (!spin_trylock(&fib6_gc_lock)) {
@@ -1459,8 +1198,10 @@ void fib6_run_gc(unsigned long dummy)
 	}
 	gc_args.more = 0;
 
-	ndisc_dst_gc(&gc_args.more);
-	fib6_clean_all(fib6_age, 0, NULL);
+
+	write_lock_bh(&rt6_lock);
+	fib6_clean_tree(&ip6_routing_table, fib6_age, 0, NULL);
+	write_unlock_bh(&rt6_lock);
 
 	if (gc_args.more)
 		mod_timer(&ip6_fib_timer, jiffies + ip6_rt_gc_interval);
@@ -1473,16 +1214,18 @@ void fib6_run_gc(unsigned long dummy)
 
 void __init fib6_init(void)
 {
-	fib6_node_kmem = kmem_cache_create("fib6_nodes",
-					   sizeof(struct fib6_node),
-					   0, SLAB_HWCACHE_ALIGN|SLAB_PANIC,
-					   NULL, NULL);
-
-	fib6_tables_init();
+	if (!fib6_node_kmem)
+		fib6_node_kmem = kmem_cache_create("fib6_nodes",
+						   sizeof(struct fib6_node),
+						   0, SLAB_HWCACHE_ALIGN,
+						   NULL, NULL);
 }
 
+#ifdef MODULE
 void fib6_gc_cleanup(void)
 {
 	del_timer(&ip6_fib_timer);
-	kmem_cache_destroy(fib6_node_kmem);
 }
+#endif
+
+

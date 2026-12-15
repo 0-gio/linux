@@ -16,6 +16,7 @@
  *      console device I strongly recommend to use only one.
  */
 
+#include <linux/config.h>
 #include <linux/init.h>
 #include <asm/dec/machtype.h>
 
@@ -74,7 +75,7 @@ __initcall(rs_init);
 /* serial_console_init handles the special case of starting
  *   up the console on the serial port
  */
-static int __init decserial_console_init(void)
+void __init serial_console_init(void)
 {
 #if defined(CONFIG_ZS) && defined(CONFIG_DZ)
     if (IOASIC)
@@ -92,8 +93,6 @@ static int __init decserial_console_init(void)
 #endif
 
 #endif
-    return 0;
 }
-console_initcall(decserial_console_init);
 
 #endif

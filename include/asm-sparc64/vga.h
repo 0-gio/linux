@@ -11,23 +11,22 @@
 
 #define VT_BUF_HAVE_RW
 
-#undef scr_writew
-#undef scr_readw
-
 static inline void scr_writew(u16 val, u16 *addr)
 {
-	BUG_ON((long) addr >= 0);
-
-	*addr = val;
+	if ((long) addr < 0)
+		*addr = val;
+	else
+		writew(val, (unsigned long) addr);
 }
 
 static inline u16 scr_readw(const u16 *addr)
 {
-	BUG_ON((long) addr >= 0);
-
-	return *addr;
+	if ((long) addr < 0)
+		return *addr;
+	else
+		return readw((unsigned long) addr);
 }
 
-#define VGA_MAP_MEM(x,s) (x)
+#define VGA_MAP_MEM(x) (x)
 
 #endif

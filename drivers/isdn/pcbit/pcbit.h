@@ -12,8 +12,6 @@
 #ifndef PCBIT_H
 #define PCBIT_H
 
-#include <linux/workqueue.h>
-
 #define MAX_PCBIT_CARDS 4
 
 
@@ -45,13 +43,13 @@ struct msn_entry {
 struct pcbit_dev {
 	/* board */
 
-	volatile unsigned char __iomem *sh_mem;		/* RDP address	*/
+	volatile unsigned char* sh_mem;		/* RDP address	*/
 	unsigned long ph_mem;
 	unsigned int irq;
 	unsigned int id;
 	unsigned int interrupt;			/* set during interrupt 
 						   processing */
-	spinlock_t lock;
+	
 	/* isdn4linux */
 
 	struct msn_entry * msn_list;		/* ISDN address list */
@@ -74,13 +72,13 @@ struct pcbit_dev {
 
 	struct timer_list error_recover_timer;
 
-	struct work_struct qdelivery;
+	struct tq_struct qdelivery;
 
 	u_char w_busy;
 	u_char r_busy;
 
-	volatile unsigned char __iomem *readptr;
-	volatile unsigned char __iomem *writeptr;
+	volatile unsigned char *readptr;
+	volatile unsigned char *writeptr;
 
 	ushort loadptr;
 

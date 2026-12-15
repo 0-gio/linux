@@ -32,7 +32,7 @@
 
 #ifdef CONFIG_HISAX_DEBUG
 static int debug = 1;
-module_param(debug, int, 0);
+MODULE_PARM(debug, "i");
 
 static char *ISACVer[] = {
   "2086/2186 V1.1", 
@@ -44,7 +44,6 @@ static char *ISACVer[] = {
 
 MODULE_AUTHOR("Kai Germaschewski <kai.germaschewski@gmx.de>/Karsten Keil <kkeil@suse.de>");
 MODULE_DESCRIPTION("ISAC/ISAC-SX driver");
-MODULE_LICENSE("GPL");
 
 #define DBG_WARN      0x0001
 #define DBG_IRQ       0x0002
@@ -476,10 +475,12 @@ static void isac_fill_fifo(struct isac *isac)
 	unsigned char cmd;
 	u_char *ptr;
 
-	BUG_ON(!isac->tx_skb);
+	if (!isac->tx_skb)
+		BUG();
 
 	count = isac->tx_skb->len;
-	BUG_ON(count <= 0);
+	if (count <= 0)
+		BUG();
 
 	DBG(DBG_IRQ, "count %d", count);
 
@@ -857,7 +858,8 @@ void isac_d_l2l1(struct hisax_if *hisax_d_if, int pr, void *arg)
 			dev_kfree_skb(skb);
 			break;
 		}
-		BUG_ON(isac->tx_skb);
+		if (isac->tx_skb)
+			BUG();
 
 		isac->tx_skb = skb;
 		isac_fill_fifo(isac);

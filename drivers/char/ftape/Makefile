@@ -15,14 +15,30 @@
 # along with this program; see the file COPYING.  If not, write to
 # the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
 #
-# $Source: /homes/cvs/ftape-stacked/ftape/Makefile,v $
-# $Revision: 1.4 $
-# $Date: 1997/10/05 19:17:56 $
+# $Source: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/char/ftape/Makefile,v $
+# $Revision: 1.1.1.1 $
+# $Date: 2003/06/23 22:18:26 $
 #
 #      Makefile for the QIC-40/80/3010/3020 floppy-tape driver for
 #      Linux.
 #
 
-obj-$(CONFIG_FTAPE)		+= lowlevel/
-obj-$(CONFIG_ZFTAPE)		+= zftape/
-obj-$(CONFIG_ZFT_COMPRESSOR)	+= compressor/
+O_TARGET := ftape.o
+
+subdir-$(CONFIG_FTAPE) += lowlevel
+subdir-$(CONFIG_ZFTAPE) += zftape
+subdir-$(CONFIG_ZFT_COMPRESSOR) += compressor
+
+ifeq ($(CONFIG_FTAPE),y)
+  obj-y    += lowlevel/ftape.o
+endif
+
+ifeq ($(CONFIG_ZFTAPE),y)
+  obj-y   += zftape/zftape.o
+endif
+
+ifeq ($(CONFIG_ZFT_COMPRESSOR),y)
+  obj-y += compressor/zft-compressor.o
+endif
+
+include $(TOPDIR)/Rules.make

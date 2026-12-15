@@ -18,8 +18,6 @@
 
 #include <asm/ptrace.h>
 
-struct console;
-
 /* Same as pt_regs but has vbr in place of syscall_nr */
 struct kgdb_regs {
         unsigned long regs[16];
@@ -45,7 +43,8 @@ extern int kgdb_portnum;
 extern int kgdb_baud;
 extern char kgdb_parity;
 extern char kgdb_bits;
-extern int kgdb_console_setup(struct console *, char *);
+extern int kgdb_cflag;
+extern int kgdb_sci_setup(void);
 
 /* Init and interface stuff */
 extern int kgdb_init(void);
@@ -56,7 +55,7 @@ extern void (*kgdb_putchar)(int);
 struct kgdb_sermap {
 	char *name;
 	int namelen;
-	int (*setup_fn)(struct console *, char *);
+	int (*setup_fn)(void);
 	struct kgdb_sermap *next;
 };
 extern void kgdb_register_sermap(struct kgdb_sermap *map);
@@ -91,18 +90,6 @@ extern int     setjmp(jmp_buf __jmpb);
   }                                                           \
 } while (0)
 
-/* KGDB should be able to flush all kernel text space */
-#if defined(CONFIG_CPU_SH4)
-#define kgdb_flush_icache_range(start, end) \
-{									\
-	extern void __flush_purge_region(void *, int);			\
-	__flush_purge_region((void*)(start), (int)(end) - (int)(start));\
-	flush_icache_range((start), (end));				\
-}
-#else
-#define kgdb_flush_icache_range(start, end)	do { } while (0)
-#endif
-
 /* Kernel assert macros */
 #ifdef CONFIG_KGDB_KERNEL_ASSERTS
 
@@ -127,20 +114,5 @@ extern int     setjmp(jmp_buf __jmpb);
 #else
 #define KGDB_ASSERT(condition, message)
 #endif
-
-/* Taken from sh-stub.c of GDB 4.18 */
-static const char hexchars[] = "0123456789abcdef";
-
-/* Get high hex bits */
-static inline char highhex(const int x)
-{
-	return hexchars[(x >> 4) & 0xf];
-}
-
-/* Get low hex bits */
-static inline char lowhex(const int x)
-{
-	return hexchars[x & 0xf];
-}
 
 #endif

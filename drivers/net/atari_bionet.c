@@ -86,10 +86,11 @@ static char version[] =
 
 #include <linux/errno.h>
 #include <linux/kernel.h>
-#include <linux/jiffies.h>
+#include <linux/sched.h>
 #include <linux/types.h>
 #include <linux/fcntl.h>
 #include <linux/interrupt.h>
+#include <linux/ptrace.h>
 #include <linux/ioport.h>
 #include <linux/in.h>
 #include <linux/slab.h>
@@ -97,7 +98,6 @@ static char version[] =
 #include <linux/delay.h>
 #include <linux/timer.h>
 #include <linux/init.h>
-#include <linux/bitops.h>
 
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
@@ -106,6 +106,7 @@ static char version[] =
 #include <asm/setup.h>
 #include <asm/pgtable.h>
 #include <asm/system.h>
+#include <asm/bitops.h>
 #include <asm/io.h>
 #include <asm/dma.h>
 #include <asm/atarihw.h>
@@ -113,6 +114,8 @@ static char version[] =
 #include <asm/atari_acsi.h>
 #include <asm/atari_stdma.h>
 
+
+extern struct net_device *init_etherdev(struct net_device *dev, int sizeof_private);
 
 /* use 0 for production, 1 for verification, >2 for debug
  */
@@ -123,7 +126,7 @@ static char version[] =
  * Global variable 'bionet_debug'. Can be set at load time by 'insmod'
  */
 unsigned int bionet_debug = NET_DEBUG;
-module_param(bionet_debug, int, 0);
+MODULE_PARM(bionet_debug, "i");
 MODULE_PARM_DESC(bionet_debug, "bionet debug level (0-2)");
 MODULE_LICENSE("GPL");
 
@@ -148,6 +151,8 @@ unsigned char *phys_nic_packet;
 
 /* Index to functions, as function prototypes.
  */
+extern int bionet_probe(struct net_device *dev);
+
 static int bionet_open(struct net_device *dev);
 static int bionet_send_packet(struct sk_buff *skb, struct net_device *dev);
 static void bionet_poll_rx(struct net_device *);
@@ -155,7 +160,7 @@ static int bionet_close(struct net_device *dev);
 static struct net_device_stats *net_get_stats(struct net_device *dev);
 static void bionet_tick(unsigned long);
 
-static DEFINE_TIMER(bionet_timer, bionet_tick, 0, 0);
+static struct timer_list bionet_timer = { function: bionet_tick };
 
 #define STRAM_ADDR(a)	(((a) & 0xff000000) == 0)
 
@@ -219,9 +224,9 @@ gsend:
 	return c;
 }
 
-static irqreturn_t
-bionet_intr(int irq, void *data) {
-	return IRQ_HANDLED;
+static void
+bionet_intr(int irq, void *data, struct pt_regs *fp) {
+	return;
 }
 
 
@@ -231,7 +236,8 @@ get_frame(unsigned long paddr, int odd) {
 	unsigned long flags;
 
 	DISABLE_IRQ();
-	local_irq_save(flags);
+	save_flags(flags);
+	cli();
 
 	dma_wd.dma_mode_status		= 0x9a;
 	dma_wd.dma_mode_status		= 0x19a;
@@ -242,7 +248,7 @@ get_frame(unsigned long paddr, int odd) {
 	dma_wd.dma_md			= (unsigned char)paddr;
 	paddr >>= 8;
 	dma_wd.dma_hi			= (unsigned char)paddr;
-	local_irq_restore(flags);
+	restore_flags(flags);
 
 	c = sendcmd(0,0x00,NODE_ADR | C_READ);	/* CMD: READ */
 	if( c < 128 ) goto rend;
@@ -279,7 +285,8 @@ hardware_send_packet(unsigned long paddr, int cnt) {
 	unsigned long flags;
 
 	DISABLE_IRQ();
-	local_irq_save(flags);
+	save_flags(flags);
+	cli();
 
 	dma_wd.dma_mode_status	= 0x19a;
 	dma_wd.dma_mode_status	= 0x9a;
@@ -291,7 +298,7 @@ hardware_send_packet(unsigned long paddr, int cnt) {
 	dma_wd.dma_hi		= (unsigned char)paddr;
 
 	dma_wd.fdc_acces_seccount	= 0x4;		/* sector count */
-	local_irq_restore(flags);
+	restore_flags(flags);
 
 	c = sendcmd(0,0x100,NODE_ADR | C_WRITE);	/* CMD: WRITE */
 	c = sendcmd(1,0x100,cnt&0xff);
@@ -319,26 +326,15 @@ end:
 
 /* Check for a network adaptor of this type, and return '0' if one exists.
  */
-struct net_device * __init bionet_probe(int unit)
-{
-	struct net_device *dev;
+int __init 
+bionet_probe(struct net_device *dev){
 	unsigned char station_addr[6];
 	static unsigned version_printed;
 	static int no_more_found;	/* avoid "Probing for..." printed 4 times */
 	int i;
-	int err;
 
 	if (!MACH_IS_ATARI || no_more_found)
-		return ERR_PTR(-ENODEV);
-
-	dev = alloc_etherdev(sizeof(struct net_local));
-	if (!dev)
-		return ERR_PTR(-ENOMEM);
-	if (unit >= 0) {
-		sprintf(dev->name, "eth%d", unit);
-		netdev_boot_setup_check(dev);
-	}
-	SET_MODULE_OWNER(dev);
+		return -ENODEV;
 
 	printk("Probing for BioNet 100 Adapter...\n");
 
@@ -356,9 +352,10 @@ struct net_device * __init bionet_probe(int unit)
 	||  station_addr[2] != 'O' ) {
 		no_more_found = 1;
 		printk( "No BioNet 100 found.\n" );
-		free_netdev(dev);
-		return ERR_PTR(-ENODEV);
+		return -ENODEV;
 	}
+
+	SET_MODULE_OWNER(dev);
 
 	if (bionet_debug > 0 && version_printed++ == 0)
 		printk(version);
@@ -377,6 +374,12 @@ struct net_device * __init bionet_probe(int unit)
 			nic_packet, phys_nic_packet );
 	}
 
+	if (dev->priv == NULL)
+		dev->priv = kmalloc(sizeof(struct net_local), GFP_KERNEL);
+	if (!dev->priv)
+		return -ENOMEM;
+	memset(dev->priv, 0, sizeof(struct net_local));
+
 	dev->open		= bionet_open;
 	dev->stop		= bionet_close;
 	dev->hard_start_xmit	= bionet_send_packet;
@@ -392,11 +395,8 @@ struct net_device * __init bionet_probe(int unit)
 #endif
 		dev->dev_addr[i]  = station_addr[i];
 	}
-	err = register_netdev(dev);
-	if (!err)
-		return dev;
-	free_netdev(dev);
-	return ERR_PTR(err);
+	ether_setup(dev);
+	return 0;
 }
 
 /* Open/initialize the board.  This is called (in the current kernel)
@@ -408,7 +408,7 @@ struct net_device * __init bionet_probe(int unit)
  */
 static int
 bionet_open(struct net_device *dev) {
-	struct net_local *lp = netdev_priv(dev);
+	struct net_local *lp = (struct net_local *)dev->priv;
 
 	if (bionet_debug > 0)
 		printk("bionet_open\n");
@@ -433,16 +433,17 @@ bionet_open(struct net_device *dev) {
 
 static int
 bionet_send_packet(struct sk_buff *skb, struct net_device *dev) {
-	struct net_local *lp = netdev_priv(dev);
+	struct net_local *lp = (struct net_local *)dev->priv;
 	unsigned long flags;
 
 	/* Block a timer-based transmit from overlapping.  This could better be
 	 * done with atomic_swap(1, dev->tbusy), but set_bit() works as well.
 	 */
-	local_irq_save(flags);
+	save_flags(flags);
+	cli();
 
 	if (stdma_islocked()) {
-		local_irq_restore(flags);
+		restore_flags(flags);
 		lp->stats.tx_errors++;
 	}
 	else {
@@ -451,7 +452,7 @@ bionet_send_packet(struct sk_buff *skb, struct net_device *dev) {
 		int stat;
 
 		stdma_lock(bionet_intr, NULL);
-		local_irq_restore(flags);
+		restore_flags(flags);
 		if( !STRAM_ADDR(buf+length-1) ) {
 			memcpy(nic_packet->buffer, skb->data, length);
 			buf = (unsigned long)&((struct nic_pkt_s *)phys_nic_packet)->buffer;
@@ -460,7 +461,7 @@ bionet_send_packet(struct sk_buff *skb, struct net_device *dev) {
 		if (bionet_debug >1) {
 			u_char *data = nic_packet->buffer, *p;
 			int i;
-
+			
 			printk( "%s: TX pkt type 0x%4x from ", dev->name,
 				  ((u_short *)data)[6]);
 
@@ -499,24 +500,25 @@ bionet_send_packet(struct sk_buff *skb, struct net_device *dev) {
  */
 static void
 bionet_poll_rx(struct net_device *dev) {
-	struct net_local *lp = netdev_priv(dev);
+	struct net_local *lp = (struct net_local *)dev->priv;
 	int boguscount = 10;
 	int pkt_len, status;
 	unsigned long flags;
 
-	local_irq_save(flags);
+	save_flags(flags);
+	cli();
 	/* ++roman: Take care at locking the ST-DMA... This must be done with ints
 	 * off, since otherwise an int could slip in between the question and the
 	 * locking itself, and then we'd go to sleep... And locking itself is
 	 * necessary to keep the floppy_change timer from working with ST-DMA
 	 * registers. */
 	if (stdma_islocked()) {
-		local_irq_restore(flags);
+		restore_flags(flags);
 		return;
 	}
 	stdma_lock(bionet_intr, NULL);
 	DISABLE_IRQ();
-	local_irq_restore(flags);
+	restore_flags(flags);
 
 	if( lp->poll_time < MAX_POLL_TIME ) lp->poll_time++;
 
@@ -551,7 +553,7 @@ bionet_poll_rx(struct net_device *dev) {
 			/* 'skb->data' points to the start of sk_buff data area.
 			 */
 			memcpy(skb->data, nic_packet->buffer, pkt_len);
-			skb->protocol = eth_type_trans( skb, dev );
+			skb->protocol = eth_type_trans( skb, dev ); 
 			netif_rx(skb);
 			dev->last_rx = jiffies;
 			lp->stats.rx_packets++;
@@ -565,17 +567,17 @@ bionet_poll_rx(struct net_device *dev) {
  			if (bionet_debug >1) {
  				u_char *data = nic_packet->buffer, *p;
  				int i;
-
+ 				
  				printk( "%s: RX pkt type 0x%4x from ", dev->name,
  					  ((u_short *)data)[6]);
-
-
+ 					 
+ 				
  				for( p = &data[6], i = 0; i < 6; i++ )
  					printk("%02x%s", *p++,i != 5 ? ":" : "" );
  				printk(" to ");
  				for( p = data, i = 0; i < 6; i++ )
  					printk("%02x%s", *p++,i != 5 ? ":" : "" "\n" );
-
+ 
  				printk( "%s: ", dev->name );
  				printk(" data %02x%02x %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x"
  				       " %02x%02x%02x%02x len %d\n",
@@ -601,7 +603,7 @@ bionet_poll_rx(struct net_device *dev) {
 static void
 bionet_tick(unsigned long data) {
 	struct net_device	 *dev = (struct net_device *)data;
-	struct net_local *lp = netdev_priv(dev);
+	struct net_local *lp = (struct net_local *)dev->priv;
 
 	if( bionet_debug > 0 && (lp->open_time++ & 7) == 8 )
 		printk("bionet_tick: %ld\n", lp->open_time);
@@ -616,7 +618,7 @@ bionet_tick(unsigned long data) {
  */
 static int
 bionet_close(struct net_device *dev) {
-	struct net_local *lp = netdev_priv(dev);
+	struct net_local *lp = (struct net_local *)dev->priv;
 
 	if (bionet_debug > 0)
 		printk("bionet_close, open_time=%ld\n", lp->open_time);
@@ -636,29 +638,34 @@ bionet_close(struct net_device *dev) {
 /* Get the current statistics.
    This may be called with the card open or closed.
  */
-static struct net_device_stats *net_get_stats(struct net_device *dev)
+static struct net_device_stats *net_get_stats(struct net_device *dev) 
 {
-	struct net_local *lp = netdev_priv(dev);
+	struct net_local *lp = (struct net_local *)dev->priv;
 	return &lp->stats;
 }
 
 
 #ifdef MODULE
 
-static struct net_device *bio_dev;
+static struct net_device bio_dev;
 
-int init_module(void)
-{
-	bio_dev = bionet_probe(-1);
-	if (IS_ERR(bio_dev))
-		return PTR_ERR(bio_dev);
+int
+init_module(void) {
+	int err;
+
+	bio_dev.init = bionet_probe;
+	if ((err = register_netdev(&bio_dev))) {
+		if (err == -EEXIST)  {
+			printk("BIONET: devices already present. Module not loaded.\n");
+		}
+		return err;
+	}
 	return 0;
 }
 
-void cleanup_module(void)
-{
-	unregister_netdev(bio_dev);
-	free_netdev(bio_dev);
+void
+cleanup_module(void) {
+	unregister_netdev(&bio_dev);
 }
 
 #endif /* MODULE */

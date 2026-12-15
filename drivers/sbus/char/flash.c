@@ -1,9 +1,10 @@
-/* $Id: flash.c,v 1.25 2001/12/21 04:56:16 davem Exp $
+/* $Id: flash.c,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $
  * flash.c: Allow mmap access to the OBP Flash, for OBP updates.
  *
  * Copyright (C) 1997  Eddie C. Dost  (ecd@skynet.be)
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/errno.h>
@@ -21,9 +22,8 @@
 #include <asm/io.h>
 #include <asm/sbus.h>
 #include <asm/ebus.h>
-#include <asm/upa.h>
 
-static DEFINE_SPINLOCK(flash_lock);
+static spinlock_t flash_lock = SPIN_LOCK_UNLOCKED;
 static struct {
 	unsigned long read_base;	/* Physical read address */
 	unsigned long write_base;	/* Physical write address */
@@ -65,14 +65,16 @@ flash_mmap(struct file *file, struct vm_area_struct *vma)
 
 	if ((vma->vm_pgoff << PAGE_SHIFT) > size)
 		return -ENXIO;
-	addr = vma->vm_pgoff + (addr >> PAGE_SHIFT);
+	addr += (vma->vm_pgoff << PAGE_SHIFT);
 
 	if (vma->vm_end - (vma->vm_start + (vma->vm_pgoff << PAGE_SHIFT)) > size)
 		size = vma->vm_end - (vma->vm_start + (vma->vm_pgoff << PAGE_SHIFT));
 
-	vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
+	pgprot_val(vma->vm_page_prot) &= ~(_PAGE_CACHE);
+	pgprot_val(vma->vm_page_prot) |= _PAGE_E;
+	vma->vm_flags |= (VM_SHM | VM_LOCKED);
 
-	if (io_remap_pfn_range(vma, vma->vm_start, addr, size, vma->vm_page_prot))
+	if (remap_page_range(vma->vm_start, addr, size, vma->vm_page_prot))
 		return -EAGAIN;
 		
 	return 0;
@@ -81,7 +83,6 @@ flash_mmap(struct file *file, struct vm_area_struct *vma)
 static long long
 flash_llseek(struct file *file, long long offset, int origin)
 {
-	lock_kernel();
 	switch (origin) {
 		case 0:
 			file->f_pos = offset;
@@ -95,15 +96,13 @@ flash_llseek(struct file *file, long long offset, int origin)
 			file->f_pos = flash.read_size;
 			break;
 		default:
-			unlock_kernel();
 			return -EINVAL;
 	}
-	unlock_kernel();
 	return file->f_pos;
 }
 
 static ssize_t
-flash_read(struct file * file, char __user * buf,
+flash_read(struct file * file, char * buf,
 	   size_t count, loff_t *ppos)
 {
 	unsigned long p = file->f_pos;
@@ -113,7 +112,7 @@ flash_read(struct file * file, char __user * buf,
 		count = flash.read_size - p;
 
 	for (i = 0; i < count; i++) {
-		u8 data = upa_readb(flash.read_base + p + i);
+		u8 data = readb(flash.read_base + p + i);
 		if (put_user(data, buf))
 			return -EFAULT;
 		buf++;
@@ -146,27 +145,26 @@ static struct file_operations flash_fops = {
 	/* no write to the Flash, use mmap
 	 * and play flash dependent tricks.
 	 */
-	.owner =	THIS_MODULE,
-	.llseek =	flash_llseek,
-	.read =		flash_read,
-	.mmap =		flash_mmap,
-	.open =		flash_open,
-	.release =	flash_release,
+	owner:		THIS_MODULE,
+	llseek:		flash_llseek,
+	read:		flash_read,
+	mmap:		flash_mmap,
+	open:		flash_open,
+	release:	flash_release,
 };
 
 static struct miscdevice flash_dev = { FLASH_MINOR, "flash", &flash_fops };
 
+EXPORT_NO_SYMBOLS;
+
 static int __init flash_init(void)
 {
 	struct sbus_bus *sbus;
-	struct sbus_dev *sdev = NULL;
-#ifdef CONFIG_PCI
+	struct sbus_dev *sdev = 0;
 	struct linux_ebus *ebus;
-	struct linux_ebus_device *edev = NULL;
+	struct linux_ebus_device *edev = 0;
 	struct linux_prom_registers regs[2];
-	int len, nregs;
-#endif
-	int err;
+	int len, err, nregs;
 
 	for_all_sbusdev(sdev, sbus) {
 		if (!strcmp(sdev->prom_name, "flashprom")) {
@@ -190,11 +188,9 @@ static int __init flash_init(void)
 	}
 	if (!sdev) {
 #ifdef CONFIG_PCI
-		struct linux_prom_registers *ebus_regs;
-
 		for_each_ebus(ebus) {
 			for_each_ebusdev(edev, ebus) {
-				if (!strcmp(edev->prom_node->name, "flashprom"))
+				if (!strcmp(edev->prom_name, "flashprom"))
 					goto ebus_done;
 			}
 		}
@@ -202,23 +198,23 @@ static int __init flash_init(void)
 		if (!edev)
 			return -ENODEV;
 
-		ebus_regs = of_get_property(edev->prom_node, "reg", &len);
-		if (!ebus_regs || (len % sizeof(regs[0])) != 0) {
+		len = prom_getproperty(edev->prom_node, "reg", (void *)regs, sizeof(regs));
+		if ((len % sizeof(regs[0])) != 0) {
 			printk("flash: Strange reg property size %d\n", len);
 			return -ENODEV;
 		}
 
-		nregs = len / sizeof(ebus_regs[0]);
+		nregs = len / sizeof(regs[0]);
 
 		flash.read_base = edev->resource[0].start;
-		flash.read_size = ebus_regs[0].reg_size;
+		flash.read_size = regs[0].reg_size;
 
 		if (nregs == 1) {
 			flash.write_base = edev->resource[0].start;
-			flash.write_size = ebus_regs[0].reg_size;
+			flash.write_size = regs[0].reg_size;
 		} else if (nregs == 2) {
 			flash.write_base = edev->resource[1].start;
-			flash.write_size = ebus_regs[1].reg_size;
+			flash.write_size = regs[1].reg_size;
 		} else {
 			printk("flash: Strange number of regs %d\n", nregs);
 			return -ENODEV;

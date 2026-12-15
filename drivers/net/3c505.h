@@ -72,7 +72,7 @@
 /*****************************************************************
  *
  *  timeout value
- *	this is a rough value used for loops to stop them from
+ *	this is a rough value used for loops to stop them from 
  *	locking up the whole machine in the case of failure or
  *	error conditions
  *
@@ -279,7 +279,7 @@ typedef struct {
 		unsigned int length;
 		struct sk_buff *skb;
 	        void *target;
-		unsigned long start_time;
+		long int start_time;
 	} current_dma;
 
 	/* flags */

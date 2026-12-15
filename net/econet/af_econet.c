@@ -9,6 +9,7 @@
  *
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 
 #include <linux/types.h>
@@ -30,7 +31,6 @@
 #include <linux/if_arp.h>
 #include <linux/wireless.h>
 #include <linux/skbuff.h>
-#include <linux/udp.h>
 #include <net/sock.h>
 #include <net/inet_common.h>
 #include <linux/stat.h>
@@ -39,17 +39,13 @@
 #include <net/udp.h>
 #include <net/ip.h>
 #include <linux/spinlock.h>
-#include <linux/rcupdate.h>
-#include <linux/bitops.h>
-#include <linux/mutex.h>
 
 #include <asm/uaccess.h>
 #include <asm/system.h>
+#include <asm/bitops.h>
 
-static const struct proto_ops econet_ops;
-static struct hlist_head econet_sklist;
-static DEFINE_RWLOCK(econet_lock);
-static DEFINE_MUTEX(econet_mutex);
+static struct proto_ops econet_ops;
+static struct sock *econet_sklist;
 
 /* Since there are only 256 possible network numbers (or fewer, depends
    how you count) it makes sense to use a simple lookup table. */
@@ -58,7 +54,7 @@ static struct net_device *net2dev_map[256];
 #define EC_PORT_IP	0xd2
 
 #ifdef CONFIG_ECONET_AUNUDP
-static DEFINE_SPINLOCK(aun_queue_lock);
+static spinlock_t aun_queue_lock;
 static struct socket *udpsock;
 #define AUN_PORT	0x8000
 
@@ -96,36 +92,19 @@ struct ec_cb
 #endif
 };
 
-static void econet_remove_socket(struct hlist_head *list, struct sock *sk)
-{
-	write_lock_bh(&econet_lock);
-	sk_del_node_init(sk);
-	write_unlock_bh(&econet_lock);
-}
-
-static void econet_insert_socket(struct hlist_head *list, struct sock *sk)
-{
-	write_lock_bh(&econet_lock);
-	sk_add_node(sk, list);
-	write_unlock_bh(&econet_lock);
-}
-
 /*
  *	Pull a packet from our receive queue and hand it to the user.
  *	If necessary we block.
  */
 
-static int econet_recvmsg(struct kiocb *iocb, struct socket *sock,
-			  struct msghdr *msg, size_t len, int flags)
+static int econet_recvmsg(struct socket *sock, struct msghdr *msg, int len,
+			  int flags, struct scm_cookie *scm)
 {
 	struct sock *sk = sock->sk;
 	struct sk_buff *skb;
-	size_t copied;
-	int err;
+	int copied, err;
 
 	msg->msg_namelen = sizeof(struct sockaddr_ec);
-
-	mutex_lock(&econet_mutex);
 
 	/*
 	 *	Call the generic datagram receiver. This handles all sorts
@@ -163,7 +142,7 @@ static int econet_recvmsg(struct kiocb *iocb, struct socket *sock,
 	err = memcpy_toiovec(msg->msg_iov, skb->data, copied);
 	if (err)
 		goto out_free;
-	skb_get_timestamp(skb, &sk->sk_stamp);
+	sk->stamp=skb->stamp;
 
 	if (msg->msg_name)
 		memcpy(msg->msg_name, skb->cb, msg->msg_namelen);
@@ -177,7 +156,6 @@ static int econet_recvmsg(struct kiocb *iocb, struct socket *sock,
 out_free:
 	skb_free_datagram(sk, skb);
 out:
-	mutex_unlock(&econet_mutex);
 	return err;
 }
 
@@ -188,8 +166,7 @@ out:
 static int econet_bind(struct socket *sock, struct sockaddr *uaddr, int addr_len)
 {
 	struct sockaddr_ec *sec = (struct sockaddr_ec *)uaddr;
-	struct sock *sk;
-	struct econet_sock *eo;
+	struct sock *sk=sock->sk;
 	
 	/*
 	 *	Check legality
@@ -199,22 +176,14 @@ static int econet_bind(struct socket *sock, struct sockaddr *uaddr, int addr_len
 	    sec->sec_family != AF_ECONET)
 		return -EINVAL;
 	
-	mutex_lock(&econet_mutex);
-
-	sk = sock->sk;
-	eo = ec_sk(sk);
-
-	eo->cb	    = sec->cb;
-	eo->port    = sec->port;
-	eo->station = sec->addr.station;
-	eo->net	    = sec->addr.net;
-
-	mutex_unlock(&econet_mutex);
+	sk->protinfo.af_econet->cb = sec->cb;
+	sk->protinfo.af_econet->port = sec->port;
+	sk->protinfo.af_econet->station = sec->addr.station;
+	sk->protinfo.af_econet->net = sec->addr.net;
 
 	return 0;
 }
 
-#if defined(CONFIG_ECONET_AUNUDP) || defined(CONFIG_ECONET_NATIVE)
 /*
  *	Queue a transmit result for the user to be told about.
  */
@@ -241,7 +210,6 @@ static void tx_result(struct sock *sk, unsigned long cookie, int result)
 	if (sock_queue_rcv_skb(sk, skb) < 0)
 		kfree_skb(skb);
 }
-#endif
 
 #ifdef CONFIG_ECONET_NATIVE
 /*
@@ -261,8 +229,8 @@ static void ec_tx_done(struct sk_buff *skb, int result)
  *	and hence whether to use real Econet or the UDP emulation.
  */
 
-static int econet_sendmsg(struct kiocb *iocb, struct socket *sock,
-			  struct msghdr *msg, size_t len)
+static int econet_sendmsg(struct socket *sock, struct msghdr *msg, int len,
+			  struct scm_cookie *scm)
 {
 	struct sock *sk = sock->sk;
 	struct sockaddr_ec *saddr=(struct sockaddr_ec *)msg->msg_name;
@@ -270,9 +238,10 @@ static int econet_sendmsg(struct kiocb *iocb, struct socket *sock,
 	struct ec_addr addr;
 	int err;
 	unsigned char port, cb;
-#if defined(CONFIG_ECONET_AUNUDP) || defined(CONFIG_ECONET_NATIVE)
 	struct sk_buff *skb;
 	struct ec_cb *eb;
+#ifdef CONFIG_ECONET_NATIVE
+	unsigned short proto = 0;
 #endif
 #ifdef CONFIG_ECONET_AUNUDP
 	struct msghdr udpmsg;
@@ -288,27 +257,21 @@ static int econet_sendmsg(struct kiocb *iocb, struct socket *sock,
 	 *	Check the flags. 
 	 */
 
-	if (msg->msg_flags & ~(MSG_DONTWAIT|MSG_CMSG_COMPAT)) 
-		return -EINVAL;
+	if (msg->msg_flags&~MSG_DONTWAIT) 
+		return(-EINVAL);
 
 	/*
 	 *	Get and verify the address. 
 	 */
 	 
-	mutex_lock(&econet_mutex);
-
 	if (saddr == NULL) {
-		struct econet_sock *eo = ec_sk(sk);
-
-		addr.station = eo->station;
-		addr.net     = eo->net;
-		port	     = eo->port;
-		cb	     = eo->cb;
+		addr.station = sk->protinfo.af_econet->station;
+		addr.net = sk->protinfo.af_econet->net;
+		port = sk->protinfo.af_econet->port;
+		cb = sk->protinfo.af_econet->cb;
 	} else {
-		if (msg->msg_namelen < sizeof(struct sockaddr_ec)) {
-			mutex_unlock(&econet_mutex);
+		if (msg->msg_namelen < sizeof(struct sockaddr_ec)) 
 			return -EINVAL;
-		}
 		addr.station = saddr->addr.station;
 		addr.net = saddr->addr.net;
 		port = saddr->port;
@@ -319,38 +282,30 @@ static int econet_sendmsg(struct kiocb *iocb, struct socket *sock,
 	dev = net2dev_map[addr.net];
 
 	/* If not directly reachable, use some default */
-	if (dev == NULL) {
+	if (dev == NULL)
+	{
 		dev = net2dev_map[0];
 		/* No interfaces at all? */
-		if (dev == NULL) {
-			mutex_unlock(&econet_mutex);
+		if (dev == NULL)
 			return -ENETDOWN;
-		}
 	}
 
-	if (len + 15 > dev->mtu) {
-		mutex_unlock(&econet_mutex);
-		return -EMSGSIZE;
-	}
-
-	if (dev->type == ARPHRD_ECONET) {
+	if (dev->type == ARPHRD_ECONET)
+	{
 		/* Real hardware Econet.  We're not worthy etc. */
 #ifdef CONFIG_ECONET_NATIVE
-		unsigned short proto = 0;
-
-		dev_hold(dev);
+		atomic_inc(&dev->refcnt);
 		
-		skb = sock_alloc_send_skb(sk, len+LL_RESERVED_SPACE(dev), 
+		skb = sock_alloc_send_skb(sk, len+dev->hard_header_len+15, 
 					  msg->msg_flags & MSG_DONTWAIT, &err);
 		if (skb==NULL)
 			goto out_unlock;
 		
-		skb_reserve(skb, LL_RESERVED_SPACE(dev));
+		skb_reserve(skb, (dev->hard_header_len+15)&~15);
 		skb->nh.raw = skb->data;
 		
 		eb = (struct ec_cb *)&skb->cb;
 		
-		/* BUG: saddr may be NULL */
 		eb->cookie = saddr->cookie;
 		eb->sec = *saddr;
 		eb->sent = ec_tx_done;
@@ -377,7 +332,7 @@ static int econet_sendmsg(struct kiocb *iocb, struct socket *sock,
 		err = memcpy_fromiovec(skb_put(skb,len), msg->msg_iov, len);
 		skb->protocol = proto;
 		skb->dev = dev;
-		skb->priority = sk->sk_priority;
+		skb->priority = sk->priority;
 		if (err)
 			goto out_free;
 		
@@ -391,7 +346,6 @@ static int econet_sendmsg(struct kiocb *iocb, struct socket *sock,
 		
 		dev_queue_xmit(skb);
 		dev_put(dev);
-		mutex_unlock(&econet_mutex);
 		return(len);
 
 	out_free:
@@ -402,18 +356,14 @@ static int econet_sendmsg(struct kiocb *iocb, struct socket *sock,
 #else
 		err = -EPROTOTYPE;
 #endif
-		mutex_unlock(&econet_mutex);
-
 		return err;
 	}
 
 #ifdef CONFIG_ECONET_AUNUDP
 	/* AUN virtual Econet. */
 
-	if (udpsock == NULL) {
-		mutex_unlock(&econet_mutex);
+	if (udpsock == NULL)
 		return -ENETDOWN;		/* No socket - can't send */
-	}
 	
 	/* Make up a UDP datagram and hand it off to some higher intellect. */
 
@@ -425,17 +375,16 @@ static int econet_sendmsg(struct kiocb *iocb, struct socket *sock,
 	   y.x maps to IP a.b.c.x.  This should be replaced with something
 	   more flexible and more aware of subnet masks.  */
 	{
-		struct in_device *idev;
+		struct in_device *idev = in_dev_get(dev);
 		unsigned long network = 0;
-
-		rcu_read_lock();
-		idev = __in_dev_get_rcu(dev);
 		if (idev) {
+			read_lock(&idev->lock);
 			if (idev->ifa_list)
 				network = ntohl(idev->ifa_list->ifa_address) & 
 					0xffffff00;		/* !!! */
+			read_unlock(&idev->lock);
+			in_dev_put(idev);
 		}
-		rcu_read_unlock();
 		udpdest.sin_addr.s_addr = htonl(network | addr.station);
 	}
 
@@ -446,24 +395,14 @@ static int econet_sendmsg(struct kiocb *iocb, struct socket *sock,
 
 	/* tack our header on the front of the iovec */
 	size = sizeof(struct aunhdr);
-	/*
-	 * XXX: that is b0rken.  We can't mix userland and kernel pointers
-	 * in iovec, since on a lot of platforms copy_from_user() will
-	 * *not* work with the kernel and userland ones at the same time,
-	 * regardless of what we do with set_fs().  And we are talking about
-	 * econet-over-ethernet here, so "it's only ARM anyway" doesn't
-	 * apply.  Any suggestions on fixing that code?		-- AV
-	 */
 	iov[0].iov_base = (void *)&ah;
 	iov[0].iov_len = size;
 	for (i = 0; i < msg->msg_iovlen; i++) {
-		void __user *base = msg->msg_iov[i].iov_base;
+		void *base = msg->msg_iov[i].iov_base;
 		size_t len = msg->msg_iov[i].iov_len;
 		/* Check it now since we switch to KERNEL_DS later. */
-		if (!access_ok(VERIFY_READ, base, len)) {
-			mutex_unlock(&econet_mutex);
-			return -EFAULT;
-		}
+		if ((err = verify_area(VERIFY_READ, base, len)) < 0)
+			return err;
 		iov[i+1].iov_base = base;
 		iov[i+1].iov_len = len;
 		size += len;
@@ -471,11 +410,8 @@ static int econet_sendmsg(struct kiocb *iocb, struct socket *sock,
 
 	/* Get a skbuff (no data, just holds our cb information) */
 	if ((skb = sock_alloc_send_skb(sk, 0, 
-				       msg->msg_flags & MSG_DONTWAIT,
-				       &err)) == NULL) {
-		mutex_unlock(&econet_mutex);
+			     msg->msg_flags & MSG_DONTWAIT, &err)) == NULL)
 		return err;
-	}
 
 	eb = (struct ec_cb *)&skb->cb;
 
@@ -502,8 +438,6 @@ static int econet_sendmsg(struct kiocb *iocb, struct socket *sock,
 #else
 	err = -EPROTOTYPE;
 #endif
-	mutex_unlock(&econet_mutex);
-
 	return err;
 }
 
@@ -514,24 +448,16 @@ static int econet_sendmsg(struct kiocb *iocb, struct socket *sock,
 static int econet_getname(struct socket *sock, struct sockaddr *uaddr,
 			  int *uaddr_len, int peer)
 {
-	struct sock *sk;
-	struct econet_sock *eo;
+	struct sock *sk = sock->sk;
 	struct sockaddr_ec *sec = (struct sockaddr_ec *)uaddr;
 
 	if (peer)
 		return -EOPNOTSUPP;
 
-	mutex_lock(&econet_mutex);
-
-	sk = sock->sk;
-	eo = ec_sk(sk);
-
-	sec->sec_family	  = AF_ECONET;
-	sec->port	  = eo->port;
-	sec->addr.station = eo->station;
-	sec->addr.net	  = eo->net;
-
-	mutex_unlock(&econet_mutex);
+	sec->sec_family = AF_ECONET;
+	sec->port = sk->protinfo.af_econet->port;
+	sec->addr.station = sk->protinfo.af_econet->station;
+	sec->addr.net = sk->protinfo.af_econet->net;
 
 	*uaddr_len = sizeof(*sec);
 	return 0;
@@ -541,14 +467,14 @@ static void econet_destroy_timer(unsigned long data)
 {
 	struct sock *sk=(struct sock *)data;
 
-	if (!atomic_read(&sk->sk_wmem_alloc) &&
-	    !atomic_read(&sk->sk_rmem_alloc)) {
+	if (!atomic_read(&sk->wmem_alloc) && !atomic_read(&sk->rmem_alloc)) {
 		sk_free(sk);
+		MOD_DEC_USE_COUNT;
 		return;
 	}
 
-	sk->sk_timer.expires = jiffies + 10 * HZ;
-	add_timer(&sk->sk_timer);
+	sk->timer.expires=jiffies+10*HZ;
+	add_timer(&sk->timer);
 	printk(KERN_DEBUG "econet socket destroy delayed\n");
 }
 
@@ -558,52 +484,39 @@ static void econet_destroy_timer(unsigned long data)
 
 static int econet_release(struct socket *sock)
 {
-	struct sock *sk;
+	struct sock *sk = sock->sk;
 
-	mutex_lock(&econet_mutex);
-
-	sk = sock->sk;
 	if (!sk)
-		goto out_unlock;
+		return 0;
 
-	econet_remove_socket(&econet_sklist, sk);
+	sklist_remove_socket(&econet_sklist, sk);
 
 	/*
 	 *	Now the socket is dead. No more input will appear.
 	 */
 
-	sk->sk_state_change(sk);	/* It is useless. Just for sanity. */
+	sk->state_change(sk);	/* It is useless. Just for sanity. */
 
 	sock->sk = NULL;
-	sk->sk_socket = NULL;
-	sock_set_flag(sk, SOCK_DEAD);
+	sk->socket = NULL;
+	sk->dead = 1;
 
 	/* Purge queues */
 
-	skb_queue_purge(&sk->sk_receive_queue);
+	skb_queue_purge(&sk->receive_queue);
 
-	if (atomic_read(&sk->sk_rmem_alloc) ||
-	    atomic_read(&sk->sk_wmem_alloc)) {
-		sk->sk_timer.data     = (unsigned long)sk;
-		sk->sk_timer.expires  = jiffies + HZ;
-		sk->sk_timer.function = econet_destroy_timer;
-		add_timer(&sk->sk_timer);
-
-		goto out_unlock;
+	if (atomic_read(&sk->rmem_alloc) || atomic_read(&sk->wmem_alloc)) {
+		sk->timer.data=(unsigned long)sk;
+		sk->timer.expires=jiffies+HZ;
+		sk->timer.function=econet_destroy_timer;
+		add_timer(&sk->timer);
+		return 0;
 	}
 
 	sk_free(sk);
-
-out_unlock:
-	mutex_unlock(&econet_mutex);
+	MOD_DEC_USE_COUNT;
 	return 0;
 }
-
-static struct proto econet_proto = {
-	.name	  = "ECONET",
-	.owner	  = THIS_MODULE,
-	.obj_size = sizeof(struct econet_sock),
-};
 
 /*
  *	Create an Econet socket
@@ -612,7 +525,6 @@ static struct proto econet_proto = {
 static int econet_create(struct socket *sock, int protocol)
 {
 	struct sock *sk;
-	struct econet_sock *eo;
 	int err;
 
 	/* Econet only provides datagram services. */
@@ -620,24 +532,32 @@ static int econet_create(struct socket *sock, int protocol)
 		return -ESOCKTNOSUPPORT;
 
 	sock->state = SS_UNCONNECTED;
+	MOD_INC_USE_COUNT;
 
 	err = -ENOBUFS;
-	sk = sk_alloc(PF_ECONET, GFP_KERNEL, &econet_proto, 1);
+	sk = sk_alloc(PF_ECONET, GFP_KERNEL, 1);
 	if (sk == NULL)
 		goto out;
 
-	sk->sk_reuse = 1;
+	sk->reuse = 1;
 	sock->ops = &econet_ops;
-	sock_init_data(sock, sk);
+	sock_init_data(sock,sk);
 
-	eo = ec_sk(sk);
-	sock_reset_flag(sk, SOCK_ZAPPED);
-	sk->sk_family = PF_ECONET;
-	eo->num = protocol;
+	sk->protinfo.af_econet = kmalloc(sizeof(struct econet_opt), GFP_KERNEL);
+	if (sk->protinfo.af_econet == NULL)
+		goto out_free;
+	memset(sk->protinfo.af_econet, 0, sizeof(struct econet_opt));
+	sk->zapped=0;
+	sk->family = PF_ECONET;
+	sk->num = protocol;
 
-	econet_insert_socket(&econet_sklist, sk);
+	sklist_insert_socket(&econet_sklist, sk);
 	return(0);
+
+out_free:
+	sk_free(sk);
 out:
+	MOD_DEC_USE_COUNT;
 	return err;
 }
 
@@ -645,13 +565,12 @@ out:
  *	Handle Econet specific ioctls
  */
 
-static int ec_dev_ioctl(struct socket *sock, unsigned int cmd, void __user *arg)
+static int ec_dev_ioctl(struct socket *sock, unsigned int cmd, void *arg)
 {
 	struct ifreq ifr;
 	struct ec_device *edev;
 	struct net_device *dev;
 	struct sockaddr_ec *sec;
-	int err;
 
 	/*
 	 *	Fetch the caller's info block into kernel space
@@ -665,34 +584,38 @@ static int ec_dev_ioctl(struct socket *sock, unsigned int cmd, void __user *arg)
 
 	sec = (struct sockaddr_ec *)&ifr.ifr_addr;
 
-	mutex_lock(&econet_mutex);
-
-	err = 0;
-	switch (cmd) {
+	switch (cmd)
+	{
 	case SIOCSIFADDR:
 		edev = dev->ec_ptr;
-		if (edev == NULL) {
+		if (edev == NULL)
+		{
 			/* Magic up a new one. */
-			edev = kzalloc(sizeof(struct ec_device), GFP_KERNEL);
+			edev = kmalloc(sizeof(struct ec_device), GFP_KERNEL);
 			if (edev == NULL) {
-				err = -ENOMEM;
-				break;
+				printk("af_ec: memory squeeze.\n");
+				dev_put(dev);
+				return -ENOMEM;
 			}
+			memset(edev, 0, sizeof(struct ec_device));
 			dev->ec_ptr = edev;
-		} else
+		}
+		else
 			net2dev_map[edev->net] = NULL;
 		edev->station = sec->addr.station;
 		edev->net = sec->addr.net;
 		net2dev_map[sec->addr.net] = dev;
 		if (!net2dev_map[0])
 			net2dev_map[0] = dev;
-		break;
+		dev_put(dev);
+		return 0;
 
 	case SIOCGIFADDR:
 		edev = dev->ec_ptr;
-		if (edev == NULL) {
-			err = -ENODEV;
-			break;
+		if (edev == NULL)
+		{
+			dev_put(dev);
+			return -ENODEV;
 		}
 		memset(sec, 0, sizeof(struct sockaddr_ec));
 		sec->addr.station = edev->station;
@@ -700,19 +623,12 @@ static int ec_dev_ioctl(struct socket *sock, unsigned int cmd, void __user *arg)
 		sec->sec_family = AF_ECONET;
 		dev_put(dev);
 		if (copy_to_user(arg, &ifr, sizeof(struct ifreq)))
-			err = -EFAULT;
-		break;
-
-	default:
-		err = -EINVAL;
-		break;
+			return -EFAULT;
+		return 0;
 	}
 
-	mutex_unlock(&econet_mutex);
-
 	dev_put(dev);
-
-	return err;
+	return -EINVAL;
 }
 
 /*
@@ -722,52 +638,88 @@ static int ec_dev_ioctl(struct socket *sock, unsigned int cmd, void __user *arg)
 static int econet_ioctl(struct socket *sock, unsigned int cmd, unsigned long arg)
 {
 	struct sock *sk = sock->sk;
-	void __user *argp = (void __user *)arg;
+	int pid;
 
-	switch(cmd) {
+	switch(cmd) 
+	{
+		case FIOSETOWN:
+		case SIOCSPGRP:
+			if (get_user(pid, (int *) arg))
+				return -EFAULT; 
+			if (current->pid != pid && current->pgrp != -pid && !capable(CAP_NET_ADMIN))
+				return -EPERM;
+			sk->proc = pid;
+			return(0);
+		case FIOGETOWN:
+		case SIOCGPGRP:
+			return put_user(sk->proc, (int *)arg);
 		case SIOCGSTAMP:
-			return sock_get_timestamp(sk, argp);
+			if(sk->stamp.tv_sec==0)
+				return -ENOENT;
+			return copy_to_user((void *)arg, &sk->stamp, sizeof(struct timeval)) ? -EFAULT : 0;
+		case SIOCGIFFLAGS:
+		case SIOCSIFFLAGS:
+		case SIOCGIFCONF:
+		case SIOCGIFMETRIC:
+		case SIOCSIFMETRIC:
+		case SIOCGIFMEM:
+		case SIOCSIFMEM:
+		case SIOCGIFMTU:
+		case SIOCSIFMTU:
+		case SIOCSIFLINK:
+		case SIOCGIFHWADDR:
+		case SIOCSIFHWADDR:
+		case SIOCSIFMAP:
+		case SIOCGIFMAP:
+		case SIOCSIFSLAVE:
+		case SIOCGIFSLAVE:
+		case SIOCGIFINDEX:
+		case SIOCGIFNAME:
+		case SIOCGIFCOUNT:
+		case SIOCSIFHWBROADCAST:
+			return(dev_ioctl(cmd,(void *) arg));
 
 		case SIOCSIFADDR:
 		case SIOCGIFADDR:
-			return ec_dev_ioctl(sock, cmd, argp);
+			return ec_dev_ioctl(sock, cmd, (void *)arg);
 			break;
 
 		default:
-			return -ENOIOCTLCMD;
+			return(dev_ioctl(cmd,(void *) arg));
 	}
 	/*NOTREACHED*/
 	return 0;
 }
 
 static struct net_proto_family econet_family_ops = {
-	.family =	PF_ECONET,
-	.create =	econet_create,
-	.owner	=	THIS_MODULE,
+	family:		PF_ECONET,
+	create:		econet_create,
 };
 
-static const struct proto_ops econet_ops = {
-	.family =	PF_ECONET,
-	.owner =	THIS_MODULE,
-	.release =	econet_release,
-	.bind =		econet_bind,
-	.connect =	sock_no_connect,
-	.socketpair =	sock_no_socketpair,
-	.accept =	sock_no_accept,
-	.getname =	econet_getname, 
-	.poll =		datagram_poll,
-	.ioctl =	econet_ioctl,
-	.listen =	sock_no_listen,
-	.shutdown =	sock_no_shutdown,
-	.setsockopt =	sock_no_setsockopt,
-	.getsockopt =	sock_no_getsockopt,
-	.sendmsg =	econet_sendmsg,
-	.recvmsg =	econet_recvmsg,
-	.mmap =		sock_no_mmap,
-	.sendpage =	sock_no_sendpage,
+static struct proto_ops SOCKOPS_WRAPPED(econet_ops) = {
+	family:		PF_ECONET,
+
+	release:	econet_release,
+	bind:		econet_bind,
+	connect:	sock_no_connect,
+	socketpair:	sock_no_socketpair,
+	accept:		sock_no_accept,
+	getname:	econet_getname, 
+	poll:		datagram_poll,
+	ioctl:		econet_ioctl,
+	listen:		sock_no_listen,
+	shutdown:	sock_no_shutdown,
+	setsockopt:	sock_no_setsockopt,
+	getsockopt:	sock_no_getsockopt,
+	sendmsg:	econet_sendmsg,
+	recvmsg:	econet_recvmsg,
+	mmap:		sock_no_mmap,
+	sendpage:	sock_no_sendpage,
 };
 
-#if defined(CONFIG_ECONET_AUNUDP) || defined(CONFIG_ECONET_NATIVE)
+#include <linux/smp_lock.h>
+SOCKOPS_WRAP(econet, PF_ECONET);
+
 /*
  *	Find the listening socket, if any, for the given data.
  */
@@ -775,19 +727,20 @@ static const struct proto_ops econet_ops = {
 static struct sock *ec_listening_socket(unsigned char port, unsigned char
 				 station, unsigned char net)
 {
-	struct sock *sk;
-	struct hlist_node *node;
+	struct sock *sk = econet_sklist;
 
-	sk_for_each(sk, node, &econet_sklist) {
-		struct econet_sock *opt = ec_sk(sk);
+	while (sk)
+	{
+		struct econet_opt *opt = sk->protinfo.af_econet;
 		if ((opt->port == port || opt->port == 0) && 
 		    (opt->station == station || opt->station == 0) &&
 		    (opt->net == net || opt->net == 0))
-			goto found;
+			return sk;
+
+		sk = sk->next;
 	}
-	sk = NULL;
-found:
-	return sk;
+
+	return NULL;
 }
 
 /*
@@ -811,31 +764,47 @@ static int ec_queue_packet(struct sock *sk, struct sk_buff *skb,
 
 	return sock_queue_rcv_skb(sk, skb);
 }
-#endif
 
 #ifdef CONFIG_ECONET_AUNUDP
+
 /*
  *	Send an AUN protocol response. 
  */
 
 static void aun_send_response(__u32 addr, unsigned long seq, int code, int cb)
 {
-	struct sockaddr_in sin = {
-		.sin_family = AF_INET,
-		.sin_port = htons(AUN_PORT),
-		.sin_addr = {.s_addr = addr}
-	};
-	struct aunhdr ah = {.code = code, .cb = cb, .handle = seq};
-	struct kvec iov = {.iov_base = (void *)&ah, .iov_len = sizeof(ah)};
+	struct sockaddr_in sin;
+	struct iovec iov;
+	struct aunhdr ah;
 	struct msghdr udpmsg;
+	int err;
+	mm_segment_t oldfs;
 	
+	memset(&sin, 0, sizeof(sin));
+	sin.sin_family = AF_INET;
+	sin.sin_port = htons(AUN_PORT);
+	sin.sin_addr.s_addr = addr;
+
+	ah.code = code;
+	ah.pad = 0;
+	ah.port = 0;
+	ah.cb = cb;
+	ah.handle = seq;
+
+	iov.iov_base = (void *)&ah;
+	iov.iov_len = sizeof(ah);
+
 	udpmsg.msg_name = (void *)&sin;
 	udpmsg.msg_namelen = sizeof(sin);
+	udpmsg.msg_iov = &iov;
+	udpmsg.msg_iovlen = 1;
 	udpmsg.msg_control = NULL;
 	udpmsg.msg_controllen = 0;
 	udpmsg.msg_flags=0;
 
-	kernel_sendmsg(udpsock, &udpmsg, &iov, 1, sizeof(ah));
+	oldfs = get_fs(); set_fs(KERNEL_DS);
+	err = sock_sendmsg(udpsock, &udpmsg, sizeof(ah));
+	set_fs(oldfs);
 }
 
 
@@ -914,7 +883,7 @@ static void aun_tx_ack(unsigned long seq, int result)
 
 foundit:
 	tx_result(skb->sk, eb->cookie, result);
-	skb_unlink(skb, &aun_queue);
+	skb_unlink(skb);
 	spin_unlock_irqrestore(&aun_queue_lock, flags);
 	kfree_skb(skb);
 }
@@ -992,7 +961,7 @@ static void ab_cleanup(unsigned long h)
 		{
 			tx_result(skb->sk, eb->cookie, 
 				  ECTYPE_TRANSMIT_NOT_PRESENT);
-			skb_unlink(skb, &aun_queue);
+			skb_unlink(skb);
 			kfree_skb(skb);
 		}
 		skb = newskb;
@@ -1019,15 +988,15 @@ static int __init aun_udp_initialise(void)
 
 	/* We can count ourselves lucky Acorn machines are too dim to
 	   speak IPv6. :-) */
-	if ((error = sock_create_kern(PF_INET, SOCK_DGRAM, 0, &udpsock)) < 0)
+	if ((error = sock_create(PF_INET, SOCK_DGRAM, 0, &udpsock)) < 0)
 	{
 		printk("AUN: socket error %d\n", -error);
 		return error;
 	}
 	
-	udpsock->sk->sk_reuse = 1;
-	udpsock->sk->sk_allocation = GFP_ATOMIC; /* we're going to call it
-						    from interrupts */
+	udpsock->sk->reuse = 1;
+	udpsock->sk->allocation = GFP_ATOMIC;	/* we're going to call it
+						   from interrupts */
 	
 	error = udpsock->ops->bind(udpsock, (struct sockaddr *)&sin,
 				sizeof(sin));
@@ -1037,7 +1006,7 @@ static int __init aun_udp_initialise(void)
 		goto release;
 	}
 
-	udpsock->sk->sk_data_ready = aun_data_available;
+	udpsock->sk->data_ready = aun_data_available;
 
 	return 0;
 
@@ -1054,28 +1023,28 @@ release:
  *	Receive an Econet frame from a device.
  */
 
-static int econet_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, struct net_device *orig_dev)
+static int econet_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt)
 {
-	struct ec_framehdr *hdr;
+	struct ec_framehdr *hdr = (struct ec_framehdr *)skb->data;
 	struct sock *sk;
 	struct ec_device *edev = dev->ec_ptr;
 
-	if (skb->pkt_type == PACKET_OTHERHOST)
-		goto drop;
+	if (! edev)
+	{
+		kfree_skb(skb);
+		return 0;
+	}
 
-	if (!edev)
-		goto drop;
-
-	if ((skb = skb_share_check(skb, GFP_ATOMIC)) == NULL)
-		return NET_RX_DROP;
-
-	if (!pskb_may_pull(skb, sizeof(struct ec_framehdr)))
-		goto drop;
-
-	hdr = (struct ec_framehdr *) skb->data;
+	if (skb->len < sizeof(struct ec_framehdr))
+	{
+		/* Frame is too small to be any use */
+		kfree_skb(skb);
+		return 0;
+	}
 
 	/* First check for encapsulated IP */
-	if (hdr->port == EC_PORT_IP) {
+	if (hdr->port == EC_PORT_IP)
+	{
 		skb->protocol = htons(ETH_P_IP);
 		skb_pull(skb, sizeof(struct ec_framehdr));
 		netif_rx(skb);
@@ -1083,23 +1052,19 @@ static int econet_rcv(struct sk_buff *skb, struct net_device *dev, struct packet
 	}
 
 	sk = ec_listening_socket(hdr->port, hdr->src_stn, hdr->src_net);
-	if (!sk)
-		goto drop;
+	if (!sk) 
+	{
+		kfree_skb(skb);
+		return 0;
+	}
 
-	if (ec_queue_packet(sk, skb, edev->net, hdr->src_stn, hdr->cb,
-			    hdr->port))
-		goto drop;
-
-	return 0;
-
-drop:
-	kfree_skb(skb);
-	return NET_RX_DROP;
+	return ec_queue_packet(sk, skb, edev->net, hdr->src_stn, hdr->cb, 
+			       hdr->port);
 }
 
 static struct packet_type econet_packet_type = {
-	.type =		__constant_htons(ETH_P_ECONET),
-	.func =		econet_rcv,
+	type:		__constant_htons(ETH_P_ECONET),
+	func:		econet_rcv,
 };
 
 static void econet_hw_initialise(void)
@@ -1121,7 +1086,7 @@ static int econet_notifier(struct notifier_block *this, unsigned long msg, void 
 		if (edev)
 		{
 			if (net2dev_map[0] == dev)
-				net2dev_map[0] = NULL;
+				net2dev_map[0] = 0;
 			net2dev_map[edev->net] = NULL;
 			kfree(edev);
 			dev->ec_ptr = NULL;
@@ -1133,7 +1098,7 @@ static int econet_notifier(struct notifier_block *this, unsigned long msg, void 
 }
 
 static struct notifier_block econet_netdev_notifier = {
-	.notifier_call =econet_notifier,
+	notifier_call:	econet_notifier,
 };
 
 static void __exit econet_proto_exit(void)
@@ -1145,15 +1110,10 @@ static void __exit econet_proto_exit(void)
 #endif
 	unregister_netdevice_notifier(&econet_netdev_notifier);
 	sock_unregister(econet_family_ops.family);
-	proto_unregister(&econet_proto);
 }
 
 static int __init econet_proto_init(void)
 {
-	int err = proto_register(&econet_proto, 0);
-
-	if (err != 0)
-		goto out;
 	sock_register(&econet_family_ops);
 #ifdef CONFIG_ECONET_AUNUDP
 	spin_lock_init(&aun_queue_lock);
@@ -1163,12 +1123,8 @@ static int __init econet_proto_init(void)
 	econet_hw_initialise();
 #endif
 	register_netdevice_notifier(&econet_netdev_notifier);
-out:
-	return err;
+	return 0;
 }
 
 module_init(econet_proto_init);
 module_exit(econet_proto_exit);
-
-MODULE_LICENSE("GPL");
-MODULE_ALIAS_NETPROTO(PF_ECONET);

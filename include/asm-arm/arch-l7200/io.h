@@ -10,15 +10,16 @@
 #ifndef __ASM_ARM_ARCH_IO_H
 #define __ASM_ARM_ARCH_IO_H
 
-#include <asm/hardware.h>
+#include <asm/arch/hardware.h>
 
 #define IO_SPACE_LIMIT 0xffffffff
 
 /*
  * There are not real ISA nor PCI buses, so we fake it.
  */
-#define __io_pci(a)		((void __iomem *)(PCIO_BASE + (a)))
-#define __mem_pci(a)		(a)
+#define __io_pci(a)             (PCIO_BASE + (a))
+#define __mem_pci(a)            ((unsigned long)(a))
+#define __mem_isa(a)            ((unsigned long)(a))
 
 #define __ioaddr(p)             __io_pci(p)
 
@@ -31,9 +32,9 @@
 static inline unsigned int __arch_getw(unsigned long a)
 {
 	unsigned int value;
-	__asm__ __volatile__("ldrh    %0, [%1, #0]    @ getw"
+	__asm__ __volatile__("ldr%?h    %0, [%1, #0]    @ getw"
 		: "=&r" (value)
-		: "r" (a) : "cc");
+		: "r" (a));
 	return value;
 }
 
@@ -42,8 +43,8 @@ static inline unsigned int __arch_getw(unsigned long a)
 
 static inline void __arch_putw(unsigned int value, unsigned long a)
 {
-        __asm__ __volatile__("strh    %0, [%1, #0]    @ putw"
-                : : "r" (value), "r" (a) : "cc");
+        __asm__ __volatile__("str%?h    %0, [%1, #0]    @ putw"
+                : : "r" (value), "r" (a));
 }
 
 /*
@@ -71,5 +72,7 @@ static inline void __arch_putw(unsigned int value, unsigned long a)
 #define outb(v,p)		outb_t(v,p)
 #define outw(v,p)		outw_t(v,p)
 #define outl(v,p)		outl_t(v,p)
+
+#define __arch_ioremap		__ioremap
 
 #endif

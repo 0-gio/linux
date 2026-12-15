@@ -1,8 +1,8 @@
 /* zoltrix radio plus driver for Linux radio support
  * (c) 1998 C. van Schaik <carl@leg.uct.ac.za>
  *
- * BUGS
- *  Due to the inconsistency in reading from the signal flags
+ * BUGS  
+ *  Due to the inconsistancy in reading from the signal flags
  *  it is difficult to get an accurate tuned signal.
  *
  *  It seems that the card is not linear to 0 volume. It cuts off
@@ -14,7 +14,7 @@
  *
  * 1999-05-06 - (C. van Schaik)
  *	      - Make signal strength and stereo scans
- *		kinder to cpu while in delay
+ *	        kinder to cpu while in delay
  * 1999-01-05 - (C. van Schaik)
  *	      - Changed tuning to 1/160Mhz accuracy
  *	      - Added stereo support
@@ -23,42 +23,16 @@
  *		(can detect if station is in stereo)
  *	      - Added unmute function
  *	      - Reworked ioctl functions
- * 2002-07-15 - Fix Stereo typo
- *
- * 2006-07-24 - Converted to V4L2 API
- *		by Mauro Carvalho Chehab <mchehab@infradead.org>
  */
 
 #include <linux/module.h>	/* Modules                        */
 #include <linux/init.h>		/* Initdata                       */
-#include <linux/ioport.h>	/* request_region		  */
-#include <linux/delay.h>	/* udelay, msleep                 */
+#include <linux/ioport.h>	/* check_region, request_region   */
+#include <linux/delay.h>	/* udelay                 */
 #include <asm/io.h>		/* outb, outb_p                   */
 #include <asm/uaccess.h>	/* copy to/from user              */
-#include <linux/videodev2.h>	/* kernel radio structs           */
-#include <media/v4l2-common.h>
-
-#include <linux/version.h>      /* for KERNEL_VERSION MACRO     */
-#define RADIO_VERSION KERNEL_VERSION(0,0,2)
-
-static struct v4l2_queryctrl radio_qctrl[] = {
-	{
-		.id            = V4L2_CID_AUDIO_MUTE,
-		.name          = "Mute",
-		.minimum       = 0,
-		.maximum       = 1,
-		.default_value = 1,
-		.type          = V4L2_CTRL_TYPE_BOOLEAN,
-	},{
-		.id            = V4L2_CID_AUDIO_VOLUME,
-		.name          = "Volume",
-		.minimum       = 0,
-		.maximum       = 65535,
-		.step          = 4096,
-		.default_value = 0xff,
-		.type          = V4L2_CTRL_TYPE_INTEGER,
-	}
-};
+#include <linux/videodev.h>	/* kernel radio structs           */
+#include <linux/config.h>	/* CONFIG_RADIO_ZOLTRIX_PORT      */
 
 #ifndef CONFIG_RADIO_ZOLTRIX_PORT
 #define CONFIG_RADIO_ZOLTRIX_PORT -1
@@ -66,6 +40,7 @@ static struct v4l2_queryctrl radio_qctrl[] = {
 
 static int io = CONFIG_RADIO_ZOLTRIX_PORT;
 static int radio_nr = -1;
+static int users = 0;
 
 struct zol_device {
 	int port;
@@ -73,8 +48,17 @@ struct zol_device {
 	unsigned long curfreq;
 	int muted;
 	unsigned int stereo;
-	struct mutex lock;
+	struct semaphore lock;
 };
+
+
+/* local things */
+
+static void sleep_delay(void)
+{
+	/* Sleep nicely for +/- 10 mS */
+	schedule();
+}
 
 static int zol_setvol(struct zol_device *dev, int vol)
 {
@@ -82,30 +66,30 @@ static int zol_setvol(struct zol_device *dev, int vol)
 	if (dev->muted)
 		return 0;
 
-	mutex_lock(&dev->lock);
+	down(&dev->lock);
 	if (vol == 0) {
 		outb(0, io);
 		outb(0, io);
 		inb(io + 3);    /* Zoltrix needs to be read to confirm */
-		mutex_unlock(&dev->lock);
+		up(&dev->lock);
 		return 0;
 	}
 
 	outb(dev->curvol-1, io);
-	msleep(10);
+	sleep_delay();
 	inb(io + 2);
-	mutex_unlock(&dev->lock);
+	up(&dev->lock);
 	return 0;
 }
 
 static void zol_mute(struct zol_device *dev)
 {
 	dev->muted = 1;
-	mutex_lock(&dev->lock);
+	down(&dev->lock);
 	outb(0, io);
 	outb(0, io);
 	inb(io + 3);            /* Zoltrix needs to be read to confirm */
-	mutex_unlock(&dev->lock);
+	up(&dev->lock);
 }
 
 static void zol_unmute(struct zol_device *dev)
@@ -129,8 +113,8 @@ static int zol_setfreq(struct zol_device *dev, unsigned long freq)
 	bitmask = 0xc480402c10080000ull;
 	i = 45;
 
-	mutex_lock(&dev->lock);
-
+	down(&dev->lock);
+	
 	outb(0, io);
 	outb(0, io);
 	inb(io + 3);            /* Zoltrix needs to be read to confirm */
@@ -164,8 +148,8 @@ static int zol_setfreq(struct zol_device *dev, unsigned long freq)
 	udelay(1000);
 	inb(io+2);
 
-	udelay(1000);
-
+        udelay(1000);
+        
 	if (dev->muted)
 	{
 		outb(0, io);
@@ -173,223 +157,196 @@ static int zol_setfreq(struct zol_device *dev, unsigned long freq)
 		inb(io + 3);
 		udelay(1000);
 	}
-
-	mutex_unlock(&dev->lock);
-
+	
+	up(&dev->lock);
+	
 	if(!dev->muted)
 	{
-		zol_setvol(dev, dev->curvol);
+	        zol_setvol(dev, dev->curvol);
 	}
 	return 0;
 }
 
 /* Get signal strength */
 
-static int zol_getsigstr(struct zol_device *dev)
+int zol_getsigstr(struct zol_device *dev)
 {
 	int a, b;
 
-	mutex_lock(&dev->lock);
+	down(&dev->lock);
 	outb(0x00, io);         /* This stuff I found to do nothing */
 	outb(dev->curvol, io);
-	msleep(20);
+	sleep_delay();
+	sleep_delay();
 
 	a = inb(io);
-	msleep(10);
+	sleep_delay();
 	b = inb(io);
 
-	mutex_unlock(&dev->lock);
-
+	up(&dev->lock);
+	
 	if (a != b)
 		return (0);
 
-	if ((a == 0xcf) || (a == 0xdf)  /* I found this out by playing */
+        if ((a == 0xcf) || (a == 0xdf)  /* I found this out by playing */
 		|| (a == 0xef))       /* with a binary scanner on the card io */
 		return (1);
-	return (0);
+ 	return (0);
 }
 
-static int zol_is_stereo (struct zol_device *dev)
+int zol_is_stereo (struct zol_device *dev)
 {
 	int x1, x2;
 
-	mutex_lock(&dev->lock);
-
+	down(&dev->lock);
+	
 	outb(0x00, io);
 	outb(dev->curvol, io);
-	msleep(20);
+	sleep_delay();
+	sleep_delay();
 
 	x1 = inb(io);
-	msleep(10);
+	sleep_delay();
 	x2 = inb(io);
 
-	mutex_unlock(&dev->lock);
-
+	up(&dev->lock);
+	
 	if ((x1 == x2) && (x1 == 0xcf))
 		return 1;
 	return 0;
 }
 
-static int zol_do_ioctl(struct inode *inode, struct file *file,
-			unsigned int cmd, void *arg)
+static int zol_ioctl(struct video_device *dev, unsigned int cmd, void *arg)
 {
-	struct video_device *dev = video_devdata(file);
 	struct zol_device *zol = dev->priv;
 
 	switch (cmd) {
-		case VIDIOC_QUERYCAP:
+	case VIDIOCGCAP:
 		{
-			struct v4l2_capability *v = arg;
-			memset(v,0,sizeof(*v));
-			strlcpy(v->driver, "radio-zoltrix", sizeof (v->driver));
-			strlcpy(v->card, "Zoltrix Radio", sizeof (v->card));
-			sprintf(v->bus_info,"ISA");
-			v->version = RADIO_VERSION;
-			v->capabilities = V4L2_CAP_TUNER;
-
+			struct video_capability v;
+			v.type = VID_TYPE_TUNER;
+			v.channels = 1 + zol->stereo;
+			v.audios = 1;
+			/* No we don't do pictures */
+			v.maxwidth = 0;
+			v.maxheight = 0;
+			v.minwidth = 0;
+			v.minheight = 0;
+			strcpy(v.name, "Zoltrix Radio");
+			if (copy_to_user(arg, &v, sizeof(v)))
+				return -EFAULT;
 			return 0;
 		}
-		case VIDIOC_G_TUNER:
+	case VIDIOCGTUNER:
 		{
-			struct v4l2_tuner *v = arg;
-
-			if (v->index > 0)
+			struct video_tuner v;
+			if (copy_from_user(&v, arg, sizeof(v)))
+				return -EFAULT;
+			if (v.tuner)	
+				return -EINVAL;
+			strcpy(v.name, "FM");
+			v.rangelow = (int) (88.0 * 16000);
+			v.rangehigh = (int) (108.0 * 16000);
+			v.flags = zol_is_stereo(zol)
+					? VIDEO_TUNER_STEREO_ON : 0;
+			v.flags |= VIDEO_TUNER_LOW;
+			v.mode = VIDEO_MODE_AUTO;
+			v.signal = 0xFFFF * zol_getsigstr(zol);
+			if (copy_to_user(arg, &v, sizeof(v)))
+				return -EFAULT;
+			return 0;
+		}
+	case VIDIOCSTUNER:
+		{
+			struct video_tuner v;
+			if (copy_from_user(&v, arg, sizeof(v)))
+				return -EFAULT;
+			if (v.tuner != 0)
+				return -EINVAL;
+			/* Only 1 tuner so no setting needed ! */
+			return 0;
+		}
+	case VIDIOCGFREQ:
+		if (copy_to_user(arg, &zol->curfreq, sizeof(zol->curfreq)))
+			return -EFAULT;
+		return 0;
+	case VIDIOCSFREQ:
+		if (copy_from_user(&zol->curfreq, arg, sizeof(zol->curfreq)))
+			return -EFAULT;
+		zol_setfreq(zol, zol->curfreq);
+		return 0;
+	case VIDIOCGAUDIO:
+		{
+			struct video_audio v;
+			memset(&v, 0, sizeof(v));
+			v.flags |= VIDEO_AUDIO_MUTABLE | VIDEO_AUDIO_VOLUME;
+			v.mode != zol_is_stereo(zol)
+				? VIDEO_SOUND_STEREO : VIDEO_SOUND_MONO;
+			v.volume = zol->curvol * 4096;
+			v.step = 4096;
+			strcpy(v.name, "Zoltrix Radio");
+			if (copy_to_user(arg, &v, sizeof(v)))
+				return -EFAULT;
+			return 0;
+		}
+	case VIDIOCSAUDIO:
+		{
+			struct video_audio v;
+			if (copy_from_user(&v, arg, sizeof(v)))
+				return -EFAULT;
+			if (v.audio)
 				return -EINVAL;
 
-			memset(v,0,sizeof(*v));
-			strcpy(v->name, "FM");
-			v->type = V4L2_TUNER_RADIO;
-
-			v->rangelow=(88*16000);
-			v->rangehigh=(108*16000);
-			v->rxsubchans =V4L2_TUNER_SUB_MONO|V4L2_TUNER_SUB_STEREO;
-			v->capability=V4L2_TUNER_CAP_LOW;
-			if(zol_is_stereo(zol))
-				v->audmode = V4L2_TUNER_MODE_STEREO;
+			if (v.flags & VIDEO_AUDIO_MUTE)
+				zol_mute(zol);
 			else
-				v->audmode = V4L2_TUNER_MODE_MONO;
-			v->signal=0xFFFF*zol_getsigstr(zol);
-
-			return 0;
-		}
-		case VIDIOC_S_TUNER:
-		{
-			struct v4l2_tuner *v = arg;
-
-			if (v->index > 0)
-				return -EINVAL;
-
-			return 0;
-		}
-		case VIDIOC_S_FREQUENCY:
-		{
-			struct v4l2_frequency *f = arg;
-
-			zol->curfreq = f->frequency;
-			zol_setfreq(zol, zol->curfreq);
-			return 0;
-		}
-		case VIDIOC_G_FREQUENCY:
-		{
-			struct v4l2_frequency *f = arg;
-
-			f->type = V4L2_TUNER_RADIO;
-			f->frequency = zol->curfreq;
-
-			return 0;
-		}
-		case VIDIOC_QUERYCTRL:
-		{
-			struct v4l2_queryctrl *qc = arg;
-			int i;
-
-			for (i = 0; i < ARRAY_SIZE(radio_qctrl); i++) {
-				if (qc->id && qc->id == radio_qctrl[i].id) {
-					memcpy(qc, &(radio_qctrl[i]),
-								sizeof(*qc));
-					return (0);
-				}
+			{
+				zol_unmute(zol);
+				zol_setvol(zol, v.volume / 4096);
 			}
-			return -EINVAL;
-		}
-		case VIDIOC_G_CTRL:
-		{
-			struct v4l2_control *ctrl= arg;
 
-			switch (ctrl->id) {
-				case V4L2_CID_AUDIO_MUTE:
-					ctrl->value=zol->muted;
-					return (0);
-				case V4L2_CID_AUDIO_VOLUME:
-					ctrl->value=zol->curvol * 4096;
-					return (0);
-			}
-			return -EINVAL;
-		}
-		case VIDIOC_S_CTRL:
-		{
-			struct v4l2_control *ctrl= arg;
-
-			switch (ctrl->id) {
-				case V4L2_CID_AUDIO_MUTE:
-					if (ctrl->value) {
-						zol_mute(zol);
-					} else {
-						zol_unmute(zol);
-						zol_setvol(zol,zol->curvol);
-					}
-					return (0);
-				case V4L2_CID_AUDIO_VOLUME:
-					zol_setvol(zol,ctrl->value/4096);
-					return (0);
-			}
-			zol->stereo = 1;
-			zol_setfreq(zol, zol->curfreq);
-#if 0
-/* FIXME: Implement stereo/mono switch on V4L2 */
-			if (v->mode & VIDEO_SOUND_STEREO) {
+			if (v.mode & VIDEO_SOUND_STEREO)
+			{
 				zol->stereo = 1;
 				zol_setfreq(zol, zol->curfreq);
 			}
-			if (v->mode & VIDEO_SOUND_MONO) {
+			if (v.mode & VIDEO_SOUND_MONO)
+			{
 				zol->stereo = 0;
 				zol_setfreq(zol, zol->curfreq);
 			}
-#endif
-			return -EINVAL;
-		}
 
-		default:
-			return v4l_compat_translate_ioctl(inode,file,cmd,arg,
-							  zol_do_ioctl);
+			return 0;
+		}
+	default:
+		return -ENOIOCTLCMD;
 	}
 }
 
-static int zol_ioctl(struct inode *inode, struct file *file,
-		     unsigned int cmd, unsigned long arg)
+static int zol_open(struct video_device *dev, int flags)
 {
-	return video_usercopy(inode, file, cmd, arg, zol_do_ioctl);
+	if (users)
+		return -EBUSY;
+	users++;
+	return 0;
+}
+
+static void zol_close(struct video_device *dev)
+{
+	users--;
 }
 
 static struct zol_device zoltrix_unit;
 
-static struct file_operations zoltrix_fops =
-{
-	.owner		= THIS_MODULE,
-	.open           = video_exclusive_open,
-	.release        = video_exclusive_release,
-	.ioctl		= zol_ioctl,
-	.compat_ioctl	= v4l_compat_ioctl32,
-	.llseek         = no_llseek,
-};
-
 static struct video_device zoltrix_radio =
 {
-	.owner		= THIS_MODULE,
-	.name		= "Zoltrix Radio Plus",
-	.type		= VID_TYPE_TUNER,
-	.hardware	= 0,
-	.fops           = &zoltrix_fops,
+	owner:		THIS_MODULE,
+	name:		"Zoltrix Radio Plus",
+	type:		VID_TYPE_TUNER,
+	hardware:	VID_HARDWARE_ZOLTRIX,
+	open:		zol_open,
+	close:		zol_close,
+	ioctl:		zol_ioctl,
 };
 
 static int __init zoltrix_init(void)
@@ -416,15 +373,16 @@ static int __init zoltrix_init(void)
 	}
 	printk(KERN_INFO "Zoltrix Radio Plus card driver.\n");
 
-	mutex_init(&zoltrix_unit.lock);
-
+	init_MUTEX(&zoltrix_unit.lock);
+	
 	/* mute card - prevents noisy bootups */
 
 	/* this ensures that the volume is all the way down  */
 
 	outb(0, io);
 	outb(0, io);
-	msleep(20);
+	sleep_delay();
+	sleep_delay();
 	inb(io + 3);
 
 	zoltrix_unit.curvol = 0;
@@ -437,9 +395,11 @@ MODULE_AUTHOR("C.van Schaik");
 MODULE_DESCRIPTION("A driver for the Zoltrix Radio Plus.");
 MODULE_LICENSE("GPL");
 
-module_param(io, int, 0);
+MODULE_PARM(io, "i");
 MODULE_PARM_DESC(io, "I/O address of the Zoltrix Radio Plus (0x20c or 0x30c)");
-module_param(radio_nr, int, 0);
+MODULE_PARM(radio_nr, "i");
+
+EXPORT_NO_SYMBOLS;
 
 static void __exit zoltrix_cleanup_module(void)
 {

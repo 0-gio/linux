@@ -1,10 +1,13 @@
+# Note 2! The CFLAGS definition is now in the main makefile...
 
-obj-$(CONFIG_DECNET) += decnet.o
+O_TARGET := decnet.o
+obj-y    := af_decnet.o dn_nsp_in.o dn_nsp_out.o dn_route.o dn_dev.o dn_neigh.o dn_timer.o
+obj-m	 := $(O_TARGET)
 
-decnet-y := af_decnet.o dn_nsp_in.o dn_nsp_out.o \
-	    dn_route.o dn_dev.o dn_neigh.o dn_timer.o
-decnet-$(CONFIG_DECNET_ROUTER) += dn_fib.o dn_rules.o dn_table.o
-decnet-y += sysctl_net_decnet.o
+obj-$(CONFIG_DECNET_ROUTER) += dn_fib.o dn_rules.o dn_table.o
+obj-$(CONFIG_DECNET_FW) += dn_fw.o
 
-obj-$(CONFIG_NETFILTER) += netfilter/
+obj-y += sysctl_net_decnet.o
+
+include $(TOPDIR)/Rules.make
 

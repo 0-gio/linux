@@ -16,18 +16,9 @@
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software Foundation,
  * Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
- *
- * NOTES:
- *
- * ioctl return codes:
- * EFAULT is only for invalid address for the argp
- * EINVAL for out of range values
- * EBUSY when trying to use an already used resource
- * ESRCH when trying to free/stop a not used resource
- * EAGAIN for resource allocation failure that could perhaps succeed later
- * ENOTTY for unsupported ioctl request
- *
  */
+
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/list.h>
 #include <linux/slab.h>
@@ -40,27 +31,46 @@
 #include <linux/fs.h>
 #include <linux/poll.h>
 #include <linux/smp_lock.h>
+#include <asm/byteorder.h>
+#include <asm/atomic.h>
+#include <asm/io.h>
+#include <asm/uaccess.h>
+#include <linux/proc_fs.h>
+#include <linux/tqueue.h>
 #include <linux/delay.h>
-#include <linux/bitops.h>
+#include <linux/devfs_fs_kernel.h>
+
+#include <asm/pgtable.h>
+#include <asm/page.h>
+#include <linux/sched.h>
+#include <asm/segment.h>
 #include <linux/types.h>
+#include <linux/wrapper.h>
 #include <linux/vmalloc.h>
 #include <linux/timex.h>
 #include <linux/mm.h>
-#include <linux/compat.h>
-#include <linux/cdev.h>
 
-#include "dma.h"
-#include "highlevel.h"
-#include "hosts.h"
 #include "ieee1394.h"
-#include "ieee1394_core.h"
-#include "ieee1394_hotplug.h"
 #include "ieee1394_types.h"
-#include "nodemgr.h"
-#include "ohci1394.h"
+#include "hosts.h"
+#include "ieee1394_core.h"
+#include "highlevel.h"
 #include "video1394.h"
 
+#include "ohci1394.h"
+
+#define VIDEO1394_MAJOR 172
 #define ISO_CHANNELS 64
+#define ISO_RECEIVE 0
+#define ISO_TRANSMIT 1
+
+#ifndef virt_to_page
+#define virt_to_page(x) MAP_NR(x)
+#endif
+
+#ifndef vmalloc_32
+#define vmalloc_32(x) vmalloc(x)
+#endif
 
 struct it_dma_prg {
 	struct dma_cmd begin;
@@ -71,10 +81,8 @@ struct it_dma_prg {
 
 struct dma_iso_ctx {
 	struct ti_ohci *ohci;
-	int type; /* OHCI_ISO_TRANSMIT or OHCI_ISO_RECEIVE */
-	struct ohci1394_iso_tasklet iso_tasklet;
-	int channel;
 	int ctx;
+	int channel;
 	int last_buffer;
 	int * next_buffer;  /* For ISO Transmit of video packets
 			       to write the correct SYT field
@@ -85,18 +93,12 @@ struct dma_iso_ctx {
 	unsigned int packet_size;
 	unsigned int left_size;
 	unsigned int nb_cmd;
-
-	struct dma_region dma;
-
-	struct dma_prog_region *prg_reg;
-
+	unsigned char *buf;
         struct dma_cmd **ir_prg;
 	struct it_dma_prg **it_prg;
-
 	unsigned int *buffer_status;
-	unsigned int *buffer_prg_assignment;
         struct timeval *buffer_time; /* time when the buffer was received */
-	unsigned int *last_used_cmd; /* For ISO Transmit with
+	unsigned int *last_used_cmd; /* For ISO Transmit with 
 					variable sized packets only ! */
 	int ctrlClear;
 	int ctrlSet;
@@ -106,14 +108,16 @@ struct dma_iso_ctx {
 	spinlock_t lock;
 	unsigned int syt_offset;
 	int flags;
-
-	struct list_head link;
 };
 
-
-struct file_ctx {
+struct video_card {
 	struct ti_ohci *ohci;
-	struct list_head context_list;
+	struct list_head list;
+	int id;
+	devfs_handle_t devfs;
+
+	struct dma_iso_ctx **ir_context;
+	struct dma_iso_ctx **it_context;
 	struct dma_iso_ctx *current_ctx;
 };
 
@@ -129,7 +133,7 @@ struct file_ctx {
 #define DBGMSG(card, fmt, args...) \
 printk(KERN_INFO "video1394_%d: " fmt "\n" , card , ## args)
 #else
-#define DBGMSG(card, fmt, args...) do {} while (0)
+#define DBGMSG(card, fmt, args...)
 #endif
 
 /* print general (card independent) information */
@@ -140,154 +144,278 @@ printk(level "video1394: " fmt "\n" , ## args)
 #define PRINT(level, card, fmt, args...) \
 printk(level "video1394_%d: " fmt "\n" , card , ## args)
 
-static void wakeup_dma_ir_ctx(unsigned long l);
-static void wakeup_dma_it_ctx(unsigned long l);
+static void irq_handler(int card, quadlet_t isoRecvIntEvent, 
+		 quadlet_t isoXmitIntEvent);
 
-static struct hpsb_highlevel video1394_highlevel;
+static LIST_HEAD(video1394_cards);
+static spinlock_t video1394_cards_lock = SPIN_LOCK_UNLOCKED;
 
-static int free_dma_iso_ctx(struct dma_iso_ctx *d)
+static devfs_handle_t devfs_handle;
+static struct hpsb_highlevel *hl_handle = NULL;
+
+static struct video_template video_tmpl = { irq_handler };
+
+/* Code taken from bttv.c */
+
+/*******************************/
+/* Memory management functions */
+/*******************************/
+
+#define MDEBUG(x)	do { } while(0)		/* Debug memory management */
+
+/* [DaveM] I've recoded most of this so that:
+ * 1) It's easier to tell what is happening
+ * 2) It's more portable, especially for translating things
+ *    out of vmalloc mapped areas in the kernel.
+ * 3) Less unnecessary translations happen.
+ *
+ * The code used to assume that the kernel vmalloc mappings
+ * existed in the page tables of every process, this is simply
+ * not guaranteed.  We now use pgd_offset_k which is the
+ * defined way to get at the kernel page tables.
+ */
+
+/* Given PGD from the address space's page table, return the kernel
+ * virtual mapping of the physical memory mapped at ADR.
+ */
+static inline unsigned long uvirt_to_kva(pgd_t *pgd, unsigned long adr)
+{
+        unsigned long ret = 0UL;
+	pmd_t *pmd;
+	pte_t *ptep, pte;
+  
+	if (!pgd_none(*pgd)) {
+                pmd = pmd_offset(pgd, adr);
+                if (!pmd_none(*pmd)) {
+                        ptep = pte_offset(pmd, adr);
+                        pte = *ptep;
+                        if(pte_present(pte)) {
+				ret = (unsigned long) 
+					page_address(pte_page(pte));
+                                ret |= (adr & (PAGE_SIZE - 1));
+			}
+                }
+        }
+        MDEBUG(printk("uv2kva(%lx-->%lx)", adr, ret));
+	return ret;
+}
+
+static inline unsigned long uvirt_to_bus(unsigned long adr) 
+{
+        unsigned long kva, ret;
+
+        kva = uvirt_to_kva(pgd_offset(current->mm, adr), adr);
+	ret = virt_to_bus((void *)kva);
+        MDEBUG(printk("uv2b(%lx-->%lx)", adr, ret));
+        return ret;
+}
+
+static inline unsigned long kvirt_to_bus(unsigned long adr) 
+{
+        unsigned long va, kva, ret;
+
+        va = VMALLOC_VMADDR(adr);
+        kva = uvirt_to_kva(pgd_offset_k(va), va);
+	ret = virt_to_bus((void *)kva);
+        MDEBUG(printk("kv2b(%lx-->%lx)", adr, ret));
+        return ret;
+}
+
+/* Here we want the physical address of the memory.
+ * This is used when initializing the contents of the
+ * area and marking the pages as reserved.
+ */
+static inline unsigned long kvirt_to_pa(unsigned long adr) 
+{
+        unsigned long va, kva, ret;
+
+        va = VMALLOC_VMADDR(adr);
+        kva = uvirt_to_kva(pgd_offset_k(va), va);
+	ret = __pa(kva);
+        MDEBUG(printk("kv2pa(%lx-->%lx)", adr, ret));
+        return ret;
+}
+
+static void * rvmalloc(unsigned long size)
+{
+	void * mem;
+	unsigned long adr, page;
+        
+	mem=vmalloc_32(size);
+	if (mem) 
+	{
+		memset(mem, 0, size); /* Clear the ram out, 
+					 no junk to the user */
+	        adr=(unsigned long) mem;
+		while (size > 0) 
+                {
+	                page = kvirt_to_pa(adr);
+			mem_map_reserve(virt_to_page(__va(page)));
+			adr+=PAGE_SIZE;
+			size-=PAGE_SIZE;
+		}
+	}
+	return mem;
+}
+
+static void rvfree(void * mem, unsigned long size)
+{
+        unsigned long adr, page;
+        
+	if (mem) 
+	{
+	        adr=(unsigned long) mem;
+		while (size > 0) 
+                {
+	                page = kvirt_to_pa(adr);
+			mem_map_unreserve(virt_to_page(__va(page)));
+			adr+=PAGE_SIZE;
+			size-=PAGE_SIZE;
+		}
+		vfree(mem);
+	}
+}
+/* End of code taken from bttv.c */
+
+static int free_dma_iso_ctx(struct dma_iso_ctx **d)
 {
 	int i;
+	struct ti_ohci *ohci;
+	
+	if ((*d)==NULL) return -1;
 
-	DBGMSG(d->ohci->host->id, "Freeing dma_iso_ctx %d", d->ctx);
+	ohci = (struct ti_ohci *)(*d)->ohci;
 
-	ohci1394_stop_context(d->ohci, d->ctrlClear, NULL);
-	if (d->iso_tasklet.link.next != NULL)
-		ohci1394_unregister_iso_tasklet(d->ohci, &d->iso_tasklet);
+	DBGMSG(ohci->id, "Freeing dma_iso_ctx %d", (*d)->ctx);
 
-	dma_region_free(&d->dma);
+	ohci1394_stop_context(ohci, (*d)->ctrlClear, NULL);
 
-	if (d->prg_reg) {
-		for (i = 0; i < d->num_desc; i++)
-			dma_prog_region_free(&d->prg_reg[i]);
-		kfree(d->prg_reg);
+	if ((*d)->buf) rvfree((void *)(*d)->buf, 
+			      (*d)->num_desc * (*d)->buf_size);
+
+	if ((*d)->ir_prg) {
+		for (i=0;i<(*d)->num_desc;i++) 
+			if ((*d)->ir_prg[i]) kfree((*d)->ir_prg[i]);
+		kfree((*d)->ir_prg);
 	}
 
-	kfree(d->ir_prg);
-	kfree(d->it_prg);
-	kfree(d->buffer_status);
-	kfree(d->buffer_prg_assignment);
-	kfree(d->buffer_time);
-	kfree(d->last_used_cmd);
-	kfree(d->next_buffer);
-	list_del(&d->link);
-	kfree(d);
+	if ((*d)->it_prg) {
+		for (i=0;i<(*d)->num_desc;i++) 
+			if ((*d)->it_prg[i]) kfree((*d)->it_prg[i]);
+		kfree((*d)->it_prg);
+	}
+
+	if ((*d)->buffer_status)
+		kfree((*d)->buffer_status);
+	if ((*d)->buffer_time)
+		kfree((*d)->buffer_time);
+	if ((*d)->last_used_cmd)
+		kfree((*d)->last_used_cmd);
+	if ((*d)->next_buffer)
+		kfree((*d)->next_buffer);
+
+	kfree(*d);
+	*d = NULL;
 
 	return 0;
 }
 
 static struct dma_iso_ctx *
-alloc_dma_iso_ctx(struct ti_ohci *ohci, int type, int num_desc,
+alloc_dma_iso_ctx(struct ti_ohci *ohci, int type, int ctx, int num_desc,
 		  int buf_size, int channel, unsigned int packet_size)
 {
-	struct dma_iso_ctx *d;
+	struct dma_iso_ctx *d=NULL;
 	int i;
 
-	d = kzalloc(sizeof(*d), GFP_KERNEL);
-	if (!d) {
-		PRINT(KERN_ERR, ohci->host->id, "Failed to allocate dma_iso_ctx");
+	d = (struct dma_iso_ctx *)kmalloc(sizeof(struct dma_iso_ctx), 
+					  GFP_KERNEL);
+	if (d==NULL) {
+		PRINT(KERN_ERR, ohci->id, "Failed to allocate dma_iso_ctx");
 		return NULL;
 	}
 
-	d->ohci = ohci;
-	d->type = type;
+	memset(d, 0, sizeof(struct dma_iso_ctx));
+
+	d->ohci = (void *)ohci;
+	d->ctx = ctx;
 	d->channel = channel;
 	d->num_desc = num_desc;
 	d->frame_size = buf_size;
-	d->buf_size = PAGE_ALIGN(buf_size);
+	if (buf_size%PAGE_SIZE) 
+		d->buf_size = buf_size + PAGE_SIZE - (buf_size%PAGE_SIZE);
+	else
+		d->buf_size = buf_size;
 	d->last_buffer = -1;
-	INIT_LIST_HEAD(&d->link);
+	d->buf = NULL;
+	d->ir_prg = NULL;
 	init_waitqueue_head(&d->waitq);
 
-	/* Init the regions for easy cleanup */
-	dma_region_init(&d->dma);
+	d->buf = rvmalloc(d->num_desc * d->buf_size);
 
-	if (dma_region_alloc(&d->dma, (d->num_desc - 1) * d->buf_size, ohci->dev,
-			     PCI_DMA_BIDIRECTIONAL)) {
-		PRINT(KERN_ERR, ohci->host->id, "Failed to allocate dma buffer");
-		free_dma_iso_ctx(d);
+	if (d->buf == NULL) {
+		PRINT(KERN_ERR, ohci->id, "Failed to allocate dma buffer");
+		free_dma_iso_ctx(&d);
 		return NULL;
 	}
+	memset(d->buf, 0, d->num_desc * d->buf_size);
 
-	if (type == OHCI_ISO_RECEIVE)
-		ohci1394_init_iso_tasklet(&d->iso_tasklet, type,
-					  wakeup_dma_ir_ctx,
-					  (unsigned long) d);
-	else
-		ohci1394_init_iso_tasklet(&d->iso_tasklet, type,
-					  wakeup_dma_it_ctx,
-					  (unsigned long) d);
-
-	if (ohci1394_register_iso_tasklet(ohci, &d->iso_tasklet) < 0) {
-		PRINT(KERN_ERR, ohci->host->id, "no free iso %s contexts",
-		      type == OHCI_ISO_RECEIVE ? "receive" : "transmit");
-		free_dma_iso_ctx(d);
-		return NULL;
-	}
-	d->ctx = d->iso_tasklet.context;
-
-	d->prg_reg = kmalloc(d->num_desc * sizeof(*d->prg_reg), GFP_KERNEL);
-	if (!d->prg_reg) {
-		PRINT(KERN_ERR, ohci->host->id, "Failed to allocate ir prg regs");
-		free_dma_iso_ctx(d);
-		return NULL;
-	}
-	/* Makes for easier cleanup */
-	for (i = 0; i < d->num_desc; i++)
-		dma_prog_region_init(&d->prg_reg[i]);
-
-	if (type == OHCI_ISO_RECEIVE) {
+	if (type == ISO_RECEIVE) {
 		d->ctrlSet = OHCI1394_IsoRcvContextControlSet+32*d->ctx;
 		d->ctrlClear = OHCI1394_IsoRcvContextControlClear+32*d->ctx;
 		d->cmdPtr = OHCI1394_IsoRcvCommandPtr+32*d->ctx;
 		d->ctxMatch = OHCI1394_IsoRcvContextMatch+32*d->ctx;
 
-		d->ir_prg = kzalloc(d->num_desc * sizeof(*d->ir_prg),
+		d->ir_prg = kmalloc(d->num_desc * sizeof(struct dma_cmd *), 
 				    GFP_KERNEL);
 
-		if (!d->ir_prg) {
-			PRINT(KERN_ERR, ohci->host->id, "Failed to allocate dma ir prg");
-			free_dma_iso_ctx(d);
+		if (d->ir_prg == NULL) {
+			PRINT(KERN_ERR, ohci->id, 
+			      "Failed to allocate dma ir prg");
+			free_dma_iso_ctx(&d);
 			return NULL;
 		}
-
+		memset(d->ir_prg, 0, d->num_desc * sizeof(struct dma_cmd *));
+	
 		d->nb_cmd = d->buf_size / PAGE_SIZE + 1;
 		d->left_size = (d->frame_size % PAGE_SIZE) ?
 			d->frame_size % PAGE_SIZE : PAGE_SIZE;
 
-		for (i = 0;i < d->num_desc; i++) {
-			if (dma_prog_region_alloc(&d->prg_reg[i], d->nb_cmd *
-						  sizeof(struct dma_cmd), ohci->dev)) {
-				PRINT(KERN_ERR, ohci->host->id, "Failed to allocate dma ir prg");
-				free_dma_iso_ctx(d);
+		for (i=0;i<d->num_desc;i++) {
+			d->ir_prg[i] = kmalloc(d->nb_cmd * 
+					       sizeof(struct dma_cmd), 
+					       GFP_KERNEL);
+			if (d->ir_prg[i] == NULL) {
+				PRINT(KERN_ERR, ohci->id, 
+				      "Failed to allocate dma ir prg");
+				free_dma_iso_ctx(&d);
 				return NULL;
 			}
-			d->ir_prg[i] = (struct dma_cmd *)d->prg_reg[i].kvirt;
 		}
-
-	} else {  /* OHCI_ISO_TRANSMIT */
+	}
+	else {  /* ISO_TRANSMIT */
 		d->ctrlSet = OHCI1394_IsoXmitContextControlSet+16*d->ctx;
 		d->ctrlClear = OHCI1394_IsoXmitContextControlClear+16*d->ctx;
 		d->cmdPtr = OHCI1394_IsoXmitCommandPtr+16*d->ctx;
 
-		d->it_prg = kzalloc(d->num_desc * sizeof(*d->it_prg),
+		d->it_prg = kmalloc(d->num_desc * sizeof(struct it_dma_prg *), 
 				    GFP_KERNEL);
 
-		if (!d->it_prg) {
-			PRINT(KERN_ERR, ohci->host->id,
+		if (d->it_prg == NULL) {
+			PRINT(KERN_ERR, ohci->id, 
 			      "Failed to allocate dma it prg");
-			free_dma_iso_ctx(d);
+			free_dma_iso_ctx(&d);
 			return NULL;
 		}
-
+		memset(d->it_prg, 0, d->num_desc*sizeof(struct it_dma_prg *));
+		
 		d->packet_size = packet_size;
 
 		if (PAGE_SIZE % packet_size || packet_size>4096) {
-			PRINT(KERN_ERR, ohci->host->id,
+			PRINT(KERN_ERR, ohci->id, 
 			      "Packet size %d (page_size: %ld) "
 			      "not yet supported\n",
 			      packet_size, PAGE_SIZE);
-			free_dma_iso_ctx(d);
+			free_dma_iso_ctx(&d);
 			return NULL;
 		}
 
@@ -295,45 +423,63 @@ alloc_dma_iso_ctx(struct ti_ohci *ohci, int type, int num_desc,
 		if (d->frame_size % d->packet_size) {
 			d->nb_cmd++;
 			d->left_size = d->frame_size % d->packet_size;
-		} else
+		}
+		else
 			d->left_size = d->packet_size;
 
-		for (i = 0; i < d->num_desc; i++) {
-			if (dma_prog_region_alloc(&d->prg_reg[i], d->nb_cmd *
-						sizeof(struct it_dma_prg), ohci->dev)) {
-				PRINT(KERN_ERR, ohci->host->id, "Failed to allocate dma it prg");
-				free_dma_iso_ctx(d);
+		for (i=0;i<d->num_desc;i++) {
+			d->it_prg[i] = kmalloc(d->nb_cmd * 
+					       sizeof(struct it_dma_prg), 
+					       GFP_KERNEL);
+			if (d->it_prg[i] == NULL) {
+				PRINT(KERN_ERR, ohci->id, 
+				      "Failed to allocate dma it prg");
+				free_dma_iso_ctx(&d);
 				return NULL;
 			}
-			d->it_prg[i] = (struct it_dma_prg *)d->prg_reg[i].kvirt;
 		}
 	}
 
-	d->buffer_status =
-	    kzalloc(d->num_desc * sizeof(*d->buffer_status), GFP_KERNEL);
-	d->buffer_prg_assignment =
-	    kzalloc(d->num_desc * sizeof(*d->buffer_prg_assignment), GFP_KERNEL);
-	d->buffer_time =
-	    kzalloc(d->num_desc * sizeof(*d->buffer_time), GFP_KERNEL);
-	d->last_used_cmd =
-	    kzalloc(d->num_desc * sizeof(*d->last_used_cmd), GFP_KERNEL);
-	d->next_buffer =
-	    kzalloc(d->num_desc * sizeof(*d->next_buffer), GFP_KERNEL);
+	d->buffer_status = kmalloc(d->num_desc * sizeof(unsigned int),
+				   GFP_KERNEL);
+	d->buffer_time = kmalloc(d->num_desc * sizeof(struct timeval),
+				   GFP_KERNEL);
+	d->last_used_cmd = kmalloc(d->num_desc * sizeof(unsigned int),
+				   GFP_KERNEL);
+	d->next_buffer = kmalloc(d->num_desc * sizeof(int),
+				 GFP_KERNEL);
 
-	if (!d->buffer_status || !d->buffer_prg_assignment || !d->buffer_time ||
-	    !d->last_used_cmd || !d->next_buffer) {
-		PRINT(KERN_ERR, ohci->host->id,
-		      "Failed to allocate dma_iso_ctx member");
-		free_dma_iso_ctx(d);
+	if (d->buffer_status == NULL) {
+		PRINT(KERN_ERR, ohci->id, "Failed to allocate buffer_status");
+		free_dma_iso_ctx(&d);
 		return NULL;
 	}
-
+	if (d->buffer_time == NULL) {
+		PRINT(KERN_ERR, ohci->id, "Failed to allocate buffer_time");
+		free_dma_iso_ctx(&d);
+		return NULL;
+	}
+	if (d->last_used_cmd == NULL) {
+		PRINT(KERN_ERR, ohci->id, "Failed to allocate last_used_cmd");
+		free_dma_iso_ctx(&d);
+		return NULL;
+	}
+	if (d->next_buffer == NULL) {
+		PRINT(KERN_ERR, ohci->id, "Failed to allocate next_buffer");
+		free_dma_iso_ctx(&d);
+		return NULL;
+	}
+	memset(d->buffer_status, 0, d->num_desc * sizeof(unsigned int));
+	memset(d->buffer_time, 0, d->num_desc * sizeof(struct timeval));
+	memset(d->last_used_cmd, 0, d->num_desc * sizeof(unsigned int));
+	memset(d->next_buffer, -1, d->num_desc * sizeof(int));
+	
         spin_lock_init(&d->lock);
 
-	DBGMSG(ohci->host->id, "Iso %s DMA: %d buffers "
+	PRINT(KERN_INFO, ohci->id, "Iso %s DMA: %d buffers "
 	      "of size %d allocated for a frame size %d, each with %d prgs",
-	      (type == OHCI_ISO_RECEIVE) ? "receive" : "transmit",
-	      d->num_desc - 1, d->buf_size, d->frame_size, d->nb_cmd);
+	      (type==ISO_RECEIVE) ? "receive" : "transmit",
+	      d->num_desc, d->buf_size, d->frame_size, d->nb_cmd);
 
 	return d;
 }
@@ -341,96 +487,54 @@ alloc_dma_iso_ctx(struct ti_ohci *ohci, int type, int num_desc,
 static void reset_ir_status(struct dma_iso_ctx *d, int n)
 {
 	int i;
-	d->ir_prg[n][0].status = cpu_to_le32(4);
-	d->ir_prg[n][1].status = cpu_to_le32(PAGE_SIZE-4);
-	for (i = 2; i < d->nb_cmd - 1; i++)
-		d->ir_prg[n][i].status = cpu_to_le32(PAGE_SIZE);
-	d->ir_prg[n][i].status = cpu_to_le32(d->left_size);
-}
-
-static void reprogram_dma_ir_prg(struct dma_iso_ctx *d, int n, int buffer, int flags)
-{
-	struct dma_cmd *ir_prg = d->ir_prg[n];
-	unsigned long buf = (unsigned long)d->dma.kvirt + buffer * d->buf_size;
-	int i;
-
-	d->buffer_prg_assignment[n] = buffer;
-
-	ir_prg[0].address = cpu_to_le32(dma_region_offset_to_bus(&d->dma, buf -
-  	                        (unsigned long)d->dma.kvirt));
-	ir_prg[1].address = cpu_to_le32(dma_region_offset_to_bus(&d->dma,
-				(buf + 4) - (unsigned long)d->dma.kvirt));
-
-	for (i=2;i<d->nb_cmd-1;i++) {
-		ir_prg[i].address = cpu_to_le32(dma_region_offset_to_bus(&d->dma,
-						(buf+(i-1)*PAGE_SIZE) -
-						(unsigned long)d->dma.kvirt));
-	}
-
-	ir_prg[i].control = cpu_to_le32(DMA_CTL_INPUT_MORE | DMA_CTL_UPDATE |
-				  DMA_CTL_IRQ | DMA_CTL_BRANCH | d->left_size);
-	ir_prg[i].address = cpu_to_le32(dma_region_offset_to_bus(&d->dma,
-				  (buf+(i-1)*PAGE_SIZE) - (unsigned long)d->dma.kvirt));
+	d->ir_prg[n][0].status = 4;
+	d->ir_prg[n][1].status = PAGE_SIZE-4;
+	for (i=2;i<d->nb_cmd-1;i++)
+		d->ir_prg[n][i].status = PAGE_SIZE;
+	d->ir_prg[n][i].status = d->left_size;
 }
 
 static void initialize_dma_ir_prg(struct dma_iso_ctx *d, int n, int flags)
 {
 	struct dma_cmd *ir_prg = d->ir_prg[n];
-	struct dma_prog_region *ir_reg = &d->prg_reg[n];
-	unsigned long buf = (unsigned long)d->dma.kvirt;
+	unsigned long buf = (unsigned long)d->buf+n*d->buf_size;
 	int i;
 
 	/* the first descriptor will read only 4 bytes */
-	ir_prg[0].control = cpu_to_le32(DMA_CTL_INPUT_MORE | DMA_CTL_UPDATE |
-		DMA_CTL_BRANCH | 4);
+	ir_prg[0].control = DMA_CTL_INPUT_MORE | DMA_CTL_UPDATE |
+		DMA_CTL_BRANCH | 4;
 
 	/* set the sync flag */
 	if (flags & VIDEO1394_SYNC_FRAMES)
-		ir_prg[0].control |= cpu_to_le32(DMA_CTL_WAIT);
+		ir_prg[0].control |= DMA_CTL_WAIT;
 
-	ir_prg[0].address = cpu_to_le32(dma_region_offset_to_bus(&d->dma, buf -
-				(unsigned long)d->dma.kvirt));
-	ir_prg[0].branchAddress = cpu_to_le32((dma_prog_region_offset_to_bus(ir_reg,
-					1 * sizeof(struct dma_cmd)) & 0xfffffff0) | 0x1);
+	ir_prg[0].address = kvirt_to_bus(buf);
+	ir_prg[0].branchAddress =  (virt_to_bus(&(ir_prg[1].control)) 
+				    & 0xfffffff0) | 0x1;
 
-	/* If there is *not* only one DMA page per frame (hence, d->nb_cmd==2) */
-	if (d->nb_cmd > 2) {
-		/* The second descriptor will read PAGE_SIZE-4 bytes */
-		ir_prg[1].control = cpu_to_le32(DMA_CTL_INPUT_MORE | DMA_CTL_UPDATE |
-						DMA_CTL_BRANCH | (PAGE_SIZE-4));
-		ir_prg[1].address = cpu_to_le32(dma_region_offset_to_bus(&d->dma, (buf + 4) -
-						(unsigned long)d->dma.kvirt));
-		ir_prg[1].branchAddress = cpu_to_le32((dma_prog_region_offset_to_bus(ir_reg,
-						      2 * sizeof(struct dma_cmd)) & 0xfffffff0) | 0x1);
+	/* the second descriptor will read PAGE_SIZE-4 bytes */
+	ir_prg[1].control = DMA_CTL_INPUT_MORE | DMA_CTL_UPDATE |
+		DMA_CTL_BRANCH | (PAGE_SIZE-4);
+	ir_prg[1].address = kvirt_to_bus(buf+4);
+	ir_prg[1].branchAddress =  (virt_to_bus(&(ir_prg[2].control)) 
+				    & 0xfffffff0) | 0x1;
+	
+	for (i=2;i<d->nb_cmd-1;i++) {
+		ir_prg[i].control = DMA_CTL_INPUT_MORE | DMA_CTL_UPDATE | 
+			DMA_CTL_BRANCH | PAGE_SIZE;
+		ir_prg[i].address = kvirt_to_bus(buf+(i-1)*PAGE_SIZE);
 
-		for (i = 2; i < d->nb_cmd - 1; i++) {
-			ir_prg[i].control = cpu_to_le32(DMA_CTL_INPUT_MORE | DMA_CTL_UPDATE |
-							DMA_CTL_BRANCH | PAGE_SIZE);
-			ir_prg[i].address = cpu_to_le32(dma_region_offset_to_bus(&d->dma,
-							(buf+(i-1)*PAGE_SIZE) -
-							(unsigned long)d->dma.kvirt));
-
-			ir_prg[i].branchAddress =
-				cpu_to_le32((dma_prog_region_offset_to_bus(ir_reg,
-					    (i + 1) * sizeof(struct dma_cmd)) & 0xfffffff0) | 0x1);
-		}
-
-		/* The last descriptor will generate an interrupt */
-		ir_prg[i].control = cpu_to_le32(DMA_CTL_INPUT_MORE | DMA_CTL_UPDATE |
-						DMA_CTL_IRQ | DMA_CTL_BRANCH | d->left_size);
-		ir_prg[i].address = cpu_to_le32(dma_region_offset_to_bus(&d->dma,
-						(buf+(i-1)*PAGE_SIZE) -
-						(unsigned long)d->dma.kvirt));
-	} else {
-		/* Only one DMA page is used. Read d->left_size immediately and */
-		/* generate an interrupt as this is also the last page. */
-		ir_prg[1].control = cpu_to_le32(DMA_CTL_INPUT_MORE | DMA_CTL_UPDATE |
-						DMA_CTL_IRQ | DMA_CTL_BRANCH | (d->left_size-4));
-		ir_prg[1].address = cpu_to_le32(dma_region_offset_to_bus(&d->dma,
-						(buf + 4) - (unsigned long)d->dma.kvirt));
+		ir_prg[i].branchAddress =  
+			(virt_to_bus(&(ir_prg[i+1].control)) 
+			 & 0xfffffff0) | 0x1;
 	}
-}
 
+	/* the last descriptor will generate an interrupt */
+	ir_prg[i].control = DMA_CTL_INPUT_MORE | DMA_CTL_UPDATE | 
+		DMA_CTL_IRQ | DMA_CTL_BRANCH | d->left_size;
+	ir_prg[i].address = kvirt_to_bus(buf+(i-1)*PAGE_SIZE);
+}
+	
 static void initialize_dma_ir_ctx(struct dma_iso_ctx *d, int tag, int flags)
 {
 	struct ti_ohci *ohci = (struct ti_ohci *)d->ohci;
@@ -452,56 +556,79 @@ static void initialize_dma_ir_ctx(struct dma_iso_ctx *d, int tag, int flags)
 	reg_write(ohci, d->ctrlSet, 0x80000000);
 
 	/* Set isoch header */
-	if (flags & VIDEO1394_INCLUDE_ISO_HEADERS)
+	if (flags & VIDEO1394_INCLUDE_ISO_HEADERS) 
 		reg_write(ohci, d->ctrlSet, 0x40000000);
 
-	/* Set the context match register to match on all tags,
+	/* Set the context match register to match on all tags, 
 	   sync for sync tag, and listen to d->channel */
 	reg_write(ohci, d->ctxMatch, 0xf0000000|((tag&0xf)<<8)|d->channel);
-
+	
 	/* Set up isoRecvIntMask to generate interrupts */
 	reg_write(ohci, OHCI1394_IsoRecvIntMaskSet, 1<<d->ctx);
 }
 
 /* find which context is listening to this channel */
-static struct dma_iso_ctx *
-find_ctx(struct list_head *list, int type, int channel)
+int ir_ctx_listening(struct video_card *video, int channel)
 {
-	struct dma_iso_ctx *ctx;
+	int i;
+	struct ti_ohci *ohci = video->ohci;
 
-	list_for_each_entry(ctx, list, link) {
-		if (ctx->type == type && ctx->channel == channel)
-			return ctx;
-	}
+	for (i=0;i<ohci->nb_iso_rcv_ctx-1;i++) 
+		if (video->ir_context[i]) {
+			if (video->ir_context[i]->channel==channel)
+				return i;
+		}
+		
+	PRINT(KERN_ERR, ohci->id, "No iso context is listening to channel %d",
+	      channel);
 
-	return NULL;
+	return -1;
 }
 
-static void wakeup_dma_ir_ctx(unsigned long l)
+int it_ctx_talking(struct video_card *video, int channel)
 {
-	struct dma_iso_ctx *d = (struct dma_iso_ctx *) l;
+	int i;
+	struct ti_ohci *ohci = video->ohci;
+
+	for (i=0;i<ohci->nb_iso_xmit_ctx;i++) 
+		if (video->it_context[i]) {
+			if (video->it_context[i]->channel==channel)
+				return i;
+		}
+		
+	PRINT(KERN_ERR, ohci->id, "No iso context is talking to channel %d",
+	      channel);
+
+	return -1;
+}
+
+int wakeup_dma_ir_ctx(struct ti_ohci *ohci, struct dma_iso_ctx *d) 
+{
 	int i;
 
-	spin_lock(&d->lock);
-
-	for (i = 0; i < d->num_desc; i++) {
-		if (d->ir_prg[i][d->nb_cmd-1].status & cpu_to_le32(0xFFFF0000)) {
-			reset_ir_status(d, i);
-			d->buffer_status[d->buffer_prg_assignment[i]] = VIDEO1394_BUFFER_READY;
-			do_gettimeofday(&d->buffer_time[d->buffer_prg_assignment[i]]);
-		}
+	if (d==NULL) {
+		PRINT(KERN_ERR, ohci->id, "Iso receive event received but "
+		      "context not allocated");
+		return -EFAULT;
 	}
 
+	spin_lock(&d->lock);
+	for (i=0;i<d->num_desc;i++) {
+		if (d->ir_prg[i][d->nb_cmd-1].status & 0xFFFF0000) {
+			reset_ir_status(d, i);
+			d->buffer_status[i] = VIDEO1394_BUFFER_READY;
+			get_fast_time(&d->buffer_time[i]);
+		}
+	}
 	spin_unlock(&d->lock);
-
-	if (waitqueue_active(&d->waitq))
-		wake_up_interruptible(&d->waitq);
+	if (waitqueue_active(&d->waitq)) wake_up_interruptible(&d->waitq);
+	return 0;
 }
 
 static inline void put_timestamp(struct ti_ohci *ohci, struct dma_iso_ctx * d,
 				 int n)
 {
-	unsigned char* buf = d->dma.kvirt + n * d->buf_size;
+	unsigned char* buf = d->buf + n * d->buf_size;
 	u32 cycleTimer;
 	u32 timeStamp;
 
@@ -514,12 +641,12 @@ static inline void put_timestamp(struct ti_ohci *ohci, struct dma_iso_ctx * d,
 	timeStamp = ((cycleTimer & 0x0fff) + d->syt_offset); /* 11059 = 450 us */
 	timeStamp = (timeStamp % 3072 + ((timeStamp / 3072) << 12)
 		+ (cycleTimer & 0xf000)) & 0xffff;
-
-	buf[6] = timeStamp >> 8;
-	buf[7] = timeStamp & 0xff;
+	
+	buf[6] = timeStamp >> 8; 
+	buf[7] = timeStamp & 0xff; 
 
     /* if first packet is empty packet, then put timestamp into the next full one too */
-    if ( (le32_to_cpu(d->it_prg[n][0].data[1]) >>16) == 0x008) {
+    if ( (d->it_prg[n][0].data[1] >>16) == 0x008) {
    	    buf += d->packet_size;
     	buf[6] = timeStamp >> 8;
 	    buf[7] = timeStamp & 0xff;
@@ -530,7 +657,7 @@ static inline void put_timestamp(struct ti_ohci *ohci, struct dma_iso_ctx * d,
 	if (n == -1) {
 	  return;
 	}
-	buf = d->dma.kvirt + n * d->buf_size;
+	buf = d->buf + n * d->buf_size;
 
 	timeStamp += (d->last_used_cmd[n] << 12) & 0xffff;
 
@@ -538,7 +665,7 @@ static inline void put_timestamp(struct ti_ohci *ohci, struct dma_iso_ctx * d,
 	buf[7] = timeStamp & 0xff;
 
     /* if first packet is empty packet, then put timestamp into the next full one too */
-    if ( (le32_to_cpu(d->it_prg[n][0].data[1]) >>16) == 0x008) {
+    if ( (d->it_prg[n][0].data[1] >>16) == 0x008) {
    	    buf += d->packet_size;
     	buf[6] = timeStamp >> 8;
 	    buf[7] = timeStamp & 0xff;
@@ -547,95 +674,88 @@ static inline void put_timestamp(struct ti_ohci *ohci, struct dma_iso_ctx * d,
 #if 0
 	printk("curr: %d, next: %d, cycleTimer: %08x timeStamp: %08x\n",
 	       curr, n, cycleTimer, timeStamp);
-#endif
+#endif	
 }
 
-static void wakeup_dma_it_ctx(unsigned long l)
+int wakeup_dma_it_ctx(struct ti_ohci *ohci, struct dma_iso_ctx *d) 
 {
-	struct dma_iso_ctx *d = (struct dma_iso_ctx *) l;
-	struct ti_ohci *ohci = d->ohci;
 	int i;
 
-	spin_lock(&d->lock);
+	if (d==NULL) {
+		PRINT(KERN_ERR, ohci->id, "Iso transmit event received but "
+		      "context not allocated");
+		return -EFAULT;
+	}
 
-	for (i = 0; i < d->num_desc; i++) {
-		if (d->it_prg[i][d->last_used_cmd[i]].end.status &
-		    cpu_to_le32(0xFFFF0000)) {
+	spin_lock(&d->lock);
+	for (i=0;i<d->num_desc;i++) {
+		if (d->it_prg[i][d->last_used_cmd[i]].end.status& 0xFFFF0000) {
 			int next = d->next_buffer[i];
 			put_timestamp(ohci, d, next);
 			d->it_prg[i][d->last_used_cmd[i]].end.status = 0;
-			d->buffer_status[d->buffer_prg_assignment[i]] = VIDEO1394_BUFFER_READY;
+			d->buffer_status[i] = VIDEO1394_BUFFER_READY;
 		}
 	}
-
 	spin_unlock(&d->lock);
-
-	if (waitqueue_active(&d->waitq))
-		wake_up_interruptible(&d->waitq);
-}
-
-static void reprogram_dma_it_prg(struct dma_iso_ctx  *d, int n, int buffer)
-{
-	struct it_dma_prg *it_prg = d->it_prg[n];
-	unsigned long buf = (unsigned long)d->dma.kvirt + buffer * d->buf_size;
-	int i;
-
-	d->buffer_prg_assignment[n] = buffer;
-	for (i=0;i<d->nb_cmd;i++) {
-	  it_prg[i].end.address =
-		cpu_to_le32(dma_region_offset_to_bus(&d->dma,
-			(buf+i*d->packet_size) - (unsigned long)d->dma.kvirt));
-	}
+	if (waitqueue_active(&d->waitq)) wake_up_interruptible(&d->waitq);
+	return 0;
 }
 
 static void initialize_dma_it_prg(struct dma_iso_ctx *d, int n, int sync_tag)
 {
 	struct it_dma_prg *it_prg = d->it_prg[n];
-	struct dma_prog_region *it_reg = &d->prg_reg[n];
-	unsigned long buf = (unsigned long)d->dma.kvirt;
+	unsigned long buf = (unsigned long)d->buf+n*d->buf_size;
 	int i;
 	d->last_used_cmd[n] = d->nb_cmd - 1;
 	for (i=0;i<d->nb_cmd;i++) {
-
-		it_prg[i].begin.control = cpu_to_le32(DMA_CTL_OUTPUT_MORE |
-			DMA_CTL_IMMEDIATE | 8) ;
+				 
+		it_prg[i].begin.control = DMA_CTL_OUTPUT_MORE |
+			DMA_CTL_IMMEDIATE | 8 ;
 		it_prg[i].begin.address = 0;
-
+		
 		it_prg[i].begin.status = 0;
-
-		it_prg[i].data[0] = cpu_to_le32(
-			(IEEE1394_SPEED_100 << 16)
+		
+		it_prg[i].data[0] = 
+			(SPEED_100 << 16) 
 			| (/* tag */ 1 << 14)
-			| (d->channel << 8)
-			| (TCODE_ISO_DATA << 4));
-		if (i==0) it_prg[i].data[0] |= cpu_to_le32(sync_tag);
-		it_prg[i].data[1] = cpu_to_le32(d->packet_size << 16);
+			| (d->channel << 8) 
+			| (TCODE_ISO_DATA << 4);
+		if (i==0) it_prg[i].data[0] |= sync_tag;
+		it_prg[i].data[1] = d->packet_size << 16;
 		it_prg[i].data[2] = 0;
 		it_prg[i].data[3] = 0;
-
-		it_prg[i].end.control = cpu_to_le32(DMA_CTL_OUTPUT_LAST |
-			    	    	     DMA_CTL_BRANCH);
+		
+		it_prg[i].end.control = DMA_CTL_OUTPUT_LAST | DMA_CTL_BRANCH;
 		it_prg[i].end.address =
-			cpu_to_le32(dma_region_offset_to_bus(&d->dma, (buf+i*d->packet_size) -
-						(unsigned long)d->dma.kvirt));
+			kvirt_to_bus(buf+i*d->packet_size);
 
 		if (i<d->nb_cmd-1) {
-			it_prg[i].end.control |= cpu_to_le32(d->packet_size);
-			it_prg[i].begin.branchAddress =
-				cpu_to_le32((dma_prog_region_offset_to_bus(it_reg, (i + 1) *
-					sizeof(struct it_dma_prg)) & 0xfffffff0) | 0x3);
-			it_prg[i].end.branchAddress =
-				cpu_to_le32((dma_prog_region_offset_to_bus(it_reg, (i + 1) *
-					sizeof(struct it_dma_prg)) & 0xfffffff0) | 0x3);
-		} else {
+			it_prg[i].end.control |= d->packet_size;
+			it_prg[i].begin.branchAddress = 
+				(virt_to_bus(&(it_prg[i+1].begin.control)) 
+				 & 0xfffffff0) | 0x3;
+			it_prg[i].end.branchAddress = 
+				(virt_to_bus(&(it_prg[i+1].begin.control)) 
+				 & 0xfffffff0) | 0x3;
+		}
+		else {
 			/* the last prg generates an interrupt */
-			it_prg[i].end.control |= cpu_to_le32(DMA_CTL_UPDATE |
-				DMA_CTL_IRQ | d->left_size);
+			it_prg[i].end.control |= DMA_CTL_UPDATE | 
+				DMA_CTL_IRQ | d->left_size;
 			/* the last prg doesn't branch */
 			it_prg[i].begin.branchAddress = 0;
 			it_prg[i].end.branchAddress = 0;
 		}
 		it_prg[i].end.status = 0;
+
+#if 0
+		printk("%d:%d: %08x-%08x ctrl %08x brch %08x d0 %08x d1 %08x\n",n,i,
+		       virt_to_bus(&(it_prg[i].begin.control)),
+		       virt_to_bus(&(it_prg[i].end.control)),
+		       it_prg[i].end.control,
+		       it_prg[i].end.branchAddress,
+		       it_prg[i].data[0], it_prg[i].data[1]);
+#endif
 	}
 }
 
@@ -644,7 +764,6 @@ static void initialize_dma_it_prg_var_packet_queue(
 	struct ti_ohci *ohci)
 {
 	struct it_dma_prg *it_prg = d->it_prg[n];
-	struct dma_prog_region *it_reg = &d->prg_reg[n];
 	int i;
 
 #if 0
@@ -661,21 +780,21 @@ static void initialize_dma_it_prg_var_packet_queue(
 		} else {
 			size = packet_sizes[i];
 		}
-		it_prg[i].data[1] = cpu_to_le32(size << 16);
-		it_prg[i].end.control = cpu_to_le32(DMA_CTL_OUTPUT_LAST | DMA_CTL_BRANCH);
+		it_prg[i].data[1] = size << 16; 
+		it_prg[i].end.control = DMA_CTL_OUTPUT_LAST | DMA_CTL_BRANCH;
 
 		if (i < d->nb_cmd-1 && packet_sizes[i+1] != 0) {
-			it_prg[i].end.control |= cpu_to_le32(size);
-			it_prg[i].begin.branchAddress =
-				cpu_to_le32((dma_prog_region_offset_to_bus(it_reg, (i + 1) *
-					sizeof(struct it_dma_prg)) & 0xfffffff0) | 0x3);
-			it_prg[i].end.branchAddress =
-				cpu_to_le32((dma_prog_region_offset_to_bus(it_reg, (i + 1) *
-					sizeof(struct it_dma_prg)) & 0xfffffff0) | 0x3);
+			it_prg[i].end.control |= size;
+			it_prg[i].begin.branchAddress = 
+				(virt_to_bus(&(it_prg[i+1].begin.control)) 
+				 & 0xfffffff0) | 0x3;
+			it_prg[i].end.branchAddress = 
+				(virt_to_bus(&(it_prg[i+1].begin.control)) 
+				 & 0xfffffff0) | 0x3;
 		} else {
 			/* the last prg generates an interrupt */
-			it_prg[i].end.control |= cpu_to_le32(DMA_CTL_UPDATE |
-				DMA_CTL_IRQ | size);
+			it_prg[i].end.control |= DMA_CTL_UPDATE | 
+				DMA_CTL_IRQ | size;
 			/* the last prg doesn't branch */
 			it_prg[i].begin.branchAddress = 0;
 			it_prg[i].end.branchAddress = 0;
@@ -698,271 +817,330 @@ static void initialize_dma_it_ctx(struct dma_iso_ctx *d, int sync_tag,
 
 	for (i=0;i<d->num_desc;i++)
 		initialize_dma_it_prg(d, i, sync_tag);
-
+	
 	/* Set up isoRecvIntMask to generate interrupts */
 	reg_write(ohci, OHCI1394_IsoXmitIntMaskSet, 1<<d->ctx);
 }
 
-static inline unsigned video1394_buffer_state(struct dma_iso_ctx *d,
-					      unsigned int buffer)
+static int do_iso_mmap(struct ti_ohci *ohci, struct dma_iso_ctx *d, 
+		       const char *adr, unsigned long size)
 {
-	unsigned long flags;
-	unsigned int ret;
-	spin_lock_irqsave(&d->lock, flags);
-	ret = d->buffer_status[buffer];
-	spin_unlock_irqrestore(&d->lock, flags);
-	return ret;
+        unsigned long start=(unsigned long) adr;
+        unsigned long page,pos;
+
+        if (size>d->num_desc * d->buf_size) {
+		PRINT(KERN_ERR, ohci->id, 
+		      "iso context %d buf size is different from mmap size", 
+		      d->ctx);
+                return -EINVAL;
+	}
+        if (!d->buf) {
+		PRINT(KERN_ERR, ohci->id, 
+		      "iso context %d is not allocated", d->ctx);
+		return -EINVAL;
+	}
+
+        pos=(unsigned long) d->buf;
+        while (size > 0) {
+                page = kvirt_to_pa(pos);
+                if (remap_page_range(start, page, PAGE_SIZE, PAGE_SHARED))
+                        return -EAGAIN;
+                start+=PAGE_SIZE;
+                pos+=PAGE_SIZE;
+                size-=PAGE_SIZE;
+        }
+        return 0;
 }
 
-static int __video1394_ioctl(struct file *file,
-			     unsigned int cmd, unsigned long arg)
+static int video1394_ioctl(struct inode *inode, struct file *file,
+			   unsigned int cmd, unsigned long arg)
 {
-	struct file_ctx *ctx = (struct file_ctx *)file->private_data;
-	struct ti_ohci *ohci = ctx->ohci;
+	struct video_card *video = NULL;
+	struct ti_ohci *ohci = NULL;
 	unsigned long flags;
-	void __user *argp = (void __user *)arg;
+	struct list_head *lh;
+
+	spin_lock_irqsave(&video1394_cards_lock, flags);
+	if (!list_empty(&video1394_cards)) {
+		struct video_card *p;
+		list_for_each(lh, &video1394_cards) {
+			p = list_entry(lh, struct video_card, list);
+			if (p->id == MINOR(inode->i_rdev)) {
+				video = p;
+				ohci = video->ohci;
+				break;
+			}
+		}
+	}
+	spin_unlock_irqrestore(&video1394_cards_lock, flags);
+
+	if (video == NULL) {
+		PRINT_G(KERN_ERR, __FUNCTION__": Unknown video card for minor %d", MINOR(inode->i_rdev));
+		return -EFAULT;
+	}
 
 	switch(cmd)
 	{
-	case VIDEO1394_IOC_LISTEN_CHANNEL:
-	case VIDEO1394_IOC_TALK_CHANNEL:
+	case VIDEO1394_LISTEN_CHANNEL:
+	case VIDEO1394_TALK_CHANNEL:
 	{
 		struct video1394_mmap v;
 		u64 mask;
-		struct dma_iso_ctx *d;
 		int i;
 
-		if (copy_from_user(&v, argp, sizeof(v)))
+		if(copy_from_user(&v, (void *)arg, sizeof(v)))
 			return -EFAULT;
 
 		/* if channel < 0, find lowest available one */
 		if (v.channel < 0) {
 		    mask = (u64)0x1;
-		    for (i=0; ; i++) {
-			if (i == ISO_CHANNELS) {
-			    PRINT(KERN_ERR, ohci->host->id, 
-				  "No free channel found");
-			    return -EAGAIN;
-			}
+		    for (i=0; i<ISO_CHANNELS; i++) {
 			if (!(ohci->ISO_channel_usage & mask)) {
 			    v.channel = i;
-			    PRINT(KERN_INFO, ohci->host->id, "Found free channel %d", i);
+			    PRINT(KERN_INFO, ohci->id, "Found free channel %d\n", i);
 			    break;
 			}
 			mask = mask << 1;
 		    }
-		} else if (v.channel >= ISO_CHANNELS) {
-			PRINT(KERN_ERR, ohci->host->id,
+		}
+		    
+		if (v.channel<0 || v.channel>(ISO_CHANNELS-1)) {
+			PRINT(KERN_ERR, ohci->id, 
 			      "Iso channel %d out of bounds", v.channel);
-			return -EINVAL;
-		} else {
-			mask = (u64)0x1<<v.channel;
+			return -EFAULT;
 		}
-		DBGMSG(ohci->host->id, "mask: %08X%08X usage: %08X%08X\n",
-			(u32)(mask>>32),(u32)(mask&0xffffffff),
-			(u32)(ohci->ISO_channel_usage>>32),
-			(u32)(ohci->ISO_channel_usage&0xffffffff));
+		mask = (u64)0x1<<v.channel;
+		printk("mask: %08X%08X usage: %08X%08X\n",
+		       (u32)(mask>>32),(u32)(mask&0xffffffff),
+		       (u32)(ohci->ISO_channel_usage>>32),
+		       (u32)(ohci->ISO_channel_usage&0xffffffff));
 		if (ohci->ISO_channel_usage & mask) {
-			PRINT(KERN_ERR, ohci->host->id,
+			PRINT(KERN_ERR, ohci->id, 
 			      "Channel %d is already taken", v.channel);
-			return -EBUSY;
+			return -EFAULT;
 		}
-
-		if (v.buf_size == 0 || v.buf_size > VIDEO1394_MAX_SIZE) {
-			PRINT(KERN_ERR, ohci->host->id,
+		ohci->ISO_channel_usage |= mask;
+		
+		if (v.buf_size<=0) {
+			PRINT(KERN_ERR, ohci->id,
 			      "Invalid %d length buffer requested",v.buf_size);
-			return -EINVAL;
+			return -EFAULT;
 		}
 
-		if (v.nb_buffers == 0 || v.nb_buffers > VIDEO1394_MAX_SIZE) {
-			PRINT(KERN_ERR, ohci->host->id,
+		if (v.nb_buffers<=0) {
+			PRINT(KERN_ERR, ohci->id,
 			      "Invalid %d buffers requested",v.nb_buffers);
-			return -EINVAL;
+			return -EFAULT;
 		}
 
 		if (v.nb_buffers * v.buf_size > VIDEO1394_MAX_SIZE) {
-			PRINT(KERN_ERR, ohci->host->id,
-			      "%d buffers of size %d bytes is too big",
+			PRINT(KERN_ERR, ohci->id, 
+			      "%d buffers of size %d bytes is too big", 
 			      v.nb_buffers, v.buf_size);
-			return -EINVAL;
+			return -EFAULT;
 		}
 
-		if (cmd == VIDEO1394_IOC_LISTEN_CHANNEL) {
-			d = alloc_dma_iso_ctx(ohci, OHCI_ISO_RECEIVE,
-					      v.nb_buffers + 1, v.buf_size,
-					      v.channel, 0);
-
-			if (d == NULL) {
-				PRINT(KERN_ERR, ohci->host->id,
-				      "Couldn't allocate ir context");
-				return -EAGAIN;
+		if (cmd == VIDEO1394_LISTEN_CHANNEL) {
+			/* find a free iso receive context */
+			for (i=0;i<ohci->nb_iso_rcv_ctx-1;i++) 
+				if (video->ir_context[i]==NULL) break;
+			    
+			if (i==(ohci->nb_iso_rcv_ctx-1)) {
+				PRINT(KERN_ERR, ohci->id, 
+				      "No iso context available");
+				return -EFAULT;
 			}
-			initialize_dma_ir_ctx(d, v.sync_tag, v.flags);
 
-			ctx->current_ctx = d;
+			video->ir_context[i] = 
+				alloc_dma_iso_ctx(ohci, ISO_RECEIVE, i+1, 
+						  v.nb_buffers, v.buf_size, 
+						  v.channel, 0);
 
-			v.buf_size = d->buf_size;
-			list_add_tail(&d->link, &ctx->context_list);
+			if (video->ir_context[i] == NULL) {
+				PRINT(KERN_ERR, ohci->id, 
+				      "Couldn't allocate ir context");
+				return -EFAULT;
+			}
+			initialize_dma_ir_ctx(video->ir_context[i], 
+					      v.sync_tag, v.flags);
 
-			DBGMSG(ohci->host->id,
-			      "iso context %d listen on channel %d",
-			      d->ctx, v.channel);
+			video->current_ctx = video->ir_context[i];
+
+			v.buf_size = video->ir_context[i]->buf_size;
+
+			PRINT(KERN_INFO, ohci->id, 
+			      "iso context %d listen on channel %d", i+1, 
+			      v.channel);
 		}
 		else {
-			d = alloc_dma_iso_ctx(ohci, OHCI_ISO_TRANSMIT,
-					      v.nb_buffers + 1, v.buf_size,
-					      v.channel, v.packet_size);
-
-			if (d == NULL) {
-				PRINT(KERN_ERR, ohci->host->id,
-				      "Couldn't allocate it context");
-				return -EAGAIN;
+			/* find a free iso transmit context */
+			for (i=0;i<ohci->nb_iso_xmit_ctx;i++) 
+				if (video->it_context[i]==NULL) break;
+			    
+			if (i==ohci->nb_iso_xmit_ctx) {
+				PRINT(KERN_ERR, ohci->id, 
+				      "No iso context available");
+				return -EFAULT;
 			}
-			initialize_dma_it_ctx(d, v.sync_tag,
-					      v.syt_offset, v.flags);
+			
+			video->it_context[i] = 
+				alloc_dma_iso_ctx(ohci, ISO_TRANSMIT, i, 
+						  v.nb_buffers, v.buf_size, 
+						  v.channel, v.packet_size);
 
-			ctx->current_ctx = d;
+			if (video->it_context[i] == NULL) {
+				PRINT(KERN_ERR, ohci->id, 
+				      "Couldn't allocate it context");
+				return -EFAULT;
+			}
+			initialize_dma_it_ctx(video->it_context[i], 
+					      v.sync_tag, v.syt_offset, v.flags);
 
-			v.buf_size = d->buf_size;
+			video->current_ctx = video->it_context[i];
 
-			list_add_tail(&d->link, &ctx->context_list);
+			v.buf_size = video->it_context[i]->buf_size;
 
-			DBGMSG(ohci->host->id,
-			      "Iso context %d talk on channel %d", d->ctx,
+			PRINT(KERN_INFO, ohci->id, 
+			      "Iso context %d talk on channel %d", i, 
 			      v.channel);
 		}
 
-		if (copy_to_user(argp, &v, sizeof(v))) {
-			/* FIXME : free allocated dma resources */
+		if(copy_to_user((void *)arg, &v, sizeof(v)))
 			return -EFAULT;
-		}
-		
-		ohci->ISO_channel_usage |= mask;
 
 		return 0;
 	}
-	case VIDEO1394_IOC_UNLISTEN_CHANNEL:
-	case VIDEO1394_IOC_UNTALK_CHANNEL:
+	case VIDEO1394_UNLISTEN_CHANNEL: 
+	case VIDEO1394_UNTALK_CHANNEL:
 	{
 		int channel;
 		u64 mask;
-		struct dma_iso_ctx *d;
+		int i;
 
-		if (copy_from_user(&channel, argp, sizeof(int)))
+		if(copy_from_user(&channel, (void *)arg, sizeof(int)))
 			return -EFAULT;
 
-		if (channel < 0 || channel >= ISO_CHANNELS) {
-			PRINT(KERN_ERR, ohci->host->id,
+		if (channel<0 || channel>(ISO_CHANNELS-1)) {
+			PRINT(KERN_ERR, ohci->id, 
 			      "Iso channel %d out of bound", channel);
-			return -EINVAL;
+			return -EFAULT;
 		}
 		mask = (u64)0x1<<channel;
 		if (!(ohci->ISO_channel_usage & mask)) {
-			PRINT(KERN_ERR, ohci->host->id,
+			PRINT(KERN_ERR, ohci->id, 
 			      "Channel %d is not being used", channel);
-			return -ESRCH;
+			return -EFAULT;
 		}
-
-		/* Mark this channel as unused */
 		ohci->ISO_channel_usage &= ~mask;
 
-		if (cmd == VIDEO1394_IOC_UNLISTEN_CHANNEL)
-			d = find_ctx(&ctx->context_list, OHCI_ISO_RECEIVE, channel);
-		else
-			d = find_ctx(&ctx->context_list, OHCI_ISO_TRANSMIT, channel);
+		if (cmd == VIDEO1394_UNLISTEN_CHANNEL) {
+			i = ir_ctx_listening(video, channel);
+			if (i<0) return -EFAULT;
 
-		if (d == NULL) return -ESRCH;
-		DBGMSG(ohci->host->id, "Iso context %d "
-		      "stop talking on channel %d", d->ctx, channel);
-		free_dma_iso_ctx(d);
+			free_dma_iso_ctx(&video->ir_context[i]);
 
+			PRINT(KERN_INFO, ohci->id, 
+			      "Iso context %d stop listening on channel %d", 
+			      i+1, channel);
+		}
+		else {
+			i = it_ctx_talking(video, channel);
+			if (i<0) return -EFAULT;
+
+			free_dma_iso_ctx(&video->it_context[i]);
+
+			PRINT(KERN_INFO, ohci->id, 
+			      "Iso context %d stop talking on channel %d", 
+			      i, channel);
+		}
+		
 		return 0;
 	}
-	case VIDEO1394_IOC_LISTEN_QUEUE_BUFFER:
+	case VIDEO1394_LISTEN_QUEUE_BUFFER:
 	{
 		struct video1394_wait v;
 		struct dma_iso_ctx *d;
-		int next_prg;
+		int i;
 
-		if (copy_from_user(&v, argp, sizeof(v)))
+		if(copy_from_user(&v, (void *)arg, sizeof(v)))
 			return -EFAULT;
 
-		d = find_ctx(&ctx->context_list, OHCI_ISO_RECEIVE, v.channel);
-		if (d == NULL) return -EFAULT;
+		i = ir_ctx_listening(video, v.channel);
+		if (i<0) return -EFAULT;
+		d = video->ir_context[i];
 
-		if (v.buffer>=d->num_desc - 1) {
-			PRINT(KERN_ERR, ohci->host->id,
+		if ((v.buffer<0) || (v.buffer>d->num_desc)) {
+			PRINT(KERN_ERR, ohci->id, 
 			      "Buffer %d out of range",v.buffer);
-			return -EINVAL;
+			return -EFAULT;
 		}
-
+		
 		spin_lock_irqsave(&d->lock,flags);
 
 		if (d->buffer_status[v.buffer]==VIDEO1394_BUFFER_QUEUED) {
-			PRINT(KERN_ERR, ohci->host->id,
+			PRINT(KERN_ERR, ohci->id, 
 			      "Buffer %d is already used",v.buffer);
 			spin_unlock_irqrestore(&d->lock,flags);
-			return -EBUSY;
+			return -EFAULT;
 		}
-
+		
 		d->buffer_status[v.buffer]=VIDEO1394_BUFFER_QUEUED;
 
-		next_prg = (d->last_buffer + 1) % d->num_desc;
-		if (d->last_buffer>=0)
-			d->ir_prg[d->last_buffer][d->nb_cmd-1].branchAddress =
-				cpu_to_le32((dma_prog_region_offset_to_bus(&d->prg_reg[next_prg], 0)
-					& 0xfffffff0) | 0x1);
+		if (d->last_buffer>=0) 
+			d->ir_prg[d->last_buffer][d->nb_cmd-1].branchAddress = 
+				(virt_to_bus(&(d->ir_prg[v.buffer][0].control)) 
+				 & 0xfffffff0) | 0x1;
 
-		d->last_buffer = next_prg;
-		reprogram_dma_ir_prg(d, d->last_buffer, v.buffer, d->flags);
+		d->last_buffer = v.buffer;
 
 		d->ir_prg[d->last_buffer][d->nb_cmd-1].branchAddress = 0;
 
 		spin_unlock_irqrestore(&d->lock,flags);
 
-		if (!(reg_read(ohci, d->ctrlSet) & 0x8000))
+		if (!(reg_read(ohci, d->ctrlSet) & 0x8000)) 
 		{
-			DBGMSG(ohci->host->id, "Starting iso DMA ctx=%d",d->ctx);
+			DBGMSG(ohci->id, "Starting iso DMA ctx=%d",d->ctx);
 
 			/* Tell the controller where the first program is */
-			reg_write(ohci, d->cmdPtr,
-				  dma_prog_region_offset_to_bus(&d->prg_reg[d->last_buffer], 0) | 0x1);
-
+			reg_write(ohci, d->cmdPtr, 
+				  virt_to_bus(&(d->ir_prg[v.buffer][0]))|0x1);
+			
 			/* Run IR context */
 			reg_write(ohci, d->ctrlSet, 0x8000);
 		}
 		else {
 			/* Wake up dma context if necessary */
 			if (!(reg_read(ohci, d->ctrlSet) & 0x400)) {
-				DBGMSG(ohci->host->id,
+				PRINT(KERN_INFO, ohci->id, 
 				      "Waking up iso dma ctx=%d", d->ctx);
 				reg_write(ohci, d->ctrlSet, 0x1000);
 			}
 		}
 		return 0;
-
+		
 	}
-	case VIDEO1394_IOC_LISTEN_WAIT_BUFFER:
-	case VIDEO1394_IOC_LISTEN_POLL_BUFFER:
+	case VIDEO1394_LISTEN_WAIT_BUFFER:
+	case VIDEO1394_LISTEN_POLL_BUFFER:
 	{
 		struct video1394_wait v;
 		struct dma_iso_ctx *d;
-		int i = 0;
+		int i;
 
-		if (copy_from_user(&v, argp, sizeof(v)))
+		if(copy_from_user(&v, (void *)arg, sizeof(v)))
 			return -EFAULT;
 
-		d = find_ctx(&ctx->context_list, OHCI_ISO_RECEIVE, v.channel);
-		if (d == NULL) return -EFAULT;
+		i = ir_ctx_listening(video, v.channel);
+		if (i<0) return -EFAULT;
+		d = video->ir_context[i];
 
-		if (v.buffer>d->num_desc - 1) {
-			PRINT(KERN_ERR, ohci->host->id,
+		if ((v.buffer<0) || (v.buffer>d->num_desc)) {
+			PRINT(KERN_ERR, ohci->id, 
 			      "Buffer %d out of range",v.buffer);
-			return -EINVAL;
+			return -EFAULT;
 		}
 
 		/*
-		 * I change the way it works so that it returns
+		 * I change the way it works so that it returns 
 		 * the last received frame.
 		 */
 		spin_lock_irqsave(&d->lock, flags);
@@ -971,167 +1149,170 @@ static int __video1394_ioctl(struct file *file,
 			d->buffer_status[v.buffer]=VIDEO1394_BUFFER_FREE;
 			break;
 		case VIDEO1394_BUFFER_QUEUED:
-			if (cmd == VIDEO1394_IOC_LISTEN_POLL_BUFFER) {
+			if (cmd == VIDEO1394_LISTEN_POLL_BUFFER) {
 			    /* for polling, return error code EINTR */
 			    spin_unlock_irqrestore(&d->lock, flags);
 			    return -EINTR;
 			}
 
-			spin_unlock_irqrestore(&d->lock, flags);
-			wait_event_interruptible(d->waitq,
-					video1394_buffer_state(d, v.buffer) ==
-					 VIDEO1394_BUFFER_READY);
-			if (signal_pending(current))
-                                return -EINTR;
-			spin_lock_irqsave(&d->lock, flags);
+#if 1
+			while(d->buffer_status[v.buffer]!=
+			      VIDEO1394_BUFFER_READY) {
+				spin_unlock_irqrestore(&d->lock, flags);
+				interruptible_sleep_on(&d->waitq);
+				spin_lock_irqsave(&d->lock, flags);
+				if(signal_pending(current)) {
+					spin_unlock_irqrestore(&d->lock,flags);
+					return -EINTR;
+				}
+			}
+#else
+			if (wait_event_interruptible(d->waitq, 
+						     d->buffer_status[v.buffer]
+						     == VIDEO1394_BUFFER_READY)
+			    == -ERESTARTSYS)
+				return -EINTR;
+#endif
 			d->buffer_status[v.buffer]=VIDEO1394_BUFFER_FREE;
 			break;
 		default:
-			PRINT(KERN_ERR, ohci->host->id,
+			PRINT(KERN_ERR, ohci->id, 
 			      "Buffer %d is not queued",v.buffer);
 			spin_unlock_irqrestore(&d->lock, flags);
-			return -ESRCH;
+			return -EFAULT;
 		}
 
 		/* set time of buffer */
 		v.filltime = d->buffer_time[v.buffer];
+//		printk("Buffer %d time %d\n", v.buffer, (d->buffer_time[v.buffer]).tv_usec);
 
 		/*
 		 * Look ahead to see how many more buffers have been received
 		 */
 		i=0;
-		while (d->buffer_status[(v.buffer+1)%(d->num_desc - 1)]==
+		while (d->buffer_status[(v.buffer+1)%d->num_desc]==
 		       VIDEO1394_BUFFER_READY) {
-			v.buffer=(v.buffer+1)%(d->num_desc - 1);
+			v.buffer=(v.buffer+1)%d->num_desc;
 			i++;
 		}
 		spin_unlock_irqrestore(&d->lock, flags);
 
 		v.buffer=i;
-		if (copy_to_user(argp, &v, sizeof(v)))
+		if(copy_to_user((void *)arg, &v, sizeof(v)))
 			return -EFAULT;
 
 		return 0;
 	}
-	case VIDEO1394_IOC_TALK_QUEUE_BUFFER:
+	case VIDEO1394_TALK_QUEUE_BUFFER:
 	{
 		struct video1394_wait v;
-		unsigned int *psizes = NULL;
+		struct video1394_queue_variable qv;
 		struct dma_iso_ctx *d;
-		int next_prg;
+		int i;
 
-		if (copy_from_user(&v, argp, sizeof(v)))
+		if(copy_from_user(&v, (void *)arg, sizeof(v)))
 			return -EFAULT;
 
-		d = find_ctx(&ctx->context_list, OHCI_ISO_TRANSMIT, v.channel);
-		if (d == NULL) return -EFAULT;
+		i = it_ctx_talking(video, v.channel);
+		if (i<0) return -EFAULT;
+		d = video->it_context[i];
 
-		if (v.buffer>=d->num_desc - 1) {
-			PRINT(KERN_ERR, ohci->host->id,
+		if ((v.buffer<0) || (v.buffer>d->num_desc)) {
+			PRINT(KERN_ERR, ohci->id, 
 			      "Buffer %d out of range",v.buffer);
-			return -EINVAL;
+			return -EFAULT;
 		}
-
+		
 		if (d->flags & VIDEO1394_VARIABLE_PACKET_SIZE) {
-			int buf_size = d->nb_cmd * sizeof(*psizes);
-			struct video1394_queue_variable __user *p = argp;
-			unsigned int __user *qv;
-
-			if (get_user(qv, &p->packet_sizes))
+			if (copy_from_user(&qv, (void *)arg, sizeof(qv))) 
 				return -EFAULT;
-
-			psizes = kmalloc(buf_size, GFP_KERNEL);
-			if (!psizes)
-				return -ENOMEM;
-
-			if (copy_from_user(psizes, qv, buf_size)) {
-				kfree(psizes);
+			if (!access_ok(VERIFY_READ, qv.packet_sizes, 
+				       d->nb_cmd * sizeof(unsigned int))) {
 				return -EFAULT;
 			}
 		}
 
 		spin_lock_irqsave(&d->lock,flags);
 
-		/* last_buffer is last_prg */
-		next_prg = (d->last_buffer + 1) % d->num_desc;
 		if (d->buffer_status[v.buffer]!=VIDEO1394_BUFFER_FREE) {
-			PRINT(KERN_ERR, ohci->host->id,
+			PRINT(KERN_ERR, ohci->id, 
 			      "Buffer %d is already used",v.buffer);
 			spin_unlock_irqrestore(&d->lock,flags);
-			kfree(psizes);
-			return -EBUSY;
+			return -EFAULT;
 		}
-
+		
 		if (d->flags & VIDEO1394_VARIABLE_PACKET_SIZE) {
 			initialize_dma_it_prg_var_packet_queue(
-				d, next_prg, psizes, ohci);
+				d, v.buffer, qv.packet_sizes,
+				ohci);
 		}
 
 		d->buffer_status[v.buffer]=VIDEO1394_BUFFER_QUEUED;
 
-		if (d->last_buffer >= 0) {
+		if (d->last_buffer>=0) {
 			d->it_prg[d->last_buffer]
-				[ d->last_used_cmd[d->last_buffer] ].end.branchAddress =
-					cpu_to_le32((dma_prog_region_offset_to_bus(&d->prg_reg[next_prg],
-						0) & 0xfffffff0) | 0x3);
+				[ d->last_used_cmd[d->last_buffer]
+					].end.branchAddress = 
+				(virt_to_bus(&(d->it_prg[v.buffer][0].begin.control)) 
+				 & 0xfffffff0) | 0x3;
 
 			d->it_prg[d->last_buffer]
-				[ d->last_used_cmd[d->last_buffer] ].begin.branchAddress =
-					cpu_to_le32((dma_prog_region_offset_to_bus(&d->prg_reg[next_prg],
-						0) & 0xfffffff0) | 0x3);
-			d->next_buffer[d->last_buffer] = (v.buffer + 1) % (d->num_desc - 1);
+				[d->last_used_cmd[d->last_buffer]
+					].begin.branchAddress = 
+				(virt_to_bus(&(d->it_prg[v.buffer][0].begin.control)) 
+				 & 0xfffffff0) | 0x3;
+			d->next_buffer[d->last_buffer] = v.buffer;
 		}
-		d->last_buffer = next_prg;
-		reprogram_dma_it_prg(d, d->last_buffer, v.buffer);
+		d->last_buffer = v.buffer;
 		d->next_buffer[d->last_buffer] = -1;
 
 		d->it_prg[d->last_buffer][d->last_used_cmd[d->last_buffer]].end.branchAddress = 0;
 
 		spin_unlock_irqrestore(&d->lock,flags);
 
-		if (!(reg_read(ohci, d->ctrlSet) & 0x8000))
+		if (!(reg_read(ohci, d->ctrlSet) & 0x8000)) 
 		{
-			DBGMSG(ohci->host->id, "Starting iso transmit DMA ctx=%d",
+			DBGMSG(ohci->id, "Starting iso transmit DMA ctx=%d",
 			       d->ctx);
 			put_timestamp(ohci, d, d->last_buffer);
 
 			/* Tell the controller where the first program is */
-			reg_write(ohci, d->cmdPtr,
-				dma_prog_region_offset_to_bus(&d->prg_reg[next_prg], 0) | 0x3);
-
+			reg_write(ohci, d->cmdPtr, 
+				  virt_to_bus(&(d->it_prg[v.buffer][0]))|0x3);
+			
 			/* Run IT context */
 			reg_write(ohci, d->ctrlSet, 0x8000);
 		}
 		else {
 			/* Wake up dma context if necessary */
 			if (!(reg_read(ohci, d->ctrlSet) & 0x400)) {
-				DBGMSG(ohci->host->id,
-				      "Waking up iso transmit dma ctx=%d",
+				PRINT(KERN_INFO, ohci->id, 
+				      "Waking up iso transmit dma ctx=%d", 
 				      d->ctx);
 				put_timestamp(ohci, d, d->last_buffer);
 				reg_write(ohci, d->ctrlSet, 0x1000);
 			}
 		}
-
-		kfree(psizes);
 		return 0;
-
+		
 	}
-	case VIDEO1394_IOC_TALK_WAIT_BUFFER:
+	case VIDEO1394_TALK_WAIT_BUFFER:
 	{
 		struct video1394_wait v;
 		struct dma_iso_ctx *d;
+		int i;
 
-		if (copy_from_user(&v, argp, sizeof(v)))
+		if(copy_from_user(&v, (void *)arg, sizeof(v)))
 			return -EFAULT;
 
-		d = find_ctx(&ctx->context_list, OHCI_ISO_TRANSMIT, v.channel);
-		if (d == NULL) return -EFAULT;
+		i = it_ctx_talking(video, v.channel);
+		if (i<0) return -EFAULT;
+		d = video->it_context[i];
 
-		if (v.buffer>=d->num_desc-1) {
-			PRINT(KERN_ERR, ohci->host->id,
+		if ((v.buffer<0) || (v.buffer>d->num_desc)) {
+			PRINT(KERN_ERR, ohci->id, 
 			      "Buffer %d out of range",v.buffer);
-			return -EINVAL;
+			return -EFAULT;
 		}
 
 		switch(d->buffer_status[v.buffer]) {
@@ -1139,241 +1320,361 @@ static int __video1394_ioctl(struct file *file,
 			d->buffer_status[v.buffer]=VIDEO1394_BUFFER_FREE;
 			return 0;
 		case VIDEO1394_BUFFER_QUEUED:
-			wait_event_interruptible(d->waitq,
-					(d->buffer_status[v.buffer] == VIDEO1394_BUFFER_READY));
-			if (signal_pending(current))
+#if 1
+			while(d->buffer_status[v.buffer]!=
+			      VIDEO1394_BUFFER_READY) {
+				interruptible_sleep_on(&d->waitq);
+				if(signal_pending(current)) return -EINTR;
+			}
+#else
+			if (wait_event_interruptible(d->waitq, 
+						     d->buffer_status[v.buffer]
+						     == VIDEO1394_BUFFER_READY)
+			    == -ERESTARTSYS)
 				return -EINTR;
+#endif
 			d->buffer_status[v.buffer]=VIDEO1394_BUFFER_FREE;
 			return 0;
 		default:
-			PRINT(KERN_ERR, ohci->host->id,
+			PRINT(KERN_ERR, ohci->id, 
 			      "Buffer %d is not queued",v.buffer);
-			return -ESRCH;
+			return -EFAULT;
 		}
 	}
 	default:
-		return -ENOTTY;
+		return -EINVAL;
 	}
-}
-
-static long video1394_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
-{
-	int err;
-	lock_kernel();
-	err = __video1394_ioctl(file, cmd, arg);
-	unlock_kernel();
-	return err;
 }
 
 /*
  *	This maps the vmalloced and reserved buffer to user space.
  *
- *  FIXME:
+ *  FIXME: 
  *  - PAGE_READONLY should suffice!?
- *  - remap_pfn_range is kind of inefficient for page by page remapping.
+ *  - remap_page_range is kind of inefficient for page by page remapping.
  *    But e.g. pte_alloc() does not work in modules ... :-(
  */
 
-static int video1394_mmap(struct file *file, struct vm_area_struct *vma)
+int video1394_mmap(struct file *file, struct vm_area_struct *vma)
 {
-	struct file_ctx *ctx = (struct file_ctx *)file->private_data;
+	struct video_card *video = NULL;
+	struct ti_ohci *ohci;
 	int res = -EINVAL;
-
-	lock_kernel();
-	if (ctx->current_ctx == NULL) {
-		PRINT(KERN_ERR, ctx->ohci->host->id,
-				"Current iso context not set");
-	} else
-		res = dma_region_mmap(&ctx->current_ctx->dma, file, vma);
-	unlock_kernel();
-
-	return res;
-}
-
-static unsigned int video1394_poll(struct file *file, poll_table *pt)
-{
-	struct file_ctx *ctx;
-	unsigned int mask = 0;
 	unsigned long flags;
-	struct dma_iso_ctx *d;
-	int i;
+	struct list_head *lh;
+
+        spin_lock_irqsave(&video1394_cards_lock, flags);
+        if (!list_empty(&video1394_cards)) {
+		struct video_card *p;
+		list_for_each(lh, &video1394_cards) {
+			p = list_entry(lh, struct video_card, list);
+			if (p->id == MINOR(file->f_dentry->d_inode->i_rdev)) {
+				video = p;
+				break;
+			}
+                }
+        }
+        spin_unlock_irqrestore(&video1394_cards_lock, flags);
+
+	if (video == NULL) {
+		PRINT_G(KERN_ERR, __FUNCTION__": Unknown video card for minor %d",
+			MINOR(file->f_dentry->d_inode->i_rdev));
+		return -EFAULT;
+	}
 
 	lock_kernel();
-	ctx = file->private_data;
-	d = ctx->current_ctx;
-	if (d == NULL) {
-		PRINT(KERN_ERR, ctx->ohci->host->id,
-				"Current iso context not set");
-		mask = POLLERR;
-		goto done;
-	}
+	ohci = video->ohci;
 
-	poll_wait(file, &d->waitq, pt);
-
-	spin_lock_irqsave(&d->lock, flags);
-	for (i = 0; i < d->num_desc; i++) {
-		if (d->buffer_status[i] == VIDEO1394_BUFFER_READY) {
-			mask |= POLLIN | POLLRDNORM;
-			break;
-		}
-	}
-	spin_unlock_irqrestore(&d->lock, flags);
-done:
+	if (video->current_ctx == NULL) {
+		PRINT(KERN_ERR, ohci->id, "Current iso context not set");
+	} else
+		res = do_iso_mmap(ohci, video->current_ctx, 
+			   (char *)vma->vm_start, 
+			   (unsigned long)(vma->vm_end-vma->vm_start));
 	unlock_kernel();
-
-	return mask;
+	return res;
 }
 
 static int video1394_open(struct inode *inode, struct file *file)
 {
-	int i = ieee1394_file_to_instance(file);
-	struct ti_ohci *ohci;
-	struct file_ctx *ctx;
+	int i = MINOR(inode->i_rdev);
+	unsigned long flags;
+	struct video_card *video = NULL;
+	struct list_head *lh;
 
-	ohci = hpsb_get_hostinfo_bykey(&video1394_highlevel, i);
-        if (ohci == NULL)
+	spin_lock_irqsave(&video1394_cards_lock, flags);
+	if (!list_empty(&video1394_cards)) {
+		struct video_card *p;
+		list_for_each(lh, &video1394_cards) {
+			p = list_entry(lh, struct video_card, list);
+			if (p->id == i) {
+				video = p;
+				break;
+			}
+		}
+	}
+	spin_unlock_irqrestore(&video1394_cards_lock, flags);
+
+        if (video == NULL)
                 return -EIO;
 
-	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
-	if (!ctx)  {
-		PRINT(KERN_ERR, ohci->host->id, "Cannot malloc file_ctx");
-		return -ENOMEM;
-	}
-
-	ctx->ohci = ohci;
-	INIT_LIST_HEAD(&ctx->context_list);
-	ctx->current_ctx = NULL;
-	file->private_data = ctx;
+	V22_COMPAT_MOD_INC_USE_COUNT;
 
 	return 0;
 }
 
 static int video1394_release(struct inode *inode, struct file *file)
 {
-	struct file_ctx *ctx = (struct file_ctx *)file->private_data;
-	struct ti_ohci *ohci = ctx->ohci;
-	struct list_head *lh, *next;
+	struct video_card *video = NULL;
+	struct ti_ohci *ohci;
 	u64 mask;
+	int i;
+	unsigned long flags;
+	struct list_head *lh;
 
-	lock_kernel();
-	list_for_each_safe(lh, next, &ctx->context_list) {
-		struct dma_iso_ctx *d;
-		d = list_entry(lh, struct dma_iso_ctx, link);
-		mask = (u64) 1 << d->channel;
+        spin_lock_irqsave(&video1394_cards_lock, flags);
+        if (!list_empty(&video1394_cards)) {
+		struct video_card *p;
+		list_for_each(lh, &video1394_cards) {
+			p = list_entry(lh, struct video_card, list);
+			if (p->id == MINOR(inode->i_rdev)) {
+				video = p;
+				break;
+			}
+		}
+	}
+        spin_unlock_irqrestore(&video1394_cards_lock, flags);
 
-		if (!(ohci->ISO_channel_usage & mask))
-			PRINT(KERN_ERR, ohci->host->id, "On release: Channel %d "
-			      "is not being used", d->channel);
-		else
-			ohci->ISO_channel_usage &= ~mask;
-		DBGMSG(ohci->host->id, "On release: Iso %s context "
-		      "%d stop listening on channel %d",
-		      d->type == OHCI_ISO_RECEIVE ? "receive" : "transmit",
-		      d->ctx, d->channel);
-		free_dma_iso_ctx(d);
+	if (video == NULL) {
+		PRINT_G(KERN_ERR, __FUNCTION__": Unknown device for minor %d",
+				MINOR(inode->i_rdev));
+		return 1;
 	}
 
-	kfree(ctx);
-	file->private_data = NULL;
+	ohci = video->ohci;
+
+	lock_kernel();
+	for (i=0;i<ohci->nb_iso_rcv_ctx-1;i++) 
+		if (video->ir_context[i]) {
+			mask = (u64)0x1<<video->ir_context[i]->channel;
+			if (!(ohci->ISO_channel_usage & mask))
+				PRINT(KERN_ERR, ohci->id, 
+				      "Channel %d is not being used", 
+				      video->ir_context[i]->channel);
+			else
+				ohci->ISO_channel_usage &= ~mask;
+			PRINT(KERN_INFO, ohci->id, 
+			      "Iso receive context %d stop listening "
+			      "on channel %d", i+1, 
+			      video->ir_context[i]->channel);
+			free_dma_iso_ctx(&video->ir_context[i]);
+		}
+	
+	for (i=0;i<ohci->nb_iso_xmit_ctx;i++) 
+		if (video->it_context[i]) {
+			mask = (u64)0x1<<video->it_context[i]->channel;
+			if (!(ohci->ISO_channel_usage & mask))
+				PRINT(KERN_ERR, ohci->id, 
+				      "Channel %d is not being used", 
+				      video->it_context[i]->channel);
+			else
+				ohci->ISO_channel_usage &= ~mask;
+			PRINT(KERN_INFO, ohci->id, 
+			      "Iso transmit context %d stop talking "
+			      "on channel %d", i+1, 
+			      video->it_context[i]->channel);
+			free_dma_iso_ctx(&video->it_context[i]);
+		}
+
+	V22_COMPAT_MOD_DEC_USE_COUNT;
 
 	unlock_kernel();
 	return 0;
 }
 
-#ifdef CONFIG_COMPAT
-static long video1394_compat_ioctl(struct file *f, unsigned cmd, unsigned long arg);
-#endif
+static void irq_handler(int card, quadlet_t isoRecvIntEvent, 
+		 quadlet_t isoXmitIntEvent)
+{
+	int i;
+	unsigned long flags;
+	struct video_card *video = NULL;
+	struct list_head *lh;
 
-static struct cdev video1394_cdev;
+	spin_lock_irqsave(&video1394_cards_lock, flags);
+	if (!list_empty(&video1394_cards)) {
+		struct video_card *p;
+		list_for_each(lh, &video1394_cards) {
+			p = list_entry(lh, struct video_card, list);
+			if (p->id == card) {
+				video = p;
+				break;
+			}
+                }
+        }
+        spin_unlock_irqrestore(&video1394_cards_lock, flags);
+
+	if (video == NULL) {
+		PRINT_G(KERN_ERR, __FUNCTION__": Unknown card number %d!!",
+				card);
+		return;
+	}
+	
+	DBGMSG(card, "Iso event Recv: %08x Xmit: %08x",
+	       isoRecvIntEvent, isoXmitIntEvent);
+
+	for (i=0;i<video->ohci->nb_iso_rcv_ctx-1;i++)
+		if (isoRecvIntEvent & (1<<(i+1))) 
+			wakeup_dma_ir_ctx(video->ohci,
+					  video->ir_context[i]);
+
+	for (i=0;i<video->ohci->nb_iso_xmit_ctx;i++)
+		if (isoXmitIntEvent & (1<<i)) 
+			wakeup_dma_it_ctx(video->ohci,
+					  video->it_context[i]);
+}
+
 static struct file_operations video1394_fops=
 {
-	.owner =	THIS_MODULE,
-	.unlocked_ioctl = video1394_ioctl,
-#ifdef CONFIG_COMPAT
-	.compat_ioctl = video1394_compat_ioctl,
-#endif
-	.poll =		video1394_poll,
-	.mmap =		video1394_mmap,
-	.open =		video1394_open,
-	.release =	video1394_release
+        OWNER_THIS_MODULE
+	ioctl:		video1394_ioctl,
+	mmap:		video1394_mmap,
+	open:		video1394_open,
+	release:	video1394_release
 };
 
-/*** HOTPLUG STUFF **********************************************************/
-/*
- * Export information about protocols/devices supported by this driver.
- */
-static struct ieee1394_device_id video1394_id_table[] = {
-	{
-		.match_flags	= IEEE1394_MATCH_SPECIFIER_ID | IEEE1394_MATCH_VERSION,
-		.specifier_id	= CAMERA_UNIT_SPEC_ID_ENTRY & 0xffffff,
-		.version	= CAMERA_SW_VERSION_ENTRY & 0xffffff
-	},
-        {
-                .match_flags    = IEEE1394_MATCH_SPECIFIER_ID | IEEE1394_MATCH_VERSION,
-                .specifier_id   = CAMERA_UNIT_SPEC_ID_ENTRY & 0xffffff,
-                .version        = (CAMERA_SW_VERSION_ENTRY + 1) & 0xffffff
-        },
-        {
-                .match_flags    = IEEE1394_MATCH_SPECIFIER_ID | IEEE1394_MATCH_VERSION,
-                .specifier_id   = CAMERA_UNIT_SPEC_ID_ENTRY & 0xffffff,
-                .version        = (CAMERA_SW_VERSION_ENTRY + 2) & 0xffffff
-        },
-	{ }
-};
+static int video1394_init(struct ti_ohci *ohci)
+{
+	struct video_card *video = kmalloc(sizeof(struct video_card), GFP_KERNEL);
+	unsigned long flags;
+	char name[16];
 
-MODULE_DEVICE_TABLE(ieee1394, video1394_id_table);
+	if (video == NULL) {
+		PRINT(KERN_ERR, ohci->id, "Cannot allocate video_card");
+		return -1;
+	}
 
-static struct hpsb_protocol_driver video1394_driver = {
-	.name		= "1394 Digital Camera Driver",
-	.id_table	= video1394_id_table,
-	.driver		= {
-		.name	= VIDEO1394_DRIVER_NAME,
-		.bus	= &ieee1394_bus_type,
-	},
-};
+	memset(video, 0, sizeof(struct video_card));
 
+	spin_lock_irqsave(&video1394_cards_lock, flags);
+	INIT_LIST_HEAD(&video->list);
+	list_add_tail(&video->list, &video1394_cards);
+	spin_unlock_irqrestore(&video1394_cards_lock, flags);
 
-static void video1394_add_host (struct hpsb_host *host)
+	if (ohci1394_register_video(ohci, &video_tmpl)<0) {
+		PRINT(KERN_ERR, ohci->id, "Register_video failed");
+		return -1;
+	}
+
+	video->id = ohci->id;
+	video->ohci = ohci;
+
+	/* Iso receive dma contexts */
+	video->ir_context = (struct dma_iso_ctx **)
+		kmalloc((ohci->nb_iso_rcv_ctx-1)*
+			sizeof(struct dma_iso_ctx *), GFP_KERNEL);
+	if (video->ir_context) 
+		memset(video->ir_context, 0,
+		       (ohci->nb_iso_rcv_ctx-1)*sizeof(struct dma_iso_ctx *));
+	else {
+		PRINT(KERN_ERR, ohci->id, "Cannot allocate ir_context");
+		return -1;
+	}
+
+	/* Iso transmit dma contexts */
+	video->it_context = (struct dma_iso_ctx **)
+		kmalloc(ohci->nb_iso_xmit_ctx *
+			sizeof(struct dma_iso_ctx *), GFP_KERNEL);
+	if (video->it_context) 
+		memset(video->it_context, 0,
+		       ohci->nb_iso_xmit_ctx * sizeof(struct dma_iso_ctx *));
+	else {
+		PRINT(KERN_ERR, ohci->id, "Cannot allocate it_context");
+		return -1;
+	}
+
+	sprintf(name, "%d", video->id);
+	video->devfs = devfs_register(devfs_handle, name,
+				      DEVFS_FL_AUTO_OWNER,
+				      VIDEO1394_MAJOR, 0,
+				      S_IFCHR | S_IRUSR | S_IWUSR,
+				      &video1394_fops, NULL);
+
+	return 0;
+}
+
+/* Must be called under spinlock */
+static void remove_card(struct video_card *video)
+{
+	int i;
+
+	ohci1394_unregister_video(video->ohci, &video_tmpl);
+
+	devfs_unregister(video->devfs);
+
+	/* Free the iso receive contexts */
+	if (video->ir_context) {
+		for (i=0;i<video->ohci->nb_iso_rcv_ctx-1;i++) {
+			free_dma_iso_ctx(&video->ir_context[i]);
+		}
+		kfree(video->ir_context);
+	}
+
+	/* Free the iso transmit contexts */
+	if (video->it_context) {
+		for (i=0;i<video->ohci->nb_iso_xmit_ctx;i++) {
+			free_dma_iso_ctx(&video->it_context[i]);
+		}
+		kfree(video->it_context);
+	}
+	list_del(&video->list);
+
+	kfree(video);
+}
+
+static void video1394_remove_host (struct hpsb_host *host)
 {
 	struct ti_ohci *ohci;
-	int minor;
+	unsigned long flags;
+	struct list_head *lh, *next;
+	struct video_card *p;
 
 	/* We only work with the OHCI-1394 driver */
-	if (strcmp(host->driver->name, OHCI1394_DRIVER_NAME))
+	if (strcmp(host->template->name, OHCI1394_DRIVER_NAME))
 		return;
 
 	ohci = (struct ti_ohci *)host->hostdata;
 
-	if (!hpsb_create_hostinfo(&video1394_highlevel, host, 0)) {
-		PRINT(KERN_ERR, ohci->host->id, "Cannot allocate hostinfo");
-		return;
+        spin_lock_irqsave(&video1394_cards_lock, flags);
+	list_for_each_safe(lh, next, &video1394_cards) {
+		p = list_entry(lh, struct video_card, list);
+		if (p->ohci == ohci) {
+			remove_card(p);
+			break;
+		}
 	}
+	spin_unlock_irqrestore(&video1394_cards_lock, flags);
 
-	hpsb_set_hostinfo(&video1394_highlevel, host, ohci);
-	hpsb_set_hostinfo_key(&video1394_highlevel, host, ohci->host->id);
-
-	minor = IEEE1394_MINOR_BLOCK_VIDEO1394 * 16 + ohci->host->id;
-	class_device_create(hpsb_protocol_class, NULL, MKDEV(
-		IEEE1394_MAJOR,	minor), 
-		NULL, "%s-%d", VIDEO1394_DRIVER_NAME, ohci->host->id);
-}
-
-
-static void video1394_remove_host (struct hpsb_host *host)
-{
-	struct ti_ohci *ohci = hpsb_get_hostinfo(&video1394_highlevel, host);
-
-	if (ohci)
-		class_device_destroy(hpsb_protocol_class, MKDEV(IEEE1394_MAJOR,
-			IEEE1394_MINOR_BLOCK_VIDEO1394 * 16 + ohci->host->id));
 	return;
 }
 
+static void video1394_add_host (struct hpsb_host *host)
+{
+	struct ti_ohci *ohci;
 
-static struct hpsb_highlevel video1394_highlevel = {
-	.name =		VIDEO1394_DRIVER_NAME,
-	.add_host =	video1394_add_host,
-	.remove_host =	video1394_remove_host,
+	/* We only work with the OHCI-1394 driver */
+	if (strcmp(host->template->name, OHCI1394_DRIVER_NAME))
+		return;
+
+	ohci = (struct ti_ohci *)host->hostdata;
+
+	video1394_init(ohci);
+	
+	return;
+}
+
+static struct hpsb_highlevel_ops hl_ops = {
+	add_host:	video1394_add_host,
+	remove_host:	video1394_remove_host,
 };
 
 MODULE_AUTHOR("Sebastien Rougeaux <sebastien.rougeaux@anu.edu.au>");
@@ -1381,163 +1682,42 @@ MODULE_DESCRIPTION("driver for digital video on OHCI board");
 MODULE_SUPPORTED_DEVICE(VIDEO1394_DRIVER_NAME);
 MODULE_LICENSE("GPL");
 
-#ifdef CONFIG_COMPAT
-
-#define VIDEO1394_IOC32_LISTEN_QUEUE_BUFFER     \
-	_IOW ('#', 0x12, struct video1394_wait32)
-#define VIDEO1394_IOC32_LISTEN_WAIT_BUFFER      \
-	_IOWR('#', 0x13, struct video1394_wait32)
-#define VIDEO1394_IOC32_TALK_WAIT_BUFFER        \
-	_IOW ('#', 0x17, struct video1394_wait32)
-#define VIDEO1394_IOC32_LISTEN_POLL_BUFFER      \
-	_IOWR('#', 0x18, struct video1394_wait32)
-
-struct video1394_wait32 {
-	u32 channel;
-	u32 buffer;
-	struct compat_timeval filltime;
-};
-
-static int video1394_wr_wait32(struct file *file, unsigned int cmd, unsigned long arg)
-{
-        struct video1394_wait32 __user *argp = (void __user *)arg;
-        struct video1394_wait32 wait32;
-        struct video1394_wait wait;
-        mm_segment_t old_fs;
-        int ret;
-
-        if (copy_from_user(&wait32, argp, sizeof(wait32)))
-                return -EFAULT;
-
-        wait.channel = wait32.channel;
-        wait.buffer = wait32.buffer;
-        wait.filltime.tv_sec = (time_t)wait32.filltime.tv_sec;
-        wait.filltime.tv_usec = (suseconds_t)wait32.filltime.tv_usec;
-
-        old_fs = get_fs();
-        set_fs(KERNEL_DS);
-        if (cmd == VIDEO1394_IOC32_LISTEN_WAIT_BUFFER)
-		ret = video1394_ioctl(file,
-				      VIDEO1394_IOC_LISTEN_WAIT_BUFFER,
-				      (unsigned long) &wait);
-        else
-		ret = video1394_ioctl(file,
-				      VIDEO1394_IOC_LISTEN_POLL_BUFFER,
-				      (unsigned long) &wait);
-        set_fs(old_fs);
-
-        if (!ret) {
-                wait32.channel = wait.channel;
-                wait32.buffer = wait.buffer;
-                wait32.filltime.tv_sec = (int)wait.filltime.tv_sec;
-                wait32.filltime.tv_usec = (int)wait.filltime.tv_usec;
-
-                if (copy_to_user(argp, &wait32, sizeof(wait32)))
-                        ret = -EFAULT;
-        }
-
-        return ret;
-}
-
-static int video1394_w_wait32(struct file *file, unsigned int cmd, unsigned long arg)
-{
-        struct video1394_wait32 wait32;
-        struct video1394_wait wait;
-        mm_segment_t old_fs;
-        int ret;
-
-        if (copy_from_user(&wait32, (void __user *)arg, sizeof(wait32)))
-                return -EFAULT;
-
-        wait.channel = wait32.channel;
-        wait.buffer = wait32.buffer;
-        wait.filltime.tv_sec = (time_t)wait32.filltime.tv_sec;
-        wait.filltime.tv_usec = (suseconds_t)wait32.filltime.tv_usec;
-
-        old_fs = get_fs();
-        set_fs(KERNEL_DS);
-        if (cmd == VIDEO1394_IOC32_LISTEN_QUEUE_BUFFER)
-		ret = video1394_ioctl(file,
-				      VIDEO1394_IOC_LISTEN_QUEUE_BUFFER,
-				      (unsigned long) &wait);
-        else
-		ret = video1394_ioctl(file,
-				      VIDEO1394_IOC_TALK_WAIT_BUFFER,
-				      (unsigned long) &wait);
-        set_fs(old_fs);
-
-        return ret;
-}
-
-static int video1394_queue_buf32(struct file *file, unsigned int cmd, unsigned long arg)
-{
-        return -EFAULT;   /* ??? was there before. */
-
-	return video1394_ioctl(file,
-				VIDEO1394_IOC_TALK_QUEUE_BUFFER, arg);
-}
-
-static long video1394_compat_ioctl(struct file *f, unsigned cmd, unsigned long arg)
-{
-	switch (cmd) {
-	case VIDEO1394_IOC_LISTEN_CHANNEL:
-	case VIDEO1394_IOC_UNLISTEN_CHANNEL:
-	case VIDEO1394_IOC_TALK_CHANNEL:
-	case VIDEO1394_IOC_UNTALK_CHANNEL:
-		return video1394_ioctl(f, cmd, arg);
-
-	case VIDEO1394_IOC32_LISTEN_QUEUE_BUFFER:
-		return video1394_w_wait32(f, cmd, arg);
-	case VIDEO1394_IOC32_LISTEN_WAIT_BUFFER:
-		return video1394_wr_wait32(f, cmd, arg);
-	case VIDEO1394_IOC_TALK_QUEUE_BUFFER:
-		return video1394_queue_buf32(f, cmd, arg);
-	case VIDEO1394_IOC32_TALK_WAIT_BUFFER:
-		return video1394_w_wait32(f, cmd, arg);
-	case VIDEO1394_IOC32_LISTEN_POLL_BUFFER:
-		return video1394_wr_wait32(f, cmd, arg);
-	default:
-		return -ENOIOCTLCMD;
-	}
-}
-
-#endif /* CONFIG_COMPAT */
-
 static void __exit video1394_exit_module (void)
 {
-	hpsb_unregister_protocol(&video1394_driver);
-	hpsb_unregister_highlevel(&video1394_highlevel);
-	cdev_del(&video1394_cdev);
+	hpsb_unregister_highlevel (hl_handle);
+
+	devfs_unregister(devfs_handle);
+	devfs_unregister_chrdev(VIDEO1394_MAJOR, VIDEO1394_DRIVER_NAME);
+
 	PRINT_G(KERN_INFO, "Removed " VIDEO1394_DRIVER_NAME " module");
 }
 
 static int __init video1394_init_module (void)
 {
-	int ret;
+	if (devfs_register_chrdev(VIDEO1394_MAJOR, VIDEO1394_DRIVER_NAME,
+				&video1394_fops)) {
+		PRINT_G(KERN_ERR, "video1394: unable to get major %d\n",
+				VIDEO1394_MAJOR);
+		return -EIO;
+	}
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,3,0)
+	devfs_handle = devfs_mk_dir(NULL, VIDEO1394_DRIVER_NAME,
+			strlen(VIDEO1394_DRIVER_NAME), NULL);
+#else
+	devfs_handle = devfs_mk_dir(NULL, VIDEO1394_DRIVER_NAME, NULL);
+#endif
 
-	cdev_init(&video1394_cdev, &video1394_fops);
-	video1394_cdev.owner = THIS_MODULE;
-	kobject_set_name(&video1394_cdev.kobj, VIDEO1394_DRIVER_NAME);
-	ret = cdev_add(&video1394_cdev, IEEE1394_VIDEO1394_DEV, 16);
-	if (ret) {
-		PRINT_G(KERN_ERR, "video1394: unable to get minor device block");
-		return ret;
-        }
-
-	hpsb_register_highlevel(&video1394_highlevel);
-
-	ret = hpsb_register_protocol(&video1394_driver);
-	if (ret) {
-		PRINT_G(KERN_ERR, "video1394: failed to register protocol");
-		hpsb_unregister_highlevel(&video1394_highlevel);
-		cdev_del(&video1394_cdev);
-		return ret;
+	hl_handle = hpsb_register_highlevel (VIDEO1394_DRIVER_NAME, &hl_ops);
+	if (hl_handle == NULL) {
+		PRINT_G(KERN_ERR, "No more memory for driver\n");
+		devfs_unregister(devfs_handle);
+		devfs_unregister_chrdev(VIDEO1394_MAJOR, VIDEO1394_DRIVER_NAME);
+		return -ENOMEM;
 	}
 
 	PRINT_G(KERN_INFO, "Installed " VIDEO1394_DRIVER_NAME " module");
 	return 0;
 }
-
 
 module_init(video1394_init_module);
 module_exit(video1394_exit_module);

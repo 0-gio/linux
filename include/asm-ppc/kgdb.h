@@ -1,4 +1,7 @@
 /*
+ * BK Id: SCCS/s.kgdb.h 1.8 11/16/01 16:08:22 dgibson
+ */
+/*
  * kgdb.h: Defines and declarations for serial line source level
  *         remote debugging of the Linux kernel using gdb.
  *
@@ -11,17 +14,8 @@
 #define _PPC_KGDB_H
 
 #ifndef __ASSEMBLY__
-
-/* Things specific to the gen550 backend. */
-struct uart_port;
-
-extern void gen550_progress(char *, unsigned short);
-extern void gen550_kgdb_map_scc(void);
-extern void gen550_init(int, struct uart_port *);
-
-/* Things specific to the pmac backend. */
+/* To initialize the serial, first thing called */
 extern void zs_kgdb_hook(int tty_num);
-
 /* To init the kgdb engine. (called by serial hook)*/
 extern void set_debug_traps(void);
 
@@ -31,7 +25,7 @@ extern void breakpoint(void);
 /* For taking exceptions
  * these are defined in traps.c
  */
-extern int (*debugger)(struct pt_regs *regs);
+extern void (*debugger)(struct pt_regs *regs);
 extern int (*debugger_bpt)(struct pt_regs *regs);
 extern int (*debugger_sstep)(struct pt_regs *regs);
 extern int (*debugger_iabr_match)(struct pt_regs *regs);
@@ -44,6 +38,7 @@ int kgdb_sstep(struct pt_regs *regs);
 void kgdb(struct pt_regs *regs);
 int kgdb_iabr_match(struct pt_regs *regs);
 int kgdb_dabr_match(struct pt_regs *regs);
+int kgdb_output_string(const char *s, unsigned int count);
 
 /*
  * external low-level support routines (ie macserial.c)

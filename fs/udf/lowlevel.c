@@ -4,13 +4,18 @@
  * PURPOSE
  *  Low Level Device Routines for the UDF filesystem
  *
+ * CONTACTS
+ *	E-mail regarding any portion of the Linux UDF file system should be
+ *	directed to the development team mailing list (run by majordomo):
+ *		linux_udf@hpesjro.fc.hp.com
+ *
  * COPYRIGHT
  *	This file is distributed under the terms of the GNU General Public
  *	License (GPL). Copies of the GPL can be obtained from:
  *		ftp://prep.ai.mit.edu/pub/gnu/GPL
  *	Each contributing author retains all rights to their own work.
  *
- *  (C) 1999-2001 Ben Fennema
+ *  (C) 1999-2000 Ben Fennema
  *
  * HISTORY
  *
@@ -22,6 +27,12 @@
 #include <linux/blkdev.h>
 #include <linux/cdrom.h>
 #include <asm/uaccess.h>
+#include <scsi/scsi.h>
+
+typedef struct scsi_device Scsi_Device;
+typedef struct scsi_cmnd   Scsi_Cmnd;
+
+#include <scsi/scsi_ioctl.h>
 
 #include <linux/udf_fs.h>
 #include "udf_sb.h"
@@ -60,12 +71,20 @@ unsigned long
 udf_get_last_block(struct super_block *sb)
 {
 	struct block_device *bdev = sb->s_bdev;
+	int ret;
 	unsigned long lblock = 0;
 
-	if (ioctl_by_bdev(bdev, CDROM_LAST_WRITTEN, (unsigned long) &lblock))
-		lblock = bdev->bd_inode->i_size >> sb->s_blocksize_bits;
+	ret = ioctl_by_bdev(bdev, CDROM_LAST_WRITTEN, (unsigned long) &lblock);
 
-	if (lblock)
+	if (ret) /* Hard Disk */
+	{
+		ret = ioctl_by_bdev(bdev, BLKGETSIZE, (unsigned long) &lblock);
+
+		if (!ret && lblock != 0x7FFFFFFF)
+			lblock = ((512 * lblock) / sb->s_blocksize);
+	}
+
+	if (!ret && lblock)
 		return lblock - 1;
 	else
 		return 0;

@@ -26,8 +26,6 @@
 #include <linux/spinlock.h>
 #include <linux/rwsem.h>
 #include <linux/init.h>
-#include <linux/smp_lock.h>
-#include <linux/mutex.h>
 
 #include <asm/hardware/dec21285.h>
 #include <asm/io.h>
@@ -44,7 +42,11 @@
 static void kick_open(void);
 static int get_flash_id(void);
 static int erase_block(int nBlock);
-static int write_block(unsigned long p, const char __user *buf, int count);
+static int write_block(unsigned long p, const char *buf, int count);
+static int flash_ioctl(struct inode *inodep, struct file *filep, unsigned int cmd, unsigned long arg);
+static ssize_t flash_read(struct file *file, char *buf, size_t count, loff_t * ppos);
+static ssize_t flash_write(struct file *file, const char *buf, size_t count, loff_t * ppos);
+static long long flash_llseek(struct file *file, long long offset, int orig);
 
 #define KFLASH_SIZE	1024*1024	//1 Meg
 #define KFLASH_SIZE4	4*1024*1024	//4 Meg
@@ -57,9 +59,18 @@ static int gbWriteEnable;
 static int gbWriteBase64Enable;
 static volatile unsigned char *FLASH_BASE;
 static int gbFlashSize = KFLASH_SIZE;
-static DEFINE_MUTEX(nwflash_mutex);
+static DECLARE_MUTEX(nwflash_sem);
 
 extern spinlock_t gpio_lock;
+
+/*
+ * the delay routine - it is often required to let the flash "breeze"...
+ */
+void flash_wait(int timeout)
+{
+	current->state = TASK_INTERRUPTIBLE;
+	schedule_timeout(timeout);
+}
 
 static int get_flash_id(void)
 {
@@ -120,16 +131,15 @@ static int flash_ioctl(struct inode *inodep, struct file *filep, unsigned int cm
 	return 0;
 }
 
-static ssize_t flash_read(struct file *file, char __user *buf, size_t size,
-			  loff_t *ppos)
+static ssize_t flash_read(struct file *file, char *buf, size_t size, loff_t * ppos)
 {
 	unsigned long p = *ppos;
 	unsigned int count = size;
 	int ret = 0;
 
 	if (flashdebug)
-		printk(KERN_DEBUG "flash_read: flash_read: offset=0x%lX, "
-		       "buffer=%p, count=0x%X.\n", p, buf, count);
+		printk(KERN_DEBUG "flash_read: flash_read: offset=0x%lX, buffer=%p, count=0x%X.\n",
+		       p, buf, count);
 
 	if (count)
 		ret = -ENXIO;
@@ -141,22 +151,20 @@ static ssize_t flash_read(struct file *file, char __user *buf, size_t size,
 		/*
 		 * We now lock against reads and writes. --rmk
 		 */
-		if (mutex_lock_interruptible(&nwflash_mutex))
+		if (down_interruptible(&nwflash_sem))
 			return -ERESTARTSYS;
 
 		ret = copy_to_user(buf, (void *)(FLASH_BASE + p), count);
 		if (ret == 0) {
 			ret = count;
 			*ppos += count;
-		} else
-			ret = -EFAULT;
-		mutex_unlock(&nwflash_mutex);
+		}
+		up(&nwflash_sem);
 	}
 	return ret;
 }
 
-static ssize_t flash_write(struct file *file, const char __user *buf,
-			   size_t size, loff_t * ppos)
+static ssize_t flash_write(struct file *file, const char *buf, size_t size, loff_t * ppos)
 {
 	unsigned long p = *ppos;
 	unsigned int count = size;
@@ -183,13 +191,13 @@ static ssize_t flash_write(struct file *file, const char __user *buf,
 	if (count > gbFlashSize - p)
 		count = gbFlashSize - p;
 			
-	if (!access_ok(VERIFY_READ, buf, count))
+	if (verify_area(VERIFY_READ, buf, count))
 		return -EFAULT;
 
 	/*
 	 * We now lock against reads and writes. --rmk
 	 */
-	if (mutex_lock_interruptible(&nwflash_mutex))
+	if (down_interruptible(&nwflash_sem))
 		return -ERESTARTSYS;
 
 	written = 0;
@@ -205,7 +213,7 @@ static ssize_t flash_write(struct file *file, const char __user *buf,
 	temp = ((int) (p + count) >> 16) - nBlock + 1;
 
 	/*
-	 * write ends at exactly 64k boundary?
+	 * write ends at exactly 64k boundry?
 	 */
 	if (((int) (p + count) & 0xFFFF) == 0)
 		temp -= 1;
@@ -234,9 +242,8 @@ static ssize_t flash_write(struct file *file, const char __user *buf,
 			break;
 		}
 		if (flashdebug)
-			printk(KERN_DEBUG "flash_write: writing offset %lX, "
-			       "from buf %p, bytes left %X.\n", p, buf,
-			       count - written);
+			printk(KERN_DEBUG "flash_write: writing offset %lX, from buf "
+				"%p, bytes left %X.\n", p, buf, count - written);
 
 		/*
 		 * write_block will limit write to space left in this block
@@ -278,7 +285,7 @@ static ssize_t flash_write(struct file *file, const char __user *buf,
 	 */
 	leds_event(led_release);
 
-	mutex_unlock(&nwflash_mutex);
+	up(&nwflash_sem);
 
 	return written;
 }
@@ -292,47 +299,32 @@ static ssize_t flash_write(struct file *file, const char __user *buf,
  * also note that seeking relative to the "end of file" isn't supported:
  * it has no meaning, so it returns -EINVAL.
  */
-static loff_t flash_llseek(struct file *file, loff_t offset, int orig)
+static long long flash_llseek(struct file *file, long long offset, int orig)
 {
-	loff_t ret;
-
-	lock_kernel();
 	if (flashdebug)
 		printk(KERN_DEBUG "flash_llseek: offset=0x%X, orig=0x%X.\n",
 		       (unsigned int) offset, orig);
 
 	switch (orig) {
 	case 0:
-		if (offset < 0) {
-			ret = -EINVAL;
-			break;
-		}
+		if (offset < 0)
+			return -EINVAL;
 
-		if ((unsigned int) offset > gbFlashSize) {
-			ret = -EINVAL;
-			break;
-		}
+		if ((unsigned int) offset > gbFlashSize)
+			return -EINVAL;
 
 		file->f_pos = (unsigned int) offset;
-		ret = file->f_pos;
-		break;
+		return file->f_pos;
 	case 1:
-		if ((file->f_pos + offset) > gbFlashSize) {
-			ret = -EINVAL;
-			break;
-		}
-		if ((file->f_pos + offset) < 0) {
-			ret = -EINVAL;
-			break;
-		}
+		if ((file->f_pos + offset) > gbFlashSize)
+			return -EINVAL;
+		if ((file->f_pos + offset) < 0)
+			return -EINVAL;
 		file->f_pos += offset;
-		ret = file->f_pos;
-		break;
+		return file->f_pos;
 	default:
-		ret = -EINVAL;
+		return -EINVAL;
 	}
-	unlock_kernel();
-	return ret;
 }
 
 
@@ -345,7 +337,6 @@ static int erase_block(int nBlock)
 {
 	volatile unsigned int c1;
 	volatile unsigned char *pWritePtr;
-	unsigned long timeout;
 	int temp, temp1;
 
 	/*
@@ -393,15 +384,15 @@ static int erase_block(int nBlock)
 	/*
 	 * wait 10 ms
 	 */
-	msleep(10);
+	flash_wait(HZ / 100);
 
 	/*
 	 * wait while erasing in process (up to 10 sec)
 	 */
-	timeout = jiffies + 10 * HZ;
+	temp = jiffies + 10 * HZ;
 	c1 = 0;
-	while (!(c1 & 0x80) && time_before(jiffies, timeout)) {
-		msleep(10);
+	while (!(c1 & 0x80) && time_before(jiffies, temp)) {
+		flash_wait(HZ / 100);
 		/*
 		 * read any address
 		 */
@@ -432,7 +423,7 @@ static int erase_block(int nBlock)
 	/*
 	 * just to make sure - verify if erased OK...
 	 */
-	msleep(10);
+	flash_wait(HZ / 100);
 
 	pWritePtr = (unsigned char *) ((unsigned int) (FLASH_BASE + (nBlock << 16)));
 
@@ -451,15 +442,15 @@ static int erase_block(int nBlock)
 /*
  * write_block will limit number of bytes written to the space in this block
  */
-static int write_block(unsigned long p, const char __user *buf, int count)
+static int write_block(unsigned long p, const char *buf, int count)
 {
 	volatile unsigned int c1;
 	volatile unsigned int c2;
 	unsigned char *pWritePtr;
 	unsigned int uAddress;
 	unsigned int offset;
-	unsigned long timeout;
-	unsigned long timeout1;
+	unsigned int timeout;
+	unsigned int timeout1;
 
 	/*
 	 * red LED == write
@@ -579,7 +570,7 @@ static int write_block(unsigned long p, const char __user *buf, int count)
 				/*
 				 * wait couple ms
 				 */
-				msleep(10);
+				flash_wait(HZ / 100);
 				/*
 				 * red LED == write
 				 */
@@ -604,7 +595,7 @@ static int write_block(unsigned long p, const char __user *buf, int count)
 	leds_event(led_amber_off);
 	leds_event(led_green_on);
 
-	msleep(10);
+	flash_wait(HZ / 100);
 
 	pWritePtr = (unsigned char *) ((unsigned int) (FLASH_BASE + p));
 
@@ -642,13 +633,13 @@ static void kick_open(void)
 	udelay(25);
 }
 
-static const struct file_operations flash_fops =
+static struct file_operations flash_fops =
 {
-	.owner		= THIS_MODULE,
-	.llseek		= flash_llseek,
-	.read		= flash_read,
-	.write		= flash_write,
-	.ioctl		= flash_ioctl,
+	owner:		THIS_MODULE,
+	llseek:		flash_llseek,
+	read:		flash_read,
+	write:		flash_write,
+	ioctl:		flash_ioctl,
 };
 
 static struct miscdevice flash_miscdev =
@@ -665,7 +656,7 @@ static int __init nwflash_init(void)
 	if (machine_is_netwinder()) {
 		int id;
 
-		FLASH_BASE = ioremap(DC21285_FLASH, KFLASH_SIZE4);
+		FLASH_BASE = __ioremap(DC21285_FLASH, KFLASH_SIZE4, 0);
 		if (!FLASH_BASE)
 			goto out;
 
@@ -680,10 +671,9 @@ static int __init nwflash_init(void)
 		printk("Flash ROM driver v.%s, flash device ID 0x%04X, size %d Mb.\n",
 		       NWFLASH_VERSION, id, gbFlashSize / (1024 * 1024));
 
-		ret = misc_register(&flash_miscdev);
-		if (ret < 0) {
-			iounmap((void *)FLASH_BASE);
-		}
+		misc_register(&flash_miscdev);
+
+		ret = 0;
 	}
 out:
 	return ret;
@@ -695,9 +685,11 @@ static void __exit nwflash_exit(void)
 	iounmap((void *)FLASH_BASE);
 }
 
+EXPORT_NO_SYMBOLS;
+
 MODULE_LICENSE("GPL");
 
-module_param(flashdebug, bool, 0644);
+MODULE_PARM(flashdebug, "i");
 
 module_init(nwflash_init);
 module_exit(nwflash_exit);

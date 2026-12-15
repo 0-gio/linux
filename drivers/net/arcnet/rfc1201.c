@@ -30,38 +30,32 @@
 #include <linux/skbuff.h>
 #include <linux/arcdevice.h>
 
-MODULE_LICENSE("GPL");
 #define VERSION "arcnet: RFC1201 \"standard\" (`a') encapsulation support loaded.\n"
 
 
 static unsigned short type_trans(struct sk_buff *skb, struct net_device *dev);
 static void rx(struct net_device *dev, int bufnum,
 	       struct archdr *pkthdr, int length);
-static int build_header(struct sk_buff *skb, struct net_device *dev,
-			unsigned short type, uint8_t daddr);
+static int build_header(struct sk_buff *skb, unsigned short type,
+			uint8_t daddr);
 static int prepare_tx(struct net_device *dev, struct archdr *pkt, int length,
 		      int bufnum);
 static int continue_tx(struct net_device *dev, int bufnum);
 
-static struct ArcProto rfc1201_proto =
+struct ArcProto rfc1201_proto =
 {
-	.suffix		= 'a',
-	.mtu		= 1500,	/* could be more, but some receivers can't handle it... */
-	.is_ip          = 1,    /* This is for sending IP and ARP packages */
-	.rx		= rx,
-	.build_header	= build_header,
-	.prepare_tx	= prepare_tx,
-	.continue_tx	= continue_tx,
-	.ack_tx         = NULL
+	'a',
+	1500,			/* could be more, but some receivers can't handle it... */
+	rx,
+	build_header,
+	prepare_tx,
+	continue_tx
 };
 
 
-static int __init arcnet_rfc1201_init(void)
+void __init arcnet_rfc1201_init(void)
 {
-	printk(VERSION);
-
 	arc_proto_map[ARC_P_IP]
-	    = arc_proto_map[ARC_P_IPV6]
 	    = arc_proto_map[ARC_P_ARP]
 	    = arc_proto_map[ARC_P_RARP]
 	    = arc_proto_map[ARC_P_IPX]
@@ -71,17 +65,25 @@ static int __init arcnet_rfc1201_init(void)
 	/* if someone else already owns the broadcast, we won't take it */
 	if (arc_bcast_proto == arc_proto_default)
 		arc_bcast_proto = &rfc1201_proto;
+}
 
+
+#ifdef MODULE
+
+int __init init_module(void)
+{
+	printk(VERSION);
+	arcnet_rfc1201_init();
 	return 0;
 }
 
-static void __exit arcnet_rfc1201_exit(void)
+void cleanup_module(void)
 {
 	arcnet_unregister_proto(&rfc1201_proto);
 }
 
-module_init(arcnet_rfc1201_init);
-module_exit(arcnet_rfc1201_exit);
+#endif				/* MODULE */
+
 
 /*
  * Determine a packet's protocol ID.
@@ -92,7 +94,7 @@ static unsigned short type_trans(struct sk_buff *skb, struct net_device *dev)
 {
 	struct archdr *pkt = (struct archdr *) skb->data;
 	struct arc_rfc1201 *soft = &pkt->soft.rfc1201;
-	struct arcnet_local *lp = dev->priv;
+	struct arcnet_local *lp = (struct arcnet_local *) dev->priv;
 	int hdr_size = ARC_HDR_SIZE + RFC1201_HDR_SIZE;
 
 	/* Pull off the arcnet header. */
@@ -110,8 +112,6 @@ static unsigned short type_trans(struct sk_buff *skb, struct net_device *dev)
 	switch (soft->proto) {
 	case ARC_P_IP:
 		return htons(ETH_P_IP);
-	case ARC_P_IPV6:
-		return htons(ETH_P_IPV6);
 	case ARC_P_ARP:
 		return htons(ETH_P_ARP);
 	case ARC_P_RARP:
@@ -134,7 +134,7 @@ static unsigned short type_trans(struct sk_buff *skb, struct net_device *dev)
 static void rx(struct net_device *dev, int bufnum,
 	       struct archdr *pkthdr, int length)
 {
-	struct arcnet_local *lp = dev->priv;
+	struct arcnet_local *lp = (struct arcnet_local *) dev->priv;
 	struct sk_buff *skb;
 	struct archdr *pkt = pkthdr;
 	struct arc_rfc1201 *soft = &pkthdr->soft.rfc1201;
@@ -373,10 +373,11 @@ static void rx(struct net_device *dev, int bufnum,
 
 
 /* Create the ARCnet hard/soft headers for RFC1201. */
-static int build_header(struct sk_buff *skb, struct net_device *dev,
-			unsigned short type, uint8_t daddr)
+static int build_header(struct sk_buff *skb, unsigned short type,
+			uint8_t daddr)
 {
-	struct arcnet_local *lp = dev->priv;
+	struct net_device *dev = skb->dev;
+	struct arcnet_local *lp = (struct arcnet_local *) dev->priv;
 	int hdr_size = ARC_HDR_SIZE + RFC1201_HDR_SIZE;
 	struct archdr *pkt = (struct archdr *) skb_push(skb, hdr_size);
 	struct arc_rfc1201 *soft = &pkt->soft.rfc1201;
@@ -385,9 +386,6 @@ static int build_header(struct sk_buff *skb, struct net_device *dev,
 	switch (type) {
 	case ETH_P_IP:
 		soft->proto = ARC_P_IP;
-		break;
-	case ETH_P_IPV6:
-		soft->proto = ARC_P_IPV6;
 		break;
 	case ETH_P_ARP:
 		soft->proto = ARC_P_ARP;
@@ -443,7 +441,7 @@ static int build_header(struct sk_buff *skb, struct net_device *dev,
 static void load_pkt(struct net_device *dev, struct arc_hardware *hard,
 		     struct arc_rfc1201 *soft, int softlen, int bufnum)
 {
-	struct arcnet_local *lp = dev->priv;
+	struct arcnet_local *lp = (struct arcnet_local *) dev->priv;
 	int ofs;
 
 	/* assume length <= XMTU: someone should have handled that by now. */
@@ -476,7 +474,7 @@ static void load_pkt(struct net_device *dev, struct arc_hardware *hard,
 static int prepare_tx(struct net_device *dev, struct archdr *pkt, int length,
 		      int bufnum)
 {
-	struct arcnet_local *lp = dev->priv;
+	struct arcnet_local *lp = (struct arcnet_local *) dev->priv;
 	const int maxsegsize = XMTU - RFC1201_HDR_SIZE;
 	struct Outgoing *out;
 
@@ -511,7 +509,7 @@ static int prepare_tx(struct net_device *dev, struct archdr *pkt, int length,
 
 static int continue_tx(struct net_device *dev, int bufnum)
 {
-	struct arcnet_local *lp = dev->priv;
+	struct arcnet_local *lp = (struct arcnet_local *) dev->priv;
 	struct Outgoing *out = &lp->outgoing;
 	struct arc_hardware *hard = &out->pkt->hard;
 	struct arc_rfc1201 *soft = &out->pkt->soft.rfc1201, *newsoft;

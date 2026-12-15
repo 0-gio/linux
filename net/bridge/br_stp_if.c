@@ -5,7 +5,7 @@
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
  *
- *	$Id: br_stp_if.c,v 1.4 2001/04/14 21:14:39 davem Exp $
+ *	$Id: br_stp_if.c,v 1.1.1.1 2003/06/23 22:18:44 jharrell Exp $
  *
  *	This program is free software; you can redistribute it and/or
  *	modify it under the terms of the GNU General Public License
@@ -14,80 +14,84 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/if_bridge.h>
 #include <linux/smp_lock.h>
-#include <linux/etherdevice.h>
-#include <linux/rtnetlink.h>
-
+#include <asm/uaccess.h>
 #include "br_private.h"
 #include "br_private_stp.h"
 
-
-/* Port id is composed of priority and port number.
- * NB: least significant bits of priority are dropped to
- *     make room for more ports.
- */
-static inline port_id br_make_port_id(__u8 priority, __u16 port_no)
+__u16 br_make_port_id(struct net_bridge_port *p)
 {
-	return ((u16)priority << BR_PORT_BITS) 
-		| (port_no & ((1<<BR_PORT_BITS)-1));
+	return (p->priority << 8) | p->port_no;
 }
 
 /* called under bridge lock */
 void br_init_port(struct net_bridge_port *p)
 {
-	p->port_id = br_make_port_id(p->priority, p->port_no);
+	p->port_id = br_make_port_id(p);
 	br_become_designated_port(p);
 	p->state = BR_STATE_BLOCKING;
 	p->topology_change_ack = 0;
 	p->config_pending = 0;
+	br_timer_clear(&p->message_age_timer);
+	br_timer_clear(&p->forward_delay_timer);
+	br_timer_clear(&p->hold_timer);
 }
 
 /* called under bridge lock */
 void br_stp_enable_bridge(struct net_bridge *br)
 {
 	struct net_bridge_port *p;
+	struct timer_list *timer = &br->tick;
 
-	spin_lock_bh(&br->lock);
-	mod_timer(&br->hello_timer, jiffies + br->hello_time);
-	mod_timer(&br->gc_timer, jiffies + HZ/10);
-	
+	init_timer(timer);
+	timer->data = (unsigned long) br;
+	timer->function = br_tick;
+	timer->expires = jiffies + 1;
+	add_timer(timer);
+
+	br_timer_set(&br->hello_timer, jiffies);
 	br_config_bpdu_generation(br);
 
-	list_for_each_entry(p, &br->port_list, list) {
-		if ((p->dev->flags & IFF_UP) && netif_carrier_ok(p->dev))
+	p = br->port_list;
+	while (p != NULL) {
+		if (p->dev->flags & IFF_UP)
 			br_stp_enable_port(p);
 
+		p = p->next;
 	}
-	spin_unlock_bh(&br->lock);
+
+	br_timer_set(&br->gc_timer, jiffies);
 }
 
-/* NO locks held */
+/* called under bridge lock */
 void br_stp_disable_bridge(struct net_bridge *br)
 {
 	struct net_bridge_port *p;
 
-	spin_lock_bh(&br->lock);
-	list_for_each_entry(p, &br->port_list, list) {
+	br->topology_change = 0;
+	br->topology_change_detected = 0;
+	br_timer_clear(&br->hello_timer);
+	br_timer_clear(&br->topology_change_timer);
+	br_timer_clear(&br->tcn_timer);
+	br_timer_clear(&br->gc_timer);
+	br_fdb_cleanup(br);
+
+	p = br->port_list;
+	while (p != NULL) {
 		if (p->state != BR_STATE_DISABLED)
 			br_stp_disable_port(p);
 
+		p = p->next;
 	}
 
-	br->topology_change = 0;
-	br->topology_change_detected = 0;
-	spin_unlock_bh(&br->lock);
-
-	del_timer_sync(&br->hello_timer);
-	del_timer_sync(&br->topology_change_timer);
-	del_timer_sync(&br->tcn_timer);
-	del_timer_sync(&br->gc_timer);
+	del_timer(&br->tick);
 }
 
 /* called under bridge lock */
 void br_stp_enable_port(struct net_bridge_port *p)
 {
 	br_init_port(p);
-	br_ifinfo_notify(RTM_NEWLINK, p);
 	br_port_state_selection(p->br);
 }
 
@@ -99,24 +103,17 @@ void br_stp_disable_port(struct net_bridge_port *p)
 
 	br = p->br;
 	printk(KERN_INFO "%s: port %i(%s) entering %s state\n",
-	       br->dev->name, p->port_no, p->dev->name, "disabled");
-
-	br_ifinfo_notify(RTM_DELLINK, p);
+	       br->dev.name, p->port_no, p->dev->name, "disabled");
 
 	wasroot = br_is_root_bridge(br);
 	br_become_designated_port(p);
 	p->state = BR_STATE_DISABLED;
 	p->topology_change_ack = 0;
 	p->config_pending = 0;
-
-	del_timer(&p->message_age_timer);
-	del_timer(&p->forward_delay_timer);
-	del_timer(&p->hold_timer);
-
-	br_fdb_delete_by_port(br, p, 0);
-
+	br_timer_clear(&p->message_age_timer);
+	br_timer_clear(&p->forward_delay_timer);
+	br_timer_clear(&p->hold_timer);
 	br_configuration_update(br);
-
 	br_port_state_selection(br);
 
 	if (br_is_root_bridge(br) && !wasroot)
@@ -124,7 +121,7 @@ void br_stp_disable_port(struct net_bridge_port *p)
 }
 
 /* called under bridge lock */
-void br_stp_change_bridge_id(struct net_bridge *br, const unsigned char *addr)
+static void br_stp_change_bridge_id(struct net_bridge *br, unsigned char *addr)
 {
 	unsigned char oldaddr[6];
 	struct net_bridge_port *p;
@@ -134,15 +131,17 @@ void br_stp_change_bridge_id(struct net_bridge *br, const unsigned char *addr)
 
 	memcpy(oldaddr, br->bridge_id.addr, ETH_ALEN);
 	memcpy(br->bridge_id.addr, addr, ETH_ALEN);
-	memcpy(br->dev->dev_addr, addr, ETH_ALEN);
+	memcpy(br->dev.dev_addr, addr, ETH_ALEN);
 
-	list_for_each_entry(p, &br->port_list, list) {
-		if (!compare_ether_addr(p->designated_bridge.addr, oldaddr))
+	p = br->port_list;
+	while (p != NULL) {
+		if (!memcmp(p->designated_bridge.addr, oldaddr, ETH_ALEN))
 			memcpy(p->designated_bridge.addr, addr, ETH_ALEN);
 
-		if (!compare_ether_addr(p->designated_root.addr, oldaddr))
+		if (!memcmp(p->designated_root.addr, oldaddr, ETH_ALEN))
 			memcpy(p->designated_root.addr, addr, ETH_ALEN);
 
+		p = p->next;
 	}
 
 	br_configuration_update(br);
@@ -151,56 +150,98 @@ void br_stp_change_bridge_id(struct net_bridge *br, const unsigned char *addr)
 		br_become_root_bridge(br);
 }
 
-/* AVM */
-void br_stp_set_bridge_id(struct net_bridge *br, void *addr)
-{
-        if (memcmp(br->bridge_id.addr, addr, ETH_ALEN)) {
-                /* alte mac  aus der fdb loeschen, wenn sie nicht zu einem port der br. gehört */
-                br_fdb_delete_by_mac_if_local_without_port(br, br->bridge_id.addr);
-                /* hier wird im fdb entry der port nicht ueberschrieben, wenn die mac zu einem
-                port der bridge gehoert */
-                br_fdb_insert(br, 0/*no attached port*/, addr);
-                br_stp_change_bridge_id(br, addr);
-        }
-}
-
-static const unsigned char br_mac_zero[6];
+static unsigned char br_mac_zero[6] = {0,0,0,0,0,0};
 
 /* called under bridge lock */
 void br_stp_recalculate_bridge_id(struct net_bridge *br)
 {
-	const unsigned char *addr = br_mac_zero;
+	unsigned char *addr;
 	struct net_bridge_port *p;
+#if 1
+	char eth_instance = 0;
+	unsigned char *eth_mac;
+#endif
 
-	list_for_each_entry(p, &br->port_list, list) {
+	addr = br_mac_zero;
+
+	p = br->port_list;
+	while (p != NULL) {
+
+	  if(br->stp_enabled == 1)
+	    goto original;
+
+#if 1 
+	  /* take mac from the last eth interface or
+	   * numerical lowest mac that is not zero, UDO */
+	  if (strncmp(p->dev->name, "eth", 3) == 0) {
+		if (!eth_instance || (eth_instance < p->dev->name[3])) {
+			eth_instance = p->dev->name[3];
+			eth_mac = p->dev->dev_addr;
+		}
+	  }
+	original:
+	  if (0 != memcmp(p->dev->dev_addr, br_mac_zero, ETH_ALEN)) {
+		if (0 == memcmp(addr, br_mac_zero, ETH_ALEN) ||
+		    memcmp(p->dev->dev_addr, addr, ETH_ALEN) < 0)
+			addr = p->dev->dev_addr;
+	  }
+#else
+	  if(strcmp(p->dev->name, "eth0") == 0) {
+	    addr =  p->dev->dev_addr;
+	    break;
+	  }
+
+	original:
 		if (addr == br_mac_zero ||
 		    memcmp(p->dev->dev_addr, addr, ETH_ALEN) < 0)
 			addr = p->dev->dev_addr;
+#endif
 
+		p = p->next;
 	}
+#if 1
+	if (eth_instance) {
+		addr = eth_mac;
+	}
+#endif
 
-	if (compare_ether_addr(br->bridge_id.addr, addr)) {
+	if (memcmp(br->bridge_id.addr, addr, ETH_ALEN)) {
 		/* alte mac  aus der fdb loeschen, wenn sie nicht zu einem port der br. gehört */
-        br_fdb_delete_by_mac_if_local_without_port(br, br->bridge_id.addr);
+		br_fdb_delete_by_mac_if_local_without_port(br, br->bridge_id.addr);
+		br_stp_change_bridge_id(br, addr);
+	}
+}
+
+/* UDO */
+void br_stp_set_bridge_id(struct net_bridge *br, void *addr)
+{
+	if (memcmp(br->bridge_id.addr, addr, ETH_ALEN)) {
+		/* alte mac  aus der fdb loeschen, wenn sie nicht zu einem port der br. gehört */
+		br_fdb_delete_by_mac_if_local_without_port(br, br->bridge_id.addr);
+		/* hier wird im fdb entry der port nicht ueberschrieben, wenn die mac zu einem
+		port der bridge gehoert */
+		br_fdb_insert(br, 0/*no attached port*/, addr, 1/*is local*/);
 		br_stp_change_bridge_id(br, addr);
 	}
 }
 
 /* called under bridge lock */
-void br_stp_set_bridge_priority(struct net_bridge *br, u16 newprio)
+void br_stp_set_bridge_priority(struct net_bridge *br, int newprio)
 {
 	struct net_bridge_port *p;
 	int wasroot;
 
 	wasroot = br_is_root_bridge(br);
 
-	list_for_each_entry(p, &br->port_list, list) {
+	p = br->port_list;
+	while (p != NULL) {
 		if (p->state != BR_STATE_DISABLED &&
 		    br_is_designated_port(p)) {
 			p->designated_bridge.prio[0] = (newprio >> 8) & 0xFF;
 			p->designated_bridge.prio[1] = newprio & 0xFF;
 		}
 
+		p = p->next;
 	}
 
 	br->bridge_id.prio[0] = (newprio >> 8) & 0xFF;
@@ -212,15 +253,17 @@ void br_stp_set_bridge_priority(struct net_bridge *br, u16 newprio)
 }
 
 /* called under bridge lock */
-void br_stp_set_port_priority(struct net_bridge_port *p, u8 newprio)
+void br_stp_set_port_priority(struct net_bridge_port *p, int newprio)
 {
-	port_id new_port_id = br_make_port_id(newprio, p->port_no);
+	__u16 new_port_id;
+
+	p->priority = newprio & 0xFF;
+	new_port_id = br_make_port_id(p);
 
 	if (br_is_designated_port(p))
 		p->designated_port = new_port_id;
 
 	p->port_id = new_port_id;
-	p->priority = newprio;
 	if (!memcmp(&p->br->bridge_id, &p->designated_bridge, 8) &&
 	    p->port_id < p->designated_port) {
 		br_become_designated_port(p);
@@ -229,17 +272,9 @@ void br_stp_set_port_priority(struct net_bridge_port *p, u8 newprio)
 }
 
 /* called under bridge lock */
-void br_stp_set_path_cost(struct net_bridge_port *p, u32 path_cost)
+void br_stp_set_path_cost(struct net_bridge_port *p, int path_cost)
 {
 	p->path_cost = path_cost;
 	br_configuration_update(p->br);
 	br_port_state_selection(p->br);
-}
-
-ssize_t br_show_bridge_id(char *buf, const struct bridge_id *id)
-{
-	return sprintf(buf, "%.2x%.2x.%.2x%.2x%.2x%.2x%.2x%.2x\n",
-	       id->prio[0], id->prio[1],
-	       id->addr[0], id->addr[1], id->addr[2],
-	       id->addr[3], id->addr[4], id->addr[5]);
 }

@@ -16,9 +16,10 @@
  *			Renamed to memory.h
  *			Moved PAGE_OFFSET and TASK_SIZE here
  */
-#ifndef __ASM_ARCH_MEMORY_H
-#define __ASM_ARCH_MEMORY_H
+#ifndef __ASM_ARCH_MMU_H
+#define __ASM_ARCH_MMU_H
 
+#include <linux/config.h>
 
 #if defined(CONFIG_FOOTBRIDGE_ADDIN)
 /*
@@ -33,7 +34,9 @@ extern unsigned long __bus_to_virt(unsigned long);
 
 #elif defined(CONFIG_FOOTBRIDGE_HOST)
 
+#define __virt_to_bus__is_a_macro
 #define __virt_to_bus(x)	((x) - 0xe0000000)
+#define __bus_to_virt__is_a_macro
 #define __bus_to_virt(x)	((x) + 0xe0000000)
 
 #else
@@ -45,24 +48,14 @@ extern unsigned long __bus_to_virt(unsigned long);
 #if defined(CONFIG_ARCH_FOOTBRIDGE)
 
 /* Task size and page offset at 3GB */
-#define TASK_SIZE		UL(0xbf000000)
-#define PAGE_OFFSET		UL(0xc0000000)
-
-/*
- * Cache flushing area.
- */
-#define FLUSH_BASE		0xf9000000
+#define TASK_SIZE		(0xc0000000UL)
+#define PAGE_OFFSET		(0xc0000000UL)
 
 #elif defined(CONFIG_ARCH_CO285)
 
 /* Task size and page offset at 1.5GB */
-#define TASK_SIZE		UL(0x5f000000)
-#define PAGE_OFFSET		UL(0x60000000)
-
-/*
- * Cache flushing area.
- */
-#define FLUSH_BASE		0x7e000000
+#define TASK_SIZE		(0x60000000UL)
+#define PAGE_OFFSET		(0x60000000UL)
 
 #else
 
@@ -70,17 +63,23 @@ extern unsigned long __bus_to_virt(unsigned long);
 
 #endif
 
-/*
- * Physical DRAM offset.
- */
-#define PHYS_OFFSET		UL(0x00000000)
+#define TASK_SIZE_26		(0x04000000UL)
+#define PHYS_OFFSET		(0x00000000UL)
 
 /*
  * This decides where the kernel will search for a free chunk of vm
  * space during mmap's.
  */
-#define TASK_UNMAPPED_BASE ((TASK_SIZE + 0x01000000) / 3)
+#define TASK_UNMAPPED_BASE (TASK_SIZE / 3)
 
-#define FLUSH_BASE_PHYS		0x50000000
+/*
+ * The DRAM is always contiguous.
+ */
+#define __virt_to_phys__is_a_macro
+#define __virt_to_phys(vpage) ((unsigned long)(vpage) - PAGE_OFFSET)
+#define __phys_to_virt__is_a_macro
+#define __phys_to_virt(ppage) ((unsigned long)(ppage) + PAGE_OFFSET)
+
+#define PHYS_TO_NID(addr)	(0)
 
 #endif

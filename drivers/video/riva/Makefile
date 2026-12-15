@@ -1,11 +1,15 @@
 #
 # Makefile for the Riva framebuffer driver
 #
+# Note! Dependencies are done automagically by 'make dep', which also
+# removes any old dependencies. DON'T put your own dependencies here
+# unless it's something special (ie not a .c file).
+#
+# Note 2! The CFLAGS definitions are now in the main makefile...
 
-obj-$(CONFIG_FB_RIVA)     += rivafb.o
+O_TARGET := rivafb.o
 
-rivafb-objs               := fbdev.o riva_hw.o nv_driver.o
+obj-y    := fbdev.o riva_hw.o accel.o
+obj-m    := $(O_TARGET)
 
-ifdef CONFIG_FB_RIVA_I2C
-	rivafb-objs       += rivafb-i2c.o
-endif
+include $(TOPDIR)/Rules.make

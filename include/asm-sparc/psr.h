@@ -1,4 +1,4 @@
-/* $Id: psr.h,v 1.15 1997/10/04 08:54:22 ecd Exp $
+/* $Id: psr.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  * psr.h: This file holds the macros for masking off various parts of
  *        the processor status register on the Sparc. This is valid
  *        for Version 8. On the V9 this is renamed to the PSTATE
@@ -38,7 +38,7 @@
 
 #ifndef __ASSEMBLY__
 /* Get the %psr register. */
-static inline unsigned int get_psr(void)
+extern __inline__ unsigned int get_psr(void)
 {
 	unsigned int psr;
 	__asm__ __volatile__(
@@ -53,7 +53,7 @@ static inline unsigned int get_psr(void)
 	return psr;
 }
 
-static inline void put_psr(unsigned int new_psr)
+extern __inline__ void put_psr(unsigned int new_psr)
 {
 	__asm__ __volatile__(
 		"wr	%0, 0x0, %%psr\n\t"
@@ -72,7 +72,7 @@ static inline void put_psr(unsigned int new_psr)
 
 extern unsigned int fsr_storage;
 
-static inline unsigned int get_fsr(void)
+extern __inline__ unsigned int get_fsr(void)
 {
 	unsigned int fsr = 0;
 

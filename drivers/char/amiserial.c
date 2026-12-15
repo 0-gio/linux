@@ -31,7 +31,8 @@
  * 		ever possible.
  */
 
-#include <linux/delay.h>
+#include <linux/config.h>
+#include <linux/version.h>
 
 #undef SERIAL_PARANOIA_CHECK
 #define SERIAL_DO_RESTART
@@ -45,9 +46,11 @@
 
 /* Sanity checks */
 
+#define SERIAL_INLINE
+  
 #if defined(MODULE) && defined(SERIAL_DEBUG_MCOUNT)
 #define DBG_CNT(s) printk("(%s): [%x] refc=%d, serc=%d, ttyc=%d -> %s\n", \
- tty->name, (info->flags), serial_driver->refcount,info->count,tty->count,s)
+ kdevname(tty->device), (info->flags), serial_refcount,info->count,tty->count,s)
 #else
 #define DBG_CNT(s)
 #endif
@@ -81,21 +84,34 @@ static char *serial_version = "4.30";
 #include <linux/mm.h>
 #include <linux/slab.h>
 #include <linux/init.h>
-#include <linux/bitops.h>
+#include <linux/delay.h>
 
 #include <asm/setup.h>
 
 #include <asm/system.h>
-
+#include <asm/io.h>
 #include <asm/irq.h>
+#include <asm/bitops.h>
 
 #include <asm/amigahw.h>
 #include <asm/amigaints.h>
 
-#define custom amiga_custom
+#ifdef SERIAL_INLINE
+#define _INLINE_ inline
+#endif
+
 static char *serial_name = "Amiga-builtin serial driver";
 
-static struct tty_driver *serial_driver;
+static DECLARE_TASK_QUEUE(tq_serial);
+
+static struct tty_driver serial_driver, callout_driver;
+static int serial_refcount;
+
+/* serial subtype definitions */
+#ifndef SERIAL_TYPE_NORMAL
+#define SERIAL_TYPE_NORMAL	1
+#define SERIAL_TYPE_CALLOUT	2
+#endif
 
 /* number of characters left in xmit buffer before we ask for more */
 #define WAKEUP_CHARS 256
@@ -110,7 +126,28 @@ static void rs_wait_until_sent(struct tty_struct *tty, int timeout);
 
 static struct serial_state rs_table[1];
 
-#define NR_PORTS ARRAY_SIZE(rs_table)
+#define NR_PORTS	(sizeof(rs_table)/sizeof(struct serial_state))
+
+
+static struct tty_struct *serial_table[NR_PORTS];
+static struct termios *serial_termios[NR_PORTS];
+static struct termios *serial_termios_locked[NR_PORTS];
+
+#ifndef MIN
+#define MIN(a,b)	((a) < (b) ? (a) : (b))
+#endif
+
+/*
+ * tmp_buf is used as a temporary buffer by serial_write.  We need to
+ * lock it in case the copy_from_user blocks while swapping in a page,
+ * and some other program tries to do a serial write at the same time.
+ * Since the lock will only come under contention when the system is
+ * swapping and available memory is low, it makes sense to share one
+ * buffer across all the serial ports, since it significantly saves
+ * memory if large numbers of serial ports are open.
+ */
+static unsigned char *tmp_buf;
+static DECLARE_MUTEX(tmp_buf_sem);
 
 #include <asm/uaccess.h>
 
@@ -118,7 +155,7 @@ static struct serial_state rs_table[1];
 
 
 static inline int serial_paranoia_check(struct async_struct *info,
-					char *name, const char *routine)
+					kdev_t device, const char *routine)
 {
 #ifdef SERIAL_PARANOIA_CHECK
 	static const char *badmagic =
@@ -127,11 +164,11 @@ static inline int serial_paranoia_check(struct async_struct *info,
 		"Warning: null async_struct for (%s) in %s\n";
 
 	if (!info) {
-		printk(badinfo, name, routine);
+		printk(badinfo, kdevname(device), routine);
 		return 1;
 	}
 	if (info->magic != SERIAL_MAGIC) {
-		printk(badmagic, name, routine);
+		printk(badmagic, kdevname(device), routine);
 		return 1;
 	}
 #endif
@@ -173,10 +210,10 @@ static void rs_stop(struct tty_struct *tty)
 	struct async_struct *info = (struct async_struct *)tty->driver_data;
 	unsigned long flags;
 
-	if (serial_paranoia_check(info, tty->name, "rs_stop"))
+	if (serial_paranoia_check(info, tty->device, "rs_stop"))
 		return;
 
-	local_irq_save(flags);
+	save_flags(flags); cli();
 	if (info->IER & UART_IER_THRI) {
 		info->IER &= ~UART_IER_THRI;
 		/* disable Tx interrupt and remove any pending interrupts */
@@ -185,7 +222,7 @@ static void rs_stop(struct tty_struct *tty)
 		custom.intreq = IF_TBE;
 		mb();
 	}
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 static void rs_start(struct tty_struct *tty)
@@ -193,10 +230,10 @@ static void rs_start(struct tty_struct *tty)
 	struct async_struct *info = (struct async_struct *)tty->driver_data;
 	unsigned long flags;
 
-	if (serial_paranoia_check(info, tty->name, "rs_start"))
+	if (serial_paranoia_check(info, tty->device, "rs_start"))
 		return;
 
-	local_irq_save(flags);
+	save_flags(flags); cli();
 	if (info->xmit.head != info->xmit.tail
 	    && info->xmit.buf
 	    && !(info->IER & UART_IER_THRI)) {
@@ -207,7 +244,7 @@ static void rs_start(struct tty_struct *tty)
 		custom.intreq = IF_SETCLR | IF_TBE;
 		mb();
 	}
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 /*
@@ -235,21 +272,21 @@ static void rs_start(struct tty_struct *tty)
  * This routine is used by the interrupt handler to schedule
  * processing in the software interrupt portion of the driver.
  */
-static void rs_sched_event(struct async_struct *info,
-			   int event)
+static _INLINE_ void rs_sched_event(struct async_struct *info,
+				  int event)
 {
 	info->event |= 1 << event;
-	tasklet_schedule(&info->tlet);
+	queue_task(&info->tqueue, &tq_serial);
+	mark_bh(SERIAL_BH);
 }
 
-static void receive_chars(struct async_struct *info)
+static _INLINE_ void receive_chars(struct async_struct *info)
 {
         int status;
 	int serdatr;
 	struct tty_struct *tty = info->tty;
-	unsigned char ch, flag;
+	unsigned char ch;
 	struct	async_icount *icount;
-	int oe = 0;
 
 	icount = &info->state->icount;
 
@@ -265,12 +302,15 @@ static void receive_chars(struct async_struct *info)
 	    status |= UART_LSR_OE;
 
 	ch = serdatr & 0xff;
+	if (tty->flip.count >= TTY_FLIPBUF_SIZE)
+	  goto ignore_char;
+	*tty->flip.char_buf_ptr = ch;
 	icount->rx++;
 
 #ifdef SERIAL_DEBUG_INTR
 	printk("DR%02x:%02x...", ch, status);
 #endif
-	flag = TTY_NORMAL;
+	*tty->flip.flag_buf_ptr = 0;
 
 	/*
 	 * We don't handle parity or frame errors - but I have left
@@ -299,7 +339,7 @@ static void receive_chars(struct async_struct *info)
 	   * should be ignored.
 	   */
 	  if (status & info->ignore_status_mask)
-	    goto out;
+	    goto ignore_char;
 
 	  status &= info->read_status_mask;
 
@@ -307,31 +347,36 @@ static void receive_chars(struct async_struct *info)
 #ifdef SERIAL_DEBUG_INTR
 	    printk("handling break....");
 #endif
-	    flag = TTY_BREAK;
+	    *tty->flip.flag_buf_ptr = TTY_BREAK;
 	    if (info->flags & ASYNC_SAK)
 	      do_SAK(tty);
 	  } else if (status & UART_LSR_PE)
-	    flag = TTY_PARITY;
+	    *tty->flip.flag_buf_ptr = TTY_PARITY;
 	  else if (status & UART_LSR_FE)
-	    flag = TTY_FRAME;
+	    *tty->flip.flag_buf_ptr = TTY_FRAME;
 	  if (status & UART_LSR_OE) {
 	    /*
 	     * Overrun is special, since it's
 	     * reported immediately, and doesn't
 	     * affect the current character
 	     */
-	     oe = 1;
+	    if (tty->flip.count < TTY_FLIPBUF_SIZE) {
+	      tty->flip.count++;
+	      tty->flip.flag_buf_ptr++;
+	      tty->flip.char_buf_ptr++;
+	      *tty->flip.flag_buf_ptr = TTY_OVERRUN;
+	    }
 	  }
 	}
-	tty_insert_flip_char(tty, ch, flag);
-	if (oe == 1)
-		tty_insert_flip_char(tty, 0, TTY_OVERRUN);
+	tty->flip.flag_buf_ptr++;
+	tty->flip.char_buf_ptr++;
+	tty->flip.count++;
+ ignore_char:
+
 	tty_flip_buffer_push(tty);
-out:
-	return;
 }
 
-static void transmit_chars(struct async_struct *info)
+static _INLINE_ void transmit_chars(struct async_struct *info)
 {
 	custom.intreq = IF_TBE;
 	mb();
@@ -371,7 +416,7 @@ static void transmit_chars(struct async_struct *info)
 	}
 }
 
-static void check_modem_status(struct async_struct *info)
+static _INLINE_ void check_modem_status(struct async_struct *info)
 {
 	unsigned char status = ciab.pra & (SER_DCD | SER_CTS | SER_DSR);
 	unsigned char dstatus;
@@ -401,12 +446,13 @@ static void check_modem_status(struct async_struct *info)
 
 	if ((info->flags & ASYNC_CHECK_CD) && (dstatus & SER_DCD)) {
 #if (defined(SERIAL_DEBUG_OPEN) || defined(SERIAL_DEBUG_INTR))
-		printk("ttyS%d CD now %s...", info->line,
+		printk("ttyS%02d CD now %s...", info->line,
 		       (!(status & SER_DCD)) ? "on" : "off");
 #endif
 		if (!(status & SER_DCD))
 			wake_up_interruptible(&info->open_wait);
-		else {
+		else if (!((info->flags & ASYNC_CALLOUT_ACTIVE) &&
+			   (info->flags & ASYNC_CALLOUT_NOHUP))) {
 #ifdef SERIAL_DEBUG_OPEN
 			printk("doing serial hangup...");
 #endif
@@ -447,7 +493,7 @@ static void check_modem_status(struct async_struct *info)
 	}
 }
 
-static irqreturn_t ser_vbl_int( int irq, void *data)
+static void ser_vbl_int( int irq, void *data, struct pt_regs *regs)
 {
         /* vbl is just a periodic interrupt we tie into to update modem status */
 	struct async_struct * info = IRQ_ports;
@@ -457,10 +503,9 @@ static irqreturn_t ser_vbl_int( int irq, void *data)
 	 */
 	if(info->IER & UART_IER_MSI)
 	  check_modem_status(info);
-	return IRQ_HANDLED;
 }
 
-static irqreturn_t ser_rx_int(int irq, void *dev_id)
+static void ser_rx_int(int irq, void *dev_id, struct pt_regs * regs)
 {
 	struct async_struct * info;
 
@@ -470,17 +515,16 @@ static irqreturn_t ser_rx_int(int irq, void *dev_id)
 
 	info = IRQ_ports;
 	if (!info || !info->tty)
-		return IRQ_NONE;
+		return;
 
 	receive_chars(info);
 	info->last_active = jiffies;
 #ifdef SERIAL_DEBUG_INTR
 	printk("end.\n");
 #endif
-	return IRQ_HANDLED;
 }
 
-static irqreturn_t ser_tx_int(int irq, void *dev_id)
+static void ser_tx_int(int irq, void *dev_id, struct pt_regs * regs)
 {
 	struct async_struct * info;
 
@@ -491,7 +535,7 @@ static irqreturn_t ser_tx_int(int irq, void *dev_id)
 
 	  info = IRQ_ports;
 	  if (!info || !info->tty)
-		return IRQ_NONE;
+	    return;
 
 	  transmit_chars(info);
 	  info->last_active = jiffies;
@@ -499,7 +543,6 @@ static irqreturn_t ser_tx_int(int irq, void *dev_id)
 	  printk("end.\n");
 #endif
 	}
-	return IRQ_HANDLED;
 }
 
 /*
@@ -517,8 +560,12 @@ static irqreturn_t ser_tx_int(int irq, void *dev_id)
  * interrupt driver proper are done; the interrupt driver schedules
  * them using rs_sched_event(), and they get done here.
  */
+static void do_serial_bh(void)
+{
+	run_task_queue(&tq_serial);
+}
 
-static void do_softint(unsigned long private_)
+static void do_softint(void *private_)
 {
 	struct async_struct	*info = (struct async_struct *) private_;
 	struct tty_struct	*tty;
@@ -528,7 +575,9 @@ static void do_softint(unsigned long private_)
 		return;
 
 	if (test_and_clear_bit(RS_EVENT_WRITE_WAKEUP, &info->event)) {
-		tty_wakeup(tty);
+		if ((tty->flags & (1 << TTY_DO_WRITE_WAKEUP)) &&
+		    tty->ldisc.write_wakeup)
+			(tty->ldisc.write_wakeup)(tty);
 		wake_up_interruptible(&tty->write_wait);
 	}
 }
@@ -548,11 +597,11 @@ static int startup(struct async_struct * info)
 	int	retval=0;
 	unsigned long page;
 
-	page = get_zeroed_page(GFP_KERNEL);
+	page = get_free_page(GFP_KERNEL);
 	if (!page)
 		return -ENOMEM;
 
-	local_irq_save(flags);
+	save_flags(flags); cli();
 
 	if (info->flags & ASYNC_INITIALIZED) {
 		free_page(page);
@@ -620,14 +669,14 @@ static int startup(struct async_struct * info)
 	/*
 	 * and set the speed of the serial port
 	 */
-	change_speed(info, NULL);
+	change_speed(info, 0);
 
 	info->flags |= ASYNC_INITIALIZED;
-	local_irq_restore(flags);
+	restore_flags(flags);
 	return 0;
 
 errout:
-	local_irq_restore(flags);
+	restore_flags(flags);
 	return retval;
 }
 
@@ -649,7 +698,7 @@ static void shutdown(struct async_struct * info)
 	printk("Shutting down serial port %d ....\n", info->line);
 #endif
 
-	local_irq_save(flags); /* Disable interrupts */
+	save_flags(flags); cli(); /* Disable interrupts */
 
 	/*
 	 * clear delta_msr_wait queue to avoid mem leaks: we may free the irq
@@ -666,7 +715,7 @@ static void shutdown(struct async_struct * info)
 
 	if (info->xmit.buf) {
 		free_page((unsigned long) info->xmit.buf);
-		info->xmit.buf = NULL;
+		info->xmit.buf = 0;
 	}
 
 	info->IER = 0;
@@ -685,7 +734,7 @@ static void shutdown(struct async_struct * info)
 		set_bit(TTY_IO_ERROR, &info->tty->flags);
 
 	info->flags &= ~ASYNC_INITIALIZED;
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 
@@ -813,7 +862,7 @@ static void change_speed(struct async_struct *info,
 	 */
 	if ((cflag & CREAD) == 0)
 		info->ignore_status_mask |= UART_LSR_DR;
-	local_irq_save(flags);
+	save_flags(flags); cli();
 
 	{
 	  short serper;
@@ -831,36 +880,31 @@ static void change_speed(struct async_struct *info,
 	}
 
 	info->LCR = cval;				/* Save LCR */
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 static void rs_put_char(struct tty_struct *tty, unsigned char ch)
 {
-	struct async_struct *info;
+	struct async_struct *info = (struct async_struct *)tty->driver_data;
 	unsigned long flags;
 
-	if (!tty)
+	if (serial_paranoia_check(info, tty->device, "rs_put_char"))
 		return;
 
-	info = tty->driver_data;
-
-	if (serial_paranoia_check(info, tty->name, "rs_put_char"))
+	if (!tty || !info->xmit.buf)
 		return;
 
-	if (!info->xmit.buf)
-		return;
-
-	local_irq_save(flags);
+	save_flags(flags); cli();
 	if (CIRC_SPACE(info->xmit.head,
 		       info->xmit.tail,
 		       SERIAL_XMIT_SIZE) == 0) {
-		local_irq_restore(flags);
+		restore_flags(flags);
 		return;
 	}
 
 	info->xmit.buf[info->xmit.head++] = ch;
 	info->xmit.head &= SERIAL_XMIT_SIZE-1;
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 static void rs_flush_chars(struct tty_struct *tty)
@@ -868,7 +912,7 @@ static void rs_flush_chars(struct tty_struct *tty)
 	struct async_struct *info = (struct async_struct *)tty->driver_data;
 	unsigned long flags;
 
-	if (serial_paranoia_check(info, tty->name, "rs_flush_chars"))
+	if (serial_paranoia_check(info, tty->device, "rs_flush_chars"))
 		return;
 
 	if (info->xmit.head == info->xmit.tail
@@ -877,65 +921,93 @@ static void rs_flush_chars(struct tty_struct *tty)
 	    || !info->xmit.buf)
 		return;
 
-	local_irq_save(flags);
+	save_flags(flags); cli();
 	info->IER |= UART_IER_THRI;
 	custom.intena = IF_SETCLR | IF_TBE;
 	mb();
 	/* set a pending Tx Interrupt, transmitter should restart now */
 	custom.intreq = IF_SETCLR | IF_TBE;
 	mb();
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
-static int rs_write(struct tty_struct * tty, const unsigned char *buf, int count)
+static int rs_write(struct tty_struct * tty, int from_user,
+		    const unsigned char *buf, int count)
 {
 	int	c, ret = 0;
-	struct async_struct *info;
+	struct async_struct *info = (struct async_struct *)tty->driver_data;
 	unsigned long flags;
 
-	if (!tty)
+	if (serial_paranoia_check(info, tty->device, "rs_write"))
 		return 0;
 
-	info = tty->driver_data;
-
-	if (serial_paranoia_check(info, tty->name, "rs_write"))
+	if (!tty || !info->xmit.buf || !tmp_buf)
 		return 0;
 
-	if (!info->xmit.buf)
-		return 0;
+	save_flags(flags);
+	if (from_user) {
+		down(&tmp_buf_sem);
+		while (1) {
+			int c1;
+			c = CIRC_SPACE_TO_END(info->xmit.head,
+					      info->xmit.tail,
+					      SERIAL_XMIT_SIZE);
+			if (count < c)
+				c = count;
 
-	local_save_flags(flags);
-	local_irq_disable();
-	while (1) {
-		c = CIRC_SPACE_TO_END(info->xmit.head,
-				      info->xmit.tail,
-				      SERIAL_XMIT_SIZE);
-		if (count < c)
-			c = count;
-		if (c <= 0) {
-			break;
+			c -= copy_from_user(tmp_buf, buf, c);
+			if (!c) {
+				if (!ret)
+					ret = -EFAULT;
+				break;
+			}
+			cli();
+			c1 = CIRC_SPACE_TO_END(info->xmit.head,
+					       info->xmit.tail,
+					       SERIAL_XMIT_SIZE);
+			if (c1 < c)
+				c = c1;
+			memcpy(info->xmit.buf + info->xmit.head, tmp_buf, c);
+			info->xmit.head = ((info->xmit.head + c) &
+					   (SERIAL_XMIT_SIZE-1));
+			restore_flags(flags);
+			buf += c;
+			count -= c;
+			ret += c;
 		}
-		memcpy(info->xmit.buf + info->xmit.head, buf, c);
-		info->xmit.head = ((info->xmit.head + c) &
-				   (SERIAL_XMIT_SIZE-1));
-		buf += c;
-		count -= c;
-		ret += c;
+		up(&tmp_buf_sem);
+	} else {
+		cli();
+		while (1) {
+			c = CIRC_SPACE_TO_END(info->xmit.head,
+					      info->xmit.tail,
+					      SERIAL_XMIT_SIZE);
+			if (count < c)
+				c = count;
+			if (c <= 0) {
+				break;
+			}
+			memcpy(info->xmit.buf + info->xmit.head, buf, c);
+			info->xmit.head = ((info->xmit.head + c) &
+					   (SERIAL_XMIT_SIZE-1));
+			buf += c;
+			count -= c;
+			ret += c;
+		}
+		restore_flags(flags);
 	}
-	local_irq_restore(flags);
-
 	if (info->xmit.head != info->xmit.tail
 	    && !tty->stopped
 	    && !tty->hw_stopped
 	    && !(info->IER & UART_IER_THRI)) {
 		info->IER |= UART_IER_THRI;
-		local_irq_disable();
+		cli();
 		custom.intena = IF_SETCLR | IF_TBE;
 		mb();
 		/* set a pending Tx Interrupt, transmitter should restart now */
 		custom.intreq = IF_SETCLR | IF_TBE;
 		mb();
-		local_irq_restore(flags);
+		restore_flags(flags);
 	}
 	return ret;
 }
@@ -944,7 +1016,7 @@ static int rs_write_room(struct tty_struct *tty)
 {
 	struct async_struct *info = (struct async_struct *)tty->driver_data;
 
-	if (serial_paranoia_check(info, tty->name, "rs_write_room"))
+	if (serial_paranoia_check(info, tty->device, "rs_write_room"))
 		return 0;
 	return CIRC_SPACE(info->xmit.head, info->xmit.tail, SERIAL_XMIT_SIZE);
 }
@@ -953,7 +1025,7 @@ static int rs_chars_in_buffer(struct tty_struct *tty)
 {
 	struct async_struct *info = (struct async_struct *)tty->driver_data;
 
-	if (serial_paranoia_check(info, tty->name, "rs_chars_in_buffer"))
+	if (serial_paranoia_check(info, tty->device, "rs_chars_in_buffer"))
 		return 0;
 	return CIRC_CNT(info->xmit.head, info->xmit.tail, SERIAL_XMIT_SIZE);
 }
@@ -963,13 +1035,15 @@ static void rs_flush_buffer(struct tty_struct *tty)
 	struct async_struct *info = (struct async_struct *)tty->driver_data;
 	unsigned long flags;
 
-	if (serial_paranoia_check(info, tty->name, "rs_flush_buffer"))
+	if (serial_paranoia_check(info, tty->device, "rs_flush_buffer"))
 		return;
-	local_irq_save(flags);
+	save_flags(flags); cli();
 	info->xmit.head = info->xmit.tail = 0;
-	local_irq_restore(flags);
+	restore_flags(flags);
 	wake_up_interruptible(&tty->write_wait);
-	tty_wakeup(tty);
+	if ((tty->flags & (1 << TTY_DO_WRITE_WAKEUP)) &&
+	    tty->ldisc.write_wakeup)
+		(tty->ldisc.write_wakeup)(tty);
 }
 
 /*
@@ -981,7 +1055,7 @@ static void rs_send_xchar(struct tty_struct *tty, char ch)
 	struct async_struct *info = (struct async_struct *)tty->driver_data;
         unsigned long flags;
 
-	if (serial_paranoia_check(info, tty->name, "rs_send_char"))
+	if (serial_paranoia_check(info, tty->device, "rs_send_char"))
 		return;
 
 	info->x_char = ch;
@@ -989,7 +1063,8 @@ static void rs_send_xchar(struct tty_struct *tty, char ch)
 		/* Make sure transmit interrupts are on */
 
 	        /* Check this ! */
-	        local_irq_save(flags);
+	        save_flags(flags);
+		cli();
 		if(!(custom.intenar & IF_TBE)) {
 		    custom.intena = IF_SETCLR | IF_TBE;
 		    mb();
@@ -997,7 +1072,7 @@ static void rs_send_xchar(struct tty_struct *tty, char ch)
 		    custom.intreq = IF_SETCLR | IF_TBE;
 		    mb();
 		}
-		local_irq_restore(flags);
+		restore_flags(flags);
 
 		info->IER |= UART_IER_THRI;
 	}
@@ -1022,7 +1097,7 @@ static void rs_throttle(struct tty_struct * tty)
 	       tty->ldisc.chars_in_buffer(tty));
 #endif
 
-	if (serial_paranoia_check(info, tty->name, "rs_throttle"))
+	if (serial_paranoia_check(info, tty->device, "rs_throttle"))
 		return;
 
 	if (I_IXOFF(tty))
@@ -1031,9 +1106,9 @@ static void rs_throttle(struct tty_struct * tty)
 	if (tty->termios->c_cflag & CRTSCTS)
 		info->MCR &= ~SER_RTS;
 
-	local_irq_save(flags);
+	save_flags(flags); cli();
 	rtsdtr_ctrl(info->MCR);
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 static void rs_unthrottle(struct tty_struct * tty)
@@ -1047,7 +1122,7 @@ static void rs_unthrottle(struct tty_struct * tty)
 	       tty->ldisc.chars_in_buffer(tty));
 #endif
 
-	if (serial_paranoia_check(info, tty->name, "rs_unthrottle"))
+	if (serial_paranoia_check(info, tty->device, "rs_unthrottle"))
 		return;
 
 	if (I_IXOFF(tty)) {
@@ -1058,9 +1133,9 @@ static void rs_unthrottle(struct tty_struct * tty)
 	}
 	if (tty->termios->c_cflag & CRTSCTS)
 		info->MCR |= SER_RTS;
-	local_irq_save(flags);
+	save_flags(flags); cli();
 	rtsdtr_ctrl(info->MCR);
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 /*
@@ -1070,7 +1145,7 @@ static void rs_unthrottle(struct tty_struct * tty)
  */
 
 static int get_serial_info(struct async_struct * info,
-			   struct serial_struct __user * retinfo)
+			   struct serial_struct * retinfo)
 {
 	struct serial_struct tmp;
 	struct serial_state *state = info->state;
@@ -1094,7 +1169,7 @@ static int get_serial_info(struct async_struct * info,
 }
 
 static int set_serial_info(struct async_struct * info,
-			   struct serial_struct __user * new_info)
+			   struct serial_struct * new_info)
 {
 	struct serial_struct new_serial;
  	struct serial_state old_state, *state;
@@ -1157,7 +1232,7 @@ check_and_exit:
 				info->tty->alt_speed = 230400;
 			if ((state->flags & ASYNC_SPD_MASK) == ASYNC_SPD_WARP)
 				info->tty->alt_speed = 460800;
-			change_speed(info, NULL);
+			change_speed(info, 0);
 		}
 	} else
 		retval = startup(info);
@@ -1175,16 +1250,16 @@ check_and_exit:
  * 	    transmit holding register is empty.  This functionality
  * 	    allows an RS485 driver to be written in user space. 
  */
-static int get_lsr_info(struct async_struct * info, unsigned int __user *value)
+static int get_lsr_info(struct async_struct * info, unsigned int *value)
 {
 	unsigned char status;
 	unsigned int result;
 	unsigned long flags;
 
-	local_irq_save(flags);
+	save_flags(flags); cli();
 	status = custom.serdatr;
 	mb();
-	local_irq_restore(flags);
+	restore_flags(flags);
 	result = ((status & SDR_TSRE) ? TIOCSER_TEMT : 0);
 	if (copy_to_user(value, &result, sizeof(int)))
 		return -EFAULT;
@@ -1192,50 +1267,59 @@ static int get_lsr_info(struct async_struct * info, unsigned int __user *value)
 }
 
 
-static int rs_tiocmget(struct tty_struct *tty, struct file *file)
+static int get_modem_info(struct async_struct * info, unsigned int *value)
 {
-	struct async_struct * info = (struct async_struct *)tty->driver_data;
 	unsigned char control, status;
+	unsigned int result;
 	unsigned long flags;
 
-	if (serial_paranoia_check(info, tty->name, "rs_ioctl"))
-		return -ENODEV;
-	if (tty->flags & (1 << TTY_IO_ERROR))
-		return -EIO;
-
 	control = info->MCR;
-	local_irq_save(flags);
+	save_flags(flags); cli();
 	status = ciab.pra;
-	local_irq_restore(flags);
-	return    ((control & SER_RTS) ? TIOCM_RTS : 0)
+	restore_flags(flags);
+	result =  ((control & SER_RTS) ? TIOCM_RTS : 0)
 		| ((control & SER_DTR) ? TIOCM_DTR : 0)
 		| (!(status  & SER_DCD) ? TIOCM_CAR : 0)
 		| (!(status  & SER_DSR) ? TIOCM_DSR : 0)
 		| (!(status  & SER_CTS) ? TIOCM_CTS : 0);
+	if (copy_to_user(value, &result, sizeof(int)))
+		return -EFAULT;
+	return 0;
 }
 
-static int rs_tiocmset(struct tty_struct *tty, struct file *file,
-		       unsigned int set, unsigned int clear)
+static int set_modem_info(struct async_struct * info, unsigned int cmd,
+			  unsigned int *value)
 {
-	struct async_struct * info = (struct async_struct *)tty->driver_data;
+	unsigned int arg;
 	unsigned long flags;
 
-	if (serial_paranoia_check(info, tty->name, "rs_ioctl"))
-		return -ENODEV;
-	if (tty->flags & (1 << TTY_IO_ERROR))
-		return -EIO;
+	if (copy_from_user(&arg, value, sizeof(int)))
+		return -EFAULT;
 
-	local_irq_save(flags);
-	if (set & TIOCM_RTS)
-		info->MCR |= SER_RTS;
-	if (set & TIOCM_DTR)
-		info->MCR |= SER_DTR;
-	if (clear & TIOCM_RTS)
-		info->MCR &= ~SER_RTS;
-	if (clear & TIOCM_DTR)
-		info->MCR &= ~SER_DTR;
+	switch (cmd) {
+	case TIOCMBIS: 
+	        if (arg & TIOCM_RTS)
+			info->MCR |= SER_RTS;
+		if (arg & TIOCM_DTR)
+			info->MCR |= SER_DTR;
+		break;
+	case TIOCMBIC:
+	        if (arg & TIOCM_RTS)
+			info->MCR &= ~SER_RTS;
+		if (arg & TIOCM_DTR)
+			info->MCR &= ~SER_DTR;
+		break;
+	case TIOCMSET:
+		info->MCR = ((info->MCR & ~(SER_RTS | SER_DTR))
+			     | ((arg & TIOCM_RTS) ? SER_RTS : 0)
+			     | ((arg & TIOCM_DTR) ? SER_DTR : 0));
+		break;
+	default:
+		return -EINVAL;
+	}
+	save_flags(flags); cli();
 	rtsdtr_ctrl(info->MCR);
-	local_irq_restore(flags);
+	restore_flags(flags);
 	return 0;
 }
 
@@ -1247,16 +1331,16 @@ static void rs_break(struct tty_struct *tty, int break_state)
 	struct async_struct * info = (struct async_struct *)tty->driver_data;
 	unsigned long flags;
 
-	if (serial_paranoia_check(info, tty->name, "rs_break"))
+	if (serial_paranoia_check(info, tty->device, "rs_break"))
 		return;
 
-	local_irq_save(flags);
+	save_flags(flags); cli();
 	if (break_state == -1)
 	  custom.adkcon = AC_SETCLR | AC_UARTBRK;
 	else
 	  custom.adkcon = AC_UARTBRK;
 	mb();
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 
@@ -1266,10 +1350,9 @@ static int rs_ioctl(struct tty_struct *tty, struct file * file,
 	struct async_struct * info = (struct async_struct *)tty->driver_data;
 	struct async_icount cprev, cnow;	/* kernel counter temps */
 	struct serial_icounter_struct icount;
-	void __user *argp = (void __user *)arg;
 	unsigned long flags;
 
-	if (serial_paranoia_check(info, tty->name, "rs_ioctl"))
+	if (serial_paranoia_check(info, tty->device, "rs_ioctl"))
 		return -ENODEV;
 
 	if ((cmd != TIOCGSERIAL) && (cmd != TIOCSSERIAL) &&
@@ -1280,18 +1363,26 @@ static int rs_ioctl(struct tty_struct *tty, struct file * file,
 	}
 
 	switch (cmd) {
+		case TIOCMGET:
+			return get_modem_info(info, (unsigned int *) arg);
+		case TIOCMBIS:
+		case TIOCMBIC:
+		case TIOCMSET:
+			return set_modem_info(info, cmd, (unsigned int *) arg);
 		case TIOCGSERIAL:
-			return get_serial_info(info, argp);
+			return get_serial_info(info,
+					       (struct serial_struct *) arg);
 		case TIOCSSERIAL:
-			return set_serial_info(info, argp);
+			return set_serial_info(info,
+					       (struct serial_struct *) arg);
 		case TIOCSERCONFIG:
 			return 0;
 
 		case TIOCSERGETLSR: /* Get line status register */
-			return get_lsr_info(info, argp);
+			return get_lsr_info(info, (unsigned int *) arg);
 
 		case TIOCSERGSTRUCT:
-			if (copy_to_user(argp,
+			if (copy_to_user((struct async_struct *) arg,
 					 info, sizeof(struct async_struct)))
 				return -EFAULT;
 			return 0;
@@ -1303,18 +1394,18 @@ static int rs_ioctl(struct tty_struct *tty, struct file * file,
 		 * Caller should use TIOCGICOUNT to see which one it was
 		 */
 		case TIOCMIWAIT:
-			local_irq_save(flags);
+			save_flags(flags); cli();
 			/* note the counters on entry */
 			cprev = info->state->icount;
-			local_irq_restore(flags);
+			restore_flags(flags);
 			while (1) {
 				interruptible_sleep_on(&info->delta_msr_wait);
 				/* see if a signal did it */
 				if (signal_pending(current))
 					return -ERESTARTSYS;
-				local_irq_save(flags);
+				save_flags(flags); cli();
 				cnow = info->state->icount; /* atomic copy */
-				local_irq_restore(flags);
+				restore_flags(flags);
 				if (cnow.rng == cprev.rng && cnow.dsr == cprev.dsr && 
 				    cnow.dcd == cprev.dcd && cnow.cts == cprev.cts)
 					return -EIO; /* no change => error */
@@ -1335,9 +1426,9 @@ static int rs_ioctl(struct tty_struct *tty, struct file * file,
 		 *     RI where only 0->1 is counted.
 		 */
 		case TIOCGICOUNT:
-			local_irq_save(flags);
+			save_flags(flags); cli();
 			cnow = info->state->icount;
-			local_irq_restore(flags);
+			restore_flags(flags);
 			icount.cts = cnow.cts;
 			icount.dsr = cnow.dsr;
 			icount.rng = cnow.rng;
@@ -1350,7 +1441,7 @@ static int rs_ioctl(struct tty_struct *tty, struct file * file,
 			icount.brk = cnow.brk;
 			icount.buf_overrun = cnow.buf_overrun;
 
-			if (copy_to_user(argp, &icount, sizeof(icount)))
+			if (copy_to_user((void *)arg, &icount, sizeof(icount)))
 				return -EFAULT;
 			return 0;
 		case TIOCSERGWILD:
@@ -1382,9 +1473,9 @@ static void rs_set_termios(struct tty_struct *tty, struct termios *old_termios)
 	if ((old_termios->c_cflag & CBAUD) &&
 	    !(cflag & CBAUD)) {
 		info->MCR &= ~(SER_DTR|SER_RTS);
-		local_irq_save(flags);
+		save_flags(flags); cli();
 		rtsdtr_ctrl(info->MCR);
-		local_irq_restore(flags);
+		restore_flags(flags);
 	}
 
 	/* Handle transition away from B0 status */
@@ -1395,9 +1486,9 @@ static void rs_set_termios(struct tty_struct *tty, struct termios *old_termios)
 		    !test_bit(TTY_THROTTLED, &tty->flags)) {
 			info->MCR |= SER_RTS;
 		}
-		local_irq_save(flags);
+		save_flags(flags); cli();
 		rtsdtr_ctrl(info->MCR);
-		local_irq_restore(flags);
+		restore_flags(flags);
 	}
 
 	/* Handle turning off CRTSCTS */
@@ -1436,16 +1527,17 @@ static void rs_close(struct tty_struct *tty, struct file * filp)
 	struct serial_state *state;
 	unsigned long flags;
 
-	if (!info || serial_paranoia_check(info, tty->name, "rs_close"))
+	if (!info || serial_paranoia_check(info, tty->device, "rs_close"))
 		return;
 
 	state = info->state;
 
-	local_irq_save(flags);
+	save_flags(flags); cli();
 
 	if (tty_hung_up_p(filp)) {
 		DBG_CNT("before DEC-hung");
-		local_irq_restore(flags);
+		MOD_DEC_USE_COUNT;
+		restore_flags(flags);
 		return;
 	}
 
@@ -1471,10 +1563,19 @@ static void rs_close(struct tty_struct *tty, struct file * filp)
 	}
 	if (state->count) {
 		DBG_CNT("before DEC-2");
-		local_irq_restore(flags);
+		MOD_DEC_USE_COUNT;
+		restore_flags(flags);
 		return;
 	}
 	info->flags |= ASYNC_CLOSING;
+	/*
+	 * Save the termios structure, since this port may have
+	 * separate termios for callout and dialin.
+	 */
+	if (info->flags & ASYNC_NORMAL_ACTIVE)
+		info->state->normal_termios = *tty->termios;
+	if (info->flags & ASYNC_CALLOUT_ACTIVE)
+		info->state->callout_termios = *tty->termios;
 	/*
 	 * Now we wait for the transmit buffer to clear; and we notify 
 	 * the line discipline to only process XON/XOFF characters.
@@ -1505,22 +1606,25 @@ static void rs_close(struct tty_struct *tty, struct file * filp)
 		rs_wait_until_sent(tty, info->timeout);
 	}
 	shutdown(info);
-	if (tty->driver->flush_buffer)
-		tty->driver->flush_buffer(tty);
-		
-	tty_ldisc_flush(tty);
+	if (tty->driver.flush_buffer)
+		tty->driver.flush_buffer(tty);
+	if (tty->ldisc.flush_buffer)
+		tty->ldisc.flush_buffer(tty);
 	tty->closing = 0;
 	info->event = 0;
-	info->tty = NULL;
+	info->tty = 0;
 	if (info->blocked_open) {
 		if (info->close_delay) {
-			msleep_interruptible(jiffies_to_msecs(info->close_delay));
+			current->state = TASK_INTERRUPTIBLE;
+			schedule_timeout(info->close_delay);
 		}
 		wake_up_interruptible(&info->open_wait);
 	}
-	info->flags &= ~(ASYNC_NORMAL_ACTIVE|ASYNC_CLOSING);
+	info->flags &= ~(ASYNC_NORMAL_ACTIVE|ASYNC_CALLOUT_ACTIVE|
+			 ASYNC_CLOSING);
 	wake_up_interruptible(&info->close_wait);
-	local_irq_restore(flags);
+	MOD_DEC_USE_COUNT;
+	restore_flags(flags);
 }
 
 /*
@@ -1532,7 +1636,7 @@ static void rs_wait_until_sent(struct tty_struct *tty, int timeout)
 	unsigned long orig_jiffies, char_time;
 	int lsr;
 
-	if (serial_paranoia_check(info, tty->name, "rs_wait_until_sent"))
+	if (serial_paranoia_check(info, tty->device, "rs_wait_until_sent"))
 		return;
 
 	if (info->xmit_fifo_size == 0)
@@ -1552,7 +1656,7 @@ static void rs_wait_until_sent(struct tty_struct *tty, int timeout)
 	if (char_time == 0)
 		char_time = 1;
 	if (timeout)
-	  char_time = min_t(unsigned long, char_time, timeout);
+	  char_time = MIN(char_time, timeout);
 	/*
 	 * If the transmitter hasn't cleared in twice the approximate
 	 * amount of time to send the entire FIFO, it probably won't
@@ -1572,7 +1676,8 @@ static void rs_wait_until_sent(struct tty_struct *tty, int timeout)
 #ifdef SERIAL_DEBUG_RS_WAIT_UNTIL_SENT
 		printk("serdatr = %d (jiff=%lu)...", lsr, jiffies);
 #endif
-		msleep_interruptible(jiffies_to_msecs(char_time));
+		current->state = TASK_INTERRUPTIBLE;
+		schedule_timeout(char_time);
 		if (signal_pending(current))
 			break;
 		if (timeout && time_after(jiffies, orig_jiffies + timeout))
@@ -1592,7 +1697,7 @@ static void rs_hangup(struct tty_struct *tty)
 	struct async_struct * info = (struct async_struct *)tty->driver_data;
 	struct serial_state *state = info->state;
 
-	if (serial_paranoia_check(info, tty->name, "rs_hangup"))
+	if (serial_paranoia_check(info, tty->device, "rs_hangup"))
 		return;
 
 	state = info->state;
@@ -1601,8 +1706,8 @@ static void rs_hangup(struct tty_struct *tty)
 	shutdown(info);
 	info->event = 0;
 	state->count = 0;
-	info->flags &= ~ASYNC_NORMAL_ACTIVE;
-	info->tty = NULL;
+	info->flags &= ~(ASYNC_NORMAL_ACTIVE|ASYNC_CALLOUT_ACTIVE);
+	info->tty = 0;
 	wake_up_interruptible(&info->open_wait);
 }
 
@@ -1641,17 +1746,43 @@ static int block_til_ready(struct tty_struct *tty, struct file * filp,
 	}
 
 	/*
+	 * If this is a callout device, then just make sure the normal
+	 * device isn't being used.
+	 */
+	if (tty->driver.subtype == SERIAL_TYPE_CALLOUT) {
+		if (info->flags & ASYNC_NORMAL_ACTIVE)
+			return -EBUSY;
+		if ((info->flags & ASYNC_CALLOUT_ACTIVE) &&
+		    (info->flags & ASYNC_SESSION_LOCKOUT) &&
+		    (info->session != current->session))
+		    return -EBUSY;
+		if ((info->flags & ASYNC_CALLOUT_ACTIVE) &&
+		    (info->flags & ASYNC_PGRP_LOCKOUT) &&
+		    (info->pgrp != current->pgrp))
+		    return -EBUSY;
+		info->flags |= ASYNC_CALLOUT_ACTIVE;
+		return 0;
+	}
+
+	/*
 	 * If non-blocking mode is set, or the port is not enabled,
 	 * then make the check up front and then exit.
 	 */
 	if ((filp->f_flags & O_NONBLOCK) ||
 	    (tty->flags & (1 << TTY_IO_ERROR))) {
+		if (info->flags & ASYNC_CALLOUT_ACTIVE)
+			return -EBUSY;
 		info->flags |= ASYNC_NORMAL_ACTIVE;
 		return 0;
 	}
 
-	if (tty->termios->c_cflag & CLOCAL)
-		do_clocal = 1;
+	if (info->flags & ASYNC_CALLOUT_ACTIVE) {
+		if (state->normal_termios.c_cflag & CLOCAL)
+			do_clocal = 1;
+	} else {
+		if (tty->termios->c_cflag & CLOCAL)
+			do_clocal = 1;
+	}
 
 	/*
 	 * Block waiting for the carrier detect and the line to become
@@ -1666,18 +1797,19 @@ static int block_til_ready(struct tty_struct *tty, struct file * filp,
 	printk("block_til_ready before block: ttys%d, count = %d\n",
 	       state->line, state->count);
 #endif
-	local_irq_save(flags);
+	save_flags(flags); cli();
 	if (!tty_hung_up_p(filp)) {
 		extra_count = 1;
 		state->count--;
 	}
-	local_irq_restore(flags);
+	restore_flags(flags);
 	info->blocked_open++;
 	while (1) {
-		local_irq_save(flags);
-		if (tty->termios->c_cflag & CBAUD)
+		save_flags(flags); cli();
+		if (!(info->flags & ASYNC_CALLOUT_ACTIVE) &&
+		    (tty->termios->c_cflag & CBAUD))
 		        rtsdtr_ctrl(SER_DTR|SER_RTS);
-		local_irq_restore(flags);
+		restore_flags(flags);
 		set_current_state(TASK_INTERRUPTIBLE);
 		if (tty_hung_up_p(filp) ||
 		    !(info->flags & ASYNC_INITIALIZED)) {
@@ -1691,7 +1823,8 @@ static int block_til_ready(struct tty_struct *tty, struct file * filp,
 #endif
 			break;
 		}
-		if (!(info->flags & ASYNC_CLOSING) &&
+		if (!(info->flags & ASYNC_CALLOUT_ACTIVE) &&
+		    !(info->flags & ASYNC_CLOSING) &&
 		    (do_clocal || (!(ciab.pra & SER_DCD)) ))
 			break;
 		if (signal_pending(current)) {
@@ -1746,7 +1879,8 @@ static int get_async_struct(int line, struct async_struct **ret_info)
 	info->flags = sstate->flags;
 	info->xmit_fifo_size = sstate->xmit_fifo_size;
 	info->line = line;
-	tasklet_init(&info->tlet, do_softint, (unsigned long)info);
+	info->tqueue.routine = do_softint;
+	info->tqueue.data = info;
 	info->state = sstate;
 	if (sstate->info) {
 		kfree(info);
@@ -1767,24 +1901,40 @@ static int rs_open(struct tty_struct *tty, struct file * filp)
 {
 	struct async_struct	*info;
 	int 			retval, line;
+	unsigned long		page;
 
-	line = tty->index;
+	MOD_INC_USE_COUNT;
+	line = MINOR(tty->device) - tty->driver.minor_start;
 	if ((line < 0) || (line >= NR_PORTS)) {
+		MOD_DEC_USE_COUNT;
 		return -ENODEV;
 	}
 	retval = get_async_struct(line, &info);
 	if (retval) {
+		MOD_DEC_USE_COUNT;
 		return retval;
 	}
 	tty->driver_data = info;
 	info->tty = tty;
-	if (serial_paranoia_check(info, tty->name, "rs_open"))
+	if (serial_paranoia_check(info, tty->device, "rs_open"))
 		return -ENODEV;
 
 #ifdef SERIAL_DEBUG_OPEN
-	printk("rs_open %s, count = %d\n", tty->name, info->state->count);
+	printk("rs_open %s%d, count = %d\n", tty->driver.name, info->line,
+	       info->state->count);
 #endif
 	info->tty->low_latency = (info->flags & ASYNC_LOW_LATENCY) ? 1 : 0;
+
+	if (!tmp_buf) {
+		page = get_free_page(GFP_KERNEL);
+		if (!page) {
+			return -ENOMEM;
+		}
+		if (tmp_buf)
+			free_page(page);
+		else
+			tmp_buf = (unsigned char *) page;
+	}
 
 	/*
 	 * If the port is the middle of closing, bail out now
@@ -1818,8 +1968,19 @@ static int rs_open(struct tty_struct *tty, struct file * filp)
 		return retval;
 	}
 
+	if ((info->state->count == 1) &&
+	    (info->flags & ASYNC_SPLIT_TERMIOS)) {
+		if (tty->driver.subtype == SERIAL_TYPE_NORMAL)
+			*tty->termios = info->state->normal_termios;
+		else 
+			*tty->termios = info->state->callout_termios;
+		change_speed(info, 0);
+	}
+	info->session = current->session;
+	info->pgrp = current->pgrp;
+
 #ifdef SERIAL_DEBUG_OPEN
-	printk("rs_open %s successful...", tty->name);
+	printk("rs_open ttys%d successful...", info->line);
 #endif
 	return 0;
 }
@@ -1846,12 +2007,12 @@ static inline int line_info(char *buf, struct serial_state *state)
 		info->magic = SERIAL_MAGIC;
 		info->flags = state->flags;
 		info->quot = 0;
-		info->tty = NULL;
+		info->tty = 0;
 	}
-	local_irq_save(flags);
+	save_flags(flags); cli();
 	status = ciab.pra;
 	control = info ? info->MCR : status;
-	local_irq_restore(flags);
+	restore_flags(flags); 
 
 	stat_buf[0] = 0;
 	stat_buf[1] = 0;
@@ -1893,8 +2054,8 @@ static inline int line_info(char *buf, struct serial_state *state)
 	return ret;
 }
 
-static int rs_read_proc(char *page, char **start, off_t off, int count,
-			int *eof, void *data)
+int rs_read_proc(char *page, char **start, off_t off, int count,
+		 int *eof, void *data)
 {
 	int len = 0, l;
 	off_t	begin = 0;
@@ -1929,35 +2090,15 @@ done:
  * number, and identifies which options were configured into this
  * driver.
  */
-static void show_serial_version(void)
+static _INLINE_ void show_serial_version(void)
 {
  	printk(KERN_INFO "%s version %s\n", serial_name, serial_version);
 }
 
 
-static const struct tty_operations serial_ops = {
-	.open = rs_open,
-	.close = rs_close,
-	.write = rs_write,
-	.put_char = rs_put_char,
-	.flush_chars = rs_flush_chars,
-	.write_room = rs_write_room,
-	.chars_in_buffer = rs_chars_in_buffer,
-	.flush_buffer = rs_flush_buffer,
-	.ioctl = rs_ioctl,
-	.throttle = rs_throttle,
-	.unthrottle = rs_unthrottle,
-	.set_termios = rs_set_termios,
-	.stop = rs_stop,
-	.start = rs_start,
-	.hangup = rs_hangup,
-	.break_ctl = rs_break,
-	.send_xchar = rs_send_xchar,
-	.wait_until_sent = rs_wait_until_sent,
-	.read_proc = rs_read_proc,
-	.tiocmget = rs_tiocmget,
-	.tiocmset = rs_tiocmset,
-};
+int register_serial(struct serial_struct *req);
+void unregister_serial(int line);
+
 
 /*
  * The serial driver boot-time initialization code!
@@ -1970,10 +2111,6 @@ static int __init rs_init(void)
 	if (!MACH_IS_AMIGA || !AMIGAHW_PRESENT(AMI_SERIAL))
 		return -ENODEV;
 
-	serial_driver = alloc_tty_driver(1);
-	if (!serial_driver)
-		return -ENOMEM;
-
 	/*
 	 *  We request SERDAT and SERPER only, because the serial registers are
 	 *  too spreaded over the custom register space
@@ -1981,27 +2118,67 @@ static int __init rs_init(void)
 	if (!request_mem_region(CUSTOM_PHYSADDR+0x30, 4, "amiserial [Paula]"))
 		return -EBUSY;
 
+	init_bh(SERIAL_BH, do_serial_bh);
+
 	IRQ_ports = NULL;
 
 	show_serial_version();
 
 	/* Initialize the tty_driver structure */
 
-	serial_driver->owner = THIS_MODULE;
-	serial_driver->driver_name = "amiserial";
-	serial_driver->name = "ttyS";
-	serial_driver->major = TTY_MAJOR;
-	serial_driver->minor_start = 64;
-	serial_driver->type = TTY_DRIVER_TYPE_SERIAL;
-	serial_driver->subtype = SERIAL_TYPE_NORMAL;
-	serial_driver->init_termios = tty_std_termios;
-	serial_driver->init_termios.c_cflag =
+	memset(&serial_driver, 0, sizeof(struct tty_driver));
+	serial_driver.magic = TTY_DRIVER_MAGIC;
+	serial_driver.driver_name = "amiserial";
+	serial_driver.name = "ttyS";
+	serial_driver.major = TTY_MAJOR;
+	serial_driver.minor_start = 64;
+	serial_driver.num = 1;
+	serial_driver.type = TTY_DRIVER_TYPE_SERIAL;
+	serial_driver.subtype = SERIAL_TYPE_NORMAL;
+	serial_driver.init_termios = tty_std_termios;
+	serial_driver.init_termios.c_cflag =
 		B9600 | CS8 | CREAD | HUPCL | CLOCAL;
-	serial_driver->flags = TTY_DRIVER_REAL_RAW;
-	tty_set_operations(serial_driver, &serial_ops);
+	serial_driver.flags = TTY_DRIVER_REAL_RAW;
+	serial_driver.refcount = &serial_refcount;
+	serial_driver.table = serial_table;
+	serial_driver.termios = serial_termios;
+	serial_driver.termios_locked = serial_termios_locked;
 
-	if (tty_register_driver(serial_driver))
+	serial_driver.open = rs_open;
+	serial_driver.close = rs_close;
+	serial_driver.write = rs_write;
+	serial_driver.put_char = rs_put_char;
+	serial_driver.flush_chars = rs_flush_chars;
+	serial_driver.write_room = rs_write_room;
+	serial_driver.chars_in_buffer = rs_chars_in_buffer;
+	serial_driver.flush_buffer = rs_flush_buffer;
+	serial_driver.ioctl = rs_ioctl;
+	serial_driver.throttle = rs_throttle;
+	serial_driver.unthrottle = rs_unthrottle;
+	serial_driver.set_termios = rs_set_termios;
+	serial_driver.stop = rs_stop;
+	serial_driver.start = rs_start;
+	serial_driver.hangup = rs_hangup;
+	serial_driver.break_ctl = rs_break;
+	serial_driver.send_xchar = rs_send_xchar;
+	serial_driver.wait_until_sent = rs_wait_until_sent;
+	serial_driver.read_proc = rs_read_proc;
+
+	/*
+	 * The callout device is just like normal device except for
+	 * major number and the subtype code.
+	 */
+	callout_driver = serial_driver;
+	callout_driver.name = "cua";
+	callout_driver.major = TTYAUX_MAJOR;
+	callout_driver.subtype = SERIAL_TYPE_CALLOUT;
+	callout_driver.read_proc = 0;
+	callout_driver.proc_entry = 0;
+
+	if (tty_register_driver(&serial_driver))
 		panic("Couldn't register serial driver\n");
+	if (tty_register_driver(&callout_driver))
+		panic("Couldn't register callout driver\n");
 
 	state = rs_table;
 	state->magic = SSTATE_MAGIC;
@@ -2010,13 +2187,19 @@ static int __init rs_init(void)
 	state->custom_divisor = 0;
 	state->close_delay = 5*HZ/10;
 	state->closing_wait = 30*HZ;
+	state->callout_termios = callout_driver.init_termios;
+	state->normal_termios = serial_driver.init_termios;
 	state->icount.cts = state->icount.dsr = 
 	  state->icount.rng = state->icount.dcd = 0;
 	state->icount.rx = state->icount.tx = 0;
 	state->icount.frame = state->icount.parity = 0;
 	state->icount.overrun = state->icount.brk = 0;
+	/*
+	if(state->port && check_region(state->port,REGION_LENGTH(state)))
+	  continue;
+	*/
 
-	printk(KERN_INFO "ttyS%d is the amiga builtin serial port\n",
+	printk(KERN_INFO "ttyS%02d is the amiga builtin serial port\n",
 		       state->line);
 
 	/* Hardware set up */
@@ -2024,11 +2207,12 @@ static int __init rs_init(void)
 	state->baud_base = amiga_colorclock;
 	state->xmit_fifo_size = 1;
 
-	local_irq_save(flags);
+	save_flags (flags);
+	cli();
 
 	/* set ISRs, and then disable the rx interrupts */
 	request_irq(IRQ_AMIGA_TBE, ser_tx_int, 0, "serial TX", state);
-	request_irq(IRQ_AMIGA_RBF, ser_rx_int, IRQF_DISABLED, "serial RX", state);
+	request_irq(IRQ_AMIGA_RBF, ser_rx_int, SA_INTERRUPT, "serial RX", state);
 
 	/* turn off Rx and Tx interrupts */
 	custom.intena = IF_RBF | IF_TBE;
@@ -2038,7 +2222,7 @@ static int __init rs_init(void)
 	custom.intreq = IF_RBF | IF_TBE;
 	mb();
 
-	local_irq_restore(flags);
+	restore_flags (flags);
 
 	/*
 	 * set the appropriate directions for the modem control flags,
@@ -2052,19 +2236,31 @@ static int __init rs_init(void)
 
 static __exit void rs_exit(void) 
 {
-	int error;
-	struct async_struct *info = rs_table[0].info;
+	unsigned long flags;
+	int e1, e2;
+	struct async_struct *info;
 
 	/* printk("Unloading %s: version %s\n", serial_name, serial_version); */
-	tasklet_kill(&info->tlet);
-	if ((error = tty_unregister_driver(serial_driver)))
+	save_flags(flags);
+	cli();
+        remove_bh(SERIAL_BH);
+	if ((e1 = tty_unregister_driver(&serial_driver)))
 		printk("SERIAL: failed to unregister serial driver (%d)\n",
-		       error);
-	put_tty_driver(serial_driver);
+		       e1);
+	if ((e2 = tty_unregister_driver(&callout_driver)))
+		printk("SERIAL: failed to unregister callout driver (%d)\n", 
+		       e2);
+	restore_flags(flags);
 
+	info = rs_table[0].info;
 	if (info) {
 	  rs_table[0].info = NULL;
 	  kfree(info);
+	}
+
+	if (tmp_buf) {
+		free_page((unsigned long) tmp_buf);
+		tmp_buf = NULL;
 	}
 
 	release_mem_region(CUSTOM_PHYSADDR+0x30, 4);
@@ -2110,29 +2306,52 @@ static void serial_console_write(struct console *co, const char *s,
 	custom.intena = IF_SETCLR | (intena & IF_TBE);
 }
 
-static struct tty_driver *serial_console_device(struct console *c, int *index)
+/*
+ *	Receive character from the serial port
+ */
+static int serial_console_wait_key(struct console *co)
 {
-	*index = 0;
-	return serial_driver;
+	unsigned short intena = custom.intenar;
+	int ch;
+
+	custom.intena = IF_RBF;
+
+	while (!(custom.intreqr & IF_RBF))
+		barrier();
+	ch = custom.serdatr & 0xff;
+	custom.intreq = IF_RBF;
+
+	custom.intena = IF_SETCLR | (intena & IF_RBF);
+
+	return ch;
+}
+
+static kdev_t serial_console_device(struct console *c)
+{
+	return MKDEV(TTY_MAJOR, 64);
 }
 
 static struct console sercons = {
-	.name =		"ttyS",
-	.write =	serial_console_write,
-	.device =	serial_console_device,
-	.flags =	CON_PRINTBUFFER,
-	.index =	-1,
+	"ttyS",
+	serial_console_write,
+	NULL,
+	serial_console_device,
+	serial_console_wait_key,
+	NULL,
+	NULL,
+	CON_PRINTBUFFER,
+	-1,
+	0,
+	NULL
 };
 
 /*
  *	Register console.
  */
-static int __init amiserial_console_init(void)
+void __init serial_console_init(void)
 {
 	register_console(&sercons);
-	return 0;
 }
-console_initcall(amiserial_console_init);
 #endif
 
 MODULE_LICENSE("GPL");

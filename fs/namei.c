@@ -15,24 +15,14 @@
  */
 
 #include <linux/init.h>
-#include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/fs.h>
-#include <linux/namei.h>
 #include <linux/quotaops.h>
 #include <linux/pagemap.h>
-#include <linux/fsnotify.h>
+#include <linux/dnotify.h>
 #include <linux/smp_lock.h>
 #include <linux/personality.h>
-#include <linux/security.h>
-#include <linux/syscalls.h>
-#include <linux/mount.h>
-#include <linux/audit.h>
-#include <linux/capability.h>
-#include <linux/file.h>
-#include <linux/fcntl.h>
-#include <linux/namei.h>
-#include <linux/grsecurity.h>
+
 #include <asm/namei.h>
 #include <asm/uaccess.h>
 
@@ -103,32 +93,25 @@
  * hopefully we will be able to get rid of that wart in 2.5. So far only
  * XEmacs seems to be relying on it...
  */
-/*
- * [Sep 2001 AV] Single-semaphore locking scheme (kudos to David Holland)
- * implemented.  Let's see if raised priority of ->s_vfs_rename_mutex gives
- * any extra contention...
- */
 
 /* In order to reduce some races, while at the same time doing additional
  * checking and hopefully speeding things up, we copy filenames to the
  * kernel data space before using them..
  *
  * POSIX.1 2.4: an empty pathname is invalid (ENOENT).
- * PATH_MAX includes the nul terminator --RR.
  */
-static int do_getname(const char __user *filename, char *page)
+static inline int do_getname(const char *filename, char *page)
 {
 	int retval;
-	unsigned long len = PATH_MAX;
+	unsigned long len = PATH_MAX + 1;
 
-	if (!segment_eq(get_fs(), KERNEL_DS)) {
-		if ((unsigned long) filename >= TASK_SIZE)
+	if ((unsigned long) filename >= TASK_SIZE) {
+		if (!segment_eq(get_fs(), KERNEL_DS))
 			return -EFAULT;
-		if (TASK_SIZE - (unsigned long) filename < PATH_MAX)
-			len = TASK_SIZE - (unsigned long) filename;
-	}
+	} else if (TASK_SIZE - (unsigned long) filename < PATH_MAX + 1)
+		len = TASK_SIZE - (unsigned long) filename;
 
-	retval = strncpy_from_user(page, filename, len);
+	retval = strncpy_from_user((char *)page, filename, len);
 	if (retval > 0) {
 		if (retval < len)
 			return 0;
@@ -138,7 +121,7 @@ static int do_getname(const char __user *filename, char *page)
 	return retval;
 }
 
-char * getname(const char __user * filename)
+char * getname(const char * filename)
 {
 	char *tmp, *result;
 
@@ -149,90 +132,26 @@ char * getname(const char __user * filename)
 
 		result = tmp;
 		if (retval < 0) {
-			__putname(tmp);
+			putname(tmp);
 			result = ERR_PTR(retval);
 		}
 	}
-	audit_getname(result);
 	return result;
 }
 
-#ifdef CONFIG_AUDITSYSCALL
-void putname(const char *name)
-{
-	if (unlikely(!audit_dummy_context()))
-		audit_putname(name);
-	else
-		__putname(name);
-}
-EXPORT_SYMBOL(putname);
-#endif
-
-
-/**
- * generic_permission  -  check for access rights on a Posix-like filesystem
- * @inode:	inode to check access rights for
- * @mask:	right to check for (%MAY_READ, %MAY_WRITE, %MAY_EXEC)
- * @check_acl:	optional callback to check for Posix ACLs
+/*
+ *	vfs_permission()
  *
- * Used to check for read/write/execute permissions on a file.
+ * is used to check for read/write/execute permissions on a file.
  * We use "fsuid" for this, letting us set arbitrary permissions
  * for filesystem access without changing the "normal" uids which
  * are used for other things..
  */
-int generic_permission(struct inode *inode, int mask,
-		int (*check_acl)(struct inode *inode, int mask))
+int vfs_permission(struct inode * inode, int mask)
 {
 	umode_t			mode = inode->i_mode;
 
-	if (current->fsuid == inode->i_uid)
-		mode >>= 6;
-	else {
-		if (IS_POSIXACL(inode) && (mode & S_IRWXG) && check_acl) {
-			int error = check_acl(inode, mask);
-			if (error == -EACCES)
-				goto check_capabilities;
-			else if (error != -EAGAIN)
-				return error;
-		}
-
-		if (in_group_p(inode->i_gid))
-			mode >>= 3;
-	}
-
-	/*
-	 * If the DACs are ok we don't need any capability check.
-	 */
-	if (((mode & mask & (MAY_READ|MAY_WRITE|MAY_EXEC)) == mask))
-		return 0;
-
- check_capabilities:
-	/*
-	 * Read/write DACs are always overridable.
-	 * Executable DACs are overridable if at least one exec bit is set.
-	 */
-	if (!(mask & MAY_EXEC) ||
-	    (inode->i_mode & S_IXUGO) || S_ISDIR(inode->i_mode))
-		if (capable(CAP_DAC_OVERRIDE))
-			return 0;
-
-	/*
-	 * Searching includes executable on directories, else just read.
-	 */
-	if (mask == MAY_READ || (S_ISDIR(inode->i_mode) && !(mask & MAY_WRITE)))
-		if (capable(CAP_DAC_READ_SEARCH))
-			return 0;
-
-	return -EACCES;
-}
-
-int permission(struct inode *inode, int mask, struct nameidata *nd)
-{
-	umode_t mode = inode->i_mode;
-	int retval, submask;
-
 	if (mask & MAY_WRITE) {
-
 		/*
 		 * Nobody gets write access to a read-only fs.
 		 */
@@ -247,56 +166,45 @@ int permission(struct inode *inode, int mask, struct nameidata *nd)
 			return -EACCES;
 	}
 
+	if (current->fsuid == inode->i_uid)
+		mode >>= 6;
+	else if (in_group_p(inode->i_gid))
+		mode >>= 3;
 
 	/*
-	 * MAY_EXEC on regular files requires special handling: We override
-	 * filesystem execute permissions if the mode bits aren't set.
+	 * If the DACs are ok we don't need any capability check.
 	 */
-	if ((mask & MAY_EXEC) && S_ISREG(mode) && !(mode & S_IXUGO))
-		return -EACCES;
+	if (((mode & mask & (MAY_READ|MAY_WRITE|MAY_EXEC)) == mask))
+		return 0;
 
-	/* Ordinary permission routines do not understand MAY_APPEND. */
-	submask = mask & ~MAY_APPEND;
-	if (inode->i_op && inode->i_op->permission)
-		retval = inode->i_op->permission(inode, submask, nd);
-	else
-		retval = generic_permission(inode, submask, NULL);
-	if (retval)
+	/*
+	 * Read/write DACs are always overridable.
+	 * Executable DACs are overridable if at least one exec bit is set.
+	 */
+	if ((mask & (MAY_READ|MAY_WRITE)) || (inode->i_mode & S_IXUGO))
+		if (capable(CAP_DAC_OVERRIDE))
+			return 0;
+
+	/*
+	 * Searching includes executable on directories, else just read.
+	 */
+	if (mask == MAY_READ || (S_ISDIR(inode->i_mode) && !(mask & MAY_WRITE)))
+		if (capable(CAP_DAC_READ_SEARCH))
+			return 0;
+
+	return -EACCES;
+}
+
+int permission(struct inode * inode,int mask)
+{
+	if (inode->i_op && inode->i_op->permission) {
+		int retval;
+		lock_kernel();
+		retval = inode->i_op->permission(inode, mask);
+		unlock_kernel();
 		return retval;
-
-	return security_inode_permission(inode, mask, nd);
-}
-
-/**
- * vfs_permission  -  check for access rights to a given path
- * @nd:		lookup result that describes the path
- * @mask:	right to check for (%MAY_READ, %MAY_WRITE, %MAY_EXEC)
- *
- * Used to check for read/write/execute permissions on a path.
- * We use "fsuid" for this, letting us set arbitrary permissions
- * for filesystem access without changing the "normal" uids which
- * are used for other things.
- */
-int vfs_permission(struct nameidata *nd, int mask)
-{
-	return permission(nd->dentry->d_inode, mask, nd);
-}
-
-/**
- * file_permission  -  check for additional access rights to a given file
- * @file:	file to check access rights for
- * @mask:	right to check for (%MAY_READ, %MAY_WRITE, %MAY_EXEC)
- *
- * Used to check for read/write/execute permissions on an already opened
- * file.
- *
- * Note:
- *	Do not use this function in new code.  All access checks should
- *	be done using vfs_permission().
- */
-int file_permission(struct file *file, int mask)
-{
-	return permission(file->f_dentry->d_inode, mask, NULL);
+	}
+	return vfs_permission(inode, mask);
 }
 
 /*
@@ -314,34 +222,30 @@ int file_permission(struct file *file, int mask)
  * except for the cases where we don't hold i_writecount yet. Then we need to
  * use {get,deny}_write_access() - these functions check the sign and refuse
  * to do the change if sign is wrong. Exclusion between them is provided by
- * the inode->i_lock spinlock.
+ * spinlock (arbitration_lock) and I'll rip the second arsehole to the first
+ * who will try to move it in struct inode - just leave it here.
  */
-
+static spinlock_t arbitration_lock = SPIN_LOCK_UNLOCKED;
 int get_write_access(struct inode * inode)
 {
-	spin_lock(&inode->i_lock);
+	spin_lock(&arbitration_lock);
 	if (atomic_read(&inode->i_writecount) < 0) {
-		spin_unlock(&inode->i_lock);
+		spin_unlock(&arbitration_lock);
 		return -ETXTBSY;
 	}
 	atomic_inc(&inode->i_writecount);
-	spin_unlock(&inode->i_lock);
-
+	spin_unlock(&arbitration_lock);
 	return 0;
 }
-
 int deny_write_access(struct file * file)
 {
-	struct inode *inode = file->f_dentry->d_inode;
-
-	spin_lock(&inode->i_lock);
-	if (atomic_read(&inode->i_writecount) > 0) {
-		spin_unlock(&inode->i_lock);
+	spin_lock(&arbitration_lock);
+	if (atomic_read(&file->f_dentry->d_inode->i_writecount) > 0) {
+		spin_unlock(&arbitration_lock);
 		return -ETXTBSY;
 	}
-	atomic_dec(&inode->i_writecount);
-	spin_unlock(&inode->i_lock);
-
+	atomic_dec(&file->f_dentry->d_inode->i_writecount);
+	spin_unlock(&arbitration_lock);
 	return 0;
 }
 
@@ -352,109 +256,20 @@ void path_release(struct nameidata *nd)
 }
 
 /*
- * umount() mustn't call path_release()/mntput() as that would clear
- * mnt_expiry_mark
- */
-void path_release_on_umount(struct nameidata *nd)
-{
-	dput(nd->dentry);
-	mntput_no_expire(nd->mnt);
-}
-
-/**
- * release_open_intent - free up open intent resources
- * @nd: pointer to nameidata
- */
-void release_open_intent(struct nameidata *nd)
-{
-	if (nd->intent.open.file->f_dentry == NULL)
-		put_filp(nd->intent.open.file);
-	else
-		fput(nd->intent.open.file);
-}
-
-static inline struct dentry *
-do_revalidate(struct dentry *dentry, struct nameidata *nd)
-{
-	int status = dentry->d_op->d_revalidate(dentry, nd);
-	if (unlikely(status <= 0)) {
-		/*
-		 * The dentry failed validation.
-		 * If d_revalidate returned 0 attempt to invalidate
-		 * the dentry otherwise d_revalidate is asking us
-		 * to return a fail status.
-		 */
-		if (!status) {
-			if (!d_invalidate(dentry)) {
-				dput(dentry);
-				dentry = NULL;
-			}
-		} else {
-			dput(dentry);
-			dentry = ERR_PTR(status);
-		}
-	}
-	return dentry;
-}
-
-/*
  * Internal lookup() using the new generic dcache.
  * SMP-safe
  */
-static struct dentry * cached_lookup(struct dentry * parent, struct qstr * name, struct nameidata *nd)
+static struct dentry * cached_lookup(struct dentry * parent, struct qstr * name, int flags)
 {
-	struct dentry * dentry = __d_lookup(parent, name);
+	struct dentry * dentry = d_lookup(parent, name);
 
-	/* lockess __d_lookup may fail due to concurrent d_move() 
-	 * in some unrelated directory, so try with d_lookup
-	 */
-	if (!dentry)
-		dentry = d_lookup(parent, name);
-
-	if (dentry && dentry->d_op && dentry->d_op->d_revalidate)
-		dentry = do_revalidate(dentry, nd);
-
+	if (dentry && dentry->d_op && dentry->d_op->d_revalidate) {
+		if (!dentry->d_op->d_revalidate(dentry, flags) && !d_invalidate(dentry)) {
+			dput(dentry);
+			dentry = NULL;
+		}
+	}
 	return dentry;
-}
-
-/*
- * Short-cut version of permission(), for calling by
- * path_walk(), when dcache lock is held.  Combines parts
- * of permission() and generic_permission(), and tests ONLY for
- * MAY_EXEC permission.
- *
- * If appropriate, check DAC only.  If not appropriate, or
- * short-cut DAC fails, then call permission() to do more
- * complete permission check.
- */
-static int exec_permission_lite(struct inode *inode,
-				       struct nameidata *nd)
-{
-	umode_t	mode = inode->i_mode;
-
-	if (inode->i_op && inode->i_op->permission)
-		return -EAGAIN;
-
-	if (current->fsuid == inode->i_uid)
-		mode >>= 6;
-	else if (in_group_p(inode->i_gid))
-		mode >>= 3;
-
-	if (mode & MAY_EXEC)
-		goto ok;
-
-	if ((inode->i_mode & S_IXUGO) && capable(CAP_DAC_OVERRIDE))
-		goto ok;
-
-	if (S_ISDIR(inode->i_mode) && capable(CAP_DAC_OVERRIDE))
-		goto ok;
-
-	if (S_ISDIR(inode->i_mode) && capable(CAP_DAC_READ_SEARCH))
-		goto ok;
-
-	return -EACCES;
-ok:
-	return security_inode_permission(inode, MAY_EXEC, nd);
 }
 
 /*
@@ -465,38 +280,33 @@ ok:
  * make sure that nobody added the entry to the dcache in the meantime..
  * SMP-safe
  */
-static struct dentry * real_lookup(struct dentry * parent, struct qstr * name, struct nameidata *nd)
+static struct dentry * real_lookup(struct dentry * parent, struct qstr * name, int flags)
 {
 	struct dentry * result;
 	struct inode *dir = parent->d_inode;
 
-	mutex_lock(&dir->i_mutex);
+	down(&dir->i_sem);
 	/*
 	 * First re-do the cached lookup just in case it was created
 	 * while we waited for the directory semaphore..
 	 *
 	 * FIXME! This could use version numbering or similar to
 	 * avoid unnecessary cache lookups.
-	 *
-	 * The "dcache_lock" is purely to protect the RCU list walker
-	 * from concurrent renames at this point (we mustn't get false
-	 * negatives from the RCU list walk here, unlike the optimistic
-	 * fast walk).
-	 *
-	 * so doing d_lookup() (with seqlock), instead of lockfree __d_lookup
 	 */
 	result = d_lookup(parent, name);
 	if (!result) {
 		struct dentry * dentry = d_alloc(parent, name);
 		result = ERR_PTR(-ENOMEM);
 		if (dentry) {
-			result = dir->i_op->lookup(dir, dentry, nd);
+			lock_kernel();
+			result = dir->i_op->lookup(dir, dentry);
+			unlock_kernel();
 			if (result)
 				dput(dentry);
 			else
 				result = dentry;
 		}
-		mutex_unlock(&dir->i_mutex);
+		up(&dir->i_sem);
 		return result;
 	}
 
@@ -504,122 +314,14 @@ static struct dentry * real_lookup(struct dentry * parent, struct qstr * name, s
 	 * Uhhuh! Nasty case: the cache was re-populated while
 	 * we waited on the semaphore. Need to revalidate.
 	 */
-	mutex_unlock(&dir->i_mutex);
+	up(&dir->i_sem);
 	if (result->d_op && result->d_op->d_revalidate) {
-		result = do_revalidate(result, nd);
-		if (!result)
+		if (!result->d_op->d_revalidate(result, flags) && !d_invalidate(result)) {
+			dput(result);
 			result = ERR_PTR(-ENOENT);
+		}
 	}
 	return result;
-}
-
-static int __emul_lookup_dentry(const char *, struct nameidata *);
-
-/* SMP-safe */
-static __always_inline int
-walk_init_root(const char *name, struct nameidata *nd)
-{
-	struct fs_struct *fs = current->fs;
-
-	read_lock(&fs->lock);
-	if (fs->altroot && !(nd->flags & LOOKUP_NOALT)) {
-		nd->mnt = mntget(fs->altrootmnt);
-		nd->dentry = dget(fs->altroot);
-		read_unlock(&fs->lock);
-		if (__emul_lookup_dentry(name,nd))
-			return 0;
-		read_lock(&fs->lock);
-	}
-	nd->mnt = mntget(fs->rootmnt);
-	nd->dentry = dget(fs->root);
-	read_unlock(&fs->lock);
-	return 1;
-}
-
-static __always_inline int __vfs_follow_link(struct nameidata *nd, const char *link)
-{
-	int res = 0;
-	char *name;
-	if (IS_ERR(link))
-		goto fail;
-
-	if (*link == '/') {
-		path_release(nd);
-		if (!walk_init_root(link, nd))
-			/* weird __emul_prefix() stuff did it */
-			goto out;
-	}
-	res = link_path_walk(link, nd);
-out:
-	if (nd->depth || res || nd->last_type!=LAST_NORM)
-		return res;
-	/*
-	 * If it is an iterative symlinks resolution in open_namei() we
-	 * have to copy the last component. And all that crap because of
-	 * bloody create() on broken symlinks. Furrfu...
-	 */
-	name = __getname();
-	if (unlikely(!name)) {
-		path_release(nd);
-		return -ENOMEM;
-	}
-	strcpy(name, nd->last.name);
-	nd->last.name = name;
-	return 0;
-fail:
-	path_release(nd);
-	return PTR_ERR(link);
-}
-
-struct path {
-	struct vfsmount *mnt;
-	struct dentry *dentry;
-};
-
-static inline void dput_path(struct path *path, struct nameidata *nd)
-{
-	dput(path->dentry);
-	if (path->mnt != nd->mnt)
-		mntput(path->mnt);
-}
-
-static inline void path_to_nameidata(struct path *path, struct nameidata *nd)
-{
-	dput(nd->dentry);
-	if (nd->mnt != path->mnt)
-		mntput(nd->mnt);
-	nd->mnt = path->mnt;
-	nd->dentry = path->dentry;
-}
-
-static __always_inline int __do_follow_link(struct path *path, struct nameidata *nd)
-{
-	int error;
-	void *cookie;
-	struct dentry *dentry = path->dentry;
-
-	touch_atime(path->mnt, dentry);
-	nd_set_link(nd, NULL);
-
-	if (path->mnt != nd->mnt) {
-		path_to_nameidata(path, nd);
-		dget(dentry);
-	}
-	mntget(path->mnt);
-	cookie = dentry->d_inode->i_op->follow_link(dentry, nd);
-	error = PTR_ERR(cookie);
-	if (!IS_ERR(cookie)) {
-		char *s = nd_get_link(nd);
-		error = 0;
-		if (s)
-			error = __vfs_follow_link(nd, s);
-		if (dentry->d_inode->i_op->put_link)
-			dentry->d_inode->i_op->put_link(dentry, nd, cookie);
-	}
-	dput(dentry);
-	mntput(path->mnt);
-
-	return error;
 }
 
 /*
@@ -629,210 +331,134 @@ static __always_inline int __do_follow_link(struct path *path, struct nameidata 
  * Without that kind of total limit, nasty chains of consecutive
  * symlinks can cause almost arbitrarily long lookups. 
  */
-static inline int do_follow_link(struct path *path, struct nameidata *nd)
+static inline int do_follow_link(struct dentry *dentry, struct nameidata *nd)
 {
-	int err = -ELOOP;
-	if (current->link_count >= MAX_NESTED_LINKS)
+	int err;
+	if (current->link_count >= 5)
 		goto loop;
 	if (current->total_link_count >= 40)
 		goto loop;
-	BUG_ON(nd->depth >= MAX_NESTED_LINKS);
-	cond_resched();
-	err = security_inode_follow_link(path->dentry, nd);
-	if (err)
-		goto loop;
-
-	if (gr_handle_follow_link(path->dentry->d_parent->d_inode,
-				  path->dentry->d_inode, path->dentry, nd->mnt)) {
-		err = -EACCES;
-		goto loop;
+	if (current->need_resched) {
+		current->state = TASK_RUNNING;
+		schedule();
 	}
-
 	current->link_count++;
 	current->total_link_count++;
-	nd->depth++;
-	err = __do_follow_link(path, nd);
+	UPDATE_ATIME(dentry->d_inode);
+	err = dentry->d_inode->i_op->follow_link(dentry, nd);
 	current->link_count--;
-	nd->depth--;
 	return err;
 loop:
-	dput_path(path, nd);
 	path_release(nd);
-	return err;
+	return -ELOOP;
 }
 
-int follow_up(struct vfsmount **mnt, struct dentry **dentry)
+static inline int __follow_up(struct vfsmount **mnt, struct dentry **base)
 {
 	struct vfsmount *parent;
-	struct dentry *mountpoint;
-	spin_lock(&vfsmount_lock);
+	struct dentry *dentry;
+	spin_lock(&dcache_lock);
 	parent=(*mnt)->mnt_parent;
 	if (parent == *mnt) {
-		spin_unlock(&vfsmount_lock);
+		spin_unlock(&dcache_lock);
 		return 0;
 	}
 	mntget(parent);
-	mountpoint=dget((*mnt)->mnt_mountpoint);
-	spin_unlock(&vfsmount_lock);
-	dput(*dentry);
-	*dentry = mountpoint;
+	dentry=dget((*mnt)->mnt_mountpoint);
+	spin_unlock(&dcache_lock);
+	dput(*base);
+	*base = dentry;
 	mntput(*mnt);
 	*mnt = parent;
 	return 1;
 }
 
-/* no need for dcache_lock, as serialization is taken care in
- * namespace.c
- */
-static int __follow_mount(struct path *path)
+int follow_up(struct vfsmount **mnt, struct dentry **dentry)
 {
-	int res = 0;
-	while (d_mountpoint(path->dentry)) {
-		struct vfsmount *mounted = lookup_mnt(path->mnt, path->dentry);
-		if (!mounted)
-			break;
-		dput(path->dentry);
-		if (res)
-			mntput(path->mnt);
-		path->mnt = mounted;
-		path->dentry = dget(mounted->mnt_root);
-		res = 1;
-	}
-	return res;
+	return __follow_up(mnt, dentry);
 }
 
-static void follow_mount(struct vfsmount **mnt, struct dentry **dentry)
-{
-	while (d_mountpoint(*dentry)) {
-		struct vfsmount *mounted = lookup_mnt(*mnt, *dentry);
-		if (!mounted)
-			break;
-		dput(*dentry);
-		mntput(*mnt);
-		*mnt = mounted;
-		*dentry = dget(mounted->mnt_root);
-	}
-}
-
-/* no need for dcache_lock, as serialization is taken care in
- * namespace.c
- */
-int follow_down(struct vfsmount **mnt, struct dentry **dentry)
+static inline int __follow_down(struct vfsmount **mnt, struct dentry **dentry)
 {
 	struct vfsmount *mounted;
 
+	spin_lock(&dcache_lock);
 	mounted = lookup_mnt(*mnt, *dentry);
 	if (mounted) {
+		*mnt = mntget(mounted);
+		spin_unlock(&dcache_lock);
 		dput(*dentry);
-		mntput(*mnt);
-		*mnt = mounted;
+		mntput(mounted->mnt_parent);
 		*dentry = dget(mounted->mnt_root);
 		return 1;
 	}
+	spin_unlock(&dcache_lock);
 	return 0;
 }
 
-static __always_inline void follow_dotdot(struct nameidata *nd)
+int follow_down(struct vfsmount **mnt, struct dentry **dentry)
 {
-	struct fs_struct *fs = current->fs;
-
+	return __follow_down(mnt,dentry);
+}
+ 
+static inline void follow_dotdot(struct nameidata *nd)
+{
 	while(1) {
 		struct vfsmount *parent;
-		struct dentry *old = nd->dentry;
-
-                read_lock(&fs->lock);
-		if (nd->dentry == fs->root &&
-		    nd->mnt == fs->rootmnt) {
-                        read_unlock(&fs->lock);
+		struct dentry *dentry;
+		read_lock(&current->fs->lock);
+		if (nd->dentry == current->fs->root &&
+		    nd->mnt == current->fs->rootmnt)  {
+			read_unlock(&current->fs->lock);
 			break;
 		}
-                read_unlock(&fs->lock);
+		read_unlock(&current->fs->lock);
 		spin_lock(&dcache_lock);
 		if (nd->dentry != nd->mnt->mnt_root) {
-			nd->dentry = dget(nd->dentry->d_parent);
+			dentry = dget(nd->dentry->d_parent);
 			spin_unlock(&dcache_lock);
-			dput(old);
+			dput(nd->dentry);
+			nd->dentry = dentry;
 			break;
 		}
-		spin_unlock(&dcache_lock);
-		spin_lock(&vfsmount_lock);
-		parent = nd->mnt->mnt_parent;
+		parent=nd->mnt->mnt_parent;
 		if (parent == nd->mnt) {
-			spin_unlock(&vfsmount_lock);
+			spin_unlock(&dcache_lock);
 			break;
 		}
 		mntget(parent);
-		nd->dentry = dget(nd->mnt->mnt_mountpoint);
-		spin_unlock(&vfsmount_lock);
-		dput(old);
+		dentry=dget(nd->mnt->mnt_mountpoint);
+		spin_unlock(&dcache_lock);
+		dput(nd->dentry);
+		nd->dentry = dentry;
 		mntput(nd->mnt);
 		nd->mnt = parent;
 	}
-	follow_mount(&nd->mnt, &nd->dentry);
-}
-
-/*
- *  It's more convoluted than I'd like it to be, but... it's still fairly
- *  small and for now I'd prefer to have fast path as straight as possible.
- *  It _is_ time-critical.
- */
-static int do_lookup(struct nameidata *nd, struct qstr *name,
-		     struct path *path)
-{
-	struct vfsmount *mnt = nd->mnt;
-	struct dentry *dentry = __d_lookup(nd->dentry, name);
-
-	if (!dentry)
-		goto need_lookup;
-	if (dentry->d_op && dentry->d_op->d_revalidate)
-		goto need_revalidate;
-done:
-	path->mnt = mnt;
-	path->dentry = dentry;
-	__follow_mount(path);
-	return 0;
-
-need_lookup:
-	dentry = real_lookup(nd->dentry, name, nd);
-	if (IS_ERR(dentry))
-		goto fail;
-	goto done;
-
-need_revalidate:
-	dentry = do_revalidate(dentry, nd);
-	if (!dentry)
-		goto need_lookup;
-	if (IS_ERR(dentry))
-		goto fail;
-	goto done;
-
-fail:
-	return PTR_ERR(dentry);
 }
 
 /*
  * Name resolution.
- * This is the basic name resolution function, turning a pathname into
- * the final dentry. We expect 'base' to be positive and a directory.
  *
- * Returns 0 and nd will have valid dentry and mnt on success.
- * Returns error and drops reference to input namei data on failure.
+ * This is the basic name resolution function, turning a pathname
+ * into the final dentry.
+ *
+ * We expect 'base' to be positive and a directory.
  */
-static fastcall int __link_path_walk(const char * name, struct nameidata *nd)
+int link_path_walk(const char * name, struct nameidata *nd)
 {
-	struct path next;
+	struct dentry *dentry;
 	struct inode *inode;
 	int err;
 	unsigned int lookup_flags = nd->flags;
-	
+
 	while (*name=='/')
 		name++;
 	if (!*name)
-		goto return_reval;
+		goto return_base;
 
 	inode = nd->dentry->d_inode;
-	if (nd->depth)
-		lookup_flags = LOOKUP_FOLLOW | (nd->flags & LOOKUP_CONTINUE);
+	if (current->link_count)
+		lookup_flags = LOOKUP_FOLLOW;
 
 	/* At this point we know we have a real path component. */
 	for(;;) {
@@ -840,10 +466,8 @@ static fastcall int __link_path_walk(const char * name, struct nameidata *nd)
 		struct qstr this;
 		unsigned int c;
 
-		nd->flags |= LOOKUP_CONTINUE;
-		err = exec_permission_lite(inode, nd);
-		if (err == -EAGAIN)
-			err = vfs_permission(nd, MAY_EXEC);
+		err = permission(inode, MAY_EXEC);
+		dentry = ERR_PTR(err);
  		if (err)
 			break;
 
@@ -893,12 +517,19 @@ static fastcall int __link_path_walk(const char * name, struct nameidata *nd)
 				break;
 		}
 		/* This does the actual lookups.. */
-		err = do_lookup(nd, &this, &next);
-		if (err)
-			break;
+		dentry = cached_lookup(nd->dentry, &this, LOOKUP_CONTINUE);
+		if (!dentry) {
+			dentry = real_lookup(nd->dentry, &this, LOOKUP_CONTINUE);
+			err = PTR_ERR(dentry);
+			if (IS_ERR(dentry))
+				break;
+		}
+		/* Check mountpoints.. */
+		while (d_mountpoint(dentry) && __follow_down(&nd->mnt, &dentry))
+			;
 
 		err = -ENOENT;
-		inode = next.dentry->d_inode;
+		inode = dentry->d_inode;
 		if (!inode)
 			goto out_dput;
 		err = -ENOTDIR; 
@@ -906,7 +537,8 @@ static fastcall int __link_path_walk(const char * name, struct nameidata *nd)
 			goto out_dput;
 
 		if (inode->i_op->follow_link) {
-			err = do_follow_link(&next, nd);
+			err = do_follow_link(dentry, nd);
+			dput(dentry);
 			if (err)
 				goto return_err;
 			err = -ENOENT;
@@ -916,8 +548,10 @@ static fastcall int __link_path_walk(const char * name, struct nameidata *nd)
 			err = -ENOTDIR; 
 			if (!inode->i_op)
 				break;
-		} else
-			path_to_nameidata(&next, nd);
+		} else {
+			dput(nd->dentry);
+			nd->dentry = dentry;
+		}
 		err = -ENOTDIR; 
 		if (!inode->i_op->lookup)
 			break;
@@ -927,8 +561,6 @@ static fastcall int __link_path_walk(const char * name, struct nameidata *nd)
 last_with_slashes:
 		lookup_flags |= LOOKUP_FOLLOW | LOOKUP_DIRECTORY;
 last_component:
-		/* Clear LOOKUP_CONTINUE iff it was previously unset */
-		nd->flags &= lookup_flags | ~LOOKUP_CONTINUE;
 		if (lookup_flags & LOOKUP_PARENT)
 			goto lookup_parent;
 		if (this.name[0] == '.') switch (this.len) {
@@ -941,33 +573,47 @@ last_component:
 				inode = nd->dentry->d_inode;
 				/* fallthrough */
 			case 1:
-				goto return_reval;
+				goto return_base;
 		}
 		if (nd->dentry->d_op && nd->dentry->d_op->d_hash) {
 			err = nd->dentry->d_op->d_hash(nd->dentry, &this);
 			if (err < 0)
 				break;
 		}
-		err = do_lookup(nd, &this, &next);
-		if (err)
-			break;
-		inode = next.dentry->d_inode;
+		dentry = cached_lookup(nd->dentry, &this, 0);
+		if (!dentry) {
+			dentry = real_lookup(nd->dentry, &this, 0);
+			err = PTR_ERR(dentry);
+			if (IS_ERR(dentry))
+				break;
+		}
+		while (d_mountpoint(dentry) && __follow_down(&nd->mnt, &dentry))
+			;
+		inode = dentry->d_inode;
 		if ((lookup_flags & LOOKUP_FOLLOW)
 		    && inode && inode->i_op && inode->i_op->follow_link) {
-			err = do_follow_link(&next, nd);
+			err = do_follow_link(dentry, nd);
+			dput(dentry);
 			if (err)
 				goto return_err;
 			inode = nd->dentry->d_inode;
-		} else
-			path_to_nameidata(&next, nd);
+		} else {
+			dput(nd->dentry);
+			nd->dentry = dentry;
+		}
 		err = -ENOENT;
 		if (!inode)
-			break;
+			goto no_inode;
 		if (lookup_flags & LOOKUP_DIRECTORY) {
 			err = -ENOTDIR; 
 			if (!inode->i_op || !inode->i_op->lookup)
 				break;
 		}
+		goto return_base;
+no_inode:
+		err = -ENOENT;
+		if (lookup_flags & (LOOKUP_POSITIVE|LOOKUP_DIRECTORY))
+			break;
 		goto return_base;
 lookup_parent:
 		nd->last = this;
@@ -978,112 +624,52 @@ lookup_parent:
 			nd->last_type = LAST_DOT;
 		else if (this.len == 2 && this.name[1] == '.')
 			nd->last_type = LAST_DOTDOT;
-		else
-			goto return_base;
-return_reval:
-		/*
-		 * We bypassed the ordinary revalidation routines.
-		 * We may need to check the cached dentry for staleness.
-		 */
-		if (nd->dentry && nd->dentry->d_sb &&
-		    (nd->dentry->d_sb->s_type->fs_flags & FS_REVAL_DOT)) {
-			err = -ESTALE;
-			/* Note: we do not d_invalidate() */
-			if (!nd->dentry->d_op->d_revalidate(nd->dentry, nd))
-				break;
-		}
 return_base:
-		if (!gr_acl_handle_hidden_file(nd->dentry, nd->mnt)) {
-			path_release(nd);
-			return -ENOENT;
-		}
 		return 0;
 out_dput:
-		dput_path(&next, nd);
+		dput(dentry);
 		break;
 	}
-	if (!gr_acl_handle_hidden_file(nd->dentry, nd->mnt))
-		err = -ENOENT;
-
 	path_release(nd);
 return_err:
 	return err;
 }
 
-/*
- * Wrapper to retry pathname resolution whenever the underlying
- * file system returns an ESTALE.
- *
- * Retry the whole path once, forcing real lookup requests
- * instead of relying on the dcache.
- */
-int fastcall link_path_walk(const char *name, struct nameidata *nd)
-{
-	struct nameidata save = *nd;
-	int result;
-
-	/* make sure the stuff we saved doesn't go away */
-	dget(save.dentry);
-	mntget(save.mnt);
-
-	result = __link_path_walk(name, nd);
-	if (result == -ESTALE) {
-		*nd = save;
-		dget(nd->dentry);
-		mntget(nd->mnt);
-		nd->flags |= LOOKUP_REVAL;
-		result = __link_path_walk(name, nd);
-	}
-
-	dput(save.dentry);
-	mntput(save.mnt);
-
-	return result;
-}
-
-int fastcall path_walk(const char * name, struct nameidata *nd)
+int path_walk(const char * name, struct nameidata *nd)
 {
 	current->total_link_count = 0;
 	return link_path_walk(name, nd);
 }
 
-/* 
- * SMP-safe: Returns 1 and nd will have valid dentry and mnt, if
- * everything is done. Returns 0 and drops input nd, if lookup failed;
- */
+/* SMP-safe */
+/* returns 1 if everything is done */
 static int __emul_lookup_dentry(const char *name, struct nameidata *nd)
 {
 	if (path_walk(name, nd))
 		return 0;		/* something went wrong... */
 
 	if (!nd->dentry->d_inode || S_ISDIR(nd->dentry->d_inode->i_mode)) {
-		struct dentry *old_dentry = nd->dentry;
-		struct vfsmount *old_mnt = nd->mnt;
-		struct qstr last = nd->last;
-		int last_type = nd->last_type;
-		struct fs_struct *fs = current->fs;
-
+		struct nameidata nd_root;
 		/*
-		 * NAME was not found in alternate root or it's a directory.
-		 * Try to find it in the normal root:
+		 * NAME was not found in alternate root or it's a directory.  Try to find
+		 * it in the normal root:
 		 */
-		nd->last_type = LAST_ROOT;
-		read_lock(&fs->lock);
-		nd->mnt = mntget(fs->rootmnt);
-		nd->dentry = dget(fs->root);
-		read_unlock(&fs->lock);
-		if (path_walk(name, nd) == 0) {
-			if (nd->dentry->d_inode) {
-				dput(old_dentry);
-				mntput(old_mnt);
-				return 1;
-			}
+		nd_root.last_type = LAST_ROOT;
+		nd_root.flags = nd->flags;
+		read_lock(&current->fs->lock);
+		nd_root.mnt = mntget(current->fs->rootmnt);
+		nd_root.dentry = dget(current->fs->root);
+		read_unlock(&current->fs->lock);
+		if (path_walk(name, &nd_root))
+			return 1;
+		if (nd_root.dentry->d_inode) {
 			path_release(nd);
+			nd->dentry = nd_root.dentry;
+			nd->mnt = nd_root.mnt;
+			nd->last = nd_root.last;
+			return 1;
 		}
-		nd->dentry = old_dentry;
-		nd->mnt = old_mnt;
-		nd->last = last;
-		nd->last_type = last_type;
+		path_release(&nd_root);
 	}
 	return 1;
 }
@@ -1094,171 +680,60 @@ void set_fs_altroot(void)
 	struct nameidata nd;
 	struct vfsmount *mnt = NULL, *oldmnt;
 	struct dentry *dentry = NULL, *olddentry;
-	int err;
-	struct fs_struct *fs = current->fs;
-
-	if (!emul)
-		goto set_it;
-	err = path_lookup(emul, LOOKUP_FOLLOW|LOOKUP_DIRECTORY|LOOKUP_NOALT, &nd);
-	if (!err) {
-		mnt = nd.mnt;
-		dentry = nd.dentry;
+	if (emul) {
+		read_lock(&current->fs->lock);
+		nd.mnt = mntget(current->fs->rootmnt);
+		nd.dentry = dget(current->fs->root);
+		read_unlock(&current->fs->lock);
+		nd.flags = LOOKUP_FOLLOW|LOOKUP_DIRECTORY|LOOKUP_POSITIVE;
+		if (path_walk(emul,&nd) == 0) {
+			mnt = nd.mnt;
+			dentry = nd.dentry;
+		}
 	}
-set_it:
-	write_lock(&fs->lock);
-	oldmnt = fs->altrootmnt;
-	olddentry = fs->altroot;
-	fs->altrootmnt = mnt;
-	fs->altroot = dentry;
-	write_unlock(&fs->lock);
+	write_lock(&current->fs->lock);
+	oldmnt = current->fs->altrootmnt;
+	olddentry = current->fs->altroot;
+	current->fs->altrootmnt = mnt;
+	current->fs->altroot = dentry;
+	write_unlock(&current->fs->lock);
 	if (olddentry) {
 		dput(olddentry);
 		mntput(oldmnt);
 	}
 }
 
-/* Returns 0 and nd will be valid on success; Retuns error, otherwise. */
-static int fastcall do_path_lookup(int dfd, const char *name,
-				unsigned int flags, struct nameidata *nd)
+/* SMP-safe */
+static inline int
+walk_init_root(const char *name, struct nameidata *nd)
 {
-	int retval = 0;
-	int fput_needed;
-	struct file *file;
-	struct fs_struct *fs = current->fs;
+	read_lock(&current->fs->lock);
+	if (current->fs->altroot && !(nd->flags & LOOKUP_NOALT)) {
+		nd->mnt = mntget(current->fs->altrootmnt);
+		nd->dentry = dget(current->fs->altroot);
+		read_unlock(&current->fs->lock);
+		if (__emul_lookup_dentry(name,nd))
+			return 0;
+		read_lock(&current->fs->lock);
+	}
+	nd->mnt = mntget(current->fs->rootmnt);
+	nd->dentry = dget(current->fs->root);
+	read_unlock(&current->fs->lock);
+	return 1;
+}
 
+/* SMP-safe */
+int path_init(const char *name, unsigned int flags, struct nameidata *nd)
+{
 	nd->last_type = LAST_ROOT; /* if there are only slashes... */
 	nd->flags = flags;
-	nd->depth = 0;
-
-	if (*name=='/') {
-		read_lock(&fs->lock);
-		if (fs->altroot && !(nd->flags & LOOKUP_NOALT)) {
-			nd->mnt = mntget(fs->altrootmnt);
-			nd->dentry = dget(fs->altroot);
-			read_unlock(&fs->lock);
-			if (__emul_lookup_dentry(name,nd))
-				goto out; /* found in altroot */
-			read_lock(&fs->lock);
-		}
-		nd->mnt = mntget(fs->rootmnt);
-		nd->dentry = dget(fs->root);
-		read_unlock(&fs->lock);
-	} else if (dfd == AT_FDCWD) {
-		read_lock(&fs->lock);
-		nd->mnt = mntget(fs->pwdmnt);
-		nd->dentry = dget(fs->pwd);
-		read_unlock(&fs->lock);
-	} else {
-		struct dentry *dentry;
-
-		file = fget_light(dfd, &fput_needed);
-		retval = -EBADF;
-		if (!file)
-			goto out_fail;
-
-		dentry = file->f_dentry;
-
-		retval = -ENOTDIR;
-		if (!S_ISDIR(dentry->d_inode->i_mode))
-			goto fput_fail;
-
-		retval = file_permission(file, MAY_EXEC);
-		if (retval)
-			goto fput_fail;
-
-		nd->mnt = mntget(file->f_vfsmnt);
-		nd->dentry = dget(dentry);
-
-		fput_light(file, fput_needed);
-	}
-	current->total_link_count = 0;
-	retval = link_path_walk(name, nd);
-out:
-	if (likely(retval == 0)) {
-		if (unlikely(!audit_dummy_context() && nd && nd->dentry &&
-				nd->dentry->d_inode))
-		audit_inode(name, nd->dentry->d_inode);
-	}
-out_fail:
-	return retval;
-
-fput_fail:
-	fput_light(file, fput_needed);
-	goto out_fail;
-}
-
-int fastcall path_lookup(const char *name, unsigned int flags,
-			struct nameidata *nd)
-{
-	return do_path_lookup(AT_FDCWD, name, flags, nd);
-}
-
-static int __path_lookup_intent_open(int dfd, const char *name,
-		unsigned int lookup_flags, struct nameidata *nd,
-		int open_flags, int create_mode)
-{
-	struct file *filp = get_empty_filp();
-	int err;
-
-	if (filp == NULL)
-		return -ENFILE;
-	nd->intent.open.file = filp;
-	nd->intent.open.flags = open_flags;
-	nd->intent.open.create_mode = create_mode;
-	err = do_path_lookup(dfd, name, lookup_flags|LOOKUP_OPEN, nd);
-	if (IS_ERR(nd->intent.open.file)) {
-		if (err == 0) {
-			err = PTR_ERR(nd->intent.open.file);
-			path_release(nd);
-		}
-	} else if (err != 0)
-		release_open_intent(nd);
-	return err;
-}
-
-/**
- * path_lookup_open - lookup a file path with open intent
- * @dfd: the directory to use as base, or AT_FDCWD
- * @name: pointer to file name
- * @lookup_flags: lookup intent flags
- * @nd: pointer to nameidata
- * @open_flags: open intent flags
- */
-int path_lookup_open(int dfd, const char *name, unsigned int lookup_flags,
-		struct nameidata *nd, int open_flags)
-{
-	return __path_lookup_intent_open(dfd, name, lookup_flags, nd,
-			open_flags, 0);
-}
-
-/**
- * path_lookup_create - lookup a file path with open + create intent
- * @dfd: the directory to use as base, or AT_FDCWD
- * @name: pointer to file name
- * @lookup_flags: lookup intent flags
- * @nd: pointer to nameidata
- * @open_flags: open intent flags
- * @create_mode: create intent flags
- */
-static int path_lookup_create(int dfd, const char *name,
-			      unsigned int lookup_flags, struct nameidata *nd,
-			      int open_flags, int create_mode)
-{
-	return __path_lookup_intent_open(dfd, name, lookup_flags|LOOKUP_CREATE,
-			nd, open_flags, create_mode);
-}
-
-int __user_path_lookup_open(const char __user *name, unsigned int lookup_flags,
-		struct nameidata *nd, int open_flags)
-{
-	char *tmp = getname(name);
-	int err = PTR_ERR(tmp);
-
-	if (!IS_ERR(tmp)) {
-		err = __path_lookup_intent_open(AT_FDCWD, tmp, lookup_flags, nd, open_flags, 0);
-		putname(tmp);
-	}
-	return err;
+	if (*name=='/')
+		return walk_init_root(name,nd);
+	read_lock(&current->fs->lock);
+	nd->mnt = mntget(current->fs->pwdmnt);
+	nd->dentry = dget(current->fs->pwd);
+	read_unlock(&current->fs->lock);
+	return 1;
 }
 
 /*
@@ -1266,14 +741,14 @@ int __user_path_lookup_open(const char __user *name, unsigned int lookup_flags,
  * needs parent already locked. Doesn't follow mounts.
  * SMP-safe.
  */
-static struct dentry * __lookup_hash(struct qstr *name, struct dentry * base, struct nameidata *nd)
+struct dentry * lookup_hash(struct qstr *name, struct dentry * base)
 {
 	struct dentry * dentry;
 	struct inode *inode;
 	int err;
 
 	inode = base->d_inode;
-	err = permission(inode, MAY_EXEC, nd);
+	err = permission(inode, MAY_EXEC);
 	dentry = ERR_PTR(err);
 	if (err)
 		goto out;
@@ -1289,13 +764,15 @@ static struct dentry * __lookup_hash(struct qstr *name, struct dentry * base, st
 			goto out;
 	}
 
-	dentry = cached_lookup(base, name, nd);
+	dentry = cached_lookup(base, name, 0);
 	if (!dentry) {
 		struct dentry *new = d_alloc(base, name);
 		dentry = ERR_PTR(-ENOMEM);
 		if (!new)
 			goto out;
-		dentry = inode->i_op->lookup(inode, new, nd);
+		lock_kernel();
+		dentry = inode->i_op->lookup(inode, new);
+		unlock_kernel();
 		if (!dentry)
 			dentry = new;
 		else
@@ -1303,11 +780,6 @@ static struct dentry * __lookup_hash(struct qstr *name, struct dentry * base, st
 	}
 out:
 	return dentry;
-}
-
-static struct dentry *lookup_hash(struct nameidata *nd)
-{
-	return __lookup_hash(&nd->last, nd->dentry, nd);
 }
 
 /* SMP-safe */
@@ -1331,7 +803,7 @@ struct dentry * lookup_one_len(const char * name, struct dentry * base, int len)
 	}
 	this.hash = end_name_hash(hash);
 
-	return __lookup_hash(&this, base, NULL);
+	return lookup_hash(&this, base);
 access:
 	return ERR_PTR(-EACCES);
 }
@@ -1347,22 +819,20 @@ access:
  * that namei follows links, while lnamei does not.
  * SMP-safe
  */
-int fastcall __user_walk_fd(int dfd, const char __user *name, unsigned flags,
-			    struct nameidata *nd)
+int __user_walk(const char *name, unsigned flags, struct nameidata *nd)
 {
-	char *tmp = getname(name);
-	int err = PTR_ERR(tmp);
+	char *tmp;
+	int err;
 
+	tmp = getname(name);
+	err = PTR_ERR(tmp);
 	if (!IS_ERR(tmp)) {
-		err = do_path_lookup(dfd, tmp, flags, nd);
+		err = 0;
+		if (path_init(tmp, flags, nd))
+			err = path_walk(tmp, nd);
 		putname(tmp);
 	}
 	return err;
-}
-
-int fastcall __user_walk(const char __user *name, unsigned flags, struct nameidata *nd)
-{
-	return __user_walk_fd(AT_FDCWD, name, flags, nd);
 }
 
 /*
@@ -1396,20 +866,13 @@ static inline int check_sticky(struct inode *dir, struct inode *inode)
  *  7. If we were asked to remove a directory and victim isn't one - ENOTDIR.
  *  8. If we were asked to remove a non-directory and victim isn't one - EISDIR.
  *  9. We can't remove a root or mountpoint.
- * 10. We don't allow removal of NFS sillyrenamed files; it's handled by
- *     nfs_async_unlink().
  */
-static int may_delete(struct inode *dir,struct dentry *victim,int isdir)
+static inline int may_delete(struct inode *dir,struct dentry *victim, int isdir)
 {
 	int error;
-
-	if (!victim->d_inode)
+	if (!victim->d_inode || victim->d_parent->d_inode != dir)
 		return -ENOENT;
-
-	BUG_ON(victim->d_parent->d_inode != dir);
-	audit_inode_child(victim->d_name.name, victim->d_inode, dir);
-
-	error = permission(dir,MAY_WRITE | MAY_EXEC, NULL);
+	error = permission(dir,MAY_WRITE | MAY_EXEC);
 	if (error)
 		return error;
 	if (IS_APPEND(dir))
@@ -1424,10 +887,6 @@ static int may_delete(struct inode *dir,struct dentry *victim,int isdir)
 			return -EBUSY;
 	} else if (S_ISDIR(victim->d_inode->i_mode))
 		return -EISDIR;
-	if (IS_DEADDIR(dir))
-		return -ENOENT;
-	if (victim->d_flags & DCACHE_NFSFS_RENAMED)
-		return -EBUSY;
 	return 0;
 }
 
@@ -1439,17 +898,18 @@ static int may_delete(struct inode *dir,struct dentry *victim,int isdir)
  *  3. We should have write and exec permissions on dir
  *  4. We can't do it if dir is immutable (done in permission())
  */
-static inline int may_create(struct inode *dir, struct dentry *child,
-			     struct nameidata *nd)
-{
+static inline int may_create(struct inode *dir, struct dentry *child) {
 	if (child->d_inode)
 		return -EEXIST;
 	if (IS_DEADDIR(dir))
 		return -ENOENT;
-	return permission(dir,MAY_WRITE | MAY_EXEC, nd);
+	return permission(dir,MAY_WRITE | MAY_EXEC);
 }
 
 /* 
+ * Special case: O_CREAT|O_EXCL implies O_NOFOLLOW for security
+ * reasons.
+ *
  * O_DIRECTORY translates into forcing a directory lookup.
  */
 static inline int lookup_flags(unsigned int f)
@@ -1459,181 +919,40 @@ static inline int lookup_flags(unsigned int f)
 	if (f & O_NOFOLLOW)
 		retval &= ~LOOKUP_FOLLOW;
 	
+	if ((f & (O_CREAT|O_EXCL)) == (O_CREAT|O_EXCL))
+		retval &= ~LOOKUP_FOLLOW;
+	
 	if (f & O_DIRECTORY)
 		retval |= LOOKUP_DIRECTORY;
 
 	return retval;
 }
 
-/*
- * p1 and p2 should be directories on the same fs.
- */
-struct dentry *lock_rename(struct dentry *p1, struct dentry *p2)
+int vfs_create(struct inode *dir, struct dentry *dentry, int mode)
 {
-	struct dentry *p;
+	int error;
 
-	if (p1 == p2) {
-		mutex_lock_nested(&p1->d_inode->i_mutex, I_MUTEX_PARENT);
-		return NULL;
-	}
-
-	mutex_lock(&p1->d_inode->i_sb->s_vfs_rename_mutex);
-
-	for (p = p1; p->d_parent != p; p = p->d_parent) {
-		if (p->d_parent == p2) {
-			mutex_lock_nested(&p2->d_inode->i_mutex, I_MUTEX_PARENT);
-			mutex_lock_nested(&p1->d_inode->i_mutex, I_MUTEX_CHILD);
-			return p;
-		}
-	}
-
-	for (p = p2; p->d_parent != p; p = p->d_parent) {
-		if (p->d_parent == p1) {
-			mutex_lock_nested(&p1->d_inode->i_mutex, I_MUTEX_PARENT);
-			mutex_lock_nested(&p2->d_inode->i_mutex, I_MUTEX_CHILD);
-			return p;
-		}
-	}
-
-	mutex_lock_nested(&p1->d_inode->i_mutex, I_MUTEX_PARENT);
-	mutex_lock_nested(&p2->d_inode->i_mutex, I_MUTEX_CHILD);
-	return NULL;
-}
-
-void unlock_rename(struct dentry *p1, struct dentry *p2)
-{
-	mutex_unlock(&p1->d_inode->i_mutex);
-	if (p1 != p2) {
-		mutex_unlock(&p2->d_inode->i_mutex);
-		mutex_unlock(&p1->d_inode->i_sb->s_vfs_rename_mutex);
-	}
-}
-
-int vfs_create(struct inode *dir, struct dentry *dentry, int mode,
-		struct nameidata *nd)
-{
-	int error = may_create(dir, dentry, nd);
-
-	if (error)
-		return error;
-
-	if (!dir->i_op || !dir->i_op->create)
-		return -EACCES;	/* shouldn't it be ENOSYS? */
 	mode &= S_IALLUGO;
 	mode |= S_IFREG;
-	error = security_inode_create(dir, dentry, mode);
+
+	down(&dir->i_zombie);
+	error = may_create(dir, dentry);
 	if (error)
-		return error;
+		goto exit_lock;
+
+	error = -EACCES;	/* shouldn't it be ENOSYS? */
+	if (!dir->i_op || !dir->i_op->create)
+		goto exit_lock;
+
 	DQUOT_INIT(dir);
-	error = dir->i_op->create(dir, dentry, mode, nd);
+	lock_kernel();
+	error = dir->i_op->create(dir, dentry, mode);
+	unlock_kernel();
+exit_lock:
+	up(&dir->i_zombie);
 	if (!error)
-		fsnotify_create(dir, dentry);
+		inode_dir_notify(dir, DN_CREATE);
 	return error;
-}
-
-int may_open(struct nameidata *nd, int acc_mode, int flag)
-{
-	struct dentry *dentry = nd->dentry;
-	struct inode *inode = dentry->d_inode;
-	int error;
-
-	if (!inode)
-		return -ENOENT;
-
-	if (S_ISLNK(inode->i_mode))
-		return -ELOOP;
-	
-	if (S_ISDIR(inode->i_mode) && (flag & FMODE_WRITE))
-		return -EISDIR;
-
-	error = vfs_permission(nd, acc_mode);
-	if (error)
-		return error;
-
-	/*
-	 * FIFO's, sockets and device files are special: they don't
-	 * actually live on the filesystem itself, and as such you
-	 * can write to them even if the filesystem is read-only.
-	 */
-	if (S_ISFIFO(inode->i_mode) || S_ISSOCK(inode->i_mode)) {
-	    	flag &= ~O_TRUNC;
-	} else if (S_ISBLK(inode->i_mode) || S_ISCHR(inode->i_mode)) {
-		if (nd->mnt->mnt_flags & MNT_NODEV)
-			return -EACCES;
-
-		flag &= ~O_TRUNC;
-	} else if (IS_RDONLY(inode) && (flag & FMODE_WRITE))
-		return -EROFS;
-	/*
-	 * An append-only file must be opened in append mode for writing.
-	 */
-	if (IS_APPEND(inode)) {
-		if  ((flag & FMODE_WRITE) && !(flag & O_APPEND))
-			return -EPERM;
-		if (flag & O_TRUNC)
-			return -EPERM;
-	}
-
-	/* O_NOATIME can only be set by the owner or superuser */
-	if (flag & O_NOATIME)
-		if (current->fsuid != inode->i_uid && !capable(CAP_FOWNER))
-			return -EPERM;
-
-	/*
-	 * Ensure there are no outstanding leases on the file.
-	 */
-	error = break_lease(inode, flag);
-	if (error)
-		return error;
-
-	if (flag & O_TRUNC) {
-		error = get_write_access(inode);
-		if (error)
-			return error;
-
-		/*
-		 * Refuse to truncate files with mandatory locks held on them.
-		 */
-		error = locks_verify_locked(inode);
-		if (!error) {
-			DQUOT_INIT(inode);
-			
-			error = do_truncate(dentry, 0, ATTR_MTIME|ATTR_CTIME, NULL);
-		}
-		put_write_access(inode);
-		if (error)
-			return error;
-	} else
-		if (flag & FMODE_WRITE)
-			DQUOT_INIT(inode);
-
-	return 0;
-}
-
-static int open_namei_create(struct nameidata *nd, struct path *path,
-				int flag, int mode)
-{
-	int error;
-	struct dentry *dir = nd->dentry;
-
-	if (!gr_acl_handle_creat(path->dentry, nd->dentry, nd->mnt, flag, mode)) {
-		error = -EACCES;
-		goto out_unlock_dput;
-	}
-
-	if (!IS_POSIXACL(dir->d_inode))
-		mode &= ~current->fs->umask;
-	error = vfs_create(dir->d_inode, path->dentry, mode, nd);
-	if (!error)
-		gr_handle_create(path->dentry, nd->mnt);
-out_unlock_dput:
-	mutex_unlock(&dir->d_inode->i_mutex);
-	dput(nd->dentry);
-	nd->dentry = path->dentry;
-	if (error)
-		return error;
-	/* Don't check for write permission, don't truncate */
-	return may_open(nd, 0, flag & ~O_TRUNC);
 }
 
 /*
@@ -1650,51 +969,33 @@ out_unlock_dput:
  * for symlinks (where the permissions are checked later).
  * SMP-safe
  */
-int open_namei(int dfd, const char *pathname, int flag,
-		int mode, struct nameidata *nd)
+int open_namei(const char * pathname, int flag, int mode, struct nameidata *nd)
 {
-	int acc_mode, error;
-	struct path path;
+	int acc_mode, error = 0;
+	struct inode *inode;
+	struct dentry *dentry;
 	struct dentry *dir;
 	int count = 0;
 
 	acc_mode = ACC_MODE(flag);
 
-	/* O_TRUNC implies we need access checks for write permissions */
-	if (flag & O_TRUNC)
-		acc_mode |= MAY_WRITE;
-
-	/* Allow the LSM permission hook to distinguish append 
-	   access from general write access. */
-	if (flag & O_APPEND)
-		acc_mode |= MAY_APPEND;
-
 	/*
 	 * The simplest case - just a plain lookup.
 	 */
 	if (!(flag & O_CREAT)) {
-		error = path_lookup_open(dfd, pathname, lookup_flags(flag),
-					 nd, flag);
+		if (path_init(pathname, lookup_flags(flag), nd))
+			error = path_walk(pathname, nd);
 		if (error)
 			return error;
-
-		if (gr_handle_rawio(nd->dentry->d_inode)) {
-			error = -EPERM;
-			goto exit;
-		}
-
-		if (!gr_acl_handle_open(nd->dentry, nd->mnt, flag)) {
-			error = -EACCES;
-			goto exit;
-		}
-
+		dentry = nd->dentry;
 		goto ok;
 	}
 
 	/*
 	 * Create - we need to know the parent.
 	 */
-	error = path_lookup_create(dfd,pathname,LOOKUP_PARENT,nd,flag,mode);
+	if (path_init(pathname, LOOKUP_PARENT, nd))
+		error = path_walk(pathname, nd);
 	if (error)
 		return error;
 
@@ -1708,86 +1009,137 @@ int open_namei(int dfd, const char *pathname, int flag,
 		goto exit;
 
 	dir = nd->dentry;
-	nd->flags &= ~LOOKUP_PARENT;
-	mutex_lock(&dir->d_inode->i_mutex);
-	path.dentry = lookup_hash(nd);
-	path.mnt = nd->mnt;
+	down(&dir->d_inode->i_sem);
+	dentry = lookup_hash(&nd->last, nd->dentry);
 
 do_last:
-	error = PTR_ERR(path.dentry);
-	if (IS_ERR(path.dentry)) {
-		mutex_unlock(&dir->d_inode->i_mutex);
+	error = PTR_ERR(dentry);
+	if (IS_ERR(dentry)) {
+		up(&dir->d_inode->i_sem);
 		goto exit;
 	}
 
-	if (IS_ERR(nd->intent.open.file)) {
-		mutex_unlock(&dir->d_inode->i_mutex);
-		error = PTR_ERR(nd->intent.open.file);
-		goto exit_dput;
-	}
-
 	/* Negative dentry, just create the file */
-	if (!path.dentry->d_inode) {
-		error = open_namei_create(nd, &path, flag, mode);
+	if (!dentry->d_inode) {
+		error = vfs_create(dir->d_inode, dentry,
+				   mode & ~current->fs->umask);
+		up(&dir->d_inode->i_sem);
+		dput(nd->dentry);
+		nd->dentry = dentry;
 		if (error)
 			goto exit;
-		return 0;
+		/* Don't check for write permission, don't truncate */
+		acc_mode = 0;
+		flag &= ~O_TRUNC;
+		goto ok;
 	}
 
 	/*
 	 * It already exists.
 	 */
-
-	if (gr_handle_rawio(path.dentry->d_inode)) {
-		mutex_unlock(&dir->d_inode->i_mutex);
-		error = -EPERM;
-		goto exit_dput;
-	}
-	if (!gr_acl_handle_open(path.dentry, nd->mnt, flag)) {
-		mutex_unlock(&dir->d_inode->i_mutex);
-		error = -EACCES;
-		goto exit_dput;
-	}
-	if (gr_handle_fifo(path.dentry, nd->mnt, dir, flag, acc_mode)) {
-		mutex_unlock(&dir->d_inode->i_mutex);
-		error = -EACCES;
-		goto exit_dput;
-	}
-
-	mutex_unlock(&dir->d_inode->i_mutex);
-	audit_inode_update(path.dentry->d_inode);
+	up(&dir->d_inode->i_sem);
 
 	error = -EEXIST;
 	if (flag & O_EXCL)
 		goto exit_dput;
 
-	if (__follow_mount(&path)) {
+	if (d_mountpoint(dentry)) {
 		error = -ELOOP;
 		if (flag & O_NOFOLLOW)
 			goto exit_dput;
+		while (__follow_down(&nd->mnt,&dentry) && d_mountpoint(dentry));
 	}
-
 	error = -ENOENT;
-	if (!path.dentry->d_inode)
+	if (!dentry->d_inode)
 		goto exit_dput;
-	if (path.dentry->d_inode->i_op && path.dentry->d_inode->i_op->follow_link)
+	if (dentry->d_inode->i_op && dentry->d_inode->i_op->follow_link)
 		goto do_link;
 
-	path_to_nameidata(&path, nd);
+	dput(nd->dentry);
+	nd->dentry = dentry;
 	error = -EISDIR;
-	if (path.dentry->d_inode && S_ISDIR(path.dentry->d_inode->i_mode))
+	if (dentry->d_inode && S_ISDIR(dentry->d_inode->i_mode))
 		goto exit;
 ok:
-	error = may_open(nd, acc_mode, flag);
+	error = -ENOENT;
+	inode = dentry->d_inode;
+	if (!inode)
+		goto exit;
+
+	error = -ELOOP;
+	if (S_ISLNK(inode->i_mode))
+		goto exit;
+	
+	error = -EISDIR;
+	if (S_ISDIR(inode->i_mode) && (flag & FMODE_WRITE))
+		goto exit;
+
+	error = permission(inode,acc_mode);
 	if (error)
 		goto exit;
+
+	/*
+	 * FIFO's, sockets and device files are special: they don't
+	 * actually live on the filesystem itself, and as such you
+	 * can write to them even if the filesystem is read-only.
+	 */
+	if (S_ISFIFO(inode->i_mode) || S_ISSOCK(inode->i_mode)) {
+	    	flag &= ~O_TRUNC;
+	} else if (S_ISBLK(inode->i_mode) || S_ISCHR(inode->i_mode)) {
+		error = -EACCES;
+		if (nd->mnt->mnt_flags & MNT_NODEV)
+			goto exit;
+
+		flag &= ~O_TRUNC;
+	} else {
+		error = -EROFS;
+		if (IS_RDONLY(inode) && (flag & 2))
+			goto exit;
+	}
+	/*
+	 * An append-only file must be opened in append mode for writing.
+	 */
+	error = -EPERM;
+	if (IS_APPEND(inode)) {
+		if  ((flag & FMODE_WRITE) && !(flag & O_APPEND))
+			goto exit;
+		if (flag & O_TRUNC)
+			goto exit;
+	}
+
+	/*
+	 * Ensure there are no outstanding leases on the file.
+	 */
+	error = get_lease(inode, flag);
+	if (error)
+		goto exit;
+
+	if (flag & O_TRUNC) {
+		error = get_write_access(inode);
+		if (error)
+			goto exit;
+
+		/*
+		 * Refuse to truncate files with mandatory locks held on them.
+		 */
+		error = locks_verify_locked(inode);
+		if (!error) {
+			DQUOT_INIT(inode);
+			
+			error = do_truncate(dentry, 0);
+		}
+		put_write_access(inode);
+		if (error)
+			goto exit;
+	} else
+		if (flag & FMODE_WRITE)
+			DQUOT_INIT(inode);
+
 	return 0;
 
 exit_dput:
-	dput_path(&path, nd);
+	dput(dentry);
 exit:
-	if (!IS_ERR(nd->intent.open.file))
-		release_open_intent(nd);
 	path_release(nd);
 	return error;
 
@@ -1805,87 +1157,46 @@ do_link:
 	 * stored in nd->last.name and we will have to putname() it when we
 	 * are done. Procfs-like symlinks just set LAST_BIND.
 	 */
-	nd->flags |= LOOKUP_PARENT;
-	error = security_inode_follow_link(path.dentry, nd);
+	UPDATE_ATIME(dentry->d_inode);
+	error = dentry->d_inode->i_op->follow_link(dentry, nd);
+	dput(dentry);
 	if (error)
-		goto exit_dput;
-
-	if (gr_handle_follow_link(path.dentry->d_parent->d_inode, path.dentry->d_inode,
-				  path.dentry, nd->mnt)) {
-		error = -EACCES;
-		goto exit_dput;
-	}
-
-	error = __do_follow_link(&path, nd);
-	if (error) {
-		/* Does someone understand code flow here? Or it is only
-		 * me so stupid? Anathema to whoever designed this non-sense
-		 * with "intent.open".
-		 */
-		release_open_intent(nd);
 		return error;
-	}
-	nd->flags &= ~LOOKUP_PARENT;
-	if (nd->last_type == LAST_BIND)
+	if (nd->last_type == LAST_BIND) {
+		dentry = nd->dentry;
 		goto ok;
+	}
 	error = -EISDIR;
 	if (nd->last_type != LAST_NORM)
 		goto exit;
 	if (nd->last.name[nd->last.len]) {
-		__putname(nd->last.name);
+		putname(nd->last.name);
 		goto exit;
 	}
 	error = -ELOOP;
 	if (count++==32) {
-		__putname(nd->last.name);
+		putname(nd->last.name);
 		goto exit;
 	}
 	dir = nd->dentry;
-	mutex_lock(&dir->d_inode->i_mutex);
-	path.dentry = lookup_hash(nd);
-	path.mnt = nd->mnt;
-	__putname(nd->last.name);
+	down(&dir->d_inode->i_sem);
+	dentry = lookup_hash(&nd->last, nd->dentry);
+	putname(nd->last.name);
 	goto do_last;
 }
 
-/**
- * lookup_create - lookup a dentry, creating it if it doesn't exist
- * @nd: nameidata info
- * @is_dir: directory flag
- *
- * Simple function to lookup and return a dentry and create it
- * if it doesn't exist.  Is SMP-safe.
- *
- * Returns with nd->dentry->d_inode->i_mutex locked.
- */
-struct dentry *lookup_create(struct nameidata *nd, int is_dir)
+/* SMP-safe */
+static struct dentry *lookup_create(struct nameidata *nd, int is_dir)
 {
-	struct dentry *dentry = ERR_PTR(-EEXIST);
+	struct dentry *dentry;
 
-	mutex_lock_nested(&nd->dentry->d_inode->i_mutex, I_MUTEX_PARENT);
-	/*
-	 * Yucky last component or no last component at all?
-	 * (foo/., foo/.., /////)
-	 */
+	down(&nd->dentry->d_inode->i_sem);
+	dentry = ERR_PTR(-EEXIST);
 	if (nd->last_type != LAST_NORM)
 		goto fail;
-	nd->flags &= ~LOOKUP_PARENT;
-	nd->flags |= LOOKUP_CREATE;
-	nd->intent.open.flags = O_EXCL;
-
-	/*
-	 * Do the final lookup.
-	 */
-	dentry = lookup_hash(nd);
+	dentry = lookup_hash(&nd->last, nd->dentry);
 	if (IS_ERR(dentry))
 		goto fail;
-
-	/*
-	 * Special case - lookup gave negative, but... we had foo/bar/
-	 * From the vfs_mknod() POV we just have a negative dentry -
-	 * all is fine. Let's be bastards - you had / on the end, you've
-	 * been asking for (non-existent) directory. -ENOENT for you.
-	 */
 	if (!is_dir && nd->last.name[nd->last.len] && !dentry->d_inode)
 		goto enoent;
 	return dentry;
@@ -1895,34 +1206,35 @@ enoent:
 fail:
 	return dentry;
 }
-EXPORT_SYMBOL_GPL(lookup_create);
 
 int vfs_mknod(struct inode *dir, struct dentry *dentry, int mode, dev_t dev)
 {
-	int error = may_create(dir, dentry, NULL);
+	int error = -EPERM;
 
-	if (error)
-		return error;
-
+	down(&dir->i_zombie);
 	if ((S_ISCHR(mode) || S_ISBLK(mode)) && !capable(CAP_MKNOD))
-		return -EPERM;
+		goto exit_lock;
 
-	if (!dir->i_op || !dir->i_op->mknod)
-		return -EPERM;
-
-	error = security_inode_mknod(dir, dentry, mode, dev);
+	error = may_create(dir, dentry);
 	if (error)
-		return error;
+		goto exit_lock;
+
+	error = -EPERM;
+	if (!dir->i_op || !dir->i_op->mknod)
+		goto exit_lock;
 
 	DQUOT_INIT(dir);
+	lock_kernel();
 	error = dir->i_op->mknod(dir, dentry, mode, dev);
+	unlock_kernel();
+exit_lock:
+	up(&dir->i_zombie);
 	if (!error)
-		fsnotify_create(dir, dentry);
+		inode_dir_notify(dir, DN_CREATE);
 	return error;
 }
 
-asmlinkage long sys_mknodat(int dfd, const char __user *filename, int mode,
-				unsigned dev)
+asmlinkage long sys_mknod(const char * filename, int mode, dev_t dev)
 {
 	int error = 0;
 	char * tmp;
@@ -1935,41 +1247,21 @@ asmlinkage long sys_mknodat(int dfd, const char __user *filename, int mode,
 	if (IS_ERR(tmp))
 		return PTR_ERR(tmp);
 
-	error = do_path_lookup(dfd, tmp, LOOKUP_PARENT, &nd);
+	if (path_init(tmp, LOOKUP_PARENT, &nd))
+		error = path_walk(tmp, &nd);
 	if (error)
 		goto out;
 	dentry = lookup_create(&nd, 0);
 	error = PTR_ERR(dentry);
 
-	if (!IS_POSIXACL(nd.dentry->d_inode))
-		mode &= ~current->fs->umask;
+	mode &= ~current->fs->umask;
 	if (!IS_ERR(dentry)) {
-		if (gr_handle_chroot_mknod(dentry, nd.mnt, mode)) {
-			error = -EPERM;
-			dput(dentry);
-			mutex_unlock(&nd.dentry->d_inode->i_mutex);
-			path_release(&nd);
-			goto out;
-		}
-
-		if (!gr_acl_handle_mknod(dentry, nd.dentry, nd.mnt, mode)) {
-			error = -EACCES;
-			dput(dentry);
-			mutex_unlock(&nd.dentry->d_inode->i_mutex);
-			path_release(&nd);
-			goto out;
-		}
-
 		switch (mode & S_IFMT) {
 		case 0: case S_IFREG:
-			error = vfs_create(nd.dentry->d_inode,dentry,mode,&nd);
+			error = vfs_create(nd.dentry->d_inode,dentry,mode);
 			break;
-		case S_IFCHR: case S_IFBLK:
-			error = vfs_mknod(nd.dentry->d_inode,dentry,mode,
-					new_decode_dev(dev));
-			break;
-		case S_IFIFO: case S_IFSOCK:
-			error = vfs_mknod(nd.dentry->d_inode,dentry,mode,0);
+		case S_IFCHR: case S_IFBLK: case S_IFIFO: case S_IFSOCK:
+			error = vfs_mknod(nd.dentry->d_inode,dentry,mode,dev);
 			break;
 		case S_IFDIR:
 			error = -EPERM;
@@ -1977,92 +1269,71 @@ asmlinkage long sys_mknodat(int dfd, const char __user *filename, int mode,
 		default:
 			error = -EINVAL;
 		}
-
-		if (!error)
-			gr_handle_create(dentry, nd.mnt);
-
 		dput(dentry);
 	}
-	mutex_unlock(&nd.dentry->d_inode->i_mutex);
+	up(&nd.dentry->d_inode->i_sem);
 	path_release(&nd);
 out:
 	putname(tmp);
 
 	return error;
-}
-
-asmlinkage long sys_mknod(const char __user *filename, int mode, unsigned dev)
-{
-	return sys_mknodat(AT_FDCWD, filename, mode, dev);
 }
 
 int vfs_mkdir(struct inode *dir, struct dentry *dentry, int mode)
 {
-	int error = may_create(dir, dentry, NULL);
+	int error;
 
+	down(&dir->i_zombie);
+	error = may_create(dir, dentry);
 	if (error)
-		return error;
+		goto exit_lock;
 
+	error = -EPERM;
 	if (!dir->i_op || !dir->i_op->mkdir)
-		return -EPERM;
-
-	mode &= (S_IRWXUGO|S_ISVTX);
-	error = security_inode_mkdir(dir, dentry, mode);
-	if (error)
-		return error;
+		goto exit_lock;
 
 	DQUOT_INIT(dir);
+	mode &= (S_IRWXUGO|S_ISVTX);
+	lock_kernel();
 	error = dir->i_op->mkdir(dir, dentry, mode);
+	unlock_kernel();
+
+exit_lock:
+	up(&dir->i_zombie);
 	if (!error)
-		fsnotify_mkdir(dir, dentry);
+		inode_dir_notify(dir, DN_CREATE);
 	return error;
 }
 
-asmlinkage long sys_mkdirat(int dfd, const char __user *pathname, int mode)
+asmlinkage long sys_mkdir(const char * pathname, int mode)
 {
 	int error = 0;
 	char * tmp;
-	struct dentry *dentry;
-	struct nameidata nd;
 
 	tmp = getname(pathname);
 	error = PTR_ERR(tmp);
-	if (IS_ERR(tmp))
-		goto out_err;
+	if (!IS_ERR(tmp)) {
+		struct dentry *dentry;
+		struct nameidata nd;
 
-	error = do_path_lookup(dfd, tmp, LOOKUP_PARENT, &nd);
-	if (error)
-		goto out;
-	dentry = lookup_create(&nd, 1);
-	error = PTR_ERR(dentry);
-	if (IS_ERR(dentry))
-		goto out_unlock;
-
-	if (!gr_acl_handle_mkdir(dentry, nd.dentry, nd.mnt)) {
-		error = -EACCES;
-		goto out_unlock_dput;
+		if (path_init(tmp, LOOKUP_PARENT, &nd))
+			error = path_walk(tmp, &nd);
+		if (error)
+			goto out;
+		dentry = lookup_create(&nd, 1);
+		error = PTR_ERR(dentry);
+		if (!IS_ERR(dentry)) {
+			error = vfs_mkdir(nd.dentry->d_inode, dentry,
+					  mode & ~current->fs->umask);
+			dput(dentry);
+		}
+		up(&nd.dentry->d_inode->i_sem);
+		path_release(&nd);
+out:
+		putname(tmp);
 	}
 
-	if (!IS_POSIXACL(nd.dentry->d_inode))
-		mode &= ~current->fs->umask;
-	error = vfs_mkdir(nd.dentry->d_inode, dentry, mode);
-
-	if (!error)
-		gr_handle_create(dentry, nd.mnt);
-out_unlock_dput:
-	dput(dentry);
-out_unlock:
-	mutex_unlock(&nd.dentry->d_inode->i_mutex);
-	path_release(&nd);
-out:
-	putname(tmp);
-out_err:
 	return error;
-}
-
-asmlinkage long sys_mkdir(const char __user *pathname, int mode)
-{
-	return sys_mkdirat(AT_FDCWD, pathname, mode);
 }
 
 /*
@@ -2080,23 +1351,24 @@ asmlinkage long sys_mkdir(const char __user *pathname, int mode)
  * if it cannot handle the case of removing a directory
  * that is still in use by something else..
  */
-void dentry_unhash(struct dentry *dentry)
+static void d_unhash(struct dentry *dentry)
 {
 	dget(dentry);
-	if (atomic_read(&dentry->d_count))
+	switch (atomic_read(&dentry->d_count)) {
+	default:
 		shrink_dcache_parent(dentry);
-	spin_lock(&dcache_lock);
-	spin_lock(&dentry->d_lock);
-	if (atomic_read(&dentry->d_count) == 2)
-		__d_drop(dentry);
-	spin_unlock(&dentry->d_lock);
-	spin_unlock(&dcache_lock);
+		if (atomic_read(&dentry->d_count) != 2)
+			break;
+	case 2:
+		d_drop(dentry);
+	}
 }
 
 int vfs_rmdir(struct inode *dir, struct dentry *dentry)
 {
-	int error = may_delete(dir, dentry, 1);
+	int error;
 
+	error = may_delete(dir, dentry, 1);
 	if (error)
 		return error;
 
@@ -2105,20 +1377,22 @@ int vfs_rmdir(struct inode *dir, struct dentry *dentry)
 
 	DQUOT_INIT(dir);
 
-	mutex_lock(&dentry->d_inode->i_mutex);
-	dentry_unhash(dentry);
-	if (d_mountpoint(dentry))
+	double_down(&dir->i_zombie, &dentry->d_inode->i_zombie);
+	d_unhash(dentry);
+	if (IS_DEADDIR(dir))
+		error = -ENOENT;
+	else if (d_mountpoint(dentry))
 		error = -EBUSY;
 	else {
-		error = security_inode_rmdir(dir, dentry);
-		if (!error) {
-			error = dir->i_op->rmdir(dir, dentry);
-			if (!error)
-				dentry->d_inode->i_flags |= S_DEAD;
-		}
+		lock_kernel();
+		error = dir->i_op->rmdir(dir, dentry);
+		unlock_kernel();
+		if (!error)
+			dentry->d_inode->i_flags |= S_DEAD;
 	}
-	mutex_unlock(&dentry->d_inode->i_mutex);
+	double_up(&dir->i_zombie, &dentry->d_inode->i_zombie);
 	if (!error) {
+		inode_dir_notify(dir, DN_DELETE);
 		d_delete(dentry);
 	}
 	dput(dentry);
@@ -2126,20 +1400,19 @@ int vfs_rmdir(struct inode *dir, struct dentry *dentry)
 	return error;
 }
 
-static long do_rmdir(int dfd, const char __user *pathname)
+asmlinkage long sys_rmdir(const char * pathname)
 {
 	int error = 0;
 	char * name;
 	struct dentry *dentry;
 	struct nameidata nd;
-	ino_t saved_ino = 0;
-	dev_t saved_dev = 0;
 
 	name = getname(pathname);
 	if(IS_ERR(name))
 		return PTR_ERR(name);
 
-	error = do_path_lookup(dfd, name, LOOKUP_PARENT, &nd);
+	if (path_init(name, LOOKUP_PARENT, &nd))
+		error = path_walk(name, &nd);
 	if (error)
 		goto exit;
 
@@ -2154,30 +1427,14 @@ static long do_rmdir(int dfd, const char __user *pathname)
 			error = -EBUSY;
 			goto exit1;
 	}
-	mutex_lock_nested(&nd.dentry->d_inode->i_mutex, I_MUTEX_PARENT);
-	dentry = lookup_hash(&nd);
+	down(&nd.dentry->d_inode->i_sem);
+	dentry = lookup_hash(&nd.last, nd.dentry);
 	error = PTR_ERR(dentry);
-	if (IS_ERR(dentry))
-		goto exit2;
-
-	if (dentry->d_inode != NULL) {
-		if (dentry->d_inode->i_nlink <= 1) {
-			saved_ino = dentry->d_inode->i_ino;
-			saved_dev = dentry->d_inode->i_sb->s_dev;
-		}
-
-		if (!gr_acl_handle_rmdir(dentry, nd.mnt)) {
-			error = -EACCES;
-			goto dput_exit2;
-		}
+	if (!IS_ERR(dentry)) {
+		error = vfs_rmdir(nd.dentry->d_inode, dentry);
+		dput(dentry);
 	}
-	error = vfs_rmdir(nd.dentry->d_inode, dentry);
-	if (!error && (saved_dev || saved_ino))
-		gr_handle_delete(saved_ino, saved_dev);
-dput_exit2:
-	dput(dentry);
-exit2:
-	mutex_unlock(&nd.dentry->d_inode->i_mutex);
+	up(&nd.dentry->d_inode->i_sem);
 exit1:
 	path_release(&nd);
 exit:
@@ -2185,101 +1442,68 @@ exit:
 	return error;
 }
 
-asmlinkage long sys_rmdir(const char __user *pathname)
-{
-	return do_rmdir(AT_FDCWD, pathname);
-}
-
 int vfs_unlink(struct inode *dir, struct dentry *dentry)
 {
-	int error = may_delete(dir, dentry, 0);
+	int error;
 
-	if (error)
-		return error;
-
-	if (!dir->i_op || !dir->i_op->unlink)
-		return -EPERM;
-
-	DQUOT_INIT(dir);
-
-	mutex_lock(&dentry->d_inode->i_mutex);
-	if (d_mountpoint(dentry))
-		error = -EBUSY;
-	else {
-		error = security_inode_unlink(dir, dentry);
-		if (!error)
-			error = dir->i_op->unlink(dir, dentry);
+	down(&dir->i_zombie);
+	error = may_delete(dir, dentry, 0);
+	if (!error) {
+		error = -EPERM;
+		if (dir->i_op && dir->i_op->unlink) {
+			DQUOT_INIT(dir);
+			if (d_mountpoint(dentry))
+				error = -EBUSY;
+			else {
+				lock_kernel();
+				error = dir->i_op->unlink(dir, dentry);
+				unlock_kernel();
+				if (!error)
+					d_delete(dentry);
+			}
+		}
 	}
-	mutex_unlock(&dentry->d_inode->i_mutex);
-
-	/* We don't d_delete() NFS sillyrenamed files--they still exist. */
-	if (!error && !(dentry->d_flags & DCACHE_NFSFS_RENAMED)) {
-		d_delete(dentry);
-	}
-
+	up(&dir->i_zombie);
+	if (!error)
+		inode_dir_notify(dir, DN_DELETE);
 	return error;
 }
 
-/*
- * Make sure that the actual truncation of the file will occur outside its
- * directory's i_mutex.  Truncate can take a long time if there is a lot of
- * writeout happening, and we don't want to prevent access to the directory
- * while waiting on the I/O.
- */
-static long do_unlinkat(int dfd, const char __user *pathname)
+asmlinkage long sys_unlink(const char * pathname)
 {
 	int error = 0;
 	char * name;
 	struct dentry *dentry;
 	struct nameidata nd;
-	struct inode *inode = NULL;
-	ino_t saved_ino = 0;
-	dev_t saved_dev = 0;
 
 	name = getname(pathname);
 	if(IS_ERR(name))
 		return PTR_ERR(name);
 
-	error = do_path_lookup(dfd, name, LOOKUP_PARENT, &nd);
+	if (path_init(name, LOOKUP_PARENT, &nd))
+		error = path_walk(name, &nd);
 	if (error)
 		goto exit;
 	error = -EISDIR;
 	if (nd.last_type != LAST_NORM)
 		goto exit1;
-	mutex_lock_nested(&nd.dentry->d_inode->i_mutex, I_MUTEX_PARENT);
-	dentry = lookup_hash(&nd);
+	down(&nd.dentry->d_inode->i_sem);
+	dentry = lookup_hash(&nd.last, nd.dentry);
 	error = PTR_ERR(dentry);
 	if (!IS_ERR(dentry)) {
-		error = 0;
 		/* Why not before? Because we want correct error value */
 		if (nd.last.name[nd.last.len])
 			goto slashes;
-		inode = dentry->d_inode;
-		if (inode) {
-			if (inode->i_nlink <= 1) {
-				saved_ino = inode->i_ino;
-				saved_dev = inode->i_sb->s_dev;
-			}
-
-			if (!gr_acl_handle_unlink(dentry, nd.mnt))
-				error = -EACCES;
-
-			atomic_inc(&inode->i_count);
-		}
-		if (!error)
-			error = vfs_unlink(nd.dentry->d_inode, dentry);
-		if (!error && (saved_ino || saved_dev))
-			gr_handle_delete(saved_ino, saved_dev);
+		error = vfs_unlink(nd.dentry->d_inode, dentry);
 	exit2:
 		dput(dentry);
 	}
-	mutex_unlock(&nd.dentry->d_inode->i_mutex);
-	if (inode)
-		iput(inode);	/* truncate the inode here */
+	up(&nd.dentry->d_inode->i_sem);
 exit1:
 	path_release(&nd);
 exit:
 	putname(name);
+
 	return error;
 
 slashes:
@@ -2288,129 +1512,102 @@ slashes:
 	goto exit2;
 }
 
-asmlinkage long sys_unlinkat(int dfd, const char __user *pathname, int flag)
+int vfs_symlink(struct inode *dir, struct dentry *dentry, const char *oldname)
 {
-	if ((flag & ~AT_REMOVEDIR) != 0)
-		return -EINVAL;
+	int error;
 
-	if (flag & AT_REMOVEDIR)
-		return do_rmdir(dfd, pathname);
-
-	return do_unlinkat(dfd, pathname);
-}
-
-asmlinkage long sys_unlink(const char __user *pathname)
-{
-	return do_unlinkat(AT_FDCWD, pathname);
-}
-
-int vfs_symlink(struct inode *dir, struct dentry *dentry, const char *oldname, int mode)
-{
-	int error = may_create(dir, dentry, NULL);
-
+	down(&dir->i_zombie);
+	error = may_create(dir, dentry);
 	if (error)
-		return error;
+		goto exit_lock;
 
+	error = -EPERM;
 	if (!dir->i_op || !dir->i_op->symlink)
-		return -EPERM;
-
-	error = security_inode_symlink(dir, dentry, oldname);
-	if (error)
-		return error;
+		goto exit_lock;
 
 	DQUOT_INIT(dir);
+	lock_kernel();
 	error = dir->i_op->symlink(dir, dentry, oldname);
+	unlock_kernel();
+
+exit_lock:
+	up(&dir->i_zombie);
 	if (!error)
-		fsnotify_create(dir, dentry);
+		inode_dir_notify(dir, DN_CREATE);
 	return error;
 }
 
-asmlinkage long sys_symlinkat(const char __user *oldname,
-			      int newdfd, const char __user *newname)
+asmlinkage long sys_symlink(const char * oldname, const char * newname)
 {
 	int error = 0;
 	char * from;
 	char * to;
-	struct dentry *dentry;
-	struct nameidata nd;
 
 	from = getname(oldname);
 	if(IS_ERR(from))
 		return PTR_ERR(from);
 	to = getname(newname);
 	error = PTR_ERR(to);
-	if (IS_ERR(to))
-		goto out_putname;
+	if (!IS_ERR(to)) {
+		struct dentry *dentry;
+		struct nameidata nd;
 
-	error = do_path_lookup(newdfd, to, LOOKUP_PARENT, &nd);
-	if (error)
-		goto out;
-	dentry = lookup_create(&nd, 0);
-	error = PTR_ERR(dentry);
-	if (IS_ERR(dentry))
-		goto out_unlock;
-
-	if (!gr_acl_handle_symlink(dentry, nd.dentry, nd.mnt, from)) {
-		error = -EACCES;
-		goto out_dput_unlock;
-	}
-
-	error = vfs_symlink(nd.dentry->d_inode, dentry, from, S_IALLUGO);
-
-	if (!error)
-		gr_handle_create(dentry, nd.mnt);
-out_dput_unlock:
-	dput(dentry);
-out_unlock:
-	mutex_unlock(&nd.dentry->d_inode->i_mutex);
-	path_release(&nd);
+		if (path_init(to, LOOKUP_PARENT, &nd))
+			error = path_walk(to, &nd);
+		if (error)
+			goto out;
+		dentry = lookup_create(&nd, 0);
+		error = PTR_ERR(dentry);
+		if (!IS_ERR(dentry)) {
+			error = vfs_symlink(nd.dentry->d_inode, dentry, from);
+			dput(dentry);
+		}
+		up(&nd.dentry->d_inode->i_sem);
+		path_release(&nd);
 out:
-	putname(to);
-out_putname:
+		putname(to);
+	}
 	putname(from);
 	return error;
 }
 
-asmlinkage long sys_symlink(const char __user *oldname, const char __user *newname)
-{
-	return sys_symlinkat(oldname, AT_FDCWD, newname);
-}
-
 int vfs_link(struct dentry *old_dentry, struct inode *dir, struct dentry *new_dentry)
 {
-	struct inode *inode = old_dentry->d_inode;
+	struct inode *inode;
 	int error;
 
+	down(&dir->i_zombie);
+	error = -ENOENT;
+	inode = old_dentry->d_inode;
 	if (!inode)
-		return -ENOENT;
+		goto exit_lock;
 
-	error = may_create(dir, new_dentry, NULL);
+	error = may_create(dir, new_dentry);
 	if (error)
-		return error;
+		goto exit_lock;
 
-	if (dir->i_sb != inode->i_sb)
-		return -EXDEV;
+	error = -EXDEV;
+	if (dir->i_dev != inode->i_dev)
+		goto exit_lock;
 
 	/*
 	 * A link to an append-only or immutable file cannot be created.
 	 */
+	error = -EPERM;
 	if (IS_APPEND(inode) || IS_IMMUTABLE(inode))
-		return -EPERM;
+		goto exit_lock;
 	if (!dir->i_op || !dir->i_op->link)
-		return -EPERM;
-	if (S_ISDIR(old_dentry->d_inode->i_mode))
-		return -EPERM;
+		goto exit_lock;
 
-	error = security_inode_link(old_dentry, dir, new_dentry);
-	if (error)
-		return error;
-
-	mutex_lock(&old_dentry->d_inode->i_mutex);
 	DQUOT_INIT(dir);
+	lock_kernel();
 	error = dir->i_op->link(old_dentry, dir, new_dentry);
-	mutex_unlock(&old_dentry->d_inode->i_mutex);
+	unlock_kernel();
+
+exit_lock:
+	up(&dir->i_zombie);
 	if (!error)
-		fsnotify_create(dir, new_dentry);
+		inode_dir_notify(dir, DN_CREATE);
 	return error;
 }
 
@@ -2423,72 +1620,50 @@ int vfs_link(struct dentry *old_dentry, struct inode *dir, struct dentry *new_de
  * with linux 2.0, and to avoid hard-linking to directories
  * and other special files.  --ADM
  */
-asmlinkage long sys_linkat(int olddfd, const char __user *oldname,
-			   int newdfd, const char __user *newname,
-			   int flags)
+asmlinkage long sys_link(const char * oldname, const char * newname)
 {
-	struct dentry *new_dentry;
-	struct nameidata nd, old_nd;
 	int error;
+	char * from;
 	char * to;
 
-	if ((flags & ~AT_SYMLINK_FOLLOW) != 0)
-		return -EINVAL;
-
+	from = getname(oldname);
+	if(IS_ERR(from))
+		return PTR_ERR(from);
 	to = getname(newname);
-	if (IS_ERR(to))
-		return PTR_ERR(to);
+	error = PTR_ERR(to);
+	if (!IS_ERR(to)) {
+		struct dentry *new_dentry;
+		struct nameidata nd, old_nd;
 
-	error = __user_walk_fd(olddfd, oldname,
-			       flags & AT_SYMLINK_FOLLOW ? LOOKUP_FOLLOW : 0,
-			       &old_nd);
-	if (error)
-		goto exit;
-	error = do_path_lookup(newdfd, to, LOOKUP_PARENT, &nd);
-	if (error)
-		goto out;
-	error = -EXDEV;
-	if (old_nd.mnt != nd.mnt)
-		goto out_release;
-	new_dentry = lookup_create(&nd, 0);
-	error = PTR_ERR(new_dentry);
-	if (IS_ERR(new_dentry))
-		goto out_unlock;
-
-	if (gr_handle_hardlink(old_nd.dentry, old_nd.mnt,
-			       old_nd.dentry->d_inode,
-			       old_nd.dentry->d_inode->i_mode, to)) {
-		error = -EACCES;
-		goto out_unlock_dput;
-	}
-
-	if (!gr_acl_handle_link(new_dentry, nd.dentry, nd.mnt,
-				old_nd.dentry, old_nd.mnt, to)) {
-		error = -EACCES;
-		goto out_unlock_dput;
-	}
-
-	error = vfs_link(old_nd.dentry, nd.dentry->d_inode, new_dentry);
-
-	if (!error)
-		gr_handle_create(new_dentry, nd.mnt);
-out_unlock_dput:
-	dput(new_dentry);
-out_unlock:
-	mutex_unlock(&nd.dentry->d_inode->i_mutex);
+		error = 0;
+		if (path_init(from, LOOKUP_POSITIVE, &old_nd))
+			error = path_walk(from, &old_nd);
+		if (error)
+			goto exit;
+		if (path_init(to, LOOKUP_PARENT, &nd))
+			error = path_walk(to, &nd);
+		if (error)
+			goto out;
+		error = -EXDEV;
+		if (old_nd.mnt != nd.mnt)
+			goto out_release;
+		new_dentry = lookup_create(&nd, 0);
+		error = PTR_ERR(new_dentry);
+		if (!IS_ERR(new_dentry)) {
+			error = vfs_link(old_nd.dentry, nd.dentry->d_inode, new_dentry);
+			dput(new_dentry);
+		}
+		up(&nd.dentry->d_inode->i_sem);
 out_release:
-	path_release(&nd);
+		path_release(&nd);
 out:
-	path_release(&old_nd);
+		path_release(&old_nd);
 exit:
-	putname(to);
+		putname(to);
+	}
+	putname(from);
 
 	return error;
-}
-
-asmlinkage long sys_link(const char __user *oldname, const char __user *newname)
-{
-	return sys_linkat(AT_FDCWD, oldname, AT_FDCWD, newname, 0);
 }
 
 /*
@@ -2498,120 +1673,125 @@ asmlinkage long sys_link(const char __user *oldname, const char __user *newname)
  *	a) we can get into loop creation. Check is done in is_subdir().
  *	b) race potential - two innocent renames can create a loop together.
  *	   That's where 4.4 screws up. Current fix: serialization on
- *	   sb->s_vfs_rename_mutex. We might be more accurate, but that's another
+ *	   sb->s_vfs_rename_sem. We might be more accurate, but that's another
  *	   story.
  *	c) we have to lock _three_ objects - parents and victim (if it exists).
- *	   And that - after we got ->i_mutex on parents (until then we don't know
- *	   whether the target exists).  Solution: try to be smart with locking
- *	   order for inodes.  We rely on the fact that tree topology may change
- *	   only under ->s_vfs_rename_mutex _and_ that parent of the object we
- *	   move will be locked.  Thus we can rank directories by the tree
- *	   (ancestors first) and rank all non-directories after them.
- *	   That works since everybody except rename does "lock parent, lookup,
- *	   lock child" and rename is under ->s_vfs_rename_mutex.
- *	   HOWEVER, it relies on the assumption that any object with ->lookup()
- *	   has no more than 1 dentry.  If "hybrid" objects will ever appear,
- *	   we'd better make sure that there's no link(2) for them.
+ *	   And that - after we got ->i_sem on parents (until then we don't know
+ *	   whether the target exists at all, let alone whether it is a directory
+ *	   or not). Solution: ->i_zombie. Taken only after ->i_sem. Always taken
+ *	   on link creation/removal of any kind. And taken (without ->i_sem) on
+ *	   directory that will be removed (both in rmdir() and here).
  *	d) some filesystems don't support opened-but-unlinked directories,
  *	   either because of layout or because they are not ready to deal with
  *	   all cases correctly. The latter will be fixed (taking this sort of
  *	   stuff into VFS), but the former is not going away. Solution: the same
  *	   trick as in rmdir().
  *	e) conversion from fhandle to dentry may come in the wrong moment - when
- *	   we are removing the target. Solution: we will have to grab ->i_mutex
+ *	   we are removing the target. Solution: we will have to grab ->i_zombie
  *	   in the fhandle_to_dentry code. [FIXME - current nfsfh.c relies on
- *	   ->i_mutex on parents, which works but leads to some truely excessive
+ *	   ->i_sem on parents, which works but leads to some truely excessive
  *	   locking].
  */
-static int vfs_rename_dir(struct inode *old_dir, struct dentry *old_dentry,
-			  struct inode *new_dir, struct dentry *new_dentry)
+int vfs_rename_dir(struct inode *old_dir, struct dentry *old_dentry,
+	       struct inode *new_dir, struct dentry *new_dentry)
 {
-	int error = 0;
+	int error;
 	struct inode *target;
+
+	if (old_dentry->d_inode == new_dentry->d_inode)
+		return 0;
+
+	error = may_delete(old_dir, old_dentry, 1);
+	if (error)
+		return error;
+
+	if (new_dir->i_dev != old_dir->i_dev)
+		return -EXDEV;
+
+	if (!new_dentry->d_inode)
+		error = may_create(new_dir, new_dentry);
+	else
+		error = may_delete(new_dir, new_dentry, 1);
+	if (error)
+		return error;
+
+	if (!old_dir->i_op || !old_dir->i_op->rename)
+		return -EPERM;
 
 	/*
 	 * If we are going to change the parent - check write permissions,
 	 * we'll need to flip '..'.
 	 */
 	if (new_dir != old_dir) {
-		error = permission(old_dentry->d_inode, MAY_WRITE, NULL);
-		if (error)
-			return error;
+		error = permission(old_dentry->d_inode, MAY_WRITE);
 	}
-
-	error = security_inode_rename(old_dir, old_dentry, new_dir, new_dentry);
 	if (error)
 		return error;
 
+	DQUOT_INIT(old_dir);
+	DQUOT_INIT(new_dir);
+	down(&old_dir->i_sb->s_vfs_rename_sem);
+	error = -EINVAL;
+	if (is_subdir(new_dentry, old_dentry))
+		goto out_unlock;
+	/* Don't eat your daddy, dear... */
+	/* This also avoids locking issues */
+	if (old_dentry->d_parent == new_dentry)
+		goto out_unlock;
 	target = new_dentry->d_inode;
-	if (target) {
-		mutex_lock(&target->i_mutex);
-		dentry_unhash(new_dentry);
-	}
-	if (d_mountpoint(old_dentry)||d_mountpoint(new_dentry))
+	if (target) { /* Hastur! Hastur! Hastur! */
+		triple_down(&old_dir->i_zombie,
+			    &new_dir->i_zombie,
+			    &target->i_zombie);
+		d_unhash(new_dentry);
+	} else
+		double_down(&old_dir->i_zombie,
+			    &new_dir->i_zombie);
+	if (IS_DEADDIR(old_dir)||IS_DEADDIR(new_dir))
+		error = -ENOENT;
+	else if (d_mountpoint(old_dentry)||d_mountpoint(new_dentry))
 		error = -EBUSY;
 	else 
 		error = old_dir->i_op->rename(old_dir, old_dentry, new_dir, new_dentry);
 	if (target) {
 		if (!error)
 			target->i_flags |= S_DEAD;
-		mutex_unlock(&target->i_mutex);
+		triple_up(&old_dir->i_zombie,
+			  &new_dir->i_zombie,
+			  &target->i_zombie);
 		if (d_unhashed(new_dentry))
 			d_rehash(new_dentry);
 		dput(new_dentry);
-	}
+	} else
+		double_up(&old_dir->i_zombie,
+			  &new_dir->i_zombie);
+		
 	if (!error)
-		if (!(old_dir->i_sb->s_type->fs_flags & FS_RENAME_DOES_D_MOVE))
-			d_move(old_dentry,new_dentry);
+		d_move(old_dentry,new_dentry);
+out_unlock:
+	up(&old_dir->i_sb->s_vfs_rename_sem);
 	return error;
 }
 
-static int vfs_rename_other(struct inode *old_dir, struct dentry *old_dentry,
-			    struct inode *new_dir, struct dentry *new_dentry)
-{
-	struct inode *target;
-	int error;
-
-	error = security_inode_rename(old_dir, old_dentry, new_dir, new_dentry);
-	if (error)
-		return error;
-
-	dget(new_dentry);
-	target = new_dentry->d_inode;
-	if (target)
-		mutex_lock(&target->i_mutex);
-	if (d_mountpoint(old_dentry)||d_mountpoint(new_dentry))
-		error = -EBUSY;
-	else
-		error = old_dir->i_op->rename(old_dir, old_dentry, new_dir, new_dentry);
-	if (!error) {
-		if (!(old_dir->i_sb->s_type->fs_flags & FS_RENAME_DOES_D_MOVE))
-			d_move(old_dentry, new_dentry);
-	}
-	if (target)
-		mutex_unlock(&target->i_mutex);
-	dput(new_dentry);
-	return error;
-}
-
-int vfs_rename(struct inode *old_dir, struct dentry *old_dentry,
+int vfs_rename_other(struct inode *old_dir, struct dentry *old_dentry,
 	       struct inode *new_dir, struct dentry *new_dentry)
 {
 	int error;
-	int is_dir = S_ISDIR(old_dentry->d_inode->i_mode);
-	const char *old_name;
 
 	if (old_dentry->d_inode == new_dentry->d_inode)
- 		return 0;
- 
-	error = may_delete(old_dir, old_dentry, is_dir);
+		return 0;
+
+	error = may_delete(old_dir, old_dentry, 0);
 	if (error)
 		return error;
 
+	if (new_dir->i_dev != old_dir->i_dev)
+		return -EXDEV;
+
 	if (!new_dentry->d_inode)
-		error = may_create(new_dir, new_dentry, NULL);
+		error = may_create(new_dir, new_dentry);
 	else
-		error = may_delete(new_dir, new_dentry, is_dir);
+		error = may_delete(new_dir, new_dentry, 0);
 	if (error)
 		return error;
 
@@ -2620,37 +1800,55 @@ int vfs_rename(struct inode *old_dir, struct dentry *old_dentry,
 
 	DQUOT_INIT(old_dir);
 	DQUOT_INIT(new_dir);
+	double_down(&old_dir->i_zombie, &new_dir->i_zombie);
+	if (d_mountpoint(old_dentry)||d_mountpoint(new_dentry))
+		error = -EBUSY;
+	else
+		error = old_dir->i_op->rename(old_dir, old_dentry, new_dir, new_dentry);
+	double_up(&old_dir->i_zombie, &new_dir->i_zombie);
+	if (error)
+		return error;
+	/* The following d_move() should become unconditional */
+	if (!(old_dir->i_sb->s_type->fs_flags & FS_ODD_RENAME)) {
+		d_move(old_dentry, new_dentry);
+	}
+	return 0;
+}
 
-	old_name = fsnotify_oldname_init(old_dentry->d_name.name);
-
-	if (is_dir)
+int vfs_rename(struct inode *old_dir, struct dentry *old_dentry,
+	       struct inode *new_dir, struct dentry *new_dentry)
+{
+	int error;
+	if (S_ISDIR(old_dentry->d_inode->i_mode))
 		error = vfs_rename_dir(old_dir,old_dentry,new_dir,new_dentry);
 	else
 		error = vfs_rename_other(old_dir,old_dentry,new_dir,new_dentry);
 	if (!error) {
-		const char *new_name = old_dentry->d_name.name;
-		fsnotify_move(old_dir, new_dir, old_name, new_name, is_dir,
-			      new_dentry->d_inode, old_dentry->d_inode);
+		if (old_dir == new_dir)
+			inode_dir_notify(old_dir, DN_RENAME);
+		else {
+			inode_dir_notify(old_dir, DN_DELETE);
+			inode_dir_notify(new_dir, DN_CREATE);
+		}
 	}
-	fsnotify_oldname_free(old_name);
-
 	return error;
 }
 
-static int do_rename(int olddfd, const char *oldname,
-			int newdfd, const char *newname)
+static inline int do_rename(const char * oldname, const char * newname)
 {
 	int error = 0;
 	struct dentry * old_dir, * new_dir;
 	struct dentry * old_dentry, *new_dentry;
-	struct dentry * trap;
 	struct nameidata oldnd, newnd;
 
-	error = do_path_lookup(olddfd, oldname, LOOKUP_PARENT, &oldnd);
+	if (path_init(oldname, LOOKUP_PARENT, &oldnd))
+		error = path_walk(oldname, &oldnd);
+
 	if (error)
 		goto exit;
 
-	error = do_path_lookup(newdfd, newname, LOOKUP_PARENT, &newnd);
+	if (path_init(newname, LOOKUP_PARENT, &newnd))
+		error = path_walk(newname, &newnd);
 	if (error)
 		goto exit1;
 
@@ -2667,9 +1865,9 @@ static int do_rename(int olddfd, const char *oldname,
 	if (newnd.last_type != LAST_NORM)
 		goto exit2;
 
-	trap = lock_rename(new_dir, old_dir);
+	double_lock(new_dir, old_dir);
 
-	old_dentry = lookup_hash(&oldnd);
+	old_dentry = lookup_hash(&oldnd.last, old_dir);
 	error = PTR_ERR(old_dentry);
 	if (IS_ERR(old_dentry))
 		goto exit3;
@@ -2685,35 +1883,21 @@ static int do_rename(int olddfd, const char *oldname,
 		if (newnd.last.name[newnd.last.len])
 			goto exit4;
 	}
-	/* source should not be ancestor of target */
-	error = -EINVAL;
-	if (old_dentry == trap)
-		goto exit4;
-	new_dentry = lookup_hash(&newnd);
+	new_dentry = lookup_hash(&newnd.last, new_dir);
 	error = PTR_ERR(new_dentry);
 	if (IS_ERR(new_dentry))
 		goto exit4;
-	/* target should not be an ancestor of source */
-	error = -ENOTEMPTY;
-	if (new_dentry == trap)
-		goto exit5;
 
-	error = gr_acl_handle_rename(new_dentry, newnd.dentry, newnd.mnt,
-				     old_dentry, old_dir->d_inode, oldnd.mnt,
-				     newname);
-
-	if (!error)
-		error = vfs_rename(old_dir->d_inode, old_dentry,
+	lock_kernel();
+	error = vfs_rename(old_dir->d_inode, old_dentry,
 				   new_dir->d_inode, new_dentry);
-	if (!error)
-		gr_handle_rename(old_dir->d_inode, newnd.dentry->d_inode, old_dentry, 
-				 new_dentry, oldnd.mnt, new_dentry->d_inode ? 1 : 0);
-exit5:
+	unlock_kernel();
+
 	dput(new_dentry);
 exit4:
 	dput(old_dentry);
 exit3:
-	unlock_rename(new_dir, old_dir);
+	double_up(&new_dir->d_inode->i_sem, &old_dir->d_inode->i_sem);
 exit2:
 	path_release(&newnd);
 exit1:
@@ -2722,8 +1906,7 @@ exit:
 	return error;
 }
 
-asmlinkage long sys_renameat(int olddfd, const char __user *oldname,
-			     int newdfd, const char __user *newname)
+asmlinkage long sys_rename(const char * oldname, const char * newname)
 {
 	int error;
 	char * from;
@@ -2735,19 +1918,14 @@ asmlinkage long sys_renameat(int olddfd, const char __user *oldname,
 	to = getname(newname);
 	error = PTR_ERR(to);
 	if (!IS_ERR(to)) {
-		error = do_rename(olddfd, from, newdfd, to);
+		error = do_rename(from,to);
 		putname(to);
 	}
 	putname(from);
 	return error;
 }
 
-asmlinkage long sys_rename(const char __user *oldname, const char __user *newname)
-{
-	return sys_renameat(AT_FDCWD, oldname, AT_FDCWD, newname);
-}
-
-int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen, const char *link)
+int vfs_readlink(struct dentry *dentry, char *buffer, int buflen, const char *link)
 {
 	int len;
 
@@ -2764,25 +1942,38 @@ out:
 	return len;
 }
 
-/*
- * A helper for ->readlink().  This should be used *ONLY* for symlinks that
- * have ->follow_link() touching nd only in nd_set_link().  Using (or not
- * using) it for any given inode is up to filesystem.
- */
-int generic_readlink(struct dentry *dentry, char __user *buffer, int buflen)
+static inline int
+__vfs_follow_link(struct nameidata *nd, const char *link)
 {
-	struct nameidata nd;
-	void *cookie;
+	int res = 0;
+	char *name;
+	if (IS_ERR(link))
+		goto fail;
 
-	nd.depth = 0;
-	cookie = dentry->d_inode->i_op->follow_link(dentry, &nd);
-	if (!IS_ERR(cookie)) {
-		int res = vfs_readlink(dentry, buffer, buflen, nd_get_link(&nd));
-		if (dentry->d_inode->i_op->put_link)
-			dentry->d_inode->i_op->put_link(dentry, &nd, cookie);
-		cookie = ERR_PTR(res);
+	if (*link == '/') {
+		path_release(nd);
+		if (!walk_init_root(link, nd))
+			/* weird __emul_prefix() stuff did it */
+			goto out;
 	}
-	return PTR_ERR(cookie);
+	res = link_path_walk(link, nd);
+out:
+	if (current->link_count || res || nd->last_type!=LAST_NORM)
+		return res;
+	/*
+	 * If it is an iterative symlinks resolution in open_namei() we
+	 * have to copy the last component. And all that crap because of
+	 * bloody create() on broken symlinks. Furrfu...
+	 */
+	name = __getname();
+	if (!name)
+		return -ENOMEM;
+	strcpy(name, nd->last.name);
+	nd->last.name = name;
+	return 0;
+fail:
+	path_release(nd);
+	return PTR_ERR(link);
 }
 
 int vfs_follow_link(struct nameidata *nd, const char *link)
@@ -2795,11 +1986,12 @@ static char *page_getlink(struct dentry * dentry, struct page **ppage)
 {
 	struct page * page;
 	struct address_space *mapping = dentry->d_inode->i_mapping;
-	page = read_mapping_page(mapping, 0, NULL);
+	page = read_cache_page(mapping, 0, (filler_t *)mapping->a_ops->readpage,
+				NULL);
 	if (IS_ERR(page))
 		goto sync_fail;
-	wait_on_page_locked(page);
-	if (!PageUptodate(page))
+	wait_on_page(page);
+	if (!Page_Uptodate(page))
 		goto async_fail;
 	*ppage = page;
 	return kmap(page);
@@ -2812,7 +2004,7 @@ sync_fail:
 	return (char*)page;
 }
 
-int page_readlink(struct dentry *dentry, char __user *buffer, int buflen)
+int page_readlink(struct dentry *dentry, char *buffer, int buflen)
 {
 	struct page *page = NULL;
 	char *s = page_getlink(dentry, &page);
@@ -2824,121 +2016,19 @@ int page_readlink(struct dentry *dentry, char __user *buffer, int buflen)
 	return res;
 }
 
-void *page_follow_link_light(struct dentry *dentry, struct nameidata *nd)
+int page_follow_link(struct dentry *dentry, struct nameidata *nd)
 {
 	struct page *page = NULL;
-	nd_set_link(nd, page_getlink(dentry, &page));
-	return page;
-}
-
-void page_put_link(struct dentry *dentry, struct nameidata *nd, void *cookie)
-{
-	struct page *page = cookie;
-
+	char *s = page_getlink(dentry, &page);
+	int res = __vfs_follow_link(nd, s);
 	if (page) {
 		kunmap(page);
 		page_cache_release(page);
 	}
-}
-
-int __page_symlink(struct inode *inode, const char *symname, int len,
-		gfp_t gfp_mask)
-{
-	struct address_space *mapping = inode->i_mapping;
-	struct page *page;
-	int err = -ENOMEM;
-	char *kaddr;
-
-retry:
-	page = find_or_create_page(mapping, 0, gfp_mask);
-	if (!page)
-		goto fail;
-	err = mapping->a_ops->prepare_write(NULL, page, 0, len-1);
-	if (err == AOP_TRUNCATED_PAGE) {
-		page_cache_release(page);
-		goto retry;
-	}
-	if (err)
-		goto fail_map;
-	kaddr = kmap_atomic(page, KM_USER0);
-	memcpy(kaddr, symname, len-1);
-	kunmap_atomic(kaddr, KM_USER0);
-	err = mapping->a_ops->commit_write(NULL, page, 0, len-1);
-	if (err == AOP_TRUNCATED_PAGE) {
-		page_cache_release(page);
-		goto retry;
-	}
-	if (err)
-		goto fail_map;
-	/*
-	 * Notice that we are _not_ going to block here - end of page is
-	 * unmapped, so this will only try to map the rest of page, see
-	 * that it is unmapped (typically even will not look into inode -
-	 * ->i_size will be enough for everything) and zero it out.
-	 * OTOH it's obviously correct and should make the page up-to-date.
-	 */
-	if (!PageUptodate(page)) {
-		err = mapping->a_ops->readpage(NULL, page);
-		if (err != AOP_TRUNCATED_PAGE)
-			wait_on_page_locked(page);
-	} else {
-		unlock_page(page);
-	}
-	page_cache_release(page);
-	if (err < 0)
-		goto fail;
-	mark_inode_dirty(inode);
-	return 0;
-fail_map:
-	unlock_page(page);
-	page_cache_release(page);
-fail:
-	return err;
-}
-
-int page_symlink(struct inode *inode, const char *symname, int len)
-{
-	return __page_symlink(inode, symname, len,
-			mapping_gfp_mask(inode->i_mapping));
+	return res;
 }
 
 struct inode_operations page_symlink_inode_operations = {
-	.readlink	= generic_readlink,
-	.follow_link	= page_follow_link_light,
-	.put_link	= page_put_link,
+	readlink:	page_readlink,
+	follow_link:	page_follow_link,
 };
-
-EXPORT_SYMBOL(__user_walk);
-EXPORT_SYMBOL(__user_walk_fd);
-EXPORT_SYMBOL(follow_down);
-EXPORT_SYMBOL(follow_up);
-EXPORT_SYMBOL(get_write_access); /* binfmt_aout */
-EXPORT_SYMBOL(getname);
-EXPORT_SYMBOL(lock_rename);
-EXPORT_SYMBOL(lookup_one_len);
-EXPORT_SYMBOL(page_follow_link_light);
-EXPORT_SYMBOL(page_put_link);
-EXPORT_SYMBOL(page_readlink);
-EXPORT_SYMBOL(__page_symlink);
-EXPORT_SYMBOL(page_symlink);
-EXPORT_SYMBOL(page_symlink_inode_operations);
-EXPORT_SYMBOL(path_lookup);
-EXPORT_SYMBOL(path_release);
-EXPORT_SYMBOL(path_walk);
-EXPORT_SYMBOL(permission);
-EXPORT_SYMBOL(vfs_permission);
-EXPORT_SYMBOL(file_permission);
-EXPORT_SYMBOL(unlock_rename);
-EXPORT_SYMBOL(vfs_create);
-EXPORT_SYMBOL(vfs_follow_link);
-EXPORT_SYMBOL(vfs_link);
-EXPORT_SYMBOL(vfs_mkdir);
-EXPORT_SYMBOL(vfs_mknod);
-EXPORT_SYMBOL(generic_permission);
-EXPORT_SYMBOL(vfs_readlink);
-EXPORT_SYMBOL(vfs_rename);
-EXPORT_SYMBOL(vfs_rmdir);
-EXPORT_SYMBOL(vfs_symlink);
-EXPORT_SYMBOL(vfs_unlink);
-EXPORT_SYMBOL(dentry_unhash);
-EXPORT_SYMBOL(generic_readlink);

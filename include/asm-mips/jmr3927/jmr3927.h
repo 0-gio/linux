@@ -7,13 +7,13 @@
  *
  * Copyright (C) 2000-2001 Toshiba Corporation
  */
-#ifndef __ASM_TX3927_JMR3927_H
-#define __ASM_TX3927_JMR3927_H
+#ifndef __ASM_TX3927_JMR3927_H 
+#define __ASM_TX3927_JMR3927_H 
 
 #include <asm/jmr3927/tx3927.h>
 #include <asm/addrspace.h>
 #include <asm/jmr3927/irq.h>
-#ifndef __ASSEMBLY__
+#ifndef _LANGUAGE_ASSEMBLY
 #include <asm/system.h>
 #endif
 
@@ -32,18 +32,18 @@
 #define JMR3927_PCIIO	0x15000000
 #define JMR3927_PCIIO_SIZE	0x01000000	/* 16M */
 
-#define JMR3927_SDRAM_SIZE	0x02000000	/* 32M */
+#define JMR3927_SDRAM_SIZE	0x01e00000      /* 31M */  
 #define JMR3927_PORT_BASE	KSEG1
 
 /* select indirect initiator access per errata */
-#define JMR3927_INIT_INDIRECT_PCI
+#define JMR3927_INIT_INDIRECT_PCI 
 #define PCI_ISTAT_IDICC           0x1000
 #define PCI_IPCIBE_IBE_LONG       0
-#define PCI_IPCIBE_ICMD_IOREAD    2
+#define PCI_IPCIBE_ICMD_IOREAD    2 
 #define PCI_IPCIBE_ICMD_IOWRITE   3
-#define PCI_IPCIBE_ICMD_MEMREAD   6
+#define PCI_IPCIBE_ICMD_MEMREAD   6 
 #define PCI_IPCIBE_ICMD_MEMWRITE  7
-#define PCI_IPCIBE_ICMD_SHIFT     4
+#define PCI_IPCIBE_ICMD_SHIFT     4 
 
 /* Address map (virtual address) */
 #define JMR3927_ROM0_BASE	(KSEG1 + JMR3927_ROMCE0)
@@ -142,7 +142,7 @@
 #define JMR3927_ISAC_INTF_IRQ10	(1 << JMR3927_ISAC_INTB_IRQ10)
 #define JMR3927_ISAC_INTF_ISAER	(1 << JMR3927_ISAC_INTB_ISAER)
 
-#ifndef __ASSEMBLY__
+#ifndef _LANGUAGE_ASSEMBLY
 
 #if 0
 #define jmr3927_ioc_reg_out(d, a)	((*(volatile unsigned short *)(a)) = (d) << 8)
@@ -161,19 +161,17 @@
 #define jmr3927_isac_reg_out(d, a)	((*(volatile unsigned char *)(a)) = (d))
 #define jmr3927_isac_reg_in(a)		(*(volatile unsigned char *)(a))
 
-static inline int jmr3927_have_isac(void)
+extern inline int jmr3927_have_isac(void)
 {
 	unsigned char idt;
 	unsigned long flags;
 	unsigned long romcr3;
-
-	local_irq_save(flags);
+	save_and_cli(flags);
 	romcr3 = tx3927_romcptr->cr[3];
 	tx3927_romcptr->cr[3] &= 0xffffefff;	/* do not wait infinitely */
 	idt = jmr3927_isac_reg_in(JMR3927_ISAC_REV_ADDR) & JMR3927_IDT_MASK;
 	tx3927_romcptr->cr[3] = romcr3;
-	local_irq_restore(flags);
-
+	restore_flags(flags);
 	return idt == JMR3927_ISAC_IDT;
 }
 #define jmr3927_have_nvram() \
@@ -199,7 +197,21 @@ static inline int jmr3927_have_isac(void)
 #define jmr3927_io_dipsw()	(jmr3927_isac_reg_in(JMR3927_ISAC_LED_ADDR) >> 4)
 
 
-#endif /* !__ASSEMBLY__ */
+#endif /* _LANGUAGE_ASSEMBLY */
+
+/*
+ * UART defines for serial.h
+ */
+
+/* use Pre-scaler T0 (1/2) */
+#define JMR3927_BASE_BAUD (JMR3927_IMCLK / 2 / 16)
+
+#define UART0_ADDR   0xfffef300
+#define UART1_ADDR   0xfffef400
+#define UART0_INT    JMR3927_IRQ_IRC_SIO0
+#define UART1_INT    JMR3927_IRQ_IRC_SIO1
+#define UART0_FLAGS  ASYNC_BOOT_AUTOCONF
+#define UART1_FLAGS  0
 
 /*
  * IRQ mappings
@@ -284,6 +296,7 @@ static inline int jmr3927_have_isac(void)
 #define JMR3927_IMCLK	(JMR3927_CORECLK / 4)	/* 33.17MHz */
 
 #define jmr3927_tmrptr		tx3927_tmrptr(0)	/* TMR0 */
+#define jmr3927_tmrptr1		tx3927_tmrptr(1)	/* TMR1 */
 
 
 /*

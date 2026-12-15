@@ -11,14 +11,12 @@
 #include <linux/errno.h>
 #include <linux/pci.h>
 #include <linux/smp_lock.h>
-#include <linux/syscalls.h>
 #include <asm/uaccess.h>
-#include "pci.h"
+
 
 asmlinkage long
 sys_pciconfig_read(unsigned long bus, unsigned long dfn,
-		   unsigned long off, unsigned long len,
-		   void __user *buf)
+		   unsigned long off, unsigned long len, void *buf)
 {
 	struct pci_dev *dev;
 	u8 byte;
@@ -38,13 +36,13 @@ sys_pciconfig_read(unsigned long bus, unsigned long dfn,
 	lock_kernel();
 	switch (len) {
 	case 1:
-		cfg_ret = pci_user_read_config_byte(dev, off, &byte);
+		cfg_ret = pci_read_config_byte(dev, off, &byte);
 		break;
 	case 2:
-		cfg_ret = pci_user_read_config_word(dev, off, &word);
+		cfg_ret = pci_read_config_word(dev, off, &word);
 		break;
 	case 4:
-		cfg_ret = pci_user_read_config_dword(dev, off, &dword);
+		cfg_ret = pci_read_config_dword(dev, off, &dword);
 		break;
 	default:
 		err = -EINVAL;
@@ -59,13 +57,13 @@ sys_pciconfig_read(unsigned long bus, unsigned long dfn,
 
 	switch (len) {
 	case 1:
-		err = put_user(byte, (unsigned char __user *)buf);
+		err = put_user(byte, (unsigned char *)buf);
 		break;
 	case 2:
-		err = put_user(word, (unsigned short __user *)buf);
+		err = put_user(word, (unsigned short *)buf);
 		break;
 	case 4:
-		err = put_user(dword, (unsigned int __user *)buf);
+		err = put_user(dword, (unsigned int *)buf);
 		break;
 	};
 	return err;
@@ -76,13 +74,13 @@ error:
 	   they get instead of a machine check on x86.  */
 	switch (len) {
 	case 1:
-		put_user(-1, (unsigned char __user *)buf);
+		put_user(-1, (unsigned char *)buf);
 		break;
 	case 2:
-		put_user(-1, (unsigned short __user *)buf);
+		put_user(-1, (unsigned short *)buf);
 		break;
 	case 4:
-		put_user(-1, (unsigned int __user *)buf);
+		put_user(-1, (unsigned int *)buf);
 		break;
 	};
 	return err;
@@ -90,8 +88,7 @@ error:
 
 asmlinkage long
 sys_pciconfig_write(unsigned long bus, unsigned long dfn,
-		    unsigned long off, unsigned long len,
-		    void __user *buf)
+		    unsigned long off, unsigned long len, void *buf)
 {
 	struct pci_dev *dev;
 	u8 byte;
@@ -101,6 +98,8 @@ sys_pciconfig_write(unsigned long bus, unsigned long dfn,
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
+	if (!pcibios_present())
+		return -ENOSYS;
 
 	dev = pci_find_slot(bus, dfn);
 	if (!dev)
@@ -109,28 +108,28 @@ sys_pciconfig_write(unsigned long bus, unsigned long dfn,
 	lock_kernel();
 	switch(len) {
 	case 1:
-		err = get_user(byte, (u8 __user *)buf);
+		err = get_user(byte, (u8 *)buf);
 		if (err)
 			break;
-		err = pci_user_write_config_byte(dev, off, byte);
+		err = pci_write_config_byte(dev, off, byte);
 		if (err != PCIBIOS_SUCCESSFUL)
 			err = -EIO;
 		break;
 
 	case 2:
-		err = get_user(word, (u16 __user *)buf);
+		err = get_user(word, (u16 *)buf);
 		if (err)
 			break;
-		err = pci_user_write_config_word(dev, off, word);
+		err = pci_write_config_word(dev, off, word);
 		if (err != PCIBIOS_SUCCESSFUL)
 			err = -EIO;
 		break;
 
 	case 4:
-		err = get_user(dword, (u32 __user *)buf);
+		err = get_user(dword, (u32 *)buf);
 		if (err)
 			break;
-		err = pci_user_write_config_dword(dev, off, dword);
+		err = pci_write_config_dword(dev, off, dword);
 		if (err != PCIBIOS_SUCCESSFUL)
 			err = -EIO;
 		break;

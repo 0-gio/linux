@@ -2,13 +2,13 @@
  *
  * Copyright 2001 MontaVista Software Inc.
  * Author: MontaVista Software, Inc.
- *              ahennessy@mvista.com
+ *              ahennessy@mvista.com       
  *
  * Based on arch/mips/ddb5xxx/ddb5477/setup.c
  *
  *     Setup file for JMR3927.
  *
- * Copyright (C) 2000-2001 Toshiba Corporation
+ * Copyright (C) 2000-2001 Toshiba Corporation 
  *
  *  This program is free software; you can redistribute  it and/or modify it
  *  under  the terms of  the GNU General  Public License as published by the
@@ -33,23 +33,18 @@
  ***********************************************************************
  */
 
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/kdev_t.h>
 #include <linux/types.h>
+#include <linux/console.h>
 #include <linux/sched.h>
-#include <linux/pci.h>
 #include <linux/ide.h>
-#include <linux/irq.h>
+#include <linux/fs.h>		/* for ROOT_DEV */
 #include <linux/ioport.h>
 #include <linux/param.h>	/* for HZ */
 #include <linux/delay.h>
-#include <linux/pm.h>
-#ifdef CONFIG_SERIAL_TXX9
-#include <linux/tty.h>
-#include <linux/serial.h>
-#include <linux/serial_core.h>
-#endif
 
 #include <asm/addrspace.h>
 #include <asm/time.h>
@@ -59,13 +54,15 @@
 #include <asm/gdb-stub.h>
 #include <asm/jmr3927/jmr3927.h>
 #include <asm/mipsregs.h>
-#include <asm/traps.h>
-
-extern void puts(unsigned char *cp);
+#include <asm/cpu.h>
+#include <asm/pci_channel.h>
+#include <asm/debug.h>
 
 /* Tick Timer divider */
 #define JMR3927_TIMER_CCD	0	/* 1/2 */
 #define JMR3927_TIMER_CLK	(JMR3927_IMCLK / (2 << JMR3927_TIMER_CCD))
+
+extern struct ide_ops std_ide_ops; 
 
 unsigned char led_state = 0xf;
 
@@ -82,54 +79,17 @@ struct {
     struct resource sio0;
     struct resource sio1;
 } jmr3927_resources = {
-	{
-		.start	= 0,
-		.end	= 0x01FFFFFF,
-		.name	= "RAM0",
-		.flags = IORESOURCE_MEM
-	}, {
-		.start	= 0x02000000,
-		.end	= 0x03FFFFFF,
-		.name	= "RAM1",
-		.flags = IORESOURCE_MEM
-	}, {
-		.start	= 0x08000000,
-		.end	= 0x07FFFFFF,
-		.name	= "PCIMEM",
-		.flags = IORESOURCE_MEM
-	}, {
-		.start	= 0x10000000,
-		.end	= 0x13FFFFFF,
-		.name	= "IOB"
-	}, {
-		.start	= 0x14000000,
-		.end	= 0x14FFFFFF,
-		.name	= "IOC"
-	}, {
-		.start	= 0x15000000,
-		.end	= 0x15FFFFFF,
-		.name	= "PCIIO"
-	}, {
-		.start	= 0x1D000000,
-		.end	= 0x1D3FFFFF,
-		.name	= "JMY1394"
-	}, {
-		.start	= 0x1E000000,
-		.end	= 0x1E3FFFFF,
-		.name	= "ROM1"
-	}, {
-		.start	= 0x1FC00000,
-		.end	= 0x1FFFFFFF,
-		.name	= "ROM0"
-	}, {
-		.start	= 0xFFFEF300,
-		.end	= 0xFFFEF3FF,
-		.name	= "SIO0"
-	}, {
-		.start	= 0xFFFEF400,
-		.end	= 0xFFFEF4FF,
-		.name	= "SIO1"
-	},
+    { "RAM0",           0,         0x01FFFFFF,  IORESOURCE_MEM },
+    { "RAM1",          0x02000000, 0x03FFFFFF,  IORESOURCE_MEM },
+    { "PCIMEM",        0x08000000, 0x07FFFFFF,  IORESOURCE_MEM },
+    { "IOB",           0x10000000, 0x13FFFFFF                  },
+    { "IOC",           0x14000000, 0x14FFFFFF                  },
+    { "PCIIO",         0x15000000, 0x15FFFFFF                  },
+    { "JMY1394",       0x1D000000, 0x1D3FFFFF                  },
+    { "ROM1",          0x1E000000, 0x1E3FFFFF                  },
+    { "ROM0",          0x1FC00000, 0x1FFFFFFF                  },
+    { "SIO0",          0xFFFEF300, 0xFFFEF3FF                  },
+    { "SIO1",          0xFFFEF400, 0xFFFEF4FF                  },
 };
 
 /* don't enable - see errata */
@@ -153,7 +113,7 @@ static inline void do_reset(void)
 
 static void jmr3927_machine_restart(char *command)
 {
-	local_irq_disable();
+	cli();
 	puts("Rebooting...");
 	do_reset();
 }
@@ -170,6 +130,54 @@ static void jmr3927_machine_power_off(void)
 	while (1);
 }
 
+extern unsigned int mips_counter_frequency;
+#define		CALIBRATION_CYCLES		20
+void jmr3927_calibrate_mips_counter(void)
+{
+	volatile unsigned long ticks;
+	volatile unsigned long countStart, countEnd;
+
+	printk("jmr3927_calibrating MIPS CPU counter frequency ...");
+
+	/* wait for the change of jiffies */
+	ticks = jiffies;
+	while (ticks == jiffies);
+
+	/* read cpu counter */
+	countStart = jmr3927_readtimer();
+
+	/* loop for another n jiffies */
+	ticks += CALIBRATION_CYCLES + 1;
+	while (ticks != jiffies);
+
+	/* read counter again */
+        countEnd = jmr3927_readtimer();
+
+	/* assuming HZ is 10's multiple */
+	db_assert((HZ % CALIBRATION_CYCLES) == 0);
+
+	mips_counter_frequency = 
+		abs(countEnd - countStart) * (HZ / CALIBRATION_CYCLES);
+	printk(" %d Hz (%d MHz)\n", mips_counter_frequency,mips_counter_frequency/1000/1000);
+}
+
+void jmr3927_readclock_init()
+{
+	/* set up read timer as just count-up, no interrupt */
+
+	jmr3927_tmrptr1->itmr = TXx927_TMTITMR_TZCE;
+	jmr3927_tmrptr1->ccdr = JMR3927_TIMER_CCD;
+	jmr3927_tmrptr1->tcr =
+		TXx927_TMTCR_TCE | TXx927_TMTCR_CCDE | TXx927_TMTCR_TMODE_ITVL;
+
+        jmr3927_calibrate_mips_counter();
+}
+
+unsigned long jmr3927_readtimer()
+{
+	return (jmr3927_tmrptr1->trr);
+}
+
 #define USE_RTC_DS1742
 #ifdef USE_RTC_DS1742
 extern void rtc_ds1742_init(unsigned long base);
@@ -184,8 +192,8 @@ static void __init jmr3927_time_init(void)
 }
 
 unsigned long jmr3927_do_gettimeoffset(void);
-
-void __init plat_timer_setup(struct irqaction *irq)
+extern int setup_irq(unsigned int irq, struct irqaction *irqaction);
+static void __init jmr3927_timer_setup(struct irqaction *irq)
 {
 	do_gettimeoffset = jmr3927_do_gettimeoffset;
 
@@ -199,7 +207,6 @@ void __init plat_timer_setup(struct irqaction *irq)
 }
 
 #define USECS_PER_JIFFY (1000000/HZ)
-
 unsigned long jmr3927_do_gettimeoffset(void)
 {
        unsigned long count;
@@ -225,72 +232,88 @@ unsigned long jmr3927_do_gettimeoffset(void)
        }
 
        return res;
-}
+}                                         
 
+#if defined(CONFIG_BLK_DEV_INITRD)
+extern unsigned long __rd_start, __rd_end, initrd_start, initrd_end;
+#endif 
 
-//#undef DO_WRITE_THROUGH
-#define DO_WRITE_THROUGH
 #define DO_ENABLE_CACHE
+int mips_config_cwfon;
+int mips_config_wbon;
 
 extern char * __init prom_getcmdline(void);
 static void jmr3927_board_init(void);
+extern void jmr3927_irq_setup(void);
 extern struct resource pci_io_resource;
 extern struct resource pci_mem_resource;
-
-void __init plat_mem_setup(void)
+void __init jmr3927_setup(void)
 {
+	extern int panic_timeout;
 	char *argptr;
 
-	set_io_port_base(JMR3927_PORT_BASE + JMR3927_PCIIO);
+	irq_setup = jmr3927_irq_setup;
+#ifndef JMR3927_INIT_INDIRECT_PCI
+	set_io_port_base(JMR3927_PORT_BASE + JMR3927_PCIIO);  
+#else
+	set_io_port_base(JMR3927_PORT_BASE);
+#endif
 
 	board_time_init = jmr3927_time_init;
+	board_timer_setup = jmr3927_timer_setup;
 
 	_machine_restart = jmr3927_machine_restart;
 	_machine_halt = jmr3927_machine_halt;
-	pm_power_off = jmr3927_machine_power_off;
+	_machine_power_off = jmr3927_machine_power_off;
 
 	/*
-	 * IO/MEM resources.
+	 * IO/MEM resources. 
 	 */
 	ioport_resource.start = pci_io_resource.start;
 	ioport_resource.end = pci_io_resource.end;
-	iomem_resource.start = 0;
-	iomem_resource.end = 0xffffffff;
-
+	iomem_resource.start = pci_mem_resource.start;
+	iomem_resource.end = pci_mem_resource.end;
+	
 	/* Reboot on panic */
 	panic_timeout = 180;
 
 	{
 		unsigned int conf;
-		conf = read_c0_conf();
+		conf = read_32bit_cp0_register(CP0_CONF);
 	}
 
 #if 1
 	/* cache setup */
 	{
 		unsigned int conf;
+		unsigned int processor_id;
 #ifdef DO_ENABLE_CACHE
 		int mips_ic_disable = 0, mips_dc_disable = 0;
 #else
 		int mips_ic_disable = 1, mips_dc_disable = 1;
 #endif
-#ifdef DO_WRITE_THROUGH
-		int mips_config_cwfon = 0;
-		int mips_config_wbon = 0;
-#else
-		int mips_config_cwfon = 1;
-		int mips_config_wbon = 1;
-#endif
+		processor_id = read_32bit_cp0_register(CP0_PRID);
+		if ((processor_id & 0xff) <= PRID_REV_TX3927B) {
+			/* turn writeback off - see errata */
+			mips_config_cwfon = 0;
+			mips_config_wbon = 0;
+		}
+		else {
+			mips_config_cwfon = 1;
+			mips_config_wbon = 1;
+		}
 
-		conf = read_c0_conf();
+		clear_cp0_status(ST0_BEV);
+
+		conf = read_32bit_cp0_register(CP0_CONF);
 		conf &= ~(TX39_CONF_ICE | TX39_CONF_DCE | TX39_CONF_WBON | TX39_CONF_CWFON);
 		conf |= mips_ic_disable ? 0 : TX39_CONF_ICE;
 		conf |= mips_dc_disable ? 0 : TX39_CONF_DCE;
 		conf |= mips_config_wbon ? TX39_CONF_WBON : 0;
 		conf |= mips_config_cwfon ? TX39_CONF_CWFON : 0;
 
-		write_c0_conf(conf);
-		write_c0_cache(0);
+		write_32bit_cp0_register(CP0_CONF, conf);
+		write_32bit_cp0_register(CP0_TX39_CACHE, 0);
 	}
 #endif
 
@@ -308,34 +331,15 @@ void __init plat_mem_setup(void)
 		strcat(argptr, " ip=bootp");
 	}
 
-#ifdef CONFIG_SERIAL_TXX9
-	{
-		extern int early_serial_txx9_setup(struct uart_port *port);
-		int i;
-		struct uart_port req;
-		for(i = 0; i < 2; i++) {
-			memset(&req, 0, sizeof(req));
-			req.line = i;
-			req.iotype = UPIO_MEM;
-			req.membase = (char *)TX3927_SIO_REG(i);
-			req.mapbase = TX3927_SIO_REG(i);
-			req.irq = i == 0 ?
-				JMR3927_IRQ_IRC_SIO0 : JMR3927_IRQ_IRC_SIO1;
-			if (i == 0)
-				req.flags |= UPF_BUGGY_UART /*HAVE_CTS_LINE*/;
-			req.uartclk = JMR3927_IMCLK;
-			early_serial_txx9_setup(&req);
-		}
-	}
-#ifdef CONFIG_SERIAL_TXX9_CONSOLE
+#ifdef CONFIG_TXX927_SERIAL_CONSOLE
 	argptr = prom_getcmdline();
 	if ((argptr = strstr(argptr, "console=")) == NULL) {
 		argptr = prom_getcmdline();
 		strcat(argptr, " console=ttyS1,115200");
 	}
-#endif
-#endif
+#endif                                             
 }
+ 
 
 static void tx3927_setup(void);
 
@@ -347,8 +351,7 @@ unsigned long mips_pci_mem_size;
 /* for legacy I/O, PCI I/O PCI Bus address must be 0 */
 unsigned long mips_pci_io_pciaddr = 0;
 #endif
-
-static void __init jmr3927_board_init(void)
+static void jmr3927_board_init()
 {
 	char *argptr;
 
@@ -360,6 +363,10 @@ static void __init jmr3927_board_init(void)
 #endif
 
 	tx3927_setup();
+
+#ifdef CONFIG_VT
+	conswitchp = &dummy_con;
+#endif
 
 	if (jmr3927_have_isac()) {
 
@@ -374,6 +381,10 @@ static void __init jmr3927_board_init(void)
 #ifdef CONFIG_BLK_DEV_IDE
 		/* overrides PCI-IDE */
 #endif
+
+#ifdef CONFIG_PC_KEYB
+		//not yet kbd_ops = &jmr3927_kbd_ops;
+#endif
 	}
 
 	/* SIO0 DTR on */
@@ -381,8 +392,11 @@ static void __init jmr3927_board_init(void)
 
 	jmr3927_led_set(0);
 
+#ifdef CONFIG_BLK_DEV_IDE
+	ide_ops = &std_ide_ops;
+#endif
 
-	if (jmr3927_have_isac())
+	if (jmr3927_have_isac()) 
 		jmr3927_io_led_set(0);
 	printk("JMR-TX3927 (Rev %d) --- IOC(Rev %d) DIPSW:%d,%d,%d,%d\n",
 	       jmr3927_ioc_reg_in(JMR3927_IOC_BREV_ADDR) & JMR3927_REV_MASK,
@@ -394,15 +408,14 @@ static void __init jmr3927_board_init(void)
 		       jmr3927_isac_reg_in(JMR3927_ISAC_REV_ADDR) & JMR3927_REV_MASK,
 		       jmr3927_io_dipsw());
 }
-
-void __init tx3927_setup(void)
+static void tx3927_setup(void)
 {
 	int i;
 
 	/* SDRAMC are configured by PROM */
 
 	/* ROMC */
-	tx3927_romcptr->cr[1] = JMR3927_ROMCE1 | 0x00030048;
+	tx3927_romcptr->cr[1] = JMR3927_ROMCE1 | 0x00030248;
 	tx3927_romcptr->cr[2] = JMR3927_ROMCE2 | 0x000064c8;
 	tx3927_romcptr->cr[3] = JMR3927_ROMCE3 | 0x0003f698;
 	tx3927_romcptr->cr[5] = JMR3927_ROMCE5 | 0x0000f218;
@@ -417,10 +430,10 @@ void __init tx3927_setup(void)
 	/* Disable PCI snoop */
 	tx3927_ccfgptr->ccfg &= ~TX3927_CCFG_PSNP;
 
-#ifdef DO_WRITE_THROUGH
-	/* Enable PCI SNOOP - with write through only */
-	tx3927_ccfgptr->ccfg |= TX3927_CCFG_PSNP;
-#endif
+	if (!mips_config_wbon) { 
+		/* Enable PCI SNOOP - with write through only */
+		tx3927_ccfgptr->ccfg |= TX3927_CCFG_PSNP;
+	}
 
 	/* Pin selection */
 	tx3927_ccfgptr->pcfg &= ~TX3927_PCFG_SELALL;
@@ -475,6 +488,7 @@ void __init tx3927_setup(void)
 	printk("TX3927 PCIC -- DID:%04x VID:%04x RID:%02x Arbiter:",
 	       tx3927_pcicptr->did, tx3927_pcicptr->vid,
 	       tx3927_pcicptr->rid);
+
 	if (!(tx3927_ccfgptr->ccfg & TX3927_CCFG_PCIXARB)) {
 		printk("External\n");
 		/* XXX */
@@ -515,7 +529,6 @@ void __init tx3927_setup(void)
 		/* Enable Direct mapping Address Space Decoder */
 		tx3927_pcicptr->lbc |= TX3927_PCIC_LBC_ILMDE | TX3927_PCIC_LBC_ILIDE;
 #endif
-
 		/* Clear All Local Bus Status */
 		tx3927_pcicptr->lbstat = TX3927_PCIC_LBIM_ALL;
 		/* Enable All Local Bus Interrupts */
@@ -529,13 +542,12 @@ void __init tx3927_setup(void)
 		tx3927_pcicptr->il = TX3927_IR_PCI;
 #if 1
 		/* Target Control (per errata) */
-		tx3927_pcicptr->tc = TX3927_PCIC_TC_OF8E | TX3927_PCIC_TC_IF8E;
+		tx3927_pcicptr->tc = TX3927_PCIC_TC_OF8E | TX3927_PCIC_TC_IF8E | TX3927_PCIC_TC_OFCAD | TX3927_PCIC_TC_OF16E;
+
+		tx3927_pcicptr->tbl =  TX3927_PCIC_TBL_IFIFO | TX3927_PCIC_TBL_0FIFO;
 #endif
 
 		/* Enable Bus Arbiter */
-#if 0
-		tx3927_pcicptr->req_trace = 0x73737373;
-#endif
 		tx3927_pcicptr->pbapmc = TX3927_PCIC_PBAPMC_PBAEN;
 
 		tx3927_pcicptr->pcicmd = PCI_COMMAND_MASTER |
@@ -555,7 +567,7 @@ void __init tx3927_setup(void)
 	{
 		unsigned int conf;
 
-	conf = read_c0_conf();
+	conf = read_32bit_cp0_register(CP0_CONF);
                if (!(conf & TX39_CONF_ICE))
                        printk("TX3927 I-Cache disabled.\n");
                if (!(conf & TX39_CONF_DCE))

@@ -21,10 +21,7 @@ struct sock_extended_err
 
 #ifdef __KERNEL__
 
-#include <net/ip.h>
-#if defined(CONFIG_IPV6) || defined (CONFIG_IPV6_MODULE)
-#include <linux/ipv6.h>
-#endif
+#include <linux/config.h>
 
 #define SKB_EXT_ERR(skb) ((struct sock_exterr_skb *) ((skb)->cb))
 
@@ -38,7 +35,7 @@ struct sock_exterr_skb
 	} header;
 	struct sock_extended_err	ee;
 	u16				addr_offset;
-	__be16				port;
+	u16				port;
 };
 
 #endif

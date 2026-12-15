@@ -3,12 +3,12 @@
  *
  * BUGS
  * not much dp done
- * doesn't generate IEEE754_INEXACT
+ * doesnt generate IEEE754_INEXACT
  *
  */
 /*
  * MIPS floating point support
- * Copyright (C) 1994-2000 Algorithmics Ltd.
+ * Copyright (C) 1994-2000 Algorithmics Ltd.  All rights reserved.
  * http://www.algor.co.uk
  *
  * ########################################################################
@@ -31,8 +31,6 @@
 
 
 #include "ieee754int.h"
-#include "ieee754sp.h"
-#include "ieee754dp.h"
 
 #define DP_EBIAS	1023
 #define DP_EMIN		(-1022)
@@ -41,6 +39,20 @@
 #define SP_EBIAS	127
 #define SP_EMIN		(-126)
 #define SP_EMAX		127
+
+/* indexed by class */
+const char *const ieee754_cname[] = {
+	"Normal",
+	"Zero",
+	"Denormal",
+	"Infinity",
+	"QNaN",
+	"SNaN",
+};
+
+/* the control status register 
+*/
+struct ieee754_csr ieee754_csr;
 
 /* special constants
 */
@@ -111,7 +123,7 @@ int ieee754si_xcpt(int r, const char *op, ...)
 	return ax.rv.si;
 }
 
-s64 ieee754di_xcpt(s64 r, const char *op, ...)
+long long ieee754di_xcpt(long long r, const char *op, ...)
 {
 	struct ieee754xctx ax;
 

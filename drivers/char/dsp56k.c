@@ -24,6 +24,7 @@
  */
 
 #include <linux/module.h>
+#include <linux/version.h>
 #include <linux/slab.h>	/* for kmalloc() and kfree() */
 #include <linux/sched.h>	/* for struct wait_queue etc */
 #include <linux/major.h>
@@ -33,9 +34,10 @@
 #include <linux/fs.h>
 #include <linux/mm.h>
 #include <linux/init.h>
+#include <linux/devfs_fs_kernel.h>
 #include <linux/smp_lock.h>
-#include <linux/device.h>
 
+#include <asm/segment.h>
 #include <asm/atarihw.h>
 #include <asm/traps.h>
 #include <asm/uaccess.h>	/* For put_user and get_user */
@@ -57,6 +59,12 @@
 #define DSP56K_TRANSMIT		(dsp56k_host_interface.isr & DSP56K_ISR_TXDE)
 #define DSP56K_RECEIVE		(dsp56k_host_interface.isr & DSP56K_ISR_RXDF)
 
+#define wait_some(n) \
+{ \
+	set_current_state(TASK_INTERRUPTIBLE); \
+	schedule_timeout(n); \
+}
+
 #define handshake(count, maxio, timeout, ENABLE, f) \
 { \
 	long i, t, m; \
@@ -64,13 +72,13 @@
 		m = min_t(unsigned long, count, maxio); \
 		for (i = 0; i < m; i++) { \
 			for (t = 0; t < timeout && !ENABLE; t++) \
-				msleep(20); \
+				wait_some(HZ/50); \
 			if(!ENABLE) \
 				return -EIO; \
 			f; \
 		} \
 		count -= m; \
-		if (m == maxio) msleep(20); \
+		if (m == maxio) wait_some(HZ/50); \
 	} \
 }
 
@@ -78,7 +86,7 @@
 { \
 	int t; \
 	for(t = 0; t < n && !DSP56K_TRANSMIT; t++) \
-		msleep(10); \
+		wait_some(HZ/100); \
 	if(!DSP56K_TRANSMIT) { \
 		return -EIO; \
 	} \
@@ -88,7 +96,7 @@
 { \
 	int t; \
 	for(t = 0; t < n && !DSP56K_RECEIVE; t++) \
-		msleep(10); \
+		wait_some(HZ/100); \
 	if(!DSP56K_RECEIVE) { \
 		return -EIO; \
 	} \
@@ -143,8 +151,6 @@ static struct dsp56k_device {
 	int tx_wsize, rx_wsize;
 } dsp56k;
 
-static struct class *dsp56k_class;
-
 static int dsp56k_reset(void)
 {
 	u_char status;
@@ -164,7 +170,7 @@ static int dsp56k_reset(void)
 	return 0;
 }
 
-static int dsp56k_upload(u_char __user *bin, int len)
+static int dsp56k_upload(u_char *bin, int len)
 {
 	int i;
 	u_char *p;
@@ -198,11 +204,11 @@ static int dsp56k_upload(u_char __user *bin, int len)
 	return 0;
 }
 
-static ssize_t dsp56k_read(struct file *file, char __user *buf, size_t count,
+static ssize_t dsp56k_read(struct file *file, char *buf, size_t count,
 			   loff_t *ppos)
 {
 	struct inode *inode = file->f_dentry->d_inode;
-	int dev = iminor(inode) & 0x0f;
+	int dev = MINOR(inode->i_rdev) & 0x0f;
 
 	switch(dev)
 	{
@@ -224,10 +230,10 @@ static ssize_t dsp56k_read(struct file *file, char __user *buf, size_t count,
 		}
 		case 2:  /* 16 bit */
 		{
-			short __user *data;
+			short *data;
 
 			count /= 2;
-			data = (short __user *) buf;
+			data = (short*) buf;
 			handshake(count, dsp56k.maxio, dsp56k.timeout, DSP56K_RECEIVE,
 				  put_user(dsp56k_host_interface.data.w[1], data+n++));
 			return 2*n;
@@ -243,10 +249,10 @@ static ssize_t dsp56k_read(struct file *file, char __user *buf, size_t count,
 		}
 		case 4:  /* 32 bit */
 		{
-			long __user *data;
+			long *data;
 
 			count /= 4;
-			data = (long __user *) buf;
+			data = (long*) buf;
 			handshake(count, dsp56k.maxio, dsp56k.timeout, DSP56K_RECEIVE,
 				  put_user(dsp56k_host_interface.data.l, data+n++));
 			return 4*n;
@@ -261,11 +267,11 @@ static ssize_t dsp56k_read(struct file *file, char __user *buf, size_t count,
 	}
 }
 
-static ssize_t dsp56k_write(struct file *file, const char __user *buf, size_t count,
+static ssize_t dsp56k_write(struct file *file, const char *buf, size_t count,
 			    loff_t *ppos)
 {
 	struct inode *inode = file->f_dentry->d_inode;
-	int dev = iminor(inode) & 0x0f;
+	int dev = MINOR(inode->i_rdev) & 0x0f;
 
 	switch(dev)
 	{
@@ -286,10 +292,10 @@ static ssize_t dsp56k_write(struct file *file, const char __user *buf, size_t co
 		}
 		case 2:  /* 16 bit */
 		{
-			const short __user *data;
+			short *data;
 
 			count /= 2;
-			data = (const short __user *)buf;
+			data = (short*) buf;
 			handshake(count, dsp56k.maxio, dsp56k.timeout, DSP56K_TRANSMIT,
 				  get_user(dsp56k_host_interface.data.w[1], data+n++));
 			return 2*n;
@@ -305,10 +311,10 @@ static ssize_t dsp56k_write(struct file *file, const char __user *buf, size_t co
 		}
 		case 4:  /* 32 bit */
 		{
-			const long __user *data;
+			long *data;
 
 			count /= 4;
-			data = (const long __user *)buf;
+			data = (long*) buf;
 			handshake(count, dsp56k.maxio, dsp56k.timeout, DSP56K_TRANSMIT,
 				  get_user(dsp56k_host_interface.data.l, data+n++));
 			return 4*n;
@@ -326,8 +332,7 @@ static ssize_t dsp56k_write(struct file *file, const char __user *buf, size_t co
 static int dsp56k_ioctl(struct inode *inode, struct file *file,
 			unsigned int cmd, unsigned long arg)
 {
-	int dev = iminor(inode) & 0x0f;
-	void __user *argp = (void __user *)arg;
+	int dev = MINOR(inode->i_rdev) & 0x0f;
 
 	switch(dev)
 	{
@@ -336,9 +341,9 @@ static int dsp56k_ioctl(struct inode *inode, struct file *file,
 		switch(cmd) {
 		case DSP56K_UPLOAD:
 		{
-			char __user *bin;
+			char *bin;
 			int r, len;
-			struct dsp56k_upload __user *binary = argp;
+			struct dsp56k_upload *binary = (struct dsp56k_upload *) arg;
     
 			if(get_user(len, &binary->len) < 0)
 				return -EFAULT;
@@ -372,7 +377,7 @@ static int dsp56k_ioctl(struct inode *inode, struct file *file,
 		case DSP56K_HOST_FLAGS:
 		{
 			int dir, out, status;
-			struct dsp56k_host_flags __user *hf = argp;
+			struct dsp56k_host_flags *hf = (struct dsp56k_host_flags*) arg;
     
 			if(get_user(dir, &hf->dir) < 0)
 				return -EFAULT;
@@ -420,7 +425,7 @@ static int dsp56k_ioctl(struct inode *inode, struct file *file,
 #if 0
 static unsigned int dsp56k_poll(struct file *file, poll_table *wait)
 {
-	int dev = iminor(file->f_dentry->d_inode) & 0x0f;
+	int dev = MINOR(file->f_dentry->d_inode->i_rdev) & 0x0f;
 
 	switch(dev)
 	{
@@ -437,7 +442,7 @@ static unsigned int dsp56k_poll(struct file *file, poll_table *wait)
 
 static int dsp56k_open(struct inode *inode, struct file *file)
 {
-	int dev = iminor(inode) & 0x0f;
+	int dev = MINOR(inode->i_rdev) & 0x0f;
 
 	switch(dev)
 	{
@@ -468,7 +473,7 @@ static int dsp56k_open(struct inode *inode, struct file *file)
 
 static int dsp56k_release(struct inode *inode, struct file *file)
 {
-	int dev = iminor(inode) & 0x0f;
+	int dev = MINOR(inode->i_rdev) & 0x0f;
 
 	switch(dev)
 	{
@@ -483,55 +488,47 @@ static int dsp56k_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static const struct file_operations dsp56k_fops = {
-	.owner		= THIS_MODULE,
-	.read		= dsp56k_read,
-	.write		= dsp56k_write,
-	.ioctl		= dsp56k_ioctl,
-	.open		= dsp56k_open,
-	.release	= dsp56k_release,
+static struct file_operations dsp56k_fops = {
+	owner:		THIS_MODULE,
+	read:		dsp56k_read,
+	write:		dsp56k_write,
+	ioctl:		dsp56k_ioctl,
+	open:		dsp56k_open,
+	release:	dsp56k_release,
 };
 
 
 /****** Init and module functions ******/
 
+static devfs_handle_t devfs_handle;
+
 static char banner[] __initdata = KERN_INFO "DSP56k driver installed\n";
 
 static int __init dsp56k_init_driver(void)
 {
-	int err = 0;
-
 	if(!MACH_IS_ATARI || !ATARIHW_PRESENT(DSP56K)) {
 		printk("DSP56k driver: Hardware not present\n");
 		return -ENODEV;
 	}
 
-	if(register_chrdev(DSP56K_MAJOR, "dsp56k", &dsp56k_fops)) {
+	if(devfs_register_chrdev(DSP56K_MAJOR, "dsp56k", &dsp56k_fops)) {
 		printk("DSP56k driver: Unable to register driver\n");
 		return -ENODEV;
 	}
-	dsp56k_class = class_create(THIS_MODULE, "dsp56k");
-	if (IS_ERR(dsp56k_class)) {
-		err = PTR_ERR(dsp56k_class);
-		goto out_chrdev;
-	}
-	class_device_create(dsp56k_class, NULL, MKDEV(DSP56K_MAJOR, 0), NULL, "dsp56k");
+	devfs_handle = devfs_register(NULL, "dsp56k", DEVFS_FL_DEFAULT,
+				      DSP56K_MAJOR, 0,
+				      S_IFCHR | S_IRUSR | S_IWUSR,
+				      &dsp56k_fops, NULL);
 
 	printk(banner);
-	goto out;
-
-out_chrdev:
-	unregister_chrdev(DSP56K_MAJOR, "dsp56k");
-out:
-	return err;
+	return 0;
 }
 module_init(dsp56k_init_driver);
 
 static void __exit dsp56k_cleanup_driver(void)
 {
-	class_device_destroy(dsp56k_class, MKDEV(DSP56K_MAJOR, 0));
-	class_destroy(dsp56k_class);
-	unregister_chrdev(DSP56K_MAJOR, "dsp56k");
+	devfs_unregister_chrdev(DSP56K_MAJOR, "dsp56k");
+	devfs_unregister(devfs_handle);
 }
 module_exit(dsp56k_cleanup_driver);
 

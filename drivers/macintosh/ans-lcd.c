@@ -9,8 +9,6 @@
 #include <linux/fcntl.h>
 #include <linux/init.h>
 #include <linux/delay.h>
-#include <linux/fs.h>
-
 #include <asm/uaccess.h>
 #include <asm/sections.h>
 #include <asm/prom.h>
@@ -23,11 +21,11 @@
 
 static unsigned long anslcd_short_delay = 80;
 static unsigned long anslcd_long_delay = 3280;
-static volatile unsigned char __iomem *anslcd_ptr;
+static volatile unsigned char* anslcd_ptr;
 
 #undef DEBUG
 
-static void
+static void __pmac
 anslcd_write_byte_ctrl ( unsigned char c )
 {
 #ifdef DEBUG
@@ -43,25 +41,25 @@ anslcd_write_byte_ctrl ( unsigned char c )
 	}
 }
 
-static void
+static void __pmac
 anslcd_write_byte_data ( unsigned char c )
 {
 	out_8(anslcd_ptr + ANSLCD_DATA_IX, c);
 	udelay(anslcd_short_delay);
 }
 
-static ssize_t
-anslcd_write( struct file * file, const char __user * buf, 
+static ssize_t __pmac
+anslcd_write( struct file * file, const char * buf, 
 				size_t count, loff_t *ppos )
 {
-	const char __user *p = buf;
+	const char * p = buf;
 	int i;
 
 #ifdef DEBUG
 	printk(KERN_DEBUG "LCD: write\n");
 #endif
 
-	if (!access_ok(VERIFY_READ, buf, count))
+	if ( verify_area(VERIFY_READ, buf, count) )
 		return -EFAULT;
 	for ( i = *ppos; count > 0; ++i, ++p, --count ) 
 	{
@@ -73,11 +71,11 @@ anslcd_write( struct file * file, const char __user * buf,
 	return p - buf;
 }
 
-static int
+static int __pmac
 anslcd_ioctl( struct inode * inode, struct file * file,
 				unsigned int cmd, unsigned long arg )
 {
-	char ch, __user *temp;
+	char ch, *temp;
 
 #ifdef DEBUG
 	printk(KERN_DEBUG "LCD: ioctl(%d,%d)\n",cmd,arg);
@@ -93,7 +91,7 @@ anslcd_ioctl( struct inode * inode, struct file * file,
 		anslcd_write_byte_ctrl ( 0x02 );
 		return 0;
 	case ANSLCD_SENDCTRL:
-		temp = (char __user *) arg;
+		temp = (char *) arg;
 		__get_user(ch, temp);
 		for (; ch; temp++) { /* FIXME: This is ugly, but should work, as a \0 byte is not a valid command code */
 			anslcd_write_byte_ctrl ( ch );
@@ -115,16 +113,16 @@ anslcd_ioctl( struct inode * inode, struct file * file,
 	}
 }
 
-static int
+static int __pmac
 anslcd_open( struct inode * inode, struct file * file )
 {
 	return 0;
 }
 
 struct file_operations anslcd_fops = {
-	.write	= anslcd_write,
-	.ioctl	= anslcd_ioctl,
-	.open	= anslcd_open,
+	write:	anslcd_write,
+	ioctl:	anslcd_ioctl,
+	open:	anslcd_open,
 };
 
 static struct miscdevice anslcd_dev = {
@@ -138,11 +136,10 @@ const char anslcd_logo[] =	"********************"  /* Line #1 */
 				"*    Welcome to    *"  /* Line #2 */
 				"********************"; /* Line #4 */
 
-static int __init
+int __init
 anslcd_init(void)
 {
 	int a;
-	int retval;
 	struct device_node* node;
 
 	node = find_devices("lcd");
@@ -151,14 +148,9 @@ anslcd_init(void)
 	if (strcmp(node->parent->name, "gc"))
 		return -ENODEV;
 
-	anslcd_ptr = ioremap(ANSLCD_ADDR, 0x20);
+	anslcd_ptr = (volatile unsigned char*)ioremap(ANSLCD_ADDR, 0x20);
 	
-	retval = misc_register(&anslcd_dev);
-	if(retval < 0){
-		printk(KERN_INFO "LCD: misc_register failed\n");
-		iounmap(anslcd_ptr);
-		return retval;
-	}
+	misc_register(&anslcd_dev);
 
 #ifdef DEBUG
 	printk(KERN_DEBUG "LCD: init\n");
@@ -175,12 +167,5 @@ anslcd_init(void)
 	return 0;
 }
 
-static void __exit
-anslcd_exit(void)
-{
-	misc_deregister(&anslcd_dev);
-	iounmap(anslcd_ptr);
-}
+__initcall(anslcd_init);
 
-module_init(anslcd_init);
-module_exit(anslcd_exit);

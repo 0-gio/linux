@@ -20,9 +20,9 @@
  the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
 
  *
- * $Source: /homes/cvs/ftape-stacked/include/linux/ftape.h,v $
- * $Revision: 1.17.6.4 $
- * $Date: 1997/11/25 01:52:54 $
+ * $Source: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/include/linux/ftape.h,v $
+ * $Revision: 1.1.1.1 $
+ * $Date: 2003/06/23 22:18:42 $
  *
  *      This file contains global definitions, typedefs and macro's
  *      for the QIC-40/80/3010/3020 floppy-tape driver for Linux.
@@ -30,11 +30,16 @@
 
 #define FTAPE_VERSION "ftape v3.04d 25/11/97"
 
+/* this makes the Kernel version numbers readable */
+#define KERNEL_VER(major,minor,sublvl) (((major)<<16)+((minor)<<8)+(sublvl))
+
 #ifdef __KERNEL__
-#include <linux/interrupt.h>
+#include <linux/sched.h>
 #include <linux/mm.h>
 #endif
 #include <linux/types.h>
+#include <linux/version.h>
+#include <linux/config.h>
 #include <linux/mtio.h>
 
 #define FT_SECTOR(x)		(x+1)	/* sector offset into real sector */
@@ -164,7 +169,7 @@ typedef union {
 #  undef  CONFIG_FT_FDC_DMA
 #  define CONFIG_FT_FDC_DMA 2
 # endif
-#elif defined(CONFIG_FT_ALT_FDC)  /* CONFIG_FT_MACH2 */
+#elif CONFIG_FT_ALT_FDC == 1  /* CONFIG_FT_MACH2 */
 # if CONFIG_FT_FDC_BASE == 0
 #  undef  CONFIG_FT_FDC_BASE
 #  define CONFIG_FT_FDC_BASE 0x370
@@ -194,7 +199,10 @@ typedef union {
 
 /*      some useful macro's
  */
+#define ABS(a)          ((a) < 0 ? -(a) : (a))
 #define NR_ITEMS(x)     (int)(sizeof(x)/ sizeof(*x))
+
+extern int ftape_init(void);
 
 #endif  /* __KERNEL__ */
 

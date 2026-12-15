@@ -16,7 +16,7 @@
  *    along with this program; if not, write to the Free Software
  *    Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
- *    Questions/Comments/Bugfixes to iss_storagedev@hp.com
+ *    Questions/Comments/Bugfixes to arrays@compaq.com
  *
  *    If you want to make changes, improve or add functionality to this
  *    driver, you'll probably need the Compaq Array Controller Interface
@@ -27,6 +27,7 @@
 
 #ifdef __KERNEL__
 #include <linux/blkdev.h>
+#include <linux/locks.h>
 #include <linux/slab.h>
 #include <linux/proc_fs.h>
 #include <linux/timer.h>
@@ -54,6 +55,11 @@ typedef struct {
 } drv_info_t;
 
 #ifdef __KERNEL__
+
+struct my_sg {
+	int size;
+	char *start_addr;
+};
 
 struct ctlr_info;
 typedef struct ctlr_info ctlr_info_t;
@@ -90,10 +96,9 @@ struct ctlr_info {
 	__u32	board_id;
 	char	*product_name;	
 
-	void __iomem *vaddr;
+	void *vaddr;
 	unsigned long paddr;
-	unsigned long io_mem_addr;
-	unsigned long io_mem_length;
+	unsigned long ioaddr;
 	int	intr;
 	int	usage_count;
 	drv_info_t	drv[NWD];
@@ -105,9 +110,7 @@ struct ctlr_info {
 	cmdlist_t *cmpQ;
 	cmdlist_t *cmd_pool;
 	dma_addr_t cmd_pool_dhandle;
-	unsigned long *cmd_pool_bits;
-	struct request_queue *queue;
-	spinlock_t lock;
+	__u32	*cmd_pool_bits;
 
 	unsigned int Qdepth;
 	unsigned int maxQsinceinit;
@@ -118,9 +121,6 @@ struct ctlr_info {
 	struct timer_list timer;
 	unsigned int misc_tflags;
 };
-
-#define IDA_LOCK(i)	(&hba[i]->lock)
-
 #endif
 
 #endif /* CPQARRAY_H */

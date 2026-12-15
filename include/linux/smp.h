@@ -6,15 +6,11 @@
  *		Alan Cox. <alan@redhat.com>
  */
 
-
-extern void cpu_idle(void);
+#include <linux/config.h>
 
 #ifdef CONFIG_SMP
 
-#include <linux/preempt.h>
 #include <linux/kernel.h>
-#include <linux/compiler.h>
-#include <linux/thread_info.h>
 #include <asm/smp.h>
 
 /*
@@ -30,36 +26,40 @@ extern void smp_send_stop(void);
 /*
  * sends a 'reschedule' event to another CPU:
  */
-extern void smp_send_reschedule(int cpu);
+extern void FASTCALL(smp_send_reschedule(int cpu));
 
 
 /*
- * Prepare machine for booting other CPUs.
+ * Boot processor call to load the other CPU's
  */
-extern void smp_prepare_cpus(unsigned int max_cpus);
+extern void smp_boot_cpus(void);
 
 /*
- * Bring a CPU up
+ * Processor call in. Must hold processors until ..
  */
-extern int __cpu_up(unsigned int cpunum);
+extern void smp_callin(void);
 
 /*
- * Final polishing of CPUs
+ * Multiprocessors may now schedule
  */
-extern void smp_cpus_done(unsigned int max_cpus);
+extern void smp_commence(void);
 
 /*
  * Call a function on all other processors
  */
-int smp_call_function(void(*func)(void *info), void *info, int retry, int wait);
-
-int smp_call_function_single(int cpuid, void (*func) (void *info), void *info,
-				int retry, int wait);
+extern int smp_call_function (void (*func) (void *info), void *info,
+			      int retry, int wait);
 
 /*
- * Call a function on all processors
+ * True once the per process idle is forked
  */
-int on_each_cpu(void (*func) (void *info), void *info, int retry, int wait);
+extern int smp_threads_ready;
+
+extern int smp_num_cpus;
+
+extern volatile unsigned long smp_msg_data;
+extern volatile int smp_src_cpu;
+extern volatile int smp_msg_id;
 
 #define MSG_ALL_BUT_SELF	0x8000	/* Assume <32768 CPU's */
 #define MSG_ALL			0x8001
@@ -71,63 +71,23 @@ int on_each_cpu(void (*func) (void *info), void *info, int retry, int wait);
 #define MSG_RESCHEDULE		0x0003	/* Reschedule request from master CPU*/
 #define MSG_CALL_FUNCTION       0x0004  /* Call function on all other CPUs */
 
-/*
- * Mark the boot cpu "online" so that it can call console drivers in
- * printk() and can access its per-cpu storage.
- */
-void smp_prepare_boot_cpu(void);
-
-#else /* !SMP */
+#else
 
 /*
  *	These macros fold the SMP functionality into a single CPU system
  */
-#define raw_smp_processor_id()			0
+ 
+#define smp_num_cpus				1
+#define smp_processor_id()			0
 #define hard_smp_processor_id()			0
-static inline int up_smp_call_function(void)
-{
-	return 0;
-}
-#define smp_call_function(func,info,retry,wait)	(up_smp_call_function())
-#define on_each_cpu(func,info,retry,wait)	\
-	({					\
-		local_irq_disable();		\
-		func(info);			\
-		local_irq_enable();		\
-		0;				\
-	})
-static inline void smp_send_reschedule(int cpu) { }
-#define num_booting_cpus()			1
-#define smp_prepare_boot_cpu()			do {} while (0)
-
-#endif /* !SMP */
-
-/*
- * smp_processor_id(): get the current CPU ID.
- *
- * if DEBUG_PREEMPT is enabled the we check whether it is
- * used in a preemption-safe way. (smp_processor_id() is safe
- * if it's used in a preemption-off critical section, or in
- * a thread that is bound to the current CPU.)
- *
- * NOTE: raw_smp_processor_id() is for internal use only
- * (smp_processor_id() is the preferred variant), but in rare
- * instances it might also be used to turn off false positives
- * (i.e. smp_processor_id() use that the debugging code reports but
- * which use for some reason is legal). Don't use this to hack around
- * the warning message, as your code might not work under PREEMPT.
- */
-#ifdef CONFIG_DEBUG_PREEMPT
-  extern unsigned int debug_smp_processor_id(void);
-# define smp_processor_id() debug_smp_processor_id()
-#else
-# define smp_processor_id() raw_smp_processor_id()
+#define smp_threads_ready			1
+#ifndef CONFIG_PREEMPT
+#define kernel_lock()
 #endif
+#define cpu_logical_map(cpu)			0
+#define cpu_number_map(cpu)			0
+#define smp_call_function(func,info,retry,wait)	({ 0; })
+#define cpu_online_map				1
 
-#define get_cpu()		({ preempt_disable(); smp_processor_id(); })
-#define put_cpu()		preempt_enable()
-#define put_cpu_no_resched()	preempt_enable_no_resched()
-
-void smp_setup_processor_id(void);
-
-#endif /* __LINUX_SMP_H */
+#endif
+#endif

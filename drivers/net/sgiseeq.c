@@ -3,48 +3,53 @@
  *
  * Copyright (C) 1996 David S. Miller (dm@engr.sgi.com)
  */
-
-#undef DEBUG
-
 #include <linux/kernel.h>
 #include <linux/module.h>
-#include <linux/errno.h>
-#include <linux/init.h>
+#include <linux/sched.h>
 #include <linux/types.h>
 #include <linux/interrupt.h>
+#include <linux/ptrace.h>
 #include <linux/ioport.h>
-#include <linux/socket.h>
 #include <linux/in.h>
-#include <linux/route.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/delay.h>
+
+#include <asm/io.h>
+#include <asm/segment.h>
+#include <asm/system.h>
+#include <asm/bitops.h>
+#include <asm/page.h>
+#include <asm/pgtable.h>
+#include <linux/errno.h>
+#include <asm/byteorder.h>
+
+#include <linux/socket.h>
+#include <linux/route.h>
+
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/skbuff.h>
-#include <linux/bitops.h>
 
-#include <asm/byteorder.h>
-#include <asm/io.h>
-#include <asm/system.h>
-#include <asm/page.h>
-#include <asm/pgtable.h>
-#include <asm/sgi/hpc3.h>
-#include <asm/sgi/ip22.h>
+#include <asm/sgi/sgihpc.h>
+#include <asm/sgi/sgint23.h>
 #include <asm/sgialib.h>
 
 #include "sgiseeq.h"
 
+static char *version =
+	"sgiseeq.c: David S. Miller (dm@engr.sgi.com)\n";
+
 static char *sgiseeqstr = "SGI Seeq8003";
 
-/*
- * If you want speed, you do something silly, it always has worked for me.  So,
- * with that in mind, I've decided to make this driver look completely like a
- * stupid Lance from a driver architecture perspective.  Only difference is that
- * here our "ring buffer" looks and acts like a real Lance one does but is
- * layed out like how the HPC DMA and the Seeq want it to.  You'd be surprised
- * how a stupid idea like this can pay off in performance, not to mention
- * making this driver 2,000 times easier to write. ;-)
+/* If you want speed, you do something silly, it always has worked
+ * for me.  So, with that in mind, I've decided to make this driver
+ * look completely like a stupid Lance from a driver architecture
+ * perspective.  Only difference is that here our "ring buffer" looks
+ * and acts like a real Lance one does but is layed out like how the
+ * HPC DMA and the Seeq want it to.  You'd be surprised how a stupid
+ * idea like this can pay off in performance, not to mention making
+ * this driver 2,000 times easier to write. ;-)
  */
 
 /* Tune these if we tend to run out often etc. */
@@ -62,36 +67,37 @@ static char *sgiseeqstr = "SGI Seeq8003";
 			    sp->tx_old + (SEEQ_TX_BUFFERS - 1) - sp->tx_new : \
 			    sp->tx_old - sp->tx_new - 1)
 
+#define DEBUG
+
 struct sgiseeq_rx_desc {
-	volatile struct hpc_dma_desc rdma;
-	volatile signed int buf_vaddr;
+	struct hpc_dma_desc rdma;
+	signed int buf_vaddr;
 };
 
 struct sgiseeq_tx_desc {
-	volatile struct hpc_dma_desc tdma;
-	volatile signed int buf_vaddr;
+	struct hpc_dma_desc tdma;
+	signed int buf_vaddr;
 };
 
-/*
- * Warning: This structure is layed out in a certain way because HPC dma
- *          descriptors must be 8-byte aligned.  So don't touch this without
- *          some care.
+/* Warning: This structure is layed out in a certain way because
+ *          HPC dma descriptors must be 8-byte aligned.  So don't
+ *          touch this without some care.
  */
 struct sgiseeq_init_block { /* Note the name ;-) */
+	/* Ptrs to the descriptors in KSEG1 uncached space. */
+	struct sgiseeq_rx_desc *rx_desc;
+	struct sgiseeq_tx_desc *tx_desc;
+	unsigned int _padding[30]; /* Pad out to largest cache line size. */
+
 	struct sgiseeq_rx_desc rxvector[SEEQ_RX_BUFFERS];
 	struct sgiseeq_tx_desc txvector[SEEQ_TX_BUFFERS];
 };
 
 struct sgiseeq_private {
-	struct sgiseeq_init_block *srings;
-
-	/* Ptrs to the descriptors in uncached space. */
-	struct sgiseeq_rx_desc *rx_desc;
-	struct sgiseeq_tx_desc *tx_desc;
-
+	volatile struct sgiseeq_init_block srings;
 	char *name;
-	struct hpc3_ethregs *hregs;
-	struct sgiseeq_regs *sregs;
+	volatile struct hpc3_ethregs *hregs;
+	volatile struct sgiseeq_regs *sregs;
 
 	/* Ring entry counters. */
 	unsigned int rx_new, tx_new;
@@ -102,23 +108,17 @@ struct sgiseeq_private {
 	unsigned char mode;
 
 	struct net_device_stats stats;
-
-	struct net_device *next_module;
-	spinlock_t tx_lock;
 };
 
-/* A list of all installed seeq devices, for removing the driver module. */
-static struct net_device *root_sgiseeq_dev;
-
-static inline void hpc3_eth_reset(struct hpc3_ethregs *hregs)
+static inline void hpc3_eth_reset(volatile struct hpc3_ethregs *hregs)
 {
-	hregs->reset = HPC3_ERST_CRESET | HPC3_ERST_CLRIRQ;
+	hregs->rx_reset = (HPC3_ERXRST_CRESET | HPC3_ERXRST_CLRIRQ);
 	udelay(20);
-	hregs->reset = 0;
+	hregs->rx_reset = 0;
 }
 
-static inline void reset_hpc3_and_seeq(struct hpc3_ethregs *hregs,
-				       struct sgiseeq_regs *sregs)
+static inline void reset_hpc3_and_seeq(volatile struct hpc3_ethregs *hregs,
+				       volatile struct sgiseeq_regs *sregs)
 {
 	hregs->rx_ctrl = hregs->tx_ctrl = 0;
 	hpc3_eth_reset(hregs);
@@ -128,36 +128,21 @@ static inline void reset_hpc3_and_seeq(struct hpc3_ethregs *hregs,
 		       SEEQ_RCMD_IDRIB | SEEQ_RCMD_ICRC)
 
 static inline void seeq_go(struct sgiseeq_private *sp,
-			   struct hpc3_ethregs *hregs,
-			   struct sgiseeq_regs *sregs)
+			   volatile struct hpc3_ethregs *hregs,
+			   volatile struct sgiseeq_regs *sregs)
 {
 	sregs->rstat = sp->mode | RSTAT_GO_BITS;
 	hregs->rx_ctrl = HPC3_ERXCTRL_ACTIVE;
 }
 
-static inline void __sgiseeq_set_mac_address(struct net_device *dev)
+static inline void seeq_load_eaddr(struct net_device *dev,
+				   volatile struct sgiseeq_regs *sregs)
 {
-	struct sgiseeq_private *sp = netdev_priv(dev);
-	struct sgiseeq_regs *sregs = sp->sregs;
 	int i;
 
 	sregs->tstat = SEEQ_TCMD_RB0;
 	for (i = 0; i < 6; i++)
 		sregs->rw.eth_addr[i] = dev->dev_addr[i];
-}
-
-static int sgiseeq_set_mac_address(struct net_device *dev, void *addr)
-{
-	struct sgiseeq_private *sp = netdev_priv(dev);
-	struct sockaddr *sa = addr;
-
-	memcpy(dev->dev_addr, sa->sa_data, dev->addr_len);
-
-	spin_lock_irq(&sp->tx_lock);
-	__sgiseeq_set_mac_address(dev);
-	spin_unlock_irq(&sp->tx_lock);
-
-	return 0;
 }
 
 #define TCNTINFO_INIT (HPCDMA_EOX | HPCDMA_ETXD)
@@ -166,43 +151,52 @@ static int sgiseeq_set_mac_address(struct net_device *dev, void *addr)
 
 static int seeq_init_ring(struct net_device *dev)
 {
-	struct sgiseeq_private *sp = netdev_priv(dev);
+	struct sgiseeq_private *sp = (struct sgiseeq_private *) dev->priv;
+	volatile struct sgiseeq_init_block *ib = &sp->srings;
 	int i;
 
 	netif_stop_queue(dev);
 	sp->rx_new = sp->tx_new = 0;
 	sp->rx_old = sp->tx_old = 0;
 
-	__sgiseeq_set_mac_address(dev);
+	seeq_load_eaddr(dev, sp->sregs);
+
+	/* XXX for now just accept packets directly to us
+	 * XXX and ether-broadcast.  Will do multicast and
+	 * XXX promiscuous mode later. -davem
+	 */
+	sp->mode = SEEQ_RCMD_RBCAST;
 
 	/* Setup tx ring. */
 	for(i = 0; i < SEEQ_TX_BUFFERS; i++) {
-		if (!sp->tx_desc[i].tdma.pbuf) {
+		if(!ib->tx_desc[i].tdma.pbuf) {
 			unsigned long buffer;
 
 			buffer = (unsigned long) kmalloc(PKT_BUF_SZ, GFP_KERNEL);
 			if (!buffer)
 				return -ENOMEM;
-			sp->tx_desc[i].buf_vaddr = CKSEG1ADDR(buffer);
-			sp->tx_desc[i].tdma.pbuf = CPHYSADDR(buffer);
+			ib->tx_desc[i].buf_vaddr = KSEG1ADDR(buffer);
+			ib->tx_desc[i].tdma.pbuf = PHYSADDR(buffer);
+//			flush_cache_all();
 		}
-		sp->tx_desc[i].tdma.cntinfo = TCNTINFO_INIT;
+		ib->tx_desc[i].tdma.cntinfo = (TCNTINFO_INIT);
 	}
 
 	/* And now the rx ring. */
 	for (i = 0; i < SEEQ_RX_BUFFERS; i++) {
-		if (!sp->rx_desc[i].rdma.pbuf) {
+		if (!ib->rx_desc[i].rdma.pbuf) {
 			unsigned long buffer;
 
 			buffer = (unsigned long) kmalloc(PKT_BUF_SZ, GFP_KERNEL);
 			if (!buffer)
 				return -ENOMEM;
-			sp->rx_desc[i].buf_vaddr = CKSEG1ADDR(buffer);
-			sp->rx_desc[i].rdma.pbuf = CPHYSADDR(buffer);
+			ib->rx_desc[i].buf_vaddr = KSEG1ADDR(buffer);
+			ib->rx_desc[i].rdma.pbuf = PHYSADDR(buffer);
+//			flush_cache_all();
 		}
-		sp->rx_desc[i].rdma.cntinfo = RCNTINFO_INIT;
+		ib->rx_desc[i].rdma.cntinfo = (RCNTINFO_INIT);
 	}
-	sp->rx_desc[i - 1].rdma.cntinfo |= HPCDMA_EOR;
+	ib->rx_desc[i - 1].rdma.cntinfo |= (HPCDMA_EOR);
 	return 0;
 }
 
@@ -210,15 +204,15 @@ static int seeq_init_ring(struct net_device *dev)
 static struct sgiseeq_private *gpriv;
 static struct net_device *gdev;
 
-static void sgiseeq_dump_rings(void)
+void sgiseeq_dump_rings(void)
 {
 	static int once;
-	struct sgiseeq_rx_desc *r = gpriv->rx_desc;
-	struct sgiseeq_tx_desc *t = gpriv->tx_desc;
-	struct hpc3_ethregs *hregs = gpriv->hregs;
+	struct sgiseeq_rx_desc *r = gpriv->srings.rx_desc;
+	struct sgiseeq_tx_desc *t = gpriv->srings.tx_desc;
+	volatile struct hpc3_ethregs *hregs = gpriv->hregs;
 	int i;
 
-	if (once)
+	if(once)
 		return;
 	once++;
 	printk("RING DUMP:\n");
@@ -251,11 +245,12 @@ static void sgiseeq_dump_rings(void)
 
 #define TSTAT_INIT_SEEQ (SEEQ_TCMD_IPT|SEEQ_TCMD_I16|SEEQ_TCMD_IC|SEEQ_TCMD_IUF)
 #define TSTAT_INIT_EDLC ((TSTAT_INIT_SEEQ) | SEEQ_TCMD_RB2)
+#define RDMACFG_INIT    (HPC3_ERXDCFG_FRXDC | HPC3_ERXDCFG_FEOP | HPC3_ERXDCFG_FIRQ)
 
 static int init_seeq(struct net_device *dev, struct sgiseeq_private *sp,
-		     struct sgiseeq_regs *sregs)
+		      volatile struct sgiseeq_regs *sregs)
 {
-	struct hpc3_ethregs *hregs = sp->hregs;
+	volatile struct hpc3_ethregs *hregs = sp->hregs;
 	int err;
 
 	reset_hpc3_and_seeq(hregs, sregs);
@@ -265,15 +260,17 @@ static int init_seeq(struct net_device *dev, struct sgiseeq_private *sp,
 
 	/* Setup to field the proper interrupt types. */
 	if (sp->is_edlc) {
-		sregs->tstat = TSTAT_INIT_EDLC;
+		sregs->tstat = (TSTAT_INIT_EDLC);
 		sregs->rw.wregs.control = sp->control;
 		sregs->rw.wregs.frame_gap = 0;
 	} else {
-		sregs->tstat = TSTAT_INIT_SEEQ;
+		sregs->tstat = (TSTAT_INIT_SEEQ);
 	}
 
-	hregs->rx_ndptr = CPHYSADDR(sp->rx_desc);
-	hregs->tx_ndptr = CPHYSADDR(sp->tx_desc);
+	hregs->rx_dconfig |= RDMACFG_INIT;
+
+	hregs->rx_ndptr = PHYSADDR(&sp->srings.rx_desc[0]);
+	hregs->tx_ndptr = PHYSADDR(&sp->srings.tx_desc[0]);
 
 	seeq_go(sp, hregs, sregs);
 	return 0;
@@ -294,33 +291,33 @@ static inline void record_rx_errors(struct sgiseeq_private *sp,
 }
 
 static inline void rx_maybe_restart(struct sgiseeq_private *sp,
-				    struct hpc3_ethregs *hregs,
-				    struct sgiseeq_regs *sregs)
+				    volatile struct hpc3_ethregs *hregs,
+				    volatile struct sgiseeq_regs *sregs)
 {
 	if (!(hregs->rx_ctrl & HPC3_ERXCTRL_ACTIVE)) {
-		hregs->rx_ndptr = CPHYSADDR(sp->rx_desc + sp->rx_new);
+		hregs->rx_ndptr = PHYSADDR(&sp->srings.rx_desc[sp->rx_new]);
 		seeq_go(sp, hregs, sregs);
 	}
 }
 
-#define for_each_rx(rd, sp) for((rd) = &(sp)->rx_desc[(sp)->rx_new]; \
+#define for_each_rx(rd, sp) for((rd) = &(sp)->srings.rx_desc[(sp)->rx_new]; \
 				!((rd)->rdma.cntinfo & HPCDMA_OWN); \
-				(rd) = &(sp)->rx_desc[(sp)->rx_new])
+				(rd) = &(sp)->srings.rx_desc[(sp)->rx_new])
 
 static inline void sgiseeq_rx(struct net_device *dev, struct sgiseeq_private *sp,
-			      struct hpc3_ethregs *hregs,
-			      struct sgiseeq_regs *sregs)
+			      volatile struct hpc3_ethregs *hregs,
+			      volatile struct sgiseeq_regs *sregs)
 {
 	struct sgiseeq_rx_desc *rd;
-	struct sk_buff *skb = NULL;
+	struct sk_buff *skb = 0;
 	unsigned char pkt_status;
-	unsigned char *pkt_pointer = NULL;
+	unsigned char *pkt_pointer = 0;
 	int len = 0;
 	unsigned int orig_end = PREV_RX(sp->rx_new);
 
 	/* Service every received packet. */
 	for_each_rx(rd, sp) {
-		len = PKT_BUF_SZ - (rd->rdma.cntinfo & HPCDMA_BCNT) - 3;
+		len = (PKT_BUF_SZ - (rd->rdma.cntinfo & HPCDMA_BCNT) - 3);
 		pkt_pointer = (unsigned char *)(long)rd->buf_vaddr;
 		pkt_status = pkt_pointer[len + 2];
 
@@ -336,19 +333,12 @@ static inline void sgiseeq_rx(struct net_device *dev, struct sgiseeq_private *sp
 				/* Copy out of kseg1 to avoid silly cache flush. */
 				eth_copy_and_sum(skb, pkt_pointer + 2, len, 0);
 				skb->protocol = eth_type_trans(skb, dev);
-
-				/* We don't want to receive our own packets */
-				if (memcmp(eth_hdr(skb)->h_source, dev->dev_addr, ETH_ALEN)) {
-					netif_rx(skb);
-					dev->last_rx = jiffies;
-					sp->stats.rx_packets++;
-					sp->stats.rx_bytes += len;
-				} else {
-					/* Silently drop my own packets */
-					dev_kfree_skb_irq(skb);
-				}
+				netif_rx(skb);
+				dev->last_rx = jiffies;
+				sp->stats.rx_packets++;
+				sp->stats.rx_bytes += len;
 			} else {
-				printk (KERN_NOTICE "%s: Memory squeeze, deferring packet.\n",
+				printk ("%s: Memory squeeze, deferring packet.\n",
 					dev->name);
 				sp->stats.rx_dropped++;
 			}
@@ -357,16 +347,16 @@ static inline void sgiseeq_rx(struct net_device *dev, struct sgiseeq_private *sp
 		}
 
 		/* Return the entry to the ring pool. */
-		rd->rdma.cntinfo = RCNTINFO_INIT;
+		rd->rdma.cntinfo = (RCNTINFO_INIT);
 		sp->rx_new = NEXT_RX(sp->rx_new);
 	}
-	sp->rx_desc[orig_end].rdma.cntinfo &= ~(HPCDMA_EOR);
-	sp->rx_desc[PREV_RX(sp->rx_new)].rdma.cntinfo |= HPCDMA_EOR;
+	sp->srings.rx_desc[orig_end].rdma.cntinfo &= ~(HPCDMA_EOR);
+	sp->srings.rx_desc[PREV_RX(sp->rx_new)].rdma.cntinfo |= HPCDMA_EOR;
 	rx_maybe_restart(sp, hregs, sregs);
 }
 
 static inline void tx_maybe_reset_collisions(struct sgiseeq_private *sp,
-					     struct sgiseeq_regs *sregs)
+					     volatile struct sgiseeq_regs *sregs)
 {
 	if (sp->is_edlc) {
 		sregs->rw.wregs.control = sp->control & ~(SEEQ_CTRL_XCNT);
@@ -375,7 +365,7 @@ static inline void tx_maybe_reset_collisions(struct sgiseeq_private *sp,
 }
 
 static inline void kick_tx(struct sgiseeq_tx_desc *td,
-			   struct hpc3_ethregs *hregs)
+			   volatile struct hpc3_ethregs *hregs)
 {
 	/* If the HPC aint doin nothin, and there are more packets
 	 * with ETXD cleared and XIU set we must make very certain
@@ -385,16 +375,16 @@ static inline void kick_tx(struct sgiseeq_tx_desc *td,
 	 */
 	while ((td->tdma.cntinfo & (HPCDMA_XIU | HPCDMA_ETXD)) ==
 	      (HPCDMA_XIU | HPCDMA_ETXD))
-		td = (struct sgiseeq_tx_desc *)(long) CKSEG1ADDR(td->tdma.pnext);
+		td = (struct sgiseeq_tx_desc *)(long) KSEG1ADDR(td->tdma.pnext);
 	if (td->tdma.cntinfo & HPCDMA_XIU) {
-		hregs->tx_ndptr = CPHYSADDR(td);
+		hregs->tx_ndptr = PHYSADDR(td);
 		hregs->tx_ctrl = HPC3_ETXCTRL_ACTIVE;
 	}
 }
 
 static inline void sgiseeq_tx(struct net_device *dev, struct sgiseeq_private *sp,
-			      struct hpc3_ethregs *hregs,
-			      struct sgiseeq_regs *sregs)
+			      volatile struct hpc3_ethregs *hregs,
+			      volatile struct sgiseeq_regs *sregs)
 {
 	struct sgiseeq_tx_desc *td;
 	unsigned long status = hregs->tx_ctrl;
@@ -414,13 +404,13 @@ static inline void sgiseeq_tx(struct net_device *dev, struct sgiseeq_private *sp
 
 	/* Ack 'em... */
 	for (j = sp->tx_old; j != sp->tx_new; j = NEXT_TX(j)) {
-		td = &sp->tx_desc[j];
+		td = &sp->srings.tx_desc[j];
 
 		if (!(td->tdma.cntinfo & (HPCDMA_XIU)))
 			break;
 		if (!(td->tdma.cntinfo & (HPCDMA_ETXD))) {
-			if (!(status & HPC3_ETXCTRL_ACTIVE)) {
-				hregs->tx_ndptr = CPHYSADDR(td);
+			if(!(status & HPC3_ETXCTRL_ACTIVE)) {
+				hregs->tx_ndptr = PHYSADDR(td);
 				hregs->tx_ctrl = HPC3_ETXCTRL_ACTIVE;
 			}
 			break;
@@ -432,78 +422,72 @@ static inline void sgiseeq_tx(struct net_device *dev, struct sgiseeq_private *sp
 	}
 }
 
-static irqreturn_t sgiseeq_interrupt(int irq, void *dev_id)
+static void sgiseeq_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	struct net_device *dev = (struct net_device *) dev_id;
-	struct sgiseeq_private *sp = netdev_priv(dev);
-	struct hpc3_ethregs *hregs = sp->hregs;
-	struct sgiseeq_regs *sregs = sp->sregs;
-
-	spin_lock(&sp->tx_lock);
+	struct sgiseeq_private *sp = (struct sgiseeq_private *) dev->priv;
+	volatile struct hpc3_ethregs *hregs = sp->hregs;
+	volatile struct sgiseeq_regs *sregs = sp->sregs;
 
 	/* Ack the IRQ and set software state. */
-	hregs->reset = HPC3_ERST_CLRIRQ;
+	hregs->rx_reset = HPC3_ERXRST_CLRIRQ;
 
 	/* Always check for received packets. */
 	sgiseeq_rx(dev, sp, hregs, sregs);
 
-	/* Only check for tx acks if we have something queued. */
+	/* Only check for tx acks iff we have something queued. */
 	if (sp->tx_old != sp->tx_new)
 		sgiseeq_tx(dev, sp, hregs, sregs);
 
 	if ((TX_BUFFS_AVAIL(sp) > 0) && netif_queue_stopped(dev)) {
 		netif_wake_queue(dev);
 	}
-	spin_unlock(&sp->tx_lock);
-
-	return IRQ_HANDLED;
 }
 
 static int sgiseeq_open(struct net_device *dev)
 {
-	struct sgiseeq_private *sp = netdev_priv(dev);
-	struct sgiseeq_regs *sregs = sp->sregs;
-	unsigned int irq = dev->irq;
+	struct sgiseeq_private *sp = (struct sgiseeq_private *)dev->priv;
+	volatile struct sgiseeq_regs *sregs = sp->sregs;
+	unsigned long flags;
 	int err;
 
-	if (request_irq(irq, sgiseeq_interrupt, 0, sgiseeqstr, dev)) {
-		printk(KERN_ERR "Seeq8003: Can't get irq %d\n", dev->irq);
-		err = -EAGAIN;
-	}
+	__save_and_cli(flags);
 
+	err = -EAGAIN;
+	if (request_irq(dev->irq, sgiseeq_interrupt, 0, sgiseeqstr, dev)) {
+		printk("Seeq8003: Can't get irq %d\n", dev->irq);
+		goto out;
+	}
 	err = init_seeq(dev, sp, sregs);
 	if (err)
-		goto out_free_irq;
+		goto out;
 
 	netif_start_queue(dev);
 
-	return 0;
-
-out_free_irq:
-	free_irq(irq, dev);
-
+out:
+	__restore_flags(flags);
 	return err;
 }
 
 static int sgiseeq_close(struct net_device *dev)
 {
-	struct sgiseeq_private *sp = netdev_priv(dev);
-	struct sgiseeq_regs *sregs = sp->sregs;
-	unsigned int irq = dev->irq;
+	struct sgiseeq_private *sp = (struct sgiseeq_private *) dev->priv;
+	volatile struct sgiseeq_regs *sregs = sp->sregs;
 
 	netif_stop_queue(dev);
 
 	/* Shutdown the Seeq. */
 	reset_hpc3_and_seeq(sp->hregs, sregs);
-	free_irq(irq, dev);
+
+	free_irq(dev->irq, dev);
 
 	return 0;
 }
 
 static inline int sgiseeq_reset(struct net_device *dev)
 {
-	struct sgiseeq_private *sp = netdev_priv(dev);
-	struct sgiseeq_regs *sregs = sp->sregs;
+	struct sgiseeq_private *sp = (struct sgiseeq_private *) dev->priv;
+	volatile struct sgiseeq_regs *sregs = sp->sregs;
 	int err;
 
 	err = init_seeq(dev, sp, sregs);
@@ -516,22 +500,28 @@ static inline int sgiseeq_reset(struct net_device *dev)
 	return 0;
 }
 
+void sgiseeq_my_reset(void)
+{
+	printk("RESET!\n");
+	sgiseeq_reset(gdev);
+}
+
 static int sgiseeq_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
-	struct sgiseeq_private *sp = netdev_priv(dev);
-	struct hpc3_ethregs *hregs = sp->hregs;
+	struct sgiseeq_private *sp = (struct sgiseeq_private *) dev->priv;
+	volatile struct hpc3_ethregs *hregs = sp->hregs;
 	unsigned long flags;
 	struct sgiseeq_tx_desc *td;
 	int skblen, len, entry;
 
-	spin_lock_irqsave(&sp->tx_lock, flags);
+	save_and_cli(flags);
 
 	/* Setup... */
 	skblen = skb->len;
 	len = (skblen <= ETH_ZLEN) ? ETH_ZLEN : skblen;
 	sp->stats.tx_bytes += len;
 	entry = sp->tx_new;
-	td = &sp->tx_desc[entry];
+	td = &sp->srings.tx_desc[entry];
 
 	/* Create entry.  There are so many races with adding a new
 	 * descriptor to the chain:
@@ -540,42 +530,40 @@ static int sgiseeq_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	 * 2) Do no allow the HPC to look at a new descriptor until
 	 *    we have completely set up it's state.  This means, do
 	 *    not clear HPCDMA_EOX in the current last descritptor
-	 *    until the one we are adding looks consistent and could
+	 *    until the one we are adding looks consistant and could
 	 *    be processes right now.
 	 * 3) The tx interrupt code must notice when we've added a new
 	 *    entry and the HPC got to the end of the chain before we
 	 *    added this new entry and restarted it.
 	 */
 	memcpy((char *)(long)td->buf_vaddr, skb->data, skblen);
-	if (len != skblen)
-		memset((char *)(long)td->buf_vaddr + skb->len, 0, len-skblen);
 	td->tdma.cntinfo = (len & HPCDMA_BCNT) |
-	                   HPCDMA_XIU | HPCDMA_EOXP | HPCDMA_XIE | HPCDMA_EOX;
+	                   (HPCDMA_XIU | HPCDMA_EOXP | HPCDMA_XIE | HPCDMA_EOX);
 	if (sp->tx_old != sp->tx_new) {
 		struct sgiseeq_tx_desc *backend;
 
-		backend = &sp->tx_desc[PREV_TX(sp->tx_new)];
-		backend->tdma.cntinfo &= ~HPCDMA_EOX;
+		backend = &sp->srings.tx_desc[PREV_TX(sp->tx_new)];
+		backend->tdma.cntinfo &= ~(HPCDMA_EOX);
 	}
 	sp->tx_new = NEXT_TX(sp->tx_new); /* Advance. */
 
 	/* Maybe kick the HPC back into motion. */
 	if (!(hregs->tx_ctrl & HPC3_ETXCTRL_ACTIVE))
-		kick_tx(&sp->tx_desc[sp->tx_old], hregs);
+		kick_tx(&sp->srings.tx_desc[sp->tx_old], hregs);
 
 	dev->trans_start = jiffies;
 	dev_kfree_skb(skb);
 
 	if (!TX_BUFFS_AVAIL(sp))
 		netif_stop_queue(dev);
-	spin_unlock_irqrestore(&sp->tx_lock, flags);
+	restore_flags(flags);
 
 	return 0;
 }
 
 static void timeout(struct net_device *dev)
 {
-	printk(KERN_NOTICE "%s: transmit timed out, resetting\n", dev->name);
+	printk("%s: transmit timed out, resetting\n", dev->name);
 	sgiseeq_reset(dev);
 
 	dev->trans_start = jiffies;
@@ -584,29 +572,13 @@ static void timeout(struct net_device *dev)
 
 static struct net_device_stats *sgiseeq_get_stats(struct net_device *dev)
 {
-	struct sgiseeq_private *sp = netdev_priv(dev);
+	struct sgiseeq_private *sp = (struct sgiseeq_private *) dev->priv;
 
 	return &sp->stats;
 }
 
 static void sgiseeq_set_multicast(struct net_device *dev)
 {
-	struct sgiseeq_private *sp = (struct sgiseeq_private *) dev->priv;
-	unsigned char oldmode = sp->mode;
-
-	if(dev->flags & IFF_PROMISC)
-		sp->mode = SEEQ_RCMD_RANY;
-	else if ((dev->flags & IFF_ALLMULTI) || dev->mc_count)
-		sp->mode = SEEQ_RCMD_RBMCAST;
-	else
-		sp->mode = SEEQ_RCMD_RBCAST;
-
-	/* XXX I know this sucks, but is there a better way to reprogram
-	 * XXX the receiver? At least, this shouldn't happen too often.
-	 */
-
-	if (oldmode != sp->mode)
-		sgiseeq_reset(dev);
 }
 
 static inline void setup_tx_ring(struct sgiseeq_tx_desc *buf, int nbufs)
@@ -614,11 +586,11 @@ static inline void setup_tx_ring(struct sgiseeq_tx_desc *buf, int nbufs)
 	int i = 0;
 
 	while (i < (nbufs - 1)) {
-		buf[i].tdma.pnext = CPHYSADDR(buf + i + 1);
+		buf[i].tdma.pnext = PHYSADDR(&buf[i + 1]);
 		buf[i].tdma.pbuf = 0;
 		i++;
 	}
-	buf[i].tdma.pnext = CPHYSADDR(buf);
+	buf[i].tdma.pnext = PHYSADDR(&buf[0]);
 }
 
 static inline void setup_rx_ring(struct sgiseeq_rx_desc *buf, int nbufs)
@@ -626,142 +598,130 @@ static inline void setup_rx_ring(struct sgiseeq_rx_desc *buf, int nbufs)
 	int i = 0;
 
 	while (i < (nbufs - 1)) {
-		buf[i].rdma.pnext = CPHYSADDR(buf + i + 1);
+		buf[i].rdma.pnext = PHYSADDR(&buf[i + 1]);
 		buf[i].rdma.pbuf = 0;
 		i++;
 	}
 	buf[i].rdma.pbuf = 0;
-	buf[i].rdma.pnext = CPHYSADDR(buf);
+	buf[i].rdma.pnext = PHYSADDR(&buf[0]);
 }
+
+static char onboard_eth_addr[6];
 
 #define ALIGNED(x)  ((((unsigned long)(x)) + 0xf) & ~(0xf))
 
-static int sgiseeq_init(struct hpc3_regs* hpcregs, int irq)
+int sgiseeq_init(struct net_device *dev, struct sgiseeq_regs *sregs,
+		 struct hpc3_ethregs *hregs, int irq)
 {
-	struct sgiseeq_init_block *sr;
+	static unsigned version_printed;
+	int i;
 	struct sgiseeq_private *sp;
-	struct net_device *dev;
-	int err, i;
 
-	dev = alloc_etherdev(sizeof (struct sgiseeq_private));
-	if (!dev) {
-		printk(KERN_ERR "Sgiseeq: Etherdev alloc failed, aborting.\n");
-		err = -ENOMEM;
-		goto err_out;
-	}
-	sp = netdev_priv(dev);
+	dev->priv = (struct sgiseeq_private *) get_free_page(GFP_KERNEL);
+	if (dev->priv == NULL)
+		return -ENOMEM;
 
-	/* Make private data page aligned */
-	sr = (struct sgiseeq_init_block *) get_zeroed_page(GFP_KERNEL);
-	if (!sr) {
-		printk(KERN_ERR "Sgiseeq: Page alloc failed, aborting.\n");
-		err = -ENOMEM;
-		goto err_out_free_dev;
-	}
-	sp->srings = sr;
+	if (!version_printed++)
+		printk(version);
 
-#define EADDR_NVOFS     250
-	for (i = 0; i < 3; i++) {
-		unsigned short tmp = ip22_nvram_read(EADDR_NVOFS / 2 + i);
+	printk("%s: SGI Seeq8003 ", dev->name);
 
-		dev->dev_addr[2 * i]     = tmp >> 8;
-		dev->dev_addr[2 * i + 1] = tmp & 0xff;
-	}
+	for (i = 0; i < 6; i++)
+		printk("%2.2x%c",
+		       dev->dev_addr[i] = onboard_eth_addr[i],
+		       i == 5 ? ' ': ':');
 
+	printk("\n");
+
+	sp = (struct sgiseeq_private *) dev->priv;
 #ifdef DEBUG
 	gpriv = sp;
 	gdev = dev;
 #endif
-	sp->sregs = (struct sgiseeq_regs *) &hpcregs->eth_ext[0];
-	sp->hregs = &hpcregs->ethregs;
+	memset((char *)dev->priv, 0, sizeof(struct sgiseeq_private));
+	sp->sregs = sregs;
+	sp->hregs = hregs;
 	sp->name = sgiseeqstr;
-	sp->mode = SEEQ_RCMD_RBCAST;
 
-	sp->rx_desc = (struct sgiseeq_rx_desc *)
-	              CKSEG1ADDR(ALIGNED(&sp->srings->rxvector[0]));
-	dma_cache_wback_inv((unsigned long)&sp->srings->rxvector,
-	                    sizeof(sp->srings->rxvector));
-	sp->tx_desc = (struct sgiseeq_tx_desc *)
-	              CKSEG1ADDR(ALIGNED(&sp->srings->txvector[0]));
-	dma_cache_wback_inv((unsigned long)&sp->srings->txvector,
-	                    sizeof(sp->srings->txvector));
+	sp->srings.rx_desc = (struct sgiseeq_rx_desc *)
+	                     (KSEG1ADDR(ALIGNED(&sp->srings.rxvector[0])));
+	dma_cache_wback_inv((unsigned long)&sp->srings.rxvector,
+	                    sizeof(sp->srings.rxvector));
+	sp->srings.tx_desc = (struct sgiseeq_tx_desc *)
+	                     (KSEG1ADDR(ALIGNED(&sp->srings.txvector[0])));
+	dma_cache_wback_inv((unsigned long)&sp->srings.txvector,
+	                    sizeof(sp->srings.txvector));
 
 	/* A couple calculations now, saves many cycles later. */
-	setup_rx_ring(sp->rx_desc, SEEQ_RX_BUFFERS);
-	setup_tx_ring(sp->tx_desc, SEEQ_TX_BUFFERS);
-
-	/* Setup PIO and DMA transfer timing */
-	sp->hregs->pconfig = 0x161;
-	sp->hregs->dconfig = HPC3_EDCFG_FIRQ | HPC3_EDCFG_FEOP |
-			     HPC3_EDCFG_FRXDC | HPC3_EDCFG_PTO | 0x026;
+	setup_rx_ring(sp->srings.rx_desc, SEEQ_RX_BUFFERS);
+	setup_tx_ring(sp->srings.tx_desc, SEEQ_TX_BUFFERS);
 
 	/* Reset the chip. */
-	hpc3_eth_reset(sp->hregs);
+	hpc3_eth_reset((volatile struct hpc3_ethregs *) hregs);
 
-	sp->is_edlc = !(sp->sregs->rw.rregs.collision_tx[0] & 0xff);
-	if (sp->is_edlc)
-		sp->control = SEEQ_CTRL_XCNT | SEEQ_CTRL_ACCNT |
-			      SEEQ_CTRL_SFLAG | SEEQ_CTRL_ESHORT |
-			      SEEQ_CTRL_ENCARR;
-
-	dev->open		= sgiseeq_open;
-	dev->stop		= sgiseeq_close;
-	dev->hard_start_xmit	= sgiseeq_start_xmit;
-	dev->tx_timeout		= timeout;
-	dev->watchdog_timeo	= (200 * HZ) / 1000;
-	dev->get_stats		= sgiseeq_get_stats;
-	dev->set_multicast_list	= sgiseeq_set_multicast;
-	dev->set_mac_address	= sgiseeq_set_mac_address;
-	dev->irq		= irq;
-
-	if (register_netdev(dev)) {
-		printk(KERN_ERR "Sgiseeq: Cannot register net device, "
-		       "aborting.\n");
-		err = -ENODEV;
-		goto err_out_free_page;
+	sp->is_edlc = !(sregs->rw.rregs.collision_tx[0] & 0xff);
+	if (sp->is_edlc) {
+		sp->control = (SEEQ_CTRL_XCNT | SEEQ_CTRL_ACCNT |
+			       SEEQ_CTRL_SFLAG | SEEQ_CTRL_ESHORT |
+			       SEEQ_CTRL_ENCARR);
 	}
 
-	printk(KERN_INFO "%s: %s ", dev->name, sgiseeqstr);
-	for (i = 0; i < 6; i++)
-		printk("%2.2x%c", dev->dev_addr[i], i == 5 ? '\n' : ':');
-
-	sp->next_module = root_sgiseeq_dev;
-	root_sgiseeq_dev = dev;
+	dev->open                 = sgiseeq_open;
+	dev->stop                 = sgiseeq_close;
+	dev->hard_start_xmit      = sgiseeq_start_xmit;
+	dev->tx_timeout           = timeout;
+	dev->watchdog_timeo       = (200 * HZ) / 1000;
+	dev->get_stats            = sgiseeq_get_stats;
+	dev->set_multicast_list   = sgiseeq_set_multicast;
+	dev->irq                  = irq;
+	dev->dma                  = 0;
+	ether_setup(dev);
 
 	return 0;
-
-err_out_free_page:
-	free_page((unsigned long) sp->srings);
-err_out_free_dev:
-	kfree(dev);
-
-err_out:
-	return err;
 }
 
-static int __init sgiseeq_probe(void)
+static inline unsigned char str2hexnum(unsigned char c)
 {
-	/* On board adapter on 1st HPC is always present */
-	return sgiseeq_init(hpc3c0, SGI_ENET_IRQ);
+	if (c >= '0' && c <= '9')
+		return c - '0';
+	if (c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	return 0; /* foo */
 }
 
-static void __exit sgiseeq_exit(void)
+static inline void str2eaddr(unsigned char *ea, unsigned char *str)
 {
-	struct net_device *next, *dev;
-	struct sgiseeq_private *sp;
+	int i;
 
-	for (dev = root_sgiseeq_dev; dev; dev = next) {
-		sp = (struct sgiseeq_private *) netdev_priv(dev);
-		next = sp->next_module;
-		unregister_netdev(dev);
-		free_page((unsigned long) sp->srings);
-		free_netdev(dev);
+	for (i = 0; i < 6; i++) {
+		unsigned char num;
+
+		if(*str == ':')
+			str++;
+		num = str2hexnum(*str++) << 4;
+		num |= (str2hexnum(*str++));
+		ea[i] = num;
 	}
 }
 
-module_init(sgiseeq_probe);
-module_exit(sgiseeq_exit);
+int sgiseeq_probe(struct net_device *dev)
+{
+	static int initialized;
+	char *ep;
 
-MODULE_DESCRIPTION("SGI Seeq 8003 driver");
-MODULE_AUTHOR("Linux/MIPS Mailing List <linux-mips@linux-mips.org>");
+	if (initialized)	/* Already initialized? */
+		return 1;
+	initialized++;
+
+	/* First get the ethernet address of the onboard interface from ARCS.
+	 * This is fragile; PROM doesn't like running from cache.
+	 * On MIPS64 it crashes for some other, yet unknown reason ...
+	 */
+	ep = ArcGetEnvironmentVariable("eaddr");
+	str2eaddr(onboard_eth_addr, ep);
+	return sgiseeq_init(dev,
+			    (struct sgiseeq_regs *) (KSEG1ADDR(0x1fbd4000)),
+			    &hpc3c0->ethregs, SGI_ENET_IRQ);
+}
+
 MODULE_LICENSE("GPL");

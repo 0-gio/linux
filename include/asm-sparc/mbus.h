@@ -1,4 +1,4 @@
-/* $Id: mbus.h,v 1.9 1997/06/24 15:48:12 jj Exp $
+/* $Id: mbus.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  * mbus.h:  Various defines for MBUS modules.
  *
  * Copyright (C) 1995 David S. Miller (davem@caip.rutgers.edu)
@@ -83,7 +83,7 @@ extern unsigned int hwbug_bitmask;
  */
 #define TBR_ID_SHIFT            20
 
-static inline int get_cpuid(void)
+extern __inline__ int get_cpuid(void)
 {
 	register int retval;
 	__asm__ __volatile__("rd %%tbr, %0\n\t"
@@ -93,7 +93,7 @@ static inline int get_cpuid(void)
 	return (retval & 3);
 }
 
-static inline int get_modid(void)
+extern __inline__ int get_modid(void)
 {
 	return (get_cpuid() | 0x8);
 }

@@ -1,17 +1,29 @@
 /*
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
+ *	AX.25 release 037
  *
- * Copyright (C) Jonathan Naylor G4KLX (g4klx@g4klx.demon.co.uk)
+ *	This code REQUIRES 2.1.15 or higher/ NET3.038
+ *
+ *	This module:
+ *		This module is free software; you can redistribute it and/or
+ *		modify it under the terms of the GNU General Public License
+ *		as published by the Free Software Foundation; either version
+ *		2 of the License, or (at your option) any later version.
+ *
+ *	Most of this code is based on the SDL diagrams published in the 7th
+ *	ARRL Computer Networking Conference papers. The diagrams have mistakes
+ *	in them, but are mostly correct. Before you modify the code could you
+ *	read the SDL diagrams as the code is not obvious and probably very
+ *	easy to break;
+ *
+ *	History
+ *	AX.25 036	Jonathan(G4KLX)	Split from ax25_subr.c.
  */
+
 #include <linux/errno.h>
 #include <linux/types.h>
 #include <linux/socket.h>
 #include <linux/in.h>
 #include <linux/kernel.h>
-#include <linux/module.h>
 #include <linux/sched.h>
 #include <linux/timer.h>
 #include <linux/string.h>
@@ -34,13 +46,12 @@
  */
 ax25_address null_ax25_address = {{0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00}};
 
-EXPORT_SYMBOL(null_ax25_address);
-
 /*
  *	ax25 -> ascii conversion
  */
-char *ax2asc(char *buf, ax25_address *a)
+char *ax2asc(ax25_address *a)
 {
+	static char buf[11];
 	char c, *s;
 	int n;
 
@@ -67,42 +78,41 @@ char *ax2asc(char *buf, ax25_address *a)
 
 }
 
-EXPORT_SYMBOL(ax2asc);
-
 /*
  *	ascii -> ax25 conversion
  */
-void asc2ax(ax25_address *addr, char *callsign)
+ax25_address *asc2ax(char *callsign)
 {
+	static ax25_address addr;
 	char *s;
 	int n;
 
 	for (s = callsign, n = 0; n < 6; n++) {
 		if (*s != '\0' && *s != '-')
-			addr->ax25_call[n] = *s++;
+			addr.ax25_call[n] = *s++;
 		else
-			addr->ax25_call[n] = ' ';
-		addr->ax25_call[n] <<= 1;
-		addr->ax25_call[n] &= 0xFE;
+			addr.ax25_call[n] = ' ';
+		addr.ax25_call[n] <<= 1;
+		addr.ax25_call[n] &= 0xFE;
 	}
 
 	if (*s++ == '\0') {
-		addr->ax25_call[6] = 0x00;
-		return;
+		addr.ax25_call[6] = 0x00;
+		return &addr;
 	}
 
-	addr->ax25_call[6] = *s++ - '0';
+	addr.ax25_call[6] = *s++ - '0';
 
 	if (*s != '\0') {
-		addr->ax25_call[6] *= 10;
-		addr->ax25_call[6] += *s++ - '0';
+		addr.ax25_call[6] *= 10;
+		addr.ax25_call[6] += *s++ - '0';
 	}
 
-	addr->ax25_call[6] <<= 1;
-	addr->ax25_call[6] &= 0x1E;
-}
+	addr.ax25_call[6] <<= 1;
+	addr.ax25_call[6] &= 0x1E;
 
-EXPORT_SYMBOL(asc2ax);
+	return &addr;
+}
 
 /*
  *	Compare two ax.25 addresses
@@ -122,8 +132,6 @@ int ax25cmp(ax25_address *a, ax25_address *b)
 
  	return 2;			/* Partial match */
 }
-
-EXPORT_SYMBOL(ax25cmp);
 
 /*
  *	Compare two AX.25 digipeater paths.
@@ -157,14 +165,14 @@ unsigned char *ax25_addr_parse(unsigned char *buf, int len, ax25_address *src, a
 
 	if (flags != NULL) {
 		*flags = 0;
-
+		
 		if (buf[6] & AX25_CBIT)
 			*flags = AX25_COMMAND;
 		if (buf[13] & AX25_CBIT)
 			*flags = AX25_RESPONSE;
 	}
 
-	if (dama != NULL)
+	if (dama != NULL) 
 		*dama = ~buf[13] & AX25_DAMA_FLAG;
 
 	/* Copy to, from */
@@ -235,7 +243,7 @@ int ax25_addr_build(unsigned char *buf, ax25_address *src, ax25_address *dest, a
 	if (d == NULL || d->ndigi == 0) {
 		buf[6] |= AX25_EBIT;
 		return 2 * AX25_ADDR_LEN;
-	}
+	}	
 
 	buf += AX25_ADDR_LEN;
 	len += AX25_ADDR_LEN;
@@ -269,7 +277,7 @@ int ax25_addr_size(ax25_digi *dp)
 	return AX25_ADDR_LEN * (2 + dp->ndigi);
 }
 
-/*
+/* 
  *	Reverse Digipeat List. May not pass both parameters as same struct
  */
 void ax25_digi_invert(ax25_digi *in, ax25_digi *out)

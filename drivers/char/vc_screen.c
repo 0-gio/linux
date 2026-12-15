@@ -21,20 +21,21 @@
  *	 - making it shorter - scr_readw are macros which expand in PRETTY long code
  */
 
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/major.h>
 #include <linux/errno.h>
 #include <linux/tty.h>
+#include <linux/devfs_fs_kernel.h>
 #include <linux/sched.h>
 #include <linux/interrupt.h>
 #include <linux/mm.h>
 #include <linux/init.h>
 #include <linux/vt_kern.h>
+#include <linux/console_struct.h>
 #include <linux/selection.h>
 #include <linux/kbd_kern.h>
 #include <linux/console.h>
-#include <linux/smp_lock.h>
-#include <linux/device.h>
 #include <asm/uaccess.h>
 #include <asm/byteorder.h>
 #include <asm/unaligned.h>
@@ -48,34 +49,27 @@ static int
 vcs_size(struct inode *inode)
 {
 	int size;
-	int minor = iminor(inode);
-	int currcons = minor & 127;
-	struct vc_data *vc;
-
+	int currcons = MINOR(inode->i_rdev) & 127;
 	if (currcons == 0)
 		currcons = fg_console;
 	else
 		currcons--;
 	if (!vc_cons_allocated(currcons))
 		return -ENXIO;
-	vc = vc_cons[currcons].d;
 
-	size = vc->vc_rows * vc->vc_cols;
+	size = video_num_lines * video_num_columns;
 
-	if (minor & 128)
+	if (MINOR(inode->i_rdev) & 128)
 		size = 2*size + HEADER_SIZE;
 	return size;
 }
 
 static loff_t vcs_lseek(struct file *file, loff_t offset, int orig)
 {
-	int size;
+	int size = vcs_size(file->f_dentry->d_inode);
 
-	down(&con_buf_sem);
-	size = vcs_size(file->f_dentry->d_inode);
 	switch (orig) {
 		default:
-			up(&con_buf_sem);
 			return -EINVAL;
 		case 2:
 			offset += size;
@@ -85,31 +79,32 @@ static loff_t vcs_lseek(struct file *file, loff_t offset, int orig)
 		case 0:
 			break;
 	}
-	if (offset < 0 || offset > size) {
-		up(&con_buf_sem);
+	if (offset < 0 || offset > size)
 		return -EINVAL;
-	}
 	file->f_pos = offset;
-	up(&con_buf_sem);
 	return file->f_pos;
 }
 
+/* We share this temporary buffer with the console write code
+ * so that we can easily avoid touching user space while holding the
+ * console spinlock.
+ */
+extern char con_buf[PAGE_SIZE];
+#define CON_BUF_SIZE	PAGE_SIZE
+extern struct semaphore con_buf_sem;
 
 static ssize_t
-vcs_read(struct file *file, char __user *buf, size_t count, loff_t *ppos)
+vcs_read(struct file *file, char *buf, size_t count, loff_t *ppos)
 {
 	struct inode *inode = file->f_dentry->d_inode;
-	unsigned int currcons = iminor(inode);
-	struct vc_data *vc;
-	long pos;
+	unsigned int currcons = MINOR(inode->i_rdev);
+	long pos = *ppos;
 	long viewed, attr, read;
 	int col, maxcol;
 	unsigned short *org = NULL;
 	ssize_t ret;
 
 	down(&con_buf_sem);
-
-	pos = *ppos;
 
 	/* Select the proper current console and verify
 	 * sanity of the situation under the console lock.
@@ -128,7 +123,6 @@ vcs_read(struct file *file, char __user *buf, size_t count, loff_t *ppos)
 	ret = -ENXIO;
 	if (!vc_cons_allocated(currcons))
 		goto unlock_out;
-	vc = vc_cons[currcons].d;
 
 	ret = -EINVAL;
 	if (pos < 0)
@@ -162,15 +156,15 @@ vcs_read(struct file *file, char __user *buf, size_t count, loff_t *ppos)
 
 		con_buf_start = con_buf0 = con_buf;
 		orig_count = this_round;
-		maxcol = vc->vc_cols;
+		maxcol = video_num_columns;
 		if (!attr) {
-			org = screen_pos(vc, p, viewed);
+			org = screen_pos(currcons, p, viewed);
 			col = p % maxcol;
 			p += maxcol - col;
 			while (this_round-- > 0) {
-				*con_buf0++ = (vcs_scr_readw(vc, org++) & 0xff);
+				*con_buf0++ = (vcs_scr_readw(currcons, org++) & 0xff);
 				if (++col == maxcol) {
-					org = screen_pos(vc, p, viewed);
+					org = screen_pos(currcons, p, viewed);
 					col = 0;
 					p += maxcol;
 				}
@@ -179,9 +173,9 @@ vcs_read(struct file *file, char __user *buf, size_t count, loff_t *ppos)
 			if (p < HEADER_SIZE) {
 				size_t tmp_count;
 
-				con_buf0[0] = (char)vc->vc_rows;
-				con_buf0[1] = (char)vc->vc_cols;
-				getconsxy(vc, con_buf0 + 2);
+				con_buf0[0] = (char) video_num_lines;
+				con_buf0[1] = (char) video_num_columns;
+				getconsxy(currcons, con_buf0 + 2);
 
 				con_buf_start += p;
 				this_round += p;
@@ -217,7 +211,7 @@ vcs_read(struct file *file, char __user *buf, size_t count, loff_t *ppos)
 				p /= 2;
 				col = p % maxcol;
 
-				org = screen_pos(vc, p, viewed);
+				org = screen_pos(currcons, p, viewed);
 				p += maxcol - col;
 
 				/* Buffer has even length, so we can always copy
@@ -227,10 +221,10 @@ vcs_read(struct file *file, char __user *buf, size_t count, loff_t *ppos)
 				this_round = (this_round + 1) >> 1;
 
 				while (this_round) {
-					*tmp_buf++ = vcs_scr_readw(vc, org++);
+					*tmp_buf++ = vcs_scr_readw(currcons, org++);
 					this_round --;
 					if (++col == maxcol) {
-						org = screen_pos(vc, p, viewed);
+						org = screen_pos(currcons, p, viewed);
 						col = 0;
 						p += maxcol;
 					}
@@ -269,12 +263,11 @@ unlock_out:
 }
 
 static ssize_t
-vcs_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
+vcs_write(struct file *file, const char *buf, size_t count, loff_t *ppos)
 {
 	struct inode *inode = file->f_dentry->d_inode;
-	unsigned int currcons = iminor(inode);
-	struct vc_data *vc;
-	long pos;
+	unsigned int currcons = MINOR(inode->i_rdev);
+	long pos = *ppos;
 	long viewed, attr, size, written;
 	char *con_buf0;
 	int col, maxcol;
@@ -282,8 +275,6 @@ vcs_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
 	size_t ret;
 
 	down(&con_buf_sem);
-
-	pos = *ppos;
 
 	/* Select the proper current console and verify
 	 * sanity of the situation under the console lock.
@@ -303,7 +294,6 @@ vcs_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
 	ret = -ENXIO;
 	if (!vc_cons_allocated(currcons))
 		goto unlock_out;
-	vc = vc_cons[currcons].d;
 
 	size = vcs_size(inode);
 	ret = -EINVAL;
@@ -356,10 +346,10 @@ vcs_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
 
 		con_buf0 = con_buf;
 		orig_count = this_round;
-		maxcol = vc->vc_cols;
+		maxcol = video_num_columns;
 		p = pos;
 		if (!attr) {
-			org0 = org = screen_pos(vc, p, viewed);
+			org0 = org = screen_pos(currcons, p, viewed);
 			col = p % maxcol;
 			p += maxcol - col;
 
@@ -367,11 +357,11 @@ vcs_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
 				unsigned char c = *con_buf0++;
 
 				this_round--;
-				vcs_scr_writew(vc,
-					       (vcs_scr_readw(vc, org) & 0xff00) | c, org);
+				vcs_scr_writew(currcons,
+					       (vcs_scr_readw(currcons, org) & 0xff00) | c, org);
 				org++;
 				if (++col == maxcol) {
-					org = screen_pos(vc, p, viewed);
+					org = screen_pos(currcons, p, viewed);
 					col = 0;
 					p += maxcol;
 				}
@@ -380,34 +370,34 @@ vcs_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
 			if (p < HEADER_SIZE) {
 				char header[HEADER_SIZE];
 
-				getconsxy(vc, header + 2);
+				getconsxy(currcons, header + 2);
 				while (p < HEADER_SIZE && this_round > 0) {
 					this_round--;
 					header[p++] = *con_buf0++;
 				}
 				if (!viewed)
-					putconsxy(vc, header + 2);
+					putconsxy(currcons, header + 2);
 			}
 			p -= HEADER_SIZE;
 			col = (p/2) % maxcol;
 			if (this_round > 0) {
-				org0 = org = screen_pos(vc, p/2, viewed);
+				org0 = org = screen_pos(currcons, p/2, viewed);
 				if ((p & 1) && this_round > 0) {
 					char c;
 
 					this_round--;
 					c = *con_buf0++;
 #ifdef __BIG_ENDIAN
-					vcs_scr_writew(vc, c |
-					     (vcs_scr_readw(vc, org) & 0xff00), org);
+					vcs_scr_writew(currcons, c |
+					     (vcs_scr_readw(currcons, org) & 0xff00), org);
 #else
-					vcs_scr_writew(vc, (c << 8) |
-					     (vcs_scr_readw(vc, org) & 0xff), org);
+					vcs_scr_writew(currcons, (c << 8) |
+					     (vcs_scr_readw(currcons, org) & 0xff), org);
 #endif
 					org++;
 					p++;
 					if (++col == maxcol) {
-						org = screen_pos(vc, p/2, viewed);
+						org = screen_pos(currcons, p/2, viewed);
 						col = 0;
 					}
 				}
@@ -417,12 +407,12 @@ vcs_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
 			while (this_round > 1) {
 				unsigned short w;
 
-				w = get_unaligned(((unsigned short *)con_buf0));
-				vcs_scr_writew(vc, w, org++);
+				w = get_unaligned(((const unsigned short *)con_buf0));
+				vcs_scr_writew(currcons, w, org++);
 				con_buf0 += 2;
 				this_round -= 2;
 				if (++col == maxcol) {
-					org = screen_pos(vc, p, viewed);
+					org = screen_pos(currcons, p, viewed);
 					col = 0;
 					p += maxcol;
 				}
@@ -432,9 +422,9 @@ vcs_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
 
 				c = *con_buf0++;
 #ifdef __BIG_ENDIAN
-				vcs_scr_writew(vc, (vcs_scr_readw(vc, org) & 0xff) | (c << 8), org);
+				vcs_scr_writew(currcons, (vcs_scr_readw(currcons, org) & 0xff) | (c << 8), org);
 #else
-				vcs_scr_writew(vc, (vcs_scr_readw(vc, org) & 0xff00) | c, org);
+				vcs_scr_writew(currcons, (vcs_scr_readw(currcons, org) & 0xff00) | c, org);
 #endif
 			}
 		}
@@ -443,7 +433,7 @@ vcs_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
 		buf += orig_count;
 		pos += orig_count;
 		if (org0)
-			update_region(vc, (unsigned long)(org0), org - org0);
+			update_region(currcons, (unsigned long)(org0), org-org0);
 	}
 	*ppos += written;
 	ret = written;
@@ -459,42 +449,62 @@ unlock_out:
 static int
 vcs_open(struct inode *inode, struct file *filp)
 {
-	unsigned int currcons = iminor(inode) & 127;
+	unsigned int currcons = (MINOR(inode->i_rdev) & 127);
 	if(currcons && !vc_cons_allocated(currcons-1))
 		return -ENXIO;
 	return 0;
 }
 
-static const struct file_operations vcs_fops = {
-	.llseek		= vcs_lseek,
-	.read		= vcs_read,
-	.write		= vcs_write,
-	.open		= vcs_open,
+static struct file_operations vcs_fops = {
+	llseek:		vcs_lseek,
+	read:		vcs_read,
+	write:		vcs_write,
+	open:		vcs_open,
 };
 
-static struct class *vc_class;
+static devfs_handle_t devfs_handle;
 
-void vcs_make_sysfs(struct tty_struct *tty)
+void vcs_make_devfs (unsigned int index, int unregister)
 {
-	class_device_create(vc_class, NULL, MKDEV(VCS_MAJOR, tty->index + 1),
-			NULL, "vcs%u", tty->index + 1);
-	class_device_create(vc_class, NULL, MKDEV(VCS_MAJOR, tty->index + 129),
-			NULL, "vcsa%u", tty->index + 1);
-}
+#ifdef CONFIG_DEVFS_FS
+    char name[8];
 
-void vcs_remove_sysfs(struct tty_struct *tty)
-{
-	class_device_destroy(vc_class, MKDEV(VCS_MAJOR, tty->index + 1));
-	class_device_destroy(vc_class, MKDEV(VCS_MAJOR, tty->index + 129));
+    sprintf (name, "a%u", index + 1);
+    if (unregister)
+    {
+	devfs_unregister ( devfs_find_handle (devfs_handle, name + 1, 0, 0,
+					      DEVFS_SPECIAL_CHR, 0) );
+	devfs_unregister ( devfs_find_handle (devfs_handle, name, 0, 0,
+					      DEVFS_SPECIAL_CHR, 0) );
+    }
+    else
+    {
+	devfs_register (devfs_handle, name + 1, DEVFS_FL_DEFAULT,
+			VCS_MAJOR, index + 1,
+			S_IFCHR | S_IRUSR | S_IWUSR, &vcs_fops, NULL);
+	devfs_register (devfs_handle, name, DEVFS_FL_DEFAULT,
+			VCS_MAJOR, index + 129,
+			S_IFCHR | S_IRUSR | S_IWUSR, &vcs_fops, NULL);
+    }
+#endif /* CONFIG_DEVFS_FS */
 }
 
 int __init vcs_init(void)
 {
-	if (register_chrdev(VCS_MAJOR, "vcs", &vcs_fops))
-		panic("unable to get major %d for vcs device", VCS_MAJOR);
-	vc_class = class_create(THIS_MODULE, "vc");
+	int error;
 
-	class_device_create(vc_class, NULL, MKDEV(VCS_MAJOR, 0), NULL, "vcs");
-	class_device_create(vc_class, NULL, MKDEV(VCS_MAJOR, 128), NULL, "vcsa");
-	return 0;
+	error = devfs_register_chrdev(VCS_MAJOR, "vcs", &vcs_fops);
+
+	if (error)
+		printk("unable to get major %d for vcs device", VCS_MAJOR);
+
+	devfs_handle = devfs_mk_dir (NULL, "vcc", NULL);
+	devfs_register (devfs_handle, "0", DEVFS_FL_DEFAULT,
+			VCS_MAJOR, 0,
+			S_IFCHR | S_IRUSR | S_IWUSR, &vcs_fops, NULL);
+	devfs_register (devfs_handle, "a", DEVFS_FL_DEFAULT,
+			VCS_MAJOR, 128,
+			S_IFCHR | S_IRUSR | S_IWUSR, &vcs_fops, NULL);
+
+	return error;
 }

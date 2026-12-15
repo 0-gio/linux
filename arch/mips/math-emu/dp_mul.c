@@ -3,7 +3,7 @@
  */
 /*
  * MIPS floating point support
- * Copyright (C) 1994-2000 Algorithmics Ltd.
+ * Copyright (C) 1994-2000 Algorithmics Ltd.  All rights reserved.
  * http://www.algor.co.uk
  *
  * ########################################################################
@@ -69,7 +69,7 @@ ieee754dp ieee754dp_mul(ieee754dp x, ieee754dp y)
 		return x;
 
 
-		/* Infinity handling */
+		/* Infinity handeling */
 
 	case CLPAIR(IEEE754_CLASS_INF, IEEE754_CLASS_ZERO):
 	case CLPAIR(IEEE754_CLASS_ZERO, IEEE754_CLASS_INF):
@@ -111,7 +111,7 @@ ieee754dp ieee754dp_mul(ieee754dp x, ieee754dp y)
 	{
 		int re = xe + ye;
 		int rs = xs ^ ys;
-		u64 rm;
+		unsigned long long rm;
 
 		/* shunt to top of word */
 		xm <<= 64 - (DP_MBITS + 1);
@@ -121,23 +121,23 @@ ieee754dp ieee754dp_mul(ieee754dp x, ieee754dp y)
 		 */
 
 		/* 32 * 32 => 64 */
-#define DPXMULT(x,y)	((u64)(x) * (u64)y)
+#define DPXMULT(x,y)	((unsigned long long)(x) * (unsigned long long)y)
 
 		{
 			unsigned lxm = xm;
 			unsigned hxm = xm >> 32;
 			unsigned lym = ym;
 			unsigned hym = ym >> 32;
-			u64 lrm;
-			u64 hrm;
+			unsigned long long lrm;
+			unsigned long long hrm;
 
 			lrm = DPXMULT(lxm, lym);
 			hrm = DPXMULT(hxm, hym);
 
 			{
-				u64 t = DPXMULT(lxm, hym);
+				unsigned long long t = DPXMULT(lxm, hym);
 				{
-					u64 at =
+					unsigned long long at =
 					    lrm + (t << 32);
 					hrm += at < lrm;
 					lrm = at;
@@ -146,9 +146,9 @@ ieee754dp ieee754dp_mul(ieee754dp x, ieee754dp y)
 			}
 
 			{
-				u64 t = DPXMULT(hxm, lym);
+				unsigned long long t = DPXMULT(hxm, lym);
 				{
-					u64 at =
+					unsigned long long at =
 					    lrm + (t << 32);
 					hrm += at < lrm;
 					lrm = at;
@@ -161,7 +161,7 @@ ieee754dp ieee754dp_mul(ieee754dp x, ieee754dp y)
 		/*
 		 * sticky shift down to normal rounding precision
 		 */
-		if ((s64) rm < 0) {
+		if ((signed long long) rm < 0) {
 			rm =
 			    (rm >> (64 - (DP_MBITS + 1 + 3))) |
 			    ((rm << (DP_MBITS + 1 + 3)) != 0);

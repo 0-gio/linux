@@ -4,24 +4,25 @@
  *  Copyright (C) 1991, 1992  Linus Torvalds
  */
 
-#include <linux/time.h>
+#include <linux/sched.h>
 #include <linux/proc_fs.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/string.h>
 #include <linux/stat.h>
 #include <linux/file.h>
+#include <linux/locks.h>
 #include <linux/limits.h>
-#include <linux/init.h>
+#define __NO_VERSION__
 #include <linux/module.h>
 #include <linux/smp_lock.h>
 
 #include <asm/system.h>
 #include <asm/uaccess.h>
 
-#include "internal.h"
+extern void free_proc_entry(struct proc_dir_entry *);
 
-static inline struct proc_dir_entry * de_get(struct proc_dir_entry *de)
+struct proc_dir_entry * de_get(struct proc_dir_entry *de)
 {
 	if (de)
 		atomic_inc(&de->count);
@@ -31,7 +32,7 @@ static inline struct proc_dir_entry * de_get(struct proc_dir_entry *de)
 /*
  * Decrements the use count and checks for deferred deletion.
  */
-static void de_put(struct proc_dir_entry *de)
+void de_put(struct proc_dir_entry *de)
 {
 	if (de) {	
 		lock_kernel();		
@@ -57,21 +58,19 @@ static void de_put(struct proc_dir_entry *de)
  */
 static void proc_delete_inode(struct inode *inode)
 {
-	struct proc_dir_entry *de;
+	struct proc_dir_entry *de = inode->u.generic_ip;
 
-	truncate_inode_pages(&inode->i_data, 0);
+	inode->i_state = I_CLEAR;
 
-	/* Stop tracking associated processes */
-	put_pid(PROC_I(inode)->pid);
-
-	/* Let go of any associated proc directory entry */
-	de = PROC_I(inode)->pde;
+	if (PROC_INODE_PROPER(inode)) {
+		proc_pid_delete_inode(inode);
+		return;
+	}
 	if (de) {
 		if (de->owner)
-			module_put(de->owner);
+			__MOD_DEC_USE_COUNT(de->owner);
 		de_put(de);
 	}
-	clear_inode(inode);
 }
 
 struct vfsmount *proc_mnt;
@@ -81,69 +80,56 @@ static void proc_read_inode(struct inode * inode)
 	inode->i_mtime = inode->i_atime = inode->i_ctime = CURRENT_TIME;
 }
 
-static kmem_cache_t * proc_inode_cachep;
-
-static struct inode *proc_alloc_inode(struct super_block *sb)
+static int proc_statfs(struct super_block *sb, struct statfs *buf)
 {
-	struct proc_inode *ei;
-	struct inode *inode;
-
-	ei = (struct proc_inode *)kmem_cache_alloc(proc_inode_cachep, SLAB_KERNEL);
-	if (!ei)
-		return NULL;
-	ei->pid = NULL;
-	ei->fd = 0;
-	ei->op.proc_get_link = NULL;
-	ei->pde = NULL;
-	inode = &ei->vfs_inode;
-	inode->i_mtime = inode->i_atime = inode->i_ctime = CURRENT_TIME;
-	return inode;
-}
-
-static void proc_destroy_inode(struct inode *inode)
-{
-	kmem_cache_free(proc_inode_cachep, PROC_I(inode));
-}
-
-static void init_once(void * foo, kmem_cache_t * cachep, unsigned long flags)
-{
-	struct proc_inode *ei = (struct proc_inode *) foo;
-
-	if ((flags & (SLAB_CTOR_VERIFY|SLAB_CTOR_CONSTRUCTOR)) ==
-	    SLAB_CTOR_CONSTRUCTOR)
-		inode_init_once(&ei->vfs_inode);
-}
- 
-int __init proc_init_inodecache(void)
-{
-	proc_inode_cachep = kmem_cache_create("proc_inode_cache",
-					     sizeof(struct proc_inode),
-					     0, (SLAB_RECLAIM_ACCOUNT|
-						SLAB_MEM_SPREAD),
-					     init_once, NULL);
-	if (proc_inode_cachep == NULL)
-		return -ENOMEM;
-	return 0;
-}
-
-static int proc_remount(struct super_block *sb, int *flags, char *data)
-{
-	*flags |= MS_NODIRATIME;
+	buf->f_type = PROC_SUPER_MAGIC;
+	buf->f_bsize = PAGE_SIZE/sizeof(long);
+	buf->f_bfree = 0;
+	buf->f_bavail = 0;
+	buf->f_ffree = 0;
+	buf->f_namelen = NAME_MAX;
 	return 0;
 }
 
 static struct super_operations proc_sops = { 
-	.alloc_inode	= proc_alloc_inode,
-	.destroy_inode	= proc_destroy_inode,
-	.read_inode	= proc_read_inode,
-	.drop_inode	= generic_delete_inode,
-	.delete_inode	= proc_delete_inode,
-	.statfs		= simple_statfs,
-	.remount_fs	= proc_remount,
+	read_inode:	proc_read_inode,
+	put_inode:	force_delete,
+	delete_inode:	proc_delete_inode,
+	statfs:		proc_statfs,
 };
 
-struct inode *proc_get_inode(struct super_block *sb, unsigned int ino,
-				struct proc_dir_entry *de)
+
+static int parse_options(char *options,uid_t *uid,gid_t *gid)
+{
+	char *this_char,*value;
+
+	*uid = current->uid;
+	*gid = current->gid;
+	if (!options) return 1;
+	for (this_char = strtok(options,","); this_char; this_char = strtok(NULL,",")) {
+		if ((value = strchr(this_char,'=')) != NULL)
+			*value++ = 0;
+		if (!strcmp(this_char,"uid")) {
+			if (!value || !*value)
+				return 0;
+			*uid = simple_strtoul(value,&value,0);
+			if (*value)
+				return 0;
+		}
+		else if (!strcmp(this_char,"gid")) {
+			if (!value || !*value)
+				return 0;
+			*gid = simple_strtoul(value,&value,0);
+			if (*value)
+				return 0;
+		}
+		else return 1;
+	}
+	return 1;
+}
+
+struct inode * proc_get_inode(struct super_block * sb, int ino,
+				struct proc_dir_entry * de)
 {
 	struct inode * inode;
 
@@ -151,71 +137,74 @@ struct inode *proc_get_inode(struct super_block *sb, unsigned int ino,
 	 * Increment the use count so the dir entry can't disappear.
 	 */
 	de_get(de);
-
-	WARN_ON(de && de->deleted);
-
-	if (de != NULL && !try_module_get(de->owner))
-		goto out_mod;
+#if 1
+/* shouldn't ever happen */
+if (de && de->deleted)
+printk("proc_iget: using deleted entry %s, count=%d\n", de->name, atomic_read(&de->count));
+#endif
 
 	inode = iget(sb, ino);
 	if (!inode)
-		goto out_ino;
-
-	PROC_I(inode)->pde = de;
+		goto out_fail;
+	
+	inode->u.generic_ip = (void *) de;
 	if (de) {
 		if (de->mode) {
 			inode->i_mode = de->mode;
 			inode->i_uid = de->uid;
-#ifdef CONFIG_GRKERNSEC_PROC_USERGROUP
-			inode->i_gid = CONFIG_GRKERNSEC_PROC_GID;
-#else
 			inode->i_gid = de->gid;
-#endif
 		}
 		if (de->size)
 			inode->i_size = de->size;
 		if (de->nlink)
 			inode->i_nlink = de->nlink;
+		if (de->owner)
+			__MOD_INC_USE_COUNT(de->owner);
 		if (de->proc_iops)
 			inode->i_op = de->proc_iops;
 		if (de->proc_fops)
 			inode->i_fop = de->proc_fops;
+		else if (S_ISBLK(de->mode)||S_ISCHR(de->mode)||S_ISFIFO(de->mode))
+			init_special_inode(inode,de->mode,kdev_t_to_nr(de->rdev));
 	}
 
+out:
 	return inode;
 
-out_ino:
-	if (de != NULL)
-		module_put(de->owner);
-out_mod:
+out_fail:
 	de_put(de);
-	return NULL;
+	goto out;
 }			
 
-int proc_fill_super(struct super_block *s, void *data, int silent)
+struct super_block *proc_read_super(struct super_block *s,void *data, 
+				    int silent)
 {
 	struct inode * root_inode;
+	struct task_struct *p;
 
-	s->s_flags |= MS_NODIRATIME | MS_NOSUID | MS_NOEXEC;
 	s->s_blocksize = 1024;
 	s->s_blocksize_bits = 10;
 	s->s_magic = PROC_SUPER_MAGIC;
 	s->s_op = &proc_sops;
-	s->s_time_gran = 1;
 	
 	root_inode = proc_get_inode(s, PROC_ROOT_INO, &proc_root);
 	if (!root_inode)
 		goto out_no_root;
-	root_inode->i_uid = 0;
-	root_inode->i_gid = 0;
+	/*
+	 * Fixup the root inode's nlink value
+	 */
+	read_lock(&tasklist_lock);
+	for_each_task(p) if (p->pid) root_inode->i_nlink++;
+	read_unlock(&tasklist_lock);
 	s->s_root = d_alloc_root(root_inode);
 	if (!s->s_root)
 		goto out_no_root;
-	return 0;
+	parse_options(data, &root_inode->i_uid, &root_inode->i_gid);
+	return s;
 
 out_no_root:
 	printk("proc_read_super: get root inode failed\n");
 	iput(root_inode);
-	return -ENOMEM;
+	return NULL;
 }
 MODULE_LICENSE("GPL");

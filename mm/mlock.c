@@ -2,154 +2,166 @@
  *	linux/mm/mlock.c
  *
  *  (C) Copyright 1995 Linus Torvalds
- *  (C) Copyright 2002 Christoph Hellwig
  */
-
-#include <linux/capability.h>
+#include <linux/slab.h>
+#include <linux/shm.h>
 #include <linux/mman.h>
-#include <linux/mm.h>
-#include <linux/mempolicy.h>
-#include <linux/syscalls.h>
-#include <linux/grsecurity.h>
+#include <linux/smp_lock.h>
+#include <linux/pagemap.h>
 
-static int __mlock_fixup(struct vm_area_struct *vma, struct vm_area_struct **prev,
-	unsigned long start, unsigned long end, unsigned int newflags);
+#include <asm/uaccess.h>
+#include <asm/pgtable.h>
 
-static int mlock_fixup(struct vm_area_struct *vma, struct vm_area_struct **prev,
-	unsigned long start, unsigned long end, unsigned int newflags)
+static inline int mlock_fixup_all(struct vm_area_struct * vma, int newflags)
 {
-	struct mm_struct * mm = vma->vm_mm;
-	int pages;
-	int ret;
-
-#ifdef CONFIG_PAX_SEGMEXEC
-	struct vm_area_struct * vma_m = NULL, *prev_m;
-	unsigned long start_m = 0UL, end_m = 0UL, newflags_m = 0UL;
-
-	if (vma->vm_flags & VM_MIRROR) {
-		start_m = vma->vm_start + vma->vm_mirror;
-		vma_m = find_vma_prev(mm, start_m, &prev_m);
-		if (!vma_m || vma_m->vm_start != start_m || !(vma_m->vm_flags & VM_MIRROR)) {
-			printk("PAX: VMMIRROR: mlock bug in %s, %08lx\n", current->comm, vma->vm_start);
-			return -ENOMEM;
-		}
-
-		start_m = start + vma->vm_mirror;
-		end_m = end + vma->vm_mirror;
-		if (newflags & VM_LOCKED)
-			newflags_m = vma_m->vm_flags | VM_LOCKED;
-		else
-			newflags_m = vma_m->vm_flags & ~VM_LOCKED;
-		ret = __mlock_fixup(vma_m, &prev_m, start_m, end_m, newflags_m);
-		if (ret)
-			return ret;
-	}
-#endif
-
-	ret = __mlock_fixup(vma, prev, start, end, newflags);
-	if (ret)
-		return ret;
-
-	/*
-	 * vm_flags is protected by the mmap_sem held in write mode.
-	 * It's okay if try_to_unmap_one unmaps a page just after we
-	 * set VM_LOCKED, make_pages_present below will bring it back.
-	 */
+	spin_lock(&vma->vm_mm->page_table_lock);
 	vma->vm_flags = newflags;
-
-#ifdef CONFIG_PAX_SEGMEXEC
-	if (vma->vm_flags & VM_MIRROR)
-		vma_m->vm_flags = newflags_m;
-#endif
-
-	/*
-	 * Keep track of amount of locked VM.
-	 */
-	pages = (end - start) >> PAGE_SHIFT;
-	if (newflags & VM_LOCKED) {
-		pages = -pages;
-		if (!(newflags & VM_IO))
-			ret = make_pages_present(start, end);
-	}
-
-	mm->locked_vm -= pages;
-
-#ifdef CONFIG_PAX_SEGMEXEC
-	if (vma->vm_flags & VM_MIRROR)
-		mm->locked_vm -= pages;
-#endif
-
-	if (ret == -ENOMEM)
-		ret = -EAGAIN;
-	return ret;
+	spin_unlock(&vma->vm_mm->page_table_lock);
+	return 0;
 }
 
-static int __mlock_fixup(struct vm_area_struct *vma, struct vm_area_struct **prev,
+static inline int mlock_fixup_start(struct vm_area_struct * vma,
+	unsigned long end, int newflags)
+{
+	struct vm_area_struct * n;
+
+	n = kmem_cache_alloc(vm_area_cachep, SLAB_KERNEL);
+	if (!n)
+		return -EAGAIN;
+	*n = *vma;
+	n->vm_end = end;
+	n->vm_flags = newflags;
+	n->vm_raend = 0;
+	if (n->vm_file)
+		get_file(n->vm_file);
+	if (n->vm_ops && n->vm_ops->open)
+		n->vm_ops->open(n);
+	vma->vm_pgoff += (end - vma->vm_start) >> PAGE_SHIFT;
+	lock_vma_mappings(vma);
+	spin_lock(&vma->vm_mm->page_table_lock);
+	vma->vm_start = end;
+	__insert_vm_struct(current->mm, n);
+	spin_unlock(&vma->vm_mm->page_table_lock);
+	unlock_vma_mappings(vma);
+	return 0;
+}
+
+static inline int mlock_fixup_end(struct vm_area_struct * vma,
+	unsigned long start, int newflags)
+{
+	struct vm_area_struct * n;
+
+	n = kmem_cache_alloc(vm_area_cachep, SLAB_KERNEL);
+	if (!n)
+		return -EAGAIN;
+	*n = *vma;
+	n->vm_start = start;
+	n->vm_pgoff += (n->vm_start - vma->vm_start) >> PAGE_SHIFT;
+	n->vm_flags = newflags;
+	n->vm_raend = 0;
+	if (n->vm_file)
+		get_file(n->vm_file);
+	if (n->vm_ops && n->vm_ops->open)
+		n->vm_ops->open(n);
+	lock_vma_mappings(vma);
+	spin_lock(&vma->vm_mm->page_table_lock);
+	vma->vm_end = start;
+	__insert_vm_struct(current->mm, n);
+	spin_unlock(&vma->vm_mm->page_table_lock);
+	unlock_vma_mappings(vma);
+	return 0;
+}
+
+static inline int mlock_fixup_middle(struct vm_area_struct * vma,
+	unsigned long start, unsigned long end, int newflags)
+{
+	struct vm_area_struct * left, * right;
+
+	left = kmem_cache_alloc(vm_area_cachep, SLAB_KERNEL);
+	if (!left)
+		return -EAGAIN;
+	right = kmem_cache_alloc(vm_area_cachep, SLAB_KERNEL);
+	if (!right) {
+		kmem_cache_free(vm_area_cachep, left);
+		return -EAGAIN;
+	}
+	*left = *vma;
+	*right = *vma;
+	left->vm_end = start;
+	right->vm_start = end;
+	right->vm_pgoff += (right->vm_start - left->vm_start) >> PAGE_SHIFT;
+	vma->vm_flags = newflags;
+	left->vm_raend = 0;
+	right->vm_raend = 0;
+	if (vma->vm_file)
+		atomic_add(2, &vma->vm_file->f_count);
+
+	if (vma->vm_ops && vma->vm_ops->open) {
+		vma->vm_ops->open(left);
+		vma->vm_ops->open(right);
+	}
+	vma->vm_raend = 0;
+	vma->vm_pgoff += (start - vma->vm_start) >> PAGE_SHIFT;
+	lock_vma_mappings(vma);
+	spin_lock(&vma->vm_mm->page_table_lock);
+	vma->vm_start = start;
+	vma->vm_end = end;
+	vma->vm_flags = newflags;
+	__insert_vm_struct(current->mm, left);
+	__insert_vm_struct(current->mm, right);
+	spin_unlock(&vma->vm_mm->page_table_lock);
+	unlock_vma_mappings(vma);
+	return 0;
+}
+
+static int mlock_fixup(struct vm_area_struct * vma, 
 	unsigned long start, unsigned long end, unsigned int newflags)
 {
-	struct mm_struct * mm = vma->vm_mm;
-	pgoff_t pgoff;
-	int ret = 0;
+	int pages, retval;
 
-	if (newflags == vma->vm_flags) {
-		*prev = vma;
-		goto out;
+	if (newflags == vma->vm_flags)
+		return 0;
+
+	if (start == vma->vm_start) {
+		if (end == vma->vm_end)
+			retval = mlock_fixup_all(vma, newflags);
+		else
+			retval = mlock_fixup_start(vma, end, newflags);
+	} else {
+		if (end == vma->vm_end)
+			retval = mlock_fixup_end(vma, start, newflags);
+		else
+			retval = mlock_fixup_middle(vma, start, end, newflags);
 	}
-
-	pgoff = vma->vm_pgoff + ((start - vma->vm_start) >> PAGE_SHIFT);
-	*prev = vma_merge(mm, *prev, start, end, newflags, vma->anon_vma,
-			  vma->vm_file, pgoff, vma_policy(vma));
-	if (*prev) {
-		vma = *prev;
-		goto out;
+	if (!retval) {
+		/* keep track of amount of locked VM */
+		pages = (end - start) >> PAGE_SHIFT;
+		if (newflags & VM_LOCKED) {
+			pages = -pages;
+			make_pages_present(start, end);
+		}
+		vma->vm_mm->locked_vm -= pages;
 	}
-
-	*prev = vma;
-
-	if (start != vma->vm_start) {
-		ret = split_vma(mm, vma, start, 1);
-		if (ret)
-			goto out;
-	}
-
-	if (end != vma->vm_end)
-		ret = split_vma(mm, vma, end, 0);
-
-out:
-	if (ret == -ENOMEM)
-		ret = -EAGAIN;
-	return ret;
+	return retval;
 }
 
 static int do_mlock(unsigned long start, size_t len, int on)
 {
 	unsigned long nstart, end, tmp;
-	struct vm_area_struct * vma, * prev;
+	struct vm_area_struct * vma, * next;
 	int error;
 
+	if (on && !capable(CAP_IPC_LOCK))
+		return -EPERM;
 	len = PAGE_ALIGN(len);
 	end = start + len;
 	if (end < start)
 		return -EINVAL;
 	if (end == start)
 		return 0;
-
-#ifdef CONFIG_PAX_SEGMEXEC
-	if (current->mm->pax_flags & MF_PAX_SEGMEXEC) {
-		if (end > SEGMEXEC_TASK_SIZE)
-			return -EINVAL;
-	} else
-#endif
-
-	if (end > TASK_SIZE)
-		return -EINVAL;
-
-	vma = find_vma_prev(current->mm, start, &prev);
+	vma = find_vma(current->mm, start);
 	if (!vma || vma->vm_start > start)
 		return -ENOMEM;
-
-	if (start > vma->vm_start)
-		prev = vma;
 
 	for (nstart = start ; ; ) {
 		unsigned int newflags;
@@ -160,19 +172,18 @@ static int do_mlock(unsigned long start, size_t len, int on)
 		if (!on)
 			newflags &= ~VM_LOCKED;
 
+		if (vma->vm_end >= end) {
+			error = mlock_fixup(vma, nstart, end, newflags);
+			break;
+		}
+
 		tmp = vma->vm_end;
-		if (tmp > end)
-			tmp = end;
-		error = mlock_fixup(vma, &prev, nstart, tmp, newflags);
+		next = vma->vm_next;
+		error = mlock_fixup(vma, nstart, tmp, newflags);
 		if (error)
 			break;
 		nstart = tmp;
-		if (nstart < prev->vm_end)
-			nstart = prev->vm_end;
-		if (nstart >= end)
-			break;
-
-		vma = prev->vm_next;
+		vma = next;
 		if (!vma || vma->vm_start != nstart) {
 			error = -ENOMEM;
 			break;
@@ -187,9 +198,6 @@ asmlinkage long sys_mlock(unsigned long start, size_t len)
 	unsigned long lock_limit;
 	int error = -ENOMEM;
 
-	if (!can_do_mlock())
-		return -EPERM;
-
 	down_write(&current->mm->mmap_sem);
 	len = PAGE_ALIGN(len + (start & ~PAGE_MASK));
 	start &= PAGE_MASK;
@@ -197,13 +205,20 @@ asmlinkage long sys_mlock(unsigned long start, size_t len)
 	locked = len >> PAGE_SHIFT;
 	locked += current->mm->locked_vm;
 
-	lock_limit = current->signal->rlim[RLIMIT_MEMLOCK].rlim_cur;
+	lock_limit = current->rlim[RLIMIT_MEMLOCK].rlim_cur;
 	lock_limit >>= PAGE_SHIFT;
 
 	/* check against resource limits */
-	gr_learn_resource(current, RLIMIT_MEMLOCK, (current->mm->locked_vm << PAGE_SHIFT) + len, 1);
-	if ((locked <= lock_limit) || capable(CAP_IPC_LOCK))
-		error = do_mlock(start, len, 1);
+	if (locked > lock_limit)
+		goto out;
+
+	/* we may lock at most half of physical memory... */
+	/* (this check is pretty bogus, but doesn't hurt) */
+	if (locked > num_physpages/2)
+		goto out;
+
+	error = do_mlock(start, len, 1);
+out:
 	up_write(&current->mm->mmap_sem);
 	return error;
 }
@@ -222,37 +237,30 @@ asmlinkage long sys_munlock(unsigned long start, size_t len)
 
 static int do_mlockall(int flags)
 {
-	struct vm_area_struct * vma, * prev = NULL;
-	unsigned int def_flags = 0;
+	int error;
+	unsigned int def_flags;
+	struct vm_area_struct * vma;
 
+	if (!capable(CAP_IPC_LOCK))
+		return -EPERM;
+
+	def_flags = 0;
 	if (flags & MCL_FUTURE)
 		def_flags = VM_LOCKED;
 	current->mm->def_flags = def_flags;
-	if (flags == MCL_FUTURE)
-		goto out;
 
-	for (vma = current->mm->mmap; vma ; vma = prev->vm_next) {
+	error = 0;
+	for (vma = current->mm->mmap; vma ; vma = vma->vm_next) {
 		unsigned int newflags;
-
-#ifdef CONFIG_PAX_SEGMEXEC
-		if (current->mm->pax_flags & MF_PAX_SEGMEXEC) {
-			if (vma->vm_end > SEGMEXEC_TASK_SIZE)
-				break;
-		} else
-#endif
-
-		if (vma->vm_end > TASK_SIZE)
-			break;
 
 		newflags = vma->vm_flags | VM_LOCKED;
 		if (!(flags & MCL_CURRENT))
 			newflags &= ~VM_LOCKED;
-
-		/* Ignore errors */
-		mlock_fixup(vma, &prev, vma->vm_start, vma->vm_end, newflags);
+		error = mlock_fixup(vma, vma->vm_start, vma->vm_end, newflags);
+		if (error)
+			break;
 	}
-out:
-	return 0;
+	return error;
 }
 
 asmlinkage long sys_mlockall(int flags)
@@ -260,25 +268,25 @@ asmlinkage long sys_mlockall(int flags)
 	unsigned long lock_limit;
 	int ret = -EINVAL;
 
+	down_write(&current->mm->mmap_sem);
 	if (!flags || (flags & ~(MCL_CURRENT | MCL_FUTURE)))
 		goto out;
 
-	ret = -EPERM;
-	if (!can_do_mlock())
-		goto out;
-
-	down_write(&current->mm->mmap_sem);
-
-	lock_limit = current->signal->rlim[RLIMIT_MEMLOCK].rlim_cur;
+	lock_limit = current->rlim[RLIMIT_MEMLOCK].rlim_cur;
 	lock_limit >>= PAGE_SHIFT;
 
 	ret = -ENOMEM;
-	gr_learn_resource(current, RLIMIT_MEMLOCK, current->mm->total_vm, 1);
-	if (!(flags & MCL_CURRENT) || (current->mm->total_vm <= lock_limit) ||
-	    capable(CAP_IPC_LOCK))
-		ret = do_mlockall(flags);
-	up_write(&current->mm->mmap_sem);
+	if (current->mm->total_vm > lock_limit)
+		goto out;
+
+	/* we may lock at most half of physical memory... */
+	/* (this check is pretty bogus, but doesn't hurt) */
+	if (current->mm->total_vm > num_physpages/2)
+		goto out;
+
+	ret = do_mlockall(flags);
 out:
+	up_write(&current->mm->mmap_sem);
 	return ret;
 }
 
@@ -290,37 +298,4 @@ asmlinkage long sys_munlockall(void)
 	ret = do_mlockall(0);
 	up_write(&current->mm->mmap_sem);
 	return ret;
-}
-
-/*
- * Objects with different lifetime than processes (SHM_LOCK and SHM_HUGETLB
- * shm segments) get accounted against the user_struct instead.
- */
-static DEFINE_SPINLOCK(shmlock_user_lock);
-
-int user_shm_lock(size_t size, struct user_struct *user)
-{
-	unsigned long lock_limit, locked;
-	int allowed = 0;
-
-	locked = (size + PAGE_SIZE - 1) >> PAGE_SHIFT;
-	lock_limit = current->signal->rlim[RLIMIT_MEMLOCK].rlim_cur;
-	lock_limit >>= PAGE_SHIFT;
-	spin_lock(&shmlock_user_lock);
-	if (locked + user->locked_shm > lock_limit && !capable(CAP_IPC_LOCK))
-		goto out;
-	get_uid(user);
-	user->locked_shm += locked;
-	allowed = 1;
-out:
-	spin_unlock(&shmlock_user_lock);
-	return allowed;
-}
-
-void user_shm_unlock(size_t size, struct user_struct *user)
-{
-	spin_lock(&shmlock_user_lock);
-	user->locked_shm -= (size + PAGE_SIZE - 1) >> PAGE_SHIFT;
-	spin_unlock(&shmlock_user_lock);
-	free_uid(user);
 }

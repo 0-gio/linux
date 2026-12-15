@@ -12,43 +12,37 @@
 #include <linux/mm.h>
 #include <linux/slab.h>
 #include <linux/smp_lock.h>
-#include <linux/fs.h>
-#include <linux/pipe_fs_i.h>
 
-static void wait_for_partner(struct inode* inode, unsigned int *cnt)
+static void wait_for_partner(struct inode* inode, unsigned int* cnt)
 {
 	int cur = *cnt;	
-
-	while (cur == *cnt) {
-		pipe_wait(inode->i_pipe);
-		if (signal_pending(current))
+	while(cur == *cnt) {
+		pipe_wait(inode);
+		if(signal_pending(current))
 			break;
 	}
 }
 
 static void wake_up_partner(struct inode* inode)
 {
-	wake_up_interruptible(&inode->i_pipe->wait);
+	wake_up_interruptible(PIPE_WAIT(*inode));
 }
 
 static int fifo_open(struct inode *inode, struct file *filp)
 {
-	struct pipe_inode_info *pipe;
 	int ret;
 
-	mutex_lock(&inode->i_mutex);
-	pipe = inode->i_pipe;
-	if (!pipe) {
+	ret = -ERESTARTSYS;
+	lock_kernel();
+	if (down_interruptible(PIPE_SEM(*inode)))
+		goto err_nolock_nocleanup;
+
+	if (!inode->i_pipe) {
 		ret = -ENOMEM;
-		pipe = alloc_pipe_info(inode);
-		if (!pipe)
+		if(!pipe_new(inode))
 			goto err_nocleanup;
-		inode->i_pipe = pipe;
 	}
 	filp->f_version = 0;
-
-	/* We can only do regular read/write on fifos */
-	filp->f_mode &= (FMODE_READ | FMODE_WRITE);
 
 	switch (filp->f_mode) {
 	case 1:
@@ -58,18 +52,18 @@ static int fifo_open(struct inode *inode, struct file *filp)
 	 *  opened, even when there is no process writing the FIFO.
 	 */
 		filp->f_op = &read_fifo_fops;
-		pipe->r_counter++;
-		if (pipe->readers++ == 0)
+		PIPE_RCOUNTER(*inode)++;
+		if (PIPE_READERS(*inode)++ == 0)
 			wake_up_partner(inode);
 
-		if (!pipe->writers) {
+		if (!PIPE_WRITERS(*inode)) {
 			if ((filp->f_flags & O_NONBLOCK)) {
 				/* suppress POLLHUP until we have
 				 * seen a writer */
-				filp->f_version = pipe->w_counter;
+				filp->f_version = PIPE_WCOUNTER(*inode);
 			} else 
 			{
-				wait_for_partner(inode, &pipe->w_counter);
+				wait_for_partner(inode, &PIPE_WCOUNTER(*inode));
 				if(signal_pending(current))
 					goto err_rd;
 			}
@@ -83,16 +77,16 @@ static int fifo_open(struct inode *inode, struct file *filp)
 	 *  errno=ENXIO when there is no process reading the FIFO.
 	 */
 		ret = -ENXIO;
-		if ((filp->f_flags & O_NONBLOCK) && !pipe->readers)
+		if ((filp->f_flags & O_NONBLOCK) && !PIPE_READERS(*inode))
 			goto err;
 
 		filp->f_op = &write_fifo_fops;
-		pipe->w_counter++;
-		if (!pipe->writers++)
+		PIPE_WCOUNTER(*inode)++;
+		if (!PIPE_WRITERS(*inode)++)
 			wake_up_partner(inode);
 
-		if (!pipe->readers) {
-			wait_for_partner(inode, &pipe->r_counter);
+		if (!PIPE_READERS(*inode)) {
+			wait_for_partner(inode, &PIPE_RCOUNTER(*inode));
 			if (signal_pending(current))
 				goto err_wr;
 		}
@@ -107,11 +101,11 @@ static int fifo_open(struct inode *inode, struct file *filp)
 	 */
 		filp->f_op = &rdwr_fifo_fops;
 
-		pipe->readers++;
-		pipe->writers++;
-		pipe->r_counter++;
-		pipe->w_counter++;
-		if (pipe->readers == 1 || pipe->writers == 1)
+		PIPE_READERS(*inode)++;
+		PIPE_WRITERS(*inode)++;
+		PIPE_RCOUNTER(*inode)++;
+		PIPE_WCOUNTER(*inode)++;
+		if (PIPE_READERS(*inode) == 1 || PIPE_WRITERS(*inode) == 1)
 			wake_up_partner(inode);
 		break;
 
@@ -121,27 +115,35 @@ static int fifo_open(struct inode *inode, struct file *filp)
 	}
 
 	/* Ok! */
-	mutex_unlock(&inode->i_mutex);
+	up(PIPE_SEM(*inode));
+	unlock_kernel();
 	return 0;
 
 err_rd:
-	if (!--pipe->readers)
-		wake_up_interruptible(&pipe->wait);
+	if (!--PIPE_READERS(*inode))
+		wake_up_interruptible(PIPE_WAIT(*inode));
 	ret = -ERESTARTSYS;
 	goto err;
 
 err_wr:
-	if (!--pipe->writers)
-		wake_up_interruptible(&pipe->wait);
+	if (!--PIPE_WRITERS(*inode))
+		wake_up_interruptible(PIPE_WAIT(*inode));
 	ret = -ERESTARTSYS;
 	goto err;
 
 err:
-	if (!pipe->readers && !pipe->writers)
-		free_pipe_info(inode);
+	if (!PIPE_READERS(*inode) && !PIPE_WRITERS(*inode)) {
+		struct pipe_inode_info *info = inode->i_pipe;
+		inode->i_pipe = NULL;
+		free_page((unsigned long)info->base);
+		kfree(info);
+	}
 
 err_nocleanup:
-	mutex_unlock(&inode->i_mutex);
+	up(PIPE_SEM(*inode));
+
+err_nolock_nocleanup:
+	unlock_kernel();
 	return ret;
 }
 
@@ -150,6 +152,6 @@ err_nocleanup:
  * is contain the open that then fills in the correct operations
  * depending on the access mode of the file...
  */
-const struct file_operations def_fifo_fops = {
-	.open		= fifo_open,	/* will set read or write pipe_fops */
+struct file_operations def_fifo_fops = {
+	open:		fifo_open,	/* will set read or write pipe_fops */
 };

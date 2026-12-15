@@ -1,4 +1,4 @@
-/* $Id: bbc_i2c.c,v 1.2 2001/04/02 09:59:08 davem Exp $
+/* $Id: bbc_i2c.c,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $
  * bbc_i2c.c: I2C low-level driver for BBC device on UltraSPARC-III
  *            platforms.
  *
@@ -13,7 +13,6 @@
 #include <linux/wait.h>
 #include <linux/delay.h>
 #include <linux/init.h>
-#include <linux/interrupt.h>
 #include <asm/oplib.h>
 #include <asm/ebus.h>
 #include <asm/spitfire.h>
@@ -57,8 +56,8 @@ struct bbc_i2c_bus {
 	struct bbc_i2c_bus		*next;
 	int				index;
 	spinlock_t			lock;
-	void				__iomem *i2c_bussel_reg;
-	void				__iomem *i2c_control_regs;
+	void				*i2c_bussel_reg;
+	void				*i2c_control_regs;
 	unsigned char			own, clock;
 
 	wait_queue_head_t		wq;
@@ -189,13 +188,13 @@ static int wait_for_pin(struct bbc_i2c_bus *bp, u8 *status)
 	while (limit-- > 0) {
 		u8 val;
 
-		set_current_state(TASK_INTERRUPTIBLE);
+		current->state = TASK_INTERRUPTIBLE;
 		*status = val = readb(bp->i2c_control_regs + 0);
 		if ((val & I2C_PCF_PIN) == 0) {
 			ret = 0;
 			break;
 		}
-		msleep_interruptible(250);
+		schedule_timeout(HZ/4);
 	}
 	remove_wait_queue(&bp->wq, &wait);
 	bp->waiting = 0;
@@ -331,7 +330,7 @@ EXPORT_SYMBOL(bbc_i2c_readb);
 EXPORT_SYMBOL(bbc_i2c_write_buf);
 EXPORT_SYMBOL(bbc_i2c_read_buf);
 
-static irqreturn_t bbc_i2c_interrupt(int irq, void *dev_id)
+static void bbc_i2c_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	struct bbc_i2c_bus *bp = dev_id;
 
@@ -341,8 +340,6 @@ static irqreturn_t bbc_i2c_interrupt(int irq, void *dev_id)
 	if (bp->waiting &&
 	    !(readb(bp->i2c_control_regs + 0x0) & I2C_PCF_PIN))
 		wake_up(&bp->wq);
-
-	return IRQ_HANDLED;
 }
 
 static void __init reset_one_i2c(struct bbc_i2c_bus *bp)
@@ -377,7 +374,7 @@ static int __init attach_one_i2c(struct linux_ebus_device *edev, int index)
 	bp->waiting = 0;
 	init_waitqueue_head(&bp->wq);
 	if (request_irq(edev->irqs[0], bbc_i2c_interrupt,
-			IRQF_SHARED, "bbc_i2c", bp))
+			SA_SHIRQ, "bbc_i2c", bp))
 		goto fail;
 
 	bp->index = index;
@@ -423,30 +420,28 @@ static int __init bbc_present(void)
 
 	for_each_ebus(ebus) {
 		for_each_ebusdev(edev, ebus) {
-			if (!strcmp(edev->prom_node->name, "bbc"))
+			if (!strcmp(edev->prom_name, "bbc"))
 				return 1;
 		}
 	}
 	return 0;
 }
 
-extern int bbc_envctrl_init(void);
+extern void bbc_envctrl_init(void);
 extern void bbc_envctrl_cleanup(void);
-static void bbc_i2c_cleanup(void);
 
 static int __init bbc_i2c_init(void)
 {
 	struct linux_ebus *ebus = NULL;
 	struct linux_ebus_device *edev = NULL;
-	int err, index = 0;
+	int index = 0;
 
-	if ((tlb_type != cheetah && tlb_type != cheetah_plus) ||
-	    !bbc_present())
+	if (tlb_type != cheetah || !bbc_present())
 		return -ENODEV;
 
 	for_each_ebus(ebus) {
 		for_each_ebusdev(edev, ebus) {
-			if (!strcmp(edev->prom_node->name, "i2c")) {
+			if (!strcmp(edev->prom_name, "i2c")) {
 				if (!attach_one_i2c(edev, index))
 					index++;
 			}
@@ -456,13 +451,11 @@ static int __init bbc_i2c_init(void)
 	if (!index)
 		return -ENODEV;
 
-	err = bbc_envctrl_init();
-	if (err)
-		bbc_i2c_cleanup();
-	return err;
+	bbc_envctrl_init();
+	return 0;
 }
 
-static void bbc_i2c_cleanup(void)
+static void __exit bbc_i2c_cleanup(void)
 {
 	struct bbc_i2c_bus *bp = all_bbc_i2c;
 
@@ -487,4 +480,3 @@ static void bbc_i2c_cleanup(void)
 
 module_init(bbc_i2c_init);
 module_exit(bbc_i2c_cleanup);
-MODULE_LICENSE("GPL");

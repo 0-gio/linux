@@ -1,4 +1,4 @@
-/*	$Id: aurora.c,v 1.19 2002/01/08 16:00:16 davem Exp $
+/*	$Id: aurora.c,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $
  *	linux/drivers/sbus/char/aurora.c -- Aurora multiport driver
  *
  *	Copyright (c) 1999 by Oliver Aldulea (oli at bv dot ro)
@@ -59,13 +59,15 @@
 #include <linux/mm.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
+#include <linux/tqueue.h>
 #include <linux/delay.h>
-#include <linux/bitops.h>
 
 #include <asm/io.h>
 #include <asm/irq.h>
 #include <asm/oplib.h>
 #include <asm/system.h>
+#include <asm/segment.h>
+#include <asm/bitops.h>
 #include <asm/kdebug.h>
 #include <asm/sbus.h>
 #include <asm/uaccess.h>
@@ -81,7 +83,13 @@ unsigned char irqs[4] = {
 int irqhit=0;
 #endif
 
-static struct tty_driver *aurora_driver;
+#ifndef MIN
+#define MIN(a,b) ((a) < (b) ? (a) : (b))
+#endif
+
+#define AURORA_TYPE_NORMAL	1
+
+static struct tty_driver aurora_driver;
 static struct Aurora_board aurora_board[AURORA_NBOARD] = {
 	{0,},
 };
@@ -92,11 +100,16 @@ static struct Aurora_port aurora_port[AURORA_TNPORTS] =  {
 
 /* no longer used. static struct Aurora_board * IRQ_to_board[16] = { NULL, } ;*/
 static unsigned char * tmp_buf = NULL;
+static DECLARE_MUTEX(tmp_buf_sem);
+static int    aurora_refcount = 0;
+static struct tty_struct * aurora_table[AURORA_TNPORTS] = { NULL, };
+static struct termios * aurora_termios[AURORA_TNPORTS] = { NULL, };
+static struct termios * aurora_termios_locked[AURORA_TNPORTS] = { NULL, };
 
 DECLARE_TASK_QUEUE(tq_aurora);
 
 static inline int aurora_paranoia_check(struct Aurora_port const * port,
-				    char *name, const char *routine)
+				    kdev_t device, const char *routine)
 {
 #ifdef AURORA_PARANOIA_CHECK
 	static const char *badmagic =
@@ -105,11 +118,11 @@ static inline int aurora_paranoia_check(struct Aurora_port const * port,
 		KERN_DEBUG "aurora: Warning: null aurora port for device %s in %s\n";
 
 	if (!port) {
-		printk(badinfo, name, routine);
+		printk(badinfo, kdevname(device), routine);
 		return 1;
 	}
 	if (port->magic != AURORA_MAGIC) {
-		printk(badmagic, name, routine);
+		printk(badmagic, kdevname(device), routine);
 		return 1;
 	}
 #endif
@@ -123,25 +136,25 @@ static inline int aurora_paranoia_check(struct Aurora_port const * port,
  */
 
 /* Get board number from pointer */
-static inline int board_No (struct Aurora_board const * bp)
+extern inline int board_No (struct Aurora_board const * bp)
 {
 	return bp - aurora_board;
 }
 
 /* Get port number from pointer */
-static inline int port_No (struct Aurora_port const * port)
+extern inline int port_No (struct Aurora_port const * port)
 {
 	return AURORA_PORT(port - aurora_port); 
 }
 
 /* Get pointer to board from pointer to port */
-static inline struct Aurora_board * port_Board(struct Aurora_port const * port)
+extern inline struct Aurora_board * port_Board(struct Aurora_port const * port)
 {
 	return &aurora_board[AURORA_BOARD(port - aurora_port)];
 }
 
 /* Wait for Channel Command Register ready */
-static inline void aurora_wait_CCR(struct aurora_reg128 * r)
+extern inline void aurora_wait_CCR(struct aurora_reg128 * r)
 {
 	unsigned long delay;
 
@@ -160,14 +173,14 @@ printk("aurora_wait_CCR\n");
  */
 
 /* Must be called with enabled interrupts */
-static inline void aurora_long_delay(unsigned long delay)
+extern inline void aurora_long_delay(unsigned long delay)
 {
 	unsigned long i;
 
 #ifdef AURORA_DEBUG
 	printk("aurora_long_delay: start\n");
 #endif
-	for (i = jiffies + delay; time_before(jiffies, i); ) ;
+	for (i = jiffies + delay; i > jiffies; ) ;
 #ifdef AURORA_DEBUG
 	printk("aurora_long_delay: end\n");
 #endif
@@ -254,7 +267,7 @@ for(i=0;i<TYPE_1_IRQS;i++)
 return 0;
 }
 
-static irqreturn_t aurora_interrupt(int irq, void * dev_id);
+static void aurora_interrupt(int irq, void * dev_id, struct pt_regs * regs);
 
 /* Main probing routine, also sets irq. */
 static int aurora_probe(void)
@@ -337,19 +350,19 @@ static int aurora_probe(void)
 				printk("intr pri %d\n", grrr);
 #endif
 				if ((bp->irq=irqs[bn]) && valid_irq(bp->irq) &&
-				    !request_irq(bp->irq|0x30, aurora_interrupt, IRQF_SHARED, "sio16", bp)) {
+				    !request_irq(bp->irq|0x30, aurora_interrupt, SA_SHIRQ, "sio16", bp)) {
 					free_irq(bp->irq|0x30, bp);
 				} else
 				if ((bp->irq=prom_getint(sdev->prom_node, "bintr")) && valid_irq(bp->irq) &&
-				    !request_irq(bp->irq|0x30, aurora_interrupt, IRQF_SHARED, "sio16", bp)) {
+				    !request_irq(bp->irq|0x30, aurora_interrupt, SA_SHIRQ, "sio16", bp)) {
 					free_irq(bp->irq|0x30, bp);
 				} else
 				if ((bp->irq=prom_getint(sdev->prom_node, "intr")) && valid_irq(bp->irq) &&
-				    !request_irq(bp->irq|0x30, aurora_interrupt, IRQF_SHARED, "sio16", bp)) {
+				    !request_irq(bp->irq|0x30, aurora_interrupt, SA_SHIRQ, "sio16", bp)) {
 					free_irq(bp->irq|0x30, bp);
 				} else
 				for(grrr=0;grrr<TYPE_1_IRQS;grrr++) {
-					if ((bp->irq=type_1_irq[grrr])&&!request_irq(bp->irq|0x30, aurora_interrupt, IRQF_SHARED, "sio16", bp)) {
+					if ((bp->irq=type_1_irq[grrr])&&!request_irq(bp->irq|0x30, aurora_interrupt, SA_SHIRQ, "sio16", bp)) {
 						free_irq(bp->irq|0x30, bp);
 						break;
 					} else {
@@ -419,7 +432,7 @@ static void aurora_release_io_range(struct Aurora_board *bp)
 	sbus_iounmap((unsigned long)bp->r3, 4);
 }
 
-static inline void aurora_mark_event(struct Aurora_port * port, int event)
+extern inline void aurora_mark_event(struct Aurora_port * port, int event)
 {
 #ifdef AURORA_DEBUG
 	printk("aurora_mark_event: start\n");
@@ -589,7 +602,7 @@ static void aurora_transmit(struct Aurora_board const * bp, int chip)
 					    &bp->r[chip]->r[CD180_TDR]);
 				port->COR2 &= ~COR2_ETC;
 			}
-			count = min(port->break_length, 0xff);
+			count = MIN(port->break_length, 0xff);
 			sbus_writeb(CD180_C_ESC,
 				    &bp->r[chip]->r[CD180_TDR]);
 			sbus_writeb(CD180_C_DELAY,
@@ -650,8 +663,12 @@ static void aurora_check_modem(struct Aurora_board const * bp, int chip)
 	if (mcr & MCR_CDCHG)  {
 		if (sbus_readb(&bp->r[chip]->r[CD180_MSVR]) & MSVR_CD) 
 			wake_up_interruptible(&port->open_wait);
-		else
-			schedule_task(&port->tqueue_hangup);
+		else if (!((port->flags & ASYNC_CALLOUT_ACTIVE) &&
+			   (port->flags & ASYNC_CALLOUT_NOHUP))) {
+			MOD_INC_USE_COUNT;
+			if (schedule_task(&port->tqueue_hangup) == 0)
+				MOD_DEC_USE_COUNT;
+		}
 	}
 	
 /* We don't have such things yet. My aurora board has DTR and RTS swapped, but that doesn't count in this driver. Let's hope
@@ -689,7 +706,7 @@ static void aurora_check_modem(struct Aurora_board const * bp, int chip)
 }
 
 /* The main interrupt processing routine */
-static irqreturn_t aurora_interrupt(int irq, void * dev_id)
+static void aurora_interrupt(int irq, void * dev_id, struct pt_regs * regs)
 {
 	unsigned char status;
 	unsigned char ack,chip/*,chip_id*/;
@@ -707,7 +724,7 @@ static irqreturn_t aurora_interrupt(int irq, void * dev_id)
 /* old	bp = IRQ_to_board[irq&0x0f];*/
 	
 	if (!bp || !(bp->flags & AURORA_BOARD_ACTIVE))
-		return IRQ_NONE;
+		return;
 
 /*	The while() below takes care of this.
 	status = sbus_readb(&bp->r[0]->r[CD180_SRSR]);
@@ -715,7 +732,7 @@ static irqreturn_t aurora_interrupt(int irq, void * dev_id)
 	printk("mumu: %02x\n", status);
 #endif
 	if (!(status&SRSR_ANYINT))
-		return IRQ_NONE; * Nobody has anything to say, so exit *
+		return; * Nobody has anything to say, so exit *
 */
 	while ((loop++ < 48) &&
 	       (status = sbus_readb(&bp->r[0]->r[CD180_SRSR]) & SRSR_ANYINT)){
@@ -863,14 +880,13 @@ static irqreturn_t aurora_interrupt(int irq, void * dev_id)
 		}
 	}
 #endif
-
-	return IRQ_HANDLED;
 }
 
 #ifdef AURORA_INT_DEBUG
 static void aurora_timer (unsigned long ignored);
 
-static DEFINE_TIMER(aurora_poll_timer, aurora_timer, 0, 0);
+static struct timer_list
+aurora_poll_timer = { NULL, NULL, 0, 0, aurora_timer };
 
 static void
 aurora_timer (unsigned long ignored)
@@ -909,14 +925,14 @@ static int aurora_setup_board(struct Aurora_board * bp)
 #ifdef AURORA_ALLIRQ
 	int i;
 	for (i = 0; i < AURORA_ALLIRQ; i++) {
-		error = request_irq(allirq[i]|0x30, aurora_interrupt, IRQF_SHARED,
+		error = request_irq(allirq[i]|0x30, aurora_interrupt, SA_SHIRQ,
 				    "sio16", bp);
 		if (error)
 			printk(KERN_ERR "IRQ%d request error %d\n",
 			       allirq[i], error);
 	}
 #else
-	error = request_irq(bp->irq|0x30, aurora_interrupt, IRQF_SHARED,
+	error = request_irq(bp->irq|0x30, aurora_interrupt, SA_SHIRQ,
 			    "sio16", bp);
 	if (error) {
 		printk(KERN_ERR "IRQ request error %d\n", error);
@@ -1032,7 +1048,7 @@ static void aurora_change_speed(struct Aurora_board *bp, struct Aurora_port *por
 			    &bp->r[chip]->r[CD180_MSVR]);
 	}
 	
-	/* Now we must calculate some speed dependent things. */
+	/* Now we must calculate some speed dependant things. */
 	
 	/* Set baud rate for port. */
 	tmp = (((bp->oscfreq + baud/2) / baud +
@@ -1179,10 +1195,10 @@ static int aurora_setup_port(struct Aurora_board *bp, struct Aurora_port *port)
 		return 0;
 		
 	if (!port->xmit_buf) {
-		/* We may sleep in get_zeroed_page() */
+		/* We may sleep in get_free_page() */
 		unsigned long tmp;
 		
-		if (!(tmp = get_zeroed_page(GFP_KERNEL)))
+		if (!(tmp = get_free_page(GFP_KERNEL)))
 			return -ENOMEM;
 		    
 		if (port->xmit_buf) {
@@ -1198,8 +1214,11 @@ static int aurora_setup_port(struct Aurora_board *bp, struct Aurora_port *port)
 		clear_bit(TTY_IO_ERROR, &port->tty->flags);
 		
 #ifdef MODULE
-	if ((port->count == 1) && ((++bp->count) == 1))
+	if (port->count == 1) {
+		MOD_INC_USE_COUNT;
+		if((++bp->count) == 1)
 			bp->flags |= AURORA_BOARD_ACTIVE;
+	}
 #endif
 
 	port->xmit_cnt = port->xmit_head = port->xmit_tail = 0;
@@ -1280,6 +1299,7 @@ static void aurora_shutdown_port(struct Aurora_board *bp, struct Aurora_port *po
 		bp->count = 0;
 	}
 	
+	MOD_DEC_USE_COUNT;
 	if (!bp->count)
 		bp->flags &= ~AURORA_BOARD_ACTIVE;
 #endif
@@ -1321,12 +1341,19 @@ static int block_til_ready(struct tty_struct *tty, struct file * filp,
 	 */
 	if ((filp->f_flags & O_NONBLOCK) ||
 	    (tty->flags & (1 << TTY_IO_ERROR))) {
+		if (port->flags & ASYNC_CALLOUT_ACTIVE)
+			return -EBUSY;
 		port->flags |= ASYNC_NORMAL_ACTIVE;
 		return 0;
 	}
 
-	if (C_CLOCAL(tty))  
-		do_clocal = 1;
+	if (port->flags & ASYNC_CALLOUT_ACTIVE) {
+		if (port->normal_termios.c_cflag & CLOCAL) 
+			do_clocal = 1;
+	} else {
+		if (C_CLOCAL(tty))  
+			do_clocal = 1;
+	}
 
 	/* Block waiting for the carrier detect and the line to become
 	 * free (i.e., not in use by the callout).  While we are in
@@ -1347,10 +1374,13 @@ static int block_til_ready(struct tty_struct *tty, struct file * filp,
 			    &bp->r[chip]->r[CD180_CAR]);
 		udelay(1);
 		CD = sbus_readb(&bp->r[chip]->r[CD180_MSVR]) & MSVR_CD;
-		port->MSVR=bp->RTS;
+		if (!(port->flags & ASYNC_CALLOUT_ACTIVE))  {
+			port->MSVR=bp->RTS;
 
-		/* auto drops DTR */
-		sbus_writeb(port->MSVR, &bp->r[chip]->r[CD180_MSVR]);
+			/* auto drops DTR */
+			sbus_writeb(port->MSVR,
+				    &bp->r[chip]->r[CD180_MSVR]);
+		}
 		sti();
 		set_current_state(TASK_INTERRUPTIBLE);
 		if (tty_hung_up_p(filp) ||
@@ -1361,7 +1391,8 @@ static int block_til_ready(struct tty_struct *tty, struct file * filp,
 				retval = -ERESTARTSYS;	
 			break;
 		}
-		if (!(port->flags & ASYNC_CLOSING) &&
+		if (/*!(port->flags & ASYNC_CALLOUT_ACTIVE) &&*/
+		    !(port->flags & ASYNC_CLOSING) &&
 		    (do_clocal || CD))
 			break;
 		if (signal_pending(current)) {
@@ -1397,7 +1428,7 @@ static int aurora_open(struct tty_struct * tty, struct file * filp)
 	printk("aurora_open: start\n");
 #endif
 	
-	board = AURORA_BOARD(tty->index);
+	board = AURORA_BOARD(MINOR(tty->device));
 	if (board > AURORA_NBOARD ||
 	    !(aurora_board[board].flags & AURORA_BOARD_PRESENT)) {
 #ifdef AURORA_DEBUG
@@ -1408,8 +1439,8 @@ static int aurora_open(struct tty_struct * tty, struct file * filp)
 	}
 	
 	bp = &aurora_board[board];
-	port = aurora_port + board * AURORA_NPORT * AURORA_NCD180 + AURORA_PORT(tty->index);
-	if ((aurora_paranoia_check(port, tty->name, "aurora_open")) {
+	port = aurora_port + board * AURORA_NPORT * AURORA_NCD180 + AURORA_PORT(MINOR(tty->device));
+	if (aurora_paranoia_check(port, tty->device, "aurora_open")) {
 #ifdef AURORA_DEBUG
 		printk("aurora_open: error paranoia check\n");
 #endif
@@ -1434,6 +1465,15 @@ static int aurora_open(struct tty_struct * tty, struct file * filp)
 		return error;
 	}
 	
+	if ((port->count == 1) && (port->flags & ASYNC_SPLIT_TERMIOS)) {
+		*tty->termios = port->normal_termios;
+		save_flags(flags); cli();
+		aurora_change_speed(bp, port);
+		restore_flags(flags);
+	}
+
+	port->session = current->session;
+	port->pgrp = current->pgrp;
 #ifdef AURORA_DEBUG
 	printk("aurora_open: end\n");
 #endif
@@ -1452,7 +1492,7 @@ static void aurora_close(struct tty_struct * tty, struct file * filp)
 	printk("aurora_close: start\n");
 #endif
 	
-	if (!port || (aurora_paranoia_check(port, tty->name, "close"))
+	if (!port || aurora_paranoia_check(port, tty->device, "close"))
 		return;
 	
 	chip = AURORA_CD180(port_No(port));
@@ -1481,6 +1521,14 @@ static void aurora_close(struct tty_struct * tty, struct file * filp)
 		return;
 	}
 	port->flags |= ASYNC_CLOSING;
+
+	/* Save the termios structure, since this port may have
+	 * separate termios for callout and dialin.
+	 */
+	if (port->flags & ASYNC_NORMAL_ACTIVE)
+		port->normal_termios = *tty->termios;
+/*	if (port->flags & ASYNC_CALLOUT_ACTIVE)
+		port->callout_termios = *tty->termios;*/
 
 	/* Now we wait for the transmit buffer to clear; and we notify 
 	 * the line discipline to only process XON/XOFF characters.
@@ -1513,7 +1561,8 @@ static void aurora_close(struct tty_struct * tty, struct file * filp)
 		 */
 		timeout = jiffies+HZ;
 		while(port->SRER & SRER_TXEMPTY)  {
-			msleep_interruptible(jiffies_to_msecs(port->timeout));
+			current->state = TASK_INTERRUPTIBLE;
+			schedule_timeout(port->timeout);
 			if (time_after(jiffies, timeout))
 				break;
 		}
@@ -1522,19 +1571,22 @@ static void aurora_close(struct tty_struct * tty, struct file * filp)
 	printk("aurora_close: shutdown_port\n");
 #endif
 	aurora_shutdown_port(bp, port);
-	if (tty->driver->flush_buffer)
-		tty->driver->flush_buffer(tty);
-	tty_ldisc_flush(tty);
+	if (tty->driver.flush_buffer)
+		tty->driver.flush_buffer(tty);
+	if (tty->ldisc.flush_buffer)
+		tty->ldisc.flush_buffer(tty);
 	tty->closing = 0;
 	port->event = 0;
 	port->tty = 0;
 	if (port->blocked_open) {
 		if (port->close_delay) {
-			msleep_interruptible(jiffies_to_msecs(port->close_delay));
+			current->state = TASK_INTERRUPTIBLE;
+			schedule_timeout(port->close_delay);
 		}
 		wake_up_interruptible(&port->open_wait);
 	}
-	port->flags &= ~(ASYNC_NORMAL_ACTIVE|ASYNC_CLOSING);
+	port->flags &= ~(ASYNC_NORMAL_ACTIVE|ASYNC_CALLOUT_ACTIVE|
+			 ASYNC_CLOSING);
 	wake_up_interruptible(&port->close_wait);
 	restore_flags(flags);
 #ifdef AURORA_DEBUG
@@ -1542,7 +1594,7 @@ static void aurora_close(struct tty_struct * tty, struct file * filp)
 #endif
 }
 
-static int aurora_write(struct tty_struct * tty, 
+static int aurora_write(struct tty_struct * tty, int from_user, 
 			const unsigned char *buf, int count)
 {
 	struct Aurora_port *port = (struct Aurora_port *) tty->driver_data;
@@ -1554,7 +1606,7 @@ static int aurora_write(struct tty_struct * tty,
 #ifdef AURORA_DEBUG
 	printk("aurora_write: start %d\n",count);
 #endif
-	if ((aurora_paranoia_check(port, tty->name, "aurora_write"))
+	if (aurora_paranoia_check(port, tty->device, "aurora_write"))
 		return 0;
 		
 	chip = AURORA_CD180(port_No(port));
@@ -1565,22 +1617,51 @@ static int aurora_write(struct tty_struct * tty,
 		return 0;
 
 	save_flags(flags);
-	while (1) {
-		cli();
-		c = min(count, min(SERIAL_XMIT_SIZE - port->xmit_cnt - 1,
-				   SERIAL_XMIT_SIZE - port->xmit_head));
-		if (c <= 0) {
-			restore_flags(flags);
-			break;
-		}
-		memcpy(port->xmit_buf + port->xmit_head, buf, c);
-		port->xmit_head = (port->xmit_head + c) & (SERIAL_XMIT_SIZE-1);
-		port->xmit_cnt += c;
-		restore_flags(flags);
+	if (from_user) {
+		down(&tmp_buf_sem);
+		while (1) {
+			c = MIN(count, MIN(SERIAL_XMIT_SIZE - port->xmit_cnt - 1,
+					   SERIAL_XMIT_SIZE - port->xmit_head));
+			if (c <= 0)
+				break;
 
-		buf += c;
-		count -= c;
-		total += c;
+			c -= copy_from_user(tmp_buf, buf, c);
+			if (!c) {
+				if (!total)
+					total = -EFAULT;
+				break;
+			}
+			cli();
+			c = MIN(c, MIN(SERIAL_XMIT_SIZE - port->xmit_cnt - 1,
+				       SERIAL_XMIT_SIZE - port->xmit_head));
+			memcpy(port->xmit_buf + port->xmit_head, tmp_buf, c);
+			port->xmit_head = (port->xmit_head + c) & (SERIAL_XMIT_SIZE-1);
+			port->xmit_cnt += c;
+			restore_flags(flags);
+
+			buf += c;
+			count -= c;
+			total += c;
+		}
+		up(&tmp_buf_sem);
+	} else {
+		while (1) {
+			cli();
+			c = MIN(count, MIN(SERIAL_XMIT_SIZE - port->xmit_cnt - 1,
+					   SERIAL_XMIT_SIZE - port->xmit_head));
+			if (c <= 0) {
+				restore_flags(flags);
+				break;
+			}
+			memcpy(port->xmit_buf + port->xmit_head, buf, c);
+			port->xmit_head = (port->xmit_head + c) & (SERIAL_XMIT_SIZE-1);
+			port->xmit_cnt += c;
+			restore_flags(flags);
+
+			buf += c;
+			count -= c;
+			total += c;
+		}
 	}
 
 	cli();
@@ -1607,7 +1688,7 @@ static void aurora_put_char(struct tty_struct * tty, unsigned char ch)
 #ifdef AURORA_DEBUG
 	printk("aurora_put_char: start %c\n",ch);
 #endif
-	if ((aurora_paranoia_check(port, tty->name, "aurora_put_char"))
+	if (aurora_paranoia_check(port, tty->device, "aurora_put_char"))
 		return;
 
 	if (!tty || !port->xmit_buf)
@@ -1638,7 +1719,7 @@ static void aurora_flush_chars(struct tty_struct * tty)
 /*#ifdef AURORA_DEBUG
 	printk("aurora_flush_chars: start\n");
 #endif*/
-	if ((aurora_paranoia_check(port, tty->name, "aurora_flush_chars"))
+	if (aurora_paranoia_check(port, tty->device, "aurora_flush_chars"))
 		return;
 		
 	chip = AURORA_CD180(port_No(port));
@@ -1668,7 +1749,7 @@ static int aurora_write_room(struct tty_struct * tty)
 #ifdef AURORA_DEBUG
 	printk("aurora_write_room: start\n");
 #endif
-	if ((aurora_paranoia_check(port, tty->name, "aurora_write_room"))
+	if (aurora_paranoia_check(port, tty->device, "aurora_write_room"))
 		return 0;
 
 	ret = SERIAL_XMIT_SIZE - port->xmit_cnt - 1;
@@ -1684,7 +1765,7 @@ static int aurora_chars_in_buffer(struct tty_struct *tty)
 {
 	struct Aurora_port *port = (struct Aurora_port *) tty->driver_data;
 				
-	if ((aurora_paranoia_check(port, tty->name, "aurora_chars_in_buffer"))
+	if (aurora_paranoia_check(port, tty->device, "aurora_chars_in_buffer"))
 		return 0;
 	
 	return port->xmit_cnt;
@@ -1698,22 +1779,24 @@ static void aurora_flush_buffer(struct tty_struct *tty)
 #ifdef AURORA_DEBUG
 	printk("aurora_flush_buffer: start\n");
 #endif
-	if ((aurora_paranoia_check(port, tty->name, "aurora_flush_buffer"))
+	if (aurora_paranoia_check(port, tty->device, "aurora_flush_buffer"))
 		return;
 
 	save_flags(flags); cli();
 	port->xmit_cnt = port->xmit_head = port->xmit_tail = 0;
 	restore_flags(flags);
 	
-	tty_wakeup(tty);
+	wake_up_interruptible(&tty->write_wait);
+	if ((tty->flags & (1 << TTY_DO_WRITE_WAKEUP)) &&
+	    tty->ldisc.write_wakeup)
+		(tty->ldisc.write_wakeup)(tty);
 #ifdef AURORA_DEBUG
 	printk("aurora_flush_buffer: end\n");
 #endif
 }
 
-static int aurora_tiocmget(struct tty_struct *tty, struct file *file)
+static int aurora_get_modem_info(struct Aurora_port * port, unsigned int *value)
 {
-	struct Aurora_port *port = (struct Aurora_port *) tty->driver_data;
 	struct Aurora_board * bp;
 	unsigned char status,chip;
 	unsigned int result;
@@ -1722,9 +1805,6 @@ static int aurora_tiocmget(struct tty_struct *tty, struct file *file)
 #ifdef AURORA_DEBUG
 	printk("aurora_get_modem_info: start\n");
 #endif
-	if ((aurora_paranoia_check(port, tty->name, __FUNCTION__))
-		return -ENODEV;
-
 	chip = AURORA_CD180(port_No(port));
 
 	bp = port_Board(port);
@@ -1745,16 +1825,16 @@ static int aurora_tiocmget(struct tty_struct *tty, struct file *file)
 		| ((status & MSVR_DSR) ? TIOCM_DSR : 0)
 		| ((status & MSVR_CTS) ? TIOCM_CTS : 0);
 
+	put_user(result,(unsigned long *) value);
 #ifdef AURORA_DEBUG
 	printk("aurora_get_modem_info: end\n");
 #endif
-	return result;
+	return 0;
 }
 
-static int aurora_tiocmset(struct tty_struct *tty, struct file *file,
-			   unsigned int set, unsigned int clear)
+static int aurora_set_modem_info(struct Aurora_port * port, unsigned int cmd,
+				 unsigned int *value)
 {
-	struct Aurora_port *port = (struct Aurora_port *) tty->driver_data;
 	unsigned int arg;
 	unsigned long flags;
 	struct Aurora_board *bp = port_Board(port);
@@ -1763,20 +1843,33 @@ static int aurora_tiocmset(struct tty_struct *tty, struct file *file,
 #ifdef AURORA_DEBUG
 	printk("aurora_set_modem_info: start\n");
 #endif
-	if ((aurora_paranoia_check(port, tty->name, __FUNCTION__))
-		return -ENODEV;
-
+	if (get_user(arg, value))
+		return -EFAULT;
 	chip = AURORA_CD180(port_No(port));
+	switch (cmd) {
+	 case TIOCMBIS: 
+		if (arg & TIOCM_RTS) 
+			port->MSVR |= bp->RTS;
+		if (arg & TIOCM_DTR)
+			port->MSVR |= bp->DTR;
+		break;
+	case TIOCMBIC:
+		if (arg & TIOCM_RTS)
+			port->MSVR &= ~bp->RTS;
+		if (arg & TIOCM_DTR)
+			port->MSVR &= ~bp->DTR;
+		break;
+	case TIOCMSET:
+		port->MSVR = (arg & TIOCM_RTS) ? (port->MSVR | bp->RTS) : 
+					         (port->MSVR & ~bp->RTS);
+		port->MSVR = (arg & TIOCM_DTR) ? (port->MSVR | bp->RTS) :
+						 (port->MSVR & ~bp->RTS);
+		break;
+	 default:
+		return -EINVAL;
+	};
 
 	save_flags(flags); cli();
-	if (set & TIOCM_RTS)
-		port->MSVR |= bp->RTS;
-	if (set & TIOCM_DTR)
-		port->MSVR |= bp->DTR;
-	if (clear & TIOCM_RTS)
-		port->MSVR &= ~bp->RTS;
-	if (clear & TIOCM_DTR)
-		port->MSVR &= ~bp->DTR;
 
 	sbus_writeb(port_No(port) & 7, &bp->r[chip]->r[CD180_CAR]);
 	udelay(1);
@@ -1879,12 +1972,14 @@ extern int aurora_get_serial_info(struct Aurora_port * port,
 {
 	struct serial_struct tmp;
 	struct Aurora_board *bp = port_Board(port);
+	int error;
 	
 #ifdef AURORA_DEBUG
 	printk("aurora_get_serial_info: start\n");
 #endif
-	if (!access_ok(VERIFY_WRITE, (void *) retinfo, sizeof(tmp)))
-		return -EFAULT;
+	error = verify_area(VERIFY_WRITE, (void *) retinfo, sizeof(tmp));
+	if (error)
+		return error;
 	
 	memset(&tmp, 0, sizeof(tmp));
 	tmp.type = PORT_CIRRUS;
@@ -1913,7 +2008,7 @@ static int aurora_ioctl(struct tty_struct * tty, struct file * filp,
 #ifdef AURORA_DEBUG
 	printk("aurora_ioctl: start\n");
 #endif
-	if ((aurora_paranoia_check(port, tty->name, "aurora_ioctl"))
+	if (aurora_paranoia_check(port, tty->device, "aurora_ioctl"))
 		return -ENODEV;
 	
 	switch (cmd) {
@@ -1941,6 +2036,16 @@ static int aurora_ioctl(struct tty_struct * tty, struct file * filp,
 			((tty->termios->c_cflag & ~CLOCAL) |
 			 (arg ? CLOCAL : 0));
 		return 0;
+	case TIOCMGET:
+		retval = verify_area(VERIFY_WRITE, (void *) arg,
+				    sizeof(unsigned int));
+		if (retval)
+			return retval;
+		return aurora_get_modem_info(port, (unsigned int *) arg);
+	case TIOCMBIS:
+	case TIOCMBIC:
+	case TIOCMSET:
+		return aurora_set_modem_info(port, cmd, (unsigned int *) arg);
 	case TIOCGSERIAL:	
 		return aurora_get_serial_info(port, (struct serial_struct *) arg);
 	case TIOCSSERIAL:	
@@ -1964,7 +2069,7 @@ static void aurora_throttle(struct tty_struct * tty)
 #ifdef AURORA_DEBUG
 	printk("aurora_throttle: start\n");
 #endif
-	if ((aurora_paranoia_check(port, tty->name, "aurora_throttle"))
+	if (aurora_paranoia_check(port, tty->device, "aurora_throttle"))
 		return;
 	
 	bp = port_Board(port);
@@ -1996,7 +2101,7 @@ static void aurora_unthrottle(struct tty_struct * tty)
 #ifdef AURORA_DEBUG
 	printk("aurora_unthrottle: start\n");
 #endif
-	if ((aurora_paranoia_check(port, tty->name, "aurora_unthrottle"))
+	if (aurora_paranoia_check(port, tty->device, "aurora_unthrottle"))
 		return;
 	
 	bp = port_Board(port);
@@ -2031,7 +2136,7 @@ static void aurora_stop(struct tty_struct * tty)
 #ifdef AURORA_DEBUG
 	printk("aurora_stop: start\n");
 #endif
-	if ((aurora_paranoia_check(port, tty->name, "aurora_stop"))
+	if (aurora_paranoia_check(port, tty->device, "aurora_stop"))
 		return;
 	
 	bp = port_Board(port);
@@ -2061,7 +2166,7 @@ static void aurora_start(struct tty_struct * tty)
 #ifdef AURORA_DEBUG
 	printk("aurora_start: start\n");
 #endif
-	if ((aurora_paranoia_check(port, tty->name, "aurora_start"))
+	if (aurora_paranoia_check(port, tty->device, "aurora_start"))
 		return;
 	
 	bp = port_Board(port);
@@ -2107,6 +2212,7 @@ static void do_aurora_hangup(void *private_)
 		printk("do_aurora_hangup: end\n");
 #endif
 	}
+	MOD_DEC_USE_COUNT;
 }
 
 static void aurora_hangup(struct tty_struct * tty)
@@ -2117,7 +2223,7 @@ static void aurora_hangup(struct tty_struct * tty)
 #ifdef AURORA_DEBUG
 	printk("aurora_hangup: start\n");
 #endif
-	if ((aurora_paranoia_check(port, tty->name, "aurora_hangup"))
+	if (aurora_paranoia_check(port, tty->device, "aurora_hangup"))
 		return;
 	
 	bp = port_Board(port);
@@ -2125,7 +2231,7 @@ static void aurora_hangup(struct tty_struct * tty)
 	aurora_shutdown_port(bp, port);
 	port->event = 0;
 	port->count = 0;
-	port->flags &= ~ASYNC_NORMAL_ACTIVE;
+	port->flags &= ~(ASYNC_NORMAL_ACTIVE|ASYNC_CALLOUT_ACTIVE);
 	port->tty = 0;
 	wake_up_interruptible(&port->open_wait);
 #ifdef AURORA_DEBUG
@@ -2141,7 +2247,7 @@ static void aurora_set_termios(struct tty_struct * tty, struct termios * old_ter
 #ifdef AURORA_DEBUG
 	printk("aurora_set_termios: start\n");
 #endif
-	if ((aurora_paranoia_check(port, tty->name, "aurora_set_termios"))
+	if (aurora_paranoia_check(port, tty->device, "aurora_set_termios"))
 		return;
 	
 	if (tty->termios->c_cflag == old_termios->c_cflag &&
@@ -2180,32 +2286,15 @@ static void do_softint(void *private_)
 		return;
 
 	if (test_and_clear_bit(RS_EVENT_WRITE_WAKEUP, &port->event)) {
-		tty_wakeup(tty);
+		if ((tty->flags & (1 << TTY_DO_WRITE_WAKEUP)) &&
+		    tty->ldisc.write_wakeup)
+			(tty->ldisc.write_wakeup)(tty);
+		wake_up_interruptible(&tty->write_wait);
 	}
 #ifdef AURORA_DEBUG
 	printk("do_softint: end\n");
 #endif
 }
-
-static const struct tty_operations aurora_ops = {
-	.open  = aurora_open,
-	.close = aurora_close,
-	.write = aurora_write,
-	.put_char = aurora_put_char,
-	.flush_chars = aurora_flush_chars,
-	.write_room = aurora_write_room,
-	.chars_in_buffer = aurora_chars_in_buffer,
-	.flush_buffer = aurora_flush_buffer,
-	.ioctl = aurora_ioctl,
-	.throttle = aurora_throttle,
-	.unthrottle = aurora_unthrottle,
-	.set_termios = aurora_set_termios,
-	.stop = aurora_stop,
-	.start = aurora_start,
-	.hangup = aurora_hangup,
-	.tiocmget = aurora_tiocmget,
-	.tiocmset = aurora_tiocmset,
-};
 
 static int aurora_init_drivers(void)
 {
@@ -2215,31 +2304,47 @@ static int aurora_init_drivers(void)
 #ifdef AURORA_DEBUG
 	printk("aurora_init_drivers: start\n");
 #endif
-	tmp_buf = (unsigned char *) get_zeroed_page(GFP_KERNEL);
+	tmp_buf = (unsigned char *) get_free_page(GFP_KERNEL);
 	if (tmp_buf == NULL) {
 		printk(KERN_ERR "aurora: Couldn't get free page.\n");
 		return 1;
 	}
 	init_bh(AURORA_BH, do_aurora_bh);
-	aurora_driver = alloc_tty_driver(AURORA_INPORTS);
-	if (!aurora_driver) {
-		printk(KERN_ERR "aurora: Couldn't allocate tty driver.\n");
-		free_page((unsigned long) tmp_buf);
-		return 1;
-	}
-	aurora_driver->owner = THIS_MODULE;
-	aurora_driver->name = "ttyA";
-	aurora_driver->major = AURORA_MAJOR;
-	aurora_driver->type = TTY_DRIVER_TYPE_SERIAL;
-	aurora_driver->subtype = SERIAL_TYPE_NORMAL;
-	aurora_driver->init_termios = tty_std_termios;
-	aurora_driver->init_termios.c_cflag =
+/*	memset(IRQ_to_board, 0, sizeof(IRQ_to_board));*/
+	memset(&aurora_driver, 0, sizeof(aurora_driver));
+	aurora_driver.magic = TTY_DRIVER_MAGIC;
+	aurora_driver.name = "ttyA";
+	aurora_driver.major = AURORA_MAJOR;
+	aurora_driver.num = AURORA_TNPORTS;
+	aurora_driver.type = TTY_DRIVER_TYPE_SERIAL;
+	aurora_driver.subtype = AURORA_TYPE_NORMAL;
+	aurora_driver.init_termios = tty_std_termios;
+	aurora_driver.init_termios.c_cflag =
 		B9600 | CS8 | CREAD | HUPCL | CLOCAL;
-	aurora_driver->flags = TTY_DRIVER_REAL_RAW;
-	tty_set_operations(aurora_driver, &aurora_ops);
-	error = tty_register_driver(aurora_driver);
+	aurora_driver.flags = TTY_DRIVER_REAL_RAW;
+	aurora_driver.refcount = &aurora_refcount;
+	aurora_driver.table = aurora_table;
+	aurora_driver.termios = aurora_termios;
+	aurora_driver.termios_locked = aurora_termios_locked;
+
+	aurora_driver.open  = aurora_open;
+	aurora_driver.close = aurora_close;
+	aurora_driver.write = aurora_write;
+	aurora_driver.put_char = aurora_put_char;
+	aurora_driver.flush_chars = aurora_flush_chars;
+	aurora_driver.write_room = aurora_write_room;
+	aurora_driver.chars_in_buffer = aurora_chars_in_buffer;
+	aurora_driver.flush_buffer = aurora_flush_buffer;
+	aurora_driver.ioctl = aurora_ioctl;
+	aurora_driver.throttle = aurora_throttle;
+	aurora_driver.unthrottle = aurora_unthrottle;
+	aurora_driver.set_termios = aurora_set_termios;
+	aurora_driver.stop = aurora_stop;
+	aurora_driver.start = aurora_start;
+	aurora_driver.hangup = aurora_hangup;
+
+	error = tty_register_driver(&aurora_driver);
 	if (error) {
-		put_tty_driver(aurora_driver);
 		free_page((unsigned long) tmp_buf);
 		printk(KERN_ERR "aurora: Couldn't register aurora driver, error = %d\n",
 		       error);
@@ -2248,6 +2353,7 @@ static int aurora_init_drivers(void)
 	
 	memset(aurora_port, 0, sizeof(aurora_port));
 	for (i = 0; i < AURORA_TNPORTS; i++)  {
+		aurora_port[i].normal_termios  = aurora_driver.init_termios;
 		aurora_port[i].magic = AURORA_MAGIC;
 		aurora_port[i].tqueue.routine = do_softint;
 		aurora_port[i].tqueue.data = &aurora_port[i];
@@ -2270,8 +2376,7 @@ static void aurora_release_drivers(void)
 	printk("aurora_release_drivers: start\n");
 #endif
 	free_page((unsigned long)tmp_buf);
-	tty_unregister_driver(aurora_driver);
-	put_tty_driver(aurora_driver);
+	tty_unregister_driver(&aurora_driver);
 #ifdef AURORA_DEBUG
 	printk("aurora_release_drivers: end\n");
 #endif
@@ -2329,10 +2434,10 @@ int irq  = 0;
 int irq1 = 0;
 int irq2 = 0;
 int irq3 = 0;
-module_param(irq , int, 0);
-module_param(irq1, int, 0);
-module_param(irq2, int, 0);
-module_param(irq3, int, 0);
+MODULE_PARM(irq , "i");
+MODULE_PARM(irq1, "i");
+MODULE_PARM(irq2, "i");
+MODULE_PARM(irq3, "i");
 
 static int __init aurora_init(void) 
 {

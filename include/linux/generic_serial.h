@@ -12,8 +12,8 @@
 #ifndef GENERIC_SERIAL_H
 #define GENERIC_SERIAL_H
 
-#ifdef __KERNEL__
-#include <linux/mutex.h>
+
+
 
 struct real_driver {
   void                    (*disable_tx_interrupts) (void *);
@@ -37,14 +37,18 @@ struct gs_port {
   int                     xmit_head;
   int                     xmit_tail;
   int                     xmit_cnt;
-  struct mutex            port_write_mutex;
+  /*  struct semaphore        port_write_sem; */
   int                     flags;
+  struct termios          normal_termios;
+  struct termios          callout_termios;
   wait_queue_head_t       open_wait;
   wait_queue_head_t       close_wait;
+  long                    session;
+  long                    pgrp;
   int                     count;
   int                     blocked_open;
   struct tty_struct       *tty;
-  unsigned long           event;
+  int                     event;
   unsigned short          closing_wait;
   int                     close_delay;
   struct real_driver      *rd;
@@ -52,10 +56,8 @@ struct gs_port {
   int                     baud_base;
   int                     baud;
   int                     custom_divisor;
-  spinlock_t              driver_lock;
 };
 
-#endif /* __KERNEL__ */
 
 /* Flags */
 /* Warning: serial.h defines some ASYNC_ flags, they say they are "only"
@@ -68,6 +70,8 @@ struct gs_port {
 
 
 #define GS_TYPE_NORMAL   1
+#define GS_TYPE_CALLOUT  2
+
 
 #define GS_DEBUG_FLUSH   0x00000001
 #define GS_DEBUG_BTR     0x00000002
@@ -75,11 +79,10 @@ struct gs_port {
 #define GS_DEBUG_STUFF   0x00000008
 #define GS_DEBUG_CLOSE   0x00000010
 #define GS_DEBUG_FLOW    0x00000020
-#define GS_DEBUG_WRITE   0x00000040
 
-#ifdef __KERNEL__
+
 void gs_put_char(struct tty_struct *tty, unsigned char ch);
-int  gs_write(struct tty_struct *tty, 
+int  gs_write(struct tty_struct *tty, int from_user, 
              const unsigned char *buf, int count);
 int  gs_write_room(struct tty_struct *tty);
 int  gs_chars_in_buffer(struct tty_struct *tty);
@@ -88,13 +91,16 @@ void gs_flush_chars(struct tty_struct *tty);
 void gs_stop(struct tty_struct *tty);
 void gs_start(struct tty_struct *tty);
 void gs_hangup(struct tty_struct *tty);
+void gs_do_softint(void *private_);
 int  gs_block_til_ready(void *port, struct file *filp);
 void gs_close(struct tty_struct *tty, struct file *filp);
 void gs_set_termios (struct tty_struct * tty, 
                      struct termios * old_termios);
 int  gs_init_port(struct gs_port *port);
-int  gs_setserial(struct gs_port *port, struct serial_struct __user *sp);
-int  gs_getserial(struct gs_port *port, struct serial_struct __user *sp);
+int  gs_setserial(struct gs_port *port, struct serial_struct *sp);
+void gs_getserial(struct gs_port *port, struct serial_struct *sp);
 void gs_got_break(struct gs_port *port);
-#endif /* __KERNEL__ */
+
+extern int gs_debug;
+
 #endif

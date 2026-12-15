@@ -29,9 +29,8 @@
  */
 
 #include <linux/types.h>
-#include <asm/mach-au1x00/au1000.h>
 
-#define SERIAL_BASE   UART_BASE
+#define SERIAL_BASE   0xB1100000 /* au1000, uart 0 */
 #define SER_CMD       0x7
 #define SER_DATA      0x1
 #define TX_BUSY       0x20
@@ -39,11 +38,12 @@
 #define TIMEOUT       0xffffff
 #define SLOW_DOWN
 
-static volatile unsigned long * const com1 = (unsigned long *)SERIAL_BASE;
+static const char digits[16] = "0123456789abcdef";
+static volatile unsigned long * const com1 = (unsigned char *)SERIAL_BASE;
 
 
 #ifdef SLOW_DOWN
-static inline void slow_down(void)
+static inline void slow_down()
 {
     int k;
     for (k=0; k<10000; k++);
@@ -53,7 +53,7 @@ static inline void slow_down(void)
 #endif
 
 void
-prom_putchar(const unsigned char c)
+putch(const unsigned char c)
 {
     unsigned char ch;
     int i = 0;
@@ -67,4 +67,78 @@ prom_putchar(const unsigned char c)
         }
     } while (0 == (ch & TX_BUSY));
     com1[SER_DATA] = c;
+}
+
+void
+puts(unsigned char *cp)
+{
+    unsigned char ch;
+    int i = 0;
+
+    while (*cp) {
+        do {
+             ch = com1[SER_CMD];
+            slow_down();
+            i++;
+            if (i>TIMEOUT) {
+                break;
+            }
+        } while (0 == (ch & TX_BUSY));
+        com1[SER_DATA] = *cp++;
+    }
+    putch('\r');
+    putch('\n');
+}
+
+void
+fputs(unsigned char *cp)
+{
+    unsigned char ch;
+    int i = 0;
+
+    while (*cp) {
+
+        do {
+             ch = com1[SER_CMD];
+             slow_down();
+            i++;
+            if (i>TIMEOUT) {
+                break;
+            }
+        } while (0 == (ch & TX_BUSY));
+        com1[SER_DATA] = *cp++;
+    }
+}
+
+
+void
+put64(uint64_t ul)
+{
+    int cnt;
+    unsigned ch;
+
+    cnt = 16;            /* 16 nibbles in a 64 bit long */
+    putch('0');
+    putch('x');
+    do {
+        cnt--;
+        ch = (unsigned char)(ul >> cnt * 4) & 0x0F;
+                putch(digits[ch]);
+    } while (cnt > 0);
+}
+
+void
+put32(unsigned u)
+{
+    int cnt;
+    unsigned ch;
+
+    cnt = 8;            /* 8 nibbles in a 32 bit long */
+    putch('0');
+    putch('x');
+    do {
+        cnt--;
+        ch = (unsigned char)(u >> cnt * 4) & 0x0F;
+                putch(digits[ch]);
+    } while (cnt > 0);
 }

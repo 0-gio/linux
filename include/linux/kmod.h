@@ -19,36 +19,20 @@
  *      Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
-#include <linux/stddef.h>
+#include <linux/config.h>
 #include <linux/errno.h>
-#include <linux/compiler.h>
-
-#define KMOD_PATH_LEN 256
 
 #ifdef CONFIG_KMOD
-/* modprobe exit status on success, -ve on error.  Return value
- * usually useless though. */
-extern int request_module(const char * name, ...) __attribute__ ((format (printf, 1, 2)));
+extern int request_module(const char * name);
 #else
-static inline int request_module(const char * name, ...) { return -ENOSYS; }
+static inline int request_module(const char * name) { return -ENOSYS; }
 #endif
 
-#define try_then_request_module(x, mod...) ((x) ?: (request_module(mod), (x)))
+extern int exec_usermodehelper(char *program_path, char *argv[], char *envp[]);
+extern int call_usermodehelper(char *path, char *argv[], char *envp[]);
 
-struct key;
-extern int call_usermodehelper_keys(char *path, char *argv[], char *envp[],
-				    struct key *session_keyring, int wait);
-
-static inline int
-call_usermodehelper(char *path, char **argv, char **envp, int wait)
-{
-	return call_usermodehelper_keys(path, argv, envp, NULL, wait);
-}
-
-extern void usermodehelper_init(void);
-
-struct file;
-extern int call_usermodehelper_pipe(char *path, char *argv[], char *envp[],
-				    struct file **filp);
+#ifdef CONFIG_HOTPLUG
+extern char hotplug_path [];
+#endif
 
 #endif /* __LINUX_KMOD_H__ */

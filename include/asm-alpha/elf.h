@@ -1,56 +1,6 @@
 #ifndef __ASM_ALPHA_ELF_H
 #define __ASM_ALPHA_ELF_H
 
-#include <asm/auxvec.h>
-
-/* Special values for the st_other field in the symbol table.  */
-
-#define STO_ALPHA_NOPV		0x80
-#define STO_ALPHA_STD_GPLOAD	0x88
-
-/*
- * Alpha ELF relocation types
- */
-#define R_ALPHA_NONE            0       /* No reloc */
-#define R_ALPHA_REFLONG         1       /* Direct 32 bit */
-#define R_ALPHA_REFQUAD         2       /* Direct 64 bit */
-#define R_ALPHA_GPREL32         3       /* GP relative 32 bit */
-#define R_ALPHA_LITERAL         4       /* GP relative 16 bit w/optimization */
-#define R_ALPHA_LITUSE          5       /* Optimization hint for LITERAL */
-#define R_ALPHA_GPDISP          6       /* Add displacement to GP */
-#define R_ALPHA_BRADDR          7       /* PC+4 relative 23 bit shifted */
-#define R_ALPHA_HINT            8       /* PC+4 relative 16 bit shifted */
-#define R_ALPHA_SREL16          9       /* PC relative 16 bit */
-#define R_ALPHA_SREL32          10      /* PC relative 32 bit */
-#define R_ALPHA_SREL64          11      /* PC relative 64 bit */
-#define R_ALPHA_GPRELHIGH       17      /* GP relative 32 bit, high 16 bits */
-#define R_ALPHA_GPRELLOW        18      /* GP relative 32 bit, low 16 bits */
-#define R_ALPHA_GPREL16         19      /* GP relative 16 bit */
-#define R_ALPHA_COPY            24      /* Copy symbol at runtime */
-#define R_ALPHA_GLOB_DAT        25      /* Create GOT entry */
-#define R_ALPHA_JMP_SLOT        26      /* Create PLT entry */
-#define R_ALPHA_RELATIVE        27      /* Adjust by program base */
-#define R_ALPHA_BRSGP		28
-#define R_ALPHA_TLSGD           29
-#define R_ALPHA_TLS_LDM         30
-#define R_ALPHA_DTPMOD64        31
-#define R_ALPHA_GOTDTPREL       32
-#define R_ALPHA_DTPREL64        33
-#define R_ALPHA_DTPRELHI        34
-#define R_ALPHA_DTPRELLO        35
-#define R_ALPHA_DTPREL16        36
-#define R_ALPHA_GOTTPREL        37
-#define R_ALPHA_TPREL64         38
-#define R_ALPHA_TPRELHI         39
-#define R_ALPHA_TPRELLO         40
-#define R_ALPHA_TPREL16         41
-
-#define SHF_ALPHA_GPREL		0x10000000
-
-/* Legal values for e_flags field of Elf64_Ehdr.  */
-
-#define EF_ALPHA_32BIT		1	/* All addresses are below 2GB */
-
 /*
  * ELF register definitions..
  */
@@ -91,17 +41,6 @@ typedef elf_fpreg_t elf_fpregset_t[ELF_NFPREG];
 
 #define ELF_ET_DYN_BASE		(TASK_UNMAPPED_BASE + 0x1000000)
 
-#ifdef CONFIG_PAX_ASLR
-#define PAX_ELF_ET_DYN_BASE(tsk)	((tsk)->personality & ADDR_LIMIT_32BIT ? 0x10000 : 0x120000000UL)
-
-#define PAX_DELTA_MMAP_LSB(tsk)		PAGE_SHIFT
-#define PAX_DELTA_MMAP_LEN(tsk)		((tsk)->personality & ADDR_LIMIT_32BIT ? 14 : 28)
-#define PAX_DELTA_EXEC_LSB(tsk)		PAGE_SHIFT
-#define PAX_DELTA_EXEC_LEN(tsk)		((tsk)->personality & ADDR_LIMIT_32BIT ? 14 : 28)
-#define PAX_DELTA_STACK_LSB(tsk)	PAGE_SHIFT
-#define PAX_DELTA_STACK_LEN(tsk)	((tsk)->personality & ADDR_LIMIT_32BIT ? 14 : 19)
-#endif
-
 /* $0 is set by ld.so to a pointer to a function which might be 
    registered using atexit.  This provides a mean for the dynamic
    linker to call DT_FINI functions for shared libraries that have
@@ -111,68 +50,85 @@ typedef elf_fpreg_t elf_fpregset_t[ELF_NFPREG];
    we start programs with a value of 0 to indicate that there is no
    such function.  */
 
-#define ELF_PLAT_INIT(_r, load_addr)	_r->r0 = 0
+#define ELF_PLAT_INIT(_r)       _r->r0 = 0
 
-/* The registers are layed out in pt_regs for PAL and syscall
-   convenience.  Re-order them for the linear elf_gregset_t.  */
-
-struct pt_regs;
-struct thread_info;
-struct task_struct;
-extern void dump_elf_thread(elf_greg_t *dest, struct pt_regs *pt,
-			    struct thread_info *ti);
-#define ELF_CORE_COPY_REGS(DEST, REGS) \
-	dump_elf_thread(DEST, REGS, current_thread_info());
-
-/* Similar, but for a thread other than current.  */
-
-extern int dump_elf_task(elf_greg_t *dest, struct task_struct *task);
-#define ELF_CORE_COPY_TASK_REGS(TASK, DEST) \
-	dump_elf_task(*(DEST), TASK)
-
-/* Similar, but for the FP registers.  */
-
-extern int dump_elf_task_fp(elf_fpreg_t *dest, struct task_struct *task);
-#define ELF_CORE_COPY_FPREGS(TASK, DEST) \
-	dump_elf_task_fp(*(DEST), TASK)
+/* Use the same format as the OSF/1 procfs interface.  The register
+   layout is sane.  However, since dump_thread() creates the funky
+   layout that ECOFF coredumps want, we need to undo that layout here.
+   Eventually, it would be nice if the ECOFF core-dump had to do the
+   translation, then ELF_CORE_COPY_REGS() would become trivial and
+   faster.  */
+#define ELF_CORE_COPY_REGS(_dest,_regs)				\
+{								\
+	struct user _dump;					\
+								\
+	dump_thread(_regs, &_dump);				\
+	_dest[ 0] = _dump.regs[EF_V0];				\
+	_dest[ 1] = _dump.regs[EF_T0];				\
+	_dest[ 2] = _dump.regs[EF_T1];				\
+	_dest[ 3] = _dump.regs[EF_T2];				\
+	_dest[ 4] = _dump.regs[EF_T3];				\
+	_dest[ 5] = _dump.regs[EF_T4];				\
+	_dest[ 6] = _dump.regs[EF_T5];				\
+	_dest[ 7] = _dump.regs[EF_T6];				\
+	_dest[ 8] = _dump.regs[EF_T7];				\
+	_dest[ 9] = _dump.regs[EF_S0];				\
+	_dest[10] = _dump.regs[EF_S1];				\
+	_dest[11] = _dump.regs[EF_S2];				\
+	_dest[12] = _dump.regs[EF_S3];				\
+	_dest[13] = _dump.regs[EF_S4];				\
+	_dest[14] = _dump.regs[EF_S5];				\
+	_dest[15] = _dump.regs[EF_S6];				\
+	_dest[16] = _dump.regs[EF_A0];				\
+	_dest[17] = _dump.regs[EF_A1];				\
+	_dest[18] = _dump.regs[EF_A2];				\
+	_dest[19] = _dump.regs[EF_A3];				\
+	_dest[20] = _dump.regs[EF_A4];				\
+	_dest[21] = _dump.regs[EF_A5];				\
+	_dest[22] = _dump.regs[EF_T8];				\
+	_dest[23] = _dump.regs[EF_T9];				\
+	_dest[24] = _dump.regs[EF_T10];				\
+	_dest[25] = _dump.regs[EF_T11];				\
+	_dest[26] = _dump.regs[EF_RA];				\
+	_dest[27] = _dump.regs[EF_T12];				\
+	_dest[28] = _dump.regs[EF_AT];				\
+	_dest[29] = _dump.regs[EF_GP];				\
+	_dest[30] = _dump.regs[EF_SP];				\
+	_dest[31] = _dump.regs[EF_PC];	/* store PC here */	\
+	_dest[32] = _dump.regs[EF_PS];				\
+}
 
 /* This yields a mask that user programs can use to figure out what
    instruction set this CPU supports.  This is trivial on Alpha, 
    but not so on other machines. */
 
-#define ELF_HWCAP  (~amask(-1))
+#define ELF_HWCAP							\
+({									\
+	/* Sadly, most folks don't yet have assemblers that know about	\
+	   amask.  This is "amask v0, v0" */				\
+	register long _v0 __asm("$0") = -1;				\
+	__asm(".long 0x47e00c20" : "=r"(_v0) : "0"(_v0));		\
+	~_v0;								\
+})
 
 /* This yields a string that ld.so will use to load implementation
    specific libraries for optimization.  This is more specific in
-   intent than poking at uname or /proc/cpuinfo.  */
+   intent than poking at uname or /proc/cpuinfo.  
+
+   This might do with checking bwx simultaneously...  */
 
 #define ELF_PLATFORM				\
 ({						\
-	enum implver_enum i_ = implver();	\
-	( i_ == IMPLVER_EV4 ? "ev4"		\
-	: i_ == IMPLVER_EV5			\
-	  ? (amask(AMASK_BWX) ? "ev5" : "ev56")	\
-	: amask (AMASK_CIX) ? "ev6" : "ev67");	\
+	/* Or "implver v0" ... */		\
+	register long _v0 __asm("$0");		\
+	__asm(".long 0x47e03d80" : "=r"(_v0));	\
+	_v0 == 0 ? "ev4" : "ev5";		\
 })
 
 #ifdef __KERNEL__
-
 #define SET_PERSONALITY(EX, IBCS2)				\
 	set_personality(((EX).e_flags & EF_ALPHA_32BIT)		\
 	   ? PER_LINUX_32BIT : (IBCS2) ? PER_SVR4 : PER_LINUX)
+#endif
 
-extern int alpha_l1i_cacheshape;
-extern int alpha_l1d_cacheshape;
-extern int alpha_l2_cacheshape;
-extern int alpha_l3_cacheshape;
-
-#define ARCH_DLINFO						\
-  do {								\
-    NEW_AUX_ENT(AT_L1I_CACHESHAPE, alpha_l1i_cacheshape);	\
-    NEW_AUX_ENT(AT_L1D_CACHESHAPE, alpha_l1d_cacheshape);	\
-    NEW_AUX_ENT(AT_L2_CACHESHAPE, alpha_l2_cacheshape);		\
-    NEW_AUX_ENT(AT_L3_CACHESHAPE, alpha_l3_cacheshape);		\
-  } while (0)
-
-#endif /* __KERNEL__ */
-#endif /* __ASM_ALPHA_ELF_H */
+#endif

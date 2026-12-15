@@ -9,6 +9,7 @@
  * Copyright (C) 1996 Paul Mackerras.
  */
 #include <stdarg.h>
+#include <linux/config.h>
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
@@ -16,8 +17,6 @@
 #include <linux/sched.h>
 #include <linux/adb.h>
 #include <linux/cuda.h>
-#include <linux/spinlock.h>
-#include <linux/interrupt.h>
 #ifdef CONFIG_PPC
 #include <asm/prom.h>
 #include <asm/machdep.h>
@@ -31,8 +30,15 @@
 #include <asm/system.h>
 #include <linux/init.h>
 
-static volatile unsigned char __iomem *via;
-static DEFINE_SPINLOCK(cuda_lock);
+static volatile unsigned char *via;
+
+#ifdef CONFIG_MAC
+#define CUDA_IRQ IRQ_MAC_ADB
+#define __openfirmware
+#define eieio()
+#else
+#define CUDA_IRQ vias->intrs[0].line
+#endif
 
 /* VIA registers - spaced 0x200 bytes apart */
 #define RS		0x200		/* skip between registers */
@@ -98,8 +104,8 @@ static int cuda_reset_adb_bus(void);
 
 static int cuda_init_via(void);
 static void cuda_start(void);
-static irqreturn_t cuda_interrupt(int irq, void *arg);
-static void cuda_input(unsigned char *buf, int nb);
+static void cuda_interrupt(int irq, void *arg, struct pt_regs *regs);
+static void cuda_input(unsigned char *buf, int nb, struct pt_regs *regs);
 void cuda_poll(void);
 static int cuda_write(struct adb_request *req);
 
@@ -119,34 +125,39 @@ struct adb_driver via_cuda_driver = {
 #endif /* CONFIG_ADB */
 
 #ifdef CONFIG_PPC
-int __init find_via_cuda(void)
+int
+find_via_cuda(void)
 {
-    struct adb_request req;
-    phys_addr_t taddr;
-    const u32 *reg;
     int err;
+    struct adb_request req;
 
     if (vias != 0)
 	return 1;
-    vias = of_find_node_by_name(NULL, "via-cuda");
+    vias = find_devices("via-cuda");
     if (vias == 0)
 	return 0;
+    if (vias->next != 0)
+	printk(KERN_WARNING "Warning: only using 1st via-cuda\n");
 
-    reg = get_property(vias, "reg", NULL);
-    if (reg == NULL) {
-	    printk(KERN_ERR "via-cuda: No \"reg\" property !\n");
-	    goto fail;
+#if 0
+    { int i;
+
+    printk("find_via_cuda: node = %p, addrs =", vias->node);
+    for (i = 0; i < vias->n_addrs; ++i)
+	printk(" %x(%x)", vias->addrs[i].address, vias->addrs[i].size);
+    printk(", intrs =");
+    for (i = 0; i < vias->n_intrs; ++i)
+	printk(" %x", vias->intrs[i].line);
+    printk("\n"); }
+#endif
+
+    if (vias->n_addrs != 1 || vias->n_intrs != 1) {
+	printk(KERN_ERR "via-cuda: expecting 1 address (%d) and 1 interrupt (%d)\n",
+	       vias->n_addrs, vias->n_intrs);
+	if (vias->n_addrs < 1 || vias->n_intrs < 1)
+	    return 0;
     }
-    taddr = of_translate_address(vias, reg);
-    if (taddr == 0) {
-	    printk(KERN_ERR "via-cuda: Can't translate address !\n");
-	    goto fail;
-    }
-    via = ioremap(taddr, 0x2000);
-    if (via == NULL) {
-	    printk(KERN_ERR "via-cuda: Can't map address !\n");
-	    goto fail;
-    }
+    via = (volatile unsigned char *) ioremap(vias->addrs->address, 0x2000);
 
     cuda_state = idle;
     sys_ctrler = SYS_CTRLER_CUDA;
@@ -162,8 +173,8 @@ int __init find_via_cuda(void)
     /* for us by the main VIA driver in arch/m68k/mac/via.c        */
 
 #ifndef CONFIG_MAC
-    out_8(&via[IFR], 0x7f);	/* clear interrupts by writing 1s */
-    out_8(&via[IER], IER_SET|SR_INT); /* enable interrupt from SR */
+    via[IFR] = 0x7f; eieio();	/* clear interrupts by writing 1s */
+    via[IER] = IER_SET|SR_INT; eieio();	/* enable interrupt from SR */
 #endif
 
     /* enable autopoll */
@@ -172,34 +183,18 @@ int __init find_via_cuda(void)
 	cuda_poll();
 
     return 1;
-
- fail:
-    of_node_put(vias);
-    vias = NULL;
-    return 0;
 }
 #endif /* CONFIG_PPC */
 
-static int __init via_cuda_start(void)
+int via_cuda_start(void)
 {
-    unsigned int irq;
-
     if (via == NULL)
 	return -ENODEV;
 
-#ifdef CONFIG_MAC
-    irq = IRQ_MAC_ADB;
-#else /* CONFIG_MAC */
-    irq = irq_of_parse_and_map(vias, 0);
-    if (irq == NO_IRQ) {
-	printk(KERN_ERR "via-cuda: can't map interrupts for %s\n",
-	       vias->full_name);
-	return -ENODEV;
-    }
-#endif /* CONFIG_MAP */
+    request_OF_resource(vias, 0, NULL);
 
-    if (request_irq(irq, cuda_interrupt, 0, "ADB", cuda_interrupt)) {
-	printk(KERN_ERR "via-cuda: can't request irq %d\n", irq);
+    if (request_irq(CUDA_IRQ, cuda_interrupt, 0, "ADB", cuda_interrupt)) {
+	printk(KERN_ERR "cuda_init: can't get irq %d\n", CUDA_IRQ);
 	return -EAGAIN;
     }
 
@@ -209,11 +204,9 @@ static int __init via_cuda_start(void)
     return 0;
 }
 
-device_initcall(via_cuda_start);
-
 #ifdef CONFIG_ADB
 static int
-cuda_probe(void)
+cuda_probe()
 {
 #ifdef CONFIG_PPC
     if (sys_ctrler != SYS_CTRLER_CUDA)
@@ -226,28 +219,20 @@ cuda_probe(void)
     return 0;
 }
 
-static int __init
+static int
 cuda_init(void)
 {
-#ifdef CONFIG_PPC
     if (via == NULL)
 	return -ENODEV;
-    return 0;
-#else 
-    int err = cuda_init_via();
-    if (err) {
-	printk(KERN_ERR "cuda_init_via() failed\n");
-	return -ENODEV;
-    }
-
+#ifndef CONFIG_PPC
     return via_cuda_start();
 #endif
+    return 0;
 }
 #endif /* CONFIG_ADB */
 
 #define WAIT_FOR(cond, what)					\
-    do {                                                        \
-    	int x;							\
+    do {							\
 	for (x = 1000; !(cond); --x) {				\
 	    if (x == 0) {					\
 		printk("Timeout waiting for " what "\n");	\
@@ -258,42 +243,42 @@ cuda_init(void)
     } while (0)
 
 static int
-cuda_init_via(void)
+cuda_init_via()
 {
-    out_8(&via[DIRB], (in_8(&via[DIRB]) | TACK | TIP) & ~TREQ);	/* TACK & TIP out */
-    out_8(&via[B], in_8(&via[B]) | TACK | TIP);			/* negate them */
-    out_8(&via[ACR] ,(in_8(&via[ACR]) & ~SR_CTRL) | SR_EXT);	/* SR data in */
-    (void)in_8(&via[SR]);						/* clear any left-over data */
+    int x;
+
+    via[DIRB] = (via[DIRB] | TACK | TIP) & ~TREQ;	/* TACK & TIP out */
+    via[B] |= TACK | TIP;				/* negate them */
+    via[ACR] = (via[ACR] & ~SR_CTRL) | SR_EXT;		/* SR data in */
+    eieio();
+    x = via[SR]; eieio();	/* clear any left-over data */
 #ifndef CONFIG_MAC
-    out_8(&via[IER], 0x7f);					/* disable interrupts from VIA */
-    (void)in_8(&via[IER]);
+    via[IER] = 0x7f; eieio();	/* disable interrupts from VIA */
 #endif
+    eieio();
 
     /* delay 4ms and then clear any pending interrupt */
     mdelay(4);
-    (void)in_8(&via[SR]);
-    out_8(&via[IFR], in_8(&via[IFR]) & 0x7f);
+    x = via[SR]; eieio();
 
     /* sync with the CUDA - assert TACK without TIP */
-    out_8(&via[B], in_8(&via[B]) & ~TACK);
+    via[B] &= ~TACK; eieio();
 
     /* wait for the CUDA to assert TREQ in response */
-    WAIT_FOR((in_8(&via[B]) & TREQ) == 0, "CUDA response to sync");
+    WAIT_FOR((via[B] & TREQ) == 0, "CUDA response to sync");
 
     /* wait for the interrupt and then clear it */
-    WAIT_FOR(in_8(&via[IFR]) & SR_INT, "CUDA response to sync (2)");
-    (void)in_8(&via[SR]);
-    out_8(&via[IFR], in_8(&via[IFR]) & 0x7f);
+    WAIT_FOR(via[IFR] & SR_INT, "CUDA response to sync (2)");
+    x = via[SR]; eieio();
 
     /* finish the sync by negating TACK */
-    out_8(&via[B], in_8(&via[B]) | TACK);
+    via[B] |= TACK; eieio();
 
     /* wait for the CUDA to negate TREQ and the corresponding interrupt */
-    WAIT_FOR(in_8(&via[B]) & TREQ, "CUDA response to sync (3)");
-    WAIT_FOR(in_8(&via[IFR]) & SR_INT, "CUDA response to sync (4)");
-    (void)in_8(&via[SR]);
-    out_8(&via[IFR], in_8(&via[IFR]) & 0x7f);
-    out_8(&via[B], in_8(&via[B]) | TIP);	/* should be unnecessary */
+    WAIT_FOR(via[B] & TREQ, "CUDA response to sync (3)");
+    WAIT_FOR(via[IFR] & SR_INT, "CUDA response to sync (4)");
+    x = via[SR]; eieio();
+    via[B] |= TIP; eieio();	/* should be unnecessary */
 
     return 0;
 }
@@ -386,12 +371,12 @@ cuda_write(struct adb_request *req)
 	req->complete = 1;
 	return -EINVAL;
     }
-    req->next = NULL;
+    req->next = 0;
     req->sent = 0;
     req->complete = 0;
     req->reply_len = 0;
+    save_flags(flags); cli();
 
-    spin_lock_irqsave(&cuda_lock, flags);
     if (current_req != 0) {
 	last_req->next = req;
 	last_req = req;
@@ -401,14 +386,15 @@ cuda_write(struct adb_request *req)
 	if (cuda_state == idle)
 	    cuda_start();
     }
-    spin_unlock_irqrestore(&cuda_lock, flags);
 
+    restore_flags(flags);
     return 0;
 }
 
 static void
-cuda_start(void)
+cuda_start()
 {
+    unsigned long flags;
     struct adb_request *req;
 
     /* assert cuda_state == idle */
@@ -416,59 +402,50 @@ cuda_start(void)
     req = current_req;
     if (req == 0)
 	return;
-    if ((in_8(&via[B]) & TREQ) == 0)
+    save_flags(flags); cli();
+    if ((via[B] & TREQ) == 0) {
+	restore_flags(flags);
 	return;			/* a byte is coming in from the CUDA */
+    }
 
     /* set the shift register to shift out and send a byte */
-    out_8(&via[ACR], in_8(&via[ACR]) | SR_OUT);
-    out_8(&via[SR], req->data[0]);
-    out_8(&via[B], in_8(&via[B]) & ~TIP);
+    via[ACR] |= SR_OUT; eieio();
+    via[SR] = req->data[0]; eieio();
+    via[B] &= ~TIP;
     cuda_state = sent_first_byte;
+    restore_flags(flags);
 }
 
 void
-cuda_poll(void)
+cuda_poll()
 {
     unsigned long flags;
 
-    /* cuda_interrupt only takes a normal lock, we disable
-     * interrupts here to avoid re-entering and thus deadlocking.
-     * An option would be to disable only the IRQ source with
-     * disable_irq(), would that work on m68k ? --BenH
-     */
-    local_irq_save(flags);
-    cuda_interrupt(0, NULL);
-    local_irq_restore(flags);
+    save_flags(flags);
+    cli();
+    if (via[IFR] & SR_INT)
+	cuda_interrupt(0, 0, 0);
+    restore_flags(flags);
 }
 
-static irqreturn_t
-cuda_interrupt(int irq, void *arg)
+static void
+cuda_interrupt(int irq, void *arg, struct pt_regs *regs)
 {
-    int status;
-    struct adb_request *req = NULL;
-    unsigned char ibuf[16];
-    int ibuf_len = 0;
-    int complete = 0;
-    unsigned char virq;
-    
-    spin_lock(&cuda_lock);
+    int x, status;
+    struct adb_request *req;
 
-    virq = in_8(&via[IFR]) & 0x7f;
-    out_8(&via[IFR], virq);   
-    if ((virq & SR_INT) == 0) {
-        spin_unlock(&cuda_lock);
-	return IRQ_NONE;
-    }
-    
-    status = (~in_8(&via[B]) & (TIP|TREQ)) | (in_8(&via[ACR]) & SR_OUT);
+    if ((via[IFR] & SR_INT) == 0)
+	return;
+
+    status = (~via[B] & (TIP|TREQ)) | (via[ACR] & SR_OUT); eieio();
     /* printk("cuda_interrupt: state=%d status=%x\n", cuda_state, status); */
     switch (cuda_state) {
     case idle:
 	/* CUDA has sent us the first byte of data - unsolicited */
 	if (status != TREQ)
 	    printk("cuda: state=idle, status=%x\n", status);
-	(void)in_8(&via[SR]);
-	out_8(&via[B], in_8(&via[B]) & ~TIP);
+	x = via[SR]; eieio();
+	via[B] &= ~TIP; eieio();
 	cuda_state = reading;
 	reply_ptr = cuda_rbuf;
 	reading_reply = 0;
@@ -478,8 +455,8 @@ cuda_interrupt(int irq, void *arg)
 	/* CUDA has sent us the first byte of data of a reply */
 	if (status != TREQ)
 	    printk("cuda: state=awaiting_reply, status=%x\n", status);
-	(void)in_8(&via[SR]);
-	out_8(&via[B], in_8(&via[B]) & ~TIP);
+	x = via[SR]; eieio();
+	via[B] &= ~TIP; eieio();
 	cuda_state = reading;
 	reply_ptr = current_req->reply;
 	reading_reply = 1;
@@ -488,16 +465,16 @@ cuda_interrupt(int irq, void *arg)
     case sent_first_byte:
 	if (status == TREQ + TIP + SR_OUT) {
 	    /* collision */
-	    out_8(&via[ACR], in_8(&via[ACR]) & ~SR_OUT);
-	    (void)in_8(&via[SR]);
-	    out_8(&via[B], in_8(&via[B]) | TIP | TACK);
+	    via[ACR] &= ~SR_OUT; eieio();
+	    x = via[SR]; eieio();
+	    via[B] |= TIP | TACK; eieio();
 	    cuda_state = idle;
 	} else {
 	    /* assert status == TIP + SR_OUT */
 	    if (status != TIP + SR_OUT)
 		printk("cuda: state=sent_first_byte status=%x\n", status);
-	    out_8(&via[SR], current_req->data[1]);
-	    out_8(&via[B], in_8(&via[B]) ^ TACK);
+	    via[SR] = current_req->data[1]; eieio();
+	    via[B] ^= TACK; eieio();
 	    data_index = 2;
 	    cuda_state = sending;
 	}
@@ -506,41 +483,42 @@ cuda_interrupt(int irq, void *arg)
     case sending:
 	req = current_req;
 	if (data_index >= req->nbytes) {
-	    out_8(&via[ACR], in_8(&via[ACR]) & ~SR_OUT);
-	    (void)in_8(&via[SR]);
-	    out_8(&via[B], in_8(&via[B]) | TACK | TIP);
+	    via[ACR] &= ~SR_OUT; eieio();
+	    x = via[SR]; eieio();
+	    via[B] |= TACK | TIP; eieio();
 	    req->sent = 1;
 	    if (req->reply_expected) {
 		cuda_state = awaiting_reply;
 	    } else {
 		current_req = req->next;
-		complete = 1;
+		if (req->done)
+		    (*req->done)(req);
 		/* not sure about this */
 		cuda_state = idle;
 		cuda_start();
 	    }
 	} else {
-	    out_8(&via[SR], req->data[data_index++]);
-	    out_8(&via[B], in_8(&via[B]) ^ TACK);
+	    via[SR] = req->data[data_index++]; eieio();
+	    via[B] ^= TACK; eieio();
 	}
 	break;
 
     case reading:
-	*reply_ptr++ = in_8(&via[SR]);
+	*reply_ptr++ = via[SR]; eieio();
 	if (status == TIP) {
 	    /* that's all folks */
-	    out_8(&via[B], in_8(&via[B]) | TACK | TIP);
+	    via[B] |= TACK | TIP; eieio();
 	    cuda_state = read_done;
 	} else {
 	    /* assert status == TIP | TREQ */
 	    if (status != TIP + TREQ)
 		printk("cuda: state=reading status=%x\n", status);
-	    out_8(&via[B], in_8(&via[B]) ^ TACK);
+	    via[B] ^= TACK; eieio();
 	}
 	break;
 
     case read_done:
-	(void)in_8(&via[SR]);
+	x = via[SR]; eieio();
 	if (reading_reply) {
 	    req = current_req;
 	    req->reply_len = reply_ptr - req->reply;
@@ -555,21 +533,15 @@ cuda_interrupt(int irq, void *arg)
 		    memmove(req->reply, req->reply + 2, req->reply_len);
 		}
 	    }
+	    req->complete = 1;
 	    current_req = req->next;
-	    complete = 1;
+	    if (req->done)
+		(*req->done)(req);
 	} else {
-	    /* This is tricky. We must break the spinlock to call
-	     * cuda_input. However, doing so means we might get
-	     * re-entered from another CPU getting an interrupt
-	     * or calling cuda_poll(). I ended up using the stack
-	     * (it's only for 16 bytes) and moving the actual
-	     * call to cuda_input to outside of the lock.
-	     */
-	    ibuf_len = reply_ptr - cuda_rbuf;
-	    memcpy(ibuf, cuda_rbuf, ibuf_len);
+	    cuda_input(cuda_rbuf, reply_ptr - cuda_rbuf, regs);
 	}
 	if (status == TREQ) {
-	    out_8(&via[B], in_8(&via[B]) & ~TIP);
+	    via[B] &= ~TIP; eieio();
 	    cuda_state = reading;
 	    reply_ptr = cuda_rbuf;
 	    reading_reply = 0;
@@ -582,24 +554,10 @@ cuda_interrupt(int irq, void *arg)
     default:
 	printk("cuda_interrupt: unknown cuda_state %d?\n", cuda_state);
     }
-    spin_unlock(&cuda_lock);
-    if (complete && req) {
-    	void (*done)(struct adb_request *) = req->done;
-    	mb();
-    	req->complete = 1;
-    	/* Here, we assume that if the request has a done member, the
-    	 * struct request will survive to setting req->complete to 1
-    	 */
-    	if (done)
-		(*done)(req);
-    }
-    if (ibuf_len)
-	cuda_input(ibuf, ibuf_len);
-    return IRQ_HANDLED;
 }
 
 static void
-cuda_input(unsigned char *buf, int nb)
+cuda_input(unsigned char *buf, int nb, struct pt_regs *regs)
 {
     int i;
 
@@ -615,7 +573,7 @@ cuda_input(unsigned char *buf, int nb)
 	}
 #endif /* CONFIG_XMON */
 #ifdef CONFIG_ADB
-	adb_input(buf+2, nb-2, buf[1] & 0x40);
+	adb_input(buf+2, nb-2, regs, buf[1] & 0x40);
 #endif /* CONFIG_ADB */
 	break;
 

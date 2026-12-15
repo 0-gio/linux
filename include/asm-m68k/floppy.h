@@ -9,7 +9,7 @@
  *
  * Copyright (C) 1999, 2000, 2001
  *
- * Sun3x support added 2/4/2000 Sam Creasey (sammy@sammy.net)
+ * Sun3x support added 2/4/2000 Sam Creasey (sammy@oh.verio.com)
  *
  */
 
@@ -17,7 +17,7 @@
 
 #include <linux/vmalloc.h>
 
-asmlinkage irqreturn_t floppy_hardint(int irq, void *dev_id);
+asmlinkage void floppy_hardint(int irq, void *dev_id, struct pt_regs * regs);
 
 /* constants... */
 
@@ -45,7 +45,7 @@ asmlinkage irqreturn_t floppy_hardint(int irq, void *dev_id);
 
 static int virtual_dma_count=0;
 static int virtual_dma_residue=0;
-static char *virtual_dma_addr=NULL;
+static char *virtual_dma_addr=0;
 static int virtual_dma_mode=0;
 static int doing_pdma=0;
 
@@ -72,7 +72,6 @@ static __inline__ unsigned char fd_inb(int port)
 		return inb_p(port);
 	else if(MACH_IS_SUN3X)
 		return sun3x_82072_fd_inb(port);
-	return 0;
 }
 
 static __inline__ void fd_outb(unsigned char value, int port)
@@ -87,11 +86,11 @@ static __inline__ void fd_outb(unsigned char value, int port)
 static int fd_request_irq(void)
 {
 	if(MACH_IS_Q40)
-		return request_irq(FLOPPY_IRQ, floppy_hardint,
-				   IRQF_DISABLED, "floppy", floppy_hardint);
-	else if(MACH_IS_SUN3X)
+		return request_irq(FLOPPY_IRQ, floppy_hardint,SA_INTERRUPT,
+						   "floppy", floppy_hardint);
+	else if(MACH_IS_SUN3X) 
 		return sun3xflop_request_irq();
-	return -ENXIO;
+	
 }
 
 static void fd_free_irq(void)
@@ -121,9 +120,9 @@ static int m68k_floppy_init(void)
 {
   use_virtual_dma =1;
   can_use_virtual_dma = 1;
-
-
-  if (MACH_IS_Q40)
+ 
+  
+  if (MACH_IS_Q40)  
 	  return 0x3f0;
   else if(MACH_IS_SUN3X)
 	  return sun3xflop_init();
@@ -183,21 +182,21 @@ static void fd_disable_dma(void)
 
 /* this is the only truly Q40 specific function */
 
-asmlinkage irqreturn_t floppy_hardint(int irq, void *dev_id)
+asmlinkage void floppy_hardint(int irq, void *dev_id, struct pt_regs * regs)
 {
 	register unsigned char st;
 
 #undef TRACE_FLPY_INT
 #define NO_FLOPPY_ASSEMBLER
 
-#ifdef TRACE_FLPY_INT
+#ifdef TRACE_FLPY_INT 
 	static int calls=0;
 	static int bytes=0;
 	static int dma_wait=0;
 #endif
 	if(!doing_pdma) {
-		floppy_interrupt(irq, dev_id);
-		return IRQ_HANDLED;
+		floppy_interrupt(irq, dev_id, regs);
+		return;
 	}
 
 #ifdef TRACE_FLPY_INT
@@ -212,10 +211,10 @@ asmlinkage irqreturn_t floppy_hardint(int irq, void *dev_id)
 		/* serve 1st byte fast: */
 
 		st=1;
-		for(lcount=virtual_dma_count, lptr=virtual_dma_addr;
+		for(lcount=virtual_dma_count, lptr=virtual_dma_addr; 
 		    lcount; lcount--, lptr++) {
 			st=inb(virtual_dma_port+4) & 0xa0 ;
-			if(st != 0xa0)
+			if(st != 0xa0) 
 				break;
 			if(virtual_dma_mode)
 				outb_p(*lptr, virtual_dma_port+5);
@@ -232,26 +231,25 @@ asmlinkage irqreturn_t floppy_hardint(int irq, void *dev_id)
 	calls++;
 #endif
 	if(st == 0x20)
-		return IRQ_HANDLED;
+		return;
 	if(!(st & 0x20)) {
 		virtual_dma_residue += virtual_dma_count;
 		virtual_dma_count=0;
 #ifdef TRACE_FLPY_INT
-		printk("count=%x, residue=%x calls=%d bytes=%d dma_wait=%d\n",
+		printk("count=%x, residue=%x calls=%d bytes=%d dma_wait=%d\n", 
 		       virtual_dma_count, virtual_dma_residue, calls, bytes,
 		       dma_wait);
 		calls = 0;
 		dma_wait=0;
 #endif
 		doing_pdma = 0;
-		floppy_interrupt(irq, dev_id);
-		return IRQ_HANDLED;
+		floppy_interrupt(irq, dev_id, regs);
+		return;
 	}
 #ifdef TRACE_FLPY_INT
 	if(!virtual_dma_count)
 		dma_wait++;
 #endif
-	return IRQ_HANDLED;
 }
 
 #define EXTRA_FLOPPY_PARAMS

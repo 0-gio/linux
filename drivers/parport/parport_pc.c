@@ -1,9 +1,9 @@
 /* Low-level parallel-port routines for 8255-based PC-style hardware.
  * 
- * Authors: Phil Blundell <philb@gnu.org>
+ * Authors: Phil Blundell <Philip.Blundell@pobox.com>
  *          Tim Waugh <tim@cyberelk.demon.co.uk>
  *	    Jose Renau <renau@acm.org>
- *          David Campbell
+ *          David Campbell <campbell@torque.net>
  *          Andrea Arcangeli
  *
  * based on work by Grant Guenther <grant@torque.net> and Phil Blundell.
@@ -13,7 +13,6 @@
  * Many ECP bugs fixed.  Fred Barnes & Jamie Lokier, 1999
  * More PCI support now conditional on CONFIG_PCI, 03/2001, Paul G. 
  * Various hacks, Fred Barnes, 04/2001
- * Updated probing logic - Adam Belay <ambx1@neo.rr.com>
  */
 
 /* This driver should work with any hardware that is broadly compatible
@@ -36,12 +35,13 @@
  * All registers are 8 bits wide and read/write.  If your hardware differs
  * only in register addresses (eg because your registers are on 32-bit
  * word boundaries) then you can alter the constants in parport_pc.h to
- * accommodate this.
+ * accomodate this.
  *
  * Note that the ECP registers may not start at offset 0x400 for PCI cards,
  * but rather will start at port->base_hi.
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/sched.h>
@@ -52,7 +52,6 @@
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/pci.h>
-#include <linux/pnp.h>
 #include <linux/sysctl.h>
 
 #include <asm/io.h>
@@ -61,14 +60,9 @@
 
 #include <linux/parport.h>
 #include <linux/parport_pc.h>
-#include <linux/via.h>
 #include <asm/parport.h>
 
 #define PARPORT_PC_MAX_PORTS PARPORT_MAX
-
-#ifdef CONFIG_ISA_DMA_API
-#define HAS_DMA
-#endif
 
 /* ECR modes */
 #define ECR_SPP 00
@@ -79,8 +73,6 @@
 #define ECR_VND 05
 #define ECR_TST 06
 #define ECR_CNF 07
-#define ECR_MODE_MASK 0xe0
-#define ECR_WRITE(p,v) frob_econtrol((p),0xff,(v))
 
 #undef DEBUG
 
@@ -96,34 +88,23 @@ static struct superio_struct {	/* For Super-IO chips autodetection */
 	int io;
 	int irq;
 	int dma;
-} superios[NR_SUPERIOS] = { {0,},};
+} superios[NR_SUPERIOS] __devinitdata = { {0,},};
 
-static int user_specified;
-#if defined(CONFIG_PARPORT_PC_SUPERIO) || \
-       (defined(CONFIG_PARPORT_1284) && defined(CONFIG_PARPORT_PC_FIFO))
+static int user_specified __devinitdata = 0;
+#if defined(CONFIG_PARPORT_PC_FIFO) || defined(CONFIG_PARPORT_PC_SUPERIO)
 static int verbose_probing;
 #endif
-static int pci_registered_parport;
-static int pnp_registered_parport;
+static int registered_parport;
 
 /* frob_control, but for ECR */
 static void frob_econtrol (struct parport *pb, unsigned char m,
 			   unsigned char v)
 {
-	unsigned char ectr = 0;
-
-	if (m != 0xff)
-		ectr = inb (ECONTROL (pb));
-
+	unsigned char ectr = inb (ECONTROL (pb));
 	DPRINTK (KERN_DEBUG "frob_econtrol(%02x,%02x): %02x -> %02x\n",
 		m, v, ectr, (ectr & ~m) ^ v);
 
 	outb ((ectr & ~m) ^ v, ECONTROL (pb));
-}
-
-static __inline__ void frob_set_mode (struct parport *p, int mode)
-{
-	frob_econtrol (p, ECR_MODE_MASK, mode << 5);
 }
 
 #ifdef CONFIG_PARPORT_PC_FIFO
@@ -136,6 +117,7 @@ static __inline__ void frob_set_mode (struct parport *p, int mode)
 static int change_mode(struct parport *p, int m)
 {
 	const struct parport_pc_private *priv = p->physport->private_data;
+	int ecr = ECONTROL(p);
 	unsigned char oecr;
 	int mode;
 
@@ -147,14 +129,14 @@ static int change_mode(struct parport *p, int m)
 	}
 
 	/* Bits <7:5> contain the mode. */
-	oecr = inb (ECONTROL (p));
+	oecr = inb (ecr);
 	mode = (oecr >> 5) & 0x7;
 	if (mode == m) return 0;
 
 	if (mode >= 2 && !(priv->ctr & 0x20)) {
 		/* This mode resets the FIFO, so we may
 		 * have to wait for it to drain first. */
-		unsigned long expire = jiffies + p->physport->cad->timeout;
+		long expire = jiffies + p->physport->cad->timeout;
 		int counter;
 		switch (mode) {
 		case ECR_PPF: /* Parallel Port FIFO mode */
@@ -172,7 +154,8 @@ static int change_mode(struct parport *p, int m)
 				if (time_after_eq (jiffies, expire))
 					/* The FIFO is stuck. */
 					return -EBUSY;
-				schedule_timeout_interruptible(msecs_to_jiffies(10));
+				__set_current_state (TASK_INTERRUPTIBLE);
+				schedule_timeout ((HZ + 99) / 100);
 				if (signal_pending (current))
 					break;
 			}
@@ -183,19 +166,18 @@ static int change_mode(struct parport *p, int m)
 		/* We have to go through mode 001 */
 		oecr &= ~(7 << 5);
 		oecr |= ECR_PS2 << 5;
-		ECR_WRITE (p, oecr);
+		outb (oecr, ecr);
 	}
 
 	/* Set the mode. */
 	oecr &= ~(7 << 5);
 	oecr |= m << 5;
-	ECR_WRITE (p, oecr);
+	outb (oecr, ecr);
 	return 0;
 }
 
 #ifdef CONFIG_PARPORT_1284
 /* Find FIFO lossage; FIFO is reset */
-#if 0
 static int get_fifo_residue (struct parport *p)
 {
 	int residue;
@@ -215,10 +197,10 @@ static int get_fifo_residue (struct parport *p)
 		residue);
 
 	/* Reset the FIFO. */
-	frob_set_mode (p, ECR_PS2);
+	frob_econtrol (p, 0xe0, ECR_PS2 << 5);
 
 	/* Now change to config mode and clean up. FIXME */
-	frob_set_mode (p, ECR_CNF);
+	frob_econtrol (p, 0xe0, ECR_CNF << 5);
 	cnfga = inb (CONFIGA (p));
 	printk (KERN_DEBUG "%s: cnfgA contains 0x%02x\n", p->name, cnfga);
 
@@ -231,12 +213,11 @@ static int get_fifo_residue (struct parport *p)
 	 * PWord != 1 byte. */
 
 	/* Back to PS2 mode. */
-	frob_set_mode (p, ECR_PS2);
+	frob_econtrol (p, 0xe0, ECR_PS2 << 5);
 
 	DPRINTK (KERN_DEBUG "*** get_fifo_residue: done residue collecting (ecr = 0x%2.2x)\n", inb (ECONTROL (p)));
 	return residue;
 }
-#endif  /*  0 */
 #endif /* IEEE 1284 support */
 #endif /* FIFO support */
 
@@ -270,26 +251,106 @@ static int clear_epp_timeout(struct parport *pb)
  * of these are in parport_pc.h.
  */
 
-static irqreturn_t parport_pc_interrupt(int irq, void *dev_id)
+static void parport_pc_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
-	parport_generic_irq(irq, (struct parport *) dev_id);
-	/* FIXME! Was it really ours? */
-	return IRQ_HANDLED;
+	parport_generic_irq(irq, (struct parport *) dev_id, regs);
 }
 
-static void parport_pc_init_state(struct pardevice *dev, struct parport_state *s)
+void parport_pc_write_data(struct parport *p, unsigned char d)
 {
-	s->u.pc.ctr = 0xc;
-	if (dev->irq_func &&
-	    dev->port->irq != PARPORT_IRQ_NONE)
-		/* Set ackIntEn */
-		s->u.pc.ctr |= 0x10;
-
-	s->u.pc.ecr = 0x34; /* NetMos chip can cause problems 0x24;
-			     * D.Gruszka VScom */
+	outb (d, DATA (p));
 }
 
-static void parport_pc_save_state(struct parport *p, struct parport_state *s)
+unsigned char parport_pc_read_data(struct parport *p)
+{
+	return inb (DATA (p));
+}
+
+void parport_pc_write_control(struct parport *p, unsigned char d)
+{
+	const unsigned char wm = (PARPORT_CONTROL_STROBE |
+				  PARPORT_CONTROL_AUTOFD |
+				  PARPORT_CONTROL_INIT |
+				  PARPORT_CONTROL_SELECT);
+
+	/* Take this out when drivers have adapted to the newer interface. */
+	if (d & 0x20) {
+		printk (KERN_DEBUG "%s (%s): use data_reverse for this!\n",
+			p->name, p->cad->name);
+		parport_pc_data_reverse (p);
+	}
+
+	__parport_pc_frob_control (p, wm, d & wm);
+}
+
+unsigned char parport_pc_read_control(struct parport *p)
+{
+	const unsigned char wm = (PARPORT_CONTROL_STROBE |
+				  PARPORT_CONTROL_AUTOFD |
+				  PARPORT_CONTROL_INIT |
+				  PARPORT_CONTROL_SELECT);
+	const struct parport_pc_private *priv = p->physport->private_data;
+	return priv->ctr & wm; /* Use soft copy */
+}
+
+unsigned char parport_pc_frob_control (struct parport *p, unsigned char mask,
+				       unsigned char val)
+{
+	const unsigned char wm = (PARPORT_CONTROL_STROBE |
+				  PARPORT_CONTROL_AUTOFD |
+				  PARPORT_CONTROL_INIT |
+				  PARPORT_CONTROL_SELECT);
+
+	/* Take this out when drivers have adapted to the newer interface. */
+	if (mask & 0x20) {
+		printk (KERN_DEBUG "%s (%s): use data_%s for this!\n",
+			p->name, p->cad->name,
+			(val & 0x20) ? "reverse" : "forward");
+		if (val & 0x20)
+			parport_pc_data_reverse (p);
+		else
+			parport_pc_data_forward (p);
+	}
+
+	/* Restrict mask and val to control lines. */
+	mask &= wm;
+	val &= wm;
+
+	return __parport_pc_frob_control (p, mask, val);
+}
+
+unsigned char parport_pc_read_status(struct parport *p)
+{
+	return inb (STATUS (p));
+}
+
+void parport_pc_disable_irq(struct parport *p)
+{
+	__parport_pc_frob_control (p, 0x10, 0);
+}
+
+void parport_pc_enable_irq(struct parport *p)
+{
+	__parport_pc_frob_control (p, 0x10, 0x10);
+}
+
+void parport_pc_data_forward (struct parport *p)
+{
+	__parport_pc_frob_control (p, 0x20, 0);
+}
+
+void parport_pc_data_reverse (struct parport *p)
+{
+	__parport_pc_frob_control (p, 0x20, 0x20);
+}
+
+void parport_pc_init_state(struct pardevice *dev, struct parport_state *s)
+{
+	s->u.pc.ctr = 0xc | (dev->irq_func ? 0x10 : 0x0);
+	s->u.pc.ecr = 0x24;
+}
+
+void parport_pc_save_state(struct parport *p, struct parport_state *s)
 {
 	const struct parport_pc_private *priv = p->physport->private_data;
 	s->u.pc.ctr = priv->ctr;
@@ -297,14 +358,13 @@ static void parport_pc_save_state(struct parport *p, struct parport_state *s)
 		s->u.pc.ecr = inb (ECONTROL (p));
 }
 
-static void parport_pc_restore_state(struct parport *p, struct parport_state *s)
+void parport_pc_restore_state(struct parport *p, struct parport_state *s)
 {
 	struct parport_pc_private *priv = p->physport->private_data;
-	register unsigned char c = s->u.pc.ctr & priv->ctr_writable;
-	outb (c, CONTROL (p));
-	priv->ctr = c;
+	outb (s->u.pc.ctr, CONTROL (p));
+	priv->ctr = s->u.pc.ctr;
 	if (priv->ecr)
-		ECR_WRITE (p, s->u.pc.ecr);
+		outb (s->u.pc.ecr, ECONTROL (p));
 }
 
 #ifdef CONFIG_PARPORT_1284
@@ -336,15 +396,14 @@ static size_t parport_pc_epp_read_data (struct parport *port, void *buf,
 				left -= 16;
 			} else {
 				/* grab single byte from the warp fifo */
-				*((char *)buf) = inb (EPPDATA (port));
-				buf++;
+				*((char *)buf)++ = inb (EPPDATA (port));
 				got++;
 				left--;
 			}
 			status = inb (STATUS (port));
 			if (status & 0x01) {
 				/* EPP timeout should never occur... */
-				printk (KERN_DEBUG "%s: EPP timeout occurred while talking to "
+				printk (KERN_DEBUG "%s: EPP timeout occured while talking to "
 					"w91284pic (should not have done)\n", port->name);
 				clear_epp_timeout (port);
 			}
@@ -364,8 +423,7 @@ static size_t parport_pc_epp_read_data (struct parport *port, void *buf,
 		return length;
 	}
 	for (; got < length; got++) {
-		*((char*)buf) = inb (EPPDATA(port));
-		buf++;
+		*((char*)buf)++ = inb (EPPDATA(port));
 		if (inb (STATUS (port)) & 0x01) {
 			/* EPP timeout */
 			clear_epp_timeout (port);
@@ -394,8 +452,7 @@ static size_t parport_pc_epp_write_data (struct parport *port, const void *buf,
 		return length;
 	}
 	for (; written < length; written++) {
-		outb (*((char*)buf), EPPDATA(port));
-		buf++;
+		outb (*((char*)buf)++, EPPDATA(port));
 		if (inb (STATUS(port)) & 0x01) {
 			clear_epp_timeout (port);
 			break;
@@ -419,8 +476,7 @@ static size_t parport_pc_epp_read_addr (struct parport *port, void *buf,
 		return length;
 	}
 	for (; got < length; got++) {
-		*((char*)buf) = inb (EPPADDR (port));
-		buf++;
+		*((char*)buf)++ = inb (EPPADDR (port));
 		if (inb (STATUS (port)) & 0x01) {
 			clear_epp_timeout (port);
 			break;
@@ -445,8 +501,7 @@ static size_t parport_pc_epp_write_addr (struct parport *port,
 		return length;
 	}
 	for (; written < length; written++) {
-		outb (*((char*)buf), EPPADDR (port));
-		buf++;
+		outb (*((char*)buf)++, EPPADDR (port));
 		if (inb (STATUS (port)) & 0x01) {
 			clear_epp_timeout (port);
 			break;
@@ -461,11 +516,11 @@ static size_t parport_pc_ecpepp_read_data (struct parport *port, void *buf,
 {
 	size_t got;
 
-	frob_set_mode (port, ECR_EPP);
+	frob_econtrol (port, 0xe0, ECR_EPP << 5);
 	parport_pc_data_reverse (port);
 	parport_pc_write_control (port, 0x4);
 	got = parport_pc_epp_read_data (port, buf, length, flags);
-	frob_set_mode (port, ECR_PS2);
+	frob_econtrol (port, 0xe0, ECR_PS2 << 5);
 
 	return got;
 }
@@ -476,11 +531,11 @@ static size_t parport_pc_ecpepp_write_data (struct parport *port,
 {
 	size_t written;
 
-	frob_set_mode (port, ECR_EPP);
+	frob_econtrol (port, 0xe0, ECR_EPP << 5);
 	parport_pc_write_control (port, 0x4);
 	parport_pc_data_forward (port);
 	written = parport_pc_epp_write_data (port, buf, length, flags);
-	frob_set_mode (port, ECR_PS2);
+	frob_econtrol (port, 0xe0, ECR_PS2 << 5);
 
 	return written;
 }
@@ -490,11 +545,11 @@ static size_t parport_pc_ecpepp_read_addr (struct parport *port, void *buf,
 {
 	size_t got;
 
-	frob_set_mode (port, ECR_EPP);
+	frob_econtrol (port, 0xe0, ECR_EPP << 5);
 	parport_pc_data_reverse (port);
 	parport_pc_write_control (port, 0x4);
 	got = parport_pc_epp_read_addr (port, buf, length, flags);
-	frob_set_mode (port, ECR_PS2);
+	frob_econtrol (port, 0xe0, ECR_PS2 << 5);
 
 	return got;
 }
@@ -505,11 +560,11 @@ static size_t parport_pc_ecpepp_write_addr (struct parport *port,
 {
 	size_t written;
 
-	frob_set_mode (port, ECR_EPP);
+	frob_econtrol (port, 0xe0, ECR_EPP << 5);
 	parport_pc_write_control (port, 0x4);
 	parport_pc_data_forward (port);
 	written = parport_pc_epp_write_addr (port, buf, length, flags);
-	frob_set_mode (port, ECR_PS2);
+	frob_econtrol (port, 0xe0, ECR_PS2 << 5);
 
 	return written;
 }
@@ -522,7 +577,7 @@ static size_t parport_pc_fifo_write_block_pio (struct parport *port,
 	int ret = 0;
 	const unsigned char *bufp = buf;
 	size_t left = length;
-	unsigned long expire = jiffies + port->physport->cad->timeout;
+	long expire = jiffies + port->physport->cad->timeout;
 	const int fifo = FIFO (port);
 	int poll_for = 8; /* 80 usecs */
 	const struct parport_pc_private *priv = port->physport->private_data;
@@ -543,7 +598,7 @@ static size_t parport_pc_fifo_write_block_pio (struct parport *port,
 		unsigned char ecrval = inb (ECONTROL (port));
 		int i = 0;
 
-		if (need_resched() && time_before (jiffies, expire))
+		if (current->need_resched && time_before (jiffies, expire))
 			/* Can't yield the port. */
 			schedule ();
 
@@ -557,7 +612,7 @@ static size_t parport_pc_fifo_write_block_pio (struct parport *port,
 			/* FIFO is full. Wait for interrupt. */
 
 			/* Clear serviceIntr */
-			ECR_WRITE (port, ecrval & ~(1<<2));
+			outb (ecrval & ~(1<<2), ECONTROL (port));
 		false_alarm:
 			ret = parport_wait_event (port, HZ);
 			if (ret < 0) break;
@@ -569,7 +624,7 @@ static size_t parport_pc_fifo_write_block_pio (struct parport *port,
 			}
 			ecrval = inb (ECONTROL (port));
 			if (!(ecrval & (1<<2))) {
-				if (need_resched() &&
+				if (current->need_resched &&
 				    time_before (jiffies, expire))
 					schedule ();
 
@@ -608,11 +663,10 @@ static size_t parport_pc_fifo_write_block_pio (struct parport *port,
 		left--;
         }
 
-dump_parport_state ("leave fifo_write_block_pio", port);
+dump_parport_state ("leave fifo_write_block_dma", port);
 	return length - left;
 }
 
-#ifdef HAS_DMA
 static size_t parport_pc_fifo_write_block_dma (struct parport *port,
 					       const void *buf, size_t length)
 {
@@ -651,7 +705,7 @@ dump_parport_state ("enter fifo_write_block_dma", port);
 	parport_pc_data_forward (port); /* Must be in PS2 mode */
 
 	while (left) {
-		unsigned long expire = jiffies + port->physport->cad->timeout;
+		long expire = jiffies + port->physport->cad->timeout;
 
 		size_t count = left;
 
@@ -694,7 +748,8 @@ dump_parport_state ("enter fifo_write_block_dma", port);
 		}
 		/* Is serviceIntr set? */
 		if (!(inb (ECONTROL (port)) & (1<<2))) {
-			cond_resched();
+			if (current->need_resched)
+				schedule ();
 
 			goto false_alarm;
 		}
@@ -705,7 +760,9 @@ dump_parport_state ("enter fifo_write_block_dma", port);
 		count = get_dma_residue(port->dma);
 		release_dma_lock(dmaflag);
 
-		cond_resched(); /* Can't yield the port. */
+		if (current->need_resched)
+			/* Can't yield the port. */
+			schedule ();
 
 		/* Anyone else waiting for the port? */
 		if (port->waithead) {
@@ -735,31 +792,19 @@ dump_parport_state ("enter fifo_write_block_dma", port);
 dump_parport_state ("leave fifo_write_block_dma", port);
 	return length - left;
 }
-#endif
-
-static inline size_t parport_pc_fifo_write_block(struct parport *port,
-					       const void *buf, size_t length)
-{
-#ifdef HAS_DMA
-	if (port->dma != PARPORT_DMA_NONE)
-		return parport_pc_fifo_write_block_dma (port, buf, length);
-#endif
-	return parport_pc_fifo_write_block_pio (port, buf, length);
-}
 
 /* Parallel Port FIFO mode (ECP chipsets) */
-static size_t parport_pc_compat_write_block_pio (struct parport *port,
-						 const void *buf, size_t length,
-						 int flags)
+size_t parport_pc_compat_write_block_pio (struct parport *port,
+					  const void *buf, size_t length,
+					  int flags)
 {
 	size_t written;
 	int r;
-	unsigned long expire;
+	long int expire;
 	const struct parport_pc_private *priv = port->physport->private_data;
 
-	/* Special case: a timeout of zero means we cannot call schedule().
-	 * Also if O_NONBLOCK is set then use the default implementation. */
-	if (port->physport->cad->timeout <= PARPORT_INACTIVITY_O_NONBLOCK)
+	/* Special case: a timeout of zero means we cannot call schedule(). */
+	if (!port->physport->cad->timeout)
 		return parport_ieee1284_write_compat (port, buf,
 						      length, flags);
 
@@ -772,7 +817,10 @@ static size_t parport_pc_compat_write_block_pio (struct parport *port,
 	port->physport->ieee1284.phase = IEEE1284_PH_FWD_DATA;
 
 	/* Write the data to the FIFO. */
-	written = parport_pc_fifo_write_block(port, buf, length);
+	if (port->dma != PARPORT_DMA_NONE)
+		written = parport_pc_fifo_write_block_dma (port, buf, length);
+	else
+		written = parport_pc_fifo_write_block_pio (port, buf, length);
 
 	/* Finish up. */
 	/* For some hardware we don't want to touch the mode until
@@ -792,7 +840,7 @@ static size_t parport_pc_compat_write_block_pio (struct parport *port,
 		printk (KERN_DEBUG "%s: FIFO is stuck\n", port->name);
 
 		/* Prevent further data transfer. */
-		frob_set_mode (port, ECR_TST);
+		frob_econtrol (port, 0xe0, ECR_TST << 5);
 
 		/* Adjust for the contents of the FIFO. */
 		for (written -= priv->fifo_depth; ; written++) {
@@ -804,7 +852,7 @@ static size_t parport_pc_compat_write_block_pio (struct parport *port,
 		}
 
 		/* Reset the FIFO and return to PS2 mode. */
-		frob_set_mode (port, ECR_PS2);
+		frob_econtrol (port, 0xe0, ECR_PS2 << 5);
 	}
 
 	r = parport_wait_peripheral (port,
@@ -822,18 +870,17 @@ static size_t parport_pc_compat_write_block_pio (struct parport *port,
 
 /* ECP */
 #ifdef CONFIG_PARPORT_1284
-static size_t parport_pc_ecp_write_block_pio (struct parport *port,
-					      const void *buf, size_t length,
-					      int flags)
+size_t parport_pc_ecp_write_block_pio (struct parport *port,
+				       const void *buf, size_t length,
+				       int flags)
 {
 	size_t written;
 	int r;
-	unsigned long expire;
+	long int expire;
 	const struct parport_pc_private *priv = port->physport->private_data;
 
-	/* Special case: a timeout of zero means we cannot call schedule().
-	 * Also if O_NONBLOCK is set then use the default implementation. */
-	if (port->physport->cad->timeout <= PARPORT_INACTIVITY_O_NONBLOCK)
+	/* Special case: a timeout of zero means we cannot call schedule(). */
+	if (!port->physport->cad->timeout)
 		return parport_ieee1284_ecp_write_data (port, buf,
 							length, flags);
 
@@ -867,7 +914,10 @@ static size_t parport_pc_ecp_write_block_pio (struct parport *port,
 	port->physport->ieee1284.phase = IEEE1284_PH_FWD_DATA;
 
 	/* Write the data to the FIFO. */
-	written = parport_pc_fifo_write_block(port, buf, length);
+	if (port->dma != PARPORT_DMA_NONE)
+		written = parport_pc_fifo_write_block_dma (port, buf, length);
+	else
+		written = parport_pc_fifo_write_block_pio (port, buf, length);
 
 	/* Finish up. */
 	/* For some hardware we don't want to touch the mode until
@@ -887,7 +937,7 @@ static size_t parport_pc_ecp_write_block_pio (struct parport *port,
 		printk (KERN_DEBUG "%s: FIFO is stuck\n", port->name);
 
 		/* Prevent further data transfer. */
-		frob_set_mode (port, ECR_TST);
+		frob_econtrol (port, 0xe0, ECR_TST << 5);
 
 		/* Adjust for the contents of the FIFO. */
 		for (written -= priv->fifo_depth; ; written++) {
@@ -899,7 +949,7 @@ static size_t parport_pc_ecp_write_block_pio (struct parport *port,
 		}
 
 		/* Reset the FIFO and return to PS2 mode. */
-		frob_set_mode (port, ECR_PS2);
+		frob_econtrol (port, 0xe0, ECR_PS2 << 5);
 
 		/* Host transfer recovery. */
 		parport_pc_data_reverse (port); /* Must be in PS2 mode */
@@ -934,10 +984,8 @@ static size_t parport_pc_ecp_write_block_pio (struct parport *port,
 	return written;
 }
 
-#if 0
-static size_t parport_pc_ecp_read_block_pio (struct parport *port,
-					     void *buf, size_t length,
-					     int flags)
+size_t parport_pc_ecp_read_block_pio (struct parport *port,
+				      void *buf, size_t length, int flags)
 {
 	size_t left = length;
 	size_t fifofull;
@@ -951,9 +999,8 @@ static size_t parport_pc_ecp_read_block_pio (struct parport *port,
 DPRINTK (KERN_DEBUG "parport_pc: parport_pc_ecp_read_block_pio\n");
 dump_parport_state ("enter fcn", port);
 
-	/* Special case: a timeout of zero means we cannot call schedule().
-	 * Also if O_NONBLOCK is set then use the default implementation. */
-	if (port->cad->timeout <= PARPORT_INACTIVITY_O_NONBLOCK)
+	/* Special case: a timeout of zero means we cannot call schedule(). */
+	if (!port->cad->timeout)
 		return parport_ieee1284_ecp_read_data (port, buf,
 						       length, flags);
 
@@ -1045,10 +1092,10 @@ dump_parport_state ("rev idle", port);
 	/* Do the transfer. */
 	while (left > fifofull) {
 		int ret;
-		unsigned long expire = jiffies + port->cad->timeout;
+		long int expire = jiffies + port->cad->timeout;
 		unsigned char ecrval = inb (ECONTROL (port));
 
-		if (need_resched() && time_before (jiffies, expire))
+		if (current->need_resched && time_before (jiffies, expire))
 			/* Can't yield the port. */
 			schedule ();
 
@@ -1069,7 +1116,7 @@ dump_parport_state ("FIFO empty", port);
 			}
 
 			/* Clear serviceIntr */
-			ECR_WRITE (port, ecrval & ~(1<<2));
+			outb (ecrval & ~(1<<2), ECONTROL (port));
 		false_alarm:
 dump_parport_state ("waiting", port);
 			ret = parport_wait_event (port, HZ);
@@ -1085,7 +1132,7 @@ dump_parport_state ("timeout", port);
 			}
 			ecrval = inb (ECONTROL (port));
 			if (!(ecrval & (1<<2))) {
-				if (need_resched() &&
+				if (current->need_resched &&
 				    time_before (jiffies, expire)) {
 					schedule ();
 				}
@@ -1155,7 +1202,7 @@ out_no_data:
 dump_parport_state ("fwd idle", port);
 	return length - left;
 }
-#endif  /*  0  */
+
 #endif /* IEEE 1284 support */
 #endif /* Allowed to use FIFO/DMA */
 
@@ -1166,43 +1213,57 @@ dump_parport_state ("fwd idle", port);
  *	******************************************
  */
 
-/* GCC is not inlining extern inline function later overwriten to non-inline,
-   so we use outlined_ variants here.  */
-static const struct parport_operations parport_pc_ops =
+
+void parport_pc_inc_use_count(void)
 {
-	.write_data	= parport_pc_write_data,
-	.read_data	= parport_pc_read_data,
+#ifdef MODULE
+	MOD_INC_USE_COUNT;
+#endif
+}
 
-	.write_control	= parport_pc_write_control,
-	.read_control	= parport_pc_read_control,
-	.frob_control	= parport_pc_frob_control,
+void parport_pc_dec_use_count(void)
+{
+#ifdef MODULE
+	MOD_DEC_USE_COUNT;
+#endif
+}
 
-	.read_status	= parport_pc_read_status,
+struct parport_operations parport_pc_ops = 
+{
+	parport_pc_write_data,
+	parport_pc_read_data,
 
-	.enable_irq	= parport_pc_enable_irq,
-	.disable_irq	= parport_pc_disable_irq,
+	parport_pc_write_control,
+	parport_pc_read_control,
+	parport_pc_frob_control,
 
-	.data_forward	= parport_pc_data_forward,
-	.data_reverse	= parport_pc_data_reverse,
+	parport_pc_read_status,
 
-	.init_state	= parport_pc_init_state,
-	.save_state	= parport_pc_save_state,
-	.restore_state	= parport_pc_restore_state,
+	parport_pc_enable_irq,
+	parport_pc_disable_irq,
 
-	.epp_write_data	= parport_ieee1284_epp_write_data,
-	.epp_read_data	= parport_ieee1284_epp_read_data,
-	.epp_write_addr	= parport_ieee1284_epp_write_addr,
-	.epp_read_addr	= parport_ieee1284_epp_read_addr,
+	parport_pc_data_forward,
+	parport_pc_data_reverse,
 
-	.ecp_write_data	= parport_ieee1284_ecp_write_data,
-	.ecp_read_data	= parport_ieee1284_ecp_read_data,
-	.ecp_write_addr	= parport_ieee1284_ecp_write_addr,
+	parport_pc_init_state,
+	parport_pc_save_state,
+	parport_pc_restore_state,
 
-	.compat_write_data	= parport_ieee1284_write_compat,
-	.nibble_read_data	= parport_ieee1284_read_nibble,
-	.byte_read_data		= parport_ieee1284_read_byte,
+	parport_pc_inc_use_count,
+	parport_pc_dec_use_count,
 
-	.owner		= THIS_MODULE,
+	parport_ieee1284_epp_write_data,
+	parport_ieee1284_epp_read_data,
+	parport_ieee1284_epp_write_addr,
+	parport_ieee1284_epp_read_addr,
+
+	parport_ieee1284_ecp_write_data,
+	parport_ieee1284_ecp_read_data,
+	parport_ieee1284_ecp_write_addr,
+
+	parport_ieee1284_write_compat,
+	parport_ieee1284_read_nibble,
+	parport_ieee1284_read_byte,
 };
 
 #ifdef CONFIG_PARPORT_PC_SUPERIO
@@ -1210,11 +1271,10 @@ static const struct parport_operations parport_pc_ops =
 static void __devinit show_parconfig_smsc37c669(int io, int key)
 {
 	int cr1,cr4,cra,cr23,cr26,cr27,i=0;
-	static const char *const modes[]={
-		"SPP and Bidirectional (PS/2)",
-		"EPP and SPP",
-		"ECP",
-		"ECP and EPP" };
+	static const char *modes[]={ "SPP and Bidirectional (PS/2)",	
+				     "EPP and SPP",
+				     "ECP",
+				     "ECP and EPP" };
 
 	outb(key,io);
 	outb(key,io);
@@ -1288,7 +1348,7 @@ static void __devinit show_parconfig_smsc37c669(int io, int key)
 static void __devinit show_parconfig_winbond(int io, int key)
 {
 	int cr30,cr60,cr61,cr70,cr74,crf0,i=0;
-	static const char *const modes[] = {
+	static const char *modes[] = {
 		"Standard (SPP) and Bidirectional(PS/2)", /* 0 */
 		"EPP-1.9 and SPP",
 		"ECP",
@@ -1297,9 +1357,7 @@ static void __devinit show_parconfig_winbond(int io, int key)
 		"EPP-1.7 and SPP",		/* 5 */
 		"undefined!",
 		"ECP and EPP-1.7" };
-	static char *const irqtypes[] = {
-		"pulsed low, high-Z",
-		"follows nACK" };
+	static char *irqtypes[] = { "pulsed low, high-Z", "follows nACK" };
 		
 	/* The registers are called compatible-PnP because the
            register layout is modelled after ISA-PnP, the access
@@ -1419,9 +1477,6 @@ static void __devinit winbond_check(int io, int key)
 {
 	int devid,devrev,oldid,x_devid,x_devrev,x_oldid;
 
-	if (!request_region(io, 3, __FUNCTION__))
-		return;
-
 	/* First probe without key */
 	outb(0x20,io);
 	x_devid=inb(io+1);
@@ -1442,19 +1497,14 @@ static void __devinit winbond_check(int io, int key)
 	outb(0xaa,io);    /* Magic Seal */
 
 	if ((x_devid == devid) && (x_devrev == devrev) && (x_oldid == oldid))
-		goto out; /* protection against false positives */
+		return; /* protection against false positives */
 
 	decode_winbond(io,key,devid,devrev,oldid);
-out:
-	release_region(io, 3);
 }
 
 static void __devinit winbond_check2(int io,int key)
 {
         int devid,devrev,oldid,x_devid,x_devrev,x_oldid;
-
-	if (!request_region(io, 3, __FUNCTION__))
-		return;
 
 	/* First probe without the key */
 	outb(0x20,io+2);
@@ -1475,19 +1525,14 @@ static void __devinit winbond_check2(int io,int key)
         outb(0xaa,io);    /* Magic Seal */
 
 	if ((x_devid == devid) && (x_devrev == devrev) && (x_oldid == oldid))
-		goto out; /* protection against false positives */
+		return; /* protection against false positives */
 
-	decode_winbond(io,key,devid,devrev,oldid);
-out:
-	release_region(io, 3);
+        decode_winbond(io,key,devid,devrev,oldid);
 }
 
 static void __devinit smsc_check(int io, int key)
 {
         int id,rev,oldid,oldrev,x_id,x_rev,x_oldid,x_oldrev;
-
-	if (!request_region(io, 3, __FUNCTION__))
-		return;
 
 	/* First probe without the key */
 	outb(0x0d,io);
@@ -1514,11 +1559,9 @@ static void __devinit smsc_check(int io, int key)
 
 	if ((x_id == id) && (x_oldrev == oldrev) &&
 	    (x_oldid == oldid) && (x_rev == rev))
-		goto out; /* protection against false positives */
+		return; /* protection against false positives */
 
         decode_smsc(io,key,oldid,oldrev);
-out:
-	release_region(io, 3);
 }
 
 
@@ -1556,7 +1599,7 @@ static int __devinit get_superio_dma (struct parport *p)
 	return PARPORT_DMA_NONE;
 }
 
-static int get_superio_irq (struct parport *p)
+static int __devinit get_superio_irq (struct parport *p)
 {
 	int i=0;
         while( (superios[i].io != p->base) && (i<NR_SUPERIOS))
@@ -1572,13 +1615,13 @@ static int get_superio_irq (struct parport *p)
 /*
  * Checks for port existence, all ports support SPP MODE
  * Returns: 
- *         0           :  No parallel port at this address
+ *         0           :  No parallel port at this adress
  *  PARPORT_MODE_PCSPP :  SPP port detected 
  *                        (if the user specified an ioport himself,
  *                         this shall always be the case!)
  *
  */
-static int parport_SPP_supported(struct parport *pb)
+static int __devinit parport_SPP_supported(struct parport *pb)
 {
 	unsigned char r, w;
 
@@ -1659,7 +1702,7 @@ static int parport_SPP_supported(struct parport *pb)
  * two bits of ECR aren't writable, so we check by writing ECR and
  * reading it back to see if it's what we expect.
  */
-static int parport_ECR_present(struct parport *pb)
+static int __devinit parport_ECR_present(struct parport *pb)
 {
 	struct parport_pc_private *priv = pb->private_data;
 	unsigned char r = 0xc;
@@ -1676,7 +1719,7 @@ static int parport_ECR_present(struct parport *pb)
 	if ((inb (ECONTROL (pb)) & 0x3 ) != 0x1)
 		goto no_reg;
 
-	ECR_WRITE (pb, 0x34);
+	outb (0x34, ECONTROL (pb));
 	if (inb (ECONTROL (pb)) != 0x35)
 		goto no_reg;
 
@@ -1684,7 +1727,7 @@ static int parport_ECR_present(struct parport *pb)
 	outb (0xc, CONTROL (pb));
 	
 	/* Go to mode 000 */
-	frob_set_mode (pb, ECR_SPP);
+	frob_econtrol (pb, 0xe0, ECR_SPP << 5);
 
 	return 1;
 
@@ -1711,7 +1754,7 @@ static int parport_ECR_present(struct parport *pb)
  * be misdetected here is rather academic. 
  */
 
-static int parport_PS2_supported(struct parport *pb)
+static int __devinit parport_PS2_supported(struct parport *pb)
 {
 	int ok = 0;
   
@@ -1754,8 +1797,8 @@ static int __devinit parport_ECP_supported(struct parport *pb)
 		return 0;
 
 	/* Find out FIFO depth */
-	ECR_WRITE (pb, ECR_SPP << 5); /* Reset FIFO */
-	ECR_WRITE (pb, ECR_TST << 5); /* TEST FIFO */
+	outb (ECR_SPP << 5, ECONTROL (pb)); /* Reset FIFO */
+	outb (ECR_TST << 5, ECONTROL (pb)); /* TEST FIFO */
 	for (i=0; i < 1024 && !(inb (ECONTROL (pb)) & 0x02); i++)
 		outb (0xaa, FIFO (pb));
 
@@ -1764,7 +1807,7 @@ static int __devinit parport_ECP_supported(struct parport *pb)
 	 * it doesn't support ECP or FIFO MODE
 	 */
 	if (i == 1024) {
-		ECR_WRITE (pb, ECR_SPP << 5);
+		outb (ECR_SPP << 5, ECONTROL (pb));
 		return 0;
 	}
 
@@ -1794,9 +1837,9 @@ static int __devinit parport_ECP_supported(struct parport *pb)
 	priv->writeIntrThreshold = i;
 
 	/* Find out readIntrThreshold */
-	frob_set_mode (pb, ECR_PS2); /* Reset FIFO and enable PS2 */
+	frob_econtrol (pb, 0xe0, ECR_PS2 << 5); /* Reset FIFO and enable PS2 */
 	parport_pc_data_reverse (pb); /* Must be in PS2 mode */
-	frob_set_mode (pb, ECR_TST); /* Test FIFO */
+	frob_econtrol (pb, 0xe0, ECR_TST << 5); /* Test FIFO */
 	frob_econtrol (pb, 1<<2, 1<<2);
 	frob_econtrol (pb, 1<<2, 0);
 	for (i = 1; i <= priv->fifo_depth; i++) {
@@ -1815,8 +1858,8 @@ static int __devinit parport_ECP_supported(struct parport *pb)
 
 	priv->readIntrThreshold = i;
 
-	ECR_WRITE (pb, ECR_SPP << 5); /* Reset FIFO */
-	ECR_WRITE (pb, 0xf4); /* Configuration mode */
+	outb (ECR_SPP << 5, ECONTROL (pb)); /* Reset FIFO */
+	outb (0xf4, ECONTROL (pb)); /* Configuration mode */
 	config = inb (CONFIGA (pb));
 	pword = (config >> 4) & 0x7;
 	switch (pword) {
@@ -1861,13 +1904,13 @@ static int __devinit parport_ECP_supported(struct parport *pb)
 	}
 
 	/* Go back to mode 000 */
-	frob_set_mode (pb, ECR_SPP);
+	frob_econtrol (pb, 0xe0, ECR_SPP << 5);
 
 	return 1;
 }
 #endif
 
-static int parport_ECPPS2_supported(struct parport *pb)
+static int __devinit parport_ECPPS2_supported(struct parport *pb)
 {
 	const struct parport_pc_private *priv = pb->private_data;
 	int result;
@@ -1877,15 +1920,17 @@ static int parport_ECPPS2_supported(struct parport *pb)
 		return 0;
 
 	oecr = inb (ECONTROL (pb));
-	ECR_WRITE (pb, ECR_PS2 << 5);
+	outb (ECR_PS2 << 5, ECONTROL (pb));
+	
 	result = parport_PS2_supported(pb);
-	ECR_WRITE (pb, oecr);
+
+	outb (oecr, ECONTROL (pb));
 	return result;
 }
 
 /* EPP mode detection  */
 
-static int parport_EPP_supported(struct parport *pb)
+static int __devinit parport_EPP_supported(struct parport *pb)
 {
 	const struct parport_pc_private *priv = pb->private_data;
 
@@ -1911,7 +1956,7 @@ static int parport_EPP_supported(struct parport *pb)
 	if (priv->ecr) {
 		unsigned char i;
 		for (i = 0x00; i < 0x80; i += 0x20) {
-			ECR_WRITE (pb, i);
+			outb (i, ECONTROL (pb));
 			if (clear_epp_timeout (pb)) {
 				/* Phony EPP in ECP. */
 				return 0;
@@ -1930,7 +1975,7 @@ static int parport_EPP_supported(struct parport *pb)
 	return 1;
 }
 
-static int parport_ECPEPP_supported(struct parport *pb)
+static int __devinit parport_ECPEPP_supported(struct parport *pb)
 {
 	struct parport_pc_private *priv = pb->private_data;
 	int result;
@@ -1942,11 +1987,11 @@ static int parport_ECPEPP_supported(struct parport *pb)
 
 	oecr = inb (ECONTROL (pb));
 	/* Search for SMC style EPP+ECP mode */
-	ECR_WRITE (pb, 0x80);
+	outb (0x80, ECONTROL (pb));
 	outb (0x04, CONTROL (pb));
 	result = parport_EPP_supported(pb);
 
-	ECR_WRITE (pb, oecr);
+	outb (oecr, ECONTROL (pb));
 
 	if (result) {
 		/* Set up access functions to use ECP+EPP hardware. */
@@ -1983,12 +2028,12 @@ static int __devinit programmable_irq_support(struct parport *pb)
 		PARPORT_IRQ_NONE, 7, 9, 10, 11, 14, 15, 5
 	};
 
-	ECR_WRITE (pb, ECR_CNF << 5); /* Configuration MODE */
+	outb (ECR_CNF << 5, ECONTROL (pb)); /* Configuration MODE */
 
 	intrLine = (inb (CONFIGB (pb)) >> 3) & 0x07;
 	irq = lookup[intrLine];
 
-	ECR_WRITE (pb, oecr);
+	outb (oecr, ECONTROL (pb));
 	return irq;
 }
 
@@ -1997,18 +2042,19 @@ static int __devinit irq_probe_ECP(struct parport *pb)
 	int i;
 	unsigned long irqs;
 
+	sti();
 	irqs = probe_irq_on();
 		
-	ECR_WRITE (pb, ECR_SPP << 5); /* Reset FIFO */
-	ECR_WRITE (pb, (ECR_TST << 5) | 0x04);
-	ECR_WRITE (pb, ECR_TST << 5);
+	outb (ECR_SPP << 5, ECONTROL (pb)); /* Reset FIFO */
+	outb ((ECR_TST << 5) | 0x04, ECONTROL (pb));
+	outb (ECR_TST << 5, ECONTROL (pb));
 
 	/* If Full FIFO sure that writeIntrThreshold is generated */
 	for (i=0; i < 1024 && !(inb (ECONTROL (pb)) & 0x02) ; i++) 
 		outb (0xaa, FIFO (pb));
 		
 	pb->irq = probe_irq_off(irqs);
-	ECR_WRITE (pb, ECR_SPP << 5);
+	outb (ECR_SPP << 5, ECONTROL (pb));
 
 	if (pb->irq <= 0)
 		pb->irq = PARPORT_IRQ_NONE;
@@ -2031,6 +2077,7 @@ static int __devinit irq_probe_EPP(struct parport *pb)
 	if (pb->modes & PARPORT_MODE_PCECR)
 		oecr = inb (ECONTROL (pb));
 
+	sti();
 	irqs = probe_irq_on();
 
 	if (pb->modes & PARPORT_MODE_PCECR)
@@ -2049,7 +2096,7 @@ static int __devinit irq_probe_EPP(struct parport *pb)
 
 	pb->irq = probe_irq_off (irqs);
 	if (pb->modes & PARPORT_MODE_PCECR)
-		ECR_WRITE (pb, oecr);
+		outb (oecr, ECONTROL (pb));
 	parport_pc_write_control(pb, 0xc);
 
 	if (pb->irq <= 0)
@@ -2072,9 +2119,9 @@ static int __devinit irq_probe_SPP(struct parport *pb)
  * When ECP is available we can autoprobe for IRQs.
  * NOTE: If we can autoprobe it, we can register the IRQ.
  */
-static int parport_irq_probe(struct parport *pb)
+static int __devinit parport_irq_probe(struct parport *pb)
 {
-	struct parport_pc_private *priv = pb->private_data;
+	const struct parport_pc_private *priv = pb->private_data;
 
 	if (priv->ecr) {
 		pb->irq = programmable_irq_support(pb);
@@ -2111,7 +2158,7 @@ static int __devinit programmable_dma_support (struct parport *p)
 	unsigned char oecr = inb (ECONTROL (p));
 	int dma;
 
-	frob_set_mode (p, ECR_CNF);
+	frob_econtrol (p, 0xe0, ECR_CNF << 5);
 	
 	dma = inb (CONFIGB(p)) & 0x07;
 	/* 000: Indicates jumpered 8-bit DMA if read-only.
@@ -2119,7 +2166,7 @@ static int __devinit programmable_dma_support (struct parport *p)
 	if ((dma & 0x03) == 0)
 		dma = PARPORT_DMA_NONE;
 
-	ECR_WRITE (p, oecr);
+	outb (oecr, ECONTROL (p));
 	return dma;
 }
 
@@ -2140,9 +2187,6 @@ static int __devinit parport_dma_probe (struct parport *p)
 
 /* --- Initialisation code -------------------------------- */
 
-static LIST_HEAD(ports_list);
-static DEFINE_SPINLOCK(ports_lock);
-
 struct parport *parport_pc_probe_port (unsigned long int base,
 				       unsigned long int base_hi,
 				       int irq, int dma,
@@ -2150,68 +2194,76 @@ struct parport *parport_pc_probe_port (unsigned long int base,
 {
 	struct parport_pc_private *priv;
 	struct parport_operations *ops;
-	struct parport *p;
+	struct parport tmp;
+	struct parport *p = &tmp;
 	int probedirq = PARPORT_IRQ_NONE;
-	struct resource *base_res;
-	struct resource	*ECR_res = NULL;
-	struct resource	*EPP_res = NULL;
-
-	ops = kmalloc(sizeof (struct parport_operations), GFP_KERNEL);
-	if (!ops)
-		goto out1;
-
+	if (check_region(base, 3)) return NULL;
 	priv = kmalloc (sizeof (struct parport_pc_private), GFP_KERNEL);
-	if (!priv)
-		goto out2;
-
-	/* a misnomer, actually - it's allocate and reserve parport number */
-	p = parport_register_port(base, irq, dma, ops);
-	if (!p)
-		goto out3;
-
-	base_res = request_region(base, 3, p->name);
-	if (!base_res)
-		goto out4;
-
-	memcpy(ops, &parport_pc_ops, sizeof (struct parport_operations));
+	if (!priv) {
+		printk (KERN_DEBUG "parport (0x%lx): no memory!\n", base);
+		return NULL;
+	}
+	ops = kmalloc (sizeof (struct parport_operations), GFP_KERNEL);
+	if (!ops) {
+		printk (KERN_DEBUG "parport (0x%lx): no memory for ops!\n",
+			base);
+		kfree (priv);
+		return NULL;
+	}
+	memcpy (ops, &parport_pc_ops, sizeof (struct parport_operations));
 	priv->ctr = 0xc;
-	priv->ctr_writable = ~0x10;
+	priv->ctr_writable = 0xff;
 	priv->ecr = 0;
 	priv->fifo_depth = 0;
-	priv->dma_buf = NULL;
+	priv->dma_buf = 0;
 	priv->dma_handle = 0;
 	priv->dev = dev;
-	INIT_LIST_HEAD(&priv->list);
-	priv->port = p;
+	p->base = base;
 	p->base_hi = base_hi;
+	p->irq = irq;
+	p->dma = dma;
 	p->modes = PARPORT_MODE_PCSPP | PARPORT_MODE_SAFEININT;
+	p->ops = ops;
 	p->private_data = priv;
+	p->physport = p;
 
-	if (base_hi) {
-		ECR_res = request_region(base_hi, 3, p->name);
-		if (ECR_res)
-			parport_ECR_present(p);
-	}
+	if (base_hi && !check_region(base_hi,3))
+		parport_ECR_present(p);
 
 	if (base != 0x3bc) {
-		EPP_res = request_region(base+0x3, 5, p->name);
-		if (EPP_res)
+		if (!check_region(base+0x3, 5)) {
 			if (!parport_EPP_supported(p))
 				parport_ECPEPP_supported(p);
+		}
 	}
-	if (!parport_SPP_supported (p))
+	if (!parport_SPP_supported (p)) {
 		/* No port. */
-		goto out5;
+		kfree (priv);
+		kfree (ops);
+		return NULL;
+	}
 	if (priv->ecr)
 		parport_ECPPS2_supported(p);
 	else
-		parport_PS2_supported(p);
+		parport_PS2_supported (p);
 
+	if (!(p = parport_register_port(base, PARPORT_IRQ_NONE,
+					PARPORT_DMA_NONE, ops))) {
+		kfree (priv);
+		kfree (ops);
+		return NULL;
+	}
+
+	p->base_hi = base_hi;
+	p->modes = tmp.modes;
 	p->size = (p->modes & PARPORT_MODE_EPP)?8:3;
+	p->private_data = priv;
 
 	printk(KERN_INFO "%s: PC-style at 0x%lx", p->name, p->base);
 	if (p->base_hi && priv->ecr)
 		printk(" (0x%lx)", p->base_hi);
+	p->irq = irq;
+	p->dma = dma;
 	if (p->irq == PARPORT_IRQ_AUTO) {
 		p->irq = PARPORT_IRQ_NONE;
 		parport_irq_probe(p);
@@ -2223,7 +2275,6 @@ struct parport *parport_pc_probe_port (unsigned long int base,
 	}
 	if (p->irq != PARPORT_IRQ_NONE) {
 		printk(", irq %d", p->irq);
-		priv->ctr_writable |= 0x10;
 
 		if (p->dma == PARPORT_DMA_AUTO) {
 			p->dma = PARPORT_DMA_NONE;
@@ -2274,17 +2325,14 @@ struct parport *parport_pc_probe_port (unsigned long int base,
 	printk("]\n");
 	if (probedirq != PARPORT_IRQ_NONE) 
 		printk(KERN_INFO "%s: irq %d detected\n", p->name, probedirq);
+	parport_proc_register(p);
 
-	/* If No ECP release the ports grabbed above. */
-	if (ECR_res && (p->modes & PARPORT_MODE_ECP) == 0) {
-		release_region(base_hi, 3);
-		ECR_res = NULL;
-	}
-	/* Likewise for EEP ports */
-	if (EPP_res && (p->modes & PARPORT_MODE_EPP) == 0) {
-		release_region(base+3, 5);
-		EPP_res = NULL;
-	}
+	request_region (p->base, 3, p->name);
+	if (p->size > 3)
+		request_region (p->base + 3, p->size - 3, p->name);
+	if (p->modes & PARPORT_MODE_ECP)
+		request_region (p->base_hi, 3, p->name);
+
 	if (p->irq != PARPORT_IRQ_NONE) {
 		if (request_irq (p->irq, parport_pc_interrupt,
 				 0, p->name, p)) {
@@ -2296,7 +2344,6 @@ struct parport *parport_pc_probe_port (unsigned long int base,
 		}
 
 #ifdef CONFIG_PARPORT_PC_FIFO
-#ifdef HAS_DMA
 		if (p->dma != PARPORT_DMA_NONE) {
 			if (request_dma (p->dma, p->name)) {
 				printk (KERN_WARNING "%s: dma %d in use, "
@@ -2318,8 +2365,7 @@ struct parport *parport_pc_probe_port (unsigned long int base,
 				}
 			}
 		}
-#endif
-#endif
+#endif /* CONFIG_PARPORT_PC_FIFO */
 	}
 
 	/* Done probing.  Now put the port into a sensible start-up state. */
@@ -2328,7 +2374,7 @@ struct parport *parport_pc_probe_port (unsigned long int base,
 		 * Put the ECP detected port in PS2 mode.
 		 * Do this also for ports that have ECR but don't do ECP.
 		 */
-		ECR_WRITE (p, 0x34);
+		outb (0x34, ECONTROL (p));
 
 	parport_pc_write_data(p, 0);
 	parport_pc_data_forward (p);
@@ -2336,44 +2382,17 @@ struct parport *parport_pc_probe_port (unsigned long int base,
 	/* Now that we've told the sharing engine about the port, and
 	   found out its characteristics, let the high-level drivers
 	   know about it. */
-	spin_lock(&ports_lock);
-	list_add(&priv->list, &ports_list);
-	spin_unlock(&ports_lock);
 	parport_announce_port (p);
 
 	return p;
-
-out5:
-	if (ECR_res)
-		release_region(base_hi, 3);
-	if (EPP_res)
-		release_region(base+0x3, 5);
-	release_region(base, 3);
-out4:
-	parport_put_port(p);
-out3:
-	kfree (priv);
-out2:
-	kfree (ops);
-out1:
-	return NULL;
 }
-
-EXPORT_SYMBOL (parport_pc_probe_port);
 
 void parport_pc_unregister_port (struct parport *p)
 {
 	struct parport_pc_private *priv = p->private_data;
 	struct parport_operations *ops = p->ops;
-
-	parport_remove_port(p);
-	spin_lock(&ports_lock);
-	list_del_init(&priv->list);
-	spin_unlock(&ports_lock);
-#if defined(CONFIG_PARPORT_PC_FIFO) && defined(HAS_DMA)
 	if (p->dma != PARPORT_DMA_NONE)
 		free_dma(p->dma);
-#endif
 	if (p->irq != PARPORT_IRQ_NONE)
 		free_irq(p->irq, p);
 	release_region(p->base, 3);
@@ -2381,32 +2400,26 @@ void parport_pc_unregister_port (struct parport *p)
 		release_region(p->base + 3, p->size - 3);
 	if (p->modes & PARPORT_MODE_ECP)
 		release_region(p->base_hi, 3);
-#if defined(CONFIG_PARPORT_PC_FIFO) && defined(HAS_DMA)
+	parport_proc_unregister(p);
 	if (priv->dma_buf)
 		pci_free_consistent(priv->dev, PAGE_SIZE,
 				    priv->dma_buf,
 				    priv->dma_handle);
-#endif
 	kfree (p->private_data);
-	parport_put_port(p);
+	parport_unregister_port(p);
 	kfree (ops); /* hope no-one cached it */
 }
-
-EXPORT_SYMBOL (parport_pc_unregister_port);
 
 #ifdef CONFIG_PCI
 
 /* ITE support maintained by Rich Liu <richliu@poorman.org> */
 static int __devinit sio_ite_8872_probe (struct pci_dev *pdev, int autoirq,
-					 int autodma,
-					 const struct parport_pc_via_data *via)
+					 int autodma)
 {
 	short inta_addr[6] = { 0x2A0, 0x2C0, 0x220, 0x240, 0x1E0 };
-	struct resource *base_res;
 	u32 ite8872set;
 	u32 ite8872_lpt, ite8872_lpthi;
 	u8 ite8872_irq, type;
-	char *fake_name = "parport probe";
 	int irq;
 	int i;
 
@@ -2414,8 +2427,7 @@ static int __devinit sio_ite_8872_probe (struct pci_dev *pdev, int autoirq,
 	
 	// make sure which one chip
 	for(i = 0; i < 5; i++) {
-		base_res = request_region(inta_addr[i], 0x8, fake_name);
-		if (base_res) {
+		if (check_region (inta_addr[i], 0x8) >= 0) {
 			int test;
 			pci_write_config_dword (pdev, 0x60,
 						0xe7000000 | inta_addr[i]);
@@ -2423,7 +2435,6 @@ static int __devinit sio_ite_8872_probe (struct pci_dev *pdev, int autoirq,
 						0x00000000 | inta_addr[i]);
 			test = inb (inta_addr[i]);
 			if (test != 0xff) break;
-			release_region(inta_addr[i], 0x8);
 		}
 	}
 	if(i >= 5) {
@@ -2484,10 +2495,6 @@ static int __devinit sio_ite_8872_probe (struct pci_dev *pdev, int autoirq,
 	if (autoirq != PARPORT_IRQ_AUTO)
 		irq = PARPORT_IRQ_NONE;
 
-	/*
-	 * Release the resource so that parport_pc_probe_port can get it.
-	 */
-	release_resource(base_res);
 	if (parport_pc_probe_port (ite8872_lpt, ite8872_lpthi,
 				   irq, PARPORT_DMA_NONE, NULL)) {
 		printk (KERN_INFO
@@ -2502,161 +2509,70 @@ static int __devinit sio_ite_8872_probe (struct pci_dev *pdev, int autoirq,
 	return 0;
 }
 
-/* VIA 8231 support by Pavel Fedin <sonic_amiga@rambler.ru>
-   based on VIA 686a support code by Jeff Garzik <jgarzik@pobox.com> */
-static int __devinitdata parport_init_mode = 0;
-
-/* Data for two known VIA chips */
-static struct parport_pc_via_data via_686a_data __devinitdata = {
-	0x51,
-	0x50,
-	0x85,
-	0x02,
-	0xE2,
-	0xF0,
-	0xE6
-};
-static struct parport_pc_via_data via_8231_data __devinitdata = {
-	0x45,
-	0x44,
-	0x50,
-	0x04,
-	0xF2,
-	0xFA,
-	0xF6
-};
-
-static int __devinit sio_via_probe (struct pci_dev *pdev, int autoirq,
-				    int autodma,
-				    const struct parport_pc_via_data *via)
+/* Via support maintained by Jeff Garzik <jgarzik@mandrakesoft.com> */
+static int __devinit sio_via_686a_probe (struct pci_dev *pdev, int autoirq,
+					 int autodma)
 {
-	u8 tmp, tmp2, siofunc;
-	u8 ppcontrol = 0;
+	u8 tmp;
 	int dma, irq;
-	unsigned port1, port2;
-	unsigned have_epp = 0;
-
-	printk(KERN_DEBUG "parport_pc: VIA 686A/8231 detected\n");
-
-	switch(parport_init_mode)
-	{
-	case 1:
-	    printk(KERN_DEBUG "parport_pc: setting SPP mode\n");
-	    siofunc = VIA_FUNCTION_PARPORT_SPP;
-	    break;
-	case 2:
-	    printk(KERN_DEBUG "parport_pc: setting PS/2 mode\n");
-	    siofunc = VIA_FUNCTION_PARPORT_SPP;
-	    ppcontrol = VIA_PARPORT_BIDIR;
-	    break;
-	case 3:
-	    printk(KERN_DEBUG "parport_pc: setting EPP mode\n");
-	    siofunc = VIA_FUNCTION_PARPORT_EPP;
-	    ppcontrol = VIA_PARPORT_BIDIR;
-	    have_epp = 1;
-	    break;
-	case 4:
-	    printk(KERN_DEBUG "parport_pc: setting ECP mode\n");
-	    siofunc = VIA_FUNCTION_PARPORT_ECP;
-	    ppcontrol = VIA_PARPORT_BIDIR;
-	    break;
-	case 5:
-	    printk(KERN_DEBUG "parport_pc: setting EPP+ECP mode\n");
-	    siofunc = VIA_FUNCTION_PARPORT_ECP;
-	    ppcontrol = VIA_PARPORT_BIDIR|VIA_PARPORT_ECPEPP;
-	    have_epp = 1;
-	    break;
-	 default:
-	    printk(KERN_DEBUG "parport_pc: probing current configuration\n");
-	    siofunc = VIA_FUNCTION_PROBE;
-	    break;
-	}
-	/*
-	 * unlock super i/o configuration
-	 */
-	pci_read_config_byte(pdev, via->via_pci_superio_config_reg, &tmp);
-	tmp |= via->via_pci_superio_config_data;
-	pci_write_config_byte(pdev, via->via_pci_superio_config_reg, tmp);
-
-	/* Bits 1-0: Parallel Port Mode / Enable */
-	outb(via->viacfg_function, VIA_CONFIG_INDEX);
-	tmp = inb (VIA_CONFIG_DATA);
-	/* Bit 5: EPP+ECP enable; bit 7: PS/2 bidirectional port enable */
-	outb(via->viacfg_parport_control, VIA_CONFIG_INDEX);
-	tmp2 = inb (VIA_CONFIG_DATA);
-	if (siofunc == VIA_FUNCTION_PROBE)
-	{
-	    siofunc = tmp & VIA_FUNCTION_PARPORT_DISABLE;
-	    ppcontrol = tmp2;
-	}
-	else
-	{
-	    tmp &= ~VIA_FUNCTION_PARPORT_DISABLE;
-	    tmp |= siofunc;
-	    outb(via->viacfg_function, VIA_CONFIG_INDEX);
-	    outb(tmp, VIA_CONFIG_DATA);
-	    tmp2 &= ~(VIA_PARPORT_BIDIR|VIA_PARPORT_ECPEPP);
-	    tmp2 |= ppcontrol;
-	    outb(via->viacfg_parport_control, VIA_CONFIG_INDEX);
-	    outb(tmp2, VIA_CONFIG_DATA);
-	}
-	
-	/* Parallel Port I/O Base Address, bits 9-2 */
-	outb(via->viacfg_parport_base, VIA_CONFIG_INDEX);
-	port1 = inb(VIA_CONFIG_DATA) << 2;
-	
-	printk (KERN_DEBUG "parport_pc: Current parallel port base: 0x%X\n",port1);
-	if ((port1 == 0x3BC) && have_epp)
-	{
-	    outb(via->viacfg_parport_base, VIA_CONFIG_INDEX);
-	    outb((0x378 >> 2), VIA_CONFIG_DATA);
-	    printk(KERN_DEBUG "parport_pc: Parallel port base changed to 0x378\n");
-	    port1 = 0x378;
-	}
+	unsigned port1, port2, have_eppecp;
 
 	/*
-	 * lock super i/o configuration
+	 * unlock super i/o configuration, set 0x85_1
 	 */
-	pci_read_config_byte(pdev, via->via_pci_superio_config_reg, &tmp);
-	tmp &= ~via->via_pci_superio_config_data;
-	pci_write_config_byte(pdev, via->via_pci_superio_config_reg, tmp);
-
-	if (siofunc == VIA_FUNCTION_PARPORT_DISABLE) {
-		printk(KERN_INFO "parport_pc: VIA parallel port disabled in BIOS\n");
+	pci_read_config_byte (pdev, 0x85, &tmp);
+	tmp |= (1 << 1);
+	pci_write_config_byte (pdev, 0x85, tmp);
+	
+	/* 
+	 * Super I/O configuration, index port == 3f0h, data port == 3f1h
+	 */
+	
+	/* 0xE2_1-0: Parallel Port Mode / Enable */
+	outb (0xE2, 0x3F0);
+	tmp = inb (0x3F1);
+	
+	if ((tmp & 0x03) == 0x03) {
+		printk (KERN_INFO "parport_pc: Via 686A parallel port disabled in BIOS\n");
 		return 0;
 	}
 	
-	/* Bits 7-4: PnP Routing for Parallel Port IRQ */
-	pci_read_config_byte(pdev, via->via_pci_parport_irq_reg, &tmp);
-	irq = ((tmp & VIA_IRQCONTROL_PARALLEL) >> 4);
-
-	if (siofunc == VIA_FUNCTION_PARPORT_ECP)
-	{
-	    /* Bits 3-2: PnP Routing for Parallel Port DMA */
-	    pci_read_config_byte(pdev, via->via_pci_parport_dma_reg, &tmp);
-	    dma = ((tmp & VIA_DMACONTROL_PARALLEL) >> 2);
-	}
-	else
-	    /* if ECP not enabled, DMA is not enabled, assumed bogus 'dma' value */
-	    dma = PARPORT_DMA_NONE;
-
-	/* Let the user (or defaults) steer us away from interrupts and DMA */
-	if (autoirq == PARPORT_IRQ_NONE) {
-	    irq = PARPORT_IRQ_NONE;
-	    dma = PARPORT_DMA_NONE;
-	}
-	if (autodma == PARPORT_DMA_NONE)
-	    dma = PARPORT_DMA_NONE;
-
+	/* 0xE6: Parallel Port I/O Base Address, bits 9-2 */
+	outb (0xE6, 0x3F0);
+	port1 = inb (0x3F1) << 2;
+	
 	switch (port1) {
 	case 0x3bc: port2 = 0x7bc; break;
 	case 0x378: port2 = 0x778; break;
 	case 0x278: port2 = 0x678; break;
 	default:
-		printk(KERN_INFO "parport_pc: Weird VIA parport base 0x%X, ignoring\n",
+		printk (KERN_INFO "parport_pc: Weird Via 686A parport base 0x%X, ignoring\n",
 			port1);
 		return 0;
 	}
+
+	/* 0xF0_5: EPP+ECP enable */
+	outb (0xF0, 0x3F0);
+	have_eppecp = (inb (0x3F1) & (1 << 5));
+	
+	/*
+	 * lock super i/o configuration, clear 0x85_1
+	 */
+	pci_read_config_byte (pdev, 0x85, &tmp);
+	tmp &= ~(1 << 1);
+	pci_write_config_byte (pdev, 0x85, tmp);
+
+	/*
+	 * Get DMA and IRQ from PCI->ISA bridge PCI config registers
+	 */
+
+	/* 0x50_3-2: PnP Routing for Parallel Port DRQ */
+	pci_read_config_byte (pdev, 0x50, &tmp);
+	dma = ((tmp >> 2) & 0x03);
+	
+	/* 0x51_7-4: PnP Routing for Parallel Port IRQ */
+	pci_read_config_byte (pdev, 0x51, &tmp);
+	irq = ((tmp >> 4) & 0x0F);
 
 	/* filter bogus IRQs */
 	switch (irq) {
@@ -2671,10 +2587,22 @@ static int __devinit sio_via_probe (struct pci_dev *pdev, int autoirq,
 		break;
 	}
 
+	/* if ECP not enabled, DMA is not enabled, assumed bogus 'dma' value */
+	if (!have_eppecp)
+		dma = PARPORT_DMA_NONE;
+
+	/* Let the user (or defaults) steer us away from interrupts and DMA */
+	if (autoirq != PARPORT_IRQ_AUTO) {
+		irq = PARPORT_IRQ_NONE;
+		dma = PARPORT_DMA_NONE;
+	}
+	if (autodma != PARPORT_DMA_AUTO)
+		dma = PARPORT_DMA_NONE;
+
 	/* finally, do the probe with values obtained */
 	if (parport_pc_probe_port (port1, port2, irq, dma, NULL)) {
 		printk (KERN_INFO
-			"parport_pc: VIA parallel port: io=0x%X", port1);
+			"parport_pc: Via 686A parallel port: io=0x%X", port1);
 		if (irq != PARPORT_IRQ_NONE)
 			printk (", irq=%d", irq);
 		if (dma != PARPORT_DMA_NONE)
@@ -2683,7 +2611,7 @@ static int __devinit sio_via_probe (struct pci_dev *pdev, int autoirq,
 		return 1;
 	}
 	
-	printk(KERN_WARNING "parport_pc: Strange, can't probe VIA parallel port: io=0x%X, irq=%d, dma=%d\n",
+	printk (KERN_WARNING "parport_pc: Strange, can't probe Via 686A parallel port: io=0x%X, irq=%d, dma=%d\n",
 		port1, irq, dma);
 	return 0;
 }
@@ -2691,27 +2619,39 @@ static int __devinit sio_via_probe (struct pci_dev *pdev, int autoirq,
 
 enum parport_pc_sio_types {
 	sio_via_686a = 0,	/* Via VT82C686A motherboard Super I/O */
-	sio_via_8231,		/* Via VT8231 south bridge integrated Super IO */
 	sio_ite_8872,
 	last_sio
 };
 
 /* each element directly indexed from enum list, above */
 static struct parport_pc_superio {
-	int (*probe) (struct pci_dev *pdev, int autoirq, int autodma,
-		      const struct parport_pc_via_data *via);
-	const struct parport_pc_via_data *via;
+	int (*probe) (struct pci_dev *pdev, int autoirq, int autodma);
 } parport_pc_superio_info[] __devinitdata = {
-	{ sio_via_probe, &via_686a_data, },
-	{ sio_via_probe, &via_8231_data, },
-	{ sio_ite_8872_probe, NULL, },
+	{ sio_via_686a_probe, },
+	{ sio_ite_8872_probe, },
 };
 
+
 enum parport_pc_pci_cards {
-	siig_1p_10x = last_sio,
+	siig_1s1p_10x_550 = last_sio,
+	siig_1s1p_10x_650,
+	siig_1s1p_10x_850,
+	siig_1p_10x,
 	siig_2p_10x,
+	siig_2s1p_10x_550,
+	siig_2s1p_10x_650,
+	siig_2s1p_10x_850,
 	siig_1p_20x,
 	siig_2p_20x,
+	siig_2p1s_20x_550,
+	siig_2p1s_20x_650,
+	siig_2p1s_20x_850,
+	siig_1s1p_20x_550,
+	siig_1s1p_20x_650,
+	siig_1s1p_20x_850,
+	siig_2s1p_20x_550,
+	siig_2s1p_20x_650,
+	siig_2s1p_20x_850,
 	lava_parallel,
 	lava_parallel_dual_a,
 	lava_parallel_dual_b,
@@ -2743,19 +2683,12 @@ enum parport_pc_pci_cards {
 	syba_2p_epp,
 	syba_1p_ecp,
 	titan_010l,
-	titan_1284p1,
 	titan_1284p2,
 	avlab_1p,
 	avlab_2p,
 	oxsemi_954,
 	oxsemi_840,
 	aks_0100,
-	mobility_pp,
-	netmos_9705,
-	netmos_9715,
-	netmos_9755,
-	netmos_9805,
-	netmos_9815,
 };
 
 
@@ -2769,20 +2702,26 @@ static struct parport_pc_pci {
 		int hi; /* -1 if not there, >6 for offset-method (max
                            BAR is 6) */
 	} addr[4];
-
-	/* If set, this is called immediately after pci_enable_device.
-	 * If it returns non-zero, no probing will take place and the
-	 * ports will not be used. */
-	int (*preinit_hook) (struct pci_dev *pdev, int autoirq, int autodma);
-
-	/* If set, this is called after probing for ports.  If 'failed'
-	 * is non-zero we couldn't use any of the ports. */
-	void (*postinit_hook) (struct pci_dev *pdev, int failed);
-} cards[] = {
+} cards[] __devinitdata = {
+	/* siig_1s1p_10x_550 */		{ 1, { { 3, 4 }, } },
+	/* siig_1s1p_10x_650 */		{ 1, { { 3, 4 }, } },
+	/* siig_1s1p_10x_850 */		{ 1, { { 3, 4 }, } },
 	/* siig_1p_10x */		{ 1, { { 2, 3 }, } },
 	/* siig_2p_10x */		{ 2, { { 2, 3 }, { 4, 5 }, } },
+	/* siig_2s1p_10x_550 */		{ 1, { { 4, 5 }, } },
+	/* siig_2s1p_10x_650 */		{ 1, { { 4, 5 }, } },
+	/* siig_2s1p_10x_850 */		{ 1, { { 4, 5 }, } },
 	/* siig_1p_20x */		{ 1, { { 0, 1 }, } },
 	/* siig_2p_20x */		{ 2, { { 0, 1 }, { 2, 3 }, } },
+	/* siig_2p1s_20x_550 */		{ 2, { { 1, 2 }, { 3, 4 }, } },
+	/* siig_2p1s_20x_650 */		{ 2, { { 1, 2 }, { 3, 4 }, } },
+	/* siig_2p1s_20x_850 */		{ 2, { { 1, 2 }, { 3, 4 }, } },
+	/* siig_1s1p_20x_550 */		{ 1, { { 1, 2 }, } },
+	/* siig_1s1p_20x_650 */		{ 1, { { 1, 2 }, } },
+	/* siig_1s1p_20x_850 */		{ 1, { { 1, 2 }, } },
+	/* siig_2s1p_20x_550 */		{ 1, { { 2, 3 }, } },
+	/* siig_2s1p_20x_650 */		{ 1, { { 2, 3 }, } },
+	/* siig_2s1p_20x_850 */		{ 1, { { 2, 3 }, } },
 	/* lava_parallel */		{ 1, { { 0, -1 }, } },
 	/* lava_parallel_dual_a */	{ 1, { { 0, -1 }, } },
 	/* lava_parallel_dual_b */	{ 1, { { 0, -1 }, } },
@@ -2816,7 +2755,6 @@ static struct parport_pc_pci {
 	/* syba_2p_epp AP138B */	{ 2, { { 0, 0x078 }, { 0, 0x178 }, } },
 	/* syba_1p_ecp W83787 */	{ 1, { { 0, 0x078 }, } },
 	/* titan_010l */		{ 1, { { 3, -1 }, } },
-	/* titan_1284p1 */              { 1, { { 0, 1 }, } },
 	/* titan_1284p2 */		{ 2, { { 0, 1 }, { 2, 3 }, } },
 	/* avlab_1p		*/	{ 1, { { 0, 1}, } },
 	/* avlab_2p		*/	{ 2, { { 0, 1}, { 2, 3 },} },
@@ -2824,31 +2762,54 @@ static struct parport_pc_pci {
 	 * and 840 locks up if you write 1 to bit 2! */
 	/* oxsemi_954 */		{ 1, { { 0, -1 }, } },
 	/* oxsemi_840 */		{ 1, { { 0, -1 }, } },
-	/* aks_0100 */                  { 1, { { 0, -1 }, } },
-	/* mobility_pp */		{ 1, { { 0, 1 }, } },
-	/* netmos_9705 */               { 1, { { 0, -1 }, } }, /* untested */
-        /* netmos_9715 */               { 2, { { 0, 1 }, { 2, 3 },} }, /* untested */
-        /* netmos_9755 */               { 2, { { 0, 1 }, { 2, 3 },} }, /* untested */
-	/* netmos_9805 */               { 1, { { 0, -1 }, } }, /* untested */
-	/* netmos_9815 */               { 2, { { 0, -1 }, { 2, -1 }, } }, /* untested */
+	/* aks_0100 */			{ 1, { { 0, 1 }, } },
 };
 
-static const struct pci_device_id parport_pc_pci_tbl[] = {
+static struct pci_device_id parport_pc_pci_tbl[] __devinitdata = {
 	/* Super-IO onboard chips */
 	{ 0x1106, 0x0686, PCI_ANY_ID, PCI_ANY_ID, 0, 0, sio_via_686a },
-	{ 0x1106, 0x8231, PCI_ANY_ID, PCI_ANY_ID, 0, 0, sio_via_8231 },
 	{ PCI_VENDOR_ID_ITE, PCI_DEVICE_ID_ITE_8872,
 	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, sio_ite_8872 },
 
 	/* PCI cards */
+	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_1S1P_10x_550,
+	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_1s1p_10x_550 },
+	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_1S1P_10x_650,
+	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_1s1p_10x_650 },
+	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_1S1P_10x_850,
+	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_1s1p_10x_850 },
 	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_1P_10x,
 	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_1p_10x },
 	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_2P_10x,
 	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_2p_10x },
+	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_2S1P_10x_550,
+	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_2s1p_10x_550 },
+	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_2S1P_10x_650,
+	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_2s1p_10x_650 },
+	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_2S1P_10x_850,
+	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_2s1p_10x_850 },
 	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_1P_20x,
 	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_1p_20x },
 	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_2P_20x,
 	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_2p_20x },
+	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_2P1S_20x_550,
+	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_2p1s_20x_550 },
+	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_2P1S_20x_650,
+	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_2p1s_20x_650 },
+	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_2P1S_20x_850,
+	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_2p1s_20x_850 },
+	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_1S1P_20x_550,
+	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_2s1p_20x_550 },
+	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_1S1P_20x_650,
+	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_1s1p_20x_650 },
+	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_1S1P_20x_850,
+	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_1s1p_20x_850 },
+	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_2S1P_20x_550,
+	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_2s1p_20x_550 },
+	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_2S1P_20x_650,
+	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_2s1p_20x_650 },
+	{ PCI_VENDOR_ID_SIIG, PCI_DEVICE_ID_SIIG_2S1P_20x_850,
+	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, siig_2s1p_20x_850 },
 	{ PCI_VENDOR_ID_LAVA, PCI_DEVICE_ID_LAVA_PARALLEL,
 	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, lava_parallel },
 	{ PCI_VENDOR_ID_LAVA, PCI_DEVICE_ID_LAVA_DUAL_PAR_A,
@@ -2883,14 +2844,12 @@ static const struct pci_device_id parport_pc_pci_tbl[] = {
 	{ 0x1409, 0x7268, 0x1409, 0x0103, 0, 0, timedia_4008a },
 	{ 0x1409, 0x7268, 0x1409, 0x0104, 0, 0, timedia_4018 },
 	{ 0x1409, 0x7268, 0x1409, 0x9018, 0, 0, timedia_9018a },
-	{ 0x14f2, 0x0121, PCI_ANY_ID, PCI_ANY_ID, 0, 0, mobility_pp },
 	{ PCI_VENDOR_ID_SYBA, PCI_DEVICE_ID_SYBA_2P_EPP,
 	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, syba_2p_epp },
 	{ PCI_VENDOR_ID_SYBA, PCI_DEVICE_ID_SYBA_1P_ECP,
 	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, syba_1p_ecp },
 	{ PCI_VENDOR_ID_TITAN, PCI_DEVICE_ID_TITAN_010L,
 	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, titan_010l },
-	{ 0x9710, 0x9805, 0x1000, 0x0010, 0, 0, titan_1284p1 },
 	{ 0x9710, 0x9815, 0x1000, 0x0020, 0, 0, titan_1284p2 },
 	/* PCI_VENDOR_ID_AVLAB/Intek21 has another bunch of cards ...*/
 	{ 0x14db, 0x2120, PCI_ANY_ID, PCI_ANY_ID, 0, 0, avlab_1p}, /* AFAVLAB_TK9902 */
@@ -2901,32 +2860,14 @@ static const struct pci_device_id parport_pc_pci_tbl[] = {
 	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, oxsemi_840 },
 	{ PCI_VENDOR_ID_AKS, PCI_DEVICE_ID_AKS_ALADDINCARD,
 	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, aks_0100 },
-	/* NetMos communication controllers */
-	{ PCI_VENDOR_ID_NETMOS, PCI_DEVICE_ID_NETMOS_9705,
-	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, netmos_9705 },
-	{ PCI_VENDOR_ID_NETMOS, PCI_DEVICE_ID_NETMOS_9715,
-	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, netmos_9715 },
-	{ PCI_VENDOR_ID_NETMOS, PCI_DEVICE_ID_NETMOS_9755,
-	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, netmos_9755 },
-	{ PCI_VENDOR_ID_NETMOS, PCI_DEVICE_ID_NETMOS_9805,
-	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, netmos_9805 },
-	{ PCI_VENDOR_ID_NETMOS, PCI_DEVICE_ID_NETMOS_9815,
-	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, netmos_9815 },
 	{ 0, } /* terminate list */
 };
 MODULE_DEVICE_TABLE(pci,parport_pc_pci_tbl);
 
-struct pci_parport_data {
-	int num;
-	struct parport *ports[2];
-};
-
-static int parport_pc_pci_probe (struct pci_dev *dev,
+static int __devinit parport_pc_pci_probe (struct pci_dev *dev,
 					   const struct pci_device_id *id)
 {
 	int err, count, n, i = id->driver_data;
-	struct pci_parport_data *data;
-
 	if (i < last_sio)
 		/* This is an onboard Super-IO and has already been probed */
 		return 0;
@@ -2936,16 +2877,6 @@ static int parport_pc_pci_probe (struct pci_dev *dev,
 	count = 0;
 	if ((err = pci_enable_device (dev)) != 0)
 		return err;
-
-	data = kmalloc(sizeof(struct pci_parport_data), GFP_KERNEL);
-	if (!data)
-		return -ENOMEM;
-
-	if (cards[i].preinit_hook &&
-	    cards[i].preinit_hook (dev, PARPORT_IRQ_NONE, PARPORT_DMA_NONE)) {
-		kfree(data);
-		return -ENODEV;
-	}
 
 	for (n = 0; n < cards[i].numports; n++) {
 		int lo = cards[i].addr[n].lo;
@@ -2964,63 +2895,33 @@ static int parport_pc_pci_probe (struct pci_dev *dev,
 			"I/O at %#lx(%#lx)\n",
 			parport_pc_pci_tbl[i + last_sio].vendor,
 			parport_pc_pci_tbl[i + last_sio].device, io_lo, io_hi);
-		data->ports[count] =
-			parport_pc_probe_port (io_lo, io_hi, PARPORT_IRQ_NONE,
-					       PARPORT_DMA_NONE, dev);
-		if (data->ports[count])
+		if (parport_pc_probe_port (io_lo, io_hi, PARPORT_IRQ_NONE,
+					   PARPORT_DMA_NONE, dev))
 			count++;
 	}
 
-	data->num = count;
-
-	if (cards[i].postinit_hook)
-		cards[i].postinit_hook (dev, count == 0);
-
-	if (count) {
-		pci_set_drvdata(dev, data);
-		return 0;
-	}
-
-	kfree(data);
-
-	return -ENODEV;
-}
-
-static void __devexit parport_pc_pci_remove(struct pci_dev *dev)
-{
-	struct pci_parport_data *data = pci_get_drvdata(dev);
-	int i;
-
-	pci_set_drvdata(dev, NULL);
-
-	if (data) {
-		for (i = data->num - 1; i >= 0; i--)
-			parport_pc_unregister_port(data->ports[i]);
-
-		kfree(data);
-	}
+	return count == 0 ? -ENODEV : 0;
 }
 
 static struct pci_driver parport_pc_pci_driver = {
-	.name		= "parport_pc",
-	.id_table	= parport_pc_pci_tbl,
-	.probe		= parport_pc_pci_probe,
-	.remove		= __devexit_p(parport_pc_pci_remove),
+	name:		"parport_pc",
+	id_table:	parport_pc_pci_tbl,
+	probe:		parport_pc_pci_probe,
 };
 
 static int __init parport_pc_init_superio (int autoirq, int autodma)
 {
 	const struct pci_device_id *id;
-	struct pci_dev *pdev = NULL;
+	struct pci_dev *pdev;
 	int ret = 0;
 
-	for_each_pci_dev(pdev) {
-		id = pci_match_id(parport_pc_pci_tbl, pdev);
+	pci_for_each_dev(pdev) {
+		id = pci_match_device (parport_pc_pci_tbl, pdev);
 		if (id == NULL || id->driver_data >= last_sio)
 			continue;
 
 		if (parport_pc_superio_info[id->driver_data].probe
-			(pdev, autoirq, autodma,parport_pc_superio_info[id->driver_data].via)) {
+			(pdev, autoirq, autodma)) {
 			ret++;
 		}
 	}
@@ -3032,75 +2933,8 @@ static struct pci_driver parport_pc_pci_driver;
 static int __init parport_pc_init_superio(int autoirq, int autodma) {return 0;}
 #endif /* CONFIG_PCI */
 
-
-static const struct pnp_device_id parport_pc_pnp_tbl[] = {
-	/* Standard LPT Printer Port */
-	{.id = "PNP0400", .driver_data = 0},
-	/* ECP Printer Port */
-	{.id = "PNP0401", .driver_data = 0},
-	{ }
-};
-
-MODULE_DEVICE_TABLE(pnp,parport_pc_pnp_tbl);
-
-static int parport_pc_pnp_probe(struct pnp_dev *dev, const struct pnp_device_id *id)
-{
-	struct parport *pdata;
-	unsigned long io_lo, io_hi;
-	int dma, irq;
-
-	if (pnp_port_valid(dev,0) &&
-		!(pnp_port_flags(dev,0) & IORESOURCE_DISABLED)) {
-		io_lo = pnp_port_start(dev,0);
-	} else
-		return -EINVAL;
-
-	if (pnp_port_valid(dev,1) &&
-		!(pnp_port_flags(dev,1) & IORESOURCE_DISABLED)) {
-		io_hi = pnp_port_start(dev,1);
-	} else
-		io_hi = 0;
-
-	if (pnp_irq_valid(dev,0) &&
-		!(pnp_irq_flags(dev,0) & IORESOURCE_DISABLED)) {
-		irq = pnp_irq(dev,0);
-	} else
-		irq = PARPORT_IRQ_NONE;
-
-	if (pnp_dma_valid(dev,0) &&
-		!(pnp_dma_flags(dev,0) & IORESOURCE_DISABLED)) {
-		dma = pnp_dma(dev,0);
-	} else
-		dma = PARPORT_DMA_NONE;
-
-	printk(KERN_INFO "parport: PnPBIOS parport detected.\n");
-	if (!(pdata = parport_pc_probe_port (io_lo, io_hi, irq, dma, NULL)))
-		return -ENODEV;
-
-	pnp_set_drvdata(dev,pdata);
-	return 0;
-}
-
-static void parport_pc_pnp_remove(struct pnp_dev *dev)
-{
-	struct parport *pdata = (struct parport *)pnp_get_drvdata(dev);
-	if (!pdata)
-		return;
-
-	parport_pc_unregister_port(pdata);
-}
-
-/* we only need the pnp layer to activate the device, at least for now */
-static struct pnp_driver parport_pc_pnp_driver = {
-	.name		= "parport_pc",
-	.id_table	= parport_pc_pnp_tbl,
-	.probe		= parport_pc_pnp_probe,
-	.remove		= parport_pc_pnp_remove,
-};
-
-
 /* This is called by parport_pc_find_nonpci_ports (in asm/parport.h) */
-static int __devinit __attribute__((unused))
+static int __init __attribute__((unused))
 parport_pc_find_isa_ports (int autoirq, int autodma)
 {
 	int count = 0;
@@ -3125,9 +2959,9 @@ parport_pc_find_isa_ports (int autoirq, int autodma)
  * autoirq is PARPORT_IRQ_NONE, PARPORT_IRQ_AUTO, or PARPORT_IRQ_PROBEONLY
  * autodma is PARPORT_DMA_NONE or PARPORT_DMA_AUTO
  */
-static void __init parport_pc_find_ports (int autoirq, int autodma)
+static int __init parport_pc_find_ports (int autoirq, int autodma)
 {
-	int count = 0, err;
+	int count = 0, r;
 
 #ifdef CONFIG_PARPORT_PC_SUPERIO
 	detect_and_report_winbond ();
@@ -3137,132 +2971,85 @@ static void __init parport_pc_find_ports (int autoirq, int autodma)
 	/* Onboard SuperIO chipsets that show themselves on the PCI bus. */
 	count += parport_pc_init_superio (autoirq, autodma);
 
-	/* PnP ports, skip detection if SuperIO already found them */
-	if (!count) {
-		err = pnp_register_driver (&parport_pc_pnp_driver);
-		if (!err)
-			pnp_registered_parport = 1;
-	}
-
 	/* ISA ports and whatever (see asm/parport.h). */
-	parport_pc_find_nonpci_ports (autoirq, autodma);
+	count += parport_pc_find_nonpci_ports (autoirq, autodma);
 
-	err = pci_register_driver (&parport_pc_pci_driver);
-	if (!err)
-		pci_registered_parport = 1;
-}
-
-/*
- *	Piles of crap below pretend to be a parser for module and kernel
- *	parameters.  Say "thank you" to whoever had come up with that
- *	syntax and keep in mind that code below is a cleaned up version.
- */
-
-static int __initdata io[PARPORT_PC_MAX_PORTS+1] = { [0 ... PARPORT_PC_MAX_PORTS] = 0 };
-static int __initdata io_hi[PARPORT_PC_MAX_PORTS+1] =
-	{ [0 ... PARPORT_PC_MAX_PORTS] = PARPORT_IOHI_AUTO };
-static int __initdata dmaval[PARPORT_PC_MAX_PORTS] = { [0 ... PARPORT_PC_MAX_PORTS-1] = PARPORT_DMA_NONE };
-static int __initdata irqval[PARPORT_PC_MAX_PORTS] = { [0 ... PARPORT_PC_MAX_PORTS-1] = PARPORT_IRQ_PROBEONLY };
-
-static int __init parport_parse_param(const char *s, int *val,
-				int automatic, int none, int nofifo)
-{
-	if (!s)
-		return 0;
-	if (!strncmp(s, "auto", 4))
-		*val = automatic;
-	else if (!strncmp(s, "none", 4))
-		*val = none;
-	else if (nofifo && !strncmp(s, "nofifo", 4))
-		*val = nofifo;
-	else {
-		char *ep;
-		unsigned long r = simple_strtoul(s, &ep, 0);
-		if (ep != s)
-			*val = r;
-		else {
-			printk(KERN_ERR "parport: bad specifier `%s'\n", s);
-			return -1;
-		}
+	r = pci_register_driver (&parport_pc_pci_driver);
+	if (r >= 0) {
+		registered_parport = 1;
+		count += r;
 	}
-	return 0;
+
+	return count;
 }
 
-static int __init parport_parse_irq(const char *irqstr, int *val)
+int __init parport_pc_init (int *io, int *io_hi, int *irq, int *dma)
 {
-	return parport_parse_param(irqstr, val, PARPORT_IRQ_AUTO,
-				     PARPORT_IRQ_NONE, 0);
+	int count = 0, i = 0;
+
+	if (io && *io) {
+		/* Only probe the ports we were given. */
+		user_specified = 1;
+		do {
+			if ((*io_hi) == PARPORT_IOHI_AUTO)
+			       *io_hi = 0x400 + *io;
+			if (parport_pc_probe_port(*(io++), *(io_hi++),
+						  *(irq++), *(dma++), NULL))
+				count++;
+		} while (*io && (++i < PARPORT_PC_MAX_PORTS));
+	} else {
+		count += parport_pc_find_ports (irq[0], dma[0]);
+	}
+
+	return count;
 }
 
-static int __init parport_parse_dma(const char *dmastr, int *val)
-{
-	return parport_parse_param(dmastr, val, PARPORT_DMA_AUTO,
-				     PARPORT_DMA_NONE, PARPORT_DMA_NOFIFO);
-}
-
-#ifdef CONFIG_PCI
-static int __init parport_init_mode_setup(char *str)
-{
-	printk(KERN_DEBUG "parport_pc.c: Specified parameter parport_init_mode=%s\n", str);
-
-	if (!strcmp (str, "spp"))
-		parport_init_mode=1;
-	if (!strcmp (str, "ps2"))
-		parport_init_mode=2;
-	if (!strcmp (str, "epp"))
-		parport_init_mode=3;
-	if (!strcmp (str, "ecp"))
-		parport_init_mode=4;
-	if (!strcmp (str, "ecpepp"))
-		parport_init_mode=5;
-	return 1;
-}
-#endif
+/* Exported symbols. */
+EXPORT_SYMBOL (parport_pc_probe_port);
+EXPORT_SYMBOL (parport_pc_unregister_port);
 
 #ifdef MODULE
-static const char *irq[PARPORT_PC_MAX_PORTS];
-static const char *dma[PARPORT_PC_MAX_PORTS];
+static int io[PARPORT_PC_MAX_PORTS+1] = { [0 ... PARPORT_PC_MAX_PORTS] = 0 };
+static int io_hi[PARPORT_PC_MAX_PORTS+1] =
+	{ [0 ... PARPORT_PC_MAX_PORTS] = PARPORT_IOHI_AUTO };
+static int dmaval[PARPORT_PC_MAX_PORTS] = { [0 ... PARPORT_PC_MAX_PORTS-1] = PARPORT_DMA_NONE };
+static int irqval[PARPORT_PC_MAX_PORTS] = { [0 ... PARPORT_PC_MAX_PORTS-1] = PARPORT_IRQ_PROBEONLY };
+static const char *irq[PARPORT_PC_MAX_PORTS] = { NULL, };
+static const char *dma[PARPORT_PC_MAX_PORTS] = { NULL, };
+
+MODULE_AUTHOR("Phil Blundell, Tim Waugh, others");
+MODULE_DESCRIPTION("PC-style parallel port driver");
+MODULE_LICENSE("GPL");
 
 MODULE_PARM_DESC(io, "Base I/O address (SPP regs)");
-module_param_array(io, int, NULL, 0);
+MODULE_PARM(io, "1-" __MODULE_STRING(PARPORT_PC_MAX_PORTS) "i");
 MODULE_PARM_DESC(io_hi, "Base I/O address (ECR)");
-module_param_array(io_hi, int, NULL, 0);
+MODULE_PARM(io_hi, "1-" __MODULE_STRING(PARPORT_PC_MAX_PORTS) "i");
 MODULE_PARM_DESC(irq, "IRQ line");
-module_param_array(irq, charp, NULL, 0);
+MODULE_PARM(irq, "1-" __MODULE_STRING(PARPORT_PC_MAX_PORTS) "s");
 MODULE_PARM_DESC(dma, "DMA channel");
-module_param_array(dma, charp, NULL, 0);
-#if defined(CONFIG_PARPORT_PC_SUPERIO) || \
-       (defined(CONFIG_PARPORT_1284) && defined(CONFIG_PARPORT_PC_FIFO))
+MODULE_PARM(dma, "1-" __MODULE_STRING(PARPORT_PC_MAX_PORTS) "s");
+#if defined(CONFIG_PARPORT_PC_FIFO) || defined(CONFIG_PARPORT_PC_SUPERIO)
 MODULE_PARM_DESC(verbose_probing, "Log chit-chat during initialisation");
-module_param(verbose_probing, int, 0644);
-#endif
-#ifdef CONFIG_PCI
-static char *init_mode;
-MODULE_PARM_DESC(init_mode, "Initialise mode for VIA VT8231 port (spp, ps2, epp, ecp or ecpepp)");
-module_param(init_mode, charp, 0);
+MODULE_PARM(verbose_probing, "i");
 #endif
 
-static int __init parse_parport_params(void)
-{
+int init_module(void)
+{	
+	/* Work out how many ports we have, then get parport_share to parse
+	   the irq values. */
 	unsigned int i;
-	int val;
-
-#ifdef CONFIG_PCI
-	if (init_mode)
-		parport_init_mode_setup(init_mode);
-#endif
-
-	for (i = 0; i < PARPORT_PC_MAX_PORTS && io[i]; i++) {
-		if (parport_parse_irq(irq[i], &val))
-			return 1;
-		irqval[i] = val;
-		if (parport_parse_dma(dma[i], &val))
-			return 1;
-		dmaval[i] = val;
+	int ret;
+	for (i = 0; i < PARPORT_PC_MAX_PORTS && io[i]; i++);
+	if (i) {
+		if (parport_parse_irqs(i, irq, irqval)) return 1;
+		if (parport_parse_dmas(i, dma, dmaval)) return 1;
 	}
-	if (!io[0]) {
+	else {
 		/* The user can make us use any IRQs or DMAs we find. */
-		if (irq[0] && !parport_parse_irq(irq[0], &val))
+		int val;
+
+		if (irq[0] && !parport_parse_irqs (1, irq, &val))
 			switch (val) {
 			case PARPORT_IRQ_NONE:
 			case PARPORT_IRQ_AUTO:
@@ -3275,7 +3062,7 @@ static int __init parse_parport_params(void)
 					"to specify one\n");
 			}
 
-		if (dma[0] && !parport_parse_dma(dma[0], &val))
+		if (dma[0] && !parport_parse_dmas (1, dma, &val))
 			switch (val) {
 			case PARPORT_DMA_NONE:
 			case PARPORT_DMA_AUTO:
@@ -3288,136 +3075,28 @@ static int __init parse_parport_params(void)
 					"to specify one\n");
 			}
 	}
-	return 0;
-}
 
-#else
-
-static int parport_setup_ptr __initdata = 0;
-
-/*
- * Acceptable parameters:
- *
- * parport=0
- * parport=auto
- * parport=0xBASE[,IRQ[,DMA]]
- *
- * IRQ/DMA may be numeric or 'auto' or 'none'
- */
-static int __init parport_setup (char *str)
-{
-	char *endptr;
-	char *sep;
-	int val;
-
-	if (!str || !*str || (*str == '0' && !*(str+1))) {
-		/* Disable parport if "parport=0" in cmdline */
-		io[0] = PARPORT_DISABLE;
-		return 1;
-	}
-
-	if (!strncmp (str, "auto", 4)) {
-		irqval[0] = PARPORT_IRQ_AUTO;
-		dmaval[0] = PARPORT_DMA_AUTO;
-		return 1;
-	}
-
-	val = simple_strtoul (str, &endptr, 0);
-	if (endptr == str) {
-		printk (KERN_WARNING "parport=%s not understood\n", str);
-		return 1;
-	}
-
-	if (parport_setup_ptr == PARPORT_PC_MAX_PORTS) {
-		printk(KERN_ERR "parport=%s ignored, too many ports\n", str);
-		return 1;
-	}
-
-	io[parport_setup_ptr] = val;
-	irqval[parport_setup_ptr] = PARPORT_IRQ_NONE;
-	dmaval[parport_setup_ptr] = PARPORT_DMA_NONE;
-
-	sep = strchr(str, ',');
-	if (sep++) {
-		if (parport_parse_irq(sep, &val))
-			return 1;
-		irqval[parport_setup_ptr] = val;
-		sep = strchr(sep, ',');
-		if (sep++) {
-			if (parport_parse_dma(sep, &val))
-				return 1;
-			dmaval[parport_setup_ptr] = val;
-		}
-	}
-	parport_setup_ptr++;
-	return 1;
-}
-
-static int __init parse_parport_params(void)
-{
-	return io[0] == PARPORT_DISABLE;
-}
-
-__setup ("parport=", parport_setup);
-
-/*
- * Acceptable parameters:
- *
- * parport_init_mode=[spp|ps2|epp|ecp|ecpepp]
- */
-#ifdef CONFIG_PCI
-__setup("parport_init_mode=",parport_init_mode_setup);
-#endif
-#endif
-
-/* "Parser" ends here */
-
-static int __init parport_pc_init(void)
-{
-	if (parse_parport_params())
-		return -EINVAL;
-
-	if (io[0]) {
-		int i;
-		/* Only probe the ports we were given. */
-		user_specified = 1;
-		for (i = 0; i < PARPORT_PC_MAX_PORTS; i++) {
-			if (!io[i])
-				break;
-			if ((io_hi[i]) == PARPORT_IOHI_AUTO)
-			       io_hi[i] = 0x400 + io[i];
-			parport_pc_probe_port(io[i], io_hi[i],
-						  irqval[i], dmaval[i], NULL);
-		}
-	} else
-		parport_pc_find_ports (irqval[0], dmaval[0]);
-
-	return 0;
-}
-
-static void __exit parport_pc_exit(void)
-{
-	if (pci_registered_parport)
+	ret = !parport_pc_init (io, io_hi, irqval, dmaval);
+	if (ret && registered_parport)
 		pci_unregister_driver (&parport_pc_pci_driver);
-	if (pnp_registered_parport)
-		pnp_unregister_driver (&parport_pc_pnp_driver);
 
-	spin_lock(&ports_lock);
-	while (!list_empty(&ports_list)) {
-		struct parport_pc_private *priv;
-		struct parport *port;
-		priv = list_entry(ports_list.next,
-				  struct parport_pc_private, list);
-		port = priv->port;
-		spin_unlock(&ports_lock);
-		parport_pc_unregister_port(port);
-		spin_lock(&ports_lock);
-	}
-	spin_unlock(&ports_lock);
+	return ret;
 }
 
-MODULE_AUTHOR("Phil Blundell, Tim Waugh, others");
-MODULE_DESCRIPTION("PC-style parallel port driver");
-MODULE_LICENSE("GPL");
-module_init(parport_pc_init)
-module_exit(parport_pc_exit)
+void cleanup_module(void)
+{
+	/* We ought to keep track of which ports are actually ours. */
+	struct parport *p = parport_enumerate(), *tmp;
+
+	if (!user_specified)
+		pci_unregister_driver (&parport_pc_pci_driver);
+
+	while (p) {
+		tmp = p->next;
+		if (p->modes & PARPORT_MODE_PCSPP)
+			parport_pc_unregister_port (p);
+
+		p = tmp;
+	}
+}
+#endif

@@ -76,7 +76,6 @@
    kernel with the ewrk3 configuration turned off and reboot.
    5) insmod ewrk3.o
    [Alan Cox: Changed this so you can insmod ewrk3.o irq=x io=y]
-   [Adam Kropelin: now accepts irq=x1,x2 io=y1,y2 for multiple cards]
    6) run the net startup bits for your new eth?? interface manually
    (usually /etc/rc.inet[12] at boot time).
    7) enjoy!
@@ -131,49 +130,42 @@
    Add new multicasting code.
    0.41    20-Jan-96   Fix IRQ set up problem reported by
    <kenneth@bbs.sas.ntu.ac.sg>.
-   0.42    22-Apr-96   Fix alloc_device() bug <jari@markkus2.fimr.fi>
-   0.43    16-Aug-96   Update alloc_device() to conform to de4x5.c
-   0.44    08-Nov-01   use library crc32 functions <Matt_Domsch@dell.com>
-   0.45    19-Jul-02   fix unaligned access on alpha <martin@bruli.net>
-   0.46    10-Oct-02   Multiple NIC support when module <akropel1@rochester.rr.com>
-   0.47    18-Oct-02   ethtool support <akropel1@rochester.rr.com>
-   0.48    18-Oct-02   cli/sti removal for 2.5 <vda@port.imtp.ilyichevsk.odessa.ua>
-   ioctl locking, signature search cleanup <akropel1@rochester.rr.com>
+   0.42    22-Apr-96      Fix alloc_device() bug <jari@markkus2.fimr.fi>
+   0.43    16-Aug-96      Update alloc_device() to conform to de4x5.c
 
    =========================================================================
  */
 
 #include <linux/module.h>
+
 #include <linux/kernel.h>
+#include <linux/sched.h>
 #include <linux/string.h>
+#include <linux/ptrace.h>
 #include <linux/errno.h>
 #include <linux/ioport.h>
 #include <linux/slab.h>
 #include <linux/interrupt.h>
 #include <linux/delay.h>
 #include <linux/init.h>
-#include <linux/crc32.h>
-#include <linux/netdevice.h>
-#include <linux/etherdevice.h>
-#include <linux/skbuff.h>
-#include <linux/ethtool.h>
-#include <linux/time.h>
-#include <linux/types.h>
-#include <linux/unistd.h>
-#include <linux/ctype.h>
-#include <linux/bitops.h>
-
+#include <asm/bitops.h>
 #include <asm/io.h>
 #include <asm/dma.h>
 #include <asm/uaccess.h>
 
+#include <linux/netdevice.h>
+#include <linux/etherdevice.h>
+#include <linux/skbuff.h>
+
+#include <linux/time.h>
+#include <linux/types.h>
+#include <linux/unistd.h>
+#include <linux/ctype.h>
+
 #include "ewrk3.h"
 
-#define DRV_NAME	"ewrk3"
-#define DRV_VERSION	"0.48"
-
 static char version[] __initdata =
-DRV_NAME ":v" DRV_VERSION " 2002/10/18 davies@maniac.ultranet.com\n";
+"ewrk3.c:v0.43a 2001/02/04 davies@maniac.ultranet.com\n";
 
 #ifdef EWRK3_DEBUG
 static int ewrk3_debug = EWRK3_DEBUG;
@@ -214,6 +206,9 @@ static int ewrk3_debug = 1;
 #define MAX_EISA_SLOTS 16
 #define EISA_SLOT_INC 0x1000
 #endif
+
+#define CRC_POLYNOMIAL_BE 0x04c11db7UL	/* Ethernet CRC, big endian */
+#define CRC_POLYNOMIAL_LE 0xedb88320UL	/* Ethernet CRC, little endian */
 
 #define QUEUE_PKT_TIMEOUT (1*HZ)	/* Jiffies */
 
@@ -260,30 +255,26 @@ static int ewrk3_debug = 1;
 #define EWRK3_PKT_BIN_SZ  128	/* Should be >=100 unless you
 				   increase EWRK3_PKT_STAT_SZ */
 
-struct ewrk3_stats {
-	u32 bins[EWRK3_PKT_STAT_SZ];
-	u32 unicast;
-	u32 multicast;
-	u32 broadcast;
-	u32 excessive_collisions;
-	u32 tx_underruns;
-	u32 excessive_underruns;
-};
-
 struct ewrk3_private {
 	char adapter_name[80];	/* Name exported to /proc/ioports */
 	u_long shmem_base;	/* Shared memory start address */
-	void __iomem *shmem;
 	u_long shmem_length;	/* Shared memory window length */
 	struct net_device_stats stats;	/* Public stats */
-	struct ewrk3_stats pktStats; /* Private stats counters */
+	struct {
+		u32 bins[EWRK3_PKT_STAT_SZ];	/* Private stats counters */
+		u32 unicast;
+		u32 multicast;
+		u32 broadcast;
+		u32 excessive_collisions;
+		u32 tx_underruns;
+		u32 excessive_underruns;
+	} pktStats;
 	u_char irq_mask;	/* Adapter IRQ mask bits */
 	u_char mPage;		/* Maximum 2kB Page number */
 	u_char lemac;		/* Chip rev. level */
 	u_char hard_strapped;	/* Don't allow a full open */
 	u_char txc;		/* Transmit cut through */
-	void __iomem *mctbl;	/* Pointer to the multicast table */
-	u_char led_mask;	/* Used to reserve LED access for ethtool */
+	u_char *mctbl;		/* Pointer to the multicast table */
 	spinlock_t hw_lock;
 };
 
@@ -300,13 +291,11 @@ struct ewrk3_private {
  */
 static int ewrk3_open(struct net_device *dev);
 static int ewrk3_queue_pkt(struct sk_buff *skb, struct net_device *dev);
-static irqreturn_t ewrk3_interrupt(int irq, void *dev_id);
+static void ewrk3_interrupt(int irq, void *dev_id, struct pt_regs *regs);
 static int ewrk3_close(struct net_device *dev);
 static struct net_device_stats *ewrk3_get_stats(struct net_device *dev);
 static void set_multicast_list(struct net_device *dev);
 static int ewrk3_ioctl(struct net_device *dev, struct ifreq *rq, int cmd);
-static const struct ethtool_ops ethtool_ops_203;
-static const struct ethtool_ops ethtool_ops;
 
 /*
    ** Private functions
@@ -326,14 +315,27 @@ static int Read_EEPROM(u_long iobase, u_char eaddr);
 static int Write_EEPROM(short data, u_long iobase, u_char eaddr);
 static u_char get_hw_addr(struct net_device *dev, u_char * eeprom_image, char chipType);
 
-static int ewrk3_probe1(struct net_device *dev, u_long iobase, int irq);
-static int isa_probe(struct net_device *dev, u_long iobase);
-static int eisa_probe(struct net_device *dev, u_long iobase);
+static void isa_probe(struct net_device *dev, u_long iobase);
+static void eisa_probe(struct net_device *dev, u_long iobase);
+static struct net_device *alloc_device(struct net_device *dev, u_long iobase);
+static int ewrk3_dev_index(char *s);
+static struct net_device *insert_device(struct net_device *dev, u_long iobase, int (*init) (struct net_device *));
 
-static u_char irq[MAX_NUM_EWRK3S+1] = {5, 0, 10, 3, 11, 9, 15, 12};
+
+#ifdef MODULE
+int init_module(void);
+void cleanup_module(void);
+static int autoprobed = 1, loading_module = 1;
+
+#else
+static u_char irq[] =
+{5, 0, 10, 3, 11, 9, 15, 12};
+static int autoprobed, loading_module;
+
+#endif				/* MODULE */
 
 static char name[EWRK3_STRLEN + 1];
-static int num_ewrks3s;
+static int num_ewrk3s, num_eth;
 
 /*
    ** Miscellaneous defines...
@@ -343,55 +345,41 @@ static int num_ewrks3s;
     mdelay(1);\
 }
 
-#ifndef MODULE
-struct net_device * __init ewrk3_probe(int unit)
+int __init ewrk3_probe(struct net_device *dev)
 {
-	struct net_device *dev = alloc_etherdev(sizeof(struct ewrk3_private));
-	int err;
+	int tmp = num_ewrk3s, status = -ENODEV;
+	u_long iobase = dev->base_addr;
 
-	if (!dev)
-		return ERR_PTR(-ENOMEM);
-
-	if (unit >= 0) {
-		sprintf(dev->name, "eth%d", unit);
-		netdev_boot_setup_check(dev);
-	}
 	SET_MODULE_OWNER(dev);
 
-	err = ewrk3_probe1(dev, dev->base_addr, dev->irq);
-	if (err)
-		goto out;
-	return dev;
-out:
-	free_netdev(dev);
-	return ERR_PTR(err);
+	if ((iobase == 0) && loading_module) {
+		printk("Autoprobing is not supported when loading a module based driver.\n");
+		status = -EIO;
+	} else {		/* First probe for the Ethernet */
+		/* Address PROM pattern */
+		isa_probe(dev, iobase);
+		eisa_probe(dev, iobase);
 
-}
-#endif
+		if ((tmp == num_ewrk3s) && (iobase != 0) && loading_module) {
+			printk("%s: ewrk3_probe() cannot find device at 0x%04lx.\n", dev->name,
+			       iobase);
+		}
+		/*
+		   ** Walk the device list to check that at least one device
+		   ** initialised OK
+		 */
+		for (; (dev->priv == NULL) && (dev->next != NULL); dev = dev->next);
 
-static int __init ewrk3_probe1(struct net_device *dev, u_long iobase, int irq)
-{
-	int err;
+		if (dev->priv)
+			status = 0;
+		if (iobase == 0)
+			autoprobed = 1;
+	}
 
-	dev->base_addr = iobase;
-	dev->irq = irq;
-
-	/* Address PROM pattern */
-	err = isa_probe(dev, iobase);
-	if (err != 0)
-		err = eisa_probe(dev, iobase);
-
-	if (err)
-		return err;
-
-	err = register_netdev(dev);
-	if (err)
-		release_region(dev->base_addr, EWRK3_TOTAL_SIZE);
-
-	return err;
+	return status;
 }
 
-static int __init
+static int __init 
 ewrk3_hw_init(struct net_device *dev, u_long iobase)
 {
 	struct ewrk3_private *lp;
@@ -401,8 +389,8 @@ ewrk3_hw_init(struct net_device *dev, u_long iobase)
 	u_char eeprom_image[EEPROM_MAX], chksum, eisa_cr = 0;
 
 	/*
-	** Stop the EWRK3. Enable the DBR ROM. Disable interrupts and remote boot.
-	** This also disables the EISA_ENABLE bit in the EISA Control Register.
+	   ** Stop the EWRK3. Enable the DBR ROM. Disable interrupts and remote boot.
+	   ** This also disables the EISA_ENABLE bit in the EISA Control Register.
 	 */
 	if (iobase > 0x400)
 		eisa_cr = inb(EISA_CR);
@@ -414,224 +402,234 @@ ewrk3_hw_init(struct net_device *dev, u_long iobase)
 	icr &= 0x70;
 	outb(icr, EWRK3_ICR);	/* Disable all the IRQs */
 
-	if (nicsr == (CSR_TXD | CSR_RXD))
-		return -ENXIO;
+	if (nicsr == (CSR_TXD | CSR_RXD)) {
 
+		/* Check that the EEPROM is alive and well and not living on Pluto... */
+		for (chksum = 0, i = 0; i < EEPROM_MAX; i += 2) {
+			union {
+				short val;
+				char c[2];
+			} tmp;
 
-	/* Check that the EEPROM is alive and well and not living on Pluto... */
-	for (chksum = 0, i = 0; i < EEPROM_MAX; i += 2) {
-		union {
-			short val;
-			char c[2];
-		} tmp;
-
-		tmp.val = (short) Read_EEPROM(iobase, (i >> 1));
-		eeprom_image[i] = tmp.c[0];
-		eeprom_image[i + 1] = tmp.c[1];
-		chksum += eeprom_image[i] + eeprom_image[i + 1];
-	}
-
-	if (chksum != 0) {	/* Bad EEPROM Data! */
-		printk("%s: Device has a bad on-board EEPROM.\n", dev->name);
-		return -ENXIO;
-	}
-
-	EthwrkSignature(name, eeprom_image);
-	if (*name == '\0')
-		return -ENXIO;
-
-	dev->base_addr = iobase;
-
-	if (iobase > 0x400) {
-		outb(eisa_cr, EISA_CR);		/* Rewrite the EISA CR */
-	}
-	lemac = eeprom_image[EEPROM_CHIPVER];
-	cmr = inb(EWRK3_CMR);
-
-	if (((lemac == LeMAC) && ((cmr & CMR_NO_EEPROM) != CMR_NO_EEPROM)) ||
-	    ((lemac == LeMAC2) && !(cmr & CMR_HS))) {
-		printk("%s: %s at %#4lx", dev->name, name, iobase);
-		hard_strapped = 1;
-	} else if ((iobase & 0x0fff) == EWRK3_EISA_IO_PORTS) {
-		/* EISA slot address */
-		printk("%s: %s at %#4lx (EISA slot %ld)",
-		       dev->name, name, iobase, ((iobase >> 12) & 0x0f));
-	} else {	/* ISA port address */
-		printk("%s: %s at %#4lx", dev->name, name, iobase);
-	}
-
-	printk(", h/w address ");
-	if (lemac != LeMAC2)
-		DevicePresent(iobase);	/* need after EWRK3_INIT */
-	status = get_hw_addr(dev, eeprom_image, lemac);
-	for (i = 0; i < ETH_ALEN - 1; i++) {	/* get the ethernet addr. */
-		printk("%2.2x:", dev->dev_addr[i]);
-	}
-	printk("%2.2x,\n", dev->dev_addr[i]);
-
-	if (status) {
-		printk("      which has an EEPROM CRC error.\n");
-		return -ENXIO;
-	}
-
-	if (lemac == LeMAC2) {	/* Special LeMAC2 CMR things */
-		cmr &= ~(CMR_RA | CMR_WB | CMR_LINK | CMR_POLARITY | CMR_0WS);
-		if (eeprom_image[EEPROM_MISC0] & READ_AHEAD)
-			cmr |= CMR_RA;
-		if (eeprom_image[EEPROM_MISC0] & WRITE_BEHIND)
-			cmr |= CMR_WB;
-		if (eeprom_image[EEPROM_NETMAN0] & NETMAN_POL)
-			cmr |= CMR_POLARITY;
-		if (eeprom_image[EEPROM_NETMAN0] & NETMAN_LINK)
-			cmr |= CMR_LINK;
-		if (eeprom_image[EEPROM_MISC0] & _0WS_ENA)
-			cmr |= CMR_0WS;
-	}
-	if (eeprom_image[EEPROM_SETUP] & SETUP_DRAM)
-		cmr |= CMR_DRAM;
-	outb(cmr, EWRK3_CMR);
-
-	cr = inb(EWRK3_CR);	/* Set up the Control Register */
-	cr |= eeprom_image[EEPROM_SETUP] & SETUP_APD;
-	if (cr & SETUP_APD)
-		cr |= eeprom_image[EEPROM_SETUP] & SETUP_PS;
-	cr |= eeprom_image[EEPROM_MISC0] & FAST_BUS;
-	cr |= eeprom_image[EEPROM_MISC0] & ENA_16;
-	outb(cr, EWRK3_CR);
-
-	/*
-	** Determine the base address and window length for the EWRK3
-	** RAM from the memory base register.
-	*/
-	mem_start = inb(EWRK3_MBR);
-	shmem_length = 0;
-	if (mem_start != 0) {
-		if ((mem_start >= 0x0a) && (mem_start <= 0x0f)) {
-			mem_start *= SHMEM_64K;
-			shmem_length = SHMEM_64K;
-		} else if ((mem_start >= 0x14) && (mem_start <= 0x1f)) {
-			mem_start *= SHMEM_32K;
-			shmem_length = SHMEM_32K;
-		} else if ((mem_start >= 0x40) && (mem_start <= 0xff)) {
-			mem_start = mem_start * SHMEM_2K + 0x80000;
-			shmem_length = SHMEM_2K;
-		} else {
-			return -ENXIO;
+			tmp.val = (short) Read_EEPROM(iobase, (i >> 1));
+			eeprom_image[i] = tmp.c[0];
+			eeprom_image[i + 1] = tmp.c[1];
+			chksum += eeprom_image[i] + eeprom_image[i + 1];
 		}
-	}
-	/*
-	** See the top of this source code for comments about
-	** uncommenting this line.
-	*/
+
+		if (chksum != 0) {	/* Bad EEPROM Data! */
+			printk("%s: Device has a bad on-board EEPROM.\n", dev->name);
+			status = -ENXIO;
+		} else {
+			EthwrkSignature(name, eeprom_image);
+			if (*name != '\0') {	/* found a EWRK3 device */
+				dev->base_addr = iobase;
+
+				if (iobase > 0x400) {
+					outb(eisa_cr, EISA_CR);		/* Rewrite the EISA CR */
+				}
+				lemac = eeprom_image[EEPROM_CHIPVER];
+				cmr = inb(EWRK3_CMR);
+
+				if (((lemac == LeMAC) && ((cmr & CMR_NO_EEPROM) != CMR_NO_EEPROM)) ||
+				((lemac == LeMAC2) && !(cmr & CMR_HS))) {
+					printk("%s: %s at %#4lx", dev->name, name, iobase);
+					hard_strapped = 1;
+				} else if ((iobase & 0x0fff) == EWRK3_EISA_IO_PORTS) {
+					/* EISA slot address */
+					printk("%s: %s at %#4lx (EISA slot %ld)",
+					       dev->name, name, iobase, ((iobase >> 12) & 0x0f));
+				} else {	/* ISA port address */
+					printk("%s: %s at %#4lx", dev->name, name, iobase);
+				}
+
+				if (!status) {
+					printk(", h/w address ");
+					if (lemac != LeMAC2)
+						DevicePresent(iobase);	/* need after EWRK3_INIT */
+					status = get_hw_addr(dev, eeprom_image, lemac);
+					for (i = 0; i < ETH_ALEN - 1; i++) {	/* get the ethernet addr. */
+						printk("%2.2x:", dev->dev_addr[i]);
+					}
+					printk("%2.2x,\n", dev->dev_addr[i]);
+
+					if (status) {
+						printk("      which has an EEPROM CRC error.\n");
+						status = -ENXIO;
+					} else {
+						if (lemac == LeMAC2) {	/* Special LeMAC2 CMR things */
+							cmr &= ~(CMR_RA | CMR_WB | CMR_LINK | CMR_POLARITY | CMR_0WS);
+							if (eeprom_image[EEPROM_MISC0] & READ_AHEAD)
+								cmr |= CMR_RA;
+							if (eeprom_image[EEPROM_MISC0] & WRITE_BEHIND)
+								cmr |= CMR_WB;
+							if (eeprom_image[EEPROM_NETMAN0] & NETMAN_POL)
+								cmr |= CMR_POLARITY;
+							if (eeprom_image[EEPROM_NETMAN0] & NETMAN_LINK)
+								cmr |= CMR_LINK;
+							if (eeprom_image[EEPROM_MISC0] & _0WS_ENA)
+								cmr |= CMR_0WS;
+						}
+						if (eeprom_image[EEPROM_SETUP] & SETUP_DRAM)
+							cmr |= CMR_DRAM;
+						outb(cmr, EWRK3_CMR);
+
+						cr = inb(EWRK3_CR);	/* Set up the Control Register */
+						cr |= eeprom_image[EEPROM_SETUP] & SETUP_APD;
+						if (cr & SETUP_APD)
+							cr |= eeprom_image[EEPROM_SETUP] & SETUP_PS;
+						cr |= eeprom_image[EEPROM_MISC0] & FAST_BUS;
+						cr |= eeprom_image[EEPROM_MISC0] & ENA_16;
+						outb(cr, EWRK3_CR);
+
+						/*
+						   ** Determine the base address and window length for the EWRK3
+						   ** RAM from the memory base register.
+						 */
+						mem_start = inb(EWRK3_MBR);
+						shmem_length = 0;
+						if (mem_start != 0) {
+							if ((mem_start >= 0x0a) && (mem_start <= 0x0f)) {
+								mem_start *= SHMEM_64K;
+								shmem_length = SHMEM_64K;
+							} else if ((mem_start >= 0x14) && (mem_start <= 0x1f)) {
+								mem_start *= SHMEM_32K;
+								shmem_length = SHMEM_32K;
+							} else if ((mem_start >= 0x40) && (mem_start <= 0xff)) {
+								mem_start = mem_start * SHMEM_2K + 0x80000;
+								shmem_length = SHMEM_2K;
+							} else {
+								status = -ENXIO;
+							}
+						}
+						/*
+						   ** See the top of this source code for comments about
+						   ** uncommenting this line.
+						 */
 /*          FORCE_2K_MODE; */
 
-	if (hard_strapped) {
-		printk("      is hard strapped.\n");
-	} else if (mem_start) {
-		printk("      has a %dk RAM window", (int) (shmem_length >> 10));
-		printk(" at 0x%.5lx", mem_start);
-	} else {
-		printk("      is in I/O only mode");
-	}
+						if (!status) {
+							if (hard_strapped) {
+								printk("      is hard strapped.\n");
+							} else if (mem_start) {
+								printk("      has a %dk RAM window", (int) (shmem_length >> 10));
+								printk(" at 0x%.5lx", mem_start);
+							} else {
+								printk("      is in I/O only mode");
+							}
 
-	lp = netdev_priv(dev);
-	lp->shmem_base = mem_start;
-	lp->shmem = ioremap(mem_start, shmem_length);
-	if (!lp->shmem)
-		return -ENOMEM;
-	lp->shmem_length = shmem_length;
-	lp->lemac = lemac;
-	lp->hard_strapped = hard_strapped;
-	lp->led_mask = CR_LED;
-	spin_lock_init(&lp->hw_lock);
+							/* private area & initialise */
+							dev->priv = (void *) kmalloc(sizeof(struct ewrk3_private),
+							     GFP_KERNEL);
+							if (dev->priv == NULL) {
+								return -ENOMEM;
+							}
+							lp = (struct ewrk3_private *) dev->priv;
+							memset(dev->priv, 0, sizeof(struct ewrk3_private));
+							lp->shmem_base = mem_start;
+							lp->shmem_length = shmem_length;
+							lp->lemac = lemac;
+							lp->hard_strapped = hard_strapped;
+							spin_lock_init(&lp->hw_lock);
 
-	lp->mPage = 64;
-	if (cmr & CMR_DRAM)
-		lp->mPage <<= 1;	/* 2 DRAMS on module */
+							lp->mPage = 64;
+							if (cmr & CMR_DRAM)
+								lp->mPage <<= 1;	/* 2 DRAMS on module */
 
-	sprintf(lp->adapter_name, "%s (%s)", name, dev->name);
+							sprintf(lp->adapter_name, "%s (%s)", name, dev->name);
+							request_region(iobase, EWRK3_TOTAL_SIZE, lp->adapter_name);
 
-	lp->irq_mask = ICR_TNEM | ICR_TXDM | ICR_RNEM | ICR_RXDM;
+							lp->irq_mask = ICR_TNEM | ICR_TXDM | ICR_RNEM | ICR_RXDM;
 
-	if (!hard_strapped) {
-		/*
-		** Enable EWRK3 board interrupts for autoprobing
-		*/
-		icr |= ICR_IE;	/* Enable interrupts */
-		outb(icr, EWRK3_ICR);
+							if (!hard_strapped) {
+								/*
+								   ** Enable EWRK3 board interrupts for autoprobing
+								 */
+								icr |= ICR_IE;	/* Enable interrupts */
+								outb(icr, EWRK3_ICR);
 
-		/* The DMA channel may be passed in on this parameter. */
-		dev->dma = 0;
+								/* The DMA channel may be passed in on this parameter. */
+								dev->dma = 0;
 
-		/* To auto-IRQ we enable the initialization-done and DMA err,
-		   interrupts. For now we will always get a DMA error. */
-		if (dev->irq < 2) {
+								/* To auto-IRQ we enable the initialization-done and DMA err,
+								   interrupts. For now we will always get a DMA error. */
+								if (dev->irq < 2) {
 #ifndef MODULE
-			u_char irqnum;
-			unsigned long irq_mask;
+									u_char irqnum;
 
+									autoirq_setup(0);
 
-			irq_mask = probe_irq_on();
+									/*
+									   ** Trigger a TNE interrupt.
+									 */
+									icr |= ICR_TNEM;
+									outb(1, EWRK3_TDQ);	/* Write to the TX done queue */
+									outb(icr, EWRK3_ICR);	/* Unmask the TXD interrupt */
 
-			/*
-			** Trigger a TNE interrupt.
-			*/
-			icr |= ICR_TNEM;
-			outb(1, EWRK3_TDQ);	/* Write to the TX done queue */
-			outb(icr, EWRK3_ICR);	/* Unmask the TXD interrupt */
+									irqnum = irq[((icr & IRQ_SEL) >> 4)];
 
-			irqnum = irq[((icr & IRQ_SEL) >> 4)];
+									dev->irq = autoirq_report(1);
+									if ((dev->irq) && (irqnum == dev->irq)) {
+										printk(" and uses IRQ%d.\n", dev->irq);
+									} else {
+										if (!dev->irq) {
+											printk(" and failed to detect IRQ line.\n");
+										} else if ((irqnum == 1) && (lemac == LeMAC2)) {
+											printk(" and an illegal IRQ line detected.\n");
+										} else {
+											printk(", but incorrect IRQ line detected.\n");
+										}
+										status = -ENXIO;
+									}
 
-			mdelay(20);
-			dev->irq = probe_irq_off(irq_mask);
-			if ((dev->irq) && (irqnum == dev->irq)) {
-				printk(" and uses IRQ%d.\n", dev->irq);
-			} else {
-				if (!dev->irq) {
-					printk(" and failed to detect IRQ line.\n");
-				} else if ((irqnum == 1) && (lemac == LeMAC2)) {
-					printk(" and an illegal IRQ line detected.\n");
-				} else {
-					printk(", but incorrect IRQ line detected.\n");
-				}
-				iounmap(lp->shmem);
-				return -ENXIO;
-			}
-
-			DISABLE_IRQs;	/* Mask all interrupts */
+									DISABLE_IRQs;	/* Mask all interrupts */
 
 #endif				/* MODULE */
-		} else {
-			printk(" and requires IRQ%d.\n", dev->irq);
+								} else {
+									printk(" and requires IRQ%d.\n", dev->irq);
+								}
+							}
+							if (status)
+								release_region(iobase, EWRK3_TOTAL_SIZE);
+						} else {
+							status = -ENXIO;
+						}
+					}
+				}
+			} else {
+				status = -ENXIO;
+			}
 		}
+
+		if (!status) {
+			if (ewrk3_debug > 1) {
+				printk(version);
+			}
+			/* The EWRK3-specific entries in the device structure. */
+			dev->open = ewrk3_open;
+			dev->hard_start_xmit = ewrk3_queue_pkt;
+			dev->stop = ewrk3_close;
+			dev->get_stats = ewrk3_get_stats;
+			dev->set_multicast_list = set_multicast_list;
+			dev->do_ioctl = ewrk3_ioctl;
+			dev->tx_timeout = ewrk3_timeout;
+			dev->watchdog_timeo = QUEUE_PKT_TIMEOUT;
+
+			dev->mem_start = 0;
+
+			/* Fill in the generic field of the device structure. */
+			ether_setup(dev);
+		}
+	} else {
+		status = -ENXIO;
 	}
-
-	if (ewrk3_debug > 1) {
-		printk(version);
-	}
-	/* The EWRK3-specific entries in the device structure. */
-	dev->open = ewrk3_open;
-	dev->hard_start_xmit = ewrk3_queue_pkt;
-	dev->stop = ewrk3_close;
-	dev->get_stats = ewrk3_get_stats;
-	dev->set_multicast_list = set_multicast_list;
-	dev->do_ioctl = ewrk3_ioctl;
-	if (lp->adapter_name[4] == '3')
-		SET_ETHTOOL_OPS(dev, &ethtool_ops_203);
-	else
-		SET_ETHTOOL_OPS(dev, &ethtool_ops);
-	dev->tx_timeout = ewrk3_timeout;
-	dev->watchdog_timeo = QUEUE_PKT_TIMEOUT;
-
-	dev->mem_start = 0;
-
-	return 0;
+	return status;
 }
-
+
 
 static int ewrk3_open(struct net_device *dev)
 {
-	struct ewrk3_private *lp = netdev_priv(dev);
+	struct ewrk3_private *lp = (struct ewrk3_private *) dev->priv;
 	u_long iobase = dev->base_addr;
 	int i, status = 0;
 	u_char icr, csr;
@@ -694,22 +692,14 @@ static int ewrk3_open(struct net_device *dev)
  */
 static void ewrk3_init(struct net_device *dev)
 {
-	struct ewrk3_private *lp = netdev_priv(dev);
+	struct ewrk3_private *lp = (struct ewrk3_private *) dev->priv;
 	u_char csr, page;
 	u_long iobase = dev->base_addr;
-	int i;
 
 	/*
 	   ** Enable any multicasts
 	 */
 	set_multicast_list(dev);
-
-	/*
-	** Set hardware MAC address. Address is initialized from the EEPROM
-	** during startup but may have since been changed by the user.
-	*/
-	for (i=0; i<ETH_ALEN; i++)
-		outb(dev->dev_addr[i], EWRK3_PAR0 + i);
 
 	/*
 	   ** Clean out any remaining entries in all the queues here
@@ -732,14 +722,14 @@ static void ewrk3_init(struct net_device *dev)
 /*
  *  Transmit timeout
  */
-
+ 
 static void ewrk3_timeout(struct net_device *dev)
 {
-	struct ewrk3_private *lp = netdev_priv(dev);
+	struct ewrk3_private *lp = (struct ewrk3_private *) dev->priv;
 	u_char icr, csr;
 	u_long iobase = dev->base_addr;
-
-	if (!lp->hard_strapped)
+	
+	if (!lp->hard_strapped) 
 	{
 		printk(KERN_WARNING"%s: transmit timed/locked out, status %04x, resetting.\n",
 		       dev->name, inb(EWRK3_CSR));
@@ -771,9 +761,9 @@ static void ewrk3_timeout(struct net_device *dev)
  */
 static int ewrk3_queue_pkt (struct sk_buff *skb, struct net_device *dev)
 {
-	struct ewrk3_private *lp = netdev_priv(dev);
+	struct ewrk3_private *lp = (struct ewrk3_private *) dev->priv;
 	u_long iobase = dev->base_addr;
-	void __iomem *buf = NULL;
+	u_long buf = 0;
 	u_char icr;
 	u_char page;
 
@@ -806,13 +796,13 @@ static int ewrk3_queue_pkt (struct sk_buff *skb, struct net_device *dev)
 	if (lp->shmem_length == IO_ONLY) {
 		outb (page, EWRK3_IOPR);
 	} else if (lp->shmem_length == SHMEM_2K) {
-		buf = lp->shmem;
+		buf = lp->shmem_base;
 		outb (page, EWRK3_MPR);
 	} else if (lp->shmem_length == SHMEM_32K) {
-		buf = (((short) page << 11) & 0x7800) + lp->shmem;
+		buf = ((((short) page << 11) & 0x7800) + lp->shmem_base);
 		outb ((page >> 4), EWRK3_MPR);
 	} else if (lp->shmem_length == SHMEM_64K) {
-		buf = (((short) page << 11) & 0xf800) + lp->shmem;
+		buf = ((((short) page << 11) & 0xf800) + lp->shmem_base);
 		outb ((page >> 5), EWRK3_MPR);
 	} else {
 		printk (KERN_ERR "%s: Oops - your private data area is hosed!\n",
@@ -836,28 +826,30 @@ static int ewrk3_queue_pkt (struct sk_buff *skb, struct net_device *dev)
 		}
 		outb (page, EWRK3_TQ);	/* Start sending pkt */
 	} else {
-		writeb ((char) (TCR_QMODE | TCR_PAD | TCR_IFC), buf);	/* ctrl byte */
+		isa_writeb ((char) (TCR_QMODE | TCR_PAD | TCR_IFC), buf);	/* ctrl byte */
 		buf += 1;
-		writeb ((char) (skb->len & 0xff), buf);	/* length (16 bit xfer) */
+		isa_writeb ((char) (skb->len & 0xff), buf);	/* length (16 bit xfer) */
 		buf += 1;
 		if (lp->txc) {
-			writeb(((skb->len >> 8) & 0xff) | XCT, buf);
+			isa_writeb ((char)
+				    (((skb->len >> 8) & 0xff) | XCT), buf);
 			buf += 1;
-			writeb (0x04, buf);	/* index byte */
+			isa_writeb (0x04, buf);	/* index byte */
 			buf += 1;
-			writeb (0x00, (buf + skb->len));	/* Write the XCT flag */
-			memcpy_toio (buf, skb->data, PRELOAD);	/* Write PRELOAD bytes */
+			isa_writeb (0x00, (buf + skb->len));	/* Write the XCT flag */
+			isa_memcpy_toio (buf, skb->data, PRELOAD);	/* Write PRELOAD bytes */
 			outb (page, EWRK3_TQ);	/* Start sending pkt */
-			memcpy_toio (buf + PRELOAD,
+			isa_memcpy_toio (buf + PRELOAD,
 					 skb->data + PRELOAD,
 					 skb->len - PRELOAD);
-			writeb (0xff, (buf + skb->len));	/* Write the XCT flag */
+			isa_writeb (0xff, (buf + skb->len));	/* Write the XCT flag */
 		} else {
-			writeb ((skb->len >> 8) & 0xff, buf);
+			isa_writeb ((char)
+				    ((skb->len >> 8) & 0xff), buf);
 			buf += 1;
-			writeb (0x04, buf);	/* index byte */
+			isa_writeb (0x04, buf);	/* index byte */
 			buf += 1;
-			memcpy_toio (buf, skb->data, skb->len);	/* Write data bytes */
+			isa_memcpy_toio (buf, skb->data, skb->len);	/* Write data bytes */
 			outb (page, EWRK3_TQ);	/* Start sending pkt */
 		}
 	}
@@ -884,14 +876,14 @@ err_out:
 /*
    ** The EWRK3 interrupt handler.
  */
-static irqreturn_t ewrk3_interrupt(int irq, void *dev_id)
+static void ewrk3_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	struct net_device *dev = dev_id;
 	struct ewrk3_private *lp;
 	u_long iobase;
 	u_char icr, cr, csr;
 
-	lp = netdev_priv(dev);
+	lp = (struct ewrk3_private *) dev->priv;
 	iobase = dev->base_addr;
 
 	/* get the interrupt information */
@@ -904,7 +896,7 @@ static irqreturn_t ewrk3_interrupt(int irq, void *dev_id)
 	DISABLE_IRQs;
 
 	cr = inb(EWRK3_CR);
-	cr |= lp->led_mask;
+	cr |= CR_LED;
 	outb(cr, EWRK3_CR);
 
 	if (csr & CSR_RNE)	/* Rx interrupt (packet[s] arrived) */
@@ -929,21 +921,19 @@ static irqreturn_t ewrk3_interrupt(int irq, void *dev_id)
 	}
 
 	/* Unmask the EWRK3 board interrupts and turn off the LED */
-	cr &= ~(lp->led_mask);
+	cr &= ~CR_LED;
 	outb(cr, EWRK3_CR);
 	ENABLE_IRQs;
 	spin_unlock(&lp->hw_lock);
-	return IRQ_HANDLED;
 }
 
-/* Called with lp->hw_lock held */
 static int ewrk3_rx(struct net_device *dev)
 {
-	struct ewrk3_private *lp = netdev_priv(dev);
+	struct ewrk3_private *lp = (struct ewrk3_private *) dev->priv;
 	u_long iobase = dev->base_addr;
 	int i, status = 0;
 	u_char page;
-	void __iomem *buf = NULL;
+	u_long buf = 0;
 
 	while (inb(EWRK3_RQC) && !status) {	/* Whilst there's incoming data */
 		if ((page = inb(EWRK3_RQ)) < lp->mPage) {	/* Get next entry's buffer page */
@@ -953,13 +943,13 @@ static int ewrk3_rx(struct net_device *dev)
 			if (lp->shmem_length == IO_ONLY) {
 				outb(page, EWRK3_IOPR);
 			} else if (lp->shmem_length == SHMEM_2K) {
-				buf = lp->shmem;
+				buf = lp->shmem_base;
 				outb(page, EWRK3_MPR);
 			} else if (lp->shmem_length == SHMEM_32K) {
-				buf = (((short) page << 11) & 0x7800) + lp->shmem;
+				buf = ((((short) page << 11) & 0x7800) + lp->shmem_base);
 				outb((page >> 4), EWRK3_MPR);
 			} else if (lp->shmem_length == SHMEM_64K) {
-				buf = (((short) page << 11) & 0xf800) + lp->shmem;
+				buf = ((((short) page << 11) & 0xf800) + lp->shmem_base);
 				outb((page >> 5), EWRK3_MPR);
 			} else {
 				status = -1;
@@ -975,9 +965,9 @@ static int ewrk3_rx(struct net_device *dev)
 					pkt_len = inb(EWRK3_DATA);
 					pkt_len |= ((u_short) inb(EWRK3_DATA) << 8);
 				} else {
-					rx_status = readb(buf);
+					rx_status = isa_readb(buf);
 					buf += 1;
-					pkt_len = readw(buf);
+					pkt_len = isa_readw(buf);
 					buf += 3;
 				}
 
@@ -1004,7 +994,7 @@ static int ewrk3_rx(struct net_device *dev)
 								*p++ = inb(EWRK3_DATA);
 							}
 						} else {
-							memcpy_fromio(p, buf, pkt_len);
+							isa_memcpy_fromio(p, buf, pkt_len);
 						}
 
 						for (i = 1; i < EWRK3_PKT_STAT_SZ - 1; i++) {
@@ -1015,13 +1005,12 @@ static int ewrk3_rx(struct net_device *dev)
 						}
 						p = skb->data;	/* Look at the dest addr */
 						if (p[0] & 0x01) {	/* Multicast/Broadcast */
-							if ((*(s16 *) & p[0] == -1) && (*(s16 *) & p[2] == -1) && (*(s16 *) & p[4] == -1)) {
+							if ((*(s32 *) & p[0] == -1) && (*(s16 *) & p[4] == -1)) {
 								lp->pktStats.broadcast++;
 							} else {
 								lp->pktStats.multicast++;
 							}
-						} else if ((*(s16 *) & p[0] == *(s16 *) & dev->dev_addr[0]) &&
-							   (*(s16 *) & p[2] == *(s16 *) & dev->dev_addr[2]) &&
+						} else if ((*(s32 *) & p[0] == *(s32 *) & dev->dev_addr[0]) &&
 							   (*(s16 *) & p[4] == *(s16 *) & dev->dev_addr[4])) {
 							lp->pktStats.unicast++;
 						}
@@ -1062,12 +1051,11 @@ static int ewrk3_rx(struct net_device *dev)
 }
 
 /*
-** Buffer sent - check for TX buffer errors.
-** Called with lp->hw_lock held
-*/
+   ** Buffer sent - check for TX buffer errors.
+ */
 static int ewrk3_tx(struct net_device *dev)
 {
-	struct ewrk3_private *lp = netdev_priv(dev);
+	struct ewrk3_private *lp = (struct ewrk3_private *) dev->priv;
 	u_long iobase = dev->base_addr;
 	u_char tx_status;
 
@@ -1103,12 +1091,12 @@ static int ewrk3_tx(struct net_device *dev)
 
 static int ewrk3_close(struct net_device *dev)
 {
-	struct ewrk3_private *lp = netdev_priv(dev);
+	struct ewrk3_private *lp = (struct ewrk3_private *) dev->priv;
 	u_long iobase = dev->base_addr;
 	u_char icr, csr;
 
 	netif_stop_queue(dev);
-
+	
 	if (ewrk3_debug > 1) {
 		printk("%s: Shutting down ethercard, status was %2.2x.\n",
 		       dev->name, inb(EWRK3_CSR));
@@ -1138,7 +1126,7 @@ static int ewrk3_close(struct net_device *dev)
 
 static struct net_device_stats *ewrk3_get_stats(struct net_device *dev)
 {
-	struct ewrk3_private *lp = netdev_priv(dev);
+	struct ewrk3_private *lp = (struct ewrk3_private *) dev->priv;
 
 	/* Null body since there is no framing error counter */
 	return &lp->stats;
@@ -1149,16 +1137,16 @@ static struct net_device_stats *ewrk3_get_stats(struct net_device *dev)
  */
 static void set_multicast_list(struct net_device *dev)
 {
-	struct ewrk3_private *lp = netdev_priv(dev);
+	struct ewrk3_private *lp = (struct ewrk3_private *) dev->priv;
 	u_long iobase = dev->base_addr;
 	u_char csr;
 
 	csr = inb(EWRK3_CSR);
 
 	if (lp->shmem_length == IO_ONLY) {
-		lp->mctbl = NULL;
+		lp->mctbl = (char *) PAGE0_HTE;
 	} else {
-		lp->mctbl = lp->shmem + PAGE0_HTE;
+		lp->mctbl = (char *) (lp->shmem_base + PAGE0_HTE);
 	}
 
 	csr &= ~(CSR_PME | CSR_MCE);
@@ -1182,20 +1170,20 @@ static void set_multicast_list(struct net_device *dev)
  */
 static void SetMulticastFilter(struct net_device *dev)
 {
-	struct ewrk3_private *lp = netdev_priv(dev);
+	struct ewrk3_private *lp = (struct ewrk3_private *) dev->priv;
 	struct dev_mc_list *dmi = dev->mc_list;
 	u_long iobase = dev->base_addr;
 	int i;
-	char *addrs, bit, byte;
-	short __iomem *p = lp->mctbl;
+	char *addrs, j, bit, byte;
+	short *p = (short *) lp->mctbl;
 	u16 hashcode;
-	u32 crc;
+	s32 crc, poly = CRC_POLYNOMIAL_LE;
 
 	spin_lock_irq(&lp->hw_lock);
 
 	if (lp->shmem_length == IO_ONLY) {
 		outb(0, EWRK3_IOPR);
-		outw(PAGE0_HTE, EWRK3_PIR1);
+		outw(EEPROM_OFFSET(lp->mctbl), EWRK3_PIR1);
 	} else {
 		outb(0, EWRK3_MPR);
 	}
@@ -1205,7 +1193,7 @@ static void SetMulticastFilter(struct net_device *dev)
 			if (lp->shmem_length == IO_ONLY) {
 				outb(0xff, EWRK3_DATA);
 			} else {	/* memset didn't work here */
-				writew(0xffff, p);
+				isa_writew(0xffff, (int) p);
 				p++;
 				i++;
 			}
@@ -1222,8 +1210,8 @@ static void SetMulticastFilter(struct net_device *dev)
 				outb(0x00, EWRK3_DATA);
 			}
 		} else {
-			memset_io(lp->mctbl, 0, HASH_TABLE_LEN >> 3);
-			writeb(0x80, lp->mctbl + (HASH_TABLE_LEN >> 4) - 1);
+			isa_memset_io((int) lp->mctbl, 0, (HASH_TABLE_LEN >> 3));
+			isa_writeb(0x80, (int) (lp->mctbl + (HASH_TABLE_LEN >> 4) - 1));
 		}
 
 		/* Update table */
@@ -1231,7 +1219,13 @@ static void SetMulticastFilter(struct net_device *dev)
 			addrs = dmi->dmi_addr;
 			dmi = dmi->next;
 			if ((*addrs & 0x01) == 1) {	/* multicast address? */
-				crc = ether_crc_le(ETH_ALEN, addrs);
+				crc = 0xffffffff;	/* init CRC for each address */
+				for (byte = 0; byte < ETH_ALEN; byte++) {	/* for each address byte */
+					/* process each address bit */
+					for (bit = *addrs++, j = 0; j < 8; j++, bit >>= 1) {
+						crc = (crc >> 1) ^ (((crc ^ bit) & 0x01) ? poly : 0);
+					}
+				}
 				hashcode = crc & ((1 << 9) - 1);	/* hashcode is 9 LSb of CRC */
 
 				byte = hashcode >> 3;	/* bit[3-8] -> byte in filter */
@@ -1240,13 +1234,13 @@ static void SetMulticastFilter(struct net_device *dev)
 				if (lp->shmem_length == IO_ONLY) {
 					u_char tmp;
 
-					outw(PAGE0_HTE + byte, EWRK3_PIR1);
+					outw((short) ((long) lp->mctbl) + byte, EWRK3_PIR1);
 					tmp = inb(EWRK3_DATA);
 					tmp |= bit;
-					outw(PAGE0_HTE + byte, EWRK3_PIR1);
+					outw((short) ((long) lp->mctbl) + byte, EWRK3_PIR1);
 					outb(tmp, EWRK3_DATA);
 				} else {
-					writeb(readb(lp->mctbl + byte) | bit, lp->mctbl + byte);
+					isa_writeb(isa_readb((int)(lp->mctbl + byte)) | bit, (int)(lp->mctbl + byte));
 				}
 			}
 		}
@@ -1258,15 +1252,15 @@ static void SetMulticastFilter(struct net_device *dev)
 /*
    ** ISA bus I/O device probe
  */
-static int __init isa_probe(struct net_device *dev, u_long ioaddr)
+static void __init isa_probe(struct net_device *dev, u_long ioaddr)
 {
-	int i = num_ewrks3s, maxSlots;
-	int ret = -ENODEV;
-
+	int i = num_ewrk3s, maxSlots;
 	u_long iobase;
 
+	if (!ioaddr && autoprobed)
+		return;		/* Been here before ! */
 	if (ioaddr >= 0x400)
-		goto out;
+		return;		/* Not ISA */
 
 	if (ioaddr == 0) {	/* Autoprobing */
 		iobase = EWRK3_IO_BASE;		/* Get the first slot address */
@@ -1276,60 +1270,159 @@ static int __init isa_probe(struct net_device *dev, u_long ioaddr)
 		maxSlots = i + 1;
 	}
 
-	for (; (i < maxSlots) && (dev != NULL);
-	     iobase += EWRK3_IOP_INC, i++)
-	{
-		if (request_region(iobase, EWRK3_TOTAL_SIZE, DRV_NAME)) {
+	for (; (i < maxSlots) && (dev != NULL); iobase += EWRK3_IOP_INC, i++) {
+		if (!check_region(iobase, EWRK3_TOTAL_SIZE)) {
 			if (DevicePresent(iobase) == 0) {
-				int irq = dev->irq;
-				ret = ewrk3_hw_init(dev, iobase);
-				if (!ret)
-					break;
-				dev->irq = irq;
+				if ((dev = alloc_device(dev, iobase)) != NULL) {
+					if (ewrk3_hw_init(dev, iobase) == 0) {
+						num_ewrk3s++;
+					}
+					num_eth++;
+				}
 			}
-			release_region(iobase, EWRK3_TOTAL_SIZE);
+		} else if (autoprobed) {
+			printk("%s: region already allocated at 0x%04lx.\n", dev->name, iobase);
 		}
 	}
- out:
 
-	return ret;
+	return;
 }
 
 /*
    ** EISA bus I/O device probe. Probe from slot 1 since slot 0 is usually
    ** the motherboard.
  */
-static int __init eisa_probe(struct net_device *dev, u_long ioaddr)
+static void __init eisa_probe(struct net_device *dev, u_long ioaddr)
 {
 	int i, maxSlots;
 	u_long iobase;
-	int ret = -ENODEV;
+	char name[EWRK3_STRLEN];
 
+	if (!ioaddr && autoprobed)
+		return;		/* Been here before ! */
 	if (ioaddr < 0x1000)
-		goto out;
+		return;		/* Not EISA */
 
-	iobase = ioaddr;
-	i = (ioaddr >> 12);
-	maxSlots = i + 1;
+	if (ioaddr == 0) {	/* Autoprobing */
+		iobase = EISA_SLOT_INC;		/* Get the first slot address */
+		i = 1;
+		maxSlots = MAX_EISA_SLOTS;
+	} else {		/* Probe a specific location */
+		iobase = ioaddr;
+		i = (ioaddr >> 12);
+		maxSlots = i + 1;
+	}
 
 	for (i = 1; (i < maxSlots) && (dev != NULL); i++, iobase += EISA_SLOT_INC) {
 		if (EISA_signature(name, EISA_ID) == 0) {
-			if (request_region(iobase, EWRK3_TOTAL_SIZE, DRV_NAME) &&
-			    DevicePresent(iobase) == 0) {
-				int irq = dev->irq;
-				ret = ewrk3_hw_init(dev, iobase);
-				if (!ret)
-					break;
-				dev->irq = irq;
+			if (!check_region(iobase, EWRK3_TOTAL_SIZE)) {
+				if (DevicePresent(iobase) == 0) {
+					if ((dev = alloc_device(dev, iobase)) != NULL) {
+						if (ewrk3_hw_init(dev, iobase) == 0) {
+							num_ewrk3s++;
+						}
+						num_eth++;
+					}
+				}
+			} else if (autoprobed) {
+				printk("%s: region already allocated at 0x%04lx.\n", dev->name, iobase);
 			}
-			release_region(iobase, EWRK3_TOTAL_SIZE);
 		}
 	}
 
- out:
-	return ret;
+	return;
 }
 
+/*
+   ** Search the entire 'eth' device list for a fixed probe. If a match isn't
+   ** found then check for an autoprobe or unused device location. If they
+   ** are not available then insert a new device structure at the end of
+   ** the current list.
+ */
+static struct net_device * __init  alloc_device(struct net_device *dev, u_long iobase)
+{
+	struct net_device *adev = NULL;
+	int fixed = 0, new_dev = 0;
+
+	num_eth = ewrk3_dev_index(dev->name);
+	if (loading_module)
+		return dev;
+
+	while (1) {
+		if (((dev->base_addr == EWRK3_NDA) || (dev->base_addr == 0)) && !adev) {
+			adev = dev;
+		} else if ((dev->priv == NULL) && (dev->base_addr == iobase)) {
+			fixed = 1;
+		} else {
+			if (dev->next == NULL) {
+				new_dev = 1;
+			} else if (strncmp(dev->next->name, "eth", 3) != 0) {
+				new_dev = 1;
+			}
+		}
+		if ((dev->next == NULL) || new_dev || fixed)
+			break;
+		dev = dev->next;
+		num_eth++;
+	}
+	if (adev && !fixed) {
+		dev = adev;
+		num_eth = ewrk3_dev_index(dev->name);
+		new_dev = 0;
+	}
+	if (((dev->next == NULL) &&
+	     ((dev->base_addr != EWRK3_NDA) && (dev->base_addr != 0)) && !fixed) ||
+	    new_dev) {
+		num_eth++;	/* New device */
+		dev = insert_device(dev, iobase, ewrk3_probe);
+	}
+	return dev;
+}
+
+/*
+   ** If at end of eth device list and can't use current entry, malloc
+   ** one up. If memory could not be allocated, print an error message.
+ */
+static struct net_device * __init
+insert_device(struct net_device *dev, u_long iobase, int (*init) (struct net_device *))
+{
+	struct net_device *new;
+
+	new = (struct net_device *) kmalloc(sizeof(struct net_device) + 8, GFP_KERNEL);
+	if (new == NULL) {
+		printk("eth%d: Device not initialised, insufficient memory\n", num_eth);
+		return NULL;
+	} else {
+		new->next = dev->next;
+		dev->next = new;
+		dev = dev->next;	/* point to the new device */
+		if (num_eth > 9999) {
+			sprintf(dev->name, "eth????");	/* New device name */
+		} else {
+			sprintf(dev->name, "eth%d", num_eth);	/* New device name */
+		}
+		dev->base_addr = iobase;	/* assign the io address */
+		dev->init = init;	/* initialisation routine */
+	}
+
+	return dev;
+}
+
+static int __init 
+ewrk3_dev_index(char *s)
+{
+	int i = 0, j = 0;
+
+	for (; *s; s++) {
+		if (isdigit(*s)) {
+			j = 1;
+			i = (i * 10) + (*s - '0');
+		} else if (j)
+			break;
+	}
+
+	return i;
+}
 
 /*
    ** Read the EWRK3 EEPROM using this routine
@@ -1373,20 +1466,27 @@ static int Write_EEPROM(short data, u_long iobase, u_char eaddr)
  */
 static void __init EthwrkSignature(char *name, char *eeprom_image)
 {
-	int i;
+	u_long i, j, k;
 	char *signatures[] = EWRK3_SIGNATURE;
 
-	for (i=0; *signatures[i] != '\0'; i++)
-		if( !strncmp(eeprom_image+EEPROM_PNAME7, signatures[i], strlen(signatures[i])) )
-			break;
+	strcpy(name, "");
+	for (i = 0; *signatures[i] != '\0' && *name == '\0'; i++) {
+		for (j = EEPROM_PNAME7, k = 0; j <= EEPROM_PNAME0 && k < strlen(signatures[i]); j++) {
+			if (signatures[i][k] == eeprom_image[j]) {	/* track signature */
+				k++;
+			} else {	/* lost signature; begin search again */
+				k = 0;
+			}
+		}
+		if (k == strlen(signatures[i])) {
+			for (k = 0; k < EWRK3_STRLEN; k++) {
+				name[k] = eeprom_image[EEPROM_PNAME7 + k];
+				name[EWRK3_STRLEN] = '\0';
+			}
+		}
+	}
 
-	if (*signatures[i] != '\0') {
-		memcpy(name, eeprom_image+EEPROM_PNAME7, EWRK3_STRLEN);
-		name[EWRK3_STRLEN] = '\0';
-	} else
-		name[0] = '\0';
-
-	return;
+	return;			/* return the device name string */
 }
 
 /*
@@ -1522,187 +1622,23 @@ static int __init EISA_signature(char *name, s32 eisa_id)
 	return status;		/* return the device name string */
 }
 
-static void ewrk3_get_drvinfo(struct net_device *dev, struct ethtool_drvinfo *info)
-{
-	int fwrev = Read_EEPROM(dev->base_addr, EEPROM_REVLVL);
-
-	strcpy(info->driver, DRV_NAME);
-	strcpy(info->version, DRV_VERSION);
-	sprintf(info->fw_version, "%d", fwrev);
-	strcpy(info->bus_info, "N/A");
-	info->eedump_len = EEPROM_MAX;
-}
-
-static int ewrk3_get_settings(struct net_device *dev, struct ethtool_cmd *ecmd)
-{
-	struct ewrk3_private *lp = netdev_priv(dev);
-	unsigned long iobase = dev->base_addr;
-	u8 cr = inb(EWRK3_CR);
-
-	switch (lp->adapter_name[4]) {
-	case '3': /* DE203 */
-		ecmd->supported = SUPPORTED_BNC;
-		ecmd->port = PORT_BNC;
-		break;
-
-	case '4': /* DE204 */
-		ecmd->supported = SUPPORTED_TP;
-		ecmd->port = PORT_TP;
-		break;
-
-	case '5': /* DE205 */
-		ecmd->supported = SUPPORTED_TP | SUPPORTED_BNC | SUPPORTED_AUI;
-		ecmd->autoneg = !(cr & CR_APD);
-		/*
-		** Port is only valid if autoneg is disabled
-		** and even then we don't know if AUI is jumpered.
-		*/
-		if (!ecmd->autoneg)
-			ecmd->port = (cr & CR_PSEL) ? PORT_BNC : PORT_TP;
-		break;
-	}
-
-	ecmd->supported |= SUPPORTED_10baseT_Half;
-	ecmd->speed = SPEED_10;
-	ecmd->duplex = DUPLEX_HALF;
-	return 0;
-}
-
-static int ewrk3_set_settings(struct net_device *dev, struct ethtool_cmd *ecmd)
-{
-	struct ewrk3_private *lp = netdev_priv(dev);
-	unsigned long iobase = dev->base_addr;
-	unsigned long flags;
-	u8 cr;
-
-	/* DE205 is the only card with anything to set */
-	if (lp->adapter_name[4] != '5')
-		return -EOPNOTSUPP;
-
-	/* Sanity-check parameters */
-	if (ecmd->speed != SPEED_10)
-		return -EINVAL;
-	if (ecmd->port != PORT_TP && ecmd->port != PORT_BNC)
-		return -EINVAL; /* AUI is not software-selectable */
-	if (ecmd->transceiver != XCVR_INTERNAL)
-		return -EINVAL;
-	if (ecmd->duplex != DUPLEX_HALF)
-		return -EINVAL;
-	if (ecmd->phy_address != 0)
-		return -EINVAL;
-
-	spin_lock_irqsave(&lp->hw_lock, flags);
-	cr = inb(EWRK3_CR);
-
-	/* If Autoneg is set, change to Auto Port mode */
-	/* Otherwise, disable Auto Port and set port explicitly */
-	if (ecmd->autoneg) {
-		cr &= ~CR_APD;
-	} else {
-		cr |= CR_APD;
-		if (ecmd->port == PORT_TP)
-			cr &= ~CR_PSEL;		/* Force TP */
-		else
-			cr |= CR_PSEL;		/* Force BNC */
-	}
-
-	/* Commit the changes */
-	outb(cr, EWRK3_CR);
-	spin_unlock_irqrestore(&lp->hw_lock, flags);
-	return 0;
-}
-
-static u32 ewrk3_get_link(struct net_device *dev)
-{
-	unsigned long iobase = dev->base_addr;
-	u8 cmr = inb(EWRK3_CMR);
-	/* DE203 has BNC only and link status does not apply */
-	/* On DE204 this is always valid since TP is the only port. */
-	/* On DE205 this reflects TP status even if BNC or AUI is selected. */
-	return !(cmr & CMR_LINK);
-}
-
-static int ewrk3_phys_id(struct net_device *dev, u32 data)
-{
-	struct ewrk3_private *lp = netdev_priv(dev);
-	unsigned long iobase = dev->base_addr;
-	unsigned long flags;
-	u8 cr;
-	int count;
-
-	/* Toggle LED 4x per second */
-	count = data << 2;
-
-	spin_lock_irqsave(&lp->hw_lock, flags);
-
-	/* Bail if a PHYS_ID is already in progress */
-	if (lp->led_mask == 0) {
-		spin_unlock_irqrestore(&lp->hw_lock, flags);
-		return -EBUSY;
-	}
-
-	/* Prevent ISR from twiddling the LED */
-	lp->led_mask = 0;
-
-	while (count--) {
-		/* Toggle the LED */
-		cr = inb(EWRK3_CR);
-		outb(cr ^ CR_LED, EWRK3_CR);
-
-		/* Wait a little while */
-		spin_unlock_irqrestore(&lp->hw_lock, flags);
-		msleep(250);
-		spin_lock_irqsave(&lp->hw_lock, flags);
-
-		/* Exit if we got a signal */
-		if (signal_pending(current))
-			break;
-	}
-
-	lp->led_mask = CR_LED;
-	cr = inb(EWRK3_CR);
-	outb(cr & ~CR_LED, EWRK3_CR);
-	spin_unlock_irqrestore(&lp->hw_lock, flags);
-	return signal_pending(current) ? -ERESTARTSYS : 0;
-}
-
-static const struct ethtool_ops ethtool_ops_203 = {
-	.get_drvinfo = ewrk3_get_drvinfo,
-	.get_settings = ewrk3_get_settings,
-	.set_settings = ewrk3_set_settings,
-	.phys_id = ewrk3_phys_id,
-};
-
-static const struct ethtool_ops ethtool_ops = {
-	.get_drvinfo = ewrk3_get_drvinfo,
-	.get_settings = ewrk3_get_settings,
-	.set_settings = ewrk3_set_settings,
-	.get_link = ewrk3_get_link,
-	.phys_id = ewrk3_phys_id,
-};
-
 /*
    ** Perform IOCTL call functions here. Some are privileged operations and the
    ** effective uid is checked in those cases.
  */
 static int ewrk3_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 {
-	struct ewrk3_private *lp = netdev_priv(dev);
-	struct ewrk3_ioctl *ioc = (struct ewrk3_ioctl *) &rq->ifr_ifru;
+	struct ewrk3_private *lp = (struct ewrk3_private *) dev->priv;
+	struct ewrk3_ioctl *ioc = (struct ewrk3_ioctl *) &rq->ifr_data;
 	u_long iobase = dev->base_addr;
 	int i, j, status = 0;
 	u_char csr;
-	unsigned long flags;
 	union ewrk3_addr {
 		u_char addr[HASH_TABLE_LEN * ETH_ALEN];
 		u_short val[(HASH_TABLE_LEN * ETH_ALEN) >> 1];
 	};
-
+	
 	union ewrk3_addr *tmp;
-
-	/* All we handle are private IOCTLs */
-	if (cmd != EWRK3IOCTL)
-		return -EOPNOTSUPP;
 
 	tmp = kmalloc(sizeof(union ewrk3_addr), GFP_KERNEL);
 	if(tmp==NULL)
@@ -1717,29 +1653,24 @@ static int ewrk3_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 		if (copy_to_user(ioc->data, tmp->addr, ioc->len))
 			status = -EFAULT;
 		break;
-
+		
 	case EWRK3_SET_HWADDR:	/* Set the hardware address */
 		if (capable(CAP_NET_ADMIN)) {
-			spin_lock_irqsave(&lp->hw_lock, flags);
 			csr = inb(EWRK3_CSR);
 			csr |= (CSR_TXD | CSR_RXD);
 			outb(csr, EWRK3_CSR);	/* Disable the TX and RX */
-			spin_unlock_irqrestore(&lp->hw_lock, flags);
 
 			if (copy_from_user(tmp->addr, ioc->data, ETH_ALEN)) {
 				status = -EFAULT;
 				break;
 			}
-			spin_lock_irqsave(&lp->hw_lock, flags);
 			for (i = 0; i < ETH_ALEN; i++) {
 				dev->dev_addr[i] = tmp->addr[i];
 				outb(tmp->addr[i], EWRK3_PAR0 + i);
 			}
 
-			csr = inb(EWRK3_CSR);
 			csr &= ~(CSR_TXD | CSR_RXD);	/* Enable the TX and RX */
 			outb(csr, EWRK3_CSR);
-			spin_unlock_irqrestore(&lp->hw_lock, flags);
 		} else {
 			status = -EPERM;
 		}
@@ -1747,12 +1678,10 @@ static int ewrk3_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 		break;
 	case EWRK3_SET_PROM:	/* Set Promiscuous Mode */
 		if (capable(CAP_NET_ADMIN)) {
-			spin_lock_irqsave(&lp->hw_lock, flags);
 			csr = inb(EWRK3_CSR);
 			csr |= CSR_PME;
 			csr &= ~CSR_MCE;
 			outb(csr, EWRK3_CSR);
-			spin_unlock_irqrestore(&lp->hw_lock, flags);
 		} else {
 			status = -EPERM;
 		}
@@ -1760,18 +1689,16 @@ static int ewrk3_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 		break;
 	case EWRK3_CLR_PROM:	/* Clear Promiscuous Mode */
 		if (capable(CAP_NET_ADMIN)) {
-			spin_lock_irqsave(&lp->hw_lock, flags);
 			csr = inb(EWRK3_CSR);
 			csr &= ~CSR_PME;
 			outb(csr, EWRK3_CSR);
-			spin_unlock_irqrestore(&lp->hw_lock, flags);
 		} else {
 			status = -EPERM;
 		}
 
 		break;
 	case EWRK3_GET_MCA:	/* Get the multicast address table */
-		spin_lock_irqsave(&lp->hw_lock, flags);
+		spin_lock_irq(&lp->hw_lock);
 		if (lp->shmem_length == IO_ONLY) {
 			outb(0, EWRK3_IOPR);
 			outw(PAGE0_HTE, EWRK3_PIR1);
@@ -1780,9 +1707,9 @@ static int ewrk3_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 			}
 		} else {
 			outb(0, EWRK3_MPR);
-			memcpy_fromio(tmp->addr, lp->shmem + PAGE0_HTE, (HASH_TABLE_LEN >> 3));
+			isa_memcpy_fromio(tmp->addr, lp->shmem_base + PAGE0_HTE, (HASH_TABLE_LEN >> 3));
 		}
-		spin_unlock_irqrestore(&lp->hw_lock, flags);
+		spin_unlock_irq(&lp->hw_lock);
 
 		ioc->len = (HASH_TABLE_LEN >> 3);
 		if (copy_to_user(ioc->data, tmp->addr, ioc->len))
@@ -1791,11 +1718,6 @@ static int ewrk3_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 		break;
 	case EWRK3_SET_MCA:	/* Set a multicast address */
 		if (capable(CAP_NET_ADMIN)) {
-			if (ioc->len > 1024)
-			{
-				status = -EINVAL;
-				break;
-			}
 			if (copy_from_user(tmp->addr, ioc->data, ETH_ALEN * ioc->len)) {
 				status = -EFAULT;
 				break;
@@ -1816,40 +1738,28 @@ static int ewrk3_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 		break;
 	case EWRK3_MCA_EN:	/* Enable multicast addressing */
 		if (capable(CAP_NET_ADMIN)) {
-			spin_lock_irqsave(&lp->hw_lock, flags);
 			csr = inb(EWRK3_CSR);
 			csr |= CSR_MCE;
 			csr &= ~CSR_PME;
 			outb(csr, EWRK3_CSR);
-			spin_unlock_irqrestore(&lp->hw_lock, flags);
 		} else {
 			status = -EPERM;
 		}
 
 		break;
-	case EWRK3_GET_STATS: { /* Get the driver statistics */
-		struct ewrk3_stats *tmp_stats =
-        		kmalloc(sizeof(lp->pktStats), GFP_KERNEL);
-		if (!tmp_stats) {
-			status = -ENOMEM;
-			break;
-		}
-
-		spin_lock_irqsave(&lp->hw_lock, flags);
-		memcpy(tmp_stats, &lp->pktStats, sizeof(lp->pktStats));
-		spin_unlock_irqrestore(&lp->hw_lock, flags);
-
+	case EWRK3_GET_STATS:	/* Get the driver statistics */
+		cli();
 		ioc->len = sizeof(lp->pktStats);
-		if (copy_to_user(ioc->data, tmp_stats, sizeof(lp->pktStats)))
-    			status = -EFAULT;
-		kfree(tmp_stats);
+		if (copy_to_user(ioc->data, &lp->pktStats, ioc->len))
+			status = -EFAULT;
+		sti();
+
 		break;
-	}
 	case EWRK3_CLR_STATS:	/* Zero out the driver statistics */
 		if (capable(CAP_NET_ADMIN)) {
-			spin_lock_irqsave(&lp->hw_lock, flags);
+			cli();
 			memset(&lp->pktStats, 0, sizeof(lp->pktStats));
-			spin_unlock_irqrestore(&lp->hw_lock,flags);
+			sti();
 		} else {
 			status = -EPERM;
 		}
@@ -1935,62 +1845,40 @@ static int ewrk3_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 }
 
 #ifdef MODULE
-static struct net_device *ewrk3_devs[MAX_NUM_EWRK3S];
-static int ndevs;
-static int io[MAX_NUM_EWRK3S+1] = { 0x300, 0, };
+static struct net_device thisEthwrk;
+static int io = 0x300;		/* <--- EDIT THESE LINES FOR YOUR CONFIGURATION */
+static int irq = 5;		/* or use the insmod io= irq= options           */
 
-/* '21' below should really be 'MAX_NUM_EWRK3S' */
-module_param_array(io, int, NULL, 0);
-module_param_array(irq, int, NULL, 0);
-MODULE_PARM_DESC(io, "EtherWORKS 3 I/O base address(es)");
-MODULE_PARM_DESC(irq, "EtherWORKS 3 IRQ number(s)");
+MODULE_PARM(io, "i");
+MODULE_PARM(irq, "i");
+MODULE_PARM_DESC(io, "EtherWORKS 3 I/O base address");
+MODULE_PARM_DESC(irq, "EtherWORKS 3 IRQ number");
 
-static __exit void ewrk3_exit_module(void)
+int init_module(void)
 {
-	int i;
-
-	for( i=0; i<ndevs; i++ ) {
-		struct net_device *dev = ewrk3_devs[i];
-		struct ewrk3_private *lp = netdev_priv(dev);
-		ewrk3_devs[i] = NULL;
-		unregister_netdev(dev);
-		release_region(dev->base_addr, EWRK3_TOTAL_SIZE);
-		iounmap(lp->shmem);
-		free_netdev(dev);
-	}
+	thisEthwrk.base_addr = io;
+	thisEthwrk.irq = irq;
+	thisEthwrk.init = ewrk3_probe;
+	if (register_netdev(&thisEthwrk) != 0)
+		return -EIO;
+	return 0;
 }
 
-static __init int ewrk3_init_module(void)
+void cleanup_module(void)
 {
-	int i=0;
-
-	while( io[i] && irq[i] ) {
-		struct net_device *dev
-			= alloc_etherdev(sizeof(struct ewrk3_private));
-
-		if (!dev)
-			break;
-
-		if (ewrk3_probe1(dev, io[i], irq[i]) != 0) {
-			free_netdev(dev);
-			break;
-		}
-
-		ewrk3_devs[ndevs++] = dev;
-		i++;
+	unregister_netdev(&thisEthwrk);
+	if (thisEthwrk.priv) {
+		kfree(thisEthwrk.priv);
+		thisEthwrk.priv = NULL;
 	}
+	thisEthwrk.irq = 0;
 
-	return ndevs ? 0 : -EIO;
+	release_region(thisEthwrk.base_addr, EWRK3_TOTAL_SIZE);
 }
-
-
-/* Hack for breakage in new module stuff */
-module_exit(ewrk3_exit_module);
-module_init(ewrk3_init_module);
 #endif				/* MODULE */
 MODULE_LICENSE("GPL");
 
-
+
 
 /*
  * Local variables:

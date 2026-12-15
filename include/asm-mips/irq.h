@@ -4,74 +4,45 @@
  * for more details.
  *
  * Copyright (C) 1994 by Waldorf GMBH, written by Ralf Baechle
- * Copyright (C) 1995, 96, 97, 98, 99, 2000, 01, 02, 03 by Ralf Baechle
+ * Copyright (C) 1995, 96, 97, 98, 99, 2000, 2001 by Ralf Baechle
  */
 #ifndef _ASM_IRQ_H
 #define _ASM_IRQ_H
 
-#include <linux/linkage.h>
+#include <linux/config.h>
 
-#include <asm/mipsmtregs.h>
+#if CONFIG_MIPS_AVALANCHE_SOC
+#include <asm/avalanche/generic/avalanche_intc.h>
+#define NR_IRQS AVALANCHE_INT_END+1   /* Largest number of ints of all machines.  */
+#else
 
-#include <irq.h>
+#define NR_IRQS 128		/* Largest number of ints of all machines.  */
+#endif /* CONFIG_MIPS_AVALANCHE_SOC */
+
+#define TIMER_IRQ 0
 
 #ifdef CONFIG_I8259
-static inline int irq_canonicalize(int irq)
+static inline int irq_cannonicalize(int irq)
 {
 	return ((irq == 2) ? 9 : irq);
 }
 #else
-#define irq_canonicalize(irq) (irq)	/* Sane hardware, sane code ... */
+#define irq_cannonicalize(irq) (irq)	/* Sane hardware, sane code ... */
 #endif
 
-extern asmlinkage unsigned int do_IRQ(unsigned int irq);
-
-#ifdef CONFIG_MIPS_MT_SMTC
-/*
- * Clear interrupt mask handling "backstop" if irq_hwmask
- * entry so indicates. This implies that the ack() or end()
- * functions will take over re-enabling the low-level mask.
- * Otherwise it will be done on return from exception.
- */
-#define __DO_IRQ_SMTC_HOOK()						\
-do {									\
-	if (irq_hwmask[irq] & 0x0000ff00)				\
-		write_c0_tccontext(read_c0_tccontext() &		\
-		                   ~(irq_hwmask[irq] & 0x0000ff00));	\
-} while (0)
-#else
-#define __DO_IRQ_SMTC_HOOK() do { } while (0)
-#endif
-
-#ifdef CONFIG_PREEMPT
-
-/*
- * do_IRQ handles all normal device IRQ's (the special
- * SMP cross-CPU interrupts have their own specific
- * handlers).
- *
- * Ideally there should be away to get this into kernel/irq/handle.c to
- * avoid the overhead of a call for just a tiny function ...
- */
-#define do_IRQ(irq)							\
-do {									\
-	irq_enter();							\
-	__DO_IRQ_SMTC_HOOK();						\
-	__do_IRQ((irq));						\
-	irq_exit();							\
-} while (0)
-
-#endif
-
-extern void arch_init_irq(void);
-extern void spurious_interrupt(void);
-
-#ifdef CONFIG_MIPS_MT_SMTC
 struct irqaction;
+extern int i8259_setup_irq(int irq, struct irqaction * new);
+extern void disable_irq(unsigned int);
 
-extern unsigned long irq_hwmask[];
-extern int setup_irq_smtc(unsigned int irq, struct irqaction * new,
-                          unsigned long hwmask);
-#endif /* CONFIG_MIPS_MT_SMTC */
+#ifndef CONFIG_NEW_IRQ
+#define disable_irq_nosync	disable_irq
+#else
+extern void disable_irq_nosync(unsigned int);
+#endif
+
+extern void enable_irq(unsigned int);
+
+/* Machine specific interrupt initialization  */
+extern void (*irq_setup)(void);
 
 #endif /* _ASM_IRQ_H */

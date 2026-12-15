@@ -5,259 +5,259 @@
  *
  * Copyright (C) 1994, 1995 Waldorf Electronics
  * Written by Ralf Baechle and Andreas Busse
- * Copyright (C) 1994 - 99, 2003, 06 Ralf Baechle
+ * Copyright (C) 1995 - 1999 Ralf Baechle
  * Copyright (C) 1996 Paul M. Antoine
  * Modified for DECStation and hence R3000 support by Paul M. Antoine
  * Further modifications by David S. Miller and Harald Koerfgen
  * Copyright (C) 1999 Silicon Graphics, Inc.
- * Kevin Kissell, kevink@mips.com and Carsten Langgaard, carstenl@mips.com
- * Copyright (C) 2000 MIPS Technologies, Inc.  All rights reserved.
+ *
+ *  Kevin Kissell, kevink@mips.com and Carsten Langgaard, carstenl@mips.com
+ *  Copyright (C) 2000 MIPS Technologies, Inc.  All rights reserved.
  */
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/threads.h>
 
 #include <asm/asm.h>
-#include <asm/asmmacro.h>
-#include <asm/irqflags.h>
+#include <asm/current.h>
+#include <asm/offset.h>
+#include <asm/processor.h>
 #include <asm/regdef.h>
-#include <asm/page.h>
+#include <asm/cachectl.h>
 #include <asm/mipsregs.h>
 #include <asm/stackframe.h>
+#include <asm/bootinfo.h>
 
-#include <kernel-entry-init.h>
+		__INIT
 
-	.macro	ARC64_TWIDDLE_PC
-#if defined(CONFIG_ARC64) || defined(CONFIG_MAPPED_KERNEL)
-	/* We get launched at a XKPHYS address but the kernel is linked to
-	   run at a KSEG0 address, so jump there.  */
-	PTR_LA	t0, \@f
-	jr	t0
-\@:
-#endif
-	.endm
-
-	/*
-	 * inputs are the text nasid in t1, data nasid in t2.
-	 */
-	.macro MAPPED_KERNEL_SETUP_TLB
-#ifdef CONFIG_MAPPED_KERNEL
-	/*
-	 * This needs to read the nasid - assume 0 for now.
-	 * Drop in 0xffffffffc0000000 in tlbhi, 0+VG in tlblo_0,
-	 * 0+DVG in tlblo_1.
-	 */
-	dli	t0, 0xffffffffc0000000
-	dmtc0	t0, CP0_ENTRYHI
-	li	t0, 0x1c000		# Offset of text into node memory
-	dsll	t1, NASID_SHFT		# Shift text nasid into place
-	dsll	t2, NASID_SHFT		# Same for data nasid
-	or	t1, t1, t0		# Physical load address of kernel text
-	or	t2, t2, t0		# Physical load address of kernel data
-	dsrl	t1, 12			# 4K pfn
-	dsrl	t2, 12			# 4K pfn
-	dsll	t1, 6			# Get pfn into place
-	dsll	t2, 6			# Get pfn into place
-	li	t0, ((_PAGE_GLOBAL|_PAGE_VALID| _CACHE_CACHABLE_COW) >> 6)
-	or	t0, t0, t1
-	mtc0	t0, CP0_ENTRYLO0	# physaddr, VG, cach exlwr
-	li	t0, ((_PAGE_GLOBAL|_PAGE_VALID| _PAGE_DIRTY|_CACHE_CACHABLE_COW) >> 6)
-	or	t0, t0, t2
-	mtc0	t0, CP0_ENTRYLO1	# physaddr, DVG, cach exlwr
-	li	t0, 0x1ffe000		# MAPPED_KERN_TLBMASK, TLBPGMASK_16M
-	mtc0	t0, CP0_PAGEMASK
-	li	t0, 0			# KMAP_INX
-	mtc0	t0, CP0_INDEX
-	li	t0, 1
-	mtc0	t0, CP0_WIRED
-	tlbwi
-#else
-	mtc0	zero, CP0_WIRED
-#endif
-	.endm
-
-	/*
-	 * For the moment disable interrupts, mark the kernel mode and
-	 * set ST0_KX so that the CPU does not spit fire when using
-	 * 64-bit addresses.  A full initialization of the CPU's status
-	 * register is done later in per_cpu_trap_init().
-	 */
-	.macro	setup_c0_status set clr
-	.set	push
-#ifdef CONFIG_MIPS_MT_SMTC
-	/*
-	 * For SMTC, we need to set privilege and disable interrupts only for
-	 * the current TC, using the TCStatus register.
-	 */
-	mfc0	t0, CP0_TCSTATUS
-	/* Fortunately CU 0 is in the same place in both registers */
-	/* Set TCU0, TMX, TKSU (for later inversion) and IXMT */
-	li	t1, ST0_CU0 | 0x08001c00
-	or	t0, t1
-	/* Clear TKSU, leave IXMT */
-	xori	t0, 0x00001800
-	mtc0	t0, CP0_TCSTATUS
-	_ehb
-	/* We need to leave the global IE bit set, but clear EXL...*/
-	mfc0	t0, CP0_STATUS
-	or	t0, ST0_CU0 | ST0_EXL | ST0_ERL | \set | \clr
-	xor	t0, ST0_EXL | ST0_ERL | \clr
-	mtc0	t0, CP0_STATUS
-#else
-	mfc0	t0, CP0_STATUS
-	or	t0, ST0_CU0|\set|0x1f|\clr
-	xor	t0, 0x1f|\clr
-	mtc0	t0, CP0_STATUS
-	.set	noreorder
-	sll	zero,3				# ehb
-#endif
-	.set	pop
-	.endm
-
-	.macro	setup_c0_status_pri
-#ifdef CONFIG_64BIT
-	setup_c0_status ST0_KX 0
-#else
-	setup_c0_status 0 0
-#endif
-	.endm
-
-	.macro	setup_c0_status_sec
-#ifdef CONFIG_64BIT
-	setup_c0_status ST0_KX ST0_BEV
-#else
-	setup_c0_status 0 ST0_BEV
-#endif
-	.endm
-
+	.text
 	/*
 	 * Reserved space for exception handlers.
 	 * Necessary for machines which link their kernels at KSEG0.
 	 */
-	.fill	0x400
+	.fill	0x280
 
-EXPORT(stext)					# used for profiling
-EXPORT(_stext)
-
-#if defined(CONFIG_QEMU) || defined(CONFIG_MIPS_SIM)
+	/* Cache Error */
+	LEAF(except_vec2_generic)
+		.set	noreorder
+	.set	noat
+	.set    mips0
 	/*
-	 * Give us a fighting chance of running if execution beings at the
-	 * kernel load address.  This is needed because this platform does
-	 * not have a ELF loader yet.
+	 * This is a very bad place to be.  Our cache error
+	 * detection has triggered.  If we have write-back data
+	 * in the cache, we may not be able to recover.  As a
+	 * first-order desperate measure, turn off KSEG0 cacheing.
 	 */
-	j	kernel_entry
-#endif
-	__INIT
+	mfc0	k0,CP0_CONFIG
+	li	k1,~CONF_CM_CMASK
+	and	k0,k0,k1
+	ori	k0,k0,CONF_CM_UNCACHED
+	mtc0	k0,CP0_CONFIG
+	/* Give it a few cycles to sink in... */
+	nop
+	nop
+	nop
 
-NESTED(kernel_entry, 16, sp)			# kernel entry point
+	j	cache_parity_error
+	nop
+	END(except_vec2_generic)
 
-	kernel_entry_setup			# cpu specific setup
+	.set	at
 
-	setup_c0_status_pri
-
-	ARC64_TWIDDLE_PC
-
-#ifdef CONFIG_MIPS_MT_SMTC
 	/*
-	 * In SMTC kernel, "CLI" is thread-specific, in TCStatus.
-	 * We still need to enable interrupts globally in Status,
-	 * and clear EXL/ERL.
-	 *
-	 * TCContext is used to track interrupt levels under
-	 * service in SMTC kernel. Clear for boot TC before
-	 * allowing any interrupts.
+	 * Special interrupt vector for embedded MIPS.  This is a
+	 * dedicated interrupt vector which reduces interrupt processing
+	 * overhead.  The jump instruction will be inserted here at
+		 * initialization time.  This handler may only be 8 bytes in
+		 * size!
 	 */
-	mtc0	zero, CP0_TCCONTEXT
+	NESTED(except_vec4, 0, sp)
+1:	j	1b			/* Dummy, will be replaced */
+	 nop
+	END(except_vec4)
 
-	mfc0	t0, CP0_STATUS
-	ori	t0, t0, 0xff1f
-	xori	t0, t0, 0x001e
-	mtc0	t0, CP0_STATUS
-#endif /* CONFIG_MIPS_MT_SMTC */
+	/*
+	 * SBDDP EJTAG debug exception handler.
+	 * The EJTAG debug exception entry point is 0xbfc00480, which
+	 * normally is in the boot PROM, so the boot PROM must do a
+	 * unconditional jump to this vector.
+	 */	
+	NESTED(except_vec_ejtag_debug, 0, sp)
+	j	ejtag_debug_handler
+	 nop
+	END(except_vec_ejtag_debug)
 
-	PTR_LA		t0, __bss_start		# clear .bss
-	LONG_S		zero, (t0)
-	PTR_LA		t1, __bss_stop - LONGSIZE
+	/*
+	 * EJTAG debug exception handler.
+	 */
+	NESTED(ejtag_debug_handler, PT_SIZE, sp)
+	.set	noat
+	.set	noreorder
+	SAVE_ALL
+#if !defined(CONFIG_NO_PRINTK)
+	PRINT("SDBBP EJTAG debug exception - not handled yet, just ignored!\n");
+#endif /*--- #if !defined(CONFIG_NO_PRINTK) ---*/
+	mfc0	k0, $23         # Get EJTAG Debug register.
+	mfc0    k1, $24         # Get DEPC register.
+	bgez	k0, 1f
+	 addiu	k1, k1, 4	# SBDDP inst. in delay slot.
+	addiu	k1, k1, 4
+1:	mtc0	k1, $24
+	RESTORE_ALL
+	.word	0x4200001f      # deret, return EJTAG debug exception.
+	 nop
+	.set	at
+	END(ejtag_debug_handler)
+
+#ifdef CONFIG_CPU_LX45XXX
+/*
+ * Lexra specific vectored interrupt handlers
+ */
+		.org	0x700
+		NESTED(lx_int_vec8, 0, sp)
+		j	lx_vec_handle_int
+		nop
+		END(lx_int_vec8)
+
+		NESTED(lx_int_vec9, 0, sp)
+		j	lx_vec_handle_int
+		nop
+		END(lx_int_vec9)	
+
+		NESTED(lx_int_vec10, 0, sp)
+		j	lx_vec_handle_int
+		nop
+		END(lx_int_vec10)	
+
+		NESTED(lx_int_vec11, 0, sp)
+		j	lx_vec_handle_int
+		nop
+		END(lx_int_vec11)	
+
+		NESTED(lx_int_vec12, 0, sp)
+		j	lx_vec_handle_int
+		nop
+		END(lx_int_vec12)	
+
+		NESTED(lx_int_vec13, 0, sp)
+		j	lx_vec_handle_int
+		nop
+		END(lx_int_vec13)	
+
+		NESTED(lx_int_vec14, 0, sp)
+		j	lx_vec_handle_int
+		nop
+		END(lx_int_vec14)	
+
+		NESTED(lx_int_vec15, 0, sp)
+		j	lx_vec_handle_int
+		nop
+		END(lx_int_vec15)	
+ 
+ 	.org	0x800
+#endif		
+
+		/*
+ * Kernel entry point
+ */
+NESTED(kernel_entry, 16, sp)
+	.set	noreorder
+	/* The following two symbols are used for kernel profiling. */
+	EXPORT(stext)
+	EXPORT(_stext)
+
+	/*
+	 * Stack for kernel and init, current variable
+	 */
+	la	$28, init_task_union
+	addiu	t0, $28, KERNEL_STACK_SIZE-32
+	subu	sp, t0, 4*SZREG
+
+	sw	t0, kernelsp
+	/* The firmware/bootloader passes argc/argp/envp
+	 * to us as arguments.  But clear bss first because
+	 * the romvec and other important info is stored there
+	 * by prom_init().
+	 */
+	la	t0, _edata
+	sw	zero, (t0)
+	la	t1, (_end - 4)
 1:
-	PTR_ADDIU	t0, LONGSIZE
-	LONG_S		zero, (t0)
-	bne		t0, t1, 1b
+	addiu	t0, 4
+	bne	t0, t1, 1b
+	 sw	zero, (t0)
 
-	LONG_S		a0, fw_arg0		# firmware arguments
-	LONG_S		a1, fw_arg1
-	LONG_S		a2, fw_arg2
-	LONG_S		a3, fw_arg3
-
-	MTC0		zero, CP0_CONTEXT	# clear context register
-	PTR_LA		$28, init_thread_union
-	PTR_ADDIU	sp, $28, _THREAD_SIZE - 32
-	set_saved_sp	sp, t0, t1
-	PTR_SUBU	sp, 4 * SZREG		# init stack pointer
-
-###################### Notwendig fuer GDB
-    li  t0, 0x800002f0
-    la  t1, swapper_pg_dir
-    sw  t1, 0(t0)
-    addiu t0, 4
-    la  t1, pgd_current
-    sw  t1, 0(t0)
-###################### Notwendig fuer GDB
-
-	j		start_kernel
+	jal	init_arch
+	 nop
 	END(kernel_entry)
 
-#ifdef CONFIG_QEMU
-	__INIT
-#endif
 
 #ifdef CONFIG_SMP
+
 /*
- * SMP slave cpus entry point.  Board specific code for bootstrap calls this
- * function after setting up the stack and gp registers.
+ * SMP slave cpus entry point.  Board specific code
+ * for bootstrap calls this function after setting up
+ * the stack and gp registers. 
  */
-NESTED(smp_bootstrap, 16, sp)
-#ifdef CONFIG_MIPS_MT_SMTC
-	/*
-	 * Read-modify-writes of Status must be atomic, and this
-	 * is one case where CLI is invoked without EXL being
-	 * necessarily set. The CLI and setup_c0_status will
-	 * in fact be redundant for all but the first TC of
-	 * each VPE being booted.
-	 */
-	DMT	10	# dmt t2 /* t0, t1 are used by CLI and setup_c0_status() */
-	jal	mips_ihb
-#endif /* CONFIG_MIPS_MT_SMTC */
-	setup_c0_status_sec
-	smp_slave_setup
-#ifdef CONFIG_MIPS_MT_SMTC
-	andi	t2, t2, VPECONTROL_TE
-	beqz	t2, 2f
-	EMT		# emt
-2:
-#endif /* CONFIG_MIPS_MT_SMTC */
-	j	start_secondary
+	LEAF(smp_bootstrap)
+	.set push
+	.set noreorder
+	mtc0	zero, CP0_WIRED
+	CLI
+	mfc0	t0, CP0_STATUS
+	li	t1, ~(ST0_CU1|ST0_CU2|ST0_CU3|ST0_BEV); 
+	and	t0, t1
+	or	t0, (ST0_CU0|ST0_KX|ST0_SX|ST0_FR);
+	addiu	a0, zero, 0
+	jal	start_secondary
+         mtc0	t0, CP0_STATUS
+	.set pop
 	END(smp_bootstrap)
-#endif /* CONFIG_SMP */
-
-	__FINIT
-
-	.comm	kernelsp,    NR_CPUS * 8, 8
-	.comm	pgd_current, NR_CPUS * 8, 8
-
-	.comm	fw_arg0, SZREG, SZREG		# firmware arguments
-	.comm	fw_arg1, SZREG, SZREG
-	.comm	fw_arg2, SZREG, SZREG
-	.comm	fw_arg3, SZREG, SZREG
-
-	.macro page name, order
-	.comm	\name, (_PAGE_SIZE << \order), (_PAGE_SIZE << \order)
-	.endm
-
-	/*
-	 * On 64-bit we've got three-level pagetables with a slightly
-	 * different layout ...
-	 */
-	page	swapper_pg_dir, _PGD_ORDER
-#ifdef CONFIG_64BIT
-	page	invalid_pmd_table, _PMD_ORDER
 #endif
-	page	invalid_pte_table, _PTE_ORDER
+	
+
+/*
+ * This buffer is reserved for the use of the cache error handler.
+ */
+		.data
+		EXPORT(cache_error_buffer)
+		.fill	32*4,1,0
+
+		__FINIT
+
+		.comm	kernelsp, NR_CPUS * 8, 8
+		.comm	pgd_current, NR_CPUS * 8, 8
+
+		.text
+		.org	0x1000
+EXPORT(swapper_pg_dir)
+
+		.org	0x2000
+EXPORT(empty_bad_page)
+
+		.org	0x3000
+EXPORT(empty_bad_page_table)
+
+		.org	0x4000
+EXPORT(invalid_pte_table)
+
+		.org	0x5000
+/*
+ * Odd MIPS as behaviour but no bug - this label is required to keep as from
+ * trying to be too clever ...
+ */
+dummy:
+
+/*
+ * Align to 8kb boundary for init_task_union which follows in the
+ * .text segment.
+ */
+#if CONFIG_KERNEL_STACK_SIZE_SHIFT == 1
+		.align	13
+#endif
+#if CONFIG_KERNEL_STACK_SIZE_SHIFT == 2
+		.align	14
+#endif
+#if CONFIG_KERNEL_STACK_SIZE_SHIFT == 3
+		.align	15
+#endif

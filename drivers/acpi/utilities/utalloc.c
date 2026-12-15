@@ -1,294 +1,612 @@
 /******************************************************************************
  *
- * Module Name: utalloc - local memory allocation routines
+ * Module Name: utalloc - local cache and memory allocation routines
+ *              $Revision: 1.1.1.1 $
  *
  *****************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2006, R. Byron Moore
- * All rights reserved.
+ *  Copyright (C) 2000, 2001 R. Byron Moore
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions, and the following disclaimer,
- *    without modification.
- * 2. Redistributions in binary form must reproduce at minimum a disclaimer
- *    substantially similar to the "NO WARRANTY" disclaimer below
- *    ("Disclaimer") and any redistribution must be conditioned upon
- *    including a substantially similar Disclaimer requirement for further
- *    binary redistribution.
- * 3. Neither the names of the above-listed copyright holders nor the names
- *    of any contributors may be used to endorse or promote products derived
- *    from this software without specific prior written permission.
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
  *
- * Alternatively, this software may be distributed under the terms of the
- * GNU General Public License ("GPL") version 2 as published by the Free
- * Software Foundation.
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
  *
- * NO WARRANTY
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
- * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTIBILITY AND FITNESS FOR
- * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
- * HOLDERS OR CONTRIBUTORS BE LIABLE FOR SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
- * STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
- * IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGES.
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program; if not, write to the Free Software
+ *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
-#include <acpi/acpi.h>
+
+#include "acpi.h"
+#include "acparser.h"
+#include "acinterp.h"
+#include "acnamesp.h"
+#include "acglobal.h"
 
 #define _COMPONENT          ACPI_UTILITIES
-ACPI_MODULE_NAME("utalloc")
+	 MODULE_NAME         ("utalloc")
 
-/*******************************************************************************
+
+/******************************************************************************
  *
- * FUNCTION:    acpi_ut_create_caches
+ * FUNCTION:    Acpi_ut_release_to_cache
  *
- * PARAMETERS:  None
+ * PARAMETERS:  List_id             - Memory list/cache ID
+ *              Object              - The object to be released
  *
- * RETURN:      Status
+ * RETURN:      None
  *
- * DESCRIPTION: Create all local caches
+ * DESCRIPTION: Release an object to the specified cache.  If cache is full,
+ *              the object is deleted.
  *
  ******************************************************************************/
-acpi_status acpi_ut_create_caches(void)
+
+void
+acpi_ut_release_to_cache (
+	u32                     list_id,
+	void                    *object)
 {
-	acpi_status status;
+	ACPI_MEMORY_LIST        *cache_info;
 
-	/* Object Caches, for frequently used objects */
 
-	status =
-	    acpi_os_create_cache("Acpi-Namespace",
-				 sizeof(struct acpi_namespace_node),
-				 ACPI_MAX_NAMESPACE_CACHE_DEPTH,
-				 &acpi_gbl_namespace_cache);
-	if (ACPI_FAILURE(status)) {
-		return (status);
+	FUNCTION_ENTRY ();
+
+
+	/* If walk cache is full, just free this wallkstate object */
+
+	cache_info = &acpi_gbl_memory_lists[list_id];
+	if (cache_info->cache_depth >= cache_info->max_cache_depth) {
+		ACPI_MEM_FREE (object);
+		ACPI_MEM_TRACKING (cache_info->total_freed++);
 	}
 
-	status =
-	    acpi_os_create_cache("Acpi-State", sizeof(union acpi_generic_state),
-				 ACPI_MAX_STATE_CACHE_DEPTH,
-				 &acpi_gbl_state_cache);
-	if (ACPI_FAILURE(status)) {
-		return (status);
+	/* Otherwise put this object back into the cache */
+
+	else {
+		acpi_ut_acquire_mutex (ACPI_MTX_CACHES);
+
+		/* Mark the object as cached */
+
+		MEMSET (object, 0xCA, cache_info->object_size);
+		((acpi_operand_object *) object)->common.data_type = ACPI_CACHED_OBJECT;
+
+		/* Put the object at the head of the cache list */
+
+		* (char **) (((char *) object) + cache_info->link_offset) = cache_info->list_head;
+		cache_info->list_head = object;
+		cache_info->cache_depth++;
+
+		acpi_ut_release_mutex (ACPI_MTX_CACHES);
+	}
+}
+
+
+/******************************************************************************
+ *
+ * FUNCTION:    Acpi_ut_acquire_from_cache
+ *
+ * PARAMETERS:  List_id             - Memory list ID
+ *
+ * RETURN:      A requested object.  NULL if the object could not be
+ *              allocated.
+ *
+ * DESCRIPTION: Get an object from the specified cache.  If cache is empty,
+ *              the object is allocated.
+ *
+ ******************************************************************************/
+
+void *
+acpi_ut_acquire_from_cache (
+	u32                     list_id)
+{
+	ACPI_MEMORY_LIST        *cache_info;
+	void                    *object;
+
+
+	PROC_NAME ("Ut_acquire_from_cache");
+
+
+	cache_info = &acpi_gbl_memory_lists[list_id];
+	acpi_ut_acquire_mutex (ACPI_MTX_CACHES);
+	ACPI_MEM_TRACKING (cache_info->cache_requests++);
+
+	/* Check the cache first */
+
+	if (cache_info->list_head) {
+		/* There is an object available, use it */
+
+		object = cache_info->list_head;
+		cache_info->list_head = * (char **) (((char *) object) + cache_info->link_offset);
+
+		ACPI_MEM_TRACKING (cache_info->cache_hits++);
+		cache_info->cache_depth--;
+
+#ifdef ACPI_DBG_TRACK_ALLOCATIONS
+		ACPI_DEBUG_PRINT ((ACPI_DB_EXEC, "Object %p from %s\n",
+			object, acpi_gbl_memory_lists[list_id].list_name));
+#endif
+
+		acpi_ut_release_mutex (ACPI_MTX_CACHES);
+
+		/* Clear (zero) the previously used Object */
+
+		MEMSET (object, 0, cache_info->object_size);
 	}
 
-	status =
-	    acpi_os_create_cache("Acpi-Parse",
-				 sizeof(struct acpi_parse_obj_common),
-				 ACPI_MAX_PARSE_CACHE_DEPTH,
-				 &acpi_gbl_ps_node_cache);
-	if (ACPI_FAILURE(status)) {
-		return (status);
+	else {
+		/* The cache is empty, create a new object */
+
+		/* Avoid deadlock with ACPI_MEM_CALLOCATE */
+
+		acpi_ut_release_mutex (ACPI_MTX_CACHES);
+
+		object = ACPI_MEM_CALLOCATE (cache_info->object_size);
+		ACPI_MEM_TRACKING (cache_info->total_allocated++);
 	}
 
-	status =
-	    acpi_os_create_cache("Acpi-ParseExt",
-				 sizeof(struct acpi_parse_obj_named),
-				 ACPI_MAX_EXTPARSE_CACHE_DEPTH,
-				 &acpi_gbl_ps_node_ext_cache);
-	if (ACPI_FAILURE(status)) {
-		return (status);
-	}
+	return (object);
+}
 
-	status =
-	    acpi_os_create_cache("Acpi-Operand",
-				 sizeof(union acpi_operand_object),
-				 ACPI_MAX_OBJECT_CACHE_DEPTH,
-				 &acpi_gbl_operand_cache);
-	if (ACPI_FAILURE(status)) {
-		return (status);
+
+/******************************************************************************
+ *
+ * FUNCTION:    Acpi_ut_delete_generic_cache
+ *
+ * PARAMETERS:  List_id         - Memory list ID
+ *
+ * RETURN:      None
+ *
+ * DESCRIPTION: Free all objects within the requested cache.
+ *
+ ******************************************************************************/
+
+void
+acpi_ut_delete_generic_cache (
+	u32                     list_id)
+{
+	ACPI_MEMORY_LIST        *cache_info;
+	char                    *next;
+
+
+	FUNCTION_ENTRY ();
+
+
+	cache_info = &acpi_gbl_memory_lists[list_id];
+	while (cache_info->list_head) {
+		/* Delete one cached state object */
+
+		next = * (char **) (((char *) cache_info->list_head) + cache_info->link_offset);
+		ACPI_MEM_FREE (cache_info->list_head);
+
+		cache_info->list_head = next;
+		cache_info->cache_depth--;
 	}
+}
+
 
 #ifdef ACPI_DBG_TRACK_ALLOCATIONS
 
-	/* Memory allocation lists */
 
-	status = acpi_ut_create_list("Acpi-Global", 0, &acpi_gbl_global_list);
-	if (ACPI_FAILURE(status)) {
-		return (status);
-	}
+/*
+ * These procedures are used for tracking memory leaks in the subsystem, and
+ * they get compiled out when the ACPI_DBG_TRACK_ALLOCATIONS is not set.
+ *
+ * Each memory allocation is tracked via a doubly linked list.  Each
+ * element contains the caller's component, module name, function name, and
+ * line number.  Acpi_ut_allocate and Acpi_ut_callocate call
+ * Acpi_ut_track_allocation to add an element to the list; deletion
+ * occurs in the body of Acpi_ut_free.
+ */
 
-	status =
-	    acpi_ut_create_list("Acpi-Namespace",
-				sizeof(struct acpi_namespace_node),
-				&acpi_gbl_ns_node_list);
-	if (ACPI_FAILURE(status)) {
-		return (status);
-	}
-#endif
-
-	return (AE_OK);
-}
 
 /*******************************************************************************
  *
- * FUNCTION:    acpi_ut_delete_caches
+ * FUNCTION:    Acpi_ut_find_allocation
  *
- * PARAMETERS:  None
+ * PARAMETERS:  Address             - Address of allocated memory
  *
- * RETURN:      Status
+ * RETURN:      A list element if found; NULL otherwise.
  *
- * DESCRIPTION: Purge and delete all local caches
+ * DESCRIPTION: Searches for an element in the global allocation tracking list.
  *
  ******************************************************************************/
 
-acpi_status acpi_ut_delete_caches(void)
+acpi_debug_mem_block *
+acpi_ut_find_allocation (
+	u32                     list_id,
+	void                    *address)
 {
+	acpi_debug_mem_block    *element;
 
-	(void)acpi_os_delete_cache(acpi_gbl_namespace_cache);
-	acpi_gbl_namespace_cache = NULL;
 
-	(void)acpi_os_delete_cache(acpi_gbl_state_cache);
-	acpi_gbl_state_cache = NULL;
+	FUNCTION_ENTRY ();
 
-	(void)acpi_os_delete_cache(acpi_gbl_operand_cache);
-	acpi_gbl_operand_cache = NULL;
 
-	(void)acpi_os_delete_cache(acpi_gbl_ps_node_cache);
-	acpi_gbl_ps_node_cache = NULL;
+	if (list_id > ACPI_MEM_LIST_MAX) {
+		return (NULL);
+	}
 
-	(void)acpi_os_delete_cache(acpi_gbl_ps_node_ext_cache);
-	acpi_gbl_ps_node_ext_cache = NULL;
+	element = acpi_gbl_memory_lists[list_id].list_head;
 
-#ifdef ACPI_DBG_TRACK_ALLOCATIONS
+	/* Search for the address. */
 
-	/* Debug only - display leftover memory allocation, if any */
+	while (element) {
+		if (element == address) {
+			return (element);
+		}
 
-	acpi_ut_dump_allocations(ACPI_UINT32_MAX, NULL);
+		element = element->next;
+	}
 
-	/* Free memory lists */
-
-	ACPI_FREE(acpi_gbl_global_list);
-	acpi_gbl_global_list = NULL;
-
-	ACPI_FREE(acpi_gbl_ns_node_list);
-	acpi_gbl_ns_node_list = NULL;
-#endif
-
-	return (AE_OK);
+	return (NULL);
 }
+
 
 /*******************************************************************************
  *
- * FUNCTION:    acpi_ut_validate_buffer
+ * FUNCTION:    Acpi_ut_track_allocation
  *
- * PARAMETERS:  Buffer              - Buffer descriptor to be validated
+ * PARAMETERS:  Address             - Address of allocated memory
+ *              Size                - Size of the allocation
+ *              Alloc_type          - MEM_MALLOC or MEM_CALLOC
+ *              Component           - Component type of caller
+ *              Module              - Source file name of caller
+ *              Line                - Line number of caller
  *
- * RETURN:      Status
+ * RETURN:      None.
  *
- * DESCRIPTION: Perform parameter validation checks on an struct acpi_buffer
- *
- ******************************************************************************/
-
-acpi_status acpi_ut_validate_buffer(struct acpi_buffer * buffer)
-{
-
-	/* Obviously, the structure pointer must be valid */
-
-	if (!buffer) {
-		return (AE_BAD_PARAMETER);
-	}
-
-	/* Special semantics for the length */
-
-	if ((buffer->length == ACPI_NO_BUFFER) ||
-	    (buffer->length == ACPI_ALLOCATE_BUFFER) ||
-	    (buffer->length == ACPI_ALLOCATE_LOCAL_BUFFER)) {
-		return (AE_OK);
-	}
-
-	/* Length is valid, the buffer pointer must be also */
-
-	if (!buffer->pointer) {
-		return (AE_BAD_PARAMETER);
-	}
-
-	return (AE_OK);
-}
-
-/*******************************************************************************
- *
- * FUNCTION:    acpi_ut_initialize_buffer
- *
- * PARAMETERS:  Buffer              - Buffer to be validated
- *              required_length     - Length needed
- *
- * RETURN:      Status
- *
- * DESCRIPTION: Validate that the buffer is of the required length or
- *              allocate a new buffer.  Returned buffer is always zeroed.
+ * DESCRIPTION: Inserts an element into the global allocation tracking list.
  *
  ******************************************************************************/
 
 acpi_status
-acpi_ut_initialize_buffer(struct acpi_buffer * buffer,
-			  acpi_size required_length)
+acpi_ut_track_allocation (
+	u32                     list_id,
+	acpi_debug_mem_block    *address,
+	u32                     size,
+	u8                      alloc_type,
+	u32                     component,
+	NATIVE_CHAR             *module,
+	u32                     line)
 {
-	acpi_status status = AE_OK;
+	ACPI_MEMORY_LIST        *mem_list;
+	acpi_debug_mem_block    *element;
+	acpi_status             status = AE_OK;
 
-	switch (buffer->length) {
-	case ACPI_NO_BUFFER:
 
-		/* Set the exception and returned the required length */
+	FUNCTION_TRACE_PTR ("Ut_track_allocation", address);
 
-		status = AE_BUFFER_OVERFLOW;
-		break;
 
-	case ACPI_ALLOCATE_BUFFER:
+	if (list_id > ACPI_MEM_LIST_MAX) {
+		return_ACPI_STATUS (AE_BAD_PARAMETER);
+	}
 
-		/* Allocate a new buffer */
+	mem_list = &acpi_gbl_memory_lists[list_id];
+	acpi_ut_acquire_mutex (ACPI_MTX_MEMORY);
 
-		buffer->pointer = acpi_os_allocate(required_length);
-		if (!buffer->pointer) {
-			return (AE_NO_MEMORY);
+	/*
+	 * Search list for this address to make sure it is not already on the list.
+	 * This will catch several kinds of problems.
+	 */
+
+	element = acpi_ut_find_allocation (list_id, address);
+	if (element) {
+		REPORT_ERROR (("Ut_track_allocation: Address already present in list! (%p)\n",
+			address));
+
+		ACPI_DEBUG_PRINT ((ACPI_DB_ERROR, "Element %p Address %p\n", element, address));
+
+		goto unlock_and_exit;
+	}
+
+	/* Fill in the instance data. */
+
+	address->size      = size;
+	address->alloc_type = alloc_type;
+	address->component = component;
+	address->line      = line;
+
+	STRNCPY (address->module, module, MAX_MODULE_NAME);
+
+	/* Insert at list head */
+
+	if (mem_list->list_head) {
+		((acpi_debug_mem_block *)(mem_list->list_head))->previous = address;
+	}
+
+	address->next = mem_list->list_head;
+	address->previous = NULL;
+
+	mem_list->list_head = address;
+
+
+unlock_and_exit:
+	acpi_ut_release_mutex (ACPI_MTX_MEMORY);
+	return_ACPI_STATUS (status);
+}
+
+
+/*******************************************************************************
+ *
+ * FUNCTION:    Acpi_ut_remove_allocation
+ *
+ * PARAMETERS:  Address             - Address of allocated memory
+ *              Component           - Component type of caller
+ *              Module              - Source file name of caller
+ *              Line                - Line number of caller
+ *
+ * RETURN:
+ *
+ * DESCRIPTION: Deletes an element from the global allocation tracking list.
+ *
+ ******************************************************************************/
+
+acpi_status
+acpi_ut_remove_allocation (
+	u32                     list_id,
+	acpi_debug_mem_block    *address,
+	u32                     component,
+	NATIVE_CHAR             *module,
+	u32                     line)
+{
+	ACPI_MEMORY_LIST        *mem_list;
+
+
+	FUNCTION_TRACE ("Ut_remove_allocation");
+
+
+	if (list_id > ACPI_MEM_LIST_MAX) {
+		return_ACPI_STATUS (AE_BAD_PARAMETER);
+	}
+
+	mem_list = &acpi_gbl_memory_lists[list_id];
+	if (NULL == mem_list->list_head) {
+		/* No allocations! */
+
+		_REPORT_ERROR (module, line, component,
+				("Ut_remove_allocation: Empty allocation list, nothing to free!\n"));
+
+		return_ACPI_STATUS (AE_OK);
+	}
+
+
+	acpi_ut_acquire_mutex (ACPI_MTX_MEMORY);
+
+	/* Unlink */
+
+	if (address->previous) {
+		(address->previous)->next = address->next;
+	}
+	else {
+		mem_list->list_head = address->next;
+	}
+
+	if (address->next) {
+		(address->next)->previous = address->previous;
+	}
+
+
+	/* Mark the segment as deleted */
+
+	MEMSET (&address->user_space, 0xEA, address->size);
+
+	ACPI_DEBUG_PRINT ((ACPI_DB_ALLOCATIONS, "Freeing size %X\n", address->size));
+
+	acpi_ut_release_mutex (ACPI_MTX_MEMORY);
+	return_ACPI_STATUS (AE_OK);
+}
+
+
+/*******************************************************************************
+ *
+ * FUNCTION:    Acpi_ut_dump_allocation_info
+ *
+ * PARAMETERS:
+ *
+ * RETURN:      None
+ *
+ * DESCRIPTION: Print some info about the outstanding allocations.
+ *
+ ******************************************************************************/
+
+void
+acpi_ut_dump_allocation_info (
+	void)
+{
+/*
+	ACPI_MEMORY_LIST        *Mem_list;
+*/
+
+	FUNCTION_TRACE ("Ut_dump_allocation_info");
+
+/*
+	ACPI_DEBUG_PRINT (TRACE_ALLOCATIONS | TRACE_TABLES,
+			  ("%30s: %4d (%3d Kb)\n", "Current allocations",
+			  Mem_list->Current_count,
+			  ROUND_UP_TO_1K (Mem_list->Current_size)));
+
+	ACPI_DEBUG_PRINT (TRACE_ALLOCATIONS | TRACE_TABLES,
+			  ("%30s: %4d (%3d Kb)\n", "Max concurrent allocations",
+			  Mem_list->Max_concurrent_count,
+			  ROUND_UP_TO_1K (Mem_list->Max_concurrent_size)));
+
+
+	ACPI_DEBUG_PRINT (TRACE_ALLOCATIONS | TRACE_TABLES,
+			  ("%30s: %4d (%3d Kb)\n", "Total (all) internal objects",
+			  Running_object_count,
+			  ROUND_UP_TO_1K (Running_object_size)));
+
+	ACPI_DEBUG_PRINT (TRACE_ALLOCATIONS | TRACE_TABLES,
+			  ("%30s: %4d (%3d Kb)\n", "Total (all) allocations",
+			  Running_alloc_count,
+			  ROUND_UP_TO_1K (Running_alloc_size)));
+
+
+	ACPI_DEBUG_PRINT (TRACE_ALLOCATIONS | TRACE_TABLES,
+			  ("%30s: %4d (%3d Kb)\n", "Current Nodes",
+			  Acpi_gbl_Current_node_count,
+			  ROUND_UP_TO_1K (Acpi_gbl_Current_node_size)));
+
+	ACPI_DEBUG_PRINT (TRACE_ALLOCATIONS | TRACE_TABLES,
+			  ("%30s: %4d (%3d Kb)\n", "Max Nodes",
+			  Acpi_gbl_Max_concurrent_node_count,
+			  ROUND_UP_TO_1K ((Acpi_gbl_Max_concurrent_node_count * sizeof (acpi_namespace_node)))));
+*/
+	return_VOID;
+}
+
+
+/*******************************************************************************
+ *
+ * FUNCTION:    Acpi_ut_dump_allocations
+ *
+ * PARAMETERS:  Component           - Component(s) to dump info for.
+ *              Module              - Module to dump info for.  NULL means all.
+ *
+ * RETURN:      None
+ *
+ * DESCRIPTION: Print a list of all outstanding allocations.
+ *
+ ******************************************************************************/
+
+void
+acpi_ut_dump_allocations (
+	u32                     component,
+	NATIVE_CHAR             *module)
+{
+	acpi_debug_mem_block    *element;
+	u32                     i;
+
+
+	FUNCTION_TRACE ("Ut_dump_allocations");
+
+
+	element = acpi_gbl_memory_lists[0].list_head;
+	if (element == NULL) {
+		ACPI_DEBUG_PRINT ((ACPI_DB_OK,
+				"No outstanding allocations.\n"));
+		return_VOID;
+	}
+
+
+	/*
+	 * Walk the allocation list.
+	 */
+	acpi_ut_acquire_mutex (ACPI_MTX_MEMORY);
+
+	ACPI_DEBUG_PRINT ((ACPI_DB_OK,
+		"Outstanding allocations:\n"));
+
+	for (i = 1; ; i++)  /* Just a counter */ {
+		if ((element->component & component) &&
+			((module == NULL) || (0 == STRCMP (module, element->module)))) {
+			if (((acpi_operand_object  *)(&element->user_space))->common.type != ACPI_CACHED_OBJECT) {
+				ACPI_DEBUG_PRINT_RAW ((ACPI_DB_OK,
+						 "%p Len %04X %9.9s-%d",
+						 &element->user_space, element->size, element->module,
+						 element->line));
+
+				/* Most of the elements will be internal objects. */
+
+				switch (((acpi_operand_object  *)
+					(&element->user_space))->common.data_type) {
+				case ACPI_DESC_TYPE_INTERNAL:
+					ACPI_DEBUG_PRINT_RAW ((ACPI_DB_OK,
+							" Obj_type %12.12s R%d",
+							acpi_ut_get_type_name (((acpi_operand_object *)(&element->user_space))->common.type),
+							((acpi_operand_object *)(&element->user_space))->common.reference_count));
+					break;
+
+				case ACPI_DESC_TYPE_PARSER:
+					ACPI_DEBUG_PRINT_RAW ((ACPI_DB_OK,
+							" Parse_obj Opcode %04X",
+							((acpi_parse_object *)(&element->user_space))->opcode));
+					break;
+
+				case ACPI_DESC_TYPE_NAMED:
+					ACPI_DEBUG_PRINT_RAW ((ACPI_DB_OK,
+							" Node %4.4s",
+							(char*)&((acpi_namespace_node *)(&element->user_space))->name));
+					break;
+
+				case ACPI_DESC_TYPE_STATE:
+					ACPI_DEBUG_PRINT_RAW ((ACPI_DB_OK,
+							" Untyped State_obj"));
+					break;
+
+				case ACPI_DESC_TYPE_STATE_UPDATE:
+					ACPI_DEBUG_PRINT_RAW ((ACPI_DB_OK,
+							" UPDATE State_obj"));
+					break;
+
+				case ACPI_DESC_TYPE_STATE_PACKAGE:
+					ACPI_DEBUG_PRINT_RAW ((ACPI_DB_OK,
+							" PACKAGE State_obj"));
+					break;
+
+				case ACPI_DESC_TYPE_STATE_CONTROL:
+					ACPI_DEBUG_PRINT_RAW ((ACPI_DB_OK,
+							" CONTROL State_obj"));
+					break;
+
+				case ACPI_DESC_TYPE_STATE_RPSCOPE:
+					ACPI_DEBUG_PRINT_RAW ((ACPI_DB_OK,
+							" ROOT-PARSE-SCOPE State_obj"));
+					break;
+
+				case ACPI_DESC_TYPE_STATE_PSCOPE:
+					ACPI_DEBUG_PRINT_RAW ((ACPI_DB_OK,
+							" PARSE-SCOPE State_obj"));
+					break;
+
+				case ACPI_DESC_TYPE_STATE_WSCOPE:
+					ACPI_DEBUG_PRINT_RAW ((ACPI_DB_OK,
+							" WALK-SCOPE State_obj"));
+					break;
+
+				case ACPI_DESC_TYPE_STATE_RESULT:
+					ACPI_DEBUG_PRINT_RAW ((ACPI_DB_OK,
+							" RESULT State_obj"));
+					break;
+
+				case ACPI_DESC_TYPE_STATE_NOTIFY:
+					ACPI_DEBUG_PRINT_RAW ((ACPI_DB_OK,
+							" NOTIFY State_obj"));
+					break;
+				}
+
+				ACPI_DEBUG_PRINT_RAW ((ACPI_DB_OK, "\n"));
+			}
 		}
 
-		/* Clear the buffer */
-
-		ACPI_MEMSET(buffer->pointer, 0, required_length);
-		break;
-
-	case ACPI_ALLOCATE_LOCAL_BUFFER:
-
-		/* Allocate a new buffer with local interface to allow tracking */
-
-		buffer->pointer = ACPI_ALLOCATE_ZEROED(required_length);
-		if (!buffer->pointer) {
-			return (AE_NO_MEMORY);
-		}
-		break;
-
-	default:
-
-		/* Existing buffer: Validate the size of the buffer */
-
-		if (buffer->length < required_length) {
-			status = AE_BUFFER_OVERFLOW;
+		if (element->next == NULL) {
 			break;
 		}
 
-		/* Clear the buffer */
-
-		ACPI_MEMSET(buffer->pointer, 0, required_length);
-		break;
+		element = element->next;
 	}
 
-	buffer->length = required_length;
-	return (status);
+	acpi_ut_release_mutex (ACPI_MTX_MEMORY);
+
+	ACPI_DEBUG_PRINT ((ACPI_DB_OK,
+		"Total number of unfreed allocations = %d(%X)\n", i,i));
+
+
+	return_VOID;
+
 }
 
-#ifdef NOT_USED_BY_LINUX
+
 /*******************************************************************************
  *
- * FUNCTION:    acpi_ut_allocate
+ * FUNCTION:    Acpi_ut_allocate
  *
  * PARAMETERS:  Size                - Size of the allocation
  *              Component           - Component type of caller
@@ -297,41 +615,61 @@ acpi_ut_initialize_buffer(struct acpi_buffer * buffer,
  *
  * RETURN:      Address of the allocated memory on success, NULL on failure.
  *
- * DESCRIPTION: Subsystem equivalent of malloc.
+ * DESCRIPTION: The subsystem's equivalent of malloc.
  *
  ******************************************************************************/
 
-void *acpi_ut_allocate(acpi_size size, u32 component, char *module, u32 line)
+void *
+acpi_ut_allocate (
+	u32                     size,
+	u32                     component,
+	NATIVE_CHAR             *module,
+	u32                     line)
 {
-	void *allocation;
+	acpi_debug_mem_block    *address;
+	acpi_status             status;
 
-	ACPI_FUNCTION_TRACE_U32(ut_allocate, size);
+
+	FUNCTION_TRACE_U32 ("Ut_allocate", size);
+
 
 	/* Check for an inadvertent size of zero bytes */
 
 	if (!size) {
-		ACPI_WARNING((module, line,
-			      "Attempt to allocate zero bytes, allocating 1 byte"));
+		_REPORT_ERROR (module, line, component,
+				("Ut_allocate: Attempt to allocate zero bytes\n"));
 		size = 1;
 	}
 
-	allocation = acpi_os_allocate(size);
-	if (!allocation) {
-
+	address = acpi_os_allocate (size + sizeof (acpi_debug_mem_block));
+	if (!address) {
 		/* Report allocation error */
 
-		ACPI_WARNING((module, line,
-			      "Could not allocate size %X", (u32) size));
+		_REPORT_ERROR (module, line, component,
+				("Ut_allocate: Could not allocate size %X\n", size));
 
-		return_PTR(NULL);
+		return_PTR (NULL);
 	}
 
-	return_PTR(allocation);
+	status = acpi_ut_track_allocation (ACPI_MEM_LIST_GLOBAL, address, size,
+			  MEM_MALLOC, component, module, line);
+	if (ACPI_FAILURE (status)) {
+		acpi_os_free (address);
+		return_PTR (NULL);
+	}
+
+	acpi_gbl_memory_lists[ACPI_MEM_LIST_GLOBAL].total_allocated++;
+	acpi_gbl_memory_lists[ACPI_MEM_LIST_GLOBAL].current_total_size += size;
+
+	ACPI_DEBUG_PRINT ((ACPI_DB_ALLOCATIONS, "%p Size %X\n", address, size));
+
+	return_PTR ((void *) &address->user_space);
 }
+
 
 /*******************************************************************************
  *
- * FUNCTION:    acpi_ut_allocate_zeroed
+ * FUNCTION:    Acpi_ut_callocate
  *
  * PARAMETERS:  Size                - Size of the allocation
  *              Component           - Component type of caller
@@ -340,25 +678,106 @@ void *acpi_ut_allocate(acpi_size size, u32 component, char *module, u32 line)
  *
  * RETURN:      Address of the allocated memory on success, NULL on failure.
  *
- * DESCRIPTION: Subsystem equivalent of calloc. Allocate and zero memory.
+ * DESCRIPTION: Subsystem equivalent of calloc.
  *
  ******************************************************************************/
 
-void *acpi_ut_allocate_zeroed(acpi_size size,
-			      u32 component, char *module, u32 line)
+void *
+acpi_ut_callocate (
+	u32                     size,
+	u32                     component,
+	NATIVE_CHAR             *module,
+	u32                     line)
 {
-	void *allocation;
+	acpi_debug_mem_block    *address;
+	acpi_status             status;
 
-	ACPI_FUNCTION_ENTRY();
 
-	allocation = acpi_ut_allocate(size, component, module, line);
-	if (allocation) {
+	FUNCTION_TRACE_U32 ("Ut_callocate", size);
 
-		/* Clear the memory block */
 
-		ACPI_MEMSET(allocation, 0, size);
+	/* Check for an inadvertent size of zero bytes */
+
+	if (!size) {
+		_REPORT_ERROR (module, line, component,
+				("Ut_callocate: Attempt to allocate zero bytes\n"));
+		return_PTR (NULL);
 	}
 
-	return (allocation);
+
+	address = acpi_os_callocate (size + sizeof (acpi_debug_mem_block));
+	if (!address) {
+		/* Report allocation error */
+
+		_REPORT_ERROR (module, line, component,
+				("Ut_callocate: Could not allocate size %X\n", size));
+		return_PTR (NULL);
+	}
+
+	status = acpi_ut_track_allocation (ACPI_MEM_LIST_GLOBAL, address, size,
+			   MEM_CALLOC, component, module, line);
+	if (ACPI_FAILURE (status)) {
+		acpi_os_free (address);
+		return_PTR (NULL);
+	}
+
+	acpi_gbl_memory_lists[ACPI_MEM_LIST_GLOBAL].total_allocated++;
+	acpi_gbl_memory_lists[ACPI_MEM_LIST_GLOBAL].current_total_size += size;
+
+	ACPI_DEBUG_PRINT ((ACPI_DB_ALLOCATIONS, "%p Size %X\n", address, size));
+	return_PTR ((void *) &address->user_space);
 }
-#endif
+
+
+/*******************************************************************************
+ *
+ * FUNCTION:    Acpi_ut_free
+ *
+ * PARAMETERS:  Address             - Address of the memory to deallocate
+ *              Component           - Component type of caller
+ *              Module              - Source file name of caller
+ *              Line                - Line number of caller
+ *
+ * RETURN:      None
+ *
+ * DESCRIPTION: Frees the memory at Address
+ *
+ ******************************************************************************/
+
+void
+acpi_ut_free (
+	void                    *address,
+	u32                     component,
+	NATIVE_CHAR             *module,
+	u32                     line)
+{
+	acpi_debug_mem_block    *debug_block;
+
+
+	FUNCTION_TRACE_PTR ("Ut_free", address);
+
+
+	if (NULL == address) {
+		_REPORT_ERROR (module, line, component,
+			("Acpi_ut_free: Trying to delete a NULL address\n"));
+
+		return_VOID;
+	}
+
+	debug_block = (acpi_debug_mem_block *)
+			  (((char *) address) - sizeof (acpi_debug_mem_header));
+
+	acpi_gbl_memory_lists[ACPI_MEM_LIST_GLOBAL].total_freed++;
+	acpi_gbl_memory_lists[ACPI_MEM_LIST_GLOBAL].current_total_size -= debug_block->size;
+
+	acpi_ut_remove_allocation (ACPI_MEM_LIST_GLOBAL, debug_block,
+			component, module, line);
+	acpi_os_free (debug_block);
+
+	ACPI_DEBUG_PRINT ((ACPI_DB_ALLOCATIONS, "%p freed\n", address));
+
+	return_VOID;
+}
+
+#endif  /* #ifdef ACPI_DBG_TRACK_ALLOCATIONS */
+

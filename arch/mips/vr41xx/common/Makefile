@@ -1,7 +1,13 @@
 #
-# Makefile for common code of the NEC VR4100 series.
+# Makefile for common code for the NEC VR41xx family
+#
+# Note! Dependencies are done automagically by 'make dep', which also
+# removes any old dependencies. DON'T put your own dependencies here
+# unless it's something special (ie not a .c file).
 #
 
-obj-y	+= bcu.o cmu.o icu.o init.o irq.o pmu.o type.o
+O_TARGET:= vr41xx.o
 
-EXTRA_AFLAGS := $(CFLAGS)
+obj-y	 := reset.o cmu.o
+
+include $(TOPDIR)/Rules.make

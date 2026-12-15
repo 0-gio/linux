@@ -14,9 +14,9 @@ struct fpustate {
 	u32	regs[64];
 };
 
-#define FPUSTATE (struct fpustate *)(current_thread_info()->fpregs)
+#define FPUSTATE (struct fpustate *)(((unsigned long)current) + AOFF_task_fpregs)
 
-static __inline__ unsigned long fprs_read(void)
+extern __inline__ unsigned long fprs_read(void)
 {
 	unsigned long retval;
 
@@ -25,7 +25,7 @@ static __inline__ unsigned long fprs_read(void)
 	return retval;
 }
 
-static __inline__ void fprs_write(unsigned long val)
+extern __inline__ void fprs_write(unsigned long val)
 {
 	__asm__ __volatile__("wr %0, 0x0, %%fprs" : : "r" (val));
 }

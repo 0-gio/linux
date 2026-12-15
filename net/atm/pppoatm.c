@@ -34,29 +34,37 @@
  */
 
 #include <linux/module.h>
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/skbuff.h>
 #include <linux/atm.h>
 #include <linux/atmdev.h>
-#include <linux/capability.h>
 #include <linux/ppp_defs.h>
 #include <linux/if_ppp.h>
 #include <linux/ppp_channel.h>
 #include <linux/atmppp.h>
 
-#include "common.h"
-
-#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
-#include "ipcommon.h"
-#endif
-
-
 #if 0
 #define DPRINTK(format, args...) \
 	printk(KERN_DEBUG "pppoatm: " format, ##args)
+
 #else
 #define DPRINTK(format, args...)
 #endif
+	
+#if 0
+static void skb_debug(const struct sk_buff *skb)
+{
+#define NUM2PRINT 50
+char buf[NUM2PRINT * 3 + 1];    /* 3 chars per byte */
+int i = 0;
+for (i = 0; i < skb->len && i < NUM2PRINT; i++) {
+    sprintf(buf + i * 3, "%2.2x ", 0xff & skb->data[i]);
+    }
+printk(KERN_DEBUG "pppoatm: skb: %s\n", buf);
+}
+#endif
+
 
 enum pppoatm_encaps {
 	e_autodetect = PPPOATM_ENCAPS_AUTODETECT,
@@ -122,16 +130,6 @@ static void pppoatm_pop(struct atm_vcc *atmvcc, struct sk_buff *skb)
 	tasklet_schedule(&pvcc->wakeup_tasklet);
 }
 
-#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
-/*extern int AtmUpdateNewVCInfo(int encap,
-                              struct atm_vcc *atmvcc,
-                              int moduleId,
-                              char* ifname);
-extern int AtmDeleteVCInfo(short vpi, int vci);*/
-extern int (*AtmUpdateNewVCInfo_ptr)(int encap, struct atm_vcc *atmvcc, int moduleId, char *ifname);
-extern int (*AtmDeleteVCInfo_ptr)(short vpi,int vci);
-#endif
-
 /*
  * Unbind from PPP - currently we only do this when closing the socket,
  * but we could put this into an ioctl if need be
@@ -140,11 +138,6 @@ static void pppoatm_unassign_vcc(struct atm_vcc *atmvcc)
 {
 	struct pppoatm_vcc *pvcc;
 	pvcc = atmvcc_to_pvcc(atmvcc);
-#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
-//AtmDeleteVCInfo(atmvcc->vpi,atmvcc->vci);
-        (*AtmDeleteVCInfo_ptr)(atmvcc->vpi,atmvcc->vci);
-#endif
-
 	atmvcc->push = pvcc->old_push;
 	atmvcc->pop = pvcc->old_pop;
 	tasklet_kill(&pvcc->wakeup_tasklet);
@@ -152,13 +145,14 @@ static void pppoatm_unassign_vcc(struct atm_vcc *atmvcc)
 	atmvcc->user_back = NULL;
 	kfree(pvcc);
 	/* Gee, I hope we have the big kernel lock here... */
-	module_put(THIS_MODULE);
+	MOD_DEC_USE_COUNT;
 }
 
 /* Called when an AAL5 PDU comes in */
 static void pppoatm_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 {
 	struct pppoatm_vcc *pvcc = atmvcc_to_pvcc(atmvcc);
+        struct sk_buff *clones;
 	DPRINTK("pppoatm push\n");
 	if (skb == NULL) {			/* VCC was closed */
 		DPRINTK("removing ATMPPP VCC %p\n", pvcc);
@@ -169,12 +163,30 @@ static void pppoatm_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 	atm_return(atmvcc, skb->truesize);
 	switch (pvcc->encaps) {
 	case e_llc:
-#if !defined(CONFIG_MACH_ADI_FUSIV) && !defined(CONFIG_MACH_IKAN_MIPS)
+	        DPRINTK("LLC: skb data ptr %p\n", skb->data);	
 		if (skb->len < LLC_LEN ||
 		    memcmp(skb->data, pppllc, LLC_LEN))
 			goto error;
-		skb_pull(skb, LLC_LEN);
+
+        /* There is no need to do alignment correction on the latest DSL driver
+         * as the drivers handle the alignment issue. 
+         * NOTE: Be careful, this fix has a dependancy on the latest DSL Driver and 
+         * PPP Daemon. */
+#if 0
+		 /* alignment correction: */		 
+		 clones = alloc_skb(skb->len + 2, GFP_ATOMIC);
+	         if (clones == 0) {
+	              printk(KERN_DEBUG "PPPoATM : no mem for cloned skb\n");
+		      goto error;
+		 }
+		 else {
+		      skb_reserve(clones,2);  
+	              memcpy(skb_put(clones, skb->len), skb->data, skb->len);
+                      kfree_skb(skb);
+                      skb = clones;
+                }
 #endif
+		skb_pull(skb, LLC_LEN);
 		break;
 	case e_autodetect:
 		if (pvcc->chan.ppp == NULL) {	/* Not bound yet! */
@@ -194,13 +206,31 @@ static void pppoatm_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 			pvcc->chan.mtu += LLC_LEN;
 			break;
 		}
-		DPRINTK("(unit %d): Couldn't autodetect yet "
+		DPRINTK(" Couldn't autodetect yet "
 		    "(skb: %02X %02X %02X %02X %02X %02X)\n",
-		    pvcc->chan.unit,
 		    skb->data[0], skb->data[1], skb->data[2],
 		    skb->data[3], skb->data[4], skb->data[5]);
 		goto error;
-	case e_vc:
+	case e_vc:		 
+        /* There is no need to do alignment correction on the latest DSL driver
+         * as the drivers handle the alignment issue. 
+         * NOTE: Be careful, this fix has a dependancy on the latest DSL Driver and 
+         * PPP Daemon. */
+#if 0
+         /* alignment correction */
+		 clones = alloc_skb(skb->len + 2, GFP_ATOMIC);
+		 if (clones == 0) {
+		   printk(KERN_DEBUG "PPPoATM : no mem for cloned skb\n");
+		        goto error;
+                 }
+		 else {
+		  skb_reserve(clones,2);
+	          memcpy(skb_put(clones, skb->len), skb->data, skb->len);
+	          kfree_skb(skb);
+	          skb = clones;
+	        }						   
+#endif
+		DPRINTK("VC MUX: skb data ptr %p\n", skb->data);
 		break;
 	}
 	ppp_input(&pvcc->chan, skb);
@@ -224,8 +254,8 @@ static int pppoatm_send(struct ppp_channel *chan, struct sk_buff *skb)
 {
 	struct pppoatm_vcc *pvcc = chan_to_pvcc(chan);
 	ATM_SKB(skb)->vcc = pvcc->atmvcc;
-	DPRINTK("(unit %d): pppoatm_send (skb=0x%p, vcc=0x%p)\n",
-	    pvcc->chan.unit, skb, pvcc->atmvcc);
+	DPRINTK("pppoatm_send (skb=0x%p, vcc=0x%p)\n",
+	    skb, pvcc->atmvcc);
 	if (skb->data[0] == '\0' && (pvcc->flags & SC_COMP_PROT))
 		(void) skb_pull(skb, 1);
 	switch (pvcc->encaps) {		/* LLC encapsulation needed */
@@ -250,17 +280,15 @@ static int pppoatm_send(struct ppp_channel *chan, struct sk_buff *skb)
 			goto nospace;
 		break;
 	case e_autodetect:
-		DPRINTK("(unit %d): Trying to send without setting encaps!\n",
-		    pvcc->chan.unit);
+		DPRINTK("Trying to send without setting encaps!\n");
 		kfree_skb(skb);
 		return 1;
 	}
-#if !defined(CONFIG_MACH_ADI_FUSIV) && !defined(CONFIG_MACH_IKAN_MIPS)
-	atomic_add(skb->truesize, &sk_atm(ATM_SKB(skb)->vcc)->sk_wmem_alloc);
-#endif
+	atomic_add(skb->truesize, &ATM_SKB(skb)->vcc->tx_inuse);
+	ATM_SKB(skb)->iovcnt = 0;
 	ATM_SKB(skb)->atm_options = ATM_SKB(skb)->vcc->atm_options;
-	DPRINTK("(unit %d): atm_skb(%p)->vcc(%p)->dev(%p)\n",
-	    pvcc->chan.unit, skb, ATM_SKB(skb)->vcc,
+	DPRINTK("atm_skb(%p)->vcc(%p)->dev(%p)\n",
+	    skb, ATM_SKB(skb)->vcc,
 	    ATM_SKB(skb)->vcc->dev);
 	return ATM_SKB(skb)->vcc->send(ATM_SKB(skb)->vcc, skb)
 	    ? DROP_PACKET : 1;
@@ -275,41 +303,27 @@ static int pppoatm_send(struct ppp_channel *chan, struct sk_buff *skb)
 	return 0;
 }
 
-#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
-int getInfaceUnit(void* atmVCC)
-{
-        int unit = -1;
-        struct atm_vcc *atmvcc = (struct atm_vcc *)atmVCC;
-        struct pppoatm_vcc *pvcc = atmvcc_to_pvcc(atmvcc);
-        unit = ppp_unit_number(&(pvcc->chan));
-        return unit;
-}
-
-EXPORT_SYMBOL(getInfaceUnit);
-#endif /*--- #if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS) ---*/
-
-
 /* This handles ioctls sent to the /dev/ppp interface */
 static int pppoatm_devppp_ioctl(struct ppp_channel *chan, unsigned int cmd,
 	unsigned long arg)
 {
 	switch (cmd) {
 	case PPPIOCGFLAGS:
-		return put_user(chan_to_pvcc(chan)->flags, (int __user *) arg)
+		return put_user(chan_to_pvcc(chan)->flags, (int *) arg)
 		    ? -EFAULT : 0;
 	case PPPIOCSFLAGS:
-		return get_user(chan_to_pvcc(chan)->flags, (int __user *) arg)
+		return get_user(chan_to_pvcc(chan)->flags, (int *) arg)
 		    ? -EFAULT : 0;
 	}
 	return -ENOTTY;
 }
 
 static /*const*/ struct ppp_channel_ops pppoatm_ops = {
-	.start_xmit = pppoatm_send,
-	.ioctl = pppoatm_devppp_ioctl,
+	start_xmit: pppoatm_send,
+	ioctl: pppoatm_devppp_ioctl,
 };
 
-static int pppoatm_assign_vcc(struct atm_vcc *atmvcc, void __user *arg)
+static int pppoatm_assign_vcc(struct atm_vcc *atmvcc, unsigned long arg)
 {
 	struct atm_backend_ppp be;
 	struct pppoatm_vcc *pvcc;
@@ -319,14 +333,18 @@ static int pppoatm_assign_vcc(struct atm_vcc *atmvcc, void __user *arg)
 	 * prototypical one used to initialize them
 	 */
 	static const DECLARE_TASKLET(tasklet_proto, pppoatm_wakeup_sender, 0);
-	if (copy_from_user(&be, arg, sizeof be))
+	if (copy_from_user(&be, (void *) arg, sizeof be))
 		return -EFAULT;
 	if (be.encaps != PPPOATM_ENCAPS_AUTODETECT &&
 	    be.encaps != PPPOATM_ENCAPS_VC && be.encaps != PPPOATM_ENCAPS_LLC)
 		return -EINVAL;
-	pvcc = kzalloc(sizeof(*pvcc), GFP_KERNEL);
-	if (pvcc == NULL)
+	MOD_INC_USE_COUNT;
+	pvcc = kmalloc(sizeof(*pvcc), GFP_KERNEL);
+	if (pvcc == NULL) {
+		MOD_DEC_USE_COUNT;
 		return -ENOMEM;
+	}
+	memset(pvcc, 0, sizeof(*pvcc));
 	pvcc->atmvcc = atmvcc;
 	pvcc->old_push = atmvcc->push;
 	pvcc->old_pop = atmvcc->pop;
@@ -344,11 +362,6 @@ static int pppoatm_assign_vcc(struct atm_vcc *atmvcc, void __user *arg)
 	atmvcc->user_back = pvcc;
 	atmvcc->push = pppoatm_push;
 	atmvcc->pop = pppoatm_pop;
-	__module_get(THIS_MODULE);
-#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
-       // AtmUpdateNewVCInfo(be.encaps, atmvcc, ADI_PPPOA_MODULE, "ppp0");
-        (*AtmUpdateNewVCInfo_ptr)(be.encaps, atmvcc, ADI_PPPOA_MODULE, "ppp0");
-#endif
 	return 0;
 }
 
@@ -356,84 +369,50 @@ static int pppoatm_assign_vcc(struct atm_vcc *atmvcc, void __user *arg)
  * This handles ioctls actually performed on our vcc - we must return
  * -ENOIOCTLCMD for any unrecognized ioctl
  */
-static int pppoatm_ioctl(struct socket *sock, unsigned int cmd,
+static int pppoatm_ioctl(struct atm_vcc *atmvcc, unsigned int cmd,
 	unsigned long arg)
 {
-	struct atm_vcc *atmvcc = ATM_SD(sock);
-	void __user *argp = (void __user *)arg;
-
 	if (cmd != ATM_SETBACKEND && atmvcc->push != pppoatm_push)
 		return -ENOIOCTLCMD;
 	switch (cmd) {
 	case ATM_SETBACKEND: {
 		atm_backend_t b;
-		if (get_user(b, (atm_backend_t __user *) argp))
+		if (get_user(b, (atm_backend_t *) arg))
 			return -EFAULT;
 		if (b != ATM_BACKEND_PPP)
 			return -ENOIOCTLCMD;
 		if (!capable(CAP_NET_ADMIN))
 			return -EPERM;
-		return pppoatm_assign_vcc(atmvcc, argp);
+		return pppoatm_assign_vcc(atmvcc, arg);
 		}
-#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
-          case ATM_DEL_INTERFACE:
-                {
-                atm_backend_t b;
-                if (get_user(b, (atm_backend_t *) arg))
-                        return -EFAULT;
-                if (b != ATM_BACKEND_PPP)
-                        return -ENOIOCTLCMD;
-                if (!capable(CAP_NET_ADMIN))
-                        return -EPERM;
-                pppoatm_unassign_vcc(atmvcc);
-
-                }
-
-                return 0;
-#endif
 	case PPPIOCGCHAN:
 		return put_user(ppp_channel_index(&atmvcc_to_pvcc(atmvcc)->
-		    chan), (int __user *) argp) ? -EFAULT : 0;
+		    chan), (int *) arg) ? -EFAULT : 0;
 	case PPPIOCGUNIT:
 		return put_user(ppp_unit_number(&atmvcc_to_pvcc(atmvcc)->
-		    chan), (int __user *) argp) ? -EFAULT : 0;
+		    chan), (int *) arg) ? -EFAULT : 0;
 	}
 	return -ENOIOCTLCMD;
 }
-#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
-int isPPPModTypePPPoA(struct ppp_channel *pppchan)
+
+/* the following avoids some spurious warnings from the compiler */
+#define UNUSED __attribute__((unused))
+
+extern int (*pppoatm_ioctl_hook)(struct atm_vcc *, unsigned int, unsigned long);
+
+static int __init UNUSED pppoatm_init(void)
 {
-    if ((pppchan->ops) &&
-        (pppchan->ops->start_xmit) &&
-        (pppchan->ops->start_xmit == pppoatm_send))
-        return 1;
-
-    return 0;
-}
-
-EXPORT_SYMBOL(isPPPModTypePPPoA);
-#endif /*--- #if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS) ---*/
-
-static struct atm_ioctl pppoatm_ioctl_ops = {
-	.owner	= THIS_MODULE,
-	.ioctl	= pppoatm_ioctl,
-};
-
-static int __init pppoatm_init(void)
-{
-	register_atm_ioctl(&pppoatm_ioctl_ops);
+	pppoatm_ioctl_hook = pppoatm_ioctl;
 	return 0;
 }
 
-static void __exit pppoatm_exit(void)
+static void __exit UNUSED pppoatm_exit(void)
 {
-	deregister_atm_ioctl(&pppoatm_ioctl_ops);
+	pppoatm_ioctl_hook = NULL;
 }
 
 module_init(pppoatm_init);
 module_exit(pppoatm_exit);
 
-
 MODULE_AUTHOR("Mitchell Blank Jr <mitch@sfgoth.com>");
 MODULE_DESCRIPTION("RFC2364 PPP over ATM/AAL5");
-MODULE_LICENSE("GPL");

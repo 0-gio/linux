@@ -62,6 +62,12 @@
 /***
  *
  * $Log: ltpc.c,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:29  jharrell
+ * Imported kernel sources
+ *
+ * Revision 1.1.1.1  2002/03/18 15:11:56  jharrell
+ * 2.4.17 sherman import
+ *
  * Revision 1.1.2.1  2000/03/01 05:35:07  jgarzik
  * at and tr cleanup
  *
@@ -208,36 +214,36 @@ static int dma;
 
 #include <linux/module.h>
 #include <linux/kernel.h>
+#include <linux/sched.h>
 #include <linux/types.h>
 #include <linux/fcntl.h>
 #include <linux/interrupt.h>
 #include <linux/ptrace.h>
 #include <linux/ioport.h>
-#include <linux/spinlock.h>
 #include <linux/in.h>
 #include <linux/slab.h>
 #include <linux/string.h>
+#include <asm/system.h>
+#include <asm/bitops.h>
+#include <asm/dma.h>
+#include <asm/io.h>
 #include <linux/errno.h>
 #include <linux/init.h>
+
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/skbuff.h>
+
 #include <linux/if_arp.h>
 #include <linux/if_ltalk.h>
+
 #include <linux/delay.h>
 #include <linux/timer.h>
-#include <linux/atalk.h>
-#include <linux/bitops.h>
 
-#include <asm/system.h>
-#include <asm/dma.h>
-#include <asm/io.h>
+#include <linux/atalk.h>
 
 /* our stuff */
 #include "ltpc.h"
-
-static DEFINE_SPINLOCK(txqueue_lock);
-static DEFINE_SPINLOCK(mbox_lock);
 
 /* function prototypes */
 static int do_read(struct net_device *dev, void *cbuf, int cbuflen,
@@ -262,7 +268,7 @@ static unsigned char *ltdmacbuf;
 struct ltpc_private
 {
 	struct net_device_stats stats;
-	struct atalk_addr my_addr;
+	struct at_addr my_addr;
 };
 
 /* transmit queue element struct */
@@ -287,17 +293,17 @@ static void enQ(struct xmitQel *qel)
 {
 	unsigned long flags;
 	qel->next = NULL;
-	
-	spin_lock_irqsave(&txqueue_lock, flags);
+	save_flags(flags);
+	cli();
 	if (xmQtl) {
 		xmQtl->next = qel;
 	} else {
 		xmQhd = qel;
 	}
 	xmQtl = qel;
-	spin_unlock_irqrestore(&txqueue_lock, flags);
+	restore_flags(flags);
 
-	if (debug & DEBUG_LOWER)
+	if (debug&DEBUG_LOWER)
 		printk("enqueued a 0x%02x command\n",qel->cbuf[0]);
 }
 
@@ -306,18 +312,18 @@ static struct xmitQel *deQ(void)
 	unsigned long flags;
 	int i;
 	struct xmitQel *qel=NULL;
-	
-	spin_lock_irqsave(&txqueue_lock, flags);
+	save_flags(flags);
+	cli();
 	if (xmQhd) {
 		qel = xmQhd;
 		xmQhd = qel->next;
 		if(!xmQhd) xmQtl = NULL;
 	}
-	spin_unlock_irqrestore(&txqueue_lock, flags);
+	restore_flags(flags);
 
-	if ((debug & DEBUG_LOWER) && qel) {
+	if ((debug&DEBUG_LOWER) && qel) {
 		int n;
-		printk(KERN_DEBUG "ltpc: dequeued command ");
+		printk("ltpc: dequeued command ");
 		n = qel->cbuflen;
 		if (n>100) n=100;
 		for(i=0;i<n;i++) printk("%02x ",qel->cbuf[i]);
@@ -356,13 +362,14 @@ static int getmbox(void)
 	unsigned long flags;
 	int i;
 
-	spin_lock_irqsave(&mbox_lock, flags);
+	save_flags(flags);
+	cli();
 	for(i=1;i<16;i++) if(!mboxinuse[i]) {
 		mboxinuse[i]=1;
-		spin_unlock_irqrestore(&mbox_lock, flags);
+		restore_flags(flags);
 		return i;
 	}
-	spin_unlock_irqrestore(&mbox_lock, flags);
+	restore_flags(flags);
 	return 0;
 }
 
@@ -501,18 +508,21 @@ static void idle(struct net_device *dev)
 	/* FIXME This is initialized to shut the warning up, but I need to
 	 * think this through again.
 	 */
-	struct xmitQel *q = NULL;
+	struct xmitQel *q=0;
 	int oops;
 	int i;
 	int base = dev->base_addr;
 
-	spin_lock_irqsave(&txqueue_lock, flags);
+	save_flags(flags);
+	cli();
 	if(QInIdle) {
-		spin_unlock_irqrestore(&txqueue_lock, flags);
+		restore_flags(flags);
 		return;
 	}
 	QInIdle = 1;
-	spin_unlock_irqrestore(&txqueue_lock, flags);
+
+
+	restore_flags(flags);
 
 	/* this tri-states the IRQ line */
 	(void) inb_p(base+6);
@@ -531,17 +541,17 @@ loop:
 	switch(state) {
 		case 0xfc:
 			/* incoming command */
-			if (debug & DEBUG_LOWER) printk("idle: fc\n");
+			if (debug&DEBUG_LOWER) printk("idle: fc\n");
 			handlefc(dev); 
 			break;
 		case 0xfd:
 			/* incoming data */
-			if(debug & DEBUG_LOWER) printk("idle: fd\n");
+			if(debug&DEBUG_LOWER) printk("idle: fd\n");
 			handlefd(dev); 
 			break;
 		case 0xf9:
 			/* result ready */
-			if (debug & DEBUG_LOWER) printk("idle: f9\n");
+			if (debug&DEBUG_LOWER) printk("idle: f9\n");
 			if(!mboxinuse[0]) {
 				mboxinuse[0] = 1;
 				qels[0].cbuf = rescbuf;
@@ -570,7 +580,7 @@ loop:
 			break;
 		case 0xfa:
 			/* waiting for command */
-			if(debug & DEBUG_LOWER) printk("idle: fa\n");
+			if(debug&DEBUG_LOWER) printk("idle: fa\n");
 			if (xmQhd) {
 				q=deQ();
 				memcpy(ltdmacbuf,q->cbuf,q->cbuflen);
@@ -608,7 +618,7 @@ loop:
 			break;
 		case 0Xfb:
 			/* data transfer ready */
-			if(debug & DEBUG_LOWER) printk("idle: fb\n");
+			if(debug&DEBUG_LOWER) printk("idle: fb\n");
 			if(q->QWrite) {
 				memcpy(ltdmabuf,q->dbuf,q->dbuflen);
 				handlewrite(dev);
@@ -789,14 +799,13 @@ static int sendup_buffer (struct net_device *dev)
 
 /* the handler for the board interrupt */
  
-static irqreturn_t
-ltpc_interrupt(int irq, void *dev_id)
+static void ltpc_interrupt(int irq, void *dev_id, struct pt_regs *reg_ptr)
 {
 	struct net_device *dev = dev_id;
 
 	if (dev==NULL) {
 		printk("ltpc_interrupt: unknown device.\n");
-		return IRQ_NONE;
+		return;
 	}
 
 	inb_p(dev->base_addr+6);  /* disable further interrupts from board */
@@ -805,7 +814,7 @@ ltpc_interrupt(int irq, void *dev_id)
  
 	/* idle re-enables interrupts from board */ 
 
-	return IRQ_HANDLED;
+	return;
 }
 
 /***
@@ -823,11 +832,11 @@ static int ltpc_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 {
 	struct sockaddr_at *sa = (struct sockaddr_at *) &ifr->ifr_addr;
 	/* we'll keep the localtalk node address in dev->pa_addr */
-	struct atalk_addr *aa = &((struct ltpc_private *)dev->priv)->my_addr;
+	struct at_addr *aa = &((struct ltpc_private *)dev->priv)->my_addr;
 	struct lt_init c;
 	int ltflags;
 
-	if(debug & DEBUG_VERBOSE) printk("ltpc_ioctl called\n");
+	if(debug&DEBUG_VERBOSE) printk("ltpc_ioctl called\n");
 
 	switch(cmd) {
 		case SIOCSIFADDR:
@@ -873,9 +882,37 @@ static void set_multicast_list(struct net_device *dev)
 static int ltpc_hard_header (struct sk_buff *skb, struct net_device *dev, 
 	unsigned short type, void *daddr, void *saddr, unsigned len)
 {
-	if(debug & DEBUG_VERBOSE)
+	if(debug&DEBUG_VERBOSE)
 		printk("ltpc_hard_header called for device %s\n",
 			dev->name);
+	return 0;
+}
+
+static int ltpc_init(struct net_device *dev)
+{
+	/* Initialize the device structure. */
+  
+	/* Fill in the fields of the device structure with ethernet-generic values. */
+	ltalk_setup(dev);
+	dev->hard_start_xmit = ltpc_xmit;
+	dev->hard_header = ltpc_hard_header;
+
+	dev->priv = kmalloc(sizeof(struct ltpc_private), GFP_KERNEL);
+	if(!dev->priv)
+	{
+		printk(KERN_INFO "%s: could not allocate statistics buffer\n", dev->name);
+		return -ENOMEM;
+	}
+
+	memset(dev->priv, 0, sizeof(struct ltpc_private));
+	dev->get_stats = ltpc_get_stats;
+
+	/* add the ltpc-specific things */
+	dev->do_ioctl = &ltpc_ioctl;
+
+	dev->set_multicast_list = &set_multicast_list;
+	dev->mc_list = NULL;
+
 	return 0;
 }
 
@@ -887,7 +924,7 @@ static void ltpc_poll(unsigned long l)
 
 	del_timer(&ltpc_timer);
 
-	if(debug & DEBUG_VERBOSE) {
+	if(debug&DEBUG_VERBOSE) {
 		if (!ltpc_poll_counter) {
 			ltpc_poll_counter = 50;
 			printk("ltpc poll is alive\n");
@@ -898,9 +935,8 @@ static void ltpc_poll(unsigned long l)
 	if (!dev)
 		return;  /* we've been downed */
 
-	/* poll 20 times per second */
 	idle(dev);
-	ltpc_timer.expires = jiffies + HZ/20;
+	ltpc_timer.expires = jiffies+5;
 	
 	add_timer(&ltpc_timer);
 }
@@ -925,7 +961,7 @@ static int ltpc_xmit(struct sk_buff *skb, struct net_device *dev)
 	cbuf.length = skb->len;	/* this is host order */
 	skb->h.raw=skb->data;
 
-	if(debug & DEBUG_UPPER) {
+	if(debug&DEBUG_UPPER) {
 		printk("command ");
 		for(i=0;i<6;i++)
 			printk("%02x ",((unsigned char *)&cbuf)[i]);
@@ -934,7 +970,7 @@ static int ltpc_xmit(struct sk_buff *skb, struct net_device *dev)
 
 	do_write(dev,&cbuf,sizeof(cbuf),skb->h.raw,skb->len);
 
-	if(debug & DEBUG_UPPER) {
+	if(debug&DEBUG_UPPER) {
 		printk("sent %d ddp bytes\n",skb->len);
 		for(i=0;i<skb->len;i++) printk("%02x ",skb->h.raw[i]);
 		printk("\n");
@@ -955,40 +991,35 @@ static struct net_device_stats *ltpc_get_stats(struct net_device *dev)
 
 /* initialization stuff */
   
-static int __init ltpc_probe_dma(int base, int dma)
+static int __init ltpc_probe_dma(int base)
 {
-	int want = (dma == 3) ? 2 : (dma == 1) ? 1 : 3;
-  	unsigned long timeout;
+	int dma = 0;
+  	int timeout;
   	unsigned long f;
   
-  	if (want & 1) {
-		if (request_dma(1,"ltpc")) {
-			want &= ~1;
-		} else {
-			f=claim_dma_lock();
-			disable_dma(1);
-			clear_dma_ff(1);
-			set_dma_mode(1,DMA_MODE_WRITE);
-			set_dma_addr(1,virt_to_bus(ltdmabuf));
-			set_dma_count(1,sizeof(struct lt_mem));
-			enable_dma(1);
-			release_dma_lock(f);
-		}
+  	if (!request_dma(1,"ltpc")) {
+  		f=claim_dma_lock();
+  		disable_dma(1);
+  		clear_dma_ff(1);
+		set_dma_mode(1,DMA_MODE_WRITE);
+		set_dma_addr(1,virt_to_bus(ltdmabuf));
+		set_dma_count(1,sizeof(struct lt_mem));
+		enable_dma(1);
+		release_dma_lock(f);
+		dma|=1;
 	}
-	if (want & 2) {
-		if (request_dma(3,"ltpc")) {
-			want &= ~2;
-		} else {
-			f=claim_dma_lock();
-			disable_dma(3);
-			clear_dma_ff(3);
-			set_dma_mode(3,DMA_MODE_WRITE);
-			set_dma_addr(3,virt_to_bus(ltdmabuf));
-			set_dma_count(3,sizeof(struct lt_mem));
-			enable_dma(3);
-			release_dma_lock(f);
-		}
+	if (!request_dma(3,"ltpc")) {
+		f=claim_dma_lock();
+		disable_dma(3);
+		clear_dma_ff(3);
+		set_dma_mode(3,DMA_MODE_WRITE);
+		set_dma_addr(3,virt_to_bus(ltdmabuf));
+		set_dma_count(3,sizeof(struct lt_mem));
+		enable_dma(3);
+		release_dma_lock(f);
+		dma|=2;
 	}
+
 	/* set up request */
 
 	/* FIXME -- do timings better! */
@@ -1014,93 +1045,90 @@ static int __init ltpc_probe_dma(int base, int dma)
 
 	/* release the other dma channel (if we opened both of them) */
 
-	if ((want & 2) && (get_dma_residue(3)==sizeof(struct lt_mem))) {
-		want &= ~2;
+	if ( (dma&0x2) && (get_dma_residue(3)==sizeof(struct lt_mem)) ){
+		dma&=1;
 		free_dma(3);
 	}
-
-	if ((want & 1) && (get_dma_residue(1)==sizeof(struct lt_mem))) {
-		want &= ~1;
+  
+	if ( (dma&0x1) && (get_dma_residue(1)==sizeof(struct lt_mem)) ){
+		dma&=0x2;
 		free_dma(1);
 	}
 
-	if (!want)
-		return 0;
+	/* fix up dma number */
+	dma|=1;
 
-	return (want & 2) ? 3 : 1;
+	return dma;
 }
 
-struct net_device * __init ltpc_probe(void)
+int __init ltpc_probe(struct net_device *dev)
 {
-	struct net_device *dev;
-	int err = -ENOMEM;
+	int err;
 	int x=0,y=0;
+	int timeout;
 	int autoirq;
+	unsigned long flags;
 	unsigned long f;
-	unsigned long timeout;
-
-	dev = alloc_ltalkdev(sizeof(struct ltpc_private));
-	if (!dev)
-		goto out;
 
 	SET_MODULE_OWNER(dev);
 
+	save_flags(flags);
+
 	/* probe for the I/O port address */
-	
-	if (io != 0x240 && request_region(0x220,8,"ltpc")) {
+	if (io != 0x240 && !check_region(0x220,8)) {
 		x = inb_p(0x220+6);
-		if ( (x!=0xff) && (x>=0xf0) ) {
-			io = 0x220;
-			goto got_port;
-		}
-		release_region(0x220,8);
+		if ( (x!=0xff) && (x>=0xf0) ) io = 0x220;
 	}
-	if (io != 0x220 && request_region(0x240,8,"ltpc")) {
+	
+	if (io != 0x220 && !check_region(0x240,8)) {
 		y = inb_p(0x240+6);
-		if ( (y!=0xff) && (y>=0xf0) ){ 
-			io = 0x240;
-			goto got_port;
-		}
-		release_region(0x240,8);
+		if ( (y!=0xff) && (y>=0xf0) ) io = 0x240;
 	} 
 
-	/* give up in despair */
-	printk(KERN_ERR "LocalTalk card not found; 220 = %02x, 240 = %02x.\n", x,y);
-	err = -ENODEV;
-	goto out1;
+	if(io) {
+		/* found it, now grab it */
+		request_region(io,8,"ltpc");
+	} else {
+		/* give up in despair */
+		printk ("LocalTalk card not found; 220 = %02x, 240 = %02x.\n",
+			x,y);
+		restore_flags(flags);
+		return -1;
+	}
 
- got_port:
 	/* probe for the IRQ line */
 	if (irq < 2) {
-		unsigned long irq_mask;
+		autoirq_setup(2);
 
-		irq_mask = probe_irq_on();
 		/* reset the interrupt line */
 		inb_p(io+7);
 		inb_p(io+7);
 		/* trigger an interrupt (I hope) */
 		inb_p(io+6);
-		mdelay(2);
-		autoirq = probe_irq_off(irq_mask);
+
+		autoirq = autoirq_report(1);
 
 		if (autoirq == 0) {
-			printk(KERN_ERR "ltpc: probe at %#x failed to detect IRQ line.\n", io);
-		} else {
+			printk("ltpc: probe at %#x failed to detect IRQ line.\n",
+				io);
+		}
+		else {
 			irq = autoirq;
 		}
 	}
 
 	/* allocate a DMA buffer */
 	ltdmabuf = (unsigned char *) dma_mem_alloc(1000);
+
+	if (ltdmabuf) ltdmacbuf = &ltdmabuf[800];
+
 	if (!ltdmabuf) {
-		printk(KERN_ERR "ltpc: mem alloc failed\n");
-		err = -ENOMEM;
-		goto out2;
+		printk("ltpc: mem alloc failed\n");
+		restore_flags(flags);
+		return(-1);
 	}
 
-	ltdmacbuf = &ltdmabuf[800];
-
-	if(debug & DEBUG_VERBOSE) {
+	if(debug&DEBUG_VERBOSE) {
 		printk("ltdmabuf pointer %08lx\n",(unsigned long) ltdmabuf);
 	}
 
@@ -1108,9 +1136,8 @@ struct net_device * __init ltpc_probe(void)
 
 	inb_p(io+1);
 	inb_p(io+3);
-
-	msleep(20);
-
+	timeout = jiffies+2*HZ/100;
+	while(time_before(jiffies, timeout)) ; /* hold it in reset for a coupla jiffies */
 	inb_p(io+0);
 	inb_p(io+2);
 	inb_p(io+7); /* clear reset */
@@ -1119,35 +1146,36 @@ struct net_device * __init ltpc_probe(void)
 	inb_p(io+5); /* enable dma */
 	inb_p(io+6); /* tri-state interrupt line */
 
-	ssleep(1);
+	timeout = jiffies+100*HZ/100;
 	
+	while(time_before(jiffies, timeout)) {
+		/* wait for the card to complete initialization */
+	}
+ 
 	/* now, figure out which dma channel we're using, unless it's
 	   already been specified */
 	/* well, 0 is a legal DMA channel, but the LTPC card doesn't
 	   use it... */
-	dma = ltpc_probe_dma(io, dma);
-	if (!dma) {  /* no dma channel */
-		printk(KERN_ERR "No DMA channel found on ltpc card.\n");
-		err = -ENODEV;
-		goto out3;
+	if (dma == 0) {
+		dma = ltpc_probe_dma(io);
+		if (!dma) {  /* no dma channel */
+			printk("No DMA channel found on ltpc card.\n");
+			restore_flags(flags);
+			return -1;
+		}
 	}
 
 	/* print out friendly message */
+
 	if(irq)
-		printk(KERN_INFO "Apple/Farallon LocalTalk-PC card at %03x, IR%d, DMA%d.\n",io,irq,dma);
+		printk("Apple/Farallon LocalTalk-PC card at %03x, IR%d, DMA%d.\n",io,irq,dma);
 	else
-		printk(KERN_INFO "Apple/Farallon LocalTalk-PC card at %03x, DMA%d.  Using polled mode.\n",io,dma);
+		printk("Apple/Farallon LocalTalk-PC card at %03x, DMA%d.  Using polled mode.\n",io,dma);
 
-	/* Fill in the fields of the device structure with ethernet-generic values. */
-	dev->hard_start_xmit = ltpc_xmit;
-	dev->hard_header = ltpc_hard_header;
-	dev->get_stats = ltpc_get_stats;
+	/* seems more logical to do this *after* probing the card... */
+	err = ltpc_init(dev);
+	if (err) return err;
 
-	/* add the ltpc-specific things */
-	dev->do_ioctl = &ltpc_ioctl;
-
-	dev->set_multicast_list = &set_multicast_list;
-	dev->mc_list = NULL;
 	dev->base_addr = io;
 	dev->irq = irq;
 	dev->dma = dma;
@@ -1168,52 +1196,32 @@ struct net_device * __init ltpc_probe(void)
 	(void) inb_p(io+3);
 	(void) inb_p(io+2);
 	timeout = jiffies+100*HZ/100;
-
 	while(time_before(jiffies, timeout)) {
-		if( 0xf9 == inb_p(io+6))
-			break;
-		schedule();
+		if( 0xf9 == inb_p(io+6)) break;
 	}
 
-	if(debug & DEBUG_VERBOSE) {
+	if(debug&DEBUG_VERBOSE) {
 		printk("setting up timer and irq\n");
 	}
 
-	/* grab it and don't let go :-) */
-	if (irq && request_irq( irq, &ltpc_interrupt, 0, "ltpc", dev) >= 0)
-	{
+	if (irq) {
+		/* grab it and don't let go :-) */
+		(void) request_irq( irq, &ltpc_interrupt, 0, "ltpc", dev);
 		(void) inb_p(io+7);  /* enable interrupts from board */
 		(void) inb_p(io+7);  /* and reset irq line */
 	} else {
-		if( irq )
-			printk(KERN_ERR "ltpc: IRQ already in use, using polled mode.\n");
-		dev->irq = 0;
 		/* polled mode -- 20 times per second */
 		/* this is really, really slow... should it poll more often? */
 		init_timer(&ltpc_timer);
 		ltpc_timer.function=ltpc_poll;
 		ltpc_timer.data = (unsigned long) dev;
 
-		ltpc_timer.expires = jiffies + HZ/20;
+		ltpc_timer.expires = jiffies + 5;
 		add_timer(&ltpc_timer);
+		restore_flags(flags); 
 	}
-	err = register_netdev(dev);
-	if (err)
-		goto out4;
 
-	return NULL;
-out4:
-	del_timer_sync(&ltpc_timer);
-	if (dev->irq)
-		free_irq(dev->irq, dev);
-out3:
-	free_pages((unsigned long)ltdmabuf, get_order(1000));
-out2:
-	release_region(io, 8);
-out1:
-	free_netdev(dev);
-out:
-	return ERR_PTR(err);
+	return 0;
 }
 
 #ifndef MODULE
@@ -1250,62 +1258,94 @@ static int __init ltpc_setup(char *str)
 __setup("ltpc=", ltpc_setup);
 #endif /* MODULE */
 
-static struct net_device *dev_ltpc;
+static struct net_device dev_ltpc;
 
 #ifdef MODULE
 
 MODULE_LICENSE("GPL");
-module_param(debug, int, 0);
-module_param(io, int, 0);
-module_param(irq, int, 0);
-module_param(dma, int, 0);
+MODULE_PARM(debug, "i");
+MODULE_PARM(io, "i");
+MODULE_PARM(irq, "i");
+MODULE_PARM(dma, "i");
 
 
 int __init init_module(void)
 {
+	int err, result;
+	
         if(io == 0)
 		printk(KERN_NOTICE
 		       "ltpc: Autoprobing is not recommended for modules\n");
 
-	dev_ltpc = ltpc_probe();
-	if (IS_ERR(dev_ltpc))
-		return PTR_ERR(dev_ltpc);
-	return 0;
+	/* Find a name for this unit */
+	dev_ltpc.init = ltpc_probe;
+	err=dev_alloc_name(&dev_ltpc,"lt%d");
+	
+	if(err<0)
+		return err;
+
+	if ((result = register_netdev(&dev_ltpc)) != 0) {
+		printk(KERN_DEBUG "could not register Localtalk-PC device\n");
+		return result;
+	} else {
+		if(debug&DEBUG_VERBOSE) printk("0 from register_netdev\n");
+		return 0;
+	}
 }
 #endif
 
 static void __exit ltpc_cleanup(void)
 {
-
-	if(debug & DEBUG_VERBOSE) printk("unregister_netdev\n");
-	unregister_netdev(dev_ltpc);
+	long timeout;
 
 	ltpc_timer.data = 0;  /* signal the poll routine that we're done */
 
-	del_timer_sync(&ltpc_timer);
+	if(debug&DEBUG_VERBOSE) printk("freeing irq\n");
 
-	if(debug & DEBUG_VERBOSE) printk("freeing irq\n");
+	if(dev_ltpc.irq) {
+		free_irq(dev_ltpc.irq,&dev_ltpc);
+		dev_ltpc.irq = 0;
+	}
 
-	if (dev_ltpc->irq)
-		free_irq(dev_ltpc->irq, dev_ltpc);
+	if(del_timer(&ltpc_timer)) 
+	{
+		/* either the poll was never started, or a poll is in process */
+		if(debug&DEBUG_VERBOSE) printk("waiting\n");
+		/* if it's in process, wait a bit for it to finish */
+		timeout = jiffies+HZ; 
+		add_timer(&ltpc_timer);
+		while(del_timer(&ltpc_timer) && time_after(timeout, jiffies))
+		{
+			add_timer(&ltpc_timer);
+			schedule();
+		}
+	}
 
-	if(debug & DEBUG_VERBOSE) printk("freeing dma\n");
+	if(debug&DEBUG_VERBOSE) printk("freeing dma\n");
 
-	if (dev_ltpc->dma)
-		free_dma(dev_ltpc->dma);
+	if(dev_ltpc.dma) {
+		free_dma(dev_ltpc.dma);
+		dev_ltpc.dma = 0;
+	}
 
-	if(debug & DEBUG_VERBOSE) printk("freeing ioaddr\n");
+	if(debug&DEBUG_VERBOSE) printk("freeing ioaddr\n");
 
-	if (dev_ltpc->base_addr)
-		release_region(dev_ltpc->base_addr,8);
+	if(dev_ltpc.base_addr) {
+		release_region(dev_ltpc.base_addr,8);
+		dev_ltpc.base_addr = 0;
+	}
 
-	free_netdev(dev_ltpc);
-
-	if(debug & DEBUG_VERBOSE) printk("free_pages\n");
+	if(debug&DEBUG_VERBOSE) printk("free_pages\n");
 
 	free_pages( (unsigned long) ltdmabuf, get_order(1000));
+	ltdmabuf=NULL;
+	ltdmacbuf=NULL;
 
-	if(debug & DEBUG_VERBOSE) printk("returning from cleanup_module\n");
+	if(debug&DEBUG_VERBOSE) printk("unregister_netdev\n");
+
+	unregister_netdev(&dev_ltpc);
+
+	if(debug&DEBUG_VERBOSE) printk("returning from cleanup_module\n");
 }
 
 module_exit(ltpc_cleanup);

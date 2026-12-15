@@ -35,6 +35,7 @@
 #include <linux/slab.h>
 #include <linux/mm.h>
 
+#include <linux/tqueue.h>
 #include <linux/skbuff.h>
 
 #include <asm/io.h>
@@ -625,6 +626,16 @@ int capi_decode_disc_ind(struct pcbit_chan *chan, struct sk_buff *skb)
         skb_pull(skb, len);
 
         return 0;
+}
+
+int capi_decode_disc_conf(struct pcbit_chan *chan, struct sk_buff *skb)
+{
+        ushort errcode;
+
+        errcode = *((ushort*) skb->data);
+        skb_pull(skb, 2);
+
+        return errcode;                
 }
 
 #ifdef DEBUG

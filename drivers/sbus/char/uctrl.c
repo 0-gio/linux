@@ -1,4 +1,4 @@
-/* $Id: uctrl.c,v 1.12 2001/10/08 22:19:51 davem Exp $
+/* $Id: uctrl.c,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $
  * uctrl.c: TS102 Microcontroller interface on Tadpole Sparcbook 3
  *
  * Copyright 1999 Derrick J Brashear (shadow@dementia.org)
@@ -107,7 +107,7 @@ struct uctrl_status {
 	u8 speaker_volume; /* 0x23 */
 	u8 control_tft_brightness; /* 0x24 */
 	u8 control_kbd_repeat_delay; /* 0x28 */
-	u8 control_kbd_repeat_period; /* 0x29 */
+	u8 control_kbd_repeat_rate; /* 0x29 */
 	u8 control_screen_contrast; /* 0x2F */
 };
 
@@ -217,18 +217,17 @@ uctrl_open(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static irqreturn_t uctrl_interrupt(int irq, void *dev_id)
+void uctrl_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	struct uctrl_driver *driver = (struct uctrl_driver *)dev_id;
 	printk("in uctrl_interrupt\n");
-	return IRQ_HANDLED;
 }
 
 static struct file_operations uctrl_fops = {
-	.owner =	THIS_MODULE,
-	.llseek =	no_llseek,
-	.ioctl =	uctrl_ioctl,
-	.open =		uctrl_open,
+	owner:		THIS_MODULE,
+	llseek:		no_llseek,
+	ioctl:		uctrl_ioctl,
+	open:		uctrl_open,
 };
 
 static struct miscdevice uctrl_dev = {
@@ -309,7 +308,7 @@ static void uctrl_do_txn(struct uctrl_txn *txn)
 	}
 }
 
-void uctrl_get_event_status(void)
+void uctrl_get_event_status()
 {
 	struct uctrl_driver *driver = &drv;
 	struct uctrl_txn txn;
@@ -318,7 +317,7 @@ void uctrl_get_event_status(void)
 	txn.opcode = READ_EVENT_STATUS;
 	txn.inbits = 0;
 	txn.outbits = 2;
-	txn.inbuf = NULL;
+	txn.inbuf = 0;
 	txn.outbuf = outbits;
 
 	uctrl_do_txn(&txn);
@@ -329,7 +328,7 @@ void uctrl_get_event_status(void)
 	dprintk(("ev is %x\n", driver->status.event_status));
 }
 
-void uctrl_get_external_status(void)
+void uctrl_get_external_status()
 {
 	struct uctrl_driver *driver = &drv;
 	struct uctrl_txn txn;
@@ -339,7 +338,7 @@ void uctrl_get_external_status(void)
 	txn.opcode = READ_EXTERNAL_STATUS;
 	txn.inbits = 0;
 	txn.outbits = 2;
-	txn.inbuf = NULL;
+	txn.inbuf = 0;
 	txn.outbuf = outbits;
 
 	uctrl_do_txn(&txn);
@@ -390,17 +389,21 @@ static int __init ts102_uctrl_init(void)
 	if(!driver->irq) 
 		driver->irq = tmp_irq[0].pri;
 
-	request_irq(driver->irq, uctrl_interrupt, 0, "uctrl", driver);
+	request_irq(driver->irq, uctrl_interrupt, 0, 
+		    "uctrl", driver);
+
+	enable_irq(driver->irq);
 
 	if (misc_register(&uctrl_dev)) {
 		printk("%s: unable to get misc minor %d\n",
 		       __FUNCTION__, uctrl_dev.minor);
+		disable_irq(driver->irq);
 		free_irq(driver->irq, driver);
 		return -ENODEV;
 	}
 
 	driver->regs->uctrl_intr = UCTRL_INTR_RXNE_REQ|UCTRL_INTR_RXNE_MSK;
-	printk("uctrl: 0x%p (irq %d)\n", driver->regs, driver->irq);
+	printk("uctrl: 0x%x (irq %s)\n", driver->regs, __irq_itoa(driver->irq));
 	uctrl_get_event_status();
 	uctrl_get_external_status();
         return 0;
@@ -411,10 +414,12 @@ static void __exit ts102_uctrl_cleanup(void)
 	struct uctrl_driver *driver = &drv;
 
 	misc_deregister(&uctrl_dev);
-	if (driver->irq)
+	if (driver->irq) {
+		disable_irq(driver->irq);
 		free_irq(driver->irq, driver);
+	}
 	if (driver->regs)
-		driver->regs = NULL;
+		driver->regs = 0;
 }
 
 module_init(ts102_uctrl_init);

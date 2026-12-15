@@ -1,7 +1,10 @@
 #
-# Makefile for the Linux Bluetooth BNEP layer.
+# Makefile for the Linux Bluetooth BNEP layer
 #
 
-obj-$(CONFIG_BT_BNEP) += bnep.o
+O_TARGET := bnep.o
 
-bnep-objs := core.o sock.o netdev.o
+obj-y	 := core.o sock.o netdev.o crc32.o
+obj-m    += $(O_TARGET)
+
+include $(TOPDIR)/Rules.make

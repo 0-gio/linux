@@ -2,118 +2,109 @@
 /******************************************************************************
  *
  * Name: hwtimer.c - ACPI Power Management Timer Interface
+ *              $Revision: 1.1.1.1 $
  *
  *****************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2006, R. Byron Moore
- * All rights reserved.
+ *  Copyright (C) 2000, 2001 R. Byron Moore
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions, and the following disclaimer,
- *    without modification.
- * 2. Redistributions in binary form must reproduce at minimum a disclaimer
- *    substantially similar to the "NO WARRANTY" disclaimer below
- *    ("Disclaimer") and any redistribution must be conditioned upon
- *    including a substantially similar Disclaimer requirement for further
- *    binary redistribution.
- * 3. Neither the names of the above-listed copyright holders nor the names
- *    of any contributors may be used to endorse or promote products derived
- *    from this software without specific prior written permission.
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
  *
- * Alternatively, this software may be distributed under the terms of the
- * GNU General Public License ("GPL") version 2 as published by the Free
- * Software Foundation.
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
  *
- * NO WARRANTY
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
- * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTIBILITY AND FITNESS FOR
- * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
- * HOLDERS OR CONTRIBUTORS BE LIABLE FOR SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
- * STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
- * IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGES.
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program; if not, write to the Free Software
+ *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
-#include <acpi/acpi.h>
+#include "acpi.h"
+#include "achware.h"
 
 #define _COMPONENT          ACPI_HARDWARE
-ACPI_MODULE_NAME("hwtimer")
+	 MODULE_NAME         ("hwtimer")
+
 
 /******************************************************************************
  *
- * FUNCTION:    acpi_get_timer_resolution
+ * FUNCTION:    Acpi_get_timer_resolution
  *
- * PARAMETERS:  Resolution          - Where the resolution is returned
+ * PARAMETERS:  none
  *
- * RETURN:      Status and timer resolution
+ * RETURN:      Number of bits of resolution in the PM Timer (24 or 32).
  *
- * DESCRIPTION: Obtains resolution of the ACPI PM Timer (24 or 32 bits).
+ * DESCRIPTION: Obtains resolution of the ACPI PM Timer.
  *
  ******************************************************************************/
-acpi_status acpi_get_timer_resolution(u32 * resolution)
+
+acpi_status
+acpi_get_timer_resolution (
+	u32                     *resolution)
 {
-	ACPI_FUNCTION_TRACE(acpi_get_timer_resolution);
+	FUNCTION_TRACE ("Acpi_get_timer_resolution");
+
 
 	if (!resolution) {
-		return_ACPI_STATUS(AE_BAD_PARAMETER);
+		return_ACPI_STATUS (AE_BAD_PARAMETER);
 	}
 
-	if (acpi_gbl_FADT->tmr_val_ext == 0) {
+	if (0 == acpi_gbl_FADT->tmr_val_ext) {
 		*resolution = 24;
-	} else {
+	}
+
+	else {
 		*resolution = 32;
 	}
 
-	return_ACPI_STATUS(AE_OK);
+	return_ACPI_STATUS (AE_OK);
 }
 
-ACPI_EXPORT_SYMBOL(acpi_get_timer_resolution)
 
 /******************************************************************************
  *
- * FUNCTION:    acpi_get_timer
+ * FUNCTION:    Acpi_get_timer
  *
- * PARAMETERS:  Ticks               - Where the timer value is returned
+ * PARAMETERS:  none
  *
- * RETURN:      Status and current timer value (ticks)
+ * RETURN:      Current value of the ACPI PM Timer (in ticks).
  *
- * DESCRIPTION: Obtains current value of ACPI PM Timer (in ticks).
+ * DESCRIPTION: Obtains current value of ACPI PM Timer.
  *
  ******************************************************************************/
-acpi_status acpi_get_timer(u32 * ticks)
-{
-	acpi_status status;
 
-	ACPI_FUNCTION_TRACE(acpi_get_timer);
+acpi_status
+acpi_get_timer (
+	u32                     *ticks)
+{
+	FUNCTION_TRACE ("Acpi_get_timer");
+
 
 	if (!ticks) {
-		return_ACPI_STATUS(AE_BAD_PARAMETER);
+		return_ACPI_STATUS (AE_BAD_PARAMETER);
 	}
 
-	status = acpi_hw_low_level_read(32, ticks, &acpi_gbl_FADT->xpm_tmr_blk);
+	acpi_os_read_port ((ACPI_IO_ADDRESS)
+		ACPI_GET_ADDRESS (acpi_gbl_FADT->Xpm_tmr_blk.address), ticks, 32);
 
-	return_ACPI_STATUS(status);
+	return_ACPI_STATUS (AE_OK);
 }
 
-ACPI_EXPORT_SYMBOL(acpi_get_timer)
 
 /******************************************************************************
  *
- * FUNCTION:    acpi_get_timer_duration
+ * FUNCTION:    Acpi_get_timer_duration
  *
- * PARAMETERS:  start_ticks         - Starting timestamp
- *              end_ticks           - End timestamp
- *              time_elapsed        - Where the elapsed time is returned
+ * PARAMETERS:  Start_ticks
+ *              End_ticks
+ *              Time_elapsed
  *
- * RETURN:      Status and time_elapsed
+ * RETURN:      Time_elapsed
  *
  * DESCRIPTION: Computes the time elapsed (in microseconds) between two
  *              PM Timer time stamps, taking into account the possibility of
@@ -124,63 +115,107 @@ ACPI_EXPORT_SYMBOL(acpi_get_timer)
  *              transitions (unlike many CPU timestamp counters) -- making it
  *              a versatile and accurate timer.
  *
- *              Note that this function accommodates only a single timer
+ *              Note that this function accomodates only a single timer
  *              rollover.  Thus for 24-bit timers, this function should only
  *              be used for calculating durations less than ~4.6 seconds
- *              (~20 minutes for 32-bit timers) -- calculations below:
- *
- *              2**24 Ticks / 3,600,000 Ticks/Sec = 4.66 sec
- *              2**32 Ticks / 3,600,000 Ticks/Sec = 1193 sec or 19.88 minutes
+ *              (~20 hours for 32-bit timers).
  *
  ******************************************************************************/
-acpi_status
-acpi_get_timer_duration(u32 start_ticks, u32 end_ticks, u32 * time_elapsed)
-{
-	acpi_status status;
-	u32 delta_ticks;
-	acpi_integer quotient;
 
-	ACPI_FUNCTION_TRACE(acpi_get_timer_duration);
+acpi_status
+acpi_get_timer_duration (
+	u32                     start_ticks,
+	u32                     end_ticks,
+	u32                     *time_elapsed)
+{
+	u32                     delta_ticks = 0;
+	u32                     seconds = 0;
+	u32                     milliseconds = 0;
+	u32                     microseconds = 0;
+	u32                     remainder = 0;
+
+
+	FUNCTION_TRACE ("Acpi_get_timer_duration");
+
 
 	if (!time_elapsed) {
-		return_ACPI_STATUS(AE_BAD_PARAMETER);
+		return_ACPI_STATUS (AE_BAD_PARAMETER);
 	}
 
 	/*
 	 * Compute Tick Delta:
-	 * Handle (max one) timer rollovers on 24-bit versus 32-bit timers.
+	 * -------------------
+	 * Handle (max one) timer rollovers on 24- versus 32-bit timers.
 	 */
 	if (start_ticks < end_ticks) {
 		delta_ticks = end_ticks - start_ticks;
-	} else if (start_ticks > end_ticks) {
-		if (acpi_gbl_FADT->tmr_val_ext == 0) {
+	}
 
-			/* 24-bit Timer */
+	else if (start_ticks > end_ticks) {
+		/* 24-bit Timer */
 
-			delta_ticks =
-			    (((0x00FFFFFF - start_ticks) +
-			      end_ticks) & 0x00FFFFFF);
-		} else {
-			/* 32-bit Timer */
+		if (0 == acpi_gbl_FADT->tmr_val_ext) {
+			delta_ticks = (((0x00FFFFFF - start_ticks) + end_ticks) & 0x00FFFFFF);
+		}
 
+		/* 32-bit Timer */
+
+		else {
 			delta_ticks = (0xFFFFFFFF - start_ticks) + end_ticks;
 		}
-	} else {		/* start_ticks == end_ticks */
+	}
 
+	else {
 		*time_elapsed = 0;
-		return_ACPI_STATUS(AE_OK);
+		return_ACPI_STATUS (AE_OK);
 	}
 
 	/*
-	 * Compute Duration (Requires a 64-bit multiply and divide):
+	 * Compute Duration:
+	 * -----------------
+	 * Since certain compilers (gcc/Linux, argh!) don't support 64-bit
+	 * divides in kernel-space we have to do some trickery to preserve
+	 * accuracy while using 32-bit math.
 	 *
-	 * time_elapsed = (delta_ticks * 1000000) / PM_TIMER_FREQUENCY;
+	 * TBD: Change to use 64-bit math when supported.
+	 *
+	 * The process is as follows:
+	 *  1. Compute the number of seconds by dividing Delta Ticks by
+	 *     the timer frequency.
+	 *  2. Compute the number of milliseconds in the remainder from step #1
+	 *     by multiplying by 1000 and then dividing by the timer frequency.
+	 *  3. Compute the number of microseconds in the remainder from step #2
+	 *     by multiplying by 1000 and then dividing by the timer frequency.
+	 *  4. Add the results from steps 1, 2, and 3 to get the total duration.
+	 *
+	 * Example: The time elapsed for Delta_ticks = 0xFFFFFFFF should be
+	 *          1199864031 microseconds.  This is computed as follows:
+	 *          Step #1: Seconds = 1199; Remainder = 3092840
+	 *          Step #2: Milliseconds = 864; Remainder = 113120
+	 *          Step #3: Microseconds = 31; Remainder = <don't care!>
 	 */
-	status = acpi_ut_short_divide(((u64) delta_ticks) * 1000000,
-				      PM_TIMER_FREQUENCY, &quotient, NULL);
 
-	*time_elapsed = (u32) quotient;
-	return_ACPI_STATUS(status);
+	/* Step #1 */
+
+	seconds = delta_ticks / PM_TIMER_FREQUENCY;
+	remainder = delta_ticks % PM_TIMER_FREQUENCY;
+
+	/* Step #2 */
+
+	milliseconds = (remainder * 1000) / PM_TIMER_FREQUENCY;
+	remainder = (remainder * 1000) % PM_TIMER_FREQUENCY;
+
+	/* Step #3 */
+
+	microseconds = (remainder * 1000) / PM_TIMER_FREQUENCY;
+
+	/* Step #4 */
+
+	*time_elapsed = seconds * 1000000;
+	*time_elapsed += milliseconds * 1000;
+	*time_elapsed += microseconds;
+
+	return_ACPI_STATUS (AE_OK);
 }
 
-ACPI_EXPORT_SYMBOL(acpi_get_timer_duration)
+

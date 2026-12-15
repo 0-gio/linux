@@ -4,21 +4,24 @@
 #include <linux/raid/md.h>
 
 struct dev_info {
-	mdk_rdev_t	*rdev;
-	sector_t	size;
-	sector_t	offset;
+	kdev_t		dev;
+	unsigned long	size;
+	unsigned long	offset;
 };
 
 typedef struct dev_info dev_info_t;
 
+struct linear_hash
+{
+	dev_info_t *dev0, *dev1;
+};
+
 struct linear_private_data
 {
-	struct linear_private_data *prev;	/* earlier version */
-	dev_info_t		**hash_table;
-	sector_t		hash_spacing;
-	sector_t		array_size;
-	int			preshift; /* shift before dividing by hash_spacing */
-	dev_info_t		disks[0];
+	struct linear_hash	*hash_table;
+	dev_info_t		disks[MD_SB_DISKS];
+	dev_info_t		*smallest;
+	int			nr_zones;
 };
 
 

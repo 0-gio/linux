@@ -27,7 +27,6 @@ struct uPD98402_priv {
 	struct k_sonet_stats sonet_stats;/* link diagnostics */
 	unsigned char framing;		/* SONET/SDH framing */
 	int loop_mode;			/* loopback mode */
-	spinlock_t lock;
 };
 
 
@@ -37,7 +36,7 @@ struct uPD98402_priv {
 #define GET(reg) dev->ops->phy_get(dev,uPD98402_##reg)
 
 
-static int fetch_stats(struct atm_dev *dev,struct sonet_stats __user *arg,int zero)
+static int fetch_stats(struct atm_dev *dev,struct sonet_stats *arg,int zero)
 {
 	struct sonet_stats tmp;
  	int error = 0;
@@ -72,27 +71,29 @@ static int set_framing(struct atm_dev *dev,unsigned char framing)
 		default:
 			return -EINVAL;
 	}
-	spin_lock_irqsave(&PRIV(dev)->lock, flags);
+	save_flags(flags);
+	cli();
 	PUT(set[0],C11T);
 	PUT(set[1],C12T);
 	PUT(set[2],C13T);
 	PUT((GET(MDR) & ~uPD98402_MDR_SS_MASK) | (set[3] <<
 	    uPD98402_MDR_SS_SHIFT),MDR);
-	spin_unlock_irqrestore(&PRIV(dev)->lock, flags);
+	restore_flags(flags);
 	return 0;
 }
 
 
-static int get_sense(struct atm_dev *dev,u8 __user *arg)
+static int get_sense(struct atm_dev *dev,u8 *arg)
 {
 	unsigned long flags;
 	unsigned char s[3];
 
-	spin_lock_irqsave(&PRIV(dev)->lock, flags);
+	save_flags(flags);
+	cli();
 	s[0] = GET(C11R);
 	s[1] = GET(C12R);
 	s[2] = GET(C13R);
-	spin_unlock_irqrestore(&PRIV(dev)->lock, flags);
+	restore_flags(flags);
 	return (put_user(s[0], arg) || put_user(s[1], arg+1) ||
 	    put_user(s[2], arg+2) || put_user(0xff, arg+3) ||
 	    put_user(0xff, arg+4) || put_user(0xff, arg+5)) ? -EFAULT : 0;
@@ -132,28 +133,29 @@ static int set_loopback(struct atm_dev *dev,int mode)
 }
 
 
-static int uPD98402_ioctl(struct atm_dev *dev,unsigned int cmd,void __user *arg)
+static int uPD98402_ioctl(struct atm_dev *dev,unsigned int cmd,void *arg)
 {
 	switch (cmd) {
 
 		case SONET_GETSTATZ:
                 case SONET_GETSTAT:
-			return fetch_stats(dev,arg, cmd == SONET_GETSTATZ);
+			return fetch_stats(dev,(struct sonet_stats *) arg,
+			    cmd == SONET_GETSTATZ);
 		case SONET_SETFRAMING:
-			return set_framing(dev, (int)(unsigned long)arg);
+			return set_framing(dev,(int) (long) arg);
 		case SONET_GETFRAMING:
-			return put_user(PRIV(dev)->framing,(int __user *)arg) ?
+			return put_user(PRIV(dev)->framing,(int *) arg) ?
 			    -EFAULT : 0;
 		case SONET_GETFRSENSE:
 			return get_sense(dev,arg);
 		case ATM_SETLOOP:
-			return set_loopback(dev, (int)(unsigned long)arg);
+			return set_loopback(dev,(int) (long) arg);
 		case ATM_GETLOOP:
-			return put_user(PRIV(dev)->loop_mode,(int __user *)arg) ?
+			return put_user(PRIV(dev)->loop_mode,(int *) arg) ?
 			    -EFAULT : 0;
 		case ATM_QUERYLOOP:
 			return put_user(ATM_LM_LOC_PHY | ATM_LM_LOC_ATM |
-			    ATM_LM_RMT_PHY,(int __user *)arg) ? -EFAULT : 0;
+			    ATM_LM_RMT_PHY,(int *) arg) ? -EFAULT : 0;
 		default:
 			return -ENOIOCTLCMD;
 	}
@@ -210,9 +212,8 @@ static void uPD98402_int(struct atm_dev *dev)
 static int uPD98402_start(struct atm_dev *dev)
 {
 	DPRINTK("phy_start\n");
-	if (!(dev->dev_data = kmalloc(sizeof(struct uPD98402_priv),GFP_KERNEL)))
+	if (!(PRIV(dev) = kmalloc(sizeof(struct uPD98402_priv),GFP_KERNEL)))
 		return -ENOMEM;
-	spin_lock_init(&PRIV(dev)->lock);
 	memset(&PRIV(dev)->sonet_stats,0,sizeof(struct k_sonet_stats));
 	(void) GET(PCR); /* clear performance events */
 	PUT(uPD98402_PFM_FJ,PCMR); /* ignore frequency adj */
@@ -238,14 +239,14 @@ static int uPD98402_stop(struct atm_dev *dev)
 
 
 static const struct atmphy_ops uPD98402_ops = {
-	.start		= uPD98402_start,
-	.ioctl		= uPD98402_ioctl,
-	.interrupt	= uPD98402_int,
-	.stop		= uPD98402_stop,
+	start:		uPD98402_start,
+	ioctl:		uPD98402_ioctl,
+	interrupt:	uPD98402_int,
+	stop:		uPD98402_stop,
 };
 
 
-int uPD98402_init(struct atm_dev *dev)
+int __init uPD98402_init(struct atm_dev *dev)
 {
 DPRINTK("phy_init\n");
 	dev->phy = &uPD98402_ops;
@@ -253,13 +254,22 @@ DPRINTK("phy_init\n");
 }
 
 
+#ifdef MODULE
 MODULE_LICENSE("GPL");
 
 EXPORT_SYMBOL(uPD98402_init);
 
-static __init int uPD98402_module_init(void)
+ 
+int init_module(void)
 {
+	MOD_INC_USE_COUNT;
 	return 0;
 }
-module_init(uPD98402_module_init);
-/* module_exit not defined so not unloadable */
+
+
+void cleanup_module(void)
+{
+	/* Nay */
+}
+ 
+#endif

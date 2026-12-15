@@ -17,9 +17,9 @@
 #define CLIP_CHECK_INTERVAL	 10	/* check every ten seconds */
 
 #define	SIOCMKCLIP	_IO('a',ATMIOC_CLIP)	/* create IP interface */
-//#ifdef CONFIG_MACH_ADI_FUSIV
-#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
-#define SIOCDLCLIP      _IO('d',ATMIOC_CLIP)    /* delete IP interface */
+
+#ifdef __KERNEL__
+extern const unsigned char llc_oui[6];
 #endif
 
 #endif

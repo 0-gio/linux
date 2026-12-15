@@ -1,10 +1,10 @@
 /*
  *	For declaring structures shared with assembly routines
  *
- *	$Id: asstruct.h,v 1.1.1.1 1994/10/23 05:08:32 rick Exp $
+ *	$Id: dgrs_asstruct.h,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $
  */
 
-#ifdef ASSEMBLER
+#if ASSEMBLER
 
 #	define MO(t,a)		(a)
 #	define VMO(t,a)		(a)
@@ -19,7 +19,7 @@
 #	define	S1(t,x)		_Off=(_Off+0)&~0; x=_Off; _Off=_Off+1
 #	define	S2(t,x)		_Off=(_Off+1)&~1; x=_Off; _Off=_Off+2
 #	define	S4(t,x)		_Off=(_Off+3)&~3; x=_Off; _Off=_Off+4
-#	define	END_STRUCT(x)	_Off=(_Off+3)&~3; x=_Off
+#	define	END_STRUCT(x)	_Off=(_Off+3)&~3; x=_Off 
 
 #else	/* C */
 

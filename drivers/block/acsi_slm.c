@@ -65,6 +65,7 @@ not be guaranteed. There are several ways to assure this:
 #include <linux/time.h>
 #include <linux/mm.h>
 #include <linux/slab.h>
+#include <linux/devfs_fs_kernel.h>
 #include <linux/smp_lock.h>
 
 #include <asm/pgtable.h>
@@ -94,6 +95,8 @@ not be guaranteed. There are several ways to assure this:
  */
 #define	SLM_CONT_CNT_REPROG
 
+#define MAJOR_NR ACSI_MAJOR
+
 #define CMDSET_TARG_LUN(cmd,targ,lun)			\
     do {										\
 		cmd[0] = (cmd[0] & ~0xe0) | (targ)<<5;	\
@@ -118,8 +121,8 @@ static char slmmselect_cmd[6]  = { 0x15, 0, 0, 0, 0, 0 };
 static struct slm {
 	unsigned	target;			/* target number */
 	unsigned	lun;			/* LUN in target controller */
-	atomic_t	wr_ok; 			/* set to 0 if output part busy */
-	atomic_t	rd_ok;			/* set to 0 if status part busy */
+	unsigned	wbusy : 1;		/* output part busy */
+	unsigned	rbusy : 1;		/* status part busy */
 } slm_info[MAX_SLM];
 
 int N_SLM_Printers = 0;
@@ -246,7 +249,7 @@ static int slm_getstats( char *buffer, int device );
 static ssize_t slm_read( struct file* file, char *buf, size_t count, loff_t
                          *ppos );
 static void start_print( int device );
-static irqreturn_t slm_interrupt(int irc, void *data);
+static void slm_interrupt(int irc, void *data, struct pt_regs *fp);
 static void slm_test_ready( unsigned long dummy );
 static void set_dma_addr( unsigned long paddr );
 static unsigned long get_dma_addr( void );
@@ -267,15 +270,15 @@ static int slm_get_pagesize( int device, int *w, int *h );
 /************************* End of Prototypes **************************/
 
 
-static DEFINE_TIMER(slm_timer, slm_test_ready, 0, 0);
+static struct timer_list slm_timer = { function: slm_test_ready };
 
 static struct file_operations slm_fops = {
-	.owner =	THIS_MODULE,
-	.read =		slm_read,
-	.write =	slm_write,
-	.ioctl =	slm_ioctl,
-	.open =		slm_open,
-	.release =	slm_release,
+	owner:		THIS_MODULE,
+	read:		slm_read,
+	write:		slm_write,
+	ioctl:		slm_ioctl,
+	open:		slm_open,
+	release:	slm_release,
 };
 
 
@@ -368,10 +371,12 @@ static ssize_t slm_read( struct file *file, char *buf, size_t count,
 	int length;
 	int end;
 
+	if (count < 0)
+		return( -EINVAL );
 	if (!(page = __get_free_page( GFP_KERNEL )))
 		return( -ENOMEM );
 	
-	length = slm_getstats( (char *)page, iminor(node) );
+	length = slm_getstats( (char *)page, MINOR(node->i_rdev) );
 	if (length < 0) {
 		count = length;
 		goto out;
@@ -452,7 +457,7 @@ static void start_print( int device )
 
 /* Only called when an error happened or at the end of a page */
 
-static irqreturn_t slm_interrupt(int irc, void *data)
+static void slm_interrupt(int irc, void *data, struct pt_regs *fp)
 
 {	unsigned long	addr;
 	int				stat;
@@ -473,7 +478,6 @@ static irqreturn_t slm_interrupt(int irc, void *data)
 	wake_up( &print_wait );
 	stdma_release();
 	ENABLE_IRQ();
-	return IRQ_HANDLED;
 }
 
 
@@ -498,11 +502,12 @@ static void slm_test_ready( unsigned long dummy )
 	int			   did_wait = 0;
 #endif
 
-	local_irq_save(flags);
-
+	save_flags(flags);
+	cli();
+	
 	addr = get_dma_addr();
 	if ((d = SLMEndAddr - addr) > 0) {
-		local_irq_restore(flags);
+		restore_flags(flags);
 		
 		/* slice not yet finished, decide whether to start another timer or to
 		 * busy-wait */
@@ -520,7 +525,7 @@ static void slm_test_ready( unsigned long dummy )
 		do_gettimeofday( &start_tm );
 		did_wait = 1;
 #endif
-		local_irq_disable();
+		cli();
 		while( get_dma_addr() < SLMEndAddr )
 			barrier();
 	}
@@ -544,7 +549,7 @@ static void slm_test_ready( unsigned long dummy )
 	DMA_LONG_WRITE( SLM_DMA_AMOUNT, 0x112 );
 #endif
 	
-	local_irq_restore(flags);
+	restore_flags(flags);
 
 #ifdef DEBUG
 	if (did_wait) {
@@ -581,9 +586,10 @@ static void slm_test_ready( unsigned long dummy )
 
 static void set_dma_addr( unsigned long paddr )
 
-{	unsigned long flags;
-
-	local_irq_save(flags);
+{	unsigned long	flags;
+	
+	save_flags(flags);  
+	cli();
 	dma_wd.dma_lo = (unsigned char)paddr;
 	paddr >>= 8;
 	MFPDELAY();
@@ -595,7 +601,7 @@ static void set_dma_addr( unsigned long paddr )
 	else
 		dma_wd.dma_hi = (unsigned char)paddr;
 	MFPDELAY();
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 
@@ -619,7 +625,7 @@ static ssize_t slm_write( struct file *file, const char *buf, size_t count,
 
 {
 	struct inode *node = file->f_dentry->d_inode;
-	int		device = iminor(node);
+	int		device = MINOR( node->i_rdev );
 	int		n, filled, w, h;
 
 	while( SLMState == PRINTING ||
@@ -691,7 +697,7 @@ static ssize_t slm_write( struct file *file, const char *buf, size_t count,
 static int slm_ioctl( struct inode *inode, struct file *file,
 					  unsigned int cmd, unsigned long arg )
 
-{	int		device = iminor(inode), err;
+{	int		device = MINOR( inode->i_rdev ), err;
 	
 	/* I can think of setting:
 	 *  - manual feed
@@ -765,24 +771,22 @@ static int slm_open( struct inode *inode, struct file *file )
 {	int device;
 	struct slm *sip;
 	
-	device = iminor(inode);
+	device = MINOR(inode->i_rdev);
 	if (device >= N_SLM_Printers)
 		return( -ENXIO );
 	sip = &slm_info[device];
 
 	if (file->f_mode & 2) {
 		/* open for writing is exclusive */
-		if ( !atomic_dec_and_test(&sip->wr_ok) ) {
-			atomic_inc(&sip->wr_ok);	
+		if (sip->wbusy)
 			return( -EBUSY );
-		}
+		sip->wbusy = 1;
 	}
 	if (file->f_mode & 1) {
-		/* open for reading is exclusive */
-                if ( !atomic_dec_and_test(&sip->rd_ok) ) {
-                        atomic_inc(&sip->rd_ok);
-                        return( -EBUSY );
-                }
+		/* open for writing is exclusive */
+		if (sip->rbusy)
+			return( -EBUSY );
+		sip->rbusy = 1;
 	}
 
 	return( 0 );
@@ -794,13 +798,15 @@ static int slm_release( struct inode *inode, struct file *file )
 {	int device;
 	struct slm *sip;
 	
-	device = iminor(inode);
+	device = MINOR(inode->i_rdev);
 	sip = &slm_info[device];
 
+	lock_kernel();
 	if (file->f_mode & 2)
-		atomic_inc( &sip->wr_ok );
+		sip->wbusy = 0;
 	if (file->f_mode & 1)
-		atomic_inc( &sip->rd_ok );
+		sip->rbusy = 0;
+	unlock_kernel();
 	
 	return( 0 );
 }
@@ -977,8 +983,8 @@ int attach_slm( int target, int lun )
 
 	slm_info[N_SLM_Printers].target = target;
 	slm_info[N_SLM_Printers].lun    = lun;
-	atomic_set(&slm_info[N_SLM_Printers].wr_ok, 1 ); 
-	atomic_set(&slm_info[N_SLM_Printers].rd_ok, 1 );
+	slm_info[N_SLM_Printers].wbusy  = 0;
+	slm_info[N_SLM_Printers].rbusy  = 0;
 	
 	printk( KERN_INFO "  Printer: %s\n", SLMBuffer );
 	printk( KERN_INFO "Detected slm%d at id %d lun %d\n",
@@ -987,23 +993,28 @@ int attach_slm( int target, int lun )
 	return( 1 );
 }
 
+static devfs_handle_t devfs_handle;
+
 int slm_init( void )
 
 {
-	int i;
-	if (register_chrdev( ACSI_MAJOR, "slm", &slm_fops )) {
-		printk( KERN_ERR "Unable to get major %d for ACSI SLM\n", ACSI_MAJOR );
+	if (devfs_register_chrdev( MAJOR_NR, "slm", &slm_fops )) {
+		printk( KERN_ERR "Unable to get major %d for ACSI SLM\n", MAJOR_NR );
 		return -EBUSY;
 	}
 	
-	if (!(SLMBuffer = atari_stram_alloc( SLM_BUFFER_SIZE, "SLM" ))) {
+	if (!(SLMBuffer = atari_stram_alloc( SLM_BUFFER_SIZE, NULL, "SLM" ))) {
 		printk( KERN_ERR "Unable to get SLM ST-Ram buffer.\n" );
-		unregister_chrdev( ACSI_MAJOR, "slm" );
+		devfs_unregister_chrdev( MAJOR_NR, "slm" );
 		return -ENOMEM;
 	}
 	BufferP = SLMBuffer;
 	SLMState = IDLE;
 	
+	devfs_handle = devfs_mk_dir (NULL, "slm", NULL);
+	devfs_register_series (devfs_handle, "%u", MAX_SLM, DEVFS_FL_DEFAULT,
+			       MAJOR_NR, 0, S_IFCHR | S_IRUSR | S_IWUSR,
+			       &slm_fops, NULL);
 	return 0;
 }
 
@@ -1026,7 +1037,8 @@ int init_module(void)
 
 void cleanup_module(void)
 {
-	if (unregister_chrdev( ACSI_MAJOR, "slm" ) != 0)
+	devfs_unregister (devfs_handle);
+	if (devfs_unregister_chrdev( MAJOR_NR, "slm" ) != 0)
 		printk( KERN_ERR "acsi_slm: cleanup_module failed\n");
 	atari_stram_free( SLMBuffer );
 }

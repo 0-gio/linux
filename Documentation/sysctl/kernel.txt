@@ -16,53 +16,32 @@ before actually making adjustments.
 
 Currently, these files might (depending on your configuration)
 show up in /proc/sys/kernel:
-- acpi_video_flags
 - acct
-- core_pattern
-- core_uses_pid
 - ctrl-alt-del
 - dentry-state
 - domainname
 - hostname
-- hotplug
+- htab-reclaim                [ PPC only ]
 - java-appletviewer           [ binfmt_java, obsolete ]
 - java-interpreter            [ binfmt_java, obsolete ]
 - l2cr                        [ PPC only ]
 - modprobe                    ==> Documentation/kmod.txt
-- msgmax
-- msgmnb
-- msgmni
 - osrelease
 - ostype
 - overflowgid
 - overflowuid
 - panic
-- pid_max
 - powersave-nap               [ PPC only ]
 - printk
 - real-root-dev               ==> Documentation/initrd.txt
 - reboot-cmd                  [ SPARC only ]
-- rtsig-max
 - rtsig-nr
-- sem
+- rtsig-max
 - sg-big-buff                 [ generic SCSI device (sg) ]
-- shmall
 - shmmax                      [ sysv ipc ]
-- shmmni
-- stop-a                      [ SPARC only ]
-- sysrq                       ==> Documentation/sysrq.txt
 - tainted
-- threads-max
 - version
-
-==============================================================
-
-acpi_video_flags:
-
-flags
-
-See Doc*/kernel/power/video.txt, it allows mode of video boot to be
-set during run time.
+- zero-paged                  [ PPC only ]
 
 ==============================================================
 
@@ -80,44 +59,6 @@ seconds). Default:
 That is, suspend accounting if there left <= 2% free; resume it
 if we got >=4%; consider information about amount of free space
 valid for 30 seconds.
-
-==============================================================
-
-core_pattern:
-
-core_pattern is used to specify a core dumpfile pattern name.
-. max length 128 characters; default value is "core"
-. core_pattern is used as a pattern template for the output filename;
-  certain string patterns (beginning with '%') are substituted with
-  their actual values.
-. backward compatibility with core_uses_pid:
-	If core_pattern does not include "%p" (default does not)
-	and core_uses_pid is set, then .PID will be appended to
-	the filename.
-. corename format specifiers:
-	%<NUL>	'%' is dropped
-	%%	output one '%'
-	%p	pid
-	%u	uid
-	%g	gid
-	%s	signal number
-	%t	UNIX time of dump
-	%h	hostname
-	%e	executable filename
-	%<OTHER> both are dropped
-. If the first character of the pattern is a '|', the kernel will treat
-  the rest of the pattern as a command to run.  The core dump will be
-  written to the standard input of that program instead of to a file.
-
-==============================================================
-
-core_uses_pid:
-
-The default coredump filename is "core".  By setting
-core_uses_pid to 1, the coredump filename becomes core.PID.
-If core_pattern does not include "%p" (default does not)
-and core_uses_pid is set, then .PID will be appended to
-the filename.
 
 ==============================================================
 
@@ -144,8 +85,8 @@ domainname and hostname, i.e.:
 # echo "darkstar" > /proc/sys/kernel/hostname
 # echo "mydomain" > /proc/sys/kernel/domainname
 has the same effect as
-# hostname "darkstar"
-# domainname "mydomain"
+# hostname "darkstar" > /proc/sys/kernel/hostname
+# domainname "mydomain" > /proc/sys/kernel/domainname
 
 Note, however, that the classic darkstar.frop.org has the
 hostname "darkstar" and DNS (Internet Domain Name Server)
@@ -156,11 +97,12 @@ see the hostname(1) man page.
 
 ==============================================================
 
-hotplug:
+htab-reclaim: (PPC only)
 
-Path for the hotplug policy agent.
-Default value is "/sbin/hotplug".
-
+Setting this to a non-zero value, the PowerPC htab
+(see Documentation/powerpc/ppc_htab.txt) is pruned
+each time the system hits the idle loop.
+ 
 ==============================================================
 
 l2cr: (PPC only)
@@ -207,25 +149,6 @@ software watchdog, the recommended setting is 60.
 
 ==============================================================
 
-panic_on_oops:
-
-Controls the kernel's behaviour when an oops or BUG is encountered.
-
-0: try to continue operation
-
-1: panic immediatly.  If the `panic' sysctl is also non-zero then the
-   machine will be rebooted.
-
-==============================================================
-
-pid_max:
-
-PID allocation wrap value.  When the kenrel's next PID value
-reaches this value, it wraps back to a minimum PID value.
-PIDs of value pid_max or larger are not allocated.
-
-==============================================================
-
 powersave-nap: (PPC only)
 
 If set, Linux-PPC will use the 'nap' mode of powersaving,
@@ -236,7 +159,7 @@ otherwise the 'doze' mode will be used.
 printk:
 
 The four values in printk denote: console_loglevel,
-default_message_loglevel, minimum_console_loglevel and
+default_message_loglevel, minimum_console_level and
 default_console_loglevel respectively.
 
 These values influence printk() behavior when printing or
@@ -251,24 +174,10 @@ the different loglevels.
   console_loglevel can be set
 - default_console_loglevel: default value for console_loglevel
 
-==============================================================
-
-printk_ratelimit:
-
-Some warning messages are rate limited. printk_ratelimit specifies
-the minimum length of time between these messages (in jiffies), by
-default we allow one every 5 seconds.
-
-A value of 0 will disable rate limiting.
-
-==============================================================
-
-printk_ratelimit_burst:
-
-While long term we enforce one message per printk_ratelimit
-seconds, we do allow a burst of messages to pass through.
-printk_ratelimit_burst specifies the number of messages we can
-send before ratelimiting kicks in.
+Note: a quick look in linux/kernel/printk.c will reveal that
+these variables aren't put inside a structure, so their order
+in-core isn't formally guaranteed and garbage values _might_
+occur when the compiler changes. (???)
 
 ==============================================================
 
@@ -286,7 +195,7 @@ The file rtsig-max can be used to tune the maximum number
 of POSIX realtime (queued) signals that can be outstanding
 in the system.
 
-rtsig-nr shows the number of RT signals currently queued.
+Rtsig-nr shows the number of RT signals currently queued.
 
 ==============================================================
 
@@ -319,8 +228,15 @@ can be ORed together:
 
   1 - A module with a non-GPL license has been loaded, this
       includes modules with no license.
-      Set by modutils >= 2.4.9 and module-init-tools.
+      Set by modutils >= 2.4.9.
   2 - A module was force loaded by insmod -f.
-      Set by modutils >= 2.4.9 and module-init-tools.
-  4 - Unsafe SMP processors: SMP with CPUs not designed for SMP.
+      Set by modutils >= 2.4.9.
 
+==============================================================
+
+zero-paged: (PPC only)
+
+When enabled (non-zero), Linux-PPC will pre-zero pages in
+the idle loop, possibly speeding up get_free_pages. Since
+this only affects what the idle loop is doing, you should
+enable this and see if anything changes.

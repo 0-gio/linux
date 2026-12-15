@@ -5,7 +5,7 @@
  *
  *		IPv4 Forwarding Information Base: FIB frontend.
  *
- * Version:	$Id: fib_frontend.c,v 1.26 2001/10/31 21:55:54 davem Exp $
+ * Version:	$Id: fib_frontend.c,v 1.1.1.1 2003/06/23 22:18:45 jharrell Exp $
  *
  * Authors:	Alexey Kuznetsov, <kuznet@ms2.inr.ac.ru>
  *
@@ -15,11 +15,10 @@
  *		2 of the License, or (at your option) any later version.
  */
 
-#include <linux/module.h>
+#include <linux/config.h>
 #include <asm/uaccess.h>
 #include <asm/system.h>
-#include <linux/bitops.h>
-#include <linux/capability.h>
+#include <asm/bitops.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
@@ -30,14 +29,12 @@
 #include <linux/errno.h>
 #include <linux/in.h>
 #include <linux/inet.h>
-#include <linux/inetdevice.h>
 #include <linux/netdevice.h>
-#include <linux/if_addr.h>
 #include <linux/if_arp.h>
+#include <linux/proc_fs.h>
 #include <linux/skbuff.h>
 #include <linux/netlink.h>
 #include <linux/init.h>
-#include <linux/list.h>
 
 #include <net/ip.h>
 #include <net/protocol.h>
@@ -52,103 +49,128 @@
 
 #ifndef CONFIG_IP_MULTIPLE_TABLES
 
-struct fib_table *ip_fib_local_table;
-struct fib_table *ip_fib_main_table;
+#define RT_TABLE_MIN RT_TABLE_MAIN
 
-#define FIB_TABLE_HASHSZ 1
-static struct hlist_head fib_table_hash[FIB_TABLE_HASHSZ];
+struct fib_table *local_table;
+struct fib_table *main_table;
 
 #else
 
-#define FIB_TABLE_HASHSZ 256
-static struct hlist_head fib_table_hash[FIB_TABLE_HASHSZ];
+#define RT_TABLE_MIN 1
 
-struct fib_table *fib_new_table(u32 id)
+struct fib_table *fib_tables[RT_TABLE_MAX+1];
+
+struct fib_table *__fib_new_table(int id)
 {
 	struct fib_table *tb;
-	unsigned int h;
 
-	if (id == 0)
-		id = RT_TABLE_MAIN;
-	tb = fib_get_table(id);
-	if (tb)
-		return tb;
 	tb = fib_hash_init(id);
 	if (!tb)
 		return NULL;
-	h = id & (FIB_TABLE_HASHSZ - 1);
-	hlist_add_head_rcu(&tb->tb_hlist, &fib_table_hash[h]);
+	fib_tables[id] = tb;
 	return tb;
 }
 
-struct fib_table *fib_get_table(u32 id)
-{
-	struct fib_table *tb;
-	struct hlist_node *node;
-	unsigned int h;
 
-	if (id == 0)
-		id = RT_TABLE_MAIN;
-	h = id & (FIB_TABLE_HASHSZ - 1);
-	rcu_read_lock();
-	hlist_for_each_entry_rcu(tb, node, &fib_table_hash[h], tb_hlist) {
-		if (tb->tb_id == id) {
-			rcu_read_unlock();
-			return tb;
-		}
-	}
-	rcu_read_unlock();
-	return NULL;
-}
 #endif /* CONFIG_IP_MULTIPLE_TABLES */
 
-static void fib_flush(void)
+
+void fib_flush(void)
 {
 	int flushed = 0;
+#ifdef CONFIG_IP_MULTIPLE_TABLES
 	struct fib_table *tb;
-	struct hlist_node *node;
-	unsigned int h;
+	int id;
 
-	for (h = 0; h < FIB_TABLE_HASHSZ; h++) {
-		hlist_for_each_entry(tb, node, &fib_table_hash[h], tb_hlist)
-			flushed += tb->tb_flush(tb);
+	for (id = RT_TABLE_MAX; id>0; id--) {
+		if ((tb = fib_get_table(id))==NULL)
+			continue;
+		flushed += tb->tb_flush(tb);
 	}
+#else /* CONFIG_IP_MULTIPLE_TABLES */
+	flushed += main_table->tb_flush(main_table);
+	flushed += local_table->tb_flush(local_table);
+#endif /* CONFIG_IP_MULTIPLE_TABLES */
 
 	if (flushed)
 		rt_cache_flush(-1);
 }
 
+
+#ifdef CONFIG_PROC_FS
+
+/* 
+ *	Called from the PROCfs module. This outputs /proc/net/route.
+ *
+ *	It always works in backward compatibility mode.
+ *	The format of the file is not supposed to be changed.
+ */
+ 
+static int
+fib_get_procinfo(char *buffer, char **start, off_t offset, int length)
+{
+	int first = offset/128;
+	char *ptr = buffer;
+	int count = (length+127)/128;
+	int len;
+
+	*start = buffer + offset%128;
+	
+	if (--first < 0) {
+		sprintf(buffer, "%-127s\n", "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT");
+		--count;
+		ptr += 128;
+		first = 0;
+  	}
+
+	if (main_table && count > 0) {
+		int n = main_table->tb_get_info(main_table, ptr, first, count);
+		count -= n;
+		ptr += n*128;
+	}
+	len = ptr - *start;
+	if (len >= length)
+		return length;
+	if (len >= 0)
+		return len;
+	return 0;
+}
+
+#endif /* CONFIG_PROC_FS */
+
 /*
  *	Find the first device with a given source address.
  */
 
-struct net_device * ip_dev_find(__be32 addr)
+struct net_device * ip_dev_find(u32 addr)
 {
-	struct flowi fl = { .nl_u = { .ip4_u = { .daddr = addr } } };
+	struct rt_key key;
 	struct fib_result res;
 	struct net_device *dev = NULL;
 
+	memset(&key, 0, sizeof(key));
+	key.dst = addr;
 #ifdef CONFIG_IP_MULTIPLE_TABLES
 	res.r = NULL;
 #endif
 
-	if (!ip_fib_local_table ||
-	    ip_fib_local_table->tb_lookup(ip_fib_local_table, &fl, &res))
+	if (!local_table || local_table->tb_lookup(local_table, &key, &res)) {
 		return NULL;
+	}
 	if (res.type != RTN_LOCAL)
 		goto out;
 	dev = FIB_RES_DEV(res);
-
 	if (dev)
-		dev_hold(dev);
+		atomic_inc(&dev->refcnt);
+
 out:
 	fib_res_put(&res);
 	return dev;
 }
 
-unsigned inet_addr_type(__be32 addr)
+unsigned inet_addr_type(u32 addr)
 {
-	struct flowi		fl = { .nl_u = { .ip4_u = { .daddr = addr } } };
+	struct rt_key		key;
 	struct fib_result	res;
 	unsigned ret = RTN_BROADCAST;
 
@@ -157,14 +179,15 @@ unsigned inet_addr_type(__be32 addr)
 	if (MULTICAST(addr))
 		return RTN_MULTICAST;
 
+	memset(&key, 0, sizeof(key));
+	key.dst = addr;
 #ifdef CONFIG_IP_MULTIPLE_TABLES
 	res.r = NULL;
 #endif
 	
-	if (ip_fib_local_table) {
+	if (local_table) {
 		ret = RTN_UNICAST;
-		if (!ip_fib_local_table->tb_lookup(ip_fib_local_table,
-						   &fl, &res)) {
+		if (local_table->tb_lookup(local_table, &key, &res) == 0) {
 			ret = res.type;
 			fib_res_put(&res);
 		}
@@ -180,32 +203,35 @@ unsigned inet_addr_type(__be32 addr)
    - check, that packet arrived from expected physical interface.
  */
 
-int fib_validate_source(__be32 src, __be32 dst, u8 tos, int oif,
-			struct net_device *dev, __be32 *spec_dst, u32 *itag)
+int fib_validate_source(u32 src, u32 dst, u8 tos, int oif,
+			struct net_device *dev, u32 *spec_dst, u32 *itag)
 {
 	struct in_device *in_dev;
-	struct flowi fl = { .nl_u = { .ip4_u =
-				      { .daddr = src,
-					.saddr = dst,
-					.tos = tos } },
-			    .iif = oif };
+	struct rt_key key;
 	struct fib_result res;
 	int no_addr, rpf;
 	int ret;
 
+	key.dst = src;
+	key.src = dst;
+	key.tos = tos;
+	key.oif = 0;
+	key.iif = oif;
+	key.scope = RT_SCOPE_UNIVERSE;
+
 	no_addr = rpf = 0;
-	rcu_read_lock();
-	in_dev = __in_dev_get_rcu(dev);
+	read_lock(&inetdev_lock);
+	in_dev = __in_dev_get(dev);
 	if (in_dev) {
 		no_addr = in_dev->ifa_list == NULL;
 		rpf = IN_DEV_RPFILTER(in_dev);
 	}
-	rcu_read_unlock();
+	read_unlock(&inetdev_lock);
 
 	if (in_dev == NULL)
 		goto e_inval;
 
-	if (fib_lookup(&fl, &res))
+	if (fib_lookup(&key, &res))
 		goto last_resort;
 	if (res.type != RTN_UNICAST)
 		goto e_inval_res;
@@ -226,10 +252,10 @@ int fib_validate_source(__be32 src, __be32 dst, u8 tos, int oif,
 		goto last_resort;
 	if (rpf)
 		goto e_inval;
-	fl.oif = dev->ifindex;
+	key.oif = dev->ifindex;
 
 	ret = 0;
-	if (fib_lookup(&fl, &res) == 0) {
+	if (fib_lookup(&key, &res) == 0) {
 		if (res.type == RTN_UNICAST) {
 			*spec_dst = FIB_RES_PREFSRC(res);
 			ret = FIB_RES_NH(res).nh_scope >= RT_SCOPE_HOST;
@@ -253,190 +279,43 @@ e_inval:
 
 #ifndef CONFIG_IP_NOSIOCRT
 
-static inline __be32 sk_extract_addr(struct sockaddr *addr)
-{
-	return ((struct sockaddr_in *) addr)->sin_addr.s_addr;
-}
-
-static int put_rtax(struct nlattr *mx, int len, int type, u32 value)
-{
-	struct nlattr *nla;
-
-	nla = (struct nlattr *) ((char *) mx + len);
-	nla->nla_type = type;
-	nla->nla_len = nla_attr_size(4);
-	*(u32 *) nla_data(nla) = value;
-
-	return len + nla_total_size(4);
-}
-
-static int rtentry_to_fib_config(int cmd, struct rtentry *rt,
-				 struct fib_config *cfg)
-{
-	__be32 addr;
-	int plen;
-
-	memset(cfg, 0, sizeof(*cfg));
-
-	if (rt->rt_dst.sa_family != AF_INET)
-		return -EAFNOSUPPORT;
-
-	/*
-	 * Check mask for validity:
-	 * a) it must be contiguous.
-	 * b) destination must have all host bits clear.
-	 * c) if application forgot to set correct family (AF_INET),
-	 *    reject request unless it is absolutely clear i.e.
-	 *    both family and mask are zero.
-	 */
-	plen = 32;
-	addr = sk_extract_addr(&rt->rt_dst);
-	if (!(rt->rt_flags & RTF_HOST)) {
-		__be32 mask = sk_extract_addr(&rt->rt_genmask);
-
-		if (rt->rt_genmask.sa_family != AF_INET) {
-			if (mask || rt->rt_genmask.sa_family)
-				return -EAFNOSUPPORT;
-		}
-
-		if (bad_mask(mask, addr))
-			return -EINVAL;
-
-		plen = inet_mask_len(mask);
-	}
-
-	cfg->fc_dst_len = plen;
-	cfg->fc_dst = addr;
-
-	if (cmd != SIOCDELRT) {
-		cfg->fc_nlflags = NLM_F_CREATE;
-		cfg->fc_protocol = RTPROT_BOOT;
-	}
-
-	if (rt->rt_metric)
-		cfg->fc_priority = rt->rt_metric - 1;
-
-	if (rt->rt_flags & RTF_REJECT) {
-		cfg->fc_scope = RT_SCOPE_HOST;
-		cfg->fc_type = RTN_UNREACHABLE;
-		return 0;
-	}
-
-	cfg->fc_scope = RT_SCOPE_NOWHERE;
-	cfg->fc_type = RTN_UNICAST;
-
-	if (rt->rt_dev) {
-		char *colon;
-		struct net_device *dev;
-		char devname[IFNAMSIZ];
-
-		if (copy_from_user(devname, rt->rt_dev, IFNAMSIZ-1))
-			return -EFAULT;
-
-		devname[IFNAMSIZ-1] = 0;
-		colon = strchr(devname, ':');
-		if (colon)
-			*colon = 0;
-		dev = __dev_get_by_name(devname);
-		if (!dev)
-			return -ENODEV;
-		cfg->fc_oif = dev->ifindex;
-		if (colon) {
-			struct in_ifaddr *ifa;
-			struct in_device *in_dev = __in_dev_get_rtnl(dev);
-			if (!in_dev)
-				return -ENODEV;
-			*colon = ':';
-			for (ifa = in_dev->ifa_list; ifa; ifa = ifa->ifa_next)
-				if (strcmp(ifa->ifa_label, devname) == 0)
-					break;
-			if (ifa == NULL)
-				return -ENODEV;
-			cfg->fc_prefsrc = ifa->ifa_local;
-		}
-	}
-
-	addr = sk_extract_addr(&rt->rt_gateway);
-	if (rt->rt_gateway.sa_family == AF_INET && addr) {
-		cfg->fc_gw = addr;
-		if (rt->rt_flags & RTF_GATEWAY &&
-		    inet_addr_type(addr) == RTN_UNICAST)
-			cfg->fc_scope = RT_SCOPE_UNIVERSE;
-	}
-
-	if (cmd == SIOCDELRT)
-		return 0;
-
-	if (rt->rt_flags & RTF_GATEWAY && !cfg->fc_gw)
-		return -EINVAL;
-
-	if (cfg->fc_scope == RT_SCOPE_NOWHERE)
-		cfg->fc_scope = RT_SCOPE_LINK;
-
-	if (rt->rt_flags & (RTF_MTU | RTF_WINDOW | RTF_IRTT)) {
-		struct nlattr *mx;
-		int len = 0;
-
-		mx = kzalloc(3 * nla_total_size(4), GFP_KERNEL);
- 		if (mx == NULL)
-			return -ENOMEM;
-
-		if (rt->rt_flags & RTF_MTU)
-			len = put_rtax(mx, len, RTAX_ADVMSS, rt->rt_mtu - 40);
-
-		if (rt->rt_flags & RTF_WINDOW)
-			len = put_rtax(mx, len, RTAX_WINDOW, rt->rt_window);
-
-		if (rt->rt_flags & RTF_IRTT)
-			len = put_rtax(mx, len, RTAX_RTT, rt->rt_irtt << 3);
-
-		cfg->fc_mx = mx;
-		cfg->fc_mx_len = len;
-	}
-
-	return 0;
-}
-
 /*
  *	Handle IP routing ioctl calls. These are used to manipulate the routing tables
  */
  
-int ip_rt_ioctl(unsigned int cmd, void __user *arg)
+int ip_rt_ioctl(unsigned int cmd, void *arg)
 {
-	struct fib_config cfg;
-	struct rtentry rt;
 	int err;
+	struct kern_rta rta;
+	struct rtentry  r;
+	struct {
+		struct nlmsghdr nlh;
+		struct rtmsg	rtm;
+	} req;
 
 	switch (cmd) {
 	case SIOCADDRT:		/* Add a route */
 	case SIOCDELRT:		/* Delete a route */
 		if (!capable(CAP_NET_ADMIN))
 			return -EPERM;
-
-		if (copy_from_user(&rt, arg, sizeof(rt)))
+		if (copy_from_user(&r, arg, sizeof(struct rtentry)))
 			return -EFAULT;
-
 		rtnl_lock();
-		err = rtentry_to_fib_config(cmd, &rt, &cfg);
+		err = fib_convert_rtentry(cmd, &req.nlh, &req.rtm, &rta, &r);
 		if (err == 0) {
-			struct fib_table *tb;
-
 			if (cmd == SIOCDELRT) {
-				tb = fib_get_table(cfg.fc_table);
+				struct fib_table *tb = fib_get_table(req.rtm.rtm_table);
+				err = -ESRCH;
 				if (tb)
-					err = tb->tb_delete(tb, &cfg);
-				else
-					err = -ESRCH;
+					err = tb->tb_delete(tb, &req.rtm, &rta, &req.nlh, NULL);
 			} else {
-				tb = fib_new_table(cfg.fc_table);
+				struct fib_table *tb = fib_new_table(req.rtm.rtm_table);
+				err = -ENOBUFS;
 				if (tb)
-					err = tb->tb_insert(tb, &cfg);
-				else
-					err = -ENOBUFS;
+					err = tb->tb_insert(tb, &req.rtm, &rta, &req.nlh, NULL);
 			}
-
-			/* allocated by rtentry_to_fib_config() */
-			kfree(cfg.fc_mx);
+			if (rta.rta_mx)
+				kfree(rta.rta_mx);
 		}
 		rtnl_unlock();
 		return err;
@@ -453,164 +332,77 @@ int ip_rt_ioctl(unsigned int cmd, void *arg)
 
 #endif
 
-struct nla_policy rtm_ipv4_policy[RTA_MAX+1] __read_mostly = {
-	[RTA_DST]		= { .type = NLA_U32 },
-	[RTA_SRC]		= { .type = NLA_U32 },
-	[RTA_IIF]		= { .type = NLA_U32 },
-	[RTA_OIF]		= { .type = NLA_U32 },
-	[RTA_GATEWAY]		= { .type = NLA_U32 },
-	[RTA_PRIORITY]		= { .type = NLA_U32 },
-	[RTA_PREFSRC]		= { .type = NLA_U32 },
-	[RTA_METRICS]		= { .type = NLA_NESTED },
-	[RTA_MULTIPATH]		= { .len = sizeof(struct rtnexthop) },
-	[RTA_PROTOINFO]		= { .type = NLA_U32 },
-	[RTA_FLOW]		= { .type = NLA_U32 },
-	[RTA_MP_ALGO]		= { .type = NLA_U32 },
-};
-
-static int rtm_to_fib_config(struct sk_buff *skb, struct nlmsghdr *nlh,
-			     struct fib_config *cfg)
+static int inet_check_attr(struct rtmsg *r, struct rtattr **rta)
 {
-	struct nlattr *attr;
-	int err, remaining;
-	struct rtmsg *rtm;
+	int i;
 
-	err = nlmsg_validate(nlh, sizeof(*rtm), RTA_MAX, rtm_ipv4_policy);
-	if (err < 0)
-		goto errout;
-
-	memset(cfg, 0, sizeof(*cfg));
-
-	rtm = nlmsg_data(nlh);
-	cfg->fc_dst_len = rtm->rtm_dst_len;
-	cfg->fc_tos = rtm->rtm_tos;
-	cfg->fc_table = rtm->rtm_table;
-	cfg->fc_protocol = rtm->rtm_protocol;
-	cfg->fc_scope = rtm->rtm_scope;
-	cfg->fc_type = rtm->rtm_type;
-	cfg->fc_flags = rtm->rtm_flags;
-	cfg->fc_nlflags = nlh->nlmsg_flags;
-
-	cfg->fc_nlinfo.pid = NETLINK_CB(skb).pid;
-	cfg->fc_nlinfo.nlh = nlh;
-
-	nlmsg_for_each_attr(attr, nlh, sizeof(struct rtmsg), remaining) {
-		switch (attr->nla_type) {
-		case RTA_DST:
-			cfg->fc_dst = nla_get_be32(attr);
-			break;
-		case RTA_OIF:
-			cfg->fc_oif = nla_get_u32(attr);
-			break;
-		case RTA_GATEWAY:
-			cfg->fc_gw = nla_get_be32(attr);
-			break;
-		case RTA_PRIORITY:
-			cfg->fc_priority = nla_get_u32(attr);
-			break;
-		case RTA_PREFSRC:
-			cfg->fc_prefsrc = nla_get_be32(attr);
-			break;
-		case RTA_METRICS:
-			cfg->fc_mx = nla_data(attr);
-			cfg->fc_mx_len = nla_len(attr);
-			break;
-		case RTA_MULTIPATH:
-			cfg->fc_mp = nla_data(attr);
-			cfg->fc_mp_len = nla_len(attr);
-			break;
-		case RTA_FLOW:
-			cfg->fc_flow = nla_get_u32(attr);
-			break;
-		case RTA_MP_ALGO:
-			cfg->fc_mp_alg = nla_get_u32(attr);
-			break;
-		case RTA_TABLE:
-			cfg->fc_table = nla_get_u32(attr);
-			break;
+	for (i=1; i<=RTA_MAX; i++) {
+		struct rtattr *attr = rta[i-1];
+		if (attr) {
+			if (RTA_PAYLOAD(attr) < 4)
+				return -EINVAL;
+			if (i != RTA_MULTIPATH && i != RTA_METRICS)
+				rta[i-1] = (struct rtattr*)RTA_DATA(attr);
 		}
 	}
-
 	return 0;
-errout:
-	return err;
 }
 
 int inet_rtm_delroute(struct sk_buff *skb, struct nlmsghdr* nlh, void *arg)
 {
-	struct fib_config cfg;
-	struct fib_table *tb;
-	int err;
+	struct fib_table * tb;
+	struct rtattr **rta = arg;
+	struct rtmsg *r = NLMSG_DATA(nlh);
 
-	err = rtm_to_fib_config(skb, nlh, &cfg);
-	if (err < 0)
-		goto errout;
+	if (inet_check_attr(r, rta))
+		return -EINVAL;
 
-	tb = fib_get_table(cfg.fc_table);
-	if (tb == NULL) {
-		err = -ESRCH;
-		goto errout;
-	}
-
-	err = tb->tb_delete(tb, &cfg);
-errout:
-	return err;
+	tb = fib_get_table(r->rtm_table);
+	if (tb)
+		return tb->tb_delete(tb, r, (struct kern_rta*)rta, nlh, &NETLINK_CB(skb));
+	return -ESRCH;
 }
 
 int inet_rtm_newroute(struct sk_buff *skb, struct nlmsghdr* nlh, void *arg)
 {
-	struct fib_config cfg;
-	struct fib_table *tb;
-	int err;
+	struct fib_table * tb;
+	struct rtattr **rta = arg;
+	struct rtmsg *r = NLMSG_DATA(nlh);
 
-	err = rtm_to_fib_config(skb, nlh, &cfg);
-	if (err < 0)
-		goto errout;
+	if (inet_check_attr(r, rta))
+		return -EINVAL;
 
-	tb = fib_new_table(cfg.fc_table);
-	if (tb == NULL) {
-		err = -ENOBUFS;
-		goto errout;
-	}
-
-	err = tb->tb_insert(tb, &cfg);
-errout:
-	return err;
+	tb = fib_new_table(r->rtm_table);
+	if (tb)
+		return tb->tb_insert(tb, r, (struct kern_rta*)rta, nlh, &NETLINK_CB(skb));
+	return -ENOBUFS;
 }
 
 int inet_dump_fib(struct sk_buff *skb, struct netlink_callback *cb)
 {
-	unsigned int h, s_h;
-	unsigned int e = 0, s_e;
+	int t;
+	int s_t;
 	struct fib_table *tb;
-	struct hlist_node *node;
-	int dumped = 0;
 
-	if (nlmsg_len(cb->nlh) >= sizeof(struct rtmsg) &&
-	    ((struct rtmsg *) nlmsg_data(cb->nlh))->rtm_flags & RTM_F_CLONED)
+	if (NLMSG_PAYLOAD(cb->nlh, 0) >= sizeof(struct rtmsg) &&
+	    ((struct rtmsg*)NLMSG_DATA(cb->nlh))->rtm_flags&RTM_F_CLONED)
 		return ip_rt_dump(skb, cb);
 
-	s_h = cb->args[0];
-	s_e = cb->args[1];
+	s_t = cb->args[0];
+	if (s_t == 0)
+		s_t = cb->args[0] = RT_TABLE_MIN;
 
-	for (h = s_h; h < FIB_TABLE_HASHSZ; h++, s_e = 0) {
-		e = 0;
-		hlist_for_each_entry(tb, node, &fib_table_hash[h], tb_hlist) {
-			if (e < s_e)
-				goto next;
-			if (dumped)
-				memset(&cb->args[2], 0, sizeof(cb->args) -
-				                 2 * sizeof(cb->args[0]));
-			if (tb->tb_dump(tb, skb, cb) < 0)
-				goto out;
-			dumped = 1;
-next:
-			e++;
-		}
+	for (t=s_t; t<=RT_TABLE_MAX; t++) {
+		if (t < s_t) continue;
+		if (t > s_t)
+			memset(&cb->args[1], 0, sizeof(cb->args)-sizeof(cb->args[0]));
+		if ((tb = fib_get_table(t))==NULL)
+			continue;
+		if (tb->tb_dump(tb, skb, cb) < 0) 
+			break;
 	}
-out:
-	cb->args[1] = e;
-	cb->args[0] = h;
+
+	cb->args[0] = t;
 
 	return skb->len;
 }
@@ -622,18 +414,17 @@ out:
    only when netlink is already locked.
  */
 
-static void fib_magic(int cmd, int type, __be32 dst, int dst_len, struct in_ifaddr *ifa)
+static void fib_magic(int cmd, int type, u32 dst, int dst_len, struct in_ifaddr *ifa)
 {
-	struct fib_table *tb;
-	struct fib_config cfg = {
-		.fc_protocol = RTPROT_KERNEL,
-		.fc_type = type,
-		.fc_dst = dst,
-		.fc_dst_len = dst_len,
-		.fc_prefsrc = ifa->ifa_local,
-		.fc_oif = ifa->ifa_dev->dev->ifindex,
-		.fc_nlflags = NLM_F_CREATE | NLM_F_APPEND,
-	};
+	struct fib_table * tb;
+	struct {
+		struct nlmsghdr	nlh;
+		struct rtmsg	rtm;
+	} req;
+	struct kern_rta rta;
+
+	memset(&req.rtm, 0, sizeof(req.rtm));
+	memset(&rta, 0, sizeof(rta));
 
 	if (type == RTN_UNICAST)
 		tb = fib_new_table(RT_TABLE_MAIN);
@@ -643,27 +434,36 @@ static void fib_magic(int cmd, int type, __be32 dst, int dst_len, struct in_ifad
 	if (tb == NULL)
 		return;
 
-	cfg.fc_table = tb->tb_id;
+	req.nlh.nlmsg_len = sizeof(req);
+	req.nlh.nlmsg_type = cmd;
+	req.nlh.nlmsg_flags = NLM_F_REQUEST|NLM_F_CREATE|NLM_F_APPEND;
+	req.nlh.nlmsg_pid = 0;
+	req.nlh.nlmsg_seq = 0;
 
-	if (type != RTN_LOCAL)
-		cfg.fc_scope = RT_SCOPE_LINK;
-	else
-		cfg.fc_scope = RT_SCOPE_HOST;
+	req.rtm.rtm_dst_len = dst_len;
+	req.rtm.rtm_table = tb->tb_id;
+	req.rtm.rtm_protocol = RTPROT_KERNEL;
+	req.rtm.rtm_scope = (type != RTN_LOCAL ? RT_SCOPE_LINK : RT_SCOPE_HOST);
+	req.rtm.rtm_type = type;
+
+	rta.rta_dst = &dst;
+	rta.rta_prefsrc = &ifa->ifa_local;
+	rta.rta_oif = &ifa->ifa_dev->dev->ifindex;
 
 	if (cmd == RTM_NEWROUTE)
-		tb->tb_insert(tb, &cfg);
+		tb->tb_insert(tb, &req.rtm, &rta, &req.nlh, NULL);
 	else
-		tb->tb_delete(tb, &cfg);
+		tb->tb_delete(tb, &req.rtm, &rta, &req.nlh, NULL);
 }
 
-void fib_add_ifaddr(struct in_ifaddr *ifa)
+static void fib_add_ifaddr(struct in_ifaddr *ifa)
 {
 	struct in_device *in_dev = ifa->ifa_dev;
 	struct net_device *dev = in_dev->dev;
 	struct in_ifaddr *prim = ifa;
-	__be32 mask = ifa->ifa_mask;
-	__be32 addr = ifa->ifa_local;
-	__be32 prefix = ifa->ifa_address&mask;
+	u32 mask = ifa->ifa_mask;
+	u32 addr = ifa->ifa_local;
+	u32 prefix = ifa->ifa_address&mask;
 
 	if (ifa->ifa_flags&IFA_F_SECONDARY) {
 		prim = inet_ifa_byprefix(in_dev, prefix, mask);
@@ -679,7 +479,7 @@ void fib_add_ifaddr(struct in_ifaddr *ifa)
 		return;
 
 	/* Add broadcast address, if it is explicitly assigned. */
-	if (ifa->ifa_broadcast && ifa->ifa_broadcast != htonl(0xFFFFFFFF))
+	if (ifa->ifa_broadcast && ifa->ifa_broadcast != 0xFFFFFFFF)
 		fib_magic(RTM_NEWROUTE, RTN_BROADCAST, ifa->ifa_broadcast, 32, prim);
 
 	if (!ZERONET(prefix) && !(ifa->ifa_flags&IFA_F_SECONDARY) &&
@@ -701,8 +501,8 @@ static void fib_del_ifaddr(struct in_ifaddr *ifa)
 	struct net_device *dev = in_dev->dev;
 	struct in_ifaddr *ifa1;
 	struct in_ifaddr *prim = ifa;
-	__be32 brd = ifa->ifa_address|~ifa->ifa_mask;
-	__be32 any = ifa->ifa_address&ifa->ifa_mask;
+	u32 brd = ifa->ifa_address|~ifa->ifa_mask;
+	u32 any = ifa->ifa_address&ifa->ifa_mask;
 #define LOCAL_OK	1
 #define BRD_OK		2
 #define BRD0_OK		4
@@ -764,63 +564,6 @@ static void fib_del_ifaddr(struct in_ifaddr *ifa)
 #undef BRD1_OK
 }
 
-static void nl_fib_lookup(struct fib_result_nl *frn, struct fib_table *tb )
-{
-	
-	struct fib_result       res;
-	struct flowi            fl = { .nl_u = { .ip4_u = { .daddr = frn->fl_addr, 
-							    .fwmark = frn->fl_fwmark,
-							    .tos = frn->fl_tos,
-							    .scope = frn->fl_scope } } };
-	if (tb) {
-		local_bh_disable();
-
-		frn->tb_id = tb->tb_id;
-		frn->err = tb->tb_lookup(tb, &fl, &res);
-
-		if (!frn->err) {
-			frn->prefixlen = res.prefixlen;
-			frn->nh_sel = res.nh_sel;
-			frn->type = res.type;
-			frn->scope = res.scope;
-		}
-		local_bh_enable();
-	}
-}
-
-static void nl_fib_input(struct sock *sk, int len)
-{
-	struct sk_buff *skb = NULL;
-        struct nlmsghdr *nlh = NULL;
-	struct fib_result_nl *frn;
-	u32 pid;     
-	struct fib_table *tb;
-	
-	skb = skb_dequeue(&sk->sk_receive_queue);
-	nlh = (struct nlmsghdr *)skb->data;
-	if (skb->len < NLMSG_SPACE(0) || skb->len < nlh->nlmsg_len ||
-	    nlh->nlmsg_len < NLMSG_LENGTH(sizeof(*frn))) {
-		kfree_skb(skb);
-		return;
-	}
-	
-	frn = (struct fib_result_nl *) NLMSG_DATA(nlh);
-	tb = fib_get_table(frn->tb_id_in);
-
-	nl_fib_lookup(frn, tb);
-	
-	pid = nlh->nlmsg_pid;           /*pid of sending process */
-	NETLINK_CB(skb).pid = 0;         /* from kernel */
-	NETLINK_CB(skb).dst_pid = pid;
-	NETLINK_CB(skb).dst_group = 0;  /* unicast */
-	netlink_unicast(sk, skb, pid, MSG_DONTWAIT);
-}    
-
-static void nl_fib_lookup_init(void)
-{
-      netlink_kernel_create(NETLINK_FIB_LOOKUP, 0, nl_fib_input, THIS_MODULE);
-}
-
 static void fib_disable_ip(struct net_device *dev, int force)
 {
 	if (fib_sync_down(0, dev, force))
@@ -836,14 +579,11 @@ static int fib_inetaddr_event(struct notifier_block *this, unsigned long event, 
 	switch (event) {
 	case NETDEV_UP:
 		fib_add_ifaddr(ifa);
-#ifdef CONFIG_IP_ROUTE_MULTIPATH
-		fib_sync_up(ifa->ifa_dev->dev);
-#endif
 		rt_cache_flush(-1);
 		break;
 	case NETDEV_DOWN:
 		fib_del_ifaddr(ifa);
-		if (ifa->ifa_dev->ifa_list == NULL) {
+		if (ifa->ifa_dev && ifa->ifa_dev->ifa_list == NULL) {
 			/* Last address was deleted from this interface.
 			   Disable IP.
 			 */
@@ -859,12 +599,7 @@ static int fib_inetaddr_event(struct notifier_block *this, unsigned long event, 
 static int fib_netdev_event(struct notifier_block *this, unsigned long event, void *ptr)
 {
 	struct net_device *dev = ptr;
-	struct in_device *in_dev = __in_dev_get_rtnl(dev);
-
-	if (event == NETDEV_UNREGISTER) {
-		fib_disable_ip(dev, 2);
-		return NOTIFY_DONE;
-	}
+	struct in_device *in_dev = __in_dev_get(dev);
 
 	if (!in_dev)
 		return NOTIFY_DONE;
@@ -882,6 +617,9 @@ static int fib_netdev_event(struct notifier_block *this, unsigned long event, vo
 	case NETDEV_DOWN:
 		fib_disable_ip(dev, 0);
 		break;
+	case NETDEV_UNREGISTER:
+		fib_disable_ip(dev, 1);
+		break;
 	case NETDEV_CHANGEMTU:
 	case NETDEV_CHANGE:
 		rt_cache_flush(0);
@@ -890,33 +628,28 @@ static int fib_netdev_event(struct notifier_block *this, unsigned long event, vo
 	return NOTIFY_DONE;
 }
 
-static struct notifier_block fib_inetaddr_notifier = {
-	.notifier_call =fib_inetaddr_event,
+struct notifier_block fib_inetaddr_notifier = {
+	notifier_call:	fib_inetaddr_event,
 };
 
-static struct notifier_block fib_netdev_notifier = {
-	.notifier_call =fib_netdev_event,
+struct notifier_block fib_netdev_notifier = {
+	notifier_call:	fib_netdev_event,
 };
 
 void __init ip_fib_init(void)
 {
-	unsigned int i;
+#ifdef CONFIG_PROC_FS
+	proc_net_create("route",0,fib_get_procinfo);
+#endif		/* CONFIG_PROC_FS */
 
-	for (i = 0; i < FIB_TABLE_HASHSZ; i++)
-		INIT_HLIST_HEAD(&fib_table_hash[i]);
 #ifndef CONFIG_IP_MULTIPLE_TABLES
-	ip_fib_local_table = fib_hash_init(RT_TABLE_LOCAL);
-	hlist_add_head_rcu(&ip_fib_local_table->tb_hlist, &fib_table_hash[0]);
-	ip_fib_main_table  = fib_hash_init(RT_TABLE_MAIN);
-	hlist_add_head_rcu(&ip_fib_main_table->tb_hlist, &fib_table_hash[0]);
+	local_table = fib_hash_init(RT_TABLE_LOCAL);
+	main_table = fib_hash_init(RT_TABLE_MAIN);
 #else
-	fib4_rules_init();
+	fib_rules_init();
 #endif
 
 	register_netdevice_notifier(&fib_netdev_notifier);
 	register_inetaddr_notifier(&fib_inetaddr_notifier);
-	nl_fib_lookup_init();
 }
 
-EXPORT_SYMBOL(inet_addr_type);
-EXPORT_SYMBOL(ip_dev_find);

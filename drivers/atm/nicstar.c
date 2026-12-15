@@ -36,6 +36,7 @@
 /* Header files ***************************************************************/
 
 #include <linux/module.h>
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/skbuff.h>
 #include <linux/atmdev.h>
@@ -53,6 +54,7 @@
 #include <asm/uaccess.h>
 #include <asm/atomic.h>
 #include "nicstar.h"
+#include "nicstarmac.h"
 #ifdef CONFIG_ATM_NICSTAR_USE_SUNI
 #include "suni.h"
 #endif /* CONFIG_ATM_NICSTAR_USE_SUNI */
@@ -109,6 +111,9 @@
 
 
 /* Macros *********************************************************************/
+
+#define MAX(a,b) ((a) > (b) ? (a) : (b))
+#define MIN(a,b) ((a) < (b) ? (a) : (b))
 
 #define CMD_BUSY(card) (readl((card)->membase + STAT) & NS_STAT_CMDBZ)
 
@@ -209,13 +214,14 @@
 
 static u32 ns_read_sram(ns_dev *card, u32 sram_address);
 static void ns_write_sram(ns_dev *card, u32 sram_address, u32 *value, int count);
-static int __devinit ns_init_card(int i, struct pci_dev *pcidev);
-static void __devinit ns_init_card_error(ns_dev *card, int error);
+static int __init ns_init_card(int i, struct pci_dev *pcidev);
+static void __init ns_init_card_error(ns_dev *card, int error);
 static scq_info *get_scq(int size, u32 scd);
 static void free_scq(scq_info *scq, struct atm_vcc *vcc);
-static void push_rxbufs(ns_dev *, struct sk_buff *);
-static irqreturn_t ns_irq_handler(int irq, void *dev_id);
-static int ns_open(struct atm_vcc *vcc);
+static void push_rxbufs(ns_dev *card, u32 type, u32 handle1, u32 addr1,
+                       u32 handle2, u32 addr2);
+static void ns_irq_handler(int irq, void *dev_id, struct pt_regs *regs);
+static int ns_open(struct atm_vcc *vcc, short vpi, int vci);
 static void ns_close(struct atm_vcc *vcc);
 static void fill_tst(ns_dev *card, int n, vc_map *vc);
 static int ns_send(struct atm_vcc *vcc, struct sk_buff *skb);
@@ -236,7 +242,7 @@ static void recycle_iov_buf(ns_dev *card, struct sk_buff *iovb);
 static void dequeue_sm_buf(ns_dev *card, struct sk_buff *sb);
 static void dequeue_lg_buf(ns_dev *card, struct sk_buff *lb);
 static int ns_proc_read(struct atm_dev *dev, loff_t *pos, char *page);
-static int ns_ioctl(struct atm_dev *dev, unsigned int cmd, void __user *arg);
+static int ns_ioctl(struct atm_dev *dev, unsigned int cmd, void *arg);
 static void which_list(ns_dev *card, struct sk_buff *skb);
 static void ns_poll(unsigned long arg);
 static int ns_parse_mac(char *mac, unsigned char *esi);
@@ -253,166 +259,218 @@ static struct ns_dev *cards[NS_MAX_CARDS];
 static unsigned num_cards;
 static struct atmdev_ops atm_ops =
 {
-   .open	= ns_open,
-   .close	= ns_close,
-   .ioctl	= ns_ioctl,
-   .send	= ns_send,
-   .phy_put	= ns_phy_put,
-   .phy_get	= ns_phy_get,
-   .proc_read	= ns_proc_read,
-   .owner	= THIS_MODULE,
+   open:	ns_open,
+   close:	ns_close,
+   ioctl:	ns_ioctl,
+   send:	ns_send,
+   phy_put:	ns_phy_put,
+   phy_get:	ns_phy_get,
+   proc_read:	ns_proc_read,
+   owner:	THIS_MODULE,
 };
 static struct timer_list ns_timer;
 static char *mac[NS_MAX_CARDS];
-module_param_array(mac, charp, NULL, 0);
+MODULE_PARM(mac, "1-" __MODULE_STRING(NS_MAX_CARDS) "s");
 MODULE_LICENSE("GPL");
 
 
 /* Functions*******************************************************************/
 
-static int __devinit nicstar_init_one(struct pci_dev *pcidev,
-				      const struct pci_device_id *ent)
+#ifdef MODULE
+
+int __init init_module(void)
 {
-   static int index = -1;
-   unsigned int error;
-
-   index++;
-   cards[index] = NULL;
-
-   error = ns_init_card(index, pcidev);
-   if (error) {
-      cards[index--] = NULL;	/* don't increment index */
-      goto err_out;
-   }
-
-   return 0;
-err_out:
-   return -ENODEV;
-}
-
-
-
-static void __devexit nicstar_remove_one(struct pci_dev *pcidev)
-{
-   int i, j;
-   ns_dev *card = pci_get_drvdata(pcidev);
-   struct sk_buff *hb;
-   struct sk_buff *iovb;
-   struct sk_buff *lb;
-   struct sk_buff *sb;
-   
-   i = card->index;
-
-   if (cards[i] == NULL)
-      return;
-
-   if (card->atmdev->phy && card->atmdev->phy->stop)
-      card->atmdev->phy->stop(card->atmdev);
-
-   /* Stop everything */
-   writel(0x00000000, card->membase + CFG);
-
-   /* De-register device */
-   atm_dev_deregister(card->atmdev);
-
-   /* Disable PCI device */
-   pci_disable_device(pcidev);
-   
-   /* Free up resources */
-   j = 0;
-   PRINTK("nicstar%d: freeing %d huge buffers.\n", i, card->hbpool.count);
-   while ((hb = skb_dequeue(&card->hbpool.queue)) != NULL)
-   {
-      dev_kfree_skb_any(hb);
-      j++;
-   }
-   PRINTK("nicstar%d: %d huge buffers freed.\n", i, j);
-   j = 0;
-   PRINTK("nicstar%d: freeing %d iovec buffers.\n", i, card->iovpool.count);
-   while ((iovb = skb_dequeue(&card->iovpool.queue)) != NULL)
-   {
-      dev_kfree_skb_any(iovb);
-      j++;
-   }
-   PRINTK("nicstar%d: %d iovec buffers freed.\n", i, j);
-   while ((lb = skb_dequeue(&card->lbpool.queue)) != NULL)
-      dev_kfree_skb_any(lb);
-   while ((sb = skb_dequeue(&card->sbpool.queue)) != NULL)
-      dev_kfree_skb_any(sb);
-   free_scq(card->scq0, NULL);
-   for (j = 0; j < NS_FRSCD_NUM; j++)
-   {
-      if (card->scd2vc[j] != NULL)
-         free_scq(card->scd2vc[j]->scq, card->scd2vc[j]->tx_vcc);
-   }
-   kfree(card->rsq.org);
-   kfree(card->tsq.org);
-   free_irq(card->pcidev->irq, card);
-   iounmap(card->membase);
-   kfree(card);
-}
-
-
-
-static struct pci_device_id nicstar_pci_tbl[] __devinitdata =
-{
-	{PCI_VENDOR_ID_IDT, PCI_DEVICE_ID_IDT_IDT77201,
-	 PCI_ANY_ID, PCI_ANY_ID, 0, 0, 0},
-	{0,}			/* terminate list */
-};
-MODULE_DEVICE_TABLE(pci, nicstar_pci_tbl);
-
-
-
-static struct pci_driver nicstar_driver = {
-	.name		= "nicstar",
-	.id_table	= nicstar_pci_tbl,
-	.probe		= nicstar_init_one,
-	.remove		= __devexit_p(nicstar_remove_one),
-};
-
-
-
-static int __init nicstar_init(void)
-{
+   int i;
    unsigned error = 0;	/* Initialized to remove compile warning */
+   struct pci_dev *pcidev;
 
-   XPRINTK("nicstar: nicstar_init() called.\n");
+   XPRINTK("nicstar: init_module() called.\n");
+   if(!pci_present())
+   {
+      printk("nicstar: no PCI subsystem found.\n");
+      return -EIO;
+   }
 
-   error = pci_register_driver(&nicstar_driver);
-   
+   for(i = 0; i < NS_MAX_CARDS; i++)
+      cards[i] = NULL;
+
+   pcidev = NULL;
+   for(i = 0; i < NS_MAX_CARDS; i++)
+   {
+      if ((pcidev = pci_find_device(PCI_VENDOR_ID_IDT,
+                                    PCI_DEVICE_ID_IDT_IDT77201,
+                                    pcidev)) == NULL)
+         break;
+
+      error = ns_init_card(i, pcidev);
+      if (error)
+         cards[i--] = NULL;	/* Try to find another card but don't increment index */
+   }
+
+   if (i == 0)
+   {
+      if (!error)
+      {
+         printk("nicstar: no cards found.\n");
+         return -ENXIO;
+      }
+      else
+         return -EIO;
+   }
    TXPRINTK("nicstar: TX debug enabled.\n");
    RXPRINTK("nicstar: RX debug enabled.\n");
    PRINTK("nicstar: General debug enabled.\n");
 #ifdef PHY_LOOPBACK
    printk("nicstar: using PHY loopback.\n");
 #endif /* PHY_LOOPBACK */
-   XPRINTK("nicstar: nicstar_init() returned.\n");
+   XPRINTK("nicstar: init_module() returned.\n");
 
-   if (!error) {
-      init_timer(&ns_timer);
-      ns_timer.expires = jiffies + NS_POLL_PERIOD;
-      ns_timer.data = 0UL;
-      ns_timer.function = ns_poll;
-      add_timer(&ns_timer);
-   }
-   
-   return error;
+   init_timer(&ns_timer);
+   ns_timer.expires = jiffies + NS_POLL_PERIOD;
+   ns_timer.data = 0UL;
+   ns_timer.function = ns_poll;
+   add_timer(&ns_timer);
+   return 0;
 }
 
 
 
-static void __exit nicstar_cleanup(void)
+void cleanup_module(void)
 {
-   XPRINTK("nicstar: nicstar_cleanup() called.\n");
+   int i, j;
+   unsigned short pci_command;
+   ns_dev *card;
+   struct sk_buff *hb;
+   struct sk_buff *iovb;
+   struct sk_buff *lb;
+   struct sk_buff *sb;
+   
+   XPRINTK("nicstar: cleanup_module() called.\n");
+
+   if (MOD_IN_USE)
+      printk("nicstar: module in use, remove delayed.\n");
 
    del_timer(&ns_timer);
 
-   pci_unregister_driver(&nicstar_driver);
+   for (i = 0; i < NS_MAX_CARDS; i++)
+   {
+      if (cards[i] == NULL)
+         continue;
 
-   XPRINTK("nicstar: nicstar_cleanup() returned.\n");
+      card = cards[i];
+
+#ifdef CONFIG_ATM_NICSTAR_USE_IDT77105
+      if (card->max_pcr == ATM_25_PCR) {
+        idt77105_stop(card->atmdev);
+      }
+#endif /* CONFIG_ATM_NICSTAR_USE_IDT77105 */
+
+      /* Stop everything */
+      writel(0x00000000, card->membase + CFG);
+
+      /* De-register device */
+      atm_dev_deregister(card->atmdev);
+
+      /* Disable memory mapping and busmastering */
+      if (pci_read_config_word(card->pcidev, PCI_COMMAND, &pci_command) != 0)
+      {
+         printk("nicstar%d: can't read PCI_COMMAND.\n", i);
+      }
+      pci_command &= ~(PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER);
+      if (pci_write_config_word(card->pcidev, PCI_COMMAND, pci_command) != 0)
+      {
+         printk("nicstar%d: can't write PCI_COMMAND.\n", i);
+      }
+      
+      /* Free up resources */
+      j = 0;
+      PRINTK("nicstar%d: freeing %d huge buffers.\n", i, card->hbpool.count);
+      while ((hb = skb_dequeue(&card->hbpool.queue)) != NULL)
+      {
+         dev_kfree_skb_any(hb);
+	 j++;
+      }
+      PRINTK("nicstar%d: %d huge buffers freed.\n", i, j);
+      j = 0;
+      PRINTK("nicstar%d: freeing %d iovec buffers.\n", i, card->iovpool.count);
+      while ((iovb = skb_dequeue(&card->iovpool.queue)) != NULL)
+      {
+         dev_kfree_skb_any(iovb);
+         j++;
+      }
+      PRINTK("nicstar%d: %d iovec buffers freed.\n", i, j);
+      while ((lb = skb_dequeue(&card->lbpool.queue)) != NULL)
+         dev_kfree_skb_any(lb);
+      while ((sb = skb_dequeue(&card->sbpool.queue)) != NULL)
+         dev_kfree_skb_any(sb);
+      free_scq(card->scq0, NULL);
+      for (j = 0; j < NS_FRSCD_NUM; j++)
+      {
+         if (card->scd2vc[j] != NULL)
+	    free_scq(card->scd2vc[j]->scq, card->scd2vc[j]->tx_vcc);
+      }
+      kfree(card->rsq.org);
+      kfree(card->tsq.org);
+      free_irq(card->pcidev->irq, card);
+      iounmap((void *) card->membase);
+      kfree(card);
+      
+   }
+   XPRINTK("nicstar: cleanup_module() returned.\n");
 }
 
+
+#else
+
+int __init nicstar_detect(void)
+{
+   int i;
+   unsigned error = 0;	/* Initialized to remove compile warning */
+   struct pci_dev *pcidev;
+
+   if(!pci_present())
+   {
+      printk("nicstar: no PCI subsystem found.\n");
+      return -EIO;
+   }
+
+   for(i = 0; i < NS_MAX_CARDS; i++)
+      cards[i] = NULL;
+
+   pcidev = NULL;
+   for(i = 0; i < NS_MAX_CARDS; i++)
+   {
+      if ((pcidev = pci_find_device(PCI_VENDOR_ID_IDT,
+                                    PCI_DEVICE_ID_IDT_IDT77201,
+                                    pcidev)) == NULL)
+         break;
+
+      error = ns_init_card(i, pcidev);
+      if (error)
+         cards[i--] = NULL;	/* Try to find another card but don't increment index */
+   }
+
+   if (i == 0 && error)
+      return -EIO;
+
+   TXPRINTK("nicstar: TX debug enabled.\n");
+   RXPRINTK("nicstar: RX debug enabled.\n");
+   PRINTK("nicstar: General debug enabled.\n");
+#ifdef PHY_LOOPBACK
+   printk("nicstar: using PHY loopback.\n");
+#endif /* PHY_LOOPBACK */
+   XPRINTK("nicstar: init_module() returned.\n");
+
+   init_timer(&ns_timer);
+   ns_timer.expires = jiffies + NS_POLL_PERIOD;
+   ns_timer.data = 0UL;
+   ns_timer.function = ns_poll;
+   add_timer(&ns_timer);
+   return i;
+}
+
+
+#endif /* MODULE */
 
 
 static u32 ns_read_sram(ns_dev *card, u32 sram_address)
@@ -454,17 +512,17 @@ static void ns_write_sram(ns_dev *card, u32 sram_address, u32 *value, int count)
 }
 
 
-static int __devinit ns_init_card(int i, struct pci_dev *pcidev)
+static int __init ns_init_card(int i, struct pci_dev *pcidev)
 {
    int j;
    struct ns_dev *card = NULL;
+   unsigned short pci_command;
    unsigned char pci_latency;
    unsigned error;
    u32 data;
    u32 u32d[4];
    u32 ns_cfg_rctsize;
    int bcount;
-   unsigned long membase;
 
    error = 0;
 
@@ -487,13 +545,16 @@ static int __devinit ns_init_card(int i, struct pci_dev *pcidev)
    spin_lock_init(&card->int_lock);
    spin_lock_init(&card->res_lock);
       
-   pci_set_drvdata(pcidev, card);
-   
    card->index = i;
    card->atmdev = NULL;
    card->pcidev = pcidev;
-   membase = pci_resource_start(pcidev, 1);
-   card->membase = ioremap(membase, NS_IOREMAP_SIZE);
+   card->membase = pci_resource_start(pcidev, 1);
+#ifdef __powerpc__
+   /* Compensate for different memory map between host CPU and PCI bus.
+      Shouldn't we use a macro for this? */
+   card->membase += KERNELBASE;
+#endif /* __powerpc__ */
+   card->membase = (unsigned long) ioremap(card->membase, NS_IOREMAP_SIZE);
    if (card->membase == 0)
    {
       printk("nicstar%d: can't ioremap() membase.\n",i);
@@ -503,7 +564,21 @@ static int __devinit ns_init_card(int i, struct pci_dev *pcidev)
    }
    PRINTK("nicstar%d: membase at 0x%x.\n", i, card->membase);
 
-   pci_set_master(pcidev);
+   if (pci_read_config_word(pcidev, PCI_COMMAND, &pci_command) != 0)
+   {
+      printk("nicstar%d: can't read PCI_COMMAND.\n", i);
+      error = 4;
+      ns_init_card_error(card, error);
+      return error;
+   }
+   pci_command |= (PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER);
+   if (pci_write_config_word(pcidev, PCI_COMMAND, pci_command) != 0)
+   {
+      printk("nicstar%d: can't write PCI_COMMAND.\n", i);
+      error = 5;
+      ns_init_card_error(card, error);
+      return error;
+   }
 
    if (pci_read_config_byte(pcidev, PCI_LATENCY_TIMER, &pci_latency) != 0)
    {
@@ -625,7 +700,7 @@ static int __devinit ns_init_card(int i, struct pci_dev *pcidev)
    if (mac[i] == NULL)
       nicstar_init_eprom(card->membase);
 
-   if (request_irq(pcidev->irq, &ns_irq_handler, IRQF_DISABLED | IRQF_SHARED, "nicstar", card) != 0)
+   if (request_irq(pcidev->irq, &ns_irq_handler, SA_INTERRUPT | SA_SHIRQ, "nicstar", card) != 0)
    {
       printk("nicstar%d: can't allocate IRQ %d.\n", i, pcidev->irq);
       error = 9;
@@ -674,10 +749,10 @@ static int __devinit ns_init_card(int i, struct pci_dev *pcidev)
    PRINTK("nicstar%d: RSQ base at 0x%x.\n", i, (u32) card->rsq.base);
       
    /* Initialize SCQ0, the only VBR SCQ used */
-   card->scq1 = NULL;
-   card->scq2 = NULL;
+   card->scq1 = (scq_info *) NULL;
+   card->scq2 = (scq_info *) NULL;
    card->scq0 = get_scq(VBR_SCQSIZE, NS_VRSCD0);
-   if (card->scq0 == NULL)
+   if (card->scq0 == (scq_info *) NULL)
    {
       printk("nicstar%d: can't get SCQ0.\n", i);
       error = 12;
@@ -755,7 +830,7 @@ static int __devinit ns_init_card(int i, struct pci_dev *pcidev)
    for (j = 0; j < NUM_HB; j++)
    {
       struct sk_buff *hb;
-      hb = __dev_alloc_skb(NS_HBUFSIZE, GFP_KERNEL);
+      hb = alloc_skb(NS_HBUFSIZE, GFP_KERNEL);
       if (hb == NULL)
       {
          printk("nicstar%d: can't allocate %dth of %d huge buffers.\n",
@@ -764,7 +839,6 @@ static int __devinit ns_init_card(int i, struct pci_dev *pcidev)
          ns_init_card_error(card, error);
 	 return error;
       }
-      NS_SKB_CB(hb)->buf_type = BUF_NONE;
       skb_queue_tail(&card->hbpool.queue, hb);
       card->hbpool.count++;
    }
@@ -776,7 +850,7 @@ static int __devinit ns_init_card(int i, struct pci_dev *pcidev)
    for (j = 0; j < NUM_LB; j++)
    {
       struct sk_buff *lb;
-      lb = __dev_alloc_skb(NS_LGSKBSIZE, GFP_KERNEL);
+      lb = alloc_skb(NS_LGSKBSIZE, GFP_KERNEL);
       if (lb == NULL)
       {
          printk("nicstar%d: can't allocate %dth of %d large buffers.\n",
@@ -785,10 +859,9 @@ static int __devinit ns_init_card(int i, struct pci_dev *pcidev)
          ns_init_card_error(card, error);
 	 return error;
       }
-      NS_SKB_CB(lb)->buf_type = BUF_LG;
       skb_queue_tail(&card->lbpool.queue, lb);
       skb_reserve(lb, NS_SMBUFSIZE);
-      push_rxbufs(card, lb);
+      push_rxbufs(card, BUF_LG, (u32) lb, (u32) virt_to_bus(lb->data), 0, 0);
       /* Due to the implementation of push_rxbufs() this is 1, not 0 */
       if (j == 1)
       {
@@ -813,7 +886,7 @@ static int __devinit ns_init_card(int i, struct pci_dev *pcidev)
    for (j = 0; j < NUM_SB; j++)
    {
       struct sk_buff *sb;
-      sb = __dev_alloc_skb(NS_SMSKBSIZE, GFP_KERNEL);
+      sb = alloc_skb(NS_SMSKBSIZE, GFP_KERNEL);
       if (sb == NULL)
       {
          printk("nicstar%d: can't allocate %dth of %d small buffers.\n",
@@ -822,10 +895,9 @@ static int __devinit ns_init_card(int i, struct pci_dev *pcidev)
          ns_init_card_error(card, error);
 	 return error;
       }
-      NS_SKB_CB(sb)->buf_type = BUF_SM;
       skb_queue_tail(&card->sbpool.queue, sb);
       skb_reserve(sb, NS_AAL0_HEADER);
-      push_rxbufs(card, sb);
+      push_rxbufs(card, BUF_SM, (u32) sb, (u32) virt_to_bus(sb->data), 0, 0);
    }
    /* Test for strange behaviour which leads to crashes */
    if ((bcount = ns_stat_sfbqc_get(readl(card->membase + STAT))) < card->sbnr.min)
@@ -853,7 +925,6 @@ static int __devinit ns_init_card(int i, struct pci_dev *pcidev)
          ns_init_card_error(card, error);
 	 return error;
       }
-      NS_SKB_CB(iovb)->buf_type = BUF_NONE;
       skb_queue_tail(&card->iovpool.queue, iovb);
       card->iovpool.count++;
    }
@@ -878,14 +949,9 @@ static int __devinit ns_init_card(int i, struct pci_dev *pcidev)
       return error;
    }
       
-   if (ns_parse_mac(mac[i], card->atmdev->esi)) {
+   if (ns_parse_mac(mac[i], card->atmdev->esi))
       nicstar_read_eprom(card->membase, NICSTAR_EPROM_MAC_ADDR_OFFSET,
                          card->atmdev->esi, 6);
-      if (memcmp(card->atmdev->esi, "\x00\x00\x00\x00\x00\x00", 6) == 0) {
-         nicstar_read_eprom(card->membase, NICSTAR_EPROM_MAC_ADDR_OFFSET_ALT,
-                         card->atmdev->esi, 6);
-      }
-   }
 
    printk("nicstar%d: MAC address %02X:%02X:%02X:%02X:%02X:%02X\n", i,
           card->atmdev->esi[0], card->atmdev->esi[1], card->atmdev->esi[2],
@@ -898,13 +964,22 @@ static int __devinit ns_init_card(int i, struct pci_dev *pcidev)
    card->atmdev->phy = NULL;
 
 #ifdef CONFIG_ATM_NICSTAR_USE_SUNI
-   if (card->max_pcr == ATM_OC3_PCR)
+   if (card->max_pcr == ATM_OC3_PCR) {
       suni_init(card->atmdev);
+
+      MOD_INC_USE_COUNT;
+      /* Can't remove the nicstar driver or the suni driver would oops */
+   }
 #endif /* CONFIG_ATM_NICSTAR_USE_SUNI */
 
 #ifdef CONFIG_ATM_NICSTAR_USE_IDT77105
-   if (card->max_pcr == ATM_25_PCR)
+   if (card->max_pcr == ATM_25_PCR) {
       idt77105_init(card->atmdev);
+      /* Note that for the IDT77105 PHY we don't need the awful
+       * module count hack that the SUNI needs because we can
+       * stop the '105 when the nicstar module is cleaned up.
+       */
+   }
 #endif /* CONFIG_ATM_NICSTAR_USE_IDT77105 */
 
    if (card->atmdev->phy && card->atmdev->phy->start)
@@ -933,7 +1008,7 @@ static int __devinit ns_init_card(int i, struct pci_dev *pcidev)
 
 
 
-static void __devinit ns_init_card_error(ns_dev *card, int error)
+static void __init ns_init_card_error(ns_dev *card, int error)
 {
    if (error >= 17)
    {
@@ -978,11 +1053,10 @@ static void __devinit ns_init_card_error(ns_dev *card, int error)
    }
    if (error >= 4)
    {
-      iounmap(card->membase);
+      iounmap((void *) card->membase);
    }
    if (error >= 3)
    {
-      pci_disable_device(card->pcidev);
       kfree(card);
    }
 }
@@ -995,24 +1069,24 @@ static scq_info *get_scq(int size, u32 scd)
    int i;
 
    if (size != VBR_SCQSIZE && size != CBR_SCQSIZE)
-      return NULL;
+      return (scq_info *) NULL;
 
    scq = (scq_info *) kmalloc(sizeof(scq_info), GFP_KERNEL);
-   if (scq == NULL)
-      return NULL;
+   if (scq == (scq_info *) NULL)
+      return (scq_info *) NULL;
    scq->org = kmalloc(2 * size, GFP_KERNEL);
    if (scq->org == NULL)
    {
       kfree(scq);
-      return NULL;
+      return (scq_info *) NULL;
    }
    scq->skb = (struct sk_buff **) kmalloc(sizeof(struct sk_buff *) *
                                           (size / NS_SCQE_SIZE), GFP_KERNEL);
-   if (scq->skb == NULL)
+   if (scq->skb == (struct sk_buff **) NULL)
    {
       kfree(scq->org);
       kfree(scq);
-      return NULL;
+      return (scq_info *) NULL;
    }
    scq->num_entries = size / NS_SCQE_SIZE;
    scq->base = (ns_scqe *) ALIGN_ADDRESS(scq->org, size);
@@ -1080,18 +1154,12 @@ static void free_scq(scq_info *scq, struct atm_vcc *vcc)
 
 /* The handles passed must be pointers to the sk_buff containing the small
    or large buffer(s) cast to u32. */
-static void push_rxbufs(ns_dev *card, struct sk_buff *skb)
+static void push_rxbufs(ns_dev *card, u32 type, u32 handle1, u32 addr1,
+                       u32 handle2, u32 addr2)
 {
-   struct ns_skb_cb *cb = NS_SKB_CB(skb);
-   u32 handle1, addr1;
-   u32 handle2, addr2;
    u32 stat;
    unsigned long flags;
    
-   /* *BARF* */
-   handle2 = addr2 = 0;
-   handle1 = (u32)skb;
-   addr1 = (u32)virt_to_bus(skb->data);
 
 #ifdef GENERAL_DEBUG
    if (!addr1)
@@ -1101,7 +1169,7 @@ static void push_rxbufs(ns_dev *card, struct sk_buff *skb)
    stat = readl(card->membase + STAT);
    card->sbfqc = ns_stat_sfbqc_get(stat);
    card->lbfqc = ns_stat_lfbqc_get(stat);
-   if (cb->buf_type == BUF_SM)
+   if (type == BUF_SM)
    {
       if (!addr2)
       {
@@ -1119,7 +1187,7 @@ static void push_rxbufs(ns_dev *card, struct sk_buff *skb)
 	 }
       }      
    }
-   else /* buf_type == BUF_LG */
+   else /* type == BUF_LG */
    {
       if (!addr2)
       {
@@ -1140,26 +1208,26 @@ static void push_rxbufs(ns_dev *card, struct sk_buff *skb)
 
    if (addr2)
    {
-      if (cb->buf_type == BUF_SM)
+      if (type == BUF_SM)
       {
          if (card->sbfqc >= card->sbnr.max)
          {
-            skb_unlink((struct sk_buff *) handle1, &card->sbpool.queue);
+            skb_unlink((struct sk_buff *) handle1);
             dev_kfree_skb_any((struct sk_buff *) handle1);
-            skb_unlink((struct sk_buff *) handle2, &card->sbpool.queue);
+            skb_unlink((struct sk_buff *) handle2);
             dev_kfree_skb_any((struct sk_buff *) handle2);
             return;
          }
 	 else
             card->sbfqc += 2;
       }
-      else /* (buf_type == BUF_LG) */
+      else /* (type == BUF_LG) */
       {
          if (card->lbfqc >= card->lbnr.max)
          {
-            skb_unlink((struct sk_buff *) handle1, &card->lbpool.queue);
+            skb_unlink((struct sk_buff *) handle1);
             dev_kfree_skb_any((struct sk_buff *) handle1);
-            skb_unlink((struct sk_buff *) handle2, &card->lbpool.queue);
+            skb_unlink((struct sk_buff *) handle2);
             dev_kfree_skb_any((struct sk_buff *) handle2);
             return;
          }
@@ -1174,12 +1242,12 @@ static void push_rxbufs(ns_dev *card, struct sk_buff *skb)
       writel(handle2, card->membase + DR2);
       writel(addr1, card->membase + DR1);
       writel(handle1, card->membase + DR0);
-      writel(NS_CMD_WRITE_FREEBUFQ | cb->buf_type, card->membase + CMD);
+      writel(NS_CMD_WRITE_FREEBUFQ | (u32) type, card->membase + CMD);
  
       spin_unlock_irqrestore(&card->res_lock, flags);
 
       XPRINTK("nicstar%d: Pushing %s buffers at 0x%x and 0x%x.\n", card->index,
-              (cb->buf_type == BUF_SM ? "small" : "large"), addr1, addr2);
+              (type == BUF_SM ? "small" : "large"), addr1, addr2);
    }
 
    if (!card->efbie && card->sbfqc >= card->sbnr.min &&
@@ -1194,7 +1262,7 @@ static void push_rxbufs(ns_dev *card, struct sk_buff *skb)
 
 
 
-static irqreturn_t ns_irq_handler(int irq, void *dev_id)
+static void ns_irq_handler(int irq, void *dev_id, struct pt_regs *regs)
 {
    u32 stat_r;
    ns_dev *card;
@@ -1323,17 +1391,16 @@ static irqreturn_t ns_irq_handler(int irq, void *dev_id)
              card->index);
       for (i = 0; i < card->sbnr.min; i++)
       {
-         sb = dev_alloc_skb(NS_SMSKBSIZE);
+         sb = alloc_skb(NS_SMSKBSIZE, GFP_ATOMIC);
          if (sb == NULL)
          {
             writel(readl(card->membase + CFG) & ~NS_CFG_EFBIE, card->membase + CFG);
             card->efbie = 0;
             break;
          }
-         NS_SKB_CB(sb)->buf_type = BUF_SM;
          skb_queue_tail(&card->sbpool.queue, sb);
          skb_reserve(sb, NS_AAL0_HEADER);
-         push_rxbufs(card, sb);
+         push_rxbufs(card, BUF_SM, (u32) sb, (u32) virt_to_bus(sb->data), 0, 0);
       }
       card->sbfqc = i;
       process_rsq(card);
@@ -1350,17 +1417,16 @@ static irqreturn_t ns_irq_handler(int irq, void *dev_id)
              card->index);
       for (i = 0; i < card->lbnr.min; i++)
       {
-         lb = dev_alloc_skb(NS_LGSKBSIZE);
+         lb = alloc_skb(NS_LGSKBSIZE, GFP_ATOMIC);
          if (lb == NULL)
          {
             writel(readl(card->membase + CFG) & ~NS_CFG_EFBIE, card->membase + CFG);
             card->efbie = 0;
             break;
          }
-         NS_SKB_CB(lb)->buf_type = BUF_LG;
          skb_queue_tail(&card->lbpool.queue, lb);
          skb_reserve(lb, NS_SMBUFSIZE);
-         push_rxbufs(card, lb);
+         push_rxbufs(card, BUF_LG, (u32) lb, (u32) virt_to_bus(lb->data), 0, 0);
       }
       card->lbfqc = i;
       process_rsq(card);
@@ -1376,15 +1442,15 @@ static irqreturn_t ns_irq_handler(int irq, void *dev_id)
    
    spin_unlock_irqrestore(&card->int_lock, flags);
    PRINTK("nicstar%d: end of interrupt service\n", card->index);
-   return IRQ_HANDLED;
 }
 
 
 
-static int ns_open(struct atm_vcc *vcc)
+static int ns_open(struct atm_vcc *vcc, short vpi, int vci)
 {
    ns_dev *card;
    vc_map *vc;
+   int error;
    unsigned long tmpl, modl;
    int tcr, tcra;	/* target cell rate, and absolute value */
    int n = 0;		/* Number of entries in the TST. Initialized to remove
@@ -1395,8 +1461,6 @@ static int ns_open(struct atm_vcc *vcc)
 			   tell which variables can truly be used
 			   uninitialized... */
    int inuse;		/* tx or rx vc already in use by another vcc */
-   short vpi = vcc->vpi;
-   int vci = vcc->vci;
 
    card = (ns_dev *) vcc->dev->dev_data;
    PRINTK("nicstar%d: opening vpi.vci %d.%d \n", card->index, (int) vpi, vci);
@@ -1406,7 +1470,14 @@ static int ns_open(struct atm_vcc *vcc)
       return -EINVAL;
    }
 
+   if ((error = atm_find_ci(vcc, &vpi, &vci)))
+   {
+      PRINTK("nicstar%d: error in atm_find_ci().\n", card->index);
+      return error;
+   }
    vc = &(card->vcmap[vpi << card->vcibits | vci]);
+   vcc->vpi = vpi;
+   vcc->vci = vci;
    vcc->dev_data = vc;
 
    inuse = 0;
@@ -1508,7 +1579,7 @@ static int ns_open(struct atm_vcc *vcc)
          vc->cbr_scd = NS_FRSCD + frscdi * NS_FRSCD_SIZE;
 
          scq = get_scq(CBR_SCQSIZE, vc->cbr_scd);
-         if (scq == NULL)
+         if (scq == (scq_info *) NULL)
          {
             PRINTK("nicstar%d: can't get fixed rate SCQ.\n", card->index);
             card->scd2vc[frscdi] = NULL;
@@ -1526,7 +1597,7 @@ static int ns_open(struct atm_vcc *vcc)
          
 	 fill_tst(card, n, vc);
       }
-      else if (vcc->qos.txtp.traffic_class == ATM_UBR)
+      else /* not CBR */
       {
          vc->cbr_scd = 0x00000000;
 	 vc->scq = card->scq0;
@@ -1605,9 +1676,9 @@ static void ns_close(struct atm_vcc *vcc)
 	        card->index);
          iovb = vc->rx_iov;
          recycle_iovec_rx_bufs(card, (struct iovec *) iovb->data,
-	                       NS_SKB(iovb)->iovcnt);
-         NS_SKB(iovb)->iovcnt = 0;
-         NS_SKB(iovb)->vcc = NULL;
+	                       ATM_SKB(iovb)->iovcnt);
+         ATM_SKB(iovb)->iovcnt = 0;
+         ATM_SKB(iovb)->vcc = NULL;
          ns_grab_int_lock(card, flags);
          recycle_iov_buf(card, iovb);
          spin_unlock_irqrestore(&card->int_lock, flags);
@@ -1684,25 +1755,6 @@ static void ns_close(struct atm_vcc *vcc)
       
       card->scd2vc[(vc->cbr_scd - NS_FRSCD) / NS_FRSCD_SIZE] = NULL;
       free_scq(vc->scq, vcc);
-   }
-
-   /* remove all references to vcc before deleting it */
-   if (vcc->qos.txtp.traffic_class != ATM_NONE)
-   {
-     unsigned long flags;
-     scq_info *scq = card->scq0;
-
-     ns_grab_scq_lock(card, scq, flags);
-
-     for(i = 0; i < scq->num_entries; i++) {
-       if(scq->skb[i] && ATM_SKB(scq->skb[i])->vcc == vcc) {
-        ATM_SKB(scq->skb[i])->vcc = NULL;
-	atm_return(vcc, scq->skb[i]->truesize);
-        PRINTK("nicstar: deleted pending vcc mapping\n");
-       }
-     }
-
-     spin_unlock_irqrestore(&scq->lock, flags);
    }
 
    vcc->dev_data = NULL;
@@ -1824,7 +1876,7 @@ static int ns_send(struct atm_vcc *vcc, struct sk_buff *skb)
       return -EINVAL;
    }
    
-   if (skb_shinfo(skb)->nr_frags != 0)
+   if (ATM_SKB(skb)->iovcnt != 0)
    {
       printk("nicstar%d: No scatter-gather yet.\n", card->index);
       atomic_inc(&vcc->stats->tx_err);
@@ -2103,7 +2155,7 @@ static void drain_scq(ns_dev *card, scq_info *scq, int pos)
       if (skb != NULL)
       {
          vcc = ATM_SKB(skb)->vcc;
-	 if (vcc && vcc->pop != NULL) {
+	 if (vcc->pop != NULL) {
 	    vcc->pop(vcc, skb);
 	 } else {
 	    dev_kfree_skb_irq(skb);
@@ -2125,7 +2177,8 @@ static void process_rsq(ns_dev *card)
 
    if (!ns_rsqe_valid(card->rsq.next))
       return;
-   do {
+   while (ns_rsqe_valid(card->rsq.next))
+   {
       dequeue_rx(card, card->rsq.next);
       ns_rsqe_init(card->rsq.next);
       previous = card->rsq.next;
@@ -2133,7 +2186,7 @@ static void process_rsq(ns_dev *card)
          card->rsq.next = card->rsq.base;
       else
          card->rsq.next++;
-   } while (ns_rsqe_valid(card->rsq.next));
+   }
    writel((((u32) previous) - ((u32) card->rsq.base)),
           card->membase + RSQH);
 }
@@ -2187,7 +2240,7 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
       cell = skb->data;
       for (i = ns_rsqe_cellcount(rsqe); i; i--)
       {
-         if ((sb = dev_alloc_skb(NS_SMSKBSIZE)) == NULL)
+         if ((sb = alloc_skb(NS_SMSKBSIZE, GFP_ATOMIC)) == NULL)
          {
             printk("nicstar%d: Can't allocate buffers for aal0.\n",
                    card->index);
@@ -2211,7 +2264,7 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
          memcpy(sb->tail, cell, ATM_CELL_PAYLOAD);
          skb_put(sb, ATM_CELL_PAYLOAD);
          ATM_SKB(sb)->vcc = vcc;
-	 __net_timestamp(sb);
+         sb->stamp = xtime;
          vcc->push(vcc, sb);
          atomic_inc(&vcc->stats->rx);
          cell += ATM_CELL_PAYLOAD;
@@ -2236,7 +2289,6 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
             recycle_rx_buf(card, skb);
             return;
 	 }
-         NS_SKB_CB(iovb)->buf_type = BUF_NONE;
       }
       else
          if (--card->iovpool.count < card->iovnr.min)
@@ -2244,38 +2296,37 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
 	    struct sk_buff *new_iovb;
 	    if ((new_iovb = alloc_skb(NS_IOVBUFSIZE, GFP_ATOMIC)) != NULL)
 	    {
-               NS_SKB_CB(iovb)->buf_type = BUF_NONE;
                skb_queue_tail(&card->iovpool.queue, new_iovb);
                card->iovpool.count++;
 	    }
 	 }
       vc->rx_iov = iovb;
-      NS_SKB(iovb)->iovcnt = 0;
+      ATM_SKB(iovb)->iovcnt = 0;
       iovb->len = 0;
       iovb->tail = iovb->data = iovb->head;
-      NS_SKB(iovb)->vcc = vcc;
+      ATM_SKB(iovb)->vcc = vcc;
       /* IMPORTANT: a pointer to the sk_buff containing the small or large
                     buffer is stored as iovec base, NOT a pointer to the 
 	            small or large buffer itself. */
    }
-   else if (NS_SKB(iovb)->iovcnt >= NS_MAX_IOVECS)
+   else if (ATM_SKB(iovb)->iovcnt >= NS_MAX_IOVECS)
    {
       printk("nicstar%d: received too big AAL5 SDU.\n", card->index);
       atomic_inc(&vcc->stats->rx_err);
       recycle_iovec_rx_bufs(card, (struct iovec *) iovb->data, NS_MAX_IOVECS);
-      NS_SKB(iovb)->iovcnt = 0;
+      ATM_SKB(iovb)->iovcnt = 0;
       iovb->len = 0;
       iovb->tail = iovb->data = iovb->head;
-      NS_SKB(iovb)->vcc = vcc;
+      ATM_SKB(iovb)->vcc = vcc;
    }
-   iov = &((struct iovec *) iovb->data)[NS_SKB(iovb)->iovcnt++];
+   iov = &((struct iovec *) iovb->data)[ATM_SKB(iovb)->iovcnt++];
    iov->iov_base = (void *) skb;
    iov->iov_len = ns_rsqe_cellcount(rsqe) * 48;
    iovb->len += iov->iov_len;
 
-   if (NS_SKB(iovb)->iovcnt == 1)
+   if (ATM_SKB(iovb)->iovcnt == 1)
    {
-      if (NS_SKB_CB(skb)->buf_type != BUF_SM)
+      if (skb->list != &card->sbpool.queue)
       {
          printk("nicstar%d: Expected a small buffer, and this is not one.\n",
 	        card->index);
@@ -2287,16 +2338,16 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
          return;
       }
    }
-   else /* NS_SKB(iovb)->iovcnt >= 2 */
+   else /* ATM_SKB(iovb)->iovcnt >= 2 */
    {
-      if (NS_SKB_CB(skb)->buf_type != BUF_LG)
+      if (skb->list != &card->lbpool.queue)
       {
          printk("nicstar%d: Expected a large buffer, and this is not one.\n",
 	        card->index);
          which_list(card, skb);
          atomic_inc(&vcc->stats->rx_err);
          recycle_iovec_rx_bufs(card, (struct iovec *) iovb->data,
-	                       NS_SKB(iovb)->iovcnt);
+	                       ATM_SKB(iovb)->iovcnt);
          vc->rx_iov = NULL;
          recycle_iov_buf(card, iovb);
 	 return;
@@ -2320,7 +2371,7 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
             printk(".\n");
          atomic_inc(&vcc->stats->rx_err);
          recycle_iovec_rx_bufs(card, (struct iovec *) iovb->data,
-	   NS_SKB(iovb)->iovcnt);
+	   ATM_SKB(iovb)->iovcnt);
 	 vc->rx_iov = NULL;
          recycle_iov_buf(card, iovb);
 	 return;
@@ -2328,13 +2379,13 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
 
       /* By this point we (hopefully) have a complete SDU without errors. */
 
-      if (NS_SKB(iovb)->iovcnt == 1)	/* Just a small buffer */
+      if (ATM_SKB(iovb)->iovcnt == 1)	/* Just a small buffer */
       {
          /* skb points to a small buffer */
          if (!atm_charge(vcc, skb->truesize))
          {
-            push_rxbufs(card, skb);
-            atomic_inc(&vcc->stats->rx_drop);
+            push_rxbufs(card, BUF_SM, (u32) skb, (u32) virt_to_bus(skb->data),
+                        0, 0);
          }
          else
 	 {
@@ -2344,12 +2395,12 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
             skb->destructor = ns_sb_destructor;
 #endif /* NS_USE_DESTRUCTORS */
             ATM_SKB(skb)->vcc = vcc;
-	    __net_timestamp(skb);
+            skb->stamp = xtime;
             vcc->push(vcc, skb);
             atomic_inc(&vcc->stats->rx);
          }
       }
-      else if (NS_SKB(iovb)->iovcnt == 2)	/* One small plus one large buffer */
+      else if (ATM_SKB(iovb)->iovcnt == 2)	/* One small plus one large buffer */
       {
          struct sk_buff *sb;
 
@@ -2360,8 +2411,8 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
 	 {
             if (!atm_charge(vcc, sb->truesize))
             {
-               push_rxbufs(card, sb);
-               atomic_inc(&vcc->stats->rx_drop);
+               push_rxbufs(card, BUF_SM, (u32) sb, (u32) virt_to_bus(sb->data),
+                           0, 0);
             }
             else
 	    {
@@ -2371,20 +2422,21 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
                sb->destructor = ns_sb_destructor;
 #endif /* NS_USE_DESTRUCTORS */
                ATM_SKB(sb)->vcc = vcc;
-	       __net_timestamp(sb);
+               sb->stamp = xtime;
                vcc->push(vcc, sb);
                atomic_inc(&vcc->stats->rx);
             }
 
-            push_rxbufs(card, skb);
+            push_rxbufs(card, BUF_LG, (u32) skb,
+	                   (u32) virt_to_bus(skb->data), 0, 0);
 
 	 }
 	 else			/* len > NS_SMBUFSIZE, the usual case */
 	 {
             if (!atm_charge(vcc, skb->truesize))
             {
-               push_rxbufs(card, skb);
-               atomic_inc(&vcc->stats->rx_drop);
+               push_rxbufs(card, BUF_LG, (u32) skb,
+                           (u32) virt_to_bus(skb->data), 0, 0);
             }
             else
             {
@@ -2396,12 +2448,13 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
                memcpy(skb->data, sb->data, NS_SMBUFSIZE);
                skb_put(skb, len - NS_SMBUFSIZE);
                ATM_SKB(skb)->vcc = vcc;
-	       __net_timestamp(skb);
+               skb->stamp = xtime;
                vcc->push(vcc, skb);
                atomic_inc(&vcc->stats->rx);
             }
 
-            push_rxbufs(card, sb);
+            push_rxbufs(card, BUF_SM, (u32) sb, (u32) virt_to_bus(sb->data),
+                        0, 0);
 
          }
 	 
@@ -2416,13 +2469,13 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
          if (hb == NULL)		/* No buffers in the queue */
          {
 
-            hb = dev_alloc_skb(NS_HBUFSIZE);
+            hb = alloc_skb(NS_HBUFSIZE, GFP_ATOMIC);
             if (hb == NULL)
             {
                printk("nicstar%d: Out of huge buffers.\n", card->index);
                atomic_inc(&vcc->stats->rx_drop);
                recycle_iovec_rx_bufs(card, (struct iovec *) iovb->data,
-	                             NS_SKB(iovb)->iovcnt);
+	                             ATM_SKB(iovb)->iovcnt);
                vc->rx_iov = NULL;
                recycle_iov_buf(card, iovb);
                return;
@@ -2430,29 +2483,26 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
             else if (card->hbpool.count < card->hbnr.min)
 	    {
                struct sk_buff *new_hb;
-               if ((new_hb = dev_alloc_skb(NS_HBUFSIZE)) != NULL)
+               if ((new_hb = alloc_skb(NS_HBUFSIZE, GFP_ATOMIC)) != NULL)
                {
                   skb_queue_tail(&card->hbpool.queue, new_hb);
                   card->hbpool.count++;
                }
             }
-            NS_SKB_CB(hb)->buf_type = BUF_NONE;
 	 }
 	 else
          if (--card->hbpool.count < card->hbnr.min)
          {
             struct sk_buff *new_hb;
-            if ((new_hb = dev_alloc_skb(NS_HBUFSIZE)) != NULL)
+            if ((new_hb = alloc_skb(NS_HBUFSIZE, GFP_ATOMIC)) != NULL)
             {
-               NS_SKB_CB(new_hb)->buf_type = BUF_NONE;
                skb_queue_tail(&card->hbpool.queue, new_hb);
                card->hbpool.count++;
             }
             if (card->hbpool.count < card->hbnr.min)
 	    {
-               if ((new_hb = dev_alloc_skb(NS_HBUFSIZE)) != NULL)
+               if ((new_hb = alloc_skb(NS_HBUFSIZE, GFP_ATOMIC)) != NULL)
                {
-                  NS_SKB_CB(new_hb)->buf_type = BUF_NONE;
                   skb_queue_tail(&card->hbpool.queue, new_hb);
                   card->hbpool.count++;
                }
@@ -2463,7 +2513,7 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
 
          if (!atm_charge(vcc, hb->truesize))
 	 {
-            recycle_iovec_rx_bufs(card, iov, NS_SKB(iovb)->iovcnt);
+            recycle_iovec_rx_bufs(card, iov, ATM_SKB(iovb)->iovcnt);
             if (card->hbpool.count < card->hbnr.max)
             {
                skb_queue_tail(&card->hbpool.queue, hb);
@@ -2471,7 +2521,6 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
             }
 	    else
 	       dev_kfree_skb_any(hb);
-	    atomic_inc(&vcc->stats->rx_drop);
          }
          else
 	 {
@@ -2482,18 +2531,20 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
             remaining = len - iov->iov_len;
             iov++;
             /* Free the small buffer */
-            push_rxbufs(card, sb);
+            push_rxbufs(card, BUF_SM, (u32) sb, (u32) virt_to_bus(sb->data),
+                        0, 0);
 
             /* Copy all large buffers to the huge buffer and free them */
-            for (j = 1; j < NS_SKB(iovb)->iovcnt; j++)
+            for (j = 1; j < ATM_SKB(iovb)->iovcnt; j++)
             {
                lb = (struct sk_buff *) iov->iov_base;
-               tocopy = min_t(int, remaining, iov->iov_len);
+               tocopy = MIN(remaining, iov->iov_len);
                memcpy(hb->tail, lb->data, tocopy);
                skb_put(hb, tocopy);
                iov++;
                remaining -= tocopy;
-               push_rxbufs(card, lb);
+               push_rxbufs(card, BUF_LG, (u32) lb,
+                           (u32) virt_to_bus(lb->data), 0, 0);
             }
 #ifdef EXTRA_DEBUG
             if (remaining != 0 || hb->len != len)
@@ -2503,7 +2554,7 @@ static void dequeue_rx(ns_dev *card, ns_rsqe *rsqe)
 #ifdef NS_USE_DESTRUCTORS
             hb->destructor = ns_hb_destructor;
 #endif /* NS_USE_DESTRUCTORS */
-	    __net_timestamp(hb);
+            hb->stamp = xtime;
             vcc->push(vcc, hb);
             atomic_inc(&vcc->stats->rx);
          }
@@ -2531,13 +2582,12 @@ static void ns_sb_destructor(struct sk_buff *sb)
 
    do
    {
-      sb = __dev_alloc_skb(NS_SMSKBSIZE, GFP_KERNEL);
+      sb = alloc_skb(NS_SMSKBSIZE, GFP_KERNEL);
       if (sb == NULL)
          break;
-      NS_SKB_CB(sb)->buf_type = BUF_SM;
       skb_queue_tail(&card->sbpool.queue, sb);
       skb_reserve(sb, NS_AAL0_HEADER);
-      push_rxbufs(card, sb);
+      push_rxbufs(card, BUF_SM, (u32) sb, (u32) virt_to_bus(sb->data), 0, 0);
    } while (card->sbfqc < card->sbnr.min);
 }
 
@@ -2555,13 +2605,12 @@ static void ns_lb_destructor(struct sk_buff *lb)
 
    do
    {
-      lb = __dev_alloc_skb(NS_LGSKBSIZE, GFP_KERNEL);
+      lb = alloc_skb(NS_LGSKBSIZE, GFP_KERNEL);
       if (lb == NULL)
          break;
-      NS_SKB_CB(lb)->buf_type = BUF_LG;
       skb_queue_tail(&card->lbpool.queue, lb);
       skb_reserve(lb, NS_SMBUFSIZE);
-      push_rxbufs(card, lb);
+      push_rxbufs(card, BUF_LG, (u32) lb, (u32) virt_to_bus(lb->data), 0, 0);
    } while (card->lbfqc < card->lbnr.min);
 }
 
@@ -2575,10 +2624,9 @@ static void ns_hb_destructor(struct sk_buff *hb)
 
    while (card->hbpool.count < card->hbnr.init)
    {
-      hb = __dev_alloc_skb(NS_HBUFSIZE, GFP_KERNEL);
+      hb = alloc_skb(NS_HBUFSIZE, GFP_KERNEL);
       if (hb == NULL)
          break;
-      NS_SKB_CB(hb)->buf_type = BUF_NONE;
       skb_queue_tail(&card->hbpool.queue, hb);
       card->hbpool.count++;
    }
@@ -2587,23 +2635,43 @@ static void ns_hb_destructor(struct sk_buff *hb)
 #endif /* NS_USE_DESTRUCTORS */
 
 
+
 static void recycle_rx_buf(ns_dev *card, struct sk_buff *skb)
 {
-	struct ns_skb_cb *cb = NS_SKB_CB(skb);
-
-	if (unlikely(cb->buf_type == BUF_NONE)) {
-		printk("nicstar%d: What kind of rx buffer is this?\n", card->index);
-		dev_kfree_skb_any(skb);
-	} else
-		push_rxbufs(card, skb);
+   if (skb->list == &card->sbpool.queue)
+      push_rxbufs(card, BUF_SM, (u32) skb, (u32) virt_to_bus(skb->data), 0, 0);
+   else if (skb->list == &card->lbpool.queue)
+      push_rxbufs(card, BUF_LG, (u32) skb, (u32) virt_to_bus(skb->data), 0, 0);
+   else
+   {
+      printk("nicstar%d: What kind of rx buffer is this?\n", card->index);
+      dev_kfree_skb_any(skb);
+   }
 }
+
 
 
 static void recycle_iovec_rx_bufs(ns_dev *card, struct iovec *iov, int count)
 {
-	while (count-- > 0)
-		recycle_rx_buf(card, (struct sk_buff *) (iov++)->iov_base);
+   struct sk_buff *skb;
+
+   for (; count > 0; count--)
+   {
+      skb = (struct sk_buff *) (iov++)->iov_base;
+      if (skb->list == &card->sbpool.queue)
+         push_rxbufs(card, BUF_SM, (u32) skb, (u32) virt_to_bus(skb->data),
+	             0, 0);
+      else if (skb->list == &card->lbpool.queue)
+         push_rxbufs(card, BUF_LG, (u32) skb, (u32) virt_to_bus(skb->data),
+	             0, 0);
+      else
+      {
+         printk("nicstar%d: What kind of rx buffer is this?\n", card->index);
+         dev_kfree_skb_any(skb);
+      }
+   }
 }
+
 
 
 static void recycle_iov_buf(ns_dev *card, struct sk_buff *iovb)
@@ -2621,31 +2689,31 @@ static void recycle_iov_buf(ns_dev *card, struct sk_buff *iovb)
 
 static void dequeue_sm_buf(ns_dev *card, struct sk_buff *sb)
 {
-   skb_unlink(sb, &card->sbpool.queue);
+   skb_unlink(sb);
 #ifdef NS_USE_DESTRUCTORS
    if (card->sbfqc < card->sbnr.min)
 #else
    if (card->sbfqc < card->sbnr.init)
    {
       struct sk_buff *new_sb;
-      if ((new_sb = dev_alloc_skb(NS_SMSKBSIZE)) != NULL)
+      if ((new_sb = alloc_skb(NS_SMSKBSIZE, GFP_ATOMIC)) != NULL)
       {
-         NS_SKB_CB(new_sb)->buf_type = BUF_SM;
          skb_queue_tail(&card->sbpool.queue, new_sb);
          skb_reserve(new_sb, NS_AAL0_HEADER);
-         push_rxbufs(card, new_sb);
+         push_rxbufs(card, BUF_SM, (u32) new_sb,
+                     (u32) virt_to_bus(new_sb->data), 0, 0);
       }
    }
    if (card->sbfqc < card->sbnr.init)
 #endif /* NS_USE_DESTRUCTORS */
    {
       struct sk_buff *new_sb;
-      if ((new_sb = dev_alloc_skb(NS_SMSKBSIZE)) != NULL)
+      if ((new_sb = alloc_skb(NS_SMSKBSIZE, GFP_ATOMIC)) != NULL)
       {
-         NS_SKB_CB(new_sb)->buf_type = BUF_SM;
          skb_queue_tail(&card->sbpool.queue, new_sb);
          skb_reserve(new_sb, NS_AAL0_HEADER);
-         push_rxbufs(card, new_sb);
+         push_rxbufs(card, BUF_SM, (u32) new_sb,
+                     (u32) virt_to_bus(new_sb->data), 0, 0);
       }
    }
 }
@@ -2654,31 +2722,31 @@ static void dequeue_sm_buf(ns_dev *card, struct sk_buff *sb)
 
 static void dequeue_lg_buf(ns_dev *card, struct sk_buff *lb)
 {
-   skb_unlink(lb, &card->lbpool.queue);
+   skb_unlink(lb);
 #ifdef NS_USE_DESTRUCTORS
    if (card->lbfqc < card->lbnr.min)
 #else
    if (card->lbfqc < card->lbnr.init)
    {
       struct sk_buff *new_lb;
-      if ((new_lb = dev_alloc_skb(NS_LGSKBSIZE)) != NULL)
+      if ((new_lb = alloc_skb(NS_LGSKBSIZE, GFP_ATOMIC)) != NULL)
       {
-         NS_SKB_CB(new_lb)->buf_type = BUF_LG;
          skb_queue_tail(&card->lbpool.queue, new_lb);
          skb_reserve(new_lb, NS_SMBUFSIZE);
-         push_rxbufs(card, new_lb);
+         push_rxbufs(card, BUF_LG, (u32) new_lb,
+                     (u32) virt_to_bus(new_lb->data), 0, 0);
       }
    }
    if (card->lbfqc < card->lbnr.init)
 #endif /* NS_USE_DESTRUCTORS */
    {
       struct sk_buff *new_lb;
-      if ((new_lb = dev_alloc_skb(NS_LGSKBSIZE)) != NULL)
+      if ((new_lb = alloc_skb(NS_LGSKBSIZE, GFP_ATOMIC)) != NULL)
       {
-         NS_SKB_CB(new_lb)->buf_type = BUF_LG;
          skb_queue_tail(&card->lbpool.queue, new_lb);
          skb_reserve(new_lb, NS_SMBUFSIZE);
-         push_rxbufs(card, new_lb);
+         push_rxbufs(card, BUF_LG, (u32) new_lb,
+                     (u32) virt_to_bus(new_lb->data), 0, 0);
       }
    }
 }
@@ -2755,18 +2823,18 @@ static int ns_proc_read(struct atm_dev *dev, loff_t *pos, char *page)
 
 
 
-static int ns_ioctl(struct atm_dev *dev, unsigned int cmd, void __user *arg)
+static int ns_ioctl(struct atm_dev *dev, unsigned int cmd, void *arg)
 {
    ns_dev *card;
    pool_levels pl;
-   long btype;
+   int btype;
    unsigned long flags;
 
    card = dev->dev_data;
    switch (cmd)
    {
       case NS_GETPSTAT:
-         if (get_user(pl.buftype, &((pool_levels __user *) arg)->buftype))
+         if (get_user(pl.buftype, &((pool_levels *) arg)->buftype))
 	    return -EFAULT;
          switch (pl.buftype)
 	 {
@@ -2802,7 +2870,7 @@ static int ns_ioctl(struct atm_dev *dev, unsigned int cmd, void __user *arg)
 	       return -ENOIOCTLCMD;
 
 	 }
-         if (!copy_to_user((pool_levels __user *) arg, &pl, sizeof(pl)))
+         if (!copy_to_user((pool_levels *) arg, &pl, sizeof(pl)))
 	    return (sizeof(pl));
 	 else
 	    return -EFAULT;
@@ -2810,7 +2878,7 @@ static int ns_ioctl(struct atm_dev *dev, unsigned int cmd, void __user *arg)
       case NS_SETBUFLEV:
          if (!capable(CAP_NET_ADMIN))
 	    return -EPERM;
-         if (copy_from_user(&pl, (pool_levels __user *) arg, sizeof(pl)))
+         if (copy_from_user(&pl, (pool_levels *) arg, sizeof(pl)))
 	    return -EFAULT;
 	 if (pl.level.min >= pl.level.init || pl.level.init >= pl.level.max)
 	    return -EINVAL;
@@ -2859,7 +2927,7 @@ static int ns_ioctl(struct atm_dev *dev, unsigned int cmd, void __user *arg)
       case NS_ADJBUFLEV:
          if (!capable(CAP_NET_ADMIN))
 	    return -EPERM;
-         btype = (long) arg;	/* a long is the same size as a pointer or bigger */
+         btype = (int) arg;	/* an int is the same size as a pointer */
          switch (btype)
 	 {
 	    case NS_BUFTYPE_SMALL:
@@ -2867,13 +2935,12 @@ static int ns_ioctl(struct atm_dev *dev, unsigned int cmd, void __user *arg)
 	       {
                   struct sk_buff *sb;
 
-                  sb = __dev_alloc_skb(NS_SMSKBSIZE, GFP_KERNEL);
+                  sb = alloc_skb(NS_SMSKBSIZE, GFP_KERNEL);
                   if (sb == NULL)
                      return -ENOMEM;
-                  NS_SKB_CB(sb)->buf_type = BUF_SM;
                   skb_queue_tail(&card->sbpool.queue, sb);
                   skb_reserve(sb, NS_AAL0_HEADER);
-                  push_rxbufs(card, sb);
+                  push_rxbufs(card, BUF_SM, (u32) sb, (u32) virt_to_bus(sb->data), 0, 0);
 	       }
 	       break;
 
@@ -2882,13 +2949,12 @@ static int ns_ioctl(struct atm_dev *dev, unsigned int cmd, void __user *arg)
 	       {
                   struct sk_buff *lb;
 
-                  lb = __dev_alloc_skb(NS_LGSKBSIZE, GFP_KERNEL);
+                  lb = alloc_skb(NS_LGSKBSIZE, GFP_KERNEL);
                   if (lb == NULL)
                      return -ENOMEM;
-                  NS_SKB_CB(lb)->buf_type = BUF_LG;
                   skb_queue_tail(&card->lbpool.queue, lb);
                   skb_reserve(lb, NS_SMBUFSIZE);
-                  push_rxbufs(card, lb);
+                  push_rxbufs(card, BUF_LG, (u32) lb, (u32) virt_to_bus(lb->data), 0, 0);
 	       }
 	       break;
 
@@ -2912,10 +2978,9 @@ static int ns_ioctl(struct atm_dev *dev, unsigned int cmd, void __user *arg)
                {
                   struct sk_buff *hb;
 
-                  hb = __dev_alloc_skb(NS_HBUFSIZE, GFP_KERNEL);
+                  hb = alloc_skb(NS_HBUFSIZE, GFP_KERNEL);
                   if (hb == NULL)
                      return -ENOMEM;
-                  NS_SKB_CB(hb)->buf_type = BUF_NONE;
                   ns_grab_int_lock(card, flags);
                   skb_queue_tail(&card->hbpool.queue, hb);
                   card->hbpool.count++;
@@ -2946,7 +3011,6 @@ static int ns_ioctl(struct atm_dev *dev, unsigned int cmd, void __user *arg)
                   iovb = alloc_skb(NS_IOVBUFSIZE, GFP_KERNEL);
                   if (iovb == NULL)
                      return -ENOMEM;
-                  NS_SKB_CB(iovb)->buf_type = BUF_NONE;
                   ns_grab_int_lock(card, flags);
                   skb_queue_tail(&card->iovpool.queue, iovb);
                   card->iovpool.count++;
@@ -2973,10 +3037,15 @@ static int ns_ioctl(struct atm_dev *dev, unsigned int cmd, void __user *arg)
 }
 
 
+
 static void which_list(ns_dev *card, struct sk_buff *skb)
 {
-	printk("skb buf_type: 0x%08x\n", NS_SKB_CB(skb)->buf_type);
+   printk("It's a %s buffer.\n", skb->list == &card->sbpool.queue ?
+          "small" : skb->list == &card->lbpool.queue ? "large" :
+	  skb->list == &card->hbpool.queue ? "huge" :
+	  skb->list == &card->iovpool.queue ? "iovec" : "unknown");
 }
+
 
 
 static void ns_poll(unsigned long arg)
@@ -3087,8 +3156,3 @@ static unsigned char ns_phy_get(struct atm_dev *dev, unsigned long addr)
    spin_unlock_irqrestore(&card->res_lock, flags);
    return (unsigned char) data;
 }
-
-
-
-module_init(nicstar_init);
-module_exit(nicstar_cleanup);

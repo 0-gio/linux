@@ -1,235 +1,558 @@
 /*******************************************************************************
  *
  * Module Name: rsmem24 - Memory resource descriptors
+ *              $Revision: 1.1.1.1 $
  *
  ******************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2006, R. Byron Moore
- * All rights reserved.
+ *  Copyright (C) 2000, 2001 R. Byron Moore
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions, and the following disclaimer,
- *    without modification.
- * 2. Redistributions in binary form must reproduce at minimum a disclaimer
- *    substantially similar to the "NO WARRANTY" disclaimer below
- *    ("Disclaimer") and any redistribution must be conditioned upon
- *    including a substantially similar Disclaimer requirement for further
- *    binary redistribution.
- * 3. Neither the names of the above-listed copyright holders nor the names
- *    of any contributors may be used to endorse or promote products derived
- *    from this software without specific prior written permission.
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
  *
- * Alternatively, this software may be distributed under the terms of the
- * GNU General Public License ("GPL") version 2 as published by the Free
- * Software Foundation.
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
  *
- * NO WARRANTY
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
- * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTIBILITY AND FITNESS FOR
- * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
- * HOLDERS OR CONTRIBUTORS BE LIABLE FOR SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
- * STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
- * IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGES.
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program; if not, write to the Free Software
+ *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
-#include <acpi/acpi.h>
-#include <acpi/acresrc.h>
+
+#include "acpi.h"
+#include "acresrc.h"
 
 #define _COMPONENT          ACPI_RESOURCES
-ACPI_MODULE_NAME("rsmemory")
+	 MODULE_NAME         ("rsmemory")
+
 
 /*******************************************************************************
  *
- * acpi_rs_convert_memory24
+ * FUNCTION:    Acpi_rs_memory24_resource
  *
- ******************************************************************************/
-struct acpi_rsconvert_info acpi_rs_convert_memory24[4] = {
-	{ACPI_RSC_INITGET, ACPI_RESOURCE_TYPE_MEMORY24,
-	 ACPI_RS_SIZE(struct acpi_resource_memory24),
-	 ACPI_RSC_TABLE_SIZE(acpi_rs_convert_memory24)},
-
-	{ACPI_RSC_INITSET, ACPI_RESOURCE_NAME_MEMORY24,
-	 sizeof(struct aml_resource_memory24),
-	 0},
-
-	/* Read/Write bit */
-
-	{ACPI_RSC_1BITFLAG, ACPI_RS_OFFSET(data.memory24.write_protect),
-	 AML_OFFSET(memory24.flags),
-	 0},
-	/*
-	 * These fields are contiguous in both the source and destination:
-	 * Minimum Base Address
-	 * Maximum Base Address
-	 * Address Base Alignment
-	 * Range Length
-	 */
-	{ACPI_RSC_MOVE16, ACPI_RS_OFFSET(data.memory24.minimum),
-	 AML_OFFSET(memory24.minimum),
-	 4}
-};
-
-/*******************************************************************************
+ * PARAMETERS:  Byte_stream_buffer      - Pointer to the resource input byte
+ *                                        stream
+ *              Bytes_consumed          - u32 pointer that is filled with
+ *                                        the number of bytes consumed from
+ *                                        the Byte_stream_buffer
+ *              Output_buffer           - Pointer to the user's return buffer
+ *              Structure_size          - u32 pointer that is filled with
+ *                                        the number of bytes in the filled
+ *                                        in structure
  *
- * acpi_rs_convert_memory32
+ * RETURN:      Status
+ *
+ * DESCRIPTION: Take the resource byte stream and fill out the appropriate
+ *              structure pointed to by the Output_buffer. Return the
+ *              number of bytes consumed from the byte stream.
  *
  ******************************************************************************/
 
-struct acpi_rsconvert_info acpi_rs_convert_memory32[4] = {
-	{ACPI_RSC_INITGET, ACPI_RESOURCE_TYPE_MEMORY32,
-	 ACPI_RS_SIZE(struct acpi_resource_memory32),
-	 ACPI_RSC_TABLE_SIZE(acpi_rs_convert_memory32)},
+acpi_status
+acpi_rs_memory24_resource (
+	u8                      *byte_stream_buffer,
+	u32                     *bytes_consumed,
+	u8                      **output_buffer,
+	u32                     *structure_size)
+{
+	u8                      *buffer = byte_stream_buffer;
+	acpi_resource           *output_struct = (acpi_resource *) *output_buffer;
+	u16                     temp16 = 0;
+	u8                      temp8 = 0;
+	u32                     struct_size = SIZEOF_RESOURCE (acpi_resource_mem24);
 
-	{ACPI_RSC_INITSET, ACPI_RESOURCE_NAME_MEMORY32,
-	 sizeof(struct aml_resource_memory32),
-	 0},
 
-	/* Read/Write bit */
+	FUNCTION_TRACE ("Rs_memory24_resource");
 
-	{ACPI_RSC_1BITFLAG, ACPI_RS_OFFSET(data.memory32.write_protect),
-	 AML_OFFSET(memory32.flags),
-	 0},
-	/*
-	 * These fields are contiguous in both the source and destination:
-	 * Minimum Base Address
-	 * Maximum Base Address
-	 * Address Base Alignment
-	 * Range Length
-	 */
-	{ACPI_RSC_MOVE32, ACPI_RS_OFFSET(data.memory32.minimum),
-	 AML_OFFSET(memory32.minimum),
-	 4}
-};
-
-/*******************************************************************************
- *
- * acpi_rs_convert_fixed_memory32
- *
- ******************************************************************************/
-
-struct acpi_rsconvert_info acpi_rs_convert_fixed_memory32[4] = {
-	{ACPI_RSC_INITGET, ACPI_RESOURCE_TYPE_FIXED_MEMORY32,
-	 ACPI_RS_SIZE(struct acpi_resource_fixed_memory32),
-	 ACPI_RSC_TABLE_SIZE(acpi_rs_convert_fixed_memory32)},
-
-	{ACPI_RSC_INITSET, ACPI_RESOURCE_NAME_FIXED_MEMORY32,
-	 sizeof(struct aml_resource_fixed_memory32),
-	 0},
-
-	/* Read/Write bit */
-
-	{ACPI_RSC_1BITFLAG, ACPI_RS_OFFSET(data.fixed_memory32.write_protect),
-	 AML_OFFSET(fixed_memory32.flags),
-	 0},
-	/*
-	 * These fields are contiguous in both the source and destination:
-	 * Base Address
-	 * Range Length
-	 */
-	{ACPI_RSC_MOVE32, ACPI_RS_OFFSET(data.fixed_memory32.address),
-	 AML_OFFSET(fixed_memory32.address),
-	 2}
-};
-
-/*******************************************************************************
- *
- * acpi_rs_get_vendor_small
- *
- ******************************************************************************/
-
-struct acpi_rsconvert_info acpi_rs_get_vendor_small[3] = {
-	{ACPI_RSC_INITGET, ACPI_RESOURCE_TYPE_VENDOR,
-	 ACPI_RS_SIZE(struct acpi_resource_vendor),
-	 ACPI_RSC_TABLE_SIZE(acpi_rs_get_vendor_small)},
-
-	/* Length of the vendor data (byte count) */
-
-	{ACPI_RSC_COUNT16, ACPI_RS_OFFSET(data.vendor.byte_length),
-	 0,
-	 sizeof(u8)}
-	,
-
-	/* Vendor data */
-
-	{ACPI_RSC_MOVE8, ACPI_RS_OFFSET(data.vendor.byte_data[0]),
-	 sizeof(struct aml_resource_small_header),
-	 0}
-};
-
-/*******************************************************************************
- *
- * acpi_rs_get_vendor_large
- *
- ******************************************************************************/
-
-struct acpi_rsconvert_info acpi_rs_get_vendor_large[3] = {
-	{ACPI_RSC_INITGET, ACPI_RESOURCE_TYPE_VENDOR,
-	 ACPI_RS_SIZE(struct acpi_resource_vendor),
-	 ACPI_RSC_TABLE_SIZE(acpi_rs_get_vendor_large)},
-
-	/* Length of the vendor data (byte count) */
-
-	{ACPI_RSC_COUNT16, ACPI_RS_OFFSET(data.vendor.byte_length),
-	 0,
-	 sizeof(u8)}
-	,
-
-	/* Vendor data */
-
-	{ACPI_RSC_MOVE8, ACPI_RS_OFFSET(data.vendor.byte_data[0]),
-	 sizeof(struct aml_resource_large_header),
-	 0}
-};
-
-/*******************************************************************************
- *
- * acpi_rs_set_vendor
- *
- ******************************************************************************/
-
-struct acpi_rsconvert_info acpi_rs_set_vendor[7] = {
-	/* Default is a small vendor descriptor */
-
-	{ACPI_RSC_INITSET, ACPI_RESOURCE_NAME_VENDOR_SMALL,
-	 sizeof(struct aml_resource_small_header),
-	 ACPI_RSC_TABLE_SIZE(acpi_rs_set_vendor)},
-
-	/* Get the length and copy the data */
-
-	{ACPI_RSC_COUNT16, ACPI_RS_OFFSET(data.vendor.byte_length),
-	 0,
-	 0},
-
-	{ACPI_RSC_MOVE8, ACPI_RS_OFFSET(data.vendor.byte_data[0]),
-	 sizeof(struct aml_resource_small_header),
-	 0},
 
 	/*
-	 * All done if the Vendor byte length is 7 or less, meaning that it will
-	 * fit within a small descriptor
+	 * Point past the Descriptor to get the number of bytes consumed
 	 */
-	{ACPI_RSC_EXIT_LE, 0, 0, 7},
+	buffer += 1;
 
-	/* Must create a large vendor descriptor */
+	MOVE_UNALIGNED16_TO_16 (&temp16, buffer);
+	buffer += 2;
+	*bytes_consumed = temp16 + 3;
+	output_struct->id = ACPI_RSTYPE_MEM24;
 
-	{ACPI_RSC_INITSET, ACPI_RESOURCE_NAME_VENDOR_LARGE,
-	 sizeof(struct aml_resource_large_header),
-	 0},
+	/*
+	 * Check Byte 3 the Read/Write bit
+	 */
+	temp8 = *buffer;
+	buffer += 1;
+	output_struct->data.memory24.read_write_attribute = temp8 & 0x01;
 
-	{ACPI_RSC_COUNT16, ACPI_RS_OFFSET(data.vendor.byte_length),
-	 0,
-	 0},
+	/*
+	 * Get Min_base_address (Bytes 4-5)
+	 */
+	MOVE_UNALIGNED16_TO_16 (&temp16, buffer);
+	buffer += 2;
+	output_struct->data.memory24.min_base_address = temp16;
 
-	{ACPI_RSC_MOVE8, ACPI_RS_OFFSET(data.vendor.byte_data[0]),
-	 sizeof(struct aml_resource_large_header),
-	 0}
-};
+	/*
+	 * Get Max_base_address (Bytes 6-7)
+	 */
+	MOVE_UNALIGNED16_TO_16 (&temp16, buffer);
+	buffer += 2;
+	output_struct->data.memory24.max_base_address = temp16;
+
+	/*
+	 * Get Alignment (Bytes 8-9)
+	 */
+	MOVE_UNALIGNED16_TO_16 (&temp16, buffer);
+	buffer += 2;
+	output_struct->data.memory24.alignment = temp16;
+
+	/*
+	 * Get Range_length (Bytes 10-11)
+	 */
+	MOVE_UNALIGNED16_TO_16 (&temp16, buffer);
+	output_struct->data.memory24.range_length = temp16;
+
+	/*
+	 * Set the Length parameter
+	 */
+	output_struct->length = struct_size;
+
+	/*
+	 * Return the final size of the structure
+	 */
+	*structure_size = struct_size;
+	return_ACPI_STATUS (AE_OK);
+}
+
+
+/*******************************************************************************
+ *
+ * FUNCTION:    Acpi_rs_memory24_stream
+ *
+ * PARAMETERS:  Linked_list             - Pointer to the resource linked list
+ *              Output_buffer           - Pointer to the user's return buffer
+ *              Bytes_consumed          - u32 pointer that is filled with
+ *                                        the number of bytes of the
+ *                                        Output_buffer used
+ *
+ * RETURN:      Status
+ *
+ * DESCRIPTION: Take the linked list resource structure and fills in the
+ *              the appropriate bytes in a byte stream
+ *
+ ******************************************************************************/
+
+acpi_status
+acpi_rs_memory24_stream (
+	acpi_resource           *linked_list,
+	u8                      **output_buffer,
+	u32                     *bytes_consumed)
+{
+	u8                      *buffer = *output_buffer;
+	u16                     temp16 = 0;
+	u8                      temp8 = 0;
+
+
+	FUNCTION_TRACE ("Rs_memory24_stream");
+
+
+	/*
+	 * The descriptor field is static
+	 */
+	*buffer = 0x81;
+	buffer += 1;
+
+	/*
+	 * The length field is static
+	 */
+	temp16 = 0x09;
+	MOVE_UNALIGNED16_TO_16 (buffer, &temp16);
+	buffer += 2;
+
+	/*
+	 * Set the Information Byte
+	 */
+	temp8 = (u8) (linked_list->data.memory24.read_write_attribute & 0x01);
+	*buffer = temp8;
+	buffer += 1;
+
+	/*
+	 * Set the Range minimum base address
+	 */
+	MOVE_UNALIGNED16_TO_16 (buffer, &linked_list->data.memory24.min_base_address);
+	buffer += 2;
+
+	/*
+	 * Set the Range maximum base address
+	 */
+	MOVE_UNALIGNED16_TO_16 (buffer, &linked_list->data.memory24.max_base_address);
+	buffer += 2;
+
+	/*
+	 * Set the base alignment
+	 */
+	MOVE_UNALIGNED16_TO_16 (buffer, &linked_list->data.memory24.alignment);
+	buffer += 2;
+
+	/*
+	 * Set the range length
+	 */
+	MOVE_UNALIGNED16_TO_16 (buffer, &linked_list->data.memory24.range_length);
+	buffer += 2;
+
+	/*
+	 * Return the number of bytes consumed in this operation
+	 */
+	*bytes_consumed = POINTER_DIFF (buffer, *output_buffer);
+	return_ACPI_STATUS (AE_OK);
+}
+
+
+/*******************************************************************************
+ *
+ * FUNCTION:    Acpi_rs_memory32_range_resource
+ *
+ * PARAMETERS:  Byte_stream_buffer      - Pointer to the resource input byte
+ *                                        stream
+ *              Bytes_consumed          - u32 pointer that is filled with
+ *                                        the number of bytes consumed from
+ *                                        the Byte_stream_buffer
+ *              Output_buffer           - Pointer to the user's return buffer
+ *              Structure_size          - u32 pointer that is filled with
+ *                                        the number of bytes in the filled
+ *                                        in structure
+ *
+ * RETURN:      Status
+ *
+ * DESCRIPTION: Take the resource byte stream and fill out the appropriate
+ *              structure pointed to by the Output_buffer. Return the
+ *              number of bytes consumed from the byte stream.
+ *
+ ******************************************************************************/
+
+acpi_status
+acpi_rs_memory32_range_resource (
+	u8                      *byte_stream_buffer,
+	u32                     *bytes_consumed,
+	u8                      **output_buffer,
+	u32                     *structure_size)
+{
+	u8                      *buffer = byte_stream_buffer;
+	acpi_resource           *output_struct = (acpi_resource *) *output_buffer;
+	u16                     temp16 = 0;
+	u8                      temp8 = 0;
+	u32                     struct_size = SIZEOF_RESOURCE (acpi_resource_mem32);
+
+
+	FUNCTION_TRACE ("Rs_memory32_range_resource");
+
+
+	/*
+	 * Point past the Descriptor to get the number of bytes consumed
+	 */
+	buffer += 1;
+
+	MOVE_UNALIGNED16_TO_16 (&temp16, buffer);
+	buffer += 2;
+	*bytes_consumed = temp16 + 3;
+
+	output_struct->id = ACPI_RSTYPE_MEM32;
+
+	/*
+	 *  Point to the place in the output buffer where the data portion will
+	 *  begin.
+	 *  1. Set the RESOURCE_DATA * Data to point to it's own address, then
+	 *  2. Set the pointer to the next address.
+	 *
+	 *  NOTE: Output_struct->Data is cast to u8, otherwise, this addition adds
+	 *  4 * sizeof(RESOURCE_DATA) instead of 4 * sizeof(u8)
+	 */
+
+	/*
+	 * Check Byte 3 the Read/Write bit
+	 */
+	temp8 = *buffer;
+	buffer += 1;
+
+	output_struct->data.memory32.read_write_attribute = temp8 & 0x01;
+
+	/*
+	 * Get Min_base_address (Bytes 4-7)
+	 */
+	MOVE_UNALIGNED32_TO_32 (&output_struct->data.memory32.min_base_address,
+			 buffer);
+	buffer += 4;
+
+	/*
+	 * Get Max_base_address (Bytes 8-11)
+	 */
+	MOVE_UNALIGNED32_TO_32 (&output_struct->data.memory32.max_base_address,
+			 buffer);
+	buffer += 4;
+
+	/*
+	 * Get Alignment (Bytes 12-15)
+	 */
+	MOVE_UNALIGNED32_TO_32 (&output_struct->data.memory32.alignment, buffer);
+	buffer += 4;
+
+	/*
+	 * Get Range_length (Bytes 16-19)
+	 */
+	MOVE_UNALIGNED32_TO_32 (&output_struct->data.memory32.range_length, buffer);
+
+	/*
+	 * Set the Length parameter
+	 */
+	output_struct->length = struct_size;
+
+	/*
+	 * Return the final size of the structure
+	 */
+	*structure_size = struct_size;
+	return_ACPI_STATUS (AE_OK);
+}
+
+
+/*******************************************************************************
+ *
+ * FUNCTION:    Acpi_rs_fixed_memory32_resource
+ *
+ * PARAMETERS:  Byte_stream_buffer      - Pointer to the resource input byte
+ *                                        stream
+ *              Bytes_consumed          - u32 pointer that is filled with
+ *                                        the number of bytes consumed from
+ *                                        the Byte_stream_buffer
+ *              Output_buffer           - Pointer to the user's return buffer
+ *              Structure_size          - u32 pointer that is filled with
+ *                                        the number of bytes in the filled
+ *                                        in structure
+ *
+ * RETURN:      Status
+ *
+ * DESCRIPTION: Take the resource byte stream and fill out the appropriate
+ *              structure pointed to by the Output_buffer. Return the
+ *              number of bytes consumed from the byte stream.
+ *
+ ******************************************************************************/
+
+acpi_status
+acpi_rs_fixed_memory32_resource (
+	u8                      *byte_stream_buffer,
+	u32                     *bytes_consumed,
+	u8                      **output_buffer,
+	u32                     *structure_size)
+{
+	u8                      *buffer = byte_stream_buffer;
+	acpi_resource           *output_struct = (acpi_resource *) *output_buffer;
+	u16                     temp16 = 0;
+	u8                      temp8 = 0;
+	u32                     struct_size = SIZEOF_RESOURCE (acpi_resource_fixed_mem32);
+
+
+	FUNCTION_TRACE ("Rs_fixed_memory32_resource");
+
+
+	/*
+	 * Point past the Descriptor to get the number of bytes consumed
+	 */
+	buffer += 1;
+	MOVE_UNALIGNED16_TO_16 (&temp16, buffer);
+
+	buffer += 2;
+	*bytes_consumed = temp16 + 3;
+
+	output_struct->id = ACPI_RSTYPE_FIXED_MEM32;
+
+	/*
+	 * Check Byte 3 the Read/Write bit
+	 */
+	temp8 = *buffer;
+	buffer += 1;
+	output_struct->data.fixed_memory32.read_write_attribute = temp8 & 0x01;
+
+	/*
+	 * Get Range_base_address (Bytes 4-7)
+	 */
+	MOVE_UNALIGNED32_TO_32 (&output_struct->data.fixed_memory32.range_base_address,
+			 buffer);
+	buffer += 4;
+
+	/*
+	 * Get Range_length (Bytes 8-11)
+	 */
+	MOVE_UNALIGNED32_TO_32 (&output_struct->data.fixed_memory32.range_length,
+			 buffer);
+
+	/*
+	 * Set the Length parameter
+	 */
+	output_struct->length = struct_size;
+
+	/*
+	 * Return the final size of the structure
+	 */
+	*structure_size = struct_size;
+	return_ACPI_STATUS (AE_OK);
+}
+
+
+/*******************************************************************************
+ *
+ * FUNCTION:    Acpi_rs_memory32_range_stream
+ *
+ * PARAMETERS:  Linked_list             - Pointer to the resource linked list
+ *              Output_buffer           - Pointer to the user's return buffer
+ *              Bytes_consumed          - u32 pointer that is filled with
+ *                                        the number of bytes of the
+ *                                        Output_buffer used
+ *
+ * RETURN:      Status
+ *
+ * DESCRIPTION: Take the linked list resource structure and fills in the
+ *              the appropriate bytes in a byte stream
+ *
+ ******************************************************************************/
+
+acpi_status
+acpi_rs_memory32_range_stream (
+	acpi_resource           *linked_list,
+	u8                      **output_buffer,
+	u32                     *bytes_consumed)
+{
+	u8                      *buffer = *output_buffer;
+	u16                     temp16 = 0;
+	u8                      temp8 = 0;
+
+
+	FUNCTION_TRACE ("Rs_memory32_range_stream");
+
+
+	/*
+	 * The descriptor field is static
+	 */
+	*buffer = 0x85;
+	buffer += 1;
+
+	/*
+	 * The length field is static
+	 */
+	temp16 = 0x11;
+
+	MOVE_UNALIGNED16_TO_16 (buffer, &temp16);
+	buffer += 2;
+
+	/*
+	 * Set the Information Byte
+	 */
+	temp8 = (u8) (linked_list->data.memory32.read_write_attribute & 0x01);
+	*buffer = temp8;
+	buffer += 1;
+
+	/*
+	 * Set the Range minimum base address
+	 */
+	MOVE_UNALIGNED32_TO_32 (buffer, &linked_list->data.memory32.min_base_address);
+	buffer += 4;
+
+	/*
+	 * Set the Range maximum base address
+	 */
+	MOVE_UNALIGNED32_TO_32 (buffer, &linked_list->data.memory32.max_base_address);
+	buffer += 4;
+
+	/*
+	 * Set the base alignment
+	 */
+	MOVE_UNALIGNED32_TO_32 (buffer, &linked_list->data.memory32.alignment);
+	buffer += 4;
+
+	/*
+	 * Set the range length
+	 */
+	MOVE_UNALIGNED32_TO_32 (buffer, &linked_list->data.memory32.range_length);
+	buffer += 4;
+
+	/*
+	 * Return the number of bytes consumed in this operation
+	 */
+	*bytes_consumed = POINTER_DIFF (buffer, *output_buffer);
+	return_ACPI_STATUS (AE_OK);
+}
+
+
+/*******************************************************************************
+ *
+ * FUNCTION:    Acpi_rs_fixed_memory32_stream
+ *
+ * PARAMETERS:  Linked_list             - Pointer to the resource linked list
+ *              Output_buffer           - Pointer to the user's return buffer
+ *              Bytes_consumed          - u32 pointer that is filled with
+ *                                        the number of bytes of the
+ *                                        Output_buffer used
+ *
+ * RETURN:      Status
+ *
+ * DESCRIPTION: Take the linked list resource structure and fills in the
+ *              the appropriate bytes in a byte stream
+ *
+ ******************************************************************************/
+
+acpi_status
+acpi_rs_fixed_memory32_stream (
+	acpi_resource           *linked_list,
+	u8                      **output_buffer,
+	u32                     *bytes_consumed)
+{
+	u8                      *buffer = *output_buffer;
+	u16                     temp16 = 0;
+	u8                      temp8 = 0;
+
+
+	FUNCTION_TRACE ("Rs_fixed_memory32_stream");
+
+
+	/*
+	 * The descriptor field is static
+	 */
+	*buffer = 0x86;
+	buffer += 1;
+
+	/*
+	 * The length field is static
+	 */
+	temp16 = 0x09;
+
+	MOVE_UNALIGNED16_TO_16 (buffer, &temp16);
+	buffer += 2;
+
+	/*
+	 * Set the Information Byte
+	 */
+	temp8 = (u8) (linked_list->data.fixed_memory32.read_write_attribute & 0x01);
+	*buffer = temp8;
+	buffer += 1;
+
+	/*
+	 * Set the Range base address
+	 */
+	MOVE_UNALIGNED32_TO_32 (buffer,
+			 &linked_list->data.fixed_memory32.range_base_address);
+	buffer += 4;
+
+	/*
+	 * Set the range length
+	 */
+	MOVE_UNALIGNED32_TO_32 (buffer,
+			 &linked_list->data.fixed_memory32.range_length);
+	buffer += 4;
+
+	/*
+	 * Return the number of bytes consumed in this operation
+	 */
+	*bytes_consumed = POINTER_DIFF (buffer, *output_buffer);
+	return_ACPI_STATUS (AE_OK);
+}
+

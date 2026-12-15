@@ -1,6 +1,6 @@
 /*
  * The firmware this driver downloads into the tokenring card is a
- * separate program and is not GPL'd source code, even though the Linux
+ * seperate program and is not GPL'd source code, even though the Linux
  * side driver and the routine that loads this data into the card are.
  *
  * This firmware is licensed to you strictly for use in conjunction
@@ -17,10 +17,11 @@
  *  - Jay Schulist <jschlst@samba.org>
  */
 
+#include <linux/config.h>
 
 #if defined(CONFIG_SMCTR) || defined(CONFIG_SMCTR_MODULE)
 
-static const unsigned char smctr_code[] = {
+unsigned char smctr_code[] = {
 	0x0BC, 0x01D, 0x012, 0x03B, 0x063, 0x0B4, 0x0E9, 0x000,
 	0x000, 0x01F, 0x000, 0x001, 0x001, 0x000, 0x002, 0x005,
 	0x001, 0x000, 0x006, 0x003, 0x001, 0x000, 0x004, 0x009,

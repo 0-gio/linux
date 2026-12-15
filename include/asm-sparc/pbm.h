@@ -1,4 +1,4 @@
-/* $Id: pbm.h,v 1.3 1999/12/20 17:06:35 zaitcev Exp $
+/* $Id: pbm.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  *
  * pbm.h: PCI bus module pseudo driver software state
  *        Adopted from sparc64 by V. Roganov and G. Raiko
@@ -22,7 +22,6 @@
 
 #include <linux/pci.h>
 #include <asm/oplib.h>
-#include <asm/prom.h>
 
 struct linux_pbm_info {
 	int		prom_node;
@@ -41,7 +40,7 @@ struct linux_pbm_info {
  */
 struct pcidev_cookie {
 	struct linux_pbm_info		*pbm;
-	struct device_node		*prom_node;
+	int				prom_node;
 };
 
 #endif /* !(__SPARC_PBM_H) */

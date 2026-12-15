@@ -7,10 +7,10 @@
  *
  * Copyright (C) 2000 Toshiba Corporation
  */
-#ifndef __ASM_TXX927_H
-#define __ASM_TXX927_H
+#ifndef __ASM_TXX927_H 
+#define __ASM_TXX927_H 
 
-#ifndef __ASSEMBLY__
+#ifndef _LANGUAGE_ASSEMBLY
 
 struct txx927_tmr_reg {
 	volatile unsigned long tcr;
@@ -52,7 +52,7 @@ struct txx927_pio_reg {
 	volatile unsigned long maskext;
 };
 
-#endif /* !__ASSEMBLY__ */
+#endif /* _LANGUAGE_ASSEMBLY */
 
 
 /*

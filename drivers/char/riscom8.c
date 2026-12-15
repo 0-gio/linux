@@ -45,8 +45,6 @@
 #include <linux/fcntl.h>
 #include <linux/major.h>
 #include <linux/init.h>
-#include <linux/delay.h>
-#include <linux/tty_flip.h>
 
 #include <asm/uaccess.h>
 
@@ -77,10 +75,25 @@
 	 ASYNC_SPD_HI       | ASYNC_SPEED_VHI    | ASYNC_SESSION_LOCKOUT | \
 	 ASYNC_PGRP_LOCKOUT | ASYNC_CALLOUT_NOHUP)
 
+#ifndef MIN
+#define MIN(a,b) ((a) < (b) ? (a) : (b))
+#endif
+
 #define RS_EVENT_WRITE_WAKEUP	0
 
+static DECLARE_TASK_QUEUE(tq_riscom);
+
+#define RISCOM_TYPE_NORMAL	1
+#define RISCOM_TYPE_CALLOUT	2
+
 static struct riscom_board * IRQ_to_board[16];
-static struct tty_driver *riscom_driver;
+static struct tty_driver riscom_driver, riscom_callout_driver;
+static int    riscom_refcount;
+static struct tty_struct * riscom_table[RC_NBOARD * RC_NPORT];
+static struct termios * riscom_termios[RC_NBOARD * RC_NPORT];
+static struct termios * riscom_termios_locked[RC_NBOARD * RC_NPORT];
+static unsigned char * tmp_buf;
+static DECLARE_MUTEX(tmp_buf_sem);
 
 static unsigned long baud_table[] =  {
 	0, 50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800, 2400, 4800,
@@ -89,36 +102,36 @@ static unsigned long baud_table[] =  {
 
 static struct riscom_board rc_board[RC_NBOARD] =  {
 	{
-		.base	= RC_IOBASE1,
+		base:	RC_IOBASE1,
 	},
 	{
-		.base	= RC_IOBASE2,
+		base:	RC_IOBASE2,
 	},
 	{
-		.base	= RC_IOBASE3,
+		base:	RC_IOBASE3,
 	},
 	{
-		.base	= RC_IOBASE4,
+		base:	RC_IOBASE4,
 	},
 };
 
 static struct riscom_port rc_port[RC_NBOARD * RC_NPORT];
-
+		
 /* RISCom/8 I/O ports addresses (without address translation) */
 static unsigned short rc_ioport[] =  {
-#if 1
+#if 1	
 	0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x09, 0x0a, 0x0b, 0x0c,
-#else
+#else	
 	0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x09, 0x0a, 0x0b, 0x0c, 0x10,
 	0x11, 0x12, 0x18, 0x28, 0x31, 0x32, 0x39, 0x3a, 0x40, 0x41, 0x61, 0x62,
 	0x63, 0x64, 0x6b, 0x70, 0x71, 0x78, 0x7a, 0x7b, 0x7f, 0x100, 0x101
-#endif
+#endif	
 };
-#define RC_NIOPORT	ARRAY_SIZE(rc_ioport)
+#define RC_NIOPORT	(sizeof(rc_ioport) / sizeof(rc_ioport[0]))
 
 
 static inline int rc_paranoia_check(struct riscom_port const * port,
-				    char *name, const char *routine)
+				    kdev_t device, const char *routine)
 {
 #ifdef RISCOM_PARANOIA_CHECK
 	static const char badmagic[] = KERN_INFO
@@ -127,11 +140,11 @@ static inline int rc_paranoia_check(struct riscom_port const * port,
 		"rc: Warning: null riscom port for device %s in %s\n";
 
 	if (!port) {
-		printk(badinfo, name, routine);
+		printk(badinfo, kdevname(device), routine);
 		return 1;
 	}
 	if (port->magic != RISCOM8_MAGIC) {
-		printk(badmagic, name, routine);
+		printk(badmagic, kdevname(device), routine);
 		return 1;
 	}
 #endif
@@ -326,8 +339,17 @@ out_release:
 
 static inline void rc_mark_event(struct riscom_port * port, int event)
 {
+	/* 
+         * I'm not quite happy with current scheme all serial
+	 * drivers use their own BH routine.
+         * It seems this easily can be done with one BH routine
+	 * serving for all serial drivers.
+	 * For now I must introduce another one - RISCOM8_BH.
+	 * Still hope this will be changed in near future.
+         */
 	set_bit(event, &port->event);
-	schedule_work(&port->tqueue);
+	queue_task(&port->tqueue, &tq_riscom);
+	mark_bh(RISCOM8_BH);
 }
 
 static inline struct riscom_port * rc_get_port(struct riscom_board const * bp,
@@ -353,17 +375,28 @@ static inline void rc_receive_exc(struct riscom_board const * bp)
 	struct riscom_port *port;
 	struct tty_struct *tty;
 	unsigned char status;
-	unsigned char ch, flag;
+	unsigned char ch;
 	
 	if (!(port = rc_get_port(bp, "Receive")))
 		return;
 
 	tty = port->tty;
+	if (tty->flip.count >= TTY_FLIPBUF_SIZE)  {
+		printk(KERN_WARNING "rc%d: port %d: Working around flip "
+				    "buffer overflow.\n",
+		       board_No(bp), port_No(port));
+		return;
+	}
 	
 #ifdef RC_REPORT_OVERRUN	
 	status = rc_in(bp, CD180_RCSR);
-	if (status & RCSR_OE)
+	if (status & RCSR_OE)  {
 		port->overrun++;
+#if 0		
+		printk(KERN_ERR "rc%d: port %d: Overrun. Total %ld overruns\n", 
+		       board_No(bp), port_No(port), port->overrun);
+#endif		
+	}
 	status &= port->mark_mask;
 #else	
 	status = rc_in(bp, CD180_RCSR) & port->mark_mask;
@@ -381,24 +414,25 @@ static inline void rc_receive_exc(struct riscom_board const * bp)
 	} else if (status & RCSR_BREAK)  {
 		printk(KERN_INFO "rc%d: port %d: Handling break...\n",
 		       board_No(bp), port_No(port));
-		flag = TTY_BREAK;
+		*tty->flip.flag_buf_ptr++ = TTY_BREAK;
 		if (port->flags & ASYNC_SAK)
 			do_SAK(tty);
 		
 	} else if (status & RCSR_PE) 
-		flag = TTY_PARITY;
+		*tty->flip.flag_buf_ptr++ = TTY_PARITY;
 	
 	else if (status & RCSR_FE) 
-		flag = TTY_FRAME;
+		*tty->flip.flag_buf_ptr++ = TTY_FRAME;
 	
         else if (status & RCSR_OE)
-		flag = TTY_OVERRUN;
+		*tty->flip.flag_buf_ptr++ = TTY_OVERRUN;
 	
 	else
-		flag = TTY_NORMAL;
+		*tty->flip.flag_buf_ptr++ = 0;
 	
-	tty_insert_flip_char(tty, ch, flag);
-	tty_flip_buffer_push(tty);
+	*tty->flip.char_buf_ptr++ = ch;
+	tty->flip.count++;
+	queue_task(&tty->flip.tqueue, &tq_timer);
 }
 
 static inline void rc_receive(struct riscom_board const * bp)
@@ -419,15 +453,17 @@ static inline void rc_receive(struct riscom_board const * bp)
 #endif	
 	
 	while (count--)  {
-		if (tty_buffer_request_room(tty, 1) == 0)  {
+		if (tty->flip.count >= TTY_FLIPBUF_SIZE)  {
 			printk(KERN_WARNING "rc%d: port %d: Working around "
 					    "flip buffer overflow.\n",
 			       board_No(bp), port_No(port));
 			break;
 		}
-		tty_insert_flip_char(tty, rc_in(bp, CD180_RDR), TTY_NORMAL);
+		*tty->flip.char_buf_ptr++ = rc_in(bp, CD180_RDR);
+		*tty->flip.flag_buf_ptr++ = 0;
+		tty->flip.count++;
 	}
-	tty_flip_buffer_push(tty);
+	queue_task(&tty->flip.tqueue, &tq_timer);
 }
 
 static inline void rc_transmit(struct riscom_board const * bp)
@@ -465,7 +501,7 @@ static inline void rc_transmit(struct riscom_board const * bp)
 				rc_out(bp, CD180_TDR, CD180_C_SBRK);
 				port->COR2 &= ~COR2_ETC;
 			}
-			count = min_t(int, port->break_length, 0xff);
+			count = MIN(port->break_length, 0xff);
 			rc_out(bp, CD180_TDR, CD180_C_ESC);
 			rc_out(bp, CD180_TDR, CD180_C_DELAY);
 			rc_out(bp, CD180_TDR, count);
@@ -514,8 +550,12 @@ static inline void rc_check_modem(struct riscom_board const * bp)
 	if (mcr & MCR_CDCHG)  {
 		if (rc_in(bp, CD180_MSVR) & MSVR_CD) 
 			wake_up_interruptible(&port->open_wait);
-		else
-			schedule_work(&port->tqueue_hangup);
+		else if (!((port->flags & ASYNC_CALLOUT_ACTIVE) &&
+			   (port->flags & ASYNC_CALLOUT_NOHUP))) {
+			MOD_INC_USE_COUNT;
+			if (schedule_task(&port->tqueue_hangup) == 0)
+				MOD_DEC_USE_COUNT;
+		}
 	}
 	
 #ifdef RISCOM_BRAIN_DAMAGED_CTS
@@ -550,23 +590,23 @@ static inline void rc_check_modem(struct riscom_board const * bp)
 }
 
 /* The main interrupt processing routine */
-static irqreturn_t rc_interrupt(int irq, void * dev_id)
+static void rc_interrupt(int irq, void * dev_id, struct pt_regs * regs)
 {
 	unsigned char status;
 	unsigned char ack;
 	struct riscom_board *bp;
 	unsigned long loop = 0;
-	int handled = 0;
-
+	
 	bp = IRQ_to_board[irq];
-
-	if (!(bp->flags & RC_BOARD_ACTIVE))
-		return IRQ_NONE;
-
+	
+	if (!bp || !(bp->flags & RC_BOARD_ACTIVE))  {
+		return;
+	}
+	
 	while ((++loop < 16) && ((status = ~(rc_in(bp, RC_BSR))) &
 				 (RC_BSR_TOUT | RC_BSR_TINT |
 				  RC_BSR_MINT | RC_BSR_RINT))) {
-		handled = 1;
+	
 		if (status & RC_BSR_TOUT) 
 			printk(KERN_WARNING "rc%d: Got timeout. Hardware "
 					    "error?\n", board_No(bp));
@@ -608,7 +648,6 @@ static irqreturn_t rc_interrupt(int irq, void * dev_id)
 		rc_out(bp, CD180_EOIR, 0);   /* Mark end of interrupt */
 		rc_out(bp, RC_CTOUT, 0);     /* Clear timeout flag    */
 	}
-	return IRQ_RETVAL(handled);
 }
 
 /*
@@ -623,7 +662,7 @@ static inline int rc_setup_board(struct riscom_board * bp)
 	if (bp->flags & RC_BOARD_ACTIVE) 
 		return 0;
 	
-	error = request_irq(bp->irq, rc_interrupt, IRQF_DISABLED,
+	error = request_irq(bp->irq, rc_interrupt, SA_INTERRUPT,
 			    "RISCom/8", NULL);
 	if (error) 
 		return error;
@@ -635,6 +674,7 @@ static inline int rc_setup_board(struct riscom_board * bp)
 	IRQ_to_board[bp->irq] = bp;
 	bp->flags |= RC_BOARD_ACTIVE;
 	
+	MOD_INC_USE_COUNT;
 	return 0;
 }
 
@@ -652,6 +692,7 @@ static inline void rc_shutdown_board(struct riscom_board *bp)
 	bp->DTR = ~0;
 	rc_out(bp, RC_DTR, bp->DTR);	       /* Drop DTR on all ports */
 	
+	MOD_DEC_USE_COUNT;
 }
 
 /*
@@ -673,12 +714,26 @@ static void rc_change_speed(struct riscom_board *bp, struct riscom_port *port)
 	port->COR2 = 0;
 	port->MSVR = MSVR_RTS;
 	
-	baud = tty_get_baud_rate(tty);
+	baud = C_BAUD(tty);
+	
+	if (baud & CBAUDEX) {
+		baud &= ~CBAUDEX;
+		if (baud < 1 || baud > 2) 
+			port->tty->termios->c_cflag &= ~CBAUDEX;
+		else
+			baud += 15;
+	}
+	if (baud == 15)  {
+		if ((port->flags & ASYNC_SPD_MASK) == ASYNC_SPD_HI)
+			baud ++;
+		if ((port->flags & ASYNC_SPD_MASK) == ASYNC_SPD_VHI)
+			baud += 2;
+	}
 	
 	/* Select port on the board */
 	rc_out(bp, CD180_CAR, port_No(port));
 	
-	if (!baud)  {
+	if (!baud_table[baud])  {
 		/* Drop DTR & exit */
 		bp->DTR |= (1u << port_No(port));
 		rc_out(bp, RC_DTR, bp->DTR);
@@ -694,7 +749,7 @@ static void rc_change_speed(struct riscom_board *bp, struct riscom_port *port)
 	 */
 	
 	/* Set baud rate for port */
-	tmp = (((RC_OSCFREQ + baud/2) / baud +
+	tmp = (((RC_OSCFREQ + baud_table[baud]/2) / baud_table[baud] +
 		CD180_TPC/2) / CD180_TPC);
 
 	rc_out(bp, CD180_RBPRH, (tmp >> 8) & 0xff); 
@@ -702,7 +757,7 @@ static void rc_change_speed(struct riscom_board *bp, struct riscom_port *port)
 	rc_out(bp, CD180_RBPRL, tmp & 0xff); 
 	rc_out(bp, CD180_TBPRL, tmp & 0xff);
 	
-	baud = (baud + 5) / 10;   /* Estimated CPS */
+	baud = (baud_table[baud] + 5) / 10;   /* Estimated CPS */
 	
 	/* Two timer ticks seems enough to wakeup something like SLIP driver */
 	tmp = ((baud + HZ/2) / HZ) * 2 - CD180_NFIFO;		
@@ -818,10 +873,10 @@ static int rc_setup_port(struct riscom_board *bp, struct riscom_port *port)
 		return 0;
 	
 	if (!port->xmit_buf) {
-		/* We may sleep in get_zeroed_page() */
+		/* We may sleep in get_free_page() */
 		unsigned long tmp;
 		
-		if (!(tmp = get_zeroed_page(GFP_KERNEL)))
+		if (!(tmp = get_free_page(GFP_KERNEL)))
 			return -ENOMEM;
 		    
 		if (port->xmit_buf) {
@@ -933,18 +988,44 @@ static int block_til_ready(struct tty_struct *tty, struct file * filp,
 	}
 
 	/*
+	 * If this is a callout device, then just make sure the normal
+	 * device isn't being used.
+	 */
+	if (tty->driver.subtype == RISCOM_TYPE_CALLOUT) {
+		if (port->flags & ASYNC_NORMAL_ACTIVE)
+			return -EBUSY;
+		if ((port->flags & ASYNC_CALLOUT_ACTIVE) &&
+		    (port->flags & ASYNC_SESSION_LOCKOUT) &&
+		    (port->session != current->session))
+		    return -EBUSY;
+		if ((port->flags & ASYNC_CALLOUT_ACTIVE) &&
+		    (port->flags & ASYNC_PGRP_LOCKOUT) &&
+		    (port->pgrp != current->pgrp))
+		    return -EBUSY;
+		port->flags |= ASYNC_CALLOUT_ACTIVE;
+		return 0;
+	}
+	
+	/*
 	 * If non-blocking mode is set, or the port is not enabled,
 	 * then make the check up front and then exit.
 	 */
 	if ((filp->f_flags & O_NONBLOCK) ||
 	    (tty->flags & (1 << TTY_IO_ERROR))) {
+		if (port->flags & ASYNC_CALLOUT_ACTIVE)
+			return -EBUSY;
 		port->flags |= ASYNC_NORMAL_ACTIVE;
 		return 0;
 	}
 
-	if (C_CLOCAL(tty))  
-		do_clocal = 1;
-
+	if (port->flags & ASYNC_CALLOUT_ACTIVE) {
+		if (port->normal_termios.c_cflag & CLOCAL) 
+			do_clocal = 1;
+	} else {
+		if (C_CLOCAL(tty))  
+			do_clocal = 1;
+	}
+	
 	/*
 	 * Block waiting for the carrier detect and the line to become
 	 * free (i.e., not in use by the callout).  While we are in
@@ -963,9 +1044,11 @@ static int block_til_ready(struct tty_struct *tty, struct file * filp,
 		cli();
 		rc_out(bp, CD180_CAR, port_No(port));
 		CD = rc_in(bp, CD180_MSVR) & MSVR_CD;
-		rc_out(bp, CD180_MSVR, MSVR_RTS);
-		bp->DTR &= ~(1u << port_No(port));
-		rc_out(bp, RC_DTR, bp->DTR);
+		if (!(port->flags & ASYNC_CALLOUT_ACTIVE))  {
+			rc_out(bp, CD180_MSVR, MSVR_RTS);
+			bp->DTR &= ~(1u << port_No(port));
+			rc_out(bp, RC_DTR, bp->DTR);
+		}
 		sti();
 		set_current_state(TASK_INTERRUPTIBLE);
 		if (tty_hung_up_p(filp) ||
@@ -976,7 +1059,8 @@ static int block_til_ready(struct tty_struct *tty, struct file * filp,
 				retval = -ERESTARTSYS;	
 			break;
 		}
-		if (!(port->flags & ASYNC_CLOSING) &&
+		if (!(port->flags & ASYNC_CALLOUT_ACTIVE) &&
+		    !(port->flags & ASYNC_CLOSING) &&
 		    (do_clocal || CD))
 			break;
 		if (signal_pending(current)) {
@@ -1003,14 +1087,15 @@ static int rc_open(struct tty_struct * tty, struct file * filp)
 	int error;
 	struct riscom_port * port;
 	struct riscom_board * bp;
+	unsigned long flags;
 	
-	board = RC_BOARD(tty->index);
-	if (board >= RC_NBOARD || !(rc_board[board].flags & RC_BOARD_PRESENT))
+	board = RC_BOARD(MINOR(tty->device));
+	if (board > RC_NBOARD || !(rc_board[board].flags & RC_BOARD_PRESENT))
 		return -ENODEV;
 	
 	bp = &rc_board[board];
-	port = rc_port + board * RC_NPORT + RC_PORT(tty->index);
-	if (rc_paranoia_check(port, tty->name, "rc_open"))
+	port = rc_port + board * RC_NPORT + RC_PORT(MINOR(tty->device));
+	if (rc_paranoia_check(port, tty->device, "rc_open"))
 		return -ENODEV;
 	
 	if ((error = rc_setup_board(bp))) 
@@ -1026,6 +1111,19 @@ static int rc_open(struct tty_struct * tty, struct file * filp)
 	if ((error = block_til_ready(tty, filp, port)))
 		return error;
 	
+	if ((port->count == 1) && (port->flags & ASYNC_SPLIT_TERMIOS)) {
+		if (tty->driver.subtype == RISCOM_TYPE_NORMAL)
+			*tty->termios = port->normal_termios;
+		else
+			*tty->termios = port->callout_termios;
+		save_flags(flags); cli();
+		rc_change_speed(bp, port);
+		restore_flags(flags);
+	}
+
+	port->session = current->session;
+	port->pgrp = current->pgrp;
+	
 	return 0;
 }
 
@@ -1036,7 +1134,7 @@ static void rc_close(struct tty_struct * tty, struct file * filp)
 	unsigned long flags;
 	unsigned long timeout;
 	
-	if (!port || rc_paranoia_check(port, tty->name, "close"))
+	if (!port || rc_paranoia_check(port, tty->device, "close"))
 		return;
 	
 	save_flags(flags); cli();
@@ -1059,6 +1157,14 @@ static void rc_close(struct tty_struct * tty, struct file * filp)
 	if (port->count)
 		goto out;
 	port->flags |= ASYNC_CLOSING;
+	/*
+	 * Save the termios structure, since this port may have
+	 * separate termios for callout and dialin.
+	 */
+	if (port->flags & ASYNC_NORMAL_ACTIVE)
+		port->normal_termios = *tty->termios;
+	if (port->flags & ASYNC_CALLOUT_ACTIVE)
+		port->callout_termios = *tty->termios;
 	/*
 	 * Now we wait for the transmit buffer to clear; and we notify 
 	 * the line discipline to only process XON/XOFF characters.
@@ -1085,31 +1191,34 @@ static void rc_close(struct tty_struct * tty, struct file * filp)
 		 */
 		timeout = jiffies+HZ;
 		while(port->IER & IER_TXEMPTY)  {
-			msleep_interruptible(jiffies_to_msecs(port->timeout));
+			current->state = TASK_INTERRUPTIBLE;
+ 			schedule_timeout(port->timeout);
 			if (time_after(jiffies, timeout))
 				break;
 		}
 	}
 	rc_shutdown_port(bp, port);
-	if (tty->driver->flush_buffer)
-		tty->driver->flush_buffer(tty);
-	tty_ldisc_flush(tty);
-
+	if (tty->driver.flush_buffer)
+		tty->driver.flush_buffer(tty);
+	if (tty->ldisc.flush_buffer)
+		tty->ldisc.flush_buffer(tty);
 	tty->closing = 0;
 	port->event = 0;
-	port->tty = NULL;
+	port->tty = 0;
 	if (port->blocked_open) {
 		if (port->close_delay) {
-			msleep_interruptible(jiffies_to_msecs(port->close_delay));
+			current->state = TASK_INTERRUPTIBLE;
+			schedule_timeout(port->close_delay);
 		}
 		wake_up_interruptible(&port->open_wait);
 	}
-	port->flags &= ~(ASYNC_NORMAL_ACTIVE|ASYNC_CLOSING);
+	port->flags &= ~(ASYNC_NORMAL_ACTIVE|ASYNC_CALLOUT_ACTIVE|
+			 ASYNC_CLOSING);
 	wake_up_interruptible(&port->close_wait);
 out:	restore_flags(flags);
 }
 
-static int rc_write(struct tty_struct * tty, 
+static int rc_write(struct tty_struct * tty, int from_user, 
 		    const unsigned char *buf, int count)
 {
 	struct riscom_port *port = (struct riscom_port *)tty->driver_data;
@@ -1117,32 +1226,63 @@ static int rc_write(struct tty_struct * tty,
 	int c, total = 0;
 	unsigned long flags;
 				
-	if (rc_paranoia_check(port, tty->name, "rc_write"))
+	if (rc_paranoia_check(port, tty->device, "rc_write"))
 		return 0;
 	
 	bp = port_Board(port);
 
-	if (!tty || !port->xmit_buf)
+	if (!tty || !port->xmit_buf || !tmp_buf)
 		return 0;
 
 	save_flags(flags);
-	while (1) {
-		cli();		
-		c = min_t(int, count, min(SERIAL_XMIT_SIZE - port->xmit_cnt - 1,
-					  SERIAL_XMIT_SIZE - port->xmit_head));
-		if (c <= 0) {
+	if (from_user) {
+		down(&tmp_buf_sem);
+		while (1) {
+			cli();		
+			c = MIN(count, MIN(SERIAL_XMIT_SIZE - port->xmit_cnt - 1,
+					   SERIAL_XMIT_SIZE - port->xmit_head));
+			if (c <= 0)
+				break;
+
+			c -= copy_from_user(tmp_buf, buf, c);
+			if (!c) {
+				if (!total)
+					total = -EFAULT;
+				break;
+			}
+
+			cli();
+			c = MIN(c, MIN(SERIAL_XMIT_SIZE - port->xmit_cnt - 1,
+				       SERIAL_XMIT_SIZE - port->xmit_head));
+			memcpy(port->xmit_buf + port->xmit_head, tmp_buf, c);
+			port->xmit_head = (port->xmit_head + c) & (SERIAL_XMIT_SIZE-1);
+			port->xmit_cnt += c;
 			restore_flags(flags);
-			break;
+
+			buf += c;
+			count -= c;
+			total += c;
 		}
+		up(&tmp_buf_sem);
+	} else {
+		while (1) {
+			cli();		
+			c = MIN(count, MIN(SERIAL_XMIT_SIZE - port->xmit_cnt - 1,
+					   SERIAL_XMIT_SIZE - port->xmit_head));
+			if (c <= 0) {
+				restore_flags(flags);
+				break;
+			}
 
-		memcpy(port->xmit_buf + port->xmit_head, buf, c);
-		port->xmit_head = (port->xmit_head + c) & (SERIAL_XMIT_SIZE-1);
-		port->xmit_cnt += c;
-		restore_flags(flags);
+			memcpy(port->xmit_buf + port->xmit_head, buf, c);
+			port->xmit_head = (port->xmit_head + c) & (SERIAL_XMIT_SIZE-1);
+			port->xmit_cnt += c;
+			restore_flags(flags);
 
-		buf += c;
-		count -= c;
-		total += c;
+			buf += c;
+			count -= c;
+			total += c;
+		}
 	}
 
 	cli();
@@ -1162,7 +1302,7 @@ static void rc_put_char(struct tty_struct * tty, unsigned char ch)
 	struct riscom_port *port = (struct riscom_port *)tty->driver_data;
 	unsigned long flags;
 
-	if (rc_paranoia_check(port, tty->name, "rc_put_char"))
+	if (rc_paranoia_check(port, tty->device, "rc_put_char"))
 		return;
 
 	if (!tty || !port->xmit_buf)
@@ -1184,7 +1324,7 @@ static void rc_flush_chars(struct tty_struct * tty)
 	struct riscom_port *port = (struct riscom_port *)tty->driver_data;
 	unsigned long flags;
 				
-	if (rc_paranoia_check(port, tty->name, "rc_flush_chars"))
+	if (rc_paranoia_check(port, tty->device, "rc_flush_chars"))
 		return;
 	
 	if (port->xmit_cnt <= 0 || tty->stopped || tty->hw_stopped ||
@@ -1203,7 +1343,7 @@ static int rc_write_room(struct tty_struct * tty)
 	struct riscom_port *port = (struct riscom_port *)tty->driver_data;
 	int	ret;
 				
-	if (rc_paranoia_check(port, tty->name, "rc_write_room"))
+	if (rc_paranoia_check(port, tty->device, "rc_write_room"))
 		return 0;
 
 	ret = SERIAL_XMIT_SIZE - port->xmit_cnt - 1;
@@ -1216,7 +1356,7 @@ static int rc_chars_in_buffer(struct tty_struct *tty)
 {
 	struct riscom_port *port = (struct riscom_port *)tty->driver_data;
 				
-	if (rc_paranoia_check(port, tty->name, "rc_chars_in_buffer"))
+	if (rc_paranoia_check(port, tty->device, "rc_chars_in_buffer"))
 		return 0;
 	
 	return port->xmit_cnt;
@@ -1227,7 +1367,7 @@ static void rc_flush_buffer(struct tty_struct *tty)
 	struct riscom_port *port = (struct riscom_port *)tty->driver_data;
 	unsigned long flags;
 				
-	if (rc_paranoia_check(port, tty->name, "rc_flush_buffer"))
+	if (rc_paranoia_check(port, tty->device, "rc_flush_buffer"))
 		return;
 
 	save_flags(flags); cli();
@@ -1235,19 +1375,17 @@ static void rc_flush_buffer(struct tty_struct *tty)
 	restore_flags(flags);
 	
 	wake_up_interruptible(&tty->write_wait);
-	tty_wakeup(tty);
+	if ((tty->flags & (1 << TTY_DO_WRITE_WAKEUP)) &&
+	    tty->ldisc.write_wakeup)
+		(tty->ldisc.write_wakeup)(tty);
 }
 
-static int rc_tiocmget(struct tty_struct *tty, struct file *file)
+static int rc_get_modem_info(struct riscom_port * port, unsigned int *value)
 {
-	struct riscom_port *port = (struct riscom_port *)tty->driver_data;
 	struct riscom_board * bp;
 	unsigned char status;
 	unsigned int result;
 	unsigned long flags;
-
-	if (rc_paranoia_check(port, tty->name, __FUNCTION__))
-		return -ENODEV;
 
 	bp = port_Board(port);
 	save_flags(flags); cli();
@@ -1260,32 +1398,41 @@ static int rc_tiocmget(struct tty_struct *tty, struct file *file)
 		| ((status & MSVR_CD)  ? TIOCM_CAR : 0)
 		| ((status & MSVR_DSR) ? TIOCM_DSR : 0)
 		| ((status & MSVR_CTS) ? TIOCM_CTS : 0);
-	return result;
+	return put_user(result, value);
 }
 
-static int rc_tiocmset(struct tty_struct *tty, struct file *file,
-		       unsigned int set, unsigned int clear)
+static int rc_set_modem_info(struct riscom_port * port, unsigned int cmd,
+			     unsigned int *value)
 {
-	struct riscom_port *port = (struct riscom_port *)tty->driver_data;
+	unsigned int arg;
 	unsigned long flags;
-	struct riscom_board *bp;
+	struct riscom_board *bp = port_Board(port);
 
-	if (rc_paranoia_check(port, tty->name, __FUNCTION__))
-		return -ENODEV;
-
-	bp = port_Board(port);
-
+	if (get_user(arg, value))
+		return -EFAULT;
+	switch (cmd) {
+	 case TIOCMBIS: 
+		if (arg & TIOCM_RTS) 
+			port->MSVR |= MSVR_RTS;
+		if (arg & TIOCM_DTR)
+			bp->DTR &= ~(1u << port_No(port));
+		break;
+	case TIOCMBIC:
+		if (arg & TIOCM_RTS)
+			port->MSVR &= ~MSVR_RTS;
+		if (arg & TIOCM_DTR)
+			bp->DTR |= (1u << port_No(port));
+		break;
+	case TIOCMSET:
+		port->MSVR = (arg & TIOCM_RTS) ? (port->MSVR | MSVR_RTS) : 
+					         (port->MSVR & ~MSVR_RTS);
+		bp->DTR = arg & TIOCM_DTR ? (bp->DTR &= ~(1u << port_No(port))) :
+					    (bp->DTR |=  (1u << port_No(port)));
+		break;
+	 default:
+		return -EINVAL;
+	}
 	save_flags(flags); cli();
-	if (set & TIOCM_RTS)
-		port->MSVR |= MSVR_RTS;
-	if (set & TIOCM_DTR)
-		bp->DTR &= ~(1u << port_No(port));
-
-	if (clear & TIOCM_RTS)
-		port->MSVR &= ~MSVR_RTS;
-	if (clear & TIOCM_DTR)
-		bp->DTR |= (1u << port_No(port));
-
 	rc_out(bp, CD180_CAR, port_No(port));
 	rc_out(bp, CD180_MSVR, port->MSVR);
 	rc_out(bp, RC_DTR, bp->DTR);
@@ -1312,7 +1459,7 @@ static inline void rc_send_break(struct riscom_port * port, unsigned long length
 }
 
 static inline int rc_set_serial_info(struct riscom_port * port,
-				     struct serial_struct __user * newinfo)
+				     struct serial_struct * newinfo)
 {
 	struct serial_struct tmp;
 	struct riscom_board *bp = port_Board(port);
@@ -1359,7 +1506,7 @@ static inline int rc_set_serial_info(struct riscom_port * port,
 }
 
 static inline int rc_get_serial_info(struct riscom_port * port,
-				     struct serial_struct __user *retinfo)
+				     struct serial_struct * retinfo)
 {
 	struct serial_struct tmp;
 	struct riscom_board *bp = port_Board(port);
@@ -1382,10 +1529,9 @@ static int rc_ioctl(struct tty_struct * tty, struct file * filp,
 		    
 {
 	struct riscom_port *port = (struct riscom_port *)tty->driver_data;
-	void __user *argp = (void __user *)arg;
 	int retval;
 				
-	if (rc_paranoia_check(port, tty->name, "rc_ioctl"))
+	if (rc_paranoia_check(port, tty->device, "rc_ioctl"))
 		return -ENODEV;
 	
 	switch (cmd) {
@@ -1405,18 +1551,24 @@ static int rc_ioctl(struct tty_struct * tty, struct file * filp,
 		rc_send_break(port, arg ? arg*(HZ/10) : HZ/4);
 		break;
 	 case TIOCGSOFTCAR:
-		return put_user(C_CLOCAL(tty) ? 1 : 0, (unsigned __user *)argp);
+		return put_user(C_CLOCAL(tty) ? 1 : 0, (unsigned int *) arg);
 	 case TIOCSSOFTCAR:
-		if (get_user(arg,(unsigned __user *) argp))
+		if (get_user(arg,(unsigned int *) arg))
 			return -EFAULT;
 		tty->termios->c_cflag =
 			((tty->termios->c_cflag & ~CLOCAL) |
 			(arg ? CLOCAL : 0));
 		break;
+	 case TIOCMGET:
+		return rc_get_modem_info(port, (unsigned int *) arg);
+	 case TIOCMBIS:
+	 case TIOCMBIC:
+	 case TIOCMSET:
+		return rc_set_modem_info(port, cmd, (unsigned int *) arg);
 	 case TIOCGSERIAL:	
-		return rc_get_serial_info(port, argp);
+		return rc_get_serial_info(port, (struct serial_struct *) arg);
 	 case TIOCSSERIAL:	
-		return rc_set_serial_info(port, argp);
+		return rc_set_serial_info(port, (struct serial_struct *) arg);
 	 default:
 		return -ENOIOCTLCMD;
 	}
@@ -1429,7 +1581,7 @@ static void rc_throttle(struct tty_struct * tty)
 	struct riscom_board *bp;
 	unsigned long flags;
 				
-	if (rc_paranoia_check(port, tty->name, "rc_throttle"))
+	if (rc_paranoia_check(port, tty->device, "rc_throttle"))
 		return;
 	
 	bp = port_Board(port);
@@ -1452,7 +1604,7 @@ static void rc_unthrottle(struct tty_struct * tty)
 	struct riscom_board *bp;
 	unsigned long flags;
 				
-	if (rc_paranoia_check(port, tty->name, "rc_unthrottle"))
+	if (rc_paranoia_check(port, tty->device, "rc_unthrottle"))
 		return;
 	
 	bp = port_Board(port);
@@ -1475,7 +1627,7 @@ static void rc_stop(struct tty_struct * tty)
 	struct riscom_board *bp;
 	unsigned long flags;
 				
-	if (rc_paranoia_check(port, tty->name, "rc_stop"))
+	if (rc_paranoia_check(port, tty->device, "rc_stop"))
 		return;
 	
 	bp = port_Board(port);
@@ -1493,7 +1645,7 @@ static void rc_start(struct tty_struct * tty)
 	struct riscom_board *bp;
 	unsigned long flags;
 				
-	if (rc_paranoia_check(port, tty->name, "rc_start"))
+	if (rc_paranoia_check(port, tty->device, "rc_start"))
 		return;
 	
 	bp = port_Board(port);
@@ -1508,11 +1660,11 @@ static void rc_start(struct tty_struct * tty)
 }
 
 /*
- * This routine is called from the work queue when the interrupt
+ * This routine is called from the scheduler tqueue when the interrupt
  * routine has signalled that a hangup has occurred.  The path of
  * hangup processing is:
  *
- * 	serial interrupt routine -> (workqueue) ->
+ * 	serial interrupt routine -> (scheduler tqueue) ->
  * 	do_rc_hangup() -> tty->hangup() -> rc_hangup()
  * 
  */
@@ -1524,6 +1676,7 @@ static void do_rc_hangup(void *private_)
 	tty = port->tty;
 	if (tty)
 		tty_hangup(tty);	/* FIXME: module removal race still here */
+	MOD_DEC_USE_COUNT;
 }
 
 static void rc_hangup(struct tty_struct * tty)
@@ -1531,7 +1684,7 @@ static void rc_hangup(struct tty_struct * tty)
 	struct riscom_port *port = (struct riscom_port *)tty->driver_data;
 	struct riscom_board *bp;
 				
-	if (rc_paranoia_check(port, tty->name, "rc_hangup"))
+	if (rc_paranoia_check(port, tty->device, "rc_hangup"))
 		return;
 	
 	bp = port_Board(port);
@@ -1539,8 +1692,8 @@ static void rc_hangup(struct tty_struct * tty)
 	rc_shutdown_port(bp, port);
 	port->event = 0;
 	port->count = 0;
-	port->flags &= ~ASYNC_NORMAL_ACTIVE;
-	port->tty = NULL;
+	port->flags &= ~(ASYNC_NORMAL_ACTIVE|ASYNC_CALLOUT_ACTIVE);
+	port->tty = 0;
 	wake_up_interruptible(&port->open_wait);
 }
 
@@ -1549,7 +1702,7 @@ static void rc_set_termios(struct tty_struct * tty, struct termios * old_termios
 	struct riscom_port *port = (struct riscom_port *)tty->driver_data;
 	unsigned long flags;
 				
-	if (rc_paranoia_check(port, tty->name, "rc_set_termios"))
+	if (rc_paranoia_check(port, tty->device, "rc_set_termios"))
 		return;
 	
 	if (tty->termios->c_cflag == old_termios->c_cflag &&
@@ -1567,6 +1720,11 @@ static void rc_set_termios(struct tty_struct * tty, struct termios * old_termios
 	}
 }
 
+static void do_riscom_bh(void)
+{
+	 run_task_queue(&tq_riscom);
+}
+
 static void do_softint(void *private_)
 {
 	struct riscom_port	*port = (struct riscom_port *) private_;
@@ -1576,64 +1734,87 @@ static void do_softint(void *private_)
 		return;
 
 	if (test_and_clear_bit(RS_EVENT_WRITE_WAKEUP, &port->event)) {
-		tty_wakeup(tty);
+		if ((tty->flags & (1 << TTY_DO_WRITE_WAKEUP)) &&
+		    tty->ldisc.write_wakeup)
+			(tty->ldisc.write_wakeup)(tty);
 		wake_up_interruptible(&tty->write_wait);
 	}
 }
-
-static const struct tty_operations riscom_ops = {
-	.open  = rc_open,
-	.close = rc_close,
-	.write = rc_write,
-	.put_char = rc_put_char,
-	.flush_chars = rc_flush_chars,
-	.write_room = rc_write_room,
-	.chars_in_buffer = rc_chars_in_buffer,
-	.flush_buffer = rc_flush_buffer,
-	.ioctl = rc_ioctl,
-	.throttle = rc_throttle,
-	.unthrottle = rc_unthrottle,
-	.set_termios = rc_set_termios,
-	.stop = rc_stop,
-	.start = rc_start,
-	.hangup = rc_hangup,
-	.tiocmget = rc_tiocmget,
-	.tiocmset = rc_tiocmset,
-};
 
 static inline int rc_init_drivers(void)
 {
 	int error;
 	int i;
 
-	riscom_driver = alloc_tty_driver(RC_NBOARD * RC_NPORT);
-	if (!riscom_driver)	
-		return -ENOMEM;
 	
+	if (!(tmp_buf = (unsigned char *) get_free_page(GFP_KERNEL))) {
+		printk(KERN_ERR "rc: Couldn't get free page.\n");
+		return 1;
+	}
+	init_bh(RISCOM8_BH, do_riscom_bh);
 	memset(IRQ_to_board, 0, sizeof(IRQ_to_board));
-	riscom_driver->owner = THIS_MODULE;
-	riscom_driver->name = "ttyL";
-	riscom_driver->major = RISCOM8_NORMAL_MAJOR;
-	riscom_driver->type = TTY_DRIVER_TYPE_SERIAL;
-	riscom_driver->subtype = SERIAL_TYPE_NORMAL;
-	riscom_driver->init_termios = tty_std_termios;
-	riscom_driver->init_termios.c_cflag =
+	memset(&riscom_driver, 0, sizeof(riscom_driver));
+	riscom_driver.magic = TTY_DRIVER_MAGIC;
+	riscom_driver.name = "ttyL";
+	riscom_driver.major = RISCOM8_NORMAL_MAJOR;
+	riscom_driver.num = RC_NBOARD * RC_NPORT;
+	riscom_driver.type = TTY_DRIVER_TYPE_SERIAL;
+	riscom_driver.subtype = RISCOM_TYPE_NORMAL;
+	riscom_driver.init_termios = tty_std_termios;
+	riscom_driver.init_termios.c_cflag =
 		B9600 | CS8 | CREAD | HUPCL | CLOCAL;
-	riscom_driver->flags = TTY_DRIVER_REAL_RAW;
-	tty_set_operations(riscom_driver, &riscom_ops);
-	if ((error = tty_register_driver(riscom_driver)))  {
-		put_tty_driver(riscom_driver);
+	riscom_driver.flags = TTY_DRIVER_REAL_RAW;
+	riscom_driver.refcount = &riscom_refcount;
+	riscom_driver.table = riscom_table;
+	riscom_driver.termios = riscom_termios;
+	riscom_driver.termios_locked = riscom_termios_locked;
+
+	riscom_driver.open  = rc_open;
+	riscom_driver.close = rc_close;
+	riscom_driver.write = rc_write;
+	riscom_driver.put_char = rc_put_char;
+	riscom_driver.flush_chars = rc_flush_chars;
+	riscom_driver.write_room = rc_write_room;
+	riscom_driver.chars_in_buffer = rc_chars_in_buffer;
+	riscom_driver.flush_buffer = rc_flush_buffer;
+	riscom_driver.ioctl = rc_ioctl;
+	riscom_driver.throttle = rc_throttle;
+	riscom_driver.unthrottle = rc_unthrottle;
+	riscom_driver.set_termios = rc_set_termios;
+	riscom_driver.stop = rc_stop;
+	riscom_driver.start = rc_start;
+	riscom_driver.hangup = rc_hangup;
+
+	riscom_callout_driver = riscom_driver;
+	riscom_callout_driver.name = "cul";
+	riscom_callout_driver.major = RISCOM8_CALLOUT_MAJOR;
+	riscom_callout_driver.subtype = RISCOM_TYPE_CALLOUT;
+	
+	if ((error = tty_register_driver(&riscom_driver)))  {
+		free_page((unsigned long)tmp_buf);
 		printk(KERN_ERR "rc: Couldn't register RISCom/8 driver, "
 				"error = %d\n",
 		       error);
 		return 1;
 	}
-
+	if ((error = tty_register_driver(&riscom_callout_driver)))  {
+		free_page((unsigned long)tmp_buf);
+		tty_unregister_driver(&riscom_driver);
+		printk(KERN_ERR "rc: Couldn't register RISCom/8 callout "
+				"driver, error = %d\n",
+		       error);
+		return 1;
+	}
+	
 	memset(rc_port, 0, sizeof(rc_port));
 	for (i = 0; i < RC_NPORT * RC_NBOARD; i++)  {
+		rc_port[i].callout_termios = riscom_callout_driver.init_termios;
+		rc_port[i].normal_termios  = riscom_driver.init_termios;
 		rc_port[i].magic = RISCOM8_MAGIC;
-		INIT_WORK(&rc_port[i].tqueue, do_softint, &rc_port[i]);
-		INIT_WORK(&rc_port[i].tqueue_hangup, do_rc_hangup, &rc_port[i]);
+		rc_port[i].tqueue.routine = do_softint;
+		rc_port[i].tqueue.data = &rc_port[i];
+		rc_port[i].tqueue_hangup.routine = do_rc_hangup;
+		rc_port[i].tqueue_hangup.data = &rc_port[i];
 		rc_port[i].close_delay = 50 * HZ/100;
 		rc_port[i].closing_wait = 3000 * HZ/100;
 		init_waitqueue_head(&rc_port[i].open_wait);
@@ -1649,8 +1830,10 @@ static void rc_release_drivers(void)
 
 	save_flags(flags);
 	cli();
-	tty_unregister_driver(riscom_driver);
-	put_tty_driver(riscom_driver);
+	remove_bh(RISCOM8_BH);
+	free_page((unsigned long)tmp_buf);
+	tty_unregister_driver(&riscom_driver);
+	tty_unregister_driver(&riscom_callout_driver);
 	restore_flags(flags);
 }
 
@@ -1719,10 +1902,10 @@ static int iobase;
 static int iobase1;
 static int iobase2;
 static int iobase3;
-module_param(iobase, int, 0);
-module_param(iobase1, int, 0);
-module_param(iobase2, int, 0);
-module_param(iobase3, int, 0);
+MODULE_PARM(iobase, "i");
+MODULE_PARM(iobase1, "i");
+MODULE_PARM(iobase2, "i");
+MODULE_PARM(iobase3, "i");
 
 MODULE_LICENSE("GPL");
 #endif /* MODULE */

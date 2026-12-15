@@ -15,17 +15,11 @@
  *	ndisc options
  */
 
-enum {
-	__ND_OPT_PREFIX_INFO_END = 0,
-	ND_OPT_SOURCE_LL_ADDR = 1,	/* RFC2461 */
-	ND_OPT_TARGET_LL_ADDR = 2,	/* RFC2461 */
-	ND_OPT_PREFIX_INFO = 3,		/* RFC2461 */
-	ND_OPT_REDIRECT_HDR = 4,	/* RFC2461 */
-	ND_OPT_MTU = 5,			/* RFC2461 */
-	__ND_OPT_ARRAY_MAX,
-	ND_OPT_ROUTE_INFO = 24,		/* RFC4191 */
-	__ND_OPT_MAX
-};
+#define ND_OPT_SOURCE_LL_ADDR		1
+#define ND_OPT_TARGET_LL_ADDR		2
+#define ND_OPT_PREFIX_INFO		3
+#define ND_OPT_REDIRECT_HDR		4
+#define ND_OPT_MTU			5
 
 #define MAX_RTR_SOLICITATION_DELAY	HZ
 
@@ -37,31 +31,22 @@ enum {
 
 #ifdef __KERNEL__
 
-#include <linux/compiler.h>
+#include <linux/skbuff.h>
+#include <linux/netdevice.h>
 #include <linux/icmpv6.h>
-#include <linux/in6.h>
-#include <linux/types.h>
-
 #include <net/neighbour.h>
-
-struct ctl_table;
-struct file;
-struct inet6_dev;
-struct net_device;
-struct net_proto_family;
-struct sk_buff;
+#include <asm/atomic.h>
 
 extern struct neigh_table nd_tbl;
 
 struct nd_msg {
         struct icmp6hdr	icmph;
         struct in6_addr	target;
-	__u8		opt[0];
-};
-
-struct rs_msg {
-	struct icmp6hdr	icmph;
-	__u8		opt[0];
+        struct {
+                __u8	opt_type;
+                __u8	opt_len;
+                __u8	link_addr[MAX_ADDR_LEN];
+        } opt;
 };
 
 struct ra_msg {
@@ -69,11 +54,6 @@ struct ra_msg {
 	__u32			reachable_time;
 	__u32			retrans_timer;
 };
-
-struct nd_opt_hdr {
-	__u8		nd_opt_type;
-	__u8		nd_opt_len;
-} __attribute__((__packed__));
 
 
 extern int			ndisc_init(struct net_proto_family *ops);
@@ -116,18 +96,6 @@ extern int			igmp6_event_query(struct sk_buff *skb);
 extern int			igmp6_event_report(struct sk_buff *skb);
 
 extern void			igmp6_cleanup(void);
-
-#ifdef CONFIG_SYSCTL
-extern int 			ndisc_ifinfo_sysctl_change(struct ctl_table *ctl,
-							   int write,
-							   struct file * filp,
-							   void __user *buffer,
-							   size_t *lenp,
-							   loff_t *ppos);
-#endif
-
-extern void 			inet6_ifinfo_notify(int event,
-						    struct inet6_dev *idev);
 
 static inline struct neighbour * ndisc_get_neigh(struct net_device *dev, struct in6_addr *addr)
 {

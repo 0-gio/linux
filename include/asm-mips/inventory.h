@@ -1,11 +1,12 @@
 /*
- * Miguel de Icaza
+ * $Id: inventory.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $
  */
-#ifndef __ASM_INVENTORY_H
-#define __ASM_INVENTORY_H
+#ifndef __ASM_MIPS_INVENTORY_H
+#define __ASM_MIPS_INVENTORY_H
 
-#include <linux/compiler.h>
+#include <linux/config.h>
 
+#ifdef CONFIG_BINFMT_IRIX
 typedef struct inventory_s {
 	struct inventory_s *inv_next;
 	int    inv_class;
@@ -16,9 +17,12 @@ typedef struct inventory_s {
 } inventory_t;
 
 extern int inventory_items;
+void add_to_inventory (int class, int type, int controller, int unit, int state);
+int dump_inventory_to_user (void *userbuf, int size);
+void init_inventory (void);
 
-extern void add_to_inventory (int class, int type, int controller, int unit, int state);
-extern int dump_inventory_to_user (void __user *userbuf, int size);
-extern int __init init_inventory(void);
-
-#endif /* __ASM_INVENTORY_H */
+#else
+#define add_to_inventory(c,t,o,u,s)
+#define init_inventory()
+#endif
+#endif /* defined(CONFIG_BINFMT_IRIX) */

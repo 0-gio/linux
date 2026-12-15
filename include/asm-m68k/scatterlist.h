@@ -2,17 +2,19 @@
 #define _M68K_SCATTERLIST_H
 
 struct scatterlist {
-	struct page *page;
-	unsigned int offset;
-	unsigned int length;
+    char *  address;    /* Location data is to be transferred to */
+    unsigned int length;
+    unsigned long dvma_address;
+};
 
-	__u32 dma_address;	/* A place to hang host-specific addresses at. */
+struct mmu_sglist {
+        char *addr;
+        char *__dont_touch;
+        unsigned int len;
+        unsigned long dvma_addr;
 };
 
 /* This is bogus and should go away. */
 #define ISA_DMA_THRESHOLD (0x00ffffff)
-
-#define sg_dma_address(sg)	((sg)->dma_address)
-#define sg_dma_len(sg)		((sg)->length)
 
 #endif /* !(_M68K_SCATTERLIST_H) */

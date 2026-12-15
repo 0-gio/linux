@@ -12,7 +12,7 @@
  * "lp=" command line parameters added by Grant Guenther, grant@torque.net
  * lp_read (Status readback) support added by Carsten Gross,
  *                                             carsten@sol.wohnheim.uni-ulm.de
- * Support for parport by Philip Blundell <philb@gnu.org>
+ * Support for parport by Philip Blundell <Philip.Blundell@pobox.com>
  * Parport sharing hacking by Andrea Arcangeli
  * Fixed kernel_(to/from)_user memory copy to check for errors
  * 				by Riccardo Facchetti <fizban@tin.it>
@@ -114,19 +114,18 @@
 #include <linux/module.h>
 #include <linux/init.h>
 
+#include <linux/config.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
 #include <linux/major.h>
 #include <linux/sched.h>
 #include <linux/smp_lock.h>
+#include <linux/devfs_fs_kernel.h>
 #include <linux/slab.h>
 #include <linux/fcntl.h>
 #include <linux/delay.h>
 #include <linux/poll.h>
 #include <linux/console.h>
-#include <linux/device.h>
-#include <linux/wait.h>
-#include <linux/jiffies.h>
 
 #include <linux/parport.h>
 #undef LP_STATS
@@ -142,10 +141,11 @@
 /* ROUND_UP macro from fs/select.c */
 #define ROUND_UP(x,y) (((x)+(y)-1)/(y))
 
-static struct lp_struct lp_table[LP_NO];
+static devfs_handle_t devfs_handle = NULL;
+
+struct lp_struct lp_table[LP_NO];
 
 static unsigned int lp_count = 0;
-static struct class *lp_class;
 
 #ifdef CONFIG_LP_CONSOLE
 static struct parport *console_registered; // initially NULL
@@ -218,7 +218,6 @@ static int lp_reset(int minor)
 
 static void lp_error (int minor)
 {
-	DEFINE_WAIT(wait);
 	int polling;
 
 	if (LP_F(minor) & LP_ABORT)
@@ -226,9 +225,8 @@ static void lp_error (int minor)
 
 	polling = lp_table[minor].dev->port->irq == PARPORT_IRQ_NONE;
 	if (polling) lp_release_parport (&lp_table[minor]);
-	prepare_to_wait(&lp_table[minor].waitq, &wait, TASK_INTERRUPTIBLE);
-	schedule_timeout(LP_TIMEOUT_POLLED);
-	finish_wait(&lp_table[minor].waitq, &wait);
+	interruptible_sleep_on_timeout (&lp_table[minor].waitq,
+					LP_TIMEOUT_POLLED);
 	if (polling) lp_claim_parport_or_block (&lp_table[minor]);
 	else parport_yield_blocking (lp_table[minor].dev);
 }
@@ -272,7 +270,7 @@ static int lp_check_status(int minor)
 	return error;
 }
 
-static int lp_wait_ready(int minor, int nonblock)
+static int lp_wait_ready(int minor)
 {
 	int error = 0;
 
@@ -283,7 +281,7 @@ static int lp_wait_ready(int minor, int nonblock)
 
 	do {
 		error = lp_check_status (minor);
-		if (error && (nonblock || (LP_F(minor) & LP_ABORT)))
+		if (error && (LP_F(minor) & LP_ABORT))
 			break;
 		if (signal_pending (current)) {
 			error = -EINTR;
@@ -293,20 +291,18 @@ static int lp_wait_ready(int minor, int nonblock)
 	return error;
 }
 
-static ssize_t lp_write(struct file * file, const char __user * buf,
+static ssize_t lp_write(struct file * file, const char * buf,
 		        size_t count, loff_t *ppos)
 {
-	unsigned int minor = iminor(file->f_dentry->d_inode);
+	unsigned int minor = MINOR(file->f_dentry->d_inode->i_rdev);
 	struct parport *port = lp_table[minor].dev->port;
 	char *kbuf = lp_table[minor].lp_buffer;
 	ssize_t retv = 0;
 	ssize_t written;
 	size_t copy_size = count;
-	int nonblock = ((file->f_flags & O_NONBLOCK) ||
-			(LP_F(minor) & LP_ABORT));
 
 #ifdef LP_STATS
-	if (time_after(jiffies, lp_table[minor].lastcall + LP_TIME(minor)))
+	if (jiffies-lp_table[minor].lastcall > LP_TIME(minor))
 		lp_table[minor].runchars = 0;
 
 	lp_table[minor].lastcall = jiffies;
@@ -316,13 +312,11 @@ static ssize_t lp_write(struct file * file, const char __user * buf,
 	if (copy_size > LP_BUFFER_SIZE)
 		copy_size = LP_BUFFER_SIZE;
 
+	if (copy_from_user (kbuf, buf, copy_size))
+		return -EFAULT;
+
 	if (down_interruptible (&lp_table[minor].port_mutex))
 		return -EINTR;
-
-	if (copy_from_user (kbuf, buf, copy_size)) {
-		retv = -EFAULT;
-		goto out_unlock;
-	}
 
  	/* Claim Parport or sleep until it becomes available
  	 */
@@ -332,14 +326,13 @@ static ssize_t lp_write(struct file * file, const char __user * buf,
 						     lp_table[minor].best_mode);
 
 	parport_set_timeout (lp_table[minor].dev,
-			     (nonblock ? PARPORT_INACTIVITY_O_NONBLOCK
-			      : lp_table[minor].timeout));
+			     lp_table[minor].timeout);
 
-	if ((retv = lp_wait_ready (minor, nonblock)) == 0)
+	if ((retv = lp_wait_ready (minor)) == 0)
 	do {
 		/* Write the data. */
 		written = parport_write (port, kbuf, copy_size);
-		if (written > 0) {
+		if (written >= 0) {
 			copy_size -= written;
 			count -= written;
 			buf  += written;
@@ -361,15 +354,11 @@ static ssize_t lp_write(struct file * file, const char __user * buf,
 					   IEEE1284_MODE_COMPAT);
 			lp_table[minor].current_mode = IEEE1284_MODE_COMPAT;
 
-			error = lp_wait_ready (minor, nonblock);
+			error = lp_wait_ready (minor);
 
 			if (error) {
 				if (retv == 0)
 					retv = error;
-				break;
-			} else if (nonblock) {
-				if (retv == 0)
-					retv = -EAGAIN;
 				break;
 			}
 
@@ -378,7 +367,7 @@ static ssize_t lp_write(struct file * file, const char __user * buf,
 			  = lp_negotiate (port, 
 					  lp_table[minor].best_mode);
 
-		} else if (need_resched())
+		} else if (current->need_resched)
 			schedule ();
 
 		if (count) {
@@ -402,7 +391,7 @@ static ssize_t lp_write(struct file * file, const char __user * buf,
 		lp_table[minor].current_mode = IEEE1284_MODE_COMPAT;
 		lp_release_parport (&lp_table[minor]);
 	}
-out_unlock:
+
 	up (&lp_table[minor].port_mutex);
 
  	return retv;
@@ -411,16 +400,13 @@ out_unlock:
 #ifdef CONFIG_PARPORT_1284
 
 /* Status readback conforming to ieee1284 */
-static ssize_t lp_read(struct file * file, char __user * buf,
+static ssize_t lp_read(struct file * file, char * buf,
 		       size_t count, loff_t *ppos)
 {
-	DEFINE_WAIT(wait);
-	unsigned int minor=iminor(file->f_dentry->d_inode);
+	unsigned int minor=MINOR(file->f_dentry->d_inode->i_rdev);
 	struct parport *port = lp_table[minor].dev->port;
 	ssize_t retval = 0;
 	char *kbuf = lp_table[minor].lp_buffer;
-	int nonblock = ((file->f_flags & O_NONBLOCK) ||
-			(LP_F(minor) & LP_ABORT));
 
 	if (count > LP_BUFFER_SIZE)
 		count = LP_BUFFER_SIZE;
@@ -429,55 +415,7 @@ static ssize_t lp_read(struct file * file, char __user * buf,
 		return -EINTR;
 
 	lp_claim_parport_or_block (&lp_table[minor]);
-
-	parport_set_timeout (lp_table[minor].dev,
-			     (nonblock ? PARPORT_INACTIVITY_O_NONBLOCK
-			      : lp_table[minor].timeout));
-
-	parport_negotiate (lp_table[minor].dev->port, IEEE1284_MODE_COMPAT);
-	if (parport_negotiate (lp_table[minor].dev->port,
-			       IEEE1284_MODE_NIBBLE)) {
-		retval = -EIO;
-		goto out;
-	}
-
-	while (retval == 0) {
-		retval = parport_read (port, kbuf, count);
-
-		if (retval > 0)
-			break;
-
-		if (nonblock) {
-			retval = -EAGAIN;
-			break;
-		}
-
-		/* Wait for data. */
-
-		if (lp_table[minor].dev->port->irq == PARPORT_IRQ_NONE) {
-			parport_negotiate (lp_table[minor].dev->port,
-					   IEEE1284_MODE_COMPAT);
-			lp_error (minor);
-			if (parport_negotiate (lp_table[minor].dev->port,
-					       IEEE1284_MODE_NIBBLE)) {
-				retval = -EIO;
-				goto out;
-			}
-		} else {
-			prepare_to_wait(&lp_table[minor].waitq, &wait, TASK_INTERRUPTIBLE);
-			schedule_timeout(LP_TIMEOUT_POLLED);
-			finish_wait(&lp_table[minor].waitq, &wait);
-		}
-
-		if (signal_pending (current)) {
-			retval = -ERESTARTSYS;
-			break;
-		}
-
-		cond_resched ();
-	}
-	parport_negotiate (lp_table[minor].dev->port, IEEE1284_MODE_COMPAT);
- out:
+	retval = parport_read (port, kbuf, count);
 	lp_release_parport (&lp_table[minor]);
 
 	if (retval > 0 && copy_to_user (buf, kbuf, retval))
@@ -492,7 +430,7 @@ static ssize_t lp_read(struct file * file, char __user * buf,
 
 static int lp_open(struct inode * inode, struct file * file)
 {
-	unsigned int minor = iminor(inode);
+	unsigned int minor = MINOR(inode->i_rdev);
 
 	if (minor >= LP_NO)
 		return -ENXIO;
@@ -538,6 +476,7 @@ static int lp_open(struct inode * inode, struct file * file)
 		printk (KERN_INFO "lp%d: ECP mode\n", minor);
 		lp_table[minor].best_mode = IEEE1284_MODE_ECP;
 	} else {
+		printk (KERN_INFO "lp%d: compatibility mode\n", minor);
 		lp_table[minor].best_mode = IEEE1284_MODE_COMPAT;
 	}
 	/* Leave peripheral in compatibility mode */
@@ -549,25 +488,26 @@ static int lp_open(struct inode * inode, struct file * file)
 
 static int lp_release(struct inode * inode, struct file * file)
 {
-	unsigned int minor = iminor(inode);
+	unsigned int minor = MINOR(inode->i_rdev);
 
 	lp_claim_parport_or_block (&lp_table[minor]);
 	parport_negotiate (lp_table[minor].dev->port, IEEE1284_MODE_COMPAT);
 	lp_table[minor].current_mode = IEEE1284_MODE_COMPAT;
 	lp_release_parport (&lp_table[minor]);
+	lock_kernel();
 	kfree(lp_table[minor].lp_buffer);
 	lp_table[minor].lp_buffer = NULL;
 	LP_F(minor) &= ~LP_BUSY;
+	unlock_kernel();
 	return 0;
 }
 
 static int lp_ioctl(struct inode *inode, struct file *file,
 		    unsigned int cmd, unsigned long arg)
 {
-	unsigned int minor = iminor(inode);
+	unsigned int minor = MINOR(inode->i_rdev);
 	int status;
 	int retval = 0;
-	void __user *argp = (void __user *)arg;
 
 #ifdef LP_DEBUG
 	printk(KERN_DEBUG "lp%d ioctl, cmd: 0x%x, arg: 0x%lx\n", minor, cmd, arg);
@@ -611,7 +551,7 @@ static int lp_ioctl(struct inode *inode, struct file *file,
 			return -EINVAL;
 			break;
 		case LPGETIRQ:
-			if (copy_to_user(argp, &LP_IRQ(minor),
+			if (copy_to_user((int *) arg, &LP_IRQ(minor),
 					sizeof(int)))
 				return -EFAULT;
 			break;
@@ -620,7 +560,7 @@ static int lp_ioctl(struct inode *inode, struct file *file,
 			status = r_str(minor);
 			lp_release_parport (&lp_table[minor]);
 
-			if (copy_to_user(argp, &status, sizeof(int)))
+			if (copy_to_user((int *) arg, &status, sizeof(int)))
 				return -EFAULT;
 			break;
 		case LPRESET:
@@ -628,7 +568,7 @@ static int lp_ioctl(struct inode *inode, struct file *file,
 			break;
 #ifdef LP_STATS
 		case LPGETSTATS:
-			if (copy_to_user(argp, &LP_STAT(minor),
+			if (copy_to_user((int *) arg, &LP_STAT(minor),
 					sizeof(struct lp_stats)))
 				return -EFAULT;
 			if (capable(CAP_SYS_ADMIN))
@@ -638,12 +578,13 @@ static int lp_ioctl(struct inode *inode, struct file *file,
 #endif
  		case LPGETFLAGS:
  			status = LP_F(minor);
-			if (copy_to_user(argp, &status, sizeof(int)))
+			if (copy_to_user((int *) arg, &status, sizeof(int)))
 				return -EFAULT;
 			break;
 
 		case LPSETTIMEOUT:
-			if (copy_from_user (&par_timeout, argp,
+			if (copy_from_user (&par_timeout,
+					    (struct timeval *) arg,
 					    sizeof (struct timeval))) {
 				return -EFAULT;
 			}
@@ -666,14 +607,14 @@ static int lp_ioctl(struct inode *inode, struct file *file,
 	return retval;
 }
 
-static const struct file_operations lp_fops = {
-	.owner		= THIS_MODULE,
-	.write		= lp_write,
-	.ioctl		= lp_ioctl,
-	.open		= lp_open,
-	.release	= lp_release,
+static struct file_operations lp_fops = {
+	owner:		THIS_MODULE,
+	write:		lp_write,
+	ioctl:		lp_ioctl,
+	open:		lp_open,
+	release:	lp_release,
 #ifdef CONFIG_PARPORT_1284
-	.read		= lp_read,
+	read:		lp_read,
 #endif
 };
 
@@ -709,7 +650,7 @@ static void lp_console_write (struct console *co, const char *s,
 	do {
 		/* Write the data, converting LF->CRLF as we go. */
 		ssize_t canwrite = count;
-		char *lf = memchr (s, '\n', count);
+		char *lf = strchr (s, '\n');
 		if (lf)
 			canwrite = lf - s;
 
@@ -742,10 +683,16 @@ static void lp_console_write (struct console *co, const char *s,
 	parport_release (dev);
 }
 
+static kdev_t lp_console_device (struct console *c)
+{
+	return MKDEV(LP_MAJOR, CONSOLE_LP);
+}
+
 static struct console lpcons = {
-	.name		= "lp",
-	.write		= lp_console_write,
-	.flags		= CON_PRINTBUFFER,
+	name:		"lp",
+	write:		lp_console_write,
+	device:		lp_console_device,
+	flags:		CON_PRINTBUFFER,
 };
 
 #endif /* console on line printer */
@@ -756,8 +703,8 @@ static int parport_nr[LP_NO] = { [0 ... LP_NO-1] = LP_PARPORT_UNSPEC };
 static char *parport[LP_NO] = { NULL,  };
 static int reset = 0;
 
-module_param_array(parport, charp, NULL, 0);
-module_param(reset, bool, 0);
+MODULE_PARM(parport, "1-" __MODULE_STRING(LP_NO) "s");
+MODULE_PARM(reset, "i");
 
 #ifndef MODULE
 static int __init lp_setup (char *str)
@@ -793,6 +740,8 @@ static int __init lp_setup (char *str)
 
 static int lp_register(int nr, struct parport *port)
 {
+	char name[8];
+
 	lp_table[nr].dev = parport_register_device(port, "lp", 
 						   lp_preempt, NULL, NULL, 0,
 						   (void *) &lp_table[nr]);
@@ -803,8 +752,11 @@ static int lp_register(int nr, struct parport *port)
 	if (reset)
 		lp_reset(nr);
 
-	class_device_create(lp_class, NULL, MKDEV(LP_MAJOR, nr), NULL,
-				"lp%d", nr);
+	sprintf (name, "%d", nr);
+	devfs_register (devfs_handle, name,
+			DEVFS_FL_DEFAULT, LP_MAJOR, nr,
+			S_IFCHR | S_IRUGO | S_IWUGO,
+			&lp_fops, NULL);
 
 	printk(KERN_INFO "lp%d: using %s (%s).\n", nr, port->name, 
 	       (port->irq == PARPORT_IRQ_NONE)?"polling":"interrupt-driven");
@@ -836,7 +788,7 @@ static void lp_attach (struct parport *port)
 		    port->probe_info[0].class != PARPORT_CLASS_PRINTER)
 			return;
 		if (lp_count == LP_NO) {
-			printk(KERN_INFO "lp: ignoring parallel port (max. %d)\n",LP_NO);
+			printk("lp: ignoring parallel port (max. %d)\n",LP_NO);
 			return;
 		}
 		if (!lp_register(lp_count, port))
@@ -867,14 +819,15 @@ static void lp_detach (struct parport *port)
 }
 
 static struct parport_driver lp_driver = {
-	.name = "lp",
-	.attach = lp_attach,
-	.detach = lp_detach,
+	"lp",
+	lp_attach,
+	lp_detach,
+	NULL
 };
 
-static int __init lp_init (void)
+int __init lp_init (void)
 {
-	int i, err = 0;
+	int i;
 
 	if (parport_nr[0] == LP_PARPORT_OFF)
 		return 0;
@@ -898,21 +851,16 @@ static int __init lp_init (void)
 		lp_table[i].timeout = 10 * HZ;
 	}
 
-	if (register_chrdev (LP_MAJOR, "lp", &lp_fops)) {
-		printk (KERN_ERR "lp: unable to get major %d\n", LP_MAJOR);
+	if (devfs_register_chrdev (LP_MAJOR, "lp", &lp_fops)) {
+		printk ("lp: unable to get major %d\n", LP_MAJOR);
 		return -EIO;
 	}
 
-	lp_class = class_create(THIS_MODULE, "printer");
-	if (IS_ERR(lp_class)) {
-		err = PTR_ERR(lp_class);
-		goto out_reg;
-	}
+	devfs_handle = devfs_mk_dir (NULL, "printers", NULL);
 
 	if (parport_register_driver (&lp_driver)) {
-		printk (KERN_ERR "lp: unable to register with parport\n");
-		err = -EIO;
-		goto out_class;
+		printk ("lp: unable to register with parport\n");
+		return -EIO;
 	}
 
 	if (!lp_count) {
@@ -924,12 +872,6 @@ static int __init lp_init (void)
 	}
 
 	return 0;
-
-out_class:
-	class_destroy(lp_class);
-out_reg:
-	unregister_chrdev(LP_MAJOR, "lp");
-	return err;
 }
 
 static int __init lp_init_module (void)
@@ -970,19 +912,18 @@ static void lp_cleanup_module (void)
 	unregister_console (&lpcons);
 #endif
 
-	unregister_chrdev(LP_MAJOR, "lp");
+	devfs_unregister (devfs_handle);
+	devfs_unregister_chrdev(LP_MAJOR, "lp");
 	for (offset = 0; offset < LP_NO; offset++) {
 		if (lp_table[offset].dev == NULL)
 			continue;
 		parport_unregister_device(lp_table[offset].dev);
-		class_device_destroy(lp_class, MKDEV(LP_MAJOR, offset));
 	}
-	class_destroy(lp_class);
 }
 
 __setup("lp=", lp_setup);
 module_init(lp_init_module);
 module_exit(lp_cleanup_module);
 
-MODULE_ALIAS_CHARDEV_MAJOR(LP_MAJOR);
 MODULE_LICENSE("GPL");
+EXPORT_NO_SYMBOLS;

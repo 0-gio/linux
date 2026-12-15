@@ -63,43 +63,54 @@
 #include <linux/major.h>
 #include <linux/string.h>
 #include <linux/init.h>
+#include <linux/devfs_fs_kernel.h>
 
 #include <asm/system.h>
 #include <asm/io.h>
 #include <asm/uaccess.h>
 
 #define MAJOR_NR GOLDSTAR_CDROM_MAJOR
-#include <linux/blkdev.h>
+#include <linux/blk.h>
+#define gscd_port gscd		/* for compatible parameter passing with "insmod" */
 #include "gscd.h"
+
+static int gscd_blocksizes[1] = { 512 };
 
 static int gscdPresent = 0;
 
 static unsigned char gscd_buf[2048];	/* buffer for block size conversion */
 static int gscd_bn = -1;
 static short gscd_port = GSCD_BASE_ADDR;
-module_param_named(gscd, gscd_port, short, 0);
+MODULE_PARM(gscd, "h");
 
 /* Kommt spaeter vielleicht noch mal dran ...
  *    static DECLARE_WAIT_QUEUE_HEAD(gscd_waitq);
  */
 
-static void gscd_read_cmd(struct request *req);
+static void gscd_transfer(void);
+static void gscd_read_cmd(void);
 static void gscd_hsg2msf(long hsg, struct msf *msf);
 static void gscd_bin2bcd(unsigned char *p);
 
 /* Schnittstellen zum Kern/FS */
 
+static void do_gscd_request(request_queue_t *);
 static void __do_gscd_request(unsigned long dummy);
 static int gscd_ioctl(struct inode *, struct file *, unsigned int,
 		      unsigned long);
 static int gscd_open(struct inode *, struct file *);
 static int gscd_release(struct inode *, struct file *);
-static int check_gscd_med_chg(struct gendisk *disk);
+static int check_gscd_med_chg(kdev_t);
 
 /*      GoldStar Funktionen    */
 
+static void cc_Reset(void);
+static int wait_drv_ready(void);
+static int find_drives(void);
 static void cmd_out(int, char *, char *, int);
 static void cmd_status(void);
+static void cc_Ident(char *);
+static void cc_SetSpeed(void);
 static void init_cd_drive(int);
 
 static int get_status(void);
@@ -112,6 +123,10 @@ static void update_state(void);
 static long gscd_msf2hsg(struct msf *mp);
 static int gscd_bcd2bin(unsigned char bcd);
 #endif
+
+/*    common GoldStar Initialization    */
+
+static int my_gscd_init(void);
 
 
 /*      lo-level cmd-Funktionen    */
@@ -146,27 +161,36 @@ static int AudioStart_f;
 static int AudioEnd_m;
 static int AudioEnd_f;
 
-static DEFINE_TIMER(gscd_timer, NULL, 0, 0);
-static DEFINE_SPINLOCK(gscd_lock);
-static struct request_queue *gscd_queue;
+static struct timer_list gscd_timer;
 
 static struct block_device_operations gscd_fops = {
-	.owner		= THIS_MODULE,
-	.open		= gscd_open,
-	.release	= gscd_release,
-	.ioctl		= gscd_ioctl,
-	.media_changed	= check_gscd_med_chg,
+	owner:THIS_MODULE,
+	open:gscd_open,
+	release:gscd_release,
+	ioctl:gscd_ioctl,
+	check_media_change:check_gscd_med_chg,
 };
 
 /* 
  * Checking if the media has been changed
  * (not yet implemented)
  */
-static int check_gscd_med_chg(struct gendisk *disk)
+static int check_gscd_med_chg(kdev_t full_dev)
 {
+	int target;
+
+
+	target = MINOR(full_dev);
+
+	if (target > 0) {
+		printk
+		    ("GSCD: GoldStar CD-ROM request error: invalid device.\n");
+		return 0;
+	}
 #ifdef GSCD_DEBUG
 	printk("gscd: check_med_change\n");
 #endif
+
 	return 0;
 }
 
@@ -227,14 +251,16 @@ static int gscd_ioctl(struct inode *ip, struct file *fp, unsigned int cmd,
  * When Linux gets variable block sizes this will probably go away.
  */
 
-static void gscd_transfer(struct request *req)
+static void gscd_transfer(void)
 {
-	while (req->nr_sectors > 0 && gscd_bn == req->sector / 4) {
-		long offs = (req->sector & 3) * 512;
-		memcpy(req->buffer, gscd_buf + offs, 512);
-		req->nr_sectors--;
-		req->sector++;
-		req->buffer += 512;
+	long offs;
+
+	while (CURRENT->nr_sectors > 0 && gscd_bn == CURRENT->sector / 4) {
+		offs = (CURRENT->sector & 3) * 512;
+		memcpy(CURRENT->buffer, gscd_buf + offs, 512);
+		CURRENT->nr_sectors--;
+		CURRENT->sector++;
+		CURRENT->buffer += 512;
 	}
 }
 
@@ -250,40 +276,46 @@ static void do_gscd_request(request_queue_t * q)
 
 static void __do_gscd_request(unsigned long dummy)
 {
-	struct request *req;
-	unsigned int block;
+	unsigned int block, dev;
 	unsigned int nsect;
 
-repeat:
-	req = elv_next_request(gscd_queue);
-	if (!req)
-		return;
+      repeat:
+	if (QUEUE_EMPTY || CURRENT->rq_status == RQ_INACTIVE)
+		goto out;
+	INIT_REQUEST;
+	dev = MINOR(CURRENT->rq_dev);
+	block = CURRENT->sector;
+	nsect = CURRENT->nr_sectors;
 
-	block = req->sector;
-	nsect = req->nr_sectors;
-
-	if (req->sector == -1)
+	if (QUEUE_EMPTY || CURRENT->sector == -1)
 		goto out;
 
-	if (req->cmd != READ) {
-		printk("GSCD: bad cmd %u\n", rq_data_dir(req));
-		end_request(req, 0);
+	if (CURRENT->cmd != READ) {
+		printk("GSCD: bad cmd %d\n", CURRENT->cmd);
+		end_request(0);
 		goto repeat;
 	}
 
-	gscd_transfer(req);
+	if (MINOR(CURRENT->rq_dev) != 0) {
+		printk("GSCD: this version supports only one device\n");
+		end_request(0);
+		goto repeat;
+	}
+
+	gscd_transfer();
 
 	/* if we satisfied the request from the buffer, we're done. */
 
-	if (req->nr_sectors == 0) {
-		end_request(req, 1);
+	if (CURRENT->nr_sectors == 0) {
+		end_request(1);
 		goto repeat;
 	}
 #ifdef GSCD_DEBUG
-	printk("GSCD: block %d, nsect %d\n", block, nsect);
+	printk("GSCD: dev %d, block %d, nsect %d\n", dev, block, nsect);
 #endif
-	gscd_read_cmd(req);
-out:
+
+	gscd_read_cmd();
+      out:
 	return;
 }
 
@@ -294,23 +326,25 @@ out:
  * read-data command.
  */
 
-static void gscd_read_cmd(struct request *req)
+static void gscd_read_cmd(void)
 {
 	long block;
 	struct gscd_Play_msf gscdcmd;
 	char cmd[] = { CMD_READ, 0x80, 0, 0, 0, 0, 1 };	/* cmd mode M-S-F secth sectl */
 
+
+
 	cmd_status();
 	if (disk_state & (ST_NO_DISK | ST_DOOR_OPEN)) {
 		printk("GSCD: no disk or door open\n");
-		end_request(req, 0);
+		end_request(0);
 	} else {
 		if (disk_state & ST_INVALID) {
 			printk("GSCD: disk invalid\n");
-			end_request(req, 0);
+			end_request(0);
 		} else {
 			gscd_bn = -1;	/* purge our buffer */
-			block = req->sector / 4;
+			block = CURRENT->sector / 4;
 			gscd_hsg2msf(block, &gscdcmd.start);	/* cvt to msf format */
 
 			cmd[2] = gscdcmd.start.min;
@@ -324,9 +358,9 @@ static void gscd_read_cmd(struct request *req)
 			cmd_out(TYPE_DATA, (char *) &cmd,
 				(char *) &gscd_buf[0], 1);
 
-			gscd_bn = req->sector / 4;
-			gscd_transfer(req);
-			end_request(req, 1);
+			gscd_bn = CURRENT->sector / 4;
+			gscd_transfer();
+			end_request(1);
 		}
 	}
 	SET_TIMER(__do_gscd_request, 1);
@@ -380,7 +414,7 @@ static int gscd_release(struct inode *inode, struct file *file)
 }
 
 
-static int get_status(void)
+int get_status(void)
 {
 	int status;
 
@@ -396,7 +430,7 @@ static int get_status(void)
 }
 
 
-static void cc_invalidate(void)
+void cc_invalidate(void)
 {
 	drv_num_read = 0xFF;
 	f_dsk_valid = 0xFF;
@@ -407,7 +441,7 @@ static void cc_invalidate(void)
 
 }
 
-static void clear_Audio(void)
+void clear_Audio(void)
 {
 
 	f_AudioPlay = 0;
@@ -423,7 +457,7 @@ static void clear_Audio(void)
  *   waiting ?  
  */
 
-static int wait_drv_ready(void)
+int wait_drv_ready(void)
 {
 	int found, read;
 
@@ -441,7 +475,7 @@ static int wait_drv_ready(void)
 	return read;
 }
 
-static void cc_Ident(char *respons)
+void cc_Ident(char *respons)
 {
 	char to_do[] = { CMD_IDENT, 0, 0 };
 
@@ -449,7 +483,7 @@ static void cc_Ident(char *respons)
 
 }
 
-static void cc_SetSpeed(void)
+void cc_SetSpeed(void)
 {
 	char to_do[] = { CMD_SETSPEED, 0, 0 };
 	char dummy;
@@ -460,7 +494,8 @@ static void cc_SetSpeed(void)
 	}
 }
 
-static void cc_Reset(void)
+
+void cc_Reset(void)
 {
 	char to_do[] = { CMD_RESET, 0 };
 	char dummy;
@@ -468,7 +503,9 @@ static void cc_Reset(void)
 	cmd_out(TYPE_INFO, (char *) &to_do, (char *) &dummy, 0);
 }
 
-static void cmd_status(void)
+
+
+void cmd_status(void)
 {
 	char to_do[] = { CMD_STATUS, 0 };
 	char dummy;
@@ -481,7 +518,7 @@ static void cmd_status(void)
 
 }
 
-static void cmd_out(int cmd_type, char *cmd, char *respo_buf, int respo_count)
+void cmd_out(int cmd_type, char *cmd, char *respo_buf, int respo_count)
 {
 	int result;
 
@@ -780,7 +817,7 @@ static void cmd_read_w(char *pb, int count, int size)
 	return;
 }
 
-static int __init find_drives(void)
+int __init find_drives(void)
 {
 	int *pdrv;
 	int drvnum;
@@ -824,7 +861,7 @@ static int __init find_drives(void)
 	return drvnum;
 }
 
-static void __init init_cd_drive(int num)
+void __init init_cd_drive(int num)
 {
 	char resp[50];
 	int i;
@@ -875,39 +912,67 @@ static void update_state(void)
 }
 #endif
 
-static struct gendisk *gscd_disk;
+/* Init for the Module-Version */
+int init_gscd(void)
+{
+	long err;
 
-static void __exit gscd_exit(void)
+
+	/* call the GoldStar-init */
+	err = my_gscd_init();
+
+	if (err < 0) {
+		return err;
+	} else {
+		printk(KERN_INFO "Happy GoldStar !\n");
+		return 0;
+	}
+}
+
+void __exit exit_gscd(void)
 {
 	CLEAR_TIMER;
 
-	del_gendisk(gscd_disk);
-	put_disk(gscd_disk);
-	if ((unregister_blkdev(MAJOR_NR, "gscd") == -EINVAL)) {
+	devfs_unregister(devfs_find_handle
+			 (NULL, "gscd", 0, 0, DEVFS_SPECIAL_BLK, 0));
+	if ((devfs_unregister_blkdev(MAJOR_NR, "gscd") == -EINVAL)) {
 		printk("What's that: can't unregister GoldStar-module\n");
 		return;
 	}
-	blk_cleanup_queue(gscd_queue);
-	release_region(gscd_port, GSCD_IO_EXTENT);
+	blk_cleanup_queue(BLK_DEFAULT_QUEUE(MAJOR_NR));
+	release_region(gscd_port, 4);
 	printk(KERN_INFO "GoldStar-module released.\n");
 }
 
+#ifdef MODULE
+module_init(init_gscd);
+#endif
+module_exit(exit_gscd);
+
+
+/* Test for presence of drive and initialize it.  Called only at boot time. */
+int __init gscd_init(void)
+{
+	return my_gscd_init();
+}
+
+
 /* This is the common initialisation for the GoldStar drive. */
 /* It is called at boot time AND for module init.           */
-static int __init gscd_init(void)
+int __init my_gscd_init(void)
 {
 	int i;
 	int result;
-	int ret=0;
 
 	printk(KERN_INFO "GSCD: version %s\n", GSCD_VERSION);
 	printk(KERN_INFO
 	       "GSCD: Trying to detect a Goldstar R420 CD-ROM drive at 0x%X.\n",
 	       gscd_port);
 
-	if (!request_region(gscd_port, GSCD_IO_EXTENT, "gscd")) {
-		printk(KERN_WARNING "GSCD: Init failed, I/O port (%X) already"
-		       " in use.\n", gscd_port);
+	if (check_region(gscd_port, 4)) {
+		printk
+		    ("GSCD: Init failed, I/O port (%X) already in use.\n",
+		     gscd_port);
 		return -EIO;
 	}
 
@@ -915,27 +980,24 @@ static int __init gscd_init(void)
 	/* check for card */
 	result = wait_drv_ready();
 	if (result == 0x09) {
-		printk(KERN_WARNING "GSCD: DMA kann ich noch nicht!\n");
-		ret = -EIO;
-		goto err_out1;
+		printk("GSCD: DMA kann ich noch nicht!\n");
+		return -EIO;
 	}
 
 	if (result == 0x0b) {
 		drv_mode = result;
 		i = find_drives();
 		if (i == 0) {
-			printk(KERN_WARNING "GSCD: GoldStar CD-ROM Drive is"
-			       " not found.\n");
-			ret = -EIO;
-			goto err_out1;
+			printk
+			    ("GSCD: GoldStar CD-ROM Drive is not found.\n");
+			return -EIO;
 		}
 	}
 
 	if ((result != 0x0b) && (result != 0x09)) {
-		printk(KERN_WARNING "GSCD: GoldStar Interface Adapter does not "
-		       "exist or H/W error\n");
-		ret = -EIO;
-		goto err_out1;
+		printk
+		    ("GSCD: GoldStar Interface Adapter does not exist or H/W error\n");
+		return -EIO;
 	}
 
 	/* reset all drives */
@@ -948,41 +1010,27 @@ static int __init gscd_init(void)
 		i++;
 	}
 
-	gscd_disk = alloc_disk(1);
-	if (!gscd_disk)
-		goto err_out1;
-	gscd_disk->major = MAJOR_NR;
-	gscd_disk->first_minor = 0;
-	gscd_disk->fops = &gscd_fops;
-	sprintf(gscd_disk->disk_name, "gscd");
-
-	if (register_blkdev(MAJOR_NR, "gscd")) {
-		ret = -EIO;
-		goto err_out2;
+	if (devfs_register_blkdev(MAJOR_NR, "gscd", &gscd_fops) != 0) {
+		printk
+		    ("GSCD: Unable to get major %d for GoldStar CD-ROM\n",
+		     MAJOR_NR);
+		return -EIO;
 	}
+	devfs_register(NULL, "gscd", DEVFS_FL_DEFAULT, MAJOR_NR, 0,
+		       S_IFBLK | S_IRUGO | S_IWUGO, &gscd_fops, NULL);
 
-	gscd_queue = blk_init_queue(do_gscd_request, &gscd_lock);
-	if (!gscd_queue) {
-		ret = -ENOMEM;
-		goto err_out3;
-	}
+	blk_init_queue(BLK_DEFAULT_QUEUE(MAJOR_NR), DEVICE_REQUEST);
+	blksize_size[MAJOR_NR] = gscd_blocksizes;
+	read_ahead[MAJOR_NR] = 4;
 
 	disk_state = 0;
 	gscdPresent = 1;
 
-	gscd_disk->queue = gscd_queue;
-	add_disk(gscd_disk);
+	request_region(gscd_port, 4, "gscd");
+	register_disk(NULL, MKDEV(MAJOR_NR, 0), 1, &gscd_fops, 0);
 
 	printk(KERN_INFO "GSCD: GoldStar CD-ROM Drive found.\n");
 	return 0;
-
-err_out3:
-	unregister_blkdev(MAJOR_NR, "gscd");
-err_out2:
-	put_disk(gscd_disk);
-err_out1:
-	release_region(gscd_port, GSCD_IO_EXTENT);
-	return ret;
 }
 
 static void gscd_hsg2msf(long hsg, struct msf *msf)
@@ -1025,6 +1073,4 @@ static int gscd_bcd2bin(unsigned char bcd)
 
 MODULE_AUTHOR("Oliver Raupach <raupach@nwfs1.rz.fh-hannover.de>");
 MODULE_LICENSE("GPL");
-module_init(gscd_init);
-module_exit(gscd_exit);
-MODULE_ALIAS_BLOCKDEV_MAJOR(GOLDSTAR_CDROM_MAJOR);
+EXPORT_NO_SYMBOLS;

@@ -10,18 +10,20 @@
  *
  * To do:
  *
- * - /sys/bus/adb to list the devices and infos
+ * - /proc/adb to list the devices and infos
  * - more /dev/adb to allow userland to receive the
  *   flow of auto-polling datas from a given device.
  * - move bus probe to a kernel thread
  */
 
+#include <linux/config.h>
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/fs.h>
+#include <linux/devfs_fs_kernel.h>
 #include <linux/mm.h>
 #include <linux/sched.h>
 #include <linux/smp_lock.h>
@@ -32,17 +34,12 @@
 #include <linux/wait.h>
 #include <linux/init.h>
 #include <linux/delay.h>
-#include <linux/spinlock.h>
 #include <linux/completion.h>
-#include <linux/device.h>
-
 #include <asm/uaccess.h>
-#include <asm/semaphore.h>
 #ifdef CONFIG_PPC
 #include <asm/prom.h>
-#include <asm/machdep.h>
+#include <asm/hydra.h>
 #endif
-
 
 EXPORT_SYMBOL(adb_controller);
 EXPORT_SYMBOL(adb_client_list);
@@ -67,7 +64,7 @@ static struct adb_driver *adb_driver_list[] = {
 #ifdef CONFIG_ADB_IOP
 	&adb_iop_driver,
 #endif
-#if defined(CONFIG_ADB_PMU) || defined(CONFIG_ADB_PMU68K)
+#ifdef CONFIG_ADB_PMU
 	&via_pmu_driver,
 #endif
 #ifdef CONFIG_ADB_MACIO
@@ -76,20 +73,17 @@ static struct adb_driver *adb_driver_list[] = {
 	NULL
 };
 
-static struct class *adb_dev_class;
-
 struct adb_driver *adb_controller;
-BLOCKING_NOTIFIER_HEAD(adb_client_list);
-static int adb_got_sleep;
-static int adb_inited;
+struct notifier_block *adb_client_list = NULL;
+static int adb_got_sleep = 0;
+static int adb_inited = 0;
 static pid_t adb_probe_task_pid;
-static DECLARE_MUTEX(adb_probe_mutex);
+static int adb_probe_task_flag;
 static struct completion adb_probe_task_comp;
 static int sleepy_trackpad;
-static int autopoll_devs;
 int __adb_probe_sync;
 
-#ifdef CONFIG_PM
+#ifdef CONFIG_PMAC_PBOOK
 static int adb_notify_sleep(struct pmu_sleep_notifier *self, int when);
 static struct pmu_sleep_notifier adb_sleep_notifier = {
 	adb_notify_sleep,
@@ -100,26 +94,13 @@ static struct pmu_sleep_notifier adb_sleep_notifier = {
 static int adb_scan_bus(void);
 static int do_adb_reset_bus(void);
 static void adbdev_init(void);
-static int try_handler_change(int, int);
+
 
 static struct adb_handler {
-	void (*handler)(unsigned char *, int, int);
+	void (*handler)(unsigned char *, int, struct pt_regs *, int);
 	int original_address;
 	int handler_id;
-	int busy;
 } adb_handler[16];
-
-/*
- * The adb_handler_sem mutex protects all accesses to the original_address
- * and handler_id fields of adb_handler[i] for all i, and changes to the
- * handler field.
- * Accesses to the handler field are protected by the adb_handler_lock
- * rwlock.  It is held across all calls to any handler, so that by the
- * time adb_unregister returns, we know that the old handler isn't being
- * called.
- */
-static DECLARE_MUTEX(adb_handler_sem);
-static DEFINE_RWLOCK(adb_handler_lock);
 
 #if 0
 static void printADBreply(struct adb_request *req)
@@ -138,9 +119,10 @@ static void printADBreply(struct adb_request *req)
 static __inline__ void adb_wait_ms(unsigned int ms)
 {
 	if (current->pid && adb_probe_task_pid &&
-	  adb_probe_task_pid == current->pid)
-		msleep(ms);
-	else
+	  adb_probe_task_pid == current->pid) {
+		current->state = TASK_UNINTERRUPTIBLE;
+		schedule_timeout(1 + ms * HZ / 1000);
+	} else
 		mdelay(ms);
 }
 
@@ -248,42 +230,54 @@ static int adb_scan_bus(void)
 static int
 adb_probe_task(void *x)
 {
-	sigset_t blocked;
-
 	strcpy(current->comm, "kadbprobe");
-
-	sigfillset(&blocked);
-	sigprocmask(SIG_BLOCK, &blocked, NULL);
+	
+	spin_lock_irq(&current->sigmask_lock);
+	sigfillset(&current->blocked);
 	flush_signals(current);
+	spin_unlock_irq(&current->sigmask_lock);
 
 	printk(KERN_INFO "adb: starting probe task...\n");
 	do_adb_reset_bus();
 	printk(KERN_INFO "adb: finished probe task...\n");
 	
 	adb_probe_task_pid = 0;
-	up(&adb_probe_mutex);
-	
+	clear_bit(0, &adb_probe_task_flag);
 	return 0;
 }
 
 static void
 __adb_probe_task(void *data)
 {
-	adb_probe_task_pid = kernel_thread(adb_probe_task, NULL, SIGCHLD | CLONE_KERNEL);
+	adb_probe_task_pid = kernel_thread(adb_probe_task, NULL,
+		SIGCHLD | CLONE_FS | CLONE_FILES | CLONE_SIGHAND);
 }
-
-static DECLARE_WORK(adb_reset_work, __adb_probe_task, NULL);
 
 int
 adb_reset_bus(void)
 {
+	static struct tq_struct tqs = {
+		routine:	__adb_probe_task,
+	};
+
 	if (__adb_probe_sync) {
 		do_adb_reset_bus();
 		return 0;
 	}
+		
+	/* We need to get a lock on the probe thread */
+	while (test_and_set_bit(0, &adb_probe_task_flag))
+		schedule();
 
-	down(&adb_probe_mutex);
-	schedule_work(&adb_reset_work);
+	/* Just wait for PID to be 0 just in case (possible race) */
+	while (adb_probe_task_pid != 0)
+		schedule();
+
+	/* Create probe thread as a child of keventd */
+	if (current_is_keventd())
+		__adb_probe_task(NULL);
+	else
+		schedule_task(&tqs);
 	return 0;
 }
 
@@ -292,8 +286,8 @@ int __init adb_init(void)
 	struct adb_driver *driver;
 	int i;
 
-#ifdef CONFIG_PPC32
-	if (!machine_is(chrp) && !machine_is(powermac))
+#ifdef CONFIG_PPC
+	if ( (_machine != _MACH_chrp) && (_machine != _MACH_Pmac) )
 		return 0;
 #endif
 #ifdef CONFIG_MAC
@@ -319,14 +313,12 @@ int __init adb_init(void)
 		printk(KERN_WARNING "Warning: no ADB interface detected\n");
 		adb_controller = NULL;
 	} else {
-#ifdef CONFIG_PM
+#ifdef CONFIG_PMAC_PBOOK
 		pmu_register_sleep_notifier(&adb_sleep_notifier);
-#endif /* CONFIG_PM */
-#ifdef CONFIG_PPC
+#endif /* CONFIG_PMAC_PBOOK */
 		if (machine_is_compatible("AAPL,PowerBook1998") ||
 			machine_is_compatible("PowerBook1,1"))
 			sleepy_trackpad = 1;
-#endif /* CONFIG_PPC */
 		init_completion(&adb_probe_task_comp);
 		adbdev_init();
 		adb_reset_bus();
@@ -336,7 +328,7 @@ int __init adb_init(void)
 
 __initcall(adb_init);
 
-#ifdef CONFIG_PM
+#ifdef CONFIG_PMAC_PBOOK
 /*
  * notify clients before sleep and reset bus afterwards
  */
@@ -349,21 +341,21 @@ adb_notify_sleep(struct pmu_sleep_notifier *self, int when)
 	case PBOOK_SLEEP_REQUEST:
 		adb_got_sleep = 1;
 		/* We need to get a lock on the probe thread */
-		down(&adb_probe_mutex);
-		/* Stop autopoll */
+		while (test_and_set_bit(0, &adb_probe_task_flag))
+			schedule();
+		/* Just wait for PID to be 0 just in case (possible race) */
+		while (adb_probe_task_pid != 0)
+			schedule();
 		if (adb_controller->autopoll)
 			adb_controller->autopoll(0);
-		ret = blocking_notifier_call_chain(&adb_client_list,
-				ADB_MSG_POWERDOWN, NULL);
-		if (ret & NOTIFY_STOP_MASK) {
-			up(&adb_probe_mutex);
+		ret = notifier_call_chain(&adb_client_list, ADB_MSG_POWERDOWN, NULL);
+		if (ret & NOTIFY_STOP_MASK)
 			return PBOOK_SLEEP_REFUSE;
-		}
 		break;
 	case PBOOK_SLEEP_REJECT:
 		if (adb_got_sleep) {
 			adb_got_sleep = 0;
-			up(&adb_probe_mutex);
+			clear_bit(0, &adb_probe_task_flag);
 			adb_reset_bus();
 		}
 		break;
@@ -372,18 +364,19 @@ adb_notify_sleep(struct pmu_sleep_notifier *self, int when)
 		break;
 	case PBOOK_WAKE:
 		adb_got_sleep = 0;
-		up(&adb_probe_mutex);
+		clear_bit(0, &adb_probe_task_flag);
 		adb_reset_bus();
 		break;
 	}
 	return PBOOK_SLEEP_OK;
 }
-#endif /* CONFIG_PM */
+#endif /* CONFIG_PMAC_PBOOK */
 
 static int
 do_adb_reset_bus(void)
 {
-	int ret, nret;
+	int ret, nret, devs;
+	unsigned long flags;
 	
 	if (adb_controller == NULL)
 		return -ENXIO;
@@ -391,11 +384,10 @@ do_adb_reset_bus(void)
 	if (adb_controller->autopoll)
 		adb_controller->autopoll(0);
 
-	nret = blocking_notifier_call_chain(&adb_client_list,
-			ADB_MSG_PRE_RESET, NULL);
+	nret = notifier_call_chain(&adb_client_list, ADB_MSG_PRE_RESET, NULL);
 	if (nret & NOTIFY_STOP_MASK) {
 		if (adb_controller->autopoll)
-			adb_controller->autopoll(autopoll_devs);
+			adb_controller->autopoll(devs);
 		return -EBUSY;
 	}
 
@@ -403,11 +395,11 @@ do_adb_reset_bus(void)
 		/* Let the trackpad settle down */
 		adb_wait_ms(500);
 	}
-
-	down(&adb_handler_sem);
-	write_lock_irq(&adb_handler_lock);
+	
+	save_flags(flags);
+	cli();
 	memset(adb_handler, 0, sizeof(adb_handler));
-	write_unlock_irq(&adb_handler_lock);
+	restore_flags(flags);
 
 	/* That one is still a bit synchronous, oh well... */
 	if (adb_controller->reset_bus)
@@ -421,14 +413,12 @@ do_adb_reset_bus(void)
 	}
 
 	if (!ret) {
-		autopoll_devs = adb_scan_bus();
+		devs = adb_scan_bus();
 		if (adb_controller->autopoll)
-			adb_controller->autopoll(autopoll_devs);
+			adb_controller->autopoll(devs);
 	}
-	up(&adb_handler_sem);
 
-	nret = blocking_notifier_call_chain(&adb_client_list,
-			ADB_MSG_POST_RESET, NULL);
+	nret = notifier_call_chain(&adb_client_list, ADB_MSG_POST_RESET, NULL);
 	if (nret & NOTIFY_STOP_MASK)
 		return -EBUSY;
 	
@@ -449,9 +439,8 @@ adb_probe_wakeup(struct adb_request *req)
 	complete(&adb_probe_task_comp);
 }
 
-/* Static request used during probe */
 static struct adb_request adb_sreq;
-static unsigned long adb_sreq_lock; // Use semaphore ! */ 
+static int adb_sreq_lock; // Use semaphore ! */ 
 
 int
 adb_request(struct adb_request *req, void (*done)(struct adb_request *),
@@ -522,61 +511,42 @@ bail:
     the handler_id id it doesn't match. */
 int
 adb_register(int default_id, int handler_id, struct adb_ids *ids,
-	     void (*handler)(unsigned char *, int, int))
+	     void (*handler)(unsigned char *, int, struct pt_regs *, int))
 {
 	int i;
 
-	down(&adb_handler_sem);
 	ids->nids = 0;
 	for (i = 1; i < 16; i++) {
 		if ((adb_handler[i].original_address == default_id) &&
 		    (!handler_id || (handler_id == adb_handler[i].handler_id) || 
-		    try_handler_change(i, handler_id))) {
+		    adb_try_handler_change(i, handler_id))) {
 			if (adb_handler[i].handler != 0) {
 				printk(KERN_ERR
 				       "Two handlers for ADB device %d\n",
 				       default_id);
 				continue;
 			}
-			write_lock_irq(&adb_handler_lock);
 			adb_handler[i].handler = handler;
-			write_unlock_irq(&adb_handler_lock);
 			ids->id[ids->nids++] = i;
 		}
 	}
-	up(&adb_handler_sem);
 	return ids->nids;
 }
 
 int
 adb_unregister(int index)
 {
-	int ret = -ENODEV;
-
-	down(&adb_handler_sem);
-	write_lock_irq(&adb_handler_lock);
-	if (adb_handler[index].handler) {
-		while(adb_handler[index].busy) {
-			write_unlock_irq(&adb_handler_lock);
-			yield();
-			write_lock_irq(&adb_handler_lock);
-		}
-		ret = 0;
-		adb_handler[index].handler = NULL;
-	}
-	write_unlock_irq(&adb_handler_lock);
-	up(&adb_handler_sem);
-	return ret;
+	if (!adb_handler[index].handler)
+		return -ENODEV;
+	adb_handler[index].handler = 0;
+	return 0;
 }
 
 void
-adb_input(unsigned char *buf, int nb, int autopoll)
+adb_input(unsigned char *buf, int nb, struct pt_regs *regs, int autopoll)
 {
 	int i, id;
 	static int dump_adb_input = 0;
-	unsigned long flags;
-	
-	void (*handler)(unsigned char *, int, int);
 
 	/* We skip keystrokes and mouse moves when the sleep process
 	 * has been started. We stop autopoll, but this is another security
@@ -591,21 +561,14 @@ adb_input(unsigned char *buf, int nb, int autopoll)
 			printk(" %x", buf[i]);
 		printk(", id = %d\n", id);
 	}
-	write_lock_irqsave(&adb_handler_lock, flags);
-	handler = adb_handler[id].handler;
-	if (handler != NULL)
-		adb_handler[id].busy = 1;
-	write_unlock_irqrestore(&adb_handler_lock, flags);
-	if (handler != NULL) {
-		(*handler)(buf, nb, autopoll);
-		wmb();
-		adb_handler[id].busy = 0;
+	if (adb_handler[id].handler != 0) {
+		(*adb_handler[id].handler)(buf, nb, regs, autopoll);
 	}
-		
 }
 
-/* Try to change handler to new_id. Will return 1 if successful. */
-static int try_handler_change(int address, int new_id)
+/* Try to change handler to new_id. Will return 1 if successful */
+int
+adb_try_handler_change(int address, int new_id)
 {
 	struct adb_request req;
 
@@ -625,24 +588,11 @@ static int try_handler_change(int address, int new_id)
 }
 
 int
-adb_try_handler_change(int address, int new_id)
-{
-	int ret;
-
-	down(&adb_handler_sem);
-	ret = try_handler_change(address, new_id);
-	up(&adb_handler_sem);
-	return ret;
-}
-
-int
 adb_get_infos(int address, int *original_address, int *handler_id)
 {
-	down(&adb_handler_sem);
 	*original_address = adb_handler[address].original_address;
 	*handler_id = adb_handler[address].handler_id;
-	up(&adb_handler_sem);
-
+	
 	return (*original_address != 0);
 }
 
@@ -690,34 +640,11 @@ static void adb_write_done(struct adb_request *req)
 	spin_unlock_irqrestore(&state->lock, flags);
 }
 
-static int
-do_adb_query(struct adb_request *req)
-{
-	int	ret = -EINVAL;
-
-	switch(req->data[1])
-	{
-	case ADB_QUERY_GETDEVINFO:
-		if (req->nbytes < 3)
-			break;
-		down(&adb_handler_sem);
-		req->reply[0] = adb_handler[req->data[2]].original_address;
-		req->reply[1] = adb_handler[req->data[2]].handler_id;
-		up(&adb_handler_sem);
-		req->complete = 1;
-		req->reply_len = 2;
-		adb_write_done(req);
-		ret = 0;
-		break;
-	}
-	return ret;
-}
-
 static int adb_open(struct inode *inode, struct file *file)
 {
 	struct adbdev_state *state;
 
-	if (iminor(inode) > 0 || adb_controller == NULL)
+	if (MINOR(inode->i_rdev) > 0 || adb_controller == NULL)
 		return -ENXIO;
 	state = kmalloc(sizeof(struct adbdev_state), GFP_KERNEL);
 	if (state == 0)
@@ -754,10 +681,10 @@ static int adb_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static ssize_t adb_read(struct file *file, char __user *buf,
+static ssize_t adb_read(struct file *file, char *buf,
 			size_t count, loff_t *ppos)
 {
-	int ret = 0;
+	int ret;
 	struct adbdev_state *state = file->private_data;
 	struct adb_request *req;
 	wait_queue_t wait = __WAITQUEUE_INITIALIZER(wait,current);
@@ -767,8 +694,9 @@ static ssize_t adb_read(struct file *file, char __user *buf,
 		return -EINVAL;
 	if (count > sizeof(req->reply))
 		count = sizeof(req->reply);
-	if (!access_ok(VERIFY_WRITE, buf, count))
-		return -EFAULT;
+	ret = verify_area(VERIFY_WRITE, buf, count);
+	if (ret)
+		return ret;
 
 	req = NULL;
 	spin_lock_irqsave(&state->lock, flags);
@@ -814,7 +742,7 @@ static ssize_t adb_read(struct file *file, char __user *buf,
 	return ret;
 }
 
-static ssize_t adb_write(struct file *file, const char __user *buf,
+static ssize_t adb_write(struct file *file, const char *buf,
 			 size_t count, loff_t *ppos)
 {
 	int ret/*, i*/;
@@ -825,8 +753,9 @@ static ssize_t adb_write(struct file *file, const char __user *buf,
 		return -EINVAL;
 	if (adb_controller == NULL)
 		return -ENXIO;
-	if (!access_ok(VERIFY_READ, buf, count))
-		return -EFAULT;
+	ret = verify_area(VERIFY_READ, buf, count);
+	if (ret)
+		return ret;
 
 	req = (struct adb_request *) kmalloc(sizeof(struct adb_request),
 					     GFP_KERNEL);
@@ -844,34 +773,26 @@ static ssize_t adb_write(struct file *file, const char __user *buf,
 
 	atomic_inc(&state->n_pending);
 
-	/* If a probe is in progress or we are sleeping, wait for it to complete */
-	down(&adb_probe_mutex);
+	/* If a probe is in progress, wait for it to complete */
+	while (adb_probe_task_pid != 0 || test_bit(0, &adb_probe_task_flag))
+		schedule();
 
-	/* Queries are special requests sent to the ADB driver itself */
-	if (req->data[0] == ADB_QUERY) {
-		if (count > 1)
-			ret = do_adb_query(req);
-		else
-			ret = -EINVAL;
-		up(&adb_probe_mutex);
-	}
 	/* Special case for ADB_BUSRESET request, all others are sent to
 	   the controller */
-	else if ((req->data[0] == ADB_PACKET)&&(count > 1)
+	if ((req->data[0] == ADB_PACKET)&&(count > 1)
 		&&(req->data[1] == ADB_BUSRESET)) {
 		ret = do_adb_reset_bus();
-		up(&adb_probe_mutex);
 		atomic_dec(&state->n_pending);
 		if (ret == 0)
 			ret = count;
 		goto out;
 	} else {	
 		req->reply_expected = ((req->data[1] & 0xc) == 0xc);
+
 		if (adb_controller && adb_controller->send_request)
 			ret = adb_controller->send_request(req, 0);
 		else
 			ret = -ENXIO;
-		up(&adb_probe_mutex);
 	}
 
 	if (ret != 0) {
@@ -886,24 +807,21 @@ out:
 }
 
 static struct file_operations adb_fops = {
-	.owner		= THIS_MODULE,
-	.llseek		= no_llseek,
-	.read		= adb_read,
-	.write		= adb_write,
-	.open		= adb_open,
-	.release	= adb_release,
+	llseek:		no_llseek,
+	read:		adb_read,
+	write:		adb_write,
+	open:		adb_open,
+	release:	adb_release,
 };
 
 static void
 adbdev_init(void)
 {
-	if (register_chrdev(ADB_MAJOR, "adb", &adb_fops)) {
+	if (devfs_register_chrdev(ADB_MAJOR, "adb", &adb_fops))
 		printk(KERN_ERR "adb: unable to get major %d\n", ADB_MAJOR);
-		return;
-	}
-
-	adb_dev_class = class_create(THIS_MODULE, "adb");
-	if (IS_ERR(adb_dev_class))
-		return;
-	class_device_create(adb_dev_class, NULL, MKDEV(ADB_MAJOR, 0), NULL, "adb");
+	else
+		devfs_register (NULL, "adb", DEVFS_FL_DEFAULT,
+				ADB_MAJOR, 0,
+				S_IFCHR | S_IRUSR | S_IWUSR,
+				&adb_fops, NULL);
 }

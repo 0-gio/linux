@@ -1,4 +1,4 @@
-/* $Id: cache.h,v 1.9 1999/08/14 03:51:58 anton Exp $
+/* $Id: cache.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  * cache.h:  Cache specific code for the Sparc.  These include flushing
  *           and direct tag/data line access.
  *
@@ -10,11 +10,18 @@
 
 #include <asm/asi.h>
 
-#define L1_CACHE_SHIFT 5
 #define L1_CACHE_BYTES 32
 #define L1_CACHE_ALIGN(x) ((((x)+(L1_CACHE_BYTES-1))&~(L1_CACHE_BYTES-1)))
 
 #define SMP_CACHE_BYTES 32
+
+#ifdef MODULE
+#define __cacheline_aligned __attribute__((__aligned__(SMP_CACHE_BYTES)))
+#else
+#define __cacheline_aligned					\
+  __attribute__((__aligned__(SMP_CACHE_BYTES),			\
+		 __section__(".data.cacheline_aligned")))
+#endif
 
 /* Direct access to the instruction cache is provided through and
  * alternate address space.  The IDC bit must be off in the ICCR on
@@ -26,7 +33,7 @@
  */
 
 /* First, cache-tag access. */
-static inline unsigned int get_icache_tag(int setnum, int tagnum)
+extern __inline__ unsigned int get_icache_tag(int setnum, int tagnum)
 {
 	unsigned int vaddr, retval;
 
@@ -37,7 +44,7 @@ static inline unsigned int get_icache_tag(int setnum, int tagnum)
 	return retval;
 }
 
-static inline void put_icache_tag(int setnum, int tagnum, unsigned int entry)
+extern __inline__ void put_icache_tag(int setnum, int tagnum, unsigned int entry)
 {
 	unsigned int vaddr;
 
@@ -50,7 +57,7 @@ static inline void put_icache_tag(int setnum, int tagnum, unsigned int entry)
 /* Second cache-data access.  The data is returned two-32bit quantities
  * at a time.
  */
-static inline void get_icache_data(int setnum, int tagnum, int subblock,
+extern __inline__ void get_icache_data(int setnum, int tagnum, int subblock,
 				       unsigned int *data)
 {
 	unsigned int value1, value2, vaddr;
@@ -66,7 +73,7 @@ static inline void get_icache_data(int setnum, int tagnum, int subblock,
 	data[0] = value1; data[1] = value2;
 }
 
-static inline void put_icache_data(int setnum, int tagnum, int subblock,
+extern __inline__ void put_icache_data(int setnum, int tagnum, int subblock,
 				       unsigned int *data)
 {
 	unsigned int value1, value2, vaddr;
@@ -91,35 +98,35 @@ static inline void put_icache_data(int setnum, int tagnum, int subblock,
  */
 
 /* Flushes which clear out both the on-chip and external caches */
-static inline void flush_ei_page(unsigned int addr)
+extern __inline__ void flush_ei_page(unsigned int addr)
 {
 	__asm__ __volatile__("sta %%g0, [%0] %1\n\t" : :
 			     "r" (addr), "i" (ASI_M_FLUSH_PAGE) :
 			     "memory");
 }
 
-static inline void flush_ei_seg(unsigned int addr)
+extern __inline__ void flush_ei_seg(unsigned int addr)
 {
 	__asm__ __volatile__("sta %%g0, [%0] %1\n\t" : :
 			     "r" (addr), "i" (ASI_M_FLUSH_SEG) :
 			     "memory");
 }
 
-static inline void flush_ei_region(unsigned int addr)
+extern __inline__ void flush_ei_region(unsigned int addr)
 {
 	__asm__ __volatile__("sta %%g0, [%0] %1\n\t" : :
 			     "r" (addr), "i" (ASI_M_FLUSH_REGION) :
 			     "memory");
 }
 
-static inline void flush_ei_ctx(unsigned int addr)
+extern __inline__ void flush_ei_ctx(unsigned int addr)
 {
 	__asm__ __volatile__("sta %%g0, [%0] %1\n\t" : :
 			     "r" (addr), "i" (ASI_M_FLUSH_CTX) :
 			     "memory");
 }
 
-static inline void flush_ei_user(unsigned int addr)
+extern __inline__ void flush_ei_user(unsigned int addr)
 {
 	__asm__ __volatile__("sta %%g0, [%0] %1\n\t" : :
 			     "r" (addr), "i" (ASI_M_FLUSH_USER) :

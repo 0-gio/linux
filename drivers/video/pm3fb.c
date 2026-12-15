@@ -5,7 +5,6 @@
  *  Based on code written by:
  *           Sven Luther, <luther@dpt-info.u-strasbg.fr>
  *           Alan Hourihane, <alanh@fairlite.demon.co.uk>
- *           Russell King, <rmk@arm.linux.org.uk>
  *  Based on linux/drivers/video/skeletonfb.c:
  *	Copyright (C) 1997 Geert Uytterhoeven
  *  Based on linux/driver/video/pm2fb.c:
@@ -16,13 +15,9 @@
  *  License. See the file COPYING in the main directory of this archive for
  *  more details.
  *
- *  $Header: /cvsroot/linux/drivers/video/pm3fb.c,v 1.1 2002/02/25 19:11:06 marcelo Exp $
+ *  $Header: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/video/pm3fb.c,v 1.1.1.1 2003/06/23 22:18:36 jharrell Exp $
  *
  *  CHANGELOG:
- *  Mon Feb 11 10:35:48 MET 2002, v 1.4.11B: Cosmetic update.
- *  Wed Jan 23 14:16:59 MET 2002, v 1.4.11: Preliminary 2.5.x support, patch for 2.5.2.
- *  Wed Nov 28 11:08:29 MET 2001, v 1.4.10: potential bug fix for SDRAM-based board, patch for 2.4.16.
- *  Thu Sep 20 10:24:42 MET DST 2001, v 1.4.9: sync bug fix, preliminary flatpanel support, better timings.
  *  Tue Aug 28 10:13:01 MET DST 2001, v 1.4.8: memory timings check, minor bug fixes.
  *  Wed Jul 18 19:06:14 CEST 2001, v 1.4.7: Mode fix (800x600-100, 1024x768-100 changed), using HW panning + accel bug fix.
  *  Mon Jun 25 10:33:56 MET DST 2001, v 1.4.6: Depth 12 fix, chip reset ioctl, moved memory erase ioctl to DEBUG.
@@ -52,11 +47,14 @@
  *  Wed Feb 21 14:47:06 CET 2001, v 1.0.0: First working version
  */
 
+#include <linux/config.h>
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
 #include <linux/string.h>
 #include <linux/mm.h>
+#include <linux/tty.h>
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
 #include <linux/delay.h>
@@ -65,7 +63,6 @@
 #include <linux/init.h>
 #include <linux/pci.h>
 #include <linux/ioport.h>
-#include <linux/ctype.h>
 
 #include <video/fbcon.h>
 #include <video/fbcon-mfb.h>
@@ -75,14 +72,14 @@
 #include <video/fbcon-cfb16.h>
 #include <video/fbcon-cfb24.h>
 #include <video/fbcon-cfb32.h>
-#include <video/pm3fb.h>
 
 #include <asm/io.h>
 #include <asm/uaccess.h>
-
 #ifdef CONFIG_FB_OF
 #include <asm/prom.h>
 #endif
+
+#include "pm3fb.h"
 
 /* ************************************* */
 /* ***** The various "global" data ***** */
@@ -125,7 +122,6 @@ struct pm3fb_timings
 	unsigned long refresh;
 	unsigned long powerdown;
 };
-typedef enum pm3fb_timing_result { pm3fb_timing_ok, pm3fb_timing_problem, pm3fb_timing_retry } pm3fb_timing_result;
 #define PM3FB_UNKNOWN_TIMING_VALUE ((unsigned long)-1)
 #define PM3FB_UNKNOWN_TIMINGS { PM3FB_UNKNOWN_TIMING_VALUE, PM3FB_UNKNOWN_TIMING_VALUE, PM3FB_UNKNOWN_TIMING_VALUE, PM3FB_UNKNOWN_TIMING_VALUE, PM3FB_UNKNOWN_TIMING_VALUE }
 
@@ -136,6 +132,9 @@ struct pm3fb_info {
 	unsigned long use_current;
 	struct pm3fb_par *current_par;
 	struct pci_dev *dev;    /* PCI device */
+#ifdef SUPPORT_FB_OF
+	struct device_node *dn; /* OF node for the PCI device */
+#endif /* SUPPORT_FB_OF */
 	unsigned long board_type; /* index in the cardbase */
 	unsigned char *fb_base;	/* framebuffer memory base */
 	u32 fb_size;		/* framebuffer memory size */
@@ -185,21 +184,13 @@ static struct {
 			    PM3VideoControl_VSYNC_ACTIVE_HIGH
 			    | PM3VideoControl_PIXELSIZE_8BIT}}, {
 		"1024x768-74-32", {
-			78752, 1024, 768, 32, 128, 304, 1328, 1, 4, 38,
-			806, 1024, 0, 32,
-			PM3VideoControl_ENABLE |
-			PM3VideoControl_HSYNC_ACTIVE_HIGH
-			|
-			PM3VideoControl_VSYNC_ACTIVE_HIGH
-			| PM3VideoControl_PIXELSIZE_32BIT}},
-/* Generated mode : "1600x1024", for the SGI 1600SW flat panel*/
-	{
-		"SGI1600SW", {
-			108000, 1600, 1024, 16, 56, 104, 1704, 3, 6, 32,
-			1056, 1600, 0, 8,
-			PM3VideoControl_ENABLE|
-			PM3VideoControl_HSYNC_ACTIVE_LOW|PM3VideoControl_VSYNC_ACTIVE_LOW|
-			PM3VideoControl_PIXELSIZE_32BIT}}, 
+	78752, 1024, 768, 32, 128, 304, 1328, 1, 4, 38,
+			    806, 1024, 0, 32,
+			    PM3VideoControl_ENABLE |
+			    PM3VideoControl_HSYNC_ACTIVE_HIGH
+			    |
+			    PM3VideoControl_VSYNC_ACTIVE_HIGH
+			    | PM3VideoControl_PIXELSIZE_32BIT}},
 /* ##### auto-generated mode, by fbtimings2pm3 */
 /* Generated mode : "640x480-60" */
 	{
@@ -548,11 +539,9 @@ short disable[PM3_MAX_BOARD];
 short noaccel[PM3_MAX_BOARD];
 char fontn[PM3_MAX_BOARD][PM3_FONTNAME_SIZE];
 short depth[PM3_MAX_BOARD];
-short flatpanel[PM3_MAX_BOARD];
 static struct display disp[PM3_MAX_BOARD];
 static char g_options[PM3_OPTIONS_SIZE] __initdata = "pm3fb,dummy";
 short printtimings = 0;
-short forcesize[PM3_MAX_BOARD];
 
 /* ********************* */
 /* ***** prototype ***** */
@@ -560,8 +549,7 @@ short forcesize[PM3_MAX_BOARD];
 /* card-specific */
 static void pm3fb_j2000_setup(struct pm3fb_info *l_fb_info);
 /* permedia3-specific */
-static pm3fb_timing_result pm3fb_preserve_memory_timings(struct pm3fb_info *l_fb_info);
-static pm3fb_timing_result pm3fb_try_memory_timings(struct pm3fb_info *l_fb_info);
+static int pm3fb_preserve_memory_timings(struct pm3fb_info *l_fb_info);
 static void pm3fb_write_memory_timings(struct pm3fb_info *l_fb_info);
 static unsigned long pm3fb_read_dac_reg(struct pm3fb_info *l_fb_info,
 					unsigned long r);
@@ -631,6 +619,8 @@ static void pm3fb_pciid_setup(char *pciid, unsigned long board_num);
 static char *pm3fb_boardnum_setup(char *options, unsigned long *bn);
 static void pm3fb_real_setup(char *options);
 /* fbdev */
+static int pm3fb_open(struct fb_info *info, int user);
+static int pm3fb_release(struct fb_info *info, int user);
 static int pm3fb_encode_fix(struct fb_fix_screeninfo *fix,
 			    const void *par, struct fb_info_gen *info);
 static int pm3fb_decode_var(const struct fb_var_screeninfo *var,
@@ -655,29 +645,40 @@ static void pm3fb_set_disp(const void *par, struct display *disp,
 static void pm3fb_detect(void);
 static int pm3fb_pan_display(const struct fb_var_screeninfo *var,
 			     struct fb_info_gen *info);
-static int pm3fb_ioctl(struct fb_info *info, u_int cmd, u_long arg);
+static int pm3fb_ioctl(struct inode *inode, struct file *file,
+                       u_int cmd, u_long arg, int con,
+		       struct fb_info *info);
 
 
 /* the struct that hold them together */
+#ifdef KERNEL_2_2
 struct fbgen_hwswitch pm3fb_switch = {
 	pm3fb_detect, pm3fb_encode_fix, pm3fb_decode_var, pm3fb_encode_var,
-	pm3fb_get_par, pm3fb_set_par, pm3fb_getcolreg, 
+	pm3fb_get_par, pm3fb_set_par, pm3fb_getcolreg, pm3fb_setcolreg,
 	pm3fb_pan_display, pm3fb_blank, pm3fb_set_disp
 };
 
 static struct fb_ops pm3fb_ops = {
-	.owner =	THIS_MODULE,
-	.fb_get_fix =	fbgen_get_fix,
-	.fb_get_var =	fbgen_get_var,
-	.fb_set_var =	fbgen_set_var,
-	.fb_get_cmap =	fbgen_get_cmap,
-	.fb_set_cmap =	fbgen_set_cmap,
-	.fb_setcolreg =	pm3fb_setcolreg,
-	.fb_pan_display =fbgen_pan_display,
-	.fb_blank =	fbgen_blank,
-	.fb_ioctl =	pm3fb_ioctl,
+	pm3fb_open, pm3fb_release,
+	fbgen_get_fix, fbgen_get_var, fbgen_set_var,
+	fbgen_get_cmap, fbgen_set_cmap, fbgen_pan_display, pm3fb_ioctl,
+	    NULL, NULL
+};
+#endif /* KERNEL_2_2 */
+#ifdef KERNEL_2_4
+struct fbgen_hwswitch pm3fb_switch = {
+	pm3fb_detect, pm3fb_encode_fix, pm3fb_decode_var, pm3fb_encode_var,
+	pm3fb_get_par, pm3fb_set_par, pm3fb_getcolreg, pm3fb_setcolreg,
+	pm3fb_pan_display, pm3fb_blank, pm3fb_set_disp
 };
 
+static struct fb_ops pm3fb_ops = {
+	THIS_MODULE,
+	pm3fb_open, pm3fb_release,
+	fbgen_get_fix, fbgen_get_var, fbgen_set_var,
+	fbgen_get_cmap, fbgen_set_cmap, fbgen_pan_display, pm3fb_ioctl, NULL, NULL
+};
+#endif /* KERNEL_2_4 */
 #ifdef PM3FB_USE_ACCEL
 #ifdef FBCON_HAS_CFB32
 static struct display_switch pm3fb_cfb32 = {
@@ -708,75 +709,52 @@ static struct display_switch pm3fb_cfb8 = {
 #endif /* FBCON_HAS_CFB8 */
 #endif /* PM3FB_USE_ACCEL */
 
-/* ****************************** */
-/* ***** card-specific data ***** */
-/* ****************************** */
-struct pm3fb_card_timings {
-	unsigned long memsize; /* 0 for last value (i.e. default) */
-	struct pm3fb_timings memt;
-};
-
-static struct pm3fb_card_timings t_FormacProFormance3[] = {
-	{ 16, { 0x02e311b8, 0x06100205, 0x08000002, 0x00000079, 0x00000000} },
-	{ 0, { 0x02e311b8, 0x06100205, 0x08000002, 0x00000079, 0x00000000} } /* from 16 MB PF3 */
-};
-
-static struct pm3fb_card_timings t_AppianJeronimo2000[] = {
-	{ 32, { 0x02e311B8, 0x07424905, 0x0c000003, 0x00000061, 0x00000000} },
-	{ 0, { 0x02e311B8, 0x07424905, 0x0c000003, 0x00000061, 0x00000000} } /* from 32MB J2000 */
-};
-
-static struct pm3fb_card_timings t_3DLabsOxygenVX1[] = {
-	{ 32, { 0x30e311b8, 0x08501204, 0x08000002, 0x0000006b, 0x00000000} },
-	{ 0, { 0x30e311b8, 0x08501204, 0x08000002, 0x0000006b, 0x00000000} } /* from 32MB VX1 */
-};
-
+/* ********************************** */
+/* ***** card-specific function ***** */
+/* ********************************** */
 static struct {
 		char cardname[32]; /* recognized card name */
 		u16 subvendor; /* subvendor of the card */
 		u16 subdevice; /* subdevice of the card */
 		u8  func; /* function of the card to which the extra init apply */
 		void (*specific_setup)(struct pm3fb_info *l_fb_info); /* card/func specific setup, done before _any_ FB access */
-	struct pm3fb_card_timings *c_memt; /* defauls timings for the boards */
+	struct pm3fb_timings memt; /* default timing for the board WARNING : might be *card* - specific */
 } cardbase[] = {
-	{ "Unknown Permedia3 board", 0xFFFF, 0xFFFF, 0xFF, NULL, NULL },
-	{ "Appian Jeronimo 2000 head 1", 0x1097, 0x3d32, 1, NULL,
-	  t_AppianJeronimo2000
-	},
+	{ "Unknown Permedia3 board", 0xFFFF, 0xFFFF, 0xFF, NULL, PM3FB_UNKNOWN_TIMINGS },
+	{ "Appian Jeronimo 2000 head 1", 0x1097, 0x3d32, 1, NULL, PM3FB_UNKNOWN_TIMINGS },
 	{ "Appian Jeronimo 2000 head 2", 0x1097, 0x3d32, 2, pm3fb_j2000_setup,
-	  t_AppianJeronimo2000
+	  {0x02e311B8, 0x07424905, 0x0c000003, 0x00000061, 0x00000000} /* also in pm3fb_j2000_setup */
 	},
 	{ "Formac ProFormance 3", PCI_VENDOR_ID_3DLABS, 0x000a, 0, NULL, /* Formac use 3DLabs ID ?!? */
-	  t_FormacProFormance3
+	  { 0x02e311b8, 0x06100205, 0x08000002, 0x00000079, 0x00000000} /* from the 16Mb ProFormance 3 */
 	},
-	{ "3DLabs Permedia3 Create!", PCI_VENDOR_ID_3DLABS, 0x0127, 0, NULL, NULL },
+	{ "3DLabs Permedia3 Create!", PCI_VENDOR_ID_3DLABS, 0x0127, 0, NULL, PM3FB_UNKNOWN_TIMINGS },
 	{ "3DLabs Oxygen VX1 PCI", PCI_VENDOR_ID_3DLABS, 0x0121, 0, NULL,
-	  t_3DLabsOxygenVX1
+	  { 0x30e311b8, 0x08501204, 0x08000002, 0x0000006b, 0x00000000 }
 	},
-	{ "3DLabs Oxygen VX1 AGP", PCI_VENDOR_ID_3DLABS, 0x0125, 0, NULL, NULL },
-	{ "3DLabs Oxygen VX1-16 AGP", PCI_VENDOR_ID_3DLABS, 0x0140, 0, NULL, NULL },
-	{ "3DLabs Oxygen VX1-1600SW PCI", PCI_VENDOR_ID_3DLABS, 0x0800, 0, NULL, NULL },
-	{ "\0", 0x0, 0x0, 0, NULL, NULL }
+	{ "3DLabs Oxygen VX1 AGP", PCI_VENDOR_ID_3DLABS, 0x0125, 0, NULL, PM3FB_UNKNOWN_TIMINGS },
+	{ "3DLabs Oxygen VX1-16 AGP", PCI_VENDOR_ID_3DLABS, 0x0140, 0, NULL, PM3FB_UNKNOWN_TIMINGS },
+	{ "3DLabs Oxygen VX1-1600SW PCI", PCI_VENDOR_ID_3DLABS, 0x0800, 0, NULL, PM3FB_UNKNOWN_TIMINGS },
+	{ "\0", 0x0, 0x0, 0, NULL, PM3FB_UNKNOWN_TIMINGS }
 };
 
-/* ********************************** */
-/* ***** card-specific function ***** */
-/* ********************************** */
 static void pm3fb_j2000_setup(struct pm3fb_info *l_fb_info)
 {       /* the appian j2000 require more initialization of the second head */
 	/* l_fb_info must point to the _second_ head of the J2000 */
 	
 	DTRACE;
-
-	l_fb_info->memt = t_AppianJeronimo2000[0].memt; /* 32 MB, first and only j2000 ? */
+	
+	/* Memory timings for the Appian J2000 board. also in cardbase */
+	l_fb_info->memt.caps = 0x02e311B8;
+	l_fb_info->memt.timings = 0x07424905;
+	l_fb_info->memt.control = 0x0c000003;
+	l_fb_info->memt.refresh = 0x00000061;
+	l_fb_info->memt.powerdown = 0x00000000;
 	
 	pm3fb_write_memory_timings(l_fb_info);
 }
 
-/* *************************************** */
-/* ***** permedia3-specific function ***** */
-/* *************************************** */
-static pm3fb_timing_result pm3fb_preserve_memory_timings(struct pm3fb_info *l_fb_info)
+static int pm3fb_preserve_memory_timings(struct pm3fb_info *l_fb_info)
 {
 	l_fb_info->memt.caps = PM3_READ_REG(PM3LocalMemCaps);
 	l_fb_info->memt.timings = PM3_READ_REG(PM3LocalMemTimings);
@@ -791,35 +769,20 @@ static pm3fb_timing_result pm3fb_preserve_memory_timings(struct pm3fb_info *l_fb
 	    (l_fb_info->memt.powerdown == PM3FB_UNKNOWN_TIMING_VALUE))
 	{
 		printk(KERN_ERR "pm3fb: invalid memory timings in permedia3 board #%ld\n", l_fb_info->board_num);
-		return(pm3fb_try_memory_timings(l_fb_info));
-	}
-	return(pm3fb_timing_ok);
-}
-
-static pm3fb_timing_result pm3fb_try_memory_timings(struct pm3fb_info *l_fb_info)
-{
-	if (cardbase[l_fb_info->board_type].c_memt)
-	{
-		int i = 0, done = 0;
-		while (!done)
+		if ((cardbase[l_fb_info->board_type].memt.caps != PM3FB_UNKNOWN_TIMING_VALUE) &&
+		    (cardbase[l_fb_info->board_type].memt.timings != PM3FB_UNKNOWN_TIMING_VALUE) &&
+		    (cardbase[l_fb_info->board_type].memt.control != PM3FB_UNKNOWN_TIMING_VALUE) &&
+		    (cardbase[l_fb_info->board_type].memt.refresh != PM3FB_UNKNOWN_TIMING_VALUE) &&
+		    (cardbase[l_fb_info->board_type].memt.powerdown != PM3FB_UNKNOWN_TIMING_VALUE))
 		{
-			if ((cardbase[l_fb_info->board_type].c_memt[i].memsize == l_fb_info->fb_size)
-			    || !(cardbase[l_fb_info->board_type].c_memt[i].memsize))
-			{ /* will use the 0-sized timings by default */
-				done = 1;
-				l_fb_info->memt = cardbase[l_fb_info->board_type].c_memt[i].memt;
-				printk(KERN_WARNING  "pm3fb: trying to use predefined memory timings for permedia3 board #%ld (%s, %ld MB)\n",
-				       l_fb_info->board_num,
-				       cardbase[l_fb_info->board_type].cardname,
-				       cardbase[l_fb_info->board_type].c_memt[i].memsize);
-				pm3fb_write_memory_timings(l_fb_info);
-				return(pm3fb_timing_retry);
-			}
-			i++;
+			l_fb_info->memt = cardbase[l_fb_info->board_type].memt;
+			printk(KERN_WARNING "pm3fb: trying to use predefined memory timings for permedia3 board #%ld (%s)\n", l_fb_info->board_num, cardbase[l_fb_info->board_type].cardname);
+			pm3fb_write_memory_timings(l_fb_info);
 		}
-	} else
-		return(pm3fb_timing_problem);
-	return(pm3fb_timing_ok);
+		else
+			return(1);
+	}
+	return(0);
 }
 
 static void pm3fb_write_memory_timings(struct pm3fb_info *l_fb_info)
@@ -853,6 +816,10 @@ static void pm3fb_write_memory_timings(struct pm3fb_info *l_fb_info)
 			  PM3RD_SClkControl_SOURCE_PCLK |
 			  PM3RD_SClkControl_ENABLE);
 }
+
+/* *************************************** */
+/* ***** permedia3-specific function ***** */
+/* *************************************** */
 
 static unsigned long pm3fb_read_dac_reg(struct pm3fb_info *l_fb_info,
 					unsigned long r)
@@ -1048,7 +1015,6 @@ static void pm3fb_show_cur_timing(struct pm3fb_info *l_fb_info)
 /* write the mode to registers */
 static void pm3fb_write_mode(struct pm3fb_info *l_fb_info)
 {
-	char tempsync = 0x00, tempmisc = 0x00;
 	DTRACE;
 
 	PM3_SLOW_WRITE_REG(PM3MemBypassWriteMask, 0xffffffff);
@@ -1178,26 +1144,22 @@ static void pm3fb_write_mode(struct pm3fb_info *l_fb_info)
 	/*
 	   PM3_SLOW_WRITE_REG(PM3RD_IndexControl, 0x00);
 	 */
-	if ((l_fb_info->current_par->video & PM3VideoControl_HSYNC_MASK) ==
-	    PM3VideoControl_HSYNC_ACTIVE_HIGH)
-		tempsync |= PM3RD_SyncControl_HSYNC_ACTIVE_HIGH;
-	if ((l_fb_info->current_par->video & PM3VideoControl_VSYNC_MASK) ==
-	    PM3VideoControl_VSYNC_ACTIVE_HIGH)
-		tempsync |= PM3RD_SyncControl_VSYNC_ACTIVE_HIGH;
-	
-	PM3_WRITE_DAC_REG(PM3RD_SyncControl, tempsync);
-	DPRINTK(2, "PM3RD_SyncControl: %d\n", tempsync);
-	
-	if (flatpanel[l_fb_info->board_num])
 	{
-		PM3_WRITE_DAC_REG(PM3RD_DACControl, PM3RD_DACControl_BLANK_PEDESTAL_ENABLE);
-		PM3_WAIT(2);
-		PM3_WRITE_REG(PM3VSConfiguration, 0x06);
-		PM3_WRITE_REG(0x5a00, 1 << 14); /* black magic... */
-		tempmisc = PM3RD_MiscControl_VSB_OUTPUT_ENABLE;
+		char tempsync = 0x00;
+
+		if ((l_fb_info->current_par->
+		     video & PM3VideoControl_HSYNC_MASK) ==
+		    PM3VideoControl_HSYNC_ACTIVE_HIGH)
+			tempsync |= PM3RD_SyncControl_HSYNC_ACTIVE_HIGH;
+		if ((l_fb_info->current_par->
+		     video & PM3VideoControl_VSYNC_MASK) ==
+		    PM3VideoControl_VSYNC_ACTIVE_HIGH)
+			tempsync |= PM3RD_SyncControl_VSYNC_ACTIVE_HIGH;
+
+		PM3_WRITE_DAC_REG(PM3RD_SyncControl, tempsync);
+		DPRINTK(2, "PM3RD_SyncControl: %d\n", tempsync);
 	}
-	else
-		PM3_WRITE_DAC_REG(PM3RD_DACControl, 0x00);
+	PM3_WRITE_DAC_REG(PM3RD_DACControl, 0x00);
 
 	switch (l_fb_info->current_par->depth) {
 	case 8:
@@ -1206,7 +1168,8 @@ static void pm3fb_write_mode(struct pm3fb_info *l_fb_info)
 		PM3_WRITE_DAC_REG(PM3RD_ColorFormat,
 				  PM3RD_ColorFormat_CI8_COLOR |
 				  PM3RD_ColorFormat_COLOR_ORDER_BLUE_LOW);
-		tempmisc |= PM3RD_MiscControl_HIGHCOLOR_RES_ENABLE;
+		PM3_WRITE_DAC_REG(PM3RD_MiscControl,
+				  PM3RD_MiscControl_HIGHCOLOR_RES_ENABLE);
 		break;
 	case 12:
 		PM3_WRITE_DAC_REG(PM3RD_PixelSize,
@@ -1215,8 +1178,9 @@ static void pm3fb_write_mode(struct pm3fb_info *l_fb_info)
 				  PM3RD_ColorFormat_4444_COLOR |
 				  PM3RD_ColorFormat_COLOR_ORDER_BLUE_LOW |
 				  PM3RD_ColorFormat_LINEAR_COLOR_EXT_ENABLE);
-		tempmisc |= PM3RD_MiscControl_DIRECTCOLOR_ENABLE |
-			PM3RD_MiscControl_HIGHCOLOR_RES_ENABLE;
+		PM3_WRITE_DAC_REG(PM3RD_MiscControl,
+				  PM3RD_MiscControl_DIRECTCOLOR_ENABLE |
+				  PM3RD_MiscControl_HIGHCOLOR_RES_ENABLE);
 		break;		
 	case 15:
 		PM3_WRITE_DAC_REG(PM3RD_PixelSize,
@@ -1225,8 +1189,9 @@ static void pm3fb_write_mode(struct pm3fb_info *l_fb_info)
 				  PM3RD_ColorFormat_5551_FRONT_COLOR |
 				  PM3RD_ColorFormat_COLOR_ORDER_BLUE_LOW |
 				  PM3RD_ColorFormat_LINEAR_COLOR_EXT_ENABLE);
-		tempmisc |= PM3RD_MiscControl_DIRECTCOLOR_ENABLE |
-			PM3RD_MiscControl_HIGHCOLOR_RES_ENABLE;
+		PM3_WRITE_DAC_REG(PM3RD_MiscControl,
+				  PM3RD_MiscControl_DIRECTCOLOR_ENABLE |
+				  PM3RD_MiscControl_HIGHCOLOR_RES_ENABLE);
 		break;		
 	case 16:
 		PM3_WRITE_DAC_REG(PM3RD_PixelSize,
@@ -1235,8 +1200,9 @@ static void pm3fb_write_mode(struct pm3fb_info *l_fb_info)
 				  PM3RD_ColorFormat_565_FRONT_COLOR |
 				  PM3RD_ColorFormat_COLOR_ORDER_BLUE_LOW |
 				  PM3RD_ColorFormat_LINEAR_COLOR_EXT_ENABLE);
-		tempmisc |= PM3RD_MiscControl_DIRECTCOLOR_ENABLE |
-			PM3RD_MiscControl_HIGHCOLOR_RES_ENABLE;
+		PM3_WRITE_DAC_REG(PM3RD_MiscControl,
+				  PM3RD_MiscControl_DIRECTCOLOR_ENABLE |
+				  PM3RD_MiscControl_HIGHCOLOR_RES_ENABLE);
 		break;
 	case 32:
 		PM3_WRITE_DAC_REG(PM3RD_PixelSize,
@@ -1244,12 +1210,12 @@ static void pm3fb_write_mode(struct pm3fb_info *l_fb_info)
 		PM3_WRITE_DAC_REG(PM3RD_ColorFormat,
 				  PM3RD_ColorFormat_8888_COLOR |
 				  PM3RD_ColorFormat_COLOR_ORDER_BLUE_LOW);
-		tempmisc |= PM3RD_MiscControl_DIRECTCOLOR_ENABLE |
-			PM3RD_MiscControl_HIGHCOLOR_RES_ENABLE;
+		PM3_WRITE_DAC_REG(PM3RD_MiscControl,
+				  PM3RD_MiscControl_DIRECTCOLOR_ENABLE |
+				  PM3RD_MiscControl_HIGHCOLOR_RES_ENABLE);
 		break;
 	}
-	PM3_WRITE_DAC_REG(PM3RD_MiscControl, tempmisc);
-	
+
 	PM3_SHOW_CUR_MODE;
 }
 
@@ -1371,9 +1337,8 @@ static void pm3fb_read_mode(struct pm3fb_info *l_fb_info,
 
 static unsigned long pm3fb_size_memory(struct pm3fb_info *l_fb_info)
 {
-	unsigned long memsize = 0, tempBypass, i, temp1, temp2;
+	unsigned long memsize, tempBypass, i, temp1, temp2;
 	u16 subvendor, subdevice;
-	pm3fb_timing_result ptr;
 
 	DTRACE;
 
@@ -1419,7 +1384,7 @@ static unsigned long pm3fb_size_memory(struct pm3fb_info *l_fb_info)
 	
 	/* card-specific setup is done, we preserve the final
            memory timing for future reference */
-	if ((ptr = pm3fb_preserve_memory_timings(l_fb_info)) == pm3fb_timing_problem) { /* memory timings were wrong ! oops.... */
+	if (pm3fb_preserve_memory_timings(l_fb_info)) { /* memory timings were wrong ! oops.... */
 		return(0);
 	}
 	
@@ -1431,11 +1396,26 @@ static unsigned long pm3fb_size_memory(struct pm3fb_info *l_fb_info)
 
 	/* pm3 split up memory, replicates, and do a lot of nasty stuff IMHO ;-) */
 	for (i = 0; i < 32; i++) {
+#ifdef KERNEL_2_2
+#ifdef MUST_BYTESWAP
+		writel(__swab32(i * 0x00345678),
+		       (l_fb_info->v_fb + (i * 1048576)));
+#else
+		writel(i * 0x00345678, (l_fb_info->v_fb + (i * 1048576)));
+#endif
+		mb();
+#ifdef MUST_BYTESWAP
+		temp1 = __swab32(readl((l_fb_info->v_fb + (i * 1048576))));
+#else
+		temp1 = readl((l_fb_info->v_fb + (i * 1048576)));
+#endif
+#endif	/* KERNEL_2_2 */
+#ifdef KERNEL_2_4
 		fb_writel(i * 0x00345678,
 			  (l_fb_info->v_fb + (i * 1048576)));
 		mb();
 		temp1 = fb_readl((l_fb_info->v_fb + (i * 1048576)));
-
+#endif	/* KERNEL_2_4 */
 		/* Let's check for wrapover, write will fail at 16MB boundary */
 		if (temp1 == (i * 0x00345678))
 			memsize = i;
@@ -1454,6 +1434,31 @@ static unsigned long pm3fb_size_memory(struct pm3fb_info *l_fb_info)
 		}
 
 		for (i = 32; i < 64; i++) {
+#ifdef KERNEL_2_2
+#ifdef MUST_BYTESWAP
+			writel(__swab32(i * 0x00345678),
+			       (l_fb_info->v_fb + (i * 1048576)));
+#else
+			writel(i * 0x00345678,
+			       (l_fb_info->v_fb + (i * 1048576)));
+#endif
+			mb();
+#ifdef MUST_BYTESWAP
+			temp1 =
+			    __swab32(readl
+				     ((l_fb_info->v_fb + (i * 1048576))));
+			temp2 =
+			    __swab32(readl
+				     ((l_fb_info->v_fb +
+				       ((i - 32) * 1048576))));
+#else
+			temp1 = readl((l_fb_info->v_fb + (i * 1048576)));
+			temp2 =
+			    readl((l_fb_info->v_fb +
+				   ((i - 32) * 1048576)));
+#endif
+#endif /* KERNEL_2_2 */
+#ifdef KERNEL_2_4
 			fb_writel(i * 0x00345678,
 				  (l_fb_info->v_fb + (i * 1048576)));
 			mb();
@@ -1462,6 +1467,7 @@ static unsigned long pm3fb_size_memory(struct pm3fb_info *l_fb_info)
 			temp2 =
 			    fb_readl((l_fb_info->v_fb +
 				      ((i - 32) * 1048576)));
+#endif /* KERNEL_2_4 */
 			if ((temp1 == (i * 0x00345678)) && (temp2 == 0))	/* different value, different RAM... */
 				memsize = i;
 			else
@@ -1478,21 +1484,8 @@ static unsigned long pm3fb_size_memory(struct pm3fb_info *l_fb_info)
 
 	DPRINTK(2, "Returning 0x%08lx bytes\n", memsize);
 
-	if (forcesize[l_fb_info->board_num] && ((forcesize[l_fb_info->board_num] * 1048576) != memsize))
-	{
-		printk(KERN_WARNING "pm3fb: mismatch between probed (%ld MB) and specified (%hd MB) memory size, using SPECIFIED !\n", memsize, forcesize[l_fb_info->board_num]);
-		memsize = 1048576 * forcesize[l_fb_info->board_num];
-	}
-	
 	l_fb_info->fb_size = memsize;
-	
-	if (ptr == pm3fb_timing_retry)
-	{
-		printk(KERN_WARNING "pm3fb: retrying memory timings check");
-		if (pm3fb_try_memory_timings(l_fb_info) == pm3fb_timing_problem)
-			return(0);
-	}
-	
+
 	return (memsize);
 }
 
@@ -1504,7 +1497,16 @@ static void pm3fb_clear_memory(struct pm3fb_info *l_fb_info, u32 cc)
 
 	for (i = 0; i < (l_fb_info->fb_size / sizeof(u32)) ; i++) /* clear entire FB memory to black */
 	{
+#ifdef KERNEL_2_2
+#ifdef MUST_BYTESWAP
+		writel(__swab32(cc), (l_fb_info->v_fb + (i * sizeof(u32))));
+#else
+		writel(cc, (l_fb_info->v_fb + (i * sizeof(u32))));
+#endif
+#endif
+#ifdef KERNEL_2_4
 		fb_writel(cc, (l_fb_info->v_fb + (i * sizeof(u32))));
+#endif
 	}
 }
 
@@ -1531,6 +1533,7 @@ static void pm3fb_common_init(struct pm3fb_info *l_fb_info)
 	disp[l_fb_info->board_num].scrollmode = 0;	/* SCROLL_YNOMOVE; *//* 0 means "let fbcon choose" */
 	l_fb_info->gen.parsize = sizeof(struct pm3fb_par);
 	l_fb_info->gen.info.changevar = NULL;
+	l_fb_info->gen.info.node = -1;
 	l_fb_info->gen.info.fbops = &pm3fb_ops;
 	l_fb_info->gen.info.disp = &(disp[l_fb_info->board_num]);
 	if (fontn[l_fb_info->board_num][0])
@@ -1538,6 +1541,7 @@ static void pm3fb_common_init(struct pm3fb_info *l_fb_info)
 		       fontn[l_fb_info->board_num]);
 	l_fb_info->gen.info.switch_con = &fbgen_switch;
 	l_fb_info->gen.info.updatevar = &fbgen_update_var;	/* */
+	l_fb_info->gen.info.blank = &fbgen_blank;	/* */
 	l_fb_info->gen.info.flags = FBINFO_FLAG_DEFAULT;
 
 	pm3fb_mapIO(l_fb_info);
@@ -1559,7 +1563,7 @@ static void pm3fb_common_init(struct pm3fb_info *l_fb_info)
 
 	fbgen_set_disp(-1, &l_fb_info->gen);
 
-	do_install_cmap(0, &l_fb_info->gen.info);
+	fbgen_install_cmap(0, &l_fb_info->gen);
 
 	if (register_framebuffer(&l_fb_info->gen.info) < 0) {
 		DPRINTK(1, "Couldn't register framebuffer\n");
@@ -1574,7 +1578,7 @@ static void pm3fb_common_init(struct pm3fb_info *l_fb_info)
 	pm3fb_write_mode(l_fb_info);
 	
 	printk("fb%d: %s, using %uK of video memory (%s)\n",
-	       l_fb_info->gen.info.node,
+	       GET_FB_IDX(l_fb_info->gen.info.node),
 	       permedia3_name, (u32) (l_fb_info->fb_size >> 10),
 	       cardbase[l_fb_info->board_type].cardname);
 }
@@ -1694,7 +1698,6 @@ static void pm3fb_init_engine(struct pm3fb_info *l_fb_info)
 	}
 
 	PM3_SLOW_WRITE_REG(PM3FBSoftwareWriteMask, 0xffffffff);
-	PM3_SLOW_WRITE_REG(PM3FBHardwareWriteMask, 0xffffffff);
 	PM3_SLOW_WRITE_REG(PM3FBWriteMode,
 			   PM3FBWriteMode_WriteEnable |
 			   PM3FBWriteMode_OpaqueSpan |
@@ -1715,7 +1718,9 @@ static void pm3fb_init_engine(struct pm3fb_info *l_fb_info)
 			PM3_SLOW_WRITE_REG(PM3SizeOfFramebuffer, 4095);
 		else
 			PM3_SLOW_WRITE_REG(PM3SizeOfFramebuffer, sofb);
-		
+
+		PM3_SLOW_WRITE_REG(PM3FBHardwareWriteMask, 0xffffffff);
+
 		switch (l_fb_info->current_par->depth) {
 		case 8:
 			PM3_SLOW_WRITE_REG(PM3DitherMode,
@@ -1771,10 +1776,7 @@ static void pm3fb_cfb32_clear(struct vc_data *conp,
 	height = height * fontheight(p);
 	c = ((u32 *) p->dispsw_data)[attr_bgcol_ec(p, conp)];
 
-	/* block fills in 32bpp are hard, but in low res (width <= 1600 :-)
-	   we can use 16bpp operations, but not if NoWriteMask is on (SDRAM)  */
-	if ((l_fb_info->current_par->width > 1600) ||
-	    (l_fb_info->memt.caps & PM3LocalMemCaps_NoWriteMask)) {
+	if (l_fb_info->current_par->width > 1600) {
 		PM3_WAIT(4);
 
 		PM3_WRITE_REG(PM3Config2D,
@@ -1796,7 +1798,7 @@ static void pm3fb_cfb32_clear(struct vc_data *conp,
 			      PM3Render2D_SpanOperation |
 			      (PM3Render2D_Width(width)) |
 			      (PM3Render2D_Height(height)));
-	} else {
+	} else {		/* block fills in 32bpp are hard, but in low res (width <= 1600 :-) we can use 16bpp operations */
 		PM3_WAIT(8);
 
 		PM3_WRITE_REG(PM3FBBlockColor, c);
@@ -1921,10 +1923,7 @@ static void pm3fb_cfb16_clear(struct vc_data *conp,
 
 	PM3_WAIT(4);
 
-	if (l_fb_info->memt.caps & PM3LocalMemCaps_NoWriteMask)
-		PM3_WRITE_REG(PM3ForegroundColor, c);
-	else
-		PM3_WRITE_REG(PM3FBBlockColor, c);
+	PM3_WRITE_REG(PM3FBBlockColor, c);
 
 	PM3_WRITE_REG(PM3Config2D,
 				  PM3Config2D_UseConstantSource |
@@ -1935,23 +1934,14 @@ static void pm3fb_cfb16_clear(struct vc_data *conp,
 	PM3_WRITE_REG(PM3RectanglePosition,
 		      (PM3RectanglePosition_XOffset(sx)) |
 		      (PM3RectanglePosition_YOffset(sy)));
-	
-	if (l_fb_info->memt.caps & PM3LocalMemCaps_NoWriteMask)
-		PM3_WRITE_REG(PM3Render2D,
-			      PM3Render2D_XPositive |
-			      PM3Render2D_YPositive |
-			      PM3Render2D_Operation_Normal |
-			      PM3Render2D_SpanOperation |
-			      (PM3Render2D_Width(width)) |
-			      (PM3Render2D_Height(height)));
-	else
-		PM3_WRITE_REG(PM3Render2D,
-			      PM3Render2D_XPositive |
-			      PM3Render2D_YPositive |
-			      PM3Render2D_Operation_Normal |
-			      (PM3Render2D_Width(width)) |
-			      (PM3Render2D_Height(height)));
-	
+
+	PM3_WRITE_REG(PM3Render2D,
+		      PM3Render2D_XPositive |
+		      PM3Render2D_YPositive |
+		      PM3Render2D_Operation_Normal |
+		      (PM3Render2D_Width(width)) |
+		      (PM3Render2D_Height(height)));
+
 	pm3fb_wait_pm3(l_fb_info);
 }
 
@@ -1977,69 +1967,45 @@ static void pm3fb_cfb16_clear_margins(struct vc_data *conp,
 					  PM3Config2D_ForegroundROPEnable |
 					  (PM3Config2D_ForegroundROP(0x3)) |	/* Ox3 is GXcopy */
 					  PM3Config2D_FBWriteEnable);
-		
-		if (l_fb_info->memt.caps & PM3LocalMemCaps_NoWriteMask)
-			PM3_WRITE_REG(PM3ForegroundColor, c);
-		else
-			PM3_WRITE_REG(PM3FBBlockColor, c);
-		
+
+		PM3_WRITE_REG(PM3FBBlockColor, c);
+
 		PM3_WRITE_REG(PM3RectanglePosition,
 			      (PM3RectanglePosition_XOffset
 			       (p->var.xoffset +
 				sx)) | (PM3RectanglePosition_YOffset(p->
 								     var.
 								     yoffset)));
-		if (l_fb_info->memt.caps & PM3LocalMemCaps_NoWriteMask)
-			PM3_WRITE_REG(PM3Render2D,
-				      PM3Render2D_XPositive |
-				      PM3Render2D_YPositive |
-				      PM3Render2D_Operation_Normal |
-				      PM3Render2D_SpanOperation |
-				      (PM3Render2D_Width(p->var.xres - sx)) |
-				      (PM3Render2D_Height(p->var.yres)));
-		else
-			PM3_WRITE_REG(PM3Render2D,
-				      PM3Render2D_XPositive |
-				      PM3Render2D_YPositive |
-				      PM3Render2D_Operation_Normal |
-				      (PM3Render2D_Width(p->var.xres - sx)) |
-				      (PM3Render2D_Height(p->var.yres)));
+
+		PM3_WRITE_REG(PM3Render2D,
+			      PM3Render2D_XPositive |
+			      PM3Render2D_YPositive |
+			      PM3Render2D_Operation_Normal |
+			      (PM3Render2D_Width(p->var.xres - sx)) |
+			      (PM3Render2D_Height(p->var.yres)));
 	}
-	
+
 	/* bottom margin left -> right */
 	PM3_WAIT(4);
-	
+
 	PM3_WRITE_REG(PM3Config2D,
-		      PM3Config2D_UseConstantSource |
-		      PM3Config2D_ForegroundROPEnable |
-		      (PM3Config2D_ForegroundROP(0x3)) |	/* Ox3 is GXcopy */
-		      PM3Config2D_FBWriteEnable);
-	
-	if (l_fb_info->memt.caps & PM3LocalMemCaps_NoWriteMask)
-		PM3_WRITE_REG(PM3ForegroundColor, c);
-	else
-		PM3_WRITE_REG(PM3FBBlockColor, c);
-	
-	
+				  PM3Config2D_UseConstantSource |
+				  PM3Config2D_ForegroundROPEnable |
+				  (PM3Config2D_ForegroundROP(0x3)) |	/* Ox3 is GXcopy */
+				  PM3Config2D_FBWriteEnable);
+
+	PM3_WRITE_REG(PM3FBBlockColor, c);
+
 	PM3_WRITE_REG(PM3RectanglePosition,
 		      (PM3RectanglePosition_XOffset(p->var.xoffset)) |
 		      (PM3RectanglePosition_YOffset(p->var.yoffset + sy)));
-	
-	if (l_fb_info->memt.caps & PM3LocalMemCaps_NoWriteMask)
-		PM3_WRITE_REG(PM3Render2D,
-			      PM3Render2D_XPositive |
-			      PM3Render2D_YPositive |
-			      PM3Render2D_Operation_Normal |
-			      PM3Render2D_SpanOperation |
-			      (PM3Render2D_Width(p->var.xres)) |
-			      (PM3Render2D_Height(p->var.yres - sy)));
-	else
-		PM3_WRITE_REG(PM3Render2D,
-			      PM3Render2D_XPositive |
-			      PM3Render2D_YPositive |
-			      PM3Render2D_Operation_Normal |
-			      (PM3Render2D_Width(p->var.xres)) |
-			      (PM3Render2D_Height(p->var.yres - sy)));
+
+	PM3_WRITE_REG(PM3Render2D,
+		      PM3Render2D_XPositive |
+		      PM3Render2D_YPositive |
+		      PM3Render2D_Operation_Normal |
+		      (PM3Render2D_Width(p->var.xres)) |
+		      (PM3Render2D_Height(p->var.yres - sy)));
 
 	pm3fb_wait_pm3(l_fb_info);
 }
@@ -2217,7 +2183,7 @@ static void pm3fb_cfbX_putc(struct vc_data *conp, struct display *p,
 			    int c, int yy, int xx)
 {
 	struct pm3fb_info *l_fb_info = (struct pm3fb_info *) p->fb_info;
-	u8 *cdat, asx = 0, asy = 0, o_x = 0, o_y = 0;
+	u8 *cdat, asx = 0, asy = 0, o_x, o_y;
 	u32 fgx, bgx, ldat;
 	int sx, sy, i;
 
@@ -2252,7 +2218,7 @@ static void pm3fb_cfbX_putc(struct vc_data *conp, struct display *p,
 	PM3_WRITE_REG(PM3ForegroundColor, fgx);
 	PM3_WRITE_REG(PM3FillBackgroundColor, bgx);
 
-	/* WARNING : address select X need to specify 8 bits for fontwidth <= 8 */
+	/* WARNING : adress select X need to specify 8 bits for fontwidth <= 8 */
 	/* and 16 bits for fontwidth <= 16 */
 	/* same in _putcs, same for Y and fontheight */
 	if (fontwidth(p) <= 8)
@@ -2327,7 +2293,7 @@ static void pm3fb_cfbX_putcs(struct vc_data *conp, struct display *p,
 			     int xx)
 {
 	struct pm3fb_info *l_fb_info = (struct pm3fb_info *) p->fb_info;
-	u8 *cdat, asx = 0, asy = 0, o_x = 0, o_y = 0;
+	u8 *cdat, asx = 0, asy = 0, o_x, o_y;
 	u32 fgx, bgx, ldat;
 	int sx, sy, i, j;
 	u16 sc;
@@ -2365,7 +2331,7 @@ static void pm3fb_cfbX_putcs(struct vc_data *conp, struct display *p,
 	PM3_WRITE_REG(PM3ForegroundColor, fgx);
 	PM3_WRITE_REG(PM3FillBackgroundColor, bgx);
 
-	/* WARNING : address select X need to specify 8 bits for fontwidth <= 8 */
+	/* WARNING : adress select X need to specify 8 bits for fontwidth <= 8 */
 	/* and 16 bits for fontwidth <= 16 */
 	/* same in _putc, same for Y and fontheight */
 	if (fontwidth(p) <= 8)
@@ -2445,12 +2411,7 @@ static void pm3fb_cfbX_revc(struct display *p, int xx, int yy)
 	yy = yy * fontheight(p);
 
 	if (l_fb_info->current_par->depth == 8)
-	{
-		if (l_fb_info->memt.caps & PM3LocalMemCaps_NoWriteMask)
-			PM3_SLOW_WRITE_REG(PM3FBSoftwareWriteMask, 0x0F0F0F0F);
-		else
-			PM3_SLOW_WRITE_REG(PM3FBHardwareWriteMask, 0x0F0F0F0F);
-	}
+		PM3_SLOW_WRITE_REG(PM3FBHardwareWriteMask, 0x0F0F0F0F);
 
 	PM3_WAIT(3);
 
@@ -2476,12 +2437,7 @@ static void pm3fb_cfbX_revc(struct display *p, int xx, int yy)
 	pm3fb_wait_pm3(l_fb_info);
 
 	if (l_fb_info->current_par->depth == 8)
-	{
-		if (l_fb_info->memt.caps & PM3LocalMemCaps_NoWriteMask)
-			PM3_SLOW_WRITE_REG(PM3FBSoftwareWriteMask, 0xFFFFFFFF);
-		else
-			PM3_SLOW_WRITE_REG(PM3FBHardwareWriteMask, 0xFFFFFFFF);
-	}
+		PM3_SLOW_WRITE_REG(PM3FBHardwareWriteMask, 0xFFFFFFFF);
 }
 
 #endif /* FBCON_HAS_CFB8 || FBCON_HAS_CFB16 || FBCON_HAS_CFB32 */
@@ -2560,7 +2516,8 @@ static void pm3fb_font_setup(char *lf, unsigned long board_num)
 		DPRINTK(1, "Fontname %s too long\n", lf);
 		return;
 	}
-	strlcpy(fontn[board_num], lf, lfs + 1);
+	strncpy(fontn[board_num], lf, lfs);
+	fontn[board_num][lfs] = '\0';
 }
 
 static void pm3fb_bootdepth_setup(char *bds, unsigned long board_num)
@@ -2568,30 +2525,17 @@ static void pm3fb_bootdepth_setup(char *bds, unsigned long board_num)
 	unsigned long bd = simple_strtoul(bds, (char **) NULL, 10);
 
 	if (!(depth_supported(bd))) {
-		printk(KERN_WARNING "pm3fb: ignoring invalid depth %s for board #%ld\n",
-		       bds, board_num);
+		DPRINTK(1, "Invalid depth: %s\n", bds);
 		return;
 	}
 	depth[board_num] = bd;
-}
-
-static void pm3fb_forcesize_setup(char *bds, unsigned long board_num)
-{
-	unsigned long bd = simple_strtoul(bds, (char **) NULL, 10);
-
-	if (bd > 64) {
-		printk(KERN_WARNING "pm3fb: ignoring invalid memory size %s for board #%ld\n",
-		       bds, board_num);
-		return;
-	}
-	forcesize[board_num] = bd;
 }
 
 static char *pm3fb_boardnum_setup(char *options, unsigned long *bn)
 {
 	char *next;
 
-	if (!(isdigit(options[0]))) {
+	if (!(CHAR_IS_NUM(options[0]))) {
 		(*bn) = 0;
 		return (options);
 	}
@@ -2680,12 +2624,6 @@ static void pm3fb_real_setup(char *options)
 			pm3fb_bootdepth_setup(options, bn);
 		} else if (!strncmp(options, "printtimings", 12)) {
 			printtimings = 1;
-		} else if (!strncmp(options, "flatpanel:", 10)) {
-			options = pm3fb_boardnum_setup(options + 10, &bn);
-			flatpanel[bn] = 1;
-		} else if (!strncmp(options, "forcesize:", 10)) {
-			options = pm3fb_boardnum_setup(options + 10, &bn);
-			pm3fb_forcesize_setup(options, bn);
 		}
 		options = next;
 	}
@@ -2694,6 +2632,24 @@ static void pm3fb_real_setup(char *options)
 /* ********************************************** */
 /* ***** framebuffer API standard functions ***** */
 /* ********************************************** */
+
+static int pm3fb_open(struct fb_info *info, int user)
+{
+	DTRACE;
+
+	MOD_INC_USE_COUNT;
+
+	return (0);
+}
+
+static int pm3fb_release(struct fb_info *info, int user)
+{
+	DTRACE;
+
+	MOD_DEC_USE_COUNT;
+
+	return (0);
+}
 
 static int pm3fb_encode_fix(struct fb_fix_screeninfo *fix,
 			    const void *par, struct fb_info_gen *info)
@@ -3223,8 +3179,9 @@ static void pm3fb_set_disp(const void *par, struct display *disp,
 
 	DTRACE;
 
-	local_irq_save(flags);
-	info->info.screen_base = l_fb_info->v_fb;
+	save_flags(flags);
+	cli();
+	disp->screen_base = l_fb_info->v_fb;
 	switch (p->depth) {
 #ifdef FBCON_HAS_CFB8
 	case 8:
@@ -3281,7 +3238,7 @@ static void pm3fb_set_disp(const void *par, struct display *disp,
 		DPRINTK(1, "Invalid depth, using fbcon_dummy\n");
 		break;
 	}
-	local_irq_restore(flags);
+	restore_flags(flags);
 }
 
 /* */
@@ -3354,63 +3311,87 @@ static void pm3fb_detect(void)
 	for (i = 0; i < PM3_MAX_BOARD; i++) {
 		l_fb_info = &(fb_info[i]);
 		if ((l_fb_info->dev) && (!disable[i])) {	/* PCI device was found and not disabled by user */
-			DPRINTK(2,
-				"found @%lx Vendor %lx Device %lx ; base @ : %lx - %lx - %lx - %lx - %lx - %lx, irq %ld\n",
-				(unsigned long) l_fb_info->dev,
-				(unsigned long) l_fb_info->dev->vendor,
-				(unsigned long) l_fb_info->dev->device,
-				(unsigned long)
-				pci_resource_start(l_fb_info->dev, 0),
-				(unsigned long)
-				pci_resource_start(l_fb_info->dev, 1),
-				(unsigned long)
-				pci_resource_start(l_fb_info->dev, 2),
-				(unsigned long)
-				pci_resource_start(l_fb_info->dev, 3),
-				(unsigned long)
-				pci_resource_start(l_fb_info->dev, 4),
-				(unsigned long)
-				pci_resource_start(l_fb_info->dev, 5),
-				(unsigned long) l_fb_info->dev->irq);
+#ifdef SUPPORT_FB_OF
+			struct device_node *dp =
+			    find_pci_device_OFnode(l_fb_info->dev->bus->
+						   number,
+						   l_fb_info->dev->devfn);
 
-			l_fb_info->pIOBase =
-			    (unsigned char *)
-			    pci_resource_start(l_fb_info->dev, 0);
-#ifdef __BIG_ENDIAN
-			l_fb_info->pIOBase += PM3_REGS_SIZE;
+			if ((dp) && (!strncmp(dp->name, "formacGA12", 10))) {
+				/* do nothing, init of board is done in pm3fb_of_init */
+			} else {
 #endif
-			l_fb_info->vIOBase = (unsigned char *) -1;
-			l_fb_info->p_fb =
-			    (unsigned char *)
-			    pci_resource_start(l_fb_info->dev, 1);
-			l_fb_info->v_fb = (unsigned char *) -1;
+				DPRINTK(2,
+					"found @%lx Vendor %lx Device %lx ; base @ : %lx - %lx - %lx - %lx - %lx - %lx, irq %ld\n",
+					(unsigned long) l_fb_info->dev,
+					(unsigned long) l_fb_info->dev->
+					vendor,
+					(unsigned long) l_fb_info->dev->
+					device,
+					(unsigned long)
+					pci_resource_start(l_fb_info->dev,
+							   0),
+					(unsigned long)
+					pci_resource_start(l_fb_info->dev,
+							   1),
+					(unsigned long)
+					pci_resource_start(l_fb_info->dev,
+							   2),
+					(unsigned long)
+					pci_resource_start(l_fb_info->dev,
+							   3),
+					(unsigned long)
+					pci_resource_start(l_fb_info->dev,
+							   4),
+					(unsigned long)
+					pci_resource_start(l_fb_info->dev,
+							   5),
+					(unsigned long) l_fb_info->dev->
+					irq);
 
+				l_fb_info->pIOBase =
+				    (unsigned char *)
+				    pci_resource_start(l_fb_info->dev, 0);
+#ifdef __BIG_ENDIAN
+				l_fb_info->pIOBase += PM3_REGS_SIZE;
+#endif
+				l_fb_info->vIOBase = (unsigned char *) -1;
+				l_fb_info->p_fb =
+				    (unsigned char *)
+				    pci_resource_start(l_fb_info->dev, 1);
+				l_fb_info->v_fb = (unsigned char *) -1;
+
+#ifdef KERNEL_2_4		/* full resource management, new in linux-2.4.x */
 				if (!request_mem_region
-			    ((unsigned long)l_fb_info->p_fb, 64 * 1024 * 1024, /* request full aperture size */
-			     "pm3fb")) {
-				printk
-				    (KERN_ERR "pm3fb: Error: couldn't request framebuffer memory, board #%ld\n",
-				     l_fb_info->board_num);
-				continue;
-			}
-			if (!request_mem_region
-			    ((unsigned long)l_fb_info->pIOBase, PM3_REGS_SIZE,
-			     "pm3fb I/O regs")) {
-				printk
-				    (KERN_ERR "pm3fb: Error: couldn't request IObase memory, board #%ld\n",
-				     l_fb_info->board_num);
-				continue;
-			}
-			if (forcesize[l_fb_info->board_num])
-				l_fb_info->fb_size = forcesize[l_fb_info->board_num];
+				    ((unsigned long)l_fb_info->p_fb, 64 * 1024 * 1024, /* request full aperture size */
+				     "pm3fb")) {
+					printk
+					    (KERN_ERR "pm3fb: Error: couldn't request framebuffer memory, board #%ld\n",
+					     l_fb_info->board_num);
+					continue;
+				}
+				if (!request_mem_region
+				    ((unsigned long)l_fb_info->pIOBase, PM3_REGS_SIZE,
+				     "pm3fb I/O regs")) {
+					printk
+					    (KERN_ERR "pm3fb: Error: couldn't request IObase memory, board #%ld\n",
+					     l_fb_info->board_num);
+					continue;
+				}
+#endif /* KERNEL_2_4 */
 
-			l_fb_info->fb_size =
-			    pm3fb_size_memory(l_fb_info);
+				l_fb_info->fb_size =
+				    pm3fb_size_memory(l_fb_info);
+
 				if (l_fb_info->fb_size) {
-				(void) pci_enable_device(l_fb_info->dev);
-				pm3fb_common_init(l_fb_info);
-			} else
-				printk(KERN_ERR "pm3fb: memory problem, not enabling board #%ld\n", l_fb_info->board_num);
+					(void) pci_enable_device(l_fb_info->dev);
+					pm3fb_common_init(l_fb_info);
+				} else
+					printk(KERN_ERR "pm3fb: memory problem, not enabling board #%ld\n", l_fb_info->board_num);
+				
+#ifdef SUPPORT_FB_OF
+			}
+#endif /* SUPPORT_FB_OF */
 		}
 	}
 }
@@ -3434,7 +3415,9 @@ static int pm3fb_pan_display(const struct fb_var_screeninfo *var,
 	return 0;
 }
 
-static int pm3fb_ioctl(struct fb_info *info, u_int cmd, u_long arg)
+static int pm3fb_ioctl(struct inode *inode, struct file *file,
+                       u_int cmd, u_long arg, int con,
+		       struct fb_info *info)
 {
 	struct pm3fb_info *l_fb_info = (struct pm3fb_info *) info;
 	u32 cm, i;
@@ -3492,7 +3475,12 @@ static int pm3fb_ioctl(struct fb_info *info, u_int cmd, u_long arg)
 /* ***** standard FB API init functions ***** */
 /* ****************************************** */
 
+#ifdef KERNEL_2_4
 int __init pm3fb_setup(char *options)
+#endif
+#ifdef KERNEL_2_2
+__initfunc(void pm3fb_setup(char *options, int *ints))
+#endif
 {
 	long opsi = strlen(options);
 
@@ -3503,14 +3491,21 @@ int __init pm3fb_setup(char *options)
 		PM3_OPTIONS_SIZE) ? PM3_OPTIONS_SIZE : (opsi + 1));
 	g_options[PM3_OPTIONS_SIZE - 1] = 0;
 
+#ifdef KERNEL_2_4
 	return (0);
+#endif
 }
 
+#ifdef KERNEL_2_4
 int __init pm3fb_init(void)
+#endif
+#ifdef KERNEL_2_2
+__initfunc(void pm3fb_init(void))
+#endif
 {
 	DTRACE;
 
-	DPRINTK(2, "This is pm3fb.c, CVS version: $Header: /cvshome/linux/linux-2.6.18/drivers/video/pm3fb.c,v 1.1.1.1 2006/10/26 13:22:33 sedara Exp $");
+	DPRINTK(2, "This is pm3fb.c, CVS version: $Header: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/video/pm3fb.c,v 1.1.1.1 2003/06/23 22:18:36 jharrell Exp $");
 
 	pm3fb_real_setup(g_options);
 
@@ -3519,8 +3514,82 @@ int __init pm3fb_init(void)
 	if (!fb_info[0].dev) {	/* not even one board ??? */
 		DPRINTK(1, "No PCI Permedia3 board detected\n");
 	}
+#ifdef KERNEL_2_4
 	return (0);
+#endif
 }
+
+#ifdef SUPPORT_FB_OF		/* linux-2.2.x only */
+__initfunc(void pm3fb_of_init(struct device_node *dp))
+{
+	struct pm3fb_info *l_fb_info = NULL;
+	unsigned long i;
+	long bn = -1;
+	struct device_node *dn;
+
+	DTRACE;
+
+	DPRINTK(2, "OpenFirmware board : %s\n", dp->full_name);
+
+	for (i = 0; i < dp->n_addrs; i++) {
+		DPRINTK(2, "MemRange : 0x%08x - 0x%x\n",
+			dp->addrs[i].address, dp->addrs[i].size);
+	}
+
+	for (i = 0; i < PM3_MAX_BOARD; i++) {	/* find which PCI board is the OF device */
+		if (fb_info[i].dev) {
+			dn = find_pci_device_OFnode(fb_info[i].dev->bus->
+						    number,
+						    fb_info[i].dev->devfn);
+			if (dn == dp) {
+				if (bn == -1)
+					bn = i;
+				else {
+					DPRINTK(1,
+						"Error: Multiple PCI device for a single OpenFirmware node\n");
+				}
+			}
+		}
+	}
+
+	if (bn == -1) {
+		DPRINTK(1, "Warning: non-PCI Permedia3 found\n");
+		i = 0;
+		while (fb_info[i].dev && (i < PM3_MAX_BOARD))
+			i++;
+		if (i < PM3_MAX_BOARD)
+			bn = i;
+		else {
+			printk
+			    (KERN_ERR "pm3fb: Error: Couldn't find room for OpenFirmware device");
+			return;
+		}
+	}
+
+	l_fb_info = &(fb_info[bn]);
+
+	l_fb_info->dn = dp;
+
+	l_fb_info->pIOBase = (unsigned char *) dp->addrs[3].address;
+#ifdef __BIG_ENDIAN
+	l_fb_info->pIOBase += PM3_REGS_SIZE;
+#endif
+	l_fb_info->vIOBase = (unsigned char *) -1;
+	l_fb_info->p_fb = (unsigned char *) dp->addrs[1].address;
+	l_fb_info->v_fb = (unsigned char *) -1;
+
+	l_fb_info->fb_size = pm3fb_size_memory(l_fb_info);	/* (unsigned long)dp->addrs[1].size; *//* OF is a liar ! it claims 256 Mb */
+
+	DPRINTK(2,
+		"OpenFirmware board (#%ld) : IOBase 0x%08lx, p_fb 0x%08lx, fb_size %d KB\n",
+		bn, (unsigned long) l_fb_info->pIOBase,
+		(unsigned long) l_fb_info->p_fb, l_fb_info->fb_size >> 10);
+
+	l_fb_info->use_current = 1;	/* will use current mode by default */
+
+	pm3fb_common_init(l_fb_info);
+}
+#endif /* SUPPORT_FB_OF */
 
 /* ************************* */
 /* **** Module support ***** */
@@ -3530,27 +3599,25 @@ int __init pm3fb_init(void)
 MODULE_AUTHOR("Romain Dolbeau");
 MODULE_DESCRIPTION("Permedia3 framebuffer device driver");
 static char *mode[PM3_MAX_BOARD];
-module_param_array(mode, charp, NULL, 0);
+MODULE_PARM(mode,PM3_MAX_BOARD_MODULE_ARRAY_STRING);
 MODULE_PARM_DESC(mode,"video mode");
-module_param_array(disable, short, NULL, 0);
+MODULE_PARM(disable,PM3_MAX_BOARD_MODULE_ARRAY_SHORT);
 MODULE_PARM_DESC(disable,"disable board");
 static short off[PM3_MAX_BOARD];
-module_param_array(off, short, NULL, 0);
+MODULE_PARM(off,PM3_MAX_BOARD_MODULE_ARRAY_SHORT);
 MODULE_PARM_DESC(off,"disable board");
 static char *pciid[PM3_MAX_BOARD];
-module_param_array(pciid, charp, NULL, 0);
+MODULE_PARM(pciid,PM3_MAX_BOARD_MODULE_ARRAY_STRING);
 MODULE_PARM_DESC(pciid,"board PCI Id");
-module_param_array(noaccel, short, NULL, 0);
+MODULE_PARM(noaccel,PM3_MAX_BOARD_MODULE_ARRAY_SHORT);
 MODULE_PARM_DESC(noaccel,"disable accel");
 static char *font[PM3_MAX_BOARD];
-module_param_array(font, charp, NULL, 0);
+MODULE_PARM(font,PM3_MAX_BOARD_MODULE_ARRAY_STRING);
 MODULE_PARM_DESC(font,"choose font");
-module_param(depth, short, NULL, 0);
+MODULE_PARM(depth,PM3_MAX_BOARD_MODULE_ARRAY_SHORT);
 MODULE_PARM_DESC(depth,"boot-time depth");
-module_param(printtimings, short, NULL, 0);
-MODULE_PARM_DESC(printtimings, "print the memory timings of the card(s)");
-module_param(forcesize, short, NULL, 0);
-MODULE_PARM_DESC(forcesize, "force specified memory size");
+MODULE_PARM(printtimings, "h");
+MODULE_PARM_DESC(printtimings, "print the memory timngs of the card(s)");
 /*
 MODULE_SUPPORTED_DEVICE("Permedia3 PCI boards")
 MODULE_GENERIC_TABLE(gtype,name)
@@ -3624,12 +3691,14 @@ void cleanup_module(void)
 				if (l_fb_info->vIOBase !=
 				    (unsigned char *) -1) {
 					pm3fb_unmapIO(l_fb_info);
+#ifdef KERNEL_2_4
 					release_mem_region(l_fb_info->p_fb,
 							   l_fb_info->
 							   fb_size);
 					release_mem_region(l_fb_info->
 							   pIOBase,
 							   PM3_REGS_SIZE);
+#endif /* KERNEL_2_4 */
 				}
 				unregister_framebuffer(&l_fb_info->gen.
 						       info);

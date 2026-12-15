@@ -17,9 +17,9 @@
  the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
 
  *
- * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/fdc-isr.c,v $
- * $Revision: 1.9 $
- * $Date: 1997/10/17 23:01:53 $
+ * $Source: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/char/ftape/lowlevel/fdc-isr.c,v $
+ * $Revision: 1.1.1.1 $
+ * $Date: 2003/06/23 22:18:26 $
  *
  *      This file contains the interrupt service routine and
  *      associated code for the QIC-40/80/3010/3020 floppy-tape driver
@@ -945,7 +945,7 @@ static void handle_fdc_busy(buffer_struct *buff)
 			/*  cH: 23/02/97: if the last sector in the 
 			 *  segment was a hard error, then there is 
 			 *  no sense in a retry. This occasion seldom
-			 *  occurs but ... @:³²¸`@%&§$
+			 *  occurs but ... @:þ™¹`@%&º$
 			 */
 			if (retry && skip < 32) {
 				retry_sector(buff, fdc_mode, skip);
@@ -1119,7 +1119,11 @@ void fdc_isr(void)
 			}
 			ft_seek_completed = 1;
 			fdc_mode = fdc_idle;
+#if LINUX_VERSION_CODE >= KERNEL_VER(2,0,16)
 		} else if (!waitqueue_active(&ftape_wait_intr)) {
+#else
+		} else if (!ftape_wait_intr) {
+#endif
 			if (ft_expected_stray_interrupts == 0) {
 				TRACE(ft_t_warn, "unexpected stray interrupt");
 			} else {
@@ -1150,12 +1154,23 @@ void fdc_isr(void)
 	 */
 	if (!ft_hide_interrupt) {
 		ft_interrupt_seen ++;
+#if LINUX_VERSION_CODE >= KERNEL_VER(2,0,16)
 		if (waitqueue_active(&ftape_wait_intr)) {
 			wake_up_interruptible(&ftape_wait_intr);
 		}
+#else
+		if (ftape_wait_intr) {
+			wake_up_interruptible(&ftape_wait_intr);
+		}
+#endif
 	} else {
+#if LINUX_VERSION_CODE >= KERNEL_VER(2,0,16)
 		TRACE(ft_t_flow, "hiding interrupt while %s", 
 		      waitqueue_active(&ftape_wait_intr) ? "waiting":"active");
+#else
+		TRACE(ft_t_flow, "hiding interrupt while %s", 
+		      ftape_wait_intr ? "waiting" : "active");
+#endif
 	}
 #ifdef TESTING
 	t0 = ftape_timediff(t0, ftape_timestamp());

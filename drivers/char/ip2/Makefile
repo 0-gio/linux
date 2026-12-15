@@ -1,8 +1,12 @@
-#
-# Makefile for the Computone IntelliPort Plus Driver
-#
 
-obj-$(CONFIG_COMPUTONE)         += ip2.o ip2main.o
+all:	ip2mkdev ip2trace ip2stat
 
-ip2-objs			:= ip2base.o
+ip2mkdev: ip2mkdev.c
+	cc -o ip2mkdev ip2mkdev.c
+
+ip2trace: ip2trace.c
+	cc -o ip2trace ip2trace.c
+
+ip2stat: ip2stat.c
+	cc -o ip2stat ip2stat.c
 

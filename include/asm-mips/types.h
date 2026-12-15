@@ -1,4 +1,5 @@
-/*
+/* $Id: types.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $
+ *
  * This file is subject to the terms and conditions of the GNU General Public
  * License.  See the file "COPYING" in the main directory of this archive
  * for more details.
@@ -8,8 +9,6 @@
  */
 #ifndef _ASM_TYPES_H
 #define _ASM_TYPES_H
-
-#ifndef __ASSEMBLY__
 
 typedef unsigned short umode_t;
 
@@ -33,25 +32,18 @@ typedef __signed__ long __s64;
 typedef unsigned long __u64;
 
 #else
-
+ 
 #if defined(__GNUC__) && !defined(__STRICT_ANSI__)
 typedef __signed__ long long __s64;
 typedef unsigned long long __u64;
 #endif
-
+ 
 #endif
-
-#endif /* __ASSEMBLY__ */
 
 /*
  * These aren't exported outside the kernel to avoid name space clashes
  */
 #ifdef __KERNEL__
-
-#define BITS_PER_LONG _MIPS_SZLONG
-
-#ifndef __ASSEMBLY__
-
 
 typedef __signed char s8;
 typedef unsigned char u8;
@@ -76,34 +68,9 @@ typedef unsigned long long u64;
 
 #endif
 
-#if (defined(CONFIG_HIGHMEM) && defined(CONFIG_64BIT_PHYS_ADDR)) \
-    || defined(CONFIG_64BIT)
-typedef u64 dma_addr_t;
-#else
-typedef u32 dma_addr_t;
-#endif
-typedef u64 dma64_addr_t;
+#define BITS_PER_LONG _MIPS_SZLONG
 
-/*
- * Don't use phys_t.  You've been warned.
- */
-#ifdef CONFIG_64BIT_PHYS_ADDR
-typedef unsigned long long phys_t;
-#else
-typedef unsigned long phys_t;
-#endif
-
-#ifdef CONFIG_LBD
-typedef u64 sector_t;
-#define HAVE_SECTOR_T
-#endif
-
-#ifdef CONFIG_LSF
-typedef u64 blkcnt_t;
-#define HAVE_BLKCNT_T
-#endif
-
-#endif /* __ASSEMBLY__ */
+typedef unsigned long dma_addr_t;
 
 #endif /* __KERNEL__ */
 

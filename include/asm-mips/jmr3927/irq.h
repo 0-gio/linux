@@ -6,12 +6,13 @@
  * for more details.
  *
  * Copyright (C) 2001 Toshiba Corporation
+ *
+ * $Id: irq.h,v 1.1.1.1 2003/06/23 22:18:41 jharrell Exp $
  */
 #ifndef __ASM_TX3927_IRQ_H
 #define __ASM_TX3927_IRQ_H
 
-#ifndef __ASSEMBLY__
-
+#ifndef _LANGUAGE_ASSEMBLY
 #include <asm/irq.h>
 
 struct tb_irq_space {
@@ -45,9 +46,13 @@ extern int
 toshibaboards_setup_irq(int irq, struct irqaction * new);
 
 
+#ifdef CONFIG_TX_BRANCH_LIKELY_BUG_WORKAROUND
+extern void tx_branch_likely_bug_fixup(struct pt_regs *regs);
+#endif
+
 extern int (*toshibaboards_gen_iack)(void);
 
-#endif /* !__ASSEMBLY__ */
+#endif /* _LANGUAGE_ASSEMBLY */
 
 #define NR_ISA_IRQS 16
 #define TB_IRQ_IS_ISA(irq)	\

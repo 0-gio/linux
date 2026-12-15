@@ -2,8 +2,9 @@
 #define _LINUX_SYS_H
 
 /*
- * This file is no longer used or needed
+ * system call entry points ... but not all are defined
  */
+#define NR_syscalls 256
 
 /*
  * These are system calls that will be removed at some time

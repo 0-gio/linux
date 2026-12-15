@@ -1,5 +1,5 @@
 /*
- * linux/net/sunrpc/auth_unix.c
+ * linux/net/sunrpc/rpcauth_unix.c
  *
  * UNIX-style authentication; no AUTH_SHORT support
  *
@@ -7,16 +7,17 @@
  */
 
 #include <linux/types.h>
-#include <linux/sched.h>
-#include <linux/module.h>
+#include <linux/slab.h>
+#include <linux/socket.h>
+#include <linux/in.h>
 #include <linux/sunrpc/clnt.h>
 #include <linux/sunrpc/auth.h>
 
 #define NFS_NGROUPS	16
-
 struct unx_cred {
 	struct rpc_cred		uc_base;
-	gid_t			uc_gid;
+	uid_t			uc_fsuid;
+	gid_t			uc_gid, uc_fsgid;
 	gid_t			uc_gids[NFS_NGROUPS];
 };
 #define uc_uid			uc_base.cr_uid
@@ -32,17 +33,24 @@ struct unx_cred {
 # define RPCDBG_FACILITY	RPCDBG_AUTH
 #endif
 
-static struct rpc_auth		unix_auth;
-static struct rpc_cred_cache	unix_cred_cache;
 static struct rpc_credops	unix_credops;
 
 static struct rpc_auth *
-unx_create(struct rpc_clnt *clnt, rpc_authflavor_t flavor)
+unx_create(struct rpc_clnt *clnt)
 {
+	struct rpc_auth	*auth;
+
 	dprintk("RPC: creating UNIX authenticator for client %p\n", clnt);
-	if (atomic_inc_return(&unix_auth.au_count) == 0)
-		unix_cred_cache.nextgc = jiffies + (unix_cred_cache.expire >> 1);
-	return &unix_auth;
+	if (!(auth = (struct rpc_auth *) rpc_allocate(0, sizeof(*auth))))
+		return NULL;
+	auth->au_cslack = UNX_WRITESLACK;
+	auth->au_rslack = 2;	/* assume AUTH_NULL verf */
+	auth->au_expire = UNX_CRED_EXPIRE;
+	auth->au_ops = &authunix_ops;
+
+	rpcauth_init_credcache(auth);
+
+	return auth;
 }
 
 static void
@@ -50,44 +58,38 @@ unx_destroy(struct rpc_auth *auth)
 {
 	dprintk("RPC: destroying UNIX authenticator %p\n", auth);
 	rpcauth_free_credcache(auth);
-}
-
-/*
- * Lookup AUTH_UNIX creds for current process
- */
-static struct rpc_cred *
-unx_lookup_cred(struct rpc_auth *auth, struct auth_cred *acred, int flags)
-{
-	return rpcauth_lookup_credcache(auth, acred, flags);
+	rpc_free(auth);
 }
 
 static struct rpc_cred *
-unx_create_cred(struct rpc_auth *auth, struct auth_cred *acred, int flags)
+unx_create_cred(int flags)
 {
 	struct unx_cred	*cred;
 	int		i;
 
 	dprintk("RPC:      allocating UNIX cred for uid %d gid %d\n",
-				acred->uid, acred->gid);
+				current->uid, current->gid);
 
-	if (!(cred = kmalloc(sizeof(*cred), GFP_KERNEL)))
-		return ERR_PTR(-ENOMEM);
+	if (!(cred = (struct unx_cred *) rpc_allocate(flags, sizeof(*cred))))
+		return NULL;
 
-	atomic_set(&cred->uc_count, 1);
+	atomic_set(&cred->uc_count, 0);
 	cred->uc_flags = RPCAUTH_CRED_UPTODATE;
-	if (flags & RPCAUTH_LOOKUP_ROOTCREDS) {
-		cred->uc_uid = 0;
-		cred->uc_gid = 0;
+	if (flags & RPC_TASK_ROOTCREDS) {
+		cred->uc_uid = cred->uc_fsuid = 0;
+		cred->uc_gid = cred->uc_fsgid = 0;
 		cred->uc_gids[0] = NOGROUP;
 	} else {
-		int groups = acred->group_info->ngroups;
+		int groups = current->ngroups;
 		if (groups > NFS_NGROUPS)
 			groups = NFS_NGROUPS;
 
-		cred->uc_uid = acred->uid;
-		cred->uc_gid = acred->gid;
+		cred->uc_uid = current->uid;
+		cred->uc_gid = current->gid;
+		cred->uc_fsuid = current->fsuid;
+		cred->uc_fsgid = current->fsgid;
 		for (i = 0; i < groups; i++)
-			cred->uc_gids[i] = GROUP_AT(acred->group_info, i);
+			cred->uc_gids[i] = (gid_t) current->groups[i];
 		if (i < NFS_NGROUPS)
 		  cred->uc_gids[i] = NOGROUP;
 	}
@@ -96,10 +98,32 @@ unx_create_cred(struct rpc_auth *auth, struct auth_cred *acred, int flags)
 	return (struct rpc_cred *) cred;
 }
 
+struct rpc_cred *
+authunix_fake_cred(struct rpc_task *task, uid_t uid, gid_t gid)
+{
+	struct unx_cred	*cred;
+
+	dprintk("RPC:      allocating fake UNIX cred for uid %d gid %d\n",
+				uid, gid);
+
+	if (!(cred = (struct unx_cred *) rpc_malloc(task, sizeof(*cred))))
+		return NULL;
+
+	atomic_set(&cred->uc_count, 1);
+	cred->uc_flags = RPCAUTH_CRED_DEAD|RPCAUTH_CRED_UPTODATE;
+	cred->uc_uid   = uid;
+	cred->uc_gid   = gid;
+	cred->uc_fsuid = uid;
+	cred->uc_fsgid = gid;
+	cred->uc_gids[0] = (gid_t) NOGROUP;
+
+	return task->tk_msg.rpc_cred = (struct rpc_cred *) cred;
+}
+
 static void
 unx_destroy_cred(struct rpc_cred *cred)
 {
-	kfree(cred);
+	rpc_free(cred);
 }
 
 /*
@@ -108,28 +132,30 @@ unx_destroy_cred(struct rpc_cred *cred)
  * request root creds (e.g. for NFS swapping).
  */
 static int
-unx_match(struct auth_cred *acred, struct rpc_cred *rcred, int flags)
+unx_match(struct rpc_cred *rcred, int taskflags)
 {
 	struct unx_cred	*cred = (struct unx_cred *) rcred;
 	int		i;
 
-	if (!(flags & RPCAUTH_LOOKUP_ROOTCREDS)) {
+	if (!(taskflags & RPC_TASK_ROOTCREDS)) {
 		int groups;
 
-		if (cred->uc_uid != acred->uid
-		 || cred->uc_gid != acred->gid)
+		if (cred->uc_uid != current->uid
+		 || cred->uc_gid != current->gid
+		 || cred->uc_fsuid != current->fsuid
+		 || cred->uc_fsgid != current->fsgid)
 			return 0;
 
-		groups = acred->group_info->ngroups;
+		groups = current->ngroups;
 		if (groups > NFS_NGROUPS)
 			groups = NFS_NGROUPS;
 		for (i = 0; i < groups ; i++)
-			if (cred->uc_gids[i] != GROUP_AT(acred->group_info, i))
+			if (cred->uc_gids[i] != (gid_t) current->groups[i])
 				return 0;
 		return 1;
 	}
-	return (cred->uc_uid == 0
-	     && cred->uc_gid == 0
+	return (cred->uc_uid == 0 && cred->uc_fsuid == 0
+	     && cred->uc_gid == 0 && cred->uc_fsgid == 0
 	     && cred->uc_gids[0] == (gid_t) NOGROUP);
 }
 
@@ -137,13 +163,13 @@ unx_match(struct auth_cred *acred, struct rpc_cred *rcred, int flags)
  * Marshal credentials.
  * Maybe we should keep a cached credential for performance reasons.
  */
-static __be32 *
-unx_marshal(struct rpc_task *task, __be32 *p)
+static u32 *
+unx_marshal(struct rpc_task *task, u32 *p, int ruid)
 {
 	struct rpc_clnt	*clnt = task->tk_client;
 	struct unx_cred	*cred = (struct unx_cred *) task->tk_msg.rpc_cred;
-	__be32		*base, *hold;
-	int		i;
+	u32		*base, *hold;
+	int		i, n;
 
 	*p++ = htonl(RPC_AUTH_UNIX);
 	base = p++;
@@ -152,10 +178,19 @@ unx_marshal(struct rpc_task *task, __be32 *p)
 	/*
 	 * Copy the UTS nodename captured when the client was created.
 	 */
-	p = xdr_encode_array(p, clnt->cl_nodename, clnt->cl_nodelen);
+	n = clnt->cl_nodelen;
+	*p++ = htonl(n);
+	memcpy(p, clnt->cl_nodename, n);
+	p += (n + 3) >> 2;
 
-	*p++ = htonl((u32) cred->uc_uid);
-	*p++ = htonl((u32) cred->uc_gid);
+	/* Note: we don't use real uid if it involves raising priviledge */
+	if (ruid && cred->uc_uid != 0 && cred->uc_gid != 0) {
+		*p++ = htonl((u32) cred->uc_uid);
+		*p++ = htonl((u32) cred->uc_gid);
+	} else {
+		*p++ = htonl((u32) cred->uc_fsuid);
+		*p++ = htonl((u32) cred->uc_fsgid);
+	}
 	hold = p++;
 	for (i = 0; i < 16 && cred->uc_gids[i] != (gid_t) NOGROUP; i++)
 		*p++ = htonl((u32) cred->uc_gids[i]);
@@ -175,67 +210,43 @@ static int
 unx_refresh(struct rpc_task *task)
 {
 	task->tk_msg.rpc_cred->cr_flags |= RPCAUTH_CRED_UPTODATE;
-	return 0;
+	return task->tk_status = -EACCES;
 }
 
-static __be32 *
-unx_validate(struct rpc_task *task, __be32 *p)
+static u32 *
+unx_validate(struct rpc_task *task, u32 *p)
 {
-	rpc_authflavor_t	flavor;
-	u32			size;
+	u32		n = ntohl(*p++);
 
-	flavor = ntohl(*p++);
-	if (flavor != RPC_AUTH_NULL &&
-	    flavor != RPC_AUTH_UNIX &&
-	    flavor != RPC_AUTH_SHORT) {
-		printk("RPC: bad verf flavor: %u\n", flavor);
+	if (n != RPC_AUTH_NULL && n != RPC_AUTH_UNIX && n != RPC_AUTH_SHORT) {
+		printk("RPC: bad verf flavor: %ld\n", (unsigned long) n);
 		return NULL;
 	}
-
-	size = ntohl(*p++);
-	if (size > RPC_MAX_AUTH_SIZE) {
-		printk("RPC: giant verf size: %u\n", size);
+	if ((n = ntohl(*p++)) > 400) {
+		printk("RPC: giant verf size: %ld\n", (unsigned long) n);
 		return NULL;
 	}
-	task->tk_auth->au_rslack = (size >> 2) + 2;
-	p += (size >> 2);
+	task->tk_auth->au_rslack = (n >> 2) + 2;
+	p += (n >> 2);
 
 	return p;
 }
 
 struct rpc_authops	authunix_ops = {
-	.owner		= THIS_MODULE,
-	.au_flavor	= RPC_AUTH_UNIX,
+	RPC_AUTH_UNIX,
 #ifdef RPC_DEBUG
-	.au_name	= "UNIX",
+	"UNIX",
 #endif
-	.create		= unx_create,
-	.destroy	= unx_destroy,
-	.lookup_cred	= unx_lookup_cred,
-	.crcreate	= unx_create_cred,
-};
-
-static
-struct rpc_cred_cache	unix_cred_cache = {
-	.expire		= UNX_CRED_EXPIRE,
-};
-
-static
-struct rpc_auth		unix_auth = {
-	.au_cslack	= UNX_WRITESLACK,
-	.au_rslack	= 2,			/* assume AUTH_NULL verf */
-	.au_ops		= &authunix_ops,
-	.au_flavor	= RPC_AUTH_UNIX,
-	.au_count	= ATOMIC_INIT(0),
-	.au_credcache	= &unix_cred_cache,
+	unx_create,
+	unx_destroy,
+	unx_create_cred
 };
 
 static
 struct rpc_credops	unix_credops = {
-	.cr_name	= "AUTH_UNIX",
-	.crdestroy	= unx_destroy_cred,
-	.crmatch	= unx_match,
-	.crmarshal	= unx_marshal,
-	.crrefresh	= unx_refresh,
-	.crvalidate	= unx_validate,
+	unx_destroy_cred,
+	unx_match,
+	unx_marshal,
+	unx_refresh,
+	unx_validate
 };

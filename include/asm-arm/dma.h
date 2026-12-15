@@ -3,17 +3,13 @@
 
 typedef unsigned int dmach_t;
 
+#include <linux/config.h>
 #include <linux/spinlock.h>
+#include <linux/sched.h>
 #include <asm/system.h>
+#include <asm/memory.h>
 #include <asm/scatterlist.h>
 #include <asm/arch/dma.h>
-
-/*
- * This is the maximum virtual address which can be DMA'd from.
- */
-#ifndef MAX_DMA_ADDRESS
-#define MAX_DMA_ADDRESS	0xffffffff
-#endif
 
 /*
  * DMA modes
@@ -79,10 +75,6 @@ extern void enable_dma(dmach_t channel);
  */
 extern void disable_dma(dmach_t channel);
 
-/* Test whether the specified channel has an active DMA transfer
- */
-extern int dma_channel_active(dmach_t channel);
-
 /* Set the DMA scatter gather list for this channel
  *
  * This should not be called if a DMA channel is enabled,
@@ -97,9 +89,7 @@ extern void set_dma_sg(dmach_t channel, struct scatterlist *sg, int nr_sg);
  * especially since some DMA architectures don't update the
  * DMA address immediately, but defer it to the enable_dma().
  */
-extern void __set_dma_addr(dmach_t channel, void *addr);
-#define set_dma_addr(channel, addr)				\
-	__set_dma_addr(channel, bus_to_virt(addr))
+extern void set_dma_addr(dmach_t channel, unsigned long physaddr);
 
 /* Set the DMA byte count for this channel
  *
@@ -138,6 +128,10 @@ extern int  get_dma_residue(dmach_t channel);
 extern int isa_dma_bridge_buggy;
 #else
 #define isa_dma_bridge_buggy    (0)
+#endif
+
+#ifndef arch_adjust_zones
+#define arch_adjust_zones(node,size,holes)
 #endif
 
 #endif /* _ARM_DMA_H */

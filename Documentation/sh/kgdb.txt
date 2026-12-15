@@ -69,7 +69,7 @@ might specify the halt option:
 
   kgdb=halt
 
-Boot the TARGET machine, which will appear to hang. 
+Boot the TARGET machinem, which will appear to hang. 
 
 On your DEVELOPMENT machine, cd to the source directory and run the gdb
 program.  (This is likely to be a cross GDB which runs on your host but
@@ -163,6 +163,30 @@ THE KGDB PORT AFTER A DETACH COMMAND.  For example, after the detach you
 could start a terminal emulator on the same host port and enter a <cr>;
 however, this program must then be terminated or suspended in order to
 use GBD again if KGDB is re-entered.
+
+
+Additional variables
+=====================
+
+Some system data which may be useful during debug can be difficult to
+obtain through normal channels. For example, "current" is in r7_bank,
+and this version of KGDB does not allow access to bank registers. 
+
+On entry into KGDB, several such items are saved in global variables so
+they can be easily viewed via GDB. (Note that in some cases the values
+will not be meaningful, and in many cases won't be necessary or useful;
+they are here as a convenience on the off chance they are required.)
+
+  kgdb_current	  -- content of r7_bank (current task_struct pointer)
+  kgdb_g_imask	  -- content of r6_bank (used by some IRQ code)
+  kgdb_excode	  -- content of r2_bank (exception code)
+  kgdb_trapa_val  -- content of TRA register (trap code)
+  kgdb_syscall	  -- system call number from pt_regs structure
+  kgdb_tregs	  -- pt_regs passed to kgdb (from current task)
+
+Also, if thread support is enabled and you have used GDB "thread" to
+change the thread registers being displayed, "current_thread" will point
+to the task_struct of that thread.
 
 
 Acknowledgements
