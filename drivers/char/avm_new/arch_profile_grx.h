@@ -1,12 +1,10 @@
+/**
+ */
 #ifndef __arch_profile_grx_h__
 #define __arch_profile_grx_h__
 
 #include <asm/time.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
 #include <asm/gic.h>
-#else
-#include <linux/irqchip/mips-gic.h>
-#endif
 #include <asm/yield_context.h>
 #include <asm/mach_avm.h>
 #include <lantiq.h>

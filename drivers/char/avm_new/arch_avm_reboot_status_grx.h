@@ -37,19 +37,20 @@
 #include <asm/reboot.h>
 #include <asm/bootinfo.h>
 
-static inline void arch_flush_mailbox(char *mbox __maybe_unused, unsigned int len __maybe_unused)
+static inline void arch_flush_mailbox(char *mbox __maybe_unused,
+				      unsigned int len __maybe_unused)
 {
 	dma_cache_wback((unsigned long)mbox, len);
 }
 
-/**
- */
-static char *arch_get_mailbox(void)
-{
-	static char *mailbox;
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static char *arch_get_mailbox(void){
+	static char *mailbox = 0;
 	const struct boot_mem_map_entry *mailbox_resource;
 
-	if (mailbox) {
+
+	if(mailbox) {
 		return mailbox;
 	}
 
@@ -58,22 +59,21 @@ static char *arch_get_mailbox(void)
 		mailbox = (void *)KSEG1ADDR(mailbox_resource->addr);
 
 	if (!mailbox) {
-		mailbox = (char *)AVM_REBOOT_STRING_LOCATION;
-		pr_err("Didn't found avm_reboot_string, setting mailbox to fallback 0x%08x\n", (uint32_t) mailbox);
+		mailbox = (char *)  AVM_REBOOT_STRING_LOCATION;
+		pr_err("Didn't found avm_reboot_string, setting mailbox to fallback 0x%08x \n",(uint32_t)  mailbox);
 	}
 
 	return mailbox;
 }
 
-/**
- */
+/**--------------------------------------------------------------------------------**\
+\**--------------------------------------------------------------------------------**/
 static int arch_grx_die_notifier(struct notifier_block *self __maybe_unused, unsigned long cmd __maybe_unused,
-				 void *ptr __maybe_unused)
-{
+								 void *ptr __maybe_unused) {
 	int this_cpu;
 	cpumask_t cpu_mask;
 
-	if (cmd == DIE_OOPS) {
+	if(cmd == DIE_OOPS) {
 		struct die_args *args = (struct die_args *)ptr;
 		struct pt_regs *regs = args->regs;
 		static int die_counter;
@@ -88,7 +88,7 @@ static int arch_grx_die_notifier(struct notifier_block *self __maybe_unused, uns
 		console_verbose();
 		bust_spinlocks(1);
 
-		pr_info("%s[#%d]:\n", args->str, ++die_counter);
+		printk("%s[#%d]:\n", args->str, ++die_counter);
 		avm_stack_check(current);
 		show_registers(regs);
 		add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
@@ -100,6 +100,5 @@ static int arch_grx_die_notifier(struct notifier_block *self __maybe_unused, uns
 	}
 	return NOTIFY_OK;
 }
-
 #define arch_die_notifier arch_grx_die_notifier
 #endif /*--- #ifndef __arch_avm_reboot_status_grx_h__ ---*/

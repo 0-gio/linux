@@ -1657,8 +1657,9 @@ pa_match_bridged(struct avm_pa_pkt_match *a1, struct avm_pa_pkt_match *a2)
       return 0;
 
    /* Different VLANs is OK, even the VID may differ. So just skip the VLAN match */
-   if ((++p1)->type == AVM_PA_VLAN) ++p1;
-   if ((++p2)->type == AVM_PA_VLAN) ++p2;
+   /* JZ-63724: ...but only if there's no in-band VLAN header stored in skb->data */
+   if ((++p1)->type == AVM_PA_VLAN && p1->offset == AVM_PA_OFFSET_NOT_SET) ++p1;
+   if ((++p2)->type == AVM_PA_VLAN && p2->offset == AVM_PA_OFFSET_NOT_SET) ++p2;
 
    /* Compare the remainder for equality which ensures that modifications
     * to the packet data are not permitted. */

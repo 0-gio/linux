@@ -12,14 +12,3 @@ header-y += video/
 header-y += drm/
 header-y += xen/
 header-y += scsi/
-header-y += misc/
-
-avm_labile_headers += drivers/
-
-# Check existence of avm_labile_headers ('wildcard' functions requires complete
-# path, 'header-y' forbids absolute path names).
-header-y += $(patsubst $(srctree)/include/uapi/%,%,\
-  $(wildcard \
-   $(addprefix $(srctree)/include/uapi/,\
-    $(avm_labile_headers))))
-

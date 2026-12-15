@@ -310,7 +310,7 @@ bool zfcp_dbf_hba_fsf_resp_suppress(struct zfcp_fsf_req *req)
 static inline
 void zfcp_dbf_hba_fsf_resp(char *tag, int level, struct zfcp_fsf_req *req)
 {
-	if (debug_level_enabled(req->adapter->dbf->hba, level))
+	if (level <= req->adapter->dbf->hba->level)
 		zfcp_dbf_hba_fsf_res(tag, level, req);
 }
 
@@ -351,7 +351,7 @@ void _zfcp_dbf_scsi(char *tag, int level, struct scsi_cmnd *scmd,
 	struct zfcp_adapter *adapter = (struct zfcp_adapter *)
 					scmd->device->host->hostdata[0];
 
-	if (debug_level_enabled(adapter->dbf->scsi, level))
+	if (level <= adapter->dbf->scsi->level)
 		zfcp_dbf_scsi(tag, level, scmd, req);
 }
 

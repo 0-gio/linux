@@ -1,0 +1,139 @@
+/dts-v1/;
+#include <linux/avm_hw_config_def.h>
+#include <asm/mach-ath79/atheros.h>
+#include <asm/mach-ath79/avm_ath_gpio_defs.h>
+
+/ {
+	avm-hw-revision{
+	compatible = "avm,avm_hw_revision";
+	revision = "215";
+	};
+	avm-gpio{
+		compatible = "avm,avm_gpio_generic";
+		gpio_avm_button_wlan{
+			value = <17>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+		};
+		gpio_avm_led_fsi0{
+			value = <4>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+		};
+		gpio_avm_led_fsi1{
+			value = <11>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+		};
+		gpio_avm_led_fsi2{
+			value = <12>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+		};
+		gpio_avm_led_fsi3{
+			value = <13>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+		};
+		gpio_avm_led_fsi4{
+			value = <14>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+		};
+		gpio_avm_led_wlan{
+			value = <15>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+		};
+		gpio_avm_led_power{
+			value = <16>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+		};
+	};
+	avm_gpio_config{
+		compatible = "avm,avm_gpio_specific";
+		gpio00{
+			function  = <IGNORE_FUNCTION>;
+			direction = <GPIO_OUTPUT_PIN>;
+			comment   = "JTCK";
+		};
+		gpio01{
+			function  = <IGNORE_FUNCTION>;
+			direction = <GPIO_INPUT_PIN>;
+			comment   = "JTDI";
+		};
+		gpio02{
+			function  = <IGNORE_FUNCTION>;
+			direction = <GPIO_OUTPUT_PIN>;
+			comment   = "JTDO";
+		};
+		gpio03{
+			function  = <IGNORE_FUNCTION>;
+			direction = <GPIO_OUTPUT_PIN>;
+			comment   = "JTMS";
+		};
+		gpio04{
+			function  = <NO_FUNCTION>;
+			direction = <GPIO_OUTPUT_PIN>;
+			comment   = "FSI_LED0";
+		};
+		gpio05{
+			function  = <QCA953X__GPIO_OUT__SPI_CS_0>;
+			direction = <GPIO_OUTPUT_PIN>;
+			comment   = "SPI_CS";
+		};
+		gpio06{
+			function  = <QCA953X__GPIO_OUT__SPI_CLK>;
+			direction = <GPIO_OUTPUT_PIN>;
+			comment   = "SPI_CLK  extra Honeybee";
+		};
+		gpio07{
+			function  = <QCA953X__GPIO_OUT__SPI_MOSI>;
+			direction = <GPIO_OUTPUT_PIN>;
+			comment   = "SPI_MOSI extra Honeybee";
+		};
+		gpio08{
+			function  = <QCA953X__GPIO_IN__SPI_DATA_IN>;
+			direction = <GPIO_INPUT_PIN>;
+			comment   = "SPI_MISO";
+		};
+		gpio09{
+			function  = <QCA953X__GPIO_IN__UART0_SIN>;
+			direction = <GPIO_INPUT_PIN>;
+			comment   = "UART_RX";
+		};
+		gpio10{
+			function  = <QCA953X__GPIO_OUT__UART0_SOUT>;
+			direction = <GPIO_OUTPUT_PIN>;
+			comment   = "UART_TX  extra Honeybee";
+		};
+		gpio11{
+			function  = <NO_FUNCTION>;
+			direction = <GPIO_OUTPUT_PIN>;
+			comment   = "FSI_LED1";
+		};
+		gpio12{
+			function  = <NO_FUNCTION>;
+			direction = <GPIO_OUTPUT_PIN>;
+			comment   = "FSI_LED2";
+		};
+		gpio13{
+			function  = <NO_FUNCTION>;
+			direction = <GPIO_OUTPUT_PIN>;
+			comment   = "FSI_LED3";
+		};
+		gpio14{
+			function  = <NO_FUNCTION>;
+			direction = <GPIO_OUTPUT_PIN>;
+			comment   = "FSI_LED4";
+		};
+		gpio15{
+			function  = <NO_FUNCTION>;
+			direction = <GPIO_OUTPUT_PIN>;
+			comment   = "LED_WLAN";
+		};
+		gpio16{
+			function  = <NO_FUNCTION>;
+			direction = <GPIO_OUTPUT_PIN>;
+			comment   = "LED_POWER";
+		};
+		gpio17{
+			function  = <NO_FUNCTION>;
+			direction = <GPIO_INPUT_PIN>;
+			comment   = "WPS_TASTER";
+		};
+	};
+};

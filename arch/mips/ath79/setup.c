@@ -17,9 +17,6 @@
 #include <linux/bootmem.h>
 #include <linux/err.h>
 #include <linux/clk.h>
-#include <linux/of_platform.h>
-#include <linux/of_fdt.h>
-#include <linux/env.h>
 
 #include <asm/bootinfo.h>
 #include <asm/idle.h>
@@ -28,7 +25,6 @@
 #include <asm/mips_machine.h>
 #include <asm/traps.h>
 #include <asm/prom.h>
-#include <asm/fw/fw.h>
 
 #include <linux/serial.h>
 #include <linux/serial_core.h>
@@ -40,19 +36,20 @@
 
 #include <linux/avm_kernel_config.h>
 
-#include <asm/mach-ath79/avm_atheros.h>
+#include <asm/mach-ath79/atheros.h>
 #include <asm/mach-ath79/ath79.h>
 #include <asm/mach-ath79/ar71xx_regs.h>
 #include "common.h"
 #include "dev-common.h"
 #include "machtypes.h"
-#include <linux/ath79_wlan.h>
 
 #define ATH79_SYS_TYPE_LEN	64
 
-#define AR71XX_BASE_FREQ	40000000
-#define AR724X_BASE_FREQ	5000000
-#define AR913X_BASE_FREQ	5000000
+#ifdef CONFIG_EARLY_PRINTK
+void serial_print(const char *fmt, ...);
+#else
+#define serial_print(fmt, ...)
+#endif
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -69,9 +66,8 @@ extern void ar724x_setup(void);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static char ath79_sys_type[ATH79_SYS_TYPE_LEN];
-extern char __owrt_dtb[];
 
-void ath79_restart(char *command) {
+void ath_restart(char *command) {
     unsigned int val = (1<<0);
 
     if (command) {
@@ -98,20 +94,35 @@ void ath79_restart(char *command) {
     ath_reg_wr(ATH_RESET_BASE + ATH_RESET_REG_STICKY, val);   /*--- save-Rebootstatus ---*/
 #endif/*--- #if !defined(CONFIG_SOC_AR724X) ---*/
 
+#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
+    ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NONE);
+    /*--- SPI-Mode ausschalten ---*/
+    while(ath_reg_rd(ATH_SPI_FS) == 1) {
+        printk("%s:spi-gpio-mode %x %x\n", __func__, ath_reg_rd(ATH_SPI_FS), ath_reg_rd(ATH_SPI_CLOCK));
+        ath_reg_wr(ATH_SPI_FS, 0);
+    }
+    printk("%s:reset %x %x\n", __func__, ath_reg_rd(ATH_SPI_FS), ath_reg_rd(ATH_SPI_CLOCK));
+    mdelay(500);
+#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
+
 	ath79_device_reset_set(ATH_RESET_FULL_CHIP);
    	for (;;) {
 		if (cpu_wait)
 			cpu_wait();
     }
 }
-EXPORT_SYMBOL(ath79_restart);
+EXPORT_SYMBOL(ath_restart);
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static void ath79_halt(void)
 {
 	while (1)
 		cpu_wait();
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static void __init ath79_detect_sys_type(void)
 {
 	char *chip = "????";
@@ -119,12 +130,14 @@ static void __init ath79_detect_sys_type(void)
 	u32 major;
 	u32 minor;
 	u32 rev = 0;
-	u32 ver = 1;
+    
+    (void) minor;
 
-	id = ath79_reset_rr(AR71XX_RESET_REG_REV_ID);
-	major = id & REV_ID_MAJOR_MASK;
+	id = ath79_reset_rr (ATH_RESET_REG_REVISION_ID);
+	major = id & ATH_RESET_REVISION_ID_MAJOR_MASK;
 
 	switch (major) {
+#if defined CONFIG_SOC_AR71XX
 	case REV_ID_MAJOR_AR71XX:
 		minor = id & AR71XX_REV_ID_MINOR_MASK;
 		rev = id >> AR71XX_REV_ID_REVISION_SHIFT;
@@ -146,7 +159,9 @@ static void __init ath79_detect_sys_type(void)
 			break;
 		}
 		break;
+#endif
 
+#if defined CONFIG_SOC_AR724X
 	case REV_ID_MAJOR_AR7240:
 		ath79_soc = ATH79_SOC_AR7240;
 		chip = "7240";
@@ -164,7 +179,9 @@ static void __init ath79_detect_sys_type(void)
 		chip = "7242";
 		rev = id & AR724X_REV_ID_REVISION_MASK;
 		break;
+#endif
 
+#if defined CONFIG_SOC_AR913X
 	case REV_ID_MAJOR_AR913X:
 		minor = id & AR913X_REV_ID_MINOR_MASK;
 		rev = id >> AR913X_REV_ID_REVISION_SHIFT;
@@ -181,7 +198,9 @@ static void __init ath79_detect_sys_type(void)
 			break;
 		}
 		break;
+#endif
 
+#if defined CONFIG_SOC_AR933X
 	case REV_ID_MAJOR_AR9330:
 		ath79_soc = ATH79_SOC_AR9330;
 		chip = "9330";
@@ -193,7 +212,9 @@ static void __init ath79_detect_sys_type(void)
 		chip = "9331";
 		rev = id & AR933X_REV_ID_REVISION_MASK;
 		break;
+#endif
 
+#if defined CONFIG_SOC_AR934X
 	case REV_ID_MAJOR_AR9341:
 		ath79_soc = ATH79_SOC_AR9341;
 		chip = "9341";
@@ -211,18 +232,17 @@ static void __init ath79_detect_sys_type(void)
 		chip = "9344";
 		rev = id & AR934X_REV_ID_REVISION_MASK;
 		break;
+#endif
 
-	case REV_ID_MAJOR_QCA9533_V2:
-		ver = 2;
-		ath79_soc_rev = 2;
-		/* drop through */
-
-	case REV_ID_MAJOR_QCA9533:
-		ath79_soc = ATH79_SOC_QCA9533;
-		chip = "9533";
-		rev = id & QCA953X_REV_ID_REVISION_MASK;
+#if defined CONFIG_SOC_QCA953X
+    case QCA9531_REV_ID_MAJOR:  // GJu: Honey Bee
+		ath79_soc = ATH79_SOC_QCA9531;
+		chip = "9531";
+		rev = id & QCA953X_MASK__RESET__RST_REVISION_ID__VALUE;
 		break;
+#endif
 
+#if defined CONFIG_SOC_QCA955X
 	case REV_ID_MAJOR_QCA9556:
 		ath79_soc = ATH79_SOC_QCA9556;
 		chip = "9556";
@@ -234,57 +254,41 @@ static void __init ath79_detect_sys_type(void)
 		chip = "9558";
 		rev = id & QCA955X_REV_ID_REVISION_MASK;
 		break;
+#endif
 
-	case REV_ID_MAJOR_QCA956X:
+#if defined CONFIG_SOC_QCA956X
+    case QCA956X_REV_ID_MAJOR:  // GJu: Dragonfly
 		ath79_soc = ATH79_SOC_QCA956X;
-		chip = "956X";
-		rev = id & QCA956X_REV_ID_REVISION_MASK;
+		chip = "956x";
+		rev = id & QCA956X_MASK__RESET__RST_REVISION_ID__VALUE;
 		break;
-
-	case REV_ID_MAJOR_TP9343:
-		ath79_soc = ATH79_SOC_TP9343;
-		chip = "9343";
-		rev = id & QCA956X_REV_ID_REVISION_MASK;
-		break;
-
-	case REV_ID_MAJOR_QCN5502:
-		ath79_soc = ATH79_SOC_QCN5502;
-		chip = "5502";
-		rev = id & QCN550X_REV_ID_REVISION_MASK;
-		break;
+#endif
 
 	default:
 		panic("ath79: unknown SoC, id:0x%08x", id);
+
+        break;
 	}
 
-	if (ver == 1)
-		ath79_soc_rev = rev;
+	ath79_soc_rev = rev;
 
-	if (soc_is_qca953x() || soc_is_qca955x() || soc_is_qca956x() ||
-		soc_is_qcn550x())
-		snprintf(ath79_sys_type, sizeof(ath79_sys_type),
-			"Qualcomm Atheros QCA%s ver %u rev %u", chip, ver, rev);
-	else if (soc_is_tp9343())
-		snprintf(ath79_sys_type, sizeof(ath79_sys_type),
-			"Qualcomm Atheros TP%s rev %u", chip, rev);
+	if (soc_is_qca953x() || soc_is_qca955x() || soc_is_qca956x())
+		sprintf(ath79_sys_type, "Qualcomm Atheros QCA%s rev %u", chip, rev);
 	else
-		snprintf(ath79_sys_type, sizeof(ath79_sys_type),
-			"Atheros AR%s rev %u", chip, rev);
+		sprintf(ath79_sys_type, "Atheros AR%s rev %u", chip, rev);
 	pr_info("SoC: %s\n", ath79_sys_type);
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 const char *get_system_type(void)
 {
 	return ath79_sys_type;
 }
 
-int get_c0_perfcount_int(void)
-{
-	return ATH79_MISC_IRQ(5);
-}
-EXPORT_SYMBOL_GPL(get_c0_perfcount_int);
-
-unsigned int get_c0_compare_int(void)
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+unsigned int __cpuinit get_c0_compare_int(void)
 {
 	return CP0_LEGACY_COMPARE_IRQ;
 }
@@ -293,102 +297,42 @@ unsigned int get_c0_compare_int(void)
 \*------------------------------------------------------------------------------------------*/
 int ath79_be_handler(struct pt_regs *regs, int is_fixup)
 {
+#ifdef CONFIG_SOC_AR934X
+	printk("ath data bus error: cause %#x epc %#lx\nrebooting...", read_c0_cause(), read_c0_epc());
+	ath_restart("bus_error");
+#else
 	printk("ath data bus error: cause %#x\n", read_c0_cause());
-
+#endif
 	return (is_fixup ? MIPS_BE_FIXUP : MIPS_BE_FATAL);
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void __init plat_device_tree_setup(void) {
+
 #if defined CONFIG_AVM_ENHANCED
-	struct boot_param_header *dtb;
 
-	char *rev_str;
-	int rev = 0;
-	char *subrev_str;
-	int subrev = 0;
+    struct boot_param_header *dtb;
 
-	rev_str = prom_getenv("HWRevision");
-	if (rev_str) {
-		if (sscanf(rev_str, "%u", &rev) != 1) {
-			rev_str = NULL;
-		} else {
-			switch (rev) {
-			case 190:
-				mips_machtype = ATH79_MACH_AVM_HW190;
-				break;
-			case 194:
-				mips_machtype = ATH79_MACH_AVM_HW194;
-				break;
-			case 200:
-				mips_machtype = ATH79_MACH_AVM_HW200;
-				break;
-			case 201:
-				mips_machtype = ATH79_MACH_AVM_HW201;
-				break;
-			case 205:
-				mips_machtype = ATH79_MACH_AVM_HW205;
-				break;
-			case 206:
-				mips_machtype = ATH79_MACH_AVM_HW206;
-				break;
-			case 214:
-				mips_machtype = ATH79_MACH_AVM_HW214;
-				break;
-			case 215:
-				mips_machtype = ATH79_MACH_AVM_HW215;
-				break;
-			case 216:
-				mips_machtype = ATH79_MACH_AVM_HW216;
-				break;
-			case 219:
-				mips_machtype = ATH79_MACH_AVM_HW219;
-				break;
-			case 222:
-				mips_machtype = ATH79_MACH_AVM_HW222;
-				break;
-			case 238:
-				mips_machtype = ATH79_MACH_AVM_HW238;
-				break;
-			case 240:
-				mips_machtype = ATH79_MACH_AVM_HW240;
-				break;
-			case 241:
-				mips_machtype = ATH79_MACH_AVM_HW241;
-				break;
-			case 254:
-				mips_machtype = ATH79_MACH_AVM_HW254;
-				break;
-			default:
-				pr_err("%s: Unknown HWRevision %d for ATH79 Architecture\n", __func__, rev);
-				rev_str = NULL;
-				break;
-			}
-		}
-	}
-		if (!rev_str) {
-			printk("%s: Unable to read AVM hardware "
-				 "Revision! Identity crisis... who am I?\n",
-				 __func__);
-		}
-
+		char *subrev_str;
+		int subrev = 0;
+    
 		subrev_str = prom_getenv("HWSubRevision");
 		if (subrev_str) {
 			if (sscanf(subrev_str, "%u", &subrev) != 1)
 				subrev_str = NULL;
 		}
 		if (!subrev_str) {
-			printk("%s: Unable to read AVM hardware "
-				 "subrevision! Identity crisis... who am I?\n",
+			prom_printf("%s: Unable to read AVM hardware "
+				 "subrevision! Identity crisis... who am I?",
 				 __func__);
 		}
 
-		printk("%s: AVM hardware subrevision %d\n", __func__,
+		prom_printf("%s: AVM hardware subrevision %d\n", __func__,
 			 subrev);
 
 		if (subrev > avm_subrev_max) {
-			printk("%s: Too many hardware subrevisions!\n", __func__);
+			prom_printf("%s: Too many hardware subrevisions!\n", __func__);
 			panic("%s: Too many hardware subrevisions!\n", __func__);
 		}
 
@@ -396,20 +340,19 @@ void __init plat_device_tree_setup(void) {
 
 		if (!dtb) {  /* fallback auf subrev == 0 */
 		    dtb = (struct boot_param_header *)avm_kernel_config_device_tree[0];
-			printk("%s: Fallback device-tree for AVM hardware "
+			prom_printf("%s: Fallback device-tree for AVM hardware "
 				 "subrevision %d\n", __func__, subrev);
         }
 
 		if (!dtb) {
-			printk("%s: Missing device-tree for AVM hardware "
+			prom_printf("%s: Missing device-tree for AVM hardware "
 				 "subrevision %d\n", __func__, subrev);
 			panic("%s: Missing device-tree for AVM hardware "
 				 "subrevision %d\n", __func__, subrev);
 		} else {
-            extern void *initial_boot_params;
-            initial_boot_params = (void *) dtb;
-            printk("DT @ %p: %02x %02x %02x %02x %02x %02x %02x %02x\n",
-                    dtb,
+            extern struct boot_param_header *initial_boot_params;
+            initial_boot_params = dtb;
+            prom_printf("DT: %02x %02x %02x %02x %02x %02x %02x %02x\n",
                     ((unsigned char *)dtb)[0],
                     ((unsigned char *)dtb)[1],
                     ((unsigned char *)dtb)[2],
@@ -424,111 +367,86 @@ void __init plat_device_tree_setup(void) {
 
 #endif
 }
-void __init plat_mem_setup(void)
-{
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void __init plat_mem_setup(void) {
+
     char *s, *p;
     unsigned int memsize = 0;
-    phys_addr_t memstart = PHYS_OFFSET;
 
 	board_be_handler = ath79_be_handler;
-	_machine_restart = ath79_restart;
+	_machine_restart = ath_restart;
 	_machine_halt = ath79_halt;
 	pm_power_off = ath79_halt;
-    printk("Set Port base\n");
+
 	set_io_port_base(KSEG1);
-    printk("detect_sys_type\n");
 
+	ath79_reset_base = ioremap_nocache(ATH_RESET_BASE   , ATH_RESET_SIZE   );
+	ath79_pll_base   = ioremap_nocache(ATH_PLL_BASE     , ATH_PLL_SIZE     );
+	ath79_ddr_base   = ioremap_nocache(ATH_DDR_CTRL_BASE, ATH_DDR_CTRL_SIZE);
 
-	ath79_reset_base = ioremap_nocache(AR71XX_RESET_BASE, AR71XX_RESET_SIZE);
-	ath79_pll_base   = ioremap_nocache(AR71XX_PLL_BASE  , AR71XX_PLL_SIZE  );
-	
-    ath79_detect_sys_type();
+	ath79_detect_sys_type();
 
+#if 0
+	detect_memory_region(0, ATH79_MEM_SIZE_MIN, ATH79_MEM_SIZE_MAX);
+#else
     s = prom_getenv("memsize");
     if (s) {
         memsize = simple_strtoul(s, &p, 16);
     } else {
-        printk("[%s] memsize konnte nicht aus env ermittelt werden\n", __func__);
+        serial_print("[%s] memsize konnte nicht aus env ermittelt werden\n", __func__);
         BUG_ON(1);
     }
 
-    /* Use when SQFS is positioned directly behind the kernel-image */
-    s = prom_getenv("memstart");
-    if (s) {
-        printk("[%s] found memstart in env\n", __func__);
-        memstart = simple_strtoul(s, &p, 16);
-    }
+    printk("[%s] memsize 0x%x\n", __func__, memsize);
 
-    printk("[%s] memsize 0x%x, memstart 0x%08x\n", __func__, memsize, memstart);
-
-    add_memory_region(memstart, memsize, BOOT_MEM_RAM);
-}
-
-void __init plat_time_init(void)
-{
-	unsigned long cpu_clk_rate;
-	unsigned long ahb_clk_rate;
-	unsigned long ddr_clk_rate;
-	unsigned long ref_clk_rate;
+    add_memory_region(PHYS_OFFSET, memsize, BOOT_MEM_RAM);
+#endif
 
 	ath79_clocks_init();
 
-	cpu_clk_rate = ath79_get_sys_clk_rate("cpu");
-	ahb_clk_rate = ath79_get_sys_clk_rate("ahb");
-	ddr_clk_rate = ath79_get_sys_clk_rate("ddr");
-	ref_clk_rate = ath79_get_sys_clk_rate("ref");
-
-	pr_info("Clocks: CPU:%lu.%03luMHz, DDR:%lu.%03luMHz, AHB:%lu.%03luMHz, Ref:%lu.%03luMHz\n",
-		cpu_clk_rate / 1000000, (cpu_clk_rate / 1000) % 1000,
-		ddr_clk_rate / 1000000, (ddr_clk_rate / 1000) % 1000,
-		ahb_clk_rate / 1000000, (ahb_clk_rate / 1000) % 1000,
-		ref_clk_rate / 1000000, (ref_clk_rate / 1000) % 1000);
-
-	mips_hpt_frequency = cpu_clk_rate / 2;
 }
 
-__setup("board=", mips_machtype_setup);
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void __init plat_time_init(void)
+{
+	struct clk *clk;
 
+	clk = clk_get(NULL, "cpu");
+	if (IS_ERR(clk))
+		panic("unable to get CPU clock, err=%ld", PTR_ERR(clk));
+
+	mips_hpt_frequency = clk_get_rate(clk) / 2;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static int __init ath79_setup(void)
 {
-	of_platform_populate(NULL, of_default_bus_match_table, NULL, NULL);
-	if (mips_machtype == ATH79_MACH_GENERIC_OF) {
-#if defined(ATH79_WLAN_FW_DUMP)
-		ath79_init_wlan_fw_dump_buffer();
-#endif
-		return 0;
-	}
-
-/* === Replaced by AVM Implementatio === */
-#if 0
-    ath79_gpio_init();
-#endif
+	/*--- ath79_gpio_init(); ---*/
 	ath79_register_uart();
 	ath79_register_wdt();
 
 	mips_machine_setup();
+
+#if defined(CONFIG_SOC_QCA955X)
+    qca955x_setup();
+#elif defined(CONFIG_SOC_AR934X)
+    ar934x_setup();
+#elif defined(CONFIG_SOC_AR724X)
+    ar724x_setup();
+#endif
 
 	return 0;
 }
 
 arch_initcall(ath79_setup);
 
-void __init device_tree_init(void)
-{
- 	unsigned long base, size;
-
-	if (!initial_boot_params)
-		return;
-
-	base = virt_to_phys(initial_boot_params);
-	size = be32_to_cpu(of_get_flat_dt_size());
-
-	/* Before we do anything, lets reserve the dt blob */
-	reserve_bootmem(base, size, BOOTMEM_DEFAULT);
-
-	unflatten_device_tree();
-}
-
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_MACHINE)
 static void __init ath79_generic_init(void)
 {
 	/* Nothing to do */
@@ -538,8 +456,4 @@ MIPS_MACHINE(ATH79_MACH_GENERIC,
 	     "Generic",
 	     "Generic AR71XX/AR724X/AR913X based board",
 	     ath79_generic_init);
-
-MIPS_MACHINE(ATH79_MACH_GENERIC_OF,
-	     "DTB",
-	     "Generic AR71XX/AR724X/AR913X based board (DT)",
-	     NULL);
+#endif

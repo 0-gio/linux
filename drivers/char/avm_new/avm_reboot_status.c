@@ -18,8 +18,8 @@
  * ########################################################################
  * mbahr:
  * 1.) hold and get reboot-status after Soft/NMI-Reboot
- * 2.) handle die-notifier
- * 3.) handle panic-notifier
+ * 2.) handle die-notifier 
+ * 3.) handle panic-notifier 
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": reboot_status: " fmt
@@ -60,7 +60,7 @@
 #include "arch_avm_reboot_status_ifx.h"
 #endif/*--- #if defined(CONFIG_VR9) || defined(CONFIG_AR10) ---*/
 
-#if defined(CONFIG_MACH_PUMA6)
+#if defined(CONFIG_MACH_PUMA6) 
 #include "arch_avm_reboot_status_puma6a.h"
 #elif defined(CONFIG_X86) && !defined(CONFIG_X86_PUMA7)
 #include "arch_avm_reboot_status_puma6x.h"
@@ -74,15 +74,15 @@
 
 #endif
 
-#if defined(CONFIG_MACH_BCM963138)
+#if defined(CONFIG_MACH_BCM963138) 
 #include "arch_avm_reboot_status_brcma.h"
 #endif/*--- #if defined(CONFIG_MACH_BCM963138) ---*/
 
-#if defined(CONFIG_MACH_BCM963138)
+#if defined(CONFIG_MACH_BCM963138) 
 #include "arch_avm_reboot_status_brcma.h"
 #endif/*--- #if defined(CONFIG_MACH_BCM963138) ---*/
 
-#if defined(CONFIG_ARCH_IPQ40XX)
+#if defined(CONFIG_ARCH_IPQ40XX) 
 #include "arch_avm_reboot_status_ipq40xx.h"
 #endif/*--- #if defined(CONFIG_ARCH_IPQ40XX)  ---*/
 
@@ -103,7 +103,7 @@ enum _avm_reset_status avm_reset_status(void){
 		case RS_OOPS:
 			status = RS_REBOOT;
 			break;
-		default:
+		default: 
 			status = avm_reboot_status;
 	}
 	return status;
@@ -425,12 +425,11 @@ static __init int get_reboot_status(void) {
 				int idx = get_fieldindex_by_status(RS_NMIWATCHDOG);
 				if(idx >= 0) {
 					char txt[128];
-					unsigned long error_epc  = read_c0_errorepc();
-					unsigned int sticky_reg = ath_reg_rd(ATH_RESET_BASE + ATH_RESET_REG_STICKY);
+					unsigned long error_epc = read_c0_errorepc();
 					i = idx;
 					reboot_info[i].reboot_count++;
-					snprintf(txt, sizeof(txt), "Maybe watchdog without log\nerror-epc=%pS\nsticky-reg=0x%08x\n",
-							(void *)error_epc, sticky_reg);
+					snprintf(txt, sizeof(txt), "Maybe watchdog without log\nerror-epc=%pS\n",
+							(void *)error_epc);
 					TFFS3_panic_dummy_log(txt);
 				}
 			}

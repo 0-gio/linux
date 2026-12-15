@@ -17,15 +17,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
-#ifdef CONFIG_AVM_FASTIRQ
-#if defined(CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON)
-#include <asm/avm_enh/avm_fiq_groups.h>
-#else
-#include <mach/avm_fiq_groups.h>
-#endif
-#define CLIENT_FIQ_PRIO FIQ_PRIO_MONITOR
-#endif
-
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -662,8 +653,8 @@ void avm_DebugCallUnRegister(void *handle)
 				prev->next = pdbg->next;
 			}
 			avmdebug_unlock(&avm_debug.client_lock, flags);
-			DBG_INFO("[avm_debug]%s: %p done\n", __func__, pdbg);
 			kfree(pdbg);
+			DBG_INFO("[avm_debug]%s: %p done\n", __func__, pdbg);
 			return;
 		}
 		prev = pdbg;

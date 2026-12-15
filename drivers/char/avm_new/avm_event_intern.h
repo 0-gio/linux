@@ -5,63 +5,58 @@
 #include "test_event.h"
 #endif/*--- #if !defined(__KERNEL__) ---*/
 
-/**
+/*--------------------------------------------------------------------------------*\
  * helper-functions
- */
+\*--------------------------------------------------------------------------------*/
 extern spinlock_t avm_event_lock;
 
-/**
- */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 extern struct semaphore avm_event_sema;
 
-/**
- */
-static inline int atomic_test_and_set(unsigned long *ptr, unsigned long value)
-{
+#define ARRAY_EL(a) (sizeof(a) / sizeof(a[0]))
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static inline int atomic_test_and_set(unsigned long *ptr, unsigned long value) {
 	int ret = 0;
 	unsigned long flags;
-
 	spin_lock_irqsave(&avm_event_lock, flags);
-	if (*ptr == 0) {
+	if(*ptr == 0) {
 		*ptr = value;
 		ret = 1;
 	}
 	spin_unlock_irqrestore(&avm_event_lock, flags);
 	return ret;
 }
-
-/**
- */
-static inline void atomic_add_value(unsigned int *addr, signed int value)
-{
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static inline void atomic_add_value(unsigned int *addr, signed int value) {
 	unsigned long flags;
-
 	spin_lock_irqsave(&avm_event_lock, flags);
 	*addr += value;
 	spin_unlock_irqrestore(&avm_event_lock, flags);
 }
-
 #if defined(__KERNEL__)
-
-/**
- */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 struct _avm_event {
-#if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE
-	dev_t device;
-	struct cdev *cdev;
+#if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
+	dev_t               device;
+	struct cdev        *cdev;
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
 	struct class *osclass;
 #endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
-#else /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
-	devfs_handle_t devfs_handle;
-	unsigned int major;
-	unsigned int minor;
-#endif	/*--- #else ---*/		 /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
+#else /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/ 
+	devfs_handle_t      devfs_handle;
+	unsigned int        major;
+	unsigned int        minor;
+#endif /*--- #else ---*/ /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/ 
 };
 #endif/*--- #if defined(__KERNEL__) ---*/
 
-/**
- */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 struct _avm_event_open_data {
 	volatile struct _avm_event_open_data *next;
 	volatile struct _avm_event_open_data *prev;
@@ -77,10 +72,10 @@ struct _avm_event_open_data {
 	void *event_source_handle;
 	unsigned int receive_count;
 	unsigned int queue_count;
-	/**
+	/*--------------------------------------------------------------------------------*\
 	 * Senke aus dem Kernelkontext
-	 */
-	void (*event_received)(void *h, unsigned char *buf, unsigned int len);
+	\*--------------------------------------------------------------------------------*/
+	void (*event_received)(void *, unsigned char *buf, unsigned int len);
 	void *context;
 	atomic_t busy;
 	volatile struct workqueue_struct *pwq_sink_handle;
@@ -96,7 +91,7 @@ struct _avm_event_data {
 
 struct _avm_event_item {
 	struct _avm_event_data *debug; /*--- verkettung zu debug zwecken ---*/
-	volatile struct _avm_event_item *next;	/*--- -1 wenn objekt in free queue ---*/
+	volatile struct _avm_event_item *next;  /*--- -1 wenn objekt in free queue ---*/
 	volatile struct _avm_event_data *data;
 };
 
@@ -109,14 +104,14 @@ struct _avm_event_source {
 	struct _avm_event_id_mask event_mask;
 	struct _avm_event_id_mask event_mask_registered;
 	char Name[MAX_EVENT_SOURCE_NAME_LEN + 1];
-	void (*notify)(void *h, enum _avm_event_id);
+	void (*notify)(void *, enum _avm_event_id);
 	void *Context;
 	unsigned int send_count;
 };
 
 struct _avm_event_node {
-	struct _avm_event_source *source_handle;	/*--- lokales event-Handle ---*/
-	uint32_t remote_node_handle;			/*--- remote-Node-Handle (beim reply uebermittelt) ---*/
+	struct _avm_event_source *source_handle;        /*--- lokales event-Handle ---*/
+	uint32_t remote_node_handle;                    /*--- remote-Node-Handle (beim reply uebermittelt) ---*/
 	char name[MAX_EVENT_NODE_NAME_LEN];
 	unsigned int synced;
 };
@@ -124,38 +119,36 @@ struct _avm_event_node {
 #define AVM_EVENT_MASK_BITS		 (sizeof(avm_event_mask_fieldentry) * 8)
 #define AVM_EVENT_MASK_BITMASK	 (AVM_EVENT_MASK_BITS - 1)
 
-#define AVM_EVENT_MASK_IDX(id)	((id) / AVM_EVENT_MASK_BITS)
-#define AVM_EVENT_MASK_BIT(id)	((id) & AVM_EVENT_MASK_BITMASK)
-/**
- */
-static inline int check_id_mask_with_id(struct _avm_event_id_mask *id_mask, enum _avm_event_id id)
-{
-	if (id >= avm_event_last) {
-		pr_err("%s:fatal error: illegal event_id: %d\n", __func__, id);
+#define AVM_EVENT_MASK_IDX( id)	((id) / AVM_EVENT_MASK_BITS)
+#define AVM_EVENT_MASK_BIT( id)	((id) & AVM_EVENT_MASK_BITMASK)
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline int check_id_mask_with_id(struct _avm_event_id_mask *id_mask, enum _avm_event_id id) {
+	if(id >= avm_event_last) {
+		printk(KERN_ERR"%s:fatal error: illegal event_id: %d\n", __func__, id);
 		return 0;
 	}
-	return (id_mask->mask[AVM_EVENT_MASK_IDX(id)] & ((avm_event_mask_fieldentry) 1 << AVM_EVENT_MASK_BIT(id))) ? 1 : 0;
+	return (id_mask->mask[AVM_EVENT_MASK_IDX(id)] & ((avm_event_mask_fieldentry)1 << AVM_EVENT_MASK_BIT(id))) ? 1 : 0;
 }
 
-/**
+/*--------------------------------------------------------------------------------*\
  * avm_event_node_puma6.c
- */
+\*--------------------------------------------------------------------------------*/
 int node_source_register(struct _avm_event_source *source_handle, char *name, struct _avm_event_id_mask *id_mask);
 int node_source_unregister(void *node_handle, struct _avm_event_id_mask *id_mask);
 int node_source_send(void *node_handle, enum _avm_event_id event_id, unsigned int data_len, void *data);
 int node_source_notifier(void *node_handle, enum _avm_event_id event_id);
 struct _avm_event_node *node_findhandle_by_source(struct _avm_event_source *source_handle);
-int node_event_established_callback(void (*event_established_cb) (void *context, unsigned int param1, unsigned int param2), void *context, unsigned int param1,
-				    unsigned int param2);
+int node_event_established_callback( void (*event_established_cb)(void *context, unsigned int param1, unsigned int param2), void *context, unsigned int param1 , unsigned int param2);
 
-/**
- */
-extern int avm_event_register(struct _avm_event_open_data *open_data, struct _avm_event_cmd_param_register *data);
-extern int avm_event_release(struct _avm_event_open_data *open_data, struct _avm_event_cmd_param_release *data);
-extern int avm_event_trigger(struct _avm_event_open_data *open_data, struct _avm_event_cmd_param_trigger *data);
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+extern int avm_event_register(struct _avm_event_open_data *, struct _avm_event_cmd_param_register *);
+extern int avm_event_release(struct _avm_event_open_data *, struct _avm_event_cmd_param_release *);
+extern int avm_event_trigger(struct _avm_event_open_data *, struct _avm_event_cmd_param_trigger *);
 extern int avm_event_get(struct _avm_event_open_data *open_data, unsigned char **rx_buffer, unsigned int *rx_buffer_length, unsigned int *event_pos);
 extern void avm_event_commit(struct _avm_event_open_data *open_data, unsigned int event_pos);
-extern int avm_event_source_trigger_one(struct _avm_event_open_data *open_data, struct _avm_event_data *D);
+extern int avm_event_source_trigger_one(struct _avm_event_open_data *O, struct _avm_event_data *D);
 void avm_event_source_notify(enum _avm_event_id id);
 
 int avm_event_init(void);

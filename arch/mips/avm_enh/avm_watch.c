@@ -37,8 +37,6 @@
 
 #include <asm/branch.h>
 
-extern void show_registers(const struct pt_regs *regs);
-
 #if defined(CONFIG_AVM_WP)
 
 #define SET_WATCHPOINT_FAIL_WRONG_TYPE		-1
@@ -1702,7 +1700,7 @@ static int proc_read_cp0(char *page, char **start __attribute__ ((unused)),
 }
 #endif
 
-#if 0 && defined(CONFIG_AVM_WP_PROC)
+#if defined(CONFIG_AVM_WP_PROC)
 static int __init setup_proc_wp(void)
 {
 
