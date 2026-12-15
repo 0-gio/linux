@@ -2085,8 +2085,10 @@ static int __init futex_init(void)
 	 * implementation, the non functional ones will return
 	 * -ENOSYS.
 	 */
+/*--- #ifndef CONFIG_ARCH_PUMA5 ---*/
 	curval = cmpxchg_futex_value_locked(NULL, 0, 0);
 	if (curval == -EFAULT)
+/*--- #endif ---*/ /*--- #ifndef CONFIG_ARCH_PUMA5 ---*/
 		futex_cmpxchg_enabled = 1;
 
 	for (i = 0; i < ARRAY_SIZE(futex_queues); i++) {

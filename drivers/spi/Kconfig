@@ -171,6 +171,14 @@ config SPI_S3C24XX
 	help
 	  SPI driver for Samsung S3C24XX series ARM SoCs
 
+
+
+
+if LANTIQ
+#IFX plaform specific
+source "drivers/spi/Kconfig.ifx"
+endif
+
 config SPI_S3C24XX_GPIO
 	tristate "Samsung S3C24XX series SPI by GPIO"
 	depends on ARCH_S3C2410 && EXPERIMENTAL

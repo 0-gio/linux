@@ -95,8 +95,8 @@ extern void tracepoint_update_probe_range(struct tracepoint *begin,
 	static inline void unregister_trace_##name(void (*probe)(proto))\
 	{ }
 
-static inline void tracepoint_update_probe_range(struct tracepoint *begin,
-	struct tracepoint *end)
+static inline void tracepoint_update_probe_range(struct tracepoint *begin __attribute__ ((unused)),
+                                                 struct tracepoint *end __attribute__ ((unused)))
 { }
 #endif /* CONFIG_TRACEPOINTS */
 

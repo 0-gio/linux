@@ -424,7 +424,7 @@ extern void __suspend_report_result(const char *function, void *fn, int ret);
 
 #else /* !CONFIG_PM_SLEEP */
 
-static inline int device_suspend(pm_message_t state)
+static inline int device_suspend(pm_message_t state __attribute__ ((unused)))
 {
 	return 0;
 }

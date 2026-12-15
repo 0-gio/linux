@@ -23,6 +23,10 @@
 #include <asm/system.h>
 #include <asm/watch.h>
 
+#ifdef CONFIG_MACH_FUSIV_MIPS1
+#include <adi6843.h>
+#endif
+
 /*
  * Not all of the MIPS CPUs have the "wait" instruction available. Moreover,
  * the implementation of the "wait" feature differs between CPU families. This
@@ -581,6 +585,17 @@ static inline void cpu_probe_legacy(struct cpuinfo_mips *c, unsigned int cpu)
 			     MIPS_CPU_32FPR;
 		c->tlbsize = 64;
 		break;
+#ifdef CONFIG_MACH_FUSIV_MIPS1
+	case PRID_IMP_FUSIV_MIPS1:
+		/* CPU ID for Fusiv MIPS1 Lexra */ 
+		c->processor_id = (FUSIV_PRID << 16 )| PRID_IMP_FUSIV_MIPS1;
+		__cpu_name[cpu] = "Fusiv MIPS1";
+		c->cputype = CPU_R3000;
+		c->isa_level = MIPS_CPU_ISA_I;
+		c->options = MIPS_CPU_TLB;
+		c->tlbsize = 64;
+		break;
+#endif
 	}
 }
 

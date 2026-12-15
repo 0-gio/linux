@@ -174,6 +174,9 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 #endif
 	.max_addresses		= IPV6_MAX_ADDRESSES,
 	.accept_ra_defrtr	= 1,
+#ifdef CONFIG_IPV6_MULTIPLE_TABLES
+	.ra_defrtr_table    = RT6_TABLE_UNSPEC,
+#endif
 	.accept_ra_pinfo	= 1,
 #ifdef CONFIG_IPV6_ROUTER_PREF
 	.accept_ra_rtr_pref	= 1,
@@ -208,6 +211,9 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 #endif
 	.max_addresses		= IPV6_MAX_ADDRESSES,
 	.accept_ra_defrtr	= 1,
+#ifdef CONFIG_IPV6_MULTIPLE_TABLES
+	.ra_defrtr_table    = RT6_TABLE_UNSPEC,
+#endif
 	.accept_ra_pinfo	= 1,
 #ifdef CONFIG_IPV6_ROUTER_PREF
 	.accept_ra_rtr_pref	= 1,
@@ -1757,6 +1763,9 @@ static struct inet6_dev *addrconf_add_dev(struct net_device *dev)
 	if ((idev = ipv6_find_idev(dev)) == NULL)
 		return NULL;
 
+	if (idev->cnf.disable_ipv6)
+		return idev;
+
 	/* Add default multicast route */
 	addrconf_add_mroute(dev);
 
@@ -2355,11 +2364,14 @@ static void addrconf_dev_config(struct net_device *dev)
 	if (idev == NULL)
 		return;
 
+	if (idev->cnf.disable_ipv6)
+		return;
+
 	memset(&addr, 0, sizeof(struct in6_addr));
 	addr.s6_addr32[0] = htonl(0xFE800000);
 
 	if (ipv6_generate_eui64(addr.s6_addr + 8, dev) == 0)
-		addrconf_add_linklocal(idev, &addr);
+  		addrconf_add_linklocal(idev, &addr);
 }
 
 #if defined(CONFIG_IPV6_SIT) || defined(CONFIG_IPV6_SIT_MODULE)
@@ -2485,7 +2497,8 @@ static int addrconf_notify(struct notifier_block *this, unsigned long event,
 
 			if (idev) {
 				idev->if_flags |= IF_READY;
-				run_pending = 1;
+				if (!idev->cnf.disable_ipv6)
+					run_pending = 1;
 			}
 		} else {
 			if (!addrconf_qdisc_ok(dev)) {
@@ -2506,7 +2519,8 @@ static int addrconf_notify(struct notifier_block *this, unsigned long event,
 					"link becomes ready\n",
 					dev->name);
 
-			run_pending = 1;
+			if (!idev->cnf.disable_ipv6)
+				run_pending = 1;
 		}
 
 		switch(dev->type) {
@@ -3068,6 +3082,30 @@ int ipv6_chk_home_addr(struct net *net, struct in6_addr *addr)
 	read_unlock_bh(&addrconf_hash_lock);
 	return ret;
 }
+#endif
+
+#if defined(CONFIG_MACH_FUSIV)
+/* 
+ *    Get net device if v6 address is configured on any interface 
+ */
+struct net_device  *ipv6_dev_find(struct net *net, struct in6_addr *addr)
+{
+        struct net_device       *dev = NULL;
+        struct inet6_ifaddr * ifp;
+        u8 hash = ipv6_addr_hash(addr);
+        read_lock_bh(&addrconf_hash_lock);
+        for (ifp = inet6_addr_lst[hash]; ifp; ifp = ifp->lst_next) {
+                if (!net_eq(dev_net(ifp->idev->dev), net))
+                        continue;
+                if (ipv6_addr_equal(&ifp->addr, addr)) {
+                        dev = ifp->idev->dev; 
+                        break;
+                }
+        }
+        read_unlock_bh(&addrconf_hash_lock);
+        return dev;
+}
+EXPORT_SYMBOL(ipv6_dev_find);
 #endif
 
 /*
@@ -4176,6 +4214,16 @@ static struct addrconf_sysctl_table
 			.mode		=	0644,
 			.proc_handler	=	&proc_dointvec,
 		},
+#ifdef CONFIG_IPV6_MULTIPLE_TABLES
+		{
+			.ctl_name	=	NET_IPV6_RA_DEFRTR_TABLE,
+			.procname	=	"ra_defrtr_table",
+			.data		=	&ipv6_devconf.ra_defrtr_table,
+			.maxlen		=	sizeof(int),
+			.mode		=	0644,
+			.proc_handler	=	&proc_dointvec,
+	    },
+#endif
 		{
 			.ctl_name	=	NET_IPV6_ACCEPT_RA_PINFO,
 			.procname	=	"accept_ra_pinfo",

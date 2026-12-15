@@ -108,6 +108,11 @@ apply_relocate(Elf32_Shdr *sechdrs, const char *strtab, unsigned int symindex,
 			*(u32 *)loc += sym->st_value;
 			break;
 
+		case R_ARM_REL32:  /*--- neu für GCC 4.4.1 ---*/
+			offset = *(u32 *)loc + sym->st_value - loc;
+			*(u32 *)loc = offset & 0xFFFFFFFF;
+			break;
+
 		case R_ARM_PC24:
 		case R_ARM_CALL:
 		case R_ARM_JUMP24:

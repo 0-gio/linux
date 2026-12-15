@@ -73,3 +73,7 @@ obj-$(CONFIG_SERIAL_OF_PLATFORM) += of_serial.o
 obj-$(CONFIG_SERIAL_KS8695) += serial_ks8695.o
 obj-$(CONFIG_KGDB_SERIAL_CONSOLE) += kgdboc.o
 obj-$(CONFIG_SERIAL_QE) += ucc_uart.o
+obj-$(CONFIG_SERIAL_AVM_ASC) += serial_avm_asc.o
+obj-$(CONFIG_SERIAL_AVM_8250) += serial_avm_8250.o
+
+include $(TOPDIR)//drivers/serial/Makefile.ifx

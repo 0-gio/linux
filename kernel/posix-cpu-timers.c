@@ -1002,6 +1002,8 @@ static void check_thread_timers(struct task_struct *tsk,
 		list_move_tail(&t->entry, firing);
 	}
 
+	if (unlikely(!sig))
+		return;
 	/*
 	 * Check for the special case thread timers.
 	 */
@@ -1327,6 +1329,9 @@ static inline int fastpath_timer_check(struct task_struct *tsk)
 	}
 
 	sig = tsk->signal;
+	if (unlikely(!sig))
+		return 0;
+
 	if (!task_cputime_zero(&sig->cputime_expires)) {
 		struct task_cputime group_sample;
 

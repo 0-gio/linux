@@ -50,3 +50,11 @@ config HT_IRQ
 	   This allows native hypertransport devices to use interrupts.
 
 	   If unsure say Y.
+
+
+
+if LANTIQ
+#IFX plaform specific
+source "drivers/pci/Kconfig.ifx"
+endif
+

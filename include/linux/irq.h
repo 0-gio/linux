@@ -215,15 +215,15 @@ void move_masked_irq(int irq);
 
 #else /* CONFIG_GENERIC_PENDING_IRQ */
 
-static inline void move_irq(int irq)
+static inline void move_irq(int irq __attribute__((unused)))
 {
 }
 
-static inline void move_native_irq(int irq)
+static inline void move_native_irq(int irq __attribute__((unused)))
 {
 }
 
-static inline void move_masked_irq(int irq)
+static inline void move_masked_irq(int irq __attribute__((unused)))
 {
 }
 

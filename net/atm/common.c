@@ -124,6 +124,20 @@ static struct proto vcc_proto = {
 	.owner	  = THIS_MODULE,
 	.obj_size = sizeof(struct atm_vcc),
 };
+ 
+#ifdef CONFIG_IFX_OAM
+int (*ifx_push_oam_pfn)(struct atm_vcc *atmvcc, void *cell) = NULL;
+EXPORT_SYMBOL(ifx_push_oam_pfn);
+
+int ifx_push_oam(struct atm_vcc *atmvcc, void *cell)
+{
+	//printk("entering ifx_push_oam\n");
+	if (ifx_push_oam_pfn != NULL)
+		return ifx_push_oam_pfn(atmvcc, cell);
+	return -1;
+}
+EXPORT_SYMBOL(ifx_push_oam);
+#endif
 
 int vcc_create(struct net *net, struct socket *sock, int protocol, int family)
 {
@@ -149,7 +163,11 @@ int vcc_create(struct net *net, struct socket *sock, int protocol, int family)
 	atomic_set(&sk->sk_rmem_alloc, 0);
 	vcc->push = NULL;
 	vcc->pop = NULL;
-	vcc->push_oam = NULL;
+#ifdef CONFIG_IFX_OAM
+	vcc->push_oam = ifx_push_oam;
+#else
+ 	vcc->push_oam = NULL;
+#endif
 	vcc->vpi = vcc->vci = 0; /* no VCI/VPI yet */
 	vcc->atm_options = vcc->aal_options = 0;
 	sk->sk_destruct = vcc_sock_destruct;

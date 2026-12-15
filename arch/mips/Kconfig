@@ -79,6 +79,10 @@ config MIPS_COBALT
 	select SYS_SUPPORTS_LITTLE_ENDIAN
 	select GENERIC_HARDIRQS_NO__DO_IRQ
 
+config MACH_FUSIV
+	bool "Fusiv processor based boards"
+    select MIPS_FUSIV
+
 config MACH_DECSTATION
 	bool "DECstations"
 	select BOOT_ELF32
@@ -218,6 +222,40 @@ config MIPS_MALTA
 	help
 	  This enables support for the MIPS Technologies Malta evaluation
 	  board.
+
+config  MACH_AR7240
+	bool "Support for Atheros ar7240 based board"
+	select IRQ_CPU
+#	select I8259
+	select SYS_HAS_CPU_MIPS32_R1
+	select SYS_HAS_CPU_MIPS32_R2
+	select SYS_SUPPORTS_32BIT_KERNEL
+	select SYS_SUPPORTS_BIG_ENDIAN
+	select BOOT_ELF32
+	select BOOT_RAW
+	select CEVT_R4K
+	select CSRC_R4K
+	select DMA_NONCOHERENT
+	select GENERIC_ISA_DMA
+	select IRQ_CPU
+	select IRQ_GIC
+	select HW_HAS_PCI
+	select SYS_HAS_EARLY_PRINTK
+	help
+	  This enables support for the Atheros Virian CPU
+
+config AR7240_EMULATION
+	bool "build system for AR7240 emulation board?"
+	depends on MACH_AR7240
+
+config PERICOM
+	bool "Pericom Switch support"
+	depends on MACH_AR7240
+
+config I2S
+	bool "I2s support"
+	depends on MACH_AR7240
+	default n
 
 config MIPS_SIM
 	bool 'MIPS simulator (MIPSsim)'
@@ -595,11 +633,26 @@ config WR_PPMC
 	  This enables support for the Wind River MIPS32 4KC PPMC evaluation
 	  board, which is based on GT64120 bridge chip.
 
+config LANTIQ
+	bool "Support for Lantiq chips"
+
+if LANTIQ
+#IFX platform specific
+source "arch/mips/Kconfig.ifx"
+endif
+
+config EMULATOR
+	bool "Support for FPGA emulation platform IKOS/VENUS"
+	depends on AMAZON_S
+	help
+	  This enables support for the Infineon Technologies Amazon_S Emulation
+
 endchoice
 
 source "arch/mips/alchemy/Kconfig"
 source "arch/mips/basler/excite/Kconfig"
 source "arch/mips/emma/Kconfig"
+source "arch/mips/fusiv/Kconfig"
 source "arch/mips/jazz/Kconfig"
 source "arch/mips/lasat/Kconfig"
 source "arch/mips/pmc-sierra/Kconfig"
@@ -619,6 +672,10 @@ config RWSEM_XCHGADD_ALGORITHM
 
 config ARCH_HAS_ILOG2_U32
 	bool
+	default n
+
+config MIPS_FUSIV
+    bool
 	default n
 
 config ARCH_HAS_ILOG2_U64
@@ -1036,7 +1093,7 @@ config CPU_MIPS64_R2
 config CPU_R3000
 	bool "R3000"
 	depends on SYS_HAS_CPU_R3000
-	select CPU_HAS_WB
+#	select CPU_HAS_WB
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_HIGHMEM
 	help
@@ -1369,6 +1426,15 @@ config PAGE_SIZE_64KB
 	  writing this option is still high experimental.
 
 endchoice
+
+config THREAD_SIZE_ORDER 
+	int "Kernel stack size order (2^n)"
+	default 1
+    help 
+        Kernel stack size order (normaly 1)
+        On 4K page size:  1 ==>  8K stack
+                          2 ==> 16K stack
+                          3 ==> 32K stack
 
 config BOARD_SCACHE
 	bool
@@ -1934,6 +2000,7 @@ config PCI
 config PCI_DOMAINS
 	bool
 
+source "drivers/pci/pcie/Kconfig"
 source "drivers/pci/Kconfig"
 
 #
@@ -2068,3 +2135,5 @@ source "security/Kconfig"
 source "crypto/Kconfig"
 
 source "lib/Kconfig"
+
+source "fusiv_src/kernel/Kconfig"

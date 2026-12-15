@@ -5,6 +5,13 @@
 menu "IP: Netfilter Configuration"
 	depends on INET && NETFILTER
 
+config IFX_NF_ADDONS
+	bool 'IFX netfilter addons'
+	depends on IFX_ADDON
+	help
+	  If chosen, all the additions done by IFX to netfilters 
+	  could be slected. It is recommended to be alwyas on.
+
 config NF_DEFRAG_IPV4
 	tristate
 	default n
@@ -391,6 +398,14 @@ config IP_NF_ARP_MANGLE
 	help
 	  Allows altering the ARP packet payload: source and destination
 	  hardware and network addresses.
+
+
+
+
+if LANTIQ
+#IFX plaform specific
+source "net/ipv4/netfilter/Kconfig.ifx"
+endif
 
 endif # IP_NF_ARPTABLES
 

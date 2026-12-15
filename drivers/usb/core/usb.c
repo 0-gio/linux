@@ -1011,7 +1011,12 @@ static int __init usb_init(void)
 		goto hub_init_failed;
 	retval = usb_register_device_driver(&usb_generic_driver, THIS_MODULE);
 	if (!retval)
+        {
+#ifdef CONFIG_FUSIV_USB_LED
+                fusiv_usb_led_init();
+#endif
 		goto out;
+        }
 
 	usb_hub_cleanup();
 hub_init_failed:

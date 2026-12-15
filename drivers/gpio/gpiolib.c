@@ -1142,6 +1142,7 @@ static void gpiolib_dbg_show(struct seq_file *s, struct gpio_chip *chip)
 				? (chip->get(chip, i) ? "hi" : "lo")
 				: "?  ");
 
+#ifndef CONFIG_GENERIC_GPIO
 		if (!is_out) {
 			int		irq = gpio_to_irq(gpio);
 			struct irq_desc	*desc = irq_to_desc(irq);
@@ -1185,6 +1186,7 @@ static void gpiolib_dbg_show(struct seq_file *s, struct gpio_chip *chip)
 						? " wakeup" : "");
 			}
 		}
+#endif /*--- #ifndef CONFIG_GENERIC_GPIO ---*/
 
 		seq_printf(s, "\n");
 	}

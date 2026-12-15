@@ -486,6 +486,15 @@ int add_to_page_cache_locked(struct page *page, struct address_space *mapping,
 	} else
 		mem_cgroup_uncharge_cache_page(page);
 out:
+#ifdef CONFIG_FUSIV_USB_OPTIMIZATION
+
+        if ( (!(gfp_mask & GFP_ATOMIC )) &&  
+                         (mapping->nrpages > FUSIV_MAX_CACHE_MEM_THRHLD )
+                         && (!(mapping->page_tree.count++%32)))
+        {
+             fusiv_invalidate_mapping_pages(mapping,offset-1);
+        }
+#endif
 	return error;
 }
 EXPORT_SYMBOL(add_to_page_cache_locked);
@@ -1280,6 +1289,9 @@ int generic_segment_checks(const struct iovec *iov,
 }
 EXPORT_SYMBOL(generic_segment_checks);
 
+#ifdef CONFIG_FUSIV_USB_OPTIMIZATION
+void check_and_reduce_unused_page_cache(struct  kiocb *iocb);
+#endif
 /**
  * generic_file_aio_read - generic filesystem read routine
  * @iocb:	kernel I/O control block
@@ -1351,6 +1363,9 @@ generic_file_aio_read(struct kiocb *iocb, const struct iovec *iov,
 			break;
 	}
 out:
+#ifdef CONFIG_FUSIV_USB_OPTIMIZATION
+          check_and_reduce_unused_page_cache(iocb);
+#endif
 	return retval;
 }
 EXPORT_SYMBOL(generic_file_aio_read);
@@ -2444,6 +2459,9 @@ ssize_t generic_file_aio_write(struct kiocb *iocb, const struct iovec *iov,
 		if (err < 0)
 			ret = err;
 	}
+#ifdef CONFIG_FUSIV_USB_OPTIMIZATION
+          check_and_reduce_unused_page_cache(iocb);
+#endif
 	return ret;
 }
 EXPORT_SYMBOL(generic_file_aio_write);

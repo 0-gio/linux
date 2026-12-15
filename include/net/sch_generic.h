@@ -447,7 +447,7 @@ static inline int qdisc_requeue(struct sk_buff *skb, struct Qdisc *sch)
 	return __qdisc_requeue(skb, sch, &sch->q);
 }
 
-static inline void __qdisc_reset_queue(struct Qdisc *sch,
+static inline void __qdisc_reset_queue(struct Qdisc *sch __attribute__ ((unused)),
 				       struct sk_buff_head *list)
 {
 	/*

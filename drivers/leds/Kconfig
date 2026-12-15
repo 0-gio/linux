@@ -63,6 +63,14 @@ config LEDS_WRAP
 	help
 	  This option enables support for the PCEngines WRAP programmable LEDs.
 
+
+
+
+if LANTIQ
+#IFX plaform specific
+source "drivers/leds/Kconfig.ifx"
+endif
+
 config LEDS_H1940
 	tristate "LED Support for iPAQ H1940 device"
 	depends on LEDS_CLASS && ARCH_H1940

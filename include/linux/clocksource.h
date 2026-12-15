@@ -220,6 +220,28 @@ static inline void clocksource_calculate_interval(struct clocksource *c,
 	c->raw_interval = ((u64)c->cycle_interval * c->mult_orig) >> c->shift;
 }
 
+/**
+ * clocksource_set_clock - calculates an appropriate shift
+ * and mult values for a clocksource given a
+ * known clock frequency
+ * @cs: Clocksource to initialize
+ * @hz: Clocksource frequency in Hz
+ */
+static inline void clocksource_set_clock(struct clocksource *cs, u32 hz)
+{
+    u64 temp;
+    u32 shift;
+    for (shift = 32; shift > 0; shift--) {
+        temp = (u64) NSEC_PER_SEC << shift;
+        do_div(temp, hz);
+        if ((temp >> 32) == 0)
+            break;
+    }
+    cs->shift = shift;
+    cs->mult = (u32) temp;
+}
+
+
 
 /* used to install a new clocksource */
 extern int clocksource_register(struct clocksource*);

@@ -272,13 +272,13 @@ enum {
 
 struct flowi;
 #ifndef CONFIG_XFRM
-static inline int xfrm_lookup(struct dst_entry **dst_p, struct flowi *fl,
-		       struct sock *sk, int flags)
+static inline int xfrm_lookup(struct dst_entry **dst_p __attribute__((unused)), struct flowi *fl __attribute__((unused)),
+		       struct sock *sk __attribute__((unused)), int flags __attribute__((unused)))
 {
 	return 0;
 } 
-static inline int __xfrm_lookup(struct dst_entry **dst_p, struct flowi *fl,
-				struct sock *sk, int flags)
+static inline int __xfrm_lookup(struct dst_entry **dst_p __attribute__((unused)), struct flowi *fl __attribute__((unused)),
+				struct sock *sk __attribute__((unused)), int flags __attribute__((unused)))
 {
 	return 0;
 }

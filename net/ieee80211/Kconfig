@@ -5,6 +5,14 @@ config IEEE80211
 	networking stack.  This component is deprecated in favor of the
 	mac80211 component.
 
+
+
+
+if LANTIQ
+#IFX plaform specific
+source "net/ieee80211/Kconfig.ifx"
+endif
+
 config IEEE80211_DEBUG
 	bool "Enable full debugging output"
 	depends on IEEE80211

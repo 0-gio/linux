@@ -256,6 +256,11 @@ static int vlan_dev_hard_header(struct sk_buff *skb, struct net_device *dev,
 	if (WARN_ON(skb_headroom(skb) < dev->hard_header_len))
 		return -ENOSPC;
 
+#if defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN) || defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN_MODULE)
+	if((vlan_dev_info(dev)->txAction) == 1)
+	{
+	//printk("\nvlan_dev: adding the tag %d\n",(VLAN_DEV_INFO(dev)->txAction));
+#endif
 	if (!(vlan_dev_info(dev)->flags & VLAN_FLAG_REORDER_HDR)) {
 		vhdr = (struct vlan_hdr *) skb_push(skb, VLAN_HLEN);
 
@@ -277,6 +282,9 @@ static int vlan_dev_hard_header(struct sk_buff *skb, struct net_device *dev,
 		type = ETH_P_8021Q;
 		vhdrlen = VLAN_HLEN;
 	}
+#if defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN) || defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN_MODULE)
+	}
+#endif
 
 	/* Before delegating work to the lower layer, enter our MAC-address */
 	if (saddr == NULL)
@@ -300,6 +308,10 @@ static int vlan_dev_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	 * NOTE: THIS ASSUMES DIX ETHERNET, SPECIFICALLY NOT SUPPORTING
 	 * OTHER THINGS LIKE FDDI/TokenRing/802.3 SNAPs...
 	 */
+#if defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN) || defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN_MODULE)
+        if((vlan_dev_info(dev)->txAction) == 1)
+        {
+#endif
 	if (veth->h_vlan_proto != htons(ETH_P_8021Q) ||
 	    vlan_dev_info(dev)->flags & VLAN_FLAG_REORDER_HDR) {
 		unsigned int orig_headroom = skb_headroom(skb);
@@ -318,7 +330,9 @@ static int vlan_dev_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 		if (orig_headroom < VLAN_HLEN)
 			vlan_dev_info(dev)->cnt_inc_headroom_on_tx++;
 	}
-
+#if defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN) || defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN_MODULE)
+	}
+#endif
 	stats->tx_packets++;
 	stats->tx_bytes += skb->len;
 

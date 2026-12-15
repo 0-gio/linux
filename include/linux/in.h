@@ -77,6 +77,22 @@ struct in_addr {
 #define IP_PASSSEC	18
 #define IP_TRANSPARENT	19
 
+#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
+/* 
+ * TI Extension:
+ *   socket option for ability to recieve the relevent for 
+ *   cable TI modem information through the IPv4 socket.
+ */
+#define TI_IP_PKTINFO	20
+#endif
+
+#ifdef CONFIG_TI_META_DATA
+/*
+ * TI Extension to pass meta data through sockets.
+ */
+#define TI_IP_META_DATA 21
+#endif
+
 /* BSD compatibility */
 #define IP_RECVRETOPTS	IP_RETOPTS
 
@@ -176,6 +192,21 @@ struct in_pktinfo
 	struct in_addr	ipi_spec_dst;
 	struct in_addr	ipi_addr;
 };
+
+#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
+/*
+ *  TI Extension:
+ *   data structure for passing the needed information
+ *   about the incoming packet. Currently we only need a small element
+ */
+#ifndef TI_PKTINFO_STRUCT
+#define TI_PKTINFO_STRUCT
+struct ti_pktinfo
+{
+	int		ifcpe_side;
+};
+#endif
+#endif
 
 /* Structure describing an Internet (IP) socket address. */
 #define __SOCK_SIZE__	16		/* sizeof(struct sockaddr)	*/

@@ -69,11 +69,14 @@
 	__low = __div; \
 	__upper = __high; \
 	\
-	if (__high) \
-		__asm__("divu	$0, %z2, %z3" \
-			: "=h" (__upper), "=l" (__high) \
-			: "Jr" (__high), "Jr" (__base) \
-			: GCC_REG_ACCUM); \
+	if (__high) { \
+		__asm__("divu	$0, %1, %2" \
+			: "=x" (__div) \
+			: "r" (__high), "r" (__base) \
+			: GCC_REG_ACCUM);  \
+        __upper = __div >> 32; \
+        __high  = __div; \
+    } \
 	\
 	__mod = do_div64_32(__low, __upper, __low, __base); \
 	\

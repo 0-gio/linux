@@ -218,6 +218,7 @@ struct net *twsk_net(const struct inet_timewait_sock *twsk)
 #ifdef CONFIG_NET_NS
 	return twsk->tw_net;
 #else
+    twsk = twsk;
 	return &init_net;
 #endif
 }
@@ -227,6 +228,9 @@ void twsk_net_set(struct inet_timewait_sock *twsk, struct net *net)
 {
 #ifdef CONFIG_NET_NS
 	twsk->tw_net = net;
+#else
+    twsk = twsk;
+    net = net;
 #endif
 }
 #endif	/* _INET_TIMEWAIT_SOCK_ */

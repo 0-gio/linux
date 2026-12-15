@@ -50,7 +50,7 @@ extern int (*perf_irq)(void);
 /*
  * Initialize the calling CPU's compare interrupt as clockevent device
  */
-#ifdef CONFIG_CEVT_R4K
+#if defined( CONFIG_CEVT_R4K) || defined(CONFIG_MIPS_MT_SMTC)
 extern int mips_clockevent_init(void);
 extern unsigned int __weak get_c0_compare_int(void);
 #else
@@ -71,9 +71,5 @@ static inline int init_mips_clocksource(void)
 	return 0;
 }
 #endif
-
-extern void clocksource_set_clock(struct clocksource *cs, unsigned int clock);
-extern void clockevent_set_clock(struct clock_event_device *cd,
-		unsigned int clock);
 
 #endif /* _ASM_TIME_H */

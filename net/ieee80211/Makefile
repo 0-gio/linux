@@ -10,3 +10,4 @@ ieee80211-objs := \
 	ieee80211_wx.o \
 	ieee80211_geo.o
 
+include $(TOPDIR)//net/ieee80211/Makefile.ifx

@@ -294,12 +294,12 @@ static inline void part_stat_set_all(struct hd_struct *part, int value)
 	memset(&part->dkstats, value, sizeof(struct disk_stats));
 }
 
-static inline int init_part_stats(struct hd_struct *part)
+static inline int init_part_stats(struct hd_struct *part __attribute__ ((unused)))
 {
 	return 1;
 }
 
-static inline void free_part_stats(struct hd_struct *part)
+static inline void free_part_stats(struct hd_struct *part __attribute__ ((unused)))
 {
 }
 

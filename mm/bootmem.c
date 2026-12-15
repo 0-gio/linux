@@ -107,8 +107,8 @@ static unsigned long __init init_bootmem_core(bootmem_data_t *bdata,
 	mapsize = bootmap_bytes(end - start);
 	memset(bdata->node_bootmem_map, 0xff, mapsize);
 
-	bdebug("nid=%td start=%lx map=%lx end=%lx mapsize=%lx\n",
-		bdata - bootmem_node_data, start, mapstart, end, mapsize);
+	printk(KERN_INFO "nid=%td start=%lx map=%lx end=%lx mapsize=%lx mode_bootmen_map=%p\n",
+		bdata - bootmem_node_data, start, mapstart, end, mapsize, bdata->node_bootmem_map);
 
 	return mapsize;
 }

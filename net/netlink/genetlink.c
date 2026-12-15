@@ -768,13 +768,15 @@ static int __init genl_init(void)
 	/* we'll bump the group number right afterwards */
 	genl_sock = netlink_kernel_create(&init_net, NETLINK_GENERIC, 0,
 					  genl_rcv, &genl_mutex, THIS_MODULE);
-	if (genl_sock == NULL)
+	if (genl_sock == NULL) {
 		panic("GENL: Cannot initialize generic netlink\n");
+    } 
 
 	err = genl_register_mc_group(&genl_ctrl, &notify_grp);
-	if (err < 0)
-		goto errout_register;
 
+	if (err < 0) {
+		goto errout_register;
+    }
 	return 0;
 
 errout_register:

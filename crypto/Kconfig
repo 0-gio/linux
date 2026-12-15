@@ -737,4 +737,12 @@ config CRYPTO_ANSI_CPRNG
 
 source "drivers/crypto/Kconfig"
 
+if LANTIQ
+#IFX plaform specific
+source "crypto/Kconfig.ifx"
+endif
+
 endif	# if CRYPTO
+
+
+

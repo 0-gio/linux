@@ -1,0 +1,8 @@
+#ifndef IFX_PPA_SS_H_2010_02_23_1458
+#define IFX_PPA_SS_H_2010_02_23_1458
+
+#define PPA_SUBSYSTEM_MAJOR     2
+#define PPA_SUBSYSTEM_MID       2
+#define PPA_SUBSYSTEM_MINOR     17
+
+#endif

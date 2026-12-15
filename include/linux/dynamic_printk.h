@@ -77,11 +77,16 @@ extern int __dynamic_dbg_enabled_helper(char *modname, int type,
 
 static inline int unregister_dynamic_debug_module(const char *mod_name)
 {
+    mod_name = mod_name;
 	return 0;
 }
 static inline int __dynamic_dbg_enabled_helper(char *modname, int type,
 						int value, int hash)
 {
+    modname = modname;
+    type = type;
+    value = value;
+    hash = hash;
 	return 0;
 }
 

@@ -92,7 +92,7 @@ do {									\
 
 #ifndef __HAVE_ARCH_PTEP_SET_WRPROTECT
 struct mm_struct;
-static inline void ptep_set_wrprotect(struct mm_struct *mm, unsigned long address, pte_t *ptep)
+static inline void ptep_set_wrprotect(struct mm_struct *mm __attribute__ ((unused)), unsigned long address __attribute__((unused)), pte_t *ptep)
 {
 	pte_t old_pte = *ptep;
 	set_pte_at(mm, address, ptep, pte_wrprotect(old_pte));
@@ -196,8 +196,8 @@ static inline int pmd_none_or_clear_bad(pmd_t *pmd)
 	return 0;
 }
 
-static inline pte_t __ptep_modify_prot_start(struct mm_struct *mm,
-					     unsigned long addr,
+static inline pte_t __ptep_modify_prot_start(struct mm_struct *mm __attribute__ ((unused)),
+					     unsigned long addr __attribute__ ((unused)),
 					     pte_t *ptep)
 {
 	/*
@@ -208,8 +208,8 @@ static inline pte_t __ptep_modify_prot_start(struct mm_struct *mm,
 	return ptep_get_and_clear(mm, addr, ptep);
 }
 
-static inline void __ptep_modify_prot_commit(struct mm_struct *mm,
-					     unsigned long addr,
+static inline void __ptep_modify_prot_commit(struct mm_struct *mm __attribute__ ((unused)),
+					     unsigned long addr __attribute__((unused)),
 					     pte_t *ptep, pte_t pte)
 {
 	/*

@@ -295,8 +295,11 @@ static bool find_symbol_in_section(const struct symsearch *syms,
 		return false;
 
 	if (!fsa->gplok) {
-		if (syms->licence == GPL_ONLY)
+		if (syms->licence == GPL_ONLY) {
+			printk(KERN_ERR "Symbol %s can not be used "
+			       "by a non-GPL module\n", fsa->name);
 			return false;
+                }
 		if (syms->licence == WILL_BE_GPL_ONLY && fsa->warn) {
 			printk(KERN_WARNING "Symbol %s is being used "
 			       "by a non-GPL module, which will not "
@@ -995,9 +998,9 @@ static int check_version(Elf_Shdr *sechdrs,
 		goto bad_version;
 	}
 
-	printk(KERN_WARNING "%s: no symbol version for %s\n",
-	       mod->name, symname);
-	return 0;
+/* Not in module's version table.  OK, but that taints the kernel. */
+        add_taint_module(mod, TAINT_FORCED_MODULE);
+	return 1;
 
 bad_version:
 	printk("%s: disagrees about version of symbol %s\n",
@@ -1559,8 +1562,9 @@ static int simplify_symbols(Elf_Shdr *sechdrs,
 			if (ELF_ST_BIND(sym[i].st_info) == STB_WEAK)
 				break;
 
-			printk(KERN_WARNING "%s: Unknown symbol %s\n",
-			       mod->name, strtab + sym[i].st_name);
+			printk(KERN_WARNING "%s: Unknown symbol %s (%ld)\n",
+			       mod->name, strtab + sym[i].st_name,
+                                          (long)sym[i].st_value);
 			ret = -ENOENT;
 			break;
 

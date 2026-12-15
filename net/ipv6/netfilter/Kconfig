@@ -199,6 +199,14 @@ config IP6_NF_RAW
 	  <file:Documentation/kbuild/modules.txt>.  If unsure, say `N'.
 
 # security table for MAC policy
+
+
+
+if LANTIQ
+#IFX plaform specific
+source "net/ipv6/netfilter/Kconfig.ifx"
+endif
+
 config IP6_NF_SECURITY
        tristate "Security table"
        depends on SECURITY
