@@ -31,6 +31,11 @@
  *
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017, 2018.
+ * Changed/modified portions - Copyright (c) 2017-2018, Intel Corporation.
+ */
+
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
@@ -216,6 +221,7 @@ static struct rtnl_link_stats64 *bond_get_stats(struct net_device *bond_dev,
 static void bond_slave_arr_handler(struct work_struct *work);
 static bool bond_time_in_interval(struct bonding *bond, unsigned long last_act,
 				  int mod);
+static void bond_netdev_notify_work(struct work_struct *work);
 
 /*---------------------------- General routines -----------------------------*/
 
@@ -379,6 +385,13 @@ static int bond_update_speed_duplex(struct slave *slave)
 	struct net_device *slave_dev = slave->dev;
 	struct ethtool_link_ksettings ecmd;
 	int res;
+
+	if (slave->man_link != -1)
+	{
+		slave->speed = slave->man_speed;
+		slave->duplex = slave->man_duplex;
+		return 1;
+	}
 
 	slave->speed = SPEED_UNKNOWN;
 	slave->duplex = DUPLEX_UNKNOWN;
@@ -1250,6 +1263,8 @@ static struct slave *bond_alloc_slave(struct bonding *bond)
 			return NULL;
 		}
 	}
+	INIT_DELAYED_WORK(&slave->notify_work, bond_netdev_notify_work);
+
 	return slave;
 }
 
@@ -1257,6 +1272,7 @@ static void bond_free_slave(struct slave *slave)
 {
 	struct bonding *bond = bond_get_bond_by_slave(slave);
 
+	cancel_delayed_work_sync(&slave->notify_work);
 	if (BOND_MODE(bond) == BOND_MODE_8023AD)
 		kfree(SLAVE_AD_INFO(slave));
 
@@ -1278,39 +1294,26 @@ static void bond_fill_ifslave(struct slave *slave, struct ifslave *info)
 	info->link_failure_count = slave->link_failure_count;
 }
 
-static void bond_netdev_notify(struct net_device *dev,
-			       struct netdev_bonding_info *info)
-{
-	rtnl_lock();
-	netdev_bonding_info_change(dev, info);
-	rtnl_unlock();
-}
-
 static void bond_netdev_notify_work(struct work_struct *_work)
 {
-	struct netdev_notify_work *w =
-		container_of(_work, struct netdev_notify_work, work.work);
+	struct slave *slave = container_of(_work, struct slave,
+					   notify_work.work);
 
-	bond_netdev_notify(w->dev, &w->bonding_info);
-	dev_put(w->dev);
-	kfree(w);
+	if (rtnl_trylock()) {
+		struct netdev_bonding_info binfo;
+
+		bond_fill_ifslave(slave, &binfo.slave);
+		bond_fill_ifbond(slave->bond, &binfo.master);
+		netdev_bonding_info_change(slave->dev, &binfo);
+		rtnl_unlock();
+	} else {
+		queue_delayed_work(slave->bond->wq, &slave->notify_work, 1);
+	}
 }
 
 void bond_queue_slave_event(struct slave *slave)
 {
-	struct bonding *bond = slave->bond;
-	struct netdev_notify_work *nnw = kzalloc(sizeof(*nnw), GFP_ATOMIC);
-
-	if (!nnw)
-		return;
-
-	dev_hold(slave->dev);
-	nnw->dev = slave->dev;
-	bond_fill_ifslave(slave, &nnw->bonding_info.slave);
-	bond_fill_ifbond(bond, &nnw->bonding_info.master);
-	INIT_DELAYED_WORK(&nnw->work, bond_netdev_notify_work);
-
-	queue_delayed_work(slave->bond->wq, &nnw->work, 0);
+	queue_delayed_work(slave->bond->wq, &slave->notify_work, 0);
 }
 
 void bond_lower_state_changed(struct slave *slave)
@@ -1459,6 +1462,31 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev)
 	if (!new_slave) {
 		res = -ENOMEM;
 		goto err_undo_flags;
+	}
+
+
+	/* Create manual link params override sysfs */
+	new_slave->man_speed = SPEED_UNKNOWN;
+	new_slave->man_duplex = DUPLEX_UNKNOWN;
+	new_slave->man_link = -1; /* no define for unk */
+
+	sysfs_attr_init(&new_slave->man_linkprop.attr);
+	new_slave->man_linkprop.attr.name = kzalloc(strlen(slave_dev->name) + sizeof("_man_linkprop") + 1, GFP_KERNEL);
+	if (!new_slave->man_linkprop.attr.name) {
+		res = -ENOMEM;
+		goto err_undo_flags;
+	}
+	sprintf((char *)new_slave->man_linkprop.attr.name, "%s_man_linkprop", slave_dev->name);
+
+	new_slave->man_linkprop.attr.mode = 0644;
+	new_slave->man_linkprop.show = bonding_show_man_linkprop;
+	new_slave->man_linkprop.store = bonding_store_man_linkprop;
+
+	res = sysfs_add_file_to_group(&bond_dev->dev.kobj, &new_slave->man_linkprop.attr, bond_dev->sysfs_groups[0]->name);
+	if (res)
+	{
+		pr_debug("Error %d calling sysfs_add_file_to_group\n", res);
+		goto err_free;
 	}
 
 	new_slave->bond = bond;
@@ -1786,6 +1814,8 @@ err_restore_mtu:
 	dev_set_mtu(slave_dev, new_slave->original_mtu);
 
 err_free:
+	if (new_slave->man_linkprop.attr.name)
+		kfree(new_slave->man_linkprop.attr.name);
 	bond_free_slave(new_slave);
 
 err_undo_flags:
@@ -1909,6 +1939,9 @@ static int __bond_release_one(struct net_device *bond_dev,
 	if (!bond_has_slaves(bond)) {
 		bond_set_carrier(bond);
 		eth_hw_addr_random(bond_dev);
+		bond->nest_level = SINGLE_DEPTH_NESTING;
+	} else {
+		bond->nest_level = dev_get_nest_level(bond_dev) + 1;
 	}
 
 	unblock_netpoll_tx();
@@ -1966,6 +1999,9 @@ static int __bond_release_one(struct net_device *bond_dev,
 
 	slave_dev->priv_flags &= ~IFF_BONDING;
 
+	/* remove slave attribute from sysfs sysfs */
+	sysfs_remove_file_from_group(&bond_dev->dev.kobj, &slave->man_linkprop.attr, bond_dev->sysfs_groups[0]->name);
+	kfree(slave->man_linkprop.attr.name);
 	bond_free_slave(slave);
 
 	return 0;
@@ -2035,9 +2071,16 @@ static int bond_miimon_inspect(struct bonding *bond)
 	ignore_updelay = !rcu_dereference(bond->curr_active_slave);
 
 	bond_for_each_slave_rcu(bond, slave, iter) {
+
 		slave->new_link = BOND_LINK_NOCHANGE;
 
-		link_state = bond_check_dev_link(bond, slave->dev, 0);
+		/* override, upcasting  */
+		if (slave->man_link != -1) {
+			link_state = slave->man_link ? BMSR_LSTATUS : 0;
+		}
+		else {
+			link_state = bond_check_dev_link(bond, slave->dev, 0);
+		}
 
 		switch (slave->link) {
 		case BOND_LINK_UP:
@@ -2141,9 +2184,10 @@ static void bond_miimon_commit(struct bonding *bond)
 			if (bond_update_speed_duplex(slave) &&
 			    bond_needs_speed_duplex(bond)) {
 				slave->link = BOND_LINK_DOWN;
-				netdev_warn(bond->dev,
-					    "failed to get link speed/duplex for %s\n",
-					    slave->dev->name);
+				if (net_ratelimit())
+					netdev_warn(bond->dev,
+						    "failed to get link speed/duplex for %s\n",
+						    slave->dev->name);
 				continue;
 			}
 			bond_set_slave_link_state(slave, BOND_LINK_UP,
@@ -3029,7 +3073,7 @@ static int bond_master_netdev_event(unsigned long event,
 	return NOTIFY_DONE;
 }
 
-static int bond_slave_netdev_event(unsigned long event,
+int bond_slave_netdev_event(unsigned long event,
 				   struct net_device *slave_dev)
 {
 	struct slave *slave = bond_slave_get_rtnl(slave_dev), *primary;
@@ -3139,8 +3183,12 @@ static int bond_netdev_event(struct notifier_block *this,
 		return NOTIFY_DONE;
 
 	if (event_dev->flags & IFF_MASTER) {
+		int ret;
+
 		netdev_dbg(event_dev, "IFF_MASTER\n");
-		return bond_master_netdev_event(event, event_dev);
+		ret = bond_master_netdev_event(event, event_dev);
+		if (ret != NOTIFY_DONE)
+			return ret;
 	}
 
 	if (event_dev->flags & IFF_SLAVE) {

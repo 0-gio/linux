@@ -216,6 +216,8 @@ enum lpc_chipsets {
 	LPC_BRASWELL,	/* Braswell SoC */
 	LPC_LEWISBURG,	/* Lewisburg */
 	LPC_9S,		/* 9 Series */
+	LPC_CHERRYTRAIL,/* Cherry Trail SoC */
+	LPC_PUMA7,/* Puma7 SoC */
 };
 
 static struct lpc_ich_info lpc_chipset_info[] = {
@@ -531,6 +533,14 @@ static struct lpc_ich_info lpc_chipset_info[] = {
 		.name = "9 Series",
 		.iTCO_version = 2,
 	},
+	[LPC_CHERRYTRAIL] = {
+		.name = "Cherry Trail SoC",
+		.iTCO_version = 3,
+	},
+	[LPC_PUMA7] = {
+		.name = "Puma7 SoC",
+		.iTCO_version = 3,
+	},
 };
 
 /*
@@ -611,6 +621,8 @@ static const struct pci_device_id lpc_ich_ids[] = {
 	{ PCI_VDEVICE(INTEL, 0x1f3a), LPC_AVN},
 	{ PCI_VDEVICE(INTEL, 0x1f3b), LPC_AVN},
 	{ PCI_VDEVICE(INTEL, 0x229c), LPC_BRASWELL},
+	{ PCI_VDEVICE(INTEL, 0x229c), LPC_CHERRYTRAIL},
+	{ PCI_VDEVICE(INTEL, 0x2b9c), LPC_PUMA7},
 	{ PCI_VDEVICE(INTEL, 0x2310), LPC_DH89XXCC},
 	{ PCI_VDEVICE(INTEL, 0x2390), LPC_COLETO},
 	{ PCI_VDEVICE(INTEL, 0x2410), LPC_ICH},

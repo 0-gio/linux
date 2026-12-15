@@ -139,12 +139,6 @@ struct bond_parm_tbl {
 	int mode;
 };
 
-struct netdev_notify_work {
-	struct delayed_work	work;
-	struct net_device	*dev;
-	struct netdev_bonding_info bonding_info;
-};
-
 struct slave {
 	struct net_device *dev; /* first - useful for panic debug */
 	struct bonding *bond; /* our master */
@@ -171,6 +165,12 @@ struct slave {
 #ifdef CONFIG_NET_POLL_CONTROLLER
 	struct netpoll *np;
 #endif
+	struct device_attribute man_linkprop; /* For manual link status override */
+	int man_speed;
+	int man_duplex;
+	int man_link;
+
+	struct delayed_work notify_work;
 	struct kobject kobj;
 	struct rtnl_link_stats64 slave_stats;
 };
@@ -598,6 +598,13 @@ struct bond_vlan_tag *bond_verify_device_path(struct net_device *start_dev,
 					      int level);
 int bond_update_slave_arr(struct bonding *bond, struct slave *skipslave);
 void bond_slave_arr_work_rearm(struct bonding *bond, unsigned long delay);
+ssize_t bonding_store_man_linkprop(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count);
+ssize_t bonding_show_man_linkprop(struct device *dev,
+				  struct device_attribute *attr,char *buf);
+int bond_slave_netdev_event(unsigned long event,
+                                  struct net_device *slave_dev);
 
 #ifdef CONFIG_PROC_FS
 void bond_create_proc_entry(struct bonding *bond);

@@ -981,7 +981,6 @@ static int __pci_enable_msix(struct pci_dev *dev, struct msix_entry *entries,
 			}
 		}
 	}
-	WARN_ON(!!dev->msix_enabled);
 
 	/* Check whether driver already requested for MSI irq */
 	if (dev->msi_enabled) {
@@ -1068,8 +1067,6 @@ static int __pci_enable_msi_range(struct pci_dev *dev, int minvec, int maxvec,
 	if (!pci_msi_supported(dev, minvec))
 		return -EINVAL;
 
-	WARN_ON(!!dev->msi_enabled);
-
 	/* Check whether driver already requested MSI-X irqs */
 	if (dev->msix_enabled) {
 		dev_info(&dev->dev,
@@ -1079,6 +1076,9 @@ static int __pci_enable_msi_range(struct pci_dev *dev, int minvec, int maxvec,
 
 	if (maxvec < minvec)
 		return -ERANGE;
+
+	if (WARN_ON_ONCE(dev->msi_enabled))
+		return -EINVAL;
 
 	nvec = pci_msi_vec_count(dev);
 	if (nvec < 0)
@@ -1137,6 +1137,9 @@ static int __pci_enable_msix_range(struct pci_dev *dev,
 
 	if (maxvec < minvec)
 		return -ERANGE;
+
+	if (WARN_ON_ONCE(dev->msix_enabled))
+		return -EINVAL;
 
 	for (;;) {
 		if (affinity) {
@@ -1578,3 +1581,25 @@ struct irq_domain *pci_msi_get_device_domain(struct pci_dev *pdev)
 	return dom;
 }
 #endif /* CONFIG_PCI_MSI_IRQ_DOMAIN */
+
+#ifdef CONFIG_INTEL_PCI_MULTI_MSI
+void pci_enable_multi_msi_support(struct pci_dev *dev)
+{
+	dev->mmsi_support = 1;
+	dev_info(&dev->dev, "Multi MSI support enabled\n");
+}
+EXPORT_SYMBOL(pci_enable_multi_msi_support);
+
+void pci_disable_multi_msi_support(struct pci_dev *dev)
+{
+	dev->mmsi_support = 0;
+	dev_info(&dev->dev, "Multi MSI support disabled\n");
+}
+EXPORT_SYMBOL(pci_disable_multi_msi_support);
+
+int pci_multi_msi_support_enabled(struct pci_dev *dev)
+{
+	return dev->mmsi_support;
+}
+EXPORT_SYMBOL(pci_multi_msi_support_enabled);
+#endif /* CONFIG_INTEL_PCI_MULTI_MSI */

@@ -18,6 +18,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, see <http://www.gnu.org/licenses/>.
  */
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2018.
+ * Changed/modified portions - Copyright (c) 2018 , Intel Corporation.
+ */
 
 #include "asix.h"
 
@@ -619,6 +623,7 @@ static void ax88772_suspend(struct usbnet *dev)
 		asix_mdio_read_nopm(dev->net, dev->mii.phy_id, MII_ADVERTISE);
 }
 
+#if 0 /* was replaced for usbnet_suspend */
 static int asix_suspend(struct usb_interface *intf, pm_message_t message)
 {
 	struct usbnet *dev = usb_get_intfdata(intf);
@@ -629,6 +634,7 @@ static int asix_suspend(struct usb_interface *intf, pm_message_t message)
 
 	return usbnet_suspend(intf, message);
 }
+#endif
 
 static void ax88772_restore_phy(struct usbnet *dev)
 {
@@ -673,6 +679,7 @@ static void ax88772a_resume(struct usbnet *dev)
 	ax88772_restore_phy(dev);
 }
 
+#if 0 /* was replaced for usbnet_resume */
 static int asix_resume(struct usb_interface *intf)
 {
 	struct usbnet *dev = usb_get_intfdata(intf);
@@ -683,6 +690,7 @@ static int asix_resume(struct usb_interface *intf)
 
 	return usbnet_resume(intf);
 }
+#endif
 
 static int ax88772_bind(struct usbnet *dev, struct usb_interface *intf)
 {
@@ -729,8 +737,13 @@ static int ax88772_bind(struct usbnet *dev, struct usb_interface *intf)
 	asix_read_cmd(dev, AX_CMD_STATMNGSTS_REG, 0, 0, 1, &chipcode, 0);
 	chipcode &= AX_CHIPCODE_MASK;
 
-	(chipcode == AX_AX88772_CHIPCODE) ? ax88772_hw_reset(dev, 0) :
-					    ax88772a_hw_reset(dev, 0);
+	ret = (chipcode == AX_AX88772_CHIPCODE) ? ax88772_hw_reset(dev, 0) :
+						  ax88772a_hw_reset(dev, 0);
+
+	if (ret < 0) {
+		netdev_dbg(dev->net, "Failed to reset AX88772: %d\n", ret);
+		return ret;
+	}
 
 	/* Read PHYID register *AFTER* the PHY was reset properly */
 	phyid = asix_get_phyid(dev);
@@ -1369,9 +1382,14 @@ static struct usb_driver asix_driver = {
 	.name =		DRIVER_NAME,
 	.id_table =	products,
 	.probe =	usbnet_probe,
-	.suspend =	asix_suspend,
-	.resume =	asix_resume,
-	.reset_resume =	asix_resume,
+	/*
+	 * Changing .suspend, .resume and .reset_resume
+	 * from asix implementation to standard usbnet implementation
+	 * for compability 3.12 and 4.9 kernel versions.
+	 */
+	.suspend =	usbnet_suspend,
+	.resume =	usbnet_resume,
+	.reset_resume =	usbnet_resume,
 	.disconnect =	usbnet_disconnect,
 	.supports_autosuspend = 1,
 	.disable_hub_initiated_lpm = 1,

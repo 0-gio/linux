@@ -69,6 +69,8 @@ extern struct inodes_stat_t inodes_stat;
 extern int leases_enable, lease_break_time;
 extern int sysctl_protected_symlinks;
 extern int sysctl_protected_hardlinks;
+extern int sysctl_protected_fifos;
+extern int sysctl_protected_regular;
 
 struct buffer_head;
 typedef int (get_block_t)(struct inode *inode, sector_t iblock,
@@ -2663,11 +2665,11 @@ static inline void i_readcount_inc(struct inode *inode)
 	atomic_inc(&inode->i_readcount);
 }
 #else
-static inline void i_readcount_dec(struct inode *inode)
+static inline void i_readcount_dec(struct inode *inode __maybe_unused)
 {
 	return;
 }
-static inline void i_readcount_inc(struct inode *inode)
+static inline void i_readcount_inc(struct inode *inode __maybe_unused)
 {
 	return;
 }
@@ -2758,7 +2760,7 @@ extern int insert_inode_locked(struct inode *);
 #ifdef CONFIG_DEBUG_LOCK_ALLOC
 extern void lockdep_annotate_inode_mutex_key(struct inode *inode);
 #else
-static inline void lockdep_annotate_inode_mutex_key(struct inode *inode) { };
+static inline void lockdep_annotate_inode_mutex_key(struct inode *inode __maybe_unused) { };
 #endif
 extern void unlock_new_inode(struct inode *);
 extern unsigned int get_next_ino(void);
@@ -3135,7 +3137,7 @@ static const struct file_operations __fops = {				\
 }
 
 static inline __printf(1, 2)
-void __simple_attr_check_format(const char *fmt, ...)
+void __simple_attr_check_format(const char *fmt __maybe_unused, ...)
 {
 	/* don't do anything, just let the compiler check the arguments; */
 }

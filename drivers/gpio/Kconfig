@@ -1200,6 +1200,19 @@ endmenu
 menu "USB GPIO expanders"
 	depends on USB
 
+config GPIO_INTELCE2700
+        bool "Intel Puma7 GPIO gpio support"
+        depends on X86_PUMA7
+        depends on GPIOLIB && ACPI && X86
+        select IRQ_DOMAIN
+        help
+          This driver is for Intel CherryView.
+          Cherryview GPIO controllers provide electrical control and
+          functional muxing between all units and the GPIOs/CFIOs in
+          CHV SoC.
+
+          Say Y here to support IntelCE 2700 GPIO.
+
 config GPIO_VIPERBOARD
 	tristate "Viperboard GPIO a & b support"
 	depends on MFD_VIPERBOARD

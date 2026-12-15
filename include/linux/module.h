@@ -6,6 +6,10 @@
  * Rewritten by Richard Henderson <rth@tamu.edu> Dec 1996
  * Rewritten again by Rusty Russell, 2002
  */
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2018.
+ * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
+ */
 #include <linux/list.h>
 #include <linux/stat.h>
 #include <linux/compiler.h>
@@ -23,6 +27,7 @@
 
 #include <linux/percpu.h>
 #include <asm/module.h>
+#include <linux/static_notifier.h>
 
 /* In stripped ARM and x86-64 modules, ~ is surprisingly rare. */
 #define MODULE_SIG_STRING "~Module signature appended~\n"
@@ -86,6 +91,14 @@ extern void cleanup_module(void);
 #define module_init(x)	__initcall(x);
 
 /**
+ * static_notifier_module_init() - driver initialization entry point
+ * @x: function to be run if module is compiled as built-in. We setup
+ * static notifier and wait for some event.
+   Otherwise just run module_init() function in time of insmod
+ */
+#define static_notifier_module_init(s,f)	STATIC_NOTIFIER_REGISTER(s,f)
+
+/**
  * module_exit() - driver exit entry point
  * @x: function to be run when driver is removed
  *
@@ -127,16 +140,17 @@ extern void cleanup_module(void);
 
 /* Each module must use one module_init(). */
 #define module_init(initfn)					\
-	static inline initcall_t __inittest(void)		\
+	static inline initcall_t __maybe_unused __inittest(void)		\
 	{ return initfn; }					\
 	int init_module(void) __attribute__((alias(#initfn)));
 
 /* This is only required if you want to be unloadable. */
 #define module_exit(exitfn)					\
-	static inline exitcall_t __exittest(void)		\
+	static inline exitcall_t __maybe_unused __exittest(void)		\
 	{ return exitfn; }					\
 	void cleanup_module(void) __attribute__((alias(#exitfn)));
 
+#define static_notifier_module_init(s,f)	module_init(f)
 #endif
 
 /* This means "can be init if no module support, otherwise module load

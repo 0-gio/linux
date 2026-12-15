@@ -578,4 +578,12 @@ static __always_inline void __write_once_size(volatile void *p, void *res, int s
 # define __kprobes
 # define nokprobe_inline	inline
 #endif
+
+/*
+ * Wrap a value that may be unused so that the compiler doesn't warn about it,
+ * in a way that works with arbitrary expressions.  This generates no extra
+ * code with optimization levels Os, O1 and better.
+ */
+#define MAYBE_UNUSED_VALUE(v) ({ typeof(v) __u = (v); __u; })
+
 #endif /* __LINUX_COMPILER_H */

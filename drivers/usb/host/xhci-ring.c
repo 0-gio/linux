@@ -71,6 +71,16 @@
 #include "xhci-trace.h"
 #include "xhci-mtk.h"
 
+#if defined (CONFIG_AVM_KERNEL)
+/* 20180719 AVM/VGJ USB3 ports switchable */
+extern int usb3port_config;
+
+#define HUB_DEBOUNCE_TIMEOUT	2000
+#define HUB_DEBOUNCE_STEP	25
+#define HUB_DEBOUNCE_STABLE	100
+#endif
+
+
 /*
  * Returns zero if the TRB isn't in this segment, otherwise it returns the DMA
  * address of the TRB.
@@ -1600,6 +1610,51 @@ static void handle_port_status(struct xhci_hcd *xhci,
 			port_id);
 
 	temp = readl(port_array[faked_port_index]);
+
+#if defined (CONFIG_AVM_KERNEL)
+	/* 20180719 AVM/VGJ Disable USB3 if necessary when a device is connected */
+	if ((hcd->speed == HCD_USB3) && (temp & PORT_CONNECT)) {
+		if (!(usb3port_config & faked_port_index)) {
+			int total_time;
+
+			/* Disable Port as in xhci_hub_control */
+			xhci_warn(xhci, "Disable port %d\n", faked_port_index);
+			temp = xhci_port_state_to_neutral(temp);
+			/*
+			 * Clear all change bits, so that we get a new
+			 * connection event.
+			 */
+			temp |= PORT_CSC | PORT_PEC | PORT_WRC |
+				PORT_OCC | PORT_RC | PORT_PLC |
+				PORT_CEC;
+			writel(temp | PORT_PE,
+				port_array[faked_port_index]);
+			temp = readl(port_array[faked_port_index]);
+
+			/* Wait for the link to enter the disabled state as in hub_usb3_port_disable */
+			for (total_time = 0; ; total_time += HUB_DEBOUNCE_STEP) {
+				temp = readl(port_array[faked_port_index]);
+				xhci_warn(xhci, "waiting for port %d to disable, status = 0x%x\n", faked_port_index, temp);
+
+				if ((temp & USB_PORT_STAT_LINK_STATE) ==
+						USB_SS_PORT_LS_SS_DISABLED)
+					break;
+				if (total_time >= HUB_DEBOUNCE_TIMEOUT)
+					break;
+				msleep(HUB_DEBOUNCE_STEP);
+			}
+		}
+	}
+
+	/* 20180719 AVM/VGJ Enable USB3 if necessary when a device is disconnected */
+	if ((hcd->speed != HCD_USB3) && (temp & PORT_CSC) && !(temp & PORT_CONNECT)) {
+		if (!(usb3port_config & faked_port_index)) {
+			/* Enable port */
+			xhci_warn(xhci, "Enable port %d\n", faked_port_index);
+			xhci_set_link_state(xhci, xhci->usb3_ports, faked_port_index, USB_SS_PORT_LS_RX_DETECT);
+		}
+	}
+#endif
 	if (hcd->state == HC_STATE_SUSPENDED) {
 		xhci_dbg(xhci, "resume root hub\n");
 		usb_hcd_resume_root_hub(hcd);
@@ -1645,10 +1700,13 @@ static void handle_port_status(struct xhci_hcd *xhci,
 		}
 	}
 
-	if ((temp & PORT_PLC) && (temp & PORT_PLS_MASK) == XDEV_U0 &&
-			DEV_SUPERSPEED_ANY(temp)) {
+	if ((temp & PORT_PLC) &&
+	    DEV_SUPERSPEED_ANY(temp) &&
+	    ((temp & PORT_PLS_MASK) == XDEV_U0 ||
+	     (temp & PORT_PLS_MASK) == XDEV_U1 ||
+	     (temp & PORT_PLS_MASK) == XDEV_U2)) {
 		xhci_dbg(xhci, "resume SS port %d finished\n", port_id);
-		/* We've just brought the device into U0 through either the
+		/* We've just brought the device into U0/1/2 through either the
 		 * Resume state after a device remote wakeup, or through the
 		 * U3Exit state after a host-initiated resume.  If it's a device
 		 * initiated remote wake, don't pass up the link state change,
@@ -1676,7 +1734,7 @@ static void handle_port_status(struct xhci_hcd *xhci,
 	 * RExit to a disconnect state).  If so, let the the driver know it's
 	 * out of the RExit state.
 	 */
-	if (!DEV_SUPERSPEED_ANY(temp) &&
+	if (!DEV_SUPERSPEED_ANY(temp) && hcd->speed < HCD_USB3 &&
 			test_and_clear_bit(faked_port_index,
 				&bus_state->rexit_ports)) {
 		complete(&bus_state->rexit_done[faked_port_index]);

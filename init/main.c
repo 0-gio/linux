@@ -478,6 +478,12 @@ static void __init mm_init(void)
 	kaiser_init();
 }
 
+static void avm_reset_console(void)
+{
+	if (IS_ENABLED(CONFIG_AVM_KERNEL))
+		pr_err("\e[mWelcome to the AVM F!OS Linux kernel!\n");
+}
+
 asmlinkage __visible void __init start_kernel(void)
 {
 	char *command_line;
@@ -492,6 +498,7 @@ asmlinkage __visible void __init start_kernel(void)
 	 */
 	boot_init_stack_canary();
 
+	avm_reset_console();
 	cgroup_init_early();
 
 	local_irq_disable();
@@ -915,7 +922,7 @@ static int try_to_run_init_process(const char *init_filename)
 
 static noinline void __init kernel_init_freeable(void);
 
-#if defined(CONFIG_DEBUG_RODATA) || defined(CONFIG_SET_MODULE_RONX)
+#if defined(CONFIG_DEBUG_RODATA) || defined(CONFIG_DEBUG_SET_MODULE_RONX)
 bool rodata_enabled __ro_after_init = true;
 static int __init set_debug_rodata(char *str)
 {
