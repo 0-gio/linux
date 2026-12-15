@@ -1,5 +1,3 @@
-# Includes Intel Corporation's changes/modifications dated: 2017.
-# Changed/modified portions - Copyright © 2017, Intel Corporation.
 # ==========================================================================
 # Installing headers
 #
@@ -8,6 +6,9 @@
 # genhdr-y  - Same as header-y but in a generated/ directory
 #
 # ==========================================================================
+
+# Includes Intel Corporation's changes/modifications dated: 2017.
+# Changed/modified portions - Copyright (c) 2017, Intel Corporation.
 
 # generated header directory
 gen := $(if $(gen),$(gen),$(subst include/,include/generated/,$(obj)))
@@ -88,8 +89,9 @@ quiet_cmd_install = INSTALL $(printdir) ($(words $(all-files))\
         done;                                                           \
         touch $@
 
+# INTEL: Comment cmd-remove to allow several KBuild files with same destination-y
 quiet_cmd_remove = REMOVE  $(unwanted)
-      cmd_remove = #rm -f $(unwanted-file)
+      cmd_remove = # rm -f $(unwanted-file)
 
 quiet_cmd_check = CHECK   $(printdir) ($(words $(all-files)) files)
 # Headers list can be pretty long, xargs helps to avoid

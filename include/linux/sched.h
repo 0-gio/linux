@@ -362,6 +362,7 @@ static inline void show_state(void)
 }
 
 extern void show_regs(struct pt_regs *);
+extern void show_task_regs(struct task_struct *, struct pt_regs *);
 
 /*
  * TASK is a pointer to the task whose backtrace we want to see (or NULL for current
@@ -1742,6 +1743,7 @@ struct task_struct {
 #ifdef CONFIG_DEBUG_MUTEXES
 	/* mutex deadlock detection */
 	struct mutex_waiter *blocked_on;
+	spinlock_t	    blocked_on_ptrlock;
 #endif
 #ifdef CONFIG_TRACE_IRQFLAGS
 	unsigned int irq_events;

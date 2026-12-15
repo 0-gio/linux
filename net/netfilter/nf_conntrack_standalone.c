@@ -6,14 +6,10 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
-
 /*
 * Includes MaxLinear's changes dated: 2021.
-* Changed portions - Copyright 2020-2021, MaxLinear, Inc.
-* Includes Intel Corporation's changes dated: 2017.
-* Changed portions - Copyright 2017, IntelCorporation.
+* Changed portions - Copyright 2021-2021, MaxLinear, Inc.
 */
-
 #include <linux/types.h>
 #include <linux/netfilter.h>
 #include <linux/slab.h>

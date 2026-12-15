@@ -6,7 +6,7 @@
 #include "avm_crashlog_mrpc.h"
 #include <linux/semaphore.h>
 #include <linux/module.h>
-#include <linux/mrpc/mrpc.h>
+#include <linux/mrpc.h>
 #include <avm/watchdog/watchdog.h>
 #include <avm/tffs/tffs.h>
 
@@ -82,4 +82,4 @@ static int crashlog_server_init(void)
 
 	return 0;
 }
-module_init(crashlog_server_init);
+static_notifier_module_init(mrpc_ready, crashlog_server_init);

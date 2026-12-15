@@ -21,11 +21,6 @@
  *          15 May 2002
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #ifndef LINUX_MMC_MMC_H
 #define LINUX_MMC_MMC_H
 
@@ -356,9 +351,7 @@ struct _mmc_csd {
 #define EXT_CSD_BOOT_WP_B_PWR_WP_EN	(0x01)
 
 #define EXT_CSD_PART_CONFIG_ACC_MASK	(0x7)
-#ifdef CONFIG_ARCH_GEN3
-#define EXT_CSD_PART_CONFIG_ACC_USER	(0x0)
-#endif
+#define EXT_CSD_PART_CONFIG_USER	(0x0)
 #define EXT_CSD_PART_CONFIG_ACC_BOOT0	(0x1)
 #define EXT_CSD_PART_CONFIG_ACC_RPMB	(0x3)
 #define EXT_CSD_PART_CONFIG_ACC_GP0	(0x4)

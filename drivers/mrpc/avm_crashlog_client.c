@@ -6,7 +6,7 @@
 #include "avm_crashlog_mrpc.h"
 #include <linux/types.h>
 #include <linux/env.h>
-#include <linux/mrpc/mrpc.h>
+#include <linux/mrpc.h>
 #include <asm/byteorder.h>
 #include <avm/tffs/tffs.h>
 
@@ -25,7 +25,7 @@ static int __init crashlog_client_init(void)
 
 	return 0;
 }
-module_init(crashlog_client_init);
+static_notifier_module_init(mrpc_ready, crashlog_client_init);
 
 #ifdef CONFIG_TFFS_REMOTE_CRASHLOG_READER
 int avm_remote_crashlog_sem_down(void)

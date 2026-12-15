@@ -1577,8 +1577,9 @@ int __pud_alloc(struct mm_struct *mm, pgd_t *pgd, unsigned long address);
 #endif
 
 #if defined(__PAGETABLE_PMD_FOLDED) || !defined(CONFIG_MMU)
-static inline int __pmd_alloc(struct mm_struct *mm, pud_t *pud,
-						unsigned long address)
+static inline int __pmd_alloc(struct mm_struct __always_unused *mm,
+						pud_t __always_unused *pud,
+						unsigned long __always_unused address)
 {
 	return 0;
 }
@@ -2344,7 +2345,10 @@ extern bool kernel_page_present(struct page *page);
 static inline void
 kernel_map_pages(struct page *page, int numpages, int enable) {}
 #ifdef CONFIG_HIBERNATION
-static inline bool kernel_page_present(struct page *page) { return true; }
+static inline bool kernel_page_present(struct page __always_unused *page)
+{
+	return true;
+}
 #endif	/* CONFIG_HIBERNATION */
 static inline bool debug_pagealloc_enabled(void)
 {

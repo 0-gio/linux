@@ -10,13 +10,6 @@
  * the Free Software Foundation; either version 2 of the License, or (at
  * your option) any later version.
  */
-
-/* 
- * Includes Intel Corporation's changes/modifications dated: 2017-2018.
- * Changed/modified portions - Copyright © 2017-2018 , Intel Corporation.
- */ 
-
-
 #ifndef __SDHCI_HW_H
 #define __SDHCI_HW_H
 
@@ -26,10 +19,8 @@
 #include <linux/io.h>
 
 #include <linux/mmc/host.h>
-
-#if (defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES))
-#include <linux/sched.h>
-#include <asm-arm/arch-avalanche/generic/hw_mutex_ctrl.h>
+#ifdef CONFIG_HW_MUTEXES
+#include <linux/netip_subsystem.h>
 #endif
 
 /*
@@ -81,14 +72,13 @@
 #define  SDHCI_SPACE_AVAILABLE	0x00000400
 #define  SDHCI_DATA_AVAILABLE	0x00000800
 #define  SDHCI_CARD_PRESENT	0x00010000
-#ifdef CONFIG_ARCH_GEN3
 #define  SDHCI_CARD_IS_STABLE	0x00020000
-#endif
 #define  SDHCI_WRITE_PROTECT	0x00080000
 #define  SDHCI_DATA_LVL_MASK	0x00F00000
 #define   SDHCI_DATA_LVL_SHIFT	20
 #define   SDHCI_DATA_0_LVL_MASK	0x00100000
 #define  SDHCI_CMD_LVL		0x01000000
+#define  SDHCI_STATE_BUSY_MASK	(SDHCI_CMD_INHIBIT | SDHCI_DATA_INHIBIT)
 
 #define SDHCI_HOST_CONTROL	0x28
 #define  SDHCI_CTRL_LED		0x01
@@ -441,13 +431,9 @@ struct sdhci_host {
 #define SDHCI_QUIRK2_ACMD23_BROKEN			(1<<14)
 /* Broken Clock divider zero in controller */
 #define SDHCI_QUIRK2_CLOCK_DIV_ZERO_BROKEN		(1<<15)
-#ifdef CONFIG_ARCH_GEN3
 /* Two or more processors access the controller, HW mutex is needed to avoid
 	control conflicts. */
 #define SDHCI_QUIRK2_HW_MUTEX				(1<<16)
-/* Don't execute HS200 tuning */
-#define SDHCI_QUIRK2_DONT_TUNE_HS200			(1<<17)
-#endif
 
 	int irq;		/* Device IRQ */
 	void __iomem *ioaddr;	/* Mapped address */
@@ -481,10 +467,7 @@ struct sdhci_host {
 #define SDHCI_SIGNALING_330	(1<<14)	/* Host is capable of 3.3V signaling */
 #define SDHCI_SIGNALING_180	(1<<15)	/* Host is capable of 1.8V signaling */
 #define SDHCI_SIGNALING_120	(1<<16)	/* Host is capable of 1.2V signaling */
-#ifdef CONFIG_ARCH_GEN3
-/* Two or more processors access the controller, HW Mutex is necessary to avoid confliction*/
-#define SDHCI_DISABLE_REGISTER_WRITE    (1<<17)	/* Disable write on Host Driver - for non-destructive initialization  */
-#endif
+#define SDHCI_PANIC_SYNC	(1<<17)	/* AVM: Sync writes on panic */
 
 	unsigned int version;	/* SDHCI spec. version */
 
@@ -548,7 +531,7 @@ struct sdhci_host {
 
 	unsigned int		tuning_count;	/* Timer count for re-tuning */
 	unsigned int		tuning_mode;	/* Re-tuning mode supported by host */
-#if (defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES))
+#ifdef CONFIG_HW_MUTEXES
 	unsigned int		irq_enable_count; /* Count to enable recursive locking */
 #endif
 
@@ -556,10 +539,9 @@ struct sdhci_host {
 #define SDHCI_TUNING_MODE_2	1
 #define SDHCI_TUNING_MODE_3	2
 
-#ifdef CONFIG_ARCH_GEN3
-    struct task_struct *irq_thread;
+#ifdef CONFIG_AVM_MMC_SDHCI_ERRORSTATS
+	atomic_t errcnt[16];
 #endif
-
 	unsigned long private[0] ____cacheline_aligned;
 };
 
@@ -714,6 +696,8 @@ static inline bool sdhci_sdio_irq_enabled(struct sdhci_host *host)
 	return !!(host->flags & SDHCI_SDIO_IRQ_ENABLED);
 }
 
+void sdhci_clock_gating(struct sdhci_host *host, bool enable);
+
 u16 sdhci_calc_clk(struct sdhci_host *host, unsigned int clock,
 		   unsigned int *actual_clock);
 void sdhci_set_clock(struct sdhci_host *host, unsigned int clock);
@@ -733,11 +717,8 @@ extern int sdhci_runtime_suspend_host(struct sdhci_host *host);
 extern int sdhci_runtime_resume_host(struct sdhci_host *host);
 #endif
 
-#if (defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES))
-
-void sdhci_clock_gating(struct sdhci_host *host, bool enable);
-
-extern void sdhci_dump_status(struct sdhci_host *host);
+#ifdef CONFIG_HW_MUTEXES
+#define SDHCI_DISABLE_REGISTER_WRITE  (1<<16)
 
 #define SDHCI_HOST_SUPPORTS_HW_MUTEX(sdhci)	\
 		((sdhci)->quirks2 & SDHCI_QUIRK2_HW_MUTEX)
@@ -776,6 +757,6 @@ do{                                                                          \
   }                                                                          \
 } while(0)
 
-#endif /* CONFIG_ARCH_GEN3 */
+#endif /* CONFIG_HW_MUTEXES */
 
 #endif /* __SDHCI_HW_H */

@@ -54,6 +54,8 @@ endif # NET_VENDOR_SYNOPSYS
 
 config DWC_QOS
 	tristate "Synopsys Ethernet QOS driver"
+	depends on X86_PUMA7
+	depends on PCI
 	default y
 	---help---
 	  This driver supports Synopsys QOS GMAC core controller.

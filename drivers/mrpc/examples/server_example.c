@@ -7,7 +7,7 @@
  *
  * GPL LICENSE SUMMARY
  *
- *  Copyright(c) 2016 Intel Corporation.
+ *  Copyright(c) 2016-2018 Intel Corporation.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of version 2 of the GNU General Public License as
@@ -47,7 +47,8 @@
 #include <linux/workqueue.h>
 #include <linux/random.h>
 #include <linux/delay.h>
-#include <linux/mrpc/mrpc.h>
+#include <linux/mrpc.h>
+#include <linux/platform_device.h>
 #include "mrpc_examples.h"
 
 #define MAX_NAME_SIZE   50
@@ -67,7 +68,7 @@ struct server {
 struct servers_database {
     struct list_head servers;
     struct mutex lock;
-    struct kobject *kobj;
+    struct platform_device *pdev;
 };
 
 static struct servers_database db;
@@ -218,14 +219,15 @@ static struct mrpc_procinfo example_server_procs[] = {
     PROC(DEMO_PROC_4, demo_proc_4),
 };
 
-static ssize_t delay_get(struct kobject *kobj, struct kobj_attribute *attr,
-                         const char *buf, size_t count)
+static ssize_t delay_get(struct device *dev,
+                         struct device_attribute *attr,
+                         char *buf)
 {
 	return scnprintf(buf, PAGE_SIZE, "%d seconds\n", delay);
 }
 
-static ssize_t delay_set(struct kobject *kobj,
-                         struct kobj_attribute *attr,
+static ssize_t delay_set(struct device *dev,
+                         struct device_attribute *attr,
                          const char *buf, size_t n)
 {
 	unsigned long val;
@@ -238,11 +240,10 @@ static ssize_t delay_set(struct kobject *kobj,
 	return n;
 }
 
-static struct kobj_attribute delay_attribute =
-    __ATTR(delay, S_IWUGO|S_IRUGO, delay_get, delay_set);
+static DEVICE_ATTR(delay, S_IRUGO|S_IWUSR|S_IWGRP, delay_get, delay_set);
 
 static struct attribute *server_attrs[] = {
-    &delay_attribute.attr,
+    &dev_attr_delay.attr,
     NULL,
 };
 
@@ -251,13 +252,13 @@ static struct attribute_group server_attrs_group = {
 };
 
 /**
- * server_example_init
- * 
- * Initialize the server example driver
- * 
+ * server_example_probe
+ *
+ * Probe the server example driver
+ *
  * @return 0 for success, error code otherwise
  */
-static int __init server_example_init(void)
+static int server_example_probe(struct platform_device *pdev)
 {
     struct server *s, *tmp;
     int i, ret;
@@ -283,24 +284,19 @@ static int __init server_example_init(void)
         }
     }
 
-    db.kobj = kobject_create_and_add("mrpc_server_example", NULL);
-    if (!db.kobj) {
-        ret = -ENOMEM;
-        goto out_mrpc_unreg;
-    }
+    dev_set_drvdata(&pdev->dev, &db);
+    db.pdev = pdev;
 
-    ret = sysfs_create_group(db.kobj, &server_attrs_group);
+    ret = sysfs_create_group(&db.pdev->dev.kobj, &server_attrs_group);
     if (ret) {
         pr_err("sysfs_create_group failed (ret=%d)", ret);
-        goto out_kobject_put;
+        return ret;
     }
 
     return 0;
 
-out_kobject_put:
-    kobject_put(db.kobj);
 out_mrpc_unreg:
-    list_for_each_entry_safe(s, tmp, &db.servers, list) {
+        list_for_each_entry_safe(s, tmp, &db.servers, list) {
         mrpc_server_unregister(s->mrpc);
         list_del(&s->list);
         kfree(s);
@@ -310,29 +306,87 @@ out_mrpc_unreg:
 }
 
 /**
- * server_example_exit
- * 
+ * server_example_remove
+ *
  * Remove the server example driver
- * 
+ *
  * @return 0 for success, error code otherwise
  */
-static void __exit server_example_exit(void)
+static int server_example_remove(struct platform_device *pdev)
 {
     struct server *s, *tmp;
 
-    sysfs_remove_group(db.kobj, &server_attrs_group);
-    kobject_put(db.kobj);
+    struct servers_database *priv = platform_get_drvdata(pdev);
+
     list_for_each_entry_safe(s, tmp, &db.servers, list) {
         mrpc_server_unregister(s->mrpc);
         list_del(&s->list);
         kfree(s);
     }
+
+    sysfs_remove_group(&priv->pdev->dev.kobj, &server_attrs_group);
+
+    return 0;
+}
+
+static struct platform_driver server_example_driver = {
+    .driver = {
+    .name   = "server_example",
+    },
+    .probe = server_example_probe,
+    .remove = server_example_remove,
+};
+
+static struct platform_device *server_example_device;
+
+/**
+ * server_example_init
+ *
+ * Initialize the server example driver
+ *
+ * @return 0 for success, error code otherwise
+ */
+static int server_example_init(void)
+{
+    int ret;
+
+    ret = platform_driver_register(&server_example_driver);
+    if (ret < 0) {
+        pr_err("Failed to register server example platform driver: %d\n", ret);
+        return ret;
+    }
+
+    pr_debug("server example platform driver is registered");
+
+    server_example_device = platform_device_register_simple("server_example", -1, NULL, 0);
+    if (IS_ERR(server_example_device)) {
+        pr_err("Failed to register server example platform device\n");
+        platform_driver_unregister(&server_example_driver);
+        return PTR_ERR(server_example_device);
+    }
+
+    dev_info(&server_example_device->dev, "platform device is registered\n");
+
+    return 0;
+}
+
+/**
+ * server_example_exit
+ *
+ * Remove the server example driver
+ *
+ * @return 0 for success, error code otherwise
+ */
+static void __exit server_example_exit(void)
+{
+    platform_device_unregister(server_example_device);
+    platform_driver_unregister(&server_example_driver);
 }
 
 /******************************************************/
 /**    Module Declarations                           **/
 /******************************************************/
-module_init(server_example_init);
+static_notifier_module_init(mrpc_ready, server_example_init);
 module_exit(server_example_exit);
 module_param(num_servers, uint, 0644);
 MODULE_PARM_DESC(num_servers, "number of servers");

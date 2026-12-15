@@ -6,10 +6,7 @@
 #include <linux/kern_levels.h>
 #include <linux/linkage.h>
 #include <linux/cache.h>
-
-#if defined(CONFIG_AVM_KERNEL)
 #include <linux/avm_printk.h>
-#endif
 
 extern const char linux_banner[];
 extern const char linux_proc_banner[];
@@ -149,6 +146,8 @@ static inline void printk_nmi_flush(void) { }
 static inline void printk_nmi_flush_on_panic(void) { }
 #endif /* PRINTK_NMI */
 
+struct task_struct;
+
 #ifdef CONFIG_PRINTK
 asmlinkage __printf(5, 0)
 int vprintk_emit(int facility, int level,
@@ -157,14 +156,6 @@ int vprintk_emit(int facility, int level,
 
 asmlinkage __printf(1, 0)
 int vprintk(const char *fmt, va_list args);
-
-#ifdef CONFIG_AVM_ENHANCED
-asmlinkage __printf(1, 2) __cold
-int printk_linux(const char *fmt, ...);
-
-extern void vprintk_restore(void); /* depreciated: use printk_avm_console_bend() instead */
-extern int printk_avm_console_bend(unsigned int activate);
-#endif
 
 asmlinkage __printf(5, 6) __cold
 int printk_emit(int facility, int level,
@@ -204,8 +195,8 @@ u32 log_buf_len_get(void);
 void log_buf_kexec_setup(void);
 void __init setup_log_buf(int early);
 __printf(1, 2) void dump_stack_set_arch_desc(const char *fmt, ...);
-void dump_stack_print_info(const char *log_lvl);
-void show_regs_print_info(const char *log_lvl);
+void dump_stack_print_info(const char *log_lvl, struct task_struct *task);
+void show_regs_print_info(const char *log_lvl, struct task_struct *task);
 #else
 static inline __printf(1, 0)
 int vprintk(const char *s, va_list args)
@@ -222,25 +213,12 @@ int printk_deferred(const char *s, ...)
 {
 	return 0;
 }
-
-#ifdef CONFIG_AVM_ENHANCED
-static inline __printf(1, 2) __cold
-int printk_linux(const char *fmt, ...)
-{
-	return 0;
-}
-static inline int printk_avm_console_bend(unsigned int activate) {
-	return 0;
-}
-#endif
-
 static inline int printk_ratelimit(void)
 {
 	return 0;
 }
-static inline bool printk_timed_ratelimit(
-			  unsigned long *caller_jiffies,
-			  unsigned int interval_msec)
+static inline bool printk_timed_ratelimit(unsigned long *caller_jiffies,
+					  unsigned int interval_msec)
 {
 	return false;
 }
@@ -271,11 +249,11 @@ static inline __printf(1, 2) void dump_stack_set_arch_desc(const char *fmt, ...)
 {
 }
 
-static inline void dump_stack_print_info(const char *log_lvl)
+static inline void dump_stack_print_info(const char *log_lvl, struct task_struct *task)
 {
 }
 
-static inline void show_regs_print_info(const char *log_lvl)
+static inline void show_regs_print_info(const char *log_lvl, struct task_struct *task)
 {
 }
 #endif
@@ -494,20 +472,13 @@ extern void print_hex_dump_bytes(const char *prefix_str, int prefix_type,
 				 const void *buf, size_t len);
 #endif /* defined(CONFIG_DYNAMIC_DEBUG) */
 #else
-static inline void print_hex_dump(const char *level,
-				  const char *prefix_str,
-				  int prefix_type,
-				  int rowsize,
-				  int groupsize,
-				  const void *buf,
-				  size_t len,
-				  bool ascii)
+static inline void print_hex_dump(const char *level, const char *prefix_str,
+				  int prefix_type, int rowsize, int groupsize,
+				  const void *buf, size_t len, bool ascii)
 {
 }
-static inline void print_hex_dump_bytes(const char *prefix_str,
-					int prefix_type,
-					const void *buf,
-					size_t len)
+static inline void print_hex_dump_bytes(const char *prefix_str, int prefix_type,
+					const void *buf, size_t len)
 {
 }
 

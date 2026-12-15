@@ -425,12 +425,16 @@ static int nfnl_cthelper_new(struct net *net, struct sock *nfnl,
 		helper = cur;
 		break;
 	}
+	rcu_read_unlock();
 
 	if (helper == NULL)
 		ret = nfnl_cthelper_create(tb, &tuple);
 	else
 		ret = nfnl_cthelper_update(tb, helper);
 
+	return ret;
+err:
+	rcu_read_unlock();
 	return ret;
 }
 
@@ -651,7 +655,7 @@ static int nfnl_cthelper_get(struct net *net, struct sock *nfnl,
 		}
 
 		ret = netlink_unicast(nfnl, skb2, NETLINK_CB(skb).portid,
-				      MSG_DONTWAIT);
+				      MSG_DONTWAIT, 0);
 		if (ret > 0)
 			ret = 0;
 
@@ -667,6 +671,7 @@ static int nfnl_cthelper_del(struct net *net, struct sock *nfnl,
 {
 	char *helper_name = NULL;
 	struct nf_conntrack_helper *cur;
+	struct hlist_node *tmp;
 	struct nf_conntrack_tuple tuple;
 	bool tuple_set = false, found = false;
 	struct nfnl_cthelper *nlcth, *n;

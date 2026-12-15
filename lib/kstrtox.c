@@ -420,7 +420,7 @@ int f(const char __user *s, size_t count, unsigned int base, type *res,	\
 {									\
 	/* sign, base 2 representation, newline, terminator */		\
 	char buf[1 + sizeof(type) * 8 + 1 + 1];				\
-	char *b = buf, *c;						\
+	char *b = buf, *c = NULL;					\
 									\
 	count = min(count, sizeof(buf) - 1);				\
 	if (copy_from_user(buf, s, count))				\

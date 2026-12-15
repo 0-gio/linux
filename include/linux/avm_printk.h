@@ -10,7 +10,7 @@
  */
 #error linux/avm_printk.h has to be included from linux/printk.h
 #endif
- 
+
 /* für printk-Spezialfälle:
  *   printk_linux():
  *	 FORCE_PRINTK_LINUX_FACILITIES_VALUE verodert mit facility-Value in
@@ -32,10 +32,17 @@
 
 #ifdef CONFIG_PRINTK
 
+extern int force_printk_avm;
+
 asmlinkage __printf(1, 2) __cold
 int printk_linux(const char *fmt, ...);
 
+#if IS_ENABLED(CONFIG_AVM_PRINTK)
 extern int printk_avm_console_bend(unsigned int activate);
+#else
+static inline int printk_avm_console_bend(unsigned int activate) { return 0; }
+#endif
+
 static inline void vprintk_restore(void)
 	__attribute__((deprecated("Use printk_avm_console_bend() instead")));
 

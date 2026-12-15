@@ -1,7 +1,3 @@
-/*
-Includes Intel Corporation's changes/modifications dated: 2017.
-Changed/modified portions - Copyright © 2017, Intel Corporation.
-*/
 #ifndef _LINUX_IRQ_H
 #define _LINUX_IRQ_H
 
@@ -518,9 +514,6 @@ extern void handle_percpu_devid_irq(struct irq_desc *desc);
 extern void handle_bad_irq(struct irq_desc *desc);
 extern void handle_nested_irq(unsigned int irq);
 
-#define do_edge_IRQ      handle_edge_irq
-#define do_level_IRQ     handle_level_irq
-
 extern int irq_chip_compose_msi_msg(struct irq_data *data, struct msi_msg *msg);
 extern int irq_chip_pm_get(struct irq_data *data);
 extern int irq_chip_pm_put(struct irq_data *data);
@@ -580,8 +573,6 @@ irq_set_handler(unsigned int irq, irq_flow_handler_t handle)
 {
 	__irq_set_handler(irq, handle, 0, NULL);
 }
-
-#define set_irq_handler irq_set_handler
 
 /*
  * Set a highlevel chained flow handler for a given IRQ.
