@@ -1,12 +1,12 @@
 # vim: set autoread filetype=make:
 #
-# Auto-generated at 1.66.1.8-release_psq19p2-v1.66.8
-# while generating for vr9
+# Auto-generated at build-89038-dirty
+# while generating for Fritz_Box_HW212
 #
 ARCH = mips
 export ARCH
 
-ADD_FILE_PID = vr9
+ADD_FILE_PID = Fritz_Box_HW212
 export ADD_FILE_PID
 
 CROSS_COMPILE = mips-buildroot-linux-uclibc-
