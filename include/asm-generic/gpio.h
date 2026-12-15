@@ -55,10 +55,6 @@ struct module;
  *	handled is (base + ngpio - 1).
  * @can_sleep: flag must be set iff get()/set() methods sleep, as they
  *	must while accessing GPIO expander chips over I2C or SPI
- * @names: if set, must be an array of strings to use as alternative
- *      names for the GPIOs in this chip. Any entry in the array
- *      may be NULL if there is no alias for the GPIO, however the
- *      array must be @ngpio entries long.
  *
  * A gpio_chip can help platforms abstract various sources of GPIOs so
  * they can all be accessed through a common programing interface.
@@ -96,7 +92,6 @@ struct gpio_chip {
 						struct gpio_chip *chip);
 	int			base;
 	u16			ngpio;
-	char			**names;
 	unsigned		can_sleep:1;
 	unsigned		exported:1;
 };
@@ -180,12 +175,12 @@ static inline void gpio_set_value_cansleep(unsigned gpio, int value)
 
 /* sysfs support is only available with gpiolib, where it's optional */
 
-static inline int gpio_export(unsigned gpio, bool direction_may_change)
+static inline int gpio_export(unsigned gpio __attribute__((unused)), bool direction_may_change __attribute__((unused)))
 {
 	return -ENOSYS;
 }
 
-static inline void gpio_unexport(unsigned gpio)
+static inline void gpio_unexport(unsigned gpio __attribute__((unused)))
 {
 }
 #endif	/* CONFIG_GPIO_SYSFS */

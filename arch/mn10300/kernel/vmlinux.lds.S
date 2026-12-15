@@ -27,7 +27,10 @@ SECTIONS
   _stext = .;
   _text = .;			/* Text and read-only data */
   .text : {
-	HEAD_TEXT
+	*(
+	.text.head
+	.text
+	)
 	TEXT_TEXT
 	SCHED_TEXT
 	LOCK_TEXT
@@ -38,10 +41,14 @@ SECTIONS
 
   _etext = .;			/* End of text section */
 
-  EXCEPTION_TABLE(16)
+  . = ALIGN(16);		/* Exception table */
+  __start___ex_table = .;
+  __ex_table : { *(__ex_table) }
+  __stop___ex_table = .;
+
   BUG_TABLE
 
-  RO_DATA(PAGE_SIZE)
+  RODATA
 
   /* writeable */
   .data : {			/* Data */
@@ -49,19 +56,27 @@ SECTIONS
 	CONSTRUCTORS
 	}
 
-  .data_nosave : { NOSAVE_DATA; }
+  . = ALIGN(PAGE_SIZE);
+  __nosave_begin = .;
+  .data_nosave : { *(.data.nosave) }
+  . = ALIGN(PAGE_SIZE);
+  __nosave_end = .;
 
-  .data.page_aligned : { PAGE_ALIGNED_DATA(PAGE_SIZE); }
-  .data.cacheline_aligned : { CACHELINE_ALIGNED_DATA(32); }
+  . = ALIGN(PAGE_SIZE);
+  .data.page_aligned : { *(.data.idt) }
+
+  . = ALIGN(32);
+  .data.cacheline_aligned : { *(.data.cacheline_aligned) }
 
   /* rarely changed data like cpu maps */
   . = ALIGN(32);
   .data.read_mostly : AT(ADDR(.data.read_mostly)) {
-	READ_MOSTLY_DATA(32);
+	*(.data.read_mostly)
 	_edata = .;		/* End of data section */
   }
 
-  .data.init_task : { INIT_TASK_DATA(THREAD_SIZE); }
+  . = ALIGN(THREAD_SIZE);	/* init_task */
+  .data.init_task : { *(.data.init_task) }
 
   /* might get freed after init */
   . = ALIGN(PAGE_SIZE);
@@ -76,18 +91,23 @@ SECTIONS
   __init_begin = .;
   .init.text : {
 	_sinittext = .;
-	INIT_TEXT;
+	*(.init.text)
 	_einittext = .;
   }
-  .init.data : { INIT_DATA; }
-  .setup.init : { INIT_SETUP(16); }
+  .init.data : { *(.init.data) }
+  . = ALIGN(16);
+  __setup_start = .;
+  .setup.init : { KEEP(*(.init.setup)) }
+  __setup_end = .;
 
   __initcall_start = .;
   .initcall.init : {
 	INITCALLS
   }
   __initcall_end = .;
-  .con_initcall.init : { CON_INITCALL; }
+  __con_initcall_start = .;
+  .con_initcall.init : { *(.con_initcall.init) }
+  __con_initcall_end = .;
 
   SECURITY_INIT
   . = ALIGN(4);
@@ -97,17 +117,28 @@ SECTIONS
  .altinstr_replacement : { *(.altinstr_replacement) }
   /* .exit.text is discard at runtime, not link time, to deal with references
      from .altinstructions and .eh_frame */
-	.exit.text : { EXIT_TEXT; }
-	.exit.data : { EXIT_DATA; }
+  .exit.text : { *(.exit.text) }
+  .exit.data : { *(.exit.data) }
 
-  .init.ramfs : { INIT_RAM_FS; }
+#ifdef CONFIG_BLK_DEV_INITRD
+  . = ALIGN(PAGE_SIZE);
+  __initramfs_start = .;
+  .init.ramfs : { *(.init.ramfs) }
+  __initramfs_end = .;
+#endif
 
   PERCPU(32)
   . = ALIGN(PAGE_SIZE);
   __init_end = .;
   /* freed after init ends here */
 
-  BSS_SECTION(0, PAGE_SIZE, 4)
+  __bss_start = .;		/* BSS */
+  .bss : {
+	*(.bss.page_aligned)
+	*(.bss)
+  }
+  . = ALIGN(4);
+  __bss_stop = .;
 
   _end = . ;
 
@@ -117,7 +148,7 @@ SECTIONS
 
   /* Sections to be discarded */
   /DISCARD/ : {
-	EXIT_CALL
+	*(.exitcall.exit)
 	}
 
   STABS_DEBUG

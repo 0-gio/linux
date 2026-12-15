@@ -25,7 +25,8 @@ mem_init(void)
 	int codesize, reservedpages, datasize, initsize;
 	unsigned long tmp;
 
-	BUG_ON(!mem_map);
+	if(!mem_map)
+		BUG();
 
 	/* max/min_low_pfn was set by setup.c
 	 * now we just copy it to some other necessary places...

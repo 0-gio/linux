@@ -86,7 +86,7 @@ match_policy_out(const struct sk_buff *skb, const struct xt_policy_info *info,
 		 unsigned short family)
 {
 	const struct xt_policy_elem *e;
-	const struct dst_entry *dst = skb_dst(skb);
+	const struct dst_entry *dst = skb->dst;
 	int strict = info->flags & XT_POLICY_MATCH_STRICT;
 	int i, pos;
 
@@ -124,6 +124,13 @@ policy_mt(const struct sk_buff *skb, const struct xt_match_param *par)
 		ret = info->flags & XT_POLICY_MATCH_NONE ? true : false;
 	else if (info->flags & XT_POLICY_MATCH_NONE)
 		ret = false;
+#ifdef CONFIG_IPSEC_AP_SUPPORT
+	if (info->flags & XT_POLICY_MATCH_IN)
+	{
+        	if((skb->apFlowData.flags1 & (1 << AP_FLAG1_IS_IPSEC_DECRYPTED_BIT )))
+			ret = true;
+	}
+#endif
 
 	return ret;
 }

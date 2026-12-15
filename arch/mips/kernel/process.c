@@ -42,7 +42,16 @@
 #include <asm/isadep.h>
 #include <asm/inst.h>
 #include <asm/stacktrace.h>
+#if defined(CONFIG_AVM_POWER)
+#include <linux/avm_power.h>
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+#include <linux/avm_profile.h>
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
+
+void (*pm_idle)(void)  = NULL;
+EXPORT_SYMBOL(pm_idle);
 /*
  * The idle thread. There's no useful work to be done, so just try to conserve
  * power and have a low exit latency (ie sit in a loop waiting for somebody to
@@ -50,29 +59,31 @@
  */
 void __noreturn cpu_idle(void)
 {
-	int cpu;
-
-	/* CPU is going idle. */
-	cpu = smp_processor_id();
-
 	/* endless idle loop with no priority at all */
 	while (1) {
 		tick_nohz_stop_sched_tick(1);
-		while (!need_resched() && cpu_online(cpu)) {
+		while (!need_resched()) {
+#if defined(CONFIG_AVM_POWER)
+                avm_cpu_wait_start();
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 #ifdef CONFIG_MIPS_MT_SMTC
 			extern void smtc_idle_loop_hook(void);
 
 			smtc_idle_loop_hook();
 #endif
-			if (cpu_wait)
+			if (pm_idle)
+				(*pm_idle)();
+
+			if (cpu_wait) {
 				(*cpu_wait)();
+            }
+#if defined(CONFIG_AVM_POWER)
+            avm_cpu_wait_end();
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 		}
-#ifdef CONFIG_HOTPLUG_CPU
-		if (!cpu_online(cpu) && !cpu_isset(cpu, cpu_callin_map) &&
-		    (system_state == SYSTEM_RUNNING ||
-		     system_state == SYSTEM_BOOTING))
-			play_dead();
-#endif
+#if defined(CONFIG_AVM_POWER)
+        avm_cpu_wait_info();
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 		tick_nohz_restart_sched_tick();
 		preempt_enable_no_resched();
 		schedule();
@@ -110,7 +121,7 @@ void flush_thread(void)
 {
 }
 
-int copy_thread(unsigned long clone_flags, unsigned long usp,
+int copy_thread(int nr, unsigned long clone_flags, unsigned long usp,
 	unsigned long unused, struct task_struct *p, struct pt_regs *regs)
 {
 	struct thread_info *ti = task_thread_info(p);
@@ -132,8 +143,7 @@ int copy_thread(unsigned long clone_flags, unsigned long usp,
 
 	/* set up new TSS. */
 	childregs = (struct pt_regs *) childksp - 1;
-	/*  Put the stack after the struct pt_regs.  */
-	childksp = (unsigned long) childregs;
+ 	childksp = (unsigned long) childregs;
 	*childregs = *regs;
 	childregs->regs[7] = 0;	/* Clear error flag */
 

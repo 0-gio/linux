@@ -1,7 +1,6 @@
 #ifndef _LINUX_ICMPV6_H
 #define _LINUX_ICMPV6_H
 
-#include <linux/types.h>
 #include <asm/byteorder.h>
 
 struct icmp6hdr {
@@ -175,16 +174,16 @@ struct icmp6_filter {
 
 
 extern void				icmpv6_send(struct sk_buff *skb,
-						    u8 type, u8 code,
+						    int type, int code,
 						    __u32 info, 
 						    struct net_device *dev);
 
 extern int				icmpv6_init(void);
-extern int				icmpv6_err_convert(u8 type, u8 code,
+extern int				icmpv6_err_convert(int type, int code,
 							   int *err);
 extern void				icmpv6_cleanup(void);
 extern void				icmpv6_param_prob(struct sk_buff *skb,
-							  u8 code, int pos);
+							  int code, int pos);
 
 struct flowi;
 struct in6_addr;

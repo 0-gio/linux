@@ -45,14 +45,6 @@ config MTD_PARTITIONS
 	  devices. Partitioning on NFTL 'devices' is a different - that's the
 	  'normal' form of partitioning used on a block device.
 
-config MTD_TESTS
-	tristate "MTD tests support"
-	depends on m
-	help
-	  This option includes various MTD tests into compilation. The tests
-	  should normally be compiled as kernel modules. The modules perform
-	  various checks and verifications when loaded.
-
 config MTD_REDBOOT_PARTS
 	tristate "RedBoot partition table parsing"
 	depends on MTD_PARTITIONS
@@ -154,8 +146,7 @@ config MTD_AFS_PARTS
 
 	  You will still need the parsing functions to be called by the driver
 	  for your particular device. It won't happen automatically. The
-	  'armflash' map driver (CONFIG_MTD_ARM_INTEGRATOR) does this, for
-	  example.
+	  'armflash' map driver (CONFIG_MTD_ARMFLASH) does this, for example.
 
 config MTD_OF_PARTS
 	tristate "Flash partition map based on OF description"
@@ -325,7 +316,13 @@ source "drivers/mtd/nand/Kconfig"
 
 source "drivers/mtd/onenand/Kconfig"
 
-source "drivers/mtd/lpddr/Kconfig"
+
+
+
+if LANTIQ
+#IFX plaform specific
+source "drivers/mtd/Kconfig.ifx"
+endif
 
 source "drivers/mtd/ubi/Kconfig"
 

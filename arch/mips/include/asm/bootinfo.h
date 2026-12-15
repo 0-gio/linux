@@ -49,6 +49,13 @@
 #define MACH_MSP7120_EVAL       3	/* PMC-Sierra MSP7120 Evaluation */
 #define MACH_MSP7120_GW         4	/* PMC-Sierra MSP7120 Residential GW */
 #define MACH_MSP7120_FPGA       5	/* PMC-Sierra MSP7120 Emulation */
+
+#define MACH_GROUP_DANUBE      26      /* Infineon DANUBE */
+#define MACH_GROUP_AMAZON_SE   27      /* Infineon Amazon_SE  */
+#define MACH_GROUP_AMAZON_S    28      /* Infineon Amazon_S    */
+#define MACH_GROUP_AR9         29      /* Infineon AR9    */
+#define MACH_GROUP_VR9         30      /* Infineon VDSL CPE VR9 */
+
 #define MACH_MSP_OTHER        255	/* PMC-Sierra unknown board type */
 
 /*

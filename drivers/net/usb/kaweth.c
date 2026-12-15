@@ -31,10 +31,12 @@
  ****************************************************************/
 
 /* TODO:
+ * Fix in_interrupt() problem
  * Develop test procedures for USB net interfaces
  * Run test procedures
  * Fix bugs from previous two steps
  * Snoop other OSs for any tricks we're not doing
+ * SMP locking
  * Reduce arbitrary timeouts
  * Smart multicast support
  * Temporary MAC change support
@@ -249,6 +251,7 @@ struct kaweth_device
 	struct net_device_stats stats;
 };
 
+
 /****************************************************************
  *     kaweth_control
  ****************************************************************/
@@ -280,9 +283,9 @@ static int kaweth_control(struct kaweth_device *kaweth,
 
 	dr->bRequestType= requesttype;
 	dr->bRequest = request;
-	dr->wValue = cpu_to_le16(value);
-	dr->wIndex = cpu_to_le16(index);
-	dr->wLength = cpu_to_le16(size);
+	dr->wValue = cpu_to_le16p(&value);
+	dr->wIndex = cpu_to_le16p(&index);
+	dr->wLength = cpu_to_le16p(&size);
 
 	return kaweth_internal_control_msg(kaweth->dev,
 					pipe,
@@ -513,9 +516,8 @@ static void int_callback(struct urb *u)
 {
 	struct kaweth_device *kaweth = u->context;
 	int act_state;
-	int status = u->status;
 
-	switch (status) {
+	switch (u->status) {
 	case 0:			/* success */
 		break;
 	case -ECONNRESET:	/* unlink */
@@ -596,7 +598,6 @@ static void kaweth_usb_receive(struct urb *urb)
 {
 	struct kaweth_device *kaweth = urb->context;
 	struct net_device *net = kaweth->net;
-	int status = urb->status;
 
 	int count = urb->actual_length;
 	int count2 = urb->transfer_buffer_length;
@@ -605,30 +606,14 @@ static void kaweth_usb_receive(struct urb *urb)
 
 	struct sk_buff *skb;
 
-	if (unlikely(status == -EPIPE)) {
-		kaweth->stats.rx_errors++;
+	if(unlikely(urb->status == -ECONNRESET || urb->status == -ESHUTDOWN))
+	/* we are killed - set a flag and wake the disconnect handler */
+	{
 		kaweth->end = 1;
 		wake_up(&kaweth->term_wait);
-		dbg("Status was -EPIPE.");
 		return;
 	}
-	if (unlikely(status == -ECONNRESET || status == -ESHUTDOWN)) {
-		/* we are killed - set a flag and wake the disconnect handler */
-		kaweth->end = 1;
-		wake_up(&kaweth->term_wait);
-		dbg("Status was -ECONNRESET or -ESHUTDOWN.");
-		return;
-	}
-	if (unlikely(status == -EPROTO || status == -ETIME ||
-		     status == -EILSEQ)) {
-		kaweth->stats.rx_errors++;
-		dbg("Status was -EPROTO, -ETIME, or -EILSEQ.");
-		return;
-	}
-	if (unlikely(status == -EOVERFLOW)) {
-		kaweth->stats.rx_errors++;
-		dbg("Status was -EOVERFLOW.");
-	}
+
 	spin_lock(&kaweth->device_lock);
 	if (IS_BLOCKED(kaweth->status)) {
 		spin_unlock(&kaweth->device_lock);
@@ -636,10 +621,10 @@ static void kaweth_usb_receive(struct urb *urb)
 	}
 	spin_unlock(&kaweth->device_lock);
 
-	if(status && status != -EREMOTEIO && count != 1) {
+	if(urb->status && urb->status != -EREMOTEIO && count != 1) {
 		err("%s RX status: %d count: %d packet_len: %d",
                            net->name,
-			   status,
+			   urb->status,
 			   count,
 			   (int)pkt_len);
 		kaweth_resubmit_rx_urb(kaweth, GFP_ATOMIC);
@@ -790,11 +775,10 @@ static void kaweth_usb_transmit_complete(struct urb *urb)
 {
 	struct kaweth_device *kaweth = urb->context;
 	struct sk_buff *skb = kaweth->tx_skb;
-	int status = urb->status;
 
-	if (unlikely(status != 0))
-		if (status != -ENOENT)
-			dbg("%s: TX status %d.", kaweth->net->name, status);
+	if (unlikely(urb->status != 0))
+		if (urb->status != -ENOENT)
+			dbg("%s: TX status %d.", kaweth->net->name, urb->status);
 
 	netif_wake_queue(kaweth->net);
 	dev_kfree_skb_irq(skb);
@@ -810,7 +794,7 @@ static int kaweth_start_xmit(struct sk_buff *skb, struct net_device *net)
 
 	int res;
 
-	spin_lock_irq(&kaweth->device_lock);
+	spin_lock(&kaweth->device_lock);
 
 	kaweth_async_set_rx_mode(kaweth);
 	netif_stop_queue(net);
@@ -828,7 +812,7 @@ static int kaweth_start_xmit(struct sk_buff *skb, struct net_device *net)
 		if (!copied_skb) {
 			kaweth->stats.tx_errors++;
 			netif_start_queue(net);
-			spin_unlock_irq(&kaweth->device_lock);
+			spin_unlock(&kaweth->device_lock);
 			return 0;
 		}
 	}
@@ -862,7 +846,7 @@ skip:
 		net->trans_start = jiffies;
 	}
 
-	spin_unlock_irq(&kaweth->device_lock);
+	spin_unlock(&kaweth->device_lock);
 
 	return 0;
 }
@@ -898,16 +882,13 @@ static void kaweth_set_rx_mode(struct net_device *net)
  ****************************************************************/
 static void kaweth_async_set_rx_mode(struct kaweth_device *kaweth)
 {
-	int result;
 	__u16 packet_filter_bitmap = kaweth->packet_filter_bitmap;
-
 	kaweth->packet_filter_bitmap = 0;
 	if (packet_filter_bitmap == 0)
 		return;
 
-	if (in_interrupt())
-		return;
-
+	{
+	int result;
 	result = kaweth_control(kaweth,
 				usb_sndctrlpipe(kaweth->dev, 0),
 				KAWETH_COMMAND_SET_PACKET_FILTER,
@@ -923,6 +904,7 @@ static void kaweth_async_set_rx_mode(struct kaweth_device *kaweth)
 	}
 	else {
 		dbg("Set Rx mode to %d", packet_filter_bitmap);
+	}
 	}
 }
 
@@ -990,20 +972,6 @@ static int kaweth_resume(struct usb_interface *intf)
 /****************************************************************
  *     kaweth_probe
  ****************************************************************/
-
-
-static const struct net_device_ops kaweth_netdev_ops = {
-	.ndo_open =			kaweth_open,
-	.ndo_stop =			kaweth_close,
-	.ndo_start_xmit =		kaweth_start_xmit,
-	.ndo_tx_timeout =		kaweth_tx_timeout,
-	.ndo_set_multicast_list =	kaweth_set_rx_mode,
-	.ndo_get_stats =		kaweth_netdev_stats,
-	.ndo_change_mtu =		eth_change_mtu,
-	.ndo_set_mac_address =		eth_mac_addr,
-	.ndo_validate_addr =		eth_validate_addr,
-};
-
 static int kaweth_probe(
 		struct usb_interface *intf,
 		const struct usb_device_id *id      /* from id_table */
@@ -1176,13 +1144,22 @@ err_fw:
 	memcpy(netdev->dev_addr, &kaweth->configuration.hw_addr,
                sizeof(kaweth->configuration.hw_addr));
 
-	netdev->netdev_ops = &kaweth_netdev_ops;
+	netdev->open = kaweth_open;
+	netdev->stop = kaweth_close;
+
 	netdev->watchdog_timeo = KAWETH_TX_TIMEOUT;
+	netdev->tx_timeout = kaweth_tx_timeout;
+
+	netdev->hard_start_xmit = kaweth_start_xmit;
+	netdev->set_multicast_list = kaweth_set_rx_mode;
+	netdev->get_stats = kaweth_netdev_stats;
 	netdev->mtu = le16_to_cpu(kaweth->configuration.segment_size);
 	SET_ETHTOOL_OPS(netdev, &ops);
 
 	/* kaweth is zeroed as part of alloc_netdev */
+
 	INIT_DELAYED_WORK(&kaweth->lowmem_work, kaweth_resubmit_tl);
+
 	usb_set_intfdata(intf, kaweth);
 
 #if 0

@@ -217,19 +217,7 @@ int param_set_charp(const char *val, struct kernel_param *kp)
 		return -ENOSPC;
 	}
 
-	if (kp->flags & KPARAM_KMALLOCED)
-		kfree(*(char **)kp->arg);
-
-	/* This is a hack.  We can't need to strdup in early boot, and we
-	 * don't need to; this mangled commandline is preserved. */
-	if (slab_is_available()) {
-		kp->flags |= KPARAM_KMALLOCED;
-		*(char **)kp->arg = kstrdup(val, GFP_KERNEL);
-		if (!kp->arg)
-			return -ENOMEM;
-	} else
-		*(const char **)kp->arg = val;
-
+	*(char **)kp->arg = (char *)val;
 	return 0;
 }
 
@@ -238,63 +226,44 @@ int param_get_charp(char *buffer, struct kernel_param *kp)
 	return sprintf(buffer, "%s", *((char **)kp->arg));
 }
 
-/* Actually could be a bool or an int, for historical reasons. */
 int param_set_bool(const char *val, struct kernel_param *kp)
 {
-	bool v;
-
 	/* No equals means "set"... */
 	if (!val) val = "1";
 
 	/* One of =[yYnN01] */
 	switch (val[0]) {
 	case 'y': case 'Y': case '1':
-		v = true;
-		break;
+		*(int *)kp->arg = 1;
+		return 0;
 	case 'n': case 'N': case '0':
-		v = false;
-		break;
-	default:
-		return -EINVAL;
+		*(int *)kp->arg = 0;
+		return 0;
 	}
-
-	if (kp->flags & KPARAM_ISBOOL)
-		*(bool *)kp->arg = v;
-	else
-		*(int *)kp->arg = v;
-	return 0;
+	return -EINVAL;
 }
 
 int param_get_bool(char *buffer, struct kernel_param *kp)
 {
-	bool val;
-	if (kp->flags & KPARAM_ISBOOL)
-		val = *(bool *)kp->arg;
-	else
-		val = *(int *)kp->arg;
-
 	/* Y and N chosen as being relatively non-coder friendly */
-	return sprintf(buffer, "%c", val ? 'Y' : 'N');
+	return sprintf(buffer, "%c", (*(int *)kp->arg) ? 'Y' : 'N');
 }
 
-/* This one must be bool. */
 int param_set_invbool(const char *val, struct kernel_param *kp)
 {
-	int ret;
-	bool boolval;
+	int boolval, ret;
 	struct kernel_param dummy;
 
 	dummy.arg = &boolval;
-	dummy.flags = KPARAM_ISBOOL;
 	ret = param_set_bool(val, &dummy);
 	if (ret == 0)
-		*(bool *)kp->arg = !boolval;
+		*(int *)kp->arg = !boolval;
 	return ret;
 }
 
 int param_get_invbool(char *buffer, struct kernel_param *kp)
 {
-	return sprintf(buffer, "%c", (*(bool *)kp->arg) ? 'N' : 'Y');
+	return sprintf(buffer, "%c", (*(int *)kp->arg) ? 'N' : 'Y');
 }
 
 /* We break the rule and mangle the string. */
@@ -601,15 +570,6 @@ void module_param_sysfs_remove(struct module *mod)
 	}
 }
 #endif
-
-void destroy_params(const struct kernel_param *params, unsigned num)
-{
-	unsigned int i;
-
-	for (i = 0; i < num; i++)
-		if (params[i].flags & KPARAM_KMALLOCED)
-			kfree(*(char **)params[i].arg);
-}
 
 static void __init kernel_add_sysfs_param(const char *name,
 					  struct kernel_param *kparam,
