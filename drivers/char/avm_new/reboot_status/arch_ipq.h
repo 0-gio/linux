@@ -46,8 +46,8 @@ static char *arch_get_mailbox(void)
 	}
 #endif /* defined(CONFIG_OF_AVM_DT) */
 	mailbox = (char *)AVM_REBOOT_STRING_LOCATION;
-	pr_err("No reserved memory for avm_reboot_string found. Setting mailbox to fallback 0x%08x\n",
-	       (uint32_t)mailbox);
+	pr_err("No reserved memory for avm_reboot_string found. Setting mailbox to fallback 0x%px\n",
+	       mailbox);
 	return mailbox;
 }
 

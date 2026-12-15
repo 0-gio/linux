@@ -25,10 +25,7 @@
 \*-----------------------------------------------------------------------------------------------*/
 #define MODULE_NAME   "tffs"
 #define MAX_ENV_ENTRY TFFS_MAX_ENV_ENTRY
-#if defined(FLASH_ENV_ENTRY_SIZE)
-	#undef FLASH_ENV_ENTRY_SIZE
-#endif
-#define FLASH_ENV_ENTRY_SIZE 256
+#define FLASH_ENV_ENTRY_SIZE URLADER_ENV_VALUE_MAX
 
 #ifdef CONFIG_TFFS_AUTO_INIT
 #  define __tffs_init __init
@@ -54,9 +51,9 @@
 #define TFFS_EVENT_BIT_TRIGGER (BITS_PER_LONG - 1)
 #define TFFS_EVENT_BIT_CLEANUP 0
 #define TFFS_EVENT_BIT_PANIC   1
-#define TFFS_EVENT_TRIGGER     (1 << TFFS_EVENT_BIT_TRIGGER)
-#define TFFS_EVENT_CLEANUP     (1 << TFFS_EVENT_BIT_CLEANUP)
-#define TFFS_EVENT_PANIC       (1 << TFFS_EVENT_BIT_PANIC)
+#define TFFS_EVENT_TRIGGER     (1UL << TFFS_EVENT_BIT_TRIGGER)
+#define TFFS_EVENT_CLEANUP     (1UL << TFFS_EVENT_BIT_CLEANUP)
+#define TFFS_EVENT_PANIC       (1UL << TFFS_EVENT_BIT_PANIC)
 
 enum tffs3_types {
 	tffs3_type_legacy,
@@ -110,7 +107,7 @@ struct tffs_cdev {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-extern void tffs_send_event(unsigned int event);
+extern void tffs_send_event(unsigned long event);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -125,8 +122,8 @@ size_t avm_urlader_build_name_table(unsigned char *buffer, size_t max_len);
 \*------------------------------------------------------------------------------------------*/
 extern struct tffs_core_handle *TFFS3_Open(enum _tffs_id, enum tffs3_handle_mode);
 extern int TFFS3_Close(struct tffs_core_handle *);
-extern int TFFS3_Read(struct tffs_core_handle *, unsigned char *, unsigned int *);
-extern int TFFS3_Write(struct tffs_core_handle *, const uint8_t *, unsigned int, unsigned int);
+extern int TFFS3_Read(struct tffs_core_handle *, unsigned char *, size_t *);
+extern int TFFS3_Write(struct tffs_core_handle *, const uint8_t *, size_t, unsigned int);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -243,7 +240,7 @@ extern int TFFS3_Cleanup(struct tffs_core_handle *);
 extern int TFFS3_Create_Index(void);
 extern int TFFS3_Info(struct tffs_core_handle *, unsigned int *);
 extern void TFFS3_Panic_Lock(void);
-extern void tffs_send_event(unsigned int event);
+extern void tffs_send_event(unsigned long event);
 
 extern char *__avm_urlader_env_get_value(const char *var);
 

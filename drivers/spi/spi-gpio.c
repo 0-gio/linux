@@ -244,19 +244,9 @@ static int spi_gpio_set_direction(struct spi_device *spi, bool output)
 	if (output)
 		return gpiod_direction_output(spi_gpio->mosi, 1);
 
-	/*
-	 * Only change MOSI to an input if using 3WIRE mode.
-	 * Otherwise, MOSI could be left floating if there is
-	 * no pull resistor connected to the I/O pin, or could
-	 * be left logic high if there is a pull-up. Transmitting
-	 * logic high when only clocking MISO data in can put some
-	 * SPI devices in to a bad state.
-	 */
-	if (spi->mode & SPI_3WIRE) {
-		ret = gpiod_direction_input(spi_gpio->mosi);
-		if (ret)
-			return ret;
-	}
+	ret = gpiod_direction_input(spi_gpio->mosi);
+	if (ret)
+		return ret;
 	/*
 	 * Send a turnaround high impedance cycle when switching
 	 * from output to input. Theoretically there should be
@@ -367,12 +357,15 @@ static int spi_gpio_probe(struct platform_device *pdev)
 	struct spi_gpio			*spi_gpio;
 	struct device			*dev = &pdev->dev;
 	struct spi_bitbang		*bb;
+	const struct of_device_id	*of_id;
+
+	of_id = of_match_device(spi_gpio_dt_ids, &pdev->dev);
 
 	master = devm_spi_alloc_master(dev, sizeof(*spi_gpio));
 	if (!master)
 		return -ENOMEM;
 
-	if (pdev->dev.of_node)
+	if (of_id)
 		status = spi_gpio_probe_dt(pdev, master);
 	else
 		status = spi_gpio_probe_pdata(pdev, master);

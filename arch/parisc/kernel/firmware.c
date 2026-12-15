@@ -4,8 +4,7 @@
  *
  *	PDC == Processor Dependent Code
  *
- * See PDC documentation at
- * https://parisc.wiki.kernel.org/index.php/Technical_Documentation
+ * See http://www.parisc-linux.org/documentation/index.html
  * for documentation describing the entry points and calling
  * conventions defined below.
  *
@@ -51,7 +50,7 @@
  *					prumpf	991016	
  */
 
-#include <linux/stdarg.h>
+#include <stdarg.h>
 
 #include <linux/delay.h>
 #include <linux/init.h>
@@ -1230,7 +1229,7 @@ static char __attribute__((aligned(64))) iodc_dbuf[4096];
  */
 int pdc_iodc_print(const unsigned char *str, unsigned count)
 {
-	unsigned int i, found = 0;
+	unsigned int i;
 	unsigned long flags;
 
 	for (i = 0; i < count;) {
@@ -1239,7 +1238,6 @@ int pdc_iodc_print(const unsigned char *str, unsigned count)
 			iodc_dbuf[i+0] = '\r';
 			iodc_dbuf[i+1] = '\n';
 			i += 2;
-			found = 1;
 			goto print;
 		default:
 			iodc_dbuf[i] = str[i];
@@ -1256,7 +1254,7 @@ print:
                     __pa(iodc_retbuf), 0, __pa(iodc_dbuf), i, 0);
         spin_unlock_irqrestore(&pdc_lock, flags);
 
-	return i - found;
+	return i;
 }
 
 #if !defined(BOOTLOADER)

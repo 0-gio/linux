@@ -7,8 +7,7 @@
 #define _SHA_H_
 
 #include <crypto/scatterwalk.h>
-#include <crypto/sha1.h>
-#include <crypto/sha2.h>
+#include <crypto/sha.h>
 
 #include "common.h"
 #include "core.h"
@@ -46,6 +45,7 @@ struct qce_sha_reqctx {
 	unsigned int buflen;
 	unsigned long flags;
 	struct scatterlist *src_orig;
+	u8 *result_orig;
 	unsigned int nbytes_orig;
 	int src_nents;
 	__be32 byte_count[2];

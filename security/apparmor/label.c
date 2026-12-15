@@ -309,8 +309,10 @@ out:
 }
 
 
-void aa_label_destroy(struct aa_label *label)
+static void label_destroy(struct aa_label *label)
 {
+	struct aa_label *tmp;
+
 	AA_BUG(!label);
 
 	if (!label_isprofile(label)) {
@@ -326,13 +328,16 @@ void aa_label_destroy(struct aa_label *label)
 		}
 	}
 
-	if (label->proxy) {
-		if (rcu_dereference_protected(label->proxy->label, true) == label)
-			rcu_assign_pointer(label->proxy->label, NULL);
-		aa_put_proxy(label->proxy);
-	}
+	if (rcu_dereference_protected(label->proxy->label, true) == label)
+		rcu_assign_pointer(label->proxy->label, NULL);
+
 	aa_free_secid(label->secid);
 
+	tmp = rcu_dereference_protected(label->proxy->label, true);
+	if (tmp == label)
+		rcu_assign_pointer(label->proxy->label, NULL);
+
+	aa_put_proxy(label->proxy);
 	label->proxy = (struct aa_proxy *) PROXY_POISON + 1;
 }
 
@@ -341,7 +346,7 @@ void aa_label_free(struct aa_label *label)
 	if (!label)
 		return;
 
-	aa_label_destroy(label);
+	label_destroy(label);
 	kfree(label);
 }
 
@@ -1777,13 +1782,13 @@ void aa_label_seq_xprint(struct seq_file *f, struct aa_ns *ns,
 			AA_DEBUG("label print error");
 			return;
 		}
-		seq_puts(f, str);
+		seq_printf(f, "%s", str);
 		kfree(str);
 	} else if (display_mode(ns, label, flags))
 		seq_printf(f, "%s (%s)", label->hname,
 			   label_modename(ns, label, flags));
 	else
-		seq_puts(f, label->hname);
+		seq_printf(f, "%s", label->hname);
 }
 
 void aa_label_xprintk(struct aa_ns *ns, struct aa_label *label, int flags,

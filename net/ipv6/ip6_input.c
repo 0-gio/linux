@@ -14,10 +14,6 @@
  *	Mitsuru KANDA @USAGI and
  *	YOSHIFUJI Hideaki @USAGI: Remove ipv6_parse_exthdrs().
  */
-/*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
- */
 
 #define pr_fmt(fmt) "IPv6: " fmt
 
@@ -38,7 +34,6 @@
 
 #include <net/sock.h>
 #include <net/snmp.h>
-#include <net/udp.h>
 
 #include <net/ipv6.h>
 #include <net/protocol.h>
@@ -50,26 +45,23 @@
 #include <net/xfrm.h>
 #include <net/inet_ecn.h>
 #include <net/dst_metadata.h>
-
 #include <avm/pa/avm_pa.h>
 
+INDIRECT_CALLABLE_DECLARE(void udp_v6_early_demux(struct sk_buff *));
+INDIRECT_CALLABLE_DECLARE(void tcp_v6_early_demux(struct sk_buff *));
 static void ip6_rcv_finish_core(struct net *net, struct sock *sk,
 				struct sk_buff *skb)
 {
-	if (READ_ONCE(net->ipv4.sysctl_ip_early_demux) &&
-	    !skb_dst(skb) && !skb->sk) {
-		switch (ipv6_hdr(skb)->nexthdr) {
-		case IPPROTO_TCP:
-			if (READ_ONCE(net->ipv4.sysctl_tcp_early_demux))
-				tcp_v6_early_demux(skb);
-			break;
-		case IPPROTO_UDP:
-			if (READ_ONCE(net->ipv4.sysctl_udp_early_demux))
-				udp_v6_early_demux(skb);
-			break;
-		}
-	}
+	void (*edemux)(struct sk_buff *skb);
 
+	if (net->ipv4.sysctl_ip_early_demux && !skb_dst(skb) && skb->sk == NULL) {
+		const struct inet6_protocol *ipprot;
+
+		ipprot = rcu_dereference(inet6_protos[ipv6_hdr(skb)->nexthdr]);
+		if (ipprot && (edemux = READ_ONCE(ipprot->early_demux)))
+			INDIRECT_CALL_2(edemux, tcp_v6_early_demux,
+					udp_v6_early_demux, skb);
+	}
 	if (!skb_valid_dst(skb))
 		ip6_route_input(skb);
 }
@@ -97,27 +89,11 @@ static void ip6_sublist_rcv_finish(struct list_head *head)
 	}
 }
 
-static bool ip6_can_use_hint(const struct sk_buff *skb,
-			     const struct sk_buff *hint)
-{
-	return hint && !skb_dst(skb) &&
-	       ipv6_addr_equal(&ipv6_hdr(hint)->daddr, &ipv6_hdr(skb)->daddr);
-}
-
-static struct sk_buff *ip6_extract_route_hint(const struct net *net,
-					      struct sk_buff *skb)
-{
-	if (fib6_routes_require_src(net) || fib6_has_custom_rules(net))
-		return NULL;
-
-	return skb;
-}
-
 static void ip6_list_rcv_finish(struct net *net, struct sock *sk,
 				struct list_head *head)
 {
-	struct sk_buff *skb, *next, *hint = NULL;
 	struct dst_entry *curr_dst = NULL;
+	struct sk_buff *skb, *next;
 	struct list_head sublist;
 
 	INIT_LIST_HEAD(&sublist);
@@ -131,15 +107,9 @@ static void ip6_list_rcv_finish(struct net *net, struct sock *sk,
 		skb = l3mdev_ip6_rcv(skb);
 		if (!skb)
 			continue;
-
-		if (ip6_can_use_hint(skb, hint))
-			skb_dst_copy(skb, hint);
-		else
-			ip6_rcv_finish_core(net, sk, skb);
+		ip6_rcv_finish_core(net, sk, skb);
 		dst = skb_dst(skb);
 		if (curr_dst != dst) {
-			hint = ip6_extract_route_hint(net, skb);
-
 			/* dispatch old sublist */
 			if (!list_empty(&sublist))
 				ip6_sublist_rcv_finish(&sublist);
@@ -156,7 +126,7 @@ static void ip6_list_rcv_finish(struct net *net, struct sock *sk,
 static struct sk_buff *ip6_rcv_core(struct sk_buff *skb, struct net_device *dev,
 				    struct net *net)
 {
-	struct ipv6hdr *hdr;
+	const struct ipv6hdr *hdr;
 	u32 pkt_len;
 	struct inet6_dev *idev;
 
@@ -283,23 +253,10 @@ static struct sk_buff *ip6_rcv_core(struct sk_buff *skb, struct net_device *dev,
 		}
 	}
 
-#ifdef CONFIG_INTEL_NS_DEVICE_FILTER
-	if (hdr->nexthdr == IPPROTO_ICMPV6)
-	{
-		struct icmp6hdr *icmpv6_hdr;
-		icmpv6_hdr = icmp6_hdr(skb);
-		if (icmpv6_hdr->icmp6_type == NDISC_NEIGHBOUR_SOLICITATION)
-		{
-			if (intel_ns_handler (skb->dev,&(hdr->daddr),IFA_F_TENTATIVE) == 0)
-			goto drop;
-		}
-	}
-#endif
 	rcu_read_unlock();
 
 	/* Must drop socket now because of tproxy. */
-	if (!skb_sk_is_prefetched(skb))
-		skb_orphan(skb);
+	skb_orphan(skb);
 
 	return skb;
 err:
@@ -361,10 +318,10 @@ void ipv6_list_rcv(struct list_head *head, struct packet_type *pt,
 		list_add_tail(&skb->list, &sublist);
 	}
 	/* dispatch final sublist */
-	if (!list_empty(&sublist))
-		ip6_sublist_rcv(&sublist, curr_dev, curr_net);
+	ip6_sublist_rcv(&sublist, curr_dev, curr_net);
 }
 
+INDIRECT_CALLABLE_DECLARE(int udpv6_rcv(struct sk_buff *));
 INDIRECT_CALLABLE_DECLARE(int tcp_v6_rcv(struct sk_buff *));
 
 /*
@@ -480,7 +437,7 @@ discard:
 	kfree_skb(skb);
 }
 
-int ip6_input_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
+static int ip6_input_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
 	rcu_read_lock();
 	ip6_protocol_deliver_rcu(net, skb, 0, false);
@@ -488,7 +445,7 @@ int ip6_input_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
 
 	return 0;
 }
-EXPORT_SYMBOL(ip6_input_finish);
+
 
 int ip6_input(struct sk_buff *skb)
 {

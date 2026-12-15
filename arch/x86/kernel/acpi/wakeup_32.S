@@ -60,7 +60,7 @@ save_registers:
 	popl	saved_context_eflags
 
 	movl	$ret_point, saved_eip
-	RET
+	ret
 
 
 restore_registers:
@@ -70,7 +70,7 @@ restore_registers:
 	movl	saved_context_edi, %edi
 	pushl	saved_context_eflags
 	popfl
-	RET
+	ret
 
 SYM_CODE_START(do_suspend_lowlevel)
 	call	save_processor_state
@@ -86,12 +86,12 @@ SYM_CODE_START(do_suspend_lowlevel)
 ret_point:
 	call	restore_registers
 	call	restore_processor_state
-	RET
+	ret
 SYM_CODE_END(do_suspend_lowlevel)
 
 .data
 ALIGN
-SYM_DATA(saved_magic,	.long 0)
+ENTRY(saved_magic)	.long	0
 saved_eip:		.long 0
 
 # saved registers

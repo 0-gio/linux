@@ -7,10 +7,6 @@
  *
  *  MMC card bus driver model
  */
-/*
- * Includes Intel Corporation's changes/modifications dated: 2011, 2017, 2018.
- * Changed/modified portions - Copyright (c) 2011-2018, Intel Corporation.
- */
 
 #include <linux/export.h>
 #include <linux/device.h>
@@ -72,7 +68,6 @@ mmc_bus_uevent(struct device *dev, struct kobj_uevent_env *env)
 {
 	struct mmc_card *card = mmc_dev_to_card(dev);
 	const char *type;
-	unsigned int i;
 	int retval = 0;
 
 	switch (card->type) {
@@ -98,31 +93,6 @@ mmc_bus_uevent(struct device *dev, struct kobj_uevent_env *env)
 			return retval;
 	}
 
-	if (card->type == MMC_TYPE_SDIO || card->type == MMC_TYPE_SD_COMBO) {
-		retval = add_uevent_var(env, "SDIO_ID=%04X:%04X",
-					card->cis.vendor, card->cis.device);
-		if (retval)
-			return retval;
-
-		retval = add_uevent_var(env, "SDIO_REVISION=%u.%u",
-					card->major_rev, card->minor_rev);
-		if (retval)
-			return retval;
-
-		for (i = 0; i < card->num_info; i++) {
-			retval = add_uevent_var(env, "SDIO_INFO%u=%s", i+1, card->info[i]);
-			if (retval)
-				return retval;
-		}
-	}
-
-	/*
-	 * SDIO (non-combo) cards are not handled by mmc_block driver and do not
-	 * have accessible CID register which used by mmc_card_name() function.
-	 */
-	if (card->type == MMC_TYPE_SDIO)
-		return 0;
-
 	retval = add_uevent_var(env, "MMC_NAME=%s", mmc_card_name(card));
 	if (retval)
 		return retval;
@@ -144,12 +114,14 @@ static int mmc_bus_probe(struct device *dev)
 	return drv->probe(card);
 }
 
-static void mmc_bus_remove(struct device *dev)
+static int mmc_bus_remove(struct device *dev)
 {
 	struct mmc_driver *drv = to_mmc_driver(dev->driver);
 	struct mmc_card *card = mmc_dev_to_card(dev);
 
 	drv->remove(card);
+
+	return 0;
 }
 
 static void mmc_bus_shutdown(struct device *dev)
@@ -159,16 +131,6 @@ static void mmc_bus_shutdown(struct device *dev)
 	struct mmc_host *host = card->host;
 	int ret;
 
-	/*
-	 * When typing 'reboot' on Atom shell, Atom is going down (and turn off
-	 * the eMMC) At the end it notify to the PMC on the reboot request,
-	 * then the PMC notify to the ARM, with RSWARN message,
-	 * then the ARM start the reboot process, but every access
-	 * to eMMC is failing. This work around will not turn off the eMMC
-	 * if the capability is set
-	 */
-	if (host->caps2 & MMC_CAP2_NO_SHUTDOWN_BUS)
-		return;
 	if (dev->driver && drv->shutdown)
 		drv->shutdown(card);
 

@@ -15,8 +15,8 @@
 
 /* debug */
 #ifdef CONFIG_DVB_B2C2_FLEXCOP_DEBUG
-#define dprintk(level, args...) \
-	do { if ((debug & (level))) printk(args); } while (0)
+#define dprintk(level,args...) \
+	do { if ((debug & level)) printk(args); } while (0)
 
 #define debug_dump(b, l, method) do {\
 	int i; \
@@ -27,8 +27,8 @@
 
 #define DEBSTATUS ""
 #else
-#define dprintk(level, args...) no_printk(args)
-#define debug_dump(b, l, method) do { } while (0)
+#define dprintk(level, args...)
+#define debug_dump(b, l, method)
 #define DEBSTATUS " (debugging is not enabled)"
 #endif
 
@@ -195,6 +195,7 @@ static int flexcop_usb_memory_req(struct flexcop_usb *fc_usb,
 		break;
 	default:
 		return -EINVAL;
+		break;
 	}
 	for (i = 0; i < len;) {
 		pagechunk =
@@ -418,9 +419,10 @@ static void flexcop_usb_transfer_exit(struct flexcop_usb *fc_usb)
 			usb_free_urb(fc_usb->iso_urb[i]);
 		}
 
-	usb_free_coherent(fc_usb->udev, fc_usb->buffer_size,
-			  fc_usb->iso_buffer, fc_usb->dma_addr);
-
+	if (fc_usb->iso_buffer != NULL)
+		usb_free_coherent(fc_usb->udev,
+			fc_usb->buffer_size, fc_usb->iso_buffer,
+			fc_usb->dma_addr);
 }
 
 static int flexcop_usb_transfer_init(struct flexcop_usb *fc_usb)
@@ -511,8 +513,6 @@ static int flexcop_usb_init(struct flexcop_usb *fc_usb)
 
 	if (fc_usb->uintf->cur_altsetting->desc.bNumEndpoints < 1)
 		return -ENODEV;
-	if (!usb_endpoint_is_isoc_in(&fc_usb->uintf->cur_altsetting->endpoint[0].desc))
-		return -ENODEV;
 
 	switch (fc_usb->udev->speed) {
 	case USB_SPEED_LOW:
@@ -525,7 +525,7 @@ static int flexcop_usb_init(struct flexcop_usb *fc_usb)
 	case USB_SPEED_HIGH:
 		info("running at HIGH speed.");
 		break;
-	case USB_SPEED_UNKNOWN:
+	case USB_SPEED_UNKNOWN: /* fall through */
 	default:
 		err("cannot handle USB speed because it is unknown.");
 		return -ENODEV;

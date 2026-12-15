@@ -4,6 +4,7 @@
 #include <linux/rtc.h>
 #include <linux/version.h>
 #include <linux/mtd/mtd.h>
+#include <asm/siginfo.h>
 
 /*
  * Sorted by developer interest: items for newer kernels/interfaces first,
@@ -66,6 +67,21 @@ static inline int mtd_erase_compat(struct mtd_info *mtd,
 {
 	return mtd_erase(mtd, instr);
 }
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 14, 0)
+#define get_task_state(t) READ_ONCE((t)->__state)
+#else
+#define get_task_state(t) ((t)->state)
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0)
+#define SEND_SIGINFO_PID PIDTYPE_PID
+#else
+#define SEND_SIGINFO_PID false
+#endif
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0)
+typedef siginfo_t kernel_siginfo_t;
 #endif
 
 #endif /* _AVM_COMPAT_MISC_H_ */

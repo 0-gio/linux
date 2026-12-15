@@ -26,6 +26,7 @@
 #include <linux/console.h>
 #include <linux/kmsg_dump.h>
 #include <avm/watchdog/watchdog.h>
+#include <asm/system_misc.h>
 #include <linux/qcom_scm.h>
 
 #include <asm/avm_enh/avm_crash_handling.h>
@@ -55,7 +56,9 @@
 #include "ar7wdt_private.h"
 
 /* IO_ADDR */
+#if IS_ENABLED(CONFIG_ARM)
 #include <asm/mach/map.h>
+#endif
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0))
 #define qti_scm_regsave qcom_scm_regsave
@@ -95,7 +98,9 @@ static spinlock_t wd_lock;
 static spinlock_t avm_rte_die_lock;
 static atomic_t wd_sync;
 static atomic_t wd_count;
+#if defined(CONFIG_AVM_FASTIRQ)
 static atomic_t wd_handling;
+#endif
 static atomic_t wd_skip_reboot_cause;
 static atomic_long_t wd_reboot_str;
 static atomic_t handling_master;
@@ -159,6 +164,7 @@ static int __init qcom_early_init(void)
 early_initcall(qcom_early_init);
 
 #if defined(CONFIG_ARCH_IPQ5018)
+#if !defined(CONFIG_ARM64)
 static __init int enable_ps_hold_reset(void)
 {
 	register u32 r0 asm("r0") = QTI_SIP_SVC_RESET_DEBUG_ID;
@@ -178,6 +184,29 @@ static __init int enable_ps_hold_reset(void)
 
 	return r0;
 }
+#else
+static __init int enable_ps_hold_reset(void)
+{
+    int ret __attribute__ ((unused)) = 0;
+	u64 x0 = QTI_SIP_SVC_RESET_DEBUG_ID;
+	u64 x1 = QTI_SIP_SVC_RESET_DEBUG_PARAM_ID;
+	u64 x2 = 1; /* disable wdog debug */
+	u64 x3 = 0; /* disable Secure Debug Image */
+
+	asm volatile(
+            "add x0, xzr, %0\n"
+            "add x1, xzr, %1\n"
+            "add x2, xzr, %2\n"
+            "add x3, xzr, %3\n"
+		     "smc	#0\n"
+             "add %0, xzr, x0\n"
+		     : "=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3)
+		     : "r"(x0), "r"(x1), "r"(x2), "r"(x3)
+		     : "cc");
+
+	return (u32)x0;
+}
+#endif
 early_initcall(enable_ps_hold_reset);
 #endif
 
@@ -214,15 +243,15 @@ static int qcom_wdt_start(struct qcom_wdt *wdt)
 {
 	if (wdt && wdt->initialized) {
 		writel_relaxed(0, wdt->wdt_enable);
-		dmb();
+		dmb(0b1111);
 		writel_relaxed(1, wdt->wdt_reset);
-		dmb();
+		dmb(0b1111);
 		writel_relaxed(wdt->timeout * wdt->rate, wdt->wdt_bark_time);
 		writel_relaxed((wdt->timeout * 2) * wdt->rate,
 			       wdt->wdt_bite_time);
-		dmb();
+		dmb(0b1111);
 		writel_relaxed(1, wdt->wdt_enable);
-		dmb();
+		dmb(0b1111);
 	} else {
 		pr_err("Watchdog is not initialized, can't force reboot\n");
 	}
@@ -288,7 +317,7 @@ struct pt_regs *collect_pregs(void)
 	}
 #endif
 	avm_die_pregs = *pregs;
-	dsb();
+	dsb(0b1111);
 
 	barrier();
 
@@ -388,7 +417,7 @@ static enum avm_rte_die_return_code avm_handle_die_panic(const char *str,
 			pregs = collect_pregs();
 		} else {
 			avm_die_pregs = *regs;
-			dsb();
+			dsb(0b1111);
 
 			barrier();
 
@@ -421,6 +450,9 @@ enum avm_rte_die_return_code avm_rte_die(const char *str, struct pt_regs *regs)
 
 		console_verbose();
 		bust_spinlocks(1);
+#ifdef CONFIG_SHOW_NOTIFIER_IF_OOPS
+		show_notifier_if_oops = raw_smp_processor_id();
+#endif
 
 		/* you may start printing again from here on ... */
 		pr_emerg("[avm_rte_die]: crashed_cpu is CPU#%d, continuing in SVC\n", avm_get_crashed_cpu());
@@ -607,7 +639,7 @@ static void die_with_mode_switch(const char *str, struct pt_regs *regs, int err)
 	priv_regs = regs;
 	priv_err = err;
 
-	dsb();
+	dsb(0b1111);
 
 	barrier();
 
@@ -625,6 +657,7 @@ static void die_with_mode_switch(const char *str, struct pt_regs *regs, int err)
 	die(priv_str, priv_regs, priv_err);
 }
 
+#ifndef CONFIG_ARM64
 static inline unsigned long read_ISFR(void)
 {
 	unsigned long value;
@@ -656,6 +689,101 @@ static inline unsigned long read_DFAR(void)
 	__asm__ __volatile__ ("   MRC p15, 0, %0, c6, c0, 0\n" : "=r" (value));
 	return value;
 }
+#endif // #ifndef CONFIG_ARM64
+
+#ifdef CONFIG_ARM64
+static inline unsigned long read_EL1_Auxiliary_Fault_Status_Register0(void)
+{
+	unsigned long value;
+
+	__asm__ __volatile__ ("   MRS %0, AFSR0_EL1\n" : "=r" (value));
+	return value;
+}
+static inline unsigned long read_EL1_Auxiliary_Fault_Status_Register1(void)
+{
+	unsigned long value;
+
+	__asm__ __volatile__ ("   MRS %0, AFSR1_EL1\n" : "=r" (value));
+	return value;
+}
+static inline unsigned long read_EL1_Fault_Address_Register(void)
+{
+	unsigned long value;
+
+	__asm__ __volatile__ ("   MRS %0, FAR_EL1\n" : "=r" (value));
+	return value;
+}
+static inline unsigned long read_EL1_Physical_Fault_Address_Register(void)
+{
+	unsigned long value = 0UL;
+	unsigned long valid;
+	__asm__ __volatile__ ("   MRS %0, ESR_EL1\n" : "=r" (valid));
+    if ((valid & (1 << 14)) == 0) {
+        return (unsigned long)-1L;
+    }
+
+//	__asm__ __volatile__ ("   MRS %0, PFAR_EL1\n" : "=r" (value));
+	return value;
+}
+
+
+static const char *ExceptionSyndromeRegister_IFSC_Name[] = {
+	[0b000000] = "ESR_EL1, Exception SyndromeMeaning Address size fault, level 0 of translation or translation table base register.",
+	[0b000001] = "Address size fault, level 1.",
+	[0b000010] = "Address size fault, level 2.",
+	[0b000011] = "Address size fault, level 3.",
+	[0b000100] = "Translation fault, level 0.",
+	[0b000101] = "Translation fault, level 1.",
+	[0b000110] = "Translation fault, level 2.",
+	[0b000111] = "Translation fault, level 3.",
+	[0b001001] = "Access flag fault, level 1.",
+	[0b001010] = "Access flag fault, level 2.",
+	[0b001011] = "Access flag fault, level 3.",
+	[0b001000] = "Access flag fault, level 0.",
+	[0b001100] = "Permission fault, level 0.",
+	[0b001101] = "Permission fault, level 1.",
+	[0b001110] = "Permission fault, level 2.",
+	[0b001111] = "Permission fault, level 3.",
+	[0b010000] = "Synchronous External abort, not on translation table walk or hardware update of translation table.",
+	[0b010010] = "Synchronous External abort on translation table walk or hardware update of translation table, level -2.",
+	[0b010011] = "Synchronous External abort on translation table walk or hardware update of translation table, level -1.",
+	[0b010100] = "Synchronous External abort on translation table walk or hardware update of translation table, level 0.",
+	[0b010101] = "Synchronous External abort on translation table walk or hardware update of translation table, level 1.",
+	[0b010110] = "Synchronous External abort on translation table walk or hardware update of translation table, level 2.",
+	[0b010111] = "Synchronous External abort on translation table walk or hardware update of translation table, level 3.",
+	[0b011000] = "Synchronous parity or ECC error on memory access, not on translation table walk.  Synchronous parity or ECC",
+	[0b011011] = "Error on memory access on translation table walk or hardware update of translation table, level -1.",
+	[0b011100] = "Synchronous parity or ECC error on memory access on translation table walk or hardware update of translation table, level 0.",
+	[0b011101] = "Synchronous parity or ECC error on memory access on translation table walk or Register (EL1) Applies when hardware update of translation table, level 1.",
+	[0b011110] = "Synchronous parity or ECC error on memory access on translation table walk or hardware update of translation table, level 2.",
+	[0b011111] = "Synchronous parity or ECC error on memory access on translation table walk or hardware update of translation table, level 3.",
+	[0b100010] = "Granule Protection Fault on translation table walk or hardware update of translation table, level -2.",
+	[0b100011] = "Granule Protection Fault on translation table walk or hardware update of translation table, level -1.",
+	[0b100100] = "Granule Protection Fault on translation table walk or hardware update of translation table, level 0.",
+	[0b100101] = "Granule Protection Fault on translation table walk or hardware update of translation table, level 1.",
+	[0b100110] = "Granule Protection Fault on translation table walk or hardware update of translation table, level 2.",
+	[0b100111] = "Granule Protection Fault on translation table walk or hardware update of translation table, level 3.",
+	[0b101000] = "Granule Protection Fault, not on translation table walk or hardware update of translation table.",
+	[0b101001] = "Address size fault, level -1.",
+	[0b101010] = "Translation fault, level -2.",
+	[0b101011] = "Translation fault, level -1.",
+	[0b101100] = "Address Size fault, level -2.",
+	[0b110000] = "TLB conflict abort.",
+	[0b110001] = "Unsupported atomic hardware update fault."
+};
+
+const char *get_ExceptionSyndromeRegister_IFSC_Name(unsigned int IFSC) {
+    if (IFSC < ARRAY_SIZE(ExceptionSyndromeRegister_IFSC_Name)) {
+        const char *name = ExceptionSyndromeRegister_IFSC_Name[IFSC];
+        if (name)
+            return name;
+    }
+    return "Unknown cause";
+}
+
+
+
+#endif // #ifdef CONFIG_ARM64
 
 /**
  */
@@ -679,28 +807,24 @@ static irqreturn_t wdt_bark_isr(int irq, void *arg)
 #endif
 	struct pt_regs *pregs;
 	unsigned int cpu = raw_smp_processor_id();
+	int is_recursive_call = in_avm_crash_handling();
+	int just_triggering = (irq == wdt->sec_wd_irq) && !is_recursive_call;
 
-	int wd_counter = 0;
 
 	pr_debug("[%s] FIQ#%d\n", __func__, irq);
 
 	if (__raw_rte_spin_trylock(&wd_lock)) {
 		/* Master Handling, wd_lock war noch frei */
 		unsigned int next_cpu;
-		int is_recursive_call = in_avm_crash_handling();
 		volatile int forced_panic = 0;
 		volatile int delay = 0;
 
-		if (wdt && (wdt->initialized) && ((irq == wdt->sec_wd_irq) && (!is_recursive_call))) {
-			/* Retry-Count erhöhen */
-			atomic_inc(&wd_count);
+		if (just_triggering)
 			pr_debug("[%s] Secure WD master on FIQ#%d, just triggering ...\n", __func__, irq);
-		}
+
 		if (is_recursive_call > 1)
 			while (1)
 				;
-
-		wd_counter = atomic_read(&wd_count);
 
 #if defined(CONFIG_AVM_FASTIRQ)
 		/* Secure watchdog reset */
@@ -711,7 +835,7 @@ static irqreturn_t wdt_bark_isr(int irq, void *arg)
 
 		/* Non-secure watchdog reset */
 		writel_relaxed(1, wdt->wdt_reset);
-		dmb();
+		dmb(0b1111);
 
 		/* catch slaves, first set them online */
 		for_each_possible_cpu(next_cpu) {
@@ -755,17 +879,26 @@ static irqreturn_t wdt_bark_isr(int irq, void *arg)
 				(void *)regs->ARM_sp, cpu);
 #endif
 
-		if ((forced_panic) || (wd_counter == 0)) {
+		if ((forced_panic || atomic_read(&wd_count) == 0) && !just_triggering) {
 			const char *buf =
 				(const char *)(atomic_long_read(&wd_reboot_str));
 
 			pr_emerg(
 				"FIQ watchdog handling, master: CPU#%d, retry counter=%d, caught slaves: %d\n",
-				cpu, wd_counter,
+				cpu, atomic_read(&wd_count),
 				atomic_read(&wd_sync));
 
+#ifndef CONFIG_ARM64
 			pr_emerg("Non secure ISFR=0x%lx, DSFR=0x%lx, IFAR=0x%lx, DFAR=0x%lx\n",
 				read_ISFR(), read_DSFR(), read_IFAR(), read_DFAR());
+#else
+			pr_emerg("EL1 Fault Register: Auxiliary Status 0x%lx 0x%lx, Address: 0x%lx\n\tPhysical Address: 0x%lx\n",
+                read_EL1_Auxiliary_Fault_Status_Register0(),
+                read_EL1_Auxiliary_Fault_Status_Register1(),
+                read_EL1_Fault_Address_Register(),
+                read_EL1_Physical_Fault_Address_Register());
+#endif
+
 
 #if defined(CONFIG_AVM_FASTIRQ)
 			if (!(avm_tz_supported_features() & AVM_TZ_FEAT_FIQ_PREEMPT)) {
@@ -841,8 +974,9 @@ static irqreturn_t wdt_bark_isr(int irq, void *arg)
 				;
 		}
 
-		/* Retry-Count erniedrigen */
-		atomic_dec(&wd_count);
+		if (!just_triggering)
+			/* Retry-Count erniedrigen */
+			atomic_dec(&wd_count);
 
 #if defined(CONFIG_AVM_FASTIRQ)
 		/* Interrupt Pending löschen */
@@ -875,9 +1009,8 @@ static irqreturn_t wdt_bark_isr(int irq, void *arg)
 				(void *)regs->ARM_pc, (void *)regs->ARM_lr,
 				(void *)regs->ARM_sp, cpu);
 #endif
-		wd_counter = atomic_read(&wd_count);
 
-		if (wd_counter == 0) {
+		if (atomic_read(&wd_count) == 0 && !just_triggering) {
 #if defined(CONFIG_AVM_FASTIRQ)
 			if (!(avm_tz_supported_features() & AVM_TZ_FEAT_FIQ_PREEMPT)) {
 				/* disable target routing of Wdt */
@@ -1158,6 +1291,20 @@ void ar7wdt_hw_init(void)
 				__func__);
 		} else {
 			wdt->sec_wd_irq = val;
+			/*
+			 * ONLY RELEVANT FOR DAKOTA / HAWKEYE
+			 * Before we register our secure wdog bark handler, we should reset the timer.
+			 * The secure wdog bark timer will trigger after 6s, which could be not enough
+			 * time between the last pet and installing our own handler for all CPUs.
+			 * It can happen that one CPU is already ready to handle the FIQ, but the other ones not.
+			 * We should be save now, because before installing our own secure wdog barkhandler,
+			 * the FIQ is still handled inside the TZ, which resets the wdog timer.
+			 */
+#if defined(CONFIG_AVM_FASTIRQ)
+			if (avm_tz_supported_features() & AVM_TZ_IS_AVM_TZ) {
+				avm_secure_wdt_pet();
+			}
+#endif
 			register_secure_wdt_bark_irq(val, wdt);
 		}
 

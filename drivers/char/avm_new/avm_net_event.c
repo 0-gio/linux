@@ -188,7 +188,7 @@ static int avm_pwrmgmnt_set_phy_state(int state)
 	port = pstate.Bits.port;
 
 	if (port >= avmnet_linkstate_cache_size) {
-		pr_debug("port=%d, setup_ports=%d\n", port,
+		pr_debug("port=%d, setup_ports=%zd\n", port,
 			 avmnet_linkstate_cache_size);
 		return -ENXIO;
 	}
@@ -259,7 +259,7 @@ static struct _avmnet_linkstate_cache *lookup_cache(struct net_device *netdev)
 	for (i = 0; i < avmnet_linkstate_cache_size; i++) {
 		if (strncmp(avmnet_linkstate_cache[i].netdev_name, netdev->name,
 			    IFNAMSIZ) == 0) {
-			pr_debug("setup cache for netdev \"%s\" on %d\n",
+			pr_debug("setup cache for netdev \"%s\" on %zu\n",
 				 netdev->name, i);
 			avmnet_linkstate_cache[i].netdev = netdev;
 			return &avmnet_linkstate_cache[i];
@@ -301,7 +301,7 @@ static void notify_avm_listeners(struct _avmnet_linkstate_cache *cache_entry)
 #endif
 
 #if defined(CONFIG_AVM_POWER)
-	pr_debug("reporting %d%% for port %d\n", cache_entry->power_percent,
+	pr_debug("reporting %u%% for port %zu\n", cache_entry->power_percent,
 		 cache_entry->avm_portnum);
 	PowerManagmentRessourceInfo(
 		powerdevice_ethernet,

@@ -103,8 +103,8 @@ avm_event_build_id_mask(struct _avm_event_id_mask *id_mask, int num_ids, ...)
 		}
 		id_mask->mask[AVM_EVENT_MASK_IDX(id)] |=
 			(avm_event_mask_fieldentry)1 << AVM_EVENT_MASK_BIT(id);
-		DBG_TRC("%s: set idx=%u bit=%d (%llx)\n", __func__,
-			AVM_EVENT_MASK_IDX(id), AVM_EVENT_MASK_BIT(id),
+		DBG_TRC("%s: set idx=%lu bit=%ld (%llx)\n", __func__,
+			(unsigned long)AVM_EVENT_MASK_IDX(id), (long)AVM_EVENT_MASK_BIT(id),
 			id_mask->mask[AVM_EVENT_MASK_IDX(id)]);
 	}
 	va_end(listPointer);
@@ -1059,7 +1059,7 @@ static int source_show(struct seq_file *seq, void *data)
 			continue;
 
 		seq_printf(seq,
-			   "Source: %-*.s sent:%5d notify: %-60pF: Function: ",
+			   "Source: %-*.s sent:%5d notify: %-60ps: Function: ",
 			   MAX_EVENT_SOURCE_NAME_LEN, S->Name, S->send_count,
 			   S->notify);
 

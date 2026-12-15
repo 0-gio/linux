@@ -110,7 +110,7 @@ enum {
 	POD_BUSY_MIDISEND
 };
 
-static const struct snd_ratden pod_ratden = {
+static struct snd_ratden pod_ratden = {
 	.num_min = 78125,
 	.num_max = 78125,
 	.num_step = 1,
@@ -159,9 +159,8 @@ static struct line6_pcm_properties pod_pcm_properties = {
 	.bytes_per_channel = 3 /* SNDRV_PCM_FMTBIT_S24_3LE */
 };
 
-
 static const char pod_version_header[] = {
-	0xf0, 0x7e, 0x7f, 0x06, 0x02
+	0xf2, 0x7e, 0x7f, 0x06, 0x02
 };
 
 static char *pod_alloc_sysex_buffer(struct usb_line6_pod *pod, int code,

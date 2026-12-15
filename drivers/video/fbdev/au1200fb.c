@@ -1040,9 +1040,6 @@ static int au1200fb_fb_check_var(struct fb_var_screeninfo *var,
 	u32 pixclock;
 	int screen_size, plane;
 
-	if (!var->pixclock)
-		return -EINVAL;
-
 	plane = fbdev->plane;
 
 	/* Make sure that the mode respect all LCD controller and
@@ -1486,7 +1483,7 @@ static int au1200fb_ioctl(struct fb_info *info, unsigned int cmd,
 }
 
 
-static const struct fb_ops au1200fb_fb_ops = {
+static struct fb_ops au1200fb_fb_ops = {
 	.owner		= THIS_MODULE,
 	.fb_check_var	= au1200fb_fb_check_var,
 	.fb_set_par	= au1200fb_fb_set_par,

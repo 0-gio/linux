@@ -312,7 +312,7 @@ void avm_debug_cleanup(void)
  */
 static int avm_debug_open(struct inode *inode, struct file *filp)
 {
-	int minor = MINOR(inode->i_rdev);
+	size_t minor = MINOR(inode->i_rdev);
 
 	filp->private_data = (void *)minor;
 	if ((minor < AVM_DEBUG_MAX_MINOR) && avm_debug_open_minor[minor]) {
@@ -331,7 +331,7 @@ static int avm_debug_open(struct inode *inode, struct file *filp)
  */
 static int avm_debug_close(struct inode *inode, struct file *filp)
 {
-	unsigned int minor = (unsigned int)filp->private_data;
+	size_t minor = (size_t)filp->private_data;
 
 	DBG_INFO("[avm_debug]: %s\n", __func__);
 	if (avm_debug_close_minor[minor]) {
@@ -348,7 +348,7 @@ static int avm_debug_close(struct inode *inode, struct file *filp)
 static long avm_debug_ioctl(struct file *filp, unsigned int cmd,
 			    unsigned long args)
 {
-	unsigned int minor = (unsigned int)filp->private_data;
+	size_t minor = (size_t)filp->private_data;
 
 	if (avm_debug_ioctl_minor[minor])
 		return (*avm_debug_ioctl_minor[minor])(filp, cmd, args);
@@ -376,20 +376,20 @@ static ssize_t avm_debug_write(struct file *filp, const char *write_buffer,
 	char Buffer[512], *p, *pa = NULL;
 
 	if (filp) {
-		unsigned int minor = (unsigned int)filp->private_data;
+		size_t minor = (size_t)filp->private_data;
 
 		if (avm_debug_write_minor[minor])
 			return (*avm_debug_write_minor[minor])(
 				filp, write_buffer, write_length, write_pos);
 	}
 	if (write_pos != NULL) {
-		DBG_INFO("[avm_debug]: write_length = %u *write_pos = 0x%llx\n",
+		DBG_INFO("[avm_debug]: write_length = %zu *write_pos = 0x%llx\n",
 			 write_length, *write_pos);
 	}
 
 	if (write_length >= sizeof(Buffer)) {
 		write_length = sizeof(Buffer) - 1;
-		DBG_NOTE("[avm_debug] long line reduce to %u bytes\n",
+		DBG_NOTE("[avm_debug] long line reduce to %zu bytes\n",
 			 write_length);
 	}
 	if (filp == NULL) {
@@ -401,14 +401,14 @@ static ssize_t avm_debug_write(struct file *filp, const char *write_buffer,
 		}
 	}
 	Buffer[write_length] = '\0';
-	DBG_NOTE("[avm_debug] len %u = '%s'\n", write_length, Buffer);
+	DBG_NOTE("[avm_debug] len %zu = '%s'\n", write_length, Buffer);
 	p = strchr(Buffer, 0x0A);
 	if (p) {
 		*p = '\0';
 		pa = p + 1;
 		write_length = strlen(Buffer) + 1;
 		DBG_NOTE(
-			"[avm_debug] multi line reduce to %u bytes. remain %s\n",
+			"[avm_debug] multi line reduce to %zu bytes. remain %s\n",
 			write_length, pa);
 	}
 	p = Buffer;
@@ -565,8 +565,7 @@ void avm_DebugSignal(unsigned int signal)
 	if (avm_debug.init) {
 		unsigned long flags;
 
-		printk(
-			KERN_ERR "%s: %x %s %d [%s]\n", __func__, signal & 0x1F,
+		pr_notice("%s: %x %s %d [%s]\n", __func__, signal & 0x1F,
 			signal & 0x80000000 ? "user pid:" : "kernel info:",
 			(signal & ~0x80000000) >> 8, current->comm);
 		signal &= 0x1F;
@@ -587,8 +586,8 @@ asmlinkage void avm_DebugSignalLog(unsigned int signal, char *fmt, ...)
 		va_list marker;
 
 		va_start(marker, fmt);
-		pr_crit("avm_DebugSignal:");
-		vprintk_emit_nodict(0, LOGLEVEL_CRIT, fmt, marker);
+		pr_notice("avm_DebugSignal:");
+		vprintk_emit_nodict(0, LOGLEVEL_NOTICE, fmt, marker);
 		pr_cont("\n");
 		va_end(marker);
 		avm_DebugSignal(signal);

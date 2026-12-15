@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include "../../../arm64/boot/dts/qcom/Fritz_Box_HW272.dts"
+
+/ {
+	model = "AVM FRITZ!Box 5590";
+
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "272";
+		subrevision = "0";
+	};
+
+	avm-hui {
+		compatible = "avm,hui";
+		pinctrl-0 = <&avm_led_pins>;
+		pinctrl-names = "default";
+		status = "ok";
+
+		dim_leds: dim-leds {
+			brightness-range = <0>, <255>;
+			compatible = "avm,hui-generic-led-pwm";
+			led-type = "always-on";
+			pwms = <&pwm 0 1312335 0>;
+			dimmable;
+		  };
+
+		box-power@0 {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&tlmm 42 GPIO_ACTIVE_HIGH>;
+			location = <1>;
+		};
+
+		box-wlan@0 {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&tlmm 44 GPIO_ACTIVE_HIGH>;
+			location = <2>;
+		};
+
+		box-fon-dect@0 {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&tlmm 41 GPIO_ACTIVE_HIGH>;
+			location = <3>;
+		};
+
+		connect@0 {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&tlmm 15 GPIO_ACTIVE_HIGH>;
+			location = <4>;
+		};
+
+		box_info: info {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&tlmm 3 GPIO_ACTIVE_HIGH>,
+					<&tlmm 1 GPIO_ACTIVE_HIGH>;
+			location = <5>;
+			colors {
+				normal = <0x00>, <0xFF>, <0x00>;
+				error  = <0xFF>, <0x00>, <0x00>;
+			};
+		};
+
+		box-wlan@1 {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&tlmm 40 GPIO_ACTIVE_LOW>;
+		};
+
+		box-fon@1 {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&tlmm 50 GPIO_ACTIVE_LOW>;
+		};
+
+		box-connect@1 {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&tlmm 46 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	/* start of pcmlink */
+	soc {
+		tdm@0 {
+			status = "ok";
+		};
+		qca-pcm-tdm@7709000 {
+			status = "ok";
+		};
+		audio: audio@7700000 {
+			status = "ok";
+		};
+		pcm: pcm@7704000 {
+			status = "ok";
+		};
+		mbox0: mbox@7708000 {
+			status = "ok";
+		};
+		mbox1: mbox@770a000 {
+			status = "ok";
+		};
+		mbox2: mbox@770c000 {
+			status = "ok";
+		};
+		mbox3: mbox@770e000 {
+			status = "ok";
+		};
+		mbox4: mbox@7706000 {
+			status = "ok";
+		};
+		stereo0: stereo@7709000 {
+			status = "ok";
+		};
+		stereo1: stereo@770b000 {
+			status = "ok";
+		};
+		stereo2: stereo@770d000 {
+			status = "ok";
+		};
+		stereo3: stereo@770f000 {
+			status = "ok";
+		};
+		/* end of pcmlink */
+	};
+};
+

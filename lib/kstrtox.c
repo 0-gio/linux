@@ -14,12 +14,11 @@
  */
 #include <linux/ctype.h>
 #include <linux/errno.h>
-#include <linux/export.h>
-#include <linux/kstrtox.h>
+#include <linux/kernel.h>
 #include <linux/math64.h>
+#include <linux/export.h>
 #include <linux/types.h>
 #include <linux/uaccess.h>
-
 #include "kstrtox.h"
 
 const char *_parse_integer_fixup_radix(const char *s, unsigned int *base)
@@ -123,7 +122,8 @@ static int _kstrtoull(const char *s, unsigned int base, unsigned long long *res)
  * @res: Where to write the result of the conversion on success.
  *
  * Returns 0 on success, -ERANGE on overflow and -EINVAL on parsing error.
- * Preferred over simple_strtoull(). Return code must be checked.
+ * Used as a replacement for the obsolete simple_strtoull. Return code must
+ * be checked.
  */
 int kstrtoull(const char *s, unsigned int base, unsigned long long *res)
 {
@@ -146,7 +146,8 @@ EXPORT_SYMBOL(kstrtoull);
  * @res: Where to write the result of the conversion on success.
  *
  * Returns 0 on success, -ERANGE on overflow and -EINVAL on parsing error.
- * Preferred over simple_strtoll(). Return code must be checked.
+ * Used as a replacement for the obsolete simple_strtoull. Return code must
+ * be checked.
  */
 int kstrtoll(const char *s, unsigned int base, long long *res)
 {
@@ -217,7 +218,8 @@ EXPORT_SYMBOL(_kstrtol);
  * @res: Where to write the result of the conversion on success.
  *
  * Returns 0 on success, -ERANGE on overflow and -EINVAL on parsing error.
- * Preferred over simple_strtoul(). Return code must be checked.
+ * Used as a replacement for the obsolete simple_strtoull. Return code must
+ * be checked.
  */
 int kstrtouint(const char *s, unsigned int base, unsigned int *res)
 {
@@ -247,7 +249,8 @@ EXPORT_SYMBOL(kstrtouint);
  * @res: Where to write the result of the conversion on success.
  *
  * Returns 0 on success, -ERANGE on overflow and -EINVAL on parsing error.
- * Preferred over simple_strtol(). Return code must be checked.
+ * Used as a replacement for the obsolete simple_strtoull. Return code must
+ * be checked.
  */
 int kstrtoint(const char *s, unsigned int base, int *res)
 {
@@ -363,7 +366,6 @@ int kstrtobool(const char *s, bool *res)
 		default:
 			break;
 		}
-		break;
 	default:
 		break;
 	}
@@ -413,68 +415,3 @@ kstrto_from_user(kstrtou16_from_user,	kstrtou16,	u16);
 kstrto_from_user(kstrtos16_from_user,	kstrtos16,	s16);
 kstrto_from_user(kstrtou8_from_user,	kstrtou8,	u8);
 kstrto_from_user(kstrtos8_from_user,	kstrtos8,	s8);
-
-/*
- * Functions defined by this macro work the same as `kstrtox_from_user`
- * functions but they ignore leading and trailing `chars` (typically
- * whitespaces) in given string `s`.
- *
- * This macro is useful for reading /proc input which may have newline unless
- * `echo -n` is used while writing to /proc.
- */
-#define kstrto_from_user_strip(f, g, type)				\
-int f(const char __user *s, size_t count, unsigned int base, type *res,	\
-      const char *chars)						\
-{									\
-	/* sign, base 2 representation, newline, terminator */		\
-	char buf[1 + sizeof(type) * 8 + 1 + 1];				\
-	char *b = buf, *c = NULL;					\
-									\
-	count = min(count, sizeof(buf) - 1);				\
-	if (copy_from_user(buf, s, count))				\
-		return -EFAULT;						\
-									\
-	for (b[count] = '\0'; b && (c = strsep(&b, chars)) && !strlen(c); );\
-									\
-	return g(c, base, res);						\
-}									\
-EXPORT_SYMBOL(f)
-
-kstrto_from_user_strip(kstrtouint_from_user_strip,	kstrtouint,	unsigned int);
-kstrto_from_user_strip(kstrtoint_from_user_strip,	kstrtoint,	int);
-kstrto_from_user_strip(kstrtos32_from_user_strip,	kstrtos32,	s32);
-kstrto_from_user_strip(kstrtou32_from_user_strip,	kstrtou32,	u32);
-kstrto_from_user_strip(kstrtou16_from_user_strip,	kstrtou16,	u16);
-kstrto_from_user_strip(kstrtou8_from_user_strip,	kstrtou8,	u8);
-
-#define kstrto_from_user_strip_whitespaces(f, g, type)			\
-int f(const char __user *s, size_t count, type *res)			\
-{									\
-	return g(s, count, 10, res, " \n\t");				\
-}									\
-EXPORT_SYMBOL(f)
-
-kstrto_from_user_strip_whitespaces(
-	kstrtouint_from_user_strip_whitespaces,
-	kstrtouint_from_user_strip,
-	unsigned int);
-kstrto_from_user_strip_whitespaces(
-	kstrtoint_from_user_strip_whitespaces,
-	kstrtoint_from_user_strip,
-	int);
-kstrto_from_user_strip_whitespaces(
-	kstrtos32_from_user_strip_whitespaces,
-	kstrtos32_from_user_strip,
-	s32);
-kstrto_from_user_strip_whitespaces(
-	kstrtou32_from_user_strip_whitespaces,
-	kstrtou32_from_user_strip,
-	u32);
-kstrto_from_user_strip_whitespaces(
-	kstrtou16_from_user_strip_whitespaces,
-	kstrtou16_from_user_strip,
-	u16);
-kstrto_from_user_strip_whitespaces(
-	kstrtou8_from_user_strip_whitespaces,
-	kstrtou8_from_user_strip,
-	u8);

@@ -141,7 +141,7 @@ static int ar7wdt_hw_shim_nmi_enable(void)
 	 * watchdog and the timekeeping on the same cpu.  TODO: Handle this
 	 * cpu going offline.
 	 */
-	watchdog_cpu = smp_processor_id();
+	watchdog_cpu = get_boot_cpu_id();
 	ar7wdt_hw_shim_nmi_configure_bark(nmi_delay);
 
 	result = avm_nmi_timer_start(watchdog_cpu, nmi_delay);

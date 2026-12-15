@@ -22,18 +22,12 @@ int avm_read_from_file(const char *filename, char *str, int maxlen)
 		return -EINVAL;
 
 	fp = filp_open(filename, O_RDONLY, 00);
-	if (IS_ERR(fp) || (fp->f_op == 0)) {
+	if (IS_ERR(fp)) {
 		str[0] = 0;
-		return -EIO;
-	}
-	/* Lesezugriff auf File(system) erlaubt? */
-	if (fp->f_op->read == NULL) {
-		str[0] = 0;
-		filp_close(fp, NULL);
-		return -EPERM;
+		return PTR_ERR(fp);
 	}
 	bytesRead = avm_kernel_read(fp, str, maxlen - 1, &pos);
-	filp_close(fp, NULL); /* Close the file */
+	filp_close(fp, NULL);
 
 	if (bytesRead < 0)
 		str[0] = 0;

@@ -1,6 +1,5 @@
 menuconfig AVM_KERNEL
 	bool "AVM kernel enhancements"
-	select MODULES
 
 if AVM_KERNEL
 
@@ -9,36 +8,86 @@ config AVM_ENHANCED
 	select BUG_EXTRA_INFO if MIPS
 	select AVM_PROM_ENVIRONMENT
 	select AVM_RTNETLINK_ENHANCEMENT
+	select AVM_NET_SKB_INPUT_DEV
 	help
 	  Be aware: For compatibility reasons AVM_ENHANCED currently selects a
 	  list of other (smaller) AVM kernel enhancements.
 
-config AVM_WORKAROUND_DATAPIPE_PROBLEM
-	bool "Workaround for Intel Datapipe Driver problems"
-	default y
+config THREAD_SIZE_ORDER
+	int "Kernel stack size order (2^n)"
+	default 2
 	help
-	  When transfering local pakets from ATOM to ARM, packets with
-	  skb->sk != 0 (pushed to High Priority Queue) arrive on ARM,
-	  with cookie_desc->hw_nextBDPtr == 0. Also there are crashes
-	  on ATOM in "Invalidate Cache" because of illegal values in
-	  cookie_desc->hw_nextBDPtr (0x8.....).
+	  Kernel stack size order (usually 1)
+	  On 4K page size:
+	    1 ==>  8K stack
+	    2 ==> 16K stack
+	    3 ==> 32K stack
 
-	  Solution is the use of __GFP_ZERO in __alloc_skb_intel_cookie().
-
-config AVM_RDKB_MODEM_OSS_11_IFTABLE_DOT1DTPPORT_FIX
-	bool "OSS-11.31 ifTable.1/dot1dTpPort.1 RDKB fix"
-	depends on MRPC_HANDSHAKE
-	default y
+config AVM_PROM_ENVIRONMENT
+	bool "Enable AVM EVA prom environment support"
 	help
-	   Return sum of counters of devices eth0-eth3 in the functions
-	   mrpc_sgc_GetIfCounters() and mrpc_sgc_GetTpPortCounters(),
-	   when asked for counters of devices 'mgmtif0'.
+	  Adds support to access AVM's EVA environment variables.
 
-endif # AVM_KERNEL
+config OF_AVM_DT
+	bool "AVM Device Tree support (avm_hw_config table conversion and dtb build)"
+	help
+	  This option enables the generation of the avm_hw_config_table out of
+	  the device tree and generation of AVM device tree blobs.
 
-config PLATFORM_WANTS_UBIK2_ISDNSTACK_ON_CPU
-	int "Ask AVM ISDN-stack (ubik2) to bind itself to the given CPU"
-	range 0 3
-	default 1
+config OF_AVM_DT_ENV
+   	bool "prom_getenv reads environment from the chosen node of the device tree"
+	depends on OF_AVM_DT 
+	default n   	
+	help
+     	  This option enables the reading of the environment via prom_getenv from the 
+	  device tree. This option may only be enabled if the environment is passed via
+	  the device tree. (e.g. 4080)
 
-# vim: set ts=8 sw=8 ft=kconfig:
+config AVM_RTNETLINK_ENHANCEMENT
+	bool "Enable AVM rtnetlink enhancement"
+	help
+	  This enables functions like: rtnl_offload_read_lock,
+	  rtnl_offload_read_unlock, rtnl_offload_write_lock,
+	  rtnl_offload_write_unlock, wait_for_link_to_offload_cpu.
+
+config AVM_SIMPLE_PROFILING
+	bool "Enable AVM Simple Profiling"
+	depends on AVM_ENHANCED
+	default n
+
+config AVM_WIRELESS_REQUIREMENTS
+	bool "Enable requirements for AVM wireless support"
+	select WIRELESS_EXT
+	select WEXT_PRIV
+
+config HAVE_NO_AVM_GPIO
+	bool
+
+config GPIOLIB_AVM_EXTENSION
+	bool
+
+source "kernel/rte/Kconfig"
+endif
+
+config AVM_WAR_FIT_PHYS_OFS
+	hex "WAR FIT PHYS OFS"
+	default 0x00000000
+	help
+	 Simple workaround to adjust FIT addresses. Try not to use this.
+config SHOW_NOTIFIER_IF_OOPS
+	bool "Show all called notifiers at panic/die"
+	default y
+
+config QCA_NSS_AVM_FRITZ_BOX
+	bool "AVM HW PA for QCA targets with NSS"
+	default n
+	help
+	  Enable AVM PA session offloading to HW on QCA SOC targets having NSS
+	  inside.
+
+config QCA_PPE_AVM_FRITZ_BOX
+	bool "AVM HW PA for QCA targets with PPE"
+	default n
+	help
+	  Enable AVM PA session offloading to HW on QCA SOC targets having PPE
+	  inside.

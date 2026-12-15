@@ -6,7 +6,6 @@
 #include <linux/module.h>
 #include <linux/netdevice.h>
 #include <linux/utsname.h>
-#include <generated/utsrelease.h>
 
 #include "ionic.h"
 #include "ionic_bus.h"
@@ -16,6 +15,7 @@
 MODULE_DESCRIPTION(IONIC_DRV_DESCRIPTION);
 MODULE_AUTHOR("Pensando Systems, Inc");
 MODULE_LICENSE("GPL");
+MODULE_VERSION(IONIC_DRV_VERSION);
 
 static const char *ionic_error_to_str(enum ionic_status_code code)
 {
@@ -58,14 +58,10 @@ static const char *ionic_error_to_str(enum ionic_status_code code)
 		return "IONIC_RC_BAD_ADDR";
 	case IONIC_RC_DEV_CMD:
 		return "IONIC_RC_DEV_CMD";
-	case IONIC_RC_ENOSUPP:
-		return "IONIC_RC_ENOSUPP";
 	case IONIC_RC_ERROR:
 		return "IONIC_RC_ERROR";
 	case IONIC_RC_ERDMA:
 		return "IONIC_RC_ERDMA";
-	case IONIC_RC_EBAD_FW:
-		return "IONIC_RC_EBAD_FW";
 	default:
 		return "IONIC_RC_UNKNOWN";
 	}
@@ -80,7 +76,6 @@ static int ionic_error_to_errno(enum ionic_status_code code)
 	case IONIC_RC_EQTYPE:
 	case IONIC_RC_EQID:
 	case IONIC_RC_EINVAL:
-	case IONIC_RC_ENOSUPP:
 		return -EINVAL;
 	case IONIC_RC_EPERM:
 		return -EPERM;
@@ -148,16 +143,12 @@ static const char *ionic_opcode_to_str(enum ionic_cmd_opcode opcode)
 		return "IONIC_CMD_LIF_SETATTR";
 	case IONIC_CMD_LIF_GETATTR:
 		return "IONIC_CMD_LIF_GETATTR";
-	case IONIC_CMD_LIF_SETPHC:
-		return "IONIC_CMD_LIF_SETPHC";
 	case IONIC_CMD_RX_MODE_SET:
 		return "IONIC_CMD_RX_MODE_SET";
 	case IONIC_CMD_RX_FILTER_ADD:
 		return "IONIC_CMD_RX_FILTER_ADD";
 	case IONIC_CMD_RX_FILTER_DEL:
 		return "IONIC_CMD_RX_FILTER_DEL";
-	case IONIC_CMD_Q_IDENTIFY:
-		return "IONIC_CMD_Q_IDENTIFY";
 	case IONIC_CMD_Q_INIT:
 		return "IONIC_CMD_Q_INIT";
 	case IONIC_CMD_Q_CONTROL:
@@ -174,14 +165,6 @@ static const char *ionic_opcode_to_str(enum ionic_cmd_opcode opcode)
 		return "IONIC_CMD_FW_DOWNLOAD";
 	case IONIC_CMD_FW_CONTROL:
 		return "IONIC_CMD_FW_CONTROL";
-	case IONIC_CMD_FW_DOWNLOAD_V1:
-		return "IONIC_CMD_FW_DOWNLOAD_V1";
-	case IONIC_CMD_FW_CONTROL_V1:
-		return "IONIC_CMD_FW_CONTROL_V1";
-	case IONIC_CMD_VF_GETATTR:
-		return "IONIC_CMD_VF_GETATTR";
-	case IONIC_CMD_VF_SETATTR:
-		return "IONIC_CMD_VF_SETATTR";
 	default:
 		return "DEVCMD_UNKNOWN";
 	}
@@ -189,26 +172,17 @@ static const char *ionic_opcode_to_str(enum ionic_cmd_opcode opcode)
 
 static void ionic_adminq_flush(struct ionic_lif *lif)
 {
-	struct ionic_desc_info *desc_info;
-	unsigned long irqflags;
-	struct ionic_queue *q;
+	struct ionic_queue *adminq = &lif->adminqcq->q;
 
-	spin_lock_irqsave(&lif->adminq_lock, irqflags);
-	if (!lif->adminqcq) {
-		spin_unlock_irqrestore(&lif->adminq_lock, irqflags);
-		return;
+	spin_lock(&lif->adminq_lock);
+
+	while (adminq->tail != adminq->head) {
+		memset(adminq->tail->desc, 0, sizeof(union ionic_adminq_cmd));
+		adminq->tail->cb = NULL;
+		adminq->tail->cb_arg = NULL;
+		adminq->tail = adminq->tail->next;
 	}
-
-	q = &lif->adminqcq->q;
-
-	while (q->tail_idx != q->head_idx) {
-		desc_info = &q->info[q->tail_idx];
-		memset(desc_info->desc, 0, sizeof(union ionic_adminq_cmd));
-		desc_info->cb = NULL;
-		desc_info->cb_arg = NULL;
-		q->tail_idx = (q->tail_idx + 1) & (q->num_descs - 1);
-	}
-	spin_unlock_irqrestore(&lif->adminq_lock, irqflags);
+	spin_unlock(&lif->adminq_lock);
 }
 
 static int ionic_adminq_check_err(struct ionic_lif *lif,
@@ -243,72 +217,62 @@ static void ionic_adminq_cb(struct ionic_queue *q,
 {
 	struct ionic_admin_ctx *ctx = cb_arg;
 	struct ionic_admin_comp *comp;
+	struct device *dev;
 
 	if (!ctx)
 		return;
 
 	comp = cq_info->cq_desc;
+	dev = &q->lif->netdev->dev;
 
 	memcpy(&ctx->comp, comp, sizeof(*comp));
 
-	dev_dbg(q->dev, "comp admin queue command:\n");
+	dev_dbg(dev, "comp admin queue command:\n");
 	dynamic_hex_dump("comp ", DUMP_PREFIX_OFFSET, 16, 1,
 			 &ctx->comp, sizeof(ctx->comp), true);
 
 	complete_all(&ctx->work);
 }
 
-int ionic_adminq_post(struct ionic_lif *lif, struct ionic_admin_ctx *ctx)
+static int ionic_adminq_post(struct ionic_lif *lif, struct ionic_admin_ctx *ctx)
 {
-	struct ionic_desc_info *desc_info;
-	unsigned long irqflags;
-	struct ionic_queue *q;
+	struct ionic_queue *adminq = &lif->adminqcq->q;
 	int err = 0;
 
-	spin_lock_irqsave(&lif->adminq_lock, irqflags);
-	if (!lif->adminqcq) {
-		spin_unlock_irqrestore(&lif->adminq_lock, irqflags);
-		return -EIO;
-	}
+	WARN_ON(in_interrupt());
 
-	q = &lif->adminqcq->q;
-
-	if (!ionic_q_has_space(q, 1)) {
+	spin_lock(&lif->adminq_lock);
+	if (!ionic_q_has_space(adminq, 1)) {
 		err = -ENOSPC;
 		goto err_out;
 	}
 
-	err = ionic_heartbeat_check(lif->ionic);
-	if (err)
-		goto err_out;
-
-	desc_info = &q->info[q->head_idx];
-	memcpy(desc_info->desc, &ctx->cmd, sizeof(ctx->cmd));
+	memcpy(adminq->head->desc, &ctx->cmd, sizeof(ctx->cmd));
 
 	dev_dbg(&lif->netdev->dev, "post admin queue command:\n");
 	dynamic_hex_dump("cmd ", DUMP_PREFIX_OFFSET, 16, 1,
 			 &ctx->cmd, sizeof(ctx->cmd), true);
 
-	ionic_q_post(q, true, ionic_adminq_cb, ctx);
+	ionic_q_post(adminq, true, ionic_adminq_cb, ctx);
 
 err_out:
-	spin_unlock_irqrestore(&lif->adminq_lock, irqflags);
+	spin_unlock(&lif->adminq_lock);
 
 	return err;
 }
 
-int ionic_adminq_wait(struct ionic_lif *lif, struct ionic_admin_ctx *ctx, int err)
+int ionic_adminq_post_wait(struct ionic_lif *lif, struct ionic_admin_ctx *ctx)
 {
 	struct net_device *netdev = lif->netdev;
 	unsigned long remaining;
 	const char *name;
+	int err;
 
+	err = ionic_adminq_post(lif, ctx);
 	if (err) {
-		if (!test_bit(IONIC_LIF_F_FW_RESET, lif->state)) {
-			name = ionic_opcode_to_str(ctx->cmd.cmd.opcode);
-			netdev_err(netdev, "Posting of %s (%d) failed: %d\n",
-				   name, ctx->cmd.cmd.opcode, err);
-		}
+		name = ionic_opcode_to_str(ctx->cmd.cmd.opcode);
+		netdev_err(netdev, "Posting of %s (%d) failed: %d\n",
+			   name, ctx->cmd.cmd.opcode, err);
 		return err;
 	}
 
@@ -317,21 +281,30 @@ int ionic_adminq_wait(struct ionic_lif *lif, struct ionic_admin_ctx *ctx, int er
 	return ionic_adminq_check_err(lif, ctx, (remaining == 0));
 }
 
-int ionic_adminq_post_wait(struct ionic_lif *lif, struct ionic_admin_ctx *ctx)
+int ionic_napi(struct napi_struct *napi, int budget, ionic_cq_cb cb,
+	       ionic_cq_done_cb done_cb, void *done_arg)
 {
-	int err;
+	struct ionic_qcq *qcq = napi_to_qcq(napi);
+	struct ionic_cq *cq = &qcq->cq;
+	u32 work_done, flags = 0;
 
-	err = ionic_adminq_post(lif, ctx);
+	work_done = ionic_cq_service(cq, budget, cb, done_cb, done_arg);
 
-	return ionic_adminq_wait(lif, ctx, err);
-}
+	if (work_done < budget && napi_complete_done(napi, work_done)) {
+		flags |= IONIC_INTR_CRED_UNMASK;
+		DEBUG_STATS_INTR_REARM(cq->bound_intr);
+	}
 
-static void ionic_dev_cmd_clean(struct ionic *ionic)
-{
-	struct ionic_dev *idev = &ionic->idev;
+	if (work_done || flags) {
+		flags |= IONIC_INTR_CRED_RESET_COALESCE;
+		ionic_intr_credits(cq->lif->ionic->idev.intr_ctrl,
+				   cq->bound_intr->index,
+				   work_done, flags);
+	}
 
-	iowrite32(0, &idev->dev_cmd_regs->doorbell);
-	memset_io(&idev->dev_cmd_regs->cmd, 0, sizeof(idev->dev_cmd_regs->cmd));
+	DEBUG_STATS_NAPI_POLL(qcq, work_done);
+
+	return work_done;
 }
 
 int ionic_dev_cmd_wait(struct ionic *ionic, unsigned long max_seconds)
@@ -341,47 +314,31 @@ int ionic_dev_cmd_wait(struct ionic *ionic, unsigned long max_seconds)
 	unsigned long max_wait;
 	unsigned long duration;
 	int opcode;
-	int hb = 0;
 	int done;
 	int err;
+
+	WARN_ON(in_interrupt());
 
 	/* Wait for dev cmd to complete, retrying if we get EAGAIN,
 	 * but don't wait any longer than max_seconds.
 	 */
 	max_wait = jiffies + (max_seconds * HZ);
 try_again:
-	opcode = readb(&idev->dev_cmd_regs->cmd.cmd.opcode);
 	start_time = jiffies;
 	do {
 		done = ionic_dev_cmd_done(idev);
 		if (done)
 			break;
-		usleep_range(100, 200);
-
-		/* Don't check the heartbeat on FW_CONTROL commands as they are
-		 * notorious for interrupting the firmware's heartbeat update.
-		 */
-		if (opcode != IONIC_CMD_FW_CONTROL)
-			hb = ionic_heartbeat_check(ionic);
-	} while (!done && !hb && time_before(jiffies, max_wait));
+		msleep(20);
+	} while (!done && time_before(jiffies, max_wait));
 	duration = jiffies - start_time;
 
+	opcode = idev->dev_cmd_regs->cmd.cmd.opcode;
 	dev_dbg(ionic->dev, "DEVCMD %s (%d) done=%d took %ld secs (%ld jiffies)\n",
 		ionic_opcode_to_str(opcode), opcode,
 		done, duration / HZ, duration);
 
-	if (!done && hb) {
-		/* It is possible (but unlikely) that FW was busy and missed a
-		 * heartbeat check but is still alive and will process this
-		 * request, so don't clean the dev_cmd in this case.
-		 */
-		dev_dbg(ionic->dev, "DEVCMD %s (%d) failed - FW halted\n",
-			ionic_opcode_to_str(opcode), opcode);
-		return -ENXIO;
-	}
-
 	if (!done && !time_before(jiffies, max_wait)) {
-		ionic_dev_cmd_clean(ionic);
 		dev_warn(ionic->dev, "DEVCMD %s (%d) timeout after %ld secs\n",
 			 ionic_opcode_to_str(opcode), opcode, max_seconds);
 		return -ETIMEDOUT;
@@ -389,27 +346,23 @@ try_again:
 
 	err = ionic_dev_cmd_status(&ionic->idev);
 	if (err) {
-		if (err == IONIC_RC_EAGAIN &&
-		    time_before(jiffies, (max_wait - HZ))) {
-			dev_dbg(ionic->dev, "DEV_CMD %s (%d), %s (%d) retrying...\n",
+		if (err == IONIC_RC_EAGAIN && !time_after(jiffies, max_wait)) {
+			dev_err(ionic->dev, "DEV_CMD %s (%d) error, %s (%d) retrying...\n",
 				ionic_opcode_to_str(opcode), opcode,
 				ionic_error_to_str(err), err);
 
-			iowrite32(0, &idev->dev_cmd_regs->done);
 			msleep(1000);
+			iowrite32(0, &idev->dev_cmd_regs->done);
 			iowrite32(1, &idev->dev_cmd_regs->doorbell);
 			goto try_again;
 		}
 
-		if (!(opcode == IONIC_CMD_FW_CONTROL && err == IONIC_RC_EAGAIN))
-			dev_err(ionic->dev, "DEV_CMD %s (%d) error, %s (%d) failed\n",
-				ionic_opcode_to_str(opcode), opcode,
-				ionic_error_to_str(err), err);
+		dev_err(ionic->dev, "DEV_CMD %s (%d) error, %s (%d) failed\n",
+			ionic_opcode_to_str(opcode), opcode,
+			ionic_error_to_str(err), err);
 
 		return ionic_error_to_errno(err);
 	}
-
-	ionic_dev_cmd_clean(ionic);
 
 	return 0;
 }
@@ -421,7 +374,6 @@ int ionic_setup(struct ionic *ionic)
 	err = ionic_dev_setup(ionic);
 	if (err)
 		return err;
-	ionic_reset(ionic);
 
 	return 0;
 }
@@ -436,7 +388,7 @@ int ionic_identify(struct ionic *ionic)
 	memset(ident, 0, sizeof(*ident));
 
 	ident->drv.os_type = cpu_to_le32(IONIC_OS_TYPE_LINUX);
-	strncpy(ident->drv.driver_ver_str, UTS_RELEASE,
+	strncpy(ident->drv.driver_ver_str, IONIC_DRV_VERSION,
 		sizeof(ident->drv.driver_ver_str) - 1);
 
 	mutex_lock(&ionic->dev_cmd_lock);
@@ -450,25 +402,17 @@ int ionic_identify(struct ionic *ionic)
 		sz = min(sizeof(ident->dev), sizeof(idev->dev_cmd_regs->data));
 		memcpy_fromio(&ident->dev, &idev->dev_cmd_regs->data, sz);
 	}
+
 	mutex_unlock(&ionic->dev_cmd_lock);
 
-	dev_info(ionic->dev, "FW: %s\n", idev->dev_info.fw_version);
+	if (err)
+		goto err_out_unmap;
 
-	if (err) {
-		dev_err(ionic->dev, "Cannot identify ionic: %dn", err);
-		goto err_out;
-	}
-
-	err = ionic_lif_identify(ionic, IONIC_LIF_TYPE_CLASSIC,
-				 &ionic->ident.lif);
-	if (err) {
-		dev_err(ionic->dev, "Cannot identify LIFs: %d\n", err);
-		goto err_out;
-	}
+	ionic_debugfs_add_ident(ionic);
 
 	return 0;
 
-err_out:
+err_out_unmap:
 	return err;
 }
 
@@ -489,9 +433,6 @@ int ionic_reset(struct ionic *ionic)
 {
 	struct ionic_dev *idev = &ionic->idev;
 	int err;
-
-	if (!ionic_is_fw_running(idev))
-		return 0;
 
 	mutex_lock(&ionic->dev_cmd_lock);
 	ionic_dev_cmd_reset(idev);
@@ -529,14 +470,16 @@ int ionic_port_init(struct ionic *ionic)
 	size_t sz;
 	int err;
 
+	if (idev->port_info)
+		return 0;
+
+	idev->port_info_sz = ALIGN(sizeof(*idev->port_info), PAGE_SIZE);
+	idev->port_info = dma_alloc_coherent(ionic->dev, idev->port_info_sz,
+					     &idev->port_info_pa,
+					     GFP_KERNEL);
 	if (!idev->port_info) {
-		idev->port_info_sz = ALIGN(sizeof(*idev->port_info), PAGE_SIZE);
-		idev->port_info = dma_alloc_coherent(ionic->dev,
-						     idev->port_info_sz,
-						     &idev->port_info_pa,
-						     GFP_KERNEL);
-		if (!idev->port_info)
-			return -ENOMEM;
+		dev_err(ionic->dev, "Failed to allocate port info, aborting\n");
+		return -ENOMEM;
 	}
 
 	sz = min(sizeof(ident->port.config), sizeof(idev->dev_cmd_regs->data));
@@ -565,17 +508,15 @@ int ionic_port_init(struct ionic *ionic)
 int ionic_port_reset(struct ionic *ionic)
 {
 	struct ionic_dev *idev = &ionic->idev;
-	int err = 0;
+	int err;
 
 	if (!idev->port_info)
 		return 0;
 
-	if (ionic_is_fw_running(idev)) {
-		mutex_lock(&ionic->dev_cmd_lock);
-		ionic_dev_cmd_port_reset(idev);
-		err = ionic_dev_cmd_wait(ionic, DEVCMD_TIMEOUT);
-		mutex_unlock(&ionic->dev_cmd_lock);
-	}
+	mutex_lock(&ionic->dev_cmd_lock);
+	ionic_dev_cmd_port_reset(idev);
+	err = ionic_dev_cmd_wait(ionic, DEVCMD_TIMEOUT);
+	mutex_unlock(&ionic->dev_cmd_lock);
 
 	dma_free_coherent(ionic->dev, idev->port_info_sz,
 			  idev->port_info, idev->port_info_pa);
@@ -583,19 +524,18 @@ int ionic_port_reset(struct ionic *ionic)
 	idev->port_info = NULL;
 	idev->port_info_pa = 0;
 
+	if (err)
+		dev_err(ionic->dev, "Failed to reset port\n");
+
 	return err;
 }
 
 static int __init ionic_init_module(void)
 {
-	int ret;
-
+	pr_info("%s %s, ver %s\n",
+		IONIC_DRV_NAME, IONIC_DRV_DESCRIPTION, IONIC_DRV_VERSION);
 	ionic_debugfs_create();
-	ret = ionic_bus_register_driver();
-	if (ret)
-		ionic_debugfs_destroy();
-
-	return ret;
+	return ionic_bus_register_driver();
 }
 
 static void __exit ionic_cleanup_module(void)

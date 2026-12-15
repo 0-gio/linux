@@ -8,10 +8,6 @@
 #include "rk3368.dtsi"
 
 / {
-	aliases {
-		mmc0 = &emmc;
-	};
-
 	chosen {
 		stdout-path = "serial2:115200n8";
 	};
@@ -138,7 +134,7 @@
 	pinctrl-0 = <&rmii_pins>;
 	tx_delay = <0x30>;
 	rx_delay = <0x10>;
-	status = "okay";
+	status = "ok";
 };
 
 &i2c0 {

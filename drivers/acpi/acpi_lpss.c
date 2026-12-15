@@ -26,6 +26,8 @@
 
 #include "internal.h"
 
+ACPI_MODULE_NAME("acpi_lpss");
+
 #ifdef CONFIG_X86_INTEL_LPSS
 
 #include <asm/cpu_device_id.h>
@@ -56,9 +58,6 @@
 #define LPSS_LTR_MAX_VAL		0x3FF
 #define LPSS_TX_INT			0x20
 #define LPSS_TX_INT_MASK		BIT(1)
-/* CHT LPSS I2C PRIVATE OFFSET*/
-#define LPSS_CLOCK_PARAMS		0x00
-#define HS_SOURCE_CLOCK			BIT(0)
 
 #define LPSS_PRV_REG_COUNT		9
 
@@ -68,15 +67,11 @@
 #define LPSS_CLK_DIVIDER		BIT(2)
 #define LPSS_LTR			BIT(3)
 #define LPSS_SAVE_CTX			BIT(4)
-/*
- * For some devices the DSDT AML code for another device turns off the device
- * before our suspend handler runs, causing us to read/save all 1-s (0xffffffff)
- * as ctx register values.
- * Luckily these devices always use the same ctx register values, so we can
- * work around this by saving the ctx registers once on activation.
- */
-#define LPSS_SAVE_CTX_ONCE		BIT(5)
-#define LPSS_NO_D3_DELAY		BIT(6)
+#define LPSS_NO_D3_DELAY		BIT(5)
+
+/* Crystal Cove PMIC shares same ACPI ID between different platforms */
+#define BYT_CRC_HRV			2
+#define CHT_CRC_HRV			3
 
 struct lpss_private_data;
 
@@ -163,7 +158,7 @@ static void lpss_deassert_reset(struct lpss_private_data *pdata)
  */
 static struct pwm_lookup byt_pwm_lookup[] = {
 	PWM_LOOKUP_WITH_MODULE("80860F09:00", 0, "0000:00:02.0",
-			       "pwm_soc_backlight", 0, PWM_POLARITY_NORMAL,
+			       "pwm_backlight", 0, PWM_POLARITY_NORMAL,
 			       "pwm-lpss-platform"),
 };
 
@@ -175,7 +170,8 @@ static void byt_pwm_setup(struct lpss_private_data *pdata)
 	if (!adev->pnp.unique_id || strcmp(adev->pnp.unique_id, "1"))
 		return;
 
-	pwm_add_table(byt_pwm_lookup, ARRAY_SIZE(byt_pwm_lookup));
+	if (!acpi_dev_present("INT33FD", NULL, BYT_CRC_HRV))
+		pwm_add_table(byt_pwm_lookup, ARRAY_SIZE(byt_pwm_lookup));
 }
 
 #define LPSS_I2C_ENABLE			0x6c
@@ -189,12 +185,13 @@ static void byt_i2c_setup(struct lpss_private_data *pdata)
 	long uid = 0;
 
 	/* Expected to always be true, but better safe then sorry */
-	if (uid_str && !kstrtol(uid_str, 10, &uid) && uid) {
-		/* Detect I2C bus shared with PUNIT and ignore its d3 status */
-		status = acpi_evaluate_integer(handle, "_SEM", NULL, &shared_host);
-		if (ACPI_SUCCESS(status) && shared_host)
-			pmc_atom_d3_mask &= ~(BIT_LPSS2_F1_I2C1 << (uid - 1));
-	}
+	if (uid_str)
+		uid = simple_strtol(uid_str, NULL, 10);
+
+	/* Detect I2C bus shared with PUNIT and ignore its d3 status */
+	status = acpi_evaluate_integer(handle, "_SEM", NULL, &shared_host);
+	if (ACPI_SUCCESS(status) && shared_host && uid)
+		pmc_atom_d3_mask &= ~(BIT_LPSS2_F1_I2C1 << (uid - 1));
 
 	lpss_deassert_reset(pdata);
 
@@ -207,7 +204,7 @@ static void byt_i2c_setup(struct lpss_private_data *pdata)
 /* BSW PWM used for backlight control by the i915 driver */
 static struct pwm_lookup bsw_pwm_lookup[] = {
 	PWM_LOOKUP_WITH_MODULE("80862288:00", 0, "0000:00:02.0",
-			       "pwm_soc_backlight", 0, PWM_POLARITY_NORMAL,
+			       "pwm_backlight", 0, PWM_POLARITY_NORMAL,
 			       "pwm-lpss-platform"),
 };
 
@@ -262,10 +259,9 @@ static const struct lpss_device_desc byt_pwm_dev_desc = {
 };
 
 static const struct lpss_device_desc bsw_pwm_dev_desc = {
-	.flags = LPSS_SAVE_CTX_ONCE | LPSS_NO_D3_DELAY,
+	.flags = LPSS_SAVE_CTX | LPSS_NO_D3_DELAY,
 	.prv_offset = 0x800,
 	.setup = bsw_pwm_setup,
-	.resume_from_noirq = true,
 };
 
 static const struct lpss_device_desc byt_uart_dev_desc = {
@@ -315,33 +311,11 @@ static const struct lpss_device_desc bsw_spi_dev_desc = {
 	.setup = lpss_deassert_reset,
 };
 
-static void cht_i2c_setup(struct lpss_private_data *pdata)
-{
-	const struct lpss_device_desc *dev_desc = pdata->dev_desc;
-	unsigned int offset;
-	u32 reg;
-
-	offset = dev_desc->prv_offset + LPSS_CLOCK_PARAMS;
-    if (pdata->mmio_base != NULL){
-        reg = readl(pdata->mmio_base + offset);
-
-        /* indicate if the i2c uses 133MHz or 100Mhz */
-		if (reg & HS_SOURCE_CLOCK)
-			pdata->fixed_clk_rate = 133000000;
-    }
-}
-
-static struct lpss_device_desc cht_i2c_dev_desc = {
-	.flags = LPSS_CLK | LPSS_CLK_GATE | LPSS_CLK_DIVIDER | LPSS_SAVE_CTX
-			| LPSS_NO_D3_DELAY,
-	.clk_con_id = "baudclk",
-	.prv_offset = 0x800,
-	.setup = cht_i2c_setup,
-};
+#define ICPU(model)	{ X86_VENDOR_INTEL, 6, model, X86_FEATURE_ANY, }
 
 static const struct x86_cpu_id lpss_cpu_ids[] = {
-	X86_MATCH_INTEL_FAM6_MODEL(ATOM_SILVERMONT,	NULL),
-	X86_MATCH_INTEL_FAM6_MODEL(ATOM_AIRMONT,	NULL),
+	ICPU(INTEL_FAM6_ATOM_SILVERMONT),	/* Valleyview, Bay Trail */
+	ICPU(INTEL_FAM6_ATOM_AIRMONT),	/* Braswell, Cherry Trail */
 	{}
 };
 
@@ -374,14 +348,6 @@ static const struct acpi_device_id acpi_lpss_device_ids[] = {
 	{ "INT33B2", },
 	{ "INT33FC", },
 
-	/* Cherrytrail LPSS devices */
-	{ "808622C1", (unsigned long)&cht_i2c_dev_desc },
-	{ "8086228A", (unsigned long)&byt_uart_dev_desc },
-	{ "80862286", (unsigned long)&lpss_dma_desc },
-	{ "808622C0", (unsigned long)&lpss_dma_desc },
-	{ "8086228E", (unsigned long)&byt_spi_dev_desc },
-	{ "80862288", }, /* CHT PWM */
-
 	/* Braswell LPSS devices */
 	{ "80862286", LPSS_ADDR(lpss_dma_desc) },
 	{ "80862288", LPSS_ADDR(bsw_pwm_dev_desc) },
@@ -389,13 +355,6 @@ static const struct acpi_device_id acpi_lpss_device_ids[] = {
 	{ "8086228E", LPSS_ADDR(bsw_spi_dev_desc) },
 	{ "808622C0", LPSS_ADDR(lpss_dma_desc) },
 	{ "808622C1", LPSS_ADDR(bsw_i2c_dev_desc) },
-
-	/* Puma7 LPSS devices */
-	{ "80862BC1", (unsigned long)&cht_i2c_dev_desc },
-	{ "80862B8A", (unsigned long)&byt_uart_dev_desc },
-	{ "80862B86", (unsigned long)&lpss_dma_desc },
-	{ "80862BC0", (unsigned long)&lpss_dma_desc },
-	{ "80862B8E", (unsigned long)&byt_spi_dev_desc },
 
 	/* Broadwell LPSS devices */
 	{ "INT3430", LPSS_ADDR(lpt_dev_desc) },
@@ -418,7 +377,6 @@ static const struct acpi_device_id acpi_lpss_device_ids[] = {
 static int is_memory(struct acpi_resource *res, void *not_used)
 {
 	struct resource r;
-
 	return !acpi_dev_resource_memory(res, &r);
 }
 
@@ -427,9 +385,7 @@ static struct platform_device *lpss_clk_dev;
 
 static inline void lpt_register_clock_device(void)
 {
-	lpss_clk_dev = platform_device_register_simple("clk-lpss-atom",
-						       PLATFORM_DEVID_NONE,
-						       NULL, 0);
+	lpss_clk_dev = platform_device_register_simple("clk-lpt", -1, NULL, 0);
 }
 
 static int register_device_clock(struct acpi_device *adev,
@@ -481,8 +437,8 @@ static int register_device_clock(struct acpi_device *adev,
 		if (!clk_name)
 			return -ENOMEM;
 		clk = clk_register_fractional_divider(NULL, clk_name, parent,
-						      CLK_FRAC_DIVIDER_POWER_OF_TWO_PS,
-						      prv_base, 1, 15, 16, 15, 0, NULL);
+						      0, prv_base,
+						      1, 15, 16, 15, 0, NULL);
 		parent = clk_name;
 
 		clk_name = kasprintf(GFP_KERNEL, "%s-update", devname);
@@ -546,16 +502,31 @@ static const struct lpss_device_links lpss_device_links[] = {
 	{"80860F41", "7", "LNXVIDEO", NULL, DL_FLAG_PM_RUNTIME},
 };
 
+static bool hid_uid_match(struct acpi_device *adev,
+			  const char *hid2, const char *uid2)
+{
+	const char *hid1 = acpi_device_hid(adev);
+	const char *uid1 = acpi_device_uid(adev);
+
+	if (strcmp(hid1, hid2))
+		return false;
+
+	if (!uid2)
+		return true;
+
+	return uid1 && !strcmp(uid1, uid2);
+}
+
 static bool acpi_lpss_is_supplier(struct acpi_device *adev,
 				  const struct lpss_device_links *link)
 {
-	return acpi_dev_hid_uid_match(adev, link->supplier_hid, link->supplier_uid);
+	return hid_uid_match(adev, link->supplier_hid, link->supplier_uid);
 }
 
 static bool acpi_lpss_is_consumer(struct acpi_device *adev,
 				  const struct lpss_device_links *link)
 {
-	return acpi_dev_hid_uid_match(adev, link->consumer_hid, link->consumer_uid);
+	return hid_uid_match(adev, link->consumer_hid, link->consumer_uid);
 }
 
 struct hid_uid {
@@ -571,7 +542,7 @@ static int match_hid_uid(struct device *dev, const void *data)
 	if (!adev)
 		return 0;
 
-	return acpi_dev_hid_uid_match(adev, id->hid, id->uid);
+	return hid_uid_match(adev, id->hid, id->uid);
 }
 
 static struct device *acpi_lpss_find_device(const char *hid, const char *uid)
@@ -692,20 +663,11 @@ static int acpi_lpss_create_device(struct acpi_device *adev,
 				pdata->mmio_size = dev_desc->prv_size_override;
 			else
 				pdata->mmio_size = resource_size(rentry->res);
-
-			if (!pdata->mmio_size || !rentry->res->start) {
-				ret = -ENXIO;
-				goto err_out;
-			}
 			pdata->mmio_base = ioremap(rentry->res->start,
 						   pdata->mmio_size);
 			break;
 		}
-	if (!pdata->mmio_base) {
-		dev_warn(&adev->dev, "mmio_base address is NULL\n");
-		ret = -EFAULT;
-		goto err_out;
-	}
+
 	acpi_dev_free_resource_list(&resource_list);
 
 	if (!pdata->mmio_base) {
@@ -722,13 +684,6 @@ static int acpi_lpss_create_device(struct acpi_device *adev,
 	if (dev_desc->setup)
 		dev_desc->setup(pdata);
 
-	/*
-	 * This works around a known issue in ACPI tables where LPSS devices
-	 * have _PS0 and _PS3 without _PSC (and no power resources), so
-	 * acpi_bus_init_power() will assume that the BIOS has put them into D0.
-	 */
-	acpi_device_fix_up_power(adev);
-
 	if (dev_desc->flags & LPSS_CLK) {
 		ret = register_device_clock(adev, pdata);
 		if (ret) {
@@ -737,6 +692,13 @@ static int acpi_lpss_create_device(struct acpi_device *adev,
 			goto err_out;
 		}
 	}
+
+	/*
+	 * This works around a known issue in ACPI tables where LPSS devices
+	 * have _PS0 and _PS3 without _PSC (and no power resources), so
+	 * acpi_bus_init_power() will assume that the BIOS has put them into D0.
+	 */
+	acpi_device_fix_up_power(adev);
 
 	adev->driver_data = pdata;
 	pdev = acpi_create_platform_device(adev, dev_desc->properties);
@@ -947,13 +909,8 @@ static int acpi_lpss_activate(struct device *dev)
 	 * we have to deassert reset line to be sure that ->probe() will
 	 * recognize the device.
 	 */
-	if (pdata->dev_desc->flags & (LPSS_SAVE_CTX | LPSS_SAVE_CTX_ONCE))
+	if (pdata->dev_desc->flags & LPSS_SAVE_CTX)
 		lpss_deassert_reset(pdata);
-
-#ifdef CONFIG_PM
-	if (pdata->dev_desc->flags & LPSS_SAVE_CTX_ONCE)
-		acpi_lpss_save_ctx(dev, pdata);
-#endif
 
 	return 0;
 }
@@ -1098,7 +1055,7 @@ static int acpi_lpss_resume(struct device *dev)
 
 	acpi_lpss_d3_to_d0_delay(pdata);
 
-	if (pdata->dev_desc->flags & (LPSS_SAVE_CTX | LPSS_SAVE_CTX_ONCE))
+	if (pdata->dev_desc->flags & LPSS_SAVE_CTX)
 		acpi_lpss_restore_ctx(dev, pdata);
 
 	return 0;
@@ -1109,7 +1066,7 @@ static int acpi_lpss_do_suspend_late(struct device *dev)
 {
 	int ret;
 
-	if (dev_pm_skip_suspend(dev))
+	if (dev_pm_smart_suspend_and_suspended(dev))
 		return 0;
 
 	ret = pm_generic_suspend_late(dev);
@@ -1161,9 +1118,6 @@ static int acpi_lpss_resume_early(struct device *dev)
 	if (pdata->dev_desc->resume_from_noirq)
 		return 0;
 
-	if (dev_pm_skip_resume(dev))
-		return 0;
-
 	return acpi_lpss_do_resume_early(dev);
 }
 
@@ -1173,8 +1127,11 @@ static int acpi_lpss_resume_noirq(struct device *dev)
 	int ret;
 
 	/* Follow acpi_subsys_resume_noirq(). */
-	if (dev_pm_skip_resume(dev))
+	if (dev_pm_may_skip_resume(dev))
 		return 0;
+
+	if (dev_pm_smart_suspend_and_suspended(dev))
+		pm_runtime_set_active(dev);
 
 	ret = pm_generic_resume_noirq(dev);
 	if (ret)
@@ -1237,7 +1194,7 @@ static int acpi_lpss_poweroff_late(struct device *dev)
 {
 	struct lpss_private_data *pdata = acpi_driver_data(ACPI_COMPANION(dev));
 
-	if (dev_pm_skip_suspend(dev))
+	if (dev_pm_smart_suspend_and_suspended(dev))
 		return 0;
 
 	if (pdata->dev_desc->resume_from_noirq)
@@ -1250,13 +1207,12 @@ static int acpi_lpss_poweroff_noirq(struct device *dev)
 {
 	struct lpss_private_data *pdata = acpi_driver_data(ACPI_COMPANION(dev));
 
-	if (dev_pm_skip_suspend(dev))
+	if (dev_pm_smart_suspend_and_suspended(dev))
 		return 0;
 
 	if (pdata->dev_desc->resume_from_noirq) {
 		/* This is analogous to the acpi_lpss_suspend_noirq() case. */
 		int ret = acpi_lpss_do_poweroff_late(dev);
-
 		if (ret)
 			return ret;
 	}
@@ -1393,7 +1349,7 @@ void __init acpi_lpss_init(void)
 	const struct x86_cpu_id *id;
 	int ret;
 
-	ret = lpss_atom_clk_init();
+	ret = lpt_clk_init();
 	if (ret)
 		return;
 

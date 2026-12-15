@@ -129,7 +129,7 @@ static int write_noob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lo
 
 	result	   = mtd_write(ctx->mtd, blk->blk_addr + page_off, *write_len, &retlen, write_buf);
 	*write_len = retlen;
-	pr_debug("Writing page @offs 0x%llx; len 0x%x; result: %d\n", blk->blk_addr + page_off,
+	pr_debug("Writing page @offs 0x%llx; len 0x%zx; result: %d\n", blk->blk_addr + page_off,
 		 *write_len, result);
 
 	// skip block and index management in panic mode
@@ -714,7 +714,7 @@ static int do_write_noob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *entr
 	entry->blk_offset = entry_start;
 	entry->flash_len  = blk->free_start - entry_start;
 
-	pr_debug("wrote ID: 0x%x Rev: 0x%x Len: 0x%x(0x%x/0x%x) at block 0x%llx offset 0x%llx\n",
+	pr_debug("wrote ID: 0x%x Rev: 0x%x Len: 0x%x(0x%zx/0x%zx) at block 0x%llx offset 0x%llx\n",
 		 entry->ID, entry->revision, entry->Length, entry->padded_len, entry->flash_len,
 		 entry->block_ptr->blk_addr, entry->blk_offset);
 
@@ -870,7 +870,7 @@ static int do_write(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *entry,
 	entry->blk_offset = entry_start;
 	entry->flash_len  = blk->free_start - entry_start;
 
-	pr_debug("wrote ID: 0x%x Rev: 0x%x Len: 0x%x(0x%x/0x%x) at block 0x%llx offset 0x%llx\n",
+	pr_debug("wrote ID: 0x%x Rev: 0x%x Len: 0x%x(0x%zx/0x%zx) at block 0x%llx offset 0x%llx\n",
 		 entry->ID, entry->revision, entry->Length, entry->padded_len, entry->flash_len,
 		 entry->block_ptr->blk_addr, entry->blk_offset);
 
@@ -1161,7 +1161,7 @@ static int do_read_noob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *entry
 	entry_hdr.revision_nr = 0;
 
 	while (bytes_left > 0) {
-		to_read	 = min(bytes_left, ctx->buffer_size);
+		to_read	 = min_t(size_t, bytes_left, ctx->buffer_size);
 		data_off = read_off & ctx->buffer_msk;
 		page_off = read_off & ~ctx->buffer_msk;
 		end_sect = (data_off + to_read - 1) >> ctx->sector_sft;
@@ -1310,7 +1310,7 @@ static int do_read(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *entry, lof
 	entry_hdr.revision_nr = 0;
 
 	while (bytes_left > 0) {
-		to_read	 = min(bytes_left, ctx->buffer_size);
+		to_read	 = min_t(size_t, bytes_left, ctx->buffer_size);
 		data_off = mtd_mod_by_ws(read_off, ctx->mtd);
 		page_off = read_off - data_off;
 		end_sect = (data_off + to_read - 1) >> ctx->sector_sft;
@@ -2173,12 +2173,12 @@ static struct TFFS_NAND_Entry *parse_entry_noob(struct tffs_nand_ctx *ctx,
 	hdr_crc		 = be32_to_cpu(entry_hdr.crc);
 	entry_hdr_p	 = (struct _TFFS_NAND_Entry_31 *)ctx->rw_buffer;
 	entry_hdr_p->crc = 0;
-	read_len	 = min(ctx->buffer_size, (size_t)(end_offs - entry_offs));
+	read_len	 = min_t(size_t, ctx->buffer_size, end_offs - entry_offs);
 	tmp_crc		 = crc32_be(TFFS_CRC_INIT_VAL, ctx->rw_buffer, read_len);
 	offset		 = entry_offs + read_len;
 	// Always read to page boundaries.
 	while (offset < end_offs) {
-		read_len = min(ctx->buffer_size, (size_t)(end_offs - offset));
+		read_len = min_t(size_t, ctx->buffer_size, end_offs - offset);
 		if (bad_page_i < blk->num_bad_pages && offset == blk->bad_pages[bad_page_i]) {
 			offset += read_len;
 			end_offs += ctx->buffer_size;
@@ -2415,7 +2415,7 @@ static void add_block_entry(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *e
 	blk = entry->block_ptr;
 	if (entry->padded_len > blk->free_space) {
 		pr_debug(
-			"bogus entry for ID 0x%x at address 0x%llx: Len 0x%x > block free space 0x%x\n",
+			"bogus entry for ID 0x%x at address 0x%llx: Len 0x%x > block free space 0x%zx\n",
 			entry->ID, blk->blk_addr + entry->blk_offset, entry->Length,
 			blk->free_space);
 
@@ -3255,7 +3255,7 @@ static int scan_mtd(struct tffs_nand_ctx *ctx)
 	list_for_each_entry(nand_blk, &(ctx->blk_list), blk_list) {
 		if (nand_blk->state == tffs_blk_active) {
 			pr_debug(
-				"block number 0x%x, blk_addr: 0x%llx, free_start: 0x%llx, used: 0x%x\n",
+				"block number 0x%x, blk_addr: 0x%llx, free_start: 0x%llx, used: 0x%zx\n",
 				nand_blk->blkseq_nr, nand_blk->blk_addr, nand_blk->free_start,
 				nand_blk->used_space);
 		}

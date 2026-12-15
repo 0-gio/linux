@@ -449,7 +449,7 @@ static int simple_config_check_notpicky(struct pcmcia_device *p_dev,
 static int simple_config(struct pcmcia_device *link)
 {
 	struct serial_info *info = link->priv;
-	int ret, try;
+	int i = -ENODEV, try;
 
 	/*
 	 * First pass: look for a config entry that looks normal.
@@ -465,11 +465,11 @@ static int simple_config(struct pcmcia_device *link)
 	 * its base address, then try to grab any standard serial port
 	 * address, and finally try to get any free port.
 	 */
-	ret = pcmcia_loop_config(link, simple_config_check_notpicky, NULL);
-	if (ret) {
-		dev_warn(&link->dev, "no usable port range found, giving up\n");
-		return ret;
-	}
+	if (!pcmcia_loop_config(link, simple_config_check_notpicky, NULL))
+		goto found_port;
+
+	dev_warn(&link->dev, "no usable port range found, giving up\n");
+	return -1;
 
 found_port:
 	if (info->multi && (info->manfid == MANFID_3COM))
@@ -481,9 +481,9 @@ found_port:
 	if (info->quirk && info->quirk->config)
 		info->quirk->config(link);
 
-	ret = pcmcia_enable_device(link);
-	if (ret != 0)
-		return ret;
+	i = pcmcia_enable_device(link);
+	if (i != 0)
+		return -1;
 	return setup_serial(link, info, link->resource[0]->start, link->irq);
 }
 
@@ -568,13 +568,16 @@ static int multi_config(struct pcmcia_device *link)
 	 */
 	if (info->manfid == MANFID_OXSEMI || (info->manfid == MANFID_POSSIO &&
 				info->prodid == PRODID_POSSIO_GCC)) {
+		int err;
+
 		if (link->config_index == 1 ||
 		    link->config_index == 3) {
-			setup_serial(link, info, base2, link->irq);
+			err = setup_serial(link, info, base2,
+					link->irq);
 			base2 = link->resource[0]->start;
 		} else {
-			setup_serial(link, info, link->resource[0]->start,
-				     link->irq);
+			err = setup_serial(link, info, link->resource[0]->start,
+					link->irq);
 		}
 		info->c950ctrl = base2;
 
