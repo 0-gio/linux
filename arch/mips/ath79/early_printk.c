@@ -13,13 +13,12 @@
 #include <linux/errno.h>
 #include <linux/serial_reg.h>
 #include <asm/addrspace.h>
-#include <asm/setup.h>
 
 #include <asm/mach-ath79/ath79.h>
 #include <asm/mach-ath79/ar71xx_regs.h>
 #include <asm/mach-ath79/ar933x_uart.h>
 
-static void (*_prom_putchar)(char);
+static void (*_prom_putchar) (unsigned char);
 
 static inline void prom_putchar_wait(void __iomem *reg, u32 mask, u32 val)
 {
@@ -34,28 +33,27 @@ static inline void prom_putchar_wait(void __iomem *reg, u32 mask, u32 val)
 
 #define BOTH_EMPTY (UART_LSR_TEMT | UART_LSR_THRE)
 
-static void prom_putchar_ar71xx(char ch)
+static void prom_putchar_ar71xx(unsigned char ch)
 {
 	void __iomem *base = (void __iomem *)(KSEG1ADDR(AR71XX_UART_BASE));
 
 	prom_putchar_wait(base + UART_LSR * 4, BOTH_EMPTY, BOTH_EMPTY);
-	__raw_writel((unsigned char)ch, base + UART_TX * 4);
+	__raw_writel(ch, base + UART_TX * 4);
 	prom_putchar_wait(base + UART_LSR * 4, BOTH_EMPTY, BOTH_EMPTY);
 }
 
-static void prom_putchar_ar933x(char ch)
+static void prom_putchar_ar933x(unsigned char ch)
 {
 	void __iomem *base = (void __iomem *)(KSEG1ADDR(AR933X_UART_BASE));
 
 	prom_putchar_wait(base + AR933X_UART_DATA_REG, AR933X_UART_DATA_TX_CSR,
 			  AR933X_UART_DATA_TX_CSR);
-	__raw_writel(AR933X_UART_DATA_TX_CSR | (unsigned char)ch,
-		     base + AR933X_UART_DATA_REG);
+	__raw_writel(AR933X_UART_DATA_TX_CSR | ch, base + AR933X_UART_DATA_REG);
 	prom_putchar_wait(base + AR933X_UART_DATA_REG, AR933X_UART_DATA_TX_CSR,
 			  AR933X_UART_DATA_TX_CSR);
 }
 
-static void prom_putchar_dummy(char ch)
+static void prom_putchar_dummy(unsigned char ch)
 {
 	/* nothing to do */
 }
@@ -94,7 +92,7 @@ static void prom_enable_uart(u32 id)
 		return;
 	}
 
-	gpio_base = (void __iomem *)KSEG1ADDR(AR71XX_GPIO_BASE);
+	gpio_base = (void __iomem *)(KSEG1ADDR(AR71XX_GPIO_BASE));
 	t = __raw_readl(gpio_base + AR71XX_GPIO_REG_FUNC);
 	t |= uart_en;
 	__raw_writel(t, gpio_base + AR71XX_GPIO_REG_FUNC);
@@ -124,6 +122,7 @@ static void prom_putchar_init(void)
 	case REV_ID_MAJOR_QCA9558:
 	case REV_ID_MAJOR_TP9343:
 	case REV_ID_MAJOR_QCA956X:
+	case REV_ID_MAJOR_QCN5502:
 		_prom_putchar = prom_putchar_ar71xx;
 		break;
 
@@ -140,7 +139,7 @@ static void prom_putchar_init(void)
 	prom_enable_uart(id);
 }
 
-void prom_putchar(char ch)
+void prom_putchar(unsigned char ch)
 {
 	if (!_prom_putchar)
 		prom_putchar_init();

@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef __ASM_ARM_IRQFLAGS_H
 #define __ASM_ARM_IRQFLAGS_H
 
@@ -21,11 +20,23 @@
 
 #if __LINUX_ARM_ARCH__ >= 6
 
-#if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
 #include <avm/profile/profile.h>
-#define  _local_RET_IP_	(unsigned long)__builtin_return_address(0)
-static inline unsigned long arch_local_save_flags(void);
+#define  _local_RET_IP_	((unsigned long)__builtin_return_address(0))
 #endif
+
+/*
+ * Save the current interrupt enable state.
+ */
+#define arch_local_save_flags arch_local_save_flags
+static inline unsigned long arch_local_save_flags(void)
+{
+	unsigned long flags;
+	asm volatile(
+		"	mrs	%0, " IRQMASK_REG_NAME_R "	@ local_save_flags"
+		: "=r" (flags) : : "memory", "cc");
+	return flags;
+}
 
 #define arch_local_irq_save arch_local_irq_save
 static inline unsigned long arch_local_irq_save(void)
@@ -39,25 +50,25 @@ static inline unsigned long arch_local_irq_save(void)
 		: "=r" (flags), "=r" (pc_addr)
 		:
 		: "memory", "cc");
-#if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
 	avm_simple_profiling_irq_disabled(pc_addr, _local_RET_IP_,
 					  flags & PSR_I_BIT, /* old-status */
 					  PSR_I_BIT          /* new-status */);
-#endif/*--- #if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS) ---*/
+#endif
 	return flags;
 }
 
 #define arch_local_irq_enable arch_local_irq_enable
 static inline void arch_local_irq_enable(void)
 {
-#if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
 	unsigned long flags = arch_local_save_flags();
 
 	avm_simple_profiling_irq_disabled((unsigned long)&&here, _local_RET_IP_,
 					  flags & PSR_I_BIT, /* old-status */
 					  0		     /* new-status */);
 here:
-#endif/*--- #if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS) ---*/
+#endif
 	asm volatile(
 		"	cpsie i			@ arch_local_irq_enable"
 		:
@@ -68,10 +79,10 @@ here:
 #define arch_local_irq_disable arch_local_irq_disable
 static inline void arch_local_irq_disable(void)
 {
-#if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
 	arch_local_irq_save();
 	return;
-#endif/*--- #if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS) ---*/
+#endif
 	asm volatile(
 		"	cpsid i			@ arch_local_irq_disable"
 		:
@@ -148,9 +159,9 @@ static inline void arch_local_irq_disable(void)
 	({							\
 		unsigned long temp;				\
 	__asm__ __volatile__(					\
-	"mrs	%0, cpsr		@ stf\n"		\
-"	bic	%0, %0, #64\n"					\
-"	msr	cpsr_c, %0"					\
+	"	mrs	%0, cpsr		@ stf\n"	\
+	"	bic	%0, %0, #64\n"				\
+	"	msr	cpsr_c, %0"				\
 	: "=r" (temp)						\
 	:							\
 	: "memory", "cc");					\
@@ -163,9 +174,9 @@ static inline void arch_local_irq_disable(void)
 	({							\
 		unsigned long temp;				\
 	__asm__ __volatile__(					\
-	"mrs	%0, cpsr		@ clf\n"		\
-"	orr	%0, %0, #64\n"					\
-"	msr	cpsr_c, %0"					\
+	"	mrs	%0, cpsr		@ clf\n"	\
+	"	orr	%0, %0, #64\n"				\
+	"	msr	cpsr_c, %0"				\
 	: "=r" (temp)						\
 	:							\
 	: "memory", "cc");					\
@@ -176,30 +187,17 @@ static inline void arch_local_irq_disable(void)
 #endif
 
 /*
- * Save the current interrupt enable state.
- */
-#define arch_local_save_flags arch_local_save_flags
-static inline unsigned long arch_local_save_flags(void)
-{
-	unsigned long flags;
-	asm volatile(
-		"	mrs	%0, " IRQMASK_REG_NAME_R "	@ local_save_flags"
-		: "=r" (flags) : : "memory", "cc");
-	return flags;
-}
-
-/*
  * restore saved IRQ state
  */
 #define arch_local_irq_restore arch_local_irq_restore
 static inline void arch_local_irq_restore(unsigned long flags)
 {
-#if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
 	avm_simple_profiling_irq_disabled((unsigned long)&&here, _local_RET_IP_,
 					  PSR_I_BIT,	      /* old-status */
 					  (flags & PSR_I_BIT) /* new-status */);
 here:
-#endif/*--- #if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS) ---*/
+#endif
 	asm volatile(
 		"	msr	" IRQMASK_REG_NAME_W ", %0	@ local_irq_restore"
 		:

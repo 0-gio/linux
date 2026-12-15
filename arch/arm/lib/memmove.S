@@ -25,22 +25,15 @@
  * normally a bit faster. Otherwise the copy is done going downwards.  This
  * is a transposition of the code from copy_template.S but with the copy
  * occurring in the opposite direction.
- */
-
-#if defined(CONFIG_BCM_KF_ARM_KASAN)
-.weak memmove
+	*/
+	.weak memmove
 ENTRY(__memmove)
-#endif
 ENTRY(memmove)
 	UNWIND(	.fnstart			)
 
 		subs	ip, r0, r1
 		cmphi	r2, ip
-#if defined(CONFIG_BCM_KF_ARM_KASAN)
 		bls	__memcpy
-#else
-		bls	memcpy
-#endif
 
 		stmfd	sp!, {r0, r4, lr}
 	UNWIND(	.fnend				)
@@ -233,6 +226,4 @@ ENTRY(memmove)
 18:		backward_copy_shift	push=24	pull=8
 
 ENDPROC(memmove)
-#if defined(CONFIG_BCM_KF_ARM_KASAN)
 ENDPROC(__memmove)
-#endif

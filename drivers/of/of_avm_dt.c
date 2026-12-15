@@ -12,7 +12,59 @@
 #include <linux/bootmem.h>
 #include <linux/memblock.h>
 #include <linux/slab.h>
-//#include <linux/avm_hw_config_def.h>
+#include <linux/avm_hw_config_def.h>
+
+#if defined(CONFIG_ATH79)
+static int read_avm_gpio_function(struct device_node *gpio_node, struct _avm_hw_config *hw_cfg)
+{
+	bool func_found, in_found, out_found;
+	uint32_t func, in_func, out_func;
+
+	//read the func filed
+	func_found = !of_property_read_u32(gpio_node, "function", &func);
+	in_found = !of_property_read_u32(gpio_node, "in-function", &in_func);
+	out_found = !of_property_read_u32(gpio_node, "out-function", &out_func);
+
+	if (func_found && (in_found | out_found)) {
+		pr_err("Both function and in/out-function specified on %s. Using function.\n", gpio_node->name);
+	}
+
+	// We store the in function simply as number in the dts
+	// this is split up into register and offset where this in function is located
+	if (in_found)
+		in_func = ((in_func / 4) << 8) | (((in_func % 4) * 8) << 0);
+
+	if (func_found)
+		hw_cfg->func = func;
+	else if (in_found && out_found) {
+		if (hw_cfg->param != avm_hw_param_gpio_in_out_active_low && hw_cfg->param != avm_hw_param_gpio_in_out_active_high)
+			pr_err("Specified in-function and out-function on %s but param does not match\n", gpio_node->name);
+		hw_cfg->func = ((out_func & 0xFFFF) << 16) | (in_func & 0xFFFF << 0);
+	} else if (in_found) {
+		if (hw_cfg->param != avm_hw_param_gpio_in_active_low && hw_cfg->param != avm_hw_param_gpio_in_active_high)
+			pr_err("Specified in-function on %s but param does not match\n", gpio_node->name);
+		hw_cfg->func = in_func & 0xFFFF << 0;
+	} else if (out_found) {
+		if (hw_cfg->param != avm_hw_param_gpio_out_active_low && hw_cfg->param != avm_hw_param_gpio_out_active_high)
+			pr_err("Specified out-function on %s but param does not match\n", gpio_node->name);
+		hw_cfg->func = (out_func & 0xFFFF) << 0;
+	} else
+		hw_cfg->func = AVM_DEF_HW_FUNCTION_GPIO;
+
+	return 0;
+}
+#else
+static int read_avm_gpio_function(struct device_node *gpio_node, struct _avm_hw_config *hw_cfg)
+{
+	uint32_t prop_found, tmp;
+
+	prop_found = of_property_read_u32(gpio_node, "function", &tmp);
+	if (!prop_found) {
+		hw_cfg->function = tmp;
+	}
+	return 0;
+}
+#endif
 
 /*
  * Reads the GPIO config from an "avm,avm_gpio_generic" compatible node and
@@ -72,6 +124,48 @@ static int read_avm_gpio_generic(struct device_node *gpio_node,
 		hw_cfg->value_overwrite = tmp;
 	} else {
 		hw_cfg->value_overwrite = -1;
+	}
+#endif
+
+	tmp = read_avm_gpio_function(gpio_node, hw_cfg);
+	if (tmp < 0) {
+		return tmp;
+	}
+
+#if defined(CONFIG_MACH_FUSIV)
+	prop_found = of_property_read_u32(gpio_node, "mode", &tmp);
+	if (!prop_found) {
+		hw_cfg->manufactor_hw_config.manufactor_ikanos_gpio_config.mode = tmp;
+	}
+
+	prop_found = of_property_read_u32(gpio_node, "dir", &tmp);
+	if (!prop_found) {
+		hw_cfg->manufactor_hw_config.manufactor_ikanos_gpio_config.dir = tmp;
+	}
+
+	prop_found = of_property_read_u32(gpio_node, "func_sel", &tmp);
+	if (!prop_found) {
+		hw_cfg->manufactor_hw_config.manufactor_ikanos_gpio_config.func_sel = tmp;
+	}
+
+	prop_found = of_property_read_u32(gpio_node, "func_val", &tmp);
+	if (!prop_found) {
+		hw_cfg->manufactor_hw_config.manufactor_ikanos_gpio_config.func_val = tmp;
+	}
+#endif
+
+#if defined(CONFIG_ATH79)
+	//read the func filed
+	prop_found = of_property_read_u32(gpio_node, "default", &tmp);
+	if (!prop_found) {
+		if (tmp == 0)
+			hw_cfg->default_value = AVM_HW_DEFAULT_VALUE_LOW;
+		else if (tmp == 1)
+			hw_cfg->default_value = AVM_HW_DEFAULT_VALUE_HIGH;
+		else
+			panic("Invalid default binary value %d specified for GPIO %d (%s)", tmp, hw_cfg->value, hw_cfg->name);
+	} else {
+		hw_cfg->default_value = AVM_HW_DEFAULT_VALUE_UNDEF;
 	}
 #endif
 

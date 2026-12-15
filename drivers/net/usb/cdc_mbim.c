@@ -27,6 +27,19 @@
 /* alternative VLAN for IP session 0 if not untagged */
 #define MBIM_IPS0_VID	4094
 
+#define AVM_VLAN_MAC_MAPPING
+
+#ifdef AVM_VLAN_MAC_MAPPING
+
+#define AVM_VLAN_ID_MAX 3
+static unsigned char avm_vlan_mac_addr[AVM_VLAN_ID_MAX+1][ETH_ALEN];
+
+inline bool avm_is_mac_empty(unsigned char mac_addr[ETH_ALEN]) {
+	/* check first two bytes of mac address */
+	return !((uint16_t *)mac_addr)[0];
+}
+#endif
+
 /* driver specific data - must match cdc_ncm usage */
 struct cdc_mbim_state {
 	struct cdc_ncm_ctx *ctx;
@@ -100,7 +113,6 @@ static const struct net_device_ops cdc_mbim_netdev_ops = {
 	.ndo_stop             = usbnet_stop,
 	.ndo_start_xmit       = usbnet_start_xmit,
 	.ndo_tx_timeout       = usbnet_tx_timeout,
-	.ndo_get_stats64      = usbnet_get_stats64,
 	.ndo_change_mtu       = cdc_ncm_change_mtu,
 	.ndo_set_mac_address  = eth_mac_addr,
 	.ndo_validate_addr    = eth_validate_addr,
@@ -177,6 +189,11 @@ static int cdc_mbim_bind(struct usbnet *dev, struct usb_interface *intf)
 		goto err;
 	}
 
+#ifdef AVM_VLAN_MAC_MAPPING
+	/* clear old mapping */
+	memset(avm_vlan_mac_addr, 0, sizeof avm_vlan_mac_addr);
+#endif
+
 	/* can't let usbnet use the interrupt endpoint */
 	dev->status = NULL;
 	info->subdriver = subdriver;
@@ -245,6 +262,12 @@ static struct sk_buff *cdc_mbim_tx_fixup(struct usbnet *dev, struct sk_buff *skb
 		if (vlan_get_tag(skb, &tci) < 0 && skb->len > VLAN_ETH_HLEN &&
 		    __vlan_get_tag(skb, &tci) == 0) {
 			is_ip = is_ip_proto(vlan_eth_hdr(skb)->h_vlan_encapsulated_proto);
+#ifdef AVM_VLAN_MAC_MAPPING
+			/* save mac_addr of first incoming VLAN packet */
+			if (tci && (tci <= AVM_VLAN_ID_MAX) && avm_is_mac_empty(avm_vlan_mac_addr[tci])) {
+				memcpy(avm_vlan_mac_addr[tci], eth_hdr(skb)->h_source, ETH_ALEN);
+			}
+#endif
 			skb_pull(skb, VLAN_ETH_HLEN);
 		} else {
 			is_ip = is_ip_proto(eth_hdr(skb)->h_proto);
@@ -396,10 +419,15 @@ static struct sk_buff *cdc_mbim_process_dgram(struct usbnet *dev, u8 *buf, size_
 	skb_reset_mac_header(skb);
 	eth_hdr(skb)->h_proto = proto;
 	eth_zero_addr(eth_hdr(skb)->h_source);
+#ifdef AVM_VLAN_MAC_MAPPING
+	if (tci && (tci <= AVM_VLAN_ID_MAX)) {
+		memcpy(eth_hdr(skb)->h_dest, avm_vlan_mac_addr[tci], ETH_ALEN);
+	} else
+#endif
 	memcpy(eth_hdr(skb)->h_dest, dev->net->dev_addr, ETH_ALEN);
 
 	/* add datagram */
-	skb_put_data(skb, buf, len);
+	memcpy(skb_put(skb, len), buf, len);
 
 	/* map MBIM session to VLAN */
 	if (tci)
@@ -594,28 +622,13 @@ static const struct driver_info cdc_mbim_info_zlp = {
  */
 static const struct driver_info cdc_mbim_info_ndp_to_end = {
 	.description = "CDC MBIM",
-	.flags = FLAG_NO_SETINT | FLAG_MULTI_PACKET | FLAG_WWAN,
-	.bind = cdc_mbim_bind,
-	.unbind = cdc_mbim_unbind,
-	.manage_power = cdc_mbim_manage_power,
-	.rx_fixup = cdc_mbim_rx_fixup,
-	.tx_fixup = cdc_mbim_tx_fixup,
-	.data = CDC_NCM_FLAG_NDP_TO_END,
-};
-
-/* Some modems (e.g. Telit LE922A6) do not work properly with altsetting
- * toggle done in cdc_ncm_bind_common. CDC_MBIM_FLAG_AVOID_ALTSETTING_TOGGLE
- * flag is used to avoid this procedure.
- */
-static const struct driver_info cdc_mbim_info_avoid_altsetting_toggle = {
-	.description = "CDC MBIM",
 	.flags = FLAG_NO_SETINT | FLAG_MULTI_PACKET | FLAG_WWAN | FLAG_SEND_ZLP,
 	.bind = cdc_mbim_bind,
 	.unbind = cdc_mbim_unbind,
 	.manage_power = cdc_mbim_manage_power,
 	.rx_fixup = cdc_mbim_rx_fixup,
 	.tx_fixup = cdc_mbim_tx_fixup,
-	.data = CDC_MBIM_FLAG_AVOID_ALTSETTING_TOGGLE,
+	.data = CDC_NCM_FLAG_NDP_TO_END,
 };
 
 static const struct usb_device_id mbim_devs[] = {
@@ -642,19 +655,6 @@ static const struct usb_device_id mbim_devs[] = {
 	{ USB_VENDOR_AND_INTERFACE_INFO(0x12d1, USB_CLASS_COMM, USB_CDC_SUBCLASS_MBIM, USB_CDC_PROTO_NONE),
 	  .driver_info = (unsigned long)&cdc_mbim_info_ndp_to_end,
 	},
-
-	/* The HP lt4132 (03f0:a31d) is a rebranded Huawei ME906s-158,
-	 * therefore it too requires the above "NDP to end" quirk.
-	 */
-	{ USB_DEVICE_AND_INTERFACE_INFO(0x03f0, 0xa31d, USB_CLASS_COMM, USB_CDC_SUBCLASS_MBIM, USB_CDC_PROTO_NONE),
-	  .driver_info = (unsigned long)&cdc_mbim_info_ndp_to_end,
-	},
-
-	/* Telit LE922A6 in MBIM composition */
-	{ USB_DEVICE_AND_INTERFACE_INFO(0x1bc7, 0x1041, USB_CLASS_COMM, USB_CDC_SUBCLASS_MBIM, USB_CDC_PROTO_NONE),
-	  .driver_info = (unsigned long)&cdc_mbim_info_avoid_altsetting_toggle,
-	},
-
 	/* default entry */
 	{ USB_INTERFACE_INFO(USB_CLASS_COMM, USB_CDC_SUBCLASS_MBIM, USB_CDC_PROTO_NONE),
 	  .driver_info = (unsigned long)&cdc_mbim_info_zlp,

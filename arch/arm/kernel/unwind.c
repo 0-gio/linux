@@ -249,12 +249,9 @@ static int unwind_pop_register(struct unwind_ctrl_block *ctrl,
 		if (*vsp >= (unsigned long *)ctrl->sp_high)
 			return -URC_FAILURE;
 
-#if defined(CONFIG_BCM_KF_ARM_KASAN)
 	ctrl->vrs[reg] = READ_ONCE_NOCHECK(*(*vsp));
 	(*vsp)++;
-#else
-	ctrl->vrs[reg] = *(*vsp)++;
-#endif
+
 	return URC_OK;
 }
 
@@ -408,12 +405,6 @@ int unwind_frame(struct stackframe *frame)
 
 	idx = unwind_find_idx(frame->pc);
 	if (!idx) {
-#if defined(CONFIG_BCM_KF_ARM_KASAN)
-		if (!in_interrupt())
-			pr_warn("unwind: Index not found %08lx\n", frame->pc);
-#else
-		pr_warn("unwind: Index not found %08lx\n", frame->pc);
-#endif
 		return -URC_FAILURE;
 	}
 

@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Definitions and Declarations for tuple.
  *
@@ -62,12 +61,6 @@ struct nf_conntrack_tuple {
 			struct {
 				__be16 key;
 			} gre;
-#if defined(CONFIG_BCM_KF_PROTO_ESP) && \
-	(defined(CONFIG_NF_CT_PROTO_ESP) || defined(CONFIG_NF_CT_PROTO_ESP_MODULE))
-			struct {
-				__be16 spi;
-			} esp;
-#endif
 		} u;
 
 		/* The protocol. */
