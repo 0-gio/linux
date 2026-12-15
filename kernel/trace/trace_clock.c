@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * tracing clocks
  *
@@ -12,14 +13,45 @@
  *
  * Tracer plugins will chose a default from these clocks.
  */
+
+/*
+Includes Intel Corporation's changes/modifications dated: 2017.
+Changed/modified portions - Copyright © 2017, Intel Corporation.
+*/
+
 #include <linux/spinlock.h>
 #include <linux/irqflags.h>
 #include <linux/hardirq.h>
 #include <linux/module.h>
 #include <linux/percpu.h>
 #include <linux/sched.h>
+#include <linux/sched/clock.h>
 #include <linux/ktime.h>
 #include <linux/trace_clock.h>
+
+extern unsigned long long notrace avalanche_clock_p(void);
+u64 notrace trace_clock_p(void)
+{
+	u64 clock;
+
+	preempt_disable_notrace();
+	clock = avalanche_clock_p();
+	preempt_enable_notrace();
+
+	return clock;
+}
+
+extern unsigned long long notrace avalanche_clock_vp(void);
+u64 notrace trace_clock_vp(void)
+{
+	u64 clock;
+
+	preempt_disable_notrace();
+	clock = avalanche_clock_vp();
+	preempt_enable_notrace();
+
+	return clock;
+}
 
 /*
  * trace_clock_local(): the simplest and least coherent tracing clock.
@@ -95,7 +127,7 @@ u64 notrace trace_clock_global(void)
 	int this_cpu;
 	u64 now, prev_time;
 
-	local_irq_save(flags);
+	raw_local_irq_save(flags);
 
 	this_cpu = raw_smp_processor_id();
 
@@ -137,7 +169,7 @@ u64 notrace trace_clock_global(void)
 		arch_spin_unlock(&trace_clock_struct.lock);
 	}
  out:
-	local_irq_restore(flags);
+	raw_local_irq_restore(flags);
 
 	return now;
 }

@@ -6,7 +6,7 @@
  * Support for Kernel relocation at boot time
  *
  * Copyright (C) 2015, Imagination Technologies Ltd.
- * Authors: Matt Redfearn (matt.redfearn@imgtec.com)
+ * Authors: Matt Redfearn (matt.redfearn@mips.com)
  */
 #include <asm/bootinfo.h>
 #include <asm/cacheflush.h>
@@ -15,19 +15,14 @@
 #include <asm/setup.h>
 #include <asm/timex.h>
 #include <linux/elf.h>
-#include <linux/initrd.h>
 #include <linux/kernel.h>
 #include <linux/libfdt.h>
-#include <linux/mtd/avm_mtdram.h>
 #include <linux/of_fdt.h>
-#include <linux/random.h>
-#include <linux/sched.h>
+#include <linux/panic_notifier.h>
+#include <linux/sched/task.h>
 #include <linux/start_kernel.h>
 #include <linux/string.h>
 #include <linux/printk.h>
-#include <linux/shm-rng-seed.h>
-
-#include <avm/enh/fw_info.h>
 
 #define RELOCATED(x) ((void *)((long)x + offset))
 
@@ -36,6 +31,18 @@ extern u32 _relocation_end[];	/* End relocation table */
 
 extern long __start___ex_table;	/* Start exception table */
 extern long __stop___ex_table;	/* End exception table */
+
+extern void __weak plat_fdt_relocated(void *new_location);
+
+/*
+ * This function may be defined for a platform to perform any post-relocation
+ * fixup necessary.
+ * Return non-zero to abort relocation
+ */
+int __weak plat_post_relocation(long offset)
+{
+	return 0;
+}
 
 static inline u32 __init get_synci_step(void)
 {
@@ -58,24 +65,20 @@ static void __init sync_icache(void *kbase, unsigned long kernel_length)
 			: "r" (kbase));
 
 		kbase += step;
-	} while (kbase < kend);
+	} while (step && kbase < kend);
 
 	/* Completion barrier */
 	__sync();
 }
 
-static int __init apply_r_mips_64_rel(u32 *loc_orig, u32 *loc_new, long offset)
+static void __init apply_r_mips_64_rel(u32 *loc_new, long offset)
 {
 	*(u64 *)loc_new += offset;
-
-	return 0;
 }
 
-static int __init apply_r_mips_32_rel(u32 *loc_orig, u32 *loc_new, long offset)
+static void __init apply_r_mips_32_rel(u32 *loc_new, long offset)
 {
 	*loc_new += offset;
-
-	return 0;
 }
 
 static int __init apply_r_mips_26_rel(u32 *loc_orig, u32 *loc_new, long offset)
@@ -89,7 +92,7 @@ static int __init apply_r_mips_26_rel(u32 *loc_orig, u32 *loc_new, long offset)
 
 	/* Original target address */
 	target_addr <<= 2;
-	target_addr += (unsigned long)loc_orig & ~0x0fffffff;
+	target_addr += (unsigned long)loc_orig & 0xf0000000;
 
 	/* Get the new target address */
 	target_addr += offset;
@@ -99,7 +102,7 @@ static int __init apply_r_mips_26_rel(u32 *loc_orig, u32 *loc_new, long offset)
 		return -ENOEXEC;
 	}
 
-	target_addr -= (unsigned long)loc_new & ~0x0fffffff;
+	target_addr -= (unsigned long)loc_new & 0xf0000000;
 	target_addr >>= 2;
 
 	*loc_new = (*loc_new & ~0x03ffffff) | (target_addr & 0x03ffffff);
@@ -108,7 +111,8 @@ static int __init apply_r_mips_26_rel(u32 *loc_orig, u32 *loc_new, long offset)
 }
 
 
-static int __init apply_r_mips_hi16_rel(u32 *loc_orig, u32 *loc_new, long offset)
+static void __init apply_r_mips_hi16_rel(u32 *loc_orig, u32 *loc_new,
+					 long offset)
 {
 	unsigned long insn = *loc_orig;
 	unsigned long target = (insn & 0xffff) << 16; /* high 16bits of target */
@@ -116,17 +120,33 @@ static int __init apply_r_mips_hi16_rel(u32 *loc_orig, u32 *loc_new, long offset
 	target += offset;
 
 	*loc_new = (insn & ~0xffff) | ((target >> 16) & 0xffff);
+}
+
+static int __init reloc_handler(u32 type, u32 *loc_orig, u32 *loc_new,
+				long offset)
+{
+	switch (type) {
+	case R_MIPS_64:
+		apply_r_mips_64_rel(loc_new, offset);
+		break;
+	case R_MIPS_32:
+		apply_r_mips_32_rel(loc_new, offset);
+		break;
+	case R_MIPS_26:
+		return apply_r_mips_26_rel(loc_orig, loc_new, offset);
+	case R_MIPS_HI16:
+		apply_r_mips_hi16_rel(loc_orig, loc_new, offset);
+		break;
+	default:
+		pr_err("Unhandled relocation type %d at 0x%pK\n", type,
+		       loc_orig);
+		return -ENOEXEC;
+	}
+
 	return 0;
 }
 
-static int (*reloc_handlers_rel[]) (u32 *, u32 *, long) __initdata = {
-	[R_MIPS_64]		= apply_r_mips_64_rel,
-	[R_MIPS_32]		= apply_r_mips_32_rel,
-	[R_MIPS_26]		= apply_r_mips_26_rel,
-	[R_MIPS_HI16]		= apply_r_mips_hi16_rel,
-};
-
-int __init do_relocations(void *kbase_old, void *kbase_new, long offset)
+static int __init do_relocations(void *kbase_old, void *kbase_new, long offset)
 {
 	u32 *r;
 	u32 *loc_orig;
@@ -140,17 +160,10 @@ int __init do_relocations(void *kbase_old, void *kbase_new, long offset)
 			break;
 
 		type = (*r >> 24) & 0xff;
-		loc_orig = (void *)(kbase_old + ((*r & 0x00ffffff) << 2));
+		loc_orig = kbase_old + ((*r & 0x00ffffff) << 2);
 		loc_new = RELOCATED(loc_orig);
 
-		if (reloc_handlers_rel[type] == NULL) {
-			/* Unsupported relocation */
-			pr_err("Unhandled relocation type %d at 0x%pK\n",
-			       type, loc_orig);
-			return -ENOEXEC;
-		}
-
-		res = reloc_handlers_rel[type](loc_orig, loc_new, offset);
+		res = reloc_handler(type, loc_orig, loc_new, offset);
 		if (res)
 			return res;
 	}
@@ -210,12 +223,6 @@ static inline __init unsigned long get_random_boot(void)
 	/* Add in any runtime entropy we can get */
 	hash = rotate_xor(hash, &entropy, sizeof(entropy));
 
-	/* Add in entropy from the kernel rng, as it may already be
-	 * initialized from early sources.
-	 */
-	entropy = get_random_long();
-	hash = rotate_xor(hash, &entropy, sizeof(entropy));
-
 #if defined(CONFIG_USE_OF)
 	/* Get any additional entropy passed in device tree */
 	if (initial_boot_params) {
@@ -254,90 +261,24 @@ static inline __init bool kaslr_disabled(void)
 	return false;
 }
 
-static inline int __init relocation_addr_valid(void *loc_new)
-{
-	unsigned long kernel_length, text_length;
-
-	if ((unsigned long)loc_new & 0x0000ffff) {
-		/* Inappropriately aligned new location */
-		return 0;
-	}
-	kernel_length = (long)_end - (long)(&_text);
-	text_length = (long)(&_etext) - (long)(&_text);
-
-	/* only relocate to addresses that ensure R_MIPS_26 relocations work */
-	if (((unsigned long)loc_new & 0xf0000000) !=
-	    (((unsigned long)loc_new + text_length) & 0xf0000000)) {
-		pr_err("location is not R_MIPS_26 safe for 0x%p\n", loc_new);
-		return 0;
-	}
-
-	/* do not relocate into reserved space */
-	if (!early_init_dt_is_available_memory(__pa(loc_new), kernel_length)) {
-		pr_err("location overlaps with reserved memory for 0x%p\n", loc_new);
-		return 0;
-	}
-
-	/* do not relocate into the initrd */
-	if (initrd_start) {
-		if (!(initrd_end < (unsigned long)loc_new ||
-		      initrd_start >= (unsigned long)loc_new + kernel_length)) {
-			pr_err("location overlaps with the initrd for 0x%p\n", loc_new);
-			return 0;
-		}
-	}
-
-	/* do not overwrite our mtdram */
-	if (avm_mtdram_check_overlap(arcs_cmdline, __pa(loc_new), kernel_length)) {
-		pr_err("location overlaps with an mtdram for 0x%p\n", loc_new);
-		return 0;
-	}
-
-	/* enough space before kernel */
-	if ((unsigned long)loc_new + kernel_length < (unsigned long)&_text)
-		return 1;
-
-	/* behind the original kernel */
-	if ((unsigned long)loc_new > (unsigned long)&_end)
-		return 1;
-
-	/* New location overlaps original kernel */
-	pr_err("location overlaps with the old kernel for 0x%p\n", loc_new);
-	return 0;
-}
-
 static inline void __init *determine_relocation_address(void)
 {
 	/* Choose a new address for the kernel */
 	unsigned long kernel_length;
 	void *dest = &_text;
-	unsigned long offset = 0;
-	int count = 10;
-
-	if (CONFIG_RANDOMIZE_BASE_MIN_ADDR != 0)
-		dest = (void *)CONFIG_RANDOMIZE_BASE_MIN_ADDR;
+	unsigned long offset;
 
 	if (kaslr_disabled())
 		return dest;
 
 	kernel_length = (long)_end - (long)(&_text);
 
-	do {
-		offset = get_random_boot() << 16;
-		offset &= (CONFIG_RANDOMIZE_BASE_MAX_OFFSET - 1);
+	offset = get_random_boot() << 16;
+	offset &= (CONFIG_RANDOMIZE_BASE_MAX_OFFSET - 1);
+	if (offset < kernel_length)
+		offset += ALIGN(kernel_length, 0xffff);
 
-		if (relocation_addr_valid(RELOCATED(dest)))
-			return RELOCATED(dest);
-
-		pr_debug("Relocation by 0x%lX not possible\n", offset);
-	} while (--count);
-
-	if (dest == &_text)
-		pr_err("Relocation not possible, did not find a working offset\n");
-	else
-		pr_err("Relocation to fixed offset\n");
-
-	return dest;
+	return RELOCATED(dest);
 }
 
 #else
@@ -353,25 +294,32 @@ static inline void __init *determine_relocation_address(void)
 
 #endif
 
-static void __init relocate_clear_old(void)
+static inline int __init relocation_addr_valid(void *loc_new)
 {
-	void *kernel_start = (void *)VMLINUX_LOAD_ADDRESS;
-	unsigned long kernel_length = (long)(&_relocation_start) - (long)(&_text);
-	u32 *cur;
-
-	if (kernel_start == &_text) {
-		start_kernel();
-		return;
+	if ((unsigned long)loc_new & 0x0000ffff) {
+		/* Inappropriately aligned new location */
+		return 0;
 	}
-
-	for (cur = kernel_start;
-	     (char *)cur < (char *)kernel_start + kernel_length;
-	     ++cur)
-		*cur = 0xdeadbeef;
-
-	start_kernel();
-	unreachable();
+	if ((unsigned long)loc_new < (unsigned long)&_end) {
+		/* New location overlaps original kernel */
+		return 0;
+	}
+	return 1;
 }
+
+static inline void __init update_kaslr_offset(unsigned long *addr, long offset)
+{
+	unsigned long *new_addr = (unsigned long *)RELOCATED(addr);
+
+	*new_addr = (unsigned long)offset;
+}
+
+#if defined(CONFIG_USE_OF)
+void __weak *plat_get_fdt(void)
+{
+	return NULL;
+}
+#endif
 
 void *__init relocate_kernel(void)
 {
@@ -382,41 +330,56 @@ void *__init relocate_kernel(void)
 	int res = 1;
 	/* Default to original kernel entry point */
 	void *kernel_entry = start_kernel;
-	bool avm_use_embedded_dtb = false;
+	void *fdt = NULL;
 
 	/* Get the command line */
 	fw_init_cmdline();
 #if defined(CONFIG_USE_OF)
-	/*
-	 * DTB was passed via firmware info so simulate
-	 * it was passed from the firmware
-	 */
-	if (!fw_passed_dtb && avm_fw_embedded_dtb()) {
-		avm_use_embedded_dtb = true;
-		fw_passed_dtb = (unsigned long)avm_fw_embedded_dtb();
-	}
-
 	/* Deal with the device tree */
-	early_init_dt_scan(plat_get_fdt());
+	fdt = plat_get_fdt();
+	early_init_dt_scan(fdt);
 	if (boot_command_line[0]) {
 		/* Boot command line was passed in device tree */
 		strlcpy(arcs_cmdline, boot_command_line, COMMAND_LINE_SIZE);
 	}
 #endif /* CONFIG_USE_OF */
 
-	early_init_shm_rng_seed();
-
 	kernel_length = (long)(&_relocation_start) - (long)(&_text);
 	bss_length = (long)&__bss_stop - (long)&__bss_start;
 
 	loc_new = determine_relocation_address();
 
-	offset = (unsigned long)loc_new - (unsigned long)(&_text);
+	/* Sanity check relocation address */
+	if (relocation_addr_valid(loc_new))
+		offset = (unsigned long)loc_new - (unsigned long)(&_text);
 
 	/* Reset the command line now so we don't end up with a duplicate */
 	arcs_cmdline[0] = '\0';
 
 	if (offset) {
+		void (*fdt_relocated_)(void *) = NULL;
+#if defined(CONFIG_USE_OF)
+		unsigned long fdt_phys = virt_to_phys(fdt);
+
+		/*
+		 * If built-in dtb is used then it will have been relocated
+		 * during kernel _text relocation. If appended DTB is used
+		 * then it will not be relocated, but it should remain
+		 * intact in the original location. If dtb is loaded by
+		 * the bootloader then it may need to be moved if it crosses
+		 * the target memory area
+		 */
+
+		if (fdt_phys >= virt_to_phys(RELOCATED(&_text)) &&
+			fdt_phys <= virt_to_phys(RELOCATED(&_end))) {
+			void *fdt_relocated =
+				RELOCATED(ALIGN((long)&_end, PAGE_SIZE));
+			memcpy(fdt_relocated, fdt, fdt_totalsize(fdt));
+			fdt = fdt_relocated;
+			fdt_relocated_ = RELOCATED(&plat_fdt_relocated);
+		}
+#endif /* CONFIG_USE_OF */
+
 		/* Copy the kernel to it's new location */
 		memcpy(loc_new, &_text, kernel_length);
 
@@ -432,35 +395,6 @@ void *__init relocate_kernel(void)
 		if (res < 0)
 			goto out;
 
-#ifdef CONFIG_USE_OF
-#ifdef CONFIG_MIPS_RAW_APPENDED_DTB
-		/*
-		 * The appended DTB is not copied above, as it is located after
-		 * "_relocation_start" (see vmlinux.lds.S)
-		 * Copy the dtb block (size as specified in lds) and update the
-		 * pointer "fw_passed_dtb". The copy of .bss will update the
-		 * variable at the new location later.
-		 */
-		memcpy((void *)fw_passed_dtb + offset, (void *)fw_passed_dtb,
-		       0x100000);
-		fw_passed_dtb += offset;
-
-		/*
-		 * Reset the cached pointer from fdt to ensure the new address
-		 * is retrieved again, instead of continuing with the original
-		 * address.
-		 */
-		initial_boot_params = NULL;
-#endif
-#endif
-
-		avm_fw_info_embed_relocate(offset);
-
-		if (avm_use_embedded_dtb) {
-			fw_passed_dtb = 0;
-			initial_boot_params = NULL;
-		}
-
 		/*
 		 * The original .bss has already been cleared, and
 		 * some variables such as command line parameters
@@ -468,11 +402,31 @@ void *__init relocate_kernel(void)
 		 */
 		memcpy(RELOCATED(&__bss_start), &__bss_start, bss_length);
 
+		/*
+		 * If fdt was stored outside of the kernel image and
+		 * had to be moved then update platform's state data
+		 * with the new fdt location
+		 */
+		if (fdt_relocated_)
+			fdt_relocated_(fdt);
+
+		/*
+		 * Last chance for the platform to abort relocation.
+		 * This may also be used by the platform to perform any
+		 * initialisation required now that the new kernel is
+		 * resident in memory and ready to be executed.
+		 */
+		if (plat_post_relocation(offset))
+			goto out;
+
 		/* The current thread is now within the relocated image */
 		__current_thread_info = RELOCATED(&init_thread_union);
 
 		/* Return the new kernel's entry point */
-		kernel_entry = RELOCATED(relocate_clear_old);
+		kernel_entry = RELOCATED(start_kernel);
+
+		/* Error may occur before, so keep it at last */
+		update_kaslr_offset(&__kaslr_offset, offset);
 	}
 out:
 	return kernel_entry;
@@ -481,15 +435,11 @@ out:
 /*
  * Show relocation information on panic.
  */
-void show_kernel_relocation(const char *level)
+static void show_kernel_relocation(const char *level)
 {
-	long offset;
-
-	offset = __pa_symbol(_text) - __pa_symbol(VMLINUX_LOAD_ADDRESS);
-
-	if (IS_ENABLED(CONFIG_RELOCATABLE) && offset != 0) {
+	if (__kaslr_offset > 0) {
 		printk(level);
-		pr_cont("Kernel relocated by 0x%pK\n", (void *)offset);
+		pr_cont("Kernel relocated by 0x%pK\n", (void *)__kaslr_offset);
 		pr_cont(" .text @ 0x%pK\n", _text);
 		pr_cont(" .data @ 0x%pK\n", _sdata);
 		pr_cont(" .bss  @ 0x%pK\n", __bss_start);
