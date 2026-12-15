@@ -3174,6 +3174,9 @@ HANDLE_INTR:
 	rmb();
 	dev_dbg(cqm_ctrl->dev, "0x%x\n",
 		cbm_r32(c_base + CQM_INT_LINE(4 + cpu, cbm_irncr)));
+	/* Enable LS */
+	cbm_w32(ls_base + IRNEN_LS, cbm_r32(ls_base + IRNEN_LS) |
+					    (3 << (cpu * 2 + 16)));
 	set_val((c_base + CQM_INT_LINE(4 + cpu, cbm_irnen)), (1 << cpu),
 		((1 << cpu) << 8), 8);
 }
@@ -3182,7 +3185,7 @@ static irqreturn_t cqm_isr(int irq, void *dev_id)
 {
 	int line;
 	u32 cbm_intr_status = 0;
-	int cpu = (int)dev_id;
+	int cpu = smp_processor_id();
 	void *c_base = cqm_ctrl->cqm;
 	void *ls_base = cqm_ctrl->ls;
 
@@ -3196,6 +3199,9 @@ static irqreturn_t cqm_isr(int irq, void *dev_id)
 			((1 << cpu) << 8), 8);
 		/*Dummy Read, for write flush*/
 		cbm_r32((c_base + CQM_INT_LINE(line, cbm_irnen)));
+		/* Disable  LS interrupt */
+		cbm_w32(ls_base + IRNEN_LS, cbm_r32(ls_base + IRNEN_LS) & (~(3 << (cpu * 2 + 16))));
+		cbm_r32(ls_base + IRNEN_LS);
 		/* Schedule the tasklet */
 		tasklet_schedule(&cqm_ctrl->cqm_tasklet[cpu]);
 #ifdef CPU_POOL_ALLOWED
@@ -3245,7 +3251,7 @@ static int cqm_interrupt_init(void)
 
 	if (cqm_ctrl->cbm_irq[1]) {
 		ret = devm_request_irq(cqm_ctrl->dev, cqm_ctrl->cbm_irq[1],
-				       cqm_isr, 0, "cbm_dqm", (void *)0);
+				       cqm_isr, 0, "cbm_dqm", NULL);
 		if (ret) {
 			LOGF_KLOG_ERROR("Can not get IRQ - %d", ret);
 			return ret;
@@ -3263,7 +3269,7 @@ static int cqm_interrupt_init(void)
 
 	if (cqm_ctrl->cbm_irq[2]) {
 		ret = devm_request_irq(cqm_ctrl->dev, cqm_ctrl->cbm_irq[2],
-				       cqm_isr, 0, "cbm_dqm", (void *)1);
+				       cqm_isr, 0, "cbm_dqm", NULL);
 		if (ret) {
 			LOGF_KLOG_ERROR("Can not get IRQ - %d", ret);
 			return ret;
@@ -3281,7 +3287,7 @@ static int cqm_interrupt_init(void)
 
 	if (cqm_ctrl->cbm_irq[3]) {
 		ret = devm_request_irq(cqm_ctrl->dev, cqm_ctrl->cbm_irq[3],
-				       cqm_isr, 0, "cbm_dqm", (void *)2);
+				       cqm_isr, 0, "cbm_dqm", NULL);
 		if (ret) {
 			dev_err(cqm_ctrl->dev, "Can not get IRQ - %d", ret);
 			return ret;
@@ -3298,7 +3304,7 @@ static int cqm_interrupt_init(void)
 	}
 	if (cqm_ctrl->cbm_irq[4]) {
 		ret = devm_request_irq(cqm_ctrl->dev, cqm_ctrl->cbm_irq[4],
-				       cqm_isr, 0, "cbm_dqm", (void *)3);
+				       cqm_isr, 0, "cbm_dqm", NULL);
 		if (ret) {
 			dev_err(cqm_ctrl->dev, "Can not get IRQ - %d", ret);
 			return ret;

@@ -31,6 +31,7 @@
 #include <linux/mfd/syscon.h>
 #include <linux/regmap.h>
 #include <asm/yield_context.h>
+#include <linux/reboot.h>
 
 /* RCU MACROs */
 static struct regmap *ltq_rcu_base;
@@ -68,14 +69,10 @@ struct grx500wdt_device {
 	 */
 	int reset_count;
 	struct reset_control **resets;
+
+	struct notifier_block restart_handler;
 };
 #define to_grx500_wdt(wdd) ((struct grx500wdt_device *)(wdd))
-
-static void grx500wdt_init(struct grx500wdt_device *grxdev, int cpu)
-{
-	grxdev->cpu = cpu;
-	spin_lock_init(&grxdev->csd_lock);
-}
 
 static int grx500wdt_cpu(struct watchdog_device *wdd)
 {
@@ -139,37 +136,40 @@ static DEFINE_PER_CPU(struct grx500wdt_device, grx500wdt);
 static unsigned long cpu_clk;
 
 #ifdef CONFIG_AVM_GRX500_IAP_WDT_NMI
-static int grx500wdt_enable_irq_on(unsigned int irq, int cpu)
+static int grx500wdt_enable_percpu_irq(unsigned int irq)
 {
 	/* Map irq on target cpu as NMI. The NMI is handled as per notifier. */
-	return gic_map_setup(cpu, irq, GIC_IRQMODE_NMI, 0);
+	return gic_map_setup(smp_processor_id(), irq, GIC_IRQMODE_NMI, 0);
 }
 #else
-static void Enable_WDT_intr(void *wdtirq)
-{
-	pr_debug("[%s]:[%d] irq= %d cpu = %d\n", __func__, __LINE__,
-		 (*(u32 *)wdtirq), smp_processor_id());
-
-	enable_percpu_irq((*(u32 *)wdtirq), 0);
-}
-
-static int grx500wdt_enable_irq_on(unsigned int irq, int cpu)
+static int grx500wdt_enable_percpu_irq(unsigned int irq)
 {
 	/* Map to PIN is configured by GIC */
 
-	smp_call_function_single(cpu, Enable_WDT_intr, &irq, true);
+	pr_debug("Enabling irq %d on cpu #%d\n", irq, smp_processor_id());
+	enable_percpu_irq(irq, 0);
 
 	return 0;
 }
 #endif /* CONFIG_AVM_GRX500_IAP_WDT_NMI */
 
-static void local_grx500wdt_start(void *data)
+static void __local_grx500wdt_set_start_bit(bool really_start)
 {
 	uint32_t config0;
 
+	/*
+	 * We're in smp call context, where interrupts are disabled,
+	 * so the following is atomic.
+	 */
 	config0 = gic_read_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_CONFIG0));
-	gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_CONFIG0),
-		      (config0 | GIC_VPE_WD_START));
+	if (really_start || (config0 & GIC_VPE_WD_START))
+		gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_CONFIG0),
+			      (config0 | GIC_VPE_WD_START));
+}
+
+static void local_grx500wdt_start(void *data)
+{
+	__local_grx500wdt_set_start_bit(true);
 }
 GRX500WDT_DEFINE_SIMPLE_SMP_FUNC(grx500wdt_start)
 
@@ -250,7 +250,7 @@ static unsigned int grx500wdt_get_timeleft(struct watchdog_device *wdd)
 
 static void local_grx500wdt_ping(void *data)
 {
-	local_grx500wdt_start(NULL);
+	__local_grx500wdt_set_start_bit(false);
 }
 GRX500WDT_DEFINE_SIMPLE_SMP_FUNC(grx500wdt_ping)
 
@@ -309,6 +309,75 @@ static const struct watchdog_ops grx500wdt_ops = {
 	.avm_hw_ping = grx500wdt_hw_ping,
 };
 
+struct grx500wdt_setup_info {
+	struct watchdog_device *wdd;
+	int irq;
+};
+
+static void grx500wdt_init(struct grx500wdt_device *grxdev, int cpu,
+			   const struct grx500wdt_device *proto)
+{
+	grxdev->cpu = cpu;
+	spin_lock_init(&grxdev->csd_lock);
+
+	grxdev->reset_count = proto->reset_count;
+	grxdev->resets = proto->resets;
+}
+
+static void grx500wdt_init_wdd(struct watchdog_device *wdd, struct device *dev)
+{
+	int ret;
+
+	*wdd = (struct watchdog_device) {
+		.info = &grx500wdt_info,
+		.ops = &grx500wdt_ops,
+		.min_timeout = 1,
+		/* .max_timeout = 14,*/
+		.max_timeout = U32_MAX / cpu_clk,
+		.max_hw_heartbeat_ms = wdd->max_timeout * 1000,
+		.min_hw_heartbeat_ms = wdd->min_timeout * 1000,
+		/* .timeout = U32_MAX / cpu_clk, */
+	};
+
+	ret = watchdog_init_timeout(wdd, timeout, dev);
+	if (ret)
+		dev_warn(dev, "Error setting timeout to %us: %d\n", timeout, ret);
+
+	watchdog_set_nowayout(wdd, nowayout);
+}
+
+static void grx500wdt_init_hw(void *smp_call_arg)
+{
+	struct grx500wdt_setup_info *setup = smp_call_arg;
+	u32 timeout_ticks;
+
+	gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_CONFIG0),
+			GIC_VPE_WD_TYPE_SCD | GIC_VPE_WD_NWAIT |
+			GIC_VPE_WD_WDINTR | GIC_VPE_WD_WDRESET);
+
+	/* FIXME: Since timeout handling is broken WRT cpu clock changes, we
+	 * ignore the configured timeout and stick to the maximum. */
+	pr_warn_once("Overriding configured wdt timeouts with maximum value\n");
+	timeout_ticks = U32_MAX;
+
+	gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_WD_INITIAL0), timeout_ticks);
+
+	grx500wdt_enable_percpu_irq(setup->irq);
+}
+
+extern void gic_wd_setup_off(int cpu);
+
+static int grx500_wdt_restart_notify(struct notifier_block *self,
+				     unsigned long cmd, void *ptr)
+{
+	struct grx500wdt_device *grx500_wdt;
+
+	grx500_wdt = container_of(self, struct grx500wdt_device,
+				  restart_handler);
+	gic_wd_setup_off(grx500_wdt->cpu);
+	return NOTIFY_DONE;
+}
+
 static int grx500wdt_probe(struct platform_device *pdev)
 {
 	/* struct resource *wdt_res; */
@@ -316,6 +385,7 @@ static int grx500wdt_probe(struct platform_device *pdev)
 	struct grx500wdt_device proto_wdt;
 	int ret, cpu, irq, resetcause;
 	int i;
+	bool handle_restart;
 
 	/*
 	 * I/O memory need not be taken from Device Tree as WDT is part of
@@ -381,18 +451,6 @@ static int grx500wdt_probe(struct platform_device *pdev)
 		 __func__, __LINE__, cpu_clk);
 	/* cpu_clk = grx500_clk_get_rate((struct clk *)ltq_grx500_wdt->clk); */
 
-	for_each_possible_cpu (cpu) {
-		struct grx500wdt_device *grx500_wdt;
-
-		grx500_wdt = &per_cpu(grx500wdt, cpu);
-
-		grx500wdt_init(grx500_wdt, cpu);
-		grx500_wdt->wdd.info = &grx500wdt_info;
-		grx500_wdt->wdd.ops = &grx500wdt_ops;
-		grx500_wdt->reset_count = proto_wdt.reset_count;
-		grx500_wdt->resets = proto_wdt.resets;
-	}
-
 	regmap_read(ltq_rcu_base, RCU_IAP_WDT_RST_STAT, &resetcause);
 	dev_info(&pdev->dev, "[%s]WDT reset is Bit31, RCU_IAP_WDT_RST_STAT=0x%x\n",
 		 __func__, resetcause);
@@ -401,54 +459,60 @@ static int grx500wdt_probe(struct platform_device *pdev)
 	else
 		dev_info(&pdev->dev, "[%s]Not WDT reset.\n", __func__);
 
-	for_each_online_cpu (cpu) {
+	/* FIXME: We ignore the "timeout" module parameter */
+	timeout = 0;
+
+	handle_restart = of_property_read_bool(pdev->dev.of_node,
+					       "avm,stop-on-restart");
+
+	for_each_possible_cpu (cpu) {
+		struct grx500wdt_setup_info setup;
 		struct grx500wdt_device *grx500_wdt;
 		struct watchdog_device *wdd;
 
 		grx500_wdt = &per_cpu(grx500wdt, cpu);
+		grx500wdt_init(grx500_wdt, cpu, &proto_wdt);
+
+		if (handle_restart) {
+			grx500_wdt->restart_handler = (struct notifier_block) {
+				.notifier_call = grx500_wdt_restart_notify,
+				.priority = 256,
+			};
+
+			ret = register_restart_handler(&grx500_wdt->restart_handler);
+			if (ret < 0)
+				goto exit;
+		}
+
 		wdd = &grx500_wdt->wdd;
+		grx500wdt_init_wdd(wdd, &pdev->dev);
 
-		/* dev_info(&pdev->dev, "cpu = %d cpu_clock (ltq_grx500_cpu_hz)
-		 *  = %ld cpu_clk = %ld \n",cpu, ltq_grx500_cpu_hz(), cpu_clk);
-		 */
+		if (!cpu_online(cpu)) {
+			dev_notice(&pdev->dev, "Skipping initialization of cpu#%d which is not online\n",
+					cpu);
+			continue;
+		}
 
-		wdd->min_timeout = 1;
-		/*wdd->max_timeout = 14;*/
-		wdd->max_timeout = ((U32_MAX) / cpu_clk);
-		wdd->max_hw_heartbeat_ms = wdd->max_timeout * 1000;
-		wdd->min_hw_heartbeat_ms = wdd->min_timeout * 1000;
-
-		timeout = 0;
-		ret = watchdog_init_timeout(wdd, timeout, &pdev->dev);
+		setup.wdd = wdd;
+		setup.irq = irq;
+		ret = smp_call_function_single(cpu, grx500wdt_init_hw, &setup, true);
 		if (ret)
-			dev_warn(&pdev->dev, "[%s] Set to U32_MAX\n", __func__);
-		watchdog_set_nowayout(wdd, nowayout);
-
-		dev_dbg(&pdev->dev, "[%s]:[%d] timeout=%u\n",
-			__func__, __LINE__, wdd->timeout);
-
-		gic_wd_setup_on(cpu, GIC_VPE_WD_TYPE_SCD | GIC_VPE_WD_NWAIT,
-				U32_MAX);
-
-		grx500wdt_enable_irq_on(irq, cpu);
-
-		dev_info(&pdev->dev, "[%s]:[%d] wdd = %p\n",
-			 __func__, __LINE__, wdd);
+			dev_err(&pdev->dev, "Error executing init smp call for wdt on cpu #%d: %d\n",
+					cpu, ret);
 
 		ret = watchdog_register_device(wdd);
 		if (ret) {
-			dev_info(&pdev->dev, "[%s]:[%d] ret = %d\n",
-				 __func__, __LINE__, ret);
+			dev_info(&pdev->dev, "Error registering wachdog device for cpu #%u: %d\n",
+					cpu, ret);
 			goto exit;
 		}
 	}
 
 	/* Enable WDT reset to RCU for VPEx */
 	regmap_write(ltq_rcu_base, RCU_IAP_WDT_RST_EN, RCU_WDTx_RESET);
-	wmb();
 
-	dev_info(&pdev->dev, "H/w Watchdog Timer: (max %ld) (nowayout= %d)\n",
-		 (U32_MAX / cpu_clk), nowayout);
+	dev_info(&pdev->dev, "H/w Watchdog Timer: timeout %us (max %ld) (nowayout= %d)\n",
+		 timeout, (U32_MAX / cpu_clk), nowayout);
 
 	return 0;
 

@@ -14,11 +14,34 @@ static struct {
 	char *env_string;
 } ctx;
 
+#define ENVIRONMENT_DEFAULT NULL
+#define ENVIRONMENT_SLOT 0
+
+#define FIRMWARE_VERSION_DEFAULT "avm"
+#define FIRMWARE_VERSION_SLOT 1
+
+#define ANNEX_DEFAULT "Ohne"
+#define ANNEX_SLOT 2
+
 static struct ctl_table sysctl_urlader[] = {
-	{
+	[ENVIRONMENT_SLOT] = {
 		.procname = "environment",
-		.data = NULL,
+		.data = ENVIRONMENT_DEFAULT,
 		.maxlen = 0,
+		.mode = 0444,
+		.proc_handler = proc_dostring,
+	},
+	[FIRMWARE_VERSION_SLOT] = {
+		.procname = "firmware_version",
+		.data = FIRMWARE_VERSION_DEFAULT,
+		.maxlen = sizeof(FIRMWARE_VERSION_DEFAULT) - 1,
+		.mode = 0444,
+		.proc_handler = proc_dostring,
+	},
+	[ANNEX_SLOT] = {
+		.procname = "annex",
+		.data = ANNEX_DEFAULT,
+		.maxlen = sizeof(ANNEX_DEFAULT) - 1,
 		.mode = 0444,
 		.proc_handler = proc_dostring,
 	},
@@ -113,6 +136,14 @@ static int probe(struct platform_device *pdev)
 		else if (ret)
 			goto fail_free;
 
+		if (!strcmp(name, "firmware_version")) {
+			sysctl_urlader[FIRMWARE_VERSION_SLOT].data = (char *)value;
+			sysctl_urlader[FIRMWARE_VERSION_SLOT].maxlen = strlen(value);
+		} else if (!strcmp(name, "annex")) {
+			sysctl_urlader[ANNEX_SLOT].data = (char *)value;
+			sysctl_urlader[ANNEX_SLOT].maxlen = strlen(value);
+		}
+
 		vlen = strscpy(cur, name, end - cur);
 		if (WARN_ON(vlen < 0 || cur + vlen == end)) {
 			ret = -E2BIG;
@@ -134,8 +165,8 @@ static int probe(struct platform_device *pdev)
 		cur--;
 	*(cur++) = '\0';
 
-	sysctl_urlader[0].data = ctx.env_string;
-	sysctl_urlader[0].maxlen = cur - ctx.env_string;
+	sysctl_urlader[ENVIRONMENT_SLOT].data = ctx.env_string;
+	sysctl_urlader[ENVIRONMENT_SLOT].maxlen = cur - ctx.env_string;
 
 	ctx.ctl_table = register_sysctl_table(sysctl_root);
 	if (!ctx.ctl_table) {

@@ -598,9 +598,11 @@ static int xhci_run_finished(struct xhci_hcd *xhci)
 	if (xhci->quirks & XHCI_NEC_HOST)
 		xhci_ring_cmd_db(xhci);
 
-	cancel_delayed_work_sync(&xhci_vbus_work);
-	pr_info("xHCI: delay VBUS POWER on for 100 ms\n");
-	schedule_delayed_work(&xhci_vbus_work, msecs_to_jiffies(100));
+	if (usb_power_gpio >= 0) {
+		cancel_delayed_work_sync(&xhci_vbus_work);
+		pr_info("xHCI: delay VBUS POWER on for 100 ms\n");
+		schedule_delayed_work(&xhci_vbus_work, msecs_to_jiffies(100));
+	}
 
 	xhci_dbg_trace(xhci, trace_xhci_dbg_init,
 			"Finished xhci_run for USB3 roothub");
@@ -748,6 +750,20 @@ void xhci_stop(struct usb_hcd *hcd)
 	writel(ER_IRQ_DISABLE(temp), &xhci->ir_set->irq_pending);
 	xhci_print_ir_set(xhci, 0);
 
+	/*== AVM/WKR 20220107: deactivate all ports if no power_gpio present ==*/
+	if (usb_power_gpio < 0) {
+		int port_index = xhci->num_usb3_ports;
+		while (port_index--) {
+			writel(0, xhci->usb3_ports[port_index]);
+			pr_info("xHCI: USB3 port%d power off\n", port_index);
+		}
+		port_index = xhci->num_usb2_ports;
+		while (port_index--) {
+			writel(0, xhci->usb2_ports[port_index]);
+			pr_info("xHCI: USB2 port%d power off\n", port_index);
+		}
+	}
+
 	xhci_dbg_trace(xhci, trace_xhci_dbg_init, "cleaning up memory");
 	xhci_mem_cleanup(xhci);
 	xhci_dbg_trace(xhci, trace_xhci_dbg_init,
@@ -755,9 +771,8 @@ void xhci_stop(struct usb_hcd *hcd)
 			readl(&xhci->op_regs->status));
 	mutex_unlock(&xhci->mutex);
 
-	cancel_delayed_work_sync(&xhci_vbus_work);
-
 	if (usb_power_gpio >= 0) {
+		cancel_delayed_work_sync(&xhci_vbus_work);
 		avm_gpio_out_bit(usb_power_gpio, 0);
 		pr_info("xHCI: delayed VBUS POWER off\n");
 	}
@@ -5162,8 +5177,9 @@ static int __init xhci_hcd_init(void)
 		return -ENODEV;
 
 	ret =  avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_usb_power_enable", &usb_power_gpio, NULL);
+	pr_info("xHCI: gpio_avm_usb_power_enable=%d\n", usb_power_gpio);
 	if (ret < 0)
-		return ret;
+		return 0;
 
 	avm_gpio_ctrl(usb_power_gpio, GPIO_PIN, GPIO_OUTPUT_PIN);
 	avm_gpio_out_bit(usb_power_gpio, 0);

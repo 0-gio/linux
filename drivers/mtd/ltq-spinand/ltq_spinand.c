@@ -322,8 +322,7 @@ static struct spinand_flash_dev spinand_flash_ids[] = {
 };
 
 static int nand_ooblayout_ecc_mt29f02ga(struct mtd_info *mtd, int section,
-		struct mtd_oob_region *oobregion)
-{
+		struct mtd_oob_region *oobregion) {
 
 	if (section > 0)
 		return -ERANGE;
@@ -335,8 +334,7 @@ static int nand_ooblayout_ecc_mt29f02ga(struct mtd_info *mtd, int section,
 };
 
 static int nand_ooblayout_free_mt29f02ga(struct mtd_info *mtd, int section,
-		struct mtd_oob_region *oobregion)
-{
+		struct mtd_oob_region *oobregion) {
 
 	if (section > 0)
 		return -ERANGE;
@@ -353,8 +351,7 @@ static const struct mtd_ooblayout_ops nand_ooblayout_mt29f02ga_ops = {
 };
 
 static int nand_ooblayout_ecc_tc85cvg0s3(struct mtd_info *mtd, int section,
-		struct mtd_oob_region *oobregion)
-{
+		struct mtd_oob_region *oobregion) {
 
 	if (section > 0)
 		return -ERANGE;
@@ -366,8 +363,7 @@ static int nand_ooblayout_ecc_tc85cvg0s3(struct mtd_info *mtd, int section,
 };
 
 static int nand_ooblayout_free_tc85cvg0s3(struct mtd_info *mtd, int section,
-		struct mtd_oob_region *oobregion)
-{
+		struct mtd_oob_region *oobregion) {
 
 	if (section > 0)
 		return -ERANGE;
@@ -383,41 +379,10 @@ static const struct mtd_ooblayout_ops nand_ooblayout_tc85cvg0s3 = {
 	.free = nand_ooblayout_free_tc85cvg0s3,
 };
 
-static int nand_ooblayout_ecc_w25n01gv(struct mtd_info *mtd, int section,
-		struct mtd_oob_region *oobregion)
-{
-
-	if (section > 3)
-		return -ERANGE;
-
-	oobregion->offset = section * 0x10 + 0x8;
-	oobregion->length = 0x8; /* 6 Byte ECC for subpage, 2 Byte ECC for OOB */
-
-	return 0;
-};
-
-static int nand_ooblayout_free_w25n01gv(struct mtd_info *mtd, int section,
-		struct mtd_oob_region *oobregion)
-{
-
-	if (section > 3)
-		return -ERANGE;
-
-	oobregion->offset = section * 0x10 + 0x4;
-	oobregion->length = 0x4;
-
-	return 0;
-};
-
-static const struct mtd_ooblayout_ops nand_ooblayout_w25n01gv = {
-	.ecc = nand_ooblayout_ecc_w25n01gv,
-	.free = nand_ooblayout_free_w25n01gv,
-};
-
 #if 0
 /**
- *  Default OOB area specification layout
- */
+*  Default OOB area specification layout
+*/
 static struct nand_ecclayout micron_ecc_layout_64 = {
 	.eccbytes = 32,
 	.eccpos = {
@@ -580,9 +545,6 @@ static int spi_nand_manufacture_init(struct mtd_info *mtd, struct nand_chip *chi
 		/* no QE bit, set buffer mode */
 		config &= ~OTP_QE_BIT;
 		config |= OTP_BUF_MODE;
-
-		mtd_set_ooblayout(mtd, &nand_ooblayout_w25n01gv);
-
 		break;
 
 	default:
@@ -781,7 +743,7 @@ static int spinand_read_status(struct spi_device *spi, uint8_t *status)
  * @spi: the spi device.
  *
  * Description:
- *   Seem like this is used internally and separate from spinand_wait
+ *   Seem like this is used internally and seperate from spinand_wait
  *   which is NAND Interface wait, I don't like this. anyway for list this is
  *   used in:
  *    - spinand_read_page : to wait until spinand_read_page_to_cache ready
@@ -1067,8 +1029,7 @@ static void spinand_ecc_status(struct spi_device *spi,
 	 * gigadevice can straight away get num of error bit from status reg
 	 * other manufacturer has a way to probe more detail e.g.:
 	 *   - macronix with cmd 7Ch (For 1Gb only)
-	 *   - Toshiba SPI NAND get feature from bit flip count
-	 */
+	 *   - Toshiba SPI NAND get feature from bit flip count */
 	if (*ecc_error == 0) /* if not unrecoverable error */
 		mtd->ecc_stats.corrected += ecc_status;
 	else /* exceed correctable bits or error*/
@@ -1442,7 +1403,8 @@ static int spinand_write_page_hwecc(struct mtd_info *mtd,
 	int eccsteps = chip->ecc.steps;
 
 	chip->write_buf(mtd, p, eccsize * eccsteps);
-	chip->write_buf(mtd, chip->oob_poi, mtd->oobsize);
+	if (oob_required)
+		chip->write_buf(mtd, chip->oob_poi, mtd->oobsize);
 	return 0;
 }
 
@@ -1795,8 +1757,7 @@ static int spinand_probe(struct spi_device *spi)
 	//	ppdata.of_node = spi->dev.of_node;
 
 	/* type is null meaning use default parsers which usually are
-	 * "cmdlinepart" and "ofparts" (mtdparts bootargs & device tree)
-	 */
+	 * "cmdlinepart" and "ofparts" (mtdparts bootargs & device tree)*/
 	return mtd_device_parse_register(mtd, NULL, &ppdata, NULL, 0);
 }
 

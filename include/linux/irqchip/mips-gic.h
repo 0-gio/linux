@@ -284,7 +284,6 @@ extern int gic_clear_edge(unsigned int irq);
 #define GIC_VPE_WD_NWAIT    BIT(5)
 #define GIC_VPE_WD_WDINTR   BIT(6)
 #define GIC_VPE_WD_WDRESET  BIT(7)
-extern void gic_wd_setup_on(int cpu, u32 config, u32 initcnt);
 
 #else /* CONFIG_MIPS_GIC */
 

@@ -122,4 +122,7 @@ endif
 avm_core_debug-objs = avm_proc_call.o
 obj-$(if $(CONFIG_AVM_SAMMEL),m) += avm_core_debug.o
 
+### AVM Companion CPU Panic via GPIO
+avm-objs-$(CONFIG_AVM_COMPANION_PANIC) += avm_companion_panic.o
+
 obj-y += enh/

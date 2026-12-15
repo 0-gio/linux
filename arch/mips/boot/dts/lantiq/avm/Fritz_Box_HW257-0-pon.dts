@@ -9,9 +9,3 @@
 		subrevision = "0";
 	};
 };
-
-&cqm {
-	DQ1: cpu-port1 {
-		intel,deq-port = <1 2>;
-	};
-};

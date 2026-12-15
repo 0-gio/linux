@@ -10,6 +10,7 @@
 			compatible = "ramoops";
 			reg = <0x20040000 0x00100000>;
 			record-size = <0x80000>;
+			pmsg-size = <0x40000 0x40000>;
 			unbuffered;
 			no-dump-oops;
 		};
@@ -19,19 +20,23 @@
 		compatible = "avm,sfp", "avm,gpio-aggregator";
 
 		gpios = <&gpio0 28 GPIO_ACTIVE_HIGH>,
-			<&gpio0 23 GPIO_ACTIVE_HIGH>,
-			<&gpio0 29 GPIO_ACTIVE_HIGH>;
-		gpio-line-names = "mod_present", "rate_sel0", "rate_sel1";
+			<&gpio0 23 GPIO_ACTIVE_HIGH>;
+		gpio-line-names = "mod_present", "rate_sel0";
 	};
 
 	isc {
 		compatible = "avm,inter-soc-communication", "avm,gpio-aggregator";
 
 		gpios = <&gpio0 12 GPIO_ACTIVE_HIGH>,
-			<&gpio0 14 GPIO_ACTIVE_HIGH>,
-			<&gpio0 17 GPIO_ACTIVE_HIGH>,
-			<&gpio0 19 GPIO_ACTIVE_HIGH>;
-		gpio-line-names = "fm_alive", "modem_rdy", "urlader_rdy", "hk_alive";
+			<&gpio0 17 GPIO_ACTIVE_HIGH>;
+		gpio-line-names = "fm_alive", "urlader_rdy";
+	};
+
+	companion-panic {
+		compatible = "avm,companion-panic";
+
+		in-gpio = <&gpio0 19 GPIO_ACTIVE_HIGH>; /* hk_panic */
+		out-gpio = <&gpio0 14 GPIO_ACTIVE_HIGH>; /* fm_panic */
 	};
 
 	dt-urlader-env {
@@ -39,7 +44,9 @@
 
 		avm,urlader-env-names = "HWRevision", "HWSubRevision", "annex",
 					"bootloaderVersion", "maca", "macb",
-					"macdsl", "gpon_serial", "firmware_info";
+					"macdsl", "gpon_serial", "firmware_info",
+					"firmware_version", "linux_fs_start",
+					"linux_fs_status";
 	};
 };
 
@@ -49,6 +56,13 @@
 		gpios = <21 0>;
 		output-low;
 		line-name = "sfp_power";
+	};
+
+	sfp_tx_pwdn {
+		gpio-hog;
+		gpios = <29 0>;
+		output-low;
+		line-name = "sfp_tx_pwdn";
 	};
 };
 
@@ -101,4 +115,15 @@
 
 &asc1 {
 	status = "okay";
+};
+
+/* do not pull the GLB_SW RESET, so we halt instead of rebooting */
+&rcu0 {
+	intel,global-reset =	<&rcu0 0x10 29>, /* GPHY_INTO_RESET */
+				<&rcu0 0x48 27>, /* GPHY_POWER_DOWN */
+				<&rcu0 0x48 28>; /* GPHY_CDB_RST */
+};
+
+&watchdog {
+	avm,stop-on-restart;
 };

@@ -1582,6 +1582,20 @@ static int __init gic_of_init(struct device_node *node,
 }
 IRQCHIP_DECLARE(mips_gic, "mti,gic", gic_of_init);
 
+void gic_wd_setup_off(int cpu)
+{
+	unsigned long flags;
+	uint32_t config0;
+
+	spin_lock_irqsave(&gic_lock, flags);
+	gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_OTHER_ADDR), cpu);
+	config0 = gic_read_reg(GIC_REG(VPE_OTHER, GIC_VPE_WD_CONFIG0));
+	config0 &= ~GIC_VPE_WD_START;
+	gic_write_reg(GIC_REG(VPE_OTHER, GIC_VPE_WD_CONFIG0), config0);
+	spin_unlock_irqrestore(&gic_lock, flags);
+}
+EXPORT_SYMBOL(gic_wd_setup_off);
+
 #if defined(CONFIG_AVM_ENHANCED)
 /**
  */
@@ -1917,21 +1931,6 @@ static int __init avm_irqproc_init(void)
 }
 
 late_initcall(avm_irqproc_init);
-
-void gic_wd_setup_on(int cpu, u32 config, u32 initcnt)
-{
-	unsigned long flags;
-
-	spin_lock_irqsave(&gic_lock, flags);
-	gic_write_reg(GIC_REG(VPE_LOCAL, GIC_VPE_OTHER_ADDR),
-			cpu);
-	gic_write_reg(GIC_REG(VPE_OTHER, GIC_VPE_WD_CONFIG0),
-			config | GIC_VPE_WD_WDINTR | GIC_VPE_WD_WDRESET);
-	gic_write_reg(GIC_REG(VPE_OTHER, GIC_VPE_WD_INITIAL0),
-			initcnt);
-	spin_unlock_irqrestore(&gic_lock, flags);
-}
-EXPORT_SYMBOL(gic_wd_setup_on);
 
 /**
  */

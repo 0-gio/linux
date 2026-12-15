@@ -1986,7 +1986,7 @@ static int subif_hw_set(int inst, int portid, int subif_ix,
 			lookup.sub_if_id_mask_bits = -1;
 			lookup.mpe2 = 0;
 			/* Map to CPU Q */
-			qid = get_dp_port_info(inst, 0)->subif_info[1].qid;
+			qid = get_dp_port_info(inst, 0)->subif_info[0].qid;
 		} else if (port_info->alloc_flags & DP_F_VUNI) {
 			/* Map to GSWIP */
 			lookup_f &= ~CBM_QUEUE_MAP_F_MPE2_DONTCARE;
