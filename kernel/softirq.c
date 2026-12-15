@@ -10,13 +10,7 @@
  *	Remote softirq infrastructure is by Jens Axboe.
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
-
-#include <linux/export.h>
+#include <linux/module.h>
 #include <linux/kernel_stat.h>
 #include <linux/interrupt.h>
 #include <linux/init.h>
@@ -27,18 +21,17 @@
 #include <linux/freezer.h>
 #include <linux/kthread.h>
 #include <linux/rcupdate.h>
-#include <linux/ftrace.h>
 #include <linux/smp.h>
-#include <linux/smpboot.h>
 #include <linux/tick.h>
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 #include <linux/avm_profile.h>
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-
-#define CREATE_TRACE_POINTS
-#include <trace/events/irq.h>
+#include "linux/kallsyms.h" // sprint_symbol()
 
 #include <asm/irq.h>
+#ifdef CONFIG_FUSIV_VX185
+#include <vx185_int.h>
+#include <vx185_clocks.h>
+extern struct clock_values fusiv_718x_clks;
+#endif
 /*
    - No shared variables, all the data are CPU local.
    - If a softirq needs serialization, let it serialize itself
@@ -62,14 +55,18 @@ irq_cpustat_t irq_stat[NR_CPUS] ____cacheline_aligned;
 EXPORT_SYMBOL(irq_stat);
 #endif
 
+#ifdef CONFIG_FUSIV_SOFTIRQ_CPU_UTILIZATION_FIX	
+fusiv_irq_softirq_stats_t	fusiv_irq_softirq_stats[] ____cacheline_aligned;
+EXPORT_SYMBOL(fusiv_irq_softirq_stats);
+#endif
+
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE) && CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+extern int loggerProfile(unsigned long event);
+#endif
+
 static struct softirq_action softirq_vec[NR_SOFTIRQS] __cacheline_aligned_in_smp;
 
-DEFINE_PER_CPU(struct task_struct *, ksoftirqd);
-
-char *softirq_to_name[NR_SOFTIRQS] = {
-	"HI", "TIMER", "NET_TX", "NET_RX", "BLOCK", "BLOCK_IOPOLL",
-	"TASKLET", "SCHED", "HRTIMER", "RCU"
-};
+static DEFINE_PER_CPU(struct task_struct *, ksoftirqd);
 
 /*
  * we cannot loop indefinitely here to avoid userspace starvation,
@@ -77,80 +74,76 @@ char *softirq_to_name[NR_SOFTIRQS] = {
  * to the pending events, so lets the scheduler to balance
  * the softirq load for us.
  */
-static void wakeup_softirqd(void)
+static inline void wakeup_softirqd(void)
 {
 	/* Interrupts are disabled: no need to stop preemption */
-	struct task_struct *tsk = __this_cpu_read(ksoftirqd);
+	struct task_struct *tsk = __get_cpu_var(ksoftirqd);
 
 	if (tsk && tsk->state != TASK_RUNNING)
 		wake_up_process(tsk);
 }
 
-/*
- * preempt_count and SOFTIRQ_OFFSET usage:
- * - preempt_count is changed by SOFTIRQ_OFFSET on entering or leaving
- *   softirq processing.
- * - preempt_count is changed by SOFTIRQ_DISABLE_OFFSET (= 2 * SOFTIRQ_OFFSET)
- *   on local_bh_disable or local_bh_enable.
- * This lets us distinguish between whether we are currently processing
- * softirq and whether we just have bh disabled.
- */
+#if ( (defined(CONFIG_FUSIV_MIPS_BASED_VOICE) && CONFIG_FUSIV_MIPS_BASED_VOICE) | (defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE) && CONFIG_FUSIV_KERNEL_PROFILER_MODULE) | (defined(CONFIG_FUSIV_DSP_BASED_VOICE) && CONFIG_FUSIV_DSP_BASED_VOICE))
+int is_softirqd(struct task_struct *currentTask)
+{
+  struct task_struct *tsk = __get_cpu_var(ksoftirqd);
+  if(tsk == currentTask)
+    return 1;
+  else
+    return 0;
+}
+EXPORT_SYMBOL(is_softirqd);
+#endif
+
 
 /*
  * This one is for softirq.c-internal use,
  * where hardirqs are disabled legitimately:
  */
 #ifdef CONFIG_TRACE_IRQFLAGS
-static void __local_bh_disable(unsigned long ip, unsigned int cnt)
+static void __local_bh_disable(unsigned long ip)
 {
 	unsigned long flags;
 
 	WARN_ON_ONCE(in_irq());
 
 	raw_local_irq_save(flags);
-	/*
-	 * The preempt tracer hooks into add_preempt_count and will break
-	 * lockdep because it calls back into lockdep after SOFTIRQ_OFFSET
-	 * is set and before current->softirq_enabled is cleared.
-	 * We must manually increment preempt_count here and manually
-	 * call the trace_preempt_off later.
-	 */
-	preempt_count() += cnt;
+	add_preempt_count(SOFTIRQ_OFFSET);
 	/*
 	 * Were softirqs turned off above:
 	 */
-	if (softirq_count() == cnt)
+	if (softirq_count() == SOFTIRQ_OFFSET)
 		trace_softirqs_off(ip);
 	raw_local_irq_restore(flags);
-
-	if (preempt_count() == cnt)
-		trace_preempt_off(CALLER_ADDR0, get_parent_ip(CALLER_ADDR1));
 }
 #else /* !CONFIG_TRACE_IRQFLAGS */
-static inline void __local_bh_disable(unsigned long ip, unsigned int cnt)
+static inline void __local_bh_disable(unsigned long ip)
 {
-	add_preempt_count(cnt);
+	add_preempt_count(SOFTIRQ_OFFSET);
 	barrier();
 }
 #endif /* CONFIG_TRACE_IRQFLAGS */
 
 void local_bh_disable(void)
 {
-	__local_bh_disable((unsigned long)__builtin_return_address(0),
-				SOFTIRQ_DISABLE_OFFSET);
+	__local_bh_disable((unsigned long)__builtin_return_address(0));
 }
 
 EXPORT_SYMBOL(local_bh_disable);
 
-static void __local_bh_enable(unsigned int cnt)
+void __local_bh_enable(void)
 {
 	WARN_ON_ONCE(in_irq());
-	WARN_ON_ONCE(!irqs_disabled());
 
-	if (softirq_count() == cnt)
-		trace_softirqs_on((unsigned long)__builtin_return_address(0));
-	sub_preempt_count(cnt);
+	/*
+	 * softirqs should never be enabled by __local_bh_enable(),
+	 * it always nests inside local_bh_enable() sections:
+	 */
+	WARN_ON_ONCE(softirq_count() == SOFTIRQ_OFFSET);
+
+	sub_preempt_count(SOFTIRQ_OFFSET);
 }
+EXPORT_SYMBOL_GPL(__local_bh_enable);
 
 /*
  * Special-case - softirqs can safely be enabled in
@@ -159,7 +152,12 @@ static void __local_bh_enable(unsigned int cnt)
  */
 void _local_bh_enable(void)
 {
-	__local_bh_enable(SOFTIRQ_DISABLE_OFFSET);
+	WARN_ON_ONCE(in_irq());
+	WARN_ON_ONCE(!irqs_disabled());
+
+	if (softirq_count() == SOFTIRQ_OFFSET)
+		trace_softirqs_on((unsigned long)__builtin_return_address(0));
+	sub_preempt_count(SOFTIRQ_OFFSET);
 }
 
 EXPORT_SYMBOL(_local_bh_enable);
@@ -173,13 +171,13 @@ static inline void _local_bh_enable_ip(unsigned long ip)
 	/*
 	 * Are softirqs going to be turned on now:
 	 */
-	if (softirq_count() == SOFTIRQ_DISABLE_OFFSET)
+	if (softirq_count() == SOFTIRQ_OFFSET)
 		trace_softirqs_on(ip);
 	/*
 	 * Keep preemption disabled until we are done with
 	 * softirq processing:
  	 */
-	sub_preempt_count(SOFTIRQ_DISABLE_OFFSET - 1);
+ 	sub_preempt_count(SOFTIRQ_OFFSET - 1);
 
 	if (unlikely(!in_interrupt() && local_softirq_pending()))
 		do_softirq();
@@ -204,45 +202,42 @@ void local_bh_enable_ip(unsigned long ip)
 EXPORT_SYMBOL(local_bh_enable_ip);
 
 /*
- * We restart softirq processing for at most MAX_SOFTIRQ_RESTART times,
- * but break the loop if need_resched() is set or after 2 ms.
- * The MAX_SOFTIRQ_TIME provides a nice upper bound in most cases, but in
- * certain cases, such as stop_machine(), jiffies may cease to
- * increment and so we need the MAX_SOFTIRQ_RESTART limit as
- * well to make sure we eventually return from this method.
+ * We restart softirq processing MAX_SOFTIRQ_RESTART times,
+ * and we fall back to softirqd after that.
  *
- * These limits have been established via experimentation.
+ * This number has been established via experimentation.
  * The two things to balance is latency against fairness -
  * we want to handle softirqs as soon as possible, but they
  * should not be able to lock up the box.
  */
-#define MAX_SOFTIRQ_TIME  msecs_to_jiffies(2)
 #define MAX_SOFTIRQ_RESTART 10
 
 asmlinkage void __do_softirq(void)
 {
 	struct softirq_action *h;
 	__u32 pending;
-	unsigned long end = jiffies + MAX_SOFTIRQ_TIME;
-	int cpu;
-	unsigned long old_flags = current->flags;
 	int max_restart = MAX_SOFTIRQ_RESTART;
-
-	/*
-	 * Mask out PF_MEMALLOC s current task context is borrowed for the
-	 * softirq. A softirq handled such as network RX might set PF_MEMALLOC
-	 * again if the socket is related to swap
-	 */
-	current->flags &= ~PF_MEMALLOC;
-
+	int cpu;
+#ifdef CONFIG_FUSIV_SOFTIRQ_CPU_UTILIZATION_FIX
+ 	unsigned long	start_cycles=0, end_cycles=0, cycles_used=0;
+	unsigned long	period=(fusiv_718x_clks.cpu_clk_val/2)/100;	// clk/1000 * 10 = 1 tick (10 msec)
+#endif
 	pending = local_softirq_pending();
-	account_irq_enter_time(current);
+	account_system_vtime(current);
 
-	__local_bh_disable((unsigned long)__builtin_return_address(0),
-				SOFTIRQ_OFFSET);
-	lockdep_softirq_enter();
+	__local_bh_disable((unsigned long)__builtin_return_address(0));
+	trace_softirq_enter();
 
 	cpu = smp_processor_id();
+
+#ifdef CONFIG_FUSIV_SOFTIRQ_CPU_UTILIZATION_FIX
+	// reset the hardirq cycles
+	local_reset_hardirq_cycles();
+
+	// take the start timestamp
+	start_cycles = GET_CYCLE_COUNTER();
+#endif
+
 restart:
 	/* Reset the pending bitmask before enabling irqs */
 	set_softirq_pending(0);
@@ -253,30 +248,27 @@ restart:
 
 	do {
 		if (pending & 1) {
-			unsigned int vec_nr = h - softirq_vec;
 			int prev_count = preempt_count();
 
-			kstat_incr_softirqs_this_cpu(vec_nr);
-
-			trace_softirq_entry(vec_nr);
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
             avm_simple_profiling_log(avm_profile_data_type_sw_irq_begin, (unsigned int)(h->action), (unsigned int)h);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/         
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 			h->action(h);
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
             avm_simple_profiling_log(avm_profile_data_type_sw_irq_end, (unsigned int)(h->action), (unsigned int)h);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-			trace_softirq_exit(vec_nr);
+
 			if (unlikely(prev_count != preempt_count())) {
-				printk(KERN_ERR "huh, entered softirq %u %s %p"
+			    char buf[256];
+				sprint_symbol(buf, (unsigned long)h->action);
+				printk(KERN_ERR "huh, entered softirq %td %p (%s)"
 				       "with preempt_count %08x,"
-				       " exited with %08x?\n", vec_nr,
-				       softirq_to_name[vec_nr], h->action,
-				       prev_count, preempt_count());
+				       " exited with %08x?\n", h - softirq_vec,
+				       h->action, buf, prev_count, preempt_count());
 				preempt_count() = prev_count;
 			}
 
-			rcu_bh_qs(cpu);
+			rcu_bh_qsctr_inc(cpu);
 		}
 		h++;
 		pending >>= 1;
@@ -285,19 +277,44 @@ restart:
 	local_irq_disable();
 
 	pending = local_softirq_pending();
-	if (pending) {
-		if (time_before(jiffies, end) && !need_resched() &&
-		    --max_restart)
-			goto restart;
+	if (pending && --max_restart)
+		goto restart;
 
-		wakeup_softirqd();
+#ifdef CONFIG_FUSIV_SOFTIRQ_CPU_UTILIZATION_FIX
+
+	// take the end timestamp
+	end_cycles = GET_CYCLE_COUNTER();
+
+	// update the softirq cycles spent in processing the softirqs
+	// Note that the softirq cycles are accumulated otherwise the cpu cycles will always be under-reported
+	// by vmstat/top commands
+	cycles_used = (start_cycles <= end_cycles)?(end_cycles-start_cycles):(end_cycles + (0xffffffff-start_cycles));
+	local_incr_softirq_cycles(cycles_used);
+
+	// subtract the cycles consumed processing hardware interrupts to get the actual cycles consumed in
+	// processing softirqs
+	if (local_hardirq_cycles() <= local_softirq_cycles())
+		local_decr_softirq_cycles (local_hardirq_cycles());
+	else
+		printk ("\nhardirq [%d] > softirq [%d] cycles\n", local_hardirq_cycles(), local_softirq_cycles());
+
+	// update a tick counter, which accumulates the time spent in handling softirqs in terms of linux tick
+	// "while" loop ensures that all accumulated cycles are converted to linux ticks except the remaining
+	// cycles which are still less than 1 tick
+	while (local_softirq_cycles() >= period)
+	{
+		local_incr_softirq_ticks(1);
+		local_decr_softirq_cycles(period);
 	}
+#endif
 
-	lockdep_softirq_exit();
+	if (pending)
+		wakeup_softirqd();
 
-	account_irq_exit_time(current);
-	__local_bh_enable(SOFTIRQ_OFFSET);
-	tsk_restore_flags(current, old_flags, PF_MEMALLOC);
+	trace_softirq_exit();
+
+	account_system_vtime(current);
+	_local_bh_enable();
 }
 
 #ifndef __ARCH_HAS_DO_SOFTIRQ
@@ -329,69 +346,41 @@ void irq_enter(void)
 {
 	int cpu = smp_processor_id();
 
-	rcu_irq_enter();
-	if (is_idle_task(current) && !in_interrupt()) {
-		/*
-		 * Prevent raise_softirq from needlessly waking up ksoftirqd
-		 * here, as softirq will be serviced on return from interrupt.
-		 */
-		local_bh_disable();
+	if (idle_cpu(cpu) && !in_interrupt()) {
+		__irq_enter();
 		tick_check_idle(cpu);
-		_local_bh_enable();
-	}
-
-	__irq_enter();
+	} else
+		__irq_enter();
 }
 
-static inline void invoke_softirq(void)
-{
-	if (!force_irqthreads) {
-		/*
-		 * We can safely execute softirq on the current stack if
-		 * it is the irq stack, because it should be near empty
-		 * at this stage. But we have no way to know if the arch
-		 * calls irq_exit() on the irq stack. So call softirq
-		 * in its own stack to prevent from any overrun on top
-		 * of a potentially deep task stack.
-		 */
-		do_softirq();
-	} else {
-		wakeup_softirqd();
-	}
-}
-
-static inline void tick_irq_exit(void)
-{
-#ifdef CONFIG_NO_HZ_COMMON
-	int cpu = smp_processor_id();
-
-	/* Make sure that timer wheel updates are propagated */
-	if ((idle_cpu(cpu) && !need_resched()) || tick_nohz_full_cpu(cpu)) {
-		if (!in_interrupt())
-			tick_nohz_irq_exit();
-	}
+#ifdef __ARCH_IRQ_EXIT_IRQS_DISABLED
+# define invoke_softirq()	__do_softirq()
+#else
+# define invoke_softirq()	do_softirq()
 #endif
-}
 
 /*
  * Exit an interrupt context. Process softirqs if needed and possible:
  */
 void irq_exit(void)
 {
-#ifndef __ARCH_IRQ_EXIT_IRQS_DISABLED
-	local_irq_disable();
-#else
-	WARN_ON_ONCE(!irqs_disabled());
-#endif
-
-	account_irq_exit_time(current);
+	account_system_vtime(current);
 	trace_hardirq_exit();
-	sub_preempt_count(HARDIRQ_OFFSET);
-	if (!in_interrupt() && local_softirq_pending())
-		invoke_softirq();
+	sub_preempt_count(IRQ_EXIT_OFFSET);
+    if(local_softirq_pending()) {
+        if (!in_interrupt()) {
+            invoke_softirq();
+        }
+    } 
 
-	tick_irq_exit();
+
+#ifdef CONFIG_NO_HZ
+	/* Make sure that timer wheel updates are propagated */
+	if (!in_interrupt() && idle_cpu(smp_processor_id()) && !need_resched())
+		tick_nohz_stop_sched_tick(0);
 	rcu_irq_exit();
+#endif
+	preempt_enable_no_resched();
 }
 
 /*
@@ -410,8 +399,9 @@ inline void raise_softirq_irqoff(unsigned int nr)
 	 * Otherwise we wake up ksoftirqd to make sure we
 	 * schedule the softirq soon.
 	 */
-	if (!in_interrupt())
+	if (!in_interrupt()){
 		wakeup_softirqd();
+    }
 }
 
 void raise_softirq(unsigned int nr)
@@ -423,20 +413,12 @@ void raise_softirq(unsigned int nr)
 	local_irq_restore(flags);
 }
 
-void __raise_softirq_irqoff(unsigned int nr)
-{
-	trace_softirq_raise(nr);
-	or_softirq_pending(1UL << nr);
-}
-
 void open_softirq(int nr, void (*action)(struct softirq_action *))
 {
 	softirq_vec[nr].action = action;
 }
 
-/*
- * Tasklets
- */
+/* Tasklets */
 struct tasklet_head
 {
 	struct tasklet_struct *head;
@@ -452,11 +434,8 @@ void __tasklet_schedule(struct tasklet_struct *t)
 
 	local_irq_save(flags);
 	t->next = NULL;
-	*__this_cpu_read(tasklet_vec.tail) = t;
-	__this_cpu_write(tasklet_vec.tail, &(t->next));
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-     avm_simple_profiling_log(avm_profile_data_type_trigger_tasklet_begin, (unsigned int)(t->func), TASKLET_SOFTIRQ);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+	*__get_cpu_var(tasklet_vec).tail = t;
+	__get_cpu_var(tasklet_vec).tail = &(t->next);
 	raise_softirq_irqoff(TASKLET_SOFTIRQ);
 	local_irq_restore(flags);
 }
@@ -469,56 +448,64 @@ void __tasklet_hi_schedule(struct tasklet_struct *t)
 
 	local_irq_save(flags);
 	t->next = NULL;
-	*__this_cpu_read(tasklet_hi_vec.tail) = t;
-	__this_cpu_write(tasklet_hi_vec.tail,  &(t->next));
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-     avm_simple_profiling_log(avm_profile_data_type_trigger_tasklet_begin, (unsigned int)(t->func), HI_SOFTIRQ);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+	*__get_cpu_var(tasklet_hi_vec).tail = t;
+	__get_cpu_var(tasklet_hi_vec).tail = &(t->next);
 	raise_softirq_irqoff(HI_SOFTIRQ);
 	local_irq_restore(flags);
 }
 
 EXPORT_SYMBOL(__tasklet_hi_schedule);
 
-void __tasklet_hi_schedule_first(struct tasklet_struct *t)
-{
-	BUG_ON(!irqs_disabled());
-
-	t->next = __this_cpu_read(tasklet_hi_vec.head);
-	__this_cpu_write(tasklet_hi_vec.head, t);
-	__raise_softirq_irqoff(HI_SOFTIRQ);
-}
-
-EXPORT_SYMBOL(__tasklet_hi_schedule_first);
-
 static void tasklet_action(struct softirq_action *a)
 {
 	struct tasklet_struct *list;
 
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+        int profileResult;
+#endif
+
 	local_irq_disable();
-	list = __this_cpu_read(tasklet_vec.head);
-	__this_cpu_write(tasklet_vec.head, NULL);
-	__this_cpu_write(tasklet_vec.tail, &__get_cpu_var(tasklet_vec).head);
+	list = __get_cpu_var(tasklet_vec).head;
+	__get_cpu_var(tasklet_vec).head = NULL;
+	__get_cpu_var(tasklet_vec).tail = &__get_cpu_var(tasklet_vec).head;
 	local_irq_enable();
 
 	while (list) {
 		struct tasklet_struct *t = list;
-
 		list = list->next;
 
 		if (tasklet_trylock(t)) {
 			if (!atomic_read(&t->count)) {
+		        int prev_count = preempt_count();
+
 				if (!test_and_clear_bit(TASKLET_STATE_SCHED, &t->state))
 					BUG();
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
-                avm_simple_profiling_log(avm_profile_data_type_trigger_tasklet_end, (unsigned int)(t->func), TASKLET_SOFTIRQ);
                 avm_simple_profiling_log(avm_profile_data_type_tasklet_begin, (unsigned int)(t->func), (unsigned int)(t->data));
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE) && CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+                profileResult = loggerProfile(t->func);
+#endif
 				t->func(t->data);
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE) && CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+                if(profileResult == 0)
+                	profileResult = loggerProfile(t->func);
+#endif
+
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
                 avm_simple_profiling_log(avm_profile_data_type_tasklet_end, (unsigned int)(t->func), (unsigned int)(t->data));
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				tasklet_unlock(t);
+				if (unlikely(prev_count != preempt_count())) {
+					char buf[256];
+					sprint_symbol(buf, (unsigned long)t->func);
+					printk(KERN_ERR "huh, entered tasklet %p (%s)"
+						   "with preempt_count %08x,"
+						   " exited with %08x?\n",
+						   t->func, buf, prev_count, preempt_count());
+					preempt_count() = prev_count;
+				}
 				continue;
 			}
 			tasklet_unlock(t);
@@ -526,8 +513,8 @@ static void tasklet_action(struct softirq_action *a)
 
 		local_irq_disable();
 		t->next = NULL;
-		*__this_cpu_read(tasklet_vec.tail) = t;
-		__this_cpu_write(tasklet_vec.tail, &(t->next));
+		*__get_cpu_var(tasklet_vec).tail = t;
+		__get_cpu_var(tasklet_vec).tail = &(t->next);
 		__raise_softirq_irqoff(TASKLET_SOFTIRQ);
 		local_irq_enable();
 	}
@@ -537,10 +524,13 @@ static void tasklet_hi_action(struct softirq_action *a)
 {
 	struct tasklet_struct *list;
 
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE) && CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+        int profileResult;
+#endif
 	local_irq_disable();
-	list = __this_cpu_read(tasklet_hi_vec.head);
-	__this_cpu_write(tasklet_hi_vec.head, NULL);
-	__this_cpu_write(tasklet_hi_vec.tail, &__get_cpu_var(tasklet_hi_vec).head);
+	list = __get_cpu_var(tasklet_hi_vec).head;
+	__get_cpu_var(tasklet_hi_vec).head = NULL;
+	__get_cpu_var(tasklet_hi_vec).tail = &__get_cpu_var(tasklet_hi_vec).head;
 	local_irq_enable();
 
 	while (list) {
@@ -553,13 +543,22 @@ static void tasklet_hi_action(struct softirq_action *a)
 				if (!test_and_clear_bit(TASKLET_STATE_SCHED, &t->state))
 					BUG();
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
-                avm_simple_profiling_log(avm_profile_data_type_trigger_tasklet_end, (unsigned int)(t->func), HI_SOFTIRQ);
                 avm_simple_profiling_log(avm_profile_data_type_hi_tasklet_begin, (unsigned int)(t->func), (unsigned int)(t->data));
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE) && CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+                profileResult = loggerProfile(t->func);
+#endif
 				t->func(t->data);
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE) && CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+                if(profileResult == 0)
+                    profileResult = loggerProfile(t->func);
+#endif
+
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
                 avm_simple_profiling_log(avm_profile_data_type_hi_tasklet_end, (unsigned int)(t->func), (unsigned int)(t->data));
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+
 				tasklet_unlock(t);
 				continue;
 			}
@@ -568,8 +567,8 @@ static void tasklet_hi_action(struct softirq_action *a)
 
 		local_irq_disable();
 		t->next = NULL;
-		*__this_cpu_read(tasklet_hi_vec.tail) = t;
-		__this_cpu_write(tasklet_hi_vec.tail, &(t->next));
+		*__get_cpu_var(tasklet_hi_vec).tail = t;
+		__get_cpu_var(tasklet_hi_vec).tail = &(t->next);
 		__raise_softirq_irqoff(HI_SOFTIRQ);
 		local_irq_enable();
 	}
@@ -594,70 +593,15 @@ void tasklet_kill(struct tasklet_struct *t)
 		printk("Attempt to kill tasklet from interrupt\n");
 
 	while (test_and_set_bit(TASKLET_STATE_SCHED, &t->state)) {
-		do {
+		do
 			yield();
-		} while (test_bit(TASKLET_STATE_SCHED, &t->state));
+		while (test_bit(TASKLET_STATE_SCHED, &t->state));
 	}
 	tasklet_unlock_wait(t);
 	clear_bit(TASKLET_STATE_SCHED, &t->state);
 }
 
 EXPORT_SYMBOL(tasklet_kill);
-
-/*
- * tasklet_hrtimer
- */
-
-/*
- * The trampoline is called when the hrtimer expires. It schedules a tasklet
- * to run __tasklet_hrtimer_trampoline() which in turn will call the intended
- * hrtimer callback, but from softirq context.
- */
-static enum hrtimer_restart __hrtimer_tasklet_trampoline(struct hrtimer *timer)
-{
-	struct tasklet_hrtimer *ttimer =
-		container_of(timer, struct tasklet_hrtimer, timer);
-
-	tasklet_hi_schedule(&ttimer->tasklet);
-	return HRTIMER_NORESTART;
-}
-
-/*
- * Helper function which calls the hrtimer callback from
- * tasklet/softirq context
- */
-static void __tasklet_hrtimer_trampoline(unsigned long data)
-{
-	struct tasklet_hrtimer *ttimer = (void *)data;
-	enum hrtimer_restart restart;
-
-	restart = ttimer->function(&ttimer->timer);
-	if (restart != HRTIMER_NORESTART)
-		hrtimer_restart(&ttimer->timer);
-}
-
-/**
- * tasklet_hrtimer_init - Init a tasklet/hrtimer combo for softirq callbacks
- * @ttimer:	 tasklet_hrtimer which is initialized
- * @function:	 hrtimer callback function which gets called from softirq context
- * @which_clock: clock id (CLOCK_MONOTONIC/CLOCK_REALTIME)
- * @mode:	 hrtimer mode (HRTIMER_MODE_ABS/HRTIMER_MODE_REL)
- */
-void tasklet_hrtimer_init(struct tasklet_hrtimer *ttimer,
-			  enum hrtimer_restart (*function)(struct hrtimer *),
-			  clockid_t which_clock, enum hrtimer_mode mode)
-{
-	hrtimer_init(&ttimer->timer, which_clock, mode);
-	ttimer->timer.function = __hrtimer_tasklet_trampoline;
-	tasklet_init(&ttimer->tasklet, __tasklet_hrtimer_trampoline,
-		     (unsigned long)ttimer);
-	ttimer->function = function;
-}
-EXPORT_SYMBOL_GPL(tasklet_hrtimer_init);
-
-/*
- * Remote softirq bits
- */
 
 DEFINE_PER_CPU(struct list_head [NR_SOFTIRQS], softirq_work_list);
 EXPORT_PER_CPU_SYMBOL(softirq_work_list);
@@ -680,7 +624,8 @@ static void remote_softirq_receive(void *data)
 	unsigned long flags;
 	int softirq;
 
-	softirq = *(int *)cp->info;
+	softirq = cp->priv;
+
 	local_irq_save(flags);
 	__local_trigger(cp, softirq);
 	local_irq_restore(flags);
@@ -690,10 +635,11 @@ static int __try_remote_softirq(struct call_single_data *cp, int cpu, int softir
 {
 	if (cpu_online(cpu)) {
 		cp->func = remote_softirq_receive;
-		cp->info = &softirq;
+		cp->info = cp;
 		cp->flags = 0;
+		cp->priv = softirq;
 
-		__smp_call_function_single(cpu, cp, 0);
+		__smp_call_function_single(cpu, cp);
 		return 0;
 	}
 	return 1;
@@ -799,22 +745,47 @@ void __init softirq_init(void)
 	open_softirq(HI_SOFTIRQ, tasklet_hi_action);
 }
 
-static int ksoftirqd_should_run(unsigned int cpu)
+static int ksoftirqd(void * __bind_cpu)
 {
-	return local_softirq_pending();
-}
+	set_current_state(TASK_INTERRUPTIBLE);
 
-static void run_ksoftirqd(unsigned int cpu)
-{
-	local_irq_disable();
-	if (local_softirq_pending()) {
-		__do_softirq();
-		rcu_note_context_switch(cpu);
-		local_irq_enable();
-		cond_resched();
-		return;
+	while (!kthread_should_stop()) {
+		preempt_disable();
+		if (!local_softirq_pending()) {
+			preempt_enable_no_resched();
+			schedule();
+			preempt_disable();
+		}
+
+		__set_current_state(TASK_RUNNING);
+
+		while (local_softirq_pending()) {
+			/* Preempt disable stops cpu going offline.
+			   If already offline, we'll be on wrong CPU:
+			   don't process */
+			if (cpu_is_offline((long)__bind_cpu))
+				goto wait_to_die;
+			do_softirq();
+			preempt_enable_no_resched();
+			cond_resched();
+			preempt_disable();
+		}
+		preempt_enable();
+		set_current_state(TASK_INTERRUPTIBLE);
 	}
-	local_irq_enable();
+	__set_current_state(TASK_RUNNING);
+	return 0;
+
+wait_to_die:
+	preempt_enable();
+	/* Wait for kthread_stop */
+	set_current_state(TASK_INTERRUPTIBLE);
+	while (!kthread_should_stop()) {
+		schedule();
+		set_current_state(TASK_INTERRUPTIBLE);
+	}
+	__set_current_state(TASK_RUNNING);
+	return 0;
 }
 
 #ifdef CONFIG_HOTPLUG_CPU
@@ -857,16 +828,16 @@ static void takeover_tasklets(unsigned int cpu)
 
 	/* Find end, append list for that CPU. */
 	if (&per_cpu(tasklet_vec, cpu).head != per_cpu(tasklet_vec, cpu).tail) {
-		*__this_cpu_read(tasklet_vec.tail) = per_cpu(tasklet_vec, cpu).head;
-		this_cpu_write(tasklet_vec.tail, per_cpu(tasklet_vec, cpu).tail);
+		*(__get_cpu_var(tasklet_vec).tail) = per_cpu(tasklet_vec, cpu).head;
+		__get_cpu_var(tasklet_vec).tail = per_cpu(tasklet_vec, cpu).tail;
 		per_cpu(tasklet_vec, cpu).head = NULL;
 		per_cpu(tasklet_vec, cpu).tail = &per_cpu(tasklet_vec, cpu).head;
 	}
 	raise_softirq_irqoff(TASKLET_SOFTIRQ);
 
 	if (&per_cpu(tasklet_hi_vec, cpu).head != per_cpu(tasklet_hi_vec, cpu).tail) {
-		*__this_cpu_read(tasklet_hi_vec.tail) = per_cpu(tasklet_hi_vec, cpu).head;
-		__this_cpu_write(tasklet_hi_vec.tail, per_cpu(tasklet_hi_vec, cpu).tail);
+		*__get_cpu_var(tasklet_hi_vec).tail = per_cpu(tasklet_hi_vec, cpu).head;
+		__get_cpu_var(tasklet_hi_vec).tail = per_cpu(tasklet_hi_vec, cpu).tail;
 		per_cpu(tasklet_hi_vec, cpu).head = NULL;
 		per_cpu(tasklet_hi_vec, cpu).tail = &per_cpu(tasklet_hi_vec, cpu).head;
 	}
@@ -880,14 +851,45 @@ static int __cpuinit cpu_callback(struct notifier_block *nfb,
 				  unsigned long action,
 				  void *hcpu)
 {
+	int hotcpu = (unsigned long)hcpu;
+	struct task_struct *p;
+
 	switch (action) {
-#ifdef CONFIG_HOTPLUG_CPU
-	case CPU_DEAD:
-	case CPU_DEAD_FROZEN:
-		takeover_tasklets((unsigned long)hcpu);
+	case CPU_UP_PREPARE:
+	case CPU_UP_PREPARE_FROZEN:
+		p = kthread_create(ksoftirqd, hcpu, "ksoftirqd/%d", hotcpu);
+		if (IS_ERR(p)) {
+			printk("ksoftirqd for %i failed\n", hotcpu);
+			return NOTIFY_BAD;
+		}
+		kthread_bind(p, hotcpu);
+  		per_cpu(ksoftirqd, hotcpu) = p;
+ 		break;
+	case CPU_ONLINE:
+	case CPU_ONLINE_FROZEN:
+		wake_up_process(per_cpu(ksoftirqd, hotcpu));
 		break;
-#endif /* CONFIG_HOTPLUG_CPU */
+#ifdef CONFIG_HOTPLUG_CPU
+	case CPU_UP_CANCELED:
+	case CPU_UP_CANCELED_FROZEN:
+		if (!per_cpu(ksoftirqd, hotcpu))
+			break;
+		/* Unbind so it can run.  Fall thru. */
+		kthread_bind(per_cpu(ksoftirqd, hotcpu),
+			     any_online_cpu(cpu_online_map));
+	case CPU_DEAD:
+	case CPU_DEAD_FROZEN: {
+		struct sched_param param = { .sched_priority = MAX_RT_PRIO-1 };
+
+		p = per_cpu(ksoftirqd, hotcpu);
+		per_cpu(ksoftirqd, hotcpu) = NULL;
+		sched_setscheduler_nocheck(p, SCHED_FIFO, &param);
+		kthread_stop(p);
+		takeover_tasklets(hotcpu);
+		break;
 	}
+#endif /* CONFIG_HOTPLUG_CPU */
+ 	}
 	return NOTIFY_OK;
 }
 
@@ -895,53 +897,33 @@ static struct notifier_block __cpuinitdata cpu_nfb = {
 	.notifier_call = cpu_callback
 };
 
-static struct smp_hotplug_thread softirq_threads = {
-	.store			= &ksoftirqd,
-	.thread_should_run	= ksoftirqd_should_run,
-	.thread_fn		= run_ksoftirqd,
-	.thread_comm		= "ksoftirqd/%u",
-};
-
 static __init int spawn_ksoftirqd(void)
 {
+	void *cpu = (void *)(long)smp_processor_id();
+	int err = cpu_callback(&cpu_nfb, CPU_UP_PREPARE, cpu);
+
+	BUG_ON(err == NOTIFY_BAD);
+	cpu_callback(&cpu_nfb, CPU_ONLINE, cpu);
 	register_cpu_notifier(&cpu_nfb);
-
-	BUG_ON(smpboot_register_percpu_thread(&softirq_threads));
-
 	return 0;
 }
 early_initcall(spawn_ksoftirqd);
 
+#ifdef CONFIG_SMP
 /*
- * [ These __weak aliases are kept in a separate compilation unit, so that
- *   GCC does not inline them incorrectly. ]
+ * Call a function on all processors
  */
-
-int __init __weak early_irq_init(void)
+int on_each_cpu(void (*func) (void *info), void *info, int wait)
 {
-	return 0;
-}
+	int ret = 0;
 
-#ifdef CONFIG_GENERIC_HARDIRQS
-int __init __weak arch_probe_nr_irqs(void)
-{
-	return NR_IRQS_LEGACY;
+	preempt_disable();
+	ret = smp_call_function(func, info, wait);
+	local_irq_disable();
+	func(info);
+	local_irq_enable();
+	preempt_enable();
+	return ret;
 }
-
-int __init __weak arch_early_irq_init(void)
-{
-	return 0;
-}
-#endif
-
-#if defined(CONFIG_FUSIV_MIPS_BASED_VOICE) | defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE) | defined(CONFIG_FUSIV_DSP_BASED_VOICE)
-int is_softirqd(struct task_struct *currentTask)
-{
-  struct task_struct *tsk = __get_cpu_var(ksoftirqd);
-  if(tsk == currentTask)
-    return 1;
-  else
-    return 0;
-}
-EXPORT_SYMBOL(is_softirqd);
+EXPORT_SYMBOL(on_each_cpu);
 #endif

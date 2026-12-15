@@ -53,23 +53,11 @@ DEFINE_SPINLOCK(configfs_dirent_lock);
 static void configfs_d_iput(struct dentry * dentry,
 			    struct inode * inode)
 {
-	struct configfs_dirent *sd = dentry->d_fsdata;
+	struct configfs_dirent * sd = dentry->d_fsdata;
 
 	if (sd) {
-		/* Coordinate with configfs_readdir */
-		spin_lock(&configfs_dirent_lock);
-		/* Coordinate with configfs_attach_attr where will increase
-		 * sd->s_count and update sd->s_dentry to new allocated one.
-		 * Only set sd->dentry to null when this dentry is the only
-		 * sd owner.
-		 * If not do so, configfs_d_iput may run just after
-		 * configfs_attach_attr and set sd->s_dentry to null
-		 * even it's still in use.
-		 */
-		if (atomic_read(&sd->s_count) <= 2)
-			sd->s_dentry = NULL;
-
-		spin_unlock(&configfs_dirent_lock);
+		BUG_ON(sd->s_dentry != dentry);
+		sd->s_dentry = NULL;
 		configfs_put(sd);
 	}
 	iput(inode);
@@ -79,108 +67,22 @@ static void configfs_d_iput(struct dentry * dentry,
  * We _must_ delete our dentries on last dput, as the chain-to-parent
  * behavior is required to clear the parents of default_groups.
  */
-static int configfs_d_delete(const struct dentry *dentry)
+static int configfs_d_delete(struct dentry *dentry)
 {
 	return 1;
 }
 
-const struct dentry_operations configfs_dentry_ops = {
+static struct dentry_operations configfs_dentry_ops = {
 	.d_iput		= configfs_d_iput,
 	/* simple_delete_dentry() isn't exported */
 	.d_delete	= configfs_d_delete,
 };
 
-#ifdef CONFIG_LOCKDEP
-
-/*
- * Helpers to make lockdep happy with our recursive locking of default groups'
- * inodes (see configfs_attach_group() and configfs_detach_group()).
- * We put default groups i_mutexes in separate classes according to their depth
- * from the youngest non-default group ancestor.
- *
- * For a non-default group A having default groups A/B, A/C, and A/C/D, default
- * groups A/B and A/C will have their inode's mutex in class
- * default_group_class[0], and default group A/C/D will be in
- * default_group_class[1].
- *
- * The lock classes are declared and assigned in inode.c, according to the
- * s_depth value.
- * The s_depth value is initialized to -1, adjusted to >= 0 when attaching
- * default groups, and reset to -1 when all default groups are attached. During
- * attachment, if configfs_create() sees s_depth > 0, the lock class of the new
- * inode's mutex is set to default_group_class[s_depth - 1].
- */
-
-static void configfs_init_dirent_depth(struct configfs_dirent *sd)
-{
-	sd->s_depth = -1;
-}
-
-static void configfs_set_dir_dirent_depth(struct configfs_dirent *parent_sd,
-					  struct configfs_dirent *sd)
-{
-	int parent_depth = parent_sd->s_depth;
-
-	if (parent_depth >= 0)
-		sd->s_depth = parent_depth + 1;
-}
-
-static void
-configfs_adjust_dir_dirent_depth_before_populate(struct configfs_dirent *sd)
-{
-	/*
-	 * item's i_mutex class is already setup, so s_depth is now only
-	 * used to set new sub-directories s_depth, which is always done
-	 * with item's i_mutex locked.
-	 */
-	/*
-	 *  sd->s_depth == -1 iff we are a non default group.
-	 *  else (we are a default group) sd->s_depth > 0 (see
-	 *  create_dir()).
-	 */
-	if (sd->s_depth == -1)
-		/*
-		 * We are a non default group and we are going to create
-		 * default groups.
-		 */
-		sd->s_depth = 0;
-}
-
-static void
-configfs_adjust_dir_dirent_depth_after_populate(struct configfs_dirent *sd)
-{
-	/* We will not create default groups anymore. */
-	sd->s_depth = -1;
-}
-
-#else /* CONFIG_LOCKDEP */
-
-static void configfs_init_dirent_depth(struct configfs_dirent *sd)
-{
-}
-
-static void configfs_set_dir_dirent_depth(struct configfs_dirent *parent_sd,
-					  struct configfs_dirent *sd)
-{
-}
-
-static void
-configfs_adjust_dir_dirent_depth_before_populate(struct configfs_dirent *sd)
-{
-}
-
-static void
-configfs_adjust_dir_dirent_depth_after_populate(struct configfs_dirent *sd)
-{
-}
-
-#endif /* CONFIG_LOCKDEP */
-
 /*
  * Allocates a new configfs_dirent and links it to the parent configfs_dirent
  */
-static struct configfs_dirent *configfs_new_dirent(struct configfs_dirent *parent_sd,
-						   void *element, int type)
+static struct configfs_dirent *configfs_new_dirent(struct configfs_dirent * parent_sd,
+						void * element)
 {
 	struct configfs_dirent * sd;
 
@@ -192,8 +94,6 @@ static struct configfs_dirent *configfs_new_dirent(struct configfs_dirent *paren
 	INIT_LIST_HEAD(&sd->s_links);
 	INIT_LIST_HEAD(&sd->s_children);
 	sd->s_element = element;
-	sd->s_type = type;
-	configfs_init_dirent_depth(sd);
 	spin_lock(&configfs_dirent_lock);
 	if (parent_sd->s_type & CONFIGFS_USET_DROPPING) {
 		spin_unlock(&configfs_dirent_lock);
@@ -238,14 +138,17 @@ int configfs_make_dirent(struct configfs_dirent * parent_sd,
 {
 	struct configfs_dirent * sd;
 
-	sd = configfs_new_dirent(parent_sd, element, type);
+	sd = configfs_new_dirent(parent_sd, element);
 	if (IS_ERR(sd))
 		return PTR_ERR(sd);
 
 	sd->s_mode = mode;
+	sd->s_type = type;
 	sd->s_dentry = dentry;
-	if (dentry)
+	if (dentry) {
 		dentry->d_fsdata = configfs_get(sd);
+		dentry->d_op = &configfs_dentry_ops;
+	}
 
 	return 0;
 }
@@ -273,23 +176,21 @@ static int init_symlink(struct inode * inode)
 	return 0;
 }
 
-static int create_dir(struct config_item *k, struct dentry *d)
+static int create_dir(struct config_item * k, struct dentry * p,
+		      struct dentry * d)
 {
 	int error;
 	umode_t mode = S_IFDIR| S_IRWXU | S_IRUGO | S_IXUGO;
-	struct dentry *p = d->d_parent;
-
-	BUG_ON(!k);
 
 	error = configfs_dirent_exists(p->d_fsdata, d->d_name.name);
 	if (!error)
 		error = configfs_make_dirent(p->d_fsdata, d, k, mode,
 					     CONFIGFS_DIR | CONFIGFS_USET_CREATING);
 	if (!error) {
-		configfs_set_dir_dirent_depth(p->d_fsdata, d->d_fsdata);
 		error = configfs_create(d, mode, init_dir);
 		if (!error) {
 			inc_nlink(p->d_inode);
+			(d)->d_op = &configfs_dentry_ops;
 		} else {
 			struct configfs_dirent *sd = d->d_fsdata;
 			if (sd) {
@@ -315,7 +216,19 @@ static int create_dir(struct config_item *k, struct dentry *d)
 
 static int configfs_create_dir(struct config_item * item, struct dentry *dentry)
 {
-	int error = create_dir(item, dentry);
+	struct dentry * parent;
+	int error = 0;
+
+	BUG_ON(!item);
+
+	if (item->ci_parent)
+		parent = item->ci_parent->ci_dentry;
+	else if (configfs_mount && configfs_mount->mnt_sb)
+		parent = configfs_mount->mnt_sb->s_root;
+	else
+		return -EFAULT;
+
+	error = create_dir(item,parent,dentry);
 	if (!error)
 		item->ci_dentry = dentry;
 	return error;
@@ -370,7 +283,9 @@ int configfs_create_link(struct configfs_symlink *sl,
 				   CONFIGFS_ITEM_LINK);
 	if (!err) {
 		err = configfs_create(dentry, mode, init_symlink);
-		if (err) {
+		if (!err)
+			dentry->d_op = &configfs_dentry_ops;
+		else {
 			struct configfs_dirent *sd = dentry->d_fsdata;
 			if (sd) {
 				spin_lock(&configfs_dirent_lock);
@@ -396,7 +311,8 @@ static void remove_dir(struct dentry * d)
 	if (d->d_inode)
 		simple_rmdir(parent->d_inode,d);
 
-	pr_debug(" o %s removing done (%d)\n",d->d_name.name, d->d_count);
+	pr_debug(" o %s removing done (%d)\n",d->d_name.name,
+		 atomic_read(&d->d_count));
 
 	dput(parent);
 }
@@ -435,11 +351,8 @@ static int configfs_attach_attr(struct configfs_dirent * sd, struct dentry * den
 	struct configfs_attribute * attr = sd->s_element;
 	int error;
 
-	spin_lock(&configfs_dirent_lock);
 	dentry->d_fsdata = configfs_get(sd);
 	sd->s_dentry = dentry;
-	spin_unlock(&configfs_dirent_lock);
-
 	error = configfs_create(dentry, (attr->ca_mode & S_IALLUGO) | S_IFREG,
 				configfs_init_file);
 	if (error) {
@@ -447,6 +360,7 @@ static int configfs_attach_attr(struct configfs_dirent * sd, struct dentry * den
 		return error;
 	}
 
+	dentry->d_op = &configfs_dentry_ops;
 	d_rehash(dentry);
 
 	return 0;
@@ -454,7 +368,7 @@ static int configfs_attach_attr(struct configfs_dirent * sd, struct dentry * den
 
 static struct dentry * configfs_lookup(struct inode *dir,
 				       struct dentry *dentry,
-				       unsigned int flags)
+				       struct nameidata *nd)
 {
 	struct configfs_dirent * parent_sd = dentry->d_parent->d_fsdata;
 	struct configfs_dirent * sd;
@@ -491,10 +405,7 @@ static struct dentry * configfs_lookup(struct inode *dir,
 		 * If it doesn't exist and it isn't a NOT_PINNED item,
 		 * it must be negative.
 		 */
-		if (dentry->d_name.len > NAME_MAX)
-			return ERR_PTR(-ENAMETOOLONG);
-		d_add(dentry, NULL);
-		return NULL;
+		return simple_lookup(dir, dentry, nd);
 	}
 
 out:
@@ -646,7 +557,6 @@ static void detach_groups(struct config_group *group)
 
 		configfs_detach_group(sd->s_element);
 		child->d_inode->i_flags |= S_DEAD;
-		dont_mount(child);
 
 		mutex_unlock(&child->d_inode->i_mutex);
 
@@ -694,8 +604,7 @@ static int create_default_group(struct config_group *parent_group,
 			sd = child->d_fsdata;
 			sd->s_type |= CONFIGFS_USET_DEFAULT;
 		} else {
-			BUG_ON(child->d_inode);
-			d_drop(child);
+			d_delete(child);
 			dput(child);
 		}
 	}
@@ -843,7 +752,6 @@ static int configfs_attach_item(struct config_item *parent_item,
 			mutex_lock(&dentry->d_inode->i_mutex);
 			configfs_remove_dir(item);
 			dentry->d_inode->i_flags |= S_DEAD;
-			dont_mount(dentry);
 			mutex_unlock(&dentry->d_inode->i_mutex);
 			d_delete(dentry);
 		}
@@ -881,14 +789,11 @@ static int configfs_attach_group(struct config_item *parent_item,
 		 * error, as rmdir() would.
 		 */
 		mutex_lock_nested(&dentry->d_inode->i_mutex, I_MUTEX_CHILD);
-		configfs_adjust_dir_dirent_depth_before_populate(sd);
 		ret = populate_groups(to_config_group(item));
 		if (ret) {
 			configfs_detach_item(item);
 			dentry->d_inode->i_flags |= S_DEAD;
-			dont_mount(dentry);
 		}
-		configfs_adjust_dir_dirent_depth_after_populate(sd);
 		mutex_unlock(&dentry->d_inode->i_mutex);
 		if (ret)
 			d_delete(dentry);
@@ -996,7 +901,7 @@ static int configfs_dump(struct configfs_dirent *sd, int level)
  * This describes these functions and their helpers.
  *
  * Allow another kernel system to depend on a config_item.  If this
- * happens, the item cannot go away until the dependent can live without
+ * happens, the item cannot go away until the dependant can live without
  * it.  The idea is to give client modules as simple an interface as
  * possible.  When a system asks them to depend on an item, they just
  * call configfs_depend_item().  If the item is live and the client
@@ -1011,11 +916,11 @@ static int configfs_dump(struct configfs_dirent *sd, int level)
  * Note, btw, that this can be called at *any* time, even when a configfs
  * subsystem isn't registered, or when configfs is loading or unloading.
  * Just like configfs_register_subsystem().  So we take the same
- * precautions.  We pin the filesystem.  We lock configfs_dirent_lock.
- * If we can find the target item in the
+ * precautions.  We pin the filesystem.  We lock each i_mutex _in_order_
+ * on our way down the tree.  If we can find the target item in the
  * configfs tree, it must be part of the subsystem tree as well, so we
- * do not need the subsystem semaphore.  Holding configfs_dirent_lock helps
- * locking out mkdir() and rmdir(), who might be racing us.
+ * do not need the subsystem semaphore.  Holding the i_mutex chain locks
+ * out mkdir() and rmdir(), who might be racing us.
  */
 
 /*
@@ -1028,40 +933,35 @@ static int configfs_dump(struct configfs_dirent *sd, int level)
  * do that so we can unlock it if we find nothing.
  *
  * Here we do a depth-first search of the dentry hierarchy looking for
- * our object.
- * We deliberately ignore items tagged as dropping since they are virtually
- * dead, as well as items in the middle of attachment since they virtually
- * do not exist yet. This completes the locking out of racing mkdir() and
- * rmdir().
- * Note: subdirectories in the middle of attachment start with s_type =
- * CONFIGFS_DIR|CONFIGFS_USET_CREATING set by create_dir().  When
- * CONFIGFS_USET_CREATING is set, we ignore the item.  The actual set of
- * s_type is in configfs_new_dirent(), which has configfs_dirent_lock.
+ * our object.  We take i_mutex on each step of the way down.  IT IS
+ * ESSENTIAL THAT i_mutex LOCKING IS ORDERED.  If we come back up a branch,
+ * we'll drop the i_mutex.
  *
- * If the target is not found, -ENOENT is bubbled up.
+ * If the target is not found, -ENOENT is bubbled up and we have released
+ * all locks.  If the target was found, the locks will be cleared by
+ * configfs_depend_rollback().
  *
  * This adds a requirement that all config_items be unique!
  *
- * This is recursive.  There isn't
+ * This is recursive because the locking traversal is tricky.  There isn't
  * much on the stack, though, so folks that need this function - be careful
  * about your stack!  Patches will be accepted to make it iterative.
  */
 static int configfs_depend_prep(struct dentry *origin,
 				struct config_item *target)
 {
-	struct configfs_dirent *child_sd, *sd;
+	struct configfs_dirent *child_sd, *sd = origin->d_fsdata;
 	int ret = 0;
 
-	BUG_ON(!origin || !origin->d_fsdata);
-	sd = origin->d_fsdata;
+	BUG_ON(!origin || !sd);
 
+	/* Lock this guy on the way down */
+	mutex_lock(&sd->s_dentry->d_inode->i_mutex);
 	if (sd->s_element == target)  /* Boo-yah */
 		goto out;
 
 	list_for_each_entry(child_sd, &sd->s_children, s_sibling) {
-		if ((child_sd->s_type & CONFIGFS_DIR) &&
-		    !(child_sd->s_type & CONFIGFS_USET_DROPPING) &&
-		    !(child_sd->s_type & CONFIGFS_USET_CREATING)) {
+		if (child_sd->s_type & CONFIGFS_DIR) {
 			ret = configfs_depend_prep(child_sd->s_dentry,
 						   target);
 			if (!ret)
@@ -1070,10 +970,31 @@ static int configfs_depend_prep(struct dentry *origin,
 	}
 
 	/* We looped all our children and didn't find target */
+	mutex_unlock(&sd->s_dentry->d_inode->i_mutex);
 	ret = -ENOENT;
 
 out:
 	return ret;
+}
+
+/*
+ * This is ONLY called if configfs_depend_prep() did its job.  So we can
+ * trust the entire path from item back up to origin.
+ *
+ * We walk backwards from item, unlocking each i_mutex.  We finish by
+ * unlocking origin.
+ */
+static void configfs_depend_rollback(struct dentry *origin,
+				     struct config_item *item)
+{
+	struct dentry *dentry = item->ci_dentry;
+
+	while (dentry != origin) {
+		mutex_unlock(&dentry->d_inode->i_mutex);
+		dentry = dentry->d_parent;
+	}
+
+	mutex_unlock(&origin->d_inode->i_mutex);
 }
 
 int configfs_depend_item(struct configfs_subsystem *subsys,
@@ -1082,24 +1003,23 @@ int configfs_depend_item(struct configfs_subsystem *subsys,
 	int ret;
 	struct configfs_dirent *p, *root_sd, *subsys_sd = NULL;
 	struct config_item *s_item = &subsys->su_group.cg_item;
-	struct dentry *root;
 
 	/*
 	 * Pin the configfs filesystem.  This means we can safely access
 	 * the root of the configfs filesystem.
 	 */
-	root = configfs_pin_fs();
-	if (IS_ERR(root))
-		return PTR_ERR(root);
+	ret = configfs_pin_fs();
+	if (ret)
+		return ret;
 
 	/*
 	 * Next, lock the root directory.  We're going to check that the
 	 * subsystem is really registered, and so we need to lock out
 	 * configfs_[un]register_subsystem().
 	 */
-	mutex_lock(&root->d_inode->i_mutex);
+	mutex_lock(&configfs_sb->s_root->d_inode->i_mutex);
 
-	root_sd = root->d_fsdata;
+	root_sd = configfs_sb->s_root->d_fsdata;
 
 	list_for_each_entry(p, &root_sd->s_children, s_sibling) {
 		if (p->s_type & CONFIGFS_DIR) {
@@ -1117,23 +1037,19 @@ int configfs_depend_item(struct configfs_subsystem *subsys,
 
 	/* Ok, now we can trust subsys/s_item */
 
-	spin_lock(&configfs_dirent_lock);
-	/* Scan the tree, return 0 if found */
+	/* Scan the tree, locking i_mutex recursively, return 0 if found */
 	ret = configfs_depend_prep(subsys_sd->s_dentry, target);
 	if (ret)
-		goto out_unlock_dirent_lock;
+		goto out_unlock_fs;
 
-	/*
-	 * We are sure that the item is not about to be removed by rmdir(), and
-	 * not in the middle of attachment by mkdir().
-	 */
+	/* We hold all i_mutexes from the subsystem down to the target */
 	p = target->ci_dentry->d_fsdata;
 	p->s_dependent_count += 1;
 
-out_unlock_dirent_lock:
-	spin_unlock(&configfs_dirent_lock);
+	configfs_depend_rollback(subsys_sd->s_dentry, target);
+
 out_unlock_fs:
-	mutex_unlock(&root->d_inode->i_mutex);
+	mutex_unlock(&configfs_sb->s_root->d_inode->i_mutex);
 
 	/*
 	 * If we succeeded, the fs is pinned via other methods.  If not,
@@ -1156,10 +1072,10 @@ void configfs_undepend_item(struct configfs_subsystem *subsys,
 	struct configfs_dirent *sd;
 
 	/*
-	 * Since we can trust everything is pinned, we just need
-	 * configfs_dirent_lock.
+	 * Since we can trust everything is pinned, we just need i_mutex
+	 * on the item.
 	 */
-	spin_lock(&configfs_dirent_lock);
+	mutex_lock(&target->ci_dentry->d_inode->i_mutex);
 
 	sd = target->ci_dentry->d_fsdata;
 	BUG_ON(sd->s_dependent_count < 1);
@@ -1170,11 +1086,11 @@ void configfs_undepend_item(struct configfs_subsystem *subsys,
 	 * After this unlock, we cannot trust the item to stay alive!
 	 * DO NOT REFERENCE item after this unlock.
 	 */
-	spin_unlock(&configfs_dirent_lock);
+	mutex_unlock(&target->ci_dentry->d_inode->i_mutex);
 }
 EXPORT_SYMBOL(configfs_undepend_item);
 
-static int configfs_mkdir(struct inode *dir, struct dentry *dentry, umode_t mode)
+static int configfs_mkdir(struct inode *dir, struct dentry *dentry, int mode)
 {
 	int ret = 0;
 	int module_got = 0;
@@ -1186,6 +1102,11 @@ static int configfs_mkdir(struct inode *dir, struct dentry *dentry, umode_t mode
 	struct config_item_type *type;
 	struct module *subsys_owner = NULL, *new_item_owner = NULL;
 	char *name;
+
+	if (dentry->d_parent == configfs_sb->s_root) {
+		ret = -EPERM;
+		goto out;
+	}
 
 	sd = dentry->d_parent->d_fsdata;
 
@@ -1358,9 +1279,19 @@ static int configfs_rmdir(struct inode *dir, struct dentry *dentry)
 	struct module *subsys_owner = NULL, *dead_item_owner = NULL;
 	int ret;
 
+	if (dentry->d_parent == configfs_sb->s_root)
+		return -EPERM;
+
 	sd = dentry->d_fsdata;
 	if (sd->s_type & CONFIGFS_USET_DEFAULT)
 		return -EPERM;
+
+	/*
+	 * Here's where we check for dependents.  We're protected by
+	 * i_mutex.
+	 */
+	if (sd->s_dependent_count)
+		return -EBUSY;
 
 	/* Get a working ref until we have the child */
 	parent_item = configfs_get_config_item(dentry->d_parent);
@@ -1385,17 +1316,9 @@ static int configfs_rmdir(struct inode *dir, struct dentry *dentry)
 
 		mutex_lock(&configfs_symlink_mutex);
 		spin_lock(&configfs_dirent_lock);
-		/*
-		 * Here's where we check for dependents.  We're protected by
-		 * configfs_dirent_lock.
-		 * If no dependent, atomically tag the item as dropping.
-		 */
-		ret = sd->s_dependent_count ? -EBUSY : 0;
-		if (!ret) {
-			ret = configfs_detach_prep(dentry, &wait_mutex);
-			if (ret)
-				configfs_detach_rollback(dentry);
-		}
+		ret = configfs_detach_prep(dentry, &wait_mutex);
+		if (ret)
+			configfs_detach_rollback(dentry);
 		spin_unlock(&configfs_dirent_lock);
 		mutex_unlock(&configfs_symlink_mutex);
 
@@ -1455,11 +1378,6 @@ const struct inode_operations configfs_dir_inode_operations = {
 	.setattr	= configfs_setattr,
 };
 
-const struct inode_operations configfs_root_inode_operations = {
-	.lookup		= configfs_lookup,
-	.setattr	= configfs_setattr,
-};
-
 #if 0
 int configfs_rename_dir(struct config_item * item, const char *new_name)
 {
@@ -1511,7 +1429,7 @@ static int configfs_dir_open(struct inode *inode, struct file *file)
 	 */
 	err = -ENOENT;
 	if (configfs_dirent_is_ready(parent_sd)) {
-		file->private_data = configfs_new_dirent(parent_sd, NULL, 0);
+		file->private_data = configfs_new_dirent(parent_sd, NULL);
 		if (IS_ERR(file->private_data))
 			err = PTR_ERR(file->private_data);
 		else
@@ -1547,11 +1465,10 @@ static inline unsigned char dt_type(struct configfs_dirent *sd)
 static int configfs_readdir(struct file * filp, void * dirent, filldir_t filldir)
 {
 	struct dentry *dentry = filp->f_path.dentry;
-	struct super_block *sb = dentry->d_sb;
 	struct configfs_dirent * parent_sd = dentry->d_fsdata;
 	struct configfs_dirent *cursor = filp->private_data;
 	struct list_head *p, *q = &cursor->s_sibling;
-	ino_t ino = 0;
+	ino_t ino;
 	int i = filp->f_pos;
 
 	switch (i) {
@@ -1579,7 +1496,6 @@ static int configfs_readdir(struct file * filp, void * dirent, filldir_t filldir
 				struct configfs_dirent *next;
 				const char * name;
 				int len;
-				struct inode *inode = NULL;
 
 				next = list_entry(p, struct configfs_dirent,
 						   s_sibling);
@@ -1588,29 +1504,10 @@ static int configfs_readdir(struct file * filp, void * dirent, filldir_t filldir
 
 				name = configfs_get_name(next);
 				len = strlen(name);
-
-				/*
-				 * We'll have a dentry and an inode for
-				 * PINNED items and for open attribute
-				 * files.  We lock here to prevent a race
-				 * with configfs_d_iput() clearing
-				 * s_dentry before calling iput().
-				 *
-				 * Why do we go to the trouble?  If
-				 * someone has an attribute file open,
-				 * the inode number should match until
-				 * they close it.  Beyond that, we don't
-				 * care.
-				 */
-				spin_lock(&configfs_dirent_lock);
-				dentry = next->s_dentry;
-				if (dentry)
-					inode = dentry->d_inode;
-				if (inode)
-					ino = inode->i_ino;
-				spin_unlock(&configfs_dirent_lock);
-				if (!inode)
-					ino = iunique(sb, 2);
+				if (next->s_dentry)
+					ino = next->s_dentry->d_inode->i_ino;
+				else
+					ino = iunique(configfs_sb, 2);
 
 				if (filldir(dirent, name, len, filp->f_pos, ino,
 						 dt_type(next)) < 0)
@@ -1626,19 +1523,19 @@ static int configfs_readdir(struct file * filp, void * dirent, filldir_t filldir
 	return 0;
 }
 
-static loff_t configfs_dir_lseek(struct file *file, loff_t offset, int whence)
+static loff_t configfs_dir_lseek(struct file * file, loff_t offset, int origin)
 {
 	struct dentry * dentry = file->f_path.dentry;
 
 	mutex_lock(&dentry->d_inode->i_mutex);
-	switch (whence) {
+	switch (origin) {
 		case 1:
 			offset += file->f_pos;
 		case 0:
 			if (offset >= 0)
 				break;
 		default:
-			mutex_unlock(&file_inode(file)->i_mutex);
+			mutex_unlock(&file->f_path.dentry->d_inode->i_mutex);
 			return -EINVAL;
 	}
 	if (offset != file->f_pos) {
@@ -1682,35 +1579,34 @@ int configfs_register_subsystem(struct configfs_subsystem *subsys)
 	struct config_group *group = &subsys->su_group;
 	struct qstr name;
 	struct dentry *dentry;
-	struct dentry *root;
 	struct configfs_dirent *sd;
 
-	root = configfs_pin_fs();
-	if (IS_ERR(root))
-		return PTR_ERR(root);
+	err = configfs_pin_fs();
+	if (err)
+		return err;
 
 	if (!group->cg_item.ci_name)
 		group->cg_item.ci_name = group->cg_item.ci_namebuf;
 
-	sd = root->d_fsdata;
+	sd = configfs_sb->s_root->d_fsdata;
 	link_group(to_config_group(sd->s_element), group);
 
-	mutex_lock_nested(&root->d_inode->i_mutex, I_MUTEX_PARENT);
+	mutex_lock_nested(&configfs_sb->s_root->d_inode->i_mutex,
+			I_MUTEX_PARENT);
 
 	name.name = group->cg_item.ci_name;
 	name.len = strlen(name.name);
 	name.hash = full_name_hash(name.name, name.len);
 
 	err = -ENOMEM;
-	dentry = d_alloc(root, &name);
+	dentry = d_alloc(configfs_sb->s_root, &name);
 	if (dentry) {
 		d_add(dentry, NULL);
 
 		err = configfs_attach_group(sd->s_element, &group->cg_item,
 					    dentry);
 		if (err) {
-			BUG_ON(dentry->d_inode);
-			d_drop(dentry);
+			d_delete(dentry);
 			dput(dentry);
 		} else {
 			spin_lock(&configfs_dirent_lock);
@@ -1719,7 +1615,7 @@ int configfs_register_subsystem(struct configfs_subsystem *subsys)
 		}
 	}
 
-	mutex_unlock(&root->d_inode->i_mutex);
+	mutex_unlock(&configfs_sb->s_root->d_inode->i_mutex);
 
 	if (err) {
 		unlink_group(group);
@@ -1733,14 +1629,13 @@ void configfs_unregister_subsystem(struct configfs_subsystem *subsys)
 {
 	struct config_group *group = &subsys->su_group;
 	struct dentry *dentry = group->cg_item.ci_dentry;
-	struct dentry *root = dentry->d_sb->s_root;
 
-	if (dentry->d_parent != root) {
+	if (dentry->d_parent != configfs_sb->s_root) {
 		printk(KERN_ERR "configfs: Tried to unregister non-subsystem!\n");
 		return;
 	}
 
-	mutex_lock_nested(&root->d_inode->i_mutex,
+	mutex_lock_nested(&configfs_sb->s_root->d_inode->i_mutex,
 			  I_MUTEX_PARENT);
 	mutex_lock_nested(&dentry->d_inode->i_mutex, I_MUTEX_CHILD);
 	mutex_lock(&configfs_symlink_mutex);
@@ -1752,12 +1647,11 @@ void configfs_unregister_subsystem(struct configfs_subsystem *subsys)
 	mutex_unlock(&configfs_symlink_mutex);
 	configfs_detach_group(&group->cg_item);
 	dentry->d_inode->i_flags |= S_DEAD;
-	dont_mount(dentry);
 	mutex_unlock(&dentry->d_inode->i_mutex);
 
 	d_delete(dentry);
 
-	mutex_unlock(&root->d_inode->i_mutex);
+	mutex_unlock(&configfs_sb->s_root->d_inode->i_mutex);
 
 	dput(dentry);
 

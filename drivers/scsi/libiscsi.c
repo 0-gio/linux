@@ -25,8 +25,6 @@
 #include <linux/kfifo.h>
 #include <linux/delay.h>
 #include <linux/log2.h>
-#include <linux/slab.h>
-#include <linux/module.h>
 #include <asm/unaligned.h>
 #include <net/tcp.h>
 #include <scsi/scsi_cmnd.h>
@@ -40,64 +38,28 @@
 #include <scsi/scsi_transport_iscsi.h>
 #include <scsi/libiscsi.h>
 
-static int iscsi_dbg_lib_conn;
-module_param_named(debug_libiscsi_conn, iscsi_dbg_lib_conn, int,
-		   S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC(debug_libiscsi_conn,
-		 "Turn on debugging for connections in libiscsi module. "
-		 "Set to 1 to turn on, and zero to turn off. Default is off.");
+/* Serial Number Arithmetic, 32 bits, less than, RFC1982 */
+#define SNA32_CHECK 2147483648UL
 
-static int iscsi_dbg_lib_session;
-module_param_named(debug_libiscsi_session, iscsi_dbg_lib_session, int,
-		   S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC(debug_libiscsi_session,
-		 "Turn on debugging for sessions in libiscsi module. "
-		 "Set to 1 to turn on, and zero to turn off. Default is off.");
-
-static int iscsi_dbg_lib_eh;
-module_param_named(debug_libiscsi_eh, iscsi_dbg_lib_eh, int,
-		   S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC(debug_libiscsi_eh,
-		 "Turn on debugging for error handling in libiscsi module. "
-		 "Set to 1 to turn on, and zero to turn off. Default is off.");
-
-#define ISCSI_DBG_CONN(_conn, dbg_fmt, arg...)			\
-	do {							\
-		if (iscsi_dbg_lib_conn)				\
-			iscsi_conn_printk(KERN_INFO, _conn,	\
-					     "%s " dbg_fmt,	\
-					     __func__, ##arg);	\
-	} while (0);
-
-#define ISCSI_DBG_SESSION(_session, dbg_fmt, arg...)			\
-	do {								\
-		if (iscsi_dbg_lib_session)				\
-			iscsi_session_printk(KERN_INFO, _session,	\
-					     "%s " dbg_fmt,		\
-					     __func__, ##arg);		\
-	} while (0);
-
-#define ISCSI_DBG_EH(_session, dbg_fmt, arg...)				\
-	do {								\
-		if (iscsi_dbg_lib_eh)					\
-			iscsi_session_printk(KERN_INFO, _session,	\
-					     "%s " dbg_fmt,		\
-					     __func__, ##arg);		\
-	} while (0);
-
-inline void iscsi_conn_queue_work(struct iscsi_conn *conn)
+static int iscsi_sna_lt(u32 n1, u32 n2)
 {
-	struct Scsi_Host *shost = conn->session->host;
-	struct iscsi_host *ihost = shost_priv(shost);
-
-	if (ihost->workq)
-		queue_work(ihost->workq, &conn->xmitwork);
+	return n1 != n2 && ((n1 < n2 && (n2 - n1 < SNA32_CHECK)) ||
+			    (n1 > n2 && (n2 - n1 < SNA32_CHECK)));
 }
-EXPORT_SYMBOL_GPL(iscsi_conn_queue_work);
 
-static void __iscsi_update_cmdsn(struct iscsi_session *session,
-				 uint32_t exp_cmdsn, uint32_t max_cmdsn)
+/* Serial Number Arithmetic, 32 bits, less than, RFC1982 */
+static int iscsi_sna_lte(u32 n1, u32 n2)
 {
+	return n1 == n2 || ((n1 < n2 && (n2 - n1 < SNA32_CHECK)) ||
+			    (n1 > n2 && (n2 - n1 < SNA32_CHECK)));
+}
+
+void
+iscsi_update_cmdsn(struct iscsi_session *session, struct iscsi_nopin *hdr)
+{
+	uint32_t max_cmdsn = be32_to_cpu(hdr->max_cmdsn);
+	uint32_t exp_cmdsn = be32_to_cpu(hdr->exp_cmdsn);
+
 	/*
 	 * standard specifies this check for when to update expected and
 	 * max sequence numbers
@@ -116,60 +78,44 @@ static void __iscsi_update_cmdsn(struct iscsi_session *session,
 		 * if the window closed with IO queued, then kick the
 		 * xmit thread
 		 */
-		if (!list_empty(&session->leadconn->cmdqueue) ||
-		    !list_empty(&session->leadconn->mgmtqueue))
-			iscsi_conn_queue_work(session->leadconn);
+		if (!list_empty(&session->leadconn->xmitqueue) ||
+		    !list_empty(&session->leadconn->mgmtqueue)) {
+			if (!(session->tt->caps & CAP_DATA_PATH_OFFLOAD))
+				scsi_queue_work(session->host,
+						&session->leadconn->xmitwork);
+		}
 	}
-}
-
-void iscsi_update_cmdsn(struct iscsi_session *session, struct iscsi_nopin *hdr)
-{
-	__iscsi_update_cmdsn(session, be32_to_cpu(hdr->exp_cmdsn),
-			     be32_to_cpu(hdr->max_cmdsn));
 }
 EXPORT_SYMBOL_GPL(iscsi_update_cmdsn);
 
-/**
- * iscsi_prep_data_out_pdu - initialize Data-Out
- * @task: scsi command task
- * @r2t: R2T info
- * @hdr: iscsi data in pdu
- *
- * Notes:
- *	Initialize Data-Out within this R2T sequence and finds
- *	proper data_offset within this SCSI command.
- *
- *	This function is called with connection lock taken.
- **/
-void iscsi_prep_data_out_pdu(struct iscsi_task *task, struct iscsi_r2t_info *r2t,
-			   struct iscsi_data *hdr)
+void iscsi_prep_unsolicit_data_pdu(struct iscsi_task *task,
+				   struct iscsi_data *hdr)
 {
 	struct iscsi_conn *conn = task->conn;
-	unsigned int left = r2t->data_length - r2t->sent;
-
-	task->hdr_len = sizeof(struct iscsi_data);
 
 	memset(hdr, 0, sizeof(struct iscsi_data));
-	hdr->ttt = r2t->ttt;
-	hdr->datasn = cpu_to_be32(r2t->datasn);
-	r2t->datasn++;
+	hdr->ttt = cpu_to_be32(ISCSI_RESERVED_TAG);
+	hdr->datasn = cpu_to_be32(task->unsol_datasn);
+	task->unsol_datasn++;
 	hdr->opcode = ISCSI_OP_SCSI_DATA_OUT;
-	hdr->lun = task->lun;
-	hdr->itt = task->hdr_itt;
-	hdr->exp_statsn = r2t->exp_statsn;
-	hdr->offset = cpu_to_be32(r2t->data_offset + r2t->sent);
-	if (left > conn->max_xmit_dlength) {
+	memcpy(hdr->lun, task->hdr->lun, sizeof(hdr->lun));
+
+	hdr->itt = task->hdr->itt;
+	hdr->exp_statsn = cpu_to_be32(conn->exp_statsn);
+	hdr->offset = cpu_to_be32(task->unsol_offset);
+
+	if (task->unsol_count > conn->max_xmit_dlength) {
 		hton24(hdr->dlength, conn->max_xmit_dlength);
-		r2t->data_count = conn->max_xmit_dlength;
+		task->data_count = conn->max_xmit_dlength;
+		task->unsol_offset += task->data_count;
 		hdr->flags = 0;
 	} else {
-		hton24(hdr->dlength, left);
-		r2t->data_count = left;
+		hton24(hdr->dlength, task->unsol_count);
+		task->data_count = task->unsol_count;
 		hdr->flags = ISCSI_FLAG_CMD_FINAL;
 	}
-	conn->dataout_pdus_cnt++;
 }
-EXPORT_SYMBOL_GPL(iscsi_prep_data_out_pdu);
+EXPORT_SYMBOL_GPL(iscsi_prep_unsolicit_data_pdu);
 
 static int iscsi_add_hdr(struct iscsi_task *task, unsigned len)
 {
@@ -217,11 +163,10 @@ static int iscsi_prep_ecdb_ahs(struct iscsi_task *task)
 	ecdb_ahdr->reserved = 0;
 	memcpy(ecdb_ahdr->ecdb, cmd->cmnd + ISCSI_CDB_SIZE, rlen);
 
-	ISCSI_DBG_SESSION(task->conn->session,
-			  "iscsi_prep_ecdb_ahs: varlen_cdb_len %d "
-		          "rlen %d pad_len %d ahs_length %d iscsi_headers_size "
-		          "%u\n", cmd->cmd_len, rlen, pad_len, ahslength,
-		          task->hdr_len);
+	debug_scsi("iscsi_prep_ecdb_ahs: varlen_cdb_len %d "
+		   "rlen %d pad_len %d ahs_length %d iscsi_headers_size %u\n",
+		   cmd->cmd_len, rlen, pad_len, ahslength, task->hdr_len);
+
 	return 0;
 }
 
@@ -243,93 +188,10 @@ static int iscsi_prep_bidi_ahs(struct iscsi_task *task)
 	rlen_ahdr->reserved = 0;
 	rlen_ahdr->read_length = cpu_to_be32(scsi_in(sc)->length);
 
-	ISCSI_DBG_SESSION(task->conn->session,
-			  "bidi-in rlen_ahdr->read_length(%d) "
-		          "rlen_ahdr->ahslength(%d)\n",
-		          be32_to_cpu(rlen_ahdr->read_length),
-		          be16_to_cpu(rlen_ahdr->ahslength));
-	return 0;
-}
-
-/**
- * iscsi_check_tmf_restrictions - check if a task is affected by TMF
- * @task: iscsi task
- * @opcode: opcode to check for
- *
- * During TMF a task has to be checked if it's affected.
- * All unrelated I/O can be passed through, but I/O to the
- * affected LUN should be restricted.
- * If 'fast_abort' is set we won't be sending any I/O to the
- * affected LUN.
- * Otherwise the target is waiting for all TTTs to be completed,
- * so we have to send all outstanding Data-Out PDUs to the target.
- */
-static int iscsi_check_tmf_restrictions(struct iscsi_task *task, int opcode)
-{
-	struct iscsi_conn *conn = task->conn;
-	struct iscsi_tm *tmf = &conn->tmhdr;
-	unsigned int hdr_lun;
-
-	if (conn->tmf_state == TMF_INITIAL)
-		return 0;
-
-	if ((tmf->opcode & ISCSI_OPCODE_MASK) != ISCSI_OP_SCSI_TMFUNC)
-		return 0;
-
-	switch (ISCSI_TM_FUNC_VALUE(tmf)) {
-	case ISCSI_TM_FUNC_LOGICAL_UNIT_RESET:
-		/*
-		 * Allow PDUs for unrelated LUNs
-		 */
-		hdr_lun = scsilun_to_int(&tmf->lun);
-		if (hdr_lun != task->sc->device->lun)
-			return 0;
-		/* fall through */
-	case ISCSI_TM_FUNC_TARGET_WARM_RESET:
-		/*
-		 * Fail all SCSI cmd PDUs
-		 */
-		if (opcode != ISCSI_OP_SCSI_DATA_OUT) {
-			iscsi_conn_printk(KERN_INFO, conn,
-					  "task [op %x/%x itt "
-					  "0x%x/0x%x] "
-					  "rejected.\n",
-					  task->hdr->opcode, opcode,
-					  task->itt, task->hdr_itt);
-			return -EACCES;
-		}
-		/*
-		 * And also all data-out PDUs in response to R2T
-		 * if fast_abort is set.
-		 */
-		if (conn->session->fast_abort) {
-			iscsi_conn_printk(KERN_INFO, conn,
-					  "task [op %x/%x itt "
-					  "0x%x/0x%x] fast abort.\n",
-					  task->hdr->opcode, opcode,
-					  task->itt, task->hdr_itt);
-			return -EACCES;
-		}
-		break;
-	case ISCSI_TM_FUNC_ABORT_TASK:
-		/*
-		 * the caller has already checked if the task
-		 * they want to abort was in the pending queue so if
-		 * we are here the cmd pdu has gone out already, and
-		 * we will only hit this for data-outs
-		 */
-		if (opcode == ISCSI_OP_SCSI_DATA_OUT &&
-		    task->hdr_itt == tmf->rtt) {
-			ISCSI_DBG_SESSION(conn->session,
-					  "Preventing task %x/%x from sending "
-					  "data-out due to abort task in "
-					  "progress\n", task->itt,
-					  task->hdr_itt);
-			return -EACCES;
-		}
-		break;
-	}
-
+	debug_scsi("bidi-in rlen_ahdr->read_length(%d) "
+		   "rlen_ahdr->ahslength(%d)\n",
+		   be32_to_cpu(rlen_ahdr->read_length),
+		   be16_to_cpu(rlen_ahdr->ahslength));
 	return 0;
 }
 
@@ -344,38 +206,21 @@ static int iscsi_prep_scsi_cmd_pdu(struct iscsi_task *task)
 {
 	struct iscsi_conn *conn = task->conn;
 	struct iscsi_session *session = conn->session;
+	struct iscsi_cmd *hdr = task->hdr;
 	struct scsi_cmnd *sc = task->sc;
-	struct iscsi_scsi_req *hdr;
 	unsigned hdrlength, cmd_len;
-	itt_t itt;
 	int rc;
 
-	rc = iscsi_check_tmf_restrictions(task, ISCSI_OP_SCSI_CMD);
-	if (rc)
-		return rc;
-
-	if (conn->session->tt->alloc_pdu) {
-		rc = conn->session->tt->alloc_pdu(task, ISCSI_OP_SCSI_CMD);
-		if (rc)
-			return rc;
-	}
-	hdr = (struct iscsi_scsi_req *)task->hdr;
-	itt = hdr->itt;
-	memset(hdr, 0, sizeof(*hdr));
-
-	if (session->tt->parse_pdu_itt)
-		hdr->itt = task->hdr_itt = itt;
-	else
-		hdr->itt = task->hdr_itt = build_itt(task->itt,
-						     task->conn->session->age);
 	task->hdr_len = 0;
 	rc = iscsi_add_hdr(task, sizeof(*hdr));
 	if (rc)
 		return rc;
 	hdr->opcode = ISCSI_OP_SCSI_CMD;
 	hdr->flags = ISCSI_ATTR_SIMPLE;
-	int_to_scsilun(sc->device->lun, &hdr->lun);
-	task->lun = hdr->lun;
+	int_to_scsilun(sc->device->lun, (struct scsi_lun *)hdr->lun);
+	hdr->itt = build_itt(task->itt, session->age);
+	hdr->cmdsn = cpu_to_be32(session->cmdsn);
+	session->cmdsn++;
 	hdr->exp_statsn = cpu_to_be32(conn->exp_statsn);
 	cmd_len = sc->cmd_len;
 	if (cmd_len < ISCSI_CDB_SIZE)
@@ -397,8 +242,6 @@ static int iscsi_prep_scsi_cmd_pdu(struct iscsi_task *task)
 	}
 	if (sc->sc_data_direction == DMA_TO_DEVICE) {
 		unsigned out_len = scsi_out(sc)->length;
-		struct iscsi_r2t_info *r2t = &task->unsol_r2t;
-
 		hdr->data_length = cpu_to_be32(out_len);
 		hdr->flags |= ISCSI_FLAG_CMD_WRITE;
 		/*
@@ -411,11 +254,13 @@ static int iscsi_prep_scsi_cmd_pdu(struct iscsi_task *task)
 		 *			without	R2T ack right after
 		 *			immediate data
 		 *
-		 *	r2t data_length bytes to be sent via R2T ack's
+		 *	r2t_data_count	bytes to be sent via R2T ack's
 		 *
 		 *      pad_count       bytes to be sent as zero-padding
 		 */
-		memset(r2t, 0, sizeof(*r2t));
+		task->unsol_count = 0;
+		task->unsol_offset = 0;
+		task->unsol_datasn = 0;
 
 		if (session->imm_data_en) {
 			if (out_len >= session->first_burst)
@@ -429,14 +274,12 @@ static int iscsi_prep_scsi_cmd_pdu(struct iscsi_task *task)
 			zero_data(hdr->dlength);
 
 		if (!session->initial_r2t_en) {
-			r2t->data_length = min(session->first_burst, out_len) -
-					       task->imm_count;
-			r2t->data_offset = task->imm_count;
-			r2t->ttt = cpu_to_be32(ISCSI_RESERVED_TAG);
-			r2t->exp_statsn = cpu_to_be32(conn->exp_statsn);
+			task->unsol_count = min(session->first_burst, out_len)
+							     - task->imm_count;
+			task->unsol_offset = task->imm_count;
 		}
 
-		if (!task->unsol_r2t.data_length)
+		if (!task->unsol_count)
 			/* No unsolicit Data-Out's */
 			hdr->flags |= ISCSI_FLAG_CMD_FINAL;
 	} else {
@@ -456,64 +299,65 @@ static int iscsi_prep_scsi_cmd_pdu(struct iscsi_task *task)
 
 	WARN_ON(hdrlength >= 256);
 	hdr->hlength = hdrlength & 0xFF;
-	hdr->cmdsn = task->cmdsn = cpu_to_be32(session->cmdsn);
 
-	if (session->tt->init_task && session->tt->init_task(task))
+	if (conn->session->tt->init_task &&
+	    conn->session->tt->init_task(task))
 		return -EIO;
 
 	task->state = ISCSI_TASK_RUNNING;
-	session->cmdsn++;
+	list_move_tail(&task->running, &conn->run_list);
 
 	conn->scsicmd_pdus_cnt++;
-	ISCSI_DBG_SESSION(session, "iscsi prep [%s cid %d sc %p cdb 0x%x "
-			  "itt 0x%x len %d bidi_len %d cmdsn %d win %d]\n",
-			  scsi_bidi_cmnd(sc) ? "bidirectional" :
-			  sc->sc_data_direction == DMA_TO_DEVICE ?
-			  "write" : "read", conn->id, sc, sc->cmnd[0],
-			  task->itt, scsi_bufflen(sc),
-			  scsi_bidi_cmnd(sc) ? scsi_in(sc)->length : 0,
-			  session->cmdsn,
-			  session->max_cmdsn - session->exp_cmdsn + 1);
+	debug_scsi("iscsi prep [%s cid %d sc %p cdb 0x%x itt 0x%x len %d "
+		   "bidi_len %d cmdsn %d win %d]\n", scsi_bidi_cmnd(sc) ?
+		   "bidirectional" : sc->sc_data_direction == DMA_TO_DEVICE ?
+		   "write" : "read", conn->id, sc, sc->cmnd[0], task->itt,
+		   scsi_bufflen(sc),
+		   scsi_bidi_cmnd(sc) ? scsi_in(sc)->length : 0,
+		   session->cmdsn, session->max_cmdsn - session->exp_cmdsn + 1);
 	return 0;
 }
 
 /**
- * iscsi_free_task - free a task
+ * iscsi_complete_command - finish a task
  * @task: iscsi cmd task
  *
  * Must be called with session lock.
  * This function returns the scsi command to scsi-ml or cleans
  * up mgmt tasks then returns the task to the pool.
  */
-static void iscsi_free_task(struct iscsi_task *task)
+static void iscsi_complete_command(struct iscsi_task *task)
 {
 	struct iscsi_conn *conn = task->conn;
 	struct iscsi_session *session = conn->session;
 	struct scsi_cmnd *sc = task->sc;
-	int oldstate = task->state;
 
-	ISCSI_DBG_SESSION(session, "freeing task itt 0x%x state %d sc %p\n",
-			  task->itt, task->state, task->sc);
-
-	session->tt->cleanup_task(task);
-	task->state = ISCSI_TASK_FREE;
+	list_del_init(&task->running);
+	task->state = ISCSI_TASK_COMPLETED;
 	task->sc = NULL;
+
+	if (conn->task == task)
+		conn->task = NULL;
 	/*
 	 * login task is preallocated so do not free
 	 */
 	if (conn->login_task == task)
 		return;
 
-	kfifo_in(&session->cmdpool.queue, (void*)&task, sizeof(void*));
+	__kfifo_put(session->cmdpool.queue, (void*)&task, sizeof(void*));
+
+	if (conn->ping_task == task)
+		conn->ping_task = NULL;
 
 	if (sc) {
+		task->sc = NULL;
 		/* SCSI eh reuses commands to verify us */
 		sc->SCp.ptr = NULL;
 		/*
-		 * queue command may call this to free the task, so
-		 * it will decide how to return sc to scsi-ml.
+		 * queue command may call this to free the task, but
+		 * not have setup the sc callback
 		 */
-		if (oldstate != ISCSI_TASK_REQUEUE_SCSIQ)
+		if (sc->scsi_done)
 			sc->scsi_done(sc);
 	}
 }
@@ -524,12 +368,11 @@ void __iscsi_get_task(struct iscsi_task *task)
 }
 EXPORT_SYMBOL_GPL(__iscsi_get_task);
 
-void __iscsi_put_task(struct iscsi_task *task)
+static void __iscsi_put_task(struct iscsi_task *task)
 {
 	if (atomic_dec_and_test(&task->refcount))
-		iscsi_free_task(task);
+		iscsi_complete_command(task);
 }
-EXPORT_SYMBOL_GPL(__iscsi_put_task);
 
 void iscsi_put_task(struct iscsi_task *task)
 {
@@ -541,100 +384,28 @@ void iscsi_put_task(struct iscsi_task *task)
 }
 EXPORT_SYMBOL_GPL(iscsi_put_task);
 
-/**
- * iscsi_complete_task - finish a task
- * @task: iscsi cmd task
- * @state: state to complete task with
- *
- * Must be called with session lock.
- */
-static void iscsi_complete_task(struct iscsi_task *task, int state)
-{
-	struct iscsi_conn *conn = task->conn;
-
-	ISCSI_DBG_SESSION(conn->session,
-			  "complete task itt 0x%x state %d sc %p\n",
-			  task->itt, task->state, task->sc);
-	if (task->state == ISCSI_TASK_COMPLETED ||
-	    task->state == ISCSI_TASK_ABRT_TMF ||
-	    task->state == ISCSI_TASK_ABRT_SESS_RECOV ||
-	    task->state == ISCSI_TASK_REQUEUE_SCSIQ)
-		return;
-	WARN_ON_ONCE(task->state == ISCSI_TASK_FREE);
-	task->state = state;
-
-	if (!list_empty(&task->running))
-		list_del_init(&task->running);
-
-	if (conn->task == task)
-		conn->task = NULL;
-
-	if (conn->ping_task == task)
-		conn->ping_task = NULL;
-
-	/* release get from queueing */
-	__iscsi_put_task(task);
-}
-
-/**
- * iscsi_complete_scsi_task - finish scsi task normally
- * @task: iscsi task for scsi cmd
- * @exp_cmdsn: expected cmd sn in cpu format
- * @max_cmdsn: max cmd sn in cpu format
- *
- * This is used when drivers do not need or cannot perform
- * lower level pdu processing.
- *
- * Called with session lock
- */
-void iscsi_complete_scsi_task(struct iscsi_task *task,
-			      uint32_t exp_cmdsn, uint32_t max_cmdsn)
-{
-	struct iscsi_conn *conn = task->conn;
-
-	ISCSI_DBG_SESSION(conn->session, "[itt 0x%x]\n", task->itt);
-
-	conn->last_recv = jiffies;
-	__iscsi_update_cmdsn(conn->session, exp_cmdsn, max_cmdsn);
-	iscsi_complete_task(task, ISCSI_TASK_COMPLETED);
-}
-EXPORT_SYMBOL_GPL(iscsi_complete_scsi_task);
-
-
 /*
- * session lock must be held and if not called for a task that is
- * still pending or from the xmit thread, then xmit thread must
- * be suspended.
+ * session lock must be held
  */
-static void fail_scsi_task(struct iscsi_task *task, int err)
+static void fail_command(struct iscsi_conn *conn, struct iscsi_task *task,
+			 int err)
 {
-	struct iscsi_conn *conn = task->conn;
 	struct scsi_cmnd *sc;
-	int state;
 
-	/*
-	 * if a command completes and we get a successful tmf response
-	 * we will hit this because the scsi eh abort code does not take
-	 * a ref to the task.
-	 */
 	sc = task->sc;
 	if (!sc)
 		return;
 
-	if (task->state == ISCSI_TASK_PENDING) {
+	if (task->state == ISCSI_TASK_PENDING)
 		/*
 		 * cmd never made it to the xmit thread, so we should not count
 		 * the cmd in the sequencing
 		 */
 		conn->session->queued_cmdsn--;
-		/* it was never sent so just complete like normal */
-		state = ISCSI_TASK_COMPLETED;
-	} else if (err == DID_TRANSPORT_DISRUPTED)
-		state = ISCSI_TASK_ABRT_SESS_RECOV;
 	else
-		state = ISCSI_TASK_ABRT_TMF;
+		conn->session->tt->cleanup_task(conn, task);
 
-	sc->result = err << 16;
+	sc->result = err;
 	if (!scsi_bidi_cmnd(sc))
 		scsi_set_resid(sc, scsi_bufflen(sc));
 	else {
@@ -642,34 +413,35 @@ static void fail_scsi_task(struct iscsi_task *task, int err)
 		scsi_in(sc)->resid = scsi_in(sc)->length;
 	}
 
-	iscsi_complete_task(task, state);
+	if (conn->task == task)
+		conn->task = NULL;
+	/* release ref from queuecommand */
+	__iscsi_put_task(task);
 }
 
 static int iscsi_prep_mgmt_task(struct iscsi_conn *conn,
 				struct iscsi_task *task)
 {
 	struct iscsi_session *session = conn->session;
-	struct iscsi_hdr *hdr = task->hdr;
+	struct iscsi_hdr *hdr = (struct iscsi_hdr *)task->hdr;
 	struct iscsi_nopout *nop = (struct iscsi_nopout *)hdr;
-	uint8_t opcode = hdr->opcode & ISCSI_OPCODE_MASK;
 
 	if (conn->session->state == ISCSI_STATE_LOGGING_OUT)
 		return -ENOTCONN;
 
-	if (opcode != ISCSI_OP_LOGIN && opcode != ISCSI_OP_TEXT)
+	if (hdr->opcode != (ISCSI_OP_LOGIN | ISCSI_OP_IMMEDIATE) &&
+	    hdr->opcode != (ISCSI_OP_TEXT | ISCSI_OP_IMMEDIATE))
 		nop->exp_statsn = cpu_to_be32(conn->exp_statsn);
 	/*
 	 * pre-format CmdSN for outgoing PDU.
 	 */
 	nop->cmdsn = cpu_to_be32(session->cmdsn);
 	if (hdr->itt != RESERVED_ITT) {
+		hdr->itt = build_itt(task->itt, session->age);
 		/*
-		 * TODO: We always use immediate for normal session pdus.
+		 * TODO: We always use immediate, so we never hit this.
 		 * If we start to send tmfs or nops as non-immediate then
 		 * we should start checking the cmdsn numbers for mgmt tasks.
-		 *
-		 * During discovery sessions iscsid sends TEXT as non immediate,
-		 * but we always only send one PDU at a time.
 		 */
 		if (conn->c_stage == ISCSI_CONN_STARTED &&
 		    !(hdr->opcode & ISCSI_OP_IMMEDIATE)) {
@@ -678,16 +450,16 @@ static int iscsi_prep_mgmt_task(struct iscsi_conn *conn,
 		}
 	}
 
-	if (session->tt->init_task && session->tt->init_task(task))
-		return -EIO;
+	if (session->tt->init_task)
+		session->tt->init_task(task);
 
 	if ((hdr->opcode & ISCSI_OPCODE_MASK) == ISCSI_OP_LOGOUT)
 		session->state = ISCSI_STATE_LOGGING_OUT;
 
-	task->state = ISCSI_TASK_RUNNING;
-	ISCSI_DBG_SESSION(session, "mgmtpdu [op 0x%x hdr->itt 0x%x "
-			  "datalen %d]\n", hdr->opcode & ISCSI_OPCODE_MASK,
-			  hdr->itt, task->data_count);
+	list_move_tail(&task->running, &conn->mgmt_run_list);
+	debug_scsi("mgmtpdu [op 0x%x hdr->itt 0x%x datalen %d]\n",
+		   hdr->opcode & ISCSI_OPCODE_MASK, hdr->itt,
+		   task->data_count);
 	return 0;
 }
 
@@ -696,46 +468,25 @@ __iscsi_conn_send_pdu(struct iscsi_conn *conn, struct iscsi_hdr *hdr,
 		      char *data, uint32_t data_size)
 {
 	struct iscsi_session *session = conn->session;
-	struct iscsi_host *ihost = shost_priv(session->host);
-	uint8_t opcode = hdr->opcode & ISCSI_OPCODE_MASK;
 	struct iscsi_task *task;
-	itt_t itt;
 
 	if (session->state == ISCSI_STATE_TERMINATE)
 		return NULL;
 
-	if (opcode == ISCSI_OP_LOGIN || opcode == ISCSI_OP_TEXT) {
+	if (hdr->opcode == (ISCSI_OP_LOGIN | ISCSI_OP_IMMEDIATE) ||
+	    hdr->opcode == (ISCSI_OP_TEXT | ISCSI_OP_IMMEDIATE))
 		/*
 		 * Login and Text are sent serially, in
 		 * request-followed-by-response sequence.
 		 * Same task can be used. Same ITT must be used.
 		 * Note that login_task is preallocated at conn_create().
 		 */
-		if (conn->login_task->state != ISCSI_TASK_FREE) {
-			iscsi_conn_printk(KERN_ERR, conn, "Login/Text in "
-					  "progress. Cannot start new task.\n");
-			return NULL;
-		}
-
-		if (data_size > ISCSI_DEF_MAX_RECV_SEG_LEN) {
-			iscsi_conn_printk(KERN_ERR, conn, "Invalid buffer len of %u for login task. Max len is %u\n", data_size, ISCSI_DEF_MAX_RECV_SEG_LEN);
-			return NULL;
-		}
-
 		task = conn->login_task;
-	} else {
-		if (session->state != ISCSI_STATE_LOGGED_IN)
-			return NULL;
-
-		if (data_size != 0) {
-			iscsi_conn_printk(KERN_ERR, conn, "Can not send data buffer of len %u for op 0x%x\n", data_size, opcode);
-			return NULL;
-		}
-
+	else {
 		BUG_ON(conn->c_stage == ISCSI_CONN_INITIAL_STAGE);
 		BUG_ON(conn->c_stage == ISCSI_CONN_STOPPED);
 
-		if (!kfifo_out(&session->cmdpool.queue,
+		if (!__kfifo_get(session->cmdpool.queue,
 				 (void*)&task, sizeof(void*)))
 			return NULL;
 	}
@@ -747,8 +498,6 @@ __iscsi_conn_send_pdu(struct iscsi_conn *conn, struct iscsi_hdr *hdr,
 	atomic_set(&task->refcount, 1);
 	task->conn = conn;
 	task->sc = NULL;
-	INIT_LIST_HEAD(&task->running);
-	task->state = ISCSI_TASK_PENDING;
 
 	if (data_size) {
 		memcpy(task->data, data, data_size);
@@ -756,42 +505,23 @@ __iscsi_conn_send_pdu(struct iscsi_conn *conn, struct iscsi_hdr *hdr,
 	} else
 		task->data_count = 0;
 
-	if (conn->session->tt->alloc_pdu) {
-		if (conn->session->tt->alloc_pdu(task, hdr->opcode)) {
-			iscsi_conn_printk(KERN_ERR, conn, "Could not allocate "
-					 "pdu for mgmt task.\n");
-			goto free_task;
-		}
-	}
-
-	itt = task->hdr->itt;
-	task->hdr_len = sizeof(struct iscsi_hdr);
 	memcpy(task->hdr, hdr, sizeof(struct iscsi_hdr));
+	INIT_LIST_HEAD(&task->running);
+	list_add_tail(&task->running, &conn->mgmtqueue);
 
-	if (hdr->itt != RESERVED_ITT) {
-		if (session->tt->parse_pdu_itt)
-			task->hdr->itt = itt;
-		else
-			task->hdr->itt = build_itt(task->itt,
-						   task->conn->session->age);
-	}
-
-	if (!ihost->workq) {
-		if (iscsi_prep_mgmt_task(conn, task))
-			goto free_task;
+	if (session->tt->caps & CAP_DATA_PATH_OFFLOAD) {
+		if (iscsi_prep_mgmt_task(conn, task)) {
+			__iscsi_put_task(task);
+			return NULL;
+		}
 
 		if (session->tt->xmit_task(task))
-			goto free_task;
-	} else {
-		list_add_tail(&task->running, &conn->mgmtqueue);
-		iscsi_conn_queue_work(conn);
-	}
+			task = NULL;
+
+	} else
+		scsi_queue_work(conn->session->host, &conn->xmitwork);
 
 	return task;
-
-free_task:
-	__iscsi_put_task(task);
-	return NULL;
 }
 
 int iscsi_conn_send_pdu(struct iscsi_cls_conn *cls_conn, struct iscsi_hdr *hdr,
@@ -824,7 +554,7 @@ static void iscsi_scsi_cmd_rsp(struct iscsi_conn *conn, struct iscsi_hdr *hdr,
 			       struct iscsi_task *task, char *data,
 			       int datalen)
 {
-	struct iscsi_scsi_rsp *rhdr = (struct iscsi_scsi_rsp *)hdr;
+	struct iscsi_cmd_rsp *rhdr = (struct iscsi_cmd_rsp *)hdr;
 	struct iscsi_session *session = conn->session;
 	struct scsi_cmnd *sc = task->sc;
 
@@ -856,9 +586,8 @@ invalid_datalen:
 
 		memcpy(sc->sense_buffer, data + 2,
 		       min_t(uint16_t, senselen, SCSI_SENSE_BUFFERSIZE));
-		ISCSI_DBG_SESSION(session, "copied %d bytes of sense\n",
-				  min_t(uint16_t, senselen,
-				  SCSI_SENSE_BUFFERSIZE));
+		debug_scsi("copied %d bytes of sense\n",
+			   min_t(uint16_t, senselen, SCSI_SENSE_BUFFERSIZE));
 	}
 
 	if (rhdr->flags & (ISCSI_FLAG_CMD_BIDI_UNDERFLOW |
@@ -886,10 +615,11 @@ invalid_datalen:
 			sc->result = (DID_BAD_TARGET << 16) | rhdr->cmd_status;
 	}
 out:
-	ISCSI_DBG_SESSION(session, "cmd rsp done [sc %p res %d itt 0x%x]\n",
-			  sc, sc->result, task->itt);
+	debug_scsi("done [sc %lx res %d itt 0x%x]\n",
+		   (long)sc, sc->result, task->itt);
 	conn->scsirsp_pdus_cnt++;
-	iscsi_complete_task(task, ISCSI_TASK_COMPLETED);
+
+	__iscsi_put_task(task);
 }
 
 /**
@@ -908,7 +638,6 @@ iscsi_data_in_rsp(struct iscsi_conn *conn, struct iscsi_hdr *hdr,
 	if (!(rhdr->flags & ISCSI_FLAG_DATA_STATUS))
 		return;
 
-	iscsi_update_cmdsn(conn->session, (struct iscsi_nopin *)hdr);
 	sc->result = (DID_OK << 16) | rhdr->cmd_status;
 	conn->exp_statsn = be32_to_cpu(rhdr->statsn) + 1;
 	if (rhdr->flags & (ISCSI_FLAG_DATA_UNDERFLOW |
@@ -923,11 +652,8 @@ iscsi_data_in_rsp(struct iscsi_conn *conn, struct iscsi_hdr *hdr,
 			sc->result = (DID_BAD_TARGET << 16) | rhdr->cmd_status;
 	}
 
-	ISCSI_DBG_SESSION(conn->session, "data in with status done "
-			  "[sc %p res %d itt 0x%x]\n",
-			  sc, sc->result, task->itt);
 	conn->scsirsp_pdus_cnt++;
-	iscsi_complete_task(task, ISCSI_TASK_COMPLETED);
+	__iscsi_put_task(task);
 }
 
 static void iscsi_tmf_rsp(struct iscsi_conn *conn, struct iscsi_hdr *hdr)
@@ -962,7 +688,7 @@ static void iscsi_send_nopout(struct iscsi_conn *conn, struct iscsi_nopin *rhdr)
 	hdr.flags = ISCSI_FLAG_CMD_FINAL;
 
 	if (rhdr) {
-		hdr.lun = rhdr->lun;
+		memcpy(hdr.lun, rhdr->lun, 8);
 		hdr.ttt = rhdr->ttt;
 		hdr.itt = RESERVED_ITT;
 	} else
@@ -978,102 +704,29 @@ static void iscsi_send_nopout(struct iscsi_conn *conn, struct iscsi_nopin *rhdr)
 	}
 }
 
-static int iscsi_nop_out_rsp(struct iscsi_task *task,
-			     struct iscsi_nopin *nop, char *data, int datalen)
-{
-	struct iscsi_conn *conn = task->conn;
-	int rc = 0;
-
-	if (conn->ping_task != task) {
-		/*
-		 * If this is not in response to one of our
-		 * nops then it must be from userspace.
-		 */
-		if (iscsi_recv_pdu(conn->cls_conn, (struct iscsi_hdr *)nop,
-				   data, datalen))
-			rc = ISCSI_ERR_CONN_FAILED;
-	} else
-		mod_timer(&conn->transport_timer, jiffies + conn->recv_timeout);
-	iscsi_complete_task(task, ISCSI_TASK_COMPLETED);
-	return rc;
-}
-
 static int iscsi_handle_reject(struct iscsi_conn *conn, struct iscsi_hdr *hdr,
 			       char *data, int datalen)
 {
 	struct iscsi_reject *reject = (struct iscsi_reject *)hdr;
 	struct iscsi_hdr rejected_pdu;
-	int opcode, rc = 0;
+	uint32_t itt;
 
 	conn->exp_statsn = be32_to_cpu(reject->statsn) + 1;
 
-	if (ntoh24(reject->dlength) > datalen ||
-	    ntoh24(reject->dlength) < sizeof(struct iscsi_hdr)) {
-		iscsi_conn_printk(KERN_ERR, conn, "Cannot handle rejected "
-				  "pdu. Invalid data length (pdu dlength "
-				  "%u, datalen %d\n", ntoh24(reject->dlength),
-				  datalen);
-		return ISCSI_ERR_PROTO;
-	}
-	memcpy(&rejected_pdu, data, sizeof(struct iscsi_hdr));
-	opcode = rejected_pdu.opcode & ISCSI_OPCODE_MASK;
+	if (reject->reason == ISCSI_REASON_DATA_DIGEST_ERROR) {
+		if (ntoh24(reject->dlength) > datalen)
+			return ISCSI_ERR_PROTO;
 
-	switch (reject->reason) {
-	case ISCSI_REASON_DATA_DIGEST_ERROR:
-		iscsi_conn_printk(KERN_ERR, conn,
-				  "pdu (op 0x%x itt 0x%x) rejected "
-				  "due to DataDigest error.\n",
-				  rejected_pdu.itt, opcode);
-		break;
-	case ISCSI_REASON_IMM_CMD_REJECT:
-		iscsi_conn_printk(KERN_ERR, conn,
-				  "pdu (op 0x%x itt 0x%x) rejected. Too many "
-				  "immediate commands.\n",
-				  rejected_pdu.itt, opcode);
-		/*
-		 * We only send one TMF at a time so if the target could not
-		 * handle it, then it should get fixed (RFC mandates that
-		 * a target can handle one immediate TMF per conn).
-		 *
-		 * For nops-outs, we could have sent more than one if
-		 * the target is sending us lots of nop-ins
-		 */
-		if (opcode != ISCSI_OP_NOOP_OUT)
-			return 0;
-
-		 if (rejected_pdu.itt == cpu_to_be32(ISCSI_RESERVED_TAG))
-			/*
-			 * nop-out in response to target's nop-out rejected.
-			 * Just resend.
-			 */
-			iscsi_send_nopout(conn,
-					  (struct iscsi_nopin*)&rejected_pdu);
-		else {
-			struct iscsi_task *task;
-			/*
-			 * Our nop as ping got dropped. We know the target
-			 * and transport are ok so just clean up
-			 */
-			task = iscsi_itt_to_task(conn, rejected_pdu.itt);
-			if (!task) {
-				iscsi_conn_printk(KERN_ERR, conn,
-						 "Invalid pdu reject. Could "
-						 "not lookup rejected task.\n");
-				rc = ISCSI_ERR_BAD_ITT;
-			} else
-				rc = iscsi_nop_out_rsp(task,
-					(struct iscsi_nopin*)&rejected_pdu,
-					NULL, 0);
+		if (ntoh24(reject->dlength) >= sizeof(struct iscsi_hdr)) {
+			memcpy(&rejected_pdu, data, sizeof(struct iscsi_hdr));
+			itt = get_itt(rejected_pdu.itt);
+			iscsi_conn_printk(KERN_ERR, conn,
+					  "itt 0x%x had pdu (op 0x%x) rejected "
+					  "due to DataDigest error.\n", itt,
+					  rejected_pdu.opcode);
 		}
-		break;
-	default:
-		iscsi_conn_printk(KERN_ERR, conn,
-				  "pdu (op 0x%x itt 0x%x) rejected. Reason "
-				  "code 0x%x\n", rejected_pdu.itt,
-				  rejected_pdu.opcode, reject->reason);
-		break;
 	}
-	return rc;
+	return 0;
 }
 
 /**
@@ -1086,24 +739,20 @@ static int iscsi_handle_reject(struct iscsi_conn *conn, struct iscsi_hdr *hdr,
  *
  * The session lock must be held.
  */
-struct iscsi_task *iscsi_itt_to_task(struct iscsi_conn *conn, itt_t itt)
+static struct iscsi_task *iscsi_itt_to_task(struct iscsi_conn *conn, itt_t itt)
 {
 	struct iscsi_session *session = conn->session;
-	int i;
+	uint32_t i;
 
 	if (itt == RESERVED_ITT)
 		return NULL;
 
-	if (session->tt->parse_pdu_itt)
-		session->tt->parse_pdu_itt(conn, itt, &i, NULL);
-	else
-		i = get_itt(itt);
+	i = get_itt(itt);
 	if (i >= session->cmds_max)
 		return NULL;
 
 	return session->cmds[i];
 }
-EXPORT_SYMBOL_GPL(iscsi_itt_to_task);
 
 /**
  * __iscsi_complete_pdu - complete pdu
@@ -1134,8 +783,8 @@ int __iscsi_complete_pdu(struct iscsi_conn *conn, struct iscsi_hdr *hdr,
 	else
 		itt = ~0U;
 
-	ISCSI_DBG_SESSION(session, "[op 0x%x cid %d itt 0x%x len %d]\n",
-			  opcode, conn->id, itt, datalen);
+	debug_scsi("[op 0x%x cid %d itt 0x%x len %d]\n",
+		   opcode, conn->id, itt, datalen);
 
 	if (itt == ~0U) {
 		iscsi_update_cmdsn(session, (struct iscsi_nopin*)hdr);
@@ -1173,7 +822,6 @@ int __iscsi_complete_pdu(struct iscsi_conn *conn, struct iscsi_hdr *hdr,
 		task = iscsi_itt_to_ctask(conn, hdr->itt);
 		if (!task)
 			return ISCSI_ERR_BAD_ITT;
-		task->last_xfer = jiffies;
 		break;
 	case ISCSI_OP_R2T:
 		/*
@@ -1224,7 +872,7 @@ int __iscsi_complete_pdu(struct iscsi_conn *conn, struct iscsi_hdr *hdr,
 		}
 
 		iscsi_tmf_rsp(conn, hdr);
-		iscsi_complete_task(task, ISCSI_TASK_COMPLETED);
+		__iscsi_put_task(task);
 		break;
 	case ISCSI_OP_NOOP_IN:
 		iscsi_update_cmdsn(session, (struct iscsi_nopin*)hdr);
@@ -1234,8 +882,15 @@ int __iscsi_complete_pdu(struct iscsi_conn *conn, struct iscsi_hdr *hdr,
 		}
 		conn->exp_statsn = be32_to_cpu(hdr->statsn) + 1;
 
-		rc = iscsi_nop_out_rsp(task, (struct iscsi_nopin*)hdr,
-				       data, datalen);
+		if (conn->ping_task != task)
+			/*
+			 * If this is not in response to one of our
+			 * nops then it must be from userspace.
+			 */
+			goto recv_pdu;
+
+		mod_timer(&conn->transport_timer, jiffies + conn->recv_timeout);
+		__iscsi_put_task(task);
 		break;
 	default:
 		rc = ISCSI_ERR_BAD_OPCODE;
@@ -1247,7 +902,7 @@ out:
 recv_pdu:
 	if (iscsi_recv_pdu(conn->cls_conn, hdr, data, datalen))
 		rc = ISCSI_ERR_CONN_FAILED;
-	iscsi_complete_task(task, ISCSI_TASK_COMPLETED);
+	__iscsi_put_task(task);
 	return rc;
 }
 EXPORT_SYMBOL_GPL(__iscsi_complete_pdu);
@@ -1267,25 +922,20 @@ EXPORT_SYMBOL_GPL(iscsi_complete_pdu);
 int iscsi_verify_itt(struct iscsi_conn *conn, itt_t itt)
 {
 	struct iscsi_session *session = conn->session;
-	int age = 0, i = 0;
+	uint32_t i;
 
 	if (itt == RESERVED_ITT)
 		return 0;
 
-	if (session->tt->parse_pdu_itt)
-		session->tt->parse_pdu_itt(conn, itt, &i, &age);
-	else {
-		i = get_itt(itt);
-		age = ((__force u32)itt >> ISCSI_AGE_SHIFT) & ISCSI_AGE_MASK;
-	}
-
-	if (age != session->age) {
+	if (((__force u32)itt & ISCSI_AGE_MASK) !=
+	    (session->age << ISCSI_AGE_SHIFT)) {
 		iscsi_conn_printk(KERN_ERR, conn,
 				  "received itt %x expected session age (%x)\n",
 				  (__force u32)itt, session->age);
 		return ISCSI_ERR_BAD_ITT;
 	}
 
+	i = get_itt(itt);
 	if (i >= session->cmds_max) {
 		iscsi_conn_printk(KERN_ERR, conn,
 				  "received invalid itt index %u (max cmds "
@@ -1327,21 +977,23 @@ struct iscsi_task *iscsi_itt_to_ctask(struct iscsi_conn *conn, itt_t itt)
 }
 EXPORT_SYMBOL_GPL(iscsi_itt_to_ctask);
 
-void iscsi_session_failure(struct iscsi_session *session,
+void iscsi_session_failure(struct iscsi_cls_session *cls_session,
 			   enum iscsi_err err)
 {
+	struct iscsi_session *session = cls_session->dd_data;
 	struct iscsi_conn *conn;
 	struct device *dev;
+	unsigned long flags;
 
-	spin_lock_bh(&session->lock);
+	spin_lock_irqsave(&session->lock, flags);
 	conn = session->leadconn;
 	if (session->state == ISCSI_STATE_TERMINATE || !conn) {
-		spin_unlock_bh(&session->lock);
+		spin_unlock_irqrestore(&session->lock, flags);
 		return;
 	}
 
 	dev = get_device(&conn->cls_conn->dev);
-	spin_unlock_bh(&session->lock);
+	spin_unlock_irqrestore(&session->lock, flags);
 	if (!dev)
 	        return;
 	/*
@@ -1360,16 +1012,17 @@ EXPORT_SYMBOL_GPL(iscsi_session_failure);
 void iscsi_conn_failure(struct iscsi_conn *conn, enum iscsi_err err)
 {
 	struct iscsi_session *session = conn->session;
+	unsigned long flags;
 
-	spin_lock_bh(&session->lock);
+	spin_lock_irqsave(&session->lock, flags);
 	if (session->state == ISCSI_STATE_FAILED) {
-		spin_unlock_bh(&session->lock);
+		spin_unlock_irqrestore(&session->lock, flags);
 		return;
 	}
 
 	if (conn->stop_stage == 0)
 		session->state = ISCSI_STATE_FAILED;
-	spin_unlock_bh(&session->lock);
+	spin_unlock_irqrestore(&session->lock, flags);
 
 	set_bit(ISCSI_SUSPEND_BIT, &conn->suspend_tx);
 	set_bit(ISCSI_SUSPEND_BIT, &conn->suspend_rx);
@@ -1385,10 +1038,10 @@ static int iscsi_check_cmdsn_window_closed(struct iscsi_conn *conn)
 	 * Check for iSCSI window and take care of CmdSN wrap-around
 	 */
 	if (!iscsi_sna_lte(session->queued_cmdsn, session->max_cmdsn)) {
-		ISCSI_DBG_SESSION(session, "iSCSI CmdSN closed. ExpCmdSn "
-				  "%u MaxCmdSN %u CmdSN %u/%u\n",
-				  session->exp_cmdsn, session->max_cmdsn,
-				  session->cmdsn, session->queued_cmdsn);
+		debug_scsi("iSCSI CmdSN closed. ExpCmdSn %u MaxCmdSN %u "
+			   "CmdSN %u/%u\n", session->exp_cmdsn,
+			   session->max_cmdsn, session->cmdsn,
+			   session->queued_cmdsn);
 		return -ENOSPC;
 	}
 	return 0;
@@ -1399,19 +1052,14 @@ static int iscsi_xmit_task(struct iscsi_conn *conn)
 	struct iscsi_task *task = conn->task;
 	int rc;
 
-	if (test_bit(ISCSI_SUSPEND_BIT, &conn->suspend_tx))
-		return -ENODATA;
-
 	__iscsi_get_task(task);
 	spin_unlock_bh(&conn->session->lock);
 	rc = conn->session->tt->xmit_task(task);
 	spin_lock_bh(&conn->session->lock);
-	if (!rc) {
-		/* done with this task */
-		task->last_xfer = jiffies;
-		conn->task = NULL;
-	}
 	__iscsi_put_task(task);
+	if (!rc)
+		/* done with this task */
+		conn->task = NULL;
 	return rc;
 }
 
@@ -1427,13 +1075,8 @@ void iscsi_requeue_task(struct iscsi_task *task)
 {
 	struct iscsi_conn *conn = task->conn;
 
-	/*
-	 * this may be on the requeue list already if the xmit_task callout
-	 * is handling the r2ts while we are adding new ones
-	 */
-	if (list_empty(&task->running))
-		list_add_tail(&task->running, &conn->requeue);
-	iscsi_conn_queue_work(conn);
+	list_move_tail(&task->running, &conn->requeue);
+	scsi_queue_work(conn->session->host, &conn->xmitwork);
 }
 EXPORT_SYMBOL_GPL(iscsi_requeue_task);
 
@@ -1448,12 +1091,11 @@ EXPORT_SYMBOL_GPL(iscsi_requeue_task);
  **/
 static int iscsi_data_xmit(struct iscsi_conn *conn)
 {
-	struct iscsi_task *task;
 	int rc = 0;
 
 	spin_lock_bh(&conn->session->lock);
-	if (test_bit(ISCSI_SUSPEND_BIT, &conn->suspend_tx)) {
-		ISCSI_DBG_SESSION(conn->session, "Tx suspended!\n");
+	if (unlikely(conn->suspend_tx)) {
+		debug_scsi("conn %d Tx suspended!\n", conn->id);
 		spin_unlock_bh(&conn->session->lock);
 		return -ENODATA;
 	}
@@ -1461,7 +1103,7 @@ static int iscsi_data_xmit(struct iscsi_conn *conn)
 	if (conn->task) {
 		rc = iscsi_xmit_task(conn);
 	        if (rc)
-		        goto done;
+		        goto again;
 	}
 
 	/*
@@ -1473,7 +1115,6 @@ check_mgmt:
 	while (!list_empty(&conn->mgmtqueue)) {
 		conn->task = list_entry(conn->mgmtqueue.next,
 					 struct iscsi_task, running);
-		list_del_init(&conn->task->running);
 		if (iscsi_prep_mgmt_task(conn, conn->task)) {
 			__iscsi_put_task(conn->task);
 			conn->task = NULL;
@@ -1481,32 +1122,27 @@ check_mgmt:
 		}
 		rc = iscsi_xmit_task(conn);
 		if (rc)
-			goto done;
+			goto again;
 	}
 
 	/* process pending command queue */
-	while (!list_empty(&conn->cmdqueue)) {
-		conn->task = list_entry(conn->cmdqueue.next, struct iscsi_task,
-					running);
-		list_del_init(&conn->task->running);
+	while (!list_empty(&conn->xmitqueue)) {
+		if (conn->tmf_state == TMF_QUEUED)
+			break;
+
+		conn->task = list_entry(conn->xmitqueue.next,
+					 struct iscsi_task, running);
 		if (conn->session->state == ISCSI_STATE_LOGGING_OUT) {
-			fail_scsi_task(conn->task, DID_IMM_RETRY);
+			fail_command(conn, conn->task, DID_IMM_RETRY << 16);
 			continue;
 		}
-		rc = iscsi_prep_scsi_cmd_pdu(conn->task);
-		if (rc) {
-			if (rc == -ENOMEM || rc == -EACCES) {
-				list_add_tail(&conn->task->running,
-					      &conn->cmdqueue);
-				conn->task = NULL;
-				goto done;
-			} else
-				fail_scsi_task(conn->task, DID_ABORT);
+		if (iscsi_prep_scsi_cmd_pdu(conn->task)) {
+			fail_command(conn, conn->task, DID_ABORT << 16);
 			continue;
 		}
 		rc = iscsi_xmit_task(conn);
 		if (rc)
-			goto done;
+			goto again;
 		/*
 		 * we could continuously get new task requests so
 		 * we need to check the mgmt queue for nops that need to
@@ -1517,30 +1153,31 @@ check_mgmt:
 	}
 
 	while (!list_empty(&conn->requeue)) {
+		if (conn->session->fast_abort && conn->tmf_state != TMF_INITIAL)
+			break;
+
 		/*
 		 * we always do fastlogout - conn stop code will clean up.
 		 */
 		if (conn->session->state == ISCSI_STATE_LOGGING_OUT)
 			break;
 
-		task = list_entry(conn->requeue.next, struct iscsi_task,
-				  running);
-		if (iscsi_check_tmf_restrictions(task, ISCSI_OP_SCSI_DATA_OUT))
-			break;
-
-		conn->task = task;
-		list_del_init(&conn->task->running);
+		conn->task = list_entry(conn->requeue.next,
+					 struct iscsi_task, running);
 		conn->task->state = ISCSI_TASK_RUNNING;
+		list_move_tail(conn->requeue.next, &conn->run_list);
 		rc = iscsi_xmit_task(conn);
 		if (rc)
-			goto done;
+			goto again;
 		if (!list_empty(&conn->mgmtqueue))
 			goto check_mgmt;
 	}
 	spin_unlock_bh(&conn->session->lock);
 	return -ENODATA;
 
-done:
+again:
+	if (unlikely(conn->suspend_tx))
+		rc = -ENODATA;
 	spin_unlock_bh(&conn->session->lock);
 	return rc;
 }
@@ -1558,29 +1195,6 @@ static void iscsi_xmitworker(struct work_struct *work)
 	} while (rc >= 0 || rc == -EAGAIN);
 }
 
-static inline struct iscsi_task *iscsi_alloc_task(struct iscsi_conn *conn,
-						  struct scsi_cmnd *sc)
-{
-	struct iscsi_task *task;
-
-	if (!kfifo_out(&conn->session->cmdpool.queue,
-			 (void *) &task, sizeof(void *)))
-		return NULL;
-
-	sc->SCp.phase = conn->session->age;
-	sc->SCp.ptr = (char *) task;
-
-	atomic_set(&task->refcount, 1);
-	task->state = ISCSI_TASK_PENDING;
-	task->conn = conn;
-	task->sc = sc;
-	task->have_checked_conn = false;
-	task->last_timeout = jiffies;
-	task->last_xfer = jiffies;
-	INIT_LIST_HEAD(&task->running);
-	return task;
-}
-
 enum {
 	FAILURE_BAD_HOST = 1,
 	FAILURE_SESSION_FAILED,
@@ -1594,23 +1208,25 @@ enum {
 	FAILURE_SESSION_NOT_READY,
 };
 
-int iscsi_queuecommand(struct Scsi_Host *host, struct scsi_cmnd *sc)
+int iscsi_queuecommand(struct scsi_cmnd *sc, void (*done)(struct scsi_cmnd *))
 {
 	struct iscsi_cls_session *cls_session;
-	struct iscsi_host *ihost;
+	struct Scsi_Host *host;
 	int reason = 0;
 	struct iscsi_session *session;
 	struct iscsi_conn *conn;
 	struct iscsi_task *task = NULL;
 
+	sc->scsi_done = done;
 	sc->result = 0;
 	sc->SCp.ptr = NULL;
 
-	ihost = shost_priv(host);
+	host = sc->device->host;
+	spin_unlock(host->host_lock);
 
 	cls_session = starget_to_session(scsi_target(sc->device));
 	session = cls_session->dd_data;
-	spin_lock_bh(&session->lock);
+	spin_lock(&session->lock);
 
 	reason = iscsi_session_chkready(cls_session);
 	if (reason) {
@@ -1618,7 +1234,13 @@ int iscsi_queuecommand(struct Scsi_Host *host, struct scsi_cmnd *sc)
 		goto fault;
 	}
 
-	if (session->state != ISCSI_STATE_LOGGED_IN) {
+	/*
+	 * ISCSI_STATE_FAILED is a temp. state. The recovery
+	 * code will decide what is best to do with command queued
+	 * during this time
+	 */
+	if (session->state != ISCSI_STATE_LOGGED_IN &&
+	    session->state != ISCSI_STATE_FAILED) {
 		/*
 		 * to handle the race between when we set the recovery state
 		 * and block the session we requeue here (commands could
@@ -1626,15 +1248,12 @@ int iscsi_queuecommand(struct Scsi_Host *host, struct scsi_cmnd *sc)
 		 * up because the block code is not locked)
 		 */
 		switch (session->state) {
-		case ISCSI_STATE_FAILED:
 		case ISCSI_STATE_IN_RECOVERY:
 			reason = FAILURE_SESSION_IN_RECOVERY;
-			sc->result = DID_IMM_RETRY << 16;
-			break;
+			goto reject;
 		case ISCSI_STATE_LOGGING_OUT:
 			reason = FAILURE_SESSION_LOGGING_OUT;
-			sc->result = DID_IMM_RETRY << 16;
-			break;
+			goto reject;
 		case ISCSI_STATE_RECOVERY_FAILED:
 			reason = FAILURE_SESSION_RECOVERY_TIMEOUT;
 			sc->result = DID_TRANSPORT_FAILFAST << 16;
@@ -1657,101 +1276,140 @@ int iscsi_queuecommand(struct Scsi_Host *host, struct scsi_cmnd *sc)
 		goto fault;
 	}
 
-	if (test_bit(ISCSI_SUSPEND_BIT, &conn->suspend_tx)) {
-		reason = FAILURE_SESSION_IN_RECOVERY;
-		sc->result = DID_REQUEUE;
-		goto fault;
-	}
-
 	if (iscsi_check_cmdsn_window_closed(conn)) {
 		reason = FAILURE_WINDOW_CLOSED;
 		goto reject;
 	}
 
-	task = iscsi_alloc_task(conn, sc);
-	if (!task) {
+	if (!__kfifo_get(session->cmdpool.queue, (void*)&task,
+			 sizeof(void*))) {
 		reason = FAILURE_OOM;
 		goto reject;
 	}
+	sc->SCp.phase = session->age;
+	sc->SCp.ptr = (char *)task;
 
-	if (!ihost->workq) {
-		reason = iscsi_prep_scsi_cmd_pdu(task);
-		if (reason) {
-			if (reason == -ENOMEM ||  reason == -EACCES) {
-				reason = FAILURE_OOM;
-				goto prepd_reject;
-			} else {
-				sc->result = DID_ABORT << 16;
-				goto prepd_fault;
-			}
+	atomic_set(&task->refcount, 1);
+	task->state = ISCSI_TASK_PENDING;
+	task->conn = conn;
+	task->sc = sc;
+	INIT_LIST_HEAD(&task->running);
+	list_add_tail(&task->running, &conn->xmitqueue);
+
+	if (session->tt->caps & CAP_DATA_PATH_OFFLOAD) {
+		if (iscsi_prep_scsi_cmd_pdu(task)) {
+			sc->result = DID_ABORT << 16;
+			sc->scsi_done = NULL;
+			iscsi_complete_command(task);
+			goto fault;
 		}
 		if (session->tt->xmit_task(task)) {
-			session->cmdsn--;
+			sc->scsi_done = NULL;
+			iscsi_complete_command(task);
 			reason = FAILURE_SESSION_NOT_READY;
-			goto prepd_reject;
+			goto reject;
 		}
-	} else {
-		list_add_tail(&task->running, &conn->cmdqueue);
-		iscsi_conn_queue_work(conn);
-	}
+	} else
+		scsi_queue_work(session->host, &conn->xmitwork);
 
 	session->queued_cmdsn++;
-	spin_unlock_bh(&session->lock);
+	spin_unlock(&session->lock);
+	spin_lock(host->host_lock);
 	return 0;
 
-prepd_reject:
-	iscsi_complete_task(task, ISCSI_TASK_REQUEUE_SCSIQ);
 reject:
-	spin_unlock_bh(&session->lock);
-	ISCSI_DBG_SESSION(session, "cmd 0x%x rejected (%d)\n",
-			  sc->cmnd[0], reason);
+	spin_unlock(&session->lock);
+	debug_scsi("cmd 0x%x rejected (%d)\n", sc->cmnd[0], reason);
+	spin_lock(host->host_lock);
 	return SCSI_MLQUEUE_TARGET_BUSY;
 
-prepd_fault:
-	iscsi_complete_task(task, ISCSI_TASK_REQUEUE_SCSIQ);
 fault:
-	spin_unlock_bh(&session->lock);
-	ISCSI_DBG_SESSION(session, "iscsi: cmd 0x%x is not queued (%d)\n",
-			  sc->cmnd[0], reason);
+	spin_unlock(&session->lock);
+	debug_scsi("iscsi: cmd 0x%x is not queued (%d)\n", sc->cmnd[0], reason);
 	if (!scsi_bidi_cmnd(sc))
 		scsi_set_resid(sc, scsi_bufflen(sc));
 	else {
 		scsi_out(sc)->resid = scsi_out(sc)->length;
 		scsi_in(sc)->resid = scsi_in(sc)->length;
 	}
-	sc->scsi_done(sc);
+	done(sc);
+	spin_lock(host->host_lock);
 	return 0;
 }
 EXPORT_SYMBOL_GPL(iscsi_queuecommand);
 
-int iscsi_change_queue_depth(struct scsi_device *sdev, int depth, int reason)
+int iscsi_change_queue_depth(struct scsi_device *sdev, int depth)
 {
-	switch (reason) {
-	case SCSI_QDEPTH_DEFAULT:
-		scsi_adjust_queue_depth(sdev, scsi_get_tag_type(sdev), depth);
-		break;
-	case SCSI_QDEPTH_QFULL:
-		scsi_track_queue_full(sdev, depth);
-		break;
-	case SCSI_QDEPTH_RAMP_UP:
-		scsi_adjust_queue_depth(sdev, scsi_get_tag_type(sdev), depth);
-		break;
-	default:
-		return -EOPNOTSUPP;
-	}
+	if (depth > ISCSI_MAX_CMD_PER_LUN)
+		depth = ISCSI_MAX_CMD_PER_LUN;
+	scsi_adjust_queue_depth(sdev, scsi_get_tag_type(sdev), depth);
 	return sdev->queue_depth;
 }
 EXPORT_SYMBOL_GPL(iscsi_change_queue_depth);
 
-int iscsi_target_alloc(struct scsi_target *starget)
+void iscsi_session_recovery_timedout(struct iscsi_cls_session *cls_session)
 {
-	struct iscsi_cls_session *cls_session = starget_to_session(starget);
 	struct iscsi_session *session = cls_session->dd_data;
 
-	starget->can_queue = session->scsi_cmds_max;
-	return 0;
+	spin_lock_bh(&session->lock);
+	if (session->state != ISCSI_STATE_LOGGED_IN) {
+		session->state = ISCSI_STATE_RECOVERY_FAILED;
+		if (session->leadconn)
+			wake_up(&session->leadconn->ehwait);
+	}
+	spin_unlock_bh(&session->lock);
 }
-EXPORT_SYMBOL_GPL(iscsi_target_alloc);
+EXPORT_SYMBOL_GPL(iscsi_session_recovery_timedout);
+
+int iscsi_eh_target_reset(struct scsi_cmnd *sc)
+{
+	struct iscsi_cls_session *cls_session;
+	struct iscsi_session *session;
+	struct iscsi_conn *conn;
+
+	cls_session = starget_to_session(scsi_target(sc->device));
+	session = cls_session->dd_data;
+	conn = session->leadconn;
+
+	mutex_lock(&session->eh_mutex);
+	spin_lock_bh(&session->lock);
+	if (session->state == ISCSI_STATE_TERMINATE) {
+failed:
+		debug_scsi("failing target reset: session terminated "
+			   "[CID %d age %d]\n", conn->id, session->age);
+		spin_unlock_bh(&session->lock);
+		mutex_unlock(&session->eh_mutex);
+		return FAILED;
+	}
+
+	spin_unlock_bh(&session->lock);
+	mutex_unlock(&session->eh_mutex);
+	/*
+	 * we drop the lock here but the leadconn cannot be destoyed while
+	 * we are in the scsi eh
+	 */
+	iscsi_conn_failure(conn, ISCSI_ERR_CONN_FAILED);
+
+	debug_scsi("iscsi_eh_target_reset wait for relogin\n");
+	wait_event_interruptible(conn->ehwait,
+				 session->state == ISCSI_STATE_TERMINATE ||
+				 session->state == ISCSI_STATE_LOGGED_IN ||
+				 session->state == ISCSI_STATE_RECOVERY_FAILED);
+	if (signal_pending(current))
+		flush_signals(current);
+
+	mutex_lock(&session->eh_mutex);
+	spin_lock_bh(&session->lock);
+	if (session->state == ISCSI_STATE_LOGGED_IN)
+		iscsi_session_printk(KERN_INFO, session,
+				     "target reset succeeded\n");
+	else
+		goto failed;
+	spin_unlock_bh(&session->lock);
+	mutex_unlock(&session->eh_mutex);
+	return SUCCESS;
+}
+EXPORT_SYMBOL_GPL(iscsi_eh_target_reset);
 
 static void iscsi_tmf_timedout(unsigned long data)
 {
@@ -1761,7 +1419,7 @@ static void iscsi_tmf_timedout(unsigned long data)
 	spin_lock(&session->lock);
 	if (conn->tmf_state == TMF_QUEUED) {
 		conn->tmf_state = TMF_TIMEDOUT;
-		ISCSI_DBG_EH(session, "tmf timedout\n");
+		debug_scsi("tmf timedout\n");
 		/* unblock eh_abort() */
 		wake_up(&conn->ehwait);
 	}
@@ -1779,9 +1437,9 @@ static int iscsi_exec_task_mgmt_fn(struct iscsi_conn *conn,
 				      NULL, 0);
 	if (!task) {
 		spin_unlock_bh(&session->lock);
-		iscsi_conn_printk(KERN_ERR, conn, "Could not send TMF.\n");
 		iscsi_conn_failure(conn, ISCSI_ERR_CONN_FAILED);
 		spin_lock_bh(&session->lock);
+		debug_scsi("tmf exec failure\n");
 		return -EPERM;
 	}
 	conn->tmfcmd_pdus_cnt++;
@@ -1789,7 +1447,7 @@ static int iscsi_exec_task_mgmt_fn(struct iscsi_conn *conn,
 	conn->tmf_timer.function = iscsi_tmf_timedout;
 	conn->tmf_timer.data = (unsigned long)conn;
 	add_timer(&conn->tmf_timer);
-	ISCSI_DBG_EH(session, "tmf set timeout\n");
+	debug_scsi("tmf set timeout\n");
 
 	spin_unlock_bh(&session->lock);
 	mutex_unlock(&session->eh_mutex);
@@ -1822,112 +1480,69 @@ static int iscsi_exec_task_mgmt_fn(struct iscsi_conn *conn,
  * Fail commands. session lock held and recv side suspended and xmit
  * thread flushed
  */
-static void fail_scsi_tasks(struct iscsi_conn *conn, unsigned lun,
-			    int error)
+static void fail_all_commands(struct iscsi_conn *conn, unsigned lun,
+			      int error)
 {
-	struct iscsi_task *task;
-	int i;
+	struct iscsi_task *task, *tmp;
 
-	for (i = 0; i < conn->session->cmds_max; i++) {
-		task = conn->session->cmds[i];
-		if (!task->sc || task->state == ISCSI_TASK_FREE)
-			continue;
+	if (conn->task && (conn->task->sc->device->lun == lun || lun == -1))
+		conn->task = NULL;
 
-		if (lun != -1 && lun != task->sc->device->lun)
-			continue;
+	/* flush pending */
+	list_for_each_entry_safe(task, tmp, &conn->xmitqueue, running) {
+		if (lun == task->sc->device->lun || lun == -1) {
+			debug_scsi("failing pending sc %p itt 0x%x\n",
+				   task->sc, task->itt);
+			fail_command(conn, task, error << 16);
+		}
+	}
 
-		ISCSI_DBG_SESSION(conn->session,
-				  "failing sc %p itt 0x%x state %d\n",
-				  task->sc, task->itt, task->state);
-		fail_scsi_task(task, error);
+	list_for_each_entry_safe(task, tmp, &conn->requeue, running) {
+		if (lun == task->sc->device->lun || lun == -1) {
+			debug_scsi("failing requeued sc %p itt 0x%x\n",
+				   task->sc, task->itt);
+			fail_command(conn, task, error << 16);
+		}
+	}
+
+	/* fail all other running */
+	list_for_each_entry_safe(task, tmp, &conn->run_list, running) {
+		if (lun == task->sc->device->lun || lun == -1) {
+			debug_scsi("failing in progress sc %p itt 0x%x\n",
+				   task->sc, task->itt);
+			fail_command(conn, task, error << 16);
+		}
 	}
 }
 
-/**
- * iscsi_suspend_queue - suspend iscsi_queuecommand
- * @conn: iscsi conn to stop queueing IO on
- *
- * This grabs the session lock to make sure no one is in
- * xmit_task/queuecommand, and then sets suspend to prevent
- * new commands from being queued. This only needs to be called
- * by offload drivers that need to sync a path like ep disconnect
- * with the iscsi_queuecommand/xmit_task. To start IO again libiscsi
- * will call iscsi_start_tx and iscsi_unblock_session when in FFP.
- */
-void iscsi_suspend_queue(struct iscsi_conn *conn)
-{
-	spin_lock_bh(&conn->session->lock);
-	set_bit(ISCSI_SUSPEND_BIT, &conn->suspend_tx);
-	spin_unlock_bh(&conn->session->lock);
-}
-EXPORT_SYMBOL_GPL(iscsi_suspend_queue);
-
-/**
- * iscsi_suspend_tx - suspend iscsi_data_xmit
- * @conn: iscsi conn tp stop processing IO on.
- *
- * This function sets the suspend bit to prevent iscsi_data_xmit
- * from sending new IO, and if work is queued on the xmit thread
- * it will wait for it to be completed.
- */
 void iscsi_suspend_tx(struct iscsi_conn *conn)
 {
-	struct Scsi_Host *shost = conn->session->host;
-	struct iscsi_host *ihost = shost_priv(shost);
-
 	set_bit(ISCSI_SUSPEND_BIT, &conn->suspend_tx);
-	if (ihost->workq)
-		flush_workqueue(ihost->workq);
+	if (!(conn->session->tt->caps & CAP_DATA_PATH_OFFLOAD))
+		scsi_flush_work(conn->session->host);
 }
 EXPORT_SYMBOL_GPL(iscsi_suspend_tx);
 
 static void iscsi_start_tx(struct iscsi_conn *conn)
 {
 	clear_bit(ISCSI_SUSPEND_BIT, &conn->suspend_tx);
-	iscsi_conn_queue_work(conn);
+	if (!(conn->session->tt->caps & CAP_DATA_PATH_OFFLOAD))
+		scsi_queue_work(conn->session->host, &conn->xmitwork);
 }
 
-/*
- * We want to make sure a ping is in flight. It has timed out.
- * And we are not busy processing a pdu that is making
- * progress but got started before the ping and is taking a while
- * to complete so the ping is just stuck behind it in a queue.
- */
-static int iscsi_has_ping_timed_out(struct iscsi_conn *conn)
+static enum blk_eh_timer_return iscsi_eh_cmd_timed_out(struct scsi_cmnd *scmd)
 {
-	if (conn->ping_task &&
-	    time_before_eq(conn->last_recv + (conn->recv_timeout * HZ) +
-			   (conn->ping_timeout * HZ), jiffies))
-		return 1;
-	else
-		return 0;
-}
-
-static enum blk_eh_timer_return iscsi_eh_cmd_timed_out(struct scsi_cmnd *sc)
-{
-	enum blk_eh_timer_return rc = BLK_EH_NOT_HANDLED;
-	struct iscsi_task *task = NULL, *running_task;
 	struct iscsi_cls_session *cls_session;
 	struct iscsi_session *session;
 	struct iscsi_conn *conn;
-	int i;
+	enum blk_eh_timer_return rc = BLK_EH_NOT_HANDLED;
 
-	cls_session = starget_to_session(scsi_target(sc->device));
+	cls_session = starget_to_session(scsi_target(scmd->device));
 	session = cls_session->dd_data;
 
-	ISCSI_DBG_EH(session, "scsi cmd %p timedout\n", sc);
+	debug_scsi("scsi cmd %p timedout\n", scmd);
 
 	spin_lock(&session->lock);
-	task = (struct iscsi_task *)sc->SCp.ptr;
-	if (!task) {
-		/*
-		 * Raced with completion. Blk layer has taken ownership
-		 * so let timeout code complete it now.
-		 */
-		rc = BLK_EH_HANDLED;
-		goto done;
-	}
-
 	if (session->state != ISCSI_STATE_LOGGED_IN) {
 		/*
 		 * We are probably in the middle of iscsi recovery so let
@@ -1944,96 +1559,29 @@ static enum blk_eh_timer_return iscsi_eh_cmd_timed_out(struct scsi_cmnd *sc)
 		goto done;
 	}
 
-	/*
-	 * If we have sent (at least queued to the network layer) a pdu or
-	 * recvd one for the task since the last timeout ask for
-	 * more time. If on the next timeout we have not made progress
-	 * we can check if it is the task or connection when we send the
-	 * nop as a ping.
-	 */
-	if (time_after(task->last_xfer, task->last_timeout)) {
-		ISCSI_DBG_EH(session, "Command making progress. Asking "
-			     "scsi-ml for more time to complete. "
-			     "Last data xfer at %lu. Last timeout was at "
-			     "%lu\n.", task->last_xfer, task->last_timeout);
-		task->have_checked_conn = false;
-		rc = BLK_EH_RESET_TIMER;
-		goto done;
-	}
-
 	if (!conn->recv_timeout && !conn->ping_timeout)
 		goto done;
 	/*
 	 * if the ping timedout then we are in the middle of cleaning up
 	 * and can let the iscsi eh handle it
 	 */
-	if (iscsi_has_ping_timed_out(conn)) {
+	if (time_before_eq(conn->last_recv + (conn->recv_timeout * HZ) +
+			    (conn->ping_timeout * HZ), jiffies))
 		rc = BLK_EH_RESET_TIMER;
-		goto done;
-	}
-
-	for (i = 0; i < conn->session->cmds_max; i++) {
-		running_task = conn->session->cmds[i];
-		if (!running_task->sc || running_task == task ||
-		     running_task->state != ISCSI_TASK_RUNNING)
-			continue;
-
-		/*
-		 * Only check if cmds started before this one have made
-		 * progress, or this could never fail
-		 */
-		if (time_after(running_task->sc->jiffies_at_alloc,
-			       task->sc->jiffies_at_alloc))
-			continue;
-
-		if (time_after(running_task->last_xfer, task->last_timeout)) {
-			/*
-			 * This task has not made progress, but a task
-			 * started before us has transferred data since
-			 * we started/last-checked. We could be queueing
-			 * too many tasks or the LU is bad.
-			 *
-			 * If the device is bad the cmds ahead of us on
-			 * other devs will complete, and this loop will
-			 * eventually fail starting the scsi eh.
-			 */
-			ISCSI_DBG_EH(session, "Command has not made progress "
-				     "but commands ahead of it have. "
-				     "Asking scsi-ml for more time to "
-				     "complete. Our last xfer vs running task "
-				     "last xfer %lu/%lu. Last check %lu.\n",
-				     task->last_xfer, running_task->last_xfer,
-				     task->last_timeout);
-			rc = BLK_EH_RESET_TIMER;
-			goto done;
-		}
-	}
-
-	/* Assumes nop timeout is shorter than scsi cmd timeout */
-	if (task->have_checked_conn)
-		goto done;
-
 	/*
-	 * Checking the transport already or nop from a cmd timeout still
-	 * running
+	 * if we are about to check the transport then give the command
+	 * more time
 	 */
-	if (conn->ping_task) {
-		task->have_checked_conn = true;
+	if (time_before_eq(conn->last_recv + (conn->recv_timeout * HZ),
+			   jiffies))
 		rc = BLK_EH_RESET_TIMER;
-		goto done;
-	}
-
-	/* Make sure there is a transport check done */
-	iscsi_send_nopout(conn, NULL);
-	task->have_checked_conn = true;
-	rc = BLK_EH_RESET_TIMER;
-
+	/* if in the middle of checking the transport then give us more time */
+	if (conn->ping_task)
+		rc = BLK_EH_RESET_TIMER;
 done:
-	if (task)
-		task->last_timeout = jiffies;
 	spin_unlock(&session->lock);
-	ISCSI_DBG_EH(session, "return %s\n", rc == BLK_EH_RESET_TIMER ?
-		     "timer reset" : "nh");
+	debug_scsi("return %s\n", rc == BLK_EH_RESET_TIMER ?
+					"timer reset" : "nh");
 	return rc;
 }
 
@@ -2053,13 +1601,13 @@ static void iscsi_check_transport_timeouts(unsigned long data)
 
 	recv_timeout *= HZ;
 	last_recv = conn->last_recv;
-
-	if (iscsi_has_ping_timed_out(conn)) {
+	if (conn->ping_task &&
+	    time_before_eq(conn->last_ping + (conn->ping_timeout * HZ),
+			   jiffies)) {
 		iscsi_conn_printk(KERN_ERR, conn, "ping timeout of %d secs "
-				  "expired, recv timeout %d, last rx %lu, "
-				  "last ping %lu, now %lu\n",
-				  conn->ping_timeout, conn->recv_timeout,
-				  last_recv, conn->last_ping, jiffies);
+				  "expired, last rx %lu, last ping %lu, "
+				  "now %lu\n", conn->ping_timeout, last_recv,
+				  conn->last_ping, jiffies);
 		spin_unlock(&session->lock);
 		iscsi_conn_failure(conn, ISCSI_ERR_CONN_FAILED);
 		return;
@@ -2067,13 +1615,13 @@ static void iscsi_check_transport_timeouts(unsigned long data)
 
 	if (time_before_eq(last_recv + recv_timeout, jiffies)) {
 		/* send a ping to try to provoke some traffic */
-		ISCSI_DBG_CONN(conn, "Sending nopout as ping\n");
+		debug_scsi("Sending nopout as ping on conn %p\n", conn);
 		iscsi_send_nopout(conn, NULL);
 		next_timeout = conn->last_ping + (conn->ping_timeout * HZ);
 	} else
 		next_timeout = last_recv + recv_timeout;
 
-	ISCSI_DBG_CONN(conn, "Setting next tmo %lu\n", next_timeout);
+	debug_scsi("Setting next tmo %lu\n", next_timeout);
 	mod_timer(&conn->transport_timer, next_timeout);
 done:
 	spin_unlock(&session->lock);
@@ -2086,9 +1634,9 @@ static void iscsi_prep_abort_task_pdu(struct iscsi_task *task,
 	hdr->opcode = ISCSI_OP_SCSI_TMFUNC | ISCSI_OP_IMMEDIATE;
 	hdr->flags = ISCSI_TM_FUNC_ABORT_TASK & ISCSI_FLAG_TM_FUNC_MASK;
 	hdr->flags |= ISCSI_FLAG_CMD_FINAL;
-	hdr->lun = task->lun;
-	hdr->rtt = task->hdr_itt;
-	hdr->refcmdsn = task->cmdsn;
+	memcpy(hdr->lun, task->hdr->lun, sizeof(hdr->lun));
+	hdr->rtt = task->hdr->itt;
+	hdr->refcmdsn = task->hdr->cmdsn;
 }
 
 int iscsi_eh_abort(struct scsi_cmnd *sc)
@@ -2103,8 +1651,6 @@ int iscsi_eh_abort(struct scsi_cmnd *sc)
 	cls_session = starget_to_session(scsi_target(sc->device));
 	session = cls_session->dd_data;
 
-	ISCSI_DBG_EH(session, "aborting sc %p\n", sc);
-
 	mutex_lock(&session->eh_mutex);
 	spin_lock_bh(&session->lock);
 	/*
@@ -2112,8 +1658,7 @@ int iscsi_eh_abort(struct scsi_cmnd *sc)
 	 * got the command.
 	 */
 	if (!sc->SCp.ptr) {
-		ISCSI_DBG_EH(session, "sc never reached iscsi layer or "
-				      "it completed.\n");
+		debug_scsi("sc never reached iscsi layer or it completed.\n");
 		spin_unlock_bh(&session->lock);
 		mutex_unlock(&session->eh_mutex);
 		return SUCCESS;
@@ -2127,8 +1672,6 @@ int iscsi_eh_abort(struct scsi_cmnd *sc)
 	    sc->SCp.phase != session->age) {
 		spin_unlock_bh(&session->lock);
 		mutex_unlock(&session->eh_mutex);
-		ISCSI_DBG_EH(session, "failing abort due to dropped "
-				  "session.\n");
 		return FAILED;
 	}
 
@@ -2137,17 +1680,16 @@ int iscsi_eh_abort(struct scsi_cmnd *sc)
 	age = session->age;
 
 	task = (struct iscsi_task *)sc->SCp.ptr;
-	ISCSI_DBG_EH(session, "aborting [sc %p itt 0x%x]\n",
-		     sc, task->itt);
+	debug_scsi("aborting [sc %p itt 0x%x]\n", sc, task->itt);
 
 	/* task completed before time out */
 	if (!task->sc) {
-		ISCSI_DBG_EH(session, "sc completed while abort in progress\n");
+		debug_scsi("sc completed while abort in progress\n");
 		goto success;
 	}
 
 	if (task->state == ISCSI_TASK_PENDING) {
-		fail_scsi_task(task, DID_ABORT);
+		fail_command(conn, task, DID_ABORT << 16);
 		goto success;
 	}
 
@@ -2177,24 +1719,21 @@ int iscsi_eh_abort(struct scsi_cmnd *sc)
 		 * good and have never sent us a successful tmf response
 		 * then sent more data for the cmd.
 		 */
-		spin_lock_bh(&session->lock);
-		fail_scsi_task(task, DID_ABORT);
+		spin_lock(&session->lock);
+		fail_command(conn, task, DID_ABORT << 16);
 		conn->tmf_state = TMF_INITIAL;
-		memset(hdr, 0, sizeof(*hdr));
-		spin_unlock_bh(&session->lock);
+		spin_unlock(&session->lock);
 		iscsi_start_tx(conn);
 		goto success_unlocked;
 	case TMF_TIMEDOUT:
 		spin_unlock_bh(&session->lock);
-		iscsi_conn_failure(conn, ISCSI_ERR_SCSI_EH_SESSION_RST);
+		iscsi_conn_failure(conn, ISCSI_ERR_CONN_FAILED);
 		goto failed_unlocked;
 	case TMF_NOT_FOUND:
 		if (!sc->SCp.ptr) {
 			conn->tmf_state = TMF_INITIAL;
-			memset(hdr, 0, sizeof(*hdr));
 			/* task completed before tmf abort response */
-			ISCSI_DBG_EH(session, "sc completed while abort	in "
-					      "progress\n");
+			debug_scsi("sc completed while abort in progress\n");
 			goto success;
 		}
 		/* fall through */
@@ -2206,16 +1745,15 @@ int iscsi_eh_abort(struct scsi_cmnd *sc)
 success:
 	spin_unlock_bh(&session->lock);
 success_unlocked:
-	ISCSI_DBG_EH(session, "abort success [sc %p itt 0x%x]\n",
-		     sc, task->itt);
+	debug_scsi("abort success [sc %lx itt 0x%x]\n", (long)sc, task->itt);
 	mutex_unlock(&session->eh_mutex);
 	return SUCCESS;
 
 failed:
 	spin_unlock_bh(&session->lock);
 failed_unlocked:
-	ISCSI_DBG_EH(session, "abort failed [sc %p itt 0x%x]\n", sc,
-		     task ? task->itt : 0);
+	debug_scsi("abort failed [sc %p itt 0x%x]\n", sc,
+		    task ? task->itt : 0);
 	mutex_unlock(&session->eh_mutex);
 	return FAILED;
 }
@@ -2227,7 +1765,7 @@ static void iscsi_prep_lun_reset_pdu(struct scsi_cmnd *sc, struct iscsi_tm *hdr)
 	hdr->opcode = ISCSI_OP_SCSI_TMFUNC | ISCSI_OP_IMMEDIATE;
 	hdr->flags = ISCSI_TM_FUNC_LOGICAL_UNIT_RESET & ISCSI_FLAG_TM_FUNC_MASK;
 	hdr->flags |= ISCSI_FLAG_CMD_FINAL;
-	int_to_scsilun(sc->device->lun, &hdr->lun);
+	int_to_scsilun(sc->device->lun, (struct scsi_lun *)hdr->lun);
 	hdr->rtt = RESERVED_ITT;
 }
 
@@ -2242,7 +1780,7 @@ int iscsi_eh_device_reset(struct scsi_cmnd *sc)
 	cls_session = starget_to_session(scsi_target(sc->device));
 	session = cls_session->dd_data;
 
-	ISCSI_DBG_EH(session, "LU Reset [sc %p lun %u]\n", sc, sc->device->lun);
+	debug_scsi("LU Reset [sc %p lun %u]\n", sc, sc->device->lun);
 
 	mutex_lock(&session->eh_mutex);
 	spin_lock_bh(&session->lock);
@@ -2273,7 +1811,7 @@ int iscsi_eh_device_reset(struct scsi_cmnd *sc)
 		break;
 	case TMF_TIMEDOUT:
 		spin_unlock_bh(&session->lock);
-		iscsi_conn_failure(conn, ISCSI_ERR_SCSI_EH_SESSION_RST);
+		iscsi_conn_failure(conn, ISCSI_ERR_CONN_FAILED);
 		goto done;
 	default:
 		conn->tmf_state = TMF_INITIAL;
@@ -2286,8 +1824,7 @@ int iscsi_eh_device_reset(struct scsi_cmnd *sc)
 	iscsi_suspend_tx(conn);
 
 	spin_lock_bh(&session->lock);
-	memset(hdr, 0, sizeof(*hdr));
-	fail_scsi_tasks(conn, sc->device->lun, DID_ERROR);
+	fail_all_commands(conn, sc->device->lun, DID_ERROR);
 	conn->tmf_state = TMF_INITIAL;
 	spin_unlock_bh(&session->lock);
 
@@ -2297,193 +1834,12 @@ int iscsi_eh_device_reset(struct scsi_cmnd *sc)
 unlock:
 	spin_unlock_bh(&session->lock);
 done:
-	ISCSI_DBG_EH(session, "dev reset result = %s\n",
-		     rc == SUCCESS ? "SUCCESS" : "FAILED");
+	debug_scsi("iscsi_eh_device_reset %s\n",
+		  rc == SUCCESS ? "SUCCESS" : "FAILED");
 	mutex_unlock(&session->eh_mutex);
 	return rc;
 }
 EXPORT_SYMBOL_GPL(iscsi_eh_device_reset);
-
-void iscsi_session_recovery_timedout(struct iscsi_cls_session *cls_session)
-{
-	struct iscsi_session *session = cls_session->dd_data;
-
-	spin_lock_bh(&session->lock);
-	if (session->state != ISCSI_STATE_LOGGED_IN) {
-		session->state = ISCSI_STATE_RECOVERY_FAILED;
-		if (session->leadconn)
-			wake_up(&session->leadconn->ehwait);
-	}
-	spin_unlock_bh(&session->lock);
-}
-EXPORT_SYMBOL_GPL(iscsi_session_recovery_timedout);
-
-/**
- * iscsi_eh_session_reset - drop session and attempt relogin
- * @sc: scsi command
- *
- * This function will wait for a relogin, session termination from
- * userspace, or a recovery/replacement timeout.
- */
-int iscsi_eh_session_reset(struct scsi_cmnd *sc)
-{
-	struct iscsi_cls_session *cls_session;
-	struct iscsi_session *session;
-	struct iscsi_conn *conn;
-
-	cls_session = starget_to_session(scsi_target(sc->device));
-	session = cls_session->dd_data;
-	conn = session->leadconn;
-
-	mutex_lock(&session->eh_mutex);
-	spin_lock_bh(&session->lock);
-	if (session->state == ISCSI_STATE_TERMINATE) {
-failed:
-		ISCSI_DBG_EH(session,
-			     "failing session reset: Could not log back into "
-			     "%s, %s [age %d]\n", session->targetname,
-			     conn->persistent_address, session->age);
-		spin_unlock_bh(&session->lock);
-		mutex_unlock(&session->eh_mutex);
-		return FAILED;
-	}
-
-	spin_unlock_bh(&session->lock);
-	mutex_unlock(&session->eh_mutex);
-	/*
-	 * we drop the lock here but the leadconn cannot be destoyed while
-	 * we are in the scsi eh
-	 */
-	iscsi_conn_failure(conn, ISCSI_ERR_SCSI_EH_SESSION_RST);
-
-	ISCSI_DBG_EH(session, "wait for relogin\n");
-	wait_event_interruptible(conn->ehwait,
-				 session->state == ISCSI_STATE_TERMINATE ||
-				 session->state == ISCSI_STATE_LOGGED_IN ||
-				 session->state == ISCSI_STATE_RECOVERY_FAILED);
-	if (signal_pending(current))
-		flush_signals(current);
-
-	mutex_lock(&session->eh_mutex);
-	spin_lock_bh(&session->lock);
-	if (session->state == ISCSI_STATE_LOGGED_IN) {
-		ISCSI_DBG_EH(session,
-			     "session reset succeeded for %s,%s\n",
-			     session->targetname, conn->persistent_address);
-	} else
-		goto failed;
-	spin_unlock_bh(&session->lock);
-	mutex_unlock(&session->eh_mutex);
-	return SUCCESS;
-}
-EXPORT_SYMBOL_GPL(iscsi_eh_session_reset);
-
-static void iscsi_prep_tgt_reset_pdu(struct scsi_cmnd *sc, struct iscsi_tm *hdr)
-{
-	memset(hdr, 0, sizeof(*hdr));
-	hdr->opcode = ISCSI_OP_SCSI_TMFUNC | ISCSI_OP_IMMEDIATE;
-	hdr->flags = ISCSI_TM_FUNC_TARGET_WARM_RESET & ISCSI_FLAG_TM_FUNC_MASK;
-	hdr->flags |= ISCSI_FLAG_CMD_FINAL;
-	hdr->rtt = RESERVED_ITT;
-}
-
-/**
- * iscsi_eh_target_reset - reset target
- * @sc: scsi command
- *
- * This will attempt to send a warm target reset.
- */
-int iscsi_eh_target_reset(struct scsi_cmnd *sc)
-{
-	struct iscsi_cls_session *cls_session;
-	struct iscsi_session *session;
-	struct iscsi_conn *conn;
-	struct iscsi_tm *hdr;
-	int rc = FAILED;
-
-	cls_session = starget_to_session(scsi_target(sc->device));
-	session = cls_session->dd_data;
-
-	ISCSI_DBG_EH(session, "tgt Reset [sc %p tgt %s]\n", sc,
-		     session->targetname);
-
-	mutex_lock(&session->eh_mutex);
-	spin_lock_bh(&session->lock);
-	/*
-	 * Just check if we are not logged in. We cannot check for
-	 * the phase because the reset could come from a ioctl.
-	 */
-	if (!session->leadconn || session->state != ISCSI_STATE_LOGGED_IN)
-		goto unlock;
-	conn = session->leadconn;
-
-	/* only have one tmf outstanding at a time */
-	if (conn->tmf_state != TMF_INITIAL)
-		goto unlock;
-	conn->tmf_state = TMF_QUEUED;
-
-	hdr = &conn->tmhdr;
-	iscsi_prep_tgt_reset_pdu(sc, hdr);
-
-	if (iscsi_exec_task_mgmt_fn(conn, hdr, session->age,
-				    session->tgt_reset_timeout)) {
-		rc = FAILED;
-		goto unlock;
-	}
-
-	switch (conn->tmf_state) {
-	case TMF_SUCCESS:
-		break;
-	case TMF_TIMEDOUT:
-		spin_unlock_bh(&session->lock);
-		iscsi_conn_failure(conn, ISCSI_ERR_SCSI_EH_SESSION_RST);
-		goto done;
-	default:
-		conn->tmf_state = TMF_INITIAL;
-		goto unlock;
-	}
-
-	rc = SUCCESS;
-	spin_unlock_bh(&session->lock);
-
-	iscsi_suspend_tx(conn);
-
-	spin_lock_bh(&session->lock);
-	memset(hdr, 0, sizeof(*hdr));
-	fail_scsi_tasks(conn, -1, DID_ERROR);
-	conn->tmf_state = TMF_INITIAL;
-	spin_unlock_bh(&session->lock);
-
-	iscsi_start_tx(conn);
-	goto done;
-
-unlock:
-	spin_unlock_bh(&session->lock);
-done:
-	ISCSI_DBG_EH(session, "tgt %s reset result = %s\n", session->targetname,
-		     rc == SUCCESS ? "SUCCESS" : "FAILED");
-	mutex_unlock(&session->eh_mutex);
-	return rc;
-}
-EXPORT_SYMBOL_GPL(iscsi_eh_target_reset);
-
-/**
- * iscsi_eh_recover_target - reset target and possibly the session
- * @sc: scsi command
- *
- * This will attempt to send a warm target reset. If that fails,
- * we will escalate to ERL0 session recovery.
- */
-int iscsi_eh_recover_target(struct scsi_cmnd *sc)
-{
-	int rc;
-
-	rc = iscsi_eh_target_reset(sc);
-	if (rc == FAILED)
-		rc = iscsi_eh_session_reset(sc);
-	return rc;
-}
-EXPORT_SYMBOL_GPL(iscsi_eh_recover_target);
 
 /*
  * Pre-allocate a pool of @max items of @item_size. By default, the pool
@@ -2508,7 +1864,12 @@ iscsi_pool_init(struct iscsi_pool *q, int max, void ***items, int item_size)
 	if (q->pool == NULL)
 		return -ENOMEM;
 
-	kfifo_init(&q->queue, (void*)q->pool, max * sizeof(void*));
+	q->queue = kfifo_init((void*)q->pool, max * sizeof(void*),
+			      GFP_KERNEL, NULL);
+	if (IS_ERR(q->queue)) {
+		q->queue = NULL;
+		goto enomem;
+	}
 
 	for (i = 0; i < max; i++) {
 		q->pool[i] = kzalloc(item_size, GFP_KERNEL);
@@ -2516,7 +1877,7 @@ iscsi_pool_init(struct iscsi_pool *q, int max, void ***items, int item_size)
 			q->max = i;
 			goto enomem;
 		}
-		kfifo_in(&q->queue, (void*)&q->pool[i], sizeof(void*));
+		__kfifo_put(q->queue, (void*)&q->pool[i], sizeof(void*));
 	}
 
 	if (items) {
@@ -2539,6 +1900,7 @@ void iscsi_pool_free(struct iscsi_pool *q)
 	for (i = 0; i < q->max; i++)
 		kfree(q->pool[i]);
 	kfree(q->pool);
+	kfree(q->queue);
 }
 EXPORT_SYMBOL_GPL(iscsi_pool_free);
 
@@ -2555,11 +1917,6 @@ int iscsi_host_add(struct Scsi_Host *shost, struct device *pdev)
 	if (!shost->can_queue)
 		shost->can_queue = ISCSI_DEF_XMIT_CMDS_MAX;
 
-	if (!shost->cmd_per_lun)
-		shost->cmd_per_lun = ISCSI_DEF_CMD_PER_LUN;
-
-	if (!shost->transportt->eh_timed_out)
-		shost->transportt->eh_timed_out = iscsi_eh_cmd_timed_out;
 	return scsi_add_host(shost, pdev);
 }
 EXPORT_SYMBOL_GPL(iscsi_host_add);
@@ -2568,13 +1925,13 @@ EXPORT_SYMBOL_GPL(iscsi_host_add);
  * iscsi_host_alloc - allocate a host and driver data
  * @sht: scsi host template
  * @dd_data_size: driver host data size
- * @xmit_can_sleep: bool indicating if LLD will queue IO from a work queue
+ * @qdepth: default device queue depth
  *
  * This should be called by partial offload and software iscsi drivers.
  * To access the driver specific memory use the iscsi_host_priv() macro.
  */
 struct Scsi_Host *iscsi_host_alloc(struct scsi_host_template *sht,
-				   int dd_data_size, bool xmit_can_sleep)
+				   int dd_data_size, uint16_t qdepth)
 {
 	struct Scsi_Host *shost;
 	struct iscsi_host *ihost;
@@ -2582,31 +1939,29 @@ struct Scsi_Host *iscsi_host_alloc(struct scsi_host_template *sht,
 	shost = scsi_host_alloc(sht, sizeof(struct iscsi_host) + dd_data_size);
 	if (!shost)
 		return NULL;
-	ihost = shost_priv(shost);
+	shost->transportt->eh_timed_out = iscsi_eh_cmd_timed_out;
 
-	if (xmit_can_sleep) {
-		snprintf(ihost->workq_name, sizeof(ihost->workq_name),
-			"iscsi_q_%d", shost->host_no);
-		ihost->workq = create_singlethread_workqueue(ihost->workq_name);
-		if (!ihost->workq)
-			goto free_host;
+	if (qdepth > ISCSI_MAX_CMD_PER_LUN || qdepth < 1) {
+		if (qdepth != 0)
+			printk(KERN_ERR "iscsi: invalid queue depth of %d. "
+			       "Queue depth must be between 1 and %d.\n",
+			       qdepth, ISCSI_MAX_CMD_PER_LUN);
+		qdepth = ISCSI_DEF_CMD_PER_LUN;
 	}
+	shost->cmd_per_lun = qdepth;
 
+	ihost = shost_priv(shost);
 	spin_lock_init(&ihost->lock);
 	ihost->state = ISCSI_HOST_SETUP;
 	ihost->num_sessions = 0;
 	init_waitqueue_head(&ihost->session_removal_wq);
 	return shost;
-
-free_host:
-	scsi_host_put(shost);
-	return NULL;
 }
 EXPORT_SYMBOL_GPL(iscsi_host_alloc);
 
 static void iscsi_notify_host_removed(struct iscsi_cls_session *cls_session)
 {
-	iscsi_session_failure(cls_session->dd_data, ISCSI_ERR_INVALID_HOST);
+	iscsi_session_failure(cls_session, ISCSI_ERR_INVALID_HOST);
 }
 
 /**
@@ -2632,8 +1987,6 @@ void iscsi_host_remove(struct Scsi_Host *shost)
 		flush_signals(current);
 
 	scsi_remove_host(shost);
-	if (ihost->workq)
-		destroy_workqueue(ihost->workq);
 }
 EXPORT_SYMBOL_GPL(iscsi_host_remove);
 
@@ -2686,7 +2039,7 @@ static void iscsi_host_dec_session_cnt(struct Scsi_Host *shost)
  */
 struct iscsi_cls_session *
 iscsi_session_setup(struct iscsi_transport *iscsit, struct Scsi_Host *shost,
-		    uint16_t cmds_max, int dd_size, int cmd_task_size,
+		    uint16_t cmds_max, int cmd_task_size,
 		    uint32_t initial_cmdsn, unsigned int id)
 {
 	struct iscsi_host *ihost = shost_priv(shost);
@@ -2736,8 +2089,7 @@ iscsi_session_setup(struct iscsi_transport *iscsit, struct Scsi_Host *shost,
 	scsi_cmds = total_cmds - ISCSI_MGMT_CMDS_MAX;
 
 	cls_session = iscsi_alloc_session(shost, iscsit,
-					  sizeof(struct iscsi_session) +
-					  dd_size);
+					  sizeof(struct iscsi_session));
 	if (!cls_session)
 		goto dec_session_count;
 	session = cls_session->dd_data;
@@ -2745,7 +2097,6 @@ iscsi_session_setup(struct iscsi_transport *iscsit, struct Scsi_Host *shost,
 	session->host = shost;
 	session->state = ISCSI_STATE_FREE;
 	session->fast_abort = 1;
-	session->tgt_reset_timeout = 30;
 	session->lu_reset_timeout = 15;
 	session->abort_timeout = 10;
 	session->scsi_cmds_max = scsi_cmds;
@@ -2755,7 +2106,6 @@ iscsi_session_setup(struct iscsi_transport *iscsit, struct Scsi_Host *shost,
 	session->max_cmdsn = initial_cmdsn + 1;
 	session->max_r2t = 1;
 	session->tt = iscsit;
-	session->dd_data = cls_session->dd_data + sizeof(*session);
 	mutex_init(&session->eh_mutex);
 	spin_lock_init(&session->lock);
 
@@ -2772,7 +2122,6 @@ iscsi_session_setup(struct iscsi_transport *iscsit, struct Scsi_Host *shost,
 		if (cmd_task_size)
 			task->dd_data = &task[1];
 		task->itt = cmd_i;
-		task->state = ISCSI_TASK_FREE;
 		INIT_LIST_HEAD(&task->running);
 	}
 
@@ -2816,7 +2165,6 @@ void iscsi_session_teardown(struct iscsi_cls_session *cls_session)
 	kfree(session->username);
 	kfree(session->username_in);
 	kfree(session->targetname);
-	kfree(session->targetalias);
 	kfree(session->initiatorname);
 	kfree(session->ifacename);
 
@@ -2860,14 +2208,16 @@ iscsi_conn_setup(struct iscsi_cls_session *cls_session, int dd_size,
 	conn->transport_timer.data = (unsigned long)conn;
 	conn->transport_timer.function = iscsi_check_transport_timeouts;
 
+	INIT_LIST_HEAD(&conn->run_list);
+	INIT_LIST_HEAD(&conn->mgmt_run_list);
 	INIT_LIST_HEAD(&conn->mgmtqueue);
-	INIT_LIST_HEAD(&conn->cmdqueue);
+	INIT_LIST_HEAD(&conn->xmitqueue);
 	INIT_LIST_HEAD(&conn->requeue);
 	INIT_WORK(&conn->xmitwork, iscsi_xmitworker);
 
 	/* allocate login_task used for the login/text sequences */
 	spin_lock_bh(&session->lock);
-	if (!kfifo_out(&session->cmdpool.queue,
+	if (!__kfifo_get(session->cmdpool.queue,
                          (void*)&conn->login_task,
 			 sizeof(void*))) {
 		spin_unlock_bh(&session->lock);
@@ -2875,8 +2225,7 @@ iscsi_conn_setup(struct iscsi_cls_session *cls_session, int dd_size,
 	}
 	spin_unlock_bh(&session->lock);
 
-	data = (char *) __get_free_pages(GFP_KERNEL,
-					 get_order(ISCSI_DEF_MAX_RECV_SEG_LEN));
+	data = kmalloc(ISCSI_DEF_MAX_RECV_SEG_LEN, GFP_KERNEL);
 	if (!data)
 		goto login_task_data_alloc_fail;
 	conn->login_task->data = conn->data = data;
@@ -2887,7 +2236,7 @@ iscsi_conn_setup(struct iscsi_cls_session *cls_session, int dd_size,
 	return cls_conn;
 
 login_task_data_alloc_fail:
-	kfifo_in(&session->cmdpool.queue, (void*)&conn->login_task,
+	__kfifo_put(session->cmdpool.queue, (void*)&conn->login_task,
 		    sizeof(void*));
 login_task_alloc_fail:
 	iscsi_destroy_conn(cls_conn);
@@ -2947,10 +2296,9 @@ void iscsi_conn_teardown(struct iscsi_cls_conn *cls_conn)
 	iscsi_suspend_tx(conn);
 
 	spin_lock_bh(&session->lock);
-	free_pages((unsigned long) conn->data,
-		   get_order(ISCSI_DEF_MAX_RECV_SEG_LEN));
+	kfree(conn->data);
 	kfree(conn->persistent_address);
-	kfifo_in(&session->cmdpool.queue, (void*)&conn->login_task,
+	__kfifo_put(session->cmdpool.queue, (void*)&conn->login_task,
 		    sizeof(void*));
 	if (session->leadconn == conn)
 		session->leadconn = NULL;
@@ -3029,34 +2377,33 @@ int iscsi_conn_start(struct iscsi_cls_conn *cls_conn)
 EXPORT_SYMBOL_GPL(iscsi_conn_start);
 
 static void
-fail_mgmt_tasks(struct iscsi_session *session, struct iscsi_conn *conn)
+flush_control_queues(struct iscsi_session *session, struct iscsi_conn *conn)
 {
-	struct iscsi_task *task;
-	int i, state;
+	struct iscsi_task *task, *tmp;
 
-	for (i = 0; i < conn->session->cmds_max; i++) {
-		task = conn->session->cmds[i];
-		if (task->sc)
-			continue;
-
-		if (task->state == ISCSI_TASK_FREE)
-			continue;
-
-		ISCSI_DBG_SESSION(conn->session,
-				  "failing mgmt itt 0x%x state %d\n",
-				  task->itt, task->state);
-		state = ISCSI_TASK_ABRT_SESS_RECOV;
-		if (task->state == ISCSI_TASK_PENDING)
-			state = ISCSI_TASK_COMPLETED;
-		iscsi_complete_task(task, state);
-
+	/* handle pending */
+	list_for_each_entry_safe(task, tmp, &conn->mgmtqueue, running) {
+		debug_scsi("flushing pending mgmt task itt 0x%x\n", task->itt);
+		/* release ref from prep task */
+		__iscsi_put_task(task);
 	}
+
+	/* handle running */
+	list_for_each_entry_safe(task, tmp, &conn->mgmt_run_list, running) {
+		debug_scsi("flushing running mgmt task itt 0x%x\n", task->itt);
+		/* release ref from prep task */
+		__iscsi_put_task(task);
+	}
+
+	conn->task = NULL;
 }
 
 static void iscsi_start_session_recovery(struct iscsi_session *session,
 					 struct iscsi_conn *conn, int flag)
 {
 	int old_stop_stage;
+
+	del_timer_sync(&conn->transport_timer);
 
 	mutex_lock(&session->eh_mutex);
 	spin_lock_bh(&session->lock);
@@ -3078,15 +2425,10 @@ static void iscsi_start_session_recovery(struct iscsi_session *session,
 
 	old_stop_stage = conn->stop_stage;
 	conn->stop_stage = flag;
-	spin_unlock_bh(&session->lock);
-
-	del_timer_sync(&conn->transport_timer);
-	iscsi_suspend_tx(conn);
-
-	spin_lock_bh(&session->lock);
 	conn->c_stage = ISCSI_CONN_STOPPED;
 	spin_unlock_bh(&session->lock);
 
+	iscsi_suspend_tx(conn);
 	/*
 	 * for connection level recovery we should not calculate
 	 * header digest. conn->hdr_size used for optimization
@@ -3098,7 +2440,7 @@ static void iscsi_start_session_recovery(struct iscsi_session *session,
 		conn->datadgst_en = 0;
 		if (session->state == ISCSI_STATE_IN_RECOVERY &&
 		    old_stop_stage != STOP_CONN_RECOVER) {
-			ISCSI_DBG_SESSION(session, "blocking session\n");
+			debug_scsi("blocking session\n");
 			iscsi_block_session(session->cls_session);
 		}
 	}
@@ -3107,9 +2449,11 @@ static void iscsi_start_session_recovery(struct iscsi_session *session,
 	 * flush queues.
 	 */
 	spin_lock_bh(&session->lock);
-	fail_scsi_tasks(conn, -1, DID_TRANSPORT_DISRUPTED);
-	fail_mgmt_tasks(session, conn);
-	memset(&conn->tmhdr, 0, sizeof(conn->tmhdr));
+	if (flag == STOP_CONN_RECOVER)
+		fail_all_commands(conn, -1, DID_TRANSPORT_DISRUPTED);
+	else
+		fail_all_commands(conn, -1, DID_ERROR);
+	flush_control_queues(session, conn);
 	spin_unlock_bh(&session->lock);
 	mutex_unlock(&session->eh_mutex);
 }
@@ -3151,30 +2495,13 @@ int iscsi_conn_bind(struct iscsi_cls_session *cls_session,
 }
 EXPORT_SYMBOL_GPL(iscsi_conn_bind);
 
-int iscsi_switch_str_param(char **param, char *new_val_buf)
-{
-	char *new_val;
-
-	if (*param) {
-		if (!strcmp(*param, new_val_buf))
-			return 0;
-	}
-
-	new_val = kstrdup(new_val_buf, GFP_NOIO);
-	if (!new_val)
-		return -ENOMEM;
-
-	kfree(*param);
-	*param = new_val;
-	return 0;
-}
-EXPORT_SYMBOL_GPL(iscsi_switch_str_param);
 
 int iscsi_set_param(struct iscsi_cls_conn *cls_conn,
 		    enum iscsi_param param, char *buf, int buflen)
 {
 	struct iscsi_conn *conn = cls_conn->dd_data;
 	struct iscsi_session *session = conn->session;
+	uint32_t value;
 
 	switch(param) {
 	case ISCSI_PARAM_FAST_ABORT:
@@ -3185,9 +2512,6 @@ int iscsi_set_param(struct iscsi_cls_conn *cls_conn,
 		break;
 	case ISCSI_PARAM_LU_RESET_TMO:
 		sscanf(buf, "%d", &session->lu_reset_timeout);
-		break;
-	case ISCSI_PARAM_TGT_RESET_TMO:
-		sscanf(buf, "%d", &session->tgt_reset_timeout);
 		break;
 	case ISCSI_PARAM_PING_TMO:
 		sscanf(buf, "%d", &conn->ping_timeout);
@@ -3211,7 +2535,7 @@ int iscsi_set_param(struct iscsi_cls_conn *cls_conn,
 		sscanf(buf, "%d", &session->initial_r2t_en);
 		break;
 	case ISCSI_PARAM_MAX_R2T:
-		sscanf(buf, "%hu", &session->max_r2t);
+		sscanf(buf, "%d", &session->max_r2t);
 		break;
 	case ISCSI_PARAM_IMM_DATA_EN:
 		sscanf(buf, "%d", &session->imm_data_en);
@@ -3231,21 +2555,50 @@ int iscsi_set_param(struct iscsi_cls_conn *cls_conn,
 	case ISCSI_PARAM_ERL:
 		sscanf(buf, "%d", &session->erl);
 		break;
+	case ISCSI_PARAM_IFMARKER_EN:
+		sscanf(buf, "%d", &value);
+		BUG_ON(value);
+		break;
+	case ISCSI_PARAM_OFMARKER_EN:
+		sscanf(buf, "%d", &value);
+		BUG_ON(value);
+		break;
 	case ISCSI_PARAM_EXP_STATSN:
 		sscanf(buf, "%u", &conn->exp_statsn);
 		break;
 	case ISCSI_PARAM_USERNAME:
-		return iscsi_switch_str_param(&session->username, buf);
+		kfree(session->username);
+		session->username = kstrdup(buf, GFP_KERNEL);
+		if (!session->username)
+			return -ENOMEM;
+		break;
 	case ISCSI_PARAM_USERNAME_IN:
-		return iscsi_switch_str_param(&session->username_in, buf);
+		kfree(session->username_in);
+		session->username_in = kstrdup(buf, GFP_KERNEL);
+		if (!session->username_in)
+			return -ENOMEM;
+		break;
 	case ISCSI_PARAM_PASSWORD:
-		return iscsi_switch_str_param(&session->password, buf);
+		kfree(session->password);
+		session->password = kstrdup(buf, GFP_KERNEL);
+		if (!session->password)
+			return -ENOMEM;
+		break;
 	case ISCSI_PARAM_PASSWORD_IN:
-		return iscsi_switch_str_param(&session->password_in, buf);
+		kfree(session->password_in);
+		session->password_in = kstrdup(buf, GFP_KERNEL);
+		if (!session->password_in)
+			return -ENOMEM;
+		break;
 	case ISCSI_PARAM_TARGET_NAME:
-		return iscsi_switch_str_param(&session->targetname, buf);
-	case ISCSI_PARAM_TARGET_ALIAS:
-		return iscsi_switch_str_param(&session->targetalias, buf);
+		/* this should not change between logins */
+		if (session->targetname)
+			break;
+
+		session->targetname = kstrdup(buf, GFP_KERNEL);
+		if (!session->targetname)
+			return -ENOMEM;
+		break;
 	case ISCSI_PARAM_TPGT:
 		sscanf(buf, "%d", &session->tpgt);
 		break;
@@ -3253,11 +2606,25 @@ int iscsi_set_param(struct iscsi_cls_conn *cls_conn,
 		sscanf(buf, "%d", &conn->persistent_port);
 		break;
 	case ISCSI_PARAM_PERSISTENT_ADDRESS:
-		return iscsi_switch_str_param(&conn->persistent_address, buf);
+		/*
+		 * this is the address returned in discovery so it should
+		 * not change between logins.
+		 */
+		if (conn->persistent_address)
+			break;
+
+		conn->persistent_address = kstrdup(buf, GFP_KERNEL);
+		if (!conn->persistent_address)
+			return -ENOMEM;
+		break;
 	case ISCSI_PARAM_IFACE_NAME:
-		return iscsi_switch_str_param(&session->ifacename, buf);
+		if (!session->ifacename)
+			session->ifacename = kstrdup(buf, GFP_KERNEL);
+		break;
 	case ISCSI_PARAM_INITIATOR_NAME:
-		return iscsi_switch_str_param(&session->initiatorname, buf);
+		if (!session->initiatorname)
+			session->initiatorname = kstrdup(buf, GFP_KERNEL);
+		break;
 	default:
 		return -ENOSYS;
 	}
@@ -3281,9 +2648,6 @@ int iscsi_session_get_param(struct iscsi_cls_session *cls_session,
 		break;
 	case ISCSI_PARAM_LU_RESET_TMO:
 		len = sprintf(buf, "%d\n", session->lu_reset_timeout);
-		break;
-	case ISCSI_PARAM_TGT_RESET_TMO:
-		len = sprintf(buf, "%d\n", session->tgt_reset_timeout);
 		break;
 	case ISCSI_PARAM_INITIAL_R2T_EN:
 		len = sprintf(buf, "%d\n", session->initial_r2t_en);
@@ -3312,9 +2676,6 @@ int iscsi_session_get_param(struct iscsi_cls_session *cls_session,
 	case ISCSI_PARAM_TARGET_NAME:
 		len = sprintf(buf, "%s\n", session->targetname);
 		break;
-	case ISCSI_PARAM_TARGET_ALIAS:
-		len = sprintf(buf, "%s\n", session->targetalias);
-		break;
 	case ISCSI_PARAM_TPGT:
 		len = sprintf(buf, "%d\n", session->tpgt);
 		break;
@@ -3334,7 +2695,10 @@ int iscsi_session_get_param(struct iscsi_cls_session *cls_session,
 		len = sprintf(buf, "%s\n", session->ifacename);
 		break;
 	case ISCSI_PARAM_INITIATOR_NAME:
-		len = sprintf(buf, "%s\n", session->initiatorname);
+		if (!session->initiatorname)
+			len = sprintf(buf, "%s\n", "unknown");
+		else
+			len = sprintf(buf, "%s\n", session->initiatorname);
 		break;
 	default:
 		return -ENOSYS;
@@ -3343,47 +2707,6 @@ int iscsi_session_get_param(struct iscsi_cls_session *cls_session,
 	return len;
 }
 EXPORT_SYMBOL_GPL(iscsi_session_get_param);
-
-int iscsi_conn_get_addr_param(struct sockaddr_storage *addr,
-			      enum iscsi_param param, char *buf)
-{
-	struct sockaddr_in6 *sin6 = NULL;
-	struct sockaddr_in *sin = NULL;
-	int len;
-
-	switch (addr->ss_family) {
-	case AF_INET:
-		sin = (struct sockaddr_in *)addr;
-		break;
-	case AF_INET6:
-		sin6 = (struct sockaddr_in6 *)addr;
-		break;
-	default:
-		return -EINVAL;
-	}
-
-	switch (param) {
-	case ISCSI_PARAM_CONN_ADDRESS:
-	case ISCSI_HOST_PARAM_IPADDRESS:
-		if (sin)
-			len = sprintf(buf, "%pI4\n", &sin->sin_addr.s_addr);
-		else
-			len = sprintf(buf, "%pI6\n", &sin6->sin6_addr);
-		break;
-	case ISCSI_PARAM_CONN_PORT:
-		if (sin)
-			len = sprintf(buf, "%hu\n", be16_to_cpu(sin->sin_port));
-		else
-			len = sprintf(buf, "%hu\n",
-				      be16_to_cpu(sin6->sin6_port));
-		break;
-	default:
-		return -EINVAL;
-	}
-
-	return len;
-}
-EXPORT_SYMBOL_GPL(iscsi_conn_get_addr_param);
 
 int iscsi_conn_get_param(struct iscsi_cls_conn *cls_conn,
 			 enum iscsi_param param, char *buf)
@@ -3441,13 +2764,29 @@ int iscsi_host_get_param(struct Scsi_Host *shost, enum iscsi_host_param param,
 
 	switch (param) {
 	case ISCSI_HOST_PARAM_NETDEV_NAME:
-		len = sprintf(buf, "%s\n", ihost->netdev);
+		if (!ihost->netdev)
+			len = sprintf(buf, "%s\n", "default");
+		else
+			len = sprintf(buf, "%s\n", ihost->netdev);
 		break;
 	case ISCSI_HOST_PARAM_HWADDRESS:
-		len = sprintf(buf, "%s\n", ihost->hwaddress);
+		if (!ihost->hwaddress)
+			len = sprintf(buf, "%s\n", "default");
+		else
+			len = sprintf(buf, "%s\n", ihost->hwaddress);
 		break;
 	case ISCSI_HOST_PARAM_INITIATOR_NAME:
-		len = sprintf(buf, "%s\n", ihost->initiatorname);
+		if (!ihost->initiatorname)
+			len = sprintf(buf, "%s\n", "unknown");
+		else
+			len = sprintf(buf, "%s\n", ihost->initiatorname);
+		break;
+	case ISCSI_HOST_PARAM_IPADDRESS:
+		if (!strlen(ihost->local_address))
+			len = sprintf(buf, "%s\n", "unknown");
+		else
+			len = sprintf(buf, "%s\n",
+				      ihost->local_address);
 		break;
 	default:
 		return -ENOSYS;
@@ -3464,11 +2803,17 @@ int iscsi_host_set_param(struct Scsi_Host *shost, enum iscsi_host_param param,
 
 	switch (param) {
 	case ISCSI_HOST_PARAM_NETDEV_NAME:
-		return iscsi_switch_str_param(&ihost->netdev, buf);
+		if (!ihost->netdev)
+			ihost->netdev = kstrdup(buf, GFP_KERNEL);
+		break;
 	case ISCSI_HOST_PARAM_HWADDRESS:
-		return iscsi_switch_str_param(&ihost->hwaddress, buf);
+		if (!ihost->hwaddress)
+			ihost->hwaddress = kstrdup(buf, GFP_KERNEL);
+		break;
 	case ISCSI_HOST_PARAM_INITIATOR_NAME:
-		return iscsi_switch_str_param(&ihost->initiatorname, buf);
+		if (!ihost->initiatorname)
+			ihost->initiatorname = kstrdup(buf, GFP_KERNEL);
+		break;
 	default:
 		return -ENOSYS;
 	}

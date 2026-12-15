@@ -24,10 +24,8 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
-#include <linux/sched.h>
+#include <linux/hrtimer.h>
 #include <linux/delay.h>
-#include <linux/slab.h>
-#include <linux/module.h>
 #include <linux/bio.h>
 #include <linux/dma-mapping.h>
 #include <linux/crc7.h>
@@ -97,16 +95,8 @@
  * reads which takes nowhere near that long.  Older cards may be able to use
  * shorter timeouts ... but why bother?
  */
-#define r1b_timeout		(HZ * 3)
+#define r1b_timeout		ktime_set(3, 0)
 
-/* One of the critical speed parameters is the amount of data which may
- * be transferred in one command. If this value is too low, the SD card
- * controller has to do multiple partial block writes (argggh!). With
- * today (2008) SD cards there is little speed gain if we transfer more
- * than 64 KBytes at a time. So use this value until there is any indication
- * that we should do more here.
- */
-#define MMC_SPI_BLOCKSATONCE	128
 
 /****************************************************************************/
 
@@ -183,7 +173,7 @@ mmc_spi_readbytes(struct mmc_spi_host *host, unsigned len)
 				host->data_dma, sizeof(*host->data),
 				DMA_FROM_DEVICE);
 
-	status = spi_sync_locked(host->spi, &host->readback);
+	status = spi_sync(host->spi, &host->readback);
 
 	if (host->dma_dev)
 		dma_sync_single_for_cpu(host->dma_dev,
@@ -193,11 +183,12 @@ mmc_spi_readbytes(struct mmc_spi_host *host, unsigned len)
 	return status;
 }
 
-static int mmc_spi_skip(struct mmc_spi_host *host, unsigned long timeout,
-			unsigned n, u8 byte)
+static int
+mmc_spi_skip(struct mmc_spi_host *host, ktime_t timeout, unsigned n, u8 byte)
 {
 	u8		*cp = host->data->status;
-	unsigned long start = jiffies;
+
+	timeout = ktime_add(timeout, ktime_get());
 
 	while (1) {
 		int		status;
@@ -212,26 +203,22 @@ static int mmc_spi_skip(struct mmc_spi_host *host, unsigned long timeout,
 				return cp[i];
 		}
 
-		if (time_is_before_jiffies(start + timeout))
-			break;
-
-		/* If we need long timeouts, we may release the CPU.
-		 * We use jiffies here because we want to have a relation
-		 * between elapsed time and the blocking of the scheduler.
+		/* REVISIT investigate msleep() to avoid busy-wait I/O
+		 * in at least some cases.
 		 */
-		if (time_is_before_jiffies(start+1))
-			schedule();
+		if (ktime_to_ns(ktime_sub(ktime_get(), timeout)) > 0)
+			break;
 	}
 	return -ETIMEDOUT;
 }
 
 static inline int
-mmc_spi_wait_unbusy(struct mmc_spi_host *host, unsigned long timeout)
+mmc_spi_wait_unbusy(struct mmc_spi_host *host, ktime_t timeout)
 {
 	return mmc_spi_skip(host, timeout, sizeof(host->data->status), 0);
 }
 
-static int mmc_spi_readtoken(struct mmc_spi_host *host, unsigned long timeout)
+static int mmc_spi_readtoken(struct mmc_spi_host *host, ktime_t timeout)
 {
 	return mmc_spi_skip(host, timeout, 1, 0xff);
 }
@@ -264,10 +251,6 @@ static int mmc_spi_response_get(struct mmc_spi_host *host,
 	u8	*cp = host->data->status;
 	u8	*end = cp + host->t.len;
 	int	value = 0;
-	int	bitshift;
-	u8 	leftover = 0;
-	unsigned short rotator;
-	int 	i;
 	char	tag[32];
 
 	snprintf(tag, sizeof(tag), "  ... CMD%d response SPI_%s",
@@ -285,8 +268,9 @@ static int mmc_spi_response_get(struct mmc_spi_host *host,
 
 	/* Data block reads (R1 response types) may need more data... */
 	if (cp == end) {
+		unsigned	i;
+
 		cp = host->data->status;
-		end = cp+1;
 
 		/* Card sends N(CR) (== 1..8) bytes of all-ones then one
 		 * status byte ... and we already scanned 2 bytes.
@@ -295,11 +279,8 @@ static int mmc_spi_response_get(struct mmc_spi_host *host,
 		 * so it can always DMA directly into the target buffer.
 		 * It'd probably be better to memcpy() the first chunk and
 		 * avoid extra i/o calls...
-		 *
-		 * Note we check for more than 8 bytes, because in practice,
-		 * some SD cards are slow...
 		 */
-		for (i = 2; i < 16; i++) {
+		for (i = 2; i < 9; i++) {
 			value = mmc_spi_readbytes(host, 1);
 			if (value < 0)
 				goto done;
@@ -311,42 +292,27 @@ static int mmc_spi_response_get(struct mmc_spi_host *host,
 	}
 
 checkstatus:
-	bitshift = 0;
-	if (*cp & 0x80)	{
-		/* Houston, we have an ugly card with a bit-shifted response */
-		rotator = *cp++ << 8;
-		/* read the next byte */
-		if (cp == end) {
-			value = mmc_spi_readbytes(host, 1);
-			if (value < 0)
-				goto done;
-			cp = host->data->status;
-			end = cp+1;
-		}
-		rotator |= *cp++;
-		while (rotator & 0x8000) {
-			bitshift++;
-			rotator <<= 1;
-		}
-		cmd->resp[0] = rotator >> 8;
-		leftover = rotator;
-	} else {
-		cmd->resp[0] = *cp++;
+	if (*cp & 0x80) {
+		dev_dbg(&host->spi->dev, "%s: INVALID RESPONSE, %02x\n",
+					tag, *cp);
+		value = -EBADR;
+		goto done;
 	}
+
+	cmd->resp[0] = *cp++;
 	cmd->error = 0;
 
 	/* Status byte: the entire seven-bit R1 response.  */
 	if (cmd->resp[0] != 0) {
-		if ((R1_SPI_PARAMETER | R1_SPI_ADDRESS)
+		if ((R1_SPI_PARAMETER | R1_SPI_ADDRESS
+					| R1_SPI_ILLEGAL_COMMAND)
 				& cmd->resp[0])
-			value = -EFAULT; /* Bad address */
-		else if (R1_SPI_ILLEGAL_COMMAND & cmd->resp[0])
-			value = -ENOSYS; /* Function not implemented */
+			value = -EINVAL;
 		else if (R1_SPI_COM_CRC & cmd->resp[0])
-			value = -EILSEQ; /* Illegal byte sequence */
+			value = -EILSEQ;
 		else if ((R1_SPI_ERASE_SEQ | R1_SPI_ERASE_RESET)
 				& cmd->resp[0])
-			value = -EIO;    /* I/O error */
+			value = -EIO;
 		/* else R1_SPI_IDLE, "it's resetting" */
 	}
 
@@ -367,45 +333,12 @@ checkstatus:
 	 * SPI R5 == R1 + data byte; IO_RW_DIRECT
 	 */
 	case MMC_RSP_SPI_R2:
-		/* read the next byte */
-		if (cp == end) {
-			value = mmc_spi_readbytes(host, 1);
-			if (value < 0)
-				goto done;
-			cp = host->data->status;
-			end = cp+1;
-		}
-		if (bitshift) {
-			rotator = leftover << 8;
-			rotator |= *cp << bitshift;
-			cmd->resp[0] |= (rotator & 0xFF00);
-		} else {
-			cmd->resp[0] |= *cp << 8;
-		}
+		cmd->resp[0] |= *cp << 8;
 		break;
 
 	/* SPI R3, R4, or R7 == R1 + 4 bytes */
 	case MMC_RSP_SPI_R3:
-		rotator = leftover << 8;
-		cmd->resp[1] = 0;
-		for (i = 0; i < 4; i++) {
-			cmd->resp[1] <<= 8;
-			/* read the next byte */
-			if (cp == end) {
-				value = mmc_spi_readbytes(host, 1);
-				if (value < 0)
-					goto done;
-				cp = host->data->status;
-				end = cp+1;
-			}
-			if (bitshift) {
-				rotator |= *cp++ << bitshift;
-				cmd->resp[1] |= (rotator >> 8);
-				rotator <<= 8;
-			} else {
-				cmd->resp[1] |= *cp++;
-			}
-		}
+		cmd->resp[1] = get_unaligned_be32(cp);
 		break;
 
 	/* SPI R1 == just one status byte */
@@ -542,7 +475,7 @@ mmc_spi_command_send(struct mmc_spi_host *host,
 				host->data_dma, sizeof(*host->data),
 				DMA_BIDIRECTIONAL);
 	}
-	status = spi_sync_locked(host->spi, &host->m);
+	status = spi_sync(host->spi, &host->m);
 
 	if (host->dma_dev)
 		dma_sync_single_for_cpu(host->dma_dev,
@@ -671,12 +604,11 @@ mmc_spi_setup_data_message(
  */
 static int
 mmc_spi_writeblock(struct mmc_spi_host *host, struct spi_transfer *t,
-	unsigned long timeout)
+	ktime_t timeout)
 {
 	struct spi_device	*spi = host->spi;
 	int			status, i;
 	struct scratch		*scratch = host->data;
-	u32			pattern;
 
 	if (host->mmc->use_spi_crc)
 		scratch->crc_val = cpu_to_be16(
@@ -686,7 +618,7 @@ mmc_spi_writeblock(struct mmc_spi_host *host, struct spi_transfer *t,
 				host->data_dma, sizeof(*scratch),
 				DMA_BIDIRECTIONAL);
 
-	status = spi_sync_locked(spi, &host->m);
+	status = spi_sync(spi, &host->m);
 
 	if (status != 0) {
 		dev_dbg(&spi->dev, "write error (%d)\n", status);
@@ -704,27 +636,8 @@ mmc_spi_writeblock(struct mmc_spi_host *host, struct spi_transfer *t,
 	 * doesn't necessarily tell whether the write operation succeeded;
 	 * it just says if the transmission was ok and whether *earlier*
 	 * writes succeeded; see the standard.
-	 *
-	 * In practice, there are (even modern SDHC-)cards which are late
-	 * in sending the response, and miss the time frame by a few bits,
-	 * so we have to cope with this situation and check the response
-	 * bit-by-bit. Arggh!!!
 	 */
-	pattern  = scratch->status[0] << 24;
-	pattern |= scratch->status[1] << 16;
-	pattern |= scratch->status[2] << 8;
-	pattern |= scratch->status[3];
-
-	/* First 3 bit of pattern are undefined */
-	pattern |= 0xE0000000;
-
-	/* left-adjust to leading 0 bit */
-	while (pattern & 0x80000000)
-		pattern <<= 1;
-	/* right-adjust for pattern matching. Code is in bit 4..0 now. */
-	pattern >>= 27;
-
-	switch (pattern) {
+	switch (SPI_MMC_RESPONSE_CODE(scratch->status[0])) {
 	case SPI_RESPONSE_ACCEPTED:
 		status = 0;
 		break;
@@ -755,9 +668,8 @@ mmc_spi_writeblock(struct mmc_spi_host *host, struct spi_transfer *t,
 	/* Return when not busy.  If we didn't collect that status yet,
 	 * we'll need some more I/O.
 	 */
-	for (i = 4; i < sizeof(scratch->status); i++) {
-		/* card is non-busy if the most recent bit is 1 */
-		if (scratch->status[i] & 0x01)
+	for (i = 1; i < sizeof(scratch->status); i++) {
+		if (scratch->status[i] != 0)
 			return 0;
 	}
 	return mmc_spi_wait_unbusy(host, timeout);
@@ -781,13 +693,11 @@ mmc_spi_writeblock(struct mmc_spi_host *host, struct spi_transfer *t,
  */
 static int
 mmc_spi_readblock(struct mmc_spi_host *host, struct spi_transfer *t,
-	unsigned long timeout)
+	ktime_t timeout)
 {
 	struct spi_device	*spi = host->spi;
 	int			status;
 	struct scratch		*scratch = host->data;
-	unsigned int 		bitshift;
-	u8			leftover;
 
 	/* At least one SD card sends an all-zeroes byte when N(CX)
 	 * applies, before the all-ones bytes ... just cope with that.
@@ -799,60 +709,38 @@ mmc_spi_readblock(struct mmc_spi_host *host, struct spi_transfer *t,
 	if (status == 0xff || status == 0)
 		status = mmc_spi_readtoken(host, timeout);
 
-	if (status < 0) {
-		dev_dbg(&spi->dev, "read error %02x (%d)\n", status, status);
-		return status;
-	}
-
-	/* The token may be bit-shifted...
-	 * the first 0-bit precedes the data stream.
-	 */
-	bitshift = 7;
-	while (status & 0x80) {
-		status <<= 1;
-		bitshift--;
-	}
-	leftover = status << 1;
-
-	if (host->dma_dev) {
-		dma_sync_single_for_device(host->dma_dev,
-				host->data_dma, sizeof(*scratch),
-				DMA_BIDIRECTIONAL);
-		dma_sync_single_for_device(host->dma_dev,
-				t->rx_dma, t->len,
-				DMA_FROM_DEVICE);
-	}
-
-	status = spi_sync_locked(spi, &host->m);
-
-	if (host->dma_dev) {
-		dma_sync_single_for_cpu(host->dma_dev,
-				host->data_dma, sizeof(*scratch),
-				DMA_BIDIRECTIONAL);
-		dma_sync_single_for_cpu(host->dma_dev,
-				t->rx_dma, t->len,
-				DMA_FROM_DEVICE);
-	}
-
-	if (bitshift) {
-		/* Walk through the data and the crc and do
-		 * all the magic to get byte-aligned data.
-		 */
-		u8 *cp = t->rx_buf;
-		unsigned int len;
-		unsigned int bitright = 8 - bitshift;
-		u8 temp;
-		for (len = t->len; len; len--) {
-			temp = *cp;
-			*cp++ = leftover | (temp >> bitshift);
-			leftover = temp << bitright;
+	if (status == SPI_TOKEN_SINGLE) {
+		if (host->dma_dev) {
+			dma_sync_single_for_device(host->dma_dev,
+					host->data_dma, sizeof(*scratch),
+					DMA_BIDIRECTIONAL);
+			dma_sync_single_for_device(host->dma_dev,
+					t->rx_dma, t->len,
+					DMA_FROM_DEVICE);
 		}
-		cp = (u8 *) &scratch->crc_val;
-		temp = *cp;
-		*cp++ = leftover | (temp >> bitshift);
-		leftover = temp << bitright;
-		temp = *cp;
-		*cp = leftover | (temp >> bitshift);
+
+		status = spi_sync(spi, &host->m);
+
+		if (host->dma_dev) {
+			dma_sync_single_for_cpu(host->dma_dev,
+					host->data_dma, sizeof(*scratch),
+					DMA_BIDIRECTIONAL);
+			dma_sync_single_for_cpu(host->dma_dev,
+					t->rx_dma, t->len,
+					DMA_FROM_DEVICE);
+		}
+
+	} else {
+		dev_dbg(&spi->dev, "read error %02x (%d)\n", status, status);
+
+		/* we've read extra garbage, timed out, etc */
+		if (status < 0)
+			return status;
+
+		/* low four bits are an R2 subset, fifth seems to be
+		 * vendor specific ... map them all to generic error..
+		 */
+		return -EIO;
 	}
 
 	if (host->mmc->use_spi_crc) {
@@ -891,7 +779,7 @@ mmc_spi_data_do(struct mmc_spi_host *host, struct mmc_command *cmd,
 	unsigned		n_sg;
 	int			multiple = (data->blocks > 1);
 	u32			clock_rate;
-	unsigned long		timeout;
+	ktime_t			timeout;
 
 	if (data->flags & MMC_DATA_READ)
 		direction = DMA_FROM_DEVICE;
@@ -905,9 +793,8 @@ mmc_spi_data_do(struct mmc_spi_host *host, struct mmc_command *cmd,
 	else
 		clock_rate = spi->max_speed_hz;
 
-	timeout = data->timeout_ns +
-		  data->timeout_clks * 1000000 / clock_rate;
-	timeout = usecs_to_jiffies((unsigned int)(timeout / 1000)) + 1;
+	timeout = ktime_add_ns(ktime_set(0, 0), data->timeout_ns +
+			data->timeout_clks * 1000000 / clock_rate);
 
 	/* Handle scatterlist segments one at a time, with synch for
 	 * each 512-byte block
@@ -1019,7 +906,7 @@ mmc_spi_data_do(struct mmc_spi_host *host, struct mmc_command *cmd,
 					host->data_dma, sizeof(*scratch),
 					DMA_BIDIRECTIONAL);
 
-		tmp = spi_sync_locked(spi, &host->m);
+		tmp = spi_sync(spi, &host->m);
 
 		if (host->dma_dev)
 			dma_sync_single_for_cpu(host->dma_dev,
@@ -1056,8 +943,6 @@ static void mmc_spi_request(struct mmc_host *mmc, struct mmc_request *mrq)
 {
 	struct mmc_spi_host	*host = mmc_priv(mmc);
 	int			status = -EINVAL;
-	int			crc_retry = 5;
-	struct mmc_command	stop;
 
 #ifdef DEBUG
 	/* MMC core and layered drivers *MUST* issue SPI-aware commands */
@@ -1087,40 +972,15 @@ static void mmc_spi_request(struct mmc_host *mmc, struct mmc_request *mrq)
 	}
 #endif
 
-	/* request exclusive bus access */
-	spi_bus_lock(host->spi->master);
-
-crc_recover:
 	/* issue command; then optionally data and stop */
 	status = mmc_spi_command_send(host, mrq, mrq->cmd, mrq->data != NULL);
 	if (status == 0 && mrq->data) {
 		mmc_spi_data_do(host, mrq->cmd, mrq->data, mrq->data->blksz);
-
-		/*
-		 * The SPI bus is not always reliable for large data transfers.
-		 * If an occasional crc error is reported by the SD device with
-		 * data read/write over SPI, it may be recovered by repeating
-		 * the last SD command again. The retry count is set to 5 to
-		 * ensure the driver passes stress tests.
-		 */
-		if (mrq->data->error == -EILSEQ && crc_retry) {
-			stop.opcode = MMC_STOP_TRANSMISSION;
-			stop.arg = 0;
-			stop.flags = MMC_RSP_SPI_R1B | MMC_RSP_R1B | MMC_CMD_AC;
-			status = mmc_spi_command_send(host, mrq, &stop, 0);
-			crc_retry--;
-			mrq->data->error = 0;
-			goto crc_recover;
-		}
-
 		if (mrq->stop)
 			status = mmc_spi_command_send(host, mrq, mrq->stop, 0);
 		else
 			mmc_cs_off(host);
 	}
-
-	/* release the bus */
-	spi_bus_unlock(host->spi->master);
 
 	mmc_request_done(host->mmc, mrq);
 }
@@ -1318,6 +1178,23 @@ mmc_spi_detect_irq(int irq, void *mmc)
 	return IRQ_HANDLED;
 }
 
+struct count_children {
+	unsigned	n;
+	struct bus_type	*bus;
+};
+
+static int maybe_count_child(struct device *dev, void *c)
+{
+	struct count_children *ccp = c;
+
+	if (dev->bus == ccp->bus) {
+		if (ccp->n)
+			return -EBUSY;
+		ccp->n++;
+	}
+	return 0;
+}
+
 static int mmc_spi_probe(struct spi_device *spi)
 {
 	void			*ones;
@@ -1325,20 +1202,12 @@ static int mmc_spi_probe(struct spi_device *spi)
 	struct mmc_spi_host	*host;
 	int			status;
 
-	/* We rely on full duplex transfers, mostly to reduce
-	 * per-transfer overheads (by making fewer transfers).
-	 */
-	if (spi->master->flags & SPI_MASTER_HALF_DUPLEX)
-		return -EINVAL;
-
 	/* MMC and SD specs only seem to care that sampling is on the
 	 * rising edge ... meaning SPI modes 0 or 3.  So either SPI mode
-	 * should be legit.  We'll use mode 0 since the steady state is 0,
-	 * which is appropriate for hotplugging, unless the platform data
-	 * specify mode 3 (if hardware is not compatible to mode 0).
+	 * should be legit.  We'll use mode 0 since it seems to be a
+	 * bit less troublesome on some hardware ... unclear why.
 	 */
-	if (spi->mode != SPI_MODE_3)
-		spi->mode = SPI_MODE_0;
+	spi->mode = SPI_MODE_0;
 	spi->bits_per_word = 8;
 
 	status = spi_setup(spi);
@@ -1347,6 +1216,32 @@ static int mmc_spi_probe(struct spi_device *spi)
 				spi->mode, spi->max_speed_hz / 1000,
 				status);
 		return status;
+	}
+
+	/* We can use the bus safely iff nobody else will interfere with us.
+	 * Most commands consist of one SPI message to issue a command, then
+	 * several more to collect its response, then possibly more for data
+	 * transfer.  Clocking access to other devices during that period will
+	 * corrupt the command execution.
+	 *
+	 * Until we have software primitives which guarantee non-interference,
+	 * we'll aim for a hardware-level guarantee.
+	 *
+	 * REVISIT we can't guarantee another device won't be added later...
+	 */
+	if (spi->master->num_chipselect > 1) {
+		struct count_children cc;
+
+		cc.n = 0;
+		cc.bus = spi->dev.bus;
+		status = device_for_each_child(spi->dev.parent, &cc,
+				maybe_count_child);
+		if (status < 0) {
+			dev_err(&spi->dev, "can't share SPI bus\n");
+			return status;
+		}
+
+		dev_warn(&spi->dev, "ASSUMING SPI bus stays unshared!\n");
 	}
 
 	/* We need a supply of ones to transmit.  This is the only time
@@ -1367,9 +1262,6 @@ static int mmc_spi_probe(struct spi_device *spi)
 
 	mmc->ops = &mmc_spi_ops;
 	mmc->max_blk_size = MMC_SPI_BLOCKSIZE;
-	mmc->max_segs = MMC_SPI_BLOCKSATONCE;
-	mmc->max_req_size = MMC_SPI_BLOCKSATONCE * MMC_SPI_BLOCKSIZE;
-	mmc->max_blk_count = MMC_SPI_BLOCKSATONCE;
 
 	mmc->caps = MMC_CAP_SPI;
 
@@ -1393,7 +1285,7 @@ static int mmc_spi_probe(struct spi_device *spi)
 	/* Platform data is used to hook up things like card sensing
 	 * and power switching gpios.
 	 */
-	host->pdata = mmc_spi_get_pdata(spi);
+	host->pdata = spi->dev.platform_data;
 	if (host->pdata)
 		mmc->ocr_avail = host->pdata->ocr_mask;
 	if (!mmc->ocr_avail) {
@@ -1476,7 +1368,6 @@ fail_glue_init:
 
 fail_nobuf1:
 	mmc_free_host(mmc);
-	mmc_spi_put_pdata(spi);
 	dev_set_drvdata(&spi->dev, NULL);
 
 nomem:
@@ -1485,7 +1376,7 @@ nomem:
 }
 
 
-static int mmc_spi_remove(struct spi_device *spi)
+static int __devexit mmc_spi_remove(struct spi_device *spi)
 {
 	struct mmc_host		*mmc = dev_get_drvdata(&spi->dev);
 	struct mmc_spi_host	*host;
@@ -1511,31 +1402,38 @@ static int mmc_spi_remove(struct spi_device *spi)
 
 		spi->max_speed_hz = mmc->f_max;
 		mmc_free_host(mmc);
-		mmc_spi_put_pdata(spi);
 		dev_set_drvdata(&spi->dev, NULL);
 	}
 	return 0;
 }
 
-static struct of_device_id mmc_spi_of_match_table[] = {
-	{ .compatible = "mmc-spi-slot", },
-	{},
-};
 
 static struct spi_driver mmc_spi_driver = {
 	.driver = {
 		.name =		"mmc_spi",
+		.bus =		&spi_bus_type,
 		.owner =	THIS_MODULE,
-		.of_match_table = mmc_spi_of_match_table,
 	},
 	.probe =	mmc_spi_probe,
-	.remove =	mmc_spi_remove,
+	.remove =	__devexit_p(mmc_spi_remove),
 };
 
-module_spi_driver(mmc_spi_driver);
+
+static int __init mmc_spi_init(void)
+{
+	return spi_register_driver(&mmc_spi_driver);
+}
+module_init(mmc_spi_init);
+
+
+static void __exit mmc_spi_exit(void)
+{
+	spi_unregister_driver(&mmc_spi_driver);
+}
+module_exit(mmc_spi_exit);
+
 
 MODULE_AUTHOR("Mike Lavender, David Brownell, "
 		"Hans-Peter Nilsson, Jan Nikitenko");
 MODULE_DESCRIPTION("SPI SD/MMC host driver");
 MODULE_LICENSE("GPL");
-MODULE_ALIAS("spi:mmc_spi");

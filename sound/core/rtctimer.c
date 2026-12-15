@@ -22,7 +22,7 @@
 
 #include <linux/init.h>
 #include <linux/interrupt.h>
-#include <linux/module.h>
+#include <linux/moduleparam.h>
 #include <linux/log2.h>
 #include <sound/core.h>
 #include <sound/timer.h>
@@ -118,7 +118,7 @@ static void rtctimer_tasklet(unsigned long data)
  */
 static void rtctimer_interrupt(void *private_data)
 {
-	tasklet_schedule(private_data);
+	tasklet_hi_schedule(private_data);
 }
 
 

@@ -20,7 +20,6 @@
  */
 
 #include <linux/platform_device.h>
-#include <linux/slab.h>
 #include "tpm.h"
 
 /* National definitions */
@@ -227,11 +226,6 @@ static u8 tpm_nsc_status(struct tpm_chip *chip)
 	return inb(chip->vendor.base + NSC_STATUS);
 }
 
-static bool tpm_nsc_req_canceled(struct tpm_chip *chip, u8 status)
-{
-	return (status == NSC_STATUS_RDY);
-}
-
 static const struct file_operations nsc_ops = {
 	.owner = THIS_MODULE,
 	.llseek = no_llseek,
@@ -263,7 +257,7 @@ static const struct tpm_vendor_specific tpm_nsc = {
 	.status = tpm_nsc_status,
 	.req_complete_mask = NSC_STATUS_OBF,
 	.req_complete_val = NSC_STATUS_OBF,
-	.req_canceled = tpm_nsc_req_canceled,
+	.req_canceled = NSC_STATUS_RDY,
 	.attr_group = &nsc_attr_grp,
 	.miscdev = { .fops = &nsc_ops, },
 };
@@ -279,14 +273,12 @@ static void tpm_nsc_remove(struct device *dev)
 	}
 }
 
-static SIMPLE_DEV_PM_OPS(tpm_nsc_pm, tpm_pm_suspend, tpm_pm_resume);
-
-static struct platform_driver nsc_drv = {
-	.driver          = {
-		.name    = "tpm_nsc",
-		.owner   = THIS_MODULE,
-		.pm      = &tpm_nsc_pm,
-	},
+static struct device_driver nsc_drv = {
+	.name = "tpm_nsc",
+	.bus = &platform_bus_type,
+	.owner = THIS_MODULE,
+	.suspend = tpm_pm_suspend,
+	.resume = tpm_pm_resume,
 };
 
 static int __init init_nsc(void)
@@ -305,7 +297,7 @@ static int __init init_nsc(void)
 			return -ENODEV;
 	}
 
-	err = platform_driver_register(&nsc_drv);
+	err = driver_register(&nsc_drv);
 	if (err)
 		return err;
 
@@ -316,22 +308,24 @@ static int __init init_nsc(void)
 	/* enable the DPM module */
 	tpm_write_index(nscAddrBase, NSC_LDC_INDEX, 0x01);
 
-	pdev = platform_device_alloc("tpm_nscl0", -1);
+	pdev = kzalloc(sizeof(struct platform_device), GFP_KERNEL);
 	if (!pdev) {
 		rc = -ENOMEM;
 		goto err_unreg_drv;
 	}
 
+	pdev->name = "tpm_nscl0";
+	pdev->id = -1;
 	pdev->num_resources = 0;
-	pdev->dev.driver = &nsc_drv.driver;
 	pdev->dev.release = tpm_nsc_remove;
+	pdev->dev.driver = &nsc_drv;
 
-	if ((rc = platform_device_add(pdev)) < 0)
-		goto err_put_dev;
+	if ((rc = platform_device_register(pdev)) < 0)
+		goto err_free_dev;
 
 	if (request_region(base, 2, "tpm_nsc0") == NULL ) {
 		rc = -EBUSY;
-		goto err_del_dev;
+		goto err_unreg_dev;
 	}
 
 	if (!(chip = tpm_register_hardware(&pdev->dev, &tpm_nsc))) {
@@ -378,12 +372,12 @@ static int __init init_nsc(void)
 
 err_rel_reg:
 	release_region(base, 2);
-err_del_dev:
-	platform_device_del(pdev);
-err_put_dev:
-	platform_device_put(pdev);
+err_unreg_dev:
+	platform_device_unregister(pdev);
+err_free_dev:
+	kfree(pdev);
 err_unreg_drv:
-	platform_driver_unregister(&nsc_drv);
+	driver_unregister(&nsc_drv);
 	return rc;
 }
 
@@ -392,9 +386,11 @@ static void __exit cleanup_nsc(void)
 	if (pdev) {
 		tpm_nsc_remove(&pdev->dev);
 		platform_device_unregister(pdev);
+		kfree(pdev);
+		pdev = NULL;
 	}
 
-	platform_driver_unregister(&nsc_drv);
+	driver_unregister(&nsc_drv);
 }
 
 module_init(init_nsc);

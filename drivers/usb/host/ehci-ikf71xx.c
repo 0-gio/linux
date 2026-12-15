@@ -20,22 +20,16 @@
  * This file is licenced under the GPL.
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */
-
 #include <linux/platform_device.h>
 #include <fusiv_usb.h>
 #include <vx185_scu.h>
 
 extern int usb_disabled(void);
 
-static unsigned char fusiv_usb_enable;
+extern unsigned char fusiv_usb_enable;
 
 /* USB PHY Reset sequence, UTMI configuration */
-static void do_phy_reset (void) {
+void do_phy_reset (void) {
 
 	/*
          * UTMI PHY port 0 & 1 reset, POR and register reset
@@ -194,7 +188,7 @@ int usb_hcd_ikf71xx_ehci_probe (const struct hc_driver *driver,
 
 	ehci = hcd_to_ehci(hcd);
 	ehci->caps = hcd->regs;
-	ehci->regs = hcd->regs + HC_LENGTH(ehci,readl(&ehci->caps->hc_capbase));
+	ehci->regs = hcd->regs + HC_LENGTH(readl(&ehci->caps->hc_capbase));
 
 	/* cache this readonly data; minimize chip reads */
 	ehci->hcs_params = readl(&ehci->caps->hcs_params);
@@ -202,8 +196,8 @@ int usb_hcd_ikf71xx_ehci_probe (const struct hc_driver *driver,
 	/* Convert QH/QTD descriptors to big-endian */
 	ehci->big_endian_desc = 1;
 
-#if (defined (CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)) &&  defined (CONFIG_CPU_MIPSR2_IRQ_VI)
-	retval = usb_add_hcd(hcd, dev->resource[1].start, IRQF_SHARED | IRQF_DISABLED );
+#if defined (CONFIG_FUSIV_VX185) &&  defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+	retval = usb_add_hcd(hcd, dev->resource[1].start, IRQF_SHARED | IRQF_DISABLED | IRQF_SAMPLE_RANDOM);
 #else
 	retval = usb_add_hcd(hcd, dev->resource[1].start, IRQF_DISABLED | IRQF_SAMPLE_RANDOM);
 #endif

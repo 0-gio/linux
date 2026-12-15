@@ -22,7 +22,7 @@
 *******************************************************************************/
 /*!
  \file ifxmips_pcie_pm.h
- \ingroup IFX_PCIE
+ \ingroup IFX_PCIE 
  \brief header file for PCIe Root Complex Driver Power Management
 */
 
@@ -33,3 +33,4 @@ void ifx_pcie_pmcu_init(void);
 void ifx_pcie_pmcu_exit(void);
 
 #endif /* IFXMIPS_PCIE_PM_H  */
+

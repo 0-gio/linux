@@ -24,6 +24,7 @@
  *
  ********************************************************************/
 
+#include <asm/system.h>
 #include <linux/delay.h>
 
 #include <net/irda/timer.h>
@@ -57,8 +58,8 @@ void irlap_start_query_timer(struct irlap_cb *self, int S, int s)
 	 * Basically, we multiply the number of remaining slots by our
 	 * slot time, plus add some extra time to properly receive the last
 	 * discovery packet (which is longer due to extra discovery info),
-	 * to avoid messing with for incoming connections requests and
-	 * to accommodate devices that perform discovery slower than us.
+	 * to avoid messing with for incomming connections requests and
+	 * to accomodate devices that perform discovery slower than us.
 	 * Jean II */
 	timeout = ((sysctl_slot_timeout * HZ / 1000) * (S - s)
 		   + XIDEXTRA_TIMEOUT + SMALLBUSY_TIMEOUT);
@@ -218,7 +219,7 @@ static void irlap_backoff_timer_expired(void *data)
  *
  *
  */
-static void irlap_media_busy_expired(void *data)
+void irlap_media_busy_expired(void* data)
 {
 	struct irlap_cb *self = (struct irlap_cb *) data;
 

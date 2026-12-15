@@ -34,7 +34,8 @@ static int fwh_xxlock_oneblock(struct map_info *map, struct flchip *chip,
 
 	/* Refuse the operation if the we cannot look behind the chip */
 	if (chip->start < 0x400000) {
-		pr_debug( "MTD %s(): chip->start: %lx wanted >= 0x400000\n",
+		DEBUG( MTD_DEBUG_LEVEL3,
+			"MTD %s(): chip->start: %lx wanted >= 0x400000\n",
 			__func__, chip->start );
 		return -EIO;
 	}
@@ -57,26 +58,26 @@ static int fwh_xxlock_oneblock(struct map_info *map, struct flchip *chip,
 	 * to flash memory - that means that we don't have to check status
 	 * and timeout.
 	 */
-	mutex_lock(&chip->mutex);
+	spin_lock(chip->mutex);
 	ret = get_chip(map, chip, adr, FL_LOCKING);
 	if (ret) {
-		mutex_unlock(&chip->mutex);
+		spin_unlock(chip->mutex);
 		return ret;
 	}
 
 	chip->oldstate = chip->state;
 	chip->state = xxlt->state;
-	map_write(map, CMD(xxlt->val), adr);
+	map_cmd_write(map, CMD(xxlt->val), adr);
 
 	/* Done and happy. */
 	chip->state = chip->oldstate;
 	put_chip(map, chip, adr);
-	mutex_unlock(&chip->mutex);
+	spin_unlock(chip->mutex);
 	return 0;
 }
 
 
-static int fwh_lock_varsize(struct mtd_info *mtd, loff_t ofs, uint64_t len)
+static int fwh_lock_varsize(struct mtd_info *mtd, loff_t ofs, size_t len)
 {
 	int ret;
 
@@ -87,7 +88,7 @@ static int fwh_lock_varsize(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 }
 
 
-static int fwh_unlock_varsize(struct mtd_info *mtd, loff_t ofs, uint64_t len)
+static int fwh_unlock_varsize(struct mtd_info *mtd, loff_t ofs, size_t len)
 {
 	int ret;
 
@@ -97,11 +98,11 @@ static int fwh_unlock_varsize(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 	return ret;
 }
 
-static void fixup_use_fwh_lock(struct mtd_info *mtd)
+static void fixup_use_fwh_lock(struct mtd_info *mtd, void *param)
 {
 	printk(KERN_NOTICE "using fwh lock/unlock method\n");
 	/* Setup for the chips with the fwh lock method */
-	mtd->_lock   = fwh_lock_varsize;
-	mtd->_unlock = fwh_unlock_varsize;
+	mtd->lock   = fwh_lock_varsize;
+	mtd->unlock = fwh_unlock_varsize;
 }
 #endif /* FWH_LOCK_H */

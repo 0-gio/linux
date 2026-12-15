@@ -1,14 +1,26 @@
 
-/**
- * Copyright (C) 2010-2014 Ikanos Communications.
- * 
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * version 2 as published by the Free Software Foundation. 
+/* linux/drivers/mtd/nand/fusiv_bch_decode.c
  *
- * Info : BCH decode algorithm for Fusiv VX185 on-chip NAND 
- *        flash controller driver
- */
+ * Copyright 2010 Ikanos Inc.
+ *
+ * BCH decode algorithm for Fusiv VX185 on-chip NAND flash controller driver
+ *
+ * Changelog:
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+*/
 
 #include <fusiv_nand.h>
 #include <bch_decode.h>
@@ -234,10 +246,7 @@ int bch_locate_errors(short *syn_val, short *perrlocations)
 	}
 	
 	for (i = 0; i < err_count; i++)	{
-		if (perrlocations[i] >= bch_length + data_length) {
-		        printk("bit error out of range %d ignore!\n", perrlocations[i]);
-            		perrlocations[i] = -1;
-		}else if (perrlocations[i] >= 52) {
+		if (perrlocations[i] >= 52) {
 			/* Return bit index of errors in 512 byte page */
 			perrlocations[i] = bch_length + data_length - 1 - 
 							perrlocations[i];

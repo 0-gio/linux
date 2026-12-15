@@ -1,6 +1,6 @@
 /*
  * Common Flash Interface support:
- *   Generic utility functions not dependent on command set
+ *   Generic utility functions not dependant on command set
  *
  * Copyright (C) 2002 Red Hat
  * Copyright (C) 2003 STMicroelectronics Limited
@@ -22,6 +22,7 @@
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/map.h>
 #include <linux/mtd/cfi.h>
+#include <linux/mtd/compatmac.h>
 
 int __xipram cfi_qry_present(struct map_info *map, __u32 base,
 			     struct cfi_private *cfi)
@@ -33,10 +34,13 @@ int __xipram cfi_qry_present(struct map_info *map, __u32 base,
 	qry[0] = cfi_build_cmd('Q', map, cfi);
 	qry[1] = cfi_build_cmd('R', map, cfi);
 	qry[2] = cfi_build_cmd('Y', map, cfi);
+	/*--- printk("      qry[0]: '%#x'\n", (unsigned int)qry[0].x[0]); ---*/
+	/*--- printk("      qry[1]: '%#x'\n", (unsigned int)qry[1].x[0]); ---*/
+	/*--- printk("      qry[2]: '%#x'\n", (unsigned int)qry[2].x[0]); ---*/
 
-	val[0] = map_read(map, base + osf*0x10);
-	val[1] = map_read(map, base + osf*0x11);
-	val[2] = map_read(map, base + osf*0x12);
+	val[0] = map_cmd_read(map, base + osf*0x10);
+	val[1] = map_cmd_read(map, base + osf*0x11);
+	val[2] = map_cmd_read(map, base + osf*0x12);
 
 	if (!map_word_equal(map, qry[0], val[0]))
 		return 0;
@@ -61,26 +65,14 @@ int __xipram cfi_qry_mode_on(uint32_t base, struct map_info *map,
 	/* QRY not found probably we deal with some odd CFI chips */
 	/* Some revisions of some old Intel chips? */
 	cfi_send_gen_cmd(0xF0, 0, base, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_MTD_CFI_INTELEXT
 	cfi_send_gen_cmd(0xFF, 0, base, map, cfi, cfi->device_type, NULL);
+#endif /*--- #ifdef CONFIG_MTD_CFI_INTELEXT ---*/
 	cfi_send_gen_cmd(0x98, 0x55, base, map, cfi, cfi->device_type, NULL);
 	if (cfi_qry_present(map, base, cfi))
 		return 1;
 	/* ST M29DW chips */
 	cfi_send_gen_cmd(0xF0, 0, base, map, cfi, cfi->device_type, NULL);
-	cfi_send_gen_cmd(0x98, 0x555, base, map, cfi, cfi->device_type, NULL);
-	if (cfi_qry_present(map, base, cfi))
-		return 1;
-	/* some old SST chips, e.g. 39VF160x/39VF320x */
-	cfi_send_gen_cmd(0xF0, 0, base, map, cfi, cfi->device_type, NULL);
-	cfi_send_gen_cmd(0xAA, 0x5555, base, map, cfi, cfi->device_type, NULL);
-	cfi_send_gen_cmd(0x55, 0x2AAA, base, map, cfi, cfi->device_type, NULL);
-	cfi_send_gen_cmd(0x98, 0x5555, base, map, cfi, cfi->device_type, NULL);
-	if (cfi_qry_present(map, base, cfi))
-		return 1;
-	/* SST 39VF640xB */
-	cfi_send_gen_cmd(0xF0, 0, base, map, cfi, cfi->device_type, NULL);
-	cfi_send_gen_cmd(0xAA, 0x555, base, map, cfi, cfi->device_type, NULL);
-	cfi_send_gen_cmd(0x55, 0x2AA, base, map, cfi, cfi->device_type, NULL);
 	cfi_send_gen_cmd(0x98, 0x555, base, map, cfi, cfi->device_type, NULL);
 	if (cfi_qry_present(map, base, cfi))
 		return 1;
@@ -93,11 +85,9 @@ void __xipram cfi_qry_mode_off(uint32_t base, struct map_info *map,
 			       struct cfi_private *cfi)
 {
 	cfi_send_gen_cmd(0xF0, 0, base, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_MTD_CFI_INTELEXT
 	cfi_send_gen_cmd(0xFF, 0, base, map, cfi, cfi->device_type, NULL);
-	/* M29W128G flashes require an additional reset command
-	   when exit qry mode */
-	if ((cfi->mfr == CFI_MFR_ST) && (cfi->id == 0x227E || cfi->id == 0x7E))
-		cfi_send_gen_cmd(0xF0, 0, base, map, cfi, cfi->device_type, NULL);
+#endif /*--- #ifdef CONFIG_MTD_CFI_INTELEXT ---*/
 }
 EXPORT_SYMBOL_GPL(cfi_qry_mode_off);
 
@@ -110,10 +100,9 @@ __xipram cfi_read_pri(struct map_info *map, __u16 adr, __u16 size, const char* n
 	int i;
 	struct cfi_extquery *extp = NULL;
 
+	printk(" %s Extended Query Table at 0x%4.4X\n", name, adr);
 	if (!adr)
 		goto out;
-
-	printk(KERN_INFO "%s Extended Query Table at 0x%4.4X\n", name, adr);
 
 	extp = kmalloc(size, GFP_KERNEL);
 	if (!extp) {
@@ -156,7 +145,7 @@ void cfi_fixup(struct mtd_info *mtd, struct cfi_fixup *fixups)
 	for (f=fixups; f->fixup; f++) {
 		if (((f->mfr == CFI_MFR_ANY) || (f->mfr == cfi->mfr)) &&
 		    ((f->id  == CFI_ID_ANY)  || (f->id  == cfi->id))) {
-			f->fixup(mtd);
+			f->fixup(mtd, f->param);
 		}
 	}
 }
@@ -172,6 +161,12 @@ int cfi_varsize_frob(struct mtd_info *mtd, varsize_frob_t frob,
 	int chipnum, ret = 0;
 	int i, first;
 	struct mtd_erase_region_info *regions = mtd->eraseregions;
+
+	if (ofs > mtd->size)
+		return -EINVAL;
+
+	if ((len + ofs) > mtd->size)
+		return -EINVAL;
 
 	/* Check that both start and end of the requested erase are
 	 * aligned with the erasesize at the appropriate addresses.

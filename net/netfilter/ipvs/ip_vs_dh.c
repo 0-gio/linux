@@ -35,11 +35,7 @@
  *
  */
 
-#define KMSG_COMPONENT "IPVS"
-#define pr_fmt(fmt) KMSG_COMPONENT ": " fmt
-
 #include <linux/ip.h>
-#include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/skbuff.h>
@@ -51,7 +47,7 @@
  *      IPVS DH bucket
  */
 struct ip_vs_dh_bucket {
-	struct ip_vs_dest __rcu	*dest;	/* real server (cache) */
+	struct ip_vs_dest       *dest;          /* real server (cache) */
 };
 
 /*
@@ -64,24 +60,13 @@ struct ip_vs_dh_bucket {
 #define IP_VS_DH_TAB_SIZE               (1 << IP_VS_DH_TAB_BITS)
 #define IP_VS_DH_TAB_MASK               (IP_VS_DH_TAB_SIZE - 1)
 
-struct ip_vs_dh_state {
-	struct ip_vs_dh_bucket		buckets[IP_VS_DH_TAB_SIZE];
-	struct rcu_head			rcu_head;
-};
 
 /*
  *	Returns hash value for IPVS DH entry
  */
-static inline unsigned int ip_vs_dh_hashkey(int af, const union nf_inet_addr *addr)
+static inline unsigned ip_vs_dh_hashkey(__be32 addr)
 {
-	__be32 addr_fold = addr->ip;
-
-#ifdef CONFIG_IP_VS_IPV6
-	if (af == AF_INET6)
-		addr_fold = addr->ip6[0]^addr->ip6[1]^
-			    addr->ip6[2]^addr->ip6[3];
-#endif
-	return (ntohl(addr_fold)*2654435761UL) & IP_VS_DH_TAB_MASK;
+	return (ntohl(addr)*2654435761UL) & IP_VS_DH_TAB_MASK;
 }
 
 
@@ -89,9 +74,9 @@ static inline unsigned int ip_vs_dh_hashkey(int af, const union nf_inet_addr *ad
  *      Get ip_vs_dest associated with supplied parameters.
  */
 static inline struct ip_vs_dest *
-ip_vs_dh_get(int af, struct ip_vs_dh_state *s, const union nf_inet_addr *addr)
+ip_vs_dh_get(struct ip_vs_dh_bucket *tbl, __be32 addr)
 {
-	return rcu_dereference(s->buckets[ip_vs_dh_hashkey(af, addr)].dest);
+	return (tbl[ip_vs_dh_hashkey(addr)]).dest;
 }
 
 
@@ -99,30 +84,25 @@ ip_vs_dh_get(int af, struct ip_vs_dh_state *s, const union nf_inet_addr *addr)
  *      Assign all the hash buckets of the specified table with the service.
  */
 static int
-ip_vs_dh_reassign(struct ip_vs_dh_state *s, struct ip_vs_service *svc)
+ip_vs_dh_assign(struct ip_vs_dh_bucket *tbl, struct ip_vs_service *svc)
 {
 	int i;
 	struct ip_vs_dh_bucket *b;
 	struct list_head *p;
 	struct ip_vs_dest *dest;
-	bool empty;
 
-	b = &s->buckets[0];
+	b = tbl;
 	p = &svc->destinations;
-	empty = list_empty(p);
 	for (i=0; i<IP_VS_DH_TAB_SIZE; i++) {
-		dest = rcu_dereference_protected(b->dest, 1);
-		if (dest)
-			ip_vs_dest_put(dest);
-		if (empty)
-			RCU_INIT_POINTER(b->dest, NULL);
-		else {
+		if (list_empty(p)) {
+			b->dest = NULL;
+		} else {
 			if (p == &svc->destinations)
 				p = p->next;
 
 			dest = list_entry(p, struct ip_vs_dest, n_list);
-			ip_vs_dest_hold(dest);
-			RCU_INIT_POINTER(b->dest, dest);
+			atomic_inc(&dest->refcnt);
+			b->dest = dest;
 
 			p = p->next;
 		}
@@ -135,18 +115,16 @@ ip_vs_dh_reassign(struct ip_vs_dh_state *s, struct ip_vs_service *svc)
 /*
  *      Flush all the hash buckets of the specified table.
  */
-static void ip_vs_dh_flush(struct ip_vs_dh_state *s)
+static void ip_vs_dh_flush(struct ip_vs_dh_bucket *tbl)
 {
 	int i;
 	struct ip_vs_dh_bucket *b;
-	struct ip_vs_dest *dest;
 
-	b = &s->buckets[0];
+	b = tbl;
 	for (i=0; i<IP_VS_DH_TAB_SIZE; i++) {
-		dest = rcu_dereference_protected(b->dest, 1);
-		if (dest) {
-			ip_vs_dest_put(dest);
-			RCU_INIT_POINTER(b->dest, NULL);
+		if (b->dest) {
+			atomic_dec(&b->dest->refcnt);
+			b->dest = NULL;
 		}
 		b++;
 	}
@@ -155,46 +133,52 @@ static void ip_vs_dh_flush(struct ip_vs_dh_state *s)
 
 static int ip_vs_dh_init_svc(struct ip_vs_service *svc)
 {
-	struct ip_vs_dh_state *s;
+	struct ip_vs_dh_bucket *tbl;
 
 	/* allocate the DH table for this service */
-	s = kzalloc(sizeof(struct ip_vs_dh_state), GFP_KERNEL);
-	if (s == NULL)
+	tbl = kmalloc(sizeof(struct ip_vs_dh_bucket)*IP_VS_DH_TAB_SIZE,
+		      GFP_ATOMIC);
+	if (tbl == NULL) {
+		IP_VS_ERR("ip_vs_dh_init_svc(): no memory\n");
 		return -ENOMEM;
-
-	svc->sched_data = s;
+	}
+	svc->sched_data = tbl;
 	IP_VS_DBG(6, "DH hash table (memory=%Zdbytes) allocated for "
 		  "current service\n",
 		  sizeof(struct ip_vs_dh_bucket)*IP_VS_DH_TAB_SIZE);
 
-	/* assign the hash buckets with current dests */
-	ip_vs_dh_reassign(s, svc);
+	/* assign the hash buckets with the updated service */
+	ip_vs_dh_assign(tbl, svc);
 
 	return 0;
 }
 
 
-static void ip_vs_dh_done_svc(struct ip_vs_service *svc)
+static int ip_vs_dh_done_svc(struct ip_vs_service *svc)
 {
-	struct ip_vs_dh_state *s = svc->sched_data;
+	struct ip_vs_dh_bucket *tbl = svc->sched_data;
 
 	/* got to clean up hash buckets here */
-	ip_vs_dh_flush(s);
+	ip_vs_dh_flush(tbl);
 
 	/* release the table itself */
-	kfree_rcu(s, rcu_head);
+	kfree(svc->sched_data);
 	IP_VS_DBG(6, "DH hash table (memory=%Zdbytes) released\n",
 		  sizeof(struct ip_vs_dh_bucket)*IP_VS_DH_TAB_SIZE);
+
+	return 0;
 }
 
 
-static int ip_vs_dh_dest_changed(struct ip_vs_service *svc,
-				 struct ip_vs_dest *dest)
+static int ip_vs_dh_update_svc(struct ip_vs_service *svc)
 {
-	struct ip_vs_dh_state *s = svc->sched_data;
+	struct ip_vs_dh_bucket *tbl = svc->sched_data;
+
+	/* got to clean up hash buckets here */
+	ip_vs_dh_flush(tbl);
 
 	/* assign the hash buckets with the updated service */
-	ip_vs_dh_reassign(s, svc);
+	ip_vs_dh_assign(tbl, svc);
 
 	return 0;
 }
@@ -217,27 +201,25 @@ static struct ip_vs_dest *
 ip_vs_dh_schedule(struct ip_vs_service *svc, const struct sk_buff *skb)
 {
 	struct ip_vs_dest *dest;
-	struct ip_vs_dh_state *s;
-	struct ip_vs_iphdr iph;
+	struct ip_vs_dh_bucket *tbl;
+	struct iphdr *iph = ip_hdr(skb);
 
-	ip_vs_fill_iph_addr_only(svc->af, skb, &iph);
+	IP_VS_DBG(6, "ip_vs_dh_schedule(): Scheduling...\n");
 
-	IP_VS_DBG(6, "%s(): Scheduling...\n", __func__);
-
-	s = (struct ip_vs_dh_state *) svc->sched_data;
-	dest = ip_vs_dh_get(svc->af, s, &iph.daddr);
+	tbl = (struct ip_vs_dh_bucket *)svc->sched_data;
+	dest = ip_vs_dh_get(tbl, iph->daddr);
 	if (!dest
 	    || !(dest->flags & IP_VS_DEST_F_AVAILABLE)
 	    || atomic_read(&dest->weight) <= 0
 	    || is_overloaded(dest)) {
-		ip_vs_scheduler_err(svc, "no destination available");
 		return NULL;
 	}
 
-	IP_VS_DBG_BUF(6, "DH: destination IP address %s --> server %s:%d\n",
-		      IP_VS_DBG_ADDR(svc->af, &iph.daddr),
-		      IP_VS_DBG_ADDR(svc->af, &dest->addr),
-		      ntohs(dest->port));
+	IP_VS_DBG(6, "DH: destination IP address %u.%u.%u.%u "
+		  "--> server %u.%u.%u.%u:%d\n",
+		  NIPQUAD(iph->daddr),
+		  NIPQUAD(dest->addr.ip),
+		  ntohs(dest->port));
 
 	return dest;
 }
@@ -252,10 +234,12 @@ static struct ip_vs_scheduler ip_vs_dh_scheduler =
 	.refcnt =		ATOMIC_INIT(0),
 	.module =		THIS_MODULE,
 	.n_list =		LIST_HEAD_INIT(ip_vs_dh_scheduler.n_list),
+#ifdef CONFIG_IP_VS_IPV6
+	.supports_ipv6 =	0,
+#endif
 	.init_service =		ip_vs_dh_init_svc,
 	.done_service =		ip_vs_dh_done_svc,
-	.add_dest =		ip_vs_dh_dest_changed,
-	.del_dest =		ip_vs_dh_dest_changed,
+	.update_service =	ip_vs_dh_update_svc,
 	.schedule =		ip_vs_dh_schedule,
 };
 
@@ -269,7 +253,6 @@ static int __init ip_vs_dh_init(void)
 static void __exit ip_vs_dh_cleanup(void)
 {
 	unregister_ip_vs_scheduler(&ip_vs_dh_scheduler);
-	synchronize_rcu();
 }
 
 

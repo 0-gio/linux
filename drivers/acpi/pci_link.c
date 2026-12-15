@@ -29,43 +29,44 @@
  *	   for IRQ management (e.g. start()->_SRS).
  */
 
-#include <linux/syscore_ops.h>
+#include <linux/sysdev.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/types.h>
+#include <linux/proc_fs.h>
 #include <linux/spinlock.h>
 #include <linux/pm.h>
 #include <linux/pci.h>
 #include <linux/mutex.h>
-#include <linux/slab.h>
 
 #include <acpi/acpi_bus.h>
 #include <acpi/acpi_drivers.h>
 
-#define PREFIX "ACPI: "
-
-#define _COMPONENT			ACPI_PCI_COMPONENT
+#define _COMPONENT		ACPI_PCI_COMPONENT
 ACPI_MODULE_NAME("pci_link");
 #define ACPI_PCI_LINK_CLASS		"pci_irq_routing"
 #define ACPI_PCI_LINK_DEVICE_NAME	"PCI Interrupt Link"
 #define ACPI_PCI_LINK_FILE_INFO		"info"
 #define ACPI_PCI_LINK_FILE_STATUS	"state"
-#define ACPI_PCI_LINK_MAX_POSSIBLE	16
+#define ACPI_PCI_LINK_MAX_POSSIBLE 16
+static int acpi_pci_link_add(struct acpi_device *device);
+static int acpi_pci_link_remove(struct acpi_device *device, int type);
 
-static int acpi_pci_link_add(struct acpi_device *device,
-			     const struct acpi_device_id *not_used);
-static void acpi_pci_link_remove(struct acpi_device *device);
-
-static const struct acpi_device_id link_device_ids[] = {
+static struct acpi_device_id link_device_ids[] = {
 	{"PNP0C0F", 0},
 	{"", 0},
 };
+MODULE_DEVICE_TABLE(acpi, link_device_ids);
 
-static struct acpi_scan_handler pci_link_handler = {
+static struct acpi_driver acpi_pci_link_driver = {
+	.name = "pci_link",
+	.class = ACPI_PCI_LINK_CLASS,
 	.ids = link_device_ids,
-	.attach = acpi_pci_link_add,
-	.detach = acpi_pci_link_remove,
+	.ops = {
+		.add = acpi_pci_link_add,
+		.remove = acpi_pci_link_remove,
+		},
 };
 
 /*
@@ -75,7 +76,7 @@ static struct acpi_scan_handler pci_link_handler = {
 struct acpi_pci_link_irq {
 	u8 active;		/* Current IRQ */
 	u8 triggering;		/* All IRQs */
-	u8 polarity;		/* All IRQs */
+	u8 polarity;	/* All IRQs */
 	u8 resource_type;
 	u8 possible_count;
 	u8 possible[ACPI_PCI_LINK_MAX_POSSIBLE];
@@ -84,13 +85,16 @@ struct acpi_pci_link_irq {
 };
 
 struct acpi_pci_link {
-	struct list_head		list;
-	struct acpi_device		*device;
-	struct acpi_pci_link_irq	irq;
-	int				refcnt;
+	struct list_head node;
+	struct acpi_device *device;
+	struct acpi_pci_link_irq irq;
+	int refcnt;
 };
 
-static LIST_HEAD(acpi_link_list);
+static struct {
+	int count;
+	struct list_head entries;
+} acpi_link;
 static DEFINE_MUTEX(acpi_link_lock);
 
 /* --------------------------------------------------------------------------
@@ -100,11 +104,12 @@ static DEFINE_MUTEX(acpi_link_lock);
 /*
  * set context (link) possible list from resource list
  */
-static acpi_status acpi_pci_link_check_possible(struct acpi_resource *resource,
-						void *context)
+static acpi_status
+acpi_pci_link_check_possible(struct acpi_resource *resource, void *context)
 {
 	struct acpi_pci_link *link = context;
-	u32 i;
+	u32 i = 0;
+
 
 	switch (resource->type) {
 	case ACPI_RESOURCE_TYPE_START_DEPENDENT:
@@ -174,6 +179,10 @@ static int acpi_pci_link_get_possible(struct acpi_pci_link *link)
 {
 	acpi_status status;
 
+
+	if (!link)
+		return -EINVAL;
+
 	status = acpi_walk_resources(link->device->handle, METHOD_NAME__PRS,
 				     acpi_pci_link_check_possible, link);
 	if (ACPI_FAILURE(status)) {
@@ -188,10 +197,11 @@ static int acpi_pci_link_get_possible(struct acpi_pci_link *link)
 	return 0;
 }
 
-static acpi_status acpi_pci_link_check_current(struct acpi_resource *resource,
-					       void *context)
+static acpi_status
+acpi_pci_link_check_current(struct acpi_resource *resource, void *context)
 {
-	int *irq = context;
+	int *irq = (int *)context;
+
 
 	switch (resource->type) {
 	case ACPI_RESOURCE_TYPE_START_DEPENDENT:
@@ -248,8 +258,11 @@ static acpi_status acpi_pci_link_check_current(struct acpi_resource *resource,
 static int acpi_pci_link_get_current(struct acpi_pci_link *link)
 {
 	int result = 0;
-	acpi_status status;
+	acpi_status status = AE_OK;
 	int irq = 0;
+
+	if (!link)
+		return -EINVAL;
 
 	link->irq.active = 0;
 
@@ -295,15 +308,16 @@ static int acpi_pci_link_get_current(struct acpi_pci_link *link)
 
 static int acpi_pci_link_set(struct acpi_pci_link *link, int irq)
 {
-	int result;
-	acpi_status status;
+	int result = 0;
+	acpi_status status = AE_OK;
 	struct {
 		struct acpi_resource res;
 		struct acpi_resource end;
 	} *resource;
 	struct acpi_buffer buffer = { 0, NULL };
 
-	if (!irq)
+
+	if (!link || !irq)
 		return -EINVAL;
 
 	resource = kzalloc(sizeof(*resource) + 1, irqs_disabled() ? GFP_ATOMIC: GFP_KERNEL);
@@ -354,7 +368,6 @@ static int acpi_pci_link_set(struct acpi_pci_link *link, int irq)
 
 	}
 	resource->end.type = ACPI_RESOURCE_TYPE_END_TAG;
-	resource->end.length = sizeof(struct acpi_resource);
 
 	/* Attempt to set the resource */
 	status = acpi_set_current_resources(link->device->handle, &buffer);
@@ -466,22 +479,30 @@ static int acpi_irq_penalty[ACPI_MAX_IRQS] = {
 	PIRQ_PENALTY_PCI_AVAILABLE,	/* IRQ9  PCI, often acpi */
 	PIRQ_PENALTY_PCI_AVAILABLE,	/* IRQ10 PCI */
 	PIRQ_PENALTY_PCI_AVAILABLE,	/* IRQ11 PCI */
-	PIRQ_PENALTY_ISA_USED,		/* IRQ12 mouse */
-	PIRQ_PENALTY_ISA_USED,		/* IRQ13 fpe, sometimes */
-	PIRQ_PENALTY_ISA_USED,		/* IRQ14 ide0 */
-	PIRQ_PENALTY_ISA_USED,		/* IRQ15 ide1 */
+	PIRQ_PENALTY_ISA_USED,	/* IRQ12 mouse */
+	PIRQ_PENALTY_ISA_USED,	/* IRQ13 fpe, sometimes */
+	PIRQ_PENALTY_ISA_USED,	/* IRQ14 ide0 */
+	PIRQ_PENALTY_ISA_USED,	/* IRQ15 ide1 */
 	/* >IRQ15 */
 };
 
 int __init acpi_irq_penalty_init(void)
 {
-	struct acpi_pci_link *link;
-	int i;
+	struct list_head *node = NULL;
+	struct acpi_pci_link *link = NULL;
+	int i = 0;
+
 
 	/*
 	 * Update penalties to facilitate IRQ balancing.
 	 */
-	list_for_each_entry(link, &acpi_link_list, list) {
+	list_for_each(node, &acpi_link.entries) {
+
+		link = list_entry(node, struct acpi_pci_link, node);
+		if (!link) {
+			printk(KERN_ERR PREFIX "Invalid link context\n");
+			continue;
+		}
 
 		/*
 		 * reflect the possible and active irqs in the penalty table --
@@ -506,6 +527,7 @@ int __init acpi_irq_penalty_init(void)
 	}
 	/* Add a penalty for the SCI */
 	acpi_irq_penalty[acpi_gbl_FADT.sci_interrupt] += PIRQ_PENALTY_PCI_USING;
+
 	return 0;
 }
 
@@ -515,6 +537,7 @@ static int acpi_pci_link_allocate(struct acpi_pci_link *link)
 {
 	int irq;
 	int i;
+
 
 	if (link->irq.initialized) {
 		if (link->refcnt == 0)
@@ -543,10 +566,11 @@ static int acpi_pci_link_allocate(struct acpi_pci_link *link)
 	/*
 	 * if active found, use it; else pick entry from end of possible list.
 	 */
-	if (link->irq.active)
+	if (link->irq.active) {
 		irq = link->irq.active;
-	else
+	} else {
 		irq = link->irq.possible[link->irq.possible_count - 1];
+	}
 
 	if (acpi_irq_balance || !link->irq.active) {
 		/*
@@ -569,12 +593,13 @@ static int acpi_pci_link_allocate(struct acpi_pci_link *link)
 		return -ENODEV;
 	} else {
 		acpi_irq_penalty[link->irq.active] += PIRQ_PENALTY_PCI_USING;
-		printk(KERN_WARNING PREFIX "%s [%s] enabled at IRQ %d\n",
+		printk(PREFIX "%s [%s] enabled at IRQ %d\n",
 		       acpi_device_name(link->device),
 		       acpi_device_bid(link->device), link->irq.active);
 	}
 
 	link->irq.initialized = 1;
+
 	return 0;
 }
 
@@ -583,12 +608,16 @@ static int acpi_pci_link_allocate(struct acpi_pci_link *link)
  * success: return IRQ >= 0
  * failure: return -1
  */
-int acpi_pci_link_allocate_irq(acpi_handle handle, int index, int *triggering,
-			       int *polarity, char **name)
+
+int
+acpi_pci_link_allocate_irq(acpi_handle handle,
+			   int index,
+			   int *triggering, int *polarity, char **name)
 {
-	int result;
-	struct acpi_device *device;
-	struct acpi_pci_link *link;
+	int result = 0;
+	struct acpi_device *device = NULL;
+	struct acpi_pci_link *link = NULL;
+
 
 	result = acpi_bus_get_device(handle, &device);
 	if (result) {
@@ -640,9 +669,10 @@ int acpi_pci_link_allocate_irq(acpi_handle handle, int index, int *triggering,
  */
 int acpi_pci_link_free_irq(acpi_handle handle)
 {
-	struct acpi_device *device;
-	struct acpi_pci_link *link;
+	struct acpi_device *device = NULL;
+	struct acpi_pci_link *link = NULL;
 	acpi_status result;
+
 
 	result = acpi_bus_get_device(handle, &device);
 	if (result) {
@@ -678,9 +708,9 @@ int acpi_pci_link_free_irq(acpi_handle handle)
 			  "Link %s is dereferenced\n",
 			  acpi_device_bid(link->device)));
 
-	if (link->refcnt == 0)
+	if (link->refcnt == 0) {
 		acpi_evaluate_object(link->device->handle, "_DIS", NULL, NULL);
-
+	}
 	mutex_unlock(&acpi_link_lock);
 	return (link->irq.active);
 }
@@ -689,13 +719,16 @@ int acpi_pci_link_free_irq(acpi_handle handle)
                                  Driver Interface
    -------------------------------------------------------------------------- */
 
-static int acpi_pci_link_add(struct acpi_device *device,
-			     const struct acpi_device_id *not_used)
+static int acpi_pci_link_add(struct acpi_device *device)
 {
-	int result;
-	struct acpi_pci_link *link;
-	int i;
+	int result = 0;
+	struct acpi_pci_link *link = NULL;
+	int i = 0;
 	int found = 0;
+
+
+	if (!device)
+		return -EINVAL;
 
 	link = kzalloc(sizeof(struct acpi_pci_link), GFP_KERNEL);
 	if (!link)
@@ -718,23 +751,25 @@ static int acpi_pci_link_add(struct acpi_device *device,
 	       acpi_device_bid(device));
 	for (i = 0; i < link->irq.possible_count; i++) {
 		if (link->irq.active == link->irq.possible[i]) {
-			printk(KERN_CONT " *%d", link->irq.possible[i]);
+			printk(" *%d", link->irq.possible[i]);
 			found = 1;
 		} else
-			printk(KERN_CONT " %d", link->irq.possible[i]);
+			printk(" %d", link->irq.possible[i]);
 	}
 
-	printk(KERN_CONT ")");
+	printk(")");
 
 	if (!found)
-		printk(KERN_CONT " *%d", link->irq.active);
+		printk(" *%d", link->irq.active);
 
 	if (!link->device->status.enabled)
-		printk(KERN_CONT ", disabled.");
+		printk(", disabled.");
 
-	printk(KERN_CONT "\n");
+	printk("\n");
 
-	list_add_tail(&link->list, &acpi_link_list);
+	/* TBD: Acquire/release lock */
+	list_add_tail(&link->node, &acpi_link.entries);
+	acpi_link.count++;
 
       end:
 	/* disable all links -- to be activated on use */
@@ -744,37 +779,51 @@ static int acpi_pci_link_add(struct acpi_device *device,
 	if (result)
 		kfree(link);
 
-	return result < 0 ? result : 1;
+	return result;
 }
 
 static int acpi_pci_link_resume(struct acpi_pci_link *link)
 {
+
 	if (link->refcnt && link->irq.active && link->irq.initialized)
 		return (acpi_pci_link_set(link, link->irq.active));
+	else
+		return 0;
+}
 
+static int irqrouter_resume(struct sys_device *dev)
+{
+	struct list_head *node = NULL;
+	struct acpi_pci_link *link = NULL;
+
+	list_for_each(node, &acpi_link.entries) {
+		link = list_entry(node, struct acpi_pci_link, node);
+		if (!link) {
+			printk(KERN_ERR PREFIX "Invalid link context\n");
+			continue;
+		}
+		acpi_pci_link_resume(link);
+	}
 	return 0;
 }
 
-static void irqrouter_resume(void)
+static int acpi_pci_link_remove(struct acpi_device *device, int type)
 {
-	struct acpi_pci_link *link;
+	struct acpi_pci_link *link = NULL;
 
-	list_for_each_entry(link, &acpi_link_list, list) {
-		acpi_pci_link_resume(link);
-	}
-}
 
-static void acpi_pci_link_remove(struct acpi_device *device)
-{
-	struct acpi_pci_link *link;
+	if (!device || !acpi_driver_data(device))
+		return -EINVAL;
 
 	link = acpi_driver_data(device);
 
 	mutex_lock(&acpi_link_lock);
-	list_del(&link->list);
+	list_del(&link->node);
 	mutex_unlock(&acpi_link_lock);
 
 	kfree(link);
+
+	return 0;
 }
 
 /*
@@ -859,7 +908,7 @@ static int __init acpi_irq_nobalance_set(char *str)
 
 __setup("acpi_irq_nobalance", acpi_irq_nobalance_set);
 
-static int __init acpi_irq_balance_set(char *str)
+int __init acpi_irq_balance_set(char *str)
 {
 	acpi_irq_balance = 1;
 	return 1;
@@ -867,14 +916,38 @@ static int __init acpi_irq_balance_set(char *str)
 
 __setup("acpi_irq_balance", acpi_irq_balance_set);
 
-static struct syscore_ops irqrouter_syscore_ops = {
+/* FIXME: we will remove this interface after all drivers call pci_disable_device */
+static struct sysdev_class irqrouter_sysdev_class = {
+	.name = "irqrouter",
 	.resume = irqrouter_resume,
 };
 
-void __init acpi_pci_link_init(void)
+static struct sys_device device_irqrouter = {
+	.id = 0,
+	.cls = &irqrouter_sysdev_class,
+};
+
+static int __init irqrouter_init_sysfs(void)
+{
+	int error;
+
+
+	if (acpi_disabled || acpi_noirq)
+		return 0;
+
+	error = sysdev_class_register(&irqrouter_sysdev_class);
+	if (!error)
+		error = sysdev_register(&device_irqrouter);
+
+	return error;
+}
+
+device_initcall(irqrouter_init_sysfs);
+
+static int __init acpi_pci_link_init(void)
 {
 	if (acpi_noirq)
-		return;
+		return 0;
 
 	if (acpi_irq_balance == -1) {
 		/* no command line switch: enable balancing in IOAPIC mode */
@@ -883,6 +956,14 @@ void __init acpi_pci_link_init(void)
 		else
 			acpi_irq_balance = 0;
 	}
-	register_syscore_ops(&irqrouter_syscore_ops);
-	acpi_scan_add_handler(&pci_link_handler);
+
+	acpi_link.count = 0;
+	INIT_LIST_HEAD(&acpi_link.entries);
+
+	if (acpi_bus_register_driver(&acpi_pci_link_driver) < 0)
+		return -ENODEV;
+
+	return 0;
 }
+
+subsys_initcall(acpi_pci_link_init);

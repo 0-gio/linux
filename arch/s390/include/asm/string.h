@@ -1,11 +1,15 @@
 /*
+ *  include/asm-s390/string.h
+ *
  *  S390 version
- *    Copyright IBM Corp. 1999
+ *    Copyright (C) 1999 IBM Deutschland Entwicklung GmbH, IBM Corporation
  *    Author(s): Martin Schwidefsky (schwidefsky@de.ibm.com),
  */
 
 #ifndef _S390_STRING_H_
 #define _S390_STRING_H_
+
+#ifdef __KERNEL__
 
 #ifndef _LINUX_TYPES_H
 #include <linux/types.h>
@@ -131,13 +135,9 @@ static inline size_t strnlen(const char * s, size_t n)
 		: "+a" (end), "+a" (tmp) : "d" (r0)  : "cc");
 	return end - s;
 }
-#else /* IN_ARCH_STRING_C */
-void *memchr(const void * s, int c, size_t n);
-void *memscan(void *s, int c, size_t n);
-char *strcat(char *dst, const char *src);
-char *strcpy(char *dst, const char *src);
-size_t strlen(const char *s);
-size_t strnlen(const char * s, size_t n);
+
 #endif /* !IN_ARCH_STRING_C */
+
+#endif /* __KERNEL__ */
 
 #endif /* __S390_STRING_H_ */

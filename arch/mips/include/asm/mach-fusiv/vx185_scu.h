@@ -1,27 +1,5 @@
-/**
- * Copyright (C) 2006-2014 Ikanos Communications.
- * 
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * version 2 as published by the Free Software Foundation. 
- */
-
 #ifndef _SCU_DEF
 #define _SCU_DEF
-
-
-#define cmips_map0  				bme_map0
-#define cmips_mask0 				bme_mask0
-#define cmips_map1  				bme_map1
-#define cmips_mask1 				bme_mask1
-#define h2c_mb_int_set 				h2b_mb_int_set
-#define h2c_mb_int_clr				h2b_mb_int_clr
-#define h2c_mb_int_en				h2b_mb_int_en
-#define h2c_mb					h2b_mb
-#define c2h_mb_int_set				b2h_mb_int_set
-#define c2h_mb_int_clr				b2h_mb_int_clr
-#define c2h_mb_int_en				b2h_mb_int_en				
-#define c2h_mb					b2h_mb
 
 typedef struct scu_reg_s {
   
@@ -127,17 +105,4 @@ typedef struct scu_reg_s {
 #define PCIE_REF_CLK_SEL        22  
 #define SATA_REF_CLK_SEL		31
 #define SATA_MPLL_PRESCALE		23
-
-
-#define NAND_RESET_1GB_4KB_MASK		0x17
-#define NAND_RESET_1GB_4KB		0x17
-
-#define NAND_RESET_128MB_2KB_MASK	0x0F
-#define NAND_RESET_128MB_2KB		0xC
-
-/* CPU Control registers */
-#define SCU_SYS_CTRL_XMII_CONFIG_GIGE0       12 // 12 and 13 are bits for configuration and mask for GIGE0
-#define SCU_SYS_CTRL_XMII_CONFIG_GIGE1       14 // 14 and 15 are bits for configuration and mask for GIGE1
-#define SCU_SYS_CTRL_XMII_CONFIG_GIGE2       16 // 16 and 17 are bits for configuration and mask for GIGE2
-
 #endif

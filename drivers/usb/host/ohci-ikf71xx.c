@@ -23,12 +23,6 @@
  * This file is licenced under the GPL.
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */
-
 #include <linux/platform_device.h>
 #include <fusiv_usb.h>
 #include <vx185_scu.h>
@@ -49,10 +43,10 @@
 
 extern int usb_disabled(void);
 
-static unsigned char fusiv_usb_enable;
+extern unsigned char fusiv_usb_enable;
 
 /* USB PHY Reset sequence, UTMI configuration */
-static void do_phy_reset (void) {
+void do_phy_reset (void) {
 
 	/*
          * UTMI PHY port 0 & 1 reset, POR and register reset
@@ -217,10 +211,10 @@ int usb_hcd_ikf71xx_ohci_probe (const struct hc_driver *driver,
 	ohci = hcd_to_ohci(hcd);
 	ohci->flags |= OHCI_QUIRK_FRAME_NO;
 
-#if (defined(CONFIG_FUSIV_VX185)  || defined(CONFIG_FUSIV_VX585)) &&  defined (CONFIG_CPU_MIPSR2_IRQ_VI)
- 	retval = usb_add_hcd(hcd, dev->resource[1].start, IRQF_SHARED | IRQF_DISABLED );
+#if defined (CONFIG_FUSIV_VX185) &&  defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+ 	retval = usb_add_hcd(hcd, dev->resource[1].start, IRQF_SHARED | IRQF_DISABLED | IRQF_SAMPLE_RANDOM);
 #else
-	retval = usb_add_hcd(hcd, dev->resource[1].start, IRQF_DISABLED );
+	retval = usb_add_hcd(hcd, dev->resource[1].start, IRQF_DISABLED | IRQF_SAMPLE_RANDOM);
 #endif
 
 	if (retval == 0) {
@@ -266,7 +260,7 @@ void usb_hcd_ikf71xx_remove (struct usb_hcd *hcd, struct platform_device *dev)
 
 /*-------------------------------------------------------------------------*/
 
-static int 
+static int __devinit
 ohci_ikf71xx_start (struct usb_hcd *hcd)
 {
 	struct ohci_hcd	*ohci = hcd_to_ohci (hcd);
@@ -278,7 +272,7 @@ ohci_ikf71xx_start (struct usb_hcd *hcd)
 		return ret;
 
 	if ((ret = ohci_run (ohci)) < 0) {
-		//err ("can't start %s", hcd->self.bus_name); commented for 3.10.28
+		err ("can't start %s", hcd->self.bus_name);
 		ohci_stop (hcd);
 		return ret;
 	}

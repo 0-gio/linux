@@ -24,7 +24,6 @@
 
 #include <linux/jiffies.h>
 #include <linux/errno.h>
-#include <linux/module.h>
 #include <linux/slab.h>
 
 #include <scsi/scsi.h>
@@ -34,48 +33,7 @@
 #include "transport.h"
 #include "protocol.h"
 #include "debug.h"
-
-MODULE_DESCRIPTION("Driver for SanDisk SDDR-55 SmartMedia reader");
-MODULE_AUTHOR("Simon Munton");
-MODULE_LICENSE("GPL");
-
-/*
- * The table of devices
- */
-#define UNUSUAL_DEV(id_vendor, id_product, bcdDeviceMin, bcdDeviceMax, \
-		    vendorName, productName, useProtocol, useTransport, \
-		    initFunction, flags) \
-{ USB_DEVICE_VER(id_vendor, id_product, bcdDeviceMin, bcdDeviceMax), \
-  .driver_info = (flags) }
-
-static struct usb_device_id sddr55_usb_ids[] = {
-#	include "unusual_sddr55.h"
-	{ }		/* Terminating entry */
-};
-MODULE_DEVICE_TABLE(usb, sddr55_usb_ids);
-
-#undef UNUSUAL_DEV
-
-/*
- * The flags table
- */
-#define UNUSUAL_DEV(idVendor, idProduct, bcdDeviceMin, bcdDeviceMax, \
-		    vendor_name, product_name, use_protocol, use_transport, \
-		    init_function, Flags) \
-{ \
-	.vendorName = vendor_name,	\
-	.productName = product_name,	\
-	.useProtocol = use_protocol,	\
-	.useTransport = use_transport,	\
-	.initFunction = init_function,	\
-}
-
-static struct us_unusual_dev sddr55_unusual_dev_list[] = {
-#	include "unusual_sddr55.h"
-	{ }		/* Terminating entry */
-};
-
-#undef UNUSUAL_DEV
+#include "sddr55.h"
 
 
 #define short_pack(lsb,msb) ( ((u16)(lsb)) | ( ((u16)(msb))<<8 ) )
@@ -145,7 +103,8 @@ static int sddr55_status(struct us_data *us)
 	result = sddr55_bulk_transport(us,
 		DMA_TO_DEVICE, command, 8);
 
-	usb_stor_dbg(us, "Result for send_command in status %d\n", result);
+	US_DEBUGP("Result for send_command in status %d\n",
+		result);
 
 	if (result != USB_STOR_XFER_GOOD) {
 		set_sense_info (4, 0, 0);	/* hardware error */
@@ -235,8 +194,9 @@ static int sddr55_read_data(struct us_data *us,
 				info->blocksize - page);
 		len = pages << info->pageshift;
 
-		usb_stor_dbg(us, "Read %02X pages, from PBA %04X (LBA %04X) page %02X\n",
-			     pages, pba, lba, page);
+		US_DEBUGP("Read %02X pages, from PBA %04X"
+			" (LBA %04X) page %02X\n",
+			pages, pba, lba, page);
 
 		if (pba == NOT_ALLOCATED) {
 			/* no pba for this lba, fill with zeroes */
@@ -259,8 +219,8 @@ static int sddr55_read_data(struct us_data *us,
 			result = sddr55_bulk_transport(us,
 				DMA_TO_DEVICE, command, 8);
 
-			usb_stor_dbg(us, "Result for send_command in read_data %d\n",
-				     result);
+			US_DEBUGP("Result for send_command in read_data %d\n",
+				result);
 
 			if (result != USB_STOR_XFER_GOOD) {
 				result = USB_STOR_TRANSPORT_ERROR;
@@ -366,8 +326,9 @@ static int sddr55_write_data(struct us_data *us,
 		usb_stor_access_xfer_buf(buffer, len, us->srb,
 				&sg, &offset, FROM_XFER_BUF);
 
-		usb_stor_dbg(us, "Write %02X pages, to PBA %04X (LBA %04X) page %02X\n",
-			     pages, pba, lba, page);
+		US_DEBUGP("Write %02X pages, to PBA %04X"
+			" (LBA %04X) page %02X\n",
+			pages, pba, lba, page);
 			
 		command[4] = 0;
 
@@ -381,7 +342,7 @@ static int sddr55_write_data(struct us_data *us,
 			/* set pba to first block in zone lba is in */
 			pba = (lba / 1000) * 1024;
 
-			usb_stor_dbg(us, "No PBA for LBA %04X\n", lba);
+			US_DEBUGP("No PBA for LBA %04X\n",lba);
 
 			if (max_pba > 1024)
 				max_pba = 1024;
@@ -404,15 +365,14 @@ static int sddr55_write_data(struct us_data *us,
 
 			if (pba == -1) {
 				/* oh dear */
-				usb_stor_dbg(us, "Couldn't find unallocated block\n");
+				US_DEBUGP("Couldn't find unallocated block\n");
 
 				set_sense_info (3, 0x31, 0);	/* medium error */
 				result = USB_STOR_TRANSPORT_FAILED;
 				goto leave;
 			}
 
-			usb_stor_dbg(us, "Allocating PBA %04X for LBA %04X\n",
-				     pba, lba);
+			US_DEBUGP("Allocating PBA %04X for LBA %04X\n", pba, lba);
 
 			/* set writing to unallocated block flag */
 			command[4] = 0x40;
@@ -437,8 +397,8 @@ static int sddr55_write_data(struct us_data *us,
 			DMA_TO_DEVICE, command, 8);
 
 		if (result != USB_STOR_XFER_GOOD) {
-			usb_stor_dbg(us, "Result for send_command in write_data %d\n",
-				     result);
+			US_DEBUGP("Result for send_command in write_data %d\n",
+			result);
 
 			/* set_sense_info is superfluous here? */
 			set_sense_info (3, 0x3, 0);/* peripheral write error */
@@ -451,8 +411,8 @@ static int sddr55_write_data(struct us_data *us,
 			DMA_TO_DEVICE, buffer, len);
 
 		if (result != USB_STOR_XFER_GOOD) {
-			usb_stor_dbg(us, "Result for send_data in write_data %d\n",
-				     result);
+			US_DEBUGP("Result for send_data in write_data %d\n",
+				  result);
 
 			/* set_sense_info is superfluous here? */
 			set_sense_info (3, 0x3, 0);/* peripheral write error */
@@ -464,8 +424,8 @@ static int sddr55_write_data(struct us_data *us,
 		result = sddr55_bulk_transport(us, DMA_FROM_DEVICE, status, 6);
 
 		if (result != USB_STOR_XFER_GOOD) {
-			usb_stor_dbg(us, "Result for get_status in write_data %d\n",
-				     result);
+			US_DEBUGP("Result for get_status in write_data %d\n",
+				  result);
 
 			/* set_sense_info is superfluous here? */
 			set_sense_info (3, 0x3, 0);/* peripheral write error */
@@ -485,8 +445,8 @@ static int sddr55_write_data(struct us_data *us,
 			goto leave;
 		}
 
-		usb_stor_dbg(us, "Updating maps for LBA %04X: old PBA %04X, new PBA %04X\n",
-			     lba, pba, new_pba);
+		US_DEBUGP("Updating maps for LBA %04X: old PBA %04X, new PBA %04X\n",
+			lba, pba, new_pba);
 
 		/* update the lba<->pba maps, note new_pba might be the same as pba */
 		info->lba_to_pba[lba] = new_pba;
@@ -529,8 +489,8 @@ static int sddr55_read_deviceID(struct us_data *us,
 	command[7] = 0x84;
 	result = sddr55_bulk_transport(us, DMA_TO_DEVICE, command, 8);
 
-	usb_stor_dbg(us, "Result of send_control for device ID is %d\n",
-		     result);
+	US_DEBUGP("Result of send_control for device ID is %d\n",
+		result);
 
 	if (result != USB_STOR_XFER_GOOD)
 		return USB_STOR_TRANSPORT_ERROR;
@@ -553,8 +513,7 @@ static int sddr55_read_deviceID(struct us_data *us,
 }
 
 
-static int sddr55_reset(struct us_data *us)
-{
+int sddr55_reset(struct us_data *us) {
 	return 0;
 }
 
@@ -566,19 +525,20 @@ static unsigned long sddr55_get_capacity(struct us_data *us) {
 	int result;
 	struct sddr55_card_info *info = (struct sddr55_card_info *)us->extra;
 
-	usb_stor_dbg(us, "Reading capacity...\n");
+	US_DEBUGP("Reading capacity...\n");
 
 	result = sddr55_read_deviceID(us,
 		&manufacturerID,
 		&deviceID);
 
-	usb_stor_dbg(us, "Result of read_deviceID is %d\n", result);
+	US_DEBUGP("Result of read_deviceID is %d\n",
+		result);
 
 	if (result != USB_STOR_XFER_GOOD)
 		return 0;
 
-	usb_stor_dbg(us, "Device ID = %02X\n", deviceID);
-	usb_stor_dbg(us, "Manuf  ID = %02X\n", manufacturerID);
+	US_DEBUGP("Device ID = %02X\n", deviceID);
+	US_DEBUGP("Manuf  ID = %02X\n", manufacturerID);
 
 	info->pageshift = 9;
 	info->smallpageshift = 0;
@@ -743,14 +703,12 @@ static int sddr55_read_map(struct us_data *us) {
 		
 		if (info->lba_to_pba[lba + zone * 1000] != NOT_ALLOCATED &&
 		    !info->force_read_only) {
-			printk(KERN_WARNING
-			       "sddr55: map inconsistency at LBA %04X\n",
-			       lba + zone * 1000);
+			printk("sddr55: map inconsistency at LBA %04X\n", lba + zone * 1000);
 			info->force_read_only = 1;
 		}
 
 		if (lba<0x10 || (lba>=0x3E0 && lba<0x3EF))
-			usb_stor_dbg(us, "LBA %04X <-> PBA %04X\n", lba, i);
+			US_DEBUGP("LBA %04X <-> PBA %04X\n", lba, i);
 
 		info->lba_to_pba[lba + zone * 1000] = i;
 	}
@@ -774,7 +732,7 @@ static void sddr55_card_info_destructor(void *extra) {
 /*
  * Transport for the Sandisk SDDR-55
  */
-static int sddr55_transport(struct scsi_cmnd *srb, struct us_data *us)
+int sddr55_transport(struct scsi_cmnd *srb, struct us_data *us)
 {
 	int result;
 	static unsigned char inquiry_response[8] = {
@@ -805,10 +763,7 @@ static int sddr55_transport(struct scsi_cmnd *srb, struct us_data *us)
 	info = (struct sddr55_card_info *)(us->extra);
 
 	if (srb->cmnd[0] == REQUEST_SENSE) {
-		usb_stor_dbg(us, "request sense %02x/%02x/%02x\n",
-			     info->sense_data[2],
-			     info->sense_data[12],
-			     info->sense_data[13]);
+		US_DEBUGP("SDDR55: request sense %02x/%02x/%02x\n", info->sense_data[2], info->sense_data[12], info->sense_data[13]);
 
 		memcpy (ptr, info->sense_data, sizeof info->sense_data);
 		ptr[0] = 0x70;
@@ -892,11 +847,13 @@ static int sddr55_transport(struct scsi_cmnd *srb, struct us_data *us)
 		usb_stor_set_xfer_buf(ptr, sizeof(mode_page_01), srb);
 
 		if ( (srb->cmnd[2] & 0x3F) == 0x01 ) {
-			usb_stor_dbg(us, "Dummy up request for mode page 1\n");
+			US_DEBUGP(
+			  "SDDR55: Dummy up request for mode page 1\n");
 			return USB_STOR_TRANSPORT_GOOD;
 
 		} else if ( (srb->cmnd[2] & 0x3F) == 0x3F ) {
-			usb_stor_dbg(us, "Dummy up request for all mode pages\n");
+			US_DEBUGP(
+			  "SDDR55: Dummy up request for all mode pages\n");
 			return USB_STOR_TRANSPORT_GOOD;
 		}
 
@@ -906,8 +863,10 @@ static int sddr55_transport(struct scsi_cmnd *srb, struct us_data *us)
 
 	if (srb->cmnd[0] == ALLOW_MEDIUM_REMOVAL) {
 
-		usb_stor_dbg(us, "%s medium removal. Not that I can do anything about it...\n",
-			     (srb->cmnd[4]&0x03) ? "Prevent" : "Allow");
+		US_DEBUGP(
+		  "SDDR55: %s medium removal. Not that I can do"
+		  " anything about it...\n",
+		  (srb->cmnd[4]&0x03) ? "Prevent" : "Allow");
 
 		return USB_STOR_TRANSPORT_GOOD;
 
@@ -931,8 +890,8 @@ static int sddr55_transport(struct scsi_cmnd *srb, struct us_data *us)
 
 		if (lba >= info->max_log_blks) {
 
-			usb_stor_dbg(us, "Error: Requested LBA %04X exceeds maximum block %04X\n",
-				     lba, info->max_log_blks - 1);
+			US_DEBUGP("Error: Requested LBA %04X exceeds maximum "
+			  "block %04X\n", lba, info->max_log_blks-1);
 
 			set_sense_info (5, 0x24, 0);	/* invalid field in command */
 
@@ -942,13 +901,15 @@ static int sddr55_transport(struct scsi_cmnd *srb, struct us_data *us)
 		pba = info->lba_to_pba[lba];
 
 		if (srb->cmnd[0] == WRITE_10) {
-			usb_stor_dbg(us, "WRITE_10: write block %04X (LBA %04X) page %01X pages %d\n",
-				     pba, lba, page, pages);
+			US_DEBUGP("WRITE_10: write block %04X (LBA %04X) page %01X"
+				" pages %d\n",
+				pba, lba, page, pages);
 
 			return sddr55_write_data(us, lba, page, pages);
 		} else {
-			usb_stor_dbg(us, "READ_10: read block %04X (LBA %04X) page %01X pages %d\n",
-				     pba, lba, page, pages);
+			US_DEBUGP("READ_10: read block %04X (LBA %04X) page %01X"
+				" pages %d\n",
+				pba, lba, page, pages);
 
 			return sddr55_read_data(us, lba, page, pages);
 		}
@@ -968,39 +929,3 @@ static int sddr55_transport(struct scsi_cmnd *srb, struct us_data *us)
 	return USB_STOR_TRANSPORT_FAILED; // FIXME: sense buffer?
 }
 
-
-static int sddr55_probe(struct usb_interface *intf,
-			 const struct usb_device_id *id)
-{
-	struct us_data *us;
-	int result;
-
-	result = usb_stor_probe1(&us, intf, id,
-			(id - sddr55_usb_ids) + sddr55_unusual_dev_list);
-	if (result)
-		return result;
-
-	us->transport_name = "SDDR55";
-	us->transport = sddr55_transport;
-	us->transport_reset = sddr55_reset;
-	us->max_lun = 0;
-
-	result = usb_stor_probe2(us);
-	return result;
-}
-
-static struct usb_driver sddr55_driver = {
-	.name =		"ums-sddr55",
-	.probe =	sddr55_probe,
-	.disconnect =	usb_stor_disconnect,
-	.suspend =	usb_stor_suspend,
-	.resume =	usb_stor_resume,
-	.reset_resume =	usb_stor_reset_resume,
-	.pre_reset =	usb_stor_pre_reset,
-	.post_reset =	usb_stor_post_reset,
-	.id_table =	sddr55_usb_ids,
-	.soft_unbind =	1,
-	.no_dynamic_id = 1,
-};
-
-module_usb_driver(sddr55_driver);

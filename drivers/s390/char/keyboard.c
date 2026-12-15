@@ -1,14 +1,14 @@
 /*
+ *  drivers/s390/char/keyboard.c
  *    ebcdic keycode functions for s390 console drivers
  *
  *  S390 version
- *    Copyright IBM Corp. 2003
+ *    Copyright (C) 2003 IBM Deutschland Entwicklung GmbH, IBM Corporation
  *    Author(s): Martin Schwidefsky (schwidefsky@de.ibm.com),
  */
 
 #include <linux/module.h>
 #include <linux/sched.h>
-#include <linux/slab.h>
 #include <linux/sysrq.h>
 
 #include <linux/consolemap.h>
@@ -48,7 +48,7 @@ static unsigned char ret_diacr[NR_DEAD] = {
 struct kbd_data *
 kbd_alloc(void) {
 	struct kbd_data *kbd;
-	int i;
+	int i, len;
 
 	kbd = kzalloc(sizeof(struct kbd_data), GFP_KERNEL);
 	if (!kbd)
@@ -58,11 +58,12 @@ kbd_alloc(void) {
 		goto out_kbd;
 	for (i = 0; i < ARRAY_SIZE(key_maps); i++) {
 		if (key_maps[i]) {
-			kbd->key_maps[i] = kmemdup(key_maps[i],
-						   sizeof(u_short) * NR_KEYS,
-						   GFP_KERNEL);
+			kbd->key_maps[i] =
+				kmalloc(sizeof(u_short)*NR_KEYS, GFP_KERNEL);
 			if (!kbd->key_maps[i])
 				goto out_maps;
+			memcpy(kbd->key_maps[i], key_maps[i],
+			       sizeof(u_short)*NR_KEYS);
 		}
 	}
 	kbd->func_table = kzalloc(sizeof(func_table), GFP_KERNEL);
@@ -70,21 +71,23 @@ kbd_alloc(void) {
 		goto out_maps;
 	for (i = 0; i < ARRAY_SIZE(func_table); i++) {
 		if (func_table[i]) {
-			kbd->func_table[i] = kstrdup(func_table[i],
-						     GFP_KERNEL);
+			len = strlen(func_table[i]) + 1;
+			kbd->func_table[i] = kmalloc(len, GFP_KERNEL);
 			if (!kbd->func_table[i])
 				goto out_func;
+			memcpy(kbd->func_table[i], func_table[i], len);
 		}
 	}
 	kbd->fn_handler =
 		kzalloc(sizeof(fn_handler_fn *) * NR_FN_HANDLER, GFP_KERNEL);
 	if (!kbd->fn_handler)
 		goto out_func;
-	kbd->accent_table = kmemdup(accent_table,
-				    sizeof(struct kbdiacruc) * MAX_DIACR,
-				    GFP_KERNEL);
+	kbd->accent_table =
+		kmalloc(sizeof(struct kbdiacruc)*MAX_DIACR, GFP_KERNEL);
 	if (!kbd->accent_table)
 		goto out_fn_handler;
+	memcpy(kbd->accent_table, accent_table,
+	       sizeof(struct kbdiacruc)*MAX_DIACR);
 	kbd->accent_table_size = accent_table_size;
 	return kbd;
 
@@ -198,7 +201,7 @@ handle_diacr(struct kbd_data *kbd, unsigned int ch)
 	if (ch == ' ' || ch == d)
 		return d;
 
-	kbd_put_queue(kbd->port, d);
+	kbd_put_queue(kbd->tty, d);
 	return ch;
 }
 
@@ -220,7 +223,7 @@ k_self(struct kbd_data *kbd, unsigned char value)
 {
 	if (kbd->diacr)
 		value = handle_diacr(kbd, value);
-	kbd_put_queue(kbd->port, value);
+	kbd_put_queue(kbd->tty, value);
 }
 
 /*
@@ -238,7 +241,7 @@ static void
 k_fn(struct kbd_data *kbd, unsigned char value)
 {
 	if (kbd->func_table[value])
-		kbd_puts_queue(kbd->port, kbd->func_table[value]);
+		kbd_puts_queue(kbd->tty, kbd->func_table[value]);
 }
 
 static void
@@ -256,20 +259,20 @@ k_spec(struct kbd_data *kbd, unsigned char value)
  * but we need only 16 bits here
  */
 static void
-to_utf8(struct tty_port *port, ushort c)
+to_utf8(struct tty_struct *tty, ushort c) 
 {
 	if (c < 0x80)
 		/*  0******* */
-		kbd_put_queue(port, c);
+		kbd_put_queue(tty, c);
 	else if (c < 0x800) {
 		/* 110***** 10****** */
-		kbd_put_queue(port, 0xc0 | (c >> 6));
-		kbd_put_queue(port, 0x80 | (c & 0x3f));
+		kbd_put_queue(tty, 0xc0 | (c >> 6));
+		kbd_put_queue(tty, 0x80 | (c & 0x3f));
 	} else {
 		/* 1110**** 10****** 10****** */
-		kbd_put_queue(port, 0xe0 | (c >> 12));
-		kbd_put_queue(port, 0x80 | ((c >> 6) & 0x3f));
-		kbd_put_queue(port, 0x80 | (c & 0x3f));
+		kbd_put_queue(tty, 0xe0 | (c >> 12));
+		kbd_put_queue(tty, 0x80 | ((c >> 6) & 0x3f));
+		kbd_put_queue(tty, 0x80 | (c & 0x3f));
 	}
 }
 
@@ -282,7 +285,7 @@ kbd_keycode(struct kbd_data *kbd, unsigned int keycode)
 	unsigned short keysym;
 	unsigned char type, value;
 
-	if (!kbd)
+	if (!kbd || !kbd->tty)
 		return;
 
 	if (keycode >= 384)
@@ -304,7 +307,7 @@ kbd_keycode(struct kbd_data *kbd, unsigned int keycode)
 		if (kbd->sysrq) {
 			if (kbd->sysrq == K(KT_LATIN, '-')) {
 				kbd->sysrq = 0;
-				handle_sysrq(value);
+				handle_sysrq(value, kbd->tty);
 				return;
 			}
 			if (value == '-') {
@@ -322,7 +325,7 @@ kbd_keycode(struct kbd_data *kbd, unsigned int keycode)
 #endif
 		(*k_handler[type])(kbd, value);
 	} else
-		to_utf8(kbd->port, keysym);
+		to_utf8(kbd->tty, keysym);
 }
 
 /*
@@ -454,12 +457,12 @@ do_kdgkb_ioctl(struct kbd_data *kbd, struct kbsentry __user *u_kbs,
 	return 0;
 }
 
-int kbd_ioctl(struct kbd_data *kbd, unsigned int cmd, unsigned long arg)
+int
+kbd_ioctl(struct kbd_data *kbd, struct file *file,
+	  unsigned int cmd, unsigned long arg)
 {
-	struct tty_struct *tty;
 	void __user *argp;
-	unsigned int ct;
-	int perm;
+	int ct, perm;
 
 	argp = (void __user *)arg;
 
@@ -467,10 +470,7 @@ int kbd_ioctl(struct kbd_data *kbd, unsigned int cmd, unsigned long arg)
 	 * To have permissions to do most of the vt ioctls, we either have
 	 * to be the owner of the tty, or have CAP_SYS_TTY_CONFIG.
 	 */
-	tty = tty_port_tty_get(kbd->port);
-	/* FIXME this test is pretty racy */
-	perm = current->signal->tty == tty || capable(CAP_SYS_TTY_CONFIG);
-	tty_kref_put(tty);
+	perm = current->signal->tty == kbd->tty || capable(CAP_SYS_TTY_CONFIG);
 	switch (cmd) {
 	case KDGKBTYPE:
 		return put_user(KB_101, (char __user *)argp);

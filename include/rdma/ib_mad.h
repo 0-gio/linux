@@ -77,15 +77,6 @@
 
 #define IB_MGMT_MAX_METHODS			128
 
-/* MAD Status field bit masks */
-#define IB_MGMT_MAD_STATUS_SUCCESS			0x0000
-#define IB_MGMT_MAD_STATUS_BUSY				0x0001
-#define IB_MGMT_MAD_STATUS_REDIRECT_REQD		0x0002
-#define IB_MGMT_MAD_STATUS_BAD_VERSION			0x0004
-#define IB_MGMT_MAD_STATUS_UNSUPPORTED_METHOD		0x0008
-#define IB_MGMT_MAD_STATUS_UNSUPPORTED_METHOD_ATTRIB	0x000c
-#define IB_MGMT_MAD_STATUS_INVALID_ATTRIB_VALUE		0x001c
-
 /* RMPP information */
 #define IB_MGMT_RMPP_VERSION			1
 
@@ -116,7 +107,7 @@
 #define	IB_MGMT_RMPP_STATUS_ABORT_MAX		127
 
 #define IB_QP0		0
-#define IB_QP1		cpu_to_be32(1)
+#define IB_QP1		__constant_htonl(1)
 #define IB_QP1_QKEY	0x80010000
 #define IB_QP_SET_QKEY	0x80000000
 
@@ -160,7 +151,7 @@ struct ib_rmpp_hdr {
 
 typedef u64 __bitwise ib_sa_comp_mask;
 
-#define IB_SA_COMP_MASK(n) ((__force ib_sa_comp_mask) cpu_to_be64(1ull << (n)))
+#define IB_SA_COMP_MASK(n) ((__force ib_sa_comp_mask) cpu_to_be64(1ull << n))
 
 /*
  * ib_sa_hdr and ib_sa_mad structures must be packed because they have
@@ -299,7 +290,7 @@ static inline void ib_set_rmpp_resptime(struct ib_rmpp_hdr *rmpp_hdr, u8 rtime)
  */
 static inline void ib_set_rmpp_flags(struct ib_rmpp_hdr *rmpp_hdr, u8 flags)
 {
-	rmpp_hdr->rmpp_rtime_flags = (rmpp_hdr->rmpp_rtime_flags & 0xF8) |
+	rmpp_hdr->rmpp_rtime_flags = (rmpp_hdr->rmpp_rtime_flags & 0xF1) |
 				     (flags & 0x7);
 }
 

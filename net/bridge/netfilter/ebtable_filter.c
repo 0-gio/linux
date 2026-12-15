@@ -14,7 +14,8 @@
 #define FILTER_VALID_HOOKS ((1 << NF_BR_LOCAL_IN) | (1 << NF_BR_FORWARD) | \
    (1 << NF_BR_LOCAL_OUT))
 
-static struct ebt_entries initial_chains[] = {
+static struct ebt_entries initial_chains[] =
+{
 	{
 		.name	= "INPUT",
 		.policy	= EBT_ACCEPT,
@@ -29,7 +30,8 @@ static struct ebt_entries initial_chains[] = {
 	},
 };
 
-static struct ebt_replace_kernel initial_table = {
+static struct ebt_replace_kernel initial_table =
+{
 	.name		= "filter",
 	.valid_hooks	= FILTER_VALID_HOOKS,
 	.entries_size	= 3 * sizeof(struct ebt_entries),
@@ -48,89 +50,64 @@ static int check(const struct ebt_table_info *info, unsigned int valid_hooks)
 	return 0;
 }
 
-static const struct ebt_table frame_filter = {
+static struct ebt_table frame_filter =
+{
 	.name		= "filter",
 	.table		= &initial_table,
 	.valid_hooks	= FILTER_VALID_HOOKS,
+	.lock		= __RW_LOCK_UNLOCKED(frame_filter.lock),
 	.check		= check,
 	.me		= THIS_MODULE,
 };
 
 static unsigned int
-ebt_in_hook(const struct nf_hook_ops *ops, struct sk_buff *skb,
-	    const struct net_device *in, const struct net_device *out,
-	    int (*okfn)(struct sk_buff *))
+ebt_hook(unsigned int hook, struct sk_buff *skb, const struct net_device *in,
+   const struct net_device *out, int (*okfn)(struct sk_buff *))
 {
-	return ebt_do_table(ops->hooknum, skb, in, out,
-			    dev_net(in)->xt.frame_filter);
-}
-
-static unsigned int
-ebt_out_hook(const struct nf_hook_ops *ops, struct sk_buff *skb,
-	     const struct net_device *in, const struct net_device *out,
-	     int (*okfn)(struct sk_buff *))
-{
-	return ebt_do_table(ops->hooknum, skb, in, out,
-			    dev_net(out)->xt.frame_filter);
+	return ebt_do_table(hook, skb, in, out, &frame_filter);
 }
 
 static struct nf_hook_ops ebt_ops_filter[] __read_mostly = {
 	{
-		.hook		= ebt_in_hook,
+		.hook		= ebt_hook,
 		.owner		= THIS_MODULE,
-		.pf		= NFPROTO_BRIDGE,
+		.pf		= PF_BRIDGE,
 		.hooknum	= NF_BR_LOCAL_IN,
 		.priority	= NF_BR_PRI_FILTER_BRIDGED,
 	},
 	{
-		.hook		= ebt_in_hook,
+		.hook		= ebt_hook,
 		.owner		= THIS_MODULE,
-		.pf		= NFPROTO_BRIDGE,
+		.pf		= PF_BRIDGE,
 		.hooknum	= NF_BR_FORWARD,
 		.priority	= NF_BR_PRI_FILTER_BRIDGED,
 	},
 	{
-		.hook		= ebt_out_hook,
+		.hook		= ebt_hook,
 		.owner		= THIS_MODULE,
-		.pf		= NFPROTO_BRIDGE,
+		.pf		= PF_BRIDGE,
 		.hooknum	= NF_BR_LOCAL_OUT,
 		.priority	= NF_BR_PRI_FILTER_OTHER,
 	},
-};
-
-static int __net_init frame_filter_net_init(struct net *net)
-{
-	net->xt.frame_filter = ebt_register_table(net, &frame_filter);
-	return IS_ERR_OR_NULL(net->xt.frame_filter);
-}
-
-static void __net_exit frame_filter_net_exit(struct net *net)
-{
-	ebt_unregister_table(net, net->xt.frame_filter);
-}
-
-static struct pernet_operations frame_filter_net_ops = {
-	.init = frame_filter_net_init,
-	.exit = frame_filter_net_exit,
 };
 
 static int __init ebtable_filter_init(void)
 {
 	int ret;
 
-	ret = register_pernet_subsys(&frame_filter_net_ops);
+	ret = ebt_register_table(&frame_filter);
 	if (ret < 0)
 		return ret;
 	ret = nf_register_hooks(ebt_ops_filter, ARRAY_SIZE(ebt_ops_filter));
 	if (ret < 0)
-		unregister_pernet_subsys(&frame_filter_net_ops);
+		ebt_unregister_table(&frame_filter);
 	return ret;
 }
 
 static void __exit ebtable_filter_fini(void)
 {
 	nf_unregister_hooks(ebt_ops_filter, ARRAY_SIZE(ebt_ops_filter));
-	unregister_pernet_subsys(&frame_filter_net_ops);
+	ebt_unregister_table(&frame_filter);
 }
 
 module_init(ebtable_filter_init);

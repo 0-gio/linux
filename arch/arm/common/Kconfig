@@ -1,4 +1,13 @@
-config ICST
+config ARM_GIC
+	bool
+
+config ARM_VIC
+	bool
+
+config ICST525
+	bool
+
+config ICST307
 	bool
 
 config SA1111
@@ -9,7 +18,7 @@ config DMABOUNCE
 	bool
 	select ZONE_DMA
 
-config KRAIT_L2_ACCESSORS
+config TIMER_ACORN
 	bool
 
 config SHARP_LOCOMO
@@ -17,6 +26,10 @@ config SHARP_LOCOMO
 
 config SHARP_PARAM
 	bool
+
+config SHARPSL_PM
+	bool
+	select APM_EMULATION
 
 config SHARP_SCOOP
 	bool

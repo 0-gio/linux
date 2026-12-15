@@ -20,14 +20,12 @@
 #include <linux/kernel.h>
 #include <linux/init.h>
 
-#include <asm/cputype.h>
-#include <asm/system_info.h>
 #include <asm/thread_notify.h>
 
 /*
  * Access to the ThumbEE Handler Base register
  */
-static inline unsigned long teehbr_read(void)
+static inline unsigned long teehbr_read()
 {
 	unsigned long v;
 	asm("mrc	p14, 6, %0, c1, c0, 0\n" : "=r" (v));
@@ -68,7 +66,8 @@ static int __init thumbee_init(void)
 	if (cpu_arch < CPU_ARCH_ARMv7)
 		return 0;
 
-	pfr0 = read_cpuid_ext(CPUID_EXT_PFR0);
+	/* processor feature register 0 */
+	asm("mrc	p15, 0, %0, c0, c1, 0\n" : "=r" (pfr0));
 	if ((pfr0 & 0x0000f000) != 0x00001000)
 		return 0;
 

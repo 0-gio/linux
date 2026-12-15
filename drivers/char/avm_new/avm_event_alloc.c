@@ -16,7 +16,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
-#if defined(__KERNEL__)
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -32,17 +31,39 @@
 #include <linux/wait.h>
 #include <linux/poll.h>
 #include <linux/vmalloc.h>
-#include <asm/atomic.h>
-#endif/*--- #if defined(__KERNEL__) ---*/
 /*--- #include <linux/avm_event.h> ---*/
+#define AVM_EVENT_INTERNAL
+#include <linux/avm_event.h>
 #include "avm_sammel.h"
 #include "avm_event.h"
-#include "avm_event_intern.h"
+#include <asm/atomic.h>
 
-#if defined(__KERNEL__)
+/*------------------------------------------------------------------------------------------*\
+ *  2.6 Kernel H-Files
+\*------------------------------------------------------------------------------------------*/
+#if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
+#endif 
+
+/*------------------------------------------------------------------------------------------*\
+ *  2.4 Kernel H-Files
+\*------------------------------------------------------------------------------------------*/
+#if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE 
+#include <asm/smplock.h>
+#endif 
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE 
+#define LOCAL_LOCK()                    { save_flags(flags); cli(); }
+#define LOCAL_UNLOCK()                  restore_flags(flags)
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#else /*--- #if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE ---*/ 
+extern spinlock_t avm_event_lock;
 #define LOCAL_LOCK()                    spin_lock_irqsave(&avm_event_lock, flags)
 #define LOCAL_UNLOCK()                  spin_unlock_irqrestore(&avm_event_lock, flags)
-#endif/*--- #if defined(__KERNEL__) ---*/
+#endif /*--- #else ---*/ /*--- #if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE ---*/ 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static struct _avm_event_item *Items;

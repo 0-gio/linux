@@ -72,9 +72,10 @@ config ATM_BR2684_IPFILTER
 	  large number of IP-only vcc's.  Do not enable this unless you are sure
 	  you know what you are doing.
 
-config LTQ_OAM
-        tristate "LTQ OAM support"
-        depends on ATM && NET
-        default y
-        ---help---
-        LTQ OAM support
+
+
+if LANTIQ
+#IFX plaform specific
+source "net/atm/Kconfig.ifx"
+endif
+

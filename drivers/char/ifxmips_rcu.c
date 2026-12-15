@@ -39,7 +39,7 @@
 
 #define IFX_RCU_VER_MAJOR               1
 #define IFX_RCU_VER_MID                 0
-#define IFX_RCU_VER_MINOR               7
+#define IFX_RCU_VER_MINOR               6
 
 
 
@@ -52,8 +52,6 @@
 /*
  *  Common Head File
  */
-#include <linux/version.h>
-#include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/errno.h>
@@ -61,13 +59,9 @@
 #include <linux/init.h>
 #include <linux/ioctl.h>
 #include <linux/kallsyms.h>
-//#include <asm/semaphore.h>
-//#include <asm/uaccess.h>
+//#include <linux/semaphore.h>
+//#include <uaccess.h>
 #include <asm/delay.h>
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0)
-#include <linux/slab.h>
-#endif
 
 /*
  *  Chip Specific Head File
@@ -98,17 +92,15 @@
  */
 static int ifx_rcu_open(struct inode *inode, struct file *filep);
 static int ifx_rcu_release(struct inode *inode, struct file *filelp);
-static long ifx_rcu_ioctl(struct file *filp, unsigned int cmd, unsigned long arg);
+static int ifx_rcu_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned long arg);
 
 /*
  *  Proc File Functions
  */
 static inline void proc_file_create(void);
 static inline void proc_file_delete(void);
-#ifdef TODO
 static int proc_read_version(char *, char **, off_t, int, int *, void *);
 static int proc_read_domain(char *, char **, off_t, int, int *, void *);
-#endif /* TODO */
 
 /*
  *  Proc Help Functions
@@ -143,7 +135,7 @@ static IFX_RCU_DECLARE_MODULE_NAME(g_rcu_module_name);
 static struct file_operations g_rcu_fops = {
     .open    = ifx_rcu_open,
     .release = ifx_rcu_release,
-    .compat_ioctl = ifx_rcu_ioctl,
+    .ioctl   = ifx_rcu_ioctl
 };
 
 static unsigned int g_dbg_enable = DBG_ENABLE_MASK_ERR;
@@ -168,9 +160,9 @@ static int ifx_rcu_release(struct inode *inode, struct file *filelp)
     return IFX_SUCCESS;
 }
 
-static long ifx_rcu_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static int ifx_rcu_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned long arg)
 {
-    long ret;
+    int ret;
 
     //  check magic number
     if ( _IOC_TYPE(cmd) != IFX_RCU_IOC_MAGIC )
@@ -218,7 +210,6 @@ static inline void proc_file_create(void)
 {
     g_rcu_dir = proc_mkdir("driver/ifx_rcu", NULL);
 
-#ifdef TODO
     create_proc_read_entry("version",
                             0,
                             g_rcu_dir,
@@ -230,21 +221,17 @@ static inline void proc_file_create(void)
                             g_rcu_dir,
                             proc_read_domain,
                             NULL);
-#endif /* TODO */
 }
 
 static inline void proc_file_delete(void)
 {
-#ifdef TODO
     remove_proc_entry("domain", g_rcu_dir);
 
     remove_proc_entry("version", g_rcu_dir);
-#endif /* TODO */
 
     remove_proc_entry("driver/ifx_rcu", NULL);
 }
 
-#ifdef TODO
 static int proc_read_version(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 {
     int len = 0;
@@ -316,7 +303,6 @@ static int proc_read_domain(char *page, char **start, off_t off, int count, int 
 PROC_READ_DOMAIN_OVERRUN_END:
     return len - llen - off;
 }
-#endif /* TODO */
 
 static inline int print_reset_domain(char *buf, int i)
 {
@@ -456,7 +442,7 @@ unsigned int ifx_rcu_rst_stat_read(void)
     spin_lock_irqsave(&g_rcu_register_lock, sys_flags);
     ret = IFX_REG_R32(IFX_RCU_RST_STAT);
     spin_unlock_irqrestore(&g_rcu_register_lock, sys_flags);
-    /*--- printk("IFX_RCU_RST_REQ %x\n", IFX_REG_R32(IFX_RCU_RST_REQ)); ---*/
+
     return ret;
 }
 EXPORT_SYMBOL(ifx_rcu_rst_stat_read);
@@ -698,14 +684,7 @@ static void __exit ifx_rcu_exit(void)
 
     proc_file_delete();
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-    if ( unregister_chrdev(IFX_RCU_MAJOR, "ifx_rcu") ) {
-        err("Can not register RCU device (major %d)!", IFX_RCU_MAJOR);
-        return;
-    }
-#else
     unregister_chrdev(IFX_RCU_MAJOR, "ifx_rcu");
-#endif
 
     for ( i = 0; i < NUM_ENTITY(g_rcu_domains); i++ ) {
         for ( p_free = p_cur = g_rcu_domains[i].handlers; p_cur != NULL; p_free = p_cur) {
@@ -715,6 +694,6 @@ static void __exit ifx_rcu_exit(void)
     }
 }
 
-pure_initcall(ifx_rcu_pre_init);   //  to be called earlier than other drivers as well as kernel modules
+postcore_initcall(ifx_rcu_pre_init);   //  to be called earlier than other drivers as well as kernel modules
 module_init(ifx_rcu_init);
 module_exit(ifx_rcu_exit);

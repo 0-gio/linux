@@ -15,10 +15,11 @@
 #include <linux/init.h>
 #include <linux/i2c.h>
 #include <linux/i2c-algo-bit.h>
-#include <linux/io.h>
 
 #include <mach/hardware.h>
+#include <asm/io.h>
 #include <asm/hardware/ioc.h>
+#include <asm/system.h>
 
 #define FORCE_ONES	0xdc
 #define SCL		0x02
@@ -78,10 +79,11 @@ static struct i2c_algo_bit_data ioc_data = {
 	.getsda		= ioc_getsda,
 	.getscl		= ioc_getscl,
 	.udelay		= 80,
-	.timeout	= HZ,
+	.timeout	= 100
 };
 
 static struct i2c_adapter ioc_ops = {
+	.id			= I2C_HW_B_IOC,
 	.nr			= 0,
 	.algo_data		= &ioc_data,
 };

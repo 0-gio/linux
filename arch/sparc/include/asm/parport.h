@@ -103,7 +103,7 @@ static inline unsigned int get_dma_residue(unsigned int dmanr)
 	return ebus_dma_residue(&sparc_ebus_dmas[dmanr].info);
 }
 
-static int ecpp_probe(struct platform_device *op)
+static int __devinit ecpp_probe(struct of_device *op, const struct of_device_id *match)
 {
 	unsigned long base = op->resource[0].start;
 	unsigned long config = op->resource[1].start;
@@ -113,11 +113,11 @@ static int ecpp_probe(struct platform_device *op)
 	struct parport *p;
 	int slot, err;
 
-	parent = op->dev.of_node->parent;
+	parent = op->node->parent;
 	if (!strcmp(parent->name, "dma")) {
 		p = parport_pc_probe_port(base, base + 0x400,
-					  op->archdata.irqs[0], PARPORT_DMA_NOFIFO,
-					  op->dev.parent->parent, 0);
+					  op->irqs[0], PARPORT_DMA_NOFIFO,
+					  op->dev.parent->parent);
 		if (!p)
 			return -ENOMEM;
 		dev_set_drvdata(&op->dev, p);
@@ -166,10 +166,9 @@ static int ecpp_probe(struct platform_device *op)
 		       0, PTR_LPT_REG_DIR);
 
 	p = parport_pc_probe_port(base, base + 0x400,
-				  op->archdata.irqs[0],
+				  op->irqs[0],
 				  slot,
-				  op->dev.parent,
-				  0);
+				  op->dev.parent);
 	err = -ENOMEM;
 	if (!p)
 		goto out_disable_irq;
@@ -192,7 +191,7 @@ out_err:
 	return err;
 }
 
-static int ecpp_remove(struct platform_device *op)
+static int __devexit ecpp_remove(struct of_device *op)
 {
 	struct parport *p = dev_get_drvdata(&op->dev);
 	int slot = p->dma;
@@ -228,26 +227,21 @@ static const struct of_device_id ecpp_match[] = {
 		.name = "parallel",
 		.compatible = "ns87317-ecpp",
 	},
-	{
-		.name = "parallel",
-		.compatible = "pnpALI,1533,3",
-	},
 	{},
 };
 
-static struct platform_driver ecpp_driver = {
-	.driver = {
-		.name = "ecpp",
-		.owner = THIS_MODULE,
-		.of_match_table = ecpp_match,
-	},
+static struct of_platform_driver ecpp_driver = {
+	.name			= "ecpp",
+	.match_table		= ecpp_match,
 	.probe			= ecpp_probe,
-	.remove			= ecpp_remove,
+	.remove			= __devexit_p(ecpp_remove),
 };
 
 static int parport_pc_find_nonpci_ports(int autoirq, int autodma)
 {
-	return platform_driver_register(&ecpp_driver);
+	of_register_driver(&ecpp_driver, &of_bus_type);
+
+	return 0;
 }
 
 #endif /* !(_ASM_SPARC64_PARPORT_H */

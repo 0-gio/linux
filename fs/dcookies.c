@@ -13,7 +13,7 @@
  */
 
 #include <linux/syscalls.h>
-#include <linux/export.h>
+#include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/list.h>
 #include <linux/mount.h>
@@ -25,7 +25,6 @@
 #include <linux/dcookies.h>
 #include <linux/mutex.h>
 #include <linux/path.h>
-#include <linux/compat.h>
 #include <asm/uaccess.h>
 
 /* The dcookies are allocated from a kmem_cache and
@@ -94,15 +93,10 @@ static struct dcookie_struct *alloc_dcookie(struct path *path)
 {
 	struct dcookie_struct *dcs = kmem_cache_alloc(dcookie_cache,
 							GFP_KERNEL);
-	struct dentry *d;
 	if (!dcs)
 		return NULL;
 
-	d = path->dentry;
-	spin_lock(&d->d_lock);
-	d->d_flags |= DCACHE_COOKIE;
-	spin_unlock(&d->d_lock);
-
+	path->dentry->d_cookie = dcs;
 	dcs->path = *path;
 	path_get(path);
 	hash_dcookie(dcs);
@@ -125,14 +119,14 @@ int get_dcookie(struct path *path, unsigned long *cookie)
 		goto out;
 	}
 
-	if (path->dentry->d_flags & DCACHE_COOKIE) {
-		dcs = find_dcookie((unsigned long)path->dentry);
-	} else {
+	dcs = path->dentry->d_cookie;
+
+	if (!dcs)
 		dcs = alloc_dcookie(path);
-		if (!dcs) {
-			err = -ENOMEM;
-			goto out;
-		}
+
+	if (!dcs) {
+		err = -ENOMEM;
+		goto out;
 	}
 
 	*cookie = dcookie_value(dcs);
@@ -146,7 +140,7 @@ out:
 /* And here is where the userspace process can look up the cookie value
  * to retrieve the path.
  */
-SYSCALL_DEFINE3(lookup_dcookie, u64, cookie64, char __user *, buf, size_t, len)
+SYSCALL_DEFINE(lookup_dcookie)(u64 cookie64, char __user * buf, size_t len)
 {
 	unsigned long cookie = (unsigned long)cookie64;
 	int err = -EINVAL;
@@ -179,8 +173,6 @@ SYSCALL_DEFINE3(lookup_dcookie, u64, cookie64, char __user *, buf, size_t, len)
 	/* FIXME: (deleted) ? */
 	path = d_path(&dcs->path, kbuf, PAGE_SIZE);
 
-	mutex_unlock(&dcookie_mutex);
-
 	if (IS_ERR(path)) {
 		err = PTR_ERR(path);
 		goto out_free;
@@ -197,21 +189,16 @@ SYSCALL_DEFINE3(lookup_dcookie, u64, cookie64, char __user *, buf, size_t, len)
 
 out_free:
 	kfree(kbuf);
-	return err;
 out:
 	mutex_unlock(&dcookie_mutex);
 	return err;
 }
-
-#ifdef CONFIG_COMPAT
-COMPAT_SYSCALL_DEFINE4(lookup_dcookie, u32, w0, u32, w1, char __user *, buf, compat_size_t, len)
+#ifdef CONFIG_HAVE_SYSCALL_WRAPPERS
+asmlinkage long SyS_lookup_dcookie(u64 cookie64, long buf, long len)
 {
-#ifdef __BIG_ENDIAN
-	return sys_lookup_dcookie(((u64)w0 << 32) | w1, buf, len);
-#else
-	return sys_lookup_dcookie(((u64)w1 << 32) | w0, buf, len);
-#endif
+	return SYSC_lookup_dcookie(cookie64, (char __user *) buf, (size_t) len);
 }
+SYSCALL_ALIAS(sys_lookup_dcookie, SyS_lookup_dcookie);
 #endif
 
 static int dcookie_init(void)
@@ -270,12 +257,7 @@ out_kmem:
 
 static void free_dcookie(struct dcookie_struct * dcs)
 {
-	struct dentry *d = dcs->path.dentry;
-
-	spin_lock(&d->d_lock);
-	d->d_flags &= ~DCACHE_COOKIE;
-	spin_unlock(&d->d_lock);
-
+	dcs->path.dentry->d_cookie = NULL;
 	path_put(&dcs->path);
 	kmem_cache_free(dcookie_cache, dcs);
 }

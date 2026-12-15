@@ -1,1 +1,1 @@
-../../drivers/char/avm_new/avm_event.h
+../../drivers/char/avm_new/linux_avm_event.h

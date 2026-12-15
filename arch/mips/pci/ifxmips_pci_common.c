@@ -19,76 +19,88 @@
 ** $Version $Date        $Author         $Comment
 ** 0.0.1    30 Jun,2009  Lei Chuanhua    Initial version
 *******************************************************************************/
-
-#include <linux/kernel.h>
-#include <linux/init.h>
-#include <linux/pci.h>
-#include <linux/interrupt.h>
-#include <linux/time.h>
-#include <linux/delay.h>
+/*!
+  \file ifxmips_pci_common.c
+  \ingroup IFX_PCI_COM
+  \brief PCI/PCIe bus driver common OS interface file
+*/
+#ifndef AUTOCONF_INCLUDED
+#include <linux/config.h>
+#endif /* AUTOCONF_INCLUDED */
+#include <linux/kernel.h> 
+#include <linux/init.h> 
+#include <linux/pci.h> 
+#include <linux/interrupt.h> 
+#include <linux/time.h> 
+#include <linux/delay.h> 
 
 #include "ifxmips_pci_common.h"
 
-/**
+/** 
  * \fn int __init pcibios_map_irq(struct pci_dev *dev, u8 slot, u8 pin)
- * \brief Map a PCI device to the appropriate interrupt line
- *
- * \param dev    The Linux PCI device structure for the device to map
- * \param slot   The slot number for this device on __BUS 0__. Linux
- *               enumerates through all the bridges and figures out the
- *               slot on Bus 0 where this device eventually hooks to.
- * \param pin    The PCI interrupt pin read from the device, then swizzled
- *               as it goes through each bridge.
- * \return Interrupt number for the device
+ * \brief Map a PCI device to the appropriate interrupt line 
+ * 
+ * \param dev    The Linux PCI device structure for the device to map 
+ * \param slot   The slot number for this device on __BUS 0__. Linux 
+ *               enumerates through all the bridges and figures out the 
+ *               slot on Bus 0 where this device eventually hooks to. 
+ * \param pin    The PCI interrupt pin read from the device, then swizzled 
+ *               as it goes through each bridge. 
+ * \return Interrupt number for the device 
  * \ingroup IFX_PCI_COM_OS
- */
-int __init pcibios_map_irq(IFX_PCI_CONST struct pci_dev *dev, u8 slot, u8 pin)
+ */ 
+int __init
+pcibios_map_irq(IFX_PCI_CONST struct pci_dev *dev, u8 slot, u8 pin)
 {
-	int pos;
-	struct pci_dev *pdev = (struct pci_dev *)dev;
-
-	/* Check PCIe capability */
-	pos = pci_find_capability(pdev, PCI_CAP_ID_EXP);
-	if (pos <= 0) {		/* Normal PCI */
-#ifdef CONFIG_IFX_PCI
-		return ifx_pci_bios_map_irq(dev, slot, pin);
-#else
-		return 0;
-#endif
-	} else {		/* PCIe */
-#ifdef CONFIG_IFX_PCIE
-		return ifx_pcie_bios_map_irq(dev, slot, pin);
-#else
-		return 0;
-#endif
-	}
+    int pos;
+    struct pci_dev *pdev = (struct pci_dev *)dev;
+    
+    /* Check PCIe capability */    
+    pos = pci_find_capability(pdev, PCI_CAP_ID_EXP);
+    if (pos <= 0) { /* Normal PCI */
+    #ifdef CONFIG_IFX_PCI
+        return ifx_pci_bios_map_irq(dev, slot, pin);
+    #else
+        return 0;
+    #endif
+    }
+    else { /* PCIe */
+    #ifdef CONFIG_IFX_PCIE
+        return ifx_pcie_bios_map_irq(dev, slot, pin);
+    #else
+        return 0;
+    #endif
+    }
 }
 
-/**
+/** 
  * \fn int pcibios_plat_dev_init(struct pci_dev *dev)
- * \brief Called to perform platform specific PCI setup
- *
+ * \brief Called to perform platform specific PCI setup 
+ * 
  * \param dev The Linux PCI device structure for the device to map
  * \return  0 OK
  * \ingroup IFX_PCI_COM_OS
- */
-int pcibios_plat_dev_init(struct pci_dev *dev)
+ */ 
+int 
+pcibios_plat_dev_init(struct pci_dev *dev)
 {
-	int pos;
-
-	pos = pci_find_capability(dev, PCI_CAP_ID_EXP);
-	if (pos <= 0) {
-#ifdef CONFIG_IFX_PCI
-		ifx_pci_bios_plat_dev_init(dev);
-#else
-		return 0;
-#endif
-	} else {
-#ifdef CONFIG_IFX_PCIE
-		ifx_pcie_bios_plat_dev_init(dev);
-#else
-		return 0;
-#endif
-	}
-	return 0;
+    int pos;
+    
+    pos = pci_find_capability(dev, PCI_CAP_ID_EXP);
+    if (pos <= 0) {
+    #ifdef CONFIG_IFX_PCI     
+        ifx_pci_bios_plat_dev_init(dev);
+    #else
+        return 0;
+    #endif
+    }
+    else {
+    #ifdef CONFIG_IFX_PCIE
+        ifx_pcie_bios_plat_dev_init(dev);
+    #else
+        return 0;
+    #endif
+    }
+    return 0;
 }
+

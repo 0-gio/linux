@@ -33,11 +33,9 @@
 #define MAX_WDT_NAME_LEN        64
 #define MAX_WDT_APPLS           31   /*--- Position 31 ist fuer init-ueberwachung reserviert ---*/
 
-#if defined(CONFIG_GRX5) 
-#define WDT_DEFAULT_TIME  2
-#elif defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_LANTIQ) || defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79) || defined(CONFIG_ARCH_IPQ40XX)
+#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_LANTIQ) || defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
 #define WDT_DEFAULT_TIME  5
-#elif defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_ARCH_GEN3) || defined(CONFIG_MACH_BCM963138)
+#elif defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6)
 #define WDT_DEFAULT_TIME  10
 #else /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
 #define WDT_DEFAULT_TIME  20
@@ -106,16 +104,6 @@ void ar7wdt_hw_reboot(void);
 void ar7wdt_hw_deinit(void);
 void ar7wdt_hw_init(void);
 int ar7wdt_hw_is_wdt_running(void);
-
-
-#if defined(CONFIG_AVM_FASTIRQ)
-/**--------------------------------------------------------------------------------**\
- * der (pseudo-)nmi-handler ueber fastirq
-\**--------------------------------------------------------------------------------**/
-int register_nmi_notifier(struct notifier_block *nb);
-#endif /*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-
-
 
 
 #endif /*--- #ifndef _linux_ar7wdt_h_ ---*/

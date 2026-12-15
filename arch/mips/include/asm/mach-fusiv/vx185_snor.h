@@ -18,9 +18,4 @@ struct vx185_snor_platform {
     struct mtd_partition    *partitions;
 };
 
-struct vx185_snor_ctx {
-    struct mtd_info *mtd;
-    unsigned int panic_mode;
-};
-
 #endif // __VX185_SPI0_SNOR

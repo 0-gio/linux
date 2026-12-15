@@ -36,10 +36,10 @@
 
 #include <linux/ipmi_msgdefs.h>
 #include <linux/proc_fs.h>
+#include <linux/module.h>
+#include <linux/device.h>
 #include <linux/platform_device.h>
-#include <linux/ipmi.h>
-
-struct device;
+#include <linux/ipmi_smi.h>
 
 /* This files describes the interface for IPMI system management interface
    drivers to bind into the IPMI message handler. */
@@ -86,13 +86,6 @@ struct ipmi_smi_handlers {
 	   this call. */
 	int (*start_processing)(void       *send_info,
 				ipmi_smi_t new_intf);
-
-	/*
-	 * Get the detailed private info of the low level interface and store
-	 * it into the structure of ipmi_smi_data. For example: the
-	 * ACPI device handle will be returned for the pnp_acpi IPMI device.
-	 */
-	int (*get_smi_info)(void *send_info, struct ipmi_smi_info *data);
 
 	/* Called to enqueue an SMI message to be sent.  This
 	   operation is not allowed to fail.  If an error occurs, it
@@ -216,7 +209,7 @@ int ipmi_unregister_smi(ipmi_smi_t intf);
 
 /*
  * The lower layer reports received messages through this interface.
- * The data_size should be zero if this is an asynchronous message.  If
+ * The data_size should be zero if this is an asyncronous message.  If
  * the lower layer gets an error sending a message, it should format
  * an error response in the message response.
  */
@@ -236,7 +229,7 @@ static inline void ipmi_free_smi_msg(struct ipmi_smi_msg *msg)
    directory for this interface.  Note that the entry will
    automatically be dstroyed when the interface is destroyed. */
 int ipmi_smi_add_proc_entry(ipmi_smi_t smi, char *name,
-			    const struct file_operations *proc_ops,
-			    void *data);
+			    read_proc_t *read_proc,
+			    void *data, struct module *owner);
 
 #endif /* __LINUX_IPMI_SMI_H */

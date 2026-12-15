@@ -53,7 +53,7 @@
  *	a11/ original length
  */
 
-#include <variant/core.h>
+#include <asm/variant/core.h>
 
 #ifdef __XTENSA_EB__
 #define ALIGN(R, W0, W1) src	R, W0, W1
@@ -318,3 +318,4 @@ l_fixup:
 	/* Ignore memset return value in a6. */
 	/* a2 still contains bytes not copied. */
 	retw
+

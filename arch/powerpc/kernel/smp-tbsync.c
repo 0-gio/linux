@@ -10,8 +10,7 @@
 #include <linux/smp.h>
 #include <linux/unistd.h>
 #include <linux/init.h>
-#include <linux/slab.h>
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 #include <asm/smp.h>
 #include <asm/time.h>
 
@@ -36,13 +35,13 @@ static struct {
 
 static volatile int		running;
 
-static void enter_contest(u64 mark, long add)
+static void __devinit enter_contest(u64 mark, long add)
 {
 	while (get_tb() < mark)
 		tbsync->race_result = add;
 }
 
-void smp_generic_take_timebase(void)
+void __devinit smp_generic_take_timebase(void)
 {
 	int cmd;
 	u64 tb;
@@ -75,7 +74,7 @@ void smp_generic_take_timebase(void)
 	local_irq_restore(flags);
 }
 
-static int start_contest(int cmd, long offset, int num)
+static int __devinit start_contest(int cmd, long offset, int num)
 {
 	int i, score=0;
 	u64 tb;
@@ -110,11 +109,11 @@ static int start_contest(int cmd, long offset, int num)
 	return score;
 }
 
-void smp_generic_give_timebase(void)
+void __devinit smp_generic_give_timebase(void)
 {
 	int i, score, score2, old, min=0, max=5000, offset=1000;
 
-	pr_debug("Software timebase sync\n");
+	printk("Synchronizing timebase\n");
 
 	/* if this fails then this kernel won't work anyway... */
 	tbsync = kzalloc( sizeof(*tbsync), GFP_KERNEL );
@@ -124,13 +123,13 @@ void smp_generic_give_timebase(void)
 	while (!tbsync->ack)
 		barrier();
 
-	pr_debug("Got ack\n");
+	printk("Got ack\n");
 
 	/* binary search */
 	for (old = -1; old != offset ; offset = (min+max) / 2) {
 		score = start_contest(kSetAndTest, offset, NUM_ITER);
 
-		pr_debug("score %d, offset %d\n", score, offset );
+		printk("score %d, offset %d\n", score, offset );
 
 		if( score > 0 )
 			max = offset;
@@ -141,8 +140,8 @@ void smp_generic_give_timebase(void)
 	score = start_contest(kSetAndTest, min, NUM_ITER);
 	score2 = start_contest(kSetAndTest, max, NUM_ITER);
 
-	pr_debug("Min %d (score %d), Max %d (score %d)\n",
-		 min, score, max, score2);
+	printk("Min %d (score %d), Max %d (score %d)\n",
+	       min, score, max, score2);
 	score = abs(score);
 	score2 = abs(score2);
 	offset = (score < score2) ? min : max;
@@ -156,7 +155,7 @@ void smp_generic_give_timebase(void)
 		if (score2 <= score || score2 < 20)
 			break;
 	}
-	pr_debug("Final offset: %d (%d/%d)\n", offset, score2, NUM_ITER );
+	printk("Final offset: %d (%d/%d)\n", offset, score2, NUM_ITER );
 
 	/* exiting */
 	tbsync->cmd = kExit;

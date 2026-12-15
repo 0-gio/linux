@@ -221,9 +221,11 @@ static struct ifx_usif_sflash_manufacturer_info __devinitdata flash_manufacturer
     },
 };
 
+#ifdef CONFIG_MTD_PARTITIONS
 #ifdef CONFIG_MTD_CMDLINE_PARTS
 static const char *part_probes[] = { "cmdlinepart", NULL };
 #endif 
+#endif /* CONFIG_MTD_PARTITIONS */
 
 #ifdef IFX_SPI_FLASH_DBG
 static void 
@@ -972,18 +974,22 @@ ifx_usif_spi_flash_init (void)
     }
 #endif  /* IFX_SPI_FLASH_DBG */
 
+#ifdef CONFIG_MTD_PARTITIONS
+
 #ifdef CONFIG_MTD_CMDLINE_PARTS
     np = parse_mtd_partitions(mtd, part_probes, &spi_sflash->parsed_parts, 0);
     if (np > 0) {
-        mtd_device_register(mtd, spi_sflash->parsed_parts, np);
+        add_mtd_partitions(mtd, spi_sflash->parsed_parts, np);
     }
     else {
         printk(KERN_ERR "%s: No valid partition table found in command line\n", __func__);
         goto err5;
     }
 #else
-    mtd_device_register(mtd, g_ifx_mtd_spi_partitions[index], ARRAY_SIZE(g_ifx_mtd_spi_partitions[index]));
+    add_mtd_partitions(mtd, g_ifx_mtd_spi_partitions[index], ARRAY_SIZE(g_ifx_mtd_spi_partitions[index]));
 #endif /* CONFIG_MTD_CMDLINE_PARTS */
+
+#endif /* CONFIG_MTD_PARTITIONS */
 
     spi_sflash->mtd = mtd;
     ifx_spi_flash_version();

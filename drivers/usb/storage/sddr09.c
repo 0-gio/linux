@@ -41,69 +41,23 @@
  */
 
 #include <linux/errno.h>
-#include <linux/module.h>
 #include <linux/slab.h>
 
 #include <scsi/scsi.h>
 #include <scsi/scsi_cmnd.h>
-#include <scsi/scsi_device.h>
 
 #include "usb.h"
 #include "transport.h"
 #include "protocol.h"
 #include "debug.h"
-
-MODULE_DESCRIPTION("Driver for SanDisk SDDR-09 SmartMedia reader");
-MODULE_AUTHOR("Andries Brouwer <aeb@cwi.nl>, Robert Baruch <autophile@starband.net>");
-MODULE_LICENSE("GPL");
-
-static int usb_stor_sddr09_dpcm_init(struct us_data *us);
-static int sddr09_transport(struct scsi_cmnd *srb, struct us_data *us);
-static int usb_stor_sddr09_init(struct us_data *us);
-
-
-/*
- * The table of devices
- */
-#define UNUSUAL_DEV(id_vendor, id_product, bcdDeviceMin, bcdDeviceMax, \
-		    vendorName, productName, useProtocol, useTransport, \
-		    initFunction, flags) \
-{ USB_DEVICE_VER(id_vendor, id_product, bcdDeviceMin, bcdDeviceMax), \
-  .driver_info = (flags) }
-
-static struct usb_device_id sddr09_usb_ids[] = {
-#	include "unusual_sddr09.h"
-	{ }		/* Terminating entry */
-};
-MODULE_DEVICE_TABLE(usb, sddr09_usb_ids);
-
-#undef UNUSUAL_DEV
-
-/*
- * The flags table
- */
-#define UNUSUAL_DEV(idVendor, idProduct, bcdDeviceMin, bcdDeviceMax, \
-		    vendor_name, product_name, use_protocol, use_transport, \
-		    init_function, Flags) \
-{ \
-	.vendorName = vendor_name,	\
-	.productName = product_name,	\
-	.useProtocol = use_protocol,	\
-	.useTransport = use_transport,	\
-	.initFunction = init_function,	\
-}
-
-static struct us_unusual_dev sddr09_unusual_dev_list[] = {
-#	include "unusual_sddr09.h"
-	{ }		/* Terminating entry */
-};
-
-#undef UNUSUAL_DEV
+#include "sddr09.h"
 
 
 #define short_pack(lsb,msb) ( ((u16)(lsb)) | ( ((u16)(msb))<<8 ) )
 #define LSB_of(s) ((s)&0xFF)
 #define MSB_of(s) ((s)>>8)
+
+/* #define US_DEBUGP printk */
 
 /*
  * First some stuff that does not belong here:
@@ -345,7 +299,7 @@ sddr09_test_unit_ready(struct us_data *us) {
 
 	result = sddr09_send_scsi_command(us, command, 6);
 
-	usb_stor_dbg(us, "sddr09_test_unit_ready returns %d\n", result);
+	US_DEBUGP("sddr09_test_unit_ready returns %d\n", result);
 
 	return result;
 }
@@ -421,8 +375,8 @@ sddr09_readX(struct us_data *us, int x, unsigned long fromaddress,
 	result = sddr09_send_scsi_command(us, command, 12);
 
 	if (result) {
-		usb_stor_dbg(us, "Result for send_control in sddr09_read2%d %d\n",
-			     x, result);
+		US_DEBUGP("Result for send_control in sddr09_read2%d %d\n",
+			  x, result);
 		return result;
 	}
 
@@ -430,8 +384,8 @@ sddr09_readX(struct us_data *us, int x, unsigned long fromaddress,
 				       buf, bulklen, use_sg, NULL);
 
 	if (result != USB_STOR_XFER_GOOD) {
-		usb_stor_dbg(us, "Result for bulk_transfer in sddr09_read2%d %d\n",
-			     x, result);
+		US_DEBUGP("Result for bulk_transfer in sddr09_read2%d %d\n",
+			  x, result);
 		return -EIO;
 	}
 	return 0;
@@ -492,7 +446,8 @@ sddr09_read22(struct us_data *us, unsigned long fromaddress,
 	      int nr_of_pages, int pageshift, unsigned char *buf, int use_sg) {
 
 	int bulklen = (nr_of_pages << pageshift) + (nr_of_pages << CONTROL_SHIFT);
-	usb_stor_dbg(us, "reading %d pages, %d bytes\n", nr_of_pages, bulklen);
+	US_DEBUGP("sddr09_read22: reading %d pages, %d bytes\n",
+		  nr_of_pages, bulklen);
 	return sddr09_readX(us, 2, fromaddress, nr_of_pages, bulklen,
 			    buf, use_sg);
 }
@@ -535,7 +490,7 @@ sddr09_erase(struct us_data *us, unsigned long Eaddress) {
 	unsigned char *command = us->iobuf;
 	int result;
 
-	usb_stor_dbg(us, "erase address %lu\n", Eaddress);
+	US_DEBUGP("sddr09_erase: erase address %lu\n", Eaddress);
 
 	memset(command, 0, 12);
 	command[0] = 0xEA;
@@ -548,8 +503,8 @@ sddr09_erase(struct us_data *us, unsigned long Eaddress) {
 	result = sddr09_send_scsi_command(us, command, 12);
 
 	if (result)
-		usb_stor_dbg(us, "Result for send_control in sddr09_erase %d\n",
-			     result);
+		US_DEBUGP("Result for send_control in sddr09_erase %d\n",
+			  result);
 
 	return result;
 }
@@ -606,8 +561,8 @@ sddr09_writeX(struct us_data *us,
 	result = sddr09_send_scsi_command(us, command, 12);
 
 	if (result) {
-		usb_stor_dbg(us, "Result for send_control in sddr09_writeX %d\n",
-			     result);
+		US_DEBUGP("Result for send_control in sddr09_writeX %d\n",
+			  result);
 		return result;
 	}
 
@@ -615,8 +570,8 @@ sddr09_writeX(struct us_data *us,
 				       buf, bulklen, use_sg, NULL);
 
 	if (result != USB_STOR_XFER_GOOD) {
-		usb_stor_dbg(us, "Result for bulk_transfer in sddr09_writeX %d\n",
-			     result);
+		US_DEBUGP("Result for bulk_transfer in sddr09_writeX %d\n",
+			  result);
 		return -EIO;
 	}
 	return 0;
@@ -684,8 +639,8 @@ sddr09_read_sg_test_only(struct us_data *us) {
 	result = sddr09_send_scsi_command(us, command, 4*nsg+3);
 
 	if (result) {
-		usb_stor_dbg(us, "Result for send_control in sddr09_read_sg %d\n",
-			     result);
+		US_DEBUGP("Result for send_control in sddr09_read_sg %d\n",
+			  result);
 		return result;
 	}
 
@@ -697,8 +652,8 @@ sddr09_read_sg_test_only(struct us_data *us) {
 				       buf, bulklen, NULL);
 	kfree(buf);
 	if (result != USB_STOR_XFER_GOOD) {
-		usb_stor_dbg(us, "Result for bulk_transfer in sddr09_read_sg %d\n",
-			     result);
+		US_DEBUGP("Result for bulk_transfer in sddr09_read_sg %d\n",
+			  result);
 		return -EIO;
 	}
 
@@ -724,7 +679,7 @@ sddr09_read_status(struct us_data *us, unsigned char *status) {
 	unsigned char *data = us->iobuf;
 	int result;
 
-	usb_stor_dbg(us, "Reading status...\n");
+	US_DEBUGP("Reading status...\n");
 
 	memset(command, 0, 12);
 	command[0] = 0xEC;
@@ -767,7 +722,7 @@ sddr09_read_data(struct us_data *us,
 	len = min(sectors, (unsigned int) info->blocksize) * info->pagesize;
 	buffer = kmalloc(len, GFP_NOIO);
 	if (buffer == NULL) {
-		printk(KERN_WARNING "sddr09_read_data: Out of memory\n");
+		printk("sddr09_read_data: Out of memory\n");
 		return -ENOMEM;
 	}
 
@@ -786,8 +741,8 @@ sddr09_read_data(struct us_data *us,
 
 		/* Not overflowing capacity? */
 		if (lba >= maxlba) {
-			usb_stor_dbg(us, "Error: Requested lba %u exceeds maximum %u\n",
-				     lba, maxlba);
+			US_DEBUGP("Error: Requested lba %u exceeds "
+				  "maximum %u\n", lba, maxlba);
 			result = -EIO;
 			break;
 		}
@@ -797,8 +752,8 @@ sddr09_read_data(struct us_data *us,
 
 		if (pba == UNDEF) {	/* this lba was never written */
 
-			usb_stor_dbg(us, "Read %d zero pages (LBA %d) page %d\n",
-				     pages, lba, page);
+			US_DEBUGP("Read %d zero pages (LBA %d) page %d\n",
+				  pages, lba, page);
 
 			/* This is not really an error. It just means
 			   that the block has never been written.
@@ -808,8 +763,9 @@ sddr09_read_data(struct us_data *us,
 			memset(buffer, 0, len);
 
 		} else {
-			usb_stor_dbg(us, "Read %d pages, from PBA %d (LBA %d) page %d\n",
-				     pages, pba, lba, page);
+			US_DEBUGP("Read %d pages, from PBA %d"
+				  " (LBA %d) page %d\n",
+				  pages, pba, lba, page);
 
 			address = ((pba << info->blockshift) + page) << 
 				info->pageshift;
@@ -881,8 +837,7 @@ sddr09_write_lba(struct us_data *us, unsigned int lba,
 	if (pba == UNDEF) {
 		pba = sddr09_find_unused_pba(info, lba);
 		if (!pba) {
-			printk(KERN_WARNING
-			       "sddr09_write_lba: Out of unused blocks\n");
+			printk("sddr09_write_lba: Out of unused blocks\n");
 			return -ENOSPC;
 		}
 		info->pba_to_lba[pba] = lba;
@@ -893,7 +848,7 @@ sddr09_write_lba(struct us_data *us, unsigned int lba,
 	if (pba == 1) {
 		/* Maybe it is impossible to write to PBA 1.
 		   Fake success, but don't do anything. */
-		printk(KERN_WARNING "sddr09: avoid writing to pba 1\n");
+		printk("sddr09: avoid writing to pba 1\n");
 		return 0;
 	}
 
@@ -912,14 +867,14 @@ sddr09_write_lba(struct us_data *us, unsigned int lba,
 		cptr = bptr + info->pagesize;
 		nand_compute_ecc(bptr, ecc);
 		if (!nand_compare_ecc(cptr+13, ecc)) {
-			usb_stor_dbg(us, "Warning: bad ecc in page %d- of pba %d\n",
-				     i, pba);
+			US_DEBUGP("Warning: bad ecc in page %d- of pba %d\n",
+				  i, pba);
 			nand_store_ecc(cptr+13, ecc);
 		}
 		nand_compute_ecc(bptr+(info->pagesize / 2), ecc);
 		if (!nand_compare_ecc(cptr+8, ecc)) {
-			usb_stor_dbg(us, "Warning: bad ecc in page %d+ of pba %d\n",
-				     i, pba);
+			US_DEBUGP("Warning: bad ecc in page %d+ of pba %d\n",
+				  i, pba);
 			nand_store_ecc(cptr+8, ecc);
 		}
 		cptr[6] = cptr[11] = MSB_of(lbap);
@@ -939,21 +894,22 @@ sddr09_write_lba(struct us_data *us, unsigned int lba,
 		nand_store_ecc(cptr+8, ecc);
 	}
 
-	usb_stor_dbg(us, "Rewrite PBA %d (LBA %d)\n", pba, lba);
+	US_DEBUGP("Rewrite PBA %d (LBA %d)\n", pba, lba);
 
 	result = sddr09_write_inplace(us, address>>1, info->blocksize,
 				      info->pageshift, blockbuffer, 0);
 
-	usb_stor_dbg(us, "sddr09_write_inplace returns %d\n", result);
+	US_DEBUGP("sddr09_write_inplace returns %d\n", result);
 
 #if 0
 	{
 		unsigned char status = 0;
 		int result2 = sddr09_read_status(us, &status);
 		if (result2)
-			usb_stor_dbg(us, "cannot read status\n");
+			US_DEBUGP("sddr09_write_inplace: cannot read status\n");
 		else if (status != 0xc0)
-			usb_stor_dbg(us, "status after write: 0x%x\n", status);
+			US_DEBUGP("sddr09_write_inplace: status after write: 0x%x\n",
+				  status);
 	}
 #endif
 
@@ -997,7 +953,7 @@ sddr09_write_data(struct us_data *us,
 	blocklen = (pagelen << info->blockshift);
 	blockbuffer = kmalloc(blocklen, GFP_NOIO);
 	if (!blockbuffer) {
-		printk(KERN_WARNING "sddr09_write_data: Out of memory\n");
+		printk("sddr09_write_data: Out of memory\n");
 		return -ENOMEM;
 	}
 
@@ -1008,7 +964,7 @@ sddr09_write_data(struct us_data *us,
 	len = min(sectors, (unsigned int) info->blocksize) * info->pagesize;
 	buffer = kmalloc(len, GFP_NOIO);
 	if (buffer == NULL) {
-		printk(KERN_WARNING "sddr09_write_data: Out of memory\n");
+		printk("sddr09_write_data: Out of memory\n");
 		kfree(blockbuffer);
 		return -ENOMEM;
 	}
@@ -1026,8 +982,8 @@ sddr09_write_data(struct us_data *us,
 
 		/* Not overflowing capacity? */
 		if (lba >= maxlba) {
-			usb_stor_dbg(us, "Error: Requested lba %u exceeds maximum %u\n",
-				     lba, maxlba);
+			US_DEBUGP("Error: Requested lba %u exceeds "
+				  "maximum %u\n", lba, maxlba);
 			result = -EIO;
 			break;
 		}
@@ -1059,8 +1015,8 @@ sddr09_read_control(struct us_data *us,
 		unsigned char *content,
 		int use_sg) {
 
-	usb_stor_dbg(us, "Read control address %lu, blocks %d\n",
-		     address, blocks);
+	US_DEBUGP("Read control address %lu, blocks %d\n",
+		address, blocks);
 
 	return sddr09_read21(us, address, blocks,
 			     CONTROL_SHIFT, content, use_sg);
@@ -1106,21 +1062,21 @@ sddr09_get_wp(struct us_data *us, struct sddr09_card_info *info) {
 
 	result = sddr09_read_status(us, &status);
 	if (result) {
-		usb_stor_dbg(us, "read_status fails\n");
+		US_DEBUGP("sddr09_get_wp: read_status fails\n");
 		return result;
 	}
-	usb_stor_dbg(us, "status 0x%02X", status);
+	US_DEBUGP("sddr09_get_wp: status 0x%02X", status);
 	if ((status & 0x80) == 0) {
 		info->flags |= SDDR09_WP;	/* write protected */
-		US_DEBUGPX(" WP");
+		US_DEBUGP(" WP");
 	}
 	if (status & 0x40)
-		US_DEBUGPX(" Ready");
+		US_DEBUGP(" Ready");
 	if (status & LUNBITS)
-		US_DEBUGPX(" Suspended");
+		US_DEBUGP(" Suspended");
 	if (status & 0x1)
-		US_DEBUGPX(" Error");
-	US_DEBUGPX("\n");
+		US_DEBUGP(" Error");
+	US_DEBUGP("\n");
 	return 0;
 }
 
@@ -1149,13 +1105,13 @@ sddr09_get_cardinfo(struct us_data *us, unsigned char flags) {
 	char blurbtxt[256];
 	int result;
 
-	usb_stor_dbg(us, "Reading capacity...\n");
+	US_DEBUGP("Reading capacity...\n");
 
 	result = sddr09_read_deviceID(us, deviceID);
 
 	if (result) {
-		usb_stor_dbg(us, "Result of read_deviceID is %d\n", result);
-		printk(KERN_WARNING "sddr09: could not read card info\n");
+		US_DEBUGP("Result of read_deviceID is %d\n", result);
+		printk("sddr09: could not read card info\n");
 		return NULL;
 	}
 
@@ -1196,7 +1152,7 @@ sddr09_get_cardinfo(struct us_data *us, unsigned char flags) {
 		sprintf(blurbtxt + strlen(blurbtxt),
 			", WP");
 
-	printk(KERN_WARNING "%s\n", blurbtxt);
+	printk("%s\n", blurbtxt);
 
 	return cardinfo;
 }
@@ -1227,7 +1183,7 @@ sddr09_read_map(struct us_data *us) {
 	alloc_len = (alloc_blocks << CONTROL_SHIFT);
 	buffer = kmalloc(alloc_len, GFP_NOIO);
 	if (buffer == NULL) {
-		printk(KERN_WARNING "sddr09_read_map: out of memory\n");
+		printk("sddr09_read_map: out of memory\n");
 		result = -1;
 		goto done;
 	}
@@ -1241,7 +1197,7 @@ sddr09_read_map(struct us_data *us) {
 	info->pba_to_lba = kmalloc(numblocks*sizeof(int), GFP_NOIO);
 
 	if (info->lba_to_pba == NULL || info->pba_to_lba == NULL) {
-		printk(KERN_WARNING "sddr09_read_map: out of memory\n");
+		printk("sddr09_read_map: out of memory\n");
 		result = -1;
 		goto done;
 	}
@@ -1281,8 +1237,7 @@ sddr09_read_map(struct us_data *us) {
 			if (ptr[j] != 0)
 				goto nonz;
 		info->pba_to_lba[i] = UNUSABLE;
-		printk(KERN_WARNING "sddr09: PBA %d has no logical mapping\n",
-		       i);
+		printk("sddr09: PBA %d has no logical mapping\n", i);
 		continue;
 
 	nonz:
@@ -1295,8 +1250,7 @@ sddr09_read_map(struct us_data *us) {
 	nonff:
 		/* normal PBAs start with six FFs */
 		if (j < 6) {
-			printk(KERN_WARNING
-			       "sddr09: PBA %d has no logical mapping: "
+			printk("sddr09: PBA %d has no logical mapping: "
 			       "reserved area = %02X%02X%02X%02X "
 			       "data status %02X block status %02X\n",
 			       i, ptr[0], ptr[1], ptr[2], ptr[3],
@@ -1306,8 +1260,7 @@ sddr09_read_map(struct us_data *us) {
 		}
 
 		if ((ptr[6] >> 4) != 0x01) {
-			printk(KERN_WARNING
-			       "sddr09: PBA %d has invalid address field "
+			printk("sddr09: PBA %d has invalid address field "
 			       "%02X%02X/%02X%02X\n",
 			       i, ptr[6], ptr[7], ptr[11], ptr[12]);
 			info->pba_to_lba[i] = UNUSABLE;
@@ -1316,8 +1269,7 @@ sddr09_read_map(struct us_data *us) {
 
 		/* check even parity */
 		if (parity[ptr[6] ^ ptr[7]]) {
-			printk(KERN_WARNING
-			       "sddr09: Bad parity in LBA for block %d"
+			printk("sddr09: Bad parity in LBA for block %d"
 			       " (%02X %02X)\n", i, ptr[6], ptr[7]);
 			info->pba_to_lba[i] = UNUSABLE;
 			continue;
@@ -1336,8 +1288,7 @@ sddr09_read_map(struct us_data *us) {
 		 */
 
 		if (lba >= 1000) {
-			printk(KERN_WARNING
-			       "sddr09: Bad low LBA %d for block %d\n",
+			printk("sddr09: Bad low LBA %d for block %d\n",
 			       lba, i);
 			goto possibly_erase;
 		}
@@ -1345,8 +1296,7 @@ sddr09_read_map(struct us_data *us) {
 		lba += 1000*(i/0x400);
 
 		if (info->lba_to_pba[lba] != UNDEF) {
-			printk(KERN_WARNING
-			       "sddr09: LBA %d seen for PBA %d and %d\n",
+			printk("sddr09: LBA %d seen for PBA %d and %d\n",
 			       lba, info->lba_to_pba[lba], i);
 			goto possibly_erase;
 		}
@@ -1387,7 +1337,7 @@ sddr09_read_map(struct us_data *us) {
 		lbact += ct;
 	}
 	info->lbact = lbact;
-	usb_stor_dbg(us, "Found %d LBA's\n", lbact);
+	US_DEBUGP("Found %d LBA's\n", lbact);
 	result = 0;
 
  done:
@@ -1418,18 +1368,18 @@ sddr09_common_init(struct us_data *us) {
 
 	/* set the configuration -- STALL is an acceptable response here */
 	if (us->pusb_dev->actconfig->desc.bConfigurationValue != 1) {
-		usb_stor_dbg(us, "active config #%d != 1 ??\n",
-			     us->pusb_dev->actconfig->desc.bConfigurationValue);
+		US_DEBUGP("active config #%d != 1 ??\n", us->pusb_dev
+				->actconfig->desc.bConfigurationValue);
 		return -EINVAL;
 	}
 
 	result = usb_reset_configuration(us->pusb_dev);
-	usb_stor_dbg(us, "Result of usb_reset_configuration is %d\n", result);
+	US_DEBUGP("Result of usb_reset_configuration is %d\n", result);
 	if (result == -EPIPE) {
-		usb_stor_dbg(us, "-- stall on control interface\n");
+		US_DEBUGP("-- stall on control interface\n");
 	} else if (result != 0) {
 		/* it's not a stall, but another error -- time to bail */
-		usb_stor_dbg(us, "-- Unknown error.  Rejecting device\n");
+		US_DEBUGP("-- Unknown error.  Rejecting device\n");
 		return -EINVAL;
 	}
 
@@ -1448,7 +1398,7 @@ sddr09_common_init(struct us_data *us) {
  * unusual devices list but called from here then LUN 0 of the combo reader
  * is not recognized. But I do not know what precisely these calls do.
  */
-static int
+int
 usb_stor_sddr09_dpcm_init(struct us_data *us) {
 	int result;
 	unsigned char *data = us->iobuf;
@@ -1459,20 +1409,20 @@ usb_stor_sddr09_dpcm_init(struct us_data *us) {
 
 	result = sddr09_send_command(us, 0x01, USB_DIR_IN, data, 2);
 	if (result) {
-		usb_stor_dbg(us, "send_command fails\n");
+		US_DEBUGP("sddr09_init: send_command fails\n");
 		return result;
 	}
 
-	usb_stor_dbg(us, "%02X %02X\n", data[0], data[1]);
+	US_DEBUGP("SDDR09init: %02X %02X\n", data[0], data[1]);
 	// get 07 02
 
 	result = sddr09_send_command(us, 0x08, USB_DIR_IN, data, 2);
 	if (result) {
-		usb_stor_dbg(us, "2nd send_command fails\n");
+		US_DEBUGP("sddr09_init: 2nd send_command fails\n");
 		return result;
 	}
 
-	usb_stor_dbg(us, "%02X %02X\n", data[0], data[1]);
+	US_DEBUGP("SDDR09init: %02X %02X\n", data[0], data[1]);
 	// get 07 00
 
 	result = sddr09_request_sense(us, data, 18);
@@ -1496,50 +1446,9 @@ usb_stor_sddr09_dpcm_init(struct us_data *us) {
 }
 
 /*
- * Transport for the Microtech DPCM-USB
- */
-static int dpcm_transport(struct scsi_cmnd *srb, struct us_data *us)
-{
-	int ret;
-
-	usb_stor_dbg(us, "LUN=%d\n", srb->device->lun);
-
-	switch (srb->device->lun) {
-	case 0:
-
-		/*
-		 * LUN 0 corresponds to the CompactFlash card reader.
-		 */
-		ret = usb_stor_CB_transport(srb, us);
-		break;
-
-	case 1:
-
-		/*
-		 * LUN 1 corresponds to the SmartMedia card reader.
-		 */
-
-		/*
-		 * Set the LUN to 0 (just in case).
-		 */
-		srb->device->lun = 0;
-		ret = sddr09_transport(srb, us);
-		srb->device->lun = 1;
-		break;
-
-	default:
-		usb_stor_dbg(us, "Invalid LUN %d\n", srb->device->lun);
-		ret = USB_STOR_TRANSPORT_ERROR;
-		break;
-	}
-	return ret;
-}
-
-
-/*
  * Transport for the Sandisk SDDR-09
  */
-static int sddr09_transport(struct scsi_cmnd *srb, struct us_data *us)
+int sddr09_transport(struct scsi_cmnd *srb, struct us_data *us)
 {
 	static unsigned char sensekey = 0, sensecode = 0;
 	static unsigned char havefakesense = 0;
@@ -1634,8 +1543,8 @@ static int sddr09_transport(struct scsi_cmnd *srb, struct us_data *us)
 		   or for all pages. */
 		/* %% We should check DBD %% */
 		if (modepage == 0x01 || modepage == 0x3F) {
-			usb_stor_dbg(us, "Dummy up request for mode page 0x%x\n",
-				     modepage);
+			US_DEBUGP("SDDR09: Dummy up request for "
+				  "mode page 0x%x\n", modepage);
 
 			memcpy(ptr, mode_page_01, sizeof(mode_page_01));
 			((__be16*)ptr)[0] = cpu_to_be16(sizeof(mode_page_01) - 2);
@@ -1661,8 +1570,8 @@ static int sddr09_transport(struct scsi_cmnd *srb, struct us_data *us)
 		page |= short_pack(srb->cmnd[5], srb->cmnd[4]);
 		pages = short_pack(srb->cmnd[8], srb->cmnd[7]);
 
-		usb_stor_dbg(us, "READ_10: read page %d pagect %d\n",
-			     page, pages);
+		US_DEBUGP("READ_10: read page %d pagect %d\n",
+			  page, pages);
 
 		result = sddr09_read_data(us, page, pages);
 		return (result == 0 ? USB_STOR_TRANSPORT_GOOD :
@@ -1676,8 +1585,8 @@ static int sddr09_transport(struct scsi_cmnd *srb, struct us_data *us)
 		page |= short_pack(srb->cmnd[5], srb->cmnd[4]);
 		pages = short_pack(srb->cmnd[8], srb->cmnd[7]);
 
-		usb_stor_dbg(us, "WRITE_10: write page %d pagect %d\n",
-			     page, pages);
+		US_DEBUGP("WRITE_10: write page %d pagect %d\n",
+			  page, pages);
 
 		result = sddr09_write_data(us, page, pages);
 		return (result == 0 ? USB_STOR_TRANSPORT_GOOD :
@@ -1704,12 +1613,12 @@ static int sddr09_transport(struct scsi_cmnd *srb, struct us_data *us)
 	for (i=0; i<12; i++)
 		sprintf(ptr+strlen(ptr), "%02X ", srb->cmnd[i]);
 
-	usb_stor_dbg(us, "Send control for command %s\n", ptr);
+	US_DEBUGP("SDDR09: Send control for command %s\n", ptr);
 
 	result = sddr09_send_scsi_command(us, srb->cmnd, 12);
 	if (result) {
-		usb_stor_dbg(us, "sddr09_send_scsi_command returns %d\n",
-			     result);
+		US_DEBUGP("sddr09_transport: sddr09_send_scsi_command "
+			  "returns %d\n", result);
 		return USB_STOR_TRANSPORT_ERROR;
 	}
 
@@ -1721,10 +1630,10 @@ static int sddr09_transport(struct scsi_cmnd *srb, struct us_data *us)
 		unsigned int pipe = (srb->sc_data_direction == DMA_TO_DEVICE)
 				? us->send_bulk_pipe : us->recv_bulk_pipe;
 
-		usb_stor_dbg(us, "%s %d bytes\n",
-			     (srb->sc_data_direction == DMA_TO_DEVICE) ?
-			     "sending" : "receiving",
-			     scsi_bufflen(srb));
+		US_DEBUGP("SDDR09: %s %d bytes\n",
+			  (srb->sc_data_direction == DMA_TO_DEVICE) ?
+			  "sending" : "receiving",
+			  scsi_bufflen(srb));
 
 		result = usb_stor_bulk_srb(us, pipe, srb);
 
@@ -1738,50 +1647,7 @@ static int sddr09_transport(struct scsi_cmnd *srb, struct us_data *us)
 /*
  * Initialization routine for the sddr09 subdriver
  */
-static int
+int
 usb_stor_sddr09_init(struct us_data *us) {
 	return sddr09_common_init(us);
 }
-
-static int sddr09_probe(struct usb_interface *intf,
-			 const struct usb_device_id *id)
-{
-	struct us_data *us;
-	int result;
-
-	result = usb_stor_probe1(&us, intf, id,
-			(id - sddr09_usb_ids) + sddr09_unusual_dev_list);
-	if (result)
-		return result;
-
-	if (us->protocol == USB_PR_DPCM_USB) {
-		us->transport_name = "Control/Bulk-EUSB/SDDR09";
-		us->transport = dpcm_transport;
-		us->transport_reset = usb_stor_CB_reset;
-		us->max_lun = 1;
-	} else {
-		us->transport_name = "EUSB/SDDR09";
-		us->transport = sddr09_transport;
-		us->transport_reset = usb_stor_CB_reset;
-		us->max_lun = 0;
-	}
-
-	result = usb_stor_probe2(us);
-	return result;
-}
-
-static struct usb_driver sddr09_driver = {
-	.name =		"ums-sddr09",
-	.probe =	sddr09_probe,
-	.disconnect =	usb_stor_disconnect,
-	.suspend =	usb_stor_suspend,
-	.resume =	usb_stor_resume,
-	.reset_resume =	usb_stor_reset_resume,
-	.pre_reset =	usb_stor_pre_reset,
-	.post_reset =	usb_stor_post_reset,
-	.id_table =	sddr09_usb_ids,
-	.soft_unbind =	1,
-	.no_dynamic_id = 1,
-};
-
-module_usb_driver(sddr09_driver);

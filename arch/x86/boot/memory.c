@@ -2,7 +2,6 @@
  *
  *   Copyright (C) 1991, 1992 Linus Torvalds
  *   Copyright 2007 rPath, Inc. - All Rights Reserved
- *   Copyright 2009 Intel Corporation; author H. Peter Anvin
  *
  *   This file is part of the Linux kernel, and is made available under
  *   the terms of the GNU General Public License version 2.
@@ -20,38 +19,27 @@
 static int detect_memory_e820(void)
 {
 	int count = 0;
-	struct biosregs ireg, oreg;
+	u32 next = 0;
+	u32 size, id;
+	u8 err;
 	struct e820entry *desc = boot_params.e820_map;
-	static struct e820entry buf; /* static so it is zeroed */
-
-	initregs(&ireg);
-	ireg.ax  = 0xe820;
-	ireg.cx  = sizeof buf;
-	ireg.edx = SMAP;
-	ireg.di  = (size_t)&buf;
-
-	/*
-	 * Note: at least one BIOS is known which assumes that the
-	 * buffer pointed to by one e820 call is the same one as
-	 * the previous call, and only changes modified fields.  Therefore,
-	 * we use a temporary buffer and copy the results entry by entry.
-	 *
-	 * This routine deliberately does not try to account for
-	 * ACPI 3+ extended attributes.  This is because there are
-	 * BIOSes in the field which report zero for the valid bit for
-	 * all ranges, and we don't currently make any use of the
-	 * other attribute bits.  Revisit this if we see the extended
-	 * attribute bits deployed in a meaningful way in the future.
-	 */
 
 	do {
-		intcall(0x15, &ireg, &oreg);
-		ireg.ebx = oreg.ebx; /* for next iteration... */
+		size = sizeof(struct e820entry);
+
+		/* Important: %edx and %esi are clobbered by some BIOSes,
+		   so they must be either used for the error output
+		   or explicitly marked clobbered. */
+		asm("int $0x15; setc %0"
+		    : "=d" (err), "+b" (next), "=a" (id), "+c" (size),
+		      "=m" (*desc)
+		    : "D" (desc), "d" (SMAP), "a" (0xe820)
+		    : "esi");
 
 		/* BIOSes which terminate the chain with CF = 1 as opposed
 		   to %ebx = 0 don't always report the SMAP signature on
 		   the final, failing, probe. */
-		if (oreg.eflags & X86_EFLAGS_CF)
+		if (err)
 			break;
 
 		/* Some BIOSes stop returning SMAP in the middle of
@@ -59,64 +47,60 @@ static int detect_memory_e820(void)
 		   screwed up the map at that point, we might have a
 		   partial map, the full map, or complete garbage, so
 		   just return failure. */
-		if (oreg.eax != SMAP) {
+		if (id != SMAP) {
 			count = 0;
 			break;
 		}
 
-		*desc++ = buf;
 		count++;
-	} while (ireg.ebx && count < ARRAY_SIZE(boot_params.e820_map));
+		desc++;
+	} while (next && count < ARRAY_SIZE(boot_params.e820_map));
 
 	return boot_params.e820_entries = count;
 }
 
 static int detect_memory_e801(void)
 {
-	struct biosregs ireg, oreg;
+	u16 ax, bx, cx, dx;
+	u8 err;
 
-	initregs(&ireg);
-	ireg.ax = 0xe801;
-	intcall(0x15, &ireg, &oreg);
+	bx = cx = dx = 0;
+	ax = 0xe801;
+	asm("stc; int $0x15; setc %0"
+	    : "=m" (err), "+a" (ax), "+b" (bx), "+c" (cx), "+d" (dx));
 
-	if (oreg.eflags & X86_EFLAGS_CF)
+	if (err)
 		return -1;
 
 	/* Do we really need to do this? */
-	if (oreg.cx || oreg.dx) {
-		oreg.ax = oreg.cx;
-		oreg.bx = oreg.dx;
+	if (cx || dx) {
+		ax = cx;
+		bx = dx;
 	}
 
-	if (oreg.ax > 15*1024) {
+	if (ax > 15*1024)
 		return -1;	/* Bogus! */
-	} else if (oreg.ax == 15*1024) {
-		boot_params.alt_mem_k = (oreg.bx << 6) + oreg.ax;
-	} else {
-		/*
-		 * This ignores memory above 16MB if we have a memory
-		 * hole there.  If someone actually finds a machine
-		 * with a memory hole at 16MB and no support for
-		 * 0E820h they should probably generate a fake e820
-		 * map.
-		 */
-		boot_params.alt_mem_k = oreg.ax;
-	}
+
+	/* This ignores memory above 16MB if we have a memory hole
+	   there.  If someone actually finds a machine with a memory
+	   hole at 16MB and no support for 0E820h they should probably
+	   generate a fake e820 map. */
+	boot_params.alt_mem_k = (ax == 15*1024) ? (dx << 6)+ax : ax;
 
 	return 0;
 }
 
 static int detect_memory_88(void)
 {
-	struct biosregs ireg, oreg;
+	u16 ax;
+	u8 err;
 
-	initregs(&ireg);
-	ireg.ah = 0x88;
-	intcall(0x15, &ireg, &oreg);
+	ax = 0x8800;
+	asm("stc; int $0x15; setc %0" : "=bcdm" (err), "+a" (ax));
 
-	boot_params.screen_info.ext_mem_k = oreg.ax;
+	boot_params.screen_info.ext_mem_k = ax;
 
-	return -(oreg.eflags & X86_EFLAGS_CF); /* 0 or -1 */
+	return -err;
 }
 
 int detect_memory(void)

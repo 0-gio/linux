@@ -43,7 +43,6 @@ void ps3_mm_shutdown(void);
 void ps3_init_IRQ(void);
 void ps3_shutdown_IRQ(int cpu);
 void __init ps3_register_ipi_debug_brk(unsigned int cpu, unsigned int virq);
-void __init ps3_register_ipi_irq(unsigned int cpu, unsigned int virq);
 
 /* smp */
 
@@ -65,6 +64,8 @@ int ps3_set_rtc_time(struct rtc_time *time);
 
 void __init ps3_os_area_save_params(void);
 void __init ps3_os_area_init(void);
+u64 ps3_os_area_get_rtc_diff(void);
+void ps3_os_area_set_rtc_diff(u64 rtc_diff);
 
 /* spu */
 
@@ -188,22 +189,6 @@ int ps3_repository_read_rm_size(unsigned int ppe_id, u64 *rm_size);
 int ps3_repository_read_region_total(u64 *region_total);
 int ps3_repository_read_mm_info(u64 *rm_base, u64 *rm_size,
 	u64 *region_total);
-int ps3_repository_read_highmem_region_count(unsigned int *region_count);
-int ps3_repository_read_highmem_base(unsigned int region_index,
-	u64 *highmem_base);
-int ps3_repository_read_highmem_size(unsigned int region_index,
-	u64 *highmem_size);
-int ps3_repository_read_highmem_info(unsigned int region_index,
-	u64 *highmem_base, u64 *highmem_size);
-
-int ps3_repository_write_highmem_region_count(unsigned int region_count);
-int ps3_repository_write_highmem_base(unsigned int region_index,
-	u64 highmem_base);
-int ps3_repository_write_highmem_size(unsigned int region_index,
-	u64 highmem_size);
-int ps3_repository_write_highmem_info(unsigned int region_index,
-	u64 highmem_base, u64 highmem_size);
-int ps3_repository_delete_highmem_info(unsigned int region_index);
 
 /* repository pme info */
 
@@ -248,5 +233,15 @@ int ps3_repository_read_spu_resource_id(unsigned int res_index,
 
 int ps3_repository_read_vuart_av_port(unsigned int *port);
 int ps3_repository_read_vuart_sysmgr_port(unsigned int *port);
+
+/* Page table entries */
+#define IOPTE_PP_W		0x8000000000000000ul /* protection: write */
+#define IOPTE_PP_R		0x4000000000000000ul /* protection: read */
+#define IOPTE_M			0x2000000000000000ul /* coherency required */
+#define IOPTE_SO_R		0x1000000000000000ul /* ordering: writes */
+#define IOPTE_SO_RW             0x1800000000000000ul /* ordering: r & w */
+#define IOPTE_RPN_Mask		0x07fffffffffff000ul /* RPN */
+#define IOPTE_H			0x0000000000000800ul /* cache hint */
+#define IOPTE_IOID_Mask		0x00000000000007fful /* ioid */
 
 #endif

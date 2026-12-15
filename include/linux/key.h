@@ -9,7 +9,7 @@
  * 2 of the License, or (at your option) any later version.
  *
  *
- * See Documentation/security/keys.txt for information on keys/keyrings.
+ * See Documentation/keys.txt for information on keys/keyrings.
  */
 
 #ifndef _LINUX_KEY_H
@@ -20,11 +20,9 @@
 #include <linux/rbtree.h>
 #include <linux/rcupdate.h>
 #include <linux/sysctl.h>
-#include <linux/rwsem.h>
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 
 #ifdef __KERNEL__
-#include <linux/uidgid.h>
 
 /* key handle serial number */
 typedef int32_t key_serial_t;
@@ -75,7 +73,6 @@ struct key;
 struct seq_file;
 struct user_struct;
 struct signal_struct;
-struct cred;
 
 struct key_type;
 struct key_owner;
@@ -125,21 +122,14 @@ static inline unsigned long is_key_possessed(const key_ref_t key_ref)
 struct key {
 	atomic_t		usage;		/* number of references */
 	key_serial_t		serial;		/* key serial number */
-	union {
-		struct list_head graveyard_link;
-		struct rb_node	serial_node;
-	};
+	struct rb_node		serial_node;
 	struct key_type		*type;		/* type of key */
 	struct rw_semaphore	sem;		/* change vs change sem */
 	struct key_user		*user;		/* owner of this key */
 	void			*security;	/* security data for this key */
-	union {
-		time_t		expiry;		/* time at which key expires (or 0) */
-		time_t		revoked_at;	/* time at which key was revoked */
-	};
-	time_t			last_used_at;	/* last time used for LRU keyring discard */
-	kuid_t			uid;
-	kgid_t			gid;
+	time_t			expiry;		/* time at which key expires (or 0) */
+	uid_t			uid;
+	gid_t			gid;
 	key_perm_t		perm;		/* access permissions */
 	unsigned short		quotalen;	/* length added to quota */
 	unsigned short		datalen;	/* payload data length
@@ -160,8 +150,6 @@ struct key {
 #define KEY_FLAG_IN_QUOTA	3	/* set if key consumes quota */
 #define KEY_FLAG_USER_CONSTRUCT	4	/* set if key is being constructed in userspace */
 #define KEY_FLAG_NEGATIVE	5	/* set if key is negative */
-#define KEY_FLAG_ROOT_CAN_CLEAR	6	/* set if key can be cleared by root without permission */
-#define KEY_FLAG_INVALIDATED	7	/* set if key has been invalidated */
 
 	/* the description string
 	 * - this is used to match a key against search criteria
@@ -177,7 +165,6 @@ struct key {
 		struct list_head	link;
 		unsigned long		x[2];
 		void			*p[2];
-		int			reject_error;
 	} type_data;
 
 	/* key data
@@ -186,16 +173,15 @@ struct key {
 	 */
 	union {
 		unsigned long		value;
-		void __rcu		*rcudata;
 		void			*data;
-		struct keyring_list __rcu *subscriptions;
+		struct keyring_list	*subscriptions;
 	} payload;
 };
 
 extern struct key *key_alloc(struct key_type *type,
 			     const char *desc,
-			     kuid_t uid, kgid_t gid,
-			     const struct cred *cred,
+			     uid_t uid, gid_t gid,
+			     struct task_struct *ctx,
 			     key_perm_t perm,
 			     unsigned long flags);
 
@@ -205,7 +191,6 @@ extern struct key *key_alloc(struct key_type *type,
 #define KEY_ALLOC_NOT_IN_QUOTA	0x0002	/* not in quota */
 
 extern void key_revoke(struct key *key);
-extern void key_invalidate(struct key *key);
 extern void key_put(struct key *key);
 
 static inline struct key *key_get(struct key *key)
@@ -243,7 +228,7 @@ extern struct key *request_key_async_with_auxdata(struct key_type *type,
 
 extern int wait_for_key_construction(struct key *key, bool intr);
 
-extern int key_validate(const struct key *key);
+extern int key_validate(struct key *key);
 
 extern key_ref_t key_create_or_update(key_ref_t keyring,
 				      const char *type,
@@ -263,9 +248,8 @@ extern int key_link(struct key *keyring,
 extern int key_unlink(struct key *keyring,
 		      struct key *key);
 
-extern struct key *keyring_alloc(const char *description, kuid_t uid, kgid_t gid,
-				 const struct cred *cred,
-				 key_perm_t perm,
+extern struct key *keyring_alloc(const char *description, uid_t uid, gid_t gid,
+				 struct task_struct *ctx,
 				 unsigned long flags,
 				 struct key *dest);
 
@@ -280,45 +264,35 @@ extern int keyring_add_key(struct key *keyring,
 
 extern struct key *key_lookup(key_serial_t id);
 
-static inline key_serial_t key_serial(const struct key *key)
+static inline key_serial_t key_serial(struct key *key)
 {
 	return key ? key->serial : 0;
 }
 
-extern void key_set_timeout(struct key *, unsigned);
-
-/**
- * key_is_instantiated - Determine if a key has been positively instantiated
- * @key: The key to check.
- *
- * Return true if the specified key has been positively instantiated, false
- * otherwise.
- */
-static inline bool key_is_instantiated(const struct key *key)
-{
-	return test_bit(KEY_FLAG_INSTANTIATED, &key->flags) &&
-		!test_bit(KEY_FLAG_NEGATIVE, &key->flags);
-}
-
-#define rcu_dereference_key(KEY)					\
-	(rcu_dereference_protected((KEY)->payload.rcudata,		\
-				   rwsem_is_locked(&((struct key *)(KEY))->sem)))
-
-#define rcu_assign_keypointer(KEY, PAYLOAD)				\
-do {									\
-	rcu_assign_pointer((KEY)->payload.rcudata, (PAYLOAD));		\
-} while (0)
-
 #ifdef CONFIG_SYSCTL
 extern ctl_table key_sysctls[];
 #endif
+
 /*
  * the userspace interface
  */
-extern int install_thread_keyring_to_cred(struct cred *cred);
+extern void switch_uid_keyring(struct user_struct *new_user);
+extern int copy_keys(unsigned long clone_flags, struct task_struct *tsk);
+extern int copy_thread_group_keys(struct task_struct *tsk);
+extern void exit_keys(struct task_struct *tsk);
+extern void exit_thread_group_keys(struct signal_struct *tg);
+extern int suid_keys(struct task_struct *tsk);
+extern int exec_keys(struct task_struct *tsk);
 extern void key_fsuid_changed(struct task_struct *tsk);
 extern void key_fsgid_changed(struct task_struct *tsk);
 extern void key_init(void);
+
+#define __install_session_keyring(tsk, keyring)			\
+({								\
+	struct key *old_session = tsk->signal->session_keyring;	\
+	tsk->signal->session_keyring = keyring;			\
+	old_session;						\
+})
 
 #else /* CONFIG_KEYS */
 
@@ -326,12 +300,19 @@ extern void key_init(void);
 #define key_serial(k)			0
 #define key_get(k) 			({ NULL; })
 #define key_revoke(k)			do { } while(0)
-#define key_invalidate(k)		do { } while(0)
 #define key_put(k)			do { } while(0)
 #define key_ref_put(k)			do { } while(0)
-#define make_key_ref(k, p)		NULL
-#define key_ref_to_ptr(k)		NULL
+#define make_key_ref(k, p)			({ NULL; })
+#define key_ref_to_ptr(k)		({ NULL; })
 #define is_key_possessed(k)		0
+#define switch_uid_keyring(u)		do { } while(0)
+#define __install_session_keyring(t, k)	({ NULL; })
+#define copy_keys(f,t)			0
+#define copy_thread_group_keys(t)	0
+#define exit_keys(t)			do { } while(0)
+#define exit_thread_group_keys(tg)	do { } while(0)
+#define suid_keys(t)			do { } while(0)
+#define exec_keys(t)			do { } while(0)
 #define key_fsuid_changed(t)		do { } while(0)
 #define key_fsgid_changed(t)		do { } while(0)
 #define key_init()			do { } while(0)
