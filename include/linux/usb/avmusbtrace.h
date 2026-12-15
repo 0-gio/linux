@@ -58,4 +58,3 @@ void avm_usb_deregister_trace_device (struct usb_hcd *hcd);
 #endif /* CONFIG_AVM_NET_TRACE */
 
 #endif /* _AVMUSBTRACE_H_ */
-

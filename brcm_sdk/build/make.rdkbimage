@@ -1,0 +1,112 @@
+
+nothing: default
+
+include $(PROFILE_FILE)
+
+export IMAGE_GOAL BRCM_CHIP_REV
+
+INHERIT_HOSTTOOLS_DIR=$(HOSTTOOLS_DIR)
+
+BUILD_ARMTF ?= 0
+INCLUDE_OPTEE ?= 0
+LOADER_OPTS ?= source
+
+comma := ,
+empty :=
+space := $(empty) $(empty)
+BCM_FLASH_LAYOUTS := $(subst $(empty)",,$(subst $(comma),$(space),$(BCM_FLASH_LAYOUT_OPTIONS)))
+
+ifeq ($(BCM_BLD_LOADER_BIN),y)
+LOADER_OPTS=$(BCM_PREBUILT_LOADER_PATH)
+endif
+
+ifeq ($(BCM_BLD_LOADER_NONE),y)
+LOADER_OPTS=
+endif
+
+EXTRA_UBOOT_BUILD_OPTS=
+
+ifeq ($(strip $(BRCM_FLASH_BUILD_NAND)),y)
+EXTRA_UBOOT_BUILD_OPTS += "BLD_NAND_PKGTB=1"
+endif
+
+ifeq ($(strip $(BRCM_FLASH_BUILD_NOR)),y)
+EXTRA_UBOOT_BUILD_OPTS += "BLD_NOR_PKGTB=1"
+endif
+
+ifeq ($(strip $(BRCM_FLASH_BUILD_EMMC)),y)
+EXTRA_UBOOT_BUILD_OPTS += "BLD_EMMC_PKGTB=1"
+endif
+
+ifeq ($(strip $(BRCM_USE_ALT_TOOLCHAIN)),y)
+ifneq ($(KCROSS_COMPILE),)
+EXTRA_UBOOT_BUILD_OPTS += "UBOOT_CROSS_COMPILE=$(KCROSS_COMPILE)"
+endif
+endif
+
+ifeq ($(strip $(BRCM_IKOS)),y)
+EXTRA_UBOOT_BUILD_OPTS += "BLD_IKOS=y"
+endif
+
+ifeq ($(strip $(BRCM_KERNEL_LPAE)),y)
+EXTRA_UBOOT_BUILD_OPTS += "BLD_LPAE=y"
+endif
+
+ifeq ($(strip $(BUILD_SECURE_MONITOR)),y)
+EXTRA_UBOOT_BUILD_OPTS += "BLD_ATF=y"
+endif
+
+ifeq ($(strip $(BRCM_ARMTF_HW_RNG_ACCESS)),y)
+EXTRA_UBOOT_BUILD_OPTS += "BLD_ARMTF_RNG=y"
+endif
+
+ifeq ($(strip $(BUILD_TPM2)),y)
+EXTRA_UBOOT_BUILD_OPTS += "BLD_TPM_UPDATE_IMG=y"
+endif
+
+ifeq ($(strip $(BCM_OPTEE)),$(OPTEE_SOURCE))
+export BCM_OPTEE
+endif
+
+ifeq ($(strip $(BUILD_SECURE_MONITOR))_$(strip $(DESKTOP_LINUX)),y_)
+export BCM_ARMTF=y
+endif
+
+image_linux:
+ifneq ($(strip $(BCM_FLASH_LAYOUTS)),)
+	@echo "DEBUG:BCM_ARMTF: $BCM_ARMTF"
+	$(IMAGE_GOAL)BLD_COMMON_OPTS=n ;\
+	for i in $(BCM_FLASH_LAYOUTS) ; do \
+	   $(MAKE) -C bootloaders image_linux INCLUDE_ATF=$(BCM_ARMTF) INCLUDE_OPTEE=$(INCLUDE_OPTEE) OPTIONS=$$i BLD_LOADER=$(LOADER_OPTS) BLD_COMMON=$$BLD_COMMON_OPTS $(EXTRA_UBOOT_BUILD_OPTS); \
+	   if [ "$$?" != "0" ]; then \
+		   echo "UBOOT build FAILED!"; \
+		   exit 1;\
+	   fi; \
+	done
+	mv bootloaders/obj/binaries/brcm_full_linux.itb $(PROFILE_DIR)/bcm$(PROFILE)_uboot_linux.itb
+	-mv bootloaders/obj/binaries/*.pkgtb $(PROFILE_DIR)/
+	for i in bootloaders/obj/binaries/rootfs* bootloaders/obj/binaries/bootstrap_image*bin; do   \
+	   j=`basename $$i`; if [ -r "$$i" ]; then \
+	     mv $$i $(PROFILE_DIR)/bcm$(PROFILE)_uboot_$$j ; \
+	   fi; \
+	done
+	for i in bootloaders/obj/binaries/linux_raw*bin ; do   \
+	   j=`basename $$i`; if [ -r "$$i" ]; then \
+	     mv $$i $(PROFILE_DIR)/bcm$(PROFILE)_$$j ; \
+	   fi; \
+	done
+ifeq ($(strip $(BRCM_IKOS)),y)
+	mv bootloaders/obj/binaries/fullimg.srec $(PROFILE_DIR)/bcm$(PROFILE)_fullimage.srec
+endif
+	@echo
+	@echo -e "Done! Image $(PROFILE) has been built in $(PROFILE_DIR)."
+else
+	@echo "no flash layout options specified -- skipping image build"
+endif
+
+prepare_linux_image:
+	$(IMAGE_GOAL)BLD_COMMON_OPTS=n; \
+	for i in $(BCM_FLASH_LAYOUTS) ; do \
+		$(MAKE) -C bootloaders prepare_linux_image INCLUDE_ATF=$(BCM_ARMTF) INCLUDE_OPTEE=$(INCLUDE_OPTEE) OPTIONS=$$i BLD_LOADER=$(LOADER_OPTS) BLD_COMMON=$$BLD_COMMON_OPTS $(EXTRA_UBOOT_BUILD_OPTS) $(UBOOT_SRC); \
+	done
+

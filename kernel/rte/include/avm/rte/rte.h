@@ -24,7 +24,13 @@
 #  include <asm/yield_context.h>
 #  define ___rte_func(func) yield_##func
 #elif defined(__arm__) || defined(__aarch64__)
-#  if defined(CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON)
+#  if defined(CONFIG_AVM_GENERIC_RTE)
+#    include <avm/rte/avm_fiq.h>
+#    include <avm/rte/avm_fiq_groups.h>
+#    include <avm/rte/avm_fiq_os.h>
+#    include <avm/rte/avm_gic_fiq.h>
+#    include <avm/rte/avm_gic.h>
+#  elif defined(CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON)
 #    include <asm/avm_enh/avm_fiq_os.h>
 #  else
 #    include <mach/avm_fiq_os.h>
