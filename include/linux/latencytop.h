@@ -40,11 +40,13 @@ void clear_all_latency_tracing(struct task_struct *p);
 #else
 
 static inline void
-account_scheduler_latency(struct task_struct *task, int usecs, int inter)
+account_scheduler_latency(struct task_struct *task __maybe_unused,
+			  int usecs __maybe_unused, int inter __maybe_unused)
 {
 }
 
-static inline void clear_all_latency_tracing(struct task_struct *p)
+static inline void clear_all_latency_tracing(struct task_struct *p
+					     __maybe_unused)
 {
 }
 
