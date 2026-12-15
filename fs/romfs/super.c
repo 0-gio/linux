@@ -56,8 +56,6 @@
  * 2 of the Licence, or (at your option) any later version.
  */
 
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
 #include <linux/module.h>
 #include <linux/string.h>
 #include <linux/fs.h>
@@ -65,7 +63,7 @@
 #include <linux/slab.h>
 #include <linux/init.h>
 #include <linux/blkdev.h>
-#include <linux/fs_context.h>
+#include <linux/parser.h>
 #include <linux/mount.h>
 #include <linux/namei.h>
 #include <linux/statfs.h>
@@ -74,7 +72,6 @@
 #include <linux/highmem.h>
 #include <linux/pagemap.h>
 #include <linux/uaccess.h>
-#include <linux/major.h>
 #include "internal.h"
 
 static struct kmem_cache *romfs_inode_cachep;
@@ -148,18 +145,19 @@ static const struct address_space_operations romfs_aops = {
 /*
  * read the entries from a directory
  */
-static int romfs_readdir(struct file *file, struct dir_context *ctx)
+static int romfs_readdir(struct file *filp, void *dirent, filldir_t filldir)
 {
-	struct inode *i = file_inode(file);
+	struct inode *i = file_inode(filp);
 	struct romfs_inode ri;
 	unsigned long offset, maxoff;
 	int j, ino, nextfh;
+	int stored = 0;
 	char fsname[ROMFS_MAXFN];	/* XXX dynamic? */
 	int ret;
 
 	maxoff = romfs_maxsize(i->i_sb);
 
-	offset = ctx->pos;
+	offset = filp->f_pos;
 	if (!offset) {
 		offset = i->i_ino & ROMFH_MASK;
 		ret = romfs_dev_read(i->i_sb, offset, &ri, ROMFH_SIZE);
@@ -172,10 +170,10 @@ static int romfs_readdir(struct file *file, struct dir_context *ctx)
 	for (;;) {
 		if (!offset || offset >= maxoff) {
 			offset = maxoff;
-			ctx->pos = offset;
+			filp->f_pos = offset;
 			goto out;
 		}
-		ctx->pos = offset;
+		filp->f_pos = offset;
 
 		/* Fetch inode info */
 		ret = romfs_dev_read(i->i_sb, offset, &ri, ROMFH_SIZE);
@@ -196,14 +194,16 @@ static int romfs_readdir(struct file *file, struct dir_context *ctx)
 		nextfh = be32_to_cpu(ri.next);
 		if ((nextfh & ROMFH_TYPE) == ROMFH_HRD)
 			ino = be32_to_cpu(ri.spec);
-		if (!dir_emit(ctx, fsname, j, ino,
-			    romfs_dtype_table[nextfh & ROMFH_TYPE]))
+		if (filldir(dirent, fsname, j, offset, ino,
+			    romfs_dtype_table[nextfh & ROMFH_TYPE]) < 0)
 			goto out;
 
+		stored++;
 		offset = nextfh & ROMFH_MASK;
 	}
+
 out:
-	return 0;
+	return stored;
 }
 
 /*
@@ -213,7 +213,7 @@ static struct dentry *romfs_lookup(struct inode *dir, struct dentry *dentry,
 				   unsigned int flags)
 {
 	unsigned long offset, maxoff;
-	struct inode *inode = NULL;
+	struct inode *inode;
 	struct romfs_inode ri;
 	const char *name;		/* got from dentry */
 	int len, ret;
@@ -233,7 +233,7 @@ static struct dentry *romfs_lookup(struct inode *dir, struct dentry *dentry,
 
 	for (;;) {
 		if (!offset || offset >= maxoff)
-			break;
+			goto out0;
 
 		ret = romfs_dev_read(dir->i_sb, offset, &ri, sizeof(ri));
 		if (ret < 0)
@@ -244,27 +244,45 @@ static struct dentry *romfs_lookup(struct inode *dir, struct dentry *dentry,
 				       len);
 		if (ret < 0)
 			goto error;
-		if (ret == 1) {
-			/* Hard link handling */
-			if ((be32_to_cpu(ri.next) & ROMFH_TYPE) == ROMFH_HRD)
-				offset = be32_to_cpu(ri.spec) & ROMFH_MASK;
-			inode = romfs_iget(dir->i_sb, offset);
+		if (ret == 1)
 			break;
-		}
 
 		/* next entry */
 		offset = be32_to_cpu(ri.next) & ROMFH_MASK;
 	}
 
-	return d_splice_alias(inode, dentry);
+	/* Hard link handling */
+	if ((be32_to_cpu(ri.next) & ROMFH_TYPE) == ROMFH_HRD)
+		offset = be32_to_cpu(ri.spec) & ROMFH_MASK;
+
+	inode = romfs_iget(dir->i_sb, offset);
+	if (IS_ERR(inode)) {
+		ret = PTR_ERR(inode);
+		goto error;
+	}
+	goto outi;
+
+	/*
+	 * it's a bit funky, _lookup needs to return an error code
+	 * (negative) or a NULL, both as a dentry.  ENOENT should not
+	 * be returned, instead we need to create a negative dentry by
+	 * d_add(dentry, NULL); and return 0 as no error.
+	 * (Although as I see, it only matters on writable file
+	 * systems).
+	 */
+out0:
+	inode = NULL;
+outi:
+	d_add(dentry, inode);
+	ret = 0;
 error:
 	return ERR_PTR(ret);
 }
 
 static const struct file_operations romfs_dir_operations = {
 	.read		= generic_read_dir,
-	.iterate_shared	= romfs_readdir,
-	.llseek		= generic_file_llseek,
+	.readdir	= romfs_readdir,
+	.llseek		= default_llseek,
 };
 
 static const struct inode_operations romfs_dir_inode_operations = {
@@ -338,12 +356,14 @@ static struct inode *romfs_iget(struct super_block *sb, unsigned long pos)
 	case ROMFH_REG:
 		i->i_fop = &romfs_ro_fops;
 		i->i_data.a_ops = &romfs_aops;
+		if (i->i_sb->s_mtd)
+			i->i_data.backing_dev_info =
+				i->i_sb->s_mtd->backing_dev_info;
 		if (nextfh & ROMFH_EXEC)
 			mode |= S_IXUGO;
 		break;
 	case ROMFH_SYM:
 		i->i_op = &page_symlink_inode_operations;
-		inode_nohighmem(i);
 		i->i_data.a_ops = &romfs_aops;
 		mode |= S_IRWXUGO;
 		break;
@@ -363,7 +383,7 @@ static struct inode *romfs_iget(struct super_block *sb, unsigned long pos)
 eio:
 	ret = -EIO;
 error:
-	pr_err("read error for inode 0x%lx\n", pos);
+	printk(KERN_ERR "ROMFS: read error for inode 0x%lx\n", pos);
 	return ERR_PTR(ret);
 }
 
@@ -373,7 +393,6 @@ error:
 static struct inode *romfs_alloc_inode(struct super_block *sb)
 {
 	struct romfs_inode_info *inode;
-
 	inode = kmem_cache_alloc(romfs_inode_cachep, GFP_KERNEL);
 	return inode ? &inode->vfs_inode : NULL;
 }
@@ -381,9 +400,15 @@ static struct inode *romfs_alloc_inode(struct super_block *sb)
 /*
  * return a spent inode to the slab cache
  */
-static void romfs_free_inode(struct inode *inode)
+static void romfs_i_callback(struct rcu_head *head)
 {
+	struct inode *inode = container_of(head, struct inode, i_rcu);
 	kmem_cache_free(romfs_inode_cachep, ROMFS_I(inode));
+}
+
+static void romfs_destroy_inode(struct inode *inode)
+{
+	call_rcu(&inode->i_rcu, romfs_i_callback);
 }
 
 /*
@@ -392,22 +417,7 @@ static void romfs_free_inode(struct inode *inode)
 static int romfs_statfs(struct dentry *dentry, struct kstatfs *buf)
 {
 	struct super_block *sb = dentry->d_sb;
-	u64 id = 0;
-
-	/* When calling huge_encode_dev(),
-	 * use sb->s_bdev->bd_dev when,
-	 *   - CONFIG_ROMFS_ON_BLOCK defined
-	 * use sb->s_dev when,
-	 *   - CONFIG_ROMFS_ON_BLOCK undefined and
-	 *   - CONFIG_ROMFS_ON_MTD defined
-	 * leave id as 0 when,
-	 *   - CONFIG_ROMFS_ON_BLOCK undefined and
-	 *   - CONFIG_ROMFS_ON_MTD undefined
-	 */
-	if (sb->s_bdev)
-		id = huge_encode_dev(sb->s_bdev->bd_dev);
-	else if (sb->s_dev)
-		id = huge_encode_dev(sb->s_dev);
+	u64 id = huge_encode_dev(sb->s_bdev->bd_dev);
 
 	buf->f_type = ROMFS_MAGIC;
 	buf->f_namelen = ROMFS_MAXFN;
@@ -423,17 +433,17 @@ static int romfs_statfs(struct dentry *dentry, struct kstatfs *buf)
 /*
  * remounting must involve read-only
  */
-static int romfs_reconfigure(struct fs_context *fc)
+static int romfs_remount(struct super_block *sb, int *flags, char *data)
 {
-	sync_filesystem(fc->root->d_sb);
-	fc->sb_flags |= SB_RDONLY;
+	*flags |= MS_RDONLY;
 	return 0;
 }
 
 static const struct super_operations romfs_super_ops = {
 	.alloc_inode	= romfs_alloc_inode,
-	.free_inode	= romfs_free_inode,
+	.destroy_inode	= romfs_destroy_inode,
 	.statfs		= romfs_statfs,
+	.remount_fs	= romfs_remount,
 };
 
 /*
@@ -456,7 +466,7 @@ static __u32 romfs_checksum(const void *data, int size)
 /*
  * fill in the superblock
  */
-static int romfs_fill_super(struct super_block *sb, struct fs_context *fc)
+static int romfs_fill_super(struct super_block *sb, void *data, int silent)
 {
 	struct romfs_super_block *rsb;
 	struct inode *root;
@@ -476,16 +486,9 @@ static int romfs_fill_super(struct super_block *sb, struct fs_context *fc)
 
 	sb->s_maxbytes = 0xFFFFFFFF;
 	sb->s_magic = ROMFS_MAGIC;
-	sb->s_flags |= SB_RDONLY | SB_NOATIME;
-	sb->s_time_min = 0;
-	sb->s_time_max = 0;
+	sb->s_flags |= MS_RDONLY | MS_NOATIME;
 	sb->s_op = &romfs_super_ops;
 
-#ifdef CONFIG_ROMFS_ON_MTD
-	/* Use same dev ID from the underlying mtdblock device */
-	if (sb->s_mtd)
-		sb->s_dev = MKDEV(MTD_BLOCK_MAJOR, sb->s_mtd->index);
-#endif
 	/* read the image superblock and check it */
 	rsb = kmalloc(512, GFP_KERNEL);
 	if (!rsb)
@@ -505,23 +508,25 @@ static int romfs_fill_super(struct super_block *sb, struct fs_context *fc)
 
 	if (rsb->word0 != ROMSB_WORD0 || rsb->word1 != ROMSB_WORD1 ||
 	    img_size < ROMFH_SIZE) {
-		if (!(fc->sb_flags & SB_SILENT))
-			errorf(fc, "VFS: Can't find a romfs filesystem on dev %s.\n",
+		if (!silent)
+			printk(KERN_WARNING "VFS:"
+			       " Can't find a romfs filesystem on dev %s.\n",
 			       sb->s_id);
 		goto error_rsb_inval;
 	}
 
 	if (romfs_checksum(rsb, min_t(size_t, img_size, 512))) {
-		pr_err("bad initial checksum on dev %s.\n", sb->s_id);
+		printk(KERN_ERR "ROMFS: bad initial checksum on dev %s.\n",
+		       sb->s_id);
 		goto error_rsb_inval;
 	}
 
 	storage = sb->s_mtd ? "MTD" : "the block layer";
 
 	len = strnlen(rsb->name, ROMFS_MAXFN);
-	if (!(fc->sb_flags & SB_SILENT))
-		pr_notice("Mounting image '%*.*s' through %s\n",
-			  (unsigned) len, (unsigned) len, rsb->name, storage);
+	if (!silent)
+		printk(KERN_NOTICE "ROMFS: Mounting image '%*.*s' through %s\n",
+		       (unsigned) len, (unsigned) len, rsb->name, storage);
 
 	kfree(rsb);
 	rsb = NULL;
@@ -531,14 +536,16 @@ static int romfs_fill_super(struct super_block *sb, struct fs_context *fc)
 
 	root = romfs_iget(sb, pos);
 	if (IS_ERR(root))
-		return PTR_ERR(root);
+		goto error;
 
 	sb->s_root = d_make_root(root);
 	if (!sb->s_root)
-		return -ENOMEM;
+		goto error;
 
 	return 0;
 
+error:
+	return -EINVAL;
 error_rsb_inval:
 	ret = -EINVAL;
 error_rsb:
@@ -549,32 +556,21 @@ error_rsb:
 /*
  * get a superblock for mounting
  */
-static int romfs_get_tree(struct fs_context *fc)
+static struct dentry *romfs_mount(struct file_system_type *fs_type,
+			int flags, const char *dev_name,
+			void *data)
 {
-	int ret = -EINVAL;
+	struct dentry *ret = ERR_PTR(-EINVAL);
 
 #ifdef CONFIG_ROMFS_ON_MTD
-	ret = get_tree_mtd(fc, romfs_fill_super);
+	ret = mount_mtd(fs_type, flags, dev_name, data, romfs_fill_super);
 #endif
 #ifdef CONFIG_ROMFS_ON_BLOCK
-	if (ret == -EINVAL)
-		ret = get_tree_bdev(fc, romfs_fill_super);
+	if (ret == ERR_PTR(-EINVAL))
+		ret = mount_bdev(fs_type, flags, dev_name, data,
+				  romfs_fill_super);
 #endif
 	return ret;
-}
-
-static const struct fs_context_operations romfs_context_ops = {
-	.get_tree	= romfs_get_tree,
-	.reconfigure	= romfs_reconfigure,
-};
-
-/*
- * Set up the filesystem mount context.
- */
-static int romfs_init_fs_context(struct fs_context *fc)
-{
-	fc->ops = &romfs_context_ops;
-	return 0;
 }
 
 /*
@@ -599,7 +595,7 @@ static void romfs_kill_sb(struct super_block *sb)
 static struct file_system_type romfs_fs_type = {
 	.owner		= THIS_MODULE,
 	.name		= "romfs",
-	.init_fs_context = romfs_init_fs_context,
+	.mount		= romfs_mount,
 	.kill_sb	= romfs_kill_sb,
 	.fs_flags	= FS_REQUIRES_DEV,
 };
@@ -622,21 +618,22 @@ static int __init init_romfs_fs(void)
 {
 	int ret;
 
-	pr_info("ROMFS MTD (C) 2007 Red Hat, Inc.\n");
+	printk(KERN_INFO "ROMFS MTD (C) 2007 Red Hat, Inc.\n");
 
 	romfs_inode_cachep =
 		kmem_cache_create("romfs_i",
 				  sizeof(struct romfs_inode_info), 0,
-				  SLAB_RECLAIM_ACCOUNT | SLAB_MEM_SPREAD |
-				  SLAB_ACCOUNT, romfs_i_init_once);
+				  SLAB_RECLAIM_ACCOUNT | SLAB_MEM_SPREAD,
+				  romfs_i_init_once);
 
 	if (!romfs_inode_cachep) {
-		pr_err("Failed to initialise inode cache\n");
+		printk(KERN_ERR
+		       "ROMFS error: Failed to initialise inode cache\n");
 		return -ENOMEM;
 	}
 	ret = register_filesystem(&romfs_fs_type);
 	if (ret) {
-		pr_err("Failed to register filesystem\n");
+		printk(KERN_ERR "ROMFS error: Failed to register filesystem\n");
 		goto error_register;
 	}
 	return 0;

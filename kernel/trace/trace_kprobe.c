@@ -1,727 +1,506 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * Kprobes-based tracing events
  *
  * Created by Masami Hiramatsu <mhiramat@redhat.com>
  *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
-#define pr_fmt(fmt)	"trace_kprobe: " fmt
 
-#include <linux/security.h>
 #include <linux/module.h>
 #include <linux/uaccess.h>
-#include <linux/rculist.h>
-#include <linux/error-injection.h>
 
-#include <asm/setup.h>  /* for COMMAND_LINE_SIZE */
-
-#include "trace_dynevent.h"
-#include "trace_kprobe_selftest.h"
 #include "trace_probe.h"
-#include "trace_probe_tmpl.h"
 
 #define KPROBE_EVENT_SYSTEM "kprobes"
-#define KRETPROBE_MAXACTIVE_MAX 4096
-
-/* Kprobe early definition from command line */
-static char kprobe_boot_events_buf[COMMAND_LINE_SIZE] __initdata;
-static bool kprobe_boot_events_enabled __initdata;
-
-static int __init set_kprobe_boot_events(char *str)
-{
-	strlcpy(kprobe_boot_events_buf, str, COMMAND_LINE_SIZE);
-	return 0;
-}
-__setup("kprobe_event=", set_kprobe_boot_events);
-
-static int trace_kprobe_create(int argc, const char **argv);
-static int trace_kprobe_show(struct seq_file *m, struct dyn_event *ev);
-static int trace_kprobe_release(struct dyn_event *ev);
-static bool trace_kprobe_is_busy(struct dyn_event *ev);
-static bool trace_kprobe_match(const char *system, const char *event,
-			int argc, const char **argv, struct dyn_event *ev);
-
-static struct dyn_event_operations trace_kprobe_ops = {
-	.create = trace_kprobe_create,
-	.show = trace_kprobe_show,
-	.is_busy = trace_kprobe_is_busy,
-	.free = trace_kprobe_release,
-	.match = trace_kprobe_match,
-};
-
-/*
- * Kprobe event core functions
- */
-struct trace_kprobe {
-	struct dyn_event	devent;
-	struct kretprobe	rp;	/* Use rp.kp for kprobe use */
-	unsigned long __percpu *nhit;
-	const char		*symbol;	/* symbol name */
-	struct trace_probe	tp;
-};
-
-static bool is_trace_kprobe(struct dyn_event *ev)
-{
-	return ev->ops == &trace_kprobe_ops;
-}
-
-static struct trace_kprobe *to_trace_kprobe(struct dyn_event *ev)
-{
-	return container_of(ev, struct trace_kprobe, devent);
-}
 
 /**
- * for_each_trace_kprobe - iterate over the trace_kprobe list
- * @pos:	the struct trace_kprobe * for each entry
- * @dpos:	the struct dyn_event * to use as a loop cursor
+ * Kprobe event core functions
  */
-#define for_each_trace_kprobe(pos, dpos)	\
-	for_each_dyn_event(dpos)		\
-		if (is_trace_kprobe(dpos) && (pos = to_trace_kprobe(dpos)))
+struct trace_probe {
+	struct list_head	list;
+	struct kretprobe	rp;	/* Use rp.kp for kprobe use */
+	unsigned long 		nhit;
+	unsigned int		flags;	/* For TP_FLAG_* */
+	const char		*symbol;	/* symbol name */
+	struct ftrace_event_class	class;
+	struct ftrace_event_call	call;
+	struct ftrace_event_file * __rcu *files;
+	ssize_t			size;		/* trace entry size */
+	unsigned int		nr_args;
+	struct probe_arg	args[];
+};
 
-#define SIZEOF_TRACE_KPROBE(n)				\
-	(offsetof(struct trace_kprobe, tp.args) +	\
+#define SIZEOF_TRACE_PROBE(n)			\
+	(offsetof(struct trace_probe, args) +	\
 	(sizeof(struct probe_arg) * (n)))
 
-static nokprobe_inline bool trace_kprobe_is_return(struct trace_kprobe *tk)
+
+static __kprobes bool trace_probe_is_return(struct trace_probe *tp)
 {
-	return tk->rp.handler != NULL;
+	return tp->rp.handler != NULL;
 }
 
-static nokprobe_inline const char *trace_kprobe_symbol(struct trace_kprobe *tk)
+static __kprobes const char *trace_probe_symbol(struct trace_probe *tp)
 {
-	return tk->symbol ? tk->symbol : "unknown";
+	return tp->symbol ? tp->symbol : "unknown";
 }
 
-static nokprobe_inline unsigned long trace_kprobe_offset(struct trace_kprobe *tk)
+static __kprobes unsigned long trace_probe_offset(struct trace_probe *tp)
 {
-	return tk->rp.kp.offset;
+	return tp->rp.kp.offset;
 }
 
-static nokprobe_inline bool trace_kprobe_has_gone(struct trace_kprobe *tk)
+static __kprobes bool trace_probe_is_enabled(struct trace_probe *tp)
 {
-	return !!(kprobe_gone(&tk->rp.kp));
+	return !!(tp->flags & (TP_FLAG_TRACE | TP_FLAG_PROFILE));
 }
 
-static nokprobe_inline bool trace_kprobe_within_module(struct trace_kprobe *tk,
-						 struct module *mod)
+static __kprobes bool trace_probe_is_registered(struct trace_probe *tp)
+{
+	return !!(tp->flags & TP_FLAG_REGISTERED);
+}
+
+static __kprobes bool trace_probe_has_gone(struct trace_probe *tp)
+{
+	return !!(kprobe_gone(&tp->rp.kp));
+}
+
+static __kprobes bool trace_probe_within_module(struct trace_probe *tp,
+						struct module *mod)
 {
 	int len = strlen(mod->name);
-	const char *name = trace_kprobe_symbol(tk);
+	const char *name = trace_probe_symbol(tp);
 	return strncmp(mod->name, name, len) == 0 && name[len] == ':';
 }
 
-static nokprobe_inline bool trace_kprobe_module_exist(struct trace_kprobe *tk)
+static __kprobes bool trace_probe_is_on_module(struct trace_probe *tp)
 {
-	char *p;
-	bool ret;
-
-	if (!tk->symbol)
-		return false;
-	p = strchr(tk->symbol, ':');
-	if (!p)
-		return true;
-	*p = '\0';
-	mutex_lock(&module_mutex);
-	ret = !!find_module(tk->symbol);
-	mutex_unlock(&module_mutex);
-	*p = ':';
-
-	return ret;
+	return !!strchr(trace_probe_symbol(tp), ':');
 }
 
-static bool trace_kprobe_is_busy(struct dyn_event *ev)
-{
-	struct trace_kprobe *tk = to_trace_kprobe(ev);
+static int register_probe_event(struct trace_probe *tp);
+static int unregister_probe_event(struct trace_probe *tp);
 
-	return trace_probe_is_enabled(&tk->tp);
-}
-
-static bool trace_kprobe_match_command_head(struct trace_kprobe *tk,
-					    int argc, const char **argv)
-{
-	char buf[MAX_ARGSTR_LEN + 1];
-
-	if (!argc)
-		return true;
-
-	if (!tk->symbol)
-		snprintf(buf, sizeof(buf), "0x%p", tk->rp.kp.addr);
-	else if (tk->rp.kp.offset)
-		snprintf(buf, sizeof(buf), "%s+%u",
-			 trace_kprobe_symbol(tk), tk->rp.kp.offset);
-	else
-		snprintf(buf, sizeof(buf), "%s", trace_kprobe_symbol(tk));
-	if (strcmp(buf, argv[0]))
-		return false;
-	argc--; argv++;
-
-	return trace_probe_match_command_args(&tk->tp, argc, argv);
-}
-
-static bool trace_kprobe_match(const char *system, const char *event,
-			int argc, const char **argv, struct dyn_event *ev)
-{
-	struct trace_kprobe *tk = to_trace_kprobe(ev);
-
-	return strcmp(trace_probe_name(&tk->tp), event) == 0 &&
-	    (!system || strcmp(trace_probe_group_name(&tk->tp), system) == 0) &&
-	    trace_kprobe_match_command_head(tk, argc, argv);
-}
-
-static nokprobe_inline unsigned long trace_kprobe_nhit(struct trace_kprobe *tk)
-{
-	unsigned long nhit = 0;
-	int cpu;
-
-	for_each_possible_cpu(cpu)
-		nhit += *per_cpu_ptr(tk->nhit, cpu);
-
-	return nhit;
-}
-
-static nokprobe_inline bool trace_kprobe_is_registered(struct trace_kprobe *tk)
-{
-	return !(list_empty(&tk->rp.kp.list) &&
-		 hlist_unhashed(&tk->rp.kp.hlist));
-}
-
-/* Return 0 if it fails to find the symbol address */
-static nokprobe_inline
-unsigned long trace_kprobe_address(struct trace_kprobe *tk)
-{
-	unsigned long addr;
-
-	if (tk->symbol) {
-		addr = (unsigned long)
-			kallsyms_lookup_name(trace_kprobe_symbol(tk));
-		if (addr)
-			addr += tk->rp.kp.offset;
-	} else {
-		addr = (unsigned long)tk->rp.kp.addr;
-	}
-	return addr;
-}
-
-static nokprobe_inline struct trace_kprobe *
-trace_kprobe_primary_from_call(struct trace_event_call *call)
-{
-	struct trace_probe *tp;
-
-	tp = trace_probe_primary_from_call(call);
-	if (WARN_ON_ONCE(!tp))
-		return NULL;
-
-	return container_of(tp, struct trace_kprobe, tp);
-}
-
-bool trace_kprobe_on_func_entry(struct trace_event_call *call)
-{
-	struct trace_kprobe *tk = trace_kprobe_primary_from_call(call);
-
-	return tk ? kprobe_on_func_entry(tk->rp.kp.addr,
-			tk->rp.kp.addr ? NULL : tk->rp.kp.symbol_name,
-			tk->rp.kp.addr ? 0 : tk->rp.kp.offset) : false;
-}
-
-bool trace_kprobe_error_injectable(struct trace_event_call *call)
-{
-	struct trace_kprobe *tk = trace_kprobe_primary_from_call(call);
-
-	return tk ? within_error_injection_list(trace_kprobe_address(tk)) :
-	       false;
-}
-
-static int register_kprobe_event(struct trace_kprobe *tk);
-static int unregister_kprobe_event(struct trace_kprobe *tk);
+static DEFINE_MUTEX(probe_lock);
+static LIST_HEAD(probe_list);
 
 static int kprobe_dispatcher(struct kprobe *kp, struct pt_regs *regs);
 static int kretprobe_dispatcher(struct kretprobe_instance *ri,
 				struct pt_regs *regs);
 
-static void free_trace_kprobe(struct trace_kprobe *tk)
-{
-	if (tk) {
-		trace_probe_cleanup(&tk->tp);
-		kfree(tk->symbol);
-		free_percpu(tk->nhit);
-		kfree(tk);
-	}
-}
-
 /*
  * Allocate new trace_probe and initialize it (including kprobes).
  */
-static struct trace_kprobe *alloc_trace_kprobe(const char *group,
+static struct trace_probe *alloc_trace_probe(const char *group,
 					     const char *event,
 					     void *addr,
 					     const char *symbol,
 					     unsigned long offs,
-					     int maxactive,
 					     int nargs, bool is_return)
 {
-	struct trace_kprobe *tk;
+	struct trace_probe *tp;
 	int ret = -ENOMEM;
 
-	tk = kzalloc(SIZEOF_TRACE_KPROBE(nargs), GFP_KERNEL);
-	if (!tk)
+	tp = kzalloc(SIZEOF_TRACE_PROBE(nargs), GFP_KERNEL);
+	if (!tp)
 		return ERR_PTR(ret);
 
-	tk->nhit = alloc_percpu(unsigned long);
-	if (!tk->nhit)
-		goto error;
-
 	if (symbol) {
-		tk->symbol = kstrdup(symbol, GFP_KERNEL);
-		if (!tk->symbol)
+		tp->symbol = kstrdup(symbol, GFP_KERNEL);
+		if (!tp->symbol)
 			goto error;
-		tk->rp.kp.symbol_name = tk->symbol;
-		tk->rp.kp.offset = offs;
+		tp->rp.kp.symbol_name = tp->symbol;
+		tp->rp.kp.offset = offs;
 	} else
-		tk->rp.kp.addr = addr;
+		tp->rp.kp.addr = addr;
 
 	if (is_return)
-		tk->rp.handler = kretprobe_dispatcher;
+		tp->rp.handler = kretprobe_dispatcher;
 	else
-		tk->rp.kp.pre_handler = kprobe_dispatcher;
+		tp->rp.kp.pre_handler = kprobe_dispatcher;
 
-	tk->rp.maxactive = maxactive;
-	INIT_HLIST_NODE(&tk->rp.kp.hlist);
-	INIT_LIST_HEAD(&tk->rp.kp.list);
+	if (!event || !is_good_name(event)) {
+		ret = -EINVAL;
+		goto error;
+	}
 
-	ret = trace_probe_init(&tk->tp, event, group, false);
-	if (ret < 0)
+	tp->call.class = &tp->class;
+	tp->call.name = kstrdup(event, GFP_KERNEL);
+	if (!tp->call.name)
 		goto error;
 
-	dyn_event_init(&tk->devent, &trace_kprobe_ops);
-	return tk;
+	if (!group || !is_good_name(group)) {
+		ret = -EINVAL;
+		goto error;
+	}
+
+	tp->class.system = kstrdup(group, GFP_KERNEL);
+	if (!tp->class.system)
+		goto error;
+
+	INIT_LIST_HEAD(&tp->list);
+	return tp;
 error:
-	free_trace_kprobe(tk);
+	kfree(tp->call.name);
+	kfree(tp->symbol);
+	kfree(tp);
 	return ERR_PTR(ret);
 }
 
-static struct trace_kprobe *find_trace_kprobe(const char *event,
-					      const char *group)
+static void free_trace_probe(struct trace_probe *tp)
 {
-	struct dyn_event *pos;
-	struct trace_kprobe *tk;
+	int i;
 
-	for_each_trace_kprobe(tk, pos)
-		if (strcmp(trace_probe_name(&tk->tp), event) == 0 &&
-		    strcmp(trace_probe_group_name(&tk->tp), group) == 0)
-			return tk;
+	for (i = 0; i < tp->nr_args; i++)
+		traceprobe_free_probe_arg(&tp->args[i]);
+
+	kfree(tp->call.class->system);
+	kfree(tp->call.name);
+	kfree(tp->symbol);
+	kfree(tp);
+}
+
+static struct trace_probe *find_trace_probe(const char *event,
+					    const char *group)
+{
+	struct trace_probe *tp;
+
+	list_for_each_entry(tp, &probe_list, list)
+		if (strcmp(tp->call.name, event) == 0 &&
+		    strcmp(tp->call.class->system, group) == 0)
+			return tp;
 	return NULL;
 }
 
-static inline int __enable_trace_kprobe(struct trace_kprobe *tk)
+static int trace_probe_nr_files(struct trace_probe *tp)
 {
+	struct ftrace_event_file **file;
 	int ret = 0;
 
-	if (trace_kprobe_is_registered(tk) && !trace_kprobe_has_gone(tk)) {
-		if (trace_kprobe_is_return(tk))
-			ret = enable_kretprobe(&tk->rp);
-		else
-			ret = enable_kprobe(&tk->rp.kp);
-	}
+	/*
+	 * Since all tp->files updater is protected by probe_enable_lock,
+	 * we don't need to lock an rcu_read_lock.
+	 */
+	file = rcu_dereference_raw(tp->files);
+	if (file)
+		while (*(file++))
+			ret++;
 
 	return ret;
 }
 
-static void __disable_trace_kprobe(struct trace_probe *tp)
-{
-	struct trace_probe *pos;
-	struct trace_kprobe *tk;
-
-	list_for_each_entry(pos, trace_probe_probe_list(tp), list) {
-		tk = container_of(pos, struct trace_kprobe, tp);
-		if (!trace_kprobe_is_registered(tk))
-			continue;
-		if (trace_kprobe_is_return(tk))
-			disable_kretprobe(&tk->rp);
-		else
-			disable_kprobe(&tk->rp.kp);
-	}
-}
+static DEFINE_MUTEX(probe_enable_lock);
 
 /*
  * Enable trace_probe
  * if the file is NULL, enable "perf" handler, or enable "trace" handler.
  */
-static int enable_trace_kprobe(struct trace_event_call *call,
-				struct trace_event_file *file)
+static int
+enable_trace_probe(struct trace_probe *tp, struct ftrace_event_file *file)
 {
-	struct trace_probe *pos, *tp;
-	struct trace_kprobe *tk;
-	bool enabled;
 	int ret = 0;
 
-	tp = trace_probe_primary_from_call(call);
-	if (WARN_ON_ONCE(!tp))
-		return -ENODEV;
-	enabled = trace_probe_is_enabled(tp);
+	mutex_lock(&probe_enable_lock);
 
-	/* This also changes "enabled" state */
 	if (file) {
-		ret = trace_probe_add_file(tp, file);
-		if (ret)
-			return ret;
+		struct ftrace_event_file **new, **old;
+		int n = trace_probe_nr_files(tp);
+
+		old = rcu_dereference_raw(tp->files);
+		/* 1 is for new one and 1 is for stopper */
+		new = kzalloc((n + 2) * sizeof(struct ftrace_event_file *),
+			      GFP_KERNEL);
+		if (!new) {
+			ret = -ENOMEM;
+			goto out_unlock;
+		}
+		memcpy(new, old, n * sizeof(struct ftrace_event_file *));
+		new[n] = file;
+		/* The last one keeps a NULL */
+
+		rcu_assign_pointer(tp->files, new);
+		tp->flags |= TP_FLAG_TRACE;
+
+		if (old) {
+			/* Make sure the probe is done with old files */
+			synchronize_sched();
+			kfree(old);
+		}
 	} else
-		trace_probe_set_flag(tp, TP_FLAG_PROFILE);
+		tp->flags |= TP_FLAG_PROFILE;
 
-	if (enabled)
-		return 0;
-
-	list_for_each_entry(pos, trace_probe_probe_list(tp), list) {
-		tk = container_of(pos, struct trace_kprobe, tp);
-		if (trace_kprobe_has_gone(tk))
-			continue;
-		ret = __enable_trace_kprobe(tk);
-		if (ret)
-			break;
-		enabled = true;
-	}
-
-	if (ret) {
-		/* Failed to enable one of them. Roll back all */
-		if (enabled)
-			__disable_trace_kprobe(tp);
-		if (file)
-			trace_probe_remove_file(tp, file);
+	if (trace_probe_is_enabled(tp) && trace_probe_is_registered(tp) &&
+	    !trace_probe_has_gone(tp)) {
+		if (trace_probe_is_return(tp))
+			ret = enable_kretprobe(&tp->rp);
 		else
-			trace_probe_clear_flag(tp, TP_FLAG_PROFILE);
+			ret = enable_kprobe(&tp->rp.kp);
 	}
+
+ out_unlock:
+	mutex_unlock(&probe_enable_lock);
 
 	return ret;
+}
+
+static int
+trace_probe_file_index(struct trace_probe *tp, struct ftrace_event_file *file)
+{
+	struct ftrace_event_file **files;
+	int i;
+
+	/*
+	 * Since all tp->files updater is protected by probe_enable_lock,
+	 * we don't need to lock an rcu_read_lock.
+	 */
+	files = rcu_dereference_raw(tp->files);
+	if (files) {
+		for (i = 0; files[i]; i++)
+			if (files[i] == file)
+				return i;
+	}
+
+	return -1;
 }
 
 /*
  * Disable trace_probe
  * if the file is NULL, disable "perf" handler, or disable "trace" handler.
  */
-static int disable_trace_kprobe(struct trace_event_call *call,
-				struct trace_event_file *file)
+static int
+disable_trace_probe(struct trace_probe *tp, struct ftrace_event_file *file)
 {
-	struct trace_probe *tp;
+	struct ftrace_event_file **old = NULL;
+	int wait = 0;
+	int ret = 0;
 
-	tp = trace_probe_primary_from_call(call);
-	if (WARN_ON_ONCE(!tp))
-		return -ENODEV;
+	mutex_lock(&probe_enable_lock);
 
 	if (file) {
-		if (!trace_probe_get_file_link(tp, file))
-			return -ENOENT;
-		if (!trace_probe_has_single_file(tp))
-			goto out;
-		trace_probe_clear_flag(tp, TP_FLAG_TRACE);
+		struct ftrace_event_file **new, **old;
+		int n = trace_probe_nr_files(tp);
+		int i, j;
+
+		old = rcu_dereference_raw(tp->files);
+		if (n == 0 || trace_probe_file_index(tp, file) < 0) {
+			ret = -EINVAL;
+			goto out_unlock;
+		}
+
+		if (n == 1) {	/* Remove the last file */
+			tp->flags &= ~TP_FLAG_TRACE;
+			new = NULL;
+		} else {
+			new = kzalloc(n * sizeof(struct ftrace_event_file *),
+				      GFP_KERNEL);
+			if (!new) {
+				ret = -ENOMEM;
+				goto out_unlock;
+			}
+
+			/* This copy & check loop copies the NULL stopper too */
+			for (i = 0, j = 0; j < n && i < n + 1; i++)
+				if (old[i] != file)
+					new[j++] = old[i];
+		}
+
+		rcu_assign_pointer(tp->files, new);
+		wait = 1;
 	} else
-		trace_probe_clear_flag(tp, TP_FLAG_PROFILE);
+		tp->flags &= ~TP_FLAG_PROFILE;
 
-	if (!trace_probe_is_enabled(tp))
-		__disable_trace_kprobe(tp);
-
- out:
-	if (file)
-		/*
-		 * Synchronization is done in below function. For perf event,
-		 * file == NULL and perf_trace_event_unreg() calls
-		 * tracepoint_synchronize_unregister() to ensure synchronize
-		 * event. We don't need to care about it.
-		 */
-		trace_probe_remove_file(tp, file);
-
-	return 0;
-}
-
-#if defined(CONFIG_KPROBES_ON_FTRACE) && \
-	!defined(CONFIG_KPROBE_EVENTS_ON_NOTRACE)
-static bool __within_notrace_func(unsigned long addr)
-{
-	unsigned long offset, size;
-
-	if (!addr || !kallsyms_lookup_size_offset(addr, &size, &offset))
-		return false;
-
-	/* Get the entry address of the target function */
-	addr -= offset;
-
-	/*
-	 * Since ftrace_location_range() does inclusive range check, we need
-	 * to subtract 1 byte from the end address.
-	 */
-	return !ftrace_location_range(addr, addr + size - 1);
-}
-
-static bool within_notrace_func(struct trace_kprobe *tk)
-{
-	unsigned long addr = addr = trace_kprobe_address(tk);
-	char symname[KSYM_NAME_LEN], *p;
-
-	if (!__within_notrace_func(addr))
-		return false;
-
-	/* Check if the address is on a suffixed-symbol */
-	if (!lookup_symbol_name(addr, symname)) {
-		p = strchr(symname, '.');
-		if (!p)
-			return true;
-		*p = '\0';
-		addr = (unsigned long)kprobe_lookup_name(symname, 0);
-		if (addr)
-			return __within_notrace_func(addr);
+	if (!trace_probe_is_enabled(tp) && trace_probe_is_registered(tp)) {
+		if (trace_probe_is_return(tp))
+			disable_kretprobe(&tp->rp);
+		else
+			disable_kprobe(&tp->rp.kp);
+		wait = 1;
 	}
 
-	return true;
+ out_unlock:
+	mutex_unlock(&probe_enable_lock);
+
+	if (wait) {
+		/*
+		 * Synchronize with kprobe_trace_func/kretprobe_trace_func
+		 * to ensure disabled (all running handlers are finished).
+		 * This is not only for kfree(), but also the caller,
+		 * trace_remove_event_call() supposes it for releasing
+		 * event_call related objects, which will be accessed in
+		 * the kprobe_trace_func/kretprobe_trace_func.
+		 */
+		synchronize_sched();
+		kfree(old);	/* Ignored if link == NULL */
+	}
+
+	return ret;
 }
-#else
-#define within_notrace_func(tk)	(false)
-#endif
 
 /* Internal register function - just handle k*probes and flags */
-static int __register_trace_kprobe(struct trace_kprobe *tk)
+static int __register_trace_probe(struct trace_probe *tp)
 {
 	int i, ret;
 
-	ret = security_locked_down(LOCKDOWN_KPROBES);
-	if (ret)
-		return ret;
-
-	if (trace_kprobe_is_registered(tk))
+	if (trace_probe_is_registered(tp))
 		return -EINVAL;
 
-	if (within_notrace_func(tk)) {
-		pr_warn("Could not probe notrace function %s\n",
-			trace_kprobe_symbol(tk));
-		return -EINVAL;
-	}
-
-	for (i = 0; i < tk->tp.nr_args; i++) {
-		ret = traceprobe_update_arg(&tk->tp.args[i]);
-		if (ret)
-			return ret;
-	}
+	for (i = 0; i < tp->nr_args; i++)
+		traceprobe_update_arg(&tp->args[i]);
 
 	/* Set/clear disabled flag according to tp->flag */
-	if (trace_probe_is_enabled(&tk->tp))
-		tk->rp.kp.flags &= ~KPROBE_FLAG_DISABLED;
+	if (trace_probe_is_enabled(tp))
+		tp->rp.kp.flags &= ~KPROBE_FLAG_DISABLED;
 	else
-		tk->rp.kp.flags |= KPROBE_FLAG_DISABLED;
+		tp->rp.kp.flags |= KPROBE_FLAG_DISABLED;
 
-	if (trace_kprobe_is_return(tk))
-		ret = register_kretprobe(&tk->rp);
+	if (trace_probe_is_return(tp))
+		ret = register_kretprobe(&tp->rp);
 	else
-		ret = register_kprobe(&tk->rp.kp);
+		ret = register_kprobe(&tp->rp.kp);
+
+	if (ret == 0)
+		tp->flags |= TP_FLAG_REGISTERED;
+	else {
+		pr_warning("Could not insert probe at %s+%lu: %d\n",
+			   trace_probe_symbol(tp), trace_probe_offset(tp), ret);
+		if (ret == -ENOENT && trace_probe_is_on_module(tp)) {
+			pr_warning("This probe might be able to register after"
+				   "target module is loaded. Continue.\n");
+			ret = 0;
+		} else if (ret == -EILSEQ) {
+			pr_warning("Probing address(0x%p) is not an "
+				   "instruction boundary.\n",
+				   tp->rp.kp.addr);
+			ret = -EINVAL;
+		}
+	}
 
 	return ret;
 }
 
 /* Internal unregister function - just handle k*probes and flags */
-static void __unregister_trace_kprobe(struct trace_kprobe *tk)
+static void __unregister_trace_probe(struct trace_probe *tp)
 {
-	if (trace_kprobe_is_registered(tk)) {
-		if (trace_kprobe_is_return(tk))
-			unregister_kretprobe(&tk->rp);
+	if (trace_probe_is_registered(tp)) {
+		if (trace_probe_is_return(tp))
+			unregister_kretprobe(&tp->rp);
 		else
-			unregister_kprobe(&tk->rp.kp);
-		/* Cleanup kprobe for reuse and mark it unregistered */
-		INIT_HLIST_NODE(&tk->rp.kp.hlist);
-		INIT_LIST_HEAD(&tk->rp.kp.list);
-		if (tk->rp.kp.symbol_name)
-			tk->rp.kp.addr = NULL;
+			unregister_kprobe(&tp->rp.kp);
+		tp->flags &= ~TP_FLAG_REGISTERED;
+		/* Cleanup kprobe for reuse */
+		if (tp->rp.kp.symbol_name)
+			tp->rp.kp.addr = NULL;
 	}
 }
 
-/* Unregister a trace_probe and probe_event */
-static int unregister_trace_kprobe(struct trace_kprobe *tk)
+/* Unregister a trace_probe and probe_event: call with locking probe_lock */
+static int unregister_trace_probe(struct trace_probe *tp)
 {
-	/* If other probes are on the event, just unregister kprobe */
-	if (trace_probe_has_sibling(&tk->tp))
-		goto unreg;
-
 	/* Enabled event can not be unregistered */
-	if (trace_probe_is_enabled(&tk->tp))
+	if (trace_probe_is_enabled(tp))
 		return -EBUSY;
 
 	/* Will fail if probe is being used by ftrace or perf */
-	if (unregister_kprobe_event(tk))
+	if (unregister_probe_event(tp))
 		return -EBUSY;
 
-unreg:
-	__unregister_trace_kprobe(tk);
-	dyn_event_remove(&tk->devent);
-	trace_probe_unlink(&tk->tp);
+	__unregister_trace_probe(tp);
+	list_del(&tp->list);
 
 	return 0;
 }
 
-static bool trace_kprobe_has_same_kprobe(struct trace_kprobe *orig,
-					 struct trace_kprobe *comp)
-{
-	struct trace_probe_event *tpe = orig->tp.event;
-	struct trace_probe *pos;
-	int i;
-
-	list_for_each_entry(pos, &tpe->probes, list) {
-		orig = container_of(pos, struct trace_kprobe, tp);
-		if (strcmp(trace_kprobe_symbol(orig),
-			   trace_kprobe_symbol(comp)) ||
-		    trace_kprobe_offset(orig) != trace_kprobe_offset(comp))
-			continue;
-
-		/*
-		 * trace_probe_compare_arg_type() ensured that nr_args and
-		 * each argument name and type are same. Let's compare comm.
-		 */
-		for (i = 0; i < orig->tp.nr_args; i++) {
-			if (strcmp(orig->tp.args[i].comm,
-				   comp->tp.args[i].comm))
-				break;
-		}
-
-		if (i == orig->tp.nr_args)
-			return true;
-	}
-
-	return false;
-}
-
-static int append_trace_kprobe(struct trace_kprobe *tk, struct trace_kprobe *to)
-{
-	int ret;
-
-	ret = trace_probe_compare_arg_type(&tk->tp, &to->tp);
-	if (ret) {
-		/* Note that argument starts index = 2 */
-		trace_probe_log_set_index(ret + 1);
-		trace_probe_log_err(0, DIFF_ARG_TYPE);
-		return -EEXIST;
-	}
-	if (trace_kprobe_has_same_kprobe(to, tk)) {
-		trace_probe_log_set_index(0);
-		trace_probe_log_err(0, SAME_PROBE);
-		return -EEXIST;
-	}
-
-	/* Append to existing event */
-	ret = trace_probe_append(&tk->tp, &to->tp);
-	if (ret)
-		return ret;
-
-	/* Register k*probe */
-	ret = __register_trace_kprobe(tk);
-	if (ret == -ENOENT && !trace_kprobe_module_exist(tk)) {
-		pr_warn("This probe might be able to register after target module is loaded. Continue.\n");
-		ret = 0;
-	}
-
-	if (ret)
-		trace_probe_unlink(&tk->tp);
-	else
-		dyn_event_add(&tk->devent);
-
-	return ret;
-}
-
 /* Register a trace_probe and probe_event */
-static int register_trace_kprobe(struct trace_kprobe *tk)
+static int register_trace_probe(struct trace_probe *tp)
 {
-	struct trace_kprobe *old_tk;
+	struct trace_probe *old_tp;
 	int ret;
 
-	mutex_lock(&event_mutex);
+	mutex_lock(&probe_lock);
 
-	old_tk = find_trace_kprobe(trace_probe_name(&tk->tp),
-				   trace_probe_group_name(&tk->tp));
-	if (old_tk) {
-		if (trace_kprobe_is_return(tk) != trace_kprobe_is_return(old_tk)) {
-			trace_probe_log_set_index(0);
-			trace_probe_log_err(0, DIFF_PROBE_TYPE);
-			ret = -EEXIST;
-		} else {
-			ret = append_trace_kprobe(tk, old_tk);
-		}
-		goto end;
+	/* Delete old (same name) event if exist */
+	old_tp = find_trace_probe(tp->call.name, tp->call.class->system);
+	if (old_tp) {
+		ret = unregister_trace_probe(old_tp);
+		if (ret < 0)
+			goto end;
+		free_trace_probe(old_tp);
 	}
 
 	/* Register new event */
-	ret = register_kprobe_event(tk);
+	ret = register_probe_event(tp);
 	if (ret) {
-		pr_warn("Failed to register probe event(%d)\n", ret);
+		pr_warning("Failed to register probe event(%d)\n", ret);
 		goto end;
 	}
 
 	/* Register k*probe */
-	ret = __register_trace_kprobe(tk);
-	if (ret == -ENOENT && !trace_kprobe_module_exist(tk)) {
-		pr_warn("This probe might be able to register after target module is loaded. Continue.\n");
-		ret = 0;
-	}
-
+	ret = __register_trace_probe(tp);
 	if (ret < 0)
-		unregister_kprobe_event(tk);
+		unregister_probe_event(tp);
 	else
-		dyn_event_add(&tk->devent);
+		list_add_tail(&tp->list, &probe_list);
 
 end:
-	mutex_unlock(&event_mutex);
+	mutex_unlock(&probe_lock);
 	return ret;
 }
 
 /* Module notifier call back, checking event on the module */
-static int trace_kprobe_module_callback(struct notifier_block *nb,
+static int trace_probe_module_callback(struct notifier_block *nb,
 				       unsigned long val, void *data)
 {
 	struct module *mod = data;
-	struct dyn_event *pos;
-	struct trace_kprobe *tk;
+	struct trace_probe *tp;
 	int ret;
 
 	if (val != MODULE_STATE_COMING)
 		return NOTIFY_DONE;
 
 	/* Update probes on coming module */
-	mutex_lock(&event_mutex);
-	for_each_trace_kprobe(tk, pos) {
-		if (trace_kprobe_within_module(tk, mod)) {
+	mutex_lock(&probe_lock);
+	list_for_each_entry(tp, &probe_list, list) {
+		if (trace_probe_within_module(tp, mod)) {
 			/* Don't need to check busy - this should have gone. */
-			__unregister_trace_kprobe(tk);
-			ret = __register_trace_kprobe(tk);
+			__unregister_trace_probe(tp);
+			ret = __register_trace_probe(tp);
 			if (ret)
-				pr_warn("Failed to re-register probe %s on %s: %d\n",
-					trace_probe_name(&tk->tp),
-					mod->name, ret);
+				pr_warning("Failed to re-register probe %s on"
+					   "%s: %d\n",
+					   tp->call.name, mod->name, ret);
 		}
 	}
-	mutex_unlock(&event_mutex);
+	mutex_unlock(&probe_lock);
 
 	return NOTIFY_DONE;
 }
 
-static struct notifier_block trace_kprobe_module_nb = {
-	.notifier_call = trace_kprobe_module_callback,
+static struct notifier_block trace_probe_module_nb = {
+	.notifier_call = trace_probe_module_callback,
 	.priority = 1	/* Invoked after kprobe module callback */
 };
 
-/* Convert certain expected symbols into '_' when generating event names */
-static inline void sanitize_event_name(char *name)
-{
-	while (*name++ != '\0')
-		if (*name == ':' || *name == '.')
-			*name = '_';
-}
-
-static int trace_kprobe_create(int argc, const char *argv[])
+static int create_trace_probe(int argc, char **argv)
 {
 	/*
 	 * Argument syntax:
-	 *  - Add kprobe:
-	 *      p[:[GRP/]EVENT] [MOD:]KSYM[+OFFS]|KADDR [FETCHARGS]
-	 *  - Add kretprobe:
-	 *      r[MAXACTIVE][:[GRP/]EVENT] [MOD:]KSYM[+0] [FETCHARGS]
+	 *  - Add kprobe: p[:[GRP/]EVENT] [MOD:]KSYM[+OFFS]|KADDR [FETCHARGS]
+	 *  - Add kretprobe: r[:[GRP/]EVENT] [MOD:]KSYM[+0] [FETCHARGS]
 	 * Fetch args:
 	 *  $retval	: fetch return value
 	 *  $stack	: fetch stack address
 	 *  $stackN	: fetch Nth of stack (N:0-)
-	 *  $comm       : fetch current task comm
 	 *  @ADDR	: fetch memory at ADDR (ADDR should be in kernel)
 	 *  @SYM[+|-offs] : fetch memory at SYM +|- offs (SYM is a data symbol)
 	 *  %REG	: fetch register REG
@@ -732,99 +511,100 @@ static int trace_kprobe_create(int argc, const char *argv[])
 	 * Type of args:
 	 *  FETCHARG:TYPE : use TYPE instead of unsigned long.
 	 */
-	struct trace_kprobe *tk = NULL;
-	int i, len, ret = 0;
-	bool is_return = false;
-	char *symbol = NULL, *tmp = NULL;
-	const char *event = NULL, *group = KPROBE_EVENT_SYSTEM;
-	int maxactive = 0;
-	long offset = 0;
+	struct trace_probe *tp;
+	int i, ret = 0;
+	bool is_return = false, is_delete = false;
+	char *symbol = NULL, *event = NULL, *group = NULL;
+	char *arg;
+	unsigned long offset = 0;
 	void *addr = NULL;
 	char buf[MAX_EVENT_NAME_LEN];
-	unsigned int flags = TPARG_FL_KERNEL;
 
-	switch (argv[0][0]) {
-	case 'r':
+	/* argc must be >= 1 */
+	if (argv[0][0] == 'p')
+		is_return = false;
+	else if (argv[0][0] == 'r')
 		is_return = true;
-		flags |= TPARG_FL_RETURN;
-		break;
-	case 'p':
-		break;
-	default:
-		return -ECANCELED;
-	}
-	if (argc < 2)
-		return -ECANCELED;
-
-	trace_probe_log_init("trace_kprobe", argc, argv);
-
-	event = strchr(&argv[0][1], ':');
-	if (event)
-		event++;
-
-	if (isdigit(argv[0][1])) {
-		if (!is_return) {
-			trace_probe_log_err(1, MAXACT_NO_KPROBE);
-			goto parse_error;
-		}
-		if (event)
-			len = event - &argv[0][1] - 1;
-		else
-			len = strlen(&argv[0][1]);
-		if (len > MAX_EVENT_NAME_LEN - 1) {
-			trace_probe_log_err(1, BAD_MAXACT);
-			goto parse_error;
-		}
-		memcpy(buf, &argv[0][1], len);
-		buf[len] = '\0';
-		ret = kstrtouint(buf, 0, &maxactive);
-		if (ret || !maxactive) {
-			trace_probe_log_err(1, BAD_MAXACT);
-			goto parse_error;
-		}
-		/* kretprobes instances are iterated over via a list. The
-		 * maximum should stay reasonable.
-		 */
-		if (maxactive > KRETPROBE_MAXACTIVE_MAX) {
-			trace_probe_log_err(1, MAXACT_TOO_BIG);
-			goto parse_error;
-		}
+	else if (argv[0][0] == '-')
+		is_delete = true;
+	else {
+		pr_info("Probe definition must be started with 'p', 'r' or"
+			" '-'.\n");
+		return -EINVAL;
 	}
 
-	/* try to parse an address. if that fails, try to read the
-	 * input as a symbol. */
-	if (kstrtoul(argv[1], 0, (unsigned long *)&addr)) {
-		trace_probe_log_set_index(1);
-		/* Check whether uprobe event specified */
-		if (strchr(argv[1], '/') && strchr(argv[1], ':')) {
-			ret = -ECANCELED;
-			goto error;
+	if (argv[0][1] == ':') {
+		event = &argv[0][2];
+		if (strchr(event, '/')) {
+			group = event;
+			event = strchr(group, '/') + 1;
+			event[-1] = '\0';
+			if (strlen(group) == 0) {
+				pr_info("Group name is not specified\n");
+				return -EINVAL;
+			}
 		}
+		if (strlen(event) == 0) {
+			pr_info("Event name is not specified\n");
+			return -EINVAL;
+		}
+	}
+	if (!group)
+		group = KPROBE_EVENT_SYSTEM;
+
+	if (is_delete) {
+		if (!event) {
+			pr_info("Delete command needs an event name.\n");
+			return -EINVAL;
+		}
+		mutex_lock(&probe_lock);
+		tp = find_trace_probe(event, group);
+		if (!tp) {
+			mutex_unlock(&probe_lock);
+			pr_info("Event %s/%s doesn't exist.\n", group, event);
+			return -ENOENT;
+		}
+		/* delete an event */
+		ret = unregister_trace_probe(tp);
+		if (ret == 0)
+			free_trace_probe(tp);
+		mutex_unlock(&probe_lock);
+		return ret;
+	}
+
+	if (argc < 2) {
+		pr_info("Probe point is not specified.\n");
+		return -EINVAL;
+	}
+	if (isdigit(argv[1][0])) {
+		if (is_return) {
+			pr_info("Return probe point must be a symbol.\n");
+			return -EINVAL;
+		}
+		/* an address specified */
+		ret = kstrtoul(&argv[1][0], 0, (unsigned long *)&addr);
+		if (ret) {
+			pr_info("Failed to parse address.\n");
+			return ret;
+		}
+	} else {
 		/* a symbol specified */
-		symbol = kstrdup(argv[1], GFP_KERNEL);
-		if (!symbol)
-			return -ENOMEM;
+		symbol = argv[1];
 		/* TODO: support .init module functions */
 		ret = traceprobe_split_symbol_offset(symbol, &offset);
-		if (ret || offset < 0 || offset > UINT_MAX) {
-			trace_probe_log_err(0, BAD_PROBE_ADDR);
-			goto parse_error;
+		if (ret) {
+			pr_info("Failed to parse symbol.\n");
+			return ret;
 		}
-		if (kprobe_on_func_entry(NULL, symbol, offset))
-			flags |= TPARG_FL_FENTRY;
-		if (offset && is_return && !(flags & TPARG_FL_FENTRY)) {
-			trace_probe_log_err(0, BAD_RETPROBE);
-			goto parse_error;
+		if (offset && is_return) {
+			pr_info("Return probe must be used without offset.\n");
+			return -EINVAL;
 		}
 	}
+	argc -= 2; argv += 2;
 
-	trace_probe_log_set_index(0);
-	if (event) {
-		ret = traceprobe_parse_event_name(&event, &group, buf,
-						  event - argv[0]);
-		if (ret)
-			goto parse_error;
-	} else {
+	/* setup a probe */
+	if (!event) {
 		/* Make a new event name */
 		if (symbol)
 			snprintf(buf, MAX_EVENT_NAME_LEN, "%c_%s_%ld",
@@ -832,284 +612,145 @@ static int trace_kprobe_create(int argc, const char *argv[])
 		else
 			snprintf(buf, MAX_EVENT_NAME_LEN, "%c_0x%p",
 				 is_return ? 'r' : 'p', addr);
-		sanitize_event_name(buf);
 		event = buf;
 	}
-
-	/* setup a probe */
-	tk = alloc_trace_kprobe(group, event, addr, symbol, offset, maxactive,
-			       argc - 2, is_return);
-	if (IS_ERR(tk)) {
-		ret = PTR_ERR(tk);
-		/* This must return -ENOMEM, else there is a bug */
-		WARN_ON_ONCE(ret != -ENOMEM);
-		goto out;	/* We know tk is not allocated */
+	tp = alloc_trace_probe(group, event, addr, symbol, offset, argc,
+			       is_return);
+	if (IS_ERR(tp)) {
+		pr_info("Failed to allocate trace_probe.(%d)\n",
+			(int)PTR_ERR(tp));
+		return PTR_ERR(tp);
 	}
-	argc -= 2; argv += 2;
 
 	/* parse arguments */
+	ret = 0;
 	for (i = 0; i < argc && i < MAX_TRACE_ARGS; i++) {
-		tmp = kstrdup(argv[i], GFP_KERNEL);
-		if (!tmp) {
+		/* Increment count for freeing args in error case */
+		tp->nr_args++;
+
+		/* Parse argument name */
+		arg = strchr(argv[i], '=');
+		if (arg) {
+			*arg++ = '\0';
+			tp->args[i].name = kstrdup(argv[i], GFP_KERNEL);
+		} else {
+			arg = argv[i];
+			/* If argument name is omitted, set "argN" */
+			snprintf(buf, MAX_EVENT_NAME_LEN, "arg%d", i + 1);
+			tp->args[i].name = kstrdup(buf, GFP_KERNEL);
+		}
+
+		if (!tp->args[i].name) {
+			pr_info("Failed to allocate argument[%d] name.\n", i);
 			ret = -ENOMEM;
 			goto error;
 		}
 
-		trace_probe_log_set_index(i + 2);
-		ret = traceprobe_parse_probe_arg(&tk->tp, i, tmp, flags);
-		kfree(tmp);
-		if (ret)
-			goto error;	/* This can be -ENOMEM */
-	}
-
-	ret = traceprobe_set_print_fmt(&tk->tp, is_return);
-	if (ret < 0)
-		goto error;
-
-	ret = register_trace_kprobe(tk);
-	if (ret) {
-		trace_probe_log_set_index(1);
-		if (ret == -EILSEQ)
-			trace_probe_log_err(0, BAD_INSN_BNDRY);
-		else if (ret == -ENOENT)
-			trace_probe_log_err(0, BAD_PROBE_ADDR);
-		else if (ret != -ENOMEM && ret != -EEXIST)
-			trace_probe_log_err(0, FAIL_REG_PROBE);
-		goto error;
-	}
-
-out:
-	trace_probe_log_clear();
-	kfree(symbol);
-	return ret;
-
-parse_error:
-	ret = -EINVAL;
-error:
-	free_trace_kprobe(tk);
-	goto out;
-}
-
-static int create_or_delete_trace_kprobe(int argc, char **argv)
-{
-	int ret;
-
-	if (argv[0][0] == '-')
-		return dyn_event_release(argc, argv, &trace_kprobe_ops);
-
-	ret = trace_kprobe_create(argc, (const char **)argv);
-	return ret == -ECANCELED ? -EINVAL : ret;
-}
-
-static int trace_kprobe_run_command(struct dynevent_cmd *cmd)
-{
-	return trace_run_command(cmd->seq.buffer, create_or_delete_trace_kprobe);
-}
-
-/**
- * kprobe_event_cmd_init - Initialize a kprobe event command object
- * @cmd: A pointer to the dynevent_cmd struct representing the new event
- * @buf: A pointer to the buffer used to build the command
- * @maxlen: The length of the buffer passed in @buf
- *
- * Initialize a synthetic event command object.  Use this before
- * calling any of the other kprobe_event functions.
- */
-void kprobe_event_cmd_init(struct dynevent_cmd *cmd, char *buf, int maxlen)
-{
-	dynevent_cmd_init(cmd, buf, maxlen, DYNEVENT_TYPE_KPROBE,
-			  trace_kprobe_run_command);
-}
-EXPORT_SYMBOL_GPL(kprobe_event_cmd_init);
-
-/**
- * __kprobe_event_gen_cmd_start - Generate a kprobe event command from arg list
- * @cmd: A pointer to the dynevent_cmd struct representing the new event
- * @name: The name of the kprobe event
- * @loc: The location of the kprobe event
- * @kretprobe: Is this a return probe?
- * @args: Variable number of arg (pairs), one pair for each field
- *
- * NOTE: Users normally won't want to call this function directly, but
- * rather use the kprobe_event_gen_cmd_start() wrapper, which automatically
- * adds a NULL to the end of the arg list.  If this function is used
- * directly, make sure the last arg in the variable arg list is NULL.
- *
- * Generate a kprobe event command to be executed by
- * kprobe_event_gen_cmd_end().  This function can be used to generate the
- * complete command or only the first part of it; in the latter case,
- * kprobe_event_add_fields() can be used to add more fields following this.
- *
- * Return: 0 if successful, error otherwise.
- */
-int __kprobe_event_gen_cmd_start(struct dynevent_cmd *cmd, bool kretprobe,
-				 const char *name, const char *loc, ...)
-{
-	char buf[MAX_EVENT_NAME_LEN];
-	struct dynevent_arg arg;
-	va_list args;
-	int ret;
-
-	if (cmd->type != DYNEVENT_TYPE_KPROBE)
-		return -EINVAL;
-
-	if (kretprobe)
-		snprintf(buf, MAX_EVENT_NAME_LEN, "r:kprobes/%s", name);
-	else
-		snprintf(buf, MAX_EVENT_NAME_LEN, "p:kprobes/%s", name);
-
-	ret = dynevent_str_add(cmd, buf);
-	if (ret)
-		return ret;
-
-	dynevent_arg_init(&arg, 0);
-	arg.str = loc;
-	ret = dynevent_arg_add(cmd, &arg, NULL);
-	if (ret)
-		return ret;
-
-	va_start(args, loc);
-	for (;;) {
-		const char *field;
-
-		field = va_arg(args, const char *);
-		if (!field)
-			break;
-
-		if (++cmd->n_fields > MAX_TRACE_ARGS) {
+		if (!is_good_name(tp->args[i].name)) {
+			pr_info("Invalid argument[%d] name: %s\n",
+				i, tp->args[i].name);
 			ret = -EINVAL;
-			break;
+			goto error;
 		}
 
-		arg.str = field;
-		ret = dynevent_arg_add(cmd, &arg, NULL);
-		if (ret)
-			break;
-	}
-	va_end(args);
+		if (traceprobe_conflict_field_name(tp->args[i].name,
+							tp->args, i)) {
+			pr_info("Argument[%d] name '%s' conflicts with "
+				"another field.\n", i, argv[i]);
+			ret = -EINVAL;
+			goto error;
+		}
 
+		/* Parse fetch argument */
+		ret = traceprobe_parse_probe_arg(arg, &tp->size, &tp->args[i],
+						is_return, true);
+		if (ret) {
+			pr_info("Parse error at argument[%d]. (%d)\n", i, ret);
+			goto error;
+		}
+	}
+
+	ret = register_trace_probe(tp);
+	if (ret)
+		goto error;
+	return 0;
+
+error:
+	free_trace_probe(tp);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(__kprobe_event_gen_cmd_start);
 
-/**
- * __kprobe_event_add_fields - Add probe fields to a kprobe command from arg list
- * @cmd: A pointer to the dynevent_cmd struct representing the new event
- * @args: Variable number of arg (pairs), one pair for each field
- *
- * NOTE: Users normally won't want to call this function directly, but
- * rather use the kprobe_event_add_fields() wrapper, which
- * automatically adds a NULL to the end of the arg list.  If this
- * function is used directly, make sure the last arg in the variable
- * arg list is NULL.
- *
- * Add probe fields to an existing kprobe command using a variable
- * list of args.  Fields are added in the same order they're listed.
- *
- * Return: 0 if successful, error otherwise.
- */
-int __kprobe_event_add_fields(struct dynevent_cmd *cmd, ...)
+static int release_all_trace_probes(void)
 {
-	struct dynevent_arg arg;
-	va_list args;
+	struct trace_probe *tp;
 	int ret = 0;
 
-	if (cmd->type != DYNEVENT_TYPE_KPROBE)
-		return -EINVAL;
-
-	dynevent_arg_init(&arg, 0);
-
-	va_start(args, cmd);
-	for (;;) {
-		const char *field;
-
-		field = va_arg(args, const char *);
-		if (!field)
-			break;
-
-		if (++cmd->n_fields > MAX_TRACE_ARGS) {
-			ret = -EINVAL;
-			break;
+	mutex_lock(&probe_lock);
+	/* Ensure no probe is in use. */
+	list_for_each_entry(tp, &probe_list, list)
+		if (trace_probe_is_enabled(tp)) {
+			ret = -EBUSY;
+			goto end;
 		}
-
-		arg.str = field;
-		ret = dynevent_arg_add(cmd, &arg, NULL);
+	/* TODO: Use batch unregistration */
+	while (!list_empty(&probe_list)) {
+		tp = list_entry(probe_list.next, struct trace_probe, list);
+		ret = unregister_trace_probe(tp);
 		if (ret)
-			break;
+			goto end;
+		free_trace_probe(tp);
 	}
-	va_end(args);
+
+end:
+	mutex_unlock(&probe_lock);
 
 	return ret;
 }
-EXPORT_SYMBOL_GPL(__kprobe_event_add_fields);
 
-/**
- * kprobe_event_delete - Delete a kprobe event
- * @name: The name of the kprobe event to delete
- *
- * Delete a kprobe event with the give @name from kernel code rather
- * than directly from the command line.
- *
- * Return: 0 if successful, error otherwise.
- */
-int kprobe_event_delete(const char *name)
+/* Probes listing interfaces */
+static void *probes_seq_start(struct seq_file *m, loff_t *pos)
 {
-	char buf[MAX_EVENT_NAME_LEN];
-
-	snprintf(buf, MAX_EVENT_NAME_LEN, "-:%s", name);
-
-	return trace_run_command(buf, create_or_delete_trace_kprobe);
-}
-EXPORT_SYMBOL_GPL(kprobe_event_delete);
-
-static int trace_kprobe_release(struct dyn_event *ev)
-{
-	struct trace_kprobe *tk = to_trace_kprobe(ev);
-	int ret = unregister_trace_kprobe(tk);
-
-	if (!ret)
-		free_trace_kprobe(tk);
-	return ret;
+	mutex_lock(&probe_lock);
+	return seq_list_start(&probe_list, *pos);
 }
 
-static int trace_kprobe_show(struct seq_file *m, struct dyn_event *ev)
+static void *probes_seq_next(struct seq_file *m, void *v, loff_t *pos)
 {
-	struct trace_kprobe *tk = to_trace_kprobe(ev);
-	int i;
+	return seq_list_next(v, &probe_list, pos);
+}
 
-	seq_putc(m, trace_kprobe_is_return(tk) ? 'r' : 'p');
-	seq_printf(m, ":%s/%s", trace_probe_group_name(&tk->tp),
-				trace_probe_name(&tk->tp));
-
-	if (!tk->symbol)
-		seq_printf(m, " 0x%p", tk->rp.kp.addr);
-	else if (tk->rp.kp.offset)
-		seq_printf(m, " %s+%u", trace_kprobe_symbol(tk),
-			   tk->rp.kp.offset);
-	else
-		seq_printf(m, " %s", trace_kprobe_symbol(tk));
-
-	for (i = 0; i < tk->tp.nr_args; i++)
-		seq_printf(m, " %s=%s", tk->tp.args[i].name, tk->tp.args[i].comm);
-	seq_putc(m, '\n');
-
-	return 0;
+static void probes_seq_stop(struct seq_file *m, void *v)
+{
+	mutex_unlock(&probe_lock);
 }
 
 static int probes_seq_show(struct seq_file *m, void *v)
 {
-	struct dyn_event *ev = v;
+	struct trace_probe *tp = v;
+	int i;
 
-	if (!is_trace_kprobe(ev))
-		return 0;
+	seq_printf(m, "%c", trace_probe_is_return(tp) ? 'r' : 'p');
+	seq_printf(m, ":%s/%s", tp->call.class->system, tp->call.name);
 
-	return trace_kprobe_show(m, ev);
+	if (!tp->symbol)
+		seq_printf(m, " 0x%p", tp->rp.kp.addr);
+	else if (tp->rp.kp.offset)
+		seq_printf(m, " %s+%u", trace_probe_symbol(tp),
+			   tp->rp.kp.offset);
+	else
+		seq_printf(m, " %s", trace_probe_symbol(tp));
+
+	for (i = 0; i < tp->nr_args; i++)
+		seq_printf(m, " %s=%s", tp->args[i].name, tp->args[i].comm);
+	seq_printf(m, "\n");
+
+	return 0;
 }
 
 static const struct seq_operations probes_seq_op = {
-	.start  = dyn_event_seq_start,
-	.next   = dyn_event_seq_next,
-	.stop   = dyn_event_seq_stop,
+	.start  = probes_seq_start,
+	.next   = probes_seq_next,
+	.stop   = probes_seq_stop,
 	.show   = probes_seq_show
 };
 
@@ -1117,12 +758,8 @@ static int probes_open(struct inode *inode, struct file *file)
 {
 	int ret;
 
-	ret = security_locked_down(LOCKDOWN_TRACEFS);
-	if (ret)
-		return ret;
-
 	if ((file->f_mode & FMODE_WRITE) && (file->f_flags & O_TRUNC)) {
-		ret = dyn_events_release_all(&trace_kprobe_ops);
+		ret = release_all_trace_probes();
 		if (ret < 0)
 			return ret;
 	}
@@ -1133,8 +770,8 @@ static int probes_open(struct inode *inode, struct file *file)
 static ssize_t probes_write(struct file *file, const char __user *buffer,
 			    size_t count, loff_t *ppos)
 {
-	return trace_parse_run_command(file, buffer, count, ppos,
-				       create_or_delete_trace_kprobe);
+	return traceprobe_probes_write(file, buffer, count, ppos,
+			create_trace_probe);
 }
 
 static const struct file_operations kprobe_events_ops = {
@@ -1149,36 +786,23 @@ static const struct file_operations kprobe_events_ops = {
 /* Probes profiling interfaces */
 static int probes_profile_seq_show(struct seq_file *m, void *v)
 {
-	struct dyn_event *ev = v;
-	struct trace_kprobe *tk;
+	struct trace_probe *tp = v;
 
-	if (!is_trace_kprobe(ev))
-		return 0;
-
-	tk = to_trace_kprobe(ev);
-	seq_printf(m, "  %-44s %15lu %15lu\n",
-		   trace_probe_name(&tk->tp),
-		   trace_kprobe_nhit(tk),
-		   tk->rp.kp.nmissed);
+	seq_printf(m, "  %-44s %15lu %15lu\n", tp->call.name, tp->nhit,
+		   tp->rp.kp.nmissed);
 
 	return 0;
 }
 
 static const struct seq_operations profile_seq_op = {
-	.start  = dyn_event_seq_start,
-	.next   = dyn_event_seq_next,
-	.stop   = dyn_event_seq_stop,
+	.start  = probes_seq_start,
+	.next   = probes_seq_next,
+	.stop   = probes_seq_stop,
 	.show   = probes_profile_seq_show
 };
 
 static int profile_open(struct inode *inode, struct file *file)
 {
-	int ret;
-
-	ret = security_locked_down(LOCKDOWN_TRACEFS);
-	if (ret)
-		return ret;
-
 	return seq_open(file, &profile_seq_op);
 }
 
@@ -1190,240 +814,170 @@ static const struct file_operations kprobe_profile_ops = {
 	.release        = seq_release,
 };
 
-/* Kprobe specific fetch functions */
-
-/* Return the length of string -- including null terminal byte */
-static nokprobe_inline int
-fetch_store_strlen(unsigned long addr)
+/* Sum up total data length for dynamic arraies (strings) */
+static __kprobes int __get_data_size(struct trace_probe *tp,
+				     struct pt_regs *regs)
 {
-	int ret, len = 0;
-	u8 c;
+	int i, ret = 0;
+	u32 len;
 
-	do {
-		ret = probe_kernel_read(&c, (u8 *)addr + len, 1);
-		len++;
-	} while (c && ret == 0 && len < MAX_STRING_SIZE);
-
-	return (ret < 0) ? ret : len;
-}
-
-/* Return the length of string -- including null terminal byte */
-static nokprobe_inline int
-fetch_store_strlen_user(unsigned long addr)
-{
-	const void __user *uaddr =  (__force const void __user *)addr;
-
-	return strnlen_unsafe_user(uaddr, MAX_STRING_SIZE);
-}
-
-/*
- * Fetch a null-terminated string. Caller MUST set *(u32 *)buf with max
- * length and relative data location.
- */
-static nokprobe_inline int
-fetch_store_string(unsigned long addr, void *dest, void *base)
-{
-	int maxlen = get_loc_len(*(u32 *)dest);
-	void *__dest;
-	long ret;
-
-	if (unlikely(!maxlen))
-		return -ENOMEM;
-
-	__dest = get_loc_data(dest, base);
-
-	/*
-	 * Try to get string again, since the string can be changed while
-	 * probing.
-	 */
-	ret = strncpy_from_unsafe(__dest, (void *)addr, maxlen);
-	if (ret >= 0)
-		*(u32 *)dest = make_data_loc(ret, __dest - base);
+	for (i = 0; i < tp->nr_args; i++)
+		if (unlikely(tp->args[i].fetch_size.fn)) {
+			call_fetch(&tp->args[i].fetch_size, regs, &len);
+			ret += len;
+		}
 
 	return ret;
 }
 
-/*
- * Fetch a null-terminated string from user. Caller MUST set *(u32 *)buf
- * with max length and relative data location.
- */
-static nokprobe_inline int
-fetch_store_string_user(unsigned long addr, void *dest, void *base)
+/* Store the value of each argument */
+static __kprobes void store_trace_args(int ent_size, struct trace_probe *tp,
+				       struct pt_regs *regs,
+				       u8 *data, int maxlen)
 {
-	const void __user *uaddr =  (__force const void __user *)addr;
-	int maxlen = get_loc_len(*(u32 *)dest);
-	void *__dest;
-	long ret;
+	int i;
+	u32 end = tp->size;
+	u32 *dl;	/* Data (relative) location */
 
-	if (unlikely(!maxlen))
-		return -ENOMEM;
-
-	__dest = get_loc_data(dest, base);
-
-	ret = strncpy_from_unsafe_user(__dest, uaddr, maxlen);
-	if (ret >= 0)
-		*(u32 *)dest = make_data_loc(ret, __dest - base);
-
-	return ret;
-}
-
-static nokprobe_inline int
-probe_mem_read(void *dest, void *src, size_t size)
-{
-	return probe_kernel_read(dest, src, size);
-}
-
-static nokprobe_inline int
-probe_mem_read_user(void *dest, void *src, size_t size)
-{
-	const void __user *uaddr =  (__force const void __user *)src;
-
-	return probe_user_read(dest, uaddr, size);
-}
-
-/* Note that we don't verify it, since the code does not come from user space */
-static int
-process_fetch_insn(struct fetch_insn *code, struct pt_regs *regs, void *dest,
-		   void *base)
-{
-	unsigned long val;
-
-retry:
-	/* 1st stage: get value from context */
-	switch (code->op) {
-	case FETCH_OP_REG:
-		val = regs_get_register(regs, code->param);
-		break;
-	case FETCH_OP_STACK:
-		val = regs_get_kernel_stack_nth(regs, code->param);
-		break;
-	case FETCH_OP_STACKP:
-		val = kernel_stack_pointer(regs);
-		break;
-	case FETCH_OP_RETVAL:
-		val = regs_return_value(regs);
-		break;
-	case FETCH_OP_IMM:
-		val = code->immediate;
-		break;
-	case FETCH_OP_COMM:
-		val = (unsigned long)current->comm;
-		break;
-	case FETCH_OP_DATA:
-		val = (unsigned long)code->data;
-		break;
-#ifdef CONFIG_HAVE_FUNCTION_ARG_ACCESS_API
-	case FETCH_OP_ARG:
-		val = regs_get_kernel_argument(regs, code->param);
-		break;
-#endif
-	case FETCH_NOP_SYMBOL:	/* Ignore a place holder */
-		code++;
-		goto retry;
-	default:
-		return -EILSEQ;
+	for (i = 0; i < tp->nr_args; i++) {
+		if (unlikely(tp->args[i].fetch_size.fn)) {
+			/*
+			 * First, we set the relative location and
+			 * maximum data length to *dl
+			 */
+			dl = (u32 *)(data + tp->args[i].offset);
+			*dl = make_data_rloc(maxlen, end - tp->args[i].offset);
+			/* Then try to fetch string or dynamic array data */
+			call_fetch(&tp->args[i].fetch, regs, dl);
+			/* Reduce maximum length */
+			end += get_rloc_len(*dl);
+			maxlen -= get_rloc_len(*dl);
+			/* Trick here, convert data_rloc to data_loc */
+			*dl = convert_rloc_to_loc(*dl,
+				 ent_size + tp->args[i].offset);
+		} else
+			/* Just fetching data normally */
+			call_fetch(&tp->args[i].fetch, regs,
+				   data + tp->args[i].offset);
 	}
-	code++;
-
-	return process_fetch_insn_bottom(code, val, dest, base);
 }
-NOKPROBE_SYMBOL(process_fetch_insn)
 
 /* Kprobe handler */
-static nokprobe_inline void
-__kprobe_trace_func(struct trace_kprobe *tk, struct pt_regs *regs,
-		    struct trace_event_file *trace_file)
+static __kprobes void
+__kprobe_trace_func(struct trace_probe *tp, struct pt_regs *regs,
+		    struct ftrace_event_file *ftrace_file)
 {
 	struct kprobe_trace_entry_head *entry;
-	struct trace_event_call *call = trace_probe_event_call(&tk->tp);
-	struct trace_event_buffer fbuffer;
-	int dsize;
+	struct ring_buffer_event *event;
+	struct ring_buffer *buffer;
+	int size, dsize, pc;
+	unsigned long irq_flags;
+	struct ftrace_event_call *call = &tp->call;
 
-	WARN_ON(call != trace_file->event_call);
+	WARN_ON(call != ftrace_file->event_call);
 
-	if (trace_trigger_soft_disabled(trace_file))
+	if (test_bit(FTRACE_EVENT_FL_SOFT_DISABLED_BIT, &ftrace_file->flags))
 		return;
 
-	local_save_flags(fbuffer.flags);
-	fbuffer.pc = preempt_count();
-	fbuffer.trace_file = trace_file;
+	local_save_flags(irq_flags);
+	pc = preempt_count();
 
-	dsize = __get_data_size(&tk->tp, regs);
+	dsize = __get_data_size(tp, regs);
+	size = sizeof(*entry) + tp->size + dsize;
 
-	fbuffer.event =
-		trace_event_buffer_lock_reserve(&fbuffer.buffer, trace_file,
-					call->event.type,
-					sizeof(*entry) + tk->tp.size + dsize,
-					fbuffer.flags, fbuffer.pc);
-	if (!fbuffer.event)
+	event = trace_event_buffer_lock_reserve(&buffer, ftrace_file,
+						call->event.type,
+						size, irq_flags, pc);
+	if (!event)
 		return;
 
-	fbuffer.regs = regs;
-	entry = fbuffer.entry = ring_buffer_event_data(fbuffer.event);
-	entry->ip = (unsigned long)tk->rp.kp.addr;
-	store_trace_args(&entry[1], &tk->tp, regs, sizeof(*entry), dsize);
+	entry = ring_buffer_event_data(event);
+	entry->ip = (unsigned long)tp->rp.kp.addr;
+	store_trace_args(sizeof(*entry), tp, regs, (u8 *)&entry[1], dsize);
 
-	trace_event_buffer_commit(&fbuffer);
+	if (!filter_current_check_discard(buffer, call, entry, event))
+		trace_buffer_unlock_commit_regs(buffer, event,
+						irq_flags, pc, regs);
 }
 
-static void
-kprobe_trace_func(struct trace_kprobe *tk, struct pt_regs *regs)
+static __kprobes void
+kprobe_trace_func(struct trace_probe *tp, struct pt_regs *regs)
 {
-	struct event_file_link *link;
+	/*
+	 * Note: preempt is already disabled around the kprobe handler.
+	 * However, we still need an smp_read_barrier_depends() corresponding
+	 * to smp_wmb() in rcu_assign_pointer() to access the pointer.
+	 */
+	struct ftrace_event_file **file = rcu_dereference_raw(tp->files);
 
-	trace_probe_for_each_link_rcu(link, &tk->tp)
-		__kprobe_trace_func(tk, regs, link->file);
+	if (unlikely(!file))
+		return;
+
+	while (*file) {
+		__kprobe_trace_func(tp, regs, *file);
+		file++;
+	}
 }
-NOKPROBE_SYMBOL(kprobe_trace_func);
 
 /* Kretprobe handler */
-static nokprobe_inline void
-__kretprobe_trace_func(struct trace_kprobe *tk, struct kretprobe_instance *ri,
+static __kprobes void
+__kretprobe_trace_func(struct trace_probe *tp, struct kretprobe_instance *ri,
 		       struct pt_regs *regs,
-		       struct trace_event_file *trace_file)
+		       struct ftrace_event_file *ftrace_file)
 {
 	struct kretprobe_trace_entry_head *entry;
-	struct trace_event_buffer fbuffer;
-	struct trace_event_call *call = trace_probe_event_call(&tk->tp);
-	int dsize;
+	struct ring_buffer_event *event;
+	struct ring_buffer *buffer;
+	int size, pc, dsize;
+	unsigned long irq_flags;
+	struct ftrace_event_call *call = &tp->call;
 
-	WARN_ON(call != trace_file->event_call);
+	WARN_ON(call != ftrace_file->event_call);
 
-	if (trace_trigger_soft_disabled(trace_file))
+	if (test_bit(FTRACE_EVENT_FL_SOFT_DISABLED_BIT, &ftrace_file->flags))
 		return;
 
-	local_save_flags(fbuffer.flags);
-	fbuffer.pc = preempt_count();
-	fbuffer.trace_file = trace_file;
+	local_save_flags(irq_flags);
+	pc = preempt_count();
 
-	dsize = __get_data_size(&tk->tp, regs);
-	fbuffer.event =
-		trace_event_buffer_lock_reserve(&fbuffer.buffer, trace_file,
-					call->event.type,
-					sizeof(*entry) + tk->tp.size + dsize,
-					fbuffer.flags, fbuffer.pc);
-	if (!fbuffer.event)
+	dsize = __get_data_size(tp, regs);
+	size = sizeof(*entry) + tp->size + dsize;
+
+	event = trace_event_buffer_lock_reserve(&buffer, ftrace_file,
+						call->event.type,
+						size, irq_flags, pc);
+	if (!event)
 		return;
 
-	fbuffer.regs = regs;
-	entry = fbuffer.entry = ring_buffer_event_data(fbuffer.event);
-	entry->func = (unsigned long)tk->rp.kp.addr;
+	entry = ring_buffer_event_data(event);
+	entry->func = (unsigned long)tp->rp.kp.addr;
 	entry->ret_ip = (unsigned long)ri->ret_addr;
-	store_trace_args(&entry[1], &tk->tp, regs, sizeof(*entry), dsize);
+	store_trace_args(sizeof(*entry), tp, regs, (u8 *)&entry[1], dsize);
 
-	trace_event_buffer_commit(&fbuffer);
+	if (!filter_current_check_discard(buffer, call, entry, event))
+		trace_buffer_unlock_commit_regs(buffer, event,
+						irq_flags, pc, regs);
 }
 
-static void
-kretprobe_trace_func(struct trace_kprobe *tk, struct kretprobe_instance *ri,
+static __kprobes void
+kretprobe_trace_func(struct trace_probe *tp, struct kretprobe_instance *ri,
 		     struct pt_regs *regs)
 {
-	struct event_file_link *link;
+	/*
+	 * Note: preempt is already disabled around the kprobe handler.
+	 * However, we still need an smp_read_barrier_depends() corresponding
+	 * to smp_wmb() in rcu_assign_pointer() to access the pointer.
+	 */
+	struct ftrace_event_file **file = rcu_dereference_raw(tp->files);
 
-	trace_probe_for_each_link_rcu(link, &tk->tp)
-		__kretprobe_trace_func(tk, ri, regs, link->file);
+	if (unlikely(!file))
+		return;
+
+	while (*file) {
+		__kretprobe_trace_func(tp, ri, regs, *file);
+		file++;
+	}
 }
-NOKPROBE_SYMBOL(kretprobe_trace_func);
 
 /* Event entry printers */
 static enum print_line_t
@@ -1433,27 +987,33 @@ print_kprobe_event(struct trace_iterator *iter, int flags,
 	struct kprobe_trace_entry_head *field;
 	struct trace_seq *s = &iter->seq;
 	struct trace_probe *tp;
+	u8 *data;
+	int i;
 
 	field = (struct kprobe_trace_entry_head *)iter->ent;
-	tp = trace_probe_primary_from_call(
-		container_of(event, struct trace_event_call, event));
-	if (WARN_ON_ONCE(!tp))
-		goto out;
+	tp = container_of(event, struct trace_probe, call.event);
 
-	trace_seq_printf(s, "%s: (", trace_probe_name(tp));
+	if (!trace_seq_printf(s, "%s: (", tp->call.name))
+		goto partial;
 
 	if (!seq_print_ip_sym(s, field->ip, flags | TRACE_ITER_SYM_OFFSET))
-		goto out;
+		goto partial;
 
-	trace_seq_putc(s, ')');
+	if (!trace_seq_puts(s, ")"))
+		goto partial;
 
-	if (print_probe_args(s, tp->args, tp->nr_args,
-			     (u8 *)&field[1], field) < 0)
-		goto out;
+	data = (u8 *)&field[1];
+	for (i = 0; i < tp->nr_args; i++)
+		if (!tp->args[i].type->print(s, tp->args[i].name,
+					     data + tp->args[i].offset, field))
+			goto partial;
 
-	trace_seq_putc(s, '\n');
- out:
-	return trace_handle_return(s);
+	if (!trace_seq_puts(s, "\n"))
+		goto partial;
+
+	return TRACE_TYPE_HANDLED;
+partial:
+	return TRACE_TYPE_PARTIAL_LINE;
 }
 
 static enum print_line_t
@@ -1463,205 +1023,230 @@ print_kretprobe_event(struct trace_iterator *iter, int flags,
 	struct kretprobe_trace_entry_head *field;
 	struct trace_seq *s = &iter->seq;
 	struct trace_probe *tp;
+	u8 *data;
+	int i;
 
 	field = (struct kretprobe_trace_entry_head *)iter->ent;
-	tp = trace_probe_primary_from_call(
-		container_of(event, struct trace_event_call, event));
-	if (WARN_ON_ONCE(!tp))
-		goto out;
+	tp = container_of(event, struct trace_probe, call.event);
 
-	trace_seq_printf(s, "%s: (", trace_probe_name(tp));
+	if (!trace_seq_printf(s, "%s: (", tp->call.name))
+		goto partial;
 
 	if (!seq_print_ip_sym(s, field->ret_ip, flags | TRACE_ITER_SYM_OFFSET))
-		goto out;
+		goto partial;
 
-	trace_seq_puts(s, " <- ");
+	if (!trace_seq_puts(s, " <- "))
+		goto partial;
 
 	if (!seq_print_ip_sym(s, field->func, flags & ~TRACE_ITER_SYM_OFFSET))
-		goto out;
+		goto partial;
 
-	trace_seq_putc(s, ')');
+	if (!trace_seq_puts(s, ")"))
+		goto partial;
 
-	if (print_probe_args(s, tp->args, tp->nr_args,
-			     (u8 *)&field[1], field) < 0)
-		goto out;
+	data = (u8 *)&field[1];
+	for (i = 0; i < tp->nr_args; i++)
+		if (!tp->args[i].type->print(s, tp->args[i].name,
+					     data + tp->args[i].offset, field))
+			goto partial;
 
-	trace_seq_putc(s, '\n');
+	if (!trace_seq_puts(s, "\n"))
+		goto partial;
 
- out:
-	return trace_handle_return(s);
+	return TRACE_TYPE_HANDLED;
+partial:
+	return TRACE_TYPE_PARTIAL_LINE;
 }
 
 
-static int kprobe_event_define_fields(struct trace_event_call *event_call)
+static int kprobe_event_define_fields(struct ftrace_event_call *event_call)
 {
-	int ret;
+	int ret, i;
 	struct kprobe_trace_entry_head field;
-	struct trace_probe *tp;
-
-	tp = trace_probe_primary_from_call(event_call);
-	if (WARN_ON_ONCE(!tp))
-		return -ENOENT;
+	struct trace_probe *tp = (struct trace_probe *)event_call->data;
 
 	DEFINE_FIELD(unsigned long, ip, FIELD_STRING_IP, 0);
-
-	return traceprobe_define_arg_fields(event_call, sizeof(field), tp);
+	/* Set argument names as fields */
+	for (i = 0; i < tp->nr_args; i++) {
+		ret = trace_define_field(event_call, tp->args[i].type->fmttype,
+					 tp->args[i].name,
+					 sizeof(field) + tp->args[i].offset,
+					 tp->args[i].type->size,
+					 tp->args[i].type->is_signed,
+					 FILTER_OTHER);
+		if (ret)
+			return ret;
+	}
+	return 0;
 }
 
-static int kretprobe_event_define_fields(struct trace_event_call *event_call)
+static int kretprobe_event_define_fields(struct ftrace_event_call *event_call)
 {
-	int ret;
+	int ret, i;
 	struct kretprobe_trace_entry_head field;
-	struct trace_probe *tp;
-
-	tp = trace_probe_primary_from_call(event_call);
-	if (WARN_ON_ONCE(!tp))
-		return -ENOENT;
+	struct trace_probe *tp = (struct trace_probe *)event_call->data;
 
 	DEFINE_FIELD(unsigned long, func, FIELD_STRING_FUNC, 0);
 	DEFINE_FIELD(unsigned long, ret_ip, FIELD_STRING_RETIP, 0);
+	/* Set argument names as fields */
+	for (i = 0; i < tp->nr_args; i++) {
+		ret = trace_define_field(event_call, tp->args[i].type->fmttype,
+					 tp->args[i].name,
+					 sizeof(field) + tp->args[i].offset,
+					 tp->args[i].type->size,
+					 tp->args[i].type->is_signed,
+					 FILTER_OTHER);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
 
-	return traceprobe_define_arg_fields(event_call, sizeof(field), tp);
+static int __set_print_fmt(struct trace_probe *tp, char *buf, int len)
+{
+	int i;
+	int pos = 0;
+
+	const char *fmt, *arg;
+
+	if (!trace_probe_is_return(tp)) {
+		fmt = "(%lx)";
+		arg = "REC->" FIELD_STRING_IP;
+	} else {
+		fmt = "(%lx <- %lx)";
+		arg = "REC->" FIELD_STRING_FUNC ", REC->" FIELD_STRING_RETIP;
+	}
+
+	/* When len=0, we just calculate the needed length */
+#define LEN_OR_ZERO (len ? len - pos : 0)
+
+	pos += snprintf(buf + pos, LEN_OR_ZERO, "\"%s", fmt);
+
+	for (i = 0; i < tp->nr_args; i++) {
+		pos += snprintf(buf + pos, LEN_OR_ZERO, " %s=%s",
+				tp->args[i].name, tp->args[i].type->fmt);
+	}
+
+	pos += snprintf(buf + pos, LEN_OR_ZERO, "\", %s", arg);
+
+	for (i = 0; i < tp->nr_args; i++) {
+		if (strcmp(tp->args[i].type->name, "string") == 0)
+			pos += snprintf(buf + pos, LEN_OR_ZERO,
+					", __get_str(%s)",
+					tp->args[i].name);
+		else
+			pos += snprintf(buf + pos, LEN_OR_ZERO, ", REC->%s",
+					tp->args[i].name);
+	}
+
+#undef LEN_OR_ZERO
+
+	/* return the length of print_fmt */
+	return pos;
+}
+
+static int set_print_fmt(struct trace_probe *tp)
+{
+	int len;
+	char *print_fmt;
+
+	/* First: called with 0 length to calculate the needed length */
+	len = __set_print_fmt(tp, NULL, 0);
+	print_fmt = kmalloc(len + 1, GFP_KERNEL);
+	if (!print_fmt)
+		return -ENOMEM;
+
+	/* Second: actually write the @print_fmt */
+	__set_print_fmt(tp, print_fmt, len + 1);
+	tp->call.print_fmt = print_fmt;
+
+	return 0;
 }
 
 #ifdef CONFIG_PERF_EVENTS
 
 /* Kprobe profile handler */
-static int
-kprobe_perf_func(struct trace_kprobe *tk, struct pt_regs *regs)
+static __kprobes void
+kprobe_perf_func(struct trace_probe *tp, struct pt_regs *regs)
 {
-	struct trace_event_call *call = trace_probe_event_call(&tk->tp);
+	struct ftrace_event_call *call = &tp->call;
 	struct kprobe_trace_entry_head *entry;
 	struct hlist_head *head;
 	int size, __size, dsize;
 	int rctx;
 
-	if (bpf_prog_array_valid(call)) {
-		unsigned long orig_ip = instruction_pointer(regs);
-		int ret;
-
-		ret = trace_call_bpf(call, regs);
-
-		/*
-		 * We need to check and see if we modified the pc of the
-		 * pt_regs, and if so return 1 so that we don't do the
-		 * single stepping.
-		 */
-		if (orig_ip != instruction_pointer(regs))
-			return 1;
-		if (!ret)
-			return 0;
-	}
-
-	head = this_cpu_ptr(call->perf_events);
-	if (hlist_empty(head))
-		return 0;
-
-	dsize = __get_data_size(&tk->tp, regs);
-	__size = sizeof(*entry) + tk->tp.size + dsize;
+	dsize = __get_data_size(tp, regs);
+	__size = sizeof(*entry) + tp->size + dsize;
 	size = ALIGN(__size + sizeof(u32), sizeof(u64));
 	size -= sizeof(u32);
+	if (WARN_ONCE(size > PERF_MAX_TRACE_SIZE,
+		     "profile buffer not large enough"))
+		return;
 
-	entry = perf_trace_buf_alloc(size, NULL, &rctx);
+	entry = perf_trace_buf_prepare(size, call->event.type, regs, &rctx);
 	if (!entry)
-		return 0;
+		return;
 
-	entry->ip = (unsigned long)tk->rp.kp.addr;
+	entry->ip = (unsigned long)tp->rp.kp.addr;
 	memset(&entry[1], 0, dsize);
-	store_trace_args(&entry[1], &tk->tp, regs, sizeof(*entry), dsize);
-	perf_trace_buf_submit(entry, size, rctx, call->event.type, 1, regs,
-			      head, NULL);
-	return 0;
+	store_trace_args(sizeof(*entry), tp, regs, (u8 *)&entry[1], dsize);
+
+	head = this_cpu_ptr(call->perf_events);
+	perf_trace_buf_submit(entry, size, rctx,
+					entry->ip, 1, regs, head, NULL);
 }
-NOKPROBE_SYMBOL(kprobe_perf_func);
 
 /* Kretprobe profile handler */
-static void
-kretprobe_perf_func(struct trace_kprobe *tk, struct kretprobe_instance *ri,
+static __kprobes void
+kretprobe_perf_func(struct trace_probe *tp, struct kretprobe_instance *ri,
 		    struct pt_regs *regs)
 {
-	struct trace_event_call *call = trace_probe_event_call(&tk->tp);
+	struct ftrace_event_call *call = &tp->call;
 	struct kretprobe_trace_entry_head *entry;
 	struct hlist_head *head;
 	int size, __size, dsize;
 	int rctx;
 
-	if (bpf_prog_array_valid(call) && !trace_call_bpf(call, regs))
-		return;
-
-	head = this_cpu_ptr(call->perf_events);
-	if (hlist_empty(head))
-		return;
-
-	dsize = __get_data_size(&tk->tp, regs);
-	__size = sizeof(*entry) + tk->tp.size + dsize;
+	dsize = __get_data_size(tp, regs);
+	__size = sizeof(*entry) + tp->size + dsize;
 	size = ALIGN(__size + sizeof(u32), sizeof(u64));
 	size -= sizeof(u32);
+	if (WARN_ONCE(size > PERF_MAX_TRACE_SIZE,
+		     "profile buffer not large enough"))
+		return;
 
-	entry = perf_trace_buf_alloc(size, NULL, &rctx);
+	entry = perf_trace_buf_prepare(size, call->event.type, regs, &rctx);
 	if (!entry)
 		return;
 
-	entry->func = (unsigned long)tk->rp.kp.addr;
+	entry->func = (unsigned long)tp->rp.kp.addr;
 	entry->ret_ip = (unsigned long)ri->ret_addr;
-	store_trace_args(&entry[1], &tk->tp, regs, sizeof(*entry), dsize);
-	perf_trace_buf_submit(entry, size, rctx, call->event.type, 1, regs,
-			      head, NULL);
-}
-NOKPROBE_SYMBOL(kretprobe_perf_func);
+	store_trace_args(sizeof(*entry), tp, regs, (u8 *)&entry[1], dsize);
 
-int bpf_get_kprobe_info(const struct perf_event *event, u32 *fd_type,
-			const char **symbol, u64 *probe_offset,
-			u64 *probe_addr, bool perf_type_tracepoint)
-{
-	const char *pevent = trace_event_name(event->tp_event);
-	const char *group = event->tp_event->class->system;
-	struct trace_kprobe *tk;
-
-	if (perf_type_tracepoint)
-		tk = find_trace_kprobe(pevent, group);
-	else
-		tk = event->tp_event->data;
-	if (!tk)
-		return -EINVAL;
-
-	*fd_type = trace_kprobe_is_return(tk) ? BPF_FD_TYPE_KRETPROBE
-					      : BPF_FD_TYPE_KPROBE;
-	if (tk->symbol) {
-		*symbol = tk->symbol;
-		*probe_offset = tk->rp.kp.offset;
-		*probe_addr = 0;
-	} else {
-		*symbol = NULL;
-		*probe_offset = 0;
-		*probe_addr = (unsigned long)tk->rp.kp.addr;
-	}
-	return 0;
+	head = this_cpu_ptr(call->perf_events);
+	perf_trace_buf_submit(entry, size, rctx,
+					entry->ret_ip, 1, regs, head, NULL);
 }
 #endif	/* CONFIG_PERF_EVENTS */
 
-/*
- * called by perf_trace_init() or __ftrace_set_clr_event() under event_mutex.
- *
- * kprobe_trace_self_tests_init() does enable_trace_probe/disable_trace_probe
- * lockless, but we can't race with this __init function.
- */
-static int kprobe_register(struct trace_event_call *event,
-			   enum trace_reg type, void *data)
+static __kprobes
+int kprobe_register(struct ftrace_event_call *event,
+		    enum trace_reg type, void *data)
 {
-	struct trace_event_file *file = data;
+	struct trace_probe *tp = (struct trace_probe *)event->data;
+	struct ftrace_event_file *file = data;
 
 	switch (type) {
 	case TRACE_REG_REGISTER:
-		return enable_trace_kprobe(event, file);
+		return enable_trace_probe(tp, file);
 	case TRACE_REG_UNREGISTER:
-		return disable_trace_kprobe(event, file);
+		return disable_trace_probe(tp, file);
 
 #ifdef CONFIG_PERF_EVENTS
 	case TRACE_REG_PERF_REGISTER:
-		return enable_trace_kprobe(event, NULL);
+		return enable_trace_probe(tp, NULL);
 	case TRACE_REG_PERF_UNREGISTER:
-		return disable_trace_kprobe(event, NULL);
+		return disable_trace_probe(tp, NULL);
 	case TRACE_REG_PERF_OPEN:
 	case TRACE_REG_PERF_CLOSE:
 	case TRACE_REG_PERF_ADD:
@@ -1672,39 +1257,37 @@ static int kprobe_register(struct trace_event_call *event,
 	return 0;
 }
 
-static int kprobe_dispatcher(struct kprobe *kp, struct pt_regs *regs)
+static __kprobes
+int kprobe_dispatcher(struct kprobe *kp, struct pt_regs *regs)
 {
-	struct trace_kprobe *tk = container_of(kp, struct trace_kprobe, rp.kp);
-	int ret = 0;
+	struct trace_probe *tp = container_of(kp, struct trace_probe, rp.kp);
 
-	raw_cpu_inc(*tk->nhit);
+	tp->nhit++;
 
-	if (trace_probe_test_flag(&tk->tp, TP_FLAG_TRACE))
-		kprobe_trace_func(tk, regs);
+	if (tp->flags & TP_FLAG_TRACE)
+		kprobe_trace_func(tp, regs);
 #ifdef CONFIG_PERF_EVENTS
-	if (trace_probe_test_flag(&tk->tp, TP_FLAG_PROFILE))
-		ret = kprobe_perf_func(tk, regs);
-#endif
-	return ret;
-}
-NOKPROBE_SYMBOL(kprobe_dispatcher);
-
-static int
-kretprobe_dispatcher(struct kretprobe_instance *ri, struct pt_regs *regs)
-{
-	struct trace_kprobe *tk = container_of(ri->rp, struct trace_kprobe, rp);
-
-	raw_cpu_inc(*tk->nhit);
-
-	if (trace_probe_test_flag(&tk->tp, TP_FLAG_TRACE))
-		kretprobe_trace_func(tk, ri, regs);
-#ifdef CONFIG_PERF_EVENTS
-	if (trace_probe_test_flag(&tk->tp, TP_FLAG_PROFILE))
-		kretprobe_perf_func(tk, ri, regs);
+	if (tp->flags & TP_FLAG_PROFILE)
+		kprobe_perf_func(tp, regs);
 #endif
 	return 0;	/* We don't tweek kernel, so just return 0 */
 }
-NOKPROBE_SYMBOL(kretprobe_dispatcher);
+
+static __kprobes
+int kretprobe_dispatcher(struct kretprobe_instance *ri, struct pt_regs *regs)
+{
+	struct trace_probe *tp = container_of(ri->rp, struct trace_probe, rp);
+
+	tp->nhit++;
+
+	if (tp->flags & TP_FLAG_TRACE)
+		kretprobe_trace_func(tp, ri, regs);
+#ifdef CONFIG_PERF_EVENTS
+	if (tp->flags & TP_FLAG_PROFILE)
+		kretprobe_perf_func(tp, ri, regs);
+#endif
+	return 0;	/* We don't tweek kernel, so just return 0 */
+}
 
 static struct trace_event_functions kretprobe_funcs = {
 	.trace		= print_kretprobe_event
@@ -1714,276 +1297,158 @@ static struct trace_event_functions kprobe_funcs = {
 	.trace		= print_kprobe_event
 };
 
-static struct trace_event_fields kretprobe_fields_array[] = {
-	{ .type = TRACE_FUNCTION_TYPE,
-	  .define_fields = kretprobe_event_define_fields },
-	{}
-};
-
-static struct trace_event_fields kprobe_fields_array[] = {
-	{ .type = TRACE_FUNCTION_TYPE,
-	  .define_fields = kprobe_event_define_fields },
-	{}
-};
-
-static inline void init_trace_event_call(struct trace_kprobe *tk)
+static int register_probe_event(struct trace_probe *tp)
 {
-	struct trace_event_call *call = trace_probe_event_call(&tk->tp);
+	struct ftrace_event_call *call = &tp->call;
+	int ret;
 
-	if (trace_kprobe_is_return(tk)) {
+	/* Initialize ftrace_event_call */
+	INIT_LIST_HEAD(&call->class->fields);
+	if (trace_probe_is_return(tp)) {
 		call->event.funcs = &kretprobe_funcs;
-		call->class->fields_array = kretprobe_fields_array;
+		call->class->define_fields = kretprobe_event_define_fields;
 	} else {
 		call->event.funcs = &kprobe_funcs;
-		call->class->fields_array = kprobe_fields_array;
+		call->class->define_fields = kprobe_event_define_fields;
 	}
-
-	call->flags = TRACE_EVENT_FL_KPROBE;
+	if (set_print_fmt(tp) < 0)
+		return -ENOMEM;
+	ret = register_ftrace_event(&call->event);
+	if (!ret) {
+		kfree(call->print_fmt);
+		return -ENODEV;
+	}
+	call->flags = 0;
 	call->class->reg = kprobe_register;
-}
-
-static int register_kprobe_event(struct trace_kprobe *tk)
-{
-	init_trace_event_call(tk);
-
-	return trace_probe_register_event_call(&tk->tp);
-}
-
-static int unregister_kprobe_event(struct trace_kprobe *tk)
-{
-	return trace_probe_unregister_event_call(&tk->tp);
-}
-
-#ifdef CONFIG_PERF_EVENTS
-/* create a trace_kprobe, but don't add it to global lists */
-struct trace_event_call *
-create_local_trace_kprobe(char *func, void *addr, unsigned long offs,
-			  bool is_return)
-{
-	struct trace_kprobe *tk;
-	int ret;
-	char *event;
-
-	/*
-	 * local trace_kprobes are not added to dyn_event, so they are never
-	 * searched in find_trace_kprobe(). Therefore, there is no concern of
-	 * duplicated name here.
-	 */
-	event = func ? func : "DUMMY_EVENT";
-
-	tk = alloc_trace_kprobe(KPROBE_EVENT_SYSTEM, event, (void *)addr, func,
-				offs, 0 /* maxactive */, 0 /* nargs */,
-				is_return);
-
-	if (IS_ERR(tk)) {
-		pr_info("Failed to allocate trace_probe.(%d)\n",
-			(int)PTR_ERR(tk));
-		return ERR_CAST(tk);
+	call->data = tp;
+	ret = trace_add_event_call(call);
+	if (ret) {
+		pr_info("Failed to register kprobe event: %s\n", call->name);
+		kfree(call->print_fmt);
+		unregister_ftrace_event(&call->event);
 	}
-
-	init_trace_event_call(tk);
-
-	if (traceprobe_set_print_fmt(&tk->tp, trace_kprobe_is_return(tk)) < 0) {
-		ret = -ENOMEM;
-		goto error;
-	}
-
-	ret = __register_trace_kprobe(tk);
-	if (ret < 0)
-		goto error;
-
-	return trace_probe_event_call(&tk->tp);
-error:
-	free_trace_kprobe(tk);
-	return ERR_PTR(ret);
+	return ret;
 }
 
-void destroy_local_trace_kprobe(struct trace_event_call *event_call)
-{
-	struct trace_kprobe *tk;
-
-	tk = trace_kprobe_primary_from_call(event_call);
-	if (unlikely(!tk))
-		return;
-
-	if (trace_probe_is_enabled(&tk->tp)) {
-		WARN_ON(1);
-		return;
-	}
-
-	__unregister_trace_kprobe(tk);
-
-	free_trace_kprobe(tk);
-}
-#endif /* CONFIG_PERF_EVENTS */
-
-static __init void enable_boot_kprobe_events(void)
-{
-	struct trace_array *tr = top_trace_array();
-	struct trace_event_file *file;
-	struct trace_kprobe *tk;
-	struct dyn_event *pos;
-
-	mutex_lock(&event_mutex);
-	for_each_trace_kprobe(tk, pos) {
-		list_for_each_entry(file, &tr->events, list)
-			if (file->event_call == trace_probe_event_call(&tk->tp))
-				trace_event_enable_disable(file, 1, 0);
-	}
-	mutex_unlock(&event_mutex);
-}
-
-static __init void setup_boot_kprobe_events(void)
-{
-	char *p, *cmd = kprobe_boot_events_buf;
-	int ret;
-
-	strreplace(kprobe_boot_events_buf, ',', ' ');
-
-	while (cmd && *cmd != '\0') {
-		p = strchr(cmd, ';');
-		if (p)
-			*p++ = '\0';
-
-		ret = trace_run_command(cmd, create_or_delete_trace_kprobe);
-		if (ret)
-			pr_warn("Failed to add event(%d): %s\n", ret, cmd);
-		else
-			kprobe_boot_events_enabled = true;
-
-		cmd = p;
-	}
-
-	enable_boot_kprobe_events();
-}
-
-/*
- * Register dynevent at subsys_initcall. This allows kernel to setup kprobe
- * events in fs_initcall without tracefs.
- */
-static __init int init_kprobe_trace_early(void)
+static int unregister_probe_event(struct trace_probe *tp)
 {
 	int ret;
 
-	ret = dyn_event_register(&trace_kprobe_ops);
-	if (ret)
-		return ret;
-
-	if (register_module_notifier(&trace_kprobe_module_nb))
-		return -EINVAL;
-
-	return 0;
+	/* tp->event is unregistered in trace_remove_event_call() */
+	ret = trace_remove_event_call(&tp->call);
+	if (!ret)
+		kfree(tp->call.print_fmt);
+	return ret;
 }
-subsys_initcall(init_kprobe_trace_early);
 
-/* Make a tracefs interface for controlling probe points */
+/* Make a debugfs interface for controlling probe points */
 static __init int init_kprobe_trace(void)
 {
 	struct dentry *d_tracer;
 	struct dentry *entry;
 
+	if (register_module_notifier(&trace_probe_module_nb))
+		return -EINVAL;
+
 	d_tracer = tracing_init_dentry();
-	if (IS_ERR(d_tracer))
+	if (!d_tracer)
 		return 0;
 
-	entry = tracefs_create_file("kprobe_events", 0644, d_tracer,
+	entry = debugfs_create_file("kprobe_events", 0644, d_tracer,
 				    NULL, &kprobe_events_ops);
 
 	/* Event list interface */
 	if (!entry)
-		pr_warn("Could not create tracefs 'kprobe_events' entry\n");
+		pr_warning("Could not create debugfs "
+			   "'kprobe_events' entry\n");
 
 	/* Profile interface */
-	entry = tracefs_create_file("kprobe_profile", 0444, d_tracer,
+	entry = debugfs_create_file("kprobe_profile", 0444, d_tracer,
 				    NULL, &kprobe_profile_ops);
 
 	if (!entry)
-		pr_warn("Could not create tracefs 'kprobe_profile' entry\n");
-
-	setup_boot_kprobe_events();
-
+		pr_warning("Could not create debugfs "
+			   "'kprobe_profile' entry\n");
 	return 0;
 }
 fs_initcall(init_kprobe_trace);
 
 
 #ifdef CONFIG_FTRACE_STARTUP_TEST
-static __init struct trace_event_file *
-find_trace_probe_file(struct trace_kprobe *tk, struct trace_array *tr)
+
+/*
+ * The "__used" keeps gcc from removing the function symbol
+ * from the kallsyms table.
+ */
+static __used int kprobe_trace_selftest_target(int a1, int a2, int a3,
+					       int a4, int a5, int a6)
 {
-	struct trace_event_file *file;
+	return a1 + a2 + a3 + a4 + a5 + a6;
+}
+
+static struct ftrace_event_file *
+find_trace_probe_file(struct trace_probe *tp, struct trace_array *tr)
+{
+	struct ftrace_event_file *file;
 
 	list_for_each_entry(file, &tr->events, list)
-		if (file->event_call == trace_probe_event_call(&tk->tp))
+		if (file->event_call == &tp->call)
 			return file;
 
 	return NULL;
 }
 
-/*
- * Nobody but us can call enable_trace_kprobe/disable_trace_kprobe at this
- * stage, we can do this lockless.
- */
 static __init int kprobe_trace_self_tests_init(void)
 {
 	int ret, warn = 0;
 	int (*target)(int, int, int, int, int, int);
-	struct trace_kprobe *tk;
-	struct trace_event_file *file;
-
-	if (tracing_is_disabled())
-		return -ENODEV;
-
-	if (kprobe_boot_events_enabled) {
-		pr_info("Skipping kprobe tests due to kprobe_event on cmdline\n");
-		return 0;
-	}
+	struct trace_probe *tp;
+	struct ftrace_event_file *file;
 
 	target = kprobe_trace_selftest_target;
 
 	pr_info("Testing kprobe tracing: ");
 
-	ret = trace_run_command("p:testprobe kprobe_trace_selftest_target $stack $stack0 +0($stack)",
-				create_or_delete_trace_kprobe);
+	ret = traceprobe_command("p:testprobe kprobe_trace_selftest_target "
+				  "$stack $stack0 +0($stack)",
+				  create_trace_probe);
 	if (WARN_ON_ONCE(ret)) {
 		pr_warn("error on probing function entry.\n");
 		warn++;
 	} else {
 		/* Enable trace point */
-		tk = find_trace_kprobe("testprobe", KPROBE_EVENT_SYSTEM);
-		if (WARN_ON_ONCE(tk == NULL)) {
+		tp = find_trace_probe("testprobe", KPROBE_EVENT_SYSTEM);
+		if (WARN_ON_ONCE(tp == NULL)) {
 			pr_warn("error on getting new probe.\n");
 			warn++;
 		} else {
-			file = find_trace_probe_file(tk, top_trace_array());
+			file = find_trace_probe_file(tp, top_trace_array());
 			if (WARN_ON_ONCE(file == NULL)) {
 				pr_warn("error on getting probe file.\n");
 				warn++;
 			} else
-				enable_trace_kprobe(
-					trace_probe_event_call(&tk->tp), file);
+				enable_trace_probe(tp, file);
 		}
 	}
 
-	ret = trace_run_command("r:testprobe2 kprobe_trace_selftest_target $retval",
-				create_or_delete_trace_kprobe);
+	ret = traceprobe_command("r:testprobe2 kprobe_trace_selftest_target "
+				  "$retval", create_trace_probe);
 	if (WARN_ON_ONCE(ret)) {
 		pr_warn("error on probing function return.\n");
 		warn++;
 	} else {
 		/* Enable trace point */
-		tk = find_trace_kprobe("testprobe2", KPROBE_EVENT_SYSTEM);
-		if (WARN_ON_ONCE(tk == NULL)) {
+		tp = find_trace_probe("testprobe2", KPROBE_EVENT_SYSTEM);
+		if (WARN_ON_ONCE(tp == NULL)) {
 			pr_warn("error on getting 2nd new probe.\n");
 			warn++;
 		} else {
-			file = find_trace_probe_file(tk, top_trace_array());
+			file = find_trace_probe_file(tp, top_trace_array());
 			if (WARN_ON_ONCE(file == NULL)) {
 				pr_warn("error on getting probe file.\n");
 				warn++;
 			} else
-				enable_trace_kprobe(
-					trace_probe_event_call(&tk->tp), file);
+				enable_trace_probe(tp, file);
 		}
 	}
 
@@ -1992,76 +1457,47 @@ static __init int kprobe_trace_self_tests_init(void)
 
 	ret = target(1, 2, 3, 4, 5, 6);
 
-	/*
-	 * Not expecting an error here, the check is only to prevent the
-	 * optimizer from removing the call to target() as otherwise there
-	 * are no side-effects and the call is never performed.
-	 */
-	if (ret != 21)
-		warn++;
-
 	/* Disable trace points before removing it */
-	tk = find_trace_kprobe("testprobe", KPROBE_EVENT_SYSTEM);
-	if (WARN_ON_ONCE(tk == NULL)) {
+	tp = find_trace_probe("testprobe", KPROBE_EVENT_SYSTEM);
+	if (WARN_ON_ONCE(tp == NULL)) {
 		pr_warn("error on getting test probe.\n");
 		warn++;
 	} else {
-		if (trace_kprobe_nhit(tk) != 1) {
-			pr_warn("incorrect number of testprobe hits\n");
-			warn++;
-		}
-
-		file = find_trace_probe_file(tk, top_trace_array());
+		file = find_trace_probe_file(tp, top_trace_array());
 		if (WARN_ON_ONCE(file == NULL)) {
 			pr_warn("error on getting probe file.\n");
 			warn++;
 		} else
-			disable_trace_kprobe(
-				trace_probe_event_call(&tk->tp), file);
+			disable_trace_probe(tp, file);
 	}
 
-	tk = find_trace_kprobe("testprobe2", KPROBE_EVENT_SYSTEM);
-	if (WARN_ON_ONCE(tk == NULL)) {
+	tp = find_trace_probe("testprobe2", KPROBE_EVENT_SYSTEM);
+	if (WARN_ON_ONCE(tp == NULL)) {
 		pr_warn("error on getting 2nd test probe.\n");
 		warn++;
 	} else {
-		if (trace_kprobe_nhit(tk) != 1) {
-			pr_warn("incorrect number of testprobe2 hits\n");
-			warn++;
-		}
-
-		file = find_trace_probe_file(tk, top_trace_array());
+		file = find_trace_probe_file(tp, top_trace_array());
 		if (WARN_ON_ONCE(file == NULL)) {
 			pr_warn("error on getting probe file.\n");
 			warn++;
 		} else
-			disable_trace_kprobe(
-				trace_probe_event_call(&tk->tp), file);
+			disable_trace_probe(tp, file);
 	}
 
-	ret = trace_run_command("-:testprobe", create_or_delete_trace_kprobe);
+	ret = traceprobe_command("-:testprobe", create_trace_probe);
 	if (WARN_ON_ONCE(ret)) {
 		pr_warn("error on deleting a probe.\n");
 		warn++;
 	}
 
-	ret = trace_run_command("-:testprobe2", create_or_delete_trace_kprobe);
+	ret = traceprobe_command("-:testprobe2", create_trace_probe);
 	if (WARN_ON_ONCE(ret)) {
 		pr_warn("error on deleting a probe.\n");
 		warn++;
 	}
 
 end:
-	ret = dyn_events_release_all(&trace_kprobe_ops);
-	if (WARN_ON_ONCE(ret)) {
-		pr_warn("error on cleaning up probes.\n");
-		warn++;
-	}
-	/*
-	 * Wait for the optimizer work to finish. Otherwise it might fiddle
-	 * with probes in already freed __init text.
-	 */
-	wait_for_kprobe_optimizer();
+	release_all_trace_probes();
 	if (warn)
 		pr_cont("NG: Some tests are failed. Please check them.\n");
 	else

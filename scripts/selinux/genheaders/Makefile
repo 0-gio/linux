@@ -1,7 +1,5 @@
-# SPDX-License-Identifier: GPL-2.0
-hostprogs	:= genheaders
-HOST_EXTRACFLAGS += \
-	-I$(srctree)/include/uapi -I$(srctree)/include \
-	-I$(srctree)/security/selinux/include
+hostprogs-y	:= genheaders
+HOST_EXTRACFLAGS += -Isecurity/selinux/include
 
-always-y	:= $(hostprogs)
+always		:= $(hostprogs-y)
+clean-files	:= $(hostprogs-y)

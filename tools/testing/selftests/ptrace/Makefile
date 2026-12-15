@@ -1,6 +1,10 @@
-# SPDX-License-Identifier: GPL-2.0-only
 CFLAGS += -iquote../../../../include/uapi -Wall
+peeksiginfo: peeksiginfo.c
 
-TEST_GEN_PROGS := get_syscall_info peeksiginfo
+all: peeksiginfo
 
-include ../lib.mk
+clean:
+	rm -f peeksiginfo
+
+run_tests: all
+	@./peeksiginfo || echo "peeksiginfo selftests: [FAIL]"

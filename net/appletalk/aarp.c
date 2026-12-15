@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *	AARP:		An implementation of the AppleTalk AARP protocol for
  *			Ethernet 'ELAP'.
@@ -14,6 +13,12 @@
  *		Use neighbour discovery code.
  *		Token Ring Support.
  *
+ *		This program is free software; you can redistribute it and/or
+ *		modify it under the terms of the GNU General Public License
+ *		as published by the Free Software Foundation; either version
+ *		2 of the License, or (at your option) any later version.
+ *
+ *
  *	References:
  *		Inside AppleTalk (2nd Ed).
  *	Fixes:
@@ -21,6 +26,7 @@
  *		Rob Newberry	-	Added proxy AARP and AARP proc fs,
  *					moved probing from DDP module.
  *		Arnaldo C. Melo -	don't mangle rx packets
+ *
  */
 
 #include <linux/if_arp.h>
@@ -34,7 +40,6 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/export.h>
-#include <linux/etherdevice.h>
 
 int sysctl_aarp_expiry_time = AARP_EXPIRY_TIME;
 int sysctl_aarp_tick_time = AARP_TICK_TIME;
@@ -62,7 +67,7 @@ struct aarp_entry {
 	unsigned long		expires_at;
 	struct atalk_addr	target_addr;
 	struct net_device	*dev;
-	char			hwaddr[ETH_ALEN];
+	char			hwaddr[6];
 	unsigned short		xmit_count;
 	struct aarp_entry	*next;
 };
@@ -129,13 +134,13 @@ static void __aarp_send_query(struct aarp_entry *a)
 	eah->pa_len	 = AARP_PA_ALEN;
 	eah->function	 = htons(AARP_REQUEST);
 
-	ether_addr_copy(eah->hw_src, dev->dev_addr);
+	memcpy(eah->hw_src, dev->dev_addr, ETH_ALEN);
 
 	eah->pa_src_zero = 0;
 	eah->pa_src_net	 = sat->s_net;
 	eah->pa_src_node = sat->s_node;
 
-	eth_zero_addr(eah->hw_dst);
+	memset(eah->hw_dst, '\0', ETH_ALEN);
 
 	eah->pa_dst_zero = 0;
 	eah->pa_dst_net	 = a->target_addr.s_net;
@@ -176,16 +181,16 @@ static void aarp_send_reply(struct net_device *dev, struct atalk_addr *us,
 	eah->pa_len	 = AARP_PA_ALEN;
 	eah->function	 = htons(AARP_REPLY);
 
-	ether_addr_copy(eah->hw_src, dev->dev_addr);
+	memcpy(eah->hw_src, dev->dev_addr, ETH_ALEN);
 
 	eah->pa_src_zero = 0;
 	eah->pa_src_net	 = us->s_net;
 	eah->pa_src_node = us->s_node;
 
 	if (!sha)
-		eth_zero_addr(eah->hw_dst);
+		memset(eah->hw_dst, '\0', ETH_ALEN);
 	else
-		ether_addr_copy(eah->hw_dst, sha);
+		memcpy(eah->hw_dst, sha, ETH_ALEN);
 
 	eah->pa_dst_zero = 0;
 	eah->pa_dst_net	 = them->s_net;
@@ -227,13 +232,13 @@ static void aarp_send_probe(struct net_device *dev, struct atalk_addr *us)
 	eah->pa_len	 = AARP_PA_ALEN;
 	eah->function	 = htons(AARP_PROBE);
 
-	ether_addr_copy(eah->hw_src, dev->dev_addr);
+	memcpy(eah->hw_src, dev->dev_addr, ETH_ALEN);
 
 	eah->pa_src_zero = 0;
 	eah->pa_src_net	 = us->s_net;
 	eah->pa_src_node = us->s_node;
 
-	eth_zero_addr(eah->hw_dst);
+	memset(eah->hw_dst, '\0', ETH_ALEN);
 
 	eah->pa_dst_zero = 0;
 	eah->pa_dst_net	 = us->s_net;
@@ -304,7 +309,7 @@ static void __aarp_expire_device(struct aarp_entry **n, struct net_device *dev)
 }
 
 /* Handle the timer event */
-static void aarp_expire_timeout(struct timer_list *unused)
+static void aarp_expire_timeout(unsigned long unused)
 {
 	int ct;
 
@@ -327,7 +332,7 @@ static void aarp_expire_timeout(struct timer_list *unused)
 static int aarp_device_event(struct notifier_block *this, unsigned long event,
 			     void *ptr)
 {
-	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
+	struct net_device *dev = ptr;
 	int ct;
 
 	if (!net_eq(dev_net(dev), &init_net))
@@ -785,7 +790,7 @@ static int aarp_rcv(struct sk_buff *skb, struct net_device *dev,
 			break;
 
 		/* We can fill one in - this is good. */
-		ether_addr_copy(a->hwaddr, ea->hw_src);
+		memcpy(a->hwaddr, ea->hw_src, ETH_ALEN);
 		__aarp_resolved(&unresolved[hash], a, hash);
 		if (!unresolved_count)
 			mod_timer(&aarp_timer,
@@ -873,24 +878,15 @@ static struct notifier_block aarp_notifier = {
 
 static unsigned char aarp_snap_id[] = { 0x00, 0x00, 0x00, 0x80, 0xF3 };
 
-int __init aarp_proto_init(void)
+void __init aarp_proto_init(void)
 {
-	int rc;
-
 	aarp_dl = register_snap_client(aarp_snap_id, aarp_rcv);
-	if (!aarp_dl) {
+	if (!aarp_dl)
 		printk(KERN_CRIT "Unable to register AARP with SNAP.\n");
-		return -ENOMEM;
-	}
-	timer_setup(&aarp_timer, aarp_expire_timeout, 0);
+	setup_timer(&aarp_timer, aarp_expire_timeout, 0);
 	aarp_timer.expires  = jiffies + sysctl_aarp_expiry_time;
 	add_timer(&aarp_timer);
-	rc = register_netdevice_notifier(&aarp_notifier);
-	if (rc) {
-		del_timer_sync(&aarp_timer);
-		unregister_snap_client(aarp_dl);
-	}
-	return rc;
+	register_netdevice_notifier(&aarp_notifier);
 }
 
 /* Remove the AARP entries associated with a device. */
@@ -910,6 +906,11 @@ void aarp_device_down(struct net_device *dev)
 }
 
 #ifdef CONFIG_PROC_FS
+struct aarp_iter_state {
+	int bucket;
+	struct aarp_entry **table;
+};
+
 /*
  * Get the aarp entry that is in the chain described
  * by the iterator.
@@ -924,7 +925,7 @@ static struct aarp_entry *iter_next(struct aarp_iter_state *iter, loff_t *pos)
 	struct aarp_entry *entry;
 
  rescan:
-	while (ct < AARP_HASH_SIZE) {
+	while(ct < AARP_HASH_SIZE) {
 		for (entry = table[ct]; entry; entry = entry->next) {
 			if (!pos || ++off == *pos) {
 				iter->table = table;
@@ -993,7 +994,7 @@ static const char *dt2str(unsigned long ticks)
 {
 	static char buf[32];
 
-	sprintf(buf, "%ld.%02ld", ticks / HZ, ((ticks % HZ) * 100) / HZ);
+	sprintf(buf, "%ld.%02ld", ticks / HZ, ((ticks % HZ) * 100 ) / HZ);
 
 	return buf;
 }
@@ -1031,11 +1032,25 @@ static int aarp_seq_show(struct seq_file *seq, void *v)
 	return 0;
 }
 
-const struct seq_operations aarp_seq_ops = {
+static const struct seq_operations aarp_seq_ops = {
 	.start  = aarp_seq_start,
 	.next   = aarp_seq_next,
 	.stop   = aarp_seq_stop,
 	.show   = aarp_seq_show,
+};
+
+static int aarp_seq_open(struct inode *inode, struct file *file)
+{
+	return seq_open_private(file, &aarp_seq_ops,
+			sizeof(struct aarp_iter_state));
+}
+
+const struct file_operations atalk_seq_arp_fops = {
+	.owner		= THIS_MODULE,
+	.open           = aarp_seq_open,
+	.read           = seq_read,
+	.llseek         = seq_lseek,
+	.release	= seq_release_private,
 };
 #endif
 

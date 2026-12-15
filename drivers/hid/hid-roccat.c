@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Roccat driver for Linux
  *
@@ -6,6 +5,10 @@
  */
 
 /*
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation; either version 2 of the License, or (at your option)
+ * any later version.
  */
 
 /*
@@ -22,7 +25,7 @@
 
 #include <linux/cdev.h>
 #include <linux/poll.h>
-#include <linux/sched/signal.h>
+#include <linux/sched.h>
 #include <linux/hid-roccat.h>
 #include <linux/module.h>
 
@@ -134,14 +137,14 @@ exit_unlock:
 	return retval;
 }
 
-static __poll_t roccat_poll(struct file *file, poll_table *wait)
+static unsigned int roccat_poll(struct file *file, poll_table *wait)
 {
 	struct roccat_reader *reader = file->private_data;
 	poll_wait(file, &reader->device->wait, wait);
 	if (reader->cbuf_start != reader->device->cbuf_end)
-		return EPOLLIN | EPOLLRDNORM;
+		return POLLIN | POLLRDNORM;
 	if (!reader->device->exist)
-		return EPOLLERR | EPOLLHUP;
+		return POLLERR | POLLHUP;
 	return 0;
 }
 
@@ -363,7 +366,7 @@ void roccat_disconnect(int minor)
 	mutex_lock(&devices_lock);
 	devices[minor] = NULL;
 	mutex_unlock(&devices_lock);
-
+	
 	if (device->open) {
 		hid_hw_close(device->hid);
 		wake_up_interruptible(&device->wait);
@@ -418,27 +421,18 @@ static int __init roccat_init(void)
 
 	retval = alloc_chrdev_region(&dev_id, ROCCAT_FIRST_MINOR,
 			ROCCAT_MAX_DEVICES, "roccat");
-	if (retval < 0) {
-		pr_warn("can't get major number\n");
-		goto error;
-	}
 
 	roccat_major = MAJOR(dev_id);
 
-	cdev_init(&roccat_cdev, &roccat_ops);
-	retval = cdev_add(&roccat_cdev, dev_id, ROCCAT_MAX_DEVICES);
-
 	if (retval < 0) {
-		pr_warn("cannot add cdev\n");
-		goto cleanup_alloc_chrdev_region;
+		pr_warn("can't get major number\n");
+		return retval;
 	}
+
+	cdev_init(&roccat_cdev, &roccat_ops);
+	cdev_add(&roccat_cdev, dev_id, ROCCAT_MAX_DEVICES);
+
 	return 0;
-
-
- cleanup_alloc_chrdev_region:
-	unregister_chrdev_region(dev_id, ROCCAT_MAX_DEVICES);
- error:
-	return retval;
 }
 
 static void __exit roccat_exit(void)

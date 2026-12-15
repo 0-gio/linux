@@ -1,9 +1,12 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * A module for stripping a specific TCP option from TCP packets.
  *
  * Copyright (C) 2007 Sven Schnelle <svens@bitebene.org>
  * Copyright © CC Computer Consultants GmbH, 2007
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 
 #include <linux/module.h>
@@ -28,42 +31,40 @@ static inline unsigned int optlen(const u_int8_t *opt, unsigned int offset)
 static unsigned int
 tcpoptstrip_mangle_packet(struct sk_buff *skb,
 			  const struct xt_action_param *par,
-			  unsigned int tcphoff)
+			  unsigned int tcphoff, unsigned int minlen)
 {
 	const struct xt_tcpoptstrip_target_info *info = par->targinfo;
-	struct tcphdr *tcph, _th;
 	unsigned int optl, i, j;
+	struct tcphdr *tcph;
 	u_int16_t n, o;
 	u_int8_t *opt;
-	int tcp_hdrlen;
+	int len;
 
 	/* This is a fragment, no TCP header is available */
 	if (par->fragoff != 0)
 		return XT_CONTINUE;
 
-	tcph = skb_header_pointer(skb, tcphoff, sizeof(_th), &_th);
-	if (!tcph)
+	if (!skb_make_writable(skb, skb->len))
 		return NF_DROP;
 
-	tcp_hdrlen = tcph->doff * 4;
-	if (tcp_hdrlen < sizeof(struct tcphdr))
+	len = skb->len - tcphoff;
+	if (len < (int)sizeof(struct tcphdr))
 		return NF_DROP;
 
-	if (skb_ensure_writable(skb, tcphoff + tcp_hdrlen))
-		return NF_DROP;
-
-	/* must reload tcph, might have been moved */
 	tcph = (struct tcphdr *)(skb_network_header(skb) + tcphoff);
-	opt  = (u8 *)tcph;
+	if (tcph->doff * 4 > len)
+		return NF_DROP;
+
+	opt  = (u_int8_t *)tcph;
 
 	/*
 	 * Walk through all TCP options - if we find some option to remove,
 	 * set all octets to %TCPOPT_NOP and adjust checksum.
 	 */
-	for (i = sizeof(struct tcphdr); i < tcp_hdrlen - 1; i += optl) {
+	for (i = sizeof(struct tcphdr); i < tcp_hdrlen(skb); i += optl) {
 		optl = optlen(opt, i);
 
-		if (i + optl > tcp_hdrlen)
+		if (i + optl > tcp_hdrlen(skb))
 			break;
 
 		if (!tcpoptstrip_test_bit(info->strip_bmap, opt[i]))
@@ -77,7 +78,7 @@ tcpoptstrip_mangle_packet(struct sk_buff *skb,
 				n <<= 8;
 			}
 			inet_proto_csum_replace2(&tcph->check, skb, htons(o),
-						 htons(n), false);
+						 htons(n), 0);
 		}
 		memset(opt + i, TCPOPT_NOP, optl);
 	}
@@ -88,7 +89,8 @@ tcpoptstrip_mangle_packet(struct sk_buff *skb,
 static unsigned int
 tcpoptstrip_tg4(struct sk_buff *skb, const struct xt_action_param *par)
 {
-	return tcpoptstrip_mangle_packet(skb, par, ip_hdrlen(skb));
+	return tcpoptstrip_mangle_packet(skb, par, ip_hdrlen(skb),
+	       sizeof(struct iphdr) + sizeof(struct tcphdr));
 }
 
 #if IS_ENABLED(CONFIG_IP6_NF_MANGLE)
@@ -105,7 +107,8 @@ tcpoptstrip_tg6(struct sk_buff *skb, const struct xt_action_param *par)
 	if (tcphoff < 0)
 		return NF_DROP;
 
-	return tcpoptstrip_mangle_packet(skb, par, tcphoff);
+	return tcpoptstrip_mangle_packet(skb, par, tcphoff,
+	       sizeof(*ipv6h) + sizeof(struct tcphdr));
 }
 #endif
 

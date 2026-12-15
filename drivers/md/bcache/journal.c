@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * bcache journalling code, for btree insertions
  *
@@ -8,9 +7,7 @@
 #include "bcache.h"
 #include "btree.h"
 #include "debug.h"
-#include "extents.h"
-
-#include <trace/events/bcache.h>
+#include "request.h"
 
 /*
  * Journal replay/recovery:
@@ -25,46 +22,42 @@
  * bit.
  */
 
-static void journal_read_endio(struct bio *bio)
+static void journal_read_endio(struct bio *bio, int error)
 {
 	struct closure *cl = bio->bi_private;
-
 	closure_put(cl);
 }
 
 static int journal_read_bucket(struct cache *ca, struct list_head *list,
-			       unsigned int bucket_index)
+			       struct btree_op *op, unsigned bucket_index)
 {
 	struct journal_device *ja = &ca->journal;
 	struct bio *bio = &ja->bio;
 
 	struct journal_replay *i;
 	struct jset *j, *data = ca->set->journal.w[0].data;
-	struct closure cl;
-	unsigned int len, left, offset = 0;
+	unsigned len, left, offset = 0;
 	int ret = 0;
 	sector_t bucket = bucket_to_sector(ca->set, ca->sb.d[bucket_index]);
 
-	closure_init_stack(&cl);
-
-	pr_debug("reading %u", bucket_index);
+	pr_debug("reading %llu", (uint64_t) bucket);
 
 	while (offset < ca->sb.bucket_size) {
 reread:		left = ca->sb.bucket_size - offset;
-		len = min_t(unsigned int, left, PAGE_SECTORS << JSET_BITS);
+		len = min_t(unsigned, left, PAGE_SECTORS * 8);
 
 		bio_reset(bio);
-		bio->bi_iter.bi_sector	= bucket + offset;
-		bio_set_dev(bio, ca->bdev);
-		bio->bi_iter.bi_size	= len << 9;
+		bio->bi_sector	= bucket + offset;
+		bio->bi_bdev	= ca->bdev;
+		bio->bi_rw	= READ;
+		bio->bi_size	= len << 9;
 
 		bio->bi_end_io	= journal_read_endio;
-		bio->bi_private = &cl;
-		bio_set_op_attrs(bio, REQ_OP_READ, 0);
+		bio->bi_private = &op->cl;
 		bch_bio_map(bio, data);
 
-		closure_bio_submit(ca->set, bio, &cl);
-		closure_sync(&cl);
+		closure_bio_submit(bio, &op->cl, ca);
+		closure_sync(&op->cl);
 
 		/* This function could be simpler now since we no longer write
 		 * journal entries that overlap bucket boundaries; this means
@@ -77,43 +70,20 @@ reread:		left = ca->sb.bucket_size - offset;
 			struct list_head *where;
 			size_t blocks, bytes = set_bytes(j);
 
-			if (j->magic != jset_magic(&ca->sb)) {
-				pr_debug("%u: bad magic", bucket_index);
+			if (j->magic != jset_magic(ca->set))
 				return ret;
-			}
 
-			if (bytes > left << 9 ||
-			    bytes > PAGE_SIZE << JSET_BITS) {
-				pr_info("%u: too big, %zu bytes, offset %u",
-					bucket_index, bytes, offset);
+			if (bytes > left << 9)
 				return ret;
-			}
 
 			if (bytes > len << 9)
 				goto reread;
 
-			if (j->csum != csum_set(j)) {
-				pr_info("%u: bad csum, %zu bytes, offset %u",
-					bucket_index, bytes, offset);
+			if (j->csum != csum_set(j))
 				return ret;
-			}
 
-			blocks = set_blocks(j, block_bytes(ca->set));
+			blocks = set_blocks(j, ca->set);
 
-			/*
-			 * Nodes in 'list' are in linear increasing order of
-			 * i->j.seq, the node on head has the smallest (oldest)
-			 * journal seq, the node on tail has the biggest
-			 * (latest) journal seq.
-			 */
-
-			/*
-			 * Check from the oldest jset for last_seq. If
-			 * i->j.seq < j->last_seq, it means the oldest jset
-			 * in list is expired and useless, remove it from
-			 * this list. Otherwise, j is a condidate jset for
-			 * further following checks.
-			 */
 			while (!list_empty(list)) {
 				i = list_first_entry(list,
 					struct journal_replay, list);
@@ -123,22 +93,13 @@ reread:		left = ca->sb.bucket_size - offset;
 				kfree(i);
 			}
 
-			/* iterate list in reverse order (from latest jset) */
 			list_for_each_entry_reverse(i, list, list) {
 				if (j->seq == i->j.seq)
 					goto next_set;
 
-				/*
-				 * if j->seq is less than any i->j.last_seq
-				 * in list, j is an expired and useless jset.
-				 */
 				if (j->seq < i->j.last_seq)
 					goto next_set;
 
-				/*
-				 * 'where' points to first jset in list which
-				 * is elder then j.
-				 */
 				if (j->seq > i->j.seq) {
 					where = &i->list;
 					goto add;
@@ -152,12 +113,10 @@ add:
 			if (!i)
 				return -ENOMEM;
 			memcpy(&i->j, j, bytes);
-			/* Add to the location after 'where' points to */
 			list_add(&i->list, where);
 			ret = 1;
 
-			if (j->seq > ja->seq[bucket_index])
-				ja->seq[bucket_index] = j->seq;
+			ja->seq[bucket_index] = j->seq;
 next_set:
 			offset	+= blocks * ca->sb.block_size;
 			len	-= blocks * ca->sb.block_size;
@@ -168,11 +127,12 @@ next_set:
 	return ret;
 }
 
-int bch_journal_read(struct cache_set *c, struct list_head *list)
+int bch_journal_read(struct cache_set *c, struct list_head *list,
+			struct btree_op *op)
 {
 #define read_bucket(b)							\
 	({								\
-		ret = journal_read_bucket(ca, list, b);			\
+		int ret = journal_read_bucket(ca, list, op, b);		\
 		__set_bit(b, bitmap);					\
 		if (ret < 0)						\
 			return ret;					\
@@ -180,28 +140,21 @@ int bch_journal_read(struct cache_set *c, struct list_head *list)
 	})
 
 	struct cache *ca;
-	unsigned int iter;
-	int ret = 0;
+	unsigned iter;
 
 	for_each_cache(ca, c, iter) {
 		struct journal_device *ja = &ca->journal;
-		DECLARE_BITMAP(bitmap, SB_JOURNAL_BUCKETS);
-		unsigned int i, l, r, m;
+		unsigned long bitmap[SB_JOURNAL_BUCKETS / BITS_PER_LONG];
+		unsigned i, l, r, m;
 		uint64_t seq;
 
 		bitmap_zero(bitmap, SB_JOURNAL_BUCKETS);
 		pr_debug("%u journal buckets", ca->sb.njournal_buckets);
 
-		/*
-		 * Read journal buckets ordered by golden ratio hash to quickly
+		/* Read journal buckets ordered by golden ratio hash to quickly
 		 * find a sequence of buckets with valid journal entries
 		 */
 		for (i = 0; i < ca->sb.njournal_buckets; i++) {
-			/*
-			 * We must try the index l with ZERO first for
-			 * correctness due to the scenario that the journal
-			 * bucket is circular buffer which might have wrapped
-			 */
 			l = (i * 2654435769U) % ca->sb.njournal_buckets;
 
 			if (test_bit(l, bitmap))
@@ -211,28 +164,21 @@ int bch_journal_read(struct cache_set *c, struct list_head *list)
 				goto bsearch;
 		}
 
-		/*
-		 * If that fails, check all the buckets we haven't checked
+		/* If that fails, check all the buckets we haven't checked
 		 * already
 		 */
 		pr_debug("falling back to linear search");
 
-		for (l = find_first_zero_bit(bitmap, ca->sb.njournal_buckets);
-		     l < ca->sb.njournal_buckets;
-		     l = find_next_zero_bit(bitmap, ca->sb.njournal_buckets,
-					    l + 1))
+		for (l = 0; l < ca->sb.njournal_buckets; l++) {
+			if (test_bit(l, bitmap))
+				continue;
+
 			if (read_bucket(l))
 				goto bsearch;
-
-		/* no journal entries on this device? */
-		if (l == ca->sb.njournal_buckets)
-			continue;
+		}
 bsearch:
-		BUG_ON(list_empty(list));
-
 		/* Binary search */
-		m = l;
-		r = find_next_bit(bitmap, ca->sb.njournal_buckets, l + 1);
+		m = r = find_next_bit(bitmap, ca->sb.njournal_buckets, l + 1);
 		pr_debug("starting binary search, l %u r %u", l, r);
 
 		while (l + 1 < r) {
@@ -249,12 +195,10 @@ bsearch:
 				r = m;
 		}
 
-		/*
-		 * Read buckets in reverse order until we stop finding more
+		/* Read buckets in reverse order until we stop finding more
 		 * journal entries
 		 */
-		pr_debug("finishing up: m %u njournal_buckets %u",
-			 m, ca->sb.njournal_buckets);
+		pr_debug("finishing up");
 		l = m;
 
 		while (1) {
@@ -276,22 +220,15 @@ bsearch:
 		for (i = 0; i < ca->sb.njournal_buckets; i++)
 			if (ja->seq[i] > seq) {
 				seq = ja->seq[i];
-				/*
-				 * When journal_reclaim() goes to allocate for
-				 * the first time, it'll use the bucket after
-				 * ja->cur_idx
-				 */
-				ja->cur_idx = i;
-				ja->last_idx = ja->discard_idx = (i + 1) %
-					ca->sb.njournal_buckets;
+				ja->cur_idx = ja->discard_idx =
+					ja->last_idx = i;
 
 			}
 	}
 
-	if (!list_empty(list))
-		c->journal.seq = list_entry(list->prev,
-					    struct journal_replay,
-					    list)->j.seq;
+	c->journal.seq = list_entry(list->prev,
+				    struct journal_replay,
+				    list)->j.seq;
 
 	return 0;
 #undef read_bucket
@@ -329,33 +266,26 @@ void bch_journal_mark(struct cache_set *c, struct list_head *list)
 		}
 
 		for (k = i->j.start;
-		     k < bset_bkey_last(&i->j);
-		     k = bkey_next(k))
-			if (!__bch_extent_invalid(c, k)) {
-				unsigned int j;
+		     k < end(&i->j);
+		     k = bkey_next(k)) {
+			unsigned j;
 
-				for (j = 0; j < KEY_PTRS(k); j++)
-					if (ptr_available(c, k, j))
-						atomic_inc(&PTR_BUCKET(c, k, j)->pin);
+			for (j = 0; j < KEY_PTRS(k); j++) {
+				struct bucket *g = PTR_BUCKET(c, k, j);
+				atomic_inc(&g->pin);
 
-				bch_initial_mark_key(c, 0, k);
+				if (g->prio == BTREE_PRIO &&
+				    !ptr_stale(c, k, j))
+					g->prio = INITIAL_PRIO;
 			}
+
+			__bch_btree_mark_key(c, 0, k);
+		}
 	}
 }
 
-static bool is_discard_enabled(struct cache_set *s)
-{
-	struct cache *ca;
-	unsigned int i;
-
-	for_each_cache(ca, s, i)
-		if (ca->discard)
-			return true;
-
-	return false;
-}
-
-int bch_journal_replay(struct cache_set *s, struct list_head *list)
+int bch_journal_replay(struct cache_set *s, struct list_head *list,
+			  struct btree_op *op)
 {
 	int ret = 0, keys = 0, entries = 0;
 	struct bkey *k;
@@ -363,35 +293,30 @@ int bch_journal_replay(struct cache_set *s, struct list_head *list)
 		list_entry(list->prev, struct journal_replay, list);
 
 	uint64_t start = i->j.last_seq, end = i->j.seq, n = start;
-	struct keylist keylist;
 
 	list_for_each_entry(i, list, list) {
 		BUG_ON(i->pin && atomic_read(i->pin) != 1);
 
-		if (n != i->j.seq) {
-			if (n == start && is_discard_enabled(s))
-				pr_info("bcache: journal entries %llu-%llu may be discarded! (replaying %llu-%llu)",
-					n, i->j.seq - 1, start, end);
-			else {
-				pr_err("bcache: journal entries %llu-%llu missing! (replaying %llu-%llu)",
-					n, i->j.seq - 1, start, end);
-				ret = -EIO;
-				goto err;
-			}
-		}
+		if (n != i->j.seq)
+			pr_err(
+		"journal entries %llu-%llu missing! (replaying %llu-%llu)\n",
+		n, i->j.seq - 1, start, end);
 
 		for (k = i->j.start;
-		     k < bset_bkey_last(&i->j);
+		     k < end(&i->j);
 		     k = bkey_next(k)) {
-			trace_bcache_journal_replay_key(k);
+			pr_debug("%s", pkey(k));
+			bkey_copy(op->keys.top, k);
+			bch_keylist_push(&op->keys);
 
-			bch_keylist_init_single(&keylist, k);
+			op->journal = i->pin;
+			atomic_inc(op->journal);
 
-			ret = bch_btree_insert(s, &keylist, i->pin, NULL);
+			ret = bch_btree_insert(op, s);
 			if (ret)
 				goto err;
 
-			BUG_ON(!bch_keylist_empty(&keylist));
+			BUG_ON(!bch_keylist_empty(&op->keys));
 			keys++;
 
 			cond_resched();
@@ -405,13 +330,14 @@ int bch_journal_replay(struct cache_set *s, struct list_head *list)
 
 	pr_info("journal replay done, %i keys in %i entries, seq %llu",
 		keys, entries, end);
-err:
+
 	while (!list_empty(list)) {
 		i = list_first_entry(list, struct journal_replay, list);
 		list_del(&i->list);
 		kfree(i);
 	}
-
+err:
+	closure_sync(&op->cl);
 	return ret;
 }
 
@@ -419,160 +345,57 @@ err:
 
 static void btree_flush_write(struct cache_set *c)
 {
-	struct btree *b, *t, *btree_nodes[BTREE_FLUSH_NR];
-	unsigned int i, nr;
-	int ref_nr;
-	atomic_t *fifo_front_p, *now_fifo_front_p;
-	size_t mask;
+	/*
+	 * Try to find the btree node with that references the oldest journal
+	 * entry, best is our current candidate and is locked if non NULL:
+	 */
+	struct btree *b, *best = NULL;
+	unsigned iter;
 
-	if (c->journal.btree_flushing)
-		return;
+	for_each_cached_btree(b, c, iter) {
+		if (!down_write_trylock(&b->lock))
+			continue;
 
-	spin_lock(&c->journal.flush_write_lock);
-	if (c->journal.btree_flushing) {
-		spin_unlock(&c->journal.flush_write_lock);
-		return;
+		if (!btree_node_dirty(b) ||
+		    !btree_current_write(b)->journal) {
+			rw_unlock(true, b);
+			continue;
+		}
+
+		if (!best)
+			best = b;
+		else if (journal_pin_cmp(c,
+					 btree_current_write(best),
+					 btree_current_write(b))) {
+			rw_unlock(true, best);
+			best = b;
+		} else
+			rw_unlock(true, b);
 	}
-	c->journal.btree_flushing = true;
-	spin_unlock(&c->journal.flush_write_lock);
 
-	/* get the oldest journal entry and check its refcount */
-	spin_lock(&c->journal.lock);
-	fifo_front_p = &fifo_front(&c->journal.pin);
-	ref_nr = atomic_read(fifo_front_p);
-	if (ref_nr <= 0) {
-		/*
-		 * do nothing if no btree node references
-		 * the oldest journal entry
-		 */
-		spin_unlock(&c->journal.lock);
+	if (best)
 		goto out;
-	}
-	spin_unlock(&c->journal.lock);
 
-	mask = c->journal.pin.mask;
-	nr = 0;
-	atomic_long_inc(&c->flush_write);
-	memset(btree_nodes, 0, sizeof(btree_nodes));
-
-	mutex_lock(&c->bucket_lock);
-	list_for_each_entry_safe_reverse(b, t, &c->btree_cache, list) {
-		/*
-		 * It is safe to get now_fifo_front_p without holding
-		 * c->journal.lock here, because we don't need to know
-		 * the exactly accurate value, just check whether the
-		 * front pointer of c->journal.pin is changed.
-		 */
-		now_fifo_front_p = &fifo_front(&c->journal.pin);
-		/*
-		 * If the oldest journal entry is reclaimed and front
-		 * pointer of c->journal.pin changes, it is unnecessary
-		 * to scan c->btree_cache anymore, just quit the loop and
-		 * flush out what we have already.
-		 */
-		if (now_fifo_front_p != fifo_front_p)
-			break;
-		/*
-		 * quit this loop if all matching btree nodes are
-		 * scanned and record in btree_nodes[] already.
-		 */
-		ref_nr = atomic_read(fifo_front_p);
-		if (nr >= ref_nr)
-			break;
-
-		if (btree_node_journal_flush(b))
-			pr_err("BUG: flush_write bit should not be set here!");
-
-		mutex_lock(&b->write_lock);
-
-		if (!btree_node_dirty(b)) {
-			mutex_unlock(&b->write_lock);
-			continue;
+	/* We can't find the best btree node, just pick the first */
+	list_for_each_entry(b, &c->btree_cache, list)
+		if (!b->level && btree_node_dirty(b)) {
+			best = b;
+			rw_lock(true, best, best->level);
+			goto found;
 		}
-
-		if (!btree_current_write(b)->journal) {
-			mutex_unlock(&b->write_lock);
-			continue;
-		}
-
-		/*
-		 * Only select the btree node which exactly references
-		 * the oldest journal entry.
-		 *
-		 * If the journal entry pointed by fifo_front_p is
-		 * reclaimed in parallel, don't worry:
-		 * - the list_for_each_xxx loop will quit when checking
-		 *   next now_fifo_front_p.
-		 * - If there are matched nodes recorded in btree_nodes[],
-		 *   they are clean now (this is why and how the oldest
-		 *   journal entry can be reclaimed). These selected nodes
-		 *   will be ignored and skipped in the folowing for-loop.
-		 */
-		if (((btree_current_write(b)->journal - fifo_front_p) &
-		     mask) != 0) {
-			mutex_unlock(&b->write_lock);
-			continue;
-		}
-
-		set_btree_node_journal_flush(b);
-
-		mutex_unlock(&b->write_lock);
-
-		btree_nodes[nr++] = b;
-		/*
-		 * To avoid holding c->bucket_lock too long time,
-		 * only scan for BTREE_FLUSH_NR matched btree nodes
-		 * at most. If there are more btree nodes reference
-		 * the oldest journal entry, try to flush them next
-		 * time when btree_flush_write() is called.
-		 */
-		if (nr == BTREE_FLUSH_NR)
-			break;
-	}
-	mutex_unlock(&c->bucket_lock);
-
-	for (i = 0; i < nr; i++) {
-		b = btree_nodes[i];
-		if (!b) {
-			pr_err("BUG: btree_nodes[%d] is NULL", i);
-			continue;
-		}
-
-		/* safe to check without holding b->write_lock */
-		if (!btree_node_journal_flush(b)) {
-			pr_err("BUG: bnode %p: journal_flush bit cleaned", b);
-			continue;
-		}
-
-		mutex_lock(&b->write_lock);
-		if (!btree_current_write(b)->journal) {
-			clear_bit(BTREE_NODE_journal_flush, &b->flags);
-			mutex_unlock(&b->write_lock);
-			pr_debug("bnode %p: written by others", b);
-			continue;
-		}
-
-		if (!btree_node_dirty(b)) {
-			clear_bit(BTREE_NODE_journal_flush, &b->flags);
-			mutex_unlock(&b->write_lock);
-			pr_debug("bnode %p: dirty bit cleaned by others", b);
-			continue;
-		}
-
-		__bch_btree_node_write(b, NULL);
-		clear_bit(BTREE_NODE_journal_flush, &b->flags);
-		mutex_unlock(&b->write_lock);
-	}
 
 out:
-	spin_lock(&c->journal.flush_write_lock);
-	c->journal.btree_flushing = false;
-	spin_unlock(&c->journal.flush_write_lock);
+	if (!best)
+		return;
+found:
+	if (btree_node_dirty(best))
+		bch_btree_write(best, true, NULL);
+	rw_unlock(true, best);
 }
 
 #define last_seq(j)	((j)->seq - fifo_used(&(j)->pin) + 1)
 
-static void journal_discard_endio(struct bio *bio)
+static void journal_discard_endio(struct bio *bio, int error)
 {
 	struct journal_device *ja =
 		container_of(bio, struct journal_device, discard_bio);
@@ -589,7 +412,7 @@ static void journal_discard_work(struct work_struct *work)
 	struct journal_device *ja =
 		container_of(work, struct journal_device, discard_work);
 
-	submit_bio(&ja->discard_bio);
+	submit_bio(0, &ja->discard_bio);
 }
 
 static void do_journal_discard(struct cache *ca)
@@ -602,7 +425,7 @@ static void do_journal_discard(struct cache *ca)
 		return;
 	}
 
-	switch (atomic_read(&ja->discard_in_flight)) {
+	switch (atomic_read(&ja->discard_in_flight) == DISCARD_IN_FLIGHT) {
 	case DISCARD_IN_FLIGHT:
 		return;
 
@@ -619,17 +442,19 @@ static void do_journal_discard(struct cache *ca)
 
 		atomic_set(&ja->discard_in_flight, DISCARD_IN_FLIGHT);
 
-		bio_init(bio, bio->bi_inline_vecs, 1);
-		bio_set_op_attrs(bio, REQ_OP_DISCARD, 0);
-		bio->bi_iter.bi_sector	= bucket_to_sector(ca->set,
+		bio_init(bio);
+		bio->bi_sector		= bucket_to_sector(ca->set,
 						ca->sb.d[ja->discard_idx]);
-		bio_set_dev(bio, ca->bdev);
-		bio->bi_iter.bi_size	= bucket_bytes(ca);
+		bio->bi_bdev		= ca->bdev;
+		bio->bi_rw		= REQ_WRITE|REQ_DISCARD;
+		bio->bi_max_vecs	= 1;
+		bio->bi_io_vec		= bio->bi_inline_vecs;
+		bio->bi_size		= bucket_bytes(ca);
 		bio->bi_end_io		= journal_discard_endio;
 
 		closure_get(&ca->set->cl);
 		INIT_WORK(&ja->discard_work, journal_discard_work);
-		queue_work(bch_journal_wq, &ja->discard_work);
+		schedule_work(&ja->discard_work);
 	}
 }
 
@@ -638,10 +463,8 @@ static void journal_reclaim(struct cache_set *c)
 	struct bkey *k = &c->journal.key;
 	struct cache *ca;
 	uint64_t last_seq;
-	unsigned int iter, n = 0;
-	atomic_t p __maybe_unused;
-
-	atomic_long_inc(&c->reclaim);
+	unsigned iter, n = 0;
+	atomic_t p;
 
 	while (!atomic_read(&fifo_front(&c->journal.pin)))
 		fifo_pop(&c->journal.pin, p);
@@ -663,7 +486,7 @@ static void journal_reclaim(struct cache_set *c)
 		do_journal_discard(ca);
 
 	if (c->journal.blocks_free)
-		goto out;
+		return;
 
 	/*
 	 * Allocate:
@@ -672,25 +495,24 @@ static void journal_reclaim(struct cache_set *c)
 
 	for_each_cache(ca, c, iter) {
 		struct journal_device *ja = &ca->journal;
-		unsigned int next = (ja->cur_idx + 1) % ca->sb.njournal_buckets;
+		unsigned next = (ja->cur_idx + 1) % ca->sb.njournal_buckets;
 
 		/* No space available on this device */
 		if (next == ja->discard_idx)
 			continue;
 
 		ja->cur_idx = next;
-		k->ptr[n++] = MAKE_PTR(0,
+		k->ptr[n++] = PTR(0,
 				  bucket_to_sector(c, ca->sb.d[ja->cur_idx]),
 				  ca->sb.nr_this_dev);
-		atomic_long_inc(&c->reclaimed_journal_buckets);
 	}
 
-	if (n) {
-		bkey_init(k);
-		SET_KEY_PTRS(k, n);
+	bkey_init(k);
+	SET_KEY_PTRS(k, n);
+
+	if (n)
 		c->journal.blocks_free = c->sb.bucket_size >> c->block_bits;
-	}
-out:
+
 	if (!journal_full(&c->journal))
 		__closure_wake_up(&c->journal.wait);
 }
@@ -711,7 +533,6 @@ void bch_journal_next(struct journal *j)
 	atomic_set(&fifo_back(&j->pin), 1);
 
 	j->cur->data->seq	= ++j->seq;
-	j->cur->dirty		= false;
 	j->cur->need_write	= false;
 	j->cur->data->keys	= 0;
 
@@ -719,64 +540,65 @@ void bch_journal_next(struct journal *j)
 		pr_debug("journal_pin full (%zu)", fifo_used(&j->pin));
 }
 
-static void journal_write_endio(struct bio *bio)
+static void journal_write_endio(struct bio *bio, int error)
 {
 	struct journal_write *w = bio->bi_private;
 
-	cache_set_err_on(bio->bi_status, w->c, "journal io error");
-	closure_put(&w->c->journal.io);
+	cache_set_err_on(error, w->c, "journal io error");
+	closure_put(&w->c->journal.io.cl);
 }
 
-static void journal_write(struct closure *cl);
+static void journal_write(struct closure *);
 
 static void journal_write_done(struct closure *cl)
 {
-	struct journal *j = container_of(cl, struct journal, io);
+	struct journal *j = container_of(cl, struct journal, io.cl);
+	struct cache_set *c = container_of(j, struct cache_set, journal);
+
 	struct journal_write *w = (j->cur == j->w)
 		? &j->w[1]
 		: &j->w[0];
 
 	__closure_wake_up(&w->wait);
-	continue_at_nobarrier(cl, journal_write, bch_journal_wq);
-}
 
-static void journal_write_unlock(struct closure *cl)
-	__releases(&c->journal.lock)
-{
-	struct cache_set *c = container_of(cl, struct cache_set, journal.io);
+	if (c->journal_delay_ms)
+		closure_delay(&j->io, msecs_to_jiffies(c->journal_delay_ms));
 
-	c->journal.io_in_flight = 0;
-	spin_unlock(&c->journal.lock);
+	continue_at(cl, journal_write, system_wq);
 }
 
 static void journal_write_unlocked(struct closure *cl)
 	__releases(c->journal.lock)
 {
-	struct cache_set *c = container_of(cl, struct cache_set, journal.io);
+	struct cache_set *c = container_of(cl, struct cache_set, journal.io.cl);
 	struct cache *ca;
 	struct journal_write *w = c->journal.cur;
 	struct bkey *k = &c->journal.key;
-	unsigned int i, sectors = set_blocks(w->data, block_bytes(c)) *
-		c->sb.block_size;
+	unsigned i, sectors = set_blocks(w->data, c) * c->sb.block_size;
 
 	struct bio *bio;
 	struct bio_list list;
-
 	bio_list_init(&list);
 
 	if (!w->need_write) {
-		closure_return_with_destructor(cl, journal_write_unlock);
+		/*
+		 * XXX: have to unlock closure before we unlock journal lock,
+		 * else we race with bch_journal(). But this way we race
+		 * against cache set unregister. Doh.
+		 */
+		set_closure_fn(cl, NULL, NULL);
+		closure_sub(cl, CLOSURE_RUNNING + 1);
+		spin_unlock(&c->journal.lock);
 		return;
 	} else if (journal_full(&c->journal)) {
 		journal_reclaim(c);
 		spin_unlock(&c->journal.lock);
 
 		btree_flush_write(c);
-		continue_at(cl, journal_write, bch_journal_wq);
-		return;
+		continue_at(cl, journal_write, system_wq);
 	}
 
-	c->journal.blocks_free -= set_blocks(w->data, block_bytes(c));
+	c->journal.blocks_free -= set_blocks(w->data, c);
 
 	w->data->btree_level = c->root->level;
 
@@ -786,7 +608,7 @@ static void journal_write_unlocked(struct closure *cl)
 	for_each_cache(ca, c, i)
 		w->data->prio_bucket[ca->sb.nr_this_dev] = ca->prio_buckets[0];
 
-	w->data->magic		= jset_magic(&c->sb);
+	w->data->magic		= jset_magic(c);
 	w->data->version	= BCACHE_JSET_VERSION;
 	w->data->last_seq	= last_seq(&c->journal);
 	w->data->csum		= csum_set(w->data);
@@ -798,26 +620,22 @@ static void journal_write_unlocked(struct closure *cl)
 		atomic_long_add(sectors, &ca->meta_sectors_written);
 
 		bio_reset(bio);
-		bio->bi_iter.bi_sector	= PTR_OFFSET(k, i);
-		bio_set_dev(bio, ca->bdev);
-		bio->bi_iter.bi_size = sectors << 9;
+		bio->bi_sector	= PTR_OFFSET(k, i);
+		bio->bi_bdev	= ca->bdev;
+		bio->bi_rw	= REQ_WRITE|REQ_SYNC|REQ_META|REQ_FLUSH|REQ_FUA;
+		bio->bi_size	= sectors << 9;
 
 		bio->bi_end_io	= journal_write_endio;
 		bio->bi_private = w;
-		bio_set_op_attrs(bio, REQ_OP_WRITE,
-				 REQ_SYNC|REQ_META|REQ_PREFLUSH|REQ_FUA);
 		bch_bio_map(bio, w->data);
 
-		trace_bcache_journal_write(bio, w->data->keys);
+		trace_bcache_journal_write(bio);
 		bio_list_add(&list, bio);
 
 		SET_PTR_OFFSET(k, i, PTR_OFFSET(k, i) + sectors);
 
 		ca->journal.seq[ca->journal.cur_idx] = w->data->seq;
 	}
-
-	/* If KEY_PTRS(k) == 0, this jset gets lost in air */
-	BUG_ON(i == 0);
 
 	atomic_dec_bug(&fifo_back(&c->journal.pin));
 	bch_journal_next(&c->journal);
@@ -826,100 +644,50 @@ static void journal_write_unlocked(struct closure *cl)
 	spin_unlock(&c->journal.lock);
 
 	while ((bio = bio_list_pop(&list)))
-		closure_bio_submit(c, bio, cl);
+		closure_bio_submit(bio, cl, c->cache[0]);
 
 	continue_at(cl, journal_write_done, NULL);
 }
 
 static void journal_write(struct closure *cl)
 {
-	struct cache_set *c = container_of(cl, struct cache_set, journal.io);
+	struct cache_set *c = container_of(cl, struct cache_set, journal.io.cl);
 
 	spin_lock(&c->journal.lock);
 	journal_write_unlocked(cl);
 }
 
-static void journal_try_write(struct cache_set *c)
+static void __journal_try_write(struct cache_set *c, bool noflush)
 	__releases(c->journal.lock)
 {
-	struct closure *cl = &c->journal.io;
-	struct journal_write *w = c->journal.cur;
+	struct closure *cl = &c->journal.io.cl;
 
-	w->need_write = true;
-
-	if (!c->journal.io_in_flight) {
-		c->journal.io_in_flight = 1;
-		closure_call(cl, journal_write_unlocked, NULL, &c->cl);
-	} else {
+	if (!closure_trylock(cl, &c->cl))
 		spin_unlock(&c->journal.lock);
-	}
+	else if (noflush && journal_full(&c->journal)) {
+		spin_unlock(&c->journal.lock);
+		continue_at(cl, journal_write, system_wq);
+	} else
+		journal_write_unlocked(cl);
 }
 
-static struct journal_write *journal_wait_for_write(struct cache_set *c,
-						    unsigned int nkeys)
-	__acquires(&c->journal.lock)
+#define journal_try_write(c)	__journal_try_write(c, false)
+
+void bch_journal_meta(struct cache_set *c, struct closure *cl)
 {
-	size_t sectors;
-	struct closure cl;
-	bool wait = false;
+	struct journal_write *w;
 
-	closure_init_stack(&cl);
-
-	spin_lock(&c->journal.lock);
-
-	while (1) {
-		struct journal_write *w = c->journal.cur;
-
-		sectors = __set_blocks(w->data, w->data->keys + nkeys,
-				       block_bytes(c)) * c->sb.block_size;
-
-		if (sectors <= min_t(size_t,
-				     c->journal.blocks_free * c->sb.block_size,
-				     PAGE_SECTORS << JSET_BITS))
-			return w;
-
-		if (wait)
-			closure_wait(&c->journal.wait, &cl);
-
-		if (!journal_full(&c->journal)) {
-			if (wait)
-				trace_bcache_journal_entry_full(c);
-
-			/*
-			 * XXX: If we were inserting so many keys that they
-			 * won't fit in an _empty_ journal write, we'll
-			 * deadlock. For now, handle this in
-			 * bch_keylist_realloc() - but something to think about.
-			 */
-			BUG_ON(!w->data->keys);
-
-			journal_try_write(c); /* unlocks */
-		} else {
-			if (wait)
-				trace_bcache_journal_full(c);
-
-			journal_reclaim(c);
-			spin_unlock(&c->journal.lock);
-
-			btree_flush_write(c);
-		}
-
-		closure_sync(&cl);
+	if (CACHE_SYNC(&c->sb)) {
 		spin_lock(&c->journal.lock);
-		wait = true;
-	}
-}
 
-static void journal_write_work(struct work_struct *work)
-{
-	struct cache_set *c = container_of(to_delayed_work(work),
-					   struct cache_set,
-					   journal.work);
-	spin_lock(&c->journal.lock);
-	if (c->journal.cur->dirty)
-		journal_try_write(c);
-	else
-		spin_unlock(&c->journal.lock);
+		w = c->journal.cur;
+		w->need_write = true;
+
+		if (cl)
+			BUG_ON(!closure_wait(&w->wait, cl));
+
+		__journal_try_write(c, true);
+	}
 }
 
 /*
@@ -928,54 +696,72 @@ static void journal_write_work(struct work_struct *work)
  * bch_journal() hands those same keys off to btree_insert_async()
  */
 
-atomic_t *bch_journal(struct cache_set *c,
-		      struct keylist *keys,
-		      struct closure *parent)
+void bch_journal(struct closure *cl)
 {
+	struct btree_op *op = container_of(cl, struct btree_op, cl);
+	struct cache_set *c = op->c;
 	struct journal_write *w;
-	atomic_t *ret;
+	size_t b, n = ((uint64_t *) op->keys.top) - op->keys.list;
 
-	/* No journaling if CACHE_SET_IO_DISABLE set already */
-	if (unlikely(test_bit(CACHE_SET_IO_DISABLE, &c->flags)))
-		return NULL;
+	if (op->type != BTREE_INSERT ||
+	    !CACHE_SYNC(&c->sb))
+		goto out;
 
-	if (!CACHE_SYNC(&c->sb))
-		return NULL;
+	/*
+	 * If we're looping because we errored, might already be waiting on
+	 * another journal write:
+	 */
+	while (atomic_read(&cl->parent->remaining) & CLOSURE_WAITING)
+		closure_sync(cl->parent);
 
-	w = journal_wait_for_write(c, bch_keylist_nkeys(keys));
+	spin_lock(&c->journal.lock);
 
-	memcpy(bset_bkey_last(w->data), keys->keys, bch_keylist_bytes(keys));
-	w->data->keys += bch_keylist_nkeys(keys);
+	if (journal_full(&c->journal)) {
+		/* XXX: tracepoint */
+		closure_wait(&c->journal.wait, cl);
 
-	ret = &fifo_back(&c->journal.pin);
-	atomic_inc(ret);
-
-	if (parent) {
-		closure_wait(&w->wait, parent);
-		journal_try_write(c);
-	} else if (!w->dirty) {
-		w->dirty = true;
-		schedule_delayed_work(&c->journal.work,
-				      msecs_to_jiffies(c->journal_delay_ms));
+		journal_reclaim(c);
 		spin_unlock(&c->journal.lock);
-	} else {
-		spin_unlock(&c->journal.lock);
+
+		btree_flush_write(c);
+		continue_at(cl, bch_journal, bcache_wq);
 	}
 
+	w = c->journal.cur;
+	w->need_write = true;
+	b = __set_blocks(w->data, w->data->keys + n, c);
 
-	return ret;
-}
+	if (b * c->sb.block_size > PAGE_SECTORS << JSET_BITS ||
+	    b > c->journal.blocks_free) {
+		/* XXX: If we were inserting so many keys that they won't fit in
+		 * an _empty_ journal write, we'll deadlock. For now, handle
+		 * this in bch_keylist_realloc() - but something to think about.
+		 */
+		BUG_ON(!w->data->keys);
 
-void bch_journal_meta(struct cache_set *c, struct closure *cl)
-{
-	struct keylist keys;
-	atomic_t *ref;
+		/* XXX: tracepoint */
+		BUG_ON(!closure_wait(&w->wait, cl));
 
-	bch_keylist_init(&keys);
+		closure_flush(&c->journal.io);
 
-	ref = bch_journal(c, &keys, cl);
-	if (ref)
-		atomic_dec_bug(ref);
+		journal_try_write(c);
+		continue_at(cl, bch_journal, bcache_wq);
+	}
+
+	memcpy(end(w->data), op->keys.list, n * sizeof(uint64_t));
+	w->data->keys += n;
+
+	op->journal = &fifo_back(&c->journal.pin);
+	atomic_inc(op->journal);
+
+	if (op->flush_journal) {
+		closure_flush(&c->journal.io);
+		closure_wait(&w->wait, cl->parent);
+	}
+
+	journal_try_write(c);
+out:
+	bch_btree_insert_async(cl);
 }
 
 void bch_journal_free(struct cache_set *c)
@@ -989,9 +775,8 @@ int bch_journal_alloc(struct cache_set *c)
 {
 	struct journal *j = &c->journal;
 
+	closure_init_unlocked(&j->io);
 	spin_lock_init(&j->lock);
-	spin_lock_init(&j->flush_write_lock);
-	INIT_DELAYED_WORK(&j->work, journal_write_work);
 
 	c->journal_delay_ms = 100;
 

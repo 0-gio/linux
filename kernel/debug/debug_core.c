@@ -27,9 +27,6 @@
  * version 2. This program is licensed "as is" without any warranty of any
  * kind, whether express or implied.
  */
-
-#define pr_fmt(fmt) "KGDB: " fmt
-
 #include <linux/pid_namespace.h>
 #include <linux/clocksource.h>
 #include <linux/serial_core.h>
@@ -49,13 +46,10 @@
 #include <linux/init.h>
 #include <linux/kgdb.h>
 #include <linux/kdb.h>
-#include <linux/nmi.h>
 #include <linux/pid.h>
 #include <linux/smp.h>
 #include <linux/mm.h>
-#include <linux/vmacache.h>
 #include <linux/rcupdate.h>
-#include <linux/irq.h>
 
 #include <asm/cacheflush.h>
 #include <asm/byteorder.h>
@@ -201,8 +195,8 @@ int __weak kgdb_validate_break_address(unsigned long addr)
 		return err;
 	err = kgdb_arch_remove_breakpoint(&tmp);
 	if (err)
-		pr_err("Critical breakpoint error, kernel memory destroyed at: %lx\n",
-		       addr);
+		printk(KERN_ERR "KGDB: Critical breakpoint error, kernel "
+		   "memory destroyed at: %lx", addr);
 	return err;
 }
 
@@ -221,62 +215,6 @@ int __weak kgdb_skipexception(int exception, struct pt_regs *regs)
 	return 0;
 }
 
-#ifdef CONFIG_SMP
-
-/*
- * Default (weak) implementation for kgdb_roundup_cpus
- */
-
-static DEFINE_PER_CPU(call_single_data_t, kgdb_roundup_csd);
-
-void __weak kgdb_call_nmi_hook(void *ignored)
-{
-	/*
-	 * NOTE: get_irq_regs() is supposed to get the registers from
-	 * before the IPI interrupt happened and so is supposed to
-	 * show where the processor was.  In some situations it's
-	 * possible we might be called without an IPI, so it might be
-	 * safer to figure out how to make kgdb_breakpoint() work
-	 * properly here.
-	 */
-	kgdb_nmicallback(raw_smp_processor_id(), get_irq_regs());
-}
-
-void __weak kgdb_roundup_cpus(void)
-{
-	call_single_data_t *csd;
-	int this_cpu = raw_smp_processor_id();
-	int cpu;
-	int ret;
-
-	for_each_online_cpu(cpu) {
-		/* No need to roundup ourselves */
-		if (cpu == this_cpu)
-			continue;
-
-		csd = &per_cpu(kgdb_roundup_csd, cpu);
-
-		/*
-		 * If it didn't round up last time, don't try again
-		 * since smp_call_function_single_async() will block.
-		 *
-		 * If rounding_up is false then we know that the
-		 * previous call must have at least started and that
-		 * means smp_call_function_single_async() won't block.
-		 */
-		if (kgdb_info[cpu].rounding_up)
-			continue;
-		kgdb_info[cpu].rounding_up = true;
-
-		csd->func = kgdb_call_nmi_hook;
-		ret = smp_call_function_single_async(cpu, csd);
-		if (ret)
-			kgdb_info[cpu].rounding_up = false;
-	}
-}
-
-#endif
-
 /*
  * Some architectures need cache flushes when we set/clear a
  * breakpoint:
@@ -286,17 +224,10 @@ static void kgdb_flush_swbreak_addr(unsigned long addr)
 	if (!CACHE_FLUSH_IS_SAFE)
 		return;
 
-	if (current->mm) {
-		int i;
-
-		for (i = 0; i < VMACACHE_SIZE; i++) {
-			if (!current->vmacache.vmas[i])
-				continue;
-			flush_cache_range(current->vmacache.vmas[i],
-					  addr, addr + BREAK_INSTR_SIZE);
-		}
+	if (current->mm && current->mm->mmap_cache) {
+		flush_cache_range(current->mm->mmap_cache,
+				  addr, addr + BREAK_INSTR_SIZE);
 	}
-
 	/* Force flush instruction cache if it was outside the mm */
 	flush_icache_range(addr, addr + BREAK_INSTR_SIZE);
 }
@@ -317,8 +248,8 @@ int dbg_activate_sw_breakpoints(void)
 		error = kgdb_arch_set_breakpoint(&kgdb_break[i]);
 		if (error) {
 			ret = error;
-			pr_info("BP install failed: %lx\n",
-				kgdb_break[i].bpt_addr);
+			printk(KERN_INFO "KGDB: BP install failed: %lx",
+			       kgdb_break[i].bpt_addr);
 			continue;
 		}
 
@@ -380,8 +311,8 @@ int dbg_deactivate_sw_breakpoints(void)
 			continue;
 		error = kgdb_arch_remove_breakpoint(&kgdb_break[i]);
 		if (error) {
-			pr_info("BP remove failed: %lx\n",
-				kgdb_break[i].bpt_addr);
+			printk(KERN_INFO "KGDB: BP remove failed: %lx\n",
+			       kgdb_break[i].bpt_addr);
 			ret = error;
 		}
 
@@ -428,7 +359,7 @@ int dbg_remove_all_break(void)
 			goto setundefined;
 		error = kgdb_arch_remove_breakpoint(&kgdb_break[i]);
 		if (error)
-			pr_err("breakpoint remove failed: %lx\n",
+			printk(KERN_ERR "KGDB: breakpoint remove failed: %lx\n",
 			       kgdb_break[i].bpt_addr);
 setundefined:
 		kgdb_break[i].state = BP_UNDEFINED;
@@ -440,37 +371,6 @@ setundefined:
 
 	return 0;
 }
-
-#ifdef CONFIG_KGDB_KDB
-void kdb_dump_stack_on_cpu(int cpu)
-{
-	if (cpu == raw_smp_processor_id() || !IS_ENABLED(CONFIG_SMP)) {
-		dump_stack();
-		return;
-	}
-
-	if (!(kgdb_info[cpu].exception_state & DCPU_IS_SLAVE)) {
-		kdb_printf("ERROR: Task on cpu %d didn't stop in the debugger\n",
-			   cpu);
-		return;
-	}
-
-	/*
-	 * In general, architectures don't support dumping the stack of a
-	 * "running" process that's not the current one.  From the point of
-	 * view of the Linux, kernel processes that are looping in the kgdb
-	 * slave loop are still "running".  There's also no API (that actually
-	 * works across all architectures) that can do a stack crawl based
-	 * on registers passed as a parameter.
-	 *
-	 * Solve this conundrum by asking slave CPUs to do the backtrace
-	 * themselves.
-	 */
-	kgdb_info[cpu].exception_state |= DCPU_WANT_BT;
-	while (kgdb_info[cpu].exception_state & DCPU_WANT_BT)
-		cpu_relax();
-}
-#endif
 
 /*
  * Return true if there is a valid kgdb I/O module.  Also if no
@@ -492,9 +392,9 @@ static int kgdb_io_ready(int print_wait)
 	if (print_wait) {
 #ifdef CONFIG_KGDB_KDB
 		if (!dbg_kdb_mode)
-			pr_crit("waiting... or $3#33 for KDB\n");
+			printk(KERN_CRIT "KGDB: waiting... or $3#33 for KDB\n");
 #else
-		pr_crit("Waiting for remote debugger\n");
+		printk(KERN_CRIT "KGDB: Waiting for remote debugger\n");
 #endif
 	}
 	return 1;
@@ -522,7 +422,8 @@ static int kgdb_reenter_check(struct kgdb_state *ks)
 		exception_level = 0;
 		kgdb_skipexception(ks->ex_vector, ks->linux_regs);
 		dbg_activate_sw_breakpoints();
-		pr_crit("re-enter error: breakpoint removed %lx\n", addr);
+		printk(KERN_CRIT "KGDB: re-enter error: breakpoint removed %lx\n",
+			addr);
 		WARN_ON_ONCE(1);
 
 		return 1;
@@ -535,7 +436,7 @@ static int kgdb_reenter_check(struct kgdb_state *ks)
 		panic("Recursive entry to debugger");
 	}
 
-	pr_crit("re-enter exception: ALL breakpoints killed\n");
+	printk(KERN_CRIT "KGDB: re-enter exception: ALL breakpoints killed\n");
 #ifdef CONFIG_KGDB_KDB
 	/* Allow kdb to debug itself one level */
 	return 0;
@@ -562,7 +463,6 @@ static int kgdb_cpu_enter(struct kgdb_state *ks, struct pt_regs *regs,
 	int cpu;
 	int trace_on = 0;
 	int online_cpus = num_online_cpus();
-	u64 time_left;
 
 	kgdb_info[ks->cpu].enter_kgdb++;
 	kgdb_info[ks->cpu].exception_state |= exception_state;
@@ -611,9 +511,6 @@ cpu_loop:
 				atomic_xchg(&kgdb_active, cpu);
 				break;
 			}
-		} else if (kgdb_info[cpu].exception_state & DCPU_WANT_BT) {
-			dump_stack();
-			kgdb_info[cpu].exception_state &= ~DCPU_WANT_BT;
 		} else if (kgdb_info[cpu].exception_state & DCPU_IS_SLAVE) {
 			if (!raw_spin_is_locked(&dbg_slave_lock))
 				goto return_normal;
@@ -626,12 +523,10 @@ return_normal:
 				arch_kgdb_ops.correct_hw_break();
 			if (trace_on)
 				tracing_on();
-			kgdb_info[cpu].debuggerinfo = NULL;
-			kgdb_info[cpu].task = NULL;
 			kgdb_info[cpu].exception_state &=
 				~(DCPU_WANT_MASTER | DCPU_IS_SLAVE);
 			kgdb_info[cpu].enter_kgdb--;
-			smp_mb__before_atomic();
+			smp_mb__before_atomic_dec();
 			atomic_dec(&slaves_in_kgdb);
 			dbg_touch_watchdogs();
 			local_irq_restore(flags);
@@ -680,25 +575,17 @@ return_normal:
 		raw_spin_lock(&dbg_slave_lock);
 
 #ifdef CONFIG_SMP
-	/* If send_ready set, slaves are already waiting */
-	if (ks->send_ready)
-		atomic_set(ks->send_ready, 1);
-
 	/* Signal the other CPUs to enter kgdb_wait() */
-	else if ((!kgdb_single_step) && kgdb_do_roundup)
-		kgdb_roundup_cpus();
+	if ((!kgdb_single_step) && kgdb_do_roundup)
+		kgdb_roundup_cpus(flags);
 #endif
 
 	/*
 	 * Wait for the other CPUs to be notified and be waiting for us:
 	 */
-	time_left = MSEC_PER_SEC;
-	while (kgdb_do_roundup && --time_left &&
-	       (atomic_read(&masters_in_kgdb) + atomic_read(&slaves_in_kgdb)) !=
-		   online_cpus)
-		udelay(1000);
-	if (!time_left)
-		pr_crit("Timed out waiting for secondary CPUs.\n");
+	while (kgdb_do_roundup && (atomic_read(&masters_in_kgdb) +
+				atomic_read(&slaves_in_kgdb)) != online_cpus)
+		cpu_relax();
 
 	/*
 	 * At this point the primary processor is completely
@@ -760,12 +647,10 @@ kgdb_restore:
 	if (trace_on)
 		tracing_on();
 
-	kgdb_info[cpu].debuggerinfo = NULL;
-	kgdb_info[cpu].task = NULL;
 	kgdb_info[cpu].exception_state &=
 		~(DCPU_WANT_MASTER | DCPU_IS_SLAVE);
 	kgdb_info[cpu].enter_kgdb--;
-	smp_mb__before_atomic();
+	smp_mb__before_atomic_dec();
 	atomic_dec(&masters_in_kgdb);
 	/* Free kgdb_active */
 	atomic_set(&kgdb_active, -1);
@@ -792,20 +677,12 @@ kgdb_handle_exception(int evector, int signo, int ecode, struct pt_regs *regs)
 
 	if (arch_kgdb_ops.enable_nmi)
 		arch_kgdb_ops.enable_nmi(0);
-	/*
-	 * Avoid entering the debugger if we were triggered due to an oops
-	 * but panic_timeout indicates the system should automatically
-	 * reboot on panic. We don't want to get stuck waiting for input
-	 * on such systems, especially if its "just" an oops.
-	 */
-	if (signo != SIGTRAP && panic_timeout)
-		return 1;
 
-	memset(ks, 0, sizeof(struct kgdb_state));
 	ks->cpu			= raw_smp_processor_id();
 	ks->ex_vector		= evector;
 	ks->signo		= signo;
 	ks->err_code		= ecode;
+	ks->kgdb_usethreadid	= 0;
 	ks->linux_regs		= regs;
 
 	if (kgdb_reenter_check(ks))
@@ -821,8 +698,11 @@ out:
 }
 
 /*
- * GDB places a breakpoint at this function to know dynamically loaded objects.
+ * GDB places a breakpoint at this function to know dynamically
+ * loaded objects. It's not defined static so that only one instance with this
+ * name exists in the kernel.
  */
+
 static int module_event(struct notifier_block *self, unsigned long val,
 	void *data)
 {
@@ -839,8 +719,6 @@ int kgdb_nmicallback(int cpu, void *regs)
 	struct kgdb_state kgdb_var;
 	struct kgdb_state *ks = &kgdb_var;
 
-	kgdb_info[cpu].rounding_up = false;
-
 	memset(ks, 0, sizeof(struct kgdb_state));
 	ks->cpu			= cpu;
 	ks->linux_regs		= regs;
@@ -848,31 +726,6 @@ int kgdb_nmicallback(int cpu, void *regs)
 	if (kgdb_info[ks->cpu].enter_kgdb == 0 &&
 			raw_spin_is_locked(&dbg_master_lock)) {
 		kgdb_cpu_enter(ks, regs, DCPU_IS_SLAVE);
-		return 0;
-	}
-#endif
-	return 1;
-}
-
-int kgdb_nmicallin(int cpu, int trapnr, void *regs, int err_code,
-							atomic_t *send_ready)
-{
-#ifdef CONFIG_SMP
-	if (!kgdb_io_ready(0) || !send_ready)
-		return 1;
-
-	if (kgdb_info[cpu].enter_kgdb == 0) {
-		struct kgdb_state kgdb_var;
-		struct kgdb_state *ks = &kgdb_var;
-
-		memset(ks, 0, sizeof(struct kgdb_state));
-		ks->cpu			= cpu;
-		ks->ex_vector		= trapnr;
-		ks->signo		= SIGTRAP;
-		ks->err_code		= err_code;
-		ks->linux_regs		= regs;
-		ks->send_ready		= send_ready;
-		kgdb_cpu_enter(ks, regs, DCPU_WANT_MASTER);
 		return 0;
 	}
 #endif
@@ -905,15 +758,15 @@ static struct console kgdbcons = {
 static void sysrq_handle_dbg(int key)
 {
 	if (!dbg_io_ops) {
-		pr_crit("ERROR: No KGDB I/O module available\n");
+		printk(KERN_CRIT "ERROR: No KGDB I/O module available\n");
 		return;
 	}
 	if (!kgdb_connected) {
 #ifdef CONFIG_KGDB_KDB
 		if (!dbg_kdb_mode)
-			pr_crit("KGDB or $3#33 for KDB\n");
+			printk(KERN_CRIT "KGDB or $3#33 for KDB\n");
 #else
-		pr_crit("Entering KGDB\n");
+		printk(KERN_CRIT "Entering KGDB\n");
 #endif
 	}
 
@@ -927,24 +780,20 @@ static struct sysrq_key_op sysrq_dbg_op = {
 };
 #endif
 
-void kgdb_panic(const char *msg)
+static int kgdb_panic_event(struct notifier_block *self,
+			    unsigned long val,
+			    void *data)
 {
-	if (!kgdb_io_module_registered)
-		return;
-
-	/*
-	 * We don't want to get stuck waiting for input from user if
-	 * "panic_timeout" indicates the system should automatically
-	 * reboot on panic.
-	 */
-	if (panic_timeout)
-		return;
-
 	if (dbg_kdb_mode)
-		kdb_printf("PANIC: %s\n", msg);
-
+		kdb_printf("PANIC: %s\n", (char *)data);
 	kgdb_breakpoint();
+	return NOTIFY_DONE;
 }
+
+static struct notifier_block kgdb_panic_event_nb = {
+       .notifier_call	= kgdb_panic_event,
+       .priority	= INT_MAX,
+};
 
 void __weak kgdb_arch_late(void)
 {
@@ -994,6 +843,8 @@ static void kgdb_register_callbacks(void)
 			kgdb_arch_late();
 		register_module_notifier(&dbg_module_load_nb);
 		register_reboot_notifier(&dbg_reboot_notifier);
+		atomic_notifier_chain_register(&panic_notifier_list,
+					       &kgdb_panic_event_nb);
 #ifdef CONFIG_MAGIC_SYSRQ
 		register_sysrq_key('g', &sysrq_dbg_op);
 #endif
@@ -1007,14 +858,16 @@ static void kgdb_register_callbacks(void)
 static void kgdb_unregister_callbacks(void)
 {
 	/*
-	 * When this routine is called KGDB should unregister from
-	 * handlers and clean up, making sure it is not handling any
+	 * When this routine is called KGDB should unregister from the
+	 * panic handler and clean up, making sure it is not handling any
 	 * break exceptions at the time.
 	 */
 	if (kgdb_io_module_registered) {
 		kgdb_io_module_registered = 0;
 		unregister_reboot_notifier(&dbg_reboot_notifier);
 		unregister_module_notifier(&dbg_module_load_nb);
+		atomic_notifier_chain_unregister(&panic_notifier_list,
+					       &kgdb_panic_event_nb);
 		kgdb_arch_exit();
 #ifdef CONFIG_MAGIC_SYSRQ
 		unregister_sysrq_key('g', &sysrq_dbg_op);
@@ -1055,7 +908,7 @@ static void kgdb_initial_breakpoint(void)
 {
 	kgdb_break_asap = 0;
 
-	pr_crit("Waiting for connection from remote gdb...\n");
+	printk(KERN_CRIT "kgdb: Waiting for connection from remote gdb...\n");
 	kgdb_breakpoint();
 }
 
@@ -1074,7 +927,8 @@ int kgdb_register_io_module(struct kgdb_io *new_dbg_io_ops)
 	if (dbg_io_ops) {
 		spin_unlock(&kgdb_registration_lock);
 
-		pr_err("Another I/O driver is already registered with KGDB\n");
+		printk(KERN_ERR "kgdb: Another I/O driver is already "
+				"registered with KGDB.\n");
 		return -EBUSY;
 	}
 
@@ -1090,7 +944,8 @@ int kgdb_register_io_module(struct kgdb_io *new_dbg_io_ops)
 
 	spin_unlock(&kgdb_registration_lock);
 
-	pr_info("Registered I/O driver %s\n", new_dbg_io_ops->name);
+	printk(KERN_INFO "kgdb: Registered I/O driver %s.\n",
+	       new_dbg_io_ops->name);
 
 	/* Arm KGDB now. */
 	kgdb_register_callbacks();
@@ -1125,7 +980,8 @@ void kgdb_unregister_io_module(struct kgdb_io *old_dbg_io_ops)
 
 	spin_unlock(&kgdb_registration_lock);
 
-	pr_info("Unregistered I/O driver %s, debugger disabled\n",
+	printk(KERN_INFO
+		"kgdb: Unregistered I/O driver %s, debugger disabled.\n",
 		old_dbg_io_ops->name);
 }
 EXPORT_SYMBOL_GPL(kgdb_unregister_io_module);
@@ -1150,7 +1006,7 @@ int dbg_io_get_char(void)
  * otherwise as a quick means to stop program execution and "break" into
  * the debugger.
  */
-noinline void kgdb_breakpoint(void)
+void kgdb_breakpoint(void)
 {
 	atomic_inc(&kgdb_setting_breakpoint);
 	wmb(); /* Sync point before breakpoint */

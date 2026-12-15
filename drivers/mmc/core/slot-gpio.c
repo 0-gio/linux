@@ -1,12 +1,15 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Generic GPIO card-detect helper
  *
  * Copyright (C) 2011, Guennadi Liakhovetski <g.liakhovetski@gmx.de>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 
 #include <linux/err.h>
-#include <linux/gpio/consumer.h>
+#include <linux/gpio.h>
 #include <linux/interrupt.h>
 #include <linux/jiffies.h>
 #include <linux/mmc/host.h>
@@ -14,47 +17,53 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 
-#include "slot-gpio.h"
-
 struct mmc_gpio {
-	struct gpio_desc *ro_gpio;
-	struct gpio_desc *cd_gpio;
-	irqreturn_t (*cd_gpio_isr)(int irq, void *dev_id);
+	int ro_gpio;
+	int cd_gpio;
 	char *ro_label;
-	char *cd_label;
-	u32 cd_debounce_delay_ms;
+	char cd_label[0];
 };
 
 static irqreturn_t mmc_gpio_cd_irqt(int irq, void *dev_id)
 {
 	/* Schedule a card detection after a debounce timeout */
 	struct mmc_host *host = dev_id;
-	struct mmc_gpio *ctx = host->slot.handler_priv;
 
-	host->trigger_card_event = true;
-	mmc_detect_change(host, msecs_to_jiffies(ctx->cd_debounce_delay_ms));
+	if (host->ops->card_event)
+		host->ops->card_event(host);
+
+	mmc_detect_change(host, msecs_to_jiffies(200));
 
 	return IRQ_HANDLED;
 }
 
-int mmc_gpio_alloc(struct mmc_host *host)
+static int mmc_gpio_alloc(struct mmc_host *host)
 {
-	struct mmc_gpio *ctx = devm_kzalloc(host->parent,
-					    sizeof(*ctx), GFP_KERNEL);
+	size_t len = strlen(dev_name(host->parent)) + 4;
+	struct mmc_gpio *ctx;
 
-	if (ctx) {
-		ctx->cd_debounce_delay_ms = 200;
-		ctx->cd_label = devm_kasprintf(host->parent, GFP_KERNEL,
-				"%s cd", dev_name(host->parent));
-		if (!ctx->cd_label)
-			return -ENOMEM;
-		ctx->ro_label = devm_kasprintf(host->parent, GFP_KERNEL,
-				"%s ro", dev_name(host->parent));
-		if (!ctx->ro_label)
-			return -ENOMEM;
-		host->slot.handler_priv = ctx;
-		host->slot.cd_irq = -EINVAL;
+	mutex_lock(&host->slot.lock);
+
+	ctx = host->slot.handler_priv;
+	if (!ctx) {
+		/*
+		 * devm_kzalloc() can be called after device_initialize(), even
+		 * before device_add(), i.e., between mmc_alloc_host() and
+		 * mmc_add_host()
+		 */
+		ctx = devm_kzalloc(&host->class_dev, sizeof(*ctx) + 2 * len,
+				   GFP_KERNEL);
+		if (ctx) {
+			ctx->ro_label = ctx->cd_label + len;
+			snprintf(ctx->cd_label, len, "%s cd", dev_name(host->parent));
+			snprintf(ctx->ro_label, len, "%s ro", dev_name(host->parent));
+			ctx->cd_gpio = -EINVAL;
+			ctx->ro_gpio = -EINVAL;
+			host->slot.handler_priv = ctx;
+		}
 	}
+
+	mutex_unlock(&host->slot.lock);
 
 	return ctx ? 0 : -ENOMEM;
 }
@@ -63,49 +72,112 @@ int mmc_gpio_get_ro(struct mmc_host *host)
 {
 	struct mmc_gpio *ctx = host->slot.handler_priv;
 
-	if (!ctx || !ctx->ro_gpio)
+	if (!ctx || !gpio_is_valid(ctx->ro_gpio))
 		return -ENOSYS;
 
-	return gpiod_get_value_cansleep(ctx->ro_gpio);
+	return !gpio_get_value_cansleep(ctx->ro_gpio) ^
+		!!(host->caps2 & MMC_CAP2_RO_ACTIVE_HIGH);
 }
 EXPORT_SYMBOL(mmc_gpio_get_ro);
 
 int mmc_gpio_get_cd(struct mmc_host *host)
 {
 	struct mmc_gpio *ctx = host->slot.handler_priv;
-	int cansleep;
 
-	if (!ctx || !ctx->cd_gpio)
+	if (!ctx || !gpio_is_valid(ctx->cd_gpio))
 		return -ENOSYS;
 
-	cansleep = gpiod_cansleep(ctx->cd_gpio);
-	return cansleep ?
-		gpiod_get_value_cansleep(ctx->cd_gpio) :
-		gpiod_get_value(ctx->cd_gpio);
+	return !gpio_get_value_cansleep(ctx->cd_gpio) ^
+		!!(host->caps2 & MMC_CAP2_CD_ACTIVE_HIGH);
 }
 EXPORT_SYMBOL(mmc_gpio_get_cd);
 
-void mmc_gpiod_request_cd_irq(struct mmc_host *host)
+/**
+ * mmc_gpio_request_ro - request a gpio for write-protection
+ * @host: mmc host
+ * @gpio: gpio number requested
+ *
+ * As devm_* managed functions are used in mmc_gpio_request_ro(), client
+ * drivers do not need to explicitly call mmc_gpio_free_ro() for freeing up,
+ * if the requesting and freeing are only needed at probing and unbinding time
+ * for once.  However, if client drivers do something special like runtime
+ * switching for write-protection, they are responsible for calling
+ * mmc_gpio_request_ro() and mmc_gpio_free_ro() as a pair on their own.
+ *
+ * Returns zero on success, else an error.
+ */
+int mmc_gpio_request_ro(struct mmc_host *host, unsigned int gpio)
 {
-	struct mmc_gpio *ctx = host->slot.handler_priv;
-	int irq = -EINVAL;
+	struct mmc_gpio *ctx;
 	int ret;
 
-	if (host->slot.cd_irq >= 0 || !ctx || !ctx->cd_gpio)
-		return;
+	if (!gpio_is_valid(gpio))
+		return -EINVAL;
+
+	ret = mmc_gpio_alloc(host);
+	if (ret < 0)
+		return ret;
+
+	ctx = host->slot.handler_priv;
+
+	ret = devm_gpio_request_one(&host->class_dev, gpio, GPIOF_DIR_IN,
+				    ctx->ro_label);
+	if (ret < 0)
+		return ret;
+
+	ctx->ro_gpio = gpio;
+
+	return 0;
+}
+EXPORT_SYMBOL(mmc_gpio_request_ro);
+
+/**
+ * mmc_gpio_request_cd - request a gpio for card-detection
+ * @host: mmc host
+ * @gpio: gpio number requested
+ *
+ * As devm_* managed functions are used in mmc_gpio_request_cd(), client
+ * drivers do not need to explicitly call mmc_gpio_free_cd() for freeing up,
+ * if the requesting and freeing are only needed at probing and unbinding time
+ * for once.  However, if client drivers do something special like runtime
+ * switching for card-detection, they are responsible for calling
+ * mmc_gpio_request_cd() and mmc_gpio_free_cd() as a pair on their own.
+ *
+ * Returns zero on success, else an error.
+ */
+int mmc_gpio_request_cd(struct mmc_host *host, unsigned int gpio)
+{
+	struct mmc_gpio *ctx;
+	int irq = gpio_to_irq(gpio);
+	int ret;
+
+	ret = mmc_gpio_alloc(host);
+	if (ret < 0)
+		return ret;
+
+	ctx = host->slot.handler_priv;
+
+	ret = devm_gpio_request_one(&host->class_dev, gpio, GPIOF_DIR_IN,
+				    ctx->cd_label);
+	if (ret < 0)
+		/*
+		 * don't bother freeing memory. It might still get used by other
+		 * slot functions, in any case it will be freed, when the device
+		 * is destroyed.
+		 */
+		return ret;
 
 	/*
-	 * Do not use IRQ if the platform prefers to poll, e.g., because that
-	 * IRQ number is already used by another unit and cannot be shared.
+	 * Even if gpio_to_irq() returns a valid IRQ number, the platform might
+	 * still prefer to poll, e.g., because that IRQ number is already used
+	 * by another unit and cannot be shared.
 	 */
-	if (!(host->caps & MMC_CAP_NEEDS_POLL))
-		irq = gpiod_to_irq(ctx->cd_gpio);
+	if (irq >= 0 && host->caps & MMC_CAP_NEEDS_POLL)
+		irq = -EINVAL;
 
 	if (irq >= 0) {
-		if (!ctx->cd_gpio_isr)
-			ctx->cd_gpio_isr = mmc_gpio_cd_irqt;
-		ret = devm_request_threaded_irq(host->parent, irq,
-			NULL, ctx->cd_gpio_isr,
+		ret = devm_request_threaded_irq(&host->class_dev, irq,
+			NULL, mmc_gpio_cd_irqt,
 			IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
 			ctx->cd_label, host);
 		if (ret < 0)
@@ -116,135 +188,58 @@ void mmc_gpiod_request_cd_irq(struct mmc_host *host)
 
 	if (irq < 0)
 		host->caps |= MMC_CAP_NEEDS_POLL;
-}
-EXPORT_SYMBOL(mmc_gpiod_request_cd_irq);
 
-int mmc_gpio_set_cd_wake(struct mmc_host *host, bool on)
-{
-	int ret = 0;
-
-	if (!(host->caps & MMC_CAP_CD_WAKE) ||
-	    host->slot.cd_irq < 0 ||
-	    on == host->slot.cd_wake_enabled)
-		return 0;
-
-	if (on) {
-		ret = enable_irq_wake(host->slot.cd_irq);
-		host->slot.cd_wake_enabled = !ret;
-	} else {
-		disable_irq_wake(host->slot.cd_irq);
-		host->slot.cd_wake_enabled = false;
-	}
-
-	return ret;
-}
-EXPORT_SYMBOL(mmc_gpio_set_cd_wake);
-
-/* Register an alternate interrupt service routine for
- * the card-detect GPIO.
- */
-void mmc_gpio_set_cd_isr(struct mmc_host *host,
-			 irqreturn_t (*isr)(int irq, void *dev_id))
-{
-	struct mmc_gpio *ctx = host->slot.handler_priv;
-
-	WARN_ON(ctx->cd_gpio_isr);
-	ctx->cd_gpio_isr = isr;
-}
-EXPORT_SYMBOL(mmc_gpio_set_cd_isr);
-
-/**
- * mmc_gpiod_request_cd - request a gpio descriptor for card-detection
- * @host: mmc host
- * @con_id: function within the GPIO consumer
- * @idx: index of the GPIO to obtain in the consumer
- * @override_active_level: ignore %GPIO_ACTIVE_LOW flag
- * @debounce: debounce time in microseconds
- *
- * Note that this must be called prior to mmc_add_host()
- * otherwise the caller must also call mmc_gpiod_request_cd_irq().
- *
- * Returns zero on success, else an error.
- */
-int mmc_gpiod_request_cd(struct mmc_host *host, const char *con_id,
-			 unsigned int idx, bool override_active_level,
-			 unsigned int debounce)
-{
-	struct mmc_gpio *ctx = host->slot.handler_priv;
-	struct gpio_desc *desc;
-	int ret;
-
-	desc = devm_gpiod_get_index(host->parent, con_id, idx, GPIOD_IN);
-	if (IS_ERR(desc))
-		return PTR_ERR(desc);
-
-	if (debounce) {
-		ret = gpiod_set_debounce(desc, debounce);
-		if (ret < 0)
-			ctx->cd_debounce_delay_ms = debounce / 1000;
-	}
-
-	/* override forces default (active-low) polarity ... */
-	if (override_active_level && !gpiod_is_active_low(desc))
-		gpiod_toggle_active_low(desc);
-
-	/* ... or active-high */
-	if (host->caps2 & MMC_CAP2_CD_ACTIVE_HIGH)
-		gpiod_toggle_active_low(desc);
-
-	ctx->cd_gpio = desc;
+	ctx->cd_gpio = gpio;
 
 	return 0;
 }
-EXPORT_SYMBOL(mmc_gpiod_request_cd);
-
-bool mmc_can_gpio_cd(struct mmc_host *host)
-{
-	struct mmc_gpio *ctx = host->slot.handler_priv;
-
-	return ctx->cd_gpio ? true : false;
-}
-EXPORT_SYMBOL(mmc_can_gpio_cd);
+EXPORT_SYMBOL(mmc_gpio_request_cd);
 
 /**
- * mmc_gpiod_request_ro - request a gpio descriptor for write protection
+ * mmc_gpio_free_ro - free the write-protection gpio
  * @host: mmc host
- * @con_id: function within the GPIO consumer
- * @idx: index of the GPIO to obtain in the consumer
- * @debounce: debounce time in microseconds
  *
- * Returns zero on success, else an error.
+ * It's provided only for cases that client drivers need to manually free
+ * up the write-protection gpio requested by mmc_gpio_request_ro().
  */
-int mmc_gpiod_request_ro(struct mmc_host *host, const char *con_id,
-			 unsigned int idx, unsigned int debounce)
+void mmc_gpio_free_ro(struct mmc_host *host)
 {
 	struct mmc_gpio *ctx = host->slot.handler_priv;
-	struct gpio_desc *desc;
-	int ret;
+	int gpio;
 
-	desc = devm_gpiod_get_index(host->parent, con_id, idx, GPIOD_IN);
-	if (IS_ERR(desc))
-		return PTR_ERR(desc);
+	if (!ctx || !gpio_is_valid(ctx->ro_gpio))
+		return;
 
-	if (debounce) {
-		ret = gpiod_set_debounce(desc, debounce);
-		if (ret < 0)
-			return ret;
+	gpio = ctx->ro_gpio;
+	ctx->ro_gpio = -EINVAL;
+
+	devm_gpio_free(&host->class_dev, gpio);
+}
+EXPORT_SYMBOL(mmc_gpio_free_ro);
+
+/**
+ * mmc_gpio_free_cd - free the card-detection gpio
+ * @host: mmc host
+ *
+ * It's provided only for cases that client drivers need to manually free
+ * up the card-detection gpio requested by mmc_gpio_request_cd().
+ */
+void mmc_gpio_free_cd(struct mmc_host *host)
+{
+	struct mmc_gpio *ctx = host->slot.handler_priv;
+	int gpio;
+
+	if (!ctx || !gpio_is_valid(ctx->cd_gpio))
+		return;
+
+	if (host->slot.cd_irq >= 0) {
+		devm_free_irq(&host->class_dev, host->slot.cd_irq, host);
+		host->slot.cd_irq = -EINVAL;
 	}
 
-	if (host->caps2 & MMC_CAP2_RO_ACTIVE_HIGH)
-		gpiod_toggle_active_low(desc);
+	gpio = ctx->cd_gpio;
+	ctx->cd_gpio = -EINVAL;
 
-	ctx->ro_gpio = desc;
-
-	return 0;
+	devm_gpio_free(&host->class_dev, gpio);
 }
-EXPORT_SYMBOL(mmc_gpiod_request_ro);
-
-bool mmc_can_gpio_ro(struct mmc_host *host)
-{
-	struct mmc_gpio *ctx = host->slot.handler_priv;
-
-	return ctx->ro_gpio ? true : false;
-}
-EXPORT_SYMBOL(mmc_can_gpio_ro);
+EXPORT_SYMBOL(mmc_gpio_free_cd);

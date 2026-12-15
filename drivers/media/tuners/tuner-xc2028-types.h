@@ -1,11 +1,10 @@
-/* SPDX-License-Identifier: GPL-2.0 */
-/*
- * tuner-xc2028_types
+/* tuner-xc2028_types
  *
  * This file includes internal tipes to be used inside tuner-xc2028.
  * Shouldn't be included outside tuner-xc2028
  *
- * Copyright (c) 2007-2008 Mauro Carvalho Chehab <mchehab@kernel.org>
+ * Copyright (c) 2007-2008 Mauro Carvalho Chehab (mchehab@infradead.org)
+ * This code is placed under the terms of the GNU General Public License v2
  */
 
 /* xc3028 firmware types */
@@ -120,7 +119,7 @@
 #define V4L2_STD_A2		(V4L2_STD_A2_A    | V4L2_STD_A2_B)
 #define V4L2_STD_NICAM		(V4L2_STD_NICAM_A | V4L2_STD_NICAM_B)
 
-/* To preserve backward compatibility,
+/* To preserve backward compatibilty,
    (std & V4L2_STD_AUDIO) = 0 means that ALL audio stds are supported
  */
 

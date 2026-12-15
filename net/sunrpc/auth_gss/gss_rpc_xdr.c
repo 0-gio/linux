@@ -1,8 +1,21 @@
-// SPDX-License-Identifier: GPL-2.0+
 /*
  * GSS Proxy upcall module
  *
  *  Copyright (C) 2012 Simo Sorce <simo@redhat.com>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
 #include <linux/sunrpc/svcauth.h>
@@ -31,7 +44,7 @@ static int gssx_dec_bool(struct xdr_stream *xdr, u32 *v)
 }
 
 static int gssx_enc_buffer(struct xdr_stream *xdr,
-			   const gssx_buffer *buf)
+			   gssx_buffer *buf)
 {
 	__be32 *p;
 
@@ -43,7 +56,7 @@ static int gssx_enc_buffer(struct xdr_stream *xdr,
 }
 
 static int gssx_enc_in_token(struct xdr_stream *xdr,
-			     const struct gssp_in_token *in)
+			     struct gssp_in_token *in)
 {
 	__be32 *p;
 
@@ -117,7 +130,7 @@ static int gssx_dec_option(struct xdr_stream *xdr,
 }
 
 static int dummy_enc_opt_array(struct xdr_stream *xdr,
-				const struct gssx_option_array *oa)
+				struct gssx_option_array *oa)
 {
 	__be32 *p;
 
@@ -216,9 +229,8 @@ static int gssx_dec_linux_creds(struct xdr_stream *xdr,
 		kgid = make_kgid(&init_user_ns, tmp);
 		if (!gid_valid(kgid))
 			goto out_free_groups;
-		creds->cr_group_info->gid[i] = kgid;
+		GROUP_AT(creds->cr_group_info, i) = kgid;
 	}
-	groups_sort(creds->cr_group_info);
 
 	return 0;
 out_free_groups:
@@ -248,7 +260,7 @@ static int gssx_dec_option_array(struct xdr_stream *xdr,
 	if (!oa->data)
 		return -ENOMEM;
 
-	creds = kzalloc(sizeof(struct svc_cred), GFP_KERNEL);
+	creds = kmalloc(sizeof(struct svc_cred), GFP_KERNEL);
 	if (!creds) {
 		kfree(oa->data);
 		return -ENOMEM;
@@ -336,7 +348,7 @@ static int gssx_dec_status(struct xdr_stream *xdr,
 }
 
 static int gssx_enc_call_ctx(struct xdr_stream *xdr,
-			     const struct gssx_call_ctx *ctx)
+			     struct gssx_call_ctx *ctx)
 {
 	struct gssx_option opt;
 	__be32 *p;
@@ -547,8 +559,6 @@ static int gssx_enc_cred(struct xdr_stream *xdr,
 
 	/* cred->elements */
 	err = dummy_enc_credel_array(xdr, &cred->elements);
-	if (err)
-		return err;
 
 	/* cred->cred_handle_reference */
 	err = gssx_enc_buffer(xdr, &cred->cred_handle_reference);
@@ -721,9 +731,8 @@ static int gssx_enc_cb(struct xdr_stream *xdr, struct gssx_cb *cb)
 
 void gssx_enc_accept_sec_context(struct rpc_rqst *req,
 				 struct xdr_stream *xdr,
-				 const void *data)
+				 struct gssx_arg_accept_sec_context *arg)
 {
-	const struct gssx_arg_accept_sec_context *arg = data;
 	int err;
 
 	err = gssx_enc_call_ctx(xdr, &arg->call_ctx);
@@ -731,20 +740,22 @@ void gssx_enc_accept_sec_context(struct rpc_rqst *req,
 		goto done;
 
 	/* arg->context_handle */
-	if (arg->context_handle)
+	if (arg->context_handle) {
 		err = gssx_enc_ctx(xdr, arg->context_handle);
-	else
+		if (err)
+			goto done;
+	} else {
 		err = gssx_enc_bool(xdr, 0);
-	if (err)
-		goto done;
+	}
 
 	/* arg->cred_handle */
-	if (arg->cred_handle)
+	if (arg->cred_handle) {
 		err = gssx_enc_cred(xdr, arg->cred_handle);
-	else
+		if (err)
+			goto done;
+	} else {
 		err = gssx_enc_bool(xdr, 0);
-	if (err)
-		goto done;
+	}
 
 	/* arg->input_token */
 	err = gssx_enc_in_token(xdr, &arg->input_token);
@@ -752,12 +763,13 @@ void gssx_enc_accept_sec_context(struct rpc_rqst *req,
 		goto done;
 
 	/* arg->input_cb */
-	if (arg->input_cb)
+	if (arg->input_cb) {
 		err = gssx_enc_cb(xdr, arg->input_cb);
-	else
+		if (err)
+			goto done;
+	} else {
 		err = gssx_enc_bool(xdr, 0);
-	if (err)
-		goto done;
+	}
 
 	err = gssx_enc_bool(xdr, arg->ret_deleg_cred);
 	if (err)
@@ -771,7 +783,6 @@ void gssx_enc_accept_sec_context(struct rpc_rqst *req,
 	xdr_inline_pages(&req->rq_rcv_buf,
 		PAGE_SIZE/2 /* pretty arbitrary */,
 		arg->pages, 0 /* page base */, arg->npages * PAGE_SIZE);
-	req->rq_rcv_buf.flags |= XDRBUF_SPARSE_PAGES;
 done:
 	if (err)
 		dprintk("RPC:       gssx_enc_accept_sec_context: %d\n", err);
@@ -779,31 +790,24 @@ done:
 
 int gssx_dec_accept_sec_context(struct rpc_rqst *rqstp,
 				struct xdr_stream *xdr,
-				void *data)
+				struct gssx_res_accept_sec_context *res)
 {
-	struct gssx_res_accept_sec_context *res = data;
 	u32 value_follows;
 	int err;
-	struct page *scratch;
-
-	scratch = alloc_page(GFP_KERNEL);
-	if (!scratch)
-		return -ENOMEM;
-	xdr_set_scratch_buffer(xdr, page_address(scratch), PAGE_SIZE);
 
 	/* res->status */
 	err = gssx_dec_status(xdr, &res->status);
 	if (err)
-		goto out_free;
+		return err;
 
 	/* res->context_handle */
 	err = gssx_dec_bool(xdr, &value_follows);
 	if (err)
-		goto out_free;
+		return err;
 	if (value_follows) {
 		err = gssx_dec_ctx(xdr, res->context_handle);
 		if (err)
-			goto out_free;
+			return err;
 	} else {
 		res->context_handle = NULL;
 	}
@@ -811,11 +815,11 @@ int gssx_dec_accept_sec_context(struct rpc_rqst *rqstp,
 	/* res->output_token */
 	err = gssx_dec_bool(xdr, &value_follows);
 	if (err)
-		goto out_free;
+		return err;
 	if (value_follows) {
 		err = gssx_dec_buffer(xdr, res->output_token);
 		if (err)
-			goto out_free;
+			return err;
 	} else {
 		res->output_token = NULL;
 	}
@@ -823,17 +827,14 @@ int gssx_dec_accept_sec_context(struct rpc_rqst *rqstp,
 	/* res->delegated_cred_handle */
 	err = gssx_dec_bool(xdr, &value_follows);
 	if (err)
-		goto out_free;
+		return err;
 	if (value_follows) {
 		/* we do not support upcall servers sending this data. */
-		err = -EINVAL;
-		goto out_free;
+		return -EINVAL;
 	}
 
 	/* res->options */
 	err = gssx_dec_option_array(xdr, &res->options);
 
-out_free:
-	__free_page(scratch);
 	return err;
 }

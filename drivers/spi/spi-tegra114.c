@@ -1,17 +1,30 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * SPI driver for NVIDIA's Tegra114 SPI Controller.
  *
  * Copyright (c) 2013, NVIDIA CORPORATION.  All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms and conditions of the GNU General Public License,
+ * version 2, as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
+ * more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
 #include <linux/clk.h>
+#include <linux/clk/tegra.h>
 #include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/dmaengine.h>
 #include <linux/dma-mapping.h>
 #include <linux/dmapool.h>
 #include <linux/err.h>
+#include <linux/init.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
@@ -21,7 +34,6 @@
 #include <linux/pm_runtime.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
-#include <linux/reset.h>
 #include <linux/spi/spi.h>
 
 #define SPI_COMMAND1				0x000
@@ -39,11 +51,14 @@
 #define SPI_IDLE_SDA_PULL_LOW			(2 << 18)
 #define SPI_IDLE_SDA_PULL_HIGH			(3 << 18)
 #define SPI_IDLE_SDA_MASK			(3 << 18)
-#define SPI_CS_SW_VAL				(1 << 20)
+#define SPI_CS_SS_VAL				(1 << 20)
 #define SPI_CS_SW_HW				(1 << 21)
 /* SPI_CS_POL_INACTIVE bits are default high */
-						/* n from 0 to 3 */
-#define SPI_CS_POL_INACTIVE(n)			(1 << (22 + (n)))
+#define SPI_CS_POL_INACTIVE			22
+#define SPI_CS_POL_INACTIVE_0			(1 << 22)
+#define SPI_CS_POL_INACTIVE_1			(1 << 23)
+#define SPI_CS_POL_INACTIVE_2			(1 << 24)
+#define SPI_CS_POL_INACTIVE_3			(1 << 25)
 #define SPI_CS_POL_INACTIVE_MASK		(0xF << 22)
 
 #define SPI_CS_SEL_0				(0 << 26)
@@ -84,10 +99,8 @@
 		(reg = (((val) & 0x1) << ((cs) * 8 + 5)) |	\
 			((reg) & ~(1 << ((cs) * 8 + 5))))
 #define SPI_SET_CYCLES_BETWEEN_PACKETS(reg, cs, val)		\
-		(reg = (((val) & 0x1F) << ((cs) * 8)) |		\
-			((reg) & ~(0x1F << ((cs) * 8))))
-#define MAX_SETUP_HOLD_CYCLES			16
-#define MAX_INACTIVE_CYCLES			32
+		(reg = (((val) & 0xF) << ((cs) * 8)) |		\
+			((reg) & ~(0xF << ((cs) * 8))))
 
 #define SPI_TRANS_STATUS			0x010
 #define SPI_BLK_CNT(val)			(((val) >> 0) & 0xFFFF)
@@ -140,8 +153,6 @@
 
 #define SPI_TX_FIFO				0x108
 #define SPI_RX_FIFO				0x188
-#define SPI_INTR_MASK				0x18c
-#define SPI_INTR_ALL_MASK			(0x1fUL << 25)
 #define MAX_CHIP_SELECT				4
 #define SPI_FIFO_DEPTH				64
 #define DATA_DIR_TX				(1 << 0)
@@ -154,14 +165,8 @@
 #define MAX_HOLD_CYCLES				16
 #define SPI_DEFAULT_SPEED			25000000
 
-struct tegra_spi_soc_data {
-	bool has_intr_mask_reg;
-};
-
-struct tegra_spi_client_data {
-	int tx_clk_tap_delay;
-	int rx_clk_tap_delay;
-};
+#define MAX_CHIP_SELECT				4
+#define SPI_FIFO_DEPTH				64
 
 struct tegra_spi_data {
 	struct device				*dev;
@@ -169,15 +174,16 @@ struct tegra_spi_data {
 	spinlock_t				lock;
 
 	struct clk				*clk;
-	struct reset_control			*rst;
 	void __iomem				*base;
 	phys_addr_t				phys;
 	unsigned				irq;
+	int					dma_req_sel;
+	u32					spi_max_frequency;
 	u32					cur_speed;
 
 	struct spi_device			*cur_spi;
-	struct spi_device			*cs_control;
 	unsigned				cur_pos;
+	unsigned				cur_len;
 	unsigned				words_per_32bit;
 	unsigned				bytes_per_word;
 	unsigned				curr_dma_words;
@@ -189,7 +195,6 @@ struct tegra_spi_data {
 	unsigned				dma_buf_size;
 	unsigned				max_buf_size;
 	bool					is_curr_dma_xfer;
-	bool					use_hw_based_cs;
 
 	struct completion			rx_dma_complete;
 	struct completion			tx_dma_complete;
@@ -198,14 +203,12 @@ struct tegra_spi_data {
 	u32					rx_status;
 	u32					status_reg;
 	bool					is_packed;
+	unsigned long				packed_size;
 
 	u32					command1_reg;
 	u32					dma_control_reg;
 	u32					def_command1_reg;
-	u32					def_command2_reg;
-	u32					spi_cs_timing1;
-	u32					spi_cs_timing2;
-	u8					last_used_cs;
+	u32					spi_cs_timing;
 
 	struct completion			xfer_completion;
 	struct spi_transfer			*curr_xfer;
@@ -218,20 +221,19 @@ struct tegra_spi_data {
 	u32					*tx_dma_buf;
 	dma_addr_t				tx_dma_phys;
 	struct dma_async_tx_descriptor		*tx_dma_desc;
-	const struct tegra_spi_soc_data		*soc_data;
 };
 
 static int tegra_spi_runtime_suspend(struct device *dev);
 static int tegra_spi_runtime_resume(struct device *dev);
 
-static inline u32 tegra_spi_readl(struct tegra_spi_data *tspi,
+static inline unsigned long tegra_spi_readl(struct tegra_spi_data *tspi,
 		unsigned long reg)
 {
 	return readl(tspi->base + reg);
 }
 
 static inline void tegra_spi_writel(struct tegra_spi_data *tspi,
-		u32 val, unsigned long reg)
+		unsigned long val, unsigned long reg)
 {
 	writel(val, tspi->base + reg);
 
@@ -242,7 +244,7 @@ static inline void tegra_spi_writel(struct tegra_spi_data *tspi,
 
 static void tegra_spi_clear_status(struct tegra_spi_data *tspi)
 {
-	u32 val;
+	unsigned long val;
 
 	/* Write 1 to clear status register */
 	val = tegra_spi_readl(tspi, SPI_TRANS_STATUS);
@@ -265,14 +267,13 @@ static unsigned tegra_spi_calculate_curr_xfer_param(
 	unsigned max_len;
 	unsigned total_fifo_words;
 
-	tspi->bytes_per_word = DIV_ROUND_UP(bits_per_word, 8);
+	tspi->bytes_per_word = (bits_per_word - 1) / 8 + 1;
 
-	if ((bits_per_word == 8 || bits_per_word == 16 ||
-	     bits_per_word == 32) && t->len > 3) {
-		tspi->is_packed = true;
+	if (bits_per_word == 8 || bits_per_word == 16) {
+		tspi->is_packed = 1;
 		tspi->words_per_32bit = 32/bits_per_word;
 	} else {
-		tspi->is_packed = false;
+		tspi->is_packed = 0;
 		tspi->words_per_32bit = 1;
 	}
 
@@ -294,9 +295,10 @@ static unsigned tegra_spi_fill_tx_fifo_from_client_txbuf(
 {
 	unsigned nbytes;
 	unsigned tx_empty_count;
-	u32 fifo_status;
+	unsigned long fifo_status;
 	unsigned max_n_32bit;
 	unsigned i, count;
+	unsigned long x;
 	unsigned int written_words;
 	unsigned fifo_words_left;
 	u8 *tx_buf = (u8 *)t->tx_buf + tspi->cur_tx_pos;
@@ -310,34 +312,24 @@ static unsigned tegra_spi_fill_tx_fifo_from_client_txbuf(
 		nbytes = written_words * tspi->bytes_per_word;
 		max_n_32bit = DIV_ROUND_UP(nbytes, 4);
 		for (count = 0; count < max_n_32bit; count++) {
-			u32 x = 0;
-
+			x = 0;
 			for (i = 0; (i < 4) && nbytes; i++, nbytes--)
-				x |= (u32)(*tx_buf++) << (i * 8);
+				x |= (*tx_buf++) << (i*8);
 			tegra_spi_writel(tspi, x, SPI_TX_FIFO);
 		}
-
-		tspi->cur_tx_pos += written_words * tspi->bytes_per_word;
 	} else {
-		unsigned int write_bytes;
 		max_n_32bit = min(tspi->curr_dma_words,  tx_empty_count);
 		written_words = max_n_32bit;
 		nbytes = written_words * tspi->bytes_per_word;
-		if (nbytes > t->len - tspi->cur_pos)
-			nbytes = t->len - tspi->cur_pos;
-		write_bytes = nbytes;
 		for (count = 0; count < max_n_32bit; count++) {
-			u32 x = 0;
-
+			x = 0;
 			for (i = 0; nbytes && (i < tspi->bytes_per_word);
 							i++, nbytes--)
-				x |= (u32)(*tx_buf++) << (i * 8);
+				x |= ((*tx_buf++) << i*8);
 			tegra_spi_writel(tspi, x, SPI_TX_FIFO);
 		}
-
-		tspi->cur_tx_pos += write_bytes;
 	}
-
+	tspi->cur_tx_pos += written_words * tspi->bytes_per_word;
 	return written_words;
 }
 
@@ -345,8 +337,9 @@ static unsigned int tegra_spi_read_rx_fifo_to_client_rxbuf(
 		struct tegra_spi_data *tspi, struct spi_transfer *t)
 {
 	unsigned rx_full_count;
-	u32 fifo_status;
+	unsigned long fifo_status;
 	unsigned i, count;
+	unsigned long x;
 	unsigned int read_words = 0;
 	unsigned len;
 	u8 *rx_buf = (u8 *)t->rx_buf + tspi->cur_rx_pos;
@@ -356,68 +349,57 @@ static unsigned int tegra_spi_read_rx_fifo_to_client_rxbuf(
 	if (tspi->is_packed) {
 		len = tspi->curr_dma_words * tspi->bytes_per_word;
 		for (count = 0; count < rx_full_count; count++) {
-			u32 x = tegra_spi_readl(tspi, SPI_RX_FIFO);
-
+			x = tegra_spi_readl(tspi, SPI_RX_FIFO);
 			for (i = 0; len && (i < 4); i++, len--)
 				*rx_buf++ = (x >> i*8) & 0xFF;
 		}
-		read_words += tspi->curr_dma_words;
 		tspi->cur_rx_pos += tspi->curr_dma_words * tspi->bytes_per_word;
+		read_words += tspi->curr_dma_words;
 	} else {
-		u32 rx_mask = ((u32)1 << t->bits_per_word) - 1;
-		u8 bytes_per_word = tspi->bytes_per_word;
-		unsigned int read_bytes;
+		unsigned int rx_mask;
+		unsigned int bits_per_word = t->bits_per_word;
 
-		len = rx_full_count * bytes_per_word;
-		if (len > t->len - tspi->cur_pos)
-			len = t->len - tspi->cur_pos;
-		read_bytes = len;
+		rx_mask = (1 << bits_per_word) - 1;
 		for (count = 0; count < rx_full_count; count++) {
-			u32 x = tegra_spi_readl(tspi, SPI_RX_FIFO) & rx_mask;
-
-			for (i = 0; len && (i < bytes_per_word); i++, len--)
+			x = tegra_spi_readl(tspi, SPI_RX_FIFO);
+			x &= rx_mask;
+			for (i = 0; (i < tspi->bytes_per_word); i++)
 				*rx_buf++ = (x >> (i*8)) & 0xFF;
 		}
+		tspi->cur_rx_pos += rx_full_count * tspi->bytes_per_word;
 		read_words += rx_full_count;
-		tspi->cur_rx_pos += read_bytes;
 	}
-
 	return read_words;
 }
 
 static void tegra_spi_copy_client_txbuf_to_spi_txbuf(
 		struct tegra_spi_data *tspi, struct spi_transfer *t)
 {
+	unsigned len;
+
 	/* Make the dma buffer to read by cpu */
 	dma_sync_single_for_cpu(tspi->dev, tspi->tx_dma_phys,
 				tspi->dma_buf_size, DMA_TO_DEVICE);
 
 	if (tspi->is_packed) {
-		unsigned len = tspi->curr_dma_words * tspi->bytes_per_word;
-
+		len = tspi->curr_dma_words * tspi->bytes_per_word;
 		memcpy(tspi->tx_dma_buf, t->tx_buf + tspi->cur_pos, len);
-		tspi->cur_tx_pos += tspi->curr_dma_words * tspi->bytes_per_word;
 	} else {
 		unsigned int i;
 		unsigned int count;
 		u8 *tx_buf = (u8 *)t->tx_buf + tspi->cur_tx_pos;
 		unsigned consume = tspi->curr_dma_words * tspi->bytes_per_word;
-		unsigned int write_bytes;
+		unsigned int x;
 
-		if (consume > t->len - tspi->cur_pos)
-			consume = t->len - tspi->cur_pos;
-		write_bytes = consume;
 		for (count = 0; count < tspi->curr_dma_words; count++) {
-			u32 x = 0;
-
+			x = 0;
 			for (i = 0; consume && (i < tspi->bytes_per_word);
 							i++, consume--)
-				x |= (u32)(*tx_buf++) << (i * 8);
+				x |= ((*tx_buf++) << i * 8);
 			tspi->tx_dma_buf[count] = x;
 		}
-
-		tspi->cur_tx_pos += write_bytes;
 	}
+	tspi->cur_tx_pos += tspi->curr_dma_words * tspi->bytes_per_word;
 
 	/* Make the dma buffer to read by dma */
 	dma_sync_single_for_device(tspi->dev, tspi->tx_dma_phys,
@@ -427,36 +409,32 @@ static void tegra_spi_copy_client_txbuf_to_spi_txbuf(
 static void tegra_spi_copy_spi_rxbuf_to_client_rxbuf(
 		struct tegra_spi_data *tspi, struct spi_transfer *t)
 {
+	unsigned len;
+
 	/* Make the dma buffer to read by cpu */
 	dma_sync_single_for_cpu(tspi->dev, tspi->rx_dma_phys,
 		tspi->dma_buf_size, DMA_FROM_DEVICE);
 
 	if (tspi->is_packed) {
-		unsigned len = tspi->curr_dma_words * tspi->bytes_per_word;
-
+		len = tspi->curr_dma_words * tspi->bytes_per_word;
 		memcpy(t->rx_buf + tspi->cur_rx_pos, tspi->rx_dma_buf, len);
-		tspi->cur_rx_pos += tspi->curr_dma_words * tspi->bytes_per_word;
 	} else {
 		unsigned int i;
 		unsigned int count;
 		unsigned char *rx_buf = t->rx_buf + tspi->cur_rx_pos;
-		u32 rx_mask = ((u32)1 << t->bits_per_word) - 1;
-		unsigned consume = tspi->curr_dma_words * tspi->bytes_per_word;
-		unsigned int read_bytes;
+		unsigned int x;
+		unsigned int rx_mask;
+		unsigned int bits_per_word = t->bits_per_word;
 
-		if (consume > t->len - tspi->cur_pos)
-			consume = t->len - tspi->cur_pos;
-		read_bytes = consume;
+		rx_mask = (1 << bits_per_word) - 1;
 		for (count = 0; count < tspi->curr_dma_words; count++) {
-			u32 x = tspi->rx_dma_buf[count] & rx_mask;
-
-			for (i = 0; consume && (i < tspi->bytes_per_word);
-							i++, consume--)
+			x = tspi->rx_dma_buf[count];
+			x &= rx_mask;
+			for (i = 0; (i < tspi->bytes_per_word); i++)
 				*rx_buf++ = (x >> (i*8)) & 0xFF;
 		}
-
-		tspi->cur_rx_pos += read_bytes;
 	}
+	tspi->cur_rx_pos += tspi->curr_dma_words * tspi->bytes_per_word;
 
 	/* Make the dma buffer to read by dma */
 	dma_sync_single_for_device(tspi->dev, tspi->rx_dma_phys,
@@ -472,7 +450,7 @@ static void tegra_spi_dma_complete(void *args)
 
 static int tegra_spi_start_tx_dma(struct tegra_spi_data *tspi, int len)
 {
-	reinit_completion(&tspi->tx_dma_complete);
+	INIT_COMPLETION(tspi->tx_dma_complete);
 	tspi->tx_dma_desc = dmaengine_prep_slave_single(tspi->tx_dma_chan,
 				tspi->tx_dma_phys, len, DMA_MEM_TO_DEV,
 				DMA_PREP_INTERRUPT |  DMA_CTRL_ACK);
@@ -491,7 +469,7 @@ static int tegra_spi_start_tx_dma(struct tegra_spi_data *tspi, int len)
 
 static int tegra_spi_start_rx_dma(struct tegra_spi_data *tspi, int len)
 {
-	reinit_completion(&tspi->rx_dma_complete);
+	INIT_COMPLETION(tspi->rx_dma_complete);
 	tspi->rx_dma_desc = dmaengine_prep_slave_single(tspi->rx_dma_chan,
 				tspi->rx_dma_phys, len, DMA_DEV_TO_MEM,
 				DMA_PREP_INTERRUPT |  DMA_CTRL_ACK);
@@ -508,38 +486,21 @@ static int tegra_spi_start_rx_dma(struct tegra_spi_data *tspi, int len)
 	return 0;
 }
 
-static int tegra_spi_flush_fifos(struct tegra_spi_data *tspi)
-{
-	unsigned long timeout = jiffies + HZ;
-	u32 status;
-
-	status = tegra_spi_readl(tspi, SPI_FIFO_STATUS);
-	if ((status & SPI_FIFO_EMPTY) != SPI_FIFO_EMPTY) {
-		status |= SPI_RX_FIFO_FLUSH | SPI_TX_FIFO_FLUSH;
-		tegra_spi_writel(tspi, status, SPI_FIFO_STATUS);
-		while ((status & SPI_FIFO_EMPTY) != SPI_FIFO_EMPTY) {
-			status = tegra_spi_readl(tspi, SPI_FIFO_STATUS);
-			if (time_after(jiffies, timeout)) {
-				dev_err(tspi->dev,
-					"timeout waiting for fifo flush\n");
-				return -EIO;
-			}
-
-			udelay(1);
-		}
-	}
-
-	return 0;
-}
-
 static int tegra_spi_start_dma_based_transfer(
 		struct tegra_spi_data *tspi, struct spi_transfer *t)
 {
-	u32 val;
+	unsigned long val;
 	unsigned int len;
 	int ret = 0;
-	u8 dma_burst;
-	struct dma_slave_config dma_sconfig = {0};
+	unsigned long status;
+
+	/* Make sure that Rx and Tx fifo are empty */
+	status = tegra_spi_readl(tspi, SPI_FIFO_STATUS);
+	if ((status & SPI_FIFO_EMPTY) != SPI_FIFO_EMPTY) {
+		dev_err(tspi->dev,
+			"Rx/Tx fifo are not empty status 0x%08lx\n", status);
+		return -EIO;
+	}
 
 	val = SPI_DMA_BLK_SET(tspi->curr_dma_words - 1);
 	tegra_spi_writel(tspi, val, SPI_DMA_BLK);
@@ -551,40 +512,23 @@ static int tegra_spi_start_dma_based_transfer(
 		len = tspi->curr_dma_words * 4;
 
 	/* Set attention level based on length of transfer */
-	if (len & 0xF) {
+	if (len & 0xF)
 		val |= SPI_TX_TRIG_1 | SPI_RX_TRIG_1;
-		dma_burst = 1;
-	} else if (((len) >> 4) & 0x1) {
+	else if (((len) >> 4) & 0x1)
 		val |= SPI_TX_TRIG_4 | SPI_RX_TRIG_4;
-		dma_burst = 4;
-	} else {
+	else
 		val |= SPI_TX_TRIG_8 | SPI_RX_TRIG_8;
-		dma_burst = 8;
-	}
 
-	if (!tspi->soc_data->has_intr_mask_reg) {
-		if (tspi->cur_direction & DATA_DIR_TX)
-			val |= SPI_IE_TX;
+	if (tspi->cur_direction & DATA_DIR_TX)
+		val |= SPI_IE_TX;
 
-		if (tspi->cur_direction & DATA_DIR_RX)
-			val |= SPI_IE_RX;
-	}
+	if (tspi->cur_direction & DATA_DIR_RX)
+		val |= SPI_IE_RX;
 
 	tegra_spi_writel(tspi, val, SPI_DMA_CTL);
 	tspi->dma_control_reg = val;
 
-	dma_sconfig.device_fc = true;
 	if (tspi->cur_direction & DATA_DIR_TX) {
-		dma_sconfig.dst_addr = tspi->phys + SPI_TX_FIFO;
-		dma_sconfig.dst_addr_width = DMA_SLAVE_BUSWIDTH_4_BYTES;
-		dma_sconfig.dst_maxburst = dma_burst;
-		ret = dmaengine_slave_config(tspi->tx_dma_chan, &dma_sconfig);
-		if (ret < 0) {
-			dev_err(tspi->dev,
-				"DMA slave config failed: %d\n", ret);
-			return ret;
-		}
-
 		tegra_spi_copy_client_txbuf_to_spi_txbuf(tspi, t);
 		ret = tegra_spi_start_tx_dma(tspi, len);
 		if (ret < 0) {
@@ -595,16 +539,6 @@ static int tegra_spi_start_dma_based_transfer(
 	}
 
 	if (tspi->cur_direction & DATA_DIR_RX) {
-		dma_sconfig.src_addr = tspi->phys + SPI_RX_FIFO;
-		dma_sconfig.src_addr_width = DMA_SLAVE_BUSWIDTH_4_BYTES;
-		dma_sconfig.src_maxburst = dma_burst;
-		ret = dmaengine_slave_config(tspi->rx_dma_chan, &dma_sconfig);
-		if (ret < 0) {
-			dev_err(tspi->dev,
-				"DMA slave config failed: %d\n", ret);
-			return ret;
-		}
-
 		/* Make the dma buffer to read by dma */
 		dma_sync_single_for_device(tspi->dev, tspi->rx_dma_phys,
 				tspi->dma_buf_size, DMA_FROM_DEVICE);
@@ -629,7 +563,7 @@ static int tegra_spi_start_dma_based_transfer(
 static int tegra_spi_start_cpu_based_transfer(
 		struct tegra_spi_data *tspi, struct spi_transfer *t)
 {
-	u32 val;
+	unsigned long val;
 	unsigned cur_words;
 
 	if (tspi->cur_direction & DATA_DIR_TX)
@@ -652,9 +586,8 @@ static int tegra_spi_start_cpu_based_transfer(
 
 	tspi->is_curr_dma_xfer = false;
 
-	val = tspi->command1_reg;
-	val |= SPI_PIO;
-	tegra_spi_writel(tspi, val, SPI_COMMAND1);
+	val |= SPI_DMA_EN;
+	tegra_spi_writel(tspi, val, SPI_DMA_CTL);
 	return 0;
 }
 
@@ -665,14 +598,16 @@ static int tegra_spi_init_dma_param(struct tegra_spi_data *tspi,
 	u32 *dma_buf;
 	dma_addr_t dma_phys;
 	int ret;
+	struct dma_slave_config dma_sconfig;
+	dma_cap_mask_t mask;
 
-	dma_chan = dma_request_chan(tspi->dev, dma_to_memory ? "rx" : "tx");
-	if (IS_ERR(dma_chan)) {
-		ret = PTR_ERR(dma_chan);
-		if (ret != -EPROBE_DEFER)
-			dev_err(tspi->dev,
-				"Dma channel is not available: %d\n", ret);
-		return ret;
+	dma_cap_zero(mask);
+	dma_cap_set(DMA_SLAVE, mask);
+	dma_chan = dma_request_channel(mask, NULL, NULL);
+	if (!dma_chan) {
+		dev_err(tspi->dev,
+			"Dma channel is not available, will try later\n");
+		return -EPROBE_DEFER;
 	}
 
 	dma_buf = dma_alloc_coherent(tspi->dev, tspi->dma_buf_size,
@@ -683,6 +618,20 @@ static int tegra_spi_init_dma_param(struct tegra_spi_data *tspi,
 		return -ENOMEM;
 	}
 
+	dma_sconfig.slave_id = tspi->dma_req_sel;
+	if (dma_to_memory) {
+		dma_sconfig.src_addr = tspi->phys + SPI_RX_FIFO;
+		dma_sconfig.src_addr_width = DMA_SLAVE_BUSWIDTH_4_BYTES;
+		dma_sconfig.src_maxburst = 0;
+	} else {
+		dma_sconfig.dst_addr = tspi->phys + SPI_TX_FIFO;
+		dma_sconfig.dst_addr_width = DMA_SLAVE_BUSWIDTH_4_BYTES;
+		dma_sconfig.dst_maxburst = 0;
+	}
+
+	ret = dmaengine_slave_config(dma_chan, &dma_sconfig);
+	if (ret)
+		goto scrub;
 	if (dma_to_memory) {
 		tspi->rx_dma_chan = dma_chan;
 		tspi->rx_dma_buf = dma_buf;
@@ -693,6 +642,11 @@ static int tegra_spi_init_dma_param(struct tegra_spi_data *tspi,
 		tspi->tx_dma_phys = dma_phys;
 	}
 	return 0;
+
+scrub:
+	dma_free_coherent(tspi->dev, tspi->dma_buf_size, dma_buf, dma_phys);
+	dma_release_channel(dma_chan);
+	return ret;
 }
 
 static void tegra_spi_deinit_dma_param(struct tegra_spi_data *tspi,
@@ -722,73 +676,17 @@ static void tegra_spi_deinit_dma_param(struct tegra_spi_data *tspi,
 	dma_release_channel(dma_chan);
 }
 
-static int tegra_spi_set_hw_cs_timing(struct spi_device *spi,
-				      struct spi_delay *setup,
-				      struct spi_delay *hold,
-				      struct spi_delay *inactive)
+static int tegra_spi_start_transfer_one(struct spi_device *spi,
+		struct spi_transfer *t, bool is_first_of_msg,
+		bool is_single_xfer)
 {
 	struct tegra_spi_data *tspi = spi_master_get_devdata(spi->master);
-	u8 setup_dly, hold_dly, inactive_dly;
-	u32 setup_hold;
-	u32 spi_cs_timing;
-	u32 inactive_cycles;
-	u8 cs_state;
-
-	if ((setup && setup->unit != SPI_DELAY_UNIT_SCK) ||
-	    (hold && hold->unit != SPI_DELAY_UNIT_SCK) ||
-	    (inactive && inactive->unit != SPI_DELAY_UNIT_SCK)) {
-		dev_err(&spi->dev,
-			"Invalid delay unit %d, should be SPI_DELAY_UNIT_SCK\n",
-			SPI_DELAY_UNIT_SCK);
-		return -EINVAL;
-	}
-
-	setup_dly = setup ? setup->value : 0;
-	hold_dly = hold ? hold->value : 0;
-	inactive_dly = inactive ? inactive->value : 0;
-
-	setup_dly = min_t(u8, setup_dly, MAX_SETUP_HOLD_CYCLES);
-	hold_dly = min_t(u8, hold_dly, MAX_SETUP_HOLD_CYCLES);
-	if (setup_dly && hold_dly) {
-		setup_hold = SPI_SETUP_HOLD(setup_dly - 1, hold_dly - 1);
-		spi_cs_timing = SPI_CS_SETUP_HOLD(tspi->spi_cs_timing1,
-						  spi->chip_select,
-						  setup_hold);
-		if (tspi->spi_cs_timing1 != spi_cs_timing) {
-			tspi->spi_cs_timing1 = spi_cs_timing;
-			tegra_spi_writel(tspi, spi_cs_timing, SPI_CS_TIMING1);
-		}
-	}
-
-	inactive_cycles = min_t(u8, inactive_dly, MAX_INACTIVE_CYCLES);
-	if (inactive_cycles)
-		inactive_cycles--;
-	cs_state = inactive_cycles ? 0 : 1;
-	spi_cs_timing = tspi->spi_cs_timing2;
-	SPI_SET_CS_ACTIVE_BETWEEN_PACKETS(spi_cs_timing, spi->chip_select,
-					  cs_state);
-	SPI_SET_CYCLES_BETWEEN_PACKETS(spi_cs_timing, spi->chip_select,
-				       inactive_cycles);
-	if (tspi->spi_cs_timing2 != spi_cs_timing) {
-		tspi->spi_cs_timing2 = spi_cs_timing;
-		tegra_spi_writel(tspi, spi_cs_timing, SPI_CS_TIMING2);
-	}
-
-	return 0;
-}
-
-static u32 tegra_spi_setup_transfer_one(struct spi_device *spi,
-					struct spi_transfer *t,
-					bool is_first_of_msg,
-					bool is_single_xfer)
-{
-	struct tegra_spi_data *tspi = spi_master_get_devdata(spi->master);
-	struct tegra_spi_client_data *cdata = spi->controller_data;
 	u32 speed = t->speed_hz;
 	u8 bits_per_word = t->bits_per_word;
-	u32 command1, command2;
+	unsigned total_fifo_words;
+	int ret;
+	unsigned long command1;
 	int req_mode;
-	u32 tx_tap = 0, rx_tap = 0;
 
 	if (speed != tspi->cur_speed) {
 		clk_set_rate(tspi->clk, speed);
@@ -800,6 +698,7 @@ static u32 tegra_spi_setup_transfer_one(struct spi_device *spi,
 	tspi->cur_rx_pos = 0;
 	tspi->cur_tx_pos = 0;
 	tspi->curr_xfer = t;
+	total_fifo_words = tegra_spi_calculate_curr_xfer_param(spi, tspi, t);
 
 	if (is_first_of_msg) {
 		tegra_spi_clear_status(tspi);
@@ -818,78 +717,23 @@ static u32 tegra_spi_setup_transfer_one(struct spi_device *spi,
 		else if (req_mode == SPI_MODE_3)
 			command1 |= SPI_CONTROL_MODE_3;
 
-		if (spi->mode & SPI_LSB_FIRST)
-			command1 |= SPI_LSBIT_FE;
+		tegra_spi_writel(tspi, command1, SPI_COMMAND1);
+
+		command1 |= SPI_CS_SW_HW;
+		if (spi->mode & SPI_CS_HIGH)
+			command1 |= SPI_CS_SS_VAL;
 		else
-			command1 &= ~SPI_LSBIT_FE;
+			command1 &= ~SPI_CS_SS_VAL;
 
-		if (spi->mode & SPI_3WIRE)
-			command1 |= SPI_BIDIROE;
-		else
-			command1 &= ~SPI_BIDIROE;
-
-		if (tspi->cs_control) {
-			if (tspi->cs_control != spi)
-				tegra_spi_writel(tspi, command1, SPI_COMMAND1);
-			tspi->cs_control = NULL;
-		} else
-			tegra_spi_writel(tspi, command1, SPI_COMMAND1);
-
-		/* GPIO based chip select control */
-		if (spi->cs_gpiod)
-			gpiod_set_value(spi->cs_gpiod, 1);
-
-		if (is_single_xfer && !(t->cs_change)) {
-			tspi->use_hw_based_cs = true;
-			command1 &= ~(SPI_CS_SW_HW | SPI_CS_SW_VAL);
-		} else {
-			tspi->use_hw_based_cs = false;
-			command1 |= SPI_CS_SW_HW;
-			if (spi->mode & SPI_CS_HIGH)
-				command1 |= SPI_CS_SW_VAL;
-			else
-				command1 &= ~SPI_CS_SW_VAL;
-		}
-
-		if (tspi->last_used_cs != spi->chip_select) {
-			if (cdata && cdata->tx_clk_tap_delay)
-				tx_tap = cdata->tx_clk_tap_delay;
-			if (cdata && cdata->rx_clk_tap_delay)
-				rx_tap = cdata->rx_clk_tap_delay;
-			command2 = SPI_TX_TAP_DELAY(tx_tap) |
-				   SPI_RX_TAP_DELAY(rx_tap);
-			if (command2 != tspi->def_command2_reg)
-				tegra_spi_writel(tspi, command2, SPI_COMMAND2);
-			tspi->last_used_cs = spi->chip_select;
-		}
-
+		tegra_spi_writel(tspi, 0, SPI_COMMAND2);
 	} else {
 		command1 = tspi->command1_reg;
 		command1 &= ~SPI_BIT_LENGTH(~0);
 		command1 |= SPI_BIT_LENGTH(bits_per_word - 1);
 	}
 
-	return command1;
-}
-
-static int tegra_spi_start_transfer_one(struct spi_device *spi,
-		struct spi_transfer *t, u32 command1)
-{
-	struct tegra_spi_data *tspi = spi_master_get_devdata(spi->master);
-	unsigned total_fifo_words;
-	int ret;
-
-	total_fifo_words = tegra_spi_calculate_curr_xfer_param(spi, tspi, t);
-
-	if (t->rx_nbits == SPI_NBITS_DUAL || t->tx_nbits == SPI_NBITS_DUAL)
-		command1 |= SPI_BOTH_EN_BIT;
-	else
-		command1 &= ~SPI_BOTH_EN_BIT;
-
 	if (tspi->is_packed)
 		command1 |= SPI_PACKED;
-	else
-		command1 &= ~SPI_PACKED;
 
 	command1 &= ~(SPI_CS_SEL_MASK | SPI_TX_EN | SPI_RX_EN);
 	tspi->cur_direction = 0;
@@ -905,12 +749,9 @@ static int tegra_spi_start_transfer_one(struct spi_device *spi,
 	tegra_spi_writel(tspi, command1, SPI_COMMAND1);
 	tspi->command1_reg = command1;
 
-	dev_dbg(tspi->dev, "The def 0x%x and written 0x%x\n",
-		tspi->def_command1_reg, (unsigned)command1);
+	dev_dbg(tspi->dev, "The def 0x%x and written 0x%lx\n",
+				tspi->def_command1_reg, command1);
 
-	ret = tegra_spi_flush_fifos(tspi);
-	if (ret < 0)
-		return ret;
 	if (total_fifo_words > SPI_FIFO_DEPTH)
 		ret = tegra_spi_start_dma_based_transfer(tspi, t);
 	else
@@ -918,45 +759,18 @@ static int tegra_spi_start_transfer_one(struct spi_device *spi,
 	return ret;
 }
 
-static struct tegra_spi_client_data
-	*tegra_spi_parse_cdata_dt(struct spi_device *spi)
-{
-	struct tegra_spi_client_data *cdata;
-	struct device_node *slave_np;
-
-	slave_np = spi->dev.of_node;
-	if (!slave_np) {
-		dev_dbg(&spi->dev, "device node not found\n");
-		return NULL;
-	}
-
-	cdata = kzalloc(sizeof(*cdata), GFP_KERNEL);
-	if (!cdata)
-		return NULL;
-
-	of_property_read_u32(slave_np, "nvidia,tx-clk-tap-delay",
-			     &cdata->tx_clk_tap_delay);
-	of_property_read_u32(slave_np, "nvidia,rx-clk-tap-delay",
-			     &cdata->rx_clk_tap_delay);
-	return cdata;
-}
-
-static void tegra_spi_cleanup(struct spi_device *spi)
-{
-	struct tegra_spi_client_data *cdata = spi->controller_data;
-
-	spi->controller_data = NULL;
-	if (spi->dev.of_node)
-		kfree(cdata);
-}
-
 static int tegra_spi_setup(struct spi_device *spi)
 {
 	struct tegra_spi_data *tspi = spi_master_get_devdata(spi->master);
-	struct tegra_spi_client_data *cdata = spi->controller_data;
-	u32 val;
+	unsigned long val;
 	unsigned long flags;
 	int ret;
+	unsigned int cs_pol_bit[MAX_CHIP_SELECT] = {
+			SPI_CS_POL_INACTIVE_0,
+			SPI_CS_POL_INACTIVE_1,
+			SPI_CS_POL_INACTIVE_2,
+			SPI_CS_POL_INACTIVE_3,
+	};
 
 	dev_dbg(&spi->dev, "setup %d bpw, %scpol, %scpha, %dHz\n",
 		spi->bits_per_word,
@@ -964,35 +778,23 @@ static int tegra_spi_setup(struct spi_device *spi)
 		spi->mode & SPI_CPHA ? "" : "~",
 		spi->max_speed_hz);
 
-	if (!cdata) {
-		cdata = tegra_spi_parse_cdata_dt(spi);
-		spi->controller_data = cdata;
-	}
+	BUG_ON(spi->chip_select >= MAX_CHIP_SELECT);
+
+	/* Set speed to the spi max fequency if spi device has not set */
+	spi->max_speed_hz = spi->max_speed_hz ? : tspi->spi_max_frequency;
 
 	ret = pm_runtime_get_sync(tspi->dev);
 	if (ret < 0) {
 		dev_err(tspi->dev, "pm runtime failed, e = %d\n", ret);
-		if (cdata)
-			tegra_spi_cleanup(spi);
 		return ret;
 	}
 
-	if (tspi->soc_data->has_intr_mask_reg) {
-		val = tegra_spi_readl(tspi, SPI_INTR_MASK);
-		val &= ~SPI_INTR_ALL_MASK;
-		tegra_spi_writel(tspi, val, SPI_INTR_MASK);
-	}
-
 	spin_lock_irqsave(&tspi->lock, flags);
-	/* GPIO based chip select control */
-	if (spi->cs_gpiod)
-		gpiod_set_value(spi->cs_gpiod, 0);
-
 	val = tspi->def_command1_reg;
 	if (spi->mode & SPI_CS_HIGH)
-		val &= ~SPI_CS_POL_INACTIVE(spi->chip_select);
+		val &= ~cs_pol_bit[spi->chip_select];
 	else
-		val |= SPI_CS_POL_INACTIVE(spi->chip_select);
+		val |= cs_pol_bit[spi->chip_select];
 	tspi->def_command1_reg = val;
 	tegra_spi_writel(tspi, tspi->def_command1_reg, SPI_COMMAND1);
 	spin_unlock_irqrestore(&tspi->lock, flags);
@@ -1001,127 +803,63 @@ static int tegra_spi_setup(struct spi_device *spi)
 	return 0;
 }
 
-static void tegra_spi_transfer_end(struct spi_device *spi)
-{
-	struct tegra_spi_data *tspi = spi_master_get_devdata(spi->master);
-	int cs_val = (spi->mode & SPI_CS_HIGH) ? 0 : 1;
-
-	/* GPIO based chip select control */
-	if (spi->cs_gpiod)
-		gpiod_set_value(spi->cs_gpiod, 0);
-
-	if (!tspi->use_hw_based_cs) {
-		if (cs_val)
-			tspi->command1_reg |= SPI_CS_SW_VAL;
-		else
-			tspi->command1_reg &= ~SPI_CS_SW_VAL;
-		tegra_spi_writel(tspi, tspi->command1_reg, SPI_COMMAND1);
-	}
-
-	tegra_spi_writel(tspi, tspi->def_command1_reg, SPI_COMMAND1);
-}
-
-static void tegra_spi_dump_regs(struct tegra_spi_data *tspi)
-{
-	dev_dbg(tspi->dev, "============ SPI REGISTER DUMP ============\n");
-	dev_dbg(tspi->dev, "Command1:    0x%08x | Command2:    0x%08x\n",
-		tegra_spi_readl(tspi, SPI_COMMAND1),
-		tegra_spi_readl(tspi, SPI_COMMAND2));
-	dev_dbg(tspi->dev, "DMA_CTL:     0x%08x | DMA_BLK:     0x%08x\n",
-		tegra_spi_readl(tspi, SPI_DMA_CTL),
-		tegra_spi_readl(tspi, SPI_DMA_BLK));
-	dev_dbg(tspi->dev, "TRANS_STAT:  0x%08x | FIFO_STATUS: 0x%08x\n",
-		tegra_spi_readl(tspi, SPI_TRANS_STATUS),
-		tegra_spi_readl(tspi, SPI_FIFO_STATUS));
-}
-
 static int tegra_spi_transfer_one_message(struct spi_master *master,
 			struct spi_message *msg)
 {
 	bool is_first_msg = true;
+	int single_xfer;
 	struct tegra_spi_data *tspi = spi_master_get_devdata(master);
 	struct spi_transfer *xfer;
 	struct spi_device *spi = msg->spi;
 	int ret;
-	bool skip = false;
-	int single_xfer;
 
 	msg->status = 0;
 	msg->actual_length = 0;
 
+	ret = pm_runtime_get_sync(tspi->dev);
+	if (ret < 0) {
+		dev_err(tspi->dev, "runtime PM get failed: %d\n", ret);
+		msg->status = ret;
+		spi_finalize_current_message(master);
+		return ret;
+	}
+
 	single_xfer = list_is_singular(&msg->transfers);
 	list_for_each_entry(xfer, &msg->transfers, transfer_list) {
-		u32 cmd1;
-
-		reinit_completion(&tspi->xfer_completion);
-
-		cmd1 = tegra_spi_setup_transfer_one(spi, xfer, is_first_msg,
-						    single_xfer);
-
-		if (!xfer->len) {
-			ret = 0;
-			skip = true;
-			goto complete_xfer;
-		}
-
-		ret = tegra_spi_start_transfer_one(spi, xfer, cmd1);
+		INIT_COMPLETION(tspi->xfer_completion);
+		ret = tegra_spi_start_transfer_one(spi, xfer,
+					is_first_msg, single_xfer);
 		if (ret < 0) {
 			dev_err(tspi->dev,
 				"spi can not start transfer, err %d\n", ret);
-			goto complete_xfer;
+			goto exit;
 		}
-
 		is_first_msg = false;
 		ret = wait_for_completion_timeout(&tspi->xfer_completion,
 						SPI_DMA_TIMEOUT);
 		if (WARN_ON(ret == 0)) {
 			dev_err(tspi->dev,
-				"spi transfer timeout, err %d\n", ret);
-			if (tspi->is_curr_dma_xfer &&
-			    (tspi->cur_direction & DATA_DIR_TX))
-				dmaengine_terminate_all(tspi->tx_dma_chan);
-			if (tspi->is_curr_dma_xfer &&
-			    (tspi->cur_direction & DATA_DIR_RX))
-				dmaengine_terminate_all(tspi->rx_dma_chan);
+				"spi trasfer timeout, err %d\n", ret);
 			ret = -EIO;
-			tegra_spi_dump_regs(tspi);
-			tegra_spi_flush_fifos(tspi);
-			reset_control_assert(tspi->rst);
-			udelay(2);
-			reset_control_deassert(tspi->rst);
-			tspi->last_used_cs = master->num_chipselect + 1;
-			goto complete_xfer;
+			goto exit;
 		}
 
 		if (tspi->tx_status ||  tspi->rx_status) {
 			dev_err(tspi->dev, "Error in Transfer\n");
 			ret = -EIO;
-			tegra_spi_dump_regs(tspi);
-			goto complete_xfer;
+			goto exit;
 		}
 		msg->actual_length += xfer->len;
-
-complete_xfer:
-		if (ret < 0 || skip) {
-			tegra_spi_transfer_end(spi);
-			spi_transfer_delay_exec(xfer);
-			goto exit;
-		} else if (list_is_last(&xfer->transfer_list,
-					&msg->transfers)) {
-			if (xfer->cs_change)
-				tspi->cs_control = spi;
-			else {
-				tegra_spi_transfer_end(spi);
-				spi_transfer_delay_exec(xfer);
-			}
-		} else if (xfer->cs_change) {
-			tegra_spi_transfer_end(spi);
-			spi_transfer_delay_exec(xfer);
+		if (xfer->cs_change && xfer->delay_usecs) {
+			tegra_spi_writel(tspi, tspi->def_command1_reg,
+					SPI_COMMAND1);
+			udelay(xfer->delay_usecs);
 		}
-
 	}
 	ret = 0;
 exit:
+	tegra_spi_writel(tspi, tspi->def_command1_reg, SPI_COMMAND1);
+	pm_runtime_put(tspi->dev);
 	msg->status = ret;
 	spi_finalize_current_message(master);
 	return ret;
@@ -1138,14 +876,11 @@ static irqreturn_t handle_cpu_based_xfer(struct tegra_spi_data *tspi)
 			tspi->status_reg);
 		dev_err(tspi->dev, "CpuXfer 0x%08x:0x%08x\n",
 			tspi->command1_reg, tspi->dma_control_reg);
-		tegra_spi_dump_regs(tspi);
-		tegra_spi_flush_fifos(tspi);
-		complete(&tspi->xfer_completion);
-		spin_unlock_irqrestore(&tspi->lock, flags);
-		reset_control_assert(tspi->rst);
+		tegra_periph_reset_assert(tspi->clk);
 		udelay(2);
-		reset_control_deassert(tspi->rst);
-		return IRQ_HANDLED;
+		tegra_periph_reset_deassert(tspi->clk);
+		complete(&tspi->xfer_completion);
+		goto exit;
 	}
 
 	if (tspi->cur_direction & DATA_DIR_RX)
@@ -1213,13 +948,11 @@ static irqreturn_t handle_dma_based_xfer(struct tegra_spi_data *tspi)
 			tspi->status_reg);
 		dev_err(tspi->dev, "DmaXfer 0x%08x:0x%08x\n",
 			tspi->command1_reg, tspi->dma_control_reg);
-		tegra_spi_dump_regs(tspi);
-		tegra_spi_flush_fifos(tspi);
+		tegra_periph_reset_assert(tspi->clk);
+		udelay(2);
+		tegra_periph_reset_deassert(tspi->clk);
 		complete(&tspi->xfer_completion);
 		spin_unlock_irqrestore(&tspi->lock, flags);
-		reset_control_assert(tspi->rst);
-		udelay(2);
-		reset_control_deassert(tspi->rst);
 		return IRQ_HANDLED;
 	}
 
@@ -1275,29 +1008,23 @@ static irqreturn_t tegra_spi_isr(int irq, void *context_data)
 	return IRQ_WAKE_THREAD;
 }
 
-static struct tegra_spi_soc_data tegra114_spi_soc_data = {
-	.has_intr_mask_reg = false,
-};
+static void tegra_spi_parse_dt(struct platform_device *pdev,
+	struct tegra_spi_data *tspi)
+{
+	struct device_node *np = pdev->dev.of_node;
+	u32 of_dma[2];
 
-static struct tegra_spi_soc_data tegra124_spi_soc_data = {
-	.has_intr_mask_reg = false,
-};
+	if (of_property_read_u32_array(np, "nvidia,dma-request-selector",
+				of_dma, 2) >= 0)
+		tspi->dma_req_sel = of_dma[1];
 
-static struct tegra_spi_soc_data tegra210_spi_soc_data = {
-	.has_intr_mask_reg = true,
-};
+	if (of_property_read_u32(np, "spi-max-frequency",
+				&tspi->spi_max_frequency))
+		tspi->spi_max_frequency = 25000000; /* 25MHz */
+}
 
-static const struct of_device_id tegra_spi_of_match[] = {
-	{
-		.compatible = "nvidia,tegra114-spi",
-		.data	    = &tegra114_spi_soc_data,
-	}, {
-		.compatible = "nvidia,tegra124-spi",
-		.data	    = &tegra124_spi_soc_data,
-	}, {
-		.compatible = "nvidia,tegra210-spi",
-		.data	    = &tegra210_spi_soc_data,
-	},
+static struct of_device_id tegra_spi_of_match[] = {
+	{ .compatible = "nvidia,tegra114-spi", },
 	{}
 };
 MODULE_DEVICE_TABLE(of, tegra_spi_of_match);
@@ -1308,83 +1035,80 @@ static int tegra_spi_probe(struct platform_device *pdev)
 	struct tegra_spi_data	*tspi;
 	struct resource		*r;
 	int ret, spi_irq;
-	int bus_num;
 
 	master = spi_alloc_master(&pdev->dev, sizeof(*tspi));
 	if (!master) {
 		dev_err(&pdev->dev, "master allocation failed\n");
 		return -ENOMEM;
 	}
-	platform_set_drvdata(pdev, master);
+	dev_set_drvdata(&pdev->dev, master);
 	tspi = spi_master_get_devdata(master);
 
-	if (of_property_read_u32(pdev->dev.of_node, "spi-max-frequency",
-				 &master->max_speed_hz))
-		master->max_speed_hz = 25000000; /* 25MHz */
+	/* Parse DT */
+	tegra_spi_parse_dt(pdev, tspi);
 
 	/* the spi->mode bits understood by this driver: */
-	master->use_gpio_descriptors = true;
-	master->mode_bits = SPI_CPOL | SPI_CPHA | SPI_CS_HIGH | SPI_LSB_FIRST |
-			    SPI_TX_DUAL | SPI_RX_DUAL | SPI_3WIRE;
-	master->bits_per_word_mask = SPI_BPW_RANGE_MASK(4, 32);
+	master->mode_bits = SPI_CPOL | SPI_CPHA | SPI_CS_HIGH;
 	master->setup = tegra_spi_setup;
-	master->cleanup = tegra_spi_cleanup;
 	master->transfer_one_message = tegra_spi_transfer_one_message;
-	master->set_cs_timing = tegra_spi_set_hw_cs_timing;
 	master->num_chipselect = MAX_CHIP_SELECT;
-	master->auto_runtime_pm = true;
-	bus_num = of_alias_get_id(pdev->dev.of_node, "spi");
-	if (bus_num >= 0)
-		master->bus_num = bus_num;
+	master->bus_num = -1;
 
 	tspi->master = master;
 	tspi->dev = &pdev->dev;
 	spin_lock_init(&tspi->lock);
 
-	tspi->soc_data = of_device_get_match_data(&pdev->dev);
-	if (!tspi->soc_data) {
-		dev_err(&pdev->dev, "unsupported tegra\n");
+	r = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	if (!r) {
+		dev_err(&pdev->dev, "No IO memory resource\n");
 		ret = -ENODEV;
 		goto exit_free_master;
 	}
-
-	r = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	tspi->phys = r->start;
 	tspi->base = devm_ioremap_resource(&pdev->dev, r);
 	if (IS_ERR(tspi->base)) {
 		ret = PTR_ERR(tspi->base);
+		dev_err(&pdev->dev, "ioremap failed: err = %d\n", ret);
 		goto exit_free_master;
 	}
-	tspi->phys = r->start;
 
 	spi_irq = platform_get_irq(pdev, 0);
 	tspi->irq = spi_irq;
+	ret = request_threaded_irq(tspi->irq, tegra_spi_isr,
+			tegra_spi_isr_thread, IRQF_ONESHOT,
+			dev_name(&pdev->dev), tspi);
+	if (ret < 0) {
+		dev_err(&pdev->dev, "Failed to register ISR for IRQ %d\n",
+					tspi->irq);
+		goto exit_free_master;
+	}
 
 	tspi->clk = devm_clk_get(&pdev->dev, "spi");
 	if (IS_ERR(tspi->clk)) {
 		dev_err(&pdev->dev, "can not get clock\n");
 		ret = PTR_ERR(tspi->clk);
-		goto exit_free_master;
-	}
-
-	tspi->rst = devm_reset_control_get_exclusive(&pdev->dev, "spi");
-	if (IS_ERR(tspi->rst)) {
-		dev_err(&pdev->dev, "can not get reset\n");
-		ret = PTR_ERR(tspi->rst);
-		goto exit_free_master;
+		goto exit_free_irq;
 	}
 
 	tspi->max_buf_size = SPI_FIFO_DEPTH << 2;
 	tspi->dma_buf_size = DEFAULT_SPI_DMA_BUF_LEN;
 
-	ret = tegra_spi_init_dma_param(tspi, true);
-	if (ret < 0)
-		goto exit_free_master;
-	ret = tegra_spi_init_dma_param(tspi, false);
-	if (ret < 0)
-		goto exit_rx_dma_free;
-	tspi->max_buf_size = tspi->dma_buf_size;
-	init_completion(&tspi->tx_dma_complete);
-	init_completion(&tspi->rx_dma_complete);
+	if (tspi->dma_req_sel) {
+		ret = tegra_spi_init_dma_param(tspi, true);
+		if (ret < 0) {
+			dev_err(&pdev->dev, "RxDma Init failed, err %d\n", ret);
+			goto exit_free_irq;
+		}
+
+		ret = tegra_spi_init_dma_param(tspi, false);
+		if (ret < 0) {
+			dev_err(&pdev->dev, "TxDma Init failed, err %d\n", ret);
+			goto exit_rx_dma_free;
+		}
+		tspi->max_buf_size = tspi->dma_buf_size;
+		init_completion(&tspi->tx_dma_complete);
+		init_completion(&tspi->rx_dma_complete);
+	}
 
 	init_completion(&tspi->xfer_completion);
 
@@ -1400,36 +1124,18 @@ static int tegra_spi_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "pm runtime get failed, e = %d\n", ret);
 		goto exit_pm_disable;
 	}
-
-	reset_control_assert(tspi->rst);
-	udelay(2);
-	reset_control_deassert(tspi->rst);
 	tspi->def_command1_reg  = SPI_M_S;
 	tegra_spi_writel(tspi, tspi->def_command1_reg, SPI_COMMAND1);
-	tspi->spi_cs_timing1 = tegra_spi_readl(tspi, SPI_CS_TIMING1);
-	tspi->spi_cs_timing2 = tegra_spi_readl(tspi, SPI_CS_TIMING2);
-	tspi->def_command2_reg = tegra_spi_readl(tspi, SPI_COMMAND2);
-	tspi->last_used_cs = master->num_chipselect + 1;
 	pm_runtime_put(&pdev->dev);
-	ret = request_threaded_irq(tspi->irq, tegra_spi_isr,
-				   tegra_spi_isr_thread, IRQF_ONESHOT,
-				   dev_name(&pdev->dev), tspi);
-	if (ret < 0) {
-		dev_err(&pdev->dev, "Failed to register ISR for IRQ %d\n",
-			tspi->irq);
-		goto exit_pm_disable;
-	}
 
 	master->dev.of_node = pdev->dev.of_node;
-	ret = devm_spi_register_master(&pdev->dev, master);
+	ret = spi_register_master(master);
 	if (ret < 0) {
 		dev_err(&pdev->dev, "can not register to master err %d\n", ret);
-		goto exit_free_irq;
+		goto exit_pm_disable;
 	}
 	return ret;
 
-exit_free_irq:
-	free_irq(spi_irq, tspi);
 exit_pm_disable:
 	pm_runtime_disable(&pdev->dev);
 	if (!pm_runtime_status_suspended(&pdev->dev))
@@ -1437,6 +1143,8 @@ exit_pm_disable:
 	tegra_spi_deinit_dma_param(tspi, false);
 exit_rx_dma_free:
 	tegra_spi_deinit_dma_param(tspi, true);
+exit_free_irq:
+	free_irq(spi_irq, tspi);
 exit_free_master:
 	spi_master_put(master);
 	return ret;
@@ -1444,10 +1152,11 @@ exit_free_master:
 
 static int tegra_spi_remove(struct platform_device *pdev)
 {
-	struct spi_master *master = platform_get_drvdata(pdev);
+	struct spi_master *master = dev_get_drvdata(&pdev->dev);
 	struct tegra_spi_data	*tspi = spi_master_get_devdata(master);
 
 	free_irq(tspi->irq, tspi);
+	spi_unregister_master(master);
 
 	if (tspi->tx_dma_chan)
 		tegra_spi_deinit_dma_param(tspi, false);
@@ -1482,8 +1191,6 @@ static int tegra_spi_resume(struct device *dev)
 		return ret;
 	}
 	tegra_spi_writel(tspi, tspi->command1_reg, SPI_COMMAND1);
-	tegra_spi_writel(tspi, tspi->def_command2_reg, SPI_COMMAND2);
-	tspi->last_used_cs = master->num_chipselect + 1;
 	pm_runtime_put(dev);
 
 	return spi_master_resume(master);
@@ -1524,6 +1231,7 @@ static const struct dev_pm_ops tegra_spi_pm_ops = {
 static struct platform_driver tegra_spi_driver = {
 	.driver = {
 		.name		= "spi-tegra114",
+		.owner		= THIS_MODULE,
 		.pm		= &tegra_spi_pm_ops,
 		.of_match_table	= tegra_spi_of_match,
 	},

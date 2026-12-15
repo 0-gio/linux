@@ -1,6 +1,9 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /**
  * Copyright (C) 2008, Creative Technology Ltd. All Rights Reserved.
+ *
+ * This source file is released under GPL v2 license (no other versions).
+ * See the COPYING file included in the main directory of this source
+ * distribution for the license terms and conditions.
  *
  * @File	cthardware.h
  *
@@ -9,6 +12,7 @@
  *
  * @Author	Liu Chun
  * @Date 	May 13 2008
+ *
  */
 
 #ifndef CTHARDWARE_H
@@ -16,7 +20,6 @@
 
 #include <linux/types.h>
 #include <linux/pci.h>
-#include <sound/core.h>
 
 enum CHIPTYP {
 	ATC20K1,
@@ -181,10 +184,9 @@ struct hw {
 	void *irq_callback_data;
 
 	struct pci_dev *pci;	/* the pci kernel structure of this card */
-	struct snd_card *card;	/* pointer to this card */
 	int irq;
 	unsigned long io_base;
-	void __iomem *mem_base;
+	unsigned long mem_base;
 
 	enum CHIPTYP chip_type;
 	enum CTCARDS model;
