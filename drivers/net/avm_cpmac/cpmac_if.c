@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -50,7 +50,7 @@ extern int cpmac_mcfw_sourceid;
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static volatile void (*cpmac_wan_receive)(struct sk_buff *skb) = 0; /* FIXME Move to global structure */
-static volatile int wan_receive_clone_to_netif_rx = 0; /* FIXME Move to global structure */
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -83,13 +83,6 @@ static inline cpmac_err_t cpmac_if_check_mac_handle(cpmac_priv_t *cpmac_priv) {
     return ret;
 }
 
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void cpmac_wan_receive_clone_to_netif_rx(int on) {
-    DEB_INFO("[%s] on=%d", __FUNCTION__, on);
-    wan_receive_clone_to_netif_rx = on ? 1 : 0;
-}
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -262,22 +255,6 @@ cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t   *cpmac_priv,
             skb->dev = p_dev;
             /*--- DEB_TRC("[cpmac_if_data_from_phy] last data was received for device %s\n", skb->dev->name); ---*/
             if(is_wan && cpmac_wan_receive) {
-                if(   wan_receive_clone_to_netif_rx 
-                   && (cpmac_priv->cppi->mdio->cpmac_switch == AVM_CPMAC_SWITCH_TANTOS)) {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
-                   unsigned char *macdata = skb->mac.raw;
-#else
-                   unsigned char *macdata = skb_mac_header(skb);
-#endif
-                    if(macdata && CPMAC_IS_IEEE_BCAST_ADDRESS(macdata)) {
-                        struct sk_buff *skb_dup = skb_copy(skb, GFP_ATOMIC);
-                        if(skb_dup) {
-                            DEB_INFOTRC("[%s] cpmac_wan_receive_clone_to_netif_rx(0x%X)",
-                                        __FUNCTION__, *((unsigned char *)skb->data));
-                            netif_rx(skb_dup);
-                        }
-                    }
-                }
                 (*cpmac_wan_receive)(skb);
             } else {
                 netif_rx(skb);

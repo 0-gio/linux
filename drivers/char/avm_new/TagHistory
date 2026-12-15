@@ -1,14 +1,6 @@
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.40-r368-trunk-MEMUSAGE_IN_EVENT_CPU_IDLE
-| Erzeugt mit SVN-Tagger Version 3.50.
-+----------------------------------------------------------------------+
-Ohio: um MemUsage in event_cpu_idle erweitert
-
-
-
-+----------------------------------------------------------------------+
 | TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.39-r365-trunk-REVERT__LED_Events_in_Archiv
 | Erzeugt mit SVN-Tagger Version 3.49.
 +----------------------------------------------------------------------+

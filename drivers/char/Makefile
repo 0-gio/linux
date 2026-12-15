@@ -99,7 +99,6 @@ obj-$(CONFIG_TFFS2)		    += tffs-2.0/
 obj-$(CONFIG_AVM_I2C)		+= avm_i2c/
 # obj-$(CONFIG_AVM_LED)		+= avm_led/
 obj-$(CONFIG_UBIK2)		    += ubik2/
-obj-$(CONFIG_UBIK2)		    += echo_lib_ubik2/
 obj-$(CONFIG_AVM_FLASH_UPDATE)	+= flash_update/
 obj-$(CONFIG_AVM_DECT_IO)	+= dect_io/
 obj-$(CONFIG_AVM_RCAPI)     += rcapi/

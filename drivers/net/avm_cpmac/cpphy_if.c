@@ -634,18 +634,6 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
                                         break;
                                 }
                                 break;
-                            case AVM_CPMAC_IOCTL_CONFIG_ADD_PORT_TO_WAN:
-                                switch(mdio->cpmac_switch) {
-                                    case AVM_CPMAC_SWITCH_TANTOS:
-                                        ret = adm_add_port_to_wan(mdio, 
-                                                                  ioctl_struct->u.config_port_vlan.port,
-                                                                  ioctl_struct->u.config_port_vlan.vid);
-                                        break;
-                                    default:
-                                        ret = CPMAC_ERR_ILL_CONTROL;
-                                        break;
-                                }
-                                break;
                             case AVM_CPMAC_IOCTL_CONFIG_SET_PPPOA:
                                 ret = adm_set_mode_pppoa(mdio, ioctl_struct->u.value);
                                 break;
@@ -736,12 +724,6 @@ cpmac_err_t cpphy_if_control_req(cpmac_phy_handle_t phy_handle,
                                                 break;
                                         }
                                     }
-                                }
-                                break;
-                            case AVM_CPMAC_IOCTL_CONFIG_SET_WAN_DUP:
-                                {
-                                    DEB_INFOTRC("[%s] AVM_CPMAC_IOCTL_CONFIG_SET_WAN_DUP %s\n", __FUNCTION__, ioctl_struct->u.value ? "on" : "off");
-                                    cpmac_wan_receive_clone_to_netif_rx(ioctl_struct->u.value);
                                 }
                                 break;
                             default:

@@ -40,11 +40,6 @@
 #define MAX_EVENT_SOURCE_NAME_LEN   32
 #define MAX_AVM_EVENT_SOURCES       32
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-/* This define identifies that the power manager can deliver cpu idle and temperature information
- * See the structures _avm_event_cpu_idle and _avm_event_temperature below.
- */ 
 #define AVM_EVENT_HAVE_CPU_TEMPERATURE      1
 /*------------------------------------------------------------------------------------------*\
  * Aufteilung der Event typen (vorlaeufig in 8er Gruppen):
@@ -85,7 +80,6 @@ enum _avm_event_id {
     avm_event_id_telefonprofile          = 27,
     avm_event_id_temperature             = 28,
     avm_event_id_cpu_idle                = 29,
-    avm_event_id_powermanagment_status   = 30,
 
     /*--- avm_event_id_ethernet_status         = 32, ---*/
     avm_event_id_ethernet_connect_status = 33,
@@ -323,31 +317,15 @@ void avm_event_push_button_init(void);
 enum _avm_event_push_button_key {
     avm_event_push_button_gpio_low  = 0,
     avm_event_push_button_gpio_high = 1,
-    avm_event_push_button_key_1     = 2,  /*--- Taster1: kurz gedrückt 0,25 - 2 Sekunden ---*/
-    avm_event_push_button_key_2     = 3,  /*--- Taster1: mittel lang gedrückt 2 - 8 Sekunden ---*/
-    avm_event_push_button_key_3     = 4,  /*--- Taster1: lang gedrückt mehr als 8 Sekunden ---*/
-    avm_event_push_button_key_4     = 5,  /*--- Taster2: kurz gedrückt 0,25 - 2 Sekunden ---*/
-    avm_event_push_button_key_5     = 6,  /*--- Taster2: mittel lang gedrückt 2 - 8 Sekunden ---*/
-    avm_event_push_button_key_6     = 7,  /*--- Taster2: lang gedrückt mehr als 8 Sekunden ---*/
+    avm_event_push_button_key_1     = 2,  /*--- Taster1: kurz gedrücket 0,25 - 2 Sekunden ---*/
+    avm_event_push_button_key_2     = 3,  /*--- Taster1: mittel lang gedrücket 2 - 8 Sekunden ---*/
+    avm_event_push_button_key_3     = 4,  /*--- Taster1: lang gedrücket mehr als 8 Sekunden ---*/
+    avm_event_push_button_key_4     = 5,  /*--- Taster2: kurz gedrücket 0,25 - 2 Sekunden ---*/
+    avm_event_push_button_key_5     = 6,  /*--- Taster2: mittel lang gedrücket 2 - 8 Sekunden ---*/
+    avm_event_push_button_key_6     = 7,  /*--- Taster2: lang gedrücket mehr als 8 Sekunden ---*/
     avm_event_push_button_key_7     = 8,  /*--- Schalter: aus ---*/
     avm_event_push_button_key_8     = 9,  /*--- Schalter: an ---*/
     avm_event_push_button_key_9     = 10, /*--- Schalter: Dummy ---*/
-    avm_event_push_button_key_10    = 11, /*--- Taster4: kurz gedrückt 0,25 - 2 Sekunden ---*/
-    avm_event_push_button_key_11    = 12, /*--- Taster4: mittel lang gedrückt 2 - 8 Sekunden ---*/
-    avm_event_push_button_key_12    = 13, /*--- Taster4: lang gedrückt mehr als 8 Sekunden ---*/
-
-    avm_event_push_button_key_13    = 14, /*--- TOUCH1: gedrückt ---*/
-    avm_event_push_button_key_14    = 15, /*--- TOUCH1: reserved ---*/
-    avm_event_push_button_key_15    = 16, /*--- TOUCH2: gedrückt ---*/
-    avm_event_push_button_key_16    = 17, /*--- TOUCH2: reserved ---*/
-    avm_event_push_button_key_17    = 18, /*--- TOUCH3: gedrückt ---*/
-    avm_event_push_button_key_18    = 19, /*--- TOUCH3: reserved ---*/
-    avm_event_push_button_key_19    = 20, /*--- TOUCH4: gedrückt ---*/
-    avm_event_push_button_key_20    = 21, /*--- TOUCH4: reserved ---*/
-
-    avm_event_push_button_key_21    = 22, /*--- Taster5: kurz gedrückt 0,25 - 2 Sekunden ---*/
-    avm_event_push_button_key_22    = 23, /*--- Taster5: mittel lang gedrückt 2 - 8 Sekunden ---*/
-    avm_event_push_button_key_23    = 24, /*--- Taster5: lang gedrückt mehr als 8 Sekunden ---*/
 };
 
 struct _avm_event_push_button {
@@ -429,26 +407,6 @@ struct _avm_event_temperature {
     struct _avm_event_header      event_header;
     int temperature;   
 };
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-enum _powermanagment_status {
-    dsl_status,
-    /*--- ... fuer weitere substates vorbereitet ---*/
-};
-
-/*--------------------------------------------------------------------------------*\
-    powermanagment_status   
-\*--------------------------------------------------------------------------------*/
-struct _avm_event_powermanagment_status {
-    struct _avm_event_header      event_header;
-    enum  _powermanagment_status substatus;
-    union {
-        unsigned int dsl_status;    /*--- 10 DSL, 1 ATA ---*/
-        /*--- ... fuer weitere substates vorbereitet ---*/
-    } param;
-};
-
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 struct _avm_event_cpu_idle {

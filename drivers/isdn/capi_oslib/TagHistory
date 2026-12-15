@@ -1,63 +1,6 @@
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.29-r169-oslib_ohne_linux_capi_umgebung-CriticalFixXR9
-| Erzeugt mit SVN-Tagger Version 3.57.
-+----------------------------------------------------------------------+
-    Fehlende casts in linux_zugriff.h ergänzt für C++ Kompatiblität
-    klockworks issue
-    Bug Fix für nicht funktionierenden Abschalten der Interrupts im PCMLINK Treiber
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.28-r162-oslib_ohne_linux_capi_umgebung-KERNEL2_6_28_CAPIOSLIB_FESTE_MAJOR
-| Erzeugt mit SVN-Tagger Version 3.55.
-+----------------------------------------------------------------------+
-2.6.28-er Kernel (Puma, AR9/VR9): Majornummer fest auf 68 lassen (entsprechend Kernel-Dokumentation)
-
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.27-r159-oslib_ohne_linux_capi_umgebung-PUMA_WARNING_FREE
-| Erzeugt mit SVN-Tagger Version 3.55.
-+----------------------------------------------------------------------+
-All: -Wall, -Wextra Option + Warning free
-
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.26-r155-oslib_ohne_linux_capi_umgebung-FIX_MIPEB_MIPSEL_ERSATZ_FOR_PUMA
-| Erzeugt mit SVN-Tagger Version 3.55.
-+----------------------------------------------------------------------+
-    Fix: MIPSEL/MIPSEB in generischere Endianes (ARM-tauglich)
-
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.25-r152-oslib_ohne_linux_capi_umgebung-PUMA_OK_1
-| Erzeugt mit SVN-Tagger Version 3.55.
-+----------------------------------------------------------------------+
-    ar9 uebersetzbar und warning-free
-
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.24-r148-oslib_ohne_linux_capi_umgebung-Pointerchecks
-| Erzeugt mit SVN-Tagger Version 3.53.
-+----------------------------------------------------------------------+
-- puma uebersetzungsfaehig, setzt fuer 13/19-er Kernel svn>=2515 voraus
-- Pointerchecks
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.23-r141-oslib_ohne_linux_capi_umgebung-MERGE_BE_LE
-| Erzeugt mit SVN-Tagger Version 3.47.
-+----------------------------------------------------------------------+
-Merge mit be_ikanos-branch: branch/be_ikanos nun obsolet
-
-
-
-+----------------------------------------------------------------------+
 | TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/4.23.1-r138-be_ikanos-W722V_initial
 | Erzeugt mit SVN-Tagger Version 3.47.
 +----------------------------------------------------------------------+

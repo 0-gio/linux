@@ -3,9 +3,10 @@
 
 #include <linux/if.h>
 #include <linux/skbuff.h>
-#include <linux/avm_net_trace_ioctl.h>
 
 #define AVM_NET_TRACE_VERSION		2
+
+#define AVM_NET_TRACE_DYNAMIC_MINOR	-1
 
 #define AVM_NET_TRACE_USE_SKB		0
 #define AVM_NET_TRACE_CLONE_SKB		1
@@ -33,10 +34,8 @@ struct avm_net_trace {
 
 struct avm_net_trace_device {
 	/* global */
-	char	name[AVM_NET_TRACE_IFNAMSIZ];
+	char	name[IFNAMSIZ];
 	int	minor;
-	int	iface;/* 0,1,...*/
-	int	type; /* 1 (LAN...), 2 (PVC), 3 (DSLIFACE), 4 (WLAN) */
 	int	pcap_encap;
 	int	pcap_protocol;
 
@@ -94,7 +93,7 @@ static inline int avm_net_trace_func (
 		int skb_property, int direction) { return 0; }
 
 static inline int register_avm_net_trace_device (struct avm_net_trace_device *ntd) { return 0; }
-static inline void deregister_avm_net_trace_device (struct avm_net_trace_device *ntd) { return; }
+static inline void deregister_avm_net_trace_device (struct avm_net_trace_device *ntd) { return 0; }
 
 #endif /* CONFIG_AVM_NET_TRACE  */
 

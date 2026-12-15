@@ -1,20 +1,4 @@
 #!/bin/bash
-#
-# Copyright (C) 2009,2010 AVM GmbH <fritzbox_info@avm.de>
-#
-# This program is free software; you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation version 2 of the License.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program; if not, write to the Free Software
-# Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
-#
 
 KERNEL_CLASS=$1
 DRIVER_NAME=$2
@@ -43,7 +27,7 @@ for i in `find . -name Makefile.$KERNEL_CLASS` ; do
     echo "EXTRA_CFLAGS += -DAVM_CPMAC_SWITCH_HWREV_LIST=\"\\\"$AVM_CPMAC_SWITCH_HWREV_LIST \\\"\"" >>$dest
     echo "EXTRA_CFLAGS += -DAVM_CPMAC_VINAX_HWREV_LIST=\"\\\"$AVM_CPMAC_VINAX_HWREV_LIST \\\"\"" >>$dest
     echo "EXTRA_CFLAGS += -DAVM_CPMAC_NO_PHY0_HWREV_LIST=\"\\\"79 84 138 154 \\\"\"" >>$dest
-    echo "EXTRA_CFLAGS += -DAVM_CPMAC_NO_PHY1_HWREV_LIST=\"\\\"K 58 60 61 64 65 66 71 78 122 135 136 137 139 141 143 144 145 146 147 148 149 153 160 164 167 168 170 \\\"\"" >>$dest
+    echo "EXTRA_CFLAGS += -DAVM_CPMAC_NO_PHY1_HWREV_LIST=\"\\\"K 58 60 61 64 65 66 71 78 122 135 136 137 139 141 143 144 145 146 147 148 149 153 160 164 168 170 \\\"\"" >>$dest
 done
 
 ln -fs `pwd`/linux_avm_cpmac.h ../../../include/linux/avm_cpmac.h

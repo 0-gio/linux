@@ -1,51 +1,6 @@
 
 
 +----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.128-r973-trunk-AR8216_Fix_ATA
-| Erzeugt mit SVN-Tagger Version 3.56.
-+----------------------------------------------------------------------+
-Fix: ATA-Mode fuer AR8216-Geraete funktionierte seit Tag 1.125 nicht mehr
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.127-r957-trunk-AR8216_Fix_Powermanagement
-| Erzeugt mit SVN-Tagger Version 3.55.
-+----------------------------------------------------------------------+
-Fix: AR8216-Switch hat den Fehler, dass ein Reset des Ports 0 alle Ports
-     resettet. Da ein Reset fuers Powermanagement notwendig ist, wurden bei
-     aktivem Powermanagement des Ports 0 ca. alle 15s alle Ports resettet. In
-     diesem Fix wird Port 0 auf "immer aktiv" gezwungen.
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.126-r954-trunk-TR069discover_fuer_Vinax
-| Erzeugt mit SVN-Tagger Version 3.55.
-+----------------------------------------------------------------------+
-- Fix: Default-VLAN-ID ist incoming, nicht outgoing interessant!
-- Feature: Zuschaltbares Duplizieren von Broadcast-Nachrichten im WAN
-  Ermoeglicht korrektes TR69-Handling bei 7570 oder im ATA-Mode
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.125-r928-trunk-Tantos_Direkte_WAN_LAN_Verbindung
-| Erzeugt mit SVN-Tagger Version 3.56.
-+----------------------------------------------------------------------+
-Nur fuer Tantos:
- - LAN Port ins gleiche VLAN wie den WAN-Port haengen, um Wirespeed erreichen
-   zu koennen
-
-
-+----------------------------------------------------------------------+
-| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.124-r915-trunk-LAN_Haenger_Panic
-| Erzeugt mit SVN-Tagger Version 3.54.
-+----------------------------------------------------------------------+
-- Erkennung fuer den LAN-Haenger eingebaut. Dabei wird die tx-queue gestoppt.
-  Wenn dann der tx-timeout ablaeuft, wird ein panic ausgeloest. Panic soll nach
-  Moeglichkeit bald durch eine andere Loesung ersetzt werden, sobald sie gefunden
-  ist.
-
-
-+----------------------------------------------------------------------+
 | TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.123-r906-trunk-Device_running_Fix
 | Erzeugt mit SVN-Tagger Version 3.55.
 +----------------------------------------------------------------------+

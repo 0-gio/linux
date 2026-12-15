@@ -44,8 +44,6 @@ enum _tffs_id {
     FLASH_FS_ID_TICFG             = 0x0064,
     /*--- FLASH_FS_ID_SHUTDOWN          = 0x0065, ---*/
 
-    FLASH_FS_ID_PROVIDERADD_0     = 0x001D,   /*--- /var/flash/provider-additive/? (konfig des nachladbaren Internetanbieters, nicht durch WE geloescht) ---*/
-
     FLASH_FS_ID_PROV_CONFIG_0     = 0x001E,   /*--- /var/flash/provider-default/udhcpd.leases ---*/
     FLASH_FS_ID_CONFIG_0          = 0x0070,   /*--- /var/flash/udhcpd.leases ---*/
     FLASH_FS_ID_PROV_CONFIG_1     = 0x001F,   /*--- /var/flash/provider-default/ar7.cfg ---*/
@@ -191,11 +189,6 @@ enum _tffs_id {
     FLASH_FS_ID_EVENT_LOG           = 0xD6,   /* /var/flash/saved_events */
 
     /*-------------------------------------------------------------------------------------*\
-     * Home automation, 
-    \*-------------------------------------------------------------------------------------*/
-    FLASH_FS_ID_SMART_METER_CFG     = 0xE0,   /* /var/flash/SmartMeterCfg, Konfiguration für EWTEL Projekt */
-
-    /*-------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------*/
 
     FLASH_FS_ID_FIRMWARE_CONFIG_LAST = 0x00FF,
@@ -207,7 +200,6 @@ enum _tffs_id {
     FLASH_FS_PRODUCTID            = 0x0101,
     FLASH_FS_SERIALNUMBER         = 0x0102,
     FLASH_FS_DMC                  = 0x0103,
-    FLASH_FS_HWSUBREVISION        = 0x0104,
 
     /*--- kleiner erster Buchstaben ---*/
     FLASH_FS_AUTOLOAD             = 0x0181,
@@ -417,13 +409,12 @@ struct _TFFS_Name_Table T_Init[] =
 /*--- !!! alphabetisch sortiert -> !!! ---*/
 {
     /*--- neuer Versionseintrag ---*/
-    { FLASH_FS_TABLE_VERSION,     "@H" },
+    { FLASH_FS_TABLE_VERSION,     "@G" },
 
     /*--- grosser erster Buchstaben ---*/
     { FLASH_FS_AUTO_MDIX,         "AutoMDIX" },
     { FLASH_FS_DMC,               "DMC" },
     { FLASH_FS_HWREVISION,        "HWRevision" },
-    { FLASH_FS_HWSUBREVISION,     "HWSubRevision" },
     { FLASH_FS_PRODUCTID,         "ProductID" },
     { FLASH_FS_SERIALNUMBER,      "SerialNumber" },
 
