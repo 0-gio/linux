@@ -22,19 +22,18 @@ do {								\
 		     ".popsection"				\
 		     : : "i" (__FILE__), "i" (__LINE__),	\
 		     "i" (sizeof(struct bug_entry)));		\
-	unreachable();						\
+	for (;;) ;						\
 } while (0)
 
 #else
 #define BUG()							\
 do {								\
 	asm volatile("ud2");					\
-	unreachable();						\
+	for (;;) ;						\
 } while (0)
 #endif
 
 #endif /* !CONFIG_BUG */
 
 #include <asm-generic/bug.h>
-
 #endif /* _ASM_X86_BUG_H */

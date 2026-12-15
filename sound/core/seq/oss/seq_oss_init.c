@@ -28,10 +28,7 @@
 #include "seq_oss_timer.h"
 #include "seq_oss_event.h"
 #include <linux/init.h>
-#include <linux/export.h>
 #include <linux/moduleparam.h>
-#include <linux/slab.h>
-#include <linux/workqueue.h>
 
 /*
  * common variables
@@ -61,14 +58,6 @@ static void free_devinfo(void *private);
 #define call_ctl(type,rec) snd_seq_kernel_client_ctl(system_client, type, rec)
 
 
-/* call snd_seq_oss_midi_lookup_ports() asynchronously */
-static void async_call_lookup_ports(struct work_struct *work)
-{
-	snd_seq_oss_midi_lookup_ports(system_client);
-}
-
-static DECLARE_WORK(async_lookup_work, async_call_lookup_ports);
-
 /*
  * create sequencer client for OSS sequencer
  */
@@ -93,6 +82,9 @@ snd_seq_oss_create_client(void)
 
 	system_client = rc;
 	debug_printk(("new client = %d\n", rc));
+
+	/* look up midi devices */
+	snd_seq_oss_midi_lookup_ports(system_client);
 
 	/* create annoucement receiver port */
 	memset(port, 0, sizeof(*port));
@@ -120,9 +112,6 @@ snd_seq_oss_create_client(void)
 		call_ctl(SNDRV_SEQ_IOCTL_SUBSCRIBE_PORT, &subs);
 	}
 	rc = 0;
-
-	/* look up midi devices */
-	schedule_work(&async_lookup_work);
 
  __error:
 	kfree(port);
@@ -169,7 +158,6 @@ receive_announce(struct snd_seq_event *ev, int direct, void *private, int atomic
 int
 snd_seq_oss_delete_client(void)
 {
-	cancel_work_sync(&async_lookup_work);
 	if (system_client >= 0)
 		snd_seq_delete_kernel_client(system_client);
 
@@ -292,10 +280,13 @@ snd_seq_oss_open(struct file *file, int level)
 	return 0;
 
  _error:
+	snd_seq_oss_writeq_delete(dp->writeq);
+	snd_seq_oss_readq_delete(dp->readq);
 	snd_seq_oss_synth_cleanup(dp);
 	snd_seq_oss_midi_cleanup(dp);
-	delete_seq_queue(dp->queue);
 	delete_port(dp);
+	delete_seq_queue(dp->queue);
+	kfree(dp);
 
 	return rc;
 }
@@ -358,10 +349,8 @@ create_port(struct seq_oss_devinfo *dp)
 static int
 delete_port(struct seq_oss_devinfo *dp)
 {
-	if (dp->port < 0) {
-		kfree(dp);
+	if (dp->port < 0)
 		return 0;
-	}
 
 	debug_printk(("delete_port %i\n", dp->port));
 	return snd_seq_event_port_detach(dp->cseq, dp->port);

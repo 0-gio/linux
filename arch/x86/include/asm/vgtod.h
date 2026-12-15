@@ -5,26 +5,25 @@
 #include <linux/clocksource.h>
 
 struct vsyscall_gtod_data {
-	seqcount_t	seq;
+	seqlock_t	lock;
 
+	/* open coded 'struct timespec' */
+	time_t		wall_time_sec;
+	u32		wall_time_nsec;
+
+	int		sysctl_enabled;
+	struct timezone sys_tz;
 	struct { /* extract of a clocksource struct */
-		int vclock_mode;
+		cycle_t (*vread)(void);
 		cycle_t	cycle_last;
 		cycle_t	mask;
 		u32	mult;
 		u32	shift;
 	} clock;
-
-	/* open coded 'struct timespec' */
-	time_t		wall_time_sec;
-	u64		wall_time_snsec;
-	u64		monotonic_time_snsec;
-	time_t		monotonic_time_sec;
-
-	struct timezone sys_tz;
-	struct timespec wall_time_coarse;
-	struct timespec monotonic_time_coarse;
+	struct timespec wall_to_monotonic;
 };
+extern struct vsyscall_gtod_data __vsyscall_gtod_data
+__section_vsyscall_gtod_data;
 extern struct vsyscall_gtod_data vsyscall_gtod_data;
 
 #endif /* _ASM_X86_VGTOD_H */

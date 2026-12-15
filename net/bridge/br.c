@@ -22,27 +22,14 @@
 
 #include "br_private.h"
 
-static void __net_exit br_net_exit(struct net *net)
-{
-	struct net_device *dev;
-	LIST_HEAD(list);
-
-	rtnl_lock();
-	for_each_netdev(net, dev)
-		if (dev->priv_flags & IFF_EBRIDGE)
-			br_dev_delete(dev, &list);
-
-	unregister_netdevice_many(&list);
-	rtnl_unlock();
-
-}
-
-static struct pernet_operations br_net_ops = {
-	.exit	= br_net_exit,
-};
+int (*br_should_route_hook)(struct sk_buff *skb);
 
 static const struct stp_proto br_stp_proto = {
 	.rcv	= br_stp_rcv,
+};
+
+static struct pernet_operations br_net_ops = {
+	.exit	= br_net_exit,
 };
 
 static int __init br_init(void)
@@ -51,7 +38,7 @@ static int __init br_init(void)
 
 	err = stp_proto_register(&br_stp_proto);
 	if (err < 0) {
-		pr_err("bridge: can't register sap for STP\n");
+		printk(KERN_ERR "bridge: can't register sap for STP\n");
 		return err;
 	}
 
@@ -76,10 +63,10 @@ static int __init br_init(void)
 		goto err_out4;
 
 	brioctl_set(br_ioctl_deviceless_stub);
+	br_handle_frame_hook = br_handle_frame;
 
-#if IS_ENABLED(CONFIG_ATM_LANE)
-	br_fdb_test_addr_hook = br_fdb_test_addr;
-#endif
+	br_fdb_get_hook = br_fdb_get;
+	br_fdb_put_hook = br_fdb_put;
 
 	return 0;
 err_out4:
@@ -105,18 +92,19 @@ static void __exit br_deinit(void)
 
 	unregister_pernet_subsys(&br_net_ops);
 
-	rcu_barrier(); /* Wait for completion of call_rcu()'s */
+	synchronize_net();
 
 	br_netfilter_fini();
-#if IS_ENABLED(CONFIG_ATM_LANE)
-	br_fdb_test_addr_hook = NULL;
-#endif
+	br_fdb_get_hook = NULL;
+	br_fdb_put_hook = NULL;
 
+	br_handle_frame_hook = NULL;
 	br_fdb_fini();
 }
+
+EXPORT_SYMBOL(br_should_route_hook);
 
 module_init(br_init)
 module_exit(br_deinit)
 MODULE_LICENSE("GPL");
 MODULE_VERSION(BR_VERSION);
-MODULE_ALIAS_RTNL_LINK("bridge");

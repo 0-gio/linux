@@ -173,6 +173,9 @@ extern void pci_restore_srm_config(void);
 extern struct pci_controller *hose_head, **hose_tail;
 extern struct pci_controller *pci_isa_hose;
 
+/* Indicate that we trust the console to configure things properly.  */
+extern int pci_probe_only;
+
 extern unsigned long alpha_agpgart_size;
 
 extern void common_init_pci(void);
@@ -195,7 +198,7 @@ extern unsigned long size_for_memory(unsigned long max);
 
 extern int iommu_reserve(struct pci_iommu_arena *, long, long);
 extern int iommu_release(struct pci_iommu_arena *, long, long);
-extern int iommu_bind(struct pci_iommu_arena *, long, long, struct page **);
+extern int iommu_bind(struct pci_iommu_arena *, long, long, unsigned long *);
 extern int iommu_unbind(struct pci_iommu_arena *, long, long);
 
 
