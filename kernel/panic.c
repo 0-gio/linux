@@ -22,14 +22,23 @@
 #include <linux/init.h>
 #include <linux/nmi.h>
 #include <linux/dmi.h>
+#include <linux/time.h>
+#include <asm/cputime.h>
 
-int panic_on_oops;
+#if defined(CONFIG_AVM_WATCHDOG)
+#include <linux/ar7wdt.h>
+#endif
+
+#ifdef CONFIG_TFFS_PANIC_LOG
+#include <linux/tffs.h>
+#endif /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
+int panic_on_oops = 1;
 static unsigned long tainted_mask;
 static int pause_on_oops;
 static int pause_on_oops_flag;
 static DEFINE_SPINLOCK(pause_on_oops_lock);
 
-int panic_timeout;
+int panic_timeout = 5;
 
 ATOMIC_NOTIFIER_HEAD(panic_notifier_list);
 
@@ -58,6 +67,12 @@ NORET_TYPE void panic(const char * fmt, ...)
 	va_list args;
 	long i;
 
+#if defined(CONFIG_AVM_WATCHDOG)
+    AVM_WATCHDOG_emergency_retrigger();
+#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
+    *(volatile unsigned int *)(0xbf101000 + 0xF4) = (1<<4);    /*--- disable WATCHDOG-preWarning ---*/
+#endif /*--- #if defined(CONFIG_VR9) ---*/ 
+#endif
 	/*
 	 * It's possible to come here directly from a panic-assertion and
 	 * not have preempt disabled. Some functions called from here want
@@ -66,6 +81,9 @@ NORET_TYPE void panic(const char * fmt, ...)
 	preempt_disable();
 
 	bust_spinlocks(1);
+    console_verbose();
+    restore_printk();
+    dump_stack();
 	va_start(args, fmt);
 	vsnprintf(buf, sizeof(buf), fmt, args);
 	va_end(args);
@@ -88,7 +106,12 @@ NORET_TYPE void panic(const char * fmt, ...)
 	 */
 	smp_send_stop();
 
+#ifdef CONFIG_TFFS_PANIC_LOG
+	tffs_panic_log_printkbuf();
+#endif /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
 	atomic_notifier_call_chain(&panic_notifier_list, 0, buf);
+
+	bust_spinlocks(0);
 
 	if (!panic_blink)
 		panic_blink = no_blink;
@@ -136,7 +159,6 @@ NORET_TYPE void panic(const char * fmt, ...)
 		mdelay(1);
 		i++;
 	}
-	bust_spinlocks(0);
 }
 
 EXPORT_SYMBOL(panic);
@@ -177,7 +199,7 @@ static const struct tnt tnts[] = {
  *  'W' - Taint on warning.
  *  'C' - modules from drivers/staging are loaded.
  *
- *	The string is overwritten by the next call to print_taint().
+ *	The string is overwritten by the next call to print_tainted().
  */
 const char *print_tainted(void)
 {

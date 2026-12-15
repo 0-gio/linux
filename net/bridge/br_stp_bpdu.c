@@ -17,6 +17,7 @@
 #include <linux/llc.h>
 #include <net/net_namespace.h>
 #include <net/llc.h>
+#include <linux/pkt_sched.h>
 #include <net/llc_pdu.h>
 #include <net/stp.h>
 #include <asm/unaligned.h>
@@ -27,6 +28,11 @@
 #define STP_HZ		256
 
 #define LLC_RESERVE sizeof(struct llc_pdu_un)
+
+#if defined(CONFIG_LTQ_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) ||     defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE))
+extern int brnf_filter_local_out_enable;
+#endif
+
 
 static void br_send_bpdu(struct net_bridge_port *p,
 			 const unsigned char *data, int length)
@@ -39,6 +45,7 @@ static void br_send_bpdu(struct net_bridge_port *p,
 
 	skb->dev = p->dev;
 	skb->protocol = htons(ETH_P_802_2);
+    skb->priority = TC_PRIO_CONTROL;
 
 	skb_reserve(skb, LLC_RESERVE);
 	memcpy(__skb_put(skb, length), data, length);
@@ -49,6 +56,10 @@ static void br_send_bpdu(struct net_bridge_port *p,
 
 	llc_mac_hdr_init(skb, p->dev->dev_addr, p->br->group_addr);
 
+#if defined(CONFIG_LTQ_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE))
+       if (!brnf_filter_local_out_enable)
+              return dev_queue_xmit(skb);
+#endif
 	NF_HOOK(PF_BRIDGE, NF_BR_LOCAL_OUT, skb, NULL, skb->dev,
 		dev_queue_xmit);
 }
