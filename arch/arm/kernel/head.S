@@ -52,12 +52,7 @@
 	.equ	swapper_pg_dir, KERNEL_RAM_VADDR - PG_DIR_SIZE
 
 	.macro	pgtbl, rd, phys
-#if defined(CONFIG_BCM_KF_OPTEE)
-	ldr r0,=#TEXT_OFFSET
-	add	\rd, \phys, r0
-#else
 	add	\rd, \phys, #TEXT_OFFSET
-#endif
 	sub	\rd, \rd, #PG_DIR_SIZE
 	.endm
 
@@ -83,7 +78,6 @@
 
 	__HEAD
 ENTRY(stext)
-ENTRY(kernel_entry)
  ARM_BE8(setend	be )			@ ensure we are in BE8 mode
 
  THUMB(	badr	r9, 1f		)	@ Kernel is always entered in ARM.
@@ -562,7 +556,6 @@ ENDPROC(__fixup_smp)
 	.word	__smpalt_end
 
 	.pushsection .data
-	.align	2
 	.globl	smp_on_up
 smp_on_up:
 	ALT_SMP(.long	1)
@@ -719,7 +712,6 @@ ENTRY(fixup_pv_table)
 ENDPROC(fixup_pv_table)
 
 	.data
-	.align	2
 	.globl	__pv_phys_pfn_offset
 	.type	__pv_phys_pfn_offset, %object
 __pv_phys_pfn_offset:

@@ -24,7 +24,6 @@
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/uaccess.h>
-#include <linux/completion.h>
 
 /*
  * Autoloaded crypto modules should only use a prefixed name to avoid allowing
@@ -51,8 +50,6 @@
 #define CRYPTO_ALG_TYPE_SKCIPHER	0x00000005
 #define CRYPTO_ALG_TYPE_GIVCIPHER	0x00000006
 #define CRYPTO_ALG_TYPE_KPP		0x00000008
-#define CRYPTO_ALG_TYPE_ACOMPRESS	0x0000000a
-#define CRYPTO_ALG_TYPE_SCOMPRESS	0x0000000b
 #define CRYPTO_ALG_TYPE_RNG		0x0000000c
 #define CRYPTO_ALG_TYPE_AKCIPHER	0x0000000d
 #define CRYPTO_ALG_TYPE_DIGEST		0x0000000e
@@ -63,7 +60,6 @@
 #define CRYPTO_ALG_TYPE_HASH_MASK	0x0000000e
 #define CRYPTO_ALG_TYPE_AHASH_MASK	0x0000000e
 #define CRYPTO_ALG_TYPE_BLKCIPHER_MASK	0x0000000c
-#define CRYPTO_ALG_TYPE_ACOMPRESS_MASK	0x0000000e
 
 #define CRYPTO_ALG_LARVAL		0x00000010
 #define CRYPTO_ALG_DEAD			0x00000020
@@ -91,7 +87,7 @@
 #define CRYPTO_ALG_TESTED		0x00000400
 
 /*
- * Set if the algorithm is an instance that is built from templates.
+ * Set if the algorithm is an instance that is build from templates.
  */
 #define CRYPTO_ALG_INSTANCE		0x00000800
 
@@ -117,10 +113,6 @@
  */
 #define CRYPTO_NOLOAD			0x00008000
 
-#if defined(CONFIG_BLOG) && defined(CONFIG_BCM_KF_BLOG)
-#define CRYPTO_ALG_BLOG			0x80000000
-#endif
-
 /*
  * Transform masks and values (for crt_flags).
  */
@@ -132,9 +124,6 @@
 #define CRYPTO_TFM_REQ_WEAK_KEY		0x00000100
 #define CRYPTO_TFM_REQ_MAY_SLEEP	0x00000200
 #define CRYPTO_TFM_REQ_MAY_BACKLOG	0x00000400
-#if defined(CONFIG_BLOG) && defined(CONFIG_BCM_KF_BLOG)
-#define CRYPTO_TFM_REQ_MAY_BLOG		0x00080000
-#endif
 #define CRYPTO_TFM_RES_WEAK_KEY		0x00100000
 #define CRYPTO_TFM_RES_BAD_KEY_LEN   	0x00200000
 #define CRYPTO_TFM_RES_BAD_KEY_SCHED 	0x00400000
@@ -144,7 +133,7 @@
 /*
  * Miscellaneous stuff.
  */
-#define CRYPTO_MAX_ALG_NAME		128
+#define CRYPTO_MAX_ALG_NAME		64
 
 /*
  * The macro CRYPTO_MINALIGN_ATTR (along with the void * type in the actual
@@ -447,14 +436,6 @@ struct compress_alg {
  * @cra_exit: Deinitialize the cryptographic transformation object. This is a
  *	      counterpart to @cra_init, used to remove various changes set in
  *	      @cra_init.
- * @cra_u.ablkcipher: Union member which contains an asynchronous block cipher
- *		      definition. See @struct @ablkcipher_alg.
- * @cra_u.blkcipher: Union member which contains a synchronous block cipher
- * 		     definition See @struct @blkcipher_alg.
- * @cra_u.cipher: Union member which contains a single-block symmetric cipher
- *		  definition. See @struct @cipher_alg.
- * @cra_u.compress: Union member which contains a (de)compression algorithm.
- *		    See @struct @compress_alg.
  * @cra_module: Owner of this transformation implementation. Set to THIS_MODULE
  * @cra_list: internally used
  * @cra_users: internally used
@@ -475,7 +456,7 @@ struct crypto_alg {
 	unsigned int cra_alignmask;
 
 	int cra_priority;
-	refcount_t cra_refcnt;
+	atomic_t cra_refcnt;
 
 	char cra_name[CRYPTO_MAX_ALG_NAME];
 	char cra_driver_name[CRYPTO_MAX_ALG_NAME];
@@ -495,45 +476,6 @@ struct crypto_alg {
 	
 	struct module *cra_module;
 } CRYPTO_MINALIGN_ATTR;
-
-/*
- * A helper struct for waiting for completion of async crypto ops
- */
-struct crypto_wait {
-	struct completion completion;
-	int err;
-};
-
-/*
- * Macro for declaring a crypto op async wait object on stack
- */
-#define DECLARE_CRYPTO_WAIT(_wait) \
-	struct crypto_wait _wait = { \
-		COMPLETION_INITIALIZER_ONSTACK((_wait).completion), 0 }
-
-/*
- * Async ops completion helper functioons
- */
-void crypto_req_done(struct crypto_async_request *req, int err);
-
-static inline int crypto_wait_req(int err, struct crypto_wait *wait)
-{
-	switch (err) {
-	case -EINPROGRESS:
-	case -EBUSY:
-		wait_for_completion(&wait->completion);
-		reinit_completion(&wait->completion);
-		err = wait->err;
-		break;
-	};
-
-	return err;
-}
-
-static inline void crypto_init_wait(struct crypto_wait *wait)
-{
-	init_completion(&wait->completion);
-}
 
 /*
  * Algorithm registration interface.
@@ -1031,7 +973,7 @@ static inline void ablkcipher_request_free(struct ablkcipher_request *req)
  * ablkcipher_request_set_callback() - set asynchronous callback function
  * @req: request handle
  * @flags: specify zero or an ORing of the flags
- *	   CRYPTO_TFM_REQ_MAY_BACKLOG the request queue may back log and
+ *         CRYPTO_TFM_REQ_MAY_BACKLOG the request queue may back log and
  *	   increase the wait queue beyond the initial maximum size;
  *	   CRYPTO_TFM_REQ_MAY_SLEEP the request processing may sleep
  * @compl: callback function pointer to be registered with the request handle
@@ -1048,7 +990,7 @@ static inline void ablkcipher_request_free(struct ablkcipher_request *req)
  * cipher operation completes.
  *
  * The callback function is registered with the ablkcipher_request handle and
- * must comply with the following template::
+ * must comply with the following template
  *
  *	void callback_function(struct crypto_async_request *req, int error)
  */

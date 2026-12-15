@@ -42,6 +42,7 @@
 #include "watchdog_core.h"	/* For watchdog_dev_register/... */
 
 static DEFINE_IDA(watchdog_ida);
+static struct blocking_notifier_head __maybe_unused watchdog_device_notifier;
 
 /*
  * Deferred Registration infrastructure.
@@ -97,7 +98,6 @@ static void watchdog_check_min_max_timeout(struct watchdog_device *wdd)
 
 /**
  * watchdog_init_timeout() - initialize the timeout field
- * @wdd: watchdog device
  * @timeout_parm: timeout module parameter
  * @dev: Device that stores the timeout-sec property
  *
@@ -138,12 +138,36 @@ int watchdog_init_timeout(struct watchdog_device *wdd,
 }
 EXPORT_SYMBOL_GPL(watchdog_init_timeout);
 
+#if IS_ENABLED(CONFIG_AVM_WATCHDOG_SHIM_SUPPORT)
+int watchdog_register_notifier(struct notifier_block *nb)
+{
+	return blocking_notifier_chain_register(&watchdog_device_notifier, nb);
+}
+EXPORT_SYMBOL(watchdog_register_notifier);
+#endif
+
+static int watchdog_device_notifier_call_chain(unsigned long val, void *v)
+{
+	if (!IS_ENABLED(CONFIG_AVM_WATCHDOG_SHIM_SUPPORT))
+		return NOTIFY_DONE;
+
+	return blocking_notifier_call_chain(&watchdog_device_notifier, val, v);
+}
+
+static void init_watchdog_device_notifier(void)
+{
+	if (!IS_ENABLED(CONFIG_AVM_WATCHDOG_SHIM_SUPPORT))
+		return;
+
+	BLOCKING_INIT_NOTIFIER_HEAD(&watchdog_device_notifier);
+}
+
 static int watchdog_reboot_notifier(struct notifier_block *nb,
 				    unsigned long code, void *data)
 {
-	struct watchdog_device *wdd;
+	struct watchdog_device *wdd = container_of(nb, struct watchdog_device,
+						   reboot_nb);
 
-	wdd = container_of(nb, struct watchdog_device, reboot_nb);
 	if (code == SYS_DOWN || code == SYS_HALT) {
 		if (watchdog_active(wdd)) {
 			int ret;
@@ -246,19 +270,15 @@ static int __watchdog_register_device(struct watchdog_device *wdd)
 	}
 
 	if (test_bit(WDOG_STOP_ON_REBOOT, &wdd->status)) {
-		if (!wdd->ops->stop)
-			pr_warn("watchdog%d: stop_on_reboot not supported\n", wdd->id);
-		else {
-			wdd->reboot_nb.notifier_call = watchdog_reboot_notifier;
+		wdd->reboot_nb.notifier_call = watchdog_reboot_notifier;
 
-			ret = register_reboot_notifier(&wdd->reboot_nb);
-			if (ret) {
-				pr_err("watchdog%d: Cannot register reboot notifier (%d)\n",
-					wdd->id, ret);
-				watchdog_dev_unregister(wdd);
-				ida_simple_remove(&watchdog_ida, id);
-				return ret;
-			}
+		ret = register_reboot_notifier(&wdd->reboot_nb);
+		if (ret) {
+			pr_err("watchdog%d: Cannot register reboot notifier (%d)\n",
+			       wdd->id, ret);
+			watchdog_dev_unregister(wdd);
+			ida_simple_remove(&watchdog_ida, wdd->id);
+			return ret;
 		}
 	}
 
@@ -270,6 +290,8 @@ static int __watchdog_register_device(struct watchdog_device *wdd)
 			pr_warn("watchdog%d: Cannot register restart handler (%d)\n",
 				wdd->id, ret);
 	}
+
+	watchdog_device_notifier_call_chain(WATCHDOG_NOTIFY_ADD_DEVICE, wdd);
 
 	return 0;
 }
@@ -303,6 +325,8 @@ static void __watchdog_unregister_device(struct watchdog_device *wdd)
 {
 	if (wdd == NULL)
 		return;
+
+	watchdog_device_notifier_call_chain(WATCHDOG_NOTIFY_DEL_DEVICE, wdd);
 
 	if (wdd->ops->restart)
 		unregister_restart_handler(&wdd->restart_nb);
@@ -387,14 +411,6 @@ static int __init watchdog_deferred_registration(void)
 	return 0;
 }
 
-#if defined(CONFIG_BCM_KF_WDT)
-void watchdog_force_disable( void )
-{
-	watchdog_dev_force_disable();
-}
-EXPORT_SYMBOL_GPL(watchdog_force_disable);
-#endif
-
 static int __init watchdog_init(void)
 {
 	int err;
@@ -402,6 +418,8 @@ static int __init watchdog_init(void)
 	err = watchdog_dev_init();
 	if (err < 0)
 		return err;
+
+	init_watchdog_device_notifier();
 
 	watchdog_deferred_registration();
 	return 0;

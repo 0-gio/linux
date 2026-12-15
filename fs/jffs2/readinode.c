@@ -1321,12 +1321,6 @@ static int jffs2_do_read_inode_internal(struct jffs2_sb_info *c,
 	if (f->inocache->state == INO_STATE_READING)
 		jffs2_set_inocache_state(c, f->inocache, INO_STATE_PRESENT);
 
-#if defined(CONFIG_BCM_KF_JFFS)
-    /* Set a "not compressed" flag so the inode does not get compressed when moved. */
-    if( latest_node->compr == JFFS2_COMPR_NONE )
-        f->inocache->flags |= INO_FLAGS_COMPR_NONE;
-#endif
-
 	return 0;
 }
 
@@ -1388,7 +1382,7 @@ int jffs2_do_read_inode(struct jffs2_sb_info *c, struct jffs2_inode_info *f,
 		jffs2_add_ino_cache(c, f->inocache);
 	}
 	if (!f->inocache) {
-		JFFS2_ERROR("requested to read a nonexistent ino %u\n", ino);
+		JFFS2_ERROR("requestied to read an nonexistent ino %u\n", ino);
 		return -ENOENT;
 	}
 

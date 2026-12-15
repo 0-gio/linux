@@ -83,7 +83,7 @@
 #include <net/netns/generic.h>
 #include <net/sock.h>
 
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 
 #define PPPOE_HASH_BITS 4
 #define PPPOE_HASH_SIZE (1 << PPPOE_HASH_BITS)
@@ -95,7 +95,7 @@ static const struct proto_ops pppoe_ops;
 static const struct ppp_channel_ops pppoe_chan_ops;
 
 /* per-net private data for this module */
-static unsigned int pppoe_net_id __read_mostly;
+static int pppoe_net_id __read_mostly;
 struct pppoe_net {
 	/*
 	 * we could use _single_ hash table for all
@@ -270,6 +270,50 @@ static inline void delete_item(struct pppoe_net *pn, __be16 sid,
 	write_unlock_bh(&pn->hash_lock);
 }
 
+#ifdef CONFIG_PPA
+extern int32_t (*ppa_check_pppoe_addr_valid_fn)(struct net_device *dev, struct pppoe_addr *pa);
+
+static int check_pppoe_addr_valid(struct net_device *dev, struct pppoe_addr *pa)
+{
+	struct pppox_sock *po = NULL;
+	struct pppoe_net *pn;
+	struct net_device *pppoe_netdev = NULL;
+	int ret = -EFAULT;
+
+	if ((!pa->dev) || (!pa->remote) || (pa->sid == 0))
+		return ret;
+
+	pn = pppoe_pernet(dev_net(dev));
+	pppoe_netdev = dev_get_by_name(dev_net(dev), pa->dev);
+	if (pppoe_netdev) {
+		po = get_item(pn, pa->sid, pa->remote, pppoe_netdev->ifindex);
+
+		if (!po) {
+			printk("Cannot find the pppoe addr in hash table\n");
+			goto err;
+		}
+
+		if (!po->pppoe_dev || !(po->pppoe_pa.remote[0] |
+					po->pppoe_pa.remote[1] | po->pppoe_pa.remote[2] |
+					po->pppoe_pa.remote[3] | po->pppoe_pa.remote[4] |
+					po->pppoe_pa.remote[5])) {
+			printk("no pppoe device or remote address is zero\n");
+			goto err;
+		}
+
+		ret = 0;
+	}
+
+err:
+	if (pppoe_netdev)
+		dev_put(pppoe_netdev);
+	if (po)
+		sock_put(sk_pppox(po));
+
+	return ret;
+}
+#endif /* CONFIG_PPA */
+
 /***************************************************************************
  *
  *  Handler for device events.
@@ -428,9 +472,6 @@ static int pppoe_rcv(struct sk_buff *skb, struct net_device *dev,
 	skb = skb_share_check(skb, GFP_ATOMIC);
 	if (!skb)
 		goto out;
-
-	if (skb_mac_header_len(skb) < ETH_HLEN)
-		goto drop;
 
 	if (!pskb_may_pull(skb, sizeof(struct pppoe_hdr)))
 		goto drop;
@@ -725,7 +766,7 @@ err_put:
 }
 
 static int pppoe_getname(struct socket *sock, struct sockaddr *uaddr,
-		  int peer)
+		  int *usockaddr_len, int peer)
 {
 	int len = sizeof(struct sockaddr_pppox);
 	struct sockaddr_pppox sp;
@@ -737,7 +778,9 @@ static int pppoe_getname(struct socket *sock, struct sockaddr *uaddr,
 
 	memcpy(uaddr, &sp, len);
 
-	return len;
+	*usockaddr_len = len;
+
+	return 0;
 }
 
 static int pppoe_ioctl(struct socket *sock, unsigned int cmd,
@@ -887,7 +930,7 @@ static int pppoe_sendmsg(struct socket *sock, struct msghdr *m,
 	skb->priority = sk->sk_priority;
 	skb->protocol = cpu_to_be16(ETH_P_PPP_SES);
 
-	ph = skb_put(skb, total_len + sizeof(struct pppoe_hdr));
+	ph = (struct pppoe_hdr *)skb_put(skb, total_len + sizeof(struct pppoe_hdr));
 	start = (char *)&ph->tag[0];
 
 	error = memcpy_from_msg(start, m, total_len);
@@ -1103,6 +1146,21 @@ static const struct seq_operations pppoe_seq_ops = {
 	.stop		= pppoe_seq_stop,
 	.show		= pppoe_seq_show,
 };
+
+static int pppoe_seq_open(struct inode *inode, struct file *file)
+{
+	return seq_open_net(inode, file, &pppoe_seq_ops,
+			sizeof(struct seq_net_private));
+}
+
+static const struct file_operations pppoe_seq_fops = {
+	.owner		= THIS_MODULE,
+	.open		= pppoe_seq_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= seq_release_net,
+};
+
 #endif /* CONFIG_PROC_FS */
 
 static const struct proto_ops pppoe_ops = {
@@ -1141,8 +1199,7 @@ static __net_init int pppoe_init_net(struct net *net)
 
 	rwlock_init(&pn->hash_lock);
 
-	pde = proc_create_net("pppoe", 0444, net->proc_net,
-			&pppoe_seq_ops, sizeof(struct seq_net_private));
+	pde = proc_create("pppoe", S_IRUGO, net->proc_net, &pppoe_seq_fops);
 #ifdef CONFIG_PROC_FS
 	if (!pde)
 		return -ENOMEM;
@@ -1183,6 +1240,10 @@ static int __init pppoe_init(void)
 	dev_add_pack(&pppoed_ptype);
 	register_netdevice_notifier(&pppoe_notifier);
 
+#ifdef CONFIG_PPA
+	ppa_check_pppoe_addr_valid_fn = check_pppoe_addr_valid;
+#endif
+
 	return 0;
 
 out_unregister_pppoe_proto:
@@ -1195,6 +1256,9 @@ out:
 
 static void __exit pppoe_exit(void)
 {
+#ifdef CONFIG_PPA
+	ppa_check_pppoe_addr_valid_fn = NULL;
+#endif
 	unregister_netdevice_notifier(&pppoe_notifier);
 	dev_remove_pack(&pppoed_ptype);
 	dev_remove_pack(&pppoes_ptype);

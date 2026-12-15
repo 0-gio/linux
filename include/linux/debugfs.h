@@ -1,12 +1,15 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  *  debugfs.h - a tiny little debug file system
  *
  *  Copyright (C) 2004 Greg Kroah-Hartman <greg@kroah.com>
  *  Copyright (C) 2004 IBM Inc.
  *
+ *	This program is free software; you can redistribute it and/or
+ *	modify it under the terms of the GNU General Public License version
+ *	2 as published by the Free Software Foundation.
+ *
  *  debugfs is for people to use instead of /proc or /sys.
- *  See Documentation/filesystems/ for more details.
+ *  See Documentation/DocBook/filesystems for more details.
  */
 
 #ifndef _DEBUGFS_H_
@@ -35,11 +38,6 @@ struct debugfs_regset32 {
 	const struct debugfs_reg32 *regs;
 	int nregs;
 	void __iomem *base;
-#if defined(CONFIG_AVM_ENHANCED)
-	uint32_t (*reg_read_fn)(void *, uint32_t);
-	uint32_t (*reg_write_fn)(void *, uint32_t, uint32_t);
-	void *rw_context;
-#endif
 };
 
 extern struct dentry *arch_debugfs_dir;
@@ -56,14 +54,12 @@ static const struct file_operations __fops = {				\
 	.release = simple_attr_release,					\
 	.read	 = debugfs_attr_read,					\
 	.write	 = debugfs_attr_write,					\
-	.llseek  = no_llseek,						\
+	.llseek  = generic_file_llseek,					\
 }
 
 typedef struct vfsmount *(*debugfs_automount_t)(struct dentry *, void *);
 
 #if defined(CONFIG_DEBUG_FS)
-
-struct dentry *debugfs_lookup(const char *name, struct dentry *parent);
 
 struct dentry *debugfs_create_file(const char *name, umode_t mode,
 				   struct dentry *parent, void *data,
@@ -156,22 +152,6 @@ ssize_t debugfs_read_file_bool(struct file *file, char __user *user_buf,
 ssize_t debugfs_write_file_bool(struct file *file, const char __user *user_buf,
 				size_t count, loff_t *ppos);
 
-#if defined(CONFIG_AVM_ENHANCED)
-
-#define SD_MAX_INPUT_BUF 8192
-
-int add_simple_debugfs_file( const char* fname, struct dentry *parent,
-			     int (*kernel_input)(char *, void *),
-			     void (*kernel_output)(struct seq_file *, void *),
-			     void *priv_data);
-
-void remove_simple_debugfs_file( struct dentry *this );
-
-struct dentry *debugfs_create_atomic_t(const char *name, umode_t mode,
-				struct dentry *parent, atomic_t *value);
-
-#endif /* CONFIG_AVM_ENHANCED */
-
 #else
 
 #include <linux/err.h>
@@ -182,22 +162,8 @@ struct dentry *debugfs_create_atomic_t(const char *name, umode_t mode,
  * want to duplicate the design decision mistakes of procfs and devfs again.
  */
 
-static inline struct dentry *debugfs_lookup(const char *name,
-					    struct dentry *parent)
-{
-	return ERR_PTR(-ENODEV);
-}
-
 static inline struct dentry *debugfs_create_file(const char *name, umode_t mode,
 					struct dentry *parent, void *data,
-					const struct file_operations *fops)
-{
-	return ERR_PTR(-ENODEV);
-}
-
-static inline struct dentry *debugfs_create_file_unsafe(const char *name,
-					umode_t mode, struct dentry *parent,
-					void *data,
 					const struct file_operations *fops)
 {
 	return ERR_PTR(-ENODEV);
@@ -237,8 +203,6 @@ static inline void debugfs_remove(struct dentry *dentry)
 
 static inline void debugfs_remove_recursive(struct dentry *dentry)
 { }
-
-const struct file_operations *debugfs_real_fops(const struct file *filp);
 
 static inline int debugfs_file_get(struct dentry *dentry)
 {
@@ -291,14 +255,6 @@ static inline struct dentry *debugfs_create_u32(const char *name, umode_t mode,
 static inline struct dentry *debugfs_create_u64(const char *name, umode_t mode,
 						struct dentry *parent,
 						u64 *value)
-{
-	return ERR_PTR(-ENODEV);
-}
-
-static inline struct dentry *debugfs_create_ulong(const char *name,
-						umode_t mode,
-						struct dentry *parent,
-						unsigned long *value)
 {
 	return ERR_PTR(-ENODEV);
 }
@@ -404,26 +360,6 @@ static inline ssize_t debugfs_write_file_bool(struct file *file,
 {
 	return -ENODEV;
 }
-
-#if defined(CONFIG_AVM_ENHANCED)
-
-static inline int add_simple_debugfs_file(
-		const char *fname __maybe_unused,
-		struct dentry *parent __maybe_unused,
-		int (*kernel_input) (char *, void *) __maybe_unused,
-		void (*kernel_output) (struct seq_file *, void *) __maybe_unused,
-		void *priv_data __maybe_unused)
-{
-	return 0;
-}
-
-static inline void remove_simple_debugfs_file(
-					struct dentry *this __maybe_unused)
-{
-	return;
-}
-
-#endif /* CONFIG_AVM_ENHANCED */
 
 #endif
 

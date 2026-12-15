@@ -25,7 +25,6 @@
 #include <linux/of.h>
 
 #include "core.h"
-#include "card.h"
 #include "sdio_cis.h"
 #include "sdio_bus.h"
 
@@ -139,7 +138,7 @@ static int sdio_bus_probe(struct device *dev)
 		return -ENODEV;
 
 	ret = dev_pm_domain_attach(dev, false);
-	if (ret)
+	if (ret == -EPROBE_DEFER)
 		return ret;
 
 	/* Unbound SDIO functions are always suspended.
@@ -264,7 +263,8 @@ static void sdio_release_func(struct device *dev)
 {
 	struct sdio_func *func = dev_to_sdio_func(dev);
 
-	sdio_free_func_cis(func);
+	if (!(func->card->quirks & MMC_QUIRK_NONSTD_SDIO))
+		sdio_free_func_cis(func);
 
 	kfree(func->info);
 	kfree(func->tmpbuf);
