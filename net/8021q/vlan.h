@@ -1,3 +1,9 @@
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */ 
+
 #ifndef __BEN_VLAN_802_1Q_INC__
 #define __BEN_VLAN_802_1Q_INC__
 
@@ -74,6 +80,10 @@ struct vlan_dev_priv {
 	struct vlan_pcpu_stats __percpu		*vlan_pcpu_stats;
 #ifdef CONFIG_NET_POLL_CONTROLLER
 	struct netpoll				*netpoll;
+#endif
+#if defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN) || defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN_MODULE)
+	/* Whether to tag(1) the packet or untag(0) the packet */
+	unsigned short txAction;        
 #endif
 };
 

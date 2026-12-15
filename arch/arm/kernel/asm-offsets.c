@@ -193,5 +193,6 @@ int main(void)
 #endif
   DEFINE(KVM_VTTBR,		offsetof(struct kvm, arch.vttbr));
 #endif
+  DEFINE(THREAD_SIZE_SHIFT,	(PAGE_SHIFT + THREAD_SIZE_ORDER));
   return 0; 
 }

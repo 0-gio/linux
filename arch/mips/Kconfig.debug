@@ -128,4 +128,12 @@ config SPINLOCK_TEST
 	help
 	  Add several files to the debugfs to test spinlock speed.
 
+config BSS_INVAL_DETECT
+	bool "Enable data cache invalidation debugging"
+	depends on VR9 && AVM_ENHANCED
+	default n
+	help
+		Enable detection and reporting of data cache invalidation calls on
+		the kernel's bss.
+		 
 endmenu

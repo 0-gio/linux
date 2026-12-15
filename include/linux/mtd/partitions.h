@@ -63,6 +63,9 @@ struct mtd_part_parser_data {
 	struct device_node *of_node;
 };
 
+#ifdef CONFIG_AVM_ENHANCED
+extern int mtd_refresh_partitions(struct mtd_info *);
+#endif
 
 /*
  * Functions dealing with the various ways of partitioning the space
@@ -84,5 +87,8 @@ int mtd_add_partition(struct mtd_info *master, char *name,
 		      long long offset, long long length);
 int mtd_del_partition(struct mtd_info *master, int partno);
 uint64_t mtd_get_device_size(const struct mtd_info *mtd);
+
+// AVM/TKL: needed for setting up panic mode
+struct mtd_info *get_mtd_part_master(struct mtd_info *mtd);
 
 #endif
