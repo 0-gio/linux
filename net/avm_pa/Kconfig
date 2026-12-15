@@ -11,6 +11,30 @@ config AVM_PA
 
 	  If unsure, say N.
 
+config AVM_PA_NAPI_WEIGHT
+	int "NAPI queueing weight"
+	default 64
+	depends on AVM_PA
+	help
+	  Strongly suggest to keep it at 64, the typical NAPI weight used throughout
+	  all drivers even for 10Gbps and faster speeds.
+
+	  Some vendor drivers use higher budgets and may overfill the receive queue
+	  in avm_pa. Adapting to those higher budgets avoids packet drops.
+
+config AVM_PA_NAPI_MAX_BACKLOG
+	int "NAPI queueing backlog limit"
+	default 500
+	depends on AVM_PA
+	help
+	  Limit applied to queues that are processed via NAPI. Queue limits should
+	  normally not be reached but exist as a safety net against OOM.
+
+	  Realtime session bypass any queueing and therefore not subject to the
+	  backlog limit.
+
+	  Keep at 500 without strong evidence that a higher limit actually helps.
+
 config AVM_PA_RPS
 	bool "AVM PA Receive Packet Steering"
 	depends on AVM_PA
