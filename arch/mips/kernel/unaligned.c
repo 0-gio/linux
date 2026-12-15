@@ -633,19 +633,19 @@ fault:
 		return;
 
 	die_if_kernel("Unhandled kernel unaligned access", regs);
-	force_sig(SIGSEGV, current);
+	send_sig(SIGSEGV, current, 1);
 
 	return;
 
 sigbus:
 	die_if_kernel("Unhandled kernel unaligned access", regs);
-	force_sig(SIGBUS, current);
+	send_sig(SIGBUS, current, 1);
 
 	return;
 
 sigill:
 	die_if_kernel("Unhandled kernel unaligned access or invalid instruction", regs);
-	force_sig(SIGILL, current);
+	send_sig(SIGILL, current, 1);
 }
 
 int print_mem_config(struct mm_struct *mmm, unsigned long addr) {
@@ -827,14 +827,15 @@ static int proc_alignment_write(struct file *file, const char __user *buffer,
 static int __init alignment_init(void)
 {
 	struct proc_dir_entry *res;
+
 	res = proc_mkdir("cpu", NULL);
-	if (!res) {
+	if (!res)
 		return -ENOMEM;
-    }
+
 	res = create_proc_entry("alignment", S_IWUSR | S_IRUGO, res);
-	if (!res) {
+	if (!res)
 		return -ENOMEM;
-    }
+
 	res->read_proc = proc_alignment_read;
 	res->write_proc = proc_alignment_write;
 

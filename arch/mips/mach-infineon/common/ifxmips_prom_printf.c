@@ -61,3 +61,9 @@ void prom_printf(const char * fmt, ...)
     }
 }
 EXPORT_SYMBOL(prom_printf);
+
+#ifdef CONFIG_DEBUG_LL
+void printascii(const char *string) {
+    prom_printf("%s", string);
+}
+#endif

@@ -2,7 +2,6 @@
  *
  *   Copyright (C) 1991, 1992 Linus Torvalds
  *   Copyright 2007 rPath, Inc. - All Rights Reserved
- *   Copyright 2009 Intel Corporation; author H. Peter Anvin
  *
  *   This file is part of the Linux kernel, and is made available under
  *   the terms of the GNU General Public License version 2.
@@ -23,23 +22,24 @@
 
 void __attribute__((section(".inittext"))) putchar(int ch)
 {
-	struct biosregs ireg;
+	unsigned char c = ch;
 
-	if (ch == '\n')
+	if (c == '\n')
 		putchar('\r');	/* \n -> \r\n */
 
-	initregs(&ireg);
-	ireg.bx = 0x0007;
-	ireg.cx = 0x0001;
-	ireg.ah = 0x0e;
-	ireg.al = ch;
-	intcall(0x10, &ireg, NULL);
+	/* int $0x10 is known to have bugs involving touching registers
+	   it shouldn't.  Be extra conservative... */
+	asm volatile("pushal; pushw %%ds; int $0x10; popw %%ds; popal"
+		     : : "b" (0x0007), "c" (0x0001), "a" (0x0e00|ch));
 }
 
 void __attribute__((section(".inittext"))) puts(const char *str)
 {
-	while (*str)
+	int n = 0;
+	while (*str) {
 		putchar(*str++);
+		n++;
+	}
 }
 
 /*
@@ -49,13 +49,14 @@ void __attribute__((section(".inittext"))) puts(const char *str)
 
 static u8 gettime(void)
 {
-	struct biosregs ireg, oreg;
+	u16 ax = 0x0200;
+	u16 cx, dx;
 
-	initregs(&ireg);
-	ireg.ah = 0x02;
-	intcall(0x1a, &ireg, &oreg);
+	asm volatile("int $0x1a"
+		     : "+a" (ax), "=c" (cx), "=d" (dx)
+		     : : "ebx", "esi", "edi");
 
-	return oreg.dh;
+	return dx >> 8;
 }
 
 /*
@@ -63,24 +64,19 @@ static u8 gettime(void)
  */
 int getchar(void)
 {
-	struct biosregs ireg, oreg;
+	u16 ax = 0;
+	asm volatile("int $0x16" : "+a" (ax));
 
-	initregs(&ireg);
-	/* ireg.ah = 0x00; */
-	intcall(0x16, &ireg, &oreg);
-
-	return oreg.al;
+	return ax & 0xff;
 }
 
 static int kbd_pending(void)
 {
-	struct biosregs ireg, oreg;
-
-	initregs(&ireg);
-	ireg.ah = 0x01;
-	intcall(0x16, &ireg, &oreg);
-
-	return !(oreg.eflags & X86_EFLAGS_ZF);
+	u8 pending;
+	asm volatile("int $0x16; setnz %0"
+		     : "=qm" (pending)
+		     : "a" (0x0100));
+	return pending;
 }
 
 void kbd_flush(void)

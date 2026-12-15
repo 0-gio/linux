@@ -37,7 +37,7 @@ static const char uart_avm_name[] = "uart avm asc";
 static void uart_avm_stop_tx(struct uart_port *port) {
 	if (tx_enabled(port)) {
 		struct ifx_asc_port_priv *port_priv_data = port->private_data;
-		disable_irq_nosync(port_priv_data->tir);
+		disable_irq(port_priv_data->tir);
 		tx_enabled(port) = 0;
 	}
 }
@@ -53,7 +53,7 @@ static void uart_avm_start_tx(struct uart_port *port) {
 static void uart_avm_stop_rx(struct uart_port *port) {
 	if (rx_enabled(port)) {
 		struct ifx_asc_port_priv *port_priv_data = port->private_data;
-		disable_irq_nosync(port_priv_data->rir);
+		disable_irq(port_priv_data->rir);
 		rx_enabled(port) = 0;
 	}
 }
@@ -66,9 +66,8 @@ static irqreturn_t uart_avm_rx_chars(int irq, void *dev_id) {
 	struct uart_port *port = dev_id;
     ifx_asc_port_priv_t *priv = port->private_data;
     ifx_asc_reg_t *asc_reg = priv->base;
-
-    struct uart_state *ustate = port->state;
-    struct tty_struct *tty = ustate->port.tty;
+    struct uart_info *info = port->info;
+    struct tty_struct *tty = info->port.tty;
     unsigned int ch = 0, rsr = 0, fifocnt;
     char flag;
 
@@ -143,8 +142,7 @@ ignore_char:
 
 static irqreturn_t uart_avm_tx_chars(int irq, void *dev_id) {
 	struct uart_port *port = dev_id;
-    struct uart_state *ustate = port->state; 
-	struct circ_buf *xmit = &ustate->xmit;
+	struct circ_buf *xmit = &port->info->xmit;
     ifx_asc_port_priv_t *priv = port->private_data;
     ifx_asc_reg_t *asc_reg = priv->base;
 	int fifocnt;
@@ -219,10 +217,6 @@ static int uart_avm_startup(struct uart_port *port){
 	/* block the IRQs */
     local_irq_save(flags);
 
-#if defined(CONFIG_AR9)
-    UART0_PMU_SETUP(IFX_PMU_ENABLE);
-#endif /*--- #if defined(CONFIG_AR9) ---*/
-
     /* disable ASC TBIR interrupts in module */
     asc_reg->asc_irnen &= ~IFX_ASC_IRQ_LINE_TBIR;
 
@@ -288,7 +282,6 @@ static void uart_avm_set_termios(struct uart_port *port, struct ktermios *termio
     unsigned int cflag = termios->c_cflag;
     unsigned int f_chg = F_SIZE_CHG | F_BAUDRATE_CHG;
 	struct ifx_asc_port_priv *port_priv_data = port->private_data;
-    struct uart_state *ustate = port->state; 
     ifx_asc_reg_t *asc_reg;
     u32 word_length = 0;
     u32 baudrate = 0;
@@ -343,8 +336,8 @@ static void uart_avm_set_termios(struct uart_port *port, struct ktermios *termio
                 get_fdv_and_reload_value(baudrate, &fdv, &reload);
 				port_priv_data->baudrate = baudrate;
             }
-			if (port && ustate && ustate->port.tty) {
-				struct tty_struct *tty = ustate->port.tty; 
+			if (port->info && port->info->port.tty) {
+				struct tty_struct *tty = port->info->port.tty;
 				unsigned int b = port->uartclk / (16 * quot);
 				printk("[%s] baudrate=%d, quot=%d, fdv=%d, reload=%d, b=%d\n", __FUNCTION__, baudrate, quot, fdv, reload, b);
 				tty_encode_baud_rate(tty, baudrate, baudrate);			// TODO ist das notwendig?

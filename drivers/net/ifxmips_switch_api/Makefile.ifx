@@ -1,7 +1,7 @@
 #
 # Makefile for the switch api
 #
-EXTRA_CFLAGS := -I$(srctree)/include/switch_api
+EXTRA_CFLAGS := -I$(TOPDIR)/include/switch_api
 ifeq ($(CONFIG_AMAZON_S),y)
 EXTRA_CFLAGS += -DAR9
 endif

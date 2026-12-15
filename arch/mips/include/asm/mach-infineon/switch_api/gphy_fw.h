@@ -14,9 +14,8 @@
 #ifndef _GPHY_FW_H_
 #define _GPHY_FW_H_
 
-#ifndef GPHY_FW_LEN
-    #define GPHY_FW_LEN		(64 * 1024)
-#endif /*--- #ifndef GPHY_FW_LEN ---*/
-#define GPHY_FW_LEN_D	(128 * 1024)
-
+#define GPHY_FW_LEN 			65536
+#define GPHY_FW_LEN_D			131072
+char gphy_ge_fw_data[GPHY_FW_LEN];
+char gphy_fe_fw_data[GPHY_FW_LEN];
 #endif /* _GPHY_FW_H_  */

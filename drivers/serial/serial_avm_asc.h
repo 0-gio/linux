@@ -269,7 +269,6 @@ static ifx_asc_port_priv_t ifx_asc_port_priv[NR_UARTS] = {
 
 #elif defined(CONFIG_AR9) /*--- #if defined(CONFIG_VR9) ---*/
 #include <ar9/ar9.h>
-#include <ifx_pmu.h>
 #define NR_UARTS		2
 #define CONSOLE_UART	1
 static ifx_asc_port_priv_t ifx_asc_port_priv[NR_UARTS] = {

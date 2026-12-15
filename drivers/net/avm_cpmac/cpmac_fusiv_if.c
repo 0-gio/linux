@@ -15,7 +15,7 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-#if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185)
+#if defined(CONFIG_FUSIV_VX180)
 
 #include <linux/delay.h>
 #include <linux/skbuff.h>
@@ -185,6 +185,9 @@ EXPORT_SYMBOL(cpmac_fusiv_open);
 \*------------------------------------------------------------------------------------------*/
 void cpmac_fusiv_if_rx(struct sk_buff *skb) {
     cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio;
+#   ifdef CONFIG_AVM_PA
+    cpmac_priv_t *cpmac_priv = cpmac_global.cpphy[0].cpmac_priv;
+#   endif /*--- #ifdef CONFIG_AVM_PA ---*/
     unsigned char port, is_wan = 0;
     struct net_device *p_dev;
 
@@ -196,7 +199,7 @@ void cpmac_fusiv_if_rx(struct sk_buff *skb) {
               skb->data);
 
 #   ifdef CONFIG_AVM_PA
-    if(avm_pa_dev_receive(AVM_PA_DEVINFO(skb->dev), skb) == 0)
+    if(avm_pa_dev_receive(AVM_PA_DEVINFO(cpmac_priv->owner), skb) == 0)
         return; /* skb accelarated */
 #   endif /*--- #ifdef CONFIG_AVM_PA ---*/
 
@@ -346,5 +349,5 @@ void cpmac_fusiv_set_port_speed(unsigned char port,
     cpmac_global.cpphy[cpmac_global.map_port_to_instance[port]].cpmac_priv->fusiv.set_port_speed(port, speed_bits, fullduplex);
 }
 
-#endif /*--- #if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) ---*/
+#endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 

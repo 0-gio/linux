@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,...,2012 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,...,2011 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -29,7 +29,6 @@ void ar_ar8226_deinit(cpphy_mdio_t *mdio);
 void ar_ar8316_deinit(cpphy_mdio_t *mdio);
 void ar8216_ar_init(void);
 void ar8216_ar_deinit(void);
-void ar8216_ar_del_port(cpphy_mdio_t *mdio, unsigned char port);
 void ar_vlan_fbox_reset (cpphy_mdio_t *mdio);
 unsigned int ar_check_link_orig(cpphy_mdio_t *mdio);
 unsigned int ar_check_link_emv(cpphy_mdio_t *mdio);

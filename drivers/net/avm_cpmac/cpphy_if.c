@@ -50,7 +50,7 @@
 #include "cpphy_ar8216.h"
 #include "cpphy_switch.h"
 
-#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
+#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -166,6 +166,8 @@ void cpphy_if_tx_complete(cpphy_cppi_t *cppi,
     unsigned int enough_free;
     unsigned int prio_queue;
 
+    cppi->TxLastCompleted = jiffies;
+
     if(skb == NULL) {
         DEB_ERR("[%s] skb is NULL!\n", __FUNCTION__);
         return;
@@ -175,11 +177,10 @@ void cpphy_if_tx_complete(cpphy_cppi_t *cppi,
 
     if(status == CPMAC_ERR_NOERR) {
         /*--- DEB_TRC("[%s] %u bytes sent\n",__FUNCTION__,  skb->len); ---*/
-        cppi->TxLastCompleted = jiffies;
         cpmac_priv->net_dev_stats.tx_packets++;
         cpmac_priv->net_dev_stats.tx_bytes += skb->len;
     } else {
-        DEB_INFO("[%s] %u bytes dropped (%u)\n", __FUNCTION__, skb->len, status);
+        DEB_WARN("[%s] %u bytes dropped (%u)\n", __FUNCTION__, skb->len, status);
         cpmac_priv->local_stats_tx_errors++;
     }
 
@@ -339,7 +340,7 @@ static void log_to_dmaqueue(int priority) {
 }
 #endif /*--- #if defined(CPMAC_DMA_TX_PRIOQUEUE_DEBUG) ---*/
 
-#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -375,7 +376,7 @@ unsigned int cpphy_if_check_external_tagging(cpphy_cppi_t *cppi, cpphy_tcb_t *tc
 }
 
 
-#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
+#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -804,5 +805,5 @@ void cpphy_if_deinit(cpmac_phy_handle_t phy_handle) {
     release_mem_region(p_dev->base_addr, cpmac_priv->dev_size);
 }
 
-#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 

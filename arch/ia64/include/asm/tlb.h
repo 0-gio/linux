@@ -236,22 +236,22 @@ do {							\
 	__tlb_remove_tlb_entry(tlb, ptep, addr);	\
 } while (0)
 
-#define pte_free_tlb(tlb, ptep, address)		\
+#define pte_free_tlb(tlb, ptep)				\
 do {							\
 	tlb->need_flush = 1;				\
-	__pte_free_tlb(tlb, ptep, address);		\
+	__pte_free_tlb(tlb, ptep);			\
 } while (0)
 
-#define pmd_free_tlb(tlb, ptep, address)		\
+#define pmd_free_tlb(tlb, ptep)				\
 do {							\
 	tlb->need_flush = 1;				\
-	__pmd_free_tlb(tlb, ptep, address);		\
+	__pmd_free_tlb(tlb, ptep);			\
 } while (0)
 
-#define pud_free_tlb(tlb, pudp, address)		\
+#define pud_free_tlb(tlb, pudp)				\
 do {							\
 	tlb->need_flush = 1;				\
-	__pud_free_tlb(tlb, pudp, address);		\
+	__pud_free_tlb(tlb, pudp);			\
 } while (0)
 
 #endif /* _ASM_IA64_TLB_H */

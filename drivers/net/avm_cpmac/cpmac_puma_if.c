@@ -79,30 +79,24 @@ void cpmac_puma_init(struct net_device *dev __attribute__ ((unused)),
         puma_phy_dev = phy_dev;
     }
     cpmac_global.cpphy[0].cpmac_priv = &puma_cpmac_priv;
-
-    if(cpmac_global.cpphy[0].config->type == CPMAC_PHY_TYPE_AR8316) {
-        if(request_resource(&gpio_resource, &cpmac_resource_mdio_switch_gpio)) {
-            DEB_ERR("[%s] GPIO resource not available!\n", __FUNCTION__);
-        }
-        local_irq_disable();
-        avm_gpio_ctrl(CPMAC_MAGPIE_MDC, GPIO_PIN, GPIO_OUTPUT_PIN);
-        avm_gpio_out_bit(CPMAC_MAGPIE_MDC, 0);
-        avm_gpio_ctrl(CPMAC_MAGPIE_MDIO, GPIO_PIN, GPIO_OUTPUT_PIN);
-        avm_gpio_out_bit(CPMAC_MAGPIE_MDIO, 1);
-        avm_gpio_ctrl(CPMAC_MAGPIE_RESET, GPIO_PIN, GPIO_OUTPUT_PIN);
-        avm_gpio_out_bit(CPMAC_MAGPIE_RESET, 0);
-        local_irq_enable();
-        msleep(1000);
+    if(request_resource(&gpio_resource, &cpmac_resource_mdio_switch_gpio)) {
+        DEB_ERR("[%s] GPIO resource not available!\n", __FUNCTION__);
     }
-    cpmac_global.cpphy[0].mdio.switch_config.mdio_target = CPMAC_MDIO_TARGET_SWITCH;
+    local_irq_disable();
+    avm_gpio_ctrl(CPMAC_MAGPIE_MDC, GPIO_PIN, GPIO_OUTPUT_PIN);
+    avm_gpio_out_bit(CPMAC_MAGPIE_MDC, 0);
+    avm_gpio_ctrl(CPMAC_MAGPIE_MDIO, GPIO_PIN, GPIO_OUTPUT_PIN);
+    avm_gpio_out_bit(CPMAC_MAGPIE_MDIO, 1);
+    avm_gpio_ctrl(CPMAC_MAGPIE_RESET, GPIO_PIN, GPIO_OUTPUT_PIN);
+    avm_gpio_out_bit(CPMAC_MAGPIE_RESET, 0);
+    local_irq_enable();
+    msleep(1000);
 
     cpmac_global.cpphy[0].f->cpmac_transfer_startstop = cpmac_puma_transfer_startstop;
 
     cpphy_mdio_init(&cpmac_global.cpphy[0]);
 
-    if(cpmac_global.cpphy[0].config->type == CPMAC_PHY_TYPE_AR8316) {
-        ar_ar8316_mac5_enable(&cpmac_global.cpphy[0].mdio, 0);
-    }
+    ar_ar8316_mac5_enable(&cpmac_global.cpphy[0].mdio, 0);
 }
 EXPORT_SYMBOL(cpmac_puma_init);
 
@@ -111,7 +105,7 @@ EXPORT_SYMBOL(cpmac_puma_init);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpmac_puma_set_dev(struct net_device *dev) {
-    DEB_TRC("[%s] '%s'\n", __FUNCTION__, dev->name);
+    DEB_TRC("[%s]\n", __FUNCTION__);
     puma_cpmac_priv.owner = dev;
 }
 
@@ -126,10 +120,6 @@ EXPORT_SYMBOL(cpmac_puma_set_dev);
 \*------------------------------------------------------------------------------------------*/
 void cpmac_magpie_reset(enum avm_cpmac_magpie_reset value) {
     cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio;
-
-    if(cpmac_global.cpphy[0].config->type != CPMAC_PHY_TYPE_AR8316) {
-        return;
-    }
 
     if(   (value == CPMAC_MAGPIE_RESET_ON)
        || (value == CPMAC_MAGPIE_RESET_PULSE)) {
@@ -312,42 +302,17 @@ EXPORT_SYMBOL(cpmac_puma_set_puma_functions);
 void cpmac_puma_open(void) {
     DEB_INFOTRC("[%s]\n", __FUNCTION__);
 
-    if(cpmac_global.cpphy[0].is_open == 0) {
-        cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio;
-
-        cpmac_global.cpphy[0].is_open = 1;
-
-        /* TODO Find cleaner solution for the power on */
-        cpphy_mgmt_work_stop(&cpmac_global.cpphy[0].mdio);
-        cpphy_mgmt_global_power_set(CPPHY_POWER_GLOBAL_ON);
-        cpphy_mgmt_process_global_power(&cpmac_global.cpphy[0].mdio);
-        cpphy_mgmt_work_start(&cpmac_global.cpphy[0].mdio);
-        cpphy_mgmt_work_schedule(&cpmac_global.cpphy[0].mdio, 0, 0);
-
-        if(strcmp(puma_cpmac_priv.owner->name, "eth0") == 0) {
-            mdio->switch_config.devices = 1;
-            mdio->switch_config.device[0].net_device = puma_cpmac_priv.owner;
-            mdio->switch_config.device[0].portset = 0x1;
-        }
-    }
-}
-EXPORT_SYMBOL(cpmac_puma_open);
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void cpmac_puma_close(void) {
-    DEB_INFOTRC("[%s]\n", __FUNCTION__);
-
-    cpmac_global.cpphy[0].is_open = 0;
+    cpmac_global.cpphy[0].is_open = 1;
 
     /* TODO Find cleaner solution for the power on */
     cpphy_mgmt_work_stop(&cpmac_global.cpphy[0].mdio);
-    cpphy_mgmt_global_power_set(CPPHY_POWER_GLOBAL_OFF);
+    cpphy_mgmt_global_power_set(CPPHY_POWER_GLOBAL_ON);
     cpphy_mgmt_process_global_power(&cpmac_global.cpphy[0].mdio);
     cpphy_mgmt_work_start(&cpmac_global.cpphy[0].mdio);
-    cpphy_mgmt_work_schedule(&cpmac_global.cpphy[0].mdio, 0, 0);
+    cpphy_mgmt_work_schedule(&cpmac_global.cpphy[0].mdio, CPMAC_WORK_TICK, 0);
+
 }
-EXPORT_SYMBOL(cpmac_puma_close);
+EXPORT_SYMBOL(cpmac_puma_open);
 
 #ifdef CONFIG_TI_DEVICE_PROTOCOL_HANDLING
 extern int ti_protocol_handler (struct net_device* dev, struct sk_buff *skb);

@@ -575,9 +575,9 @@ static cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_c
 
     /* Make sure, that nothing works in parallel */
     cpphy_mgmt_work_stop(mdio);
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) /* There is no tasklet in the FUSIV */
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /* There is no tasklet in the FUSIV */
     tasklet_disable(&mdio->cpmac_priv->tasklet);
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
     if(mdio->f->cpmac_transfer_startstop) {
         mdio->f->cpmac_transfer_startstop(0);
     }
@@ -699,9 +699,9 @@ static cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_c
                     switch_config->assigned_vids[i]);
     }
     DEB_TRC("\n[%s] done\n", __FUNCTION__);
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) /* There is no tasklet in the FUSIV */
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /* There is no tasklet in the FUSIV */
     tasklet_enable(&mdio->cpmac_priv->tasklet);
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
     if(mdio->f->cpmac_transfer_startstop) {
         mdio->f->cpmac_transfer_startstop(1);
     }

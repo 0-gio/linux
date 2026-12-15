@@ -1,0 +1,50 @@
+cmd_arch/mips/mm/cex-gen.o := /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7390/archiv/tmp-Fritz_Box_7390-gcc_x86_64/usr/bin/mips-linux-gcc -Wp,-MD,arch/mips/mm/.cex-gen.o.d  -nostdinc -isystem /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7390/archiv/tmp-iks-gcc_x86_64/usr/bin/../lib/gcc/mips-unknown-linux-uclibc/4.6.1/include -D__KERNEL__ -Iinclude  -I/home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/arch/mips/include -include include/linux/autoconf.h  -DNEW_CONFIG -I/home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/include -D__ASSEMBLY__ -ffunction-sections -freorder-blocks-and-partition -Werror-implicit-function-declaration -falign-functions=32 -falign-loops=32 -falign-jumps=32 -mabi=32 -G 0 -mno-abicalls -fno-pic -pipe -msoft-float -ffreestanding  -march=24kc -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32 -Wa,-march=24kc -Wa,--trap -I/home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/arch/mips/include/asm/mach-fusiv -I/home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/arch/mips/include/asm/mach-generic     -c -o arch/mips/mm/cex-gen.o arch/mips/mm/cex-gen.S
+
+deps_arch/mips/mm/cex-gen.o := \
+  arch/mips/mm/cex-gen.S \
+  /home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/arch/mips/include/asm/asm.h \
+    $(wildcard include/config/printk.h) \
+    $(wildcard include/config/cpu/has/prefetch.h) \
+    $(wildcard include/config/sgi/ip28.h) \
+  /home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/arch/mips/include/asm/sgidefs.h \
+  /home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/arch/mips/include/asm/regdef.h \
+  /home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/arch/mips/include/asm/mipsregs.h \
+    $(wildcard include/config/cpu/vr41xx.h) \
+    $(wildcard include/config/page/size/4kb.h) \
+    $(wildcard include/config/page/size/16kb.h) \
+    $(wildcard include/config/page/size/64kb.h) \
+    $(wildcard include/config/mips/mt/smtc.h) \
+  include/linux/linkage.h \
+  include/linux/compiler.h \
+    $(wildcard include/config/enable/must/check.h) \
+    $(wildcard include/config/enable/warn/deprecated.h) \
+  /home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/arch/mips/include/asm/linkage.h \
+  /home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/arch/mips/include/asm/hazards.h \
+    $(wildcard include/config/cpu/mipsr2.h) \
+    $(wildcard include/config/cpu/mipsr1.h) \
+    $(wildcard include/config/cpu/r10000.h) \
+    $(wildcard include/config/cpu/rm9000.h) \
+    $(wildcard include/config/cpu/sb1.h) \
+  /home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/arch/mips/include/asm/war.h \
+    $(wildcard include/config/cpu/r4000/workarounds.h) \
+    $(wildcard include/config/cpu/r4400/workarounds.h) \
+    $(wildcard include/config/cpu/daddi/workarounds.h) \
+  /home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/arch/mips/include/asm/mach-fusiv/war.h \
+  /home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/arch/mips/include/asm/stackframe.h \
+    $(wildcard include/config/cpu/r3000.h) \
+    $(wildcard include/config/cpu/tx39xx.h) \
+    $(wildcard include/config/cpu/has/smartmips.h) \
+    $(wildcard include/config/32bit.h) \
+    $(wildcard include/config/smp.h) \
+    $(wildcard include/config/64bit.h) \
+  include/linux/threads.h \
+    $(wildcard include/config/nr/cpus.h) \
+    $(wildcard include/config/base/small.h) \
+  /home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/arch/mips/include/asm/asmmacro.h \
+  /home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/arch/mips/include/asm/asmmacro-32.h \
+  include/asm/asm-offsets.h \
+  /home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/arch/mips/include/asm/fpregdef.h \
+
+arch/mips/mm/cex-gen.o: $(deps_arch/mips/mm/cex-gen.o)
+
+$(deps_arch/mips/mm/cex-gen.o):

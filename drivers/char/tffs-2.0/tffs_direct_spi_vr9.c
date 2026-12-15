@@ -44,9 +44,7 @@
 #define DebugPrintf(...)
 #endif
 
-#ifndef BIT
-    #define BIT(x)              (1 << (x))
-#endif /*--- #ifndef BIT ---*/
+#define BIT(x)              (1 << (x))
 #define WAIT()              while (SPI->STAT.Bits.bsy)
 
 #define IFX_SSC_PHY_BASE              (KSEG1 | 0x1E100800)

@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2008,2009,...,2012 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2008,2009,...,2011 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -513,7 +513,7 @@ static void ar8216_reset_vlans(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void wait_for_vlan_table(cpphy_mdio_t *mdio) {
+static void add_vlan_vid(cpphy_mdio_t *mdio, unsigned int vid, unsigned int mem_mask) {
     unsigned int status;
 
     do {
@@ -524,49 +524,25 @@ static void wait_for_vlan_table(cpphy_mdio_t *mdio) {
             /*--- return; ---*/
         /*--- } ---*/
         if(status & VLAN_TABLE_1_VT_BUSY) {
-            DEB_TRC("[%s] VLAN_TABLE_1_VT_BUSY !\n", __FUNCTION__);
+            printk(KERN_ERR "VLAN_TABLE_1_VT_BUSY !\n");
             schedule();
         }
     } while(status & VLAN_TABLE_1_VT_BUSY);
-}
 
+    ar8216_mdio_write32(mdio, AR8216_GLOBAL_VLAN_TABLE_2, 0 /*--- 0x0000081f); ---*/   
+            | VLAN_TABLE_2_VID_MEM_VALUE(mem_mask)
+            | VLAN_TABLE_2_VT_VALID           
+            );
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static void del_vlan_vid(cpphy_mdio_t *mdio, unsigned int vid) {
-    wait_for_vlan_table(mdio);
-
-    ar8216_mdio_write32(mdio,
-                        AR8216_GLOBAL_VLAN_TABLE_1, 
-                        0
-                        | VLAN_TABLE_1_VT_FUNC_VALUE(VLAN_TABLE_FUNC_PURGE_ENTRY)
-                        | VLAN_TABLE_1_VT_BUSY
-                        | VLAN_TABLE_1_VID_VALUE(vid)
-                       );
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static void add_vlan_vid(cpphy_mdio_t *mdio, unsigned int vid, unsigned int mem_mask) {
-    del_vlan_vid(mdio, vid);
-
-    wait_for_vlan_table(mdio);
-
-    ar8216_mdio_write32(mdio,
-                        AR8216_GLOBAL_VLAN_TABLE_2,
-                        0
-                        | VLAN_TABLE_2_VID_MEM_VALUE(mem_mask)
-                        | VLAN_TABLE_2_VT_VALID           
-                       );
-
-    ar8216_mdio_write32(mdio,
-                        AR8216_GLOBAL_VLAN_TABLE_1, 
-                        0
-                        | VLAN_TABLE_1_VT_FUNC_VALUE(VLAN_TABLE_FUNC_LOAD_ENTRY)
-                        | VLAN_TABLE_1_VT_BUSY
-                        | VLAN_TABLE_1_VID_VALUE(vid)
-                       );
+    ar8216_mdio_write32(mdio, AR8216_GLOBAL_VLAN_TABLE_1, 0 /*--- 0x0001000a); ---*/
+            | VLAN_TABLE_1_VT_FUNC_VALUE(0x2)  /*--- load entry ---*/
+            | VLAN_TABLE_1_VT_BUSY
+            /*--- | VLAN_TABLE_1_VT_FULL_VIO ---*/
+            /*--- | VLAN_TABLE_1_VT_PORT_NUM_VALUE(0) ---*/
+            | VLAN_TABLE_1_VID_VALUE(vid)
+            /*--- | VLAN_TABLE_1_VT_PRI_VALUE(0) ---*/
+            /*--- | VLAN_TABLE_1_VT_PRI_EN ---*/
+            );
 }
 
 
@@ -678,15 +654,14 @@ void ar_ar8216_init(cpphy_mdio_t *mdio) {
 
         DEB_WARN("[%s] Recognized AR8226 without HWSubRevision!\n", __FUNCTION__);
         cpmac_global.cpphy[mdio->phy_num].config->type = CPMAC_PHY_TYPE_AR8226;
-#       if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
+#       if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
         mdio->f->set_wan_keep_tagging    = adm_set_wan_keep_tagging;
         mdio->f->switch_wan_keep_tagging = adm_switch_wan_keep_tagging_ar8x16;
-#       endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#       endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
         mdio->f->check_link             = ar_check_link_orig;
         mdio->f->init_phy               = ar_ar8226_init;
         mdio->f->dump_counters          = ar8316_dump_counters;
         mdio->f->deinit_phy             = ar_ar8226_deinit;
-        mdio->f->set_igmp_fwd           = cpphy_ar8216_set_igmp_fwd;
         mdio->f->mgmt_check_link        = cpphy_mgmt_check_link_orig;
         mdio->f->switch_port_power      = ar8316_switch_port_power;
         mdio->switch_config.max_vid_groups = 16;
@@ -750,8 +725,6 @@ void ar_ar8216_init(cpphy_mdio_t *mdio) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar_ar8226_init(cpphy_mdio_t *mdio) {
-    unsigned int tmp;
-
     ar8216_softreset(mdio);
 
     ar_generic_init(mdio);
@@ -771,13 +744,7 @@ void ar_ar8226_init(cpphy_mdio_t *mdio) {
     ar8216_mdio_write32(mdio, 0x0,  0x0201);
     ar8216_mdio_write32(mdio, 0x04, 0x80000400);
     ar8216_mdio_write32(mdio, 0x10, 0x80061B20);
-    ar8216_mdio_write32(mdio, 0x2c, 0xfe7f7f7f);
-
-    /* Configure to forward IGMP packets to the CPU instead of copying, IF
-     * forwarding gets enabled in port control */
-    tmp = ar8216_mdio_read32(mdio, AR8316_QM_CONTROL);
-    tmp &= ~(AR8316_QM_CONTROL_IGMP_COPY_EN);
-    ar8216_mdio_write32(mdio, AR8316_QM_CONTROL, tmp);
+    ar8216_mdio_write32(mdio, 0x2c, 0xfe7f007f);
 
     if(mdio->f->ar_work_item) {
         cpphy_mgmt_work_add(mdio, CPMAC_WORK_UPDATE_MAC_TABLE, mdio->f->ar_work_item, CPMAC_ARL_UPDATE_INTERVAL);
@@ -829,13 +796,13 @@ void ar_ar8316_init(cpphy_mdio_t *mdio) {
                         | ATH_PORT_STATUS_RXFLOWEN
                         | ATH_PORT_STATUS_FULLDUPLEX
                        );
-    ar8216_mdio_write32(mdio, AR8216_GLOBAL_CPUPORT, 0x1f0);
+    ar8216_mdio_write32(mdio, AR8216_GLOBAL_CPUPORT, 0xf0);
 
     /*--- ar8216_mdio_write32(mdio, 0x2c, 0x003f003f); ---*/
     /* Define portsets for - broadcasts adresses              *
      *                     - unknown unicast adresses         *
      *                     - IGMP snooping of fast join/leave */
-    ar8216_mdio_write32(mdio, 0x2c, 0x43f3f3f);
+    ar8216_mdio_write32(mdio, 0x2c, 0x3f3f3f);
     ar8216_mdio_write32(mdio,
                         AR8316_GLOBAL_PWR_ON_STRAP,
                           AR8316_GLOBAL_PWR_ON_STRAP_RESERVED
@@ -900,12 +867,6 @@ void ar_ar8316_init(cpphy_mdio_t *mdio) {
         ar8216_mdio_write32(mdio, AR8216_GLOBAL_CONTROL, tmp);
     }
 
-    /* Configure to forward IGMP packets to the CPU instead of copying, IF
-     * forwarding gets enabled in port control */
-    tmp = ar8216_mdio_read32(mdio, AR8316_QM_CONTROL);
-    tmp &= ~(AR8316_QM_CONTROL_IGMP_COPY_EN);
-    ar8216_mdio_write32(mdio, AR8316_QM_CONTROL, tmp);
-
     if(mdio->f->ar_work_item) {
         cpphy_mgmt_work_add(mdio, CPMAC_WORK_UPDATE_MAC_TABLE, mdio->f->ar_work_item, CPMAC_ARL_UPDATE_INTERVAL);
     }
@@ -940,7 +901,7 @@ unsigned int ar_switch_test_link(cpphy_mdio_t *mdio, unsigned char port) {
         link = 0;
     } else {
         /* Check real time link information */
-        status = mdio_read(mdio, port, AR8216_MII_PHY_STATUS);
+        status = mdio_read(mdio, port, 0x11);
         link = (status & ATHR_PHY_STATUS_LINK) ? 1 : 0;
     }
 
@@ -961,8 +922,6 @@ unsigned int ar_switch_test_link(cpphy_mdio_t *mdio, unsigned char port) {
             case 2: cpmac_global.event_data.port[port].speed = avm_event_ethernet_speed_1G; break;
             default: /* Nothing to change */ break;
         }
-    } else {
-        ar8216_ar_del_port(mdio, port + 1);
     }
     cpmac_global.event_data.port[port].fullduplex = (status & ATHR_PHY_STATUS_DUPLEX) ? 1 : 0;
 
