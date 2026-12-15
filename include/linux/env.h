@@ -16,7 +16,8 @@ extern unsigned int davinci_revision[5];
 enum _env_location {
     ENV_LOCATION_FLASH = 0,
     ENV_LOCATION_PHY_RAM = 1,
-    ENV_LOCATION_VIRT_RAM = 2
+    ENV_LOCATION_VIRT_RAM = 2,
+    ENV_LOCATION_AVM_CONF = 3
 };
 
 #if IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT)

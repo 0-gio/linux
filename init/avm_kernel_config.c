@@ -3,7 +3,7 @@
 #include <asm/prom.h>
 
 struct _avm_kernel_config **avm_kernel_config;
-struct avm_firmware_build_info *avm_fw_build_info;
+struct _avm_kernel_version_info *avm_kernel_version_info;
 struct _avm_kernel_urlader_env *avm_kernel_urlader_env;
 struct _avm_kernel_module_memory_config *avm_kernel_module_memory_config;
 unsigned char *avm_kernel_config_device_tree[avm_subrev_max];
@@ -42,7 +42,7 @@ void init_avm_kernel_config(void) {
 	    case avm_kernel_config_tags_version_info:
                 pr_err("[%s] %s: version info entry\n", __func__,
                         intro);
-                avm_fw_build_info = (struct avm_firmware_build_info *)p->config;
+                avm_kernel_version_info = (struct _avm_kernel_version_info *)(p->config);
 		break;
             case avm_kernel_config_tags_last:
                 return;

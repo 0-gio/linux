@@ -42,22 +42,20 @@ config MTD_SM_COMMON
 	default n
 
 config MTD_NAND_DENALI
-        tristate "Support Denali NAND controller"
-        help
-	  Enable support for the Denali NAND controller.  This should be
-	  combined with either the PCI or platform drivers to provide device
-	  registration.
+	tristate
 
 config MTD_NAND_DENALI_PCI
         tristate "Support Denali NAND controller on Intel Moorestown"
-	depends on PCI && MTD_NAND_DENALI
+	select MTD_NAND_DENALI
+	depends on HAS_DMA && PCI
         help
           Enable the driver for NAND flash on Intel Moorestown, using the
           Denali NAND controller core.
 
 config MTD_NAND_DENALI_DT
 	tristate "Support Denali NAND controller as a DT device"
-	depends on HAVE_CLK && MTD_NAND_DENALI
+	select MTD_NAND_DENALI
+	depends on HAS_DMA && HAVE_CLK
 	help
 	  Enable the driver for NAND flash on platforms using a Denali NAND
 	  controller as a DT device.
@@ -74,10 +72,12 @@ config MTD_NAND_DENALI_SCRATCH_REG_ADDR
           boards, the scratch register is at 0xFF108018.
 
 config MTD_NAND_GPIO
-	tristate "GPIO NAND Flash driver"
-	depends on GPIOLIB && ARM
+	tristate "GPIO assisted NAND Flash driver"
+	depends on GPIOLIB || COMPILE_TEST
 	help
-	  This enables a GPIO based NAND flash driver.
+	  This enables a NAND flash driver where control signals are
+	  connected to GPIO pins, and commands and data are communicated
+	  via a memory mapped interface.
 
 config MTD_NAND_AMS_DELTA
 	tristate "NAND Flash device on Amstrad E3"
@@ -94,44 +94,19 @@ config MTD_NAND_OMAP2
 	  platforms.
 
 config MTD_NAND_OMAP_BCH
-	depends on MTD_NAND && MTD_NAND_OMAP2 && ARCH_OMAP3
-	tristate "Enable support for hardware BCH error correction"
+	depends on MTD_NAND_OMAP2
+	bool "Support hardware based BCH error correction"
 	default n
 	select BCH
-	select BCH_CONST_PARAMS
 	help
-	 Support for hardware BCH error correction.
+	  This config enables the ELM hardware engine, which can be used to
+	  locate and correct errors when using BCH ECC scheme. This offloads
+	  the cpu from doing ECC error searching and correction. However some
+	  legacy OMAP families like OMAP2xxx, OMAP3xxx do not have ELM engine
+	  so this is optional for them.
 
-choice
-	prompt "BCH error correction capability"
-	depends on MTD_NAND_OMAP_BCH
-
-config MTD_NAND_OMAP_BCH8
-	bool "8 bits / 512 bytes (recommended)"
-	help
-	 Support correcting up to 8 bitflips per 512-byte block.
-	 This will use 13 bytes of spare area per 512 bytes of page data.
-	 This is the recommended mode, as 4-bit mode does not work
-	 on some OMAP3 revisions, due to a hardware bug.
-
-config MTD_NAND_OMAP_BCH4
-	bool "4 bits / 512 bytes"
-	help
-	 Support correcting up to 4 bitflips per 512-byte block.
-	 This will use 7 bytes of spare area per 512 bytes of page data.
-	 Note that this mode does not work on some OMAP3 revisions, due to a
-	 hardware bug. Please check your OMAP datasheet before selecting this
-	 mode.
-
-endchoice
-
-if MTD_NAND_OMAP_BCH
-config BCH_CONST_M
-	default 13
-config BCH_CONST_T
-	default 4 if MTD_NAND_OMAP_BCH4
-	default 8 if MTD_NAND_OMAP_BCH8
-endif
+config MTD_NAND_OMAP_BCH_BUILD
+	def_tristate MTD_NAND_OMAP2 && MTD_NAND_OMAP_BCH
 
 config MTD_NAND_IDS
 	tristate
@@ -154,13 +129,6 @@ config MTD_NAND_AU1550
 	help
 	  This enables the driver for the NAND flash controller on the
 	  AMD/Alchemy 1550 SOC.
-
-config MTD_NAND_FUSIV
-        tristate "FUSIV NAND Controller support"
-        depends on MTD_NAND && MACH_FUSIV && (FUSIV_VX185 || FUSIV_VX585)
-        help
-          This enables the driver for the NAND flash controller on the
-          Fusiv VX185 SOC.
 
 config MTD_NAND_BF5XX
 	tristate "Blackfin on-chip NAND Flash Controller driver"
@@ -360,11 +328,11 @@ config MTD_NAND_ATMEL
 	  on Atmel AT91 and AVR32 processors.
 
 config MTD_NAND_PXA3xx
-	tristate "Support for NAND flash devices on PXA3xx"
-	depends on PXA3xx || ARCH_MMP
+	tristate "NAND support on PXA3xx and Armada 370/XP"
+	depends on PXA3xx || ARCH_MMP || PLAT_ORION
 	help
 	  This enables the driver for the NAND flash device found on
-	  PXA3xx processors
+	  PXA3xx processors (NFCv1) and also on Armada 370/XP (NFCv2).
 
 config MTD_NAND_SLC_LPC32XX
 	tristate "NXP LPC32xx SLC Controller"
@@ -423,6 +391,14 @@ config MTD_NAND_GPMI_NAND
 	 block, such as SD card. So pay attention to it when you enable
 	 the GPMI.
 
+config MTD_NAND_BRCMNAND
+	tristate "Broadcom STB NAND controller"
+	depends on ARM || ARM64 || MIPS
+	help
+	  Enables the Broadcom NAND controller driver. The controller was
+	  originally designed for Set-Top Box but is used on various BCM7xxx,
+	  BCM3xxx, BCM63xxx, iProc/Cygnus and more.
+
 config MTD_NAND_BCM47XXNFLASH
 	tristate "Support for NAND flash on BCM4706 BCMA bus"
 	depends on BCMA_NFLASH
@@ -439,13 +415,6 @@ config MTD_NAND_PLATFORM
 	  devices. You will need to provide platform-specific functions
 	  via platform_data.
 
-config MTD_ALAUDA
-	tristate "MTD driver for Olympus MAUSB-10 and Fujifilm DPC-R1"
-	depends on USB
-	help
-	  These two (and possibly other) Alauda-based cardreaders for
-	  SmartMedia and xD allow raw flash access.
-
 config MTD_NAND_ORION
 	tristate "NAND Flash support for Marvell Orion SoC"
 	depends on PLAT_ORION
@@ -457,7 +426,7 @@ config MTD_NAND_ORION
 
 config MTD_NAND_FSL_ELBC
 	tristate "NAND support for Freescale eLBC controllers"
-	depends on PPC_OF
+	depends on PPC
 	select FSL_LBC
 	help
 	  Various Freescale chips, including the 8313, include a NAND Flash
@@ -469,6 +438,7 @@ config MTD_NAND_FSL_IFC
 	tristate "NAND support for Freescale IFC controller"
 	depends on MTD_NAND && FSL_SOC
 	select FSL_IFC
+	select MEMORY
 	help
 	  Various Freescale chips e.g P1010, include a NAND Flash machine
 	  with built-in hardware ECC capabilities.
@@ -490,6 +460,17 @@ config MTD_NAND_MPC5121_NFC
 	  This enables the driver for the NAND flash controller on the
 	  MPC5121 SoC.
 
+config MTD_NAND_VF610_NFC
+	tristate "Support for Freescale NFC for VF610/MPC5125"
+	depends on (SOC_VF610 || COMPILE_TEST)
+	help
+	  Enables support for NAND Flash Controller on some Freescale
+	  processors like the VF610, MPC5125, MCF54418 or Kinetis K70.
+	  The driver supports a maximum 2k page size. With 2k pages and
+	  64 bytes or more of OOB, hardware ECC with up to 32-bit error
+	  correction is supported. Hardware ECC is only enabled through
+	  device tree.
+
 config MTD_NAND_MXC
 	tristate "MXC NAND support"
 	depends on ARCH_MXC
@@ -499,17 +480,19 @@ config MTD_NAND_MXC
 
 config MTD_NAND_SH_FLCTL
 	tristate "Support for NAND on Renesas SuperH FLCTL"
-	depends on SUPERH || ARCH_SHMOBILE
+	depends on SUPERH || ARCH_SHMOBILE || COMPILE_TEST
+	depends on HAS_IOMEM
+	depends on HAS_DMA
 	help
 	  Several Renesas SuperH CPU has FLCTL. This option enables support
 	  for NAND Flash using FLCTL.
 
 config MTD_NAND_DAVINCI
-        tristate "Support NAND on DaVinci SoC"
-        depends on ARCH_DAVINCI
+        tristate "Support NAND on DaVinci/Keystone SoC"
+        depends on ARCH_DAVINCI || (ARCH_KEYSTONE && TI_AEMIF)
         help
 	  Enable the driver for NAND flash chips on Texas Instruments
-	  DaVinci processors.
+	  DaVinci/Keystone processors.
 
 config MTD_NAND_TXX9NDFMC
 	tristate "NAND Flash support for TXx9 SoC"
@@ -551,118 +534,73 @@ config MTD_NAND_XWAY
 	  Enables support for NAND Flash chips on Lantiq XWAY SoCs. NAND is attached
 	  to the External Bus Unit (EBU).
 
-config MTD_NAND_ATH
-	tristate "Support for NAND on Atheros board"
+config MTD_NAND_SUNXI
+	tristate "Support for NAND on Allwinner SoCs"
+	depends on ARCH_SUNXI
+	help
+	  Enables support for NAND Flash chips on Allwinner SoCs.
+
+config MTD_NAND_HISI504
+	tristate "Support for NAND controller on Hisilicon SoC Hip04"
+	depends on HAS_DMA
+	help
+	  Enables support for NAND controller on Hisilicon SoC Hip04.
+
+config MTD_NAND_QCOM
+	tristate "Support for NAND on QCOM SoCs"
+	depends on ARCH_QCOM
+	help
+	  Enables support for NAND flash chips on SoCs containing the EBI2 NAND
+	  controller. This controller is found on IPQ806x SoC.
+
+config MTD_NAND_SERIAL
+	bool "Support for SERIAL NAND in QPIC"
+	depends on MTD_NAND_QCOM
+	help
+	  Enables support for SERIAL NAND flash chips on SoCs containing the EBI2 NAND
+	  controller. This controller is found on IPQ501x SoC.
+
+config PAGE_SCOPE_MULTI_PAGE_READ
+	bool "Support for page scope and multi page read in QPIC"
+	depends on MTD_NAND_QCOM
+	help
+	  Enables support for page scope and multi page read support on SoCs
+          containing the EBI2 NAND controller. This controller is found on IPQ501x SoC.
+
+config MTD_NAND_RB4XX
+	tristate "NAND flash driver for RouterBoard 4xx series"
+	depends on MTD_NAND && ATH79_MACH_RB4XX
+
+config MTD_NAND_RB750
+	tristate "NAND flash driver for the RouterBoard 750"
+	depends on MTD_NAND && ATH79_MACH_RB750
+
+config MTD_NAND_RB91X
+	tristate "NAND flash driver for the RouterBOARD 91x series"
+	depends on MTD_NAND && ATH79_MACH_RB91X
+
+config MTD_NAND_AR934X
+	tristate "NAND flash driver for the Qualcomm Atheros AR934x/QCA955x SoCs"
+	depends on (SOC_AR934X || SOC_QCA955X)
+
+config MTD_NAND_AR934X_HW_ECC
+	bool "Hardware ECC support for the AR934X NAND Controller (EXPERIMENTAL)"
+	depends on MTD_NAND_AR934X
+
+config MTD_NAND_ATH79
+	tristate "Nand flash support for Qualcomm-Atheros SoCs 71xx & 93xx"
 	default n
-	depends on MTD_NAND && (MACH_AR934x || MACH_QCA955x)
+	depends on MTD_NAND && (SOC_AR724X || SOC_AR934X)
 	help
-	  Enables support for NAND Flash chip on Atheros board.
+	  Enables the driver for NAND flash controller on Qualcomm-Atheros System on Chips
+	  This controller is used on families AR71xx and AR9xxx.
 
-config MTD_QCOM_DMA
-	tristate "QCOM NAND DMA Support"
-	depends on !QCOM_ADM && ARCH_QCOM && MTD_QCOM_NAND
-	default n
-	help
-	  DMA support for QCOM NAND
-
-config MTD_QCOM_NAND
-	tristate "QCOM NAND Device Support"
-	depends on MTD && ARCH_QCOM && !QCOM_ADM
-	select CRC16
-	select BITREVERSE
-	select MTD_NAND_IDS
-	select MTD_QCOM_DMA
-	default y
-	help
-	  Support for some NAND chips connected to the QCOM NAND controller.
-
-# AVM Nand Zeuch
-config MTD_NAND_DIRECT_AVM
-	tristate "Support for the AVM Direct-NAND low level Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && MIPS_FUSIV
-	help
-	  Support for the Direct-NAND Interface by AVM
-
-config MTD_NAND_COMPLETE_AVM
-	tristate "Support for the complete AVM NAND driver"
-	depends on MTD_NAND && MTD_PARTITIONS && !MTD_NAND_DIRECT_AVM
-
-choice
-	prompt "Type of AVM NAND Interface"
-	depends on MIPS_FUSIV && (MTD_NAND_DIRECT_AVM || MTD_NAND_COMPLETE_AVM)
-	default MTD_NAND_DIRECT_AVM_ADDR
-
-	config MTD_NAND_DIRECT_AVM_ADDR
-		bool "Direct NAND controlled via addressmap"
-
-	config MTD_NAND_DIRECT_AVM_GPIO
-		bool "Direct NAND controlled via gpio"
-
-endchoice
-
-config MTD_NAND_DIRECT_AVM_DATA
-	hex "Base of the data reagion used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && ( MTD_NAND_DIRECT_AVM || MTD_NAND_COMPLETE_AVM )
-	default 0x1E000000
-	help
-	  Address used by the AVM Direct-NAND Interface for data access
-
-config MTD_NAND_DIRECT_AVM_CONTROL
-	hex "Base of the control reagion used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM_ADDR
-	default 0xBC000000
-	help
-	  Address used by the AVM Direct-NAND Interface for flash control
-
-config MTD_NAND_DIRECT_AVM_READY0
-	int "GPIO number for the ready signal for nand chip 0 used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && ( MTD_NAND_DIRECT_AVM_ADDR || MTD_NAND_DIRECT_AVM_GPIO )
-	default 21
-	help
-	  GPIO number for the ready signal for nand chip 0 used by the AVM Direct-NAND Interface for flash control
-
-config MTD_NAND_DIRECT_AVM_READY1
-	int "GPIO number for the ready signal for nand chip 1 used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS &&  MTD_NAND_DIRECT_AVM_GPIO
-	default 7
-	help
-	  GPIO number for the ready signal for nand chip 1 used by the AVM Direct-NAND Interface for flash control
-
-config MTD_NAND_DIRECT_AVM_NCE0
-	int "GPIO number for the /CE signal for chip 0 used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM_GPIO
-	default 16
-	help
-	  GPIO number for the /CE signal for chip 0 used by the AVM Direct-NAND Interface for flash control
-
-config MTD_NAND_DIRECT_AVM_NCE1
-	int "GPIO number for the /CE signal for chip 1 used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM_GPIO
-	default 17
-	help
-	  GPIO number for the /CE signal for chip 1 used by the AVM Direct-NAND Interface for flash control
-
-config MTD_NAND_DIRECT_AVM_ALE
-	int "GPIO number for the ALE signal used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM_GPIO
-	default 19
-	help
-	  GPIO number for the ALE signal used by the AVM Direct-NAND Interface for flash control
-
-config MTD_NAND_DIRECT_AVM_CLE
-	int "GPIO number for the CLE signal used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM_GPIO
-	default 18
-	help
-	  GPIO number for the CLE signal used by the AVM Direct-NAND Interface for flash control
-
-config MTD_NAND_DIRECT_AVM_NWP
-	int "GPIO number for the /WP signal used by the AVM Direct-NAND Interface"
-	depends on MTD_NAND && MTD_PARTITIONS && MTD_NAND_DIRECT_AVM_GPIO
-	default 19
-	help
-	  GPIO number for the /WP signal used by the AVM Direct-NAND Interface for flash control
-
-source "drivers/mtd/nand/Kconfig.ifx"
+config MTD_NAND_AVM
+    tristate "Nand flash support for Qualcomm-Atheros SoCs 955X (AVM)"
+    default n
+    depends on MTD_NAND && SOC_QCA955X
+    help
+      Enables the driver for NAND flash controller on Qualcomm-Atheros System on Chips
+      This controller is used on families QCA955X.
 
 endif # MTD_NAND

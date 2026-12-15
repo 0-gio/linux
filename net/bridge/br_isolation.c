@@ -46,6 +46,7 @@
 #include <linux/bitmap.h>
 #include <asm/bitops.h>
 #include <net/net_namespace.h>
+#include <avm/pa/avm_pa.h>
 
 #include "br_private.h"
 
@@ -57,23 +58,18 @@
 struct isol_entry {
 	int ifindex;
 	struct hlist_node list;
+	struct rcu_head rcu;
 };
 
+/* A global list is OK (instead of per-bridge), since ports can only be in one
+ * bridge at a time, and forwarding between two bridges is not possible. So
+ * the hook won't be called cross-bridge. Saves memory and keeps the code simpler. */
 static struct hlist_head isolated[HASH_SIZE];
-#ifdef CONFIG_AVM_BRIDGE_ISOLATION_UPSTREAM
-static struct hlist_head upstreams[HASH_SIZE];
-#endif
 
 static struct isol_entry *find_if(int ifindex, struct hlist_head *map)
 {
 	struct isol_entry *pos;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0)
-	hlist_for_each_entry(pos, &map[ifindex & HASH_MASK], list) {
-#else
-	struct hlist_node *_pos;
-	hlist_for_each_entry(pos, _pos, &map[ifindex & HASH_MASK], list) {
-#endif
-
+	hlist_for_each_entry_rcu(pos, &map[ifindex & HASH_MASK], list) {
 		if (pos->ifindex == ifindex)
 			return pos;
 	}
@@ -88,127 +84,79 @@ static bool contains_if(int ifindex, struct hlist_head *map)
 	return find_if(ifindex, map) != NULL;
 }
 
-static void add_if(int ifindex, struct hlist_head *map)
+static int add_if(int ifindex, struct hlist_head *map)
 {
 	struct isol_entry *e;
 
 	if (contains_if(ifindex, map))
-		return;
+		return 0;
 
-	e = kzalloc(sizeof(struct isol_entry), GFP_KERNEL);
+	e = kzalloc(sizeof(struct isol_entry), GFP_ATOMIC);
+	if (!e)
+		return -ENOMEM;
 	e->ifindex = ifindex;
-	hlist_add_head(&e->list, &map[ifindex & HASH_MASK]);
+	hlist_add_head_rcu(&e->list, &map[ifindex & HASH_MASK]);
+
+	return 0;
 }
 
-static void del_if(int ifindex, struct hlist_head *map)
+static int del_if(int ifindex, struct hlist_head *map)
 {
 	struct isol_entry *pos = find_if(ifindex, map);
 
 	if (pos) {
-		hlist_del(&pos->list);
-		kfree(pos);
+		hlist_del_rcu(&pos->list);
+		kfree_rcu(pos, rcu);
 	}
+
+	return 0;
 }
 
-static unsigned int isolate_nf_hook(unsigned int hooknum, struct sk_buff *skb,
-        const struct net_device *in, const struct net_device *out,
-        int (*okfn)(struct sk_buff *))
+unsigned int br_isol_hook(void *priv, struct sk_buff *skb,
+			  const struct nf_hook_state *state)
 {
-#ifdef CONFIG_AVM_BRIDGE_ISOLATION_UPSTREAM
-	/* Never drop packets to/from the upstream port if this is
-	 * required for internet access */
-	if (contains_if(in->ifindex, upstreams) || contains_if(out->ifindex, upstreams))
-		return NF_ACCEPT;
-#endif
-	/* block traffic to/from isolated ports */
-	if (contains_if(in->ifindex, isolated) || contains_if(out->ifindex, isolated))
+	struct net_bridge_port *in = br_port_get_rcu(state->in);
+	struct net_bridge_port *out = br_port_get_rcu(state->out);
+
+	if (!in || !out)
+		return NF_DROP;
+
+	/* Block traffic to/from isolated ports.
+	 * Only traffic between two isolated ports is blocked. Traffic flowing from/to
+	 * non-isolated ports flows normally. See JZ-5555, comment #53. */
+	if (contains_if(in->dev->ifindex, isolated) && contains_if(out->dev->ifindex, isolated))
 		return NF_DROP;
 
 	return NF_ACCEPT;
 }
 
 
-static struct nf_hook_ops isolate_filter __read_mostly = {
-	.hook		= isolate_nf_hook,
-	.owner		= THIS_MODULE,
-	.pf		= NFPROTO_BRIDGE,
-	.hooknum	= NF_BR_FORWARD,
-	.priority	= NF_BR_PRI_FILTER_BRIDGED
-};
-
+/* Call with p->br->lock held  */
 ssize_t br_isol_show(struct net_bridge_port *p, char *buf)
 {
 	return sprintf(buf, "%d\n", contains_if(p->dev->ifindex, isolated));
 }
 
-/* count number of isolated so that the netfilter isn't executed if not needed */
-static int count;
-static int _br_isol_store(struct net_bridge_port *p, unsigned long v)
+/* Call with p->br->lock held  */
+int br_isol_store(struct net_bridge_port *p, unsigned long v)
 {
-	int ret = 0;
+	int err = 0;
 	int ifindex = p->dev->ifindex;
 
 	if (v && !contains_if(ifindex, isolated)) {
-		add_if(ifindex, isolated);
-		if (++count == 1)
-			ret = nf_register_hook(&isolate_filter);
-#ifdef CONFIG_AVM_PA
+		err = add_if(ifindex, isolated);
 		/* flush out avm_pa, otherwise the hook will see no packets */
 		avm_pa_flush_sessions_for_pid(AVM_PA_DEVINFO(p->dev)->pid_handle);
-#endif
 	}
 	else if (!v && contains_if(ifindex, isolated)) {
 		del_if(ifindex, isolated);
-		if (--count == 0)
-			nf_unregister_hook(&isolate_filter);
 	}
-
-	return ret;
+	return err;
 }
 
-int br_isol_store(struct net_bridge_port *p, unsigned long v)
-{
-	int ret;
-	/* We're called under BH disabled, but we might sleep. We can release
-	 * the lock since this code doesn't touch any bridge data. We're still under
-	 * RTNL so the bridge port is protected */
-	spin_unlock_bh(&p->br->lock);
-	might_sleep();
-	ret = _br_isol_store(p, v);
-	spin_lock_bh(&p->br->lock);
-	return ret;
-}
-
-#ifdef CONFIG_AVM_BRIDGE_ISOLATION_UPSTREAM
-ssize_t br_isol_us_show(struct net_bridge_port *p, char *buf)
-{
-	return sprintf(buf, "%d\n", contains_if(p->dev->ifindex, upstreams));
-}
-
-static void _br_isol_us_store(struct net_bridge_port *p, unsigned long v)
-{
-	(v ? add_if : del_if)(p->dev->ifindex, upstreams);
-}
-
-int br_isol_us_store(struct net_bridge_port *p, unsigned long v)
-{
-	/* We're called under BH disabled, but we might sleep. We can release
-	 * the lock since this code doesn't touch any bridge data. We're still under
-	 * RTNL so the bridge port is protected */
-	spin_unlock_bh(&p->br->lock);
-	might_sleep();
-	_br_isol_us_store(p, v);
-	spin_lock_bh(&p->br->lock);
-
-	return 0;
-}
-#endif
-
+/* Call with p->br->lock held  */
 void br_isol_remove_port(struct net_bridge_port *p)
 {
 	/* this ensures that no reference to the ifindex is left in the hash tables */
-	_br_isol_store(p, 0);
-#ifdef CONFIG_AVM_BRIDGE_ISOLATION_UPSTREAM
-	_br_isol_us_store(p, 0);
-#endif
+	br_isol_store(p, 0);
 }
