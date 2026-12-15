@@ -109,7 +109,7 @@ static const struct attribute_group *led_groups[] = {
 void led_classdev_suspend(struct led_classdev *led_cdev)
 {
 	led_cdev->flags |= LED_SUSPENDED;
-	led_set_brightness_nopm(led_cdev, 0);
+	led_cdev->brightness_set(led_cdev, 0);
 }
 EXPORT_SYMBOL_GPL(led_classdev_suspend);
 
@@ -119,7 +119,7 @@ EXPORT_SYMBOL_GPL(led_classdev_suspend);
  */
 void led_classdev_resume(struct led_classdev *led_cdev)
 {
-	led_set_brightness_nopm(led_cdev, led_cdev->brightness);
+	led_cdev->brightness_set(led_cdev, led_cdev->brightness);
 
 	if (led_cdev->flash_resume)
 		led_cdev->flash_resume(led_cdev);
@@ -181,14 +181,11 @@ static int led_classdev_next_name(const char *init_name, char *name,
 }
 
 /**
- * of_led_classdev_register - register a new object of led_classdev class.
- *
- * @parent: parent of LED device
+ * led_classdev_register - register a new object of led_classdev class.
+ * @parent: The device to register.
  * @led_cdev: the led_classdev structure for this device.
- * @np: DT node describing this LED
  */
-int of_led_classdev_register(struct device *parent, struct device_node *np,
-			     struct led_classdev *led_cdev)
+int led_classdev_register(struct device *parent, struct led_classdev *led_cdev)
 {
 	char name[64];
 	int ret;
@@ -201,7 +198,6 @@ int of_led_classdev_register(struct device *parent, struct device_node *np,
 				led_cdev, led_cdev->groups, "%s", name);
 	if (IS_ERR(led_cdev->dev))
 		return PTR_ERR(led_cdev->dev);
-	led_cdev->dev->of_node = np;
 
 	if (ret)
 		dev_warn(parent, "Led %s renamed to %s due to name collision",
@@ -219,6 +215,8 @@ int of_led_classdev_register(struct device *parent, struct device_node *np,
 	if (!led_cdev->max_brightness)
 		led_cdev->max_brightness = LED_FULL;
 
+	led_cdev->flags |= SET_BRIGHTNESS_ASYNC;
+
 	led_update_brightness(led_cdev);
 
 	led_init_core(led_cdev);
@@ -232,7 +230,7 @@ int of_led_classdev_register(struct device *parent, struct device_node *np,
 
 	return 0;
 }
-EXPORT_SYMBOL_GPL(of_led_classdev_register);
+EXPORT_SYMBOL_GPL(led_classdev_register);
 
 /**
  * led_classdev_unregister - unregisters a object of led_properties class.
@@ -249,14 +247,11 @@ void led_classdev_unregister(struct led_classdev *led_cdev)
 	up_write(&led_cdev->trigger_lock);
 #endif
 
-	led_cdev->flags |= LED_UNREGISTERING;
+	cancel_work_sync(&led_cdev->set_brightness_work);
 
 	/* Stop blinking */
 	led_stop_software_blink(led_cdev);
-
 	led_set_brightness(led_cdev, LED_OFF);
-
-	flush_work(&led_cdev->set_brightness_work);
 
 	device_unregister(led_cdev->dev);
 
@@ -274,14 +269,12 @@ static void devm_led_classdev_release(struct device *dev, void *res)
 }
 
 /**
- * devm_of_led_classdev_register - resource managed led_classdev_register()
- *
- * @parent: parent of LED device
+ * devm_led_classdev_register - resource managed led_classdev_register()
+ * @parent: The device to register.
  * @led_cdev: the led_classdev structure for this device.
  */
-int devm_of_led_classdev_register(struct device *parent,
-				  struct device_node *np,
-				  struct led_classdev *led_cdev)
+int devm_led_classdev_register(struct device *parent,
+			       struct led_classdev *led_cdev)
 {
 	struct led_classdev **dr;
 	int rc;
@@ -290,7 +283,7 @@ int devm_of_led_classdev_register(struct device *parent,
 	if (!dr)
 		return -ENOMEM;
 
-	rc = of_led_classdev_register(parent, np, led_cdev);
+	rc = led_classdev_register(parent, led_cdev);
 	if (rc) {
 		devres_free(dr);
 		return rc;
@@ -301,7 +294,7 @@ int devm_of_led_classdev_register(struct device *parent,
 
 	return 0;
 }
-EXPORT_SYMBOL_GPL(devm_of_led_classdev_register);
+EXPORT_SYMBOL_GPL(devm_led_classdev_register);
 
 static int devm_led_classdev_match(struct device *dev, void *res, void *data)
 {

@@ -23,7 +23,6 @@
 #include <linux/dma-contiguous.h>
 #include <linux/sizes.h>
 #include <linux/stop_machine.h>
-
 #include <asm/cp15.h>
 #include <asm/mach-types.h>
 #include <asm/memblock.h>
@@ -152,7 +151,8 @@ static void __init zone_sizes_init(unsigned long min, unsigned long max_low,
 	 */
 	zone_size[0] = max_low - min;
 #ifdef CONFIG_HIGHMEM
-	zone_size[ZONE_HIGHMEM] = max_high - max_low;
+	if (max_high >= max_low)
+		zone_size[ZONE_HIGHMEM] = max_high - max_low;
 #endif
 
 	/*
@@ -192,12 +192,7 @@ static void __init zone_sizes_init(unsigned long min, unsigned long max_low,
 #ifdef CONFIG_HAVE_ARCH_PFN_VALID
 int pfn_valid(unsigned long pfn)
 {
-	phys_addr_t addr = __pfn_to_phys(pfn);
-
-	if (__phys_to_pfn(addr) != pfn)
-		return 0;
-
-	return memblock_is_map_memory(__pfn_to_phys(pfn));
+	return memblock_is_memory(__pfn_to_phys(pfn));
 }
 EXPORT_SYMBOL(pfn_valid);
 #endif
@@ -438,9 +433,6 @@ static void __init free_highpages(void)
 		if (end <= max_low)
 			continue;
 
-		if (memblock_is_nomap(mem))
-			continue;
-
 		/* Truncate partial highmem entries */
 		if (start < max_low)
 			start = max_low;
@@ -481,6 +473,7 @@ static void __init free_highpages(void)
  */
 void __init mem_init(void)
 {
+
 #ifdef CONFIG_HAVE_TCM
 	/* These pointers are filled in on TCM detection */
 	extern u32 dtcm_end;
@@ -575,11 +568,11 @@ void __init mem_init(void)
 		 */
 		sysctl_overcommit_memory = OVERCOMMIT_ALWAYS;
 	}
+
 }
 
-#ifdef CONFIG_DEBUG_RODATA
+#ifdef CONFIG_ARM_KERNMEM_PERMS
 struct section_perm {
-	const char *name;
 	unsigned long start;
 	unsigned long end;
 	pmdval_t mask;
@@ -587,13 +580,9 @@ struct section_perm {
 	pmdval_t clear;
 };
 
-/* First section-aligned location at or after __start_rodata. */
-extern char __start_rodata_section_aligned[];
-
 static struct section_perm nx_perms[] = {
 	/* Make pages tables, etc before _stext RW (set NX). */
 	{
-		.name	= "pre-text NX",
 		.start	= PAGE_OFFSET,
 		.end	= (unsigned long)_stext,
 		.mask	= ~PMD_SECT_XN,
@@ -601,31 +590,31 @@ static struct section_perm nx_perms[] = {
 	},
 	/* Make init RW (set NX). */
 	{
-		.name	= "init NX",
 		.start	= (unsigned long)__init_begin,
 		.end	= (unsigned long)_sdata,
 		.mask	= ~PMD_SECT_XN,
 		.prot	= PMD_SECT_XN,
 	},
+#ifdef CONFIG_DEBUG_RODATA
 	/* Make rodata NX (set RO in ro_perms below). */
 	{
-		.name	= "rodata NX",
-		.start  = (unsigned long)__start_rodata_section_aligned,
+		.start  = (unsigned long)__start_rodata,
 		.end    = (unsigned long)__init_begin,
 		.mask   = ~PMD_SECT_XN,
 		.prot   = PMD_SECT_XN,
 	},
+#endif
 };
 
+#ifdef CONFIG_DEBUG_RODATA
 static struct section_perm ro_perms[] = {
 	/* Make kernel code and rodata RX (set RO). */
 	{
-		.name	= "text/rodata RO",
 		.start  = (unsigned long)_stext,
 		.end    = (unsigned long)__init_begin,
 #ifdef CONFIG_ARM_LPAE
-		.mask   = ~(L_PMD_SECT_RDONLY | PMD_SECT_AP2),
-		.prot   = L_PMD_SECT_RDONLY | PMD_SECT_AP2,
+		.mask   = ~L_PMD_SECT_RDONLY,
+		.prot   = L_PMD_SECT_RDONLY,
 #else
 		.mask   = ~(PMD_SECT_APX | PMD_SECT_AP_WRITE),
 		.prot   = PMD_SECT_APX | PMD_SECT_AP_WRITE,
@@ -633,6 +622,7 @@ static struct section_perm ro_perms[] = {
 #endif
 	},
 };
+#endif
 
 /*
  * Updates section permissions only for the current mm (sections are
@@ -679,8 +669,8 @@ void set_section_perms(struct section_perm *perms, int n, bool set,
 	for (i = 0; i < n; i++) {
 		if (!IS_ALIGNED(perms[i].start, SECTION_SIZE) ||
 		    !IS_ALIGNED(perms[i].end, SECTION_SIZE)) {
-			pr_err("BUG: %s section %lx-%lx not aligned to %lx\n",
-				perms[i].name, perms[i].start, perms[i].end,
+			pr_err("BUG: section %lx-%lx not aligned to %lx\n",
+				perms[i].start, perms[i].end,
 				SECTION_SIZE);
 			continue;
 		}
@@ -703,8 +693,7 @@ static void update_sections_early(struct section_perm perms[], int n)
 		if (t->flags & PF_KTHREAD)
 			continue;
 		for_each_thread(t, s)
-			if (s->mm)
-				set_section_perms(perms, n, true, s->mm);
+			set_section_perms(perms, n, true, s->mm);
 	}
 	read_unlock(&tasklist_lock);
 	set_section_perms(perms, n, true, current->active_mm);
@@ -722,41 +711,34 @@ void fix_kernmem_perms(void)
 	stop_machine(__fix_kernmem_perms, NULL, NULL);
 }
 
+#ifdef CONFIG_DEBUG_RODATA
 int __mark_rodata_ro(void *unused)
 {
 	update_sections_early(ro_perms, ARRAY_SIZE(ro_perms));
 	return 0;
 }
 
-static int kernel_set_to_readonly __read_mostly;
-
 void mark_rodata_ro(void)
 {
-	kernel_set_to_readonly = 1;
 	stop_machine(__mark_rodata_ro, NULL, NULL);
 }
 
 void set_kernel_text_rw(void)
 {
-	if (!kernel_set_to_readonly)
-		return;
-
 	set_section_perms(ro_perms, ARRAY_SIZE(ro_perms), false,
 				current->active_mm);
 }
 
 void set_kernel_text_ro(void)
 {
-	if (!kernel_set_to_readonly)
-		return;
-
 	set_section_perms(ro_perms, ARRAY_SIZE(ro_perms), true,
 				current->active_mm);
 }
+#endif /* CONFIG_DEBUG_RODATA */
 
 #else
 static inline void fix_kernmem_perms(void) { }
-#endif /* CONFIG_DEBUG_RODATA */
+#endif /* CONFIG_ARM_KERNMEM_PERMS */
 
 void free_tcmmem(void)
 {
@@ -768,10 +750,17 @@ void free_tcmmem(void)
 #endif
 }
 
+#if defined(CONFIG_AVM_ENHANCED)
+void __init avm_mtd_cleanup(void);
+#endif
 void free_initmem(void)
 {
 	fix_kernmem_perms();
 	free_tcmmem();
+
+#if defined(CONFIG_AVM_ENHANCED)
+    avm_mtd_cleanup();
+#endif
 
 	poison_init_mem(__init_begin, __init_end - __init_begin);
 	if (!machine_is_integrator() && !machine_is_cintegrator())
@@ -803,3 +792,44 @@ static int __init keepinitrd_setup(char *__unused)
 
 __setup("keepinitrd", keepinitrd_setup);
 #endif
+
+#ifdef CONFIG_QCA_MINIDUMP
+
+/* Get base address of PGD.*/
+void get_pgd_info(uint64_t *pt_start, uint64_t *pt_len)
+{
+	*pt_start = (uintptr_t)swapper_pg_dir;
+	*pt_len = SZ_16K;
+}
+
+/* Get base address of PT and PMD. pmd_offset() gives
+* Page Middle Directory offset. The value at this address
+* corresponds to the base address of the Page Table.
+* pud_offset() gives Page Upper Directory offset. The value
+* at this address corresponds to the base address of
+* Page Middle Directory.
+*/
+
+int get_mmu_info(const void *vmalloc_addr,
+	unsigned long *pt_address, unsigned long *pmd_address)
+{
+	unsigned long addr = (unsigned long) vmalloc_addr;
+	struct page *page = NULL;
+	pgd_t *pgd = pgd_offset_k(addr);
+
+	if (!pgd_none(*pgd)) {
+		pud_t *pud = pud_offset(pgd, addr);
+		if (!pud_none(*pud)) {
+			pmd_t *pmd = pmd_offset(pud, addr);
+			if (!pmd_none(*pmd)) {
+				page = pmd_page(*(pmd));
+				*pmd_address = (unsigned long) pud_val(*pud) & (~(1024 - 1));
+				*pt_address = (unsigned long) pmd_val(*pmd) & (~(1024 - 1));
+				return 0;
+			}
+		}
+	}
+	return -1;
+}
+#endif
+

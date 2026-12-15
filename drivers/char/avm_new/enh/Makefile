@@ -6,6 +6,4 @@ else
 obj-y += no_fw_info.o
 endif
 
-obj-y += semi_seq.o
-
 obj-$(CONFIG_AVM_MODULE_MEM) += module_mem.o

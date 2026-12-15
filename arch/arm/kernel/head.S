@@ -78,6 +78,16 @@
 
 	__HEAD
 ENTRY(stext)
+ENTRY(kernel_entry)
+
+#ifdef CONFIG_AVM_KERNEL
+	b	1f
+	.word	__avm_kernel_config_start
+	nop
+
+1:
+#endif
+
  ARM_BE8(setend	be )			@ ensure we are in BE8 mode
 
  THUMB(	badr	r9, 1f		)	@ Kernel is always entered in ARM.

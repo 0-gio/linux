@@ -7,9 +7,6 @@ int nl80211_init(void);
 void nl80211_exit(void);
 void nl80211_notify_wiphy(struct cfg80211_registered_device *rdev,
 			  enum nl80211_commands cmd);
-void nl80211_notify_iface(struct cfg80211_registered_device *rdev,
-			  struct wireless_dev *wdev,
-			  enum nl80211_commands cmd);
 void nl80211_send_scan_start(struct cfg80211_registered_device *rdev,
 			     struct wireless_dev *wdev);
 struct sk_buff *nl80211_build_scan_msg(struct cfg80211_registered_device *rdev,
@@ -58,7 +55,7 @@ void nl80211_send_connect_result(struct cfg80211_registered_device *rdev,
 				 struct net_device *netdev, const u8 *bssid,
 				 const u8 *req_ie, size_t req_ie_len,
 				 const u8 *resp_ie, size_t resp_ie_len,
-				 int status, gfp_t gfp);
+				 u16 status, gfp_t gfp);
 void nl80211_send_roamed(struct cfg80211_registered_device *rdev,
 			 struct net_device *netdev, const u8 *bssid,
 			 const u8 *req_ie, size_t req_ie_len,
@@ -87,11 +84,11 @@ int nl80211_send_mgmt(struct cfg80211_registered_device *rdev,
 		      int freq, int sig_dbm,
 		      const u8 *buf, size_t len, u32 flags, gfp_t gfp);
 
-void nl80211_radar_notify(struct cfg80211_registered_device *rdev,
-			  const struct cfg80211_chan_def *chandef,
-			  enum nl80211_radar_event event,
-			  struct net_device *netdev,
-			  u8 radar_bit_map, gfp_t gfp);
+void
+nl80211_radar_notify(struct cfg80211_registered_device *rdev,
+		     const struct cfg80211_chan_def *chandef,
+		     enum nl80211_radar_event event,
+		     struct net_device *netdev, gfp_t gfp);
 
 void nl80211_send_ap_stopped(struct wireless_dev *wdev);
 

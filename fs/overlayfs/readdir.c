@@ -44,7 +44,6 @@ struct ovl_readdir_data {
 	struct ovl_cache_entry *first_maybe_whiteout;
 	int count;
 	int err;
-	bool d_type_supported;
 };
 
 struct ovl_dir_file {
@@ -210,7 +209,7 @@ static int ovl_check_whiteouts(struct dentry *dir, struct ovl_readdir_data *rdd)
 
 	old_cred = ovl_override_creds(rdd->dentry->d_sb);
 
-	err = down_write_killable(&dir->d_inode->i_rwsem);
+	err = mutex_lock_killable(&dir->d_inode->i_mutex);
 	if (!err) {
 		while (rdd->first_maybe_whiteout) {
 			p = rdd->first_maybe_whiteout;
@@ -221,7 +220,7 @@ static int ovl_check_whiteouts(struct dentry *dir, struct ovl_readdir_data *rdd)
 				dput(dentry);
 			}
 		}
-		inode_unlock(dir->d_inode);
+		mutex_unlock(&dir->d_inode->i_mutex);
 	}
 	revert_creds(old_cred);
 
@@ -392,7 +391,7 @@ static loff_t ovl_dir_llseek(struct file *file, loff_t offset, int origin)
 	loff_t res;
 	struct ovl_dir_file *od = file->private_data;
 
-	inode_lock(file_inode(file));
+	mutex_lock(&file_inode(file)->i_mutex);
 	if (!file->f_pos)
 		ovl_dir_reset(file);
 
@@ -422,7 +421,7 @@ static loff_t ovl_dir_llseek(struct file *file, loff_t offset, int origin)
 		res = offset;
 	}
 out_unlock:
-	inode_unlock(file_inode(file));
+	mutex_unlock(&file_inode(file)->i_mutex);
 
 	return res;
 }
@@ -434,14 +433,10 @@ static int ovl_dir_fsync(struct file *file, loff_t start, loff_t end,
 	struct dentry *dentry = file->f_path.dentry;
 	struct file *realfile = od->realfile;
 
-	/* Nothing to sync for lower */
-	if (!OVL_TYPE_UPPER(ovl_path_type(dentry)))
-		return 0;
-
 	/*
 	 * Need to check if we started out being a lower dir, but got copied up
 	 */
-	if (!od->is_upper) {
+	if (!od->is_upper && OVL_TYPE_UPPER(ovl_path_type(dentry))) {
 		struct inode *inode = file_inode(file);
 
 		realfile = lockless_dereference(od->upperfile);
@@ -451,10 +446,10 @@ static int ovl_dir_fsync(struct file *file, loff_t start, loff_t end,
 			ovl_path_upper(dentry, &upperpath);
 			realfile = ovl_path_open(&upperpath, O_RDONLY);
 			smp_mb__before_spinlock();
-			inode_lock(inode);
+			mutex_lock(&inode->i_mutex);
 			if (!od->upperfile) {
 				if (IS_ERR(realfile)) {
-					inode_unlock(inode);
+					mutex_unlock(&inode->i_mutex);
 					return PTR_ERR(realfile);
 				}
 				od->upperfile = realfile;
@@ -464,7 +459,7 @@ static int ovl_dir_fsync(struct file *file, loff_t start, loff_t end,
 					fput(realfile);
 				realfile = od->upperfile;
 			}
-			inode_unlock(inode);
+			mutex_unlock(&inode->i_mutex);
 		}
 	}
 
@@ -476,9 +471,9 @@ static int ovl_dir_release(struct inode *inode, struct file *file)
 	struct ovl_dir_file *od = file->private_data;
 
 	if (od->cache) {
-		inode_lock(inode);
+		mutex_lock(&inode->i_mutex);
 		ovl_cache_put(od, file->f_path.dentry);
-		inode_unlock(inode);
+		mutex_unlock(&inode->i_mutex);
 	}
 	fput(od->realfile);
 	if (od->upperfile)
@@ -554,7 +549,7 @@ void ovl_cleanup_whiteouts(struct dentry *upper, struct list_head *list)
 {
 	struct ovl_cache_entry *p;
 
-	inode_lock_nested(upper->d_inode, I_MUTEX_CHILD);
+	mutex_lock_nested(&upper->d_inode->i_mutex, I_MUTEX_CHILD);
 	list_for_each_entry(p, list, l_node) {
 		struct dentry *dentry;
 
@@ -572,43 +567,7 @@ void ovl_cleanup_whiteouts(struct dentry *upper, struct list_head *list)
 			ovl_cleanup(upper->d_inode, dentry);
 		dput(dentry);
 	}
-	inode_unlock(upper->d_inode);
-}
-
-static int ovl_check_d_type(struct dir_context *ctx, const char *name,
-			  int namelen, loff_t offset, u64 ino,
-			  unsigned int d_type)
-{
-	struct ovl_readdir_data *rdd =
-		container_of(ctx, struct ovl_readdir_data, ctx);
-
-	/* Even if d_type is not supported, DT_DIR is returned for . and .. */
-	if (!strncmp(name, ".", namelen) || !strncmp(name, "..", namelen))
-		return 0;
-
-	if (d_type != DT_UNKNOWN)
-		rdd->d_type_supported = true;
-
-	return 0;
-}
-
-/*
- * Returns 1 if d_type is supported, 0 not supported/unknown. Negative values
- * if error is encountered.
- */
-int ovl_check_d_type_supported(struct path *realpath)
-{
-	int err;
-	struct ovl_readdir_data rdd = {
-		.ctx.actor = ovl_check_d_type,
-		.d_type_supported = false,
-	};
-
-	err = ovl_dir_read(realpath, &rdd);
-	if (err)
-		return err;
-
-	return rdd.d_type_supported;
+	mutex_unlock(&upper->d_inode->i_mutex);
 }
 
 static void ovl_workdir_cleanup_recurse(struct path *path, int level)

@@ -95,6 +95,7 @@
 const char power_group_name[] = "power";
 EXPORT_SYMBOL_GPL(power_group_name);
 
+#if !defined(CONFIG_AVM_THIN_SYSFS)
 static const char ctrl_auto[] = "auto";
 static const char ctrl_on[] = "on";
 
@@ -213,6 +214,7 @@ static ssize_t autosuspend_delay_ms_store(struct device *dev,
 
 static DEVICE_ATTR(autosuspend_delay_ms, 0644, autosuspend_delay_ms_show,
 		autosuspend_delay_ms_store);
+#endif
 
 static ssize_t pm_qos_resume_latency_show(struct device *dev,
 					  struct device_attribute *attr,
@@ -268,8 +270,6 @@ static ssize_t pm_qos_latency_tolerance_store(struct device *dev,
 			value = PM_QOS_LATENCY_TOLERANCE_NO_CONSTRAINT;
 		else if (!strcmp(buf, "any") || !strcmp(buf, "any\n"))
 			value = PM_QOS_LATENCY_ANY;
-		else
-			return -EINVAL;
 	}
 	ret = dev_pm_qos_update_user_latency_tolerance(dev, value);
 	return ret < 0 ? ret : n;
@@ -633,6 +633,7 @@ static struct attribute_group pm_wakeup_attr_group = {
 };
 
 static struct attribute *runtime_attrs[] = {
+#if !defined(CONFIG_AVM_THIN_SYSFS)
 #ifndef CONFIG_PM_ADVANCED_DEBUG
 	&dev_attr_runtime_status.attr,
 #endif
@@ -640,6 +641,7 @@ static struct attribute *runtime_attrs[] = {
 	&dev_attr_runtime_suspended_time.attr,
 	&dev_attr_runtime_active_time.attr,
 	&dev_attr_autosuspend_delay_ms.attr,
+#endif
 	NULL,
 };
 static struct attribute_group pm_runtime_attr_group = {
