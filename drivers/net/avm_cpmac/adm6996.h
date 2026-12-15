@@ -26,8 +26,6 @@
 #ifndef _ADM6996_H_
 #define _ADM6996_H_
 
-#include <asm/byteorder.h>
-
 /* command codes */
 #define ADM_SW_SMI_READ     0x02
 #define ADM_SW_SMI_WRITE    0x01
@@ -297,7 +295,6 @@
 #define ADM_SW_VLAN_PORT5   (1 << 8)
 
 
-#if defined(LITTLE_ENDIAN) || defined(__LITTLE_ENDIAN)
 typedef struct {
     unsigned short SIG;
     struct {
@@ -377,6 +374,5 @@ typedef struct {
 
     unsigned short           to_be_corrected2[0x286 - 0x28]; /* FIXME */
 } adm6996_switch_struct;
-#endif /*--- #if defined(LITTLE_ENDIAN) || defined(__LITTLE_ENDIAN) ---*/
 
 #endif

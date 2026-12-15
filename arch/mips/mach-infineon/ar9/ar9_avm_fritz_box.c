@@ -228,6 +228,7 @@ struct ifx_gpio_ioctl_pin_config hw_gpio_configs[HWREV_COUNT][MAX_DEFINED_GPIOS]
             /*------------------------------------------------------------------------------------------*\
               USB:
             \*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_USB_HOST_IFX) || defined(CONFIG_USB_HOST_IFX_MODULE)
         {
             .name      = "gpio_usb_pwr_en_0",
             .module_id = IFX_GPIO_MODULE_USB,
@@ -240,6 +241,7 @@ struct ifx_gpio_ioctl_pin_config hw_gpio_configs[HWREV_COUNT][MAX_DEFINED_GPIOS]
             .pin       = IFX_GPIO_USB_VBUS2,
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
         },
+#endif
 
             /*------------------------------------------------------------------------------------------*\
               Ethernet + WLAN:
@@ -461,6 +463,7 @@ struct ifx_gpio_ioctl_pin_config hw_gpio_configs[HWREV_COUNT][MAX_DEFINED_GPIOS]
             /*------------------------------------------------------------------------------------------*\
               USB:
             \*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_USB_HOST_IFX) || defined(CONFIG_USB_HOST_IFX_MODULE)
         {
             .name      = "gpio_usb_pwr_en_0",
             .module_id = IFX_GPIO_MODULE_USB,
@@ -473,6 +476,7 @@ struct ifx_gpio_ioctl_pin_config hw_gpio_configs[HWREV_COUNT][MAX_DEFINED_GPIOS]
             .pin       = IFX_GPIO_USB_VBUS2,
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
         },
+#endif
 
             /*------------------------------------------------------------------------------------------*\
               Ethernet + WLAN:
