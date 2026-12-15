@@ -1,1 +1,0 @@
-cmd_drivers/net/wireless/rlt_wifi_ap/rlt_wifi.ko := mipsel-linux-ld -r  -m elf32ltsmip -T /hudson/build/austin/output/production/ipcentral/publication/src/linux/extracted/linux-2.6.36/scripts/module-common.lds --build-id  -o drivers/net/wireless/rlt_wifi_ap/rlt_wifi.ko drivers/net/wireless/rlt_wifi_ap/rlt_wifi.o drivers/net/wireless/rlt_wifi_ap/rlt_wifi.mod.o

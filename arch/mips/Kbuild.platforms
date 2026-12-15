@@ -18,7 +18,6 @@ platforms += pmc-sierra
 platforms += pnx833x
 platforms += pnx8550
 platforms += powertv
-platforms += ralink
 platforms += rb532
 platforms += sgi-ip22
 platforms += sgi-ip27

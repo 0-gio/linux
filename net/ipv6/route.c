@@ -1007,7 +1007,7 @@ out:
 
 int icmp6_dst_gc(void)
 {
-	struct dst_entry *dst, *next __maybe_unused, **pprev;
+	struct dst_entry *dst, *next, **pprev;
 	int more = 0;
 
 	next = NULL;

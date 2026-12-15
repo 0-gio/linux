@@ -1,4 +1,3 @@
-/* Modifications were made by Linksys on or before Tue Jan  6 08:27:54 PST 2015 */
 /*
  *	Neighbour Discovery for IPv6
  *	Linux INET6 implementation
@@ -26,8 +25,6 @@
  *	Pekka Savola			:	RFC2461 validation
  *	YOSHIFUJI Hideaki @USAGI	:	Verify ND options properly
  */
-
-/* modified by Cisco Systems, Inc. on 11/30/2012 */
 
 /* Set to 3 to get tracing... */
 #define ND_DEBUG 1
@@ -93,7 +90,6 @@
 
 #include <linux/netfilter.h>
 #include <linux/netfilter_ipv6.h>
-#include <linux/kmod.h>
 
 static u32 ndisc_hash(const void *pkey, const struct net_device *dev);
 static int ndisc_constructor(struct neighbour *neigh);
@@ -1109,13 +1105,6 @@ errout:
 	rtnl_set_sk_err(net, RTNLGRP_ND_USEROPT, err);
 }
 
-/* User mode helper parameters */
-static char *cmd_envp[3] = {"HOME=/", "PATH=/sbin:/bin:/usr/sbin:/usr/bin", NULL };
-static char tmp0[128];
-static char tmp1[16];
-static char tmp2[4];
-static char *cmd_argv[4] = {tmp0, tmp1, tmp2, NULL};
-
 static void ndisc_router_discovery(struct sk_buff *skb)
 {
 	struct ra_msg *ra_msg = (struct ra_msg *)skb_transport_header(skb);
@@ -1170,13 +1159,7 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 	}
 
 	/* skip route and link configuration on routers */
-        if ( (in6_dev->cnf.forwarding && in6_dev->cnf.accept_ra < 2)
-                || !in6_dev->cnf.accept_ra)
-	/*
-	 * Submitted by Eric Vyncke evyncke@cisco.com
-	 * in some situation (accept_ra > 1), even a router needs to learn a default route
-	 * else, normal case for a router is to ignore RA
-	 */
+	if (in6_dev->cnf.forwarding || !in6_dev->cnf.accept_ra)
 		goto skip_linkparms;
 
 #ifdef CONFIG_IPV6_NDISC_NODETYPE
@@ -1327,8 +1310,7 @@ skip_linkparms:
 	}
 
 	/* skip route and link configuration on routers */
-        if ( (in6_dev->cnf.forwarding && in6_dev->cnf.accept_ra < 2)
-                || !in6_dev->cnf.accept_ra)
+	if (in6_dev->cnf.forwarding || !in6_dev->cnf.accept_ra)
 		goto out;
 
 #ifdef CONFIG_IPV6_ROUTE_INFO
@@ -1400,13 +1382,6 @@ skip_linkparms:
 		ND_PRINTK2(KERN_WARNING
 			   "ICMPv6 RA: invalid RA options");
 	}
-
-	// we call a script in user space to update the LAN mtu and dhcpv6 client mode
-	sprintf(tmp0, "%s", "/etc/init.d/ipv6_react_to_ra.sh");
-	sprintf(tmp1, "%s", in6_dev->dev->name);
-	sprintf(tmp2, "%s", (in6_dev->if_flags & IF_RA_MANAGED) ? "1" : "0");
-	call_usermodehelper(tmp0, cmd_argv, cmd_envp, UMH_NO_WAIT);
-
 out:
 	if (rt)
 		dst_release(&rt->dst);

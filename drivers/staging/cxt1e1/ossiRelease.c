@@ -1,5 +1,5 @@
 /*
- * $Id: //WIFI_SOC/MP/SDK_5_0_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/staging/cxt1e1/ossiRelease.c#1 $
+ * $Id: ossiRelease.c,v 1.2 2008/05/08 20:14:03 rdobbs PMCC4_3_1B $
  */
 
 /*-----------------------------------------------------------------------------
@@ -27,9 +27,9 @@
  *
  *-----------------------------------------------------------------------------
  * RCS info:
- * RCS revision: $Revision: #1 $
- * Last changed on $Date: 2015/03/04 $
- * Changed by $Author: jianghua.qin $
+ * RCS revision: $Revision: 1.2 $
+ * Last changed on $Date: 2008/05/08 20:14:03 $
+ * Changed by $Author: rdobbs $
  *-----------------------------------------------------------------------------
  */
 

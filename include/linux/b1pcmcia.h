@@ -1,4 +1,4 @@
-/* $Id: //WIFI_SOC/MP/SDK_5_0_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/b1pcmcia.h#1 $
+/* $Id: b1pcmcia.h,v 1.1.8.2 2001/09/23 22:25:05 kai Exp $
  *
  * Exported functions of module b1pcmcia to be called by
  * avm_cs card services module.

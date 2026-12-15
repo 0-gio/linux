@@ -46,12 +46,6 @@
 #include <linux/slab.h>
 #include <linux/kernel.h>
 
-#if defined (CONFIG_RA_HW_NAT_NIC_USB)
-#include "../../../net/nat/hw_nat/ra_nat.h"
-extern int (*ra_sw_nat_hook_rx)(struct sk_buff *skb);
-extern int (*ra_sw_nat_hook_tx)(struct sk_buff *skb, int gmac_no);
-#endif
-
 #define DRIVER_VERSION		"22-Aug-2005"
 
 
@@ -243,35 +237,10 @@ void usbnet_skb_return (struct usbnet *dev, struct sk_buff *skb)
 	netif_dbg(dev, rx_status, dev->net, "< rx, len %zu, type 0x%x\n",
 		  skb->len + sizeof (struct ethhdr), skb->protocol);
 	memset (skb->cb, 0, sizeof (struct skb_data));
-
-#if defined (CONFIG_RA_HW_NAT_NIC_USB)
-	 /* ra_sw_nat_hook_rx return 1 --> continue
-	  * ra_sw_nat_hook_rx return 0 --> FWD & without netif_rx
-	  */
-	FOE_MAGIC_TAG(skb)= FOE_MAGIC_PCI;
-	FOE_AI(skb)=UN_HIT;
-	if(ra_sw_nat_hook_rx!= NULL)
-	{
-		if(ra_sw_nat_hook_rx(skb)) {
-			status = netif_rx (skb);
-			if (status != NET_RX_SUCCESS) {
-				netif_dbg(dev, rx_err, dev->net, "netif_rx status %d\n", status);
-			}
-		}
-	} else  {
-		status = netif_rx (skb);
-		if (status != NET_RX_SUCCESS) {
-			netif_dbg(dev, rx_err, dev->net, "netif_rx status %d\n", status);
-		}
-	}
-	
-#else
 	status = netif_rx (skb);
 	if (status != NET_RX_SUCCESS)
 		netif_dbg(dev, rx_err, dev->net,
 			  "netif_rx status %d\n", status);
-#endif
-
 }
 EXPORT_SYMBOL_GPL(usbnet_skb_return);
 
@@ -354,21 +323,13 @@ static int rx_submit (struct usbnet *dev, struct urb *urb, gfp_t flags)
 	unsigned long		lockflags;
 	size_t			size = dev->rx_urb_size;
 
-#if defined (CONFIG_RA_HW_NAT_NIC_USB)
-	if ((skb = alloc_skb (size + NET_IP_ALIGN + FOE_INFO_LEN, flags)) == NULL) {
-#else
 	if ((skb = alloc_skb (size + NET_IP_ALIGN, flags)) == NULL) {
-#endif
 		netif_dbg(dev, rx_err, dev->net, "no rx skb\n");
 		usbnet_defer_kevent (dev, EVENT_RX_MEMORY);
 		usb_free_urb (urb);
 		return -ENOMEM;
 	}
-#if defined (CONFIG_RA_HW_NAT_NIC_USB)
-	skb_reserve (skb, NET_IP_ALIGN + FOE_INFO_LEN);
-#else
 	skb_reserve (skb, NET_IP_ALIGN);
-#endif
 
 	entry = (struct skb_data *) skb->cb;
 	entry->urb = urb;
@@ -1092,15 +1053,6 @@ netdev_tx_t usbnet_start_xmit (struct sk_buff *skb,
 		netif_dbg(dev, tx_err, dev->net, "no urb\n");
 		goto drop;
 	}
-
-#if defined (CONFIG_RA_HW_NAT_NIC_USB)
-	if(ra_sw_nat_hook_tx != NULL) {
-		retval = skb->data;
-	        skb->data = skb->mac_header; //pointer to DA
-		ra_sw_nat_hook_tx(skb, 1);
-		skb->data = retval;
-	}
-#endif
 
 	entry = (struct skb_data *) skb->cb;
 	entry->urb = urb;

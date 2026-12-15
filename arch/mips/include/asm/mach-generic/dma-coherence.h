@@ -64,9 +64,7 @@ static inline int plat_device_is_coherent(struct device *dev)
 	return 1;
 #endif
 #ifdef CONFIG_DMA_NONCOHERENT
-	extern int coherentio;
-
-	return coherentio;
+	return 0;
 #endif
 }
 

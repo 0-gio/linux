@@ -170,5 +170,5 @@ ghoz.
 Ghozlane Toumi <gtoumi@laposte.net>
 
 
-$Date: 2015/03/04 $
+$Date: 2002/05/09 20:11:45 $
 http://sstfb.sourceforge.net/README

@@ -1,3 +1,0 @@
-kernel/drivers/ata/libata.ko
-kernel/drivers/ata/ahci.ko
-kernel/drivers/ata/libahci.ko

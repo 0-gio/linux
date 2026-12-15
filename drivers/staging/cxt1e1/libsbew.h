@@ -1,5 +1,5 @@
 /*
- * $Id: //WIFI_SOC/MP/SDK_5_0_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/staging/cxt1e1/libsbew.h#1 $
+ * $Id: libsbew.h,v 2.1 2005/10/27 18:54:19 rickd PMCC4_3_1B $
  */
 
 #ifndef _INC_LIBSBEW_H_
@@ -26,9 +26,9 @@
  * SBE, Inc.  San Ramon, California  U.S.A.
  *-----------------------------------------------------------------------------
  * RCS info:
- * RCS revision: $Revision: #1 $
- * Last changed on $Date: 2015/03/04 $
- * Changed by $Author: jianghua.qin $
+ * RCS revision: $Revision: 2.1 $
+ * Last changed on $Date: 2005/10/27 18:54:19 $
+ * Changed by $Author: rickd $
  *-----------------------------------------------------------------------------
  * $Log: libsbew.h,v $
  * Revision 2.1  2005/10/27 18:54:19  rickd

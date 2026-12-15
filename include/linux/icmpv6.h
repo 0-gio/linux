@@ -1,8 +1,6 @@
 #ifndef _LINUX_ICMPV6_H
 #define _LINUX_ICMPV6_H
 
-/* modified by Cisco Systems, Inc. on 11/30/2012 Added handling for ICMPv6 message type 1 code 5 */
-
 #include <linux/types.h>
 #include <asm/byteorder.h>
 
@@ -125,7 +123,6 @@ static inline struct icmp6hdr *icmp6_hdr(const struct sk_buff *skb)
 #define ICMPV6_NOT_NEIGHBOUR		2
 #define ICMPV6_ADDR_UNREACH		3
 #define ICMPV6_PORT_UNREACH		4
-#define ICMPV6_SRC_ADDR_FAIL_POLICY     5
 
 /*
  *	Codes for Time Exceeded

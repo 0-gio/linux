@@ -1,4 +1,4 @@
-/* $Id: //WIFI_SOC/MP/SDK_5_0_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/isdn/icn/icn.h#1 $
+/* $Id: icn.h,v 1.30.6.5 2001/09/23 22:24:55 kai Exp $
  *
  * ISDN lowlevel-module for the ICN active ISDN-Card.
  *

@@ -1,4 +1,4 @@
-/* $Id: //WIFI_SOC/MP/SDK_5_0_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/isdn/sc/card.h#1 $
+/* $Id: card.h,v 1.1.10.1 2001/09/23 22:24:59 kai Exp $
  *
  * Driver parameters for SpellCaster ISA ISDN adapters
  *

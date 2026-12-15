@@ -1,4 +1,3 @@
-/* Modifications were made by Cisco Systems, Inc. on or before Wed Nov 20 13:28:05 PST 2013 */
 /* SIP extension for IP connection tracking.
  *
  * (C) 2005 by Christian Hentschel <chentschel@arnet.com.ar>

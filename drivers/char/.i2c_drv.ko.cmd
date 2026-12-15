@@ -1,1 +1,0 @@
-cmd_drivers/char/i2c_drv.ko := mipsel-linux-ld -r  -m elf32ltsmip -T /hudson/build/austin/output/production/ipcentral/publication/src/linux/extracted/linux-2.6.36/scripts/module-common.lds --build-id  -o drivers/char/i2c_drv.ko drivers/char/i2c_drv.o drivers/char/i2c_drv.mod.o

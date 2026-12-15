@@ -968,26 +968,6 @@ config FB_S1D13XXX
 	  working with S1D13806). Product specs at
 	  <http://www.erd.epson.com/vdc/html/legacy_13xxx.htm>
 
-#config FB_MEDIATEK
-#	tristate "Mediatek AP router LCD support"
-#	depends on FB 
-#  select FB_DEFERRED_IO	
-
-config FB_MEDIATEK_TRULY
-	tristate "Mediatek AP router support truly LCD"
-	depends on FB 
-	select FB_CFB_FILLRECT
-	select FB_CFB_COPYAREA
-	select FB_CFB_IMAGEBLIT
-	
-config FB_MEDIATEK_ILITEK
-	tristate "Mediatek AP router support ilitek LCD"
-	depends on FB 
-	select FB_CFB_FILLRECT
-	select FB_CFB_COPYAREA
-	select FB_CFB_IMAGEBLIT	
-	
-
 config FB_ATMEL
 	tristate "AT91/AT32 LCD Controller support"
 	depends on FB && HAVE_FB_ATMEL
@@ -2010,7 +1990,7 @@ config FB_S3C2410_DEBUG
 	help
 	  Turn on debugging messages. Note that you can set/unset at run time
 	  through sysfs
-	  
+
 config FB_NUC900
         bool "NUC900 LCD framebuffer support"
         depends on FB && ARCH_W90X900

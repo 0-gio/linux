@@ -87,12 +87,6 @@
 #if defined(CONFIG_SGI_IP22) || defined(CONFIG_SGI_IP28)
 /* don't care; ISA bus master won't work, ISA slave DMA supports 32bit addr */
 #define MAX_DMA_ADDRESS		PAGE_OFFSET
-#elif (defined (CONFIG_RALINK_MT7621) && (CONFIG_RALINK_RAM_SIZE == 256))
-/* For System Memory is 256MB, Allocate up to 192M of available RAM to DMA */
-#define MAX_DMA_ADDRESS		(PAGE_OFFSET + (192 << 20))
-#elif (defined (CONFIG_RALINK_MT7621) && (CONFIG_RALINK_RAM_SIZE == 512))
-/* For System Memory is 512MB, Allocate up to 32M of available RAM to DMA */
-#define MAX_DMA_ADDRESS		(PAGE_OFFSET + (CONFIG_KERNEL_START_ADDR - 0x80001000))
 #else
 #define MAX_DMA_ADDRESS		(PAGE_OFFSET + 0x01000000)
 #endif

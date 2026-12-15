@@ -1,5 +1,5 @@
 /*
- * $Id: //WIFI_SOC/MP/SDK_5_0_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/staging/cxt1e1/sbeproc.h#1 $
+ * $Id: sbeproc.h,v 1.2 2005/10/17 23:55:28 rickd PMCC4_3_1B $
  */
 
 #ifndef _INC_SBEPROC_H_
@@ -24,9 +24,9 @@
  * SBE, Inc.  San Ramon, California  U.S.A.
  *-----------------------------------------------------------------------------
  * RCS info:
- * RCS revision: $Revision: #1 $
- * Last changed on $Date: 2015/03/04 $
- * Changed by $Author: jianghua.qin $
+ * RCS revision: $Revision: 1.2 $
+ * Last changed on $Date: 2005/10/17 23:55:28 $
+ * Changed by $Author: rickd $
  *-----------------------------------------------------------------------------
  * $Log: sbeproc.h,v $
  * Revision 1.2  2005/10/17 23:55:28  rickd

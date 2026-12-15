@@ -18,7 +18,7 @@
  *
  * Copyright (c) 2004 Topspin Communications.  All rights reserved.
  *
- * $Id: //WIFI_SOC/MP/SDK_5_0_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/if_infiniband.h#1 $
+ * $Id$
  */
 
 #ifndef _LINUX_IF_INFINIBAND_H

@@ -47,30 +47,18 @@ struct pppoe_addr{
 }; 
  
 /************************************************************************ 
-* PPTP addressing definition
-*/
-struct pptp_addr {
-	unsigned short  call_id;
-	struct in_addr  sin_addr;
-};
-
-/************************************************************************
- * Protocols supported by AF_PPPOX
- */
-
-
+ * Protocols supported by AF_PPPOX 
+ */ 
 #define PX_PROTO_OE    0 /* Currently just PPPoE */
 #define PX_PROTO_OL2TP 1 /* Now L2TP also */
-#define PX_PROTO_PPTP  2
-#define PX_MAX_PROTO   3
+#define PX_MAX_PROTO   2
 
-struct sockaddr_pppox {
-	sa_family_t     sa_family;            /* address family, AF_PPPOX */
-	unsigned int    sa_protocol;          /* protocol identifier */
-	union {
-		struct pppoe_addr  pppoe;
-		struct pptp_addr   pptp;
-	} sa_addr;
+struct sockaddr_pppox { 
+       sa_family_t     sa_family;            /* address family, AF_PPPOX */ 
+       unsigned int    sa_protocol;          /* protocol identifier */ 
+       union{ 
+               struct pppoe_addr       pppoe; 
+       }sa_addr; 
 } __attribute__((packed));
 
 /* The use of the above union isn't viable because the size of this
@@ -145,9 +133,6 @@ struct pppoe_hdr {
 
 /* Length of entire PPPoE + PPP header */
 #define PPPOE_SES_HLEN	8
-/* Socket options */
-#define PPTP_SO_TIMEOUT 1
-#define PPTP_SO_WINDOW  2     
 
 #ifdef __KERNEL__
 #include <linux/skbuff.h>
@@ -165,14 +150,6 @@ struct pppoe_opt {
 					     relayed to (PPPoE relaying) */
 };
 
-struct pptp_opt {
-	struct pptp_addr src_addr;
-	struct pptp_addr dst_addr;
-	u32 ack_sent, ack_recv;
-	u32 seq_sent, seq_recv;
-	int ppp_flags;
-};
-
 #include <net/sock.h>
 
 struct pppox_sock {
@@ -182,7 +159,6 @@ struct pppox_sock {
 	struct pppox_sock	*next;	  /* for hash table */
 	union {
 		struct pppoe_opt pppoe;
-		struct pptp_opt  pptp;
 	} proto;
 	__be16			num;
 };
