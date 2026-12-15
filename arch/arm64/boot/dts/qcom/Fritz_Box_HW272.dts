@@ -178,7 +178,7 @@
 				phy_address = <30>;
 				phy_i2c_address = <30>;
 				phy-i2c-mode;
-				avm,no-forced-fc;
+				avm,sfp-no-fc;
 			};
 			port@5 { /* Napa */
 				port_id = <6>;

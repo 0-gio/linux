@@ -236,7 +236,7 @@
 						port_id = <5>;
 						phy_address = <30>;
 						media-type = "sfp"; /* fiber mode */
-						avm,no-forced-fc;
+						avm,sfp-no-fc;
 					};
 					port@5 {
 						port_id = <6>;

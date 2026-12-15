@@ -220,10 +220,7 @@
 			       "gpio26", "gpio27", "gpio46";
 			function = "gpio";
 			drive-strength = <8>;
-			drive-open-drain;
-			bias-bus-hold;
-			output-low;
-			output-disable;
+			bias-disable;
 		};
 	};
 };

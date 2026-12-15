@@ -293,7 +293,3 @@ IF we ever use this, activate it per device!
 &watchdog {
 	wdt_secure_irq = <213>;
 };
-
-&sdhc_1 {
-	/delete-property/ mmc-hs400-enhanced-strobe;
-};

@@ -28,7 +28,7 @@
 			port_id = <2>;
 			phy_address = <30>;
 			media-type = "sfp"; /* fiber mode */
-			avm,no-forced-fc;
+			avm,sfp-no-fc;
 		};
 	};
 };

@@ -74,8 +74,7 @@ dtb-$(CONFIG_ARCH_IPQ5332) += \
 	Fritz_Box_HW303-2.dtb \
 	Fritz_Box_HW304-1.dtb \
 	Fritz_Box_HW307-1.dtb \
-	Fritz_Box_HW310-1.dtb \
-	Fritz_Box_HW315-1.dtb
+	Fritz_Box_HW310-1.dtb
 
 ifeq ($(CONFIG_ARCH_IPQ9574),y)
 DTC_FLAGS += --symbols

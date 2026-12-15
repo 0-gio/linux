@@ -7,12 +7,9 @@
 #include "arch_arm.h"
 
 #include <linux/of_reserved_mem.h>
+#include <linux/avm_hw_config.h>
 #include <asm/mach_avm.h>
-#if defined(CONFIG_AVM_GENERIC_RTE)
-#include <avm/rte/bthelper.h>
-#else
 #include <asm/avm_enh/avm_enh.h>
-#endif
 #include <asm/cacheflush.h>
 #include <linux/version.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
@@ -29,11 +26,6 @@ extern void *avm_boot_string_virt_addr;
 #if defined(CONFIG_AVM_FASTIRQ)
 static int fastirq_dump_once;
 
-static atomic_t crashed_cpu = ATOMIC_INIT(-1);
-
-#define SET_CRASHED_CPU(cpu) atomic_set(&crashed_cpu, cpu)
-#define GET_CRASHED_CPU() atomic_read(&crashed_cpu)
-
 /**
  */
 static int arch_brcma_die_notifier(struct notifier_block *self,
@@ -48,8 +40,7 @@ static int arch_brcma_die_notifier(struct notifier_block *self,
 #if defined(CONFIG_AVM_FASTIRQ)
 	tsk = current_thread_info_depend_on_context(regs)->task;
 #endif /*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-	this_cpu = atomic_read(&crashed_cpu);
-	this_cpu = (this_cpu != -1) ? this_cpu : 0;
+	this_cpu = get_cpu();
 	cpumask_clear(&cpu_mask);
 	cpumask_set_cpu(this_cpu, &cpu_mask);
 	put_cpu();

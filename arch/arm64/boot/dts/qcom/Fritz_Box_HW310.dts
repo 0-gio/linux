@@ -12,7 +12,7 @@
 		ess-instance {
 			ppe_switch: ess-switch@3a000000 {
 				switch_cpu_bmp = <0x1>;  /* cpu port bitmap */
-				switch_lan_bmp = <0x7A>; /* lan port bitmap */
+				switch_lan_bmp = <0x2>; /* lan port bitmap */
 				switch_wan_bmp = <0x0>; /* wan port bitmap */
 				switch_mac_mode = <0xf>; /* mac mode for uniphy instance0*/
 				switch_mac_mode1 = <0xff>; /* mac mode for uniphy instance1*/
@@ -23,21 +23,20 @@
 						port_id = <1>;
 						forced-speed = <1000>;
 						forced-duplex = <1>;
-						/delete-property/ avm,no-forced-fc;
 					};
-					port@2 {
+					port@1 {
 						port_id = <3>;
 						phy_address = <0>;
 					};
-					port@3 {
+					port@2 {
 						port_id = <4>;
 						phy_address = <1>;
 					};
-					port@4 {
+					port@3 {
 						port_id = <5>;
 						phy_address = <2>;
 					};
-					ppe_switch_port4: port@5 {
+					port@4 {
 						port_id = <6>;
 						phy_address = <4>;
 					};
@@ -92,11 +91,6 @@
 						phy_address = <4>;
 						mdiobus = <&mdio>;
 					};
-					switch_cpu_link2: port@5 {
-						port_id = <6>;
-						phy_address = <5>;
-						mdiobus = <&mdio>;
-					};
 				};
 			};
 		};
@@ -112,47 +106,37 @@
 	/delete-property/ mdio_clk_fixup;
 
 	phy4: ethernet-phy@4 {
-		reg = <4>;
+		reg = <5>;
 	};
 };
 
 &phy0 {
 	/delete-property/ fixup;
-	reg = <0>;
 };
 
 &phy1 {
 	/delete-property/ fixup;
-	reg = <1>;
 };
 
 &phy2 {
 	/delete-property/ max-speed;
 	/delete-property/ fixup;
-	reg = <2>;
 };
 
 &phy3 {
 	/delete-property/ fixup;
-	reg = <3>;
 };
 
 /* Changes to avm-portinfo for qca8337 */
-&avm_portinfo_p1 {
-	description = "qca8337_1G_p1";
-};
+/delete-node/ &avm_portinfo_p1;
 
 &avm_portinfo_p2 {
-	description = "qca8337_1G_p2";
+	description = "qca8337_1G_pX";
 };
 
-&avm_portinfo_p3 {
-	description = "qca8337_1G_p3";
-};
+/delete-node/ &avm_portinfo_p3;
 
-&avm_portinfo_p4 {
-	description = "qca8337_1G_p5";
-};
+/delete-node/ &avm_portinfo_p4;
 
 /* Configure usb3 node to run in USB 2.0 Mode */
 &usb3 {
@@ -185,73 +169,26 @@
 };
 
 /* Changes to dp nodes */
-&switch_port {
-};
-
-&avm_mac_addr_maceth_3{
-	compatible = "avm,ppe-virtifmgr";
-	status = "ok";
-	qca833x_switch;
-	phy-mode = "sgmii";
-	devname = "wan";
-	external_port = <1>;
-	phy-handle = <&phy0>;
-	master-handle = <&switch_port>;
-	external-cpu-link-handle = <&switch_cpu_link2>;
-	internal-pp-handle = <&ppe_switch_port1>;
-	mac-address = [000000000000];
-	type = <0>;
-	avm,mac-name = "maceth_3";
-};
-&avm_mac_addr_maceth_2 {
-	compatible = "avm,ppe-virtifmgr";
-	status = "ok";
-	qca833x_switch;
-	phy-mode = "sgmii";
-	devname = "eth2";
-	external_port = <5>;
-	phy-handle = <&phy4>;
-	master-handle = <&switch_port>;
-	external-cpu-link-handle = <&switch_cpu_link2>;
-	internal-pp-handle = <&ppe_switch_port4>;
-	mac-address = [000000000000];
-	type = <0>;
-	avm,mac-name = "maceth_2";
-};
-&avm_mac_addr_maceth_1 {
-	compatible = "avm,ppe-virtifmgr";
-	status = "ok";
-	qca833x_switch;
-	phy-mode = "sgmii";
-	devname = "eth1";
-	external_port = <3>;
-	phy-handle = <&phy2>;
-	master-handle = <&switch_port>;
-	external-cpu-link-handle = <&switch_cpu_link2>;
-	internal-pp-handle = <&ppe_switch_port3>;
-	mac-address = [000000000000];
-	type = <0>;
-	avm,mac-name = "maceth_1";
-};
 &avm_mac_addr_maceth_0 {
-	compatible = "avm,ppe-virtifmgr";
-	status = "ok";
-	qca833x_switch;
-	phy-mode = "sgmii";
-	devname = "eth0";
-	external_port = <2>;
-	phy-handle = <&phy1>;
-	master-handle = <&switch_port>;
-	external-cpu-link-handle = <&switch_cpu_link2>;
-	internal-pp-handle = <&ppe_switch_port2>;
-	mac-address = [000000000000];
-	type = <0>;
-	avm,mac-name = "maceth_0";
+	status = "disabled";
 };
 
 &switch_port {
-	/* No MDIO Backpressure for QCA8337 */
-	/delete-property/ qcom,mht-dev;
+	status = "ok";
+	qcom,mht-dev = <0>;
+	devname = "eth0";
+};
+
+&avm_mac_addr_maceth_1 {
+	status = "disabled";
+};
+
+&avm_mac_addr_maceth_2 {
+	status = "disabled";
+};
+
+&avm_mac_addr_maceth_3 {
+	status = "disabled";
 };
 
 /* internal wifi */
