@@ -11,7 +11,6 @@
 #include <linux/string.h>
 #include <linux/pagemap.h>
 #include <linux/mutex.h>
-#include <linux/ratelimit.h>
 
 #include "squashfs_fs.h"
 #include "squashfs_fs_sb.h"
@@ -27,7 +26,7 @@ int squashfs_readpage_block(struct page *page, u64 block, int bsize, int expecte
 	int res = buffer->error;
 
 	if (res)
-		ERROR_RATELIMITED("Unable to read page, block %llx, size %x\n", block,
+		ERROR("Unable to read page, block %llx, size %x\n", block,
 			bsize);
 	else
 		squashfs_copy_cache(page, buffer, expected, 0);

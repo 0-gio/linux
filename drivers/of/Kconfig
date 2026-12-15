@@ -107,16 +107,9 @@ config OF_DMA_DEFAULT_COHERENT
 	# arches should select this if DMA is coherent by default for OF devices
 	bool
 
-config OF_AVM_DT
-    bool
-    def_bool y
-    help
-      Functions to populate AVM's hw_config_table and read AVM interrupt information from Device Tree
-
-config OF_AVM_DT_ENV
-    bool
-    def_bool y
-    help
-      Set this if Urlader environment is passed in the Device Tree
+config AVM_PROM_ENVIRONMENT
+	bool "Enable AVM EVA prom environment support"
+	help
+	  Adds support to access AVM's EVA environment variables.
 
 endif # OF

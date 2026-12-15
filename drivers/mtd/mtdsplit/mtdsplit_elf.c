@@ -34,11 +34,11 @@
 
 #include "mtdsplit.h"
 
-#define ELF_NR_PARTS	2
+#define ELF_NR_PARTS 2
 
-#define ELF_MAGIC	0x7f454c46 /* 0x7f E L F */
-#define ELF_CLASS_32	1
-#define ELF_CLASS_64	2
+#define ELF_MAGIC 0x7f454c46 /* 0x7f E L F */
+#define ELF_CLASS_32 1
+#define ELF_CLASS_64 2
 
 struct elf_header_ident {
 	uint32_t magic;
@@ -109,7 +109,6 @@ struct elf_program_header_64 {
 	uint64_t filesize;
 	uint64_t memsize;
 };
-
 
 static int mtdsplit_elf_read_mtd(struct mtd_info *mtd, size_t offset,
 				 uint8_t *dst, size_t len)

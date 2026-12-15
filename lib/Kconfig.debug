@@ -253,8 +253,10 @@ config FRAME_WARN
 	int "Warn for stack frames larger than (needs gcc 4.4)"
 	range 0 8192
 	default 2048 if GCC_PLUGIN_LATENT_ENTROPY
-	default 1280 if (!64BIT && PARISC)
-	default 1024 if (!64BIT && !PARISC)
+	default 2048 if PARISC
+	default 1536 if (!64BIT && XTENSA)
+	default 1280 if KASAN && !64BIT
+	default 1024 if !64BIT
 	default 2048 if 64BIT
 	help
 	  Tell gcc to warn at build time for stack frames larger than this.
@@ -302,7 +304,7 @@ config HEADERS_INSTALL
 	  as uapi header sanity checks.
 
 config OPTIMIZE_INLINING
-	bool "Allow compiler to uninline functions marked 'inline'"
+	def_bool y
 	help
 	  This option determines if the kernel forces gcc to inline the functions
 	  developers have marked 'inline'. Doing so takes away freedom from gcc to
@@ -312,8 +314,6 @@ config OPTIMIZE_INLINING
 	  this algorithm is so good that allowing gcc 4.x and above to make the
 	  decision will become the default in the future. Until then this option
 	  is there to test gcc for this.
-
-	  If unsure, say N.
 
 config DEBUG_SECTION_MISMATCH
 	bool "Enable full Section mismatch analysis"
@@ -498,12 +498,6 @@ config DEBUG_OBJECTS_PERCPU_COUNTER
 	  If you say Y here, additional code will be inserted into the
 	  percpu counter routines to track the life time of percpu counter
 	  objects and validate the percpu counter operations.
-
-config DEBUG_OBJECTS_SKBUFF
-	bool "Debug sk_buff allocations"
-	depends on DEBUG_OBJECTS
-	help
-	  Enable this to turn on debugging of sk_buff's (incl. recycler)
 
 config DEBUG_OBJECTS_ENABLE_DEFAULT
 	int "debug_objects bootup default value (0-1)"
@@ -752,10 +746,6 @@ config DEBUG_STACKOVERFLOW
 	  corruption, especially if it appears in 'struct thread_info'
 
 	  If in doubt, say "N".
-
-config DEBUG_MEM_USAGE
-	default n
-	bool "Track memory usage selectively"
 
 source "lib/Kconfig.kasan"
 
@@ -1537,8 +1527,14 @@ config NETDEV_NOTIFIER_ERROR_INJECT
 	  If unsure, say N.
 
 config FUNCTION_ERROR_INJECTION
-	def_bool y
+	bool "Fault-injections of functions"
 	depends on HAVE_FUNCTION_ERROR_INJECTION && KPROBES
+	help
+	  Add fault injections into various functions that are annotated with
+	  ALLOW_ERROR_INJECTION() in the kernel. BPF may also modify the return
+	  value of theses functions. This is useful to test error paths of code.
+
+	  If unsure, say N
 
 config FAULT_INJECTION
 	bool "Fault-injection framework"
@@ -2100,30 +2096,6 @@ source "lib/Kconfig.ubsan"
 
 config ARCH_HAS_DEVMEM_IS_ALLOWED
 	bool
-
-config STOPWATCH
-       bool
-       prompt "API to measure time elapsed between two events"
-       default n
-       help
-         This feature provides APIs to measure time elaspsed between any two
-         events with nanosecond precision. Multiple samples can be collected
-         by calling the STOPWATCH_(START/STOP) APIs.  The min, avg and max
-         values of all the samples can be viewed at /proc/stopwatch/<event>.
-         The counters are reset everytime the file is viewed.
-
-         If in doubt, say N here.
-
-config STOPWATCH_SOFT_IRQ
-	bool
-	depends on STOPWATCH
-	prompt "Measure soft IRQ processing time using stopwatch"
-	default n
-	help
-	  Measure the time taken to process each soft IRQ.
-	  The values can be viewed at /proc/stopwatch/softirq
-
-	  If in doubt, say N here.
 
 config STRICT_DEVMEM
 	bool "Filter access to /dev/mem"

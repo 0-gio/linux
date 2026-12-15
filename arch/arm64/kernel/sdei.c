@@ -36,6 +36,19 @@ DEFINE_PER_CPU(unsigned long *, sdei_stack_normal_ptr);
 DEFINE_PER_CPU(unsigned long *, sdei_stack_critical_ptr);
 #endif
 
+static int sdei_allow_non_vhe_hyp_mode;
+
+static int __init sdei_allow_non_vhe_hyp_mode_setup(char *__s)
+{
+	if (!IS_ENABLED(CONFIG_KVM))
+		sdei_allow_non_vhe_hyp_mode = 1;
+	else
+		pr_err("sdei_allow_non_vhe_hyp_mode conflicts with CONFIG_KVM");
+
+	return 1;
+}
+__setup("sdei_allow_non_vhe_hyp_mode", sdei_allow_non_vhe_hyp_mode_setup);
+
 static void _free_sdei_stack(unsigned long * __percpu *ptr, int cpu)
 {
 	unsigned long *p;
@@ -151,7 +164,8 @@ unsigned long sdei_arch_get_entry_point(int conduit)
 	 * dropped to EL1 because we don't support VHE, then we can't support
 	 * SDEI.
 	 */
-	if (is_hyp_mode_available() && !is_kernel_in_hyp_mode()) {
+	if (!sdei_allow_non_vhe_hyp_mode && is_hyp_mode_available() &&
+	    !is_kernel_in_hyp_mode()) {
 		pr_err("Not supported on this hardware/boot configuration\n");
 		return 0;
 	}
@@ -207,6 +221,7 @@ static __kprobes unsigned long _sdei_handler(struct pt_regs *regs,
 	 */
 	__uaccess_enable_hw_pan();
 
+	sdei_event_stats_inc(arg);
 	err = sdei_event_handler(regs, arg);
 	if (err)
 		return SDEI_EV_FAILED;

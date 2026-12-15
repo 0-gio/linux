@@ -37,12 +37,12 @@
 #define SLAB_CACHE_DMA32	((slab_flags_t __force)0x00008000U)
 /* DEBUG: Store the last owner for bug hunting */
 #define SLAB_STORE_USER		((slab_flags_t __force)0x00010000U)
+/* AVM: need for slab_allocator usage */
+#define SLAB_STORE_USER_LITE	((slab_flags_t __force)0x00000010U)
 /* Panic if kmem_cache_create() fails */
 #define SLAB_PANIC		((slab_flags_t __force)0x00040000U)
-/* AVM: need for slab_allocator usage */
-#define SLAB_AVM_STORE_USER_LITE    ((slab_flags_t __force)0x01000000U)
 /* AVM: Panic if alloc/free consistency check fails */
-#define SLAB_AVM_PANIC_CORRUPTION	((slab_flags_t __force)0x20000000U)
+#define SLAB_PANIC_CORRUPTION	((slab_flags_t __force)0x00000020U)
 /*
  * SLAB_TYPESAFE_BY_RCU - **WARNING** READ THIS!
  *
@@ -705,7 +705,29 @@ static inline void *kzalloc_node(size_t size, gfp_t flags, int node)
 	return kmalloc_node(size, flags | __GFP_ZERO, node);
 }
 
+int get_kmem_cache_area(unsigned long addr, struct kmem_cache **s,
+			unsigned long *start, unsigned long *size);
+
+#ifdef CONFIG_SLUB_DEBUG
+int kmem_cache_addr_caller(struct kmem_cache *s, unsigned long addr,
+			   unsigned long *caller, bool *allocated);
+#else
+static inline int kmem_cache_addr_caller(struct kmem_cache *s,
+					 unsigned long addr,
+					 unsigned long *caller,
+					 bool *allocated)
+{
+	return -EOPNOTSUPP;
+}
+#endif
+
 unsigned int kmem_cache_size(struct kmem_cache *s);
+const char *kmem_cache_name(struct kmem_cache *s);
+#ifdef CONFIG_SLUB_AVM_ALLOC_LIST
+void kmem_cache_list_all_objects(struct kmem_cache *s,
+				 void *ref,
+				 int (*object_pointer)(void *ref, void *p));
+#endif
 void __init kmem_cache_init_late(void);
 
 #if defined(CONFIG_SMP) && defined(CONFIG_SLAB)

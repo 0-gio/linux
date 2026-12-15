@@ -1,5 +1,5 @@
 /*
- *  Copyright (C) 2018 Paweł Dembicki <paweldembicki@gmail.com> 
+ *  Copyright (C) 2018 Paweł Dembicki <paweldembicki@gmail.com>
  *
  *  Based on: mtdsplit_uimage.c
  *  Copyright (C) 2013 Gabor Juhos <juhosg@openwrt.org>
@@ -10,7 +10,7 @@
  *
  */
 
-#define pr_fmt(fmt)	KBUILD_MODNAME ": " fmt
+#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/module.h>
 #include <linux/init.h>
@@ -24,7 +24,7 @@
 
 #include "mtdsplit.h"
 
-#define MAX_HEADER_LEN ( STAG_SIZE + SCH2_SIZE )
+#define MAX_HEADER_LEN (STAG_SIZE + SCH2_SIZE)
 
 #define STAG_SIZE 16
 #define STAG_ID 0x04
@@ -39,28 +39,28 @@
  * all data in little endian.
  */
 
-struct jimage_header		//stag + sch2 jboot joined headers
+struct jimage_header // stag + sch2 jboot joined headers
 {
-	uint8_t stag_cmark;		// in factory 0xFF , in sysupgrade must be the same as stag_id
-	uint8_t stag_id;		// 0x04
-	uint16_t stag_magic;		//magic 0x2B24
-	uint32_t stag_time_stamp;	// timestamp calculated in jboot way
-	uint32_t stag_image_length;	// lentgh of kernel + sch2 header
-	uint16_t stag_image_checksum;	// negated jboot_checksum of sch2 + kernel
-	uint16_t stag_tag_checksum;	// negated jboot_checksum of stag header data
-	uint16_t sch2_magic;		// magic 0x2124
-	uint8_t sch2_cp_type;	// 0x00 for flat, 0x01 for jz, 0x02 for gzip, 0x03 for lzma
-	uint8_t sch2_version;	// 0x02 for sch2
-	uint32_t sch2_ram_addr;	// ram entry address
-	uint32_t sch2_image_len;	// kernel image length
-	uint32_t sch2_image_crc32;	// kernel image crc
-	uint32_t sch2_start_addr;	// ram start address
-	uint32_t sch2_rootfs_addr;	// rootfs flash address
-	uint32_t sch2_rootfs_len;	// rootfls length
-	uint32_t sch2_rootfs_crc32;	// rootfs crc32
-	uint32_t sch2_header_crc32;	// sch2 header crc32, durring calculation this area is replaced by zero
-	uint16_t sch2_header_length;	// sch2 header length: 0x28
-	uint16_t sch2_cmd_line_length;	// cmd line length, known zeros
+	uint8_t stag_cmark; // in factory 0xFF , in sysupgrade must be the same as stag_id
+	uint8_t stag_id; // 0x04
+	uint16_t stag_magic; // magic 0x2B24
+	uint32_t stag_time_stamp; // timestamp calculated in jboot way
+	uint32_t stag_image_length; // lentgh of kernel + sch2 header
+	uint16_t stag_image_checksum; // negated jboot_checksum of sch2 + kernel
+	uint16_t stag_tag_checksum; // negated jboot_checksum of stag header data
+	uint16_t sch2_magic; // magic 0x2124
+	uint8_t sch2_cp_type; // 0x00 for flat, 0x01 for jz, 0x02 for gzip, 0x03 for lzma
+	uint8_t sch2_version; // 0x02 for sch2
+	uint32_t sch2_ram_addr; // ram entry address
+	uint32_t sch2_image_len; // kernel image length
+	uint32_t sch2_image_crc32; // kernel image crc
+	uint32_t sch2_start_addr; // ram start address
+	uint32_t sch2_rootfs_addr; // rootfs flash address
+	uint32_t sch2_rootfs_len; // rootfls length
+	uint32_t sch2_rootfs_crc32; // rootfs crc32
+	uint32_t sch2_header_crc32; // sch2 header crc32, durring calculation this area is replaced by zero
+	uint16_t sch2_header_length; // sch2 header length: 0x28
+	uint16_t sch2_cmd_line_length; // cmd line length, known zeros
 };
 
 static int
@@ -131,7 +131,7 @@ static int __mtdsplit_parse_jimage(struct mtd_info *master,
 		ret = find_header(buf, MAX_HEADER_LEN);
 		if (ret < 0) {
 			pr_debug("no valid jImage found in \"%s\" at offset %llx\n",
-				 master->name, (unsigned long long) offset);
+				 master->name, (unsigned long long)offset);
 			continue;
 		}
 		header = (struct jimage_header *)(buf + ret);
@@ -254,7 +254,7 @@ mtdsplit_jimage_parse_generic(struct mtd_info *master,
 			      struct mtd_part_parser_data *data)
 {
 	return __mtdsplit_parse_jimage(master, pparts, data,
-				      jimage_verify_default);
+				       jimage_verify_default);
 }
 
 static const struct of_device_id mtdsplit_jimage_of_match_table[] = {

@@ -149,8 +149,8 @@ static int proc_getattr(const struct path *path, struct kstat *stat,
 	return 0;
 }
 
-static const struct inode_operations proc_file_inode_operations = {
-	.setattr	= proc_notify_change,
+const struct inode_operations proc_file_inode_operations = {
+	.setattr = proc_notify_change,
 };
 
 /*
@@ -387,10 +387,10 @@ out_free_entry:
 	return NULL;
 }
 
-static struct proc_dir_entry *__proc_create(struct proc_dir_entry **parent,
-					  const char *name,
-					  umode_t mode,
-					  nlink_t nlink)
+struct proc_dir_entry *__proc_create(struct proc_dir_entry **parent,
+				     const char *name,
+				     umode_t mode,
+				     nlink_t nlink)
 {
 	struct proc_dir_entry *ent = NULL;
 	const char *fn;

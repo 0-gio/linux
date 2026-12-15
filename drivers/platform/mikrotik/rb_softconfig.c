@@ -51,13 +51,13 @@
 #include <linux/crc32.h>
 
 #ifdef CONFIG_ATH79
- #include <asm/mach-ath79/ath79.h>
+#include <asm/mach-ath79/ath79.h>
 #endif
 
 #include "routerboot.h"
 
-#define RB_SOFTCONFIG_VER		"0.03"
-#define RB_SC_PR_PFX			"[rb_softconfig] "
+#define RB_SOFTCONFIG_VER "0.03"
+#define RB_SC_PR_PFX "[rb_softconfig] "
 
 /*
  * mtd operations before 4.17 are asynchronous, not handled by this code
@@ -65,26 +65,26 @@
  * are require to handle partial erasing of the small soft_config partition.
  */
 #if defined(CONFIG_MTD_SPI_NOR_USE_4K_SECTORS)
- #define RB_SC_HAS_WRITE_SUPPORT	true
- #define RB_SC_WMODE			S_IWUSR
- #define RB_SC_RMODE			S_IRUSR
+#define RB_SC_HAS_WRITE_SUPPORT true
+#define RB_SC_WMODE S_IWUSR
+#define RB_SC_RMODE S_IRUSR
 #else
- #define RB_SC_HAS_WRITE_SUPPORT	false
- #define RB_SC_WMODE			0
- #define RB_SC_RMODE			S_IRUSR
+#define RB_SC_HAS_WRITE_SUPPORT false
+#define RB_SC_WMODE 0
+#define RB_SC_RMODE S_IRUSR
 #endif
 
 /* ID values for software settings */
-#define RB_SCID_UART_SPEED		0x01	// u32*1
-#define RB_SCID_BOOT_DELAY		0x02	// u32*1
-#define RB_SCID_BOOT_DEVICE		0x03	// u32*1
-#define RB_SCID_BOOT_KEY		0x04	// u32*1
-#define RB_SCID_CPU_MODE		0x05	// u32*1
-#define RB_SCID_BIOS_VERSION		0x06	// str
-#define RB_SCID_BOOT_PROTOCOL		0x09	// u32*1
-#define RB_SCID_CPU_FREQ_IDX		0x0C	// u32*1
-#define RB_SCID_BOOTER			0x0D	// u32*1
-#define RB_SCID_SILENT_BOOT		0x0F	// u32*1
+#define RB_SCID_UART_SPEED 0x01 // u32*1
+#define RB_SCID_BOOT_DELAY 0x02 // u32*1
+#define RB_SCID_BOOT_DEVICE 0x03 // u32*1
+#define RB_SCID_BOOT_KEY 0x04 // u32*1
+#define RB_SCID_CPU_MODE 0x05 // u32*1
+#define RB_SCID_BIOS_VERSION 0x06 // str
+#define RB_SCID_BOOT_PROTOCOL 0x09 // u32*1
+#define RB_SCID_CPU_FREQ_IDX 0x0C // u32*1
+#define RB_SCID_BOOTER 0x0D // u32*1
+#define RB_SCID_SILENT_BOOT 0x0F // u32*1
 /*
  * protected_routerboot seems to use tag 0x1F. It only works in combination with
  * RouterOS, resulting in a wiped board otherwise, so it's not implemented here.
@@ -98,80 +98,80 @@
 
 /* Tag values */
 
-#define RB_UART_SPEED_115200		0
-#define RB_UART_SPEED_57600		1
-#define RB_UART_SPEED_38400		2
-#define RB_UART_SPEED_19200		3
-#define RB_UART_SPEED_9600		4
-#define RB_UART_SPEED_4800		5
-#define RB_UART_SPEED_2400		6
-#define RB_UART_SPEED_1200		7
-#define RB_UART_SPEED_OFF		8
+#define RB_UART_SPEED_115200 0
+#define RB_UART_SPEED_57600 1
+#define RB_UART_SPEED_38400 2
+#define RB_UART_SPEED_19200 3
+#define RB_UART_SPEED_9600 4
+#define RB_UART_SPEED_4800 5
+#define RB_UART_SPEED_2400 6
+#define RB_UART_SPEED_1200 7
+#define RB_UART_SPEED_OFF 8
 
 /* valid boot delay: 1 - 9s in 1s increment */
-#define RB_BOOT_DELAY_MIN		1
-#define RB_BOOT_DELAY_MAX		9
+#define RB_BOOT_DELAY_MIN 1
+#define RB_BOOT_DELAY_MAX 9
 
-#define RB_BOOT_DEVICE_ETHER		0	// "boot over Ethernet"
-#define RB_BOOT_DEVICE_NANDETH		1	// "boot from NAND, if fail then Ethernet"
-#define RB_BOOT_DEVICE_CFCARD		2	// (not available in rbcfg)
-#define RB_BOOT_DEVICE_ETHONCE		3	// "boot Ethernet once, then NAND"
-#define RB_BOOT_DEVICE_NANDONLY		5	// "boot from NAND only"
-#define RB_BOOT_DEVICE_FLASHCFG		7	// "boot in flash configuration mode"
-#define RB_BOOT_DEVICE_FLSHONCE		8	// "boot in flash configuration mode once, then NAND"
+#define RB_BOOT_DEVICE_ETHER 0 // "boot over Ethernet"
+#define RB_BOOT_DEVICE_NANDETH 1 // "boot from NAND, if fail then Ethernet"
+#define RB_BOOT_DEVICE_CFCARD 2 // (not available in rbcfg)
+#define RB_BOOT_DEVICE_ETHONCE 3 // "boot Ethernet once, then NAND"
+#define RB_BOOT_DEVICE_NANDONLY 5 // "boot from NAND only"
+#define RB_BOOT_DEVICE_FLASHCFG 7 // "boot in flash configuration mode"
+#define RB_BOOT_DEVICE_FLSHONCE 8 // "boot in flash configuration mode once, then NAND"
 
 /*
  * ATH79 9xxx CPU frequency indices.
  * It is unknown if they apply to all ATH79 RBs, and some do not seem to feature
  * the upper levels (QCA955x), while F is presumably AR9344-only.
  */
-#define RB_CPU_FREQ_IDX_ATH79_9X_A	(0 << 3)
-#define RB_CPU_FREQ_IDX_ATH79_9X_B	(1 << 3)	// 0x8
-#define RB_CPU_FREQ_IDX_ATH79_9X_C	(2 << 3)	// 0x10 - factory freq for many devices
-#define RB_CPU_FREQ_IDX_ATH79_9X_D	(3 << 3)	// 0x18
-#define RB_CPU_FREQ_IDX_ATH79_9X_E	(4 << 3)	// 0x20
-#define RB_CPU_FREQ_IDX_ATH79_9X_F	(5 << 3)	// 0x28
+#define RB_CPU_FREQ_IDX_ATH79_9X_A (0 << 3)
+#define RB_CPU_FREQ_IDX_ATH79_9X_B (1 << 3) // 0x8
+#define RB_CPU_FREQ_IDX_ATH79_9X_C (2 << 3) // 0x10 - factory freq for many devices
+#define RB_CPU_FREQ_IDX_ATH79_9X_D (3 << 3) // 0x18
+#define RB_CPU_FREQ_IDX_ATH79_9X_E (4 << 3) // 0x20
+#define RB_CPU_FREQ_IDX_ATH79_9X_F (5 << 3) // 0x28
 
-#define RB_CPU_FREQ_IDX_ATH79_9X_MIN		0	// all devices support lowest setting
-#define RB_CPU_FREQ_IDX_ATH79_9X_AR9334_MAX	5	// stops at F
-#define RB_CPU_FREQ_IDX_ATH79_9X_QCA953X_MAX	4	// stops at E
-#define RB_CPU_FREQ_IDX_ATH79_9X_QCA9556_MAX	2	// stops at C
-#define RB_CPU_FREQ_IDX_ATH79_9X_QCA9558_MAX	3	// stops at D
+#define RB_CPU_FREQ_IDX_ATH79_9X_MIN 0 // all devices support lowest setting
+#define RB_CPU_FREQ_IDX_ATH79_9X_AR9334_MAX 5 // stops at F
+#define RB_CPU_FREQ_IDX_ATH79_9X_QCA953X_MAX 4 // stops at E
+#define RB_CPU_FREQ_IDX_ATH79_9X_QCA9556_MAX 2 // stops at C
+#define RB_CPU_FREQ_IDX_ATH79_9X_QCA9558_MAX 3 // stops at D
 
 /* ATH79 7xxx CPU frequency indices. */
-#define RB_CPU_FREQ_IDX_ATH79_7X_A	((0 * 9) << 4)
-#define RB_CPU_FREQ_IDX_ATH79_7X_B	((1 * 9) << 4)
-#define RB_CPU_FREQ_IDX_ATH79_7X_C	((2 * 9) << 4)
-#define RB_CPU_FREQ_IDX_ATH79_7X_D	((3 * 9) << 4)
-#define RB_CPU_FREQ_IDX_ATH79_7X_E	((4 * 9) << 4)
-#define RB_CPU_FREQ_IDX_ATH79_7X_F	((5 * 9) << 4)
-#define RB_CPU_FREQ_IDX_ATH79_7X_G	((6 * 9) << 4)
-#define RB_CPU_FREQ_IDX_ATH79_7X_H	((7 * 9) << 4)
+#define RB_CPU_FREQ_IDX_ATH79_7X_A ((0 * 9) << 4)
+#define RB_CPU_FREQ_IDX_ATH79_7X_B ((1 * 9) << 4)
+#define RB_CPU_FREQ_IDX_ATH79_7X_C ((2 * 9) << 4)
+#define RB_CPU_FREQ_IDX_ATH79_7X_D ((3 * 9) << 4)
+#define RB_CPU_FREQ_IDX_ATH79_7X_E ((4 * 9) << 4)
+#define RB_CPU_FREQ_IDX_ATH79_7X_F ((5 * 9) << 4)
+#define RB_CPU_FREQ_IDX_ATH79_7X_G ((6 * 9) << 4)
+#define RB_CPU_FREQ_IDX_ATH79_7X_H ((7 * 9) << 4)
 
-#define RB_CPU_FREQ_IDX_ATH79_7X_MIN		0	// all devices support lowest setting
-#define RB_CPU_FREQ_IDX_ATH79_7X_AR724X_MAX	3	// stops at D
-#define RB_CPU_FREQ_IDX_ATH79_7X_AR7161_MAX	7	// stops at H - check if applies to all AR71xx devices
+#define RB_CPU_FREQ_IDX_ATH79_7X_MIN 0 // all devices support lowest setting
+#define RB_CPU_FREQ_IDX_ATH79_7X_AR724X_MAX 3 // stops at D
+#define RB_CPU_FREQ_IDX_ATH79_7X_AR7161_MAX 7 // stops at H - check if applies to all AR71xx devices
 
-#define RB_SC_CRC32_OFFSET		4	// located right after magic
+#define RB_SC_CRC32_OFFSET 4 // located right after magic
 
 static struct kobject *sc_kobj;
 static u8 *sc_buf;
 static size_t sc_buflen;
-static rwlock_t sc_bufrwl;		// rw lock to sc_buf
+static rwlock_t sc_bufrwl; // rw lock to sc_buf
 
 /* MUST be used with lock held */
-#define RB_SC_CLRCRC()		*(u32 *)(sc_buf + RB_SC_CRC32_OFFSET) = 0
-#define RB_SC_GETCRC()		*(u32 *)(sc_buf + RB_SC_CRC32_OFFSET)
-#define RB_SC_SETCRC(_crc)	*(u32 *)(sc_buf + RB_SC_CRC32_OFFSET) = (_crc)
+#define RB_SC_CLRCRC() *(u32 *)(sc_buf + RB_SC_CRC32_OFFSET) = 0
+#define RB_SC_GETCRC() *(u32 *)(sc_buf + RB_SC_CRC32_OFFSET)
+#define RB_SC_SETCRC(_crc) *(u32 *)(sc_buf + RB_SC_CRC32_OFFSET) = (_crc)
 
 struct sc_u32tvs {
 	const u32 val;
 	const char *str;
 };
 
-#define RB_SC_TVS(_val, _str) {		\
-	.val = (_val),			\
-	.str = (_str),			\
+#define RB_SC_TVS(_val, _str) { \
+	.val = (_val),          \
+	.str = (_str),          \
 }
 
 static ssize_t sc_tag_show_u32tvs(const u8 *pld, u16 pld_len, char *buf,
@@ -179,7 +179,7 @@ static ssize_t sc_tag_show_u32tvs(const u8 *pld, u16 pld_len, char *buf,
 {
 	const char *fmt;
 	char *out = buf;
-	u32 data;	// cpu-endian
+	u32 data; // cpu-endian
 	int i;
 
 	// fallback to raw hex output if we can't handle the input
@@ -190,7 +190,7 @@ static ssize_t sc_tag_show_u32tvs(const u8 *pld, u16 pld_len, char *buf,
 		return -EINVAL;
 
 	read_lock(&sc_bufrwl);
-	data = *(u32 *)pld;		// pld aliases sc_buf
+	data = *(u32 *)pld; // pld aliases sc_buf
 	read_unlock(&sc_bufrwl);
 
 	for (i = 0; i < tvselmts; i++) {
@@ -216,7 +216,7 @@ static ssize_t sc_tag_store_u32tvs(const u8 *pld, u16 pld_len, const char *buf, 
 	for (i = 0; i < tvselmts; i++) {
 		if (sysfs_streq(buf, tvs[i].str)) {
 			write_lock(&sc_bufrwl);
-			*(u32 *)pld = tvs[i].val;	// pld aliases sc_buf
+			*(u32 *)pld = tvs[i].val; // pld aliases sc_buf
 			RB_SC_CLRCRC();
 			write_unlock(&sc_bufrwl);
 			return count;
@@ -236,13 +236,13 @@ static ssize_t sc_tag_show_boolts(const u8 *pld, u16 pld_len, char *buf,
 {
 	const char *fmt;
 	char *out = buf;
-	u32 data;	// cpu-endian
+	u32 data; // cpu-endian
 
 	if (sizeof(data) != pld_len)
 		return -EINVAL;
 
 	read_lock(&sc_bufrwl);
-	data = *(u32 *)pld;		// pld aliases sc_buf
+	data = *(u32 *)pld; // pld aliases sc_buf
 	read_unlock(&sc_bufrwl);
 
 	fmt = (data) ? "%s [%s]\n" : "[%s] %s\n";
@@ -254,7 +254,7 @@ static ssize_t sc_tag_show_boolts(const u8 *pld, u16 pld_len, char *buf,
 static ssize_t sc_tag_store_boolts(const u8 *pld, u16 pld_len, const char *buf, size_t count,
 				   const struct sc_boolts *bts)
 {
-	u32 data;	// cpu-endian
+	u32 data; // cpu-endian
 
 	if (sizeof(data) != pld_len)
 		return -EINVAL;
@@ -267,22 +267,22 @@ static ssize_t sc_tag_store_boolts(const u8 *pld, u16 pld_len, const char *buf, 
 		return -EINVAL;
 
 	write_lock(&sc_bufrwl);
-	*(u32 *)pld = data;		// pld aliases sc_buf
+	*(u32 *)pld = data; // pld aliases sc_buf
 	RB_SC_CLRCRC();
 	write_unlock(&sc_bufrwl);
 
 	return count;
 }
 static struct sc_u32tvs const sc_uartspeeds[] = {
-	RB_SC_TVS(RB_UART_SPEED_OFF,	"off"),
-	RB_SC_TVS(RB_UART_SPEED_1200,	"1200"),
-	RB_SC_TVS(RB_UART_SPEED_2400,	"2400"),
-	RB_SC_TVS(RB_UART_SPEED_4800,	"4800"),
-	RB_SC_TVS(RB_UART_SPEED_9600,	"9600"),
-	RB_SC_TVS(RB_UART_SPEED_19200,	"19200"),
-	RB_SC_TVS(RB_UART_SPEED_38400,	"38400"),
-	RB_SC_TVS(RB_UART_SPEED_57600,	"57600"),
-	RB_SC_TVS(RB_UART_SPEED_115200,	"115200"),
+	RB_SC_TVS(RB_UART_SPEED_OFF, "off"),
+	RB_SC_TVS(RB_UART_SPEED_1200, "1200"),
+	RB_SC_TVS(RB_UART_SPEED_2400, "2400"),
+	RB_SC_TVS(RB_UART_SPEED_4800, "4800"),
+	RB_SC_TVS(RB_UART_SPEED_9600, "9600"),
+	RB_SC_TVS(RB_UART_SPEED_19200, "19200"),
+	RB_SC_TVS(RB_UART_SPEED_38400, "38400"),
+	RB_SC_TVS(RB_UART_SPEED_57600, "57600"),
+	RB_SC_TVS(RB_UART_SPEED_115200, "115200"),
 };
 
 /*
@@ -292,13 +292,13 @@ static struct sc_u32tvs const sc_uartspeeds[] = {
  * it here too.
  */
 static struct sc_u32tvs const sc_bootdevices[] = {
-	RB_SC_TVS(RB_BOOT_DEVICE_ETHER,		"eth"),
-	RB_SC_TVS(RB_BOOT_DEVICE_NANDETH,	"flasheth"),
-	//RB_SC_TVS(RB_BOOT_DEVICE_CFCARD,	"cfcard"),
-	RB_SC_TVS(RB_BOOT_DEVICE_ETHONCE,	"ethonce"),
-	RB_SC_TVS(RB_BOOT_DEVICE_NANDONLY,	"flash"),
-	RB_SC_TVS(RB_BOOT_DEVICE_FLASHCFG,	"cfg"),
-	RB_SC_TVS(RB_BOOT_DEVICE_FLSHONCE,	"cfgonce"),
+	RB_SC_TVS(RB_BOOT_DEVICE_ETHER, "eth"),
+	RB_SC_TVS(RB_BOOT_DEVICE_NANDETH, "flasheth"),
+	// RB_SC_TVS(RB_BOOT_DEVICE_CFCARD,	"cfcard"),
+	RB_SC_TVS(RB_BOOT_DEVICE_ETHONCE, "ethonce"),
+	RB_SC_TVS(RB_BOOT_DEVICE_NANDONLY, "flash"),
+	RB_SC_TVS(RB_BOOT_DEVICE_FLASHCFG, "cfg"),
+	RB_SC_TVS(RB_BOOT_DEVICE_FLSHONCE, "cfgonce"),
 };
 
 static struct sc_boolts const sc_bootkey = {
@@ -326,25 +326,25 @@ static struct sc_boolts const sc_silent_boot = {
 	.strtrue = "on",
 };
 
-#define SC_TAG_SHOW_STORE_U32TVS_FUNCS(_name)		\
-static ssize_t sc_tag_show_##_name(const u8 *pld, u16 pld_len, char *buf)	\
-{										\
-	return sc_tag_show_u32tvs(pld, pld_len, buf, sc_##_name, ARRAY_SIZE(sc_##_name));	\
-}										\
-static ssize_t sc_tag_store_##_name(const u8 *pld, u16 pld_len, const char *buf, size_t count)	\
-{										\
-	return sc_tag_store_u32tvs(pld, pld_len, buf, count, sc_##_name, ARRAY_SIZE(sc_##_name));	\
-}
+#define SC_TAG_SHOW_STORE_U32TVS_FUNCS(_name)                                                             \
+	static ssize_t sc_tag_show_##_name(const u8 *pld, u16 pld_len, char *buf)                         \
+	{                                                                                                 \
+		return sc_tag_show_u32tvs(pld, pld_len, buf, sc_##_name, ARRAY_SIZE(sc_##_name));         \
+	}                                                                                                 \
+	static ssize_t sc_tag_store_##_name(const u8 *pld, u16 pld_len, const char *buf, size_t count)    \
+	{                                                                                                 \
+		return sc_tag_store_u32tvs(pld, pld_len, buf, count, sc_##_name, ARRAY_SIZE(sc_##_name)); \
+	}
 
-#define SC_TAG_SHOW_STORE_BOOLTS_FUNCS(_name)		\
-static ssize_t sc_tag_show_##_name(const u8 *pld, u16 pld_len, char *buf)	\
-{										\
-	return sc_tag_show_boolts(pld, pld_len, buf, &sc_##_name);	\
-}										\
-static ssize_t sc_tag_store_##_name(const u8 *pld, u16 pld_len, const char *buf, size_t count)	\
-{										\
-	return sc_tag_store_boolts(pld, pld_len, buf, count, &sc_##_name);	\
-}
+#define SC_TAG_SHOW_STORE_BOOLTS_FUNCS(_name)                                                          \
+	static ssize_t sc_tag_show_##_name(const u8 *pld, u16 pld_len, char *buf)                      \
+	{                                                                                              \
+		return sc_tag_show_boolts(pld, pld_len, buf, &sc_##_name);                             \
+	}                                                                                              \
+	static ssize_t sc_tag_store_##_name(const u8 *pld, u16 pld_len, const char *buf, size_t count) \
+	{                                                                                              \
+		return sc_tag_store_boolts(pld, pld_len, buf, count, &sc_##_name);                     \
+	}
 
 SC_TAG_SHOW_STORE_U32TVS_FUNCS(uartspeeds)
 SC_TAG_SHOW_STORE_U32TVS_FUNCS(bootdevices)
@@ -358,14 +358,14 @@ static ssize_t sc_tag_show_bootdelays(const u8 *pld, u16 pld_len, char *buf)
 {
 	const char *fmt;
 	char *out = buf;
-	u32 data;	// cpu-endian
+	u32 data; // cpu-endian
 	int i;
 
 	if (sizeof(data) != pld_len)
 		return -EINVAL;
 
 	read_lock(&sc_bufrwl);
-	data = *(u32 *)pld;		// pld aliases sc_buf
+	data = *(u32 *)pld; // pld aliases sc_buf
 	read_unlock(&sc_bufrwl);
 
 	for (i = RB_BOOT_DELAY_MIN; i <= RB_BOOT_DELAY_MAX; i++) {
@@ -379,7 +379,7 @@ static ssize_t sc_tag_show_bootdelays(const u8 *pld, u16 pld_len, char *buf)
 
 static ssize_t sc_tag_store_bootdelays(const u8 *pld, u16 pld_len, const char *buf, size_t count)
 {
-	u32 data;	// cpu-endian
+	u32 data; // cpu-endian
 	int ret;
 
 	if (sizeof(data) != pld_len)
@@ -393,7 +393,7 @@ static ssize_t sc_tag_store_bootdelays(const u8 *pld, u16 pld_len, const char *b
 		return -EINVAL;
 
 	write_lock(&sc_bufrwl);
-	*(u32 *)pld = data;		// pld aliases sc_buf
+	*(u32 *)pld = data; // pld aliases sc_buf
 	RB_SC_CLRCRC();
 	write_unlock(&sc_bufrwl);
 
@@ -404,23 +404,23 @@ static ssize_t sc_tag_store_bootdelays(const u8 *pld, u16 pld_len, const char *b
 #if defined(CONFIG_ATH79)
 /* Use the same letter-based nomenclature as RouterBOOT */
 static struct sc_u32tvs const sc_cpufreq_indexes_ath79_9x[] = {
-	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_9X_A,	"a"),
-	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_9X_B,	"b"),
-	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_9X_C,	"c"),
-	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_9X_D,	"d"),
-	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_9X_E,	"e"),
-	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_9X_F,	"f"),
+	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_9X_A, "a"),
+	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_9X_B, "b"),
+	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_9X_C, "c"),
+	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_9X_D, "d"),
+	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_9X_E, "e"),
+	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_9X_F, "f"),
 };
 
 static struct sc_u32tvs const sc_cpufreq_indexes_ath79_7x[] = {
-	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_7X_A,	"a"),
-	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_7X_B,	"b"),
-	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_7X_C,	"c"),
-	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_7X_D,	"d"),
-	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_7X_E,	"e"),
-	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_7X_F,	"f"),
-	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_7X_G,	"g"),
-	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_7X_H,	"h"),
+	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_7X_A, "a"),
+	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_7X_B, "b"),
+	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_7X_C, "c"),
+	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_7X_D, "d"),
+	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_7X_E, "e"),
+	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_7X_F, "f"),
+	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_7X_G, "g"),
+	RB_SC_TVS(RB_CPU_FREQ_IDX_ATH79_7X_H, "h"),
 };
 
 static int sc_tag_cpufreq_ath79_arraysize(void)
@@ -428,17 +428,17 @@ static int sc_tag_cpufreq_ath79_arraysize(void)
 	int idx_max;
 
 	if (ATH79_SOC_AR7161 == ath79_soc)
-		idx_max = RB_CPU_FREQ_IDX_ATH79_7X_AR7161_MAX+1;
+		idx_max = RB_CPU_FREQ_IDX_ATH79_7X_AR7161_MAX + 1;
 	else if (soc_is_ar724x())
-		idx_max = RB_CPU_FREQ_IDX_ATH79_7X_AR724X_MAX+1;
+		idx_max = RB_CPU_FREQ_IDX_ATH79_7X_AR724X_MAX + 1;
 	else if (soc_is_ar9344())
-		idx_max = RB_CPU_FREQ_IDX_ATH79_9X_AR9334_MAX+1;
+		idx_max = RB_CPU_FREQ_IDX_ATH79_9X_AR9334_MAX + 1;
 	else if (soc_is_qca953x())
-		idx_max = RB_CPU_FREQ_IDX_ATH79_9X_QCA953X_MAX+1;
+		idx_max = RB_CPU_FREQ_IDX_ATH79_9X_QCA953X_MAX + 1;
 	else if (soc_is_qca9556())
-		idx_max = RB_CPU_FREQ_IDX_ATH79_9X_QCA9556_MAX+1;
+		idx_max = RB_CPU_FREQ_IDX_ATH79_9X_QCA9556_MAX + 1;
 	else if (soc_is_qca9558())
-		idx_max = RB_CPU_FREQ_IDX_ATH79_9X_QCA9558_MAX+1;
+		idx_max = RB_CPU_FREQ_IDX_ATH79_9X_QCA9558_MAX + 1;
 	else
 		idx_max = -EOPNOTSUPP;
 
@@ -469,9 +469,9 @@ static ssize_t sc_tag_store_cpufreq_indexes(const u8 *pld, u16 pld_len, const ch
 	return sc_tag_store_u32tvs(pld, pld_len, buf, count, tvs, sc_tag_cpufreq_ath79_arraysize());
 }
 #else
- /* By default we only show the raw value to help with reverse-engineering */
- #define sc_tag_show_cpufreq_indexes	routerboot_tag_show_u32s
- #define sc_tag_store_cpufreq_indexes	NULL
+/* By default we only show the raw value to help with reverse-engineering */
+#define sc_tag_show_cpufreq_indexes routerboot_tag_show_u32s
+#define sc_tag_store_cpufreq_indexes NULL
 #endif
 
 static ssize_t sc_attr_show(struct kobject *kobj, struct kobj_attribute *attr,
@@ -483,9 +483,9 @@ static ssize_t sc_attr_store(struct kobject *kobj, struct kobj_attribute *attr,
 static struct sc_attr {
 	const u16 tag_id;
 	/* sysfs tag show attribute. Must lock sc_buf when dereferencing pld */
-	ssize_t (* const tshow)(const u8 *pld, u16 pld_len, char *buf);
+	ssize_t (*const tshow)(const u8 *pld, u16 pld_len, char *buf);
 	/* sysfs tag store attribute. Must lock sc_buf when dereferencing pld */
-	ssize_t (* const tstore)(const u8 *pld, u16 pld_len, const char *buf, size_t count);
+	ssize_t (*const tstore)(const u8 *pld, u16 pld_len, const char *buf, size_t count);
 	struct kobj_attribute kattr;
 	u16 pld_ofs;
 	u16 pld_len;
@@ -494,52 +494,61 @@ static struct sc_attr {
 		.tag_id = RB_SCID_UART_SPEED,
 		.tshow = sc_tag_show_uartspeeds,
 		.tstore = sc_tag_store_uartspeeds,
-		.kattr = __ATTR(uart_speed, RB_SC_RMODE|RB_SC_WMODE, sc_attr_show, sc_attr_store),
-	}, {
+		.kattr = __ATTR(uart_speed, RB_SC_RMODE | RB_SC_WMODE, sc_attr_show, sc_attr_store),
+	},
+	{
 		.tag_id = RB_SCID_BOOT_DELAY,
 		.tshow = sc_tag_show_bootdelays,
 		.tstore = sc_tag_store_bootdelays,
-		.kattr = __ATTR(boot_delay, RB_SC_RMODE|RB_SC_WMODE, sc_attr_show, sc_attr_store),
-	}, {
+		.kattr = __ATTR(boot_delay, RB_SC_RMODE | RB_SC_WMODE, sc_attr_show, sc_attr_store),
+	},
+	{
 		.tag_id = RB_SCID_BOOT_DEVICE,
 		.tshow = sc_tag_show_bootdevices,
 		.tstore = sc_tag_store_bootdevices,
-		.kattr = __ATTR(boot_device, RB_SC_RMODE|RB_SC_WMODE, sc_attr_show, sc_attr_store),
-	}, {
+		.kattr = __ATTR(boot_device, RB_SC_RMODE | RB_SC_WMODE, sc_attr_show, sc_attr_store),
+	},
+	{
 		.tag_id = RB_SCID_BOOT_KEY,
 		.tshow = sc_tag_show_bootkey,
 		.tstore = sc_tag_store_bootkey,
-		.kattr = __ATTR(boot_key, RB_SC_RMODE|RB_SC_WMODE, sc_attr_show, sc_attr_store),
-	}, {
+		.kattr = __ATTR(boot_key, RB_SC_RMODE | RB_SC_WMODE, sc_attr_show, sc_attr_store),
+	},
+	{
 		.tag_id = RB_SCID_CPU_MODE,
 		.tshow = sc_tag_show_cpumode,
 		.tstore = sc_tag_store_cpumode,
-		.kattr = __ATTR(cpu_mode, RB_SC_RMODE|RB_SC_WMODE, sc_attr_show, sc_attr_store),
-	}, {
+		.kattr = __ATTR(cpu_mode, RB_SC_RMODE | RB_SC_WMODE, sc_attr_show, sc_attr_store),
+	},
+	{
 		.tag_id = RB_SCID_BIOS_VERSION,
 		.tshow = routerboot_tag_show_string,
 		.tstore = NULL,
 		.kattr = __ATTR(bios_version, RB_SC_RMODE, sc_attr_show, NULL),
-	}, {
+	},
+	{
 		.tag_id = RB_SCID_BOOT_PROTOCOL,
 		.tshow = sc_tag_show_bootproto,
 		.tstore = sc_tag_store_bootproto,
-		.kattr = __ATTR(boot_proto, RB_SC_RMODE|RB_SC_WMODE, sc_attr_show, sc_attr_store),
-	}, {
+		.kattr = __ATTR(boot_proto, RB_SC_RMODE | RB_SC_WMODE, sc_attr_show, sc_attr_store),
+	},
+	{
 		.tag_id = RB_SCID_CPU_FREQ_IDX,
 		.tshow = sc_tag_show_cpufreq_indexes,
 		.tstore = sc_tag_store_cpufreq_indexes,
-		.kattr = __ATTR(cpufreq_index, RB_SC_RMODE|RB_SC_WMODE, sc_attr_show, sc_attr_store),
-	}, {
+		.kattr = __ATTR(cpufreq_index, RB_SC_RMODE | RB_SC_WMODE, sc_attr_show, sc_attr_store),
+	},
+	{
 		.tag_id = RB_SCID_BOOTER,
 		.tshow = sc_tag_show_booter,
 		.tstore = sc_tag_store_booter,
-		.kattr = __ATTR(booter, RB_SC_RMODE|RB_SC_WMODE, sc_attr_show, sc_attr_store),
-	}, {
+		.kattr = __ATTR(booter, RB_SC_RMODE | RB_SC_WMODE, sc_attr_show, sc_attr_store),
+	},
+	{
 		.tag_id = RB_SCID_SILENT_BOOT,
 		.tshow = sc_tag_show_silent_boot,
 		.tstore = sc_tag_store_silent_boot,
-		.kattr = __ATTR(silent_boot, RB_SC_RMODE|RB_SC_WMODE, sc_attr_show, sc_attr_store),
+		.kattr = __ATTR(silent_boot, RB_SC_RMODE | RB_SC_WMODE, sc_attr_show, sc_attr_store),
 	},
 };
 
@@ -555,7 +564,7 @@ static ssize_t sc_attr_show(struct kobject *kobj, struct kobj_attribute *attr,
 	if (!sc_attr->pld_len)
 		return -ENOENT;
 
-	pld = sc_buf + sc_attr->pld_ofs;	// pld aliases sc_buf -> lock!
+	pld = sc_buf + sc_attr->pld_ofs; // pld aliases sc_buf -> lock!
 	pld_len = sc_attr->pld_len;
 
 	return sc_attr->tshow(pld, pld_len, buf);
@@ -582,7 +591,7 @@ static ssize_t sc_attr_store(struct kobject *kobj, struct kobj_attribute *attr,
 	if (!sc_attr->pld_len)
 		return -ENOENT;
 
-	pld = sc_buf + sc_attr->pld_ofs;	// pld aliases sc_buf -> lock!
+	pld = sc_buf + sc_attr->pld_ofs; // pld aliases sc_buf -> lock!
 	pld_len = sc_attr->pld_len;
 
 	return sc_attr->tstore(pld, pld_len, buf, count);
@@ -619,7 +628,7 @@ static ssize_t sc_commit_show(struct kobject *kobj, struct kobj_attribute *attr,
  * Handling failures is left as an exercise to userspace.
  */
 static ssize_t sc_commit_store(struct kobject *kobj, struct kobj_attribute *attr,
-			      const char *buf, size_t count)
+			       const char *buf, size_t count)
 {
 	struct mtd_info *mtd;
 	struct erase_info ei;
@@ -635,20 +644,20 @@ static ssize_t sc_commit_store(struct kobject *kobj, struct kobj_attribute *attr
 	read_unlock(&sc_bufrwl);
 
 	if (crc)
-		return count;	// NO-OP
+		return count; // NO-OP
 
 	ret = kstrtobool(buf, &flush);
 	if (ret)
 		return ret;
 
-	mtd = get_mtd_device_nm(RB_MTD_SOFT_CONFIG);	// TODO allow override
+	mtd = get_mtd_device_nm(RB_MTD_SOFT_CONFIG); // TODO allow override
 	if (IS_ERR(mtd))
 		return -ENODEV;
 
 	write_lock(&sc_bufrwl);
-	if (!flush)	// reread
+	if (!flush) // reread
 		ret = mtd_read(mtd, 0, mtd->size, &bytes_rw, sc_buf);
-	else {	// crc32 + commit
+	else { // crc32 + commit
 		/*
 		 * CRC32 is computed on the entire buffer, excluding the CRC
 		 * value itself. CRC is already null when we reach this point,
@@ -686,6 +695,8 @@ static ssize_t sc_commit_store(struct kobject *kobj, struct kobj_attribute *attr
 	}
 	write_unlock(&sc_bufrwl);
 
+	put_mtd_device(mtd);
+
 	if (ret)
 		goto mtdfail;
 
@@ -697,11 +708,11 @@ static ssize_t sc_commit_store(struct kobject *kobj, struct kobj_attribute *attr
 	return count;
 
 mtdfail:
-	RB_SC_CLRCRC();	// mark buffer content as dirty/invalid
+	RB_SC_CLRCRC(); // mark buffer content as dirty/invalid
 	return ret;
 }
 
-static struct kobj_attribute sc_kattrcommit = __ATTR(commit, RB_SC_RMODE|RB_SC_WMODE, sc_commit_show, sc_commit_store);
+static struct kobj_attribute sc_kattrcommit = __ATTR(commit, RB_SC_RMODE | RB_SC_WMODE, sc_commit_show, sc_commit_store);
 
 int __init rb_softconfig_init(struct kobject *rb_kobj)
 {
@@ -721,10 +732,13 @@ int __init rb_softconfig_init(struct kobject *rb_kobj)
 
 	sc_buflen = mtd->size;
 	sc_buf = kmalloc(sc_buflen, GFP_KERNEL);
-	if (!sc_buf)
+	if (!sc_buf) {
+		put_mtd_device(mtd);
 		return -ENOMEM;
+	}
 
 	ret = mtd_read(mtd, 0, sc_buflen, &bytes_read, sc_buf);
+	put_mtd_device(mtd);
 
 	if (ret)
 		goto fail;
@@ -768,7 +782,7 @@ int __init rb_softconfig_init(struct kobject *rb_kobj)
 		ret = sysfs_create_file(sc_kobj, &sc_attrs[i].kattr.attr);
 		if (ret)
 			pr_warn(RB_SC_PR_PFX "Could not create %s sysfs entry (%d)\n",
-			       sc_attrs[i].kattr.attr.name, ret);
+				sc_attrs[i].kattr.attr.name, ret);
 	}
 
 	/* Finally add the 'commit' attribute */
@@ -777,7 +791,7 @@ int __init rb_softconfig_init(struct kobject *rb_kobj)
 		if (ret) {
 			pr_err(RB_SC_PR_PFX "Could not create %s sysfs entry (%d), aborting!\n",
 			       sc_kattrcommit.attr.name, ret);
-			goto sysfsfail;	// required attribute
+			goto sysfsfail; // required attribute
 		}
 	}
 

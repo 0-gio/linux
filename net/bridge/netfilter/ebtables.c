@@ -114,6 +114,18 @@ ebt_dev_check(const char *entry, const struct net_device *device)
 }
 
 /* process standard matches */
+#if !IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES)
+inline __be16 vlan_proto(const struct sk_buff *skb)
+{
+	return vlan_eth_hdr(skb)->h_vlan_encapsulated_proto;
+}
+inline __be16 pppoe_proto(const struct sk_buff *skb)
+{
+	return *((__be16 *)(skb_mac_header(skb) + ETH_HLEN +
+			    sizeof(struct pppoe_hdr)));
+}
+#endif
+
 static inline int
 ebt_basic_match(const struct ebt_entry *e, const struct sk_buff *skb,
 		const struct net_device *in, const struct net_device *out)
@@ -121,6 +133,9 @@ ebt_basic_match(const struct ebt_entry *e, const struct sk_buff *skb,
 	const struct ethhdr *h = eth_hdr(skb);
 	const struct net_bridge_port *p;
 	__be16 ethproto;
+#if !IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES)
+	int ipv4_packet = 0, ipv6_packet = 0;
+#endif
 
 	if (skb_vlan_tag_present(skb))
 		ethproto = htons(ETH_P_8021Q);
@@ -130,10 +145,32 @@ ebt_basic_match(const struct ebt_entry *e, const struct sk_buff *skb,
 	if (e->bitmask & EBT_802_3) {
 		if (NF_INVF(e, EBT_IPROTO, eth_proto_is_802_3(ethproto)))
 			return 1;
+#if !IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES)
+	} else if (!(e->bitmask & EBT_NOPROTO) &&
+		   NF_INVF(e, EBT_IPROTO, e->ethproto != ethproto)) {
+		if ((skb->protocol == htons(ETH_P_IP)) ||
+		    ((skb->protocol == htons(ETH_P_8021Q)) && (vlan_proto(skb) == htons(ETH_P_IP))) ||
+		    ((skb->protocol == htons(ETH_P_PPP_SES)) && (pppoe_proto(skb) == htons(0x0021)))) /*0x0021: refer to include/linux/ppp_defs.h #define PPP_IP*/
+			ipv4_packet = 1; /*ipv4 packet*/
+		else
+			ipv4_packet = 0;
+
+		if ((skb->protocol == htons(ETH_P_IPV6)) ||
+		    ((skb->protocol == htons(ETH_P_8021Q)) && (vlan_proto(skb) == htons(ETH_P_IPV6))) ||
+		    ((skb->protocol == htons(ETH_P_PPP_SES)) && (pppoe_proto(skb) == htons(0x0021)))) /*0x0021: refer to include/linux/ppp_defs.h #define PPP_IP*/
+			ipv6_packet = 1; /*ipv6 packet*/
+		else
+			ipv6_packet = 0;
+
+		if (!(((e->ethproto == htons(ETH_P_8021Q)) && (skb->mark & EBT_VLAN_MARK)) ||
+		      ((e->ethproto == htons(ETH_P_IP)) && (ipv4_packet)) || ((e->ethproto == htons(ETH_P_IPV6)) && (ipv6_packet))))
+			return 1;
+	}
+#else
 	} else if (!(e->bitmask & EBT_NOPROTO) &&
 		   NF_INVF(e, EBT_IPROTO, e->ethproto != ethproto))
 		return 1;
-
+#endif
 	if (NF_INVF(e, EBT_IIN, ebt_dev_check(e->in, in)))
 		return 1;
 	if (NF_INVF(e, EBT_IOUT, ebt_dev_check(e->out, out)))
@@ -999,8 +1036,10 @@ static int do_replace_finish(struct net *net, struct ebt_replace *repl,
 		goto free_iterate;
 	}
 
-	if (repl->valid_hooks != t->valid_hooks)
+	if (repl->valid_hooks != t->valid_hooks) {
+		ret = -EINVAL;
 		goto free_unlock;
+	}
 
 	if (repl->num_counters && repl->num_counters != t->private->nentries) {
 		ret = -EINVAL;
@@ -1579,7 +1618,7 @@ struct compat_ebt_entry_mwt {
 		compat_uptr_t ptr;
 	} u;
 	compat_uint_t match_size;
-	compat_uint_t data[0] __attribute__ ((aligned (__alignof__(struct compat_ebt_replace))));
+	compat_uint_t data[] __aligned(__alignof__(struct compat_ebt_replace));
 };
 
 /* account for possible padding between match_size and ->data */

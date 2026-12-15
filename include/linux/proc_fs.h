@@ -7,14 +7,13 @@
 
 #include <linux/types.h>
 #include <linux/fs.h>
+#include <linux/ecnt_proc_fs.h>
 
 struct proc_dir_entry;
 struct seq_file;
 struct seq_operations;
 
 #ifdef CONFIG_PROC_FS
-
-typedef int (*proc_write_t)(struct file *, char *, size_t);
 
 extern void proc_root_init(void);
 extern void proc_flush_task(struct task_struct *);
@@ -127,8 +126,10 @@ static inline void proc_remove(struct proc_dir_entry *de) {}
 static inline int remove_proc_subtree(const char *name, struct proc_dir_entry *parent) { return 0; }
 
 #define proc_create_net_data(name, mode, parent, ops, state_size, data) ({NULL;})
+#define proc_create_net_data_write(name, mode, parent, ops, write, state_size, data) ({NULL;})
 #define proc_create_net(name, mode, parent, state_size, ops) ({NULL;})
 #define proc_create_net_single(name, mode, parent, show, data) ({NULL;})
+#define proc_create_net_single_write(name, mode, parent, show, write, data) ({NULL;})
 
 static inline struct pid *tgid_pidfd_to_pid(const struct file *file)
 {

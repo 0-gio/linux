@@ -8,7 +8,7 @@
  *
  */
 
-#define pr_fmt(fmt)	KBUILD_MODNAME ": " fmt
+#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/module.h>
 #include <linux/init.h>
@@ -48,7 +48,8 @@ mtdsplit_parse_squashfs(struct mtd_info *master,
 
 	part->name = ROOTFS_SPLIT_NAME;
 	part->offset = mtd_roundup_to_eb(part_offset + squashfs_len,
-					 parent_mtd) - part_offset;
+					 parent_mtd) -
+		       part_offset;
 	part->size = mtd_rounddown_to_eb(master->size - part->offset, master);
 
 	*pparts = part;

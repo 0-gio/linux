@@ -18,16 +18,16 @@
 
 #include "mtdsplit.h"
 
-#define SEAMA_MAGIC		0x5EA3A417
-#define SEAMA_NR_PARTS		2
-#define SEAMA_MIN_ROOTFS_OFFS	0x80000	/* 512KiB */
+#define SEAMA_MAGIC 0x5EA3A417
+#define SEAMA_NR_PARTS 2
+#define SEAMA_MIN_ROOTFS_OFFS 0x80000 /* 512KiB */
 
 struct seama_header {
-	__be32	magic;		/* should always be SEAMA_MAGIC. */
-	__be16	reserved;	/* reserved for  */
-	__be16	metasize;	/* size of the META data */
-	__be32	size;		/* size of the image */
-	u8	md5[16];	/* digest */
+	__be32 magic; /* should always be SEAMA_MAGIC. */
+	__be16 reserved; /* reserved for  */
+	__be16 metasize; /* size of the META data */
+	__be32 size; /* size of the image */
+	u8 md5[16]; /* digest */
 };
 
 static int mtdsplit_parse_seama(struct mtd_info *master,
@@ -42,7 +42,7 @@ static int mtdsplit_parse_seama(struct mtd_info *master,
 	int err;
 
 	hdr_len = sizeof(hdr);
-	err = mtd_read(master, 0, hdr_len, &retlen, (void *) &hdr);
+	err = mtd_read(master, 0, hdr_len, &retlen, (void *)&hdr);
 	if (err)
 		return err;
 

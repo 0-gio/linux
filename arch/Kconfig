@@ -271,6 +271,9 @@ config ARCH_HAS_UNCACHED_SEGMENT
 	select ARCH_HAS_DMA_PREP_COHERENT
 	bool
 
+config ARCH_HAS_CPU_FINALIZE_INIT
+	bool
+
 # Select if arch init_task must go in the __init_task_data section
 config ARCH_TASK_STRUCT_ON_STACK
        bool
@@ -546,9 +549,8 @@ config STACKPROTECTOR_STRONG
 
 config STACKPROTECTOR_BUG_ON_FAIL
 	bool "Detection of stack-corruption will trigger BUG()"
-	depends on STACKPROTECTOR
-	depends on $(cc-option,-fstack-protector-strong)
 	default n
+	depends on STACKPROTECTOR
 	help
 	  Detection of stack-corruption will trigger BUG().
 	  Depend on implementation of BUG() further info (backtrace,

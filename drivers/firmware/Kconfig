@@ -170,7 +170,7 @@ config ISCSI_IBFT
 	select ISCSI_BOOT_SYSFS
 	select ISCSI_IBFT_FIND if X86
 	depends on ACPI && SCSI && SCSI_LOWLEVEL
-	default	n
+	default n
 	help
 	  This option enables support for detection and exposing of iSCSI
 	  Boot Firmware Table (iBFT) via sysfs to userspace. If you wish to
@@ -235,7 +235,7 @@ config INTEL_STRATIX10_RSU
 	  Say Y here if you want Intel RSU support.
 
 config QCOM_SCM
-	def_bool y
+	bool
 	depends on ARM || ARM64
 	depends on HAVE_ARM_SMCCC
 	select RESET_CONTROLLER
@@ -258,27 +258,6 @@ config QCOM_SCM_DOWNLOAD_MODE_DEFAULT
 	  The feature can be enabled/disabled on the kernel command line.
 
 	  Say Y here to enable "download mode" by default.
-
-config QTI_SCM_RESTART_REASON
-	bool "Write restart reason on reboot"
-	depends on ARCH_QCOM
-	help
-	Say y here to enable writing restart reason. This adds a reboot handler
-	to write the restart reason command to distinguish between normal and
-	abnormal reboots. This also registers for panic notification so that
-	magic cookies can be set for download mode.
-
-	If unsure, say N
-
-config AVM_QTI_REBOOT_INFO
-	bool "Add restart reasons to '/proc/avm/reboot/info'"
-	depends on QTI_SCM_RESTART_REASON
-	help
-	Say y here to enable avm_sammel driver to collect the qti reboot reason
-	and to add it to '/proc/avm/reboot/info' procfs interface.
-
-	For this feature to work properly, the "no-reset-reason" property should
-	not be set in your qti restart reason DT-node.
 
 config TI_SCI_PROTOCOL
 	tristate "TI System Control Interface (TISCI) Message Protocol"

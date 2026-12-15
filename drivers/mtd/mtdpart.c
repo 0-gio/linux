@@ -22,8 +22,6 @@
 #include "mtdcore.h"
 #include "mtdsplit/mtdsplit.h"
 
-#define MTD_ERASE_PARTIAL	0x8000 /* partition only covers parts of an erase block */
-
 /* Our partition linked list */
 static LIST_HEAD(mtd_partitions);
 static DEFINE_MUTEX(mtd_partitions_mutex);
@@ -208,77 +206,12 @@ static int part_erase(struct mtd_info *mtd, struct erase_info *instr)
 {
 	struct mtd_part *part = mtd_to_part(mtd);
 	int ret;
-	size_t wrlen = 0;
-	u8 *erase_buf = NULL;
-	u32 erase_buf_ofs = 0;
-	bool partial_start = false;
-
-	if (mtd->flags & MTD_ERASE_PARTIAL) {
-		size_t readlen = 0;
-		u64 mtd_ofs;
-
-		erase_buf = kmalloc(part->parent->erasesize, GFP_ATOMIC);
-		if (!erase_buf)
-			return -ENOMEM;
-
-		mtd_ofs = part->offset + instr->addr;
-		erase_buf_ofs = do_div(mtd_ofs, part->parent->erasesize);
-
-		if (erase_buf_ofs > 0) {
-			instr->addr -= erase_buf_ofs;
-			ret = mtd_read(part->parent,
-				instr->addr + part->offset,
-				part->parent->erasesize,
-				&readlen, erase_buf);
-
-			instr->len += erase_buf_ofs;
-			partial_start = true;
-		} else {
-			mtd_ofs = part->offset + part->mtd.size;
-			erase_buf_ofs = part->parent->erasesize -
-				do_div(mtd_ofs, part->parent->erasesize);
-
-			if (erase_buf_ofs > 0) {
-				instr->len += erase_buf_ofs;
-				ret = mtd_read(part->parent,
-					part->offset + instr->addr +
-					instr->len - part->parent->erasesize,
-					part->parent->erasesize, &readlen,
-					erase_buf);
-			} else {
-				ret = 0;
-			}
-		}
-		if (ret < 0) {
-			kfree(erase_buf);
-			return ret;
-		}
-
-	}
 
 	instr->addr += part->offset;
 	ret = part->parent->_erase(part->parent, instr);
 	if (instr->fail_addr != MTD_FAIL_ADDR_UNKNOWN)
 		instr->fail_addr -= part->offset;
 	instr->addr -= part->offset;
-
-	if (mtd->flags & MTD_ERASE_PARTIAL) {
-		if (partial_start) {
-			part->parent->_write(part->parent,
-				instr->addr, erase_buf_ofs,
-				&wrlen, erase_buf);
-			instr->addr += erase_buf_ofs;
-		} else {
-			instr->len -= erase_buf_ofs;
-			part->parent->_write(part->parent,
-				instr->addr + instr->len,
-				erase_buf_ofs, &wrlen,
-				erase_buf +
-				part->parent->erasesize -
-				erase_buf_ofs);
-		}
-		kfree(erase_buf);
-	}
 
 	return ret;
 }
@@ -292,16 +225,7 @@ static int part_lock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 static int part_unlock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
 	struct mtd_part *part = mtd_to_part(mtd);
-
-	ofs += part->offset;
-
-	if (mtd->flags & MTD_ERASE_PARTIAL) {
-		/* round up len to next erasesize and round down offset to prev block */
-		len = (mtd_div_by_eb(len, part->parent) + 1) * part->parent->erasesize;
-		ofs &= ~(part->parent->erasesize - 1);
-	}
-
-	return part->parent->_unlock(part->parent, ofs, len);
+	return part->parent->_unlock(part->parent, ofs + part->offset, len);
 }
 
 static int part_is_locked(struct mtd_info *mtd, loff_t ofs, uint64_t len)
@@ -601,22 +525,19 @@ static struct mtd_part *allocate_partition(struct mtd_info *parent,
 	remainder = do_div(tmp, wr_alignment);
 	if ((slave->mtd.flags & MTD_WRITEABLE) && remainder) {
 		/* Doesn't start on a boundary of major erase size */
-		slave->mtd.flags |= MTD_ERASE_PARTIAL;
-		if (((u32)slave->mtd.size) > parent->erasesize)
-			slave->mtd.flags &= ~MTD_WRITEABLE;
-		else
-			slave->mtd.erasesize = slave->mtd.size;
+		/* FIXME: Let it be writable if it is on a boundary of
+		 * _minor_ erase size though */
+		slave->mtd.flags &= ~MTD_WRITEABLE;
+		printk(KERN_WARNING"mtd: partition \"%s\" doesn't start on an erase/write block boundary -- force read-only\n",
+			part->name);
 	}
 
-	tmp = part_absolute_offset(parent) + slave->offset + slave->mtd.size;
+	tmp = part_absolute_offset(parent) + slave->mtd.size;
 	remainder = do_div(tmp, wr_alignment);
 	if ((slave->mtd.flags & MTD_WRITEABLE) && remainder) {
-		slave->mtd.flags |= MTD_ERASE_PARTIAL;
-
-		if ((u32)slave->mtd.size > parent->erasesize)
-			slave->mtd.flags &= ~MTD_WRITEABLE;
-		else
-			slave->mtd.erasesize = slave->mtd.size;
+		slave->mtd.flags &= ~MTD_WRITEABLE;
+		printk(KERN_WARNING"mtd: partition \"%s\" doesn't end on an erase/write block -- force read-only\n",
+			part->name);
 	}
 
 	mtd_set_ooblayout(&slave->mtd, &part_ooblayout_ops);
@@ -817,9 +738,9 @@ run_parsers_by_type(struct mtd_part *slave, enum mtd_parser_type type)
 }
 
 #ifdef CONFIG_MTD_SPLIT_FIRMWARE_NAME
-#define SPLIT_FIRMWARE_NAME	CONFIG_MTD_SPLIT_FIRMWARE_NAME
+#define SPLIT_FIRMWARE_NAME CONFIG_MTD_SPLIT_FIRMWARE_NAME
 #else
-#define SPLIT_FIRMWARE_NAME	"unused"
+#define SPLIT_FIRMWARE_NAME "unused"
 #endif
 
 static void split_firmware(struct mtd_info *master, struct mtd_part *part)
@@ -831,17 +752,16 @@ static void mtd_partition_split(struct mtd_info *master, struct mtd_part *part)
 {
 	static int rootfs_found = 0;
 
-	if (rootfs_found)
+	if (rootfs_found >= 2)
 		return;
-
-	if (!strcmp(part->mtd.name, "rootfs")) {
+	if (!strcmp(part->mtd.name, ROOTFS_PART_NAME) || !strcmp(part->mtd.name, ROOTFS_SLAVE_NAME)) {
 		run_parsers_by_type(part, MTD_PARSER_TYPE_ROOTFS);
 
-		rootfs_found = 1;
+		rootfs_found = rootfs_found + 1;
 	}
 
 	if (IS_ENABLED(CONFIG_MTD_SPLIT_FIRMWARE) &&
-	    !strcmp(part->mtd.name, SPLIT_FIRMWARE_NAME) &&
+	    (!strcmp(part->mtd.name, SPLIT_FIRMWARE_NAME) || !strcmp(part->mtd.name, "tclinux_slave")) &&
 	    !of_find_property(mtd_get_of_node(&part->mtd), "compatible", NULL))
 		split_firmware(master, part);
 }
@@ -964,9 +884,10 @@ EXPORT_SYMBOL_GPL(deregister_mtd_parser);
  * Do not forget to update 'parse_mtd_partitions()' kerneldoc comment if you
  * are changing this array!
  */
-static const char * const default_mtd_part_types[] = {
+static const char *const default_mtd_part_types[] = {
 	"cmdlinepart",
 	"ofpart",
+	"airohapart",
 	NULL
 };
 

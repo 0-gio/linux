@@ -19,19 +19,19 @@
 
 #include "mtdsplit.h"
 
-#define EVA_NR_PARTS		2
-#define EVA_MAGIC		0xfeed1281
-#define EVA_FOOTER_SIZE		0x18
-#define EVA_DUMMY_SQUASHFS_SIZE	0x100
+#define EVA_NR_PARTS 2
+#define EVA_MAGIC 0xfeed1281
+#define EVA_FOOTER_SIZE 0x18
+#define EVA_DUMMY_SQUASHFS_SIZE 0x100
 
 struct eva_image_header {
-	uint32_t	magic;
-	uint32_t	size;
+	uint32_t magic;
+	uint32_t size;
 };
 
 static int mtdsplit_parse_eva(struct mtd_info *master,
-				const struct mtd_partition **pparts,
-				struct mtd_part_parser_data *data)
+			      const struct mtd_partition **pparts,
+			      struct mtd_part_parser_data *data)
 {
 	struct mtd_partition *parts;
 	struct eva_image_header hdr;
@@ -39,7 +39,7 @@ static int mtdsplit_parse_eva(struct mtd_info *master,
 	unsigned long kernel_size, rootfs_offset;
 	int err;
 
-	err = mtd_read(master, 0, sizeof(hdr), &retlen, (void *) &hdr);
+	err = mtd_read(master, 0, sizeof(hdr), &retlen, (void *)&hdr);
 	if (err)
 		return err;
 

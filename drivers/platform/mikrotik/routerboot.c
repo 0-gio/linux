@@ -109,7 +109,7 @@ int routerboot_tag_find(const u8 *bufhead, const size_t buflen, const u16 tag_id
  */
 int routerboot_rle_decode(const u8 *in, size_t inlen, u8 *out, size_t *outlen)
 {
-	int ret, run, nbytes;	// use native types for speed
+	int ret, run, nbytes; // use native types for speed
 	u8 byte;
 
 	if (!in || (inlen < 2) || !out)
@@ -181,20 +181,20 @@ static void __exit routerboot_exit(void)
 {
 	rb_softconfig_exit();
 	rb_hardconfig_exit();
-	kobject_put(rb_kobj);	// recursive afaict
+	kobject_put(rb_kobj); // recursive afaict
 }
 
 /* Common routines */
 
 ssize_t routerboot_tag_show_string(const u8 *pld, u16 pld_len, char *buf)
 {
-	return scnprintf(buf, pld_len+1, "%s\n", pld);
+	return scnprintf(buf, pld_len + 1, "%s\n", pld);
 }
 
 ssize_t routerboot_tag_show_u32s(const u8 *pld, u16 pld_len, char *buf)
 {
 	char *out = buf;
-	u32 *data;	// cpu-endian
+	u32 *data; // cpu-endian
 
 	/* Caller ensures pld_len > 0 */
 	if (pld_len % sizeof(*data))

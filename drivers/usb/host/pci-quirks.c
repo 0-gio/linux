@@ -125,8 +125,6 @@ struct amd_chipset_type {
 	u8 rev;
 };
 
-#ifndef CONFIG_PCI_DISABLE_COMMON_QUIRKS
-
 static struct amd_chipset_info {
 	struct pci_dev	*nb_dev;
 	struct pci_dev	*smbus_dev;
@@ -632,10 +630,6 @@ bool usb_amd_pt_check_port(struct device *device, int port)
 }
 EXPORT_SYMBOL_GPL(usb_amd_pt_check_port);
 
-#endif /* CONFIG_PCI_DISABLE_COMMON_QUIRKS */
-
-#if IS_ENABLED(CONFIG_USB_UHCI_HCD)
-
 /*
  * Make sure the controller is completely inactive, unable to
  * generate interrupts or do DMA.
@@ -715,16 +709,7 @@ reset_needed:
 	uhci_reset_hc(pdev, base);
 	return 1;
 }
-#else
-int uhci_check_and_reset_hc(struct pci_dev *pdev, unsigned long base)
-{
-	return 0;
-}
-
-#endif
 EXPORT_SYMBOL_GPL(uhci_check_and_reset_hc);
-
-#ifndef CONFIG_PCI_DISABLE_COMMON_QUIRKS
 
 static inline int io_type_enabled(struct pci_dev *pdev, unsigned int mask)
 {
@@ -960,6 +945,15 @@ static void quirk_usb_disable_ehci(struct pci_dev *pdev)
 	 * booting from USB disk or using a usb keyboard
 	 */
 	hcc_params = readl(base + EHCI_HCC_PARAMS);
+
+	/* LS7A EHCI controller doesn't have extended capabilities, the
+	 * EECP (EHCI Extended Capabilities Pointer) field of HCCPARAMS
+	 * register should be 0x0 but it reads as 0xa0.  So clear it to
+	 * avoid error messages on boot.
+	 */
+	if (pdev->vendor == PCI_VENDOR_ID_LOONGSON && pdev->device == 0x7a14)
+		hcc_params &= ~(0xffL << 8);
+
 	offset = (hcc_params >> 8) & 0xff;
 	while (offset && --count) {
 		pci_read_config_dword(pdev, offset, &cap);
@@ -1286,4 +1280,3 @@ static void quirk_usb_early_handoff(struct pci_dev *pdev)
 }
 DECLARE_PCI_FIXUP_CLASS_FINAL(PCI_ANY_ID, PCI_ANY_ID,
 			PCI_CLASS_SERIAL_USB, 8, quirk_usb_early_handoff);
-#endif

@@ -119,6 +119,10 @@
 
 #define SO_DETACH_REUSEPORT_BPF 68
 
+#define SO_TYPE_TRAFFIC (69)
+
+#define SO_TYPE_COPY_SKB_MARK (70)
+
 #if !defined(__KERNEL__)
 
 #if __BITS_PER_LONG == 64 || (defined(__x86_64__) && defined(__ILP32__))

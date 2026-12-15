@@ -22,21 +22,6 @@ libphy-$(CONFIG_LED_TRIGGER_PHY)	+= phy_led_triggers.o
 obj-$(CONFIG_PHYLINK)		+= phylink.o
 obj-$(CONFIG_PHYLIB)		+= libphy.o
 
-obj-$(CONFIG_SWCONFIG)		+= swconfig.o
-obj-$(CONFIG_ADM6996_PHY)	+= adm6996.o
-obj-$(CONFIG_AR8216_PHY)	+= ar8216.o ar8327.o
-obj-$(CONFIG_SWCONFIG_B53)	+= b53/
-obj-$(CONFIG_IP17XX_PHY)	+= ip17xx.o
-obj-$(CONFIG_MVSWITCH_PHY)	+= mvswitch.o
-obj-$(CONFIG_PSB6970_PHY)	+= psb6970.o
-obj-$(CONFIG_RTL8306_PHY)	+= rtl8306.o
-obj-$(CONFIG_RTL8366_SMI)	+= rtl8366_smi.o
-obj-$(CONFIG_RTL8366S_PHY)	+= rtl8366s.o
-obj-$(CONFIG_RTL8366RB_PHY)	+= rtl8366rb.o
-obj-$(CONFIG_RTL8367_PHY)	+= rtl8367.o
-obj-$(CONFIG_RTL8367B_PHY)	+= rtl8367b.o
-obj-$(CONFIG_RTK_MSSDK_PHY)	+= rtk/
-
 obj-$(CONFIG_MDIO_ASPEED)	+= mdio-aspeed.o
 obj-$(CONFIG_MDIO_BCM_IPROC)	+= mdio-bcm-iproc.o
 obj-$(CONFIG_MDIO_BCM_UNIMAC)	+= mdio-bcm-unimac.o
@@ -69,7 +54,6 @@ ifdef CONFIG_HWMON
 aquantia-objs			+= aquantia_hwmon.o
 endif
 obj-$(CONFIG_AQUANTIA_PHY)	+= aquantia.o
-obj-$(CONFIG_AVM_QCA7550_PHY)	+= avm-qca7550.o
 obj-$(CONFIG_AX88796B_PHY)	+= ax88796b.o
 obj-$(CONFIG_AT803X_PHY)	+= at803x.o
 obj-$(CONFIG_BCM63XX_PHY)	+= bcm63xx.o
@@ -78,7 +62,6 @@ obj-$(CONFIG_BCM87XX_PHY)	+= bcm87xx.o
 obj-$(CONFIG_BCM_CYGNUS_PHY)	+= bcm-cygnus.o
 obj-$(CONFIG_BCM_NET_PHYLIB)	+= bcm-phy-lib.o
 obj-$(CONFIG_BROADCOM_PHY)	+= broadcom.o
-obj-$(CONFIG_BCM84881_PHY)	+= bcm84881.o
 obj-$(CONFIG_CICADA_PHY)	+= cicada.o
 obj-$(CONFIG_CORTINA_PHY)	+= cortina.o
 obj-$(CONFIG_DAVICOM_PHY)	+= davicom.o
@@ -111,4 +94,3 @@ obj-$(CONFIG_STE10XP)		+= ste10Xp.o
 obj-$(CONFIG_TERANETICS_PHY)	+= teranetics.o
 obj-$(CONFIG_VITESSE_PHY)	+= vitesse.o
 obj-$(CONFIG_XILINX_GMII2RGMII) += xilinx_gmii2rgmii.o
-obj-$(CONFIG_MDIO_QCA) 		+= mdio-qca.o

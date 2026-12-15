@@ -32,50 +32,50 @@
 #undef DUMP_MII_IO
 
 typedef struct ip17xx_reg {
-	u16 p;			// phy
-	u16 m;			// mii
+	u16 p; // phy
+	u16 m; // mii
 } reg;
 typedef char bitnum;
 
-#define NOTSUPPORTED {-1,-1}
+#define NOTSUPPORTED { -1, -1 }
 
-#define REG_SUPP(x) (((x).m != ((u16)-1)) && ((x).p != (u16)-1))
+#define REG_SUPP(x) (((x).m != ((u16) - 1)) && ((x).p != (u16) - 1))
 
 struct ip17xx_state;
 
 /*********** CONSTANTS ***********/
 struct register_mappings {
 	char *NAME;
-	u16 MODEL_NO;			// Compare to bits 4-9 of MII register 0,3.
+	u16 MODEL_NO; // Compare to bits 4-9 of MII register 0,3.
 	bitnum NUM_PORTS;
 	bitnum CPU_PORT;
 
-/* The default VLAN for each port.
-	 Default: 0x0001 for Ports 0,1,2,3
-		  0x0002 for Ports 4,5 */
+	/* The default VLAN for each port.
+		 Default: 0x0001 for Ports 0,1,2,3
+			  0x0002 for Ports 4,5 */
 	reg VLAN_DEFAULT_TAG_REG[MAX_PORTS];
 
-/* These ports are tagged.
-	 Default: 0x00 */
+	/* These ports are tagged.
+		 Default: 0x00 */
 	reg ADD_TAG_REG;
 	reg REMOVE_TAG_REG;
 	bitnum ADD_TAG_BIT[MAX_PORTS];
-/* These ports are untagged.
-	 Default: 0x00 (i.e. do not alter any VLAN tags...)
-	 Maybe set to 0 if user disables VLANs. */
+	/* These ports are untagged.
+		 Default: 0x00 (i.e. do not alter any VLAN tags...)
+		 Maybe set to 0 if user disables VLANs. */
 	bitnum REMOVE_TAG_BIT[MAX_PORTS];
 
-/* Port M and Port N are on the same VLAN.
-	 Default: All ports on all VLANs. */
-// Use register {29, 19+N/2}
+	/* Port M and Port N are on the same VLAN.
+		 Default: All ports on all VLANs. */
+	// Use register {29, 19+N/2}
 	reg VLAN_LOOKUP_REG;
-// Port 5 uses register {30, 18} but same as odd bits.
-	reg VLAN_LOOKUP_REG_5;		// in a different register on IP175C.
+	// Port 5 uses register {30, 18} but same as odd bits.
+	reg VLAN_LOOKUP_REG_5; // in a different register on IP175C.
 	bitnum VLAN_LOOKUP_EVEN_BIT[MAX_PORTS];
 	bitnum VLAN_LOOKUP_ODD_BIT[MAX_PORTS];
 
-/* This VLAN corresponds to which ports.
-	 Default: 0x2f,0x30,0x3f,0x3f... */
+	/* This VLAN corresponds to which ports.
+		 Default: 0x2f,0x30,0x3f,0x3f... */
 	reg TAG_VLAN_MASK_REG;
 	bitnum TAG_VLAN_MASK_EVEN_BIT[MAX_PORTS];
 	bitnum TAG_VLAN_MASK_ODD_BIT[MAX_PORTS];
@@ -86,7 +86,7 @@ struct register_mappings {
 	reg MODE_REG;
 	int MODE_VAL;
 
-/* General flags */
+	/* General flags */
 	reg ROUTER_CONTROL_REG;
 	reg VLAN_CONTROL_REG;
 	bitnum TAG_VLAN_BIT;
@@ -98,7 +98,7 @@ struct register_mappings {
 	bitnum MII_REGISTER_EN_BIT;
 
 	// set to 1 for 178C, 0 for 175C.
-	bitnum SIMPLE_VLAN_REGISTERS;	// 175C has two vlans per register but 178C has only one.
+	bitnum SIMPLE_VLAN_REGISTERS; // 175C has two vlans per register but 178C has only one.
 
 	// Pointers to functions which manipulate hardware state
 	int (*update_state)(struct ip17xx_state *state);
@@ -114,37 +114,44 @@ static const struct register_mappings IP178C = {
 	.NAME = "IP178C",
 	.MODEL_NO = 0x18,
 	.VLAN_DEFAULT_TAG_REG = {
-		{30,3},{30,4},{30,5},{30,6},{30,7},{30,8},
-		{30,9},{30,10},{30,11},
+		{ 30, 3 },
+		{ 30, 4 },
+		{ 30, 5 },
+		{ 30, 6 },
+		{ 30, 7 },
+		{ 30, 8 },
+		{ 30, 9 },
+		{ 30, 10 },
+		{ 30, 11 },
 	},
 
-	.ADD_TAG_REG = {30,12},
-	.ADD_TAG_BIT = {0,1,2,3,4,5,6,7,8},
-	.REMOVE_TAG_REG = {30,13},
-	.REMOVE_TAG_BIT = {4,5,6,7,8,9,10,11,12},
+	.ADD_TAG_REG = { 30, 12 },
+	.ADD_TAG_BIT = { 0, 1, 2, 3, 4, 5, 6, 7, 8 },
+	.REMOVE_TAG_REG = { 30, 13 },
+	.REMOVE_TAG_BIT = { 4, 5, 6, 7, 8, 9, 10, 11, 12 },
 
 	.SIMPLE_VLAN_REGISTERS = 1,
 
-	.VLAN_LOOKUP_REG = {31,0},// +N
+	.VLAN_LOOKUP_REG = { 31, 0 }, // +N
 	.VLAN_LOOKUP_REG_5 = NOTSUPPORTED, // not used with SIMPLE_VLAN_REGISTERS
-	.VLAN_LOOKUP_EVEN_BIT = {0,1,2,3,4,5,6,7,8},
-	.VLAN_LOOKUP_ODD_BIT = {0,1,2,3,4,5,6,7,8},
+	.VLAN_LOOKUP_EVEN_BIT = { 0, 1, 2, 3, 4, 5, 6, 7, 8 },
+	.VLAN_LOOKUP_ODD_BIT = { 0, 1, 2, 3, 4, 5, 6, 7, 8 },
 
-	.TAG_VLAN_MASK_REG = {30,14}, // +N
-	.TAG_VLAN_MASK_EVEN_BIT = {0,1,2,3,4,5,6,7,8},
-	.TAG_VLAN_MASK_ODD_BIT = {0,1,2,3,4,5,6,7,8},
+	.TAG_VLAN_MASK_REG = { 30, 14 }, // +N
+	.TAG_VLAN_MASK_EVEN_BIT = { 0, 1, 2, 3, 4, 5, 6, 7, 8 },
+	.TAG_VLAN_MASK_ODD_BIT = { 0, 1, 2, 3, 4, 5, 6, 7, 8 },
 
 	.RESET_VAL = 0x55AA,
-	.RESET_REG = {30,0},
+	.RESET_REG = { 30, 0 },
 	.MODE_VAL = 0,
 	.MODE_REG = NOTSUPPORTED,
 
-	.ROUTER_CONTROL_REG = {30,30},
+	.ROUTER_CONTROL_REG = { 30, 30 },
 	.ROUTER_EN_BIT = 11,
 	.NUMLAN_GROUPS_MAX = 8,
 	.NUMLAN_GROUPS_BIT = 8, // {0-2}
 
-	.VLAN_CONTROL_REG = {30,13},
+	.VLAN_CONTROL_REG = { 30, 13 },
 	.TAG_VLAN_BIT = 3,
 
 	.CPU_PORT = 8,
@@ -161,37 +168,43 @@ static const struct register_mappings IP175C = {
 	.NAME = "IP175C",
 	.MODEL_NO = 0x18,
 	.VLAN_DEFAULT_TAG_REG = {
-		{29,24},{29,25},{29,26},{29,27},{29,28},{29,30},
-		NOTSUPPORTED,NOTSUPPORTED,NOTSUPPORTED
-	},
+		{ 29, 24 },
+		{ 29, 25 },
+		{ 29, 26 },
+		{ 29, 27 },
+		{ 29, 28 },
+		{ 29, 30 },
+		NOTSUPPORTED,
+		NOTSUPPORTED,
+		NOTSUPPORTED },
 
-	.ADD_TAG_REG = {29,23},
-	.REMOVE_TAG_REG = {29,23},
-	.ADD_TAG_BIT = {11,12,13,14,15,1,-1,-1,-1},
-	.REMOVE_TAG_BIT = {6,7,8,9,10,0,-1,-1,-1},
+	.ADD_TAG_REG = { 29, 23 },
+	.REMOVE_TAG_REG = { 29, 23 },
+	.ADD_TAG_BIT = { 11, 12, 13, 14, 15, 1, -1, -1, -1 },
+	.REMOVE_TAG_BIT = { 6, 7, 8, 9, 10, 0, -1, -1, -1 },
 
 	.SIMPLE_VLAN_REGISTERS = 0,
 
-	.VLAN_LOOKUP_REG = {29,19},// +N/2
-	.VLAN_LOOKUP_REG_5 = {30,18},
-	.VLAN_LOOKUP_EVEN_BIT = {8,9,10,11,12,15,-1,-1,-1},
-	.VLAN_LOOKUP_ODD_BIT = {0,1,2,3,4,7,-1,-1,-1},
+	.VLAN_LOOKUP_REG = { 29, 19 }, // +N/2
+	.VLAN_LOOKUP_REG_5 = { 30, 18 },
+	.VLAN_LOOKUP_EVEN_BIT = { 8, 9, 10, 11, 12, 15, -1, -1, -1 },
+	.VLAN_LOOKUP_ODD_BIT = { 0, 1, 2, 3, 4, 7, -1, -1, -1 },
 
-	.TAG_VLAN_MASK_REG = {30,1}, // +N/2
-	.TAG_VLAN_MASK_EVEN_BIT = {0,1,2,3,4,5,-1,-1,-1},
-	.TAG_VLAN_MASK_ODD_BIT = {8,9,10,11,12,13,-1,-1,-1},
+	.TAG_VLAN_MASK_REG = { 30, 1 }, // +N/2
+	.TAG_VLAN_MASK_EVEN_BIT = { 0, 1, 2, 3, 4, 5, -1, -1, -1 },
+	.TAG_VLAN_MASK_ODD_BIT = { 8, 9, 10, 11, 12, 13, -1, -1, -1 },
 
 	.RESET_VAL = 0x175C,
-	.RESET_REG = {30,0},
+	.RESET_REG = { 30, 0 },
 	.MODE_VAL = 0x175C,
-	.MODE_REG = {29,31},
+	.MODE_REG = { 29, 31 },
 
-	.ROUTER_CONTROL_REG = {30,9},
+	.ROUTER_CONTROL_REG = { 30, 9 },
 	.ROUTER_EN_BIT = 3,
 	.NUMLAN_GROUPS_MAX = 8,
 	.NUMLAN_GROUPS_BIT = 0, // {0-2}
 
-	.VLAN_CONTROL_REG = {30,9},
+	.VLAN_CONTROL_REG = { 30, 9 },
 	.TAG_VLAN_BIT = 7,
 
 	.NUM_PORTS = 6,
@@ -208,26 +221,32 @@ static const struct register_mappings IP175A = {
 	.NAME = "IP175A",
 	.MODEL_NO = 0x05,
 	.VLAN_DEFAULT_TAG_REG = {
-		{0,24},{0,25},{0,26},{0,27},{0,28},NOTSUPPORTED,
-		NOTSUPPORTED,NOTSUPPORTED,NOTSUPPORTED
-	},
+		{ 0, 24 },
+		{ 0, 25 },
+		{ 0, 26 },
+		{ 0, 27 },
+		{ 0, 28 },
+		NOTSUPPORTED,
+		NOTSUPPORTED,
+		NOTSUPPORTED,
+		NOTSUPPORTED },
 
-	.ADD_TAG_REG = {0,23},
-	.REMOVE_TAG_REG = {0,23},
-	.ADD_TAG_BIT = {11,12,13,14,15,-1,-1,-1,-1},
-	.REMOVE_TAG_BIT = {6,7,8,9,10,-1,-1,-1,-1},
+	.ADD_TAG_REG = { 0, 23 },
+	.REMOVE_TAG_REG = { 0, 23 },
+	.ADD_TAG_BIT = { 11, 12, 13, 14, 15, -1, -1, -1, -1 },
+	.REMOVE_TAG_BIT = { 6, 7, 8, 9, 10, -1, -1, -1, -1 },
 
 	.SIMPLE_VLAN_REGISTERS = 0,
 
 	// Only programmable via EEPROM
-	.VLAN_LOOKUP_REG = NOTSUPPORTED,// +N/2
+	.VLAN_LOOKUP_REG = NOTSUPPORTED, // +N/2
 	.VLAN_LOOKUP_REG_5 = NOTSUPPORTED,
-	.VLAN_LOOKUP_EVEN_BIT = {8,9,10,11,12,-1,-1,-1,-1},
-	.VLAN_LOOKUP_ODD_BIT = {0,1,2,3,4,-1,-1,-1,-1},
+	.VLAN_LOOKUP_EVEN_BIT = { 8, 9, 10, 11, 12, -1, -1, -1, -1 },
+	.VLAN_LOOKUP_ODD_BIT = { 0, 1, 2, 3, 4, -1, -1, -1, -1 },
 
 	.TAG_VLAN_MASK_REG = NOTSUPPORTED, // +N/2,
-	.TAG_VLAN_MASK_EVEN_BIT = {-1,-1,-1,-1,-1,-1,-1,-1,-1},
-	.TAG_VLAN_MASK_ODD_BIT = {-1,-1,-1,-1,-1,-1,-1,-1,-1},
+	.TAG_VLAN_MASK_EVEN_BIT = { -1, -1, -1, -1, -1, -1, -1, -1, -1 },
+	.TAG_VLAN_MASK_ODD_BIT = { -1, -1, -1, -1, -1, -1, -1, -1, -1 },
 
 	.RESET_VAL = -1,
 	.RESET_REG = NOTSUPPORTED,
@@ -244,14 +263,13 @@ static const struct register_mappings IP175A = {
 	.NUM_PORTS = 5,
 	.CPU_PORT = 4,
 
-	.MII_REGISTER_EN = {0, 18},
+	.MII_REGISTER_EN = { 0, 18 },
 	.MII_REGISTER_EN_BIT = 7,
 
 	.update_state = ip175c_update_state,
 	.set_vlan_mode = ip175c_set_vlan_mode,
 	.reset = ip175c_reset,
 };
-
 
 static int ip175d_update_state(struct ip17xx_state *state);
 static int ip175d_set_vlan_mode(struct ip17xx_state *state);
@@ -265,8 +283,14 @@ static const struct register_mappings IP175D = {
 	// of the registers undefined and switch to different code paths.
 
 	.VLAN_DEFAULT_TAG_REG = {
-		NOTSUPPORTED,NOTSUPPORTED,NOTSUPPORTED,NOTSUPPORTED,
-		NOTSUPPORTED,NOTSUPPORTED,NOTSUPPORTED,NOTSUPPORTED,
+		NOTSUPPORTED,
+		NOTSUPPORTED,
+		NOTSUPPORTED,
+		NOTSUPPORTED,
+		NOTSUPPORTED,
+		NOTSUPPORTED,
+		NOTSUPPORTED,
+		NOTSUPPORTED,
 	},
 
 	.ADD_TAG_REG = NOTSUPPORTED,
@@ -279,7 +303,7 @@ static const struct register_mappings IP175D = {
 	.TAG_VLAN_MASK_REG = NOTSUPPORTED,
 
 	.RESET_VAL = 0x175D,
-	.RESET_REG = {20,2},
+	.RESET_REG = { 20, 2 },
 	.MODE_REG = NOTSUPPORTED,
 
 	.ROUTER_CONTROL_REG = NOTSUPPORTED,
@@ -304,8 +328,8 @@ struct ip17xx_state {
 	struct mii_bus *mii_bus;
 	bool registered;
 
-	int router_mode;		// ROUTER_EN
-	int vlan_enabled;		// TAG_VLAN_EN
+	int router_mode; // ROUTER_EN
+	int vlan_enabled; // TAG_VLAN_EN
 	struct port_state {
 		u16 pvid;
 		unsigned int shareports;
@@ -315,10 +339,10 @@ struct ip17xx_state {
 	int num_vlans;
 	struct vlan_state {
 		unsigned int ports;
-		unsigned int tag;	// VLAN tag (IP175D only)
+		unsigned int tag; // VLAN tag (IP175D only)
 	} vlans[MAX_VLANS];
 	const struct register_mappings *regs;
-	reg proc_mii; 	// phy/reg for the low level register access via swconfig
+	reg proc_mii; // phy/reg for the low level register access via swconfig
 
 	char buf[80];
 };
@@ -379,41 +403,41 @@ static int setPhy(struct ip17xx_state *state, reg mii, u16 value)
 	return 0;
 }
 
-
 /**
  * These two macros are to simplify the mapping of logical bits to the bits in hardware.
  * NOTE: these macros will return if there is an error!
  */
 
-#define GET_PORT_BITS(state, bits, addr, bit_lookup)		\
-	do {							\
-		int i, val = getPhy((state), (addr));		\
-		if (val < 0)					\
-			return val;				\
-		(bits) = 0;					\
-		for (i = 0; i < MAX_PORTS; i++) {		\
-			if ((bit_lookup)[i] == -1) continue;	\
-			if (val & (1<<(bit_lookup)[i]))		\
-				(bits) |= (1<<i);		\
-		}						\
+#define GET_PORT_BITS(state, bits, addr, bit_lookup)      \
+	do {                                              \
+		int i, val = getPhy((state), (addr));     \
+		if (val < 0)                              \
+			return val;                       \
+		(bits) = 0;                               \
+		for (i = 0; i < MAX_PORTS; i++) {         \
+			if ((bit_lookup)[i] == -1)        \
+				continue;                 \
+			if (val & (1 << (bit_lookup)[i])) \
+				(bits) |= (1 << i);       \
+		}                                         \
 	} while (0)
 
-#define SET_PORT_BITS(state, bits, addr, bit_lookup)		\
-	do {							\
-		int i, val = getPhy((state), (addr));		\
-		if (val < 0)					\
-			return val;				\
-		for (i = 0; i < MAX_PORTS; i++) {		\
-			unsigned int newmask = ((bits)&(1<<i));	\
-			if ((bit_lookup)[i] == -1) continue;	\
-			val &= ~(1<<(bit_lookup)[i]);		\
-			val |= ((newmask>>i)<<(bit_lookup)[i]);	\
-		}						\
-		val = setPhy((state), (addr), val);		\
-		if (val < 0)					\
-			return val;				\
+#define SET_PORT_BITS(state, bits, addr, bit_lookup)                \
+	do {                                                        \
+		int i, val = getPhy((state), (addr));               \
+		if (val < 0)                                        \
+			return val;                                 \
+		for (i = 0; i < MAX_PORTS; i++) {                   \
+			unsigned int newmask = ((bits) & (1 << i)); \
+			if ((bit_lookup)[i] == -1)                  \
+				continue;                           \
+			val &= ~(1 << (bit_lookup)[i]);             \
+			val |= ((newmask >> i) << (bit_lookup)[i]); \
+		}                                                   \
+		val = setPhy((state), (addr), val);                 \
+		if (val < 0)                                        \
+			return val;                                 \
 	} while (0)
-
 
 static int get_model(struct ip17xx_state *state)
 {
@@ -427,7 +451,7 @@ static int get_model(struct ip17xx_state *state)
 	rev_no = id2 & 0xf;
 	pr_debug("IP17xx: Identified oui=%06x model=%02x rev=%X\n", oui_id, model_no, rev_no);
 
-	if (oui_id != 0x0090c3)  // No other oui_id should have reached us anyway
+	if (oui_id != 0x0090c3) // No other oui_id should have reached us anyway
 		return -ENODEV;
 
 	if (model_no == IP175A.MODEL_NO) {
@@ -474,24 +498,24 @@ static int ip175c_set_flags(struct ip17xx_state *state)
 	}
 	if (state->regs->ROUTER_EN_BIT >= 0) {
 		if (state->router_mode) {
-			val |= (1<<state->regs->ROUTER_EN_BIT);
+			val |= (1 << state->regs->ROUTER_EN_BIT);
 		} else {
-			val &= (~(1<<state->regs->ROUTER_EN_BIT));
+			val &= (~(1 << state->regs->ROUTER_EN_BIT));
 		}
 	}
 	if (state->regs->TAG_VLAN_BIT >= 0) {
 		if (state->vlan_enabled) {
-			val |= (1<<state->regs->TAG_VLAN_BIT);
+			val |= (1 << state->regs->TAG_VLAN_BIT);
 		} else {
-			val &= (~(1<<state->regs->TAG_VLAN_BIT));
+			val &= (~(1 << state->regs->TAG_VLAN_BIT));
 		}
 	}
 	if (state->regs->NUMLAN_GROUPS_BIT >= 0) {
-		val &= (~((state->regs->NUMLAN_GROUPS_MAX-1)<<state->regs->NUMLAN_GROUPS_BIT));
+		val &= (~((state->regs->NUMLAN_GROUPS_MAX - 1) << state->regs->NUMLAN_GROUPS_BIT));
 		if (state->num_vlans > state->regs->NUMLAN_GROUPS_MAX) {
 			val |= state->regs->NUMLAN_GROUPS_MAX << state->regs->NUMLAN_GROUPS_BIT;
 		} else if (state->num_vlans >= 1) {
-			val |= (state->num_vlans-1) << state->regs->NUMLAN_GROUPS_BIT;
+			val |= (state->num_vlans - 1) << state->regs->NUMLAN_GROUPS_BIT;
 		}
 	}
 	return setPhy(state, state->regs->ROUTER_CONTROL_REG, val);
@@ -503,16 +527,16 @@ static int ip175c_set_state(struct ip17xx_state *state)
 	int j;
 	int i;
 	SET_PORT_BITS(state, state->add_tag,
-				  state->regs->ADD_TAG_REG, state->regs->ADD_TAG_BIT);
+		      state->regs->ADD_TAG_REG, state->regs->ADD_TAG_BIT);
 	SET_PORT_BITS(state, state->remove_tag,
-				  state->regs->REMOVE_TAG_REG, state->regs->REMOVE_TAG_BIT);
+		      state->regs->REMOVE_TAG_REG, state->regs->REMOVE_TAG_BIT);
 
 	if (REG_SUPP(state->regs->VLAN_LOOKUP_REG)) {
-		for (j=0; j<state->regs->NUM_PORTS; j++) {
+		for (j = 0; j < state->regs->NUM_PORTS; j++) {
 			reg addr;
-			const bitnum *bit_lookup = (j%2==0)?
-				state->regs->VLAN_LOOKUP_EVEN_BIT:
-				state->regs->VLAN_LOOKUP_ODD_BIT;
+			const bitnum *bit_lookup = (j % 2 == 0) ?
+							   state->regs->VLAN_LOOKUP_EVEN_BIT :
+							   state->regs->VLAN_LOOKUP_ODD_BIT;
 
 			addr = state->regs->VLAN_LOOKUP_REG;
 			if (state->regs->SIMPLE_VLAN_REGISTERS) {
@@ -524,10 +548,10 @@ static int ip175c_set_state(struct ip17xx_state *state)
 					break;
 				case 2:
 				case 3:
-					addr.m+=1;
+					addr.m += 1;
 					break;
 				case 4:
-					addr.m+=2;
+					addr.m += 2;
 					break;
 				case 5:
 					addr = state->regs->VLAN_LOOKUP_REG_5;
@@ -537,33 +561,33 @@ static int ip175c_set_state(struct ip17xx_state *state)
 					break;
 				}
 			}
-			//printf("shareports for %d is %02X\n",j,state->ports[j].shareports);
+			// printf("shareports for %d is %02X\n",j,state->ports[j].shareports);
 			if (REG_SUPP(addr)) {
 				SET_PORT_BITS(state, state->ports[j].shareports, addr, bit_lookup);
 			}
 		}
 	}
 	if (REG_SUPP(state->regs->TAG_VLAN_MASK_REG)) {
-		for (j=0; j<MAX_VLANS; j++) {
+		for (j = 0; j < MAX_VLANS; j++) {
 			reg addr = state->regs->TAG_VLAN_MASK_REG;
-			const bitnum *bit_lookup = (j%2==0)?
-				state->regs->TAG_VLAN_MASK_EVEN_BIT:
-				state->regs->TAG_VLAN_MASK_ODD_BIT;
+			const bitnum *bit_lookup = (j % 2 == 0) ?
+							   state->regs->TAG_VLAN_MASK_EVEN_BIT :
+							   state->regs->TAG_VLAN_MASK_ODD_BIT;
 			unsigned int vlan_mask;
 			if (state->regs->SIMPLE_VLAN_REGISTERS) {
 				addr.m += j;
 			} else {
-				addr.m += j/2;
+				addr.m += j / 2;
 			}
 			vlan_mask = state->vlans[j].ports;
 			SET_PORT_BITS(state, vlan_mask, addr, bit_lookup);
 		}
 	}
 
-	for (i=0; i<MAX_PORTS; i++) {
+	for (i = 0; i < MAX_PORTS; i++) {
 		if (REG_SUPP(state->regs->VLAN_DEFAULT_TAG_REG[i])) {
 			int err = setPhy(state, state->regs->VLAN_DEFAULT_TAG_REG[i],
-					state->ports[i].pvid);
+					 state->ports[i].pvid);
 			if (err < 0) {
 				return err;
 			}
@@ -581,21 +605,21 @@ static void ip175c_correct_vlan_state(struct ip17xx_state *state)
 {
 	int i, j;
 	state->num_vlans = 0;
-	for (i=0; i<MAX_VLANS; i++) {
+	for (i = 0; i < MAX_VLANS; i++) {
 		if (state->vlans[i].ports != 0) {
-			state->num_vlans = i+1; // Hack -- we need to store the "set" vlans somewhere...
+			state->num_vlans = i + 1; // Hack -- we need to store the "set" vlans somewhere...
 		}
 	}
 
-	for (i=0; i<state->regs->NUM_PORTS; i++) {
-		unsigned int portmask = (1<<i);
+	for (i = 0; i < state->regs->NUM_PORTS; i++) {
+		unsigned int portmask = (1 << i);
 		if (!state->vlan_enabled) {
 			// Share with everybody!
-			state->ports[i].shareports = (1<<state->regs->NUM_PORTS)-1;
+			state->ports[i].shareports = (1 << state->regs->NUM_PORTS) - 1;
 			continue;
 		}
 		state->ports[i].shareports = portmask;
-		for (j=0; j<MAX_VLANS; j++) {
+		for (j = 0; j < MAX_VLANS; j++) {
 			if (state->vlans[j].ports & portmask)
 				state->ports[i].shareports |= state->vlans[j].ports;
 		}
@@ -643,17 +667,17 @@ static int ip175d_update_state(struct ip17xx_state *state)
 		add[i] = 0;
 		rem[i] = 0;
 		if (!state->vlan_enabled) {
-			err |= ip_phy_write(state, 22, 14+i, i+1);	// default tags
+			err |= ip_phy_write(state, 22, 14 + i, i + 1); // default tags
 			ports[i] = 0x3f;
 			continue;
 		}
 		if (!state->vlans[i].tag) {
 			// Reset the filter
-			err |= ip_phy_write(state, 22, 14+i, 0);	// tag
+			err |= ip_phy_write(state, 22, 14 + i, 0); // tag
 			continue;
 		}
 		filter_mask |= 1 << i;
-		err |= ip_phy_write(state, 22, 14+i, state->vlans[i].tag);
+		err |= ip_phy_write(state, 22, 14 + i, state->vlans[i].tag);
 		ports[i] = state->vlans[i].ports;
 		for (j = 0; j < 6; j++) {
 			if (ports[i] & (1 << j)) {
@@ -667,15 +691,15 @@ static int ip175d_update_state(struct ip17xx_state *state)
 
 	// Port masks, tag adds and removals
 	for (i = 0; i < 8; i++) {
-		err |= ip_phy_write(state, 23, i, ports[2*i] | (ports[2*i+1] << 8));
-		err |= ip_phy_write(state, 23, 8+i, add[2*i] | (add[2*i+1] << 8));
-		err |= ip_phy_write(state, 23, 16+i, rem[2*i] | (rem[2*i+1] << 8));
+		err |= ip_phy_write(state, 23, i, ports[2 * i] | (ports[2 * i + 1] << 8));
+		err |= ip_phy_write(state, 23, 8 + i, add[2 * i] | (add[2 * i + 1] << 8));
+		err |= ip_phy_write(state, 23, 16 + i, rem[2 * i] | (rem[2 * i + 1] << 8));
 	}
 	err |= ip_phy_write(state, 22, 10, filter_mask);
 
 	// Default VLAN tag for each port
 	for (i = 0; i < 6; i++)
-		err |= ip_phy_write(state, 22, 4+i, state->vlans[state->ports[i].pvid].tag);
+		err |= ip_phy_write(state, 22, 4 + i, state->vlans[state->ports[i].pvid].tag);
 
 	return (err ? -EIO : 0);
 }
@@ -745,7 +769,7 @@ static void ip17xx_reset_vlan_config(struct ip17xx_state *state)
 {
 	int i;
 
-	state->remove_tag = (state->vlan_enabled ? ((1<<state->regs->NUM_PORTS)-1) : 0x0000);
+	state->remove_tag = (state->vlan_enabled ? ((1 << state->regs->NUM_PORTS) - 1) : 0x0000);
 	state->add_tag = 0x0000;
 	for (i = 0; i < MAX_VLANS; i++) {
 		state->vlans[i].ports = 0x0000;
@@ -787,7 +811,7 @@ static int ip17xx_get_ports(struct switch_dev *dev, struct switch_val *val)
 	b = 0;
 	ind = 0;
 	while (b < MAX_PORTS) {
-		if (ports&1) {
+		if (ports & 1) {
 			int istagged = ((state->add_tag >> b) & 1);
 			val->value.ports[ind].id = b;
 			val->value.ports[ind].flags = (istagged << SWITCH_PORT_FLAG_TAGGED);
@@ -811,9 +835,9 @@ static int ip17xx_set_ports(struct switch_dev *dev, struct switch_val *val)
 
 	state->vlans[val->port_vlan].ports = 0;
 	for (i = 0; i < val->len; i++) {
-		unsigned int bitmask = (1<<val->value.ports[i].id);
+		unsigned int bitmask = (1 << val->value.ports[i].id);
 		state->vlans[val->port_vlan].ports |= bitmask;
-		if (val->value.ports[i].flags & (1<<SWITCH_PORT_FLAG_TAGGED)) {
+		if (val->value.ports[i].flags & (1 << SWITCH_PORT_FLAG_TAGGED)) {
 			state->add_tag |= bitmask;
 			state->remove_tag &= (~bitmask);
 		} else {
@@ -834,7 +858,7 @@ static int ip17xx_apply(struct switch_dev *dev)
 		if (val < 0) {
 			return val;
 		}
-		val |= (1<<state->regs->MII_REGISTER_EN_BIT);
+		val |= (1 << state->regs->MII_REGISTER_EN_BIT);
 		return setPhy(state, state->regs->MII_REGISTER_EN, val);
 	}
 	return 0;
@@ -860,7 +884,7 @@ static int ip17xx_reset(struct switch_dev *dev)
 	}
 
 	/* reset switch ports */
-	for (i = 0; i < state->regs->NUM_PORTS-1; i++) {
+	for (i = 0; i < state->regs->NUM_PORTS - 1; i++) {
 		err = ip_phy_write(state, i, MII_BMCR, BMCR_RESET);
 		if (err < 0)
 			return err;
@@ -877,13 +901,13 @@ static int ip17xx_get_tagged(struct switch_dev *dev, const struct switch_attr *a
 {
 	struct ip17xx_state *state = get_state(dev);
 
-	if (state->add_tag & (1<<val->port_vlan)) {
-		if (state->remove_tag & (1<<val->port_vlan))
+	if (state->add_tag & (1 << val->port_vlan)) {
+		if (state->remove_tag & (1 << val->port_vlan))
 			val->value.i = 3; // shouldn't ever happen.
 		else
 			val->value.i = 1;
 	} else {
-		if (state->remove_tag & (1<<val->port_vlan))
+		if (state->remove_tag & (1 << val->port_vlan))
 			val->value.i = 0;
 		else
 			val->value.i = 2;
@@ -895,13 +919,13 @@ static int ip17xx_set_tagged(struct switch_dev *dev, const struct switch_attr *a
 {
 	struct ip17xx_state *state = get_state(dev);
 
-	state->add_tag &= ~(1<<val->port_vlan);
-	state->remove_tag &= ~(1<<val->port_vlan);
+	state->add_tag &= ~(1 << val->port_vlan);
+	state->remove_tag &= ~(1 << val->port_vlan);
 
 	if (val->value.i == 0)
-		state->remove_tag |= (1<<val->port_vlan);
+		state->remove_tag |= (1 << val->port_vlan);
 	if (val->value.i == 1)
-		state->add_tag |= (1<<val->port_vlan);
+		state->add_tag |= (1 << val->port_vlan);
 
 	return state->regs->update_state(state);
 }
@@ -1043,10 +1067,10 @@ static int ip17xx_set_port_speed(struct switch_dev *dev, const struct switch_att
 	if (ctrl < 0)
 		return -EIO;
 
-	ctrl &= (~(1<<12));
-	ctrl &= (~(1<<13));
-	ctrl |= (autoneg<<12);
-	ctrl |= (speed<<13);
+	ctrl &= (~(1 << 12));
+	ctrl &= (~(1 << 13));
+	ctrl |= (autoneg << 12);
+	ctrl |= (speed << 13);
 
 	return ip_phy_write(state, nr, 0, ctrl);
 }
@@ -1071,7 +1095,7 @@ static int ip17xx_get_port_speed(struct switch_dev *dev, const struct switch_att
 		return -EIO;
 
 	if (status & 4)
-		val->value.i = ((speed & (1<<11)) ? 100 : 10);
+		val->value.i = ((speed & (1 << 11)) ? 100 : 10);
 	else
 		val->value.i = 0;
 
@@ -1103,18 +1127,18 @@ static int ip17xx_get_port_status(struct switch_dev *dev, const struct switch_at
 
 	if (status & 4)
 		len = sprintf(buf, "up, %d Mbps, %s duplex",
-			((speed & (1<<11)) ? 100 : 10),
-			((speed & (1<<10)) ? "full" : "half"));
+			      ((speed & (1 << 11)) ? 100 : 10),
+			      ((speed & (1 << 10)) ? "full" : "half"));
 	else
 		len = sprintf(buf, "down");
 
-	if (ctrl & (1<<12)) {
-		len += sprintf(buf+len, ", auto-negotiate");
-		if (!(status & (1<<5)))
-			len += sprintf(buf+len, " (in progress)");
+	if (ctrl & (1 << 12)) {
+		len += sprintf(buf + len, ", auto-negotiate");
+		if (!(status & (1 << 5)))
+			len += sprintf(buf + len, " (in progress)");
 	} else {
-		len += sprintf(buf+len, ", fixed speed (%d)",
-			((ctrl & (1<<13)) ? 100 : 10));
+		len += sprintf(buf + len, ", fixed speed (%d)",
+			       ((ctrl & (1 << 13)) ? 100 : 10));
 	}
 
 	buf[len] = '\0';
@@ -1141,7 +1165,6 @@ static int ip17xx_set_pvid(struct switch_dev *dev, int port, int val)
 	return state->regs->update_state(state);
 }
 
-
 enum Ports {
 	IP17XX_PORT_STATUS,
 	IP17XX_PORT_LINK,
@@ -1166,17 +1189,17 @@ static const struct switch_attr ip17xx_global[] = {
 	[IP17XX_ENABLE_VLAN] = {
 		.id = IP17XX_ENABLE_VLAN,
 		.type = SWITCH_TYPE_INT,
-		.name  = "enable_vlan",
+		.name = "enable_vlan",
 		.description = "Flag to enable or disable VLANs and tagging",
-		.get  = ip17xx_get_enable_vlan,
+		.get = ip17xx_get_enable_vlan,
 		.set = ip17xx_set_enable_vlan,
 	},
 	[IP17XX_GET_NAME] = {
 		.id = IP17XX_GET_NAME,
 		.type = SWITCH_TYPE_STRING,
 		.description = "Returns the type of IC+ chip.",
-		.name  = "name",
-		.get  = ip17xx_read_name,
+		.name = "name",
+		.get = ip17xx_read_name,
 		.set = NULL,
 	},
 	/* jal: added for low level debugging etc. */
@@ -1184,24 +1207,24 @@ static const struct switch_attr ip17xx_global[] = {
 		.id = IP17XX_REGISTER_PHY,
 		.type = SWITCH_TYPE_INT,
 		.description = "Direct register access: set PHY (0-4, or 29,30,31)",
-		.name  = "phy",
-		.get  = ip17xx_get_phy,
+		.name = "phy",
+		.get = ip17xx_get_phy,
 		.set = ip17xx_set_phy,
 	},
 	[IP17XX_REGISTER_MII] = {
 		.id = IP17XX_REGISTER_MII,
 		.type = SWITCH_TYPE_INT,
 		.description = "Direct register access: set MII register number (0-31)",
-		.name  = "reg",
-		.get  = ip17xx_get_reg,
+		.name = "reg",
+		.get = ip17xx_get_reg,
 		.set = ip17xx_set_reg,
 	},
 	[IP17XX_REGISTER_VALUE] = {
 		.id = IP17XX_REGISTER_VALUE,
 		.type = SWITCH_TYPE_INT,
 		.description = "Direct register access: read/write to register (0-65535)",
-		.name  = "val",
-		.get  = ip17xx_get_val,
+		.name = "val",
+		.get = ip17xx_get_val,
 		.set = ip17xx_set_val,
 	},
 };
@@ -1222,24 +1245,24 @@ static const struct switch_attr ip17xx_port[] = {
 		.id = IP17XX_PORT_STATUS,
 		.type = SWITCH_TYPE_STRING,
 		.description = "Returns Detailed port status",
-		.name  = "status",
-		.get  = ip17xx_get_port_status,
+		.name = "status",
+		.get = ip17xx_get_port_status,
 		.set = NULL,
 	},
 	[IP17XX_PORT_LINK] = {
 		.id = IP17XX_PORT_LINK,
 		.type = SWITCH_TYPE_INT,
 		.description = "Link speed. Can write 0 for auto-negotiate, or 10 or 100",
-		.name  = "link",
-		.get  = ip17xx_get_port_speed,
+		.name = "link",
+		.get = ip17xx_get_port_speed,
 		.set = ip17xx_set_port_speed,
 	},
 	[IP17XX_PORT_TAGGED] = {
 		.id = IP17XX_PORT_LINK,
 		.type = SWITCH_TYPE_INT,
 		.description = "0 = untag, 1 = add tags, 2 = do not alter (This value is reset if vlans are altered)",
-		.name  = "tagged",
-		.get  = ip17xx_get_tagged,
+		.name = "tagged",
+		.get = ip17xx_get_tagged,
 		.set = ip17xx_set_tagged,
 	},
 };
@@ -1334,7 +1357,7 @@ static int ip17xx_config_aneg(struct phy_device *pdev)
 
 static int ip17xx_aneg_done(struct phy_device *pdev)
 {
-	return 1;	/* Return any positive value */
+	return 1; /* Return any positive value */
 }
 
 static int ip17xx_read_status(struct phy_device *pdev)
@@ -1349,16 +1372,16 @@ static int ip17xx_read_status(struct phy_device *pdev)
 
 static struct phy_driver ip17xx_driver[] = {
 	{
-		.name		= "IC+ IP17xx",
-		.phy_id		= 0x02430c00,
-		.phy_id_mask	= 0x0ffffc00,
-		.features	= PHY_BASIC_FEATURES,
-		.probe		= ip17xx_probe,
-		.remove		= ip17xx_remove,
-		.config_init	= ip17xx_config_init,
-		.config_aneg	= ip17xx_config_aneg,
-		.aneg_done	= ip17xx_aneg_done,
-		.read_status	= ip17xx_read_status,
+		.name = "IC+ IP17xx",
+		.phy_id = 0x02430c00,
+		.phy_id_mask = 0x0ffffc00,
+		.features = PHY_BASIC_FEATURES,
+		.probe = ip17xx_probe,
+		.remove = ip17xx_remove,
+		.config_init = ip17xx_config_init,
+		.config_aneg = ip17xx_config_aneg,
+		.aneg_done = ip17xx_aneg_done,
+		.read_status = ip17xx_read_status,
 	}
 };
 

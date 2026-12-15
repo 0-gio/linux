@@ -288,9 +288,47 @@ void __show_regs(struct pt_regs *regs)
 	}
 }
 
+static void show_regs_memory_classified(struct pt_regs *regs)
+{
+	char buffer[KSYM_SYMBOL_LEN];
+	int i;
+
+	if (!regs || user_mode(regs))
+		return;
+
+	printk("Classified pointer on registers:\n");
+
+	snprint_memory_classifier(buffer, sizeof(buffer), regs->pc,
+				  false);
+	if (buffer[0])
+		printk(" pc: %llx %s\n", regs->pc, buffer);
+
+	snprint_memory_classifier(buffer, sizeof(buffer), regs->regs[30],
+				  false);
+	if (buffer[0])
+		printk(" lr: %llx %s\n", regs->regs[30], buffer);
+
+	snprint_memory_classifier(buffer, sizeof(buffer), regs->sp,
+				  false);
+	if (buffer[0])
+		printk(" sp: %llx %s\n", regs->sp, buffer);
+
+	/*
+	 * Check the remaining 30 registers. The lr (i = 30) is already done
+	 * above.
+	 */
+	for (i = 29; i >= 0; i--) {
+		snprint_memory_classifier(buffer, sizeof(buffer), regs->regs[i],
+					  false);
+		if (buffer[0])
+			printk(" x%-2d: %llx %s\n", i, regs->regs[i], buffer);
+	}
+}
+
 void show_regs(struct pt_regs * regs)
 {
 	__show_regs(regs);
+	show_regs_memory_classified(regs);
 	dump_backtrace(regs, NULL);
 }
 
@@ -434,7 +472,7 @@ static void tls_thread_switch(struct task_struct *next)
 
 	if (is_compat_thread(task_thread_info(next)))
 		write_sysreg(next->thread.uw.tp_value, tpidrro_el0);
-	else if (!arm64_kernel_unmapped_at_el0())
+	else
 		write_sysreg(0, tpidrro_el0);
 
 	write_sysreg(*task_user_tls(next), tpidr_el0);

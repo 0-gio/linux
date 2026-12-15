@@ -20,36 +20,35 @@
 
 #include "mtdsplit.h"
 
-#define WRGG_NR_PARTS		2
-#define WRGG_MIN_ROOTFS_OFFS	0x80000	/* 512KiB */
-#define WRGG03_MAGIC		0x20080321
-#define WRG_MAGIC		0x20040220
+#define WRGG_NR_PARTS 2
+#define WRGG_MIN_ROOTFS_OFFS 0x80000 /* 512KiB */
+#define WRGG03_MAGIC 0x20080321
+#define WRG_MAGIC 0x20040220
 
 struct wrgg03_header {
-	char		signature[32];
-	uint32_t	magic1;
-	uint32_t	magic2;
-	char		version[16];
-	char		model[16];
-	uint32_t	flag[2];
-	uint32_t	reserve[2];
-	char		buildno[16];
-	uint32_t	size;
-	uint32_t	offset;
-	char		devname[32];
-	char		digest[16];
-} __attribute__ ((packed));
+	char signature[32];
+	uint32_t magic1;
+	uint32_t magic2;
+	char version[16];
+	char model[16];
+	uint32_t flag[2];
+	uint32_t reserve[2];
+	char buildno[16];
+	uint32_t size;
+	uint32_t offset;
+	char devname[32];
+	char digest[16];
+} __attribute__((packed));
 
 struct wrg_header {
-	char		signature[32];
-	uint32_t	magic1;
-	uint32_t	magic2;
-	uint32_t	size;
-	uint32_t	offset;
-	char		devname[32];
-	char		digest[16];
-} __attribute__ ((packed));
-
+	char signature[32];
+	uint32_t magic1;
+	uint32_t magic2;
+	uint32_t size;
+	uint32_t offset;
+	char devname[32];
+	char digest[16];
+} __attribute__((packed));
 
 static int mtdsplit_parse_wrgg(struct mtd_info *master,
 			       const struct mtd_partition **pparts,
@@ -63,7 +62,7 @@ static int mtdsplit_parse_wrgg(struct mtd_info *master,
 	int err;
 
 	hdr_len = sizeof(hdr);
-	err = mtd_read(master, 0, hdr_len, &retlen, (void *) &hdr);
+	err = mtd_read(master, 0, hdr_len, &retlen, (void *)&hdr);
 	if (err)
 		return err;
 
@@ -85,7 +84,7 @@ static int mtdsplit_parse_wrgg(struct mtd_info *master,
 			return -EINVAL;
 	} else if (le32_to_cpu(hdr.magic1) == WRG_MAGIC) {
 		kernel_ent_size = sizeof(struct wrg_header) + le32_to_cpu(
-		                  ((struct wrg_header*)&hdr)->size);
+								      ((struct wrg_header *)&hdr)->size);
 	} else {
 		return -EINVAL;
 	}

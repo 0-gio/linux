@@ -118,13 +118,16 @@ void unregister_vlan_dev(struct net_device *dev, struct list_head *head)
 	vlan_vid_del(real_dev, vlan->vlan_proto, vlan_id);
 }
 
+EXPORT_SYMBOL(unregister_vlan_dev);
+
 int vlan_check_real_dev(struct net_device *real_dev,
 			__be16 protocol, u16 vlan_id,
 			struct netlink_ext_ack *extack)
 {
 	const char *name = real_dev->name;
 
-	if (real_dev->features & NETIF_F_VLAN_CHALLENGED) {
+	if (real_dev->features & NETIF_F_VLAN_CHALLENGED ||
+	    real_dev->type != ARPHRD_ETHER) {
 		pr_info("VLANs not supported on %s\n", name);
 		NL_SET_ERR_MSG_MOD(extack, "VLANs not supported on device");
 		return -EOPNOTSUPP;
@@ -200,6 +203,8 @@ out_vid_del:
 	vlan_vid_del(real_dev, vlan->vlan_proto, vlan_id);
 	return err;
 }
+
+EXPORT_SYMBOL(register_vlan_dev);
 
 /*  Attach a VLAN device to a mac address (ie Ethernet Card).
  *  Returns 0 if the device was created or a negative error code otherwise.

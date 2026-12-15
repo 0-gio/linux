@@ -113,7 +113,7 @@ static int b53_mmap_write8(struct b53_device *dev, u8 page, u8 reg, u8 value)
 }
 
 static int b53_mmap_write16(struct b53_device *dev, u8 page, u8 reg,
-			     u16 value)
+			    u16 value)
 {
 	u8 __iomem *regs = dev->priv;
 
@@ -129,7 +129,7 @@ static int b53_mmap_write16(struct b53_device *dev, u8 page, u8 reg,
 }
 
 static int b53_mmap_write32(struct b53_device *dev, u8 page, u8 reg,
-				    u32 value)
+			    u32 value)
 {
 	u8 __iomem *regs = dev->priv;
 
@@ -145,7 +145,7 @@ static int b53_mmap_write32(struct b53_device *dev, u8 page, u8 reg,
 }
 
 static int b53_mmap_write48(struct b53_device *dev, u8 page, u8 reg,
-				    u64 value)
+			    u64 value)
 {
 	if (WARN_ON(reg % 2))
 		return -EINVAL;
@@ -168,7 +168,7 @@ static int b53_mmap_write48(struct b53_device *dev, u8 page, u8 reg,
 }
 
 static int b53_mmap_write64(struct b53_device *dev, u8 page, u8 reg,
-			     u64 value)
+			    u64 value)
 {
 	u32 hi, lo;
 

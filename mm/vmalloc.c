@@ -1369,6 +1369,54 @@ static struct vmap_area *find_vmap_area(unsigned long addr)
 	return va;
 }
 
+/**
+ * get_vmap_area - find the vmap @addr is inside of and return its
+ * configuration
+ * @addr: virtual address to find the vmap for
+ * @start: store the vstart of the vmap
+ * @size: store the size of the vmap
+ * @caller: store the caller, who allocated the vmap
+ * @vm_flags: store the flags used on allocation
+ *
+ * Return: Zero on success. Negative value on error. The values stored in the
+ * result pointers are only valid in the success case.
+ */
+int get_vmap_area(unsigned long addr, unsigned long *start,
+		  unsigned long *size, unsigned long *caller,
+		  unsigned long *vm_flags)
+{
+	struct vmap_area *va;
+	unsigned long flags;
+	int ret = 0;
+
+	if (!is_vmalloc_addr((void *)addr))
+		return -ERANGE;
+
+	if (!spin_trylock_irqsave(&vmap_area_lock, flags))
+		return -EBUSY;
+
+	va = __find_vmap_area(addr);
+	if (!va || !va->vm) {
+		ret = -EINVAL;
+		goto exit;
+	}
+
+	if (virt_addr_valid(va->vm)) {
+		*caller = (unsigned long)va->vm->caller;
+		*vm_flags = va->vm->flags;
+	} else {
+		*caller = 0;
+		*vm_flags = VM_INVALID;
+	}
+
+	*size = va->va_end - va->va_start;
+	*start = va->va_start;
+
+exit:
+	spin_unlock_irqrestore(&vmap_area_lock, flags);
+	return ret;
+}
+
 /*** Per cpu kva allocator ***/
 
 /*
@@ -3564,8 +3612,6 @@ static const struct seq_operations vmalloc_op = {
 
 static int __init proc_vmalloc_init(void)
 {
-	if (IS_ENABLED(CONFIG_PROC_STRIPPED))
-		return 0;
 	if (IS_ENABLED(CONFIG_NUMA))
 		proc_create_seq_private("vmallocinfo", 0400, NULL,
 				&vmalloc_op,
@@ -3577,86 +3623,3 @@ static int __init proc_vmalloc_init(void)
 module_init(proc_vmalloc_init);
 
 #endif
-#if defined(CONFIG_AVM_ENHANCED)
-/**
- */
-static struct vmap_area *__is_addr_in_vmap_area(unsigned long addr) {
-	struct rb_node *n = vmap_area_root.rb_node;
-
-	while (n) {
-		struct vmap_area *va;
-		if(!virt_addr_valid(n)) {
-			return NULL;
-		}
-		va = rb_entry(n, struct vmap_area, rb_node);
-		if(!virt_addr_valid(va)) {
-			return NULL;
-		}
-		if((addr >= va->va_start) && (addr < va->va_end)) {
-			return va;
-		}
-		if (addr < va->va_start)
-			n = n->rb_left;
-		else if (addr > va->va_start)
-			n = n->rb_right;
-	}
-	return NULL;
-}
-/**
- * @brief get vmalloc-area-infos if addr in range 
- * @return va_start (zero if not exist)
- */
-unsigned long get_vmap_area(unsigned long addr, 
-							   unsigned long *caller,
-							   unsigned long *size, 
-							   unsigned long *vm_flags 
-							   ) {
-	unsigned long flags;
-	unsigned long _size = 0, _caller = 0, _va_start = 0, _vm_flags = 0;
-	struct vmap_area *va;
-
-	if(!spin_trylock_irqsave(&vmap_area_lock, flags)) {
-		return 0;
-	}
-	va = __is_addr_in_vmap_area(addr);
-	if(va && (va->vm)) {
-		if(virt_addr_valid(va->vm)) {
-			_caller	  = (unsigned long)va->vm->caller;
-			_vm_flags = va->vm->flags;
-		}
-		_va_start = va->va_start;
-		_size	  = va->va_end - va->va_start;
-	}
-	spin_unlock_irqrestore(&vmap_area_lock, flags);
-
-	if(caller)	   *caller  = _caller;
-	if(size)	   *size     = _size;
-	if(vm_flags)   *vm_flags = _vm_flags;
-	return _va_start;
-}
-/**
- * @brief get vmalloc-used in bytes
- * return: < 0 can't get spinlock
- */
-int get_used_vmalloc_mem(void) {
-	int size = 0;
-	unsigned long flags;
-	struct vmap_area *va;
-
-	if(!spin_trylock_irqsave(&vmap_area_lock, flags)) {
-		return -1;
-	}
-	list_for_each_entry(va, &vmap_area_list, list) {
-		if(va && (va->vm)) {
-			if(virt_addr_valid(va->vm)) {
-				if (va->vm->flags & VM_ALLOC) {
-					size += va->va_end - va->va_start;
-				}
-			}
-		}
-	}
-	spin_unlock_irqrestore(&vmap_area_lock, flags);
-	return size;
-}
-#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-

@@ -34,7 +34,6 @@
 #include <linux/string.h>
 #include <linux/pagemap.h>
 #include <linux/mutex.h>
-#include <linux/ratelimit.h>
 
 #include "squashfs_fs.h"
 #include "squashfs_fs_sb.h"
@@ -176,7 +175,7 @@ static long long read_indexes(struct super_block *sb, int n,
 		err = squashfs_read_metadata(sb, blist, start_block,
 				offset, blocks << 2);
 		if (err < 0) {
-			ERROR_RATELIMITED("read_indexes: reading block [%llx:%x]\n",
+			ERROR("read_indexes: reading block [%llx:%x]\n",
 				*start_block, *offset);
 			goto failure;
 		}
@@ -428,7 +427,7 @@ static int squashfs_readpage_fragment(struct page *page, int expected)
 	int res = buffer->error;
 
 	if (res)
-		ERROR_RATELIMITED("Unable to read page, block %llx, size %x\n",
+		ERROR("Unable to read page, block %llx, size %x\n",
 			squashfs_i(inode)->fragment_block,
 			squashfs_i(inode)->fragment_size);
 	else

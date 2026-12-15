@@ -178,12 +178,6 @@ enum {
 extern struct resource ioport_resource;
 extern struct resource iomem_resource;
 
-#ifdef CONFIG_AVM_ENHANCED
-extern struct resource sflash_resource;
-extern struct resource nand_flash_resource;
-extern struct resource gpio_resource;
-#endif
-
 extern struct resource *request_resource_conflict(struct resource *root, struct resource *new);
 extern int request_resource(struct resource *root, struct resource *new);
 extern int release_resource(struct resource *new);
@@ -305,6 +299,13 @@ struct resource *devm_request_free_mem_region(struct device *dev,
 		struct resource *base, unsigned long size);
 struct resource *request_free_mem_region(struct resource *base,
 		unsigned long size, const char *name);
+
+static inline void irqresource_disabled(struct resource *res, u32 irq)
+{
+	res->start = irq;
+	res->end = irq;
+	res->flags = IORESOURCE_IRQ | IORESOURCE_DISABLED | IORESOURCE_UNSET;
+}
 
 #ifdef CONFIG_IO_STRICT_DEVMEM
 void revoke_devmem(struct resource *res);

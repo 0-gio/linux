@@ -12,6 +12,7 @@
 #include <linux/cpuhotplug.h>
 #include <linux/cpu.h>
 #include <linux/cpu_pm.h>
+#include <linux/debugfs.h>
 #include <linux/errno.h>
 #include <linux/hardirq.h>
 #include <linux/kernel.h>
@@ -43,6 +44,8 @@ static asmlinkage void (*sdei_firmware_call)(unsigned long function_id,
 
 /* entry point from firmware to arch asm code */
 static unsigned long sdei_entry_point;
+
+static int sdei_hp_state;
 
 struct sdei_event {
 	/* These three are protected by the sdei_list_lock */
@@ -192,6 +195,16 @@ int sdei_api_event_context(u32 query, u64 *result)
 }
 NOKPROBE_SYMBOL(sdei_api_event_context);
 
+int sdei_api_event_interrupt_bind(int hwirq)
+{
+	u64 event_number;
+
+	invoke_sdei_fn(SDEI_1_0_FN_SDEI_INTERRUPT_BIND, hwirq, 0, 0, 0, 0,
+			&event_number);
+
+	return (int)event_number;
+}
+
 static int sdei_api_event_get_info(u32 event, u32 info, u64 *result)
 {
 	return invoke_sdei_fn(SDEI_1_0_FN_SDEI_EVENT_GET_INFO, event, info, 0,
@@ -239,6 +252,7 @@ static struct sdei_event *sdei_event_create(u32 event_num,
 			return ERR_PTR(-ENOMEM);
 		}
 
+		sdei_event_stats_init(&reg->stats);
 		reg->event_num = event_num;
 		reg->priority = event->priority;
 
@@ -258,6 +272,7 @@ static struct sdei_event *sdei_event_create(u32 event_num,
 		for_each_possible_cpu(cpu) {
 			reg = per_cpu_ptr(regs, cpu);
 
+			sdei_event_stats_init(&reg->stats);
 			reg->event_num = event->event_num;
 			reg->priority = event->priority;
 			reg->callback = cb;
@@ -305,8 +320,6 @@ int sdei_mask_local_cpu(void)
 {
 	int err;
 
-	WARN_ON_ONCE(preemptible());
-
 	err = invoke_sdei_fn(SDEI_1_0_FN_SDEI_PE_MASK, 0, 0, 0, 0, 0, NULL);
 	if (err && err != -EIO) {
 		pr_warn_once("failed to mask CPU[%u]: %d\n",
@@ -319,14 +332,13 @@ int sdei_mask_local_cpu(void)
 
 static void _ipi_mask_cpu(void *ignored)
 {
+	WARN_ON_ONCE(preemptible());
 	sdei_mask_local_cpu();
 }
 
 int sdei_unmask_local_cpu(void)
 {
 	int err;
-
-	WARN_ON_ONCE(preemptible());
 
 	err = invoke_sdei_fn(SDEI_1_0_FN_SDEI_PE_UNMASK, 0, 0, 0, 0, 0, NULL);
 	if (err && err != -EIO) {
@@ -340,12 +352,15 @@ int sdei_unmask_local_cpu(void)
 
 static void _ipi_unmask_cpu(void *ignored)
 {
+	WARN_ON_ONCE(preemptible());
 	sdei_unmask_local_cpu();
 }
 
 static void _ipi_private_reset(void *ignored)
 {
 	int err;
+
+	WARN_ON_ONCE(preemptible());
 
 	err = invoke_sdei_fn(SDEI_1_0_FN_SDEI_PRIVATE_RESET, 0, 0, 0, 0, 0,
 			     NULL);
@@ -392,8 +407,6 @@ static void _local_event_enable(void *data)
 {
 	int err;
 	struct sdei_crosscall_args *arg = data;
-
-	WARN_ON_ONCE(preemptible());
 
 	err = sdei_api_event_enable(arg->event->event_num);
 
@@ -473,6 +486,16 @@ int sdei_event_disable(u32 event_num)
 }
 EXPORT_SYMBOL(sdei_event_disable);
 
+int sdei_event_signal(u32 event_num, int cpu)
+{
+	if (event_num != 0)
+		return -EINVAL;
+
+	return invoke_sdei_fn(SDEI_1_0_FN_SDEI_EVENT_SIGNAL, event_num, cpu,
+			      0, 0, 0, NULL);
+}
+EXPORT_SYMBOL(sdei_event_signal);
+
 static int sdei_api_event_unregister(u32 event_num)
 {
 	return invoke_sdei_fn(SDEI_1_0_FN_SDEI_EVENT_UNREGISTER, event_num, 0,
@@ -484,8 +507,6 @@ static void _local_event_unregister(void *data)
 {
 	int err;
 	struct sdei_crosscall_args *arg = data;
-
-	WARN_ON_ONCE(preemptible());
 
 	err = sdei_api_event_unregister(arg->event->event_num);
 
@@ -574,8 +595,6 @@ static void _local_event_register(void *data)
 	int err;
 	struct sdei_registered_event *reg;
 	struct sdei_crosscall_args *arg = data;
-
-	WARN_ON(preemptible());
 
 	reg = per_cpu_ptr(arg->event->private_registered, smp_processor_id());
 	err = sdei_api_event_register(arg->event->event_num, sdei_entry_point,
@@ -756,6 +775,8 @@ static int sdei_pm_notifier(struct notifier_block *nb, unsigned long action,
 {
 	int rv;
 
+	WARN_ON_ONCE(preemptible());
+
 	switch (action) {
 	case CPU_PM_ENTER:
 		rv = sdei_mask_local_cpu();
@@ -804,7 +825,7 @@ static int sdei_device_freeze(struct device *dev)
 	int err;
 
 	/* unregister private events */
-	cpuhp_remove_state(CPUHP_AP_ARM_SDEI_STARTING);
+	cpuhp_remove_state(sdei_hp_state);
 
 	err = sdei_unregister_shared();
 	if (err)
@@ -825,12 +846,15 @@ static int sdei_device_thaw(struct device *dev)
 		return err;
 	}
 
-	err = cpuhp_setup_state(CPUHP_AP_ARM_SDEI_STARTING, "SDEI",
+	err = cpuhp_setup_state(CPUHP_AP_ONLINE_DYN, "SDEI",
 				&sdei_cpuhp_up, &sdei_cpuhp_down);
-	if (err)
+	if (err < 0) {
 		pr_warn("Failed to re-register CPU hotplug notifier...\n");
+		return err;
+	}
 
-	return err;
+	sdei_hp_state = err;
+	return 0;
 }
 
 static int sdei_device_restore(struct device *dev)
@@ -862,7 +886,7 @@ static int sdei_reboot_notifier(struct notifier_block *nb, unsigned long action,
 	 * We are going to reset the interface, after this there is no point
 	 * doing work when we take CPUs offline.
 	 */
-	cpuhp_remove_state(CPUHP_AP_ARM_SDEI_STARTING);
+	cpuhp_remove_state(sdei_hp_state);
 
 	sdei_platform_reset();
 
@@ -1044,12 +1068,16 @@ static int sdei_probe(struct platform_device *pdev)
 		goto remove_cpupm;
 	}
 
-	err = cpuhp_setup_state(CPUHP_AP_ARM_SDEI_STARTING, "SDEI",
+	err = cpuhp_setup_state(CPUHP_AP_ONLINE_DYN, "SDEI",
 				&sdei_cpuhp_up, &sdei_cpuhp_down);
-	if (err) {
+	if (err < 0) {
 		pr_warn("Failed to register CPU hotplug notifier...\n");
 		goto remove_reboot;
 	}
+
+	sdei_hp_state = err;
+
+	sdei_backtrace_probe();
 
 	return 0;
 
@@ -1120,8 +1148,76 @@ static bool __init sdei_present_acpi(void)
 	return true;
 }
 
+static void sdei_show_event(struct seq_file *m,
+			    struct sdei_registered_event *reg, int cpu)
+{
+	struct sdei_event_stats *stats;
+	char type[64], *priority;
+
+	stats = &reg->stats;
+
+	if (cpu >= 0)
+		snprintf(type, sizeof(type), "private (%d)", cpu);
+	else
+		snprintf(type, sizeof(type), "shared");
+
+	if (reg->priority == SDEI_EVENT_PRIORITY_CRITICAL)
+		priority = "critical";
+	else
+		priority = "normal";
+
+	seq_printf(m, "%-6u %-14s %-8s %10d %ps\n",
+		   reg->event_num, type, priority, atomic_read(&stats->count),
+		   reg->callback);
+}
+
+static int sdei_stats_show(struct seq_file *m, void *v)
+{
+	struct sdei_registered_event *reg;
+	struct sdei_event *event;
+	int cpu;
+
+	seq_printf(m, "%-6s %-14s %-8s %10s %s\n",
+		   "event", "type", "priority", "count", "handler");
+
+	spin_lock(&sdei_list_lock);
+	list_for_each_entry(event, &sdei_list, list) {
+		if (event->type == SDEI_EVENT_TYPE_SHARED) {
+			sdei_show_event(m, event->registered, -1);
+		} else {
+			for_each_possible_cpu(cpu) {
+				reg = per_cpu_ptr(event->private_registered,
+						  cpu);
+
+				sdei_show_event(m, reg, cpu);
+			}
+		}
+	}
+	spin_unlock(&sdei_list_lock);
+
+	return 0;
+}
+
+static int sdei_stats_open(struct inode *inode, struct file *filp)
+{
+	return single_open(filp, sdei_stats_show, NULL);
+}
+
+static const struct file_operations sdei_stat_ops = {
+	.open		= sdei_stats_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= single_release,
+};
+
 static int __init sdei_init(void)
 {
+	struct dentry *dir;
+	int ret;
+
+	dir = debugfs_create_dir("sdei", NULL);
+	debugfs_create_file("stats", 0444, dir, NULL, &sdei_stat_ops);
+
 	if (sdei_present_dt() || sdei_present_acpi())
 		platform_driver_register(&sdei_driver);
 

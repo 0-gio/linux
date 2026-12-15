@@ -274,11 +274,6 @@ static int generic_probe(struct usb_device *udev)
 	 */
 	if (udev->authorized == 0)
 		dev_err(&udev->dev, "Device is not authorized for usage\n");
-#if defined(CONFIG_AVM_ENHANCED)
-	/* == 2016022 AVM/VGJ - CHANGESET: noprobe Extension for AURA == */
-	else if (udev->noprobe)
-		dev_err(&udev->dev, "Probing is disabled for this device\n");
-#endif
 	else {
 		c = usb_choose_configuration(udev);
 		if (c >= 0) {

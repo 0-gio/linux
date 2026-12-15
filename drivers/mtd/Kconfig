@@ -228,6 +228,8 @@ source "drivers/mtd/ubi/Kconfig"
 
 source "drivers/mtd/hyperbus/Kconfig"
 
-source "drivers/mtd/composite/Kconfig"
+source "drivers/mtd/econet/Kconfig"
+
+source "drivers/mtd/avm/Kconfig"
 
 endif # MTD

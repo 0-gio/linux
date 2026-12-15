@@ -25,15 +25,9 @@
 #include <linux/smpboot.h>
 #include <linux/tick.h>
 #include <linux/irq.h>
-#include <linux/module.h>
-#ifdef CONFIG_STOPWATCH_SOFT_IRQ
-#define __STOPWATCH_USE__
-#endif
-#include <linux/stopwatch.h>
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/irq.h>
-#include <avm/profile/profile.h>
 
 /*
    - No shared variables, all the data are CPU local.
@@ -57,8 +51,6 @@
 DEFINE_PER_CPU_ALIGNED(irq_cpustat_t, irq_stat);
 EXPORT_PER_CPU_SYMBOL(irq_stat);
 #endif
-
-DEFINE_STOPWATCH_ARRAY(softirq, NR_SOFTIRQS);
 
 static struct softirq_action softirq_vec[NR_SOFTIRQS] __cacheline_aligned_in_smp;
 
@@ -205,37 +197,6 @@ void __local_bh_enable_ip(unsigned long ip, unsigned int cnt)
 }
 EXPORT_SYMBOL(__local_bh_enable_ip);
 
-#ifdef __STOPWATCH_USE__
-int stopwatch_softirq_show(struct seq_file *f, void *v)
-{
-	int cpu;
-	int sirq = *((loff_t *) v);
-
-	if (sirq == 0)
-		seq_printf(f, "%20s\tCPU\tmin(us)\tavg(us)\tmax(us)\n\n", "");
-
-	seq_printf(f, "%2d:%-18s", sirq, softirq_to_name[sirq]);
-	for_each_cpu(cpu, cpu_online_mask) {
-		if (!cpu)
-			seq_printf(f, "\t%d", cpu);
-		else
-			seq_printf(f, "%20s\t%d", "", cpu);
-		stopwatch_show(&STOPWATCH_INSTANCE_CPU(softirq[sirq], cpu), f, STOPWATCH_MICRO);
-		seq_printf(f, "\n");
-	}
-	seq_printf(f, "\n");
-	return 0;
-}
-
-static int __init softirq_stopwatch_init(void)
-{
-	INIT_STOPWATCH_ARRAY(softirq, NR_SOFTIRQS);
-	return stopwatch_register("softirq", NR_SOFTIRQS, stopwatch_softirq_show);
-}
-module_init(softirq_stopwatch_init)
-#endif
-
-
 /*
  * We restart softirq processing for at most MAX_SOFTIRQ_RESTART times,
  * but break the loop if need_resched() is set or after 2 ms.
@@ -328,13 +289,7 @@ restart:
 		kstat_incr_softirqs_this_cpu(vec_nr);
 
 		trace_softirq_entry(vec_nr);
-		STOPWATCH_START(softirq[vec_nr]);
-		avm_simple_profiling_log(avm_profile_data_type_sw_irq_begin,
-					 (unsigned long)(h->action), vec_nr);
 		h->action(h);
-		avm_simple_profiling_log(avm_profile_data_type_sw_irq_end,
-					 (unsigned long)(h->action), vec_nr);
-		STOPWATCH_STOP(softirq[vec_nr]);
 		trace_softirq_exit(vec_nr);
 		if (unlikely(prev_count != preempt_count())) {
 			pr_err("huh, entered softirq %u %s %p with preempt_count %08x, exited with %08x?\n",
@@ -525,8 +480,6 @@ static void __tasklet_schedule_common(struct tasklet_struct *t,
 	t->next = NULL;
 	*head->tail = t;
 	head->tail = &(t->next);
-	avm_simple_profiling_log(avm_profile_data_type_trigger_tasklet_begin,
-				 (unsigned long)(t->func), softirq_nr);
 	raise_softirq_irqoff(softirq_nr);
 	local_irq_restore(flags);
 }
@@ -567,13 +520,10 @@ static void tasklet_action_common(struct softirq_action *a,
 				if (!test_and_clear_bit(TASKLET_STATE_SCHED,
 							&t->state))
 					BUG();
-				avm_simple_profiling_log(avm_profile_data_type_trigger_tasklet_end,
-							 (unsigned long)(t->func), softirq_nr);
-				avm_simple_profiling_log(avm_profile_data_type_tasklet_begin,
-						 (unsigned long)(t->func), softirq_nr);
-				t->func(t->data);
-				avm_simple_profiling_log(avm_profile_data_type_tasklet_end,
-							 (unsigned long)(t->func), softirq_nr);
+				if (t->use_callback)
+					t->callback(t);
+				else
+					t->func(t->data);
 				tasklet_unlock(t);
 				continue;
 			}
@@ -599,6 +549,18 @@ static __latent_entropy void tasklet_hi_action(struct softirq_action *a)
 	tasklet_action_common(a, this_cpu_ptr(&tasklet_hi_vec), HI_SOFTIRQ);
 }
 
+void tasklet_setup(struct tasklet_struct *t,
+		   void (*callback)(struct tasklet_struct *))
+{
+	t->next = NULL;
+	t->state = 0;
+	atomic_set(&t->count, 0);
+	t->callback = callback;
+	t->use_callback = true;
+	t->data = 0;
+}
+EXPORT_SYMBOL(tasklet_setup);
+
 void tasklet_init(struct tasklet_struct *t,
 		  void (*func)(unsigned long), unsigned long data)
 {
@@ -606,6 +568,7 @@ void tasklet_init(struct tasklet_struct *t,
 	t->state = 0;
 	atomic_set(&t->count, 0);
 	t->func = func;
+	t->use_callback = false;
 	t->data = data;
 }
 EXPORT_SYMBOL(tasklet_init);

@@ -33,7 +33,7 @@
 #include "b53_priv.h"
 
 /* buffer size needed for displaying all MIBs with max'd values */
-#define B53_BUF_SIZE	1188
+#define B53_BUF_SIZE 1188
 
 struct b53_mib_desc {
 	u8 size;
@@ -75,11 +75,11 @@ static const struct b53_mib_desc b53_mibs_65[] = {
 	{ 4, 0x90, "RxBroadcastPkts" },
 	{ 4, 0x94, "RxSAChanges" },
 	{ 4, 0x98, "RxFragments" },
-	{ },
+	{},
 };
 
-#define B63XX_MIB_TXB_ID	0	/* TxOctets */
-#define B63XX_MIB_RXB_ID	14	/* RxOctets */
+#define B63XX_MIB_TXB_ID 0 /* TxOctets */
+#define B63XX_MIB_RXB_ID 14 /* RxOctets */
 
 /* BCM63xx MIB counters */
 static const struct b53_mib_desc b53_mibs_63xx[] = {
@@ -125,11 +125,11 @@ static const struct b53_mib_desc b53_mibs_63xx[] = {
 	{ 4, 0xb8, "Pkts4096to8191Octets" },
 	{ 4, 0xbc, "Pkts8192to9728Octets" },
 	{ 4, 0xc0, "RxDiscarded" },
-	{ }
+	{}
 };
 
-#define B53XX_MIB_TXB_ID	0	/* TxOctets */
-#define B53XX_MIB_RXB_ID	12	/* RxOctets */
+#define B53XX_MIB_TXB_ID 0 /* TxOctets */
+#define B53XX_MIB_RXB_ID 12 /* RxOctets */
 
 /* MIB counters */
 static const struct b53_mib_desc b53_mibs[] = {
@@ -168,7 +168,7 @@ static const struct b53_mib_desc b53_mibs[] = {
 	{ 4, 0xa8, "RxJumboPkts" },
 	{ 4, 0xac, "RxSymbolErrors" },
 	{ 4, 0xc0, "RxDiscarded" },
-	{ }
+	{}
 };
 
 static int b53_do_vlan_op(struct b53_device *dev, u8 op)
@@ -206,8 +206,7 @@ static void b53_set_vlan_entry(struct b53_device *dev, u16 vid, u16 members,
 		}
 
 		b53_write32(dev, B53_VLAN_PAGE, B53_VLAN_WRITE_25, entry);
-		b53_write16(dev, B53_VLAN_PAGE, B53_VLAN_TABLE_ACCESS_25, vid |
-			    VTA_RW_STATE_WR | VTA_RW_OP_EN);
+		b53_write16(dev, B53_VLAN_PAGE, B53_VLAN_TABLE_ACCESS_25, vid | VTA_RW_STATE_WR | VTA_RW_OP_EN);
 	} else if (is5365(dev)) {
 		u16 entry = 0;
 
@@ -216,8 +215,7 @@ static void b53_set_vlan_entry(struct b53_device *dev, u16 vid, u16 members,
 				members | VA_VALID_65;
 
 		b53_write16(dev, B53_VLAN_PAGE, B53_VLAN_WRITE_65, entry);
-		b53_write16(dev, B53_VLAN_PAGE, B53_VLAN_TABLE_ACCESS_65, vid |
-			    VTA_RW_STATE_WR | VTA_RW_OP_EN);
+		b53_write16(dev, B53_VLAN_PAGE, B53_VLAN_TABLE_ACCESS_65, vid | VTA_RW_STATE_WR | VTA_RW_OP_EN);
 	} else {
 		b53_write16(dev, B53_ARLIO_PAGE, dev->vta_regs[1], vid);
 		b53_write32(dev, B53_ARLIO_PAGE, dev->vta_regs[2],
@@ -372,7 +370,8 @@ static void b53_enable_ports(struct b53_device *dev)
 {
 	unsigned i;
 
-	b53_for_each_port(dev, i) {
+	b53_for_each_port(dev, i)
+	{
 		u8 port_ctrl;
 		u16 pvlan_mask;
 
@@ -456,7 +455,6 @@ static int b53_apply(struct b53_device *dev)
 		b53_for_each_port(dev, i)
 			b53_write16(dev, B53_VLAN_PAGE,
 				    B53_VLAN_PORT_DEF_TAG(i), 1);
-
 	}
 
 	b53_enable_ports(dev);
@@ -506,15 +504,8 @@ static int b53_configure_ports_of(struct b53_device *dev)
 		if (fixed_link) {
 			u32 spd;
 			u8 po = GMII_PO_LINK;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 5, 0)
-			phy_interface_t mode;
-#else
 			int mode = of_get_phy_mode(pn);
-#endif
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 5, 0)
-			of_get_phy_mode(pn, &mode);
-#endif
 
 			if (!of_property_read_u32(fixed_link, "speed", &spd)) {
 				switch (spd) {
@@ -558,7 +549,7 @@ static int b53_configure_ports_of(struct b53_device *dev)
 					b53_read8(dev, B53_CTRL_PAGE,
 						  B53_PORT_OVERRIDE_CTRL, &po);
 					if (!(po & PORT_OVERRIDE_RV_MII_25))
-					pr_err("Failed to enable reverse MII mode\n");
+						pr_err("Failed to enable reverse MII mode\n");
 					return -EINVAL;
 				}
 			} else {
@@ -602,7 +593,7 @@ static int b53_configure_ports(struct b53_device *dev)
 			  &mii_port_override);
 		b53_write8(dev, B53_CTRL_PAGE, B53_PORT_OVERRIDE_CTRL,
 			   mii_port_override | PORT_OVERRIDE_EN |
-			   PORT_OVERRIDE_LINK);
+				   PORT_OVERRIDE_LINK);
 
 		/* BCM47189 has another interface connected to the port 5 */
 		if (dev->enabled_ports & BIT(5)) {
@@ -813,7 +804,6 @@ static int b53_vlan_get_ports(struct switch_dev *dev, struct switch_val *val)
 		if (!(vlan->members & BIT(i)))
 			continue;
 
-
 		if (!(vlan->untag & BIT(i)))
 			port->flags = BIT(SWITCH_PORT_FLAG_TAGGED);
 		else
@@ -870,7 +860,8 @@ static int b53_port_get_link(struct switch_dev *dev, int port,
 		link->link = 1;
 		link->duplex = 1;
 		link->speed = is5325(priv) || is5365(priv) ?
-				SWITCH_PORT_SPEED_100 : SWITCH_PORT_SPEED_1000;
+				      SWITCH_PORT_SPEED_100 :
+				      SWITCH_PORT_SPEED_1000;
 		link->aneg = 0;
 	} else if (priv->enabled_ports & BIT(port)) {
 		u32 speed;
@@ -914,7 +905,6 @@ static int b53_port_get_link(struct switch_dev *dev, int port,
 	}
 
 	return 0;
-
 }
 
 static int b53_port_set_link(struct switch_dev *sw_dev, int port,
@@ -995,7 +985,6 @@ static int b53_global_apply_config(struct switch_dev *dev)
 	return 0;
 }
 
-
 static int b53_global_reset_mib(struct switch_dev *dev,
 				const struct switch_attr *attr,
 				struct switch_val *val)
@@ -1062,7 +1051,7 @@ static int b53_port_get_mib(struct switch_dev *sw_dev,
 }
 
 static int b53_port_get_stats(struct switch_dev *sw_dev, int port,
-				struct switch_port_stats *stats)
+			      struct switch_port_stats *stats)
 {
 	struct b53_device *dev = sw_to_b53(sw_dev);
 	const struct b53_mib_desc *mibs;
@@ -1197,8 +1186,7 @@ static struct switch_attr b53_port_ops[] = {
 	},
 };
 
-static struct switch_attr b53_no_ops[] = {
-};
+static struct switch_attr b53_no_ops[] = {};
 
 static const struct switch_dev_ops b53_switch_ops_25 = {
 	.attr_global = {
@@ -1295,7 +1283,7 @@ struct b53_chip_data {
 	const struct switch_dev_ops *sw_ops;
 };
 
-#define B53_VTA_REGS	\
+#define B53_VTA_REGS \
 	{ B53_VT_ACCESS, B53_VT_INDEX, B53_VT_ENTRY }
 #define B53_VTA_REGS_9798 \
 	{ B53_VT_ACCESS_9798, B53_VT_INDEX_9798, B53_VT_ENTRY_9798 }
@@ -1512,7 +1500,7 @@ static int b53_switch_init_of(struct b53_device *dev)
 	dev->enabled_ports = ports;
 
 	if (!of_property_read_string(dev_of_node(dev->dev), "lede,alias",
-						 &alias))
+				     &alias))
 		dev->sw_dev.alias = devm_kstrdup(dev->dev, alias, GFP_KERNEL);
 
 	return 0;

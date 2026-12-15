@@ -328,28 +328,78 @@ static SIMPLE_DEV_PM_OPS(of_serial_pm_ops, of_serial_suspend, of_serial_resume);
  * A few common types, add more as needed.
  */
 static const struct of_device_id of_platform_serial_table[] = {
-	{ .compatible = "ns8250",   .data = (void *)PORT_8250, },
-	{ .compatible = "ns16450",  .data = (void *)PORT_16450, },
-	{ .compatible = "ns16550a", .data = (void *)PORT_16550A, },
-	{ .compatible = "ns16550",  .data = (void *)PORT_16550, },
-	{ .compatible = "ns16750",  .data = (void *)PORT_16750, },
-	{ .compatible = "ns16850",  .data = (void *)PORT_16850, },
-	{ .compatible = "nvidia,tegra20-uart", .data = (void *)PORT_TEGRA, },
-	{ .compatible = "nxp,lpc3220-uart", .data = (void *)PORT_LPC3220, },
-	{ .compatible = "ralink,rt2880-uart", .data = (void *)PORT_RT2880, },
-	{ .compatible = "intel,xscale-uart", .data = (void *)PORT_XSCALE, },
-	{ .compatible = "altr,16550-FIFO32",
-		.data = (void *)PORT_ALTR_16550_F32, },
-	{ .compatible = "altr,16550-FIFO64",
-		.data = (void *)PORT_ALTR_16550_F64, },
-	{ .compatible = "altr,16550-FIFO128",
-		.data = (void *)PORT_ALTR_16550_F128, },
-	{ .compatible = "mediatek,mtk-btif",
-		.data = (void *)PORT_MTK_BTIF, },
-	{ .compatible = "mrvl,mmp-uart",
-		.data = (void *)PORT_XSCALE, },
-	{ .compatible = "ti,da830-uart", .data = (void *)PORT_DA830, },
-	{ .compatible = "nuvoton,npcm750-uart", .data = (void *)PORT_NPCM, },
+	{
+		.compatible = "ns8250",
+		.data = (void *)PORT_8250,
+	},
+	{
+		.compatible = "ns16450",
+		.data = (void *)PORT_16450,
+	},
+	{
+		.compatible = "ns16550a",
+		.data = (void *)PORT_16550A,
+	},
+	{
+		.compatible = "ns16550",
+		.data = (void *)PORT_16550,
+	},
+	{
+		.compatible = "ns16750",
+		.data = (void *)PORT_16750,
+	},
+	{
+		.compatible = "ns16850",
+		.data = (void *)PORT_16850,
+	},
+	{
+		.compatible = "nvidia,tegra20-uart",
+		.data = (void *)PORT_TEGRA,
+	},
+	{
+		.compatible = "nxp,lpc3220-uart",
+		.data = (void *)PORT_LPC3220,
+	},
+	{
+		.compatible = "ralink,rt2880-uart",
+		.data = (void *)PORT_RT2880,
+	},
+	{
+		.compatible = "intel,xscale-uart",
+		.data = (void *)PORT_XSCALE,
+	},
+	{
+		.compatible = "altr,16550-FIFO32",
+		.data = (void *)PORT_ALTR_16550_F32,
+	},
+	{
+		.compatible = "altr,16550-FIFO64",
+		.data = (void *)PORT_ALTR_16550_F64,
+	},
+	{
+		.compatible = "altr,16550-FIFO128",
+		.data = (void *)PORT_ALTR_16550_F128,
+	},
+	{
+		.compatible = "mediatek,mtk-btif",
+		.data = (void *)PORT_MTK_BTIF,
+	},
+	{
+		.compatible = "mrvl,mmp-uart",
+		.data = (void *)PORT_XSCALE,
+	},
+	{
+		.compatible = "ti,da830-uart",
+		.data = (void *)PORT_DA830,
+	},
+	{
+		.compatible = "nuvoton,npcm750-uart",
+		.data = (void *)PORT_NPCM,
+	},
+	{
+		.compatible = "airoha,airoha-uart",
+		.data = (void *)PORT_AIROHA,
+	},
 	{ /* end of list */ },
 };
 MODULE_DEVICE_TABLE(of, of_platform_serial_table);
