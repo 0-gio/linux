@@ -66,6 +66,22 @@ int br_pass_frame_up(struct sk_buff *skb)
 
 	indev = skb->dev;
 	skb->dev = brdev;
+	if (0 == strncmp(indev->name, "eth0", strlen("eth0")))
+	{
+		skb->dev->priv_flags_sec |= IFF_INDICATE_DEV0;
+		skb->dev->priv_flags_sec &= ~IFF_INDICATE_DEV1;
+	}
+	else if(0 == strncmp(indev->name, "eth1", strlen("eth1")))
+	{
+		skb->dev->priv_flags_sec |= IFF_INDICATE_DEV1;
+		skb->dev->priv_flags_sec &= ~IFF_INDICATE_DEV0;
+	}
+	else
+	{
+		skb->dev->priv_flags_sec &= ~IFF_INDICATE_DEV0;
+		skb->dev->priv_flags_sec &= ~IFF_INDICATE_DEV1;		
+	}	
+
 	skb = br_handle_vlan(br, vg, skb);
 	if (!skb)
 		return NET_RX_DROP;
@@ -261,6 +277,13 @@ static int br_handle_local_finish(struct net *net, struct sock *sk, struct sk_bu
 	return 0;	 /* process further */
 }
 
+/* add by wanghao */
+#ifdef CONFIG_TP_IMAGE
+int (*blocking_recv)(struct sk_buff *skb) __rcu __read_mostly = NULL;
+EXPORT_SYMBOL_GPL(blocking_recv);
+#endif
+/* add end */
+
 /*
  * Return NULL if skb is handled
  * note: already called with rcu_read_lock
@@ -272,6 +295,10 @@ rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
 	const unsigned char *dest = eth_hdr(skb)->h_dest;
 	br_should_route_hook_t *rhook;
 
+#ifdef CONFIG_TP_IMAGE
+	int (*block_recv)(struct sk_buff *skb) = NULL;//add by wanghao
+#endif
+
 	if (unlikely(skb->pkt_type == PACKET_LOOPBACK))
 		return RX_HANDLER_PASS;
 
@@ -281,6 +308,18 @@ rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
 	skb = skb_share_check(skb, GFP_ATOMIC);
 	if (!skb)
 		return RX_HANDLER_CONSUMED;
+
+	/* add by wanghao */
+#ifdef CONFIG_TP_IMAGE
+	block_recv = rcu_dereference(blocking_recv);
+	if (block_recv) {
+		if (block_recv(skb)) {
+			kfree_skb(skb);
+			return RX_HANDLER_CONSUMED;
+		}
+	}
+#endif
+	/* add end */
 
 	p = br_port_get_rcu(skb->dev);
 

@@ -30,6 +30,13 @@ EXPORT_SYMBOL_GPL(nf_br_ops);
 
 static struct lock_class_key bridge_netdev_addr_lock_key;
 
+#if defined(CONFIG_TP_AVIRA_PATCH)
+
+int (*blocking_xmit)(struct sk_buff *skb) __rcu __read_mostly = NULL;
+EXPORT_SYMBOL_GPL(blocking_xmit);
+
+#endif
+
 /* net device transmit always called with BH disabled */
 netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 {
@@ -42,6 +49,20 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	u16 vid = 0;
 	struct net_bridge_port *pdst;
 	br_get_dst_hook_t *get_dst_hook;
+
+#if defined(CONFIG_TP_AVIRA_PATCH)
+	int (*block_xmit)(struct sk_buff *skb) = NULL;
+#endif
+
+
+#if defined(CONFIG_TP_AVIRA_PATCH)
+	block_xmit = rcu_dereference(blocking_xmit);
+	if (block_xmit && block_xmit(skb)) {
+		kfree_skb(skb);
+		return NETDEV_TX_OK;
+	}
+#endif
+
 
 	rcu_read_lock();
 	nf_ops = rcu_dereference(nf_br_ops);

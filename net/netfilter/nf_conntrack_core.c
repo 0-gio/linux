@@ -847,6 +847,15 @@ __nf_conntrack_alloc(struct net *net,
 	if (ct == NULL)
 		goto out;
 
+
+#if defined(CONFIG_TP_IMAGE)
+	ct->is_spt_flow = 0;
+	ct->is_sniffer_wanted = 0;
+	ct->nss_tries = 0;
+	ct->rec_start_time = 0;
+	ct->rec_start_count = 0;
+#endif
+
 	spin_lock_init(&ct->lock);
 	ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple = *orig;
 	ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode.pprev = NULL;

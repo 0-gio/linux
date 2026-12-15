@@ -53,7 +53,10 @@ static int ipv6_mc_check_exthdrs(struct sk_buff *skb)
 
 	ip6h = ipv6_hdr(skb);
 
-	if (ip6h->nexthdr != IPPROTO_HOPOPTS && ip6h->nexthdr != IPPROTO_ICMPV6)
+	// 此处的判断会导致RS报文发不出来，故注释掉。参考sdk 9.0，修改判断。 -- by liujn 20200605
+	// if (ip6h->nexthdr != IPPROTO_HOPOPTS && ip6h->nexthdr != IPPROTO_ICMPV6)
+	// 	return -ENOMSG;
+	if (ip6h->nexthdr != IPPROTO_HOPOPTS)
 		return -ENOMSG;
 
 	nexthdr = ip6h->nexthdr;
@@ -62,6 +65,9 @@ static int ipv6_mc_check_exthdrs(struct sk_buff *skb)
 
 	if (offset < 0)
 		return -EINVAL;
+
+	if (nexthdr != IPPROTO_ICMPV6)
+		return -ENOMSG;
 
 	skb_set_transport_header(skb, offset);
 

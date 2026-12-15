@@ -57,6 +57,7 @@ extern struct net_device *br_port_dev_get(struct net_device *dev,
 					  unsigned char *addr,
 					  struct sk_buff *skb,
 					  unsigned int cookie);
+extern struct net_device *br_single_port_get(struct net_device *dev);
 extern void br_refresh_fdb_entry(struct net_device *dev, const char *addr);
 extern void br_dev_update_stats(struct net_device *dev,
 				struct rtnl_link_stats64 *nlstats);
@@ -68,7 +69,6 @@ extern void br_fdb_update_unregister_notify(struct notifier_block *nb);
 
 typedef int br_should_route_hook_t(struct sk_buff *skb);
 extern br_should_route_hook_t __rcu *br_should_route_hook;
-extern bool br_is_hairpin_enabled(struct net_device *dev);
 
 #if IS_ENABLED(CONFIG_BRIDGE) && IS_ENABLED(CONFIG_BRIDGE_IGMP_SNOOPING)
 int br_multicast_list_adjacent(struct net_device *dev,
@@ -113,14 +113,11 @@ struct br_fdb_event {
 	struct net_device *dev;
 	struct net_bridge *br;
 	struct net_device *orig_dev;
+	bool port_compatible;
 };
 extern void br_fdb_register_notify(struct notifier_block *nb);
 extern void br_fdb_unregister_notify(struct notifier_block *nb);
 extern struct net_device *br_fdb_bridge_dev_get_and_hold(struct net_bridge *br);
-extern int br_fdb_delete_by_netdev(struct net_device *dev,
-			const unsigned char *addr, u16 vid);
-extern int br_fdb_add_or_refresh_by_netdev(struct net_device *dev,
-			    const unsigned char *addr, u16 vid, u16 state);
 
 typedef struct net_bridge_port *br_get_dst_hook_t(
 		const struct net_bridge_port *src,
@@ -129,4 +126,8 @@ extern br_get_dst_hook_t __rcu *br_get_dst_hook;
 
 typedef void (br_notify_hook_t)(int group, int event, const void *ptr);
 extern br_notify_hook_t __rcu *br_notify_hook;
+
+typedef bool (br_ports_compatible_hook_t)(const struct net_bridge_port* port1, 
+        const struct net_bridge_port* port2);
+extern br_ports_compatible_hook_t __rcu *br_ports_compatible_hook;
 #endif

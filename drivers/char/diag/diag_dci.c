@@ -655,7 +655,7 @@ int diag_dci_query_log_mask(struct diag_dci_client_tbl *entry,
 	byte_mask = 0x01 << (item_num % 8);
 	offset = equip_id * 514;
 
-	if (offset + byte_index >= DCI_LOG_MASK_SIZE) {
+	if (offset + byte_index > DCI_LOG_MASK_SIZE) {
 		pr_err("diag: In %s, invalid offset: %d, log_code: %d, byte_index: %d\n",
 				__func__, offset, log_code, byte_index);
 		return 0;
@@ -682,7 +682,7 @@ int diag_dci_query_event_mask(struct diag_dci_client_tbl *entry,
 	bit_index = event_id % 8;
 	byte_mask = 0x1 << bit_index;
 
-	if (byte_index >= DCI_EVENT_MASK_SIZE) {
+	if (byte_index > DCI_EVENT_MASK_SIZE) {
 		pr_err("diag: In %s, invalid, event_id: %d, byte_index: %d\n",
 				__func__, event_id, byte_index);
 		return 0;
@@ -830,7 +830,7 @@ static void dci_process_ctrl_status(unsigned char *buf, int len, int token)
 	read_len += sizeof(struct diag_ctrl_dci_status);
 
 	for (i = 0; i < header->count; i++) {
-		if (read_len > (len - 2)) {
+		if (read_len > len) {
 			pr_err("diag: In %s, Invalid length len: %d\n",
 			       __func__, len);
 			return;
@@ -950,7 +950,7 @@ void extract_dci_pkt_rsp(unsigned char *buf, int len, int data_source,
 	int save_req_uid = 0;
 	struct diag_dci_pkt_rsp_header_t pkt_rsp_header;
 
-	if (!buf || len <= 0) {
+	if (!buf) {
 		pr_err("diag: Invalid pointer in %s\n", __func__);
 		return;
 	}
@@ -964,8 +964,6 @@ void extract_dci_pkt_rsp(unsigned char *buf, int len, int data_source,
 								dci_cmd_code);
 		return;
 	}
-	if (len < (cmd_code_len + sizeof(int)))
-		return;
 	temp += cmd_code_len;
 	tag = *(int *)temp;
 	temp += sizeof(int);
@@ -974,16 +972,10 @@ void extract_dci_pkt_rsp(unsigned char *buf, int len, int data_source,
 	 * The size of the response is (total length) - (length of the command
 	 * code, the tag (int)
 	 */
-	if (len >= cmd_code_len + sizeof(int)) {
-		rsp_len = len - (cmd_code_len + sizeof(int));
-		if ((rsp_len == 0) || (rsp_len > (len - 5))) {
-			pr_err("diag: Invalid length in %s, len: %d, rsp_len: %d\n",
-					__func__, len, rsp_len);
-			return;
-		}
-	} else {
-		pr_err("diag:%s: Invalid length(%d) for calculating rsp_len\n",
-			__func__, len);
+	rsp_len = len - (cmd_code_len + sizeof(int));
+	if ((rsp_len == 0) || (rsp_len > (len - 5))) {
+		pr_err("diag: Invalid length in %s, len: %d, rsp_len: %d",
+						__func__, len, rsp_len);
 		return;
 	}
 
@@ -1115,30 +1107,17 @@ void extract_dci_events(unsigned char *buf, int len, int data_source, int token)
 	struct list_head *start, *temp;
 	struct diag_dci_client_tbl *entry = NULL;
 
-	if (!buf) {
-		pr_err("diag: In %s buffer is NULL\n", __func__);
+	length =  *(uint16_t *)(buf + 1); /* total length of event series */
+	if (length == 0) {
+		pr_err("diag: Incoming dci event length is invalid\n");
 		return;
 	}
 	/*
-	 * 1 byte for event code and 2 bytes for the length field.
+	 * Move directly to the start of the event series. 1 byte for
+	 * event code and 2 bytes for the length field.
 	 * The length field indicates the total length removing the cmd_code
 	 * and the lenght field. The event parsing in that case should happen
 	 * till the end.
-	 */
-	if (len < 3) {
-		pr_err("diag: In %s invalid len: %d\n", __func__, len);
-		return;
-	}
-	length = *(uint16_t *)(buf + 1); /* total length of event series */
-	if ((length == 0) || (len != (length + 3))) {
-		pr_err("diag: Incoming dci event length: %d is invalid\n",
-			length);
-		return;
-	}
-	/*
-	 * Move directly to the start of the event series.
-	 * The event parsing should happen from start of event
-	 * series till the end.
 	 */
 	temp_len = 3;
 	while (temp_len < length) {
@@ -1156,60 +1135,30 @@ void extract_dci_events(unsigned char *buf, int len, int data_source, int token)
 			 * necessary.
 			 */
 			timestamp_len = 8;
-			if ((temp_len + timestamp_len + 2) <= len)
-				memcpy(timestamp, buf + temp_len + 2,
-					timestamp_len);
-			else {
-				pr_err("diag: Invalid length in %s, len: %d, temp_len: %d",
-						__func__, len, temp_len);
-				return;
-			}
+			memcpy(timestamp, buf + temp_len + 2, timestamp_len);
 		}
 		/* 13th and 14th bit represent the payload length */
 		if (((event_id_packet & 0x6000) >> 13) == 3) {
 			payload_len_field = 1;
-			if ((temp_len + timestamp_len + 3) <= len) {
-				payload_len = *(uint8_t *)
+			payload_len = *(uint8_t *)
 					(buf + temp_len + 2 + timestamp_len);
-			} else {
-				pr_err("diag: Invalid length in %s, len: %d, temp_len: %d",
-						__func__, len, temp_len);
-				return;
-			}
-			if ((payload_len < (MAX_EVENT_SIZE - 13)) &&
-			((temp_len + timestamp_len + payload_len + 3) <= len)) {
-				/*
-				 * Copy the payload length and the payload
-				 * after skipping temp_len bytes for already
-				 * parsed packet, timestamp_len for timestamp
-				 * buffer, 2 bytes for event_id_packet.
-				 */
+			if (payload_len < (MAX_EVENT_SIZE - 13)) {
+				/* copy the payload length and the payload */
 				memcpy(event_data + 12, buf + temp_len + 2 +
 							timestamp_len, 1);
 				memcpy(event_data + 13, buf + temp_len + 2 +
 					timestamp_len + 1, payload_len);
 			} else {
-				pr_err("diag: event > %d, payload_len = %d, temp_len = %d\n",
-				(MAX_EVENT_SIZE - 13), payload_len, temp_len);
+				pr_err("diag: event > %d, payload_len = %d\n",
+					(MAX_EVENT_SIZE - 13), payload_len);
 				return;
 			}
 		} else {
 			payload_len_field = 0;
 			payload_len = (event_id_packet & 0x6000) >> 13;
-			/*
-			 * Copy the payload after skipping temp_len bytes
-			 * for already parsed packet, timestamp_len for
-			 * timestamp buffer, 2 bytes for event_id_packet.
-			 */
-			if ((payload_len < (MAX_EVENT_SIZE - 12)) &&
-			((temp_len + timestamp_len + payload_len + 2) <= len))
-				memcpy(event_data + 12, buf + temp_len + 2 +
+			/* copy the payload */
+			memcpy(event_data + 12, buf + temp_len + 2 +
 						timestamp_len, payload_len);
-			else {
-				pr_err("diag: event > %d, payload_len = %d, temp_len = %d\n",
-				(MAX_EVENT_SIZE - 12), payload_len, temp_len);
-				return;
-			}
 		}
 
 		/* Before copying the data to userspace, check if we are still
@@ -1327,18 +1276,18 @@ void extract_dci_log(unsigned char *buf, int len, int data_source, int token)
 		pr_err("diag: In %s buffer is NULL\n", __func__);
 		return;
 	}
-	/*
-	 * The first eight bytes for the incoming log packet contains
-	 * Command code (2), the length of the packet (2), the length
-	 * of the log (2) and log code (2)
-	 */
-	if (len < 8) {
-		pr_err("diag: In %s invalid len: %d\n", __func__, len);
-		return;
-	}
 
+	/* The first six bytes for the incoming log packet contains
+	 * Command code (2), the length of the packet (2) and the length
+	 * of the log (2)
+	 */
 	log_code = *(uint16_t *)(buf + 6);
 	read_bytes += sizeof(uint16_t) + 6;
+	if (read_bytes > len) {
+		pr_err("diag: Invalid length in %s, len: %d, read: %d",
+						__func__, len, read_bytes);
+		return;
+	}
 
 	/* parse through log mask table of each client and check mask */
 	mutex_lock(&driver->dci_mutex);
@@ -1522,13 +1471,10 @@ unsigned char *dci_get_buffer_from_bridge(int token)
 {
 	uint8_t retries = 0, max_retries = 3;
 	unsigned char *buf = NULL;
-	unsigned long flags;
 
 	do {
-		spin_lock_irqsave(&driver->dci_mempool_lock, flags);
 		buf = diagmem_alloc(driver, DIAG_MDM_BUF_SIZE,
 				    dci_ops_tbl[token].mempool);
-		spin_unlock_irqrestore(&driver->dci_mempool_lock, flags);
 		if (!buf) {
 			usleep_range(5000, 5100);
 			retries++;
@@ -1546,15 +1492,12 @@ int diag_dci_write_bridge(int token, unsigned char *buf, int len)
 
 int diag_dci_write_done_bridge(int index, unsigned char *buf, int len)
 {
-	unsigned long flags;
 	int token = BRIDGE_TO_TOKEN(index);
 	if (!VALID_DCI_TOKEN(token)) {
 		pr_err("diag: Invalid DCI token %d in %s\n", token, __func__);
 		return -EINVAL;
 	}
-	spin_lock_irqsave(&driver->dci_mempool_lock, flags);
 	diagmem_free(driver, buf, dci_ops_tbl[token].mempool);
-	spin_unlock_irqrestore(&driver->dci_mempool_lock, flags);
 	return 0;
 }
 #endif
@@ -1568,7 +1511,6 @@ static int diag_send_dci_pkt_remote(unsigned char *data, int len, int tag,
 	int dci_header_size = sizeof(struct diag_dci_header_t);
 	int ret = DIAG_DCI_NO_ERROR;
 	uint32_t write_len = 0;
-	unsigned long flags;
 
 	if (!data)
 		return -EIO;
@@ -1602,9 +1544,7 @@ static int diag_send_dci_pkt_remote(unsigned char *data, int len, int tag,
 	if (ret) {
 		pr_err("diag: error writing dci pkt to remote proc, token: %d, err: %d\n",
 			token, ret);
-		spin_lock_irqsave(&driver->dci_mempool_lock, flags);
 		diagmem_free(driver, buf, dci_ops_tbl[token].mempool);
-		spin_unlock_irqrestore(&driver->dci_mempool_lock, flags);
 	} else {
 		ret = DIAG_DCI_NO_ERROR;
 	}
@@ -1628,7 +1568,6 @@ int diag_dci_send_handshake_pkt(int index)
 	struct diag_ctrl_dci_handshake_pkt ctrl_pkt;
 	unsigned char *buf = NULL;
 	struct diag_dci_header_t dci_header;
-	unsigned long flags;
 
 	if (!VALID_DCI_TOKEN(token)) {
 		pr_err("diag: In %s, invalid DCI token %d\n", __func__, token);
@@ -1668,9 +1607,7 @@ int diag_dci_send_handshake_pkt(int index)
 	if (err) {
 		pr_err("diag: error writing ack packet to remote proc, token: %d, err: %d\n",
 		       token, err);
-		spin_lock_irqsave(&driver->dci_mempool_lock, flags);
 		diagmem_free(driver, buf, dci_ops_tbl[token].mempool);
-		spin_unlock_irqrestore(&driver->dci_mempool_lock, flags);
 		return err;
 	}
 
@@ -1960,9 +1897,9 @@ int diag_process_dci_transaction(unsigned char *buf, int len)
 	uint8_t *event_mask_ptr;
 	struct diag_dci_client_tbl *dci_entry = NULL;
 
-	if (!temp || len < sizeof(int)) {
-		pr_err("diag: Invalid input in %s\n", __func__);
-		return -EINVAL;
+	if (!temp) {
+		pr_err("diag: Invalid buffer in %s\n", __func__);
+		return -ENOMEM;
 	}
 
 	/* This is Pkt request/response transaction */
@@ -2017,7 +1954,7 @@ int diag_process_dci_transaction(unsigned char *buf, int len)
 		count = 0; /* iterator for extracting log codes */
 
 		while (count < num_codes) {
-			if (read_len + sizeof(uint16_t) > len) {
+			if (read_len >= USER_SPACE_DATA) {
 				pr_err("diag: dci: Invalid length for log type in %s",
 								__func__);
 				mutex_unlock(&driver->dci_mutex);
@@ -2130,7 +2067,7 @@ int diag_process_dci_transaction(unsigned char *buf, int len)
 		pr_debug("diag: head of dci event mask %pK\n", event_mask_ptr);
 		count = 0; /* iterator for extracting log codes */
 		while (count < num_codes) {
-			if (read_len + sizeof(int) > len) {
+			if (read_len >= USER_SPACE_DATA) {
 				pr_err("diag: dci: Invalid length for event type in %s",
 								__func__);
 				mutex_unlock(&driver->dci_mutex);
@@ -2286,7 +2223,6 @@ int diag_send_dci_event_mask_remote(int token)
 	int i, ret = DIAG_DCI_NO_ERROR, err = DIAG_DCI_NO_ERROR;
 	unsigned char *event_mask_ptr = NULL;
 	uint32_t write_len = 0;
-	unsigned long flags;
 
 	mutex_lock(&dci_event_mask_mutex);
 	event_mask_ptr = dci_ops_tbl[token].event_mask_composite;
@@ -2332,9 +2268,7 @@ int diag_send_dci_event_mask_remote(int token)
 	if (err) {
 		pr_err("diag: error writing event mask to remote proc, token: %d, err: %d\n",
 		       token, err);
-		spin_lock_irqsave(&driver->dci_mempool_lock, flags);
 		diagmem_free(driver, buf, dci_ops_tbl[token].mempool);
-		spin_unlock_irqrestore(&driver->dci_mempool_lock, flags);
 		ret = err;
 	} else {
 		ret = DIAG_DCI_NO_ERROR;
@@ -2489,7 +2423,6 @@ int diag_send_dci_log_mask_remote(int token)
 	int i, ret = DIAG_DCI_NO_ERROR, err = DIAG_DCI_NO_ERROR;
 	int updated;
 	uint32_t write_len = 0;
-	unsigned long flags;
 
 	mutex_lock(&dci_log_mask_mutex);
 	log_mask_ptr = dci_ops_tbl[token].log_mask_composite;
@@ -2529,10 +2462,7 @@ int diag_send_dci_log_mask_remote(int token)
 		if (err) {
 			pr_err("diag: error writing log mask to remote processor, equip_id: %d, token: %d, err: %d\n",
 			       i, token, err);
-			spin_lock_irqsave(&driver->dci_mempool_lock, flags);
 			diagmem_free(driver, buf, dci_ops_tbl[token].mempool);
-			spin_unlock_irqrestore(&driver->dci_mempool_lock,
-				flags);
 			updated = 0;
 		}
 		if (updated)
@@ -2671,7 +2601,6 @@ int diag_dci_init(void)
 	mutex_init(&dci_log_mask_mutex);
 	mutex_init(&dci_event_mask_mutex);
 	spin_lock_init(&ws_lock);
-	spin_lock_init(&driver->dci_mempool_lock);
 
 	ret = diag_dci_init_ops_tbl();
 	if (ret)

@@ -330,6 +330,11 @@ struct led_platform_data {
 	struct led_info	*leds;
 };
 
+#define CONFIG_DECO_LED_GPIO 1
+#ifdef CONFIG_DECO_LED_GPIO
+#define LED_MAX_CHANNEL_NUM 3
+#endif
+
 /* For the leds-gpio driver */
 struct gpio_led {
 	const char *name;
@@ -340,6 +345,10 @@ struct gpio_led {
 	unsigned	default_state : 2;
 	/* default_state should be one of LEDS_GPIO_DEFSTATE_(ON|OFF|KEEP) */
 	struct gpio_desc *gpiod;
+#ifdef CONFIG_DECO_LED_GPIO
+    unsigned    virtuals;
+	struct gpio_desc *mixed[LED_MAX_CHANNEL_NUM];
+#endif
 };
 #define LEDS_GPIO_DEFSTATE_OFF		0
 #define LEDS_GPIO_DEFSTATE_ON		1

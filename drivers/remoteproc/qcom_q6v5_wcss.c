@@ -22,8 +22,6 @@
 #include <linux/fs.h>
 #include <linux/uaccess.h>
 #include <uapi/linux/major.h>
-#include <linux/clk.h>
-#include <linux/clk-provider.h>
 
 #define WCSS_CRASH_REASON		421
 
@@ -81,7 +79,6 @@
 #define SSCAON_ENABLE		BIT(13)
 #define SSCAON_BUS_EN		BIT(15)
 #define SSCAON_BUS_MUX_MASK	GENMASK(18, 16)
-#define SSCAON_MASK		GENMASK(17, 15)
 
 #define MEM_BANKS		19
 #define TCSR_WCSS_CLK_MASK	0x1F
@@ -90,9 +87,6 @@
 #define WCNSS_PAS_ID		6
 #define DEFAULT_IMG_ADDR        0x4b000000
 
-#define Q6_BOOT_TRIG_SVC_ID	0x5
-#define Q6_BOOT_TRIG_CMD_ID	0x2
-
 struct q6v5_wcss {
 	struct device *dev;
 
@@ -100,7 +94,8 @@ struct q6v5_wcss {
 	void __iomem *rmb_base;
 	void __iomem *mpm_base;
 	void __iomem *tcsr_msip_base;
-	void __iomem *tcsr_q6_boot_trig;
+	void __iomem *wcss_wcmn_base;
+	void __iomem *wcmn_core_base;
 	void __iomem *aon_reset;
 
 	struct regmap *halt_map;
@@ -112,7 +107,6 @@ struct q6v5_wcss {
 	struct reset_control *wcss_aon_reset;
 	struct reset_control *wcss_reset;
 	struct reset_control *wcss_q6_reset;
-	struct reset_control *ce_reset;
 
 	struct qcom_q6v5 q6v5;
 
@@ -136,13 +130,11 @@ struct q6_platform_data {
 };
 
 static int debug_wcss;
-static int load_pil = 1;
 
 #if defined(CONFIG_IPQ_SS_DUMP)
 
-#define	OPEN_TIMEOUT	60000
+#define	OPEN_TIMEOUT	5000
 #define	DUMP_TIMEOUT	10000
-#define NUM_WCSS_CLKS   ARRAY_SIZE(wcss_clk_names)
 
 static struct timer_list dump_timeout;
 static struct completion dump_complete;
@@ -174,69 +166,6 @@ struct dumpdev {
 	fmode_t fmode;
 	struct list_head dump_segments;
 } q6dump = {"q6mem", &q6_dump_ops, FMODE_UNSIGNED_OFFSET | FMODE_EXCL};
-
-static const char *wcss_clk_names[] = {"gcc_q6_axis_clk",
-					"gcc_wcss_ahb_s_clk",
-					"gcc_wcss_ecahb_clk",
-					"gcc_wcss_acmt_clk",
-					"gcc_wcss_axi_m_clk",
-					"gcc_q6_axim_clk",
-					"gcc_q6_axim2_clk",
-					"gcc_q6_ahb_clk",
-					"gcc_q6_ahb_s_clk",
-					"gcc_wcss_axi_s_clk"};
-
-static struct clk *g_wcss_clks[NUM_WCSS_CLKS] = {NULL};
-
-static int wcss_clks_prepare_disable(struct device *dev, int clk_sta_id,
-							 int clk_cnt)
-{
-	int temp;
-
-	if (clk_cnt > NUM_WCSS_CLKS)
-		return -EINVAL;
-
-	for (temp = clk_sta_id; temp < clk_cnt; temp++) {
-		if (g_wcss_clks[temp] == NULL)
-			continue;
-		clk_disable_unprepare(g_wcss_clks[temp]);
-		devm_clk_put(dev, g_wcss_clks[temp]);
-		g_wcss_clks[temp] = NULL;
-	}
-	return 0;
-}
-
-static int wcss_clks_prepare_enable(struct device *dev, int clk_sta_id,
-							int clk_cnt)
-{
-	int temp, ret;
-
-	if (clk_cnt > NUM_WCSS_CLKS)
-		return -EINVAL;
-
-	for (temp = clk_sta_id; temp < clk_cnt; temp++) {
-		g_wcss_clks[temp] = devm_clk_get(dev, wcss_clk_names[temp]);
-		if (IS_ERR(g_wcss_clks[temp])) {
-			pr_err("%s unable to get clk %s\n", __func__,
-					wcss_clk_names[temp]);
-			ret = PTR_ERR(g_wcss_clks[temp]);
-			goto disable_clk;
-		}
-		ret = clk_prepare_enable(g_wcss_clks[temp]);
-		if (ret) {
-			pr_err("%s unable to enable clk %s\n",
-					__func__, wcss_clk_names[temp]);
-			goto put_disable_clk;
-		}
-	}
-	return 0;
-
-put_disable_clk:
-	devm_clk_put(dev, g_wcss_clks[temp]);
-disable_clk:
-	wcss_clks_prepare_disable(dev, 0, temp);
-	return ret;
-}
 
 static void open_timeout_func(unsigned long data)
 {
@@ -620,7 +549,7 @@ static int start_q6(const struct subsys_desc *subsys)
 	struct q6_platform_data *pdata =
 		dev_get_platdata(((struct q6v5_wcss *)rproc->priv)->dev);
 
-	if (pdata->emulation && !load_pil) {
+	if (pdata->emulation) {
 		pr_info("q6v5: Emulation start, PIL loading skipped\n");
 		rproc->bootaddr = DEFAULT_IMG_ADDR;
 		rproc->ops->start(rproc);
@@ -653,9 +582,8 @@ static int stop_q6(const struct subsys_desc *subsys, bool force_stop)
 		}
 	}
 
-	if (pdata->emulation && !load_pil) {
+	if (pdata->emulation) {
 		pr_info("q6v5: Emulation stop\n");
-		rproc_stop_subdevices(rproc, false);
 		rproc->ops->stop(rproc);
 		goto stop_flag;
 	}
@@ -779,71 +707,33 @@ static int q6v5_wcss_reset(struct q6v5_wcss *wcss)
 
 static void q6v6_wcss_reset(struct q6v5_wcss *wcss)
 {
-	u32 val;
+	unsigned long val;
+	struct q6_platform_data *pdata = dev_get_platdata(wcss->dev);
 	int ret;
 	int temp = 0;
-	unsigned int cookie;
 
-	/*Assert Q6 BLK Reset*/
-	ret = reset_control_assert(wcss->wcss_q6_reset);
-	if (ret) {
-		dev_err(wcss->dev, "wcss_q6_reset failed\n");
-		return;
-	}
-
-	/* AON Reset */
 	ret = reset_control_deassert(wcss->wcss_aon_reset);
 	if (ret) {
 		dev_err(wcss->dev, "wcss_aon_reset failed\n");
 		return;
-	}
+	 }
 
-	/*Enable Q6 AXIS CLOCK RESET*/
-	ret = wcss_clks_prepare_enable(wcss->dev, 0, 1);
-	if (ret) {
-		dev_err(wcss->dev, "wcss clk(s) enable failed");
-		return;
-	}
+	if (pdata->emulation) {
+		/*Disable clock gating*/
+		regmap_update_bits(wcss->halt_map,
+				wcss->halt_nc + TCSR_GLOBAL_CFG0,
+				1, 0x1);
 
-	/*Disable Q6 AXIS CLOCK RESET*/
-	ret = wcss_clks_prepare_disable(wcss->dev, 0, 1);
-	if (ret) {
-		dev_err(wcss->dev, "wcss clk(s) enable failed");
-		return;
-	}
-
-	/*De assert Q6 BLK reset*/
-	ret = reset_control_deassert(wcss->wcss_q6_reset);
-	if (ret) {
-		dev_err(wcss->dev, "wcss_q6_reset failed\n");
-		return;
-	}
-
-	/*Prepare Q6 clocks*/
-	ret = wcss_clks_prepare_enable(wcss->dev, 1, NUM_WCSS_CLKS);
-	if (ret) {
-		dev_err(wcss->dev, "wcss clk(s) enable failed");
-		return;
-	}
-
-	/*Secure access to WIFI phy register*/
-	regmap_update_bits(wcss->halt_map,
-			wcss->halt_nc + TCSR_GLOBAL_CFG1,
-			TCSR_WCSS_CLK_MASK,
-			0x18);
-
-	/*Disable Q6 AXI2 select*/
-	regmap_update_bits(wcss->halt_map,
-			wcss->halt_nc + TCSR_GLOBAL_CFG0, 0x40, 0xF0);
-
-	/*wcss axib ib status*/
-	regmap_update_bits(wcss->halt_map,
-			wcss->halt_nc + TCSR_GLOBAL_CFG0, 0x100, 0x100);
+		/*Secure access to WIFI phy register*/
+		regmap_update_bits(wcss->halt_map,
+				wcss->halt_nc + TCSR_GLOBAL_CFG1,
+				TCSR_WCSS_CLK_MASK,
+				0x18);
+	 }
 
 	/*Enable global counter for qtimer*/
-	if (wcss->mpm_base && !qcom_scm_is_available())
+	if (wcss->mpm_base)
 		writel(0x1, wcss->mpm_base + 0x00);
-
 
 	/*Q6 AHB upper & lower address*/
 	writel(0x00cdc000, wcss->reg_base + Q6SS_AHB_UPPER);
@@ -853,51 +743,18 @@ static void q6v6_wcss_reset(struct q6v5_wcss *wcss)
 	if (wcss->tcsr_msip_base)
 		writel(0x1, wcss->tcsr_msip_base + 0x00);
 
-	if (wcss->wcss_aon_seq) {
-		/*set CFG[18:15]=1*/
-		val = readl(wcss->rmb_base + SSCAON_CONFIG);
-		val &= ~SSCAON_MASK;
-		val |= SSCAON_BUS_EN;
-		writel(val, wcss->rmb_base + SSCAON_CONFIG);
+	if (pdata->emulation) {
+		/*Configure emu phy*/
+		if (wcss->wcmn_core_base)
+			writel(0x1, wcss->wcmn_core_base + 0x00);
 
-		val = readl(wcss->rmb_base + SSCAON_CONFIG);
-		val &= ~(1<<1);
-		writel(val, wcss->rmb_base + SSCAON_CONFIG);
+		/*Disable CGC for emu phy*/
+		if (wcss->wcss_wcmn_base)
+			writel(0xFFFFFFFF, wcss->wcss_wcmn_base + 0x00);
+	 }
 
-		/* Wait for SSCAON_STATUS */
-		val = readl(wcss->rmb_base + SSCAON_STATUS);
-		ret = readl_poll_timeout(wcss->rmb_base + SSCAON_STATUS,
-				val, (val & 0xffff) == 0x10, 1000,
-				Q6SS_TIMEOUT_US * 1000);
-		if (ret) {
-			dev_err(wcss->dev, " Boot Error, SSCAON=0x%08X\n", val);
-			return;
-		}
-	}
-
-	/*Deassert ce reset*/
-	ret = reset_control_deassert(wcss->ce_reset);
-	if (ret) {
-		dev_err(wcss->dev, "ce_reset failed\n");
-		return;
-	}
-
-	if (debug_wcss)
-		writel(0x20000001, wcss->reg_base + Q6SS_DBG_CFG);
-	else
-		writel(0x0, wcss->reg_base + Q6SS_DBG_CFG);
-
-	if (qcom_scm_is_available()) {
-		cookie = 1;
-		ret = qcom_scm_wcss_boot(Q6_BOOT_TRIG_SVC_ID,
-						Q6_BOOT_TRIG_CMD_ID, &cookie);
-		if (ret) {
-			dev_err(wcss->dev, "q6-boot trigger scm failed\n");
-			return;
-		}
-	} else
-		/* Trigger Boot FSM, to bring core out of rst */
-		writel(0x1, wcss->tcsr_q6_boot_trig + 0x0);
+	/* Trigger Boot FSM, to bring core out of rst */
+	writel(0x1, wcss->reg_base + Q6SS_BOOT_CMD);
 
 	/* Boot core start */
 	writel(0x1, wcss->reg_base + Q6SS_BOOT_CORE_START);
@@ -926,8 +783,7 @@ static int q6v5_wcss_start(struct rproc *rproc)
 		goto skip_secure;
 
 	qcom_q6v5_prepare(&wcss->q6v5);
-	ret = qcom_scm_pas_auth_and_reset(WCNSS_PAS_ID, debug_wcss,
-						wcss->reset_cmd_id);
+	ret = qcom_scm_pas_auth_and_reset(WCNSS_PAS_ID, 0, wcss->reset_cmd_id);
 	if (ret) {
 		dev_err(wcss->dev, "q6-wcss reset failed\n");
 		qcom_q6v5_unprepare(&wcss->q6v5);
@@ -965,7 +821,7 @@ skip_secure:
 	if (ret)
 		goto wcss_q6_reset;
 
-	if (debug_wcss && !pdata->is_q6v6)
+	if (debug_wcss)
 		writel(0x20000001, wcss->reg_base + Q6SS_DBG_CFG);
 
 	/* Write bootaddr to EVB so that Q6WCSS will jump there after reset */
@@ -979,13 +835,12 @@ skip_secure:
 			goto wcss_q6_reset;
 	}
 
-	if (debug_wcss && !pdata->is_q6v6)
+	if (debug_wcss)
 		writel(0x0, wcss->reg_base + Q6SS_DBG_CFG);
+
 skip_reset:
 	ret = qcom_q6v5_wait_for_start(&wcss->q6v5, 5 * HZ);
 	if (ret == -ETIMEDOUT) {
-		if (debug_wcss)
-			goto skip_reset;
 
 		if (!pdata->nosecure)
 			qcom_scm_pas_shutdown(WCNSS_PAS_ID);
@@ -1010,37 +865,6 @@ wcss_reset:
 	reset_control_assert(wcss->wcss_reset);
 
 	return ret;
-}
-
-static void q6v6_wcss_halt_axi_port(struct q6v5_wcss *wcss,
-				    struct regmap *halt_map,
-				    u32 offset)
-{
-	unsigned long timeout;
-	unsigned int val;
-	int ret;
-
-	/* Assert halt request */
-	regmap_write(halt_map, offset + AXI_HALTREQ_REG, 1);
-
-	/* Wait for halt */
-	timeout = jiffies + msecs_to_jiffies(HALT_ACK_TIMEOUT_MS);
-	for (;;) {
-		ret = regmap_read(halt_map, offset + AXI_HALTACK_REG, &val);
-		if (ret || val || time_after(jiffies, timeout))
-			break;
-
-		msleep(1);
-	}
-
-	if (offset == wcss->halt_q6) {
-		ret = regmap_read(halt_map, offset + AXI_IDLE_REG, &val);
-		if (ret || !val)
-			dev_err(wcss->dev, "port failed halt\n");
-	}
-
-	/* Clear halt request (port will remain halted until reset) */
-	regmap_write(halt_map, offset + AXI_HALTREQ_REG, 0);
 }
 
 static void q6v5_wcss_halt_axi_port(struct q6v5_wcss *wcss,
@@ -1081,36 +905,23 @@ static int q6v5_wcss_powerdown(struct q6v5_wcss *wcss)
 {
 	int ret;
 	u32 val;
-	struct q6_platform_data *pdata = dev_get_platdata(wcss->dev);
 
 	/* 1 - Assert WCSS/Q6 HALTREQ */
-	if (!pdata->is_q6v6)
-		q6v5_wcss_halt_axi_port(wcss, wcss->halt_map, wcss->halt_wcss);
-	else
-		q6v6_wcss_halt_axi_port(wcss, wcss->halt_map, wcss->halt_wcss);
+	q6v5_wcss_halt_axi_port(wcss, wcss->halt_map, wcss->halt_wcss);
 
-	if (!pdata->is_q6v6) {
-		/* 2 - Enable WCSSAON_CONFIG */
-		val = readl(wcss->rmb_base + SSCAON_CONFIG);
-		val |= SSCAON_ENABLE;
-		writel(val, wcss->rmb_base + SSCAON_CONFIG);
+	/* 2 - Enable WCSSAON_CONFIG */
+	val = readl(wcss->rmb_base + SSCAON_CONFIG);
+	val |= SSCAON_ENABLE;
+	writel(val, wcss->rmb_base + SSCAON_CONFIG);
 
-		/* 3 - Set SSCAON_CONFIG */
-		val |= SSCAON_BUS_EN;
-		val &= ~SSCAON_BUS_MUX_MASK;
-		writel(val, wcss->rmb_base + SSCAON_CONFIG);
-	} else {
-		val = readl(wcss->rmb_base + SSCAON_CONFIG);
-		val &= ~SSCAON_MASK;
-		val |= SSCAON_BUS_EN;
-		writel(val, wcss->rmb_base + SSCAON_CONFIG);
-	}
+	/* 3 - Set SSCAON_CONFIG */
+	val |= SSCAON_BUS_EN;
+	val &= ~SSCAON_BUS_MUX_MASK;
+	writel(val, wcss->rmb_base + SSCAON_CONFIG);
 
 	/* 4 - SSCAON_CONFIG 1 */
 	val |= BIT(1);
 	writel(val, wcss->rmb_base + SSCAON_CONFIG);
-	if (pdata->is_q6v6)
-		mdelay(2);
 
 	/* 5 - wait for SSCAON_STATUS */
 	ret = readl_poll_timeout(wcss->rmb_base + SSCAON_STATUS,
@@ -1125,16 +936,10 @@ static int q6v5_wcss_powerdown(struct q6v5_wcss *wcss)
 	/* 6 - De-assert WCSS_AON reset */
 	reset_control_assert(wcss->wcss_aon_reset);
 
-	if (!pdata->is_q6v6) {
-		/* 7 - Disable WCSSAON_CONFIG 13 */
-		val = readl(wcss->rmb_base + SSCAON_CONFIG);
-		val &= ~SSCAON_ENABLE;
-		writel(val, wcss->rmb_base + SSCAON_CONFIG);
-	} else {
-		val = readl(wcss->rmb_base + SSCAON_CONFIG);
-		val &= ~(1<<1);
-		writel(val, wcss->rmb_base + SSCAON_CONFIG);
-	}
+	/* 7 - Disable WCSSAON_CONFIG 13 */
+	val = readl(wcss->rmb_base + SSCAON_CONFIG);
+	val &= ~SSCAON_ENABLE;
+	writel(val, wcss->rmb_base + SSCAON_CONFIG);
 
 	/* 8 - De-assert WCSS/Q6 HALTREQ */
 	reset_control_assert(wcss->wcss_reset);
@@ -1144,31 +949,8 @@ static int q6v5_wcss_powerdown(struct q6v5_wcss *wcss)
 
 static void q6v6_q6_powerdown(struct q6v5_wcss *wcss)
 {
-	int ret;
-	unsigned int cookie;
-
-	/*Assert ce reset*/
-	reset_control_assert(wcss->ce_reset);
-	mdelay(2);
-
-	/*Disable clocks*/
-	ret = wcss_clks_prepare_disable(wcss->dev, 1, NUM_WCSS_CLKS);
-	if (ret) {
-		dev_err(wcss->dev, "wcss clk(s) disable failed");
-		return;
-	}
-
-	if (qcom_scm_is_available()) {
-		cookie = 0;
-		ret = qcom_scm_wcss_boot(Q6_BOOT_TRIG_SVC_ID,
-						Q6_BOOT_TRIG_CMD_ID, &cookie);
-		if (ret) {
-			dev_err(wcss->dev, "q6-stop trigger scm failed\n");
-			return;
-		}
-	} else
-		/* Disbale Boot FSM */
-		writel(0x0, wcss->tcsr_q6_boot_trig + 0x0);
+	/* Disbale Boot FSM */
+	writel(0x0, wcss->reg_base + Q6SS_BOOT_CMD);
 }
 
 static int q6v5_q6_powerdown(struct q6v5_wcss *wcss)
@@ -1179,10 +961,7 @@ static int q6v5_q6_powerdown(struct q6v5_wcss *wcss)
 	struct q6_platform_data *pdata = dev_get_platdata(wcss->dev);
 
 	/* 1 - Halt Q6 bus interface */
-	if (!pdata->is_q6v6)
-		q6v5_wcss_halt_axi_port(wcss, wcss->halt_map, wcss->halt_q6);
-	else
-		q6v6_wcss_halt_axi_port(wcss, wcss->halt_map, wcss->halt_q6);
+	q6v5_wcss_halt_axi_port(wcss, wcss->halt_map, wcss->halt_q6);
 
 	/* 2 - Disable Q6 Core clock */
 	val = readl(wcss->reg_base + Q6SS_GFMUX_CTL_REG);
@@ -1268,9 +1047,11 @@ static int q6v5_wcss_stop(struct rproc *rproc)
 
 skip_secure:
 	/* WCSS powerdown */
-	ret = q6v5_wcss_powerdown(wcss);
-	if (ret)
-		return ret;
+	if (!pdata->is_q6v6) {
+		ret = q6v5_wcss_powerdown(wcss);
+		if (ret)
+			return ret;
+	}
 
 	/* Q6 Power down */
 	ret = q6v5_q6_powerdown(wcss);
@@ -1366,14 +1147,6 @@ static int q6v5_wcss_init_reset(struct q6v5_wcss *wcss)
 		return PTR_ERR(wcss->wcss_q6_reset);
 	}
 
-	if (of_property_read_bool(dev->of_node, "qcom,q6v6")) {
-		wcss->ce_reset = devm_reset_control_get(dev, "ce_reset");
-		if (IS_ERR(wcss->ce_reset)) {
-			dev_err(wcss->dev, "unable to acquire ce_reset\n");
-			return PTR_ERR(wcss->ce_reset);
-		}
-	}
-
 	return 0;
 }
 
@@ -1412,11 +1185,16 @@ static int q6v5_wcss_init_mmio(struct q6v5_wcss *wcss,
 			return PTR_ERR(wcss->tcsr_msip_base);
 
 		res = platform_get_resource_byname(pdev,
-				IORESOURCE_MEM, "tcsr-q6-boot-trig");
-		wcss->tcsr_q6_boot_trig = devm_ioremap_resource(&pdev->dev,
-									res);
-		if (IS_ERR(wcss->tcsr_q6_boot_trig))
-			return PTR_ERR(wcss->tcsr_q6_boot_trig);
+				IORESOURCE_MEM, "wcss-wcmn");
+		wcss->wcss_wcmn_base = devm_ioremap_resource(&pdev->dev, res);
+		if (IS_ERR(wcss->wcss_wcmn_base))
+			return PTR_ERR(wcss->wcss_wcmn_base);
+
+		res = platform_get_resource_byname(pdev,
+				IORESOURCE_MEM, "wcmn-core");
+		wcss->wcmn_core_base = devm_ioremap_resource(&pdev->dev, res);
+		if (IS_ERR(wcss->wcmn_core_base))
+			return PTR_ERR(wcss->wcmn_core_base);
 	}
 
 	ret = of_parse_phandle_with_fixed_args(pdev->dev.of_node,
@@ -1521,8 +1299,6 @@ static int q6v5_wcss_probe(struct platform_device *pdev)
 	q6v5->subsys_desc.shutdown = stop_q6;
 	q6v5->subsys_desc.powerup = start_q6;
 	q6v5->subsys_desc.ramdump = crashdump_init_new;
-	if (of_property_read_bool(pdev->dev.of_node, "qcom,q6v6"))
-		q6v5->subsys_desc.crash_shutdown = q6v5_panic_handler;
 	q6v5->subsys_desc.err_fatal_handler = q6v5_fatal_interrupt;
 	q6v5->subsys_desc.stop_ack_handler = q6v5_ready_interrupt;
 	q6v5->subsys_desc.wdog_bite_handler = q6v5_wdog_interrupt;
@@ -1629,7 +1405,6 @@ static struct platform_driver q6v5_wcss_driver = {
 };
 module_platform_driver(q6v5_wcss_driver);
 module_param(debug_wcss, int, 0644);
-module_param(load_pil, int, 0644);
 
 MODULE_DESCRIPTION("Hexagon WCSS Peripheral Image Loader");
 MODULE_LICENSE("GPL v2");

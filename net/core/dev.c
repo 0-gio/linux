@@ -141,6 +141,10 @@
 #include "net-sysfs.h"
 #include "skbuff_debug.h"
 
+/* add by wanghao  */
+#include "../bridge/br_private.h"
+/* add end  */
+
 /* Instead of increasing this, you should create a hash table. */
 #define MAX_GRO_SKBS 8
 
@@ -187,6 +191,7 @@ static unsigned int napi_gen_id;
 static DEFINE_HASHTABLE(napi_hash, 8);
 
 static seqcount_t devnet_rename_seq;
+
 
 static inline void dev_base_seq_inc(struct net *net)
 {
@@ -2736,10 +2741,15 @@ static int xmit_one(struct sk_buff *skb, struct net_device *dev,
 	/* If this skb has been fast forwarded then we don't want it to
 	 * go to any taps (by definition we're trying to bypass them).
 	 */
+#ifndef CONFIG_TP_IMAGE
 	if (unlikely(!skb->fast_forwarded)) {
 		if (!list_empty(&ptype_all) || !list_empty(&dev->ptype_all))
 			dev_queue_xmit_nit(skb, dev);
 	}
+#else
+	if (!list_empty(&ptype_all) || !list_empty(&dev->ptype_all))
+		dev_queue_xmit_nit(skb, dev);
+#endif
 
 #ifdef CONFIG_ETHERNET_PACKET_MANGLE
 	if (!dev->eth_mangle_tx ||
@@ -3866,6 +3876,21 @@ static inline int nf_ingress(struct sk_buff *skb, struct packet_type **pt_prev,
 	return 0;
 }
 
+/* add by wanghao for debug  */
+#define printWar(fmt, args...) printk("\033[4m[ %s ] %03d: "fmt"\033[0m", __FUNCTION__, __LINE__, ##args)
+#define printErr(fmt, args...) printk("\033[1m[ %s ] %03d: "fmt"\033[0m", __FUNCTION__, __LINE__, ##args)
+static void skb_debugFy(const struct sk_buff *skb)
+{
+#define NUM2PRINT 50
+	char buf[NUM2PRINT * 3 + 1];	/* 3 chars per byte */
+	int i = 0;
+	for (i = 0; i < skb->len && i < NUM2PRINT; i++) {
+		sprintf(buf + i * 3, "%2.2x ", 0xff & (eth_hdr(skb) ? eth_hdr(skb)->h_dest[i] : skb->data[i]));//skb->data[i]);//
+	}
+	printWar("skb[%p]: %s\n", skb->head, buf);
+}
+/* add end  */
+
 static int __netif_receive_skb_core(struct sk_buff *skb, bool pfmemalloc)
 {
 	struct packet_type *ptype, *pt_prev;
@@ -3891,7 +3916,46 @@ static int __netif_receive_skb_core(struct sk_buff *skb, bool pfmemalloc)
 
 another_round:
 	skb->skb_iif = skb->dev->ifindex;
-
+		/* add by wanghao  */
+	//if we got a PADO,  DHCP reply or DNS response package here
+	//skb_debugFy(skb);
+	unsigned char *pData = eth_hdr(skb) ? eth_hdr(skb)->h_dest : skb->data;
+    unsigned int start = 14;
+    if (pData[12] == 0x81 && pData[13] == 0x00)
+    {
+        start = 14+4;
+     }
+	if ((pData[start - 2] == 0x08 && pData[start - 1] == 0x0) && (pData[start + 20] == 0x00 && pData[start + 20 + 1] == 0x43) && pData[start + 20 + 8] == 0x02)//src port 67 & msg type 0x02 Boot Reply
+	{
+		//skb_debugFy(skb);
+		//printWar("%2.2X %2.2X %2.2X	%2.2X %2.2X %2.2X\n",  pData[start + 58],  pData[start + 59],  pData[start + 60], skb->dev->dev_addr[2], skb->dev->dev_addr[3], skb->dev->dev_addr[4]);
+		if (skb->dev != NULL && (skb->dev->priv_flags & IFF_BRIDGE_PORT))
+		{
+			struct net_bridge_port *br_port = br_port_get_rcu(skb->dev);
+			if (br_port != NULL && br_port->br != NULL && br_port->br->dev != NULL
+				&& pData[start + 56] == br_port->br->dev->dev_addr[0]
+				&& pData[start + 57] == br_port->br->dev->dev_addr[1]
+				&& pData[start + 58] == br_port->br->dev->dev_addr[2]
+				&& pData[start + 59] == br_port->br->dev->dev_addr[3]
+				&& pData[start + 60] == br_port->br->dev->dev_addr[4]
+				&& pData[start + 61] == br_port->br->dev->dev_addr[5])
+			{
+				skb->dev->priv_flags_sec |= IFF_WAN_DEV;
+				skb->dev->priv_flags_sec |= IFF_WAN_DHCP_DEV;
+				//printWar("%s recv a DHCP reply!skb->dev->priv_flags is 0x%x\n", skb->dev->name, skb->dev->priv_flags);
+			}
+		}
+	}
+	else if ((pData[start - 2] == 0x88 && pData[start - 1] == 0x63) && pData[start + 1] == 0x07)//proto type 0x8863 is PPPOED & type 0x07 PADO
+	{
+		//skb_debugFy(skb);
+		if (skb->dev != NULL && !(skb->dev->priv_flags & IFF_EBRIDGE))
+		{
+			skb->dev->priv_flags_sec |= IFF_WAN_DEV;
+			//printWar("%s recv a PADO!skb->dev->priv_flags is 0x%x\n", skb->dev->name, skb->dev->priv_flags);
+		}
+	}
+	/* add end  */
 	__this_cpu_inc(softnet_data.processed);
 
 	if (skb->protocol == cpu_to_be16(ETH_P_8021Q) ||
@@ -3901,6 +3965,7 @@ another_round:
 			goto out;
 	}
 
+#ifndef CONFIG_TP_IMAGE
 	fast_recv = rcu_dereference(athrs_fast_nat_recv);
 	if (fast_recv) {
 		if (fast_recv(skb)) {
@@ -3908,6 +3973,7 @@ another_round:
 			goto out;
 		}
 	}
+#endif
 
 #ifdef CONFIG_NET_CLS_ACT
 	if (skb->tc_verd & TC_NCLS) {
@@ -3946,6 +4012,21 @@ skip_taps:
 	skb->tc_verd = 0;
 ncls:
 #endif
+
+#ifdef CONFIG_TP_IMAGE
+	if (pt_prev) {
+		ret = deliver_skb(skb, pt_prev, orig_dev);
+		pt_prev = NULL;
+	}
+	fast_recv = rcu_dereference(athrs_fast_nat_recv);
+	if (fast_recv) {
+		if (fast_recv(skb)) {
+			ret = NET_RX_SUCCESS;
+			goto out;
+		}
+	}
+#endif
+
 	if (pfmemalloc && !skb_pfmemalloc_protocol(skb))
 		goto drop;
 

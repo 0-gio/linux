@@ -56,6 +56,14 @@ EXPORT_SYMBOL(qmi_timeout);
 #define IMS_TIMEOUT                     QMI_WLFW_TIMEOUT_JF
 
 #define QMI_WLFW_MAX_RECV_BUF_SIZE	SZ_8K
+bool daemon_support;
+module_param(daemon_support, bool, 0600);
+MODULE_PARM_DESC(daemon_support, "User space has cnss-daemon support or not");
+
+bool cold_boot_support;
+module_param(cold_boot_support, bool, 0600);
+MODULE_PARM_DESC(cold_boot_support, "User space has cold_boot_support or not");
+
 unsigned int qca8074_fw_mem_mode = 0xFF;
 module_param(qca8074_fw_mem_mode, uint, 0600);
 MODULE_PARM_DESC(qca8074_fw_mem_mode, "qca8074_fw_mem_mode");
@@ -80,7 +88,7 @@ void cnss_dump_qmi_history(void)
 	for (i = 0; i < QMI_HISTORY_SIZE; i++) {
 		if (qmi_log[i].msg_id)
 			pr_err(
-			"qmi_history[%d]:timestamp[%llu] instance_id [0x%X] msg_id[0x%X] err[%d] resp_err[%d]\n",
+			"qmi_history[%d]:timestamp[%llu] instance_id [%X] msg_id[%X] err[%d] resp_err[%d]\n",
 			i, qmi_log[i].timestamp,
 			qmi_log[i].instance_id,
 			qmi_log[i].msg_id,
@@ -126,9 +134,9 @@ static char *cnss_qmi_mode_to_str(enum cnss_driver_mode mode)
 	case CNSS_QVIT:
 		return "QVIT";
 	case CNSS_CALIBRATION:
-		return "COLDBOOT CALIBRATION";
+		return "CALIBRATION";
 	case QMI_WLFW_FTM_CALIBRATION_V01:
-		return "FTM COLDBOOT CALIBRATION";
+		return "FTM CALIBRATION";
 	default:
 		return "UNKNOWN";
 	}
@@ -171,8 +179,8 @@ static int cnss_wlfw_ind_register_send_sync(struct cnss_plat_data *plat_priv)
 	req->cal_done_enable = 1;
 	req->qdss_trace_req_mem_enable_valid = 1;
 	req->qdss_trace_req_mem_enable = 1;
-	req->qdss_trace_save_enable_valid = 1;
-	req->qdss_trace_save_enable = 1;
+	req->qdss_trace_save_enable_valid = 0;
+	req->qdss_trace_save_enable = 0;
 	req->qdss_trace_free_enable_valid = 1;
 	req->qdss_trace_free_enable = 1;
 	req->m3_dump_upload_req_enable_valid = 1;
@@ -244,8 +252,6 @@ static int cnss_wlfw_host_cap_send_sync(struct cnss_plat_data *plat_priv)
 	struct qmi_txn txn;
 	int ret = 0;
 	int resp_error_msg = 0;
-	const char *model = NULL;
-	struct device_node *root;
 
 	cnss_pr_dbg("Sending host capability message, state: 0x%lx\n",
 		    plat_priv->driver_state);
@@ -266,9 +272,10 @@ static int cnss_wlfw_host_cap_send_sync(struct cnss_plat_data *plat_priv)
 	else
 		req->num_clients = 1;
 
-	req->num_clients = 1;
-	if (plat_priv->daemon_support)
-		req->num_clients = 2;
+	req->num_clients = daemon_support ? 2 : 1;
+
+	if (plat_priv->device_id == QCN9000_DEVICE_ID)
+		req->num_clients = 1;
 
 	cnss_pr_dbg("Number of clients is %d\n", req->num_clients);
 
@@ -290,17 +297,6 @@ static int cnss_wlfw_host_cap_send_sync(struct cnss_plat_data *plat_priv)
 	req->cal_done_valid = 1;
 	req->cal_done = plat_priv->cal_done;
 	cnss_pr_dbg("Calibration done is %d\n", plat_priv->cal_done);
-
-	root = of_find_node_by_path("/");
-	if (root) {
-		model = of_get_property(root, "model", NULL);
-		if (model) {
-			req->platform_name_valid = 1;
-			strlcpy(req->platform_name, model,
-				QMI_WLFW_MAX_PLATFORM_NAME_LEN_V01);
-			cnss_pr_info("platform name: %s", req->platform_name);
-		}
-	}
 
 	qmi_record(plat_priv->wlfw_service_instance_id,
 		   QMI_WLFW_HOST_CAP_REQ_V01, ret, resp_error_msg);
@@ -375,8 +371,7 @@ int cnss_wlfw_respond_mem_send_sync(struct cnss_plat_data *plat_priv)
 
 	req->mem_seg_len = plat_priv->fw_mem_seg_len;
 	for (i = 0; i < req->mem_seg_len; i++) {
-		if (plat_priv->cold_boot_support &&
-		    (!fw_mem[i].pa || !fw_mem[i].size)) {
+		if (cold_boot_support && (!fw_mem[i].pa || !fw_mem[i].size)) {
 			if (fw_mem[i].type == 0) {
 				cnss_pr_err("Invalid memory for FW type, segment = %d\n",
 					    i);
@@ -470,9 +465,6 @@ int cnss_wlfw_tgt_cap_send_sync(struct cnss_plat_data *plat_priv)
 		return -ENOMEM;
 	}
 
-	qmi_record(plat_priv->wlfw_service_instance_id,
-		   QMI_WLFW_CAP_REQ_V01, ret, resp_error_msg);
-
 	ret = qmi_txn_init(&plat_priv->qmi_wlfw, &txn,
 			   wlfw_cap_resp_msg_v01_ei, resp);
 	if (ret < 0) {
@@ -480,6 +472,9 @@ int cnss_wlfw_tgt_cap_send_sync(struct cnss_plat_data *plat_priv)
 			    ret);
 		goto out;
 	}
+
+	qmi_record(plat_priv->wlfw_service_instance_id,
+		   QMI_WLFW_CAP_RESP_V01, ret, resp_error_msg);
 
 	ret = qmi_send_request(&plat_priv->qmi_wlfw, NULL, &txn,
 			       QMI_WLFW_CAP_REQ_V01,
@@ -528,17 +523,17 @@ int cnss_wlfw_tgt_cap_send_sync(struct cnss_plat_data *plat_priv)
 			resp->fw_version_info.fw_build_timestamp,
 			QMI_WLFW_MAX_TIMESTAMP_LEN + 1);
 	}
-	if (resp->time_freq_hz_valid) {
-		plat_priv->device_freq_hz = resp->time_freq_hz;
-		cnss_pr_dbg("Device frequency is %d HZ\n",
-			    plat_priv->device_freq_hz);
-	}
 #ifdef CNSS2_CPR
 	if (resp->voltage_mv_valid) {
 		plat_priv->cpr_info.voltage = resp->voltage_mv;
 		cnss_pr_dbg("Voltage for CPR: %dmV\n",
 			    plat_priv->cpr_info.voltage);
 		cnss_update_cpr_info(plat_priv);
+	}
+	if (resp->time_freq_hz_valid) {
+		plat_priv->device_freq_hz = resp->time_freq_hz;
+		cnss_pr_dbg("Device frequency is %d HZ\n",
+			    plat_priv->device_freq_hz);
 	}
 	if (resp->otp_version_valid)
 		plat_priv->otp_version = resp->otp_version;
@@ -584,18 +579,7 @@ static int cnss_wlfw_load_bdf(struct wlfw_bdf_download_req_msg_v01 *req,
 	struct device *dev;
 
 	dev = &plat_priv->plat_dev->dev;
-
-	switch (plat_priv->device_id) {
-	case QCA6018_DEVICE_ID:
-		folder = "IPQ6018/";
-		break;
-	case QCA5018_DEVICE_ID:
-		folder = "IPQ5018/";
-		break;
-	default:
-		folder = "IPQ8074/";
-		break;
-	}
+	folder = (plat_priv->device_id == 0xFFFD) ? "IPQ6018/" : "IPQ8074/";
 
 	switch (bdf_type) {
 	case BDF_TYPE_GOLDEN:
@@ -705,8 +689,7 @@ int cnss_wlfw_bdf_dnld_send_sync(struct cnss_plat_data *plat_priv,
 	const struct firmware *fw_entry = NULL;
 	const u8 *temp;
 	char *folder;
-	struct device *dev;
-	unsigned int remaining, id = 0;
+	unsigned int remaining;
 	struct wlfw_bdf_download_req_msg_v01 *req;
 	struct wlfw_bdf_download_resp_msg_v01 *resp;
 	int ret = 0;
@@ -765,15 +748,6 @@ int cnss_wlfw_bdf_dnld_send_sync(struct cnss_plat_data *plat_priv,
 		goto bypass_bdf;
 	case CNSS_BDF_WIN:
 		if (plat_priv->device_id == QCN9000_DEVICE_ID &&
-		    !plat_priv->board_info.board_id_override) {
-			dev = &plat_priv->plat_dev->dev;
-			if (!of_property_read_u32(dev->of_node, "board_id",
-						  &id)) {
-				plat_priv->board_info.board_id_override = id;
-			}
-		}
-
-		if (plat_priv->device_id == QCN9000_DEVICE_ID &&
 		    plat_priv->board_info.board_id_override)
 			snprintf(filename, sizeof(filename),
 				 "%s" BDF_WIN_FILE_NAME_PREFIX "%02x", folder,
@@ -811,7 +785,6 @@ int cnss_wlfw_bdf_dnld_send_sync(struct cnss_plat_data *plat_priv,
 
 		if (plat_priv->device_id == QCA8074_DEVICE_ID ||
 		    plat_priv->device_id == QCA8074V2_DEVICE_ID ||
-		    plat_priv->device_id == QCA5018_DEVICE_ID ||
 		    plat_priv->device_id == QCA6018_DEVICE_ID) {
 			temp = filename;
 			remaining = MAX_BDF_FILE_NAME;
@@ -835,25 +808,15 @@ int cnss_wlfw_bdf_dnld_send_sync(struct cnss_plat_data *plat_priv,
 
 	ret = request_firmware(&fw_entry, filename, &plat_priv->plat_dev->dev);
 	if (ret) {
-		/* If caldata download fails, skip caldata sequence and proceed
-		 * without error
-		 */
-		if (bdf_type == CNSS_CALDATA_WIN) {
-			cnss_pr_info("Failed to load CALDATA %s, skipping caldata download\n",
-				     filename);
-			ret = 0;
-			goto out;
-		} else {
-			cnss_pr_err("Failed to load BDF: %s\n", filename);
-			goto err_req_fw;
-		}
+		cnss_pr_err("Failed to load BDF: %s\n", filename);
+		goto err_req_fw;
 	}
 
 	temp = fw_entry->data;
 	remaining = fw_entry->size;
 
-	cnss_pr_info("Downloading BDF: %s, size: %u\n", filename, remaining);
 bypass_bdf:
+	cnss_pr_info("Downloading BDF: %s, size: %u\n", filename, remaining);
 
 	qmi_record(plat_priv->wlfw_service_instance_id,
 		   QMI_WLFW_BDF_DOWNLOAD_REQ_V01, ret, resp_error_msg);
@@ -952,7 +915,6 @@ err_req_fw:
 		   QMI_WLFW_BDF_DOWNLOAD_REQ_V01, ret, resp_error_msg);
 	if (bdf_type != CNSS_BDF_REGDB)
 		CNSS_ASSERT(0);
-out:
 	kfree(req);
 	kfree(resp);
 
@@ -1060,8 +1022,8 @@ int cnss_wlfw_wlan_mode_send_sync(struct cnss_plat_data *plat_priv,
 	if (!plat_priv)
 		return -ENODEV;
 
-	cnss_pr_info("Sending mode message, mode: %s(%d), state: 0x%lx\n",
-		     cnss_qmi_mode_to_str(mode), mode, plat_priv->driver_state);
+	cnss_pr_dbg("Sending mode message, mode: %s(%d), state: 0x%lx\n",
+		    cnss_qmi_mode_to_str(mode), mode, plat_priv->driver_state);
 
 	if (mode == CNSS_OFF &&
 	    test_bit(CNSS_DRIVER_RECOVERY, &plat_priv->driver_state)) {
@@ -2124,8 +2086,8 @@ static void cnss_wlfw_qdss_trace_req_mem_ind_cb(struct qmi_handle *qmi_wlfw,
 	}
 	plat_priv->qdss_mem_seg_len = ind_msg->mem_seg_len;
 	if (ind_msg->mem_seg_len > 1) {
-		cnss_pr_dbg("%s: FW requests %d segments, overwriting it with 1",
-			    __func__, ind_msg->mem_seg_len);
+		cnss_pr_dbg("FW requests %d segments, overwriting it with 1",
+			    ind_msg->mem_seg_len);
 		plat_priv->qdss_mem_seg_len = 1;
 	}
 
@@ -2338,17 +2300,13 @@ static int cnss_wlfw_connect_to_server(struct cnss_plat_data *plat_priv,
 				       void *data)
 {
 	struct cnss_qmi_event_server_arrive_data *event_data = data;
-	struct qmi_handle *qmi_wlfw;
+	struct qmi_handle *qmi_wlfw = &plat_priv->qmi_wlfw;
 	struct sockaddr_qrtr sq = { 0 };
 	int ret = 0;
 
 	if (!event_data)
 		return -EINVAL;
 
-	if (!plat_priv)
-		return -ENODEV;
-
-	qmi_wlfw = &plat_priv->qmi_wlfw;
 	sq.sq_family = AF_QIPCRTR;
 	sq.sq_node = event_data->node;
 	sq.sq_port = event_data->port;
@@ -2456,8 +2414,6 @@ static struct qmi_ops qmi_wlfw_ops = {
 	.del_server = wlfw_del_server,
 };
 
-struct qmi_handle *whandle;
-
 int cnss_qmi_init(struct cnss_plat_data *plat_priv)
 {
 	int ret = 0;
@@ -2479,13 +2435,6 @@ int cnss_qmi_init(struct cnss_plat_data *plat_priv)
 			pr_info("No qca8074_tgt_mem_mode entry in dev-tree.\n");
 			plat_priv->tgt_mem_cfg_mode = 0;
 		}
-	} else if (plat_priv->device_id == QCN9000_DEVICE_ID) {
-		if (of_property_read_u32(dev->of_node,
-					 "tgt-mem-mode",
-					 &plat_priv->tgt_mem_cfg_mode)) {
-			pr_info("No tgt-mem-mode entry in dev-tree.\n");
-			plat_priv->tgt_mem_cfg_mode = 0;
-		}
 	}
 
 	ret = qmi_handle_init(&plat_priv->qmi_wlfw,
@@ -2503,8 +2452,6 @@ int cnss_qmi_init(struct cnss_plat_data *plat_priv)
 		cnss_pr_err("Failed to add QMI lookup, err: %d\n", ret);
 		return ret;
 	}
-
-	whandle = &plat_priv->qmi_wlfw;
 
 out:
 	return ret;

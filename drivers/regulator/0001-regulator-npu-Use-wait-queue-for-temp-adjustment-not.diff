@@ -1,0 +1,71 @@
+From bf26ec6380b871a8780e2114922110cda133c544 Mon Sep 17 00:00:00 2001
+From: Praveenkumar I <quic_ipkumar@quicinc.com>
+Date: Wed, 2 Mar 2022 20:20:13 +0530
+Subject: [PATCH] regulator: npu: Use wait queue for temp adjustment notify
+
+Temperature adjustment notify can happen before the npu cpr init.
+In that case, adjustment notify might fail / hang. To avoid that,
+using wait queue and now adjustment notify will wait for npu
+cpr3_controller init to be completed.
+
+Change-Id: Ia984dd563e656df57ed2787f615bff0ce0b935b3
+Signed-off-by: Praveenkumar I <quic_ipkumar@quicinc.com>
+---
+ drivers/regulator/cpr3-npu-regulator.c | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/regulator/cpr3-npu-regulator.c b/drivers/regulator/cpr3-npu-regulator.c
+index b9ec61afe80d..56617a9e0ec4 100644
+--- a/drivers/regulator/cpr3-npu-regulator.c
++++ b/drivers/regulator/cpr3-npu-regulator.c
+@@ -21,6 +21,8 @@
+ #include <linux/of_device.h>
+ #include <linux/slab.h>
+ #include <linux/thermal.h>
++#include <linux/wait.h>
++#include <linux/sched.h>
+ 
+ #include "cpr3-regulator.h"
+ 
+@@ -86,6 +88,7 @@ ipq807x_npu_fuse_ref_volt [IPQ807x_NPU_FUSE_CORNERS] = {
+ 	992000,
+ };
+ 
++DECLARE_WAIT_QUEUE_HEAD(g_ctrl_queue);
+ struct cpr3_controller *g_ctrl;
+ 
+ void cpr3_npu_temp_notify(int sensor, int temp, int low_notif)
+@@ -95,6 +98,7 @@ void cpr3_npu_temp_notify(int sensor, int temp, int low_notif)
+ 	if (sensor != NPU_TSENS)
+ 		return;
+ 
++	wait_event(g_ctrl_queue, g_ctrl);
+ 	prev_sensor_state = g_ctrl->cur_sensor_state;
+ 	if (low_notif)
+ 		g_ctrl->cur_sensor_state |= BIT(sensor);
+@@ -543,7 +547,6 @@ static int cpr3_npu_regulator_probe(struct platform_device *pdev)
+ 	ctrl = devm_kzalloc(dev, sizeof(*ctrl), GFP_KERNEL);
+ 	if (!ctrl)
+ 		return -ENOMEM;
+-	g_ctrl = ctrl;
+ 
+ 	match = of_match_device(cpr3_regulator_match_table, &pdev->dev);
+ 	if (!match)
+@@ -616,7 +619,12 @@ static int cpr3_npu_regulator_probe(struct platform_device *pdev)
+ 
+ 	platform_set_drvdata(pdev, ctrl);
+ 
+-	return cpr3_open_loop_regulator_register(pdev, ctrl);
++	rc = cpr3_open_loop_regulator_register(pdev, ctrl);
++
++	g_ctrl = ctrl;
++	wake_up(&g_ctrl_queue);
++
++	return rc;
+ }
+ 
+ static int cpr3_npu_regulator_remove(struct platform_device *pdev)
+-- 
+The Qualcomm Innovation Center, Inc. is a member of the Code Aurora Forum,
+a Linux Foundation Collaborative Project
+

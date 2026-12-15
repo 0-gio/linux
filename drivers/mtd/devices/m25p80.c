@@ -34,6 +34,13 @@ struct m25p {
 	u8			command[MAX_CMD_SIZE];
 };
 
+/*  by Huangwenzhong, 14Nov15 */
+//#if CONFIG_TP_FLASH_SUPPORT
+struct mtd_info *mtd_for_flash_chardev;
+//#endif
+
+EXPORT_SYMBOL_GPL(mtd_for_flash_chardev);
+
 static int m25p80_read_reg(struct spi_nor *nor, u8 code, u8 *val, int len)
 {
 	struct m25p *flash = nor->priv;
@@ -235,6 +242,10 @@ static int m25p_probe(struct spi_device *spi)
 	memset(&ppdata, '\0', sizeof(ppdata));
 	ppdata.of_node = spi->dev.of_node;
 
+//#if CONFIG_TP_FLASH_SUPPORT/*  by Huangwenzhong, 14Nov15 */
+	mtd_for_flash_chardev = &nor->mtd;
+//#endif
+
 	return mtd_device_parse_register(&nor->mtd,
 			data ? data->part_probes : NULL,
 			&ppdata,
@@ -246,6 +257,11 @@ static int m25p_probe(struct spi_device *spi)
 static int m25p_remove(struct spi_device *spi)
 {
 	struct m25p	*flash = spi_get_drvdata(spi);
+
+/*  by Huangwenzhong, 14Nov15 */
+//#if CONFIG_TP_FLASH_SUPPORT
+	mtd_for_flash_chardev = NULL;
+//#endif
 
 	/* Clean up MTD stuff. */
 	return mtd_device_unregister(&flash->spi_nor.mtd);

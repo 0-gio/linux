@@ -36,6 +36,7 @@
 #include <linux/of.h>
 
 #include <asm/irq.h>
+#include <linux/proc_fs.h>
 
 MODULE_DESCRIPTION("PHY library");
 MODULE_AUTHOR("Andy Fleming");
@@ -62,6 +63,95 @@ static struct phy_driver genphy_driver[GENPHY_DRV_MAX];
 
 static LIST_HEAD(phy_fixup_list);
 static DEFINE_MUTEX(phy_fixup_lock);
+
+/*phy_booted_flag:bootup completed or not*/
+static struct proc_dir_entry *phy_booted_flag_file;
+static struct proc_dir_entry *phy_switch_dir;
+u32 phy_booted_flag = 0;
+#define PHY_PROCFS_DIR                        "phy_switch"
+#define BOOT_FLAG_NAME				"booted"
+
+static int
+booted_procfile_read(struct file * file, char *data, size_t len, loff_t *off)
+{
+        char result[8];
+        int  str_len;
+
+        if (*off > 0)
+        {
+                return 0;
+        }
+
+        memset(result, 0, sizeof(result));
+
+       str_len = snprintf(result, sizeof(int), "%d\n", phy_booted_flag);
+
+        if (copy_to_user(data, result, str_len))
+        {
+                return -EFAULT;
+        }
+
+        *off += str_len;
+
+        return str_len;
+}
+
+static int booted_procfile_write(struct file *file, const char *buffer, unsigned long count, void *data)
+{
+	int len;
+	u8 tmp_buf[8] = {'0', '0', '0', '0', '0', '0', '0', '0'};
+	int res = 0;
+
+	if(count > sizeof(tmp_buf))
+		len = sizeof(tmp_buf);
+	else
+		len = count;
+
+	if(copy_from_user(tmp_buf, buffer, len))
+		return -EFAULT;
+
+	tmp_buf[len-1] = '\0';
+	res = kstrtol((const char *)tmp_buf, 10, &phy_booted_flag);
+	if(res < 0)
+		return res;
+
+	return len;
+}
+
+struct file_operations boot_fops = 
+{
+	.read = booted_procfile_read,
+	.write = booted_procfile_write
+};
+int phy_procfs_init(void)
+{
+	int ret = 0;
+	phy_switch_dir = proc_mkdir(PHY_PROCFS_DIR, NULL);
+	if(phy_switch_dir == NULL)
+	{
+		ret = -ENOMEM;
+		goto err_out;
+	}
+	phy_booted_flag_file = proc_create(BOOT_FLAG_NAME, 0644, phy_switch_dir, &boot_fops);
+	if (NULL == phy_booted_flag_file)
+	{
+		printk("Error: Can not create /proc/%s/%s\n", PHY_PROCFS_DIR, BOOT_FLAG_NAME);
+		ret = -ENOMEM;;
+		goto file_create_fail;
+	}
+	return 0;
+file_create_fail:
+	remove_proc_entry(PHY_PROCFS_DIR, NULL);
+err_out:
+	return ret;
+}
+
+
+int get_booted_procfile(void)
+{
+	return phy_booted_flag;
+}
+EXPORT_SYMBOL(get_booted_procfile);
 
 /**
  * phy_register_fixup - creates a new phy_fixup and adds it to the list
@@ -598,6 +688,10 @@ int phy_init_hw(struct phy_device *phydev)
 
 	if (ret < 0)
 		return ret;
+
+	/*keep phy down while booting*/
+	if (phy_booted_flag <= 0)
+		genphy_suspend(phydev);
 
 	ret = phy_scan_fixups(phydev);
 	if (ret < 0)
@@ -1253,6 +1347,12 @@ int genphy_resume(struct phy_device *phydev)
 {
 	int value;
 
+	/*keep phy down while booting*/
+	if (phy_booted_flag <= 0)
+	{
+		return 0;
+	}
+
 	mutex_lock(&phydev->lock);
 
 	value = phy_read(phydev, MII_BMCR);
@@ -1477,6 +1577,10 @@ static int __init phy_init(void)
 {
 	int rc;
 
+	rc=phy_procfs_init();
+	if (rc)
+		return rc;
+
 	rc = mdio_bus_init();
 	if (rc)
 		return rc;
@@ -1491,6 +1595,7 @@ static int __init phy_init(void)
 
 static void __exit phy_exit(void)
 {
+	remove_proc_entry(PHY_PROCFS_DIR, NULL);
 	phy_drivers_unregister(genphy_driver,
 			       ARRAY_SIZE(genphy_driver));
 	mdio_bus_exit();

@@ -435,7 +435,7 @@ void mhi_free_bhie_table(struct mhi_controller *mhi_cntrl,
 	struct mhi_buf *mhi_buf = image_info->mhi_buf;
 
 	for (i = 0; i < image_info->entries; i++, mhi_buf++)
-		mhi_fw_free_coherent(mhi_cntrl, mhi_buf->len, mhi_buf->buf,
+		mhi_free_coherent(mhi_cntrl, mhi_buf->len, mhi_buf->buf,
 				  mhi_buf->dma_addr);
 
 	kfree(image_info->mhi_buf);
@@ -476,7 +476,7 @@ int mhi_alloc_bhie_table(struct mhi_controller *mhi_cntrl,
 			vec_size = sizeof(struct bhi_vec_entry) * i;
 
 		mhi_buf->len = vec_size;
-		mhi_buf->buf = mhi_fw_alloc_coherent(mhi_cntrl, vec_size,
+		mhi_buf->buf = mhi_alloc_coherent(mhi_cntrl, vec_size,
 					&mhi_buf->dma_addr, GFP_KERNEL);
 		if (!mhi_buf->buf)
 			goto error_alloc_segment;
@@ -496,7 +496,7 @@ int mhi_alloc_bhie_table(struct mhi_controller *mhi_cntrl,
 
 error_alloc_segment:
 	for (--i, --mhi_buf; i >= 0; i--, mhi_buf--)
-		mhi_fw_free_coherent(mhi_cntrl, mhi_buf->len, mhi_buf->buf,
+		mhi_free_coherent(mhi_cntrl, mhi_buf->len, mhi_buf->buf,
 				  mhi_buf->dma_addr);
 
 error_alloc_mhi_buf:
@@ -588,7 +588,7 @@ void mhi_fw_load_worker(struct work_struct *work)
 	if (size > firmware->size)
 		size = firmware->size;
 
-	buf = mhi_fw_alloc_coherent(mhi_cntrl, size, &dma_addr, GFP_KERNEL);
+	buf = mhi_alloc_coherent(mhi_cntrl, size, &dma_addr, GFP_KERNEL);
 	if (!buf) {
 		MHI_ERR("Could not allocate memory for image\n");
 		release_firmware(firmware);
@@ -598,7 +598,7 @@ void mhi_fw_load_worker(struct work_struct *work)
 	/* load sbl image */
 	memcpy(buf, firmware->data, size);
 	ret = mhi_fw_load_sbl(mhi_cntrl, dma_addr, size);
-	mhi_fw_free_coherent(mhi_cntrl, size, buf, dma_addr);
+	mhi_free_coherent(mhi_cntrl, size, buf, dma_addr);
 
 	if (!ret && mhi_cntrl->dev->of_node) {
 		ret = of_property_read_u32(mhi_cntrl->dev->of_node,
@@ -611,11 +611,12 @@ void mhi_fw_load_worker(struct work_struct *work)
 		}
 	}
 
-	/* error or in edl, we're done */
-	if (ret || mhi_cntrl->ee == MHI_EE_EDL) {
+	if (!mhi_cntrl->fbc_download || ret || mhi_cntrl->ee == MHI_EE_EDL)
 		release_firmware(firmware);
+
+	/* error or in edl, we're done */
+	if (ret || mhi_cntrl->ee == MHI_EE_EDL)
 		return;
-	}
 
 	write_lock_irq(&mhi_cntrl->pm_lock);
 	mhi_cntrl->dev_state = MHI_STATE_RESET;
@@ -647,10 +648,8 @@ void mhi_fw_load_worker(struct work_struct *work)
 		TO_MHI_STATE_STR(mhi_cntrl->dev_state),
 		TO_MHI_EXEC_STR(mhi_cntrl->ee), ret);
 
-	if (!mhi_cntrl->fbc_download) {
-		release_firmware(firmware);
+	if (!mhi_cntrl->fbc_download)
 		return;
-	}
 
 	if (ret) {
 		MHI_ERR("Did not transition to READY state\n");
@@ -681,7 +680,6 @@ void mhi_fw_load_worker(struct work_struct *work)
 	return;
 
 error_read:
-	mhi_debug_reg_dump(mhi_cntrl);
 	mhi_free_bhie_table(mhi_cntrl, mhi_cntrl->fbc_image);
 	mhi_cntrl->fbc_image = NULL;
 

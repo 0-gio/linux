@@ -52,6 +52,10 @@ void br_fdb_unregister_notify(struct notifier_block *nb)
 }
 EXPORT_SYMBOL_GPL(br_fdb_unregister_notify);
 
+/* Hook for external compat port check */
+br_ports_compatible_hook_t __rcu *br_ports_compatible_hook __read_mostly;
+EXPORT_SYMBOL_GPL(br_ports_compatible_hook);
+
 int __init br_fdb_init(void)
 {
 	br_fdb_cache = kmem_cache_create("bridge_fdb_cache",
@@ -404,6 +408,7 @@ void br_fdb_delete_by_port(struct net_bridge *br,
 	}
 	spin_unlock_bh(&br->hash_lock);
 }
+EXPORT_SYMBOL_GPL(br_fdb_delete_by_port);
 
 /* No locking or refcounting, assumes caller has rcu_read_lock */
 struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
@@ -611,6 +616,7 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 	struct hlist_head *head = &br->hash[br_mac_hash(addr, vid)];
 	struct net_bridge_fdb_entry *fdb;
 	bool fdb_modified = false;
+	bool fdb_compat = false;
 	struct br_fdb_event fdb_event;
 
 	/* some users want to always flood. */
@@ -626,6 +632,7 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 	if (likely(fdb)) {
 		/* attempt to update an entry for a local interface */
 		if (unlikely(fdb->is_local)) {
+			fdb_notify(br, fdb, RTM_NEIGHLOOP);
 			if (net_ratelimit())
 				br_warn(br, "received packet on %s with "
 					"own address as source address\n",
@@ -633,10 +640,15 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 		} else {
 			/* fastpath: update of existing entry */
 			if (unlikely(source != fdb->dst)) {
+				br_ports_compatible_hook_t *ports_compatible_hook;
+				ports_compatible_hook = rcu_dereference(br_ports_compatible_hook);
+				if (ports_compatible_hook && ports_compatible_hook(source, fdb->dst))
+					fdb_compat = true;
 				ether_addr_copy(fdb_event.addr, addr);
 				fdb_event.br = br;
 				fdb_event.orig_dev = fdb->dst->dev;
 				fdb_event.dev = source->dev;
+				fdb_event.port_compatible = fdb_compat;
 				fdb->dst = source;
 				fdb_modified = true;
 
@@ -647,8 +659,8 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 			fdb->updated = jiffies;
 			if (unlikely(added_by_user))
 				fdb->added_by_user = 1;
-			if (unlikely(fdb_modified))
-				fdb_notify(br, fdb, RTM_NEWNEIGH);
+			if (unlikely(fdb_modified && !fdb_compat))
+				fdb_notify(br, fdb, RTM_UPDATENEIGH);
 		}
 	} else {
 		spin_lock(&br->hash_lock);
@@ -777,6 +789,19 @@ static void fdb_notify(struct net_bridge *br,
 	struct net *net = dev_net(br->dev);
 	struct sk_buff *skb;
 	int err = -ENOBUFS;
+
+	if (type == RTM_UPDATENEIGH)
+	{
+		if (fdb->dst)
+			__br_notify(RTNLGRP_NEIGH, type, fdb);
+		return;
+	}
+	
+	if (type == RTM_NEIGHLOOP)
+	{
+		__br_notify(RTNLGRP_NEIGH, type, br);
+		return;
+	}
 
 	if (fdb->dst) {
 		int event;
@@ -1083,95 +1108,6 @@ static int __br_fdb_delete(struct net_bridge_port *p,
 
 	return err;
 }
-
-/* This function creates a new FDB entry.
- * The caller can specify the FDB entry type like static,
- * local or external entry.
- * This has to be called only for bridge-port netdevs.
- */
-int br_fdb_add_or_refresh_by_netdev(struct net_device *dev,
-				    const unsigned char *addr, u16 vid,
-				    u16 state)
-{
-	struct net_bridge_fdb_entry *fdb = NULL;
-	struct net_bridge *br = NULL;
-	struct hlist_head *head = NULL;
-	int err = 0;
-	u16 nlh_flags = NLM_F_CREATE;
-	struct net_bridge_port *p = NULL;
-
-	if (!dev) {
-		pr_info("bridge: netdevice is NULL\n");
-		return -EINVAL;
-	}
-
-	rcu_read_lock();
-	p = br_port_get_check_rcu(dev);
-	if (!p) {
-		rcu_read_unlock();
-		pr_info("bridge: %s not a bridge port\n",
-			dev->name);
-		return -EINVAL;
-	}
-
-	br = p->br;
-	head = &br->hash[br_mac_hash(addr, vid)];
-
-	spin_lock_bh(&p->br->hash_lock);
-	fdb = fdb_find(head, addr, vid);
-	if (!fdb) {
-		err = fdb_add_entry(p, addr, state,
-				    nlh_flags, vid);
-	} else {
-		fdb->updated = jiffies;
-	}
-	spin_unlock_bh(&p->br->hash_lock);
-	rcu_read_unlock();
-
-	return err;
-}
-EXPORT_SYMBOL_GPL(br_fdb_add_or_refresh_by_netdev);
-
-/* This function has to be called only for bridge-port netdevs.*/
-/* For bridge netdev br_fdb_delete has to be called.*/
-int br_fdb_delete_by_netdev(struct net_device *dev,
-			    const unsigned char *addr, u16 vid)
-{
-	int err;
-	struct net_bridge_vlan_group *vg;
-	struct net_bridge_vlan *v;
-	struct net_bridge_port *p = br_port_get_rcu(dev);
-
-	if (!p) {
-		pr_info("bridge: %s not a bridge port\n",
-			dev->name);
-		return -EINVAL;
-	}
-	vg = nbp_vlan_group(p);
-
-	if (vid) {
-		v = br_vlan_find(vg, vid);
-		if (!v) {
-			pr_info("bridge: with unconfigured vlan %d on %s\n"
-				, vid, dev->name);
-			return -EINVAL;
-		}
-
-		return __br_fdb_delete(p, addr, vid);
-	}
-	err = __br_fdb_delete(p, addr, 0);
-
-	if (!vg || !vg->num_vlans)
-		return err;
-
-	list_for_each_entry(v, &vg->vlan_list, vlist) {
-		if (!br_vlan_should_use(v))
-			continue;
-		err &= __br_fdb_delete(p, addr, v->vid);
-	}
-	return err;
-}
-EXPORT_SYMBOL_GPL(br_fdb_delete_by_netdev);
 
 /* Remove neighbor entry with RTM_DELNEIGH */
 int br_fdb_delete(struct ndmsg *ndm, struct nlattr *tb[],

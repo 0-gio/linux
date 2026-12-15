@@ -144,6 +144,7 @@ static struct sysrq_key_op sysrq_crash_op = {
 	.enable_mask	= SYSRQ_ENABLE_DUMP,
 };
 
+#if 0
 static void sysrq_handle_reboot(int key)
 {
 	lockdep_off();
@@ -415,6 +416,7 @@ static struct sysrq_key_op sysrq_unrt_op = {
 	.action_msg	= "Nice All RT Tasks",
 	.enable_mask	= SYSRQ_ENABLE_RTNICE,
 };
+#endif
 
 /* Key Operations table and lock */
 static DEFINE_SPINLOCK(sysrq_key_table_lock);
@@ -436,8 +438,13 @@ static struct sysrq_key_op *sysrq_key_table[36] = {
 	 * sparc and will never arrive.
 	 */
 	NULL,				/* a */
+#if 0	
 	&sysrq_reboot_op,		/* b */
+#else
+	NULL,				/* b */
+#endif
 	&sysrq_crash_op,		/* c & ibm_emac driver debug */
+#if 0
 	&sysrq_showlocks_op,		/* d */
 	&sysrq_term_op,			/* e */
 	&sysrq_moom_op,			/* f */
@@ -476,6 +483,32 @@ static struct sysrq_key_op *sysrq_key_table[36] = {
 	/* y: May be registered on sparc64 for global register dump */
 	NULL,				/* y */
 	&sysrq_ftrace_dump_op,		/* z */
+#else
+	/* replace all ops but log as NULL */
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+#endif
 };
 
 /* key2index calculation, -1 on invalid index */

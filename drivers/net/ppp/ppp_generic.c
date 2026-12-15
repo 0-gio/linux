@@ -1749,7 +1749,8 @@ ppp_input(struct ppp_channel *chan, struct sk_buff *skb)
 	}
 
 	proto = PPP_PROTO(skb);
-	if (!pch->ppp || proto >= 0xc000 || proto == PPP_CCPFRAG) {
+#define TP_PPP_PADT 0x11a7
+	if (!pch->ppp || proto >= 0xc000 || proto == PPP_CCPFRAG || proto == TP_PPP_PADT) {
 		/* put it on the channel queue */
 		skb_queue_tail(&pch->file.rq, skb);
 		/* drop old frames if queue too long */
@@ -3000,13 +3001,13 @@ ppp_connect_channel(struct channel *pch, int unit)
 
 	ppp_proto = ppp_channel_get_protocol(pch->chan);
 	if (ppp_proto == PX_PROTO_PPTP) {
-		ppp->dev->priv_flags_ext |= IFF_EXT_PPP_PPTP;
+		ppp->dev->priv_flags |= IFF_PPP_PPTP;
 	} else if (ppp_proto == PX_PROTO_OL2TP) {
 		version = ppp_channel_get_proto_version(pch->chan);
 		if (version == 2)
-			ppp->dev->priv_flags_ext |= IFF_EXT_PPP_L2TPV2;
+			ppp->dev->priv_flags |= IFF_PPP_L2TPV2;
 		else if (version == 3)
-			ppp->dev->priv_flags_ext |= IFF_EXT_PPP_L2TPV3;
+			ppp->dev->priv_flags |= IFF_PPP_L2TPV3;
 	}
 	notify = 1;
 

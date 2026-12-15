@@ -53,6 +53,7 @@
 #define TIPC_MEDIA_INFO_SIZE	32
 #define TIPC_MEDIA_TYPE_OFFSET	3
 #define TIPC_MEDIA_ADDR_OFFSET	4
+#define TIPC_MEDIA_ADDR_SIZE	20
 
 /*
  * Identifiers of supported TIPC media types
@@ -60,6 +61,7 @@
 #define TIPC_MEDIA_TYPE_ETH	1
 #define TIPC_MEDIA_TYPE_IB	2
 #define TIPC_MEDIA_TYPE_UDP	3
+#define TIPC_MEDIA_TYPE_DECO	5
 
 /**
  * struct tipc_node_map - set of node identifiers
@@ -188,6 +190,9 @@ extern struct tipc_media ib_media_info;
 #endif
 #ifdef CONFIG_TIPC_MEDIA_UDP
 extern struct tipc_media udp_media_info;
+#endif
+#ifdef CONFIG_TIPC_MEDIA_DECO
+extern struct tipc_media deco_media_info;
 #endif
 
 int tipc_nl_bearer_disable(struct sk_buff *skb, struct genl_info *info);

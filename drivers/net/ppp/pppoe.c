@@ -468,6 +468,15 @@ static int pppoe_rcv(struct sk_buff *skb, struct net_device *dev,
 	if (!po)
 		goto drop;
 
+	if (0 != memcmp(eth_hdr(skb)->h_dest, dev->dev_addr, ETH_ALEN))
+	{
+		printk("In pppoe_rcv, drop invalid destination: destMac=%02x:%02x:%02x:%02x:%02x:%02x\n",
+				eth_hdr(skb)->h_dest[0], eth_hdr(skb)->h_dest[1],
+				eth_hdr(skb)->h_dest[2], eth_hdr(skb)->h_dest[3],
+				eth_hdr(skb)->h_dest[4], eth_hdr(skb)->h_dest[5]);
+		goto drop;
+	}
+
 	return sk_receive_skb(sk_pppox(po), skb, 0);
 
 drop:
@@ -505,6 +514,7 @@ static int pppoe_disc_rcv(struct sk_buff *skb, struct net_device *dev,
 	struct pppoe_hdr *ph;
 	struct pppox_sock *po;
 	struct pppoe_net *pn;
+	int need_drop = 1;
 
 	skb = skb_share_check(skb, GFP_ATOMIC);
 	if (!skb)
@@ -521,6 +531,22 @@ static int pppoe_disc_rcv(struct sk_buff *skb, struct net_device *dev,
 	po = get_item(pn, ph->sid, eth_hdr(skb)->h_source, dev->ifindex);
 	if (po) {
 		struct sock *sk = sk_pppox(po);
+
+		if (0 != memcmp(eth_hdr(skb)->h_dest, dev->dev_addr, ETH_ALEN))
+		{
+			printk("In pppoe_disc_rcv, drop invalid destination:: destMac=%02x:%02x:%02x:%02x:%02x:%02x\n",
+					eth_hdr(skb)->h_dest[0], eth_hdr(skb)->h_dest[1],
+					eth_hdr(skb)->h_dest[2], eth_hdr(skb)->h_dest[3],
+					eth_hdr(skb)->h_dest[4], eth_hdr(skb)->h_dest[5]);
+			goto abort;
+		}
+		/* send PADT to pppd to alert server has down 
+		 * added by zhangwenkai ,2017.8.15
+		 */
+		if (sk->sk_state & PPPOX_BOUND){
+			ppp_input(&po->chan, skb);
+			need_drop = 0;
+		}
 
 		bh_lock_sock(sk);
 
@@ -542,7 +568,8 @@ static int pppoe_disc_rcv(struct sk_buff *skb, struct net_device *dev,
 	}
 
 abort:
-	kfree_skb(skb);
+	if (need_drop == 1)
+		kfree_skb(skb);
 out:
 	return NET_RX_SUCCESS; /* Lies... :-) */
 }

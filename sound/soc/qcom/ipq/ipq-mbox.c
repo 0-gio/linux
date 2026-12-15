@@ -685,10 +685,8 @@ static void irq_proc_status(struct ipq_mbox_rt_dir_priv *priv, int irq,
 		if (cb && priv->callback)
 			priv->callback(irq, priv->dai_priv);
 
-		if (stats) {
-			ipq_mbox_dma_start(priv->channel_id);
+		if (stats)
 			priv->err_stats++;
-		}
 	}
 }
 

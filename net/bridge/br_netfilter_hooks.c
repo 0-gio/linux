@@ -999,11 +999,11 @@ static struct ctl_table brnf_table[] = {
 static int __init br_netfilter_init(void)
 {
 	int ret;
-
+#if 0
 	ret = nf_register_hooks(br_nf_ops, ARRAY_SIZE(br_nf_ops));
 	if (ret < 0)
 		return ret;
-
+#endif
 #ifdef CONFIG_SYSCTL
 	brnf_sysctl_header = register_net_sysctl(&init_net, "net/bridge", brnf_table);
 	if (brnf_sysctl_header == NULL) {
@@ -1021,7 +1021,9 @@ static int __init br_netfilter_init(void)
 static void __exit br_netfilter_fini(void)
 {
 	RCU_INIT_POINTER(nf_br_ops, NULL);
+#if 0
 	nf_unregister_hooks(br_nf_ops, ARRAY_SIZE(br_nf_ops));
+#endif
 #ifdef CONFIG_SYSCTL
 	unregister_net_sysctl_table(brnf_sysctl_header);
 #endif

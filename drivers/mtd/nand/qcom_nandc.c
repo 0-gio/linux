@@ -369,31 +369,6 @@ enum {
 #define QPIC_FLASH_XFR_STEP5_VAL	0xC000C000
 #define QPIC_FLASH_XFR_STEP6_VAL	0xC000C000
 #define QPIC_FLASH_XFR_STEP7_VAL	0xC000C000
-#if IS_ENABLED(CONFIG_MTD_NAND_SERIAL)
-/* SPI nand flash Table */
-struct nand_flash_dev qspinand_flash_ids[] = {
-	{"GD5F1GQ4RE9IG SPI NAND 1G 1.8V",
-		{ .id = {0xc8, 0xc1} },
-		SZ_2K, SZ_128, SZ_128K, 0, 2, 128, NAND_ECC_INFO(8, SZ_512), 0},
-	{"GD5F1GQ4RE9IH SPI NAND 1G 1.8V",
-		{ .id = {0xc8, 0xc9} },
-		SZ_2K, SZ_128, SZ_128K, 0, 2, 64, NAND_ECC_INFO(4, SZ_512), 0},
-	{"GD5F2GQ5REYIH SPI NAND 2G",
-		{ .id = {0xc8, 0x22} },
-		SZ_2K, SZ_256, SZ_128K, 0, 2, 64, NAND_ECC_INFO(4, SZ_512), 0},
-	{"MT29F1G01ABBFDWB-IT SPI NAND 1G 1.8V",
-		{ .id = {0x2c, 0x15} },
-		SZ_2K, SZ_128, SZ_128K, 0, 2, 128, NAND_ECC_INFO(8, SZ_512), 0},
-	{NULL}
-};
-
-struct qpic_nand_pltfm_data {
-	u32 *io_macro_clk_table;
-	unsigned char io_macro_clk_cnt;
-};
-
-#define FEEDBACK_CLK_EN		(1 << 4)
-#endif
 /*
  * This data type corresponds to the BAM transaction which will be used for any
  * nand request.
@@ -492,10 +467,6 @@ struct nandc_regs {
 	__le32 read_location_last2;
 	__le32 read_location_last3;
 	__le32 flash_feature;
-	__le32 spi_cfg;
-	__le32 spi_num_addr_cycle;
-	__le32 spi_busy_wait_cnt;
-	__le32 spi_mstr_cfg;
 #endif
 	__le32 erased_cw_detect_cfg_clr;
 	__le32 erased_cw_detect_cfg_set;
@@ -552,12 +523,7 @@ struct qcom_nand_controller {
 
 	struct clk *core_clk;
 	struct clk *aon_clk;
-#if IS_ENABLED(CONFIG_MTD_NAND_SERIAL)
-	struct clk *io_macro_clk;
-	struct qpic_nand_pltfm_data *pdata;
-	u32 io_macro_max_clk;
-	u32 phase;
-#endif
+
 	union {
 		struct {
 			struct dma_chan *tx_chan;
@@ -962,14 +928,6 @@ static __le32 *offset_to_nandc_reg(struct nandc_regs *regs, int offset)
 		return &regs->read_location_last3;
 	case NAND_FLASH_FEATURES:
 		return &regs->flash_feature;
-	case NAND_FLASH_SPI_CFG:
-		return &regs->spi_cfg;
-	case NAND_SPI_NUM_ADDR_CYCLES:
-		return &regs->spi_num_addr_cycle;
-	case NAND_SPI_BUSY_CHECK_WAIT_CNT:
-		return &regs->spi_busy_wait_cnt;
-	case NAND_QSPI_MSTR_CONFIG:
-		return &regs->spi_mstr_cfg;
 #endif
 	default:
 		return NULL;
@@ -1644,12 +1602,6 @@ static int read_id(struct qcom_nand_host *host, int column)
 #if IS_ENABLED(CONFIG_MTD_NAND_SERIAL)
 	cmd = (FETCH_ID | QPIC_SPI_TRANSFER_MODE_x1 |
 			QPIC_SPI_WP | QPIC_SPI_HOLD);
-	/* For spi nand read 2-bytes id only
-	 * else if nandc->buf_count == 4; then the id value
-	 * will repeat and the SLC device will detect as MLC.
-	 * so set the nandc->buf_count == 2;
-	 */
-	nandc->buf_count = 2;
 #endif
 	clear_bam_transaction(nandc);
 
@@ -2226,7 +2178,7 @@ static int nandc_read_page_raw(struct mtd_info *mtd, struct nand_chip *chip,
 				(oob_size2 << READ_LOCATION_SIZE) |
 				(1 << READ_LOCATION_LAST));
 #if IS_ENABLED(CONFIG_PAGE_SCOPE_MULTI_PAGE_READ)
-			if (i == (last_step - 1))
+			if (i == (ecc->steps - 1))
 				nandc->ps_mp_flag |= PAGE_SCOPE_MULTI_PAGE_CMD_EXE;
 #endif
 			config_bam_cw_read(nandc, false);
@@ -2799,8 +2751,8 @@ static int qcom_nandc_read_multi_page(struct mtd_info *mtd, struct nand_chip *ch
 				status_buf_parse_size);
 
 		if (!ret)
-			ret = parse_read_errors(host, data_buf_start + j * mtd->writesize, oob_buf_start,
-					false, page + j);
+			ret = parse_read_errors(host, data_buf_start, oob_buf_start,
+					false, page);
 	}
 
 	return ret;
@@ -3671,25 +3623,6 @@ static int qcom_nandc_setup(struct qcom_nand_controller *nandc)
 }
 
 #if IS_ENABLED(CONFIG_MTD_NAND_SERIAL)
-static void qspi_write_reg_bam(struct qcom_nand_controller *nandc,
-		unsigned int val, unsigned int reg)
-{
-	int ret;
-
-	/* Clear the BAM transaction index */
-	clear_bam_transaction(nandc);
-
-	nandc_set_reg(nandc, reg, val);
-
-	write_reg_dma(nandc, reg, 1, DMA_DESC_FLAG_BAM_NEXT_SGL);
-
-	/* submit the descriptor to bam for execution*/
-	ret = submit_descs(nandc);
-	if (ret)
-		dev_err(nandc->dev, "Error in submitting descriptor to write config reg\n");
-	free_descs(nandc);
-}
-
 static int qpic_serial_check_status(__le32 *status)
 {
 	if (*(__le32 *)status & FLASH_ERROR) {
@@ -3832,113 +3765,6 @@ static void qcom_check_quad_mode(struct mtd_info *mtd, struct qcom_nand_host *ho
 		host->check_qe_bit = true;
 }
 
-static int qpic_nand_dt_array(struct device *dev, const char *prop_name,
-		u32 **out, int *len)
-{
-	int ret = 0;
-	struct device_node *np = dev->of_node;
-	size_t sz;
-	u32 *arr = NULL;
-
-	if (!of_get_property(np, prop_name, len)) {
-		ret = -EINVAL;
-		goto out;
-	}
-	sz = *len = *len / sizeof(*arr);
-	if (sz <= 0) {
-		dev_err(dev, "%s invalid size\n", prop_name);
-		ret = -EINVAL;
-		goto out;
-	}
-
-	arr = devm_kzalloc(dev, sz * sizeof(*arr), GFP_KERNEL);
-	if (!arr) {
-		dev_err(dev, "%s failed allocating memory\n", prop_name);
-		ret = -ENOMEM;
-		goto out;
-	}
-
-	ret = of_property_read_u32_array(np, prop_name, arr, sz);
-	if (ret < 0) {
-		dev_err(dev, "%s failed reading array %d\n", prop_name, ret);
-		goto out;
-	}
-	*out = arr;
-
-out:
-	if (ret)
-		*len = 0;
-	return ret;
-}
-
-static struct qpic_nand_pltfm_data *qpic_nand_populate_pdata(struct device *dev,
-		struct qcom_nand_controller *nandc)
-{
-	struct qpic_nand_pltfm_data *pdata = NULL;
-	int io_macro_clk_len, i;
-	u32 *io_macro_clk_table = NULL;
-	u32 io_macromax_clk = 0, phase = 0;
-
-	pdata = devm_kzalloc(dev, sizeof(*pdata), GFP_KERNEL);
-	if (!pdata) {
-		dev_err(dev, "failed to allocate memory for platform data\n");
-		goto out;
-	}
-
-	if(qpic_nand_dt_array(dev, "qpic,io_macro_clk_rates",
-				&io_macro_clk_table, &io_macro_clk_len)) {
-		dev_err(dev, "failed parsing supported io_macro clock rates\n");
-		goto out;
-	}
-
-	pdata->io_macro_clk_table = io_macro_clk_table;
-	pdata->io_macro_clk_cnt = io_macro_clk_len;
-
-	/* Read phase value */
-	if (!of_property_read_u32(dev->of_node, "qcom,phase", &phase)) {
-		if (phase) {
-			nandc->phase = phase;
-		} else {
-			pr_err("phase not found in dts, falling to 50MHz\n");
-			goto out;
-		}
-	} else {
-		pr_err("qcom,phase property not found in dts\n");
-		goto out;
-	}
-
-	/* Read the io_macro_max_clk & phase value patched from u-boot */
-	if (!of_property_read_u32(dev->of_node, "qcom,iomacromax_clk",
-				&io_macromax_clk)) {
-		if (io_macromax_clk) {
-			for (i = 0; i < io_macro_clk_len; i++) {
-				if (pdata->io_macro_clk_table[i] == io_macromax_clk) {
-					nandc->io_macro_max_clk = io_macromax_clk;
-					break;
-				}
-			}
-		} else {
-			pr_err("qcom,iomacromax_clk not found in dts, falling to 50MHz\n");
-			goto out;
-		}
-		/* clear the feedback clock bit */
-		if (nandc->io_macro_max_clk > pdata->io_macro_clk_table[2]) {
-			qspi_write_reg_bam(nandc, (nandc_read(nandc,
-				NAND_QSPI_MSTR_CONFIG) & ~FEEDBACK_CLK_EN), NAND_QSPI_MSTR_CONFIG);
-		}
-	} else {
-		pr_err("qcom,iomacromax_clk not found in dts, falling to 50MHz\n");
-		goto out;
-	}
-
-	return pdata;
-out:
-	/* set 50MHz clock with feedback clock bit enabled */
-	nandc->io_macro_max_clk = pdata->io_macro_clk_table[2];
-
-	return NULL;
-}
-
 int qcom_serial_device_config(struct mtd_info *mtd, struct qcom_nand_host *host)
 {
 	struct nand_chip *chip = mtd_to_nand(mtd);
@@ -4074,7 +3900,6 @@ void qcom_serial_nand_init(struct mtd_info *mtd)
 	 * Initialization sequence as per HPG.
 	 */
 	u32 spi_cfg_val = 0x0;
-	u32 nand_ctrl;
 	u32 busy_wait_check_cnt = SPI_BUSY_CHECK_WAIT_CNT;
 
 	u32 cmd0_val, cmd1_val, cmd2_val, cmd3_val, cmd7_val;
@@ -4086,30 +3911,14 @@ void qcom_serial_nand_init(struct mtd_info *mtd)
 	cmd7_val = NAND_FLASH_DEV_CMD7_VAL;
 
 	spi_cfg_val |= (SPI_LOAD_CLK_CNTR_INIT_EN | SPI_FLASH_MODE_EN |
-			SPI_FEA_STATUS_DEV_ADDR| (SPI_NUM_ADDR2_CYCLES << 2));
+			(SPI_CFG_CLK_CNTR_INIT_VAL_VEC << 16) | SPI_FEA_STATUS_DEV_ADDR|
+			(SPI_NUM_ADDR2_CYCLES << 2));
 
-	if (nandc->phase == 0) {
-		spi_cfg_val |= SPI_CFG_CLK_CNTR_INIT_VAL_VEC << 16;
-	} else {
-		spi_cfg_val |= ((nandc->phase << 16) | (nandc->phase << 19) |
-				(nandc->phase << 22) | (nandc->phase << 25));
-	}
+	nandc_write(nandc, NAND_FLASH_SPI_CFG , 0x0);
+	nandc_write(nandc, NAND_FLASH_SPI_CFG , spi_cfg_val);
 
-	nand_ctrl = nandc_read(nandc, NAND_CTRL);
-	if (nand_ctrl & BAM_MODE_EN) {
-		/* write register via BAM */
-		qspi_write_reg_bam(nandc, 0x0, NAND_FLASH_SPI_CFG);
-		qspi_write_reg_bam(nandc, spi_cfg_val, NAND_FLASH_SPI_CFG);
-
-		spi_cfg_val &= ~(SPI_LOAD_CLK_CNTR_INIT_EN);
-		qspi_write_reg_bam(nandc, spi_cfg_val, NAND_FLASH_SPI_CFG);
-	} else {
-		nandc_write(nandc, NAND_FLASH_SPI_CFG , 0x0);
-		nandc_write(nandc, NAND_FLASH_SPI_CFG , spi_cfg_val);
-
-		spi_cfg_val &= ~(SPI_LOAD_CLK_CNTR_INIT_EN);
-		nandc_write(nandc, NAND_FLASH_SPI_CFG , spi_cfg_val);
-	}
+	spi_cfg_val &= ~(SPI_LOAD_CLK_CNTR_INIT_EN);
+	nandc_write(nandc, NAND_FLASH_SPI_CFG , spi_cfg_val);
 
 	/* According to HPG Setting Xfer steps and spi_num_addr_cycles
 	 * is part of initialization flow before reset.However these
@@ -4146,14 +3955,9 @@ void qcom_serial_nand_init(struct mtd_info *mtd)
 	/* CMD8 & CMD9 value default value should be used*/
 
 	nandc_write(nandc, NAND_DEV_CMD_VLD, NAND_DEV_CMD_VLD_SERIAL_VAL);
-	if (nand_ctrl & BAM_MODE_EN) {
-		/* write register via bam */
-		qspi_write_reg_bam(nandc, SPI_NO_OF_ADDR_CYCLE, NAND_SPI_NUM_ADDR_CYCLES);
-		qspi_write_reg_bam(nandc, busy_wait_check_cnt, NAND_SPI_BUSY_CHECK_WAIT_CNT);
-	} else {
-		nandc_write(nandc, NAND_SPI_NUM_ADDR_CYCLES, SPI_NO_OF_ADDR_CYCLE);
-		nandc_write(nandc, NAND_SPI_BUSY_CHECK_WAIT_CNT, busy_wait_check_cnt);
-	}
+
+	nandc_write(nandc, NAND_SPI_NUM_ADDR_CYCLES, SPI_NO_OF_ADDR_CYCLE);
+	nandc_write(nandc, NAND_SPI_BUSY_CHECK_WAIT_CNT, busy_wait_check_cnt);
 }
 #endif
 
@@ -4234,11 +4038,8 @@ static int qcom_nand_host_init(struct qcom_nand_controller *nandc,
 
 #if IS_ENABLED(CONFIG_MTD_NAND_SERIAL)
 	qcom_serial_nand_init(mtd);
-
-	ret = nand_scan_ident(mtd, 1, qspinand_flash_ids);
-#else
-	ret = nand_scan_ident(mtd, 1, NULL);
 #endif
+	ret = nand_scan_ident(mtd, 1, NULL);
 	if (ret)
 		return ret;
 #if IS_ENABLED(CONFIG_PAGE_SCOPE_MULTI_PAGE_READ)
@@ -4416,37 +4217,6 @@ static int qcom_nandc_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_setup;
 
-#if IS_ENABLED(CONFIG_MTD_NAND_SERIAL)
-	/* Initially enable feedback clock bit to avoid serial
-	 * tarining done by software manually
-	 * for feed back clock the maximum IO_MACRO_CLK should
-	 * be 50MHz. so supply 200MHz as input source to IO_MACRO
-	 * to enable feedback clock bit write into register
-	 * NAND_QSPI_MSTR_CONFIG.
-	 */
-	qspi_write_reg_bam(nandc, (nandc_read(nandc,
-		NAND_QSPI_MSTR_CONFIG) | FEEDBACK_CLK_EN), NAND_QSPI_MSTR_CONFIG);
-
-	nandc->pdata = qpic_nand_populate_pdata(nandc->dev, nandc);
-	if (!nandc->pdata) {
-		pr_err("QPIC platform data not populated\n");
-	}
-
-	nandc->io_macro_clk = devm_clk_get(dev, "io_macro");
-	if (IS_ERR(nandc->io_macro_clk))
-		return PTR_ERR(nandc->io_macro_clk);
-
-	/* set the clock io_macro rate and then enable
-	 * the io_macro clock
-	 */
-	ret =  clk_set_rate(nandc->io_macro_clk, nandc->io_macro_max_clk);
-	if (ret)
-		goto err_io_macro_clk;
-
-	ret = clk_prepare_enable(nandc->io_macro_clk);
-	if (ret)
-		goto err_io_macro_clk;
-#endif
 	for_each_available_child_of_node(dn, child) {
 		if (of_device_is_compatible(child, "qcom,nandcs")) {
 			host = devm_kzalloc(dev, sizeof(*host), GFP_KERNEL);
@@ -4483,10 +4253,6 @@ static int qcom_nandc_probe(struct platform_device *pdev)
 err_cs_init:
 	list_for_each_entry(host, &nandc->host_list, node)
 		nand_release(nand_to_mtd(&host->chip));
-#if IS_ENABLED(CONFIG_MTD_NAND_SERIAL)
-err_io_macro_clk:
-	clk_disable_unprepare(nandc->io_macro_clk);
-#endif
 err_setup:
 	clk_disable_unprepare(nandc->aon_clk);
 err_aon_clk:

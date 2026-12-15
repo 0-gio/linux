@@ -1,4 +1,4 @@
-/* Copyright (c) 2012, 2016-2017, 2020 The Linux Foundation. All rights reserved.
+/* Copyright (c) 2012, 2016 The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -636,11 +636,7 @@ static int tmc_etr_bam_enable(struct tmc_drvdata *drvdata)
 
 	bamdata->connect.mode = SPS_MODE_SRC;
 	bamdata->connect.source = bamdata->handle;
-	if (drvdata->is_emulation)
-		bamdata->connect.event_thresh = 0x800;
-	else
-		bamdata->connect.event_thresh = 0x4;
-
+	bamdata->connect.event_thresh = 0x4;
 	bamdata->connect.src_pipe_index = TMC_ETR_BAM_PIPE_INDEX;
 	bamdata->connect.options = SPS_O_AUTO_ENABLE;
 
@@ -740,16 +736,6 @@ static int tmc_enable(struct tmc_drvdata *drvdata, enum tmc_mode mode)
 	pm_runtime_get_sync(drvdata->dev);
 
 	mutex_lock(&drvdata->mem_lock);
-
-	spin_lock_irqsave(&drvdata->spinlock, flags);
-	if (drvdata->reading) {
-		spin_unlock_irqrestore(&drvdata->spinlock, flags);
-		mutex_unlock(&drvdata->mem_lock);
-		pm_runtime_put(drvdata->dev);
-		return -EBUSY;
-	}
-	spin_unlock_irqrestore(&drvdata->spinlock, flags);
-
 	if (drvdata->config_type == TMC_CONFIG_TYPE_ETR &&
 	    drvdata->out_mode == TMC_ETR_OUT_MODE_MEM) {
 		/*
@@ -811,8 +797,19 @@ static int tmc_enable(struct tmc_drvdata *drvdata, enum tmc_mode mode)
 		coresight_cti_map_trigout(drvdata->cti_flush, 1, 0);
 		coresight_cti_map_trigin(drvdata->cti_reset, 2, 0);
 	}
+	mutex_unlock(&drvdata->mem_lock);
 
 	spin_lock_irqsave(&drvdata->spinlock, flags);
+	if (drvdata->reading) {
+		spin_unlock_irqrestore(&drvdata->spinlock, flags);
+
+		if (drvdata->config_type == TMC_CONFIG_TYPE_ETR
+		    && drvdata->out_mode == TMC_ETR_OUT_MODE_USB)
+			usb_qdss_close_ptr(drvdata->usbch);
+		pm_runtime_put(drvdata->dev);
+
+		return -EBUSY;
+	}
 
 	if (drvdata->config_type == TMC_CONFIG_TYPE_ETB) {
 		tmc_etb_enable_hw(drvdata);
@@ -840,7 +837,6 @@ static int tmc_enable(struct tmc_drvdata *drvdata, enum tmc_mode mode)
 	 */
 	drvdata->sticky_enable = true;
 	spin_unlock_irqrestore(&drvdata->spinlock, flags);
-	mutex_unlock(&drvdata->mem_lock);
 
 	dev_info(drvdata->dev, "TMC enabled\n");
 	return 0;
@@ -1171,7 +1167,6 @@ static int tmc_read_prepare(struct tmc_drvdata *drvdata)
 	unsigned long flags;
 	enum tmc_mode mode;
 
-	mutex_lock(&drvdata->mem_lock);
 	spin_lock_irqsave(&drvdata->spinlock, flags);
 	if (!drvdata->sticky_enable) {
 		dev_err(drvdata->dev, "enable tmc once before reading\n");
@@ -1207,13 +1202,11 @@ static int tmc_read_prepare(struct tmc_drvdata *drvdata)
 out:
 	drvdata->reading = true;
 	spin_unlock_irqrestore(&drvdata->spinlock, flags);
-	mutex_unlock(&drvdata->mem_lock);
 
 	dev_info(drvdata->dev, "TMC read start\n");
 	return 0;
 err:
 	spin_unlock_irqrestore(&drvdata->spinlock, flags);
-	mutex_unlock(&drvdata->mem_lock);
 	return ret;
 }
 
@@ -1392,11 +1385,7 @@ static ssize_t tmc_read(struct file *file, char __user *data, size_t len,
 {
 	struct tmc_drvdata *drvdata = container_of(file->private_data,
 						   struct tmc_drvdata, miscdev);
-	char *bufp;
-
-	mutex_lock(&drvdata->mem_lock);
-
-	bufp = drvdata->buf + *ppos;
+	char *bufp = drvdata->buf + *ppos;
 
 	if (*ppos + len > drvdata->size)
 		len = drvdata->size - *ppos;
@@ -1418,7 +1407,6 @@ static ssize_t tmc_read(struct file *file, char __user *data, size_t len,
 
 	if (copy_to_user(data, bufp, len)) {
 		dev_dbg(drvdata->dev, "%s: copy_to_user failed\n", __func__);
-		mutex_unlock(&drvdata->mem_lock);
 		return -EFAULT;
 	}
 
@@ -1426,8 +1414,6 @@ static ssize_t tmc_read(struct file *file, char __user *data, size_t len,
 
 	dev_dbg(drvdata->dev, "%s: %zu bytes copied, %d bytes left\n",
 		__func__, len, (int)(drvdata->size - *ppos));
-
-	mutex_unlock(&drvdata->mem_lock);
 	return len;
 }
 
@@ -2056,8 +2042,6 @@ static int tmc_probe(struct amba_device *adev, const struct amba_id *id)
 	drvdata->force_reg_dump = of_property_read_bool(np,
 							"qcom,force-reg-dump");
 
-	drvdata->is_emulation = of_property_read_bool(np,
-							"is_emulation");
 	devid = readl_relaxed(drvdata->base + CORESIGHT_DEVID);
 	drvdata->config_type = BMVAL(devid, 6, 7);
 

@@ -72,8 +72,7 @@ static DEFINE_SPINLOCK(pci_reg_window_lock);
 
 #define MHI_TIMEOUT_OVERWRITE_MS	(plat_priv->ctrl_params.mhi_timeout)
 
-#define QCA6390_PCIE_REMAP_BAR_CTRL_OFFSET     0x310C
-#define QCN9000_PCIE_REMAP_BAR_CTRL_OFFSET	0x310C
+#define QCA6390_PCIE_REMAP_BAR_CTRL_OFFSET	0x310C
 #define QCN9000_PCIE_SOC_GLOBAL_RESET_ADDRESS 0x3008
 #define QCN9000_PCIE_SOC_GLOBAL_RESET_VALUE 0x5
 
@@ -126,10 +125,6 @@ static DEFINE_SPINLOCK(pci_reg_window_lock);
 #define QCA6390_WLAON_GLOBAL_COUNTER_CTRL4	0x1F8011C
 #define QCA6390_WLAON_GLOBAL_COUNTER_CTRL5	0x1F80120
 
-#define QCN9000_WLAON_GLOBAL_COUNTER_CTRL3	0x1F80118
-#define QCN9000_WLAON_GLOBAL_COUNTER_CTRL4	0x1F8011C
-#define QCN9000_WLAON_GLOBAL_COUNTER_CTRL5	0x1F80120
-
 #define SHADOW_REG_INTER_COUNT			43
 #define QCA6390_PCIE_SHADOW_REG_INTER_0		0x1E05000
 #define QCA6390_PCIE_SHADOW_REG_HUNG		0x1E050A8
@@ -154,12 +149,6 @@ static DEFINE_SPINLOCK(pci_reg_window_lock);
 
 #define QCA6390_TIME_SYNC_ENABLE		0x80000000
 #define QCA6390_TIME_SYNC_CLEAR			0x0
-
-#define QCN9000_TIME_SYNC_ENABLE		0x80000000
-#define QCN9000_TIME_SYNC_CLEAR			0x0
-#define MAX_RAMDUMP_TRANSFER_WAIT_CNT		50 /* x 20msec */
-#define MAX_SOC_GLOBAL_RESET_WAIT_CNT		50 /* x 20msec */
-#define BHI_ERRDBG1 (0x34)
 
 static struct cnss_pci_reg ce_src[] = {
 	{ "SRC_RING_BASE_LSB", QCA6390_CE_SRC_RING_BASE_LSB_OFFSET },
@@ -213,7 +202,6 @@ static int cnss_pci_check_link_status(struct cnss_pci_data *pci_priv)
 {
 #ifdef CONFIG_PCI_SUSPENDRESUME
 	u16 device_id;
-	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
 
 	if (pci_priv->pci_link_state == PCI_LINK_DOWN) {
 		cnss_pr_dbg("PCIe link is suspended\n");
@@ -239,28 +227,17 @@ static int cnss_pci_check_link_status(struct cnss_pci_data *pci_priv)
 static void cnss_pci_select_window(struct cnss_pci_data *pci_priv, u32 offset)
 {
 	u32 window = (offset >> WINDOW_SHIFT) & WINDOW_VALUE_MASK;
-	u32 prev_window = 0, curr_window = 0, prev_cleared_window = 0;
+	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
 
-	prev_window = readl_relaxed(pci_priv->bar +
-					QCN9000_PCIE_REMAP_BAR_CTRL_OFFSET);
-
-	/* Clear out last 6 bits of window register */
-	prev_cleared_window = prev_window & ~(0x3f);
-
-	/* Write the new last 6 bits of window register. Only window 1 values
-	 * are changed. Window 2 and 3 are unaffected.
-	 */
-	curr_window = prev_cleared_window | window;
-
-	/* Skip writing into window register if the read value
-	 * is same as calculated value.
-	 */
-	if (curr_window == prev_window)
-		return;
-
-	writel_relaxed(WINDOW_ENABLE_BIT | curr_window,
-		       QCN9000_PCIE_REMAP_BAR_CTRL_OFFSET +
+	writel_relaxed(WINDOW_ENABLE_BIT | window,
+		       QCA6390_PCIE_REMAP_BAR_CTRL_OFFSET +
 		       pci_priv->bar);
+
+	if (window != pci_priv->remap_window) {
+		pci_priv->remap_window = window;
+		cnss_pr_dbg("Config PCIe remap window register to 0x%x\n",
+			    WINDOW_ENABLE_BIT | window);
+	}
 }
 
 static int cnss_pci_reg_read(struct cnss_pci_data *pci_priv,
@@ -268,16 +245,10 @@ static int cnss_pci_reg_read(struct cnss_pci_data *pci_priv,
 {
 	int ret;
 	unsigned long flags;
-	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
 
 	ret = cnss_pci_check_link_status(pci_priv);
 	if (ret)
 		return ret;
-
-	if (!pci_priv->bar) {
-		cnss_pr_err("PCI bar is not yet assigned\n");
-		return 0;
-	}
 
 	if (pci_priv->pci_dev->device == QCA6174_DEVICE_ID ||
 	    offset < MAX_UNWINDOWED_ADDRESS) {
@@ -300,16 +271,10 @@ static int cnss_pci_reg_write(struct cnss_pci_data *pci_priv, u32 offset,
 {
 	int ret;
 	unsigned long flags;
-	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
 
 	ret = cnss_pci_check_link_status(pci_priv);
 	if (ret)
 		return ret;
-
-	if (!pci_priv->bar) {
-		cnss_pr_err("PCI bar is not yet assigned\n");
-		return 0;
-	}
 
 	if (pci_priv->pci_dev->device == QCA6174_DEVICE_ID ||
 	    offset < MAX_UNWINDOWED_ADDRESS) {
@@ -463,7 +428,7 @@ static int cnss_set_pci_link_status(struct cnss_pci_data *pci_priv,
 	u16 link_speed, link_width;
 	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
 
-	cnss_pr_dbg("Set PCI link status to: %u\n", status);
+	cnss_pr_vdbg("Set PCI link status to: %u\n", status);
 
 	switch (status) {
 	case PCI_GEN1:
@@ -623,10 +588,10 @@ int cnss_pci_link_down(struct device *dev)
 	unsigned long flags;
 	struct pci_dev *pci_dev = to_pci_dev(dev);
 	struct cnss_pci_data *pci_priv = cnss_get_pci_priv(pci_dev);
-	struct cnss_plat_data *plat_priv = NULL;
+	struct cnss_plat_data *plat_priv;
 
 	if (!pci_priv) {
-		cnss_pr_err("%s: pci_priv is NULL\n", __func__);
+		cnss_pr_err("pci_priv is NULL\n");
 		return -EINVAL;
 	}
 
@@ -810,8 +775,8 @@ static int cnss_pci_set_mhi_state(struct cnss_pci_data *pci_priv,
 	ret = cnss_pci_check_mhi_state_bit(pci_priv, mhi_state);
 	if (ret)
 		goto out;
-	cnss_pr_dbg("Setting MHI state: %s(%d)\n",
-		    cnss_mhi_state_to_str(mhi_state), mhi_state);
+	cnss_pr_vdbg("Setting MHI state: %s(%d)\n",
+		     cnss_mhi_state_to_str(mhi_state), mhi_state);
 
 	switch (mhi_state) {
 	case CNSS_MHI_INIT:
@@ -931,7 +896,7 @@ static int cnss_pci_get_device_timestamp(struct cnss_pci_data *pci_priv,
 					 u64 *time_us)
 {
 	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
-	u32 low = 0, high = 0;
+	u32 low, high;
 	u64 device_ticks;
 
 	if (!plat_priv->device_freq_hz) {
@@ -939,13 +904,13 @@ static int cnss_pci_get_device_timestamp(struct cnss_pci_data *pci_priv,
 		return -EINVAL;
 	}
 
-	cnss_pci_reg_write(pci_priv, QCN9000_WLAON_GLOBAL_COUNTER_CTRL5,
-			   QCN9000_TIME_SYNC_CLEAR);
-	cnss_pci_reg_write(pci_priv, QCN9000_WLAON_GLOBAL_COUNTER_CTRL5,
-			   QCN9000_TIME_SYNC_ENABLE);
+	cnss_pci_reg_write(pci_priv, QCA6390_WLAON_GLOBAL_COUNTER_CTRL5,
+			   QCA6390_TIME_SYNC_CLEAR);
+	cnss_pci_reg_write(pci_priv, QCA6390_WLAON_GLOBAL_COUNTER_CTRL5,
+			   QCA6390_TIME_SYNC_ENABLE);
 
-	cnss_pci_reg_read(pci_priv, QCN9000_WLAON_GLOBAL_COUNTER_CTRL3, &low);
-	cnss_pci_reg_read(pci_priv, QCN9000_WLAON_GLOBAL_COUNTER_CTRL4, &high);
+	cnss_pci_reg_read(pci_priv, QCA6390_WLAON_GLOBAL_COUNTER_CTRL3, &low);
+	cnss_pci_reg_read(pci_priv, QCA6390_WLAON_GLOBAL_COUNTER_CTRL4, &high);
 
 	device_ticks = (u64)high << 32 | low;
 	do_div(device_ticks, plat_priv->device_freq_hz / 100000);
@@ -1003,51 +968,6 @@ force_wake_put:
 
 	return ret;
 }
-
-static u64 cnss_pci_get_q6_time(struct cnss_pci_data *pci_priv)
-{
-	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
-	u64 device_time_us;
-	int ret;
-
-	ret = cnss_pci_check_link_status(pci_priv);
-	if (ret) {
-		cnss_pr_err("PCI link status is down\n");
-		return 0;
-	}
-
-	cnss_pci_get_device_timestamp(pci_priv, &device_time_us);
-
-	return device_time_us;
-}
-
-u64 cnss_get_q6_time(struct device *dev)
-{
-	struct cnss_plat_data *plat_priv = cnss_bus_dev_to_plat_priv(dev);
-	struct cnss_pci_data *pci_priv;
-
-	if (!plat_priv) {
-		pr_err("Plat Priv is null\n");
-		return 0;
-	}
-
-	switch (plat_priv->bus_type) {
-	case CNSS_BUS_PCI:
-		pci_priv = plat_priv->bus_priv;
-
-		if (!pci_priv) {
-			cnss_pr_dbg("Pci Priv is null\n");
-			return 0;
-		}
-		return cnss_pci_get_q6_time(pci_priv);
-	case CNSS_BUS_AHB:
-		return cnss_get_host_timestamp(plat_priv);
-	default:
-		cnss_pr_err("Unsupported bus type\n");
-		return 0;
-	}
-}
-EXPORT_SYMBOL(cnss_get_q6_time);
 
 static void cnss_pci_time_sync_work_hdlr(struct work_struct *work)
 {
@@ -1240,14 +1160,11 @@ int cnss_pci_update_status(struct cnss_pci_data *pci_priv,
 			   enum cnss_driver_status status)
 {
 	struct cnss_wlan_driver *driver_ops;
-	struct cnss_plat_data *plat_priv = NULL;
+	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
 
-	if (!pci_priv) {
-		cnss_pr_err("%s: pci_priv is NULL", __func__);
+	if (!pci_priv)
 		return -ENODEV;
-	}
 
-	plat_priv = pci_priv->plat_priv;
 	driver_ops = pci_priv->driver_ops;
 	if (!driver_ops || !driver_ops->update_status)
 		return -EINVAL;
@@ -1520,54 +1437,20 @@ static int cnss_qcn9000_ramdump(struct cnss_pci_data *pci_priv)
 	struct cnss_dump_data *dump_data = &info_v2->dump_data;
 	struct cnss_dump_seg *dump_seg = info_v2->dump_data_vaddr;
 	struct ramdump_segment *ramdump_segs, *s;
-	struct cnss_dump_meta_info *meta_info;
 	int i, ret = 0;
 
 	if (!info_v2->dump_data_valid ||
 	    dump_data->nentries == 0)
 		return 0;
 
-	/* First segment of the dump_data will have meta info in
-	 * cnss_dump_meta_info structure format.
-	 * Allocate extra segment for meta info and start filling the dump_seg
-	 * entries from ramdump_segs + NUM_META_INFO_SEGMENTS.
-	 */
-	ramdump_segs = kcalloc(dump_data->nentries +
-			       CNSS_NUM_META_INFO_SEGMENTS,
+	ramdump_segs = kcalloc(dump_data->nentries,
 			       sizeof(*ramdump_segs),
 			       GFP_KERNEL);
 	if (!ramdump_segs)
 		return -ENOMEM;
 
-	meta_info = kzalloc(sizeof(*meta_info), GFP_KERNEL);
-	if (!meta_info) {
-		kfree(ramdump_segs);
-		return -ENOMEM;
-	}
-
-	meta_info->magic = CNSS_RAMDUMP_MAGIC;
-	meta_info->version = CNSS_RAMDUMP_VERSION;
-	meta_info->chipset = pci_priv->device_id;
-	meta_info->total_entries = CNSS_FW_DUMP_TYPE_MAX;
-
-	ramdump_segs->v_address = meta_info;
-	ramdump_segs->size = sizeof(*meta_info);
-
-	s = ramdump_segs + CNSS_NUM_META_INFO_SEGMENTS;
+	s = ramdump_segs;
 	for (i = 0; i < dump_data->nentries; i++) {
-		if (dump_seg->type >= CNSS_FW_DUMP_TYPE_MAX) {
-			cnss_pr_err("Unsupported dump type: %d\n",
-				    dump_seg->type);
-			continue;
-		}
-
-		if (meta_info->entry[dump_seg->type].entry_start == 0) {
-			meta_info->entry[dump_seg->type].type = dump_seg->type;
-			meta_info->entry[dump_seg->type].entry_start =
-						i + CNSS_NUM_META_INFO_SEGMENTS;
-		}
-		meta_info->entry[dump_seg->type].entry_num++;
-
 		s->address = dump_seg->address;
 		s->v_address = dump_seg->v_address;
 		s->size = dump_seg->size;
@@ -1577,14 +1460,12 @@ static int cnss_qcn9000_ramdump(struct cnss_pci_data *pci_priv)
 
 	ret = create_ramdump_device_file(info_v2->ramdump_dev);
 	if (ret) {
-		kfree(meta_info);
 		kfree(ramdump_segs);
 		return ret;
 	}
 
 	ret = do_elf_ramdump(info_v2->ramdump_dev, ramdump_segs,
-			     dump_data->nentries + CNSS_NUM_META_INFO_SEGMENTS);
-	kfree(meta_info);
+			     dump_data->nentries);
 	kfree(ramdump_segs);
 
 	cnss_pci_clear_dump_info(pci_priv);
@@ -2558,8 +2439,6 @@ int cnss_pci_alloc_fw_mem(struct cnss_plat_data *plat_priv)
 	struct cnss_fw_mem *fw_mem = plat_priv->fw_mem;
 	unsigned int bdf_location[3], caldb_location[3];
 	u32 addr = 0;
-	u32 caldb_size = 0;
-	u32 hremote_size = 0;
 	struct device *dev;
 	int i, idx, mode;
 	struct device_node *dev_node = NULL;
@@ -2586,20 +2465,9 @@ int cnss_pci_alloc_fw_mem(struct cnss_plat_data *plat_priv)
 		for (i = 0; i < plat_priv->fw_mem_seg_len; i++) {
 			switch (fw_mem[i].type) {
 			case CALDB_MEM_REGION_TYPE:
-				if (!plat_priv->cold_boot_support) {
-					break;
-				}
-				if (of_property_read_u32(dev->of_node,
-							 "caldb-size",
-							 &caldb_size)) {
-					pr_err("Error: No caldb-size in dts\n");
-					CNSS_ASSERT(0);
-					return -ENOMEM;
-				}
-				if (fw_mem[i].size > caldb_size) {
-					pr_err("Error: Need more memory for caldb, fw req:0x%x max:0x%x\n",
-					       (unsigned int)fw_mem[i].size,
-					       caldb_size);
+				if (fw_mem[i].size > Q6_CALDB_SIZE_QCN9000) {
+					pr_err("Error: Need more memory %x\n",
+					       (unsigned int)fw_mem[i].size);
 					CNSS_ASSERT(0);
 				}
 				if (of_property_read_u32(dev->of_node,
@@ -2616,14 +2484,7 @@ int cnss_pci_alloc_fw_mem(struct cnss_plat_data *plat_priv)
 					pr_err("WARNING caldb remap failed\n");
 				break;
 			case HOST_DDR_REGION_TYPE:
-				if (of_property_read_u32(dev->of_node,
-							 "hremote-size",
-							 &hremote_size)) {
-					pr_err("Error: No hremote-size in dts\n");
-					CNSS_ASSERT(0);
-					return -ENOMEM;
-				}
-				if (fw_mem[i].size > hremote_size) {
+				if (fw_mem[i].size > Q6_HOST_ADDR_SZ_QCN9000) {
 					pr_err("Error: Need more memory %x\n",
 					       (unsigned int)fw_mem[i].size);
 					CNSS_ASSERT(0);
@@ -2678,21 +2539,13 @@ int cnss_pci_alloc_fw_mem(struct cnss_plat_data *plat_priv)
 				idx++;
 				break;
 			case CALDB_MEM_REGION_TYPE:
-				if (of_property_read_u32(dev->of_node,
-							 "qcom,caldb-size",
-							 &caldb_size)) {
-					pr_err("Error: No caldb-size in dts\n");
+				if (fw_mem[i].size > Q6_CALDB_SIZE_HKCYP) {
+					pr_err("Error: Need more memory %x\n",
+					       (unsigned int)fw_mem[i].size);
 					CNSS_ASSERT(0);
 					return -ENOMEM;
 				}
-				if (fw_mem[i].size > caldb_size) {
-					pr_err("Error: Need more memory for caldb, fw req:0x%x max:0x%x\n",
-					       (unsigned int)fw_mem[i].size,
-					       caldb_size);
-					CNSS_ASSERT(0);
-					return -ENOMEM;
-				}
-				if (!plat_priv->cold_boot_support) {
+				if (!cold_boot_support) {
 					fw_mem[idx].pa = 0;
 					fw_mem[idx].va = 0;
 				} else {
@@ -2768,57 +2621,32 @@ int cnss_pci_alloc_qdss_mem(struct cnss_pci_data *pci_priv)
 {
 	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
 	struct cnss_fw_mem *qdss_mem = plat_priv->qdss_mem;
-	struct device *dev = &plat_priv->plat_dev->dev;
-	u32 i, addr = 0;
+	int i, j;
 
-	if (plat_priv->device_id != QCN9000_DEVICE_ID) {
-		cnss_pr_err("%s: Unknown device id 0x%lx",
-			    __func__, plat_priv->device_id);
-		return -EINVAL;
-	}
-
-	if (plat_priv->qdss_mem_seg_len > 1) {
-		cnss_pr_err("%s: FW requests %d segments, max allowed is 1",
-			    __func__, plat_priv->qdss_mem_seg_len);
-		return -EINVAL;
-	}
-
-	/* Currently we support qdss_mem_seg_len = 1 only, however, if required
-	 * this can be extended to support multiple QDSS memory segments
-	 */
 	for (i = 0; i < plat_priv->qdss_mem_seg_len; i++) {
-		switch (qdss_mem[i].type) {
-		case QDSS_ETR_MEM_REGION_TYPE:
-			if (qdss_mem[i].size > Q6_QDSS_ETR_SIZE_QCN9000) {
-				cnss_pr_err("%s: FW requests more memory 0x%zx\n",
-					    __func__, qdss_mem[i].size);
-				return -ENOMEM;
-			}
-			if (of_property_read_u32(dev->of_node, "etr-addr",
-						 &addr)) {
-				cnss_pr_err("Error: No etr-addr in dts\n");
-				CNSS_ASSERT(0);
-				return -ENOMEM;
-			}
-
-			qdss_mem[i].pa = (phys_addr_t)addr;
-			qdss_mem[i].va = ioremap(qdss_mem[i].pa,
-						 qdss_mem[i].size);
+		if (!qdss_mem[i].va && qdss_mem[i].size) {
+			qdss_mem[i].va =
+				dma_alloc_coherent(&pci_priv->pci_dev->dev,
+						   qdss_mem[i].size,
+						   &qdss_mem[i].pa,
+						   GFP_KERNEL);
 			if (!qdss_mem[i].va) {
-				cnss_pr_err("WARNING etr-addr remap failed\n");
-				return -ENOMEM;
+				cnss_pr_err("Failed to allocate QDSS memory for FW, size: 0x%zx, type: %u, chuck-ID: %d\n",
+					    qdss_mem[i].size,
+					    qdss_mem[i].type, i);
+				break;
 			}
-			break;
-		default:
-			cnss_pr_err("%s: Unknown type %d\n",
-				    __func__, qdss_mem[i].type);
-			break;
 		}
 	}
 
-	cnss_pr_dbg("%s: seg_len %d, type %d, size 0x%zx, pa: 0x%pa, va: 0x%p",
-		    __func__, plat_priv->qdss_mem_seg_len, qdss_mem[0].type,
-		    qdss_mem[0].size, &qdss_mem[0].pa, qdss_mem[0].va);
+	/* Best-effort allocation for QDSS trace */
+	if (i < plat_priv->qdss_mem_seg_len) {
+		for (j = i; j < plat_priv->qdss_mem_seg_len; j++) {
+			qdss_mem[j].type = 0;
+			qdss_mem[j].size = 0;
+		}
+		plat_priv->qdss_mem_seg_len = i;
+	}
 
 	return 0;
 }
@@ -2893,48 +2721,6 @@ static void cnss_pci_free_fw_mem(struct cnss_plat_data *plat_priv)
 	plat_priv->fw_mem_seg_len = 0;
 }
 
-static int cnss_pci_alloc_m3_mem(struct cnss_plat_data *plat_priv)
-{
-	struct pci_dev *pci_dev;
-	struct cnss_fw_mem *m3_mem;
-
-	if (!plat_priv) {
-		cnss_pr_err("%s: plat_priv is NULL\n", __func__);
-		return -ENODEV;
-	}
-
-	pci_dev = plat_priv->pci_dev;
-	if (!pci_dev) {
-		cnss_pr_err("%s: pci_dev is NULL\n", __func__);
-		return -ENODEV;
-	}
-
-	m3_mem = &plat_priv->m3_mem;
-
-	if (m3_mem->va) {
-		cnss_pr_info("%s: m3_mem is already allocated\n", __func__);
-		return 0;
-	}
-
-	/* Allocate a block of 512K for M3 mem, but m3_mem->size is not
-	 * updated as 512K as it would hold the actual size of the M3 bin
-	 * to be sent to the FW
-	 */
-	m3_mem->va = dma_alloc_coherent(&pci_dev->dev,
-					SZ_512K, &m3_mem->pa,
-					GFP_KERNEL);
-	if (!m3_mem->va) {
-		cnss_pr_err("Failed to allocate memory for M3, size: 0x%x\n",
-			    SZ_512K);
-		return -ENOMEM;
-	}
-
-	cnss_pr_dbg("M3 mem va: %p, pa: %pa, size: %d\n",
-		    m3_mem->va, &m3_mem->pa, SZ_512K);
-
-	return 0;
-}
-
 int cnss_pci_load_m3(struct cnss_pci_data *pci_priv)
 {
 	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
@@ -2943,57 +2729,45 @@ int cnss_pci_load_m3(struct cnss_pci_data *pci_priv)
 	const struct firmware *fw_entry;
 	int ret = 0;
 
-	/* M3 Mem should have been allocated during cnss_pci_probe_basic */
-	if (!m3_mem->va) {
-		cnss_pr_err("M3 Memory not allocated");
-		return -ENOMEM;
-	}
+	if (!m3_mem->va && !m3_mem->size) {
+		snprintf(filename, sizeof(filename),
+			 DEFAULT_M3_FILE_NAME);
 
-	snprintf(filename, sizeof(filename),
-		 DEFAULT_M3_FILE_NAME);
+		ret = request_firmware(&fw_entry, filename,
+				       &pci_priv->pci_dev->dev);
+		if (ret) {
+			cnss_pr_err("Failed to load M3 image: %s\n", filename);
+			return ret;
+		}
 
-	ret = request_firmware(&fw_entry, filename,
-			       &pci_priv->pci_dev->dev);
-	if (ret) {
-		cnss_pr_err("Failed to load M3 image: %s\n", filename);
-		return ret;
-	}
+		m3_mem->va = dma_alloc_coherent(&pci_priv->pci_dev->dev,
+						fw_entry->size, &m3_mem->pa,
+						GFP_KERNEL);
+		if (!m3_mem->va) {
+			cnss_pr_err("Failed to allocate memory for M3, size: 0x%zx\n",
+				    fw_entry->size);
+			release_firmware(fw_entry);
+			return -ENOMEM;
+		}
 
-	if (fw_entry->size > SZ_512K) {
-		cnss_pr_err("M3 size %zd more than allocated size %d",
-			    fw_entry->size, SZ_512K);
+		memcpy(m3_mem->va, fw_entry->data, fw_entry->size);
+		m3_mem->size = fw_entry->size;
 		release_firmware(fw_entry);
-		return -ENOMEM;
 	}
-
-	memcpy(m3_mem->va, fw_entry->data, fw_entry->size);
-	m3_mem->size = fw_entry->size;
-	release_firmware(fw_entry);
 
 	return 0;
 }
 
 static void cnss_pci_free_m3_mem(struct cnss_plat_data *plat_priv)
 {
-	struct cnss_fw_mem *m3_mem;
-	struct pci_dev *pci_dev;
+	struct cnss_fw_mem *m3_mem = &plat_priv->m3_mem;
+	struct cnss_pci_data *pci_priv =
+			(struct cnss_pci_data *)plat_priv->bus_priv;
 
-	if (!plat_priv) {
-		cnss_pr_err("%s: plat_priv is NULL", __func__);
-		return;
-	}
-
-	pci_dev = plat_priv->pci_dev;
-	if (!pci_dev) {
-		cnss_pr_err("%s: pci_dev is NULL", __func__);
-		return;
-	}
-
-	m3_mem = &plat_priv->m3_mem;
-	if (m3_mem->va) {
-		cnss_pr_dbg("Freeing memory for M3, va: 0x%pK, pa: %pa, size: 0x%x\n",
-			    m3_mem->va, &m3_mem->pa, SZ_512K);
-		dma_free_coherent(&pci_dev->dev, SZ_512K,
+	if (m3_mem->va && m3_mem->size) {
+		cnss_pr_dbg("Freeing memory for M3, va: 0x%pK, pa: %pa, size: 0x%zx\n",
+			    m3_mem->va, &m3_mem->pa, m3_mem->size);
+		dma_free_coherent(&pci_priv->pci_dev->dev, m3_mem->size,
 				  m3_mem->va, m3_mem->pa);
 	}
 
@@ -3297,23 +3071,14 @@ int cnss_get_user_msi_assignment(struct device *dev, char *user_name,
 				 int *num_vectors, u32 *user_base_data,
 				 u32 *base_vector)
 {
-	struct pci_dev *pci_dev = to_pci_dev(dev);
-	struct cnss_pci_data *pci_priv = NULL;
-	struct cnss_plat_data *plat_priv = NULL;
+	struct cnss_pci_data *pci_priv = cnss_get_pci_priv(to_pci_dev(dev));
+	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
 	struct cnss_msi_config *msi_config;
 	int idx;
 
-	if (pci_dev->device != QCN9000_DEVICE_ID) {
-		cnss_pr_err("MSI not supported on device 0x%x",
-			    pci_dev->device);
-		return -EINVAL;
-	}
-
-	pci_priv = cnss_get_pci_priv(pci_dev);
 	if (!pci_priv)
 		return -ENODEV;
 
-	plat_priv = pci_priv->plat_priv;
 	msi_config = pci_priv->msi_config;
 	if (!msi_config) {
 		cnss_pr_err("MSI is not supported.\n");
@@ -3375,14 +3140,11 @@ unsigned int cnss_pci_get_wake_msi(struct cnss_pci_data *pci_priv)
 {
 	int ret, num_vectors;
 	unsigned int user_base_data, base_vector;
-	struct cnss_plat_data *plat_priv = NULL;
+	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
 
-	if (!pci_priv) {
-		cnss_pr_err("%s: pci_priv is NULL\n", __func__);
+	if (!pci_priv)
 		return -ENODEV;
-	}
 
-	plat_priv = pci_priv->plat_priv;
 	ret = cnss_get_user_msi_assignment(&pci_priv->pci_dev->dev,
 					   WAKE_MSI_NAME, &num_vectors,
 					   &user_base_data, &base_vector);
@@ -3472,43 +3234,11 @@ out:
 
 void cnss_pci_global_reset(struct cnss_pci_data *pci_priv)
 {
-	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
-	int resetcount = 0, tx_count = 0;
-	int current_ee;
-	u32 errdbg1 = 0;
-
-	current_ee = mhi_get_exec_env(pci_priv->mhi_ctrl);
-
-	/* Wait for the Ramdump transfer to complete */
-	if (current_ee == MHI_EE_RDDM) {
-		errdbg1 = readl_relaxed(pci_priv->mhi_ctrl->bhi + BHI_ERRDBG1);
-		while (errdbg1 != MHI_RAMDUMP_DUMP_COMPLETE &&
-		       tx_count < MAX_RAMDUMP_TRANSFER_WAIT_CNT) {
-			msleep(20);
-			errdbg1 = readl_relaxed(pci_priv->mhi_ctrl->bhi +
-						BHI_ERRDBG1);
-			tx_count++;
-		}
-	}
-
-	if (tx_count > 25)
-		cnss_pr_warn("Dump time exceeds %d mseconds\n", tx_count * 20);
-
-	/* Reset the Target */
-	do {
-		writel_relaxed(QCN9000_PCIE_SOC_GLOBAL_RESET_VALUE,
-			       QCN9000_PCIE_SOC_GLOBAL_RESET_ADDRESS +
-			       pci_priv->bar);
-		resetcount++;
-		msleep(20);
-		current_ee = mhi_get_exec_env(pci_priv->mhi_ctrl);
-	} while (current_ee != MHI_EE_PBL &&
-		 resetcount < MAX_SOC_GLOBAL_RESET_WAIT_CNT);
-
-	if (resetcount > 10)
-		cnss_pr_warn("SOC_GLOBAL_RESET at rst cnt %d tx_cnt %d\n",
-			     resetcount, tx_count);
+	writel_relaxed(QCN9000_PCIE_SOC_GLOBAL_RESET_VALUE,
+		       QCN9000_PCIE_SOC_GLOBAL_RESET_ADDRESS +
+		       pci_priv->bar);
 }
+
 static void cnss_pci_disable_bus(struct cnss_pci_data *pci_priv)
 {
 	struct pci_dev *pci_dev = pci_priv->pci_dev;
@@ -3516,6 +3246,7 @@ static void cnss_pci_disable_bus(struct cnss_pci_data *pci_priv)
 	/* Call global reset here */
 	cnss_pci_global_reset(pci_priv);
 
+	msleep(2000);
 
 	mhi_set_mhi_state(pci_priv->mhi_ctrl, MHI_STATE_RESET);
 
@@ -3548,7 +3279,7 @@ static void cnss_pci_dump_qdss_reg(struct cnss_pci_data *pci_priv)
 			return;
 	}
 
-	for (i = 0; i < array_size && qdss_csr[i].name; i++) {
+	for (i = 0; qdss_csr[i].name; i++) {
 		reg_offset = QDSS_APB_DEC_CSR_BASE + qdss_csr[i].offset;
 		if (cnss_pci_reg_read(pci_priv, reg_offset,
 				      &plat_priv->qdss_reg[i]))
@@ -3626,7 +3357,6 @@ void cnss_pci_collect_dump_info(struct cnss_pci_data *pci_priv, bool in_panic)
 		plat_priv->ramdump_info_v2.dump_data_vaddr;
 	struct image_info *fw_image, *rddm_image;
 	struct cnss_fw_mem *fw_mem = plat_priv->fw_mem;
-	struct cnss_fw_mem *qdss_mem = plat_priv->qdss_mem;
 	int ret, i;
 
 	if (test_bit(CNSS_MHI_RDDM_DONE, &pci_priv->mhi_state)) {
@@ -3686,43 +3416,8 @@ void cnss_pci_collect_dump_info(struct cnss_pci_data *pci_priv, bool in_panic)
 
 	cnss_pr_dbg("Collect remote heap dump segment\n");
 	for (i = 0; i < plat_priv->fw_mem_seg_len; i++) {
-		if (fw_mem[i].type == CNSS_MEM_TYPE_DDR) {
-			if (!fw_mem[i].pa)
-				continue;
-			dump_seg->address = fw_mem[i].pa;
-			dump_seg->v_address = fw_mem[i].va;
-			dump_seg->size = fw_mem[i].size;
-			dump_seg->type = CNSS_FW_REMOTE_HEAP;
-			cnss_pr_dbg("seg-%d: address 0x%lx, v_address %pK, size 0x%lx\n",
-				    i, dump_seg->address, dump_seg->v_address,
-				    dump_seg->size);
-			dump_seg++;
-			dump_data->nentries++;
-		}
-	}
-
-	cnss_pr_dbg("Collect QDSS dump segment\n");
-	for (i = 0; i < plat_priv->qdss_mem_seg_len; i++) {
-		if (qdss_mem[i].type == CNSS_MEM_ETR) {
-			if (!qdss_mem[i].pa)
-				continue;
-			dump_seg->address = qdss_mem[i].pa;
-			dump_seg->v_address = qdss_mem[i].va;
-			dump_seg->size = qdss_mem[i].size;
-			dump_seg->type = CNSS_FW_REMOTE_HEAP;
-			cnss_pr_dbg("QDSS seg-%d: address 0x%lx, v_address %pK, size 0x%lx\n",
-				    i, dump_seg->address, dump_seg->v_address,
-				    dump_seg->size);
-			dump_seg++;
-			dump_data->nentries++;
-		}
-	}
-
-	cnss_pr_dbg("Collect Caldb dump segment\n");
-	for (i = 0; i < plat_priv->fw_mem_seg_len; i++) {
-		if (fw_mem[i].type == CNSS_MEM_CAL_V01) {
-			if (!fw_mem[i].pa)
-				continue;
+		if (fw_mem[i].type == CNSS_MEM_TYPE_DDR ||
+		    fw_mem[i].type == CNSS_MEM_CAL_V01) {
 			dump_seg->address = fw_mem[i].pa;
 			dump_seg->v_address = fw_mem[i].va;
 			dump_seg->size = fw_mem[i].size;
@@ -3750,21 +3445,22 @@ void cnss_pci_clear_dump_info(struct cnss_pci_data *pci_priv)
 	plat_priv->ramdump_info_v2.dump_data_valid = false;
 }
 
-static int cnss_mhi_pm_runtime_get(struct mhi_controller *mhi_ctrl)
+static int cnss_mhi_pm_runtime_get(struct mhi_controller *mhi_ctrl, void *priv)
 {
-	struct cnss_pci_data *pci_priv = mhi_ctrl->priv_data;
+	struct cnss_pci_data *pci_priv = priv;
 
 	return cnss_pci_pm_runtime_get(pci_priv);
 }
 
-static void cnss_mhi_pm_runtime_put_noidle(struct mhi_controller *mhi_ctrl)
+static void cnss_mhi_pm_runtime_put_noidle(struct mhi_controller *mhi_ctrl,
+					   void *priv)
 {
-	struct cnss_pci_data *pci_priv = mhi_ctrl->priv_data;
+	struct cnss_pci_data *pci_priv = priv;
 
 	cnss_pci_pm_runtime_put_noidle(pci_priv);
 }
 
-static char *cnss_mhi_notify_status_to_str(enum mhi_callback status)
+static char *cnss_mhi_notify_status_to_str(enum MHI_CB status)
 {
 	switch (status) {
 	case MHI_CB_IDLE:
@@ -3782,39 +3478,40 @@ static char *cnss_mhi_notify_status_to_str(enum mhi_callback status)
 
 static void cnss_dev_rddm_timeout_hdlr(unsigned long data)
 {
-	struct cnss_pci_data *pci_priv = (struct cnss_pci_data *)data;
-	struct cnss_plat_data *plat_priv = NULL;
+	struct timer_list *t = (void *)data;
+	struct cnss_pci_data *pci_priv =
+		container_of(t, struct cnss_pci_data, dev_rddm_timer);
 
 	if (!pci_priv)
 		return;
 
-	plat_priv = pci_priv->plat_priv;
 	cnss_fatal_err("Timeout waiting for RDDM notification\n");
 
 	cnss_schedule_recovery(&pci_priv->pci_dev->dev, CNSS_REASON_TIMEOUT);
 }
 
-static int cnss_mhi_link_status(struct mhi_controller *mhi_ctrl)
+static int cnss_mhi_link_status(struct mhi_controller *mhi_ctrl, void *priv)
 {
-	struct cnss_pci_data *pci_priv = mhi_ctrl->priv_data;
+	struct cnss_pci_data *pci_priv = priv;
+	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
 
 	if (!pci_priv) {
-		pr_err("%s: pci_priv is NULL\n", __func__);
+		cnss_pr_err("pci_priv is NULL\n");
 		return -EINVAL;
 	}
 
 	return cnss_pci_check_link_status(pci_priv);
 }
 
-static void cnss_mhi_notify_status(struct mhi_controller *mhi_ctrl,
-				   enum mhi_callback reason)
+static void cnss_mhi_notify_status(struct mhi_controller *mhi_ctrl, void *priv,
+				   enum MHI_CB reason)
 {
-	struct cnss_pci_data *pci_priv = mhi_ctrl->priv_data;
-	struct cnss_plat_data *plat_priv = NULL;
+	struct cnss_pci_data *pci_priv = priv;
+	struct cnss_plat_data *plat_priv;
 	enum cnss_recovery_reason cnss_reason;
 
 	if (!pci_priv) {
-		cnss_pr_err("%s: pci_priv is NULL\n", __func__);
+		cnss_pr_err("pci_priv is NULL");
 		return;
 	}
 
@@ -3823,16 +3520,6 @@ static void cnss_mhi_notify_status(struct mhi_controller *mhi_ctrl,
 	if (reason != MHI_CB_IDLE)
 		cnss_pr_dbg("MHI status cb is called with reason %s(%d)\n",
 			    cnss_mhi_notify_status_to_str(reason), reason);
-
-	if (reason == MHI_CB_FATAL_ERROR || reason == MHI_CB_SYS_ERROR) {
-		cnss_pr_err("XXX TARGET ASSERTED XXX\n");
-		cnss_pr_err("XXX TARGET %s instance_id 0x%x plat_env idx %d XXX\n",
-			    plat_priv->device_name,
-			    plat_priv->wlfw_service_instance_id,
-			    cnss_get_plat_env_index_from_plat_priv(plat_priv));
-		plat_priv->target_asserted = 1;
-		plat_priv->target_assert_timestamp = ktime_to_ms(ktime_get());
-	}
 
 	switch (reason) {
 	case MHI_CB_IDLE:
@@ -3861,6 +3548,12 @@ static void cnss_mhi_notify_status(struct mhi_controller *mhi_ctrl,
 		cnss_pr_err("Unsupported MHI status cb reason: %d\n", reason);
 		return;
 	}
+	cnss_pr_err("XXX TARGET ASSERTED XXX\n");
+	cnss_pr_err("XXX TARGET %s instance_id 0x%x XXX\n",
+		    plat_priv->device_name,
+		    plat_priv->wlfw_service_instance_id);
+	plat_priv->target_asserted = 1;
+	plat_priv->target_assert_timestamp = ktime_to_ms(ktime_get());
 
 	cnss_schedule_recovery(&pci_priv->pci_dev->dev, cnss_reason);
 }
@@ -4063,8 +3756,7 @@ int cnss_pci_probe(struct pci_dev *pci_dev,
 	case QCA6390_DEVICE_ID:
 	case QCA6490_DEVICE_ID:
 		setup_timer(&pci_priv->dev_rddm_timer,
-			    cnss_dev_rddm_timeout_hdlr,
-			    (unsigned long)pci_priv);
+			    cnss_dev_rddm_timeout_hdlr, 0);
 		INIT_DELAYED_WORK(&pci_priv->time_sync_work,
 				  cnss_pci_time_sync_work_hdlr);
 
@@ -4126,6 +3818,7 @@ void cnss_pci_remove(struct pci_dev *pci_dev)
 		return;
 	}
 
+	cnss_pci_free_m3_mem(plat_priv);
 	cnss_pci_free_fw_mem(plat_priv);
 	cnss_pci_free_qdss_mem(plat_priv);
 
@@ -4199,7 +3892,7 @@ int cnss_pci_probe_basic(struct pci_dev *pci_dev,
 	ret = of_property_read_u32(pci_dev->dev.of_node,
 				   "qrtr_instance_id", &qrtr_instance);
 	if (ret) {
-		pr_err("Failed to get Instance ID %d\n", ret);
+		pr_err("Failed to get Instance ID\n");
 		return ret;
 	}
 
@@ -4214,36 +3907,11 @@ int cnss_pci_probe_basic(struct pci_dev *pci_dev,
 	}
 	plat_priv->pci_dev = (struct platform_device *)pci_dev;
 	plat_priv->pci_dev_id = (struct platform_device_id *)id;
-
-	ret = cnss_pci_alloc_m3_mem(plat_priv);
-	if (ret) {
-		cnss_pr_err("%s: Failed to allocate M3 mem\n", __func__);
-		return ret;
-	}
-
 	return 0;
 }
 
 void cnss_pci_remove_basic(struct pci_dev *pci_dev)
 {
-	struct cnss_plat_data *plat_priv = NULL;
-	u32 qrtr_instance;
-	int ret;
-
-	ret = of_property_read_u32(pci_dev->dev.of_node,
-				   "qrtr_instance_id", &qrtr_instance);
-	if (ret) {
-		cnss_pr_err("%s: Failed to get Instance ID\n", __func__);
-		return;
-	}
-
-	plat_priv = cnss_get_plat_priv_by_qrtr_node_id(qrtr_instance);
-	if (!plat_priv) {
-		cnss_pr_err("%s plat_priv is NULL!\n", __func__);
-		return;
-	}
-
-	cnss_pci_free_m3_mem(plat_priv);
 }
 
 struct pci_driver cnss_pci_driver = {

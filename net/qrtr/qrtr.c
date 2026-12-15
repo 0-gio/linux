@@ -20,9 +20,7 @@
 #include <linux/wait.h>
 #include <linux/rwsem.h>
 #include <linux/ipc_logging.h>
-#include <linux/signal.h>
 #include <linux/uidgid.h>
-#include <linux/ktime.h>
 
 #include <net/sock.h>
 
@@ -46,12 +44,6 @@
 #define QRTR_STATE_INIT	-1
 
 #define AID_VENDOR_QRTR	KGIDT_INIT(2906)
-
-#define QRTR_LOG_SIZE	256
-
-#define QRTR_DATA_LEN	30
-
-#define MAX_QRTR_NODES	10
 
 /**
  * struct qrtr_hdr_v1 - (I|R)PCrouter packet header version 1
@@ -123,22 +115,6 @@ struct qrtr_sock {
 	int state;
 };
 
-struct qrtr_log_data {
-	u64 timestamp;
-	unsigned int src_node;
-	unsigned int src_port;
-	unsigned int dst_node;
-	unsigned int dst_port;
-	u8 type;
-	u8 confirm_rx;
-	unsigned char data[QRTR_DATA_LEN];
-};
-
-struct qrtr_debug {
-	struct qrtr_node *node;
-	u64 timestamp;
-} qrtrnode[MAX_QRTR_NODES];
-
 static inline struct qrtr_sock *qrtr_sk(struct sock *sk)
 {
 	BUILD_BUG_ON(offsetof(struct qrtr_sock, sk) != 0);
@@ -157,6 +133,7 @@ static DECLARE_RWSEM(qrtr_node_lock);
 /* local port allocation management */
 static DEFINE_IDR(qrtr_ports);
 static DEFINE_MUTEX(qrtr_port_lock);
+static DEFINE_MUTEX(qrtr_node_locking);
 
 /**
  * struct qrtr_node - endpoint node
@@ -194,11 +171,6 @@ struct qrtr_node {
 	struct kthread_worker kworker;
 	struct task_struct *task;
 	struct kthread_work read_data;
-
-	struct qrtr_log_data qrtr_data_rcvd[QRTR_LOG_SIZE];
-	struct qrtr_log_data node_rx_work_data[QRTR_LOG_SIZE];
-	unsigned int qrtrdataindex;
-	unsigned int qrtrrxworkindex;
 
 	void *ilc;
 };
@@ -331,8 +303,11 @@ static inline int kref_put_rwsem_lock(struct kref *kref,
 				      void (*release)(struct kref *kref),
 				      struct rw_semaphore *sem)
 {
+	refcount_t r;
 
-	if (refcount_dec_and_rwsem_lock((refcount_t *)&kref->refcount, sem)) {
+	r.refs.counter = kref->refcount.counter;
+
+	if (refcount_dec_and_rwsem_lock(&r, sem)) {
 		release(kref);
 		return 1;
 	}
@@ -352,17 +327,6 @@ static void __qrtr_node_release(struct kref *kref)
 	struct qrtr_tx_flow *flow;
 	struct qrtr_node *node = container_of(kref, struct qrtr_node, ref);
 	void __rcu **slot;
-	int i;
-
-	for (i = 0; i < MAX_QRTR_NODES; i++) {
-		if (qrtrnode[i].node) {
-			if (node->nid == qrtrnode[i].node->nid) {
-				qrtrnode[i].timestamp = ktime_to_us(ktime_get());
-				qrtrnode[i].node = NULL;
-				break;
-			}
-		}
-	}
 
 	if (node->nid != QRTR_EP_NID_AUTO) {
 		radix_tree_for_each_slot(slot, &qrtr_nodes, &iter, 0) {
@@ -372,7 +336,7 @@ static void __qrtr_node_release(struct kref *kref)
 	}
 
 	list_del(&node->item);
-	up_write(&qrtr_node_lock);
+	mutex_unlock(&qrtr_node_locking);
 
 	/* Free tx flow counters */
 	mutex_lock(&node->qrtr_tx_lock);
@@ -404,6 +368,7 @@ static struct qrtr_node *qrtr_node_acquire(struct qrtr_node *node)
 		} else {
 			pr_err("WARN: %s qrtr node is getting acquired while"
 					"being destroyed\n", __func__);
+			WARN_ON(1);
 		}
 	}
 	return NULL;
@@ -414,11 +379,8 @@ static void qrtr_node_release(struct qrtr_node *node)
 {
 	if (!node)
 		return;
-	kref_put_rwsem_lock(&node->ref, __qrtr_node_release, &qrtr_node_lock);
+	kref_put_mutex(&node->ref, __qrtr_node_release, &qrtr_node_locking);
 }
-
-static bool sig_pending;
-static bool sig_pending_node;
 
 /**
  * qrtr_tx_resume() - reset flow control counter
@@ -435,9 +397,6 @@ static void qrtr_tx_resume(struct qrtr_node *node, struct sk_buff *skb)
 	struct qrtr_sock *ipc;
 	struct sk_buff *skbn;
 	unsigned long key;
-
-	if (sig_pending && (node->nid == sig_pending_node))
-		printk("%s for node %d\n", __func__, node->nid);
 
 	pkt = (struct qrtr_ctrl_pkt *)skb->data;
 	if (le32_to_cpu(pkt->cmd) != QRTR_TYPE_RESUME_TX)
@@ -494,9 +453,6 @@ static int qrtr_tx_wait(struct qrtr_node *node, struct sockaddr_qrtr *to,
 	int confirm_rx = 0;
 	long timeo;
 	long ret;
-	int nsig = _NSIG_WORDS;
-	sigset_t *set;
-	int i = 0;
 
 	/* Never set confirm_rx on non-data packets */
 	if (type != QRTR_TYPE_DATA)
@@ -546,19 +502,8 @@ static int qrtr_tx_wait(struct qrtr_node *node, struct sockaddr_qrtr *to,
 				!node->ep ||
 				atomic_read(&flow->pending) < QRTR_TX_FLOW_HIGH,
 				timeo);
-		if (ret < 0) {
-			if (signal_pending(current)) {
-				printk("%s signal pending \n", __func__);
-				sig_pending_node = node->nid;
-				sig_pending = true;
-				set = &current->pending.signal;
-				while (i < nsig) {
-					printk("sig[%d] = %lu\n", i, set->sig[i]);
-					i++;
-				}
-			}
+		if (ret < 0)
 			return ret;
-		}
 		if (!node->ep)
 			return -EPIPE;
 	}
@@ -676,7 +621,6 @@ static void qrtr_node_assign(struct qrtr_node *node, unsigned int nid)
 
 	if (node->nid == QRTR_EP_NID_AUTO)
 		node->nid = nid;
-
 	up_write(&qrtr_node_lock);
 
 	if (!node->ilc) {
@@ -805,21 +749,6 @@ int qrtr_endpoint_post(struct qrtr_endpoint *ep, const void *data, size_t len)
 	    cb->type != QRTR_TYPE_RESUME_TX)
 		goto err;
 
-	node->qrtr_data_rcvd[node->qrtrdataindex].src_port = cb->src_port;
-	node->qrtr_data_rcvd[node->qrtrdataindex].dst_port = cb->dst_port;
-	node->qrtr_data_rcvd[node->qrtrdataindex].src_node = cb->src_node;
-	node->qrtr_data_rcvd[node->qrtrdataindex].dst_node = cb->dst_node;
-	node->qrtr_data_rcvd[node->qrtrdataindex].type = cb->type;
-	node->qrtr_data_rcvd[node->qrtrdataindex].confirm_rx = cb->confirm_rx;
-	node->qrtr_data_rcvd[node->qrtrdataindex].timestamp = ktime_to_us(ktime_get());
-
-	if (size > QRTR_DATA_LEN)
-		memcpy(node->qrtr_data_rcvd[node->qrtrdataindex++].data, data + hdrlen, QRTR_DATA_LEN);
-	else
-		memcpy(node->qrtr_data_rcvd[node->qrtrdataindex++].data, data + hdrlen, size);
-
-	node->qrtrdataindex &= (QRTR_LOG_SIZE - 1);
-
 	skb_put_data(skb, data + hdrlen, size);
 	qrtr_log_rx_msg(node, skb);
 
@@ -933,7 +862,6 @@ static void qrtr_fwd_pkt(struct sk_buff *skb, struct qrtr_cb *cb)
 	qrtr_node_enqueue(node, skb, cb->type, &from, &to, 0);
 	qrtr_node_release(node);
 }
-
 /* Handle and route a received packet.
  *
  * This will auto-reply with resume-tx packet as necessary.
@@ -952,14 +880,6 @@ static void qrtr_node_rx_work(struct kthread_work *work)
 		cb = (struct qrtr_cb *)skb->cb;
 		qrtr_node_assign(node, cb->src_node);
 
-		node->node_rx_work_data[node->qrtrrxworkindex].src_port = cb->src_port;
-		node->node_rx_work_data[node->qrtrrxworkindex].dst_port = cb->dst_port;
-		node->node_rx_work_data[node->qrtrrxworkindex].src_node = cb->src_node;
-		node->node_rx_work_data[node->qrtrrxworkindex].dst_node = cb->dst_node;
-		node->node_rx_work_data[node->qrtrrxworkindex].type = cb->type;
-		node->node_rx_work_data[node->qrtrrxworkindex].confirm_rx = cb->confirm_rx;
-		node->node_rx_work_data[node->qrtrrxworkindex].timestamp = ktime_to_us(ktime_get());
-
 		if (cb->type != QRTR_TYPE_DATA)
 			qrtr_fwd_ctrl_pkt(skb);
 
@@ -972,8 +892,6 @@ static void qrtr_node_rx_work(struct kthread_work *work)
 		if (cb->type == QRTR_TYPE_RESUME_TX) {
 			if (cb->dst_node != qrtr_local_nid) {
 				qrtr_fwd_pkt(skb, cb);
-				++node->qrtrrxworkindex;
-				node->qrtrrxworkindex &= (QRTR_LOG_SIZE - 1);
 				continue;
 			}
 			qrtr_tx_resume(node, skb);
@@ -993,21 +911,12 @@ static void qrtr_node_rx_work(struct kthread_work *work)
 					memset(pkt, 0, sizeof(struct qrtr_ctrl_pkt));
 					pkt->cmd = cpu_to_le32(QRTR_TYPE_BYE);
 				}
-				if (skb->len > QRTR_DATA_LEN)
-					memcpy(node->node_rx_work_data[node->qrtrrxworkindex].data, skb->data, QRTR_DATA_LEN);
-				else
-					memcpy(node->node_rx_work_data[node->qrtrrxworkindex].data, skb->data, skb->len);
-
 				if (sock_queue_rcv_skb(&ipc->sk, skb))
 					kfree_skb(skb);
 
 				qrtr_port_put(ipc);
 			}
 		}
-
-		++node->qrtrrxworkindex;
-		node->qrtrrxworkindex &= (QRTR_LOG_SIZE - 1);
-
 	}
 }
 
@@ -1022,7 +931,6 @@ static void qrtr_node_rx_work(struct kthread_work *work)
 int qrtr_endpoint_register(struct qrtr_endpoint *ep, unsigned int net_id)
 {
 	struct qrtr_node *node;
-	int i;
 
 	if (!ep || !ep->xmit)
 		return -EINVAL;
@@ -1054,15 +962,6 @@ int qrtr_endpoint_register(struct qrtr_endpoint *ep, unsigned int net_id)
 	node->net_id = net_id;
 
 	down_write(&qrtr_node_lock);
-
-	for (i = 0; i < MAX_QRTR_NODES; i++) {
-		if (qrtrnode[i].node == NULL) {
-			qrtrnode[i].timestamp = ktime_to_us(ktime_get());
-			qrtrnode[i].node = node;
-			break;
-		}
-	}
-
 	list_add(&node->item, &qrtr_all_epts);
 	up_write(&qrtr_node_lock);
 	ep->node = node;

@@ -6,7 +6,6 @@ dtb-$(CONFIG_ARCH_QCOM) += \
 endif
 dtb-$(CONFIG_ARCH_QCOM) += \
 				qcom-ipq6018-cp01-c1.dtb \
-				qcom-ipq6018-cp01-c2.dtb \
 				qcom-ipq6018-cp01-c3.dtb \
 				qcom-ipq6018-cp01-c4.dtb \
 				qcom-ipq6018-cp02-c1.dtb \
@@ -16,7 +15,6 @@ dtb-$(CONFIG_ARCH_QCOM) += \
 				qcom-ipq807x-hk01.c3.dtb \
 				qcom-ipq807x-hk01.c4.dtb \
 				qcom-ipq807x-hk01.c5.dtb \
-				qcom-ipq807x-hk01.c6.dtb \
 				qcom-ipq807x-hk02.dtb \
 				qcom-ipq807x-hk06.dtb \
 				qcom-ipq807x-hk07.dtb \
@@ -25,8 +23,6 @@ dtb-$(CONFIG_ARCH_QCOM) += \
 				qcom-ipq807x-hk10.dtb \
 				qcom-ipq807x-hk10.c2.dtb \
 				qcom-ipq807x-hk11.c1.dtb \
-				qcom-ipq807x-hk12.dtb \
-				qcom-ipq807x-hk14.dtb \
 				qcom-ipq807x-ac01.dtb \
 				qcom-ipq807x-ac02.dtb \
 				qcom-ipq807x-ac03.dtb \

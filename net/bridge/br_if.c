@@ -602,6 +602,39 @@ void br_port_flags_change(struct net_bridge_port *p, unsigned long mask)
 		nbp_update_port_count(br);
 }
 
+struct net_device *br_single_port_get(struct net_device *dev)
+{
+	struct net_bridge *br;  
+	struct net_bridge_port *p;
+	struct net_device *netdev = NULL;	
+	int port_num = 0;
+
+	/* Is this a bridge? */
+	if (!(dev->priv_flags & IFF_EBRIDGE))
+		return NULL;
+
+	rcu_read_lock();
+
+	br = netdev_priv(dev);
+	list_for_each_entry_rcu(p, &br->port_list, list)
+	{
+		port_num++;
+		netdev = p->dev;
+		if (port_num > 1)
+		{
+			netdev = NULL;
+			break;
+		}			
+	}
+
+	if (netdev)
+		dev_hold(netdev);
+
+	rcu_read_unlock();
+	return netdev;	
+}
+EXPORT_SYMBOL_GPL(br_single_port_get);
+
 /* br_port_dev_get()
  *      If a skb is provided, and the br_port_dev_get_hook_t hook exists,
  *      use that to try and determine the egress port for that skb.
@@ -683,15 +716,4 @@ void br_dev_update_stats(struct net_device *dev,
 	u64_stats_update_end(&stats->syncp);
 }
 EXPORT_SYMBOL_GPL(br_dev_update_stats);
-
-/* API to know if hairpin feature is enabled/disabled on this bridge port */
-bool br_is_hairpin_enabled(struct net_device *dev)
-{
-	struct net_bridge_port *port = br_port_get_check_rcu(dev);
-
-	if (likely(port))
-		return port->flags & BR_HAIRPIN_MODE;
-	return false;
-}
-EXPORT_SYMBOL_GPL(br_is_hairpin_enabled);
 

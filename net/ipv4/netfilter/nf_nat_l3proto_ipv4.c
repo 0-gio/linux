@@ -28,6 +28,9 @@
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
 #include <net/netfilter/br_netfilter.h>
 #endif
+/* add by wanghao */
+#include <linux/inetdevice.h>
+/* add end  */
 
 static const struct nf_nat_l3proto nf_nat_l3proto_ipv4;
 
@@ -288,6 +291,35 @@ nf_nat_ipv4_fn(void *priv, struct sk_buff *skb,
 	/* Don't try to NAT if this packet is not conntracked */
 	if (nf_ct_is_untracked(ct))
 		return NF_ACCEPT;
+
+/* add by wanghao, skip loopback when skb is sent from local */
+	struct in_device *in_dev = NULL;
+	__be32 mask = 0;
+	if (state->out != NULL)// && strncmp(out, "br-lan", strlen("br-lan")) == 0)
+	{
+		in_dev = in_dev_get(state->out);
+	}
+	
+	if (in_dev)
+	{
+		if (in_dev->ifa_list)
+		{
+			mask = in_dev->ifa_list->ifa_mask;
+			in_dev_put(in_dev); 
+			
+			if ((ip_hdr(skb)->saddr & mask) == (ip_hdr(skb)->daddr & mask))
+			{   
+				if (!test_bit(IPS_DST_NAT_BIT, &ct->status) || !test_bit(IPS_DST_NAT_DONE_BIT, &ct->status))
+				{
+					return NF_ACCEPT;
+				}
+			}	
+		}
+		else
+		{
+			in_dev_put(in_dev); 
+		}
+	}
 
 	nat = nf_ct_nat_ext_add(ct);
 	if (nat == NULL)

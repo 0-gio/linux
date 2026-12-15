@@ -38,6 +38,7 @@
 #define CNSS_DUMP_SEG_VER		0x1
 #define WLAN_RECOVERY_DELAY		1000
 #define FILE_SYSTEM_READY		1
+#define FW_READY_TIMEOUT		20000
 #define FW_ASSERT_TIMEOUT		5000
 #define CNSS_EVENT_PENDING		2989
 
@@ -69,11 +70,7 @@ MODULE_PARM_DESC(bdf_pci0, "bdf_pci0");
 
 static int bdf_pci1;
 module_param(bdf_pci1, int, 0644);
-MODULE_PARM_DESC(bdf_pci1, "bdf_pci1");
-
-static int driver_mode;
-module_param(driver_mode, int, 0644);
-MODULE_PARM_DESC(driver_mode, "driver_mode");
+MODULE_PARM_DESC(bdf_pci1, "bdf_pci0");
 
 static int skip_cnss;
 module_param(skip_cnss, int, 0644);
@@ -82,15 +79,6 @@ MODULE_PARM_DESC(skip_cnss, "skip_cnss");
 bool flashcal_support = true;
 module_param(flashcal_support, bool, S_IRUSR | S_IWUSR);
 MODULE_PARM_DESC(flashcal_support, "flash caldata support");
-
-#define FW_READY_DELAY	100  /* in msecs */
-static int fw_ready_timeout = 15;
-module_param(fw_ready_timeout, int, 0644);
-MODULE_PARM_DESC(fw_ready_timeout, "fw ready timeout in seconds");
-
-static int cold_boot_cal_timeout = 60;
-module_param(cold_boot_cal_timeout, int, 0644);
-MODULE_PARM_DESC(cold_boot_cal_timeout, "Cold boot cal timeout in seconds");
 
 enum skip_cnss_options {
 	CNSS_SKIP_NONE,
@@ -183,17 +171,6 @@ struct cnss_plat_data *cnss_get_plat_priv_by_qrtr_node_id(int node_id)
 	return NULL;
 }
 
-struct cnss_plat_data *cnss_get_plat_priv_by_instance_id(int instance_id)
-{
-	int i;
-
-	for (i = 0; i < plat_env_index; i++) {
-		if (plat_env[i]->wlfw_service_instance_id == instance_id)
-			return plat_env[i];
-	}
-	return NULL;
-}
-
 struct cnss_plat_data *cnss_get_plat_priv_by_device_id(int id)
 {
 	int i;
@@ -219,21 +196,6 @@ struct cnss_plat_data *cnss_get_plat_priv(struct platform_device
 			return plat_env[i];
 	}
 	return NULL;
-}
-
-int cnss_get_plat_env_index_from_plat_priv(struct cnss_plat_data *plat_priv)
-{
-	int i;
-
-	if (!plat_priv)
-		return -EINVAL;
-
-	for (i = 0; i < plat_env_index; i++) {
-		if (plat_env[i] == plat_priv)
-			return i;
-	}
-
-	return -EINVAL;
 }
 
 #ifdef CONFIG_CNSS2_PM
@@ -466,6 +428,7 @@ int cnss_wlan_disable(struct device *dev, enum cnss_driver_mode mode)
 }
 EXPORT_SYMBOL(cnss_wlan_disable);
 
+#ifdef CONFIG_CNSS2_DEBUG
 int cnss_athdiag_read(struct device *dev, u32 offset, u32 mem_type,
 		      u32 data_len, u8 *output)
 {
@@ -473,7 +436,7 @@ int cnss_athdiag_read(struct device *dev, u32 offset, u32 mem_type,
 	int ret = 0;
 
 	if (!plat_priv) {
-		pr_err("plat_priv is NULL!\n");
+		cnss_pr_err("plat_priv is NULL!\n");
 		return -EINVAL;
 	}
 
@@ -509,7 +472,7 @@ int cnss_athdiag_write(struct device *dev, u32 offset, u32 mem_type,
 	int ret = 0;
 
 	if (!plat_priv) {
-		pr_err("plat_priv is NULL!\n");
+		cnss_pr_err("plat_priv is NULL!\n");
 		return -EINVAL;
 	}
 
@@ -537,6 +500,21 @@ out:
 	return ret;
 }
 EXPORT_SYMBOL(cnss_athdiag_write);
+#else
+int cnss_athdiag_read(struct device *dev, u32 offset, u32 mem_type,
+		      u32 data_len, u8 *output)
+{
+	return -EPERM;
+}
+EXPORT_SYMBOL(cnss_athdiag_read);
+
+int cnss_athdiag_write(struct device *dev, u32 offset, u32 mem_type,
+		       u32 data_len, u8 *input)
+{
+	return -EPERM;
+}
+EXPORT_SYMBOL(cnss_athdiag_write);
+#endif
 
 int cnss_set_fw_log_mode(struct device *dev, u8 fw_log_mode)
 {
@@ -635,70 +613,28 @@ static void cnss_release_antenna_sharing(struct cnss_plat_data *plat_priv)
 #endif
 }
 
-void cnss_wait_for_fw_ready(struct device *dev)
+int cnss_is_fw_ready(struct device *dev)
 {
 	struct cnss_plat_data *plat_priv = cnss_bus_dev_to_plat_priv(dev);
-	int count = 0;
 
 	if (!plat_priv)
-		return;
+		return 0;
 
-	if (plat_priv->device_id == QCA8074_DEVICE_ID ||
-	    plat_priv->device_id == QCA8074V2_DEVICE_ID ||
-	    plat_priv->device_id == QCA6018_DEVICE_ID ||
-	    plat_priv->device_id == QCA5018_DEVICE_ID ||
-	    plat_priv->device_id == QCN9000_DEVICE_ID) {
-		cnss_pr_info("Waiting for FW ready. Device: 0x%lx, FW ready timeout: %d seconds\n",
-			     plat_priv->device_id, fw_ready_timeout);
-		while (!test_bit(CNSS_FW_READY, &plat_priv->driver_state)) {
-			msleep(FW_READY_DELAY);
-			if (count++ > fw_ready_timeout * 10) {
-				cnss_pr_err("FW ready timed-out %d seconds\n",
-					    fw_ready_timeout);
-				CNSS_ASSERT(0);
-			}
-		}
-		cnss_pr_info("FW ready received for device 0x%lx\n",
-			     plat_priv->device_id);
-	}
+	if (test_bit(CNSS_FW_READY, &plat_priv->driver_state))
+		return 1;
+	return 0;
 }
-EXPORT_SYMBOL(cnss_wait_for_fw_ready);
+EXPORT_SYMBOL(cnss_is_fw_ready);
 
-void cnss_wait_for_cold_boot_cal_done(struct device *dev)
+int cnss_is_cold_boot_cal_done(struct device *dev)
 {
 	struct cnss_plat_data *plat_priv = cnss_bus_dev_to_plat_priv(dev);
-	int count = 0;
 
-	if (!plat_priv)
-		return;
-
-	if (plat_priv->device_id == QCA8074_DEVICE_ID ||
-	    plat_priv->device_id == QCA8074V2_DEVICE_ID ||
-	    plat_priv->device_id == QCA6018_DEVICE_ID ||
-	    plat_priv->device_id == QCA5018_DEVICE_ID ||
-	    plat_priv->device_id == QCN9000_DEVICE_ID) {
-		/* Cold boot Calibration is done parallely for multiple devices
-		 * Check if this device has already completed cold boot cal
-		 * If already completed, we need not wait
-		 */
-		if (!test_bit(CNSS_COLD_BOOT_CAL, &plat_priv->driver_state))
-			return;
-
-		cnss_pr_info("Coldboot Calbration wait started for Device: 0x%lx, timeout: %d seconds\n",
-			     plat_priv->device_id, cold_boot_cal_timeout);
-		while (test_bit(CNSS_COLD_BOOT_CAL, &plat_priv->driver_state)) {
-			msleep(FW_READY_DELAY);
-			if (count++ > cold_boot_cal_timeout * 10) {
-				cnss_pr_err("Coldboot calibration timed out %d seconds\n",
-					    cold_boot_cal_timeout);
-				CNSS_ASSERT(0);
-			}
-		}
-		cnss_pr_info("Coldboot Calibration wait ended for device 0x%lx\n",
-			     plat_priv->device_id);
-	}
+	if (test_bit(CNSS_COLD_BOOT_CAL, &plat_priv->driver_state))
+		return 0;
+	return 1;
 }
-EXPORT_SYMBOL(cnss_wait_for_cold_boot_cal_done);
+EXPORT_SYMBOL(cnss_is_cold_boot_cal_done);
 
 void cnss_set_ramdump_enabled(struct device *dev, bool enabled)
 {
@@ -1238,10 +1174,6 @@ static int cnss_qca8074_notifier_nb(struct notifier_block *nb,
 				   plat_priv->plat_dev_id);
 		return NOTIFY_DONE;
 	} else {
-		if (code == SUBSYS_AFTER_SHUTDOWN) {
-			clear_bit(CNSS_FW_READY, &plat_priv->driver_state);
-			clear_bit(CNSS_FW_MEM_READY, &plat_priv->driver_state);
-		}
 		driver_ops->update_status((struct pci_dev *)plat_priv->plat_dev,
 					  (const struct pci_device_id *)
 					  plat_priv->plat_dev_id, code);
@@ -1282,14 +1214,6 @@ int cnss_wlan_register_driver(struct cnss_wlan_driver *driver_ops)
 
 		if (!plat_priv)
 			continue;
-
-		if (!plat_priv->cold_boot_support &&
-		    (driver_mode == CNSS_CALIBRATION ||
-		     driver_mode == CNSS_FTM_CALIBRATION)) {
-			cnss_pr_info("Skipping driver register for device 0x%lx for mode %d\n",
-				     plat_priv->device_id, driver_mode);
-			continue;
-		}
 
 		if ((plat_priv->device_id == QCA8074_DEVICE_ID ||
 		     plat_priv->device_id == QCA8074V2_DEVICE_ID ||
@@ -1401,14 +1325,6 @@ void cnss_wlan_unregister_driver(struct cnss_wlan_driver *driver_ops)
 		if (!plat_priv) {
 			printk(KERN_ERR "%s plat_priv is NULL!\n", __func__);
 			return;
-		}
-
-		if (!plat_priv->cold_boot_support &&
-		    (driver_mode == CNSS_CALIBRATION ||
-		     driver_mode == CNSS_FTM_CALIBRATION)) {
-			cnss_pr_info("Skipping driver unregister for device 0x%lx for mode %d\n",
-				     plat_priv->device_id, driver_mode);
-			continue;
 		}
 
 		plat_priv->driver_status = CNSS_LOAD_UNLOAD;
@@ -1636,8 +1552,6 @@ static int cnss_subsys_powerup(const struct subsys_desc *subsys_desc)
 	if (!plat_priv)
 		return -ENODEV;
 
-	plat_priv->target_asserted = 0;
-	plat_priv->target_assert_timestamp = 0;
 	set_bit(CNSS_DRIVER_LOADING, &plat_priv->driver_state);
 	ret = cnss_pci_probe(plat_priv->pci_dev,
 			     plat_priv->pci_dev_id,
@@ -2016,8 +1930,7 @@ static int cnss_cold_boot_cal_done_hdlr(struct cnss_plat_data *plat_priv,
 
 	switch (cal_info->cal_status) {
 	case CNSS_CAL_DONE:
-		cnss_pr_info("Coldboot Calibration completed successfully for device 0x%lx\n",
-			     plat_priv->device_id);
+		cnss_pr_dbg("Calibration completed successfully\n");
 		plat_priv->cal_done = true;
 		break;
 	case CNSS_CAL_TIMEOUT:
@@ -2067,8 +1980,8 @@ static int cnss_qdss_trace_req_mem_hdlr(struct cnss_plat_data *plat_priv)
 	return cnss_wlfw_qdss_trace_mem_info_send_sync(plat_priv);
 }
 
-void *cnss_qdss_trace_pa_to_va(struct cnss_plat_data *plat_priv,
-			       u64 pa, u32 size, int *seg_id)
+static void *cnss_qdss_trace_pa_to_va(struct cnss_plat_data *plat_priv,
+				      u64 pa, u32 size, int *seg_id)
 {
 	int i = 0;
 	struct cnss_fw_mem *qdss_mem = plat_priv->qdss_mem;
@@ -2104,37 +2017,21 @@ static int cnss_qdss_trace_save_hdlr(struct cnss_plat_data *plat_priv,
 	struct cnss_fw_mem *qdss_mem = plat_priv->qdss_mem;
 	int ret = 0;
 	int i;
-	char *file_suffix = NULL;
-	char file_prefix[QDSS_TRACE_FILE_NAME_MAX] = {};
-	char file_name[CNSS_GENL_STR_LEN_MAX];
+	void *va = NULL;
+	u64 pa;
+	u32 size;
+	int seg_id = 0;
 
 	if (!plat_priv->qdss_mem_seg_len) {
 		cnss_pr_err("Memory for QDSS trace is not available\n");
 		return -ENOMEM;
 	}
 
-	file_suffix = strnstr(event_data->file_name, ".bin",
-			      QDSS_TRACE_FILE_NAME_MAX);
-	if (file_suffix) {
-		strlcpy(file_prefix, event_data->file_name,
-			(file_suffix - &event_data->file_name[0]) + 1);
-		snprintf(file_name, sizeof(file_name),
-			 "%s_qcn9000_pci%d%s",
-			 file_prefix,
-			 (plat_priv->wlfw_service_instance_id - NODE_ID_BASE),
-			 file_suffix);
-	} else {
-		snprintf(file_name, sizeof(file_name),
-			 "%s_qcn9000_pci%d",
-			 event_data->file_name,
-			 (plat_priv->wlfw_service_instance_id - NODE_ID_BASE));
-	}
-
 	if (event_data->mem_seg_len == 0) {
 		for (i = 0; i < plat_priv->qdss_mem_seg_len; i++) {
 			ret = cnss_genl_send_msg(qdss_mem[i].va,
 						 CNSS_GENL_MSG_TYPE_QDSS,
-						 file_name,
+						 event_data->file_name,
 						 qdss_mem[i].size);
 			if (ret < 0) {
 				cnss_pr_err("Fail to save QDSS data: %d\n",
@@ -2142,74 +2039,28 @@ static int cnss_qdss_trace_save_hdlr(struct cnss_plat_data *plat_priv,
 				break;
 			}
 		}
-	} else if ((event_data->mem_seg_len == 1) &&
-		   (event_data->mem_seg[0].addr == qdss_mem[0].pa) &&
-		   (event_data->mem_seg[0].size <= qdss_mem[0].size)) {
-		ret = cnss_genl_send_msg(qdss_mem[0].va,
-					 CNSS_GENL_MSG_TYPE_QDSS,
-					 file_name,
-					 event_data->mem_seg[0].size);
-		if (ret < 0) {
-			cnss_pr_err("Fail to save QDSS data: %d\n", ret);
-			goto out;
-		}
-		cnss_pr_info("QDSS Data saved in /data/vendor/wifi/%s",
-			     file_name);
-	} else if (event_data->mem_seg_len == 2) {
-		/* FW sends the 2 segments in below format, we need to send
-		 * segment 0 first then segment 1
-		 *
-		 *  QDSS ETR Memory - 1MB
-		 * +---------------------+
-		 * |   segment 1 start   |
-		 * |                     |
-		 * |                     |
-		 * |                     |
-		 * |   segment 1 end     |
-		 * +---------------------+
-		 * |   segment 0 start   |
-		 * |                     |
-		 * |                     |
-		 * |   segment 0 end     |
-		 * +---------------------+
-		 */
-		if (event_data->mem_seg[1].addr != qdss_mem[0].pa) {
-			cnss_pr_err("Invalid seg 0 addr 0x%llx",
-				    event_data->mem_seg[1].addr);
-			goto out;
-		}
-		if (event_data->mem_seg[0].size + event_data->mem_seg[1].size !=
-		    qdss_mem[0].size) {
-			cnss_pr_err("Invalid total size 0x%x 0x%x",
-				    event_data->mem_seg[0].size,
-				    event_data->mem_seg[1].size);
-			goto out;
-		}
-
-		ret = cnss_genl_send_msg((qdss_mem[0].va +
-					 event_data->mem_seg[1].size),
-					 CNSS_GENL_MSG_TYPE_QDSS,
-					 file_name,
-					 event_data->mem_seg[0].size);
-		if (ret < 0) {
-			cnss_pr_err("Fail to save QDSS data 0: %d\n", ret);
-			goto out;
-		}
-		ret = cnss_genl_send_msg((qdss_mem[0].va),
-					 CNSS_GENL_MSG_TYPE_QDSS,
-					 file_name,
-					 event_data->mem_seg[1].size);
-		if (ret < 0) {
-			cnss_pr_err("Fail to save QDSS data 1: %d\n", ret);
-			goto out;
-		}
-		cnss_pr_info("QDSS Data saved in /data/vendor/wifi/%s",
-			     file_name);
 	} else {
-		cnss_pr_err("Inavalid mem seg len %d", event_data->mem_seg_len);
+		for (i = 0; i < event_data->mem_seg_len; i++) {
+			pa = event_data->mem_seg[i].addr;
+			size = event_data->mem_seg[i].size;
+			va = cnss_qdss_trace_pa_to_va(plat_priv, pa,
+						      size, &seg_id);
+			if (!va) {
+				cnss_pr_err("Fail to find matching va for pa %pa\n",
+					    &pa);
+				ret = -EINVAL;
+				break;
+			}
+			ret = cnss_genl_send_msg(va, CNSS_GENL_MSG_TYPE_QDSS,
+						 event_data->file_name, size);
+			if (ret < 0) {
+				cnss_pr_err("Fail to save QDSS data: %d\n",
+					    ret);
+				break;
+			}
+		}
 	}
 
-out:
 	kfree(data);
 	return ret;
 }
@@ -2979,8 +2830,8 @@ static int cnss_misc_init(struct cnss_plat_data *plat_priv)
 	int ret;
 
 	setup_timer(&plat_priv->fw_boot_timer,
-		    cnss_bus_fw_boot_timeout_hdlr,
-		    (unsigned long)plat_priv);
+		    cnss_bus_fw_boot_timeout_hdlr, 0);
+
 #ifdef CONFIG_CNSS2_PM
 	register_pm_notifier(&cnss_pm_notifier);
 #endif
@@ -3087,39 +2938,6 @@ static int cnss_set_device_name(struct cnss_plat_data *plat_priv)
 	return 0;
 }
 
-void cnss_update_platform_feature_support(u8 type, u32 instance_id, u32 value)
-{
-	struct cnss_plat_data *plat_priv;
-
-	plat_priv = cnss_get_plat_priv_by_instance_id(instance_id);
-	if (!plat_priv) {
-		cnss_pr_err("Failed to get plat_priv for instance_id 0x%x\n",
-			    instance_id);
-		return;
-	}
-
-	switch (type) {
-	case CNSS_GENL_MSG_TYPE_DAEMON_SUPPORT:
-		plat_priv->daemon_support = value;
-		cnss_pr_info("Setting daemon_support=%d for instance_id 0x%x\n",
-			     value, instance_id);
-		break;
-	case CNSS_GENL_MSG_TYPE_COLD_BOOT_SUPPORT:
-		plat_priv->cold_boot_support = value;
-		cnss_pr_info("Setting cold_boot_support=%d for instance_id 0x%x\n",
-			     value, instance_id);
-		break;
-	case CNSS_GENL_MSG_TYPE_FLASHCAL_SUPPORT:
-		plat_priv->flashcal_support = value;
-		cnss_pr_info("Setting caldata_support=%d for instance_id 0x%x\n",
-			     value, instance_id);
-		break;
-	default:
-		cnss_pr_err("Unknown type %d\n", type);
-		break;
-	}
-}
-
 static int cnss_probe(struct platform_device *plat_dev)
 {
 	int ret = 0;
@@ -3221,7 +3039,7 @@ skip_soc_version_checks:
 		plat_priv->service_id = WLFW_SERVICE_ID_V01_NPR;
 		if (of_property_read_u32(plat_dev->dev.of_node, "qrtr_node_id",
 					 &node_id)) {
-			pr_err("Error: No qrtr_node_id in device_tree\n");
+			pr_err("Error: No caldb-addr in device_tree\n");
 			CNSS_ASSERT(0);
 			return -ENOMEM;
 		}

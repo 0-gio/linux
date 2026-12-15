@@ -26,7 +26,7 @@ int __must_check mhi_read_reg(struct mhi_controller *mhi_cntrl,
 
 	/* unexpected value, query the link status */
 	if (PCI_INVALID_READ(tmp) &&
-	    mhi_cntrl->link_status(mhi_cntrl))
+	    mhi_cntrl->link_status(mhi_cntrl, mhi_cntrl->priv_data))
 		return -EIO;
 
 	*out = tmp;
@@ -180,7 +180,6 @@ enum mhi_ee mhi_get_exec_env(struct mhi_controller *mhi_cntrl)
 
 	return (ret) ? MHI_EE_MAX : exec;
 }
-EXPORT_SYMBOL(mhi_get_exec_env);
 
 enum mhi_dev_state mhi_get_mhi_state(struct mhi_controller *mhi_cntrl)
 {
@@ -364,8 +363,8 @@ int mhi_queue_skb(struct mhi_device *mhi_dev,
 
 	/* we're in M3 or transitioning to M3 */
 	if (MHI_PM_IN_SUSPEND_STATE(mhi_cntrl->pm_state)) {
-		mhi_cntrl->runtime_get(mhi_cntrl);
-		mhi_cntrl->runtime_put(mhi_cntrl);
+		mhi_cntrl->runtime_get(mhi_cntrl, mhi_cntrl->priv_data);
+		mhi_cntrl->runtime_put(mhi_cntrl, mhi_cntrl->priv_data);
 	}
 
 	/*
@@ -454,8 +453,8 @@ int mhi_queue_dma(struct mhi_device *mhi_dev,
 
 	/* we're in M3 or transitioning to M3 */
 	if (MHI_PM_IN_SUSPEND_STATE(mhi_cntrl->pm_state)) {
-		mhi_cntrl->runtime_get(mhi_cntrl);
-		mhi_cntrl->runtime_put(mhi_cntrl);
+		mhi_cntrl->runtime_get(mhi_cntrl, mhi_cntrl->priv_data);
+		mhi_cntrl->runtime_put(mhi_cntrl, mhi_cntrl->priv_data);
 	}
 
 	/*
@@ -600,8 +599,8 @@ int mhi_queue_buf(struct mhi_device *mhi_dev,
 
 	/* we're in M3 or transitioning to M3 */
 	if (MHI_PM_IN_SUSPEND_STATE(mhi_cntrl->pm_state)) {
-		mhi_cntrl->runtime_get(mhi_cntrl);
-		mhi_cntrl->runtime_put(mhi_cntrl);
+		mhi_cntrl->runtime_get(mhi_cntrl, mhi_cntrl->priv_data);
+		mhi_cntrl->runtime_put(mhi_cntrl, mhi_cntrl->priv_data);
 	}
 
 	/*
@@ -656,7 +655,7 @@ int mhi_destroy_device(struct device *dev, void *data)
 	return 0;
 }
 
-void mhi_notify(struct mhi_device *mhi_dev, enum mhi_callback cb_reason)
+void mhi_notify(struct mhi_device *mhi_dev, enum MHI_CB cb_reason)
 {
 	struct mhi_driver *mhi_drv;
 
@@ -771,14 +770,9 @@ static void mhi_create_time_sync_dev(struct mhi_controller *mhi_cntrl)
 
 	mhi_dev->dev_type = MHI_TIMESYNC_TYPE;
 	mhi_dev->chan_name = "TIME_SYNC";
-	if (!mhi_cntrl->dev_id)
-		dev_set_name(&mhi_dev->dev, "%s_%s",
-			     dev_name(mhi_cntrl->cntrl_dev),
-			     mhi_dev->chan_name);
-	else
-		dev_set_name(&mhi_dev->dev, "%04x_%02u.%02u.%02u_%s",
-			     mhi_dev->dev_id, mhi_dev->domain, mhi_dev->bus,
-			     mhi_dev->slot, mhi_dev->chan_name);
+	dev_set_name(&mhi_dev->dev, "%04x_%02u.%02u.%02u_%s", mhi_dev->dev_id,
+		     mhi_dev->domain, mhi_dev->bus, mhi_dev->slot,
+		     mhi_dev->chan_name);
 
 	/* add if there is a matching DT node */
 	mhi_assign_of_node(mhi_cntrl, mhi_dev);
@@ -863,14 +857,9 @@ void mhi_create_devices(struct mhi_controller *mhi_cntrl)
 		}
 
 		mhi_dev->chan_name = mhi_chan->name;
-		if (!mhi_cntrl->dev_id)
-			dev_set_name(&mhi_dev->dev, "%s_%s",
-				     dev_name(mhi_cntrl->cntrl_dev),
-				     mhi_dev->chan_name);
-		else
-			dev_set_name(&mhi_dev->dev, "%04x_%02u.%02u.%02u_%s",
-				     mhi_dev->dev_id, mhi_dev->domain, mhi_dev->bus,
-				     mhi_dev->slot, mhi_dev->chan_name);
+		dev_set_name(&mhi_dev->dev, "%04x_%02u.%02u.%02u_%s",
+			     mhi_dev->dev_id, mhi_dev->domain, mhi_dev->bus,
+			     mhi_dev->slot, mhi_dev->chan_name);
 
 		/* add if there is a matching DT node */
 		mhi_assign_of_node(mhi_cntrl, mhi_dev);
@@ -1045,9 +1034,7 @@ static int parse_rsc_event(struct mhi_controller *mhi_cntrl,
 
 	result.transaction_status = (ev_code == MHI_EV_CC_OVERFLOW) ?
 		-EOVERFLOW : 0;
-
-	/* truncate to buf len if xfer_len is larger */
-	result.bytes_xferd = min_t(u16, xfer_len, buf_info->len);
+	result.bytes_xferd = xfer_len;
 	result.buf_addr = buf_info->cb_buf;
 	result.dir = mhi_chan->dir;
 
@@ -1210,6 +1197,7 @@ int mhi_process_ctrl_ev_ring(struct mhi_controller *mhi_cntrl,
 				break;
 			case MHI_EE_RDDM:
 				mhi_cntrl->status_cb(mhi_cntrl,
+						     mhi_cntrl->priv_data,
 						     MHI_CB_EE_RDDM);
 				write_lock_irq(&mhi_cntrl->pm_lock);
 				mhi_cntrl->ee = event;
@@ -1251,7 +1239,8 @@ int mhi_process_data_event_ring(struct mhi_controller *mhi_cntrl,
 {
 	struct mhi_tre *dev_rp, *local_rp;
 	struct mhi_ring *ev_ring = &mhi_event->ring;
-	struct mhi_event_ctxt *er_ctxt;
+	struct mhi_event_ctxt *er_ctxt =
+		&mhi_cntrl->mhi_ctxt->er_ctxt[mhi_event->er_index];
 	int count = 0;
 	u32 chan;
 	struct mhi_chan *mhi_chan;
@@ -1262,7 +1251,6 @@ int mhi_process_data_event_ring(struct mhi_controller *mhi_cntrl,
 		return -EIO;
 	}
 
-	er_ctxt = &mhi_cntrl->mhi_ctxt->er_ctxt[mhi_event->er_index];
 	dev_rp = mhi_to_virtual(ev_ring, er_ctxt->rp);
 	local_rp = ev_ring->rp;
 
@@ -1273,10 +1261,6 @@ int mhi_process_data_event_ring(struct mhi_controller *mhi_cntrl,
 			local_rp->ptr, local_rp->dword[0], local_rp->dword[1]);
 
 		chan = MHI_TRE_GET_EV_CHID(local_rp);
-		if (chan >= mhi_cntrl->max_chan) {
-			MHI_ERR("invalid channel id %u\n", chan);
-			goto next_er_element;
-		}
 		mhi_chan = &mhi_cntrl->mhi_chan[chan];
 
 		if (likely(type == MHI_PKT_TYPE_TX_EVENT)) {
@@ -1287,7 +1271,6 @@ int mhi_process_data_event_ring(struct mhi_controller *mhi_cntrl,
 			event_quota--;
 		}
 
-next_er_element:
 		mhi_recycle_ev_ring_element(mhi_cntrl, ev_ring);
 		local_rp = ev_ring->rp;
 		dev_rp = mhi_to_virtual(ev_ring, er_ctxt->rp);
@@ -1488,7 +1471,8 @@ irqreturn_t mhi_intvec_threaded_handlr(int irq_number, void *dev)
 
 		/* for fatal errors, we let controller decide next step */
 		if (MHI_IN_PBL(ee))
-			mhi_cntrl->status_cb(mhi_cntrl, MHI_CB_FATAL_ERROR);
+			mhi_cntrl->status_cb(mhi_cntrl, mhi_cntrl->priv_data,
+					     MHI_CB_FATAL_ERROR);
 		else
 			schedule_work(&mhi_cntrl->syserr_worker);
 	}
@@ -1615,8 +1599,8 @@ static int __mhi_prepare_channel(struct mhi_controller *mhi_cntrl,
 
 	mhi_cntrl->wake_get(mhi_cntrl, false);
 	read_unlock_bh(&mhi_cntrl->pm_lock);
-	mhi_cntrl->runtime_get(mhi_cntrl);
-	mhi_cntrl->runtime_put(mhi_cntrl);
+	mhi_cntrl->runtime_get(mhi_cntrl, mhi_cntrl->priv_data);
+	mhi_cntrl->runtime_put(mhi_cntrl, mhi_cntrl->priv_data);
 
 	ret = mhi_send_cmd(mhi_cntrl, mhi_chan, MHI_CMD_START_CHAN);
 	if (ret) {
@@ -1742,39 +1726,6 @@ static void mhi_mark_stale_events(struct mhi_controller *mhi_cntrl,
 	spin_unlock_irqrestore(&mhi_event->lock, flags);
 }
 
-int mhi_test_rp_wp(struct device *dev, void *data)
-{
-	struct mhi_device *mhi_dev;
-	struct mhi_chan *mhi_chan;
-	struct mhi_ring *ring;
-	struct mhi_controller *mhi_cntrl;
-	int dir;
-
-	if (dev->bus != &mhi_bus_type)
-		return 0;
-
-	mhi_dev = to_mhi_device(dev);
-	mhi_cntrl = mhi_dev->mhi_cntrl;
-
-	if (mhi_dev->dev_type ==  MHI_CONTROLLER_TYPE)
-		return 0;
-
-	/* reset both channels */
-	for (dir = 0; dir < 2; dir++) {
-		mhi_chan = dir ? mhi_dev->ul_chan : mhi_dev->dl_chan;
-
-		if (!mhi_chan)
-			continue;
-
-		ring = &mhi_chan->tre_ring;
-
-		if (ring->wp >= (ring->base + ring->len))
-			printk("%s chan_name = %s rp %p wp %p\n", __func__,
-				 mhi_chan->name, ring->rp, ring->wp);
-	}
-	return 0;
-}
-
 static void mhi_reset_data_chan(struct mhi_controller *mhi_cntrl,
 				struct mhi_chan *mhi_chan)
 {
@@ -1786,10 +1737,6 @@ static void mhi_reset_data_chan(struct mhi_controller *mhi_cntrl,
 	tre_ring = &mhi_chan->tre_ring;
 	result.transaction_status = -ENOTCONN;
 	result.bytes_xferd = 0;
-
-	printk("%s rp %p wp %p\n", __func__, tre_ring->rp, tre_ring->wp);
-	device_for_each_child(mhi_cntrl->dev, NULL, mhi_test_rp_wp);
-
 	while (tre_ring->rp != tre_ring->wp) {
 		struct mhi_buf_info *buf_info = buf_ring->rp;
 
@@ -1889,8 +1836,8 @@ static void __mhi_unprepare_channel(struct mhi_controller *mhi_cntrl,
 	mhi_cntrl->wake_get(mhi_cntrl, false);
 	read_unlock_bh(&mhi_cntrl->pm_lock);
 
-	mhi_cntrl->runtime_get(mhi_cntrl);
-	mhi_cntrl->runtime_put(mhi_cntrl);
+	mhi_cntrl->runtime_get(mhi_cntrl, mhi_cntrl->priv_data);
+	mhi_cntrl->runtime_put(mhi_cntrl, mhi_cntrl->priv_data);
 	ret = mhi_send_cmd(mhi_cntrl, mhi_chan, MHI_CMD_RESET_CHAN);
 	if (ret) {
 		MHI_ERR("Failed to send reset chan cmd\n");
@@ -2148,7 +2095,7 @@ int mhi_get_remote_time_sync(struct mhi_device *mhi_dev,
 	}
 
 	/* disable link level low power modes */
-	ret = mhi_cntrl->lpm_disable(mhi_cntrl);
+	ret = mhi_cntrl->lpm_disable(mhi_cntrl, mhi_cntrl->priv_data);
 	if (ret)
 		goto error_invalid_state;
 
@@ -2160,13 +2107,13 @@ int mhi_get_remote_time_sync(struct mhi_device *mhi_dev,
 	preempt_disable();
 	local_irq_disable();
 
-	*t_host = mhi_cntrl->time_get(mhi_cntrl);
+	*t_host = mhi_cntrl->time_get(mhi_cntrl, mhi_cntrl->priv_data);
 	*t_dev = readq_relaxed_no_log(mhi_tsync->time_reg);
 
 	local_irq_enable();
 	preempt_enable();
 
-	mhi_cntrl->lpm_enable(mhi_cntrl);
+	mhi_cntrl->lpm_enable(mhi_cntrl, mhi_cntrl->priv_data);
 
 error_invalid_state:
 	mhi_cntrl->wake_put(mhi_cntrl, false);
@@ -2223,7 +2170,7 @@ int mhi_get_remote_time(struct mhi_device *mhi_dev,
 	tsync_node->mhi_dev = mhi_dev;
 
 	/* disable link level low power modes */
-	mhi_cntrl->lpm_disable(mhi_cntrl);
+	mhi_cntrl->lpm_disable(mhi_cntrl, mhi_cntrl->priv_data);
 
 	read_lock_bh(&mhi_cntrl->pm_lock);
 	if (unlikely(MHI_PM_IN_ERROR_STATE(mhi_cntrl->pm_state))) {
@@ -2245,7 +2192,7 @@ int mhi_get_remote_time(struct mhi_device *mhi_dev,
 	local_irq_disable();
 
 	tsync_node->local_time =
-		mhi_cntrl->time_get(mhi_cntrl);
+		mhi_cntrl->time_get(mhi_cntrl, mhi_cntrl->priv_data);
 	writel_relaxed_no_log(tsync_node->sequence, mhi_tsync->db);
 	/* write must go thru immediately */
 	wmb();
@@ -2259,7 +2206,7 @@ error_invalid_state:
 	if (ret)
 		kfree(tsync_node);
 	read_unlock_bh(&mhi_cntrl->pm_lock);
-	mhi_cntrl->lpm_enable(mhi_cntrl);
+	mhi_cntrl->lpm_enable(mhi_cntrl, mhi_cntrl->priv_data);
 
 error_no_mem:
 	read_lock_bh(&mhi_cntrl->pm_lock);

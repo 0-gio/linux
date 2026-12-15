@@ -706,8 +706,19 @@
 				  0x82000000 0 0x20300000 0x20300000
 				  0 0x10000000>; /* non-prefetchable memory */
 
-			interrupts = <GIC_SPI 52 IRQ_TYPE_NONE>;
-			interrupt-names = "msi";
+			interrupts = <0 52 0>, <0 416 0>, <0 417 0>,
+				     <0 418 0>, <0 419 0>, <0 420 0>,
+				     <0 421 0>, <0 422 0>, <0 423 0>,
+				     <0 424 0>, <0 425 0>, <0 426 0>,
+				     <0 427 0>, <0 428 0>, <0 429 0>,
+				     <0 430 0>, <0 431 0>;
+
+			interrupt-names = "msi", "msi_0", "msi_1",
+					  "msi_2", "msi_3", "msi_4",
+					  "msi_5", "msi_6", "msi_7",
+					  "msi_8", "msi_9", "msi_10",
+					  "msi_11", "msi_12", "msi_13",
+					  "msi_14", "msi_15";
 
 			#interrupt-cells = <1>;
 			interrupt-map-mask = <0 0 0 0x7>;
@@ -753,6 +764,9 @@
 				      "axi_s_sticky";
 
 			perst-gpio = <&tlmm 60 1>;
+
+			qcom,msi-gicm-addr = <0x0B00A040>;
+			qcom,msi-gicm-base = <0x1c0>;
 
 			status = "disabled";
 
@@ -2105,7 +2119,6 @@
 		#endif
 			qcom,bdf-addr = <0x4ABC0000 0x4ABC0000 0x4ABC0000>;
 			qcom,caldb-addr = <0x4B500000 0x4B500000 0x4B500000>;
-			qcom,caldb-size = <0x480000>;
 
 			qcom,rproc = <&qcom_q6v5_wcss>;
 			interrupts = <0 320 1>, /* o_wcss_apps_intr[0] =  */
@@ -2228,6 +2241,17 @@
 
 		wifi1: wifi1@f00000 {
 			compatible  = "qcom,cnss-qcn9000";
+
+/* No Pine attach in 256M profile */
+#if !defined(__IPQ_MEM_PROFILE_256_MB__)
+#ifdef __IPQ_MEM_PROFILE_512_MB__
+			base-addr = <0x4e300000>;
+			caldb-addr = <0x51200000>;
+#else
+			base-addr = <0x50100000>;
+			caldb-addr = <0x53000000>;
+#endif
+#endif
 			qrtr_node_id = <0x20>;
 			qca,auto-restart;
 			status = "disabled";
@@ -2359,7 +2383,7 @@
 			compatible = "qcom,scm-ipq6018";
 			smmu-state-scm-cmd-id = <0x20>;
 		};
-		qfprom_sec {
+		qfprom {
 			compatible = "qcom,qfprom-sec";
 			img-addr = <0x4A100000>;
 			img-size = <0x00500000>;

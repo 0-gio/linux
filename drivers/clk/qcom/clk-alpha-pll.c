@@ -44,8 +44,6 @@
 # define PLL_VCO_SHIFT		20
 # define PLL_VCO_MASK		0x3
 
-# define PLL_STATUS_REG_SHIFT	8
-
 #define PLL_HUAYRA_M_WIDTH		8
 #define PLL_HUAYRA_M_SHIFT		8
 #define PLL_HUAYRA_M_MASK		0xff
@@ -141,7 +139,7 @@ static int wait_for_pll(struct clk_alpha_pll *pll, u32 mask, bool inverse,
 void clk_alpha_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
 			     const struct alpha_pll_config *config)
 {
-	u32 val, val_u, mask, mask_u;
+	u32 val, mask;
 
 	regmap_write(regmap, PLL_L_REG(pll), config->l);
 	regmap_write(regmap, PLL_ALPHA_REG(pll), config->alpha);
@@ -175,16 +173,6 @@ void clk_alpha_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
 	mask |= config->alpha_mode_mask;
 
 	regmap_update_bits(regmap, PLL_USER_CTL_REG(pll), mask, val);
-
-	/* Stromer APSS PLL does not enable LOCK_DET by default, so enable it */
-	val_u = config->status_reg_val << PLL_STATUS_REG_SHIFT;
-	val_u |= config->lock_det;
-
-	mask_u = config->status_reg_mask;
-	mask_u |= config->lock_det;
-
-	if (val_u != 0)
-		regmap_update_bits(regmap, PLL_USER_CTL_U_REG(pll), mask_u, val_u);
 
 	if (config->test_ctl_val != 0)
 		regmap_write(regmap, PLL_TEST_CTL_REG(pll), config->test_ctl_val);
@@ -534,7 +522,7 @@ alpha_pll_huayra_round_rate(unsigned long rate, unsigned long prate,
 			    u32 *l, u32 *a)
 {
 	unsigned long remainder;
-	unsigned long long quotient;
+	unsigned long quotient;
 
 	quotient = rate;
 	remainder = do_div(quotient, prate);
@@ -545,7 +533,7 @@ alpha_pll_huayra_round_rate(unsigned long rate, unsigned long prate,
 		return rate;
 	}
 
-	quotient = (unsigned long long)remainder << PLL_HUAYRA_ALPHA_WIDTH;
+	quotient = remainder << PLL_HUAYRA_ALPHA_WIDTH;
 	remainder = do_div(quotient, prate);
 
 	if (remainder)
@@ -728,117 +716,6 @@ static int clk_alpha_pll_brammo_set_rate(struct clk_hw *hw, unsigned long rate,
 	return 0;
 }
 
-static unsigned long
-alpha_pll_stromer_calc_rate(u64 prate, u32 l, u64 a)
-{
-	return (prate * l) + ((prate * a) >> ALPHA_REG_BITWIDTH);
-}
-
-static unsigned long
-alpha_pll_stromer_round_rate(unsigned long rate, unsigned long prate, u32 *l, u64 *a)
-{
-	u64 remainder;
-	u64 quotient;
-
-	quotient = rate;
-	remainder = do_div(quotient, prate);
-	*l = quotient;
-
-	if (!remainder) {
-		*a = 0;
-		return rate;
-	}
-
-	quotient = remainder << ALPHA_REG_BITWIDTH;
-
-	remainder = do_div(quotient, prate);
-
-	if (remainder)
-		quotient++;
-
-	*a = quotient;
-	return alpha_pll_stromer_calc_rate(prate, *l, *a);
-}
-
-static unsigned long
-clk_alpha_pll_stromer_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
-{
-	u32 l, low, high, ctl;
-	u64 a = 0, prate = parent_rate;
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-
-	regmap_read(pll->clkr.regmap, PLL_L_REG(pll), &l);
-
-	regmap_read(pll->clkr.regmap, PLL_USER_CTL_REG(pll), &ctl);
-	if (ctl & PLL_ALPHA_EN) {
-		regmap_read(pll->clkr.regmap, PLL_ALPHA_REG(pll), &low);
-		regmap_read(pll->clkr.regmap, PLL_ALPHA_U_REG(pll),
-			    &high);
-		a = (u64)high << ALPHA_BITWIDTH | low;
-	}
-
-	return alpha_pll_stromer_calc_rate(prate, l, a);
-}
-
-static int clk_alpha_pll_stromer_determine_rate(struct clk_hw *hw,
-					 struct clk_rate_request *req)
-{
-	unsigned long rate = req->rate;
-	u32 l;
-	u64 a;
-
-	rate = alpha_pll_stromer_round_rate(rate, req->best_parent_rate, &l, &a);
-
-	return 0;
-}
-
-static int clk_alpha_pll_stromer_set_rate(struct clk_hw *hw, unsigned long rate,
-					 unsigned long prate)
-{
-	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	u32 l;
-	int ret;
-	u64 a;
-
-	rate = alpha_pll_stromer_round_rate(rate, prate, &l, &a);
-
-	/* Write desired values to registers */
-	regmap_write(pll->clkr.regmap, PLL_L_REG(pll), l);
-	regmap_write(pll->clkr.regmap, PLL_ALPHA_REG(pll), a);
-	regmap_write(pll->clkr.regmap, PLL_ALPHA_U_REG(pll),
-					a >> ALPHA_BITWIDTH);
-
-	regmap_update_bits(pll->clkr.regmap, PLL_USER_CTL_REG(pll),
-			   PLL_ALPHA_EN, PLL_ALPHA_EN);
-
-	if (!clk_hw_is_enabled(hw))
-		return 0;
-
-        /* Stromer PLL supports Dynamic programming.
-         * It allows the PLL frequency to be changed on-the-fly without first
-         * execution of a shutdown procedure followed by a bring up procedure.
-         */
-
-	regmap_update_bits(pll->clkr.regmap, PLL_MODE_REG(pll), PLL_UPDATE,
-			   PLL_UPDATE);
-	/* Make sure PLL_UPDATE request goes through */
-	mb();
-
-	/* Wait for PLL_UPDATE to be cleared */
-	ret = wait_for_pll_update(pll);
-	if (ret)
-		return ret;
-
-	/* Wait 11or more PLL clk_ref ticks[to be explored more on wait] */
-
-	/* Poll LOCK_DET for one */
-	ret = wait_for_pll_enable_lock(pll);
-	if (ret)
-		return ret;
-
-	return 0;
-}
-
 const struct clk_ops clk_alpha_pll_ops = {
 	.enable = clk_alpha_pll_enable,
 	.disable = clk_alpha_pll_disable,
@@ -878,16 +755,6 @@ const struct clk_ops clk_alpha_pll_brammo_ops = {
 	.set_rate = clk_alpha_pll_brammo_set_rate,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_brammo_ops);
-
-const struct clk_ops clk_alpha_pll_stromer_ops = {
-	.enable = clk_alpha_pll_enable,
-	.disable = clk_alpha_pll_disable,
-	.is_enabled = clk_alpha_pll_is_enabled,
-	.recalc_rate = clk_alpha_pll_stromer_recalc_rate,
-	.determine_rate = clk_alpha_pll_stromer_determine_rate,
-	.set_rate = clk_alpha_pll_stromer_set_rate,
-};
-EXPORT_SYMBOL_GPL(clk_alpha_pll_stromer_ops);
 
 static unsigned long
 clk_alpha_pll_postdiv_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)

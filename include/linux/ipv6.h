@@ -55,6 +55,19 @@ struct ipv6_devconf {
 	__s32		force_tllao;
 	__s32           ndisc_notify;
 	__s32		suppress_frag_ndisc;
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+	__s32		ndisc_mbit;
+	__s32		ndisc_obit;
+#endif
+#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
+	u8			default_gateway[64];
+#endif
+#ifdef IPV6_EXPORT_ADDRCONF_SEND_RS
+	__s32		sendrs;
+#endif	
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	/* Add by HYY, 16Apr13 */
+	char		slaac_addr[48];
+#endif
 	__s32		accept_ra_mtu;
 	struct ipv6_stable_secret {
 		bool initialized;

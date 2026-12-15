@@ -22,7 +22,9 @@
 #define BDF_TYPE_CALDATA 2
 #define BDF_TYPE_EEPROM 3
 #define CALDATA_OFFSET(addr) (addr + (128 * 1024))
-#define Q6_QDSS_ETR_SIZE_QCN9000 0x100000
+#define Q6_HOST_ADDR_SZ_QCN9000  0x2F00000
+#define Q6_CALDB_SIZE_QCN9000 0x800000
+#define Q6_CALDB_SIZE_HKCYP 0x480000
 #define QMI_HISTORY_SIZE 128
 
 /*NODE_ID_BASE is derived by qrtr_node_id in DTS + FW base node id 7 */
@@ -47,6 +49,8 @@ struct cnss_qmi_event_server_arrive_data {
 	unsigned int node;
 	unsigned int port;
 };
+extern bool daemon_support;
+extern bool cold_boot_support;
 
 #define QDSS_TRACE_SEG_LEN_MAX 32
 #define QDSS_TRACE_FILE_NAME_MAX 16

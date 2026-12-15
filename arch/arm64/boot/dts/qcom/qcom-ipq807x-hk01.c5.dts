@@ -39,7 +39,7 @@
 		ethernet2 = "/soc/dp3";
 		ethernet3 = "/soc/dp4";
 		ethernet4 = "/soc/dp5";
-		ethernet5 = "/soc/dp6";
+		ethernet5 = "/soc/dp6"; 
 	};
 
 	chosen {
@@ -104,20 +104,13 @@
 			bias-pull-up;
 			output-high;
 		};
-	};
-
-	ap2mdm_status: ap2mdm_status {
-		pins = "gpio26";
-		function = "gpio";
-		drive-strength = <8>;
-		bias-pull-up;
-		output-high;
-	};
-
-	mdm2ap_e911_status: mdm2ap_e911_status {
-		pins = "gpio33";
-		drive-strength = <8>;
-		bias-pull-down;
+		ap2mdm_status {
+			pins = "gpio26";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-pull-up;
+			output-high;
+		};
 	};
 
 	pcie_wake_pins: pcie0_wake_gpio {
@@ -140,21 +133,22 @@
 			drive-strength = <8>;
 			bias-pull-up;
 		};
+		mux_2 {
+			pins = "gpio37";
+			function = "gpio";
+			bias-pull-up;
+		};
+		mux_3 {
+			pins = "gpio44";
+			function = "gpio";
+			bias-pull-up;
+		};
 	};
 
 	uart_pins: uart_pins {
 		mux {
 			pins = "gpio23", "gpio24";
 			function = "blsp4_uart1";
-			drive-strength = <8>;
-			bias-disable;
-		};
-	};
-
-	spi_0_pins: spi_0_pins {
-		mux {
-			pins = "gpio38", "gpio39", "gpio40", "gpio41";
-			function = "blsp0_spi";
 			drive-strength = <8>;
 			bias-disable;
 		};
@@ -233,6 +227,40 @@
 		};
 	};
 
+	fan_pins: fan_pins {
+		mux {
+			pins = "gpio40", "gpio41", "gpio42";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
+	antenna_pins: antenna_pins {
+		ext_antenna_en {
+			pins = "gpio56";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
+	modem_pins: modem_pins {
+		modem_reset {
+			pins = "gpio29";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		w_disable {
+			pins = "gpio55";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
 	ledc_pins: ledc_pinmux {
 		led_clk {
 			pins = "gpio18";
@@ -256,10 +284,11 @@
 };
 
 &soc {
-	mdio@90000 {
+	mdio: mdio@90000 {
 		pinctrl-0 = <&mdio_pins>;
 		pinctrl-names = "default";
-		phy-reset-gpio = <&tlmm 37 0>;
+		phy-reset-gpio = <&tlmm 44 0 &tlmm 37 1>;
+		compatible = "qcom,ipq40xx-mdio", "qcom,qca-mdio";
 		phy0: ethernet-phy@0 {
 			reg = <0>;
 		};
@@ -273,11 +302,10 @@
 			reg = <3>;
 		};
 		phy4: ethernet-phy@4 {
-			reg = <4>;
+			reg = <28>;
 		};
 		phy5: ethernet-phy@5 {
-			compatible ="ethernet-phy-ieee802.3-c45";
-			reg = <7>;
+			reg = <4>;
 		};
 	};
 
@@ -286,10 +314,37 @@
 		switch_lan_bmp = <0x3e>; /* lan port bitmap */
 		switch_wan_bmp = <0x40>; /* wan port bitmap */
 		switch_mac_mode = <0x0>; /* mac mode for uniphy instance0*/
-		switch_mac_mode1 = <0xff>; /* mac mode for uniphy instance1*/
-		switch_mac_mode2 = <0xd>; /* mac mode for uniphy instance2*/
+		switch_mac_mode1 = <0xf>; /* mac mode for uniphy instance1*/
+		switch_mac_mode2 = <0xf>; /* mac mode for uniphy instance2*/
 		bm_tick_mode = <0>; /* bm tick mode */
 		tm_tick_mode = <0>; /* tm tick mode */
+		qcom,port_phyinfo {
+			port@0 {
+				port_id = <1>;
+				phy_address = <0>;
+			};
+			port@1 {
+				port_id = <2>;
+				phy_address = <1>;
+			};
+			port@2 {
+				port_id = <3>;
+				phy_address = <2>;
+			};
+			port@3 {
+				port_id = <4>;
+				phy_address = <3>;
+			};
+			port@4 {
+				port_id = <5>;
+				phy_address = <28>;
+				port_mac_sel="QGMAC_PORT";
+			};
+			port@5 {
+				port_id = <6>;
+				phy_address = <4>;
+			};
+		};
 		port_scheduler_resource {
 			port@0 {
 				port_id = <0>;
@@ -620,7 +675,7 @@
 		qcom,mactype = <0>;
 		local-mac-address = [000000000000];
 		qcom,link-poll = <1>;
-		qcom,phy-mdio-addr = <4>;
+		qcom,phy-mdio-addr = <28>;
 		phy-mode = "sgmii";
 	};
 
@@ -629,11 +684,91 @@
 		compatible = "qcom,nss-dp";
 		qcom,id = <6>;
 		reg = <0x3a007000 0x3fff>;
-		qcom,mactype = <1>;
+		qcom,mactype = <0>;
 		local-mac-address = [000000000000];
 		qcom,link-poll = <1>;
-		qcom,phy-mdio-addr = <7>;
+		qcom,phy-mdio-addr = <4>;
 		phy-mode = "sgmii";
+	};
+
+	gpio_keys {
+		compatible = "gpio-keys";
+
+		button@1 {
+			label = "reset";
+			linux,code = <KEY_RESTART>;
+			gpios = <&tlmm 27 GPIO_ACTIVE_LOW>;
+			linux,input-type = <1>;
+		};
+	};
+
+	fans {
+		compatible = "gpio-fan";
+		pinctrl-0 = <&fan_pins>;
+		pinctrl-names = "default";
+		fan1 {
+			label = "fan1";
+			gpios = <&tlmm 40 GPIO_ACTIVE_HIGH>;
+		};
+		fan2 {
+			label = "fan2";
+			gpios = <&tlmm 41 GPIO_ACTIVE_HIGH>;
+		};
+		fan3 {
+			label = "fan3";
+			gpios = <&tlmm 42 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+	antennas {
+		compatible = "gpio-antenna";
+		pinctrl-0 = <&antenna_pins>;
+		pinctrl-names = "default";
+		ext_antenna_en {
+			label = "ext_antenna_en";
+			gpios = <&tlmm 56 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+	modem {
+		compatible = "gpio-modem";
+		pinctrl-0 = <&modem_pins>;
+		pinctrl-names = "default";
+		modem_reset {
+			label = "modem_reset";
+			gpios = <&tlmm 29 GPIO_ACTIVE_LOW>;
+		};
+
+		w_disable {
+			label = "w_disable";
+			gpios = <&tlmm 55 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+		
+		red {
+			gpios = <&tlmm 51 GPIO_ACTIVE_HIGH>;
+			default-state = "on";
+		};
+		green {
+			gpios = <&tlmm 50 GPIO_ACTIVE_HIGH>;
+			default-state = "on";
+		};
+		blue {
+			gpios = <&tlmm 52 GPIO_ACTIVE_HIGH>;
+			default-state = "off";
+		};
+
+		yellow_mix {
+			default-state = "off";
+			virtuals = <0>, <1>, <3>;
+		};
+		blue_mix {
+			default-state = "off";
+			virtuals = <1>, <2>, <3>;
+		};
 	};
 };
 
@@ -643,22 +778,6 @@
 	status = "ok";
 };
 
-&spi_0 { /* BLSP1 QUP1 */
-	pinctrl-0 = <&spi_0_pins>;
-	pinctrl-names = "default";
-	cs-select = <0>;
-	status = "ok";
-
-	m25p80@0 {
-		#address-cells = <1>;
-		#size-cells = <1>;
-		reg = <0>;
-		compatible = "n25q128a11";
-		linux,modalias = "m25p80", "n25q128a11";
-		spi-max-frequency = <50000000>;
-		use-default-sizes;
-	};
-};
 
 &serial_blsp2 {
 	pinctrl-0 = <&hsuart_pins>;
@@ -734,13 +853,11 @@
 			"msi_5", "msi_6", "msi_7",
 			"msi_8", "msi_9", "msi_10",
 			"msi_11", "msi_12", "msi_13",
-			"msi_14", "msi_15", "wake_gpio",
-			"mdm2ap_e911";
+			"msi_14", "msi_15", "wake_gpio";
 
-	pinctrl-0 = <&pcie_wake_pins &mdm2ap_e911_status>;
-	e911-gpio =  <&tlmm 33 GPIO_ACTIVE_HIGH>;
+	pinctrl-0 = <&pcie_wake_pins>;
 	pinctrl-names = "default";
-	link_retries_count = <100>;
+	link_retries_count = <10>;
 	use_delay = <0>;
 };
 
@@ -834,8 +951,6 @@
 		ap2mdm = <26>;
 		mdm2ap = <25>;
 
-		pinctrl-0 = <&ap2mdm_status>;
-		pinctrl-names = "default";
 		/* controller specific configuration */
 		qcom,iommu-dma = "disabled";
 
@@ -1041,28 +1156,6 @@
 				mhi,lpm-notify;
 			};
 
-			mhi_chan@105 {
-				reg = <105>;
-				label = "RMNET_CTL";
-				mhi,num-elements = <128>;
-				mhi,event-ring = <10>;
-				mhi,chan-dir = <1>;
-				mhi,data-type = <1>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x4>;
-			};
-
-			mhi_chan@106 {
-				reg = <106>;
-				label = "RMNET_CTL";
-				mhi,num-elements = <128>;
-				mhi,event-ring = <11>;
-				mhi,chan-dir = <2>;
-				mhi,data-type = <0>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x4>;
-			};
-
 		};
 
 		mhi_events: mhi_events {
@@ -1168,23 +1261,27 @@
 			};
 
 			mhi_event@10 {
-				mhi,num-elements = <1024>;
-				mhi,intmod = <1>;
-				mhi,msi = <8>;
+				mhi,num-elements = <0>;
+				mhi,intmod = <0>;
+				mhi,msi = <0>;
 				mhi,chan = <105>;
-				mhi,priority = <0>;
-				mhi,brstmode = <2>;
+				mhi,priority = <1>;
+				mhi,brstmode = <3>;
 				mhi,hw-ev;
+				mhi,client-manage;
+				mhi,offload;
 			};
 
 			mhi_event@11 {
-				mhi,num-elements = <1024>;
+				mhi,num-elements = <0>;
 				mhi,intmod = <0>;
-				mhi,msi = <9>;
+				mhi,msi = <0>;
 				mhi,chan = <106>;
-				mhi,priority = <0>;
-				mhi,brstmode = <2>;
+				mhi,priority = <1>;
+				mhi,brstmode = <3>;
 				mhi,hw-ev;
+				mhi,client-manage;
+				mhi,offload;
 			};
 
 			mhi_event@12 {

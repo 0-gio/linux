@@ -276,13 +276,11 @@ config IPV6_PIMSM_V2
 	  Support for IPv6 PIM multicast routing protocol PIM-SMv2.
 	  If unsure, say N.
 
-config MAP_E_SUPPORT
-	bool "IPv6: MAP (RFC 7597) support"
-	default n
+config IPV6_ROUTER_WAN_SLAAC
+	bool "IPv6: Router WAN interfaces SLAAC support"
 	depends on IPV6
 	---help---
-	  MAP-E is a mechanism for transporting IPv4 packets across
-	  an IPv6 network using IP encapsulation.
+	  Support Stateless Address Autoconfiguration in WAN interfaces of a router.
 
 	  If unsure, say N.
 

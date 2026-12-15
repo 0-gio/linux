@@ -201,7 +201,7 @@ exit:
 static void tipc_node_calculate_timer(struct tipc_node *n, struct tipc_link *l)
 {
 	unsigned long tol = l->tolerance;
-	unsigned long intv = ((tol / 4) > 500) ? 500 : tol / 4;
+	unsigned long intv = ((tol / 4) > 5000) ? 5000 : tol / 4;
 	unsigned long keepalive_intv = msecs_to_jiffies(intv);
 
 	/* Link with lowest tolerance determines timer interval */

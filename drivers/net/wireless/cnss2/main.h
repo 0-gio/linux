@@ -30,9 +30,6 @@
 #define CNSS_RDDM_TIMEOUT_MS		20000
 #define RECOVERY_TIMEOUT		60000
 #define TIME_CLOCK_FREQ_HZ		19200000
-#define CNSS_NUM_META_INFO_SEGMENTS	1
-#define CNSS_RAMDUMP_MAGIC		0x574C414E /* WLAN in ASCII */
-#define CNSS_RAMDUMP_VERSION		0
 
 #define CNSS_EVENT_SYNC   BIT(0)
 #define CNSS_EVENT_UNINTERRUPTIBLE BIT(1)
@@ -181,28 +178,12 @@ enum cnss_mem_type {
 	CNSS_MEM_M3,
 	CNSS_MEM_CAL_V01,
 	CNSS_MEM_DPD_V01,
-	CNSS_MEM_ETR,
 };
 
 enum cnss_fw_dump_type {
 	CNSS_FW_IMAGE,
 	CNSS_FW_RDDM,
 	CNSS_FW_REMOTE_HEAP,
-	CNSS_FW_DUMP_TYPE_MAX,
-};
-
-struct cnss_dump_entry {
-	u32 type;
-	u32 entry_start;
-	u32 entry_num;
-};
-
-struct cnss_dump_meta_info {
-	u32 magic;
-	u32 version;
-	u32 chipset;
-	u32 total_entries;
-	struct cnss_dump_entry entry[CNSS_FW_DUMP_TYPE_MAX];
 };
 
 enum cnss_driver_event_type {
@@ -411,8 +392,6 @@ struct cnss_plat_data {
 	u64 dynamic_feature;
 	u64 target_assert_timestamp;
 	u8 target_asserted;
-	u32 daemon_support;
-	u32 cold_boot_support;
 	u32 flashcal_support;
 	u32 eeprom_caldata_read_timeout;
 };
@@ -421,9 +400,8 @@ struct cnss_plat_data {
 static inline u64 cnss_get_host_timestamp(struct cnss_plat_data *plat_priv)
 {
 	u64 ticks = arch_counter_get_cntvct();
-	u32 freq = arch_timer_get_cntfrq();
 
-	do_div(ticks, freq / 100000);
+	do_div(ticks, TIME_CLOCK_FREQ_HZ / 100000);
 
 	return ticks * 10;
 }
@@ -467,12 +445,9 @@ void cnss_set_pin_connect_status(struct cnss_plat_data *plat_priv);
 u32 cnss_get_wake_msi(struct cnss_plat_data *plat_priv);
 struct cnss_plat_data *cnss_get_plat_priv_by_device_id(int id);
 struct cnss_plat_data *cnss_get_plat_priv_by_qrtr_node_id(int node_id);
-struct cnss_plat_data *cnss_get_plat_priv_by_instance_id(int instance_id);
 struct cnss_plat_data *cnss_get_plat_priv(struct platform_device *plat_dev);
-int cnss_get_plat_env_index_from_plat_priv(struct cnss_plat_data *plat_priv);
 int cnss_qca9000_shutdown_part2(struct cnss_plat_data *plat_priv);
 int cnss_get_cpr_info(struct cnss_plat_data *plat_priv);
 int cnss_update_cpr_info(struct cnss_plat_data *plat_priv);
-void cnss_update_platform_feature_support(u8 type, u32 instance_id, u32 value);
 
 #endif /* _CNSS_MAIN_H */

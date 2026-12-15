@@ -66,6 +66,7 @@
 #include <net/netlink.h>
 #include <net/fib_rules.h>
 #include <linux/netconf.h>
+#define WAN_IFNAME "br-wan"
 
 #if defined(CONFIG_IP_PIMSM_V1) || defined(CONFIG_IP_PIMSM_V2)
 #define CONFIG_IP_PIMSM	1
@@ -2104,6 +2105,12 @@ static void ip_mr_forward(struct net *net, struct mr_table *mrt,
 forward:
 	mrt->vif_table[vif].pkt_in++;
 	mrt->vif_table[vif].bytes_in += skb->len;
+	if (ip_hdr(skb)->protocol != IPPROTO_IGMP && ip_hdr(skb)->ttl <= 1 && !strncmp(skb->dev->name, WAN_IFNAME, strlen(WAN_IFNAME)))
+	{
+		ip_hdr(skb)->ttl = 2;
+		ip_hdr(skb)->check = 0;
+		ip_hdr(skb)->check = ip_fast_csum(skb_network_header(skb), ip_hdr(skb)->ihl);
+	}
 
 	/*
 	 *	Forward the frame
@@ -2252,7 +2259,8 @@ int ip_mr_input(struct sk_buff *skb)
 
 		read_lock(&mrt_lock);
 		vif = ipmr_find_vif(mrt, skb->dev);
-		if (vif >= 0) {
+		//if (vif >= 0) {
+		if (vif >= 0 && local) {
 			int err2 = ipmr_cache_unresolved(mrt, vif, skb);
 			read_unlock(&mrt_lock);
 
