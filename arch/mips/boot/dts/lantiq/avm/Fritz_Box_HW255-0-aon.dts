@@ -1,3 +1,0 @@
-/dts-v1/;
-#include "hw255-0.dtsi"
-#include "unodue-aon.dtsi"

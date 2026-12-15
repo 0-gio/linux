@@ -4,6 +4,13 @@
 
 menu "Character devices"
 
+# AVM(begin)
+source "drivers/char/avm_power/Kconfig"
+source "drivers/char/avm_new/Kconfig"
+source "drivers/char/avm_net_trace/Kconfig"
+source "drivers/char/tffs/Kconfig"
+# AVM(end)
+
 source "drivers/tty/Kconfig"
 
 config DEVMEM
@@ -47,6 +54,8 @@ config SGI_MBCS
          say Y or M here, otherwise say N.
 
 source "drivers/tty/serial/Kconfig"
+
+source "drivers/char/diag/Kconfig"
 
 config TTY_PRINTK
 	tristate "TTY driver to output user messages via printk"
@@ -178,20 +187,6 @@ config IBM_BSR
 	  of threads across a large system which avoids bouncing a cacheline
 	  between several cores on a system
 
-config POWERNV_OP_PANEL
-	tristate "IBM POWERNV Operator Panel Display support"
-	depends on PPC_POWERNV
-	default m
-	help
-	  If you say Y here, a special character device node, /dev/op_panel,
-	  will be created which exposes the operator panel display on IBM
-	  Power Systems machines with FSPs.
-
-	  If you don't require access to the operator panel display from user
-	  space, say N.
-
-	  If unsure, say M here to build it as a module called powernv-op-panel.
-
 source "drivers/char/ipmi/Kconfig"
 
 config DS1620
@@ -293,7 +288,8 @@ if RTC_LIB=n
 
 config RTC
 	tristate "Enhanced Real Time Clock Support (legacy PC RTC driver)"
-	depends on ALPHA || (MIPS && MACH_LOONGSON64)
+	depends on !PPC && !PARISC && !IA64 && !M68K && !SPARC && !FRV \
+			&& !ARM && !SUPERH && !S390 && !AVR32 && !BLACKFIN && !UML
 	---help---
 	  If you say Y here and create a character special file /dev/rtc with
 	  major number 10 and minor number 135 using mknod ("man mknod"), you
@@ -338,6 +334,31 @@ config JS_RTC
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called js-rtc.
+
+config GEN_RTC
+	tristate "Generic /dev/rtc emulation"
+	depends on RTC!=y && !IA64 && !ARM && !M32R && !MIPS && !SPARC && !FRV && !S390 && !SUPERH && !AVR32 && !BLACKFIN && !UML
+	---help---
+	  If you say Y here and create a character special file /dev/rtc with
+	  major number 10 and minor number 135 using mknod ("man mknod"), you
+	  will get access to the real time clock (or hardware clock) built
+	  into your computer.
+
+	  It reports status information via the file /proc/driver/rtc and its
+	  behaviour is set by various ioctls on /dev/rtc. If you enable the
+	  "extended RTC operation" below it will also provide an emulation
+	  for RTC_UIE which is required by some programs and may improve
+	  precision in some cases.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called genrtc.
+
+config GEN_RTC_X
+	bool "Extended RTC operation"
+	depends on GEN_RTC
+	help
+	  Provides an emulation for RTC_UIE which is required by some programs
+	  and may improve precision of the generic RTC support in some cases.
 
 config EFI_RTC
 	bool "EFI Real Time Clock Services"
@@ -578,13 +599,15 @@ config DEVPORT
 	  Say Y here if you want to support the /dev/port device. The /dev/port
 	  device is similar to /dev/mem, but for I/O ports.
 
-source "drivers/char/tffs/Kconfig"
-
-source "drivers/char/avm_new/Kconfig"
-source "drivers/char/avm_net_trace/Kconfig"
-source "drivers/char/avm_power/Kconfig"
-
 source "drivers/s390/char/Kconfig"
+
+config RAMOOPS
+	tristate "Log panic/oops to a RAM buffer"
+	depends on HAS_IOMEM
+	default n
+	help
+	  This enables panic and oops messages to be logged to a circular
+	  buffer in RAM where it can be read back at some later point.
 
 config TILE_SROM
 	bool "Character-device access via hypervisor to the Tilera SPI ROM"
@@ -599,64 +622,22 @@ config TILE_SROM
 
 source "drivers/char/xillybus/Kconfig"
 
-config RANDOM_TRUST_CPU
-	bool "Initialize RNG using CPU RNG instructions"
-	default y
-	depends on ARCH_RANDOM
+config MSM_SMD_PKT
+	bool "Enable device interface for some SMD packet ports"
+	default n
+	depends on MSM_SMD
 	help
-	  Initialize the RNG using random numbers supplied by the CPU's
-	  RNG instructions (e.g. RDRAND), if supported and available. These
-	  random numbers are never used directly, but are rather hashed into
-	  the main input pool, and this happens regardless of whether or not
-	  this option is enabled. Instead, this option controls whether the
-	  they are credited and hence can initialize the RNG. Additionally,
-	  other sources of randomness are always used, regardless of this
-	  setting.  Enabling this implies trusting that the CPU can supply high
-	  quality and non-backdoored random numbers.
+	  Enables userspace clients to read and write to some packet SMD
+	  ports via device interface for MSM chipset.
 
-	  Say Y here unless you have reason to mistrust your CPU or believe
-	  its RNG facilities may be faulty. This may also be configured at
-	  boot time with "random.trust_cpu=on/off".
-
-config RANDOM_TRUST_BOOTLOADER
-	bool "Initialize RNG using bootloader-supplied seed"
-	default y
+config MSM_ADSPRPC
+	tristate "QTI ADSP RPC driver"
+	depends on (MSM_GLINK || RPMSG) && ION_MSM
+	select QTI_ADSPRPC_LOADER
+	default n
 	help
-	  Initialize the RNG using a seed supplied by the bootloader or boot
-	  environment (e.g. EFI or a bootloader-generated device tree). This
-	  seed is not used directly, but is rather hashed into the main input
-	  pool, and this happens regardless of whether or not this option is
-	  enabled. Instead, this option controls whether the seed is credited
-	  and hence can initialize the RNG. Additionally, other sources of
-	  randomness are always used, regardless of this setting. Enabling
-	  this implies trusting that the bootloader can supply high quality and
-	  non-backdoored seeds.
-
-	  Say Y here unless you have reason to mistrust your bootloader or
-	  believe its RNG facilities may be faulty. This may also be configured
-	  at boot time with "random.trust_bootloader=on/off".
-
-config LTQ_MPS2
-	tristate "Lantiq mps2 driver"
-	depends on SOC_GRX500||SOC_TYPE_GRX500_TEP
-	default y
-	---help---
-	  Turn on this option to enable mps2 driver.
-
-config LTQ_ICC
-	tristate "Lantiq icc driver"
-	depends on LTQ_MPS2
-	default y
-	---help---
-	  Turn on this option to enable icc driver.
-
-config LTQ_SYSTEM_RESET
-	tristate "Lantiq system reset driver (DEPRECATED)"
-	depends on LTQ_ICC
-	default y
-	---help---
-	  Turn on this option to enable system reset driver.
-	  This driver is deprecated. Use standard linux reset
-	  interface with INTEL_SYSCON_RESET instead.
-
+          Provides a communication mechanism that allows clients to
+          make remote method invocations across processor boundary to
+          applications on DSP processor.
 endmenu
+

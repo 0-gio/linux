@@ -40,17 +40,17 @@
 #include <linux/spi/flash.h>
 
 #include <mach/common.h>
-#include "cp_intc.h"
+#include <mach/cp_intc.h>
 #include <mach/da8xx.h>
 #include <mach/mux.h>
-#include "sram.h"
+#include <mach/sram.h>
 
 #include <asm/mach-types.h>
 #include <asm/mach/arch.h>
 #include <asm/system_info.h>
 
-#include <media/i2c/tvp514x.h>
-#include <media/i2c/adv7343.h>
+#include <media/tvp514x.h>
+#include <media/adv7343.h>
 
 #define DA850_EVM_PHY_ID		"davinci_mdio-0:00"
 #define DA850_LCD_PWR_PIN		GPIO_TO_PIN(2, 8)
@@ -1043,12 +1043,10 @@ static int __init da850_evm_config_emac(void)
 	int ret;
 	u32 val;
 	struct davinci_soc_info *soc_info = &davinci_soc_info;
-	u8 rmii_en;
+	u8 rmii_en = soc_info->emac_pdata->rmii_en;
 
 	if (!machine_is_davinci_da850_evm())
 		return 0;
-
-	rmii_en = soc_info->emac_pdata->rmii_en;
 
 	cfg_chip3_base = DA8XX_SYSCFG0_VIRT(DA8XX_CFGCHIP3_REG);
 

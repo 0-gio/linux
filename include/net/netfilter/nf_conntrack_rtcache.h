@@ -10,13 +10,15 @@ struct nf_conn_dst_cache {
 #if IS_ENABLED(CONFIG_NF_CONNTRACK_IPV6)
 	u32 cookie;
 #endif
+
 };
 
 struct nf_conn_rtcache {
 	struct nf_conn_dst_cache cached_dst[IP_CT_DIR_MAX];
 };
 
-static inline struct nf_conn_rtcache *nf_ct_rtcache_find(const struct nf_conn *ct)
+static inline
+struct nf_conn_rtcache *nf_ct_rtcache_find(const struct nf_conn *ct)
 {
 #if IS_ENABLED(CONFIG_NF_CONNTRACK_RTCACHE)
 	return nf_ct_ext_find(ct, NF_CT_EXT_RTCACHE);

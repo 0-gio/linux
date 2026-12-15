@@ -37,9 +37,6 @@
 #include <linux/jiffies.h>
 #include <linux/random.h>
 #include <linux/sched.h>
-#include <linux/bitops.h>
-#include <linux/slab.h>
-#include <linux/notifier.h>
 #include <asm/unaligned.h>
 
 /**
@@ -124,7 +121,6 @@ void prandom_seed_full_state(struct rnd_state __percpu *pcpu_state)
 		prandom_warmup(state);
 	}
 }
-EXPORT_SYMBOL(prandom_seed_full_state);
 
 #ifdef CONFIG_RANDOM32_SELFTEST
 static struct prandom_test1 {
@@ -337,7 +333,7 @@ struct siprand_state {
 	unsigned long v3;
 };
 
-static DEFINE_PER_CPU(struct siprand_state, net_rand_state) __latent_entropy;
+static DEFINE_PER_CPU(struct siprand_state, net_rand_state);
 
 /*
  * This is the core CPRNG function.  As "pseudorandom", this is not used
@@ -546,11 +542,9 @@ static void prandom_reseed(unsigned long dontcare)
  * To avoid worrying about whether it's safe to delay that interrupt
  * long enough to seed all CPUs, just schedule an immediate timer event.
  */
-static int prandom_timer_start(struct notifier_block *nb,
-			       unsigned long action, void *data)
+static void prandom_timer_start(struct random_ready_callback *unused)
 {
 	mod_timer(&seed_timer, jiffies);
-	return 0;
 }
 
 /*
@@ -559,13 +553,13 @@ static int prandom_timer_start(struct notifier_block *nb,
  */
 static int __init prandom_init_late(void)
 {
-	static struct notifier_block random_ready = {
-		.notifier_call = prandom_timer_start
+	static struct random_ready_callback random_ready = {
+		.func = prandom_timer_start
 	};
-	int ret = register_random_ready_notifier(&random_ready);
+	int ret = add_random_ready_callback(&random_ready);
 
 	if (ret == -EALREADY) {
-		prandom_timer_start(&random_ready, 0, NULL);
+		prandom_timer_start(&random_ready);
 		ret = 0;
 	}
 	return ret;

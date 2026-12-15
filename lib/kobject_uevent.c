@@ -432,7 +432,7 @@ int broadcast_uevent(struct sk_buff *skb, __u32 pid, __u32 group,
 
 	/* send netlink message */
 	mutex_lock(&uevent_sock_mutex);
-	list_for_each_entry (ue_sk, &uevent_sock_list, list) {
+	list_for_each_entry(ue_sk, &uevent_sock_list, list) {
 		struct sock *uevent_sock = ue_sk->sk;
 		struct sk_buff *skb2;
 
