@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2011 Atheros Communications Inc.
+ * Copyright (c) 2010 Atheros Communications Inc.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -14,13 +14,11 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
 #include "htc.h"
 
 static int htc_issue_send(struct htc_target *target, struct sk_buff* skb,
-			  u16 len, u8 flags, u8 epid)
-
+			  u16 len, u8 flags, u8 epid,
+			  struct ath9k_htc_tx_ctl *tx_ctl)
 {
 	struct htc_frame_hdr *hdr;
 	struct htc_endpoint *endpoint = &target->endpoint[epid];
@@ -32,8 +30,8 @@ static int htc_issue_send(struct htc_target *target, struct sk_buff* skb,
 	hdr->flags = flags;
 	hdr->payload_len = cpu_to_be16(len);
 
-	status = target->hif->send(target->hif_dev, endpoint->ul_pipeid, skb);
-
+	status = target->hif->send(target->hif_dev, endpoint->ul_pipeid, skb,
+				   tx_ctl);
 	return status;
 }
 
@@ -114,9 +112,6 @@ static void htc_process_conn_rsp(struct htc_target *target,
 
 	if (svc_rspmsg->status == HTC_SERVICE_SUCCESS) {
 		epid = svc_rspmsg->endpoint_id;
-		if (epid < 0 || epid >= ENDPOINT_MAX)
-			return;
-
 		service_id = be16_to_cpu(svc_rspmsg->service_id);
 		max_msglen = be16_to_cpu(svc_rspmsg->max_msg_len);
 		endpoint = &target->endpoint[epid];
@@ -149,8 +144,7 @@ static int htc_config_pipe_credits(struct htc_target *target)
 {
 	struct sk_buff *skb;
 	struct htc_config_pipe_msg *cp_msg;
-	int ret;
-	unsigned long time_left;
+	int ret, time_left;
 
 	skb = alloc_skb(50 + sizeof(struct htc_frame_hdr), GFP_ATOMIC);
 	if (!skb) {
@@ -168,7 +162,7 @@ static int htc_config_pipe_credits(struct htc_target *target)
 
 	target->htc_flags |= HTC_OP_CONFIG_PIPE_CREDITS;
 
-	ret = htc_issue_send(target, skb, skb->len, 0, ENDPOINT0);
+	ret = htc_issue_send(target, skb, skb->len, 0, ENDPOINT0, NULL);
 	if (ret)
 		goto err;
 
@@ -188,8 +182,7 @@ static int htc_setup_complete(struct htc_target *target)
 {
 	struct sk_buff *skb;
 	struct htc_comp_msg *comp_msg;
-	int ret = 0;
-	unsigned long time_left;
+	int ret = 0, time_left;
 
 	skb = alloc_skb(50 + sizeof(struct htc_frame_hdr), GFP_ATOMIC);
 	if (!skb) {
@@ -204,7 +197,7 @@ static int htc_setup_complete(struct htc_target *target)
 
 	target->htc_flags |= HTC_OP_START_WAIT;
 
-	ret = htc_issue_send(target, skb, skb->len, 0, ENDPOINT0);
+	ret = htc_issue_send(target, skb, skb->len, 0, ENDPOINT0, NULL);
 	if (ret)
 		goto err;
 
@@ -241,8 +234,7 @@ int htc_connect_service(struct htc_target *target,
 	struct sk_buff *skb;
 	struct htc_endpoint *endpoint;
 	struct htc_conn_svc_msg *conn_msg;
-	int ret;
-	unsigned long time_left;
+	int ret, time_left;
 
 	/* Find an available endpoint */
 	endpoint = get_next_avail_ep(target->endpoint);
@@ -276,7 +268,7 @@ int htc_connect_service(struct htc_target *target,
 	conn_msg->dl_pipeid = endpoint->dl_pipeid;
 	conn_msg->ul_pipeid = endpoint->ul_pipeid;
 
-	ret = htc_issue_send(target, skb, skb->len, 0, ENDPOINT0);
+	ret = htc_issue_send(target, skb, skb->len, 0, ENDPOINT0, NULL);
 	if (ret)
 		goto err;
 
@@ -294,33 +286,35 @@ err:
 	return ret;
 }
 
-int htc_send(struct htc_target *target, struct sk_buff *skb)
+int htc_send(struct htc_target *target, struct sk_buff *skb,
+	     enum htc_endpoint_id epid, struct ath9k_htc_tx_ctl *tx_ctl)
 {
-	struct ath9k_htc_tx_ctl *tx_ctl;
-
-	tx_ctl = HTC_SKB_CB(skb);
-	return htc_issue_send(target, skb, skb->len, 0, tx_ctl->epid);
-}
-
-int htc_send_epid(struct htc_target *target, struct sk_buff *skb,
-		  enum htc_endpoint_id epid)
-{
-	return htc_issue_send(target, skb, skb->len, 0, epid);
+	return htc_issue_send(target, skb, skb->len, 0, epid, tx_ctl);
 }
 
 void htc_stop(struct htc_target *target)
 {
-	target->hif->stop(target->hif_dev);
+	enum htc_endpoint_id epid;
+	struct htc_endpoint *endpoint;
+
+	for (epid = ENDPOINT0; epid < ENDPOINT_MAX; epid++) {
+		endpoint = &target->endpoint[epid];
+		if (endpoint->service_id != 0)
+			target->hif->stop(target->hif_dev, endpoint->ul_pipeid);
+	}
 }
 
 void htc_start(struct htc_target *target)
 {
-	target->hif->start(target->hif_dev);
-}
+	enum htc_endpoint_id epid;
+	struct htc_endpoint *endpoint;
 
-void htc_sta_drain(struct htc_target *target, u8 idx)
-{
-	target->hif->sta_drain(target->hif_dev, idx);
+	for (epid = ENDPOINT0; epid < ENDPOINT_MAX; epid++) {
+		endpoint = &target->endpoint[epid];
+		if (endpoint->service_id != 0)
+			target->hif->start(target->hif_dev,
+					   endpoint->ul_pipeid);
+	}
 }
 
 void ath9k_htc_txcompletion_cb(struct htc_target *htc_handle,
@@ -350,44 +344,16 @@ void ath9k_htc_txcompletion_cb(struct htc_target *htc_handle,
 			endpoint->ep_callbacks.tx(endpoint->ep_callbacks.priv,
 						  skb, htc_hdr->endpoint_id,
 						  txok);
-		} else {
-			kfree_skb(skb);
 		}
 	}
 
 	return;
 ret:
-	kfree_skb(skb);
-}
-
-static void ath9k_htc_fw_panic_report(struct htc_target *htc_handle,
-				      struct sk_buff *skb)
-{
-	uint32_t *pattern = (uint32_t *)skb->data;
-
-	switch (*pattern) {
-	case 0x33221199:
-		{
-		struct htc_panic_bad_vaddr *htc_panic;
-		htc_panic = (struct htc_panic_bad_vaddr *) skb->data;
-		dev_err(htc_handle->dev, "ath: firmware panic! "
-			"exccause: 0x%08x; pc: 0x%08x; badvaddr: 0x%08x.\n",
-			htc_panic->exccause, htc_panic->pc,
-			htc_panic->badvaddr);
-		break;
-		}
-	case 0x33221299:
-		{
-		struct htc_panic_bad_epid *htc_panic;
-		htc_panic = (struct htc_panic_bad_epid *) skb->data;
-		dev_err(htc_handle->dev, "ath: firmware panic! "
-			"bad epid: 0x%08x\n", htc_panic->epid);
-		break;
-		}
-	default:
-		dev_err(htc_handle->dev, "ath: uknown panic pattern!\n");
-		break;
-	}
+	/* HTC-generated packets are freed here. */
+	if (htc_hdr && htc_hdr->endpoint_id != ENDPOINT0)
+		dev_kfree_skb_any(skb);
+	else
+		kfree_skb(skb);
 }
 
 /*
@@ -411,13 +377,7 @@ void ath9k_htc_rx_msg(struct htc_target *htc_handle,
 	htc_hdr = (struct htc_frame_hdr *) skb->data;
 	epid = htc_hdr->endpoint_id;
 
-	if (epid == 0x99) {
-		ath9k_htc_fw_panic_report(htc_handle, skb);
-		kfree_skb(skb);
-		return;
-	}
-
-	if (epid < 0 || epid >= ENDPOINT_MAX) {
+	if (epid >= ENDPOINT_MAX) {
 		if (pipe_id != USB_REG_IN_PIPE)
 			dev_kfree_skb_any(skb);
 		else
@@ -473,8 +433,11 @@ struct htc_target *ath9k_htc_hw_alloc(void *hif_handle,
 	struct htc_target *target;
 
 	target = kzalloc(sizeof(struct htc_target), GFP_KERNEL);
-	if (!target)
+	if (!target) {
+		printk(KERN_ERR "Unable to allocate memory for"
+			"target device\n");
 		return NULL;
+	}
 
 	init_completion(&target->target_wait);
 	init_completion(&target->cmd_wait);
@@ -503,7 +466,7 @@ int ath9k_htc_hw_init(struct htc_target *target,
 		      char *product, u32 drv_info)
 {
 	if (ath9k_htc_probe_device(target, dev, devid, product, drv_info)) {
-		pr_err("Failed to initialize the device\n");
+		printk(KERN_ERR "Failed to initialize the device\n");
 		return -ENODEV;
 	}
 

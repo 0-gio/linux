@@ -23,6 +23,7 @@
 
 #include <linux/module.h>
 #include <linux/types.h>
+#include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/ioport.h>
@@ -43,6 +44,8 @@ struct platram_info {
 	struct device		*dev;
 	struct mtd_info		*mtd;
 	struct map_info		 map;
+	struct mtd_partition	*partitions;
+	bool			free_partitions;
 	struct resource		*area;
 	struct platdata_mtd_ram	*pdata;
 };
@@ -54,7 +57,7 @@ struct platram_info {
 
 static inline struct platram_info *to_platram_info(struct platform_device *dev)
 {
-	return platform_get_drvdata(dev);
+	return (struct platram_info *)platform_get_drvdata(dev);
 }
 
 /* platram_setrw
@@ -83,13 +86,22 @@ static int platram_remove(struct platform_device *pdev)
 {
 	struct platram_info *info = to_platram_info(pdev);
 
+	platform_set_drvdata(pdev, NULL);
+
 	dev_dbg(&pdev->dev, "removing device\n");
 
 	if (info == NULL)
 		return 0;
 
 	if (info->mtd) {
-		mtd_device_unregister(info->mtd);
+#ifdef CONFIG_MTD_PARTITIONS
+		if (info->partitions) {
+			del_mtd_partitions(info->mtd);
+			if (info->free_partitions)
+				kfree(info->partitions);
+		}
+#endif
+		del_mtd_device(info->mtd);
 		map_destroy(info->mtd);
 	}
 
@@ -127,16 +139,17 @@ static int platram_probe(struct platform_device *pdev)
 
 	dev_dbg(&pdev->dev, "probe entered\n");
 
-	if (dev_get_platdata(&pdev->dev) == NULL) {
+	if (pdev->dev.platform_data == NULL) {
 		dev_err(&pdev->dev, "no platform data supplied\n");
 		err = -ENOENT;
 		goto exit_error;
 	}
 
-	pdata = dev_get_platdata(&pdev->dev);
+	pdata = pdev->dev.platform_data;
 
 	info = kzalloc(sizeof(*info), GFP_KERNEL);
 	if (info == NULL) {
+		dev_err(&pdev->dev, "no memory for flash info\n");
 		err = -ENOMEM;
 		goto exit_error;
 	}
@@ -195,7 +208,7 @@ static int platram_probe(struct platform_device *pdev)
 	 * supplied by the platform_data struct */
 
 	if (pdata->map_probes) {
-		const char * const *map_probes = pdata->map_probes;
+		const char **map_probes = pdata->map_probes;
 
 		for ( ; !info->mtd && *map_probes; map_probes++)
 			info->mtd = do_map_probe(*map_probes , &info->map);
@@ -210,27 +223,39 @@ static int platram_probe(struct platform_device *pdev)
 		goto exit_free;
 	}
 
+	info->mtd->owner = THIS_MODULE;
 	info->mtd->dev.parent = &pdev->dev;
 
 	platram_setrw(info, PLATRAM_RW);
 
-	/* check to see if there are any available partitions, or whether
+	/* check to see if there are any available partitions, or wether
 	 * to add this device whole */
 
-	err = mtd_device_parse_register(info->mtd, pdata->probes, NULL,
-					pdata->partitions,
-					pdata->nr_partitions);
-	if (!err)
-		dev_info(&pdev->dev, "registered mtd device\n");
-
-	if (pdata->nr_partitions) {
-		/* add the whole device. */
-		err = mtd_device_register(info->mtd, NULL, 0);
-		if (err) {
-			dev_err(&pdev->dev,
-				"failed to register the entire device\n");
+#ifdef CONFIG_MTD_PARTITIONS
+	if (!pdata->nr_partitions) {
+		/* try to probe using the supplied probe type */
+		if (pdata->probes) {
+			err = parse_mtd_partitions(info->mtd, pdata->probes,
+					   &info->partitions, 0);
+			info->free_partitions = 1;
+			if (err > 0)
+				err = add_mtd_partitions(info->mtd,
+					info->partitions, err);
 		}
 	}
+	/* use the static mapping */
+	else
+		err = add_mtd_partitions(info->mtd, pdata->partitions,
+				pdata->nr_partitions);
+#endif /* CONFIG_MTD_PARTITIONS */
+
+	if (add_mtd_device(info->mtd)) {
+		dev_err(&pdev->dev, "add_mtd_device() failed\n");
+		err = -ENOMEM;
+	}
+
+	if (!err)
+		dev_info(&pdev->dev, "registered mtd device\n");
 
 	return err;
 
@@ -250,10 +275,25 @@ static struct platform_driver platram_driver = {
 	.remove		= platram_remove,
 	.driver		= {
 		.name	= "mtd-ram",
+		.owner	= THIS_MODULE,
 	},
 };
 
-module_platform_driver(platram_driver);
+/* module init/exit */
+
+static int __init platram_init(void)
+{
+	printk("Generic platform RAM MTD, (c) 2004 Simtec Electronics\n");
+	return platform_driver_register(&platram_driver);
+}
+
+static void __exit platram_exit(void)
+{
+	platform_driver_unregister(&platram_driver);
+}
+
+module_init(platram_init);
+module_exit(platram_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Ben Dooks <ben@simtec.co.uk>");

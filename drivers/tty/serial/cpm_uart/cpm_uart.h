@@ -1,4 +1,6 @@
 /*
+ *  linux/drivers/serial/cpm_uart.h
+ *
  *  Driver for CPM (SCC/SMC) serial ports
  *
  *  Copyright (C) 2004 Freescale Semiconductor, Inc.
@@ -19,7 +21,7 @@
 
 #if defined(CONFIG_CPM2)
 #include "cpm_uart_cpm2.h"
-#elif defined(CONFIG_CPM1)
+#elif defined(CONFIG_8xx)
 #include "cpm_uart_cpm1.h"
 #endif
 

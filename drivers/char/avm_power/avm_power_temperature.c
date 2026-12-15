@@ -62,8 +62,6 @@ static const enum kpi_reducer kpi_temp_reducers[] = {
 	KPI_REDUCER_MIN,
 	KPI_REDUCER_MAX,
 	KPI_REDUCER_AVG,
-	KPI_REDUCER_VARIANCE,
-	KPI_REDUCER_MEDIAN,
 	_KPI_REDUCER_BOTTOM_,
 };
 

@@ -13,11 +13,6 @@
 #include <linux/proc_fs.h>
 #include <linux/kallsyms.h>
 #include <linux/jiffies.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
-#include <linux/sched/cputime.h>
-#include <linux/sched/loadavg.h>
-#include <linux/sched/signal.h>
-#endif
 
 
 #pragma GCC pop_options
@@ -74,18 +69,6 @@ void get_avenrun(unsigned long *loads, unsigned long offset, int shift)
 	loads[2] = (avenrun[2] + offset) << shift;
 }
 #endif/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32) ---*/
-
-#if KERNEL_VERSION(4, 14, 0) <= LINUX_VERSION_CODE
-#define global_page_state(a) global_zone_page_state(a)
-#endif
-
-#if KERNEL_VERSION(4, 11, 0) <= LINUX_VERSION_CODE
-#define cputime_t u64
-#define jiffies_to_cputime(j) jiffies_to_nsecs(j)
-#define div_cputime(a, b) div64_u64(a, b)
-#else
-#define div_cputime(a, b) ((a) / (b))
-#endif
 
 #if KERNEL_VERSION(3, 8, 0) > LINUX_VERSION_CODE
 #define task_cputime_adjusted(a, b, c) task_times(a, b, c)
@@ -358,11 +341,11 @@ static char *process_runtime(char *txt, int txt_len)
 		return txt;
 	}
 	measure_cputime *= num_possible_cpus(); /* normed for all cpus */
-	sum_percent  = div_cputime(ao.sum_runtime * 100, measure_cputime);
+	sum_percent  = (ao.sum_runtime * 100) / measure_cputime;
 	if (sum_percent == 0) {
 		return txt;
 	}
-	max_percent  = div_cputime(ao.max_runtime * 100, measure_cputime);
+	max_percent  = (ao.max_runtime * 100) / measure_cputime;
 
 	snprintf(txt, txt_len, " task runtime:%u%% max:%s %u%% ",
 		 sum_percent, ao.max_runtask->comm, max_percent);

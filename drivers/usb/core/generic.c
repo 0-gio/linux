@@ -20,8 +20,6 @@
 #include <linux/usb.h>
 #include <linux/usb/hcd.h>
 #include "usb.h"
-
-/* == 20160302 AVM/VGJ - CHANGESET: AVM Power Meter for DWC3 USB Controller == */
 #ifdef CONFIG_AVM_POWERMETER
 #include <avm/power/power.h>
 #include <linux/avm_hw_config.h>
@@ -52,9 +50,6 @@ int usb_choose_configuration(struct usb_device *udev)
 	int num_configs;
 	int insufficient_power = 0;
 	struct usb_host_config *c, *best;
-
-	if (usb_device_is_owned(udev))
-		return 0;
 
 	best = NULL;
 	c = udev->config;
@@ -106,39 +101,28 @@ int usb_choose_configuration(struct usb_device *udev)
 		 */
 
 		/* Rule out configs that draw too much bus current */
-		if (usb_get_max_power(udev, c) > udev->bus_mA) {
+		if (c->desc.bMaxPower * 2 > udev->bus_mA) {
 			insufficient_power++;
 			continue;
 		}
-/* == 20160302 AVM/VGJ - CHANGESET: AVM Power Meter for DWC3 USB Controller == */
-#if defined(CONFIG_AVM_POWERMETER) && defined(CONFIG_USB_DWC3_HOST)
-		if (udev->level == 1) {
-			unsigned nextmA;
-			unsigned avm_powerdevice;
 
-			if (udev->speed == USB_SPEED_SUPER) {
-				nextmA = (c->desc.bMaxPower * 8);
-				if (nextmA <= 150) {
-					nextmA = 150;
-				}
-			} else {
-				nextmA = (c->desc.bMaxPower * 2);
-				/* A device should display at least 100 mA in AVM_POWERMETER */
-				if (nextmA < 100) {
-					nextmA = 100;
-				}
+#if defined(CONFIG_AVM_POWERMETER)
+		if (udev->level == 1) {
+			unsigned nextmA = (c->desc.bMaxPower * 2);
+			/* A device should display at least 100 mA in AVM_POWERMETER */
+			if (nextmA < 100) {
+				nextmA = 100;
 			}
 
-			// Buses 1 and 2 belong to one port and buses 3 and 4 to the other
-			avm_powerdevice = (udev->bus->busnum < 3) ?
-						  powerdevice_usb_host :
-						  powerdevice_usb_host2;
-			printk(KERN_INFO
-			       "Bus#%u config: AVM Powermeter changed to %u mA\n",
-			       udev->bus->busnum, nextmA);
-			PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+			{
+				unsigned avm_powerdevice;
+				avm_powerdevice = (udev->bus->busnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
+				printk (KERN_INFO "Bus#%u config: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+				PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+			}
 		}
 #endif // CONFIG_AVM_POWERMETER
+
 		/* When the first config's first interface is one of Microsoft's
 		 * pet nonstandard Ethernet-over-USB protocols, ignore it unless
 		 * this kernel has enabled the necessary host side driver.
@@ -189,7 +173,6 @@ int usb_choose_configuration(struct usb_device *udev)
 	}
 	return i;
 }
-EXPORT_SYMBOL_GPL(usb_choose_configuration);
 
 static int generic_probe(struct usb_device *udev)
 {
@@ -198,9 +181,11 @@ static int generic_probe(struct usb_device *udev)
 	/* Choose and set the configuration.  This registers the interfaces
 	 * with the driver core and lets interface drivers bind to them.
 	 */
-	if (udev->authorized == 0)
+	if (usb_device_is_owned(udev))
+		;		/* Don't configure if the device is owned */
+	else if (udev->authorized == 0)
 		dev_err(&udev->dev, "Device is not authorized for usage\n");
-#if 1 /* == 2016022 AVM/VGJ - CHANGESET: noprobe Extension for AURA == */
+#if 1 /* == 20101129 AVM/WK Extension  == */
 	else if (udev->noprobe)
 		dev_err(&udev->dev, "Probing is disabled for this device\n");
 #endif
@@ -208,7 +193,7 @@ static int generic_probe(struct usb_device *udev)
 		c = usb_choose_configuration(udev);
 		if (c >= 0) {
 			err = usb_set_configuration(udev, c);
-			if (err && err != -ENODEV) {
+			if (err) {
 				dev_err(&udev->dev, "can't set config #%d, error %d\n",
 					c, err);
 				/* This need not be fatal.  The user can try to
@@ -246,13 +231,8 @@ static int generic_suspend(struct usb_device *udev, pm_message_t msg)
 	if (!udev->parent)
 		rc = hcd_bus_suspend(udev, msg);
 
-	/*
-	 * Non-root USB2 devices don't need to do anything for FREEZE
-	 * or PRETHAW. USB3 devices don't support global suspend and
-	 * needs to be selectively suspended.
-	 */
-	else if ((msg.event == PM_EVENT_FREEZE || msg.event == PM_EVENT_PRETHAW)
-		 && (udev->speed < USB_SPEED_SUPER))
+	/* Non-root devices don't need to do anything for FREEZE or PRETHAW */
+	else if (msg.event == PM_EVENT_FREEZE || msg.event == PM_EVENT_PRETHAW)
 		rc = 0;
 	else
 		rc = usb_port_suspend(udev, msg);

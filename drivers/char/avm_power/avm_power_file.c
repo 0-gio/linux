@@ -26,7 +26,7 @@
 #include <linux/init.h>
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 #include <linux/ioport.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>

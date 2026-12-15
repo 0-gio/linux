@@ -24,35 +24,36 @@
 #ifndef _LINUX_WL12XX_H
 #define _LINUX_WL12XX_H
 
-#include <linux/err.h>
+/* The board reference clock values */
+enum {
+	WL12XX_REFCLOCK_19 = 0,	/* 19.2 MHz */
+	WL12XX_REFCLOCK_26 = 1,	/* 26 MHz */
+	WL12XX_REFCLOCK_38 = 2,	/* 38.4 MHz */
+	WL12XX_REFCLOCK_54 = 3,	/* 54 MHz */
+};
 
-struct wl1251_platform_data {
-	int power_gpio;
+struct wl12xx_platform_data {
+	void (*set_power)(bool enable);
 	/* SDIO only: IRQ number if WLAN_IRQ line is used, 0 for SDIO IRQs */
 	int irq;
 	bool use_eeprom;
+	int board_ref_clock;
 };
 
-#ifdef CONFIG_WILINK_PLATFORM_DATA
+#ifdef CONFIG_WL12XX_PLATFORM_DATA
 
-int wl1251_set_platform_data(const struct wl1251_platform_data *data);
-
-struct wl1251_platform_data *wl1251_get_platform_data(void);
+int wl12xx_set_platform_data(const struct wl12xx_platform_data *data);
 
 #else
 
 static inline
-int wl1251_set_platform_data(const struct wl1251_platform_data *data)
+int wl12xx_set_platform_data(const struct wl12xx_platform_data *data)
 {
 	return -ENOSYS;
 }
 
-static inline
-struct wl1251_platform_data *wl1251_get_platform_data(void)
-{
-	return ERR_PTR(-ENODATA);
-}
-
 #endif
+
+const struct wl12xx_platform_data *wl12xx_get_platform_data(void);
 
 #endif
