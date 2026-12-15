@@ -121,13 +121,6 @@ struct pp_qos_common_node_properties {
 #define QOS_MAX_SHARED_BANDWIDTH_GROUP 511
 	/*! shared bandwidth group */
 	u32 shared_bw_group;
-
-#define QOS_DEAFULT_MAX_BURST 2 /* 4 Quantas */
-#define QOS_MAX_MAX_BURST 7
-	/*! Defines the max quantas that can be accumulated
-	 * num quantas = 1 << (max_burst)
-	 */
-	u32 max_burst;
 };
 
 /**
@@ -228,9 +221,6 @@ struct pp_qos_port_conf {
 
 	/*! Egress yellow bytes threshold */
 	u32 yellow_threshold;
-
-	/*! Enhanced WSP operation */
-	u32 enhanced_wsp;
 };
 
 /**
@@ -438,6 +428,9 @@ struct pp_qos_queue_conf {
 	/*! properties as a child node */
 	struct pp_qos_child_node_properties queue_child_prop;
 
+	/*! max burst in Kbps */
+	u32 max_burst;
+
 	/*! queue will drop new enqueued packets */
 	s32 blocked;
 
@@ -481,18 +474,10 @@ struct pp_qos_queue_conf {
 	/*! codel enable */
 	s32 codel_en;
 
-	/*! Excess inforation rate
-	 * User can set an extra bw per queue, which will be applied only
-	 * after serving all "regular" queues in tree
-	 */
+	/*! Excess inforation rate */
+	/* User can set an extra bw per queue, which will be applied only */
+	/* after serving all "regular" queues in tree */
 	u32 eir;
-
-	/*! Excess burst size
-	 * Defines the max quantas that can be accumulated
-	 * for the excess node (eir)
-	 * max num quantas = 1 << (max_excess_burst)
-	 */
-	u32 ebs;
 };
 
 /**
@@ -587,6 +572,7 @@ struct pp_qos_codel_stat {
  *        will be filled with default values.
  *
  * Defaults values:
+ *    max_burst - 0
  *    bandwidth_limit - 0
  *    shared_bandwidth_limit - 0
  *    parent - 0
@@ -892,11 +878,11 @@ s32 pp_qos_sched_get_queues(struct pp_qos_dev *qos_dev, u32 id,
 /**
  * @brief Add new shared bandwidth group
  * @param qos_dev handle to qos device instance obtained from pp_qos_dev_open
- * @param max_burst num quantas = 1 << (max_burst)
+ * @param limit bandwidth limit in Kbps
  * @param id upon success, new group's id
  * @return 0 on success
  */
-s32 pp_qos_shared_limit_group_add(struct pp_qos_dev *qos_dev, u32 max_burst,
+s32 pp_qos_shared_limit_group_add(struct pp_qos_dev *qos_dev, u32 limit,
 				  u32 *id);
 
 /**
@@ -913,11 +899,11 @@ s32 pp_qos_shared_limit_group_remove(struct pp_qos_dev *qos_dev, u32 id);
  * @param qos_dev handle to qos device instance obtained from
  *        pp_qos_dev_open
  * @param id group's id previously obtained when adding group
- * @param max_burst num quantas = 1 << (max_burst)
+ * @param limit bandwidth limit in Kbps
  * @return 0 on success
  */
 s32 pp_qos_shared_limit_group_modify(struct pp_qos_dev *qos_dev, u32 id,
-				     u32 max_burst);
+				     u32 limit);
 
 /**
  * @brief Get group's members

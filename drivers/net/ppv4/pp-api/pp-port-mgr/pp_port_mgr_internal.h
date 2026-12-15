@@ -38,13 +38,12 @@
 
 /**
  * @define going trough all the host interfaces in database
- *         Don't do it for dp 0/1 since they are driver internal
  */
 #define PMGR_HIF_DB_FOR_EACH_DP(i) \
-	for (i = 2; i < PMGR_HIF_DB_DP_MAX; i++)
+	for (i = 1; i < PMGR_HIF_DB_DP_MAX; i++)
 
 /**
- * @define for host interface datapaths database, only queue
+ * @define for host interface datapths database, only queue
  *         index 0 is in used (for using the same data structure
  *         in database
  */
@@ -84,17 +83,11 @@
  * @cfg port configuration
  * @rpb_map the RPB port mapping
  * @active port status
- * @map_id exception session mappings.
- *         When port goes to protected mode, all mapping is saved here.
- *         Once it goes back to normal mode, the original mapping are applied
- * @protected is port protected
  */
 struct pmgr_db_port {
 	struct pp_port_cfg cfg;
 	u32 rpb_map;
 	bool active;
-	u8 map_id[PP_MAX_TC][CHK_HOH_MAX];
-	bool protected;
 };
 
 /**

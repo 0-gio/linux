@@ -225,17 +225,13 @@ PP_DEFINE_DEBUGFS(cfg_show, __rpb_cfg_show, NULL);
 void __rpb_stats_show(struct seq_file *f)
 {
 	struct rpb_hw_stats stats;
-	u32 port, tc, reg, free_clids, free_cc;
+	u32 port, tc;
 	s32 ret = 0;
 	bool port_back_pres;
 
 	ret = rpb_hw_stats_get(&stats);
 	if (unlikely(ret))
 		return;
-
-	reg = PP_REG_RD32(PP_RPB_GEN_DBG_CNT_REG);
-	free_clids = PP_FIELD_GET(PP_RPB_GEN_DBG_CNT_FREE_CLIDS_MSK, reg);
-	free_cc = PP_FIELD_GET(PP_RPB_GEN_DBG_CNT_FREE_CC_MSK, reg);
 
 	seq_puts(f, "\n");
 	seq_puts(f, "   Receive Packet Buffer Statistics\n");
@@ -244,10 +240,6 @@ void __rpb_stats_show(struct seq_file *f)
 		   stats.total_bytes_used);
 	seq_printf(f, "|  %-25s = %-10u  |\n", "Global Packets Used",
 		   stats.total_pkts_used);
-	seq_printf(f, "|  %-25s = %-10u  |\n", "Free CLIDs",
-		   free_clids);
-	seq_printf(f, "|  %-25s = %-10u  |\n", "Free CCs",
-		   free_cc);
 
 	seq_puts(f, "|");
 	RPB_FOR_EACH_PORT(port)

@@ -61,7 +61,7 @@ static int mtd_parser_cb(struct mtd_info *mtd, const struct mtd_partition **p_mt
 
 	pr_debug("[%s] entered\n", __func__);
 
-	if (strcmp(mtd->name, "update-image.0") == 0) {
+	if (strcmp(mtd->name, "ram-filesystem") == 0) {
 		unsigned long int offset;
 
 		offset = fit_length(mtd);
@@ -91,7 +91,10 @@ static int mtd_parser_cb(struct mtd_info *mtd, const struct mtd_partition **p_mt
 				parts_n = 0;
 				pr_debug("[%s] no fs found\n", __func__);
 			} else if (offset == 0) {
-				parts_n = 1;
+				/* there's no data in front of the fs, so we invalidate the
+				 * second partition*/
+				parts[1].offset = mtd->size + 1;
+				parts_n = 2;
 				pr_debug("[%s] fs found at offset %lld\n", __func__,
 					 parts[1].offset);
 			} else {
@@ -113,14 +116,8 @@ static int mtd_parser_cb(struct mtd_info *mtd, const struct mtd_partition **p_mt
 	return parts_n;
 }
 
-struct mtd_part_parser avm_mtd_parser = {
+struct mtd_part_parser avm_mtd_parser __initdata = {
 	.owner = THIS_MODULE,
 	.parse_fn = mtd_parser_cb,
 	.name = "avmpart",
 };
-
-static int __init avm_mtd_parser_init(void)
-{
-	return register_mtd_parser(&avm_mtd_parser);
-}
-subsys_initcall(avm_mtd_parser_init);

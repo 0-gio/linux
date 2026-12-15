@@ -17,7 +17,7 @@ $(FILESYSTEM)/$(KERNEL_IMG_NAME): $(LINUX_KERNEL_BUILDDIR)/vmlinux
 	@echo "  OBJCOPY $(notdir $<) -> $@"
 	$(CROSS_COMPILE)objcopy --remove-section .note.gnu.build-id -S -O binary $< $@
 	# fuer dissassemble-helper in avmterm:
-	echo `nm $< | grep "kallsyms_\(names\|token\|num_syms\|addresses\)"` >> $@
+	echo `nm $< | grep "kallsyms_\(names\|token\|num_syms\|addresses\|relative_base\|offsets\)"` >> $@
 	echo `file -b -e elf $<` >>$@
 
 linux_all: linux_dtbs

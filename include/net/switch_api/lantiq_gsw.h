@@ -1129,8 +1129,6 @@ typedef struct {
 	u32 nGreen_Min;
 	/** WRED Green Threshold Max [number of segments]. */
 	u32 nGreen_Max;
-	/** Reserved Buffer Threshold */
-	u32 nReserveThreshold;
 } GSW_QoS_WRED_QueueCfg_t;
 
 /** \brief Configures the WRED threshold parameter per port.
@@ -1646,9 +1644,7 @@ typedef enum {
 	/** Group source IP address is 'don't care'. This means all source IP
 	    addresses (*) are included for the multicast group membership.
 	    This is the default mode for IGMPv1 and IGMPv2. */
-	GSW_IGMP_MEMBER_DONT_CARE = 2,
-
-	GSW_IGMP_MEMBER_INVALID,
+	GSW_IGMP_MEMBER_DONT_CARE = 2
 } GSW_IGMP_MemberMode_t;
 
 /** \brief Add a host as a member to a multicast group.
@@ -2573,8 +2569,6 @@ typedef enum {
 	GSW_statusMAC_TableFull = -11,
 	/** Locking failed - SWAPI is busy */
 	GSW_statusLock_Failed = -12,
-	/** Multicast Forwarding table entry not found */
-	GSW_statusEntryNotFound = -13,
 	/** Generic or unknown error occurred */
 	GSW_statusErr = -1
 } GSW_return_t;
@@ -2920,7 +2914,7 @@ typedef struct {
 	/** Interface Counter Index Number. (Range : 0-255)
 	    It has to be reserved for ports by the application before
 	    calling \ref GSW_RMON_IF_GET. */
-	u16 nIfId;
+	u8 nIfId;
 	/** Counters Mode - Global level current settings. */
 	GSW_RMON_CountMode_t countMode;
 	/** Received Total Packets count. */
@@ -4778,20 +4772,6 @@ typedef struct {
 	 */
 	u32 blockid;
 } GSW_PCE_rule_alloc_t;
-
-/** \brief TRAFFIC FLOW TABLE  Global BitMap Allocation.
- */
-typedef struct {
-	/** Number of traffic flow table entries are
-	 * associated to Global or Common Region.
-	 */
-	u32 num_of_rules;
-
-	/** Find a contiguous free Global Rules based on
-	 * num_of_rules assign baseindex
-	 */
-	u32 base_index;
-} GSW_PCE_GlobalBitMap_t;
 
 /*@}*/ /* GSW_IOCTL_GSWIP31 */
 
@@ -7764,13 +7744,13 @@ typedef struct {
    Decrease reference counter of the meter. If reference counter is 0, disable
    the meter then free it.
 
-   \param GSW_QoS_meterCfg_t Pointer to \ref GSW_QoS_meterCfg_t.
+   \param u32 Meter ID.
 
    \return Return value as follows:
    - GSW_statusOk: if successful
    - An error code in case an error occurs
 */
-#define GSW_QOS_METER_FREE _IOW(GSW_QOS_MAGIC, 0x31, GSW_QoS_meterCfg_t)
+#define GSW_QOS_METER_FREE _IOW(GSW_QOS_MAGIC, 0x31, u32)
 
 /**
    \brief Update Color Marking Table.

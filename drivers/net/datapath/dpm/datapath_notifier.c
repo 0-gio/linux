@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
-/*****************************************************************************
- * Copyright (c) 2020 - 2021, MaxLinear, Inc.
- * Copyright 2018 - 2020 Intel Corporation
- *
- *****************************************************************************/
+/* Copyright (C) Intel Corporation
+ * Author: Shao Guohua <guohua.shao@intel.com>
+ */
 
 #include <linux/module.h>
 #include <linux/types.h> /* size_t */
@@ -33,51 +31,6 @@ int unregister_notifier(u32 flag)
 	return unregister_netdevice_notifier(&dp_dev_notifier);
 }
 
-int dp_notifier_invoke(int inst, struct net_device *dev,
-		       u32 port_id, u32 subif_id, enum DP_EVENT_TYPE type)
-{
-	struct pmac_port_info *port_info;
-	struct dp_evt_notif_data notif_data = { 0 };
-
-	port_info = get_dp_port_info(inst, port_id);
-
-	notif_data.inst = inst;
-	notif_data.dev = dev;
-	notif_data.dev_port = port_info->dev_port;
-	notif_data.mod = port_info->owner;
-	notif_data.dpid = port_id;
-
-	switch (type) {
-	case DP_EVENT_ALLOC_PORT:
-		break;
-	case DP_EVENT_DE_ALLOC_PORT:
-		break;
-	case DP_EVENT_REGISTER_DEV:
-		break;
-	case DP_EVENT_DE_REGISTER_DEV:
-		break;
-	case DP_EVENT_REGISTER_SUBIF:
-	case DP_EVENT_DE_REGISTER_SUBIF:
-		notif_data.subif = subif_id;
-		break;
-	default:
-		pr_err("%s Unsupported Event %d\n", __func__, type);
-		return DP_FAILURE;
-	}
-
-#ifdef DP_SPIN_LOCK
-#warning blocking_notifier will not work with DP_SPIN_LOCK, use atomic_notifier
-#endif
-	/* blocking_notifier_call_chain uses a semaphore to lock the execution,
-	 * the atomic_notifier uses a rcu_read_lock. Using the semaphore is
-	 * preferred, but only possible when it is not called inside a spinlock.
-	 * When DP_SPIN_LOCK is defined this is called from a spinlock.
-	 */
-	blocking_notifier_call_chain(&dp_evt_notif_list, type, &notif_data);
-
-	return DP_SUCCESS;
-}
-
 int dp_event(struct notifier_block *this, unsigned long event, void *ptr)
 {
 #if IS_ENABLED(CONFIG_INTEL_DATAPATH_SWITCHDEV)
@@ -88,14 +41,12 @@ int dp_event(struct notifier_block *this, unsigned long event, void *ptr)
 	struct dp_dev *dp_dev;
 	struct br_info *br_info;
 	int fid, inst, vap = 0;
+	u32 idx;
 	struct pmac_port_info *port;
 	dp_subif_t subif = { 0 };
 	struct inst_property *prop;
 	struct dp_subif_info *sif;
 	struct inst_info *dp_info;
-	struct persist_bridge pb_init = { 0 };
-	struct persist_bridge_port pbp_init = { 0 }, *pbp;
-	int ret;
 
 	dev = netdev_notifier_info_to_dev(ptr);
 	if (!dev)
@@ -108,32 +59,12 @@ int dp_event(struct notifier_block *this, unsigned long event, void *ptr)
 			 "Skip zero mac address for %s\n", dev->name);
 		return 0;
 	}
-	DP_LIB_LOCK(&dp_lock);
-	switch (event) {
-	case NETDEV_PRECHANGEUPPER:
-		br_dev = netdev_master_upper_dev_get(dev);
-		if (!br_dev)
-			break;
-		dp_persist_bridge_port_del_rcu(br_dev, dev);
-		break;
-	}
-
-	dp_dev = dp_dev_lookup(dev);
+	idx = dp_dev_hash(dev, NULL);
+	dp_dev = dp_dev_lookup(&dp_dev_list[idx], dev, NULL, 0);
 	if (!dp_dev) {
 		DP_DEBUG(DP_DBG_FLAG_NOTIFY,
 			 "datapath dev(%s) not exists!!,No mac config\n",
 			 dev ? dev->name : "NULL");
-		if ((netif_is_bridge_master(dev)) &&
-		    (event == NETDEV_UNREGISTER)) {
-			dp_notif_br_free(dev);
-		}
-
-		DP_LIB_UNLOCK(&dp_lock);
-		return 0;
-	}
-
-	if (!(dp_dev->owner & DP_OPS_OWNER_DPM)) {
-		DP_LIB_UNLOCK(&dp_lock);
 		return 0;
 	}
 	inst = dp_dev->inst;
@@ -142,7 +73,6 @@ int dp_event(struct notifier_block *this, unsigned long event, void *ptr)
 		DP_DEBUG(DP_DBG_FLAG_DBG,
 			 "get subifid fail(%s), No Mac config\n",
 			 dev ? dev->name : "NULL");
-		DP_LIB_UNLOCK(&dp_lock);
 		return DP_FAILURE;
 	}
 	vap = GET_VAP(subif.subif, port->vap_offset,
@@ -169,12 +99,6 @@ int dp_event(struct notifier_block *this, unsigned long event, void *ptr)
 			}
 		}
 		dp_info->dp_mac_reset(0, dp_dev->fid, dp_dev->inst, addr);
-		/* de-register vlan device from DP if vlan interface removed
-		 * when in linux bridge
-		 */
-		br_dev = netdev_master_upper_dev_get(dev);
-		if (br_dev)
-			dp_del_br_if(dev, br_dev, dp_dev->inst, dp_dev->bp);
 		break;
 	case NETDEV_CHANGEUPPER:
 		dp_info->dp_mac_reset(0, dp_dev->fid, dp_dev->inst, addr);
@@ -200,20 +124,11 @@ int dp_event(struct notifier_block *this, unsigned long event, void *ptr)
 			sif->fid = dp_dev->fid;
 			goto dev_status;
 		}
-		pb_init.avm_flood_ratelimit = 0;
-		pbp_init.flags = DP_PORT_LEARNING | DP_PORT_FLOOD | DP_PORT_MCAST_FLOOD | DP_PORT_BCAST_FLOOD;
-		pbp_init.flags |= port->bp_hairpin_cap ? DP_PORT_HAIRPIN : 0;
-		pbp = dp_persist_bridge_port_add_rcu(br_dev, &pb_init, dev, &pbp_init);
-		if (IS_ERR(pbp)) {
-			pr_err("Failed to initialize the persistent bridge port state for %s on %s: %ld.\n",
-			       dev->name, br_dev->name, PTR_ERR(pbp));
-			return ret;
-		}
 		/* Get respective FID when bport attached to bridge
 		 */
 		DP_DEBUG(DP_DBG_FLAG_NOTIFY, "Bridge name:%s\n",
 			 br_dev ? br_dev->name : "NULL");
-		br_info = dp_swdev_bridge_entry_lookup_rcu(br_dev);
+		br_info = dp_swdev_bridge_entry_lookup(br_dev->name);
 		if (sif->swdev_en == 1) {
 			if (br_info) {
 				dp_dev->fid = br_info->fid;
@@ -224,7 +139,6 @@ int dp_event(struct notifier_block *this, unsigned long event, void *ptr)
 				} else {
 					pr_err("FID alloc failed in %s\r\n",
 					       __func__);
-					DP_LIB_UNLOCK(&dp_lock);
 					return 0;
 				}
 			}
@@ -287,33 +201,32 @@ int dp_event(struct notifier_block *this, unsigned long event, void *ptr)
 	default:
 		break;
 	}
-	DP_LIB_UNLOCK(&dp_lock);
 #endif
 	return 0;
 }
 
-BLOCKING_NOTIFIER_HEAD(dp_evt_notif_list);
-static int dp_notifier_cb(struct notifier_block *self, unsigned long action,
-			  void *data)
+ATOMIC_NOTIFIER_HEAD(dp_evt_notif_list);
+static int dp_notifier(struct notifier_block *self, unsigned long action,
+		       void *data)
 {
 	struct dp_evt_notif_data *notif_data = data;
 	struct dp_evt_notif_info *evt_notif = NULL;
 	struct dp_event_info info;
+	struct list_head *pos;
 
 	if (!data) {
 		pr_err("invalid notifier data\n");
 		return -EINVAL;
 	}
 
-	evt_notif = container_of(self, struct dp_evt_notif_info, nb);
-	if (!evt_notif->evt_info.dp_event_cb) {
-		pr_err("skipping event 0x%lx, callback not registerd: owner[%d] type[0x%x]\n",
-		       action, evt_notif->evt_info.owner,
-		       evt_notif->evt_info.type);
-		goto end;
+	rcu_read_lock();
+	list_for_each (pos, &evt_notif_list[notif_data->inst]) {
+		evt_notif = list_entry(pos, struct dp_evt_notif_info, list);
+		if (evt_notif->nb == self)
+			break;
 	}
 
-	if (evt_notif->evt_info.inst != notif_data->inst)
+	if (!evt_notif || !evt_notif->evt_info.dp_event_cb)
 		goto end;
 
 	switch (evt_notif->evt_info.type & action) {
@@ -365,6 +278,8 @@ static int dp_notifier_cb(struct notifier_block *self, unsigned long action,
 	info.data = evt_notif->evt_info.data;
 	evt_notif->evt_info.dp_event_cb(&info);
 end:
+	rcu_read_unlock();
+
 	return NOTIFY_DONE;
 }
 
@@ -372,12 +287,6 @@ int register_dp_event_notifier(struct dp_event *info)
 {
 	struct dp_evt_notif_info *evt_notif;
 	struct notifier_block *nb = NULL;
-	int ret = 0;
-
-	if (!info) {
-		pr_err("%s: invalid info\n", __func__);
-		return DP_FAILURE;
-	}
 
 	if (!info->id) {
 		evt_notif = devm_kzalloc(&g_dp_dev->dev, sizeof(*evt_notif),
@@ -385,108 +294,61 @@ int register_dp_event_notifier(struct dp_event *info)
 		if (!evt_notif)
 			return DP_FAILURE;
 
-		evt_notif->nb.notifier_call = dp_notifier_cb;
-		info->id = &evt_notif->nb;
-		nb = &evt_notif->nb;
-	} else {
-		/* to avoid race between dp_notifier_cb and update_dp_evt_notif_info,
-		 * remove nb from list, modify evt_info and re-insert the nb
-		 */
-		nb = info->id;
-		ret = blocking_notifier_chain_unregister(&dp_evt_notif_list,
-							 nb);
-		if (ret) {
-			pr_err("%s: invalid handle\n", __func__);
+		nb = devm_kzalloc(&g_dp_dev->dev, sizeof(*nb), GFP_ATOMIC);
+		if (!nb)
 			return DP_FAILURE;
+
+		nb->notifier_call = dp_notifier;
+	} else {
+		list_for_each_entry (evt_notif, &evt_notif_list[info->inst],
+				     list) {
+			if (evt_notif->nb == info->id)
+				break;
 		}
 
-		evt_notif = container_of(nb, struct dp_evt_notif_info, nb);
+		if (!evt_notif) {
+			pr_err("invalid handle\n");
+			return DP_FAILURE;
+		}
 	}
 
-	memcpy(&evt_notif->evt_info, info, sizeof(*info));
-	blocking_notifier_chain_register(&dp_evt_notif_list, nb);
+	evt_notif->evt_info.f_owner_only = info->f_owner_only;
+	evt_notif->evt_info.dp_event_cb = info->dp_event_cb;
+	evt_notif->evt_info.type = info->type;
+	evt_notif->evt_info.data = info->data;
+
+	if (nb) {
+		evt_notif->nb = nb;
+		info->id = nb;
+
+		list_add(&evt_notif->list, &evt_notif_list[info->inst]);
+
+		atomic_notifier_chain_register(&dp_evt_notif_list, nb);
+	}
+
 	return 0;
 }
 
 int unregister_dp_event_notifier(struct dp_event *info)
 {
 	struct dp_evt_notif_info *evt_notif;
-	int ret = 0;
 
-	if (!info || !info->id) {
-		pr_err("%s:%d: invalid handle\n", __func__, __LINE__);
-		return DP_FAILURE;
-	}
-
-	ret = blocking_notifier_chain_unregister(&dp_evt_notif_list, info->id);
-	if (ret) {
-		pr_err("%s:%d: invalid handle\n", __func__, __LINE__);
-		return DP_FAILURE;
-	}
-
-	evt_notif = container_of(info->id, struct dp_evt_notif_info, nb);
-	devm_kfree(&g_dp_dev->dev, evt_notif);
-	info->id = NULL;
-	return 0;
-}
-
-/* NOTE: keep in sync with enum DP_EVENT_OWNER */
-const char *dp_event_owner_str[] = {
-	[DP_EVENT_OWNER_OTHERS] = "OTHERS",
-	[DP_EVENT_OWNER_DPDK] = "DPDK",
-	[DP_EVENT_OWNER_PPA] = "PPA",
-	[DP_EVENT_OWNER_MIB] = "MIB",
-};
-
-/* NOTE: keep in sync with enum DP_EVENT_TYPE_BITS */
-const char *dp_event_type_str[] = {
-	[DP_EVENT_INIT_BIT] = "INIT",
-	[DP_EVENT_ALLOC_PORT_BIT] = "ALLOC_PORT",
-	[DP_EVENT_DE_ALLOC_PORT_BIT] = "DE_ALLOC_PORT",
-	[DP_EVENT_REGISTER_DEV_BIT] = "REGISTER_DEV",
-	[DP_EVENT_DE_REGISTER_DEV_BIT] = "DE_REGISTER_DEV",
-	[DP_EVENT_REGISTER_SUBIF_BIT] = "REGISTER_SUBIF",
-	[DP_EVENT_DE_REGISTER_SUBIF_BIT] = "DEREGISTER_SUBIF",
-	[DP_EVENT_OWNER_SWITCH_BIT] = "OWNER_SWITCH"
-};
-
-int proc_dp_event_list_dump(struct seq_file *s, int pos)
-{
-	struct dp_evt_notif_info *evt_notif;
-	struct notifier_block *nb, *next_nb;
-	int i;
-
-	if (!capable(CAP_SYS_PACCT))
-		return -1;
-	if (!dp_port_prop[pos].valid)
-		goto NEXT;
-
-	seq_printf(s, "Inst[%d]\n", pos);
-	rcu_read_lock();
-	nb = rcu_dereference_raw(dp_evt_notif_list.head);
-	while (nb) {
-		next_nb = rcu_dereference_raw(nb->next);
-		evt_notif = container_of(nb, struct dp_evt_notif_info, nb);
-		if (evt_notif->evt_info.inst != pos) {
-			nb = next_nb;
-			continue;
+	list_for_each_entry (evt_notif, &evt_notif_list[info->inst], list) {
+		if (evt_notif->nb == info->id) {
+			list_del_rcu(&evt_notif->list);
+			synchronize_rcu();
+			break;
 		}
-		if (evt_notif->evt_info.owner < DP_EVENT_OWNER_MAX)
-			seq_printf(s, " owner: %s\n",
-				   dp_event_owner_str[evt_notif->evt_info.owner]);
-
-		seq_puts(s, " type:\n");
-		for (i = 0; i < DP_EVENT_MAX_BIT; i++)
-			if (evt_notif->evt_info.type & BIT(i))
-				seq_printf(s, "  %s\n", dp_event_type_str[i]);
-
-		seq_printf(s, " id: 0x%px\n", evt_notif->evt_info.id);
-		nb = next_nb;
 	}
-	rcu_read_unlock();
-NEXT:
-	pos++;
-	if (pos == DP_MAX_INST)
-		return -1;
-	return pos;
+
+	if (!evt_notif->nb) {
+		pr_err("invalid handle\n");
+		return DP_FAILURE;
+	}
+
+	atomic_notifier_chain_unregister(&dp_evt_notif_list, evt_notif->nb);
+	devm_kfree(&g_dp_dev->dev, evt_notif->nb);
+	devm_kfree(&g_dp_dev->dev, evt_notif);
+
+	return 0;
 }

@@ -172,8 +172,6 @@ void mips_tc_init(u32 *shared_ctxt_mem)
 {
 	struct device *dev;
 	struct mips_tc_ctrl_dbg *ctrl;
-	u32 data_mem_vir;
-	dma_addr_t data_mem_phy;
 	dev = mcpy_get_dev();
 	if (!dev) {
 		pr_err("%s:%d: HWCPY is Invalid\n", __func__, __LINE__);
@@ -197,7 +195,7 @@ void mips_tc_init(u32 *shared_ctxt_mem)
 #endif
 	if (!shared_working_vir_mem) {
 		pr_err("%s:%d: Invalid shared memory\n", __func__, __LINE__);
-		return -1;
+		return;
 	}
 #ifdef USE_WLAN_SRAM
 	shared_vir_uncached_mem->ctrl.priv_data_vir =

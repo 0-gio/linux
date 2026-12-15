@@ -19,7 +19,7 @@
 #include <asm/hazards.h>
 
 #if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
-#include <linux/avm_profile.h>
+#include <avm/profile/profile.h>
 
 #define  _local_RET_IP_	((unsigned long)__builtin_return_address(0))
 #endif/*--- #if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)  ---*/

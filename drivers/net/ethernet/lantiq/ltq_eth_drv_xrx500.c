@@ -22,8 +22,6 @@
 #include <linux/of_irq.h>
 #include <linux/of_device.h>
 #include <linux/thermal.h>
-#include <linux/delay.h>
-#include <dt-bindings/net/lantiq,prx300-eth.h>
 #include <net/switchdev.h>
 #include <linux/env.h>
 
@@ -33,16 +31,13 @@
 
 #include <lantiq.h>
 #include <net/datapath_api.h>
-#include <net/datapath_br_domain.h>
 #include <net/lantiq_cbm_api.h>
 #include <net/switch_api/lantiq_gsw_api.h>
 #include <net/switch_api/gsw_dev.h>
-#if IS_ENABLED(CONFIG_INTEL_E160)
-#include <net/e160.h>
-#endif
 #include "xrx500_phy_fw.h"
 #include "ltq_eth_drv_xrx500.h"
 #include "xpcs/xpcs.h"
+#include "../../datapath/dpm/datapath.h"
 
 #include <avm/pa/avm_pa.h>
 
@@ -67,8 +62,7 @@
 
 #define LTQ_ETH_NUM_INTERRUPTS 5
 
-#define SUB_IF 8
-#define PON_IP_HOST_SUBIF_IDX 3
+#define NUM_IF 6
 
 /* Init of the network device */
 static int ltq_eth_init(struct net_device *dev);
@@ -105,12 +99,23 @@ static int32_t dp_fp_rx(struct net_device *, struct net_device *,
 			struct sk_buff *, int32_t);
 
 static struct xrx500_hw xrx500_hw;
+
 static char wan_iface[IFNAMSIZ] = "eth1";
+static int dev_num;
+
 static struct module g_ltq_eth_module[NUM_ETH_INF];
 static u32 g_rx_csum_offload;
 static u32 g_eth_switch_mode;
 static struct ltq_net_soc_data g_soc_data;
-static struct net_device *eth_dev[NUM_ETH_INF][SUB_IF];
+static struct net_device *eth_dev[NUM_IF];
+
+/*  AVMNET stat functions
+ */
+static void avmnet_get_ethtool_stats(struct net_device *netdev,
+				     struct ethtool_stats *stats, u64 *data);
+static void avmnet_get_strings(struct net_device *netdev,
+			       u32 stringset, u8 *data);
+static int avmnet_get_sset_count(struct net_device *netdev, int string_set);
 
 static const struct net_device_ops ltq_eth_drv_ops = {
 	.ndo_init = ltq_eth_init,
@@ -255,8 +260,9 @@ static int set_link_ksettings(struct net_device *dev,
 static inline struct core_ops *get_swcore_ops(struct net_device *dev)
 {
 	struct ltq_eth_priv *priv = netdev_priv(dev);
+	u32 devid = g_eth_switch_mode > 1 && priv->wan ? 1 : 0;
 
-	return gsw_get_swcore_ops_core_dev(priv->devid, priv->coreid);
+	return gsw_get_swcore_ops(devid);
 }
 
 static void get_pauseparam(struct net_device *dev,
@@ -335,10 +341,16 @@ static int set_pauseparam(struct net_device *dev,
 		return 0;
 }
 
-/* Restart negotiation for the phy */
+/* Reset the device */
 static int nway_reset(struct net_device *dev)
 {
-	return phy_start_aneg(dev->phydev);
+	struct ltq_eth_priv *priv = netdev_priv(dev);
+	int i;
+
+	for (i = 0; i < priv->num_port; i++)
+		if (priv->port[i].phydev)
+			genphy_restart_aneg(priv->port[i].phydev);
+	return 0;
 }
 
 static int ethtool_eee_get(struct net_device *dev,
@@ -398,9 +410,6 @@ static int ethtool_eee_set(struct net_device *dev,
 	struct ethtool_eee eee_data_old = { 0 };
 	int retval;
 
-	if (dev->phydev->phy_id == 0x67c9dc00)
-		return -ENOTSUPP;
-
 	retval = mac_set_eee(dev, eee_data->eee_enabled &&
 			     eee_data->tx_lpi_enabled);
 	if (retval) {
@@ -434,6 +443,7 @@ static int ethtool_eee_set(struct net_device *dev,
 	priv->eee_enabled = eee_data->eee_enabled;
 	priv->tx_lpi_enabled = eee_data->tx_lpi_enabled;
 	priv->tx_lpi_timer = eee_data->tx_lpi_timer;
+
 	return 0;
 }
 
@@ -474,7 +484,7 @@ static int serdes_ethtool_set_link_ksettings(struct net_device *dev,
 	int ret = 0;
 	struct platform_device *pdev;
 
-	if (!priv->xpcs_node || !of_device_is_available(priv->xpcs_node))
+	if (!priv->xpcs_node)
 		return -1;
 
 	/* Speed Set in Ethtool */
@@ -506,87 +516,33 @@ static u32 get_priv_flags(struct net_device *dev)
 	return np->ethtool_flags;
 }
 
-static int mac_swap_enable(struct net_device *dev, bool enable)
-{
-	struct core_ops *gsw_ops;
-	GSW_CTP_portConfig_t ctpcfg = { 0 };
-	dp_subif_t subif = { 0 };
-
-	if (dp_get_netif_subifid(dev, NULL, NULL, NULL, &subif, 0)) {
-		pr_err("%s: can not get subif\n", __func__);
-		return -1;
-	}
-
-	gsw_ops = gsw_get_swcore_ops(0);
-	if (!gsw_ops)
-		return -1;
-
-	ctpcfg.nLogicalPortId = subif.port_id;
-	ctpcfg.nSubIfIdGroup = subif.subif_groupid;
-	ctpcfg.eMask = GSW_CTP_PORT_CONFIG_LOOPBACK_AND_MIRROR;
-
-	if (gsw_ops->gsw_ctp_ops.CTP_PortConfigGet(gsw_ops, &ctpcfg)) {
-		pr_err("%s: CTP CfgGet fail for ep=%d\n", __func__,
-		       subif.port_id);
-		return -1;
-	}
-	ctpcfg.bIngressDaSaSwapEnable = enable;
-
-	if (gsw_ops->gsw_ctp_ops.CTP_PortConfigSet(gsw_ops, &ctpcfg)) {
-		pr_err("%s: CTP CfgGet fail for ep=%d\n", __func__,
-		       subif.port_id);
-		return -1;
-	}
-	return 0;
-}
-
 static int set_priv_flags(struct net_device *dev, u32 flags)
 {
 	struct ltq_eth_priv *np = netdev_priv(dev);
 	struct dp_bp_attr bp_conf = { 0 };
 	int ret = 0;
-	u32 changes;
-	struct mac_ops *mac_ops;
 
-	/* automatically disable mac-swap when mac-loop is disabled */
-	if (!(flags & ETHTOOL_FLAG_MAC_LOOP_EN))
-		flags &= ~ETHTOOL_FLAG_MAC_SWAP_EN;
+	bp_conf.dev = dev;
 
-	changes = np->ethtool_flags ^ flags;
-	if (!changes)
-		return 0;
-
-	if (changes & ETHTOOL_FLAG_BP_CPU_ENABLE) {
-		bp_conf.dev = dev;
-		bp_conf.en = !!(flags & ETHTOOL_FLAG_BP_CPU_ENABLE);
+	if (flags & ETHTOOL_FLAG_BP_CPU_ENABLE) {
+		bp_conf.en = true;
 		ret = dp_set_bp_attr(&bp_conf, 0);
-		if (ret != DP_SUCCESS)
-			changes ^= ETHTOOL_FLAG_BP_CPU_ENABLE;
+		if (ret != 0)
+			return ret;
+		np->ethtool_flags |= ETHTOOL_FLAG_BP_CPU_ENABLE;
+	} else {
+		bp_conf.en = false;
+		ret = dp_set_bp_attr(&bp_conf, 0);
+		if (ret != 0)
+			return ret;
+		np->ethtool_flags &= ~ETHTOOL_FLAG_BP_CPU_ENABLE;
 	}
-	if (changes & ETHTOOL_FLAG_MAC_LOOP_EN) {
-		mac_ops = gsw_get_mac_ops(0, np->xgmac_id);
-		if (mac_ops) {
-			ret = mac_ops->mac_config_loopback(mac_ops,
-							   !!(flags & ETHTOOL_FLAG_MAC_LOOP_EN));
-			if (ret)
-				changes ^= ETHTOOL_FLAG_MAC_LOOP_EN;
-		}
-	}
-	if (changes & ETHTOOL_FLAG_MAC_SWAP_EN) {
-		ret = mac_swap_enable(dev,
-				      !!(flags & ETHTOOL_FLAG_MAC_SWAP_EN));
-		if (ret)
-			changes ^= ETHTOOL_FLAG_MAC_SWAP_EN;
-	}
-	/* update with really applied changes */
-	np->ethtool_flags ^= changes;
-	return 0;
+
+	return ret;
 }
 
 static const char priv_flags_strings[][ETH_GSTRING_LEN] = {
 	"bp_to_cpu_enable",
-	"local_loopback_mac_enable",
-	"local_loopback_mac_swap"
 };
 
 #define PRIV_FLAGS_STR_LEN ARRAY_SIZE(priv_flags_strings)
@@ -642,34 +598,25 @@ static const struct ethtool_ops ethtool_ops = {
 	.set_pauseparam = set_pauseparam,
 	.get_eee = ethtool_eee_get,
 	.set_eee = ethtool_eee_set,
-	.get_strings = get_strings,
-	.get_sset_count = get_stringset_count,
+	.get_strings = avmnet_get_strings,
+	.get_sset_count = avmnet_get_sset_count,
 	.get_priv_flags = get_priv_flags,
 	.set_priv_flags = set_priv_flags,
-	.get_ethtool_stats = get_ethtool_stats,
+	.get_ethtool_stats = avmnet_get_ethtool_stats,
 };
 
 /* Structure of the ether tool operation in No-Phy case */
 static const struct ethtool_ops serdes_ethtool_ops = {
 	.get_drvinfo = get_drvinfo,
-	.get_link = ethtool_op_get_link,
 	.get_link_ksettings = serdes_ethtool_get_link_ksettings,
 	.set_link_ksettings = serdes_ethtool_set_link_ksettings,
 	.get_pauseparam = get_pauseparam,
 	.set_pauseparam = set_pauseparam,
-	.get_strings = get_strings,
-	.get_sset_count = get_stringset_count,
+	.get_strings = avmnet_get_strings,
+	.get_sset_count = avmnet_get_sset_count,
 	.get_priv_flags = get_priv_flags,
 	.set_priv_flags = set_priv_flags,
-	.get_ethtool_stats = get_ethtool_stats,
-};
-
-static const struct ethtool_ops subif_ethtool_ops = {
-	.get_drvinfo = get_drvinfo,
-	.get_link = ethtool_op_get_link,
-	.get_strings = get_strings,
-	.get_sset_count = get_stringset_count,
-	.get_ethtool_stats = get_ethtool_stats,
+	.get_ethtool_stats = avmnet_get_ethtool_stats,
 };
 
 static int eth_serdes_power(struct net_device *dev, bool up)
@@ -685,9 +632,6 @@ static int eth_serdes_power(struct net_device *dev, bool up)
 
 	if (priv->master)
 		priv = priv->master;
-
-	if (!of_device_is_available(priv->xpcs_node))
-		return 0;
 
 	if ((!up || atomic_inc_return(&priv->powerup) != 1) && (up || atomic_dec_if_positive(&priv->powerup) != 0))
 		return 0;
@@ -723,49 +667,9 @@ static int eth_serdes_power(struct net_device *dev, bool up)
 	return ret;
 }
 
-static int xgmac_rx(struct ltq_eth_priv *priv, bool on)
-{
-	struct mac_ops *ops;
-
-	if (priv->master)
-		priv = priv->master;
-
-	if (priv->xgmac_id <= MAC_2)
-		return -EINVAL;
-
-	if ((!on || atomic_inc_return(&priv->xgmac_rx) != 1) && (on || atomic_dec_if_positive(&priv->xgmac_rx) != 0))
-		return 0;
-
-	ops = gsw_get_mac_ops(0, priv->xgmac_id);
-	if (!ops) {
-		pr_err("Failed in get ops from XGMAC %u\n", priv->xgmac_id);
-		return -ENOTSUPP;
-	}
-	if (!ops->rx_enable) {
-		pr_err("No XGMAC RX enable/disable support on XGMAC %u\n",
-		       priv->xgmac_id);
-		return -ENOTSUPP;
-	}
-
-	if (!on) {
-		/* Set the Link Down */
-		ops->set_link_sts(ops, GSW_PORT_LINK_DOWN);
-		/* Set the Duplex as Full Duplex */
-		ops->set_duplex(ops, GSW_DUPLEX_FULL);
-	} else {
-		/* Set the Duplex as AUTO */
-		ops->set_duplex(ops, GSW_DUPLEX_AUTO);
-		/* Set the Link as AUTO */
-		ops->set_link_sts(ops, GSW_PORT_LINK_AUTO);
-	}
-
-	return ops->rx_enable(ops, on);
-}
-
 /* open the network device interface*/
 static int ltq_eth_open(struct net_device *dev)
 {
-	struct ltq_eth_priv *priv = netdev_priv(dev);
 	int ret;
 
 	pr_debug("%s called for device %s\n", __func__, dev->name);
@@ -786,9 +690,6 @@ static int ltq_eth_open(struct net_device *dev)
 	}
 
 	eth_serdes_power(dev, true);
-	usleep_range(20, 30);
-
-	xgmac_rx(priv, true);
 
 	return 0;
 }
@@ -796,12 +697,9 @@ static int ltq_eth_open(struct net_device *dev)
 /* Stop the network device interface*/
 static int ltq_eth_stop(struct net_device *dev)
 {
-	struct ltq_eth_priv *priv = netdev_priv(dev);
 	int ret;
 
 	pr_debug("%s called for device %s\n", __func__, dev->name);
-
-	xgmac_rx(priv, false);
 
 	eth_serdes_power(dev, false);
 
@@ -938,12 +836,8 @@ static struct
 	ltq_get_stats(struct net_device *dev,
 		      struct rtnl_link_stats64 *storage)
 {
-#ifndef CONFIG_INTEL_DATAPATH_MIB
 	struct ltq_eth_priv *priv = netdev_priv(dev);
 	*storage = priv->stats;
-#else
-	dp_get_netif_stats(dev, NULL, storage, 0);
-#endif
 	return storage;
 }
 
@@ -968,8 +862,9 @@ static int ltq_set_mac_address(struct net_device *dev, void *p)
 	memcpy(dev->dev_addr, addr->sa_data, dev->addr_len);
 
 	if (priv->xgmac_id >= 0) {
-		struct mac_ops *ops = gsw_get_mac_ops(0, priv->xgmac_id);
+		struct mac_ops *ops;
 
+		ops = gsw_get_mac_ops(0, priv->xgmac_id);
 		if (ops)
 			ops->set_macaddr(ops, dev->dev_addr);
 	}
@@ -1252,11 +1147,6 @@ static int ltq_eth_init(struct net_device *dev)
 	pr_debug("probing for number of ports = %d\n", priv->num_port);
 	pr_debug("%s called for device %s\n", __func__, dev->name);
 
-	/* First assume it is a subif, for physical ports it will be changed
-	 * in the loop later.
-	 */
-	dev->ethtool_ops = &subif_ethtool_ops;
-
 	for (i = 0; i < priv->num_port; i++) {
 		if (of_phy_is_fixed_link(priv->port[i].phy_node))
 			pr_debug("phy is fixed-link\n");
@@ -1273,46 +1163,12 @@ static int ltq_eth_init(struct net_device *dev)
 
 	data.flag_ops |= DP_SUBIF_RX_FLAG;
 	data.rx_en_flag = netif_running(dev);
-	data.num_deq_port = 1;
-	// avm,xrx500-pdi-subif node
-	// other eth interfaces are "extra-subifs" and have deq_port_idx zero
-	if (priv->dp_subif.subif >= 0)
-		data.deq_port_idx = priv->dp_subif.subif >> 8;
 
-#ifndef CONFIG_INTEL_DATAPATH_HAL_GSWIP30
-	data.flag_ops |= DP_SUBIF_BR_DOMAIN;
-	data.domain_id = priv->bridge_domain;
-	if (data.domain_id == DP_BR_DM_UC) {
-		data.domain_members |= DP_BR_DM_MEMBER(data.domain_id);
-		data.domain_members |= DP_BR_DM_MEMBER(DP_BR_DM_UCA);
-		/* As broadcast GEM traffic should go to LAN[0] make it a
-		 * member of broadcast domain 1. LAN[x] gets also broadcast
-		 * GEM traffic but as member of broadcast domain 2.
-		 * Both LAN ports have to use different domains to avoid
-		 * loops e.g. from main port subif=0 of the first port to
-		 * the additional broadcast subif of the second port when
-		 * the broadcast GEM is shared.
-		 */
-		if (!priv->lan_id)
-			data.domain_members |= DP_BR_DM_MEMBER(DP_BR_DM_BC1);
-		else
-			data.domain_members |= DP_BR_DM_MEMBER(DP_BR_DM_BC2);
-	}
-	if (data.domain_id == DP_BR_DM_US) {
-		data.domain_members |= DP_BR_DM_MEMBER(DP_BR_DM_UC);
-		data.domain_members |= DP_BR_DM_MEMBER(DP_BR_DM_UCA);
-	}
-#endif
-
-	if (!(priv->ethtool_flags & ETHTOOL_FLAG_BP_CPU_ENABLE))
-		data.flag_ops |= DP_SUBIF_BP_CPU_DISABLE;
-
-	if (priv->lct_en == 1) {
-		if (priv->lct_link_partner_mac)
-			memcpy(data.lct_link_partner_mac, priv->lct_link_partner_mac, ETH_ALEN);
+	if (priv->lct_en == 1)
 		data.flag_ops |= DP_F_DATA_LCT_SUBIF;
-	}
 
+	priv->dp_subif.subif = -1;
+	priv->dp_subif.port_id = priv->dp_port_id;
 	ret = dp_register_subif_ext(0, priv->owner,
 				    dev, dev->name, &priv->dp_subif,
 				    &data, 0);
@@ -1331,7 +1187,8 @@ static int ltq_eth_init(struct net_device *dev)
 	if (!(dev->mtu > LTQ_ETH_MIN_MTU && dev->mtu < g_soc_data.mtu_limit))
 		dev->mtu = g_soc_data.mtu_limit;
 
-	ltq_change_mtu(dev, dev->mtu);
+	if (g_eth_switch_mode != 0)
+		ltq_change_mtu(dev, dev->mtu);
 
 	return 0;
 }
@@ -2002,8 +1859,6 @@ static int setup_avm_pa_eth_dev(struct net_device *dev)
 	/* register avm_pa pid and set hw info */
 	struct avm_pa_pid_cfg cfg = {0};
 
-	pr_err("[%s] dev %s\n", __func__, dev->name);
-
 	strncpy(cfg.name, dev->name, sizeof(cfg.name));
 	cfg.tx_func = &ltq_pa_dev_transmit;
 	cfg.tx_arg = dev;
@@ -2017,44 +1872,12 @@ static void
 xrx500_of_port(struct net_device *dev, struct device_node *port)
 {
 	const __be32 *addr, *id = of_get_property(port, "reg", NULL);
-	const char *dtname = of_get_property(port, "avm,name", NULL);
-	const char *dt_avm_mac_name = of_get_property(port, "avm,macname", NULL);
-	const void *dt_static_mac_addr = of_get_mac_address(port);
 	struct resource irqres;
 	struct ltq_eth_priv *priv = netdev_priv(dev);
 	struct xrx500_port *p = &priv->port[priv->num_port];
 
 	if (!id)
 		return;
-
-	if (dtname) {
-		strlcpy(dev->name, dtname, sizeof(dev->name));
-	}
-
-	if (dt_avm_mac_name) {
-		const char *macaddr = prom_getenv(dt_avm_mac_name);
-
-		if (dt_static_mac_addr)
-			pr_warn("%s: the DT specified both avm,macname and a static mac address: using avm,macname\n",
-				__func__);
-
-		if (!macaddr) {
-			pr_err("%s: avm,macname is %s, but it does not exist in the environment\n",
-			       __func__, dt_avm_mac_name);
-		} else {
-			if (!mac_pton(macaddr, dev->dev_addr))
-				pr_err("%s: failed to parse %s (from %s) as a mac address\n",
-				       __func__, macaddr, dt_avm_mac_name);
-		}
-	} else if (dt_static_mac_addr) {
-		ether_addr_copy(dev->dev_addr, dt_static_mac_addr);
-	}
-
-	if (of_property_read_bool(port, "avm,shared-deq-port"))
-		priv->dp_subif.subif = -1;
-	else
-		priv->dp_subif.subif = *id << 8;
-	priv->dp_subif.port_id = priv->dp_port_id;
 
 	memset(p, 0, sizeof(struct xrx500_port));
 	p->phy_node = of_parse_phandle(port, "phy-handle", 0);
@@ -2109,265 +1932,113 @@ xrx500_of_port(struct net_device *dev, struct device_node *port)
 
 	/* store the port id in the hw struct so we can map ports -> devices */
 	priv->hw->port_map[p->num] = priv->hw->num_devs;
-
-	if (of_property_read_bool(port, "avm,auto_config_qos_lut"))
-		dev->priv_flags |= IFF_AVM_QOS_LUT_CONFIG;
 }
 
-#if IS_ENABLED(CONFIG_INTEL_E160)
-static int macsec_prepare(struct macsec_context *ctx, macsec_irq_handler_t ig,
-			  macsec_irq_handler_t eg)
+static int ltq_eth_dev_reg(struct xrx500_hw *hw, u32 xgmac_id_param,
+			   u32 lct_en, u32 dp_port, int start, int end,
+			   struct ltq_eth_priv *master)
 {
-	struct ltq_eth_priv *priv;
-	struct mac_ops *ops;
+	int i, err, num = 1;
 
-	pr_debug("E160: Enter %s\n", __FUNCTION__);
+	for (i = start; i < end; i++) {
+		struct ltq_eth_priv *priv;
 
-	if (!ctx || !ctx->netdev)
-		return -EINVAL;
-
-	priv = netdev_priv(ctx->netdev);
-	ops = gsw_get_mac_ops(0, priv->xgmac_id);
-	if (!ops)
-		return -EINVAL;
-
-	pr_debug("E160: Exit %s\n", __FUNCTION__);
-	return ops->mac_e160_prepare(ops, &priv->e160_ops);
-}
-
-static void macsec_unprepare(struct macsec_context *ctx)
-{
-	struct ltq_eth_priv *priv;
-	struct mac_ops *ops;
-
-	pr_debug("E160: Enter %s\n", __FUNCTION__);
-
-	if (!ctx || !ctx->netdev) {
-		pr_err("Invalid MACsec context: ctx %p, ctx->netdev %p\n",
-		       ctx, ctx ? ctx->netdev : NULL);
-		return;
-	}
-
-	priv = netdev_priv(ctx->netdev);
-	ops = gsw_get_mac_ops(0, priv->xgmac_id);
-	if (!ops) {
-		pr_err("Failed in get ops from XGMAC %u\n", priv->xgmac_id);
-		return;
-	}
-
-	pr_debug("E160: Exit %s\n", __FUNCTION__);
-
-	ops->mac_e160_unprepare(ops);
-}
-
-static int macsec_dummy_irq(struct macsec_context *ctx)
-{
-	pr_debug("E160: Enter %s\n", __FUNCTION__);
-	return 0;
-}
-
-static int macsec_ig_reg_rd(struct macsec_context *ctx, u32 off, u32 *pdata)
-{
-	struct ltq_eth_priv *priv;
-
-	if (!ctx || !ctx->netdev || !pdata)
-		return -EINVAL;
-
-	priv = netdev_priv(ctx->netdev);
-	return priv->e160_ops.reg_rd(priv->e160_ops.ig_pdev, off, pdata);
-}
-
-static int macsec_ig_reg_wr(struct macsec_context *ctx, u32 off, u32 data)
-{
-	struct ltq_eth_priv *priv;
-
-	if (!ctx || !ctx->netdev)
-		return -EINVAL;
-
-	priv = netdev_priv(ctx->netdev);
-	return priv->e160_ops.reg_wr(priv->e160_ops.ig_pdev, off, data);
-}
-
-static int macsec_eg_reg_rd(struct macsec_context *ctx, u32 off, u32 *pdata)
-{
-	struct ltq_eth_priv *priv;
-
-	if (!ctx || !ctx->netdev || !pdata)
-		return -EINVAL;
-
-	priv = netdev_priv(ctx->netdev);
-	return priv->e160_ops.reg_rd(priv->e160_ops.eg_pdev, off, pdata);
-}
-
-static int macsec_eg_reg_wr(struct macsec_context *ctx, u32 off, u32 data)
-{
-	struct ltq_eth_priv *priv;
-
-	if (!ctx || !ctx->netdev)
-		return -EINVAL;
-
-	priv = netdev_priv(ctx->netdev);
-	return priv->e160_ops.reg_wr(priv->e160_ops.eg_pdev, off, data);
-}
-
-static int register_macsec(struct net_device *netdev)
-{
-	struct e160_metadata e160;
-
-	pr_debug("E160: Enter %s: %s\n", __FUNCTION__, netdev->name);
-
-	memset(&e160, 0, sizeof(e160));
-
-	e160.ctx.offload = MACSEC_OFFLOAD_MAC;
-	e160.ctx.netdev = netdev;
-
-	e160.prepare = macsec_prepare;
-	e160.unprepare = macsec_unprepare;
-	e160.ig_irq_ena = macsec_dummy_irq;
-	e160.ig_irq_dis = macsec_dummy_irq;
-	e160.ig_reg_rd = macsec_ig_reg_rd;
-	e160.ig_reg_wr = macsec_ig_reg_wr;
-	e160.eg_irq_ena = macsec_dummy_irq;
-	e160.eg_irq_dis = macsec_dummy_irq;
-	e160.eg_reg_rd = macsec_eg_reg_rd;
-	e160.eg_reg_wr = macsec_eg_reg_wr;
-
-	pr_debug("E160: Exit %s\n", __FUNCTION__);
-	return e160_register(&e160);
-}
-
-static void unregister_macsec(struct net_device *netdev)
-{
-	struct e160_metadata e160;
-
-	pr_debug("Enter %s: %s\n", __FUNCTION__, netdev->name);
-
-	memset(&e160, 0, sizeof(e160));
-
-	e160.ctx.offload = MACSEC_OFFLOAD_MAC;
-	e160.ctx.netdev = netdev;
-
-	e160_unregister(&e160);
-
-	pr_debug("Exit %s\n", __FUNCTION__);
-}
-#endif
-
-static void ltq_eth_iphost_cpu_disconnect(struct net_device *dev)
-{
-	struct ltq_eth_priv *np = netdev_priv(dev);
-	struct dp_bp_attr conf = { 0 };
-
-	conf.dev = dev;
-	conf.en = 0;
-	dp_set_bp_attr(&conf, 0);
-	np->ethtool_flags &= ~ETHTOOL_FLAG_BP_CPU_ENABLE;
-}
-
-static int ltq_eth_dev_bridge_domain_set(struct ltq_eth_priv *priv,
-					 struct device_node *iface,
-					 int index)
-{
-	int err;
-	u32 bridge_domain, lan_id;
-	struct device_node *parent;
-
-	if (of_device_is_compatible(iface, "avm,xrx500-pdi-subif"))
-		parent = iface->parent;
-	else
-		parent = iface;
-
-	err = of_property_read_u32(parent, "reg", &lan_id);
-	if (err != 0) {
-		pr_err("%s: property [%s] read error(%d)\n",
-		       __func__, "reg", err);
-		return err;
-	}
-	priv->lan_id = lan_id;
-
-	err = of_property_read_u32_index(iface, "mxl,bridge-domain",
-					 index, &bridge_domain);
-	if (err != 0) {
-		if (err == -EINVAL) {
-			pr_debug("%s: property [%s:%d] does not exist, using default value [%d]\n",
-				 __func__, "mxl,bridge-domain", index,
-				 DP_BR_DM_UC);
-			/* Use default value */
-			priv->bridge_domain = DP_BR_DM_UC;
-			return 0;
+		eth_dev[i] = alloc_etherdev_mq(sizeof(struct ltq_eth_priv),
+					       g_soc_data.queue_num);
+		if (!eth_dev[i]) {
+			pr_debug("allocated failed for interface %d\n", i);
+			return -ENOMEM;
 		}
-		pr_err("%s: property [%s:%d] read error(%d)\n",
-		       __func__, "mxl,bridge-domain", index, err);
-		return err;
+		priv = netdev_priv(eth_dev[i]);
+		priv->dp_port_id = dp_port;
+		priv->xgmac_id = xgmac_id_param;
+		priv->hw = hw;
+		priv->id = hw->num_devs;
+		priv->owner = &g_ltq_eth_module[hw->num_devs];
+		sprintf(priv->owner->name, "module%02d", priv->id);
+		if (start == i && lct_en == 1) {
+			priv->lct_en = 1;
+			snprintf(eth_dev[i]->name, IFNAMSIZ,
+				 "eth0_%d_%d_lct", hw->num_devs, num);
+		} else {
+			priv->lct_en = 0;
+			snprintf(eth_dev[i]->name, IFNAMSIZ,
+				 "eth0_%d_%d", hw->num_devs, num);
+		}
+		priv->master = master;
+
+		eth_dev[i]->netdev_ops = &ltq_eth_drv_ops;
+		ltq_eth_drv_eth_addr_setup(eth_dev[i], priv->id);
+		err = register_netdev(eth_dev[i]);
+		if (err) {
+			pr_err("%s: failed to register netdevice: %p %d\n",
+			       __func__, eth_dev[i], err);
+			return -1;
+		}
+		err = setup_avm_pa_eth_dev(eth_dev[i]);
+		if (err < 0)
+			pr_err("register avmpa_dev failed: %d\n", err);
+		num++;
 	}
-
-	pr_debug("%s: Parsed bridge-domain [%u] for index [%d]\n", __func__,
-		 bridge_domain, index);
-
-	switch (bridge_domain) {
-	case UNI_BR_DOMAIN_UC:
-		priv->bridge_domain = DP_BR_DM_UC;
-		break;
-	case UNI_BR_DOMAIN_MC:
-		priv->bridge_domain = DP_BR_DM_MC;
-		break;
-	case UNI_BR_DOMAIN_BC1:
-		priv->bridge_domain = DP_BR_DM_BC1;
-		break;
-	case UNI_BR_DOMAIN_BC2:
-		priv->bridge_domain = DP_BR_DM_BC2;
-		break;
-	case UNI_BR_DOMAIN_US:
-		priv->bridge_domain = DP_BR_DM_US;
-		break;
-	default:
-		priv->bridge_domain = DP_BR_DM_UC;
-		break;
-	}
-
-	pr_debug("%s: Assigned bridge-domain [%u] for index [%d]\n", __func__,
-		 priv->bridge_domain, index);
 	return 0;
 }
 
-static int xrx500_get_core_id(const struct device_node *port)
+static int ltq_eth_dev_dereg_subif(int start, int end)
 {
-	struct device_node *gsw_phy = of_parse_phandle(port, "phy-handle", 0);
-	struct device_node *gsw_ext_mmdio = of_get_parent(gsw_phy);
-	struct device_node *gsw_ext = of_get_parent(gsw_ext_mmdio);
-	const __be32  *devid =
-			of_get_property(gsw_ext, "intel,gsw-devid", NULL);
+	int i;
+	int res = DP_SUCCESS;
+	struct ltq_eth_priv *priv;
+	struct dp_subif_data data = { 0 };
 
-	of_node_put(gsw_phy);
-	of_node_put(gsw_ext_mmdio);
-	of_node_put(gsw_ext);
+	for (i = start; i < end; i++) {
+		struct net_device *dev = eth_dev[i];
 
-	return devid ? *devid : 0;
+		priv = netdev_priv(dev);
+		priv->dp_subif.subif = priv->dp_subif.subif;
+		priv->dp_subif.port_id = priv->dp_subif.port_id;
+		if (priv->lct_en == 1) {
+			pr_debug("owner = %s portid = %d subifid = %d dev= %s\n",
+				 priv->owner->name, priv->dp_port_id,
+				 priv->dp_subif.subif, dev->name);
+			res = dp_register_subif_ext(0, priv->owner,
+						    dev, dev->name,
+						    &priv->dp_subif,
+						    &data, DP_F_DEREGISTER);
+		}
+		if (priv->lct_en == 0) {
+			pr_debug("owner = %s portid = %d subifid = %d dev= %s\n",
+				 priv->owner->name, priv->dp_port_id,
+				 priv->dp_subif.subif, dev->name);
+			res = dp_register_subif_ext(0, priv->owner,
+						    dev, dev->name,
+						    &priv->dp_subif, NULL,
+						    DP_F_DEREGISTER);
+		}
+		if (res != DP_SUCCESS) {
+			pr_err("%s: failed to deregister subif for device: %s ret %d\n",
+			       __func__, dev->name, res);
+			return -1;
+		}
+	}
+	return 0;
 }
 
-ssize_t lct_link_partner_mac_show(struct device *dev, struct device_attribute *attr,
-				  char *buf)
+static int ltq_eth_dev_dereg(int start, int end)
 {
-	struct ltq_eth_priv *priv = netdev_priv(to_net_dev(dev));
+	int i;
 
-	if (!priv->lct_link_partner_mac)
-		return -ENODEV;
+	for (i = start; i < end; i++) {
+		struct ltq_eth_priv *priv;
+		struct net_device *dev = eth_dev[i];
 
-	memcpy(buf, priv->lct_link_partner_mac, ETH_ALEN);
-	return ETH_ALEN;
+		netif_stop_queue(dev);
+		priv = netdev_priv(dev);
+		priv->dp_port_id = DP_FAILURE;
+		unregister_netdev(dev);
+		free_netdev(dev);
+	}
+	return 0;
 }
-
-static DEVICE_ATTR_RO(lct_link_partner_mac);
-
-static struct attribute *ltq_eth_dev_attrs[] = {
-	&dev_attr_lct_link_partner_mac.attr,
-	NULL
-};
-
-static struct attribute_group ltq_eth_dev_group = {
-	.name = "ltq_eth",
-	.attrs = ltq_eth_dev_attrs,
-};
 
 static int xrx500_of_iface(struct xrx500_hw *hw, struct device_node *iface,
 			   struct platform_device *pdev)
@@ -2375,31 +2046,27 @@ static int xrx500_of_iface(struct xrx500_hw *hw, struct device_node *iface,
 	struct ltq_eth_priv *priv;
 	struct dp_dev_data dev_data = { 0 };
 	struct device_node *port, *mac_np;
-	struct dp_port_data data = { 0 };
-	dp_pmac_cfg_t pmac_cfg;
 	const __be32 *wan;
-	u32 dp_dev_port_param, dp_port_id_param;
-	int idx = 0;
+	u32 dp_dev_port_param, dp_port_id_param, xgmac_id_param;
+	u32 lct_en_param = 0, extra_subif_param = 0;
+	int net_start = 0, net_end = 0;
 	dp_cb_t cb = { 0 };
 	u32 dp_port_id = 0;
 	char name[16];
+	const char *dtname, *dtmacname, *macaddr;
 	int ret;
-	struct net_device *dev;
 
 	/* alloc the network device */
-	dev = alloc_etherdev_mq(sizeof(struct ltq_eth_priv),
-				g_soc_data.queue_num);
+	hw->devs[hw->num_devs] = alloc_etherdev_mq(sizeof(struct ltq_eth_priv),
+						   g_soc_data.queue_num);
 
-	if (!dev) {
+	if (!hw->devs[hw->num_devs]) {
 		pr_debug("allocated failed for interface %d\n",
 			 hw->num_devs);
 		return -ENOMEM;
 	}
 
-	hw->devs[hw->num_devs] = dev;
-
 	priv = netdev_priv(hw->devs[hw->num_devs]);
-	priv->ethtool_flags |= ETHTOOL_FLAG_BP_CPU_ENABLE;
 
 	/* is this the wan interface ? */
 	wan = of_get_property(iface, "lantiq,wan", NULL);
@@ -2409,10 +2076,15 @@ static int xrx500_of_iface(struct xrx500_hw *hw, struct device_node *iface,
 	else
 		priv->wan = 0;
 
-	if (priv->wan)
-		snprintf(name, sizeof(name), wan_iface);
-	else
-		snprintf(name, sizeof(name), "eth0_%d", hw->num_devs);
+	dtname = of_get_property(iface, "avm,name", NULL);
+	if (!dtname) {
+		if (priv->wan)
+			snprintf(name, sizeof(name), wan_iface);
+		else
+			snprintf(name, sizeof(name), "eth0_%d", hw->num_devs);
+	} else {
+		strlcpy(name, dtname, sizeof(name));
+	}
 
 	ret = of_property_read_u32(iface, "intel,dp-dev-port",
 				   &dp_dev_port_param);
@@ -2430,44 +2102,68 @@ static int xrx500_of_iface(struct xrx500_hw *hw, struct device_node *iface,
 		return ret;
 	}
 
-	mac_np = of_parse_phandle(iface, "mac", 0);
+	priv->xgmac_id = -1;
 
-	if (!mac_np) {
-		pr_info("INFO : Property mac is not defined in DT\n");
-		priv->xgmac_id = -1;
-	} else {
-		ret = of_property_read_u32(mac_np, "mac_idx", &priv->xgmac_id);
+	mac_np = of_parse_phandle(iface, "mac", 0);
+	if (mac_np) {
+		ret = of_property_read_u32(mac_np, "mac_idx", &xgmac_id_param);
 		if (ret < 0) {
 			pr_info("ERROR : Property mac_idx not read from DT for if %s\n",
 				name);
 			return ret;
 		}
 
+		priv->xgmac_id = xgmac_id_param;
+
 		priv->xpcs_node = of_parse_phandle(mac_np, "xpcs", 0);
 		if (!priv->xpcs_node) {
 			pr_info("Cannot get xpcs node\n");
+			return -EINVAL;
 		}
 	}
-	if (of_find_property(iface, "intel,lct-en", NULL))
-		pr_warn("The property intel,lct-en was removed. Use explicit subinterfaces!\n");
-	if (of_find_property(iface, "intel,extra-subif", NULL))
-		pr_warn("The property intel,extra-subif was removed. Use explicit subinterfaces!\n");
-	if (!of_property_read_bool(iface, "intel,allow_subif_data_loop"))
-		data.flag_ops = DP_F_DATA_NO_LOOP;
+
+	ret = of_property_read_u32(iface, "intel,lct-en",
+				   &lct_en_param);
+	if (ret < 0) {
+		pr_debug("Property intel,lct-en not exist for if %s\n",
+			 name);
+		priv->lct_en = -1;
+	}
+	pr_debug("Property intel,lct-en for if %s %d\n",
+		 name, lct_en_param);
+	ret = of_property_read_u32(iface, "intel,extra-subif",
+				   &extra_subif_param);
+	if (ret < 0) {
+		pr_info("Property intel,extra-subif not exist for if %s %d\n",
+			name, extra_subif_param);
+		priv->extra_subif = -1;
+	} else {
+		pr_info("Property intel,extra-subif for if %s %d\n",
+			name, extra_subif_param);
+		priv->extra_subif = extra_subif_param;
+		priv->start = dev_num;
+		priv->end = dev_num + priv->extra_subif;
+		dev_num += priv->extra_subif;
+	}
+
+	dtmacname = of_get_property(iface, "avm,macname", NULL);
+	if (dtmacname) {
+		macaddr = prom_getenv(dtmacname);
+		if (macaddr) {
+			mac_pton(macaddr, hw->devs[hw->num_devs]->dev_addr);
+		}
+	}
 
 	strcpy(hw->devs[hw->num_devs]->name, name);
 	hw->devs[hw->num_devs]->netdev_ops = &ltq_eth_drv_ops;
 	hw->devs[hw->num_devs]->watchdog_timeo = LTQ_TX_TIMEOUT;
 	hw->devs[hw->num_devs]->needed_headroom = sizeof(ltq_pmac_header_t);
 	hw->devs[hw->num_devs]->dev_id = dp_port_id_param;
-	hw->devs[hw->num_devs]->sysfs_groups[0] = &ltq_eth_dev_group;
 	SET_NETDEV_DEV(hw->devs[hw->num_devs], &pdev->dev);
 
 	/* setup our private data */
 	priv->hw = hw;
 	priv->id = hw->num_devs;
-	priv->devid = g_eth_switch_mode > 1 && priv->wan ? 1 : 0;
-	priv->coreid = priv->devid;
 	spin_lock_init(&priv->lock);
 	if (priv->xgmac_id >= 1)
 		priv->tx_lpi_timer = DEFAULT_LPI_TIMER;
@@ -2477,41 +2173,24 @@ static int xrx500_of_iface(struct xrx500_hw *hw, struct device_node *iface,
 
 	priv->owner = &g_ltq_eth_module[hw->num_devs];
 	sprintf(priv->owner->name, "module%02d", priv->id);
-	ret = ltq_eth_dev_bridge_domain_set(priv, iface, 0);
-	if (ret != 0)
-		return ret;
 
-	memset(&pmac_cfg, 0, sizeof(dp_pmac_cfg_t));
-	pmac_cfg.ig_pmac_flags |= IG_PMAC_F_CLASSENA;
-	pmac_cfg.ig_pmac.def_pmac_en_tc = 1;
-	pmac_cfg.ig_pmac_flags |= IG_PMAC_F_CLASS;
-	pmac_cfg.ig_pmac.def_pmac_tc = 1;
-	pmac_cfg.ig_pmac_flags |= IG_PMAC_F_SUBIF;
-	pmac_cfg.ig_pmac.def_pmac_subifid = 1;
-	pmac_cfg.ig_pmac_flags |= IG_PMAC_F_SPID;
-	pmac_cfg.ig_pmac.def_pmac_src_port = 1;
-	pmac_cfg.ig_pmac_flags |= IG_PMAC_F_PRESENT;
-	pmac_cfg.ig_pmac.pmac = 1;
-
-	dp_port_id = dp_alloc_port_ext(0, priv->owner, hw->devs[hw->num_devs],
-				       dp_dev_port_param, dp_port_id_param,
-				       &pmac_cfg, &data,
-				       ((priv->wan) ? DP_F_FAST_ETH_WAN : (DP_F_FAST_ETH_LAN | DP_F_ALLOC_EXPLICIT_SUBIFID)));
+	if (priv->wan)
+		dp_port_id = dp_alloc_port(priv->owner, hw->devs[hw->num_devs],
+					   dp_dev_port_param, dp_port_id_param,
+					   NULL, DP_F_FAST_ETH_WAN);
+	else
+		dp_port_id = dp_alloc_port(priv->owner, hw->devs[hw->num_devs],
+					   dp_dev_port_param, dp_port_id_param,
+					   NULL, DP_F_FAST_ETH_LAN);
 
 	if (dp_port_id == DP_FAILURE) {
-		pr_err("dp_alloc_port_ext failed for %s with port_id %d\n",
+		pr_err("dp_alloc_port failed for %s with port_id %d\n",
 		       hw->devs[hw->num_devs]->name, priv->id + 1);
 		return -ENODEV;
 	}
 
 	priv->dp_port_id = dp_port_id;
-	dev_data.max_ctp = 0;
-	for_each_child_of_node (iface, port) {
-		const __be32 *subif = of_get_property(port, "reg", NULL);
-		BUG_ON(!subif);
-		dev_data.max_ctp = max(dev_data.max_ctp, (u16)ntohl(*subif));
-	}
-	dev_data.max_ctp++;
+	dev_data.max_ctp = 4;
 	cb.stop_fn = (dp_stop_tx_fn_t)dp_fp_stop_tx;
 	cb.restart_fn = (dp_restart_tx_fn_t)dp_fp_restart_tx;
 	cb.rx_fn = (dp_rx_fn_t)dp_fp_rx;
@@ -2533,17 +2212,16 @@ static int xrx500_of_iface(struct xrx500_hw *hw, struct device_node *iface,
 			xrx500_of_port(hw->devs[hw->num_devs], port);
 	}
 
-#ifdef CONFIG_LTQ_TOE_DRIVER
-	hw->devs[hw->num_devs]->features = NETIF_F_SG | NETIF_F_TSO |
-					   NETIF_F_HW_CSUM;
-	hw->devs[hw->num_devs]->hw_features = NETIF_F_SG | NETIF_F_TSO |
-					      NETIF_F_HW_CSUM;
-	hw->devs[hw->num_devs]->vlan_features = NETIF_F_SG | NETIF_F_TSO |
-						NETIF_F_HW_CSUM;
-	hw->devs[hw->num_devs]->gso_max_size = GSO_MAX_SIZE;
-#else
 	hw->devs[hw->num_devs]->features = NETIF_F_SG;
-	hw->devs[hw->num_devs]->hw_features = NETIF_F_SG;
+#ifdef CONFIG_LTQ_TOE_DRIVER
+	if (ltq_tso_available())
+		hw->devs[hw->num_devs]->features |=
+			NETIF_F_TSO | NETIF_F_HW_CSUM;
+	hw->devs[hw->num_devs]->gso_max_size = GSO_MAX_SIZE;
+#endif
+	hw->devs[hw->num_devs]->hw_features = hw->devs[hw->num_devs]->features;
+	hw->devs[hw->num_devs]->vlan_features = hw->devs[hw->num_devs]->features;
+
 	if (g_soc_data.hw_checksum) {
 		hw->devs[hw->num_devs]->features |= NETIF_F_HW_CSUM;
 		hw->devs[hw->num_devs]->hw_features |= NETIF_F_HW_CSUM;
@@ -2551,7 +2229,6 @@ static int xrx500_of_iface(struct xrx500_hw *hw, struct device_node *iface,
 	} else {
 		pr_debug("%s: hw csum offload is disable!\n", __func__);
 	}
-#endif
 
 	if (g_rx_csum_offload) {
 		pr_info("%s: rx csum offload is enabled !\n", __func__);
@@ -2564,95 +2241,18 @@ static int xrx500_of_iface(struct xrx500_hw *hw, struct device_node *iface,
 
 	/* register the actual device */
 	if (!register_netdev(hw->devs[hw->num_devs])) {
-		pr_debug("%s: interface %s !\n",
-			 __func__, name);
-#if IS_ENABLED(CONFIG_INTEL_E160)
-		register_macsec(hw->devs[hw->num_devs]);
-#endif
-
+		pr_debug("%s: priv->extra_subif = %d interface %s !\n",
+			 __func__, priv->extra_subif, name);
 		ret = setup_avm_pa_eth_dev(hw->devs[hw->num_devs]);
 		if (ret < 0)
 			pr_err("register avmpa_dev failed: %d\n", ret);
 	}
-	for_each_child_of_node (iface, port) {
-		if (of_device_is_compatible(port, "avm,xrx500-pdi-subif")) {
-			const __be32 *subif = of_get_property(port, "reg", NULL);
-			const char *dtname = of_get_property(port, "avm,name", NULL);
-			struct ltq_eth_priv *priv_sub;
-			struct property *prop;
-			int err;
-
-			if (!subif || !dtname)
-				continue;
-
-			if(idx >= SUB_IF) {
-				pr_err("%s: subinterface index %d is too high: skipping\n",
-				       dtname, idx);
-				continue;
-			}
-
-			eth_dev[hw->num_devs][idx] = alloc_etherdev_mq(sizeof(struct ltq_eth_priv),
-								       g_soc_data.queue_num);
-			if (!eth_dev[hw->num_devs][idx]) {
-				pr_debug("allocated failed for interface %d\n", idx);
-				continue;
-			}
-			priv_sub = netdev_priv(eth_dev[hw->num_devs][idx]);
-			priv_sub->ethtool_flags |= ETHTOOL_FLAG_BP_CPU_ENABLE;
-			priv_sub->dp_port_id = dp_port_id_param;
-			priv_sub->xgmac_id = priv->xgmac_id;
-			priv_sub->hw = hw;
-			priv_sub->id = hw->num_devs;
-			priv_sub->devid = priv->devid;
-			priv_sub->coreid = xrx500_get_core_id(port);
-			priv_sub->owner = &g_ltq_eth_module[hw->num_devs];
-			sprintf(priv_sub->owner->name, "module%02d", priv_sub->id);
-			strncpy(eth_dev[hw->num_devs][idx]->name, dtname, IFNAMSIZ);
-			priv_sub->lct_en = of_property_read_bool(port, "avm,is-lct");
-			prop = of_find_property(port, "avm,link-partner-mac-address", NULL);
-			if (prop && prop->length == ETH_ALEN && is_valid_ether_addr(prop->value))
-				priv_sub->lct_link_partner_mac = prop->value;
-			priv_sub->master = priv;
-			priv_sub->tx_lpi_enabled = priv->tx_lpi_enabled;
-			priv_sub->eee_enabled = priv->eee_enabled;
-			eth_dev[hw->num_devs][idx]->dev_id = *subif;
-			eth_dev[hw->num_devs][idx]->sysfs_groups[0] = &ltq_eth_dev_group;
-			SET_NETDEV_DEV(eth_dev[hw->num_devs][idx], &pdev->dev);
-
-			xrx500_of_port(eth_dev[hw->num_devs][idx], port);
-
-			err = ltq_eth_dev_bridge_domain_set(priv_sub, port, 0);
-			if (err) {
-				pr_err("%s: failed to set bridge domains for netdevice: %p: %d\n",
-				       __func__, eth_dev[hw->num_devs][idx], err);
-				continue;
-			}
-
-			eth_dev[hw->num_devs][idx]->netdev_ops = &ltq_eth_drv_ops;
-			eth_dev[hw->num_devs][idx]->features = hw->devs[hw->num_devs]->features;
-			eth_dev[hw->num_devs][idx]->hw_features = hw->devs[hw->num_devs]->hw_features;
-
-			if (of_property_read_bool(port, "avm,auto_config_qos_lut"))
-				eth_dev[hw->num_devs][idx]->priv_flags
-						|= IFF_AVM_QOS_LUT_CONFIG;
-
-			eth_dev[hw->num_devs][idx]->vlan_features = hw->devs[hw->num_devs]->vlan_features;
-			ltq_eth_drv_eth_addr_setup(eth_dev[hw->num_devs][idx], priv_sub->id);
-			err = register_netdev(eth_dev[hw->num_devs][idx]);
-			if (err) {
-				pr_err("%s: failed to register netdevice: %p %d\n",
-				       __func__, eth_dev[hw->num_devs][idx], err);
-				continue;
-			}
-			if (priv_sub->bridge_domain == DP_BR_DM_US) {
-				ltq_eth_iphost_cpu_disconnect(eth_dev[hw->num_devs][idx]);
-			} else {
-				err = setup_avm_pa_eth_dev(eth_dev[hw->num_devs][idx]);
-				if (err < 0)
-					pr_err("register avmpa_dev failed: %d\n", err);
-			}
-			idx++;
-		}
+	if (extra_subif_param >= 1) {
+		net_start = priv->start;
+		net_end = priv->end;
+		ltq_eth_dev_reg(&xrx500_hw, xgmac_id_param, lct_en_param,
+				dp_port_id_param, net_start, net_end,
+				priv);
 	}
 
 	hw->num_devs++;
@@ -2731,7 +2331,6 @@ static int prx300_phy_connect(struct net_device *dev, struct xrx500_port *port)
 	struct phy_device *phydev = NULL;
 	struct ltq_eth_priv *priv = NULL;
 	struct mac_ops *ops;
-	struct ethtool_eee eee_data = { 0 };
 
 	if (!port->phy_node)
 		return 0;
@@ -2744,12 +2343,6 @@ static int prx300_phy_connect(struct net_device *dev, struct xrx500_port *port)
 		return -ENODEV;
 	}
 
-	/* disable EEE for the 2.5G PHY for now */
-	if (phydev->phy_id == 0x67c9dc00) {
-		priv->eee_enabled = 0;
-		priv->tx_lpi_enabled = 0;
-	}
-
 	phydev = of_phy_connect(dev, port->phy_node, &xrx500_mdio_link,
 				0, port->phy_if);
 	if (!phydev) {
@@ -2760,30 +2353,17 @@ static int prx300_phy_connect(struct net_device *dev, struct xrx500_port *port)
 	phydev->advertising = phydev->supported;
 	port->phydev = phydev;
 
-	if (!priv->master) {
-		/* restart xgmac */
-		ops = gsw_get_mac_ops(0, priv->xgmac_id);
-		if (ops && ops->soft_restart)
-			ops->soft_restart(ops);
-	}
+	/* restart xgmac */
+	ops = gsw_get_mac_ops(0, priv->xgmac_id);
+	if (ops && ops->soft_restart)
+		ops->soft_restart(ops);
 
 	pr_info("%s: attached PHY [%s] (phy_addr=%s, irq=%d)\n",
 		dev->name, phydev->drv->name,
 		phydev_name(phydev), phydev->irq);
 
-	if (priv->eee_enabled) {
-		eee_data.advertised = SUPPORTED_100baseT_Full |
-				      SUPPORTED_1000baseT_Full;
-
-		/* setting 2500baseT is not possible because it is bit 47 */
-		if (dev->phydev->phy_id == 0x67c9dc00)
-			eee_data.advertised |= SUPPORTED_10baseT_Full;
-	}
-
-	phy_ethtool_set_eee(phydev, &eee_data);
-	/* cause the PHY state machine to schedule a link state check */
-	phydev->state = PHY_CHANGELINK;
-	phy_start(phydev);
+	phy_read_status(phydev);
+	phy_start_aneg(phydev);
 
 	return 0;
 }
@@ -2792,6 +2372,7 @@ static int xrx500_phy_connect(struct net_device *dev, struct xrx500_port *port)
 {
 	struct phy_device *phydev = NULL;
 	struct ltq_eth_priv *priv = NULL;
+	struct ethtool_eee eee_data = { 0 };
 
 	priv = netdev_priv(dev);
 
@@ -2831,9 +2412,12 @@ static int xrx500_phy_connect(struct net_device *dev, struct xrx500_port *port)
 		dev->name, phydev->drv->name,
 		phydev_name(phydev), phydev->irq);
 
-	/* cause the PHY state machine to schedule a link state check */
-	phydev->state = PHY_CHANGELINK;
-	phy_start(phydev);
+	if (priv->eee_enabled)
+		eee_data.advertised = SUPPORTED_100baseT_Full | SUPPORTED_1000baseT_Full;
+
+	phy_ethtool_set_eee(phydev, &eee_data);
+	phy_read_status(phydev);
+	phy_start_aneg(phydev);
 	return 0;
 }
 
@@ -2878,7 +2462,7 @@ static int ltq_eth_drv_init(struct platform_device *pdev)
 
 	/* load the interfaces */
 	/* add a dummy interface */
-	xrx500_hw.num_devs = 0;
+	xrx500_hw.num_devs = 1;
 	for_each_available_child_of_node (node, iface_np) {
 		if (of_device_is_compatible(iface_np, "lantiq,xrx500-pdi")) {
 			pr_debug("adding the interface: %d\n",
@@ -2907,8 +2491,13 @@ static int ltq_eth_drv_init(struct platform_device *pdev)
 	ltq_eth_genetlink_init();
 #endif
 
-	if (of_find_property(node, "#cooling-cells", NULL))
-		ltq_eth_thermal_init(node, &xrx500_hw);
+	if (of_find_property(node, "#cooling-cells", NULL)) {
+		ret = ltq_eth_thermal_init(node, &xrx500_hw);
+		if (ret) {
+			pr_err("%s: net cooling device not registered (err %d)\n",
+			       __func__, ret);
+		}
+	}
 
 	pr_info("Lantiq ethernet driver for XRX500 init.\n");
 	return 0;
@@ -2919,6 +2508,7 @@ static void ltq_eth_drv_exit(struct platform_device *pdev)
 	int i, ret, j;
 
 	for (i = 0; i < xrx500_hw.num_devs; i++) {
+		int net_start = 0, net_end = 0;
 		struct ltq_eth_priv *priv;
 		struct dp_dev_data dev_data = { 0 };
 		struct net_device *dev = xrx500_hw.devs[i];
@@ -2948,6 +2538,8 @@ static void ltq_eth_drv_exit(struct platform_device *pdev)
 
 		pr_debug("ltq_eth_drv_exit i %d dev_id %d port_id %d for device %s\n",
 			 i, priv->dev_port, priv->dp_port_id, dev->name);
+		net_start = priv->start;
+		net_end = priv->end;
 		priv->dp_subif.subif = 0;
 		priv->dp_subif.port_id = priv->dp_port_id;
 
@@ -2959,6 +2551,9 @@ static void ltq_eth_drv_exit(struct platform_device *pdev)
 			pr_err("%s: failed to call deregister subif: %s\n",
 			       __func__, dev->name);
 		}
+
+		if (priv->extra_subif >= 1)
+			ltq_eth_dev_dereg_subif(net_start, net_end);
 
 		ret = dp_register_dev_ext(0, priv->owner,
 					  priv->dp_port_id, NULL,
@@ -2976,11 +2571,10 @@ static void ltq_eth_drv_exit(struct platform_device *pdev)
 		}
 
 		priv->dp_port_id = DP_FAILURE;
-#if IS_ENABLED(CONFIG_INTEL_E160)
-		unregister_macsec(dev);
-#endif
 		unregister_netdev(dev);
 		free_netdev(dev);
+		if (priv->extra_subif >= 1)
+			ltq_eth_dev_dereg(net_start, net_end);
 	}
 
 	ltq_eth_thermal_exit(&xrx500_hw);
@@ -3052,6 +2646,127 @@ static struct platform_driver ltq_eth_driver = {
 		.owner = THIS_MODULE,
 	},
 };
+
+enum avm_ethttype {
+	LINUX_NETDEV_STATS_64_SW,
+	LINUX_NETDEV_STATS_64_HW
+};
+
+struct avm_etht_stat {
+	char stat_string[ETH_GSTRING_LEN];
+	enum avm_ethttype type;
+	size_t sizeof_stat;
+	size_t stat_offset;
+};
+
+#define LINUX_NETDEV_STAT_64_SW(str, m)                                    \
+	{                                                                  \
+		.stat_string = str,                                        \
+		.type = LINUX_NETDEV_STATS_64_SW,                          \
+		.sizeof_stat = sizeof(((struct rtnl_link_stats64 *)0)->m), \
+		.stat_offset = offsetof(struct rtnl_link_stats64, m)       \
+	}
+
+#define LINUX_NETDEV_STAT_64_HW(str, m)                                    \
+	{                                                                  \
+		.stat_string = str,                                        \
+		.type = LINUX_NETDEV_STATS_64_HW,                          \
+		.sizeof_stat = sizeof(((struct rtnl_link_stats64 *)0)->m), \
+		.stat_offset = offsetof(struct rtnl_link_stats64, m)       \
+	}
+
+static const struct avm_etht_stat avm_etht_stats[] = {
+	LINUX_NETDEV_STAT_64_SW("netif_rx_pkts_good", rx_packets),
+	LINUX_NETDEV_STAT_64_SW("netif_tx_pkts_good", tx_packets),
+
+	LINUX_NETDEV_STAT_64_SW("netif_rx_bytes_good", rx_bytes),
+	LINUX_NETDEV_STAT_64_SW("netif_tx_bytes_good", tx_bytes),
+
+	LINUX_NETDEV_STAT_64_SW("netif_rx_pkts_dropped", rx_dropped),
+	LINUX_NETDEV_STAT_64_SW("netif_tx_pkts_dropped", tx_dropped),
+
+	LINUX_NETDEV_STAT_64_SW("netif_rx_pkts_error", rx_errors),
+	LINUX_NETDEV_STAT_64_SW("netif_tx_pkts_error", tx_errors),
+
+	LINUX_NETDEV_STAT_64_HW("mac_rx_pkts_good", rx_packets),
+	LINUX_NETDEV_STAT_64_HW("mac_tx_pkts_good", tx_packets),
+
+	LINUX_NETDEV_STAT_64_HW("mac_rx_bytes_good", rx_bytes),
+	LINUX_NETDEV_STAT_64_HW("mac_tx_bytes_good", tx_bytes),
+
+	LINUX_NETDEV_STAT_64_HW("mac_rx_pkts_dropped", rx_dropped),
+	LINUX_NETDEV_STAT_64_HW("mac_tx_pkts_dropped", tx_dropped),
+
+	LINUX_NETDEV_STAT_64_HW("mac_rx_pkts_error", rx_errors),
+	LINUX_NETDEV_STAT_64_HW("mac_tx_pkts_error", tx_errors)
+};
+
+#define AVM_ETHTOOL_STATS_LEN ARRAY_SIZE(avm_etht_stats)
+
+static int avmnet_get_sset_count(struct net_device *dev,
+				 int string_set)
+{
+	switch (string_set) {
+	case ETH_SS_STATS:
+		return AVM_ETHTOOL_STATS_LEN;
+	default:
+		return -EINVAL;
+	}
+}
+
+static void avmnet_get_strings(struct net_device *dev,
+			       u32 stringset, u8 *data)
+{
+	int i;
+
+	switch (stringset) {
+	case ETH_SS_STATS:
+		for (i = 0; i < AVM_ETHTOOL_STATS_LEN; i++) {
+			memcpy(data + i * ETH_GSTRING_LEN,
+			       avm_etht_stats[i].stat_string,
+			       ETH_GSTRING_LEN);
+		}
+		break;
+	}
+}
+
+static void avmnet_get_ethtool_stats(struct net_device *dev,
+				     struct ethtool_stats *stats, u64 *data)
+{
+	char *p = NULL;
+	struct rtnl_link_stats64 software_stats = { 0 };
+	struct rtnl_link_stats64 hardware_stats = { 0 };
+	int i;
+
+	dev->netdev_ops->ndo_get_stats64(dev, &software_stats);
+
+	if (dp_get_netif_stats(dev, NULL, &hardware_stats, 0) != DP_SUCCESS) {
+		netdev_err(dev, "%s: dp_get_netif_stats failed\n", __func__);
+		return;
+	}
+
+	for (i = 0; i < AVM_ETHTOOL_STATS_LEN; i++) {
+		switch (avm_etht_stats[i].type) {
+		case LINUX_NETDEV_STATS_64_SW:
+			p = ((char *)&software_stats) +
+			    avm_etht_stats[i].stat_offset;
+			break;
+		case LINUX_NETDEV_STATS_64_HW:
+			p = ((char *)&hardware_stats) +
+			    avm_etht_stats[i].stat_offset;
+			break;
+		default:
+			netdev_err(dev, "%s: stats have unknown type %d\n",
+				   __func__, avm_etht_stats[i].type);
+			return;
+		}
+
+		data[i] = (avm_etht_stats[i].sizeof_stat ==
+			   sizeof(u64)) ?
+				  *(u64 *)p :
+				  *(u32 *)p;
+	}
+}
 
 module_platform_driver(ltq_eth_driver);
 MODULE_DESCRIPTION("Intel ethernet driver");

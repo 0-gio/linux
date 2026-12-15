@@ -20,7 +20,7 @@
 #include "internals.h"
 
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
-#include <linux/avm_profile.h>
+#include <avm/profile/profile.h>
 #endif
 
 /*

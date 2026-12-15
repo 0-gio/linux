@@ -4,13 +4,13 @@
  * Auto-generated file by RDL Parser, DO NOT CHANGE
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2019-2020 Intel Corporation
+ * Copyright (C) 2018 Intel Corporation
  */
 
 #ifndef _PP_CLS_H_
 #define _PP_CLS_H_
 
-#define PP_CLS_GEN_DATE_STR "Sunday May 17, 2020 [5:26:11 pm]"
+#define PP_CLS_GEN_DATE_STR "Monday Oct 15, 2018 [2:34:27 pm]"
 #define PP_CLS_BASE (0xF1C00000ULL)
 
 /**
@@ -805,112 +805,6 @@
  */
 #define PP_CLS_DBG_STW_REG_IDX(idx) \
 	(PP_CLS_DBG_STW_REG + ((idx) << 2))
-
-/**
- * SW_REG_NAME : PP_CLS_FV_TO_HASH_CALC_REG
- * HW_REG_NAME : fv_to_hash_calc_reg
- * DESCRIPTION : fv_to_hash_calc_reg, NOTE, B Step ONLY register
- *
- *  Register Fields :
- *   [31: 0][RW] - FV for hash calc
- *
- */
-#define PP_CLS_FV_TO_HASH_CALC_REG ((CLS_BASE_ADDR) + 0x500)
-#define PP_CLS_FV_TO_HASH_CALC_FV_TO_HASH_CALC_REG_OFF (0)
-#define PP_CLS_FV_TO_HASH_CALC_FV_TO_HASH_CALC_REG_LEN (32)
-#define PP_CLS_FV_TO_HASH_CALC_FV_TO_HASH_CALC_REG_MSK (0xFFFFFFFF)
-#define PP_CLS_FV_TO_HASH_CALC_FV_TO_HASH_CALC_REG_RST (0x0)
-/**
- * REG_IDX_ACCESS   : PP_CLS_FV_TO_HASH_CALC_REG_IDX
- * NUM OF REGISTERS : 32
- */
-#define PP_CLS_FV_TO_HASH_CALC_REG_IDX(idx) \
-	(PP_CLS_FV_TO_HASH_CALC_REG + ((idx) << 2))
-
-/**
- * SW_REG_NAME : PP_CLS_GO_CALC_REG
- * HW_REG_NAME : go_calc
- * DESCRIPTION : go_calc, NOTE, B Step ONLY register
- *
- *  Register Fields :
- *   [31: 9][RO] - Reserved
- *   [ 8: 8][RO] - hash calc ready to do hash calc
- *   [ 7: 1][RO] - Reserved
- *   [ 0: 0][RW] - write 1 to do FV for hash calc
- *
- */
-#define PP_CLS_GO_CALC_REG ((CLS_BASE_ADDR) + 0x580)
-#define PP_CLS_GO_CALC_RSVD0_OFF (9)
-#define PP_CLS_GO_CALC_RSVD0_LEN (23)
-#define PP_CLS_GO_CALC_RSVD0_MSK (0xFFFFFE00)
-#define PP_CLS_GO_CALC_RSVD0_RST (0x0)
-#define PP_CLS_GO_CALC_GO_READY_OFF (8)
-#define PP_CLS_GO_CALC_GO_READY_LEN (1)
-#define PP_CLS_GO_CALC_GO_READY_MSK (0x00000100)
-#define PP_CLS_GO_CALC_GO_READY_RST (0x0)
-#define PP_CLS_GO_CALC_RSVD1_OFF (1)
-#define PP_CLS_GO_CALC_RSVD1_LEN (7)
-#define PP_CLS_GO_CALC_RSVD1_MSK (0x000000FE)
-#define PP_CLS_GO_CALC_RSVD1_RST (0x0)
-#define PP_CLS_GO_CALC_OFF (0)
-#define PP_CLS_GO_CALC_LEN (1)
-#define PP_CLS_GO_CALC_MSK (0x00000001)
-#define PP_CLS_GO_CALC_RST (0x0)
-
-/**
- * SW_REG_NAME : PP_CLS_CALC_HASH_1_REG
- * HW_REG_NAME : calc_hash_1
- * DESCRIPTION : dbg hash, NOTE, B Step ONLY register
- *
- *  Register Fields :
- *   [31:20][RO] - Reserved
- *   [19: 0][RO] - hash1 result
- *
- */
-#define PP_CLS_CALC_HASH_1_REG ((CLS_BASE_ADDR) + 0x584)
-#define PP_CLS_CALC_HASH_1_RSVD0_OFF (20)
-#define PP_CLS_CALC_HASH_1_RSVD0_LEN (12)
-#define PP_CLS_CALC_HASH_1_RSVD0_MSK (0xFFF00000)
-#define PP_CLS_CALC_HASH_1_RSVD0_RST (0x0)
-#define PP_CLS_CALC_HASH_1_OFF (0)
-#define PP_CLS_CALC_HASH_1_LEN (20)
-#define PP_CLS_CALC_HASH_1_MSK (0x000FFFFF)
-#define PP_CLS_CALC_HASH_1_RST (0x0)
-
-/**
- * SW_REG_NAME : PP_CLS_CALC_HASH_2_REG
- * HW_REG_NAME : calc_hash_2
- * DESCRIPTION : dbg hash, NOTE, B Step ONLY register
- *
- *  Register Fields :
- *   [31:20][RO] - Reserved
- *   [19: 0][RO] - hash1 result
- *
- */
-#define PP_CLS_CALC_HASH_2_REG ((CLS_BASE_ADDR) + 0x588)
-#define PP_CLS_CALC_HASH_2_RSVD0_OFF (20)
-#define PP_CLS_CALC_HASH_2_RSVD0_LEN (12)
-#define PP_CLS_CALC_HASH_2_RSVD0_MSK (0xFFF00000)
-#define PP_CLS_CALC_HASH_2_RSVD0_RST (0x0)
-#define PP_CLS_CALC_HASH_2_OFF (0)
-#define PP_CLS_CALC_HASH_2_LEN (20)
-#define PP_CLS_CALC_HASH_2_MSK (0x000FFFFF)
-#define PP_CLS_CALC_HASH_2_RST (0x0)
-
-/**
- * SW_REG_NAME : PP_CLS_CALC_HASH_SIG_REG
- * HW_REG_NAME : calc_hash_sig
- * DESCRIPTION : dbg hash1, NOTE, B Step ONLY register
- *
- *  Register Fields :
- *   [31: 0][RO] - hash2 result
- *
- */
-#define PP_CLS_CALC_HASH_SIG_REG ((CLS_BASE_ADDR) + 0x58C)
-#define PP_CLS_CALC_HASH_SIG_CALC_SIG_HASH_OFF (0)
-#define PP_CLS_CALC_HASH_SIG_CALC_SIG_HASH_LEN (32)
-#define PP_CLS_CALC_HASH_SIG_CALC_SIG_HASH_MSK (0xFFFFFFFF)
-#define PP_CLS_CALC_HASH_SIG_CALC_SIG_HASH_RST (0x0)
 
 /**
  * SW_REG_NAME : PP_CLS_CMD_STATUS_REG

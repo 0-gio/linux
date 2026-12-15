@@ -274,11 +274,11 @@ void __pmgr_dbg_port_cfg_show(struct seq_file *f)
 
 	for (i = 0; i < cfg.rx.cls.n_flds; i++) {
 		scnprintf(buf, sizeof(buf), "fld[%u] Cls stw offset", i);
-		seq_printf(f, "| %-30s | %-10hhu |\n",
+		seq_printf(f, "|%-32s|%-12hhu|\n",
 			   buf, cfg.rx.cls.cp[i].stw_off);
 		seq_puts(f, "+--------------------------------+------------+\n");
 		scnprintf(buf, sizeof(buf), "fld[%u] Cls field size", i);
-		seq_printf(f, "| %-30s | %-10hhu |\n",
+		seq_printf(f, "|%-32s|%-12hhu|\n",
 			   buf, cfg.rx.cls.cp[i].copy_size);
 		seq_puts(f, "+--------------------------------+------------+\n");
 	}

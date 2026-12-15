@@ -12,12 +12,6 @@ menuconfig PHYLIB
 
 if PHYLIB
 
-config PHY_ID0_JZ_66791_PANIC
-	bool "Treat a PHY id of zero as mdio bus lockup"
-	help
-	  Workaround:
-	  Panic if a PHY id 0 occurs on an mdio bus.
-
 config SWPHY
 	bool
 

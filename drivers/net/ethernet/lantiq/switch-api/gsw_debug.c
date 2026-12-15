@@ -36,8 +36,8 @@ GSW_return_t GSW_Debug_RMON_Port_Get(void *cdev, GSW_Debug_RMON_Port_cnt_t *parm
 		return GSW_statusErr;
 	}
 
-	Portmode = (u32)parm->ePortType;
-	PortId = (u32)parm->nPortId;
+	Portmode = parm->ePortType;
+	PortId = parm->nPortId;
 	/*Clear the structure before using*/
 	memset(parm, 0, sizeof(GSW_Debug_RMON_Port_cnt_t));
 
@@ -341,12 +341,6 @@ GSW_return_t GSW_Debug_GetCtpStatistics(void *cdev, GSW_debug_t *parm)
 		return GSW_statusErr;
 	}
 
-	ctpidx = parm->nTableIndex;
-	if (ctpidx >= ARRAY_SIZE(gswdev->ctpportconfig_idx)) {
-		printk("ERROR: Ctp Port Index out of bounds!\n");
-		return GSW_statusErr;
-	}
-
 	memset(&Assign_get, 0x00, sizeof(Assign_get));
 	memset(&CTP_get, 0x00, sizeof(CTP_get));
 	memset(&BP_get, 0x00, sizeof(BP_get));
@@ -355,7 +349,7 @@ GSW_return_t GSW_Debug_GetCtpStatistics(void *cdev, GSW_debug_t *parm)
 	memset(&Rmon_get, 0x00, sizeof(Rmon_get));
 
 	printk("\n");
-
+	ctpidx = parm->nTableIndex;
 	lp = gswdev->ctpportconfig_idx[ctpidx].AssociatedLogicalPort;
 
 	if (!gswdev->ctpportconfig_idx[ctpidx].IndexInUse) {
@@ -705,10 +699,6 @@ GSW_return_t GSW_Debug_CtpTableStatus(void *cdev, GSW_debug_t *parm)
 
 		return GSW_statusOk;
 	}
-	if (parm->nTableIndex >= ARRAY_SIZE(gswdev->ctpportconfig_idx)) {
-		pr_err("%s:%s:%d nTableIndex out of bounds!", __FILE__, __func__, __LINE__);
-		return GSW_statusErr;
-	}
 
 	if (parm->nForceSet) {
 		gswdev->ctpportconfig_idx[parm->nTableIndex].IndexInUse = 1;
@@ -770,10 +760,6 @@ GSW_return_t GSW_Debug_BrgPortTableStatus(void *cdev, GSW_debug_t *parm)
 
 		return GSW_statusOk;
 	}
-	if (parm->nTableIndex >= ARRAY_SIZE(gswdev->brdgeportconfig_idx)) {
-		pr_err("%s:%s:%d nTableIndex out of bounds!", __FILE__, __func__, __LINE__);
-		return GSW_statusErr;
-	}
 
 	if (parm->nForceSet) {
 		gswdev->brdgeportconfig_idx[parm->nTableIndex].IndexInUse = 1;
@@ -829,15 +815,11 @@ GSW_return_t GSW_Debug_BrgTableStatus(void *cdev, GSW_debug_t *parm)
 		pr_err("%s:%s:%d", __FILE__, __func__, __LINE__);
 		return GSW_statusErr;
 	}
-	if (parm->nTableIndex >= ARRAY_SIZE(gswdev->brdgeconfig_idx)) {
-		pr_err("%s:%s:%d nTableIndex out of bounds!", __FILE__, __func__, __LINE__);
-		return GSW_statusErr;
-	}
 
 	printk("\n");
 
 	if (parm->nCheckIndexInUse) {
-		for (j = 0; j < gswdev->num_of_bridge; j++) {
+		for (j = 0; j < gswdev->num_of_bridge_port; j++) {
 			if (gswdev->brdgeconfig_idx[j].IndexInUse) {
 				printk("Bridge  %d	= InUse.\n", j);
 			}
@@ -890,10 +872,6 @@ GSW_return_t GSW_Debug_ExvlanTableStatus(void *cdev, GSW_debug_t *parm)
 
 		return GSW_statusOk;
 	}
-	if (parm->nTableIndex >= ARRAY_SIZE(gswdev->extendvlan_idx.vlan_idx)) {
-		pr_err("%s:%s:%d nTableIndex out of bounds!", __FILE__, __func__, __LINE__);
-		return GSW_statusErr;
-	}
 
 	if (parm->nForceSet) {
 		gswdev->extendvlan_idx.vlan_idx[parm->nTableIndex].IndexInUse = 1;
@@ -937,10 +915,6 @@ GSW_return_t GSW_Debug_VlanFilterTableStatus(void *cdev, GSW_debug_t *parm)
 
 		return GSW_statusOk;
 	}
-	if (parm->nTableIndex >= ARRAY_SIZE(gswdev->vlanfilter_idx.filter_idx)) {
-		pr_err("%s:%s:%d nTableIndex out of bounds!", __FILE__, __func__, __LINE__);
-		return GSW_statusErr;
-	}
 
 	if (parm->nForceSet) {
 		gswdev->vlanfilter_idx.filter_idx[parm->nTableIndex].IndexInUse = 1;
@@ -970,10 +944,6 @@ GSW_return_t GSW_Debug_MeterTableStatus(void *cdev, GSW_debug_t *parm)
 
 	if (gswdev == NULL) {
 		pr_err("%s:%s:%d", __FILE__, __func__, __LINE__);
-		return GSW_statusErr;
-	}
-	if (parm->nTableIndex >= ARRAY_SIZE(gswdev->meter_idx)) {
-		pr_err("%s:%s:%d nTableIndex out of bounds!", __FILE__, __func__, __LINE__);
 		return GSW_statusErr;
 	}
 
@@ -1008,10 +978,6 @@ GSW_return_t GSW_Debug_Dscp2PcpTableStatus(void *cdev, GSW_debug_t *parm)
 
 	if (gswdev == NULL) {
 		pr_err("%s:%s:%d", __FILE__, __func__, __LINE__);
-		return GSW_statusErr;
-	}
-	if (parm->nTableIndex >= ARRAY_SIZE(gswdev->dscp2pcp_idx)) {
-		pr_err("%s:%s:%d nTableIndex out of bounds!", __FILE__, __func__, __LINE__);
 		return GSW_statusErr;
 	}
 
@@ -1049,11 +1015,6 @@ GSW_return_t GSW_Debug_PmapperTableStatus(void *cdev, GSW_debug_t *parm)
 		}
 
 		return GSW_statusOk;
-	}
-
-	if (parm->nTableIndex >= ARRAY_SIZE(gswdev->pmapper_idx)) {
-		pr_err("%s:%s:%d nTableIndex out of bounds!", __FILE__, __func__, __LINE__);
-		return GSW_statusErr;
 	}
 
 	if (parm->nForceSet) {
@@ -1237,10 +1198,6 @@ GSW_return_t GSW_Debug_PceRuleTableStatus(void *cdev, GSW_debug_t *parm)
 		pr_info("Total used entries = %u\n", gswdev->tflow_idx.usedentry);
 
 		return GSW_statusOk;
-	}
-	if (parm->nTableIndex >= ARRAY_SIZE(gswdev->tflow_idx.flow_idx)) {
-		pr_err("%s:%s:%d nTableIndex out of bounds!", __FILE__, __func__, __LINE__);
-		return GSW_statusErr;
 	}
 
 	if (parm->nForceSet) {

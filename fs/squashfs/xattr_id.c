@@ -44,7 +44,7 @@ int squashfs_xattr_lookup(struct super_block *sb, unsigned int index,
 	struct squashfs_sb_info *msblk = sb->s_fs_info;
 	int block = SQUASHFS_XATTR_BLOCK(index);
 	int offset = SQUASHFS_XATTR_BLOCK_OFFSET(index);
-	u64 start_block = squash_le64_to_cpu(msblk->xattr_id_table[block]);
+	u64 start_block;
 	struct squashfs_xattr_id id;
 	int err;
 
@@ -119,8 +119,8 @@ __le64 *squashfs_read_xattr_id_table(struct super_block *sb, u64 table_start,
 	 * Finally xattr_table_start should be less than table[0].
 	 */
 	for (n = 0; n < (indexes - 1); n++) {
-		start = squash_le64_to_cpu(table[n]);
-		end = squash_le64_to_cpu(table[n + 1]);
+		start = le64_to_cpu(table[n]);
+		end = le64_to_cpu(table[n + 1]);
 
 		if (start >= end || (end - start) >
 				(SQUASHFS_METADATA_SIZE + SQUASHFS_BLOCK_OFFSET)) {
@@ -129,14 +129,14 @@ __le64 *squashfs_read_xattr_id_table(struct super_block *sb, u64 table_start,
 		}
 	}
 
-	start = squash_le64_to_cpu(table[indexes - 1]);
+	start = le64_to_cpu(table[indexes - 1]);
 	if (start >= table_start || (table_start - start) >
 				(SQUASHFS_METADATA_SIZE + SQUASHFS_BLOCK_OFFSET)) {
 		kfree(table);
 		return ERR_PTR(-EINVAL);
 	}
 
-	if (*xattr_table_start >= squash_le64_to_cpu(table[0])) {
+	if (*xattr_table_start >= le64_to_cpu(table[0])) {
 		kfree(table);
 		return ERR_PTR(-EINVAL);
 	}

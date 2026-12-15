@@ -1,16 +1,16 @@
 /**
- * buffer_manager_regs.h
+ * bm_regs.h
  * Description: buffer_manager_s HW registers definitions
  * Auto-generated file by RDL Parser, DO NOT CHANGE
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2019-2020 Intel Corporation
+ * Copyright (C) 2018 Intel Corporation
  */
 
 #ifndef _PP_BM_H_
 #define _PP_BM_H_
 
-#define PP_BM_GEN_DATE_STR "Sunday May 17, 2020 [5:26:11 pm]"
+#define PP_BM_GEN_DATE_STR "Monday Oct 15, 2018 [2:34:27 pm]"
 #define PP_BM_BASE (0xF0080000ULL)
 
 /**

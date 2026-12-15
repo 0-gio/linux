@@ -2,7 +2,7 @@
  * Description: Parser protocols specific functions
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018-2020 Intel Corporation
+ * Copyright (C) 2018-2019 Intel Corporation
  */
 
 #define pr_fmt(fmt) "[PP_PARSER_PROTO]: %s:%d: " fmt, __func__, __LINE__
@@ -13,7 +13,6 @@
 #include <linux/errno.h>
 #include <linux/bitops.h>
 
-#include "infra.h"
 #include "parser_protocols.h"
 #include "pp_fv.h"
 #include "parser.h"
@@ -779,8 +778,6 @@ static void __proto_ipv4_common_init(struct protocol_info *info, char *name)
 	skip->logic = SKIP_LOGIC_ALU;
 	/* don't care as we use IM for skip logic */
 	skip->op = ALU_OP_4XLEN_PLUS_IM;
-	skip->hdr_len_min = sizeof(struct iphdr);
-	skip->hdr_len_max = 0xFF;
 	/* extract info */
 	/* only ToS and the protocol fields are required for classification so
 	 * we configure to extract all fields up to the protocol and will use
@@ -837,7 +834,6 @@ static s32 __proto_ipv4_init(struct protocol_info *info)
 	/* set fv index value to the first IPv4 */
 	params->ext.fld[0].fv_idx = offsetof(struct pp_fv, first.l3.v4);
 	params->ext.fld[1].fv_idx = offsetof(struct pp_fv, first.l3.v4.saddr);
-
 	__proto_pr_debug(info);
 	pr_debug("done\n");
 
@@ -970,7 +966,6 @@ static s32 __proto_ipv6_init(struct protocol_info *info)
 	/* extracting info */
 	params->ext.fld[0].fv_idx = offsetof(struct pp_fv, first.l3.v6);
 	params->ext.fld[1].fv_idx = offsetof(struct pp_fv, first.l3.v6.saddr);
-
 	__proto_pr_debug(info);
 	pr_debug("done\n");
 
@@ -1452,8 +1447,6 @@ static void __proto_tcp_common_init(struct protocol_info *info, char *name)
 	skip->logic = SKIP_LOGIC_ALU;
 	skip->op = ALU_OP_4XLEN_PLUS_IM;
 	skip->hdr_len_im = 0;
-	skip->hdr_len_min = sizeof(struct tcphdr);
-	skip->hdr_len_max = 0xFF;
 	/* extract info */
 	/* extracting source and destination ports */
 	fld = &params->ext.fld[params->ext.n_fld++];
@@ -2121,7 +2114,7 @@ static s32 __proto_vxlan_init(struct protocol_info *info)
 	/* parsing info */
 	params->proto_id = VXLAN_UDP_DPORT;
 	params->hw_idx = TABLE_ENTRY_INVALID_IDX;
-	params->hdr_len = sizeof(struct vxlanhdr);
+	params->hdr_len = 0;
 	params->entry_type = ETYPE_NONE;
 	/* next protocol info - next protocol is always MAC header */
 	np = &params->np;
@@ -2178,7 +2171,7 @@ static s32 __proto_geneve_init(struct protocol_info *info)
 	/* parsing info */
 	params->proto_id = GENEVE_UDP_DPORT;
 	params->hw_idx = TABLE_ENTRY_INVALID_IDX;
-	params->hdr_len = offsetof(struct genevehdr, options);
+	params->hdr_len = 4;
 	params->entry_type = ETYPE_NONE;
 	/* next protocol info - next protocol is always MAC header */
 	np = &params->np;

@@ -115,76 +115,9 @@ void exception_map_get(char *cmd_buf, void *data)
 
 PP_DEFINE_DEBUGFS(map_get, exception_map_get_help, exception_map_get);
 
-void excep_port_map_set_help(struct seq_file *f)
-{
-	seq_puts(f, "<ingress port> #1 #2 #3...#16\n");
-	seq_puts(f, "#1 - id for tc=0 hoh=0\n");
-	seq_puts(f, "#2 - id for tc=0 hoh=1\n");
-	seq_puts(f, "#3 - id for tc=0 hoh=2\n");
-	seq_puts(f, "#4 - id for tc=0 hoh=3\n");
-	seq_puts(f, "#5 - id for tc=1 hoh=0\n");
-	seq_puts(f, "...\n");
-	seq_puts(f, "#16 - id for tc=3 hoh=3\n");
-}
-
-void excep_port_map_set(char *cmd_buf, void *data)
-{
-	u16 port;
-	u8 id[PP_MAX_TC][CHK_HOH_MAX];
-
-	if (sscanf(cmd_buf, "%hu %hhu %hhu %hhu %hhu %hhu %hhu %hhu %hhu %hhu %hhu %hhu %hhu %hhu %hhu %hhu %hhu",
-		   &port, &id[0][0], &id[0][1], &id[0][2], &id[0][3],
-		   &id[1][0], &id[1][1], &id[1][2], &id[1][3],
-		   &id[2][0], &id[2][1], &id[2][2], &id[2][3],
-		   &id[3][0], &id[3][1], &id[3][2], &id[3][3]) != 17) {
-		pr_err("sscanf err\n");
-		return;
-	}
-
-	if (chk_exception_session_port_map_set(port, id)) {
-		pr_err("chk_exception_session_port_map_set failed\n");
-		return;
-	}
-}
-
-PP_DEFINE_DEBUGFS(port_map_set, excep_port_map_set_help, excep_port_map_set);
-
-void excep_port_map_get_help(struct seq_file *f)
-{
-	seq_puts(f, "<ingress port>\n");
-}
-
-void excep_port_map_get(char *cmd_buf, void *data)
-{
-	u16 port;
-	u8 id[PP_MAX_TC][CHK_HOH_MAX];
-
-	if (sscanf(cmd_buf, "%hu", &port) != 1) {
-		pr_err("sscanf err\n");
-		return;
-	}
-
-	if (chk_exception_session_port_map_get(port, id)) {
-		pr_err("chk_exception_session_port_map_get failed\n");
-		return;
-	}
-
-	pr_info("Exception Id's:\n");
-	pr_info("tc 0 (hoh 0-3): %d %d %d %d\n",
-		id[0][0], id[0][1], id[0][2], id[0][3]);
-	pr_info("tc 1 (hoh 0-3): %d %d %d %d\n",
-		id[1][0], id[1][1], id[1][2], id[1][3]);
-	pr_info("tc 2 (hoh 0-3): %d %d %d %d\n",
-		id[2][0], id[2][1], id[2][2], id[2][3]);
-	pr_info("tc 3 (hoh 0-3): %d %d %d %d\n",
-		id[3][0], id[3][1], id[3][2], id[3][3]);
-}
-
-PP_DEFINE_DEBUGFS(port_map_get, excep_port_map_get_help, excep_port_map_get);
-
 void exception_set_help(struct seq_file *f)
 {
-	seq_puts(f, "<id> <port> <queue> <color> <flags_bitmap>\n");
+	seq_puts(f, "<id> <port> <queue> <color>\n");
 }
 
 void exception_set(char *cmd_buf, void *data)
@@ -194,12 +127,11 @@ void exception_set(char *cmd_buf, void *data)
 	u16 tbm[PP_SI_TBM_MAX];
 	u32 idx;
 
-	if (sscanf(cmd_buf, "%hhu %hu %hu %hhu %hx",
+	if (sscanf(cmd_buf, "%hhu %hu %hu %hhu",
 		   &chk_cfg.id,
 		   &chk_cfg.port,
 		   &chk_cfg.queue,
-		   &chk_cfg.color,
-		   &chk_cfg.flags) != 5) {
+		   &chk_cfg.color) != 4) {
 		pr_err("sscanf err\n");
 		return;
 	}
@@ -220,51 +152,6 @@ void exception_set(char *cmd_buf, void *data)
 }
 
 PP_DEFINE_DEBUGFS(excep_set, exception_set_help, exception_set);
-
-void exception_tbm_set(char *cmd_buf, void *data)
-{
-	struct exception_session_cfg chk_cfg;
-	u16 org_tbm[PP_SI_TBM_MAX];
-	u16 new_tbm[PP_SI_TBM_MAX];
-	u16 sgc[PP_SI_SGC_MAX];
-
-	if (sscanf(cmd_buf, "%hhu %hu %hu %hu %hu %hu",
-		   &chk_cfg.id,
-		   &new_tbm[0],
-		   &new_tbm[1],
-		   &new_tbm[2],
-		   &new_tbm[3],
-		   &new_tbm[4]) != 6) {
-		pr_err("sscanf err\n");
-		return;
-	}
-
-	chk_cfg.tbm = org_tbm;
-	chk_cfg.sgc = sgc;
-
-	if (chk_exception_session_get(&chk_cfg)) {
-		pr_err("chk_exception_session_get failed for id %u\n",
-		       chk_cfg.id);
-		return;
-	}
-
-	chk_cfg.tbm = new_tbm;
-
-	if (chk_exception_session_set(&chk_cfg)) {
-		pr_err("chk_exception_session_set failed\n");
-		return;
-	}
-}
-
-void exception_tbm_set_help(struct seq_file *f)
-{
-	seq_puts(f, "<id> <tbm0> <tbm1> <tbm2> <tbm3> <tbm4>\n");
-	seq_puts(f, "PP_TBM_INVALID = 65535 \n");
-	seq_puts(f, "Example: To set profiles 1 and 2 for exception 62 run the following -\n");
-	seq_puts(f, "echo 62 1 2 65535 65535 65535 > exception_tbm_set\n");
-}
-
-PP_DEFINE_DEBUGFS(excep_tbm_set, exception_tbm_set_help, exception_tbm_set);
 
 /**
  * @brief print exception configuration
@@ -304,17 +191,16 @@ static int exception_get(void *data, u64 val)
 				     chk_cfg.color == 1 ? "Green" :
 							  chk_cfg.color == 2 ? "Yellow" :
 									       chk_cfg.color == 3 ? "Red" : "N/A");
-	pr_info("* SGC:      %4x %4x %4x %4x\n",
+	pr_info("* SGC:      %x %x %x %x\n",
 		chk_cfg.sgc[0],
 		chk_cfg.sgc[1],
 		chk_cfg.sgc[2],
 		chk_cfg.sgc[3]);
-	pr_info("* TBM:      %4x %4x %4x %4x\n",
+	pr_info("* TBM:      %x %x %x %x\n",
 		chk_cfg.tbm[0],
 		chk_cfg.tbm[1],
 		chk_cfg.tbm[2],
 		chk_cfg.tbm[3]);
-	pr_info("checker flags %#x\n", chk_cfg.flags);
 
 	return 0;
 }
@@ -831,13 +717,10 @@ static struct debugfs_file chk_dbg_files[] = {
 	{ "crawler", &PP_DEBUGFS_FOPS(crawler) },
 	{ "exceptions_pps", &PP_DEBUGFS_FOPS(exceptions_pps) },
 	{ "exceptions_stats", &PP_DEBUGFS_FOPS(exceptions_stats) },
-	{ "exception_tbm_set", &PP_DEBUGFS_FOPS(excep_tbm_set) },
 	{ "exception_set", &PP_DEBUGFS_FOPS(excep_set) },
 	{ "exception_get", &PP_DEBUGFS_FOPS(exception_get) },
 	{ "exception_map_set", &PP_DEBUGFS_FOPS(map_set) },
 	{ "exception_map_get", &PP_DEBUGFS_FOPS(map_get) },
-	{ "excep_port_map_set", &PP_DEBUGFS_FOPS(port_map_set) },
-	{ "excep_port_map_get", &PP_DEBUGFS_FOPS(port_map_get) },
 	{ "stats", &PP_DEBUGFS_FOPS(stats) },
 	{ "syncq_enable", &PP_DEBUGFS_FOPS(sq_enable) },
 	{ "syncq_disable", &PP_DEBUGFS_FOPS(sq_disable) },

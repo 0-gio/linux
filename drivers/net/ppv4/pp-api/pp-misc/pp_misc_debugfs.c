@@ -35,22 +35,19 @@ static phys_addr_t ppv4_reg_base;
 
 void regs_dump_rd(struct seq_file *f)
 {
-	seq_puts(f,
-		 "<physical address> <num regs (optional)> <regs per line>\n");
+	seq_puts(f, "<physical address> <num regs (optional)>\n");
 }
 
 void regs_dump_wr(char *cmd_buf, void *data)
 {
 	unsigned long addr;
 	u32 num_regs = 1;
-	u32 regs_per_line = 4;
 	u32 reg, i, n = 0;
 	char kbuf[128];
 	void *virt;
 	s32 ret;
 
-	ret = sscanf(cmd_buf, "%lx %u %u", &addr, &num_regs, &regs_per_line);
-	if (ret < 2) {
+	if (sscanf(cmd_buf, "%lx %u", &addr, &num_regs) != 2) {
 		ret = kstrtoul(cmd_buf, 0, &addr);
 		if (ret) {
 			pr_err("kstrtou32 err (%d)\n", ret);
@@ -63,7 +60,7 @@ void regs_dump_wr(char *cmd_buf, void *data)
 
 	kbuf[0] = '\0';
 	for (i = 0; i < num_regs; i++, addr += 4) {
-		if (!(i % regs_per_line)) {
+		if (!(i % 4)) {
 			if (i)
 				pr_info("%s\n", kbuf);
 			n = scnprintf(kbuf, sizeof(kbuf), "0x%08lx:\t", addr);
@@ -333,60 +330,6 @@ void __pp_rxdma_desc_show(struct seq_file *f)
 
 PP_DEFINE_DEBUGFS(rxdma_desc, __pp_rxdma_desc_show, NULL);
 
-void __pp_clk_freq_status_show(struct seq_file *f)
-{
-	u32 dbg_ignore_updates;
-
-	dbg_ignore_updates = ignore_clk_updates_get();
-	if (dbg_ignore_updates)
-		seq_puts(f, "Listen to clk freq updates is disabled\n");
-	else
-		seq_puts(f, "Listen to clk freq updates is enabled\n");
-}
-
-void __pp_clk_freq_status_set(char *cmd_buf, void *data)
-{
-	u32 dbg_ignore_updates;
-
-	if (kstrtou32(cmd_buf, 10, &dbg_ignore_updates))
-		pr_info("failed to parse '%s'\n", cmd_buf);
-
-	if (dbg_ignore_updates != 0 && dbg_ignore_updates != 1) {
-		pr_info("/sys/kernel/debug/pp/misc/ignore_clk_updates help:\n");
-		pr_info("echo 0 > /sys/kernel/debug/pp/misc/ignore_clk_updates : Allow updates to be processed by PPv4 driver\n");
-		pr_info("echo 1 > /sys/kernel/debug/pp/misc/ignore_clk_updates : Ignore updates from being processed by PPv4 driver\n");
-		return;
-	}
-
-	ignore_clk_updates_set(dbg_ignore_updates);
-}
-
-PP_DEFINE_DEBUGFS(ignore_clk_updates, __pp_clk_freq_status_show,
-		  __pp_clk_freq_status_set);
-
-void __free_running_ctr_show(struct seq_file *f)
-{
-	unsigned long addr;
-	void *virt;
-	u32 val = 0;
-
-	addr = 0xF1050438;
-	virt = pp_phys_to_virt(addr);
-	if (virt) {
-		val = PP_REG_RD32(virt);
-	} else {
-		virt = ioremap(addr, 4);
-		if (virt) {
-			val = PP_REG_RD32(virt);
-			iounmap(virt);
-		}
-	}
-
-	seq_printf(f, "Free Running Counter: %u\n", val);
-}
-
-PP_DEFINE_DEBUGFS(free_running_ctr, __free_running_ctr_show, NULL);
-
 /**
  * @brief Set PP driver hw clock frequency
  */
@@ -555,54 +498,18 @@ static void __dbg_nf_get(struct seq_file *f)
 
 PP_DEFINE_DEBUGFS(nf, __dbg_nf_get, __dbg_nf_set);
 
-#ifdef CONFIG_PPV4_HW_MOD_REGS_LOGS
-/**
- * @brief Set PP registers write logs on/off
- */
-static s32 mod_reg_log_en_set(void *data, u64 val)
-{
-	ulong bmap = (ulong)val;
+#endif
 
-	return pp_regs_mod_log_en_set(&bmap, HW_MOD_CNT);
-}
-
-/**
- * @brief Get PP registers write logs status
- */
-static s32 mod_reg_log_en_get(void *data, u64 *val)
-{
-	ulong bmap = (ulong)*val;
-	s32 ret;
-
-	ret = pp_regs_mod_log_en_get(&bmap, HW_MOD_CNT);
-	*val = (u64)bmap;
-	return ret;
-}
-
-PP_DEFINE_DBGFS_ATT_FMT(mod_reg_log_en, mod_reg_log_en_get, mod_reg_log_en_set,
-			"%llx\n");
-
-#endif /* CONFIG_PPV4_HW_MOD_REGS_LOGS */
-
-#endif /* CONFIG_PPV4_LGM */
-
+#if IS_ENABLED(CONFIG_PPV4_LGM)
 /**
  * @brief files to create in the misc folder
  */
 static struct debugfs_file files[] = {
-#if IS_ENABLED(CONFIG_PPV4_LGM)
 	{ "clock", &PP_DEBUGFS_FOPS(clock) },
 	{ "desc_show", &PP_DEBUGFS_FOPS(desc) },
-	{ "free_running_ctr", &PP_DEBUGFS_FOPS(free_running_ctr) },
 	{ "nf", &PP_DEBUGFS_FOPS(nf) },
-	{ "ignore_clk_updates", &PP_DEBUGFS_FOPS(ignore_clk_updates) },
-#endif
-#if IS_ENABLED(CONFIG_PPV4_HW_MOD_REGS_LOGS)
-	{ "module_reg_log_en", &PP_DEBUGFS_FOPS(mod_reg_log_en) },
-#endif
 };
 
-#if IS_ENABLED(CONFIG_PPV4_LGM)
 /**
  * @brief files to create in the root folder
  */
@@ -643,12 +550,12 @@ s32 pp_misc_dbg_init(struct pp_misc_init_param *init_param)
 	ppv4_reg_base = init_param->ppv4_base;
 #endif
 
+#if IS_ENABLED(CONFIG_PPV4_LGM)
 	ret = pp_debugfs_create(init_param->root_dbgfs, "misc", &dbgfs, files,
 				ARRAY_SIZE(files), NULL);
 	if (unlikely(ret))
 		return ret;
 
-#if IS_ENABLED(CONFIG_PPV4_LGM)
 	ret = pp_debugfs_create(init_param->root_dbgfs, NULL, NULL, drv_files,
 				ARRAY_SIZE(drv_files), NULL);
 	if (unlikely(ret))

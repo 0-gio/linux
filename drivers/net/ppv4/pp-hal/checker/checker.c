@@ -35,10 +35,6 @@ struct chk_database {
 	void *dsi_base_virt;
 	dma_addr_t dsi_base_phys;
 	size_t dsi_sz;
-	/* shadow DB for exception sessions to be used by FWs */
-	void *exp_base_virt;
-	dma_addr_t exp_base_phys;
-	size_t exp_sz;
 	bool nf_reass_en;
 	/*! specify which exception session is used */
 	ulong excp_sess_bmap[BITS_TO_LONGS(CHK_NUM_EXCEPTION_SESSIONS)];
@@ -88,14 +84,6 @@ dma_addr_t chk_excp_si_phys_base_get(void)
 		return 0;
 
 	return pp_virt_to_phys((void *)(ulong)CHK_ALT_SI_RAM(0));
-}
-
-dma_addr_t chk_sh_excp_si_phys_base_get(void)
-{
-	if (unlikely(!db))
-		return 0;
-
-	return db->exp_base_phys;
 }
 
 dma_addr_t chk_dsi_phys_base_get(void)
@@ -476,8 +464,8 @@ s32 chk_scan_time_get(u32 *n_sessions, u32 *time)
  */
 static inline void __chk_cache_bypass_win_set(dma_addr_t base, size_t sz)
 {
-	pr_debug("base %pad, sz = %zu, (base + sz) = %#llx\n", &base, sz,
-		 (u64)base + (u64)sz);
+	pr_debug("base %#x, sz = %zu, (base + sz) = %#x\n", (u32)base, sz,
+		 (u32)base + (u32)sz);
 	PP_REG_WR32(PP_CNTR_CACHE_BYPASS_WIN_LOW_REG, base >> 4);
 	PP_REG_WR32(PP_CNTR_CACHE_BYPASS_WIN_HIGH_REG, (base + sz) >> 4);
 	PP_REG_WR32(PP_CNTR_CACHE_BYPASS_WIN_VALID_REG, 1);
@@ -493,8 +481,8 @@ s32 chk_crawler_start(u32 base_id, u32 n_sessions, dma_addr_t phy_map,
 
 	it_sz = __chk_roundup_iteration_sz(n_sessions);
 	it_sz = __chk_iteration_sz_to_hw(it_sz);
-	pr_debug("base_id %u, n_sessions %u, db->n_sessions %u, it_sz %u, phy_map %pad, sz %zu\n",
-		 base_id, n_sessions, db->n_sessions, it_sz, &phy_map, sz);
+	pr_debug("base_id %u, n_sessions %u, db->n_sessions %u, it_sz %u, phy_map %#x, sz %zu\n",
+		 base_id, n_sessions, db->n_sessions, it_sz, (u32)phy_map, sz);
 
 	/* prepare the command */
 	cmd = CHK_MBOX_CMD_CRAWLER;
@@ -559,9 +547,8 @@ static s32 __chk_exception_session_si_get(u32 id, struct pp_si *alt_si)
 static s32 __chk_exception_session_si_set(u32 id, struct pp_si *alt_si)
 {
 	struct pp_hw_si hw_si;
-	u32 i;
+	u32 idx;
 	s32 ret;
-	u32 *ddr_addr, *sram_addr;
 
 	memset(&hw_si, 0, sizeof(hw_si));
 	ret = pp_si_encode_top(&hw_si, alt_si);
@@ -570,17 +557,9 @@ static s32 __chk_exception_session_si_set(u32 id, struct pp_si *alt_si)
 		return ret;
 	}
 
-	ddr_addr = db->exp_base_virt + CHK_EXCEPTION_SI_OFF(id);
-	sram_addr = (u32 *)CHK_ALT_SI_RAM(id);
-
 	/* Write alt si to checker ram */
-	for (i = 0; i < PP_SI_TOP_WORDS_CNT; i++, sram_addr++, ddr_addr++) {
-		PP_REG_WR32(sram_addr, hw_si.word[i]);
-
-		/* for a-step we keep the shadow alt si updated */
-		if (pp_silicon_step_get() == PP_SSTEP_A)
-			*ddr_addr = hw_si.word[i];
-	}
+	for (idx = 0; idx < PP_SI_TOP_WORDS_CNT; idx++)
+		PP_REG_WR32(CHK_ALT_SI_RAM(id) + (idx << 2), hw_si.word[idx]);
 
 	return 0;
 }
@@ -707,7 +686,7 @@ s32 chk_exception_session_set(struct exception_session_cfg *cfg)
 	alt_si.dst_q = cfg->queue;
 	alt_si.tmpl_ud_sz = CHK_EXCEPTION_TMP_UD_SZ;
 	alt_si.trim_l3_id = SI_NO_TRIM_VALUE;
-	alt_si.chck_flags = cfg->flags;
+	alt_si.chck_flags = BIT(SI_CHCK_FLAG_UPDT_SESS_CNT);
 
 	ret = pp_si_sgc_info_set(cfg->sgc, ARRAY_SIZE(alt_si.sgc), &alt_si);
 	if (ret) {
@@ -760,7 +739,6 @@ s32 chk_exception_session_get(struct exception_session_cfg *cfg)
 	cfg->color = alt_si.color;
 	memcpy(cfg->sgc, &alt_si.sgc, sizeof(alt_si.sgc));
 	memcpy(cfg->tbm, &alt_si.tbm, sizeof(alt_si.tbm));
-	cfg->flags = alt_si.chck_flags;
 
 	return 0;
 }
@@ -793,22 +771,13 @@ s32 chk_exception_session_si_set(u32 id, struct pp_si *alt_si)
 	return ret;
 }
 
-static void __chk_map_set(u16 port, u8 tc, u8 hoh, u8 id)
+s32 chk_exception_session_map_set(u16 port, u8 tc, u8 hoh, u8 id)
 {
 	unsigned long mapping_base_addr;
 	u32 mapping_val;
 
 	pr_debug("port %u. tc %u. hoh %u. id %u\n", port, tc, hoh, id);
 
-	mapping_base_addr = CHK_ALT_SI_MAP_RAM(port, tc);
-	mapping_val = PP_REG_RD32(mapping_base_addr);
-	mapping_val &= ~(0xFF << (BITS_PER_BYTE * hoh));
-	mapping_val |= id << (BITS_PER_BYTE * hoh);
-	PP_REG_WR32(mapping_base_addr, mapping_val);
-}
-
-s32 chk_exception_session_map_set(u16 port, u8 tc, u8 hoh, u8 id)
-{
 	if (id >= (CHK_NUM_EXCEPTION_SESSIONS - 1)) {
 		pr_err("Exception id %d exceeds maximum of %d\n",
 		       id, CHK_NUM_EXCEPTION_SESSIONS - 1);
@@ -830,7 +799,11 @@ s32 chk_exception_session_map_set(u16 port, u8 tc, u8 hoh, u8 id)
 		return -EINVAL;
 	}
 
-	__chk_map_set(port, tc, hoh, id);
+	mapping_base_addr = CHK_ALT_SI_MAP_RAM(port, tc);
+	mapping_val = PP_REG_RD32(mapping_base_addr);
+	mapping_val &= ~(0xFF << (BITS_PER_BYTE * hoh));
+	mapping_val |= id << (BITS_PER_BYTE * hoh);
+	PP_REG_WR32(mapping_base_addr, mapping_val);
 
 	return 0;
 }
@@ -862,72 +835,6 @@ s32 chk_exception_session_map_get(u16 port, u8 tc, u8 hoh, u8 *id)
 
 	pr_debug("port %u. tc %u. hoh %u. id %u\n",
 		 port, tc, hoh, *id);
-
-	return 0;
-}
-
-s32 chk_exception_session_port_map_set(u16 port,
-				       u8 id[PP_MAX_TC][CHK_HOH_MAX])
-{
-	u8 tc_ind;
-	u8 hoh_ind;
-	u8 max_excep_sess = CHK_NUM_EXCEPTION_SESSIONS - 1;
-
-	pr_debug("set port %u mapping\n", port);
-
-	if (!PP_IS_PORT_VALID(port)) {
-		pr_err("Invalid port %u\n", port);
-		return -EINVAL;
-	}
-
-	/* Verify ID's are valid */
-	for (tc_ind = 0; tc_ind < PP_MAX_TC; tc_ind++) {
-		for (hoh_ind = 0; hoh_ind < CHK_HOH_MAX; hoh_ind++) {
-			if (id[tc_ind][hoh_ind] >= max_excep_sess) {
-				pr_err("id %u exceeds maximum of %u\n",
-				       id[tc_ind][hoh_ind],
-				       max_excep_sess);
-				return -EINVAL;
-			}
-		}
-	}
-
-	for (tc_ind = 0; tc_ind < PP_MAX_TC; tc_ind++) {
-		for (hoh_ind = 0; hoh_ind < CHK_HOH_MAX; hoh_ind++) {
-			__chk_map_set(port, tc_ind, hoh_ind,
-				      id[tc_ind][hoh_ind]);
-		}
-	}
-
-	return 0;
-}
-
-s32 chk_exception_session_port_map_get(u16 port,
-				       u8 id[PP_MAX_TC][CHK_HOH_MAX])
-{
-	unsigned long mapping_base_addr;
-	u32 mapping_val;
-	u8 tc_ind;
-	u8 hoh_ind;
-
-	if (port >= PP_MAX_PORT) {
-		pr_err("Invalid port %u\n", port);
-		return -EINVAL;
-	}
-
-	for (tc_ind = 0; tc_ind < PP_MAX_TC; tc_ind++) {
-		mapping_base_addr = CHK_ALT_SI_MAP_RAM(port, tc_ind);
-		mapping_val = PP_REG_RD32(mapping_base_addr);
-
-		for (hoh_ind = 0; hoh_ind < CHK_HOH_MAX; hoh_ind++) {
-			id[tc_ind][hoh_ind] = (mapping_val >>
-					       (BITS_PER_BYTE * hoh_ind)) &
-					      0xFF;
-
-			pr_debug("port %u. tc %u. hoh %u. id %u\n",
-				 port, tc_ind, hoh_ind, id[tc_ind][hoh_ind]);
-		}
-	}
 
 	return 0;
 }
@@ -1008,16 +915,14 @@ static void __chk_stats_get(struct chk_stats *stats)
 
 	memset(stats, 0, sizeof(struct chk_stats));
 
-	if (pp_silicon_step_get() != PP_SSTEP_A) {
-		for (s_idx = 0; s_idx < CHK_NUM_EXCEPTION_SESSIONS; s_idx++) {
-			chk_exception_stats_get(s_idx, &s_stats);
-			if (s_idx == CHK_DEFAULT_SESSION_ID) {
-				stats->dflt_session_byte_cnt += s_stats.bytes;
-				stats->dflt_session_pkt_cnt += s_stats.packets;
-			} else {
-				stats->exception_byte_cnt += s_stats.bytes;
-				stats->exception_pkt_cnt += s_stats.packets;
-			}
+	for (s_idx = 0; s_idx < CHK_NUM_EXCEPTION_SESSIONS; s_idx++) {
+		chk_exception_stats_get(s_idx, &s_stats);
+		if (s_idx == CHK_DEFAULT_SESSION_ID) {
+			stats->dflt_session_byte_cnt += s_stats.bytes;
+			stats->dflt_session_pkt_cnt += s_stats.packets;
+		} else {
+			stats->exception_byte_cnt += s_stats.bytes;
+			stats->exception_pkt_cnt += s_stats.packets;
 		}
 	}
 
@@ -1187,41 +1092,28 @@ static void __chk_cntr_cache_init(void)
 
 s32 __chk_ddr_allocate(void)
 {
-	db->dsi_sz = PAGE_ALIGN(db->n_sessions * sizeof(struct pp_hw_dsi));
-	db->dsi_base_virt =
-		pp_dma_alloc(db->dsi_sz, GFP_KERNEL, &db->dsi_base_phys, false);
+	db->dsi_sz = PAGE_ALIGN(db->n_sessions *
+				sizeof(struct pp_hw_dsi));
+	db->dsi_base_virt = dma_zalloc_coherent(pp_dev_get(),
+						db->dsi_sz,
+						&db->dsi_base_phys,
+						GFP_KERNEL);
 	if (!db->dsi_base_virt) {
 		pr_err("Could not allocate %u bytes for DSI\n",
 		       (u32)db->dsi_sz);
 		return -ENOMEM;
 	}
 	memset(db->dsi_base_virt, 0, db->dsi_sz);
-
-	if (pp_silicon_step_get() == PP_SSTEP_A) {
-		db->exp_sz =
-			PAGE_ALIGN(CHK_NUM_EXCEPTION_SESSIONS * PP_SI_TOP_SZ);
-		db->exp_base_virt = pp_dma_alloc(db->exp_sz, GFP_KERNEL,
-						 &db->exp_base_phys, false);
-		if (!db->exp_base_virt) {
-			pr_err("Could not allocate %zu bytes exception session shadow DB\n",
-			       db->exp_sz);
-			return -ENOMEM;
-		}
-		memset(db->exp_base_virt, 0, db->exp_sz);
-	}
-
 	return 0;
 }
 
 void __chk_ddr_free(void)
 {
-	if (db->dsi_base_virt)
-		pp_dma_free(db->dsi_sz, db->dsi_base_virt, &db->dsi_base_phys,
-			    false);
-
-	if (db->exp_base_virt)
-		pp_dma_free(db->exp_sz, db->exp_base_virt, &db->exp_base_phys,
-			    false);
+	if (db->dsi_base_virt) {
+		dma_free_coherent(pp_dev_get(), db->dsi_sz,
+				  db->dsi_base_virt,
+				  db->dsi_base_phys);
+	}
 }
 
 s32 chk_init(struct pp_chk_init_param *init_param)
@@ -1267,12 +1159,8 @@ s32 chk_init(struct pp_chk_init_param *init_param)
 	reg = PP_REG_RD32(PP_CHK_STAGE2_MATCH_FALLBACK_REG);
 	reg = PP_FIELD_MOD(PP_CHK_STAGE2_MATCH_FALLBACK_DIS_SW_ERR_ALT_SI_MSK,
 			   1, reg);
-	/* Divert all frags to ingress uc for 2 purposes:
-	 * 1. a-step only - fix the egress nf queue
-	 * 2. Other steps - if no ud, divert to host.
-	 *    This is done to handle frag packets received on non frag session
-	 */
-	reg = PP_FIELD_MOD(BIT(SI_CHCK_FLAG_DVRT_FRAG), 1, reg);
+	if (pp_silicon_step_get() == PP_SSTEP_A)
+		reg = PP_FIELD_MOD(BIT(SI_CHCK_FLAG_DVRT_FRAG), 1, reg);
 	PP_REG_WR32(PP_CHK_STAGE2_MATCH_FALLBACK_REG, reg);
 
 	/* DSI BASE ADDR */

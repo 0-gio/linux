@@ -15,7 +15,7 @@ struct ngi_acl_pr {
 	u32 pr_id;
 	u32 base;
 	u32 size;
-	u32 level; /* Evaluation level of PR (0-low, 1-high) */
+	u32 level; /* Evaluation level of PR (0-lowest, 3-highest) */
 	u32 group_read_pr; /* Bitset of groups allowed to read */
 	u32 group_write_pr; /* Bitset of groups allowed to write */
 };

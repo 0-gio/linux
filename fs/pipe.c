@@ -29,6 +29,21 @@
 #include "internal.h"
 
 /*
+ * New pipe buffers will be restricted to this size while the user is exceeding
+ * their pipe buffer quota. The general pipe use case needs at least two
+ * buffers: one for data yet to be read, and one for new data. If this is less
+ * than two, then a write to a non-empty pipe may block even if the pipe is not
+ * full. This can occur with GNU make jobserver or similar uses of pipes as
+ * semaphores: multiple processes may be waiting to write tokens back to the
+ * pipe before reading tokens: https://lore.kernel.org/lkml/1628086770.5rn8p04n6j.none@localhost/.
+ *
+ * Users can reduce their pipe buffers with F_SETPIPE_SZ below this at their
+ * own risk, namely: pipe writes to non-full pipes may block until the pipe is
+ * emptied.
+ */
+#define PIPE_MIN_DEF_BUFFERS 2
+
+/*
  * The max size that a non-root user is allowed to grow the pipe. Can
  * be set by root in /proc/sys/fs/pipe-max-size
  */
@@ -252,6 +267,44 @@ static const struct pipe_buf_operations packet_pipe_buf_ops = {
 	.release = anon_pipe_buf_release,
 	.steal = anon_pipe_buf_steal,
 	.get = generic_pipe_buf_get,
+};
+
+
+int generic_pipe_buf_illegal(struct pipe_inode_info *info,
+			     struct pipe_buffer *buf)
+{
+	pr_emerg("%s: invalid call of %pS - pipe:buffers=%u nrbufs=%u curbuf=%u r/w=%u/%u(%u) files=%u buf:len=%u flags=0x%x\n", __func__,
+		 buf,
+		 info->buffers,
+		 info->nrbufs,
+		 info->curbuf,
+		 info->readers,
+		 info->writers,
+		 info->waiting_writers,
+		 info->files,
+		 buf->len, buf->flags);
+	BUG_ON(generic_pipe_buf_illegal);
+	return 0;
+}
+
+void generic_pipe_buf_illegal_void(struct pipe_inode_info *info,
+			     struct pipe_buffer *buf)
+{
+	generic_pipe_buf_illegal(info, buf);
+}
+
+bool generic_pipe_buf_illegal_bool(struct pipe_inode_info *info,
+			     struct pipe_buffer *buf)
+{
+	return generic_pipe_buf_illegal(info, buf);
+}
+
+const struct pipe_buf_operations packet_pipe_buf_illegal = {
+	.can_merge = 0,
+	.confirm = generic_pipe_buf_illegal,
+	.release = generic_pipe_buf_illegal_void,
+	.steal   = generic_pipe_buf_illegal,
+	.get     = generic_pipe_buf_illegal_bool,
 };
 
 void pipe_buf_mark_unmergeable(struct pipe_buffer *buf)
@@ -653,8 +706,8 @@ struct pipe_inode_info *alloc_pipe_info(void)
 	user_bufs = account_pipe_buffers(user, 0, pipe_bufs);
 
 	if (too_many_pipe_buffers_soft(user_bufs) && is_unprivileged_user()) {
-		user_bufs = account_pipe_buffers(user, pipe_bufs, 1);
-		pipe_bufs = 1;
+		user_bufs = account_pipe_buffers(user, pipe_bufs, PIPE_MIN_DEF_BUFFERS);
+		pipe_bufs = PIPE_MIN_DEF_BUFFERS;
 	}
 
 	if (too_many_pipe_buffers_hard(user_bufs) && is_unprivileged_user())

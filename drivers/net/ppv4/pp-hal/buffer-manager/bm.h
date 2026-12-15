@@ -3,7 +3,7 @@
  * Description: PP Buffer Manager Hal Driver
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018-2020 Intel Corporation
+ * Copyright (C) 2018 Intel Corporation
  */
 
 #ifndef _BM_H_
@@ -17,18 +17,13 @@
  * @brief BM_MAX_GROUPS
  *       Max supoorted groups. Real max defined in the DTS
  */
-#define BM_MAX_GROUPS 16
-
-/**
- * @brief Invalid group id definition
- */
-#define PP_BM_INVALID_GROUP_ID U8_MAX
+#define BM_MAX_GROUPS (16)
 
 /**
  * @brief BM_MAX_ISOLATED_GROUPS
- *       Max isolated groups is max groups
+ *       Max isolated groups is max groups minux 1 shared group
  */
-#define BM_MAX_ISOLATED_GROUPS BM_MAX_GROUPS
+#define BM_MAX_ISOLATED_GROUPS (BM_MAX_GROUPS - 1)
 
 /**
  * \brief This structure is used for allocate and deallocate
@@ -136,14 +131,6 @@ void bm_get_cfg_regs(struct bmgr_cfg_regs *const regs);
 s32 bm_ctrl_poll(void);
 
 /**
- * @brief Enable/disable pool's minimum guarantee
- * @param pool_id pool id
- * @param en enable/disable
- * @return 0 on success, other error code on failure
- */
-s32 bm_pool_min_guarantee_set(u8 pool_id, bool en);
-
-/**
  * @brief Pool Configuration
  * @param pool_id pool id
  * @param cfg pool configuration
@@ -186,7 +173,8 @@ s32 bm_pool_stats_get(struct pp_bmgr_pool_stats *const stats, u8 pool_id);
  * @param cfg policy configuration
  * @return 0 on success, other error code on failure
  */
-s32 bm_policy_configure(u16 policy_id, const struct bmgr_policy_cfg *cfg);
+s32 bm_policy_configure(u16 policy_id,
+			const struct bmgr_policy_cfg *const cfg);
 
 /**
  * @brief Maps pool to policy (With priority)
@@ -222,34 +210,18 @@ s32 bm_policy_stats_get(struct pp_bmgr_policy_stats *const stats,
 /**
  * @brief Set group available buffers
  * @param group_id group id
- * @param available available buffers
+ * @param available_buffers available buffers
  * @return 0 on success, other error code on failure
  */
-s32 bm_group_available_set(u8 group_id, u32 available);
-
-/**
- * @brief Get group available buffers
- * @param group_id group id
- * @param available available buffers
- * @return 0 on success, other error code on failure
- */
-s32 bm_group_available_get(u8 group_id, u32 *available);
+s32 bm_group_available_set(u8 group_id, u32 available_buffers);
 
 /**
  * @brief Set group reserved buffers
  * @param group_id group id
- * @param reserved reserved buffers
+ * @param available_buffers reserved buffers
  * @return 0 on success, other error code on failure
  */
-s32 bm_group_reserved_set(u8 group_id, u32 reserved);
-
-/**
- * @brief Get group reserved buffers
- * @param group_id group id
- * @param reserved reserved buffers
- * @return 0 on success, other error code on failure
- */
-s32 bm_group_reserved_get(u8 group_id, u32 *reserved);
+s32 bm_group_reserved_set(u8 group_id, u32 reserved_buffers);
 
 /**
  * @brief Get group statistics
@@ -261,22 +233,18 @@ s32 bm_group_reserved_get(u8 group_id, u32 *reserved);
 s32 bm_group_stats_get(u8 group_id, struct bmgr_group_stats *const stats);
 
 /**
- * @brief Pop a buffer from a policy
- * @param policy policy id to pop from
- * @param pool the pool id the buffer was popped from
- * @param buff the buffer pointer
- * @return s32 0 on success, error code otherwise
+ * @brief Pop buffer
+ * @param buff_info buffer descriptor
+ * @return 0 on success, other error code on failure
  */
-s32 bm_pop_buffer(u32 policy, u32 *pool, u64 *buff);
+s32 bm_pop_buffer(struct bmgr_buff_info *buff_info);
 
 /**
- * @brief Push a buffer to a policy and pool
- * @param policy policy id to push to
- * @param pool pool id to push to
- * @param buff the buffer pointer
- * @return s32 0 on success, error code otherwise
+ * @brief Push buffer
+ * @param buff_info buffer descriptor
+ * @return 0 on success, other error code on failure
  */
-s32 bm_push_buffer(u32 policy, u32 pool, u64 buff);
+s32 bm_push_buffer(struct bmgr_buff_info *buff_info);
 
 /**
  * @brief Set default configuration

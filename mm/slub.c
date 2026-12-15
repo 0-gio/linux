@@ -2704,6 +2704,7 @@ redo:
 			deactivate_slab(s, page, c->freelist);
 			c->page = NULL;
 			c->freelist = NULL;
+			c->tid = next_tid(c->tid);
 			goto new_slab;
 		}
 	}
@@ -2717,6 +2718,7 @@ redo:
 		deactivate_slab(s, page, c->freelist);
 		c->page = NULL;
 		c->freelist = NULL;
+		c->tid = next_tid(c->tid);
 		goto new_slab;
 	}
 
@@ -2729,6 +2731,7 @@ redo:
 
 	if (!freelist) {
 		c->page = NULL;
+		c->tid = next_tid(c->tid);
 		stat(s, DEACTIVATE_BYPASS);
 		goto new_slab;
 	}
@@ -2753,6 +2756,7 @@ new_slab:
 		c->partial = page->next;
 		stat(s, CPU_PARTIAL_ALLOC);
 		c->freelist = NULL;
+		c->tid = next_tid(c->tid);
 		goto redo;
 	}
 
@@ -2777,6 +2781,7 @@ new_slab:
 	deactivate_slab(s, page, get_freepointer(s, freelist));
 	c->page = NULL;
 	c->freelist = NULL;
+	c->tid = next_tid(c->tid);
 	return freelist;
 }
 
@@ -6167,6 +6172,17 @@ static unsigned int kmem_cache_parse_all_pages(struct kmem_cache *s, void *ref,
 }
 
 /**
+ */
+static int compare_caller_add(struct _slab_avm_alloc_entry *e, unsigned long caller, unsigned long act_diff)
+{
+	if (e->caller != caller)
+		return 0;
+	e->count++;
+	e->sum_time += (unsigned long long)act_diff;
+	return 1;
+
+}
+/**
  * @brief sorted on caller
  * divide et impera to make caller-history (like add_caller()-function but this struct ;-)*
  * @param ptoplist			pointer for toplist to fill
@@ -6179,14 +6195,17 @@ static int mark_in_toplist(struct _slab_avm_topalloclist *ptoplist, unsigned lon
 	unsigned int i, elements, idx;
 	struct _slab_avm_alloc_entry *q, *p;
 
+	p = ptoplist->last_entry;
+	if (p && compare_caller_add(p, caller, act_diff))
+		return 0;
+
 	elements = ptoplist->entries;
 	p = &ptoplist->entry[0];
 	while (elements) {
 		i = elements / 2;
 		q = &p[i];
-		if (q->caller == caller) {
-			q->count++;
-			q->sum_time += (unsigned long long)act_diff;
+		if (compare_caller_add(q, caller, act_diff)) {
+			ptoplist->last_entry = q;
 			return 0;
 		}
 		if (q->caller > caller) {
@@ -6206,6 +6225,7 @@ static int mark_in_toplist(struct _slab_avm_topalloclist *ptoplist, unsigned lon
 	ptoplist->entry[idx].caller   = caller;
 	ptoplist->entry[idx].sum_time = act_diff;
 	ptoplist->entry[idx].count  = 1;
+	ptoplist->last_entry = &ptoplist->entry[idx];
 	return 0;
 }
 

@@ -3,7 +3,7 @@
  * Description: PP receive packet buffer driver
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018-2020 Intel Corporation
+ * Copyright (C) 2018-2019 Intel Corporation
  */
 
 #include <linux/kernel.h>
@@ -16,7 +16,6 @@
 #include "pp_common.h"
 #include "rpb.h"
 #include "rpb_internal.h"
-#include "infra.h"
 
 #define RPB_IS_MODE_VALID(m) \
 	(m == RPB_MODE_NORMAL || m == RPB_MODE_DUAL_40)
@@ -1104,17 +1103,6 @@ s32 rpb_pp_port_unmap(u16 rpb)
 	return -EINVAL;
 }
 
-void rpb_rcu_egress_set(bool enable)
-{
-	u32 reg, val = enable ? 0 : 1;
-
-	__rpb_lock();
-	reg = PP_REG_RD32(PP_RPB_DBG_FEAT_REG);
-	reg = PP_FIELD_MOD(PP_RPB_DBG_FEAT_DIS_RCU_EGR_MSK, val, reg);
-	PP_REG_WR32(PP_RPB_DBG_FEAT_REG, reg);
-	__rpb_unlock();
-}
-
 /**
  * @brief Initial default RPB profile <br>
  *        Port 0: for streaming ports with flow control enabled, get
@@ -1144,15 +1132,9 @@ static void __rpb_default_profile_init(void)
 	/* global bytes watermarks */
 	prof_cfg->high_thr = db->mem_sz - (1 * ETH_FRAME_LEN);
 	prof_cfg->low_thr = db->mem_sz - (10 * ETH_FRAME_LEN);
-
 	/* global packets watermarks */
-	if (db->max_pending_pkts > 500) {
-		prof_cfg->pkt_high_thr = db->max_pending_pkts - 148;
-		prof_cfg->pkt_low_thr = db->max_pending_pkts - 348;
-	} else {
-		prof_cfg->pkt_high_thr = db->max_pending_pkts - 5;
-		prof_cfg->pkt_low_thr = db->max_pending_pkts - 10;
-	}
+	prof_cfg->pkt_high_thr = db->max_pending_pkts - 1;
+	prof_cfg->pkt_low_thr = db->max_pending_pkts - 10;
 
 	/* set port pool size base on his type */
 	prof_cfg->port[RPB_PORT_STR_FLOW0].pool_sz = (db->mem_sz * 3) / 8 -
@@ -1226,24 +1208,6 @@ static void __rpb_bmgr_addr_set(u64 buf_mgr_base_addr)
 	PP_REG_WR32(PP_RPB_DRP_BM_BASE_ADDRH_REG, addr_h);
 	PP_REG_WR32(PP_RPB_DRP_BM_BASE_ADDRL_REG, addr_l);
 	pr_debug("Set buffer manager address to 0x%x%x\n", addr_h, addr_l);
-}
-
-/**
- * @brief Set RPB copy counters feature
- * When setting this bit, every release
- * request will release the packet without
- * checking the copy-counters.
- * @param enable true for enable, false for disable
- */
-static void __rpb_copy_counters_set(bool enable)
-{
-	u32 reg, val = enable ? 0 : 1;
-
-	__rpb_lock();
-	reg = PP_REG_RD32(PP_RPB_DBG_FEAT_REG);
-	reg = PP_FIELD_MOD(PP_RPB_DBG_FEAT_DIS_CC_MSK, val, reg);
-	PP_REG_WR32(PP_RPB_DBG_FEAT_REG, reg);
-	__rpb_unlock();
 }
 
 /**
@@ -1426,8 +1390,6 @@ s32 rpb_init(struct rpb_init_param *init_param)
 		return ret;
 	}
 	__rpb_bmgr_addr_set(init_param->bm_phys_base);
-	if (pp_silicon_step_get() == PP_SSTEP_A)
-		__rpb_copy_counters_set(false);
 	__rpb_default_profile_init();
 	/* set rpb drop profile, with this profile all traffic should be
 	 * dropped till the pp will finish the init sequence and will

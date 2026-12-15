@@ -67,7 +67,6 @@
 #define RPHYSADDR(a) ((_ACAST32_(a)) & 0x1fffffff)
 
 #define LEGACY_KSEC0(a) (RPHYSADDR(a) | 0x80000000)
-#define LEGACY_TO_VADDR(a) ((a)-0x80000000 + PAGE_OFFSET)
 
 /* DRAM one */
 #define CKSEG0ADDR(a) ((_ACAST32_(a)) - PHYS_OFFSET + KSEG0)
@@ -134,7 +133,6 @@
 #define RPHYSADDR(a) ((_ACAST32_(a)) & 0x1fffffff)
 
 #define LEGACY_KSEC0(a) (RPHYSADDR(a) | 0x80000000)
-#define LEGACY_TO_VADDR(a) ((a)-0x80000000 + PAGE_OFFSET)
 
 /* DRAM one */
 #define CKSEG0ADDR(a) ((_ACAST32_(a)) - PHYS_OFFSET + KSEG0)
@@ -193,7 +191,6 @@
 #define CPHYSADDR(a) ((_ACAST32_(a)) - PAGE_OFFSET + PHYS_OFFSET)
 #define RPHYSADDR(a) ((_ACAST32_(a)) & 0x1fffffff)
 #define LEGACY_KSEC0(a) (RPHYSADDR(a) | KSEG0)
-#define LEGACY_TO_VADDR(a) ((a)-0x80000000 + PAGE_OFFSET)
 
 /* DRAM one */
 #define CKSEG0ADDR(a) ((_ACAST32_(a)) - PHYS_OFFSET + KSEG0)
@@ -256,7 +253,6 @@
 #define CPHYSADDR(a) ((_ACAST32_(a)) - PAGE_OFFSET + PHYS_OFFSET)
 #define RPHYSADDR(a) ((_ACAST32_(a)) & 0x1fffffff)
 #define LEGACY_KSEC0(a) (RPHYSADDR(a) | KSEG0)
-#define LEGACY_TO_VADDR(a) ((a)-0x80000000 + PAGE_OFFSET)
 
 /* DRAM one */
 #define CKSEG0ADDR(a) ((_ACAST32_(a)) - PHYS_OFFSET + KSEG0)

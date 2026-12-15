@@ -1,16 +1,16 @@
 /**
- * txmngr_crdt_regs.h
+ * tx_mgr_crdt_regs.h
  * Description: txmngr_crdt_s HW registers definitions
  * Auto-generated file by RDL Parser, DO NOT CHANGE
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2019-2020 Intel Corporation
+ * Copyright (C) 2018 Intel Corporation
  */
 
 #ifndef _PP_TX_MGR_CRDT_H_
 #define _PP_TX_MGR_CRDT_H_
 
-#define PP_TX_MGR_CRDT_GEN_DATE_STR "Sunday May 17, 2020 [5:26:11 pm]"
+#define PP_TX_MGR_CRDT_GEN_DATE_STR "Monday Oct 15, 2018 [2:34:27 pm]"
 #define PP_TX_MGR_CRDT_BASE (0xF1200400ULL)
 
 /**
@@ -19,9 +19,7 @@
  * DESCRIPTION : pkt_crdt
  *
  *  Register Fields :
- *   [31: 0][WO] - Add packet credit to current port credit. The
- *                 amount of credits written is added to the current
- *                 amount of packet credit for the port
+ *   [31: 0][WO] - MISSING_DESCRIPTION
  *
  */
 #define PP_TX_MGR_CRDT_TXMNGR_TXPORT_ADD_PKT_CRDT_REG \
@@ -35,7 +33,7 @@
  * NUM OF REGISTERS : 256
  */
 #define PP_TX_MGR_CRDT_TXMNGR_TXPORT_ADD_PKT_CRDT_REG_IDX(idx) \
-	(PP_TX_MGR_CRDT_TXMNGR_TXPORT_ADD_PKT_CRDT_REG + ((idx) << 4))
+	(PP_TX_MGR_CRDT_TXMNGR_TXPORT_ADD_PKT_CRDT_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_TX_MGR_CRDT_TXMNGR_TXPORT_ADD_BYTE_CRDT_REG
@@ -43,9 +41,7 @@
  * DESCRIPTION : byte_crdt
  *
  *  Register Fields :
- *   [31: 0][WO] - Add Byte credit to current port credit. The amount
- *                 of credits written is added to the current amount
- *                 of byte credit for the port
+ *   [31: 0][WO] - MISSING_DESCRIPTION
  *
  */
 #define PP_TX_MGR_CRDT_TXMNGR_TXPORT_ADD_BYTE_CRDT_REG \
@@ -59,7 +55,7 @@
  * NUM OF REGISTERS : 256
  */
 #define PP_TX_MGR_CRDT_TXMNGR_TXPORT_ADD_BYTE_CRDT_REG_IDX(idx) \
-	(PP_TX_MGR_CRDT_TXMNGR_TXPORT_ADD_BYTE_CRDT_REG + ((idx) << 4))
+	(PP_TX_MGR_CRDT_TXMNGR_TXPORT_ADD_BYTE_CRDT_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_TX_MGR_CRDT_TXMNGR_TXPORT_OVR_PKT_CRDT_REG
@@ -67,10 +63,7 @@
  * DESCRIPTION : pkt_crdt
  *
  *  Register Fields :
- *   [31: 0][WO] - Override packet credit of port credit. The amount
- *                 of credits written overrides the current amount of
- *                 packet credit for the port and used as initial
- *                 value
+ *   [31: 0][WO] - MISSING_DESCRIPTION
  *
  */
 #define PP_TX_MGR_CRDT_TXMNGR_TXPORT_OVR_PKT_CRDT_REG \
@@ -84,7 +77,7 @@
  * NUM OF REGISTERS : 256
  */
 #define PP_TX_MGR_CRDT_TXMNGR_TXPORT_OVR_PKT_CRDT_REG_IDX(idx) \
-	(PP_TX_MGR_CRDT_TXMNGR_TXPORT_OVR_PKT_CRDT_REG + ((idx) << 4))
+	(PP_TX_MGR_CRDT_TXMNGR_TXPORT_OVR_PKT_CRDT_REG + ((idx) << 2))
 
 /**
  * SW_REG_NAME : PP_TX_MGR_CRDT_TXMNGR_TXPORT_OVR_BYTE_CRDT_REG
@@ -92,9 +85,7 @@
  * DESCRIPTION : byte_crdt
  *
  *  Register Fields :
- *   [31: 0][WO] - Override byte credit of port credit. The amount of
- *                 credits written overrides the current amount of
- *                 byte credit for the port and used as initial value
+ *   [31: 0][WO] - MISSING_DESCRIPTION
  *
  */
 #define PP_TX_MGR_CRDT_TXMNGR_TXPORT_OVR_BYTE_CRDT_REG \
@@ -108,6 +99,6 @@
  * NUM OF REGISTERS : 256
  */
 #define PP_TX_MGR_CRDT_TXMNGR_TXPORT_OVR_BYTE_CRDT_REG_IDX(idx) \
-	(PP_TX_MGR_CRDT_TXMNGR_TXPORT_OVR_BYTE_CRDT_REG + ((idx) << 4))
+	(PP_TX_MGR_CRDT_TXMNGR_TXPORT_OVR_BYTE_CRDT_REG + ((idx) << 2))
 
 #endif

@@ -1,16 +1,16 @@
 /**
- * modifier_regs.h
+ * mod_regs.h
  * Description: modifier_s HW registers definitions
  * Auto-generated file by RDL Parser, DO NOT CHANGE
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2019-2020 Intel Corporation
+ * Copyright (C) 2018 Intel Corporation
  */
 
 #ifndef _PP_MOD_H_
 #define _PP_MOD_H_
 
-#define PP_MOD_GEN_DATE_STR "Sunday May 17, 2020 [5:26:11 pm]"
+#define PP_MOD_GEN_DATE_STR "Monday Oct 15, 2018 [2:34:27 pm]"
 #define PP_MOD_BASE (0xF2000000ULL)
 
 /**
@@ -19,10 +19,7 @@
  * DESCRIPTION : Modifier Control
  *
  *  Register Fields :
- *   [31: 9][RO] - Reserved
- *   [ 8: 8][RW] - Set to 1 to enable auto-lock on first stw error.
- *                 Write zeros to STW reigster to release, NOTE, B
- *                 Step ONLY field
+ *   [31: 8][RO] - Reserved
  *   [ 7: 7][RW] - Set to 1 to lock the STW Status register for read.
  *                 Unset to continue recording.
  *   [ 6: 6][RW] - Client SCE Endianity.[br]0 - no swap[br]1 - swap
@@ -39,14 +36,10 @@
  *
  */
 #define PP_MOD_CTRL_REG ((MOD_BASE_ADDR) + 0x0)
-#define PP_MOD_CTRL_RSVD0_OFF (9)
-#define PP_MOD_CTRL_RSVD0_LEN (23)
-#define PP_MOD_CTRL_RSVD0_MSK (0xFFFFFE00)
+#define PP_MOD_CTRL_RSVD0_OFF (8)
+#define PP_MOD_CTRL_RSVD0_LEN (24)
+#define PP_MOD_CTRL_RSVD0_MSK (0xFFFFFF00)
 #define PP_MOD_CTRL_RSVD0_RST (0x0)
-#define PP_MOD_CTRL_LOCK_STW_ERR_STATUS_OFF (8)
-#define PP_MOD_CTRL_LOCK_STW_ERR_STATUS_LEN (1)
-#define PP_MOD_CTRL_LOCK_STW_ERR_STATUS_MSK (0x00000100)
-#define PP_MOD_CTRL_LOCK_STW_ERR_STATUS_RST (0x0)
 #define PP_MOD_CTRL_LOCK_STW_STATUS_OFF (7)
 #define PP_MOD_CTRL_LOCK_STW_STATUS_LEN (1)
 #define PP_MOD_CTRL_LOCK_STW_STATUS_MSK (0x00000080)
@@ -195,14 +188,16 @@
  *
  *  Register Fields :
  *   [31:16][RO] - Reserved
- *   [15: 0][RW] - [9] Outputs Valid         [br] [8] EU Outputs
- *                 Valid         [br] [7] CMD CTRL Flush         [br]
- *                 [6] CMD CTRL Busy         [br] [5] CMD CTRL Input
- *                 Ready         [br] [4] CMD CTRL Output Valid
- *                 [br] [3] CMD CTRL CMD FIFO Over         [br] [2]
- *                 CMD CTRL CMD FIFO Under         [br] [1] CMD CTRL
- *                 Recipe Size Error         [br] [0] CMD CTRL Stream
- *                 Pointer Error
+ *   [15: 0][RW] - [9] Outputs Valid                      [br] [8] EU
+ *                 Outputs Valid                      [br] [7] CMD
+ *                 CTRL Flush                        [br] [6] CMD
+ *                 CTRL Busy                         [br] [5] CMD
+ *                 CTRL Input Ready                  [br] [4] CMD
+ *                 CTRL Output Valid                 [br] [3] CMD
+ *                 CTRL CMD FIFO Over                [br] [2] CMD
+ *                 CTRL CMD FIFO Under               [br] [1] CMD
+ *                 CTRL Recipe Size Error            [br] [0] CMD
+ *                 CTRL Stream Pointer Error
  *
  */
 #define PP_MOD_DPU0_EU_STATUS_REG ((MOD_BASE_ADDR) + 0x204)
@@ -228,14 +223,16 @@
  *
  *  Register Fields :
  *   [31:16][RO] - Reserved
- *   [15: 0][RW] - [9] Outputs Valid         [br] [8] EU Outputs
- *                 Valid         [br] [7] CMD CTRL Flush         [br]
- *                 [6] CMD CTRL Busy         [br] [5] CMD CTRL Input
- *                 Ready         [br] [4] CMD CTRL Output Valid
- *                 [br] [3] CMD CTRL CMD FIFO Over         [br] [2]
- *                 CMD CTRL CMD FIFO Under         [br] [1] CMD CTRL
- *                 Recipe Size Error         [br] [0] CMD CTRL Stream
- *                 Pointer Error
+ *   [15: 0][RW] - [9] Outputs Valid                      [br] [8] EU
+ *                 Outputs Valid                      [br] [7] CMD
+ *                 CTRL Flush                        [br] [6] CMD
+ *                 CTRL Busy                         [br] [5] CMD
+ *                 CTRL Input Ready                  [br] [4] CMD
+ *                 CTRL Output Valid                 [br] [3] CMD
+ *                 CTRL CMD FIFO Over                [br] [2] CMD
+ *                 CTRL CMD FIFO Under               [br] [1] CMD
+ *                 CTRL Recipe Size Error            [br] [0] CMD
+ *                 CTRL Stream Pointer Error
  *
  */
 #define PP_MOD_DPU1_EU_STATUS_REG ((MOD_BASE_ADDR) + 0x228)
@@ -327,14 +324,19 @@
  * DESCRIPTION : Recipe Counter
  *
  *  Register Fields :
- *   [31: 0][RW] - Counter per recipe how many packets accesses thsi
+ *   [31:16][RO] - Reserved
+ *   [15: 0][RW] - Counter per recipe how many packets accesses thsi
  *                 recipe
  *
  */
 #define PP_MOD_RECIPE_CNT_REG ((MOD_BASE_ADDR) + 0x280)
+#define PP_MOD_RECIPE_CNT_RSVD0_OFF (16)
+#define PP_MOD_RECIPE_CNT_RSVD0_LEN (16)
+#define PP_MOD_RECIPE_CNT_RSVD0_MSK (0xFFFF0000)
+#define PP_MOD_RECIPE_CNT_RSVD0_RST (0x0)
 #define PP_MOD_RECIPE_CNT_OFF (0)
-#define PP_MOD_RECIPE_CNT_LEN (32)
-#define PP_MOD_RECIPE_CNT_MSK (0xFFFFFFFF)
+#define PP_MOD_RECIPE_CNT_LEN (16)
+#define PP_MOD_RECIPE_CNT_MSK (0x0000FFFF)
 #define PP_MOD_RECIPE_CNT_RST (0x0)
 /**
  * REG_IDX_ACCESS   : PP_MOD_RECIPE_CNT_REG_IDX

@@ -10,17 +10,13 @@
 		reg = <0x07fc0000 0x04040000>;
 	};
 
-	avm,ngi-protection {
-		ram-size = <1024>;
-	};
-
 	reserved-memory {
 		#address-cells = <1>;
 		#size-cells = <1>;
 		ranges;
 
-		shm_rng_seed_mem: shm-rng-seed-mem@37ebf000 {
-			reg = <0x37ebf000 0x00001000>;
+		shm_rng_seed_mem: shm-rng-seed-mem@37fb0000 {
+			reg = <0x37fb0000 0x00001000>;
 		};
 
 		cpunet_mempool: cpunet-mempool@7fc0000 {

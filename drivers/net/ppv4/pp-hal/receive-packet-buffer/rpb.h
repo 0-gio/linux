@@ -3,7 +3,7 @@
  * Description: PP receive packet buffer h file
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018-2020 Intel Corporation
+ * Copyright (C) 2018-2019 Intel Corporation
  */
 
 #ifndef __RPB_H__
@@ -364,12 +364,6 @@ s32 rpb_pp_port_map(bool is_mem, bool flow_ctrl, u16 *rpb);
  * @return s32 0 on success, non-zero value otherwise
  */
 s32 rpb_pp_port_unmap(u16 rpb);
-
-/**
- * @brief Set the RPB RCU egress
- * @param enable true to enable, false to disable
- */
-void rpb_rcu_egress_set(bool enable);
 
 /**
  * @brief RPB init function

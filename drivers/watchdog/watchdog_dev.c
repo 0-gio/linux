@@ -910,7 +910,6 @@ static struct miscdevice watchdog_miscdev = {
 #endif
 
 static struct class watchdog_class = {
-	.name =		"watchdog",
 	.name =		WATCHDOG_NAME,
 	.owner =	THIS_MODULE,
 	.dev_groups =	wdt_groups,

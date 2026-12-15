@@ -1,16 +1,16 @@
 /**
- * parser_regs.h
+ * prsr_regs.h
  * Description: ppv4_parser_s HW registers definitions
  * Auto-generated file by RDL Parser, DO NOT CHANGE
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2019-2020 Intel Corporation
+ * Copyright (C) 2018 Intel Corporation
  */
 
 #ifndef _PP_PRSR_H_
 #define _PP_PRSR_H_
 
-#define PP_PRSR_GEN_DATE_STR "Sunday May 17, 2020 [5:26:11 pm]"
+#define PP_PRSR_GEN_DATE_STR "Monday Oct 15, 2018 [2:34:27 pm]"
 #define PP_PRSR_BASE (0xF0100000ULL)
 
 /**
@@ -331,9 +331,7 @@
  * DESCRIPTION : Configuration for LY3
  *
  *  Register Fields :
- *   [31:31][RO] - Reserved
- *   [30:30][RW] - Whether to assert LRO exception bit if TCP PSH bit
- *                 != 0, NOTE, B Step ONLY field
+ *   [31:30][RO] - Reserved
  *   [29:25][RW] - Abort counter threshold
  *   [24:15][RW] - Maximum header length
  *   [14: 8][RW] - Abort counter threshold
@@ -341,14 +339,10 @@
  *
  */
 #define PP_PRSR_LY3_CFG_REG ((PRSR_BASE_ADDR) + 0x28)
-#define PP_PRSR_LY3_CFG_RSVD0_OFF (31)
-#define PP_PRSR_LY3_CFG_RSVD0_LEN (1)
-#define PP_PRSR_LY3_CFG_RSVD0_MSK (0x80000000)
+#define PP_PRSR_LY3_CFG_RSVD0_OFF (30)
+#define PP_PRSR_LY3_CFG_RSVD0_LEN (2)
+#define PP_PRSR_LY3_CFG_RSVD0_MSK (0xC0000000)
 #define PP_PRSR_LY3_CFG_RSVD0_RST (0x0)
-#define PP_PRSR_LY3_CFG_CHECK_TCP_PSH_LRO_OFF (30)
-#define PP_PRSR_LY3_CFG_CHECK_TCP_PSH_LRO_LEN (1)
-#define PP_PRSR_LY3_CFG_CHECK_TCP_PSH_LRO_MSK (0x40000000)
-#define PP_PRSR_LY3_CFG_CHECK_TCP_PSH_LRO_RST (0x0)
 #define PP_PRSR_LY3_CFG_EOF_CNT_THR_OFF (25)
 #define PP_PRSR_LY3_CFG_EOF_CNT_THR_LEN (5)
 #define PP_PRSR_LY3_CFG_EOF_CNT_THR_MSK (0x3E000000)
@@ -671,154 +665,6 @@
 #define PP_PRSR_OOB_FV_HACK_REC_VAL1_HACK_STATUS_PTR_2_LEN (7)
 #define PP_PRSR_OOB_FV_HACK_REC_VAL1_HACK_STATUS_PTR_2_MSK (0x0000007F)
 #define PP_PRSR_OOB_FV_HACK_REC_VAL1_HACK_STATUS_PTR_2_RST (0x0)
-
-/**
- * SW_REG_NAME : PP_PRSR_MIN_IP_LEN_CHECK_REG
- * HW_REG_NAME : min_ip_len_check
- * DESCRIPTION : Minimum value of paket size to compare with
- *               ip_len, NOTE, B Step ONLY register
- *
- *  Register Fields :
- *   [31:14][RO] - Reserved
- *   [13: 0][RW] - Minimum value of paket size to compare with ip_len
- *
- */
-#define PP_PRSR_MIN_IP_LEN_CHECK_REG ((PRSR_BASE_ADDR) + 0x3C)
-#define PP_PRSR_MIN_IP_LEN_CHECK_RSVD0_OFF (14)
-#define PP_PRSR_MIN_IP_LEN_CHECK_RSVD0_LEN (18)
-#define PP_PRSR_MIN_IP_LEN_CHECK_RSVD0_MSK (0xFFFFC000)
-#define PP_PRSR_MIN_IP_LEN_CHECK_RSVD0_RST (0x0)
-#define PP_PRSR_MIN_IP_LEN_CHECK_MIN_CHK_OFF (0)
-#define PP_PRSR_MIN_IP_LEN_CHECK_MIN_CHK_LEN (14)
-#define PP_PRSR_MIN_IP_LEN_CHECK_MIN_CHK_MSK (0x00003FFF)
-#define PP_PRSR_MIN_IP_LEN_CHECK_MIN_CHK_RST (0x3d)
-
-/**
- * SW_REG_NAME : PP_PRSR_STATUS_USEDW_REG
- * HW_REG_NAME : status_usedw
- * DESCRIPTION : Output FIFOs usedw, NOTE, B Step ONLY register
- *
- *  Register Fields :
- *   [31:30][RO] - Reserved
- *   [29:24][RO] - ana   FIFO usedw
- *   [23:22][RO] - Reserved
- *   [21:16][RO] - oob   FIFO usedw
- *   [15:14][RO] - Reserved
- *   [13: 8][RO] - stat  FIFO usedw
- *   [ 7: 6][RO] - Reserved
- *   [ 5: 0][RO] - empty FIFO usedw
- *
- */
-#define PP_PRSR_STATUS_USEDW_REG ((PRSR_BASE_ADDR) + 0x40)
-#define PP_PRSR_STATUS_USEDW_RSVD0_OFF (30)
-#define PP_PRSR_STATUS_USEDW_RSVD0_LEN (2)
-#define PP_PRSR_STATUS_USEDW_RSVD0_MSK (0xC0000000)
-#define PP_PRSR_STATUS_USEDW_RSVD0_RST (0x0)
-#define PP_PRSR_STATUS_USEDW_ANA_USEDW_OFF (24)
-#define PP_PRSR_STATUS_USEDW_ANA_USEDW_LEN (6)
-#define PP_PRSR_STATUS_USEDW_ANA_USEDW_MSK (0x3F000000)
-#define PP_PRSR_STATUS_USEDW_ANA_USEDW_RST (0x0)
-#define PP_PRSR_STATUS_USEDW_RSVD1_OFF (22)
-#define PP_PRSR_STATUS_USEDW_RSVD1_LEN (2)
-#define PP_PRSR_STATUS_USEDW_RSVD1_MSK (0x00C00000)
-#define PP_PRSR_STATUS_USEDW_RSVD1_RST (0x0)
-#define PP_PRSR_STATUS_USEDW_OOB_USEDW_OFF (16)
-#define PP_PRSR_STATUS_USEDW_OOB_USEDW_LEN (6)
-#define PP_PRSR_STATUS_USEDW_OOB_USEDW_MSK (0x003F0000)
-#define PP_PRSR_STATUS_USEDW_OOB_USEDW_RST (0x0)
-#define PP_PRSR_STATUS_USEDW_RSVD2_OFF (14)
-#define PP_PRSR_STATUS_USEDW_RSVD2_LEN (2)
-#define PP_PRSR_STATUS_USEDW_RSVD2_MSK (0x0000C000)
-#define PP_PRSR_STATUS_USEDW_RSVD2_RST (0x0)
-#define PP_PRSR_STATUS_USEDW_STAT_USEDW_OFF (8)
-#define PP_PRSR_STATUS_USEDW_STAT_USEDW_LEN (6)
-#define PP_PRSR_STATUS_USEDW_STAT_USEDW_MSK (0x00003F00)
-#define PP_PRSR_STATUS_USEDW_STAT_USEDW_RST (0x0)
-#define PP_PRSR_STATUS_USEDW_RSVD3_OFF (6)
-#define PP_PRSR_STATUS_USEDW_RSVD3_LEN (2)
-#define PP_PRSR_STATUS_USEDW_RSVD3_MSK (0x000000C0)
-#define PP_PRSR_STATUS_USEDW_RSVD3_RST (0x0)
-#define PP_PRSR_STATUS_USEDW_EMPTY_USEDW_OFF (0)
-#define PP_PRSR_STATUS_USEDW_EMPTY_USEDW_LEN (6)
-#define PP_PRSR_STATUS_USEDW_EMPTY_USEDW_MSK (0x0000003F)
-#define PP_PRSR_STATUS_USEDW_EMPTY_USEDW_RST (0x0)
-
-/**
- * SW_REG_NAME : PP_PRSR_DATA_USEDW_REG
- * HW_REG_NAME : data_usedw
- * DESCRIPTION : Output FIFOs usedw, NOTE, B Step ONLY register
- *
- *  Register Fields :
- *   [31:26][RO] - Reserved
- *   [25:24][RO] - output FIFO usedw
- *   [23:21][RO] - Reserved
- *   [20:16][RO] - field1 FIFO usedw
- *   [15:13][RO] - Reserved
- *   [12: 8][RO] - field0 FIFO usedw
- *   [ 7: 5][RO] - Reserved
- *   [ 4: 0][RO] - mask   FIFO usedw
- *
- */
-#define PP_PRSR_DATA_USEDW_REG ((PRSR_BASE_ADDR) + 0x44)
-#define PP_PRSR_DATA_USEDW_RSVD0_OFF (26)
-#define PP_PRSR_DATA_USEDW_RSVD0_LEN (6)
-#define PP_PRSR_DATA_USEDW_RSVD0_MSK (0xFC000000)
-#define PP_PRSR_DATA_USEDW_RSVD0_RST (0x0)
-#define PP_PRSR_DATA_USEDW_OPF_USEDW_OFF (24)
-#define PP_PRSR_DATA_USEDW_OPF_USEDW_LEN (2)
-#define PP_PRSR_DATA_USEDW_OPF_USEDW_MSK (0x03000000)
-#define PP_PRSR_DATA_USEDW_OPF_USEDW_RST (0x0)
-#define PP_PRSR_DATA_USEDW_RSVD1_OFF (21)
-#define PP_PRSR_DATA_USEDW_RSVD1_LEN (3)
-#define PP_PRSR_DATA_USEDW_RSVD1_MSK (0x00E00000)
-#define PP_PRSR_DATA_USEDW_RSVD1_RST (0x0)
-#define PP_PRSR_DATA_USEDW_FIELD1_USEDW_OFF (16)
-#define PP_PRSR_DATA_USEDW_FIELD1_USEDW_LEN (5)
-#define PP_PRSR_DATA_USEDW_FIELD1_USEDW_MSK (0x001F0000)
-#define PP_PRSR_DATA_USEDW_FIELD1_USEDW_RST (0x0)
-#define PP_PRSR_DATA_USEDW_RSVD2_OFF (13)
-#define PP_PRSR_DATA_USEDW_RSVD2_LEN (3)
-#define PP_PRSR_DATA_USEDW_RSVD2_MSK (0x0000E000)
-#define PP_PRSR_DATA_USEDW_RSVD2_RST (0x0)
-#define PP_PRSR_DATA_USEDW_FIELD0_USEDW_OFF (8)
-#define PP_PRSR_DATA_USEDW_FIELD0_USEDW_LEN (5)
-#define PP_PRSR_DATA_USEDW_FIELD0_USEDW_MSK (0x00001F00)
-#define PP_PRSR_DATA_USEDW_FIELD0_USEDW_RST (0x0)
-#define PP_PRSR_DATA_USEDW_RSVD3_OFF (5)
-#define PP_PRSR_DATA_USEDW_RSVD3_LEN (3)
-#define PP_PRSR_DATA_USEDW_RSVD3_MSK (0x000000E0)
-#define PP_PRSR_DATA_USEDW_RSVD3_RST (0x0)
-#define PP_PRSR_DATA_USEDW_MASK_USEDW_OFF (0)
-#define PP_PRSR_DATA_USEDW_MASK_USEDW_LEN (5)
-#define PP_PRSR_DATA_USEDW_MASK_USEDW_MSK (0x0000001F)
-#define PP_PRSR_DATA_USEDW_MASK_USEDW_RST (0x0)
-
-/**
- * SW_REG_NAME : PP_PRSR_IF_SAMPLE_REG
- * HW_REG_NAME : if_sample
- * DESCRIPTION : Current IFs state for debug, NOTE, B Step ONLY
- *               register
- *
- *  Register Fields :
- *   [31:25][RO] - ppv4_parser inner stop bus
- *   [24: 6][RO] - RPB IF
- *   [ 5: 0][RO] - prs2cls_ready,cls2prs_accept,prs2uc_ready,uc2prs_a
- *                 ccept,prs2cls_sop,prs2cls_eop
- *
- */
-#define PP_PRSR_IF_SAMPLE_REG ((PRSR_BASE_ADDR) + 0x48)
-#define PP_PRSR_IF_SAMPLE_STOP_BUS_OFF (25)
-#define PP_PRSR_IF_SAMPLE_STOP_BUS_LEN (7)
-#define PP_PRSR_IF_SAMPLE_STOP_BUS_MSK (0xFE000000)
-#define PP_PRSR_IF_SAMPLE_STOP_BUS_RST (0x0)
-#define PP_PRSR_IF_SAMPLE_RPB_IF_OFF (6)
-#define PP_PRSR_IF_SAMPLE_RPB_IF_LEN (19)
-#define PP_PRSR_IF_SAMPLE_RPB_IF_MSK (0x01FFFFC0)
-#define PP_PRSR_IF_SAMPLE_RPB_IF_RST (0x0)
-#define PP_PRSR_IF_SAMPLE_CLS_US_IF_OFF (0)
-#define PP_PRSR_IF_SAMPLE_CLS_US_IF_LEN (6)
-#define PP_PRSR_IF_SAMPLE_CLS_US_IF_MSK (0x0000003F)
-#define PP_PRSR_IF_SAMPLE_CLS_US_IF_RST (0x0)
 
 /**
  * SW_REG_NAME : PP_PRSR_FV_CNT_REG
@@ -1443,70 +1289,6 @@
 #define PP_PRSR_STATUS_RECORD_STATE_FALLBACK_RST (0x0)
 
 /**
- * SW_REG_NAME : PP_PRSR_OP_ERROR_CNT_REG
- * HW_REG_NAME : op_error_counter
- * DESCRIPTION : error_counter register, counts the numbers of
- *               errored packet, NOTE, B Step ONLY register
- *
- *  Register Fields :
- *   [31: 0][RO] - error_counter
- *
- */
-#define PP_PRSR_OP_ERROR_CNT_REG ((PRSR_BASE_ADDR) + 0x0CC)
-#define PP_PRSR_OP_ERROR_CNT_OFF (0)
-#define PP_PRSR_OP_ERROR_CNT_LEN (32)
-#define PP_PRSR_OP_ERROR_CNT_MSK (0xFFFFFFFF)
-#define PP_PRSR_OP_ERROR_CNT_RST (0x0)
-
-/**
- * SW_REG_NAME : PP_PRSR_OP_PARSER_TO_UC_DROP_CNT_REG
- * HW_REG_NAME : op_parser_to_uc_drop_counter
- * DESCRIPTION : error_counter register, counts the numbers of
- *               errored packet, NOTE, B Step ONLY register
- *
- *  Register Fields :
- *   [31: 0][RO] - error_counter
- *
- */
-#define PP_PRSR_OP_PARSER_TO_UC_DROP_CNT_REG ((PRSR_BASE_ADDR) + 0x0D0)
-#define PP_PRSR_OP_PARSER_TO_UC_DROP_CNT_ERROR_CNT_OFF (0)
-#define PP_PRSR_OP_PARSER_TO_UC_DROP_CNT_ERROR_CNT_LEN (32)
-#define PP_PRSR_OP_PARSER_TO_UC_DROP_CNT_ERROR_CNT_MSK (0xFFFFFFFF)
-#define PP_PRSR_OP_PARSER_TO_UC_DROP_CNT_ERROR_CNT_RST (0x0)
-
-/**
- * SW_REG_NAME : PP_PRSR_OP_PPRS_DROP_CNT_REG
- * HW_REG_NAME : op_pprs_drop_counter
- * DESCRIPTION : error_counter register, counts the numbers of
- *               errored packet, NOTE, B Step ONLY register
- *
- *  Register Fields :
- *   [31: 0][RO] - error_counter
- *
- */
-#define PP_PRSR_OP_PPRS_DROP_CNT_REG ((PRSR_BASE_ADDR) + 0x0D4)
-#define PP_PRSR_OP_PPRS_DROP_CNT_ERROR_CNT_OFF (0)
-#define PP_PRSR_OP_PPRS_DROP_CNT_ERROR_CNT_LEN (32)
-#define PP_PRSR_OP_PPRS_DROP_CNT_ERROR_CNT_MSK (0xFFFFFFFF)
-#define PP_PRSR_OP_PPRS_DROP_CNT_ERROR_CNT_RST (0x0)
-
-/**
- * SW_REG_NAME : PP_PRSR_OP_PARSER_DROP_CNT_REG
- * HW_REG_NAME : op_parser_drop_counter
- * DESCRIPTION : error_counter register, counts the numbers of
- *               errored packet, NOTE, B Step ONLY register
- *
- *  Register Fields :
- *   [31: 0][RO] - error_counter
- *
- */
-#define PP_PRSR_OP_PARSER_DROP_CNT_REG ((PRSR_BASE_ADDR) + 0x0D8)
-#define PP_PRSR_OP_PARSER_DROP_CNT_ERROR_CNT_OFF (0)
-#define PP_PRSR_OP_PARSER_DROP_CNT_ERROR_CNT_LEN (32)
-#define PP_PRSR_OP_PARSER_DROP_CNT_ERROR_CNT_MSK (0xFFFFFFFF)
-#define PP_PRSR_OP_PARSER_DROP_CNT_ERROR_CNT_RST (0x0)
-
-/**
  * SW_REG_NAME : PP_PRSR_STATUS_RECORD_REG
  * HW_REG_NAME : status_record
  * DESCRIPTION : parser output fields, status and mask
@@ -1717,15 +1499,7 @@
  *  Register Fields :
  *   [31:31][RW] - Port fallback, if asserted fields and status of
  *                 this port will be sent to UC instead of Classifier
- *   [30:21][RO] - Reserved
- *   [20:16][RW] - Port len_subtract, Parser compares the len in
- *                 IPV4/6 with the len it gets from RPB, the value of
- *                 this field will be subtrackted from RPB value
- *                 before comparison, NOTE, B Step ONLY field
- *   [15: 8][RO] - Reserved, NOTE, B Step ONLY field
- *   [ 7: 6][RW] - Port controlled Field Vector mask - 00: Mask as
- *                 received, b01: shared_mask_0, b10: shared_mask_1,
- *                 b11: disable mask, NOTE, B Step ONLY field
+ *   [30: 6][RO] - Reserved
  *   [ 5: 0][RW] - Skip ly2 PC, the PC to L3 in case ly2 is skipped
  *
  */
@@ -1734,22 +1508,10 @@
 #define PP_PRSR_PORT_CFG_PORT_FALLBACK_LEN (1)
 #define PP_PRSR_PORT_CFG_PORT_FALLBACK_MSK (0x80000000)
 #define PP_PRSR_PORT_CFG_PORT_FALLBACK_RST (0x0)
-#define PP_PRSR_PORT_CFG_RSVD0_OFF (21)
-#define PP_PRSR_PORT_CFG_RSVD0_LEN (10)
-#define PP_PRSR_PORT_CFG_RSVD0_MSK (0x7FE00000)
+#define PP_PRSR_PORT_CFG_RSVD0_OFF (6)
+#define PP_PRSR_PORT_CFG_RSVD0_LEN (25)
+#define PP_PRSR_PORT_CFG_RSVD0_MSK (0x7FFFFFC0)
 #define PP_PRSR_PORT_CFG_RSVD0_RST (0x0)
-#define PP_PRSR_PORT_CFG_PKT_LEN_SUBTRACT_OFF (16)
-#define PP_PRSR_PORT_CFG_PKT_LEN_SUBTRACT_LEN (5)
-#define PP_PRSR_PORT_CFG_PKT_LEN_SUBTRACT_MSK (0x001F0000)
-#define PP_PRSR_PORT_CFG_PKT_LEN_SUBTRACT_RST (0x0)
-#define PP_PRSR_PORT_CFG_RSVD1_OFF (8)
-#define PP_PRSR_PORT_CFG_RSVD1_LEN (8)
-#define PP_PRSR_PORT_CFG_RSVD1_MSK (0x0000FF00)
-#define PP_PRSR_PORT_CFG_RSVD1_RST (0x0)
-#define PP_PRSR_PORT_CFG_FVM_CTRL_OFF (6)
-#define PP_PRSR_PORT_CFG_FVM_CTRL_LEN (2)
-#define PP_PRSR_PORT_CFG_FVM_CTRL_MSK (0x000000C0)
-#define PP_PRSR_PORT_CFG_FVM_CTRL_RST (0x0)
 #define PP_PRSR_PORT_CFG_SKIP_LY2_PC_OFF (0)
 #define PP_PRSR_PORT_CFG_SKIP_LY2_PC_LEN (6)
 #define PP_PRSR_PORT_CFG_SKIP_LY2_PC_MSK (0x0000003F)
@@ -2119,49 +1881,5 @@
  */
 #define PP_PRSR_MASK_RECORD_REG_IDX(idx) \
 	(PP_PRSR_MASK_RECORD_REG + ((idx) << 2))
-
-/**
- * SW_REG_NAME : PP_PRSR_SHARED_FVM_0_REG
- * HW_REG_NAME : shared_fvm_0
- * DESCRIPTION : Shared FV Mask, NOTE, B Step ONLY register
- *
- *  Register Fields :
- *   [31: 0][RW] - Shared FVM for ports that are configured to have
- *                 it (list of 4 instances)
- *
- */
-#define PP_PRSR_SHARED_FVM_0_REG ((PRSR_BASE_ADDR) + 0x0E90)
-#define PP_PRSR_SHARED_FVM_0_OFF (0)
-#define PP_PRSR_SHARED_FVM_0_LEN (32)
-#define PP_PRSR_SHARED_FVM_0_MSK (0xFFFFFFFF)
-#define PP_PRSR_SHARED_FVM_0_RST (0x0)
-/**
- * REG_IDX_ACCESS   : PP_PRSR_SHARED_FVM_0_REG_IDX
- * NUM OF REGISTERS : 4
- */
-#define PP_PRSR_SHARED_FVM_0_REG_IDX(idx) \
-	(PP_PRSR_SHARED_FVM_0_REG + ((idx) << 2))
-
-/**
- * SW_REG_NAME : PP_PRSR_SHARED_FVM_1_REG
- * HW_REG_NAME : shared_fvm_1
- * DESCRIPTION : Shared FV Mask, NOTE, B Step ONLY register
- *
- *  Register Fields :
- *   [31: 0][RW] - Shared FVM for ports that are configured to have
- *                 it (list of 4 instances)
- *
- */
-#define PP_PRSR_SHARED_FVM_1_REG ((PRSR_BASE_ADDR) + 0x0EA0)
-#define PP_PRSR_SHARED_FVM_1_OFF (0)
-#define PP_PRSR_SHARED_FVM_1_LEN (32)
-#define PP_PRSR_SHARED_FVM_1_MSK (0xFFFFFFFF)
-#define PP_PRSR_SHARED_FVM_1_RST (0x0)
-/**
- * REG_IDX_ACCESS   : PP_PRSR_SHARED_FVM_1_REG_IDX
- * NUM OF REGISTERS : 4
- */
-#define PP_PRSR_SHARED_FVM_1_REG_IDX(idx) \
-	(PP_PRSR_SHARED_FVM_1_REG + ((idx) << 2))
 
 #endif

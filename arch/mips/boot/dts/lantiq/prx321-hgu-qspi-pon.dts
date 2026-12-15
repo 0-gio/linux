@@ -1,8 +1,5 @@
 /dts-v1/;
-#include <dt-bindings/net/mxl,vuni.h>
 #include "prx321-sfu.dtsi"
-#include "prx300-512MB.dtsi"
-#include "prx300-pon.dtsi"
 
 / {
 	model = "PRX321-HGU-QSPI-PON";
@@ -19,7 +16,19 @@
 };
 
 &pon_eth {
-	intel,max_ctps = <128>;
+	status = "okay";
+};
+
+&pon_ptp0 {
+	status = "okay";
+};
+
+&pon_ptp1 {
+	status = "okay";
+};
+
+&ponmbox1 {
+	status = "okay";
 };
 
 /* For voice enable the SPI driver needed for access to the on silicon VCODEC but prevent switching the pinmux to this SPI bus. On this design these pins are used for the QSPI bus. */
@@ -53,7 +62,6 @@
 &vuni {
 	status = "okay";
 	vani@0 {
-		intel,extra-subif = "VANI0", "VUNI0_0", "VUNI0_1", "VUNI0_us", "VUNI0_2";
-		intel,extra-subif-domain = <VUNI_BR_DOMAIN_NO VUNI_BR_DOMAIN_UC VUNI_BR_DOMAIN_MC VUNI_BR_DOMAIN_US VUNI_BR_DOMAIN_BC>;
+		intel,extra-subif = <0>;
 	};
 };

@@ -14,6 +14,12 @@
 #include <linux/debugfs.h> /* struct dentry */
 
 /**
+ * @brief PP_BM_MAX_POOLS
+ *       Max supported pools. Real max defined in the DTS
+ */
+#define PP_BM_MAX_POOLS (16)
+
+/**
  * @brief PP_BM_MAX_POLICIES
  *       Max supported policies. Real max defined in the DTS
  */
@@ -37,18 +43,6 @@ struct pp_bmgr_init_param {
 	u32 max_pools_in_policy; /*! Max number of pools in policy */
 	bool pool_pop_hw_en; /*! true if feature is enabled in hw */
 	struct dentry *dbgfs;
-};
-
-/**
- * @brief This structure is used for buffer manager database
- * @pools Pools in policy
- * @policies_bmap bitmap specifing which policies are member of the group
- */
-struct bmgr_group_db_entry {
-	ulong policies_bmap[BITS_TO_LONGS(PP_BM_MAX_POLICIES)];
-	ulong pools_bmap[BITS_TO_LONGS(PP_BM_MAX_POOLS)];
-	u32 reserved;
-	u32 available;
 };
 
 /**
@@ -80,30 +74,6 @@ void pp_bmgr_exit(void);
 s32 pp_bmgr_stats_get(struct bmgr_stats *stats);
 
 /**
- * @brief Set maximum pools per policy
- * @note this is for debug/testing purposes, do not use otherwise
- * @param pools_per_policy
- * @return s32
- */
-void bmgr_pools_per_policy_set(u32 pools_per_policy);
-
-/**
- * @brief Get active policies bitmap
- * @param bmap policies bitmap buffer
- * @param size num of bits in the bitmap
- * @return s32 0 on success, error code otherwise
- */
-s32 bmgr_get_active_policies(ulong *bmap, size_t size);
-
-/**
- * @brief Get active pools bitmap
- * @param bmap pools bitmap buffer
- * @param size num of bits in the bitmap
- * @return s32 0 on success, error code otherwise
- */
-s32 bmgr_get_active_pools(ulong *bmap, size_t size);
-
-/**
  * @brief Set bmgr configuration
  * @param cfg Buffer manager configuration
  * @return 0 on success, other error code on failure
@@ -116,13 +86,5 @@ s32 bmgr_config_set(const struct pp_bmgr_init_param *const cfg);
  * @return 0 on success, other error code on failure
  */
 s32 pp_bmgr_config_get(struct pp_bmgr_init_param *const cfg);
-
-/**
- * @brief Get group database info
- * @param grp_id group id
- * @param info
- * @return 0 on success, other error code on failure
- */
-s32 pp_bmgr_group_db_info_get(u8 grp_id, struct bmgr_group_db_entry *info);
 
 #endif /* _PP_BUFFER_MGR_H_ */

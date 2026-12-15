@@ -1,7 +1,5 @@
 /dts-v1/;
-#include <dt-bindings/net/mxl,vuni.h>
 #include "prx321-gw-11ax-sp.dtsi"
-#include "prx300-pon.dtsi"
 
 /* Model configuration */
 / {
@@ -25,41 +23,42 @@
 &vuni {
 	status = "okay";
 	vani@0 {
-		intel,extra-subif = "VANI0", "VUNI0_0", "VUNI0_1", "VUNI0_us", "VUNI0_2";
-		intel,extra-subif-domain = <VUNI_BR_DOMAIN_NO VUNI_BR_DOMAIN_UC VUNI_BR_DOMAIN_MC VUNI_BR_DOMAIN_US VUNI_BR_DOMAIN_BC>;
+		intel,extra-subif = <0>;
 	};
 };
 
-/ {
-	aliases {
-		i2c0	= &i2c_gpio;
+&wan_xpcs_phy {
+	status = "disabled";
+};
+
+&i2c0 {
+	status = "okay";
+
+	/* EEPROM of the optical WAN transceiver */
+	eeprom@50 {
+		compatible = "at,24c02";
+		reg = <0x50>;
 	};
-
-	i2c_gpio: i2c-gpio {
-		compatible = "i2c-gpio";
-		gpios = <&gpio0 27 GPIO_ACTIVE_HIGH /* sda */
-			 &gpio0 26 GPIO_ACTIVE_HIGH /* scl */
-			>;
-		i2c-gpio,delay-us = <5>;	/* ~100 kHz */
-		pinctrl-names = "default";
-		pinctrl-0 = <&pinctrl_i2c0_gpio>;
-		#address-cells = <1>;
-		#size-cells = <0>;
-
-		/* EEPROM of the optical WAN transceiver */
-		eeprom@50 {
-			compatible = "at,24c02";
-			reg = <0x50>;
-		};
-		eeprom@51 {
-			compatible = "at,24c02";
-			reg = <0x51>;
-		};
+	eeprom@51 {
+		compatible = "at,24c02";
+		reg = <0x51>;
 	};
 };
 
 &pon_eth {
-	intel,max_ctps = <128>;
+	status = "okay";
+};
+
+&pon_ptp0 {
+	status = "okay";
+};
+
+&pon_ptp1 {
+	status = "okay";
+};
+
+&ponmbox1 {
+	status = "okay";
 };
 
 /* use CPU3 for MPE firmware */

@@ -39,8 +39,11 @@ struct ltq_thermal_sensor_ops {
 
 struct ltq_thermal_sensor {
 	int id;
+
 	struct thermal_zone_device *tzd;
+
 	const struct ltq_thermal_sensor_ops *ops;
+
 	int temp;
 	int last_temp;
 	int emul_temp;
@@ -91,9 +94,9 @@ struct ltq_thermal {
 #define CTRL_REG_ID(__X__) (CTRL_REG + ((__X__)*TS_REG_OFF))
 #define DATA_REG_ID(__X__) (DATA_REG + ((__X__)*TS_REG_OFF))
 #define TIMEOUT 1000
-#define ETEMPINVAL 255
+#define ETEMPINVAL -255
 
-static void ltq_prx300_init(struct ltq_thermal_sensor *sensor)
+void ltq_prx300_init(struct ltq_thermal_sensor *sensor)
 {
 	struct ltq_thermal *priv = sensor->drvdata;
 
@@ -104,7 +107,7 @@ static int ltq_prx300_get_temp(struct ltq_thermal_sensor *sensor)
 {
 	struct ltq_thermal *priv = sensor->drvdata;
 	u32 val;
-	int ts_val = -ETEMPINVAL;
+	int ts_val = ETEMPINVAL;
 	int a0 = -49;
 	int v1 = 10;
 	int v2 = 1000;
@@ -146,7 +149,7 @@ static int ltq_prx300_get_temp(struct ltq_thermal_sensor *sensor)
 	return (ts_val / 1000); /* returns °mC */
 }
 
-static void ltq_grx500_init(struct ltq_thermal_sensor *sensor)
+void ltq_grx500_init(struct ltq_thermal_sensor *sensor)
 {
 	struct ltq_thermal *priv = sensor->drvdata;
 
@@ -172,7 +175,7 @@ static void ltq_grx500_init(struct ltq_thermal_sensor *sensor)
 			   SOC_NC | TS_EN_SHUNT);
 }
 
-static int ltq_grx500_get_temp(struct ltq_thermal_sensor *sensor)
+int ltq_grx500_get_temp(struct ltq_thermal_sensor *sensor)
 {
 	u32 reg;
 	int T, v;
@@ -183,7 +186,7 @@ static int ltq_grx500_get_temp(struct ltq_thermal_sensor *sensor)
 	struct ltq_thermal *priv = sensor->drvdata;
 
 	if (!priv)
-		return -ETEMPINVAL;
+		return -EINVAL;
 
 	/* Select a channel */
 	regmap_update_bits(priv->chiptop, CTRL_REG, CH_SEL_MASK,
@@ -202,7 +205,7 @@ static int ltq_grx500_get_temp(struct ltq_thermal_sensor *sensor)
 			   SOC_NC | TS_EN_SHUNT);
 
 	if (ret)
-		return -ETEMPINVAL; /* temp read timeout */
+		return -EIO; /* temp read timeouted */
 
 	v = reg & TS_CODE;
 
@@ -269,6 +272,12 @@ static int ltq_thermal_get_trend(void *data, int trip,
 		*trend = THERMAL_TREND_RAISING;
 	else if (temp < last_temp && temp <= (trip_temp - trip_hyst))
 		*trend = THERMAL_TREND_DROPPING;
+	/*
+	else if (temp < last_temp && temp > (trip_temp - trip_hyst))
+		*trend = THERMAL_TREND_DROPPING;
+	else if (temp < last_temp && temp <= (trip_temp - trip_hyst))
+		*trend = THERMAL_TREND_DROP_FULL;
+*/
 	else
 		*trend = THERMAL_TREND_STABLE;
 

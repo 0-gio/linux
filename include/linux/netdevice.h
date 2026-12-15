@@ -75,7 +75,6 @@ struct mpls_dev;
 /* UDP Tunnel offloads */
 struct udp_tunnel_info;
 struct bpf_prog;
-struct macsec_ops;
 
 void netdev_set_default_ethtool_ops(struct net_device *dev,
 				    const struct ethtool_ops *ops);
@@ -1420,7 +1419,6 @@ enum netdev_priv_flags {
 	IFF_MACSEC = 1 << 27,
 	IFF_L3MDEV_RX_HANDLER = 1 << 28,
 	IFF_NO_IP_ALIGN = 1 << 29,
-	IFF_AVM_QOS_LUT_CONFIG = 1 << 30,
 };
 
 #define IFF_802_1Q_VLAN			IFF_802_1Q_VLAN
@@ -1951,10 +1949,6 @@ struct net_device {
 	struct lock_class_key	*qdisc_tx_busylock;
 	struct lock_class_key	*qdisc_running_key;
 	bool			proto_down;
-
-#if IS_ENABLED(CONFIG_MACSEC_HW_OFFLOAD)
-	const struct macsec_ops *macsec_ops;
-#endif
 };
 #define to_net_dev(d) container_of(d, struct net_device, dev)
 
@@ -2280,6 +2274,7 @@ struct packet_type {
 					 struct net_device *);
 	bool			(*id_match)(struct packet_type *ptype,
 					    struct sock *sk);
+	struct net		*af_packet_net;
 	void			*af_packet_priv;
 
 	struct list_head	list;
@@ -3453,7 +3448,8 @@ void netdev_run_todo(void);
  */
 static inline void dev_put(struct net_device *dev)
 {
-	this_cpu_dec(*dev->pcpu_refcnt);
+	if (dev)
+		this_cpu_dec(*dev->pcpu_refcnt);
 }
 
 /**
@@ -3464,7 +3460,8 @@ static inline void dev_put(struct net_device *dev)
  */
 static inline void dev_hold(struct net_device *dev)
 {
-	this_cpu_inc(*dev->pcpu_refcnt);
+	if (dev)
+		this_cpu_inc(*dev->pcpu_refcnt);
 }
 
 /* Carrier loss detection, dial on demand. The functions netif_carrier_on

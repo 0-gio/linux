@@ -670,6 +670,7 @@ static inline void yield_stop_critical_timings(void)
 }
 
 #else /*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
+
 #define yield_up(sema)                                                         \
 	if (yield_is_linux_context())                                          \
 		up(sema)

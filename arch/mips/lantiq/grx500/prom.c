@@ -19,7 +19,6 @@
 #include <asm/prom.h>
 #include <asm/traps.h>
 
-#include <lantiq_mips_cm.h>
 #include <lantiq_soc.h>
 
 #include "prom.h"
@@ -99,7 +98,6 @@ static void __init prom_init_cmdline(void)
 static int __init plat_enable_iocoherency(void)
 {
 	int supported = 0;
-	int i;
 
 	if (mips_cm_numiocu() != 0) {
 		/* Nothing special needs to be done to enable coherency */
@@ -107,14 +105,6 @@ static int __init plat_enable_iocoherency(void)
 		/* Second IOCU for MPE or other master access register */
 		write_gcr_reg0_base(0xa0000000);
 		write_gcr_reg0_mask(0xf8000000 | CM_GCR_REGn_MASK_CMTGT_IOCU1);
-
-		/* configure CCAs for IOCU1 */
-		for (i = 0; i < 32; i++)
-			write_gcr_custom_CCA_IC_MREQ(i, CCA_CWB);
-
-		/* configure CCAs for IOCU2 */
-		write_gcr_custom_CCA_IC_MREQ_IOCU2(CCA_CWB);
-
 		supported = 1;
 	}
 
@@ -160,13 +150,12 @@ void __init *plat_get_fdt(void)
 	 * Load the builtin devicetree. This causes the chosen node to be
 	 * parsed resulting in our memory appearing
 	 */
-	if (fw_passed_dtb) { /* used by CONFIG_MIPS_APPENDED_RAW_DTB as well */
+	if (fw_passed_dtb) /* used by CONFIG_MIPS_APPENDED_RAW_DTB as well */
 		dtb = (void *)fw_passed_dtb;
-	} else if (__dtb_start != __dtb_end) {
+	else if (__dtb_start != __dtb_end)
 		dtb = (void *)__dtb_start;
-	} else {
+	else
 		panic("no dtb found");
-	}
 
 	return (void *)dtb;
 }

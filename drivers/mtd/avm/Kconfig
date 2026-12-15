@@ -1,10 +1,4 @@
-config AVM_MTD_PARSER
-	bool "AVM legacy spi/ram MTD parser"
-	default n
+config AVM_MTDRAM_KSEG0
+	bool "Assume that mtdram-adresses are kseg0-adresses instead of physical"
 	help
-	  Legacy AVM mtd parser that builds a partition table for spi or RAM
-	  mtd devices depending on device names and by scanning through data.
-	  This is needed for legacy platforms where parts of the partition table
-	  are stored in the device tree, but other parts like kernel and rootfs
-	  are first stored in a single partition that needs to be further split
-	  up to make them accessible.
+	  Select this if the urlader provides KSEG0-addresses in the mtdram1-cmdline argument.

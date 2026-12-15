@@ -770,12 +770,6 @@ static int br2684_create(void __user *arg)
 		free_netdev(netdev);
 		return err;
 	}
-
-	/* By default, carrier state is ON and it's causing in making the interface
-	 * UP even before physical port registration. Hence making the carrier OFF
-	 * and it will be ON after physical port registration */
-	netif_carrier_off(netdev);
-
 	/* Mark br2684 device */
 	netdev->priv_flags |= IFF_BR2684;
 
