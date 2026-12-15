@@ -36,42 +36,36 @@
 
 #include "ipoib.h"
 
-struct ipoib_stats {
-	char stat_string[ETH_GSTRING_LEN];
-	int stat_offset;
-};
-
-#define IPOIB_NETDEV_STAT(m) { \
-		.stat_string = #m, \
-		.stat_offset = offsetof(struct rtnl_link_stats64, m) }
-
-static const struct ipoib_stats ipoib_gstrings_stats[] = {
-	IPOIB_NETDEV_STAT(rx_packets),
-	IPOIB_NETDEV_STAT(tx_packets),
-	IPOIB_NETDEV_STAT(rx_bytes),
-	IPOIB_NETDEV_STAT(tx_bytes),
-	IPOIB_NETDEV_STAT(tx_errors),
-	IPOIB_NETDEV_STAT(rx_dropped),
-	IPOIB_NETDEV_STAT(tx_dropped)
-};
-
-#define IPOIB_GLOBAL_STATS_LEN	ARRAY_SIZE(ipoib_gstrings_stats)
-
 static void ipoib_get_drvinfo(struct net_device *netdev,
 			      struct ethtool_drvinfo *drvinfo)
 {
-	struct ipoib_dev_priv *priv = netdev_priv(netdev);
+	strncpy(drvinfo->driver, "ipoib", sizeof(drvinfo->driver) - 1);
+}
 
-	ib_get_device_fw_str(priv->ca, drvinfo->fw_version,
-			     sizeof(drvinfo->fw_version));
+static u32 ipoib_get_rx_csum(struct net_device *dev)
+{
+	struct ipoib_dev_priv *priv = netdev_priv(dev);
+	return test_bit(IPOIB_FLAG_CSUM, &priv->flags) &&
+		!test_bit(IPOIB_FLAG_ADMIN_CM, &priv->flags);
+}
 
-	strlcpy(drvinfo->bus_info, dev_name(priv->ca->dma_device),
-		sizeof(drvinfo->bus_info));
+static int ipoib_set_tso(struct net_device *dev, u32 data)
+{
+	struct ipoib_dev_priv *priv = netdev_priv(dev);
 
-	strlcpy(drvinfo->version, ipoib_driver_version,
-		sizeof(drvinfo->version));
+	if (data) {
+		if (!test_bit(IPOIB_FLAG_ADMIN_CM, &priv->flags) &&
+		    (dev->features & NETIF_F_SG) &&
+		    (priv->hca_caps & IB_DEVICE_UD_TSO)) {
+			dev->features |= NETIF_F_TSO;
+		} else {
+			ipoib_warn(priv, "can't set TSO on\n");
+			return -EOPNOTSUPP;
+		}
+	} else
+		dev->features &= ~NETIF_F_TSO;
 
-	strlcpy(drvinfo->driver, "ib_ipoib", sizeof(drvinfo->driver));
+	return 0;
 }
 
 static int ipoib_get_coalesce(struct net_device *dev,
@@ -111,60 +105,16 @@ static int ipoib_set_coalesce(struct net_device *dev,
 
 	return 0;
 }
-static void ipoib_get_ethtool_stats(struct net_device *dev,
-				    struct ethtool_stats __always_unused *stats,
-				    u64 *data)
-{
-	int i;
-	struct net_device_stats *net_stats = &dev->stats;
-	u8 *p = (u8 *)net_stats;
-
-	for (i = 0; i < IPOIB_GLOBAL_STATS_LEN; i++)
-		data[i] = *(u64 *)(p + ipoib_gstrings_stats[i].stat_offset);
-
-}
-static void ipoib_get_strings(struct net_device __always_unused *dev,
-			      u32 stringset, u8 *data)
-{
-	u8 *p = data;
-	int i;
-
-	switch (stringset) {
-	case ETH_SS_STATS:
-		for (i = 0; i < IPOIB_GLOBAL_STATS_LEN; i++) {
-			memcpy(p, ipoib_gstrings_stats[i].stat_string,
-				ETH_GSTRING_LEN);
-			p += ETH_GSTRING_LEN;
-		}
-		break;
-	case ETH_SS_TEST:
-	default:
-		break;
-	}
-}
-static int ipoib_get_sset_count(struct net_device __always_unused *dev,
-				 int sset)
-{
-	switch (sset) {
-	case ETH_SS_STATS:
-		return IPOIB_GLOBAL_STATS_LEN;
-	case ETH_SS_TEST:
-	default:
-		break;
-	}
-	return -EOPNOTSUPP;
-}
 
 static const struct ethtool_ops ipoib_ethtool_ops = {
 	.get_drvinfo		= ipoib_get_drvinfo,
+	.get_rx_csum		= ipoib_get_rx_csum,
+	.set_tso		= ipoib_set_tso,
 	.get_coalesce		= ipoib_get_coalesce,
 	.set_coalesce		= ipoib_set_coalesce,
-	.get_strings		= ipoib_get_strings,
-	.get_ethtool_stats	= ipoib_get_ethtool_stats,
-	.get_sset_count		= ipoib_get_sset_count,
 };
 
 void ipoib_set_ethtool_ops(struct net_device *dev)
 {
-	dev->ethtool_ops = &ipoib_ethtool_ops;
+	SET_ETHTOOL_OPS(dev, &ipoib_ethtool_ops);
 }

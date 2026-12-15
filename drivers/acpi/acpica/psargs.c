@@ -5,7 +5,7 @@
  *****************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2016, Intel Corp.
+ * Copyright (C) 2000 - 2011, Intel Corp.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -87,7 +87,7 @@ acpi_ps_get_next_package_length(struct acpi_parse_state *parser_state)
 	 * used to encode the package length, either 0,1,2, or 3
 	 */
 	byte_count = (aml[0] >> 6);
-	parser_state->aml += ((acpi_size)byte_count + 1);
+	parser_state->aml += ((acpi_size) byte_count + 1);
 
 	/* Get bytes 3, 2, 1 as needed */
 
@@ -120,7 +120,7 @@ acpi_ps_get_next_package_length(struct acpi_parse_state *parser_state)
  * RETURN:      Pointer to end-of-package +1
  *
  * DESCRIPTION: Get next package length and return a pointer past the end of
- *              the package. Consumes the package length field
+ *              the package.  Consumes the package length field
  *
  ******************************************************************************/
 
@@ -147,8 +147,8 @@ u8 *acpi_ps_get_next_package_end(struct acpi_parse_state *parser_state)
  * RETURN:      Pointer to the start of the name string (pointer points into
  *              the AML.
  *
- * DESCRIPTION: Get next raw namestring within the AML stream. Handles all name
- *              prefix characters. Set parser state to point past the string.
+ * DESCRIPTION: Get next raw namestring within the AML stream.  Handles all name
+ *              prefix characters.  Set parser state to point past the string.
  *              (Name is consumed from the AML.)
  *
  ******************************************************************************/
@@ -162,7 +162,7 @@ char *acpi_ps_get_next_namestring(struct acpi_parse_state *parser_state)
 
 	/* Point past any namestring prefix characters (backslash or carat) */
 
-	while (ACPI_IS_ROOT_PREFIX(*end) || ACPI_IS_PARENT_PREFIX(*end)) {
+	while (acpi_ps_is_prefix_char(*end)) {
 		end++;
 	}
 
@@ -210,7 +210,7 @@ char *acpi_ps_get_next_namestring(struct acpi_parse_state *parser_state)
  * FUNCTION:    acpi_ps_get_next_namepath
  *
  * PARAMETERS:  parser_state        - Current parser state object
- *              arg                 - Where the namepath will be stored
+ *              Arg                 - Where the namepath will be stored
  *              arg_count           - If the namepath points to a control method
  *                                    the method's argument is returned here.
  *              possible_method_call - Whether the namepath can possibly be the
@@ -220,7 +220,7 @@ char *acpi_ps_get_next_namestring(struct acpi_parse_state *parser_state)
  *
  * DESCRIPTION: Get next name (if method call, return # of required args).
  *              Names are looked up in the internal namespace to determine
- *              if the name represents a control method. If a method
+ *              if the name represents a control method.  If a method
  *              is found, the number of arguments to the method is returned.
  *              This information is critical for parsing to continue correctly.
  *
@@ -287,7 +287,7 @@ acpi_ps_get_next_namepath(struct acpi_walk_state *walk_state,
 				  "Control Method - %p Desc %p Path=%p\n", node,
 				  method_desc, path));
 
-		name_op = acpi_ps_alloc_op(AML_INT_NAMEPATH_OP, start);
+		name_op = acpi_ps_alloc_op(AML_INT_NAMEPATH_OP);
 		if (!name_op) {
 			return_ACPI_STATUS(AE_NO_MEMORY);
 		}
@@ -379,7 +379,7 @@ acpi_ps_get_next_namepath(struct acpi_walk_state *walk_state,
  *
  * PARAMETERS:  parser_state        - Current parser state object
  *              arg_type            - The argument type (AML_*_ARG)
- *              arg                 - Where the argument is returned
+ *              Arg                 - Where the argument is returned
  *
  * RETURN:      None
  *
@@ -484,61 +484,44 @@ acpi_ps_get_next_simple_arg(struct acpi_parse_state *parser_state,
 static union acpi_parse_object *acpi_ps_get_next_field(struct acpi_parse_state
 						       *parser_state)
 {
-	u8 *aml;
+	u32 aml_offset = (u32)
+	    ACPI_PTR_DIFF(parser_state->aml,
+			  parser_state->aml_start);
 	union acpi_parse_object *field;
-	union acpi_parse_object *arg = NULL;
 	u16 opcode;
 	u32 name;
-	u8 access_type;
-	u8 access_attribute;
-	u8 access_length;
-	u32 pkg_length;
-	u8 *pkg_end;
-	u32 buffer_length;
 
 	ACPI_FUNCTION_TRACE(ps_get_next_field);
-
-	aml = parser_state->aml;
 
 	/* Determine field type */
 
 	switch (ACPI_GET8(parser_state->aml)) {
-	case AML_FIELD_OFFSET_OP:
+	default:
+
+		opcode = AML_INT_NAMEDFIELD_OP;
+		break;
+
+	case 0x00:
 
 		opcode = AML_INT_RESERVEDFIELD_OP;
 		parser_state->aml++;
 		break;
 
-	case AML_FIELD_ACCESS_OP:
+	case 0x01:
 
 		opcode = AML_INT_ACCESSFIELD_OP;
 		parser_state->aml++;
-		break;
-
-	case AML_FIELD_CONNECTION_OP:
-
-		opcode = AML_INT_CONNECTION_OP;
-		parser_state->aml++;
-		break;
-
-	case AML_FIELD_EXT_ACCESS_OP:
-
-		opcode = AML_INT_EXTACCESSFIELD_OP;
-		parser_state->aml++;
-		break;
-
-	default:
-
-		opcode = AML_INT_NAMEDFIELD_OP;
 		break;
 	}
 
 	/* Allocate a new field op */
 
-	field = acpi_ps_alloc_op(opcode, aml);
+	field = acpi_ps_alloc_op(opcode);
 	if (!field) {
 		return_PTR(NULL);
 	}
+
+	field->common.aml_offset = aml_offset;
 
 	/* Decode the field type */
 
@@ -566,119 +549,16 @@ static union acpi_parse_object *acpi_ps_get_next_field(struct acpi_parse_state
 		break;
 
 	case AML_INT_ACCESSFIELD_OP:
-	case AML_INT_EXTACCESSFIELD_OP:
 
 		/*
 		 * Get access_type and access_attrib and merge into the field Op
-		 * access_type is first operand, access_attribute is second. stuff
-		 * these bytes into the node integer value for convenience.
+		 * access_type is first operand, access_attribute is second
 		 */
-
-		/* Get the two bytes (Type/Attribute) */
-
-		access_type = ACPI_GET8(parser_state->aml);
+		field->common.value.integer =
+		    (((u32) ACPI_GET8(parser_state->aml) << 8));
 		parser_state->aml++;
-		access_attribute = ACPI_GET8(parser_state->aml);
+		field->common.value.integer |= ACPI_GET8(parser_state->aml);
 		parser_state->aml++;
-
-		field->common.value.integer = (u8)access_type;
-		field->common.value.integer |= (u16)(access_attribute << 8);
-
-		/* This opcode has a third byte, access_length */
-
-		if (opcode == AML_INT_EXTACCESSFIELD_OP) {
-			access_length = ACPI_GET8(parser_state->aml);
-			parser_state->aml++;
-
-			field->common.value.integer |=
-			    (u32)(access_length << 16);
-		}
-		break;
-
-	case AML_INT_CONNECTION_OP:
-
-		/*
-		 * Argument for Connection operator can be either a Buffer
-		 * (resource descriptor), or a name_string.
-		 */
-		aml = parser_state->aml;
-		if (ACPI_GET8(parser_state->aml) == AML_BUFFER_OP) {
-			parser_state->aml++;
-
-			pkg_end = parser_state->aml;
-			pkg_length =
-			    acpi_ps_get_next_package_length(parser_state);
-			pkg_end += pkg_length;
-
-			if (parser_state->aml < pkg_end) {
-
-				/* Non-empty list */
-
-				arg =
-				    acpi_ps_alloc_op(AML_INT_BYTELIST_OP, aml);
-				if (!arg) {
-					acpi_ps_free_op(field);
-					return_PTR(NULL);
-				}
-
-				/* Get the actual buffer length argument */
-
-				opcode = ACPI_GET8(parser_state->aml);
-				parser_state->aml++;
-
-				switch (opcode) {
-				case AML_BYTE_OP:	/* AML_BYTEDATA_ARG */
-
-					buffer_length =
-					    ACPI_GET8(parser_state->aml);
-					parser_state->aml += 1;
-					break;
-
-				case AML_WORD_OP:	/* AML_WORDDATA_ARG */
-
-					buffer_length =
-					    ACPI_GET16(parser_state->aml);
-					parser_state->aml += 2;
-					break;
-
-				case AML_DWORD_OP:	/* AML_DWORDATA_ARG */
-
-					buffer_length =
-					    ACPI_GET32(parser_state->aml);
-					parser_state->aml += 4;
-					break;
-
-				default:
-
-					buffer_length = 0;
-					break;
-				}
-
-				/* Fill in bytelist data */
-
-				arg->named.value.size = buffer_length;
-				arg->named.data = parser_state->aml;
-			}
-
-			/* Skip to End of byte data */
-
-			parser_state->aml = pkg_end;
-		} else {
-			arg = acpi_ps_alloc_op(AML_INT_NAMEPATH_OP, aml);
-			if (!arg) {
-				acpi_ps_free_op(field);
-				return_PTR(NULL);
-			}
-
-			/* Get the Namestring argument */
-
-			arg->common.value.name =
-			    acpi_ps_get_next_namestring(parser_state);
-		}
-
-		/* Link the buffer/namestring to parent (CONNECTION_OP) */
-
-		acpi_ps_append_arg(field, arg);
 		break;
 
 	default:
@@ -729,11 +609,10 @@ acpi_ps_get_next_arg(struct acpi_walk_state *walk_state,
 
 		/* Constants, strings, and namestrings are all the same size */
 
-		arg = acpi_ps_alloc_op(AML_BYTE_OP, parser_state->aml);
+		arg = acpi_ps_alloc_op(AML_BYTE_OP);
 		if (!arg) {
 			return_ACPI_STATUS(AE_NO_MEMORY);
 		}
-
 		acpi_ps_get_next_simple_arg(parser_state, arg_type, arg);
 		break;
 
@@ -777,8 +656,7 @@ acpi_ps_get_next_arg(struct acpi_walk_state *walk_state,
 
 			/* Non-empty list */
 
-			arg = acpi_ps_alloc_op(AML_INT_BYTELIST_OP,
-					       parser_state->aml);
+			arg = acpi_ps_alloc_op(AML_INT_BYTELIST_OP);
 			if (!arg) {
 				return_ACPI_STATUS(AE_NO_MEMORY);
 			}
@@ -799,19 +677,15 @@ acpi_ps_get_next_arg(struct acpi_walk_state *walk_state,
 	case ARGP_TARGET:
 	case ARGP_SUPERNAME:
 	case ARGP_SIMPLENAME:
-	case ARGP_NAME_OR_REF:
 
 		subop = acpi_ps_peek_opcode(parser_state);
 		if (subop == 0 ||
 		    acpi_ps_is_leading_char(subop) ||
-		    ACPI_IS_ROOT_PREFIX(subop) ||
-		    ACPI_IS_PARENT_PREFIX(subop)) {
+		    acpi_ps_is_prefix_char(subop)) {
 
 			/* null_name or name_string */
 
-			arg =
-			    acpi_ps_alloc_op(AML_INT_NAMEPATH_OP,
-					     parser_state->aml);
+			arg = acpi_ps_alloc_op(AML_INT_NAMEPATH_OP);
 			if (!arg) {
 				return_ACPI_STATUS(AE_NO_MEMORY);
 			}
@@ -822,11 +696,11 @@ acpi_ps_get_next_arg(struct acpi_walk_state *walk_state,
 				status =
 				    acpi_ps_get_next_namepath(walk_state,
 							      parser_state, arg,
-							      ACPI_POSSIBLE_METHOD_CALL);
+							      1);
 
 				/*
-				 * If the super_name argument is a method call, we have
-				 * already restored the AML pointer, just free this Arg
+				 * If the super_name arg of Unload is a method call,
+				 * we have restored the AML pointer, just free this Arg
 				 */
 				if (arg->common.aml_opcode ==
 				    AML_INT_METHODCALL_OP) {
@@ -837,7 +711,7 @@ acpi_ps_get_next_arg(struct acpi_walk_state *walk_state,
 				status =
 				    acpi_ps_get_next_namepath(walk_state,
 							      parser_state, arg,
-							      ACPI_NOT_METHOD_CALL);
+							      0);
 			}
 		} else {
 			/* Single complex argument, nothing returned */

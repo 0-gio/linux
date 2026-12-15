@@ -35,8 +35,6 @@
  *					response
  */
 
-#define pr_fmt(fmt) "X25: " fmt
-
 #include <linux/module.h>
 #include <linux/capability.h>
 #include <linux/errno.h>
@@ -93,16 +91,16 @@ int x25_parse_address_block(struct sk_buff *skb,
 	int needed;
 	int rc;
 
-	if (!pskb_may_pull(skb, 1)) {
+	if (skb->len < 1) {
 		/* packet has no address block */
 		rc = 0;
 		goto empty;
 	}
 
 	len = *skb->data;
-	needed = 1 + ((len >> 4) + (len & 0x0f) + 1) / 2;
+	needed = 1 + (len >> 4) + (len & 0x0f);
 
-	if (!pskb_may_pull(skb, needed)) {
+	if (skb->len < needed) {
 		/* packet is too short to hold the addresses it claims
 		   to hold */
 		rc = -1;
@@ -210,10 +208,11 @@ static void x25_remove_socket(struct sock *sk)
 static void x25_kill_by_device(struct net_device *dev)
 {
 	struct sock *s;
+	struct hlist_node *node;
 
 	write_lock_bh(&x25_list_lock);
 
-	sk_for_each(s, &x25_list)
+	sk_for_each(s, node, &x25_list)
 		if (x25_sk(s)->neighbour && x25_sk(s)->neighbour->dev == dev)
 			x25_disconnect(s, ENETUNREACH, 0, 0);
 
@@ -226,33 +225,33 @@ static void x25_kill_by_device(struct net_device *dev)
 static int x25_device_event(struct notifier_block *this, unsigned long event,
 			    void *ptr)
 {
-	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
+	struct net_device *dev = ptr;
 	struct x25_neigh *nb;
 
 	if (!net_eq(dev_net(dev), &init_net))
 		return NOTIFY_DONE;
 
 	if (dev->type == ARPHRD_X25
-#if IS_ENABLED(CONFIG_LLC)
+#if defined(CONFIG_LLC) || defined(CONFIG_LLC_MODULE)
 	 || dev->type == ARPHRD_ETHER
 #endif
 	 ) {
 		switch (event) {
-		case NETDEV_UP:
-			x25_link_device_up(dev);
-			break;
-		case NETDEV_GOING_DOWN:
-			nb = x25_get_neigh(dev);
-			if (nb) {
-				x25_terminate_link(nb);
-				x25_neigh_put(nb);
-			}
-			break;
-		case NETDEV_DOWN:
-			x25_kill_by_device(dev);
-			x25_route_device_down(dev);
-			x25_link_device_down(dev);
-			break;
+			case NETDEV_UP:
+				x25_link_device_up(dev);
+				break;
+			case NETDEV_GOING_DOWN:
+				nb = x25_get_neigh(dev);
+				if (nb) {
+					x25_terminate_link(nb);
+					x25_neigh_put(nb);
+				}
+				break;
+			case NETDEV_DOWN:
+				x25_kill_by_device(dev);
+				x25_route_device_down(dev);
+				x25_link_device_down(dev);
+				break;
 		}
 	}
 
@@ -281,22 +280,22 @@ static struct sock *x25_find_listener(struct x25_address *addr,
 {
 	struct sock *s;
 	struct sock *next_best;
+	struct hlist_node *node;
 
 	read_lock_bh(&x25_list_lock);
 	next_best = NULL;
 
-	sk_for_each(s, &x25_list)
+	sk_for_each(s, node, &x25_list)
 		if ((!strcmp(addr->x25_addr,
 			x25_sk(s)->source_addr.x25_addr) ||
-				!strcmp(x25_sk(s)->source_addr.x25_addr,
+				!strcmp(addr->x25_addr,
 					null_x25_address.x25_addr)) &&
 					s->sk_state == TCP_LISTEN) {
 			/*
 			 * Found a listening socket, now check the incoming
 			 * call user data vs this sockets call user data
 			 */
-			if (x25_sk(s)->cudmatchlength > 0 &&
-				skb->len >= x25_sk(s)->cudmatchlength) {
+			if(skb->len > 0 && x25_sk(s)->cudmatchlength > 0) {
 				if((memcmp(x25_sk(s)->calluserdata.cuddata,
 					skb->data,
 					x25_sk(s)->cudmatchlength)) == 0) {
@@ -323,8 +322,9 @@ found:
 static struct sock *__x25_find_socket(unsigned int lci, struct x25_neigh *nb)
 {
 	struct sock *s;
+	struct hlist_node *node;
 
-	sk_for_each(s, &x25_list)
+	sk_for_each(s, node, &x25_list)
 		if (x25_sk(s)->lci == lci && x25_sk(s)->neighbour == nb) {
 			sock_hold(s);
 			goto found;
@@ -352,15 +352,17 @@ static unsigned int x25_new_lci(struct x25_neigh *nb)
 	unsigned int lci = 1;
 	struct sock *sk;
 
-	while ((sk = x25_find_socket(lci, nb)) != NULL) {
+	read_lock_bh(&x25_list_lock);
+
+	while ((sk = __x25_find_socket(lci, nb)) != NULL) {
 		sock_put(sk);
 		if (++lci == 4096) {
 			lci = 0;
 			break;
 		}
-		cond_resched();
 	}
 
+	read_unlock_bh(&x25_list_lock);
 	return lci;
 }
 
@@ -513,10 +515,10 @@ static struct proto x25_proto = {
 	.obj_size = sizeof(struct x25_sock),
 };
 
-static struct sock *x25_alloc_socket(struct net *net, int kern)
+static struct sock *x25_alloc_socket(struct net *net)
 {
 	struct x25_sock *x25;
-	struct sock *sk = sk_alloc(net, AF_X25, GFP_ATOMIC, &x25_proto, kern);
+	struct sock *sk = sk_alloc(net, AF_X25, GFP_ATOMIC, &x25_proto);
 
 	if (!sk)
 		goto out;
@@ -550,8 +552,8 @@ static int x25_create(struct net *net, struct socket *sock, int protocol,
 	if (protocol)
 		goto out;
 
-	rc = -ENOMEM;
-	if ((sk = x25_alloc_socket(net, kern)) == NULL)
+	rc = -ENOBUFS;
+	if ((sk = x25_alloc_socket(net)) == NULL)
 		goto out;
 
 	x25 = x25_sk(sk);
@@ -600,7 +602,7 @@ static struct sock *x25_make_new(struct sock *osk)
 	if (osk->sk_type != SOCK_SEQPACKET)
 		goto out;
 
-	if ((sk = x25_alloc_socket(sock_net(osk), 0)) == NULL)
+	if ((sk = x25_alloc_socket(sock_net(osk))) == NULL)
 		goto out;
 
 	x25 = x25_sk(sk);
@@ -678,33 +680,25 @@ static int x25_bind(struct socket *sock, struct sockaddr *uaddr, int addr_len)
 	struct sockaddr_x25 *addr = (struct sockaddr_x25 *)uaddr;
 	int len, i, rc = 0;
 
-	if (addr_len != sizeof(struct sockaddr_x25) ||
-	    addr->sx25_family != AF_X25 ||
-	    strnlen(addr->sx25_addr.x25_addr, X25_ADDR_LEN) == X25_ADDR_LEN) {
+	if (!sock_flag(sk, SOCK_ZAPPED) ||
+	    addr_len != sizeof(struct sockaddr_x25) ||
+	    addr->sx25_family != AF_X25) {
 		rc = -EINVAL;
 		goto out;
 	}
 
-	/* check for the null_x25_address */
-	if (strcmp(addr->sx25_addr.x25_addr, null_x25_address.x25_addr)) {
-
-		len = strlen(addr->sx25_addr.x25_addr);
-		for (i = 0; i < len; i++) {
-			if (!isdigit(addr->sx25_addr.x25_addr[i])) {
-				rc = -EINVAL;
-				goto out;
-			}
+	len = strlen(addr->sx25_addr.x25_addr);
+	for (i = 0; i < len; i++) {
+		if (!isdigit(addr->sx25_addr.x25_addr[i])) {
+			rc = -EINVAL;
+			goto out;
 		}
 	}
 
 	lock_sock(sk);
-	if (sock_flag(sk, SOCK_ZAPPED)) {
-		x25_sk(sk)->source_addr = addr->sx25_addr;
-		x25_insert_socket(sk);
-		sock_reset_flag(sk, SOCK_ZAPPED);
-	} else {
-		rc = -EINVAL;
-	}
+	x25_sk(sk)->source_addr = addr->sx25_addr;
+	x25_insert_socket(sk);
+	sock_reset_flag(sk, SOCK_ZAPPED);
 	release_sock(sk);
 	SOCK_DEBUG(sk, "x25_bind: socket is bound\n");
 out:
@@ -765,17 +759,12 @@ static int x25_connect(struct socket *sock, struct sockaddr *uaddr,
 	if (sk->sk_state == TCP_ESTABLISHED)
 		goto out;
 
-	rc = -EALREADY;	/* Do nothing if call is already in progress */
-	if (sk->sk_state == TCP_SYN_SENT)
-		goto out;
-
 	sk->sk_state   = TCP_CLOSE;
 	sock->state = SS_UNCONNECTED;
 
 	rc = -EINVAL;
 	if (addr_len != sizeof(struct sockaddr_x25) ||
-	    addr->sx25_family != AF_X25 ||
-	    strnlen(addr->sx25_addr.x25_addr, X25_ADDR_LEN) == X25_ADDR_LEN)
+	    addr->sx25_family != AF_X25)
 		goto out;
 
 	rc = -ENETUNREACH;
@@ -816,7 +805,7 @@ static int x25_connect(struct socket *sock, struct sockaddr *uaddr,
 	/* Now the loop */
 	rc = -EINPROGRESS;
 	if (sk->sk_state != TCP_ESTABLISHED && (flags & O_NONBLOCK))
-		goto out;
+		goto out_put_neigh;
 
 	rc = x25_wait_for_connection_establishment(sk);
 	if (rc)
@@ -825,13 +814,8 @@ static int x25_connect(struct socket *sock, struct sockaddr *uaddr,
 	sock->state = SS_CONNECTED;
 	rc = 0;
 out_put_neigh:
-	if (rc && x25->neighbour) {
-		read_lock_bh(&x25_list_lock);
+	if (rc)
 		x25_neigh_put(x25->neighbour);
-		x25->neighbour = NULL;
-		read_unlock_bh(&x25_list_lock);
-		x25->state = X25_STATE_0;
-	}
 out_put_route:
 	x25_route_put(rt);
 out:
@@ -967,25 +951,12 @@ int x25_rx_call_request(struct sk_buff *skb, struct x25_neigh *nb,
 	 *
 	 *	Facilities length is mandatory in call request packets
 	 */
-	if (!pskb_may_pull(skb, 1))
+	if (skb->len < 1)
 		goto out_clear_request;
 	len = skb->data[0] + 1;
-	if (!pskb_may_pull(skb, len))
+	if (skb->len < len)
 		goto out_clear_request;
 	skb_pull(skb,len);
-
-	/*
-	 *	Ensure that the amount of call user data is valid.
-	 */
-	if (skb->len > X25_MAX_CUD_LEN)
-		goto out_clear_request;
-
-	/*
-	 *	Get all the call user data so it can be used in
-	 *	x25_find_listener and skb_copy_from_linear_data up ahead.
-	 */
-	if (!pskb_may_pull(skb, skb->len))
-		goto out_clear_request;
 
 	/*
 	 *	Find a listener for the particular address/cud pair.
@@ -1049,7 +1020,6 @@ int x25_rx_call_request(struct sk_buff *skb, struct x25_neigh *nb,
 	makex25->lci           = lci;
 	makex25->dest_addr     = dest_addr;
 	makex25->source_addr   = source_addr;
-	x25_neigh_hold(nb);
 	makex25->neighbour     = nb;
 	makex25->facilities    = facilities;
 	makex25->dte_facilities= dte_facilities;
@@ -1081,7 +1051,7 @@ int x25_rx_call_request(struct sk_buff *skb, struct x25_neigh *nb,
 	x25_start_heartbeat(make);
 
 	if (!sock_flag(sk, SOCK_DEAD))
-		sk->sk_data_ready(sk);
+		sk->sk_data_ready(sk, skb->len);
 	rc = 1;
 	sock_put(sk);
 out:
@@ -1094,11 +1064,12 @@ out_clear_request:
 	goto out;
 }
 
-static int x25_sendmsg(struct socket *sock, struct msghdr *msg, size_t len)
+static int x25_sendmsg(struct kiocb *iocb, struct socket *sock,
+		       struct msghdr *msg, size_t len)
 {
 	struct sock *sk = sock->sk;
 	struct x25_sock *x25 = x25_sk(sk);
-	DECLARE_SOCKADDR(struct sockaddr_x25 *, usx25, msg->msg_name);
+	struct sockaddr_x25 *usx25 = (struct sockaddr_x25 *)msg->msg_name;
 	struct sockaddr_x25 sx25;
 	struct sk_buff *skb;
 	unsigned char *asmptr;
@@ -1186,7 +1157,7 @@ static int x25_sendmsg(struct socket *sock, struct msghdr *msg, size_t len)
 	skb_reset_transport_header(skb);
 	skb_put(skb, len);
 
-	rc = memcpy_from_msg(skb_transport_header(skb), msg, len);
+	rc = memcpy_fromiovec(skb_transport_header(skb), msg->msg_iov, len);
 	if (rc)
 		goto out_kfree_skb;
 
@@ -1195,9 +1166,6 @@ static int x25_sendmsg(struct socket *sock, struct msghdr *msg, size_t len)
 	 *	byte of the user data is the logical value of the Q Bit.
 	 */
 	if (test_bit(X25_Q_BIT_FLAG, &x25->flags)) {
-		if (!pskb_may_pull(skb, 1))
-			goto out_kfree_skb;
-
 		qbit = skb->data[0];
 		skb_pull(skb, 1);
 	}
@@ -1268,26 +1236,20 @@ out_kfree_skb:
 }
 
 
-static int x25_recvmsg(struct socket *sock, struct msghdr *msg, size_t size,
+static int x25_recvmsg(struct kiocb *iocb, struct socket *sock,
+		       struct msghdr *msg, size_t size,
 		       int flags)
 {
 	struct sock *sk = sock->sk;
 	struct x25_sock *x25 = x25_sk(sk);
-	DECLARE_SOCKADDR(struct sockaddr_x25 *, sx25, msg->msg_name);
+	struct sockaddr_x25 *sx25 = (struct sockaddr_x25 *)msg->msg_name;
 	size_t copied;
-	int qbit, header_len;
+	int qbit;
 	struct sk_buff *skb;
 	unsigned char *asmptr;
 	int rc = -ENOTCONN;
 
 	lock_sock(sk);
-
-	if (x25->neighbour == NULL)
-		goto out;
-
-	header_len = x25->neighbour->extended ?
-		X25_EXT_MIN_LEN : X25_STD_MIN_LEN;
-
 	/*
 	 * This works for seqpacket too. The receiver has ordered the queue for
 	 * us! We do one quick check first though
@@ -1302,9 +1264,6 @@ static int x25_recvmsg(struct socket *sock, struct msghdr *msg, size_t size,
 			goto out;
 
 		skb = skb_dequeue(&x25->interrupt_in_queue);
-
-		if (!pskb_may_pull(skb, X25_STD_MIN_LEN))
-			goto out_free_dgram;
 
 		skb_pull(skb, X25_STD_MIN_LEN);
 
@@ -1326,12 +1285,10 @@ static int x25_recvmsg(struct socket *sock, struct msghdr *msg, size_t size,
 		if (!skb)
 			goto out;
 
-		if (!pskb_may_pull(skb, header_len))
-			goto out_free_dgram;
-
 		qbit = (skb->data[0] & X25_Q_BIT) == X25_Q_BIT;
 
-		skb_pull(skb, header_len);
+		skb_pull(skb, x25->neighbour->extended ?
+				X25_EXT_MIN_LEN : X25_STD_MIN_LEN);
 
 		if (test_bit(X25_Q_BIT_FLAG, &x25->flags)) {
 			asmptr  = skb_push(skb, 1);
@@ -1350,15 +1307,16 @@ static int x25_recvmsg(struct socket *sock, struct msghdr *msg, size_t size,
 	/* Currently, each datagram always contains a complete record */
 	msg->msg_flags |= MSG_EOR;
 
-	rc = skb_copy_datagram_msg(skb, 0, msg, copied);
+	rc = skb_copy_datagram_iovec(skb, 0, msg->msg_iov, copied);
 	if (rc)
 		goto out_free_dgram;
 
 	if (sx25) {
 		sx25->sx25_family = AF_X25;
 		sx25->sx25_addr   = x25->dest_addr;
-		msg->msg_namelen = sizeof(*sx25);
 	}
+
+	msg->msg_namelen = sizeof(struct sockaddr_x25);
 
 	x25_check_rbuf(sk);
 	rc = copied;
@@ -1378,250 +1336,256 @@ static int x25_ioctl(struct socket *sock, unsigned int cmd, unsigned long arg)
 	int rc;
 
 	switch (cmd) {
-	case TIOCOUTQ: {
-		int amount;
+		case TIOCOUTQ: {
+			int amount;
 
-		amount = sk->sk_sndbuf - sk_wmem_alloc_get(sk);
-		if (amount < 0)
-			amount = 0;
-		rc = put_user(amount, (unsigned int __user *)argp);
-		break;
-	}
+			amount = sk->sk_sndbuf - sk_wmem_alloc_get(sk);
+			if (amount < 0)
+				amount = 0;
+			rc = put_user(amount, (unsigned int __user *)argp);
+			break;
+		}
 
-	case TIOCINQ: {
-		struct sk_buff *skb;
-		int amount = 0;
-		/*
-		 * These two are safe on a single CPU system as
-		 * only user tasks fiddle here
-		 */
-		lock_sock(sk);
-		if ((skb = skb_peek(&sk->sk_receive_queue)) != NULL)
-			amount = skb->len;
-		release_sock(sk);
-		rc = put_user(amount, (unsigned int __user *)argp);
-		break;
-	}
+		case TIOCINQ: {
+			struct sk_buff *skb;
+			int amount = 0;
+			/*
+			 * These two are safe on a single CPU system as
+			 * only user tasks fiddle here
+			 */
+			lock_sock(sk);
+			if ((skb = skb_peek(&sk->sk_receive_queue)) != NULL)
+				amount = skb->len;
+			release_sock(sk);
+			rc = put_user(amount, (unsigned int __user *)argp);
+			break;
+		}
 
-	case SIOCGSTAMP:
-		rc = -EINVAL;
-		if (sk)
-			rc = sock_get_timestamp(sk,
+		case SIOCGSTAMP:
+			rc = -EINVAL;
+			if (sk)
+				rc = sock_get_timestamp(sk,
 						(struct timeval __user *)argp);
-		break;
-	case SIOCGSTAMPNS:
-		rc = -EINVAL;
-		if (sk)
-			rc = sock_get_timestampns(sk,
-					(struct timespec __user *)argp);
-		break;
-	case SIOCGIFADDR:
-	case SIOCSIFADDR:
-	case SIOCGIFDSTADDR:
-	case SIOCSIFDSTADDR:
-	case SIOCGIFBRDADDR:
-	case SIOCSIFBRDADDR:
-	case SIOCGIFNETMASK:
-	case SIOCSIFNETMASK:
-	case SIOCGIFMETRIC:
-	case SIOCSIFMETRIC:
-		rc = -EINVAL;
-		break;
-	case SIOCADDRT:
-	case SIOCDELRT:
-		rc = -EPERM;
-		if (!capable(CAP_NET_ADMIN))
 			break;
-		rc = x25_route_ioctl(cmd, argp);
-		break;
-	case SIOCX25GSUBSCRIP:
-		rc = x25_subscr_ioctl(cmd, argp);
-		break;
-	case SIOCX25SSUBSCRIP:
-		rc = -EPERM;
-		if (!capable(CAP_NET_ADMIN))
+		case SIOCGSTAMPNS:
+			rc = -EINVAL;
+			if (sk)
+				rc = sock_get_timestampns(sk,
+						(struct timespec __user *)argp);
 			break;
-		rc = x25_subscr_ioctl(cmd, argp);
-		break;
-	case SIOCX25GFACILITIES: {
-		lock_sock(sk);
-		rc = copy_to_user(argp, &x25->facilities,
-				  sizeof(x25->facilities))
-			? -EFAULT : 0;
-		release_sock(sk);
-		break;
-	}
-
-	case SIOCX25SFACILITIES: {
-		struct x25_facilities facilities;
-		rc = -EFAULT;
-		if (copy_from_user(&facilities, argp, sizeof(facilities)))
+		case SIOCGIFADDR:
+		case SIOCSIFADDR:
+		case SIOCGIFDSTADDR:
+		case SIOCSIFDSTADDR:
+		case SIOCGIFBRDADDR:
+		case SIOCSIFBRDADDR:
+		case SIOCGIFNETMASK:
+		case SIOCSIFNETMASK:
+		case SIOCGIFMETRIC:
+		case SIOCSIFMETRIC:
+			rc = -EINVAL;
 			break;
-		rc = -EINVAL;
-		lock_sock(sk);
-		if (sk->sk_state != TCP_LISTEN &&
-		    sk->sk_state != TCP_CLOSE)
-			goto out_fac_release;
-		if (facilities.pacsize_in < X25_PS16 ||
-		    facilities.pacsize_in > X25_PS4096)
-			goto out_fac_release;
-		if (facilities.pacsize_out < X25_PS16 ||
-		    facilities.pacsize_out > X25_PS4096)
-			goto out_fac_release;
-		if (facilities.winsize_in < 1 ||
-		    facilities.winsize_in > 127)
-			goto out_fac_release;
-		if (facilities.throughput) {
-			int out = facilities.throughput & 0xf0;
-			int in  = facilities.throughput & 0x0f;
-			if (!out)
-				facilities.throughput |=
-					X25_DEFAULT_THROUGHPUT << 4;
-			else if (out < 0x30 || out > 0xD0)
-				goto out_fac_release;
-			if (!in)
-				facilities.throughput |=
-					X25_DEFAULT_THROUGHPUT;
-			else if (in < 0x03 || in > 0x0D)
-				goto out_fac_release;
+		case SIOCADDRT:
+		case SIOCDELRT:
+			rc = -EPERM;
+			if (!capable(CAP_NET_ADMIN))
+				break;
+			rc = x25_route_ioctl(cmd, argp);
+			break;
+		case SIOCX25GSUBSCRIP:
+			rc = x25_subscr_ioctl(cmd, argp);
+			break;
+		case SIOCX25SSUBSCRIP:
+			rc = -EPERM;
+			if (!capable(CAP_NET_ADMIN))
+				break;
+			rc = x25_subscr_ioctl(cmd, argp);
+			break;
+		case SIOCX25GFACILITIES: {
+			lock_sock(sk);
+			rc = copy_to_user(argp, &x25->facilities,
+						sizeof(x25->facilities))
+						? -EFAULT : 0;
+			release_sock(sk);
+			break;
 		}
-		if (facilities.reverse &&
-		    (facilities.reverse & 0x81) != 0x81)
-			goto out_fac_release;
-		x25->facilities = facilities;
-		rc = 0;
-out_fac_release:
-		release_sock(sk);
-		break;
-	}
 
-	case SIOCX25GDTEFACILITIES: {
-		lock_sock(sk);
-		rc = copy_to_user(argp, &x25->dte_facilities,
-				  sizeof(x25->dte_facilities));
-		release_sock(sk);
-		if (rc)
+		case SIOCX25SFACILITIES: {
+			struct x25_facilities facilities;
 			rc = -EFAULT;
-		break;
-	}
-
-	case SIOCX25SDTEFACILITIES: {
-		struct x25_dte_facilities dtefacs;
-		rc = -EFAULT;
-		if (copy_from_user(&dtefacs, argp, sizeof(dtefacs)))
-			break;
-		rc = -EINVAL;
-		lock_sock(sk);
-		if (sk->sk_state != TCP_LISTEN &&
-		    sk->sk_state != TCP_CLOSE)
-			goto out_dtefac_release;
-		if (dtefacs.calling_len > X25_MAX_AE_LEN)
-			goto out_dtefac_release;
-		if (dtefacs.called_len > X25_MAX_AE_LEN)
-			goto out_dtefac_release;
-		x25->dte_facilities = dtefacs;
-		rc = 0;
-out_dtefac_release:
-		release_sock(sk);
-		break;
-	}
-
-	case SIOCX25GCALLUSERDATA: {
-		lock_sock(sk);
-		rc = copy_to_user(argp, &x25->calluserdata,
-				  sizeof(x25->calluserdata))
-			? -EFAULT : 0;
-		release_sock(sk);
-		break;
-	}
-
-	case SIOCX25SCALLUSERDATA: {
-		struct x25_calluserdata calluserdata;
-
-		rc = -EFAULT;
-		if (copy_from_user(&calluserdata, argp, sizeof(calluserdata)))
-			break;
-		rc = -EINVAL;
-		if (calluserdata.cudlength > X25_MAX_CUD_LEN)
-			break;
-		lock_sock(sk);
-		x25->calluserdata = calluserdata;
-		release_sock(sk);
-		rc = 0;
-		break;
-	}
-
-	case SIOCX25GCAUSEDIAG: {
-		lock_sock(sk);
-		rc = copy_to_user(argp, &x25->causediag, sizeof(x25->causediag))
-			? -EFAULT : 0;
-		release_sock(sk);
-		break;
-	}
-
-	case SIOCX25SCAUSEDIAG: {
-		struct x25_causediag causediag;
-		rc = -EFAULT;
-		if (copy_from_user(&causediag, argp, sizeof(causediag)))
-			break;
-		lock_sock(sk);
-		x25->causediag = causediag;
-		release_sock(sk);
-		rc = 0;
-		break;
-
-	}
-
-	case SIOCX25SCUDMATCHLEN: {
-		struct x25_subaddr sub_addr;
-		rc = -EINVAL;
-		lock_sock(sk);
-		if(sk->sk_state != TCP_CLOSE)
-			goto out_cud_release;
-		rc = -EFAULT;
-		if (copy_from_user(&sub_addr, argp,
-				   sizeof(sub_addr)))
-			goto out_cud_release;
-		rc = -EINVAL;
-		if (sub_addr.cudmatchlength > X25_MAX_CUD_LEN)
-			goto out_cud_release;
-		x25->cudmatchlength = sub_addr.cudmatchlength;
-		rc = 0;
-out_cud_release:
-		release_sock(sk);
-		break;
-	}
-
-	case SIOCX25CALLACCPTAPPRV: {
-		rc = -EINVAL;
-		lock_sock(sk);
-		if (sk->sk_state == TCP_CLOSE) {
-			clear_bit(X25_ACCPT_APPRV_FLAG, &x25->flags);
+			if (copy_from_user(&facilities, argp,
+					   sizeof(facilities)))
+				break;
+			rc = -EINVAL;
+			lock_sock(sk);
+			if (sk->sk_state != TCP_LISTEN &&
+			    sk->sk_state != TCP_CLOSE)
+				goto out_fac_release;
+			if (facilities.pacsize_in < X25_PS16 ||
+			    facilities.pacsize_in > X25_PS4096)
+				goto out_fac_release;
+			if (facilities.pacsize_out < X25_PS16 ||
+			    facilities.pacsize_out > X25_PS4096)
+				goto out_fac_release;
+			if (facilities.winsize_in < 1 ||
+			    facilities.winsize_in > 127)
+				goto out_fac_release;
+			if (facilities.throughput) {
+				int out = facilities.throughput & 0xf0;
+				int in  = facilities.throughput & 0x0f;
+				if (!out)
+					facilities.throughput |=
+						X25_DEFAULT_THROUGHPUT << 4;
+				else if (out < 0x30 || out > 0xD0)
+					goto out_fac_release;
+				if (!in)
+					facilities.throughput |=
+						X25_DEFAULT_THROUGHPUT;
+				else if (in < 0x03 || in > 0x0D)
+					goto out_fac_release;
+			}
+			if (facilities.reverse &&
+				(facilities.reverse & 0x81) != 0x81)
+				goto out_fac_release;
+			x25->facilities = facilities;
 			rc = 0;
+out_fac_release:
+			release_sock(sk);
+			break;
 		}
-		release_sock(sk);
-		break;
-	}
 
-	case SIOCX25SENDCALLACCPT:  {
-		rc = -EINVAL;
-		lock_sock(sk);
-		if (sk->sk_state != TCP_ESTABLISHED)
-			goto out_sendcallaccpt_release;
-		/* must call accptapprv above */
-		if (test_bit(X25_ACCPT_APPRV_FLAG, &x25->flags))
-			goto out_sendcallaccpt_release;
-		x25_write_internal(sk, X25_CALL_ACCEPTED);
-		x25->state = X25_STATE_3;
-		rc = 0;
-out_sendcallaccpt_release:
-		release_sock(sk);
-		break;
-	}
+		case SIOCX25GDTEFACILITIES: {
+			lock_sock(sk);
+			rc = copy_to_user(argp, &x25->dte_facilities,
+						sizeof(x25->dte_facilities));
+			release_sock(sk);
+			if (rc)
+				rc = -EFAULT;
+			break;
+		}
 
-	default:
-		rc = -ENOIOCTLCMD;
-		break;
+		case SIOCX25SDTEFACILITIES: {
+			struct x25_dte_facilities dtefacs;
+			rc = -EFAULT;
+			if (copy_from_user(&dtefacs, argp, sizeof(dtefacs)))
+				break;
+			rc = -EINVAL;
+			lock_sock(sk);
+			if (sk->sk_state != TCP_LISTEN &&
+					sk->sk_state != TCP_CLOSE)
+				goto out_dtefac_release;
+			if (dtefacs.calling_len > X25_MAX_AE_LEN)
+				goto out_dtefac_release;
+			if (dtefacs.calling_ae == NULL)
+				goto out_dtefac_release;
+			if (dtefacs.called_len > X25_MAX_AE_LEN)
+				goto out_dtefac_release;
+			if (dtefacs.called_ae == NULL)
+				goto out_dtefac_release;
+			x25->dte_facilities = dtefacs;
+			rc = 0;
+out_dtefac_release:
+			release_sock(sk);
+			break;
+		}
+
+		case SIOCX25GCALLUSERDATA: {
+			lock_sock(sk);
+			rc = copy_to_user(argp, &x25->calluserdata,
+					sizeof(x25->calluserdata))
+					? -EFAULT : 0;
+			release_sock(sk);
+			break;
+		}
+
+		case SIOCX25SCALLUSERDATA: {
+			struct x25_calluserdata calluserdata;
+
+			rc = -EFAULT;
+			if (copy_from_user(&calluserdata, argp,
+					   sizeof(calluserdata)))
+				break;
+			rc = -EINVAL;
+			if (calluserdata.cudlength > X25_MAX_CUD_LEN)
+				break;
+			lock_sock(sk);
+			x25->calluserdata = calluserdata;
+			release_sock(sk);
+			rc = 0;
+			break;
+		}
+
+		case SIOCX25GCAUSEDIAG: {
+			lock_sock(sk);
+			rc = copy_to_user(argp, &x25->causediag,
+					sizeof(x25->causediag))
+					? -EFAULT : 0;
+			release_sock(sk);
+			break;
+		}
+
+		case SIOCX25SCAUSEDIAG: {
+			struct x25_causediag causediag;
+			rc = -EFAULT;
+			if (copy_from_user(&causediag, argp, sizeof(causediag)))
+				break;
+			lock_sock(sk);
+			x25->causediag = causediag;
+			release_sock(sk);
+			rc = 0;
+			break;
+
+		}
+
+		case SIOCX25SCUDMATCHLEN: {
+			struct x25_subaddr sub_addr;
+			rc = -EINVAL;
+			lock_sock(sk);
+			if(sk->sk_state != TCP_CLOSE)
+				goto out_cud_release;
+			rc = -EFAULT;
+			if (copy_from_user(&sub_addr, argp,
+					sizeof(sub_addr)))
+				goto out_cud_release;
+			rc = -EINVAL;
+			if(sub_addr.cudmatchlength > X25_MAX_CUD_LEN)
+				goto out_cud_release;
+			x25->cudmatchlength = sub_addr.cudmatchlength;
+			rc = 0;
+out_cud_release:
+			release_sock(sk);
+			break;
+		}
+
+		case SIOCX25CALLACCPTAPPRV: {
+			rc = -EINVAL;
+			lock_sock(sk);
+			if (sk->sk_state != TCP_CLOSE)
+				break;
+			clear_bit(X25_ACCPT_APPRV_FLAG, &x25->flags);
+			release_sock(sk);
+			rc = 0;
+			break;
+		}
+
+		case SIOCX25SENDCALLACCPT:  {
+			rc = -EINVAL;
+			lock_sock(sk);
+			if (sk->sk_state != TCP_ESTABLISHED)
+				break;
+			/* must call accptapprv above */
+			if (test_bit(X25_ACCPT_APPRV_FLAG, &x25->flags))
+				break;
+			x25_write_internal(sk, X25_CALL_ACCEPTED);
+			x25->state = X25_STATE_3;
+			release_sock(sk);
+			rc = 0;
+			break;
+		}
+
+		default:
+			rc = -ENOIOCTLCMD;
+			break;
 	}
 
 	return rc;
@@ -1792,10 +1756,11 @@ static struct notifier_block x25_dev_notifier = {
 void x25_kill_by_neigh(struct x25_neigh *nb)
 {
 	struct sock *s;
+	struct hlist_node *node;
 
 	write_lock_bh(&x25_list_lock);
 
-	sk_for_each(s, &x25_list)
+	sk_for_each(s, node, &x25_list)
 		if (x25_sk(s)->neighbour == nb)
 			x25_disconnect(s, ENETUNREACH, 0, 0);
 
@@ -1807,40 +1772,32 @@ void x25_kill_by_neigh(struct x25_neigh *nb)
 
 static int __init x25_init(void)
 {
-	int rc;
+	int rc = proto_register(&x25_proto, 0);
 
-	rc = proto_register(&x25_proto, 0);
-	if (rc)
+	if (rc != 0)
 		goto out;
 
 	rc = sock_register(&x25_family_ops);
-	if (rc)
+	if (rc != 0)
 		goto out_proto;
 
 	dev_add_pack(&x25_packet_type);
 
 	rc = register_netdevice_notifier(&x25_dev_notifier);
-	if (rc)
+	if (rc != 0)
 		goto out_sock;
 
-	rc = x25_register_sysctl();
-	if (rc)
-		goto out_dev;
+	printk(KERN_INFO "X.25 for Linux Version 0.2\n");
 
+	x25_register_sysctl();
 	rc = x25_proc_init();
-	if (rc)
-		goto out_sysctl;
-
-	pr_info("Linux Version 0.2\n");
-
+	if (rc != 0)
+		goto out_dev;
 out:
 	return rc;
-out_sysctl:
-	x25_unregister_sysctl();
 out_dev:
 	unregister_netdevice_notifier(&x25_dev_notifier);
 out_sock:
-	dev_remove_pack(&x25_packet_type);
 	sock_unregister(AF_X25);
 out_proto:
 	proto_unregister(&x25_proto);

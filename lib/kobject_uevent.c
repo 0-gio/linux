@@ -17,9 +17,9 @@
 #include <linux/spinlock.h>
 #include <linux/string.h>
 #include <linux/kobject.h>
-#include <linux/export.h>
-#include <linux/kmod.h>
+#include <linux/module.h>
 #include <linux/slab.h>
+#include <linux/user_namespace.h>
 #include <linux/socket.h>
 #include <linux/skbuff.h>
 #include <linux/netlink.h>
@@ -28,19 +28,16 @@
 
 
 u64 uevent_seqnum;
-#ifdef CONFIG_UEVENT_HELPER
 char uevent_helper[UEVENT_HELPER_PATH_LEN] = CONFIG_UEVENT_HELPER_PATH;
-#endif
+static DEFINE_SPINLOCK(sequence_lock);
 #ifdef CONFIG_NET
 struct uevent_sock {
 	struct list_head list;
 	struct sock *sk;
 };
 static LIST_HEAD(uevent_sock_list);
-#endif
-
-/* This lock protects uevent_seqnum and uevent_sock_list */
 static DEFINE_MUTEX(uevent_sock_mutex);
+#endif
 
 /* the strings here must match the enum in include/linux/kobject.h */
 static const char *kobject_actions[] = {
@@ -51,18 +48,6 @@ static const char *kobject_actions[] = {
 	[KOBJ_ONLINE] =		"online",
 	[KOBJ_OFFLINE] =	"offline",
 };
-
-u64 uevent_next_seqnum(void)
-{
-	u64 seq;
-
-	mutex_lock(&uevent_sock_mutex);
-	seq = ++uevent_seqnum;
-	mutex_unlock(&uevent_sock_mutex);
-
-	return seq;
-}
-EXPORT_SYMBOL_GPL(uevent_next_seqnum);
 
 /**
  * kobject_action_type - translate action string to numeric type
@@ -101,17 +86,11 @@ out:
 #ifdef CONFIG_NET
 static int kobj_bcast_filter(struct sock *dsk, struct sk_buff *skb, void *data)
 {
-	struct kobject *kobj = data, *ksobj;
+	struct kobject *kobj = data;
 	const struct kobj_ns_type_operations *ops;
 
 	ops = kobj_ns_ops(kobj);
-	if (!ops && kobj->kset) {
-		ksobj = &kobj->kset->kobj;
-		if (ksobj->parent != NULL)
-			ops = kobj_ns_ops(ksobj->parent);
-	}
-
-	if (ops && ops->netlink_ns && kobj->ktype->namespace) {
+	if (ops) {
 		const void *sock_ns, *ns;
 		ns = kobj->ktype->namespace(kobj);
 		sock_ns = ops->netlink_ns(dsk);
@@ -122,7 +101,6 @@ static int kobj_bcast_filter(struct sock *dsk, struct sk_buff *skb, void *data)
 }
 #endif
 
-#ifdef CONFIG_UEVENT_HELPER
 static int kobj_usermode_filter(struct kobject *kobj)
 {
 	const struct kobj_ns_type_operations *ops;
@@ -137,32 +115,6 @@ static int kobj_usermode_filter(struct kobject *kobj)
 
 	return 0;
 }
-
-static int init_uevent_argv(struct kobj_uevent_env *env, const char *subsystem)
-{
-	int buffer_size = sizeof(env->buf) - env->buflen;
-	int len;
-
-	len = strlcpy(&env->buf[env->buflen], subsystem, buffer_size);
-	if (len >= buffer_size) {
-		pr_warn("init_uevent_argv: buffer size of %d too small, needed %d\n",
-			buffer_size, len);
-		return -ENOMEM;
-	}
-
-	env->argv[0] = uevent_helper;
-	env->argv[1] = &env->buf[env->buflen];
-	env->argv[2] = NULL;
-
-	env->buflen += len + 1;
-	return 0;
-}
-
-static void cleanup_uevent_env(struct subprocess_info *info)
-{
-	kfree(info->data);
-}
-#endif
 
 /**
  * kobject_uevent_env - send an uevent with environmental data
@@ -184,6 +136,7 @@ int kobject_uevent_env(struct kobject *kobj, enum kobject_action action,
 	struct kobject *top_kobj;
 	struct kset *kset;
 	const struct kset_uevent_ops *uevent_ops;
+	u64 seq;
 	int i = 0;
 	int retval = 0;
 #ifdef CONFIG_NET
@@ -290,23 +243,21 @@ int kobject_uevent_env(struct kobject *kobj, enum kobject_action action,
 	else if (action == KOBJ_REMOVE)
 		kobj->state_remove_uevent_sent = 1;
 
-	mutex_lock(&uevent_sock_mutex);
 	/* we will send an event, so request a new sequence number */
-	retval = add_uevent_var(env, "SEQNUM=%llu", (unsigned long long)++uevent_seqnum);
-	if (retval) {
-		mutex_unlock(&uevent_sock_mutex);
+	spin_lock(&sequence_lock);
+	seq = ++uevent_seqnum;
+	spin_unlock(&sequence_lock);
+	retval = add_uevent_var(env, "SEQNUM=%llu", (unsigned long long)seq);
+	if (retval)
 		goto exit;
-	}
 
 #if defined(CONFIG_NET)
 	/* send netlink message */
+	mutex_lock(&uevent_sock_mutex);
 	list_for_each_entry(ue_sk, &uevent_sock_list, list) {
 		struct sock *uevent_sock = ue_sk->sk;
 		struct sk_buff *skb;
 		size_t len;
-
-		if (!netlink_has_listeners(uevent_sock, 1))
-			continue;
 
 		/* allocate message with the maximum possible size */
 		len = strlen(action_string) + strlen(devpath) + 2;
@@ -331,19 +282,21 @@ int kobject_uevent_env(struct kobject *kobj, enum kobject_action action,
 							    kobj_bcast_filter,
 							    kobj);
 			/* ENOBUFS should be handled in userspace */
-			if (retval == -ENOBUFS || retval == -ESRCH)
+			if (retval == -ENOBUFS)
 				retval = 0;
 		} else
 			retval = -ENOMEM;
 	}
-#endif
 	mutex_unlock(&uevent_sock_mutex);
+#endif
 
-#ifdef CONFIG_UEVENT_HELPER
 	/* call uevent_helper, usually only enabled during early boot */
 	if (uevent_helper[0] && !kobj_usermode_filter(kobj)) {
-		struct subprocess_info *info;
+		char *argv [3];
 
+		argv [0] = uevent_helper;
+		argv [1] = (char *)subsystem;
+		argv [2] = NULL;
 		retval = add_uevent_var(env, "HOME=/");
 		if (retval)
 			goto exit;
@@ -351,20 +304,10 @@ int kobject_uevent_env(struct kobject *kobj, enum kobject_action action,
 					"PATH=/sbin:/bin:/usr/sbin:/usr/bin");
 		if (retval)
 			goto exit;
-		retval = init_uevent_argv(env, subsystem);
-		if (retval)
-			goto exit;
 
-		retval = -ENOMEM;
-		info = call_usermodehelper_setup(env->argv[0], env->argv,
-						 env->envp, GFP_KERNEL,
-						 NULL, cleanup_uevent_env, env);
-		if (info) {
-			retval = call_usermodehelper_exec(info, UMH_NO_WAIT);
-			env = NULL;	/* freed by cleanup_uevent_env */
-		}
+		retval = call_usermodehelper(argv[0], argv,
+					     env->envp, UMH_WAIT_EXEC);
 	}
-#endif
 
 exit:
 	kfree(devpath);
@@ -424,56 +367,16 @@ int add_uevent_var(struct kobj_uevent_env *env, const char *format, ...)
 EXPORT_SYMBOL_GPL(add_uevent_var);
 
 #if defined(CONFIG_NET)
-int broadcast_uevent(struct sk_buff *skb, __u32 pid, __u32 group,
-		     gfp_t allocation)
-{
-	struct uevent_sock *ue_sk;
-	int err = 0;
-
-	/* send netlink message */
-	mutex_lock(&uevent_sock_mutex);
-	list_for_each_entry (ue_sk, &uevent_sock_list, list) {
-		struct sock *uevent_sock = ue_sk->sk;
-		struct sk_buff *skb2;
-
-		skb2 = skb_clone(skb, allocation);
-		if (!skb2)
-			break;
-
-		err = netlink_broadcast(uevent_sock, skb2, pid, group,
-					allocation);
-		if (err)
-			break;
-	}
-	mutex_unlock(&uevent_sock_mutex);
-
-	kfree_skb(skb);
-	return err;
-}
-#else
-int broadcast_uevent(struct sk_buff *skb, __u32 pid, __u32 group,
-		     gfp_t allocation)
-{
-	kfree_skb(skb);
-	return 0;
-}
-#endif
-EXPORT_SYMBOL_GPL(broadcast_uevent);
-
-#if defined(CONFIG_NET)
 static int uevent_net_init(struct net *net)
 {
 	struct uevent_sock *ue_sk;
-	struct netlink_kernel_cfg cfg = {
-		.groups	= 1,
-		.flags	= NL_CFG_F_NONROOT_RECV,
-	};
 
 	ue_sk = kzalloc(sizeof(*ue_sk), GFP_KERNEL);
 	if (!ue_sk)
 		return -ENOMEM;
 
-	ue_sk->sk = netlink_kernel_create(net, NETLINK_KOBJECT_UEVENT, &cfg);
+	ue_sk->sk = netlink_kernel_create(net, NETLINK_KOBJECT_UEVENT,
+					  1, NULL, NULL, THIS_MODULE);
 	if (!ue_sk->sk) {
 		printk(KERN_ERR
 		       "kobject_uevent: unable to create netlink socket!\n");
@@ -513,6 +416,7 @@ static struct pernet_operations uevent_net_ops = {
 
 static int __init kobject_uevent_init(void)
 {
+	netlink_set_nonroot(NETLINK_KOBJECT_UEVENT, NL_NONROOT_RECV);
 	return register_pernet_subsys(&uevent_net_ops);
 }
 

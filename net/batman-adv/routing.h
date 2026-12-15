@@ -1,4 +1,5 @@
-/* Copyright (C) 2007-2016  B.A.T.M.A.N. contributors:
+/*
+ * Copyright (C) 2007-2011 B.A.T.M.A.N. contributors:
  *
  * Marek Lindner, Simon Wunderlich
  *
@@ -12,47 +13,34 @@
  * General Public License for more details.
  *
  * You should have received a copy of the GNU General Public License
- * along with this program; if not, see <http://www.gnu.org/licenses/>.
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
+ * 02110-1301, USA
+ *
  */
 
 #ifndef _NET_BATMAN_ADV_ROUTING_H_
 #define _NET_BATMAN_ADV_ROUTING_H_
 
-#include "main.h"
-
-#include <linux/types.h>
-
-struct sk_buff;
-
-bool batadv_check_management_packet(struct sk_buff *skb,
-				    struct batadv_hard_iface *hard_iface,
-				    int header_len);
-void batadv_update_route(struct batadv_priv *bat_priv,
-			 struct batadv_orig_node *orig_node,
-			 struct batadv_hard_iface *recv_if,
-			 struct batadv_neigh_node *neigh_node);
-int batadv_recv_icmp_packet(struct sk_buff *skb,
-			    struct batadv_hard_iface *recv_if);
-int batadv_recv_unicast_packet(struct sk_buff *skb,
-			       struct batadv_hard_iface *recv_if);
-int batadv_recv_frag_packet(struct sk_buff *skb,
-			    struct batadv_hard_iface *iface);
-int batadv_recv_bcast_packet(struct sk_buff *skb,
-			     struct batadv_hard_iface *recv_if);
-int batadv_recv_tt_query(struct sk_buff *skb,
-			 struct batadv_hard_iface *recv_if);
-int batadv_recv_roam_adv(struct sk_buff *skb,
-			 struct batadv_hard_iface *recv_if);
-int batadv_recv_unicast_tvlv(struct sk_buff *skb,
-			     struct batadv_hard_iface *recv_if);
-int batadv_recv_unhandled_unicast_packet(struct sk_buff *skb,
-					 struct batadv_hard_iface *recv_if);
-struct batadv_neigh_node *
-batadv_find_router(struct batadv_priv *bat_priv,
-		   struct batadv_orig_node *orig_node,
-		   struct batadv_hard_iface *recv_if);
-bool batadv_window_protected(struct batadv_priv *bat_priv, s32 seq_num_diff,
-			     s32 seq_old_max_diff, unsigned long *last_reset,
-			     bool *protection_started);
+void slide_own_bcast_window(struct hard_iface *hard_iface);
+void receive_bat_packet(struct ethhdr *ethhdr,
+				struct batman_packet *batman_packet,
+				unsigned char *hna_buff, int hna_buff_len,
+				struct hard_iface *if_incoming);
+void update_routes(struct bat_priv *bat_priv, struct orig_node *orig_node,
+		   struct neigh_node *neigh_node, unsigned char *hna_buff,
+		   int hna_buff_len);
+int route_unicast_packet(struct sk_buff *skb, struct hard_iface *recv_if);
+int recv_icmp_packet(struct sk_buff *skb, struct hard_iface *recv_if);
+int recv_unicast_packet(struct sk_buff *skb, struct hard_iface *recv_if);
+int recv_ucast_frag_packet(struct sk_buff *skb, struct hard_iface *recv_if);
+int recv_bcast_packet(struct sk_buff *skb, struct hard_iface *recv_if);
+int recv_vis_packet(struct sk_buff *skb, struct hard_iface *recv_if);
+int recv_bat_packet(struct sk_buff *skb, struct hard_iface *recv_if);
+struct neigh_node *find_router(struct bat_priv *bat_priv,
+			       struct orig_node *orig_node,
+			       struct hard_iface *recv_if);
+void bonding_candidate_del(struct orig_node *orig_node,
+			   struct neigh_node *neigh_node);
 
 #endif /* _NET_BATMAN_ADV_ROUTING_H_ */

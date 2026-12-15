@@ -11,9 +11,7 @@
 
 #include <linux/ratelimit.h>
 #include <linux/jiffies.h>
-#include <linux/export.h>
-
-#include <asm/yield_context.h>
+#include <linux/module.h>
 
 /*
  * __ratelimit - rate limiting
@@ -41,23 +39,19 @@ int ___ratelimit(struct ratelimit_state *rs, const char *func)
 	 * in addition to the one that will be printed by
 	 * the entity that is holding the lock already:
 	 */
-	if (!yield_raw_spin_trylock_irqsave(&rs->lock, flags))
+	if (!spin_trylock_irqsave(&rs->lock, flags))
 		return 0;
 
 	if (!rs->begin)
 		rs->begin = jiffies;
 
 	if (time_is_before_jiffies(rs->begin + rs->interval)) {
-		if (rs->missed) {
-			if (!(rs->flags & RATELIMIT_MSG_ON_RELEASE)) {
-				printk_deferred(KERN_WARNING
-						"%s: %d callbacks suppressed\n",
-						func, rs->missed);
-				rs->missed = 0;
-			}
-		}
-		rs->begin   = jiffies;
+		if (rs->missed)
+			printk(KERN_WARNING "%s: %d callbacks suppressed\n",
+				func, rs->missed);
+		rs->begin   = 0;
 		rs->printed = 0;
+		rs->missed  = 0;
 	}
 	if (rs->burst && rs->burst > rs->printed) {
 		rs->printed++;
@@ -66,7 +60,7 @@ int ___ratelimit(struct ratelimit_state *rs, const char *func)
 		rs->missed++;
 		ret = 0;
 	}
-	yield_raw_spin_unlock_irqrestore(&rs->lock, flags);
+	spin_unlock_irqrestore(&rs->lock, flags);
 
 	return ret;
 }

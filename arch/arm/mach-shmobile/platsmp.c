@@ -11,37 +11,60 @@
  * published by the Free Software Foundation.
  */
 #include <linux/init.h>
-#include <asm/cacheflush.h>
-#include <asm/smp_plat.h>
-#include "common.h"
+#include <linux/errno.h>
+#include <linux/delay.h>
+#include <linux/device.h>
+#include <linux/smp.h>
+#include <linux/io.h>
+#include <asm/localtimer.h>
+#include <asm/mach-types.h>
+#include <mach/common.h>
 
-extern unsigned long shmobile_smp_fn[];
-extern unsigned long shmobile_smp_arg[];
-extern unsigned long shmobile_smp_mpidr[];
-
-void shmobile_smp_hook(unsigned int cpu, unsigned long fn, unsigned long arg)
+static unsigned int __init shmobile_smp_get_core_count(void)
 {
-	shmobile_smp_fn[cpu] = 0;
-	flush_cache_all();
+	if (machine_is_ag5evm())
+		return sh73a0_get_core_count();
 
-	shmobile_smp_mpidr[cpu] = cpu_logical_map(cpu);
-	shmobile_smp_fn[cpu] = fn;
-	shmobile_smp_arg[cpu] = arg;
-	flush_cache_all();
+	return 1;
 }
 
-#ifdef CONFIG_HOTPLUG_CPU
-bool shmobile_smp_cpu_can_disable(unsigned int cpu)
+static void __init shmobile_smp_prepare_cpus(void)
 {
-	return true; /* Hotplug of any CPU is supported */
+	if (machine_is_ag5evm())
+		sh73a0_smp_prepare_cpus();
 }
-#endif
 
-bool __init shmobile_smp_init_fallback_ops(void)
+void __cpuinit platform_secondary_init(unsigned int cpu)
 {
-	/* fallback on PSCI/smp_ops if no other DT based method is detected */
-	if (!IS_ENABLED(CONFIG_SMP))
-		return false;
+	trace_hardirqs_off();
 
-	return platform_can_secondary_boot() ? true : false;
+	if (machine_is_ag5evm())
+		sh73a0_secondary_init(cpu);
+}
+
+int __cpuinit boot_secondary(unsigned int cpu, struct task_struct *idle)
+{
+	if (machine_is_ag5evm())
+		return sh73a0_boot_secondary(cpu);
+
+	return -ENOSYS;
+}
+
+void __init smp_init_cpus(void)
+{
+	unsigned int ncores = shmobile_smp_get_core_count();
+	unsigned int i;
+
+	for (i = 0; i < ncores; i++)
+		set_cpu_possible(i, true);
+}
+
+void __init platform_smp_prepare_cpus(unsigned int max_cpus)
+{
+	int i;
+
+	for (i = 0; i < max_cpus; i++)
+		set_cpu_present(i, true);
+
+	shmobile_smp_prepare_cpus();
 }

@@ -1,5 +1,5 @@
 /*
- * Memory subsystem support
+ * drivers/base/memory.c - basic Memory class support
  *
  * Written by Matt Tolentino <matthew.e.tolentino@intel.com>
  *            Dave Hansen <haveblue@us.ibm.com>
@@ -10,26 +10,27 @@
  * SPARSEMEM should be contained here, or in mm/memory_hotplug.c.
  */
 
+#include <linux/sysdev.h>
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/topology.h>
 #include <linux/capability.h>
 #include <linux/device.h>
 #include <linux/memory.h>
+#include <linux/kobject.h>
 #include <linux/memory_hotplug.h>
 #include <linux/mm.h>
 #include <linux/mutex.h>
 #include <linux/stat.h>
 #include <linux/slab.h>
 
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 #include <asm/uaccess.h>
 
 static DEFINE_MUTEX(mem_sysfs_mutex);
 
 #define MEMORY_CLASS_NAME	"memory"
-
-#define to_memory_block(dev) container_of(dev, struct memory_block, dev)
+#define MIN_MEMORY_BLOCK_SIZE	(1 << SECTION_SIZE_BITS)
 
 static int sections_per_block;
 
@@ -38,27 +39,38 @@ static inline int base_memory_block_id(int section_nr)
 	return section_nr / sections_per_block;
 }
 
-static int memory_subsys_online(struct device *dev);
-static int memory_subsys_offline(struct device *dev);
-
-static struct bus_type memory_subsys = {
+static struct sysdev_class memory_sysdev_class = {
 	.name = MEMORY_CLASS_NAME,
-	.dev_name = MEMORY_CLASS_NAME,
-	.online = memory_subsys_online,
-	.offline = memory_subsys_offline,
+};
+
+static const char *memory_uevent_name(struct kset *kset, struct kobject *kobj)
+{
+	return MEMORY_CLASS_NAME;
+}
+
+static int memory_uevent(struct kset *kset, struct kobject *obj, struct kobj_uevent_env *env)
+{
+	int retval = 0;
+
+	return retval;
+}
+
+static const struct kset_uevent_ops memory_uevent_ops = {
+	.name		= memory_uevent_name,
+	.uevent		= memory_uevent,
 };
 
 static BLOCKING_NOTIFIER_HEAD(memory_chain);
 
 int register_memory_notifier(struct notifier_block *nb)
 {
-	return blocking_notifier_chain_register(&memory_chain, nb);
+        return blocking_notifier_chain_register(&memory_chain, nb);
 }
 EXPORT_SYMBOL(register_memory_notifier);
 
 void unregister_memory_notifier(struct notifier_block *nb)
 {
-	blocking_notifier_chain_unregister(&memory_chain, nb);
+        blocking_notifier_chain_unregister(&memory_chain, nb);
 }
 EXPORT_SYMBOL(unregister_memory_notifier);
 
@@ -76,11 +88,29 @@ void unregister_memory_isolate_notifier(struct notifier_block *nb)
 }
 EXPORT_SYMBOL(unregister_memory_isolate_notifier);
 
-static void memory_block_release(struct device *dev)
+/*
+ * register_memory - Setup a sysfs device for a memory block
+ */
+static
+int register_memory(struct memory_block *memory)
 {
-	struct memory_block *mem = to_memory_block(dev);
+	int error;
 
-	kfree(mem);
+	memory->sysdev.cls = &memory_sysdev_class;
+	memory->sysdev.id = memory->start_section_nr / sections_per_block;
+
+	error = sysdev_register(&memory->sysdev);
+	return error;
+}
+
+static void
+unregister_memory(struct memory_block *memory)
+{
+	BUG_ON(memory->sysdev.cls != &memory_sysdev_class);
+
+	/* drop the ref. we got in remove_memory_block() */
+	kobject_put(&memory->sysdev.kobj);
+	sysdev_unregister(&memory->sysdev);
 }
 
 unsigned long __weak memory_block_size_bytes(void)
@@ -108,29 +138,40 @@ static unsigned long get_memory_block_size(void)
  * uses.
  */
 
-static ssize_t show_mem_start_phys_index(struct device *dev,
-			struct device_attribute *attr, char *buf)
+static ssize_t show_mem_start_phys_index(struct sys_device *dev,
+			struct sysdev_attribute *attr, char *buf)
 {
-	struct memory_block *mem = to_memory_block(dev);
+	struct memory_block *mem =
+		container_of(dev, struct memory_block, sysdev);
 	unsigned long phys_index;
 
 	phys_index = mem->start_section_nr / sections_per_block;
 	return sprintf(buf, "%08lx\n", phys_index);
 }
 
+static ssize_t show_mem_end_phys_index(struct sys_device *dev,
+			struct sysdev_attribute *attr, char *buf)
+{
+	struct memory_block *mem =
+		container_of(dev, struct memory_block, sysdev);
+	unsigned long phys_index;
+
+	phys_index = mem->end_section_nr / sections_per_block;
+	return sprintf(buf, "%08lx\n", phys_index);
+}
+
 /*
  * Show whether the section of memory is likely to be hot-removable
  */
-static ssize_t show_mem_removable(struct device *dev,
-			struct device_attribute *attr, char *buf)
+static ssize_t show_mem_removable(struct sys_device *dev,
+			struct sysdev_attribute *attr, char *buf)
 {
 	unsigned long i, pfn;
 	int ret = 1;
-	struct memory_block *mem = to_memory_block(dev);
+	struct memory_block *mem =
+		container_of(dev, struct memory_block, sysdev);
 
 	for (i = 0; i < sections_per_block; i++) {
-		if (!present_section_nr(mem->start_section_nr + i))
-			continue;
 		pfn = section_nr_to_pfn(mem->start_section_nr + i);
 		ret &= is_mem_section_removable(pfn, PAGES_PER_SECTION);
 	}
@@ -141,10 +182,11 @@ static ssize_t show_mem_removable(struct device *dev,
 /*
  * online, offline, going offline, etc.
  */
-static ssize_t show_mem_state(struct device *dev,
-			struct device_attribute *attr, char *buf)
+static ssize_t show_mem_state(struct sys_device *dev,
+			struct sysdev_attribute *attr, char *buf)
 {
-	struct memory_block *mem = to_memory_block(dev);
+	struct memory_block *mem =
+		container_of(dev, struct memory_block, sysdev);
 	ssize_t len = 0;
 
 	/*
@@ -152,20 +194,20 @@ static ssize_t show_mem_state(struct device *dev,
 	 * so that they're not open-coded
 	 */
 	switch (mem->state) {
-	case MEM_ONLINE:
-		len = sprintf(buf, "online\n");
-		break;
-	case MEM_OFFLINE:
-		len = sprintf(buf, "offline\n");
-		break;
-	case MEM_GOING_OFFLINE:
-		len = sprintf(buf, "going-offline\n");
-		break;
-	default:
-		len = sprintf(buf, "ERROR-UNKNOWN-%ld\n",
-				mem->state);
-		WARN_ON(1);
-		break;
+		case MEM_ONLINE:
+			len = sprintf(buf, "online\n");
+			break;
+		case MEM_OFFLINE:
+			len = sprintf(buf, "offline\n");
+			break;
+		case MEM_GOING_OFFLINE:
+			len = sprintf(buf, "going-offline\n");
+			break;
+		default:
+			len = sprintf(buf, "ERROR-UNKNOWN-%ld\n",
+					mem->state);
+			WARN_ON(1);
+			break;
 	}
 
 	return len;
@@ -182,190 +224,107 @@ int memory_isolate_notify(unsigned long val, void *v)
 }
 
 /*
- * The probe routines leave the pages reserved, just as the bootmem code does.
- * Make sure they're still that way.
+ * MEMORY_HOTPLUG depends on SPARSEMEM in mm/Kconfig, so it is
+ * OK to have direct references to sparsemem variables in here.
  */
-static bool pages_correctly_reserved(unsigned long start_pfn)
+static int
+memory_section_action(unsigned long phys_index, unsigned long action)
 {
-	int i, j;
-	struct page *page;
-	unsigned long pfn = start_pfn;
+	int i;
+	unsigned long start_pfn, start_paddr;
+	struct page *first_page;
+	int ret;
+
+	first_page = pfn_to_page(phys_index << PFN_SECTION_SHIFT);
 
 	/*
-	 * memmap between sections is not contiguous except with
-	 * SPARSEMEM_VMEMMAP. We lookup the page once per section
-	 * and assume memmap is contiguous within each section
+	 * The probe routines leave the pages reserved, just
+	 * as the bootmem code does.  Make sure they're still
+	 * that way.
 	 */
-	for (i = 0; i < sections_per_block; i++, pfn += PAGES_PER_SECTION) {
-		if (WARN_ON_ONCE(!pfn_valid(pfn)))
-			return false;
-		page = pfn_to_page(pfn);
-
-		for (j = 0; j < PAGES_PER_SECTION; j++) {
-			if (PageReserved(page + j))
+	if (action == MEM_ONLINE) {
+		for (i = 0; i < PAGES_PER_SECTION; i++) {
+			if (PageReserved(first_page+i))
 				continue;
 
 			printk(KERN_WARNING "section number %ld page number %d "
 				"not reserved, was it already online?\n",
-				pfn_to_section_nr(pfn), j);
-
-			return false;
+				phys_index, i);
+			return -EBUSY;
 		}
 	}
 
-	return true;
-}
-
-/*
- * MEMORY_HOTPLUG depends on SPARSEMEM in mm/Kconfig, so it is
- * OK to have direct references to sparsemem variables in here.
- * Must already be protected by mem_hotplug_begin().
- */
-static int
-memory_block_action(unsigned long phys_index, unsigned long action, int online_type)
-{
-	unsigned long start_pfn;
-	unsigned long nr_pages = PAGES_PER_SECTION * sections_per_block;
-	struct page *first_page;
-	int ret;
-
-	start_pfn = section_nr_to_pfn(phys_index);
-	first_page = pfn_to_page(start_pfn);
-
 	switch (action) {
-	case MEM_ONLINE:
-		if (!pages_correctly_reserved(start_pfn))
-			return -EBUSY;
-
-		ret = online_pages(start_pfn, nr_pages, online_type);
-		break;
-	case MEM_OFFLINE:
-		ret = offline_pages(start_pfn, nr_pages);
-		break;
-	default:
-		WARN(1, KERN_WARNING "%s(%ld, %ld) unknown action: "
-		     "%ld\n", __func__, phys_index, action, action);
-		ret = -EINVAL;
+		case MEM_ONLINE:
+			start_pfn = page_to_pfn(first_page);
+			ret = online_pages(start_pfn, PAGES_PER_SECTION);
+			break;
+		case MEM_OFFLINE:
+			start_paddr = page_to_pfn(first_page) << PAGE_SHIFT;
+			ret = remove_memory(start_paddr,
+					    PAGES_PER_SECTION << PAGE_SHIFT);
+			break;
+		default:
+			WARN(1, KERN_WARNING "%s(%ld, %ld) unknown action: "
+			     "%ld\n", __func__, phys_index, action, action);
+			ret = -EINVAL;
 	}
 
 	return ret;
 }
 
-int memory_block_change_state(struct memory_block *mem,
+static int memory_block_change_state(struct memory_block *mem,
 		unsigned long to_state, unsigned long from_state_req)
 {
-	int ret = 0;
+	int i, ret = 0;
 
-	if (mem->state != from_state_req)
-		return -EINVAL;
+	mutex_lock(&mem->state_mutex);
+
+	if (mem->state != from_state_req) {
+		ret = -EINVAL;
+		goto out;
+	}
 
 	if (to_state == MEM_OFFLINE)
 		mem->state = MEM_GOING_OFFLINE;
 
-	ret = memory_block_action(mem->start_section_nr, to_state,
-				mem->online_type);
+	for (i = 0; i < sections_per_block; i++) {
+		ret = memory_section_action(mem->start_section_nr + i,
+					    to_state);
+		if (ret)
+			break;
+	}
 
-	mem->state = ret ? from_state_req : to_state;
+	if (ret) {
+		for (i = 0; i < sections_per_block; i++)
+			memory_section_action(mem->start_section_nr + i,
+					      from_state_req);
 
+		mem->state = from_state_req;
+	} else
+		mem->state = to_state;
+
+out:
+	mutex_unlock(&mem->state_mutex);
 	return ret;
-}
-
-/* The device lock serializes operations on memory_subsys_[online|offline] */
-static int memory_subsys_online(struct device *dev)
-{
-	struct memory_block *mem = to_memory_block(dev);
-	int ret;
-
-	if (mem->state == MEM_ONLINE)
-		return 0;
-
-	/*
-	 * If we are called from store_mem_state(), online_type will be
-	 * set >= 0 Otherwise we were called from the device online
-	 * attribute and need to set the online_type.
-	 */
-	if (mem->online_type < 0)
-		mem->online_type = MMOP_ONLINE_KEEP;
-
-	/* Already under protection of mem_hotplug_begin() */
-	ret = memory_block_change_state(mem, MEM_ONLINE, MEM_OFFLINE);
-
-	/* clear online_type */
-	mem->online_type = -1;
-
-	return ret;
-}
-
-static int memory_subsys_offline(struct device *dev)
-{
-	struct memory_block *mem = to_memory_block(dev);
-
-	if (mem->state == MEM_OFFLINE)
-		return 0;
-
-	/* Can't offline block with non-present sections */
-	if (mem->section_count != sections_per_block)
-		return -EINVAL;
-
-	return memory_block_change_state(mem, MEM_OFFLINE, MEM_ONLINE);
 }
 
 static ssize_t
-store_mem_state(struct device *dev,
-		struct device_attribute *attr, const char *buf, size_t count)
+store_mem_state(struct sys_device *dev,
+		struct sysdev_attribute *attr, const char *buf, size_t count)
 {
-	struct memory_block *mem = to_memory_block(dev);
-	int ret, online_type;
+	struct memory_block *mem;
+	int ret = -EINVAL;
 
-	ret = lock_device_hotplug_sysfs();
+	mem = container_of(dev, struct memory_block, sysdev);
+
+	if (!strncmp(buf, "online", min((int)count, 6)))
+		ret = memory_block_change_state(mem, MEM_ONLINE, MEM_OFFLINE);
+	else if(!strncmp(buf, "offline", min((int)count, 7)))
+		ret = memory_block_change_state(mem, MEM_OFFLINE, MEM_ONLINE);
+
 	if (ret)
 		return ret;
-
-	if (sysfs_streq(buf, "online_kernel"))
-		online_type = MMOP_ONLINE_KERNEL;
-	else if (sysfs_streq(buf, "online_movable"))
-		online_type = MMOP_ONLINE_MOVABLE;
-	else if (sysfs_streq(buf, "online"))
-		online_type = MMOP_ONLINE_KEEP;
-	else if (sysfs_streq(buf, "offline"))
-		online_type = MMOP_OFFLINE;
-	else {
-		ret = -EINVAL;
-		goto err;
-	}
-
-	/*
-	 * Memory hotplug needs to hold mem_hotplug_begin() for probe to find
-	 * the correct memory block to online before doing device_online(dev),
-	 * which will take dev->mutex.  Take the lock early to prevent an
-	 * inversion, memory_subsys_online() callbacks will be implemented by
-	 * assuming it's already protected.
-	 */
-	mem_hotplug_begin();
-
-	switch (online_type) {
-	case MMOP_ONLINE_KERNEL:
-	case MMOP_ONLINE_MOVABLE:
-	case MMOP_ONLINE_KEEP:
-		mem->online_type = online_type;
-		ret = device_online(&mem->dev);
-		break;
-	case MMOP_OFFLINE:
-		ret = device_offline(&mem->dev);
-		break;
-	default:
-		ret = -EINVAL; /* should never happen */
-	}
-
-	mem_hotplug_done();
-err:
-	unlock_device_hotplug();
-
-	if (ret < 0)
-		return ret;
-	if (ret)
-		return -EINVAL;
-
 	return count;
 }
 
@@ -378,105 +337,42 @@ err:
  * s.t. if I offline all of these sections I can then
  * remove the physical device?
  */
-static ssize_t show_phys_device(struct device *dev,
-				struct device_attribute *attr, char *buf)
+static ssize_t show_phys_device(struct sys_device *dev,
+				struct sysdev_attribute *attr, char *buf)
 {
-	struct memory_block *mem = to_memory_block(dev);
+	struct memory_block *mem =
+		container_of(dev, struct memory_block, sysdev);
 	return sprintf(buf, "%d\n", mem->phys_device);
 }
 
-#ifdef CONFIG_MEMORY_HOTREMOVE
-static ssize_t show_valid_zones(struct device *dev,
-				struct device_attribute *attr, char *buf)
-{
-	struct memory_block *mem = to_memory_block(dev);
-	unsigned long start_pfn, end_pfn;
-	unsigned long valid_start, valid_end, valid_pages;
-	unsigned long nr_pages = PAGES_PER_SECTION * sections_per_block;
-	struct zone *zone;
-	int zone_shift = 0;
+static SYSDEV_ATTR(phys_index, 0444, show_mem_start_phys_index, NULL);
+static SYSDEV_ATTR(end_phys_index, 0444, show_mem_end_phys_index, NULL);
+static SYSDEV_ATTR(state, 0644, show_mem_state, store_mem_state);
+static SYSDEV_ATTR(phys_device, 0444, show_phys_device, NULL);
+static SYSDEV_ATTR(removable, 0444, show_mem_removable, NULL);
 
-	start_pfn = section_nr_to_pfn(mem->start_section_nr);
-	end_pfn = start_pfn + nr_pages;
-
-	/* The block contains more than one zone can not be offlined. */
-	if (!test_pages_in_a_zone(start_pfn, end_pfn, &valid_start, &valid_end))
-		return sprintf(buf, "none\n");
-
-	zone = page_zone(pfn_to_page(valid_start));
-	valid_pages = valid_end - valid_start;
-
-	/* MMOP_ONLINE_KEEP */
-	sprintf(buf, "%s", zone->name);
-
-	/* MMOP_ONLINE_KERNEL */
-	zone_can_shift(valid_start, valid_pages, ZONE_NORMAL, &zone_shift);
-	if (zone_shift) {
-		strcat(buf, " ");
-		strcat(buf, (zone + zone_shift)->name);
-	}
-
-	/* MMOP_ONLINE_MOVABLE */
-	zone_can_shift(valid_start, valid_pages, ZONE_MOVABLE, &zone_shift);
-	if (zone_shift) {
-		strcat(buf, " ");
-		strcat(buf, (zone + zone_shift)->name);
-	}
-
-	strcat(buf, "\n");
-
-	return strlen(buf);
-}
-static DEVICE_ATTR(valid_zones, 0444, show_valid_zones, NULL);
-#endif
-
-static DEVICE_ATTR(phys_index, 0444, show_mem_start_phys_index, NULL);
-static DEVICE_ATTR(state, 0644, show_mem_state, store_mem_state);
-static DEVICE_ATTR(phys_device, 0444, show_phys_device, NULL);
-static DEVICE_ATTR(removable, 0444, show_mem_removable, NULL);
+#define mem_create_simple_file(mem, attr_name)	\
+	sysdev_create_file(&mem->sysdev, &attr_##attr_name)
+#define mem_remove_simple_file(mem, attr_name)	\
+	sysdev_remove_file(&mem->sysdev, &attr_##attr_name)
 
 /*
  * Block size attribute stuff
  */
 static ssize_t
-print_block_size(struct device *dev, struct device_attribute *attr,
+print_block_size(struct sysdev_class *class, struct sysdev_class_attribute *attr,
 		 char *buf)
 {
 	return sprintf(buf, "%lx\n", get_memory_block_size());
 }
 
-static DEVICE_ATTR(block_size_bytes, 0444, print_block_size, NULL);
+static SYSDEV_CLASS_ATTR(block_size_bytes, 0444, print_block_size, NULL);
 
-/*
- * Memory auto online policy.
- */
-
-static ssize_t
-show_auto_online_blocks(struct device *dev, struct device_attribute *attr,
-			char *buf)
+static int block_size_init(void)
 {
-	if (memhp_auto_online)
-		return sprintf(buf, "online\n");
-	else
-		return sprintf(buf, "offline\n");
+	return sysfs_create_file(&memory_sysdev_class.kset.kobj,
+				&attr_block_size_bytes.attr);
 }
-
-static ssize_t
-store_auto_online_blocks(struct device *dev, struct device_attribute *attr,
-			 const char *buf, size_t count)
-{
-	if (sysfs_streq(buf, "online"))
-		memhp_auto_online = true;
-	else if (sysfs_streq(buf, "offline"))
-		memhp_auto_online = false;
-	else
-		return -EINVAL;
-
-	return count;
-}
-
-static DEVICE_ATTR(auto_online_blocks, 0644, show_auto_online_blocks,
-		   store_auto_online_blocks);
 
 /*
  * Some architectures will have custom drivers to do this, and
@@ -486,38 +382,42 @@ static DEVICE_ATTR(auto_online_blocks, 0644, show_auto_online_blocks,
  */
 #ifdef CONFIG_ARCH_MEMORY_PROBE
 static ssize_t
-memory_probe_store(struct device *dev, struct device_attribute *attr,
+memory_probe_store(struct class *class, struct class_attribute *attr,
 		   const char *buf, size_t count)
 {
 	u64 phys_addr;
-	int nid, ret;
-	unsigned long pages_per_block = PAGES_PER_SECTION * sections_per_block;
+	int nid;
+	int i, ret;
 
-	ret = kstrtoull(buf, 0, &phys_addr);
-	if (ret)
-		return ret;
+	phys_addr = simple_strtoull(buf, NULL, 0);
 
-	if (phys_addr & ((pages_per_block << PAGE_SHIFT) - 1))
-		return -EINVAL;
+	for (i = 0; i < sections_per_block; i++) {
+		nid = memory_add_physaddr_to_nid(phys_addr);
+		ret = add_memory(nid, phys_addr,
+				 PAGES_PER_SECTION << PAGE_SHIFT);
+		if (ret)
+			break;
 
-	ret = lock_device_hotplug_sysfs();
-	if (ret)
-		return ret;
-
-	nid = memory_add_physaddr_to_nid(phys_addr);
-	ret = __add_memory(nid, phys_addr,
-			   MIN_MEMORY_BLOCK_SIZE * sections_per_block);
+		phys_addr += MIN_MEMORY_BLOCK_SIZE;
+	}
 
 	if (ret)
-		goto out;
+		count = ret;
 
-	ret = count;
-out:
-	unlock_device_hotplug();
-	return ret;
+	return count;
 }
+static CLASS_ATTR(probe, S_IWUSR, NULL, memory_probe_store);
 
-static DEVICE_ATTR(probe, S_IWUSR, NULL, memory_probe_store);
+static int memory_probe_init(void)
+{
+	return sysfs_create_file(&memory_sysdev_class.kset.kobj,
+				&class_attr_probe.attr);
+}
+#else
+static inline int memory_probe_init(void)
+{
+	return 0;
+}
 #endif
 
 #ifdef CONFIG_MEMORY_FAILURE
@@ -527,15 +427,15 @@ static DEVICE_ATTR(probe, S_IWUSR, NULL, memory_probe_store);
 
 /* Soft offline a page */
 static ssize_t
-store_soft_offline_page(struct device *dev,
-			struct device_attribute *attr,
+store_soft_offline_page(struct class *class,
+			struct class_attribute *attr,
 			const char *buf, size_t count)
 {
 	int ret;
 	u64 pfn;
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
-	if (kstrtoull(buf, 0, &pfn) < 0)
+	if (strict_strtoull(buf, 0, &pfn) < 0)
 		return -EINVAL;
 	pfn >>= PAGE_SHIFT;
 	if (!pfn_valid(pfn))
@@ -546,23 +446,40 @@ store_soft_offline_page(struct device *dev,
 
 /* Forcibly offline a page, including killing processes. */
 static ssize_t
-store_hard_offline_page(struct device *dev,
-			struct device_attribute *attr,
+store_hard_offline_page(struct class *class,
+			struct class_attribute *attr,
 			const char *buf, size_t count)
 {
 	int ret;
 	u64 pfn;
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
-	if (kstrtoull(buf, 0, &pfn) < 0)
+	if (strict_strtoull(buf, 0, &pfn) < 0)
 		return -EINVAL;
 	pfn >>= PAGE_SHIFT;
-	ret = memory_failure(pfn, 0, 0);
+	ret = __memory_failure(pfn, 0, 0);
 	return ret ? ret : count;
 }
 
-static DEVICE_ATTR(soft_offline_page, S_IWUSR, NULL, store_soft_offline_page);
-static DEVICE_ATTR(hard_offline_page, S_IWUSR, NULL, store_hard_offline_page);
+static CLASS_ATTR(soft_offline_page, 0644, NULL, store_soft_offline_page);
+static CLASS_ATTR(hard_offline_page, 0644, NULL, store_hard_offline_page);
+
+static __init int memory_fail_init(void)
+{
+	int err;
+
+	err = sysfs_create_file(&memory_sysdev_class.kset.kobj,
+				&class_attr_soft_offline_page.attr);
+	if (!err)
+		err = sysfs_create_file(&memory_sysdev_class.kset.kobj,
+				&class_attr_hard_offline_page.attr);
+	return err;
+}
+#else
+static inline int memory_fail_init(void)
+{
+	return 0;
+}
 #endif
 
 /*
@@ -575,23 +492,31 @@ int __weak arch_get_memory_phys_device(unsigned long start_pfn)
 	return 0;
 }
 
-/*
- * A reference for the returned object is held and the reference for the
- * hinted object is released.
- */
 struct memory_block *find_memory_block_hinted(struct mem_section *section,
 					      struct memory_block *hint)
 {
+	struct kobject *kobj;
+	struct sys_device *sysdev;
+	struct memory_block *mem;
+	char name[sizeof(MEMORY_CLASS_NAME) + 9 + 1];
 	int block_id = base_memory_block_id(__section_nr(section));
-	struct device *hintdev = hint ? &hint->dev : NULL;
-	struct device *dev;
 
-	dev = subsys_find_device_by_id(&memory_subsys, block_id, hintdev);
-	if (hint)
-		put_device(&hint->dev);
-	if (!dev)
+	kobj = hint ? &hint->sysdev.kobj : NULL;
+
+	/*
+	 * This only works because we know that section == sysdev->id
+	 * slightly redundant with sysdev_register()
+	 */
+	sprintf(&name[0], "%s%d", MEMORY_CLASS_NAME, block_id);
+
+	kobj = kset_find_obj_hinted(&memory_sysdev_class.kset, name, kobj);
+	if (!kobj)
 		return NULL;
-	return to_memory_block(dev);
+
+	sysdev = container_of(kobj, struct sys_device, kobj);
+	mem = container_of(sysdev, struct memory_block, sysdev);
+
+	return mem;
 }
 
 /*
@@ -600,46 +525,11 @@ struct memory_block *find_memory_block_hinted(struct mem_section *section,
  * this gets to be a real problem, we can always use a radix
  * tree or something here.
  *
- * This could be made generic for all device subsystems.
+ * This could be made generic for all sysdev classes.
  */
 struct memory_block *find_memory_block(struct mem_section *section)
 {
 	return find_memory_block_hinted(section, NULL);
-}
-
-static struct attribute *memory_memblk_attrs[] = {
-	&dev_attr_phys_index.attr,
-	&dev_attr_state.attr,
-	&dev_attr_phys_device.attr,
-	&dev_attr_removable.attr,
-#ifdef CONFIG_MEMORY_HOTREMOVE
-	&dev_attr_valid_zones.attr,
-#endif
-	NULL
-};
-
-static struct attribute_group memory_memblk_attr_group = {
-	.attrs = memory_memblk_attrs,
-};
-
-static const struct attribute_group *memory_memblk_attr_groups[] = {
-	&memory_memblk_attr_group,
-	NULL,
-};
-
-/*
- * register_memory - Setup a sysfs device for a memory block
- */
-static
-int register_memory(struct memory_block *memory)
-{
-	memory->dev.bus = &memory_subsys;
-	memory->dev.id = memory->start_section_nr / sections_per_block;
-	memory->dev.release = memory_block_release;
-	memory->dev.groups = memory_memblk_attr_groups;
-	memory->dev.offline = memory->state == MEM_OFFLINE;
-
-	return device_register(&memory->dev);
 }
 
 static int init_memory_block(struct memory_block **memory,
@@ -659,45 +549,75 @@ static int init_memory_block(struct memory_block **memory,
 			base_memory_block_id(scn_nr) * sections_per_block;
 	mem->end_section_nr = mem->start_section_nr + sections_per_block - 1;
 	mem->state = state;
+	mem->section_count++;
+	mutex_init(&mem->state_mutex);
 	start_pfn = section_nr_to_pfn(mem->start_section_nr);
 	mem->phys_device = arch_get_memory_phys_device(start_pfn);
 
 	ret = register_memory(mem);
+	if (!ret)
+		ret = mem_create_simple_file(mem, phys_index);
+	if (!ret)
+		ret = mem_create_simple_file(mem, end_phys_index);
+	if (!ret)
+		ret = mem_create_simple_file(mem, state);
+	if (!ret)
+		ret = mem_create_simple_file(mem, phys_device);
+	if (!ret)
+		ret = mem_create_simple_file(mem, removable);
 
 	*memory = mem;
 	return ret;
 }
 
-static int add_memory_block(int base_section_nr)
+static int add_memory_section(int nid, struct mem_section *section,
+			unsigned long state, enum mem_add_context context)
 {
 	struct memory_block *mem;
-	int i, ret, section_count = 0, section_nr;
+	int ret = 0;
 
-	for (i = base_section_nr;
-	     (i < base_section_nr + sections_per_block) && i < NR_MEM_SECTIONS;
-	     i++) {
-		if (!present_section_nr(i))
-			continue;
-		if (section_count == 0)
-			section_nr = i;
-		section_count++;
+	mutex_lock(&mem_sysfs_mutex);
+
+	mem = find_memory_block(section);
+	if (mem) {
+		mem->section_count++;
+		kobject_put(&mem->sysdev.kobj);
+	} else
+		ret = init_memory_block(&mem, section, state);
+
+	if (!ret) {
+		if (context == HOTPLUG &&
+		    mem->section_count == sections_per_block)
+			ret = register_mem_sect_under_node(mem, nid);
 	}
 
-	if (section_count == 0)
-		return 0;
-	ret = init_memory_block(&mem, __nr_to_section(section_nr), MEM_ONLINE);
-	if (ret)
-		return ret;
-	mem->section_count = section_count;
-	return 0;
+	mutex_unlock(&mem_sysfs_mutex);
+	return ret;
 }
 
-static bool is_zone_device_section(struct mem_section *ms)
+int remove_memory_block(unsigned long node_id, struct mem_section *section,
+		int phys_device)
 {
-	struct page *page;
+	struct memory_block *mem;
 
-	page = sparse_decode_mem_map(ms->section_mem_map, __section_nr(ms));
-	return is_zone_device_page(page);
+	mutex_lock(&mem_sysfs_mutex);
+	mem = find_memory_block(section);
+	unregister_mem_sect_under_nodes(mem, __section_nr(section));
+
+	mem->section_count--;
+	if (mem->section_count == 0) {
+		mem_remove_simple_file(mem, phys_index);
+		mem_remove_simple_file(mem, end_phys_index);
+		mem_remove_simple_file(mem, state);
+		mem_remove_simple_file(mem, phys_device);
+		mem_remove_simple_file(mem, removable);
+		unregister_memory(mem);
+		kfree(mem);
+	} else
+		kobject_put(&mem->sysdev.kobj);
+
+	mutex_unlock(&mem_sysfs_mutex);
+	return 0;
 }
 
 /*
@@ -706,63 +626,7 @@ static bool is_zone_device_section(struct mem_section *ms)
  */
 int register_new_memory(int nid, struct mem_section *section)
 {
-	int ret = 0;
-	struct memory_block *mem;
-
-	if (is_zone_device_section(section))
-		return 0;
-
-	mutex_lock(&mem_sysfs_mutex);
-
-	mem = find_memory_block(section);
-	if (mem) {
-		mem->section_count++;
-		put_device(&mem->dev);
-	} else {
-		ret = init_memory_block(&mem, section, MEM_OFFLINE);
-		if (ret)
-			goto out;
-		mem->section_count++;
-	}
-
-	if (mem->section_count == sections_per_block)
-		ret = register_mem_sect_under_node(mem, nid);
-out:
-	mutex_unlock(&mem_sysfs_mutex);
-	return ret;
-}
-
-#ifdef CONFIG_MEMORY_HOTREMOVE
-static void
-unregister_memory(struct memory_block *memory)
-{
-	BUG_ON(memory->dev.bus != &memory_subsys);
-
-	/* drop the ref. we got in remove_memory_block() */
-	put_device(&memory->dev);
-	device_unregister(&memory->dev);
-}
-
-static int remove_memory_section(unsigned long node_id,
-			       struct mem_section *section, int phys_device)
-{
-	struct memory_block *mem;
-
-	if (is_zone_device_section(section))
-		return 0;
-
-	mutex_lock(&mem_sysfs_mutex);
-	mem = find_memory_block(section);
-	unregister_mem_sect_under_nodes(mem, __section_nr(section));
-
-	mem->section_count--;
-	if (mem->section_count == 0)
-		unregister_memory(mem);
-	else
-		put_device(&mem->dev);
-
-	mutex_unlock(&mem_sysfs_mutex);
-	return 0;
+	return add_memory_section(nid, section, MEM_OFFLINE, HOTPLUG);
 }
 
 int unregister_memory_section(struct mem_section *section)
@@ -770,39 +634,8 @@ int unregister_memory_section(struct mem_section *section)
 	if (!present_section(section))
 		return -EINVAL;
 
-	return remove_memory_section(0, section, 0);
+	return remove_memory_block(0, section, 0);
 }
-#endif /* CONFIG_MEMORY_HOTREMOVE */
-
-/* return true if the memory block is offlined, otherwise, return false */
-bool is_memblock_offlined(struct memory_block *mem)
-{
-	return mem->state == MEM_OFFLINE;
-}
-
-static struct attribute *memory_root_attrs[] = {
-#ifdef CONFIG_ARCH_MEMORY_PROBE
-	&dev_attr_probe.attr,
-#endif
-
-#ifdef CONFIG_MEMORY_FAILURE
-	&dev_attr_soft_offline_page.attr,
-	&dev_attr_hard_offline_page.attr,
-#endif
-
-	&dev_attr_block_size_bytes.attr,
-	&dev_attr_auto_online_blocks.attr,
-	NULL
-};
-
-static struct attribute_group memory_root_attr_group = {
-	.attrs = memory_root_attrs,
-};
-
-static const struct attribute_group *memory_root_attr_groups[] = {
-	&memory_root_attr_group,
-	NULL,
-};
 
 /*
  * Initialize the sysfs support for memory devices...
@@ -814,7 +647,8 @@ int __init memory_dev_init(void)
 	int err;
 	unsigned long block_sz;
 
-	ret = subsys_system_register(&memory_subsys, memory_root_attr_groups);
+	memory_sysdev_class.kset.uevent_ops = &memory_uevent_ops;
+	ret = sysdev_class_register(&memory_sysdev_class);
 	if (ret)
 		goto out;
 
@@ -825,14 +659,24 @@ int __init memory_dev_init(void)
 	 * Create entries for memory sections that were found
 	 * during boot and have been initialized
 	 */
-	mutex_lock(&mem_sysfs_mutex);
-	for (i = 0; i < NR_MEM_SECTIONS; i += sections_per_block) {
-		err = add_memory_block(i);
+	for (i = 0; i < NR_MEM_SECTIONS; i++) {
+		if (!present_section_nr(i))
+			continue;
+		err = add_memory_section(0, __nr_to_section(i), MEM_ONLINE,
+					 BOOT);
 		if (!ret)
 			ret = err;
 	}
-	mutex_unlock(&mem_sysfs_mutex);
 
+	err = memory_probe_init();
+	if (!ret)
+		ret = err;
+	err = memory_fail_init();
+	if (!ret)
+		ret = err;
+	err = block_size_init();
+	if (!ret)
+		ret = err;
 out:
 	if (ret)
 		printk(KERN_ERR "%s() failed: %d\n", __func__, ret);
