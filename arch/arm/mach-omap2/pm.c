@@ -1,213 +1,88 @@
 /*
- * pm.c - Common OMAP2+ power management-related code
+ * linux/arch/arm/mach-omap2/pm.c
  *
- * Copyright (C) 2010 Texas Instruments, Inc.
- * Copyright (C) 2010 Nokia Corporation
+ * OMAP2 Power Management Routines
+ *
+ * Copyright (C) 2006 Nokia Corporation
+ * Tony Lindgren <tony@atomide.com>
+ *
+ * Copyright (C) 2005 Texas Instruments, Inc.
+ * Richard Woodruff <r-woodruff2@ti.com>
+ *
+ * Based on pm.c for omap1
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
 
-#include <linux/kernel.h>
-#include <linux/init.h>
-#include <linux/io.h>
-#include <linux/err.h>
-#include <linux/opp.h>
-#include <linux/export.h>
 #include <linux/suspend.h>
-#include <linux/cpu.h>
+#include <linux/sched.h>
+#include <linux/proc_fs.h>
+#include <linux/interrupt.h>
+#include <linux/sysfs.h>
+#include <linux/module.h>
+#include <linux/delay.h>
+#include <linux/clk.h>
+#include <linux/io.h>
 
-#include <asm/system_misc.h>
+#include <asm/irq.h>
+#include <asm/atomic.h>
+#include <asm/mach/time.h>
+#include <asm/mach/irq.h>
 
-#include "omap-pm.h"
-#include "omap_device.h"
-#include "common.h"
+#include <mach/irqs.h>
+#include <mach/clock.h>
+#include <mach/sram.h>
+#include <mach/pm.h>
 
-#include "soc.h"
-#include "prcm-common.h"
-#include "voltage.h"
-#include "powerdomain.h"
-#include "clockdomain.h"
-#include "pm.h"
-#include "twl-common.h"
+static struct clk *vclk;
+static void (*omap2_sram_idle)(void);
+static void (*omap2_sram_suspend)(int dllctrl, int cpu_rev);
+static void (*saved_idle)(void);
 
-/*
- * omap_pm_suspend: points to a function that does the SoC-specific
- * suspend work
- */
-int (*omap_pm_suspend)(void);
+extern void __init pmdomain_init(void);
+extern void pmdomain_set_autoidle(void);
 
-#ifdef CONFIG_PM
-/**
- * struct omap2_oscillator - Describe the board main oscillator latencies
- * @startup_time: oscillator startup latency
- * @shutdown_time: oscillator shutdown latency
- */
-struct omap2_oscillator {
-	u32 startup_time;
-	u32 shutdown_time;
-};
+static unsigned int omap24xx_sleep_save[OMAP24XX_SLEEP_SAVE_SIZE];
 
-static struct omap2_oscillator oscillator = {
-	.startup_time = ULONG_MAX,
-	.shutdown_time = ULONG_MAX,
-};
-
-void omap_pm_setup_oscillator(u32 tstart, u32 tshut)
+void omap2_pm_idle(void)
 {
-	oscillator.startup_time = tstart;
-	oscillator.shutdown_time = tshut;
-}
-
-void omap_pm_get_oscillator(u32 *tstart, u32 *tshut)
-{
-	if (!tstart || !tshut)
+	local_irq_disable();
+	local_fiq_disable();
+	if (need_resched()) {
+		local_fiq_enable();
+		local_irq_enable();
 		return;
+	}
 
-	*tstart = oscillator.startup_time;
-	*tshut = oscillator.shutdown_time;
+	omap2_sram_idle();
+	local_fiq_enable();
+	local_irq_enable();
 }
-#endif
 
-static int __init _init_omap_device(char *name)
+static int omap2_pm_prepare(void)
 {
-	struct omap_hwmod *oh;
-	struct platform_device *pdev;
-
-	oh = omap_hwmod_lookup(name);
-	if (WARN(!oh, "%s: could not find omap_hwmod for %s\n",
-		 __func__, name))
-		return -ENODEV;
-
-	pdev = omap_device_build(oh->name, 0, oh, NULL, 0);
-	if (WARN(IS_ERR(pdev), "%s: could not build omap_device for %s\n",
-		 __func__, name))
-		return -ENODEV;
-
+	/* We cannot sleep in idle until we have resumed */
+	saved_idle = pm_idle;
+	pm_idle = NULL;
 	return 0;
 }
 
-/*
- * Build omap_devices for processors and bus.
- */
-static void __init omap2_init_processor_devices(void)
+static int omap2_pm_suspend(void)
 {
-	_init_omap_device("mpu");
-	if (omap3_has_iva())
-		_init_omap_device("iva");
-
-	if (cpu_is_omap44xx()) {
-		_init_omap_device("l3_main_1");
-		_init_omap_device("dsp");
-		_init_omap_device("iva");
-	} else {
-		_init_omap_device("l3_main");
-	}
-}
-
-int __init omap_pm_clkdms_setup(struct clockdomain *clkdm, void *unused)
-{
-	/* XXX The usecount test is racy */
-	if ((clkdm->flags & CLKDM_CAN_ENABLE_AUTO) &&
-	    !(clkdm->flags & CLKDM_MISSING_IDLE_REPORTING))
-		clkdm_allow_idle(clkdm);
-	else if (clkdm->flags & CLKDM_CAN_FORCE_SLEEP &&
-		 clkdm->usecount == 0)
-		clkdm_sleep(clkdm);
 	return 0;
 }
 
-/*
- * This API is to be called during init to set the various voltage
- * domains to the voltage as per the opp table. Typically we boot up
- * at the nominal voltage. So this function finds out the rate of
- * the clock associated with the voltage domain, finds out the correct
- * opp entry and sets the voltage domain to the voltage specified
- * in the opp entry
- */
-static int __init omap2_set_init_voltage(char *vdd_name, char *clk_name,
-					 const char *oh_name)
-{
-	struct voltagedomain *voltdm;
-	struct clk *clk;
-	struct opp *opp;
-	unsigned long freq, bootup_volt;
-	struct device *dev;
-
-	if (!vdd_name || !clk_name || !oh_name) {
-		pr_err("%s: invalid parameters\n", __func__);
-		goto exit;
-	}
-
-	if (!strncmp(oh_name, "mpu", 3))
-		/* 
-		 * All current OMAPs share voltage rail and clock
-		 * source, so CPU0 is used to represent the MPU-SS.
-		 */
-		dev = get_cpu_device(0);
-	else
-		dev = omap_device_get_by_hwmod_name(oh_name);
-
-	if (IS_ERR(dev)) {
-		pr_err("%s: Unable to get dev pointer for hwmod %s\n",
-			__func__, oh_name);
-		goto exit;
-	}
-
-	voltdm = voltdm_lookup(vdd_name);
-	if (!voltdm) {
-		pr_err("%s: unable to get vdd pointer for vdd_%s\n",
-			__func__, vdd_name);
-		goto exit;
-	}
-
-	clk =  clk_get(NULL, clk_name);
-	if (IS_ERR(clk)) {
-		pr_err("%s: unable to get clk %s\n", __func__, clk_name);
-		goto exit;
-	}
-
-	freq = clk_get_rate(clk);
-	clk_put(clk);
-
-	rcu_read_lock();
-	opp = opp_find_freq_ceil(dev, &freq);
-	if (IS_ERR(opp)) {
-		rcu_read_unlock();
-		pr_err("%s: unable to find boot up OPP for vdd_%s\n",
-			__func__, vdd_name);
-		goto exit;
-	}
-
-	bootup_volt = opp_get_voltage(opp);
-	rcu_read_unlock();
-	if (!bootup_volt) {
-		pr_err("%s: unable to find voltage corresponding to the bootup OPP for vdd_%s\n",
-		       __func__, vdd_name);
-		goto exit;
-	}
-
-	voltdm_scale(voltdm, bootup_volt);
-	return 0;
-
-exit:
-	pr_err("%s: unable to set vdd_%s\n", __func__, vdd_name);
-	return -EINVAL;
-}
-
-#ifdef CONFIG_SUSPEND
-static int omap_pm_enter(suspend_state_t suspend_state)
+static int omap2_pm_enter(suspend_state_t state)
 {
 	int ret = 0;
 
-	if (!omap_pm_suspend)
-		return -ENOENT; /* XXX doublecheck */
-
-	switch (suspend_state) {
+	switch (state)
+	{
 	case PM_SUSPEND_STANDBY:
 	case PM_SUSPEND_MEM:
-		ret = omap_pm_suspend();
+		ret = omap2_pm_suspend();
 		break;
 	default:
 		ret = -EINVAL;
@@ -216,97 +91,21 @@ static int omap_pm_enter(suspend_state_t suspend_state)
 	return ret;
 }
 
-static int omap_pm_begin(suspend_state_t state)
+static void omap2_pm_finish(void)
 {
-	cpu_idle_poll_ctrl(true);
-	if (cpu_is_omap34xx())
-		omap_prcm_irq_prepare();
-	return 0;
+	pm_idle = saved_idle;
 }
 
-static void omap_pm_end(void)
-{
-	cpu_idle_poll_ctrl(false);
-}
-
-static void omap_pm_finish(void)
-{
-	if (cpu_is_omap34xx())
-		omap_prcm_irq_complete();
-}
-
-static const struct platform_suspend_ops omap_pm_ops = {
-	.begin		= omap_pm_begin,
-	.end		= omap_pm_end,
-	.enter		= omap_pm_enter,
-	.finish		= omap_pm_finish,
+static struct platform_suspend_ops omap_pm_ops = {
+	.prepare	= omap2_pm_prepare,
+	.enter		= omap2_pm_enter,
+	.finish		= omap2_pm_finish,
 	.valid		= suspend_valid_only_mem,
 };
 
-#endif /* CONFIG_SUSPEND */
-
-static void __init omap3_init_voltages(void)
+static int __init omap2_pm_init(void)
 {
-	if (!cpu_is_omap34xx())
-		return;
-
-	omap2_set_init_voltage("mpu_iva", "dpll1_ck", "mpu");
-	omap2_set_init_voltage("core", "l3_ick", "l3_main");
-}
-
-static void __init omap4_init_voltages(void)
-{
-	if (!cpu_is_omap44xx())
-		return;
-
-	omap2_set_init_voltage("mpu", "dpll_mpu_ck", "mpu");
-	omap2_set_init_voltage("core", "l3_div_ck", "l3_main_1");
-	omap2_set_init_voltage("iva", "dpll_iva_m5x2_ck", "iva");
-}
-
-static inline void omap_init_cpufreq(void)
-{
-	struct platform_device_info devinfo = { .name = "omap-cpufreq", };
-	platform_device_register_full(&devinfo);
-}
-
-static int __init omap2_common_pm_init(void)
-{
-	if (!of_have_populated_dt())
-		omap2_init_processor_devices();
-	omap_pm_if_init();
-
 	return 0;
 }
-omap_postcore_initcall(omap2_common_pm_init);
 
-int __init omap2_common_pm_late_init(void)
-{
-	/*
-	 * In the case of DT, the PMIC and SR initialization will be done using
-	 * a completely different mechanism.
-	 * Disable this part if a DT blob is available.
-	 */
-	if (!of_have_populated_dt()) {
-
-		/* Init the voltage layer */
-		omap_pmic_late_init();
-		omap_voltage_late_init();
-
-		/* Initialize the voltages */
-		omap3_init_voltages();
-		omap4_init_voltages();
-
-		/* Smartreflex device init */
-		omap_devinit_smartreflex();
-
-		/* cpufreq dummy device instantiation */
-		omap_init_cpufreq();
-	}
-
-#ifdef CONFIG_SUSPEND
-	suspend_set_ops(&omap_pm_ops);
-#endif
-
-	return 0;
-}
+__initcall(omap2_pm_init);

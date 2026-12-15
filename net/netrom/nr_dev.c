@@ -19,8 +19,8 @@
 #include <linux/fcntl.h>
 #include <linux/in.h>
 #include <linux/if_ether.h>	/* For the statistics structure. */
-#include <linux/slab.h>
 
+#include <asm/system.h>
 #include <asm/uaccess.h>
 #include <asm/io.h>
 
@@ -97,7 +97,7 @@ static int nr_rebuild_header(struct sk_buff *skb)
 
 static int nr_header(struct sk_buff *skb, struct net_device *dev,
 		     unsigned short type,
-		     const void *daddr, const void *saddr, unsigned int len)
+		     const void *daddr, const void *saddr, unsigned len)
 {
 	unsigned char *buff = skb_push(skb, NR_NETWORK_LEN + NR_TRANSPORT_LEN);
 
@@ -169,7 +169,7 @@ static int nr_close(struct net_device *dev)
 	return 0;
 }
 
-static netdev_tx_t nr_xmit(struct sk_buff *skb, struct net_device *dev)
+static int nr_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct net_device_stats *stats = &dev->stats;
 	unsigned int len = skb->len;
@@ -177,13 +177,13 @@ static netdev_tx_t nr_xmit(struct sk_buff *skb, struct net_device *dev)
 	if (!nr_route_frame(skb, NULL)) {
 		kfree_skb(skb);
 		stats->tx_errors++;
-		return NETDEV_TX_OK;
+		return 0;
 	}
 
 	stats->tx_packets++;
 	stats->tx_bytes += len;
 
-	return NETDEV_TX_OK;
+	return 0;
 }
 
 static const struct header_ops nr_header_ops = {
