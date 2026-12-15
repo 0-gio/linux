@@ -38,15 +38,6 @@ struct pt_regs {
 	unsigned long cp0_status;
 	unsigned long hi;
 	unsigned long lo;
-#ifdef CONFIG_CPU_HAS_DSP_ASE
-	unsigned long ac1hi;
-	unsigned long ac1lo;
-	unsigned long ac2hi;
-	unsigned long ac2lo;
-	unsigned long ac3hi;
-	unsigned long ac3lo;
-	unsigned long dspctrl;
-#endif /* CONFIG_CPU_HAS_DSP_ASE */
 #ifdef CONFIG_CPU_HAS_SMARTMIPS
 	unsigned long acx;
 #endif
@@ -64,11 +55,6 @@ static inline unsigned long kernel_stack_pointer(struct pt_regs *regs)
 {
 	return regs->regs[31];
 }
-
-/*
- * Don't use asm-generic/ptrace.h it defines FP accessors that don't make
- * sense on MIPS.  We rather want an error if they get invoked.
- */
 
 static inline void instruction_pointer_set(struct pt_regs *regs,
                                            unsigned long val)
