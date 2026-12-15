@@ -24,20 +24,6 @@ config INPUT
 
 if INPUT
 
-config INPUT_FF_MEMLESS
-	tristate "Support for memoryless force-feedback devices"
-	default n
-	---help---
-	  Say Y here if you have memoryless force-feedback input device
-	  such as Logitech WingMan Force 3D, ThrustMaster FireStorm Dual
-	  Power 2, or similar. You will also need to enable hardware-specific
-	  driver.
-
-	  If unsure, say N.
-
-	  To compile this driver as a module, choose M here: the
-	  module will be called ff-memless.
-
 comment "Userland interfaces"
 
 config INPUT_MOUSEDEV
@@ -86,19 +72,6 @@ config INPUT_MOUSEDEV_SCREEN_Y
 	  it as a mouse then the mousedev driver needs to know the X window
 	  screen resolution you are using to correctly scale the data. If
 	  you're not using a digitizer, this value is ignored.
-
-config INPUT_MSP
-	tristate "Davinci MSP430 IR-Controller"
-	default n
-
-config INPUT_DIRECT_IR
-	tristate "Davinci direct IR-Controller via GPIO"
-	default n
-
-config INPUT_DIRECT_IR_GPIO
-    hex "GPIO used for direct IR"
-    depends on INPUT_DIRECT_IR
-    default 0
 
 config INPUT_JOYDEV
 	tristate "Joystick interface"

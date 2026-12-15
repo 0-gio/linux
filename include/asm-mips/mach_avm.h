@@ -1,10 +1,10 @@
 #ifndef _mach_avm_h_
 #define _mach_avm_h_
 
-#include <linux/autoconf.h>
 /*------------------------------------------------------------------------------------------*\
  * OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO 
 \*------------------------------------------------------------------------------------------*/
+#include <linux/config.h>
 #ifdef CONFIG_MIPS_OHIO
 
 /*------------------------------------------------------------------------------------------*\
@@ -21,7 +21,8 @@ enum _avm_clock_id {
     avm_clock_id_usb        = 0x04,
     avm_clock_id_dsp        = 0x08,
     avm_clock_id_vbus       = 0x10,
-    avm_clock_id_peripheral = 0x20
+    avm_clock_id_peripheral = 0x20,
+    avm_clock_id_vlynq      = 0x40
 };
 
 #include <asm/mips-boards/ohio_clk.h>
@@ -65,6 +66,8 @@ int avm_urlader_env_defrag(void);
  *         assigned official numbers, these ranges should be
  *         used in order to avoid conflicting with future assignments.
 \*------------------------------------------------------------------------------------------*/
+#define RCAPI_MAJOR             225
+/*--- kdsld_traffic = 226 ---*/
 #define AVM_DECT_IO_MAJOR	    227
 #define AVM_USERMAN_MAJOR	    228
 #define KDSLD_USERMAN_MAJOR	    229
@@ -84,7 +87,7 @@ int avm_urlader_env_defrag(void);
 #define AVM_POWER_MAJOR         252
 #define AVM_VINAX_MAJOR		    253
 #define AVM_HSK_MAJOR		    254
-#define AVM_NET_TRACE_MAJOR    255
+#define AVM_NET_TRACE_MAJOR	255
 
 /*------------------------------------------------------------------------------------------*\
  * zusaetzlich folgende:
@@ -229,7 +232,7 @@ int avm_urlader_env_defrag(void);
 #define AVM_POWER_MAJOR         252
 #define AVM_VINAX_MAJOR		    253
 #define AVM_HSK_MAJOR		    254
-#define AVM_NET_TRACE_MAJOR    255
+#define AVM_NET_TRACE_MAJOR	255
 
 /*------------------------------------------------------------------------------------------*\
  * zusaetzlich folgende:
@@ -315,8 +318,7 @@ enum _avm_clock_id {
     avm_clock_id_c55x       = 0x40,
     avm_clock_id_ephy       = 0x80,
     avm_clock_id_pci        = 0x100,
-    avm_clock_id_tdm        = 0x200,
-    avm_clock_id_systempll  = 0x400
+    avm_clock_id_tdm        = 0x200
 };
 
 #include <asm/mips-boards/ur8_clk.h>
@@ -377,10 +379,9 @@ int avm_urlader_env_defrag(void);
 #define AVM_AUDIO_MAJOR         250
 #define AVM_NEW_LED_MAJOR       251
 #define AVM_POWER_MAJOR         252
-#define AVM_NET_TRACE_MAJOR     255
 #define AVM_VINAX_MAJOR		    253
 #define AVM_HSK_MAJOR		    254
-#define AVM_ATH_EEPROM		    239
+#define AVM_NET_TRACE_MAJOR	255
 
 /*------------------------------------------------------------------------------------------*\
  * zusaetzlich folgende:
@@ -443,145 +444,7 @@ int avm_urlader_env_defrag(void);
 
 #endif /*--- #ifdef CONFIG_MIPS_OHIO ---*/
 
-/*------------------------------------------------------------------------------------------*\
- * IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS 
-\*------------------------------------------------------------------------------------------*/
-#ifdef CONFIG_MIPS_FUSIV
 
-#define default_ikan_lan_xtal    25000000
-#define default_ikan_vdsl_xtal   16328000
-
-
-enum _avm_clock_id {
-    avm_clock_id_non        =  0x00,
-    avm_clock_id_cpu        =  0x01, /*--- default: 500.000 MHz ---*/
-    avm_clock_id_system     =  0x02, /*--- default: 166.000 MHz ---*/
-    avm_clock_id_usb        =  0x04, /*--- default:  12.000 MHz ---*/
-    avm_clock_id_usb2       =  0x08, /*--- default: 480.000 MHz ---*/
-    avm_clock_id_21xx       =  0x10, /*--- default: 100.000 MHz ??? ---*/
-    avm_clock_id_ddr        =  0x20, /*--- default: 333.000 MHz ---*/
-    avm_clock_id_ephy       =  0x80, /*--- default: 125.000 MHz ---*/
-    avm_clock_id_pci        = 0x100, /*--- default:  33.000 MHz ---*/
-    avm_clock_id_pci66      = 0x200, /*--- default:  63.000 MHz ---*/
-    avm_clock_id_ap         = 0x400, /*--- default: 400.000 MHz ??? ---*/
-};
-
-#include <asm/mach-ikan_mips/ikan_clk.h>
-
-#define avm_get_clock               ikan_get_clock
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#define MAX_ENV_ENTRY               256
-#define FLASH_ENV_ENTRY_SIZE        64
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-char *avm_urlader_env_get_variable(int idx);
-char *avm_urlader_env_get_value_by_id(unsigned int id);
-char *avm_urlader_env_get_value(char *var);
-int avm_urlader_env_set_variable(char *var, char *val);
-int avm_urlader_env_unset_variable(char *var);
-int avm_urlader_env_defrag(void);
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#include <asm/mach-ikan_mips/hw_gpio.h>
-#include <asm/mach-ikan_mips/ikan_gpio.h>
-
-#define avm_gpio_init                   ikan_gpio_init
-#define avm_gpio_ctrl                   ikan_gpio_ctrl
-#define avm_gpio_request_irq            ikan_gpio_request_irq
-#define avm_gpio_enable_irq             ikan_gpio_enable_irq
-#define avm_gpio_disable_irq            ikan_gpio_disable_irq
-#define avm_read_irq_gpio               ikan_read_irq_gpio
-#define avm_gpio_set_delayed_irq_mode   ikan_gpio_set_delayed_irq_mode
-#define avm_gpio_out_bit                ikan_gpio_out_bit
-#define avm_gpio_in_bit                 ikan_gpio_in_bit
-#define avm_gpio_in_value               ikan_gpio_in_value
-#define avm_gpio_set_bitmask            ikan_gpio_set_bitmask
-
-/*------------------------------------------------------------------------------------------*\
- * 240-254 char	LOCAL/EXPERIMENTAL USE
- * 240-254 block	LOCAL/EXPERIMENTAL USE
- *         Allocated for local/experimental use.  For devices not
- *         assigned official numbers, these ranges should be
- *         used in order to avoid conflicting with future assignments.
-\*------------------------------------------------------------------------------------------*/
-#define AVM_DECT_IO_MAJOR	    227
-#define AVM_USERMAN_MAJOR	    228
-#define KDSLD_USERMAN_MAJOR	    229
-#define AVM_TIATM_MAJOR         230
-#define TFFS_MAJOR              240
-#define AVM_EVENT_MAJOR         241
-#define WATCHDOG_MAJOR          242
-#define KDSLD_MAJOR             243
-#define KDSLDPTRACE_MAJOR       244
-#define UBIK_MAJOR              245
-#define DEBUG_TRACE_MAJOR       246
-#define AVM_LED_MAJOR           247
-#define AVM_I2C_MAJOR           248
-#define YAFFS                   249
-#define AVM_AUDIO_MAJOR         250
-#define AVM_NEW_LED_MAJOR       251
-#define AVM_POWER_MAJOR         252
-#define AVM_NET_TRACE_MAJOR     255
-#define AVM_VINAX_MAJOR		    253
-#define AVM_HSK_MAJOR		    254
-#define AVM_ATH_EEPROM		    239
-
-/*------------------------------------------------------------------------------------------*\
- * zusaetzlich folgende:
- *
- * 207 char	Compaq ProLiant health feature indicate
- * 220 char	Myricom Myrinet "GM" board
- * 224 char	A2232 serial card
- * 225 char	A2232 serial card (alternate devices)
- * 227 char	IBM 3270 terminal Unix tty access
- * 228 char	IBM 3270 terminal block-mode access
- * 229 char	IBM iSeries virtual console
- * 230 char	IBM iSeries virtual tape
- *
-\*------------------------------------------------------------------------------------------*/
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-/*--- #include <asm/mips-boards/ur8_power.h> ---*/
-
-/*--- #define avm_power_down_init               ur8_power_down_init ---*/
-/*--- #define avm_put_device_into_power_down    ur8_put_device_into_power_down ---*/
-/*--- #define avm_take_device_out_of_power_down ur8_take_device_out_of_power_down ---*/
-/*--- #define avm_register_power_down_gpio      ur8_register_power_down_gpio ---*/
-/*--- #define avm_release_power_down_gpio       ur8_release_power_down_gpio ---*/
-/*--- #define avm_power_down_status             ur8_power_down_status ---*/
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-/*--- #include <asm/mach-ur8/hw_reset.h> ---*/
-/*--- #include <asm/mips-boards/ur8_reset.h> ---*/
-
-/*--- #define avm_reset_init                      ur8_reset_init ---*/
-/*--- #define avm_take_device_out_of_reset        ur8_take_device_out_of_reset ---*/
-/*--- #define avm_put_device_into_reset           ur8_put_device_into_reset ---*/
-/*--- #define avm_reset_device                    ur8_reset_device ---*/
-/*--- #define avm_reset_status                    ur8_reset_status ---*/
-/*--- #define avm_register_reset_gpio		        ur8_register_reset_gpio ---*/
-/*--- #define avm_release_reset_gpio		        ur8_release_reset_gpio ---*/
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-/*--- #include <asm/mips-boards/ur8int.h> ---*/
-
-/*--- #define avm_int_init                        ur8int_init ---*/
-/*--- #define avm_int_set_type                    ur8int_set_type ---*/
-/*--- #define avm_int_ctrl_irq_pacing_setup       ur8int_ctrl_irq_pacing_setup ---*/
-/*--- #define avm_int_ctrl_irq_pacing_register    ur8int_ctrl_irq_pacing_register ---*/
-/*--- #define avm_int_ctrl_irq_pacing_unregister  ur8int_ctrl_irq_pacing_unregister ---*/
-/*--- #define avm_int_ctrl_irq_pacing_set         ur8int_ctrl_irq_pacing_set ---*/
-/*--- #define avm_nsec_timer                      ur8_nsec_timer ---*/
-
-
-#endif /*--- #ifdef CONFIG_MIPS_FUSIV ---*/
 
 
 #endif /*--- #ifndef _mach_avm_h_ ---*/

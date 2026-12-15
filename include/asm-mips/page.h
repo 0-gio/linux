@@ -9,10 +9,13 @@
 #ifndef _ASM_PAGE_H
 #define _ASM_PAGE_H
 
+#include <linux/config.h>
 
 #ifdef __KERNEL__
 
 #include <spaces.h>
+
+#endif
 
 /*
  * PAGE_SHIFT determines the page size
@@ -32,9 +35,9 @@
 #define PAGE_SIZE	(1UL << PAGE_SHIFT)
 #define PAGE_MASK       (~((1 << PAGE_SHIFT) - 1))
 
-#ifndef __ASSEMBLY__
 
-#include <asm/cpu-features.h>
+#ifdef __KERNEL__
+#ifndef __ASSEMBLY__
 
 extern void clear_page(void * page);
 extern void copy_page(void * to, void * from);
@@ -50,23 +53,22 @@ static inline unsigned long pages_do_alias(unsigned long addr1,
 struct page;
 
 static inline void clear_user_page(void *addr, unsigned long vaddr,
-	struct page *page __attribute__((unused)))
+	struct page *page)
 {
 	extern void (*flush_data_cache_page)(unsigned long addr);
 
 	clear_page(addr);
-	if (pages_do_alias((unsigned long) addr, vaddr & PAGE_MASK))
+	if (pages_do_alias((unsigned long) addr, vaddr))
 		flush_data_cache_page((unsigned long)addr);
 }
 
 static inline void copy_user_page(void *vto, void *vfrom, unsigned long vaddr,
-	struct page *to __attribute__((unused)))
+	struct page *to)
 {
 	extern void (*flush_data_cache_page)(unsigned long addr);
 
 	copy_page(vto, vfrom);
-	if (!cpu_has_ic_fills_f_dc ||
-	    pages_do_alias((unsigned long)vto, vaddr & PAGE_MASK))
+	if (pages_do_alias((unsigned long)vto, vaddr))
 		flush_data_cache_page((unsigned long)vto);
 }
 
@@ -77,57 +79,43 @@ static inline void copy_user_page(void *vto, void *vfrom, unsigned long vaddr,
   #ifdef CONFIG_CPU_MIPS32
     typedef struct { unsigned long pte_low, pte_high; } pte_t;
     #define pte_val(x)    ((x).pte_low | ((unsigned long long)(x).pte_high << 32))
-    #define __pte(x)      ({ pte_t __pte = {(x), (x) >> 32}; __pte; })
   #else
      typedef struct { unsigned long long pte; } pte_t;
      #define pte_val(x)	((x).pte)
-     #define __pte(x)	((pte_t) { (x) } )
   #endif
 #else
 typedef struct { unsigned long pte; } pte_t;
 #define pte_val(x)	((x).pte)
-#define __pte(x)	((pte_t) { (x) } )
 #endif
-
-/*
- * For 3-level pagetables we defines these ourselves, for 2-level the
- * definitions are supplied by <asm-generic/pgtable-nopmd.h>.
- */
-#ifdef CONFIG_64BIT
 
 typedef struct { unsigned long pmd; } pmd_t;
-#define pmd_val(x)	((x).pmd)
-#define __pmd(x)	((pmd_t) { (x) } )
-
-#endif
-
-/*
- * Right now we don't support 4-level pagetables, so all pud-related
- * definitions come from <asm-generic/pgtable-nopud.h>.
- */
-
-/*
- * Finall the top of the hierarchy, the pgd
- */
 typedef struct { unsigned long pgd; } pgd_t;
-#define pgd_val(x)	((x).pgd)
-#define __pgd(x)	((pgd_t) { (x) } )
-
-/*
- * Manipulate page protection bits
- */
 typedef struct { unsigned long pgprot; } pgprot_t;
+
+#define pmd_val(x)	((x).pmd)
+#define pgd_val(x)	((x).pgd)
 #define pgprot_val(x)	((x).pgprot)
+
+#define ptep_buddy(x)	((pte_t *)((unsigned long)(x) ^ sizeof(pte_t)))
+
+#define __pte(x)	((pte_t) { (x) } )
+#define __pmd(x)	((pmd_t) { (x) } )
+#define __pgd(x)	((pgd_t) { (x) } )
 #define __pgprot(x)	((pgprot_t) { (x) } )
 
-/*
- * On R4000-style MMUs where a TLB entry is mapping a adjacent even / odd
- * pair of pages we only have a single global bit per pair of pages.  When
- * writing to the TLB make sure we always have the bit set for both pages
- * or none.  This macro is used to access the `buddy' of the pte we're just
- * working on.
- */
-#define ptep_buddy(x)	((pte_t *)((unsigned long)(x) ^ sizeof(pte_t)))
+/* Pure 2^n version of get_order */
+static __inline__ int get_order(unsigned long size)
+{
+	int order;
+
+	size = (size-1) >> (PAGE_SHIFT-1);
+	order = -1;
+	do {
+		size >>= 1;
+		order++;
+	} while (size);
+	return order;
+}
 
 #endif /* !__ASSEMBLY__ */
 
@@ -139,32 +127,18 @@ typedef struct { unsigned long pgprot; } pgprot_t;
 
 #define pfn_to_kaddr(pfn)	__va((pfn) << PAGE_SHIFT)
 
-#ifdef CONFIG_FLATMEM
-
-/*------------------------------------------------------------------------------------------*\
- * AVM Speicher spaar Hack
-\*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_UR8)
-#define pfn_valid(pfn)		((pfn >= (CONFIG_MIPS_UR8_PHY_MEMSTART >> PAGE_SHIFT)) && ((pfn) < max_mapnr))
-#else /*--- #if defined(CONFIG_MIPS_UR8) ---*/
+#ifndef CONFIG_NEED_MULTIPLE_NODES
+#define pfn_to_page(pfn)	(mem_map + (pfn))
+#define page_to_pfn(page)	((unsigned long)((page) - mem_map))
+#ifdef CONFIG_MIPS_OHIO
+#define pfn_valid(pfn)		(((pfn) < max_mapnr) && ((pfn) >= (CONFIG_MIPS_OHIO_PHY_MEMSTART >> PAGE_SHIFT)))
+#elif CONFIG_MIPS_AR7
+#define pfn_valid(pfn)		(((pfn) < max_mapnr) && ((pfn) >= (CONFIG_MIPS_AR7_PHY_MEMSTART >> PAGE_SHIFT)))
+#elif CONFIG_MIPS_UR8
+#define pfn_valid(pfn)		(((pfn) < max_mapnr) && ((pfn) >= (CONFIG_MIPS_UR8_PHY_MEMSTART >> PAGE_SHIFT)))
+#else /*--- #ifdef CONFIG_MIPS_OHIO ---*/
 #define pfn_valid(pfn)		((pfn) < max_mapnr)
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_UR8) ---*/
-
-#elif defined(CONFIG_SPARSEMEM)
-
-/* pfn_valid is defined in linux/mmzone.h */
-
-#elif defined(CONFIG_NEED_MULTIPLE_NODES)
-
-#define pfn_valid(pfn)							\
-({									\
-	unsigned long __pfn = (pfn);					\
-	int __n = pfn_to_nid(__pfn);					\
-	((__n >= 0) ? (__pfn < NODE_DATA(__n)->node_start_pfn +		\
-	                       NODE_DATA(__n)->node_spanned_pages)	\
-	            : 0);						\
-})
-
+#endif /*--- #else ---*/ /*--- #ifdef CONFIG_MIPS_OHIO ---*/
 #endif
 
 #define virt_to_page(kaddr)	pfn_to_page(__pa(kaddr) >> PAGE_SHIFT)
@@ -173,25 +147,13 @@ typedef struct { unsigned long pgprot; } pgprot_t;
 #define VM_DATA_DEFAULT_FLAGS	(VM_READ | VM_WRITE | VM_EXEC | \
 				 VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC)
 
-#ifdef CONFIG_PAX_PAGEEXEC
-#ifdef CONFIG_PAX_MPROTECT
-#define __VM_STACK_FLAGS (((current->mm->pax_flags & MF_PAX_MPROTECT)?0:VM_MAYEXEC) | \
-			  ((current->mm->pax_flags & MF_PAX_PAGEEXEC)?0:VM_EXEC))
-#else
-#define __VM_STACK_FLAGS (VM_MAYEXEC | ((current->mm->pax_flags & MF_PAX_PAGEEXEC)?0:VM_EXEC))
-#endif
-#endif
-
 #define UNCAC_ADDR(addr)	((addr) - PAGE_OFFSET + UNCAC_BASE)
 #define CAC_ADDR(addr)		((addr) - UNCAC_BASE + PAGE_OFFSET)
+
+#endif /* defined (__KERNEL__) */
 
 #ifdef CONFIG_LIMITED_DMA
 #define WANT_PAGE_VIRTUAL
 #endif
-
-#include <asm-generic/memory_model.h>
-#include <asm-generic/page.h>
-
-#endif /* defined (__KERNEL__) */
 
 #endif /* _ASM_PAGE_H */

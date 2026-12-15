@@ -1,4 +1,6 @@
 /*
+ * arch/ppc/platforms/ebony.h
+ *
  * Ebony board definitions
  *
  * Matt Porter <mporter@mvista.com>
@@ -15,14 +17,15 @@
 #ifndef __ASM_EBONY_H__
 #define __ASM_EBONY_H__
 
+#include <linux/config.h>
 #include <platforms/4xx/ibm440gp.h>
 
 /* F/W TLB mapping used in bootloader glue to reset EMAC */
 #define PPC44x_EMAC0_MR0	0xE0000800
 
 /* Where to find the MAC info */
-#define OPENBIOS_MAC_BASE	0xfffffe0c
-#define OPENBIOS_MAC_OFFSET	0x0c
+#define EBONY_OPENBIOS_MAC_BASE   0xfffffe0c
+#define EBONY_OPENBIOS_MAC_OFFSET 0x0c
 
 /* Default clock rates for Rev. B and Rev. C silicon */
 #define EBONY_440GP_RB_SYSCLK	33000000

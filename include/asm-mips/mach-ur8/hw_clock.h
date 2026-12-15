@@ -102,14 +102,7 @@ union _ur8_clock_cfg {
         unsigned int reserved0 : 1;
         unsigned int c55ss_div_sel : 5;
         unsigned int sys_asyc_clk_sel : 1;
-        /*--------------------------------------------------------------------------------*\
-        0: dslss_clk_360mhz, 1: mips_clk_360mhz,  2: c55ss_clk_256mhz, 3: grpe_clk_156mhz
-        4: grpf_78mhz,       5: pll_clk_360mhz,   6: pll_clk_360mhz,   7: pll_clk_256mhz
-        8: vbuspll_hfclki,   9: ephypll_hfclki,   A: mcspplll_hclki,   B: filter_clock_debug
-        C: user_clk_debug
-        \*--------------------------------------------------------------------------------*/
-        unsigned int clk_debug_outsel : 4;  
-        unsigned int clk_debug_outdiv : 1;  /*--- set: output divide by 4 ---*/
+        unsigned int clk_debug_out : 5;
         unsigned int reserved1 : 3;
     } Bits;
     volatile unsigned int Register;

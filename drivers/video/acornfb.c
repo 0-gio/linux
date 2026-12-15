@@ -17,6 +17,7 @@
  *  - Blanking 8bpp displays with VIDC
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
@@ -25,7 +26,7 @@
 #include <linux/slab.h>
 #include <linux/init.h>
 #include <linux/fb.h>
-#include <linux/platform_device.h>
+#include <linux/device.h>
 #include <linux/dma-mapping.h>
 
 #include <asm/hardware.h>
@@ -882,7 +883,7 @@ acornfb_pan_display(struct fb_var_screeninfo *var, struct fb_info *info)
  * Note that we are entered with the kernel locked.
  */
 static int
-acornfb_mmap(struct fb_info *info, struct vm_area_struct *vma)
+acornfb_mmap(struct fb_info *info, struct file *file, struct vm_area_struct *vma)
 {
 	unsigned long off, start;
 	u32 len;
@@ -925,6 +926,7 @@ static struct fb_ops acornfb_ops = {
 	.fb_copyarea	= cfb_copyarea,
 	.fb_imageblit	= cfb_imageblit,
 	.fb_mmap	= acornfb_mmap,
+	.fb_cursor	= soft_cursor,
 };
 
 /*
@@ -1268,7 +1270,7 @@ free_unused_pages(unsigned int virtual_start, unsigned int virtual_end)
 		 */
 		page = virt_to_page(virtual_start);
 		ClearPageReserved(page);
-		init_page_count(page);
+		set_page_count(page, 1);
 		free_page(virtual_start);
 
 		virtual_start += PAGE_SIZE;
@@ -1278,7 +1280,7 @@ free_unused_pages(unsigned int virtual_start, unsigned int virtual_end)
 	printk("acornfb: freed %dK memory\n", mb_freed);
 }
 
-static int __init acornfb_probe(struct platform_device *dev)
+static int __init acornfb_probe(struct device *dev)
 {
 	unsigned long size;
 	u_int h_sync, v_sync;
@@ -1291,7 +1293,7 @@ static int __init acornfb_probe(struct platform_device *dev)
 
 	acornfb_init_fbinfo();
 
-	current_par.dev = &dev->dev;
+	current_par.dev = dev;
 
 	if (current_par.montype == -1)
 		current_par.montype = acornfb_detect_monitortype();
@@ -1307,7 +1309,7 @@ static int __init acornfb_probe(struct platform_device *dev)
 	/*
 	 * Try to select a suitable default mode
 	 */
-	for (i = 0; i < ARRAY_SIZE(modedb); i++) {
+	for (i = 0; i < sizeof(modedb) / sizeof(*modedb); i++) {
 		unsigned long hs;
 
 		hs = modedb[i].refresh *
@@ -1379,7 +1381,7 @@ static int __init acornfb_probe(struct platform_device *dev)
 	 */
 	free_unused_pages(PAGE_OFFSET + size, PAGE_OFFSET + MAX_SIZE);
 #endif
-
+	
 	fb_info.fix.smem_len = size;
 	current_par.palette_size   = VIDC_PALETTE_SIZE;
 
@@ -1390,7 +1392,7 @@ static int __init acornfb_probe(struct platform_device *dev)
 	 */
 	do {
 		rc = fb_find_mode(&fb_info.var, &fb_info, NULL, modedb,
-				 ARRAY_SIZE(modedb),
+				 sizeof(modedb) / sizeof(*modedb),
 				 &acornfb_default_mode, DEFAULT_BPP);
 		/*
 		 * If we found an exact match, all ok.
@@ -1407,7 +1409,7 @@ static int __init acornfb_probe(struct platform_device *dev)
 			break;
 
 		rc = fb_find_mode(&fb_info.var, &fb_info, NULL, modedb,
-				 ARRAY_SIZE(modedb),
+				 sizeof(modedb) / sizeof(*modedb),
 				 &acornfb_default_mode, DEFAULT_BPP);
 		if (rc)
 			break;
@@ -1452,16 +1454,15 @@ static int __init acornfb_probe(struct platform_device *dev)
 	return 0;
 }
 
-static struct platform_driver acornfb_driver = {
+static struct device_driver acornfb_driver = {
+	.name	= "acornfb",
+	.bus	= &platform_bus_type,
 	.probe	= acornfb_probe,
-	.driver	= {
-		.name	= "acornfb",
-	},
 };
 
 static int __init acornfb_init(void)
 {
-	return platform_driver_register(&acornfb_driver);
+	return driver_register(&acornfb_driver);
 }
 
 module_init(acornfb_init);

@@ -1,4 +1,7 @@
-Document about softnet driver issues
+Documents about softnet driver issues in general can be found
+at:
+
+	http://www.firstfloor.org/~andi/softnet/
 
 Transmit path guidelines:
 
@@ -37,7 +40,7 @@ Transmit path guidelines:
 		...
 	}
 
-   And then at the end of your TX reclamation event handling:
+   And then at the end of your TX reclaimation event handling:
 
 	if (netif_queue_stopped(dp->dev) &&
             TX_BUFFS_AVAIL(dp) > (MAX_SKB_FRAGS + 1))

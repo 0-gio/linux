@@ -12,13 +12,15 @@
 #ifndef _ASMARM_TIMEX_H
 #define _ASMARM_TIMEX_H
 
+typedef unsigned long cycles_t; /*--- muss vor dem include definiert sein, da das include ggf. get_cycles definiert ---*/
+
 #include <asm/arch/timex.h>
 
-typedef unsigned long cycles_t;
-
+#ifndef _DEF_GET_CYCLES_
 static inline cycles_t get_cycles (void)
 {
 	return 0;
 }
+#endif /*--- #ifndef _DEF_GET_CYCLES_ ---*/
 
 #endif

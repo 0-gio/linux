@@ -1,4 +1,6 @@
 /*
+ * arch/ppc/boot/common/util.S
+ *
  * Useful bootup functions, which are more easily done in asm than C.
  *
  * NOTE:  Be very very careful about the registers you use here.
@@ -232,8 +234,7 @@ udelay:
  * First, flush the data cache in case it was enabled and may be
  * holding instructions for copy back.
  */
-        .globl flush_instruction_cache
-flush_instruction_cache:        
+_GLOBAL(flush_instruction_cache)
 	mflr	r6
 	bl	flush_data_cache
 
@@ -251,7 +252,7 @@ flush_instruction_cache:
 1:	dcbf	r0,r3			# Flush the data cache
 	icbi	r0,r3			# Invalidate the instruction cache
 	addi	r3,r3,0x10		# Increment by one cache line
-	cmplw	cr0,r3,r4		# Are we at the end yet?
+	cmplwi	cr0,r3,r4		# Are we at the end yet?
 	blt	1b			# No, keep flushing and invalidating
 #else
 	/* Enable, invalidate and then disable the L1 icache/dcache. */
@@ -278,8 +279,7 @@ flush_instruction_cache:
  * Flush data cache
  * Do this by just reading lots of stuff into the cache.
  */
-        .globl flush_data_cache
-flush_data_cache:       
+_GLOBAL(flush_data_cache)
 	lis	r3,cache_flush_buffer@h
 	ori	r3,r3,cache_flush_buffer@l
 	li	r4,NUM_CACHE_LINES

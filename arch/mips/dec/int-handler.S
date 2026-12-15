@@ -2,9 +2,9 @@
  * arch/mips/dec/int-handler.S
  *
  * Copyright (C) 1995, 1996, 1997 Paul M. Antoine and Harald Koerfgen
- * Copyright (C) 2000, 2001, 2002, 2003, 2005  Maciej W. Rozycki
+ * Copyright (C) 2000, 2001, 2002, 2003  Maciej W. Rozycki
  *
- * Written by Ralf Baechle and Andreas Busse, modified for DECstation
+ * Written by Ralf Baechle and Andreas Busse, modified for DECStation
  * support by Paul Antoine and Harald Koerfgen.
  *
  * completly rewritten:
@@ -13,12 +13,12 @@
  * Rewritten extensively for controller-driven IRQ support
  * by Maciej W. Rozycki.
  */
-
-#include <asm/addrspace.h>
+#include <linux/config.h>
 #include <asm/asm.h>
-#include <asm/mipsregs.h>
 #include <asm/regdef.h>
+#include <asm/mipsregs.h>
 #include <asm/stackframe.h>
+#include <asm/addrspace.h>
 
 #include <asm/dec/interrupts.h>
 #include <asm/dec/ioasic_addrs.h>
@@ -28,14 +28,11 @@
 #include <asm/dec/kn02xa.h>
 #include <asm/dec/kn03.h>
 
-#define KN02_CSR_BASE		CKSEG1ADDR(KN02_SLOT_BASE + KN02_CSR)
-#define KN02XA_IOASIC_BASE	CKSEG1ADDR(KN02XA_SLOT_BASE + IOASIC_IOCTL)
-#define KN03_IOASIC_BASE	CKSEG1ADDR(KN03_SLOT_BASE + IOASIC_IOCTL)
 
 		.text
 		.set	noreorder
 /*
- * plat_irq_dispatch: Interrupt handler for DECstations
+ * decstation_handle_int: Interrupt handler for DECStations
  *
  * We follow the model in the Indy interrupt code by David Miller, where he
  * says: a lot of complication here is taken away because:
@@ -51,7 +48,7 @@
  * 3) Linux only thinks in terms of all IRQs on or all IRQs
  *    off, nothing in between like BSD spl() brain-damage.
  *
- * Furthermore, the IRQs on the DECstations look basically (barring
+ * Furthermore, the IRQs on the DECStations look basically (barring
  * software IRQs which we don't use at all) like...
  *
  * DS2100/3100's, aka kn01, aka Pmax:
@@ -64,7 +61,7 @@
  *             3        Lance Ethernet
  *             4        DZ11 serial
  *             5        RTC
- *             6        Memory Controller & Video
+ *             6        Memory Controller
  *             7        FPU
  *
  * DS5000/200, aka kn02, aka 3max:
@@ -124,7 +121,11 @@
  * just take another exception, big deal.
  */
 		.align	5
-		NESTED(plat_irq_dispatch, PT_SIZE, ra)
+		NESTED(decstation_handle_int, PT_SIZE, ra)
+		.set	noat
+		SAVE_ALL
+		CLI				# TEST: interrupts should be off
+		.set	at
 		.set	noreorder
 
 		/*
@@ -132,7 +133,7 @@
 		 */
 		mfc0	t0,CP0_CAUSE		# get pending interrupts
 		mfc0	t1,CP0_STATUS
-#ifdef CONFIG_32BIT
+#ifdef CONFIG_MIPS32
 		lw	t2,cpu_fpu_mask
 #endif
 		andi	t0,ST0_IM		# CAUSE.CE may be non-zero!
@@ -140,7 +141,7 @@
 
 		beqz	t0,spurious
 
-#ifdef CONFIG_32BIT
+#ifdef CONFIG_MIPS32
 		 and	t2,t0
 		bnez	t2,fpu			# handle FPU immediately
 #endif
@@ -264,23 +265,22 @@
 		 srlv	t3,t1,t2
 
 handle_it:
-		LONG_L	s0, TI_REGS($28)
-		LONG_S	sp, TI_REGS($28)
-		PTR_LA	ra, ret_from_irq
-		j	do_IRQ
+		jal	do_IRQ
+		 move	a1,sp
+
+		j	ret_from_irq
 		 nop
 
-#ifdef CONFIG_32BIT
+#ifdef CONFIG_MIPS32
 fpu:
 		j	handle_fpe_int
 		 nop
 #endif
 
 spurious:
-		PTR_LA	ra, _ret_from_irq
 		j	spurious_interrupt
 		 nop
-		END(plat_irq_dispatch)
+		END(decstation_handle_int)
 
 /*
  * Generic unimplemented interrupt routines -- cpu_mask_nr_tbl

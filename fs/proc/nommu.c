@@ -33,14 +33,18 @@
 #include "internal.h"
 
 /*
- * display a single VMA to a sequenced file
+ * display a list of all the VMAs the kernel knows about
+ * - nommu kernals have a single flat list
  */
-int nommu_vma_show(struct seq_file *m, struct vm_area_struct *vma)
+static int nommu_vma_list_show(struct seq_file *m, void *v)
 {
+	struct vm_area_struct *vma;
 	unsigned long ino = 0;
 	struct file *file;
 	dev_t dev = 0;
 	int flags, len;
+
+	vma = rb_entry((struct rb_node *) v, struct vm_area_struct, vm_rb);
 
 	flags = vma->vm_flags;
 	file = vma->vm_file;
@@ -74,18 +78,6 @@ int nommu_vma_show(struct seq_file *m, struct vm_area_struct *vma)
 	return 0;
 }
 
-/*
- * display a list of all the VMAs the kernel knows about
- * - nommu kernals have a single flat list
- */
-static int nommu_vma_list_show(struct seq_file *m, void *v)
-{
-	struct vm_area_struct *vma;
-
-	vma = rb_entry((struct rb_node *) v, struct vm_area_struct, vm_rb);
-	return nommu_vma_show(m, vma);
-}
-
 static void *nommu_vma_list_start(struct seq_file *m, loff_t *_pos)
 {
 	struct rb_node *_rb;
@@ -99,7 +91,6 @@ static void *nommu_vma_list_start(struct seq_file *m, loff_t *_pos)
 			next = _rb;
 			break;
 		}
-		pos--;
 	}
 
 	return next;

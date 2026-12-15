@@ -3,7 +3,7 @@
 
 #include <asm/arch/irq.h>
 
-static inline int irq_canonicalize(int irq)
+extern __inline__ int irq_canonicalize(int irq)
 {  
   return irq; 
 }

@@ -1,5 +1,5 @@
 /*
- * linux/arch/i386/kernel/ldt.c
+ * linux/kernel/ldt.c
  *
  * Copyright (C) 1992 Krishna Balasubramanian and Linus Torvalds
  * Copyright (C) 1999 Ingo Molnar <mingo@redhat.com>
@@ -18,10 +18,6 @@
 #include <asm/system.h>
 #include <asm/ldt.h>
 #include <asm/desc.h>
-#include <asm/mmu_context.h>
-
-const struct desc_struct default_ldt[] = { { 0, 0 }, { 0, 0 }, { 0, 0 },
-		{ 0, 0 }, { 0, 0 } };
 
 #ifdef CONFIG_SMP /* avoids "defined but not used" warnig */
 static void flush_ldt(void *null)
@@ -106,22 +102,6 @@ int init_new_context(struct task_struct *tsk, struct mm_struct *mm)
 		retval = copy_ldt(&mm->context, &old_mm->context);
 		up(&old_mm->context.sem);
 	}
-
-	if (tsk == current) {
-		mm->context.vdso = ~0UL;
-
-#if defined(CONFIG_PAX_PAGEEXEC) || defined(CONFIG_PAX_SEGMEXEC)
-		mm->context.user_cs_base = 0UL;
-		mm->context.user_cs_limit = ~0UL;
-
-#if defined(CONFIG_PAX_PAGEEXEC) && defined(CONFIG_SMP)
-		cpus_clear(mm->context.cpu_user_cs_mask);
-#endif
-
-#endif
-
-	}
-
 	return retval;
 }
 
@@ -179,11 +159,11 @@ static int read_default_ldt(void __user * ptr, unsigned long bytecount)
 {
 	int err;
 	unsigned long size;
-	const void *address;
+	void *address;
 
 	err = 0;
 	address = &default_ldt[0];
-	size = sizeof default_ldt;
+	size = 5*sizeof(struct desc_struct);
 	if (size > bytecount)
 		size = bytecount;
 
@@ -197,7 +177,7 @@ static int read_default_ldt(void __user * ptr, unsigned long bytecount)
 static int write_ldt(void __user * ptr, unsigned long bytecount, int oldmode)
 {
 	struct mm_struct * mm = current->mm;
-	__u32 entry_1, entry_2;
+	__u32 entry_1, entry_2, *lp;
 	int error;
 	struct user_desc ldt_info;
 
@@ -225,6 +205,8 @@ static int write_ldt(void __user * ptr, unsigned long bytecount, int oldmode)
 			goto out_unlock;
 	}
 
+	lp = (__u32 *) ((ldt_info.entry_number << 3) + (char *) mm->context.ldt);
+
    	/* Allow LDTs to be cleared by the user. */
    	if (ldt_info.base_addr == 0 && ldt_info.limit == 0) {
 		if (oldmode || LDT_empty(&ldt_info)) {
@@ -234,13 +216,6 @@ static int write_ldt(void __user * ptr, unsigned long bytecount, int oldmode)
 		}
 	}
 
-#ifdef CONFIG_PAX_SEGMEXEC
-	if ((mm->pax_flags & MF_PAX_SEGMEXEC) && (ldt_info.contents & MODIFY_LDT_CONTENTS_CODE)) {
-		error = -EINVAL;
-		goto out_unlock;
-	}
-#endif
-
 	entry_1 = LDT_entry_a(&ldt_info);
 	entry_2 = LDT_entry_b(&ldt_info);
 	if (oldmode)
@@ -248,7 +223,8 @@ static int write_ldt(void __user * ptr, unsigned long bytecount, int oldmode)
 
 	/* Install the new entry ...  */
 install:
-	write_ldt_entry(mm->context.ldt, ldt_info.entry_number, entry_1, entry_2);
+	*lp	= entry_1;
+	*(lp+1)	= entry_2;
 	error = 0;
 
 out_unlock:

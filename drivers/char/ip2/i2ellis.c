@@ -106,7 +106,9 @@ iiEllisInit(void)
 static void
 iiEllisCleanup(void)
 {
-	kfree(pDelayTimer);
+	if ( pDelayTimer != NULL ) {
+		kfree ( pDelayTimer );
+	}
 }
 
 //******************************************************************************

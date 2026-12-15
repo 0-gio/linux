@@ -1,5 +1,5 @@
 /*
- * linux/ipc/msgutil.c
+ * linux/ipc/util.c
  * Copyright (C) 1999, 2004 Manfred Spraul
  *
  * This file is released under GNU General Public Licence version 2 or

@@ -175,7 +175,7 @@ struct linux_nodeops {
 };
 
 /* More fun PROM structures for device probing. */
-#define PROMREG_MAX     24
+#define PROMREG_MAX     16
 #define PROMVADDR_MAX   16
 #define PROMINTR_MAX    15
 
@@ -186,8 +186,8 @@ struct linux_prom_registers {
 };
 
 struct linux_prom64_registers {
-	unsigned long phys_addr;
-	unsigned long reg_size;
+	long phys_addr;
+	long reg_size;
 };
 
 struct linux_prom_irqs {

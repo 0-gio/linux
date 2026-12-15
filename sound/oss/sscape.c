@@ -1,5 +1,5 @@
 /*
- * sound/oss/sscape.c
+ * sound/sscape.c
  *
  * Low level driver for Ensoniq SoundScape
  *

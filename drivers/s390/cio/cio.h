@@ -1,9 +1,6 @@
 #ifndef S390_CIO_H
 #define S390_CIO_H
 
-#include "schid.h"
-#include <linux/mutex.h>
-
 /*
  * where we put the ssd info
  */
@@ -86,9 +83,9 @@ struct orb {
 
 /* subchannel data structure used by I/O subroutines */
 struct subchannel {
-	struct subchannel_id schid;
+	unsigned int irq;	/* aka. subchannel number */
 	spinlock_t lock;	/* subchannel lock */
-	struct mutex reg_mutex;
+
 	enum {
 		SUBCHANNEL_TYPE_IO = 0,
 		SUBCHANNEL_TYPE_CHSC = 1,
@@ -117,7 +114,7 @@ struct subchannel {
 
 #define to_subchannel(n) container_of(n, struct subchannel, dev)
 
-extern int cio_validate_subchannel (struct subchannel *, struct subchannel_id);
+extern int cio_validate_subchannel (struct subchannel *, unsigned int);
 extern int cio_enable_subchannel (struct subchannel *, unsigned int);
 extern int cio_disable_subchannel (struct subchannel *);
 extern int cio_cancel (struct subchannel *);
@@ -130,15 +127,14 @@ extern int cio_cancel (struct subchannel *);
 extern int cio_set_options (struct subchannel *, int);
 extern int cio_get_options (struct subchannel *);
 extern int cio_modify (struct subchannel *);
-
 /* Use with care. */
 #ifdef CONFIG_CCW_CONSOLE
 extern struct subchannel *cio_probe_console(void);
 extern void cio_release_console(void);
-extern int cio_is_console(struct subchannel_id);
+extern int cio_is_console(int irq);
 extern struct subchannel *cio_get_console_subchannel(void);
 #else
-#define cio_is_console(schid) 0
+#define cio_is_console(irq) 0
 #define cio_get_console_subchannel() NULL
 #endif
 

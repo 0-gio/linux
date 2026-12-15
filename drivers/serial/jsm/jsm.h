@@ -20,7 +20,7 @@
  *
  * Contact Information:
  * Scott H Kilau <Scott_Kilau@digi.com>
- * Wendy Xiong   <wendyx@us.ibm.com>
+ * Wendy Xiong   <wendyx@us.ltcfwd.linux.ibm.com>
  *
  ***********************************************************************/
 
@@ -99,7 +99,7 @@ struct jsm_channel;
  * Per board operations structure					*
  ************************************************************************/
 struct board_ops {
-	irq_handler_t intr;
+	irqreturn_t (*intr) (int irq, void *voidbrd, struct pt_regs *regs);
 	void (*uart_init) (struct jsm_channel *ch);
 	void (*uart_off) (struct jsm_channel *ch);
 	void (*param) (struct jsm_channel *ch);
@@ -380,6 +380,7 @@ struct neo_uart_struct {
 extern struct	uart_driver jsm_uart_driver;
 extern struct	board_ops jsm_neo_ops;
 extern int	jsm_debug;
+extern int	jsm_rawreadok;
 
 /*************************************************************************
  *

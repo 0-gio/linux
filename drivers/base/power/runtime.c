@@ -13,10 +13,10 @@
 static void runtime_resume(struct device * dev)
 {
 	dev_dbg(dev, "resuming\n");
-	if (!dev->power.power_state.event)
+	if (!dev->power.power_state)
 		return;
 	if (!resume_device(dev))
-		dev->power.power_state = PMSG_ON;
+		dev->power.power_state = 0;
 }
 
 
@@ -36,7 +36,6 @@ void dpm_runtime_resume(struct device * dev)
 	runtime_resume(dev);
 	up(&dpm_sem);
 }
-EXPORT_SYMBOL(dpm_runtime_resume);
 
 
 /**
@@ -50,10 +49,10 @@ int dpm_runtime_suspend(struct device * dev, pm_message_t state)
 	int error = 0;
 
 	down(&dpm_sem);
-	if (dev->power.power_state.event == state.event)
+	if (dev->power.power_state == state)
 		goto Done;
 
-	if (dev->power.power_state.event)
+	if (dev->power.power_state)
 		runtime_resume(dev);
 
 	if (!(error = suspend_device(dev, state)))
@@ -62,10 +61,8 @@ int dpm_runtime_suspend(struct device * dev, pm_message_t state)
 	up(&dpm_sem);
 	return error;
 }
-EXPORT_SYMBOL(dpm_runtime_suspend);
 
 
-#if 0
 /**
  *	dpm_set_power_state - Update power_state field.
  *	@dev:	Device.
@@ -82,4 +79,3 @@ void dpm_set_power_state(struct device * dev, pm_message_t state)
 	dev->power.power_state = state;
 	up(&dpm_sem);
 }
-#endif  /*  0  */

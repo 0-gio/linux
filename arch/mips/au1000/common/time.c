@@ -33,6 +33,7 @@
  */
 
 #include <linux/types.h>
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/kernel_stat.h>
 #include <linux/sched.h>
@@ -41,6 +42,7 @@
 
 #include <asm/compiler.h>
 #include <asm/mipsregs.h>
+#include <asm/ptrace.h>
 #include <asm/time.h>
 #include <asm/div64.h>
 #include <asm/mach-au1x00/au1000.h>
@@ -48,20 +50,22 @@
 #include <linux/mc146818rtc.h>
 #include <linux/timex.h>
 
+extern void startup_match20_interrupt(void);
+extern void do_softirq(void);
+extern volatile unsigned long wall_jiffies;
+unsigned long missed_heart_beats = 0;
+
 static unsigned long r4k_offset; /* Amount to increment compare reg each time */
 static unsigned long r4k_cur;    /* What counter should be at next timer irq */
 int	no_au1xxx_32khz;
-extern int allow_au1k_wait; /* default off for CP0 Counter */
+void	(*au1k_wait_ptr)(void);
 
 /* Cycle counter value at the previous timer interrupt.. */
 static unsigned int timerhi = 0, timerlo = 0;
 
 #ifdef CONFIG_PM
-#if HZ < 100 || HZ > 1000
-#error "unsupported HZ value! Must be in [100,1000]"
-#endif
-#define MATCH20_INC (328*100/HZ) /* magic number 328 is for HZ=100... */
-extern void startup_match20_interrupt(irq_handler_t handler);
+#define MATCH20_INC 328
+extern void startup_match20_interrupt(void);
 static unsigned long last_pc0, last_match20;
 #endif
 
@@ -78,8 +82,7 @@ static inline void ack_r4ktimer(unsigned long newval)
  * is provably more robust.
  */
 unsigned long wtimer;
-
-void mips_timer_interrupt(void)
+void mips_timer_interrupt(struct pt_regs *regs)
 {
 	int irq = 63;
 	unsigned long count;
@@ -96,9 +99,9 @@ void mips_timer_interrupt(void)
 		timerlo = count;
 
 		kstat_this_cpu.irqs[irq]++;
-		do_timer(1);
+		do_timer(regs);
 #ifndef CONFIG_SMP
-		update_process_times(user_mode(get_irq_regs()));
+		update_process_times(user_mode(regs));
 #endif
 		r4k_cur += r4k_offset;
 		ack_r4ktimer(r4k_cur);
@@ -111,20 +114,20 @@ void mips_timer_interrupt(void)
 
 null:
 	ack_r4ktimer(0);
-	irq_exit();
 }
 
 #ifdef CONFIG_PM
-irqreturn_t counter0_irq(int irq, void *dev_id)
+void counter0_irq(int irq, void *dev_id, struct pt_regs *regs)
 {
 	unsigned long pc0;
 	int time_elapsed;
 	static int jiffie_drift = 0;
 
+	kstat.irqs[0][irq]++;
 	if (au_readl(SYS_COUNTER_CNTRL) & SYS_CNTRL_M20) {
 		/* should never happen! */
-		printk(KERN_WARNING "counter 0 w status error\n");
-		return IRQ_NONE;
+		printk(KERN_WARNING "counter 0 w status eror\n");
+		return;
 	}
 
 	pc0 = au_readl(SYS_TOYREAD);
@@ -137,9 +140,9 @@ irqreturn_t counter0_irq(int irq, void *dev_id)
 	}
 
 	while (time_elapsed > 0) {
-		do_timer(1);
+		do_timer(regs);
 #ifndef CONFIG_SMP
-		update_process_times(user_mode(get_irq_regs()));
+		update_process_times(user_mode(regs));
 #endif
 		time_elapsed -= MATCH20_INC;
 		last_match20 += MATCH20_INC;
@@ -156,13 +159,11 @@ irqreturn_t counter0_irq(int irq, void *dev_id)
 
 	if (jiffie_drift >= 999) {
 		jiffie_drift -= 999;
-		do_timer(1); /* increment jiffies by one */
+		do_timer(regs); /* increment jiffies by one */
 #ifndef CONFIG_SMP
-		update_process_times(user_mode(get_irq_regs()));
+		update_process_times(user_mode(regs));
 #endif
 	}
-
-	return IRQ_HANDLED;
 }
 
 /* When we wakeup from sleep, we have to "catch up" on all of the
@@ -280,7 +281,7 @@ unsigned long cal_r4koff(void)
 			cpu_speed = count * 2;
 		}
 #else
-		cpu_speed = (au_readl(SYS_CPUPLL) & 0x0000003f) *
+		cpu_speed = (au_readl(SYS_CPUPLL) & 0x0000003f) * 
 			AU1000_SRC_CLK;
 		count = cpu_speed / 2;
 #endif
@@ -355,7 +356,7 @@ static unsigned long do_fast_cp0_gettimeoffset(void)
 		: "hi", "lo", GCC_REG_ACCUM);
 
 	/*
-	 * Due to possible jiffies inconsistencies, we need to check
+ 	 * Due to possible jiffies inconsistencies, we need to check 
 	 * the result so that we'll get a timer that is monotonic.
 	 */
 	if (res >= USECS_PER_JIFFY)
@@ -374,8 +375,8 @@ static unsigned long do_fast_pm_gettimeoffset(void)
 	au_sync();
 	offset = pc0 - last_pc0;
 	if (offset > 2*MATCH20_INC) {
-		printk("huge offset %x, last_pc0 %x last_match20 %x pc0 %x\n",
-				(unsigned)offset, (unsigned)last_pc0,
+		printk("huge offset %x, last_pc0 %x last_match20 %x pc0 %x\n", 
+				(unsigned)offset, (unsigned)last_pc0, 
 				(unsigned)last_match20, (unsigned)pc0);
 	}
 	offset = (unsigned long)((offset * 305) / 10);
@@ -383,19 +384,21 @@ static unsigned long do_fast_pm_gettimeoffset(void)
 }
 #endif
 
-void __init plat_timer_setup(struct irqaction *irq)
+void au1xxx_timer_setup(struct irqaction *irq)
 {
-	unsigned int est_freq;
+        unsigned int est_freq;
+	extern unsigned long (*do_gettimeoffset)(void);
+	extern void au1k_wait(void);
 
 	printk("calculating r4koff... ");
 	r4k_offset = cal_r4koff();
 	printk("%08lx(%d)\n", r4k_offset, (int) r4k_offset);
 
-	//est_freq = 2*r4k_offset*HZ;
-	est_freq = r4k_offset*HZ;
+	//est_freq = 2*r4k_offset*HZ;	
+	est_freq = r4k_offset*HZ;	
 	est_freq += 5000;    /* round */
 	est_freq -= est_freq%10000;
-	printk("CPU frequency %d.%02d MHz\n", est_freq/1000000,
+	printk("CPU frequency %d.%02d MHz\n", est_freq/1000000, 
 	       (est_freq%1000000)*100/1000000);
  	set_au1x00_speed(est_freq);
  	set_au1x00_lcd_clock(); // program the LCD clock
@@ -438,18 +441,18 @@ void __init plat_timer_setup(struct irqaction *irq)
 		au_sync();
 		while (au_readl(SYS_COUNTER_CNTRL) & SYS_CNTRL_M20);
 
-		/* setup match20 to interrupt once every HZ */
+		/* setup match20 to interrupt once every 10ms */
 		last_pc0 = last_match20 = au_readl(SYS_TOYREAD);
 		au_writel(last_match20 + MATCH20_INC, SYS_TOYMATCH2);
 		au_sync();
 		while (au_readl(SYS_COUNTER_CNTRL) & SYS_CNTRL_M20);
-		startup_match20_interrupt(counter0_irq);
+		startup_match20_interrupt();
 
 		do_gettimeoffset = do_fast_pm_gettimeoffset;
 
 		/* We can use the real 'wait' instruction.
 		*/
-		allow_au1k_wait = 1;
+		au1k_wait_ptr = au1k_wait;
 	}
 
 #else

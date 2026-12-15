@@ -9,7 +9,7 @@
 
 #include <linux/init.h>
 #include <linux/smp.h>
-#include <linux/errno.h>
+#include <linux/irq.h>
 #include <linux/oprofile.h>
 #include <linux/rcupdate.h>
 
@@ -17,49 +17,34 @@
 #include <asm/nmi.h>
 #include <asm/apic.h>
 #include <asm/ptrace.h>
-#include <asm/kdebug.h>
  
-static int profile_timer_exceptions_notify(struct notifier_block *self,
-					   unsigned long val, void *data)
+static int nmi_timer_callback(struct pt_regs * regs, int cpu)
 {
-	struct die_args *args = (struct die_args *)data;
-	int ret = NOTIFY_DONE;
-
-	switch(val) {
-	case DIE_NMI:
-		oprofile_add_sample(args->regs, 0);
-		ret = NOTIFY_STOP;
-		break;
-	default:
-		break;
-	}
-	return ret;
+	oprofile_add_sample(regs, 0);
+	return 1;
 }
-
-static struct notifier_block profile_timer_exceptions_nb = {
-	.notifier_call = profile_timer_exceptions_notify,
-	.next = NULL,
-	.priority = 0
-};
 
 static int timer_start(void)
 {
-	if (register_die_notifier(&profile_timer_exceptions_nb))
-		return 1;
+	disable_timer_nmi_watchdog();
+	set_nmi_callback(nmi_timer_callback);
 	return 0;
 }
 
 
 static void timer_stop(void)
 {
-	unregister_die_notifier(&profile_timer_exceptions_nb);
+	enable_timer_nmi_watchdog();
+	unset_nmi_callback();
 	synchronize_sched();  /* Allow already-started NMIs to complete. */
 }
 
 
-int __init op_nmi_timer_init(struct oprofile_operations * ops)
+int __init nmi_timer_init(struct oprofile_operations * ops)
 {
-	if ((nmi_watchdog != NMI_IO_APIC) || (atomic_read(&nmi_active) <= 0))
+	extern int nmi_active;
+
+	if (nmi_active <= 0)
 		return -ENODEV;
 
 	ops->start = timer_start;

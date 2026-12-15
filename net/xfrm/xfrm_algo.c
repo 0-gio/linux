@@ -9,6 +9,7 @@
  * any later version.
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/pfkeyv2.h>
@@ -30,8 +31,7 @@
  */
 static struct xfrm_algo_desc aalg_list[] = {
 {
-	.name = "hmac(digest_null)",
-	.compat = "digest_null",
+	.name = "digest_null",
 	
 	.uinfo = {
 		.auth = {
@@ -48,8 +48,7 @@ static struct xfrm_algo_desc aalg_list[] = {
 	}
 },
 {
-	.name = "hmac(md5)",
-	.compat = "md5",
+	.name = "md5",
 
 	.uinfo = {
 		.auth = {
@@ -66,8 +65,7 @@ static struct xfrm_algo_desc aalg_list[] = {
 	}
 },
 {
-	.name = "hmac(sha1)",
-	.compat = "sha1",
+	.name = "sha1",
 
 	.uinfo = {
 		.auth = {
@@ -84,8 +82,7 @@ static struct xfrm_algo_desc aalg_list[] = {
 	}
 },
 {
-	.name = "hmac(sha256)",
-	.compat = "sha256",
+	.name = "sha256",
 
 	.uinfo = {
 		.auth = {
@@ -102,8 +99,7 @@ static struct xfrm_algo_desc aalg_list[] = {
 	}
 },
 {
-	.name = "hmac(ripemd160)",
-	.compat = "ripemd160",
+	.name = "ripemd160",
 
 	.uinfo = {
 		.auth = {
@@ -123,8 +119,7 @@ static struct xfrm_algo_desc aalg_list[] = {
 
 static struct xfrm_algo_desc ealg_list[] = {
 {
-	.name = "ecb(cipher_null)",
-	.compat = "cipher_null",
+	.name = "cipher_null",
 	
 	.uinfo = {
 		.encr = {
@@ -141,8 +136,7 @@ static struct xfrm_algo_desc ealg_list[] = {
 	}
 },
 {
-	.name = "cbc(des)",
-	.compat = "des",
+	.name = "des",
 
 	.uinfo = {
 		.encr = {
@@ -159,8 +153,7 @@ static struct xfrm_algo_desc ealg_list[] = {
 	}
 },
 {
-	.name = "cbc(des3_ede)",
-	.compat = "des3_ede",
+	.name = "des3_ede",
 
 	.uinfo = {
 		.encr = {
@@ -177,8 +170,7 @@ static struct xfrm_algo_desc ealg_list[] = {
 	}
 },
 {
-	.name = "cbc(cast128)",
-	.compat = "cast128",
+	.name = "cast128",
 
 	.uinfo = {
 		.encr = {
@@ -195,8 +187,7 @@ static struct xfrm_algo_desc ealg_list[] = {
 	}
 },
 {
-	.name = "cbc(blowfish)",
-	.compat = "blowfish",
+	.name = "blowfish",
 
 	.uinfo = {
 		.encr = {
@@ -213,8 +204,7 @@ static struct xfrm_algo_desc ealg_list[] = {
 	}
 },
 {
-	.name = "cbc(aes)",
-	.compat = "aes",
+	.name = "aes",
 
 	.uinfo = {
 		.encr = {
@@ -231,8 +221,7 @@ static struct xfrm_algo_desc ealg_list[] = {
 	}
 },
 {
-        .name = "cbc(serpent)",
-        .compat = "serpent",
+        .name = "serpent",
 
         .uinfo = {
                 .encr = {
@@ -249,8 +238,7 @@ static struct xfrm_algo_desc ealg_list[] = {
         }
 },
 {
-        .name = "cbc(twofish)",
-        .compat = "twofish",
+        .name = "twofish",
                  
         .uinfo = {
                 .encr = {
@@ -363,8 +351,8 @@ struct xfrm_algo_desc *xfrm_calg_get_byid(int alg_id)
 EXPORT_SYMBOL_GPL(xfrm_calg_get_byid);
 
 static struct xfrm_algo_desc *xfrm_get_byname(struct xfrm_algo_desc *list,
-					      int entries, u32 type, u32 mask,
-					      char *name, int probe)
+					      int entries, char *name,
+					      int probe)
 {
 	int i, status;
 
@@ -372,8 +360,7 @@ static struct xfrm_algo_desc *xfrm_get_byname(struct xfrm_algo_desc *list,
 		return NULL;
 
 	for (i = 0; i < entries; i++) {
-		if (strcmp(name, list[i].name) &&
-		    (!list[i].compat || strcmp(name, list[i].compat)))
+		if (strcmp(name, list[i].name))
 			continue;
 
 		if (list[i].available)
@@ -382,7 +369,7 @@ static struct xfrm_algo_desc *xfrm_get_byname(struct xfrm_algo_desc *list,
 		if (!probe)
 			break;
 
-		status = crypto_has_alg(name, type, mask | CRYPTO_ALG_ASYNC);
+		status = crypto_alg_available(name, 0);
 		if (!status)
 			break;
 
@@ -394,25 +381,19 @@ static struct xfrm_algo_desc *xfrm_get_byname(struct xfrm_algo_desc *list,
 
 struct xfrm_algo_desc *xfrm_aalg_get_byname(char *name, int probe)
 {
-	return xfrm_get_byname(aalg_list, aalg_entries(),
-			       CRYPTO_ALG_TYPE_HASH, CRYPTO_ALG_TYPE_HASH_MASK,
-			       name, probe);
+	return xfrm_get_byname(aalg_list, aalg_entries(), name, probe);
 }
 EXPORT_SYMBOL_GPL(xfrm_aalg_get_byname);
 
 struct xfrm_algo_desc *xfrm_ealg_get_byname(char *name, int probe)
 {
-	return xfrm_get_byname(ealg_list, ealg_entries(),
-			       CRYPTO_ALG_TYPE_BLKCIPHER, CRYPTO_ALG_TYPE_MASK,
-			       name, probe);
+	return xfrm_get_byname(ealg_list, ealg_entries(), name, probe);
 }
 EXPORT_SYMBOL_GPL(xfrm_ealg_get_byname);
 
 struct xfrm_algo_desc *xfrm_calg_get_byname(char *name, int probe)
 {
-	return xfrm_get_byname(calg_list, calg_entries(),
-			       CRYPTO_ALG_TYPE_COMPRESS, CRYPTO_ALG_TYPE_MASK,
-			       name, probe);
+	return xfrm_get_byname(calg_list, calg_entries(), name, probe);
 }
 EXPORT_SYMBOL_GPL(xfrm_calg_get_byname);
 
@@ -447,22 +428,19 @@ void xfrm_probe_algs(void)
 	BUG_ON(in_softirq());
 
 	for (i = 0; i < aalg_entries(); i++) {
-		status = crypto_has_hash(aalg_list[i].name, 0,
-					 CRYPTO_ALG_ASYNC);
+		status = crypto_alg_available(aalg_list[i].name, 0);
 		if (aalg_list[i].available != status)
 			aalg_list[i].available = status;
 	}
 	
 	for (i = 0; i < ealg_entries(); i++) {
-		status = crypto_has_blkcipher(ealg_list[i].name, 0,
-					      CRYPTO_ALG_ASYNC);
+		status = crypto_alg_available(ealg_list[i].name, 0);
 		if (ealg_list[i].available != status)
 			ealg_list[i].available = status;
 	}
 	
 	for (i = 0; i < calg_entries(); i++) {
-		status = crypto_has_comp(calg_list[i].name, 0,
-					 CRYPTO_ALG_ASYNC);
+		status = crypto_alg_available(calg_list[i].name, 0);
 		if (calg_list[i].available != status)
 			calg_list[i].available = status;
 	}
@@ -494,12 +472,11 @@ EXPORT_SYMBOL_GPL(xfrm_count_enc_supported);
 
 /* Move to common area: it is shared with AH. */
 
-int skb_icv_walk(const struct sk_buff *skb, struct hash_desc *desc,
-		 int offset, int len, icv_update_fn_t icv_update)
+void skb_icv_walk(const struct sk_buff *skb, struct crypto_tfm *tfm,
+		  int offset, int len, icv_update_fn_t icv_update)
 {
 	int start = skb_headlen(skb);
 	int i, copy = start - offset;
-	int err;
 	struct scatterlist sg;
 
 	/* Checksum header. */
@@ -511,12 +488,10 @@ int skb_icv_walk(const struct sk_buff *skb, struct hash_desc *desc,
 		sg.offset = (unsigned long)(skb->data + offset) % PAGE_SIZE;
 		sg.length = copy;
 		
-		err = icv_update(desc, &sg, copy);
-		if (unlikely(err))
-			return err;
+		icv_update(tfm, &sg, 1);
 		
 		if ((len -= copy) == 0)
-			return 0;
+			return;
 		offset += copy;
 	}
 
@@ -536,12 +511,10 @@ int skb_icv_walk(const struct sk_buff *skb, struct hash_desc *desc,
 			sg.offset = frag->page_offset + offset-start;
 			sg.length = copy;
 			
-			err = icv_update(desc, &sg, copy);
-			if (unlikely(err))
-				return err;
+			icv_update(tfm, &sg, 1);
 
 			if (!(len -= copy))
-				return 0;
+				return;
 			offset += copy;
 		}
 		start = end;
@@ -559,19 +532,16 @@ int skb_icv_walk(const struct sk_buff *skb, struct hash_desc *desc,
 			if ((copy = end - offset) > 0) {
 				if (copy > len)
 					copy = len;
-				err = skb_icv_walk(list, desc, offset-start,
-						   copy, icv_update);
-				if (unlikely(err))
-					return err;
+				skb_icv_walk(list, tfm, offset-start, copy, icv_update);
 				if ((len -= copy) == 0)
-					return 0;
+					return;
 				offset += copy;
 			}
 			start = end;
 		}
 	}
-	BUG_ON(len);
-	return 0;
+	if (len)
+		BUG();
 }
 EXPORT_SYMBOL_GPL(skb_icv_walk);
 
@@ -640,7 +610,8 @@ skb_to_sgvec(struct sk_buff *skb, struct scatterlist *sg, int offset, int len)
 			start = end;
 		}
 	}
-	BUG_ON(len);
+	if (len)
+		BUG();
 	return elt;
 }
 EXPORT_SYMBOL_GPL(skb_to_sgvec);

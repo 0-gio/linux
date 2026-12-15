@@ -1,9 +1,6 @@
 #ifndef __ASM_MACH_IPI_H
 #define __ASM_MACH_IPI_H
 
-/* Avoid include hell */
-#define NMI_VECTOR 0x02
-
 void send_IPI_mask_bitmask(cpumask_t mask, int vector);
 void __send_IPI_shortcut(unsigned int shortcut, int vector);
 
@@ -16,18 +13,20 @@ static inline void send_IPI_mask(cpumask_t mask, int vector)
 
 static inline void __local_send_IPI_allbutself(int vector)
 {
-	if (no_broadcast || vector == NMI_VECTOR) {
+	if (no_broadcast) {
 		cpumask_t mask = cpu_online_map;
+		int this_cpu = get_cpu();
 
-		cpu_clear(smp_processor_id(), mask);
+		cpu_clear(this_cpu, mask);
 		send_IPI_mask(mask, vector);
+		put_cpu();
 	} else
 		__send_IPI_shortcut(APIC_DEST_ALLBUT, vector);
 }
 
 static inline void __local_send_IPI_all(int vector)
 {
-	if (no_broadcast || vector == NMI_VECTOR)
+	if (no_broadcast)
 		send_IPI_mask(cpu_online_map, vector);
 	else
 		__send_IPI_shortcut(APIC_DEST_ALLINC, vector);

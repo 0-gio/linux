@@ -58,16 +58,10 @@ fill_mp_bus_to_cpumask(void)
 				for (j = SECONDARY_LDT_BUS_NUMBER(ldtbus);
 				     j <= SUBORDINATE_LDT_BUS_NUMBER(ldtbus);
 				     j++) { 
-					struct pci_bus *bus;
-					long node = NODE_ID(nid);
-					/* Algorithm a bit dumb, but
- 					   it shouldn't matter here */
-					bus = pci_find_bus(0, j);
-					if (!bus)
-						continue;
+					int node = NODE_ID(nid);
 					if (!node_online(node))
 						node = 0;
-					bus->sysdata = (void *)node;
+					pci_bus_to_node[j] = node;
 				}		
 			}
 		}

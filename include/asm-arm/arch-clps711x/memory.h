@@ -20,11 +20,12 @@
 #ifndef __ASM_ARCH_MEMORY_H
 #define __ASM_ARCH_MEMORY_H
 
+#include <linux/config.h>
 
 /*
  * Physical DRAM offset.
  */
-#define PHYS_OFFSET	UL(0xc0000000)
+#define PHYS_OFFSET	(0xc0000000UL)
 
 /*
  * Virtual view <-> DMA view memory address translations

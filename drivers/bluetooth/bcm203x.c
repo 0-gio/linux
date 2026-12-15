@@ -22,6 +22,7 @@
  *
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 
 #include <linux/kernel.h>
@@ -29,6 +30,7 @@
 #include <linux/slab.h>
 #include <linux/types.h>
 #include <linux/errno.h>
+#include <linux/timer.h>
 
 #include <linux/device.h>
 #include <linux/firmware.h>
@@ -42,7 +44,7 @@
 #define BT_DBG(D...)
 #endif
 
-#define VERSION "1.1"
+#define VERSION "1.0"
 
 static int ignore = 0;
 
@@ -71,7 +73,7 @@ struct bcm203x_data {
 
 	unsigned long		state;
 
-	struct work_struct	work;
+	struct timer_list	timer;
 
 	struct urb		*urb;
 	unsigned char		*buffer;
@@ -81,7 +83,7 @@ struct bcm203x_data {
 	unsigned int		fw_sent;
 };
 
-static void bcm203x_complete(struct urb *urb)
+static void bcm203x_complete(struct urb *urb, struct pt_regs *regs)
 {
 	struct bcm203x_data *data = urb->context;
 	struct usb_device *udev = urb->dev;
@@ -104,7 +106,7 @@ static void bcm203x_complete(struct urb *urb)
 
 		data->state = BCM203X_SELECT_MEMORY;
 
-		schedule_work(&data->work);
+		mod_timer(&data->timer, jiffies + (HZ / 10));
 		break;
 
 	case BCM203X_SELECT_MEMORY:
@@ -157,9 +159,9 @@ static void bcm203x_complete(struct urb *urb)
 	}
 }
 
-static void bcm203x_work(void *user_data)
+static void bcm203x_timer(unsigned long user_data)
 {
-	struct bcm203x_data *data = user_data;
+	struct bcm203x_data *data = (struct bcm203x_data *) user_data;
 
 	if (usb_submit_urb(data->urb, GFP_ATOMIC) < 0)
 		BT_ERR("Can't submit URB");
@@ -177,11 +179,13 @@ static int bcm203x_probe(struct usb_interface *intf, const struct usb_device_id 
 	if (ignore || (intf->cur_altsetting->desc.bInterfaceNumber != 0))
 		return -ENODEV;
 
-	data = kzalloc(sizeof(*data), GFP_KERNEL);
+	data = kmalloc(sizeof(*data), GFP_KERNEL);
 	if (!data) {
 		BT_ERR("Can't allocate memory for data structure");
 		return -ENOMEM;
 	}
+
+	memset(data, 0, sizeof(*data));
 
 	data->udev  = udev;
 	data->state = BCM203X_LOAD_MINIDRV;
@@ -233,7 +237,6 @@ static int bcm203x_probe(struct usb_interface *intf, const struct usb_device_id 
 	data->fw_data = kmalloc(firmware->size, GFP_KERNEL);
 	if (!data->fw_data) {
 		BT_ERR("Can't allocate memory for firmware image");
-		release_firmware(firmware);
 		usb_free_urb(data->urb);
 		kfree(data->buffer);
 		kfree(data);
@@ -246,11 +249,13 @@ static int bcm203x_probe(struct usb_interface *intf, const struct usb_device_id 
 
 	release_firmware(firmware);
 
-	INIT_WORK(&data->work, bcm203x_work, (void *) data);
+	init_timer(&data->timer);
+	data->timer.function = bcm203x_timer;
+	data->timer.data = (unsigned long) data;
 
 	usb_set_intfdata(intf, data);
 
-	schedule_work(&data->work);
+	mod_timer(&data->timer, jiffies + HZ);
 
 	return 0;
 }
@@ -272,6 +277,7 @@ static void bcm203x_disconnect(struct usb_interface *intf)
 }
 
 static struct usb_driver bcm203x_driver = {
+	.owner		= THIS_MODULE,
 	.name		= "bcm203x",
 	.probe		= bcm203x_probe,
 	.disconnect	= bcm203x_disconnect,

@@ -1,8 +1,8 @@
 /*
- * linux/drivers/parisc/power.c
+ * linux/arch/parisc/kernel/power.c
  * HP PARISC soft power switch support driver
  *
- * Copyright (c) 2001-2005 Helge Deller <deller@gmx.de>
+ * Copyright (c) 2001-2002 Helge Deller <deller@gmx.de>
  * All rights reserved.
  *
  *
@@ -35,6 +35,7 @@
  *  runtime through the "/proc/sys/kernel/power" procfs entry.
  */ 
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
@@ -84,7 +85,8 @@
 
 static void deferred_poweroff(void *dummy)
 {
-	if (kill_cad_pid(SIGINT, 1)) {
+	extern int cad_pid;	/* from kernel/sys.c */
+	if (kill_proc(cad_pid, SIGINT, 1)) {
 		/* just in case killing init process failed */
 		machine_power_off();
 	}
@@ -100,7 +102,7 @@ static DECLARE_WORK(poweroff_work, deferred_poweroff, NULL);
 
 static void poweroff(void)
 {
-	static int powering_off __read_mostly;
+	static int powering_off;
 
 	if (powering_off)
 		return;
@@ -111,7 +113,7 @@ static void poweroff(void)
 
 
 /* local time-counter for shutdown */
-static int shutdown_timer __read_mostly;
+static int shutdown_timer;
 
 /* check, give feedback and start shutdown after one second */
 static void process_shutdown(void)
@@ -137,7 +139,7 @@ static void process_shutdown(void)
 DECLARE_TASKLET_DISABLED(power_tasklet, NULL, 0);
 
 /* soft power switch enabled/disabled */
-int pwrsw_enabled __read_mostly = 1;
+int pwrsw_enabled = 1;
 
 /*
  * On gecko style machines (e.g. 712/xx and 715/xx) 
@@ -147,7 +149,7 @@ int pwrsw_enabled __read_mostly = 1;
  */
 static void gecko_tasklet_func(unsigned long unused)
 {
-	if (unlikely(!pwrsw_enabled))
+	if (!pwrsw_enabled)
 		return;
 
 	if (__getDIAG(25) & 0x80000000) {
@@ -171,7 +173,7 @@ static void polling_tasklet_func(unsigned long soft_power_reg)
 {
         unsigned long current_status;
 	
-	if (unlikely(!pwrsw_enabled))
+	if (!pwrsw_enabled)
 		return;
 
 	current_status = gsc_readl(soft_power_reg);
@@ -188,7 +190,7 @@ static void polling_tasklet_func(unsigned long soft_power_reg)
  * powerfail interruption handler (irq IRQ_FROM_REGION(CPU_IRQ_REGION)+2) 
  */
 #if 0
-static void powerfail_interrupt(int code, void *x)
+static void powerfail_interrupt(int code, void *x, struct pt_regs *regs)
 {
 	printk(KERN_CRIT "POWERFAIL INTERRUPTION !\n");
 	poweroff();
@@ -249,8 +251,7 @@ static int __init power_init(void)
 	}
 
 	/* Register a call for panic conditions. */
-	atomic_notifier_chain_register(&panic_notifier_list,
-			&parisc_panic_block);
+	notifier_chain_register(&panic_notifier_list, &parisc_panic_block);
 
 	tasklet_enable(&power_tasklet);
 
@@ -263,8 +264,7 @@ static void __exit power_exit(void)
 		return;
 
 	tasklet_disable(&power_tasklet);
-	atomic_notifier_chain_unregister(&panic_notifier_list,
-			&parisc_panic_block);
+	notifier_chain_unregister(&panic_notifier_list, &parisc_panic_block);
 	power_tasklet.func = NULL;
 	pdc_soft_power_button(0);
 }

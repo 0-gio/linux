@@ -46,7 +46,7 @@ int ncp_make_open(struct inode *inode, int right)
 		NCP_FINFO(inode)->volNumber, 
 		NCP_FINFO(inode)->dirEntNum);
 	error = -EACCES;
-	mutex_lock(&NCP_FINFO(inode)->open_mutex);
+	down(&NCP_FINFO(inode)->open_sem);
 	if (!atomic_read(&NCP_FINFO(inode)->opened)) {
 		struct ncp_entry_info finfo;
 		int result;
@@ -93,7 +93,7 @@ int ncp_make_open(struct inode *inode, int right)
 	}
 
 out_unlock:
-	mutex_unlock(&NCP_FINFO(inode)->open_mutex);
+	up(&NCP_FINFO(inode)->open_sem);
 out:
 	return error;
 }
@@ -262,7 +262,7 @@ ncp_file_write(struct file *file, const char __user *buf, size_t count, loff_t *
 	}
 	vfree(bouncebuffer);
 
-	file_update_time(file);
+	inode_update_time(inode, 1);
 
 	*ppos = pos;
 
@@ -283,15 +283,12 @@ static int ncp_release(struct inode *inode, struct file *file) {
 	return 0;
 }
 
-const struct file_operations ncp_file_operations =
+struct file_operations ncp_file_operations =
 {
 	.llseek		= remote_llseek,
 	.read		= ncp_file_read,
 	.write		= ncp_file_write,
 	.ioctl		= ncp_ioctl,
-#ifdef CONFIG_COMPAT
-	.compat_ioctl	= ncp_compat_ioctl,
-#endif
 	.mmap		= ncp_mmap,
 	.release	= ncp_release,
 	.fsync		= ncp_fsync,

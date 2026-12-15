@@ -2,6 +2,7 @@
  * Copyright 2000 by Hans Reiser, licensing governed by reiserfs/README
  */
 
+#include <linux/config.h>
 #include <linux/string.h>
 #include <linux/errno.h>
 #include <linux/fs.h>
@@ -17,14 +18,11 @@ static int reiserfs_readdir(struct file *, void *, filldir_t);
 static int reiserfs_dir_fsync(struct file *filp, struct dentry *dentry,
 			      int datasync);
 
-const struct file_operations reiserfs_dir_operations = {
+struct file_operations reiserfs_dir_operations = {
 	.read = generic_read_dir,
 	.readdir = reiserfs_readdir,
 	.fsync = reiserfs_dir_fsync,
 	.ioctl = reiserfs_ioctl,
-#ifdef CONFIG_COMPAT
-	.compat_ioctl = reiserfs_compat_ioctl,
-#endif
 };
 
 static int reiserfs_dir_fsync(struct file *filp, struct dentry *dentry,
@@ -152,15 +150,18 @@ static int reiserfs_readdir(struct file *filp, void *dirent, filldir_t filldir)
 				if (d_reclen <= 32) {
 					local_buf = small_buf;
 				} else {
-					local_buf = kmalloc(d_reclen,
-							    GFP_NOFS);
+					local_buf =
+					    reiserfs_kmalloc(d_reclen, GFP_NOFS,
+							     inode->i_sb);
 					if (!local_buf) {
 						pathrelse(&path_to_entry);
 						ret = -ENOMEM;
 						goto out;
 					}
 					if (item_moved(&tmp_ih, &path_to_entry)) {
-						kfree(local_buf);
+						reiserfs_kfree(local_buf,
+							       d_reclen,
+							       inode->i_sb);
 						goto research;
 					}
 				}
@@ -173,12 +174,15 @@ static int reiserfs_readdir(struct file *filp, void *dirent, filldir_t filldir)
 				    (dirent, local_buf, d_reclen, d_off, d_ino,
 				     DT_UNKNOWN) < 0) {
 					if (local_buf != small_buf) {
-						kfree(local_buf);
+						reiserfs_kfree(local_buf,
+							       d_reclen,
+							       inode->i_sb);
 					}
 					goto end;
 				}
 				if (local_buf != small_buf) {
-					kfree(local_buf);
+					reiserfs_kfree(local_buf, d_reclen,
+						       inode->i_sb);
 				}
 				// next entry should be looked for with such offset
 				next_pos = deh_offset(deh) + 1;

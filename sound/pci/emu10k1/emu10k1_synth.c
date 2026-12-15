@@ -28,11 +28,11 @@ MODULE_LICENSE("GPL");
 /*
  * create a new hardware dependent device for Emu10k1
  */
-static int snd_emu10k1_synth_new_device(struct snd_seq_device *dev)
+static int snd_emu10k1_synth_new_device(snd_seq_device_t *dev)
 {
-	struct snd_emux *emu;
-	struct snd_emu10k1 *hw;
-	struct snd_emu10k1_synth_arg *arg;
+	snd_emux_t *emu;
+	emu10k1_t *hw;
+	snd_emu10k1_synth_arg_t *arg;
 	unsigned long flags;
 
 	arg = SNDRV_SEQ_DEVICE_ARGPTR(dev);
@@ -62,6 +62,7 @@ static int snd_emu10k1_synth_new_device(struct snd_seq_device *dev)
 
 	if (snd_emux_register(emu, dev->card, arg->index, "Emu10k1") < 0) {
 		snd_emux_free(emu);
+		emu->hw = NULL;
 		return -ENOMEM;
 	}
 
@@ -75,10 +76,10 @@ static int snd_emu10k1_synth_new_device(struct snd_seq_device *dev)
 	return 0;
 }
 
-static int snd_emu10k1_synth_delete_device(struct snd_seq_device *dev)
+static int snd_emu10k1_synth_delete_device(snd_seq_device_t *dev)
 {
-	struct snd_emux *emu;
-	struct snd_emu10k1 *hw;
+	snd_emux_t *emu;
+	emu10k1_t *hw;
 	unsigned long flags;
 
 	if (dev->driver_data == NULL)
@@ -103,12 +104,11 @@ static int snd_emu10k1_synth_delete_device(struct snd_seq_device *dev)
 static int __init alsa_emu10k1_synth_init(void)
 {
 	
-	static struct snd_seq_dev_ops ops = {
+	static snd_seq_dev_ops_t ops = {
 		snd_emu10k1_synth_new_device,
 		snd_emu10k1_synth_delete_device,
 	};
-	return snd_seq_device_register_driver(SNDRV_SEQ_DEV_ID_EMU10K1_SYNTH, &ops,
-					      sizeof(struct snd_emu10k1_synth_arg));
+	return snd_seq_device_register_driver(SNDRV_SEQ_DEV_ID_EMU10K1_SYNTH, &ops, sizeof(snd_emu10k1_synth_arg_t));
 }
 
 static void __exit alsa_emu10k1_synth_exit(void)

@@ -1,5 +1,5 @@
 /*
- * drivers/char/watchdog/ixp2000_wdt.c
+ * drivers/watchdog/ixp2000_wdt.c
  *
  * Watchdog driver for Intel IXP2000 network processors
  *
@@ -16,6 +16,7 @@
  * warranty of any kind, whether express or implied.
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/types.h>
@@ -107,7 +108,7 @@ static int
 ixp2000_wdt_ioctl(struct inode *inode, struct file *file, unsigned int cmd,
 			unsigned long arg)
 {
-	int ret = -ENOTTY;
+	int ret = -ENOIOCTLCMD;
 	int time;
 
 	switch (cmd) {
@@ -168,7 +169,7 @@ ixp2000_wdt_release(struct inode *inode, struct file *file)
 }
 
 
-static const struct file_operations ixp2000_wdt_fops =
+static struct file_operations ixp2000_wdt_fops =
 {
 	.owner		= THIS_MODULE,
 	.llseek		= no_llseek,
@@ -181,7 +182,7 @@ static const struct file_operations ixp2000_wdt_fops =
 static struct miscdevice ixp2000_wdt_miscdev =
 {
 	.minor		= WATCHDOG_MINOR,
-	.name		= "watchdog",
+	.name		= "IXP2000 Watchdog",
 	.fops		= &ixp2000_wdt_fops,
 };
 

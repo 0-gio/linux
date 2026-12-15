@@ -15,6 +15,7 @@
 #ifndef __ASM_MPC885ADS_H__
 #define __ASM_MPC885ADS_H__
 
+#include <linux/config.h>
 
 #include <asm/ppcboot.h>
 
@@ -86,8 +87,6 @@
  * SCC3.  Also, make sure GR3 (bit 8) and SC3 (bit 9) are zero */
 #define SICR_ENET_MASK	((uint)0x00ff0000)
 #define SICR_ENET_CLKRT	((uint)0x002c0000)
-
-#define BOARD_CHIP_NAME "MPC885"
 
 #endif /* __ASM_MPC885ADS_H__ */
 #endif /* __KERNEL__ */

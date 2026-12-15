@@ -10,7 +10,6 @@
  *
  * ------------------------------------------------------------------------- */
 
-#include <linux/capability.h>
 #include <linux/errno.h>
 #include <linux/stat.h>
 #include <linux/param.h>
@@ -26,7 +25,7 @@ static int autofs_root_rmdir(struct inode *,struct dentry *);
 static int autofs_root_mkdir(struct inode *,struct dentry *,int);
 static int autofs_root_ioctl(struct inode *, struct file *,unsigned int,unsigned long);
 
-const struct file_operations autofs_root_operations = {
+struct file_operations autofs_root_operations = {
 	.read		= generic_read_dir,
 	.readdir	= autofs_root_readdir,
 	.ioctl		= autofs_root_ioctl,
@@ -230,9 +229,9 @@ static struct dentry *autofs_root_lookup(struct inode *dir, struct dentry *dentr
 	dentry->d_flags |= DCACHE_AUTOFS_PENDING;
 	d_add(dentry, NULL);
 
-	mutex_unlock(&dir->i_mutex);
+	up(&dir->i_sem);
 	autofs_revalidate(dentry, nd);
-	mutex_lock(&dir->i_mutex);
+	down(&dir->i_sem);
 
 	/*
 	 * If we are still pending, check if we had to handle
@@ -414,7 +413,7 @@ static int autofs_root_rmdir(struct inode *dir, struct dentry *dentry)
 
 	dentry->d_time = (unsigned long)(struct autofs_dir_ent *)NULL;
 	autofs_hash_delete(ent);
-	drop_nlink(dir);
+	dir->i_nlink--;
 	d_drop(dentry);
 	unlock_kernel();
 
@@ -466,7 +465,7 @@ static int autofs_root_mkdir(struct inode *dir, struct dentry *dentry, int mode)
 	ent->dentry = dentry;
 	autofs_hash_insert(dh,ent);
 
-	inc_nlink(dir);
+	dir->i_nlink++;
 	d_instantiate(dentry, iget(dir->i_sb,ino));
 	unlock_kernel();
 

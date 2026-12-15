@@ -16,46 +16,32 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_AVM_WATCHDOG)
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
-#include <linux/version.h>
 #include <linux/init.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 #include <asm/errno.h>
 #include <asm/uaccess.h>
-#if defined(CONFIG_MIPS_OHIO)
 #include <asm/mips-boards/ohio.h>
-#elif defined(CONFIG_MIPS_UR8)
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)
-#include <asm/mach-ur8/ur8.h>
-#else
-#include <asm/mips-boards/ur8.h>
-#endif
-#endif
-#include <linux/timer.h>
 #include <linux/ar7wdt.h>
-#if defined(CONFIG_ARCH_PUMA5)
-#include <mach/hw_timer.h>
-#endif/*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
 #include "avm_sammel.h"
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-// #define AVM_WATCHDOG_DEBUG
+/*--- #define AR7WDT_DEBUG ---*/
 
-#if defined(AVM_WATCHDOG_DEBUG)
+#if defined(AR7WDT_DEBUG)
 #define DBG(...)  printk(KERN_INFO __VA_ARGS__)
-#else /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
+#else /*--- #if defined(AR7WDT_DEBUG) ---*/
 #define DBG(...)  
-#endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(AR7WDT_DEBUG) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_OHIO)
 #define WDT_KICK_LOCK       (*(volatile unsigned *)(OHIO_WDT_BASE + 0x00))
 #define WDT_KICK            (*(volatile unsigned *)(OHIO_WDT_BASE + 0x04))
 #define WDT_CHANGE_LOCK     (*(volatile unsigned *)(OHIO_WDT_BASE + 0x08))
@@ -64,32 +50,12 @@
 #define WDT_DISABLE         (*(volatile unsigned *)(OHIO_WDT_BASE + 0x14))
 #define WDT_PRESCALE_LOCK   (*(volatile unsigned *)(OHIO_WDT_BASE + 0x18))
 #define WDT_PRESCALE        (*(volatile unsigned *)(OHIO_WDT_BASE + 0x1C))
-#elif defined(CONFIG_MIPS_UR8)
-#define WDT_KICK_LOCK       (*(volatile unsigned *)(UR8_WDT_BASE + 0x00))
-#define WDT_KICK            (*(volatile unsigned *)(UR8_WDT_BASE + 0x04))
-#define WDT_CHANGE_LOCK     (*(volatile unsigned *)(UR8_WDT_BASE + 0x08))
-#define WDT_CHANGE          (*(volatile unsigned *)(UR8_WDT_BASE + 0x0C)) 
-#define WDT_DISABLE_LOCK    (*(volatile unsigned *)(UR8_WDT_BASE + 0x10))
-#define WDT_DISABLE         (*(volatile unsigned *)(UR8_WDT_BASE + 0x14))
-#define WDT_PRESCALE_LOCK   (*(volatile unsigned *)(UR8_WDT_BASE + 0x18))
-#define WDT_PRESCALE        (*(volatile unsigned *)(UR8_WDT_BASE + 0x1C))
-#elif defined(CONFIG_ARCH_PUMA5)
-#define WDT_KICK_LOCK       (*(volatile unsigned *)(PUMA_WDT_BASE + 0x00))
-#define WDT_KICK            (*(volatile unsigned *)(PUMA_WDT_BASE + 0x04))
-#define WDT_CHANGE_LOCK     (*(volatile unsigned *)(PUMA_WDT_BASE + 0x08))
-#define WDT_CHANGE          (*(volatile unsigned *)(PUMA_WDT_BASE + 0x0C)) 
-#define WDT_DISABLE_LOCK    (*(volatile unsigned *)(PUMA_WDT_BASE + 0x10))
-#define WDT_DISABLE         (*(volatile unsigned *)(PUMA_WDT_BASE + 0x14))
-#define WDT_PRESCALE_LOCK   (*(volatile unsigned *)(PUMA_WDT_BASE + 0x18))
-#define WDT_PRESCALE        (*(volatile unsigned *)(PUMA_WDT_BASE + 0x1C))
-#endif
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_init(void) {
-#ifdef CONFIG_MIPS_FUSIV
-#else /*--- #ifdef CONFIG_MIPS_FUSIV ---*/
     unsigned int reg;
+
     reg = WDT_DISABLE;
     DBG("Watchdog disable reg = %08x\n", reg);
     reg = WDT_CHANGE;
@@ -117,7 +83,6 @@ void ar7wdt_hw_init(void) {
 
     reg = WDT_DISABLE;
     DBG("Watchdog disable reg = %08x\n", reg);
-#endif/*--- #else  ---*//*--- #ifdef CONFIG_MIPS_FUSIV ---*/
 
     return;
 }
@@ -126,13 +91,10 @@ void ar7wdt_hw_init(void) {
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_deinit(void) {
     DBG("stopping WDT\n");
-#ifdef CONFIG_MIPS_FUSIV
-#else /*--- #ifdef CONFIG_MIPS_FUSIV ---*/
     WDT_DISABLE_LOCK = 0x7777;
     WDT_DISABLE_LOCK = 0xCCCC;
     WDT_DISABLE_LOCK = 0xDDDD;
     WDT_DISABLE = 0x0;
-#endif/*--- #else  ---*//*--- #ifdef CONFIG_MIPS_FUSIV ---*/
     return;
 }
 
@@ -147,13 +109,8 @@ void ar7wdt_hw_reboot(void) {
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_trigger(void) {
     DBG("ar7wdt_hw_trigger !!\n");
-#ifdef CONFIG_MIPS_FUSIV
-#else /*--- #ifdef CONFIG_MIPS_FUSIV ---*/
     WDT_KICK_LOCK = 0x5555;
     WDT_KICK_LOCK = 0xAAAA;
     WDT_KICK      = 0xAAAA;
-#endif/*--- #else  ---*//*--- #ifdef CONFIG_MIPS_FUSIV ---*/
 }
-
-#endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
 

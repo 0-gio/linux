@@ -1,5 +1,5 @@
 /*
- * arch/xtensa/mm/tlb.c
+ * arch/xtensa/mm/mmu.c
  *
  * Logic that manipulates the Xtensa MMU.  Derived from MIPS.
  *

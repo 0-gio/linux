@@ -1,1 +1,1 @@
-#include <asm-generic/ioctl.h>
+#include <asm-m68k/ioctl.h>

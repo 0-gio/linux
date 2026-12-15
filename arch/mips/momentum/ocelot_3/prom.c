@@ -21,6 +21,7 @@
  * Author: Manish Lachwani, mlachwani@mvista.com
  *
  */
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/bootmem.h>
 #include <linux/mv643xx.h>
@@ -92,7 +93,7 @@ void get_mac(char dest[6])
 #endif
 
 
-#ifdef CONFIG_64BIT
+#ifdef CONFIG_MIPS64
 
 unsigned long signext(unsigned long addr)
 {
@@ -144,7 +145,7 @@ char *arg64(unsigned long addrin, int arg_index)
 
 	return p;
 }
-#endif  /* CONFIG_64BIT */
+#endif  /* CONFIG_MIPS64 */
 
 void __init prom_init(void)
 {
@@ -154,7 +155,7 @@ void __init prom_init(void)
 	struct callvectors *cv = (struct callvectors *) fw_arg3;
 	int i;
 
-#ifdef CONFIG_64BIT
+#ifdef CONFIG_MIPS64
 	char *ptr;
 	printk("prom_init - MIPS64\n");
 
@@ -197,7 +198,7 @@ void __init prom_init(void)
 	}
 	printk("arcs_cmdline: %s\n", arcs_cmdline);
 
-#else   /* CONFIG_64BIT */
+#else   /* CONFIG_MIPS64 */
 
 	/* save the PROM vectors for debugging use */
 	debug_vectors = cv;
@@ -223,7 +224,7 @@ void __init prom_init(void)
 		}
 		env++;
 	}
-#endif /* CONFIG_64BIT */
+#endif /* CONFIG_MIPS64 */
 
 	mips_machgroup = MACH_GROUP_MOMENCO;
 	mips_machtype = MACH_MOMENCO_OCELOT_3;
@@ -233,14 +234,13 @@ void __init prom_init(void)
 	get_mac(prom_mac_addr_base);
 #endif
 
-#ifndef CONFIG_64BIT
+#ifndef CONFIG_MIPS64
 	debug_vectors->printf("Booting Linux kernel...\n");
 #endif
 }
 
-unsigned long __init prom_free_prom_memory(void)
+void __init prom_free_prom_memory(void)
 {
-	return 0;
 }
 
 void __init prom_fixup_mem_map(unsigned long start, unsigned long end)

@@ -1,6 +1,6 @@
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-//#include <linux/config.h>
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/irq.h>
 #include <asm/irq.h>
@@ -14,13 +14,12 @@
 #include <asm/mips-boards/ur8_pci.h>
 
 
-//#if CONFIG_PCI_DEBUG
+#if CONFIG_PCI_DEBUG
 #define DEBUG_PCI(args...) printk(KERN_INFO "[PCI-IRQ]: " args)
-//#else
-//#define DEBUG_PCI(args...) /* args */
-//#endif
+#else
+#define DEBUG_PCI(args...) /* args */
+#endif
 
-#if CONFIG_AVM_PCI_DEVICE_COUNT > 0
 union _pci_irq {
     struct __pci_irq {
         volatile unsigned int PM_Change : 1;  /* 0 */
@@ -63,72 +62,45 @@ struct _pci_interrupt_controler {
 
 struct _pci_interrupt_controler *PCI = (struct _pci_interrupt_controler *)0xa8614000;
 
-/* not needed
-unsigned int pci_irq_ack(unsigned int instance, unsigned int irq) {
-    printk(KERN_ERR "[%s] caught irq: %d, %x\n",__func__,irq, PCI->Status_Clear.Reg);
-    PCI->Status_Clear.Reg = (1 << (irq + 16));
-    return 0;
-}
-*/
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 
- /* not needed
-//unsigned int pci_irq_end(unsigned int instance, unsigned int irq) {
-unsigned int pci_irq_end(unsigned int irq) {
-    //printk(KERN_ERR "[%s] caught irq: %d, %x\n",__func__,irq, PCI->Status_Clear.Reg);
-#if (CONFIG_AVM_PCI_DEVICE_COUNT == 1)
-	PCI->Status_Clear.Reg = (1 << (CONFIG_AVM_PCI_DEV1_INT + 16));
-#else
+unsigned int pci_get_irq(unsigned int instance) {
+    unsigned int status;
+
+    if(PCI->Status_Set.Bits.INTA_in)      status = 0;
+    else if(PCI->Status_Set.Bits.INTB_in) status = 1;
+    else if(PCI->Status_Set.Bits.INTC_in) status = 2;
+    else if(PCI->Status_Set.Bits.INTD_in) status = 3;
+    else status = (unsigned int)-1; 
+    /*--- printk("[pci_get_irq] caught irq: %d\n",status); ---*/
+    return status;
+}
+
+
+unsigned int pci_irq_ack(unsigned int instance, unsigned int irq) {
+    /*--- printk("[pci_irq_ack], irq=%u\n",irq); ---*/
+
     PCI->Status_Clear.Reg = (1 << (irq + 16));
-#endif    
     return 0;
 }
-*/
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-//irqreturn_t pci_interrupt(int irq, void *dev_id, struct pt_regs *regs) { //RSP old
-irqreturn_t pci_interrupt(int irq, void *dev_id) {
-    irqreturn_t irq_handled = IRQ_NONE;
+irqreturn_t pci_interrupt(int irq, void *dev_id, struct pt_regs *regs) {
+    //printk("pci_interrupt\n");
+
+    /*--- Status-Register löschen ---*/
+    //pci_irq_ack(0, irq);
     
-	//printk(KERN_ERR "INTX:%s: Status_Set: %x, BE: %x\n",__func__,PCI->Status_Set.Reg,PCI->BackEnd_Application_IrqEnableClear.Reg);
-    
-	/* if(PCI->Status_Set.Bits.INTA_in && PCI->HostIrq_EnableSet.Bits.INTB_in) {*/
-    /* BackEnd_Application_IrqEnableClear shows the masked Status_Set bits */
 
-#if (CONFIG_AVM_PCI_DEVICE_COUNT == 1)
-    	do_IRQ (CONFIG_AVM_PCI_DEV1_INT + UR8_INT_PCI_BEGIN);
-    	irq_handled = IRQ_HANDLED;
-#else
-
-#	if defined (CONFIG_AVM_PCI_INT_A)
-	if (PCI->BackEnd_Application_IrqEnableClear.Bits.INTA_in) {
-    	do_IRQ(0 + UR8_INT_PCI_BEGIN);
-    	irq_handled = IRQ_HANDLED;
-	}
-#	endif	
-
-#	if defined (CONFIG_AVM_PCI_INT_B)
-	if (PCI->BackEnd_Application_IrqEnableClear.Bits.INTB_in) {
-    	do_IRQ(1 + UR8_INT_PCI_BEGIN);
-    	irq_handled = IRQ_HANDLED;
-	}
-#	endif	
-
-#	if defined (CONFIG_AVM_PCI_INT_C)
-	if (PCI->BackEnd_Application_IrqEnableClear.Bits.INTC_in) {
-    	do_IRQ(2 + UR8_INT_PCI_BEGIN);
-    	irq_handled = IRQ_HANDLED;
-	}
-#	endif
-
-#endif //(CONFIG_AVM_PCI_DEVICE_COUNT == 1)
-
-	/* optimized: as PCI INTs are Level triggered, we can try to clear all Flags at once,
-	   so no pci_irq_end is needed */
-    PCI->Status_Clear.Reg = (7 << (16));
-
-    return irq_handled;
+    return IRQ_HANDLED;
 }
+
+
+
+
 
 
 /* VERSION von TI
@@ -142,8 +114,7 @@ irqreturn_t pci_interrupt(int irq, void *dev_id) {
         }
 }
 */
-//unsigned int pci_irq_disable(unsigned int instance, unsigned int irq) {
-unsigned int pci_irq_disable(unsigned int irq) {
+unsigned int pci_irq_disable(unsigned int instance, unsigned int irq) {
         /*--- u32 hw_irq; ---*/
     /*--- printk("[pci_irq_disable] for irq %i\n",irq); ---*/
         
@@ -155,18 +126,14 @@ unsigned int pci_irq_disable(unsigned int irq) {
                 /*--- UR8_PCI_INTR_DISABLE = ( 1 << hw_irq ); ---*/
                 /*--- UR8_PCI_BE_INTR_DISABLE = ( 1 << hw_irq ); ---*/
 
-    //printk(KERN_ERR "[%s] disable irq: %d\n",__func__,irq);
-
-    //PCI->Status_Clear.Reg = (1 << (irq + 16));
-    //PCI->HostIrq_EnableClear.Reg = (1 << (irq + 16));
-#if (CONFIG_AVM_PCI_DEVICE_COUNT == 1)
-    PCI->BackEnd_Application_IrqEnableClear.Reg = (1 << (CONFIG_AVM_PCI_DEV1_INT + 16));
-#else
+    PCI->Status_Clear.Reg = (1 << (irq + 16));
+    PCI->HostIrq_EnableClear.Reg = (1 << (irq + 16));
     PCI->BackEnd_Application_IrqEnableClear.Reg = (1 << (irq + 16));
-#endif    
-
 	return 0;
 }
+
+
+
 
 
 /* VERSION von TI
@@ -190,23 +157,17 @@ void avalanche_pci_enable_irq( unsigned int sw_irq_nr )
 }
 */
 //unsigned int pci_irq_enable(unsigned int instance, enum _pci_interrupt_types dev_type, unsigned int irq) {
-//unsigned int pci_irq_enable(unsigned int instance, unsigned int irq) {
-unsigned int pci_irq_enable(unsigned int irq) {
+unsigned int pci_irq_enable(unsigned int instance, unsigned int irq) {
     u32 hw_irq;
     /*--- printk("[pci_irq_enable %u]\n", irq); ---*/
 
-    //PCI->Status_Clear.Reg = (1 << (irq + 16));
-    //PCI->HostIrq_EnableClear.Reg = (1 << (irq + 16));
-    //PCI->BackEnd_Application_IrqEnableClear.Reg = (1 << (irq + 16));
+    PCI->Status_Clear.Reg = (1 << (irq + 16));
+    PCI->HostIrq_EnableClear.Reg = (1 << (irq + 16));
+    PCI->BackEnd_Application_IrqEnableClear.Reg = (1 << (irq + 16));
 
-    //PCI->HostIrq_EnableSet.Reg = (1 << (irq + 16));
-#if (CONFIG_AVM_PCI_DEVICE_COUNT == 1)
-    PCI->BackEnd_Application_IrqEnableSet.Reg = (1 << (CONFIG_AVM_PCI_DEV1_INT + 16));
-#else
+    PCI->HostIrq_EnableSet.Reg = (1 << (irq + 16));
     PCI->BackEnd_Application_IrqEnableSet.Reg = (1 << (irq + 16));
-#endif    
 
-    //printk(KERN_ERR "[%s] irq: %d\n",__func__,irq);
     return 0;
 }
 
@@ -219,22 +180,15 @@ static int __init ur8_pci_int_init(void)
     //UR8_PCI_INTR_DISABLE &= ~(1 << UR8INT_PCI);
 
     //ur8_intr_type_set(LNXINTNUM(AVALANCHE_PCI), 0); */
-    printk(KERN_ERR "PCI_STATUS_SET: %x\n",PCI->Status_Set.Reg);
-    printk(KERN_ERR "PCI_STATUS_CLR: %x\n",PCI->Status_Clear.Reg);
-    printk(KERN_ERR "PCI_HOST_INT_EN: %x\n",PCI->HostIrq_EnableSet.Reg);
-    printk(KERN_ERR "PCI_HOST_INT_CLR: %x\n",PCI->HostIrq_EnableClear.Reg);
-    printk(KERN_ERR "PCI_BE_INT_En: %x\n",PCI->BackEnd_Application_IrqEnableSet.Reg);
-    printk(KERN_ERR "PCI_BE_INT_CLR: %x\n",PCI->BackEnd_Application_IrqEnableClear.Reg);
 
-    ur8int_set_type(UR8INT_PCI, ur8_interrupt_type_level, ur8_interrupt_type_active_high);
 
-    if (request_irq(UR8INT_PCI, pci_interrupt, 0, "UR8 Unified PCI", NULL) != 0)
+
+    if (request_irq(UR8INT_PCI, pci_interrupt, SA_INTERRUPT, "UR8 Unified PCI", NULL) != 0)
     {   printk(KERN_ERR "Failed to setup handler for unified PCI interrupt\n");
         return -1;
     }
     //enable_irq(UR8INT_PCI);
-    printk(KERN_ERR "[pci_int_init] done\n");
+    printk("[pci_int_init] done\n");
     return 0;
 }
 late_initcall(ur8_pci_int_init);
-#endif //CONFIG_AVM_PCI_DEVICE_COUNT > 0

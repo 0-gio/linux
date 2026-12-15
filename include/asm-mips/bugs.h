@@ -7,20 +7,15 @@
 #ifndef _ASM_BUGS_H
 #define _ASM_BUGS_H
 
-#include <linux/delay.h>
-#include <asm/cpu.h>
-#include <asm/cpu-info.h>
+#include <linux/config.h>
 
 extern void check_bugs32(void);
 extern void check_bugs64(void);
 
 static inline void check_bugs(void)
 {
-	unsigned int cpu = smp_processor_id();
-
-	cpu_data[cpu].udelay_val = loops_per_jiffy;
 	check_bugs32();
-#ifdef CONFIG_64BIT
+#ifdef CONFIG_MIPS64
 	check_bugs64();
 #endif
 }

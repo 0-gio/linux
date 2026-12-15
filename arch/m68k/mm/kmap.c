@@ -7,7 +7,7 @@
  *	     used by other architectures		/Roman Zippel
  */
 
-#include <linux/module.h>
+#include <linux/config.h>
 #include <linux/mm.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
@@ -102,7 +102,7 @@ static inline void free_io_area(void *addr)
  */
 /* Rewritten by Andreas Schwab to remove all races. */
 
-void __iomem *__ioremap(unsigned long physaddr, unsigned long size, int cacheflag)
+void *__ioremap(unsigned long physaddr, unsigned long size, int cacheflag)
 {
 	struct vm_struct *area;
 	unsigned long virtaddr, retaddr;
@@ -121,7 +121,7 @@ void __iomem *__ioremap(unsigned long physaddr, unsigned long size, int cachefla
 	if (MACH_IS_AMIGA) {
 		if ((physaddr >= 0x40000000) && (physaddr + size < 0x60000000)
 		    && (cacheflag == IOMAP_NOCACHE_SER))
-			return (void __iomem *)physaddr;
+			return (void *)physaddr;
 	}
 #endif
 
@@ -201,7 +201,7 @@ void __iomem *__ioremap(unsigned long physaddr, unsigned long size, int cachefla
 			virtaddr += PTRTREESIZE;
 			size -= PTRTREESIZE;
 		} else {
-			pte_dir = pte_alloc_kernel(pmd_dir, virtaddr);
+			pte_dir = pte_alloc_kernel(&init_mm, pmd_dir, virtaddr);
 			if (!pte_dir) {
 				printk("ioremap: no mem for pte_dir\n");
 				return NULL;
@@ -218,25 +218,23 @@ void __iomem *__ioremap(unsigned long physaddr, unsigned long size, int cachefla
 #endif
 	flush_tlb_all();
 
-	return (void __iomem *)retaddr;
+	return (void *)retaddr;
 }
-EXPORT_SYMBOL(__ioremap);
 
 /*
  * Unmap a ioremap()ed region again
  */
-void iounmap(void __iomem *addr)
+void iounmap(void *addr)
 {
 #ifdef CONFIG_AMIGA
 	if ((!MACH_IS_AMIGA) ||
 	    (((unsigned long)addr < 0x40000000) ||
 	     ((unsigned long)addr > 0x60000000)))
-			free_io_area((__force void *)addr);
+			free_io_area(addr);
 #else
-	free_io_area((__force void *)addr);
+	free_io_area(addr);
 #endif
 }
-EXPORT_SYMBOL(iounmap);
 
 /*
  * __iounmap unmaps nearly everything, so be careful
@@ -261,15 +259,13 @@ void __iounmap(void *addr, unsigned long size)
 
 		if (CPU_IS_020_OR_030) {
 			int pmd_off = (virtaddr/PTRTREESIZE) & 15;
-			int pmd_type = pmd_dir->pmd[pmd_off] & _DESCTYPE_MASK;
 
-			if (pmd_type == _PAGE_PRESENT) {
+			if ((pmd_dir->pmd[pmd_off] & _DESCTYPE_MASK) == _PAGE_PRESENT) {
 				pmd_dir->pmd[pmd_off] = 0;
 				virtaddr += PTRTREESIZE;
 				size -= PTRTREESIZE;
 				continue;
-			} else if (pmd_type == 0)
-				continue;
+			}
 		}
 
 		if (pmd_bad(*pmd_dir)) {
@@ -363,4 +359,3 @@ void kernel_set_cachemode(void *addr, unsigned long size, int cmode)
 
 	flush_tlb_all();
 }
-EXPORT_SYMBOL(kernel_set_cachemode);

@@ -12,21 +12,22 @@
  *
  */
 
+#include <linux/config.h>
 #include <linux/mm.h>
 #include <linux/sysctl.h>
 
-#include <net/sock.h>
-
 #ifdef CONFIG_INET
-#include <net/ip.h>
+extern struct ctl_table ipv4_table[];
 #endif
 
+extern struct ctl_table core_table[];
+
 #ifdef CONFIG_NET
-#include <linux/if_ether.h>
+extern struct ctl_table ether_table[];
 #endif
 
 #ifdef CONFIG_TR
-#include <linux/if_tr.h>
+extern struct ctl_table tr_table[];
 #endif
 
 struct ctl_table net_table[] = {
@@ -36,6 +37,14 @@ struct ctl_table net_table[] = {
 		.mode		= 0555,
 		.child		= core_table,
 	},
+#ifdef CONFIG_NET
+	{
+		.ctl_name	= NET_ETHER,
+		.procname	= "ethernet",
+		.mode		= 0555,
+		.child		= ether_table,
+	},
+#endif
 #ifdef CONFIG_INET
 	{
 		.ctl_name	= NET_IPV4,
@@ -52,5 +61,5 @@ struct ctl_table net_table[] = {
 		.child		= tr_table,
 	},
 #endif
-	{ .ctl_name  = NULL }
+	{ 0 },
 };

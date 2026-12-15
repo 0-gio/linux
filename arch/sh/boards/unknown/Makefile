@@ -2,5 +2,5 @@
 # Makefile for unknown SH boards 
 #
 
-obj-y	 := setup.o
+obj-y	 := mach.o io.o setup.o
 

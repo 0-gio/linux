@@ -15,7 +15,7 @@
 /*
  * Physical DRAM offset.
  */
-#define PHYS_OFFSET	UL(0xa0000000)
+#define PHYS_OFFSET	(0xa0000000UL)
 
 /*
  * Virtual view <-> DMA view memory address translations
@@ -66,6 +66,10 @@
  */
 #define LOCAL_MAP_NR(addr) \
 	(((unsigned long)(addr) & 0x03ffffff) >> PAGE_SHIFT)
+
+#else
+
+#define PFN_TO_NID(addr)	(0)
 
 #endif
 

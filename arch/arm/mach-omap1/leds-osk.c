@@ -1,8 +1,9 @@
 /*
- * linux/arch/arm/mach-omap1/leds-osk.c
+ * linux/arch/arm/mach-omap/leds-osk.c
  *
  * LED driver for OSK, and optionally Mistral QVGA, boards
  */
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/workqueue.h>
 
@@ -63,7 +64,7 @@ static void tps_work(void *unused)
 
 static DECLARE_WORK(work, tps_work, NULL);
 
-#ifdef	CONFIG_OMAP_OSK_MISTRAL
+#ifdef	CONFIG_FB_OMAP
 
 /* For now, all system indicators require the Mistral board, since that
  * LED can be manipulated without a task context.  This LED is either red,
@@ -126,7 +127,7 @@ void osk_leds_event(led_event_t evt)
 		hw_led_state = 0;
 		break;
 
-#ifdef	CONFIG_OMAP_OSK_MISTRAL
+#ifdef	CONFIG_FB_OMAP
 
 	case led_timer:
 		hw_led_state ^= TIMER_LED;
@@ -143,7 +144,7 @@ void osk_leds_event(led_event_t evt)
 		mistral_setled();
 		break;
 
-#endif	/* CONFIG_OMAP_OSK_MISTRAL */
+#endif	/* CONFIG_FB_OMAP */
 
 	/* "green" == tps LED1 (leftmost, normally power-good)
 	 * works only with DC adapter, not on battery power!

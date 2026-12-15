@@ -68,16 +68,16 @@
 struct icmphdr {
   __u8		type;
   __u8		code;
-  __be16	checksum;
+  __u16		checksum;
   union {
 	struct {
-		__be16	id;
-		__be16	sequence;
+		__u16	id;
+		__u16	sequence;
 	} echo;
-	__be32	gateway;
+	__u32	gateway;
 	struct {
-		__be16	__unused;
-		__be16	mtu;
+		__u16	__unused;
+		__u16	mtu;
 	} frag;
   } un;
 };

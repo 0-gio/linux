@@ -56,8 +56,6 @@ union _pinmux1_ {
         unsigned int pwm2en         : 1;
         unsigned int i2cen          : 1;
         unsigned int spien          : 1;
-        unsigned int reserved9      : 1;
-        unsigned int aspen          : 1;
         unsigned int reserved1115   : 5;
         unsigned int clk0en         : 1;
         unsigned int clk1en         : 1;

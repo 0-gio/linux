@@ -33,8 +33,6 @@
 #include <sound/driver.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
-#include <linux/err.h>
-#include <linux/platform_device.h>
 #include <linux/slab.h>
 #include <linux/ioport.h>
 #include <linux/moduleparam.h>
@@ -118,10 +116,10 @@ MODULE_PARM_DESC(adaptor, "Type of adaptor.");
 #define SERIAL_MODE_OUTPUT_TRIGGERED	(1 << 3)
 
 typedef struct _snd_uart16550 {
-	struct snd_card *card;
-	struct snd_rawmidi *rmidi;
-	struct snd_rawmidi_substream *midi_output[SNDRV_SERIAL_MAX_OUTS];
-	struct snd_rawmidi_substream *midi_input[SNDRV_SERIAL_MAX_INS];
+	snd_card_t *card;
+	snd_rawmidi_t *rmidi;
+	snd_rawmidi_substream_t *midi_output[SNDRV_SERIAL_MAX_OUTS];
+	snd_rawmidi_substream_t *midi_input[SNDRV_SERIAL_MAX_INS];
 
 	int filemode;		//open status of file
 
@@ -168,7 +166,7 @@ typedef struct _snd_uart16550 {
 
 } snd_uart16550_t;
 
-static struct platform_device *devices[SNDRV_CARDS];
+static snd_card_t *snd_serial_cards[SNDRV_CARDS] = SNDRV_DEFAULT_PTR;
 
 static inline void snd_uart16550_add_timer(snd_uart16550_t *uart)
 {
@@ -292,7 +290,7 @@ static void snd_uart16550_io_loop(snd_uart16550_t * uart)
  * Note that some devices need OUT2 to be set before they will generate
  * interrupts at all. (Possibly tied to an internal pull-up on CTS?)
  */
-static irqreturn_t snd_uart16550_interrupt(int irq, void *dev_id)
+static irqreturn_t snd_uart16550_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	snd_uart16550_t *uart;
 
@@ -511,7 +509,7 @@ static void snd_uart16550_do_close(snd_uart16550_t * uart)
 	}
 }
 
-static int snd_uart16550_input_open(struct snd_rawmidi_substream *substream)
+static int snd_uart16550_input_open(snd_rawmidi_substream_t * substream)
 {
 	unsigned long flags;
 	snd_uart16550_t *uart = substream->rmidi->private_data;
@@ -525,7 +523,7 @@ static int snd_uart16550_input_open(struct snd_rawmidi_substream *substream)
 	return 0;
 }
 
-static int snd_uart16550_input_close(struct snd_rawmidi_substream *substream)
+static int snd_uart16550_input_close(snd_rawmidi_substream_t * substream)
 {
 	unsigned long flags;
 	snd_uart16550_t *uart = substream->rmidi->private_data;
@@ -539,7 +537,7 @@ static int snd_uart16550_input_close(struct snd_rawmidi_substream *substream)
 	return 0;
 }
 
-static void snd_uart16550_input_trigger(struct snd_rawmidi_substream *substream, int up)
+static void snd_uart16550_input_trigger(snd_rawmidi_substream_t * substream, int up)
 {
 	unsigned long flags;
 	snd_uart16550_t *uart = substream->rmidi->private_data;
@@ -553,7 +551,7 @@ static void snd_uart16550_input_trigger(struct snd_rawmidi_substream *substream,
 	spin_unlock_irqrestore(&uart->open_lock, flags);
 }
 
-static int snd_uart16550_output_open(struct snd_rawmidi_substream *substream)
+static int snd_uart16550_output_open(snd_rawmidi_substream_t * substream)
 {
 	unsigned long flags;
 	snd_uart16550_t *uart = substream->rmidi->private_data;
@@ -567,7 +565,7 @@ static int snd_uart16550_output_open(struct snd_rawmidi_substream *substream)
 	return 0;
 };
 
-static int snd_uart16550_output_close(struct snd_rawmidi_substream *substream)
+static int snd_uart16550_output_close(snd_rawmidi_substream_t * substream)
 {
 	unsigned long flags;
 	snd_uart16550_t *uart = substream->rmidi->private_data;
@@ -605,7 +603,7 @@ static inline int snd_uart16550_write_buffer(snd_uart16550_t *uart, unsigned cha
 		return 0;
 }
 
-static int snd_uart16550_output_byte(snd_uart16550_t *uart, struct snd_rawmidi_substream *substream, unsigned char midi_byte)
+static int snd_uart16550_output_byte(snd_uart16550_t *uart, snd_rawmidi_substream_t * substream, unsigned char midi_byte)
 {
 	if (uart->buff_in_count == 0                            /* Buffer empty? */
 	    && ((uart->adaptor != SNDRV_SERIAL_MS124W_SA &&
@@ -638,7 +636,7 @@ static int snd_uart16550_output_byte(snd_uart16550_t *uart, struct snd_rawmidi_s
 	return 1;
 }
 
-static void snd_uart16550_output_write(struct snd_rawmidi_substream *substream)
+static void snd_uart16550_output_write(snd_rawmidi_substream_t * substream)
 {
 	unsigned long flags;
 	unsigned char midi_byte, addr_byte;
@@ -717,7 +715,7 @@ static void snd_uart16550_output_write(struct snd_rawmidi_substream *substream)
 	spin_unlock_irqrestore(&uart->open_lock, flags);
 }
 
-static void snd_uart16550_output_trigger(struct snd_rawmidi_substream *substream, int up)
+static void snd_uart16550_output_trigger(snd_rawmidi_substream_t * substream, int up)
 {
 	unsigned long flags;
 	snd_uart16550_t *uart = substream->rmidi->private_data;
@@ -733,14 +731,14 @@ static void snd_uart16550_output_trigger(struct snd_rawmidi_substream *substream
 		snd_uart16550_output_write(substream);
 }
 
-static struct snd_rawmidi_ops snd_uart16550_output =
+static snd_rawmidi_ops_t snd_uart16550_output =
 {
 	.open =		snd_uart16550_output_open,
 	.close =	snd_uart16550_output_close,
 	.trigger =	snd_uart16550_output_trigger,
 };
 
-static struct snd_rawmidi_ops snd_uart16550_input =
+static snd_rawmidi_ops_t snd_uart16550_input =
 {
 	.open =		snd_uart16550_input_open,
 	.close =	snd_uart16550_input_close,
@@ -751,18 +749,21 @@ static int snd_uart16550_free(snd_uart16550_t *uart)
 {
 	if (uart->irq >= 0)
 		free_irq(uart->irq, (void *)uart);
-	release_and_free_resource(uart->res_base);
+	if (uart->res_base) {
+		release_resource(uart->res_base);
+		kfree_nocheck(uart->res_base);
+	}
 	kfree(uart);
 	return 0;
 };
 
-static int snd_uart16550_dev_free(struct snd_device *device)
+static int snd_uart16550_dev_free(snd_device_t *device)
 {
 	snd_uart16550_t *uart = device->device_data;
 	return snd_uart16550_free(uart);
 }
 
-static int __init snd_uart16550_create(struct snd_card *card,
+static int __init snd_uart16550_create(snd_card_t * card,
 				       unsigned long iobase,
 				       int irq,
 				       unsigned int speed,
@@ -771,14 +772,14 @@ static int __init snd_uart16550_create(struct snd_card *card,
 				       int droponfull,
 				       snd_uart16550_t **ruart)
 {
-	static struct snd_device_ops ops = {
+	static snd_device_ops_t ops = {
 		.dev_free =	snd_uart16550_dev_free,
 	};
 	snd_uart16550_t *uart;
 	int err;
 
 
-	if ((uart = kzalloc(sizeof(*uart), GFP_KERNEL)) == NULL)
+	if ((uart = kcalloc(1, sizeof(*uart), GFP_KERNEL)) == NULL)
 		return -ENOMEM;
 	uart->adaptor = adaptor;
 	uart->card = card;
@@ -789,13 +790,12 @@ static int __init snd_uart16550_create(struct snd_card *card,
 
 	if ((err = snd_uart16550_detect(uart)) <= 0) {
 		printk(KERN_ERR "no UART detected at 0x%lx\n", iobase);
-		snd_uart16550_free(uart);
-		return -ENODEV;
+		return err;
 	}
 
 	if (irq >= 0 && irq != SNDRV_AUTO_IRQ) {
 		if (request_irq(irq, snd_uart16550_interrupt,
-				IRQF_DISABLED, "Serial MIDI", (void *) uart)) {
+				SA_INTERRUPT, "Serial MIDI", (void *) uart)) {
 			snd_printk("irq %d busy. Using Polling.\n", irq);
 		} else {
 			uart->irq = irq;
@@ -841,19 +841,19 @@ static int __init snd_uart16550_create(struct snd_card *card,
 	return 0;
 }
 
-static void __init snd_uart16550_substreams(struct snd_rawmidi_str *stream)
+static void __init snd_uart16550_substreams(snd_rawmidi_str_t *stream)
 {
 	struct list_head *list;
 
 	list_for_each(list, &stream->substreams) {
-		struct snd_rawmidi_substream *substream = list_entry(list, struct snd_rawmidi_substream, list);
+		snd_rawmidi_substream_t *substream = list_entry(list, snd_rawmidi_substream_t, list);
 		sprintf(substream->name, "Serial MIDI %d", substream->number + 1);
 	}
 }
 
-static int __init snd_uart16550_rmidi(snd_uart16550_t *uart, int device, int outs, int ins, struct snd_rawmidi **rmidi)
+static int __init snd_uart16550_rmidi(snd_uart16550_t *uart, int device, int outs, int ins, snd_rawmidi_t **rmidi)
 {
-	struct snd_rawmidi *rrawmidi;
+	snd_rawmidi_t *rrawmidi;
 	int err;
 
 	if ((err = snd_rawmidi_new(uart->card, "UART Serial MIDI", device, outs, ins, &rrawmidi)) < 0)
@@ -872,12 +872,14 @@ static int __init snd_uart16550_rmidi(snd_uart16550_t *uart, int device, int out
 	return 0;
 }
 
-static int __init snd_serial_probe(struct platform_device *devptr)
+static int __init snd_serial_probe(int dev)
 {
-	struct snd_card *card;
+	snd_card_t *card;
 	snd_uart16550_t *uart;
 	int err;
-	int dev = devptr->id;
+
+	if (!enable[dev])
+		return -ENOENT;
 
 	switch (adaptor[dev]) {
 	case SNDRV_SERIAL_SOUNDCANVAS:
@@ -926,11 +928,15 @@ static int __init snd_serial_probe(struct platform_device *devptr)
 					base[dev],
 					adaptor[dev],
 					droponfull[dev],
-					&uart)) < 0)
-		goto _err;
+					&uart)) < 0) {
+		snd_card_free(card);
+		return err;
+	}
 
-	if ((err = snd_uart16550_rmidi(uart, 0, outs[dev], ins[dev], &uart->rmidi)) < 0)
-		goto _err;
+	if ((err = snd_uart16550_rmidi(uart, 0, outs[dev], ins[dev], &uart->rmidi)) < 0) {
+		snd_card_free(card);
+		return err;
+	}
 
 	sprintf(card->longname, "%s at 0x%lx, irq %d speed %d div %d outs %d ins %d adaptor %s droponfull %d",
 		card->shortname,
@@ -943,73 +949,28 @@ static int __init snd_serial_probe(struct platform_device *devptr)
 		adaptor_names[uart->adaptor],
 		uart->drop_on_full);
 
-	snd_card_set_dev(card, &devptr->dev);
-
-	if ((err = snd_card_register(card)) < 0)
-		goto _err;
-
-	platform_set_drvdata(devptr, card);
+	if ((err = snd_card_register(card)) < 0) {
+		snd_card_free(card);
+		return err;
+	}
+	snd_serial_cards[dev] = card;
 	return 0;
-
- _err:
-	snd_card_free(card);
-	return err;
-}
-
-static int snd_serial_remove(struct platform_device *devptr)
-{
-	snd_card_free(platform_get_drvdata(devptr));
-	platform_set_drvdata(devptr, NULL);
-	return 0;
-}
-
-#define SND_SERIAL_DRIVER	"snd_serial_u16550"
-
-static struct platform_driver snd_serial_driver = {
-	.probe		= snd_serial_probe,
-	.remove		= snd_serial_remove,
-	.driver		= {
-		.name	= SND_SERIAL_DRIVER
-	},
-};
-
-static void __init_or_module snd_serial_unregister_all(void)
-{
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(devices); ++i)
-		platform_device_unregister(devices[i]);
-	platform_driver_unregister(&snd_serial_driver);
 }
 
 static int __init alsa_card_serial_init(void)
 {
-	int i, cards, err;
+	int dev = 0;
+	int cards = 0;
 
-	if ((err = platform_driver_register(&snd_serial_driver)) < 0)
-		return err;
-
-	cards = 0;
-	for (i = 0; i < SNDRV_CARDS; i++) {
-		struct platform_device *device;
-		if (! enable[i])
-			continue;
-		device = platform_device_register_simple(SND_SERIAL_DRIVER,
-							 i, NULL, 0);
-		if (IS_ERR(device))
-			continue;
-		if (!platform_get_drvdata(device)) {
-			platform_device_unregister(device);
-			continue;
-		}
-		devices[i] = device;
-		cards++;
+	for (dev = 0; dev < SNDRV_CARDS; dev++) {
+		if (snd_serial_probe(dev) == 0)
+			cards++;
 	}
-	if (! cards) {
+
+	if (cards == 0) {
 #ifdef MODULE
 		printk(KERN_ERR "serial midi soundcard not found or device busy\n");
 #endif
-		snd_serial_unregister_all();
 		return -ENODEV;
 	}
 	return 0;
@@ -1017,7 +978,12 @@ static int __init alsa_card_serial_init(void)
 
 static void __exit alsa_card_serial_exit(void)
 {
-	snd_serial_unregister_all();
+	int dev;
+
+	for (dev = 0; dev < SNDRV_CARDS; dev++) {
+		if (snd_serial_cards[dev] != NULL)
+			snd_card_free(snd_serial_cards[dev]);
+	}
 }
 
 module_init(alsa_card_serial_init)

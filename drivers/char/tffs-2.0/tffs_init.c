@@ -23,6 +23,7 @@
 #include <linux/sched.h>
 #include <linux/module.h>
 #include <asm/uaccess.h>
+#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
@@ -58,16 +59,6 @@ MODULE_VERSION(TFFS_VERSION);
 #ifdef CONFIG_PROC_FS
 static struct proc_dir_entry *tffs_proc;
 #endif /*--- #ifdef CONFIG_PROC_FS ---*/
-
-#ifdef TFFS_BLOCK_MTD
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-struct _tffs_bdev tffs_bdev = {
-    use_bdev: 0,
-    filep:    NULL,
-    size:     -1,
-};
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -220,23 +211,12 @@ int __init tffs_init(void) {
         return -ERESTARTSYS;
     }
 
-#ifdef TFFS_BLOCK_MTD
-    if(tffs_bdev.use_bdev) {
-printk(KERN_ERR "[%s] 1\n", __FUNCTION__);
-        if(TFFS_Init(0, 1)) {
-            tffs_cleanup();
-            tffs_init_cleanup();
-            DBG((KERN_ERR "[tffs] TFFS_Init_bdev failed!\n"));
-            return -ERESTARTSYS;
-        }
-    } else 
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
-        if(TFFS_Init(tffs_mtd[0], tffs_mtd[1])) {
-            tffs_cleanup();
-            tffs_init_cleanup();
-            DBG((KERN_ERR "[tffs] TFFS_Init failed!\n"));
-            return -ERESTARTSYS;
-        }
+    if(TFFS_Init(tffs_mtd[0], tffs_mtd[1])) {
+        tffs_cleanup();
+        tffs_init_cleanup();
+        DBG((KERN_ERR "[tffs] TFFS_Init failed!\n"));
+        return -ERESTARTSYS;
+    }
 
     sema_init(&tffs_sema, 1);
     sema_init(&tffs_event_sema, 0);
@@ -321,32 +301,4 @@ static void tffs_cleanup(void) {
 
 module_exit(tffs_cleanup);
 
-#ifdef TFFS_BLOCK_MTD
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static int __init tffs_setup_partition(char *p) {
-    // Erwarteter String: "/dev/sda1,0x10000"
-    //
-    printk("[%s] str=\"%s\"\n", __FUNCTION__, p);
-    if(p) {
-        char *pp = strchr(p, ',');
-        if(pp) {
-            pp++;
-            tffs_bdev.size = (unsigned int)simple_strtoul(pp, NULL, 16);
-            memcpy(tffs_bdev.path, p, pp-p);
-            tffs_bdev.path[pp-p] = '\0';
-        }
-    }
 
-    //---------
-    // Pruefungen
-    if(!tffs_bdev.size) {
-        DBG((KERN_ERR "[%s] failed to open blockdevice! Invalid size of: %u | Setup string: %s\n", __FUNCTION__, (unsigned int)tffs_bdev.size, p));
-        return -1;
-    }
-
-    tffs_bdev.use_bdev = 1;
-    return 0;
-}
-__setup("tffs_partition=", tffs_setup_partition);
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/

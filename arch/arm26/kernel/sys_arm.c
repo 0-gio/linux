@@ -283,7 +283,7 @@ out:
 }
 
 /* FIXME - see if this is correct for arm26 */
-int kernel_execve(const char *filename, char *const argv[], char *const envp[])
+long execve(const char *filename, char **argv, char **envp)
 {
 	struct pt_regs regs;
         int ret;
@@ -320,4 +320,4 @@ int kernel_execve(const char *filename, char *const argv[], char *const envp[])
         return ret;
 }
 
-EXPORT_SYMBOL(kernel_execve);
+EXPORT_SYMBOL(execve);

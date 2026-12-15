@@ -65,8 +65,8 @@ out:
 	return error;
 }
 
-static void find_start_end(struct mm_struct *mm, unsigned long flags,
-			   unsigned long *begin, unsigned long *end)
+static void find_start_end(unsigned long flags, unsigned long *begin,
+			   unsigned long *end)
 {
 	if (!test_thread_flag(TIF_IA32) && (flags & MAP_32BIT)) {
 		/* This is usually used needed to map code in small
@@ -79,7 +79,7 @@ static void find_start_end(struct mm_struct *mm, unsigned long flags,
 		*begin = 0x40000000; 
 		*end = 0x80000000;		
 	} else {
-		*begin = mm->mmap_base;
+		*begin = TASK_UNMAPPED_BASE;
 		*end = TASK_SIZE; 
 	}
 } 
@@ -93,14 +93,10 @@ arch_get_unmapped_area(struct file *filp, unsigned long addr,
 	unsigned long start_addr;
 	unsigned long begin, end;
 	
-	find_start_end(mm, flags, &begin, &end); 
+	find_start_end(flags, &begin, &end); 
 
 	if (len > end)
 		return -ENOMEM;
-
-#ifdef CONFIG_PAX_RANDMMAP
-	if (!(mm->pax_flags & MF_PAX_RANDMMAP) || !filp)
-#endif
 
 	if (addr) {
 		addr = PAGE_ALIGN(addr);
@@ -152,9 +148,23 @@ asmlinkage long sys_uname(struct new_utsname __user * name)
 {
 	int err;
 	down_read(&uts_sem);
-	err = copy_to_user(name, utsname(), sizeof (*name));
+	err = copy_to_user(name, &system_utsname, sizeof (*name));
 	up_read(&uts_sem);
 	if (personality(current->personality) == PER_LINUX32) 
 		err |= copy_to_user(&name->machine, "i686", 5); 		
 	return err ? -EFAULT : 0;
+}
+
+asmlinkage long sys_time64(long __user * tloc)
+{
+	struct timeval now; 
+	int i; 
+
+	do_gettimeofday(&now);
+	i = now.tv_sec;
+	if (tloc) {
+		if (put_user(i,tloc))
+			i = -EFAULT;
+	}
+	return i;
 }

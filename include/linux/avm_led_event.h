@@ -1,4 +1,4 @@
-/*** LED-Events Version 2.3 ***/
+/*** LED-Events Version 2.2 ***/
 
 #ifndef _avm_led_event_h_
 #define _avm_led_event_h_
@@ -168,7 +168,6 @@ enum _led_event {
 	event_lan3_inactive = 243,
 	event_lan4_active = 244,
 	event_lan4_inactive = 245,
-	event_switch_info_to_silence = 251,
 	event_switch_info_to_tam_mwi = 252,
 	event_switch_info_to_fax_mwi = 253,
 	event_switch_info_to_klingelsperre_aktiv = 254,
@@ -194,10 +193,6 @@ enum _led_event {
 	event_error__internal_pppoe__ = 282,
 	event_error__internal_voip__ = 283,
 	event_error__internal_tr69__ = 284,
-	event_temperature_warning_off = 290,
-	event_temperature_warning_level1 = 291,
-	event_temperature_warning_level2 = 292,
-	event_temperature_warning_reboot = 293,
 	event_festnetz_led_enable = 300,
 	event_festnetz_led_disable = 301,
 	event_dect_led_enable = 302,

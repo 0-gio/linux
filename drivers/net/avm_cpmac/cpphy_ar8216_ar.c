@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -157,8 +157,6 @@ unsigned int ar8216_get_phy_port(cpphy_mdio_t *mdio, struct sk_buff *skb) {
         skb->prev = (struct sk_buff *) ar_waiting_skb_last;
         if(ar_waiting_skb_last == NULL) {
             ar_waiting_skb_first = skb;
-        } else {
-            ar_waiting_skb_last->next = skb;
         }
         ar_waiting_skb_last = skb;
 
@@ -190,7 +188,6 @@ void ar8216_process_queue(cpphy_mdio_t *mdio) {
         port = ar8216_get_phy_port(mdio, skb);
         if(port != 100) {
             mdio->run_ar_queue_without_removal_counter = 0;
-            skb->next = NULL;
             cpmac_if_data_from_phy(mdio->cpmac_priv, skb, skb->len);
         }
     }
@@ -210,8 +207,10 @@ void ar8216_process_queue(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void ar8216_print_table(cpphy_mdio_t *mdio __attribute__ ((unused))) {
+void ar8216_print_table(cpphy_mdio_t *mdio) {
     struct _address_resolution_table *A = (struct _address_resolution_table *) ar_table_first;
+
+    mdio = mdio; /* TODO This should be made local */
 
     while(A) {
         DEB_TRC("[ar8216_ar_work_item] %02x:%02x:%02x:%02x:%02x:%02x port %#x; %u x accessed\n",
@@ -231,9 +230,11 @@ void ar8216_print_table(cpphy_mdio_t *mdio __attribute__ ((unused))) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void ar8216_ar_resort_entries(cpphy_mdio_t *mdio __attribute__ ((unused))) {
+void ar8216_ar_resort_entries(cpphy_mdio_t *mdio) {
     struct _address_resolution_table *A, *B;
     long flags;
+
+    mdio = mdio; /* TODO This should be made local */
 
     /* Move through the list from the end to the front, to allow entries with big access */
     /* counts to move fast to the front.                                                 */
@@ -330,7 +331,10 @@ unsigned long ar8216_ar_work_item(cpphy_mdio_t *mdio) {
         if((AR2 == 0) && (((AR1 >> AR_1_AT_ADDR_BYTE5_SHIFT) & 0xffff) == 0) && (AR3 == 0)) {
             break;
         }
-
+        if((AR3 & AR_3_AT_STATUS_MASK) == AR_3_AT_STATUS_VALUE(0)) {
+            /* Emtpy entry */
+            continue;
+        }
         mac[0] = (AR2 & AR_2_AT_ADDR_BYTE0_MASK) >> AR_2_AT_ADDR_BYTE0_SHIFT;
         mac[1] = (AR2 & AR_2_AT_ADDR_BYTE1_MASK) >> AR_2_AT_ADDR_BYTE1_SHIFT;
         mac[2] = (AR2 & AR_2_AT_ADDR_BYTE2_MASK) >> AR_2_AT_ADDR_BYTE2_SHIFT;

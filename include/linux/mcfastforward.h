@@ -50,7 +50,6 @@
 #include <linux/if_ether.h>
 #include <linux/if_vlan.h>
 #include <linux/ip.h>
-#include <linux/in.h>
 
 #define MCFWDRV_NAMSIZ	16
 

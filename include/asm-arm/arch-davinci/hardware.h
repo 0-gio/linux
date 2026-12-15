@@ -31,6 +31,7 @@
  * Included Files
  **************************************************************************/
 
+#include <linux/config.h>
 #include <asm/sizes.h>
 #include <asm/memory.h>
 #include <asm/arch/io.h>
@@ -47,8 +48,7 @@
 #define DAVINCI_I2C_BASE                   (0x01C21000)
 #define DAVINCI_TIMER0_BASE                (0x01C21400)
 #define DAVINCI_TIMER1_BASE                (0x01C21800)
-#define DAVINCI_TIMER2_BASE                (0x01C21C00)
-#define DAVINCI_WDOG_BASE                  DAVINCI_TIMER2_BASE 
+#define DAVINCI_WDOG_BASE                  (0x01C21C00)
 #define DAVINCI_PWM0_BASE                  (0x01C22000)
 #define DAVINCI_PWM1_BASE                  (0x01C22400)
 #define DAVINCI_PWM2_BASE                  (0x01C22800)
@@ -126,8 +126,5 @@
 #define DAVINCI_LPSC_CFG5           38      // CFG5 LPSC
 #define DAVINCI_LPSC_GEM            39      // GEM LPSC
 #define DAVINCI_LPSC_IMCOP          40      // IMCOP LPSC
-
-/* NOR Flash base address set to CS0 by default */
-#define DAVINCI_CS0_PHYS	0x02000000
 
 #endif /* __ASM_ARCH_HARDWARE_H */

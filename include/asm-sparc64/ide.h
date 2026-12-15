@@ -10,11 +10,11 @@
 
 #ifdef __KERNEL__
 
+#include <linux/config.h>
 #include <asm/pgalloc.h>
 #include <asm/io.h>
 #include <asm/spitfire.h>
 #include <asm/cacheflush.h>
-#include <asm/page.h>
 
 #ifndef MAX_HWIFS
 # ifdef CONFIG_BLK_DEV_IDEPCI

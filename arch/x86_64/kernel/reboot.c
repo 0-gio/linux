@@ -6,7 +6,6 @@
 #include <linux/kernel.h>
 #include <linux/ctype.h>
 #include <linux/string.h>
-#include <linux/pm.h>
 #include <asm/io.h>
 #include <asm/kdebug.h>
 #include <asm/delay.h>
@@ -20,7 +19,6 @@
  * Power off function, if any
  */
 void (*pm_power_off)(void);
-EXPORT_SYMBOL(pm_power_off);
 
 static long no_idt[3];
 static enum { 
@@ -79,7 +77,6 @@ static inline void kb_wait(void)
 
 void machine_shutdown(void)
 {
-	unsigned long flags;
 	/* Stop the cpus and apics */
 #ifdef CONFIG_SMP
 	int reboot_cpu_id;
@@ -101,7 +98,7 @@ void machine_shutdown(void)
 	smp_send_stop();
 #endif
 
-	local_irq_save(flags);
+	local_irq_disable();
 
 #ifndef CONFIG_SMP
 	disable_local_APIC();
@@ -109,7 +106,7 @@ void machine_shutdown(void)
 
 	disable_IO_APIC();
 
-	local_irq_restore(flags);
+	local_irq_enable();
 }
 
 void machine_emergency_restart(void)
@@ -123,7 +120,7 @@ void machine_emergency_restart(void)
 		/* Could also try the reset bit in the Hammer NB */
 		switch (reboot_type) { 
 		case BOOT_KBD:
-		for (i=0; i<10; i++) {
+		for (i=0; i<100; i++) {
 			kb_wait();
 			udelay(50);
 			outb(0xfe,0x64);         /* pulse reset low */
@@ -156,11 +153,10 @@ void machine_halt(void)
 
 void machine_power_off(void)
 {
-	if (pm_power_off) {
-		if (!reboot_force) {
-			machine_shutdown();
-		}
-		pm_power_off();
+	if (!reboot_force) {
+		machine_shutdown();
 	}
+	if (pm_power_off)
+		pm_power_off();
 }
 
