@@ -33,18 +33,6 @@ const char *get_last_unaligned_info(unsigned long *ai_count, unsigned long *last
 
 void print_code_range(struct seq_file *seq, const char *prefix, unsigned long addr, unsigned int thumb);
 
-/* for Piglet - serial_core.c */
-#ifdef CONFIG_AVM_TTY_POLLING
-struct polling_tty_port;
-
-struct polling_tty_port *avm_tty_poll_acquire(const char *ttyname);
-int  avm_tty_poll_configure(struct polling_tty_port *pport, int baud,
-			    int parity, int bits, int flow);
-void avm_tty_poll_release(struct polling_tty_port *pport);
-int  avm_tty_poll_get_char(struct polling_tty_port *pport);
-void avm_tty_poll_put_char(struct polling_tty_port *pport, unsigned char c);
-#endif
-
 /**
  */
 void ai_add_to_scorelist(unsigned long pc, int user);

@@ -19,6 +19,7 @@
 
 #include "rte_gic.h"
 
+struct irq_domain *IRQ_DOMAIN;
 static uint32_t MAX_INTERRUPTS;
 
 static inline uint32_t read_gic_pin(int pinNr, int regtype, int bits_to_use, int atomic)
@@ -252,7 +253,7 @@ void avm_gic_fiq_configure(unsigned int pinNr, const struct cpumask *cpumask,
 		       unsigned int mode)
 {
 	unsigned long flags;
-	unsigned int val = 0;
+	unsigned int cpu, val = 0;
 
 	raw_spin_lock_irqsave(&irq_controller_lock, flags);
 	pr_debug("irq=%u cpumask=%*pbl prio=%u config=%u mode=%u\n",
@@ -300,6 +301,11 @@ unsigned int avm_gic_fiq_nr_ints(void)
 	return MAX_INTERRUPTS;
 }
 
+unsigned int avm_gic_fiq_virq(unsigned int hwirq)
+{
+	return irq_find_mapping(IRQ_DOMAIN, hwirq);
+}
+
 static void reprioritize_TZ_ints(void)
 {
 	unsigned int i;
@@ -343,6 +349,7 @@ void avm_gic_fiq_init(void)
 
 	gic_irqs = rte_gicd_read(OFFSET_ICDICTR) & 0x1f;
 
+	IRQ_DOMAIN = get_irq_domain();
 	MAX_INTERRUPTS = (gic_irqs + 1) * 32;
 
 #ifdef CONFIG_AVM_FASTIRQ_TZ

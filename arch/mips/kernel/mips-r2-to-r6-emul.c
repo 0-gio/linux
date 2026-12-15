@@ -15,6 +15,7 @@
 #include <linux/debugfs.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
+#include <linux/module.h>
 #include <linux/ptrace.h>
 #include <linux/seq_file.h>
 
@@ -29,7 +30,7 @@
 #include <asm/local.h>
 #include <asm/mipsregs.h>
 #include <asm/ptrace.h>
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 
 #ifdef CONFIG_64BIT
 #define ADDIU	"daddiu "
@@ -46,11 +47,9 @@
 #define LL	"ll "
 #define SC	"sc "
 
-#ifdef CONFIG_DEBUG_FS
-static DEFINE_PER_CPU(struct mips_r2_emulator_stats, mipsr2emustats);
-static DEFINE_PER_CPU(struct mips_r2_emulator_stats, mipsr2bdemustats);
-static DEFINE_PER_CPU(struct mips_r2br_emulator_stats, mipsr2bremustats);
-#endif
+DEFINE_PER_CPU(struct mips_r2_emulator_stats, mipsr2emustats);
+DEFINE_PER_CPU(struct mips_r2_emulator_stats, mipsr2bdemustats);
+DEFINE_PER_CPU(struct mips_r2br_emulator_stats, mipsr2bremustats);
 
 extern const unsigned int fpucondbit[8];
 
@@ -85,7 +84,7 @@ static inline int mipsr6_emul(struct pt_regs *regs, u32 ir)
 				(s32)MIPSInst_SIMM(ir);
 		return 0;
 	case daddiu_op:
-		if (IS_ENABLED(CONFIG_32BIT))
+		if (config_enabled(CONFIG_32BIT))
 			break;
 
 		if (MIPSInst_RT(ir))
@@ -144,7 +143,7 @@ static inline int mipsr6_emul(struct pt_regs *regs, u32 ir)
 					      (u32)regs->regs[MIPSInst_RT(ir)]);
 			return 0;
 		case dsll_op:
-			if (IS_ENABLED(CONFIG_32BIT) || MIPSInst_RS(ir))
+			if (config_enabled(CONFIG_32BIT) || MIPSInst_RS(ir))
 				break;
 
 			if (MIPSInst_RD(ir))
@@ -153,7 +152,7 @@ static inline int mipsr6_emul(struct pt_regs *regs, u32 ir)
 						MIPSInst_FD(ir));
 			return 0;
 		case dsrl_op:
-			if (IS_ENABLED(CONFIG_32BIT) || MIPSInst_RS(ir))
+			if (config_enabled(CONFIG_32BIT) || MIPSInst_RS(ir))
 				break;
 
 			if (MIPSInst_RD(ir))
@@ -162,7 +161,7 @@ static inline int mipsr6_emul(struct pt_regs *regs, u32 ir)
 						MIPSInst_FD(ir));
 			return 0;
 		case daddu_op:
-			if (IS_ENABLED(CONFIG_32BIT) || MIPSInst_FD(ir))
+			if (config_enabled(CONFIG_32BIT) || MIPSInst_FD(ir))
 				break;
 
 			if (MIPSInst_RD(ir))
@@ -171,7 +170,7 @@ static inline int mipsr6_emul(struct pt_regs *regs, u32 ir)
 					(u64)regs->regs[MIPSInst_RT(ir)];
 			return 0;
 		case dsubu_op:
-			if (IS_ENABLED(CONFIG_32BIT) || MIPSInst_FD(ir))
+			if (config_enabled(CONFIG_32BIT) || MIPSInst_FD(ir))
 				break;
 
 			if (MIPSInst_RD(ir))
@@ -284,7 +283,7 @@ static int jr_func(struct pt_regs *regs, u32 ir)
 		err = mipsr6_emul(regs, nir);
 		if (err > 0) {
 			regs->cp0_epc = nepc;
-			err = mips_dsemul(regs, nir, epc, cepc);
+			err = mips_dsemul(regs, nir, cepc);
 			if (err == SIGILL)
 				err = SIGEMT;
 			MIPS_R2_STATS(dsemul);
@@ -499,7 +498,7 @@ static int dmult_func(struct pt_regs *regs, u32 ir)
 	s64 res;
 	s64 rt, rs;
 
-	if (IS_ENABLED(CONFIG_32BIT))
+	if (config_enabled(CONFIG_32BIT))
 		return SIGILL;
 
 	rt = regs->regs[MIPSInst_RT(ir)];
@@ -531,7 +530,7 @@ static int dmultu_func(struct pt_regs *regs, u32 ir)
 	u64 res;
 	u64 rt, rs;
 
-	if (IS_ENABLED(CONFIG_32BIT))
+	if (config_enabled(CONFIG_32BIT))
 		return SIGILL;
 
 	rt = regs->regs[MIPSInst_RT(ir)];
@@ -562,7 +561,7 @@ static int ddiv_func(struct pt_regs *regs, u32 ir)
 {
 	s64 rt, rs;
 
-	if (IS_ENABLED(CONFIG_32BIT))
+	if (config_enabled(CONFIG_32BIT))
 		return SIGILL;
 
 	rt = regs->regs[MIPSInst_RT(ir)];
@@ -587,7 +586,7 @@ static int ddivu_func(struct pt_regs *regs, u32 ir)
 {
 	u64 rt, rs;
 
-	if (IS_ENABLED(CONFIG_32BIT))
+	if (config_enabled(CONFIG_32BIT))
 		return SIGILL;
 
 	rt = regs->regs[MIPSInst_RT(ir)];
@@ -602,7 +601,7 @@ static int ddivu_func(struct pt_regs *regs, u32 ir)
 }
 
 /* R6 removed instructions for the SPECIAL opcode */
-static const struct r2_decoder_table spec_op_table[] = {
+static struct r2_decoder_table spec_op_table[] = {
 	{ 0xfc1ff83f, 0x00000008, jr_func },
 	{ 0xfc00ffff, 0x00000018, mult_func },
 	{ 0xfc00ffff, 0x00000019, multu_func },
@@ -826,7 +825,7 @@ static int dclz_func(struct pt_regs *regs, u32 ir)
 	u64 res;
 	u64 rs;
 
-	if (IS_ENABLED(CONFIG_32BIT))
+	if (config_enabled(CONFIG_32BIT))
 		return SIGILL;
 
 	if (!MIPSInst_RD(ir))
@@ -853,7 +852,7 @@ static int dclo_func(struct pt_regs *regs, u32 ir)
 	u64 res;
 	u64 rs;
 
-	if (IS_ENABLED(CONFIG_32BIT))
+	if (config_enabled(CONFIG_32BIT))
 		return SIGILL;
 
 	if (!MIPSInst_RD(ir))
@@ -869,7 +868,7 @@ static int dclo_func(struct pt_regs *regs, u32 ir)
 }
 
 /* R6 removed instructions for the SPECIAL2 opcode */
-static const struct r2_decoder_table spec2_op_table[] = {
+static struct r2_decoder_table spec2_op_table[] = {
 	{ 0xfc00ffff, 0x70000000, madd_func },
 	{ 0xfc00ffff, 0x70000001, maddu_func },
 	{ 0xfc0007ff, 0x70000002, mul_func },
@@ -883,9 +882,9 @@ static const struct r2_decoder_table spec2_op_table[] = {
 };
 
 static inline int mipsr2_find_op_func(struct pt_regs *regs, u32 inst,
-				      const struct r2_decoder_table *table)
+				      struct r2_decoder_table *table)
 {
-	const struct r2_decoder_table *p;
+	struct r2_decoder_table *p;
 	int err;
 
 	for (p = table; p->func; p++) {
@@ -942,42 +941,42 @@ repeat:
 		switch (rt) {
 		case tgei_op:
 			if ((long)regs->regs[rs] >= MIPSInst_SIMM(inst))
-				do_trap_or_bp(regs, 0, 0, "TGEI");
+				do_trap_or_bp(regs, 0, "TGEI");
 
 			MIPS_R2_STATS(traps);
 
 			break;
 		case tgeiu_op:
 			if (regs->regs[rs] >= MIPSInst_UIMM(inst))
-				do_trap_or_bp(regs, 0, 0, "TGEIU");
+				do_trap_or_bp(regs, 0, "TGEIU");
 
 			MIPS_R2_STATS(traps);
 
 			break;
 		case tlti_op:
 			if ((long)regs->regs[rs] < MIPSInst_SIMM(inst))
-				do_trap_or_bp(regs, 0, 0, "TLTI");
+				do_trap_or_bp(regs, 0, "TLTI");
 
 			MIPS_R2_STATS(traps);
 
 			break;
 		case tltiu_op:
 			if (regs->regs[rs] < MIPSInst_UIMM(inst))
-				do_trap_or_bp(regs, 0, 0, "TLTIU");
+				do_trap_or_bp(regs, 0, "TLTIU");
 
 			MIPS_R2_STATS(traps);
 
 			break;
 		case teqi_op:
 			if (regs->regs[rs] == MIPSInst_SIMM(inst))
-				do_trap_or_bp(regs, 0, 0, "TEQI");
+				do_trap_or_bp(regs, 0, "TEQI");
 
 			MIPS_R2_STATS(traps);
 
 			break;
 		case tnei_op:
 			if (regs->regs[rs] != MIPSInst_SIMM(inst))
-				do_trap_or_bp(regs, 0, 0, "TNEI");
+				do_trap_or_bp(regs, 0, "TNEI");
 
 			MIPS_R2_STATS(traps);
 
@@ -1034,7 +1033,7 @@ repeat:
 			if (nir) {
 				err = mipsr6_emul(regs, nir);
 				if (err > 0) {
-					err = mips_dsemul(regs, nir, epc, cpc);
+					err = mips_dsemul(regs, nir, cpc);
 					if (err == SIGILL)
 						err = SIGEMT;
 					MIPS_R2_STATS(dsemul);
@@ -1083,7 +1082,7 @@ repeat:
 			if (nir) {
 				err = mipsr6_emul(regs, nir);
 				if (err > 0) {
-					err = mips_dsemul(regs, nir, epc, cpc);
+					err = mips_dsemul(regs, nir, cpc);
 					if (err == SIGILL)
 						err = SIGEMT;
 					MIPS_R2_STATS(dsemul);
@@ -1160,7 +1159,7 @@ repeat:
 		if (nir) {
 			err = mipsr6_emul(regs, nir);
 			if (err > 0) {
-				err = mips_dsemul(regs, nir, epc, cpc);
+				err = mips_dsemul(regs, nir, cpc);
 				if (err == SIGILL)
 					err = SIGEMT;
 				MIPS_R2_STATS(dsemul);
@@ -1174,6 +1173,13 @@ repeat:
 fpu_emul:
 		regs->regs[31] = r31;
 		regs->cp0_epc = epc;
+		if (!used_math()) {     /* First time FPU user.  */
+			preempt_disable();
+			err = init_fpu();
+			preempt_enable();
+			set_used_math();
+		}
+		lose_fpu(1);    /* Save FPU state for the emulator. */
 
 		err = fpu_emulator_cop1Handler(regs, &current->thread.fpu, 0,
 					       &fault_addr);
@@ -1205,7 +1211,7 @@ fpu_emul:
 	case lwl_op:
 		rt = regs->regs[MIPSInst_RT(inst)];
 		vaddr = regs->regs[MIPSInst_RS(inst)] + MIPSInst_SIMM(inst);
-		if (!access_ok((void __user *)vaddr, 4)) {
+		if (!access_ok(VERIFY_READ, vaddr, 4)) {
 			current->thread.cp0_baduaddr = vaddr;
 			err = SIGSEGV;
 			break;
@@ -1278,7 +1284,7 @@ fpu_emul:
 	case lwr_op:
 		rt = regs->regs[MIPSInst_RT(inst)];
 		vaddr = regs->regs[MIPSInst_RS(inst)] + MIPSInst_SIMM(inst);
-		if (!access_ok((void __user *)vaddr, 4)) {
+		if (!access_ok(VERIFY_READ, vaddr, 4)) {
 			current->thread.cp0_baduaddr = vaddr;
 			err = SIGSEGV;
 			break;
@@ -1352,7 +1358,7 @@ fpu_emul:
 	case swl_op:
 		rt = regs->regs[MIPSInst_RT(inst)];
 		vaddr = regs->regs[MIPSInst_RS(inst)] + MIPSInst_SIMM(inst);
-		if (!access_ok((void __user *)vaddr, 4)) {
+		if (!access_ok(VERIFY_WRITE, vaddr, 4)) {
 			current->thread.cp0_baduaddr = vaddr;
 			err = SIGSEGV;
 			break;
@@ -1422,7 +1428,7 @@ fpu_emul:
 	case swr_op:
 		rt = regs->regs[MIPSInst_RT(inst)];
 		vaddr = regs->regs[MIPSInst_RS(inst)] + MIPSInst_SIMM(inst);
-		if (!access_ok((void __user *)vaddr, 4)) {
+		if (!access_ok(VERIFY_WRITE, vaddr, 4)) {
 			current->thread.cp0_baduaddr = vaddr;
 			err = SIGSEGV;
 			break;
@@ -1490,14 +1496,14 @@ fpu_emul:
 		break;
 
 	case ldl_op:
-		if (IS_ENABLED(CONFIG_32BIT)) {
+		if (config_enabled(CONFIG_32BIT)) {
 		    err = SIGILL;
 		    break;
 		}
 
 		rt = regs->regs[MIPSInst_RT(inst)];
 		vaddr = regs->regs[MIPSInst_RS(inst)] + MIPSInst_SIMM(inst);
-		if (!access_ok((void __user *)vaddr, 8)) {
+		if (!access_ok(VERIFY_READ, vaddr, 8)) {
 			current->thread.cp0_baduaddr = vaddr;
 			err = SIGSEGV;
 			break;
@@ -1609,14 +1615,14 @@ fpu_emul:
 		break;
 
 	case ldr_op:
-		if (IS_ENABLED(CONFIG_32BIT)) {
+		if (config_enabled(CONFIG_32BIT)) {
 		    err = SIGILL;
 		    break;
 		}
 
 		rt = regs->regs[MIPSInst_RT(inst)];
 		vaddr = regs->regs[MIPSInst_RS(inst)] + MIPSInst_SIMM(inst);
-		if (!access_ok((void __user *)vaddr, 8)) {
+		if (!access_ok(VERIFY_READ, vaddr, 8)) {
 			current->thread.cp0_baduaddr = vaddr;
 			err = SIGSEGV;
 			break;
@@ -1728,14 +1734,14 @@ fpu_emul:
 		break;
 
 	case sdl_op:
-		if (IS_ENABLED(CONFIG_32BIT)) {
+		if (config_enabled(CONFIG_32BIT)) {
 		    err = SIGILL;
 		    break;
 		}
 
 		rt = regs->regs[MIPSInst_RT(inst)];
 		vaddr = regs->regs[MIPSInst_RS(inst)] + MIPSInst_SIMM(inst);
-		if (!access_ok((void __user *)vaddr, 8)) {
+		if (!access_ok(VERIFY_WRITE, vaddr, 8)) {
 			current->thread.cp0_baduaddr = vaddr;
 			err = SIGSEGV;
 			break;
@@ -1846,14 +1852,14 @@ fpu_emul:
 		break;
 
 	case sdr_op:
-		if (IS_ENABLED(CONFIG_32BIT)) {
+		if (config_enabled(CONFIG_32BIT)) {
 		    err = SIGILL;
 		    break;
 		}
 
 		rt = regs->regs[MIPSInst_RT(inst)];
 		vaddr = regs->regs[MIPSInst_RS(inst)] + MIPSInst_SIMM(inst);
-		if (!access_ok((void __user *)vaddr, 8)) {
+		if (!access_ok(VERIFY_WRITE, vaddr, 8)) {
 			current->thread.cp0_baduaddr = vaddr;
 			err = SIGSEGV;
 			break;
@@ -1970,7 +1976,7 @@ fpu_emul:
 			err = SIGBUS;
 			break;
 		}
-		if (!access_ok((void __user *)vaddr, 4)) {
+		if (!access_ok(VERIFY_READ, vaddr, 4)) {
 			current->thread.cp0_baduaddr = vaddr;
 			err = SIGBUS;
 			break;
@@ -2026,7 +2032,7 @@ fpu_emul:
 			err = SIGBUS;
 			break;
 		}
-		if (!access_ok((void __user *)vaddr, 4)) {
+		if (!access_ok(VERIFY_WRITE, vaddr, 4)) {
 			current->thread.cp0_baduaddr = vaddr;
 			err = SIGBUS;
 			break;
@@ -2078,7 +2084,7 @@ fpu_emul:
 		break;
 
 	case lld_op:
-		if (IS_ENABLED(CONFIG_32BIT)) {
+		if (config_enabled(CONFIG_32BIT)) {
 		    err = SIGILL;
 		    break;
 		}
@@ -2089,7 +2095,7 @@ fpu_emul:
 			err = SIGBUS;
 			break;
 		}
-		if (!access_ok((void __user *)vaddr, 8)) {
+		if (!access_ok(VERIFY_READ, vaddr, 8)) {
 			current->thread.cp0_baduaddr = vaddr;
 			err = SIGBUS;
 			break;
@@ -2139,7 +2145,7 @@ fpu_emul:
 		break;
 
 	case scd_op:
-		if (IS_ENABLED(CONFIG_32BIT)) {
+		if (config_enabled(CONFIG_32BIT)) {
 		    err = SIGILL;
 		    break;
 		}
@@ -2150,7 +2156,7 @@ fpu_emul:
 			err = SIGBUS;
 			break;
 		}
-		if (!access_ok((void __user *)vaddr, 8)) {
+		if (!access_ok(VERIFY_WRITE, vaddr, 8)) {
 			current->thread.cp0_baduaddr = vaddr;
 			err = SIGBUS;
 			break;
@@ -2208,7 +2214,7 @@ fpu_emul:
 	}
 
 	/*
-	 * Let's not return to userland just yet. It's costly and
+	 * Lets not return to userland just yet. It's constly and
 	 * it's likely we have more R2 instructions to emulate
 	 */
 	if (!err && (pass++ < MIPS_R2_EMUL_TOTAL_PASS)) {
@@ -2235,7 +2241,7 @@ fpu_emul:
 
 #ifdef CONFIG_DEBUG_FS
 
-static int mipsr2_emul_show(struct seq_file *s, void *unused)
+static int mipsr2_stats_show(struct seq_file *s, void *unused)
 {
 
 	seq_printf(s, "Instruction\tTotal\tBDslot\n------------------------------\n");
@@ -2301,9 +2307,9 @@ static int mipsr2_emul_show(struct seq_file *s, void *unused)
 	return 0;
 }
 
-static int mipsr2_clear_show(struct seq_file *s, void *unused)
+static int mipsr2_stats_clear_show(struct seq_file *s, void *unused)
 {
-	mipsr2_emul_show(s, unused);
+	mipsr2_stats_show(s, unused);
 
 	__this_cpu_write((mipsr2emustats).movs, 0);
 	__this_cpu_write((mipsr2bdemustats).movs, 0);
@@ -2346,15 +2352,50 @@ static int mipsr2_clear_show(struct seq_file *s, void *unused)
 	return 0;
 }
 
-DEFINE_SHOW_ATTRIBUTE(mipsr2_emul);
-DEFINE_SHOW_ATTRIBUTE(mipsr2_clear);
+static int mipsr2_stats_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, mipsr2_stats_show, inode->i_private);
+}
+
+static int mipsr2_stats_clear_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, mipsr2_stats_clear_show, inode->i_private);
+}
+
+static const struct file_operations mipsr2_emul_fops = {
+	.open                   = mipsr2_stats_open,
+	.read			= seq_read,
+	.llseek			= seq_lseek,
+	.release		= single_release,
+};
+
+static const struct file_operations mipsr2_clear_fops = {
+	.open                   = mipsr2_stats_clear_open,
+	.read			= seq_read,
+	.llseek			= seq_lseek,
+	.release		= single_release,
+};
+
 
 static int __init mipsr2_init_debugfs(void)
 {
-	debugfs_create_file("r2_emul_stats", S_IRUGO, mips_debugfs_dir, NULL,
-			    &mipsr2_emul_fops);
-	debugfs_create_file("r2_emul_stats_clear", S_IRUGO, mips_debugfs_dir,
-			    NULL, &mipsr2_clear_fops);
+	struct dentry		*mipsr2_emul;
+
+	if (!mips_debugfs_dir)
+		return -ENODEV;
+
+	mipsr2_emul = debugfs_create_file("r2_emul_stats", S_IRUGO,
+					  mips_debugfs_dir, NULL,
+					  &mipsr2_emul_fops);
+	if (!mipsr2_emul)
+		return -ENOMEM;
+
+	mipsr2_emul = debugfs_create_file("r2_emul_stats_clear", S_IRUGO,
+					  mips_debugfs_dir, NULL,
+					  &mipsr2_clear_fops);
+	if (!mipsr2_emul)
+		return -ENOMEM;
+
 	return 0;
 }
 

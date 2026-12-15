@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2016-2019, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2019, The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -22,7 +22,6 @@
 #include <linux/of_device.h>
 #include <linux/clk-provider.h>
 #include <linux/regmap.h>
-#include <linux/mfd/syscon.h>
 
 #include <linux/reset-controller.h>
 #include <dt-bindings/clock/qca,apss-ipq5018.h>
@@ -48,13 +47,26 @@ enum {
 	P_APSS_PLL
 };
 
+static const u32 apss_pll_regs_offsets[] = {
+	[ALPHA_PLL_MODE] = 0x00,
+	[ALPHA_PLL_L_VAL] = 0x08,
+	[ALPHA_PLL_ALPHA_VAL] = 0x10,
+	[ALPHA_PLL_ALPHA_VAL_U] = 0x14,
+	[ALPHA_PLL_USER_CTL] = 0x18,
+	[ALPHA_PLL_USER_CTL_U] = 0x1c,
+	[ALPHA_PLL_CONFIG_CTL] = 0x20,
+	[ALPHA_PLL_STATUS] = 0x28,
+	[ALPHA_PLL_TEST_CTL] = 0x30,
+	[ALPHA_PLL_TEST_CTL_U] = 0x34,
+};
+
 /* Stromer PLL configs
  *  ALPHA_WIDTH : 40-bit
  *  CONFIG CTL  : 32-bit
  */
 static struct clk_alpha_pll apss_pll_early = {
 	.offset = 0x5000,
-	.regs = clk_alpha_pll_regs[CLK_ALPHA_PLL_TYPE_STROMER],
+	.regs_offsets = apss_pll_regs_offsets,
 	.clkr = {
 		.enable_reg = 0x5000,
 		.enable_mask = BIT(0),
@@ -72,7 +84,7 @@ static struct clk_alpha_pll apss_pll_early = {
 
 static struct clk_alpha_pll_postdiv apss_pll = {
 	.offset = 0x5000,
-	.regs = clk_alpha_pll_regs[CLK_ALPHA_PLL_TYPE_STROMER],
+	.regs_offsets = apss_pll_regs_offsets,
 	.width = 4,
 	.clkr.hw.init = &(struct clk_init_data){
 		.name = "apss_pll",
@@ -165,6 +177,12 @@ static const struct alpha_pll_config apss_pll_config = {
 	.test_ctl_hi_val = 0x00400003,
 };
 
+static const struct of_device_id apss_ipq5018_match_table[] = {
+	{ .compatible = "qcom,apss-ipq5018" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, apss_ipq5018_match_table);
+
 static const struct regmap_config apss_ipq5018_regmap_config = {
 	.reg_bits       = 32,
 	.reg_stride     = 4,
@@ -184,13 +202,14 @@ static int apss_ipq5018_probe(struct platform_device *pdev)
 	int ret;
 	struct regmap *regmap;
 
-	regmap = dev_get_regmap(pdev->dev.parent, NULL);
+	regmap = qcom_cc_map(pdev, &apss_ipq5018_desc);
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);
 
 	clk_alpha_pll_configure(&apss_pll_early, regmap, &apss_pll_config);
 
 	ret = qcom_cc_really_probe(pdev, &apss_ipq5018_desc, regmap);
+
 	dev_dbg(&pdev->dev, "Registered ipq5018 apss clock provider\n");
 
 	return ret;
@@ -207,6 +226,7 @@ static struct platform_driver apss_ipq5018_driver = {
 	.driver = {
 		.name   = "qcom,apss-ipq5018",
 		.owner  = THIS_MODULE,
+		.of_match_table = apss_ipq5018_match_table,
 	},
 };
 
@@ -222,6 +242,6 @@ static void __exit apss_ipq5018_exit(void)
 }
 module_exit(apss_ipq5018_exit);
 
-MODULE_DESCRIPTION("QTI APSS IPQ5018 Driver");
+MODULE_DESCRIPTION("QCA APSS IPQ5018 Driver");
 MODULE_LICENSE("Dual BSD/GPLv2");
 MODULE_ALIAS("platform:apss-ipq5018");

@@ -1,9 +1,7 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
-
 /* LzmaEnc.c -- LZMA Encoder
 2009-11-24 : Igor Pavlov : Public domain */
 
-#include <linux/string.h>
+#include <string.h>
 
 /* #define SHOW_STAT */
 /* #define SHOW_STAT2 */
@@ -12,14 +10,14 @@
 #include <stdio.h>
 #endif
 
-#include <linux/lzma/LzmaEnc.h>
+#include "LzmaEnc.h"
 
 /* disable MT */
 #define _7ZIP_ST
 
-#include <linux/lzma/LzFind.h>
+#include "LzFind.h"
 #ifndef _7ZIP_ST
-#include <linux/lzma/LzFindMt.h>
+#include "LzFindMt.h"
 #endif
 
 #ifdef SHOW_STAT
