@@ -19,7 +19,7 @@
 #include <net/dst.h>
 #include <net/xfrm.h>
 
-static int xfrm_output2(struct net *net, struct sock *sk, struct sk_buff *skb);
+static int xfrm_output2(struct sk_buff *skb);
 
 static int xfrm_skb_check_space(struct sk_buff *skb)
 {
@@ -36,18 +36,6 @@ static int xfrm_skb_check_space(struct sk_buff *skb)
 		ntail = 0;
 
 	return pskb_expand_head(skb, nhead, ntail, GFP_ATOMIC);
-}
-
-/* Children define the path of the packet through the
- * Linux networking.  Thus, destinations are stackable.
- */
-
-static struct dst_entry *skb_dst_pop(struct sk_buff *skb)
-{
-	struct dst_entry *child = dst_clone(skb_dst(skb)->child);
-
-	skb_dst_drop(skb);
-	return child;
 }
 
 static int xfrm_output_one(struct sk_buff *skb, int err)
@@ -131,142 +119,121 @@ out:
 
 int xfrm_output_resume(struct sk_buff *skb, int err)
 {
-	struct net *net = xs_net(skb_dst(skb)->xfrm);
-
 	while (likely((err = xfrm_output_one(skb, err)) == 0)) {
 		nf_reset(skb);
 
-		err = ock_bh(&x->lock);
-error_nolock:
-	kfree_skb(skb);
+		err = skb_dst(skb)->ops->local_out(skb);
+		if (unlikely(err != 1))
+			goto out;
+
+		if (!skb_dst(skb)->xfrm)
+			return dst_output(skb);
+
+		err = nf_hook(skb_dst(skb)->ops->family,
+			      NF_INET_POST_ROUTING, skb,
+			      NULL, skb_dst(skb)->dev, xfrm_output2);
+		if (unlikely(err != 1))
+			goto out;
+	}
+
+	if (err == -EINPROGRESS)
+		err = 0;
+
 out:
 	return err;
 }
+EXPORT_SYMBOL_GPL(xfrm_output_resume);
 
-int xfrm_output_resume(struct sk_buff *skb, int err)
+static int xfrm_output2(struct sk_buff *skb)
 {
-	struct net *net = xs_net(skb_dst(skb)->xfrm);
-
-	while (likely((err = xfrm_output_one(skb, err)) == 0)) {
-		nf_reset(skb);
-
-		err = ock_bh(&x->lock);
-error_nolock:
-	kfree_skb(skb);
-out:
-	return err;
+	return xfrm_output_resume(skb, 1);
 }
 
-int xfrm_output_resume(struct sk_buff *skb, int err)
+static int xfrm_output_gso(struct sk_buff *skb)
 {
-	struct net *net = xs_net(skb_dst(skb)->xfrm);
+	struct sk_buff *segs;
 
-	while (likely((err = xfrm_output_one(skb, err)) == 0)) {
-		nf_reset(skb);
-
-		err = ock_bh(&x->lock);
-error_nolock:
+	segs = skb_gso_segment(skb, 0);
 	kfree_skb(skb);
-out:
-	return err;
+	if (IS_ERR(segs))
+		return PTR_ERR(segs);
+
+	do {
+		struct sk_buff *nskb = segs->next;
+		int err;
+
+		segs->next = NULL;
+		err = xfrm_output2(segs);
+
+		if (unlikely(err)) {
+			while ((segs = nskb)) {
+				nskb = segs->next;
+				segs->next = NULL;
+				kfree_skb(segs);
+			}
+			return err;
+		}
+
+		segs = nskb;
+	} while (segs);
+
+	return 0;
 }
 
-int xfrm_output_resume(struct sk_buff *skb, int err)
+int xfrm_output(struct sk_buff *skb)
 {
-	struct net *net = xs_net(skb_dst(skb)->xfrm);
+	struct net *net = dev_net(skb_dst(skb)->dev);
+	int err;
 
-	while (likely((err = xfrm_output_one(skb, err)) == 0)) {
-		nf_reset(skb);
+	if (skb_is_gso(skb))
+		return xfrm_output_gso(skb);
 
-		err = ock_bh(&x->lock);
-error_nolock:
-	kfree_skb(skb);
-out:
-	return err;
+	if (skb->ip_summed == CHECKSUM_PARTIAL) {
+		err = skb_checksum_help(skb);
+		if (err) {
+			XFRM_INC_STATS(net, LINUX_MIB_XFRMOUTERROR);
+			kfree_skb(skb);
+			return err;
+		}
+	}
+
+	return xfrm_output2(skb);
 }
 
-int xfrm_output_resume(struct sk_buff *skb, int err)
+int xfrm_inner_extract_output(struct xfrm_state *x, struct sk_buff *skb)
 {
-	struct net *net = xs_net(skb_dst(skb)->xfrm);
+	struct xfrm_mode *inner_mode;
+	if (x->sel.family == AF_UNSPEC)
+		inner_mode = xfrm_ip2inner_mode(x,
+				xfrm_af2proto(skb_dst(skb)->ops->family));
+	else
+		inner_mode = x->inner_mode;
 
-	while (likely((err = xfrm_output_one(skb, err)) == 0)) {
-		nf_reset(skb);
-
-		err = ock_bh(&x->lock);
-error_nolock:
-	kfree_skb(skb);
-out:
-	return err;
+	if (inner_mode == NULL)
+		return -EAFNOSUPPORT;
+	return inner_mode->afinfo->extract_output(x, skb);
 }
 
-int xfrm_output_resume(struct sk_buff *skb, int err)
+void xfrm_local_error(struct sk_buff *skb, int mtu)
 {
-	struct net *net = xs_net(skb_dst(skb)->xfrm);
+	unsigned int proto;
+	struct xfrm_state_afinfo *afinfo;
 
-	while (likely((err = xfrm_output_one(skb, err)) == 0)) {
-		nf_reset(skb);
+	if (skb->protocol == htons(ETH_P_IP))
+		proto = AF_INET;
+	else if (skb->protocol == htons(ETH_P_IPV6))
+		proto = AF_INET6;
+	else
+		return;
 
-		err = ock_bh(&x->lock);
-error_nolock:
-	kfree_skb(skb);
-out:
-	return err;
+	afinfo = xfrm_state_get_afinfo(proto);
+	if (!afinfo)
+		return;
+
+	afinfo->local_error(skb, mtu);
+	xfrm_state_put_afinfo(afinfo);
 }
 
-int xfrm_output_resume(struct sk_buff *skb, int err)
-{
-	struct net *net = xs_net(skb_dst(skb)->xfrm);
-
-	while (likely((err = xfrm_output_one(skb, err)) == 0)) {
-		nf_reset(skb);
-
-		err = ock_bh(&x->lock);
-error_nolock:
-	kfree_skb(skb);
-out:
-	return err;
-}
-
-int xfrm_output_resume(struct sk_buff *skb, int err)
-{
-	struct net *net = xs_net(skb_dst(skb)->xfrm);
-
-	while (likely((err = xfrm_output_one(skb, err)) == 0)) {
-		nf_reset(skb);
-
-		err = ock_bh(&x->lock);
-error_nolock:
-	kfree_skb(skb);
-out:
-	return err;
-}
-
-int xfrm_output_resume(struct sk_buff *skb, int err)
-{
-	struct net *net = xs_net(skb_dst(skb)->xfrm);
-
-	while (likely((err = xfrm_output_one(skb, err)) == 0)) {
-		nf_reset(skb);
-
-		err = ock_bh(&x->lock);
-error_nolock:
-	kfree_skb(skb);
-out:
-	return err;
-}
-
-int xfrm_output_resume(struct sk_buff *skb, int err)
-{
-	struct net *net = xs_net(skb_dst(skb)->xfrm);
-
-	while (likely((err = xfrm_output_one(skb, err)) == 0)) {
-		nf_reset(skb);
-
-		err = ock_bh(&x->lock);
-error_nolock:
-	kfree_skb(skb);
-out:
-	return err;
-}
-
-int xfrm_outp
+EXPORT_SYMBOL_GPL(xfrm_output);
+EXPORT_SYMBOL_GPL(xfrm_inner_extract_output);
+EXPORT_SYMBOL_GPL(xfrm_local_error);
