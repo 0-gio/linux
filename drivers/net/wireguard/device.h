@@ -18,8 +18,6 @@
 #include <linux/net.h>
 #include <linux/ptr_ring.h>
 
-#include <avm/pa/avm_pa.h>
-
 struct wg_device;
 
 struct multicore_worker {
@@ -56,7 +54,6 @@ struct wg_device {
 	unsigned int num_peers, device_update_gen;
 	u32 fwmark;
 	u16 incoming_port;
-	struct avm_pa_dev_info pa_pid;
 };
 
 int wg_device_init(void);

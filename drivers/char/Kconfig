@@ -413,6 +413,10 @@ config TELCLOCK
 
 source "drivers/s390/char/Kconfig"
 
+source "drivers/char/tffs/Kconfig"
+
+source "drivers/char/avm_new/Kconfig"
+
 source "drivers/char/xillybus/Kconfig"
 
 config ADI
@@ -426,18 +430,6 @@ config ADI
 	  This feature is also known as MCD (Memory Corruption Detection)
 	  and SSM (Silicon Secured Memory).  Intended consumers of this
 	  driver include crash and makedumpfile.
-
-config PUMA7_REBOOT_STATUS
-	depends on (MACH_PUMA7 && X86)
-	bool "Reboot Status for Puma7"
-	default y
-	help
-	  Helfer um TFFS-Änderungen von Kernel-feature-branch abhängig zu machen
-
-source "drivers/char/tffs/Kconfig"
-source "drivers/char/avm_new/Kconfig"
-source "drivers/char/avm_power/Kconfig"
-source "drivers/char/avm_net_trace/Kconfig"
 
 config RANDOM_TRUST_CPU
 	bool "Initialize RNG using CPU RNG instructions"

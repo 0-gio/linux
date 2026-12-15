@@ -6,6 +6,11 @@
  */
 
 /*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
+/*
  * UBI attaching sub-system.
  *
  * This sub-system is responsible for attaching MTD devices and it also

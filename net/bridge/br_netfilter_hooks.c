@@ -500,10 +500,8 @@ static unsigned int br_nf_pre_routing(void *priv,
 	brnet = net_generic(state->net, brnf_net_id);
 	if (IS_IPV6(skb) || is_vlan_ipv6(skb, state->net) ||
 	    is_pppoe_ipv6(skb, state->net)) {
-		/* If the flag is set for this bridge to disable bridge-netfilter hooks, 
-		   that will override the global flag which enables / disables the hooks */
-		if (br->nf_disable_ip6tables || (!brnet->call_ip6tables &&
-		    !br_opt_get(br, BROPT_NF_CALL_IP6TABLES)))
+		if (!brnet->call_ip6tables &&
+		    !br_opt_get(br, BROPT_NF_CALL_IP6TABLES))
 			return NF_ACCEPT;
 		if (!ipv6_mod_enabled()) {
 			pr_warn_once("Module ipv6 is disabled, so call_ip6tables is not supported.");
@@ -514,9 +512,7 @@ static unsigned int br_nf_pre_routing(void *priv,
 		return br_nf_pre_routing_ipv6(priv, skb, state);
 	}
 
-	if (br->nf_disable_iptables || (!brnet->call_iptables && !br_opt_get(br, BROPT_NF_CALL_IPTABLES)))
-	/* If the flag is set for this bridge to disable bridge-netfilter hooks, 
-	   that will override the global flag which enables / disables the hooks */
+	if (!brnet->call_iptables && !br_opt_get(br, BROPT_NF_CALL_IPTABLES))
 		return NF_ACCEPT;
 
 	if (!IS_IP(skb) && !is_vlan_ip(skb, state->net) &&
@@ -758,9 +754,7 @@ static unsigned int br_nf_forward_arp(void *priv,
 	br = p->br;
 
 	brnet = net_generic(state->net, brnf_net_id);
-	if (br->nf_disable_arptables || (!brnet->call_arptables && !br_opt_get(br, BROPT_NF_CALL_ARPTABLES)))
-	/* If the flag is set for this bridge to disable bridge-netfilter hooks, 
-	   that will override the global flag which enables / disables the hooks */
+	if (!brnet->call_arptables && !br_opt_get(br, BROPT_NF_CALL_ARPTABLES))
 		return NF_ACCEPT;
 
 	if (!IS_ARP(skb)) {

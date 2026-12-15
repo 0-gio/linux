@@ -10,6 +10,10 @@
  * (C) 2000-2002 James Morris <jmorris@intercode.com.au>
  * (C) 2003-2005 Netfilter Core Team <coreteam@netfilter.org>
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
@@ -1143,6 +1147,12 @@ static int nfqnl_recv_verdict_batch(struct sk_buff *skb,
 		if (nfqa[NFQA_MARK])
 			entry->skb->mark = ntohl(nla_get_be32(nfqa[NFQA_MARK]));
 
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	if (verdict & NF_VERDICT_FLAG_PP_BYPASS) {
+		TI_HIL_ADD_PP_INFO_FLAGS(entry->skb, TI_HIL_PACKET_FLAG_PP_SESSION_BYPASS);
+		verdict &= ~(NF_VERDICT_FLAG_PP_BYPASS);
+	}
+#endif  /* CONFIG_TI_PACKET_PROCESSOR */
 		nfqnl_reinject(entry, verdict);
 	}
 	return 0;

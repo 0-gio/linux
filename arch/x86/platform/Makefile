@@ -6,7 +6,6 @@ obj-y	+= efi/
 obj-y	+= geode/
 obj-y	+= iris/
 obj-y	+= intel/
-obj-y	+= intel-ce2700/
 obj-y	+= intel-mid/
 obj-y	+= intel-quark/
 obj-y	+= olpc/

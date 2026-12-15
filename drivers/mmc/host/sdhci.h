@@ -11,7 +11,7 @@
  * Includes Maxlinear's changes dated: 2022.
  * Changed portions - Copyright 2020-2022 MaxLinear, Inc.
  * Includes Intel Corporation's changes dated: 2017, 2018.
- * Changed portions - Copyright 2017-2020, Intel Corporation.
+ * Changed portions - Copyright 2017-2020 Intel Corporation.
  */
 
 #ifndef __SDHCI_HW_H
@@ -26,8 +26,10 @@
 #include <linux/interrupt.h>
 
 #include <linux/mmc/host.h>
-#ifdef CONFIG_HW_MUTEXES
-#include <linux/netip_subsystem.h>
+
+#if (defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES))
+#include <linux/sched.h>
+#include <asm-arm/arch-avalanche/generic/hw_mutex_ctrl.h>
 #endif
 
 /*
@@ -85,13 +87,14 @@
 #define  SDHCI_CD_STABLE	0x00020000
 #define  SDHCI_CD_LVL		0x00040000
 #define   SDHCI_CD_LVL_SHIFT	18
+#ifdef CONFIG_ARCH_GEN3
 #define  SDHCI_CARD_IS_STABLE	0x00020000
+#endif
 #define  SDHCI_WRITE_PROTECT	0x00080000
 #define  SDHCI_DATA_LVL_MASK	0x00F00000
 #define   SDHCI_DATA_LVL_SHIFT	20
 #define   SDHCI_DATA_0_LVL_MASK	0x00100000
 #define  SDHCI_CMD_LVL		0x01000000
-#define  SDHCI_STATE_BUSY_MASK	(SDHCI_CMD_INHIBIT | SDHCI_DATA_INHIBIT)
 
 #define SDHCI_HOST_CONTROL	0x28
 #define  SDHCI_CTRL_LED		0x01
@@ -490,9 +493,13 @@ struct sdhci_host {
  * block count.
  */
 #define SDHCI_QUIRK2_USE_32BIT_BLK_CNT			(1<<18)
+#ifdef CONFIG_ARCH_GEN3
 /* Two or more processors access the controller, HW mutex is needed to avoid
 	control conflicts. */
-#define SDHCI_QUIRK2_HW_MUTEX					(1<<19)
+#define SDHCI_QUIRK2_HW_MUTEX				(1<<19)
+/* Don't execute HS200 tuning */
+#define SDHCI_QUIRK2_DONT_TUNE_HS200			(1<<20)
+#endif
 
 	int irq;		/* Device IRQ */
 	void __iomem *ioaddr;	/* Mapped address */
@@ -529,7 +536,10 @@ struct sdhci_host {
 #define SDHCI_SIGNALING_330	(1<<14)	/* Host is capable of 3.3V signaling */
 #define SDHCI_SIGNALING_180	(1<<15)	/* Host is capable of 1.8V signaling */
 #define SDHCI_SIGNALING_120	(1<<16)	/* Host is capable of 1.2V signaling */
-#define SDHCI_PANIC_SYNC	(1<<17)	/* AVM: Sync writes on panic */
+#ifdef CONFIG_ARCH_GEN3
+/* Two or more processors access the controller, HW Mutex is necessary to avoid confliction*/
+#define SDHCI_DISABLE_REGISTER_WRITE    (1<<17)	/* Disable write on Host Driver - for non-destructive initialization  */
+#endif
 
 	unsigned int version;	/* SDHCI spec. version */
 
@@ -615,7 +625,7 @@ struct sdhci_host {
 	unsigned int		tuning_count;	/* Timer count for re-tuning */
 	unsigned int		tuning_mode;	/* Re-tuning mode supported by host */
 	unsigned int		tuning_err;	/* Error code for re-tuning */
-#ifdef CONFIG_HW_MUTEXES
+#if (defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES))
 	unsigned int		irq_enable_count; /* Count to enable recursive locking */
 #endif
 
@@ -634,9 +644,11 @@ struct sdhci_host {
 
 	u64			data_timeout;
 
-#ifdef CONFIG_AVM_MMC_SDHCI_ERRORSTATS
-	atomic_t errcnt[16];
+
+#ifdef CONFIG_ARCH_GEN3
+    struct task_struct *irq_thread;
 #endif
+
 	unsigned long private[] ____cacheline_aligned;
 };
 
@@ -840,10 +852,9 @@ void sdhci_switch_external_dma(struct sdhci_host *host, bool en);
 void sdhci_set_data_timeout_irq(struct sdhci_host *host, bool enable);
 void __sdhci_set_timeout(struct sdhci_host *host, struct mmc_command *cmd);
 
-void sdhci_clock_gating(struct sdhci_host *host, bool enable);
+#if (defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES))
 
-#ifdef CONFIG_HW_MUTEXES
-#define SDHCI_DISABLE_REGISTER_WRITE  (1<<16)
+void sdhci_clock_gating(struct sdhci_host *host, bool enable);
 
 static DEFINE_MUTEX(irq_count_mutex);
 
@@ -904,6 +915,6 @@ do{                                                                          \
   }                                                                          \
 } while(0)
 
-#endif /* CONFIG_HW_MUTEXES */
+#endif /* CONFIG_ARCH_GEN3 */
 
 #endif /* __SDHCI_HW_H */
