@@ -6,6 +6,7 @@
  *  (C) 1991  Linus Torvalds - minix filesystem
  */
 
+#include <linux/config.h>	/* Joliet? */
 #include <linux/smp_lock.h>
 #include "isofs.h"
 
@@ -184,5 +185,8 @@ struct dentry *isofs_lookup(struct inode * dir, struct dentry * dentry, struct n
 		}
 	}
 	unlock_kernel();
-	return d_splice_alias(inode, dentry);
+	if (inode)
+		return d_splice_alias(inode, dentry);
+	d_add(dentry, inode);
+	return NULL;
 }

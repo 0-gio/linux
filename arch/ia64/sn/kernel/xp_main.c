@@ -19,7 +19,6 @@
 #include <linux/kernel.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
-#include <linux/mutex.h>
 #include <asm/sn/intr.h>
 #include <asm/sn/sn_sal.h>
 #include <asm/sn/xp.h>
@@ -137,13 +136,13 @@ xpc_connect(int ch_number, xpc_channel_func func, void *key, u16 payload_size,
 
 	registration = &xpc_registrations[ch_number];
 
-	if (mutex_lock_interruptible(&registration->mutex) != 0) {
+	if (down_interruptible(&registration->sema) != 0) {
 		return xpcInterrupted;
 	}
 
 	/* if XPC_CHANNEL_REGISTERED(ch_number) */
 	if (registration->func != NULL) {
-		mutex_unlock(&registration->mutex);
+		up(&registration->sema);
 		return xpcAlreadyRegistered;
 	}
 
@@ -155,7 +154,7 @@ xpc_connect(int ch_number, xpc_channel_func func, void *key, u16 payload_size,
 	registration->key = key;
 	registration->func = func;
 
-	mutex_unlock(&registration->mutex);
+	up(&registration->sema);
 
 	xpc_interface.connect(ch_number);
 
@@ -191,11 +190,11 @@ xpc_disconnect(int ch_number)
 	 * figured XPC's users will just turn around and call xpc_disconnect()
 	 * again anyways, so we might as well wait, if need be.
 	 */
-	mutex_lock(&registration->mutex);
+	down(&registration->sema);
 
 	/* if !XPC_CHANNEL_REGISTERED(ch_number) */
 	if (registration->func == NULL) {
-		mutex_unlock(&registration->mutex);
+		up(&registration->sema);
 		return;
 	}
 
@@ -209,7 +208,7 @@ xpc_disconnect(int ch_number)
 
 	xpc_interface.disconnect(ch_number);
 
-	mutex_unlock(&registration->mutex);
+	up(&registration->sema);
 
 	return;
 }
@@ -251,9 +250,9 @@ xp_init(void)
 		xp_nofault_PIOR_target = SH1_IPI_ACCESS;
 	}
 
-	/* initialize the connection registration mutex */
+	/* initialize the connection registration semaphores */
 	for (ch_number = 0; ch_number < XPC_NCHANNELS; ch_number++) {
-		mutex_init(&xpc_registrations[ch_number].mutex);
+		sema_init(&xpc_registrations[ch_number].sema, 1);  /* mutex */
 	}
 
 	return 0;

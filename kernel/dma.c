@@ -62,11 +62,6 @@ static struct dma_chan dma_chan_busy[MAX_DMA_CHANNELS] = {
 };
 
 
-/**
- * request_dma - request and reserve a system DMA channel
- * @dmanr: DMA channel number
- * @device_id: reserving device ID string, used in /proc/dma
- */
 int request_dma(unsigned int dmanr, const char * device_id)
 {
 	if (dmanr >= MAX_DMA_CHANNELS)
@@ -81,10 +76,7 @@ int request_dma(unsigned int dmanr, const char * device_id)
 	return 0;
 } /* request_dma */
 
-/**
- * free_dma - free a reserved system DMA channel
- * @dmanr: DMA channel number
- */
+
 void free_dma(unsigned int dmanr)
 {
 	if (dmanr >= MAX_DMA_CHANNELS) {

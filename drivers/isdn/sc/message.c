@@ -208,7 +208,8 @@ int send_and_receive(int card,
 	tries = 0;
 	/* wait for the response */
 	while (tries < timeout) {
-		schedule_timeout_interruptible(1);
+		set_current_state(TASK_INTERRUPTIBLE);
+		schedule_timeout(1);
 		
 		pr_debug("SAR waiting..\n");
 

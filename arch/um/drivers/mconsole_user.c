@@ -16,15 +16,9 @@
 #include "user.h"
 #include "mconsole.h"
 #include "umid.h"
-#include "user_util.h"
 
 static struct mconsole_command commands[] = {
-	/* With uts namespaces, uts information becomes process-specific, so
-	 * we need a process context.  If we try handling this in interrupt
-	 * context, we may hit an exiting process without a valid uts
-	 * namespace.
-	 */
-	{ "version", mconsole_version, MCONSOLE_PROC },
+	{ "version", mconsole_version, MCONSOLE_INTR },
 	{ "halt", mconsole_halt, MCONSOLE_PROC },
 	{ "reboot", mconsole_reboot, MCONSOLE_PROC },
 	{ "config", mconsole_config, MCONSOLE_PROC },
@@ -36,7 +30,6 @@ static struct mconsole_command commands[] = {
 	{ "go", mconsole_go, MCONSOLE_INTR },
 	{ "log", mconsole_log, MCONSOLE_INTR },
 	{ "proc", mconsole_proc, MCONSOLE_PROC },
-        { "stack", mconsole_stack, MCONSOLE_INTR },
 };
 
 /* Initialized in mconsole_init, which is an initcall */
@@ -66,14 +59,14 @@ static struct mconsole_command *mconsole_parse(struct mc_request *req)
 	struct mconsole_command *cmd;
 	int i;
 
-	for(i = 0; i < ARRAY_SIZE(commands); i++){
+	for(i=0;i<sizeof(commands)/sizeof(commands[0]);i++){
 		cmd = &commands[i];
 		if(!strncmp(req->request.data, cmd->command, 
 			    strlen(cmd->command))){
-			return cmd;
+			return(cmd);
 		}
 	}
-	return NULL;
+	return(NULL);
 }
 
 #define MIN(a,b) ((a)<(b) ? (a):(b))
@@ -128,16 +121,12 @@ int mconsole_get_request(int fd, struct mc_request *req)
 	return(1);
 }
 
-int mconsole_reply_len(struct mc_request *req, const char *str, int total,
-		       int err, int more)
+int mconsole_reply(struct mc_request *req, char *str, int err, int more)
 {
-	/* XXX This is a stack consumption problem.  It'd be nice to
-	 * make it global and serialize access to it, but there are a
-	 * ton of callers to this function.
-	 */
 	struct mconsole_reply reply;
-	int len, n;
+	int total, len, n;
 
+	total = strlen(str);
 	do {
 		reply.err = err;
 
@@ -165,12 +154,6 @@ int mconsole_reply_len(struct mc_request *req, const char *str, int total,
 	return(0);
 }
 
-int mconsole_reply(struct mc_request *req, const char *str, int err, int more)
-{
-	return mconsole_reply_len(req, str, strlen(str), err, more);
-}
-
-
 int mconsole_unlink_socket(void)
 {
 	unlink(mconsole_socket_name);
@@ -189,9 +172,9 @@ int mconsole_notify(char *sock_name, int type, const void *data, int len)
 	if(notify_sock < 0){
 		notify_sock = socket(PF_UNIX, SOCK_DGRAM, 0);
 		if(notify_sock < 0){
-			err = -errno;
 			printk("mconsole_notify - socket failed, errno = %d\n",
-			       err);
+			       errno);
+			err = -errno;
 		}
 	}
 	unlock_notify();
@@ -214,8 +197,8 @@ int mconsole_notify(char *sock_name, int type, const void *data, int len)
 	n = sendto(notify_sock, &packet, len, 0, (struct sockaddr *) &target, 
 		   sizeof(target));
 	if(n < 0){
-		err = -errno;
 		printk("mconsole_notify - sendto failed, errno = %d\n", errno);
+		err = -errno;
 	}
 	return(err);
 }

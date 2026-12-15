@@ -4,6 +4,7 @@
 #ifdef __KERNEL__
 
 #include <linux/kernel.h>
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/cpumask.h>
 #include <asm/errno.h>
@@ -13,11 +14,10 @@
 
 struct proc_dir_entry;
 struct pt_regs;
-struct notifier_block;
 
 /* init basic kernel profiler */
 void __init profile_init(void);
-void profile_tick(int);
+void profile_tick(int, struct pt_regs *);
 void profile_hit(int, void *);
 #ifdef CONFIG_PROC_FS
 void create_prof_cpu_mask(struct proc_dir_entry *);
@@ -32,6 +32,7 @@ enum profile_type {
 
 #ifdef CONFIG_PROFILING
 
+struct notifier_block;
 struct task_struct;
 struct mm_struct;
 

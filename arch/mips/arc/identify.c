@@ -11,6 +11,7 @@
  *
  * Copyright (C) 1996 David S. Miller (dm@engr.sgi.com)
  */
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/types.h>
@@ -42,11 +43,6 @@ static struct smatch mach_table[] = {
 		"SGI IP28",
 		MACH_GROUP_SGI,
 		MACH_SGI_IP28,
-		PROM_FLAG_ARCS
-	}, {	"SGI-IP30",
-		"SGI Octane",
-		MACH_GROUP_SGI,
-		MACH_SGI_IP30,
 		PROM_FLAG_ARCS
 	}, {	"SGI-IP32",
 		"SGI O2",

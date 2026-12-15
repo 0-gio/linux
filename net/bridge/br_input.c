@@ -19,8 +19,13 @@
 #include <linux/netfilter_bridge.h>
 #include "br_private.h"
 
-/* Bridge group multicast address 802.1d (pg 51). */
-const u8 br_group_address[ETH_ALEN] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x00 };
+const unsigned char bridge_ula[6] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x00 };
+
+static int br_pass_frame_up_finish(struct sk_buff *skb)
+{
+	netif_receive_skb(skb);
+	return 0;
+}
 
 static void br_pass_frame_up(struct net_bridge *br, struct sk_buff *skb)
 {
@@ -33,27 +38,20 @@ static void br_pass_frame_up(struct net_bridge *br, struct sk_buff *skb)
 	skb->dev = br->dev;
 
 	NF_HOOK(PF_BRIDGE, NF_BR_LOCAL_IN, skb, indev, NULL,
-		netif_receive_skb);
+			br_pass_frame_up_finish);
 }
 
 /* note: already called with rcu_read_lock (preempt_disabled) */
 int br_handle_frame_finish(struct sk_buff *skb)
 {
 	const unsigned char *dest = eth_hdr(skb)->h_dest;
-	struct net_bridge_port *p = rcu_dereference(skb->dev->br_port);
-	struct net_bridge *br;
+	struct net_bridge_port *p = skb->dev->br_port;
+	struct net_bridge *br = p->br;
 	struct net_bridge_fdb_entry *dst;
 	int passedup = 0;
 
-	if (!p || p->state == BR_STATE_DISABLED)
-		goto drop;
-
 	/* insert into forwarding database after filtering to avoid spoofing */
-	br = p->br;
-	br_fdb_update(br, p, eth_hdr(skb)->h_source);
-
-	if (p->state == BR_STATE_LEARNING)
-		goto drop;
+	br_fdb_update(p->br, p, eth_hdr(skb)->h_source);
 
 	if (br->dev->flags & IFF_PROMISC) {
 		struct sk_buff *skb2;
@@ -65,8 +63,7 @@ int br_handle_frame_finish(struct sk_buff *skb)
 		}
 	}
 
-	if (is_multicast_ether_addr(dest)) {
-		br->statistics.multicast++;
+	if (dest[0] & 1) {
 		br_flood_forward(br, skb, !passedup);
 		if (!passedup)
 			br_pass_frame_up(br, skb);
@@ -91,28 +88,6 @@ int br_handle_frame_finish(struct sk_buff *skb)
 
 out:
 	return 0;
-drop:
-	kfree_skb(skb);
-	goto out;
-}
-
-/* note: already called with rcu_read_lock (preempt_disabled) */
-static int br_handle_local_finish(struct sk_buff *skb)
-{
-	struct net_bridge_port *p = rcu_dereference(skb->dev->br_port);
-
-	if (p && p->state != BR_STATE_DISABLED)
-		br_fdb_update(p->br, p, eth_hdr(skb)->h_source);
-
-	return 0;	 /* process further */
-}
-
-/* Does address match the link local multicast address.
- * 01:80:c2:00:00:0X
- */
-static inline int is_link_local(const unsigned char *dest)
-{
-	return memcmp(dest, br_group_address, 5) == 0 && (dest[5] & 0xf0) == 0;
 }
 
 /*
@@ -126,16 +101,26 @@ int br_handle_frame(struct net_bridge_port *p, struct sk_buff **pskb)
 	struct sk_buff *skb = *pskb;
 	const unsigned char *dest = eth_hdr(skb)->h_dest;
 
+	if (p->state == BR_STATE_DISABLED)
+		goto err;
+
 	if (!is_valid_ether_addr(eth_hdr(skb)->h_source))
 		goto err;
 
-	if (unlikely(is_link_local(dest))) {
-		skb->pkt_type = PACKET_HOST;
-		return NF_HOOK(PF_BRIDGE, NF_BR_LOCAL_IN, skb, skb->dev,
-			       NULL, br_handle_local_finish) != 0;
+	if (p->state == BR_STATE_LEARNING)
+		br_fdb_update(p->br, p, eth_hdr(skb)->h_source);
+
+	if (p->br->stp_enabled &&
+	    !memcmp(dest, bridge_ula, 5) &&
+	    !(dest[5] & 0xF0)) {
+		if (!dest[5]) {
+			NF_HOOK(PF_BRIDGE, NF_BR_LOCAL_IN, skb, skb->dev, 
+				NULL, br_stp_handle_bpdu);
+			return 1;
+		}
 	}
 
-	if (p->state == BR_STATE_FORWARDING || p->state == BR_STATE_LEARNING) {
+	else if (p->state == BR_STATE_FORWARDING) {
 		if (br_should_route_hook) {
 			if (br_should_route_hook(pskb)) 
 				return 0;
@@ -145,9 +130,6 @@ int br_handle_frame(struct net_bridge_port *p, struct sk_buff **pskb)
 
 		if (!compare_ether_addr(p->br->dev->dev_addr, dest))
 			skb->pkt_type = PACKET_HOST;
-#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)//ADI PPPOE Relay
-                strcpy(p->br->in_dev_name, skb->dev->name);
-#endif
 
 		NF_HOOK(PF_BRIDGE, NF_BR_PRE_ROUTING, skb, skb->dev, NULL,
 			br_handle_frame_finish);
@@ -158,7 +140,3 @@ err:
 	kfree_skb(skb);
 	return 1;
 }
-
-#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE) || defined(CONFIG_MCAST_AP_SUPPORT)
-EXPORT_SYMBOL(br_pass_frame_up);
-#endif

@@ -1,5 +1,5 @@
 /*
- * include/asm-frv/namei.h
+ * asm/namei.h
  *
  * Included from linux/fs/namei.c
  */

@@ -47,7 +47,7 @@ struct _hw_boot {
             unsigned int mips_async : 1; /* 26 */
             unsigned int def : 1; /* 27 */
             unsigned int adsl_rst : 1; /* 28 */
-            unsigned int reserved4 : 3; /* 29:31 */
+            unsigned int reserved5 : 5; /* 27:31 */
         } Bits;
         volatile unsigned int Register;
     } hw_boot_config;

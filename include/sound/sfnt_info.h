@@ -35,7 +35,7 @@
 #endif
 
 /* patch interface header: 16 bytes */
-struct soundfont_patch_info {
+typedef struct soundfont_patch_info_t {
 	unsigned short key;		/* use the key below */
 #define SNDRV_OSS_SOUNDFONT_PATCH		SNDRV_OSS_PATCHKEY(0x07)
 
@@ -59,7 +59,7 @@ struct soundfont_patch_info {
 	short reserved;			/* word alignment data */
 
 	/* the actual patch data begins after this */
-};
+} soundfont_patch_info_t;
 
 
 /*
@@ -68,7 +68,7 @@ struct soundfont_patch_info {
 
 #define SNDRV_SFNT_PATCH_NAME_LEN	32
 
-struct soundfont_open_parm {
+typedef struct soundfont_open_parm_t {
 	unsigned short type;		/* sample type */
 #define SNDRV_SFNT_PAT_TYPE_MISC	0
 #define SNDRV_SFNT_PAT_TYPE_GUS	6
@@ -78,7 +78,7 @@ struct soundfont_open_parm {
 
 	short reserved;
 	char name[SNDRV_SFNT_PATCH_NAME_LEN];
-};
+} soundfont_open_parm_t;
 
 
 /*
@@ -86,7 +86,7 @@ struct soundfont_open_parm {
  */
 
 /* wave table envelope & effect parameters to control EMU8000 */
-struct soundfont_voice_parm {
+typedef struct soundfont_voice_parm_t {
 	unsigned short moddelay;	/* modulation delay (0x8000) */
 	unsigned short modatkhld;	/* modulation attack & hold time (0x7f7f) */
 	unsigned short moddcysus;	/* modulation decay & sustain (0x7f7f) */
@@ -108,11 +108,11 @@ struct soundfont_voice_parm {
 	unsigned char chorus;		/* chorus send (0x00) */
 	unsigned char reverb;		/* reverb send (0x00) */
 	unsigned short reserved[4];	/* not used */
-};
+} soundfont_voice_parm_t;
 
 
 /* wave table parameters: 92 bytes */
-struct soundfont_voice_info {
+typedef struct soundfont_voice_info_t {
 	unsigned short sf_id;		/* file id (should be zero) */
 	unsigned short sample;		/* sample id */
 	int start, end;			/* sample offset correction */
@@ -135,13 +135,13 @@ struct soundfont_voice_info {
 	unsigned char amplitude;	/* sample volume (127 max) */
 	unsigned char attenuation;	/* attenuation (0.375dB) */
 	short scaleTuning;		/* pitch scale tuning(%), normally 100 */
-	struct soundfont_voice_parm parm;	/* voice envelope parameters */
+	soundfont_voice_parm_t parm;	/* voice envelope parameters */
 	unsigned short sample_mode;	/* sample mode_flag (set by driver) */
-};
+} soundfont_voice_info_t;
 
 
 /* instrument info header: 4 bytes */
-struct soundfont_voice_rec_hdr {
+typedef struct soundfont_voice_rec_hdr_t {
 	unsigned char bank;		/* midi bank number */
 	unsigned char instr;		/* midi preset number */
 	char nvoices;			/* number of voices */
@@ -149,7 +149,7 @@ struct soundfont_voice_rec_hdr {
 #define SNDRV_SFNT_WR_APPEND		0	/* append anyway */
 #define SNDRV_SFNT_WR_EXCLUSIVE		1	/* skip if already exists */
 #define SNDRV_SFNT_WR_REPLACE		2	/* replace if already exists */
-};
+} soundfont_voice_rec_hdr_t;
 
 
 /*
@@ -157,7 +157,7 @@ struct soundfont_voice_rec_hdr {
  */
 
 /* wave table sample header: 32 bytes */
-struct soundfont_sample_info {
+typedef struct soundfont_sample_info_t {
 	unsigned short sf_id;		/* file id (should be zero) */
 	unsigned short sample;		/* sample id */
 	int start, end;			/* start & end offset */
@@ -174,17 +174,17 @@ struct soundfont_sample_info {
 #define SNDRV_SFNT_SAMPLE_STEREO_RIGHT	64	/* stereo right sound */
 #define SNDRV_SFNT_SAMPLE_REVERSE_LOOP	128	/* reverse looping */
 	unsigned int truesize;		/* used memory size (set by driver) */
-};
+} soundfont_sample_info_t;
 
 
 /*
  * voice preset mapping (aliasing)
  */
 
-struct soundfont_voice_map {
+typedef struct soundfont_voice_map_t {
 	int map_bank, map_instr, map_key;	/* key = -1 means all keys */
 	int src_bank, src_instr, src_key;
-};
+} soundfont_voice_map_t;
 
 
 /*
@@ -195,7 +195,7 @@ struct soundfont_voice_map {
 
 #define SNDRV_EMUX_VERSION	((1 << 16) | (0 << 8) | 0)	/* 1.0.0 */
 
-struct snd_emux_misc_mode {
+struct sndrv_emux_misc_mode {
 	int port;	/* -1 = all */
 	int mode;
 	int value;
@@ -204,11 +204,11 @@ struct snd_emux_misc_mode {
 
 enum {
 	SNDRV_EMUX_IOCTL_VERSION = _IOR('H', 0x80, unsigned int),
-	SNDRV_EMUX_IOCTL_LOAD_PATCH = _IOWR('H', 0x81, struct soundfont_patch_info),
+	SNDRV_EMUX_IOCTL_LOAD_PATCH = _IOWR('H', 0x81, soundfont_patch_info_t),
 	SNDRV_EMUX_IOCTL_RESET_SAMPLES = _IO('H', 0x82),
 	SNDRV_EMUX_IOCTL_REMOVE_LAST_SAMPLES = _IO('H', 0x83),
 	SNDRV_EMUX_IOCTL_MEM_AVAIL = _IOW('H', 0x84, int),
-	SNDRV_EMUX_IOCTL_MISC_MODE = _IOWR('H', 0x84, struct snd_emux_misc_mode),
+	SNDRV_EMUX_IOCTL_MISC_MODE = _IOWR('H', 0x84, struct sndrv_emux_misc_mode),
 };
 
 #endif /* __SOUND_SFNT_INFO_H */

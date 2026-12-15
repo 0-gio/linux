@@ -13,6 +13,7 @@
 #include "net_user.h"
 #include "slirp.h"
 #include "slip_common.h"
+#include "helper.h"
 #include "os.h"
 
 void slirp_user_init(void *data, void *dev)
@@ -104,7 +105,7 @@ static void slirp_close(int fd, void *data)
 	}
 
 	if(err == 0) {
-		printk("slirp_close: process %d has not exited\n", pri->pid);
+		printk("slirp_close: process %d has not exited\n");
 		return;
 	}
 
@@ -126,7 +127,7 @@ static int slirp_set_mtu(int mtu, void *data)
 	return(mtu);
 }
 
-const struct net_user_info slirp_user_info = {
+struct net_user_info slirp_user_info = {
 	.init		= slirp_user_init,
 	.open		= slirp_open,
 	.close	 	= slirp_close,

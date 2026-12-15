@@ -15,8 +15,6 @@
 #ifndef LINUX_NBD_H
 #define LINUX_NBD_H
 
-#include <linux/types.h>
-
 #define NBD_SET_SOCK	_IO( 0xab, 0 )
 #define NBD_SET_BLKSIZE	_IO( 0xab, 1 )
 #define NBD_SET_SIZE	_IO( 0xab, 2 )
@@ -39,14 +37,9 @@ enum {
 /* userspace doesn't need the nbd_device structure */
 #ifdef __KERNEL__
 
-#include <linux/wait.h>
-#include <linux/mutex.h>
-
 /* values for flags field */
 #define NBD_READ_ONLY 0x0001
 #define NBD_WRITE_NOCHK 0x0002
-
-struct request;
 
 struct nbd_device {
 	int flags;
@@ -54,13 +47,9 @@ struct nbd_device {
 	struct socket * sock;
 	struct file * file; 	/* If == NULL, device is not ready, yet	*/
 	int magic;
-
 	spinlock_t queue_lock;
 	struct list_head queue_head;/* Requests are added here...	*/
-	struct request *active_req;
-	wait_queue_head_t active_wq;
-
-	struct mutex tx_lock;
+	struct semaphore tx_lock;
 	struct gendisk *disk;
 	int blksize;
 	u64 bytesize;
@@ -79,11 +68,11 @@ struct nbd_device {
  * server. All data are in network byte order.
  */
 struct nbd_request {
-	__be32 magic;
-	__be32 type;	/* == READ || == WRITE 	*/
+	u32 magic;
+	u32 type;	/* == READ || == WRITE 	*/
 	char handle[8];
-	__be64 from;
-	__be32 len;
+	u64 from;
+	u32 len;
 }
 #ifdef __GNUC__
 	__attribute__ ((packed))
@@ -95,8 +84,8 @@ struct nbd_request {
  * it has completed an I/O request (or an error occurs).
  */
 struct nbd_reply {
-	__be32 magic;
-	__be32 error;		/* 0 = ok, else error	*/
+	u32 magic;
+	u32 error;		/* 0 = ok, else error	*/
 	char handle[8];		/* handle you got from request	*/
 };
 #endif

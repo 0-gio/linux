@@ -1,6 +1,7 @@
 /*
  *  linux/arch/arm/mm/mmap.c
  */
+#include <linux/config.h>
 #include <linux/fs.h>
 #include <linux/mm.h>
 #include <linux/mman.h>
@@ -61,10 +62,6 @@ arch_get_unmapped_area(struct file *filp, unsigned long addr,
 	if (len > TASK_SIZE)
 		return -ENOMEM;
 
-#ifdef CONFIG_PAX_RANDMMAP
-	if (!(mm->pax_flags & MF_PAX_RANDMMAP) || !filp)
-#endif
-
 	if (addr) {
 		if (do_align)
 			addr = COLOUR_ALIGN(addr, pgoff);
@@ -79,7 +76,7 @@ arch_get_unmapped_area(struct file *filp, unsigned long addr,
 	if (len > mm->cached_hole_size) {
 	        start_addr = addr = mm->free_area_cache;
 	} else {
-	        start_addr = addr = mm->mmap_base;
+	        start_addr = addr = TASK_UNMAPPED_BASE;
 	        mm->cached_hole_size = 0;
 	}
 
@@ -96,8 +93,8 @@ full_search:
 			 * Start a new search - just in case we missed
 			 * some holes.
 			 */
-			if (start_addr != mm->mmap_base) {
-				start_addr = addr = mm->mmap_base;
+			if (start_addr != TASK_UNMAPPED_BASE) {
+				start_addr = addr = TASK_UNMAPPED_BASE;
 				mm->cached_hole_size = 0;
 				goto full_search;
 			}
@@ -118,25 +115,3 @@ full_search:
 	}
 }
 
-
-/*
- * You really shouldn't be using read() or write() on /dev/mem.  This
- * might go away in the future.
- */
-int valid_phys_addr_range(unsigned long addr, size_t size)
-{
-	if (addr + size > __pa(high_memory))
-		return 0;
-
-	return 1;
-}
-
-/*
- * We don't use supersection mappings for mmap() on /dev/mem, which
- * means that we can't map the memory area above the 4G barrier into
- * userspace.
- */
-int valid_mmap_phys_addr_range(unsigned long pfn, size_t size)
-{
-	return !(pfn + (size >> PAGE_SHIFT) > 0x00100000);
-}

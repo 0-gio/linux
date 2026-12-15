@@ -47,7 +47,6 @@
 
 #include <linux/slab.h>
 #include <linux/module.h>
-#include <linux/mutex.h>
 
 #include <scsi/scsi.h>
 #include <scsi/scsi_cmnd.h>
@@ -72,27 +71,12 @@ static const char* host_info(struct Scsi_Host *host)
 
 static int slave_alloc (struct scsi_device *sdev)
 {
-	struct us_data *us = host_to_us(sdev->host);
-
 	/*
 	 * Set the INQUIRY transfer length to 36.  We don't use any of
 	 * the extra data and many devices choke if asked for more or
 	 * less than 36 bytes.
 	 */
 	sdev->inquiry_len = 36;
-
-	/*
-	 * The UFI spec treates the Peripheral Qualifier bits in an
-	 * INQUIRY result as reserved and requires devices to set them
-	 * to 0.  However the SCSI spec requires these bits to be set
-	 * to 3 to indicate when a LUN is not present.
-	 *
-	 * Let the scanning code know if this target merely sets
-	 * Peripheral Device Type to 0x1f to indicate no LUN.
-	 */
-	if (us->subclass == US_SC_UFI)
-		sdev->sdev_target->pdt_1f_for_no_lun = 1;
-
 	return 0;
 }
 
@@ -125,13 +109,15 @@ static int slave_configure(struct scsi_device *sdev)
 	 * data comes from.
 	 */
 	if (sdev->scsi_level < SCSI_2)
-		sdev->scsi_level = sdev->sdev_target->scsi_level = SCSI_2;
+		sdev->scsi_level = SCSI_2;
 
-	/* Many devices have trouble transfering more than 32KB at a time,
-	 * while others have trouble with more than 64K. At this time we
-	 * are limiting both to 32K (64 sectores).
-	 */
-	if ((us->flags & US_FL_MAX_SECTORS_64) &&
+	/* According to the technical support people at Genesys Logic,
+	 * devices using their chips have problems transferring more than
+	 * 32 KB at a time.  In practice people have found that 64 KB
+	 * works okay and that's what Windows does.  But we'll be
+	 * conservative; people can always use the sysfs interface to
+	 * increase max_sectors. */
+	if (le16_to_cpu(us->pusb_dev->descriptor.idVendor) == USB_VENDOR_ID_GENESYS &&
 			sdev->request_queue->max_sectors > 64)
 		blk_queue_max_sectors(sdev->request_queue, 64);
 
@@ -149,10 +135,6 @@ static int slave_configure(struct scsi_device *sdev)
 		/* Many disks only accept MODE SENSE transfer lengths of
 		 * 192 bytes (that's what Windows uses). */
 		sdev->use_192_bytes_for_3f = 1;
-
-		/* AVM/WK 20091026 
-		 * Allow spindown disks to restart automatically */
-		sdev->allow_restart = 1;
 
 		/* Some devices don't like MODE SENSE with page=0x3f,
 		 * which is the command used for checking if a device
@@ -180,7 +162,7 @@ static int slave_configure(struct scsi_device *sdev)
 		 * a Get-Max-LUN request, we won't lose much by setting the
 		 * revision level down to 2.  The only devices that would be
 		 * affected are those with sparse LUNs. */
-		sdev->scsi_level = sdev->sdev_target->scsi_level = SCSI_2;
+		sdev->scsi_level = SCSI_2;
 
 		/* USB-IDE bridges tend to report SK = 0x04 (Non-recoverable
 		 * Hardware Error) when any low-level error occurs,
@@ -289,9 +271,9 @@ static int device_reset(struct scsi_cmnd *srb)
 	US_DEBUGP("%s called\n", __FUNCTION__);
 
 	/* lock the device pointers and do the reset */
-	mutex_lock(&(us->dev_mutex));
+	down(&(us->dev_semaphore));
 	result = us->transport_reset(us);
-	mutex_unlock(&us->dev_mutex);
+	up(&(us->dev_semaphore));
 
 	return result < 0 ? FAILED : SUCCESS;
 }
@@ -303,7 +285,11 @@ static int bus_reset(struct scsi_cmnd *srb)
 	int result;
 
 	US_DEBUGP("%s called\n", __FUNCTION__);
+
+	down(&(us->dev_semaphore));
 	result = usb_stor_port_reset(us);
+	up(&(us->dev_semaphore));
+
 	return result < 0 ? FAILED : SUCCESS;
 }
 
@@ -389,16 +375,15 @@ US_DO_ALL_FLAGS
 
 		*(pos++) = '\n';
 	}
-    
-    /*
-     * WK 20070710: Patch from AVM Kernel 2.6.13
-     * Help the hotplug machinery to work properly... =OS= 20051201
-     */
-    if (us->pusb_dev != NULL) {
-        SPRINTF("         Path: %03d/%03d\n", us->pusb_dev->bus->busnum, us->pusb_dev->devnum);
-    } else {
-        SPRINTF("         Path: -\n");
-    }
+	
+	/*
+	 * Help the hotplug machinery to work properly... =OS= 20051201
+	 */
+	if (us->pusb_dev != NULL) {
+		SPRINTF("         Path: %03d/%03d\n", us->pusb_dev->bus->busnum, us->pusb_dev->devnum);
+	} else {
+		SPRINTF("         Path: -\n");
+	}
 
 	/*
 	 * Calculate start of next buffer, and return value.

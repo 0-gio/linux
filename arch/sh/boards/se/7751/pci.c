@@ -1,5 +1,5 @@
 /*
- * linux/arch/sh/boards/se/7751/pci.c
+ * linux/arch/sh/kernel/pci-7751se.c
  *
  * Author:  Ian DaSilva (idasilva@mvista.com)
  *
@@ -11,6 +11,7 @@
  * PCI initialization for the Hitachi SH7751 Solution Engine board (MS7751SE01)
  */
 
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/types.h>
 #include <linux/init.h>

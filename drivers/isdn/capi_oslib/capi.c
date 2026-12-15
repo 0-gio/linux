@@ -2,7 +2,7 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/string.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 
 #include "debug.h"
 #include <linux/new_capi.h>
@@ -110,11 +110,10 @@ unsigned char *LOCAL_CAPI_GET_VERSION_WORD(unsigned int Controller, unsigned int
 \*-------------------------------------------------------------------------------------*/
 unsigned int CAPI_GET_VERSION(unsigned int *pCAPIMajor,
                               unsigned int *pCAPIMinor,
-                              unsigned int *pManufacturerMajor,
-                              unsigned int *pManufacturerMinor) {
+                              unsigned int *pManufactuererMajor,
+                              unsigned int *pManufactuererMinor) {
     unsigned char *Version;
     unsigned int Major, Middle, Minor;
-    unsigned int ManufacturerMajor, ManufacturerMinor;
     Version = LOCAL_CAPI_GET_VERSION_WORD(0, VERSION_STRING_WORD_REVISION);
     /*--- hat die Form: 3.01-11 ---*/
     DEB_INFO("CAPI_GET_VERSION: (len=%u) %s\n", Version[0], Version + 1);
@@ -128,17 +127,19 @@ unsigned int CAPI_GET_VERSION(unsigned int *pCAPIMajor,
     while(*Version && *Version != '-') Version++;  /*--- alles bis zum Strich ueberspringen ---*/
     while(*Version && *Version == '-') Version++;  /*--- Strich ueberspringen ---*/
     Minor = atoi((char *)Version);
-    
-    copy_dword_to_le_unaligned((unsigned char *)pCAPIMajor, 2); 
-    copy_dword_to_le_unaligned((unsigned char *)pCAPIMinor, 0); 
 
-    ManufacturerMajor  = Major << 4;
-    ManufacturerMinor  = Minor;
-    ManufacturerMajor |= (Middle / 10);
-    ManufacturerMinor |= (Middle % 10) << 4;
+    *pCAPIMajor           = 2;
+    *pCAPIMinor           = 0;
+    *pManufactuererMajor  = Major << 4;
+    *pManufactuererMinor  = Minor;
+    *pManufactuererMajor |= (Middle / 10);
+    *pManufactuererMinor |= (Middle % 10) << 4;
 
-    copy_dword_to_le_unaligned((unsigned char *)pManufacturerMajor, ManufacturerMajor); 
-    copy_dword_to_le_unaligned((unsigned char *)pManufacturerMinor, ManufacturerMinor); 
+    DEB_INFO("CAPI_GET_VERSION: %u.%u-%u CAPI=%x%x Manufacturer=%x/%x\n",
+        Major, Middle, Minor,
+        *pCAPIMajor, *pCAPIMinor,
+        *pManufactuererMajor, *pManufactuererMinor
+    );
 
     return 0x0000;
 }
@@ -150,19 +151,16 @@ unsigned int CAPI_GET_SERIAL_NUMBER(unsigned int Controller, char *Buffer) {
     unsigned char *pSerial;
 	if(capi_oslib_stack == NULL) {
 		memcpy(Buffer, "NoCAPI ",8);
-        DEB_INFO("CAPI_GET_SERIAL_NUMBER: no capi\n");
         return ERR_IllegalController;
 	}
     if(Controller == 0) {
         memcpy(Buffer, "0004711",8);
-        DEB_INFO("CAPI_GET_SERIAL_NUMBER: illegal controller 0\n");
         return ERR_IllegalController;
 	} else {
     	Controller -= Karte;
     	Controller--; /*--- intern wird ab 0 gezaehlt ---*/
 		if(Controller >= capi_oslib_stack->controllers) {
 			memcpy(Buffer, "Illegal",8);
-            DEB_INFO("CAPI_GET_SERIAL_NUMBER: illegal controller 0x%x (count from 0)\n", Controller);
    	    	return ERR_IllegalController;
 		}
 	}
@@ -175,7 +173,6 @@ EXPORT_SYMBOL(CAPI_GET_SERIAL_NUMBER);
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 unsigned int CAPI_GET_PROFILE(unsigned char *Buffer, unsigned int Controller) {
-
 	if(capi_oslib_stack == NULL)
         return ERR_IllegalController;
     if(Controller == 0) {
@@ -188,10 +185,8 @@ unsigned int CAPI_GET_PROFILE(unsigned char *Buffer, unsigned int Controller) {
     }
     Controller -= Karte;
     Controller--; /*--- intern wird ab 0 gezaehlt ---*/
-    if(Controller >= capi_oslib_stack->controllers) {
-        DEB_INFO("CAPI_GET_PROFILE: illegal controller 0x%x >= %d (count from 0)\n", Controller, capi_oslib_stack->controllers);
+    if(Controller >= capi_oslib_stack->controllers)
         return ERR_IllegalController;
-    }
     memcpy(Buffer, capi_oslib_stack->cm_getprofile(Controller), 64);
     return 0x0000;
 }

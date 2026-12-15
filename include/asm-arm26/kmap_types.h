@@ -6,8 +6,7 @@
  */
 enum km_type {
         KM_IRQ0,
-        KM_USER1,
-        KM_CLEARPAGE
+        KM_USER1
 };
 
 #endif

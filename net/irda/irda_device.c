@@ -29,10 +29,10 @@
  *
  ********************************************************************/
 
+#include <linux/config.h>
 #include <linux/string.h>
 #include <linux/proc_fs.h>
 #include <linux/skbuff.h>
-#include <linux/capability.h>
 #include <linux/if.h>
 #include <linux/if_ether.h>
 #include <linux/if_arp.h>
@@ -342,12 +342,12 @@ static void irda_task_timer_expired(void *data)
 static void irda_device_setup(struct net_device *dev)
 {
         dev->hard_header_len = 0;
-        dev->addr_len        = LAP_ALEN;
+        dev->addr_len        = 0;
 
         dev->type            = ARPHRD_IRDA;
         dev->tx_queue_len    = 8; /* Window size + 1 s-frame */
 
-	memset(dev->broadcast, 0xff, LAP_ALEN);
+	memset(dev->broadcast, 0xff, 4);
 
 	dev->mtu = 2048;
 	dev->flags = IFF_NOARP;
@@ -401,9 +401,11 @@ dongle_t *irda_device_dongle_init(struct net_device *dev, int type)
 	}
 
 	/* Allocate dongle info for this instance */
-	dongle = kzalloc(sizeof(dongle_t), GFP_KERNEL);
+	dongle = kmalloc(sizeof(dongle_t), GFP_KERNEL);
 	if (!dongle)
 		goto out;
+
+	memset(dongle, 0, sizeof(dongle_t));
 
 	/* Bind the registration info to this particular instance */
 	dongle->issue = reg;

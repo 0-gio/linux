@@ -23,6 +23,7 @@
 #include <linux/sched.h>
 #include <linux/module.h>
 #include <asm/uaccess.h>
+#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>

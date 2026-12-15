@@ -200,14 +200,14 @@
 
 
 struct aaci_runtime {
-	void			__iomem *base;
-	void			__iomem *fifo;
+	void			*base;
+	void			*fifo;
 
 	struct ac97_pcm		*pcm;
 	int			pcm_open;
 
 	u32			cr;
-	struct snd_pcm_substream	*substream;
+	snd_pcm_substream_t	*substream;
 
 	/*
 	 * PIO support
@@ -222,12 +222,12 @@ struct aaci_runtime {
 
 struct aaci {
 	struct amba_device	*dev;
-	struct snd_card		*card;
-	void			__iomem *base;
+	snd_card_t		*card;
+	void			*base;
 	unsigned int		fifosize;
 
 	/* AC'97 */
-	struct mutex		ac97_sem;
+	struct semaphore	ac97_sem;
 	ac97_bus_t		*ac97_bus;
 
 	u32			maincr;
@@ -236,7 +236,7 @@ struct aaci {
 	struct aaci_runtime	playback;
 	struct aaci_runtime	capture;
 
-	struct snd_pcm		*pcm;
+	snd_pcm_t		*pcm;
 };
 
 #define ACSTREAM_FRONT		0

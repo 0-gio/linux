@@ -20,7 +20,6 @@ struct mon_bus {
 	struct dentry *dent_s;		/* Debugging file */
 	struct dentry *dent_t;		/* Text interface file */
 	struct usb_bus *u_bus;
-	int uses_dma;
 
 	/* Ref */
 	int nreaders;			/* Under mon_lock AND mbus->lock */
@@ -28,7 +27,6 @@ struct mon_bus {
 	struct kref ref;		/* Under mon_lock */
 
 	/* Stats */
-	unsigned int cnt_events;
 	unsigned int cnt_text_lost;
 };
 
@@ -41,20 +39,15 @@ struct mon_reader {
 	void *r_data;		/* Use container_of instead? */
 
 	void (*rnf_submit)(void *data, struct urb *urb);
-	void (*rnf_error)(void *data, struct urb *urb, int error);
 	void (*rnf_complete)(void *data, struct urb *urb);
 };
 
 void mon_reader_add(struct mon_bus *mbus, struct mon_reader *r);
 void mon_reader_del(struct mon_bus *mbus, struct mon_reader *r);
 
-/*
- */
-extern char mon_dmapeek(unsigned char *dst, dma_addr_t dma_addr, int len);
+extern struct semaphore mon_lock;
 
-extern struct mutex mon_lock;
-
-extern const struct file_operations mon_fops_text;
-extern const struct file_operations mon_fops_stat;
+extern struct file_operations mon_fops_text;
+extern struct file_operations mon_fops_stat;
 
 #endif /* __USB_MON_H */

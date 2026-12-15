@@ -1,10 +1,11 @@
 #ifndef _ASM_LOCAL_H
 #define _ASM_LOCAL_H
 
+#include <linux/config.h>
 #include <linux/percpu.h>
 #include <asm/atomic.h>
 
-#ifdef CONFIG_32BIT
+#ifdef CONFIG_MIPS32
 
 typedef atomic_t local_t;
 
@@ -19,7 +20,7 @@ typedef atomic_t local_t;
 
 #endif
 
-#ifdef CONFIG_64BIT
+#ifdef CONFIG_MIPS64
 
 typedef atomic64_t local_t;
 

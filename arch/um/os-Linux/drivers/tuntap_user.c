@@ -20,6 +20,7 @@
 #include "kern_util.h"
 #include "user_util.h"
 #include "user.h"
+#include "helper.h"
 #include "os.h"
 
 #define MAX_PACKET ETH_MAX_PACKET
@@ -74,7 +75,7 @@ static int tuntap_open_tramp(char *gate, int *fd_out, int me, int remote,
 	struct msghdr msg;
 	struct cmsghdr *cmsg;
 	struct iovec iov;
-	int pid, n, err;
+	int pid, n;
 
 	sprintf(version_buf, "%d", UML_NET_VERSION);
 
@@ -104,10 +105,9 @@ static int tuntap_open_tramp(char *gate, int *fd_out, int me, int remote,
 	n = recvmsg(me, &msg, 0);
 	*used_out = n;
 	if(n < 0){
-		err = -errno;
 		printk("tuntap_open_tramp : recvmsg failed - errno = %d\n", 
 		       errno);
-		return err;
+		return(-errno);
 	}
 	CATCH_EINTR(waitpid(pid, NULL, 0));
 
@@ -122,7 +122,6 @@ static int tuntap_open_tramp(char *gate, int *fd_out, int me, int remote,
 		return(-EINVAL);
 	}
 	*fd_out = ((int *) CMSG_DATA(cmsg))[0];
-	os_set_exec_close(*fd_out, 1);
 	return(0);
 }
 
@@ -138,8 +137,7 @@ static int tuntap_open(void *data)
 		return(err);
 
 	if(pri->fixed_config){
-		pri->fd = os_open_file("/dev/net/tun",
-				       of_cloexec(of_rdwr(OPENFLAGS())), 0);
+		pri->fd = os_open_file("/dev/net/tun", of_rdwr(OPENFLAGS()), 0);
 		if(pri->fd < 0){
 			printk("Failed to open /dev/net/tun, err = %d\n",
 			       -pri->fd);
@@ -149,10 +147,9 @@ static int tuntap_open(void *data)
 		ifr.ifr_flags = IFF_TAP | IFF_NO_PI;
 		strlcpy(ifr.ifr_name, pri->dev_name, sizeof(ifr.ifr_name));
 		if(ioctl(pri->fd, TUNSETIFF, (void *) &ifr) < 0){
-			err = -errno;
 			printk("TUNSETIFF failed, errno = %d\n", errno);
 			os_close_file(pri->fd);
-			return err;
+			return(-errno);
 		}
 	}
 	else {
@@ -205,7 +202,7 @@ static int tuntap_set_mtu(int mtu, void *data)
 	return(mtu);
 }
 
-const struct net_user_info tuntap_user_info = {
+struct net_user_info tuntap_user_info = {
 	.init		= tuntap_user_init,
 	.open		= tuntap_open,
 	.close	 	= tuntap_close,

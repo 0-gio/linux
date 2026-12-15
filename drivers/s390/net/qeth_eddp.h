@@ -1,11 +1,13 @@
 /*
- * linux/drivers/s390/net/qeth_eddp.h
+ * linux/drivers/s390/net/qeth_eddp.c ($Revision: 1.5 $)
  *
- * Header file for qeth enhanced device driver packing.
+ * Header file for qeth enhanced device driver pakcing.
  *
  * Copyright 2004 IBM Corporation
  *
  *    Author(s): Thomas Spatzier <tspat@de.ibm.com>
+ *
+ *    $Revision: 1.5 $	 $Date: 2005/03/24 09:04:18 $
  *
  */
 #ifndef __QETH_EDDP_H__

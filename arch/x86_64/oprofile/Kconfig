@@ -1,3 +1,7 @@
+
+menu "Profiling support"
+	depends on EXPERIMENTAL
+
 config PROFILING
 	bool "Profiling support (EXPERIMENTAL)"
 	help
@@ -14,4 +18,6 @@ config OPROFILE
 	  and applications.
 
 	  If unsure, say N.
+
+endmenu
 

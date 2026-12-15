@@ -15,12 +15,11 @@
 #include <linux/errno.h>
 #include <linux/string.h>
 #include <linux/mm.h>
+#include <linux/tty.h>
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
-#include <linux/platform_device.h>
-
 #include <asm/uaccess.h>
 #include <linux/fb.h>
 #include <linux/init.h>
@@ -80,7 +79,7 @@ static int vfb_setcolreg(u_int regno, u_int red, u_int green, u_int blue,
 			 u_int transp, struct fb_info *info);
 static int vfb_pan_display(struct fb_var_screeninfo *var,
 			   struct fb_info *info);
-static int vfb_mmap(struct fb_info *info,
+static int vfb_mmap(struct fb_info *info, struct file *file,
 		    struct vm_area_struct *vma);
 
 static struct fb_ops vfb_ops = {
@@ -91,6 +90,7 @@ static struct fb_ops vfb_ops = {
 	.fb_fillrect	= cfb_fillrect,
 	.fb_copyarea	= cfb_copyarea,
 	.fb_imageblit	= cfb_imageblit,
+	.fb_cursor	= soft_cursor,
 	.fb_mmap	= vfb_mmap,
 };
 
@@ -367,7 +367,7 @@ static int vfb_pan_display(struct fb_var_screeninfo *var,
      *  Most drivers don't need their own mmap function 
      */
 
-static int vfb_mmap(struct fb_info *info,
+static int vfb_mmap(struct fb_info *info, struct file *file,
 		    struct vm_area_struct *vma)
 {
 	return -EINVAL;
@@ -397,8 +397,14 @@ static int __init vfb_setup(char *options)
      *  Initialisation
      */
 
-static int __init vfb_probe(struct platform_device *dev)
+static void vfb_platform_release(struct device *device)
 {
+	// This is called when the reference count goes to zero.
+}
+
+static int __init vfb_probe(struct device *device)
+{
+	struct platform_device *dev = to_platform_device(device);
 	struct fb_info *info;
 	int retval = -ENOMEM;
 
@@ -440,7 +446,7 @@ static int __init vfb_probe(struct platform_device *dev)
 	retval = register_framebuffer(info);
 	if (retval < 0)
 		goto err2;
-	platform_set_drvdata(dev, info);
+	dev_set_drvdata(&dev->dev, info);
 
 	printk(KERN_INFO
 	       "fb%d: Virtual frame buffer device, using %ldK of video memory\n",
@@ -455,9 +461,9 @@ err:
 	return retval;
 }
 
-static int vfb_remove(struct platform_device *dev)
+static int vfb_remove(struct device *device)
 {
-	struct fb_info *info = platform_get_drvdata(dev);
+	struct fb_info *info = dev_get_drvdata(device);
 
 	if (info) {
 		unregister_framebuffer(info);
@@ -467,15 +473,20 @@ static int vfb_remove(struct platform_device *dev)
 	return 0;
 }
 
-static struct platform_driver vfb_driver = {
+static struct device_driver vfb_driver = {
+	.name	= "vfb",
+	.bus	= &platform_bus_type,
 	.probe	= vfb_probe,
 	.remove = vfb_remove,
-	.driver = {
-		.name	= "vfb",
-	},
 };
 
-static struct platform_device *vfb_device;
+static struct platform_device vfb_device = {
+	.name	= "vfb",
+	.id	= 0,
+	.dev	= {
+		.release = vfb_platform_release,
+	}
+};
 
 static int __init vfb_init(void)
 {
@@ -492,22 +503,13 @@ static int __init vfb_init(void)
 	if (!vfb_enable)
 		return -ENXIO;
 
-	ret = platform_driver_register(&vfb_driver);
+	ret = driver_register(&vfb_driver);
 
 	if (!ret) {
-		vfb_device = platform_device_alloc("vfb", 0);
-
-		if (vfb_device)
-			ret = platform_device_add(vfb_device);
-		else
-			ret = -ENOMEM;
-
-		if (ret) {
-			platform_device_put(vfb_device);
-			platform_driver_unregister(&vfb_driver);
-		}
+		ret = platform_device_register(&vfb_device);
+		if (ret)
+			driver_unregister(&vfb_driver);
 	}
-
 	return ret;
 }
 
@@ -516,8 +518,8 @@ module_init(vfb_init);
 #ifdef MODULE
 static void __exit vfb_exit(void)
 {
-	platform_device_unregister(vfb_device);
-	platform_driver_unregister(&vfb_driver);
+	platform_device_unregister(&vfb_device);
+	driver_unregister(&vfb_driver);
 }
 
 module_exit(vfb_exit);

@@ -1,5 +1,5 @@
 /*
- * linux/arch/sh/boards/bigsur/led.c
+ * linux/arch/sh/kernel/led_bigsur.c
  *
  * By Dustin McIntire (dustin@sensoria.com) (c)2001
  * Derived from led_se.c and led.c, which bore the message:
@@ -11,6 +11,7 @@
  * This file contains Big Sur specific LED code.
  */
 
+#include <linux/config.h>
 #include <asm/io.h>
 #include <asm/bigsur/bigsur.h>
 

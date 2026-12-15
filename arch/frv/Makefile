@@ -81,7 +81,7 @@ endif
 # - reserve CC3 for use with atomic ops
 # - all the extra registers are dealt with only at context switch time
 CFLAGS		+= -mno-fdpic -mgpr-32 -msoft-float -mno-media
-CFLAGS		+= -ffixed-fcc3 -ffixed-cc3 -ffixed-gr15 -ffixed-icc2
+CFLAGS		+= -ffixed-fcc3 -ffixed-cc3 -ffixed-gr15
 AFLAGS		+= -mno-fdpic
 ASFLAGS		+= -mno-fdpic
 
@@ -108,8 +108,11 @@ Image: vmlinux
 bootstrap:
 	$(Q)$(MAKEBOOT) bootstrap
 
+archmrproper:
+	$(Q)$(MAKE) -C arch/frv/boot mrproper
+
 archclean:
-	$(Q)$(MAKE) $(clean)=arch/frv/boot
+	$(Q)$(MAKE) -C arch/frv/boot clean
 
 archdep: scripts/mkdep symlinks
-	$(Q)$(MAKE) $(build)=arch/frv/boot dep
+	$(Q)$(MAKE) -C arch/frv/boot dep

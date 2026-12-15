@@ -25,7 +25,7 @@
 
 struct snd_vx222 {
 
-	struct vx_core core;
+	vx_core_t core;
 
 	/* h/w config; for PLX and for DSP */
 	struct pci_dev *pci;

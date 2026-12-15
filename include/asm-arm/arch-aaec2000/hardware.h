@@ -11,8 +11,7 @@
 #ifndef __ASM_ARCH_HARDWARE_H
 #define __ASM_ARCH_HARDWARE_H
 
-#include <asm/sizes.h>
-#include <asm/arch/aaec2000.h>
+#include <linux/config.h>
 
 /* The kernel is loaded at physical address 0xf8000000.
  * We map the IO space a bit after

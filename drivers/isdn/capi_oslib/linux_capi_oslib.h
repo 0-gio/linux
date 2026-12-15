@@ -64,13 +64,6 @@ extern lib_callback_t *capi_oslib_stack;
 int avm_stack_attach(lib_callback_t *stack_library, struct _stack_interrupt_library *irq_library, struct _stack_init_params *p_params);
 int avm_stack_detach(lib_callback_t *stack_library);
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-enum _tasklet_control {
-    tasklet_control_enter_critical = 0,
-    tasklet_control_leave_critical = 1
-};
-void capi_oslib_init_tasklet_control(void (* tasklet_control)(enum _tasklet_control));
 
 void os_trigger_scheduler(void);
 void os_disable_scheduler (void);

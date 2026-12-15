@@ -17,6 +17,8 @@
  *
  * Putting things on the screen/serial line using YAMONs facilities.
  */
+
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/serial_reg.h>
@@ -76,5 +78,5 @@ char prom_getchar(void)
 
 	return serial_in(UART_RX);
 }
-#endif /*--- !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_AR7) && !defined(CONFIG_MIPS_UR8) ---*/
 
+#endif /*--- #if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_AR7) && !defined(CONFIG_MIPS_UR8) ---*/

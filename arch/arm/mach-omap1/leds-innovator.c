@@ -1,6 +1,7 @@
 /*
- * linux/arch/arm/mach-omap1/leds-innovator.c
+ * linux/arch/arm/mach-omap/leds-innovator.c
  */
+#include <linux/config.h>
 #include <linux/init.h>
 
 #include <asm/hardware.h>

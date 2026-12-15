@@ -26,9 +26,9 @@ MODULE_DESCRIPTION("tftp connection tracking helper");
 MODULE_LICENSE("GPL");
 
 #define MAX_PORTS 8
-static unsigned short ports[MAX_PORTS];
+static int ports[MAX_PORTS];
 static int ports_c;
-module_param_array(ports, ushort, &ports_c, 0400);
+module_param_array(ports, int, &ports_c, 0400);
 MODULE_PARM_DESC(ports, "port numbers of tftp servers");
 
 #if 0
@@ -70,13 +70,11 @@ static int tftp_help(struct sk_buff **pskb,
 			return NF_DROP;
 
 		exp->tuple = ct->tuplehash[IP_CT_DIR_REPLY].tuple;
-		exp->mask.src.ip = htonl(0xffffffff);
-		exp->mask.src.u.udp.port = 0;
-		exp->mask.dst.ip = htonl(0xffffffff);
-		exp->mask.dst.u.udp.port = htons(0xffff);
+		exp->mask.src.ip = 0xffffffff;
+		exp->mask.dst.ip = 0xffffffff;
+		exp->mask.dst.u.udp.port = 0xffff;
 		exp->mask.dst.protonum = 0xff;
 		exp->expectfn = NULL;
-		exp->flags = 0;
 
 		DEBUGP("expect: ");
 		DUMP_TUPLE(&exp->tuple);
@@ -101,9 +99,9 @@ static int tftp_help(struct sk_buff **pskb,
 }
 
 static struct ip_conntrack_helper tftp[MAX_PORTS];
-static char tftp_names[MAX_PORTS][sizeof("tftp-65535")];
+static char tftp_names[MAX_PORTS][10];
 
-static void ip_conntrack_tftp_fini(void)
+static void fini(void)
 {
 	int i;
 
@@ -114,7 +112,7 @@ static void ip_conntrack_tftp_fini(void)
 	} 
 }
 
-static int __init ip_conntrack_tftp_init(void)
+static int __init init(void)
 {
 	int i, ret;
 	char *tmpname;
@@ -129,7 +127,7 @@ static int __init ip_conntrack_tftp_init(void)
 		tftp[i].tuple.dst.protonum = IPPROTO_UDP;
 		tftp[i].tuple.src.u.udp.port = htons(ports[i]);
 		tftp[i].mask.dst.protonum = 0xFF;
-		tftp[i].mask.src.u.udp.port = htons(0xFFFF);
+		tftp[i].mask.src.u.udp.port = 0xFFFF;
 		tftp[i].max_expected = 1;
 		tftp[i].timeout = 5 * 60; /* 5 minutes */
 		tftp[i].me = THIS_MODULE;
@@ -148,12 +146,12 @@ static int __init ip_conntrack_tftp_init(void)
 		if (ret) {
 			printk("ERROR registering helper for port %d\n",
 				ports[i]);
-			ip_conntrack_tftp_fini();
+			fini();
 			return(ret);
 		}
 	}
 	return(0);
 }
 
-module_init(ip_conntrack_tftp_init);
-module_exit(ip_conntrack_tftp_fini);
+module_init(init);
+module_exit(fini);

@@ -22,10 +22,11 @@
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
+#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
-/*--- #include <linux/devfs_fs_kernel.h> ---*/
+#include <linux/devfs_fs_kernel.h>
 #include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
@@ -81,7 +82,7 @@ static unsigned int avm_urlader_build_name_table(unsigned char *buffer, int max_
     memcpy(&TFFS_Name_Table[0], &T_Init[0], sizeof(T_Init));
 
     DBG((KERN_INFO "avm_urlader_build_name_table(buffer=%x, max_len=%x)\n", (unsigned int)buffer, max_len));
-    while(index < MAX_ENV_ENTRY && TFFS_Name_Table[index].id && output_len + 64 < max_len) {
+    while(TFFS_Name_Table[index].id && index < MAX_ENV_ENTRY && output_len + 64 < max_len) {
         if(TFFS_Name_Table[index].Name && TFFS_Name_Table[index].Name[0]) {
             *(unsigned int *)buffer = TFFS_Name_Table[index].id;
             buffer      += sizeof(unsigned int);

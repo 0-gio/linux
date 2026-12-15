@@ -5,8 +5,16 @@
 #include <linux/string.h>
 #include <linux/interrupt.h>
 #include <linux/timer.h>
+#if defined(CONFIG_MIPS_UR8)
+#include <linux/pcmlink_ul.h>
+#define ubik2_tasklet_control_enter_critical pcmlink_tasklet_control_enter_critical
+#define ubik2_tasklet_control_leave_critical pcmlink_tasklet_control_leave_critical
+#else/*--- #if defined(CONFIG_MIPS_UR8) ---*/
+#include <linux/ubik2_interface.h>
+
+#endif/*--- #else ---*//*--- #if defined(CONFIG_MIPS_UR8) ---*/
 #include <asm/atomic.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #include <linux/new_capi.h>
 #include <linux/capi_oslib.h>
 #include <linux/ioport.h>
@@ -132,11 +140,7 @@ void capi_oslib_scheduler_tasklet_init(void (*scheduler_tasklet_func) (unsigned 
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
             p_scheduler_workqueue = create_singlethread_workqueue("capi_oslib");
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
             INIT_WORK(&scheduler_work, (void (*)(void *))scheduler_tasklet_func, NULL);
-#else/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
-            INIT_WORK(&scheduler_work, (void (*)(struct work_struct *))scheduler_tasklet_func);
-#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
 #endif /*--- #if defined(USE_WORKQUEUES) ---*/
             return;
         } 
@@ -259,11 +263,7 @@ int capi_oslib_install_card (struct _stack_init_params * card) {
             result = request_irq (
                     card->irq_num,
                     &capi_oslib_irq_handler,
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19)
                     SA_INTERRUPT,
-#else/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
-                    IRQF_DISABLED,
-#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
                     "capi_oslib",
                     card
                     );
@@ -308,20 +308,6 @@ void capi_oslib_remove_card (struct _stack_init_params* card) {
         release_mem_region (card->io_addr, IO_RANGE);
     }
 } /* remove_card */
-/*--------------------------------------------------------------------------------*\
- * not used: direct setting in isdn_fonx
-\*--------------------------------------------------------------------------------*/
-void  capi_oslib_init_tasklet_control(void (* tasklet_control)(enum _tasklet_control)){
-    if(capi_oslib_stack == NULL) {
-        DEB_ERR("capioslib: not initialized\n");
-    }
-    if(capi_oslib_stack->cm_ctrl_tasklet && tasklet_control) {
-        DEB_ERR("capioslib: cm_ctrl_tasklet already initialized, ignore reinit!\n");
-    }
-    capi_oslib_stack->cm_ctrl_tasklet = tasklet_control;
-    DEB_INFO("capioslib: cm_ctrl_tasklet with %p initialized\n", tasklet_control);
-}
-EXPORT_SYMBOL(capi_oslib_init_tasklet_control);
 
 /*---------------------------------------------------------------------------*\
 \*---------------------------------------------------------------------------*/
@@ -335,7 +321,7 @@ void EnterCritical (void) {
         tasklet_disable (p_delic_tasklet);
     /*--- printk("2"); ---*/
     if(capi_oslib_stack->cm_ctrl_tasklet)
-        (*capi_oslib_stack->cm_ctrl_tasklet)(tasklet_control_enter_critical);
+        (*capi_oslib_stack->cm_ctrl_tasklet)(ubik2_tasklet_control_enter_critical);
     /*--- printk("3"); ---*/
 	atomic_inc (&capi_oslib_crit_level);
     /*--- printk("4\n"); ---*/
@@ -364,7 +350,7 @@ void LeaveCritical (void) {
         tasklet_enable(p_delic_tasklet);
     /*--- printk("3"); ---*/
     if(capi_oslib_stack->cm_ctrl_tasklet)
-        (*capi_oslib_stack->cm_ctrl_tasklet)(tasklet_control_leave_critical);
+        (*capi_oslib_stack->cm_ctrl_tasklet)(ubik2_tasklet_control_leave_critical);
     /*--- printk("4\n"); ---*/
 } 
 EXPORT_SYMBOL(LeaveCritical);

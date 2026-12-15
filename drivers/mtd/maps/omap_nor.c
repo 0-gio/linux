@@ -3,7 +3,7 @@
  *
  * Copyright (C) 2001-2002 MontaVista Software Inc.
  * Copyright (C) 2003-2004 Texas Instruments
- * Copyright (C) 2004 Nokia Corporation
+ * Copyright (C) 2004 Nokia Corporation 
  *
  *	Assembled using driver code copyright the companies above
  *	and written by David Brownell, Jian Zhang <jzhang@ti.com>,
@@ -30,20 +30,19 @@
  * 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
-#include <linux/platform_device.h>
+#include <linux/device.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/ioport.h>
-#include <linux/slab.h>
-
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/map.h>
 #include <linux/mtd/partitions.h>
 
 #include <asm/io.h>
 #include <asm/hardware.h>
+#include <asm/mach-types.h>
 #include <asm/mach/flash.h>
 #include <asm/arch/tc.h>
 
@@ -61,21 +60,20 @@ static void omap_set_vpp(struct map_info *map, int enable)
 {
 	static int	count;
 
-	if (!cpu_is_omap24xx()) {
-		if (enable) {
-			if (count++ == 0)
-				OMAP_EMIFS_CONFIG_REG |= OMAP_EMIFS_CONFIG_WP;
-		} else {
-			if (count && (--count == 0))
-				OMAP_EMIFS_CONFIG_REG &= ~OMAP_EMIFS_CONFIG_WP;
-		}
+	if (enable) {
+		if (count++ == 0)
+			OMAP_EMIFS_CONFIG_REG |= OMAP_EMIFS_CONFIG_WP;
+	} else {
+		if (count && (--count == 0))
+			OMAP_EMIFS_CONFIG_REG &= ~OMAP_EMIFS_CONFIG_WP;
 	}
 }
 
-static int __devinit omapflash_probe(struct platform_device *pdev)
+static int __devinit omapflash_probe(struct device *dev)
 {
 	int err;
 	struct omapflash_info *info;
+	struct platform_device *pdev = to_platform_device(dev);
 	struct flash_platform_data *pdata = pdev->dev.platform_data;
 	struct resource *res = pdev->resource;
 	unsigned long size = res->end - res->start + 1;
@@ -120,7 +118,7 @@ static int __devinit omapflash_probe(struct platform_device *pdev)
 #endif
 		add_mtd_device(info->mtd);
 
-	platform_set_drvdata(pdev, info);
+	dev_set_drvdata(&pdev->dev, info);
 
 	return 0;
 
@@ -134,15 +132,15 @@ out_free_info:
 	return err;
 }
 
-static int __devexit omapflash_remove(struct platform_device *pdev)
+static int __devexit omapflash_remove(struct device *dev)
 {
-	struct omapflash_info *info = platform_get_drvdata(pdev);
-	struct flash_platform_data *pdata = pdev->dev.platform_data;
+	struct platform_device *pdev = to_platform_device(dev);
+	struct omapflash_info *info = dev_get_drvdata(&pdev->dev);
 
-	platform_set_drvdata(pdev, NULL);
+	dev_set_drvdata(&pdev->dev, NULL);
 
 	if (info) {
-		if (info->parts || (pdata && pdata->parts)) {
+		if (info->parts) {
 			del_mtd_partitions(info->mtd);
 			kfree(info->parts);
 		} else
@@ -156,22 +154,21 @@ static int __devexit omapflash_remove(struct platform_device *pdev)
 	return 0;
 }
 
-static struct platform_driver omapflash_driver = {
+static struct device_driver omapflash_driver = {
+	.name	= "omapflash",
+	.bus	= &platform_bus_type,
 	.probe	= omapflash_probe,
 	.remove	= __devexit_p(omapflash_remove),
-	.driver = {
-		.name	= "omapflash",
-	},
 };
 
 static int __init omapflash_init(void)
 {
-	return platform_driver_register(&omapflash_driver);
+	return driver_register(&omapflash_driver);
 }
 
 static void __exit omapflash_exit(void)
 {
-	platform_driver_unregister(&omapflash_driver);
+	driver_unregister(&omapflash_driver);
 }
 
 module_init(omapflash_init);

@@ -1,0 +1,6 @@
+./avalanche_intc.c
+./pal_cppi4TxRx.c
+./pal_cppi4.c
+./Makefile
+./avalanche_misc.c
+./pal_sysResetCtrl.c

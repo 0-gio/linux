@@ -28,8 +28,9 @@
  * more details.
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
-#include <linux/platform_device.h>
+#include <linux/device.h>
 #include <linux/delay.h>
 
 #include <linux/types.h>
@@ -387,6 +388,7 @@ static struct fb_ops s1d13xxxfb_fbops = {
 	.fb_fillrect	= cfb_fillrect,
 	.fb_copyarea	= cfb_copyarea,
 	.fb_imageblit	= cfb_imageblit,
+	.fb_cursor	= soft_cursor
 };
 
 static int s1d13xxxfb_width_tab[2][4] __devinitdata = {
@@ -502,9 +504,10 @@ s1d13xxxfb_fetch_hw_state(struct fb_info *info)
 
 
 static int
-s1d13xxxfb_remove(struct platform_device *pdev)
+s1d13xxxfb_remove(struct device *dev)
 {
-	struct fb_info *info = platform_get_drvdata(pdev);
+	struct fb_info *info = dev_get_drvdata(dev);
+	struct platform_device *pdev = to_platform_device(dev);
 	struct s1d13xxxfb_par *par = NULL;
 
 	if (info) {
@@ -532,8 +535,9 @@ s1d13xxxfb_remove(struct platform_device *pdev)
 }
 
 static int __devinit
-s1d13xxxfb_probe(struct platform_device *pdev)
+s1d13xxxfb_probe(struct device *dev)
 {
+	struct platform_device *pdev = to_platform_device(dev);
 	struct s1d13xxxfb_par *default_par;
 	struct fb_info *info;
 	struct s1d13xxxfb_pdata *pdata = NULL;
@@ -545,8 +549,8 @@ s1d13xxxfb_probe(struct platform_device *pdev)
 	printk(KERN_INFO "Epson S1D13XXX FB Driver\n");
 
 	/* enable platform-dependent hardware glue, if any */
-	if (pdev->dev.platform_data)
-		pdata = pdev->dev.platform_data;
+	if (dev->platform_data)
+		pdata = dev->platform_data;
 
 	if (pdata && pdata->platform_init_video)
 		pdata->platform_init_video();
@@ -569,14 +573,14 @@ s1d13xxxfb_probe(struct platform_device *pdev)
 
 	if (!request_mem_region(pdev->resource[0].start,
 		pdev->resource[0].end - pdev->resource[0].start +1, "s1d13xxxfb mem")) {
-		dev_dbg(&pdev->dev, "request_mem_region failed\n");
+		dev_dbg(dev, "request_mem_region failed\n");
 		ret = -EBUSY;
 		goto bail;
 	}
 
 	if (!request_mem_region(pdev->resource[1].start,
 		pdev->resource[1].end - pdev->resource[1].start +1, "s1d13xxxfb regs")) {
-		dev_dbg(&pdev->dev, "request_mem_region failed\n");
+		dev_dbg(dev, "request_mem_region failed\n");
 		ret = -EBUSY;
 		goto bail;
 	}
@@ -587,7 +591,6 @@ s1d13xxxfb_probe(struct platform_device *pdev)
 		goto bail;
 	}
 
-	platform_set_drvdata(pdev, info);
 	default_par = info->par;
 	default_par->regs = ioremap_nocache(pdev->resource[1].start,
 			pdev->resource[1].end - pdev->resource[1].start +1);
@@ -638,21 +641,23 @@ s1d13xxxfb_probe(struct platform_device *pdev)
 		goto bail;
 	}
 
+	dev_set_drvdata(&pdev->dev, info);
+
 	printk(KERN_INFO "fb%d: %s frame buffer device\n",
 	       info->node, info->fix.id);
 
 	return 0;
 
 bail:
-	s1d13xxxfb_remove(pdev);
+	s1d13xxxfb_remove(dev);
 	return ret;
 
 }
 
 #ifdef CONFIG_PM
-static int s1d13xxxfb_suspend(struct platform_device *dev, pm_message_t state)
+static int s1d13xxxfb_suspend(struct device *dev, u32 state, u32 level)
 {
-	struct fb_info *info = platform_get_drvdata(dev);
+	struct fb_info *info = dev_get_drvdata(dev);
 	struct s1d13xxxfb_par *s1dfb = info->par;
 	struct s1d13xxxfb_pdata *pdata = NULL;
 
@@ -660,8 +665,8 @@ static int s1d13xxxfb_suspend(struct platform_device *dev, pm_message_t state)
 	lcd_enable(s1dfb, 0);
 	crt_enable(s1dfb, 0);
 
-	if (dev->dev.platform_data)
-		pdata = dev->dev.platform_data;
+	if (dev->platform_data)
+		pdata = dev->platform_data;
 
 #if 0
 	if (!s1dfb->disp_save)
@@ -697,11 +702,14 @@ static int s1d13xxxfb_suspend(struct platform_device *dev, pm_message_t state)
 		return 0;
 }
 
-static int s1d13xxxfb_resume(struct platform_device *dev)
+static int s1d13xxxfb_resume(struct device *dev, u32 level)
 {
-	struct fb_info *info = platform_get_drvdata(dev);
+	struct fb_info *info = dev_get_drvdata(dev);
 	struct s1d13xxxfb_par *s1dfb = info->par;
 	struct s1d13xxxfb_pdata *pdata = NULL;
+
+	if (level != RESUME_ENABLE)
+		return 0;
 
 	/* awaken the chip */
 	s1d13xxxfb_writereg(s1dfb, S1DREG_PS_CNF, 0x10);
@@ -710,8 +718,8 @@ static int s1d13xxxfb_resume(struct platform_device *dev)
 	while ((s1d13xxxfb_readreg(s1dfb, S1DREG_PS_STATUS) & 0x01))
 		udelay(10);
 
-	if (dev->dev.platform_data)
-		pdata = dev->dev.platform_data;
+	if (dev->platform_data)
+		pdata = dev->platform_data;
 
 	if (s1dfb->regs_save) {
 		/* will write RO regs, *should* get away with it :) */
@@ -737,16 +745,15 @@ static int s1d13xxxfb_resume(struct platform_device *dev)
 }
 #endif /* CONFIG_PM */
 
-static struct platform_driver s1d13xxxfb_driver = {
+static struct device_driver s1d13xxxfb_driver = {
+	.name		= S1D_DEVICENAME,
+	.bus		= &platform_bus_type,
 	.probe		= s1d13xxxfb_probe,
 	.remove		= s1d13xxxfb_remove,
 #ifdef CONFIG_PM
 	.suspend	= s1d13xxxfb_suspend,
-	.resume		= s1d13xxxfb_resume,
+	.resume		= s1d13xxxfb_resume
 #endif
-	.driver		= {
-		.name	= S1D_DEVICENAME,
-	},
 };
 
 
@@ -756,14 +763,14 @@ s1d13xxxfb_init(void)
 	if (fb_get_options("s1d13xxxfb", NULL))
 		return -ENODEV;
 
-	return platform_driver_register(&s1d13xxxfb_driver);
+	return driver_register(&s1d13xxxfb_driver);
 }
 
 
 static void __exit
 s1d13xxxfb_exit(void)
 {
-	platform_driver_unregister(&s1d13xxxfb_driver);
+	driver_unregister(&s1d13xxxfb_driver);
 }
 
 module_init(s1d13xxxfb_init);

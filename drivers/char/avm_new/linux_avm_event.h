@@ -41,12 +41,6 @@
 #define MAX_AVM_EVENT_SOURCES       32
 
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-/* This define identifies that the power manager can deliver cpu idle and temperature information
- * See the structures _avm_event_cpu_idle and _avm_event_temperature below.
- */ 
-#define AVM_EVENT_HAVE_CPU_TEMPERATURE      1
-/*------------------------------------------------------------------------------------------*\
  * Aufteilung der Event typen (vorlaeufig in 8er Gruppen):
  *
  *  0 -  7:   WLAN 
@@ -84,7 +78,6 @@ enum _avm_event_id {
 
     avm_event_id_telefonprofile          = 27,
     avm_event_id_temperature             = 28,
-    avm_event_id_cpu_idle                = 29,
 
     /*--- avm_event_id_ethernet_status         = 32, ---*/
     avm_event_id_ethernet_connect_status = 33,
@@ -315,38 +308,22 @@ extern unsigned long long avm_event_source_mask;
 \*------------------------------------------------------------------------------------------*/
 #if defined(__KERNEL__)
 void avm_event_push_button_deinit(void);
-int avm_event_push_button_init(void);
+void avm_event_push_button_init(void);
 #endif /*--- #if defined(__KERNEL__) ---*/
 
 
 enum _avm_event_push_button_key {
     avm_event_push_button_gpio_low  = 0,
     avm_event_push_button_gpio_high = 1,
-    avm_event_push_button_key_1     = 2,  /*--- Taster1: kurz gedrückt 0,25 - 2 Sekunden ---*/
-    avm_event_push_button_key_2     = 3,  /*--- Taster1: mittel lang gedrückt 2 - 8 Sekunden ---*/
-    avm_event_push_button_key_3     = 4,  /*--- Taster1: lang gedrückt mehr als 8 Sekunden ---*/
-    avm_event_push_button_key_4     = 5,  /*--- Taster2: kurz gedrückt 0,25 - 2 Sekunden ---*/
-    avm_event_push_button_key_5     = 6,  /*--- Taster2: mittel lang gedrückt 2 - 8 Sekunden ---*/
-    avm_event_push_button_key_6     = 7,  /*--- Taster2: lang gedrückt mehr als 8 Sekunden ---*/
+    avm_event_push_button_key_1     = 2,  /*--- Taster1: kurz gedrücket 0,25 - 2 Sekunden ---*/
+    avm_event_push_button_key_2     = 3,  /*--- Taster1: mittel lang gedrücket 2 - 8 Sekunden ---*/
+    avm_event_push_button_key_3     = 4,  /*--- Taster1: lang gedrücket mehr als 8 Sekunden ---*/
+    avm_event_push_button_key_4     = 5,  /*--- Taster2: kurz gedrücket 0,25 - 2 Sekunden ---*/
+    avm_event_push_button_key_5     = 6,  /*--- Taster2: mittel lang gedrücket 2 - 8 Sekunden ---*/
+    avm_event_push_button_key_6     = 7,  /*--- Taster2: lang gedrücket mehr als 8 Sekunden ---*/
     avm_event_push_button_key_7     = 8,  /*--- Schalter: aus ---*/
     avm_event_push_button_key_8     = 9,  /*--- Schalter: an ---*/
     avm_event_push_button_key_9     = 10, /*--- Schalter: Dummy ---*/
-    avm_event_push_button_key_10    = 11, /*--- Taster4: kurz gedrückt 0,25 - 2 Sekunden ---*/
-    avm_event_push_button_key_11    = 12, /*--- Taster4: mittel lang gedrückt 2 - 8 Sekunden ---*/
-    avm_event_push_button_key_12    = 13, /*--- Taster4: lang gedrückt mehr als 8 Sekunden ---*/
-
-    avm_event_push_button_key_13    = 14, /*--- TOUCH1: gedrückt ---*/
-    avm_event_push_button_key_14    = 15, /*--- TOUCH1: reserved ---*/
-    avm_event_push_button_key_15    = 16, /*--- TOUCH2: gedrückt ---*/
-    avm_event_push_button_key_16    = 17, /*--- TOUCH2: reserved ---*/
-    avm_event_push_button_key_17    = 18, /*--- TOUCH3: gedrückt ---*/
-    avm_event_push_button_key_18    = 19, /*--- TOUCH3: reserved ---*/
-    avm_event_push_button_key_19    = 20, /*--- TOUCH4: gedrückt ---*/
-    avm_event_push_button_key_20    = 21, /*--- TOUCH4: reserved ---*/
-
-    avm_event_push_button_key_21    = 22, /*--- Taster5: kurz gedrückt 0,25 - 2 Sekunden ---*/
-    avm_event_push_button_key_22    = 23, /*--- Taster5: mittel lang gedrückt 2 - 8 Sekunden ---*/
-    avm_event_push_button_key_23    = 24, /*--- Taster5: lang gedrückt mehr als 8 Sekunden ---*/
 };
 
 struct _avm_event_push_button {
@@ -365,7 +342,7 @@ struct cpmac_port {
 struct cpmac_event_struct {
     struct _avm_event_header event_header; /* Header for the event structure */
     unsigned int ports;         /* Number of ports */
-    struct cpmac_port port[7];  /* Data for the given port */
+    struct cpmac_port port[5];  /* Data for the given port */
 };
 
 /* Derzeit keine Detailinfos notwendig */
@@ -428,17 +405,7 @@ struct _avm_event_temperature {
     struct _avm_event_header      event_header;
     int temperature;   
 };
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-struct _avm_event_cpu_idle {
-    struct _avm_event_header      event_header;
-    unsigned char cpu_idle;            /*--- 0 - 100 %  ---*/
-    unsigned char dsl_dsp_idle;        /*--- 0 - 100 % ---*/
-    unsigned char voice_dsp_idle;      /*--- 0 - 100 % ---*/
-    unsigned char mem_strictlyused;  /*--- absolut notwendige Speicher (Active + Dirty + Writeback + Mapped + Slab) in Prozent ---*/
-    unsigned char mem_cacheused;     /*--- cached Speicher, d.h. alles was verwerfbar in Prozent ---*/
-    unsigned char mem_physfree;      /*--- freier Speicher (MemFree) in Prozent ---*/
-};
+
 /*--------------------------------------------------------------------------------*\
  * aktueller "Power"-Zustand der Box
 \*--------------------------------------------------------------------------------*/
@@ -466,7 +433,7 @@ struct _avm_event_pm_info_stat {
 	unsigned char   rate_dectcum;     /*--- kumulierter Verbrauch DECT in Prozent (24 h Fenster) ---*/
     unsigned char   rate_battchargeact;/*--- Batterieladeverbrauch (DECT) in Prozent ---*/  
     unsigned char   rate_battchargecum;/*--- kumulierter Batterieladeverbrauch (DECT) in Prozent ---*/  
-	unsigned char   dect_status;      /*--- DECT-Status ---*/
+	unsigned char   dect_status;      /*--- DECT-Status 1: ECO-Mode aktiv ---*/
 	unsigned char   rate_usbhostact;  /*--- USB-Host-Leistungsverbrauch in Prozent ---*/
 	unsigned char   rate_usbhostcum;  /*--- kumulierter USB-Host-Leistungsverbrauch in Prozent ---*/
 	unsigned char   usb_status;       /*--- USB-Status 1= USB-Client angeschlossen ---*/

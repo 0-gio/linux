@@ -1,4 +1,6 @@
 /*
+ *  arch/ppc/platforms/apus_setup.c
+ *
  *  Copyright (C) 1998, 1999  Jesper Skov
  *
  *  Basically what is needed to replace functionality found in
@@ -11,6 +13,7 @@
  *  Amiga specific stuff into mach/amiga.
  */
 
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/init.h>
@@ -52,6 +55,9 @@ int (*mach_hwclk) (int, struct hwclk_time*) = NULL;
 int (*mach_set_clock_mmss) (unsigned long) = NULL;
 void (*mach_reset)( void );
 long mach_max_dma_address = 0x00ffffff; /* default set to the lower 16MB */
+#if defined(CONFIG_AMIGA_FLOPPY)
+void (*mach_floppy_setup) (char *, int *) __initdata = NULL;
+#endif
 #ifdef CONFIG_HEARTBEAT
 void (*mach_heartbeat) (int) = NULL;
 extern void apus_heartbeat (void);
@@ -70,6 +76,7 @@ struct mem_info m68k_memory[NUM_MEMINFO];/* memory description */
 
 struct mem_info ramdisk;
 
+extern void amiga_floppy_setup(char *, int *);
 extern void config_amiga(void);
 
 static int __60nsram = 0;
@@ -298,6 +305,16 @@ void kbd_reset_setup(char *str, int *ints)
 {
 }
 
+/*********************************************************** FLOPPY */
+#if defined(CONFIG_AMIGA_FLOPPY)
+__init
+void floppy_setup(char *str, int *ints)
+{
+	if (mach_floppy_setup)
+		mach_floppy_setup (str, ints);
+}
+#endif
+
 /*********************************************************** MEMORY */
 #define KMAP_MAX 32
 unsigned long kmap_chunks[KMAP_MAX*3];
@@ -492,7 +509,7 @@ apus_halt(void)
 
 static unsigned char last_ipl[8];
 
-int apus_get_irq(void)
+int apus_get_irq(struct pt_regs* regs)
 {
 	unsigned char ipl_emu, mask;
 	unsigned int level;
@@ -557,9 +574,9 @@ static __inline__ void ser_RTSon(void)
 
 int __debug_ser_out( unsigned char c )
 {
-	amiga_custom.serdat = c | 0x100;
+	custom.serdat = c | 0x100;
 	mb();
-	while (!(amiga_custom.serdatr & 0x2000))
+	while (!(custom.serdatr & 0x2000))
 		barrier();
 	return 1;
 }
@@ -569,11 +586,11 @@ unsigned char __debug_ser_in( void )
 	unsigned char c;
 
 	/* XXX: is that ok?? derived from amiga_ser.c... */
-	while( !(amiga_custom.intreqr & IF_RBF) )
+	while( !(custom.intreqr & IF_RBF) )
 		barrier();
-	c = amiga_custom.serdatr;
+	c = custom.serdatr;
 	/* clear the interrupt, so that another character can be read */
-	amiga_custom.intreq = IF_RBF;
+	custom.intreq = IF_RBF;
 	return c;
 }
 
@@ -584,10 +601,10 @@ int __debug_serinit( void )
 	local_irq_save(flags);
 
 	/* turn off Rx and Tx interrupts */
-	amiga_custom.intena = IF_RBF | IF_TBE;
+	custom.intena = IF_RBF | IF_TBE;
 
 	/* clear any pending interrupt */
-	amiga_custom.intreq = IF_RBF | IF_TBE;
+	custom.intreq = IF_RBF | IF_TBE;
 
 	local_irq_restore(flags);
 
@@ -600,7 +617,7 @@ int __debug_serinit( void )
 
 #ifdef CONFIG_KGDB
 	/* turn Rx interrupts on for GDB */
-	amiga_custom.intena = IF_SETCLR | IF_RBF;
+	custom.intena = IF_SETCLR | IF_RBF;
 	ser_RTSon();
 #endif
 
@@ -733,9 +750,9 @@ void apus_init_IRQ(void)
 	for ( i = 0 ; i < AMI_IRQS; i++ ) {
 		irq_desc[i].status = IRQ_LEVEL;
 		if (i < IRQ_AMIGA_AUTO) {
-			irq_desc[i].chip = &amiga_irqctrl;
+			irq_desc[i].handler = &amiga_irqctrl;
 		} else {
-			irq_desc[i].chip = &amiga_sys_irqctrl;
+			irq_desc[i].handler = &amiga_sys_irqctrl;
 			action = &amiga_sys_irqaction[i-IRQ_AMIGA_AUTO];
 			if (action->name)
 				setup_irq(i, action);

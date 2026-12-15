@@ -9,6 +9,7 @@
  * 2 of the License, or (at your option) any later version.
  */
 
+#include <linux/config.h>
 #include <linux/sched.h>
 #include <linux/signal.h>
 #include <linux/kernel.h>
@@ -18,9 +19,7 @@
 #include <linux/string.h>
 #include <linux/linkage.h>
 #include <linux/init.h>
-#include <linux/module.h>
 
-#include <asm/asm-offsets.h>
 #include <asm/setup.h>
 #include <asm/fpu.h>
 #include <asm/system.h>
@@ -251,8 +250,6 @@ void dump_stack(void)
 	show_stack(NULL, NULL);
 }
 
-EXPORT_SYMBOL(dump_stack);
-
 void show_stack(struct task_struct *task, unsigned long *sp)
 {
 }
@@ -280,20 +277,20 @@ static const char *regnames[] = {
 
 void show_regs(struct pt_regs *regs)
 {
-	unsigned long *reg;
+	uint32_t *reg;
 	int loop;
 
 	printk("\n");
 
-	printk("Frame: @%08lx [%s]\n",
-	       (unsigned long) regs,
+	printk("Frame: @%08x [%s]\n",
+	       (uint32_t) regs,
 	       regs->psr & PSR_S ? "kernel" : "user");
 
-	reg = (unsigned long *) regs;
-	for (loop = 0; loop < NR_PT_REGS; loop++) {
-		printk("%s %08lx", regnames[loop + 0], reg[loop + 0]);
+	reg = (uint32_t *) regs;
+	for (loop = 0; loop < REG__END; loop++) {
+		printk("%s %08x", regnames[loop + 0], reg[loop + 0]);
 
-		if (loop == NR_PT_REGS - 1 || loop % 5 == 4)
+		if (loop == REG__END - 1 || loop % 5 == 4)
 			printk("\n");
 		else
 			printk(" | ");
@@ -329,7 +326,7 @@ void die_if_kernel(const char *str, ...)
  */
 static void show_backtrace_regs(struct pt_regs *frame)
 {
-	unsigned long *reg;
+	uint32_t *reg;
 	int loop;
 
 	/* print the registers for this frame */
@@ -337,11 +334,11 @@ static void show_backtrace_regs(struct pt_regs *frame)
 	       frame->psr & PSR_S ? "Kernel Mode" : "User Mode",
 	       frame);
 
-	reg = (unsigned long *) frame;
-	for (loop = 0; loop < NR_PT_REGS; loop++) {
-		printk("%s %08lx", regnames[loop + 0], reg[loop + 0]);
+	reg = (uint32_t *) frame;
+	for (loop = 0; loop < REG__END; loop++) {
+		printk("%s %08x", regnames[loop + 0], reg[loop + 0]);
 
-		if (loop == NR_PT_REGS - 1 || loop % 5 == 4)
+		if (loop == REG__END - 1 || loop % 5 == 4)
 			printk("\n");
 		else
 			printk(" | ");

@@ -1,5 +1,5 @@
 /*
- * arch/arm/mach-shark/leds.c
+ * arch/arm/kernel/leds-shark.c
  * by Alexander Schulz
  *
  * derived from:
@@ -15,6 +15,7 @@
  *
  * Changelog:
  */
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/init.h>

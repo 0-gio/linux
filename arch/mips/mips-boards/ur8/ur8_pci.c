@@ -1,3 +1,7 @@
+/* #ifdef CONFIG_PCI */
+
+#define CONFIG_PCI_DEBUG 
+
 #ifdef CONFIG_PCI_DEBUG
 	#define DbgPrint  printk 
 #else
@@ -11,6 +15,7 @@
 /* 
 *	the kernel include files for definitions 
 */
+#include <linux/config.h>
 #include <linux/types.h>
 #include <linux/pci.h>
 #include <linux/kernel.h>
@@ -48,31 +53,13 @@
 #define INTB		(UR8_PCI_INTA_SWIRQ + 1)
 #define INTC		(UR8_PCI_INTA_SWIRQ + 2)
 #define INTD 		(UR8_PCI_INTA_SWIRQ + 3)
-
 #define MAX_SLOTS 	3	
-
-#define INT_DEV1		(INTA + CONFIG_AVM_PCI_DEV1_INT)
-#define INT_DEV2		(INTA + CONFIG_AVM_PCI_DEV2_INT)
-#define INT_DEV3		(INTA + CONFIG_AVM_PCI_DEV3_INT)
-
 static unsigned char irq_tab_ur8[][5] __initdata = {
 /*--- #ifdef CONFIG_MIPS_UR8EVM ---*/
 #ifdef CONFIG_UR8_EVM
 	[6]={-1,INTA,INTB,INTC,INTD},
 #else
-	/* only first irq line of PCI device is used on AVM boards*/
-#	if CONFIG_AVM_PCI_DEVICE_COUNT > 0
-	[CONFIG_AVM_PCI_DEV1_SLOT] = {-1,INT_DEV1,INTX,INTX,INTX},
-
-#	if CONFIG_AVM_PCI_DEVICE_COUNT > 1
-	[CONFIG_AVM_PCI_DEV2_SLOT] = {-1,INT_DEV2,INTX,INTX,INTX},
-
-#	if CONFIG_AVM_PCI_DEVICE_COUNT > 2
-	[CONFIG_AVM_PCI_DEV3_SLOT] = {-1,INT_DEV3,INTX,INTX,INTX},
-
-#	endif // > 2
-#	endif // > 1
-#	endif // > 0
+	[14]={-1,INTA,INTB,INTC,INTD},
 #endif
 /*--- #else ---*/
 	/*--- [6]={-1,INTA,INTB,INTC,INTD}, ---*/
@@ -91,8 +78,6 @@ int pcibios_map_irq(struct pci_dev *dev, u8 slot, u8 pin)
 	* actually asserts intA, but on the cpu it shows up as intB /C /D depending on
 	* how the board connectors are wired.
 	*/
-
-	DbgPrint (KERN_ERR " map_irq PCI %u %u -> %u\n", slot, pin,irq_tab_ur8[slot][pin]);
 	return irq_tab_ur8[slot][pin];	
 
 }

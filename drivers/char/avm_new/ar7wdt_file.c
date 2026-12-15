@@ -16,10 +16,9 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
-
-#if defined(CONFIG_AVM_WATCHDOG)
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -39,14 +38,9 @@
  * 2.4 Kernel H-Files
 \*------------------------------------------------------------------------------------------*/
 #if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE 
-#if defined(CONFIG_MIPS)
 #include <asm-mips/avalanche/sangam/sangam.h>
 #include <asm-mips/avalanche/sangam/sangam_clk_cntl.h>
 #include <linux/devfs_fs_kernel.h>
-#endif /*--- #if defined(CONFIG_MIPS) ---*/
-#if defined(CONFIG_ARM)
-#include <linux/env.h>
-#endif /*--- #if defined(CONFIG_ARM) ---*/
 #endif /*--- #if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE ---*/ 
 
 /*------------------------------------------------------------------------------------------*\
@@ -56,14 +50,8 @@
 #define UINT32 unsigned int
 #define INT32  int
 #include <asm/mach_avm.h>
-#if defined(CONFIG_MIPS)
 #include <asm/mips-boards/prom.h>
-#endif
-#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 #include <asm/mach-ohio/wdtimer.h>
-#elif defined(CONFIG_MIPS_UR8)
-#include <asm/mach-ur8/wdtimer.h>
-#endif /*--- #if defined(CONFIG_MIPS) ---*/
 #include <linux/kdev_t.h>
 #include <linux/cdev.h>
 #include <linux/fs.h>
@@ -74,11 +62,11 @@
 \*-----------------------------------------------------------------------------------------------*/
 /*--- #define AR7WDT_DEBUG ---*/
 
-#if defined(AVM_WATCHDOG_DEBUG)
+#if defined(AR7WDT_DEBUG)
 #define DBG(...)  printk(KERN_INFO __VA_ARGS__)
-#else /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
+#else /*--- #if defined(AR7WDT_DEBUG) ---*/
 #define DBG(...)  
-#endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(AR7WDT_DEBUG) ---*/
 
 
 /*-----------------------------------------------------------------------------------------------*\
@@ -100,15 +88,15 @@ struct _ar7wdt_cmd {
     int cmd_len;
     int (*funktion)(int, char *, int);
 } ar7wdt_cmd[] = {
-    { "start",      sizeof("start") - 1,      AVM_WATCHDOG_register },
-    { "register",   sizeof("register") - 1,   AVM_WATCHDOG_register },
-    { "release",    sizeof("release") - 1,    AVM_WATCHDOG_release },
-    { "timeout",    sizeof("timeout") - 1,    AVM_WATCHDOG_set_timeout },
-    { "time",       sizeof("time") - 1,       AVM_WATCHDOG_set_timeout },
-    { "trigger",    sizeof("trigger") - 1,    AVM_WATCHDOG_trigger },
-    { "disable",    sizeof("disable") - 1,    AVM_WATCHDOG_disable },
-    { "init-start", sizeof("init-start") - 1, AVM_WATCHDOG_init_start },
-    { "init-done",  sizeof("init-done") - 1,  AVM_WATCHDOG_init_done },
+    { "start",      sizeof("start") - 1,      AR7WDT_register },
+    { "register",   sizeof("register") - 1,   AR7WDT_register },
+    { "release",    sizeof("release") - 1,    AR7WDT_release },
+    { "timeout",    sizeof("timeout") - 1,    AR7WDT_set_timeout },
+    { "time",       sizeof("time") - 1,       AR7WDT_set_timeout },
+    { "trigger",    sizeof("trigger") - 1,    AR7WDT_trigger },
+    { "disable",    sizeof("disable") - 1,    AR7WDT_disable },
+    { "init-start", sizeof("init-start") - 1, AR7WDT_init_start },
+    { "init-done",  sizeof("init-done") - 1,  AR7WDT_init_done },
     { NULL,       0,                      NULL }
 };
 
@@ -150,27 +138,14 @@ static int ar7wdt_major = 0;
 devfs_handle_t ar7wdt_handle;
 #endif /*--- #else ---*/ /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/ 
 
-#if defined(CONFIG_ARM)
-int ar7wdt_disable_watchdog(char *str) {
-    switch(*str) {
-        case '0': ar7wdt_no_reboot = 0; return 0;
-        case '1': ar7wdt_no_reboot = 1; return 0;
-        case '2': ar7wdt_no_reboot = 2; return 0;
-    }
-    return 1;
-}
-
-__setup("ar7wdt_no_reboot=", ar7wdt_disable_watchdog);
-#endif /*--- #if defined(CONFIG_ARM) ---*/
-
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 int __init ar7wdt_init(void) {
     int reason;
 
-    printk("AVM_WATCHDOG: Watchdog Driver for AR7 Hardware (Version %s, build: %s %s)\n", "1.0", __DATE__, __TIME__);
+    printk("AR7WDT: Watchdog Driver for AR7 Hardware (Version %s, build: %s %s)\n", "1.0", __DATE__, __TIME__);
 
-#if defined(CONFIG_AVM_SAMMEL) && defined(CONFIG_MIPS)
+#if defined(CONFIG_AVM_SAMMEL)
     if(ar7wdt_no_reboot == 0) {
         char *argptr;
         argptr = prom_getcmdline();
@@ -244,7 +219,7 @@ int __init ar7wdt_init(void) {
 	ar7wdt_handle = devfs_register(NULL, "watchdog", DEVFS_FL_DEFAULT, ar7wdt_major, 0, S_IFCHR | S_IRUGO | S_IWUSR, &ar7wdt_fops, NULL);
 #endif /*--- #else ---*/ /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/ 
 
-    AVM_WATCHDOG_init();
+    AR7WDT_init();
 #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
     ar7wdt_hw_init();
     ar7wdt_hw_trigger();
@@ -270,13 +245,13 @@ int __init ar7wdt_init(void) {
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_AVM_WATCHDOG_MODULE)
+#if defined(CONFIG_AR7WDT_MODULE)
 void ar7wdt_cleanup(void) {
     if(ar7wdt_no_reboot == 2) {
         printk("watchdog was disabled\n");
         return;
     }
-    AVM_WATCHDOG_deinit();
+    AR7WDT_deinit();
 #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
     if(avmwdt.cdev) {
         cdev_del(avmwdt.cdev); /* Delete char device */
@@ -292,7 +267,7 @@ void ar7wdt_cleanup(void) {
 }
 
 /*--- module_exit(ar7wdt_cleanup); ---*/
-#endif /*--- #if defined(CONFIG_AVM_WATCHDOG_MODULE) ---*/
+#endif /*--- #if defined(CONFIG_AR7WDT_MODULE) ---*/
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -300,7 +275,7 @@ static int ar7wdt_fasync(int fd, struct file *filp, int mode) {
     struct fasync_struct **fasync;
 
     DBG(KERN_INFO "ar7wdt_fasync: fd=%u\n", fd);
-    fasync = AVM_WATCHDOG_get_fasync_ptr((int)filp->private_data);
+    fasync = AR7WDT_get_fasync_ptr((int)filp->private_data);
     if(fasync)
         return fasync_helper(fd, filp, mode, fasync);
     return -EPERM;
@@ -312,12 +287,12 @@ static unsigned int ar7wdt_poll(struct file *filp, poll_table *wait) {
 	wait_queue_head_t *wait_queue;
     int poll;
 
-	wait_queue = AVM_WATCHDOG_get_wait_queue((int)filp->private_data);
+	wait_queue = AR7WDT_get_wait_queue((int)filp->private_data);
     if (wait_queue == NULL) return 0;
 
 	poll_wait (filp, wait_queue, wait);
 
-	poll = AVM_WATCHDOG_poll((int)filp->private_data);
+	poll = AR7WDT_poll((int)filp->private_data);
     if(poll > 0) {
         /*--- DBG(KERN_INFO "ar7wdt_poll: data avail\n"); ---*/
 	    return POLLIN | POLLRDNORM;
@@ -347,8 +322,8 @@ static int ar7wdt_release(struct inode *inode, struct file *filp) {
 #endif /*--- #if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE ---*/ 
     if(filp->private_data)
     {
-        AVM_WATCHDOG_ungraceful_release((int)filp->private_data);
-        /*--- AVM_WATCHDOG_reboot((int)filp->private_data); ---*/
+        AR7WDT_ungraceful_release((int)filp->private_data);
+        /*--- AR7WDT_reboot((int)filp->private_data); ---*/
         return 0;
     }
     return 0;
@@ -367,7 +342,7 @@ static ssize_t ar7wdt_read(struct file *filp, char *read_buffer, size_t max_read
 ar7wdt_read_again:
     DBG(KERN_INFO "ar7wdt_read:\n");
 
-    (void)AVM_WATCHDOG_read((int)filp->private_data, Buffer, sizeof(Buffer));
+    (void)AR7WDT_read((int)filp->private_data, Buffer, sizeof(Buffer));
     len = strlen(Buffer);
     if(len == 0) {
 	    wait_queue_head_t *wait_queue;
@@ -377,10 +352,8 @@ ar7wdt_read_again:
         }
 
         DBG(" sleep on 'wait_queue'\n");
-	    wait_queue = AVM_WATCHDOG_get_wait_queue((int)filp->private_data);
-        if(wait_queue) {
-            interruptible_sleep_on(wait_queue);
-        }
+	    wait_queue = AR7WDT_get_wait_queue((int)filp->private_data);
+        interruptible_sleep_on(wait_queue);
 
         DBG(" wake up from 'wait_queue'\n");
         goto ar7wdt_read_again;
@@ -445,5 +418,3 @@ EXPORT_NO_SYMBOLS;
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-#endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
-

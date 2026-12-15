@@ -1,14 +1,14 @@
 /* defines for inline arch setup functions */
 #include <asm/voyager.h>
 
-static inline void do_timer_interrupt_hook(void)
+static inline void do_timer_interrupt_hook(struct pt_regs *regs)
 {
-	do_timer(1);
+	do_timer(regs);
 #ifndef CONFIG_SMP
-	update_process_times(user_mode(irq_regs));
+	update_process_times(user_mode(regs));
 #endif
 
-	voyager_timer_interrupt();
+	voyager_timer_interrupt(regs);
 }
 
 static inline int do_timer_overflow(int count)

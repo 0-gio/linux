@@ -17,6 +17,7 @@
  *
  * SEAD specific setup.
  */
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/sched.h>
 #include <linux/ioport.h>
@@ -35,6 +36,7 @@
 
 extern void mips_reboot_setup(void);
 extern void mips_time_init(void);
+extern void mips_timer_setup(struct irqaction *irq);
 
 static void __init serial_init(void);
 
@@ -43,16 +45,19 @@ const char *get_system_type(void)
 	return "MIPS SEAD";
 }
 
-void __init plat_mem_setup(void)
+static void __init sead_setup(void)
 {
 	ioport_resource.end = 0x7fffffff;
 
 	serial_init ();
 
 	board_time_init = mips_time_init;
+	board_timer_setup = mips_timer_setup;
 
 	mips_reboot_setup();
 }
+
+early_initcall(sead_setup);
 
 static void __init serial_init(void)
 {
@@ -66,10 +71,10 @@ static void __init serial_init(void)
 #else
 	s.iobase = SEAD_UART0_REGS_BASE+3;
 #endif
-	s.irq = MIPSCPU_INT_BASE + MIPSCPU_INT_UART0;
+	s.irq = SEADINT_UART0;
 	s.uartclk = SEAD_BASE_BAUD * 16;
-	s.flags = UPF_BOOT_AUTOCONF | UPF_SKIP_TEST | UPF_AUTO_IRQ;
-	s.iotype = UPIO_PORT;
+	s.flags = ASYNC_BOOT_AUTOCONF | ASYNC_SKIP_TEST | ASYNC_AUTO_IRQ;
+	s.iotype = 0;
 	s.regshift = 3;
 
 	if (early_serial_setup(&s) != 0) {

@@ -21,11 +21,11 @@
 #include "opl3_voice.h"
 #include <linux/slab.h>
 
-static int snd_opl3_open_seq_oss(struct snd_seq_oss_arg *arg, void *closure);
-static int snd_opl3_close_seq_oss(struct snd_seq_oss_arg *arg);
-static int snd_opl3_ioctl_seq_oss(struct snd_seq_oss_arg *arg, unsigned int cmd, unsigned long ioarg);
-static int snd_opl3_load_patch_seq_oss(struct snd_seq_oss_arg *arg, int format, const char __user *buf, int offs, int count);
-static int snd_opl3_reset_seq_oss(struct snd_seq_oss_arg *arg);
+static int snd_opl3_open_seq_oss(snd_seq_oss_arg_t *arg, void *closure);
+static int snd_opl3_close_seq_oss(snd_seq_oss_arg_t *arg);
+static int snd_opl3_ioctl_seq_oss(snd_seq_oss_arg_t *arg, unsigned int cmd, unsigned long ioarg);
+static int snd_opl3_load_patch_seq_oss(snd_seq_oss_arg_t *arg, int format, const char __user *buf, int offs, int count);
+static int snd_opl3_reset_seq_oss(snd_seq_oss_arg_t *arg);
 
 /* */
 
@@ -43,9 +43,9 @@ static inline void snd_leave_user(mm_segment_t fs)
 
 /* operators */
 
-extern struct snd_midi_op opl3_ops;
+extern snd_midi_op_t opl3_ops;
 
-static struct snd_seq_oss_callback oss_callback = {
+static snd_seq_oss_callback_t oss_callback = {
 	.owner = 	THIS_MODULE,
 	.open =		snd_opl3_open_seq_oss,
 	.close =	snd_opl3_close_seq_oss,
@@ -54,10 +54,10 @@ static struct snd_seq_oss_callback oss_callback = {
 	.reset =	snd_opl3_reset_seq_oss,
 };
 
-static int snd_opl3_oss_event_input(struct snd_seq_event *ev, int direct,
+static int snd_opl3_oss_event_input(snd_seq_event_t *ev, int direct,
 				    void *private_data, int atomic, int hop)
 {
-	struct snd_opl3 *opl3 = private_data;
+	opl3_t *opl3 = private_data;
 
 	if (ev->type != SNDRV_SEQ_EVENT_OSS)
 		snd_midi_process_event(&opl3_ops, ev, opl3->oss_chset);
@@ -68,14 +68,14 @@ static int snd_opl3_oss_event_input(struct snd_seq_event *ev, int direct,
 
 static void snd_opl3_oss_free_port(void *private_data)
 {
-	struct snd_opl3 *opl3 = private_data;
+	opl3_t *opl3 = private_data;
 
 	snd_midi_channel_free_set(opl3->oss_chset);
 }
 
-static int snd_opl3_oss_create_port(struct snd_opl3 * opl3)
+static int snd_opl3_oss_create_port(opl3_t * opl3)
 {
-	struct snd_seq_port_callback callbacks;
+	snd_seq_port_callback_t callbacks;
 	char name[32];
 	int voices, opl_ver;
 
@@ -100,15 +100,12 @@ static int snd_opl3_oss_create_port(struct snd_opl3 * opl3)
 							  SNDRV_SEQ_PORT_CAP_WRITE,
 							  SNDRV_SEQ_PORT_TYPE_MIDI_GENERIC |
 							  SNDRV_SEQ_PORT_TYPE_MIDI_GM |
-							  SNDRV_SEQ_PORT_TYPE_HARDWARE |
-							  SNDRV_SEQ_PORT_TYPE_SYNTHESIZER,
+							  SNDRV_SEQ_PORT_TYPE_SYNTH,
 							  voices, voices,
 							  name);
 	if (opl3->oss_chset->port < 0) {
-		int port;
-		port = opl3->oss_chset->port;
 		snd_midi_channel_free_set(opl3->oss_chset);
-		return port;
+		return opl3->oss_chset->port;
 	}
 	return 0;
 }
@@ -116,13 +113,13 @@ static int snd_opl3_oss_create_port(struct snd_opl3 * opl3)
 /* ------------------------------ */
 
 /* register OSS synth */
-void snd_opl3_init_seq_oss(struct snd_opl3 *opl3, char *name)
+void snd_opl3_init_seq_oss(opl3_t *opl3, char *name)
 {
-	struct snd_seq_oss_reg *arg;
-	struct snd_seq_device *dev;
+	snd_seq_oss_reg_t *arg;
+	snd_seq_device_t *dev;
 
 	if (snd_seq_device_new(opl3->card, 0, SNDRV_SEQ_DEV_ID_OSS,
-			       sizeof(struct snd_seq_oss_reg), &dev) < 0)
+			       sizeof(snd_seq_oss_reg_t), &dev) < 0)
 		return;
 
 	opl3->oss_seq_dev = dev;
@@ -139,17 +136,17 @@ void snd_opl3_init_seq_oss(struct snd_opl3 *opl3, char *name)
 	arg->oper = oss_callback;
 	arg->private_data = opl3;
 
-	if (snd_opl3_oss_create_port(opl3)) {
-		/* register to OSS synth table */
-		snd_device_register(opl3->card, dev);
-	}
+	snd_opl3_oss_create_port(opl3);
+
+	/* register to OSS synth table */
+	snd_device_register(opl3->card, dev);
 }
 
 /* unregister */
-void snd_opl3_free_seq_oss(struct snd_opl3 *opl3)
+void snd_opl3_free_seq_oss(opl3_t *opl3)
 {
 	if (opl3->oss_seq_dev) {
-		/* The instance should have been released in prior */
+		snd_device_free(opl3->card, opl3->oss_seq_dev);
 		opl3->oss_seq_dev = NULL;
 	}
 }
@@ -157,9 +154,9 @@ void snd_opl3_free_seq_oss(struct snd_opl3 *opl3)
 /* ------------------------------ */
 
 /* open OSS sequencer */
-static int snd_opl3_open_seq_oss(struct snd_seq_oss_arg *arg, void *closure)
+static int snd_opl3_open_seq_oss(snd_seq_oss_arg_t *arg, void *closure)
 {
-	struct snd_opl3 *opl3 = closure;
+	opl3_t *opl3 = closure;
 	int err;
 
 	snd_assert(arg != NULL, return -ENXIO);
@@ -180,9 +177,9 @@ static int snd_opl3_open_seq_oss(struct snd_seq_oss_arg *arg, void *closure)
 }
 
 /* close OSS sequencer */
-static int snd_opl3_close_seq_oss(struct snd_seq_oss_arg *arg)
+static int snd_opl3_close_seq_oss(snd_seq_oss_arg_t *arg)
 {
-	struct snd_opl3 *opl3;
+	opl3_t *opl3;
 
 	snd_assert(arg != NULL, return -ENXIO);
 	opl3 = arg->private_data;
@@ -209,10 +206,10 @@ static int snd_opl3_close_seq_oss(struct snd_seq_oss_arg *arg)
 /* from sound_config.h */
 #define SBFM_MAXINSTR	256
 
-static int snd_opl3_load_patch_seq_oss(struct snd_seq_oss_arg *arg, int format,
+static int snd_opl3_load_patch_seq_oss(snd_seq_oss_arg_t *arg, int format,
 				       const char __user *buf, int offs, int count)
 {
-	struct snd_opl3 *opl3;
+	opl3_t *opl3;
 	int err = -EINVAL;
 
 	snd_assert(arg != NULL, return -ENXIO);
@@ -222,11 +219,11 @@ static int snd_opl3_load_patch_seq_oss(struct snd_seq_oss_arg *arg, int format,
 		struct sbi_instrument sbi;
 
 		size_t size;
-		struct snd_seq_instr_header *put;
-		struct snd_seq_instr_data *data;
-		struct fm_xinstrument *xinstr;
+		snd_seq_instr_header_t *put;
+		snd_seq_instr_data_t *data;
+		fm_xinstrument_t *xinstr;
 
-		struct snd_seq_event ev;
+		snd_seq_event_t ev;
 		int i;
 
 		mm_segment_t fs;
@@ -243,8 +240,8 @@ static int snd_opl3_load_patch_seq_oss(struct snd_seq_oss_arg *arg, int format,
 			return -EINVAL;
 		}
 
-		size = sizeof(*put) + sizeof(struct fm_xinstrument);
-		put = kzalloc(size, GFP_KERNEL);
+		size = sizeof(*put) + sizeof(fm_xinstrument_t);
+		put = kcalloc(1, size, GFP_KERNEL);
 		if (put == NULL)
 			return -ENOMEM;
 		/* build header */
@@ -252,7 +249,7 @@ static int snd_opl3_load_patch_seq_oss(struct snd_seq_oss_arg *arg, int format,
 		data->type = SNDRV_SEQ_INSTR_ATYPE_DATA;
 		strcpy(data->data.format, SNDRV_SEQ_INSTR_ID_OPL2_3);
 		/* build data section */
-		xinstr = (struct fm_xinstrument *)(data + 1);
+		xinstr = (fm_xinstrument_t *)(data + 1);
 		xinstr->stype = FM_STRU_INSTR;
         
 		for (i = 0; i < 2; i++) {
@@ -299,7 +296,7 @@ static int snd_opl3_load_patch_seq_oss(struct snd_seq_oss_arg *arg, int format,
 		err = snd_seq_instr_event(&opl3->fm_ops, opl3->ilist, &ev,
 				    opl3->seq_client, 0, 0);
 		if (err == -EBUSY) {
-			struct snd_seq_instr_header remove;
+			snd_seq_instr_header_t remove;
 
 			memset (&remove, 0, sizeof(remove));
 			remove.cmd = SNDRV_SEQ_INSTR_FREE_CMD_SINGLE;
@@ -322,10 +319,10 @@ static int snd_opl3_load_patch_seq_oss(struct snd_seq_oss_arg *arg, int format,
 }
 
 /* ioctl */
-static int snd_opl3_ioctl_seq_oss(struct snd_seq_oss_arg *arg, unsigned int cmd,
+static int snd_opl3_ioctl_seq_oss(snd_seq_oss_arg_t *arg, unsigned int cmd,
 				  unsigned long ioarg)
 {
-	struct snd_opl3 *opl3;
+	opl3_t *opl3;
 
 	snd_assert(arg != NULL, return -ENXIO);
 	opl3 = arg->private_data;
@@ -348,9 +345,9 @@ static int snd_opl3_ioctl_seq_oss(struct snd_seq_oss_arg *arg, unsigned int cmd,
 }
 
 /* reset device */
-static int snd_opl3_reset_seq_oss(struct snd_seq_oss_arg *arg)
+static int snd_opl3_reset_seq_oss(snd_seq_oss_arg_t *arg)
 {
-	struct snd_opl3 *opl3;
+	opl3_t *opl3;
 
 	snd_assert(arg != NULL, return -ENXIO);
 	opl3 = arg->private_data;

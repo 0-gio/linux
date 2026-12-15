@@ -21,25 +21,22 @@
 #undef	DEBUG
 #undef	VERBOSE
 
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/slab.h>
 #include <linux/interrupt.h>
-#include <linux/platform_device.h>
+#include <linux/device.h>
 #include <linux/usb_ch9.h>
 #include <linux/usb_gadget.h>
 #include <linux/usb.h>
-#include <linux/usb/otg.h>
+#include <linux/usb_otg.h>
 #include <linux/i2c.h>
 #include <linux/workqueue.h>
 
 #include <asm/irq.h>
-#include <asm/mach-types.h>
-
-#include <asm/arch/gpio.h>
 #include <asm/arch/usb.h>
-#include <asm/arch/mux.h>
 
 
 #ifndef	DEBUG
@@ -48,7 +45,7 @@
 
 
 #define	DRIVER_VERSION	"24 August 2004"
-#define	DRIVER_NAME	(isp1301_driver.driver.name)
+#define	DRIVER_NAME	(isp1301_driver.name)
 
 MODULE_DESCRIPTION("ISP1301 USB OTG Transceiver Driver");
 MODULE_LICENSE("GPL");
@@ -59,7 +56,6 @@ struct isp1301 {
 	void			(*i2c_release)(struct device *dev);
 
 	int			irq;
-	int			irq_type;
 
 	u32			last_otg_ctrl;
 	unsigned		working:1;
@@ -95,10 +91,13 @@ struct isp1301 {
 
 /*-------------------------------------------------------------------------*/
 
-#if	defined(CONFIG_MACH_OMAP_H2) || \
-	defined(CONFIG_MACH_OMAP_H3)
+#ifdef	CONFIG_MACH_OMAP_H2
 
 /* board-specific PM hooks */
+
+#include <asm/arch/gpio.h>
+#include <asm/arch/mux.h>
+#include <asm/mach-types.h>
 
 
 #if	defined(CONFIG_TPS65010) || defined(CONFIG_TPS65010_MODULE)
@@ -130,27 +129,14 @@ static void enable_vbus_source(struct isp1301 *isp)
 }
 
 
-#else
-
-static void enable_vbus_draw(struct isp1301 *isp, unsigned mA)
-{
-	pr_debug("%s UNIMPL\n", __FUNCTION__);
-}
-
-static void enable_vbus_source(struct isp1301 *isp)
-{
-	pr_debug("%s UNIMPL\n", __FUNCTION__);
-}
-
-#endif
-
-/*-------------------------------------------------------------------------*/
-
 /* products will deliver OTG messages with LEDs, GUI, etc */
 static inline void notresponding(struct isp1301 *isp)
 {
 	printk(KERN_NOTICE "OTG device not responding.\n");
 }
+
+
+#endif
 
 /*-------------------------------------------------------------------------*/
 
@@ -529,7 +515,6 @@ static inline void check_state(struct isp1301 *isp, const char *tag) { }
 static void update_otg1(struct isp1301 *isp, u8 int_src)
 {
 	u32	otg_ctrl;
-	u8      int_id;
 
 	otg_ctrl = OTG_CTRL_REG
 			& OTG_CTRL_MASK
@@ -543,10 +528,7 @@ static void update_otg1(struct isp1301 *isp, u8 int_src)
 	}
 	if (int_src & INTR_VBUS_VLD)
 		otg_ctrl |= OTG_VBUSVLD;
-
-	int_id = isp1301_get_u8(isp, ISP1301_INTERRUPT_SOURCE);
-
-	if (int_id & INTR_ID_GND) {		/* default-A */
+	if (int_src & INTR_ID_GND) {		/* default-A */
 		if (isp->otg.state == OTG_STATE_B_IDLE
 				|| isp->otg.state == OTG_STATE_UNDEFINED) {
 			a_idle(isp, "init");
@@ -688,7 +670,7 @@ pulldown:
 	dump_regs(isp, "otg->isp1301");
 }
 
-static irqreturn_t omap_otg_irq(int irq, void *_isp)
+static irqreturn_t omap_otg_irq(int irq, void *_isp, struct pt_regs *regs)
 {
 	u16		otg_irq = OTG_IRQ_SRC_REG;
 	u32		otg_ctrl;
@@ -891,27 +873,25 @@ static int otg_init(struct isp1301 *isp)
 	return 0;
 }
 
-static int otg_probe(struct platform_device *dev)
+static int otg_probe(struct device *dev)
 {
 	// struct omap_usb_config *config = dev->platform_data;
 
-	otg_dev = dev;
+	otg_dev = to_platform_device(dev);
 	return 0;
 }
 
-static int otg_remove(struct platform_device *dev)
+static int otg_remove(struct device *dev)
 {
 	otg_dev = 0;
 	return 0;
 }
 
-struct platform_driver omap_otg_driver = {
+struct device_driver omap_otg_driver = {
+	.name		= "omap_otg",
+	.bus		= &platform_bus_type,
 	.probe		= otg_probe,
-	.remove		= otg_remove,
-	.driver		= {
-		.owner	= THIS_MODULE,
-		.name	= "omap_otg",
-	},
+	.remove		= otg_remove,	
 };
 
 static int otg_bind(struct isp1301 *isp)
@@ -921,7 +901,7 @@ static int otg_bind(struct isp1301 *isp)
 	if (otg_dev)
 		return -EBUSY;
 
-	status = platform_driver_register(&omap_otg_driver);
+	status = driver_register(&omap_otg_driver);
 	if (status < 0)
 		return status;
 
@@ -932,7 +912,7 @@ static int otg_bind(struct isp1301 *isp)
 		status = -ENODEV;
 
 	if (status < 0)
-		platform_driver_unregister(&omap_otg_driver);
+		driver_unregister(&omap_otg_driver);
 	return status;
 }
 
@@ -1101,7 +1081,7 @@ static void isp_update_otg(struct isp1301 *isp, u8 stat)
 	/* update the OTG controller state to match the isp1301; may
 	 * trigger OPRT_CHG irqs for changes going to the isp1301.
 	 */
-	update_otg1(isp, stat); // pass the actual interrupt latch status
+	update_otg1(isp, isp_stat);
 	update_otg2(isp, isp_bstat);
 	check_state(isp, __FUNCTION__);
 #endif
@@ -1200,7 +1180,7 @@ isp1301_work(void *data)
 	isp->working = 0;
 }
 
-static irqreturn_t isp1301_irq(int irq, void *isp)
+static irqreturn_t isp1301_irq(int irq, void *isp, struct pt_regs *regs)
 {
 	isp1301_defer_work(isp, WORK_UPDATE_OTG);
 	return IRQ_HANDLED;
@@ -1241,9 +1221,6 @@ static int isp1301_detach_client(struct i2c_client *i2c)
 #endif
 	if (machine_is_omap_h2())
 		omap_free_gpio(2);
-
-	if (machine_is_omap_h3())
-		omap_free_gpio(14);
 
 	isp->timer.data = 0;
 	set_bit(WORK_STOP, &isp->todo);
@@ -1323,7 +1300,7 @@ isp1301_set_host(struct otg_transceiver *otg, struct usb_bus *host)
 
 	power_up(isp);
 
-	if (machine_is_omap_h2() || machine_is_omap_h3())
+	if (machine_is_omap_h2())
 		isp1301_set_bits(isp, ISP1301_MODE_CONTROL_1, MC1_DAT_SE0);
 
 	dev_info(&isp->client.dev, "A-Host sessions ok\n");
@@ -1386,13 +1363,13 @@ isp1301_set_peripheral(struct otg_transceiver *otg, struct usb_gadget *gadget)
 	power_up(isp);
 	isp->otg.state = OTG_STATE_B_IDLE;
 
-	if (machine_is_omap_h2() || machine_is_omap_h3())
+	if (machine_is_omap_h2())
 		isp1301_set_bits(isp, ISP1301_MODE_CONTROL_1, MC1_DAT_SE0);
 
 	isp1301_set_bits(isp, ISP1301_INTERRUPT_RISING,
-	 	INTR_SESS_VLD | INTR_VBUS_VLD);
+	 	INTR_SESS_VLD);
 	isp1301_set_bits(isp, ISP1301_INTERRUPT_FALLING,
-	 	INTR_VBUS_VLD | INTR_SESS_VLD);
+	 	INTR_VBUS_VLD);
 	dev_info(&isp->client.dev, "B-Peripheral sessions ok\n");
 	dump_regs(isp, __FUNCTION__);
 
@@ -1469,10 +1446,6 @@ isp1301_start_hnp(struct otg_transceiver *dev)
 	 * So do this part as early as possible...
 	 */
 	switch (isp->otg.state) {
-	case OTG_STATE_B_PERIPHERAL:
-		isp->otg.state = OTG_STATE_B_WAIT_ACON;
-		isp1301_defer_work(isp, WORK_UPDATE_ISP);
-		break;
 	case OTG_STATE_B_HOST:
 		isp->otg.state = OTG_STATE_B_PERIPHERAL;
 		/* caller will suspend next */
@@ -1516,7 +1489,7 @@ static int isp1301_probe(struct i2c_adapter *bus, int address, int kind)
 	if (the_transceiver)
 		return 0;
 
-	isp = kzalloc(sizeof *isp, GFP_KERNEL);
+	isp = kcalloc(1, sizeof *isp, GFP_KERNEL);
 	if (!isp)
 		return 0;
 
@@ -1526,7 +1499,6 @@ static int isp1301_probe(struct i2c_adapter *bus, int address, int kind)
 	isp->timer.data = (unsigned long) isp;
 
 	isp->irq = -1;
-	isp->irq_type = 0;
 	isp->client.addr = address;
 	i2c_set_clientdata(&isp->client, isp);
 	isp->client.adapter = bus;
@@ -1589,34 +1561,23 @@ fail1:
 	}
 #endif
 
-	if (machine_is_omap_h2() || machine_is_omap_h3()) {
+	if (machine_is_omap_h2()) {
 		/* full speed signaling by default */
 		isp1301_set_bits(isp, ISP1301_MODE_CONTROL_1,
 			MC1_SPEED_REG);
 		isp1301_set_bits(isp, ISP1301_MODE_CONTROL_2,
 			MC2_SPD_SUSP_CTRL);
-	}
 
-	if (machine_is_omap_h2()) {
 		/* IRQ wired at M14 */
 		omap_cfg_reg(M14_1510_GPIO2);
 		isp->irq = OMAP_GPIO_IRQ(2);
 		omap_request_gpio(2);
 		omap_set_gpio_direction(2, 1);
-		isp->irq_type = SA_TRIGGER_FALLING;
-	}
-
-	if (machine_is_omap_h3()) {
-		/* IRQ wired at N21 */
-		omap_cfg_reg(N21_1710_GPIO14);
-		isp->irq = OMAP_GPIO_IRQ(14);
-		omap_request_gpio(14);
-		omap_set_gpio_direction(14, 1);
-		isp->irq_type = SA_TRIGGER_FALLING;
+		omap_set_gpio_edge_ctrl(2, OMAP_GPIO_FALLING_EDGE);
 	}
 
 	status = request_irq(isp->irq, isp1301_irq,
-			isp->irq_type, DRIVER_NAME, isp);
+			SA_SAMPLE_RANDOM, DRIVER_NAME, isp);
 	if (status < 0) {
 		dev_dbg(&i2c->dev, "can't get IRQ %d, err %d\n",
 				isp->irq, status);
@@ -1669,9 +1630,11 @@ static int isp1301_scan_bus(struct i2c_adapter *bus)
 }
 
 static struct i2c_driver isp1301_driver = {
-	.driver = {
-		.name	= "isp1301_omap",
-	},
+	.owner		= THIS_MODULE,
+	.name		= "isp1301_omap",
+	.id		= 1301,		/* FIXME "official", i2c-ids.h */
+	.class		= I2C_CLASS_HWMON,
+	.flags		= I2C_DF_NOTIFY,
 	.attach_adapter	= isp1301_scan_bus,
 	.detach_client	= isp1301_detach_client,
 };

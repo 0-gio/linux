@@ -23,6 +23,7 @@
 #ifndef __FPOPCODE_H__
 #define __FPOPCODE_H__
 
+#include <linux/config.h>
 
 /*
 ARM Floating Point Instruction Classes
@@ -474,11 +475,5 @@ static inline unsigned int getDestinationSize(const unsigned int opcode)
 
 	return (nRc);
 }
-
-extern unsigned int checkCondition(const unsigned int opcode,
-				   const unsigned int ccodes);
-
-extern const float64 float64Constant[];
-extern const float32 float32Constant[];
 
 #endif

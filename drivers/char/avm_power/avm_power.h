@@ -143,7 +143,6 @@ struct _power_managment_ressource_info {
     wait_queue_head_t wait_queue;
     void *event_handle;
     void  *temperature_eventhandle;
-    void  *cpu_idle_eventhandle;
     unsigned int Changes;
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
     struct _avm_event_pm_info_stat stat;

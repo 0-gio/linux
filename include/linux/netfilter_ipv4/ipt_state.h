@@ -1,15 +1,13 @@
 #ifndef _IPT_STATE_H
 #define _IPT_STATE_H
 
-/* Backwards compatibility for old userspace */
+#define IPT_STATE_BIT(ctinfo) (1 << ((ctinfo)%IP_CT_IS_REPLY+1))
+#define IPT_STATE_INVALID (1 << 0)
 
-#include <linux/netfilter/xt_state.h>
+#define IPT_STATE_UNTRACKED (1 << (IP_CT_NUMBER + 1))
 
-#define IPT_STATE_BIT		XT_STATE_BIT
-#define IPT_STATE_INVALID	XT_STATE_INVALID
-
-#define IPT_STATE_UNTRACKED	XT_STATE_UNTRACKED
-
-#define ipt_state_info		xt_state_info
-
+struct ipt_state_info
+{
+	unsigned int statemask;
+};
 #endif /*_IPT_STATE_H*/

@@ -5,7 +5,7 @@
 #include <linux/new_capi.h>
 #include <linux/string.h>
 #include <linux/wait.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #include "capi_pipe.h"
 #include "appl.h"
 #include "ca.h"

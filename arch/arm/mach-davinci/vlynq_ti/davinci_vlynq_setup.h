@@ -10,6 +10,7 @@
  * Original Version:  Eyal Reizer, Texas Instruments Inc
  *
  */
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
