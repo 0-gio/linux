@@ -1,4 +1,4 @@
-/*
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc64/prom/misc.c#1 $
  * misc.c:  Miscellaneous prom functions that don't belong
  *          anywhere else.
  *
@@ -6,6 +6,7 @@
  * Copyright (C) 1996,1997 Jakub Jelinek (jj@sunsite.mff.cuni.cz)
  */
 
+#include <linux/config.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
@@ -14,34 +15,10 @@
 #include <asm/openprom.h>
 #include <asm/oplib.h>
 #include <asm/system.h>
-#include <asm/ldc.h>
-
-int prom_service_exists(const char *service_name)
-{
-	int err = p1275_cmd("test", P1275_ARG(0, P1275_ARG_IN_STRING) |
-			    P1275_INOUT(1, 1), service_name);
-
-	if (err)
-		return 0;
-	return 1;
-}
-
-void prom_sun4v_guest_soft_state(void)
-{
-	const char *svc = "SUNW,soft-state-supported";
-
-	if (!prom_service_exists(svc))
-		return;
-	p1275_cmd(svc, P1275_INOUT(0, 0));
-}
 
 /* Reset and reboot the machine with the command 'bcommand'. */
 void prom_reboot(const char *bcommand)
 {
-#ifdef CONFIG_SUN_LDOMS
-	if (ldom_domaining_enabled)
-		ldom_reboot(bcommand);
-#endif
 	p1275_cmd("boot", P1275_ARG(0, P1275_ARG_IN_STRING) |
 		  P1275_INOUT(1, 0), bcommand);
 }
@@ -54,6 +31,9 @@ void prom_feval(const char *fstring)
 	p1275_cmd("interpret", P1275_ARG(0, P1275_ARG_IN_STRING) |
 		  P1275_INOUT(1, 1), fstring);
 }
+
+/* We want to do this more nicely some day. */
+extern void (*prom_palette)(int);
 
 #ifdef CONFIG_SMP
 extern void smp_capture(void);
@@ -69,6 +49,9 @@ void prom_cmdline(void)
 
 	local_irq_save(flags);
 
+	if (!serial_console && prom_palette)
+		prom_palette(1);
+
 #ifdef CONFIG_SMP
 	smp_capture();
 #endif
@@ -79,6 +62,9 @@ void prom_cmdline(void)
 	smp_release();
 #endif
 
+	if (!serial_console && prom_palette)
+		prom_palette(0);
+
 	local_irq_restore(flags);
 }
 
@@ -87,10 +73,6 @@ void prom_cmdline(void)
  */
 void prom_halt(void)
 {
-#ifdef CONFIG_SUN_LDOMS
-	if (ldom_domaining_enabled)
-		ldom_power_off();
-#endif
 again:
 	p1275_cmd("exit", P1275_INOUT(0, 0));
 	goto again; /* PROM is out to get me -DaveM */
@@ -98,10 +80,6 @@ again:
 
 void prom_halt_power_off(void)
 {
-#ifdef CONFIG_SUN_LDOMS
-	if (ldom_domaining_enabled)
-		ldom_power_off();
-#endif
 	p1275_cmd("SUNW,power-off", P1275_INOUT(0, 0));
 
 	/* if nothing else helps, we just halt */
@@ -132,6 +110,30 @@ unsigned char prom_get_idprom(char *idbuf, int num_bytes)
 		return idbuf[0];
 
 	return 0xff;
+}
+
+/* Get the major prom version number. */
+int prom_version(void)
+{
+	return PROM_P1275;
+}
+
+/* Get the prom plugin-revision. */
+int prom_getrev(void)
+{
+	return prom_rev;
+}
+
+/* Get the prom firmware print revision. */
+int prom_getprev(void)
+{
+	return prom_prev;
+}
+
+/* Install Linux trap table so PROM uses that instead of its own. */
+void prom_set_trap_table(unsigned long tba)
+{
+	p1275_cmd("SUNW,set-trap-table", P1275_INOUT(1, 0), tba);
 }
 
 int prom_get_mmu_ihandle(void)
@@ -301,21 +303,9 @@ int prom_wakeupsystem(void)
 }
 
 #ifdef CONFIG_SMP
-void prom_startcpu(int cpunode, unsigned long pc, unsigned long arg)
+void prom_startcpu(int cpunode, unsigned long pc, unsigned long o0)
 {
-	p1275_cmd("SUNW,start-cpu", P1275_INOUT(3, 0), cpunode, pc, arg);
-}
-
-void prom_startcpu_cpuid(int cpuid, unsigned long pc, unsigned long arg)
-{
-	p1275_cmd("SUNW,start-cpu-by-cpuid", P1275_INOUT(3, 0),
-		  cpuid, pc, arg);
-}
-
-void prom_stopcpu_cpuid(int cpuid)
-{
-	p1275_cmd("SUNW,stop-cpu-by-cpuid", P1275_INOUT(1, 0),
-		  cpuid);
+	p1275_cmd("SUNW,start-cpu", P1275_INOUT(3, 0), cpunode, pc, o0);
 }
 
 void prom_stopself(void)

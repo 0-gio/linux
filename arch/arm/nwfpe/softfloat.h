@@ -32,6 +32,7 @@ this code that are retained.
 #ifndef __SOFTFLOAT_H__
 #define __SOFTFLOAT_H__
 
+#include <linux/config.h>
 
 /*
 -------------------------------------------------------------------------------
@@ -61,7 +62,7 @@ typedef struct {
     u16 __padding;
 #endif
     u64 low;
-}  __attribute__ ((packed,aligned(4))) floatx80;
+} floatx80;
 
 /*
 -------------------------------------------------------------------------------
@@ -272,8 +273,5 @@ static inline flag float64_lt_nocheck(float64 a, float64 b)
 
 extern flag float32_is_nan( float32 a );
 extern flag float64_is_nan( float64 a );
-
-extern int32 float64_to_uint32( struct roundingData *roundData, float64 a );
-extern int32 float64_to_uint32_round_to_zero( float64 a );
 
 #endif

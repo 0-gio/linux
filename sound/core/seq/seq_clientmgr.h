@@ -30,21 +30,24 @@
 
 /* client manager */
 
-struct snd_seq_user_client {
+struct _snd_seq_user_client {
 	struct file *file;	/* file struct of client */
 	/* ... */
 	
 	/* fifo */
-	struct snd_seq_fifo *fifo;	/* queue for incoming events */
+	fifo_t *fifo;	/* queue for incoming events */
 	int fifo_pool_size;
 };
 
-struct snd_seq_kernel_client {
+struct _snd_seq_kernel_client {
+	snd_card_t *card;
+	/* pointer to client functions */
+	void *private_data;			/* private data for client */
 	/* ... */
 };
 
 
-struct snd_seq_client {
+struct _snd_seq_client {
 	snd_seq_client_type_t type;
 	unsigned int accept_input: 1,
 		accept_output: 1;
@@ -58,46 +61,44 @@ struct snd_seq_client {
 	int num_ports;		/* number of ports */
 	struct list_head ports_list_head;
 	rwlock_t ports_lock;
-	struct mutex ports_mutex;
+	struct semaphore ports_mutex;
 	int convert32;		/* convert 32->64bit */
 
 	/* output pool */
-	struct snd_seq_pool *pool;		/* memory pool for this client */
+	pool_t *pool;		/* memory pool for this client */
 
 	union {
-		struct snd_seq_user_client user;
-		struct snd_seq_kernel_client kernel;
+		user_client_t user;
+		kernel_client_t kernel;
 	} data;
 };
 
 /* usage statistics */
-struct snd_seq_usage {
+typedef struct {
 	int cur;
 	int peak;
-};
+} usage_t;
 
 
-int client_init_data(void);
-int snd_sequencer_device_init(void);
-void snd_sequencer_device_done(void);
+extern int client_init_data(void);
+extern int snd_sequencer_device_init(void);
+extern void snd_sequencer_device_done(void);
 
 /* get locked pointer to client */
-struct snd_seq_client *snd_seq_client_use_ptr(int clientid);
+extern client_t *snd_seq_client_use_ptr(int clientid);
 
 /* unlock pointer to client */
 #define snd_seq_client_unlock(client) snd_use_lock_free(&(client)->use_lock)
 
 /* dispatch event to client(s) */
-int snd_seq_dispatch_event(struct snd_seq_event_cell *cell, int atomic, int hop);
+extern int snd_seq_dispatch_event(snd_seq_event_cell_t *cell, int atomic, int hop);
 
 /* exported to other modules */
-int snd_seq_kernel_client_enqueue(int client, struct snd_seq_event *ev, int atomic, int hop);
-int snd_seq_kernel_client_enqueue_blocking(int client, struct snd_seq_event * ev,
-					   struct file *file, int atomic, int hop);
+extern int snd_seq_register_kernel_client(snd_seq_client_callback_t *callback, void *private_data);
+extern int snd_seq_unregister_kernel_client(int client);
+extern int snd_seq_kernel_client_enqueue(int client, snd_seq_event_t *ev, int atomic, int hop);
+int snd_seq_kernel_client_enqueue_blocking(int client, snd_seq_event_t * ev, struct file *file, int atomic, int hop);
 int snd_seq_kernel_client_write_poll(int clientid, struct file *file, poll_table *wait);
-int snd_seq_client_notify_subscription(int client, int port,
-				       struct snd_seq_port_subscribe *info, int evtype);
-
-extern int seq_client_load[15];
+int snd_seq_client_notify_subscription(int client, int port, snd_seq_port_subscribe_t *info, int evtype);
 
 #endif

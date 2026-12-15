@@ -103,10 +103,6 @@ struct atm_dev_stats {
 #define ATM_DROPPARTY 	_IOW('a', ATMIOC_SPECIAL+5,int)
 					/* drop party from p2mp call */
 
-#ifdef CONFIG_MACH_FUSIV
-#define ATM_DEL_INTERFACE _IOW('a',ATMIOC_SPECIAL+6,atm_backend_t) //FUSIV
-                                        /* use backend to delete new if */
-#endif
 /*
  * These are backend handkers that can be set via the ATM_SETBACKEND call
  * above.  In the future we may support dynamic loading of these - for now,
@@ -213,7 +209,7 @@ struct atm_cirange {
 
 #ifdef __KERNEL__
 
-#include <linux/device.h>
+#include <linux/config.h>
 #include <linux/wait.h> /* wait_queue_head_t */
 #include <linux/time.h> /* struct timeval */
 #include <linux/net.h>
@@ -363,7 +359,6 @@ struct atm_dev {
 	struct proc_dir_entry *proc_entry; /* proc entry */
 	char *proc_name;		/* proc entry name */
 #endif
-	struct device class_dev;	/* sysfs device */
 	struct list_head dev_list;	/* linkage */
 };
 
@@ -465,7 +460,7 @@ static inline void atm_dev_put(struct atm_dev *dev)
 		BUG_ON(!test_bit(ATM_DF_REMOVED, &dev->flags));
 		if (dev->ops->dev_close)
 			dev->ops->dev_close(dev);
-		put_device(&dev->class_dev);
+		kfree(dev);
 	}
 }
 

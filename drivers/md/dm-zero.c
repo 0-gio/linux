@@ -4,13 +4,11 @@
  * This file is released under the GPL.
  */
 
-#include <linux/device-mapper.h>
+#include "dm.h"
 
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/bio.h>
-
-#define DM_MSG_PREFIX "zero"
 
 /*
  * Construct a dummy mapping that only returns zeros
@@ -18,7 +16,7 @@
 static int zero_ctr(struct dm_target *ti, unsigned int argc, char **argv)
 {
 	if (argc != 0) {
-		ti->error = "No arguments required";
+		ti->error = "dm-zero: No arguments required";
 		return -EINVAL;
 	}
 
@@ -43,10 +41,10 @@ static int zero_map(struct dm_target *ti, struct bio *bio,
 		break;
 	}
 
-	bio_endio(bio, 0);
+	bio_endio(bio, bio->bi_size, 0);
 
 	/* accepted bio, don't make new request */
-	return DM_MAPIO_SUBMITTED;
+	return 0;
 }
 
 static struct target_type zero_target = {
@@ -62,7 +60,7 @@ static int __init dm_zero_init(void)
 	int r = dm_register_target(&zero_target);
 
 	if (r < 0)
-		DMERR("register failed %d", r);
+		DMERR("zero: register failed %d", r);
 
 	return r;
 }
@@ -72,7 +70,7 @@ static void __exit dm_zero_exit(void)
 	int r = dm_unregister_target(&zero_target);
 
 	if (r < 0)
-		DMERR("unregister failed %d", r);
+		DMERR("zero: unregister failed %d", r);
 }
 
 module_init(dm_zero_init)

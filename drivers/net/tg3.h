@@ -1,4 +1,4 @@
-/* $Id: tg3.h,v 1.37.2.32 2002/03/11 12:18:18 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/net/tg3.h#1 $
  * tg3.h: Definitions for Broadcom Tigon3 ethernet driver.
  *
  * Copyright (C) 2001, 2002, 2003, 2004 David S. Miller (davem@redhat.com)
@@ -23,8 +23,6 @@
 #define TG3_BDINFO_SIZE			0x10UL
 
 #define RX_COPY_THRESHOLD  		256
-
-#define TG3_RX_INTERNAL_RING_SZ_5906	32
 
 #define RX_STD_MAX_SIZE			1536
 #define RX_STD_MAX_SIZE_5705		512
@@ -57,7 +55,32 @@
 #define TG3PCI_IRQ_PIN			0x0000003d
 #define TG3PCI_MIN_GNT			0x0000003e
 #define TG3PCI_MAX_LAT			0x0000003f
-/* 0x40 --> 0x64 unused */
+#define TG3PCI_X_CAPS			0x00000040
+#define  PCIX_CAPS_RELAXED_ORDERING	 0x00020000
+#define  PCIX_CAPS_SPLIT_MASK		 0x00700000
+#define  PCIX_CAPS_SPLIT_SHIFT		 20
+#define  PCIX_CAPS_BURST_MASK		 0x000c0000
+#define  PCIX_CAPS_BURST_SHIFT		 18
+#define  PCIX_CAPS_MAX_BURST_CPIOB	 2
+#define TG3PCI_PM_CAP_PTR		0x00000041
+#define TG3PCI_X_COMMAND		0x00000042
+#define TG3PCI_X_STATUS			0x00000044
+#define TG3PCI_PM_CAP_ID		0x00000048
+#define TG3PCI_VPD_CAP_PTR		0x00000049
+#define TG3PCI_PM_CAPS			0x0000004a
+#define TG3PCI_PM_CTRL_STAT		0x0000004c
+#define TG3PCI_BR_SUPP_EXT		0x0000004e
+#define TG3PCI_PM_DATA			0x0000004f
+#define TG3PCI_VPD_CAP_ID		0x00000050
+#define TG3PCI_MSI_CAP_PTR		0x00000051
+#define TG3PCI_VPD_ADDR_FLAG		0x00000052
+#define  VPD_ADDR_FLAG_WRITE		0x00008000
+#define TG3PCI_VPD_DATA			0x00000054
+#define TG3PCI_MSI_CAP_ID		0x00000058
+#define TG3PCI_NXT_CAP_PTR		0x00000059
+#define TG3PCI_MSI_CTRL			0x0000005a
+#define TG3PCI_MSI_ADDR_LOW		0x0000005c
+#define TG3PCI_MSI_ADDR_HIGH		0x00000060
 #define TG3PCI_MSI_DATA			0x00000064
 /* 0x66 --> 0x68 unused */
 #define TG3PCI_MISC_HOST_CTRL		0x00000068
@@ -102,16 +125,9 @@
 #define  CHIPREV_ID_5750_A0		 0x4000
 #define  CHIPREV_ID_5750_A1		 0x4001
 #define  CHIPREV_ID_5750_A3		 0x4003
-#define  CHIPREV_ID_5750_C2		 0x4202
 #define  CHIPREV_ID_5752_A0_HW		 0x5000
 #define  CHIPREV_ID_5752_A0		 0x6000
 #define  CHIPREV_ID_5752_A1		 0x6001
-#define  CHIPREV_ID_5714_A2		 0x9002
-#define  CHIPREV_ID_5906_A1		 0xc001
-#define  CHIPREV_ID_5784_A0		 0x5784000
-#define  CHIPREV_ID_5784_A1		 0x5784001
-#define  CHIPREV_ID_5761_A0		 0x5761000
-#define  CHIPREV_ID_5761_A1		 0x5761001
 #define  GET_ASIC_REV(CHIP_REV_ID)	((CHIP_REV_ID) >> 12)
 #define   ASIC_REV_5700			 0x07
 #define   ASIC_REV_5701			 0x00
@@ -122,13 +138,6 @@
 #define   ASIC_REV_5752			 0x06
 #define   ASIC_REV_5780			 0x08
 #define   ASIC_REV_5714			 0x09
-#define   ASIC_REV_5755			 0x0a
-#define   ASIC_REV_5787			 0x0b
-#define   ASIC_REV_5906			 0x0c
-#define   ASIC_REV_USE_PROD_ID_REG	 0x0f
-#define   ASIC_REV_5784			 0x5784
-#define   ASIC_REV_5761			 0x5761
-#define   ASIC_REV_5785			 0x5785
 #define  GET_CHIP_REV(CHIP_REV_ID)	((CHIP_REV_ID) >> 8)
 #define   CHIPREV_5700_AX		 0x70
 #define   CHIPREV_5700_BX		 0x71
@@ -139,8 +148,6 @@
 #define   CHIPREV_5704_BX		 0x21
 #define   CHIPREV_5750_AX		 0x40
 #define   CHIPREV_5750_BX		 0x41
-#define   CHIPREV_5784_AX		 0x57840
-#define   CHIPREV_5761_AX		 0x57610
 #define  GET_METAL_REV(CHIP_REV_ID)	((CHIP_REV_ID) & 0xff)
 #define   METAL_REV_A0			 0x00
 #define   METAL_REV_A1			 0x01
@@ -198,8 +205,6 @@
 #define  PCISTATE_ROM_RETRY_ENABLE	 0x00000040
 #define  PCISTATE_FLAT_VIEW		 0x00000100
 #define  PCISTATE_RETRY_SAME_DMA	 0x00002000
-#define  PCISTATE_ALLOW_APE_CTLSPC_WR	 0x00010000
-#define  PCISTATE_ALLOW_APE_SHMEM_WR	 0x00020000
 #define TG3PCI_CLOCK_CTRL		0x00000074
 #define  CLOCK_CTRL_CORECLK_DISABLE	 0x00000200
 #define  CLOCK_CTRL_RXCLK_DISABLE	 0x00000400
@@ -226,9 +231,7 @@
 #define TG3PCI_DUAL_MAC_CTRL		0x000000b8
 #define  DUAL_MAC_CTRL_CH_MASK		 0x00000003
 #define  DUAL_MAC_CTRL_ID		 0x00000004
-#define TG3PCI_PRODID_ASICREV		0x000000bc
-#define  PROD_ID_ASIC_REV_MASK		 0x0fffffff
-/* 0xc0 --> 0x100 unused */
+/* 0xbc --> 0x100 unused */
 
 /* 0x100 --> 0x200 unused */
 
@@ -325,8 +328,6 @@
 #define  MAC_MODE_TDE_ENABLE		 0x00200000
 #define  MAC_MODE_RDE_ENABLE		 0x00400000
 #define  MAC_MODE_FHDE_ENABLE		 0x00800000
-#define  MAC_MODE_APE_RX_EN		 0x08000000
-#define  MAC_MODE_APE_TX_EN		 0x10000000
 #define MAC_STATUS			0x00000404
 #define  MAC_STATUS_PCS_SYNCED		 0x00000001
 #define  MAC_STATUS_SIGNAL_DET		 0x00000002
@@ -418,7 +419,7 @@
 #define  MAC_MI_MODE_CLK_10MHZ		 0x00000001
 #define  MAC_MI_MODE_SHORT_PREAMBLE	 0x00000002
 #define  MAC_MI_MODE_AUTO_POLL		 0x00000010
-#define  MAC_MI_MODE_500KHZ_CONST	 0x00008000
+#define  MAC_MI_MODE_CORE_CLK_62MHZ	 0x00008000
 #define  MAC_MI_MODE_BASE		 0x000c0000 /* XXX magic values XXX */
 #define MAC_AUTO_POLL_STATUS		0x00000458
 #define  MAC_AUTO_POLL_ERROR		 0x00000001
@@ -454,7 +455,6 @@
 #define  RX_MODE_PROMISC		 0x00000100
 #define  RX_MODE_NO_CRC_CHECK		 0x00000200
 #define  RX_MODE_KEEP_VLAN_TAG		 0x00000400
-#define  RX_MODE_IPV6_CSUM_ENABLE	 0x01000000
 #define MAC_RX_STATUS			0x0000046c
 #define  RX_STATUS_REMOTE_TX_XOFFED	 0x00000001
 #define  RX_STATUS_XOFF_RCVD		 0x00000002
@@ -531,23 +531,7 @@
 #define MAC_SERDES_CFG			0x00000590
 #define  MAC_SERDES_CFG_EDGE_SELECT	 0x00001000
 #define MAC_SERDES_STAT			0x00000594
-/* 0x598 --> 0x5a0 unused */
-#define MAC_PHYCFG1			0x000005a0
-#define  MAC_PHYCFG1_RGMII_INT		 0x00000001
-#define  MAC_PHYCFG1_RGMII_EXT_RX_DEC	 0x02000000
-#define  MAC_PHYCFG1_RGMII_SND_STAT_EN	 0x04000000
-#define  MAC_PHYCFG1_TXC_DRV		 0x20000000
-#define MAC_PHYCFG2			0x000005a4
-#define  MAC_PHYCFG2_INBAND_ENABLE	 0x00000001
-#define MAC_EXT_RGMII_MODE		0x000005a8
-#define  MAC_RGMII_MODE_TX_ENABLE	 0x00000001
-#define  MAC_RGMII_MODE_TX_LOWPWR	 0x00000002
-#define  MAC_RGMII_MODE_TX_RESET	 0x00000004
-#define  MAC_RGMII_MODE_RX_INT_B	 0x00000100
-#define  MAC_RGMII_MODE_RX_QUALITY	 0x00000200
-#define  MAC_RGMII_MODE_RX_ACTIVITY	 0x00000400
-#define  MAC_RGMII_MODE_RX_ENG_DET	 0x00000800
-/* 0x5ac --> 0x5b0 unused */
+/* 0x598 --> 0x5b0 unused */
 #define SERDES_RX_CTRL			0x000005b0	/* 5780/5714 only */
 #define  SERDES_RX_SIG_DETECT		 0x00000400
 #define SG_DIG_CTRL			0x000005b0
@@ -566,8 +550,6 @@
 #define  SG_DIG_FIBER_MODE		 0x00008000
 #define  SG_DIG_REMOTE_FAULT_MASK	 0x00006000
 #define  SG_DIG_PAUSE_MASK		 0x00001800
-#define  SG_DIG_PAUSE_CAP		 0x00000800
-#define  SG_DIG_ASYM_PAUSE		 0x00001000
 #define  SG_DIG_GBIC_ENABLE		 0x00000400
 #define  SG_DIG_CHECK_END_ENABLE	 0x00000200
 #define  SG_DIG_SGMII_AUTONEG_TIMER	 0x00000100
@@ -579,11 +561,6 @@
 #define  SG_DIG_AUTONEG_LOW_ENABLE	 0x00000004
 #define  SG_DIG_REMOTE_LOOPBACK		 0x00000002
 #define  SG_DIG_LOOPBACK		 0x00000001
-#define  SG_DIG_COMMON_SETUP (SG_DIG_CRC16_CLEAR_N | \
-			      SG_DIG_LOCAL_DUPLEX_STATUS | \
-			      SG_DIG_LOCAL_LINK_STATUS | \
-			      (0x2 << SG_DIG_SPEED_STATUS_SHIFT) | \
-			      SG_DIG_FIBER_MODE | SG_DIG_GBIC_ENABLE)
 #define SG_DIG_STATUS			0x000005b4
 #define  SG_DIG_CRC16_BUS_MASK		 0xffff0000
 #define  SG_DIG_PARTNER_FAULT_MASK	 0x00600000 /* If !MRADV_CRC16_SELECT */
@@ -665,8 +642,7 @@
 #define  SNDDATAI_SCTRL_FORCE_ZERO	 0x00000010
 #define SNDDATAI_STATSENAB		0x00000c0c
 #define SNDDATAI_STATSINCMASK		0x00000c10
-#define ISO_PKT_TX			0x00000c20
-/* 0xc24 --> 0xc80 unused */
+/* 0xc14 --> 0xc80 unused */
 #define SNDDATAI_COS_CNT_0		0x00000c80
 #define SNDDATAI_COS_CNT_1		0x00000c84
 #define SNDDATAI_COS_CNT_2		0x00000c88
@@ -697,7 +673,6 @@
 #define SNDDATAC_MODE			0x00001000
 #define  SNDDATAC_MODE_RESET		 0x00000001
 #define  SNDDATAC_MODE_ENABLE		 0x00000002
-#define  SNDDATAC_MODE_CDELAY		 0x00000010
 /* 0x1004 --> 0x1400 unused */
 
 /* Send BD ring selector */
@@ -782,7 +757,6 @@
 #define  RCVLPC_STATSCTRL_ENABLE	 0x00000001
 #define  RCVLPC_STATSCTRL_FASTUPD	 0x00000002
 #define RCVLPC_STATS_ENABLE		0x00002018
-#define  RCVLPC_STATSENAB_DACK_FIX	 0x00040000
 #define  RCVLPC_STATSENAB_LNGBRST_RFIX	 0x00400000
 #define RCVLPC_STATS_INCMASK		0x0000201c
 /* 0x2020 --> 0x2100 unused */
@@ -880,45 +854,7 @@
 #define  RCVLSC_MODE_ATTN_ENABLE	 0x00000004
 #define RCVLSC_STATUS			0x00003404
 #define  RCVLSC_STATUS_ERROR_ATTN	 0x00000004
-/* 0x3408 --> 0x3600 unused */
-
-/* CPMU registers */
-#define TG3_CPMU_CTRL			0x00003600
-#define  CPMU_CTRL_LINK_IDLE_MODE	 0x00000200
-#define  CPMU_CTRL_LINK_AWARE_MODE	 0x00000400
-#define  CPMU_CTRL_LINK_SPEED_MODE	 0x00004000
-#define  CPMU_CTRL_GPHY_10MB_RXONLY	 0x00010000
-#define TG3_CPMU_LSPD_10MB_CLK		0x00003604
-#define  CPMU_LSPD_10MB_MACCLK_MASK	 0x001f0000
-#define  CPMU_LSPD_10MB_MACCLK_6_25	 0x00130000
-/* 0x3608 --> 0x360c unused */
-
-#define TG3_CPMU_LSPD_1000MB_CLK	0x0000360c
-#define  CPMU_LSPD_1000MB_MACCLK_62_5	 0x00000000
-#define  CPMU_LSPD_1000MB_MACCLK_12_5	 0x00110000
-#define  CPMU_LSPD_1000MB_MACCLK_MASK	 0x001f0000
-#define TG3_CPMU_LNK_AWARE_PWRMD	0x00003610
-#define  CPMU_LNK_AWARE_MACCLK_MASK	 0x001f0000
-#define  CPMU_LNK_AWARE_MACCLK_6_25	 0x00130000
-/* 0x3614 --> 0x361c unused */
-
-#define TG3_CPMU_HST_ACC		0x0000361c
-#define  CPMU_HST_ACC_MACCLK_MASK	 0x001f0000
-#define  CPMU_HST_ACC_MACCLK_6_25	 0x00130000
-/* 0x3620 --> 0x3630 unused */
-
-#define TG3_CPMU_CLCK_STAT		0x00003630
-#define  CPMU_CLCK_STAT_MAC_CLCK_MASK	 0x001f0000
-#define  CPMU_CLCK_STAT_MAC_CLCK_62_5	 0x00000000
-#define  CPMU_CLCK_STAT_MAC_CLCK_12_5	 0x00110000
-#define  CPMU_CLCK_STAT_MAC_CLCK_6_25	 0x00130000
-/* 0x3634 --> 0x365c unused */
-
-#define TG3_CPMU_MUTEX_REQ		0x0000365c
-#define  CPMU_MUTEX_REQ_DRIVER		 0x00001000
-#define TG3_CPMU_MUTEX_GNT		0x00003660
-#define  CPMU_MUTEX_GNT_DRIVER		 0x00001000
-/* 0x3664 --> 0x3800 unused */
+/* 0x3408 --> 0x3800 unused */
 
 /* Mbuf cluster free registers */
 #define MBFREE_MODE			0x00003800
@@ -1056,13 +992,11 @@
 #define BUFMGR_MB_MACRX_LOW_WATER	0x00004414
 #define  DEFAULT_MB_MACRX_LOW_WATER	  0x00000020
 #define  DEFAULT_MB_MACRX_LOW_WATER_5705  0x00000010
-#define  DEFAULT_MB_MACRX_LOW_WATER_5906  0x00000004
 #define  DEFAULT_MB_MACRX_LOW_WATER_JUMBO 0x00000098
 #define  DEFAULT_MB_MACRX_LOW_WATER_JUMBO_5780 0x0000004b
 #define BUFMGR_MB_HIGH_WATER		0x00004418
 #define  DEFAULT_MB_HIGH_WATER		 0x00000060
 #define  DEFAULT_MB_HIGH_WATER_5705	 0x00000060
-#define  DEFAULT_MB_HIGH_WATER_5906	 0x00000010
 #define  DEFAULT_MB_HIGH_WATER_JUMBO	 0x0000017c
 #define  DEFAULT_MB_HIGH_WATER_JUMBO_5780 0x00000096
 #define BUFMGR_RX_MB_ALLOC_REQ		0x0000441c
@@ -1098,10 +1032,7 @@
 #define  RDMAC_MODE_FIFOOREAD_ENAB	 0x00000100
 #define  RDMAC_MODE_LNGREAD_ENAB	 0x00000200
 #define  RDMAC_MODE_SPLIT_ENABLE	 0x00000800
-#define  RDMAC_MODE_BD_SBD_CRPT_ENAB	 0x00000800
 #define  RDMAC_MODE_SPLIT_RESET		 0x00001000
-#define  RDMAC_MODE_MBUF_RBD_CRPT_ENAB	 0x00001000
-#define  RDMAC_MODE_MBUF_SBD_CRPT_ENAB	 0x00002000
 #define  RDMAC_MODE_FIFO_SIZE_128	 0x00020000
 #define  RDMAC_MODE_FIFO_LONG_BURST	 0x00030000
 #define RDMAC_STATUS			0x00004804
@@ -1128,7 +1059,6 @@
 #define  WDMAC_MODE_FIFOOREAD_ENAB	 0x00000100
 #define  WDMAC_MODE_LNGREAD_ENAB	 0x00000200
 #define  WDMAC_MODE_RX_ACCEL	 	 0x00000400
-#define  WDMAC_MODE_STATUS_TAG_FIX	 0x20000000
 #define WDMAC_STATUS			0x00004c04
 #define  WDMAC_STATUS_TGTABORT		 0x00000004
 #define  WDMAC_STATUS_MSTABORT		 0x00000008
@@ -1203,17 +1133,7 @@
 #define TX_CPU_STATE			0x00005404
 #define TX_CPU_PGMCTR			0x0000541c
 
-#define VCPU_STATUS			0x00005100
-#define  VCPU_STATUS_INIT_DONE		 0x04000000
-#define  VCPU_STATUS_DRV_RESET		 0x08000000
-
-#define VCPU_CFGSHDW			0x00005104
-#define  VCPU_CFGSHDW_WOL_ENABLE	 0x00000001
-#define  VCPU_CFGSHDW_WOL_MAGPKT	 0x00000004
-#define  VCPU_CFGSHDW_ASPM_DBNC		 0x00001000
-
 /* Mailboxes */
-#define GRCMBOX_BASE			0x00005600
 #define GRCMBOX_INTERRUPT_0		0x00005800 /* 64-bit */
 #define GRCMBOX_INTERRUPT_1		0x00005808 /* 64-bit */
 #define GRCMBOX_INTERRUPT_2		0x00005810 /* 64-bit */
@@ -1413,14 +1333,12 @@
 #define  GRC_MISC_CFG_BOARD_ID_5788	0x00010000
 #define  GRC_MISC_CFG_BOARD_ID_5788M	0x00018000
 #define  GRC_MISC_CFG_BOARD_ID_AC91002A1 0x00018000
-#define  GRC_MISC_CFG_EPHY_IDDQ		0x00200000
 #define  GRC_MISC_CFG_KEEP_GPHY_POWER	0x04000000
 #define GRC_LOCAL_CTRL			0x00006808
 #define  GRC_LCLCTRL_INT_ACTIVE		0x00000001
 #define  GRC_LCLCTRL_CLEARINT		0x00000002
 #define  GRC_LCLCTRL_SETINT		0x00000004
 #define  GRC_LCLCTRL_INT_ON_ATTN	0x00000008
-#define  GRC_LCLCTRL_GPIO_UART_SEL	0x00000010	/* 5755 only */
 #define  GRC_LCLCTRL_USE_SIG_DETECT	0x00000010	/* 5714/5780 only */
 #define  GRC_LCLCTRL_USE_EXT_SIG_DETECT	0x00000020	/* 5714/5780 only */
 #define  GRC_LCLCTRL_GPIO_INPUT3	0x00000020
@@ -1449,7 +1367,6 @@
 #define  GRC_LCLCTRL_AUTO_SEEPROM	0x01000000
 #define GRC_TIMER			0x0000680c
 #define GRC_RX_CPU_EVENT		0x00006810
-#define  GRC_RX_CPU_DRIVER_EVENT	0x00004000
 #define GRC_RX_TIMER_REF		0x00006814
 #define GRC_RX_CPU_SEM			0x00006818
 #define GRC_REMOTE_RX_CPU_ATTN		0x0000681c
@@ -1475,11 +1392,7 @@
 #define GRC_EEPROM_CTRL			0x00006840
 #define GRC_MDI_CTRL			0x00006844
 #define GRC_SEEPROM_DELAY		0x00006848
-/* 0x684c --> 0x6890 unused */
-#define GRC_VCPU_EXT_CTRL		0x00006890
-#define GRC_VCPU_EXT_CTRL_HALT_CPU	 0x00400000
-#define GRC_VCPU_EXT_CTRL_DISABLE_WOL	 0x20000000
-#define GRC_FASTBOOT_PC			0x00006894	/* 5752, 5755, 5787 */
+/* 0x684c --> 0x6c00 unused */
 
 /* 0x6c00 --> 0x7000 unused */
 
@@ -1523,33 +1436,6 @@
 #define  FLASH_5752VENDOR_ST_M45PE10	 0x02400000
 #define  FLASH_5752VENDOR_ST_M45PE20	 0x02400002
 #define  FLASH_5752VENDOR_ST_M45PE40	 0x02400001
-#define  FLASH_5755VENDOR_ATMEL_FLASH_1	 0x03400001
-#define  FLASH_5755VENDOR_ATMEL_FLASH_2	 0x03400002
-#define  FLASH_5755VENDOR_ATMEL_FLASH_3	 0x03400000
-#define  FLASH_5755VENDOR_ATMEL_FLASH_4	 0x00000003
-#define  FLASH_5755VENDOR_ATMEL_FLASH_5	 0x02000003
-#define  FLASH_5755VENDOR_ATMEL_EEPROM_64KHZ	 0x03c00003
-#define  FLASH_5755VENDOR_ATMEL_EEPROM_376KHZ	 0x03c00002
-#define  FLASH_5787VENDOR_ATMEL_EEPROM_64KHZ	 0x03000003
-#define  FLASH_5787VENDOR_ATMEL_EEPROM_376KHZ	 0x03000002
-#define  FLASH_5787VENDOR_MICRO_EEPROM_64KHZ	 0x03000000
-#define  FLASH_5787VENDOR_MICRO_EEPROM_376KHZ	 0x02000000
-#define  FLASH_5761VENDOR_ATMEL_MDB021D	 0x00800003
-#define  FLASH_5761VENDOR_ATMEL_MDB041D	 0x00800000
-#define  FLASH_5761VENDOR_ATMEL_MDB081D	 0x00800002
-#define  FLASH_5761VENDOR_ATMEL_MDB161D	 0x00800001
-#define  FLASH_5761VENDOR_ATMEL_ADB021D	 0x00000003
-#define  FLASH_5761VENDOR_ATMEL_ADB041D	 0x00000000
-#define  FLASH_5761VENDOR_ATMEL_ADB081D	 0x00000002
-#define  FLASH_5761VENDOR_ATMEL_ADB161D	 0x00000001
-#define  FLASH_5761VENDOR_ST_M_M45PE20	 0x02800001
-#define  FLASH_5761VENDOR_ST_M_M45PE40	 0x02800000
-#define  FLASH_5761VENDOR_ST_M_M45PE80	 0x02800002
-#define  FLASH_5761VENDOR_ST_M_M45PE16	 0x02800003
-#define  FLASH_5761VENDOR_ST_A_M45PE20	 0x02000001
-#define  FLASH_5761VENDOR_ST_A_M45PE40	 0x02000000
-#define  FLASH_5761VENDOR_ST_A_M45PE80	 0x02000002
-#define  FLASH_5761VENDOR_ST_A_M45PE16	 0x02000003
 #define  NVRAM_CFG1_5752PAGE_SIZE_MASK	 0x70000000
 #define  FLASH_5752PAGE_SIZE_256	 0x00000000
 #define  FLASH_5752PAGE_SIZE_512	 0x10000000
@@ -1580,74 +1466,11 @@
 #define  ACCESS_ENABLE			 0x00000001
 #define  ACCESS_WR_ENABLE		 0x00000002
 #define NVRAM_WRITE1			0x00007028
-/* 0x702c unused */
+/* 0x702c --> 0x7400 unused */
 
-#define NVRAM_ADDR_LOCKOUT		0x00007030
-/* 0x7034 --> 0x7500 unused */
-
-#define OTP_MODE			0x00007500
-#define OTP_MODE_OTP_THRU_GRC		 0x00000001
-#define OTP_CTRL			0x00007504
-#define OTP_CTRL_OTP_PROG_ENABLE	 0x00200000
-#define OTP_CTRL_OTP_CMD_READ		 0x00000000
-#define OTP_CTRL_OTP_CMD_INIT		 0x00000008
-#define OTP_CTRL_OTP_CMD_START		 0x00000001
-#define OTP_STATUS			0x00007508
-#define OTP_STATUS_CMD_DONE		 0x00000001
-#define OTP_ADDRESS			0x0000750c
-#define OTP_ADDRESS_MAGIC1		 0x000000a0
-#define OTP_ADDRESS_MAGIC2		 0x00000080
-/* 0x7510 unused */
-
-#define OTP_READ_DATA			0x00007514
-/* 0x7518 --> 0x7c04 unused */
-
-#define PCIE_TRANSACTION_CFG		0x00007c04
-#define PCIE_TRANS_CFG_1SHOT_MSI	 0x20000000
-#define PCIE_TRANS_CFG_LOM		 0x00000020
-
-#define PCIE_PWR_MGMT_THRESH		0x00007d28
-#define PCIE_PWR_MGMT_L1_THRESH_MSK	 0x0000ff00
-
-
-/* OTP bit definitions */
-#define TG3_OTP_AGCTGT_MASK		0x000000e0
-#define TG3_OTP_AGCTGT_SHIFT		1
-#define TG3_OTP_HPFFLTR_MASK		0x00000300
-#define TG3_OTP_HPFFLTR_SHIFT		1
-#define TG3_OTP_HPFOVER_MASK		0x00000400
-#define TG3_OTP_HPFOVER_SHIFT		1
-#define TG3_OTP_LPFDIS_MASK		0x00000800
-#define TG3_OTP_LPFDIS_SHIFT		11
-#define TG3_OTP_VDAC_MASK		0xff000000
-#define TG3_OTP_VDAC_SHIFT		24
-#define TG3_OTP_10BTAMP_MASK		0x0000f000
-#define TG3_OTP_10BTAMP_SHIFT		8
-#define TG3_OTP_ROFF_MASK		0x00e00000
-#define TG3_OTP_ROFF_SHIFT		11
-#define TG3_OTP_RCOFF_MASK		0x001c0000
-#define TG3_OTP_RCOFF_SHIFT		16
-
-#define TG3_OTP_DEFAULT			0x286c1640
-
+/* 0x7400 --> 0x8000 unused */
 
 #define TG3_EEPROM_MAGIC		0x669955aa
-#define TG3_EEPROM_MAGIC_FW		0xa5000000
-#define TG3_EEPROM_MAGIC_FW_MSK		0xff000000
-#define TG3_EEPROM_SB_FORMAT_MASK	0x00e00000
-#define TG3_EEPROM_SB_FORMAT_1		0x00200000
-#define TG3_EEPROM_SB_REVISION_MASK	0x001f0000
-#define TG3_EEPROM_SB_REVISION_0	0x00000000
-#define TG3_EEPROM_SB_REVISION_2	0x00020000
-#define TG3_EEPROM_SB_REVISION_3	0x00030000
-#define TG3_EEPROM_MAGIC_HW		0xabcd
-#define TG3_EEPROM_MAGIC_HW_MSK		0xffff
-
-#define TG3_NVM_DIR_START		0x18
-#define TG3_NVM_DIR_END			0x78
-#define TG3_NVM_DIRENT_SIZE		0xc
-#define TG3_NVM_DIRTYPE_SHIFT		24
-#define TG3_NVM_DIRTYPE_ASFINI		1
 
 /* 32K Window into NIC internal memory */
 #define NIC_SRAM_WIN_BASE		0x00008000
@@ -1681,7 +1504,6 @@
 #define  NIC_SRAM_DATA_CFG_MINI_PCI		 0x00001000
 #define  NIC_SRAM_DATA_CFG_FIBER_WOL		 0x00004000
 #define  NIC_SRAM_DATA_CFG_NO_GPIO2		 0x00100000
-#define  NIC_SRAM_DATA_CFG_APE_ENABLE		 0x00200000
 
 #define NIC_SRAM_DATA_VER			0x00000b5c
 #define  NIC_SRAM_DATA_VER_SHIFT		 16
@@ -1697,9 +1519,7 @@
 #define  FWCMD_NICDRV_IPV6ADDR_CHG	 0x00000004
 #define  FWCMD_NICDRV_FIX_DMAR		 0x00000005
 #define  FWCMD_NICDRV_FIX_DMAW		 0x00000006
-#define  FWCMD_NICDRV_LINK_UPDATE	 0x0000000c
 #define  FWCMD_NICDRV_ALIVE2		 0x0000000d
-#define  FWCMD_NICDRV_ALIVE3		 0x0000000e
 #define NIC_SRAM_FW_CMD_LEN_MBOX	0x00000b7c
 #define NIC_SRAM_FW_CMD_DATA_MBOX	0x00000b80
 #define NIC_SRAM_FW_ASF_STATUS_MBOX	0x00000c00
@@ -1729,15 +1549,6 @@
 #define  SHASTA_EXT_LED_SHARED		 0x00008000
 #define  SHASTA_EXT_LED_MAC		 0x00010000
 #define  SHASTA_EXT_LED_COMBO		 0x00018000
-
-#define NIC_SRAM_DATA_CFG_3		0x00000d3c
-#define  NIC_SRAM_ASPM_DEBOUNCE		 0x00000002
-
-#define NIC_SRAM_DATA_CFG_4		0x00000d60
-#define  NIC_SRAM_GMII_MODE		 0x00000002
-#define  NIC_SRAM_RGMII_STD_IBND_DISABLE 0x00000004
-#define  NIC_SRAM_RGMII_EXT_IBND_RX_EN	 0x00000008
-#define  NIC_SRAM_RGMII_EXT_IBND_TX_EN	 0x00000010
 
 #define NIC_SRAM_RX_MINI_BUFFER_DESC	0x00001000
 
@@ -1775,31 +1586,9 @@
 
 #define MII_TG3_DSP_RW_PORT		0x15 /* DSP coefficient read/write port */
 
-#define MII_TG3_EPHY_PTEST		0x17 /* 5906 PHY register */
 #define MII_TG3_DSP_ADDRESS		0x17 /* DSP address register */
 
-#define MII_TG3_DSP_TAP1		0x0001
-#define  MII_TG3_DSP_TAP1_AGCTGT_DFLT	0x0007
-#define MII_TG3_DSP_AADJ1CH0		0x001f
-#define MII_TG3_DSP_AADJ1CH3		0x601f
-#define  MII_TG3_DSP_AADJ1CH3_ADCCKADJ	0x0002
-#define MII_TG3_DSP_EXP8		0x0708
-#define  MII_TG3_DSP_EXP8_REJ2MHz	0x0001
-#define  MII_TG3_DSP_EXP8_AEDW		0x0200
-#define MII_TG3_DSP_EXP75		0x0f75
-#define MII_TG3_DSP_EXP96		0x0f96
-#define MII_TG3_DSP_EXP97		0x0f97
-
 #define MII_TG3_AUX_CTRL		0x18 /* auxilliary control register */
-
-#define MII_TG3_AUXCTL_MISC_WREN	0x8000
-#define MII_TG3_AUXCTL_MISC_FORCE_AMDIX	0x0200
-#define MII_TG3_AUXCTL_MISC_RDSEL_MISC	0x7000
-#define MII_TG3_AUXCTL_SHDWSEL_MISC	0x0007
-
-#define MII_TG3_AUXCTL_ACTL_SMDSP_ENA	0x0800
-#define MII_TG3_AUXCTL_ACTL_TX_6DB	0x0400
-#define MII_TG3_AUXCTL_SHDWSEL_AUXCTL	0x0000
 
 #define MII_TG3_AUX_STAT		0x19 /* auxilliary status register */
 #define MII_TG3_AUX_STAT_LPASS		0x0004
@@ -1811,91 +1600,15 @@
 #define MII_TG3_AUX_STAT_100FULL	0x0500
 #define MII_TG3_AUX_STAT_1000HALF	0x0600
 #define MII_TG3_AUX_STAT_1000FULL	0x0700
-#define MII_TG3_AUX_STAT_100		0x0008
-#define MII_TG3_AUX_STAT_FULL		0x0001
 
 #define MII_TG3_ISTAT			0x1a /* IRQ status register */
 #define MII_TG3_IMASK			0x1b /* IRQ mask register */
-
-#define MII_TG3_MISC_SHDW		0x1c
-#define MII_TG3_MISC_SHDW_WREN		0x8000
-#define MII_TG3_MISC_SHDW_APD_SEL	0x2800
-
-#define MII_TG3_MISC_SHDW_APD_WKTM_84MS	0x0001
 
 /* ISTAT/IMASK event bits */
 #define MII_TG3_INT_LINKCHG		0x0002
 #define MII_TG3_INT_SPEEDCHG		0x0004
 #define MII_TG3_INT_DUPLEXCHG		0x0008
 #define MII_TG3_INT_ANEG_PAGE_RX	0x0400
-
-#define MII_TG3_MISC_SHDW		0x1c
-#define MII_TG3_MISC_SHDW_WREN		0x8000
-#define MII_TG3_MISC_SHDW_SCR5_SEL	0x1400
-#define MII_TG3_MISC_SHDW_APD_SEL	0x2800
-
-#define MII_TG3_MISC_SHDW_SCR5_C125OE	0x0001
-#define MII_TG3_MISC_SHDW_SCR5_DLLAPD	0x0002
-#define MII_TG3_MISC_SHDW_SCR5_SDTL	0x0004
-#define MII_TG3_MISC_SHDW_SCR5_DLPTLM	0x0008
-#define MII_TG3_MISC_SHDW_SCR5_LPED	0x0010
-
-#define MII_TG3_MISC_SHDW_APD_WKTM_84MS	0x0001
-#define MII_TG3_MISC_SHDW_APD_ENABLE	0x0020
-
-#define MII_TG3_EPHY_TEST		0x1f /* 5906 PHY register */
-#define MII_TG3_EPHY_SHADOW_EN		0x80
-
-#define MII_TG3_EPHYTST_MISCCTRL	0x10 /* 5906 EPHY misc ctrl shadow register */
-#define MII_TG3_EPHYTST_MISCCTRL_MDIX	0x4000
-
-#define MII_TG3_TEST1			0x1e
-#define MII_TG3_TEST1_TRIM_EN		0x0010
-#define MII_TG3_TEST1_CRC_EN		0x8000
-
-/* APE registers.  Accessible through BAR1 */
-#define TG3_APE_EVENT			0x000c
-#define  APE_EVENT_1			 0x00000001
-#define TG3_APE_LOCK_REQ		0x002c
-#define  APE_LOCK_REQ_DRIVER		 0x00001000
-#define TG3_APE_LOCK_GRANT		0x004c
-#define  APE_LOCK_GRANT_DRIVER		 0x00001000
-#define TG3_APE_SEG_SIG			0x4000
-#define  APE_SEG_SIG_MAGIC		 0x41504521
-
-/* APE shared memory.  Accessible through BAR1 */
-#define TG3_APE_FW_STATUS		0x400c
-#define  APE_FW_STATUS_READY		 0x00000100
-#define TG3_APE_HOST_SEG_SIG		0x4200
-#define  APE_HOST_SEG_SIG_MAGIC		 0x484f5354
-#define TG3_APE_HOST_SEG_LEN		0x4204
-#define  APE_HOST_SEG_LEN_MAGIC		 0x0000001c
-#define TG3_APE_HOST_INIT_COUNT		0x4208
-#define TG3_APE_HOST_DRIVER_ID		0x420c
-#define  APE_HOST_DRIVER_ID_MAGIC	 0xf0035100
-#define TG3_APE_HOST_BEHAVIOR		0x4210
-#define  APE_HOST_BEHAV_NO_PHYLOCK	 0x00000001
-#define TG3_APE_HOST_HEARTBEAT_INT_MS	0x4214
-#define  APE_HOST_HEARTBEAT_INT_DISABLE	 0
-#define  APE_HOST_HEARTBEAT_INT_5SEC	 5000
-#define TG3_APE_HOST_HEARTBEAT_COUNT	0x4218
-
-#define TG3_APE_EVENT_STATUS		0x4300
-
-#define  APE_EVENT_STATUS_DRIVER_EVNT	 0x00000010
-#define  APE_EVENT_STATUS_STATE_CHNGE	 0x00000500
-#define  APE_EVENT_STATUS_STATE_START	 0x00010000
-#define  APE_EVENT_STATUS_STATE_UNLOAD	 0x00020000
-#define  APE_EVENT_STATUS_STATE_WOL	 0x00030000
-#define  APE_EVENT_STATUS_STATE_SUSPEND	 0x00040000
-#define  APE_EVENT_STATUS_EVENT_PENDING	 0x80000000
-
-/* APE convenience enumerations. */
-#define TG3_APE_LOCK_GRC                1
-#define TG3_APE_LOCK_MEM                4
-
-#define TG3_EEPROM_SB_F1R2_MBA_OFF	0x10
-
 
 /* There are two ways to manage the TX descriptors on the tigon3.
  * Either the descriptors are in host DMA'able memory, or they
@@ -2197,6 +1910,7 @@ struct ring_info {
 
 struct tx_ring_info {
 	struct sk_buff			*skb;
+	DECLARE_PCI_UNMAP_ADDR(mapping)
 	u32				prev_vlan_tag;
 };
 
@@ -2210,18 +1924,13 @@ struct tg3_link_config {
 	u16				speed;
 	u8				duplex;
 	u8				autoneg;
-	u8				flowctrl;
-#define TG3_FLOW_CTRL_TX		0x01
-#define TG3_FLOW_CTRL_RX		0x02
 
 	/* Describes what we actually have. */
-	u8				active_flowctrl;
-
+	u16				active_speed;
 	u8				active_duplex;
 #define SPEED_INVALID		0xffff
 #define DUPLEX_INVALID		0xff
 #define AUTONEG_INVALID		0xff
-	u16				active_speed;
 
 	/* When we go in and out of low power mode we need
 	 * to swap with this state.
@@ -2230,7 +1939,6 @@ struct tg3_link_config {
 	u16				orig_speed;
 	u8				orig_duplex;
 	u8				orig_autoneg;
-	u32				orig_advertising;
 };
 
 struct tg3_bufmgr_config {
@@ -2351,22 +2059,12 @@ struct tg3 {
 
 	/* SMP locking strategy:
 	 *
-	 * lock: Held during reset, PHY access, timer, and when
-	 *       updating tg3_flags and tg3_flags2.
+	 * lock: Held during all operations except TX packet
+	 *       processing.
 	 *
-	 * netif_tx_lock: Held during tg3_start_xmit. tg3_tx holds
-	 *                netif_tx_lock when it needs to call
-	 *                netif_wake_queue.
+	 * tx_lock: Held during tg3_start_xmit and tg3_tx
 	 *
 	 * Both of these locks are to be held with BH safety.
-	 *
-	 * Because the IRQ handler, tg3_poll, and tg3_start_xmit
-	 * are running lockless, it is necessary to completely
-	 * quiesce the chip with tg3_netif_stop and tg3_full_lock
-	 * before reconfiguring the device.
-	 *
-	 * indirect_lock: Held when accessing registers indirectly
-	 *                with IRQ disabling.
 	 */
 	spinlock_t			lock;
 	spinlock_t			indirect_lock;
@@ -2377,7 +2075,6 @@ struct tg3 {
 	void				(*write32_mbox) (struct tg3 *, u32,
 							 u32);
 	void __iomem			*regs;
-	void __iomem			*aperegs;
 	struct net_device		*dev;
 	struct pci_dev			*pdev;
 
@@ -2394,12 +2091,13 @@ struct tg3 {
 	u32				tx_cons;
 	u32				tx_pending;
 
+	spinlock_t			tx_lock;
+
 	struct tg3_tx_buffer_desc	*tx_ring;
 	struct tx_ring_info		*tx_buffers;
 	dma_addr_t			tx_desc_mapping;
 
 	/* begin "rx thread" cacheline section */
-	struct napi_struct		napi;
 	void				(*write32_rx_mbox) (struct tg3 *, u32,
 							    u32);
 	u32				rx_rcb_ptr;
@@ -2414,7 +2112,6 @@ struct tg3 {
 	struct tg3_rx_buffer_desc	*rx_std;
 	struct ring_info		*rx_std_buffers;
 	dma_addr_t			rx_std_mapping;
-	u32				rx_std_max_post;
 
 	struct tg3_rx_buffer_desc	*rx_jumbo;
 	struct ring_info		*rx_jumbo_buffers;
@@ -2431,10 +2128,7 @@ struct tg3 {
 	struct tg3_ethtool_stats	estats;
 	struct tg3_ethtool_stats	estats_prev;
 
-	union {
 	unsigned long			phy_crc_errors;
-	unsigned long			last_event_jiffies;
-	};
 
 	u32				rx_offset;
 	u32				tg3_flags;
@@ -2444,33 +2138,37 @@ struct tg3 {
 #define TG3_FLAG_USE_LINKCHG_REG	0x00000008
 #define TG3_FLAG_USE_MI_INTERRUPT	0x00000010
 #define TG3_FLAG_ENABLE_ASF		0x00000020
-#define TG3_FLAG_ASPM_WORKAROUND	0x00000040
+#define TG3_FLAG_5701_REG_WRITE_BUG	0x00000040
 #define TG3_FLAG_POLL_SERDES		0x00000080
+#if defined(CONFIG_X86)
 #define TG3_FLAG_MBOX_WRITE_REORDER	0x00000100
+#else
+#define TG3_FLAG_MBOX_WRITE_REORDER	0	/* disables code too */
+#endif
 #define TG3_FLAG_PCIX_TARGET_HWBUG	0x00000200
 #define TG3_FLAG_WOL_SPEED_100MB	0x00000400
 #define TG3_FLAG_WOL_ENABLE		0x00000800
 #define TG3_FLAG_EEPROM_WRITE_PROT	0x00001000
 #define TG3_FLAG_NVRAM			0x00002000
 #define TG3_FLAG_NVRAM_BUFFERED		0x00004000
+#define TG3_FLAG_RX_PAUSE		0x00008000
+#define TG3_FLAG_TX_PAUSE		0x00010000
 #define TG3_FLAG_PCIX_MODE		0x00020000
 #define TG3_FLAG_PCI_HIGH_SPEED		0x00040000
 #define TG3_FLAG_PCI_32BIT		0x00080000
-#define TG3_FLAG_SRAM_USE_CONFIG	0x00100000
-#define TG3_FLAG_TX_RECOVERY_PENDING	0x00200000
-#define TG3_FLAG_WOL_CAP		0x00400000
+#define TG3_FLAG_NO_TX_PSEUDO_CSUM	0x00100000
+#define TG3_FLAG_NO_RX_PSEUDO_CSUM	0x00200000
+#define TG3_FLAG_SERDES_WOL_CAP		0x00400000
 #define TG3_FLAG_JUMBO_RING_ENABLE	0x00800000
 #define TG3_FLAG_10_100_ONLY		0x01000000
 #define TG3_FLAG_PAUSE_AUTONEG		0x02000000
-#define TG3_FLAG_CPMU_PRESENT		0x04000000
-#define TG3_FLAG_40BIT_DMA_BUG		0x08000000
 #define TG3_FLAG_BROKEN_CHECKSUMS	0x10000000
-#define TG3_FLAG_SUPPORT_MSI		0x20000000
-#define TG3_FLAG_CHIP_RESETTING		0x40000000
+#define TG3_FLAG_GOT_SERDES_FLOWCTL	0x20000000
+#define TG3_FLAG_SPLIT_MODE		0x40000000
 #define TG3_FLAG_INIT_COMPLETE		0x80000000
 	u32				tg3_flags2;
 #define TG3_FLG2_RESTART_TIMER		0x00000001
-#define TG3_FLG2_TSO_BUG		0x00000002
+#define TG3_FLG2_SUN_570X		0x00000002
 #define TG3_FLG2_NO_ETH_WIRE_SPEED	0x00000004
 #define TG3_FLG2_IS_5788		0x00000008
 #define TG3_FLG2_MAX_RXPEND_64		0x00000010
@@ -2481,11 +2179,11 @@ struct tg3 {
 #define TG3_FLG2_PCI_EXPRESS		0x00000200
 #define TG3_FLG2_ASF_NEW_HANDSHAKE	0x00000400
 #define TG3_FLG2_HW_AUTONEG		0x00000800
-#define TG3_FLG2_IS_NIC			0x00001000
+#define TG3_FLG2_PHY_JUST_INITTED	0x00001000
 #define TG3_FLG2_PHY_SERDES		0x00002000
 #define TG3_FLG2_CAPACITIVE_COUPLING	0x00004000
 #define TG3_FLG2_FLASH			0x00008000
-#define TG3_FLG2_HW_TSO_1		0x00010000
+#define TG3_FLG2_HW_TSO			0x00010000
 #define TG3_FLG2_SERDES_PREEMPHASIS	0x00020000
 #define TG3_FLG2_5705_PLUS		0x00040000
 #define TG3_FLG2_5750_PLUS		0x00080000
@@ -2498,24 +2196,9 @@ struct tg3 {
 #define TG3_FLG2_PARALLEL_DETECT	0x01000000
 #define TG3_FLG2_ICH_WORKAROUND		0x02000000
 #define TG3_FLG2_5780_CLASS		0x04000000
-#define TG3_FLG2_HW_TSO_2		0x08000000
-#define TG3_FLG2_HW_TSO			(TG3_FLG2_HW_TSO_1 | TG3_FLG2_HW_TSO_2)
-#define TG3_FLG2_1SHOT_MSI		0x10000000
-#define TG3_FLG2_PHY_JITTER_BUG		0x20000000
-#define TG3_FLG2_NO_FWARE_REPORTED	0x40000000
-#define TG3_FLG2_PHY_ADJUST_TRIM	0x80000000
-	u32				tg3_flags3;
-#define TG3_FLG3_NO_NVRAM_ADDR_TRANS	0x00000001
-#define TG3_FLG3_ENABLE_APE		0x00000002
-#define TG3_FLG3_5761_5784_AX_FIXES	0x00000004
-#define TG3_FLG3_5701_DMA_BUG		0x00000008
-#define TG3_FLG3_USE_PHYLIB		0x00000010
-#define TG3_FLG3_MDIOBUS_INITED		0x00000020
-#define TG3_FLG3_MDIOBUS_PAUSED		0x00000040
-#define TG3_FLG3_PHY_CONNECTED		0x00000080
-#define TG3_FLG3_RGMII_STD_IBND_DISABLE	0x00000100
-#define TG3_FLG3_RGMII_EXT_IBND_RX_EN	0x00000200
-#define TG3_FLG3_RGMII_EXT_IBND_TX_EN	0x00000400
+
+	u32				split_mode_max_reqs;
+#define SPLIT_MODE_5704_MAX_REQ		3
 
 	struct timer_list		timer;
 	u16				timer_counter;
@@ -2523,12 +2206,6 @@ struct tg3 {
 	u32				timer_offset;
 	u16				asf_counter;
 	u16				asf_multiplier;
-
-	/* 1 second counter for transient serdes link events */
-	u32				serdes_counter;
-#define SERDES_AN_TIMEOUT_5704S		2
-#define SERDES_PARALLEL_DET_TIMEOUT	1
-#define SERDES_AN_TIMEOUT_5714S		1
 
 	struct tg3_link_config		link_config;
 	struct tg3_bufmgr_config	bufmgr_config;
@@ -2543,10 +2220,9 @@ struct tg3 {
 	u32				grc_local_ctrl;
 	u32				dma_rwctrl;
 	u32				coalesce_mode;
-	u32				pwrmgmt_thresh;
 
 	/* PCI block */
-	u32				pci_chip_rev_id;
+	u16				pci_chip_rev_id;
 	u8				pci_cacheline_sz;
 	u8				pci_lat_timer;
 	u8				pci_hdr_type;
@@ -2554,10 +2230,6 @@ struct tg3 {
 
 	int				pm_cap;
 	int				msi_cap;
-	int				pcix_cap;
-
-	struct mii_bus			*mdio_bus;
-	int				mdio_irq[PHY_MAX_ADDR];
 
 	/* PHY info */
 	u32				phy_id;
@@ -2573,12 +2245,6 @@ struct tg3 {
 #define PHY_ID_BCM5752			0x60008100
 #define PHY_ID_BCM5714			0x60008340
 #define PHY_ID_BCM5780			0x60008350
-#define PHY_ID_BCM5755			0xbc050cc0
-#define PHY_ID_BCM5787			0xbc050ce0
-#define PHY_ID_BCM5756			0xbc050ed0
-#define PHY_ID_BCM5784			0xbc050fa0
-#define PHY_ID_BCM5761			0xbc050fd0
-#define PHY_ID_BCM5906			0xdc00ac40
 #define PHY_ID_BCM8002			0x60010140
 #define PHY_ID_INVALID			0xffffffff
 #define PHY_ID_REV_MASK			0x0000000f
@@ -2586,17 +2252,10 @@ struct tg3 {
 #define PHY_REV_BCM5401_B2		0x3
 #define PHY_REV_BCM5401_C0		0x6
 #define PHY_REV_BCM5411_X0		0x1 /* Found on Netgear GA302T */
-#define TG3_PHY_ID_BCM50610		0x143bd60
-#define TG3_PHY_ID_BCMAC131		0x143bc70
-
 
 	u32				led_ctrl;
-	u32				phy_otp;
-	u16				pci_cmd;
 
 	char				board_part_number[24];
-#define TG3_VER_SIZE 32
-	char				fw_ver[TG3_VER_SIZE];
 	u32				nic_sram_data_cfg;
 	u32				pci_clock_ctrl;
 	struct pci_dev			*pdev_peer;
@@ -2610,24 +2269,13 @@ struct tg3 {
 	 (X) == PHY_ID_BCM5703 || (X) == PHY_ID_BCM5704 || \
 	 (X) == PHY_ID_BCM5705 || (X) == PHY_ID_BCM5750 || \
 	 (X) == PHY_ID_BCM5752 || (X) == PHY_ID_BCM5714 || \
-	 (X) == PHY_ID_BCM5780 || (X) == PHY_ID_BCM5787 || \
-	 (X) == PHY_ID_BCM5755 || (X) == PHY_ID_BCM5756 || \
-	 (X) == PHY_ID_BCM5906 || (X) == PHY_ID_BCM5761 || \
-	 (X) == PHY_ID_BCM8002)
+	 (X) == PHY_ID_BCM5780 || (X) == PHY_ID_BCM8002)
 
 	struct tg3_hw_stats		*hw_stats;
 	dma_addr_t			stats_mapping;
 	struct work_struct		reset_task;
 
-	int				nvram_lock_cnt;
 	u32				nvram_size;
-#define TG3_NVRAM_SIZE_64KB		0x00010000
-#define TG3_NVRAM_SIZE_128KB		0x00020000
-#define TG3_NVRAM_SIZE_256KB		0x00040000
-#define TG3_NVRAM_SIZE_512KB		0x00080000
-#define TG3_NVRAM_SIZE_1MB		0x00100000
-#define TG3_NVRAM_SIZE_2MB		0x00200000
-
 	u32				nvram_pagesize;
 	u32				nvram_jedecnum;
 
@@ -2636,10 +2284,10 @@ struct tg3 {
 #define JEDEC_SAIFUN			0x4f
 #define JEDEC_SST			0xbf
 
-#define ATMEL_AT24C64_CHIP_SIZE		TG3_NVRAM_SIZE_64KB
+#define ATMEL_AT24C64_CHIP_SIZE		(64 * 1024)
 #define ATMEL_AT24C64_PAGE_SIZE		(32)
 
-#define ATMEL_AT24C512_CHIP_SIZE	TG3_NVRAM_SIZE_512KB
+#define ATMEL_AT24C512_CHIP_SIZE	(512 * 1024)
 #define ATMEL_AT24C512_PAGE_SIZE	(128)
 
 #define ATMEL_AT45DB0X1B_PAGE_POS	9

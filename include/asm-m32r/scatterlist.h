@@ -1,15 +1,12 @@
 #ifndef _ASM_M32R_SCATTERLIST_H
 #define _ASM_M32R_SCATTERLIST_H
 
-#include <asm/types.h>
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-m32r/scatterlist.h#1 $ */
 
 struct scatterlist {
-#ifdef CONFIG_DEBUG_SG
-    unsigned long sg_magic;
-#endif
     char *  address;    /* Location data is to be transferred to, NULL for
                          * highmem page */
-    unsigned long page_link;
+    struct page * page; /* Location for highmem page, if any */
     unsigned int offset;/* for highmem, page offset */
 
     dma_addr_t dma_address;

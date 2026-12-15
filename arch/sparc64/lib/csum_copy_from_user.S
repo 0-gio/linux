@@ -9,7 +9,7 @@
 	.align 4;		\
 99:	retl;			\
 	 mov	-1, %o0;	\
-	.section __ex_table,"a";\
+	.section __ex_table;	\
 	.align 4;		\
 	.word 98b, 99b;		\
 	.text;			\

@@ -17,7 +17,6 @@
 #include <linux/idr.h>
 #include <linux/hwmon.h>
 #include <linux/gfp.h>
-#include <linux/spinlock.h>
 
 #define HWMON_ID_PREFIX "hwmon"
 #define HWMON_ID_FORMAT HWMON_ID_PREFIX "%d"
@@ -25,64 +24,51 @@
 static struct class *hwmon_class;
 
 static DEFINE_IDR(hwmon_idr);
-static DEFINE_SPINLOCK(idr_lock);
 
 /**
- * hwmon_device_register - register w/ hwmon
+ * hwmon_device_register - register w/ hwmon sysfs class
  * @dev: the device to register
  *
- * hwmon_device_unregister() must be called when the device is no
+ * hwmon_device_unregister() must be called when the class device is no
  * longer needed.
  *
- * Returns the pointer to the new device.
+ * Returns the pointer to the new struct class device.
  */
-struct device *hwmon_device_register(struct device *dev)
+struct class_device *hwmon_device_register(struct device *dev)
 {
-	struct device *hwdev;
-	int id, err;
+	struct class_device *cdev;
+	int id;
 
-again:
-	if (unlikely(idr_pre_get(&hwmon_idr, GFP_KERNEL) == 0))
+	if (idr_pre_get(&hwmon_idr, GFP_KERNEL) == 0)
 		return ERR_PTR(-ENOMEM);
 
-	spin_lock(&idr_lock);
-	err = idr_get_new(&hwmon_idr, NULL, &id);
-	spin_unlock(&idr_lock);
-
-	if (unlikely(err == -EAGAIN))
-		goto again;
-	else if (unlikely(err))
-		return ERR_PTR(err);
+	if (idr_get_new(&hwmon_idr, NULL, &id) < 0)
+		return ERR_PTR(-ENOMEM);
 
 	id = id & MAX_ID_MASK;
-	hwdev = device_create(hwmon_class, dev, MKDEV(0, 0), NULL,
-			      HWMON_ID_FORMAT, id);
+	cdev = class_device_create(hwmon_class, NULL, MKDEV(0,0), dev,
+					HWMON_ID_FORMAT, id);
 
-	if (IS_ERR(hwdev)) {
-		spin_lock(&idr_lock);
+	if (IS_ERR(cdev))
 		idr_remove(&hwmon_idr, id);
-		spin_unlock(&idr_lock);
-	}
 
-	return hwdev;
+	return cdev;
 }
 
 /**
  * hwmon_device_unregister - removes the previously registered class device
  *
- * @dev: the class device to destroy
+ * @cdev: the class device to destroy
  */
-void hwmon_device_unregister(struct device *dev)
+void hwmon_device_unregister(struct class_device *cdev)
 {
 	int id;
 
-	if (likely(sscanf(dev->bus_id, HWMON_ID_FORMAT, &id) == 1)) {
-		device_unregister(dev);
-		spin_lock(&idr_lock);
+	if (sscanf(cdev->class_id, HWMON_ID_FORMAT, &id) == 1) {
+		class_device_unregister(cdev);
 		idr_remove(&hwmon_idr, id);
-		spin_unlock(&idr_lock);
 	} else
-		dev_dbg(dev->parent,
+		dev_dbg(cdev->dev,
 			"hwmon_device_unregister() failed: bad class ID!\n");
 }
 
@@ -101,7 +87,7 @@ static void __exit hwmon_exit(void)
 	class_destroy(hwmon_class);
 }
 
-subsys_initcall(hwmon_init);
+module_init(hwmon_init);
 module_exit(hwmon_exit);
 
 EXPORT_SYMBOL_GPL(hwmon_device_register);

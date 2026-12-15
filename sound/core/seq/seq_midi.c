@@ -1,7 +1,7 @@
 /*
  *   Generic MIDI synth driver for ALSA sequencer
  *   Copyright (c) 1998 by Frank van de Pol <fvdpol@coil.demon.nl>
- *                         Jaroslav Kysela <perex@perex.cz>
+ *                         Jaroslav Kysela <perex@suse.cz>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -26,12 +26,13 @@ Possible options for midisynth module:
 */
 
 
+#include <sound/driver.h>
 #include <linux/init.h>
 #include <linux/slab.h>
 #include <linux/errno.h>
 #include <linux/string.h>
 #include <linux/moduleparam.h>
-#include <linux/mutex.h>
+#include <asm/semaphore.h>
 #include <sound/core.h>
 #include <sound/rawmidi.h>
 #include <sound/seq_kernel.h>
@@ -39,7 +40,7 @@ Possible options for midisynth module:
 #include <sound/seq_midi_event.h>
 #include <sound/initval.h>
 
-MODULE_AUTHOR("Frank van de Pol <fvdpol@coil.demon.nl>, Jaroslav Kysela <perex@perex.cz>");
+MODULE_AUTHOR("Frank van de Pol <fvdpol@coil.demon.nl>, Jaroslav Kysela <perex@suse.cz>");
 MODULE_DESCRIPTION("Advanced Linux Sound Architecture sequencer MIDI synth.");
 MODULE_LICENSE("GPL");
 static int output_buffer_size = PAGE_SIZE;
@@ -50,40 +51,40 @@ module_param(input_buffer_size, int, 0644);
 MODULE_PARM_DESC(input_buffer_size, "Input buffer size in bytes.");
 
 /* data for this midi synth driver */
-struct seq_midisynth {
-	struct snd_card *card;
+typedef struct {
+	snd_card_t *card;
 	int device;
 	int subdevice;
-	struct snd_rawmidi_file input_rfile;
-	struct snd_rawmidi_file output_rfile;
+	snd_rawmidi_file_t input_rfile;
+	snd_rawmidi_file_t output_rfile;
 	int seq_client;
 	int seq_port;
-	struct snd_midi_event *parser;
-};
+	snd_midi_event_t *parser;
+} seq_midisynth_t;
 
-struct seq_midisynth_client {
+typedef struct {
 	int seq_client;
 	int num_ports;
 	int ports_per_device[SNDRV_RAWMIDI_DEVICES];
- 	struct seq_midisynth *ports[SNDRV_RAWMIDI_DEVICES];
-};
+ 	seq_midisynth_t *ports[SNDRV_RAWMIDI_DEVICES];
+} seq_midisynth_client_t;
 
-static struct seq_midisynth_client *synths[SNDRV_CARDS];
-static DEFINE_MUTEX(register_mutex);
+static seq_midisynth_client_t *synths[SNDRV_CARDS];
+static DECLARE_MUTEX(register_mutex);
 
 /* handle rawmidi input event (MIDI v1.0 stream) */
-static void snd_midi_input_event(struct snd_rawmidi_substream *substream)
+static void snd_midi_input_event(snd_rawmidi_substream_t * substream)
 {
-	struct snd_rawmidi_runtime *runtime;
-	struct seq_midisynth *msynth;
-	struct snd_seq_event ev;
+	snd_rawmidi_runtime_t *runtime;
+	seq_midisynth_t *msynth;
+	snd_seq_event_t ev;
 	char buf[16], *pbuf;
 	long res, count;
 
 	if (substream == NULL)
 		return;
 	runtime = substream->runtime;
-	msynth = runtime->private_data;
+	msynth = (seq_midisynth_t *) runtime->private_data;
 	if (msynth == NULL)
 		return;
 	memset(&ev, 0, sizeof(ev));
@@ -111,13 +112,12 @@ static void snd_midi_input_event(struct snd_rawmidi_substream *substream)
 	}
 }
 
-static int dump_midi(struct snd_rawmidi_substream *substream, const char *buf, int count)
+static int dump_midi(snd_rawmidi_substream_t *substream, const char *buf, int count)
 {
-	struct snd_rawmidi_runtime *runtime;
+	snd_rawmidi_runtime_t *runtime;
 	int tmp;
 
-	if (snd_BUG_ON(!substream || !buf))
-		return -EINVAL;
+	snd_assert(substream != NULL || buf != NULL, return -EINVAL);
 	runtime = substream->runtime;
 	if ((tmp = runtime->avail) < count) {
 		snd_printd("warning, output event was lost (count = %i, available = %i)\n", count, tmp);
@@ -128,16 +128,15 @@ static int dump_midi(struct snd_rawmidi_substream *substream, const char *buf, i
 	return 0;
 }
 
-static int event_process_midi(struct snd_seq_event *ev, int direct,
+static int event_process_midi(snd_seq_event_t * ev, int direct,
 			      void *private_data, int atomic, int hop)
 {
-	struct seq_midisynth *msynth = private_data;
+	seq_midisynth_t *msynth = (seq_midisynth_t *) private_data;
 	unsigned char msg[10];	/* buffer for constructing midi messages */
-	struct snd_rawmidi_substream *substream;
+	snd_rawmidi_substream_t *substream;
 	int len;
 
-	if (snd_BUG_ON(!msynth))
-		return -EINVAL;
+	snd_assert(msynth != NULL, return -EINVAL);
 	substream = msynth->output_rfile.output;
 	if (substream == NULL)
 		return -ENODEV;
@@ -162,8 +161,8 @@ static int event_process_midi(struct snd_seq_event *ev, int direct,
 }
 
 
-static int snd_seq_midisynth_new(struct seq_midisynth *msynth,
-				 struct snd_card *card,
+static int snd_seq_midisynth_new(seq_midisynth_t *msynth,
+				 snd_card_t *card,
 				 int device,
 				 int subdevice)
 {
@@ -176,18 +175,15 @@ static int snd_seq_midisynth_new(struct seq_midisynth *msynth,
 }
 
 /* open associated midi device for input */
-static int midisynth_subscribe(void *private_data, struct snd_seq_port_subscribe *info)
+static int midisynth_subscribe(void *private_data, snd_seq_port_subscribe_t *info)
 {
 	int err;
-	struct seq_midisynth *msynth = private_data;
-	struct snd_rawmidi_runtime *runtime;
-	struct snd_rawmidi_params params;
+	seq_midisynth_t *msynth = (seq_midisynth_t *)private_data;
+	snd_rawmidi_runtime_t *runtime;
+	snd_rawmidi_params_t params;
 
 	/* open midi port */
-	if ((err = snd_rawmidi_kernel_open(msynth->card, msynth->device,
-					   msynth->subdevice,
-					   SNDRV_RAWMIDI_LFLG_INPUT,
-					   &msynth->input_rfile)) < 0) {
+	if ((err = snd_rawmidi_kernel_open(msynth->card->number, msynth->device, msynth->subdevice, SNDRV_RAWMIDI_LFLG_INPUT, &msynth->input_rfile)) < 0) {
 		snd_printd("midi input open failed!!!\n");
 		return err;
 	}
@@ -207,29 +203,25 @@ static int midisynth_subscribe(void *private_data, struct snd_seq_port_subscribe
 }
 
 /* close associated midi device for input */
-static int midisynth_unsubscribe(void *private_data, struct snd_seq_port_subscribe *info)
+static int midisynth_unsubscribe(void *private_data, snd_seq_port_subscribe_t *info)
 {
 	int err;
-	struct seq_midisynth *msynth = private_data;
+	seq_midisynth_t *msynth = (seq_midisynth_t *)private_data;
 
-	if (snd_BUG_ON(!msynth->input_rfile.input))
-		return -EINVAL;
+	snd_assert(msynth->input_rfile.input != NULL, return -EINVAL);
 	err = snd_rawmidi_kernel_release(&msynth->input_rfile);
 	return err;
 }
 
 /* open associated midi device for output */
-static int midisynth_use(void *private_data, struct snd_seq_port_subscribe *info)
+static int midisynth_use(void *private_data, snd_seq_port_subscribe_t *info)
 {
 	int err;
-	struct seq_midisynth *msynth = private_data;
-	struct snd_rawmidi_params params;
+	seq_midisynth_t *msynth = (seq_midisynth_t *)private_data;
+	snd_rawmidi_params_t params;
 
 	/* open midi port */
-	if ((err = snd_rawmidi_kernel_open(msynth->card, msynth->device,
-					   msynth->subdevice,
-					   SNDRV_RAWMIDI_LFLG_OUTPUT,
-					   &msynth->output_rfile)) < 0) {
+	if ((err = snd_rawmidi_kernel_open(msynth->card->number, msynth->device, msynth->subdevice, SNDRV_RAWMIDI_LFLG_OUTPUT, &msynth->output_rfile)) < 0) {
 		snd_printd("midi output open failed!!!\n");
 		return err;
 	}
@@ -245,13 +237,12 @@ static int midisynth_use(void *private_data, struct snd_seq_port_subscribe *info
 }
 
 /* close associated midi device for output */
-static int midisynth_unuse(void *private_data, struct snd_seq_port_subscribe *info)
+static int midisynth_unuse(void *private_data, snd_seq_port_subscribe_t *info)
 {
-	struct seq_midisynth *msynth = private_data;
+	seq_midisynth_t *msynth = (seq_midisynth_t *)private_data;
 	unsigned char buf = 0xff; /* MIDI reset */
 
-	if (snd_BUG_ON(!msynth->output_rfile.output))
-		return -EINVAL;
+	snd_assert(msynth->output_rfile.output != NULL, return -EINVAL);
 	/* sending single MIDI reset message to shut the device up */
 	snd_rawmidi_kernel_write(msynth->output_rfile.output, &buf, 1);
 	snd_rawmidi_drain_output(msynth->output_rfile.output);
@@ -259,7 +250,7 @@ static int midisynth_unuse(void *private_data, struct snd_seq_port_subscribe *in
 }
 
 /* delete given midi synth port */
-static void snd_seq_midisynth_delete(struct seq_midisynth *msynth)
+static void snd_seq_midisynth_delete(seq_midisynth_t *msynth)
 {
 	if (msynth == NULL)
 		return;
@@ -273,24 +264,38 @@ static void snd_seq_midisynth_delete(struct seq_midisynth *msynth)
 		snd_midi_event_free(msynth->parser);
 }
 
+/* set our client name */
+static int set_client_name(seq_midisynth_client_t *client, snd_card_t *card,
+			   snd_rawmidi_info_t *rmidi)
+{
+	snd_seq_client_info_t cinfo;
+	const char *name;
+
+	memset(&cinfo, 0, sizeof(cinfo));
+	cinfo.client = client->seq_client;
+	cinfo.type = KERNEL_CLIENT;
+	name = rmidi->name[0] ? (const char *)rmidi->name : "External MIDI";
+	strlcpy(cinfo.name, name, sizeof(cinfo.name));
+	return snd_seq_kernel_client_ctl(client->seq_client, SNDRV_SEQ_IOCTL_SET_CLIENT_INFO, &cinfo);
+}
+
 /* register new midi synth port */
 static int
-snd_seq_midisynth_register_port(struct snd_seq_device *dev)
+snd_seq_midisynth_register_port(snd_seq_device_t *dev)
 {
-	struct seq_midisynth_client *client;
-	struct seq_midisynth *msynth, *ms;
-	struct snd_seq_port_info *port;
-	struct snd_rawmidi_info *info;
-	struct snd_rawmidi *rmidi = dev->private_data;
+	seq_midisynth_client_t *client;
+	seq_midisynth_t *msynth, *ms;
+	snd_seq_port_info_t *port;
+	snd_rawmidi_info_t *info;
 	int newclient = 0;
 	unsigned int p, ports;
-	struct snd_seq_port_callback pcallbacks;
-	struct snd_card *card = dev->card;
+	snd_seq_client_callback_t callbacks;
+	snd_seq_port_callback_t pcallbacks;
+	snd_card_t *card = dev->card;
 	int device = dev->device;
 	unsigned int input_count = 0, output_count = 0;
 
-	if (snd_BUG_ON(!card || device < 0 || device >= SNDRV_RAWMIDI_DEVICES))
-		return -EINVAL;
+	snd_assert(card != NULL && device >= 0 && device < SNDRV_RAWMIDI_DEVICES, return -EINVAL);
 	info = kmalloc(sizeof(*info), GFP_KERNEL);
 	if (! info)
 		return -ENOMEM;
@@ -313,29 +318,31 @@ snd_seq_midisynth_register_port(struct snd_seq_device *dev)
 	if (ports > (256 / SNDRV_RAWMIDI_DEVICES))
 		ports = 256 / SNDRV_RAWMIDI_DEVICES;
 
-	mutex_lock(&register_mutex);
+	down(&register_mutex);
 	client = synths[card->number];
 	if (client == NULL) {
 		newclient = 1;
 		client = kzalloc(sizeof(*client), GFP_KERNEL);
 		if (client == NULL) {
-			mutex_unlock(&register_mutex);
+			up(&register_mutex);
 			kfree(info);
 			return -ENOMEM;
 		}
-		client->seq_client =
-			snd_seq_create_kernel_client(
-				card, 0, "%s", card->shortname[0] ?
-				(const char *)card->shortname : "External MIDI");
+		memset(&callbacks, 0, sizeof(callbacks));
+		callbacks.private_data = client;
+		callbacks.allow_input = callbacks.allow_output = 1;
+		client->seq_client = snd_seq_create_kernel_client(card, 0, &callbacks);
 		if (client->seq_client < 0) {
 			kfree(client);
-			mutex_unlock(&register_mutex);
+			up(&register_mutex);
 			kfree(info);
 			return -ENOMEM;
 		}
-	}
+		set_client_name(client, card, info);
+	} else if (device == 0)
+		set_client_name(client, card, info); /* use the first device's name */
 
-	msynth = kcalloc(ports, sizeof(struct seq_midisynth), GFP_KERNEL);
+	msynth = kcalloc(ports, sizeof(seq_midisynth_t), GFP_KERNEL);
 	port = kmalloc(sizeof(*port), GFP_KERNEL);
 	if (msynth == NULL || port == NULL)
 		goto __nomem;
@@ -381,9 +388,7 @@ snd_seq_midisynth_register_port(struct snd_seq_device *dev)
 		if ((port->capability & (SNDRV_SEQ_PORT_CAP_WRITE|SNDRV_SEQ_PORT_CAP_READ)) == (SNDRV_SEQ_PORT_CAP_WRITE|SNDRV_SEQ_PORT_CAP_READ) &&
 		    info->flags & SNDRV_RAWMIDI_INFO_DUPLEX)
 			port->capability |= SNDRV_SEQ_PORT_CAP_DUPLEX;
-		port->type = SNDRV_SEQ_PORT_TYPE_MIDI_GENERIC
-			| SNDRV_SEQ_PORT_TYPE_HARDWARE
-			| SNDRV_SEQ_PORT_TYPE_PORT;
+		port->type = SNDRV_SEQ_PORT_TYPE_MIDI_GENERIC;
 		port->midi_channels = 16;
 		memset(&pcallbacks, 0, sizeof(pcallbacks));
 		pcallbacks.owner = THIS_MODULE;
@@ -394,8 +399,6 @@ snd_seq_midisynth_register_port(struct snd_seq_device *dev)
 		pcallbacks.unuse = midisynth_unuse;
 		pcallbacks.event_input = event_process_midi;
 		port->kernel = &pcallbacks;
-		if (rmidi->ops && rmidi->ops->get_port_info)
-			rmidi->ops->get_port_info(rmidi, p, port);
 		if (snd_seq_kernel_client_ctl(client->seq_client, SNDRV_SEQ_IOCTL_CREATE_PORT, port)<0)
 			goto __nomem;
 		ms->seq_client = client->seq_client;
@@ -406,7 +409,7 @@ snd_seq_midisynth_register_port(struct snd_seq_device *dev)
 	client->num_ports++;
 	if (newclient)
 		synths[card->number] = client;
-	mutex_unlock(&register_mutex);
+	up(&register_mutex);
 	kfree(info);
 	kfree(port);
 	return 0;	/* success */
@@ -423,23 +426,23 @@ snd_seq_midisynth_register_port(struct snd_seq_device *dev)
 	}
 	kfree(info);
 	kfree(port);
-	mutex_unlock(&register_mutex);
+	up(&register_mutex);
 	return -ENOMEM;
 }
 
 /* release midi synth port */
 static int
-snd_seq_midisynth_unregister_port(struct snd_seq_device *dev)
+snd_seq_midisynth_unregister_port(snd_seq_device_t *dev)
 {
-	struct seq_midisynth_client *client;
-	struct seq_midisynth *msynth;
-	struct snd_card *card = dev->card;
+	seq_midisynth_client_t *client;
+	seq_midisynth_t *msynth;
+	snd_card_t *card = dev->card;
 	int device = dev->device, p, ports;
 	
-	mutex_lock(&register_mutex);
+	down(&register_mutex);
 	client = synths[card->number];
 	if (client == NULL || client->ports[device] == NULL) {
-		mutex_unlock(&register_mutex);
+		up(&register_mutex);
 		return -ENODEV;
 	}
 	ports = client->ports_per_device[device];
@@ -455,14 +458,14 @@ snd_seq_midisynth_unregister_port(struct snd_seq_device *dev)
 		synths[card->number] = NULL;
 		kfree(client);
 	}
-	mutex_unlock(&register_mutex);
+	up(&register_mutex);
 	return 0;
 }
 
 
 static int __init alsa_seq_midi_init(void)
 {
-	static struct snd_seq_dev_ops ops = {
+	static snd_seq_dev_ops_t ops = {
 		snd_seq_midisynth_register_port,
 		snd_seq_midisynth_unregister_port,
 	};

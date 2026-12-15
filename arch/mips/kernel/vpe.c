@@ -13,6 +13,7 @@
  *  You should have received a copy of the GNU General Public License along
  *  with this program; if not, write to the Free Software Foundation, Inc.,
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
+ *
  */
 
 /*
@@ -26,9 +27,13 @@
  *
  * To load and run, simply cat a SP 'program file' to /dev/vpe1.
  * i.e cat spapp >/dev/vpe1.
+ *
+ * You'll need to have the following device files.
+ * mknod /dev/vpe0 c 63 0
+ * mknod /dev/vpe1 c 63 1
  */
+#include <linux/config.h>
 #include <linux/kernel.h>
-#include <linux/device.h>
 #include <linux/module.h>
 #include <linux/fs.h>
 #include <linux/init.h>
@@ -38,7 +43,6 @@
 #include <linux/vmalloc.h>
 #include <linux/elf.h>
 #include <linux/seq_file.h>
-#include <linux/smp_lock.h>
 #include <linux/syscalls.h>
 #include <linux/moduleloader.h>
 #include <linux/interrupt.h>
@@ -49,11 +53,8 @@
 #include <asm/cacheflush.h>
 #include <asm/atomic.h>
 #include <asm/cpu.h>
-#include <asm/mips_mt.h>
 #include <asm/processor.h>
 #include <asm/system.h>
-#include <asm/vpe.h>
-#include <asm/kspd.h>
 
 typedef void *vpe_handle;
 
@@ -64,18 +65,8 @@ typedef void *vpe_handle;
 /* If this is set, the section belongs in the init part of the module */
 #define INIT_OFFSET_MASK (1UL << (BITS_PER_LONG-1))
 
-/*
- * The number of TCs and VPEs physically available on the core
- */
-static int hw_tcs, hw_vpes;
 static char module_name[] = "vpe";
 static int major;
-static const int minor = 1;	/* fixed for now  */
-
-#ifdef CONFIG_MIPS_APSP_KSPD
- static struct kspd_notifications kspd_events;
-static int kspd_events_reqd = 0;
-#endif
 
 /* grab the likely amount of memory we will need. */
 #ifdef CONFIG_MIPS_VPE_LOADER_TOM
@@ -85,10 +76,7 @@ static int kspd_events_reqd = 0;
 #define P_SIZE (256 * 1024)
 #endif
 
-extern unsigned long physical_memsize;
-
 #define MAX_VPES 16
-#define VPE_PATH_MAX 256
 
 enum vpe_state {
 	VPE_STATE_UNUSED = 0,
@@ -114,8 +102,6 @@ struct vpe {
 	unsigned long len;
 	char *pbuffer;
 	unsigned long plen;
-	unsigned int uid, gid;
-	char cwd[VPE_PATH_MAX];
 
 	unsigned long __start;
 
@@ -127,74 +113,61 @@ struct vpe {
 
 	/* shared symbol address */
 	void *shared_ptr;
-
-	/* the list of who wants to know when something major happens */
-	struct list_head notify;
-
-	unsigned int ntcs;
 };
 
 struct tc {
 	enum tc_state state;
 	int index;
 
-	struct vpe *pvpe;	/* parent VPE */
-	struct list_head tc;	/* The list of TC's with this VPE */
-	struct list_head list;	/* The global list of tc's */
+	/* parent VPE */
+	struct vpe *pvpe;
+
+	/* The list of TC's with this VPE */
+	struct list_head tc;
+
+	/* The global list of tc's */
+	struct list_head list;
 };
 
-struct {
-	spinlock_t vpe_list_lock;
-	struct list_head vpe_list;	/* Virtual processing elements */
-	spinlock_t tc_list_lock;
-	struct list_head tc_list;	/* Thread contexts */
-} vpecontrol = {
-	.vpe_list_lock	= SPIN_LOCK_UNLOCKED,
-	.vpe_list	= LIST_HEAD_INIT(vpecontrol.vpe_list),
-	.tc_list_lock	= SPIN_LOCK_UNLOCKED,
-	.tc_list	= LIST_HEAD_INIT(vpecontrol.tc_list)
-};
+struct vpecontrol_ {
+	/* Virtual processing elements */
+	struct list_head vpe_list;
+
+	/* Thread contexts */
+	struct list_head tc_list;
+} vpecontrol;
 
 static void release_progmem(void *ptr);
+static void dump_vpe(struct vpe * v);
 extern void save_gp_address(unsigned int secbase, unsigned int rel);
 
 /* get the vpe associated with this minor */
 struct vpe *get_vpe(int minor)
 {
-	struct vpe *res, *v;
+	struct vpe *v;
 
-	if (!cpu_has_mipsmt)
-		return NULL;
-
-	res = NULL;
-	spin_lock(&vpecontrol.vpe_list_lock);
 	list_for_each_entry(v, &vpecontrol.vpe_list, list) {
-		if (v->minor == minor) {
-			res = v;
-			break;
-        }
+		if (v->minor == minor)
+			return v;
 	}
-	spin_unlock(&vpecontrol.vpe_list_lock);
 
-	return res;
+	printk(KERN_DEBUG "VPE: get_vpe minor %d not found\n", minor);
+	return NULL;
 }
 
 /* get the vpe associated with this minor */
 struct tc *get_tc(int index)
 {
-	struct tc *res, *t;
+	struct tc *t;
 
-    res = NULL;
-	spin_lock(&vpecontrol.tc_list_lock);
 	list_for_each_entry(t, &vpecontrol.tc_list, list) {
-		if (t->index == index) {
-            res = t;
-			break;
-        }
+		if (t->index == index)
+			return t;
 	}
-    spin_unlock(&vpecontrol.tc_list_lock);
 
-	return res;
+	printk(KERN_DEBUG "VPE: get_tc index %d not found\n", index);
+
+	return NULL;
 }
 
 struct tc *get_tc_unused(void)
@@ -206,6 +179,8 @@ struct tc *get_tc_unused(void)
 			return t;
 	}
 
+	printk(KERN_DEBUG "VPE: All TC's are in use\n");
+
 	return NULL;
 }
 
@@ -215,15 +190,13 @@ struct vpe *alloc_vpe(int minor)
 	struct vpe *v;
 
 	if ((v = kzalloc(sizeof(struct vpe), GFP_KERNEL)) == NULL) {
+		printk(KERN_WARNING "VPE: alloc_vpe no mem\n");
 		return NULL;
 	}
 
 	INIT_LIST_HEAD(&v->tc);
-    spin_lock(&vpecontrol.vpe_list_lock);
 	list_add_tail(&v->list, &vpecontrol.vpe_list);
-    spin_unlock(&vpecontrol.vpe_list_lock);
 
-	INIT_LIST_HEAD(&v->notify);
 	v->minor = minor;
 	return v;
 }
@@ -231,20 +204,19 @@ struct vpe *alloc_vpe(int minor)
 /* allocate a tc. At startup only tc0 is running, all other can be halted. */
 struct tc *alloc_tc(int index)
 {
-	struct tc *tc;
+	struct tc *t;
 
-	if ((tc = kzalloc(sizeof(struct tc), GFP_KERNEL)) == NULL)
-		goto out;
+	if ((t = kzalloc(sizeof(struct tc), GFP_KERNEL)) == NULL) {
+		printk(KERN_WARNING "VPE: alloc_tc no mem\n");
+		return NULL;
+	}
 
-	INIT_LIST_HEAD(&tc->tc);
-	tc->index = index;
+	INIT_LIST_HEAD(&t->tc);
+	list_add_tail(&t->list, &vpecontrol.tc_list);
 
-    spin_lock(&vpecontrol.tc_list_lock);
-	list_add_tail(&tc->list, &vpecontrol.tc_list);
-    spin_unlock(&vpecontrol.tc_list_lock);
+	t->index = index;
 
-out:
-	return tc;
+	return t;
 }
 
 /* clean up and free everything */
@@ -264,36 +236,32 @@ void dump_mtregs(void)
 	printk("config3 0x%lx MT %ld\n", val,
 	       (val & CONFIG3_MT) >> CONFIG3_MT_SHIFT);
 
+	val = read_c0_mvpconf0();
+	printk("mvpconf0 0x%lx, PVPE %ld PTC %ld M %ld\n", val,
+	       (val & MVPCONF0_PVPE) >> MVPCONF0_PVPE_SHIFT,
+	       val & MVPCONF0_PTC, (val & MVPCONF0_M) >> MVPCONF0_M_SHIFT);
+
 	val = read_c0_mvpcontrol();
 	printk("MVPControl 0x%lx, STLB %ld VPC %ld EVP %ld\n", val,
 	       (val & MVPCONTROL_STLB) >> MVPCONTROL_STLB_SHIFT,
 	       (val & MVPCONTROL_VPC) >> MVPCONTROL_VPC_SHIFT,
 	       (val & MVPCONTROL_EVP));
 
-	val = read_c0_mvpconf0();
-	printk("mvpconf0 0x%lx, PVPE %ld PTC %ld M %ld\n", val,
-	       (val & MVPCONF0_PVPE) >> MVPCONF0_PVPE_SHIFT,
-	       val & MVPCONF0_PTC, (val & MVPCONF0_M) >> MVPCONF0_M_SHIFT);
+	val = read_c0_vpeconf0();
+	printk("VPEConf0 0x%lx MVP %ld\n", val,
+	       (val & VPECONF0_MVP) >> VPECONF0_MVP_SHIFT);
 }
 
 /* Find some VPE program space  */
 static void *alloc_progmem(unsigned long len)
 {
-	void *addr;
-
 #ifdef CONFIG_MIPS_VPE_LOADER_TOM
-	/*
-	 * This means you must tell Linux to use less memory than you
-	 * physically have, for example by passing a mem= boot argument.
-	 */
-	addr = pfn_to_kaddr(max_low_pfn);
-	memset(addr, 0, len);
+	/* this means you must tell linux to use less memory than you physically have */
+	return pfn_to_kaddr(max_pfn);
 #else
-	/* simple grab some mem for now */
-	addr = kzalloc(len, GFP_KERNEL);
+	// simple grab some mem for now
+	return kmalloc(len, GFP_KERNEL);
 #endif
-
-	return addr;
 }
 
 static void release_progmem(void *ptr)
@@ -343,7 +311,7 @@ static void layout_sections(struct module *mod, const Elf_Ehdr * hdr,
 			    || (s->sh_flags & masks[m][1])
 			    || s->sh_entsize != ~0UL)
 				continue;
-			s->sh_entsize = get_offset((unsigned long*)&mod->core_size, s);
+			s->sh_entsize = get_offset(&mod->core_size, s);
 		}
 
 		if (m == 0)
@@ -386,9 +354,9 @@ static int apply_r_mips_gprel16(struct module *me, uint32_t *location,
 	}
 
 	if( (rel > 32768) || (rel < -32768) ) {
-		printk(KERN_DEBUG "VPE loader: apply_r_mips_gprel16: "
-		       "relative address 0x%x out of range of gp register\n",
-		       rel);
+		printk(KERN_ERR
+		       "apply_r_mips_gprel16: relative address out of range 0x%x %d\n",
+		       rel, rel);
 		return -ENOEXEC;
 	}
 
@@ -406,8 +374,8 @@ static int apply_r_mips_pc16(struct module *me, uint32_t *location,
 	rel -= 1;		// and one instruction less due to the branch delay slot.
 
 	if( (rel > 32768) || (rel < -32768) ) {
-		printk(KERN_DEBUG "VPE loader: "
- 		       "apply_r_mips_pc16: relative address out of range 0x%x\n", rel);
+		printk(KERN_ERR
+		       "apply_r_mips_pc16: relative address out of range 0x%x\n", rel);
 		return -ENOEXEC;
 	}
 
@@ -428,8 +396,7 @@ static int apply_r_mips_26(struct module *me, uint32_t *location,
 			   Elf32_Addr v)
 {
 	if (v % 4) {
-		printk(KERN_DEBUG "VPE loader: apply_r_mips_26 "
-		       " unaligned relocation\n");
+		printk(KERN_ERR "module %s: dangerous relocation mod4\n", me->name);
 		return -ENOEXEC;
 	}
 
@@ -492,12 +459,11 @@ static int apply_r_mips_lo16(struct module *me, uint32_t *location,
 			/*
 			 * The value for the HI16 had best be the same.
 			 */
- 			if (v != l->value) {
-				printk(KERN_DEBUG "VPE loader: "
-				       "apply_r_mips_lo16/hi16: \t"
-				       "inconsistent value information\n");
-				return -ENOEXEC;
+			if (v != l->value) {
+				printk("%d != %d\n", v, l->value);
+				goto out_danger;
 			}
+
 
 			/*
 			 * Do the HI16 relocation.  Note that we actually don't
@@ -534,6 +500,11 @@ static int apply_r_mips_lo16(struct module *me, uint32_t *location,
 	*location = insnlo;
 
 	return 0;
+
+out_danger:
+	printk(KERN_ERR "module %s: dangerous " "relocation\n", me->name);
+
+	return -ENOEXEC;
 }
 
 static int (*reloc_handlers[]) (struct module *me, uint32_t *location,
@@ -547,15 +518,6 @@ static int (*reloc_handlers[]) (struct module *me, uint32_t *location,
 	[R_MIPS_PC16] = apply_r_mips_pc16
 };
 
-static char *rstrs[] = {
-	[R_MIPS_NONE]	= "MIPS_NONE",
-	[R_MIPS_32]	= "MIPS_32",
-	[R_MIPS_26]	= "MIPS_26",
-	[R_MIPS_HI16]	= "MIPS_HI16",
-	[R_MIPS_LO16]	= "MIPS_LO16",
-	[R_MIPS_GPREL16] = "MIPS_GPREL16",
-	[R_MIPS_PC16] = "MIPS_PC16"
-};
 
 int apply_relocations(Elf32_Shdr *sechdrs,
 		      const char *strtab,
@@ -590,13 +552,15 @@ int apply_relocations(Elf32_Shdr *sechdrs,
 
 		res = reloc_handlers[ELF32_R_TYPE(r_info)](me, location, v);
 		if( res ) {
-			char *r = rstrs[ELF32_R_TYPE(r_info)];
-		    	printk(KERN_WARNING "VPE loader: .text+0x%x "
-			       "relocation type %s for symbol \"%s\" failed\n",
-			       rel[i].r_offset, r ? r : "UNKNOWN",
-			       strtab + sym->st_name);
-			return res;
+			printk(KERN_DEBUG
+			       "relocation error 0x%x sym refer <%s> value 0x%x "
+			       "type 0x%x r_info 0x%x\n",
+			       (unsigned int)location, strtab + sym->st_name, v,
+			       r_info, ELF32_R_TYPE(r_info));
 		}
+
+		if (res)
+			return res;
 	}
 
 	return 0;
@@ -609,8 +573,10 @@ void save_gp_address(unsigned int secbase, unsigned int rel)
 }
 /* end module-elf32.c */
 
+
+
 /* Change all symbols so that sh_value encodes the pointer directly. */
-static void simplify_symbols(Elf_Shdr * sechdrs,
+static int simplify_symbols(Elf_Shdr * sechdrs,
 			    unsigned int symindex,
 			    const char *strtab,
 			    const char *secstrings,
@@ -619,21 +585,18 @@ static void simplify_symbols(Elf_Shdr * sechdrs,
 	Elf_Sym *sym = (void *)sechdrs[symindex].sh_addr;
 	unsigned long secbase, bssbase = 0;
 	unsigned int i, n = sechdrs[symindex].sh_size / sizeof(Elf_Sym);
-	int size;
+	int ret = 0, size;
 
 	/* find the .bss section for COMMON symbols */
 	for (i = 0; i < nsecs; i++) {
-		if (strncmp(secstrings + sechdrs[i].sh_name, ".bss", 4) == 0) {
+		if (strncmp(secstrings + sechdrs[i].sh_name, ".bss", 4) == 0)
 			bssbase = sechdrs[i].sh_addr;
-			break;
-		}
 	}
 
 	for (i = 1; i < n; i++) {
 		switch (sym[i].st_shndx) {
 		case SHN_COMMON:
-			/* Allocate space for the symbol in the .bss section.
-			   st_value is currently size.
+			/* Allocate space for the symbol in the .bss section. st_value is currently size.
 			   We want it to have the address of the symbol. */
 
 			size = sym[i].st_value;
@@ -651,9 +614,11 @@ static void simplify_symbols(Elf_Shdr * sechdrs,
 			break;
 
 		case SHN_MIPS_SCOMMON:
-			printk(KERN_DEBUG "simplify_symbols: ignoring SHN_MIPS_SCOMMON "
-			       "symbol <%s> st_shndx %d\n", strtab + sym[i].st_name,
-			       sym[i].st_shndx);
+
+			printk(KERN_DEBUG
+			       "simplify_symbols: ignoring SHN_MIPS_SCOMMON symbol <%s> st_shndx %d\n",
+			       strtab + sym[i].st_name, sym[i].st_shndx);
+
 			// .sbss section
 			break;
 
@@ -667,7 +632,10 @@ static void simplify_symbols(Elf_Shdr * sechdrs,
 			sym[i].st_value += secbase;
 			break;
 		}
+
 	}
+
+	return ret;
 }
 
 #ifdef DEBUG_ELFLOADER
@@ -685,152 +653,115 @@ static void dump_elfsymbols(Elf_Shdr * sechdrs, unsigned int symindex,
 }
 #endif
 
-/* We are prepared so configure and start the VPE... */
-static int vpe_run(struct vpe * v)
+static void dump_tc(struct tc *t)
 {
-	unsigned long flags, val, dmt_flag;
-	struct vpe_notifications *n;
-	unsigned int vpeflags;
+	printk(KERN_WARNING "VPE: TC index %d TCStatus 0x%lx halt 0x%lx\n",
+	       t->index, read_tc_c0_tcstatus(), read_tc_c0_tchalt());
+	printk(KERN_WARNING "VPE: tcrestart 0x%lx\n", read_tc_c0_tcrestart());
+}
+
+static void dump_tclist(void)
+{
+	struct tc *t;
+
+	list_for_each_entry(t, &vpecontrol.tc_list, list) {
+		dump_tc(t);
+	}
+}
+
+/* We are prepared so configure and start the VPE... */
+int vpe_run(struct vpe * v)
+{
+	unsigned long val;
 	struct tc *t;
 
 	/* check we are the Master VPE */
-	local_irq_save(flags);
 	val = read_c0_vpeconf0();
 	if (!(val & VPECONF0_MVP)) {
 		printk(KERN_WARNING
-		       "VPE loader: only Master VPE's are allowed to configure MT\n");
-		local_irq_restore(flags);
-
+		       "VPE: only Master VPE's are allowed to configure MT\n");
 		return -1;
 	}
 
-	dmt_flag = dmt();
-	vpeflags = dvpe();
-
-	if (!list_empty(&v->tc)) {
-		if ((t = list_entry(v->tc.next, struct tc, tc)) == NULL) {
-			evpe(vpeflags);
-			emt(dmt_flag);
-			local_irq_restore(flags);
-
-			printk(KERN_WARNING
-			       "VPE loader: TC %d is already in use.\n",
-                               t->index);
-			return -ENOEXEC;
-		}
-	} else {
-		evpe(vpeflags);
-		emt(dmt_flag);
-		local_irq_restore(flags);
-
-		printk(KERN_WARNING
-		       "VPE loader: No TC's associated with VPE %d\n",
-		       v->minor);
-
-		return -ENOEXEC;
-	}
+	/* disable MT (using dvpe) */
+	dvpe();
 
 	/* Put MVPE's into 'configuration state' */
 	set_c0_mvpcontrol(MVPCONTROL_VPC);
 
-	settc(t->index);
-
-	/* should check it is halted, and not activated */
-	if ((read_tc_c0_tcstatus() & TCSTATUS_A) || !(read_tc_c0_tchalt() & TCHALT_H)) {
-		evpe(vpeflags);
-		emt(dmt_flag);
-		local_irq_restore(flags);
-
-		printk(KERN_WARNING "VPE loader: TC %d is already active!\n",
-		       t->index);
-
+	if (!list_empty(&v->tc)) {
+		if ((t = list_entry(v->tc.next, struct tc, tc)) == NULL) {
+			printk(KERN_WARNING "VPE: TC %d is already in use.\n",
+			       t->index);
+			return -ENOEXEC;
+		}
+	} else {
+		printk(KERN_WARNING "VPE: No TC's associated with VPE %d\n",
+		       v->minor);
 		return -ENOEXEC;
 	}
 
-	printk(KERN_WARNING "%s: tc %d start-addr %lx\n", __func__, t->index, v->__start);
+	settc(t->index);
+
+	val = read_vpe_c0_vpeconf0();
+
+	/* should check it is halted, and not activated */
+	if ((read_tc_c0_tcstatus() & TCSTATUS_A) || !(read_tc_c0_tchalt() & TCHALT_H)) {
+		printk(KERN_WARNING "VPE: TC %d is already doing something!\n",
+		       t->index);
+
+		dump_tclist();
+		return -ENOEXEC;
+	}
+
 	/* Write the address we want it to start running from in the TCPC register. */
 	write_tc_c0_tcrestart((unsigned long)v->__start);
+
+	/* write the sivc_info address to tccontext */
 	write_tc_c0_tccontext((unsigned long)0);
 
-	/*
-	 * Mark the TC as activated, not interrupt exempt and not dynamically
-	 * allocatable
-	 */
+	/* Set up the XTC bit in vpeconf0 to point at our tc */
+	write_vpe_c0_vpeconf0(read_vpe_c0_vpeconf0() | (t->index << VPECONF0_XTC_SHIFT));
+
+	/* mark the TC as activated, not interrupt exempt and not dynamically allocatable */
 	val = read_tc_c0_tcstatus();
 	val = (val & ~(TCSTATUS_DA | TCSTATUS_IXMT)) | TCSTATUS_A;
 	write_tc_c0_tcstatus(val);
-#if 0
-	settc(0);
-    __write_32bit_c0_register($1,7, (1 << 8) | (1 << 0));
-	settc(t->index);
-    __write_32bit_c0_register($1,7, (0xE << 8) | (0xE << 0));
-    set_c0_mvpcontrol(0x1 << 3);
-#endif
-	printk(KERN_WARNING "%s: tc %d tcstatus %08lx tcbind %08lx\n MVPCONTROL %08x vpeopt %08x\n",
-                                                                                         __func__,
-                                                                                         t->index,
-                                                                                         read_tc_c0_tcstatus(), 
-                                                                                         read_tc_c0_tcbind(),
-                                                                                         read_c0_mvpcontrol(),
-                                                                                         __read_32bit_c0_register($1,7));
-                                                                                         
+
 	write_tc_c0_tchalt(read_tc_c0_tchalt() & ~TCHALT_H);
+
+	/* set up VPE1 */
+	write_vpe_c0_vpecontrol(read_vpe_c0_vpecontrol() & ~VPECONTROL_TE);	// no multiple TC's
+	write_vpe_c0_vpeconf0(read_vpe_c0_vpeconf0() | VPECONF0_VPA);	// enable this VPE
 
 	/*
 	 * The sde-kit passes 'memsize' to __start in $a3, so set something
-	 * here...  Or set $a3 to zero and define DFLT_STACK_SIZE and
+	 * here...
+	 * Or set $a3 (register 7) to zero and define DFLT_STACK_SIZE and
 	 * DFLT_HEAP_SIZE when you compile your program
 	 */
-	mttgpr(6, v->ntcs);
-	mttgpr(7, physical_memsize);
 
-	/* set up VPE1 */
-	/*
-	 * bind the TC to VPE 1 as late as possible so we only have the final
-	 * VPE registers to set up, and so an EJTAG probe can trigger on it
-	 */
-	write_tc_c0_tcbind((read_tc_c0_tcbind() & ~TCBIND_CURVPE) | 1);
+	mttgpr(7, 0);
 
-	write_vpe_c0_vpeconf0(read_vpe_c0_vpeconf0() & ~(VPECONF0_VPA));
-
-	back_to_back_c0_hazard();
-
-	/* Set up the XTC bit in vpeconf0 to point at our tc */
-	write_vpe_c0_vpeconf0( (read_vpe_c0_vpeconf0() & ~(VPECONF0_XTC))
-	                      | (t->index << VPECONF0_XTC_SHIFT));
-
-	back_to_back_c0_hazard();
-
-	/* enable this VPE */
-	write_vpe_c0_vpeconf0(read_vpe_c0_vpeconf0() | VPECONF0_VPA);
+	/* set config to be the same as vpe0, particularly kseg0 coherency alg */
+	write_vpe_c0_config(read_c0_config());
 
 	/* clear out any left overs from a previous program */
-	write_vpe_c0_status(0);
 	write_vpe_c0_cause(0);
 
 	/* take system out of configuration state */
 	clear_c0_mvpcontrol(MVPCONTROL_VPC);
 
-	/*
-	 * SMTC/SMVP kernels manage VPE enable independently,
-	 * but uniprocessor kernels need to turn it on, even
-	 * if that wasn't the pre-dvpe() state.
-	 */
-#ifdef CONFIG_SMP
-	evpe(vpeflags);
-#else
-	evpe(EVPE_ENABLE);
-#endif
-	emt(dmt_flag);
-	local_irq_restore(flags);
+	/* clear interrupts enabled IE, ERL, EXL, and KSU from c0 status */
+	write_vpe_c0_status(read_vpe_c0_status() & ~(ST0_ERL | ST0_KSU | ST0_IE | ST0_EXL));
 
-	list_for_each_entry(n, &v->notify, list)
-		n->start(minor);
+	/* set it running */
+	evpe(EVPE_ENABLE);
 
 	return 0;
 }
 
-static int find_vpe_symbols(struct vpe * v, Elf_Shdr * sechdrs,
+static unsigned long find_vpe_symbols(struct vpe * v, Elf_Shdr * sechdrs,
 				      unsigned int symindex, const char *strtab,
 				      struct module *mod)
 {
@@ -847,51 +778,43 @@ static int find_vpe_symbols(struct vpe * v, Elf_Shdr * sechdrs,
 		}
 	}
 
-	if ( (v->__start == 0) || (v->shared_ptr == NULL))
-		return -1;
-
 	return 0;
 }
 
 /*
- * Allocates a VPE with some program code space(the load address), copies the
- * contents of the program (p)buffer performing relocatations/etc, free's it
- * when finished.
- */
-static int vpe_elfload(struct vpe * v)
+ * Allocates a VPE with some program code space(the load address), copies
+ * the contents of the program (p)buffer performing relocatations/etc,
+ * free's it when finished.
+*/
+int vpe_elfload(struct vpe * v)
 {
 	Elf_Ehdr *hdr;
 	Elf_Shdr *sechdrs;
 	long err = 0;
 	char *secstrings, *strtab = NULL;
-	unsigned int len, i, symindex = 0, strindex = 0, relocate = 0;
+	unsigned int len, i, symindex = 0, strindex = 0;
+
 	struct module mod;	// so we can re-use the relocations code
 
 	memset(&mod, 0, sizeof(struct module));
-	strcpy(mod.name, "VPE loader");
+	strcpy(mod.name, "VPE dummy prog module");
 
 	hdr = (Elf_Ehdr *) v->pbuffer;
 	len = v->plen;
 
 	/* Sanity checks against insmoding binaries or wrong arch,
 	   weird elf version */
-	if (memcmp(hdr->e_ident, ELFMAG, SELFMAG) != 0
-	    || (hdr->e_type != ET_REL && hdr->e_type != ET_EXEC)
-	    || !elf_check_arch(hdr)
+	if (memcmp(hdr->e_ident, ELFMAG, 4) != 0
+	    || hdr->e_type != ET_REL || !elf_check_arch(hdr)
 	    || hdr->e_shentsize != sizeof(*sechdrs)) {
 		printk(KERN_WARNING
-		       "VPE loader: program wrong arch or weird elf version\n");
+		       "VPE program, wrong arch or weird elf version\n");
 
 		return -ENOEXEC;
 	}
 
-	if (hdr->e_type == ET_REL)
-		relocate = 1;
-
 	if (len < hdr->e_shoff + hdr->e_shnum * sizeof(Elf_Shdr)) {
-		printk(KERN_ERR "VPE loader: program length %u truncated\n",
-		       len);
-
+		printk(KERN_ERR "VPE program length %u truncated\n", len);
 		return -ENOEXEC;
 	}
 
@@ -903,211 +826,159 @@ static int vpe_elfload(struct vpe * v)
 	/* And these should exist, but gcc whinges if we don't init them */
 	symindex = strindex = 0;
 
-	if (relocate) {
-		for (i = 1; i < hdr->e_shnum; i++) {
-			if (sechdrs[i].sh_type != SHT_NOBITS
-			    && len < sechdrs[i].sh_offset + sechdrs[i].sh_size) {
-				printk(KERN_ERR "VPE program length %u truncated\n",
-				       len);
-				return -ENOEXEC;
-			}
+	for (i = 1; i < hdr->e_shnum; i++) {
 
-			/* Mark all sections sh_addr with their address in the
-			   temporary image. */
-			sechdrs[i].sh_addr = (size_t) hdr + sechdrs[i].sh_offset;
-
-			/* Internal symbols and strings. */
-			if (sechdrs[i].sh_type == SHT_SYMTAB) {
-				symindex = i;
-				strindex = sechdrs[i].sh_link;
-				strtab = (char *)hdr + sechdrs[strindex].sh_offset;
-			}
-		}
-		layout_sections(&mod, hdr, sechdrs, secstrings);
-	}
-
-	v->load_addr = alloc_progmem(mod.core_size);
-	if (!v->load_addr)
-		return -ENOMEM;
-
-	pr_info("VPE loader: loading to %p %s len = %ld\n", v->load_addr, relocate ? "(relocate)" : "(fix at start-addr)", v->plen);
-
-	if (relocate) {
-		for (i = 0; i < hdr->e_shnum; i++) {
-			void *dest;
-
-			if (!(sechdrs[i].sh_flags & SHF_ALLOC))
-				continue;
-
-			dest = v->load_addr + sechdrs[i].sh_entsize;
-
-			if (sechdrs[i].sh_type != SHT_NOBITS)
-				memcpy(dest, (void *)sechdrs[i].sh_addr,
-				       sechdrs[i].sh_size);
-			/* Update sh_addr to point to copy in image. */
-			sechdrs[i].sh_addr = (unsigned long)dest;
-
-			printk(KERN_DEBUG " section sh_name %s sh_addr 0x%x\n",
-			       secstrings + sechdrs[i].sh_name, sechdrs[i].sh_addr);
-		}
-
- 		/* Fix up syms, so that st_value is a pointer to location. */
- 		simplify_symbols(sechdrs, symindex, strtab, secstrings,
- 				 hdr->e_shnum, &mod);
-
- 		/* Now do relocations. */
- 		for (i = 1; i < hdr->e_shnum; i++) {
- 			const char *strtab = (char *)sechdrs[strindex].sh_addr;
- 			unsigned int info = sechdrs[i].sh_info;
-
- 			/* Not a valid relocation section? */
- 			if (info >= hdr->e_shnum)
- 				continue;
-
- 			/* Don't bother with non-allocated sections */
- 			if (!(sechdrs[info].sh_flags & SHF_ALLOC))
- 				continue;
-
- 			if (sechdrs[i].sh_type == SHT_REL)
- 				err = apply_relocations(sechdrs, strtab, symindex, i,
- 							&mod);
- 			else if (sechdrs[i].sh_type == SHT_RELA)
- 				err = apply_relocate_add(sechdrs, strtab, symindex, i,
- 							 &mod);
- 			if (err < 0)
- 				return err;
-
-  		}
-        /* make sure it's physically written out */
-        flush_icache_range((unsigned long)v->load_addr, (unsigned long)v->load_addr + v->len);
-  	} else {
-		struct elf_phdr *phdr = (struct elf_phdr *) ((char *)hdr + hdr->e_phoff);
-
-		for (i = 0; i < hdr->e_phnum; i++) {
-			if (phdr->p_type == PT_LOAD) {
-				memcpy((void *)phdr->p_paddr,
-				       (char *)hdr + phdr->p_offset,
-				       phdr->p_filesz);
-				memset((void *)phdr->p_paddr + phdr->p_filesz,
-				       0, phdr->p_memsz - phdr->p_filesz);
-                if(phdr->p_memsz) {    
-                    dma_cache_wback_inv((unsigned long)phdr->p_paddr, phdr->p_memsz);
-                    flush_icache_range((unsigned long)phdr->p_paddr, (unsigned long)phdr->p_paddr + phdr->p_memsz);
-                }
-		    }
-		    phdr++;
-		}
-
-		for (i = 0; i < hdr->e_shnum; i++) {
- 			/* Internal symbols and strings. */
- 			if (sechdrs[i].sh_type == SHT_SYMTAB) {
- 				symindex = i;
- 				strindex = sechdrs[i].sh_link;
- 				strtab = (char *)hdr + sechdrs[strindex].sh_offset;
-
- 				/* mark the symtab's address for when we try to find the
- 				   magic symbols */
- 				sechdrs[i].sh_addr = (size_t) hdr + sechdrs[i].sh_offset;
- 			}
-		}
-	}
-	if ((find_vpe_symbols(v, sechdrs, symindex, strtab, &mod)) < 0) {
-		if (v->__start == 0) {
-			printk(KERN_WARNING "VPE loader: program does not contain "
-			       "a __start symbol\n");
+		if (sechdrs[i].sh_type != SHT_NOBITS
+		    && len < sechdrs[i].sh_offset + sechdrs[i].sh_size) {
+			printk(KERN_ERR "VPE program length %u truncated\n",
+			       len);
 			return -ENOEXEC;
 		}
 
-		if (v->shared_ptr == NULL)
-			printk(KERN_WARNING "VPE loader: "
-			       "program does not contain vpe_shared symbol.\n"
-			       " Unable to use AMVP (AP/SP) facilities.\n");
+		/* Mark all sections sh_addr with their address in the
+		   temporary image. */
+		sechdrs[i].sh_addr = (size_t) hdr + sechdrs[i].sh_offset;
+
+		/* Internal symbols and strings. */
+		if (sechdrs[i].sh_type == SHT_SYMTAB) {
+			symindex = i;
+			strindex = sechdrs[i].sh_link;
+			strtab = (char *)hdr + sechdrs[strindex].sh_offset;
+		}
+	}
+
+	layout_sections(&mod, hdr, sechdrs, secstrings);
+
+	v->load_addr = alloc_progmem(mod.core_size);
+	memset(v->load_addr, 0, mod.core_size);
+
+	printk("VPE elf_loader: loading to %p\n", v->load_addr);
+
+	for (i = 0; i < hdr->e_shnum; i++) {
+		void *dest;
+
+		if (!(sechdrs[i].sh_flags & SHF_ALLOC))
+			continue;
+
+		dest = v->load_addr + sechdrs[i].sh_entsize;
+
+		if (sechdrs[i].sh_type != SHT_NOBITS)
+			memcpy(dest, (void *)sechdrs[i].sh_addr,
+			       sechdrs[i].sh_size);
+		/* Update sh_addr to point to copy in image. */
+		sechdrs[i].sh_addr = (unsigned long)dest;
+	}
+
+	/* Fix up syms, so that st_value is a pointer to location. */
+	err =
+		simplify_symbols(sechdrs, symindex, strtab, secstrings,
+				 hdr->e_shnum, &mod);
+	if (err < 0) {
+		printk(KERN_WARNING "VPE: unable to simplify symbols\n");
+		goto cleanup;
+	}
+
+	/* Now do relocations. */
+	for (i = 1; i < hdr->e_shnum; i++) {
+		const char *strtab = (char *)sechdrs[strindex].sh_addr;
+		unsigned int info = sechdrs[i].sh_info;
+
+		/* Not a valid relocation section? */
+		if (info >= hdr->e_shnum)
+			continue;
+
+		/* Don't bother with non-allocated sections */
+		if (!(sechdrs[info].sh_flags & SHF_ALLOC))
+			continue;
+
+		if (sechdrs[i].sh_type == SHT_REL)
+			err =
+				apply_relocations(sechdrs, strtab, symindex, i, &mod);
+		else if (sechdrs[i].sh_type == SHT_RELA)
+			err = apply_relocate_add(sechdrs, strtab, symindex, i,
+						 &mod);
+		if (err < 0) {
+			printk(KERN_WARNING
+			       "vpe_elfload: error in relocations err %ld\n",
+			       err);
+			goto cleanup;
+		}
+	}
+
+	/* make sure it's physically written out */
+	flush_icache_range((unsigned long)v->load_addr,
+			   (unsigned long)v->load_addr + v->len);
+
+	if ((find_vpe_symbols(v, sechdrs, symindex, strtab, &mod)) < 0) {
+
+		printk(KERN_WARNING
+		       "VPE: program doesn't contain __start or vpe_shared symbols\n");
+		err = -ENOEXEC;
 	}
 
 	printk(" elf loaded\n");
-	return 0;
+
+cleanup:
+	return err;
 }
 
-static void cleanup_tc(struct tc *tc)
+static void dump_vpe(struct vpe * v)
 {
-	unsigned long flags;
-	unsigned int mtflags, vpflags;
-	int tmp;
+	struct tc *t;
 
-	local_irq_save(flags);
-	mtflags = dmt();
-	vpflags = dvpe();
-	/* Put MVPE's into 'configuration state' */
-	set_c0_mvpcontrol(MVPCONTROL_VPC);
+	printk(KERN_DEBUG "VPEControl 0x%lx\n", read_vpe_c0_vpecontrol());
+	printk(KERN_DEBUG "VPEConf0 0x%lx\n", read_vpe_c0_vpeconf0());
 
-	settc(tc->index);
-	tmp = read_tc_c0_tcstatus();
-
-	/* mark not allocated and not dynamically allocatable */
-	tmp &= ~(TCSTATUS_A | TCSTATUS_DA);
-	tmp |= TCSTATUS_IXMT;	/* interrupt exempt */
-	write_tc_c0_tcstatus(tmp);
-
-	write_tc_c0_tchalt(TCHALT_H);
-	mips_ihb();
-
-	/* bind it to anything other than VPE1 */
-//	write_tc_c0_tcbind(read_tc_c0_tcbind() & ~TCBIND_CURVPE); // | TCBIND_CURVPE
-
-	clear_c0_mvpcontrol(MVPCONTROL_VPC);
-	evpe(vpflags);
-	emt(mtflags);
-	local_irq_restore(flags);
+	list_for_each_entry(t, &vpecontrol.tc_list, list) {
+		dump_tc(t);
+	}
 }
 
-static int getcwd(char *buff, int size)
-{
-	mm_segment_t old_fs;
-	int ret;
-
-	old_fs = get_fs();
-	set_fs(KERNEL_DS);
-
-	ret = sys_getcwd(buff, size);
-
-	set_fs(old_fs);
-
-	return ret;
-}
-
-/* checks VPE is unused and gets ready to load program  */
+/* checks for VPE is unused and gets ready to load program	 */
 static int vpe_open(struct inode *inode, struct file *filp)
 {
-	enum vpe_state state;
-	struct vpe_notifications *not;
+	int minor;
 	struct vpe *v;
-	int ret, err = 0;
 
-	lock_kernel();
-	if (minor != iminor(inode)) {
-		/* assume only 1 device at the moment. */
-		printk(KERN_WARNING "VPE loader: only vpe1 is supported\n");
-		err = -ENODEV;
-		goto out;
+	/* assume only 1 device at the mo. */
+	if ((minor = MINOR(inode->i_rdev)) != 1) {
+		printk(KERN_WARNING "VPE: only vpe1 is supported\n");
+		return -ENODEV;
 	}
 
-	if ((v = get_vpe(tclimit)) == NULL) {
-		printk(KERN_WARNING "VPE loader: unable to get vpe\n");
-		err = -ENODEV;
-		goto out;
+	if ((v = get_vpe(minor)) == NULL) {
+		printk(KERN_WARNING "VPE: unable to get vpe\n");
+		return -ENODEV;
 	}
 
-	state = xchg(&v->state, VPE_STATE_INUSE);
-	if (state != VPE_STATE_UNUSED) {
-		printk(KERN_DEBUG "VPE loader: tc in use dumping regs\n");
+	if (v->state != VPE_STATE_UNUSED) {
+		unsigned long tmp;
+		struct tc *t;
 
-		list_for_each_entry(not, &v->notify, list) {
-			not->stop(tclimit);
-		}
+		printk(KERN_WARNING "VPE: device %d already in use\n", minor);
+
+		dvpe();
+		dump_vpe(v);
+
+		printk(KERN_WARNING "VPE: re-initialising %d\n", minor);
 
 		release_progmem(v->load_addr);
-		cleanup_tc(get_tc(tclimit));
+
+		t = get_tc(minor);
+		settc(minor);
+		tmp = read_tc_c0_tcstatus();
+
+		/* mark not allocated and not dynamically allocatable */
+		tmp &= ~(TCSTATUS_A | TCSTATUS_DA);
+		tmp |= TCSTATUS_IXMT;	/* interrupt exempt */
+		write_tc_c0_tcstatus(tmp);
+
+		write_tc_c0_tchalt(TCHALT_H);
+
 	}
+
+	// allocate it so when we get write ops we know it's expected.
+	v->state = VPE_STATE_INUSE;
 
 	/* this of-course trashes what was there before... */
 	v->pbuffer = vmalloc(P_SIZE);
@@ -1115,60 +986,33 @@ static int vpe_open(struct inode *inode, struct file *filp)
 	v->load_addr = NULL;
 	v->len = 0;
 
-	v->uid = filp->f_uid;
-	v->gid = filp->f_gid;
-
-#ifdef CONFIG_MIPS_APSP_KSPD
-	/* get kspd to tell us when a syscall_exit happens */
-	if (!kspd_events_reqd) {
-		kspd_notify(&kspd_events);
-		kspd_events_reqd++;
-	}
-#endif
-
-	v->cwd[0] = 0;
-	ret = getcwd(v->cwd, VPE_PATH_MAX);
-	if (ret < 0)
-		printk(KERN_WARNING "VPE loader: open, getcwd returned %d\n", ret);
-
-	v->shared_ptr = NULL;
-	v->__start = 0;
-
-out:
-	unlock_kernel();
 	return 0;
 }
 
 static int vpe_release(struct inode *inode, struct file *filp)
 {
+	int minor, ret = 0;
 	struct vpe *v;
 	Elf_Ehdr *hdr;
-	int ret = 0;
 
-	v = get_vpe(tclimit);
-	if (v == NULL)
+	minor = MINOR(inode->i_rdev);
+	if ((v = get_vpe(minor)) == NULL)
 		return -ENODEV;
 
+	// simple case of fire and forget, so tell the VPE to run...
+
 	hdr = (Elf_Ehdr *) v->pbuffer;
-	if (memcmp(hdr->e_ident, ELFMAG, SELFMAG) == 0) {
-		if (vpe_elfload(v) >= 0) {
+	if (memcmp(hdr->e_ident, ELFMAG, 4) == 0) {
+		if (vpe_elfload(v) >= 0)
 			vpe_run(v);
-		} else {
- 			printk(KERN_WARNING "VPE loader: ELF load failed.\n");
+		else {
+			printk(KERN_WARNING "VPE: ELF load failed.\n");
 			ret = -ENOEXEC;
 		}
 	} else {
- 		printk(KERN_WARNING "VPE loader: only elf files are supported\n");
+		printk(KERN_WARNING "VPE: only elf files are supported\n");
 		ret = -ENOEXEC;
 	}
-
-	/* It's good to be able to run the SP and if it chokes have a look at
-	   the /dev/rt?. But if we reset the pointer to the shared struct we
-	   lose what has happened. So perhaps if garbage is sent to the vpe
-	   device, use it as a trigger for the reset. Hopefully a nice
-	   executable will be along shortly. */
-	if (ret < 0)
-		v->shared_ptr = NULL;
 
 	// cleanup any temp buffers
 	if (v->pbuffer)
@@ -1180,36 +1024,36 @@ static int vpe_release(struct inode *inode, struct file *filp)
 static ssize_t vpe_write(struct file *file, const char __user * buffer,
 			 size_t count, loff_t * ppos)
 {
+	int minor;
 	size_t ret = count;
 	struct vpe *v;
 
-	if (iminor(file->f_path.dentry->d_inode) != minor)
-		return -ENODEV;
-
-	v = get_vpe(tclimit);
-	if (v == NULL)
+	minor = MINOR(file->f_dentry->d_inode->i_rdev);
+	if ((v = get_vpe(minor)) == NULL)
 		return -ENODEV;
 
 	if (v->pbuffer == NULL) {
-		printk(KERN_ERR "VPE loader: no buffer for program\n");
+		printk(KERN_ERR "vpe_write: no pbuffer\n");
 		return -ENOMEM;
 	}
 
 	if ((count + v->len) > v->plen) {
 		printk(KERN_WARNING
-		       "VPE loader: elf size too big. Perhaps strip uneeded symbols\n");
+		       "VPE Loader: elf size too big. Perhaps strip uneeded symbols\n");
 		return -ENOMEM;
 	}
 
 	count -= copy_from_user(v->pbuffer + v->len, buffer, count);
-	if (!count)
+	if (!count) {
+		printk("vpe_write: copy_to_user failed\n");
 		return -EFAULT;
+	}
 
 	v->len += count;
 	return ret;
 }
 
-static const struct file_operations vpe_fops = {
+static struct file_operations vpe_fops = {
 	.owner = THIS_MODULE,
 	.open = vpe_open,
 	.release = vpe_release,
@@ -1287,12 +1131,9 @@ int vpe_free(vpe_handle vpe)
 	settc(t->index);
 	write_vpe_c0_vpeconf0(read_vpe_c0_vpeconf0() & ~VPECONF0_VPA);
 
-	/* halt the TC */
-	write_tc_c0_tchalt(TCHALT_H);
-	mips_ihb();
-
-	/* mark the TC unallocated */
+	/* mark the TC unallocated and halt'ed */
 	write_tc_c0_tcstatus(read_tc_c0_tcstatus() & ~TCSTATUS_A);
+	write_tc_c0_tchalt(TCHALT_H);
 
 	v->state = VPE_STATE_UNUSED;
 
@@ -1308,477 +1149,136 @@ void *vpe_get_shared(int index)
 {
 	struct vpe *v;
 
-	if ((v = get_vpe(index)) == NULL)
+	if ((v = get_vpe(index)) == NULL) {
+		printk(KERN_WARNING "vpe: invalid vpe index %d\n", index);
 		return NULL;
+	}
 
 	return v->shared_ptr;
 }
 
 EXPORT_SYMBOL(vpe_get_shared);
 
-int vpe_getuid(int index)
-{
-	struct vpe *v;
-
-	if ((v = get_vpe(index)) == NULL)
-		return -1;
-
-	return v->uid;
-}
-
-EXPORT_SYMBOL(vpe_getuid);
-
-int vpe_getgid(int index)
-{
-	struct vpe *v;
-
-	if ((v = get_vpe(index)) == NULL)
-		return -1;
-
-	return v->gid;
-}
-
-EXPORT_SYMBOL(vpe_getgid);
-
-int vpe_notify(int index, struct vpe_notifications *notify)
-{
-	struct vpe *v;
-
-	if ((v = get_vpe(index)) == NULL)
-		return -1;
-
-	list_add(&notify->list, &v->notify);
-	return 0;
-}
-
-EXPORT_SYMBOL(vpe_notify);
-
-char *vpe_getcwd(int index)
-{
-	struct vpe *v;
-
-	if ((v = get_vpe(index)) == NULL)
-		return NULL;
-
-	return v->cwd;
-}
-
-EXPORT_SYMBOL(vpe_getcwd);
-
-#ifdef CONFIG_MIPS_APSP_KSPD
-static void kspd_sp_exit( int sp_id)
-{
-	cleanup_tc(get_tc(sp_id));
-}
-#endif
-
-static ssize_t store_kill(struct device *dev, struct device_attribute *attr,
-			  const char *buf, size_t len)
-{
-	struct vpe *vpe = get_vpe(tclimit);
-	struct vpe_notifications *not;
-
-	list_for_each_entry(not, &vpe->notify, list) {
-		not->stop(tclimit);
-	}
-
-	release_progmem(vpe->load_addr);
-	cleanup_tc(get_tc(tclimit));
-	vpe_stop(vpe);
-	vpe_free(vpe);
-
-	return len;
-}
-
-static ssize_t show_ntcs(struct device *cd, struct device_attribute *attr,
-			 char *buf)
-{
-	struct vpe *vpe = get_vpe(tclimit);
-
-	return sprintf(buf, "%d\n", vpe->ntcs);
-}
-
-static ssize_t store_ntcs(struct device *dev, struct device_attribute *attr,
-			  const char *buf, size_t len)
-{
-	struct vpe *vpe = get_vpe(tclimit);
-	unsigned long new;
-	char *endp;
-
-	new = simple_strtoul(buf, &endp, 0);
-	if (endp == buf)
-		goto out_einval;
-
-	if (new == 0 || new > (hw_tcs - tclimit))
-		goto out_einval;
-
-	vpe->ntcs = new;
-
-	return len;
-
-out_einval:
-	return -EINVAL;;
-}
-
-static struct device_attribute vpe_class_attributes[] = {
-	__ATTR(kill, S_IWUSR, NULL, store_kill),
-	__ATTR(ntcs, S_IRUGO | S_IWUSR, show_ntcs, store_ntcs),
-	{}
-};
-
-static void vpe_device_release(struct device *cd)
-{
-	kfree(cd);
-}
-
-struct class vpe_class = {
-	.name = "vpe",
-	.owner = THIS_MODULE,
-	.dev_release = vpe_device_release,
-	.dev_attrs = vpe_class_attributes,
-};
-
-struct device vpe_device;
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void __init smvp_tc_init(unsigned int tc, unsigned int mvpconf0) {
-	unsigned long tmp;
-
-	if (!tc) {
-        printk("%s: tc %d tcbind %08lx tcstatus %08lx\n", __func__, tc, read_tc_c0_tcbind(), read_tc_c0_tcstatus());
-		return;
-    }
-
-	/* bind a TC to each VPE, May as well put all excess TC's
-	   on the last VPE */
-	if (tc >= (((mvpconf0 & MVPCONF0_PVPE) >> MVPCONF0_PVPE_SHIFT)+1))
-		write_tc_c0_tcbind(read_tc_c0_tcbind() | ((mvpconf0 & MVPCONF0_PVPE) >> MVPCONF0_PVPE_SHIFT));
-	else {
-		write_tc_c0_tcbind(read_tc_c0_tcbind() | tc);
-    
-		/* and set XTC */
-		write_vpe_c0_vpeconf0(read_vpe_c0_vpeconf0() | (tc << VPECONF0_XTC_SHIFT));
-	}
-
-	tmp = read_tc_c0_tcstatus();
-
-	/* mark not allocated and not dynamically allocatable */
-	tmp &= ~(TCSTATUS_A | TCSTATUS_DA);
-	tmp |= TCSTATUS_IXMT;		/* interrupt exempt */
-	write_tc_c0_tcstatus(tmp);
-
-	write_tc_c0_tchalt(TCHALT_H);
-
-    printk("%s: tc %d tcbind %08lx tcstatus %08lx\n", __func__, tc, read_tc_c0_tcbind(), read_tc_c0_tcstatus());
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void __init smvp_copy_vpe_config(void) {
-	write_vpe_c0_status(
-		(read_c0_status() & ~(ST0_IM | ST0_IE | ST0_KSU)) | ST0_CU0);
-
-	/* set config to be the same as vpe0, particularly kseg0 coherency alg */
-	write_vpe_c0_config( read_c0_config());
-
-	/* make sure there are no software interrupts pending */
-	write_vpe_c0_cause(0);
-
-	/* Propagate Config7 */
-	write_vpe_c0_config7(read_c0_config7());
-
-	write_vpe_c0_count(read_c0_count());
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static unsigned int __init smvp_vpe_init(unsigned int tc, unsigned int mvpconf0, unsigned int ncpu) {
-	if (tc > ((mvpconf0 & MVPCONF0_PVPE) >> MVPCONF0_PVPE_SHIFT))
-		return ncpu;
-
-	/* Deactivate all but VPE 0 */
-	if (tc != 0) {
-		unsigned long tmp = read_vpe_c0_vpeconf0();
-
-		tmp &= ~VPECONF0_VPA;
-
-		/* master VPE */
-		tmp |= VPECONF0_MVP;
-		write_vpe_c0_vpeconf0(tmp);
-
-		/* Record this as available CPU */
-		/*--- cpu_set(tc, phys_cpu_present_map); ---*/
-		/*--- __cpu_number_map[tc]	= ++ncpu; ---*/
-		/*--- __cpu_logical_map[ncpu]	= tc; ---*/
-	}
-
-	/* Disable multi-threading with TC's */
-	write_vpe_c0_vpecontrol(read_vpe_c0_vpecontrol() & ~VPECONTROL_TE);
-
-	if (tc != 0)
-		smvp_copy_vpe_config();
-	return ncpu;
-}
-
 static int __init vpe_module_init(void)
 {
-	unsigned int mtflags, vpflags;
-	unsigned long flags, val;
 	struct vpe *v = NULL;
 	struct tc *t;
-	int tc, err;
+	unsigned long val;
+	int i;
 
 	if (!cpu_has_mipsmt) {
 		printk("VPE loader: not a MIPS MT capable processor\n");
 		return -ENODEV;
 	}
 
-	if (vpelimit == 0) {
-#if 0
-		printk(KERN_WARNING "No VPEs reserved for AP/SP, not "
-		       "initializing VPE loader.\nPass maxvpes=<n> argument as "
-		       "kernel argument\n");
-
-		return -ENODEV;
-#else
-        vpelimit = 1;
-#endif
-	}
-
-	if (tclimit == 0) {
-#if 0
-		printk(KERN_WARNING "No TCs reserved for AP/SP, not "
-		       "initializing VPE loader.\nPass maxtcs=<n> argument as "
-		       "kernel argument\n");
-
-		return -ENODEV;
-#else
-        tclimit = 1;
-#endif
-	}
-
-	major = register_chrdev(0, module_name, &vpe_fops);
-	if (major < 0) {
+	if ((major = register_chrdev(0, module_name, &vpe_fops) < 0)) {
 		printk("VPE loader: unable to register character device\n");
 		return major;
 	}
 
-	err = class_register(&vpe_class);
-	if (err) {
-		printk(KERN_ERR "vpe_class registration failed\n");
-		goto out_chrdev;
-	}
-
-	device_initialize(&vpe_device);
-	vpe_device.class	= &vpe_class,
-	vpe_device.parent	= NULL,
-	strlcpy(vpe_device.bus_id, "vpe1", BUS_ID_SIZE);
-	vpe_device.devt = MKDEV(major, minor);
-	err = device_add(&vpe_device);
-	if (err) {
-		printk(KERN_ERR "Adding vpe_device failed\n");
-		goto out_class;
-	}
-
-	local_irq_save(flags);
-	mtflags = dmt();
-	vpflags = dvpe();
+	dmt();
+	dvpe();
 
 	/* Put MVPE's into 'configuration state' */
 	set_c0_mvpcontrol(MVPCONTROL_VPC);
 
-	dump_mtregs();
+	/* dump_mtregs(); */
+
+	INIT_LIST_HEAD(&vpecontrol.vpe_list);
+	INIT_LIST_HEAD(&vpecontrol.tc_list);
 
 	val = read_c0_mvpconf0();
-	hw_tcs = (val & MVPCONF0_PTC) + 1;
-	hw_vpes = ((val & MVPCONF0_PVPE) >> MVPCONF0_PVPE_SHIFT) + 1;
+	for (i = 0; i < ((val & MVPCONF0_PTC) + 1); i++) {
+		t = alloc_tc(i);
 
-#if 0
-	for (tc = tclimit; tc < hw_tcs; tc++) {
-		/*
-		 * Must re-enable multithreading temporarily or in case we
-		 * reschedule send IPIs or similar we might hang.
-		 */
-		clear_c0_mvpcontrol(MVPCONTROL_VPC);
-		evpe(vpflags);
-		emt(mtflags);
-		local_irq_restore(flags);
-		t = alloc_tc(tc);
-		if (!t) {
-			err = -ENOMEM;
-			goto out;
-		}
-
-		local_irq_save(flags);
-		mtflags = dmt();
-		vpflags = dvpe();
-        /*--------------------------------------------------------------------------------*\
-        Set to write to conﬁguration register ﬁelds which are otherwise read-
-        only on conventional MIPS32® CPUs. Unset to make the ﬁelds in
-        the ConﬁgNN registers read-only.
-        \*--------------------------------------------------------------------------------*/
-		set_c0_mvpcontrol(MVPCONTROL_VPC);
 		/* VPE's */
-		if (tc < hw_tcs) {
-			settc(tc);
+		if (i < ((val & MVPCONF0_PVPE) >> MVPCONF0_PVPE_SHIFT) + 1) {
+			settc(i);
 
-			if ((v = alloc_vpe(tc)) == NULL) {
+			if ((v = alloc_vpe(i)) == NULL) {
 				printk(KERN_WARNING "VPE: unable to allocate VPE\n");
-
-				goto out_reenable;
+				return -ENODEV;
 			}
 
-			v->ntcs = hw_tcs - tclimit;
-
-			/* add the tc to the list of this vpe's tc's. */
-			list_add(&t->tc, &v->tc);
+			list_add(&t->tc, &v->tc);	/* add the tc to the list of this vpe's tc's. */
 
 			/* deactivate all but vpe0 */
-			if (tc > tclimit) {
+			if (i != 0) {
 				unsigned long tmp = read_vpe_c0_vpeconf0();
-                /*--------------------------------------------------------------------------------*\
-                Virtual Processor Activated: If zero, no TCs bound to this VPE will
-                run. It is reset to 1 for VPE0, 0 for others.
-                \*--------------------------------------------------------------------------------*/
+
 				tmp &= ~VPECONF0_VPA;
-                /*--------------------------------------------------------------------------------*\
-                Master Virtual Processor: If set, registers in different VPEs (or in the
-                TCs of different VPE afﬁliation) are made writable. It also controls
-                read/write access to MVPControl (see Section 7.2.2 “MVPControl
-                Register (CP0 Register 0, Select 1)”). It is reset to 1 for VPE0, 0 for
-                others.
-                \*--------------------------------------------------------------------------------*/
+
+				/* master VPE */
 				tmp |= VPECONF0_MVP;
-				write_vpe_c0_vpeconf0(tmp); /*--- mbahr@avm: fix: auskommentiert sonst bleibt kernel haengen ---*/
+				write_vpe_c0_vpeconf0(tmp);
 			}
 
 			/* disable multi-threading with TC's */
 			write_vpe_c0_vpecontrol(read_vpe_c0_vpecontrol() & ~VPECONTROL_TE);
 
-			if (tc >= vpelimit) {
-				/*
-				 * Set config to be the same as vpe0,
-				 * particularly kseg0 coherency alg
-				 */
+			if (i != 0) {
+				write_vpe_c0_status((read_c0_status() &
+						     ~(ST0_IM | ST0_IE | ST0_KSU))
+						    | ST0_CU0);
+
+				/* set config to be the same as vpe0, particularly kseg0 coherency alg */
 				write_vpe_c0_config(read_c0_config());
 			}
+
 		}
+
 		/* TC's */
 		t->pvpe = v;	/* set the parent vpe */
 
-		if (tc >= tclimit) {
+		if (i != 0) {
 			unsigned long tmp;
 
-			settc(tc);
+			/* tc 0 will of course be running.... */
+			if (i == 0)
+				t->state = TC_STATE_RUNNING;
 
-			/* Any TC that is bound to VPE0 gets left as is - in case
-			   we are running SMTC on VPE0. A TC that is bound to any
-			   other VPE gets bound to VPE0, ideally I'd like to make
-			   it homeless but it doesn't appear to let me bind a TC
-			   to a non-existent VPE. Which is perfectly reasonable.
+			settc(i);
 
-			   The (un)bound state is visible to an EJTAG probe so may
-			   notify GDB...
-			*/
-
-			if (((tmp = read_tc_c0_tcbind()) & TCBIND_CURVPE)) {
-				/* tc is bound >vpe0 */
-				write_tc_c0_tcbind(tmp & ~TCBIND_CURVPE);
-
-				t->pvpe = get_vpe(0);	/* set the parent vpe */
-			}
-
-			/* halt the TC */
-			write_tc_c0_tchalt(TCHALT_H);
-			mips_ihb();
+			/* bind a TC to each VPE, May as well put all excess TC's
+			   on the last VPE */
+			if (i >= (((val & MVPCONF0_PVPE) >> MVPCONF0_PVPE_SHIFT) + 1))
+				write_tc_c0_tcbind(read_tc_c0_tcbind() |
+						   ((val & MVPCONF0_PVPE) >> MVPCONF0_PVPE_SHIFT));
+			else
+				write_tc_c0_tcbind(read_tc_c0_tcbind() | i);
 
 			tmp = read_tc_c0_tcstatus();
 
-			/* mark not activated and not dynamically allocatable */
+			/* mark not allocated and not dynamically allocatable */
 			tmp &= ~(TCSTATUS_A | TCSTATUS_DA);
 			tmp |= TCSTATUS_IXMT;	/* interrupt exempt */
 			write_tc_c0_tcstatus(tmp);
+
+			write_tc_c0_tchalt(TCHALT_H);
 		}
 	}
-#else
-    {
-    unsigned int mvpconf0 = read_c0_mvpconf0();
-    local_irq_save(flags);
-	mtflags = dmt();
-	vpflags = dvpe();
 
-   /*--------------------------------------------------------------------------------*\
-    Set to write to conﬁguration register ﬁelds which are otherwise read-
-    only on conventional MIPS32® CPUs. Unset to make the ﬁelds in
-    the ConﬁgNN registers read-only.
-    \*--------------------------------------------------------------------------------*/
-    set_c0_mvpcontrol(MVPCONTROL_VPC);
-	for (tc = 0; tc < hw_tcs; tc++) {
-		settc(tc);
-        
-        if(tc) {
-            t = alloc_tc(tc);
-            if (!t) {
-                err = -ENOMEM;
-                goto out;
-            }
-            if ((v = alloc_vpe(tc)) == NULL) {
-                printk(KERN_WARNING "VPE: unable to allocate VPE\n");
-
-                goto out_reenable;
-            }
-            v->ntcs = hw_tcs - tclimit;
-            /* add the tc to the list of this vpe's tc's. */
-            list_add(&t->tc, &v->tc);
-            /* TC's */
-            t->pvpe = v;	/* set the parent vpe */
-        }
-		smvp_tc_init(tc, mvpconf0);
-		smvp_vpe_init(tc, mvpconf0, hw_vpes);
-	}
-    }
-#endif
-    dump_mtregs();
-
-out_reenable:
 	/* release config state */
 	clear_c0_mvpcontrol(MVPCONTROL_VPC);
 
-	evpe(vpflags);
-	emt(mtflags);
-	local_irq_restore(flags);
-
-#ifdef CONFIG_MIPS_APSP_KSPD
-	kspd_events.kspd_sp_exit = kspd_sp_exit;
-#endif
 	return 0;
-
-out_class:
-	class_unregister(&vpe_class);
-out_chrdev:
-	unregister_chrdev(major, module_name);
-
-out:
-	return err;
 }
 
 static void __exit vpe_module_exit(void)
 {
 	struct vpe *v, *n;
 
-	device_del(&vpe_device);
-	unregister_chrdev(major, module_name);
 	list_for_each_entry_safe(v, n, &vpecontrol.vpe_list, list) {
 		if (v->state != VPE_STATE_UNUSED) {
 			release_vpe(v);
 		}
 	}
 
-	device_del(&vpe_device);
 	unregister_chrdev(major, module_name);
 }
 
 module_init(vpe_module_init);
 module_exit(vpe_module_exit);
 MODULE_DESCRIPTION("MIPS VPE Loader");
-MODULE_AUTHOR("Elizabeth Oldham, MIPS Technologies, Inc.");
+MODULE_AUTHOR("Elizabeth Clarke, MIPS Technologies, Inc");
 MODULE_LICENSE("GPL");

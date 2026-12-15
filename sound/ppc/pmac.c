@@ -20,6 +20,7 @@
  */
 
 
+#include <sound/driver.h>
 #include <asm/io.h>
 #include <asm/irq.h>
 #include <linux/init.h>
@@ -35,6 +36,14 @@
 #include <asm/pci-bridge.h>
 
 
+#ifdef CONFIG_PM
+static int snd_pmac_register_sleep_notifier(pmac_t *chip);
+static int snd_pmac_unregister_sleep_notifier(pmac_t *chip);
+static int snd_pmac_suspend(snd_card_t *card, pm_message_t state);
+static int snd_pmac_resume(snd_card_t *card);
+#endif
+
+
 /* fixed frequency table for awacs, screamer, burgundy, DACA (44100 max) */
 static int awacs_freqs[8] = {
 	44100, 29400, 22050, 17640, 14700, 11025, 8820, 7350
@@ -44,22 +53,10 @@ static int tumbler_freqs[1] = {
 	44100
 };
 
-
-/*
- * we will allocate a single 'emergency' dbdma cmd block to use if the
- * tx status comes up "DEAD".  This happens on some PowerComputing Pmac
- * clones, either owing to a bug in dbdma or some interaction between
- * IDE and sound.  However, this measure would deal with DEAD status if
- * it appeared elsewhere.
- */
-static struct pmac_dbdma emergency_dbdma;
-static int emergency_in_use;
-
-
 /*
  * allocate DBDMA command arrays
  */
-static int snd_pmac_dbdma_alloc(struct snd_pmac *chip, struct pmac_dbdma *rec, int size)
+static int snd_pmac_dbdma_alloc(pmac_t *chip, pmac_dbdma_t *rec, int size)
 {
 	unsigned int rsize = sizeof(struct dbdma_cmd) * (size + 1);
 
@@ -75,9 +72,9 @@ static int snd_pmac_dbdma_alloc(struct snd_pmac *chip, struct pmac_dbdma *rec, i
 	return 0;
 }
 
-static void snd_pmac_dbdma_free(struct snd_pmac *chip, struct pmac_dbdma *rec)
+static void snd_pmac_dbdma_free(pmac_t *chip, pmac_dbdma_t *rec)
 {
-	if (rec->space) {
+	if (rec) {
 		unsigned int rsize = sizeof(struct dbdma_cmd) * (rec->size + 1);
 
 		dma_free_coherent(&chip->pdev->dev, rsize, rec->space, rec->dma_base);
@@ -93,7 +90,7 @@ static void snd_pmac_dbdma_free(struct snd_pmac *chip, struct pmac_dbdma *rec)
  * look up frequency table
  */
 
-unsigned int snd_pmac_rate_index(struct snd_pmac *chip, struct pmac_stream *rec, unsigned int rate)
+unsigned int snd_pmac_rate_index(pmac_t *chip, pmac_stream_t *rec, unsigned int rate)
 {
 	int i, ok, found;
 
@@ -122,8 +119,8 @@ static inline int another_stream(int stream)
 /*
  * allocate buffers
  */
-static int snd_pmac_pcm_hw_params(struct snd_pcm_substream *subs,
-				  struct snd_pcm_hw_params *hw_params)
+static int snd_pmac_pcm_hw_params(snd_pcm_substream_t *subs,
+				  snd_pcm_hw_params_t *hw_params)
 {
 	return snd_pcm_lib_malloc_pages(subs, params_buffer_bytes(hw_params));
 }
@@ -131,7 +128,7 @@ static int snd_pmac_pcm_hw_params(struct snd_pcm_substream *subs,
 /*
  * release buffers
  */
-static int snd_pmac_pcm_hw_free(struct snd_pcm_substream *subs)
+static int snd_pmac_pcm_hw_free(snd_pcm_substream_t *subs)
 {
 	snd_pcm_lib_free_pages(subs);
 	return 0;
@@ -140,7 +137,7 @@ static int snd_pmac_pcm_hw_free(struct snd_pcm_substream *subs)
 /*
  * get a stream of the opposite direction
  */
-static struct pmac_stream *snd_pmac_get_stream(struct snd_pmac *chip, int stream)
+static pmac_stream_t *snd_pmac_get_stream(pmac_t *chip, int stream)
 {
 	switch (stream) {
 	case SNDRV_PCM_STREAM_PLAYBACK:
@@ -157,7 +154,7 @@ static struct pmac_stream *snd_pmac_get_stream(struct snd_pmac *chip, int stream
  * wait while run status is on
  */
 static inline void
-snd_pmac_wait_ack(struct pmac_stream *rec)
+snd_pmac_wait_ack(pmac_stream_t *rec)
 {
 	int timeout = 50000;
 	while ((in_le32(&rec->dma->status) & RUN) && timeout-- > 0)
@@ -168,7 +165,7 @@ snd_pmac_wait_ack(struct pmac_stream *rec)
  * set the format and rate to the chip.
  * call the lowlevel function if defined (e.g. for AWACS).
  */
-static void snd_pmac_pcm_set_format(struct snd_pmac *chip)
+static void snd_pmac_pcm_set_format(pmac_t *chip)
 {
 	/* set up frequency and format */
 	out_le32(&chip->awacs->control, chip->control_mask | (chip->rate_index << 8));
@@ -180,7 +177,7 @@ static void snd_pmac_pcm_set_format(struct snd_pmac *chip)
 /*
  * stop the DMA transfer
  */
-static inline void snd_pmac_dma_stop(struct pmac_stream *rec)
+static inline void snd_pmac_dma_stop(pmac_stream_t *rec)
 {
 	out_le32(&rec->dma->control, (RUN|WAKE|FLUSH|PAUSE) << 16);
 	snd_pmac_wait_ack(rec);
@@ -189,7 +186,7 @@ static inline void snd_pmac_dma_stop(struct pmac_stream *rec)
 /*
  * set the command pointer address
  */
-static inline void snd_pmac_dma_set_command(struct pmac_stream *rec, struct pmac_dbdma *cmd)
+static inline void snd_pmac_dma_set_command(pmac_stream_t *rec, pmac_dbdma_t *cmd)
 {
 	out_le32(&rec->dma->cmdptr, cmd->addr);
 }
@@ -197,7 +194,7 @@ static inline void snd_pmac_dma_set_command(struct pmac_stream *rec, struct pmac
 /*
  * start the DMA
  */
-static inline void snd_pmac_dma_run(struct pmac_stream *rec, int status)
+static inline void snd_pmac_dma_run(pmac_stream_t *rec, int status)
 {
 	out_le32(&rec->dma->control, status | (status << 16));
 }
@@ -206,15 +203,15 @@ static inline void snd_pmac_dma_run(struct pmac_stream *rec, int status)
 /*
  * prepare playback/capture stream
  */
-static int snd_pmac_pcm_prepare(struct snd_pmac *chip, struct pmac_stream *rec, struct snd_pcm_substream *subs)
+static int snd_pmac_pcm_prepare(pmac_t *chip, pmac_stream_t *rec, snd_pcm_substream_t *subs)
 {
 	int i;
 	volatile struct dbdma_cmd __iomem *cp;
-	struct snd_pcm_runtime *runtime = subs->runtime;
+	snd_pcm_runtime_t *runtime = subs->runtime;
 	int rate_index;
 	long offset;
-	struct pmac_stream *astr;
-
+	pmac_stream_t *astr;
+	
 	rec->dma_size = snd_pcm_lib_buffer_bytes(subs);
 	rec->period_size = snd_pcm_lib_period_bytes(subs);
 	rec->nperiods = rec->dma_size / rec->period_size;
@@ -270,8 +267,8 @@ static int snd_pmac_pcm_prepare(struct snd_pmac *chip, struct pmac_stream *rec, 
 /*
  * PCM trigger/stop
  */
-static int snd_pmac_pcm_trigger(struct snd_pmac *chip, struct pmac_stream *rec,
-				struct snd_pcm_substream *subs, int cmd)
+static int snd_pmac_pcm_trigger(pmac_t *chip, pmac_stream_t *rec,
+				snd_pcm_substream_t *subs, int cmd)
 {
 	volatile struct dbdma_cmd __iomem *cp;
 	int i, command;
@@ -317,9 +314,8 @@ static int snd_pmac_pcm_trigger(struct snd_pmac *chip, struct pmac_stream *rec,
  * return the current pointer
  */
 inline
-static snd_pcm_uframes_t snd_pmac_pcm_pointer(struct snd_pmac *chip,
-					      struct pmac_stream *rec,
-					      struct snd_pcm_substream *subs)
+static snd_pcm_uframes_t snd_pmac_pcm_pointer(pmac_t *chip, pmac_stream_t *rec,
+					      snd_pcm_substream_t *subs)
 {
 	int count = 0;
 
@@ -342,22 +338,22 @@ static snd_pcm_uframes_t snd_pmac_pcm_pointer(struct snd_pmac *chip,
  * playback
  */
 
-static int snd_pmac_playback_prepare(struct snd_pcm_substream *subs)
+static int snd_pmac_playback_prepare(snd_pcm_substream_t *subs)
 {
-	struct snd_pmac *chip = snd_pcm_substream_chip(subs);
+	pmac_t *chip = snd_pcm_substream_chip(subs);
 	return snd_pmac_pcm_prepare(chip, &chip->playback, subs);
 }
 
-static int snd_pmac_playback_trigger(struct snd_pcm_substream *subs,
+static int snd_pmac_playback_trigger(snd_pcm_substream_t *subs,
 				     int cmd)
 {
-	struct snd_pmac *chip = snd_pcm_substream_chip(subs);
+	pmac_t *chip = snd_pcm_substream_chip(subs);
 	return snd_pmac_pcm_trigger(chip, &chip->playback, subs, cmd);
 }
 
-static snd_pcm_uframes_t snd_pmac_playback_pointer(struct snd_pcm_substream *subs)
+static snd_pcm_uframes_t snd_pmac_playback_pointer(snd_pcm_substream_t *subs)
 {
-	struct snd_pmac *chip = snd_pcm_substream_chip(subs);
+	pmac_t *chip = snd_pcm_substream_chip(subs);
 	return snd_pmac_pcm_pointer(chip, &chip->playback, subs);
 }
 
@@ -366,99 +362,30 @@ static snd_pcm_uframes_t snd_pmac_playback_pointer(struct snd_pcm_substream *sub
  * capture
  */
 
-static int snd_pmac_capture_prepare(struct snd_pcm_substream *subs)
+static int snd_pmac_capture_prepare(snd_pcm_substream_t *subs)
 {
-	struct snd_pmac *chip = snd_pcm_substream_chip(subs);
+	pmac_t *chip = snd_pcm_substream_chip(subs);
 	return snd_pmac_pcm_prepare(chip, &chip->capture, subs);
 }
 
-static int snd_pmac_capture_trigger(struct snd_pcm_substream *subs,
+static int snd_pmac_capture_trigger(snd_pcm_substream_t *subs,
 				    int cmd)
 {
-	struct snd_pmac *chip = snd_pcm_substream_chip(subs);
+	pmac_t *chip = snd_pcm_substream_chip(subs);
 	return snd_pmac_pcm_trigger(chip, &chip->capture, subs, cmd);
 }
 
-static snd_pcm_uframes_t snd_pmac_capture_pointer(struct snd_pcm_substream *subs)
+static snd_pcm_uframes_t snd_pmac_capture_pointer(snd_pcm_substream_t *subs)
 {
-	struct snd_pmac *chip = snd_pcm_substream_chip(subs);
+	pmac_t *chip = snd_pcm_substream_chip(subs);
 	return snd_pmac_pcm_pointer(chip, &chip->capture, subs);
 }
 
 
 /*
- * Handle DEAD DMA transfers:
- * if the TX status comes up "DEAD" - reported on some Power Computing machines
- * we need to re-start the dbdma - but from a different physical start address
- * and with a different transfer length.  It would get very messy to do this
- * with the normal dbdma_cmd blocks - we would have to re-write the buffer start
- * addresses each time.  So, we will keep a single dbdma_cmd block which can be
- * fiddled with.
- * When DEAD status is first reported the content of the faulted dbdma block is
- * copied into the emergency buffer and we note that the buffer is in use.
- * we then bump the start physical address by the amount that was successfully
- * output before it died.
- * On any subsequent DEAD result we just do the bump-ups (we know that we are
- * already using the emergency dbdma_cmd).
- * CHECK: this just tries to "do it".  It is possible that we should abandon
- * xfers when the number of residual bytes gets below a certain value - I can
- * see that this might cause a loop-forever if a too small transfer causes
- * DEAD status.  However this is a TODO for now - we'll see what gets reported.
- * When we get a successful transfer result with the emergency buffer we just
- * pretend that it completed using the original dmdma_cmd and carry on.  The
- * 'next_cmd' field will already point back to the original loop of blocks.
- */
-static inline void snd_pmac_pcm_dead_xfer(struct pmac_stream *rec,
-					  volatile struct dbdma_cmd __iomem *cp)
-{
-	unsigned short req, res ;
-	unsigned int phy ;
-
-	/* printk(KERN_WARNING "snd-powermac: DMA died - patching it up!\n"); */
-
-	/* to clear DEAD status we must first clear RUN
-	   set it to quiescent to be on the safe side */
-	(void)in_le32(&rec->dma->status);
-	out_le32(&rec->dma->control, (RUN|PAUSE|FLUSH|WAKE) << 16);
-
-	if (!emergency_in_use) { /* new problem */
-		memcpy((void *)emergency_dbdma.cmds, (void *)cp,
-		       sizeof(struct dbdma_cmd));
-		emergency_in_use = 1;
-		st_le16(&cp->xfer_status, 0);
-		st_le16(&cp->req_count, rec->period_size);
-		cp = emergency_dbdma.cmds;
-	}
-
-	/* now bump the values to reflect the amount
-	   we haven't yet shifted */
-	req = ld_le16(&cp->req_count);
-	res = ld_le16(&cp->res_count);
-	phy = ld_le32(&cp->phy_addr);
-	phy += (req - res);
-	st_le16(&cp->req_count, res);
-	st_le16(&cp->res_count, 0);
-	st_le16(&cp->xfer_status, 0);
-	st_le32(&cp->phy_addr, phy);
-
-	st_le32(&cp->cmd_dep, rec->cmd.addr
-		+ sizeof(struct dbdma_cmd)*((rec->cur_period+1)%rec->nperiods));
-
-	st_le16(&cp->command, OUTPUT_MORE | BR_ALWAYS | INTR_ALWAYS);
-
-	/* point at our patched up command block */
-	out_le32(&rec->dma->cmdptr, emergency_dbdma.addr);
-
-	/* we must re-start the controller */
-	(void)in_le32(&rec->dma->status);
-	/* should complete clearing the DEAD status */
-	out_le32(&rec->dma->control, ((RUN|WAKE) << 16) + (RUN|WAKE));
-}
-
-/*
  * update playback/capture pointer from interrupts
  */
-static void snd_pmac_pcm_update(struct snd_pmac *chip, struct pmac_stream *rec)
+static void snd_pmac_pcm_update(pmac_t *chip, pmac_stream_t *rec)
 {
 	volatile struct dbdma_cmd __iomem *cp;
 	int c;
@@ -466,26 +393,11 @@ static void snd_pmac_pcm_update(struct snd_pmac *chip, struct pmac_stream *rec)
 
 	spin_lock(&chip->reg_lock);
 	if (rec->running) {
+		cp = &rec->cmd.cmds[rec->cur_period];
 		for (c = 0; c < rec->nperiods; c++) { /* at most all fragments */
-
-			if (emergency_in_use)   /* already using DEAD xfer? */
-				cp = emergency_dbdma.cmds;
-			else
-				cp = &rec->cmd.cmds[rec->cur_period];
-
 			stat = ld_le16(&cp->xfer_status);
-
-			if (stat & DEAD) {
-				snd_pmac_pcm_dead_xfer(rec, cp);
-				break; /* this block is still going */
-			}
-
-			if (emergency_in_use)
-				emergency_in_use = 0 ; /* done that */
-
 			if (! (stat & ACTIVE))
 				break;
-
 			/*printk("update frag %d\n", rec->cur_period);*/
 			st_le16(&cp->xfer_status, 0);
 			st_le16(&cp->req_count, rec->period_size);
@@ -493,8 +405,9 @@ static void snd_pmac_pcm_update(struct snd_pmac *chip, struct pmac_stream *rec)
 			rec->cur_period++;
 			if (rec->cur_period >= rec->nperiods) {
 				rec->cur_period = 0;
-			}
-
+				cp = rec->cmd.cmds;
+			} else
+				cp++;
 			spin_unlock(&chip->reg_lock);
 			snd_pcm_period_elapsed(rec->substream);
 			spin_lock(&chip->reg_lock);
@@ -508,7 +421,7 @@ static void snd_pmac_pcm_update(struct snd_pmac *chip, struct pmac_stream *rec)
  * hw info
  */
 
-static struct snd_pcm_hardware snd_pmac_playback =
+static snd_pcm_hardware_t snd_pmac_playback =
 {
 	.info =			(SNDRV_PCM_INFO_INTERLEAVED |
 				 SNDRV_PCM_INFO_MMAP |
@@ -527,7 +440,7 @@ static struct snd_pcm_hardware snd_pmac_playback =
 	.periods_max =		PMAC_MAX_FRAGS,
 };
 
-static struct snd_pcm_hardware snd_pmac_capture =
+static snd_pcm_hardware_t snd_pmac_capture =
 {
 	.info =			(SNDRV_PCM_INFO_INTERLEAVED |
 				 SNDRV_PCM_INFO_MMAP |
@@ -548,11 +461,11 @@ static struct snd_pcm_hardware snd_pmac_capture =
 
 
 #if 0 // NYI
-static int snd_pmac_hw_rule_rate(struct snd_pcm_hw_params *params,
-				 struct snd_pcm_hw_rule *rule)
+static int snd_pmac_hw_rule_rate(snd_pcm_hw_params_t *params,
+				 snd_pcm_hw_rule_t *rule)
 {
-	struct snd_pmac *chip = rule->private;
-	struct pmac_stream *rec = snd_pmac_get_stream(chip, rule->deps[0]);
+	pmac_t *chip = rule->private;
+	pmac_stream_t *rec = snd_pmac_get_stream(chip, rule->deps[0]);
 	int i, freq_table[8], num_freqs;
 
 	if (! rec)
@@ -567,11 +480,11 @@ static int snd_pmac_hw_rule_rate(struct snd_pcm_hw_params *params,
 				 num_freqs, freq_table, 0);
 }
 
-static int snd_pmac_hw_rule_format(struct snd_pcm_hw_params *params,
-				   struct snd_pcm_hw_rule *rule)
+static int snd_pmac_hw_rule_format(snd_pcm_hw_params_t *params,
+				   snd_pcm_hw_rule_t *rule)
 {
-	struct snd_pmac *chip = rule->private;
-	struct pmac_stream *rec = snd_pmac_get_stream(chip, rule->deps[0]);
+	pmac_t *chip = rule->private;
+	pmac_stream_t *rec = snd_pmac_get_stream(chip, rule->deps[0]);
 
 	if (! rec)
 		return -EINVAL;
@@ -580,18 +493,38 @@ static int snd_pmac_hw_rule_format(struct snd_pcm_hw_params *params,
 }
 #endif // NYI
 
-static int snd_pmac_pcm_open(struct snd_pmac *chip, struct pmac_stream *rec,
-			     struct snd_pcm_substream *subs)
+static int snd_pmac_pcm_open(pmac_t *chip, pmac_stream_t *rec, snd_pcm_substream_t *subs)
 {
-	struct snd_pcm_runtime *runtime = subs->runtime;
-	int i;
+	snd_pcm_runtime_t *runtime = subs->runtime;
+	int i, j, fflags;
+	static int typical_freqs[] = {
+		44100,
+		22050,
+		11025,
+		0,
+	};
+	static int typical_freq_flags[] = {
+		SNDRV_PCM_RATE_44100,
+		SNDRV_PCM_RATE_22050,
+		SNDRV_PCM_RATE_11025,
+		0,
+	};
 
 	/* look up frequency table and fill bit mask */
 	runtime->hw.rates = 0;
-	for (i = 0; i < chip->num_freqs; i++)
-		if (chip->freqs_ok & (1 << i))
-			runtime->hw.rates |=
-				snd_pcm_rate_to_rate_bit(chip->freq_table[i]);
+	fflags = chip->freqs_ok;
+	for (i = 0; typical_freqs[i]; i++) {
+		for (j = 0; j < chip->num_freqs; j++) {
+			if ((chip->freqs_ok & (1 << j)) &&
+			    chip->freq_table[j] == typical_freqs[i]) {
+				runtime->hw.rates |= typical_freq_flags[i];
+				fflags &= ~(1 << j);
+				break;
+			}
+		}
+	}
+	if (fflags) /* rest */
+		runtime->hw.rates |= SNDRV_PCM_RATE_KNOT;
 
 	/* check for minimum and maximum rates */
 	for (i = 0; i < chip->num_freqs; i++) {
@@ -624,15 +557,17 @@ static int snd_pmac_pcm_open(struct snd_pmac *chip, struct pmac_stream *rec,
 
 	runtime->hw.periods_max = rec->cmd.size - 1;
 
+	if (chip->can_duplex)
+		snd_pcm_set_sync(subs);
+
 	/* constraints to fix choppy sound */
 	snd_pcm_hw_constraint_integer(runtime, SNDRV_PCM_HW_PARAM_PERIODS);
 	return 0;
 }
 
-static int snd_pmac_pcm_close(struct snd_pmac *chip, struct pmac_stream *rec,
-			      struct snd_pcm_substream *subs)
+static int snd_pmac_pcm_close(pmac_t *chip, pmac_stream_t *rec, snd_pcm_substream_t *subs)
 {
-	struct pmac_stream *astr;
+	pmac_stream_t *astr;
 
 	snd_pmac_dma_stop(rec);
 
@@ -643,36 +578,36 @@ static int snd_pmac_pcm_close(struct snd_pmac *chip, struct pmac_stream *rec,
 	/* reset constraints */
 	astr->cur_freqs = chip->freqs_ok;
 	astr->cur_formats = chip->formats_ok;
-
+	
 	return 0;
 }
 
-static int snd_pmac_playback_open(struct snd_pcm_substream *subs)
+static int snd_pmac_playback_open(snd_pcm_substream_t *subs)
 {
-	struct snd_pmac *chip = snd_pcm_substream_chip(subs);
+	pmac_t *chip = snd_pcm_substream_chip(subs);
 
 	subs->runtime->hw = snd_pmac_playback;
 	return snd_pmac_pcm_open(chip, &chip->playback, subs);
 }
 
-static int snd_pmac_capture_open(struct snd_pcm_substream *subs)
+static int snd_pmac_capture_open(snd_pcm_substream_t *subs)
 {
-	struct snd_pmac *chip = snd_pcm_substream_chip(subs);
+	pmac_t *chip = snd_pcm_substream_chip(subs);
 
 	subs->runtime->hw = snd_pmac_capture;
 	return snd_pmac_pcm_open(chip, &chip->capture, subs);
 }
 
-static int snd_pmac_playback_close(struct snd_pcm_substream *subs)
+static int snd_pmac_playback_close(snd_pcm_substream_t *subs)
 {
-	struct snd_pmac *chip = snd_pcm_substream_chip(subs);
+	pmac_t *chip = snd_pcm_substream_chip(subs);
 
 	return snd_pmac_pcm_close(chip, &chip->playback, subs);
 }
 
-static int snd_pmac_capture_close(struct snd_pcm_substream *subs)
+static int snd_pmac_capture_close(snd_pcm_substream_t *subs)
 {
-	struct snd_pmac *chip = snd_pcm_substream_chip(subs);
+	pmac_t *chip = snd_pcm_substream_chip(subs);
 
 	return snd_pmac_pcm_close(chip, &chip->capture, subs);
 }
@@ -680,7 +615,7 @@ static int snd_pmac_capture_close(struct snd_pcm_substream *subs)
 /*
  */
 
-static struct snd_pcm_ops snd_pmac_playback_ops = {
+static snd_pcm_ops_t snd_pmac_playback_ops = {
 	.open =		snd_pmac_playback_open,
 	.close =	snd_pmac_playback_close,
 	.ioctl =	snd_pcm_lib_ioctl,
@@ -691,7 +626,7 @@ static struct snd_pcm_ops snd_pmac_playback_ops = {
 	.pointer =	snd_pmac_playback_pointer,
 };
 
-static struct snd_pcm_ops snd_pmac_capture_ops = {
+static snd_pcm_ops_t snd_pmac_capture_ops = {
 	.open =		snd_pmac_capture_open,
 	.close =	snd_pmac_capture_close,
 	.ioctl =	snd_pcm_lib_ioctl,
@@ -702,9 +637,14 @@ static struct snd_pcm_ops snd_pmac_capture_ops = {
 	.pointer =	snd_pmac_capture_pointer,
 };
 
-int __init snd_pmac_pcm_new(struct snd_pmac *chip)
+static void pmac_pcm_free(snd_pcm_t *pcm)
 {
-	struct snd_pcm *pcm;
+	snd_pcm_lib_preallocate_free_for_all(pcm);
+}
+
+int __init snd_pmac_pcm_new(pmac_t *chip)
+{
+	snd_pcm_t *pcm;
 	int err;
 	int num_captures = 1;
 
@@ -719,6 +659,7 @@ int __init snd_pmac_pcm_new(struct snd_pmac *chip)
 		snd_pcm_set_ops(pcm, SNDRV_PCM_STREAM_CAPTURE, &snd_pmac_capture_ops);
 
 	pcm->private_data = chip;
+	pcm->private_free = pmac_pcm_free;
 	pcm->info_flags = SNDRV_PCM_INFO_JOINT_DUPLEX;
 	strcpy(pcm->name, chip->card->shortname);
 	chip->pcm = pcm;
@@ -741,7 +682,7 @@ int __init snd_pmac_pcm_new(struct snd_pmac *chip)
 }
 
 
-static void snd_pmac_dbdma_reset(struct snd_pmac *chip)
+static void snd_pmac_dbdma_reset(pmac_t *chip)
 {
 	out_le32(&chip->playback.dma->control, (RUN|PAUSE|FLUSH|WAKE|DEAD) << 16);
 	snd_pmac_wait_ack(&chip->playback);
@@ -753,9 +694,9 @@ static void snd_pmac_dbdma_reset(struct snd_pmac *chip)
 /*
  * handling beep
  */
-void snd_pmac_beep_dma_start(struct snd_pmac *chip, int bytes, unsigned long addr, int speed)
+void snd_pmac_beep_dma_start(pmac_t *chip, int bytes, unsigned long addr, int speed)
 {
-	struct pmac_stream *rec = &chip->playback;
+	pmac_stream_t *rec = &chip->playback;
 
 	snd_pmac_dma_stop(rec);
 	st_le16(&chip->extra_dma.cmds->req_count, bytes);
@@ -771,7 +712,7 @@ void snd_pmac_beep_dma_start(struct snd_pmac *chip, int bytes, unsigned long add
 	snd_pmac_dma_run(rec, RUN);
 }
 
-void snd_pmac_beep_dma_stop(struct snd_pmac *chip)
+void snd_pmac_beep_dma_stop(pmac_t *chip)
 {
 	snd_pmac_dma_stop(&chip->playback);
 	st_le16(&chip->extra_dma.cmds->command, DBDMA_STOP);
@@ -783,27 +724,27 @@ void snd_pmac_beep_dma_stop(struct snd_pmac *chip)
  * interrupt handlers
  */
 static irqreturn_t
-snd_pmac_tx_intr(int irq, void *devid)
+snd_pmac_tx_intr(int irq, void *devid, struct pt_regs *regs)
 {
-	struct snd_pmac *chip = devid;
+	pmac_t *chip = devid;
 	snd_pmac_pcm_update(chip, &chip->playback);
 	return IRQ_HANDLED;
 }
 
 
 static irqreturn_t
-snd_pmac_rx_intr(int irq, void *devid)
+snd_pmac_rx_intr(int irq, void *devid, struct pt_regs *regs)
 {
-	struct snd_pmac *chip = devid;
+	pmac_t *chip = devid;
 	snd_pmac_pcm_update(chip, &chip->capture);
 	return IRQ_HANDLED;
 }
 
 
 static irqreturn_t
-snd_pmac_ctrl_intr(int irq, void *devid)
+snd_pmac_ctrl_intr(int irq, void *devid, struct pt_regs *regs)
 {
-	struct snd_pmac *chip = devid;
+	pmac_t *chip = devid;
 	int ctrl = in_le32(&chip->awacs->control);
 
 	/*printk("pmac: control interrupt.. 0x%x\n", ctrl);*/
@@ -826,7 +767,7 @@ snd_pmac_ctrl_intr(int irq, void *devid)
 /*
  * a wrapper to feature call for compatibility
  */
-static void snd_pmac_sound_feature(struct snd_pmac *chip, int enable)
+static void snd_pmac_sound_feature(pmac_t *chip, int enable)
 {
 	if (ppc_md.feature_call)
 		ppc_md.feature_call(PMAC_FTR_SOUND_CHIP_ENABLE, chip->node, 0, enable);
@@ -836,7 +777,7 @@ static void snd_pmac_sound_feature(struct snd_pmac *chip, int enable)
  * release resources
  */
 
-static int snd_pmac_free(struct snd_pmac *chip)
+static int snd_pmac_free(pmac_t *chip)
 {
 	/* stop sounds */
 	if (chip->initialized) {
@@ -845,8 +786,10 @@ static int snd_pmac_free(struct snd_pmac *chip)
 		out_le32(&chip->awacs->control, in_le32(&chip->awacs->control) & 0xfff);
 	}
 
-	if (chip->node)
-		snd_pmac_sound_feature(chip, 0);
+	snd_pmac_sound_feature(chip, 0);
+#ifdef CONFIG_PM
+	snd_pmac_unregister_sleep_notifier(chip);
+#endif
 
 	/* clean up mixer if any */
 	if (chip->mixer_free)
@@ -864,7 +807,6 @@ static int snd_pmac_free(struct snd_pmac *chip)
 	snd_pmac_dbdma_free(chip, &chip->playback.cmd);
 	snd_pmac_dbdma_free(chip, &chip->capture.cmd);
 	snd_pmac_dbdma_free(chip, &chip->extra_dma);
-	snd_pmac_dbdma_free(chip, &emergency_dbdma);
 	if (chip->macio_base)
 		iounmap(chip->macio_base);
 	if (chip->latch_base)
@@ -875,20 +817,23 @@ static int snd_pmac_free(struct snd_pmac *chip)
 		iounmap(chip->playback.dma);
 	if (chip->capture.dma)
 		iounmap(chip->capture.dma);
-
+#ifndef CONFIG_PPC64
 	if (chip->node) {
 		int i;
+
 		for (i = 0; i < 3; i++) {
-			if (chip->requested & (1 << i))
-				release_mem_region(chip->rsrc[i].start,
-						   chip->rsrc[i].end -
-						   chip->rsrc[i].start + 1);
+			if (chip->of_requested & (1 << i)) {
+				if (chip->is_k2)
+					release_OF_resource(chip->node->parent,
+							    i);
+				else
+					release_OF_resource(chip->node, i);
+			}
 		}
 	}
-
+#endif /* CONFIG_PPC64 */
 	if (chip->pdev)
 		pci_dev_put(chip->pdev);
-	of_node_put(chip->node);
 	kfree(chip);
 	return 0;
 }
@@ -897,9 +842,9 @@ static int snd_pmac_free(struct snd_pmac *chip)
 /*
  * free the device
  */
-static int snd_pmac_dev_free(struct snd_device *device)
+static int snd_pmac_dev_free(snd_device_t *device)
 {
-	struct snd_pmac *chip = device->device_data;
+	pmac_t *chip = device->device_data;
 	return snd_pmac_free(chip);
 }
 
@@ -908,14 +853,14 @@ static int snd_pmac_dev_free(struct snd_device *device)
  * check the machine support byteswap (little-endian)
  */
 
-static void __init detect_byte_swap(struct snd_pmac *chip)
+static void __init detect_byte_swap(pmac_t *chip)
 {
 	struct device_node *mio;
 
 	/* if seems that Keylargo can't byte-swap  */
 	for (mio = chip->node->parent; mio; mio = mio->parent) {
 		if (strcmp(mio->name, "mac-io") == 0) {
-			if (of_device_is_compatible(mio, "Keylargo"))
+			if (device_is_compatible(mio, "Keylargo"))
 				chip->can_byte_swap = 0;
 			break;
 		}
@@ -934,15 +879,15 @@ static void __init detect_byte_swap(struct snd_pmac *chip)
 /*
  * detect a sound chip
  */
-static int __init snd_pmac_detect(struct snd_pmac *chip)
+static int __init snd_pmac_detect(pmac_t *chip)
 {
-	struct device_node *sound;
-	struct device_node *dn;
-	const unsigned int *prop;
-	unsigned int l;
+	struct device_node *sound = NULL;
+	unsigned int *prop, l;
 	struct macio_chip* macio;
 
-	if (!machine_is(powermac))
+	u32 layout_id = 0;
+
+	if (_machine != _MACH_Pmac)
 		return -ENODEV;
 
 	chip->subframe = 0;
@@ -954,7 +899,6 @@ static int __init snd_pmac_detect(struct snd_pmac *chip)
 	chip->can_capture = 1;
 	chip->num_freqs = ARRAY_SIZE(awacs_freqs);
 	chip->freq_table = awacs_freqs;
-	chip->pdev = NULL;
 
 	chip->control_mask = MASK_IEPC | MASK_IEE | 0x11; /* default */
 
@@ -965,24 +909,25 @@ static int __init snd_pmac_detect(struct snd_pmac *chip)
 	else if (machine_is_compatible("PowerBook1,1")
 		 || machine_is_compatible("AAPL,PowerBook1998"))
 		chip->is_pbook_G3 = 1;
-	chip->node = of_find_node_by_name(NULL, "awacs");
-	sound = of_node_get(chip->node);
+	chip->node = find_devices("awacs");
+	if (chip->node)
+		sound = chip->node;
 
 	/*
 	 * powermac G3 models have a node called "davbus"
 	 * with a child called "sound".
 	 */
 	if (!chip->node)
-		chip->node = of_find_node_by_name(NULL, "davbus");
+		chip->node = find_devices("davbus");
 	/*
 	 * if we didn't find a davbus device, try 'i2s-a' since
 	 * this seems to be what iBooks have
 	 */
 	if (! chip->node) {
-		chip->node = of_find_node_by_name(NULL, "i2s-a");
+		chip->node = find_devices("i2s-a");
 		if (chip->node && chip->node->parent &&
 		    chip->node->parent->parent) {
-			if (of_device_is_compatible(chip->node->parent->parent,
+			if (device_is_compatible(chip->node->parent->parent,
 						 "K2-Keylargo"))
 				chip->is_k2 = 1;
 		}
@@ -991,47 +936,35 @@ static int __init snd_pmac_detect(struct snd_pmac *chip)
 		return -ENODEV;
 
 	if (!sound) {
-		sound = of_find_node_by_name(NULL, "sound");
+		sound = find_devices("sound");
 		while (sound && sound->parent != chip->node)
-			sound = of_find_node_by_name(sound, "sound");
+			sound = sound->next;
 	}
-	if (! sound) {
-		of_node_put(chip->node);
-		chip->node = NULL;
+	if (! sound)
 		return -ENODEV;
-	}
-	prop = of_get_property(sound, "sub-frame", NULL);
+	prop = (unsigned int *) get_property(sound, "sub-frame", NULL);
 	if (prop && *prop < 16)
 		chip->subframe = *prop;
-	prop = of_get_property(sound, "layout-id", NULL);
-	if (prop) {
-		/* partly deprecate snd-powermac, for those machines
-		 * that have a layout-id property for now */
-		printk(KERN_INFO "snd-powermac no longer handles any "
-				 "machines with a layout-id property "
-				 "in the device-tree, use snd-aoa.\n");
-		of_node_put(sound);
-		of_node_put(chip->node);
-		chip->node = NULL;
-		return -ENODEV;
-	}
+	prop = (unsigned int *) get_property(sound, "layout-id", NULL);
+	if (prop)
+		layout_id = *prop;
 	/* This should be verified on older screamers */
-	if (of_device_is_compatible(sound, "screamer")) {
+	if (device_is_compatible(sound, "screamer")) {
 		chip->model = PMAC_SCREAMER;
 		// chip->can_byte_swap = 0; /* FIXME: check this */
 	}
-	if (of_device_is_compatible(sound, "burgundy")) {
+	if (device_is_compatible(sound, "burgundy")) {
 		chip->model = PMAC_BURGUNDY;
 		chip->control_mask = MASK_IEPC | 0x11; /* disable IEE */
 	}
-	if (of_device_is_compatible(sound, "daca")) {
+	if (device_is_compatible(sound, "daca")) {
 		chip->model = PMAC_DACA;
 		chip->can_capture = 0;  /* no capture */
 		chip->can_duplex = 0;
 		// chip->can_byte_swap = 0; /* FIXME: check this */
 		chip->control_mask = MASK_IEPC | 0x11; /* disable IEE */
 	}
-	if (of_device_is_compatible(sound, "tumbler")) {
+	if (device_is_compatible(sound, "tumbler")) {
 		chip->model = PMAC_TUMBLER;
 		chip->can_capture = 0;  /* no capture */
 		chip->can_duplex = 0;
@@ -1040,19 +973,44 @@ static int __init snd_pmac_detect(struct snd_pmac *chip)
 		chip->freq_table = tumbler_freqs;
 		chip->control_mask = MASK_IEPC | 0x11; /* disable IEE */
 	}
-	if (of_device_is_compatible(sound, "snapper")) {
+	if (device_is_compatible(sound, "snapper")) {
 		chip->model = PMAC_SNAPPER;
 		// chip->can_byte_swap = 0; /* FIXME: check this */
 		chip->num_freqs = ARRAY_SIZE(tumbler_freqs);
 		chip->freq_table = tumbler_freqs;
 		chip->control_mask = MASK_IEPC | 0x11; /* disable IEE */
 	}
-	prop = of_get_property(sound, "device-id", NULL);
+	if (device_is_compatible(sound, "AOAKeylargo") ||
+	    device_is_compatible(sound, "AOAbase") ||
+	    device_is_compatible(sound, "AOAK2")) {
+		/* For now, only support very basic TAS3004 based machines with
+		 * single frequency until proper i2s control is implemented
+		 */
+		switch(layout_id) {
+		case 0x48:
+		case 0x46:
+		case 0x33:
+		case 0x29:
+		case 0x24:
+		case 0x50:
+		case 0x5c:
+			chip->num_freqs = ARRAY_SIZE(tumbler_freqs);
+			chip->model = PMAC_SNAPPER;
+			chip->can_byte_swap = 0; /* FIXME: check this */
+			chip->control_mask = MASK_IEPC | 0x11;/* disable IEE */
+			break;
+		case 0x3a:
+			chip->num_freqs = ARRAY_SIZE(tumbler_freqs);
+			chip->model = PMAC_TOONIE;
+			chip->can_byte_swap = 0; /* FIXME: check this */
+			chip->control_mask = MASK_IEPC | 0x11;/* disable IEE */
+			break;
+		}
+	}
+	prop = (unsigned int *)get_property(sound, "device-id", NULL);
 	if (prop)
 		chip->device_id = *prop;
-	dn = of_find_node_by_name(NULL, "perch");
-	chip->has_iic = (dn != NULL);
-	of_node_put(dn);
+	chip->has_iic = (find_devices("perch") != NULL);
 
 	/* We need the PCI device for DMA allocations, let's use a crude method
 	 * for now ...
@@ -1079,9 +1037,10 @@ static int __init snd_pmac_detect(struct snd_pmac *chip)
 
 	/* look for a property saying what sample rates
 	   are available */
-	prop = of_get_property(sound, "sample-rates", &l);
+	prop = (unsigned int *) get_property(sound, "sample-rates", &l);
 	if (! prop)
-		prop = of_get_property(sound, "output-frame-rates", &l);
+		prop = (unsigned int *) get_property(sound,
+						     "output-frame-rates", &l);
 	if (prop) {
 		int i;
 		chip->freqs_ok = 0;
@@ -1102,7 +1061,29 @@ static int __init snd_pmac_detect(struct snd_pmac *chip)
 		chip->freqs_ok = 1;
 	}
 
-	of_node_put(sound);
+	return 0;
+}
+
+/*
+ * exported - boolean info callbacks for ease of programming
+ */
+int snd_pmac_boolean_stereo_info(snd_kcontrol_t *kcontrol,
+				 snd_ctl_elem_info_t *uinfo)
+{
+	uinfo->type = SNDRV_CTL_ELEM_TYPE_BOOLEAN;
+	uinfo->count = 2;
+	uinfo->value.integer.min = 0;
+	uinfo->value.integer.max = 1;
+	return 0;
+}
+
+int snd_pmac_boolean_mono_info(snd_kcontrol_t *kcontrol,
+			       snd_ctl_elem_info_t *uinfo)
+{
+	uinfo->type = SNDRV_CTL_ELEM_TYPE_BOOLEAN;
+	uinfo->count = 1;
+	uinfo->value.integer.min = 0;
+	uinfo->value.integer.max = 1;
 	return 0;
 }
 
@@ -1110,20 +1091,18 @@ static int __init snd_pmac_detect(struct snd_pmac *chip)
 /*
  * auto-mute
  */
-static int pmac_auto_mute_get(struct snd_kcontrol *kcontrol,
-			      struct snd_ctl_elem_value *ucontrol)
+static int pmac_auto_mute_get(snd_kcontrol_t *kcontrol, snd_ctl_elem_value_t *ucontrol)
 {
-	struct snd_pmac *chip = snd_kcontrol_chip(kcontrol);
+	pmac_t *chip = snd_kcontrol_chip(kcontrol);
 	ucontrol->value.integer.value[0] = chip->auto_mute;
 	return 0;
 }
 
-static int pmac_auto_mute_put(struct snd_kcontrol *kcontrol,
-			      struct snd_ctl_elem_value *ucontrol)
+static int pmac_auto_mute_put(snd_kcontrol_t *kcontrol, snd_ctl_elem_value_t *ucontrol)
 {
-	struct snd_pmac *chip = snd_kcontrol_chip(kcontrol);
+	pmac_t *chip = snd_kcontrol_chip(kcontrol);
 	if (ucontrol->value.integer.value[0] != chip->auto_mute) {
-		chip->auto_mute = !!ucontrol->value.integer.value[0];
+		chip->auto_mute = ucontrol->value.integer.value[0];
 		if (chip->update_automute)
 			chip->update_automute(chip, 1);
 		return 1;
@@ -1131,10 +1110,9 @@ static int pmac_auto_mute_put(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
-static int pmac_hp_detect_get(struct snd_kcontrol *kcontrol,
-			      struct snd_ctl_elem_value *ucontrol)
+static int pmac_hp_detect_get(snd_kcontrol_t *kcontrol, snd_ctl_elem_value_t *ucontrol)
 {
-	struct snd_pmac *chip = snd_kcontrol_chip(kcontrol);
+	pmac_t *chip = snd_kcontrol_chip(kcontrol);
 	if (chip->detect_headphone)
 		ucontrol->value.integer.value[0] = chip->detect_headphone(chip);
 	else
@@ -1142,7 +1120,7 @@ static int pmac_hp_detect_get(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
-static struct snd_kcontrol_new auto_mute_controls[] __initdata = {
+static snd_kcontrol_new_t auto_mute_controls[] __initdata = {
 	{ .iface = SNDRV_CTL_ELEM_IFACE_MIXER,
 	  .name = "Auto Mute Switch",
 	  .info = snd_pmac_boolean_mono_info,
@@ -1157,7 +1135,7 @@ static struct snd_kcontrol_new auto_mute_controls[] __initdata = {
 	},
 };
 
-int __init snd_pmac_add_automute(struct snd_pmac *chip)
+int __init snd_pmac_add_automute(pmac_t *chip)
 {
 	int err;
 	chip->auto_mute = 1;
@@ -1174,14 +1152,13 @@ int __init snd_pmac_add_automute(struct snd_pmac *chip)
 /*
  * create and detect a pmac chip record
  */
-int __init snd_pmac_new(struct snd_card *card, struct snd_pmac **chip_return)
+int __init snd_pmac_new(snd_card_t *card, pmac_t **chip_return)
 {
-	struct snd_pmac *chip;
+	pmac_t *chip;
 	struct device_node *np;
 	int i, err;
-	unsigned int irq;
 	unsigned long ctrl_addr, txdma_addr, rxdma_addr;
-	static struct snd_device_ops ops = {
+	static snd_device_ops_t ops = {
 		.dev_free =	snd_pmac_dev_free,
 	};
 
@@ -1203,106 +1180,86 @@ int __init snd_pmac_new(struct snd_card *card, struct snd_pmac **chip_return)
 
 	if (snd_pmac_dbdma_alloc(chip, &chip->playback.cmd, PMAC_MAX_FRAGS + 1) < 0 ||
 	    snd_pmac_dbdma_alloc(chip, &chip->capture.cmd, PMAC_MAX_FRAGS + 1) < 0 ||
-	    snd_pmac_dbdma_alloc(chip, &chip->extra_dma, 2) < 0 ||
-	    snd_pmac_dbdma_alloc(chip, &emergency_dbdma, 2) < 0) {
+	    snd_pmac_dbdma_alloc(chip, &chip->extra_dma, 2) < 0) {
 		err = -ENOMEM;
 		goto __error;
 	}
 
 	np = chip->node;
-	chip->requested = 0;
 	if (chip->is_k2) {
-		static char *rnames[] = {
-			"Sound Control", "Sound DMA" };
-		for (i = 0; i < 2; i ++) {
-			if (of_address_to_resource(np->parent, i,
-						   &chip->rsrc[i])) {
-				printk(KERN_ERR "snd: can't translate rsrc "
-				       " %d (%s)\n", i, rnames[i]);
-				err = -ENODEV;
-				goto __error;
-			}
-			if (request_mem_region(chip->rsrc[i].start,
-					       chip->rsrc[i].end -
-					       chip->rsrc[i].start + 1,
-					       rnames[i]) == NULL) {
-				printk(KERN_ERR "snd: can't request rsrc "
-				       " %d (%s: 0x%016llx:%016llx)\n",
-				       i, rnames[i],
-				       (unsigned long long)chip->rsrc[i].start,
-				       (unsigned long long)chip->rsrc[i].end);
-				err = -ENODEV;
-				goto __error;
-			}
-			chip->requested |= (1 << i);
+		if (np->parent->n_addrs < 2 || np->n_intrs < 3) {
+			err = -ENODEV;
+			goto __error;
 		}
-		ctrl_addr = chip->rsrc[0].start;
-		txdma_addr = chip->rsrc[1].start;
-		rxdma_addr = txdma_addr + 0x100;
+		for (i = 0; i < 2; i++) {
+#ifndef CONFIG_PPC64
+			static char *name[2] = { "- Control", "- DMA" };
+			if (! request_OF_resource(np->parent, i, name[i])) {
+				snd_printk(KERN_ERR "pmac: can't request resource %d!\n", i);
+				err = -ENODEV;
+				goto __error;
+			}
+			chip->of_requested |= (1 << i);
+#endif /* CONFIG_PPC64 */
+			ctrl_addr = np->parent->addrs[0].address;
+			txdma_addr = np->parent->addrs[1].address;
+			rxdma_addr = txdma_addr + 0x100;
+		}
+
 	} else {
-		static char *rnames[] = {
-			"Sound Control", "Sound Tx DMA", "Sound Rx DMA" };
-		for (i = 0; i < 3; i ++) {
-			if (of_address_to_resource(np, i,
-						   &chip->rsrc[i])) {
-				printk(KERN_ERR "snd: can't translate rsrc "
-				       " %d (%s)\n", i, rnames[i]);
-				err = -ENODEV;
-				goto __error;
-			}
-			if (request_mem_region(chip->rsrc[i].start,
-					       chip->rsrc[i].end -
-					       chip->rsrc[i].start + 1,
-					       rnames[i]) == NULL) {
-				printk(KERN_ERR "snd: can't request rsrc "
-				       " %d (%s: 0x%016llx:%016llx)\n",
-				       i, rnames[i],
-				       (unsigned long long)chip->rsrc[i].start,
-				       (unsigned long long)chip->rsrc[i].end);
-				err = -ENODEV;
-				goto __error;
-			}
-			chip->requested |= (1 << i);
+		if (np->n_addrs < 3 || np->n_intrs < 3) {
+			err = -ENODEV;
+			goto __error;
 		}
-		ctrl_addr = chip->rsrc[0].start;
-		txdma_addr = chip->rsrc[1].start;
-		rxdma_addr = chip->rsrc[2].start;
+
+		for (i = 0; i < 3; i++) {
+#ifndef CONFIG_PPC64
+			static char *name[3] = { "- Control", "- Tx DMA", "- Rx DMA" };
+			if (! request_OF_resource(np, i, name[i])) {
+				snd_printk(KERN_ERR "pmac: can't request resource %d!\n", i);
+				err = -ENODEV;
+				goto __error;
+			}
+			chip->of_requested |= (1 << i);
+#endif /* CONFIG_PPC64 */
+			ctrl_addr = np->addrs[0].address;
+			txdma_addr = np->addrs[1].address;
+			rxdma_addr = np->addrs[2].address;
+		}
 	}
 
 	chip->awacs = ioremap(ctrl_addr, 0x1000);
 	chip->playback.dma = ioremap(txdma_addr, 0x100);
 	chip->capture.dma = ioremap(rxdma_addr, 0x100);
 	if (chip->model <= PMAC_BURGUNDY) {
-		irq = irq_of_parse_and_map(np, 0);
-		if (request_irq(irq, snd_pmac_ctrl_intr, 0,
+		if (request_irq(np->intrs[0].line, snd_pmac_ctrl_intr, 0,
 				"PMac", (void*)chip)) {
-			snd_printk(KERN_ERR "pmac: unable to grab IRQ %d\n",
-				   irq);
+			snd_printk(KERN_ERR "pmac: unable to grab IRQ %d\n", np->intrs[0].line);
 			err = -EBUSY;
 			goto __error;
 		}
-		chip->irq = irq;
+		chip->irq = np->intrs[0].line;
 	}
-	irq = irq_of_parse_and_map(np, 1);
-	if (request_irq(irq, snd_pmac_tx_intr, 0, "PMac Output", (void*)chip)){
-		snd_printk(KERN_ERR "pmac: unable to grab IRQ %d\n", irq);
+	if (request_irq(np->intrs[1].line, snd_pmac_tx_intr, 0,
+			"PMac Output", (void*)chip)) {
+		snd_printk(KERN_ERR "pmac: unable to grab IRQ %d\n", np->intrs[1].line);
 		err = -EBUSY;
 		goto __error;
 	}
-	chip->tx_irq = irq;
-	irq = irq_of_parse_and_map(np, 2);
-	if (request_irq(irq, snd_pmac_rx_intr, 0, "PMac Input", (void*)chip)) {
-		snd_printk(KERN_ERR "pmac: unable to grab IRQ %d\n", irq);
+	chip->tx_irq = np->intrs[1].line;
+	if (request_irq(np->intrs[2].line, snd_pmac_rx_intr, 0,
+			"PMac Input", (void*)chip)) {
+		snd_printk(KERN_ERR "pmac: unable to grab IRQ %d\n", np->intrs[2].line);
 		err = -EBUSY;
 		goto __error;
 	}
-	chip->rx_irq = irq;
+	chip->rx_irq = np->intrs[2].line;
 
 	snd_pmac_sound_feature(chip, 1);
 
-	/* reset & enable interrupts */
-	if (chip->model <= PMAC_BURGUNDY)
-		out_le32(&chip->awacs->control, chip->control_mask);
+	/* reset */
+	if (chip->model == PMAC_AWACS)
+		out_le32(&chip->awacs->control, 0x11);
 
 	/* Powerbooks have odd ways of enabling inputs such as
 	   an expansion-bay CD or sound from an internal modem
@@ -1320,11 +1277,9 @@ int __init snd_pmac_new(struct snd_card *card, struct snd_pmac **chip_return)
 	} else if (chip->is_pbook_G3) {
 		struct device_node* mio;
 		for (mio = chip->node->parent; mio; mio = mio->parent) {
-			if (strcmp(mio->name, "mac-io") == 0) {
-				struct resource r;
-				if (of_address_to_resource(mio, 0, &r) == 0)
-					chip->macio_base =
-						ioremap(r.start, 0x40);
+			if (strcmp(mio->name, "mac-io") == 0
+			    && mio->n_addrs > 0) {
+				chip->macio_base = ioremap(mio->addrs[0].address, 0x40);
 				break;
 			}
 		}
@@ -1343,6 +1298,12 @@ int __init snd_pmac_new(struct snd_card *card, struct snd_pmac **chip_return)
 	/* Reset dbdma channels */
 	snd_pmac_dbdma_reset(chip);
 
+#ifdef CONFIG_PM
+	/* add sleep notifier */
+	if (! snd_pmac_register_sleep_notifier(chip))
+		snd_card_set_pm_callback(chip->card, snd_pmac_suspend, snd_pmac_resume, chip);
+#endif
+
 	if ((err = snd_device_new(card, SNDRV_DEV_LOWLEVEL, chip, &ops)) < 0)
 		goto __error;
 
@@ -1350,6 +1311,8 @@ int __init snd_pmac_new(struct snd_card *card, struct snd_pmac **chip_return)
 	return 0;
 
  __error:
+	if (chip->pdev)
+		pci_dev_put(chip->pdev);
 	snd_pmac_free(chip);
 	return err;
 }
@@ -1365,11 +1328,11 @@ int __init snd_pmac_new(struct snd_card *card, struct snd_pmac **chip_return)
  * Save state when going to sleep, restore it afterwards.
  */
 
-void snd_pmac_suspend(struct snd_pmac *chip)
+static int snd_pmac_suspend(snd_card_t *card, pm_message_t state)
 {
+	pmac_t *chip = card->pm_private_data;
 	unsigned long flags;
 
-	snd_power_change_state(chip->card, SNDRV_CTL_POWER_D3hot);
 	if (chip->suspend)
 		chip->suspend(chip);
 	snd_pcm_suspend_all(chip->pcm);
@@ -1383,18 +1346,22 @@ void snd_pmac_suspend(struct snd_pmac *chip)
 	if (chip->rx_irq >= 0)
 		disable_irq(chip->rx_irq);
 	snd_pmac_sound_feature(chip, 0);
+	return 0;
 }
 
-void snd_pmac_resume(struct snd_pmac *chip)
+static int snd_pmac_resume(snd_card_t *card)
 {
+	pmac_t *chip = card->pm_private_data;
+
 	snd_pmac_sound_feature(chip, 1);
 	if (chip->resume)
 		chip->resume(chip);
 	/* enable CD sound input */
-	if (chip->macio_base && chip->is_pbook_G3)
+	if (chip->macio_base && chip->is_pbook_G3) {
 		out_8(chip->macio_base + 0x37, 3);
-	else if (chip->is_pbook_3400)
+	} else if (chip->is_pbook_3400) {
 		in_8(chip->latch_base + 0x190);
+	}
 
 	snd_pmac_pcm_set_format(chip);
 
@@ -1405,7 +1372,53 @@ void snd_pmac_resume(struct snd_pmac *chip)
 	if (chip->rx_irq >= 0)
 		enable_irq(chip->rx_irq);
 
-	snd_power_change_state(chip->card, SNDRV_CTL_POWER_D0);
+	return 0;
+}
+
+/* the chip is stored statically by snd_pmac_register_sleep_notifier
+ * because we can't have any private data for notify callback.
+ */
+static pmac_t *sleeping_pmac = NULL;
+
+static int snd_pmac_sleep_notify(struct pmu_sleep_notifier *self, int when)
+{
+	pmac_t *chip;
+
+	chip = sleeping_pmac;
+	if (! chip)
+		return 0;
+
+	switch (when) {
+	case PBOOK_SLEEP_NOW:
+		snd_pmac_suspend(chip->card, PMSG_SUSPEND);
+		break;
+	case PBOOK_WAKE:
+		snd_pmac_resume(chip->card);
+		break;
+	}
+	return PBOOK_SLEEP_OK;
+}
+
+static struct pmu_sleep_notifier snd_pmac_sleep_notifier = {
+	snd_pmac_sleep_notify, SLEEP_LEVEL_SOUND,
+};
+
+static int __init snd_pmac_register_sleep_notifier(pmac_t *chip)
+{
+	/* should be protected here.. */
+	snd_assert(! sleeping_pmac, return -EBUSY);
+	sleeping_pmac = chip;
+	pmu_register_sleep_notifier(&snd_pmac_sleep_notifier);
+	return 0;
+}
+						    
+static int snd_pmac_unregister_sleep_notifier(pmac_t *chip)
+{
+	/* should be protected here.. */
+	snd_assert(sleeping_pmac == chip, return -ENODEV);
+	pmu_unregister_sleep_notifier(&snd_pmac_sleep_notifier);
+	sleeping_pmac = NULL;
+	return 0;
 }
 
 #endif /* CONFIG_PM */

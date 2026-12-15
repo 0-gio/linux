@@ -1,4 +1,4 @@
-/* $Id: os_pri.c,v 1.32 2004/03/21 17:26:01 armin Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/isdn/hardware/eicon/os_pri.c#1 $ */
 
 #include "platform.h"
 #include "debuglib.h"
@@ -18,7 +18,6 @@
 #include "pc_maint.h"
 #include "dsp_tst.h"
 #include "diva_dma.h"
-#include "dsrv_pri.h"
 
 /* --------------------------------------------------------------------------
    OS Dependent part of XDI driver for DIVA PRI Adapter
@@ -487,7 +486,7 @@ diva_pri_start_adapter(PISDN_ADAPTER IoAdapter,
 	}
 	DIVA_OS_MEM_DETACH_ADDRESS(IoAdapter, boot);
 
-	IoAdapter->Initialized = true;
+	IoAdapter->Initialized = TRUE;
 
 	/*
 	   Check Interrupt
@@ -504,7 +503,7 @@ diva_pri_start_adapter(PISDN_ADAPTER IoAdapter,
 	if (!IoAdapter->IrqCount) {
 		DBG_ERR(("A: A(%d) interrupt test failed",
 			 IoAdapter->ANum))
-		IoAdapter->Initialized = false;
+		IoAdapter->Initialized = FALSE;
 		IoAdapter->stop(IoAdapter);
 		return (-1);
 	}

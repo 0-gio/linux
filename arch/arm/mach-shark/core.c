@@ -6,13 +6,12 @@
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
-#include <linux/irq.h>
 #include <linux/sched.h>
 #include <linux/serial_8250.h>
-#include <linux/io.h>
 
 #include <asm/setup.h>
 #include <asm/mach-types.h>
+#include <asm/io.h>
 #include <asm/leds.h>
 #include <asm/param.h>
 
@@ -80,15 +79,17 @@ static void __init shark_map_io(void)
 #define HZ_TIME ((1193180 + HZ/2) / HZ)
 
 static irqreturn_t
-shark_timer_interrupt(int irq, void *dev_id)
+shark_timer_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
-	timer_tick();
+	write_seqlock(&xtime_lock);
+	timer_tick(regs);
+	write_sequnlock(&xtime_lock);
 	return IRQ_HANDLED;
 }
 
 static struct irqaction shark_timer_irq = {
 	.name		= "Shark Timer Tick",
-	.flags		= IRQF_DISABLED | IRQF_TIMER | IRQF_IRQPOLL,
+	.flags		= SA_INTERRUPT | SA_TIMER,
 	.handler	= shark_timer_interrupt,
 };
 
@@ -110,6 +111,7 @@ static struct sys_timer shark_timer = {
 
 MACHINE_START(SHARK, "Shark")
 	/* Maintainer: Alexander Schulz */
+	.phys_ram	= 0x08000000,
 	.phys_io	= 0x40000000,
 	.io_pg_offst	= ((0xe0000000) >> 18) & 0xfffc,
 	.boot_params	= 0x08003000,

@@ -23,7 +23,7 @@ static void sd_decrement_key(struct cpu_key *key)
 {
 	key->on_disk_key.k_objectid--;
 	set_cpu_key_k_type(key, TYPE_ANY);
-	set_cpu_key_k_offset(key, (loff_t)(~0ULL >> 1));
+	set_cpu_key_k_offset(key, (loff_t) (-1));
 }
 
 static int sd_is_left_mergeable(struct reiserfs_key *key, unsigned long bsize)
@@ -75,7 +75,8 @@ static int sd_create_vi(struct virtual_node *vn,
 static int sd_check_left(struct virtual_item *vi, int free,
 			 int start_skip, int end_skip)
 {
-	BUG_ON(start_skip || end_skip);
+	if (start_skip || end_skip)
+		BUG();
 	return -1;
 }
 
@@ -86,7 +87,8 @@ static int sd_check_right(struct virtual_item *vi, int free)
 
 static int sd_part_size(struct virtual_item *vi, int first, int count)
 {
-	BUG_ON(count);
+	if (count)
+		BUG();
 	return 0;
 }
 
@@ -273,7 +275,7 @@ static void indirect_print_item(struct item_head *ih, char *item)
 	int j;
 	__le32 *unp;
 	__u32 prev = INT_MAX;
-	int num = 0;
+	int num;
 
 	unp = (__le32 *) item;
 
@@ -474,7 +476,8 @@ static int direntry_create_vi(struct virtual_node *vn,
 
 	vi->vi_index = TYPE_DIRENTRY;
 
-	BUG_ON(!(vi->vi_ih) || !vi->vi_item);
+	if (!(vi->vi_ih) || !vi->vi_item)
+		BUG();
 
 	dir_u->flags = 0;
 	if (le_ih_k_offset(vi->vi_ih) == DOT_OFFSET)
@@ -572,7 +575,8 @@ static int direntry_check_right(struct virtual_item *vi, int free)
 		free -= dir_u->entry_sizes[i];
 		entries++;
 	}
-	BUG_ON(entries == dir_u->entry_count);
+	if (entries == dir_u->entry_count)
+		BUG();
 
 	/* "." and ".." can not be separated from each other */
 	if ((dir_u->flags & DIRENTRY_VI_FIRST_DIRENTRY_ITEM)

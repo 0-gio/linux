@@ -30,65 +30,7 @@ struct new_utsname {
 	char domainname[65];
 };
 
-#ifdef __KERNEL__
-
-#include <linux/sched.h>
-#include <linux/kref.h>
-#include <linux/nsproxy.h>
-#include <linux/err.h>
-#include <asm/atomic.h>
-
-struct uts_namespace {
-	struct kref kref;
-	struct new_utsname name;
-};
-extern struct uts_namespace init_uts_ns;
-
-#ifdef CONFIG_UTS_NS
-static inline void get_uts_ns(struct uts_namespace *ns)
-{
-	kref_get(&ns->kref);
-}
-
-extern struct uts_namespace *copy_utsname(unsigned long flags,
-					struct uts_namespace *ns);
-extern void free_uts_ns(struct kref *kref);
-
-static inline void put_uts_ns(struct uts_namespace *ns)
-{
-	kref_put(&ns->kref, free_uts_ns);
-}
-#else
-static inline void get_uts_ns(struct uts_namespace *ns __attribute__((unused)))
-{
-}
-
-static inline void put_uts_ns(struct uts_namespace *ns __attribute__((unused)))
-{
-}
-
-static inline struct uts_namespace *copy_utsname(unsigned long flags,
-					struct uts_namespace *ns)
-{
-	if (flags & CLONE_NEWUTS)
-		return ERR_PTR(-EINVAL);
-
-	return ns;
-}
-#endif
-
-static inline struct new_utsname *utsname(void)
-{
-	return &current->nsproxy->uts_ns->name;
-}
-
-static inline struct new_utsname *init_utsname(void)
-{
-	return &init_uts_ns.name;
-}
+extern struct new_utsname system_utsname;
 
 extern struct rw_semaphore uts_sem;
-
-#endif /* __KERNEL__ */
-
-#endif /* _LINUX_UTSNAME_H */
+#endif

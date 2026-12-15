@@ -1,4 +1,6 @@
 /*
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/cmdlinepart.c#1 $
+ *
  * Read flash partition table from command line
  *
  * Copyright 2002 SYSGO Real-Time Solutions GmbH
@@ -7,8 +9,7 @@
  *
  * mtdparts=<mtddef>[;<mtddef]
  * <mtddef>  := <mtd-id>:<partdef>[,<partdef>]
- *              where <mtd-id> is the name from the "cat /proc/mtd" command
- * <partdef> := <size>[@offset][<name>][ro][lk]
+ * <partdef> := <size>[@offset][<name>][ro]
  * <mtd-id>  := unique name used in mapping driver/device (mtd->name)
  * <size>    := standard linux memsize OR "-" to denote all remaining space
  * <name>    := '(' NAME ')'
@@ -41,8 +42,7 @@
 
 
 /* special size referring to all the remaining space in a partition */
-#define SIZE_REMAINING UINT_MAX
-#define OFFSET_CONTINUOUS UINT_MAX
+#define SIZE_REMAINING 0xffffffff
 
 struct cmdline_mtd_partition {
 	struct cmdline_mtd_partition *next;
@@ -75,7 +75,7 @@ static struct mtd_partition * newpart(char *s,
 {
 	struct mtd_partition *parts;
 	unsigned long size;
-	unsigned long offset = OFFSET_CONTINUOUS;
+	unsigned long offset = 0;
 	char *name;
 	int name_len;
 	unsigned char *extra_mem;
@@ -118,8 +118,7 @@ static struct mtd_partition * newpart(char *s,
 		char *p;
 
 	    	name = ++s;
-		p = strchr(name, delim);
-		if (!p)
+		if ((p = strchr(name, delim)) == 0)
 		{
 			printk(KERN_ERR ERRP "no closing %c found in partition name\n", delim);
 			return NULL;
@@ -143,13 +142,6 @@ static struct mtd_partition * newpart(char *s,
 		s += 2;
         }
 
-        /* if lk is found do NOT unlock the MTD partition*/
-        if (strncmp(s, "lk", 2) == 0)
-	{
-		mask_flags |= MTD_POWERUP_LOCK;
-		s += 2;
-        }
-
 	/* test if more partitions are following */
 	if (*s == ',')
 	{
@@ -159,10 +151,9 @@ static struct mtd_partition * newpart(char *s,
 			return NULL;
 		}
 		/* more partitions follow, parse them */
-		parts = newpart(s + 1, &s, num_parts, this_part + 1,
-				&extra_mem, extra_mem_size);
-		if (!parts)
-			return NULL;
+		if ((parts = newpart(s + 1, &s, num_parts,
+		                     this_part + 1, &extra_mem, extra_mem_size)) == 0)
+		  return NULL;
 	}
 	else
 	{	/* this is the last partition: allocate space for all */
@@ -171,12 +162,13 @@ static struct mtd_partition * newpart(char *s,
 		*num_parts = this_part + 1;
 		alloc_size = *num_parts * sizeof(struct mtd_partition) +
 			     extra_mem_size;
-		parts = kzalloc(alloc_size, GFP_KERNEL);
+		parts = kmalloc(alloc_size, GFP_KERNEL);
 		if (!parts)
 		{
 			printk(KERN_ERR ERRP "out of memory\n");
 			return NULL;
 		}
+		memset(parts, 0, alloc_size);
 		extra_mem = (unsigned char *)(parts + *num_parts);
 	}
 	/* enter this partition (offset will be calculated later if it is zero at this point) */
@@ -300,14 +292,17 @@ static int mtdpart_setup_real(char *s)
  * information. It returns partitions for the requested mtd device, or
  * the first one in the chain if a NULL mtd_id is passed in.
  */
-int parse_cmdline_partitions(struct mtd_info *master,
+static int parse_cmdline_partitions(struct mtd_info *master,
                              struct mtd_partition **pparts,
                              unsigned long origin)
 {
 	unsigned long offset;
 	int i;
 	struct cmdline_mtd_partition *part;
-	const char *mtd_id = master->name;
+	char *mtd_id = master->name;
+
+	if(!cmdline)
+		return -EINVAL;
 
 	/* parse command line */
 	if (!cmdline_parsed)
@@ -319,7 +314,7 @@ int parse_cmdline_partitions(struct mtd_info *master,
 		{
 			for(i = 0, offset = 0; i < part->num_parts; i++)
 			{
-				if (part->parts[i].offset == OFFSET_CONTINUOUS)
+				if (!part->parts[i].offset)
 				  part->parts[i].offset = offset;
 				else
 				  offset = part->parts[i].offset;
@@ -339,7 +334,7 @@ int parse_cmdline_partitions(struct mtd_info *master,
 			return part->num_parts;
 		}
 	}
-	return 0;
+	return -EINVAL;
 }
 
 
@@ -350,7 +345,7 @@ int parse_cmdline_partitions(struct mtd_info *master,
  *
  * This function needs to be visible for bootloaders.
  */
-static int mtdpart_setup(char *s)
+int mtdpart_setup(char *s)
 {
 	cmdline = s;
 	return 1;
@@ -369,7 +364,7 @@ static int __init cmdline_parser_init(void)
 	return register_mtd_parser(&cmdline_parser);
 }
 
-arch_initcall(cmdline_parser_init);
+module_init(cmdline_parser_init);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Marius Groeger <mag@sysgo.de>");

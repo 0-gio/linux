@@ -5,6 +5,9 @@
  * Contains information about the location and state of a given flash device
  *
  * (C) 2000 Red Hat. GPLd.
+ *
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/mtd/flashchip.h#1 $
+ *
  */
 
 #ifndef __MTD_FLASHCHIP_H__
@@ -37,7 +40,6 @@ typedef enum {
 	FL_POINT,
 	FL_XIP_WHILE_ERASING,
 	FL_XIP_WHILE_WRITING,
-	FL_SHUTDOWN,
 	FL_UNKNOWN
 } flstate_t;
 
@@ -72,10 +74,6 @@ struct flchip {
 	int word_write_time;
 	int buffer_write_time;
 	int erase_time;
-
-	int word_write_time_max;
-	int buffer_write_time_max;
-	int erase_time_max;
 
 	void *priv;
 };

@@ -1,8 +1,6 @@
 #ifndef _M68K_DIV64_H
 #define _M68K_DIV64_H
 
-#include <linux/types.h>
-
 /* n = n / base; return rem; */
 
 #define do_div(n, base) ({					\

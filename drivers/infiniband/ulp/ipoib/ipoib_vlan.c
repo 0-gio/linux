@@ -28,6 +28,8 @@
  * ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
+ *
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/infiniband/ulp/ipoib/ipoib_vlan.c#1 $
  */
 
 #include <linux/module.h>
@@ -40,15 +42,15 @@
 
 #include "ipoib.h"
 
-static ssize_t show_parent(struct device *d, struct device_attribute *attr,
-			   char *buf)
+static ssize_t show_parent(struct class_device *class_dev, char *buf)
 {
-	struct net_device *dev = to_net_dev(d);
+	struct net_device *dev =
+		container_of(class_dev, struct net_device, class_dev);
 	struct ipoib_dev_priv *priv = netdev_priv(dev);
 
 	return sprintf(buf, "%s\n", priv->parent->name);
 }
-static DEVICE_ATTR(parent, S_IRUGO, show_parent, NULL);
+static CLASS_DEVICE_ATTR(parent, S_IRUGO, show_parent, NULL);
 
 int ipoib_vlan_add(struct net_device *pdev, unsigned short pkey)
 {
@@ -61,7 +63,7 @@ int ipoib_vlan_add(struct net_device *pdev, unsigned short pkey)
 
 	ppriv = netdev_priv(pdev);
 
-	mutex_lock(&ppriv->vlan_mutex);
+	down(&ppriv->vlan_mutex);
 
 	/*
 	 * First ensure this isn't a duplicate. We check the parent device and
@@ -87,15 +89,7 @@ int ipoib_vlan_add(struct net_device *pdev, unsigned short pkey)
 		goto err;
 	}
 
-	priv->max_ib_mtu = ppriv->max_ib_mtu;
-	/* MTU will be reset when mcast join happens */
-	priv->dev->mtu   = IPOIB_UD_MTU(priv->max_ib_mtu);
-	priv->mcast_mtu  = priv->admin_mtu = priv->dev->mtu;
 	set_bit(IPOIB_FLAG_SUBINTERFACE, &priv->flags);
-
-	result = ipoib_set_dev_features(priv, ppriv->ca);
-	if (result)
-		goto device_init_failed;
 
 	priv->pkey = pkey;
 
@@ -121,19 +115,16 @@ int ipoib_vlan_add(struct net_device *pdev, unsigned short pkey)
 
 	ipoib_create_debug_files(priv->dev);
 
-	if (ipoib_cm_add_mode_attr(priv->dev))
-		goto sysfs_failed;
 	if (ipoib_add_pkey_attr(priv->dev))
 		goto sysfs_failed;
-	if (ipoib_add_umcast_attr(priv->dev))
-		goto sysfs_failed;
 
-	if (device_create_file(&priv->dev->dev, &dev_attr_parent))
+	if (class_device_create_file(&priv->dev->class_dev,
+				     &class_device_attr_parent))
 		goto sysfs_failed;
 
 	list_add_tail(&priv->list, &ppriv->child_intfs);
 
-	mutex_unlock(&ppriv->vlan_mutex);
+	up(&ppriv->vlan_mutex);
 
 	return 0;
 
@@ -148,7 +139,7 @@ device_init_failed:
 	free_netdev(priv->dev);
 
 err:
-	mutex_unlock(&ppriv->vlan_mutex);
+	up(&ppriv->vlan_mutex);
 	return result;
 }
 
@@ -162,19 +153,21 @@ int ipoib_vlan_delete(struct net_device *pdev, unsigned short pkey)
 
 	ppriv = netdev_priv(pdev);
 
-	mutex_lock(&ppriv->vlan_mutex);
+	down(&ppriv->vlan_mutex);
 	list_for_each_entry_safe(priv, tpriv, &ppriv->child_intfs, list) {
 		if (priv->pkey == pkey) {
 			unregister_netdev(priv->dev);
 			ipoib_dev_cleanup(priv->dev);
+
 			list_del(&priv->list);
-			free_netdev(priv->dev);
+
+			kfree(priv);
 
 			ret = 0;
 			break;
 		}
 	}
-	mutex_unlock(&ppriv->vlan_mutex);
+	up(&ppriv->vlan_mutex);
 
 	return ret;
 }

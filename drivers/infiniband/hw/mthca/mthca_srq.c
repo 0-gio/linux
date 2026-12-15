@@ -28,13 +28,12 @@
  * ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
+ *
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/infiniband/hw/mthca/mthca_srq.c#1 $
  */
 
 #include <linux/slab.h>
 #include <linux/string.h>
-#include <linux/sched.h>
-
-#include <asm/io.h>
 
 #include "mthca_dev.h"
 #include "mthca_cmd.h"
@@ -50,8 +49,7 @@ struct mthca_tavor_srq_context {
 	__be32 state_pd;
 	__be32 lkey;
 	__be32 uar;
-	__be16 limit_watermark;
-	__be16 wqe_cnt;
+	__be32 wqe_cnt;
 	u32    reserved[2];
 };
 
@@ -115,16 +113,11 @@ static void mthca_arbel_init_srq_context(struct mthca_dev *dev,
 					 struct mthca_srq *srq,
 					 struct mthca_arbel_srq_context *context)
 {
-	int logsize, max;
+	int logsize;
 
 	memset(context, 0, sizeof *context);
 
-	/*
-	 * Put max in a temporary variable to work around gcc bug
-	 * triggered by ilog2() on sparc64.
-	 */
-	max = srq->max;
-	logsize = ilog2(max);
+	logsize = long_log2(srq->max) + srq->wqe_shift;
 	context->state_logsize_srqn = cpu_to_be32(logsize << 24 | srq->srqn);
 	context->lkey = cpu_to_be32(srq->mr.ibmr.lkey);
 	context->db_index = cpu_to_be32(srq->db_index);
@@ -173,17 +166,9 @@ static int mthca_alloc_srq_buf(struct mthca_dev *dev, struct mthca_pd *pd,
 	 * scatter list L_Keys to the sentry value of 0x100.
 	 */
 	for (i = 0; i < srq->max; ++i) {
-		struct mthca_next_seg *next;
+		wqe = get_wqe(srq, i);
 
-		next = wqe = get_wqe(srq, i);
-
-		if (i < srq->max - 1) {
-			*wqe_to_link(wqe) = i + 1;
-			next->nda_op = htonl(((i + 1) << srq->wqe_shift) | 1);
-		} else {
-			*wqe_to_link(wqe) = -1;
-			next->nda_op = 0;
-		}
+		*wqe_to_link(wqe) = i < srq->max - 1 ? i + 1 : -1;
 
 		for (scatter = wqe + sizeof (struct mthca_next_seg);
 		     (void *) scatter < wqe + (1 << srq->wqe_shift);
@@ -206,7 +191,7 @@ int mthca_alloc_srq(struct mthca_dev *dev, struct mthca_pd *pd,
 
 	/* Sanity check SRQ size before proceeding */
 	if (attr->max_wr  > dev->limits.max_srq_wqes ||
-	    attr->max_sge > dev->limits.max_srq_sge)
+	    attr->max_sge > dev->limits.max_sg)
 		return -EINVAL;
 
 	srq->max      = attr->max_wr;
@@ -215,17 +200,11 @@ int mthca_alloc_srq(struct mthca_dev *dev, struct mthca_pd *pd,
 
 	if (mthca_is_memfree(dev))
 		srq->max = roundup_pow_of_two(srq->max + 1);
-	else
-		srq->max = srq->max + 1;
 
-	ds = max(64UL,
+	ds = min(64UL,
 		 roundup_pow_of_two(sizeof (struct mthca_next_seg) +
 				    srq->max_gs * sizeof (struct mthca_data_seg)));
-
-	if (!mthca_is_memfree(dev) && (ds > dev->limits.max_desc_sz))
-		return -EINVAL;
-
-	srq->wqe_shift = ilog2(ds);
+	srq->wqe_shift = long_log2(ds);
 
 	srq->srqn = mthca_alloc(&dev->srq_table.alloc);
 	if (srq->srqn == -1)
@@ -257,9 +236,8 @@ int mthca_alloc_srq(struct mthca_dev *dev, struct mthca_pd *pd,
 		goto err_out_mailbox;
 
 	spin_lock_init(&srq->lock);
-	srq->refcount = 1;
+	atomic_set(&srq->refcount, 1);
 	init_waitqueue_head(&srq->wait);
-	mutex_init(&srq->mutex);
 
 	if (mthca_is_memfree(dev))
 		mthca_arbel_init_srq_context(dev, pd, srq, mailbox->buf);
@@ -293,9 +271,6 @@ int mthca_alloc_srq(struct mthca_dev *dev, struct mthca_pd *pd,
 	srq->first_free = 0;
 	srq->last_free  = srq->max - 1;
 
-	attr->max_wr    = srq->max - 1;
-	attr->max_sge   = srq->max_gs;
-
 	return 0;
 
 err_out_free_srq:
@@ -325,17 +300,6 @@ err_out:
 	return err;
 }
 
-static inline int get_srq_refcount(struct mthca_dev *dev, struct mthca_srq *srq)
-{
-	int c;
-
-	spin_lock_irq(&dev->srq_table.lock);
-	c = srq->refcount;
-	spin_unlock_irq(&dev->srq_table.lock);
-
-	return c;
-}
-
 void mthca_free_srq(struct mthca_dev *dev, struct mthca_srq *srq)
 {
 	struct mthca_mailbox *mailbox;
@@ -357,10 +321,10 @@ void mthca_free_srq(struct mthca_dev *dev, struct mthca_srq *srq)
 	spin_lock_irq(&dev->srq_table.lock);
 	mthca_array_clear(&dev->srq_table.srq,
 			  srq->srqn & (dev->limits.num_srqs - 1));
-	--srq->refcount;
 	spin_unlock_irq(&dev->srq_table.lock);
 
-	wait_event(srq->wait, !get_srq_refcount(dev, srq));
+	atomic_dec(&srq->refcount);
+	wait_event(srq->wait, !atomic_read(&srq->refcount));
 
 	if (!srq->ibsrq.uobject) {
 		mthca_free_srq_buf(dev, srq);
@@ -374,8 +338,8 @@ void mthca_free_srq(struct mthca_dev *dev, struct mthca_srq *srq)
 }
 
 int mthca_modify_srq(struct ib_srq *ibsrq, struct ib_srq_attr *attr,
-		     enum ib_srq_attr_mask attr_mask, struct ib_udata *udata)
-{
+		     enum ib_srq_attr_mask attr_mask)
+{	
 	struct mthca_dev *dev = to_mdev(ibsrq->device);
 	struct mthca_srq *srq = to_msrq(ibsrq);
 	int ret;
@@ -386,14 +350,7 @@ int mthca_modify_srq(struct ib_srq *ibsrq, struct ib_srq_attr *attr,
 		return -EINVAL;
 
 	if (attr_mask & IB_SRQ_LIMIT) {
-		u32 max_wr = mthca_is_memfree(dev) ? srq->max - 1 : srq->max;
-		if (attr->srq_limit > max_wr)
-			return -EINVAL;
-
-		mutex_lock(&srq->mutex);
 		ret = mthca_ARM_SRQ(dev, srq->srqn, attr->srq_limit, &status);
-		mutex_unlock(&srq->mutex);
-
 		if (ret)
 			return ret;
 		if (status)
@@ -401,41 +358,6 @@ int mthca_modify_srq(struct ib_srq *ibsrq, struct ib_srq_attr *attr,
 	}
 
 	return 0;
-}
-
-int mthca_query_srq(struct ib_srq *ibsrq, struct ib_srq_attr *srq_attr)
-{
-	struct mthca_dev *dev = to_mdev(ibsrq->device);
-	struct mthca_srq *srq = to_msrq(ibsrq);
-	struct mthca_mailbox *mailbox;
-	struct mthca_arbel_srq_context *arbel_ctx;
-	struct mthca_tavor_srq_context *tavor_ctx;
-	u8 status;
-	int err;
-
-	mailbox = mthca_alloc_mailbox(dev, GFP_KERNEL);
-	if (IS_ERR(mailbox))
-		return PTR_ERR(mailbox);
-
-	err = mthca_QUERY_SRQ(dev, srq->srqn, mailbox, &status);
-	if (err)
-		goto out;
-
-	if (mthca_is_memfree(dev)) {
-		arbel_ctx = mailbox->buf;
-		srq_attr->srq_limit = be16_to_cpu(arbel_ctx->limit_watermark);
-	} else {
-		tavor_ctx = mailbox->buf;
-		srq_attr->srq_limit = be16_to_cpu(tavor_ctx->limit_watermark);
-	}
-
-	srq_attr->max_wr  = srq->max - 1;
-	srq_attr->max_sge = srq->max_gs;
-
-out:
-	mthca_free_mailbox(dev, mailbox);
-
-	return err;
 }
 
 void mthca_srq_event(struct mthca_dev *dev, u32 srqn,
@@ -447,7 +369,7 @@ void mthca_srq_event(struct mthca_dev *dev, u32 srqn,
 	spin_lock(&dev->srq_table.lock);
 	srq = mthca_array_get(&dev->srq_table.srq, srqn & (dev->limits.num_srqs - 1));
 	if (srq)
-		++srq->refcount;
+		atomic_inc(&srq->refcount);
 	spin_unlock(&dev->srq_table.lock);
 
 	if (!srq) {
@@ -464,10 +386,8 @@ void mthca_srq_event(struct mthca_dev *dev, u32 srqn,
 	srq->ibsrq.event_handler(&event, srq->ibsrq.srq_context);
 
 out:
-	spin_lock(&dev->srq_table.lock);
-	if (!--srq->refcount)
+	if (atomic_dec_and_test(&srq->refcount))
 		wake_up(&srq->wait);
-	spin_unlock(&dev->srq_table.lock);
 }
 
 /*
@@ -476,15 +396,16 @@ out:
 void mthca_free_srq_wqe(struct mthca_srq *srq, u32 wqe_addr)
 {
 	int ind;
-	struct mthca_next_seg *last_free;
 
 	ind = wqe_addr >> srq->wqe_shift;
 
 	spin_lock(&srq->lock);
 
-	last_free = get_wqe(srq, srq->last_free);
-	*wqe_to_link(last_free) = ind;
-	last_free->nda_op = htonl((ind << srq->wqe_shift) | 1);
+	if (likely(srq->first_free >= 0))
+		*wqe_to_link(get_wqe(srq, srq->last_free)) = ind;
+	else
+		srq->first_free = ind;
+
 	*wqe_to_link(get_wqe(srq, ind)) = -1;
 	srq->last_free = ind;
 
@@ -496,6 +417,7 @@ int mthca_tavor_post_srq_recv(struct ib_srq *ibsrq, struct ib_recv_wr *wr,
 {
 	struct mthca_dev *dev = to_mdev(ibsrq->device);
 	struct mthca_srq *srq = to_msrq(ibsrq);
+	__be32 doorbell[2];
 	unsigned long flags;
 	int err = 0;
 	int first_ind;
@@ -510,12 +432,39 @@ int mthca_tavor_post_srq_recv(struct ib_srq *ibsrq, struct ib_recv_wr *wr,
 
 	first_ind = srq->first_free;
 
-	for (nreq = 0; wr; wr = wr->next) {
-		ind       = srq->first_free;
+	for (nreq = 0; wr; ++nreq, wr = wr->next) {
+		if (unlikely(nreq == MTHCA_TAVOR_MAX_WQES_PER_RECV_DB)) {
+			nreq = 0;
+
+			doorbell[0] = cpu_to_be32(first_ind << srq->wqe_shift);
+			doorbell[1] = cpu_to_be32(srq->srqn << 8);
+
+			/*
+			 * Make sure that descriptors are written
+			 * before doorbell is rung.
+			 */
+			wmb();
+
+			mthca_write64(doorbell,
+				      dev->kar + MTHCA_RECEIVE_DOORBELL,
+				      MTHCA_GET_DOORBELL_LOCK(&dev->doorbell_lock));
+
+			first_ind = srq->first_free;
+		}
+
+		ind = srq->first_free;
+
+		if (ind < 0) {
+			mthca_err(dev, "SRQ %06x full\n", srq->srqn);
+			err = -ENOMEM;
+			*bad_wr = wr;
+			break;
+		}
+
 		wqe       = get_wqe(srq, ind);
 		next_ind  = *wqe_to_link(wqe);
 
-		if (unlikely(next_ind < 0)) {
+		if (next_ind < 0) {
 			mthca_err(dev, "SRQ %06x full\n", srq->srqn);
 			err = -ENOMEM;
 			*bad_wr = wr;
@@ -525,6 +474,7 @@ int mthca_tavor_post_srq_recv(struct ib_srq *ibsrq, struct ib_recv_wr *wr,
 		prev_wqe  = srq->last;
 		srq->last = wqe;
 
+		((struct mthca_next_seg *) wqe)->nda_op = 0;
 		((struct mthca_next_seg *) wqe)->ee_nds = 0;
 		/* flags field will always remain 0 */
 
@@ -538,54 +488,45 @@ int mthca_tavor_post_srq_recv(struct ib_srq *ibsrq, struct ib_recv_wr *wr,
 		}
 
 		for (i = 0; i < wr->num_sge; ++i) {
-			mthca_set_data_seg(wqe, wr->sg_list + i);
+			((struct mthca_data_seg *) wqe)->byte_count =
+				cpu_to_be32(wr->sg_list[i].length);
+			((struct mthca_data_seg *) wqe)->lkey =
+				cpu_to_be32(wr->sg_list[i].lkey);
+			((struct mthca_data_seg *) wqe)->addr =
+				cpu_to_be64(wr->sg_list[i].addr);
 			wqe += sizeof (struct mthca_data_seg);
 		}
 
-		if (i < srq->max_gs)
-			mthca_set_data_seg_inval(wqe);
+		if (i < srq->max_gs) {
+			((struct mthca_data_seg *) wqe)->byte_count = 0;
+			((struct mthca_data_seg *) wqe)->lkey = cpu_to_be32(MTHCA_INVAL_LKEY);
+			((struct mthca_data_seg *) wqe)->addr = 0;
+		}
 
+		((struct mthca_next_seg *) prev_wqe)->nda_op =
+			cpu_to_be32((ind << srq->wqe_shift) | 1);
+		wmb();
 		((struct mthca_next_seg *) prev_wqe)->ee_nds =
 			cpu_to_be32(MTHCA_NEXT_DBD);
 
 		srq->wrid[ind]  = wr->wr_id;
 		srq->first_free = next_ind;
-
-		++nreq;
-		if (unlikely(nreq == MTHCA_TAVOR_MAX_WQES_PER_RECV_DB)) {
-			nreq = 0;
-
-			/*
-			 * Make sure that descriptors are written
-			 * before doorbell is rung.
-			 */
-			wmb();
-
-			mthca_write64(first_ind << srq->wqe_shift, srq->srqn << 8,
-				      dev->kar + MTHCA_RECEIVE_DOORBELL,
-				      MTHCA_GET_DOORBELL_LOCK(&dev->doorbell_lock));
-
-			first_ind = srq->first_free;
-		}
 	}
 
 	if (likely(nreq)) {
+		doorbell[0] = cpu_to_be32(first_ind << srq->wqe_shift);
+		doorbell[1] = cpu_to_be32((srq->srqn << 8) | nreq);
+
 		/*
 		 * Make sure that descriptors are written before
 		 * doorbell is rung.
 		 */
 		wmb();
 
-		mthca_write64(first_ind << srq->wqe_shift, (srq->srqn << 8) | nreq,
+		mthca_write64(doorbell,
 			      dev->kar + MTHCA_RECEIVE_DOORBELL,
 			      MTHCA_GET_DOORBELL_LOCK(&dev->doorbell_lock));
 	}
-
-	/*
-	 * Make sure doorbells don't leak out of SRQ spinlock and
-	 * reach the HCA out of order:
-	 */
-	mmiowb();
 
 	spin_unlock_irqrestore(&srq->lock, flags);
 	return err;
@@ -607,17 +548,27 @@ int mthca_arbel_post_srq_recv(struct ib_srq *ibsrq, struct ib_recv_wr *wr,
 	spin_lock_irqsave(&srq->lock, flags);
 
 	for (nreq = 0; wr; ++nreq, wr = wr->next) {
-		ind       = srq->first_free;
-		wqe       = get_wqe(srq, ind);
-		next_ind  = *wqe_to_link(wqe);
+		ind = srq->first_free;
 
-		if (unlikely(next_ind < 0)) {
+		if (ind < 0) {
 			mthca_err(dev, "SRQ %06x full\n", srq->srqn);
 			err = -ENOMEM;
 			*bad_wr = wr;
 			break;
 		}
 
+		wqe       = get_wqe(srq, ind);
+		next_ind  = *wqe_to_link(wqe);
+
+		if (next_ind < 0) {
+			mthca_err(dev, "SRQ %06x full\n", srq->srqn);
+			err = -ENOMEM;
+			*bad_wr = wr;
+			break;
+		}
+
+		((struct mthca_next_seg *) wqe)->nda_op =
+			cpu_to_be32((next_ind << srq->wqe_shift) | 1);
 		((struct mthca_next_seg *) wqe)->ee_nds = 0;
 		/* flags field will always remain 0 */
 
@@ -630,12 +581,20 @@ int mthca_arbel_post_srq_recv(struct ib_srq *ibsrq, struct ib_recv_wr *wr,
 		}
 
 		for (i = 0; i < wr->num_sge; ++i) {
-			mthca_set_data_seg(wqe, wr->sg_list + i);
+			((struct mthca_data_seg *) wqe)->byte_count =
+				cpu_to_be32(wr->sg_list[i].length);
+			((struct mthca_data_seg *) wqe)->lkey =
+				cpu_to_be32(wr->sg_list[i].lkey);
+			((struct mthca_data_seg *) wqe)->addr =
+				cpu_to_be64(wr->sg_list[i].addr);
 			wqe += sizeof (struct mthca_data_seg);
 		}
 
-		if (i < srq->max_gs)
-			mthca_set_data_seg_inval(wqe);
+		if (i < srq->max_gs) {
+			((struct mthca_data_seg *) wqe)->byte_count = 0;
+			((struct mthca_data_seg *) wqe)->lkey = cpu_to_be32(MTHCA_INVAL_LKEY);
+			((struct mthca_data_seg *) wqe)->addr = 0;
+		}
 
 		srq->wrid[ind]  = wr->wr_id;
 		srq->first_free = next_ind;
@@ -656,32 +615,7 @@ int mthca_arbel_post_srq_recv(struct ib_srq *ibsrq, struct ib_recv_wr *wr,
 	return err;
 }
 
-int mthca_max_srq_sge(struct mthca_dev *dev)
-{
-	if (mthca_is_memfree(dev))
-		return dev->limits.max_sg;
-
-	/*
-	 * SRQ allocations are based on powers of 2 for Tavor,
-	 * (although they only need to be multiples of 16 bytes).
-	 *
-	 * Therefore, we need to base the max number of sg entries on
-	 * the largest power of 2 descriptor size that is <= to the
-	 * actual max WQE descriptor size, rather than return the
-	 * max_sg value given by the firmware (which is based on WQE
-	 * sizes as multiples of 16, not powers of 2).
-	 *
-	 * If SRQ implementation is changed for Tavor to be based on
-	 * multiples of 16, the calculation below can be deleted and
-	 * the FW max_sg value returned.
-	 */
-	return min_t(int, dev->limits.max_sg,
-		     ((1 << (fls(dev->limits.max_desc_sz) - 1)) -
-		      sizeof (struct mthca_next_seg)) /
-		     sizeof (struct mthca_data_seg));
-}
-
-int mthca_init_srq_table(struct mthca_dev *dev)
+int __devinit mthca_init_srq_table(struct mthca_dev *dev)
 {
 	int err;
 
@@ -705,7 +639,7 @@ int mthca_init_srq_table(struct mthca_dev *dev)
 	return err;
 }
 
-void mthca_cleanup_srq_table(struct mthca_dev *dev)
+void __devexit mthca_cleanup_srq_table(struct mthca_dev *dev)
 {
 	if (!(dev->mthca_flags & MTHCA_FLAG_SRQ))
 		return;

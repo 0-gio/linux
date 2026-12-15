@@ -1,4 +1,4 @@
-/* $Id: capifs.h,v 1.1.2.2 2004/01/16 21:09:26 keil Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/isdn/capi/capifs.h#1 $
  * 
  * Copyright 2000 by Carsten Paeth <calle@calle.de>
  *

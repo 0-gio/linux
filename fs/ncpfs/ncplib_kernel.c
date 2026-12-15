@@ -10,6 +10,7 @@
  */
 
 
+#include <linux/config.h>
 
 #include "ncplib_kernel.h"
 
@@ -102,47 +103,48 @@ static inline void ncp_init_request_s(struct ncp_server *server, int subfunction
 }
 
 static inline char *
-ncp_reply_data(struct ncp_server *server, int offset)
+ ncp_reply_data(struct ncp_server *server, int offset)
 {
 	return &(server->packet[sizeof(struct ncp_reply_header) + offset]);
 }
 
-static inline u8 BVAL(void *data)
+static inline __u8 BVAL(void* data)
 {
-	return *(u8 *)data;
+	return get_unaligned((__u8*)data);
 }
 
-static u8 ncp_reply_byte(struct ncp_server *server, int offset)
+static __u8
+ ncp_reply_byte(struct ncp_server *server, int offset)
 {
-	return *(u8 *)ncp_reply_data(server, offset);
+	return get_unaligned((__u8 *) ncp_reply_data(server, offset));
 }
 
-static inline u16 WVAL_LH(void *data)
+static inline __u16 WVAL_LH(void* data)
 {
-	return get_unaligned_le16(data);
+	return le16_to_cpu(get_unaligned((__le16*)data));
 }
 
-static u16
-ncp_reply_le16(struct ncp_server *server, int offset)
+static __u16
+ ncp_reply_le16(struct ncp_server *server, int offset)
 {
-	return get_unaligned_le16(ncp_reply_data(server, offset));
+	return le16_to_cpu(get_unaligned((__le16 *) ncp_reply_data(server, offset)));
 }
 
-static u16
-ncp_reply_be16(struct ncp_server *server, int offset)
+static __u16
+ ncp_reply_be16(struct ncp_server *server, int offset)
 {
-	return get_unaligned_be16(ncp_reply_data(server, offset));
+	return be16_to_cpu(get_unaligned((__be16 *) ncp_reply_data(server, offset)));
 }
 
-static inline u32 DVAL_LH(void *data)
+static inline __u32 DVAL_LH(void* data)
 {
-	return get_unaligned_le32(data);
+	return le32_to_cpu(get_unaligned((__le32*)data));
 }
 
 static __le32
-ncp_reply_dword(struct ncp_server *server, int offset)
+ ncp_reply_dword(struct ncp_server *server, int offset)
 {
-	return get_unaligned((__le32 *)ncp_reply_data(server, offset));
+	return get_unaligned((__le32 *) ncp_reply_data(server, offset));
 }
 
 static inline __u32 ncp_reply_dword_lh(struct ncp_server* server, int offset) {
@@ -289,7 +291,7 @@ ncp_make_closed(struct inode *inode)
 	int err;
 
 	err = 0;
-	mutex_lock(&NCP_FINFO(inode)->open_mutex);
+	down(&NCP_FINFO(inode)->open_sem);	
 	if (atomic_read(&NCP_FINFO(inode)->opened) == 1) {
 		atomic_set(&NCP_FINFO(inode)->opened, 0);
 		err = ncp_close_file(NCP_SERVER(inode), NCP_FINFO(inode)->file_handle);
@@ -299,7 +301,7 @@ ncp_make_closed(struct inode *inode)
 				NCP_FINFO(inode)->volNumber,
 				NCP_FINFO(inode)->dirEntNum, err);
 	}
-	mutex_unlock(&NCP_FINFO(inode)->open_mutex);
+	up(&NCP_FINFO(inode)->open_sem);
 	return err;
 }
 
@@ -725,6 +727,9 @@ ncp_del_file_or_subdir2(struct ncp_server *server,
 	__le32 dirent;
 
 	if (!inode) {
+#ifdef CONFIG_NCPFS_DEBUGDENTRY
+		PRINTK("ncpfs: ncpdel2: dentry->d_inode == NULL\n");
+#endif
 		return 0xFF;	/* Any error */
 	}
 	volnum = NCP_FINFO(inode)->volNumber;
@@ -1005,8 +1010,8 @@ ncp_read_bounce(struct ncp_server *server, const char *file_id,
 	result = ncp_request2(server, 72, bounce, bufsize);
 	ncp_unlock_server(server);
 	if (!result) {
-		int len = get_unaligned_be16((char *)bounce +
-			  sizeof(struct ncp_reply_header));
+		int len = be16_to_cpu(get_unaligned((__be16*)((char*)bounce + 
+			  sizeof(struct ncp_reply_header))));
 		result = -EIO;
 		if (len <= to_read) {
 			char* source;

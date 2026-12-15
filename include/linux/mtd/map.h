@@ -1,9 +1,11 @@
 
 /* Overhauled routines for dealing with different mmap regions of flash */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/mtd/map.h#1 $ */
 
 #ifndef __LINUX_MTD_MAP_H__
 #define __LINUX_MTD_MAP_H__
 
+#include <linux/config.h>
 #include <linux/types.h>
 #include <linux/list.h>
 #include <linux/string.h>
@@ -13,6 +15,7 @@
 #include <asm/unaligned.h>
 #include <asm/system.h>
 #include <asm/io.h>
+#include <asm/bug.h>
 
 #ifdef CONFIG_MTD_MAP_BANK_WIDTH_1
 #define map_bankwidth(map) 1
@@ -124,15 +127,7 @@
 #endif
 
 #ifndef map_bankwidth
-#warning "No CONFIG_MTD_MAP_BANK_WIDTH_xx selected. No NOR chip support can work"
-static inline int map_bankwidth(void *map)
-{
-	BUG();
-	return 0;
-}
-#define map_bankwidth_is_large(map) (0)
-#define map_words(map) (0)
-#define MAX_MAP_BANKWIDTH 1
+#error "No bus width supported. What's the point?"
 #endif
 
 static inline int map_bankwidth_supported(int w)
@@ -188,9 +183,9 @@ typedef union {
 */
 
 struct map_info {
-	const char *name;
+	char *name;
 	unsigned long size;
-	resource_size_t phys;
+	unsigned long phys;
 #define NO_XIP (-1UL)
 
 	void __iomem *virt;
@@ -203,11 +198,9 @@ struct map_info {
 
 #ifdef CONFIG_MTD_COMPLEX_MAPPINGS
 	map_word (*read)(struct map_info *, unsigned long);
-	map_word (*cmd_read)(struct map_info *, unsigned long);
 	void (*copy_from)(struct map_info *, void *, unsigned long, ssize_t);
 
 	void (*write)(struct map_info *, const map_word, unsigned long);
-	void (*cmd_write)(struct map_info *, const map_word, unsigned long);
 	void (*copy_to)(struct map_info *, unsigned long, const void *, ssize_t);
 
 	/* We can perhaps put in 'point' and 'unpoint' methods, if we really
@@ -375,8 +368,6 @@ static inline map_word inline_map_read(struct map_info *map, unsigned long ofs)
 {
 	map_word r;
 
-	/*--- printk("   [%s], mapbankwidth:%u, map->virt=%#x, ofs:%#lx :", __func__, map_bankwidth(map), (unsigned int)map->virt, ofs); ---*/
-
 	if (map_bankwidth_is_1(map))
 		r.x[0] = __raw_readb(map->virt + ofs);
 	else if (map_bankwidth_is_2(map))
@@ -390,14 +381,11 @@ static inline map_word inline_map_read(struct map_info *map, unsigned long ofs)
 	else if (map_bankwidth_is_large(map))
 		memcpy_fromio(r.x, map->virt+ofs, map->bankwidth);
 
-	/*--- printk("'%#x'\n",(unsigned int)r.x[0]); ---*/
 	return r;
 }
 
 static inline void inline_map_write(struct map_info *map, const map_word datum, unsigned long ofs)
 {
-	/*--- printk("   [%s], mapbankwidth:%u, datum:%#lx, map->virt=%#x ofs:%#lx\n", __func__, map_bankwidth(map), datum.x[0], (unsigned int)map->virt, ofs); ---*/
-
 	if (map_bankwidth_is_1(map))
 		__raw_writeb(datum.x[0], map->virt + ofs);
 	else if (map_bankwidth_is_2(map))
@@ -427,22 +415,18 @@ static inline void inline_map_copy_to(struct map_info *map, unsigned long to, co
 }
 
 #ifdef CONFIG_MTD_COMPLEX_MAPPINGS
-#define map_read(map, ofs)						(map)->read(map, ofs)
-#define map_cmd_read(map, ofs)					((map)->cmd_read ? (map)->cmd_read(map, ofs) : (map)->read(map, ofs))
-#define map_copy_from(map, to, from, len)		(map)->copy_from(map, to, from, len)
-#define map_write(map, datum, ofs)				(map)->write(map, datum, ofs)
-#define map_cmd_write(map, datum, ofs)			((map)->cmd_write ? (map)->cmd_write(map, datum, ofs) : (map)->write(map, datum, ofs))
-#define map_copy_to(map, to, from, len)			(map)->copy_to(map, to, from, len)
+#define map_read(map, ofs) (map)->read(map, ofs)
+#define map_copy_from(map, to, from, len) (map)->copy_from(map, to, from, len)
+#define map_write(map, datum, ofs) (map)->write(map, datum, ofs)
+#define map_copy_to(map, to, from, len) (map)->copy_to(map, to, from, len)
 
 extern void simple_map_init(struct map_info *);
 #define map_is_linear(map) (map->phys != NO_XIP)
 
 #else
 #define map_read(map, ofs) inline_map_read(map, ofs)
-#define map_cmd_read(map, ofs) inline_map_read(map, ofs)
 #define map_copy_from(map, to, from, len) inline_map_copy_from(map, to, from, len)
 #define map_write(map, datum, ofs) inline_map_write(map, datum, ofs)
-#define map_cmd_write(map, datum, ofs) inline_map_write(map, datum, ofs)
 #define map_copy_to(map, to, from, len) inline_map_copy_to(map, to, from, len)
 
 
@@ -452,4 +436,3 @@ extern void simple_map_init(struct map_info *);
 #endif /* !CONFIG_MTD_COMPLEX_MAPPINGS */
 
 #endif /* __LINUX_MTD_MAP_H__ */
-

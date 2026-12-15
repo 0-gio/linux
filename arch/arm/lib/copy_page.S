@@ -43,5 +43,4 @@ ENTRY(copy_page)
 		bgt	1b				@	1
 	PLD(	ldmeqia r1!, {r3, r4, ip, lr}	)
 	PLD(	beq	2b			)
-		ldmfd	sp!, {r4, pc}			@	3
-ENDPROC(copy_page)
+		LOADREGS(fd, sp!, {r4, pc})		@	3

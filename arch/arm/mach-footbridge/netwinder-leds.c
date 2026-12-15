@@ -16,12 +16,13 @@
  * Changelog:
  *   02-05-1999	RMK	Various cleanups
  */
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/spinlock.h>
 
-#include <mach/hardware.h>
+#include <asm/hardware.h>
 #include <asm/leds.h>
 #include <asm/mach-types.h>
 #include <asm/system.h>

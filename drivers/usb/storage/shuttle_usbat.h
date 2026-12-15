@@ -1,6 +1,8 @@
 /* Driver for SCM Microsystems USB-ATAPI cable
  * Header File
  *
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/usb/storage/shuttle_usbat.h#1 $
+ *
  * Current development and maintenance by:
  *   (c) 2000 Robert Baruch (autophile@dol.net)
  *   (c) 2004, 2005 Daniel Drake <dsd@gentoo.org>
@@ -104,9 +106,7 @@
 #define USBAT_FEAT_ET2	0x01
 
 extern int usbat_transport(struct scsi_cmnd *srb, struct us_data *us);
-extern int init_usbat_cd(struct us_data *us);
-extern int init_usbat_flash(struct us_data *us);
-extern int init_usbat_probe(struct us_data *us);
+extern int init_usbat(struct us_data *us);
 
 struct usbat_info {
 	int devicetype;

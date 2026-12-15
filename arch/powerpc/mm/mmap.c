@@ -1,4 +1,6 @@
 /*
+ *  linux/arch/ppc64/mm/mmap.c
+ *
  *  flexible mmap layout support
  *
  * Copyright 2003-2004 Red Hat Inc., Durham, North Carolina.
@@ -24,7 +26,6 @@
 
 #include <linux/personality.h>
 #include <linux/mm.h>
-#include <linux/sched.h>
 
 /*
  * Top of mmap area (just below the process stack).

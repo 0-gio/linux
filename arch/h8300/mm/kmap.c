@@ -8,6 +8,7 @@
  *  Copyright (C) 2000-2002 David McCullough <davidm@snapgear.com>
  */
 
+#include <linux/config.h>
 #include <linux/mm.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
@@ -24,14 +25,12 @@
 
 #undef DEBUG
 
-#define VIRT_OFFSET (0x01000000)
-
 /*
  * Map some physical address range into the kernel address space.
  */
 void *__ioremap(unsigned long physaddr, unsigned long size, int cacheflag)
 {
-	return (void *)(physaddr + VIRT_OFFSET);
+	return (void *)physaddr;
 }
 
 /*

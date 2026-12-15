@@ -6,12 +6,11 @@
 
 #define sys_vm86old sys_ni_syscall
 #define sys_vm86 sys_ni_syscall
+#define sys_set_thread_area sys_ni_syscall
+#define sys_get_thread_area sys_ni_syscall
 
+#define sys_stime um_stime
+#define sys_time um_time
 #define old_mmap old_mmap_i386
 
-.section .rodata,"a"
-
-#include "../../x86/kernel/syscall_table_32.S"
-
-ENTRY(syscall_table_size)
-.long .-sys_call_table
+#include "../../i386/kernel/syscall_table.S"

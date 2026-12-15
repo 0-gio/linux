@@ -37,14 +37,14 @@
  */
 
 /* sysex buffer */
-struct seq_oss_synth_sysex {
+struct seq_oss_synth_sysex_t {
 	int len;
 	int skip;
 	unsigned char buf[MAX_SYSEX_BUFLEN];
 };
 
 /* synth info */
-struct seq_oss_synth {
+struct seq_oss_synth_t {
 	int seq_device;
 
 	/* for synth_info */
@@ -53,7 +53,7 @@ struct seq_oss_synth {
 	int nr_voices;
 
 	char name[SNDRV_SEQ_OSS_MAX_SYNTH_NAME];
-	struct snd_seq_oss_callback oper;
+	snd_seq_oss_callback_t oper;
 
 	int opened;
 
@@ -66,8 +66,8 @@ struct seq_oss_synth {
  * device table
  */
 static int max_synth_devs;
-static struct seq_oss_synth *synth_devs[SNDRV_SEQ_OSS_MAX_SYNTH_DEVS];
-static struct seq_oss_synth midi_synth_dev = {
+static seq_oss_synth_t *synth_devs[SNDRV_SEQ_OSS_MAX_SYNTH_DEVS];
+static seq_oss_synth_t midi_synth_dev = {
 	-1, /* seq_device */
 	SYNTH_TYPE_MIDI, /* synth_type */
 	0, /* synth_subtype */
@@ -80,8 +80,8 @@ static DEFINE_SPINLOCK(register_lock);
 /*
  * prototypes
  */
-static struct seq_oss_synth *get_synthdev(struct seq_oss_devinfo *dp, int dev);
-static void reset_channels(struct seq_oss_synthinfo *info);
+static seq_oss_synth_t *get_synthdev(seq_oss_devinfo_t *dp, int dev);
+static void reset_channels(seq_oss_synthinfo_t *info);
 
 /*
  * global initialization
@@ -96,11 +96,11 @@ snd_seq_oss_synth_init(void)
  * registration of the synth device
  */
 int
-snd_seq_oss_synth_register(struct snd_seq_device *dev)
+snd_seq_oss_synth_register(snd_seq_device_t *dev)
 {
 	int i;
-	struct seq_oss_synth *rec;
-	struct snd_seq_oss_reg *reg = SNDRV_SEQ_DEVICE_ARGPTR(dev);
+	seq_oss_synth_t *rec;
+	snd_seq_oss_reg_t *reg = SNDRV_SEQ_DEVICE_ARGPTR(dev);
 	unsigned long flags;
 
 	if ((rec = kzalloc(sizeof(*rec), GFP_KERNEL)) == NULL) {
@@ -148,10 +148,10 @@ snd_seq_oss_synth_register(struct snd_seq_device *dev)
 
 
 int
-snd_seq_oss_synth_unregister(struct snd_seq_device *dev)
+snd_seq_oss_synth_unregister(snd_seq_device_t *dev)
 {
 	int index;
-	struct seq_oss_synth *rec = dev->driver_data;
+	seq_oss_synth_t *rec = dev->driver_data;
 	unsigned long flags;
 
 	spin_lock_irqsave(&register_lock, flags);
@@ -187,10 +187,10 @@ snd_seq_oss_synth_unregister(struct snd_seq_device *dev)
 
 /*
  */
-static struct seq_oss_synth *
+static seq_oss_synth_t *
 get_sdev(int dev)
 {
-	struct seq_oss_synth *rec;
+	seq_oss_synth_t *rec;
 	unsigned long flags;
 
 	spin_lock_irqsave(&register_lock, flags);
@@ -207,11 +207,11 @@ get_sdev(int dev)
  */
 
 void
-snd_seq_oss_synth_setup(struct seq_oss_devinfo *dp)
+snd_seq_oss_synth_setup(seq_oss_devinfo_t *dp)
 {
 	int i;
-	struct seq_oss_synth *rec;
-	struct seq_oss_synthinfo *info;
+	seq_oss_synth_t *rec;
+	seq_oss_synthinfo_t *info;
 
 	dp->max_synthdev = max_synth_devs;
 	dp->synth_opened = 0;
@@ -244,14 +244,9 @@ snd_seq_oss_synth_setup(struct seq_oss_devinfo *dp)
 		}
 		info->nr_voices = rec->nr_voices;
 		if (info->nr_voices > 0) {
-			info->ch = kcalloc(info->nr_voices, sizeof(struct seq_oss_chinfo), GFP_KERNEL);
-			if (!info->ch) {
-				snd_printk(KERN_ERR "Cannot malloc\n");
-				rec->oper.close(&info->arg);
-				module_put(rec->oper.owner);
-				snd_use_lock_free(&rec->use_lock);
-				continue;
-			}
+			info->ch = kcalloc(info->nr_voices, sizeof(seq_oss_chinfo_t), GFP_KERNEL);
+			if (!info->ch)
+				BUG();
 			reset_channels(info);
 		}
 		debug_printk(("synth %d assigned\n", i));
@@ -268,7 +263,7 @@ snd_seq_oss_synth_setup(struct seq_oss_devinfo *dp)
  */
 
 void
-snd_seq_oss_synth_setup_midi(struct seq_oss_devinfo *dp)
+snd_seq_oss_synth_setup_midi(seq_oss_devinfo_t *dp)
 {
 	int i;
 
@@ -276,7 +271,7 @@ snd_seq_oss_synth_setup_midi(struct seq_oss_devinfo *dp)
 		return;
 
 	for (i = 0; i < dp->max_mididev; i++) {
-		struct seq_oss_synthinfo *info;
+		seq_oss_synthinfo_t *info;
 		info = &dp->synths[dp->max_synthdev];
 		if (snd_seq_oss_midi_open(dp, i, dp->file_mode) < 0)
 			continue;
@@ -302,14 +297,13 @@ snd_seq_oss_synth_setup_midi(struct seq_oss_devinfo *dp)
  */
 
 void
-snd_seq_oss_synth_cleanup(struct seq_oss_devinfo *dp)
+snd_seq_oss_synth_cleanup(seq_oss_devinfo_t *dp)
 {
 	int i;
-	struct seq_oss_synth *rec;
-	struct seq_oss_synthinfo *info;
+	seq_oss_synth_t *rec;
+	seq_oss_synthinfo_t *info;
 
-	if (snd_BUG_ON(dp->max_synthdev >= SNDRV_SEQ_OSS_MAX_SYNTH_DEVS))
-		return;
+	snd_assert(dp->max_synthdev <= SNDRV_SEQ_OSS_MAX_SYNTH_DEVS, return);
 	for (i = 0; i < dp->max_synthdev; i++) {
 		info = &dp->synths[i];
 		if (! info->opened)
@@ -344,7 +338,7 @@ snd_seq_oss_synth_cleanup(struct seq_oss_devinfo *dp)
  * check if the specified device is MIDI mapped device
  */
 static int
-is_midi_dev(struct seq_oss_devinfo *dp, int dev)
+is_midi_dev(seq_oss_devinfo_t *dp, int dev)
 {
 	if (dev < 0 || dev >= dp->max_synthdev)
 		return 0;
@@ -356,10 +350,10 @@ is_midi_dev(struct seq_oss_devinfo *dp, int dev)
 /*
  * return synth device information pointer
  */
-static struct seq_oss_synth *
-get_synthdev(struct seq_oss_devinfo *dp, int dev)
+static seq_oss_synth_t *
+get_synthdev(seq_oss_devinfo_t *dp, int dev)
 {
-	struct seq_oss_synth *rec;
+	seq_oss_synth_t *rec;
 	if (dev < 0 || dev >= dp->max_synthdev)
 		return NULL;
 	if (! dp->synths[dev].opened)
@@ -380,7 +374,7 @@ get_synthdev(struct seq_oss_devinfo *dp, int dev)
  * reset note and velocity on each channel.
  */
 static void
-reset_channels(struct seq_oss_synthinfo *info)
+reset_channels(seq_oss_synthinfo_t *info)
 {
 	int i;
 	if (info->ch == NULL || ! info->nr_voices)
@@ -398,13 +392,12 @@ reset_channels(struct seq_oss_synthinfo *info)
  * event to the corresponding port.
  */
 void
-snd_seq_oss_synth_reset(struct seq_oss_devinfo *dp, int dev)
+snd_seq_oss_synth_reset(seq_oss_devinfo_t *dp, int dev)
 {
-	struct seq_oss_synth *rec;
-	struct seq_oss_synthinfo *info;
+	seq_oss_synth_t *rec;
+	seq_oss_synthinfo_t *info;
 
-	if (snd_BUG_ON(dev < 0 || dev >= dp->max_synthdev))
-		return;
+	snd_assert(dev >= 0 && dev < dp->max_synthdev, return);
 	info = &dp->synths[dev];
 	if (! info->opened)
 		return;
@@ -435,7 +428,7 @@ snd_seq_oss_synth_reset(struct seq_oss_devinfo *dp, int dev)
 	if (rec->oper.reset) {
 		rec->oper.reset(&info->arg);
 	} else {
-		struct snd_seq_event ev;
+		snd_seq_event_t ev;
 		memset(&ev, 0, sizeof(ev));
 		snd_seq_oss_fill_addr(dp, &ev, info->arg.addr.client,
 				      info->arg.addr.port);
@@ -451,10 +444,10 @@ snd_seq_oss_synth_reset(struct seq_oss_devinfo *dp, int dev)
  * call load_patch callback function
  */
 int
-snd_seq_oss_synth_load_patch(struct seq_oss_devinfo *dp, int dev, int fmt,
+snd_seq_oss_synth_load_patch(seq_oss_devinfo_t *dp, int dev, int fmt,
 			    const char __user *buf, int p, int c)
 {
-	struct seq_oss_synth *rec;
+	seq_oss_synth_t *rec;
 	int rc;
 
 	if (dev < 0 || dev >= dp->max_synthdev)
@@ -477,9 +470,9 @@ snd_seq_oss_synth_load_patch(struct seq_oss_devinfo *dp, int dev, int fmt,
  * check if the device is valid synth device
  */
 int
-snd_seq_oss_synth_is_valid(struct seq_oss_devinfo *dp, int dev)
+snd_seq_oss_synth_is_valid(seq_oss_devinfo_t *dp, int dev)
 {
-	struct seq_oss_synth *rec;
+	seq_oss_synth_t *rec;
 	rec = get_synthdev(dp, dev);
 	if (rec) {
 		snd_use_lock_free(&rec->use_lock);
@@ -495,11 +488,11 @@ snd_seq_oss_synth_is_valid(struct seq_oss_devinfo *dp, int dev)
  * (0xff).
  */
 int
-snd_seq_oss_synth_sysex(struct seq_oss_devinfo *dp, int dev, unsigned char *buf, struct snd_seq_event *ev)
+snd_seq_oss_synth_sysex(seq_oss_devinfo_t *dp, int dev, unsigned char *buf, snd_seq_event_t *ev)
 {
 	int i, send;
 	unsigned char *dest;
-	struct seq_oss_synth_sysex *sysex;
+	seq_oss_synth_sysex_t *sysex;
 
 	if (! snd_seq_oss_synth_is_valid(dp, dev))
 		return -ENXIO;
@@ -552,7 +545,7 @@ snd_seq_oss_synth_sysex(struct seq_oss_devinfo *dp, int dev, unsigned char *buf,
  * fill the event source/destination addresses
  */
 int
-snd_seq_oss_synth_addr(struct seq_oss_devinfo *dp, int dev, struct snd_seq_event *ev)
+snd_seq_oss_synth_addr(seq_oss_devinfo_t *dp, int dev, snd_seq_event_t *ev)
 {
 	if (! snd_seq_oss_synth_is_valid(dp, dev))
 		return -EINVAL;
@@ -566,9 +559,9 @@ snd_seq_oss_synth_addr(struct seq_oss_devinfo *dp, int dev, struct snd_seq_event
  * OSS compatible ioctl
  */
 int
-snd_seq_oss_synth_ioctl(struct seq_oss_devinfo *dp, int dev, unsigned int cmd, unsigned long addr)
+snd_seq_oss_synth_ioctl(seq_oss_devinfo_t *dp, int dev, unsigned int cmd, unsigned long addr)
 {
-	struct seq_oss_synth *rec;
+	seq_oss_synth_t *rec;
 	int rc;
 
 	if (is_midi_dev(dp, dev))
@@ -588,7 +581,7 @@ snd_seq_oss_synth_ioctl(struct seq_oss_devinfo *dp, int dev, unsigned int cmd, u
  * send OSS raw events - SEQ_PRIVATE and SEQ_VOLUME
  */
 int
-snd_seq_oss_synth_raw_event(struct seq_oss_devinfo *dp, int dev, unsigned char *data, struct snd_seq_event *ev)
+snd_seq_oss_synth_raw_event(seq_oss_devinfo_t *dp, int dev, unsigned char *data, snd_seq_event_t *ev)
 {
 	if (! snd_seq_oss_synth_is_valid(dp, dev) || is_midi_dev(dp, dev))
 		return -ENXIO;
@@ -602,12 +595,9 @@ snd_seq_oss_synth_raw_event(struct seq_oss_devinfo *dp, int dev, unsigned char *
  * create OSS compatible synth_info record
  */
 int
-snd_seq_oss_synth_make_info(struct seq_oss_devinfo *dp, int dev, struct synth_info *inf)
+snd_seq_oss_synth_make_info(seq_oss_devinfo_t *dp, int dev, struct synth_info *inf)
 {
-	struct seq_oss_synth *rec;
-
-	if (dev < 0 || dev >= dp->max_synthdev)
-		return -ENXIO;
+	seq_oss_synth_t *rec;
 
 	if (dp->synths[dev].is_midi) {
 		struct midi_info minf;
@@ -631,15 +621,14 @@ snd_seq_oss_synth_make_info(struct seq_oss_devinfo *dp, int dev, struct synth_in
 }
 
 
-#ifdef CONFIG_PROC_FS
 /*
  * proc interface
  */
 void
-snd_seq_oss_synth_info_read(struct snd_info_buffer *buf)
+snd_seq_oss_synth_info_read(snd_info_buffer_t *buf)
 {
 	int i;
-	struct seq_oss_synth *rec;
+	seq_oss_synth_t *rec;
 
 	snd_iprintf(buf, "\nNumber of synth devices: %d\n", max_synth_devs);
 	for (i = 0; i < max_synth_devs; i++) {
@@ -659,4 +648,4 @@ snd_seq_oss_synth_info_read(struct snd_info_buffer *buf)
 		snd_use_lock_free(&rec->use_lock);
 	}
 }
-#endif /* CONFIG_PROC_FS */
+

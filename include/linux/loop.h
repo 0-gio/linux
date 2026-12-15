@@ -17,7 +17,6 @@
 #include <linux/bio.h>
 #include <linux/blkdev.h>
 #include <linux/spinlock.h>
-#include <linux/mutex.h>
 
 /* Possible states of device */
 enum {
@@ -59,13 +58,12 @@ struct loop_device {
 	struct bio 		*lo_bio;
 	struct bio		*lo_biotail;
 	int			lo_state;
-	struct mutex		lo_ctl_mutex;
-	struct task_struct	*lo_thread;
-	wait_queue_head_t	lo_event;
+	struct semaphore	lo_sem;
+	struct semaphore	lo_ctl_mutex;
+	struct semaphore	lo_bh_mutex;
+	int			lo_pending;
 
-	struct request_queue	*lo_queue;
-	struct gendisk		*lo_disk;
-	struct list_head	lo_list;
+	request_queue_t		*lo_queue;
 };
 
 #endif /* __KERNEL__ */
@@ -76,7 +74,6 @@ struct loop_device {
 enum {
 	LO_FLAGS_READ_ONLY	= 1,
 	LO_FLAGS_USE_AOPS	= 2,
-	LO_FLAGS_AUTOCLEAR	= 4,
 };
 
 #include <asm/posix_types.h>	/* for __kernel_old_dev_t */

@@ -1,6 +1,6 @@
 /*
  *  Information interface for ALSA driver
- *  Copyright (c) by Jaroslav Kysela <perex@perex.cz>
+ *  Copyright (c) by Jaroslav Kysela <perex@suse.cz>
  *
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -19,9 +19,10 @@
  *
  */
 
+#include <sound/driver.h>
 #include <linux/init.h>
+#include <linux/vmalloc.h>
 #include <linux/time.h>
-#include <linux/mm.h>
 #include <linux/smp_lock.h>
 #include <linux/string.h>
 #include <sound/core.h>
@@ -29,14 +30,12 @@
 #include <sound/info.h>
 #include <sound/version.h>
 #include <linux/proc_fs.h>
-#include <linux/mutex.h>
+#include <linux/devfs_fs_kernel.h>
 #include <stdarg.h>
 
 /*
  *
  */
-
-#ifdef CONFIG_PROC_FS
 
 int snd_info_check_reserved_words(const char *str)
 {
@@ -67,37 +66,20 @@ int snd_info_check_reserved_words(const char *str)
 	return 1;
 }
 
-static DEFINE_MUTEX(info_mutex);
+#ifdef CONFIG_PROC_FS
 
-struct snd_info_private_data {
-	struct snd_info_buffer *rbuffer;
-	struct snd_info_buffer *wbuffer;
-	struct snd_info_entry *entry;
+static DECLARE_MUTEX(info_mutex);
+
+typedef struct _snd_info_private_data {
+	snd_info_buffer_t *rbuffer;
+	snd_info_buffer_t *wbuffer;
+	snd_info_entry_t *entry;
 	void *file_private_data;
-};
+} snd_info_private_data_t;
 
 static int snd_info_version_init(void);
 static int snd_info_version_done(void);
-static void snd_info_disconnect(struct snd_info_entry *entry);
 
-
-/* resize the proc r/w buffer */
-static int resize_info_buffer(struct snd_info_buffer *buffer,
-			      unsigned int nsize)
-{
-	char *nbuf;
-
-	nsize = PAGE_ALIGN(nsize);
-	nbuf = kmalloc(nsize, GFP_KERNEL);
-	if (! nbuf)
-		return -ENOMEM;
-
-	memcpy(nbuf, buffer->buffer, buffer->len);
-	kfree(buffer->buffer);
-	buffer->buffer = nbuf;
-	buffer->len = nsize;
-	return 0;
-}
 
 /**
  * snd_iprintf - printf on the procfs buffer
@@ -108,50 +90,34 @@ static int resize_info_buffer(struct snd_info_buffer *buffer,
  *
  * Returns the size of output string.
  */
-int snd_iprintf(struct snd_info_buffer *buffer, char *fmt,...)
+int snd_iprintf(snd_info_buffer_t * buffer, char *fmt,...)
 {
 	va_list args;
 	int len, res;
-	int err = 0;
 
-	might_sleep();
 	if (buffer->stop || buffer->error)
 		return 0;
 	len = buffer->len - buffer->size;
 	va_start(args, fmt);
-	for (;;) {
-		va_list ap;
-		va_copy(ap, args);
-		res = vsnprintf(buffer->buffer + buffer->curr, len, fmt, ap);
-		va_end(ap);
-		if (res < len)
-			break;
-		err = resize_info_buffer(buffer, buffer->len + PAGE_SIZE);
-		if (err < 0)
-			break;
-		len = buffer->len - buffer->size;
-	}
+	res = vsnprintf(buffer->curr, len, fmt, args);
 	va_end(args);
-
-	if (err < 0)
-		return err;
+	if (res >= len) {
+		buffer->stop = 1;
+		return 0;
+	}
 	buffer->curr += res;
 	buffer->size += res;
 	return res;
 }
 
-EXPORT_SYMBOL(snd_iprintf);
-
 /*
 
  */
 
-static struct proc_dir_entry *snd_proc_root;
-struct snd_info_entry *snd_seq_root;
-EXPORT_SYMBOL(snd_seq_root);
-
+static struct proc_dir_entry *snd_proc_root = NULL;
+snd_info_entry_t *snd_seq_root = NULL;
 #ifdef CONFIG_SND_OSSEMUL
-struct snd_info_entry *snd_oss_root;
+snd_info_entry_t *snd_oss_root = NULL;
 #endif
 
 static inline void snd_info_entry_prepare(struct proc_dir_entry *de)
@@ -168,7 +134,7 @@ static void snd_remove_proc_entry(struct proc_dir_entry *parent,
 
 static loff_t snd_info_entry_llseek(struct file *file, loff_t offset, int orig)
 {
-	struct snd_info_private_data *data;
+	snd_info_private_data_t *data;
 	struct snd_info_entry *entry;
 	loff_t ret;
 
@@ -178,15 +144,15 @@ static loff_t snd_info_entry_llseek(struct file *file, loff_t offset, int orig)
 	switch (entry->content) {
 	case SNDRV_INFO_CONTENT_TEXT:
 		switch (orig) {
-		case SEEK_SET:
+		case 0:	/* SEEK_SET */
 			file->f_pos = offset;
 			ret = file->f_pos;
 			goto out;
-		case SEEK_CUR:
+		case 1:	/* SEEK_CUR */
 			file->f_pos += offset;
 			ret = file->f_pos;
 			goto out;
-		case SEEK_END:
+		case 2:	/* SEEK_END */
 		default:
 			ret = -EINVAL;
 			goto out;
@@ -210,15 +176,14 @@ out:
 static ssize_t snd_info_entry_read(struct file *file, char __user *buffer,
 				   size_t count, loff_t * offset)
 {
-	struct snd_info_private_data *data;
+	snd_info_private_data_t *data;
 	struct snd_info_entry *entry;
-	struct snd_info_buffer *buf;
+	snd_info_buffer_t *buf;
 	size_t size = 0;
 	loff_t pos;
 
 	data = file->private_data;
-	if (snd_BUG_ON(!data))
-		return -ENXIO;
+	snd_assert(data != NULL, return -ENXIO);
 	pos = *offset;
 	if (pos < 0 || (long) pos != pos || (ssize_t) count < 0)
 		return -EIO;
@@ -252,15 +217,14 @@ static ssize_t snd_info_entry_read(struct file *file, char __user *buffer,
 static ssize_t snd_info_entry_write(struct file *file, const char __user *buffer,
 				    size_t count, loff_t * offset)
 {
-	struct snd_info_private_data *data;
+	snd_info_private_data_t *data;
 	struct snd_info_entry *entry;
-	struct snd_info_buffer *buf;
-	ssize_t size = 0;
+	snd_info_buffer_t *buf;
+	size_t size = 0;
 	loff_t pos;
 
 	data = file->private_data;
-	if (snd_BUG_ON(!data))
-		return -ENXIO;
+	snd_assert(data != NULL, return -ENXIO);
 	entry = data->entry;
 	pos = *offset;
 	if (pos < 0 || (long) pos != pos || (ssize_t) count < 0)
@@ -272,20 +236,14 @@ static ssize_t snd_info_entry_write(struct file *file, const char __user *buffer
 		buf = data->wbuffer;
 		if (buf == NULL)
 			return -EIO;
-		mutex_lock(&entry->access);
-		if (pos + count >= buf->len) {
-			if (resize_info_buffer(buf, pos + count)) {
-				mutex_unlock(&entry->access);
-				return -ENOMEM;
-			}
-		}
-		if (copy_from_user(buf->buffer + pos, buffer, count)) {
-			mutex_unlock(&entry->access);
+		if (pos >= buf->len)
+			return -ENOMEM;
+		size = buf->len - pos;
+		size = min(count, size);
+		if (copy_from_user(buf->buffer + pos, buffer, size))
 			return -EFAULT;
-		}
-		buf->size = pos + count;
-		mutex_unlock(&entry->access);
-		size = count;
+		if ((long)buf->size < pos + size)
+			buf->size = pos + size;
 		break;
 	case SNDRV_INFO_CONTENT_DATA:
 		if (entry->c.ops->write)
@@ -301,17 +259,17 @@ static ssize_t snd_info_entry_write(struct file *file, const char __user *buffer
 
 static int snd_info_entry_open(struct inode *inode, struct file *file)
 {
-	struct snd_info_entry *entry;
-	struct snd_info_private_data *data;
-	struct snd_info_buffer *buffer;
+	snd_info_entry_t *entry;
+	snd_info_private_data_t *data;
+	snd_info_buffer_t *buffer;
 	struct proc_dir_entry *p;
 	int mode, err;
 
-	mutex_lock(&info_mutex);
+	down(&info_mutex);
 	p = PDE(inode);
-	entry = p == NULL ? NULL : (struct snd_info_entry *)p->data;
-	if (entry == NULL || ! entry->p) {
-		mutex_unlock(&info_mutex);
+	entry = p == NULL ? NULL : (snd_info_entry_t *)p->data;
+	if (entry == NULL || entry->disconnected) {
+		up(&info_mutex);
 		return -ENODEV;
 	}
 	if (!try_module_get(entry->module)) {
@@ -320,14 +278,18 @@ static int snd_info_entry_open(struct inode *inode, struct file *file)
 	}
 	mode = file->f_flags & O_ACCMODE;
 	if (mode == O_RDONLY || mode == O_RDWR) {
-		if ((entry->content == SNDRV_INFO_CONTENT_DATA &&
+		if ((entry->content == SNDRV_INFO_CONTENT_TEXT &&
+		     !entry->c.text.read_size) ||
+		    (entry->content == SNDRV_INFO_CONTENT_DATA &&
 		     entry->c.ops->read == NULL)) {
 		    	err = -ENODEV;
 		    	goto __error;
 		}
 	}
 	if (mode == O_WRONLY || mode == O_RDWR) {
-		if ((entry->content == SNDRV_INFO_CONTENT_DATA &&
+		if ((entry->content == SNDRV_INFO_CONTENT_TEXT &&
+		     !entry->c.text.write_size) ||
+		    (entry->content == SNDRV_INFO_CONTENT_DATA &&
 		     entry->c.ops->write == NULL)) {
 		    	err = -ENODEV;
 		    	goto __error;
@@ -343,23 +305,49 @@ static int snd_info_entry_open(struct inode *inode, struct file *file)
 	case SNDRV_INFO_CONTENT_TEXT:
 		if (mode == O_RDONLY || mode == O_RDWR) {
 			buffer = kzalloc(sizeof(*buffer), GFP_KERNEL);
-			if (buffer == NULL)
-				goto __nomem;
+			if (buffer == NULL) {
+				kfree(data);
+				err = -ENOMEM;
+				goto __error;
+			}
+			buffer->len = (entry->c.text.read_size +
+				      (PAGE_SIZE - 1)) & ~(PAGE_SIZE - 1);
+			buffer->buffer = vmalloc(buffer->len);
+			if (buffer->buffer == NULL) {
+				kfree(buffer);
+				kfree(data);
+				err = -ENOMEM;
+				goto __error;
+			}
+			buffer->curr = buffer->buffer;
 			data->rbuffer = buffer;
-			buffer->len = PAGE_SIZE;
-			buffer->buffer = kmalloc(buffer->len, GFP_KERNEL);
-			if (buffer->buffer == NULL)
-				goto __nomem;
 		}
 		if (mode == O_WRONLY || mode == O_RDWR) {
 			buffer = kzalloc(sizeof(*buffer), GFP_KERNEL);
-			if (buffer == NULL)
-				goto __nomem;
+			if (buffer == NULL) {
+				if (mode == O_RDWR) {
+					vfree(data->rbuffer->buffer);
+					kfree(data->rbuffer);
+				}
+				kfree(data);
+				err = -ENOMEM;
+				goto __error;
+			}
+			buffer->len = (entry->c.text.write_size +
+				      (PAGE_SIZE - 1)) & ~(PAGE_SIZE - 1);
+			buffer->buffer = vmalloc(buffer->len);
+			if (buffer->buffer == NULL) {
+				if (mode == O_RDWR) {
+					vfree(data->rbuffer->buffer);
+					kfree(data->rbuffer);
+				}
+				kfree(buffer);
+				kfree(data);
+				err = -ENOMEM;
+				goto __error;
+			}
+			buffer->curr = buffer->buffer;
 			data->wbuffer = buffer;
-			buffer->len = PAGE_SIZE;
-			buffer->buffer = kmalloc(buffer->len, GFP_KERNEL);
-			if (buffer->buffer == NULL)
-				goto __nomem;
 		}
 		break;
 	case SNDRV_INFO_CONTENT_DATA:	/* data */
@@ -373,39 +361,28 @@ static int snd_info_entry_open(struct inode *inode, struct file *file)
 		break;
 	}
 	file->private_data = data;
-	mutex_unlock(&info_mutex);
+	up(&info_mutex);
 	if (entry->content == SNDRV_INFO_CONTENT_TEXT &&
 	    (mode == O_RDONLY || mode == O_RDWR)) {
 		if (entry->c.text.read) {
-			mutex_lock(&entry->access);
+			down(&entry->access);
 			entry->c.text.read(entry, data->rbuffer);
-			mutex_unlock(&entry->access);
+			up(&entry->access);
 		}
 	}
 	return 0;
 
- __nomem:
-	if (data->rbuffer) {
-		kfree(data->rbuffer->buffer);
-		kfree(data->rbuffer);
-	}
-	if (data->wbuffer) {
-		kfree(data->wbuffer->buffer);
-		kfree(data->wbuffer);
-	}
-	kfree(data);
-	err = -ENOMEM;
       __error:
 	module_put(entry->module);
       __error1:
-	mutex_unlock(&info_mutex);
+	up(&info_mutex);
 	return err;
 }
 
 static int snd_info_entry_release(struct inode *inode, struct file *file)
 {
-	struct snd_info_entry *entry;
-	struct snd_info_private_data *data;
+	snd_info_entry_t *entry;
+	snd_info_private_data_t *data;
 	int mode;
 
 	mode = file->f_flags & O_ACCMODE;
@@ -413,11 +390,11 @@ static int snd_info_entry_release(struct inode *inode, struct file *file)
 	entry = data->entry;
 	switch (entry->content) {
 	case SNDRV_INFO_CONTENT_TEXT:
-		if (data->rbuffer) {
-			kfree(data->rbuffer->buffer);
+		if (mode == O_RDONLY || mode == O_RDWR) {
+			vfree(data->rbuffer->buffer);
 			kfree(data->rbuffer);
 		}
-		if (data->wbuffer) {
+		if (mode == O_WRONLY || mode == O_RDWR) {
 			if (entry->c.text.write) {
 				entry->c.text.write(entry, data->wbuffer);
 				if (data->wbuffer->error) {
@@ -426,7 +403,7 @@ static int snd_info_entry_release(struct inode *inode, struct file *file)
 						data->wbuffer->error);
 				}
 			}
-			kfree(data->wbuffer->buffer);
+			vfree(data->wbuffer->buffer);
 			kfree(data->wbuffer);
 		}
 		break;
@@ -443,7 +420,7 @@ static int snd_info_entry_release(struct inode *inode, struct file *file)
 
 static unsigned int snd_info_entry_poll(struct file *file, poll_table * wait)
 {
-	struct snd_info_private_data *data;
+	snd_info_private_data_t *data;
 	struct snd_info_entry *entry;
 	unsigned int mask;
 
@@ -467,10 +444,10 @@ static unsigned int snd_info_entry_poll(struct file *file, poll_table * wait)
 	return mask;
 }
 
-static long snd_info_entry_ioctl(struct file *file, unsigned int cmd,
-				unsigned long arg)
+static inline int _snd_info_entry_ioctl(struct inode *inode, struct file *file,
+					unsigned int cmd, unsigned long arg)
 {
-	struct snd_info_private_data *data;
+	snd_info_private_data_t *data;
 	struct snd_info_entry *entry;
 
 	data = file->private_data;
@@ -488,10 +465,21 @@ static long snd_info_entry_ioctl(struct file *file, unsigned int cmd,
 	return -ENOTTY;
 }
 
+/* FIXME: need to unlock BKL to allow preemption */
+static int snd_info_entry_ioctl(struct inode *inode, struct file *file,
+				unsigned int cmd, unsigned long arg)
+{
+	int err;
+	unlock_kernel();
+	err = _snd_info_entry_ioctl(inode, file, cmd, arg);
+	lock_kernel();
+	return err;
+}
+
 static int snd_info_entry_mmap(struct file *file, struct vm_area_struct *vma)
 {
-	struct inode *inode = file->f_path.dentry->d_inode;
-	struct snd_info_private_data *data;
+	struct inode *inode = file->f_dentry->d_inode;
+	snd_info_private_data_t *data;
 	struct snd_info_entry *entry;
 
 	data = file->private_data;
@@ -509,17 +497,17 @@ static int snd_info_entry_mmap(struct file *file, struct vm_area_struct *vma)
 	return -ENXIO;
 }
 
-static const struct file_operations snd_info_entry_operations =
+static struct file_operations snd_info_entry_operations =
 {
-	.owner =		THIS_MODULE,
-	.llseek =		snd_info_entry_llseek,
-	.read =			snd_info_entry_read,
-	.write =		snd_info_entry_write,
-	.poll =			snd_info_entry_poll,
-	.unlocked_ioctl =	snd_info_entry_ioctl,
-	.mmap =			snd_info_entry_mmap,
-	.open =			snd_info_entry_open,
-	.release =		snd_info_entry_release,
+	.owner =	THIS_MODULE,
+	.llseek =	snd_info_entry_llseek,
+	.read =		snd_info_entry_read,
+	.write =	snd_info_entry_write,
+	.poll =		snd_info_entry_poll,
+	.ioctl =	snd_info_entry_ioctl,
+	.mmap =		snd_info_entry_mmap,
+	.open =		snd_info_entry_open,
+	.release =	snd_info_entry_release,
 };
 
 /**
@@ -547,13 +535,13 @@ int __init snd_info_init(void)
 {
 	struct proc_dir_entry *p;
 
-	p = snd_create_proc_entry("asound", S_IFDIR | S_IRUGO | S_IXUGO, NULL);
+	p = snd_create_proc_entry("asound", S_IFDIR | S_IRUGO | S_IXUGO, &proc_root);
 	if (p == NULL)
 		return -ENOMEM;
 	snd_proc_root = p;
 #ifdef CONFIG_SND_OSSEMUL
 	{
-		struct snd_info_entry *entry;
+		snd_info_entry_t *entry;
 		if ((entry = snd_info_create_module_entry(THIS_MODULE, "oss", NULL)) == NULL)
 			return -ENOMEM;
 		entry->mode = S_IFDIR | S_IRUGO | S_IXUGO;
@@ -566,7 +554,7 @@ int __init snd_info_init(void)
 #endif
 #if defined(CONFIG_SND_SEQUENCER) || defined(CONFIG_SND_SEQUENCER_MODULE)
 	{
-		struct snd_info_entry *entry;
+		snd_info_entry_t *entry;
 		if ((entry = snd_info_create_module_entry(THIS_MODULE, "seq", NULL)) == NULL)
 			return -ENOMEM;
 		entry->mode = S_IFDIR | S_IRUGO | S_IXUGO;
@@ -592,12 +580,14 @@ int __exit snd_info_done(void)
 	snd_info_version_done();
 	if (snd_proc_root) {
 #if defined(CONFIG_SND_SEQUENCER) || defined(CONFIG_SND_SEQUENCER_MODULE)
-		snd_info_free_entry(snd_seq_root);
+		if (snd_seq_root)
+			snd_info_unregister(snd_seq_root);
 #endif
 #ifdef CONFIG_SND_OSSEMUL
-		snd_info_free_entry(snd_oss_root);
+		if (snd_oss_root)
+			snd_info_unregister(snd_oss_root);
 #endif
-		snd_remove_proc_entry(NULL, snd_proc_root);
+		snd_remove_proc_entry(&proc_root, snd_proc_root);
 	}
 	return 0;
 }
@@ -611,13 +601,12 @@ int __exit snd_info_done(void)
  * create a card proc file
  * called from init.c
  */
-int snd_info_card_create(struct snd_card *card)
+int snd_info_card_create(snd_card_t * card)
 {
 	char str[8];
-	struct snd_info_entry *entry;
+	snd_info_entry_t *entry;
 
-	if (snd_BUG_ON(!card))
-		return -ENXIO;
+	snd_assert(card != NULL, return -ENXIO);
 
 	sprintf(str, "card%i", card->number);
 	if ((entry = snd_info_create_module_entry(card->module, str, NULL)) == NULL)
@@ -635,12 +624,11 @@ int snd_info_card_create(struct snd_card *card)
  * register the card proc file
  * called from init.c
  */
-int snd_info_card_register(struct snd_card *card)
+int snd_info_card_register(snd_card_t * card)
 {
 	struct proc_dir_entry *p;
 
-	if (snd_BUG_ON(!card))
-		return -ENXIO;
+	snd_assert(card != NULL, return -ENXIO);
 
 	if (!strcmp(card->id, card->proc_root->name))
 		return 0;
@@ -656,30 +644,17 @@ int snd_info_card_register(struct snd_card *card)
  * de-register the card proc file
  * called from init.c
  */
-void snd_info_card_disconnect(struct snd_card *card)
+int snd_info_card_free(snd_card_t * card)
 {
-	if (!card)
-		return;
-	mutex_lock(&info_mutex);
+	snd_assert(card != NULL, return -ENXIO);
 	if (card->proc_root_link) {
 		snd_remove_proc_entry(snd_proc_root, card->proc_root_link);
 		card->proc_root_link = NULL;
 	}
-	if (card->proc_root)
-		snd_info_disconnect(card->proc_root);
-	mutex_unlock(&info_mutex);
-}
-
-/*
- * release the card proc file resources
- * called from init.c
- */
-int snd_info_card_free(struct snd_card *card)
-{
-	if (!card)
-		return 0;
-	snd_info_free_entry(card->proc_root);
-	card->proc_root = NULL;
+	if (card->proc_root) {
+		snd_info_unregister(card->proc_root);
+		card->proc_root = NULL;
+	}
 	return 0;
 }
 
@@ -694,35 +669,35 @@ int snd_info_card_free(struct snd_card *card)
  *
  * Returns zero if successful, or 1 if error or EOF.
  */
-int snd_info_get_line(struct snd_info_buffer *buffer, char *line, int len)
+int snd_info_get_line(snd_info_buffer_t * buffer, char *line, int len)
 {
 	int c = -1;
 
 	if (len <= 0 || buffer->stop || buffer->error)
 		return 1;
 	while (--len > 0) {
-		c = buffer->buffer[buffer->curr++];
+		c = *buffer->curr++;
 		if (c == '\n') {
-			if (buffer->curr >= buffer->size)
+			if ((buffer->curr - buffer->buffer) >= (long)buffer->size) {
 				buffer->stop = 1;
+			}
 			break;
 		}
 		*line++ = c;
-		if (buffer->curr >= buffer->size) {
+		if ((buffer->curr - buffer->buffer) >= (long)buffer->size) {
 			buffer->stop = 1;
 			break;
 		}
 	}
 	while (c != '\n' && !buffer->stop) {
-		c = buffer->buffer[buffer->curr++];
-		if (buffer->curr >= buffer->size)
+		c = *buffer->curr++;
+		if ((buffer->curr - buffer->buffer) >= (long)buffer->size) {
 			buffer->stop = 1;
+		}
 	}
 	*line = '\0';
 	return 0;
 }
-
-EXPORT_SYMBOL(snd_info_get_line);
 
 /**
  * snd_info_get_str - parse a string token
@@ -760,8 +735,6 @@ char *snd_info_get_str(char *dest, char *src, int len)
 	return src;
 }
 
-EXPORT_SYMBOL(snd_info_get_str);
-
 /**
  * snd_info_create_entry - create an info entry
  * @name: the proc file name
@@ -774,9 +747,9 @@ EXPORT_SYMBOL(snd_info_get_str);
  *
  * Returns the pointer of the new instance, or NULL on failure.
  */
-static struct snd_info_entry *snd_info_create_entry(const char *name)
+static snd_info_entry_t *snd_info_create_entry(const char *name)
 {
-	struct snd_info_entry *entry;
+	snd_info_entry_t *entry;
 	entry = kzalloc(sizeof(*entry), GFP_KERNEL);
 	if (entry == NULL)
 		return NULL;
@@ -787,9 +760,7 @@ static struct snd_info_entry *snd_info_create_entry(const char *name)
 	}
 	entry->mode = S_IFREG | S_IRUGO;
 	entry->content = SNDRV_INFO_CONTENT_TEXT;
-	mutex_init(&entry->access);
-	INIT_LIST_HEAD(&entry->children);
-	INIT_LIST_HEAD(&entry->list);
+	init_MUTEX(&entry->access);
 	return entry;
 }
 
@@ -803,19 +774,17 @@ static struct snd_info_entry *snd_info_create_entry(const char *name)
  *
  * Returns the pointer of the new instance, or NULL on failure.
  */
-struct snd_info_entry *snd_info_create_module_entry(struct module * module,
+snd_info_entry_t *snd_info_create_module_entry(struct module * module,
 					       const char *name,
-					       struct snd_info_entry *parent)
+					       snd_info_entry_t *parent)
 {
-	struct snd_info_entry *entry = snd_info_create_entry(name);
+	snd_info_entry_t *entry = snd_info_create_entry(name);
 	if (entry) {
 		entry->module = module;
 		entry->parent = parent;
 	}
 	return entry;
 }
-
-EXPORT_SYMBOL(snd_info_create_module_entry);
 
 /**
  * snd_info_create_card_entry - create an info entry for the given card
@@ -827,11 +796,11 @@ EXPORT_SYMBOL(snd_info_create_module_entry);
  *
  * Returns the pointer of the new instance, or NULL on failure.
  */
-struct snd_info_entry *snd_info_create_card_entry(struct snd_card *card,
+snd_info_entry_t *snd_info_create_card_entry(snd_card_t * card,
 					     const char *name,
-					     struct snd_info_entry * parent)
+					     snd_info_entry_t * parent)
 {
-	struct snd_info_entry *entry = snd_info_create_entry(name);
+	snd_info_entry_t *entry = snd_info_create_entry(name);
 	if (entry) {
 		entry->module = card->module;
 		entry->card = card;
@@ -840,37 +809,30 @@ struct snd_info_entry *snd_info_create_card_entry(struct snd_card *card,
 	return entry;
 }
 
-EXPORT_SYMBOL(snd_info_create_card_entry);
-
-static void snd_info_disconnect(struct snd_info_entry *entry)
+static int snd_info_dev_free_entry(snd_device_t *device)
 {
-	struct list_head *p, *n;
-	struct proc_dir_entry *root;
-
-	list_for_each_safe(p, n, &entry->children) {
-		snd_info_disconnect(list_entry(p, struct snd_info_entry, list));
-	}
-
-	if (! entry->p)
-		return;
-	list_del_init(&entry->list);
-	root = entry->parent == NULL ? snd_proc_root : entry->parent->p;
-	snd_BUG_ON(!root);
-	snd_remove_proc_entry(root, entry->p);
-	entry->p = NULL;
-}
-
-static int snd_info_dev_free_entry(struct snd_device *device)
-{
-	struct snd_info_entry *entry = device->device_data;
+	snd_info_entry_t *entry = device->device_data;
 	snd_info_free_entry(entry);
 	return 0;
 }
 
-static int snd_info_dev_register_entry(struct snd_device *device)
+static int snd_info_dev_register_entry(snd_device_t *device)
 {
-	struct snd_info_entry *entry = device->device_data;
+	snd_info_entry_t *entry = device->device_data;
 	return snd_info_register(entry);
+}
+
+static int snd_info_dev_disconnect_entry(snd_device_t *device)
+{
+	snd_info_entry_t *entry = device->device_data;
+	entry->disconnected = 1;
+	return 0;
+}
+
+static int snd_info_dev_unregister_entry(snd_device_t *device)
+{
+	snd_info_entry_t *entry = device->device_data;
+	return snd_info_unregister(entry);
 }
 
 /**
@@ -893,15 +855,16 @@ static int snd_info_dev_register_entry(struct snd_device *device)
  *
  * Returns zero if successful, or a negative error code on failure.
  */
-int snd_card_proc_new(struct snd_card *card, const char *name,
-		      struct snd_info_entry **entryp)
+int snd_card_proc_new(snd_card_t *card, const char *name,
+		      snd_info_entry_t **entryp)
 {
-	static struct snd_device_ops ops = {
+	static snd_device_ops_t ops = {
 		.dev_free = snd_info_dev_free_entry,
 		.dev_register =	snd_info_dev_register_entry,
-		/* disconnect is done via snd_info_card_disconnect() */
+		.dev_disconnect = snd_info_dev_disconnect_entry,
+		.dev_unregister = snd_info_dev_unregister_entry
 	};
-	struct snd_info_entry *entry;
+	snd_info_entry_t *entry;
 	int err;
 
 	entry = snd_info_create_card_entry(card, name, card->proc_root);
@@ -916,30 +879,21 @@ int snd_card_proc_new(struct snd_card *card, const char *name,
 	return 0;
 }
 
-EXPORT_SYMBOL(snd_card_proc_new);
-
 /**
  * snd_info_free_entry - release the info entry
  * @entry: the info entry
  *
  * Releases the info entry.  Don't call this after registered.
  */
-void snd_info_free_entry(struct snd_info_entry * entry)
+void snd_info_free_entry(snd_info_entry_t * entry)
 {
 	if (entry == NULL)
 		return;
-	if (entry->p) {
-		mutex_lock(&info_mutex);
-		snd_info_disconnect(entry);
-		mutex_unlock(&info_mutex);
-	}
 	kfree(entry->name);
 	if (entry->private_free)
 		entry->private_free(entry);
 	kfree(entry);
 }
-
-EXPORT_SYMBOL(snd_info_free_entry);
 
 /**
  * snd_info_register - register the info entry
@@ -949,17 +903,16 @@ EXPORT_SYMBOL(snd_info_free_entry);
  *
  * Returns zero if successful, or a negative error code on failure.
  */
-int snd_info_register(struct snd_info_entry * entry)
+int snd_info_register(snd_info_entry_t * entry)
 {
 	struct proc_dir_entry *root, *p = NULL;
 
-	if (snd_BUG_ON(!entry))
-		return -ENXIO;
+	snd_assert(entry != NULL, return -ENXIO);
 	root = entry->parent == NULL ? snd_proc_root : entry->parent->p;
-	mutex_lock(&info_mutex);
+	down(&info_mutex);
 	p = snd_create_proc_entry(entry->name, entry->mode, root);
 	if (!p) {
-		mutex_unlock(&info_mutex);
+		up(&info_mutex);
 		return -ENOMEM;
 	}
 	p->owner = entry->module;
@@ -968,21 +921,40 @@ int snd_info_register(struct snd_info_entry * entry)
 	p->size = entry->size;
 	p->data = entry;
 	entry->p = p;
-	if (entry->parent)
-		list_add_tail(&entry->list, &entry->parent->children);
-	mutex_unlock(&info_mutex);
+	up(&info_mutex);
 	return 0;
 }
 
-EXPORT_SYMBOL(snd_info_register);
+/**
+ * snd_info_unregister - de-register the info entry
+ * @entry: the info entry
+ *
+ * De-registers the info entry and releases the instance.
+ *
+ * Returns zero if successful, or a negative error code on failure.
+ */
+int snd_info_unregister(snd_info_entry_t * entry)
+{
+	struct proc_dir_entry *root;
+
+	snd_assert(entry != NULL, return -ENXIO);
+	snd_assert(entry->p != NULL, return -ENXIO);
+	root = entry->parent == NULL ? snd_proc_root : entry->parent->p;
+	snd_assert(root, return -ENXIO);
+	down(&info_mutex);
+	snd_remove_proc_entry(root, entry->p);
+	up(&info_mutex);
+	snd_info_free_entry(entry);
+	return 0;
+}
 
 /*
 
  */
 
-static struct snd_info_entry *snd_info_version_entry;
+static snd_info_entry_t *snd_info_version_entry = NULL;
 
-static void snd_info_version_read(struct snd_info_entry *entry, struct snd_info_buffer *buffer)
+static void snd_info_version_read(snd_info_entry_t *entry, snd_info_buffer_t * buffer)
 {
 	snd_iprintf(buffer,
 		    "Advanced Linux Sound Architecture Driver Version "
@@ -992,11 +964,12 @@ static void snd_info_version_read(struct snd_info_entry *entry, struct snd_info_
 
 static int __init snd_info_version_init(void)
 {
-	struct snd_info_entry *entry;
+	snd_info_entry_t *entry;
 
 	entry = snd_info_create_module_entry(THIS_MODULE, "version", NULL);
 	if (entry == NULL)
 		return -ENOMEM;
+	entry->c.text.read_size = 256;
 	entry->c.text.read = snd_info_version_read;
 	if (snd_info_register(entry) < 0) {
 		snd_info_free_entry(entry);
@@ -1008,7 +981,8 @@ static int __init snd_info_version_init(void)
 
 static int __exit snd_info_version_done(void)
 {
-	snd_info_free_entry(snd_info_version_entry);
+	if (snd_info_version_entry)
+		snd_info_unregister(snd_info_version_entry);
 	return 0;
 }
 

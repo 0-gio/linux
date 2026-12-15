@@ -1,4 +1,4 @@
-/*
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-m68k/dvma.h#1 $
  * include/asm-m68k/dma.h
  *
  * Copyright 1995 (C) David S. Miller (davem@caip.rutgers.edu)
@@ -9,11 +9,12 @@
 #ifndef __M68K_DVMA_H
 #define __M68K_DVMA_H
 
+#include <linux/config.h>
 
 #define DVMA_PAGE_SHIFT	13
 #define DVMA_PAGE_SIZE	(1UL << DVMA_PAGE_SHIFT)
 #define DVMA_PAGE_MASK	(~(DVMA_PAGE_SIZE-1))
-#define DVMA_PAGE_ALIGN(addr)	ALIGN(addr, DVMA_PAGE_SIZE)
+#define DVMA_PAGE_ALIGN(addr)	(((addr)+DVMA_PAGE_SIZE-1)&DVMA_PAGE_MASK)
 
 extern void dvma_init(void);
 extern int dvma_map_iommu(unsigned long kaddr, unsigned long baddr,
@@ -62,6 +63,8 @@ static inline int dvma_map_cpu(unsigned long kaddr, unsigned long vaddr,
 {
 	return 0;
 }
+
+extern unsigned long dvma_page(unsigned long kaddr, unsigned long vaddr);
 
 #else /* Sun3x */
 

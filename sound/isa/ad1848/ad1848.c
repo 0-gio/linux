@@ -1,8 +1,8 @@
 /*
  *  Generic driver for AD1848/AD1847/CS4248 chips (0.1 Alpha)
  *  Copyright (c) by Tugrul Galatali <galatalt@stuy.edu>,
- *                   Jaroslav Kysela <perex@perex.cz>
- *  Based on card-4232.c by Jaroslav Kysela <perex@perex.cz>
+ *                   Jaroslav Kysela <perex@suse.cz>
+ *  Based on card-4232.c by Jaroslav Kysela <perex@suse.cz>
  *
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -21,21 +21,17 @@
  *
  */
 
+#include <sound/driver.h>
 #include <linux/init.h>
-#include <linux/err.h>
-#include <linux/isa.h>
 #include <linux/time.h>
 #include <linux/wait.h>
 #include <linux/moduleparam.h>
 #include <sound/core.h>
-#include <sound/wss.h>
+#include <sound/ad1848.h>
 #include <sound/initval.h>
 
-#define CRD_NAME "Generic AD1848/AD1847/CS4248"
-#define DEV_NAME "ad1848"
-
-MODULE_DESCRIPTION(CRD_NAME);
-MODULE_AUTHOR("Tugrul Galatali <galatalt@stuy.edu>, Jaroslav Kysela <perex@perex.cz>");
+MODULE_AUTHOR("Tugrul Galatali <galatalt@stuy.edu>, Jaroslav Kysela <perex@suse.cz>");
+MODULE_DESCRIPTION("AD1848/AD1847/CS4248");
 MODULE_LICENSE("GPL");
 MODULE_SUPPORTED_DEVICE("{{Analog Devices,AD1848},"
 	        "{Analog Devices,AD1847},"
@@ -50,139 +46,107 @@ static int dma1[SNDRV_CARDS] = SNDRV_DEFAULT_DMA;	/* 0,1,3,5,6,7 */
 static int thinkpad[SNDRV_CARDS];			/* Thinkpad special case */
 
 module_param_array(index, int, NULL, 0444);
-MODULE_PARM_DESC(index, "Index value for " CRD_NAME " soundcard.");
+MODULE_PARM_DESC(index, "Index value for AD1848 soundcard.");
 module_param_array(id, charp, NULL, 0444);
-MODULE_PARM_DESC(id, "ID string for " CRD_NAME " soundcard.");
+MODULE_PARM_DESC(id, "ID string for AD1848 soundcard.");
 module_param_array(enable, bool, NULL, 0444);
-MODULE_PARM_DESC(enable, "Enable " CRD_NAME " soundcard.");
+MODULE_PARM_DESC(enable, "Enable AD1848 soundcard.");
 module_param_array(port, long, NULL, 0444);
-MODULE_PARM_DESC(port, "Port # for " CRD_NAME " driver.");
+MODULE_PARM_DESC(port, "Port # for AD1848 driver.");
 module_param_array(irq, int, NULL, 0444);
-MODULE_PARM_DESC(irq, "IRQ # for " CRD_NAME " driver.");
+MODULE_PARM_DESC(irq, "IRQ # for AD1848 driver.");
 module_param_array(dma1, int, NULL, 0444);
-MODULE_PARM_DESC(dma1, "DMA1 # for " CRD_NAME " driver.");
+MODULE_PARM_DESC(dma1, "DMA1 # for AD1848 driver.");
 module_param_array(thinkpad, bool, NULL, 0444);
 MODULE_PARM_DESC(thinkpad, "Enable only for the onboard CS4248 of IBM Thinkpad 360/750/755 series.");
 
-static int __devinit snd_ad1848_match(struct device *dev, unsigned int n)
+static snd_card_t *snd_ad1848_cards[SNDRV_CARDS] = SNDRV_DEFAULT_PTR;
+
+
+static int __init snd_card_ad1848_probe(int dev)
 {
-	if (!enable[n])
-		return 0;
+	snd_card_t *card;
+	ad1848_t *chip;
+	snd_pcm_t *pcm;
+	int err;
 
-	if (port[n] == SNDRV_AUTO_PORT) {
-		dev_err(dev, "please specify port\n");
-		return 0;
-	}
-	if (irq[n] == SNDRV_AUTO_IRQ) {
-		dev_err(dev, "please specify irq\n");
-		return 0;	
-	}
-	if (dma1[n] == SNDRV_AUTO_DMA) {
-		dev_err(dev, "please specify dma1\n");
-		return 0;
-	}
-	return 1;
-}
-
-static int __devinit snd_ad1848_probe(struct device *dev, unsigned int n)
-{
-	struct snd_card *card;
-	struct snd_wss *chip;
-	struct snd_pcm *pcm;
-	int error;
-
-	card = snd_card_new(index[n], id[n], THIS_MODULE, 0);
-	if (!card)
+	if (port[dev] == SNDRV_AUTO_PORT) {
+		snd_printk(KERN_ERR "ad1848: specify port\n");
 		return -EINVAL;
+	}
+	if (irq[dev] == SNDRV_AUTO_IRQ) {
+		snd_printk(KERN_ERR "ad1848: specify irq\n");
+		return -EINVAL;
+	}
+	if (dma1[dev] == SNDRV_AUTO_DMA) {
+		snd_printk(KERN_ERR "ad1848: specify dma1\n");
+		return -EINVAL;
+	}
 
-	error = snd_wss_create(card, port[n], -1, irq[n], dma1[n], -1,
-			thinkpad[n] ? WSS_HW_THINKPAD : WSS_HW_DETECT,
-			0, &chip);
-	if (error < 0)
-		goto out;
+	card = snd_card_new(index[dev], id[dev], THIS_MODULE, 0);
+	if (card == NULL)
+		return -ENOMEM;
 
-	card->private_data = chip;
+	if ((err = snd_ad1848_create(card, port[dev],
+				     irq[dev],
+				     dma1[dev],
+				     thinkpad[dev] ? AD1848_HW_THINKPAD : AD1848_HW_DETECT,
+				     &chip)) < 0)
+		goto _err;
 
-	error = snd_wss_pcm(chip, 0, &pcm);
-	if (error < 0)
-		goto out;
+	if ((err = snd_ad1848_pcm(chip, 0, &pcm)) < 0)
+		goto _err;
 
-	error = snd_wss_mixer(chip);
-	if (error < 0)
-		goto out;
+	if ((err = snd_ad1848_mixer(chip)) < 0)
+		goto _err;
 
 	strcpy(card->driver, "AD1848");
 	strcpy(card->shortname, pcm->name);
 
 	sprintf(card->longname, "%s at 0x%lx, irq %d, dma %d",
-		pcm->name, chip->port, irq[n], dma1[n]);
-	if (thinkpad[n])
+		pcm->name, chip->port, irq[dev], dma1[dev]);
+
+	if (thinkpad[dev])
 		strcat(card->longname, " [Thinkpad]");
 
-	snd_card_set_dev(card, dev);
+	if ((err = snd_card_set_generic_dev(card)) < 0)
+		goto _err;
 
-	error = snd_card_register(card);
-	if (error < 0)
-		goto out;
+	if ((err = snd_card_register(card)) < 0)
+		goto _err;
 
-	dev_set_drvdata(dev, card);
+	snd_ad1848_cards[dev] = card;
 	return 0;
 
-out:	snd_card_free(card);
-	return error;
+ _err:
+	snd_card_free(card);
+	return err;
 }
-
-static int __devexit snd_ad1848_remove(struct device *dev, unsigned int n)
-{
-	snd_card_free(dev_get_drvdata(dev));
-	dev_set_drvdata(dev, NULL);
-	return 0;
-}
-
-#ifdef CONFIG_PM
-static int snd_ad1848_suspend(struct device *dev, unsigned int n, pm_message_t state)
-{
-	struct snd_card *card = dev_get_drvdata(dev);
-	struct snd_wss *chip = card->private_data;
-
-	snd_power_change_state(card, SNDRV_CTL_POWER_D3hot);
-	chip->suspend(chip);
-	return 0;
-}
-
-static int snd_ad1848_resume(struct device *dev, unsigned int n)
-{
-	struct snd_card *card = dev_get_drvdata(dev);
-	struct snd_wss *chip = card->private_data;
-
-	chip->resume(chip);
-	snd_power_change_state(card, SNDRV_CTL_POWER_D0);
-	return 0;
-}
-#endif
-
-static struct isa_driver snd_ad1848_driver = {
-	.match		= snd_ad1848_match,
-	.probe		= snd_ad1848_probe,
-	.remove		= __devexit_p(snd_ad1848_remove),
-#ifdef CONFIG_PM
-	.suspend	= snd_ad1848_suspend,
-	.resume		= snd_ad1848_resume,
-#endif
-	.driver		= {
-		.name	= DEV_NAME
-	}
-};
 
 static int __init alsa_card_ad1848_init(void)
 {
-	return isa_register_driver(&snd_ad1848_driver, SNDRV_CARDS);
+	int dev, cards;
+
+	for (dev = cards = 0; dev < SNDRV_CARDS && enable[dev]; dev++)
+		if (snd_card_ad1848_probe(dev) >= 0)
+			cards++;
+
+	if (!cards) {
+#ifdef MODULE
+		printk(KERN_ERR "AD1848 soundcard not found or device busy\n");
+#endif
+		return -ENODEV;
+	}
+	return 0;
 }
 
 static void __exit alsa_card_ad1848_exit(void)
 {
-	isa_unregister_driver(&snd_ad1848_driver);
+	int idx;
+
+	for (idx = 0; idx < SNDRV_CARDS; idx++)
+		snd_card_free(snd_ad1848_cards[idx]);
 }
 
-module_init(alsa_card_ad1848_init);
-module_exit(alsa_card_ad1848_exit);
+module_init(alsa_card_ad1848_init)
+module_exit(alsa_card_ad1848_exit)

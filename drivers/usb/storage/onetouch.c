@@ -28,17 +28,20 @@
  *
  */
 
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/input.h>
 #include <linux/init.h>
 #include <linux/slab.h>
 #include <linux/module.h>
-#include <linux/usb/input.h>
+#include <linux/usb.h>
+#include <linux/usb_ch9.h>
+#include <linux/usb_input.h>
 #include "usb.h"
 #include "onetouch.h"
 #include "debug.h"
 
-static void onetouch_release_input(void *onetouch_);
+void onetouch_release_input(void *onetouch_);
 
 struct usb_onetouch {
 	char name[128];
@@ -49,18 +52,16 @@ struct usb_onetouch {
 	struct urb *irq;	/* urb for interrupt in report */
 	unsigned char *data;	/* input data */
 	dma_addr_t data_dma;
-	unsigned int is_open:1;
 };
 
-static void usb_onetouch_irq(struct urb *urb)
+static void usb_onetouch_irq(struct urb *urb, struct pt_regs *regs)
 {
 	struct usb_onetouch *onetouch = urb->context;
 	signed char *data = onetouch->data;
 	struct input_dev *dev = onetouch->dev;
-	int status = urb->status;
-	int retval;
+	int status;
 
-	switch (status) {
+	switch (urb->status) {
 	case 0:			/* success */
 		break;
 	case -ECONNRESET:	/* unlink */
@@ -72,25 +73,25 @@ static void usb_onetouch_irq(struct urb *urb)
 		goto resubmit;
 	}
 
+	input_regs(dev, regs);
 	input_report_key(dev, ONETOUCH_BUTTON, data[0] & 0x02);
 	input_sync(dev);
 
 resubmit:
-	retval = usb_submit_urb (urb, GFP_ATOMIC);
-	if (retval)
-		dev_err(&dev->dev, "can't resubmit intr, %s-%s/input0, "
-			"retval %d\n", onetouch->udev->bus->bus_name,
-			onetouch->udev->devpath, retval);
+	status = usb_submit_urb (urb, SLAB_ATOMIC);
+	if (status)
+		err ("can't resubmit intr, %s-%s/input0, status %d",
+			onetouch->udev->bus->bus_name,
+			onetouch->udev->devpath, status);
 }
 
 static int usb_onetouch_open(struct input_dev *dev)
 {
-	struct usb_onetouch *onetouch = input_get_drvdata(dev);
+	struct usb_onetouch *onetouch = dev->private;
 
-	onetouch->is_open = 1;
 	onetouch->irq->dev = onetouch->udev;
 	if (usb_submit_urb(onetouch->irq, GFP_KERNEL)) {
-		dev_err(&dev->dev, "usb_submit_urb failed\n");
+		err("usb_submit_urb failed");
 		return -EIO;
 	}
 
@@ -99,33 +100,10 @@ static int usb_onetouch_open(struct input_dev *dev)
 
 static void usb_onetouch_close(struct input_dev *dev)
 {
-	struct usb_onetouch *onetouch = input_get_drvdata(dev);
+	struct usb_onetouch *onetouch = dev->private;
 
 	usb_kill_urb(onetouch->irq);
-	onetouch->is_open = 0;
 }
-
-#ifdef CONFIG_PM
-static void usb_onetouch_pm_hook(struct us_data *us, int action)
-{
-	struct usb_onetouch *onetouch = (struct usb_onetouch *) us->extra;
-
-	if (onetouch->is_open) {
-		switch (action) {
-		case US_SUSPEND:
-			usb_kill_urb(onetouch->irq);
-			break;
-		case US_RESUME:
-			if (usb_submit_urb(onetouch->irq, GFP_KERNEL) != 0)
-				dev_err(&onetouch->irq->dev->dev,
-					"usb_submit_urb failed\n");
-			break;
-		default:
-			break;
-		}
-	}
-}
-#endif /* CONFIG_PM */
 
 int onetouch_connect_input(struct us_data *ss)
 {
@@ -135,7 +113,6 @@ int onetouch_connect_input(struct us_data *ss)
 	struct usb_onetouch *onetouch;
 	struct input_dev *input_dev;
 	int pipe, maxp;
-	int error = -ENOMEM;
 
 	interface = ss->pusb_intf->cur_altsetting;
 
@@ -143,7 +120,10 @@ int onetouch_connect_input(struct us_data *ss)
 		return -ENODEV;
 
 	endpoint = &interface->endpoint[2].desc;
-	if (!usb_endpoint_is_int_in(endpoint))
+	if (!(endpoint->bEndpointAddress & USB_DIR_IN))
+		return -ENODEV;
+	if ((endpoint->bmAttributes & USB_ENDPOINT_XFERTYPE_MASK)
+			!= USB_ENDPOINT_XFER_INT)
 		return -ENODEV;
 
 	pipe = usb_rcvintpipe(udev, endpoint->bEndpointAddress);
@@ -155,7 +135,7 @@ int onetouch_connect_input(struct us_data *ss)
 		goto fail1;
 
 	onetouch->data = usb_buffer_alloc(udev, ONETOUCH_PKT_LEN,
-					  GFP_ATOMIC, &onetouch->data_dma);
+					  SLAB_ATOMIC, &onetouch->data_dma);
 	if (!onetouch->data)
 		goto fail1;
 
@@ -187,14 +167,13 @@ int onetouch_connect_input(struct us_data *ss)
 	input_dev->name = onetouch->name;
 	input_dev->phys = onetouch->phys;
 	usb_to_input_id(udev, &input_dev->id);
-	input_dev->dev.parent = &udev->dev;
+	input_dev->cdev.dev = &udev->dev;
 
 	set_bit(EV_KEY, input_dev->evbit);
 	set_bit(ONETOUCH_BUTTON, input_dev->keybit);
 	clear_bit(0, input_dev->keybit);
 
-	input_set_drvdata(input_dev, onetouch);
-
+	input_dev->private = onetouch;
 	input_dev->open = usb_onetouch_open;
 	input_dev->close = usb_onetouch_close;
 
@@ -206,25 +185,19 @@ int onetouch_connect_input(struct us_data *ss)
 
 	ss->extra_destructor = onetouch_release_input;
 	ss->extra = onetouch;
-#ifdef CONFIG_PM
-	ss->suspend_resume_hook = usb_onetouch_pm_hook;
-#endif
 
-	error = input_register_device(onetouch->dev);
-	if (error)
-		goto fail3;
+	input_register_device(onetouch->dev);
 
 	return 0;
 
- fail3:	usb_free_urb(onetouch->irq);
  fail2:	usb_buffer_free(udev, ONETOUCH_PKT_LEN,
 			onetouch->data, onetouch->data_dma);
  fail1:	kfree(onetouch);
 	input_free_device(input_dev);
-	return error;
+	return -ENOMEM;
 }
 
-static void onetouch_release_input(void *onetouch_)
+void onetouch_release_input(void *onetouch_)
 {
 	struct usb_onetouch *onetouch = (struct usb_onetouch *) onetouch_;
 

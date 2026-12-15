@@ -1,6 +1,6 @@
 /*
  *  Driver for Gravis UltraSound Classic soundcard
- *  Copyright (c) by Jaroslav Kysela <perex@perex.cz>
+ *  Copyright (c) by Jaroslav Kysela <perex@suse.cz>
  *
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -19,24 +19,21 @@
  *
  */
 
+#include <sound/driver.h>
+#include <asm/dma.h>
 #include <linux/init.h>
-#include <linux/err.h>
-#include <linux/isa.h>
 #include <linux/delay.h>
 #include <linux/time.h>
 #include <linux/moduleparam.h>
-#include <asm/dma.h>
 #include <sound/core.h>
 #include <sound/gus.h>
+#define SNDRV_LEGACY_AUTO_PROBE
 #define SNDRV_LEGACY_FIND_FREE_IRQ
 #define SNDRV_LEGACY_FIND_FREE_DMA
 #include <sound/initval.h>
 
-#define CRD_NAME "Gravis UltraSound Classic"
-#define DEV_NAME "gusclassic"
-
-MODULE_DESCRIPTION(CRD_NAME);
-MODULE_AUTHOR("Jaroslav Kysela <perex@perex.cz>");
+MODULE_AUTHOR("Jaroslav Kysela <perex@suse.cz>");
+MODULE_DESCRIPTION("Gravis UltraSound Classic");
 MODULE_LICENSE("GPL");
 MODULE_SUPPORTED_DEVICE("{{Gravis,UltraSound Classic}}");
 
@@ -53,77 +50,31 @@ static int channels[SNDRV_CARDS] = {[0 ... (SNDRV_CARDS - 1)] = 24};
 static int pcm_channels[SNDRV_CARDS] = {[0 ... (SNDRV_CARDS - 1)] = 2};
 
 module_param_array(index, int, NULL, 0444);
-MODULE_PARM_DESC(index, "Index value for " CRD_NAME " soundcard.");
+MODULE_PARM_DESC(index, "Index value for GUS Classic soundcard.");
 module_param_array(id, charp, NULL, 0444);
-MODULE_PARM_DESC(id, "ID string for " CRD_NAME " soundcard.");
+MODULE_PARM_DESC(id, "ID string for GUS Classic soundcard.");
 module_param_array(enable, bool, NULL, 0444);
-MODULE_PARM_DESC(enable, "Enable " CRD_NAME " soundcard.");
+MODULE_PARM_DESC(enable, "Enable GUS Classic soundcard.");
 module_param_array(port, long, NULL, 0444);
-MODULE_PARM_DESC(port, "Port # for " CRD_NAME " driver.");
+MODULE_PARM_DESC(port, "Port # for GUS Classic driver.");
 module_param_array(irq, int, NULL, 0444);
-MODULE_PARM_DESC(irq, "IRQ # for " CRD_NAME " driver.");
+MODULE_PARM_DESC(irq, "IRQ # for GUS Classic driver.");
 module_param_array(dma1, int, NULL, 0444);
-MODULE_PARM_DESC(dma1, "DMA1 # for " CRD_NAME " driver.");
+MODULE_PARM_DESC(dma1, "DMA1 # for GUS Classic driver.");
 module_param_array(dma2, int, NULL, 0444);
-MODULE_PARM_DESC(dma2, "DMA2 # for " CRD_NAME " driver.");
+MODULE_PARM_DESC(dma2, "DMA2 # for GUS Classic driver.");
 module_param_array(joystick_dac, int, NULL, 0444);
-MODULE_PARM_DESC(joystick_dac, "Joystick DAC level 0.59V-4.52V or 0.389V-2.98V for " CRD_NAME " driver.");
+MODULE_PARM_DESC(joystick_dac, "Joystick DAC level 0.59V-4.52V or 0.389V-2.98V for GUS Classic driver.");
 module_param_array(channels, int, NULL, 0444);
-MODULE_PARM_DESC(channels, "GF1 channels for " CRD_NAME " driver.");
+MODULE_PARM_DESC(channels, "GF1 channels for GUS Classic driver.");
 module_param_array(pcm_channels, int, NULL, 0444);
-MODULE_PARM_DESC(pcm_channels, "Reserved PCM channels for " CRD_NAME " driver.");
+MODULE_PARM_DESC(pcm_channels, "Reserved PCM channels for GUS Classic driver.");
 
-static int __devinit snd_gusclassic_match(struct device *dev, unsigned int n)
-{
-	return enable[n];
-}
+static snd_card_t *snd_gusclassic_cards[SNDRV_CARDS] = SNDRV_DEFAULT_PTR;
 
-static int __devinit snd_gusclassic_create(struct snd_card *card,
-		struct device *dev, unsigned int n, struct snd_gus_card **rgus)
-{
-	static long possible_ports[] = {0x220, 0x230, 0x240, 0x250, 0x260};
-	static int possible_irqs[] = {5, 11, 12, 9, 7, 15, 3, 4, -1};
-	static int possible_dmas[] = {5, 6, 7, 1, 3, -1};
+#define PFX	"gusclassic: "
 
-	int i, error;
-
-	if (irq[n] == SNDRV_AUTO_IRQ) {
-		irq[n] = snd_legacy_find_free_irq(possible_irqs);
-		if (irq[n] < 0) {
-			dev_err(dev, "unable to find a free IRQ\n");
-			return -EBUSY;
-		}
-	}
-	if (dma1[n] == SNDRV_AUTO_DMA) {
-		dma1[n] = snd_legacy_find_free_dma(possible_dmas);
-		if (dma1[n] < 0) {
-			dev_err(dev, "unable to find a free DMA1\n");
-			return -EBUSY;
-		}
-	}
-	if (dma2[n] == SNDRV_AUTO_DMA) {
-		dma2[n] = snd_legacy_find_free_dma(possible_dmas);
-		if (dma2[n] < 0) {
-			dev_err(dev, "unable to find a free DMA2\n");
-			return -EBUSY;
-		}
-	}
-
-	if (port[n] != SNDRV_AUTO_PORT)
-		return snd_gus_create(card, port[n], irq[n], dma1[n], dma2[n],
-				0, channels[n], pcm_channels[n], 0, rgus);
-
-	i = 0;
-	do {
-		port[n] = possible_ports[i];
-		error = snd_gus_create(card, port[n], irq[n], dma1[n], dma2[n],
-				0, channels[n], pcm_channels[n], 0, rgus);
-	} while (error < 0 && ++i < ARRAY_SIZE(possible_ports));
-
-	return error;
-}
-
-static int __devinit snd_gusclassic_detect(struct snd_gus_card *gus)
+static int __init snd_gusclassic_detect(snd_gus_card_t * gus)
 {
 	unsigned char d;
 
@@ -142,104 +93,153 @@ static int __devinit snd_gusclassic_detect(struct snd_gus_card *gus)
 	return 0;
 }
 
-static int __devinit snd_gusclassic_probe(struct device *dev, unsigned int n)
+static void __init snd_gusclassic_init(int dev, snd_gus_card_t * gus)
 {
-	struct snd_card *card;
-	struct snd_gus_card *gus;
-	int error;
+	gus->equal_irq = 0;
+	gus->codec_flag = 0;
+	gus->max_flag = 0;
+	gus->joystick_dac = joystick_dac[dev];
+}
 
-	card = snd_card_new(index[n], id[n], THIS_MODULE, 0);
-	if (!card)
-		return -EINVAL;
+static int __init snd_gusclassic_probe(int dev)
+{
+	static int possible_irqs[] = {5, 11, 12, 9, 7, 15, 3, 4, -1};
+	static int possible_dmas[] = {5, 6, 7, 1, 3, -1};
+	int xirq, xdma1, xdma2;
+	snd_card_t *card;
+	struct snd_gusclassic *guscard;
+	snd_gus_card_t *gus = NULL;
+	int err;
 
-	if (pcm_channels[n] < 2)
-		pcm_channels[n] = 2;
+	card = snd_card_new(index[dev], id[dev], THIS_MODULE, 0);
+	if (card == NULL)
+		return -ENOMEM;
+	guscard = (struct snd_gusclassic *)card->private_data;
+	if (pcm_channels[dev] < 2)
+		pcm_channels[dev] = 2;
 
-	error = snd_gusclassic_create(card, dev, n, &gus);
-	if (error < 0)
-		goto out;
-
-	error = snd_gusclassic_detect(gus);
-	if (error < 0)
-		goto out;
-
-	gus->joystick_dac = joystick_dac[n];
-
-	error = snd_gus_initialize(gus);
-	if (error < 0)
-		goto out;
-
-	error = -ENODEV;
-	if (gus->max_flag || gus->ess_flag) {
-		dev_err(dev, "GUS Classic or ACE soundcard was "
-			"not detected at 0x%lx\n", gus->gf1.port);
-		goto out;
+	xirq = irq[dev];
+	if (xirq == SNDRV_AUTO_IRQ) {
+		if ((xirq = snd_legacy_find_free_irq(possible_irqs)) < 0) {
+			snd_printk(KERN_ERR PFX "unable to find a free IRQ\n");
+			err = -EBUSY;
+			goto _err;
+		}
+	}
+	xdma1 = dma1[dev];
+	if (xdma1 == SNDRV_AUTO_DMA) {
+		if ((xdma1 = snd_legacy_find_free_dma(possible_dmas)) < 0) {
+			snd_printk(KERN_ERR PFX "unable to find a free DMA1\n");
+			err = -EBUSY;
+			goto _err;
+		}
+	}
+	xdma2 = dma2[dev];
+	if (xdma2 == SNDRV_AUTO_DMA) {
+		if ((xdma2 = snd_legacy_find_free_dma(possible_dmas)) < 0) {
+			snd_printk(KERN_ERR PFX "unable to find a free DMA2\n");
+			err = -EBUSY;
+			goto _err;
+		}
 	}
 
-	error = snd_gf1_new_mixer(gus);
-	if (error < 0)
-		goto out;
 
-	error = snd_gf1_pcm_new(gus, 0, 0, NULL);
-	if (error < 0)
-		goto out;
+	if ((err = snd_gus_create(card,
+				  port[dev],
+				  xirq, xdma1, xdma2,
+			          0, channels[dev], pcm_channels[dev],
+			          0, &gus)) < 0)
+		goto _err;
+
+	if ((err = snd_gusclassic_detect(gus)) < 0)
+		goto _err;
+
+	snd_gusclassic_init(dev, gus);
+	if ((err = snd_gus_initialize(gus)) < 0)
+		goto _err;
+
+	if (gus->max_flag || gus->ess_flag) {
+		snd_printk(KERN_ERR PFX "GUS Classic or ACE soundcard was not detected at 0x%lx\n", gus->gf1.port);
+		err = -ENODEV;
+		goto _err;
+	}
+
+	if ((err = snd_gf1_new_mixer(gus)) < 0)
+		goto _err;
+
+	if ((err = snd_gf1_pcm_new(gus, 0, 0, NULL)) < 0)
+		goto _err;
 
 	if (!gus->ace_flag) {
-		error = snd_gf1_rawmidi_new(gus, 0, NULL);
-		if (error < 0)
-			goto out;
+		if ((err = snd_gf1_rawmidi_new(gus, 0, NULL)) < 0)
+			goto _err;
 	}
+	sprintf(card->longname + strlen(card->longname), " at 0x%lx, irq %d, dma %d", gus->gf1.port, xirq, xdma1);
+	if (dma2 >= 0)
+		sprintf(card->longname + strlen(card->longname), "&%d", xdma2);
 
-	sprintf(card->longname + strlen(card->longname),
-		" at 0x%lx, irq %d, dma %d",
-		gus->gf1.port, gus->gf1.irq, gus->gf1.dma1);
+	if ((err = snd_card_set_generic_dev(card)) < 0)
+		goto _err;
 
-	if (gus->gf1.dma2 >= 0)
-		sprintf(card->longname + strlen(card->longname),
-			"&%d", gus->gf1.dma2);
+	if ((err = snd_card_register(card)) < 0)
+		goto _err;
 
-	snd_card_set_dev(card, dev);
-
-	error = snd_card_register(card);
-	if (error < 0)
-		goto out;
-
-	dev_set_drvdata(dev, card);
+	snd_gusclassic_cards[dev] = card;
 	return 0;
 
-out:	snd_card_free(card);
-	return error;
+ _err:
+	snd_card_free(card);
+	return err;
 }
 
-static int __devexit snd_gusclassic_remove(struct device *dev, unsigned int n)
+static int __init snd_gusclassic_legacy_auto_probe(unsigned long xport)
 {
-	snd_card_free(dev_get_drvdata(dev));
-	dev_set_drvdata(dev, NULL);
-	return 0;
-}
+	static int dev;
+	int res;
 
-static struct isa_driver snd_gusclassic_driver = {
-	.match		= snd_gusclassic_match,
-	.probe		= snd_gusclassic_probe,
-	.remove		= __devexit_p(snd_gusclassic_remove),
-#if 0	/* FIXME */
-	.suspend	= snd_gusclassic_suspend,
-	.remove		= snd_gusclassic_remove,
-#endif
-	.driver		= {
-		.name	= DEV_NAME
+	for ( ; dev < SNDRV_CARDS; dev++) {
+		if (!enable[dev] || port[dev] != SNDRV_AUTO_PORT)
+			continue;
+		port[dev] = xport;
+		res = snd_gusclassic_probe(dev);
+		if (res < 0)
+			port[dev] = SNDRV_AUTO_PORT;
+		return res;
 	}
-};
+	return -ENODEV;
+}
 
 static int __init alsa_card_gusclassic_init(void)
 {
-	return isa_register_driver(&snd_gusclassic_driver, SNDRV_CARDS);
+	static unsigned long possible_ports[] = {0x220, 0x230, 0x240, 0x250, 0x260, -1};
+	int dev, cards, i;
+
+	for (dev = cards = 0; dev < SNDRV_CARDS && enable[dev]; dev++) {
+		if (port[dev] == SNDRV_AUTO_PORT)
+			continue;
+		if (snd_gusclassic_probe(dev) >= 0)
+			cards++;
+	}
+	i = snd_legacy_auto_probe(possible_ports, snd_gusclassic_legacy_auto_probe);
+	if (i > 0)
+		cards += i;
+
+	if (!cards) {
+#ifdef MODULE
+		printk(KERN_ERR "GUS Classic soundcard not found or device busy\n");
+#endif
+		return -ENODEV;
+	}
+	return 0;
 }
 
 static void __exit alsa_card_gusclassic_exit(void)
 {
-	isa_unregister_driver(&snd_gusclassic_driver);
+	int idx;
+	
+	for (idx = 0; idx < SNDRV_CARDS; idx++)
+		snd_card_free(snd_gusclassic_cards[idx]);
 }
 
-module_init(alsa_card_gusclassic_init);
-module_exit(alsa_card_gusclassic_exit);
+module_init(alsa_card_gusclassic_init)
+module_exit(alsa_card_gusclassic_exit)

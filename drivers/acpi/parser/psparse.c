@@ -5,7 +5,7 @@
  *****************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2008, Intel Corp.
+ * Copyright (C) 2000 - 2005, R. Byron Moore
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -106,7 +106,6 @@ u16 acpi_ps_peek_opcode(struct acpi_parse_state * parser_state)
 	opcode = (u16) ACPI_GET8(aml);
 
 	if (opcode == AML_EXTENDED_OP_PREFIX) {
-
 		/* Extended opcode, get the second opcode byte */
 
 		aml++;
@@ -137,9 +136,8 @@ acpi_ps_complete_this_op(struct acpi_walk_state * walk_state,
 	union acpi_parse_object *next;
 	const struct acpi_opcode_info *parent_info;
 	union acpi_parse_object *replacement_op = NULL;
-	acpi_status status = AE_OK;
 
-	ACPI_FUNCTION_TRACE_PTR(ps_complete_this_op, op);
+	ACPI_FUNCTION_TRACE_PTR("ps_complete_this_op", op);
 
 	/* Check for null Op, can happen if AML code is corrupt */
 
@@ -160,7 +158,6 @@ acpi_ps_complete_this_op(struct acpi_walk_state * walk_state,
 	if (op->common.parent) {
 		prev = op->common.parent->common.value.arg;
 		if (!prev) {
-
 			/* Nothing more to do */
 
 			goto cleanup;
@@ -187,7 +184,7 @@ acpi_ps_complete_this_op(struct acpi_walk_state * walk_state,
 			replacement_op =
 			    acpi_ps_alloc_op(AML_INT_RETURN_VALUE_OP);
 			if (!replacement_op) {
-				status = AE_NO_MEMORY;
+				goto allocate_error;
 			}
 			break;
 
@@ -206,13 +203,11 @@ acpi_ps_complete_this_op(struct acpi_walk_state * walk_state,
 			    || (op->common.parent->common.aml_opcode ==
 				AML_PACKAGE_OP)
 			    || (op->common.parent->common.aml_opcode ==
-				AML_BANK_FIELD_OP)
-			    || (op->common.parent->common.aml_opcode ==
 				AML_VAR_PACKAGE_OP)) {
 				replacement_op =
 				    acpi_ps_alloc_op(AML_INT_RETURN_VALUE_OP);
 				if (!replacement_op) {
-					status = AE_NO_MEMORY;
+					goto allocate_error;
 				}
 			} else
 			    if ((op->common.parent->common.aml_opcode ==
@@ -227,13 +222,13 @@ acpi_ps_complete_this_op(struct acpi_walk_state * walk_state,
 					    acpi_ps_alloc_op(op->common.
 							     aml_opcode);
 					if (!replacement_op) {
-						status = AE_NO_MEMORY;
-					} else {
-						replacement_op->named.data =
-						    op->named.data;
-						replacement_op->named.length =
-						    op->named.length;
+						goto allocate_error;
 					}
+
+					replacement_op->named.data =
+					    op->named.data;
+					replacement_op->named.length =
+					    op->named.length;
 				}
 			}
 			break;
@@ -243,14 +238,13 @@ acpi_ps_complete_this_op(struct acpi_walk_state * walk_state,
 			replacement_op =
 			    acpi_ps_alloc_op(AML_INT_RETURN_VALUE_OP);
 			if (!replacement_op) {
-				status = AE_NO_MEMORY;
+				goto allocate_error;
 			}
 		}
 
 		/* We must unlink this op from the parent tree */
 
 		if (prev == op) {
-
 			/* This op is the first in the list */
 
 			if (replacement_op) {
@@ -271,7 +265,6 @@ acpi_ps_complete_this_op(struct acpi_walk_state * walk_state,
 
 		else
 			while (prev) {
-
 				/* Traverse all siblings in the parent's argument list */
 
 				next = prev->common.next;
@@ -303,7 +296,14 @@ acpi_ps_complete_this_op(struct acpi_walk_state * walk_state,
 	/* Now we can actually delete the subtree rooted at Op */
 
 	acpi_ps_delete_parse_tree(op);
-	return_ACPI_STATUS(status);
+	return_ACPI_STATUS(AE_OK);
+
+      allocate_error:
+
+	/* Always delete the subtree, even on error */
+
+	acpi_ps_delete_parse_tree(op);
+	return_ACPI_STATUS(AE_NO_MEMORY);
 }
 
 /*******************************************************************************
@@ -329,10 +329,11 @@ acpi_ps_next_parse_state(struct acpi_walk_state *walk_state,
 	struct acpi_parse_state *parser_state = &walk_state->parser_state;
 	acpi_status status = AE_CTRL_PENDING;
 
-	ACPI_FUNCTION_TRACE_PTR(ps_next_parse_state, op);
+	ACPI_FUNCTION_TRACE_PTR("ps_next_parse_state", op);
 
 	switch (callback_status) {
 	case AE_CTRL_TERMINATE:
+
 		/*
 		 * A control method was terminated via a RETURN statement.
 		 * The walk of this method is complete.
@@ -368,15 +369,16 @@ acpi_ps_next_parse_state(struct acpi_walk_state *walk_state,
 #endif
 
 	case AE_CTRL_TRUE:
+
 		/*
 		 * Predicate of an IF was true, and we are at the matching ELSE.
 		 * Just close out this package
 		 */
 		parser_state->aml = acpi_ps_get_next_package_end(parser_state);
-		status = AE_CTRL_PENDING;
 		break;
 
 	case AE_CTRL_FALSE:
+
 		/*
 		 * Either an IF/WHILE Predicate was false or we encountered a BREAK
 		 * opcode.  In both cases, we do not execute the rest of the
@@ -440,10 +442,10 @@ acpi_status acpi_ps_parse_aml(struct acpi_walk_state *walk_state)
 	struct acpi_thread_state *prev_walk_list = acpi_gbl_current_walk_list;
 	struct acpi_walk_state *previous_walk_state;
 
-	ACPI_FUNCTION_TRACE(ps_parse_aml);
+	ACPI_FUNCTION_TRACE("ps_parse_aml");
 
 	ACPI_DEBUG_PRINT((ACPI_DB_PARSE,
-			  "Entered with WalkState=%p Aml=%p size=%X\n",
+			  "Entered with walk_state=%p Aml=%p size=%X\n",
 			  walk_state, walk_state->parser_state.aml,
 			  walk_state->parser_state.aml_size));
 
@@ -451,21 +453,10 @@ acpi_status acpi_ps_parse_aml(struct acpi_walk_state *walk_state)
 
 	thread = acpi_ut_create_thread_state();
 	if (!thread) {
-		acpi_ds_delete_walk_state(walk_state);
 		return_ACPI_STATUS(AE_NO_MEMORY);
 	}
 
 	walk_state->thread = thread;
-
-	/*
-	 * If executing a method, the starting sync_level is this method's
-	 * sync_level
-	 */
-	if (walk_state->method_desc) {
-		walk_state->thread->current_sync_level =
-		    walk_state->method_desc->method.sync_level;
-	}
-
 	acpi_ds_push_walk_state(walk_state, thread);
 
 	/*
@@ -502,10 +493,6 @@ acpi_status acpi_ps_parse_aml(struct acpi_walk_state *walk_state)
 			status =
 			    acpi_ds_call_control_method(thread, walk_state,
 							NULL);
-			if (ACPI_FAILURE(status)) {
-				status =
-				    acpi_ds_method_error(status, walk_state);
-			}
 
 			/*
 			 * If the transfer to the new method method call worked, a new walk
@@ -516,34 +503,27 @@ acpi_status acpi_ps_parse_aml(struct acpi_walk_state *walk_state)
 		} else if (status == AE_CTRL_TERMINATE) {
 			status = AE_OK;
 		} else if ((status != AE_OK) && (walk_state->method_desc)) {
+			ACPI_REPORT_METHOD_ERROR("Method execution failed",
+						 walk_state->method_node, NULL,
+						 status);
 
-			/* Either the method parse or actual execution failed */
+			/* Ensure proper cleanup */
 
-			ACPI_ERROR_METHOD("Method parse/execution failed",
-					  walk_state->method_node, NULL,
-					  status);
+			walk_state->parse_flags |= ACPI_PARSE_EXECUTE;
 
 			/* Check for possible multi-thread reentrancy problem */
 
 			if ((status == AE_ALREADY_EXISTS) &&
-			    (!walk_state->method_desc->method.mutex)) {
-				ACPI_INFO((AE_INFO,
-					   "Marking method %4.4s as Serialized because of AE_ALREADY_EXISTS error",
-					   walk_state->method_node->name.
-					   ascii));
-
+			    (!walk_state->method_desc->method.semaphore)) {
 				/*
-				 * Method tried to create an object twice. The probable cause is
-				 * that the method cannot handle reentrancy.
-				 *
-				 * The method is marked not_serialized, but it tried to create
+				 * This method is marked not_serialized, but it tried to create
 				 * a named object, causing the second thread entrance to fail.
-				 * Workaround this problem by marking the method permanently
+				 * We will workaround this by marking the method permanently
 				 * as Serialized.
 				 */
 				walk_state->method_desc->method.method_flags |=
 				    AML_METHOD_SERIALIZED;
-				walk_state->method_desc->method.sync_level = 0;
+				walk_state->method_desc->method.concurrency = 1;
 			}
 		}
 
@@ -556,24 +536,28 @@ acpi_status acpi_ps_parse_aml(struct acpi_walk_state *walk_state)
 		acpi_ds_scope_stack_clear(walk_state);
 
 		/*
-		 * If we just returned from the execution of a control method or if we
-		 * encountered an error during the method parse phase, there's lots of
-		 * cleanup to do
+		 * If we just returned from the execution of a control method,
+		 * there's lots of cleanup to do
 		 */
-		if (((walk_state->parse_flags & ACPI_PARSE_MODE_MASK) ==
-		     ACPI_PARSE_EXECUTE) || (ACPI_FAILURE(status))) {
-			acpi_ds_terminate_control_method(walk_state->
-							 method_desc,
-							 walk_state);
+		if ((walk_state->parse_flags & ACPI_PARSE_MODE_MASK) ==
+		    ACPI_PARSE_EXECUTE) {
+			if (walk_state->method_desc) {
+				/* Decrement the thread count on the method parse tree */
+
+				walk_state->method_desc->method.thread_count--;
+			}
+
+			acpi_ds_terminate_control_method(walk_state);
 		}
 
 		/* Delete this walk state and all linked control states */
 
 		acpi_ps_cleanup_scope(&walk_state->parser_state);
+
 		previous_walk_state = walk_state;
 
 		ACPI_DEBUG_PRINT((ACPI_DB_PARSE,
-				  "ReturnValue=%p, ImplicitValue=%p State=%p\n",
+				  "return_value=%p, implicit_value=%p State=%p\n",
 				  walk_state->return_desc,
 				  walk_state->implicit_return_obj, walk_state));
 
@@ -588,30 +572,6 @@ acpi_status acpi_ps_parse_aml(struct acpi_walk_state *walk_state)
 				 * The object is deleted
 				 */
 				if (!previous_walk_state->return_desc) {
-					/*
-					 * In slack mode execution, if there is no return value
-					 * we should implicitly return zero (0) as a default value.
-					 */
-					if (acpi_gbl_enable_interpreter_slack &&
-					    !previous_walk_state->
-					    implicit_return_obj) {
-						previous_walk_state->
-						    implicit_return_obj =
-						    acpi_ut_create_internal_object
-						    (ACPI_TYPE_INTEGER);
-						if (!previous_walk_state->
-						    implicit_return_obj) {
-							return_ACPI_STATUS
-							    (AE_NO_MEMORY);
-						}
-
-						previous_walk_state->
-						    implicit_return_obj->
-						    integer.value = 0;
-					}
-
-					/* Restart the calling control method */
-
 					status =
 					    acpi_ds_restart_control_method
 					    (walk_state,
@@ -635,12 +595,10 @@ acpi_status acpi_ps_parse_aml(struct acpi_walk_state *walk_state)
 					    ACPI_WALK_METHOD_RESTART;
 				}
 			} else {
-				/* On error, delete any return object or implicit return */
+				/* On error, delete any return object */
 
 				acpi_ut_remove_reference(previous_walk_state->
 							 return_desc);
-				acpi_ds_clear_implicit_return
-				    (previous_walk_state);
 			}
 		}
 
@@ -660,14 +618,12 @@ acpi_status acpi_ps_parse_aml(struct acpi_walk_state *walk_state)
 			}
 		} else {
 			if (previous_walk_state->return_desc) {
-
 				/* Caller doesn't want it, must delete it */
 
 				acpi_ut_remove_reference(previous_walk_state->
 							 return_desc);
 			}
 			if (previous_walk_state->implicit_return_obj) {
-
 				/* Caller doesn't want it, must delete it */
 
 				acpi_ut_remove_reference(previous_walk_state->

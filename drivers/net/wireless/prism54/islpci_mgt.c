@@ -1,4 +1,5 @@
 /*
+ *  
  *  Copyright (C) 2002 Intersil Americas Inc.
  *  Copyright 2004 Jens Maurer <Jens.Maurer@gmx.net>
  *
@@ -17,6 +18,7 @@
  *
  */
 
+#include <linux/config.h>
 #include <linux/netdevice.h>
 #include <linux/module.h>
 #include <linux/pci.h>
@@ -386,7 +388,7 @@ islpci_mgt_receive(struct net_device *ndev)
 
 			/* Create work to handle trap out of interrupt
 			 * context. */
-			INIT_WORK(&frame->ws, prism54_process_trap);
+			INIT_WORK(&frame->ws, prism54_process_trap, frame);
 			schedule_work(&frame->ws);
 
 		} else {
@@ -460,7 +462,7 @@ islpci_mgt_transaction(struct net_device *ndev,
 
 	*recvframe = NULL;
 
-	if (mutex_lock_interruptible(&priv->mgmt_lock))
+	if (down_interruptible(&priv->mgmt_sem))
 		return -ERESTARTSYS;
 
 	prepare_to_wait(&priv->mgmt_wqueue, &wait, TASK_UNINTERRUPTIBLE);
@@ -501,10 +503,10 @@ islpci_mgt_transaction(struct net_device *ndev,
 	printk(KERN_WARNING "%s: timeout waiting for mgmt response\n",
 	       ndev->name);
 
-	/* TODO: we should reset the device here */
+	/* TODO: we should reset the device here */     
  out:
 	finish_wait(&priv->mgmt_wqueue, &wait);
-	mutex_unlock(&priv->mgmt_lock);
+	up(&priv->mgmt_sem);
 	return err;
 }
 

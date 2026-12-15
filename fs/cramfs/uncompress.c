@@ -68,10 +68,11 @@ int cramfs_uncompress_init(void)
 	return 0;
 }
 
-void cramfs_uncompress_exit(void)
+int cramfs_uncompress_exit(void)
 {
 	if (!--initialized) {
 		zlib_inflateEnd(&stream);
 		vfree(stream.workspace);
 	}
+	return 0;
 }

@@ -1,4 +1,4 @@
-/*
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc64/kernel/idprom.c#1 $
  * idprom.c: Routines to load the idprom into kernel addresses and
  *           interpret the data contained within.
  *

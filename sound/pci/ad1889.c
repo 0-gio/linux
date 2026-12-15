@@ -34,12 +34,12 @@
 
 #include <linux/init.h>
 #include <linux/pci.h>
-#include <linux/dma-mapping.h>
 #include <linux/slab.h>
 #include <linux/interrupt.h>
 #include <linux/compiler.h>
 #include <linux/delay.h>
 
+#include <sound/driver.h>
 #include <sound/core.h>
 #include <sound/pcm.h>
 #include <sound/initval.h>
@@ -50,7 +50,7 @@
 #include "ad1889.h"
 #include "ac97/ac97_id.h"
 
-#define	AD1889_DRVVER	"Version: 1.7"
+#define	AD1889_DRVVER	"$Revision: #1 $"
 
 MODULE_AUTHOR("Kyle McMartin <kyle@parisc-linux.org>, Thibaut Varene <t-bone@parisc-linux.org>");
 MODULE_DESCRIPTION("Analog Devices AD1889 ALSA sound driver");
@@ -87,20 +87,20 @@ struct ad1889_register_state {
 };
 
 struct snd_ad1889 {
-	struct snd_card *card;
+	snd_card_t *card;
 	struct pci_dev *pci;
 
 	int irq;
 	unsigned long bar;
 	void __iomem *iobase;
 
-	struct snd_ac97 *ac97;
-	struct snd_ac97_bus *ac97_bus;
-	struct snd_pcm *pcm;
-	struct snd_info_entry *proc;
+	ac97_t *ac97;
+	ac97_bus_t *ac97_bus;
+	snd_pcm_t *pcm;
+	snd_info_entry_t *proc;
 
-	struct snd_pcm_substream *psubs;
-	struct snd_pcm_substream *csubs;
+	snd_pcm_substream_t *psubs;
+	snd_pcm_substream_t *csubs;
 
 	/* playback register state */
 	struct ad1889_register_state wave;
@@ -240,15 +240,15 @@ ad1889_channel_reset(struct snd_ad1889 *chip, unsigned int channel)
 	}
 }
 
-static u16
-snd_ad1889_ac97_read(struct snd_ac97 *ac97, unsigned short reg)
+static inline u16
+snd_ad1889_ac97_read(ac97_t *ac97, unsigned short reg)
 {
 	struct snd_ad1889 *chip = ac97->private_data;
 	return ad1889_readw(chip, AD_AC97_BASE + reg);
 }
 
-static void
-snd_ad1889_ac97_write(struct snd_ac97 *ac97, unsigned short reg, unsigned short val)
+static inline void
+snd_ad1889_ac97_write(ac97_t *ac97, unsigned short reg, unsigned short val)
 {
 	struct snd_ad1889 *chip = ac97->private_data;
 	ad1889_writew(chip, AD_AC97_BASE + reg, val);
@@ -264,29 +264,29 @@ snd_ad1889_ac97_ready(struct snd_ad1889 *chip)
 		mdelay(1);
 	if (!retry) {
 		snd_printk(KERN_ERR PFX "[%s] Link is not ready.\n",
-		       __func__);
+		       __FUNCTION__);
 		return -EIO;
 	}
-	ad1889_debug("[%s] ready after %d ms\n", __func__, 400 - retry);
+	ad1889_debug("[%s] ready after %d ms\n", __FUNCTION__, 400 - retry);
 
 	return 0;
 }
 
 static int 
-snd_ad1889_hw_params(struct snd_pcm_substream *substream,
-			struct snd_pcm_hw_params *hw_params)
+snd_ad1889_hw_params(snd_pcm_substream_t *substream,
+			snd_pcm_hw_params_t *hw_params)
 {
 	return snd_pcm_lib_malloc_pages(substream, 
 					params_buffer_bytes(hw_params));
 }
 
 static int
-snd_ad1889_hw_free(struct snd_pcm_substream *substream)
+snd_ad1889_hw_free(snd_pcm_substream_t *substream)
 {
 	return snd_pcm_lib_free_pages(substream);
 }
 
-static struct snd_pcm_hardware snd_ad1889_playback_hw = {
+static snd_pcm_hardware_t snd_ad1889_playback_hw = {
 	.info = SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_INTERLEAVED |
 		SNDRV_PCM_INFO_MMAP_VALID | SNDRV_PCM_INFO_BLOCK_TRANSFER,
 	.formats = SNDRV_PCM_FMTBIT_S16_LE,
@@ -303,7 +303,7 @@ static struct snd_pcm_hardware snd_ad1889_playback_hw = {
 	/*.fifo_size = 0,*/
 };
 
-static struct snd_pcm_hardware snd_ad1889_capture_hw = {
+static snd_pcm_hardware_t snd_ad1889_capture_hw = {
 	.info = SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_INTERLEAVED |
 		SNDRV_PCM_INFO_MMAP_VALID | SNDRV_PCM_INFO_BLOCK_TRANSFER,
 	.formats = SNDRV_PCM_FMTBIT_S16_LE,
@@ -321,10 +321,10 @@ static struct snd_pcm_hardware snd_ad1889_capture_hw = {
 };
 
 static int
-snd_ad1889_playback_open(struct snd_pcm_substream *ss)
+snd_ad1889_playback_open(snd_pcm_substream_t *ss)
 {
 	struct snd_ad1889 *chip = snd_pcm_substream_chip(ss);
-	struct snd_pcm_runtime *rt = ss->runtime;
+	snd_pcm_runtime_t *rt = ss->runtime;
 
 	chip->psubs = ss;
 	rt->hw = snd_ad1889_playback_hw;
@@ -333,10 +333,10 @@ snd_ad1889_playback_open(struct snd_pcm_substream *ss)
 }
 
 static int
-snd_ad1889_capture_open(struct snd_pcm_substream *ss)
+snd_ad1889_capture_open(snd_pcm_substream_t *ss)
 {
 	struct snd_ad1889 *chip = snd_pcm_substream_chip(ss);
-	struct snd_pcm_runtime *rt = ss->runtime;
+	snd_pcm_runtime_t *rt = ss->runtime;
 
 	chip->csubs = ss;
 	rt->hw = snd_ad1889_capture_hw;
@@ -345,7 +345,7 @@ snd_ad1889_capture_open(struct snd_pcm_substream *ss)
 }
 
 static int
-snd_ad1889_playback_close(struct snd_pcm_substream *ss)
+snd_ad1889_playback_close(snd_pcm_substream_t *ss)
 {
 	struct snd_ad1889 *chip = snd_pcm_substream_chip(ss);
 	chip->psubs = NULL;
@@ -353,7 +353,7 @@ snd_ad1889_playback_close(struct snd_pcm_substream *ss)
 }
 
 static int
-snd_ad1889_capture_close(struct snd_pcm_substream *ss)
+snd_ad1889_capture_close(snd_pcm_substream_t *ss)
 {
 	struct snd_ad1889 *chip = snd_pcm_substream_chip(ss);
 	chip->csubs = NULL;
@@ -361,10 +361,10 @@ snd_ad1889_capture_close(struct snd_pcm_substream *ss)
 }
 
 static int
-snd_ad1889_playback_prepare(struct snd_pcm_substream *ss)
+snd_ad1889_playback_prepare(snd_pcm_substream_t *ss)
 {
 	struct snd_ad1889 *chip = snd_pcm_substream_chip(ss);
-	struct snd_pcm_runtime *rt = ss->runtime;
+	snd_pcm_runtime_t *rt = ss->runtime;
 	unsigned int size = snd_pcm_lib_buffer_bytes(ss);
 	unsigned int count = snd_pcm_lib_period_bytes(ss);
 	u16 reg;
@@ -411,10 +411,10 @@ snd_ad1889_playback_prepare(struct snd_pcm_substream *ss)
 }
 
 static int
-snd_ad1889_capture_prepare(struct snd_pcm_substream *ss)
+snd_ad1889_capture_prepare(snd_pcm_substream_t *ss)
 {
 	struct snd_ad1889 *chip = snd_pcm_substream_chip(ss);
-	struct snd_pcm_runtime *rt = ss->runtime;
+	snd_pcm_runtime_t *rt = ss->runtime;
 	unsigned int size = snd_pcm_lib_buffer_bytes(ss);
 	unsigned int count = snd_pcm_lib_period_bytes(ss);
 	u16 reg;
@@ -462,7 +462,7 @@ snd_ad1889_capture_prepare(struct snd_pcm_substream *ss)
    DMA should be *triggered* by this call.
    The WSMC "WAEN" bit triggers DMA Wave On/Off */
 static int
-snd_ad1889_playback_trigger(struct snd_pcm_substream *ss, int cmd)
+snd_ad1889_playback_trigger(snd_pcm_substream_t *ss, int cmd)
 {
 	u16 wsmc;
 	struct snd_ad1889 *chip = snd_pcm_substream_chip(ss);
@@ -503,7 +503,7 @@ snd_ad1889_playback_trigger(struct snd_pcm_substream *ss, int cmd)
    DMA should be *triggered* by this call.
    The RAMC "ADEN" bit triggers DMA ADC On/Off */
 static int
-snd_ad1889_capture_trigger(struct snd_pcm_substream *ss, int cmd)
+snd_ad1889_capture_trigger(snd_pcm_substream_t *ss, int cmd)
 {
 	u16 ramc;
 	struct snd_ad1889 *chip = snd_pcm_substream_chip(ss);
@@ -538,7 +538,7 @@ snd_ad1889_capture_trigger(struct snd_pcm_substream *ss, int cmd)
 
 /* Called in atomic context with IRQ disabled */
 static snd_pcm_uframes_t
-snd_ad1889_playback_pointer(struct snd_pcm_substream *ss)
+snd_ad1889_playback_pointer(snd_pcm_substream_t *ss)
 {
 	size_t ptr = 0;
 	struct snd_ad1889 *chip = snd_pcm_substream_chip(ss);
@@ -549,15 +549,14 @@ snd_ad1889_playback_pointer(struct snd_pcm_substream *ss)
 	ptr = ad1889_readl(chip, AD_DMA_WAVCA);
 	ptr -= chip->wave.addr;
 	
-	if (snd_BUG_ON(ptr >= chip->wave.size))
-		return 0;
+	snd_assert((ptr >= 0) && (ptr < chip->wave.size), return 0);
 	
 	return bytes_to_frames(ss->runtime, ptr);
 }
 
 /* Called in atomic context with IRQ disabled */
 static snd_pcm_uframes_t
-snd_ad1889_capture_pointer(struct snd_pcm_substream *ss)
+snd_ad1889_capture_pointer(snd_pcm_substream_t *ss)
 {
 	size_t ptr = 0;
 	struct snd_ad1889 *chip = snd_pcm_substream_chip(ss);
@@ -568,13 +567,12 @@ snd_ad1889_capture_pointer(struct snd_pcm_substream *ss)
 	ptr = ad1889_readl(chip, AD_DMA_ADCCA);
 	ptr -= chip->ramc.addr;
 
-	if (snd_BUG_ON(ptr >= chip->ramc.size))
-		return 0;
+	snd_assert((ptr >= 0) && (ptr < chip->ramc.size), return 0);
 	
 	return bytes_to_frames(ss->runtime, ptr);
 }
 
-static struct snd_pcm_ops snd_ad1889_playback_ops = {
+static snd_pcm_ops_t snd_ad1889_playback_ops = {
 	.open = snd_ad1889_playback_open,
 	.close = snd_ad1889_playback_close,
 	.ioctl = snd_pcm_lib_ioctl,
@@ -585,7 +583,7 @@ static struct snd_pcm_ops snd_ad1889_playback_ops = {
 	.pointer = snd_ad1889_playback_pointer, 
 };
 
-static struct snd_pcm_ops snd_ad1889_capture_ops = {
+static snd_pcm_ops_t snd_ad1889_capture_ops = {
 	.open = snd_ad1889_capture_open,
 	.close = snd_ad1889_capture_close,
 	.ioctl = snd_pcm_lib_ioctl,
@@ -597,7 +595,9 @@ static struct snd_pcm_ops snd_ad1889_capture_ops = {
 };
 
 static irqreturn_t
-snd_ad1889_interrupt(int irq, void *dev_id)
+snd_ad1889_interrupt(int irq, 
+		     void *dev_id, 
+		     struct pt_regs *regs)
 {
 	unsigned long st;
 	struct snd_ad1889 *chip = dev_id;
@@ -623,11 +623,19 @@ snd_ad1889_interrupt(int irq, void *dev_id)
 	return IRQ_HANDLED;
 }
 
+static void 
+snd_ad1889_pcm_free(snd_pcm_t *pcm)
+{
+	struct snd_ad1889 *chip = pcm->private_data;
+	chip->pcm = NULL;
+	snd_pcm_lib_preallocate_free_for_all(pcm);
+}
+
 static int __devinit
-snd_ad1889_pcm_init(struct snd_ad1889 *chip, int device, struct snd_pcm **rpcm)
+snd_ad1889_pcm_init(struct snd_ad1889 *chip, int device, snd_pcm_t **rpcm)
 {
 	int err;
-	struct snd_pcm *pcm;
+	snd_pcm_t *pcm;
 
 	if (rpcm)
 		*rpcm = NULL;
@@ -642,6 +650,7 @@ snd_ad1889_pcm_init(struct snd_ad1889 *chip, int device, struct snd_pcm **rpcm)
 			&snd_ad1889_capture_ops);
 
 	pcm->private_data = chip;
+	pcm->private_free = snd_ad1889_pcm_free;
 	pcm->info_flags = 0;
 	strcpy(pcm->name, chip->card->shortname);
 	
@@ -666,7 +675,7 @@ snd_ad1889_pcm_init(struct snd_ad1889 *chip, int device, struct snd_pcm **rpcm)
 }
 
 static void
-snd_ad1889_proc_read(struct snd_info_entry *entry, struct snd_info_buffer *buffer)
+snd_ad1889_proc_read(snd_info_entry_t *entry, snd_info_buffer_t *buffer)
 {
 	struct snd_ad1889 *chip = entry->private_data;
 	u16 reg;
@@ -749,10 +758,10 @@ snd_ad1889_proc_read(struct snd_info_entry *entry, struct snd_info_buffer *buffe
 static void __devinit
 snd_ad1889_proc_init(struct snd_ad1889 *chip)
 {
-	struct snd_info_entry *entry;
+	snd_info_entry_t *entry;
 
 	if (!snd_card_proc_new(chip->card, chip->card->driver, &entry))
-		snd_info_set_text_ops(entry, chip, snd_ad1889_proc_read);
+		snd_info_set_text_ops(entry, chip, 1024, snd_ad1889_proc_read);
 }
 
 static struct ac97_quirk ac97_quirks[] = {
@@ -791,14 +800,14 @@ snd_ad1889_ac97_xinit(struct snd_ad1889 *chip)
 }
 
 static void
-snd_ad1889_ac97_bus_free(struct snd_ac97_bus *bus)
+snd_ad1889_ac97_bus_free(ac97_bus_t *bus)
 {
 	struct snd_ad1889 *chip = bus->private_data;
 	chip->ac97_bus = NULL;
 }
 
 static void
-snd_ad1889_ac97_free(struct snd_ac97 *ac97)
+snd_ad1889_ac97_free(ac97_t *ac97)
 {
 	struct snd_ad1889 *chip = ac97->private_data;
 	chip->ac97 = NULL;
@@ -808,8 +817,8 @@ static int __devinit
 snd_ad1889_ac97_init(struct snd_ad1889 *chip, const char *quirk_override)
 {
 	int err;
-	struct snd_ac97_template ac97;
-	static struct snd_ac97_bus_ops ops = {
+	ac97_template_t ac97;
+	static ac97_bus_ops_t ops = {
 		.write = snd_ad1889_ac97_write,
 		.read = snd_ad1889_ac97_read,
 	};
@@ -856,8 +865,10 @@ snd_ad1889_free(struct snd_ad1889 *chip)
 
 	spin_unlock_irq(&chip->lock);
 
+	synchronize_irq(chip->irq);
+	
 	if (chip->irq >= 0)
-		free_irq(chip->irq, chip);
+		free_irq(chip->irq, (void*)chip);
 
 skip_hw:
 	if (chip->iobase)
@@ -870,8 +881,8 @@ skip_hw:
 	return 0;
 }
 
-static int
-snd_ad1889_dev_free(struct snd_device *device) 
+static inline int
+snd_ad1889_dev_free(snd_device_t *device) 
 {
 	struct snd_ad1889 *chip = device->device_data;
 	return snd_ad1889_free(chip);
@@ -892,14 +903,14 @@ snd_ad1889_init(struct snd_ad1889 *chip)
 }
 
 static int __devinit
-snd_ad1889_create(struct snd_card *card,
+snd_ad1889_create(snd_card_t *card,
 		  struct pci_dev *pci,
 		  struct snd_ad1889 **rchip)
 {
 	int err;
 
 	struct snd_ad1889 *chip;
-	static struct snd_device_ops ops = {
+	static snd_device_ops_t ops = {
 		.dev_free = snd_ad1889_dev_free,
 	};
 
@@ -907,10 +918,10 @@ snd_ad1889_create(struct snd_card *card,
 
 	if ((err = pci_enable_device(pci)) < 0)
 		return err;
-
+	
 	/* check PCI availability (32bit DMA) */
-	if (pci_set_dma_mask(pci, DMA_32BIT_MASK) < 0 ||
-	    pci_set_consistent_dma_mask(pci, DMA_32BIT_MASK) < 0) {
+	if (pci_set_dma_mask(pci, 0xffffffff) < 0 ||
+	    pci_set_consistent_dma_mask(pci, 0xffffffff) < 0) {
 		printk(KERN_ERR PFX "error setting 32-bit DMA mask.\n");
 		pci_disable_device(pci);
 		return -ENXIO;
@@ -932,7 +943,7 @@ snd_ad1889_create(struct snd_card *card,
 		goto free_and_ret;
 
 	chip->bar = pci_resource_start(pci, 0);
-	chip->iobase = pci_ioremap_bar(pci, 0);
+	chip->iobase = ioremap_nocache(chip->bar, pci_resource_len(pci, 0));
 	if (chip->iobase == NULL) {
 		printk(KERN_ERR PFX "unable to reserve region.\n");
 		err = -EBUSY;
@@ -944,7 +955,7 @@ snd_ad1889_create(struct snd_card *card,
 	spin_lock_init(&chip->lock);	/* only now can we call ad1889_free */
 
 	if (request_irq(pci->irq, snd_ad1889_interrupt,
-			IRQF_SHARED, card->driver, chip)) {
+			SA_INTERRUPT|SA_SHIRQ, card->driver, (void*)chip)) {
 		printk(KERN_ERR PFX "cannot obtain IRQ %d\n", pci->irq);
 		snd_ad1889_free(chip);
 		return -EBUSY;
@@ -983,7 +994,7 @@ snd_ad1889_probe(struct pci_dev *pci,
 {
 	int err;
 	static int devno;
-	struct snd_card *card;
+	snd_card_t *card;
 	struct snd_ad1889 *chip;
 
 	/* (1) */
@@ -1054,7 +1065,7 @@ static struct pci_device_id snd_ad1889_ids[] = {
 };
 MODULE_DEVICE_TABLE(pci, snd_ad1889_ids);
 
-static struct pci_driver ad1889_pci_driver = {
+static struct pci_driver ad1889_pci = {
 	.name = "AD1889 Audio",
 	.id_table = snd_ad1889_ids,
 	.probe = snd_ad1889_probe,
@@ -1064,13 +1075,13 @@ static struct pci_driver ad1889_pci_driver = {
 static int __init
 alsa_ad1889_init(void)
 {
-	return pci_register_driver(&ad1889_pci_driver);
+	return pci_register_driver(&ad1889_pci);
 }
 
 static void __exit
 alsa_ad1889_fini(void)
 {
-	pci_unregister_driver(&ad1889_pci_driver);
+	pci_unregister_driver(&ad1889_pci);
 }
 
 module_init(alsa_ad1889_init);

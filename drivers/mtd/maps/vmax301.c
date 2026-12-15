@@ -1,3 +1,4 @@
+// $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/maps/vmax301.c#1 $
 /* ######################################################################
 
    Tempustech VMAX SBC301 MTD Driver.
@@ -181,7 +182,7 @@ int __init init_vmax301(void)
 		}
 	}
 
-	if (!vmax_mtd[0] && !vmax_mtd[1]) {
+	if (!vmax_mtd[1] && !vmax_mtd[2]) {
 		iounmap((void *)iomapadr);
 		return -ENXIO;
 	}

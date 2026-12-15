@@ -1,3 +1,4 @@
+#include <linux/config.h>
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
@@ -6,8 +7,6 @@
 #include <linux/init.h>
 #include <linux/wait.h>
 #include <linux/cpufreq.h>
-
-#include <asm/prom.h>
 
 #include "windfarm.h"
 
@@ -74,12 +73,6 @@ static struct wf_control_ops clamp_ops = {
 static int __init wf_cpufreq_clamp_init(void)
 {
 	struct wf_control *clamp;
-
-	/* Don't register on old machines that use therm_pm72 for now */
-	if (machine_is_compatible("PowerMac7,2") ||
-	    machine_is_compatible("PowerMac7,3") ||
-	    machine_is_compatible("RackMac3,1"))
-		return -ENODEV;
 
 	clamp = kmalloc(sizeof(struct wf_control), GFP_KERNEL);
 	if (clamp == NULL)

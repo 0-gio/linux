@@ -83,19 +83,19 @@
 #define SCREEN_BRIGHTNESS   (1<< 3)
 #define SCREEN_COLORKEY     (1<< 4)
 #define SCREEN_MASK         (1<< 5)
-
-struct au1200_lcd_global_regs_t {
-	unsigned int flags;
-	unsigned int xsize;
-	unsigned int ysize;
-	unsigned int backcolor;
-	unsigned int brightness;
+typedef struct au1200_lcd_global_regs_t
+{
+    unsigned int flags;
+    unsigned int xsize;
+    unsigned int ysize;
+    unsigned int backcolor;
+    unsigned int brightness;
 	unsigned int colorkey;
 	unsigned int mask;
-	unsigned int panel_choice;
-	char panel_desc[80];
+    unsigned int panel_choice;
+    char panel_desc[80];
 
-};
+} au1200_lcd_global_regs_t;
 
 #define WIN_POSITION            (1<< 0)
 #define WIN_ALPHA_COLOR         (1<< 1)
@@ -112,33 +112,37 @@ struct au1200_lcd_global_regs_t {
 #define WIN_BUFFER_SCALE        (1<< 12)
 #define WIN_ENABLE	            (1<< 13)
 
-struct au1200_lcd_window_regs_t {
-	unsigned int flags;
-	unsigned int xpos;
-	unsigned int ypos;
-	unsigned int alpha_color;
-	unsigned int alpha_mode;
-	unsigned int priority;
-	unsigned int channel;
-	unsigned int buffer_format;
-	unsigned int color_order;
-	unsigned int pixel_order;
-	unsigned int xsize;
-	unsigned int ysize;
-	unsigned int colorkey_mode;
-	unsigned int double_buffer_mode;
-	unsigned int ram_array_mode;
-	unsigned int xscale;
-	unsigned int yscale;
-	unsigned int enable;
-};
+typedef struct au1200_lcd_window_regs_t
+{
+    unsigned int flags;
+    unsigned int xpos;
+    unsigned int ypos;
+    unsigned int alpha_color;
+    unsigned int alpha_mode;
+    unsigned int priority;
+    unsigned int channel;
+    unsigned int buffer_format;
+    unsigned int color_order;
+    unsigned int pixel_order;
+    unsigned int xsize;
+    unsigned int ysize;
+    unsigned int colorkey_mode;
+    unsigned int double_buffer_mode;
+    unsigned int ram_array_mode;
+    unsigned int xscale;
+    unsigned int yscale;
+    unsigned int enable;
+} au1200_lcd_window_regs_t;
 
 
-struct au1200_lcd_iodata_t {
-	unsigned int subcmd;
-	struct au1200_lcd_global_regs_t global;
-	struct au1200_lcd_window_regs_t window;
-};
+typedef struct au1200_lcd_iodata_t
+{
+
+    unsigned int subcmd;
+    au1200_lcd_global_regs_t global;
+    au1200_lcd_window_regs_t window;
+
+} au1200_lcd_iodata_t;
 
 #if defined(__BIG_ENDIAN)
 #define LCD_CONTROL_DEFAULT_PO LCD_CONTROL_PO_11
@@ -172,7 +176,7 @@ static struct au1200fb_device _au1200fb_devices[CONFIG_FB_AU1200_DEVS];
 
 /********************************************************************/
 
-static struct au1200_lcd *lcd = (struct au1200_lcd *) AU1200_LCD_ADDR;
+AU1200_LCD *lcd = (AU1200_LCD *)AU1200_LCD_ADDR;
 static int window_index = 2; /* default is zero */
 static int panel_index = 2; /* default is zero */
 static struct window_settings *win;
@@ -180,12 +184,14 @@ static struct panel_settings *panel;
 static int noblanking = 1;
 static int nohwcursor = 0;
 
-struct window_settings {
+struct window_settings
+{
 	unsigned char name[64];
 	uint32 mode_backcolor;
 	uint32 mode_colorkey;
 	uint32 mode_colorkeymsk;
-	struct {
+	struct
+	{
 		int xres;
 		int yres;
 		int xpos;
@@ -204,8 +210,8 @@ struct window_settings {
 extern int board_au1200fb_panel_init (void);
 extern int board_au1200fb_panel_shutdown (void);
 
-#ifdef CONFIG_PM
-int au1200fb_pm_callback(au1xxx_power_dev_t *dev,
+#ifdef CONFIG_PM 
+int au1200fb_pm_callback(au1xxx_power_dev_t *dev, 
 		au1xxx_request_t request, void *data);
 au1xxx_power_dev_t *LCD_pm_dev;
 #endif
@@ -213,7 +219,8 @@ au1xxx_power_dev_t *LCD_pm_dev;
 /*
  * Default window configurations
  */
-static struct window_settings windows[] = {
+static struct window_settings windows[] =
+{
 	{ /* Index 0 */
 		"0-FS gfx, 1-video, 2-ovly gfx, 3-ovly gfx",
 		/* mode_backcolor	*/ 0x006600ff,
@@ -261,13 +268,13 @@ static struct window_settings windows[] = {
 			},
 			{
 			/* xres, yres, xpos, ypos */ 0, 0, 0, 0,
-			/* mode_winctrl1 */ LCD_WINCTRL1_FRM_16BPP565
+			/* mode_winctrl1 */ LCD_WINCTRL1_FRM_16BPP565 
 				| LCD_WINCTRL1_PO_16BPP,
 			/* mode_winenable*/ 0,
 			},
 			{
 			/* xres, yres, xpos, ypos */ 100, 100, 0, 0,
-			/* mode_winctrl1 */ LCD_WINCTRL1_FRM_16BPP565 |
+			/* mode_winctrl1 */ LCD_WINCTRL1_FRM_16BPP565 | 
 				LCD_WINCTRL1_PO_16BPP |
 				LCD_WINCTRL1_PIPE,
 			/* mode_winenable*/ 0/*LCD_WINENABLE_WEN2*/,
@@ -316,7 +323,7 @@ static struct window_settings windows[] = {
 	/* Need VGA 640 @ 24bpp, @ 32bpp */
 	/* Need VGA 800 @ 24bpp, @ 32bpp */
 	/* Need VGA 1024 @ 24bpp, @ 32bpp */
-};
+} ;
 
 /*
  * Controller configurations for various panels.
@@ -355,7 +362,7 @@ struct panel_settings
 
 /* List of panels known to work with the AU1200 LCD controller.
  * To add a new panel, enter the same specifications as the
- * Generic_TFT one, and MAKE SURE that it doesn't conflicts
+ * Generic_TFT one, and MAKE SURE that it doesn't conflicts 
  * with the controller restrictions. Restrictions are:
  *
  * STN color panels: max_bpp <= 12
@@ -371,15 +378,15 @@ static struct panel_settings known_lcd_panels[] =
 		.monspecs = {
 			.modedb = NULL,
 			.modedb_len = 0,
-			.hfmin = 30000,
+			.hfmin = 30000, 
 			.hfmax = 70000,
-			.vfmin = 60,
-			.vfmax = 60,
+			.vfmin = 60, 
+			.vfmax = 60, 
 			.dclkmin = 6000000,
 			.dclkmax = 28000000,
 			.input = FB_DISP_RGB,
 		},
-		.mode_screen		= LCD_SCREEN_SX_N(320) |
+		.mode_screen		= LCD_SCREEN_SX_N(320) | 
 			LCD_SCREEN_SY_N(240),
 		.mode_horztiming	= 0x00c4623b,
 		.mode_verttiming	= 0x00502814,
@@ -560,11 +567,11 @@ static struct panel_settings known_lcd_panels[] =
 			.dclkmax = 28000000,
 			.input = FB_DISP_RGB,
 		},
-		.mode_screen		= LCD_SCREEN_SX_N(640) |
+		.mode_screen		= LCD_SCREEN_SX_N(640) | 
 			LCD_SCREEN_SY_N(480),
-		.mode_horztiming	= LCD_HORZTIMING_HPW_N(96) |
+		.mode_horztiming	= LCD_HORZTIMING_HPW_N(96) | 
 			LCD_HORZTIMING_HND1_N(13) | LCD_HORZTIMING_HND2_N(51),
-		.mode_verttiming	= LCD_VERTTIMING_VPW_N(2) |
+		.mode_verttiming	= LCD_VERTTIMING_VPW_N(2) | 
 			LCD_VERTTIMING_VND1_N(11) | LCD_VERTTIMING_VND2_N(32),
 		.mode_clkcontrol	= 0x00000000, /* /4=24Mhz */
 		.mode_pwmdiv		= 0x8000063f,
@@ -593,11 +600,11 @@ static struct panel_settings known_lcd_panels[] =
 			.dclkmax = 6800000,
 			.input = FB_DISP_RGB,
 		},
-		.mode_screen		= LCD_SCREEN_SX_N(320) |
+		.mode_screen		= LCD_SCREEN_SX_N(320) | 
 			LCD_SCREEN_SY_N(240),
-		.mode_horztiming	= LCD_HORZTIMING_HPW_N(60) |
+		.mode_horztiming	= LCD_HORZTIMING_HPW_N(60) | 
 			LCD_HORZTIMING_HND1_N(13) | LCD_HORZTIMING_HND2_N(2),
-		.mode_verttiming	= LCD_VERTTIMING_VPW_N(2) |
+		.mode_verttiming	= LCD_VERTTIMING_VPW_N(2) | 
 			LCD_VERTTIMING_VND1_N(2) | LCD_VERTTIMING_VND2_N(5),
 		.mode_clkcontrol	= LCD_CLKCONTROL_PCD_N(7), /*16=6Mhz*/
 		.mode_pwmdiv		= 0x8000063f,
@@ -618,19 +625,19 @@ static struct panel_settings known_lcd_panels[] =
 		.monspecs = {
 			.modedb = NULL,
 			.modedb_len = 0,
-			.hfmin = 30000,
-			.hfmax = 70000,
-			.vfmin = 60,
-			.vfmax = 60,
-			.dclkmin = 6000000,
-			.dclkmax = 28000000,
+			.hfmin = 30000,	
+			.hfmax = 70000, 
+			.vfmin = 60, 
+			.vfmax = 60, 
+			.dclkmin = 6000000, 
+			.dclkmax = 28000000, 
 			.input = FB_DISP_RGB,
 		},
-		.mode_screen		= LCD_SCREEN_SX_N(856) |
+		.mode_screen		= LCD_SCREEN_SX_N(856) | 
 			LCD_SCREEN_SY_N(480),
-		.mode_horztiming	= LCD_HORZTIMING_HND2_N(43) |
+		.mode_horztiming	= LCD_HORZTIMING_HND2_N(43) | 
 			LCD_HORZTIMING_HND1_N(43) | LCD_HORZTIMING_HPW_N(114),
-		.mode_verttiming	= LCD_VERTTIMING_VND2_N(20) |
+		.mode_verttiming	= LCD_VERTTIMING_VND2_N(20) | 
 			LCD_VERTTIMING_VND1_N(21) | LCD_VERTTIMING_VPW_N(4),
 		.mode_clkcontrol	= 0x00020001, /* /4=24Mhz */
 		.mode_pwmdiv		= 0x8000063f,
@@ -647,11 +654,10 @@ static struct panel_settings known_lcd_panels[] =
 	},
 };
 
-#define NUM_PANELS (ARRAY_SIZE(known_lcd_panels))
+#define NUM_PANELS (sizeof(known_lcd_panels) / sizeof(struct panel_settings))
 
 /********************************************************************/
 
-#ifdef CONFIG_PM
 static int set_brightness(unsigned int brightness)
 {
 	unsigned int hi1, divider;
@@ -662,56 +668,43 @@ static int set_brightness(unsigned int brightness)
 	}
 	divider = (lcd->pwmdiv & 0x3FFFF) + 1;
 	hi1 = (lcd->pwmhi >> 16) + 1;
-	hi1 = (((brightness & 0xFF) + 1) * divider >> 8);
+	hi1 = (((brightness & 0xFF)+1) * divider >> 8);
 	lcd->pwmhi &= 0xFFFF;
 	lcd->pwmhi |= (hi1 << 16);
 
 	return brightness;
 }
-#endif /* CONFIG_PM */
 
-static int winbpp (unsigned int winctrl1)
+static int
+winbpp (unsigned int winctrl1)
 {
-	int bits = 0;
-
 	/* how many bits are needed for each pixel format */
-	switch (winctrl1 & LCD_WINCTRL1_FRM) {
-	case LCD_WINCTRL1_FRM_1BPP:
-		bits = 1;
-		break;
-	case LCD_WINCTRL1_FRM_2BPP:
-		bits = 2;
-		break;
-	case LCD_WINCTRL1_FRM_4BPP:
-		bits = 4;
-		break;
-	case LCD_WINCTRL1_FRM_8BPP:
-		bits = 8;
-		break;
-	case LCD_WINCTRL1_FRM_12BPP:
-	case LCD_WINCTRL1_FRM_16BPP655:
-	case LCD_WINCTRL1_FRM_16BPP565:
-	case LCD_WINCTRL1_FRM_16BPP556:
-	case LCD_WINCTRL1_FRM_16BPPI1555:
-	case LCD_WINCTRL1_FRM_16BPPI5551:
-	case LCD_WINCTRL1_FRM_16BPPA1555:
-	case LCD_WINCTRL1_FRM_16BPPA5551:
-		bits = 16;
-		break;
-	case LCD_WINCTRL1_FRM_24BPP:
-	case LCD_WINCTRL1_FRM_32BPP:
-		bits = 32;
-		break;
+	switch (winctrl1 & LCD_WINCTRL1_FRM)
+	{
+		case LCD_WINCTRL1_FRM_1BPP: return 1; break;
+		case LCD_WINCTRL1_FRM_2BPP: return 2; break;
+		case LCD_WINCTRL1_FRM_4BPP: return 4; break;
+		case LCD_WINCTRL1_FRM_8BPP: return 8; break;
+		case LCD_WINCTRL1_FRM_12BPP: return 16; break;
+		case LCD_WINCTRL1_FRM_16BPP655: return 16; break;
+		case LCD_WINCTRL1_FRM_16BPP565: return 16; break;
+		case LCD_WINCTRL1_FRM_16BPP556: return 16; break;
+		case LCD_WINCTRL1_FRM_16BPPI1555: return 16; break;
+		case LCD_WINCTRL1_FRM_16BPPI5551: return 16; break;
+		case LCD_WINCTRL1_FRM_16BPPA1555: return 16; break;
+		case LCD_WINCTRL1_FRM_16BPPA5551: return 16; break;
+		case LCD_WINCTRL1_FRM_24BPP: return 32; break;
+		case LCD_WINCTRL1_FRM_32BPP: return 32; break;
+		default: return 0; break;
 	}
-
-	return bits;
 }
 
-static int fbinfo2index (struct fb_info *fb_info)
+static int
+fbinfo2index (struct fb_info *fb_info)
 {
 	int i;
-
-	for (i = 0; i < CONFIG_FB_AU1200_DEVS; ++i) {
+	for (i = 0; i < CONFIG_FB_AU1200_DEVS; ++i)
+	{
 		if (fb_info == (struct fb_info *)(&_au1200fb_devices[i].fb_info))
 			return i;
 	}
@@ -719,8 +712,7 @@ static int fbinfo2index (struct fb_info *fb_info)
 	return -1;
 }
 
-static int au1200_setlocation (struct au1200fb_device *fbdev, int plane,
-	int xpos, int ypos)
+static int au1200_setlocation (struct au1200fb_device *fbdev, int plane, int xpos, int ypos)
 {
 	uint32 winctrl0, winctrl1, winenable, fb_offset = 0;
 	int xsz, ysz;
@@ -735,19 +727,22 @@ static int au1200_setlocation (struct au1200fb_device *fbdev, int plane,
 	/* Check for off-screen adjustments */
 	xsz = win->w[plane].xres;
 	ysz = win->w[plane].yres;
-	if ((xpos + win->w[plane].xres) > panel->Xres) {
+	if ((xpos + win->w[plane].xres) > panel->Xres)
+	{
 		/* Off-screen to the right */
 		xsz = panel->Xres - xpos; /* off by 1 ??? */
 		/*printk("off screen right\n");*/
 	}
 
-	if ((ypos + win->w[plane].yres) > panel->Yres) {
+	if ((ypos + win->w[plane].yres) > panel->Yres)
+	{
 		/* Off-screen to the bottom */
 		ysz = panel->Yres - ypos; /* off by 1 ??? */
 		/*printk("off screen bottom\n");*/
 	}
 
-	if (xpos < 0) {
+	if (xpos < 0)
+	{
 		/* Off-screen to the left */
 		xsz = win->w[plane].xres + xpos;
 		fb_offset += (((0 - xpos) * winbpp(lcd->window[plane].winctrl1))/8);
@@ -755,7 +750,8 @@ static int au1200_setlocation (struct au1200fb_device *fbdev, int plane,
 		/*printk("off screen left\n");*/
 	}
 
-	if (ypos < 0) {
+	if (ypos < 0)
+	{
 		/* Off-screen to the top */
 		ysz = win->w[plane].yres + ypos;
 		/* fixme: fb_offset += ((0-ypos)*fb_pars[plane].line_length); */
@@ -803,28 +799,30 @@ static void au1200_setpanel (struct panel_settings *newpanel)
 	/*
 	 * Ensure everything is disabled before reconfiguring
 	 */
-	if (lcd->screen & LCD_SCREEN_SEN) {
+	if (lcd->screen & LCD_SCREEN_SEN)
+	{
 		/* Wait for vertical sync period */
 		lcd->intstatus = LCD_INT_SS;
 		while ((lcd->intstatus & LCD_INT_SS) == 0) {
 			au_sync();
 		}
-
+		
 		lcd->screen &= ~LCD_SCREEN_SEN;	/*disable the controller*/
-
-		do {
+		
+		do
+		{
 			lcd->intstatus = lcd->intstatus; /*clear interrupts*/
 			au_sync();
+		}
 		/*wait for controller to shut down*/
-		} while ((lcd->intstatus & LCD_INT_SD) == 0);
-
+		while ((lcd->intstatus & LCD_INT_SD) == 0);
+		
 		/* Call shutdown of current panel (if up) */
 		/* this must occur last, because if an external clock is driving
 		    the controller, the clock cannot be turned off before first
 			shutting down the controller.
 		 */
-		if (panel->device_shutdown != NULL)
-			panel->device_shutdown();
+		if (panel->device_shutdown != NULL) panel->device_shutdown();
 	}
 
 	/* Newpanel == NULL indicates a shutdown operation only */
@@ -832,7 +830,7 @@ static void au1200_setpanel (struct panel_settings *newpanel)
 		return;
 
 	panel = newpanel;
-
+	
 	printk("Panel(%s), %dx%d\n", panel->name, panel->Xres, panel->Yres);
 
 	/*
@@ -842,7 +840,7 @@ static void au1200_setpanel (struct panel_settings *newpanel)
 	{
 		uint32 sys_clksrc;
 		au_writel(panel->mode_auxpll, SYS_AUXPLL);
-		sys_clksrc = au_readl(SYS_CLKSRC) & ~0x0000001f;
+		sys_clksrc = au_readl(SYS_CLKSRC) & ~0x0000001f; 
 		sys_clksrc |= panel->mode_toyclksrc;
 		au_writel(sys_clksrc, SYS_CLKSRC);
 	}
@@ -860,7 +858,7 @@ static void au1200_setpanel (struct panel_settings *newpanel)
 	lcd->fifoctrl = panel->mode_fifoctrl;
 	au_sync();
 
-	/* fixme: Check window settings to make sure still valid
+	/* fixme: Check window settings to make sure still valid 
 	 * for new geometry */
 #if 0
 	au1200_setlocation(fbdev, 0, win->w[0].xpos, win->w[0].ypos);
@@ -978,7 +976,8 @@ static void au1200_setmode(struct au1200fb_device *fbdev)
 #define panel_is_color(panel) ((panel->mode_screen & LCD_SCREEN_PT) <= LCD_SCREEN_PT_CDSTN)
 
 /* Bitfields format supported by the controller. */
-static struct fb_bitfield rgb_bitfields[][4] = {
+struct fb_bitfield rgb_bitfields[][4] = 
+{
   	/*     Red, 	   Green, 	 Blue, 	     Transp   */
 	[LCD_WINCTRL1_FRM_16BPP655 >> 25] =
 		{ { 10, 6, 0 }, { 5, 5, 0 }, { 0, 5, 0 }, { 0, 0, 0 } },
@@ -1011,8 +1010,9 @@ static struct fb_bitfield rgb_bitfields[][4] = {
 /*-------------------------------------------------------------------------*/
 
 /* Helpers */
-
-static void au1200fb_update_fbinfo(struct fb_info *fbi)
+	
+static void 
+au1200fb_update_fbinfo(struct fb_info *fbi)
 {
 	/* FIX!!!! This also needs to take the window pixel format into account!!! */
 
@@ -1021,12 +1021,12 @@ static void au1200fb_update_fbinfo(struct fb_info *fbi)
 		if (fbi->var.bits_per_pixel <= 8) {
 			/* palettized */
 			fbi->fix.visual = FB_VISUAL_PSEUDOCOLOR;
-			fbi->fix.line_length = fbi->var.xres_virtual /
+			fbi->fix.line_length = fbi->var.xres_virtual / 
 				(8/fbi->var.bits_per_pixel);
 		} else {
 			/* non-palettized */
 			fbi->fix.visual = FB_VISUAL_TRUECOLOR;
-			fbi->fix.line_length = fbi->var.xres_virtual * (fbi->var.bits_per_pixel / 8);
+			fbi->fix.line_length = fbi->var.xres_virtual * (fbi->var.bits_per_pixel / 8); 
 		}
 	} else {
 		/* mono FIX!!! mono 8 and 4 bits */
@@ -1043,11 +1043,20 @@ static void au1200fb_update_fbinfo(struct fb_info *fbi)
 
 /* AU1200 framebuffer driver */
 
+int au1200fb_fb_open(struct fb_info *fbi, int user)
+{
+	return 0;
+}
+
+int au1200fb_fb_release(struct fb_info *fbi, int user)
+{
+	return 0;
+}
+
 /* fb_check_var
- * Validate var settings with hardware restrictions and modify it if necessary
+ * Validate var settings with hardware restrictions and modify it if necessary 
  */
-static int au1200fb_fb_check_var(struct fb_var_screeninfo *var,
-	struct fb_info *fbi)
+int au1200fb_fb_check_var(struct fb_var_screeninfo *var, struct fb_info *fbi)
 {
 	struct au1200fb_device *fbdev = (struct au1200fb_device *)fbi;
 	u32 pixclock;
@@ -1055,11 +1064,11 @@ static int au1200fb_fb_check_var(struct fb_var_screeninfo *var,
 
 	plane = fbdev->plane;
 
-	/* Make sure that the mode respect all LCD controller and
+	/* Make sure that the mode respect all LCD controller and 
 	 * panel restrictions. */
 	var->xres = win->w[plane].xres;
 	var->yres = win->w[plane].yres;
-
+	
 	/* No need for virtual resolution support */
 	var->xres_virtual = var->xres;
 	var->yres_virtual = var->yres;
@@ -1067,7 +1076,7 @@ static int au1200fb_fb_check_var(struct fb_var_screeninfo *var,
 	var->bits_per_pixel = winbpp(win->w[plane].mode_winctrl1);
 
 	screen_size = var->xres_virtual * var->yres_virtual;
-	if (var->bits_per_pixel > 8) screen_size *= (var->bits_per_pixel / 8);
+	if (var->bits_per_pixel > 8) screen_size *= (var->bits_per_pixel / 8);  
 	else screen_size /= (8/var->bits_per_pixel);
 
 	if (fbdev->fb_len < screen_size)
@@ -1090,7 +1099,7 @@ static int au1200fb_fb_check_var(struct fb_var_screeninfo *var,
 	if (!panel_is_active(panel)) {
 		int pcd = AU1200_LCD_MAX_CLK / (pixclock * 2) - 1;
 
-		if (!panel_is_color(panel)
+		if (!panel_is_color(panel) 
 			&& (panel->control_base & LCD_CONTROL_MPI) && (pcd < 3)) {
 			/* STN 8bit mono panel support is up to 6MHz pixclock */
 			var->pixclock = KHZ2PICOS(6000);
@@ -1104,7 +1113,7 @@ static int au1200fb_fb_check_var(struct fb_var_screeninfo *var,
 	switch (var->bits_per_pixel) {
 		case 16:
 		{
-			/* 16bpp True color.
+			/* 16bpp True color.  
 			 * These must be set to MATCH WINCTRL[FORM] */
 			int idx;
 			idx = (win->w[0].mode_winctrl1 & LCD_WINCTRL1_FRM) >> 25;
@@ -1117,7 +1126,7 @@ static int au1200fb_fb_check_var(struct fb_var_screeninfo *var,
 
 		case 32:
 		{
-			/* 32bpp True color.
+			/* 32bpp True color.  
 			 * These must be set to MATCH WINCTRL[FORM] */
 			int idx;
 			idx = (win->w[0].mode_winctrl1 & LCD_WINCTRL1_FRM) >> 25;
@@ -1135,11 +1144,11 @@ static int au1200fb_fb_check_var(struct fb_var_screeninfo *var,
 	return 0;
 }
 
-/* fb_set_par
- * Set hardware with var settings. This will enable the controller with a
+/* fb_set_par 
+ * Set hardware with var settings. This will enable the controller with a 
  * specific mode, normally validated with the fb_check_var method
  */
-static int au1200fb_fb_set_par(struct fb_info *fbi)
+int au1200fb_fb_set_par(struct fb_info *fbi)
 {
 	struct au1200fb_device *fbdev = (struct au1200fb_device *)fbi;
 
@@ -1152,10 +1161,9 @@ static int au1200fb_fb_set_par(struct fb_info *fbi)
 /* fb_setcolreg
  * Set color in LCD palette.
  */
-static int au1200fb_fb_setcolreg(unsigned regno, unsigned red, unsigned green,
-	unsigned blue, unsigned transp, struct fb_info *fbi)
+int au1200fb_fb_setcolreg(unsigned regno, unsigned red, unsigned green, unsigned blue, unsigned transp, struct fb_info *fbi)
 {
-	volatile u32 *palette = lcd->palette;
+	u32 *palette = lcd->palette;
 	u32 value;
 
 	if (regno > (AU1200_LCD_NBR_PALETTE_ENTRIES - 1))
@@ -1163,7 +1171,7 @@ static int au1200fb_fb_setcolreg(unsigned regno, unsigned red, unsigned green,
 
 	if (fbi->var.grayscale) {
 		/* Convert color to grayscale */
-		red = green = blue =
+		red = green = blue = 
 			(19595 * red + 38470 * green + 7471 * blue) >> 16;
 	}
 
@@ -1171,21 +1179,21 @@ static int au1200fb_fb_setcolreg(unsigned regno, unsigned red, unsigned green,
 		/* Place color in the pseudopalette */
 		if (regno > 16)
 			return -EINVAL;
-
-		palette = (u32*) fbi->pseudo_palette;
+   
+		palette = (u32*)fbi->pseudo_palette;
 
 		red   >>= (16 - fbi->var.red.length);
 		green >>= (16 - fbi->var.green.length);
 		blue  >>= (16 - fbi->var.blue.length);
-
-		value = (red   << fbi->var.red.offset) 	|
+	
+		value = (red   << fbi->var.red.offset) 	|	
 			(green << fbi->var.green.offset)|
 			(blue  << fbi->var.blue.offset);
 		value &= 0xFFFF;
 
 	} else if (1 /*FIX!!! panel_is_active(fbdev->panel)*/) {
 		/* COLOR TFT PALLETTIZED (use RGB 565) */
-		value = (red & 0xF800)|((green >> 5) &
+		value = (red & 0xF800)|((green >> 5) & 
 				0x07E0)|((blue >> 11) & 0x001F);
 		value &= 0xFFFF;
 
@@ -1200,7 +1208,7 @@ static int au1200fb_fb_setcolreg(unsigned regno, unsigned red, unsigned green,
 	}
 
 	palette[regno] = value;
-
+	
 	return 0;
 }
 
@@ -1208,7 +1216,7 @@ static int au1200fb_fb_setcolreg(unsigned regno, unsigned red, unsigned green,
  * Blank the screen. Depending on the mode, the screen will be
  * activated with the backlight color, or desactivated
  */
-static int au1200fb_fb_blank(int blank_mode, struct fb_info *fbi)
+int au1200fb_fb_blank(int blank_mode, struct fb_info *fbi)
 {
 	/* Short-circuit screen blanking */
 	if (noblanking)
@@ -1216,36 +1224,33 @@ static int au1200fb_fb_blank(int blank_mode, struct fb_info *fbi)
 
 	switch (blank_mode) {
 
-	case FB_BLANK_UNBLANK:
-	case FB_BLANK_NORMAL:
+	case VESA_NO_BLANKING:
 		/* printk("turn on panel\n"); */
 		au1200_setpanel(panel);
 		break;
-	case FB_BLANK_VSYNC_SUSPEND:
-	case FB_BLANK_HSYNC_SUSPEND:
-	case FB_BLANK_POWERDOWN:
+
+	case VESA_VSYNC_SUSPEND:
+	case VESA_HSYNC_SUSPEND:
+	case VESA_POWERDOWN:
 		/* printk("turn off panel\n"); */
 		au1200_setpanel(NULL);
 		break;
-	default:
+	default: 
 		break;
 
 	}
-
-	/* FB_BLANK_NORMAL is a soft blank */
-	return (blank_mode == FB_BLANK_NORMAL) ? -EINVAL : 0;
+	return 0;
 }
 
 /* fb_mmap
- * Map video memory in user space. We don't use the generic fb_mmap
+ * Map video memory in user space. We don't use the generic fb_mmap 
  * method mainly to allow the use of the TLB streaming flag (CCA=6)
  */
-static int au1200fb_fb_mmap(struct fb_info *info, struct vm_area_struct *vma)
-
+int au1200fb_fb_mmap(struct fb_info *fbi, struct file *file, struct vm_area_struct *vma)
 {
 	unsigned int len;
 	unsigned long start=0, off;
-	struct au1200fb_device *fbdev = (struct au1200fb_device *) info;
+	struct au1200fb_device *fbdev = (struct au1200fb_device *)fbi;
 
 #ifdef CONFIG_PM
 	au1xxx_pm_access(LCD_pm_dev);
@@ -1254,7 +1259,7 @@ static int au1200fb_fb_mmap(struct fb_info *info, struct vm_area_struct *vma)
 	if (vma->vm_pgoff > (~0UL >> PAGE_SHIFT)) {
 		return -EINVAL;
 	}
-
+    
 	start = fbdev->fb_phys & PAGE_MASK;
 	len = PAGE_ALIGN((start & ~PAGE_MASK) + fbdev->fb_len);
 
@@ -1271,7 +1276,7 @@ static int au1200fb_fb_mmap(struct fb_info *info, struct vm_area_struct *vma)
 	pgprot_val(vma->vm_page_prot) |= _CACHE_MASK; /* CCA=7 */
 
 	vma->vm_flags |= VM_IO;
-
+   
 	return io_remap_pfn_range(vma, vma->vm_start, off >> PAGE_SHIFT,
 				  vma->vm_end - vma->vm_start,
 				  vma->vm_page_prot);
@@ -1279,18 +1284,17 @@ static int au1200fb_fb_mmap(struct fb_info *info, struct vm_area_struct *vma)
 	return 0;
 }
 
-static void set_global(u_int cmd, struct au1200_lcd_global_regs_t *pdata)
-{
+void set_global(u_int cmd, au1200_lcd_global_regs_t *pdata) {
 
 	unsigned int hi1, divider;
-
+	
 	/* SCREEN_SIZE: user cannot reset size, must switch panel choice */
-
+	
 	if (pdata->flags & SCREEN_BACKCOLOR)
 		lcd->backcolor = pdata->backcolor;
-
+	
 	if (pdata->flags & SCREEN_BRIGHTNESS) {
-
+	
 		// limit brightness pwm duty to >= 30/1600
 		if (pdata->brightness < 30) {
 			pdata->brightness = 30;
@@ -1301,26 +1305,25 @@ static void set_global(u_int cmd, struct au1200_lcd_global_regs_t *pdata)
 		lcd->pwmhi &= 0xFFFF;
 		lcd->pwmhi |= (hi1 << 16);
 	}
-
+	
 	if (pdata->flags & SCREEN_COLORKEY)
 		lcd->colorkey = pdata->colorkey;
-
+	
 	if (pdata->flags & SCREEN_MASK)
 		lcd->colorkeymsk = pdata->mask;
 	au_sync();
 }
 
-static void get_global(u_int cmd, struct au1200_lcd_global_regs_t *pdata)
-{
+void get_global(u_int cmd, au1200_lcd_global_regs_t *pdata) {
 	unsigned int hi1, divider;
-
+	
 	pdata->xsize = ((lcd->screen & LCD_SCREEN_SX) >> 19) + 1;
 	pdata->ysize = ((lcd->screen & LCD_SCREEN_SY) >> 8) + 1;
-
+	
 	pdata->backcolor = lcd->backcolor;
 	pdata->colorkey = lcd->colorkey;
 	pdata->mask = lcd->colorkeymsk;
-
+	
 	// brightness
 	hi1 = (lcd->pwmhi >> 16) + 1;
 	divider = (lcd->pwmdiv & 0x3FFFF) + 1;
@@ -1328,14 +1331,23 @@ static void get_global(u_int cmd, struct au1200_lcd_global_regs_t *pdata)
 	au_sync();
 }
 
-static void set_window(unsigned int plane,
-	struct au1200_lcd_window_regs_t *pdata)
-{
-	unsigned int val, bpp;
+void print_global(au1200_lcd_global_regs_t *pdata) {
 
+	printk("pdata->xsize %x\n", pdata->xsize);
+	printk("pdata->ysize %x\n", pdata->ysize);
+	printk("pdata->backcolor %x\n", pdata->backcolor);
+	printk("pdata->brightness %x\n", pdata->brightness);
+	printk("pdata->colorkey %x\n", pdata->colorkey);
+	printk("pdata->mask %x\n", pdata->mask);
+}
+
+void set_window(unsigned int plane, au1200_lcd_window_regs_t *pdata) {
+	
+	unsigned int val, bpp;
+	
 	/* Window control register 0 */
 	if (pdata->flags & WIN_POSITION) {
-		val = lcd->window[plane].winctrl0 & ~(LCD_WINCTRL0_OX |
+		val = lcd->window[plane].winctrl0 & ~(LCD_WINCTRL0_OX | 
 				LCD_WINCTRL0_OY);
 		val |= ((pdata->xpos << 21) & LCD_WINCTRL0_OX);
 		val |= ((pdata->ypos << 10) & LCD_WINCTRL0_OY);
@@ -1351,7 +1363,7 @@ static void set_window(unsigned int plane,
 		val |= ((pdata->alpha_mode << 1) & LCD_WINCTRL0_AEN);
 		lcd->window[plane].winctrl0 = val;
 	}
-
+	
 	/* Window control register 1 */
 	if (pdata->flags & WIN_PRIORITY) {
 		val = lcd->window[plane].winctrl1 & ~(LCD_WINCTRL1_PRI);
@@ -1379,7 +1391,7 @@ static void set_window(unsigned int plane,
 		lcd->window[plane].winctrl1 = val;
 	}
 	if (pdata->flags & WIN_SIZE) {
-		val = lcd->window[plane].winctrl1 & ~(LCD_WINCTRL1_SZX |
+		val = lcd->window[plane].winctrl1 & ~(LCD_WINCTRL1_SZX | 
 				LCD_WINCTRL1_SZY);
 		val |= (((pdata->xsize << 11) - 1) & LCD_WINCTRL1_SZX);
 		val |= (((pdata->ysize) - 1) & LCD_WINCTRL1_SZY);
@@ -1390,7 +1402,7 @@ static void set_window(unsigned int plane,
 		val |= (((pdata->xsize * bpp) << 8) & LCD_WINCTRL2_BX);
 		lcd->window[plane].winctrl2 = val;
 	}
-
+	
 	/* Window control register 2 */
 	if (pdata->flags & WIN_COLORKEY_MODE) {
 		val = lcd->window[plane].winctrl2 & ~(LCD_WINCTRL2_CKMODE);
@@ -1407,17 +1419,17 @@ static void set_window(unsigned int plane,
 		val |= ((pdata->ram_array_mode << 21) & LCD_WINCTRL2_RAM);
 		lcd->window[plane].winctrl2 = val;
 	}
-
+	
 	/* Buffer line width programmed with WIN_SIZE */
-
+	
 	if (pdata->flags & WIN_BUFFER_SCALE) {
-		val = lcd->window[plane].winctrl2 & ~(LCD_WINCTRL2_SCX |
+		val = lcd->window[plane].winctrl2 & ~(LCD_WINCTRL2_SCX | 
 				LCD_WINCTRL2_SCY);
 		val |= ((pdata->xsize << 11) & LCD_WINCTRL2_SCX);
 		val |= ((pdata->ysize) & LCD_WINCTRL2_SCY);
 		lcd->window[plane].winctrl2 = val;
 	}
-
+	
 	if (pdata->flags & WIN_ENABLE) {
 		val = lcd->winenable;
 		val &= ~(1<<plane);
@@ -1427,15 +1439,14 @@ static void set_window(unsigned int plane,
 	au_sync();
 }
 
-static void get_window(unsigned int plane,
-	struct au1200_lcd_window_regs_t *pdata)
-{
+void get_window(unsigned int plane, au1200_lcd_window_regs_t *pdata) {
+
 	/* Window control register 0 */
 	pdata->xpos = (lcd->window[plane].winctrl0 & LCD_WINCTRL0_OX) >> 21;
 	pdata->ypos = (lcd->window[plane].winctrl0 & LCD_WINCTRL0_OY) >> 10;
 	pdata->alpha_color = (lcd->window[plane].winctrl0 & LCD_WINCTRL0_A) >> 2;
 	pdata->alpha_mode = (lcd->window[plane].winctrl0 & LCD_WINCTRL0_AEN) >> 1;
-
+	
 	/* Window control register 1 */
 	pdata->priority = (lcd->window[plane].winctrl1& LCD_WINCTRL1_PRI) >> 30;
 	pdata->channel = (lcd->window[plane].winctrl1 & LCD_WINCTRL1_PIPE) >> 29;
@@ -1444,18 +1455,18 @@ static void get_window(unsigned int plane,
 	pdata->pixel_order = (lcd->window[plane].winctrl1 & LCD_WINCTRL1_PO) >> 22;
 	pdata->xsize = ((lcd->window[plane].winctrl1 & LCD_WINCTRL1_SZX) >> 11) + 1;
 	pdata->ysize = (lcd->window[plane].winctrl1 & LCD_WINCTRL1_SZY) + 1;
-
+	
 	/* Window control register 2 */
 	pdata->colorkey_mode = (lcd->window[plane].winctrl2 & LCD_WINCTRL2_CKMODE) >> 24;
 	pdata->double_buffer_mode = (lcd->window[plane].winctrl2 & LCD_WINCTRL2_DBM) >> 23;
 	pdata->ram_array_mode = (lcd->window[plane].winctrl2 & LCD_WINCTRL2_RAM) >> 21;
-
+	
 	pdata->enable = (lcd->winenable >> plane) & 1;
 	au_sync();
 }
 
-static int au1200fb_ioctl(struct fb_info *info, unsigned int cmd,
-                          unsigned long arg)
+static int au1200fb_ioctl(struct inode *inode, struct file *file, u_int cmd,
+			  u_long arg, struct fb_info *info)
 {
 	int plane;
 	int val;
@@ -1463,43 +1474,45 @@ static int au1200fb_ioctl(struct fb_info *info, unsigned int cmd,
 #ifdef CONFIG_PM
 	au1xxx_pm_access(LCD_pm_dev);
 #endif
-
+	
 	plane = fbinfo2index(info);
 	print_dbg("au1200fb: ioctl %d on plane %d\n", cmd, plane);
-
+	
 	if (cmd == AU1200_LCD_FB_IOCTL) {
-		struct au1200_lcd_iodata_t iodata;
-
-		if (copy_from_user(&iodata, (void __user *) arg, sizeof(iodata)))
+		au1200_lcd_iodata_t iodata;
+	
+		if (copy_from_user(&iodata, (void *) arg, sizeof(au1200_lcd_iodata_t)))
 			return -EFAULT;
-
+	
 		print_dbg("FB IOCTL called\n");
-
-		switch (iodata.subcmd) {
+	
+		switch (iodata.subcmd)
+		{
+	
 		case AU1200_LCD_SET_SCREEN:
 			print_dbg("AU1200_LCD_SET_SCREEN\n");
 			set_global(cmd, &iodata.global);
 			break;
-
+	
 		case AU1200_LCD_GET_SCREEN:
 			print_dbg("AU1200_LCD_GET_SCREEN\n");
 			get_global(cmd, &iodata.global);
 			break;
-
+	
 		case AU1200_LCD_SET_WINDOW:
 			print_dbg("AU1200_LCD_SET_WINDOW\n");
 			set_window(plane, &iodata.window);
 			break;
-
+	
 		case AU1200_LCD_GET_WINDOW:
 			print_dbg("AU1200_LCD_GET_WINDOW\n");
 			get_window(plane, &iodata.window);
 			break;
-
+	
 		case AU1200_LCD_SET_PANEL:
 			print_dbg("AU1200_LCD_SET_PANEL\n");
-			if ((iodata.global.panel_choice >= 0) &&
-					(iodata.global.panel_choice <
+			if ((iodata.global.panel_choice >= 0) && 
+					(iodata.global.panel_choice < 
 					 NUM_PANELS))
 			{
 				struct panel_settings *newpanel;
@@ -1508,49 +1521,51 @@ static int au1200fb_ioctl(struct fb_info *info, unsigned int cmd,
 				au1200_setpanel(newpanel);
 			}
 			break;
-
+	
 		case AU1200_LCD_GET_PANEL:
 			print_dbg("AU1200_LCD_GET_PANEL\n");
 			iodata.global.panel_choice = panel_index;
 			break;
-
+	
 		default:
 			return -EINVAL;
 		}
-
-		val = copy_to_user((void __user *) arg, &iodata, sizeof(iodata));
+	
+		val = copy_to_user((void *) arg, &iodata, sizeof(au1200_lcd_iodata_t));
 		if (val) {
 			print_dbg("error: could not copy %d bytes\n", val);
 			return -EFAULT;
 		}
 	}
-
-	return 0;
+	
+return 0;
 }
 
 
-static struct fb_ops au1200fb_fb_ops = {
-	.owner		= THIS_MODULE,
+static struct fb_ops au1200fb_fb_ops = 
+{
+	.owner			= THIS_MODULE,
+	.fb_open		= au1200fb_fb_open,
+	.fb_release		= au1200fb_fb_release,
 	.fb_check_var	= au1200fb_fb_check_var,
-	.fb_set_par	= au1200fb_fb_set_par,
+	.fb_set_par		= au1200fb_fb_set_par,
 	.fb_setcolreg	= au1200fb_fb_setcolreg,
-	.fb_blank	= au1200fb_fb_blank,
+	.fb_blank		= au1200fb_fb_blank,
 	.fb_fillrect	= cfb_fillrect,
 	.fb_copyarea	= cfb_copyarea,
 	.fb_imageblit	= cfb_imageblit,
-	.fb_sync	= NULL,
-	.fb_ioctl	= au1200fb_ioctl,
-	.fb_mmap	= au1200fb_fb_mmap,
+	.fb_sync		= NULL,
+	.fb_ioctl		= au1200fb_ioctl,
+	.fb_mmap		= au1200fb_fb_mmap,
 };
 
 /*-------------------------------------------------------------------------*/
 
-static irqreturn_t au1200fb_handle_irq(int irq, void* dev_id)
+static irqreturn_t au1200fb_handle_irq(int irq, void* dev_id, struct pt_regs *regs)
 {
 	/* Nothing to do for now, just clear any pending interrupt */
 	lcd->intstatus = lcd->intstatus;
 	au_sync();
-
 	return IRQ_HANDLED;
 }
 
@@ -1562,10 +1577,10 @@ static int au1200fb_init_fbinfo(struct au1200fb_device *fbdev)
 {
 	struct fb_info *fbi = &fbdev->fb_info;
 	int bpp;
-
+	
 	memset(fbi, 0, sizeof(struct fb_info));
 	fbi->fbops = &au1200fb_fb_ops;
-
+	
 	bpp = winbpp(win->w[fbdev->plane].mode_winctrl1);
 
 	/* Copy monitor specs from panel data */
@@ -1574,25 +1589,26 @@ static int au1200fb_init_fbinfo(struct au1200fb_device *fbdev)
 	isnt done here...so maybe need a generic catchall monitor setting??? */
 	memcpy(&fbi->monspecs, &panel->monspecs, sizeof(struct fb_monspecs));
 
-	/* We first try the user mode passed in argument. If that failed,
-	 * or if no one has been specified, we default to the first mode of the
+	/* We first try the user mode passed in argument. If that failed, 
+	 * or if no one has been specified, we default to the first mode of the 
 	 * panel list. Note that after this call, var data will be set */
-	if (!fb_find_mode(&fbi->var,
-			  fbi,
+	if (!fb_find_mode(&fbi->var, 
+			  fbi, 
 			  NULL, /* drv_info.opt_mode, */
-			  fbi->monspecs.modedb,
+			  fbi->monspecs.modedb, 
 			  fbi->monspecs.modedb_len,
-			  fbi->monspecs.modedb,
+			  fbi->monspecs.modedb, 
 			  bpp)) {
 
 		print_err("Cannot find valid mode for panel %s", panel->name);
 		return -EFAULT;
 	}
 
-	fbi->pseudo_palette = kcalloc(16, sizeof(u32), GFP_KERNEL);
+	fbi->pseudo_palette = kmalloc(sizeof(u32) * 16, GFP_KERNEL);
 	if (!fbi->pseudo_palette) {
 		return -ENOMEM;
 	}
+	memset(fbi->pseudo_palette, 0, sizeof(u32) * 16);
 
 	if (fb_alloc_cmap(&fbi->cmap, AU1200_LCD_NBR_PALETTE_ENTRIES, 0) < 0) {
 		print_err("Fail to allocate colormap (%d entries)",
@@ -1605,13 +1621,13 @@ static int au1200fb_init_fbinfo(struct au1200fb_device *fbdev)
 	fbi->fix.smem_start = fbdev->fb_phys;
 	fbi->fix.smem_len = fbdev->fb_len;
 	fbi->fix.type = FB_TYPE_PACKED_PIXELS;
-	fbi->fix.xpanstep = 0;
-	fbi->fix.ypanstep = 0;
+	fbi->fix.xpanstep = 1;
+	fbi->fix.ypanstep = 1;
 	fbi->fix.mmio_start = 0;
 	fbi->fix.mmio_len = 0;
 	fbi->fix.accel = FB_ACCEL_NONE;
 
-	fbi->screen_base = (char __iomem *) fbdev->fb_mem;
+	fbi->screen_base = fbdev->fb_mem;
 
 	au1200fb_update_fbinfo(fbi);
 
@@ -1622,7 +1638,7 @@ static int au1200fb_init_fbinfo(struct au1200fb_device *fbdev)
 
 /* AU1200 LCD controller device driver */
 
-static int au1200fb_drv_probe(struct device *dev)
+int au1200fb_drv_probe(struct device *dev)
 {
 	struct au1200fb_device *fbdev;
 	unsigned long page;
@@ -1631,7 +1647,8 @@ static int au1200fb_drv_probe(struct device *dev)
 	if (!dev)
 		return -EINVAL;
 
-	for (plane = 0; plane < CONFIG_FB_AU1200_DEVS; ++plane) {
+	for (plane = 0; plane < CONFIG_FB_AU1200_DEVS; ++plane)
+	{
 		bpp = winbpp(win->w[plane].mode_winctrl1);
 		if (win->w[plane].xres == 0)
 			win->w[plane].xres = panel->Xres;
@@ -1639,17 +1656,17 @@ static int au1200fb_drv_probe(struct device *dev)
 			win->w[plane].yres = panel->Yres;
 
 		fbdev = &_au1200fb_devices[plane];
-		memset(fbdev, 0, sizeof(struct au1200fb_device));
+		memset((void *)fbdev, 0, sizeof(struct au1200fb_device));
 		fbdev->plane = plane;
 
 		/* Allocate the framebuffer to the maximum screen size */
 		fbdev->fb_len = (win->w[plane].xres * win->w[plane].yres * bpp) / 8;
 
-		fbdev->fb_mem = dma_alloc_noncoherent(dev,
-				PAGE_ALIGN(fbdev->fb_len),
+		fbdev->fb_mem = dma_alloc_noncoherent(dev, 
+				PAGE_ALIGN(fbdev->fb_len), 
 				&fbdev->fb_phys, GFP_KERNEL);
 		if (!fbdev->fb_mem) {
-			print_err("fail to allocate frambuffer (size: %dK))",
+			print_err("fail to allocate frambuffer (size: %dK))", 
 				  fbdev->fb_len / 1024);
 			return -ENOMEM;
 		}
@@ -1659,7 +1676,7 @@ static int au1200fb_drv_probe(struct device *dev)
 		 * since we'll be remapping normal memory.
 		 */
 		for (page = (unsigned long)fbdev->fb_phys;
-		     page < PAGE_ALIGN((unsigned long)fbdev->fb_phys +
+		     page < PAGE_ALIGN((unsigned long)fbdev->fb_phys + 
 			     fbdev->fb_len);
 		     page += PAGE_SIZE) {
 			SetPageReserved(pfn_to_page(page >> PAGE_SHIFT)); /* LCD DMA is NOT coherent on Au1200 */
@@ -1676,14 +1693,14 @@ static int au1200fb_drv_probe(struct device *dev)
 			print_err("cannot register new framebuffer");
 			goto failed;
 		}
-
+		
 		au1200fb_fb_set_par(&fbdev->fb_info);
 
 #if !defined(CONFIG_FRAMEBUFFER_CONSOLE) && defined(CONFIG_LOGO)
 		if (plane == 0)
 			if (fb_prepare_logo(&fbdev->fb_info, FB_ROTATE_UR)) {
 				/* Start display and show logo on boot */
-				fb_set_cmap(&fbdev->fb_info.cmap,
+				fb_set_cmap(&fbdev->fb_info.cmap, 
 						&fbdev->fb_info);
 
 				fb_show_logo(&fbdev->fb_info, FB_ROTATE_UR);
@@ -1693,7 +1710,7 @@ static int au1200fb_drv_probe(struct device *dev)
 
 	/* Now hook interrupt too */
 	if ((ret = request_irq(AU1200_LCD_INT, au1200fb_handle_irq,
-		 	  IRQF_DISABLED | IRQF_SHARED, "lcd", (void *)dev)) < 0) {
+		 	  SA_INTERRUPT | SA_SHIRQ, "lcd", (void *)dev)) < 0) {
 		print_err("fail to request interrupt line %d (err: %d)",
 			  AU1200_LCD_INT, ret);
 		goto failed;
@@ -1704,7 +1721,7 @@ static int au1200fb_drv_probe(struct device *dev)
 failed:
 	/* NOTE: This only does the current plane/window that failed; others are still active */
 	if (fbdev->fb_mem)
-		dma_free_noncoherent(dev, PAGE_ALIGN(fbdev->fb_len),
+		dma_free_noncoherent(dev, PAGE_ALIGN(fbdev->fb_len), 
 				fbdev->fb_mem, fbdev->fb_phys);
 	if (fbdev->fb_info.cmap.len != 0)
 		fb_dealloc_cmap(&fbdev->fb_info.cmap);
@@ -1715,7 +1732,7 @@ failed:
 	return ret;
 }
 
-static int au1200fb_drv_remove(struct device *dev)
+int au1200fb_drv_remove(struct device *dev)
 {
 	struct au1200fb_device *fbdev;
 	int plane;
@@ -1733,7 +1750,7 @@ static int au1200fb_drv_remove(struct device *dev)
 		/* Clean up all probe data */
 		unregister_framebuffer(&fbdev->fb_info);
 		if (fbdev->fb_mem)
-			dma_free_noncoherent(dev, PAGE_ALIGN(fbdev->fb_len),
+			dma_free_noncoherent(dev, PAGE_ALIGN(fbdev->fb_len), 
 					fbdev->fb_mem, fbdev->fb_phys);
 		if (fbdev->fb_info.cmap.len != 0)
 			fb_dealloc_cmap(&fbdev->fb_info.cmap);
@@ -1746,19 +1763,17 @@ static int au1200fb_drv_remove(struct device *dev)
 	return 0;
 }
 
-#ifdef CONFIG_PM
-static int au1200fb_drv_suspend(struct device *dev, u32 state, u32 level)
+int au1200fb_drv_suspend(struct device *dev, u32 state, u32 level)
 {
 	/* TODO */
 	return 0;
 }
 
-static int au1200fb_drv_resume(struct device *dev, u32 level)
+int au1200fb_drv_resume(struct device *dev, u32 level)
 {
 	/* TODO */
 	return 0;
 }
-#endif /* CONFIG_PM */
 
 static struct device_driver au1200fb_driver = {
 	.name		= "au1200-lcd",
@@ -1786,14 +1801,14 @@ static void au1200fb_setup(void)
 
 	if (options) {
 		while ((this_opt = strsep(&options,",")) != NULL) {
-			/* Panel option - can be panel name,
+			/* Panel option - can be panel name, 
 			 * "bs" for board-switch, or number/index */
 			if (!strncmp(this_opt, "panel:", 6)) {
 				int i;
 				long int li;
 				char *endptr;
 				this_opt += 6;
-				/* First check for index, which allows
+				/* First check for index, which allows 
 				 * to short circuit this mess */
 				li = simple_strtol(this_opt, &endptr, 0);
 				if (*endptr == '\0') {
@@ -1828,11 +1843,11 @@ static void au1200fb_setup(void)
 				print_warn("Unsupported option \"%s\"", this_opt);
 			}
 		}
-	}
+	} 
 }
 
 #ifdef CONFIG_PM
-static int au1200fb_pm_callback(au1xxx_power_dev_t *dev,
+int au1200fb_pm_callback(au1xxx_power_dev_t *dev, 
 		au1xxx_request_t request, void *data) {
 	int retval = -1;
 	unsigned int d = 0;
@@ -1865,26 +1880,30 @@ static int au1200fb_pm_callback(au1xxx_power_dev_t *dev,
 		else if(d<=90) brightness = 230;
 		else brightness = 255;
 		set_brightness(brightness);
-	} else if (request == AU1XXX_PM_GETSTATUS) {
+	}
+	else if (request == AU1XXX_PM_GETSTATUS) {
 		return dev->cur_state;
-	} else if (request == AU1XXX_PM_ACCESS) {
+	}
+	else if (request == AU1XXX_PM_ACCESS) {
 		if (dev->cur_state != SLEEP_STATE)
 			return retval;
 		else {
 			au1200_setpanel(panel);
 		}
-	} else if (request == AU1XXX_PM_IDLE) {
-	} else if (request == AU1XXX_PM_CLEANUP) {
+	}
+	else if (request == AU1XXX_PM_IDLE) {
+	}
+	else if (request == AU1XXX_PM_CLEANUP) {
 	}
 
-	return retval;
+	return retval; 
 }
 #endif
 
-static int __init au1200fb_init(void)
+int __init au1200fb_init(void)
 {
 	print_info("" DRIVER_DESC "");
-
+	
 	/* Setup driver with options */
 	au1200fb_setup();
 
@@ -1909,7 +1928,7 @@ static int __init au1200fb_init(void)
 	return driver_register(&au1200fb_driver);
 }
 
-static void __exit au1200fb_cleanup(void)
+void __exit au1200fb_cleanup(void)
 {
 	driver_unregister(&au1200fb_driver);
 }

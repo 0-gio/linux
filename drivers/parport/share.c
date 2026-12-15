@@ -1,4 +1,4 @@
-/*
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/parport/share.c#1 $
  * Parallel-port resource manager code.
  * 
  * Authors: David Campbell <campbell@tirian.che.curtin.edu.au>
@@ -17,6 +17,7 @@
 
 #undef PARPORT_DEBUG_SHARING		/* undef for production */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/string.h>
 #include <linux/threads.h>
@@ -31,7 +32,6 @@
 #include <linux/kmod.h>
 
 #include <linux/spinlock.h>
-#include <linux/mutex.h>
 #include <asm/irq.h>
 
 #undef PARPORT_PARANOID
@@ -50,7 +50,7 @@ static DEFINE_SPINLOCK(full_list_lock);
 
 static LIST_HEAD(drivers);
 
-static DEFINE_MUTEX(registration_lock);
+static DECLARE_MUTEX(registration_lock);
 
 /* What you can do to a port that's gone away.. */
 static void dead_write_lines (struct parport *p, unsigned char b){}
@@ -158,11 +158,11 @@ int parport_register_driver (struct parport_driver *drv)
 	if (list_empty(&portlist))
 		get_lowlevel_driver ();
 
-	mutex_lock(&registration_lock);
+	down(&registration_lock);
 	list_for_each_entry(port, &portlist, list)
 		drv->attach(port);
 	list_add(&drv->list, &drivers);
-	mutex_unlock(&registration_lock);
+	up(&registration_lock);
 
 	return 0;
 }
@@ -188,11 +188,11 @@ void parport_unregister_driver (struct parport_driver *drv)
 {
 	struct parport *port;
 
-	mutex_lock(&registration_lock);
+	down(&registration_lock);
 	list_del_init(&drv->list);
 	list_for_each_entry(port, &portlist, list)
 		drv->detach(port);
-	mutex_unlock(&registration_lock);
+	up(&registration_lock);
 }
 
 static void free_port (struct parport *port)
@@ -217,7 +217,7 @@ static void free_port (struct parport *port)
  *	parport_get_port - increment a port's reference count
  *	@port: the port
  *
- *	This ensures that a struct parport pointer remains valid
+ *	This ensure's that a struct parport pointer remains valid
  *	until the matching parport_put_port() call.
  **/
 
@@ -365,13 +365,8 @@ void parport_announce_port (struct parport *port)
 	parport_daisy_init(port);
 #endif
 
-	if (!port->dev)
-		printk(KERN_WARNING "%s: fix this legacy "
-				"no-device port driver!\n",
-				port->name);
-
 	parport_proc_register(port);
-	mutex_lock(&registration_lock);
+	down(&registration_lock);
 	spin_lock_irq(&parportlist_lock);
 	list_add_tail(&port->list, &portlist);
 	for (i = 1; i < 3; i++) {
@@ -388,7 +383,7 @@ void parport_announce_port (struct parport *port)
 		if (slave)
 			attach_driver_chain(slave);
 	}
-	mutex_unlock(&registration_lock);
+	up(&registration_lock);
 }
 
 /**
@@ -414,7 +409,7 @@ void parport_remove_port(struct parport *port)
 {
 	int i;
 
-	mutex_lock(&registration_lock);
+	down(&registration_lock);
 
 	/* Spread the word. */
 	detach_driver_chain (port);
@@ -441,7 +436,7 @@ void parport_remove_port(struct parport *port)
 	}
 	spin_unlock(&parportlist_lock);
 
-	mutex_unlock(&registration_lock);
+	up(&registration_lock);
 
 	parport_proc_unregister(port);
 
@@ -524,7 +519,7 @@ void parport_remove_port(struct parport *port)
 struct pardevice *
 parport_register_device(struct parport *port, const char *name,
 			int (*pf)(void *), void (*kf)(void *),
-			void (*irq_func)(void *), 
+			void (*irq_func)(int, void *, struct pt_regs *), 
 			int flags, void *handle)
 {
 	struct pardevice *tmp;
@@ -995,15 +990,6 @@ void parport_release(struct pardevice *dev)
 	}
 }
 
-irqreturn_t parport_irq_handler(int irq, void *dev_id)
-{
-	struct parport *port = dev_id;
-
-	parport_generic_irq(port);
-
-	return IRQ_HANDLED;
-}
-
 /* Exported symbols for modules. */
 
 EXPORT_SYMBOL(parport_claim);
@@ -1016,10 +1002,8 @@ EXPORT_SYMBOL(parport_register_driver);
 EXPORT_SYMBOL(parport_unregister_driver);
 EXPORT_SYMBOL(parport_register_device);
 EXPORT_SYMBOL(parport_unregister_device);
-EXPORT_SYMBOL(parport_get_port);
 EXPORT_SYMBOL(parport_put_port);
 EXPORT_SYMBOL(parport_find_number);
 EXPORT_SYMBOL(parport_find_base);
-EXPORT_SYMBOL(parport_irq_handler);
 
 MODULE_LICENSE("GPL");

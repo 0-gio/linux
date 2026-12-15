@@ -1,4 +1,5 @@
 /*
+ * lib/extable.c
  * Derived from arch/ppc/mm/extable.c and arch/i386/mm/extable.c.
  *
  * Copyright (C) 2004 Paul Mackerras, IBM Corp.
@@ -9,6 +10,7 @@
  * 2 of the License, or (at your option) any later version.
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/sort.h>
@@ -57,10 +59,10 @@ search_extable(const struct exception_table_entry *first,
 	while (first <= last) {
 		const struct exception_table_entry *mid;
 
-		mid = ((last - first) >> 1) + first;
+		mid = (last - first) / 2 + first;
 		/*
-		 * careful, the distance between value and insn
-		 * can be larger than MAX_LONG:
+		 * careful, the distance between entries can be
+		 * larger than 2GB:
 		 */
 		if (mid->insn < value)
 			first = mid + 1;

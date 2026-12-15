@@ -5,8 +5,10 @@
  * Copyright (c) 2004  Hirokazu Takata
  */
 
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/m32r/lib/delay.c#1 $ */
+
+#include <linux/config.h>
 #include <linux/param.h>
-#include <linux/module.h>
 #ifdef CONFIG_SMP
 #include <linux/sched.h>
 #include <asm/current.h>
@@ -122,4 +124,3 @@ void __ndelay(unsigned long nsecs)
 {
 	__const_udelay(nsecs * 0x00005);  /* 2**32 / 1000000000 (rounded up) */
 }
-EXPORT_SYMBOL(__ndelay);

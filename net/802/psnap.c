@@ -1,7 +1,7 @@
 /*
  *	SNAP data link layer. Derived from 802.2
  *
- *		Alan Cox <alan@lxorguk.ukuu.org.uk>,
+ *		Alan Cox <Alan.Cox@linux.org>,
  *		from the 802.2 layer by Greg Page.
  *		Merged in additions from Greg Page's psnap.c.
  *
@@ -20,7 +20,6 @@
 #include <linux/mm.h>
 #include <linux/in.h>
 #include <linux/init.h>
-#include <linux/rculist.h>
 
 static LIST_HEAD(snap_list);
 static DEFINE_SPINLOCK(snap_lock);
@@ -31,9 +30,11 @@ static struct llc_sap *snap_sap;
  */
 static struct datalink_proto *find_snap_client(unsigned char *desc)
 {
+	struct list_head *entry;
 	struct datalink_proto *proto = NULL, *p;
 
-	list_for_each_entry_rcu(p, &snap_list, node) {
+	list_for_each_rcu(entry, &snap_list) {
+		p = list_entry(entry, struct datalink_proto, node);
 		if (!memcmp(p->type, desc, 5)) {
 			proto = p;
 			break;
@@ -54,28 +55,21 @@ static int snap_rcv(struct sk_buff *skb, struct net_device *dev,
 		.type = __constant_htons(ETH_P_SNAP),
 	};
 
-	if (unlikely(!pskb_may_pull(skb, 5)))
-		goto drop;
-
 	rcu_read_lock();
-	proto = find_snap_client(skb_transport_header(skb));
+	proto = find_snap_client(skb->h.raw);
 	if (proto) {
 		/* Pass the frame on. */
-		skb->transport_header += 5;
-		skb_pull_rcsum(skb, 5);
+		skb->h.raw  += 5;
+		skb_pull(skb, 5);
 		rc = proto->rcvfunc(skb, dev, &snap_packet_type, orig_dev);
+	} else {
+		skb->sk = NULL;
+		kfree_skb(skb);
+		rc = 1;
 	}
+
 	rcu_read_unlock();
-
-	if (unlikely(!proto))
-		goto drop;
-
-out:
 	return rc;
-
-drop:
-	kfree_skb(skb);
-	goto out;
 }
 
 /*
@@ -123,7 +117,7 @@ module_exit(snap_exit);
  */
 struct datalink_proto *register_snap_client(unsigned char *desc,
 					    int (*rcvfunc)(struct sk_buff *,
-							   struct net_device *,
+						    	   struct net_device *,
 							   struct packet_type *,
 							   struct net_device *))
 {

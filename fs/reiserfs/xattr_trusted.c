@@ -1,11 +1,12 @@
 #include <linux/reiserfs_fs.h>
-#include <linux/capability.h>
 #include <linux/errno.h>
 #include <linux/fs.h>
 #include <linux/pagemap.h>
 #include <linux/xattr.h>
 #include <linux/reiserfs_xattr.h>
 #include <asm/uaccess.h>
+
+#define XATTR_TRUSTED_PREFIX "trusted."
 
 static int
 trusted_get(struct inode *inode, const char *name, void *buffer, size_t size)

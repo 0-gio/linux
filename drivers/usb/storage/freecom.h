@@ -1,5 +1,7 @@
 /* Driver for Freecom USB/IDE adaptor
  *
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/usb/storage/freecom.h#1 $
+ *
  * Freecom v0.1:
  *
  * First release

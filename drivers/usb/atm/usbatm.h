@@ -24,31 +24,26 @@
 #ifndef	_USBATM_H_
 #define	_USBATM_H_
 
-#include <linux/atm.h>
-#include <linux/atmdev.h>
-#include <linux/completion.h>
-#include <linux/device.h>
-#include <linux/kernel.h>
-#include <linux/kref.h>
-#include <linux/list.h>
-#include <linux/stringify.h>
-#include <linux/usb.h>
-#include <linux/mutex.h>
+#include <linux/config.h>
 
 /*
 #define VERBOSE_DEBUG
 */
 
+#include <asm/semaphore.h>
+#include <linux/atm.h>
+#include <linux/atmdev.h>
+#include <linux/completion.h>
+#include <linux/device.h>
+#include <linux/kref.h>
+#include <linux/list.h>
+#include <linux/stringify.h>
+#include <linux/usb.h>
+
 #ifdef DEBUG
-#define UDSL_ASSERT(instance, x)	BUG_ON(!(x))
+#define UDSL_ASSERT(x)	BUG_ON(!(x))
 #else
-#define UDSL_ASSERT(instance, x)					\
-	do {	\
-		if (!(x))						\
-			dev_warn(&(instance)->usb_intf->dev,		\
-				 "failed assertion '%s' at line %d",	\
-				 __stringify(x), __LINE__);		\
-	} while(0)
+#define UDSL_ASSERT(x)	do { if (!(x)) warn("failed assertion '%s' at line %d", __stringify(x), __LINE__); } while(0)
 #endif
 
 #define usb_err(instance, format, arg...)	\
@@ -57,13 +52,8 @@
 	dev_info(&(instance)->usb_intf->dev , format , ## arg)
 #define usb_warn(instance, format, arg...)	\
 	dev_warn(&(instance)->usb_intf->dev , format , ## arg)
-#ifdef DEBUG
 #define usb_dbg(instance, format, arg...)	\
-        dev_printk(KERN_DEBUG , &(instance)->usb_intf->dev , format , ## arg)
-#else
-#define usb_dbg(instance, format, arg...)	\
-	do {} while (0)
-#endif
+	dev_dbg(&(instance)->usb_intf->dev , format , ## arg)
 
 /* FIXME: move to dev_* once ATM is driver model aware */
 #define atm_printk(level, instance, format, arg...)	\
@@ -79,22 +69,10 @@
 #ifdef DEBUG
 #define atm_dbg(instance, format, arg...)	\
 	atm_printk(KERN_DEBUG, instance , format , ## arg)
-#define atm_rldbg(instance, format, arg...)	\
-	if (printk_ratelimit())				\
-		atm_printk(KERN_DEBUG, instance , format , ## arg)
 #else
 #define atm_dbg(instance, format, arg...)	\
 	do {} while (0)
-#define atm_rldbg(instance, format, arg...)	\
-	do {} while (0)
 #endif
-
-
-/* flags, set by mini-driver in bind() */
-
-#define UDSL_SKIP_HEAVY_INIT	(1<<0)
-#define UDSL_USE_ISOC		(1<<1)
-#define UDSL_IGNORE_EILSEQ	(1<<2)
 
 
 /* mini driver */
@@ -108,11 +86,16 @@ struct usbatm_data;
 */
 
 struct usbatm_driver {
+	struct module *owner;
+
 	const char *driver_name;
 
-	/* init device ... can sleep, or cause probe() failure */
+	/*
+	*  init device ... can sleep, or cause probe() failure.  Drivers with a heavy_init
+	*  method can avoid having it called by setting need_heavy_init to zero.
+	*/
         int (*bind) (struct usbatm_data *, struct usb_interface *,
-		     const struct usb_device_id *id);
+		     const struct usb_device_id *id, int *need_heavy_init);
 
 	/* additional device initialization that is too slow to be done in probe() */
         int (*heavy_init) (struct usbatm_data *, struct usb_interface *);
@@ -126,9 +109,8 @@ struct usbatm_driver {
 	/* cleanup ATM device ... can sleep, but can't fail */
 	void (*atm_stop) (struct usbatm_data *, struct atm_dev *);
 
-        int bulk_in;	/* bulk rx endpoint */
-        int isoc_in;	/* isochronous rx endpoint */
-        int bulk_out;	/* bulk tx endpoint */
+        int in;		/* rx endpoint */
+        int out;	/* tx endpoint */
 
 	unsigned rx_padding;
 	unsigned tx_padding;
@@ -143,7 +125,6 @@ struct usbatm_channel {
 	int endpoint;			/* usb pipe */
 	unsigned int stride;		/* ATM cell size + padding */
 	unsigned int buf_size;		/* urb buffer size */
-	unsigned int packet_size;	/* endpoint maxpacket */
 	spinlock_t lock;
 	struct list_head list;
 	struct tasklet_struct tasklet;
@@ -162,7 +143,6 @@ struct usbatm_data {
 	struct usbatm_driver *driver;
 	void *driver_data;
 	char driver_name[16];
-	unsigned int flags; /* set by mini-driver in bind() */
 
 	/* USB device */
 	struct usb_device *usb_dev;
@@ -177,11 +157,10 @@ struct usbatm_data {
         ********************************/
 
 	struct kref refcount;
-	struct mutex serialize;
-	int disconnected;
+	struct semaphore serialize;
 
 	/* heavy init */
-	struct task_struct *thread;
+	int thread_pid;
 	struct completion thread_started;
 	struct completion thread_exited;
 
@@ -192,14 +171,7 @@ struct usbatm_data {
 	struct usbatm_channel tx_channel;
 
 	struct sk_buff_head sndqueue;
-	struct sk_buff *current_skb;	/* being emptied */
-
-	struct usbatm_vcc_data *cached_vcc;
-	int cached_vci;
-	short cached_vpi;
-
-	unsigned char *cell_buf;	/* holds partial rx cell */
-	unsigned int buf_usage;
+	struct sk_buff *current_skb;			/* being emptied */
 
 	struct urb *urbs[0];
 };

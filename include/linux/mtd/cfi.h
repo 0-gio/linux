@@ -1,18 +1,19 @@
 
 /* Common Flash Interface structures
  * See http://support.intel.com/design/flash/technote/index.htm
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/mtd/cfi.h#1 $
  */
 
 #ifndef __MTD_CFI_H__
 #define __MTD_CFI_H__
 
+#include <linux/config.h>
 #include <linux/delay.h>
 #include <linux/types.h>
 #include <linux/interrupt.h>
 #include <linux/mtd/flashchip.h>
 #include <linux/mtd/map.h>
 #include <linux/mtd/cfi_endian.h>
-#include <linux/mtd/xip.h>
 
 #ifdef CONFIG_MTD_CFI_I1
 #define cfi_interleave(cfi) 1
@@ -57,15 +58,6 @@
 #define cfi_interleave_is_8(cfi) (0)
 #endif
 
-#ifndef cfi_interleave
-#warning No CONFIG_MTD_CFI_Ix selected. No NOR chip support can work.
-static inline int cfi_interleave(void *cfi)
-{
-	BUG();
-	return 0;
-}
-#endif
-
 static inline int cfi_interleave_supported(int i)
 {
 	switch (i) {
@@ -97,18 +89,6 @@ static inline int cfi_interleave_supported(int i)
 #define CFI_DEVICETYPE_X16 (16 / 8)
 #define CFI_DEVICETYPE_X32 (32 / 8)
 #define CFI_DEVICETYPE_X64 (64 / 8)
-
-
-/* Device Interface Code Assignments from the "Common Flash Memory Interface
- * Publication 100" dated December 1, 2001.
- */
-#define CFI_INTERFACE_X8_ASYNC		0x0000
-#define CFI_INTERFACE_X16_ASYNC		0x0001
-#define CFI_INTERFACE_X8_BY_X16_ASYNC	0x0002
-#define CFI_INTERFACE_X32_ASYNC		0x0003
-#define CFI_INTERFACE_X16_BY_X32_ASYNC	0x0005
-#define CFI_INTERFACE_NOT_ALLOWED	0xffff
-
 
 /* NB: We keep these structures in memory in HOST byteorder, except
  * where individually noted.
@@ -220,18 +200,6 @@ struct cfi_pri_amdstd {
 	uint8_t  TopBottom;
 } __attribute__((packed));
 
-/* Vendor-Specific PRI for Atmel chips (command set 0x0002) */
-
-struct cfi_pri_atmel {
-	uint8_t pri[3];
-	uint8_t MajorVersion;
-	uint8_t MinorVersion;
-	uint8_t Features;
-	uint8_t BottomBoot;
-	uint8_t BurstMode;
-	uint8_t PageMode;
-} __attribute__((packed));
-
 struct cfi_pri_query {
 	uint8_t  NumFields;
 	uint32_t ProtField[1]; /* Not host ordered */
@@ -282,26 +250,9 @@ struct cfi_private {
 /*
  * Returns the command address according to the given geometry.
  */
-static inline uint32_t cfi_build_cmd_addr(uint32_t cmd_ofs,
-				struct map_info *map, struct cfi_private *cfi)
+static inline uint32_t cfi_build_cmd_addr(uint32_t cmd_ofs, int interleave, int type)
 {
-	unsigned bankwidth = map_bankwidth(map);
-	unsigned interleave = cfi_interleave(cfi);
-	unsigned type = cfi->device_type;
-	uint32_t addr;
-	
-	addr = (cmd_ofs * type) * interleave;
-
-	/* Modify the unlock address if we are in compatiblity mode.
-	 * For 16bit devices on 8 bit busses
-	 * and 32bit devices on 16 bit busses
-	 * set the low bit of the alternating bit sequence of the address.
-	 */
-	if (((type * interleave) > bankwidth) && ((uint8_t)cmd_ofs == 0xaa))
-		addr |= (type >> 1)*interleave;
-
-	/*--- printk("[%s], addr=%#x, cmd_ofs=%#x, type=%#x, interleave=%#x \n", __FUNCTION__, addr, cmd_ofs, type, interleave); ---*/
-	return  addr ;
+	return (cmd_ofs * type) * interleave;
 }
 
 /*
@@ -447,21 +398,21 @@ static inline uint32_t cfi_send_gen_cmd(u_char cmd, uint32_t cmd_addr, uint32_t 
 				int type, map_word *prev_val)
 {
 	map_word val;
-	uint32_t addr = base + cfi_build_cmd_addr(cmd_addr, map, cfi);
+	uint32_t addr = base + cfi_build_cmd_addr(cmd_addr, cfi_interleave(cfi), type);
+
 	val = cfi_build_cmd(cmd, map, cfi);
 
 	if (prev_val)
-		*prev_val = map_cmd_read(map, addr);
+		*prev_val = map_read(map, addr);
 
-	/*--- printk("[%s], addr=%#x, val=%#x map_cmd_write %pF\n", __FUNCTION__, addr, val, map->cmd_write); ---*/
-	map_cmd_write(map, val, addr);
+	map_write(map, val, addr);
 
 	return addr - base;
 }
 
 static inline uint8_t cfi_read_query(struct map_info *map, uint32_t addr)
 {
-	map_word val = map_cmd_read(map, addr);
+	map_word val = map_read(map, addr);
 
 	if (map_bankwidth_is_1(map)) {
 		return val.x[0];
@@ -477,7 +428,7 @@ static inline uint8_t cfi_read_query(struct map_info *map, uint32_t addr)
 
 static inline uint16_t cfi_read_query16(struct map_info *map, uint32_t addr)
 {
-	map_word val = map_cmd_read(map, addr);
+	map_word val = map_read(map, addr);
 
 	if (map_bankwidth_is_1(map)) {
 		return val.x[0] & 0xff;
@@ -501,13 +452,6 @@ static inline void cfi_udelay(int us)
 	}
 }
 
-int __xipram cfi_qry_present(struct map_info *map, __u32 base,
-			     struct cfi_private *cfi);
-int __xipram cfi_qry_mode_on(uint32_t base, struct map_info *map,
-			     struct cfi_private *cfi);
-void __xipram cfi_qry_mode_off(uint32_t base, struct map_info *map,
-			       struct cfi_private *cfi);
-
 struct cfi_extquery *cfi_read_pri(struct map_info *map, uint16_t adr, uint16_t size,
 			     const char* name);
 struct cfi_fixup {
@@ -521,7 +465,6 @@ struct cfi_fixup {
 #define CFI_ID_ANY  0xffff
 
 #define CFI_MFR_AMD 0x0001
-#define CFI_MFR_ATMEL 0x001F
 #define CFI_MFR_ST  0x0020 	/* STMicroelectronics */
 
 void cfi_fixup(struct mtd_info *mtd, struct cfi_fixup* fixups);
@@ -534,4 +477,3 @@ int cfi_varsize_frob(struct mtd_info *mtd, varsize_frob_t frob,
 
 
 #endif /* __MTD_CFI_H__ */
-

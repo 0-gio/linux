@@ -1,3 +1,4 @@
+#include <linux/config.h>
 
 #if __LINUX_ARM_ARCH__ >= 6 && defined(CONFIG_CPU_32v6K)
 	.macro	bitop, instr
@@ -47,7 +48,7 @@
  * @store: store instruction
  *
  * Note: we can trivially conditionalise the store instruction
- * to avoid dirtying the data cache.
+ * to avoid dirting the data cache.
  */
 	.macro	testop, instr, store
 	add	r1, r1, r0, lsr #3

@@ -20,6 +20,8 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/sound/oss/msnd.c#1 $
+ *
  ********************************************************************/
 
 #include <linux/module.h>
@@ -45,7 +47,7 @@
 static multisound_dev_t		*devs[MSND_MAX_DEVS];
 static int			num_devs;
 
-int msnd_register(multisound_dev_t *dev)
+int __init msnd_register(multisound_dev_t *dev)
 {
 	int i;
 
@@ -93,8 +95,10 @@ void msnd_fifo_init(msnd_fifo *f)
 
 void msnd_fifo_free(msnd_fifo *f)
 {
-	vfree(f->data);
-	f->data = NULL;
+	if (f->data) {
+		vfree(f->data);
+		f->data = NULL;
+	}
 }
 
 int msnd_fifo_alloc(msnd_fifo *f, size_t n)

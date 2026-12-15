@@ -15,7 +15,6 @@
  * binaries.
  */
 #include <linux/compiler.h>
-#include <linux/compat.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/mm.h>
@@ -37,16 +36,60 @@
 #include <asm/uaccess.h>
 #include <asm/bootinfo.h>
 
+int ptrace_getregs (struct task_struct *child, __s64 __user *data);
+int ptrace_setregs (struct task_struct *child, __s64 __user *data);
+
+int ptrace_getfpregs (struct task_struct *child, __u32 __user *data);
+int ptrace_setfpregs (struct task_struct *child, __u32 __user *data);
+
 /*
  * Tracing a 32-bit process with a 64-bit strace and vice versa will not
  * work.  I don't know how to fix this.
  */
-long compat_arch_ptrace(struct task_struct *child, compat_long_t request,
-			compat_ulong_t caddr, compat_ulong_t cdata)
+asmlinkage int sys32_ptrace(int request, int pid, int addr, int data)
 {
-	int addr = caddr;
-	int data = cdata;
+	struct task_struct *child;
 	int ret;
+
+#if 0
+	printk("ptrace(r=%d,pid=%d,addr=%08lx,data=%08lx)\n",
+	       (int) request, (int) pid, (unsigned long) addr,
+	       (unsigned long) data);
+#endif
+	lock_kernel();
+	ret = -EPERM;
+	if (request == PTRACE_TRACEME) {
+		/* are we already being traced? */
+		if (current->ptrace & PT_PTRACED)
+			goto out;
+		if ((ret = security_ptrace(current->parent, current)))
+			goto out;
+		/* set the ptrace bit in the process flags. */
+		current->ptrace |= PT_PTRACED;
+		ret = 0;
+		goto out;
+	}
+	ret = -ESRCH;
+	read_lock(&tasklist_lock);
+	child = find_task_by_pid(pid);
+	if (child)
+		get_task_struct(child);
+	read_unlock(&tasklist_lock);
+	if (!child)
+		goto out;
+
+	ret = -EPERM;
+	if (pid == 1)		/* you may not mess with init */
+		goto out_tsk;
+
+	if (request == PTRACE_ATTACH) {
+		ret = ptrace_attach(child);
+		goto out_tsk;
+	}
+
+	ret = ptrace_check_attach(child, request == PTRACE_KILL);
+	if (ret < 0)
+		goto out_tsk;
 
 	switch (request) {
 	/* when I and D space are separate, these will need to be fixed. */
@@ -59,7 +102,7 @@ long compat_arch_ptrace(struct task_struct *child, compat_long_t request,
 		ret = -EIO;
 		if (copied != sizeof(tmp))
 			break;
-		ret = put_user(tmp, (unsigned int __user *) (unsigned long) data);
+		ret = put_user(tmp, (unsigned int *) (unsigned long) data);
 		break;
 	}
 
@@ -97,7 +140,8 @@ long compat_arch_ptrace(struct task_struct *child, compat_long_t request,
 		struct pt_regs *regs;
 		unsigned int tmp;
 
-		regs = task_pt_regs(child);
+		regs = (struct pt_regs *) ((unsigned long) child->thread_info +
+		       THREAD_SIZE - 32 - sizeof(struct pt_regs));
 		ret = 0;  /* Default return value. */
 
 		switch (addr) {
@@ -137,28 +181,18 @@ long compat_arch_ptrace(struct task_struct *child, compat_long_t request,
 			tmp = regs->lo;
 			break;
 		case FPC_CSR:
-			tmp = child->thread.fpu.fcr31;
+			if (cpu_has_fpu)
+				tmp = child->thread.fpu.hard.fcr31;
+			else
+				tmp = child->thread.fpu.soft.fcr31;
 			break;
 		case FPC_EIR: {	/* implementation / version register */
 			unsigned int flags;
-#ifdef CONFIG_MIPS_MT_SMTC
-			unsigned int irqflags;
-			unsigned int mtflags;
-#endif /* CONFIG_MIPS_MT_SMTC */
+
+			if (!cpu_has_fpu)
+				break;
 
 			preempt_disable();
-			if (!cpu_has_fpu) {
-				preempt_enable();
-				tmp = 0;
-				break;
-			}
-
-#ifdef CONFIG_MIPS_MT_SMTC
-			/* Read-modify-write of Status must be atomic */
-			local_irq_save(irqflags);
-			mtflags = dmt();
-#endif /* CONFIG_MIPS_MT_SMTC */
-
 			if (cpu_has_mipsmt) {
 				unsigned int vpflags = dvpe();
 				flags = read_c0_status();
@@ -172,39 +206,32 @@ long compat_arch_ptrace(struct task_struct *child, compat_long_t request,
 				__asm__ __volatile__("cfc1\t%0,$0": "=r" (tmp));
 				write_c0_status(flags);
 			}
-#ifdef CONFIG_MIPS_MT_SMTC
-			emt(mtflags);
-			local_irq_restore(irqflags);
-#endif /* CONFIG_MIPS_MT_SMTC */
 			preempt_enable();
 			break;
 		}
-		case DSP_BASE ... DSP_BASE + 5: {
-			dspreg_t *dregs;
-
+		case DSP_BASE ... DSP_BASE + 5:
 			if (!cpu_has_dsp) {
 				tmp = 0;
 				ret = -EIO;
-				goto out;
+				goto out_tsk;
 			}
-			dregs = __get_dsp_regs(child);
+			dspreg_t *dregs = __get_dsp_regs(child);
 			tmp = (unsigned long) (dregs[addr - DSP_BASE]);
 			break;
-		}
 		case DSP_CONTROL:
 			if (!cpu_has_dsp) {
 				tmp = 0;
 				ret = -EIO;
-				goto out;
+				goto out_tsk;
 			}
 			tmp = child->thread.dsp.dspcontrol;
 			break;
 		default:
 			tmp = 0;
 			ret = -EIO;
-			goto out;
+			goto out_tsk;
 		}
-		ret = put_user(tmp, (unsigned __user *) (unsigned long) data);
+		ret = put_user(tmp, (unsigned *) (unsigned long) data);
 		break;
 	}
 
@@ -246,7 +273,8 @@ long compat_arch_ptrace(struct task_struct *child, compat_long_t request,
 	case PTRACE_POKEUSR: {
 		struct pt_regs *regs;
 		ret = 0;
-		regs = task_pt_regs(child);
+		regs = (struct pt_regs *) ((unsigned long) child->thread_info +
+		       THREAD_SIZE - 32 - sizeof(struct pt_regs));
 
 		switch (addr) {
 		case 0 ... 31:
@@ -257,9 +285,9 @@ long compat_arch_ptrace(struct task_struct *child, compat_long_t request,
 
 			if (!tsk_used_math(child)) {
 				/* FP not yet used  */
-				memset(&child->thread.fpu, ~0,
-				       sizeof(child->thread.fpu));
-				child->thread.fpu.fcr31 = 0;
+				memset(&child->thread.fpu.hard, ~0,
+				       sizeof(child->thread.fpu.hard));
+				child->thread.fpu.hard.fcr31 = 0;
 			}
 			/*
 			 * The odd registers are actually the high order bits
@@ -287,20 +315,20 @@ long compat_arch_ptrace(struct task_struct *child, compat_long_t request,
 			regs->lo = data;
 			break;
 		case FPC_CSR:
-			child->thread.fpu.fcr31 = data;
+			if (cpu_has_fpu)
+				child->thread.fpu.hard.fcr31 = data;
+			else
+				child->thread.fpu.soft.fcr31 = data;
 			break;
-		case DSP_BASE ... DSP_BASE + 5: {
-			dspreg_t *dregs;
-
+		case DSP_BASE ... DSP_BASE + 5:
 			if (!cpu_has_dsp) {
 				ret = -EIO;
 				break;
 			}
 
-			dregs = __get_dsp_regs(child);
+			dspreg_t *dregs = __get_dsp_regs(child);
 			dregs[addr - DSP_BASE] = data;
 			break;
-		}
 		case DSP_CONTROL:
 			if (!cpu_has_dsp) {
 				ret = -EIO;
@@ -317,19 +345,19 @@ long compat_arch_ptrace(struct task_struct *child, compat_long_t request,
 		}
 
 	case PTRACE_GETREGS:
-		ret = ptrace_getregs(child, (__s64 __user *) (__u64) data);
+		ret = ptrace_getregs (child, (__u64 __user *) (__u64) data);
 		break;
 
 	case PTRACE_SETREGS:
-		ret = ptrace_setregs(child, (__s64 __user *) (__u64) data);
+		ret = ptrace_setregs (child, (__u64 __user *) (__u64) data);
 		break;
 
 	case PTRACE_GETFPREGS:
-		ret = ptrace_getfpregs(child, (__u32 __user *) (__u64) data);
+		ret = ptrace_getfpregs (child, (__u32 __user *) (__u64) data);
 		break;
 
 	case PTRACE_SETFPREGS:
-		ret = ptrace_setfpregs(child, (__u32 __user *) (__u64) data);
+		ret = ptrace_setfpregs (child, (__u32 __user *) (__u64) data);
 		break;
 
 	case PTRACE_SYSCALL: /* continue and stop at next (return from) syscall */
@@ -363,7 +391,7 @@ long compat_arch_ptrace(struct task_struct *child, compat_long_t request,
 		break;
 
 	case PTRACE_GET_THREAD_AREA:
-		ret = put_user(task_thread_info(child)->tp_value,
+		ret = put_user(child->thread_info->tp_value,
 				(unsigned int __user *) (unsigned long) data);
 		break;
 
@@ -377,24 +405,18 @@ long compat_arch_ptrace(struct task_struct *child, compat_long_t request,
 		break;
 
 	case PTRACE_GET_THREAD_AREA_3264:
-		ret = put_user(task_thread_info(child)->tp_value,
+		ret = put_user(child->thread_info->tp_value,
 				(unsigned long __user *) (unsigned long) data);
-		break;
-
-	case PTRACE_GET_WATCH_REGS:
-		ret = ptrace_get_watch_regs(child,
-			(struct pt_watch_regs __user *) (unsigned long) addr);
-		break;
-
-	case PTRACE_SET_WATCH_REGS:
-		ret = ptrace_set_watch_regs(child,
-			(struct pt_watch_regs __user *) (unsigned long) addr);
 		break;
 
 	default:
 		ret = ptrace_request(child, request, addr, data);
 		break;
 	}
+
+out_tsk:
+	put_task_struct(child);
 out:
+	unlock_kernel();
 	return ret;
 }

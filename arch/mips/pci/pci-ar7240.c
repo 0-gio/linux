@@ -4,8 +4,6 @@
 #include <linux/pci.h>
 #include <linux/cpumask.h>
 #include <linux/delay.h>
-#include <linux/interrupt.h>
-#include <linux/irq.h>
 
 #include <asm/delay.h>
 
@@ -118,8 +116,8 @@ ar7240_pci_irq_init(int irq_base)
 	for (i = irq_base; i < irq_base + AR7240_PCI_IRQ_COUNT; i++) {
 		irq_desc[i].status = IRQ_DISABLED;
 		irq_desc[i].action = NULL;
-		irq_desc[i].depth  = 1;
-		irq_desc[i].chip   = &ar7240_pci_irq_controller;
+		irq_desc[i].depth = 1;
+		irq_desc[i].handler = &ar7240_pci_irq_controller;
 	}
 }
 
@@ -129,15 +127,15 @@ ar7240_pci_irq_init(int irq_base)
 
 #ifdef CONFIG_PERICOM
 static struct resource ar7240_io_resource1 = {
-	.name = "PCI IO space",
-	.flags = IORESOURCE_IO | IORESOURCE_DISABLED
+	"PCI IO space",
+	0x00, 0x00,
+	IORESOURCE_IO | IORESOURCE_DISABLED
 };
 
 static struct resource ar7240_io_resource2 = {
-	.name = "PCI IO space",
-	.start = 0x01, 
-    .end = 0x01,
-	.flags = IORESOURCE_IO | IORESOURCE_DISABLED
+	"PCI IO space",
+	0x01, 0x01,
+	IORESOURCE_IO | IORESOURCE_DISABLED
 };
 
 #define AR7240_PCI_MEM_BASE_1	(AR7240_PCI_MEM_BASE)
@@ -145,17 +143,17 @@ static struct resource ar7240_io_resource2 = {
 #define AR7240_PCI_MEM_SIZE	(1 << 20)
 
 static struct resource ar7240_mem_resource1 = {
-	.name = "PCI memory space",
-	.start = AR7240_PCI_MEM_BASE_1,
-	.end = AR7240_PCI_MEM_BASE_1 + AR7240_PCI_MEM_SIZE,
-	.end = gs = IORESOURCE_MEM
+	"PCI memory space",
+	AR7240_PCI_MEM_BASE_1,
+	AR7240_PCI_MEM_BASE_1 + AR7240_PCI_MEM_SIZE,
+	IORESOURCE_MEM
 };
 
 static struct resource ar7240_mem_resource2 = {
-	.name = "PCI memory space",
-	.start = AR7240_PCI_MEM_BASE_2,
-	.end = AR7240_PCI_MEM_BASE_2 + AR7240_PCI_MEM_SIZE,
-	.flags = IORESOURCE_MEM
+	"PCI memory space",
+	AR7240_PCI_MEM_BASE_2,
+	AR7240_PCI_MEM_BASE_2 + AR7240_PCI_MEM_SIZE,
+	IORESOURCE_MEM
 };
 
 extern struct pci_ops ar7240_pci_ops;
@@ -173,17 +171,17 @@ static struct pci_controller ar7240_pci_controller2 = {
 };
 #else
 static struct resource ar7240_io_resource = {
-	.name = "PCI IO space",
-	.start = 0x0000,
-	.end = 0,
-	.flags = IORESOURCE_IO
+	"PCI IO space",
+	0x0000,
+	0,
+	IORESOURCE_IO
 };
 
 static struct resource ar7240_mem_resource = {
-	.name = "PCI memory space",
-	.start = AR7240_PCI_MEM_BASE,
-	.end = AR7240_PCI_MEM_BASE + AR7240_PCI_WINDOW - 1,
-	.flags = IORESOURCE_MEM
+	"PCI memory space",
+	AR7240_PCI_MEM_BASE,
+	AR7240_PCI_MEM_BASE + AR7240_PCI_WINDOW - 1,
+	IORESOURCE_MEM
 };
 
 extern struct pci_ops ar7240_pci_ops;
@@ -251,7 +249,7 @@ static int __init ar7240_pcibios_init(void)
 		printk("***** Warning *****: PCIe WLAN H/W not found !!!\n");
 		return 0;
 	}
-        if ((is_ar7241() || is_ar7242()))
+	if ((ar7240_reg_rd(AR7240_REV_ID) & AR7240_REV_ID_MASK) == AR7241_REV_1_0)
 		ar7240_reg_wr(AR7240_PCI_LCL_APP, (ar7240_reg_rd(AR7240_PCI_LCL_APP) | (0x1 << 16)));
 
 #ifdef CONFIG_PERICOM
@@ -311,14 +309,17 @@ static int __init ar7240_pcibios_init(void)
 #endif
 
 #ifdef CONFIG_PERICOM
-#define ar7240_udelay(us) do {						\
-	extern uint32_t ar7240_cpu_freq;				\
-	volatile register int N = (ar7240_cpu_freq / 1000000) * (us);	\
-	while (--N > 0);						\
-} while(0)
-
-	/* For Pericom -> Merlin link availability */
-	ar7240_udelay(600);
+	/*
+	 * The writes to the pci_command register that follow this for-loop
+	 * result int a panic/die for some unknown reason. This for-loop
+	 * prevents that crash. Having this as a hack/WAR temporarily until
+	 * we root cause the issue.
+	 */
+	for (cmd = 0; cmd < 100; cmd ++) {
+		printk("%s(%d) - pci local reset 0x%x\n", __func__,
+			__LINE__, ar7240_reg_rd(AR7240_PCI_LCL_RESET));
+		udelay(10);
+	}
 
 	cmd =	PCI_COMMAND_MEMORY |
 		PCI_COMMAND_MASTER |

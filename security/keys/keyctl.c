@@ -16,35 +16,9 @@
 #include <linux/syscalls.h>
 #include <linux/keyctl.h>
 #include <linux/fs.h>
-#include <linux/capability.h>
-#include <linux/string.h>
 #include <linux/err.h>
-#include <linux/vmalloc.h>
-#include <linux/security.h>
 #include <asm/uaccess.h>
 #include "internal.h"
-
-static int key_get_type_from_user(char *type,
-				  const char __user *_type,
-				  unsigned len)
-{
-	int ret;
-
-	ret = strncpy_from_user(type, _type, len);
-
-	if (ret < 0)
-		return -EFAULT;
-
-	if (ret == 0 || ret >= len)
-		return -EINVAL;
-
-	if (type[0] == '.')
-		return -EPERM;
-
-	type[len - 1] = '\0';
-
-	return 0;
-}
 
 /*****************************************************************************/
 /*
@@ -54,48 +28,57 @@ static int key_get_type_from_user(char *type,
  * - returns the new key's serial number
  * - implements add_key()
  */
-SYSCALL_DEFINE5(add_key, const char __user *, _type,
-		const char __user *, _description,
-		const void __user *, _payload,
-		size_t, plen,
-		key_serial_t, ringid)
+asmlinkage long sys_add_key(const char __user *_type,
+			    const char __user *_description,
+			    const void __user *_payload,
+			    size_t plen,
+			    key_serial_t ringid)
 {
 	key_ref_t keyring_ref, key_ref;
 	char type[32], *description;
 	void *payload;
-	long ret;
-	bool vm;
+	long dlen, ret;
 
 	ret = -EINVAL;
-	if (plen > 1024 * 1024 - 1)
+	if (plen > 32767)
 		goto error;
 
 	/* draw all the data into kernel space */
-	ret = key_get_type_from_user(type, _type, sizeof(type));
+	ret = strncpy_from_user(type, _type, sizeof(type) - 1);
 	if (ret < 0)
 		goto error;
+	type[31] = '\0';
 
-	description = strndup_user(_description, PAGE_SIZE);
-	if (IS_ERR(description)) {
-		ret = PTR_ERR(description);
+	ret = -EPERM;
+	if (type[0] == '.')
 		goto error;
-	}
+
+	ret = -EFAULT;
+	dlen = strnlen_user(_description, PAGE_SIZE - 1);
+	if (dlen <= 0)
+		goto error;
+
+	ret = -EINVAL;
+	if (dlen > PAGE_SIZE - 1)
+		goto error;
+
+	ret = -ENOMEM;
+	description = kmalloc(dlen + 1, GFP_KERNEL);
+	if (!description)
+		goto error;
+
+	ret = -EFAULT;
+	if (copy_from_user(description, _description, dlen + 1) != 0)
+		goto error2;
 
 	/* pull the payload in if one was supplied */
 	payload = NULL;
 
-	vm = false;
 	if (_payload) {
 		ret = -ENOMEM;
 		payload = kmalloc(plen, GFP_KERNEL);
-		if (!payload) {
-			if (plen <= PAGE_SIZE)
-				goto error2;
-			vm = true;
-			payload = vmalloc(plen);
-			if (!payload)
-				goto error2;
-		}
+		if (!payload)
+			goto error2;
 
 		ret = -EFAULT;
 		if (copy_from_user(payload, _payload, plen) != 0)
@@ -112,8 +95,7 @@ SYSCALL_DEFINE5(add_key, const char __user *, _type,
 	/* create or update the requested key and add it to the target
 	 * keyring */
 	key_ref = key_create_or_update(keyring_ref, type, description,
-				       payload, plen, KEY_PERM_UNDEF,
-				       KEY_ALLOC_IN_QUOTA);
+				       payload, plen, 0);
 	if (!IS_ERR(key_ref)) {
 		ret = key_ref_to_ptr(key_ref)->serial;
 		key_ref_put(key_ref);
@@ -124,10 +106,7 @@ SYSCALL_DEFINE5(add_key, const char __user *, _type,
 
 	key_ref_put(keyring_ref);
  error3:
-	if (!vm)
-		kfree(payload);
-	else
-		vfree(payload);
+	kfree(payload);
  error2:
 	kfree(description);
  error:
@@ -146,40 +125,66 @@ SYSCALL_DEFINE5(add_key, const char __user *, _type,
  *   - if the _callout_info string is empty, it will be rendered as "-"
  * - implements request_key()
  */
-SYSCALL_DEFINE4(request_key, const char __user *, _type,
-		const char __user *, _description,
-		const char __user *, _callout_info,
-		key_serial_t, destringid)
+asmlinkage long sys_request_key(const char __user *_type,
+				const char __user *_description,
+				const char __user *_callout_info,
+				key_serial_t destringid)
 {
 	struct key_type *ktype;
 	struct key *key;
 	key_ref_t dest_ref;
-	size_t callout_len;
 	char type[32], *description, *callout_info;
-	long ret;
+	long dlen, ret;
 
 	/* pull the type into kernel space */
-	ret = key_get_type_from_user(type, _type, sizeof(type));
+	ret = strncpy_from_user(type, _type, sizeof(type) - 1);
 	if (ret < 0)
+		goto error;
+	type[31] = '\0';
+
+	ret = -EPERM;
+	if (type[0] == '.')
 		goto error;
 
 	/* pull the description into kernel space */
-	description = strndup_user(_description, PAGE_SIZE);
-	if (IS_ERR(description)) {
-		ret = PTR_ERR(description);
+	ret = -EFAULT;
+	dlen = strnlen_user(_description, PAGE_SIZE - 1);
+	if (dlen <= 0)
 		goto error;
-	}
+
+	ret = -EINVAL;
+	if (dlen > PAGE_SIZE - 1)
+		goto error;
+
+	ret = -ENOMEM;
+	description = kmalloc(dlen + 1, GFP_KERNEL);
+	if (!description)
+		goto error;
+
+	ret = -EFAULT;
+	if (copy_from_user(description, _description, dlen + 1) != 0)
+		goto error2;
 
 	/* pull the callout info into kernel space */
 	callout_info = NULL;
-	callout_len = 0;
 	if (_callout_info) {
-		callout_info = strndup_user(_callout_info, PAGE_SIZE);
-		if (IS_ERR(callout_info)) {
-			ret = PTR_ERR(callout_info);
+		ret = -EFAULT;
+		dlen = strnlen_user(_callout_info, PAGE_SIZE - 1);
+		if (dlen <= 0)
 			goto error2;
-		}
-		callout_len = strlen(callout_info);
+
+		ret = -EINVAL;
+		if (dlen > PAGE_SIZE - 1)
+			goto error2;
+
+		ret = -ENOMEM;
+		callout_info = kmalloc(dlen + 1, GFP_KERNEL);
+		if (!callout_info)
+			goto error2;
+
+		ret = -EFAULT;
+		if (copy_from_user(callout_info, _callout_info, dlen + 1) != 0)
+			goto error3;
 	}
 
 	/* get the destination keyring if specified */
@@ -201,8 +206,7 @@ SYSCALL_DEFINE4(request_key, const char __user *, _type,
 
 	/* do the search */
 	key = request_key_and_link(ktype, description, callout_info,
-				   callout_len, NULL, key_ref_to_ptr(dest_ref),
-				   KEY_ALLOC_IN_QUOTA);
+				   key_ref_to_ptr(dest_ref));
 	if (IS_ERR(key)) {
 		ret = PTR_ERR(key);
 		goto error5;
@@ -256,22 +260,35 @@ long keyctl_get_keyring_ID(key_serial_t id, int create)
 long keyctl_join_session_keyring(const char __user *_name)
 {
 	char *name;
-	long ret;
+	long nlen, ret;
 
 	/* fetch the name from userspace */
 	name = NULL;
 	if (_name) {
-		name = strndup_user(_name, PAGE_SIZE);
-		if (IS_ERR(name)) {
-			ret = PTR_ERR(name);
+		ret = -EFAULT;
+		nlen = strnlen_user(_name, PAGE_SIZE - 1);
+		if (nlen <= 0)
 			goto error;
-		}
+
+		ret = -EINVAL;
+		if (nlen > PAGE_SIZE - 1)
+			goto error;
+
+		ret = -ENOMEM;
+		name = kmalloc(nlen + 1, GFP_KERNEL);
+		if (!name)
+			goto error;
+
+		ret = -EFAULT;
+		if (copy_from_user(name, _name, nlen + 1) != 0)
+			goto error2;
 	}
 
 	/* join the session */
 	ret = join_session_keyring(name);
-	kfree(name);
 
+ error2:
+	kfree(name);
  error:
 	return ret;
 
@@ -544,18 +561,31 @@ long keyctl_keyring_search(key_serial_t ringid,
 	struct key_type *ktype;
 	key_ref_t keyring_ref, key_ref, dest_ref;
 	char type[32], *description;
-	long ret;
+	long dlen, ret;
 
 	/* pull the type and description into kernel space */
-	ret = key_get_type_from_user(type, _type, sizeof(type));
+	ret = strncpy_from_user(type, _type, sizeof(type) - 1);
 	if (ret < 0)
 		goto error;
+	type[31] = '\0';
 
-	description = strndup_user(_description, PAGE_SIZE);
-	if (IS_ERR(description)) {
-		ret = PTR_ERR(description);
+	ret = -EFAULT;
+	dlen = strnlen_user(_description, PAGE_SIZE - 1);
+	if (dlen <= 0)
 		goto error;
-	}
+
+	ret = -EINVAL;
+	if (dlen > PAGE_SIZE - 1)
+		goto error;
+
+	ret = -ENOMEM;
+	description = kmalloc(dlen + 1, GFP_KERNEL);
+	if (!description)
+		goto error;
+
+	ret = -EFAULT;
+	if (copy_from_user(description, _description, dlen + 1) != 0)
+		goto error2;
 
 	/* get the keyring at which to begin the search */
 	keyring_ref = lookup_user_key(NULL, ringid, 0, 0, KEY_SEARCH);
@@ -691,7 +721,6 @@ long keyctl_read_key(key_serial_t keyid, char __user *buffer, size_t buflen)
  */
 long keyctl_chown_key(key_serial_t id, uid_t uid, gid_t gid)
 {
-	struct key_user *newowner, *zapowner = NULL;
 	struct key *key;
 	key_ref_t key_ref;
 	long ret;
@@ -715,56 +744,19 @@ long keyctl_chown_key(key_serial_t id, uid_t uid, gid_t gid)
 	if (!capable(CAP_SYS_ADMIN)) {
 		/* only the sysadmin can chown a key to some other UID */
 		if (uid != (uid_t) -1 && key->uid != uid)
-			goto error_put;
+			goto no_access;
 
 		/* only the sysadmin can set the key's GID to a group other
 		 * than one of those that the current process subscribes to */
 		if (gid != (gid_t) -1 && gid != key->gid && !in_group_p(gid))
-			goto error_put;
+			goto no_access;
 	}
 
-	/* change the UID */
+	/* change the UID (have to update the quotas) */
 	if (uid != (uid_t) -1 && uid != key->uid) {
-		ret = -ENOMEM;
-		newowner = key_user_lookup(uid);
-		if (!newowner)
-			goto error_put;
-
-		/* transfer the quota burden to the new user */
-		if (test_bit(KEY_FLAG_IN_QUOTA, &key->flags)) {
-			unsigned maxkeys = (uid == 0) ?
-				key_quota_root_maxkeys : key_quota_maxkeys;
-			unsigned maxbytes = (uid == 0) ?
-				key_quota_root_maxbytes : key_quota_maxbytes;
-
-			spin_lock(&newowner->lock);
-			if (newowner->qnkeys + 1 >= maxkeys ||
-			    newowner->qnbytes + key->quotalen >= maxbytes ||
-			    newowner->qnbytes + key->quotalen <
-			    newowner->qnbytes)
-				goto quota_overrun;
-
-			newowner->qnkeys++;
-			newowner->qnbytes += key->quotalen;
-			spin_unlock(&newowner->lock);
-
-			spin_lock(&key->user->lock);
-			key->user->qnkeys--;
-			key->user->qnbytes -= key->quotalen;
-			spin_unlock(&key->user->lock);
-		}
-
-		atomic_dec(&key->user->nkeys);
-		atomic_inc(&newowner->nkeys);
-
-		if (test_bit(KEY_FLAG_INSTANTIATED, &key->flags)) {
-			atomic_dec(&key->user->nikeys);
-			atomic_inc(&newowner->nikeys);
-		}
-
-		zapowner = key->user;
-		key->user = newowner;
-		key->uid = uid;
+		/* don't support UID changing yet */
+		ret = -EOPNOTSUPP;
+		goto no_access;
 	}
 
 	/* change the GID */
@@ -773,19 +765,11 @@ long keyctl_chown_key(key_serial_t id, uid_t uid, gid_t gid)
 
 	ret = 0;
 
-error_put:
+ no_access:
 	up_write(&key->sem);
 	key_put(key);
-	if (zapowner)
-		key_user_put(zapowner);
-error:
+ error:
 	return ret;
-
-quota_overrun:
-	spin_unlock(&newowner->lock);
-	zapowner = newowner;
-	ret = -EDQUOT;
-	goto error_put;
 
 } /* end keyctl_chown_key() */
 
@@ -845,21 +829,9 @@ long keyctl_instantiate_key(key_serial_t id,
 	key_ref_t keyring_ref;
 	void *payload;
 	long ret;
-	bool vm = false;
 
 	ret = -EINVAL;
-	if (plen > 1024 * 1024 - 1)
-		goto error;
-
-	/* the appropriate instantiation authorisation key must have been
-	 * assumed before calling this */
-	ret = -EPERM;
-	instkey = current->request_key_auth;
-	if (!instkey)
-		goto error;
-
-	rka = instkey->payload.data;
-	if (rka->target_key->serial != id)
+	if (plen > 32767)
 		goto error;
 
 	/* pull the payload in if one was supplied */
@@ -868,19 +840,22 @@ long keyctl_instantiate_key(key_serial_t id,
 	if (_payload) {
 		ret = -ENOMEM;
 		payload = kmalloc(plen, GFP_KERNEL);
-		if (!payload) {
-			if (plen <= PAGE_SIZE)
-				goto error;
-			vm = true;
-			payload = vmalloc(plen);
-			if (!payload)
-				goto error;
-		}
+		if (!payload)
+			goto error;
 
 		ret = -EFAULT;
 		if (copy_from_user(payload, _payload, plen) != 0)
 			goto error2;
 	}
+
+	/* find the instantiation authorisation key */
+	instkey = key_get_instantiation_authkey(id);
+	if (IS_ERR(instkey)) {
+		ret = PTR_ERR(instkey);
+		goto error2;
+	}
+
+	rka = instkey->payload.data;
 
 	/* find the destination keyring amongst those belonging to the
 	 * requesting task */
@@ -890,7 +865,7 @@ long keyctl_instantiate_key(key_serial_t id,
 					      KEY_WRITE);
 		if (IS_ERR(keyring_ref)) {
 			ret = PTR_ERR(keyring_ref);
-			goto error2;
+			goto error3;
 		}
 	}
 
@@ -899,20 +874,11 @@ long keyctl_instantiate_key(key_serial_t id,
 				       key_ref_to_ptr(keyring_ref), instkey);
 
 	key_ref_put(keyring_ref);
-
-	/* discard the assumed authority if it's just been disabled by
-	 * instantiation of the key */
-	if (ret == 0) {
-		key_put(current->request_key_auth);
-		current->request_key_auth = NULL;
-	}
-
-error2:
-	if (!vm)
-		kfree(payload);
-	else
-		vfree(payload);
-error:
+ error3:
+	key_put(instkey);
+ error2:
+	kfree(payload);
+ error:
 	return ret;
 
 } /* end keyctl_instantiate_key() */
@@ -929,16 +895,14 @@ long keyctl_negate_key(key_serial_t id, unsigned timeout, key_serial_t ringid)
 	key_ref_t keyring_ref;
 	long ret;
 
-	/* the appropriate instantiation authorisation key must have been
-	 * assumed before calling this */
-	ret = -EPERM;
-	instkey = current->request_key_auth;
-	if (!instkey)
+	/* find the instantiation authorisation key */
+	instkey = key_get_instantiation_authkey(id);
+	if (IS_ERR(instkey)) {
+		ret = PTR_ERR(instkey);
 		goto error;
+	}
 
 	rka = instkey->payload.data;
-	if (rka->target_key->serial != id)
-		goto error;
 
 	/* find the destination keyring if present (which must also be
 	 * writable) */
@@ -947,7 +911,7 @@ long keyctl_negate_key(key_serial_t id, unsigned timeout, key_serial_t ringid)
 		keyring_ref = lookup_user_key(NULL, ringid, 1, 0, KEY_WRITE);
 		if (IS_ERR(keyring_ref)) {
 			ret = PTR_ERR(keyring_ref);
-			goto error;
+			goto error2;
 		}
 	}
 
@@ -956,15 +920,9 @@ long keyctl_negate_key(key_serial_t id, unsigned timeout, key_serial_t ringid)
 				  key_ref_to_ptr(keyring_ref), instkey);
 
 	key_ref_put(keyring_ref);
-
-	/* discard the assumed authority if it's just been disabled by
-	 * instantiation of the key */
-	if (ret == 0) {
-		key_put(current->request_key_auth);
-		current->request_key_auth = NULL;
-	}
-
-error:
+ error2:
+	key_put(instkey);
+ error:
 	return ret;
 
 } /* end keyctl_negate_key() */
@@ -1009,152 +967,10 @@ long keyctl_set_reqkey_keyring(int reqkey_defl)
 
 /*****************************************************************************/
 /*
- * set or clear the timeout for a key
- */
-long keyctl_set_timeout(key_serial_t id, unsigned timeout)
-{
-	struct timespec now;
-	struct key *key;
-	key_ref_t key_ref;
-	time_t expiry;
-	long ret;
-
-	key_ref = lookup_user_key(NULL, id, 1, 1, KEY_SETATTR);
-	if (IS_ERR(key_ref)) {
-		ret = PTR_ERR(key_ref);
-		goto error;
-	}
-
-	key = key_ref_to_ptr(key_ref);
-
-	/* make the changes with the locks held to prevent races */
-	down_write(&key->sem);
-
-	expiry = 0;
-	if (timeout > 0) {
-		now = current_kernel_time();
-		expiry = now.tv_sec + timeout;
-	}
-
-	key->expiry = expiry;
-
-	up_write(&key->sem);
-	key_put(key);
-
-	ret = 0;
-error:
-	return ret;
-
-} /* end keyctl_set_timeout() */
-
-/*****************************************************************************/
-/*
- * assume the authority to instantiate the specified key
- */
-long keyctl_assume_authority(key_serial_t id)
-{
-	struct key *authkey;
-	long ret;
-
-	/* special key IDs aren't permitted */
-	ret = -EINVAL;
-	if (id < 0)
-		goto error;
-
-	/* we divest ourselves of authority if given an ID of 0 */
-	if (id == 0) {
-		key_put(current->request_key_auth);
-		current->request_key_auth = NULL;
-		ret = 0;
-		goto error;
-	}
-
-	/* attempt to assume the authority temporarily granted to us whilst we
-	 * instantiate the specified key
-	 * - the authorisation key must be in the current task's keyrings
-	 *   somewhere
-	 */
-	authkey = key_get_instantiation_authkey(id);
-	if (IS_ERR(authkey)) {
-		ret = PTR_ERR(authkey);
-		goto error;
-	}
-
-	key_put(current->request_key_auth);
-	current->request_key_auth = authkey;
-	ret = authkey->serial;
-
-error:
-	return ret;
-
-} /* end keyctl_assume_authority() */
-
-/*
- * get the security label of a key
- * - the key must grant us view permission
- * - if there's a buffer, we place up to buflen bytes of data into it
- * - unless there's an error, we return the amount of information available,
- *   irrespective of how much we may have copied (including the terminal NUL)
- * - implements keyctl(KEYCTL_GET_SECURITY)
- */
-long keyctl_get_security(key_serial_t keyid,
-			 char __user *buffer,
-			 size_t buflen)
-{
-	struct key *key, *instkey;
-	key_ref_t key_ref;
-	char *context;
-	long ret;
-
-	key_ref = lookup_user_key(NULL, keyid, 0, 1, KEY_VIEW);
-	if (IS_ERR(key_ref)) {
-		if (PTR_ERR(key_ref) != -EACCES)
-			return PTR_ERR(key_ref);
-
-		/* viewing a key under construction is also permitted if we
-		 * have the authorisation token handy */
-		instkey = key_get_instantiation_authkey(keyid);
-		if (IS_ERR(instkey))
-			return PTR_ERR(key_ref);
-		key_put(instkey);
-
-		key_ref = lookup_user_key(NULL, keyid, 0, 1, 0);
-		if (IS_ERR(key_ref))
-			return PTR_ERR(key_ref);
-	}
-
-	key = key_ref_to_ptr(key_ref);
-	ret = security_key_getsecurity(key, &context);
-	if (ret == 0) {
-		/* if no information was returned, give userspace an empty
-		 * string */
-		ret = 1;
-		if (buffer && buflen > 0 &&
-		    copy_to_user(buffer, "", 1) != 0)
-			ret = -EFAULT;
-	} else if (ret > 0) {
-		/* return as much data as there's room for */
-		if (buffer && buflen > 0) {
-			if (buflen > ret)
-				buflen = ret;
-
-			if (copy_to_user(buffer, context, buflen) != 0)
-				ret = -EFAULT;
-		}
-
-		kfree(context);
-	}
-
-	key_ref_put(key_ref);
-	return ret;
-}
-
-/*****************************************************************************/
-/*
  * the key control system call
  */
-SYSCALL_DEFINE5(keyctl, int, option, unsigned long, arg2, unsigned long, arg3,
-		unsigned long, arg4, unsigned long, arg5)
+asmlinkage long sys_keyctl(int option, unsigned long arg2, unsigned long arg3,
+			   unsigned long arg4, unsigned long arg5)
 {
 	switch (option) {
 	case KEYCTL_GET_KEYRING_ID:
@@ -1221,18 +1037,6 @@ SYSCALL_DEFINE5(keyctl, int, option, unsigned long, arg2, unsigned long, arg3,
 
 	case KEYCTL_SET_REQKEY_KEYRING:
 		return keyctl_set_reqkey_keyring(arg2);
-
-	case KEYCTL_SET_TIMEOUT:
-		return keyctl_set_timeout((key_serial_t) arg2,
-					  (unsigned) arg3);
-
-	case KEYCTL_ASSUME_AUTHORITY:
-		return keyctl_assume_authority((key_serial_t) arg2);
-
-	case KEYCTL_GET_SECURITY:
-		return keyctl_get_security((key_serial_t) arg2,
-					   (char *) arg3,
-					   (size_t) arg4);
 
 	default:
 		return -EOPNOTSUPP;

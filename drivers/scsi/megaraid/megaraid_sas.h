@@ -2,7 +2,7 @@
  *
  *		Linux MegaRAID driver for SAS based RAID controllers
  *
- * Copyright (c) 2003-2005  LSI Corporation.
+ * Copyright (c) 2003-2005  LSI Logic Corporation.
  *
  *		This program is free software; you can redistribute it and/or
  *		modify it under the terms of the GNU General Public License
@@ -15,21 +15,12 @@
 #ifndef LSI_MEGARAID_SAS_H
 #define LSI_MEGARAID_SAS_H
 
-/*
+/**
  * MegaRAID SAS Driver meta data
  */
-#define MEGASAS_VERSION				"00.00.04.01"
-#define MEGASAS_RELDATE				"July 24, 2008"
-#define MEGASAS_EXT_VERSION			"Thu July 24 11:41:51 PST 2008"
-
-/*
- * Device IDs
- */
-#define	PCI_DEVICE_ID_LSI_SAS1078R		0x0060
-#define	PCI_DEVICE_ID_LSI_SAS1078DE		0x007C
-#define	PCI_DEVICE_ID_LSI_VERDE_ZCR		0x0413
-#define	PCI_DEVICE_ID_LSI_SAS1078GEN2		0x0078
-#define	PCI_DEVICE_ID_LSI_SAS0079GEN2		0x0079
+#define MEGASAS_VERSION				"00.00.02.00-rc4"
+#define MEGASAS_RELDATE				"Sep 16, 2005"
+#define MEGASAS_EXT_VERSION			"Fri Sep 16 12:37:08 EDT 2005"
 
 /*
  * =====================================
@@ -43,7 +34,7 @@
  * "message frames"
  */
 
-/*
+/**
  * FW posts its state in upper 4 bits of outbound_msg_0 register
  */
 #define MFI_STATE_MASK				0xF0000000
@@ -53,7 +44,6 @@
 #define MFI_STATE_WAIT_HANDSHAKE		0x60000000
 #define MFI_STATE_FW_INIT_2			0x70000000
 #define MFI_STATE_DEVICE_SCAN			0x80000000
-#define MFI_STATE_BOOT_MESSAGE_PENDING		0x90000000
 #define MFI_STATE_FLUSH_CACHE			0xA0000000
 #define MFI_STATE_READY				0xB0000000
 #define MFI_STATE_OPERATIONAL			0xC0000000
@@ -61,27 +51,21 @@
 
 #define MEGAMFI_FRAME_SIZE			64
 
-/*
+/**
  * During FW init, clear pending cmds & reset state using inbound_msg_0
  *
  * ABORT	: Abort all pending cmds
  * READY	: Move from OPERATIONAL to READY state; discard queue info
  * MFIMODE	: Discard (possible) low MFA posted in 64-bit mode (??)
  * CLR_HANDSHAKE: FW is waiting for HANDSHAKE from BIOS or Driver
- * HOTPLUG	: Resume from Hotplug
- * MFI_STOP_ADP	: Send signal to FW to stop processing
  */
-#define MFI_INIT_ABORT				0x00000001
+#define MFI_INIT_ABORT				0x00000000
 #define MFI_INIT_READY				0x00000002
 #define MFI_INIT_MFIMODE			0x00000004
 #define MFI_INIT_CLEAR_HANDSHAKE		0x00000008
-#define MFI_INIT_HOTPLUG			0x00000010
-#define MFI_STOP_ADP				0x00000020
-#define MFI_RESET_FLAGS				MFI_INIT_READY| \
-						MFI_INIT_MFIMODE| \
-						MFI_INIT_ABORT
+#define MFI_RESET_FLAGS				MFI_INIT_READY|MFI_INIT_MFIMODE
 
-/*
+/**
  * MFI frame flags
  */
 #define MFI_FRAME_POST_IN_REPLY_QUEUE		0x0000
@@ -95,12 +79,12 @@
 #define MFI_FRAME_DIR_READ			0x0010
 #define MFI_FRAME_DIR_BOTH			0x0018
 
-/*
+/**
  * Definition for cmd_status
  */
 #define MFI_CMD_STATUS_POLL_MODE		0xFF
 
-/*
+/**
  * MFI command opcodes
  */
 #define MFI_CMD_INIT				0x00
@@ -120,7 +104,6 @@
 #define MR_FLUSH_DISK_CACHE			0x02
 
 #define MR_DCMD_CTRL_SHUTDOWN			0x01050000
-#define MR_DCMD_HIBERNATE_SHUTDOWN		0x01060000
 #define MR_ENABLE_DRIVE_SPINDOWN		0x01
 
 #define MR_DCMD_CTRL_EVENT_GET_INFO		0x01040100
@@ -132,7 +115,7 @@
 #define MR_DCMD_CLUSTER_RESET_ALL		0x08010100
 #define MR_DCMD_CLUSTER_RESET_LD		0x08010200
 
-/*
+/**
  * MFI command completion codes
  */
 enum MFI_STAT {
@@ -541,14 +524,6 @@ struct megasas_ctrl_info {
 #define MEGASAS_MAX_LUN				8
 #define MEGASAS_MAX_LD				64
 
-#define MEGASAS_DBG_LVL				1
-
-#define MEGASAS_FW_BUSY				1
-
-/* Frame Type */
-#define IO_FRAME				0
-#define PTHRU_FRAME				1
-
 /*
  * When SCSI mid-layer calls driver's reset routine, driver waits for
  * MEGASAS_RESET_WAIT_TIME seconds for all outstanding IO to complete. Note
@@ -557,10 +532,9 @@ struct megasas_ctrl_info {
  * every MEGASAS_RESET_NOTICE_INTERVAL seconds
  */
 #define MEGASAS_RESET_WAIT_TIME			180
-#define MEGASAS_INTERNAL_CMD_WAIT_TIME		180
 #define	MEGASAS_RESET_NOTICE_INTERVAL		5
+
 #define MEGASAS_IOCTL_CMD			0
-#define MEGASAS_DEFAULT_CMD_TIMEOUT		90
 
 /*
  * FW reports the maximum of number of commands that it can accept (maximum
@@ -578,55 +552,33 @@ struct megasas_ctrl_info {
 #define IS_DMA64				(sizeof(dma_addr_t) == 8)
 
 #define MFI_OB_INTR_STATUS_MASK			0x00000002
-#define MFI_POLL_TIMEOUT_SECS			60
-#define MEGASAS_COMPLETION_TIMER_INTERVAL      (HZ/10)
+#define MFI_POLL_TIMEOUT_SECS			10
 
-#define MFI_REPLY_1078_MESSAGE_INTERRUPT	0x80000000
-#define MFI_REPLY_GEN2_MESSAGE_INTERRUPT	0x00000001
-#define MFI_GEN2_ENABLE_INTERRUPT_MASK		(0x00000001 | 0x00000004)
-
-/*
-* register set for both 1068 and 1078 controllers
-* structure extended for 1078 registers
-*/
- 
 struct megasas_register_set {
-	u32 	reserved_0[4];			/*0000h*/
 
-	u32 	inbound_msg_0;			/*0010h*/
-	u32 	inbound_msg_1;			/*0014h*/
-	u32 	outbound_msg_0;			/*0018h*/
-	u32 	outbound_msg_1;			/*001Ch*/
+	u32 reserved_0[4];	/*0000h */
 
-	u32 	inbound_doorbell;		/*0020h*/
-	u32 	inbound_intr_status;		/*0024h*/
-	u32 	inbound_intr_mask;		/*0028h*/
+	u32 inbound_msg_0;	/*0010h */
+	u32 inbound_msg_1;	/*0014h */
+	u32 outbound_msg_0;	/*0018h */
+	u32 outbound_msg_1;	/*001Ch */
 
-	u32 	outbound_doorbell;		/*002Ch*/
-	u32 	outbound_intr_status;		/*0030h*/
-	u32 	outbound_intr_mask;		/*0034h*/
+	u32 inbound_doorbell;	/*0020h */
+	u32 inbound_intr_status;	/*0024h */
+	u32 inbound_intr_mask;	/*0028h */
 
-	u32 	reserved_1[2];			/*0038h*/
+	u32 outbound_doorbell;	/*002Ch */
+	u32 outbound_intr_status;	/*0030h */
+	u32 outbound_intr_mask;	/*0034h */
 
-	u32 	inbound_queue_port;		/*0040h*/
-	u32 	outbound_queue_port;		/*0044h*/
+	u32 reserved_1[2];	/*0038h */
 
-	u32 	reserved_2[22];			/*0048h*/
+	u32 inbound_queue_port;	/*0040h */
+	u32 outbound_queue_port;	/*0044h */
 
-	u32 	outbound_doorbell_clear;	/*00A0h*/
+	u32 reserved_2;		/*004Ch */
 
-	u32 	reserved_3[3];			/*00A4h*/
-
-	u32 	outbound_scratch_pad ;		/*00B0h*/
-
-	u32 	reserved_4[3];			/*00B4h*/
-
-	u32 	inbound_low_queue_port ;	/*00C0h*/
-
-	u32 	inbound_high_queue_port ;	/*00C4h*/
-
-	u32 	reserved_5;			/*00C8h*/
-	u32 	index_registers[820];		/*00CCh*/
+	u32 index_registers[1004];	/*0050h */
 
 } __attribute__ ((packed));
 
@@ -1061,17 +1013,6 @@ struct megasas_evt_detail {
 
 } __attribute__ ((packed));
 
- struct megasas_instance_template {
-	void (*fire_cmd)(dma_addr_t ,u32 ,struct megasas_register_set __iomem *);
-
-	void (*enable_intr)(struct megasas_register_set __iomem *) ;
-	void (*disable_intr)(struct megasas_register_set __iomem *);
-
-	int (*clear_intr)(struct megasas_register_set __iomem *);
-
-	u32 (*read_fw_status_reg)(struct megasas_register_set __iomem *);
- };
-
 struct megasas_instance {
 
 	u32 *producer;
@@ -1086,6 +1027,7 @@ struct megasas_instance {
 	struct megasas_register_set __iomem *reg_set;
 
 	s8 init_id;
+	u8 reserved[3];
 
 	u16 max_num_sge;
 	u16 max_fw_cmds;
@@ -1094,15 +1036,13 @@ struct megasas_instance {
 	struct megasas_cmd **cmd_list;
 	struct list_head cmd_pool;
 	spinlock_t cmd_pool_lock;
-	/* used to synch producer, consumer ptrs in dpc */
-	spinlock_t completion_lock;
 	struct dma_pool *frame_dma_pool;
 	struct dma_pool *sense_dma_pool;
 
 	struct megasas_evt_detail *evt_detail;
 	dma_addr_t evt_detail_h;
 	struct megasas_cmd *aen_cmd;
-	struct mutex aen_mutex;
+	struct semaphore aen_mutex;
 	struct semaphore ioctl_sem;
 
 	struct Scsi_Host *host;
@@ -1113,16 +1053,9 @@ struct megasas_instance {
 	struct pci_dev *pdev;
 	u32 unique_id;
 
-	atomic_t fw_outstanding;
+	u32 fw_outstanding;
 	u32 hw_crit_error;
-
-	struct megasas_instance_template *instancet;
-	struct tasklet_struct isr_tasklet;
-
-	u8 flag;
-	unsigned long last_time;
-
-	struct timer_list io_completion_timer;
+	spinlock_t instance_lock;
 };
 
 #define MEGASAS_IS_LOGICAL(scp)						\
@@ -1192,10 +1125,11 @@ struct compat_megasas_iocpacket {
 	struct compat_iovec sgl[MAX_IOCTL_SGE];
 } __attribute__ ((packed));
 
-#define MEGASAS_IOC_FIRMWARE32	_IOWR('M', 1, struct compat_megasas_iocpacket)
+#define MEGASAS_IOC_FIRMWARE	_IOWR('M', 1, struct compat_megasas_iocpacket)
+#else
+#define MEGASAS_IOC_FIRMWARE	_IOWR('M', 1, struct megasas_iocpacket)
 #endif
 
-#define MEGASAS_IOC_FIRMWARE	_IOWR('M', 1, struct megasas_iocpacket)
 #define MEGASAS_IOC_GET_AEN	_IOW('M', 3, struct megasas_aen)
 
 struct megasas_mgmt_info {

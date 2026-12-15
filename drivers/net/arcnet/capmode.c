@@ -80,19 +80,17 @@ void arcnet_cap_init(void)
 
 #ifdef MODULE
 
-static int __init capmode_module_init(void)
+int __init init_module(void)
 {
 	printk(VERSION);
 	arcnet_cap_init();
 	return 0;
 }
 
-static void __exit capmode_module_exit(void)
+void cleanup_module(void)
 {
 	arcnet_unregister_proto(&capmode_proto);
 }
-module_init(capmode_module_init);
-module_exit(capmode_module_exit);
 
 MODULE_LICENSE("GPL");
 #endif				/* MODULE */
@@ -124,8 +122,10 @@ static void rx(struct net_device *dev, int bufnum,
 	}
 	skb_put(skb, length + ARC_HDR_SIZE + sizeof(int));
 	skb->dev = dev;
-	skb_reset_mac_header(skb);
-	pkt = (struct archdr *)skb_mac_header(skb);
+
+	pkt = (struct archdr *) skb->data;
+
+	skb->mac.raw = skb->data;
 	skb_pull(skb, ARC_HDR_SIZE);
 
 	/* up to sizeof(pkt->soft) has already been copied from the card */
@@ -270,13 +270,13 @@ static int ack_tx(struct net_device *dev, int acked)
   skb_put(ackskb, length + ARC_HDR_SIZE );
   ackskb->dev = dev;
 
-  skb_reset_mac_header(ackskb);
-  ackpkt = (struct archdr *)skb_mac_header(ackskb);
+  ackpkt = (struct archdr *) ackskb->data;
+
+  ackskb->mac.raw = ackskb->data;
   /* skb_pull(ackskb, ARC_HDR_SIZE); */
 
 
-  skb_copy_from_linear_data(lp->outgoing.skb, ackpkt,
-		ARC_HDR_SIZE + sizeof(struct arc_cap));
+  memcpy(ackpkt, lp->outgoing.skb->data, ARC_HDR_SIZE+sizeof(struct arc_cap));
   ackpkt->soft.cap.proto=0; /* using protocol 0 for acknowledge */
   ackpkt->soft.cap.mes.ack=acked;
 

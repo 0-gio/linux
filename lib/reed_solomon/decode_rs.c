@@ -9,7 +9,7 @@
  *
  * Adaption to the kernel by Thomas Gleixner (tglx@linutronix.de)
  *
- * $Id: decode_rs.c,v 1.7 2005/11/07 11:14:59 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/lib/reed_solomon/decode_rs.c#1 $
  *
  */
 
@@ -39,7 +39,8 @@
 
 	/* Check length parameter for validity */
 	pad = nn - nroots - len;
-	BUG_ON(pad < 0 || pad >= nn);
+	if (pad < 0 || pad >= nn)
+		return -ERANGE;
 
 	/* Does the caller provide the syndrome ? */
 	if (s != NULL)
@@ -202,7 +203,7 @@
 		 * deg(lambda) unequal to number of roots => uncorrectable
 		 * error detected
 		 */
-		count = -EBADMSG;
+		count = -1;
 		goto finish;
 	}
 	/*

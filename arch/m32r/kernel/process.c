@@ -11,7 +11,7 @@
 #undef DEBUG_PROCESS
 #ifdef DEBUG_PROCESS
 #define DPRINTK(fmt, args...)  printk("%s:%d:%s: " fmt, __FILE__, __LINE__, \
-  __func__, ##args)
+  __FUNCTION__, ##args)
 #else
 #define DPRINTK(fmt, args...)
 #endif
@@ -21,6 +21,7 @@
  */
 
 #include <linux/fs.h>
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/ptrace.h>
 #include <linux/unistd.h>
@@ -35,6 +36,8 @@
 
 #include <linux/err.h>
 
+static int hlt_counter=0;
+
 /*
  * Return saved PC of a blocked thread.
  */
@@ -46,16 +49,27 @@ unsigned long thread_saved_pc(struct task_struct *tsk)
 /*
  * Powermanagement idle function, if any..
  */
-static void (*pm_idle)(void) = NULL;
+void (*pm_idle)(void) = NULL;
 
-void (*pm_power_off)(void) = NULL;
-EXPORT_SYMBOL(pm_power_off);
+void disable_hlt(void)
+{
+	hlt_counter++;
+}
+
+EXPORT_SYMBOL(disable_hlt);
+
+void enable_hlt(void)
+{
+	hlt_counter--;
+}
+
+EXPORT_SYMBOL(enable_hlt);
 
 /*
  * We use this is we don't have any better
  * idle routine..
  */
-static void default_idle(void)
+void default_idle(void)
 {
 	/* M32R_FIXME: Please use "cpu_sleep" mode.  */
 	cpu_relax();
@@ -98,10 +112,6 @@ void cpu_idle (void)
 
 void machine_restart(char *__unused)
 {
-#if defined(CONFIG_PLAT_MAPPI3)
-	outw(1, (unsigned long)PLD_REBOOT);
-#endif
-
 	printk("Please push reset button!\n");
 	while (1)
 		cpu_relax();
@@ -157,7 +167,7 @@ void show_regs(struct pt_regs * regs)
 	  regs->acc1h, regs->acc1l);
 #elif defined(CONFIG_ISA_M32R2) || defined(CONFIG_ISA_M32R)
 	printk("ACCH[%08lx]:ACCL[%08lx]\n", \
-	  regs->acc0h, regs->acc0l);
+	  regs->acch, regs->accl);
 #else
 #error unknown isa configuration
 #endif
@@ -228,10 +238,13 @@ int dump_fpu(struct pt_regs *regs, elf_fpregset_t *fpu)
 int copy_thread(int nr, unsigned long clone_flags, unsigned long spu,
 	unsigned long unused, struct task_struct *tsk, struct pt_regs *regs)
 {
-	struct pt_regs *childregs = task_pt_regs(tsk);
+	struct pt_regs *childregs;
+	unsigned long sp = (unsigned long)tsk->thread_info + THREAD_SIZE;
 	extern void ret_from_fork(void);
 
 	/* Copy registers */
+	sp -= sizeof (struct pt_regs);
+	childregs = (struct pt_regs *)sp;
 	*childregs = *regs;
 
 	childregs->spu = spu;
@@ -241,6 +254,23 @@ int copy_thread(int nr, unsigned long clone_flags, unsigned long spu,
 	tsk->thread.lr = (unsigned long)ret_from_fork;
 
 	return 0;
+}
+
+/*
+ * fill in the user structure for a core dump..
+ */
+void dump_thread(struct pt_regs * regs, struct user * dump)
+{
+	/* M32R_FIXME */
+}
+
+/*
+ * Capture the user space registers if the task is not running (in user space)
+ */
+int dump_task_regs(struct task_struct *tsk, elf_gregset_t *regs)
+{
+	/* M32R_FIXME */
+	return 1;
 }
 
 asmlinkage int sys_fork(unsigned long r0, unsigned long r1, unsigned long r2,

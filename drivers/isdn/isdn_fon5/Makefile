@@ -1,1 +1,0 @@
-/home/jpluschke/FBox/0-branches/Version_20254_VIT11_avme/GPL/RELEASE_KERNEL_iks_build/kernel/linux-2.6.28/drivers/isdn/isdn_fon5/./Makefile.26

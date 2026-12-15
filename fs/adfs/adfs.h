@@ -75,7 +75,7 @@ extern unsigned int adfs_map_free(struct super_block *sb);
 /* Misc */
 void __adfs_error(struct super_block *sb, const char *function,
 		  const char *fmt, ...);
-#define adfs_error(sb, fmt...) __adfs_error(sb, __func__, fmt)
+#define adfs_error(sb, fmt...) __adfs_error(sb, __FUNCTION__, fmt)
 
 /* super.c */
 
@@ -84,8 +84,8 @@ void __adfs_error(struct super_block *sb, const char *function,
  */
 
 /* dir_*.c */
-extern const struct inode_operations adfs_dir_inode_operations;
-extern const struct file_operations adfs_dir_operations;
+extern struct inode_operations adfs_dir_inode_operations;
+extern struct file_operations adfs_dir_operations;
 extern struct dentry_operations adfs_dentry_operations;
 extern struct adfs_dir_ops adfs_f_dir_ops;
 extern struct adfs_dir_ops adfs_fplus_dir_ops;
@@ -93,8 +93,8 @@ extern struct adfs_dir_ops adfs_fplus_dir_ops;
 extern int adfs_dir_update(struct super_block *sb, struct object_info *obj);
 
 /* file.c */
-extern const struct inode_operations adfs_file_inode_operations;
-extern const struct file_operations adfs_file_operations;
+extern struct inode_operations adfs_file_inode_operations;
+extern struct file_operations adfs_file_operations;
 
 static inline __u32 signed_asl(__u32 val, signed int shift)
 {

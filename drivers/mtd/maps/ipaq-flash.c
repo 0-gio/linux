@@ -4,8 +4,11 @@
  * (C) 2000 Nicolas Pitre <nico@cam.org>
  * (C) 2002 Hewlett-Packard Company <jamey.hicks@hp.com>
  * (C) 2003 Christian Pellegrin <chri@ascensit.com>, <chri@infis.univ.ts.it>: concatenation of multiple flashes
+ *
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/maps/ipaq-flash.c#1 $
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
@@ -24,8 +27,8 @@
 #include <linux/mtd/concat.h>
 #endif
 
-#include <mach/hardware.h>
-#include <mach/h3600.h>
+#include <asm/hardware.h>
+#include <asm/arch-sa1100/h3600.h>
 #include <asm/io.h>
 
 

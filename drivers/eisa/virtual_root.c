@@ -7,6 +7,7 @@
  * This code is released under the GPL version 2.
  */
 
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/platform_device.h>
 #include <linux/eisa.h>
@@ -47,7 +48,7 @@ static void virtual_eisa_release (struct device *dev)
 	/* nothing really to do here */
 }
 
-static int __init virtual_eisa_root_init (void)
+static int virtual_eisa_root_init (void)
 {
 	int r;
 	

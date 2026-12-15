@@ -1,4 +1,4 @@
-/*
+/* 
  * saa7114 - Philips SAA7114H video decoder driver version 0.0.1
  *
  * Copyright (C) 2002 Maxim Yevtyushkin <max@linuxmedialabs.com>
@@ -29,23 +29,47 @@
  */
 
 #include <linux/module.h>
+#include <linux/init.h>
+#include <linux/delay.h>
+#include <linux/errno.h>
+#include <linux/fs.h>
+#include <linux/kernel.h>
+#include <linux/major.h>
+
+#include <linux/slab.h>
+
+#include <linux/mm.h>
+#include <linux/pci.h>
+#include <linux/signal.h>
+#include <asm/io.h>
+#include <asm/pgtable.h>
+#include <asm/page.h>
+#include <linux/sched.h>
 #include <linux/types.h>
-#include <linux/ioctl.h>
-#include <asm/uaccess.h>
-#include <linux/i2c.h>
-#include <linux/i2c-id.h>
+
 #include <linux/videodev.h>
-#include <linux/video_decoder.h>
-#include <media/v4l2-common.h>
-#include <media/v4l2-i2c-drv-legacy.h>
+#include <asm/uaccess.h>
 
 MODULE_DESCRIPTION("Philips SAA7114H video decoder driver");
 MODULE_AUTHOR("Maxim Yevtyushkin");
 MODULE_LICENSE("GPL");
 
-static int debug;
+#include <linux/i2c.h>
+#include <linux/i2c-dev.h>
+
+#define I2C_NAME(x) (x)->name
+
+#include <linux/video_decoder.h>
+
+static int debug = 0;
 module_param(debug, int, 0);
 MODULE_PARM_DESC(debug, "Debug level (0-1)");
+
+#define dprintk(num, format, args...) \
+	do { \
+		if (debug >= num) \
+			printk(format, ##args); \
+	} while (0)
 
 /* ----------------------------------------------------------------------- */
 
@@ -61,6 +85,9 @@ struct saa7114 {
 	int sat;
 	int playback;
 };
+
+#define   I2C_SAA7114        0x42
+#define   I2C_SAA7114A       0x40
 
 #define   I2C_DELAY   10
 
@@ -107,12 +134,21 @@ struct saa7114 {
 
 /* ----------------------------------------------------------------------- */
 
-static inline int saa7114_write(struct i2c_client *client, u8 reg, u8 value)
+static inline int
+saa7114_write (struct i2c_client *client,
+	       u8                 reg,
+	       u8                 value)
 {
+	/*struct saa7114 *decoder = i2c_get_clientdata(client);*/
+
+	/*decoder->reg[reg] = value;*/
 	return i2c_smbus_write_byte_data(client, reg, value);
 }
 
-static int saa7114_write_block(struct i2c_client *client, const u8 *data, unsigned int len)
+static int
+saa7114_write_block (struct i2c_client *client,
+		     const u8          *data,
+		     unsigned int       len)
 {
 	int ret = -1;
 	u8 reg;
@@ -121,28 +157,33 @@ static int saa7114_write_block(struct i2c_client *client, const u8 *data, unsign
 	 * the adapter understands raw I2C */
 	if (i2c_check_functionality(client->adapter, I2C_FUNC_I2C)) {
 		/* do raw I2C, not smbus compatible */
+		/*struct saa7114 *decoder = i2c_get_clientdata(client);*/
+		struct i2c_msg msg;
 		u8 block_data[32];
-		int block_len;
 
+		msg.addr = client->addr;
+		msg.flags = 0;
 		while (len >= 2) {
-			block_len = 0;
-			block_data[block_len++] = reg = data[0];
+			msg.buf = (char *) block_data;
+			msg.len = 0;
+			block_data[msg.len++] = reg = data[0];
 			do {
-				block_data[block_len++] = data[1];
-				reg++;
+				block_data[msg.len++] =
+				    /*decoder->reg[reg++] =*/ data[1];
 				len -= 2;
 				data += 2;
-			} while (len >= 2 && data[0] == reg && block_len < 32);
-			ret = i2c_master_send(client, block_data, block_len);
-			if (ret < 0)
+			} while (len >= 2 && data[0] == reg &&
+				 msg.len < 32);
+			if ((ret = i2c_transfer(client->adapter,
+						&msg, 1)) < 0)
 				break;
 		}
 	} else {
 		/* do some slow I2C emulation kind of thing */
 		while (len >= 2) {
 			reg = *data++;
-			ret = saa7114_write(client, reg, *data++);
-			if (ret < 0)
+			if ((ret = saa7114_write(client, reg,
+						 *data++)) < 0)
 				break;
 			len -= 2;
 		}
@@ -151,7 +192,9 @@ static int saa7114_write_block(struct i2c_client *client, const u8 *data, unsign
 	return ret;
 }
 
-static inline int saa7114_read(struct i2c_client *client, u8 reg)
+static inline int
+saa7114_read (struct i2c_client *client,
+	      u8                 reg)
 {
 	return i2c_smbus_read_byte_data(client, reg);
 }
@@ -265,7 +308,7 @@ static const unsigned char init[] = {
 	0x55, 0xff,
 	0x56, 0xff,
 	0x57, 0xff,
-	0x58, 0x40,		// framing code
+	0x58, 0x40,		// framing code 
 	0x59, 0x47,		// horizontal offset
 	0x5a, 0x06,		// vertical offset
 	0x5b, 0x83,		// field offset
@@ -310,7 +353,7 @@ static const unsigned char init[] = {
 	0x82, 0x00,
 	0x83, 0x00,
 	0x84, 0xc5,
-	0x85, 0x0d,		// hsync and vsync ?
+	0x85, 0x0d,		// hsync and vsync ? 
 	0x86, 0x40,
 	0x87, 0x01,
 	0x88, 0x00,
@@ -399,7 +442,7 @@ static const unsigned char init[] = {
 	0xd9, 0x04,
 	0xda, 0x00,		// horizontal luminance phase offset
 	0xdb, 0x00,
-	0xdc, 0x00,		// horizontal chrominance scaling increment
+	0xdc, 0x00,		// horizontal chrominance scaling increment 
 	0xdd, 0x02,
 	0xde, 0x00,		// horizontal chrominance phase offset
 	0xdf, 0x00,
@@ -421,11 +464,15 @@ static const unsigned char init[] = {
 	0xef, 0x00
 };
 
-static int saa7114_command(struct i2c_client *client, unsigned cmd, void *arg)
+static int
+saa7114_command (struct i2c_client *client,
+		 unsigned int       cmd,
+		 void              *arg)
 {
 	struct saa7114 *decoder = i2c_get_clientdata(client);
 
 	switch (cmd) {
+
 	case 0:
 		//dprintk(1, KERN_INFO "%s: writing init\n", I2C_NAME(client));
 		//saa7114_write_block(client, init, sizeof(init));
@@ -435,28 +482,27 @@ static int saa7114_command(struct i2c_client *client, unsigned cmd, void *arg)
 	{
 		int i;
 
-		if (!debug)
-			break;
-		v4l_info(client, "decoder dump\n");
+		dprintk(1, KERN_INFO "%s: decoder dump\n", I2C_NAME(client));
 
 		for (i = 0; i < 32; i += 16) {
 			int j;
 
-			v4l_info(client, "%03x", i);
+			printk(KERN_DEBUG "%s: %03x", I2C_NAME(client), i);
 			for (j = 0; j < 16; ++j) {
-				printk(KERN_CONT " %02x",
+				printk(" %02x",
 				       saa7114_read(client, i + j));
 			}
-			printk(KERN_CONT "\n");
+			printk("\n");
 		}
-		break;
 	}
+		break;
 
 	case DECODER_GET_CAPABILITIES:
 	{
 		struct video_decoder_capability *cap = arg;
 
-		v4l_dbg(1, debug, client, "get capabilities\n");
+		dprintk(1, KERN_DEBUG "%s: decoder get capabilities\n",
+			I2C_NAME(client));
 
 		cap->flags = VIDEO_DECODER_PAL |
 			     VIDEO_DECODER_NTSC |
@@ -464,8 +510,8 @@ static int saa7114_command(struct i2c_client *client, unsigned cmd, void *arg)
 			     VIDEO_DECODER_CCIR;
 		cap->inputs = 8;
 		cap->outputs = 1;
-		break;
 	}
+		break;
 
 	case DECODER_GET_STATUS:
 	{
@@ -475,7 +521,8 @@ static int saa7114_command(struct i2c_client *client, unsigned cmd, void *arg)
 
 		status = saa7114_read(client, 0x1f);
 
-		v4l_dbg(1, debug, client, "status: 0x%02x\n", status);
+		dprintk(1, KERN_DEBUG "%s status: 0x%02x\n", I2C_NAME(client),
+			status);
 		res = 0;
 		if ((status & (1 << 6)) == 0) {
 			res |= DECODER_STATUS_GOOD;
@@ -503,8 +550,8 @@ static int saa7114_command(struct i2c_client *client, unsigned cmd, void *arg)
 			res |= DECODER_STATUS_COLOR;
 		}
 		*iarg = res;
-		break;
 	}
+		break;
 
 	case DECODER_SET_NORM:
 	{
@@ -512,11 +559,12 @@ static int saa7114_command(struct i2c_client *client, unsigned cmd, void *arg)
 
 		short int hoff = 0, voff = 0, w = 0, h = 0;
 
-		v4l_dbg(1, debug, client, "set norm\n");
-
+		dprintk(1, KERN_DEBUG "%s: decoder set norm ",
+			I2C_NAME(client));
 		switch (*iarg) {
+
 		case VIDEO_MODE_NTSC:
-			v4l_dbg(1, debug, client, "NTSC\n");
+			dprintk(1, "NTSC\n");
 			decoder->reg[REG_ADDR(0x06)] =
 			    SAA_7114_NTSC_HSYNC_START;
 			decoder->reg[REG_ADDR(0x07)] =
@@ -535,7 +583,7 @@ static int saa7114_command(struct i2c_client *client, unsigned cmd, void *arg)
 			break;
 
 		case VIDEO_MODE_PAL:
-			v4l_dbg(1, debug, client, "PAL\n");
+			dprintk(1, "PAL\n");
 			decoder->reg[REG_ADDR(0x06)] =
 			    SAA_7114_PAL_HSYNC_START;
 			decoder->reg[REG_ADDR(0x07)] =
@@ -554,8 +602,9 @@ static int saa7114_command(struct i2c_client *client, unsigned cmd, void *arg)
 			break;
 
 		default:
-			v4l_dbg(1, debug, client, "Unknown video mode\n");
+			dprintk(1, " Unknown video mode!!!\n");
 			return -EINVAL;
+
 		}
 
 
@@ -607,20 +656,22 @@ static int saa7114_command(struct i2c_client *client, unsigned cmd, void *arg)
 		saa7114_write(client, 0x80, 0x36);	// i-port and scaler back end clock selection
 
 		decoder->norm = *iarg;
-		break;
 	}
+		break;
 
 	case DECODER_SET_INPUT:
 	{
 		int *iarg = arg;
 
-		v4l_dbg(1, debug, client, "set input (%d)\n", *iarg);
+		dprintk(1, KERN_DEBUG "%s: decoder set input (%d)\n",
+			I2C_NAME(client), *iarg);
 		if (*iarg < 0 || *iarg > 7) {
 			return -EINVAL;
 		}
 
 		if (decoder->input != *iarg) {
-			v4l_dbg(1, debug, client, "now setting %s input\n",
+			dprintk(1, KERN_DEBUG "%s: now setting %s input\n",
+				I2C_NAME(client),
 				*iarg >= 6 ? "S-Video" : "Composite");
 			decoder->input = *iarg;
 
@@ -651,29 +702,30 @@ static int saa7114_command(struct i2c_client *client, unsigned cmd, void *arg)
 			saa7114_write(client, 0x0e,
 				      decoder->reg[REG_ADDR(0x0e)]);
 		}
-		break;
 	}
+		break;
 
 	case DECODER_SET_OUTPUT:
 	{
 		int *iarg = arg;
 
-		v4l_dbg(1, debug, client, "set output\n");
+		dprintk(1, KERN_DEBUG "%s: decoder set output\n",
+			I2C_NAME(client));
 
 		/* not much choice of outputs */
 		if (*iarg != 0) {
 			return -EINVAL;
 		}
-		break;
 	}
+		break;
 
 	case DECODER_ENABLE_OUTPUT:
 	{
 		int *iarg = arg;
 		int enable = (*iarg != 0);
 
-		v4l_dbg(1, debug, client, "%s output\n",
-			enable ? "enable" : "disable");
+		dprintk(1, KERN_DEBUG "%s: decoder %s output\n",
+			I2C_NAME(client), enable ? "enable" : "disable");
 
 		decoder->playback = !enable;
 
@@ -710,20 +762,22 @@ static int saa7114_command(struct i2c_client *client, unsigned cmd, void *arg)
 			saa7114_write(client, 0x87,
 				      decoder->reg[REG_ADDR(0x87)]);
 			saa7114_write(client, 0x88, 0xd8);	// sw reset scaler
-			saa7114_write(client, 0x88, 0xf8);	// sw reset scaler release
+			saa7114_write(client, 0x88, 0xf8);	// sw reset scaler release            
 			saa7114_write(client, 0x80, 0x36);
 
 		}
-		break;
 	}
+		break;
 
 	case DECODER_SET_PICTURE:
 	{
 		struct video_picture *pic = arg;
 
-		v4l_dbg(1, debug, client,
-			"decoder set picture bright=%d contrast=%d saturation=%d hue=%d\n",
-			pic->brightness, pic->contrast, pic->colour, pic->hue);
+		dprintk(1,
+			KERN_DEBUG
+			"%s: decoder set picture bright=%d contrast=%d saturation=%d hue=%d\n",
+			I2C_NAME(client), pic->brightness, pic->contrast,
+			pic->colour, pic->hue);
 
 		if (decoder->bright != pic->brightness) {
 			/* We want 0 to 255 we get 0-65535 */
@@ -747,8 +801,8 @@ static int saa7114_command(struct i2c_client *client, unsigned cmd, void *arg)
 			saa7114_write(client, 0x0d,
 				      (decoder->hue - 32768) >> 8);
 		}
-		break;
 	}
+		break;
 
 	default:
 		return -EINVAL;
@@ -759,30 +813,61 @@ static int saa7114_command(struct i2c_client *client, unsigned cmd, void *arg)
 
 /* ----------------------------------------------------------------------- */
 
-static unsigned short normal_i2c[] = { 0x42 >> 1, 0x40 >> 1, I2C_CLIENT_END };
+/*
+ * Generic i2c probe
+ * concerning the addresses: i2c wants 7 bit (without the r/w bit), so '>>1'
+ */
+static unsigned short normal_i2c[] =
+    { I2C_SAA7114 >> 1, I2C_SAA7114A >> 1, I2C_CLIENT_END };
 
-I2C_CLIENT_INSMOD;
+static unsigned short ignore = I2C_CLIENT_END;
+                                                                                
+static struct i2c_client_address_data addr_data = {
+	.normal_i2c		= normal_i2c,
+	.probe			= &ignore,
+	.ignore			= &ignore,
+};
 
-static int saa7114_probe(struct i2c_client *client,
-			const struct i2c_device_id *id)
+static struct i2c_driver i2c_driver_saa7114;
+
+static int
+saa7114_detect_client (struct i2c_adapter *adapter,
+		       int                 address,
+		       int                 kind)
 {
 	int i, err[30];
 	short int hoff = SAA_7114_NTSC_HOFFSET;
 	short int voff = SAA_7114_NTSC_VOFFSET;
 	short int w = SAA_7114_NTSC_WIDTH;
 	short int h = SAA_7114_NTSC_HEIGHT;
+	struct i2c_client *client;
 	struct saa7114 *decoder;
 
+	dprintk(1,
+		KERN_INFO
+		"saa7114.c: detecting saa7114 client on address 0x%x\n",
+		address << 1);
+
 	/* Check if the adapter supports the needed features */
-	if (!i2c_check_functionality(client->adapter, I2C_FUNC_SMBUS_BYTE_DATA))
-		return -ENODEV;
+	if (!i2c_check_functionality(adapter, I2C_FUNC_SMBUS_BYTE_DATA))
+		return 0;
 
-	v4l_info(client, "chip found @ 0x%x (%s)\n",
-			client->addr << 1, client->adapter->name);
-
-	decoder = kzalloc(sizeof(struct saa7114), GFP_KERNEL);
-	if (decoder == NULL)
+	client = kmalloc(sizeof(struct i2c_client), GFP_KERNEL);
+	if (client == 0)
 		return -ENOMEM;
+	memset(client, 0, sizeof(struct i2c_client));
+	client->addr = address;
+	client->adapter = adapter;
+	client->driver = &i2c_driver_saa7114;
+	client->flags = I2C_CLIENT_ALLOW_USE;
+	strlcpy(I2C_NAME(client), "saa7114", sizeof(I2C_NAME(client)));
+
+	decoder = kmalloc(sizeof(struct saa7114), GFP_KERNEL);
+	if (decoder == NULL) {
+		kfree(client);
+		return -ENOMEM;
+	}
+	memset(decoder, 0, sizeof(struct saa7114));
 	decoder->norm = VIDEO_MODE_NTSC;
 	decoder->input = -1;
 	decoder->enable = 1;
@@ -867,7 +952,8 @@ static int saa7114_probe(struct i2c_client *client,
 	decoder->reg[REG_ADDR(0x0e)] |= 1;	// combfilter on
 
 
-	v4l_dbg(1, debug, client, "starting init\n");
+	dprintk(1, KERN_DEBUG "%s_attach: starting decoder init\n",
+		I2C_NAME(client));
 
 	err[0] =
 	    saa7114_write_block(client, decoder->reg + (0x20 << 1),
@@ -891,23 +977,28 @@ static int saa7114_probe(struct i2c_client *client,
 
 	for (i = 0; i <= 5; i++) {
 		if (err[i] < 0) {
-			v4l_dbg(1, debug, client,
-				"init error %d at stage %d, leaving attach.\n",
-				i, err[i]);
+			dprintk(1,
+				KERN_ERR
+				"%s_attach: init error %d at stage %d, leaving attach.\n",
+				I2C_NAME(client), i, err[i]);
 			kfree(decoder);
-			return -EIO;
+			kfree(client);
+			return 0;
 		}
 	}
 
 	for (i = 6; i < 8; i++) {
-		v4l_dbg(1, debug, client,
-			"reg[0x%02x] = 0x%02x (0x%02x)\n",
-			i, saa7114_read(client, i),
+		dprintk(1,
+			KERN_DEBUG
+			"%s_attach: reg[0x%02x] = 0x%02x (0x%02x)\n",
+			I2C_NAME(client), i, saa7114_read(client, i),
 			decoder->reg[REG_ADDR(i)]);
 	}
 
-	v4l_dbg(1, debug, client,
-		"performing decoder reset sequence\n");
+	dprintk(1,
+		KERN_DEBUG
+		"%s_attach: performing decoder reset sequence\n",
+		I2C_NAME(client));
 
 	err[6] = saa7114_write(client, 0x80, 0x06);	// i-port and scaler backend clock selection, task A&B off
 	err[7] = saa7114_write(client, 0x88, 0xd8);	// sw reset scaler
@@ -915,15 +1006,19 @@ static int saa7114_probe(struct i2c_client *client,
 
 	for (i = 6; i <= 8; i++) {
 		if (err[i] < 0) {
-			v4l_dbg(1, debug, client,
-				"init error %d at stage %d, leaving attach.\n",
-				i, err[i]);
+			dprintk(1,
+				KERN_ERR
+				"%s_attach: init error %d at stage %d, leaving attach.\n",
+				I2C_NAME(client), i, err[i]);
 			kfree(decoder);
-			return -EIO;
+			kfree(client);
+			return 0;
 		}
 	}
 
-	v4l_dbg(1, debug, client, "performing the rest of init\n");
+	dprintk(1, KERN_INFO "%s_attach: performing the rest of init\n",
+		I2C_NAME(client));
+
 
 	err[9] = saa7114_write(client, 0x01, decoder->reg[REG_ADDR(0x01)]);
 	err[10] = saa7114_write_block(client, decoder->reg + (0x03 << 1), (0x1e + 1 - 0x03) << 1);	// big seq
@@ -959,32 +1054,37 @@ static int saa7114_probe(struct i2c_client *client,
 
 	for (i = 9; i <= 18; i++) {
 		if (err[i] < 0) {
-			v4l_dbg(1, debug, client,
-				"init error %d at stage %d, leaving attach.\n",
-				i, err[i]);
+			dprintk(1,
+				KERN_ERR
+				"%s_attach: init error %d at stage %d, leaving attach.\n",
+				I2C_NAME(client), i, err[i]);
 			kfree(decoder);
-			return -EIO;
+			kfree(client);
+			return 0;
 		}
 	}
 
 
 	for (i = 6; i < 8; i++) {
-		v4l_dbg(1, debug, client,
-			"reg[0x%02x] = 0x%02x (0x%02x)\n",
-			i, saa7114_read(client, i),
+		dprintk(1,
+			KERN_DEBUG
+			"%s_attach: reg[0x%02x] = 0x%02x (0x%02x)\n",
+			I2C_NAME(client), i, saa7114_read(client, i),
 			decoder->reg[REG_ADDR(i)]);
 	}
 
 
 	for (i = 0x11; i <= 0x13; i++) {
-		v4l_dbg(1, debug, client,
-			"reg[0x%02x] = 0x%02x (0x%02x)\n",
-			i, saa7114_read(client, i),
+		dprintk(1,
+			KERN_DEBUG
+			"%s_attach: reg[0x%02x] = 0x%02x (0x%02x)\n",
+			I2C_NAME(client), i, saa7114_read(client, i),
 			decoder->reg[REG_ADDR(i)]);
 	}
 
 
-	v4l_dbg(1, debug, client, "setting video input\n");
+	dprintk(1, KERN_DEBUG "%s_attach: setting video input\n",
+		I2C_NAME(client));
 
 	err[19] =
 	    saa7114_write(client, 0x02, decoder->reg[REG_ADDR(0x02)]);
@@ -995,15 +1095,20 @@ static int saa7114_probe(struct i2c_client *client,
 
 	for (i = 19; i <= 21; i++) {
 		if (err[i] < 0) {
-			v4l_dbg(1, debug, client,
-				"init error %d at stage %d, leaving attach.\n",
-				i, err[i]);
+			dprintk(1,
+				KERN_ERR
+				"%s_attach: init error %d at stage %d, leaving attach.\n",
+				I2C_NAME(client), i, err[i]);
 			kfree(decoder);
-			return -EIO;
+			kfree(client);
+			return 0;
 		}
 	}
 
-	v4l_dbg(1, debug, client, "performing decoder reset sequence\n");
+	dprintk(1,
+		KERN_DEBUG
+		"%s_attach: performing decoder reset sequence\n",
+		I2C_NAME(client));
 
 	err[22] = saa7114_write(client, 0x88, 0xd8);	// sw reset scaler
 	err[23] = saa7114_write(client, 0x88, 0xf8);	// sw reset scaler release
@@ -1012,11 +1117,13 @@ static int saa7114_probe(struct i2c_client *client,
 
 	for (i = 22; i <= 24; i++) {
 		if (err[i] < 0) {
-			v4l_dbg(1, debug, client,
-				"init error %d at stage %d, leaving attach.\n",
-				i, err[i]);
+			dprintk(1,
+				KERN_ERR
+				"%s_attach: init error %d at stage %d, leaving attach.\n",
+				I2C_NAME(client), i, err[i]);
 			kfree(decoder);
-			return -EIO;
+			kfree(client);
+			return 0;
 		}
 	}
 
@@ -1024,45 +1131,101 @@ static int saa7114_probe(struct i2c_client *client,
 	err[26] = saa7114_write(client, 0x07, init[REG_ADDR(0x07)]);
 	err[27] = saa7114_write(client, 0x10, init[REG_ADDR(0x10)]);
 
-	v4l_dbg(1, debug, client, "chip version %x, decoder status 0x%02x\n",
-		saa7114_read(client, 0x00) >> 4,
+	dprintk(1,
+		KERN_INFO
+		"%s_attach: chip version %x, decoder status 0x%02x\n",
+		I2C_NAME(client), saa7114_read(client, 0x00) >> 4,
 		saa7114_read(client, 0x1f));
-	v4l_dbg(1, debug, client,
-		"power save control: 0x%02x, scaler status: 0x%02x\n",
-		saa7114_read(client, 0x88),
+	dprintk(1,
+		KERN_DEBUG
+		"%s_attach: power save control: 0x%02x, scaler status: 0x%02x\n",
+		I2C_NAME(client), saa7114_read(client, 0x88),
 		saa7114_read(client, 0x8f));
 
 
 	for (i = 0x94; i < 0x96; i++) {
-		v4l_dbg(1, debug, client,
-			"reg[0x%02x] = 0x%02x (0x%02x)\n",
-			i, saa7114_read(client, i),
+		dprintk(1,
+			KERN_DEBUG
+			"%s_attach: reg[0x%02x] = 0x%02x (0x%02x)\n",
+			I2C_NAME(client), i, saa7114_read(client, i),
 			decoder->reg[REG_ADDR(i)]);
 	}
 
+	i = i2c_attach_client(client);
+	if (i) {
+		kfree(client);
+		kfree(decoder);
+		return i;
+	}
+
 	//i = saa7114_write_block(client, init, sizeof(init));
+	i = 0;
+	if (i < 0) {
+		dprintk(1, KERN_ERR "%s_attach error: init status %d\n",
+			I2C_NAME(client), i);
+	} else {
+		dprintk(1,
+			KERN_INFO
+			"%s_attach: chip version %x at address 0x%x\n",
+			I2C_NAME(client), saa7114_read(client, 0x00) >> 4,
+			client->addr << 1);
+	}
+
 	return 0;
 }
 
-static int saa7114_remove(struct i2c_client *client)
+static int
+saa7114_attach_adapter (struct i2c_adapter *adapter)
 {
-	kfree(i2c_get_clientdata(client));
+	dprintk(1,
+		KERN_INFO
+		"saa7114.c: starting probe for adapter %s (0x%x)\n",
+		I2C_NAME(adapter), adapter->id);
+	return i2c_probe(adapter, &addr_data, &saa7114_detect_client);
+}
+
+static int
+saa7114_detach_client (struct i2c_client *client)
+{
+	struct saa7114 *decoder = i2c_get_clientdata(client);
+	int err;
+
+	err = i2c_detach_client(client);
+	if (err) {
+		return err;
+	}
+
+	kfree(decoder);
+	kfree(client);
+
 	return 0;
 }
 
 /* ----------------------------------------------------------------------- */
 
-static const struct i2c_device_id saa7114_id[] = {
-	{ "saa7114_old", 0 },	/* "saa7114" maps to the saa7115 driver */
-	{ }
-};
-MODULE_DEVICE_TABLE(i2c, saa7114_id);
-
-static struct v4l2_i2c_driver_data v4l2_i2c_data = {
+static struct i2c_driver i2c_driver_saa7114 = {
+	.owner = THIS_MODULE,
 	.name = "saa7114",
-	.driverid = I2C_DRIVERID_SAA7114,
+
+	.id = I2C_DRIVERID_SAA7114,
+	.flags = I2C_DF_NOTIFY,
+
+	.attach_adapter = saa7114_attach_adapter,
+	.detach_client = saa7114_detach_client,
 	.command = saa7114_command,
-	.probe = saa7114_probe,
-	.remove = saa7114_remove,
-	.id_table = saa7114_id,
 };
+
+static int __init
+saa7114_init (void)
+{
+	return i2c_add_driver(&i2c_driver_saa7114);
+}
+
+static void __exit
+saa7114_exit (void)
+{
+	i2c_del_driver(&i2c_driver_saa7114);
+}
+
+module_init(saa7114_init);
+module_exit(saa7114_exit);

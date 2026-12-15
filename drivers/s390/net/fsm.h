@@ -1,3 +1,5 @@
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/s390/net/fsm.h#1 $
+ */
 #ifndef _FSM_H_
 #define _FSM_H_
 

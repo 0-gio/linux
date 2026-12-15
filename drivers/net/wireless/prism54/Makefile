@@ -1,4 +1,4 @@
-# $Id: Makefile,v 1.2 2009/06/29 19:00:22 kcsk Exp $
+# $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/net/wireless/prism54/Makefile#1 $
 
 prism54-objs := islpci_eth.o islpci_mgt.o \
                 isl_38xx.o isl_ioctl.o islpci_dev.o \

@@ -12,7 +12,7 @@
 #include <linux/mtd/partitions.h>
 #include <asm/delay.h>
 #include <asm/io.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 
 #include "ar7240.h"
 #include "ar7240_flash.h"
@@ -266,18 +266,12 @@ ar7240_spi_write_page(uint32_t addr, uint8_t *data, int len)
 static void
 ar7240_spi_sector_erase(uint32_t addr)
 {
-	ar7240_spi_write_enable();
-	ar7240_spi_bit_banger(AR7240_SPI_CMD_SECTOR_ERASE);
-	ar7240_spi_send_addr(addr);
-	ar7240_spi_go();
-#if 0
-	/*
-	 * Do not touch the GPIO's unnecessarily. Might conflict
-	 * with customer's settings.
-	 */
-	display(0x7d);
-#endif
-	ar7240_spi_poll();
+    ar7240_spi_write_enable();
+    ar7240_spi_bit_banger(AR7240_SPI_CMD_SECTOR_ERASE);
+    ar7240_spi_send_addr(addr);
+    ar7240_spi_go();
+    display(0x7d);
+    ar7240_spi_poll();
 }
 
 module_init(ar7240_flash_init);

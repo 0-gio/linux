@@ -1,3 +1,5 @@
+/*	$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/ppp_defs.h#1 $	*/
+
 /*
  * ppp_defs.h - PPP definitions.
  *
@@ -39,6 +41,8 @@
 
 #ifndef _PPP_DEFS_H_
 #define _PPP_DEFS_H_
+
+#include <linux/crc-ccitt.h>
 
 /*
  * The basic PPP frame.
@@ -93,11 +97,7 @@
 
 #define PPP_INITFCS	0xffff	/* Initial FCS value */
 #define PPP_GOODFCS	0xf0b8	/* Good final FCS value */
-
-#ifdef __KERNEL__
-#include <linux/crc-ccitt.h>
 #define PPP_FCS(fcs, c) crc_ccitt_byte(fcs, c)
-#endif
 
 /*
  * Extended asyncmap - allows any character to be escaped.
@@ -178,5 +178,13 @@ struct ppp_idle {
     time_t xmit_idle;		/* time since last NP packet sent */
     time_t recv_idle;		/* time since last NP packet received */
 };
+
+#ifndef __P
+#ifdef __STDC__
+#define __P(x)	x
+#else
+#define __P(x)	()
+#endif
+#endif
 
 #endif /* _PPP_DEFS_H_ */

@@ -13,7 +13,7 @@
 /*
  * TODO:
  * - remove "mark pages reserved-hacks" from memory allocation code
- *   and implement fault()
+ *   and implement nopage()
  * - check decimation, calculating and reporting image size when
  *   using decimation
  * - implement read(), user mode buffers and overlay (?)
@@ -28,18 +28,20 @@
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
+#include <linux/moduleparam.h>
 #include <linux/time.h>
 #include <linux/version.h>
+
+#ifdef CONFIG_KMOD
 #include <linux/kmod.h>
+#endif
 
 #include <linux/i2c.h>
 #include <linux/i2c-algo-sgi.h>
 
+#include <linux/videodev.h>
 #include <linux/videodev2.h>
-#include <media/v4l2-common.h>
-#include <media/v4l2-ioctl.h>
 #include <linux/video_decoder.h>
-#include <linux/mutex.h>
 
 #include <asm/paccess.h>
 #include <asm/io.h>
@@ -243,7 +245,7 @@ struct vino_framebuffer_queue {
 	struct vino_framebuffer *buffer[VINO_FRAMEBUFFER_COUNT_MAX];
 
 	spinlock_t queue_lock;
-	struct mutex queue_mutex;
+	struct semaphore queue_sem;
 	wait_queue_head_t frame_wait_queue;
 };
 
@@ -281,7 +283,7 @@ struct vino_channel_settings {
 	/* the driver is currently processing the queue */
 	int capturing;
 
-	struct mutex mutex;
+	struct semaphore sem;
 	spinlock_t capture_lock;
 
 	unsigned int users;
@@ -331,7 +333,7 @@ struct vino_settings {
  *
  * Use non-zero value to enable conversion.
  */
-static int vino_pixel_conversion;
+static int vino_pixel_conversion = 0;
 
 module_param_named(pixelconv, vino_pixel_conversion, int, 0);
 
@@ -779,7 +781,7 @@ static int vino_i2c_add_bus(void)
 
 static int vino_i2c_del_bus(void)
 {
-	return i2c_del_adapter(&vino_i2c_adapter);
+	return i2c_sgi_del_bus(&vino_i2c_adapter);
 }
 
 static int i2c_camera_command(unsigned int cmd, void *arg)
@@ -806,7 +808,7 @@ static void vino_free_buffer_with_count(struct vino_framebuffer *fb,
 	dprintk("vino_free_buffer_with_count(): count = %d\n", count);
 
 	for (i = 0; i < count; i++) {
-		ClearPageReserved(virt_to_page((void *)fb->desc_table.virtual[i]));
+		ClearPageReserved(virt_to_page(fb->desc_table.virtual[i]));
 		dma_unmap_single(NULL,
 				 fb->desc_table.dma_cpu[VINO_PAGE_RATIO * i],
 				 PAGE_SIZE, DMA_FROM_DEVICE);
@@ -884,7 +886,7 @@ static int vino_allocate_buffer(struct vino_framebuffer *fb,
 				dma_data_addr + VINO_PAGE_SIZE * j;
 		}
 
-		SetPageReserved(virt_to_page((void *)fb->desc_table.virtual[i]));
+		SetPageReserved(virt_to_page(fb->desc_table.virtual[i]));
 	}
 
 	/* page_count needs to be set anyway, because the descriptor table has
@@ -971,7 +973,7 @@ static int vino_prepare_user_buffer(struct vino_framebuffer *fb,
 				dma_data_addr + VINO_PAGE_SIZE * j;
 		}
 
-		SetPageReserved(virt_to_page((void *)fb->desc_table.virtual[i]));
+		SetPageReserved(virt_to_page(fb->desc_table.virtual[i]));
 	}
 
 	/* page_count needs to be set anyway, because the descriptor table has
@@ -1129,11 +1131,11 @@ static void vino_queue_free(struct vino_framebuffer_queue *q)
 	if (q->type != VINO_MEMORY_MMAP)
 		return;
 
-	mutex_lock(&q->queue_mutex);
+	down(&q->queue_sem);
 
 	vino_queue_free_with_count(q, q->length);
 
-	mutex_unlock(&q->queue_mutex);
+	up(&q->queue_sem);
 }
 
 static int vino_queue_init(struct vino_framebuffer_queue *q,
@@ -1157,7 +1159,7 @@ static int vino_queue_init(struct vino_framebuffer_queue *q,
 	if (*length < 1)
 		return -EINVAL;
 
-	mutex_lock(&q->queue_mutex);
+	down(&q->queue_sem);
 
 	if (*length > VINO_FRAMEBUFFER_COUNT_MAX)
 		*length = VINO_FRAMEBUFFER_COUNT_MAX;
@@ -1209,7 +1211,7 @@ static int vino_queue_init(struct vino_framebuffer_queue *q,
 		q->magic = VINO_QUEUE_MAGIC;
 	}
 
-	mutex_unlock(&q->queue_mutex);
+	up(&q->queue_sem);
 
 	return ret;
 }
@@ -1552,12 +1554,12 @@ static void vino_update_line_size(struct vino_channel_settings *vcs)
 	unsigned int w = vcs->clipping.right - vcs->clipping.left;
 	unsigned int d = vcs->decimation;
 	unsigned int bpp = vino_data_formats[vcs->data_format].bpp;
-	unsigned int lsize;
+        unsigned int lsize;
 
 	dprintk("update_line_size(): before: w = %d, d = %d, "
 		"line_size = %d\n", w, d, vcs->line_size);
 
-	/* line size must be multiple of 8 bytes */
+        /* line size must be multiple of 8 bytes */
 	lsize = (bpp * (w / d)) & ~7;
 	w = (lsize / bpp) * d;
 
@@ -2074,10 +2076,12 @@ static int vino_wait_for_frame(struct vino_channel_settings *vcs)
 	init_waitqueue_entry(&wait, current);
 	/* add ourselves into wait queue */
 	add_wait_queue(&vcs->fb_queue.frame_wait_queue, &wait);
+	/* and set current state */
+	set_current_state(TASK_INTERRUPTIBLE);
 
 	/* to ensure that schedule_timeout will return immediately
-	 * if VINO interrupt was triggered meanwhile */
-	schedule_timeout_interruptible(msecs_to_jiffies(100));
+	 * if VINO interrupt was triggred meanwhile */
+	schedule_timeout(HZ / 10);
 
 	if (signal_pending(current))
 		err = -EINTR;
@@ -2320,7 +2324,7 @@ static void vino_capture_tasklet(unsigned long channel) {
 	}
 }
 
-static irqreturn_t vino_interrupt(int irq, void *dev_id)
+static irqreturn_t vino_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	u32 ctrl, intr;
 	unsigned int fc_a, fc_b;
@@ -2587,7 +2591,11 @@ static int vino_acquire_input(struct vino_channel_settings *vcs)
 	/* First try D1 and then SAA7191 */
 	if (vino_drvdata->camera.driver
 	    && (vino_drvdata->camera.owner == VINO_NO_CHANNEL)) {
-		i2c_use_client(vino_drvdata->camera.driver);
+		if (i2c_use_client(vino_drvdata->camera.driver)) {
+			ret = -ENODEV;
+			goto out;
+		}
+
 		vino_drvdata->camera.owner = vcs->channel;
 		vcs->input = VINO_INPUT_D1;
 		vcs->data_norm = VINO_DATA_NORM_D1;
@@ -2596,7 +2604,11 @@ static int vino_acquire_input(struct vino_channel_settings *vcs)
 		int input, data_norm;
 		int saa7191_input;
 
-		i2c_use_client(vino_drvdata->decoder.driver);
+		if (i2c_use_client(vino_drvdata->decoder.driver)) {
+			ret = -ENODEV;
+			goto out;
+		}
+
 		input = VINO_INPUT_COMPOSITE;
 
 		saa7191_input = vino_get_saa7191_input(input);
@@ -2678,7 +2690,10 @@ static int vino_set_input(struct vino_channel_settings *vcs, int input)
 		}
 
 		if (vino_drvdata->decoder.owner == VINO_NO_CHANNEL) {
-			i2c_use_client(vino_drvdata->decoder.driver);
+			if (i2c_use_client(vino_drvdata->decoder.driver)) {
+				ret = -ENODEV;
+				goto out;
+			}
 			vino_drvdata->decoder.owner = vcs->channel;
 		}
 
@@ -2746,7 +2761,10 @@ static int vino_set_input(struct vino_channel_settings *vcs, int input)
 		}
 
 		if (vino_drvdata->camera.owner == VINO_NO_CHANNEL) {
-			i2c_use_client(vino_drvdata->camera.driver);
+			if (i2c_use_client(vino_drvdata->camera.driver)) {
+				ret = -ENODEV;
+				goto out;
+			}
 			vino_drvdata->camera.owner = vcs->channel;
 		}
 
@@ -4021,12 +4039,13 @@ out:
 
 static int vino_open(struct inode *inode, struct file *file)
 {
-	struct vino_channel_settings *vcs = video_drvdata(file);
+	struct video_device *dev = video_devdata(file);
+	struct vino_channel_settings *vcs = video_get_drvdata(dev);
 	int ret = 0;
 	dprintk("open(): channel = %c\n",
 	       (vcs->channel == VINO_CHANNEL_A) ? 'A' : 'B');
 
-	mutex_lock(&vcs->mutex);
+	down(&vcs->sem);
 
 	if (vcs->users) {
 		dprintk("open(): driver busy\n");
@@ -4043,7 +4062,7 @@ static int vino_open(struct inode *inode, struct file *file)
 	vcs->users++;
 
  out:
-	mutex_unlock(&vcs->mutex);
+	up(&vcs->sem);
 
 	dprintk("open(): %s!\n", ret ? "failed" : "complete");
 
@@ -4052,10 +4071,11 @@ static int vino_open(struct inode *inode, struct file *file)
 
 static int vino_close(struct inode *inode, struct file *file)
 {
-	struct vino_channel_settings *vcs = video_drvdata(file);
+	struct video_device *dev = video_devdata(file);
+	struct vino_channel_settings *vcs = video_get_drvdata(dev);
 	dprintk("close():\n");
 
-	mutex_lock(&vcs->mutex);
+	down(&vcs->sem);
 
 	vcs->users--;
 
@@ -4067,7 +4087,7 @@ static int vino_close(struct inode *inode, struct file *file)
 		vino_queue_free(&vcs->fb_queue);
 	}
 
-	mutex_unlock(&vcs->mutex);
+	up(&vcs->sem);
 
 	return 0;
 }
@@ -4095,7 +4115,8 @@ static struct vm_operations_struct vino_vm_ops = {
 
 static int vino_mmap(struct file *file, struct vm_area_struct *vma)
 {
-	struct vino_channel_settings *vcs = video_drvdata(file);
+	struct video_device *dev = video_devdata(file);
+	struct vino_channel_settings *vcs = video_get_drvdata(dev);
 
 	unsigned long start = vma->vm_start;
 	unsigned long size = vma->vm_end - vma->vm_start;
@@ -4109,7 +4130,7 @@ static int vino_mmap(struct file *file, struct vm_area_struct *vma)
 
 	// TODO: reject mmap if already mapped
 
-	if (mutex_lock_interruptible(&vcs->mutex))
+	if (down_interruptible(&vcs->sem))
 		return -EINTR;
 
 	if (vcs->reading) {
@@ -4193,14 +4214,15 @@ found:
 	vma->vm_ops = &vino_vm_ops;
 
 out:
-	mutex_unlock(&vcs->mutex);
+	up(&vcs->sem);
 
 	return ret;
 }
 
 static unsigned int vino_poll(struct file *file, poll_table *pt)
 {
-	struct vino_channel_settings *vcs = video_drvdata(file);
+	struct video_device *dev = video_devdata(file);
+	struct vino_channel_settings *vcs = video_get_drvdata(dev);
 	unsigned int outgoing;
 	unsigned int ret = 0;
 
@@ -4240,7 +4262,8 @@ error:
 static int vino_do_ioctl(struct inode *inode, struct file *file,
 		      unsigned int cmd, void *arg)
 {
-	struct vino_channel_settings *vcs = video_drvdata(file);
+	struct video_device *dev = video_devdata(file);
+	struct vino_channel_settings *vcs = video_get_drvdata(dev);
 
 #ifdef VINO_DEBUG
 	switch (_IOC_TYPE(cmd)) {
@@ -4347,25 +4370,26 @@ static int vino_do_ioctl(struct inode *inode, struct file *file,
 static int vino_ioctl(struct inode *inode, struct file *file,
 		      unsigned int cmd, unsigned long arg)
 {
-	struct vino_channel_settings *vcs = video_drvdata(file);
+	struct video_device *dev = video_devdata(file);
+	struct vino_channel_settings *vcs = video_get_drvdata(dev);
 	int ret;
 
-	if (mutex_lock_interruptible(&vcs->mutex))
+	if (down_interruptible(&vcs->sem))
 		return -EINTR;
 
 	ret = video_usercopy(inode, file, cmd, arg, vino_do_ioctl);
 
-	mutex_unlock(&vcs->mutex);
+	up(&vcs->sem);
 
 	return ret;
 }
 
 /* Initialization and cleanup */
 
-/* __initdata */
-static int vino_init_stage;
+// __initdata
+static int vino_init_stage = 0;
 
-static const struct file_operations vino_fops = {
+static struct file_operations vino_fops = {
 	.owner		= THIS_MODULE,
 	.open		= vino_open,
 	.release	= vino_close,
@@ -4377,6 +4401,9 @@ static const struct file_operations vino_fops = {
 
 static struct video_device v4l_device_template = {
 	.name		= "NOT SET",
+	//.type		= VID_TYPE_CAPTURE | VID_TYPE_SUBCAPTURE |
+	//	VID_TYPE_CLIPPING | VID_TYPE_SCALES, VID_TYPE_OVERLAY
+	.hardware	= VID_HARDWARE_VINO,
 	.fops		= &vino_fops,
 	.minor		= -1,
 };
@@ -4472,11 +4499,13 @@ static int vino_init(void)
 	dma_addr_t dma_dummy_address;
 	int i;
 
-	vino_drvdata = kzalloc(sizeof(struct vino_settings), GFP_KERNEL);
+	vino_drvdata = (struct vino_settings *)
+		kmalloc(sizeof(struct vino_settings), GFP_KERNEL);
 	if (!vino_drvdata) {
 		vino_module_cleanup(vino_init_stage);
 		return -ENOMEM;
 	}
+	memset(vino_drvdata, 0, sizeof(struct vino_settings));
 	vino_init_stage++;
 
 	/* create a dummy dma descriptor */
@@ -4537,10 +4566,10 @@ static int vino_init_channel_settings(struct vino_channel_settings *vcs,
 
 	vcs->capturing = 0;
 
-	mutex_init(&vcs->mutex);
+	init_MUTEX(&vcs->sem);
 	spin_lock_init(&vcs->capture_lock);
 
-	mutex_init(&vcs->fb_queue.queue_mutex);
+	init_MUTEX(&vcs->fb_queue.queue_sem);
 	spin_lock_init(&vcs->fb_queue.queue_lock);
 	init_waitqueue_head(&vcs->fb_queue.frame_wait_queue);
 
@@ -4631,7 +4660,7 @@ static int __init vino_module_init(void)
 	}
 	vino_init_stage++;
 
-#ifdef MODULE
+#if defined(CONFIG_KMOD) && defined(MODULE)
 	request_module("saa7191");
 	request_module("indycam");
 #endif

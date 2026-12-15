@@ -1,9 +1,13 @@
 /*
  * Flash memory access on AMD Alchemy evaluation boards
  *
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/maps/alchemy-flash.c#1 $
+ *
  * (C) 2003, 2004 Pete Popov <ppopov@embeddedalley.com>
+ *
  */
 
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/types.h>
@@ -14,6 +18,12 @@
 #include <linux/mtd/partitions.h>
 
 #include <asm/io.h>
+
+#ifdef 	DEBUG_RW
+#define	DBG(x...)	printk(x)
+#else
+#define	DBG(x...)
+#endif
 
 #ifdef CONFIG_MIPS_PB1000
 #define BOARD_MAP_NAME "Pb1000 Flash"
@@ -75,6 +85,13 @@
 #define BOARD_FLASH_WIDTH 2 /* 16-bits */
 #endif
 
+#ifdef CONFIG_MIPS_HYDROGEN3
+#define BOARD_MAP_NAME "Hydrogen3 Flash"
+#define BOARD_FLASH_SIZE 0x02000000 /* 32MB */
+#define BOARD_FLASH_WIDTH 4 /* 32-bits */
+#define USE_LOCAL_ACCESSORS /* why? */
+#endif
+
 #ifdef CONFIG_MIPS_BOSPORUS
 #define BOARD_MAP_NAME "Bosporus Flash"
 #define BOARD_FLASH_SIZE 0x01000000 /* 16MB */
@@ -109,6 +126,8 @@ static struct mtd_partition alchemy_partitions[] = {
         }
 };
 
+#define NB_OF(x)  (sizeof(x)/sizeof(x[0]))
+
 static struct mtd_info *mymtd;
 
 int __init alchemy_mtd_init(void)
@@ -123,12 +142,19 @@ int __init alchemy_mtd_init(void)
 
 	window_addr = 0x20000000 - BOARD_FLASH_SIZE;
 	window_size = BOARD_FLASH_SIZE;
+#ifdef CONFIG_MIPS_MIRAGE_WHY
+	/* Boot ROM flash bank only; no user bank */
+	window_addr = 0x1C000000;
+	window_size = 0x04000000;
+	/* USERFS from 0x1C00 0000 to 0x1FC00000 */
+	alchemy_partitions[0].size = 0x03C00000;
+#endif
 
 	/*
 	 * Static partition definition selection
 	 */
 	parts = alchemy_partitions;
-	nb_parts = ARRAY_SIZE(alchemy_partitions);
+	nb_parts = NB_OF(alchemy_partitions);
 	alchemy_map.size = window_size;
 
 	/*

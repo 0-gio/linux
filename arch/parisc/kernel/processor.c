@@ -1,4 +1,4 @@
-/*    $Id: processor.c,v 1.1 2002/07/20 16:27:06 rhirst Exp $
+/*    $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/parisc/kernel/processor.c#1 $
  *
  *    Initial setup-routines for HP 9000 based hardware.
  *
@@ -26,6 +26,7 @@
  *    Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
  */
+#include <linux/config.h>
 #include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/mm.h>
@@ -33,7 +34,7 @@
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/cpu.h>
-#include <asm/param.h>
+
 #include <asm/cache.h>
 #include <asm/hardware.h>	/* for register_parisc_driver() stuff */
 #include <asm/processor.h>
@@ -43,12 +44,10 @@
 #include <asm/irq.h>		/* for struct irq_region */
 #include <asm/parisc-device.h>
 
-struct system_cpuinfo_parisc boot_cpu_data __read_mostly;
+struct system_cpuinfo_parisc boot_cpu_data;
 EXPORT_SYMBOL(boot_cpu_data);
 
-struct cpuinfo_parisc cpu_data[NR_CPUS] __read_mostly;
-
-extern int update_cr16_clocksource(void);	/* from time.c */
+struct cpuinfo_parisc cpu_data[NR_CPUS];
 
 /*
 **  	PARISC CPU driver - claim "device" and initialize CPU data structures.
@@ -63,7 +62,7 @@ extern int update_cr16_clocksource(void);	/* from time.c */
 ** will call register_parisc_driver(&cpu_driver) before calling do_inventory().
 **
 ** The goal of consolidating CPU initialization into one place is
-** to make sure all CPUs get initialized the same way.
+** to make sure all CPU's get initialized the same way.
 ** The code path not shared is how PDC hands control of the CPU to the OS.
 ** The initialization of OS data structures is the same (done below).
 */
@@ -76,18 +75,13 @@ extern int update_cr16_clocksource(void);	/* from time.c */
  * (return 1).  If so, initialize the chip and tell other partners in crime 
  * they have work to do.
  */
-static int __cpuinit processor_probe(struct parisc_device *dev)
+static int __init processor_probe(struct parisc_device *dev)
 {
 	unsigned long txn_addr;
 	unsigned long cpuid;
 	struct cpuinfo_parisc *p;
 
-#ifdef CONFIG_SMP
-	if (num_online_cpus() >= NR_CPUS) {
-		printk(KERN_INFO "num_online_cpus() >= NR_CPUS\n");
-		return 1;
-	}
-#else
+#ifndef CONFIG_SMP
 	if (boot_cpu_data.cpu_count > 0) {
 		printk(KERN_INFO "CONFIG_SMP=n  ignoring additional CPUs\n");
 		return 1;
@@ -100,7 +94,7 @@ static int __cpuinit processor_probe(struct parisc_device *dev)
 	cpuid = boot_cpu_data.cpu_count;
 	txn_addr = dev->hpa.start;	/* for legacy PDC */
 
-#ifdef CONFIG_64BIT
+#ifdef __LP64__
 	if (is_pdc_pat()) {
 		ulong status;
 		unsigned long bytecnt;
@@ -150,9 +144,8 @@ static int __cpuinit processor_probe(struct parisc_device *dev)
 	p = &cpu_data[cpuid];
 	boot_cpu_data.cpu_count++;
 
-	/* initialize counters - CPU 0 gets it_value set in time_init() */
-	if (cpuid)
-		memset(p, 0, sizeof(struct cpuinfo_parisc));
+	/* initialize counters */
+	memset(p, 0, sizeof(struct cpuinfo_parisc));
 
 	p->loops_per_jiffy = loops_per_jiffy;
 	p->dev = dev;		/* Save IODC data in case we need it */
@@ -160,6 +153,8 @@ static int __cpuinit processor_probe(struct parisc_device *dev)
 	p->cpuid = cpuid;	/* save CPU id */
 	p->txn_addr = txn_addr;	/* save CPU IRQ address */
 #ifdef CONFIG_SMP
+	spin_lock_init(&p->lock);
+
 	/*
 	** FIXME: review if any other initialization is clobbered
 	**	for boot_cpu by the above memset().
@@ -171,7 +166,7 @@ static int __cpuinit processor_probe(struct parisc_device *dev)
 #endif
 
 	/*
-	** CONFIG_SMP: init_smp_config() will attempt to get CPUs into
+	** CONFIG_SMP: init_smp_config() will attempt to get CPU's into
 	** OS control. RENDEZVOUS is the default state - see mem_set above.
 	**	p->state = STATE_RENDEZVOUS;
 	*/
@@ -204,12 +199,6 @@ static int __cpuinit processor_probe(struct parisc_device *dev)
 		cpu_up(cpuid);
 	}
 #endif
-
-	/* If we've registered more than one cpu,
-	 * we'll use the jiffies clocksource since cr16
-	 * is not synchronized between CPUs.
-	 */
-	update_cr16_clocksource();
 
 	return 0;
 }
@@ -322,11 +311,11 @@ int __init init_per_cpu(int cpunum)
 	} else {
 		printk(KERN_WARNING  "WARNING: No FP CoProcessor?!"
 			" (coproc_cfg.ccr_functional == 0x%lx, expected 0xc0)\n"
-#ifdef CONFIG_64BIT
+#ifdef __LP64__
 			"Halting Machine - FP required\n"
 #endif
 			, coproc_cfg.ccr_functional);
-#ifdef CONFIG_64BIT
+#ifdef __LP64__
 		mdelay(100);	/* previous chars get pushed to console */
 		panic("FP CoProc not reported");
 #endif
@@ -339,7 +328,7 @@ int __init init_per_cpu(int cpunum)
 }
 
 /*
- * Display CPU info for all CPUs.
+ * Display cpu info for all cpu's.
  */
 int
 show_cpuinfo (struct seq_file *m, void *v)
@@ -350,6 +339,9 @@ show_cpuinfo (struct seq_file *m, void *v)
 #ifdef CONFIG_SMP
 		if (0 == cpu_data[n].hpa)
 			continue;
+#ifdef ENTRY_SYS_CPUS
+#error iCOD support wants to show CPU state here
+#endif
 #endif
 		seq_printf(m, "processor\t: %d\n"
 				"cpu family\t: PA-RISC %s\n",
@@ -386,7 +378,7 @@ show_cpuinfo (struct seq_file *m, void *v)
 	return 0;
 }
 
-static const struct parisc_device_id processor_tbl[] = {
+static struct parisc_device_id processor_tbl[] = {
 	{ HPHW_NPROC, HVERSION_REV_ANY_ID, HVERSION_ANY_ID, SVERSION_ANY_ID },
 	{ 0, }
 };
@@ -398,7 +390,7 @@ static struct parisc_driver cpu_driver = {
 };
 
 /**
- * processor_init - Processor initialization procedure.
+ * processor_init - Processor initalization procedure.
  *
  * Register this driver.
  */

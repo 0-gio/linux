@@ -11,6 +11,7 @@
 
 #include <linux/module.h>
 #include <linux/init.h>
+#include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/seq_file.h>
 #include <linux/err.h>
@@ -25,9 +26,9 @@
 struct key_type key_type_user = {
 	.name		= "user",
 	.instantiate	= user_instantiate,
+	.duplicate	= user_duplicate,
 	.update		= user_update,
 	.match		= user_match,
-	.revoke		= user_revoke,
 	.destroy	= user_destroy,
 	.describe	= user_describe,
 	.read		= user_read,
@@ -69,6 +70,37 @@ error:
 } /* end user_instantiate() */
 
 EXPORT_SYMBOL_GPL(user_instantiate);
+
+/*****************************************************************************/
+/*
+ * duplicate a user defined key
+ * - both keys' semaphores are locked against further modification
+ * - the new key cannot yet be accessed
+ */
+int user_duplicate(struct key *key, const struct key *source)
+{
+	struct user_key_payload *upayload, *spayload;
+	int ret;
+
+	/* just copy the payload */
+	ret = -ENOMEM;
+	upayload = kmalloc(sizeof(*upayload) + source->datalen, GFP_KERNEL);
+	if (upayload) {
+		spayload = rcu_dereference(source->payload.data);
+		BUG_ON(source->datalen != spayload->datalen);
+
+		upayload->datalen = key->datalen = spayload->datalen;
+		memcpy(upayload->data, spayload->data, key->datalen);
+
+		key->payload.data = upayload;
+		ret = 0;
+	}
+
+	return ret;
+
+} /* end user_duplicate() */
+
+EXPORT_SYMBOL_GPL(user_duplicate);
 
 /*****************************************************************************/
 /*
@@ -142,28 +174,7 @@ EXPORT_SYMBOL_GPL(user_match);
 
 /*****************************************************************************/
 /*
- * dispose of the links from a revoked keyring
- * - called with the key sem write-locked
- */
-void user_revoke(struct key *key)
-{
-	struct user_key_payload *upayload = key->payload.data;
-
-	/* clear the quota */
-	key_payload_reserve(key, 0);
-
-	if (upayload) {
-		rcu_assign_pointer(key->payload.data, NULL);
-		call_rcu(&upayload->rcu, user_update_rcu_disposal);
-	}
-
-} /* end user_revoke() */
-
-EXPORT_SYMBOL(user_revoke);
-
-/*****************************************************************************/
-/*
- * dispose of the data dangling from the corpse of a user key
+ * dispose of the data dangling from the corpse of a user
  */
 void user_destroy(struct key *key)
 {

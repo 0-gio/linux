@@ -1,6 +1,7 @@
 /*
 	drivers/net/tulip/pnic2.c
 
+	Maintained by Jeff Garzik <jgarzik@pobox.com>
 	Copyright 2000,2001  The Linux Kernel Team
 	Written/copyright 1994-2001 by Donald Becker.
         Modified to hep support PNIC_II by Kevin B. Hendricks
@@ -9,9 +10,9 @@
 	of the GNU General Public License, incorporated herein by reference.
 
 	Please refer to Documentation/DocBook/tulip-user.{pdf,ps,html}
-	for more information on this driver.
+	for more information on this driver, or visit the project
+	Web page at http://sourceforge.net/projects/tulip/
 
-        Please submit bugs to http://bugzilla.kernel.org/ .
 */
 
 
@@ -75,6 +76,7 @@
 
 
 
+#include <linux/pci.h>
 #include "tulip.h"
 #include <linux/delay.h>
 
@@ -197,7 +199,7 @@ void pnic2_lnk_change(struct net_device *dev, int csr5)
 	               /* negotiation ended successfully */
 
 	               /* get the link partners reply and mask out all but
-                        * bits 24-21 which show the partners capabilities
+                        * bits 24-21 which show the partners capabilites
                         * and match those to what we advertised
                         *
                         * then begin to interpret the results of the negotiation.

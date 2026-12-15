@@ -18,11 +18,11 @@
 		.text
 
 		.macro	save_regs
-		stmfd	sp!, {r1, r2, r4 - r8, lr}
+		stmfd	sp!, {r1 - r2, r4 - r8, fp, ip, lr, pc}
 		.endm
 
-		.macro	load_regs
-		ldmfd	sp!, {r1, r2, r4 - r8, pc}
+		.macro	load_regs,flags
+		ldm\flags	fp, {r1, r2, r4-r8, fp, sp, pc}
 		.endm
 
 		.macro	load1b,	reg1
@@ -80,7 +80,6 @@
  */
 
 #define FN_ENTRY	ENTRY(csum_partial_copy_from_user)
-#define FN_EXIT		ENDPROC(csum_partial_copy_from_user)
 
 #include "csumpartialcopygeneric.S"
 
@@ -101,5 +100,5 @@
 6002:		teq	r2, r1
 		strneb	r0, [r1], #1
 		bne	6002b
-		load_regs
+		load_regs	ea
 		.previous

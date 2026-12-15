@@ -5,7 +5,7 @@
  *****************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2008, Intel Corp.
+ * Copyright (C) 2000 - 2005, R. Byron Moore
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -42,8 +42,7 @@
  */
 
 #include <acpi/acpi.h>
-#include <acpi/acnamesp.h>
-
+#include <acpi/amlcode.h>
 
 #define _COMPONENT          ACPI_UTILITIES
 ACPI_MODULE_NAME("utcopy")
@@ -67,10 +66,6 @@ acpi_ut_copy_ipackage_to_epackage(union acpi_operand_object *internal_object,
 static acpi_status
 acpi_ut_copy_esimple_to_isimple(union acpi_object *user_obj,
 				union acpi_operand_object **return_obj);
-
-static acpi_status
-acpi_ut_copy_epackage_to_ipackage(union acpi_object *external_object,
-				  union acpi_operand_object **internal_object);
 
 static acpi_status
 acpi_ut_copy_simple_object(union acpi_operand_object *source_desc,
@@ -114,7 +109,7 @@ acpi_ut_copy_isimple_to_esimple(union acpi_operand_object *internal_object,
 {
 	acpi_status status = AE_OK;
 
-	ACPI_FUNCTION_TRACE(ut_copy_isimple_to_esimple);
+	ACPI_FUNCTION_TRACE("ut_copy_isimple_to_esimple");
 
 	*buffer_space_used = 0;
 
@@ -173,26 +168,23 @@ acpi_ut_copy_isimple_to_esimple(union acpi_operand_object *internal_object,
 
 	case ACPI_TYPE_LOCAL_REFERENCE:
 
-		/* This is an object reference. */
+		/*
+		 * This is an object reference.  Attempt to dereference it.
+		 */
+		switch (internal_object->reference.opcode) {
+		case AML_INT_NAMEPATH_OP:
 
-		switch (internal_object->reference.class) {
-		case ACPI_REFCLASS_NAME:
-
-			/*
-			 * For namepath, return the object handle ("reference")
-			 * We are referring to the namespace node
-			 */
-			external_object->reference.handle =
-			    internal_object->reference.node;
-			external_object->reference.actual_type =
-			    acpi_ns_get_type(internal_object->reference.node);
-			break;
+			/* For namepath, return the object handle ("reference") */
 
 		default:
-
-			/* All other reference types are unsupported */
-
-			return_ACPI_STATUS(AE_TYPE);
+			/*
+			 * Use the object type of "Any" to indicate a reference
+			 * to object containing a handle to an ACPI named object.
+			 */
+			external_object->type = ACPI_TYPE_ANY;
+			external_object->reference.handle =
+			    internal_object->reference.node;
+			break;
 		}
 		break;
 
@@ -219,11 +211,6 @@ acpi_ut_copy_isimple_to_esimple(union acpi_operand_object *internal_object,
 		/*
 		 * There is no corresponding external object type
 		 */
-		ACPI_ERROR((AE_INFO,
-			    "Unsupported object type, cannot convert to external object: %s",
-			    acpi_ut_get_type_name(ACPI_GET_OBJECT_TYPE
-						  (internal_object))));
-
 		return_ACPI_STATUS(AE_SUPPORT);
 	}
 
@@ -338,7 +325,7 @@ acpi_ut_copy_ipackage_to_epackage(union acpi_operand_object *internal_object,
 	acpi_status status;
 	struct acpi_pkg_info info;
 
-	ACPI_FUNCTION_TRACE(ut_copy_ipackage_to_epackage);
+	ACPI_FUNCTION_TRACE("ut_copy_ipackage_to_epackage");
 
 	/*
 	 * First package at head of the buffer
@@ -396,7 +383,7 @@ acpi_ut_copy_iobject_to_eobject(union acpi_operand_object *internal_object,
 {
 	acpi_status status;
 
-	ACPI_FUNCTION_TRACE(ut_copy_iobject_to_eobject);
+	ACPI_FUNCTION_TRACE("ut_copy_iobject_to_eobject");
 
 	if (ACPI_GET_OBJECT_TYPE(internal_object) == ACPI_TYPE_PACKAGE) {
 		/*
@@ -411,17 +398,14 @@ acpi_ut_copy_iobject_to_eobject(union acpi_operand_object *internal_object,
 		 * Build a simple object (no nested objects)
 		 */
 		status = acpi_ut_copy_isimple_to_esimple(internal_object,
-							 ACPI_CAST_PTR(union
-								       acpi_object,
-								       ret_buffer->
-								       pointer),
-							 ACPI_ADD_PTR(u8,
-								      ret_buffer->
-								      pointer,
-								      ACPI_ROUND_UP_TO_NATIVE_WORD
-								      (sizeof
-								       (union
-									acpi_object))),
+							 (union acpi_object *)
+							 ret_buffer->pointer,
+							 ((u8 *) ret_buffer->
+							  pointer +
+							  ACPI_ROUND_UP_TO_NATIVE_WORD
+							  (sizeof
+							   (union
+							    acpi_object))),
 							 &ret_buffer->length);
 		/*
 		 * build simple does not include the object size in the length
@@ -455,7 +439,7 @@ acpi_ut_copy_esimple_to_isimple(union acpi_object *external_object,
 {
 	union acpi_operand_object *internal_object;
 
-	ACPI_FUNCTION_TRACE(ut_copy_esimple_to_isimple);
+	ACPI_FUNCTION_TRACE("ut_copy_esimple_to_isimple");
 
 	/*
 	 * Simple types supported are: String, Buffer, Integer
@@ -464,7 +448,6 @@ acpi_ut_copy_esimple_to_isimple(union acpi_object *external_object,
 	case ACPI_TYPE_STRING:
 	case ACPI_TYPE_BUFFER:
 	case ACPI_TYPE_INTEGER:
-	case ACPI_TYPE_LOCAL_REFERENCE:
 
 		internal_object = acpi_ut_create_internal_object((u8)
 								 external_object->
@@ -474,17 +457,8 @@ acpi_ut_copy_esimple_to_isimple(union acpi_object *external_object,
 		}
 		break;
 
-	case ACPI_TYPE_ANY:	/* This is the case for a NULL object */
-
-		*ret_internal_object = NULL;
-		return_ACPI_STATUS(AE_OK);
-
 	default:
 		/* All other types are not supported */
-
-		ACPI_ERROR((AE_INFO,
-			    "Unsupported object type, cannot convert to internal object: %s",
-			    acpi_ut_get_type_name(external_object->type)));
 
 		return_ACPI_STATUS(AE_SUPPORT);
 	}
@@ -495,8 +469,8 @@ acpi_ut_copy_esimple_to_isimple(union acpi_object *external_object,
 	case ACPI_TYPE_STRING:
 
 		internal_object->string.pointer =
-		    ACPI_ALLOCATE_ZEROED((acpi_size) external_object->string.
-					 length + 1);
+		    ACPI_MEM_CALLOCATE((acpi_size) external_object->string.
+				       length + 1);
 		if (!internal_object->string.pointer) {
 			goto error_exit;
 		}
@@ -511,7 +485,7 @@ acpi_ut_copy_esimple_to_isimple(union acpi_object *external_object,
 	case ACPI_TYPE_BUFFER:
 
 		internal_object->buffer.pointer =
-		    ACPI_ALLOCATE_ZEROED(external_object->buffer.length);
+		    ACPI_MEM_CALLOCATE(external_object->buffer.length);
 		if (!internal_object->buffer.pointer) {
 			goto error_exit;
 		}
@@ -521,24 +495,11 @@ acpi_ut_copy_esimple_to_isimple(union acpi_object *external_object,
 			    external_object->buffer.length);
 
 		internal_object->buffer.length = external_object->buffer.length;
-
-		/* Mark buffer data valid */
-
-		internal_object->buffer.flags |= AOPOBJ_DATA_VALID;
 		break;
 
 	case ACPI_TYPE_INTEGER:
 
 		internal_object->integer.value = external_object->integer.value;
-		break;
-
-	case ACPI_TYPE_LOCAL_REFERENCE:
-
-		/* TBD: should validate incoming handle */
-
-		internal_object->reference.class = ACPI_REFCLASS_NAME;
-		internal_object->reference.node =
-		    external_object->reference.handle;
 		break;
 
 	default:
@@ -554,77 +515,77 @@ acpi_ut_copy_esimple_to_isimple(union acpi_object *external_object,
 	return_ACPI_STATUS(AE_NO_MEMORY);
 }
 
+#ifdef ACPI_FUTURE_IMPLEMENTATION
+/* Code to convert packages that are parameters to control methods */
+
 /*******************************************************************************
  *
  * FUNCTION:    acpi_ut_copy_epackage_to_ipackage
  *
- * PARAMETERS:  external_object     - The external object to be converted
- *              internal_object     - Where the internal object is returned
+ * PARAMETERS:  *internal_object   - Pointer to the object we are returning
+ *              *Buffer            - Where the object is returned
+ *              *space_used        - Where the length of the object is returned
  *
  * RETURN:      Status
  *
- * DESCRIPTION: Copy an external package object to an internal package.
- *              Handles nested packages.
+ * DESCRIPTION: This function is called to place a package object in a user
+ *              buffer.  A package object by definition contains other objects.
+ *
+ *              The buffer is assumed to have sufficient space for the object.
+ *              The caller must have verified the buffer length needed using the
+ *              acpi_ut_get_object_size function before calling this function.
  *
  ******************************************************************************/
 
 static acpi_status
-acpi_ut_copy_epackage_to_ipackage(union acpi_object *external_object,
-				  union acpi_operand_object **internal_object)
+acpi_ut_copy_epackage_to_ipackage(union acpi_operand_object *internal_object,
+				  u8 * buffer, u32 * space_used)
 {
-	acpi_status status = AE_OK;
-	union acpi_operand_object *package_object;
-	union acpi_operand_object **package_elements;
-	u32 i;
+	u8 *free_space;
+	union acpi_object *external_object;
+	u32 length = 0;
+	u32 this_index;
+	u32 object_space = 0;
+	union acpi_operand_object *this_internal_obj;
+	union acpi_object *this_external_obj;
 
-	ACPI_FUNCTION_TRACE(ut_copy_epackage_to_ipackage);
-
-	/* Create the package object */
-
-	package_object =
-	    acpi_ut_create_package_object(external_object->package.count);
-	if (!package_object) {
-		return_ACPI_STATUS(AE_NO_MEMORY);
-	}
-
-	package_elements = package_object->package.elements;
+	ACPI_FUNCTION_TRACE("ut_copy_epackage_to_ipackage");
 
 	/*
-	 * Recursive implementation. Probably ok, since nested external packages
-	 * as parameters should be very rare.
+	 * First package at head of the buffer
 	 */
-	for (i = 0; i < external_object->package.count; i++) {
-		status =
-		    acpi_ut_copy_eobject_to_iobject(&external_object->package.
-						    elements[i],
-						    &package_elements[i]);
-		if (ACPI_FAILURE(status)) {
+	external_object = (union acpi_object *)buffer;
 
-			/* Truncate package and delete it */
+	/*
+	 * Free space begins right after the first package
+	 */
+	free_space = buffer + sizeof(union acpi_object);
 
-			package_object->package.count = i;
-			package_elements[i] = NULL;
-			acpi_ut_remove_reference(package_object);
-			return_ACPI_STATUS(status);
-		}
-	}
+	external_object->type = ACPI_GET_OBJECT_TYPE(internal_object);
+	external_object->package.count = internal_object->package.count;
+	external_object->package.elements = (union acpi_object *)free_space;
 
-	/* Mark package data valid */
+	/*
+	 * Build an array of ACPI_OBJECTS in the buffer
+	 * and move the free space past it
+	 */
+	free_space +=
+	    external_object->package.count * sizeof(union acpi_object);
 
-	package_object->package.flags |= AOPOBJ_DATA_VALID;
+	/* Call walk_package */
 
-	*internal_object = package_object;
-	return_ACPI_STATUS(status);
 }
+
+#endif				/* Future implementation */
 
 /*******************************************************************************
  *
  * FUNCTION:    acpi_ut_copy_eobject_to_iobject
  *
- * PARAMETERS:  external_object     - The external object to be converted
- *              internal_object     - Where the internal object is returned
+ * PARAMETERS:  *internal_object   - The external object to be converted
+ *              *buffer_ptr     - Where the internal object is returned
  *
- * RETURN:      Status              - the status of the call
+ * RETURN:      Status          - the status of the call
  *
  * DESCRIPTION: Converts an external object to an internal object.
  *
@@ -636,13 +597,19 @@ acpi_ut_copy_eobject_to_iobject(union acpi_object *external_object,
 {
 	acpi_status status;
 
-	ACPI_FUNCTION_TRACE(ut_copy_eobject_to_iobject);
+	ACPI_FUNCTION_TRACE("ut_copy_eobject_to_iobject");
 
 	if (external_object->type == ACPI_TYPE_PACKAGE) {
-		status =
-		    acpi_ut_copy_epackage_to_ipackage(external_object,
-						      internal_object);
-	} else {
+		/*
+		 * Packages as external input to control methods are not supported,
+		 */
+		ACPI_DEBUG_PRINT((ACPI_DB_ERROR,
+				  "Packages as parameters not implemented!\n"));
+
+		return_ACPI_STATUS(AE_NOT_IMPLEMENTED);
+	}
+
+	else {
 		/*
 		 * Build a simple object (no nested objects)
 		 */
@@ -706,7 +673,7 @@ acpi_ut_copy_simple_object(union acpi_operand_object *source_desc,
 		if ((source_desc->buffer.pointer) &&
 		    (source_desc->buffer.length)) {
 			dest_desc->buffer.pointer =
-			    ACPI_ALLOCATE(source_desc->buffer.length);
+			    ACPI_MEM_ALLOCATE(source_desc->buffer.length);
 			if (!dest_desc->buffer.pointer) {
 				return (AE_NO_MEMORY);
 			}
@@ -727,8 +694,8 @@ acpi_ut_copy_simple_object(union acpi_operand_object *source_desc,
 		 */
 		if (source_desc->string.pointer) {
 			dest_desc->string.pointer =
-			    ACPI_ALLOCATE((acpi_size) source_desc->string.
-					  length + 1);
+			    ACPI_MEM_ALLOCATE((acpi_size) source_desc->string.
+					      length + 1);
 			if (!dest_desc->string.pointer) {
 				return (AE_NO_MEMORY);
 			}
@@ -745,25 +712,8 @@ acpi_ut_copy_simple_object(union acpi_operand_object *source_desc,
 		/*
 		 * We copied the reference object, so we now must add a reference
 		 * to the object pointed to by the reference
-		 *
-		 * DDBHandle reference (from Load/load_table) is a special reference,
-		 * it does not have a Reference.Object, so does not need to
-		 * increase the reference count
 		 */
-		if (source_desc->reference.class == ACPI_REFCLASS_TABLE) {
-			break;
-		}
-
 		acpi_ut_add_reference(source_desc->reference.object);
-		break;
-
-	case ACPI_TYPE_REGION:
-		/*
-		 * We copied the Region Handler, so we now must add a reference
-		 */
-		if (dest_desc->region.handler) {
-			acpi_ut_add_reference(dest_desc->region.handler);
-		}
 		break;
 
 	default:
@@ -841,19 +791,33 @@ acpi_ut_copy_ielement_to_ielement(u8 object_type,
 		 * Create and build the package object
 		 */
 		target_object =
-		    acpi_ut_create_package_object(source_object->package.count);
+		    acpi_ut_create_internal_object(ACPI_TYPE_PACKAGE);
 		if (!target_object) {
 			return (AE_NO_MEMORY);
 		}
 
+		target_object->package.count = source_object->package.count;
 		target_object->common.flags = source_object->common.flags;
 
-		/* Pass the new package object back to the package walk routine */
+		/*
+		 * Create the object array
+		 */
+		target_object->package.elements =
+		    ACPI_MEM_CALLOCATE(((acpi_size) source_object->package.
+					count + 1) * sizeof(void *));
+		if (!target_object->package.elements) {
+			status = AE_NO_MEMORY;
+			goto error_exit;
+		}
 
+		/*
+		 * Pass the new package object back to the package walk routine
+		 */
 		state->pkg.this_target_obj = target_object;
 
-		/* Store the object pointer in the parent package object */
-
+		/*
+		 * Store the object pointer in the parent package object
+		 */
 		*this_target_ptr = target_object;
 		break;
 
@@ -889,7 +853,7 @@ acpi_ut_copy_ipackage_to_ipackage(union acpi_operand_object *source_obj,
 {
 	acpi_status status = AE_OK;
 
-	ACPI_FUNCTION_TRACE(ut_copy_ipackage_to_ipackage);
+	ACPI_FUNCTION_TRACE("ut_copy_ipackage_to_ipackage");
 
 	dest_obj->common.type = ACPI_GET_OBJECT_TYPE(source_obj);
 	dest_obj->common.flags = source_obj->common.flags;
@@ -898,12 +862,12 @@ acpi_ut_copy_ipackage_to_ipackage(union acpi_operand_object *source_obj,
 	/*
 	 * Create the object array and walk the source package tree
 	 */
-	dest_obj->package.elements = ACPI_ALLOCATE_ZEROED(((acpi_size)
-							   source_obj->package.
-							   count +
-							   1) * sizeof(void *));
+	dest_obj->package.elements = ACPI_MEM_CALLOCATE(((acpi_size)
+							 source_obj->package.
+							 count +
+							 1) * sizeof(void *));
 	if (!dest_obj->package.elements) {
-		ACPI_ERROR((AE_INFO, "Package allocation failure"));
+		ACPI_REPORT_ERROR(("aml_build_copy_internal_package_object: Package allocation failure\n"));
 		return_ACPI_STATUS(AE_NO_MEMORY);
 	}
 
@@ -915,7 +879,6 @@ acpi_ut_copy_ipackage_to_ipackage(union acpi_operand_object *source_obj,
 					   acpi_ut_copy_ielement_to_ielement,
 					   walk_state);
 	if (ACPI_FAILURE(status)) {
-
 		/* On failure, delete the destination package object */
 
 		acpi_ut_remove_reference(dest_obj);
@@ -945,7 +908,7 @@ acpi_ut_copy_iobject_to_iobject(union acpi_operand_object *source_desc,
 {
 	acpi_status status = AE_OK;
 
-	ACPI_FUNCTION_TRACE(ut_copy_iobject_to_iobject);
+	ACPI_FUNCTION_TRACE("ut_copy_iobject_to_iobject");
 
 	/* Create the top level object */
 

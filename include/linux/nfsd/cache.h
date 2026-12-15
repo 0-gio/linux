@@ -10,6 +10,7 @@
 #ifndef NFSCACHE_H
 #define NFSCACHE_H
 
+#ifdef __KERNEL__
 #include <linux/in.h>
 #include <linux/uio.h>
 
@@ -25,14 +26,14 @@ struct svc_cacherep {
 				c_type,		/* status, buffer */
 				c_secure : 1;	/* req came from port < 1024 */
 	struct sockaddr_in	c_addr;
-	__be32			c_xid;
+	u32			c_xid;
 	u32			c_prot;
 	u32			c_proc;
 	u32			c_vers;
 	unsigned long		c_timestamp;
 	union {
 		struct kvec	u_vec;
-		__be32		u_status;
+		u32		u_status;
 	}			c_u;
 };
 
@@ -71,9 +72,10 @@ enum {
  */
 #define RC_DELAY		(HZ/5)
 
-int	nfsd_reply_cache_init(void);
-void	nfsd_reply_cache_shutdown(void);
+void	nfsd_cache_init(void);
+void	nfsd_cache_shutdown(void);
 int	nfsd_cache_lookup(struct svc_rqst *, int);
-void	nfsd_cache_update(struct svc_rqst *, int, __be32 *);
+void	nfsd_cache_update(struct svc_rqst *, int, u32 *);
 
+#endif /* __KERNEL__ */
 #endif /* NFSCACHE_H */

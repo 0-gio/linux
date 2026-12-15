@@ -13,7 +13,7 @@
 /* Used for uploading DSP binary code */
 struct dsp56k_upload {
 	int len;
-	char __user *bin;
+	char *bin;
 };
 
 /* For the DSP host flags */

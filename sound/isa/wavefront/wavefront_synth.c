@@ -20,13 +20,13 @@
  *
  */
 
+#include <sound/driver.h>
 #include <asm/io.h>
 #include <linux/interrupt.h>
 #include <linux/init.h>
 #include <linux/delay.h>
 #include <linux/time.h>
 #include <linux/wait.h>
-#include <linux/firmware.h>
 #include <linux/moduleparam.h>
 #include <sound/core.h>
 #include <sound/snd_wavefront.h>
@@ -53,8 +53,9 @@ static int debug_default = 0;  /* you can set this to control debugging
 
 /* XXX this needs to be made firmware and hardware version dependent */
 
-#define DEFAULT_OSPATH	"wavefront.os"
-static char *ospath = DEFAULT_OSPATH; /* the firmware file name */
+static char *ospath = "/etc/sound/wavefront.os"; /* where to find a processed
+						    version of the WaveFront OS
+						 */
 
 static int wait_usecs = 150; /* This magic number seems to give pretty optimal
 				throughput based on my limited experimentation.
@@ -96,7 +97,7 @@ MODULE_PARM_DESC(sleep_interval, "how long to sleep when waiting for reply");
 module_param(sleep_tries, int, 0444);
 MODULE_PARM_DESC(sleep_tries, "how many times to try sleeping during a wait");
 module_param(ospath, charp, 0444);
-MODULE_PARM_DESC(ospath, "pathname to processed ICS2115 OS firmware");
+MODULE_PARM_DESC(ospath, "full pathname to processed ICS2115 OS firmware");
 module_param(reset_time, int, 0444);
 MODULE_PARM_DESC(reset_time, "how long to wait for a reset to take effect");
 module_param(ramcheck_time, int, 0444);
@@ -114,10 +115,17 @@ MODULE_PARM_DESC(osrun_time, "how many seconds to wait for the ICS2115 OS");
 
 #ifdef WF_DEBUG
 
+#if defined(NEW_MACRO_VARARGS) || __GNUC__ >= 3
 #define DPRINT(cond, ...) \
        if ((dev->debug & (cond)) == (cond)) { \
 	     snd_printk (__VA_ARGS__); \
        }
+#else
+#define DPRINT(cond, args...) \
+       if ((dev->debug & (cond)) == (cond)) { \
+	     snd_printk (args); \
+       }
+#endif
 #else
 #define DPRINT(cond, args...)
 #endif /* WF_DEBUG */
@@ -136,13 +144,13 @@ MODULE_PARM_DESC(osrun_time, "how many seconds to wait for the ICS2115 OS");
 static int wavefront_delete_sample (snd_wavefront_t *, int sampnum);
 static int wavefront_find_free_sample (snd_wavefront_t *);
 
-struct wavefront_command {
+typedef struct {
 	int cmd;
 	char *action;
 	unsigned int read_cnt;
 	unsigned int write_cnt;
 	int need_ack;
-};
+} wavefront_command;
 
 static struct {
 	int errno;
@@ -162,7 +170,7 @@ static struct {
 
 #define NEEDS_ACK 1
 
-static struct wavefront_command wavefront_commands[] = {
+static wavefront_command wavefront_commands[] = {
 	{ WFC_SET_SYNTHVOL, "set synthesizer volume", 0, 1, NEEDS_ACK },
 	{ WFC_GET_SYNTHVOL, "get synthesizer volume", 1, 0, 0},
 	{ WFC_SET_NVOICES, "set number of voices", 0, 1, NEEDS_ACK },
@@ -241,7 +249,7 @@ wavefront_errorstr (int errnum)
 	return "Unknown WaveFront error";
 }
 
-static struct wavefront_command *
+static wavefront_command *
 wavefront_get_command (int cmd) 
 
 {
@@ -253,7 +261,7 @@ wavefront_get_command (int cmd)
 		}
 	}
 
-	return NULL;
+	return (wavefront_command *) 0;
 }
 
 static inline int
@@ -337,9 +345,9 @@ snd_wavefront_cmd (snd_wavefront_t *dev,
 	int ack;
 	unsigned int i;
 	int c;
-	struct wavefront_command *wfcmd;
+	wavefront_command *wfcmd;
 
-	if ((wfcmd = wavefront_get_command (cmd)) == NULL) {
+	if ((wfcmd = wavefront_get_command (cmd)) == (wavefront_command *) 0) {
 		snd_printk ("command 0x%x not supported.\n",
 			cmd);
 		return 1;
@@ -865,7 +873,7 @@ wavefront_send_sample (snd_wavefront_t *dev,
 	   divided by 2.
         */
 
-	u16 sample_short = 0;
+	u16 sample_short;
 	u32 length;
 	u16 __user *data_end = NULL;
 	unsigned int i;
@@ -1067,7 +1075,7 @@ wavefront_send_sample (snd_wavefront_t *dev,
 			blocksize = max_blksize;
 		} else {
 			/* round to nearest 16-byte value */
-			blocksize = ALIGN(length - written, 8);
+			blocksize = ((length-written+7)&~0x7);
 		}
 
 		if (snd_wavefront_cmd (dev, WFC_DOWNLOAD_BLOCK, NULL, NULL)) {
@@ -1617,7 +1625,7 @@ wavefront_synth_control (snd_wavefront_card_t *acard,
 }
 
 int 
-snd_wavefront_synth_open (struct snd_hwdep *hw, struct file *file)
+snd_wavefront_synth_open (snd_hwdep_t *hw, struct file *file)
 
 {
 	if (!try_module_get(hw->card->module))
@@ -1627,7 +1635,7 @@ snd_wavefront_synth_open (struct snd_hwdep *hw, struct file *file)
 }
 
 int 
-snd_wavefront_synth_release (struct snd_hwdep *hw, struct file *file)
+snd_wavefront_synth_release (snd_hwdep_t *hw, struct file *file)
 
 {
 	module_put(hw->card->module);
@@ -1635,23 +1643,22 @@ snd_wavefront_synth_release (struct snd_hwdep *hw, struct file *file)
 }
 
 int
-snd_wavefront_synth_ioctl (struct snd_hwdep *hw, struct file *file,
+snd_wavefront_synth_ioctl (snd_hwdep_t *hw, struct file *file,
 			   unsigned int cmd, unsigned long arg)
 
 {
-	struct snd_card *card;
+	snd_card_t *card;
 	snd_wavefront_t *dev;
 	snd_wavefront_card_t *acard;
 	wavefront_control *wc;
 	void __user *argp = (void __user *)arg;
 	int err;
 
-	card = (struct snd_card *) hw->card;
+	card = (snd_card_t *) hw->card;
 
-	if (snd_BUG_ON(!card))
-		return -ENODEV;
-	if (snd_BUG_ON(!card->private_data))
-		return -ENODEV;
+	snd_assert(card != NULL, return -ENODEV);
+
+	snd_assert(card->private_data != NULL, return -ENODEV);
 
 	acard = card->private_data;
 	dev = &acard->wavefront;
@@ -1738,7 +1745,7 @@ snd_wavefront_internal_interrupt (snd_wavefront_card_t *card)
 7 Unused
 */
 
-static int __devinit
+static int __init
 snd_wavefront_interrupt_bits (int irq)
 
 {
@@ -1766,9 +1773,9 @@ snd_wavefront_interrupt_bits (int irq)
 	return bits;
 }
 
-static void __devinit
+static void __init
 wavefront_should_cause_interrupt (snd_wavefront_t *dev, 
-				  int val, int port, unsigned long timeout)
+				  int val, int port, int timeout)
 
 {
 	wait_queue_t wait;
@@ -1779,13 +1786,15 @@ wavefront_should_cause_interrupt (snd_wavefront_t *dev,
 	dev->irq_ok = 0;
 	outb (val,port);
 	spin_unlock_irq(&dev->irq_lock);
-	while (!dev->irq_ok && time_before(jiffies, timeout)) {
-		schedule_timeout_uninterruptible(1);
-		barrier();
+	while (1) {
+		if ((timeout = schedule_timeout_interruptible(timeout)) == 0)
+			return;
+		if (dev->irq_ok)
+			return;
 	}
 }
 
-static int __devinit
+static int __init
 wavefront_reset_to_cleanliness (snd_wavefront_t *dev)
 
 {
@@ -1936,80 +1945,116 @@ wavefront_reset_to_cleanliness (snd_wavefront_t *dev)
 	return (1);
 }
 
-static int __devinit
+#include <linux/fs.h>
+#include <linux/mm.h>
+#include <linux/slab.h>
+#include <linux/unistd.h>
+#include <linux/syscalls.h>
+#include <asm/uaccess.h>
+
+
+static int __init
 wavefront_download_firmware (snd_wavefront_t *dev, char *path)
 
 {
-	const unsigned char *buf;
-	int len, err;
+	unsigned char section[WF_SECTION_MAX];
+	signed char section_length; /* yes, just a char; max value is WF_SECTION_MAX */
 	int section_cnt_downloaded = 0;
-	const struct firmware *firmware;
+	int fd;
+	int c;
+	int i;
+	mm_segment_t fs;
 
-	err = request_firmware(&firmware, path, dev->card->dev);
-	if (err < 0) {
-		snd_printk(KERN_ERR "firmware (%s) download failed!!!\n", path);
+	/* This tries to be a bit cleverer than the stuff Alan Cox did for
+	   the generic sound firmware, in that it actually knows
+	   something about the structure of the Motorola firmware. In
+	   particular, it uses a version that has been stripped of the
+	   20K of useless header information, and had section lengths
+	   added, making it possible to load the entire OS without any
+	   [kv]malloc() activity, since the longest entity we ever read is
+	   42 bytes (well, WF_SECTION_MAX) long.
+	*/
+
+	fs = get_fs();
+	set_fs (get_ds());
+
+	if ((fd = sys_open ((char __user *) path, 0, 0)) < 0) {
+		snd_printk ("Unable to load \"%s\".\n",
+			path);
 		return 1;
 	}
 
-	len = 0;
-	buf = firmware->data;
-	for (;;) {
-		int section_length = *(signed char *)buf;
-		if (section_length == 0)
-			break;
-		if (section_length < 0 || section_length > WF_SECTION_MAX) {
-			snd_printk(KERN_ERR
-				   "invalid firmware section length %d\n",
-				   section_length);
+	while (1) {
+		int x;
+
+		if ((x = sys_read (fd, (char __user *) &section_length, sizeof (section_length))) !=
+		    sizeof (section_length)) {
+			snd_printk ("firmware read error.\n");
 			goto failure;
 		}
-		buf++;
-		len++;
 
-		if (firmware->size < len + section_length) {
-			snd_printk(KERN_ERR "firmware section read error.\n");
+		if (section_length == 0) {
+			break;
+		}
+
+		if (section_length < 0 || section_length > WF_SECTION_MAX) {
+			snd_printk ("invalid firmware section length %d\n",
+				    section_length);
+			goto failure;
+		}
+
+		if (sys_read (fd, (char __user *) section, section_length) != section_length) {
+			snd_printk ("firmware section "
+				"read error.\n");
 			goto failure;
 		}
 
 		/* Send command */
-		if (wavefront_write(dev, WFC_DOWNLOAD_OS))
-			goto failure;
 	
-		for (; section_length; section_length--) {
-			if (wavefront_write(dev, *buf))
+		if (wavefront_write (dev, WFC_DOWNLOAD_OS)) {
+			goto failure;
+		}
+	
+		for (i = 0; i < section_length; i++) {
+			if (wavefront_write (dev, section[i])) {
 				goto failure;
-			buf++;
-			len++;
+			}
 		}
 	
 		/* get ACK */
-		if (!wavefront_wait(dev, STAT_CAN_READ)) {
-			snd_printk(KERN_ERR "time out for firmware ACK.\n");
-			goto failure;
-		}
-		err = inb(dev->data_port);
-		if (err != WF_ACK) {
-			snd_printk(KERN_ERR
-				   "download of section #%d not "
-				   "acknowledged, ack = 0x%x\n",
-				   section_cnt_downloaded + 1, err);
+	
+		if (wavefront_wait (dev, STAT_CAN_READ)) {
+
+			if ((c = inb (dev->data_port)) != WF_ACK) {
+
+				snd_printk ("download "
+					    "of section #%d not "
+					    "acknowledged, ack = 0x%x\n",
+					    section_cnt_downloaded + 1, c);
+				goto failure;
+		
+			}
+
+		} else {
+			snd_printk ("time out for firmware ACK.\n");
 			goto failure;
 		}
 
-		section_cnt_downloaded++;
 	}
 
-	release_firmware(firmware);
+	sys_close (fd);
+	set_fs (fs);
 	return 0;
 
  failure:
-	release_firmware(firmware);
-	snd_printk(KERN_ERR "firmware download failed!!!\n");
+	sys_close (fd);
+	set_fs (fs);
+	snd_printk ("firmware download failed!!!\n");
 	return 1;
 }
 
 
-static int __devinit
+static int __init
 wavefront_do_reset (snd_wavefront_t *dev)
 
 {
@@ -2098,7 +2143,7 @@ wavefront_do_reset (snd_wavefront_t *dev)
 	return 1;
 }
 
-int __devinit
+int __init
 snd_wavefront_start (snd_wavefront_t *dev)
 
 {
@@ -2140,7 +2185,7 @@ snd_wavefront_start (snd_wavefront_t *dev)
 	return (0);
 }
 
-int __devinit
+int __init
 snd_wavefront_detect (snd_wavefront_card_t *card)
 
 {
@@ -2194,5 +2239,3 @@ snd_wavefront_detect (snd_wavefront_card_t *card)
 
 	return 0;
 }
-
-MODULE_FIRMWARE(DEFAULT_OSPATH);

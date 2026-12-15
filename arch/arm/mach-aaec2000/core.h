@@ -9,8 +9,7 @@
  *
  */
 
-#include <linux/amba/bus.h>
-#include <linux/amba/clcd.h>
+#include <asm/hardware/amba_clcd.h>
 
 struct sys_timer;
 

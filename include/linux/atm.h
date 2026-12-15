@@ -16,11 +16,14 @@
  * documentation. Do not change them.
  */
 
+#ifdef __KERNEL__
+#include <linux/socket.h>
+#include <linux/types.h>
+#endif
 #include <linux/compiler.h>
 #include <linux/atmapi.h>
 #include <linux/atmsap.h>
 #include <linux/atmioc.h>
-#include <linux/types.h>
 
 
 /* general ATM constants */
@@ -130,18 +133,6 @@
 #define ATM_ABR		4
 #define ATM_ANYCLASS	5		/* compatible with everything */
 
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
-#define ATM_VBR_NRT     ATM_VBR
-#define ATM_VBR_RT      6
-#define ATM_UBR_PLUS    7
-#define ATM_GFR         8
-#endif
-
-#ifdef CONFIG_MACH_FUSIV
-#define ATM_UBR_PLUS	6
-#define ATM_NRTVBR	7               /* FUSIV specefic */
-#endif
-
 #define ATM_MAX_PCR	-1		/* maximum available PCR */
 
 struct atm_trafprm {
@@ -151,17 +142,6 @@ struct atm_trafprm {
 	int		min_pcr;	/* minimum PCR in cells per second */
 	int		max_cdv;	/* maximum CDV in microseconds */
 	int		max_sdu;	/* maximum SDU in bytes */
-
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
-        /* extra params for VBR(NRT-VBR) and RT-VBR */
-        int             scr;            /* sustained rate in cells per second */
-        int             mbs;            /* maximum burst size (MBS) in cells */
-        int             cdv;            /* Cell delay varition */
-#endif
-
-#ifdef CONFIG_MACH_FUSIV
-	int             mbs;		/* FUSIV maximum burst in cells */
-#endif
         /* extra params for ABR */
         unsigned int 	icr;         	/* Initial Cell Rate (24-bit) */
         unsigned int	tbe;		/* Transient Buffer Exposure (24-bit) */ 
@@ -232,7 +212,7 @@ struct sockaddr_atmsvc {
         char		pub[ATM_E164_LEN+1]; /* public address (E.164) */
     					/* unused addresses must be bzero'ed */
 	char		lij_type;	/* role in LIJ call; one of ATM_LIJ* */
-	__u32	lij_id;		/* LIJ call identifier */
+	uint32_t	lij_id;		/* LIJ call identifier */
     } sas_addr __ATM_API_ALIGN;		/* SVC address */
 };
 

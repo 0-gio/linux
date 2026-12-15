@@ -1,4 +1,6 @@
 /*
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/mtd/jffs2-user.h#1 $
+ *
  * JFFS2 definitions for use in user space only
  */
 

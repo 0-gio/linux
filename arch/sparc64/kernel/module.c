@@ -11,6 +11,7 @@
 #include <linux/fs.h>
 #include <linux/string.h>
 #include <linux/slab.h>
+#include <linux/vmalloc.h>
 #include <linux/mm.h>
 
 #include <asm/processor.h>
@@ -140,11 +141,6 @@ int apply_relocate_add(Elf64_Shdr *sechdrs,
 			location[1] = v >> 16;
 			location[2] = v >>  8;
 			location[3] = v >>  0;
-			break;
-
-		case R_SPARC_DISP32:
-			v -= (Elf64_Addr) location;
-			*loc32 = v;
 			break;
 
 		case R_SPARC_WDISP30:

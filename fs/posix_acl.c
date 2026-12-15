@@ -58,9 +58,11 @@ posix_acl_clone(const struct posix_acl *acl, gfp_t flags)
 	if (acl) {
 		int size = sizeof(struct posix_acl) + acl->a_count *
 		           sizeof(struct posix_acl_entry);
-		clone = kmemdup(acl, size, flags);
-		if (clone)
+		clone = kmalloc(size, flags);
+		if (clone) {
+			memcpy(clone, acl, size);
 			atomic_set(&clone->a_refcount, 1);
+		}
 	}
 	return clone;
 }

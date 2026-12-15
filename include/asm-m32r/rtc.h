@@ -1,5 +1,10 @@
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-m32r/rtc.h#1 $ */
+
 #ifndef __RTC_H__
 #define __RTC_H__
+
+
+#include <linux/config.h>
 
    /* Dallas DS1302 clock/calendar register numbers. */
 #  define RTC_SECONDS      0

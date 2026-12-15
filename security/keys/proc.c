@@ -26,14 +26,14 @@ static void *proc_keys_next(struct seq_file *p, void *v, loff_t *_pos);
 static void proc_keys_stop(struct seq_file *p, void *v);
 static int proc_keys_show(struct seq_file *m, void *v);
 
-static const struct seq_operations proc_keys_ops = {
+static struct seq_operations proc_keys_ops = {
 	.start	= proc_keys_start,
 	.next	= proc_keys_next,
 	.stop	= proc_keys_stop,
 	.show	= proc_keys_show,
 };
 
-static const struct file_operations proc_keys_fops = {
+static struct file_operations proc_keys_fops = {
 	.open		= proc_keys_open,
 	.read		= seq_read,
 	.llseek		= seq_lseek,
@@ -47,14 +47,14 @@ static void *proc_key_users_next(struct seq_file *p, void *v, loff_t *_pos);
 static void proc_key_users_stop(struct seq_file *p, void *v);
 static int proc_key_users_show(struct seq_file *m, void *v);
 
-static const struct seq_operations proc_key_users_ops = {
+static struct seq_operations proc_key_users_ops = {
 	.start	= proc_key_users_start,
 	.next	= proc_key_users_next,
 	.stop	= proc_key_users_stop,
 	.show	= proc_key_users_show,
 };
 
-static const struct file_operations proc_key_users_fops = {
+static struct file_operations proc_key_users_fops = {
 	.open		= proc_key_users_open,
 	.read		= seq_read,
 	.llseek		= seq_lseek,
@@ -70,14 +70,18 @@ static int __init key_proc_init(void)
 	struct proc_dir_entry *p;
 
 #ifdef CONFIG_KEYS_DEBUG_PROC_KEYS
-	p = proc_create("keys", 0, NULL, &proc_keys_fops);
+	p = create_proc_entry("keys", 0, NULL);
 	if (!p)
 		panic("Cannot create /proc/keys\n");
+
+	p->proc_fops = &proc_keys_fops;
 #endif
 
-	p = proc_create("key-users", 0, NULL, &proc_key_users_fops);
+	p = create_proc_entry("key-users", 0, NULL);
 	if (!p)
 		panic("Cannot create /proc/key-users\n");
+
+	p->proc_fops = &proc_key_users_fops;
 
 	return 0;
 
@@ -133,13 +137,6 @@ static int proc_keys_show(struct seq_file *m, void *v)
 	struct timespec now;
 	unsigned long timo;
 	char xbuf[12];
-	int rc;
-
-	/* check whether the current task is allowed to view the key (assuming
-	 * non-possession) */
-	rc = key_task_permission(make_key_ref(key, 0), current, KEY_VIEW);
-	if (rc < 0)
-		return 0;
 
 	now = current_kernel_time();
 
@@ -242,10 +239,6 @@ static int proc_key_users_show(struct seq_file *m, void *v)
 {
 	struct rb_node *_p = v;
 	struct key_user *user = rb_entry(_p, struct key_user, node);
-	unsigned maxkeys = (user->uid == 0) ?
-		key_quota_root_maxkeys : key_quota_maxkeys;
-	unsigned maxbytes = (user->uid == 0) ?
-		key_quota_root_maxbytes : key_quota_maxbytes;
 
 	seq_printf(m, "%5u: %5d %d/%d %d/%d %d/%d\n",
 		   user->uid,
@@ -253,9 +246,10 @@ static int proc_key_users_show(struct seq_file *m, void *v)
 		   atomic_read(&user->nkeys),
 		   atomic_read(&user->nikeys),
 		   user->qnkeys,
-		   maxkeys,
+		   KEYQUOTA_MAX_KEYS,
 		   user->qnbytes,
-		   maxbytes);
+		   KEYQUOTA_MAX_BYTES
+		   );
 
 	return 0;
 

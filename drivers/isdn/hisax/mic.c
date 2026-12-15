@@ -1,4 +1,4 @@
-/* $Id: mic.c,v 1.12.2.4 2004/01/13 23:48:39 keil Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/isdn/hisax/mic.c#1 $
  *
  * low level stuff for mic cards
  *
@@ -16,7 +16,9 @@
 #include "hscx.h"
 #include "isdnl1.h"
 
-static const char *mic_revision = "$Revision: 1.12.2.4 $";
+extern const char *CardType[];
+
+static const char *mic_revision = "$Revision: #1 $";
 
 #define byteout(addr,val) outb(val,addr)
 #define bytein(addr) inb(addr)
@@ -118,7 +120,7 @@ WriteHSCX(struct IsdnCardState *cs, int hscx, u_char offset, u_char value)
 #include "hscx_irq.c"
 
 static irqreturn_t
-mic_interrupt(int intno, void *dev_id)
+mic_interrupt(int intno, void *dev_id, struct pt_regs *regs)
 {
 	struct IsdnCardState *cs = dev_id;
 	u_char val;
@@ -187,7 +189,7 @@ mic_card_msg(struct IsdnCardState *cs, int mt, void *arg)
 	return(0);
 }
 
-int __devinit
+int __init
 setup_mic(struct IsdnCard *card)
 {
 	int bytecnt;
@@ -208,7 +210,8 @@ setup_mic(struct IsdnCard *card)
 
 	if (!request_region(cs->hw.mic.cfg_reg, bytecnt, "mic isdn")) {
 		printk(KERN_WARNING
-		       "HiSax: ith mic config port %x-%x already in use\n",
+		       "HiSax: %s config port %x-%x already in use\n",
+		       CardType[card->typ],
 		       cs->hw.mic.cfg_reg,
 		       cs->hw.mic.cfg_reg + bytecnt);
 		return (0);

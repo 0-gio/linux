@@ -1,8 +1,10 @@
 
 /*
- * drivers/mtd/maps/dmv182.c
+ * drivers/mtd/maps/svme182.c
  *
  * Flash map driver for the Dy4 SVME182 board
+ *
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/maps/dmv182.c#1 $
  *
  * Copyright 2003-2004, TimeSys Corporation
  *
@@ -14,6 +16,7 @@
  * option) any later version.
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/types.h>
@@ -96,7 +99,7 @@ static struct mtd_info *this_mtd;
 static int __init init_svme182(void)
 {
 	struct mtd_partition *partitions;
-	int num_parts = ARRAY_SIZE(svme182_partitions);
+	int num_parts = sizeof(svme182_partitions) / sizeof(struct mtd_partition);
 
 	partitions = svme182_partitions;
 

@@ -1,5 +1,5 @@
 /*
- * arch/sh/drivers/pci/ops-dreamcast.c
+ * arch/sh/pci/ops-dreamcast.c
  *
  * PCI operations for the Sega Dreamcast
  *
@@ -15,6 +15,7 @@
  * for more details.
  */
 
+#include <linux/config.h>
 #include <linux/sched.h>
 #include <linux/kernel.h>
 #include <linux/param.h>
@@ -22,11 +23,10 @@
 #include <linux/init.h>
 #include <linux/irq.h>
 #include <linux/pci.h>
-#include <linux/module.h>
 
 #include <asm/io.h>
 #include <asm/irq.h>
-#include <mach/pci.h>
+#include <asm/mach/pci.h>
 
 static struct resource gapspci_io_resource = {
 	.name	= "GAPSPCI IO",
@@ -49,7 +49,6 @@ struct pci_channel board_pci_channels[] = {
 	  &gapspci_mem_resource, 0, 1 },
 	{ 0, }
 };
-EXPORT_SYMBOL(board_pci_channels);
 
 /*
  * The !gapspci_config_access case really shouldn't happen, ever, unless
@@ -59,7 +58,7 @@ EXPORT_SYMBOL(board_pci_channels);
  *
  * Also, we could very easily support both Type 0 and Type 1 configurations
  * here, but since it doesn't seem that there is any such implementation in
- * existence, we don't bother.
+ * existance, we don't bother.
  *
  * I suppose if someone actually gets around to ripping the chip out of
  * the BBA and hanging some more devices off of it, then this might be

@@ -1,13 +1,14 @@
 #ifndef _M68K_BUG_H
 #define _M68K_BUG_H
 
+#include <linux/config.h>
 
 #ifdef CONFIG_BUG
 #ifdef CONFIG_DEBUG_BUGVERBOSE
 #ifndef CONFIG_SUN3
 #define BUG() do { \
 	printk("kernel BUG at %s:%d!\n", __FILE__, __LINE__); \
-	__builtin_trap(); \
+	asm volatile("illegal"); \
 } while (0)
 #else
 #define BUG() do { \
@@ -17,7 +18,7 @@
 #endif
 #else
 #define BUG() do { \
-	__builtin_trap(); \
+	asm volatile("illegal"); \
 } while (0)
 #endif
 

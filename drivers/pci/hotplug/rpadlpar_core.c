@@ -19,7 +19,7 @@
 #include <linux/string.h>
 
 #include <asm/pci-bridge.h>
-#include <linux/mutex.h>
+#include <asm/semaphore.h>
 #include <asm/rtas.h>
 #include <asm/vio.h>
 
@@ -27,7 +27,7 @@
 #include "rpaphp.h"
 #include "rpadlpar.h"
 
-static DEFINE_MUTEX(rpadlpar_mutex);
+static DECLARE_MUTEX(rpadlpar_sem);
 
 #define DLPAR_MODULE_NAME "rpadlpar_io"
 
@@ -63,7 +63,7 @@ static struct device_node *find_php_slot_pci_node(char *drc_name,
 	char *type;
 	int rc;
 
-	while ((np = of_find_node_by_name(np, "pci"))) {
+	while ((np = of_find_node_by_type(np, "pci"))) {
 		rc = rpaphp_get_drc_props(np, NULL, &name, &type, NULL);
 		if (rc == 0)
 			if (!strcmp(drc_name, name) && !strcmp(drc_type, type))
@@ -98,27 +98,40 @@ static struct device_node *find_dlpar_node(char *drc_name, int *node_type)
 	return NULL;
 }
 
-/**
- * find_php_slot - return hotplug slot structure for device node
- * @dn: target &device_node
- *
- * This routine will return the hotplug slot structure
- * for a given device node. Note that built-in PCI slots
- * may be dlpar-able, but not hot-pluggable, so this routine
- * will return NULL for built-in PCI slots.
- */
-static struct slot *find_php_slot(struct device_node *dn)
+static struct slot *find_slot(struct device_node *dn)
 {
 	struct list_head *tmp, *n;
 	struct slot *slot;
 
-	list_for_each_safe(tmp, n, &rpaphp_slot_head) {
-		slot = list_entry(tmp, struct slot, rpaphp_slot_list);
-		if (slot->dn == dn)
-			return slot;
+        list_for_each_safe(tmp, n, &rpaphp_slot_head) {
+                slot = list_entry(tmp, struct slot, rpaphp_slot_list);
+                if (slot->dn == dn)
+                        return slot;
+        }
+
+        return NULL;
+}
+
+static void rpadlpar_claim_one_bus(struct pci_bus *b)
+{
+	struct list_head *ld;
+	struct pci_bus *child_bus;
+
+	for (ld = b->devices.next; ld != &b->devices; ld = ld->next) {
+		struct pci_dev *dev = pci_dev_b(ld);
+		int i;
+
+		for (i = 0; i < PCI_NUM_RESOURCES; i++) {
+			struct resource *r = &dev->resource[i];
+
+			if (r->parent || !r->start || !r->flags)
+				continue;
+			rpaphp_claim_resource(dev, i);
+		}
 	}
 
-	return NULL;
+	list_for_each_entry(child_bus, &b->children, node)
+		rpadlpar_claim_one_bus(child_bus);
 }
 
 static struct pci_dev *dlpar_find_new_dev(struct pci_bus *parent,
@@ -135,69 +148,68 @@ static struct pci_dev *dlpar_find_new_dev(struct pci_bus *parent,
 	return NULL;
 }
 
-static void dlpar_pci_add_bus(struct device_node *dn)
+static struct pci_dev *dlpar_pci_add_bus(struct device_node *dn)
 {
-	struct pci_dn *pdn = PCI_DN(dn);
+	struct pci_dn *pdn = dn->data;
 	struct pci_controller *phb = pdn->phb;
 	struct pci_dev *dev = NULL;
 
-	eeh_add_device_tree_early(dn);
-
+	rpaphp_eeh_init_nodes(dn);
 	/* Add EADS device to PHB bus, adding new entry to bus->devices */
 	dev = of_create_pci_dev(dn, phb->bus, pdn->devfn);
 	if (!dev) {
 		printk(KERN_ERR "%s: failed to create pci dev for %s\n",
-				__func__, dn->full_name);
-		return;
+				__FUNCTION__, dn->full_name);
+		return NULL;
 	}
 
 	if (dev->hdr_type == PCI_HEADER_TYPE_BRIDGE ||
 	    dev->hdr_type == PCI_HEADER_TYPE_CARDBUS)
 		of_scan_pci_bridge(dn, dev);
 
-	pcibios_fixup_new_pci_devices(dev->subordinate);
+	rpaphp_init_new_devs(dev->subordinate);
 
 	/* Claim new bus resources */
-	pcibios_claim_one_bus(dev->bus);
+	rpadlpar_claim_one_bus(dev->bus);
 
-	/* Map IO space for child bus, which may or may not succeed */
-	pcibios_map_io_space(dev->subordinate);
+	/* ioremap() for child bus, which may or may not succeed */
+	(void) remap_bus_range(dev->bus);
 
 	/* Add new devices to global lists.  Register in proc, sysfs. */
 	pci_bus_add_devices(phb->bus);
+
+	/* Confirm new bridge dev was created */
+	dev = dlpar_find_new_dev(phb->bus, dn);
+	if (dev) {
+		if (dev->hdr_type != PCI_HEADER_TYPE_BRIDGE) {
+			printk(KERN_ERR "%s: unexpected header type %d\n",
+				__FUNCTION__, dev->hdr_type);
+			return NULL;
+		}
+	}
+
+	return dev;
 }
 
 static int dlpar_add_pci_slot(char *drc_name, struct device_node *dn)
 {
 	struct pci_dev *dev;
-	struct pci_controller *phb;
 
-	if (pcibios_find_pci_bus(dn))
+	if (rpaphp_find_pci_bus(dn))
 		return -EINVAL;
 
 	/* Add pci bus */
-	dlpar_pci_add_bus(dn);
-
-	/* Confirm new bridge dev was created */
-	phb = PCI_DN(dn)->phb;
-	dev = dlpar_find_new_dev(phb->bus, dn);
-
+	dev = dlpar_pci_add_bus(dn);
 	if (!dev) {
-		printk(KERN_ERR "%s: unable to add bus %s\n", __func__,
+		printk(KERN_ERR "%s: unable to add bus %s\n", __FUNCTION__,
 			drc_name);
-		return -EIO;
-	}
-
-	if (dev->hdr_type != PCI_HEADER_TYPE_BRIDGE) {
-		printk(KERN_ERR "%s: unexpected header type %d, unable to add bus %s\n",
-			__func__, dev->hdr_type, drc_name);
 		return -EIO;
 	}
 
 	/* Add hotplug slot */
 	if (rpaphp_add_slot(dn)) {
 		printk(KERN_ERR "%s: unable to add hotplug slot %s\n",
-			__func__, drc_name);
+			__FUNCTION__, drc_name);
 		return -EIO;
 	}
 	return 0;
@@ -230,16 +242,16 @@ static int dlpar_remove_phb(char *drc_name, struct device_node *dn)
 	struct pci_dn *pdn;
 	int rc = 0;
 
-	if (!pcibios_find_pci_bus(dn))
+	if (!rpaphp_find_pci_bus(dn))
 		return -EINVAL;
 
-	/* If pci slot is hotplugable, use hotplug to remove it */
-	slot = find_php_slot(dn);
+	slot = find_slot(dn);
 	if (slot) {
-		if (rpaphp_deregister_slot(slot)) {
+		/* Remove hotplug slot */
+		if (rpaphp_remove_slot(slot)) {
 			printk(KERN_ERR
 				"%s: unable to remove hotplug slot %s\n",
-				__func__, drc_name);
+				__FUNCTION__, drc_name);
 			return -EIO;
 		}
 	}
@@ -270,7 +282,7 @@ static int dlpar_add_phb(char *drc_name, struct device_node *dn)
 
 	if (rpaphp_add_slot(dn)) {
 		printk(KERN_ERR "%s: unable to add hotplug slot %s\n",
-			__func__, drc_name);
+			__FUNCTION__, drc_name);
 		return -EIO;
 	}
 	return 0;
@@ -284,7 +296,7 @@ static int dlpar_add_vio_slot(char *drc_name, struct device_node *dn)
 	if (!vio_register_device_node(dn)) {
 		printk(KERN_ERR
 			"%s: failed to register vio node %s\n",
-			__func__, drc_name);
+			__FUNCTION__, drc_name);
 		return -EIO;
 	}
 	return 0;
@@ -294,8 +306,9 @@ static int dlpar_add_vio_slot(char *drc_name, struct device_node *dn)
  * dlpar_add_slot - DLPAR add an I/O Slot
  * @drc_name: drc-name of newly added slot
  *
- * Make the hotplug module and the kernel aware of a newly added I/O Slot.
- * Return Codes:
+ * Make the hotplug module and the kernel aware
+ * of a newly added I/O Slot.
+ * Return Codes -
  * 0			Success
  * -ENODEV		Not a valid drc_name
  * -EINVAL		Slot already added
@@ -308,7 +321,7 @@ int dlpar_add_slot(char *drc_name)
 	int node_type;
 	int rc = -EIO;
 
-	if (mutex_lock_interruptible(&rpadlpar_mutex))
+	if (down_interruptible(&rpadlpar_sem))
 		return -ERESTARTSYS;
 
 	/* Find newly added node */
@@ -332,16 +345,16 @@ int dlpar_add_slot(char *drc_name)
 
 	printk(KERN_INFO "%s: slot %s added\n", DLPAR_MODULE_NAME, drc_name);
 exit:
-	mutex_unlock(&rpadlpar_mutex);
+	up(&rpadlpar_sem);
 	return rc;
 }
 
 /**
  * dlpar_remove_vio_slot - DLPAR remove a virtual I/O Slot
  * @drc_name: drc-name of newly added slot
- * @dn: &device_node
  *
- * Remove the kernel and hotplug representations of an I/O Slot.
+ * Remove the kernel and hotplug representations
+ * of an I/O Slot.
  * Return Codes:
  * 0			Success
  * -EINVAL		Vio dev doesn't exist
@@ -359,11 +372,11 @@ static int dlpar_remove_vio_slot(char *drc_name, struct device_node *dn)
 }
 
 /**
- * dlpar_remove_pci_slot - DLPAR remove a PCI I/O Slot
+ * dlpar_remove_slot - DLPAR remove a PCI I/O Slot
  * @drc_name: drc-name of newly added slot
- * @dn: &device_node
  *
- * Remove the kernel and hotplug representations of a PCI I/O Slot.
+ * Remove the kernel and hotplug representations
+ * of a PCI I/O Slot.
  * Return Codes:
  * 0			Success
  * -ENODEV		Not a valid drc_name
@@ -374,25 +387,26 @@ int dlpar_remove_pci_slot(char *drc_name, struct device_node *dn)
 	struct pci_bus *bus;
 	struct slot *slot;
 
-	bus = pcibios_find_pci_bus(dn);
+	bus = rpaphp_find_pci_bus(dn);
 	if (!bus)
 		return -EINVAL;
 
-	/* If pci slot is hotplugable, use hotplug to remove it */
-	slot = find_php_slot(dn);
+	slot = find_slot(dn);
 	if (slot) {
-		if (rpaphp_deregister_slot(slot)) {
+		/* Remove hotplug slot */
+		if (rpaphp_remove_slot(slot)) {
 			printk(KERN_ERR
 				"%s: unable to remove hotplug slot %s\n",
-				__func__, drc_name);
+				__FUNCTION__, drc_name);
 			return -EIO;
 		}
-	} else
-		pcibios_remove_pci_devices(bus);
+	} else {
+		rpaphp_unconfig_pci_adapter(bus);
+	}
 
-	if (pcibios_unmap_io_space(bus)) {
+	if (unmap_bus_range(bus)) {
 		printk(KERN_ERR "%s: failed to unmap bus range\n",
-			__func__);
+			__FUNCTION__);
 		return -ERANGE;
 	}
 
@@ -405,7 +419,8 @@ int dlpar_remove_pci_slot(char *drc_name, struct device_node *dn)
  * dlpar_remove_slot - DLPAR remove an I/O Slot
  * @drc_name: drc-name of newly added slot
  *
- * Remove the kernel and hotplug representations of an I/O Slot.
+ * Remove the kernel and hotplug representations
+ * of an I/O Slot.
  * Return Codes:
  * 0			Success
  * -ENODEV		Not a valid drc_name
@@ -419,7 +434,7 @@ int dlpar_remove_slot(char *drc_name)
 	int node_type;
 	int rc = 0;
 
-	if (mutex_lock_interruptible(&rpadlpar_mutex))
+	if (down_interruptible(&rpadlpar_sem))
 		return -ERESTARTSYS;
 
 	dn = find_dlpar_node(drc_name, &node_type);
@@ -441,7 +456,7 @@ int dlpar_remove_slot(char *drc_name)
 	}
 	printk(KERN_INFO "%s: slot %s removed\n", DLPAR_MODULE_NAME, drc_name);
 exit:
-	mutex_unlock(&rpadlpar_mutex);
+	up(&rpadlpar_sem);
 	return rc;
 }
 
@@ -458,7 +473,7 @@ int __init rpadlpar_io_init(void)
 
 	if (!is_dlpar_capable()) {
 		printk(KERN_WARNING "%s: partition not DLPAR capable\n",
-			__func__);
+			__FUNCTION__);
 		return -EPERM;
 	}
 

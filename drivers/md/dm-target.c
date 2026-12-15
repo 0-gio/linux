@@ -12,8 +12,6 @@
 #include <linux/bio.h>
 #include <linux/slab.h>
 
-#define DM_MSG_PREFIX "target"
-
 struct tt_internal {
 	struct target_type tt;
 
@@ -80,7 +78,8 @@ void dm_put_target_type(struct target_type *t)
 	if (--ti->use == 0)
 		module_put(ti->tt.module);
 
-	BUG_ON(ti->use < 0);
+	if (ti->use < 0)
+		BUG();
 	up_read(&_lock);
 
 	return;
@@ -88,10 +87,12 @@ void dm_put_target_type(struct target_type *t)
 
 static struct tt_internal *alloc_target(struct target_type *t)
 {
-	struct tt_internal *ti = kzalloc(sizeof(*ti), GFP_KERNEL);
+	struct tt_internal *ti = kmalloc(sizeof(*ti), GFP_KERNEL);
 
-	if (ti)
+	if (ti) {
+		memset(ti, 0, sizeof(*ti));
 		ti->tt = *t;
+	}
 
 	return ti;
 }

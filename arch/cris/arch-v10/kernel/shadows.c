@@ -1,4 +1,5 @@
-/*
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/cris/arch-v10/kernel/shadows.c#1 $
+ * 
  * Various shadow registers. Defines for these are in include/asm-etrax100/io.h
  */
 
@@ -19,7 +20,7 @@ unsigned long r_timer_ctrl_shadow;
  * These are only usable if there actually IS a latch connected
  * to the corresponding external chip-select pin.
  *
- * A common usage is that CSP0 controls LEDs and CSP4 video chips.
+ * A common usage is that CSP0 controls LED's and CSP4 video chips.
  */
 
 unsigned long port_cse1_shadow;

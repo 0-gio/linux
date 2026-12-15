@@ -9,17 +9,30 @@
  */
 
 #include <linux/module.h>
+#include <asm/uaccess.h>
+#include <asm/system.h>
+#include <linux/bitops.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
+#include <linux/sched.h>
 #include <linux/string.h>
+#include <linux/mm.h>
+#include <linux/socket.h>
+#include <linux/sockios.h>
+#include <linux/in.h>
 #include <linux/errno.h>
-#include <linux/if_arp.h>
+#include <linux/interrupt.h>
+#include <linux/if_ether.h>
+#include <linux/inet.h>
 #include <linux/netdevice.h>
+#include <linux/etherdevice.h>
+#include <linux/notifier.h>
 #include <linux/init.h>
+#include <net/ip.h>
+#include <net/route.h>
 #include <linux/skbuff.h>
 #include <linux/moduleparam.h>
-#include <net/dst.h>
-#include <net/neighbour.h>
+#include <net/sock.h>
 #include <net/pkt_sched.h>
 
 /*
@@ -71,23 +84,24 @@ struct teql_sched_data
 
 #define NEXT_SLAVE(q) (((struct teql_sched_data*)qdisc_priv(q))->next)
 
-#define FMASK (IFF_BROADCAST|IFF_POINTOPOINT)
+#define FMASK (IFF_BROADCAST|IFF_POINTOPOINT|IFF_BROADCAST)
 
 /* "teql*" qdisc routines */
 
 static int
 teql_enqueue(struct sk_buff *skb, struct Qdisc* sch)
 {
-	struct net_device *dev = qdisc_dev(sch);
+	struct net_device *dev = sch->dev;
 	struct teql_sched_data *q = qdisc_priv(sch);
 
-	if (q->q.qlen < dev->tx_queue_len) {
-		__skb_queue_tail(&q->q, skb);
-		sch->bstats.bytes += qdisc_pkt_len(skb);
+	__skb_queue_tail(&q->q, skb);
+	if (q->q.qlen <= dev->tx_queue_len) {
+		sch->bstats.bytes += skb->len;
 		sch->bstats.packets++;
 		return 0;
 	}
 
+	__skb_unlink(skb, &q->q);
 	kfree_skb(skb);
 	sch->qstats.drops++;
 	return NET_XMIT_DROP;
@@ -107,19 +121,17 @@ static struct sk_buff *
 teql_dequeue(struct Qdisc* sch)
 {
 	struct teql_sched_data *dat = qdisc_priv(sch);
-	struct netdev_queue *dat_queue;
 	struct sk_buff *skb;
 
 	skb = __skb_dequeue(&dat->q);
-	dat_queue = netdev_get_tx_queue(dat->m->dev, 0);
 	if (skb == NULL) {
-		struct net_device *m = qdisc_dev(dat_queue->qdisc);
+		struct net_device *m = dat->m->dev->qdisc->dev;
 		if (m) {
 			dat->m->slaves = sch;
 			netif_wake_queue(m);
 		}
 	}
-	sch->q.qlen = dat->q.qlen + dat_queue->qdisc->q.qlen;
+	sch->q.qlen = dat->q.qlen + dat->m->dev->qdisc->q.qlen;
 	return skb;
 }
 
@@ -155,30 +167,24 @@ teql_destroy(struct Qdisc* sch)
 				if (q == master->slaves) {
 					master->slaves = NEXT_SLAVE(q);
 					if (q == master->slaves) {
-						struct netdev_queue *txq;
-						spinlock_t *root_lock;
-
-						txq = netdev_get_tx_queue(master->dev, 0);
 						master->slaves = NULL;
-
-						root_lock = qdisc_root_sleeping_lock(txq->qdisc);
-						spin_lock_bh(root_lock);
-						qdisc_reset(txq->qdisc);
-						spin_unlock_bh(root_lock);
+						spin_lock_bh(&master->dev->queue_lock);
+						qdisc_reset(master->dev->qdisc);
+						spin_unlock_bh(&master->dev->queue_lock);
 					}
 				}
 				skb_queue_purge(&dat->q);
 				teql_neigh_release(xchg(&dat->ncache, NULL));
 				break;
 			}
-
+				
 		} while ((prev = q) != master->slaves);
 	}
 }
 
-static int teql_qdisc_init(struct Qdisc *sch, struct nlattr *opt)
+static int teql_qdisc_init(struct Qdisc *sch, struct rtattr *opt)
 {
-	struct net_device *dev = qdisc_dev(sch);
+	struct net_device *dev = sch->dev;
 	struct teql_master *m = (struct teql_master*)sch->ops;
 	struct teql_sched_data *q = qdisc_priv(sch);
 
@@ -220,12 +226,12 @@ static int teql_qdisc_init(struct Qdisc *sch, struct nlattr *opt)
 	return 0;
 }
 
+/* "teql*" netdevice routines */
 
 static int
 __teql_resolve(struct sk_buff *skb, struct sk_buff *skb_res, struct net_device *dev)
 {
-	struct netdev_queue *dev_queue = netdev_get_tx_queue(dev, 0);
-	struct teql_sched_data *q = qdisc_priv(dev_queue->qdisc);
+	struct teql_sched_data *q = qdisc_priv(dev->qdisc);
 	struct neighbour *mn = skb->dst->neighbour;
 	struct neighbour *n = q->ncache;
 
@@ -241,12 +247,9 @@ __teql_resolve(struct sk_buff *skb, struct sk_buff *skb_res, struct net_device *
 	}
 	if (neigh_event_send(n, skb_res) == 0) {
 		int err;
-
 		read_lock(&n->lock);
-		err = dev_hard_header(skb, dev, ntohs(skb->protocol),
-				      n->ha, NULL, skb->len);
+		err = dev->hard_header(skb, dev, ntohs(skb->protocol), n->ha, NULL, skb->len);
 		read_unlock(&n->lock);
-
 		if (err < 0) {
 			neigh_release(n);
 			return -EINVAL;
@@ -258,14 +261,10 @@ __teql_resolve(struct sk_buff *skb, struct sk_buff *skb_res, struct net_device *
 	return (skb_res == NULL) ? -EAGAIN : 1;
 }
 
-static inline int teql_resolve(struct sk_buff *skb,
-			       struct sk_buff *skb_res, struct net_device *dev)
+static __inline__ int
+teql_resolve(struct sk_buff *skb, struct sk_buff *skb_res, struct net_device *dev)
 {
-	struct netdev_queue *txq = netdev_get_tx_queue(dev, 0);
-	if (txq->qdisc == &noop_qdisc)
-		return -ENODEV;
-
-	if (dev->header_ops == NULL ||
+	if (dev->hard_header == NULL ||
 	    skb->dst == NULL ||
 	    skb->dst->neighbour == NULL)
 		return 0;
@@ -274,11 +273,11 @@ static inline int teql_resolve(struct sk_buff *skb,
 
 static int teql_master_xmit(struct sk_buff *skb, struct net_device *dev)
 {
-	struct teql_master *master = netdev_priv(dev);
+	struct teql_master *master = (void*)dev->priv;
 	struct Qdisc *start, *q;
 	int busy;
 	int nores;
-	int subq = skb_get_queue_mapping(skb);
+	int len = skb->len;
 	struct sk_buff *skb_res = NULL;
 
 	start = master->slaves;
@@ -291,33 +290,31 @@ restart:
 		goto drop;
 
 	do {
-		struct net_device *slave = qdisc_dev(q);
-		struct netdev_queue *slave_txq;
-
-		slave_txq = netdev_get_tx_queue(slave, 0);
-		if (slave_txq->qdisc_sleeping != q)
+		struct net_device *slave = q->dev;
+		
+		if (slave->qdisc_sleeping != q)
 			continue;
-		if (__netif_subqueue_stopped(slave, subq) ||
-		    !netif_running(slave)) {
+		if (netif_queue_stopped(slave) || ! netif_running(slave)) {
 			busy = 1;
 			continue;
 		}
 
 		switch (teql_resolve(skb, skb_res, slave)) {
 		case 0:
-			if (__netif_tx_trylock(slave_txq)) {
-				if (!netif_tx_queue_stopped(slave_txq) &&
-				    !netif_tx_queue_frozen(slave_txq) &&
+			if (spin_trylock(&slave->xmit_lock)) {
+				slave->xmit_lock_owner = smp_processor_id();
+				if (!netif_queue_stopped(slave) &&
 				    slave->hard_start_xmit(skb, slave) == 0) {
-					__netif_tx_unlock(slave_txq);
+					slave->xmit_lock_owner = -1;
+					spin_unlock(&slave->xmit_lock);
 					master->slaves = NEXT_SLAVE(q);
 					netif_wake_queue(dev);
 					master->stats.tx_packets++;
-					master->stats.tx_bytes +=
-						qdisc_pkt_len(skb);
+					master->stats.tx_bytes += len;
 					return 0;
 				}
-				__netif_tx_unlock(slave_txq);
+				slave->xmit_lock_owner = -1;
+				spin_unlock(&slave->xmit_lock);
 			}
 			if (netif_queue_stopped(dev))
 				busy = 1;
@@ -329,7 +326,7 @@ restart:
 			nores = 1;
 			break;
 		}
-		__skb_pull(skb, skb_network_offset(skb));
+		__skb_pull(skb, skb->nh.raw - skb->data);
 	} while ((q = NEXT_SLAVE(q)) != start);
 
 	if (nores && skb_res == NULL) {
@@ -352,7 +349,7 @@ drop:
 static int teql_master_open(struct net_device *dev)
 {
 	struct Qdisc * q;
-	struct teql_master *m = netdev_priv(dev);
+	struct teql_master *m = (void*)dev->priv;
 	int mtu = 0xFFFE;
 	unsigned flags = IFF_NOARP|IFF_MULTICAST;
 
@@ -363,7 +360,7 @@ static int teql_master_open(struct net_device *dev)
 
 	q = m->slaves;
 	do {
-		struct net_device *slave = qdisc_dev(q);
+		struct net_device *slave = q->dev;
 
 		if (slave == NULL)
 			return -EUNATCH;
@@ -399,13 +396,13 @@ static int teql_master_close(struct net_device *dev)
 
 static struct net_device_stats *teql_master_stats(struct net_device *dev)
 {
-	struct teql_master *m = netdev_priv(dev);
+	struct teql_master *m = (void*)dev->priv;
 	return &m->stats;
 }
 
 static int teql_master_mtu(struct net_device *dev, int new_mtu)
 {
-	struct teql_master *m = netdev_priv(dev);
+	struct teql_master *m = (void*)dev->priv;
 	struct Qdisc *q;
 
 	if (new_mtu < 68)
@@ -414,7 +411,7 @@ static int teql_master_mtu(struct net_device *dev, int new_mtu)
 	q = m->slaves;
 	if (q) {
 		do {
-			if (new_mtu > qdisc_dev(q)->mtu)
+			if (new_mtu > q->dev->mtu)
 				return -EINVAL;
 		} while ((q=NEXT_SLAVE(q)) != m->slaves);
 	}
@@ -425,12 +422,12 @@ static int teql_master_mtu(struct net_device *dev, int new_mtu)
 
 static __init void teql_master_setup(struct net_device *dev)
 {
-	struct teql_master *master = netdev_priv(dev);
+	struct teql_master *master = dev->priv;
 	struct Qdisc_ops *ops = &master->qops;
 
 	master->dev	= dev;
 	ops->priv_size  = sizeof(struct teql_sched_data);
-
+	
 	ops->enqueue	=	teql_enqueue;
 	ops->dequeue	=	teql_dequeue;
 	ops->requeue	=	teql_requeue;
@@ -449,6 +446,7 @@ static __init void teql_master_setup(struct net_device *dev)
 	dev->tx_queue_len	= 100;
 	dev->flags		= IFF_NOARP;
 	dev->hard_header_len	= LL_MAX_HEADER;
+	SET_MODULE_OWNER(dev);
 }
 
 static LIST_HEAD(master_dev_list);
@@ -477,7 +475,7 @@ static int __init teql_init(void)
 			break;
 		}
 
-		master = netdev_priv(dev);
+		master = dev->priv;
 
 		strlcpy(master->qops.id, dev->name, IFNAMSIZ);
 		err = register_qdisc(&master->qops);
@@ -493,7 +491,7 @@ static int __init teql_init(void)
 	return i ? 0 : err;
 }
 
-static void __exit teql_exit(void)
+static void __exit teql_exit(void) 
 {
 	struct teql_master *master, *nxt;
 

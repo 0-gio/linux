@@ -1,4 +1,6 @@
 /*
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/input/joystick/tmdc.c#1 $
+ *
  *  Copyright (c) 1998-2001 Vojtech Pavlik
  *
  *   Based on the work of:
@@ -263,7 +265,7 @@ static void tmdc_poll(struct gameport *gameport)
 
 static int tmdc_open(struct input_dev *dev)
 {
-	struct tmdc *tmdc = input_get_drvdata(dev);
+	struct tmdc *tmdc = dev->private;
 
 	gameport_start_polling(tmdc->gameport);
 	return 0;
@@ -271,7 +273,7 @@ static int tmdc_open(struct input_dev *dev)
 
 static void tmdc_close(struct input_dev *dev)
 {
-	struct tmdc *tmdc = input_get_drvdata(dev);
+	struct tmdc *tmdc = dev->private;
 
 	gameport_stop_polling(tmdc->gameport);
 }
@@ -282,13 +284,13 @@ static int tmdc_setup_port(struct tmdc *tmdc, int idx, unsigned char *data)
 	struct tmdc_port *port;
 	struct input_dev *input_dev;
 	int i, j, b = 0;
-	int err;
 
 	tmdc->port[idx] = port = kzalloc(sizeof (struct tmdc_port), GFP_KERNEL);
 	input_dev = input_allocate_device();
 	if (!port || !input_dev) {
-		err = -ENOMEM;
-		goto fail;
+		kfree(port);
+		input_free_device(input_dev);
+		return -ENOMEM;
 	}
 
 	port->mode = data[TMDC_BYTE_ID];
@@ -324,14 +326,13 @@ static int tmdc_setup_port(struct tmdc *tmdc, int idx, unsigned char *data)
 	input_dev->id.vendor = GAMEPORT_ID_VENDOR_THRUSTMASTER;
 	input_dev->id.product = model->id;
 	input_dev->id.version = 0x0100;
-	input_dev->dev.parent = &tmdc->gameport->dev;
-
-	input_set_drvdata(input_dev, tmdc);
+	input_dev->cdev.dev = &tmdc->gameport->dev;
+	input_dev->private = tmdc;
 
 	input_dev->open = tmdc_open;
 	input_dev->close = tmdc_close;
 
-	input_dev->evbit[0] = BIT_MASK(EV_KEY) | BIT_MASK(EV_ABS);
+	input_dev->evbit[0] = BIT(EV_KEY) | BIT(EV_ABS);
 
 	for (i = 0; i < port->absc && i < TMDC_ABS; i++)
 		if (port->abs[i] >= 0)
@@ -346,15 +347,9 @@ static int tmdc_setup_port(struct tmdc *tmdc, int idx, unsigned char *data)
 		b += port->btnc[i];
 	}
 
-	err = input_register_device(port->dev);
-	if (err)
-		goto fail;
+	input_register_device(port->dev);
 
 	return 0;
-
- fail:	input_free_device(input_dev);
-	kfree(port);
-	return err;
 }
 
 /*
@@ -429,7 +424,6 @@ static void tmdc_disconnect(struct gameport *gameport)
 static struct gameport_driver tmdc_drv = {
 	.driver		= {
 		.name	= "tmdc",
-		.owner	= THIS_MODULE,
 	},
 	.description	= DRIVER_DESC,
 	.connect	= tmdc_connect,
@@ -438,7 +432,8 @@ static struct gameport_driver tmdc_drv = {
 
 static int __init tmdc_init(void)
 {
-	return gameport_register_driver(&tmdc_drv);
+	gameport_register_driver(&tmdc_drv);
+	return 0;
 }
 
 static void __exit tmdc_exit(void)

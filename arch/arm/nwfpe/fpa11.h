@@ -31,6 +31,7 @@
  */
 #define GET_USERREG() ((struct pt_regs *)(THREAD_START_SP + (unsigned long)current_thread_info()) - 1)
 
+#include <linux/config.h>
 #include <linux/thread_info.h>
 
 /* includes */
@@ -61,7 +62,7 @@ typedef union tagFPREG {
 #else
 	u32 padding[3];
 #endif
-} __attribute__ ((packed,aligned(4))) FPREG;
+} FPREG;
 
 /*
  * FPA11 device model.
@@ -69,7 +70,7 @@ typedef union tagFPREG {
  * This structure is exported to user space.  Do not re-order.
  * Only add new stuff to the end, and do not change the size of
  * any element.  Elements of this structure are used by user
- * space, and must match struct user_fp in <asm/user.h>.
+ * space, and must match struct user_fp in include/asm-arm/user.h.
  * We include the byte offsets below for documentation purposes.
  *
  * The size of this structure and FPREG are checked by fpmodule.c
@@ -88,7 +89,7 @@ typedef struct tagFPA11 {
 				   so we can use it to detect whether this
 				   instance of the emulator needs to be
 				   initialised. */
-} __attribute__ ((packed,aligned(4))) FPA11;
+} FPA11;
 
 extern int8 SetRoundingMode(const unsigned int);
 extern int8 SetRoundingPrecision(const unsigned int);

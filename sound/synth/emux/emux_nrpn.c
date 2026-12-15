@@ -27,11 +27,11 @@
  */
 
 /* NRPN / CC -> Emu8000 parameter converter */
-struct nrpn_conv_table {
+typedef struct {
 	int control;
 	int effect;
 	int (*convert)(int val);
-};
+} nrpn_conv_table;
 
 /* effect sensitivity */
 
@@ -48,9 +48,8 @@ struct nrpn_conv_table {
  * convert NRPN/control values
  */
 
-static int send_converted_effect(struct nrpn_conv_table *table, int num_tables,
-				 struct snd_emux_port *port,
-				 struct snd_midi_channel *chan,
+static int send_converted_effect(nrpn_conv_table *table, int num_tables,
+				 snd_emux_port_t *port, snd_midi_channel_t *chan,
 				 int type, int val, int mode)
 {
 	int i, cval;
@@ -179,7 +178,7 @@ static int fx_conv_Q(int val)
 }
 
 
-static struct nrpn_conv_table awe_effects[] =
+static nrpn_conv_table awe_effects[] =
 {
 	{ 0, EMUX_FX_LFO1_DELAY,	fx_lfo1_delay},
 	{ 1, EMUX_FX_LFO1_FREQ,	fx_lfo1_freq},
@@ -266,7 +265,7 @@ static int gs_vib_delay(int val)
 	return -(val - 64) * gs_sense[FX_VIBDELAY] / 50;
 }
 
-static struct nrpn_conv_table gs_effects[] =
+static nrpn_conv_table gs_effects[] =
 {
 	{32, EMUX_FX_CUTOFF,	gs_cutoff},
 	{33, EMUX_FX_FILTERQ,	gs_filterQ},
@@ -283,14 +282,13 @@ static struct nrpn_conv_table gs_effects[] =
  * NRPN events
  */
 void
-snd_emux_nrpn(void *p, struct snd_midi_channel *chan,
-	      struct snd_midi_channel_set *chset)
+snd_emux_nrpn(void *p, snd_midi_channel_t *chan, snd_midi_channel_set_t *chset)
 {
-	struct snd_emux_port *port;
+	snd_emux_port_t *port;
 
 	port = p;
-	if (snd_BUG_ON(!port || !chan))
-		return;
+	snd_assert(port != NULL, return);
+	snd_assert(chan != NULL, return);
 
 	if (chan->control[MIDI_CTL_NONREG_PARM_NUM_MSB] == 127 &&
 	    chan->control[MIDI_CTL_NONREG_PARM_NUM_LSB] <= 26) {
@@ -350,7 +348,7 @@ static int xg_release(int val)
 	return -(val - 64) * xg_sense[FX_RELEASE] / 64;
 }
 
-static struct nrpn_conv_table xg_effects[] =
+static nrpn_conv_table xg_effects[] =
 {
 	{71, EMUX_FX_CUTOFF,	xg_cutoff},
 	{74, EMUX_FX_FILTERQ,	xg_filterQ},
@@ -359,8 +357,7 @@ static struct nrpn_conv_table xg_effects[] =
 };
 
 int
-snd_emux_xg_control(struct snd_emux_port *port, struct snd_midi_channel *chan,
-		    int param)
+snd_emux_xg_control(snd_emux_port_t *port, snd_midi_channel_t *chan, int param)
 {
 	return send_converted_effect(xg_effects, ARRAY_SIZE(xg_effects),
 				     port, chan, param,
@@ -372,15 +369,14 @@ snd_emux_xg_control(struct snd_emux_port *port, struct snd_midi_channel *chan,
  * receive sysex
  */
 void
-snd_emux_sysex(void *p, unsigned char *buf, int len, int parsed,
-	       struct snd_midi_channel_set *chset)
+snd_emux_sysex(void *p, unsigned char *buf, int len, int parsed, snd_midi_channel_set_t *chset)
 {
-	struct snd_emux_port *port;
-	struct snd_emux *emu;
+	snd_emux_port_t *port;
+	snd_emux_t *emu;
 
 	port = p;
-	if (snd_BUG_ON(!port || !chset))
-		return;
+	snd_assert(port != NULL, return);
+	snd_assert(chset != NULL, return);
 	emu = port->emu;
 
 	switch (parsed) {

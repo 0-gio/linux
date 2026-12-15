@@ -77,33 +77,11 @@ struct tc_ratespec
 {
 	unsigned char	cell_log;
 	unsigned char	__reserved;
-	unsigned short	overhead;
-	short		cell_align;
+	unsigned short	feature;
+	short		addend;
 	unsigned short	mpu;
 	__u32		rate;
 };
-
-#define TC_RTAB_SIZE	1024
-
-struct tc_sizespec {
-	unsigned char	cell_log;
-	unsigned char	size_log;
-	short		cell_align;
-	int		overhead;
-	unsigned int	linklayer;
-	unsigned int	mpu;
-	unsigned int	mtu;
-	unsigned int	tsize;
-};
-
-enum {
-	TCA_STAB_UNSPEC,
-	TCA_STAB_BASE,
-	TCA_STAB_DATA,
-	__TCA_STAB_MAX
-};
-
-#define TCA_STAB_MAX (__TCA_STAB_MAX - 1)
 
 /* FIFO section */
 
@@ -121,13 +99,6 @@ struct tc_prio_qopt
 {
 	int	bands;			/* Number of bands */
 	__u8	priomap[TC_PRIO_MAX+1];	/* Map: logical priority -> PRIO band */
-};
-
-/* MULTIQ section */
-
-struct tc_multiq_qopt {
-	__u16	bands;			/* Number of bands */
-	__u16	max_bands;		/* Maximum number of queues */
 };
 
 /* TBF section */
@@ -166,11 +137,6 @@ struct tc_sfq_qopt
 	__u32		limit;		/* Maximal packets in queue */
 	unsigned	divisor;	/* Hash divisor  */
 	unsigned	flows;		/* Maximal number of flows  */
-};
-
-struct tc_sfq_xstats
-{
-	__s32		allot;
 };
 
 /*
@@ -463,7 +429,6 @@ enum
 	TCA_NETEM_CORR,
 	TCA_NETEM_DELAY_DIST,
 	TCA_NETEM_REORDER,
-	TCA_NETEM_CORRUPT,
 	__TCA_NETEM_MAX,
 };
 
@@ -492,40 +457,6 @@ struct tc_netem_reorder
 	__u32	correlation;
 };
 
-struct tc_netem_corrupt
-{
-	__u32	probability;
-	__u32	correlation;
-};
-
 #define NETEM_DIST_SCALE	8192
-
-/* LLQ section */
-
-enum {
-	TCA_LLQ_UNSPEC,
-	TCA_LLQ_OPTIONS,
-	__TCA_LLQ_MAX,
-};
-
-#define TCA_LLQ_MAX	(__TCA_LLQ_MAX - 1)
-
-struct tc_llq_copt {
-	__u8 priority;
-	__u8 weight;
-};
-
-struct tc_llq_cinfo {
-	__u8 priority;
-	__u8 weight;
-    long deficit;
-	long quantum;
-};
-
-struct tc_llq_qopt {
-	__s32			       maxq; /* biggest possible quantum in classes */
-	__s32			       minq; /* smallest possible quantum in classes */ 
-	__u32		           defaultclass;
-};
 
 #endif

@@ -1,11 +1,12 @@
 /*
- * Copyright (C) 2000-2007, Axis Communications AB.
+ * Copyright (C) 2000-2003, Axis Communications AB.
  */
 
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/mm.h>
 #include <linux/smp.h>
+#include <linux/smp_lock.h>
 #include <linux/errno.h>
 #include <linux/ptrace.h>
 #include <linux/user.h>
@@ -17,7 +18,7 @@
 #include <asm/pgtable.h>
 #include <asm/system.h>
 #include <asm/processor.h>
-#include <arch/hwregs/supp_reg.h>
+#include <asm/arch/hwregs/supp_reg.h>
 
 /*
  * Determines which bits in CCS the user has access to.
@@ -45,7 +46,7 @@ long get_reg(struct task_struct *task, unsigned int regno)
 	unsigned long ret;
 
 	if (regno <= PT_EDA)
-		ret = ((unsigned long *)task_pt_regs(task))[regno];
+		ret = ((unsigned long *)user_regs(task->thread_info))[regno];
 	else if (regno == PT_USP)
 		ret = task->thread.usp;
 	else if (regno == PT_PPC)
@@ -64,13 +65,13 @@ long get_reg(struct task_struct *task, unsigned int regno)
 int put_reg(struct task_struct *task, unsigned int regno, unsigned long data)
 {
 	if (regno <= PT_EDA)
-		((unsigned long *)task_pt_regs(task))[regno] = data;
+		((unsigned long *)user_regs(task->thread_info))[regno] = data;
 	else if (regno == PT_USP)
 		task->thread.usp = data;
 	else if (regno == PT_PPC) {
 		/* Write pseudo-PC to ERP only if changed. */
 		if (data != get_pseudo_pc(task))
-			task_pt_regs(task)->erp = data;
+			((unsigned long *)user_regs(task->thread_info))[PT_ERP] = data;
 	} else if (regno <= PT_MAX)
 		return put_debugreg(task->pid, regno, data);
 	else
@@ -146,10 +147,15 @@ long arch_ptrace(struct task_struct *child, long request, long addr, long data)
 		/* Write the word at location address. */
 		case PTRACE_POKETEXT:
 		case PTRACE_POKEDATA:
-			ret = generic_ptrace_pokedata(child, addr, data);
+			ret = 0;
+
+			if (access_process_vm(child, addr, &data, sizeof(data), 1) == sizeof(data))
+				break;
+
+			ret = -EIO;
 			break;
 
-		/* Write the word at location address in the USER area. */
+ 		/* Write the word at location address in the USER area. */
 		case PTRACE_POKEUSR:
 			ret = -EIO;
 			if ((addr & 3) || addr < 0 || addr > PT_MAX << 2)
@@ -201,7 +207,7 @@ long arch_ptrace(struct task_struct *child, long request, long addr, long data)
 
 			break;
 
-		/* Make the child exit by sending it a sigkill. */
+ 		/* Make the child exit by sending it a sigkill. */
 		case PTRACE_KILL:
 			ret = 0;
 
@@ -245,10 +251,13 @@ long arch_ptrace(struct task_struct *child, long request, long addr, long data)
 			break;
 
 		}
+		case PTRACE_DETACH:
+			ret = ptrace_detach(child, data);
+			break;
 
 		/* Get all GP registers from the child. */
 		case PTRACE_GETREGS: {
-			int i;
+		  	int i;
 			unsigned long tmp;
 
 			for (i = 0; i <= PT_MAX; i++) {
@@ -295,7 +304,6 @@ long arch_ptrace(struct task_struct *child, long request, long addr, long data)
 			break;
 	}
 
-out_tsk:
 	return ret;
 }
 

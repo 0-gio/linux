@@ -4,14 +4,13 @@
  * for more details.
  *
  * Copyright (C) 1994 - 1999, 2000 by Ralf Baechle and others.
- * Copyright (C) 2005, 2006 by Ralf Baechle (ralf@linux-mips.org)
  * Copyright (C) 1999, 2000 Silicon Graphics, Inc.
  * Copyright (C) 2004 Thiemo Seufer
  */
+#include <linux/config.h>
 #include <linux/errno.h>
 #include <linux/module.h>
 #include <linux/sched.h>
-#include <linux/tick.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/stddef.h>
@@ -22,12 +21,11 @@
 #include <linux/personality.h>
 #include <linux/sys.h>
 #include <linux/user.h>
+#include <linux/a.out.h>
 #include <linux/init.h>
 #include <linux/completion.h>
-#include <linux/kallsyms.h>
-#include <linux/random.h>
 
-#include <asm/asm.h>
+#include <asm/abi.h>
 #include <asm/bootinfo.h>
 #include <asm/cpu.h>
 #include <asm/dsp.h>
@@ -41,128 +39,72 @@
 #include <asm/elf.h>
 #include <asm/isadep.h>
 #include <asm/inst.h>
-#include <asm/stacktrace.h>
-#ifdef CONFIG_AVM_POWERMETER
-#include <linux/avm_power.h>
-#endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
-/*--------------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------------*/
-static struct _cpu_idlecount {
-    unsigned int last_value;
-    unsigned long last_value_done;
-    unsigned int wait_count;
-    unsigned int run_count;
-    unsigned int sum_count;
-    unsigned int show;
-    unsigned int fullrun;
-    unsigned int fulldisp_jiffies;
-} cpu_idlecount;
-
-#define COUNT_DIFF(act, last)   ((act) - (last))
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void cpu_wait_start(void) {
-    unsigned int count, tmp;
-    count = get_cycles();
-    if(cpu_idlecount.last_value) {
-        tmp = COUNT_DIFF(count, cpu_idlecount.last_value);
-        cpu_idlecount.run_count += tmp;
-        cpu_idlecount.sum_count += tmp;
-    }
-    cpu_idlecount.last_value      = count;
-    cpu_idlecount.last_value_done = 0;
-    if(cpu_idlecount.fulldisp_jiffies == 0) {
-        cpu_idlecount.fulldisp_jiffies = jiffies;
-    }
-}
-/*--------------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------------*/
-int cpu_wait_end(void) {
-    if(test_and_set_bit(0, &cpu_idlecount.last_value_done) == 0) {
-        int count, tmp;
-        count = get_cycles();
-        tmp = COUNT_DIFF(count, cpu_idlecount.last_value);
-        cpu_idlecount.wait_count += tmp;
-        cpu_idlecount.sum_count  += tmp;
-        cpu_idlecount.last_value      = count;
-        return 0;
-    }
-#ifdef CONFIG_AVM_POWERMETER
-    if((COUNT_DIFF(get_cycles(), cpu_idlecount.last_value) > (1000 * 1000 /* usec */ * 250))) {
-        register int j_diff;
-        cpu_idlecount.last_value       = get_cycles();
-        PowerManagmentRessourceInfo(powerdevice_loadrate, 100); /*--- triggere alle Sekunde ---*/
-        cpu_idlecount.fullrun++;
-        j_diff = COUNT_DIFF(jiffies, cpu_idlecount.fulldisp_jiffies);
-        if(j_diff >= (10 * HZ)) {
-            cpu_idlecount.fulldisp_jiffies = jiffies;
-            if(cpu_idlecount.fullrun >= 10) {
-                printk("system-load 100 %% curr: %s runnable: %ld\n", current->comm, nr_running());
-            } else {
-                printk("system-load %d curr: %s runnable: %ld\n", cpu_idlecount.fullrun, current->comm, nr_running());
-            }
-            cpu_idlecount.fullrun          = 0;
-        }
-        /*--- printk("<R>"); ---*/
-    }
-#endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
-    return 1;
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void cpu_wait_info(void) {
-    register unsigned int sum_count =  cpu_idlecount.sum_count;
-    if(sum_count > (1 << 29)) {
-        int p_idle = ((cpu_idlecount.wait_count >> 8) * 100) / (cpu_idlecount.sum_count >> 8);
-
-#ifdef CONFIG_AVM_POWERMETER
-        PowerManagmentRessourceInfo(powerdevice_loadrate, max(0, 100 - p_idle));
-#else
-        int p_run  = ((cpu_idlecount.run_count >> 8) * 100) / (sum_count >> 8);
-        if(cpu_idlecount.show) printk("[idle]: %u%% (run %u%%)\n", p_idle, p_run);
-#endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
-        cpu_idlecount.sum_count  >>= 8;
-        cpu_idlecount.wait_count >>= 8;
-        cpu_idlecount.run_count  >>= 8;
-    }
-}
-
-
-void (*pm_idle)(void)  = NULL;
-EXPORT_SYMBOL(pm_idle);
 /*
  * The idle thread. There's no useful work to be done, so just try to conserve
  * power and have a low exit latency (ie sit in a loop waiting for somebody to
  * say that they'd like to reschedule)
  */
-void __noreturn cpu_idle(void)
+ATTRIB_NORET void cpu_idle(void)
 {
 	/* endless idle loop with no priority at all */
 	while (1) {
-		tick_nohz_stop_sched_tick(1);
-		while (!need_resched()) {
-            cpu_wait_start();
-#ifdef CONFIG_MIPS_MT_SMTC
-			extern void smtc_idle_loop_hook(void);
-
-			smtc_idle_loop_hook();
-#endif
-			if (pm_idle)
-				(*pm_idle)();
-
-			if (cpu_wait) {
+		while (!need_resched())
+			if (cpu_wait)
 				(*cpu_wait)();
-            }
-            cpu_wait_end();
-		}
-        cpu_wait_info();
-		tick_nohz_restart_sched_tick();
 		preempt_enable_no_resched();
 		schedule();
 		preempt_disable();
 	}
 }
+
+extern int do_signal(sigset_t *oldset, struct pt_regs *regs);
+extern int do_signal32(sigset_t *oldset, struct pt_regs *regs);
+
+/*
+ * Native o32 and N64 ABI without DSP ASE
+ */
+extern int setup_frame(struct k_sigaction * ka, struct pt_regs *regs,
+        int signr, sigset_t *set);
+extern int setup_rt_frame(struct k_sigaction * ka, struct pt_regs *regs,
+        int signr, sigset_t *set, siginfo_t *info);
+
+struct mips_abi mips_abi = {
+	.do_signal	= do_signal,
+#ifdef CONFIG_TRAD_SIGNALS
+	.setup_frame	= setup_frame,
+#endif
+	.setup_rt_frame	= setup_rt_frame
+};
+
+#ifdef CONFIG_MIPS32_O32
+/*
+ * o32 compatibility on 64-bit kernels, without DSP ASE
+ */
+extern int setup_frame_32(struct k_sigaction * ka, struct pt_regs *regs,
+        int signr, sigset_t *set);
+extern int setup_rt_frame_32(struct k_sigaction * ka, struct pt_regs *regs,
+        int signr, sigset_t *set, siginfo_t *info);
+
+struct mips_abi mips_abi_32 = {
+	.do_signal	= do_signal32,
+	.setup_frame	= setup_frame_32,
+	.setup_rt_frame	= setup_rt_frame_32
+};
+#endif /* CONFIG_MIPS32_O32 */
+
+#ifdef CONFIG_MIPS32_N32
+/*
+ * N32 on 64-bit kernels, without DSP ASE
+ */
+extern int setup_rt_frame_n32(struct k_sigaction * ka, struct pt_regs *regs,
+        int signr, sigset_t *set, siginfo_t *info);
+
+struct mips_abi mips_abi_n32 = {
+	.do_signal	= do_signal,
+	.setup_rt_frame	= setup_rt_frame_n32
+};
+#endif /* CONFIG_MIPS32_N32 */
 
 asmlinkage void ret_from_fork(void);
 
@@ -171,14 +113,15 @@ void start_thread(struct pt_regs * regs, unsigned long pc, unsigned long sp)
 	unsigned long status;
 
 	/* New thread loses kernel privileges. */
-	status = regs->cp0_status & ~(ST0_CU0|ST0_CU1|ST0_FR|KU_MASK);
+	status = regs->cp0_status & ~(ST0_CU0|ST0_CU1|KU_MASK);
 #ifdef CONFIG_64BIT
-	status |= test_thread_flag(TIF_32BIT_REGS) ? 0 : ST0_FR;
+	status &= ~ST0_FR;
+	status |= (current->thread.mflags & MF_32BIT_REGS) ? 0 : ST0_FR;
 #endif
 	status |= KU_USER;
 	regs->cp0_status = status;
 	clear_used_math();
-	clear_fpu_owner();
+	lose_fpu();
 	if (cpu_has_dsp)
 		__init_dsp();
 	regs->cp0_epc = pc;
@@ -197,12 +140,12 @@ void flush_thread(void)
 int copy_thread(int nr, unsigned long clone_flags, unsigned long usp,
 	unsigned long unused, struct task_struct *p, struct pt_regs *regs)
 {
-	struct thread_info *ti = task_thread_info(p);
+	struct thread_info *ti = p->thread_info;
 	struct pt_regs *childregs;
-	unsigned long childksp;
+	long childksp;
 	p->set_child_tid = p->clear_child_tid = NULL;
 
-	childksp = (unsigned long)task_stack_page(p) + THREAD_SIZE - 32;
+	childksp = (unsigned long)ti + THREAD_SIZE - 32;
 
 	preempt_disable();
 
@@ -216,10 +159,16 @@ int copy_thread(int nr, unsigned long clone_flags, unsigned long usp,
 
 	/* set up new TSS. */
 	childregs = (struct pt_regs *) childksp - 1;
- 	childksp = (unsigned long) childregs;
 	*childregs = *regs;
 	childregs->regs[7] = 0;	/* Clear error flag */
 
+#if defined(CONFIG_BINFMT_IRIX)
+	if (current->personality != PER_LINUX) {
+		/* Under IRIX things are a little different. */
+		childregs->regs[3] = 1;
+		regs->regs[3] = 0;
+	}
+#endif
 	childregs->regs[2] = 0;	/* Child gets zero as return value */
 	regs->regs[2] = p->pid;
 
@@ -240,19 +189,7 @@ int copy_thread(int nr, unsigned long clone_flags, unsigned long usp,
 	 */
 	p->thread.cp0_status = read_c0_status() & ~(ST0_CU2|ST0_CU1);
 	childregs->cp0_status &= ~(ST0_CU2|ST0_CU1);
-
-#ifdef CONFIG_MIPS_MT_SMTC
-	/*
-	 * SMTC restores TCStatus after Status, and the CU bits
-	 * are aliased there.
-	 */
-	childregs->cp0_tcstatus &= ~(ST0_CU2|ST0_CU1);
-#endif
 	clear_tsk_thread_flag(p, TIF_USEDFPU);
-
-#ifdef CONFIG_MIPS_MT_FPAFF
-	clear_tsk_thread_flag(p, TIF_FPUBOUND);
-#endif /* CONFIG_MIPS_MT_FPAFF */
 
 	if (clone_flags & CLONE_SETTLS)
 		ti->tp_value = regs->regs[7];
@@ -290,13 +227,15 @@ void elf_dump_regs(elf_greg_t *gp, struct pt_regs *regs)
 #endif
 }
 
-int dump_task_regs(struct task_struct *tsk, elf_gregset_t *regs)
+int dump_task_regs (struct task_struct *tsk, elf_gregset_t *regs)
 {
-	elf_dump_regs(*regs, task_pt_regs(tsk));
+	struct thread_info *ti = tsk->thread_info;
+	long ksp = (unsigned long)ti + THREAD_SIZE - 32;
+	elf_dump_regs(&(*regs)[0], (struct pt_regs *) ksp - 1);
 	return 1;
 }
 
-int dump_task_fpu(struct task_struct *t, elf_fpregset_t *fpr)
+int dump_task_fpu (struct task_struct *t, elf_fpregset_t *fpr)
 {
 	memcpy(fpr, &t->thread.fpu, sizeof(current->thread.fpu));
 
@@ -306,7 +245,7 @@ int dump_task_fpu(struct task_struct *t, elf_fpregset_t *fpr)
 /*
  * Create a kernel thread
  */
-static void __noreturn kernel_thread_helper(void *arg, int (*fn)(void *))
+ATTRIB_NORET void kernel_thread_helper(void *arg, int (*fn)(void *))
 {
 	do_exit(fn(arg));
 }
@@ -322,8 +261,8 @@ long kernel_thread(int (*fn)(void *), void *arg, unsigned long flags)
 	regs.cp0_epc = (unsigned long) kernel_thread_helper;
 	regs.cp0_status = read_c0_status();
 #if defined(CONFIG_CPU_R3000) || defined(CONFIG_CPU_TX39XX)
-	regs.cp0_status = (regs.cp0_status & ~(ST0_KUP | ST0_IEP | ST0_IEC)) |
-			  ((regs.cp0_status & (ST0_KUC | ST0_IEC)) << 2);
+	regs.cp0_status &= ~(ST0_KUP | ST0_IEC);
+	regs.cp0_status |= ST0_IEP;
 #else
 	regs.cp0_status |= ST0_EXL;
 #endif
@@ -332,105 +271,114 @@ long kernel_thread(int (*fn)(void *), void *arg, unsigned long flags)
 	return do_fork(flags | CLONE_VM | CLONE_UNTRACED, 0, &regs, 0, NULL, NULL);
 }
 
-/*
- *
- */
-struct mips_frame_info {
-	void		*func;
-	unsigned long	func_size;
-	int		frame_size;
-	int		pc_offset;
+static struct mips_frame_info {
+	void *func;
+	int omit_fp;	/* compiled without fno-omit-frame-pointer */
+	int frame_offset;
+	int pc_offset;
+} schedule_frame, mfinfo[] = {
+	{ schedule, 0 },	/* must be first */
+	/* arch/mips/kernel/semaphore.c */
+	{ __down, 1 },
+	{ __down_interruptible, 1 },
+	/* kernel/sched.c */
+#ifdef CONFIG_PREEMPT
+	{ preempt_schedule, 0 },
+#endif
+	{ wait_for_completion, 0 },
+	{ interruptible_sleep_on, 0 },
+	{ interruptible_sleep_on_timeout, 0 },
+	{ sleep_on, 0 },
+	{ sleep_on_timeout, 0 },
+	{ yield, 0 },
+	{ io_schedule, 0 },
+	{ io_schedule_timeout, 0 },
+#if defined(CONFIG_SMP) && defined(CONFIG_PREEMPT)
+	{ __preempt_spin_lock, 0 },
+	{ __preempt_write_lock, 0 },
+#endif
+	/* kernel/timer.c */
+	{ schedule_timeout, 1 },
+/*	{ nanosleep_restart, 1 }, */
+	/* lib/rwsem-spinlock.c */
+	{ __down_read, 1 },
+	{ __down_write, 1 },
 };
 
-static inline int is_ra_save_ins(union mips_instruction *ip)
+static int mips_frame_info_initialized;
+static int __init get_frame_info(struct mips_frame_info *info)
 {
-	/* sw / sd $ra, offset($sp) */
-	return (ip->i_format.opcode == sw_op || ip->i_format.opcode == sd_op) &&
-		ip->i_format.rs == 29 &&
-		ip->i_format.rt == 31;
-}
+	int i;
+	void *func = info->func;
+	union mips_instruction *ip = (union mips_instruction *)func;
+	info->pc_offset = -1;
+	info->frame_offset = info->omit_fp ? 0 : -1;
+	for (i = 0; i < 128; i++, ip++) {
+		/* if jal, jalr, jr, stop. */
+		if (ip->j_format.opcode == jal_op ||
+		    (ip->r_format.opcode == spec_op &&
+		     (ip->r_format.func == jalr_op ||
+		      ip->r_format.func == jr_op)))
+			break;
 
-static inline int is_jal_jalr_jr_ins(union mips_instruction *ip)
-{
-	if (ip->j_format.opcode == jal_op)
-		return 1;
-	if (ip->r_format.opcode != spec_op)
-		return 0;
-	return ip->r_format.func == jalr_op || ip->r_format.func == jr_op;
-}
+		if (
+#ifdef CONFIG_32BIT
+		    ip->i_format.opcode == sw_op &&
+#endif
+#ifdef CONFIG_64BIT
+		    ip->i_format.opcode == sd_op &&
+#endif
+		    ip->i_format.rs == 29)
+		{
+			/* sw / sd $ra, offset($sp) */
+			if (ip->i_format.rt == 31) {
+				if (info->pc_offset != -1)
+					continue;
+				info->pc_offset =
+					ip->i_format.simmediate / sizeof(long);
+			}
+			/* sw / sd $s8, offset($sp) */
+			if (ip->i_format.rt == 30) {
+//#if 0	/* gcc 3.4 does aggressive optimization... */
+				if (info->frame_offset != -1)
+					continue;
+//#endif
+				info->frame_offset =
+					ip->i_format.simmediate / sizeof(long);
+			}
+		}
+	}
+	if (info->pc_offset == -1 || info->frame_offset == -1) {
+		printk("Can't analyze prologue code at %p\n", func);
+		info->pc_offset = -1;
+		info->frame_offset = -1;
+		return -1;
+	}
 
-static inline int is_sp_move_ins(union mips_instruction *ip)
-{
-	/* addiu/daddiu sp,sp,-imm */
-	if (ip->i_format.rs != 29 || ip->i_format.rt != 29)
-		return 0;
-	if (ip->i_format.opcode == addiu_op || ip->i_format.opcode == daddiu_op)
-		return 1;
 	return 0;
 }
 
-static int get_frame_info(struct mips_frame_info *info)
-{
-	union mips_instruction *ip = info->func;
-	unsigned max_insns = info->func_size / sizeof(union mips_instruction);
-	unsigned i;
-
-	info->pc_offset = -1;
-	info->frame_size = 0;
-
-	if (!ip)
-		goto err;
-
-	if (max_insns == 0)
-		max_insns = 128U;	/* unknown function size */
-	max_insns = min(128U, max_insns);
-
-	for (i = 0; i < max_insns; i++, ip++) {
-
-		if (is_jal_jalr_jr_ins(ip))
-			break;
-		if (!info->frame_size) {
-			if (is_sp_move_ins(ip))
-				info->frame_size = - ip->i_format.simmediate;
-			continue;
-		}
-		if (info->pc_offset == -1 && is_ra_save_ins(ip)) {
-			info->pc_offset =
-				ip->i_format.simmediate / sizeof(long);
-			break;
-		}
-	}
-	if (info->frame_size && info->pc_offset >= 0) /* nested */
-		return 0;
-	if (info->pc_offset < 0) /* leaf */
-		return 1;
-	/* prologue seems boggus... */
-err:
-	return -1;
-}
-
-static struct mips_frame_info schedule_mfi __read_mostly;
-
 static int __init frame_info_init(void)
 {
-	unsigned long size = 0;
-#ifdef CONFIG_KALLSYMS
-	unsigned long ofs;
-
-	kallsyms_lookup_size_offset((unsigned long)schedule, &size, &ofs);
-#endif
-	schedule_mfi.func = schedule;
-	schedule_mfi.func_size = size;
-
-	get_frame_info(&schedule_mfi);
-
-	/*
-	 * Without schedule() frame info, result given by
-	 * thread_saved_pc() and get_wchan() are not reliable.
-	 */
-	if (schedule_mfi.pc_offset < 0)
-		printk("Can't analyze schedule() prologue at %p\n", schedule);
-
+	int i, found;
+	for (i = 0; i < ARRAY_SIZE(mfinfo); i++)
+		if (get_frame_info(&mfinfo[i]))
+			return -1;
+	schedule_frame = mfinfo[0];
+	/* bubble sort */
+	do {
+		struct mips_frame_info tmp;
+		found = 0;
+		for (i = 1; i < ARRAY_SIZE(mfinfo); i++) {
+			if (mfinfo[i-1].func > mfinfo[i].func) {
+				tmp = mfinfo[i];
+				mfinfo[i] = mfinfo[i-1];
+				mfinfo[i-1] = tmp;
+				found = 1;
+			}
+		}
+	} while (found);
+	mips_frame_info_initialized = 1;
 	return 0;
 }
 
@@ -446,122 +394,50 @@ unsigned long thread_saved_pc(struct task_struct *tsk)
 	/* New born processes are a special case */
 	if (t->reg31 == (unsigned long) ret_from_fork)
 		return t->reg31;
-	if (schedule_mfi.pc_offset < 0)
+
+	if (schedule_frame.pc_offset < 0)
 		return 0;
-	return ((unsigned long *)t->reg29)[schedule_mfi.pc_offset];
+	return ((unsigned long *)t->reg29)[schedule_frame.pc_offset];
 }
 
-
-#ifdef CONFIG_KALLSYMS
-/* used by show_backtrace() */
-unsigned long unwind_stack(struct task_struct *task, unsigned long *sp,
-			   unsigned long pc, unsigned long *ra)
+/* get_wchan - a maintenance nightmare^W^Wpain in the ass ...  */
+unsigned long get_wchan(struct task_struct *p)
 {
 	unsigned long stack_page;
-	struct mips_frame_info info;
-	unsigned long size, ofs;
-	int leaf;
-	extern void ret_from_irq(void);
-	extern void ret_from_exception(void);
+	unsigned long frame, pc;
 
-	stack_page = (unsigned long)task_stack_page(task);
-	if (!stack_page)
+	if (!p || p == current || p->state == TASK_RUNNING)
 		return 0;
 
-	/*
-	 * If we reached the bottom of interrupt context,
-	 * return saved pc in pt_regs.
-	 */
-	if (pc == (unsigned long)ret_from_irq ||
-	    pc == (unsigned long)ret_from_exception) {
-		struct pt_regs *regs;
-		if (*sp >= stack_page &&
-		    *sp + sizeof(*regs) <= stack_page + THREAD_SIZE - 32) {
-			regs = (struct pt_regs *)*sp;
-			pc = regs->cp0_epc;
-			if (__kernel_text_address(pc)) {
-				*sp = regs->regs[29];
-				*ra = regs->regs[31];
-				return pc;
-			}
-		}
+	stack_page = (unsigned long)p->thread_info;
+	if (!stack_page || !mips_frame_info_initialized)
 		return 0;
-	}
-	if (!kallsyms_lookup_size_offset(pc, &size, &ofs))
-		return 0;
-	/*
-	 * Return ra if an exception occured at the first instruction
-	 */
-	if (unlikely(ofs == 0)) {
-		pc = *ra;
-		*ra = 0;
+
+	pc = thread_saved_pc(p);
+	if (!in_sched_functions(pc))
 		return pc;
-	}
 
-	info.func = (void *)(pc - ofs);
-	info.func_size = ofs;	/* analyze from start to ofs */
-	leaf = get_frame_info(&info);
-	if (leaf < 0)
-		return 0;
+	frame = ((unsigned long *)p->thread.reg30)[schedule_frame.frame_offset];
+	do {
+		int i;
 
-	if (*sp < stack_page ||
-	    *sp + info.frame_size > stack_page + THREAD_SIZE - 32)
-		return 0;
+		if (frame < stack_page || frame > stack_page + THREAD_SIZE - 32)
+			return 0;
 
-	if (leaf)
-		/*
-		 * For some extreme cases, get_frame_info() can
-		 * consider wrongly a nested function as a leaf
-		 * one. In that cases avoid to return always the
-		 * same value.
-		 */
-		pc = pc != *ra ? *ra : 0;
-	else
-		pc = ((unsigned long *)(*sp))[info.pc_offset];
+		for (i = ARRAY_SIZE(mfinfo) - 1; i >= 0; i--) {
+			if (pc >= (unsigned long) mfinfo[i].func)
+				break;
+		}
+		if (i < 0)
+			break;
 
-	*sp += info.frame_size;
-	*ra = 0;
-	return __kernel_text_address(pc) ? pc : 0;
-}
-#endif
+		if (mfinfo[i].omit_fp)
+			break;
+		pc = ((unsigned long *)frame)[mfinfo[i].pc_offset];
+		frame = ((unsigned long *)frame)[mfinfo[i].frame_offset];
+	} while (in_sched_functions(pc));
 
-/*
- * get_wchan - a maintenance nightmare^W^Wpain in the ass ...
- */
-unsigned long get_wchan(struct task_struct *task)
-{
-	unsigned long pc = 0;
-#ifdef CONFIG_KALLSYMS
-	unsigned long sp;
-	unsigned long ra = 0;
-#endif
-
-	if (!task || task == current || task->state == TASK_RUNNING)
-		goto out;
-	if (!task_stack_page(task))
-		goto out;
-
-	pc = thread_saved_pc(task);
-
-#ifdef CONFIG_KALLSYMS
-	sp = task->thread.reg29 + schedule_mfi.frame_size;
-
-	while (in_sched_functions(pc))
-		pc = unwind_stack(task, &sp, pc, &ra);
-#endif
-
-out:
 	return pc;
 }
 
-/*
- * Don't forget that the stack pointer must be aligned on a 8 bytes
- * boundary for 32-bits ABI and 16 bytes for 64-bits ABI.
- */
-unsigned long arch_align_stack(unsigned long sp)
-{
-	if (!(current->personality & ADDR_NO_RANDOMIZE) && randomize_va_space)
-		sp -= get_random_int() & ~PAGE_MASK;
-
-	return sp & ALMASK;
-}
+EXPORT_SYMBOL(get_wchan);

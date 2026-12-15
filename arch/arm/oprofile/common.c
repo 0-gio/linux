@@ -10,18 +10,17 @@
 #include <linux/init.h>
 #include <linux/oprofile.h>
 #include <linux/errno.h>
-#include <linux/slab.h>
 #include <linux/sysdev.h>
-#include <linux/mutex.h>
+#include <asm/semaphore.h>
 
 #include "op_counter.h"
 #include "op_arm_model.h"
 
 static struct op_arm_model_spec *op_arm_model;
 static int op_arm_enabled;
-static DEFINE_MUTEX(op_arm_mutex);
+static struct semaphore op_arm_sem;
 
-struct op_counter_config *counter_config;
+struct op_counter_config counter_config[OP_MAX_COUNTER];
 
 static int op_arm_create_files(struct super_block *sb, struct dentry *root)
 {
@@ -29,7 +28,7 @@ static int op_arm_create_files(struct super_block *sb, struct dentry *root)
 
 	for (i = 0; i < op_arm_model->num_counters; i++) {
 		struct dentry *dir;
-		char buf[4];
+		char buf[2];
 
 		snprintf(buf, sizeof buf, "%d", i);
 		dir = oprofilefs_mkdir(sb, root, buf);
@@ -58,45 +57,45 @@ static int op_arm_start(void)
 {
 	int ret = -EBUSY;
 
-	mutex_lock(&op_arm_mutex);
+	down(&op_arm_sem);
 	if (!op_arm_enabled) {
 		ret = op_arm_model->start();
 		op_arm_enabled = !ret;
 	}
-	mutex_unlock(&op_arm_mutex);
+	up(&op_arm_sem);
 	return ret;
 }
 
 static void op_arm_stop(void)
 {
-	mutex_lock(&op_arm_mutex);
+	down(&op_arm_sem);
 	if (op_arm_enabled)
 		op_arm_model->stop();
 	op_arm_enabled = 0;
-	mutex_unlock(&op_arm_mutex);
+	up(&op_arm_sem);
 }
 
 #ifdef CONFIG_PM
 static int op_arm_suspend(struct sys_device *dev, pm_message_t state)
 {
-	mutex_lock(&op_arm_mutex);
+	down(&op_arm_sem);
 	if (op_arm_enabled)
 		op_arm_model->stop();
-	mutex_unlock(&op_arm_mutex);
+	up(&op_arm_sem);
 	return 0;
 }
 
 static int op_arm_resume(struct sys_device *dev)
 {
-	mutex_lock(&op_arm_mutex);
+	down(&op_arm_sem);
 	if (op_arm_enabled && op_arm_model->start())
 		op_arm_enabled = 0;
-	mutex_unlock(&op_arm_mutex);
+	up(&op_arm_sem);
 	return 0;
 }
 
 static struct sysdev_class oprofile_sysclass = {
-	.name		= "oprofile",
+	set_kset_name("oprofile"),
 	.resume		= op_arm_resume,
 	.suspend	= op_arm_suspend,
 };
@@ -131,33 +130,15 @@ int __init oprofile_arch_init(struct oprofile_operations *ops)
 	struct op_arm_model_spec *spec = NULL;
 	int ret = -ENODEV;
 
-	ops->backtrace = arm_backtrace;
-
 #ifdef CONFIG_CPU_XSCALE
 	spec = &op_xscale_spec;
 #endif
 
-#ifdef CONFIG_OPROFILE_ARMV6
-	spec = &op_armv6_spec;
-#endif
-
-#ifdef CONFIG_OPROFILE_MPCORE
-	spec = &op_mpcore_spec;
-#endif
-
-#ifdef CONFIG_OPROFILE_ARMV7
-	spec = &op_armv7_spec;
-#endif
-
 	if (spec) {
-		ret = spec->init();
-		if (ret < 0)
-			return ret;
+		init_MUTEX(&op_arm_sem);
 
-		counter_config = kcalloc(spec->num_counters, sizeof(struct op_counter_config),
-					 GFP_KERNEL);
-		if (!counter_config)
-			return -ENOMEM;
+		if (spec->init() < 0)
+			return -ENODEV;
 
 		op_arm_model = spec;
 		init_driverfs();
@@ -167,6 +148,7 @@ int __init oprofile_arch_init(struct oprofile_operations *ops)
 		ops->start = op_arm_start;
 		ops->stop = op_arm_stop;
 		ops->cpu_type = op_arm_model->name;
+		ops->backtrace = arm_backtrace;
 		printk(KERN_INFO "oprofile: using %s\n", spec->name);
 	}
 
@@ -179,5 +161,5 @@ void oprofile_arch_exit(void)
 		exit_driverfs();
 		op_arm_model = NULL;
 	}
-	kfree(counter_config);
 }
+

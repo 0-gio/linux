@@ -1,4 +1,4 @@
-/*
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc/kernel/ioport.c#1 $
  * ioport.c:  Simple io mapping allocator.
  *
  * Copyright (C) 1995 David S. Miller (davem@caip.rutgers.edu)
@@ -25,7 +25,7 @@
  * <zaitcev> Sounds reasonable
  */
 
-#include <linux/module.h>
+#include <linux/config.h>
 #include <linux/sched.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
@@ -35,32 +35,22 @@
 #include <linux/slab.h>
 #include <linux/pci.h>		/* struct pci_dev */
 #include <linux/proc_fs.h>
-#include <linux/scatterlist.h>
-#include <linux/of_device.h>
 
 #include <asm/io.h>
 #include <asm/vaddrs.h>
 #include <asm/oplib.h>
-#include <asm/prom.h>
 #include <asm/page.h>
 #include <asm/pgalloc.h>
 #include <asm/dma.h>
-#include <asm/iommu.h>
-#include <asm/io-unit.h>
-
-#include "dma.h"
 
 #define mmu_inval_dma_area(p, l)	/* Anton pulled it out for 2.4.0-xx */
 
-static struct resource *_sparc_find_resource(struct resource *r,
-					     unsigned long);
+struct resource *_sparc_find_resource(struct resource *r, unsigned long);
 
 static void __iomem *_sparc_ioremap(struct resource *res, u32 bus, u32 pa, int sz);
 static void __iomem *_sparc_alloc_io(unsigned int busno, unsigned long phys,
     unsigned long size, char *name);
 static void _sparc_free_io(struct resource *res);
-
-static void register_proc_sparc_ioport(void);
 
 /* This points to the next to use virtual memory for DVMA mappings */
 static struct resource _sparc_dvma = {
@@ -142,20 +132,21 @@ void iounmap(volatile void __iomem *virtual)
 	}
 }
 
-void __iomem *of_ioremap(struct resource *res, unsigned long offset,
-			 unsigned long size, char *name)
+/*
+ */
+void __iomem *sbus_ioremap(struct resource *phyres, unsigned long offset,
+    unsigned long size, char *name)
 {
-	return _sparc_alloc_io(res->flags & 0xF,
-			       res->start + offset,
-			       size, name);
+	return _sparc_alloc_io(phyres->flags & 0xF,
+	    phyres->start + offset, size, name);
 }
-EXPORT_SYMBOL(of_ioremap);
 
-void of_iounmap(struct resource *res, void __iomem *base, unsigned long size)
+/*
+ */
+void sbus_iounmap(volatile void __iomem *addr, unsigned long size)
 {
-	iounmap(base);
+	iounmap(addr);
 }
-EXPORT_SYMBOL(of_iounmap);
 
 /*
  * Meat of mapping
@@ -215,7 +206,7 @@ _sparc_ioremap(struct resource *res, u32 bus, u32 pa, int sz)
 	pa &= PAGE_MASK;
 	sparc_mapiorange(bus, pa, res->start, res->end - res->start + 1);
 
-	return (void __iomem *)(unsigned long)(res->start + offset);
+	return (void __iomem *) (res->start + offset);
 }
 
 /*
@@ -226,15 +217,14 @@ static void _sparc_free_io(struct resource *res)
 	unsigned long plen;
 
 	plen = res->end - res->start + 1;
-	BUG_ON((plen & (PAGE_SIZE-1)) != 0);
+	if ((plen & (PAGE_SIZE-1)) != 0) BUG();
 	sparc_unmapiorange(res->start, plen);
 	release_resource(res);
 }
 
 #ifdef CONFIG_SBUS
 
-void sbus_set_sbus64(struct device *dev, int x)
-{
+void sbus_set_sbus64(struct sbus_dev *sdev, int x) {
 	printk("sbus_set_sbus64: unsupported\n");
 }
 
@@ -242,16 +232,17 @@ void sbus_set_sbus64(struct device *dev, int x)
  * Allocate a chunk of memory suitable for DMA.
  * Typically devices use them for control blocks.
  * CPU may access them without any explicit flushing.
+ *
+ * XXX Some clever people know that sdev is not used and supply NULL. Watch.
  */
-void *sbus_alloc_consistent(struct device *dev, long len, u32 *dma_addrp)
+void *sbus_alloc_consistent(struct sbus_dev *sdev, long len, u32 *dma_addrp)
 {
-	struct of_device *op = to_of_device(dev);
 	unsigned long len_total = (len + PAGE_SIZE-1) & PAGE_MASK;
 	unsigned long va;
 	struct resource *res;
 	int order;
 
-	/* XXX why are some lengths signed, others unsigned? */
+	/* XXX why are some lenghts signed, others unsigned? */
 	if (len <= 0) {
 		return NULL;
 	}
@@ -264,8 +255,9 @@ void *sbus_alloc_consistent(struct device *dev, long len, u32 *dma_addrp)
 	if ((va = __get_free_pages(GFP_KERNEL|__GFP_COMP, order)) == 0)
 		goto err_nopages;
 
-	if ((res = kzalloc(sizeof(struct resource), GFP_KERNEL)) == NULL)
+	if ((res = kmalloc(sizeof(struct resource), GFP_KERNEL)) == NULL)
 		goto err_nomem;
+	memset((char*)res, 0, sizeof(struct resource));
 
 	if (allocate_resource(&_sparc_dvma, res, len_total,
 	    _sparc_dvma.start, _sparc_dvma.end, PAGE_SIZE, NULL, NULL) != 0) {
@@ -279,12 +271,10 @@ void *sbus_alloc_consistent(struct device *dev, long len, u32 *dma_addrp)
 	 * XXX That's where sdev would be used. Currently we load
 	 * all iommu tables with the same translations.
 	 */
-	if (mmu_map_dma_area(dev, dma_addrp, va, res->start, len_total) != 0)
+	if (mmu_map_dma_area(dma_addrp, va, res->start, len_total) != 0)
 		goto err_noiommu;
 
-	res->name = op->node->name;
-
-	return (void *)(unsigned long)res->start;
+	return (void *)res->start;
 
 err_noiommu:
 	release_resource(res);
@@ -296,7 +286,7 @@ err_nopages:
 	return NULL;
 }
 
-void sbus_free_consistent(struct device *dev, long n, void *p, u32 ba)
+void sbus_free_consistent(struct sbus_dev *sdev, long n, void *p, u32 ba)
 {
 	struct resource *res;
 	struct page *pgv;
@@ -323,8 +313,8 @@ void sbus_free_consistent(struct device *dev, long n, void *p, u32 ba)
 	kfree(res);
 
 	/* mmu_inval_dma_area(va, n); */ /* it's consistent, isn't it */
-	pgv = virt_to_page(p);
-	mmu_unmap_dma_area(dev, ba, n);
+	pgv = mmu_translate_dvma(ba);
+	mmu_unmap_dma_area(ba, n);
 
 	__free_pages(pgv, get_order(n));
 }
@@ -334,9 +324,9 @@ void sbus_free_consistent(struct device *dev, long n, void *p, u32 ba)
  * CPU view of this memory may be inconsistent with
  * a device view and explicit flushing is necessary.
  */
-dma_addr_t sbus_map_single(struct device *dev, void *va, size_t len, int direction)
+dma_addr_t sbus_map_single(struct sbus_dev *sdev, void *va, size_t len, int direction)
 {
-	/* XXX why are some lengths signed, others unsigned? */
+	/* XXX why are some lenghts signed, others unsigned? */
 	if (len <= 0) {
 		return 0;
 	}
@@ -344,17 +334,17 @@ dma_addr_t sbus_map_single(struct device *dev, void *va, size_t len, int directi
 	if (len > 256*1024) {			/* __get_free_pages() limit */
 		return 0;
 	}
-	return mmu_get_scsi_one(dev, va, len);
+	return mmu_get_scsi_one(va, len, sdev->bus);
 }
 
-void sbus_unmap_single(struct device *dev, dma_addr_t ba, size_t n, int direction)
+void sbus_unmap_single(struct sbus_dev *sdev, dma_addr_t ba, size_t n, int direction)
 {
-	mmu_release_scsi_one(dev, ba, n);
+	mmu_release_scsi_one(ba, n, sdev->bus);
 }
 
-int sbus_map_sg(struct device *dev, struct scatterlist *sg, int n, int direction)
+int sbus_map_sg(struct sbus_dev *sdev, struct scatterlist *sg, int n, int direction)
 {
-	mmu_get_scsi_sgl(dev, sg, n);
+	mmu_get_scsi_sgl(sg, n, sdev->bus);
 
 	/*
 	 * XXX sparc64 can return a partial length here. sun4c should do this
@@ -363,28 +353,62 @@ int sbus_map_sg(struct device *dev, struct scatterlist *sg, int n, int direction
 	return n;
 }
 
-void sbus_unmap_sg(struct device *dev, struct scatterlist *sg, int n, int direction)
+void sbus_unmap_sg(struct sbus_dev *sdev, struct scatterlist *sg, int n, int direction)
 {
-	mmu_release_scsi_sgl(dev, sg, n);
+	mmu_release_scsi_sgl(sg, n, sdev->bus);
 }
 
-void sbus_dma_sync_single_for_cpu(struct device *dev, dma_addr_t ba, size_t size, int direction)
+/*
+ */
+void sbus_dma_sync_single_for_cpu(struct sbus_dev *sdev, dma_addr_t ba, size_t size, int direction)
 {
+#if 0
+	unsigned long va;
+	struct resource *res;
+
+	/* We do not need the resource, just print a message if invalid. */
+	res = _sparc_find_resource(&_sparc_dvma, ba);
+	if (res == NULL)
+		panic("sbus_dma_sync_single: 0x%x\n", ba);
+
+	va = page_address(mmu_translate_dvma(ba)); /* XXX higmem */
+	/*
+	 * XXX This bogosity will be fixed with the iommu rewrite coming soon
+	 * to a kernel near you. - Anton
+	 */
+	/* mmu_inval_dma_area(va, (size + PAGE_SIZE-1) & PAGE_MASK); */
+#endif
 }
 
-void sbus_dma_sync_single_for_device(struct device *dev, dma_addr_t ba, size_t size, int direction)
+void sbus_dma_sync_single_for_device(struct sbus_dev *sdev, dma_addr_t ba, size_t size, int direction)
 {
+#if 0
+	unsigned long va;
+	struct resource *res;
+
+	/* We do not need the resource, just print a message if invalid. */
+	res = _sparc_find_resource(&_sparc_dvma, ba);
+	if (res == NULL)
+		panic("sbus_dma_sync_single: 0x%x\n", ba);
+
+	va = page_address(mmu_translate_dvma(ba)); /* XXX higmem */
+	/*
+	 * XXX This bogosity will be fixed with the iommu rewrite coming soon
+	 * to a kernel near you. - Anton
+	 */
+	/* mmu_inval_dma_area(va, (size + PAGE_SIZE-1) & PAGE_MASK); */
+#endif
 }
 
-static int __init sparc_register_ioport(void)
+void sbus_dma_sync_sg_for_cpu(struct sbus_dev *sdev, struct scatterlist *sg, int n, int direction)
 {
-	register_proc_sparc_ioport();
-
-	return 0;
+	printk("sbus_dma_sync_sg_for_cpu: not implemented yet\n");
 }
 
-arch_initcall(sparc_register_ioport);
-
+void sbus_dma_sync_sg_for_device(struct sbus_dev *sdev, struct scatterlist *sg, int n, int direction)
+{
+	printk("sbus_dma_sync_sg_for_device: not implemented yet\n");
+}
 #endif /* CONFIG_SBUS */
 
 #ifdef CONFIG_PCI
@@ -413,11 +437,12 @@ void *pci_alloc_consistent(struct pci_dev *pdev, size_t len, dma_addr_t *pba)
 		return NULL;
 	}
 
-	if ((res = kzalloc(sizeof(struct resource), GFP_KERNEL)) == NULL) {
+	if ((res = kmalloc(sizeof(struct resource), GFP_KERNEL)) == NULL) {
 		free_pages(va, order);
 		printk("pci_alloc_consistent: no core\n");
 		return NULL;
 	}
+	memset((char*)res, 0, sizeof(struct resource));
 
 	if (allocate_resource(&_sparc_dvma, res, len_total,
 	    _sparc_dvma.start, _sparc_dvma.end, PAGE_SIZE, NULL, NULL) != 0) {
@@ -442,7 +467,7 @@ void *pci_alloc_consistent(struct pci_dev *pdev, size_t len, dma_addr_t *pba)
  * size must be the same as what as passed into pci_alloc_consistent,
  * and likewise dma_addr must be the same as what *dma_addrp was set to.
  *
- * References to the memory and mappings associated with cpu_addr/dma_addr
+ * References to the memory and mappings assosciated with cpu_addr/dma_addr
  * past this call are illegal.
  */
 void pci_free_consistent(struct pci_dev *pdev, size_t n, void *p, dma_addr_t ba)
@@ -487,7 +512,8 @@ void pci_free_consistent(struct pci_dev *pdev, size_t n, void *p, dma_addr_t ba)
 dma_addr_t pci_map_single(struct pci_dev *hwdev, void *ptr, size_t size,
     int direction)
 {
-	BUG_ON(direction == PCI_DMA_NONE);
+	if (direction == PCI_DMA_NONE)
+		BUG();
 	/* IIep is write-through, not flushing. */
 	return virt_to_phys(ptr);
 }
@@ -502,7 +528,8 @@ dma_addr_t pci_map_single(struct pci_dev *hwdev, void *ptr, size_t size,
 void pci_unmap_single(struct pci_dev *hwdev, dma_addr_t ba, size_t size,
     int direction)
 {
-	BUG_ON(direction == PCI_DMA_NONE);
+	if (direction == PCI_DMA_NONE)
+		BUG();
 	if (direction != PCI_DMA_TODEVICE) {
 		mmu_inval_dma_area((unsigned long)phys_to_virt(ba),
 		    (size + PAGE_SIZE-1) & PAGE_MASK);
@@ -515,7 +542,8 @@ void pci_unmap_single(struct pci_dev *hwdev, dma_addr_t ba, size_t size,
 dma_addr_t pci_map_page(struct pci_dev *hwdev, struct page *page,
 			unsigned long offset, size_t size, int direction)
 {
-	BUG_ON(direction == PCI_DMA_NONE);
+	if (direction == PCI_DMA_NONE)
+		BUG();
 	/* IIep is write-through, not flushing. */
 	return page_to_phys(page) + offset;
 }
@@ -523,7 +551,8 @@ dma_addr_t pci_map_page(struct pci_dev *hwdev, struct page *page,
 void pci_unmap_page(struct pci_dev *hwdev,
 			dma_addr_t dma_address, size_t size, int direction)
 {
-	BUG_ON(direction == PCI_DMA_NONE);
+	if (direction == PCI_DMA_NONE)
+		BUG();
 	/* mmu_inval_dma_area XXX */
 }
 
@@ -542,18 +571,19 @@ void pci_unmap_page(struct pci_dev *hwdev,
  * Device ownership issues as mentioned above for pci_map_single are
  * the same here.
  */
-int pci_map_sg(struct pci_dev *hwdev, struct scatterlist *sgl, int nents,
+int pci_map_sg(struct pci_dev *hwdev, struct scatterlist *sg, int nents,
     int direction)
 {
-	struct scatterlist *sg;
 	int n;
 
-	BUG_ON(direction == PCI_DMA_NONE);
+	if (direction == PCI_DMA_NONE)
+		BUG();
 	/* IIep is write-through, not flushing. */
-	for_each_sg(sgl, sg, nents, n) {
-		BUG_ON(page_address(sg_page(sg)) == NULL);
-		sg->dvma_address = virt_to_phys(sg_virt(sg));
+	for (n = 0; n < nents; n++) {
+		if (page_address(sg->page) == NULL) BUG();
+		sg->dvma_address = virt_to_phys(page_address(sg->page));
 		sg->dvma_length = sg->length;
+		sg++;
 	}
 	return nents;
 }
@@ -562,19 +592,20 @@ int pci_map_sg(struct pci_dev *hwdev, struct scatterlist *sgl, int nents,
  * Again, cpu read rules concerning calls here are the same as for
  * pci_unmap_single() above.
  */
-void pci_unmap_sg(struct pci_dev *hwdev, struct scatterlist *sgl, int nents,
+void pci_unmap_sg(struct pci_dev *hwdev, struct scatterlist *sg, int nents,
     int direction)
 {
-	struct scatterlist *sg;
 	int n;
 
-	BUG_ON(direction == PCI_DMA_NONE);
+	if (direction == PCI_DMA_NONE)
+		BUG();
 	if (direction != PCI_DMA_TODEVICE) {
-		for_each_sg(sgl, sg, nents, n) {
-			BUG_ON(page_address(sg_page(sg)) == NULL);
+		for (n = 0; n < nents; n++) {
+			if (page_address(sg->page) == NULL) BUG();
 			mmu_inval_dma_area(
-			    (unsigned long) page_address(sg_page(sg)),
+			    (unsigned long) page_address(sg->page),
 			    (sg->length + PAGE_SIZE-1) & PAGE_MASK);
+			sg++;
 		}
 	}
 }
@@ -591,7 +622,8 @@ void pci_unmap_sg(struct pci_dev *hwdev, struct scatterlist *sgl, int nents,
  */
 void pci_dma_sync_single_for_cpu(struct pci_dev *hwdev, dma_addr_t ba, size_t size, int direction)
 {
-	BUG_ON(direction == PCI_DMA_NONE);
+	if (direction == PCI_DMA_NONE)
+		BUG();
 	if (direction != PCI_DMA_TODEVICE) {
 		mmu_inval_dma_area((unsigned long)phys_to_virt(ba),
 		    (size + PAGE_SIZE-1) & PAGE_MASK);
@@ -600,7 +632,8 @@ void pci_dma_sync_single_for_cpu(struct pci_dev *hwdev, dma_addr_t ba, size_t si
 
 void pci_dma_sync_single_for_device(struct pci_dev *hwdev, dma_addr_t ba, size_t size, int direction)
 {
-	BUG_ON(direction == PCI_DMA_NONE);
+	if (direction == PCI_DMA_NONE)
+		BUG();
 	if (direction != PCI_DMA_TODEVICE) {
 		mmu_inval_dma_area((unsigned long)phys_to_virt(ba),
 		    (size + PAGE_SIZE-1) & PAGE_MASK);
@@ -613,34 +646,36 @@ void pci_dma_sync_single_for_device(struct pci_dev *hwdev, dma_addr_t ba, size_t
  * The same as pci_dma_sync_single_* but for a scatter-gather list,
  * same rules and usage.
  */
-void pci_dma_sync_sg_for_cpu(struct pci_dev *hwdev, struct scatterlist *sgl, int nents, int direction)
+void pci_dma_sync_sg_for_cpu(struct pci_dev *hwdev, struct scatterlist *sg, int nents, int direction)
 {
-	struct scatterlist *sg;
 	int n;
 
-	BUG_ON(direction == PCI_DMA_NONE);
+	if (direction == PCI_DMA_NONE)
+		BUG();
 	if (direction != PCI_DMA_TODEVICE) {
-		for_each_sg(sgl, sg, nents, n) {
-			BUG_ON(page_address(sg_page(sg)) == NULL);
+		for (n = 0; n < nents; n++) {
+			if (page_address(sg->page) == NULL) BUG();
 			mmu_inval_dma_area(
-			    (unsigned long) page_address(sg_page(sg)),
+			    (unsigned long) page_address(sg->page),
 			    (sg->length + PAGE_SIZE-1) & PAGE_MASK);
+			sg++;
 		}
 	}
 }
 
-void pci_dma_sync_sg_for_device(struct pci_dev *hwdev, struct scatterlist *sgl, int nents, int direction)
+void pci_dma_sync_sg_for_device(struct pci_dev *hwdev, struct scatterlist *sg, int nents, int direction)
 {
-	struct scatterlist *sg;
 	int n;
 
-	BUG_ON(direction == PCI_DMA_NONE);
+	if (direction == PCI_DMA_NONE)
+		BUG();
 	if (direction != PCI_DMA_TODEVICE) {
-		for_each_sg(sgl, sg, nents, n) {
-			BUG_ON(page_address(sg_page(sg)) == NULL);
+		for (n = 0; n < nents; n++) {
+			if (page_address(sg->page) == NULL) BUG();
 			mmu_inval_dma_area(
-			    (unsigned long) page_address(sg_page(sg)),
+			    (unsigned long) page_address(sg->page),
 			    (sg->length + PAGE_SIZE-1) & PAGE_MASK);
+			sg++;
 		}
 	}
 }
@@ -660,9 +695,7 @@ _sparc_io_get_info(char *buf, char **start, off_t fpos, int length, int *eof,
 		if (p + 32 >= e)	/* Better than nothing */
 			break;
 		if ((nm = r->name) == 0) nm = "???";
-		p += sprintf(p, "%016llx-%016llx: %s\n",
-				(unsigned long long)r->start,
-				(unsigned long long)r->end, nm);
+		p += sprintf(p, "%08lx-%08lx: %s\n", r->start, r->end, nm);
 	}
 
 	return p-buf;
@@ -677,8 +710,8 @@ _sparc_io_get_info(char *buf, char **start, off_t fpos, int length, int *eof,
  * XXX Too slow. Can have 8192 DVMA pages on sun4m in the worst case.
  * This probably warrants some sort of hashing.
  */
-static struct resource *_sparc_find_resource(struct resource *root,
-					     unsigned long hit)
+struct resource *
+_sparc_find_resource(struct resource *root, unsigned long hit)
 {
         struct resource *tmp;
 
@@ -689,7 +722,7 @@ static struct resource *_sparc_find_resource(struct resource *root,
 	return NULL;
 }
 
-static void register_proc_sparc_ioport(void)
+void register_proc_sparc_ioport(void)
 {
 #ifdef CONFIG_PROC_FS
 	create_proc_read_entry("io_map",0,NULL,_sparc_io_get_info,&sparc_iomap);

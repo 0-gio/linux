@@ -10,14 +10,15 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/config.h>
 #include <linux/init.h>
 
-#include <mach/hardware.h>
+#include <asm/hardware.h>
 #include <asm/leds.h>
 #include <asm/system.h>
 
-#include <mach/pxa-regs.h>
-#include <mach/mainstone.h>
+#include <asm/arch/pxa-regs.h>
+#include <asm/arch/mainstone.h>
 
 #include "leds.h"
 
@@ -84,7 +85,7 @@ void mainstone_leds_event(led_event_t evt)
 		break;
 
 	case led_green_on:
-		hw_led_state |= D21;
+		hw_led_state |= D21;;
 		break;
 
 	case led_green_off:
@@ -92,7 +93,7 @@ void mainstone_leds_event(led_event_t evt)
 		break;
 
 	case led_amber_on:
-		hw_led_state |= D22;
+		hw_led_state |= D22;;
 		break;
 
 	case led_amber_off:
@@ -100,7 +101,7 @@ void mainstone_leds_event(led_event_t evt)
 		break;
 
 	case led_red_on:
-		hw_led_state |= D23;
+		hw_led_state |= D23;;
 		break;
 
 	case led_red_off:

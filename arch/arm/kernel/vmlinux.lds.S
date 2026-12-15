@@ -4,6 +4,7 @@
  */
 
 #include <asm-generic/vmlinux.lds.h>
+#include <linux/config.h>
 #include <asm/thread_info.h>
 #include <asm/memory.h>
 	
@@ -16,22 +17,20 @@ jiffies = jiffies_64;
 jiffies = jiffies_64 + 4;
 #endif
 
+#ifdef CONFIG_XIP_KERNEL
+#define TEXTADDR  XIP_VIRT_ADDR(CONFIG_XIP_PHYS_ADDR)
+#else
+#define TEXTADDR  KERNEL_RAM_ADDR
+#endif
+
 SECTIONS
 {
-#ifdef CONFIG_XIP_KERNEL
-	. = XIP_VIRT_ADDR(CONFIG_XIP_PHYS_ADDR);
-#else
-	. = PAGE_OFFSET + TEXT_OFFSET;
-#endif
-	.text.head : {
-		_stext = .;
-		_sinittext = .;
-		*(.text.head)
-	}
-
+	. = TEXTADDR;
 	.init : {			/* Init code and data		*/
-			INIT_TEXT
-		_einittext = .;
+		_stext = .;
+			_sinittext = .;
+			*(.init.text)
+			_einittext = .;
 		__proc_info_begin = .;
 			*(.proc.info.init)
 		__proc_info_end = .;
@@ -49,7 +48,13 @@ SECTIONS
 			*(.early_param.init)
 		__early_end = .;
 		__initcall_start = .;
-			INITCALLS
+			*(.initcall1.init)
+			*(.initcall2.init)
+			*(.initcall3.init)
+			*(.initcall4.init)
+			*(.initcall5.init)
+			*(.initcall6.init)
+			*(.initcall7.init)
 		__initcall_end = .;
 		__con_initcall_start = .;
 			*(.con_initcall.init)
@@ -57,47 +62,34 @@ SECTIONS
 		__security_initcall_start = .;
 			*(.security_initcall.init)
 		__security_initcall_end = .;
-#ifdef CONFIG_BLK_DEV_INITRD
 		. = ALIGN(32);
 		__initramfs_start = .;
 			usr/built-in.o(.init.ramfs)
 		__initramfs_end = .;
-#endif
-		. = ALIGN(4096);
+		. = ALIGN(64);
 		__per_cpu_start = .;
 			*(.data.percpu)
-			*(.data.percpu.shared_aligned)
 		__per_cpu_end = .;
 #ifndef CONFIG_XIP_KERNEL
 		__init_begin = _stext;
-		INIT_DATA
+		*(.init.data)
 		. = ALIGN(4096);
 		__init_end = .;
 #endif
 	}
 
 	/DISCARD/ : {			/* Exit code and data		*/
-		EXIT_TEXT
-		EXIT_DATA
+		*(.exit.text)
+		*(.exit.data)
 		*(.exitcall.exit)
-#ifndef CONFIG_MMU
-		*(.fixup)
-		*(__ex_table)
-#endif
 	}
 
 	.text : {			/* Real text segment		*/
 		_text = .;		/* Text and read-only data	*/
-			__exception_text_start = .;
-			*(.exception.text)
-			__exception_text_end = .;
-			TEXT_TEXT
+			*(.text)
 			SCHED_TEXT
 			LOCK_TEXT
-			KPROBES_TEXT
-#ifdef CONFIG_MMU
 			*(.fixup)
-#endif
 			*(.gnu.warning)
 			*(.rodata)
 			*(.rodata.*)
@@ -112,7 +104,7 @@ SECTIONS
 
 #ifdef CONFIG_XIP_KERNEL
 	__data_loc = ALIGN(4);		/* location in binary */
-	. = PAGE_OFFSET + TEXT_OFFSET;
+	. = KERNEL_RAM_ADDR;
 #else
 	. = ALIGN(THREAD_SIZE);
 	__data_loc = .;
@@ -125,20 +117,20 @@ SECTIONS
 		 * first, the init task union, aligned
 		 * to an 8192 byte boundary.
 		 */
-		*(.data.init_task)
+		*(.init.task)
 
 #ifdef CONFIG_XIP_KERNEL
-		. = ALIGN(THREAD_HALF_SIZE);
+		. = ALIGN(4096);
 		__init_begin = .;
-		INIT_DATA
-		. = ALIGN(THREAD_HALF_SIZE);
+		*(.init.data)
+		. = ALIGN(4096);
 		__init_end = .;
 #endif
 
-		. = ALIGN(1 << PAGE_SHIFT);
+		. = ALIGN(4096);
 		__nosave_begin = .;
 		*(.data.nosave)
-		. = ALIGN(1 << PAGE_SHIFT);
+		. = ALIGN(4096);
 		__nosave_end = .;
 
 		/*
@@ -152,20 +144,17 @@ SECTIONS
 		 */
 		. = ALIGN(32);
 		__start___ex_table = .;
-#ifdef CONFIG_MMU
 		*(__ex_table)
-#endif
 		__stop___ex_table = .;
 
 		/*
 		 * and the usual data section
 		 */
-		DATA_DATA
+		*(.data)
 		CONSTRUCTORS
 
 		_edata = .;
 	}
-	_edata_loc = __data_loc + SIZEOF(.data);
 
 	.bss : {
 		__bss_start = .;	/* BSS				*/

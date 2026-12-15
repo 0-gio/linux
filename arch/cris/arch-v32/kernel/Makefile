@@ -1,3 +1,4 @@
+# $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/cris/arch-v32/kernel/Makefile#1 $
 #
 # Makefile for the linux kernel.
 #
@@ -5,9 +6,9 @@
 extra-y	:= head.o
 
 
-obj-y   := entry.o traps.o irq.o debugport.o \
+obj-y   := entry.o traps.o irq.o debugport.o dma.o pinmux.o \
 	   process.o ptrace.o setup.o signal.o traps.o time.o \
-	   cache.o cacheflush.o
+	   arbiter.o io.o
 
 obj-$(CONFIG_ETRAXFS_SIM) += vcs_hook.o
 

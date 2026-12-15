@@ -8,61 +8,73 @@
  * published by the Free Software Foundation.
  */
 
-#include <linux/ipv6.h>
 #include <linux/module.h>
 #include <linux/skbuff.h>
 
 #include <linux/netfilter_ipv6/ip6t_hl.h>
-#include <linux/netfilter/x_tables.h>
+#include <linux/netfilter_ipv6/ip6_tables.h>
 
 MODULE_AUTHOR("Maciej Soltysiak <solt@dns.toxicfilms.tv>");
-MODULE_DESCRIPTION("Xtables: IPv6 Hop Limit field match");
+MODULE_DESCRIPTION("IP tables Hop Limit matching module");
 MODULE_LICENSE("GPL");
 
-static bool hl_mt6(const struct sk_buff *skb, const struct xt_match_param *par)
+static int match(const struct sk_buff *skb, const struct net_device *in,
+		 const struct net_device *out, const void *matchinfo,
+		 int offset, unsigned int protoff,
+		 int *hotdrop)
 {
-	const struct ip6t_hl_info *info = par->matchinfo;
-	const struct ipv6hdr *ip6h = ipv6_hdr(skb);
+	const struct ip6t_hl_info *info = matchinfo;
+	const struct ipv6hdr *ip6h = skb->nh.ipv6h;
 
 	switch (info->mode) {
 		case IP6T_HL_EQ:
-			return ip6h->hop_limit == info->hop_limit;
+			return (ip6h->hop_limit == info->hop_limit);
 			break;
 		case IP6T_HL_NE:
-			return ip6h->hop_limit != info->hop_limit;
+			return (!(ip6h->hop_limit == info->hop_limit));
 			break;
 		case IP6T_HL_LT:
-			return ip6h->hop_limit < info->hop_limit;
+			return (ip6h->hop_limit < info->hop_limit);
 			break;
 		case IP6T_HL_GT:
-			return ip6h->hop_limit > info->hop_limit;
+			return (ip6h->hop_limit > info->hop_limit);
 			break;
 		default:
-			printk(KERN_WARNING "ip6t_hl: unknown mode %d\n",
+			printk(KERN_WARNING "ip6t_hl: unknown mode %d\n", 
 				info->mode);
-			return false;
+			return 0;
 	}
 
-	return false;
+	return 0;
 }
 
-static struct xt_match hl_mt6_reg __read_mostly = {
+static int checkentry(const char *tablename, const struct ip6t_ip6 *ip,
+		      void *matchinfo, unsigned int matchsize,
+		      unsigned int hook_mask)
+{
+	if (matchsize != IP6T_ALIGN(sizeof(struct ip6t_hl_info)))
+		return 0;
+
+	return 1;
+}
+
+static struct ip6t_match hl_match = {
 	.name		= "hl",
-	.family		= NFPROTO_IPV6,
-	.match		= hl_mt6,
-	.matchsize	= sizeof(struct ip6t_hl_info),
+	.match		= &match,
+	.checkentry	= &checkentry,
 	.me		= THIS_MODULE,
 };
 
-static int __init hl_mt6_init(void)
+static int __init init(void)
 {
-	return xt_register_match(&hl_mt6_reg);
+	return ip6t_register_match(&hl_match);
 }
 
-static void __exit hl_mt6_exit(void)
+static void __exit fini(void)
 {
-	xt_unregister_match(&hl_mt6_reg);
+	ip6t_unregister_match(&hl_match);
+
 }
 
-module_init(hl_mt6_init);
-module_exit(hl_mt6_exit);
+module_init(init);
+module_exit(fini);

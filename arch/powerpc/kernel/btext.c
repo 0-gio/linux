@@ -3,21 +3,22 @@
  *
  * Benjamin Herrenschmidt <benh@kernel.crashing.org>
  */
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/init.h>
 #include <linux/module.h>
-#include <linux/lmb.h>
 
 #include <asm/sections.h>
 #include <asm/prom.h>
 #include <asm/btext.h>
+#include <asm/prom.h>
 #include <asm/page.h>
 #include <asm/mmu.h>
 #include <asm/pgtable.h>
 #include <asm/io.h>
+#include <asm/lmb.h>
 #include <asm/processor.h>
-#include <asm/udbg.h>
 
 #define NO_SCROLL
 
@@ -30,18 +31,15 @@ static void draw_byte_32(unsigned char *bits, unsigned int *base, int rb);
 static void draw_byte_16(unsigned char *bits, unsigned int *base, int rb);
 static void draw_byte_8(unsigned char *bits, unsigned int *base, int rb);
 
-#define __force_data __attribute__((__section__(".data")))
+static int g_loc_X;
+static int g_loc_Y;
+static int g_max_loc_X;
+static int g_max_loc_Y;
 
-static int g_loc_X __force_data;
-static int g_loc_Y __force_data;
-static int g_max_loc_X __force_data;
-static int g_max_loc_Y __force_data;
-
-static int dispDeviceRowBytes __force_data;
-static int dispDeviceDepth  __force_data;
-static int dispDeviceRect[4] __force_data;
-static unsigned char *dispDeviceBase __force_data;
-static unsigned char *logicalDisplayBase __force_data;
+static int dispDeviceRowBytes;
+static int dispDeviceDepth;
+static int dispDeviceRect[4];
+static unsigned char *dispDeviceBase, *logicalDisplayBase;
 
 unsigned long disp_BAT[2] __initdata = {0, 0};
 
@@ -49,7 +47,7 @@ unsigned long disp_BAT[2] __initdata = {0, 0};
 
 static unsigned char vga_font[cmapsz];
 
-int boot_text_mapped __force_data = 0;
+int boot_text_mapped;
 int force_printk_to_btext = 0;
 
 #ifdef CONFIG_PPC32
@@ -59,7 +57,7 @@ int force_printk_to_btext = 0;
  *
  * The display is mapped to virtual address 0xD0000000, rather
  * than 1:1, because some some CHRP machines put the frame buffer
- * in the region starting at 0xC0000000 (PAGE_OFFSET).
+ * in the region starting at 0xC0000000 (KERNELBASE).
  * This mapping is temporary and will disappear as soon as the
  * setup done by MMU_Init() is applied.
  *
@@ -68,9 +66,10 @@ int force_printk_to_btext = 0;
  * is really badly aligned, but I didn't encounter this case
  * yet.
  */
-void __init btext_prepare_BAT(void)
+void __init
+btext_prepare_BAT(void)
 {
-	unsigned long vaddr = PAGE_OFFSET + 0x10000000;
+	unsigned long vaddr = KERNELBASE + 0x10000000;
 	unsigned long addr;
 	unsigned long lowbits;
 
@@ -96,13 +95,12 @@ void __init btext_prepare_BAT(void)
 }
 #endif
 
-
-/* This function can be used to enable the early boot text when doing
- * OF booting or within bootx init. It must be followed by a btext_unmap()
- * call before the logical address becomes unuseable
+/* This function will enable the early boot text when doing OF booting. This
+ * way, xmon output should work too
  */
-void __init btext_setup_display(int width, int height, int depth, int pitch,
-				unsigned long address)
+void __init
+btext_setup_display(int width, int height, int depth, int pitch,
+		    unsigned long address)
 {
 	g_loc_X = 0;
 	g_loc_Y = 0;
@@ -111,16 +109,11 @@ void __init btext_setup_display(int width, int height, int depth, int pitch,
 	logicalDisplayBase = (unsigned char *)address;
 	dispDeviceBase = (unsigned char *)address;
 	dispDeviceRowBytes = pitch;
-	dispDeviceDepth = depth == 15 ? 16 : depth;
+	dispDeviceDepth = depth;
 	dispDeviceRect[0] = dispDeviceRect[1] = 0;
 	dispDeviceRect[2] = width;
 	dispDeviceRect[3] = height;
 	boot_text_mapped = 1;
-}
-
-void __init btext_unmap(void)
-{
-	boot_text_mapped = 0;
 }
 
 /* Here's a small text engine to use during early boot
@@ -134,7 +127,7 @@ void __init btext_unmap(void)
  *    changes.
  */
 
-static void map_boot_text(void)
+void map_boot_text(void)
 {
 	unsigned long base, offset, size;
 	unsigned char *vbase;
@@ -158,43 +151,32 @@ int btext_initialize(struct device_node *np)
 {
 	unsigned int width, height, depth, pitch;
 	unsigned long address = 0;
-	const u32 *prop;
+	u32 *prop;
 
-	prop = of_get_property(np, "linux,bootx-width", NULL);
-	if (prop == NULL)
-		prop = of_get_property(np, "width", NULL);
+	prop = (u32 *)get_property(np, "width", NULL);
 	if (prop == NULL)
 		return -EINVAL;
 	width = *prop;
-	prop = of_get_property(np, "linux,bootx-height", NULL);
-	if (prop == NULL)
-		prop = of_get_property(np, "height", NULL);
+	prop = (u32 *)get_property(np, "height", NULL);
 	if (prop == NULL)
 		return -EINVAL;
 	height = *prop;
-	prop = of_get_property(np, "linux,bootx-depth", NULL);
-	if (prop == NULL)
-		prop = of_get_property(np, "depth", NULL);
+	prop = (u32 *)get_property(np, "depth", NULL);
 	if (prop == NULL)
 		return -EINVAL;
 	depth = *prop;
 	pitch = width * ((depth + 7) / 8);
-	prop = of_get_property(np, "linux,bootx-linebytes", NULL);
-	if (prop == NULL)
-		prop = of_get_property(np, "linebytes", NULL);
-	if (prop && *prop != 0xffffffffu)
+	prop = (u32 *)get_property(np, "linebytes", NULL);
+	if (prop)
 		pitch = *prop;
 	if (pitch == 1)
 		pitch = 0x1000;
-	prop = of_get_property(np, "linux,bootx-addr", NULL);
-	if (prop == NULL)
-		prop = of_get_property(np, "address", NULL);
+	prop = (u32 *)get_property(np, "address", NULL);
 	if (prop)
 		address = *prop;
 
-	/* FIXME: Add support for PCI reg properties. Right now, only
-	 * reliable on macs
-	 */
+	/* FIXME: Add support for PCI reg properties */
+
 	if (address == 0)
 		return -EINVAL;
 
@@ -202,9 +184,10 @@ int btext_initialize(struct device_node *np)
 	g_loc_Y = 0;
 	g_max_loc_X = width / 8;
 	g_max_loc_Y = height / 16;
+	logicalDisplayBase = (unsigned char *)address;
 	dispDeviceBase = (unsigned char *)address;
 	dispDeviceRowBytes = pitch;
-	dispDeviceDepth = depth == 15 ? 16 : depth;
+	dispDeviceDepth = depth;
 	dispDeviceRect[0] = dispDeviceRect[1] = 0;
 	dispDeviceRect[2] = width;
 	dispDeviceRect[3] = height;
@@ -214,13 +197,15 @@ int btext_initialize(struct device_node *np)
 	return 0;
 }
 
-int __init btext_find_display(int allow_nonstdout)
+void __init init_boot_display(void)
 {
-	const char *name;
+	char *name;
 	struct device_node *np = NULL; 
 	int rc = -ENODEV;
 
-	name = of_get_property(of_chosen, "linux,stdout-path", NULL);
+	printk("trying to initialize btext ...\n");
+
+	name = (char *)get_property(of_chosen, "linux,stdout-path", NULL);
 	if (name != NULL) {
 		np = of_find_node_by_path(name);
 		if (np != NULL) {
@@ -233,19 +218,18 @@ int __init btext_find_display(int allow_nonstdout)
 	}
 	if (np)
 		rc = btext_initialize(np);
-	if (rc == 0 || !allow_nonstdout)
-		return rc;
+	if (rc == 0)
+		return;
 
-	for_each_node_by_type(np, "display") {
-		if (of_get_property(np, "linux,opened", NULL)) {
+	for (np = NULL; (np = of_find_node_by_type(np, "display"));) {
+		if (get_property(np, "linux,opened", NULL)) {
 			printk("trying %s ...\n", np->full_name);
 			rc = btext_initialize(np);
 			printk("result: %d\n", rc);
 		}
 		if (rc == 0)
-			break;
+			return;
 	}
-	return rc;
 }
 
 /* Calc the base address of a given point (x,y) */
@@ -293,83 +277,44 @@ EXPORT_SYMBOL(btext_update_display);
 
 void btext_clearscreen(void)
 {
-	unsigned int *base	= (unsigned int *)calc_base(0, 0);
+	unsigned long *base	= (unsigned long *)calc_base(0, 0);
 	unsigned long width 	= ((dispDeviceRect[2] - dispDeviceRect[0]) *
-					(dispDeviceDepth >> 3)) >> 2;
+					(dispDeviceDepth >> 3)) >> 3;
 	int i,j;
 
 	for (i=0; i<(dispDeviceRect[3] - dispDeviceRect[1]); i++)
 	{
-		unsigned int *ptr = base;
+		unsigned long *ptr = base;
 		for(j=width; j; --j)
 			*(ptr++) = 0;
-		base += (dispDeviceRowBytes >> 2);
+		base += (dispDeviceRowBytes >> 3);
 	}
 }
-
-void btext_flushscreen(void)
-{
-	unsigned int *base	= (unsigned int *)calc_base(0, 0);
-	unsigned long width 	= ((dispDeviceRect[2] - dispDeviceRect[0]) *
-					(dispDeviceDepth >> 3)) >> 2;
-	int i,j;
-
-	for (i=0; i < (dispDeviceRect[3] - dispDeviceRect[1]); i++)
-	{
-		unsigned int *ptr = base;
-		for(j = width; j > 0; j -= 8) {
-			__asm__ __volatile__ ("dcbst 0,%0" :: "r" (ptr));
-			ptr += 8;
-		}
-		base += (dispDeviceRowBytes >> 2);
-	}
-	__asm__ __volatile__ ("sync" ::: "memory");
-}
-
-void btext_flushline(void)
-{
-	unsigned int *base	= (unsigned int *)calc_base(0, g_loc_Y << 4);
-	unsigned long width 	= ((dispDeviceRect[2] - dispDeviceRect[0]) *
-					(dispDeviceDepth >> 3)) >> 2;
-	int i,j;
-
-	for (i=0; i < 16; i++)
-	{
-		unsigned int *ptr = base;
-		for(j = width; j > 0; j -= 8) {
-			__asm__ __volatile__ ("dcbst 0,%0" :: "r" (ptr));
-			ptr += 8;
-		}
-		base += (dispDeviceRowBytes >> 2);
-	}
-	__asm__ __volatile__ ("sync" ::: "memory");
-}
-
 
 #ifndef NO_SCROLL
 static void scrollscreen(void)
 {
-	unsigned int *src     	= (unsigned int *)calc_base(0,16);
-	unsigned int *dst     	= (unsigned int *)calc_base(0,0);
+	unsigned long *src     	= (unsigned long *)calc_base(0,16);
+	unsigned long *dst     	= (unsigned long *)calc_base(0,0);
 	unsigned long width    	= ((dispDeviceRect[2] - dispDeviceRect[0]) *
-				   (dispDeviceDepth >> 3)) >> 2;
+				   (dispDeviceDepth >> 3)) >> 3;
 	int i,j;
 
 	for (i=0; i<(dispDeviceRect[3] - dispDeviceRect[1] - 16); i++)
 	{
-		unsigned int *src_ptr = src;
-		unsigned int *dst_ptr = dst;
+		unsigned long *src_ptr = src;
+		unsigned long *dst_ptr = dst;
 		for(j=width; j; --j)
 			*(dst_ptr++) = *(src_ptr++);
-		src += (dispDeviceRowBytes >> 2);
-		dst += (dispDeviceRowBytes >> 2);
+		src += (dispDeviceRowBytes >> 3);
+		dst += (dispDeviceRowBytes >> 3);
 	}
 	for (i=0; i<16; i++)
 	{
-		unsigned int *dst_ptr = dst;
+		unsigned long *dst_ptr = dst;
 		for(j=width; j; --j)
 			*(dst_ptr++) = 0;
-		dst += (dispDeviceRowBytes >> 2);
+		dst += (dispDeviceRowBytes >> 3);
 	}
 }
 #endif /* ndef NO_SCROLL */
@@ -432,36 +377,30 @@ void btext_drawstring(const char *c)
 		btext_drawchar(*c++);
 }
 
-void btext_drawtext(const char *c, unsigned int len)
-{
-	if (!boot_text_mapped)
-		return;
-	while (len--)
-		btext_drawchar(*c++);
-}
-
 void btext_drawhex(unsigned long v)
 {
+	char *hex_table = "0123456789abcdef";
+
 	if (!boot_text_mapped)
 		return;
 #ifdef CONFIG_PPC64
-	btext_drawchar(hex_asc_hi(v >> 56));
-	btext_drawchar(hex_asc_lo(v >> 56));
-	btext_drawchar(hex_asc_hi(v >> 48));
-	btext_drawchar(hex_asc_lo(v >> 48));
-	btext_drawchar(hex_asc_hi(v >> 40));
-	btext_drawchar(hex_asc_lo(v >> 40));
-	btext_drawchar(hex_asc_hi(v >> 32));
-	btext_drawchar(hex_asc_lo(v >> 32));
+	btext_drawchar(hex_table[(v >> 60) & 0x0000000FUL]);
+	btext_drawchar(hex_table[(v >> 56) & 0x0000000FUL]);
+	btext_drawchar(hex_table[(v >> 52) & 0x0000000FUL]);
+	btext_drawchar(hex_table[(v >> 48) & 0x0000000FUL]);
+	btext_drawchar(hex_table[(v >> 44) & 0x0000000FUL]);
+	btext_drawchar(hex_table[(v >> 40) & 0x0000000FUL]);
+	btext_drawchar(hex_table[(v >> 36) & 0x0000000FUL]);
+	btext_drawchar(hex_table[(v >> 32) & 0x0000000FUL]);
 #endif
-	btext_drawchar(hex_asc_hi(v >> 24));
-	btext_drawchar(hex_asc_lo(v >> 24));
-	btext_drawchar(hex_asc_hi(v >> 16));
-	btext_drawchar(hex_asc_lo(v >> 16));
-	btext_drawchar(hex_asc_hi(v >> 8));
-	btext_drawchar(hex_asc_lo(v >> 8));
-	btext_drawchar(hex_asc_hi(v));
-	btext_drawchar(hex_asc_lo(v));
+	btext_drawchar(hex_table[(v >> 28) & 0x0000000FUL]);
+	btext_drawchar(hex_table[(v >> 24) & 0x0000000FUL]);
+	btext_drawchar(hex_table[(v >> 20) & 0x0000000FUL]);
+	btext_drawchar(hex_table[(v >> 16) & 0x0000000FUL]);
+	btext_drawchar(hex_table[(v >> 12) & 0x0000000FUL]);
+	btext_drawchar(hex_table[(v >>  8) & 0x0000000FUL]);
+	btext_drawchar(hex_table[(v >>  4) & 0x0000000FUL]);
+	btext_drawchar(hex_table[(v >>  0) & 0x0000000FUL]);
 	btext_drawchar(' ');
 }
 
@@ -912,11 +851,3 @@ static unsigned char vga_font[cmapsz] = {
 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 0x00, 0x00, 0x00, 0x00,
 };
-
-void __init udbg_init_btext(void)
-{
-	/* If btext is enabled, we might have a BAT setup for early display,
-	 * thus we do enable some very basic udbg output
-	 */
-	udbg_putc = btext_drawchar;
-}

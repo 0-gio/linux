@@ -1,4 +1,4 @@
-/* $Id: max1617.h,v 1.1 2001/04/02 09:59:08 davem Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/sbus/char/max1617.h#1 $ */
 #ifndef _MAX1617_H
 #define _MAX1617_H
 

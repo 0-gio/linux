@@ -1,6 +1,6 @@
 /*
  *  Routines for GF1 DMA control
- *  Copyright (c) by Jaroslav Kysela <perex@perex.cz>
+ *  Copyright (c) by Jaroslav Kysela <perex@suse.cz>
  *
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -19,12 +19,13 @@
  *
  */
 
+#include <sound/driver.h>
 #include <asm/dma.h>
 #include <linux/slab.h>
 #include <sound/core.h>
 #include <sound/gus.h>
 
-static void snd_gf1_dma_ack(struct snd_gus_card * gus)
+static void snd_gf1_dma_ack(snd_gus_card_t * gus)
 {
 	unsigned long flags;
 
@@ -34,7 +35,7 @@ static void snd_gf1_dma_ack(struct snd_gus_card * gus)
 	spin_unlock_irqrestore(&gus->reg_lock, flags);
 }
 
-static void snd_gf1_dma_program(struct snd_gus_card * gus,
+static void snd_gf1_dma_program(snd_gus_card_t * gus,
 				unsigned int addr,
 				unsigned long buf_addr,
 				unsigned int count,
@@ -90,9 +91,9 @@ static void snd_gf1_dma_program(struct snd_gus_card * gus,
 	spin_unlock_irqrestore(&gus->reg_lock, flags);
 }
 
-static struct snd_gf1_dma_block *snd_gf1_dma_next_block(struct snd_gus_card * gus)
+static snd_gf1_dma_block_t *snd_gf1_dma_next_block(snd_gus_card_t * gus)
 {
-	struct snd_gf1_dma_block *block;
+	snd_gf1_dma_block_t *block;
 
 	/* PCM block have bigger priority than synthesizer one */
 	if (gus->gf1.dma_data_pcm) {
@@ -122,9 +123,9 @@ static struct snd_gf1_dma_block *snd_gf1_dma_next_block(struct snd_gus_card * gu
 }
 
 
-static void snd_gf1_dma_interrupt(struct snd_gus_card * gus)
+static void snd_gf1_dma_interrupt(snd_gus_card_t * gus)
 {
-	struct snd_gf1_dma_block *block;
+	snd_gf1_dma_block_t *block;
 
 	snd_gf1_dma_ack(gus);
 	if (gus->gf1.dma_ack)
@@ -146,12 +147,12 @@ static void snd_gf1_dma_interrupt(struct snd_gus_card * gus)
 #endif
 }
 
-int snd_gf1_dma_init(struct snd_gus_card * gus)
+int snd_gf1_dma_init(snd_gus_card_t * gus)
 {
-	mutex_lock(&gus->dma_mutex);
+	down(&gus->dma_mutex);
 	gus->gf1.dma_shared++;
 	if (gus->gf1.dma_shared > 1) {
-		mutex_unlock(&gus->dma_mutex);
+		up(&gus->dma_mutex);
 		return 0;
 	}
 	gus->gf1.interrupt_handler_dma_write = snd_gf1_dma_interrupt;
@@ -159,15 +160,15 @@ int snd_gf1_dma_init(struct snd_gus_card * gus)
 	gus->gf1.dma_data_pcm_last =
 	gus->gf1.dma_data_synth = 
 	gus->gf1.dma_data_synth_last = NULL;
-	mutex_unlock(&gus->dma_mutex);
+	up(&gus->dma_mutex);
 	return 0;
 }
 
-int snd_gf1_dma_done(struct snd_gus_card * gus)
+int snd_gf1_dma_done(snd_gus_card_t * gus)
 {
-	struct snd_gf1_dma_block *block;
+	snd_gf1_dma_block_t *block;
 
-	mutex_lock(&gus->dma_mutex);
+	down(&gus->dma_mutex);
 	gus->gf1.dma_shared--;
 	if (!gus->gf1.dma_shared) {
 		snd_dma_disable(gus->gf1.dma1);
@@ -184,17 +185,17 @@ int snd_gf1_dma_done(struct snd_gus_card * gus)
 		gus->gf1.dma_data_pcm_last =
 		gus->gf1.dma_data_synth_last = NULL;
 	}
-	mutex_unlock(&gus->dma_mutex);
+	up(&gus->dma_mutex);
 	return 0;
 }
 
-int snd_gf1_dma_transfer_block(struct snd_gus_card * gus,
-			       struct snd_gf1_dma_block * __block,
+int snd_gf1_dma_transfer_block(snd_gus_card_t * gus,
+			       snd_gf1_dma_block_t * __block,
 			       int atomic,
 			       int synth)
 {
 	unsigned long flags;
-	struct snd_gf1_dma_block *block;
+	snd_gf1_dma_block_t *block;
 
 	block = kmalloc(sizeof(*block), atomic ? GFP_ATOMIC : GFP_KERNEL);
 	if (block == NULL) {

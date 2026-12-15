@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2004, 2005 Topspin Communications.  All rights reserved.
  * Copyright (c) 2005 Sun Microsystems, Inc. All rights reserved.
- * Copyright (c) 2005, 2006 Cisco Systems, Inc. All rights reserved.
+ * Copyright (c) 2005 Cisco Systems, Inc. All rights reserved.
  * Copyright (c) 2005 Mellanox Technologies. All rights reserved.
  * Copyright (c) 2004 Voltaire, Inc. All rights reserved.
  *
@@ -32,12 +32,12 @@
  * ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
+ *
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/infiniband/hw/mthca/mthca_cq.c#1 $
  */
 
+#include <linux/init.h>
 #include <linux/hardirq.h>
-#include <linux/sched.h>
-
-#include <asm/io.h>
 
 #include <rdma/ib_pack.h>
 
@@ -51,10 +51,6 @@ enum {
 
 enum {
 	MTHCA_CQ_ENTRY_SIZE = 0x20
-};
-
-enum {
-	MTHCA_ATOMIC_BYTE_LEN = 8
 };
 
 /*
@@ -117,8 +113,7 @@ struct mthca_cqe {
 	__be32 my_qpn;
 	__be32 my_ee;
 	__be32 rqpn;
-	u8     sl_ipok;
-	u8     g_mlpath;
+	__be16 sl_g_mlpath;
 	__be16 rlid;
 	__be32 imm_etype_pkey_eec;
 	__be32 byte_cnt;
@@ -133,12 +128,12 @@ struct mthca_err_cqe {
 	__be32 my_qpn;
 	u32    reserved1[3];
 	u8     syndrome;
-	u8     vendor_err;
+	u8     reserved2;
 	__be16 db_cnt;
-	u32    reserved2;
+	u32    reserved3;
 	__be32 wqe;
 	u8     opcode;
-	u8     reserved3[2];
+	u8     reserved4[2];
 	u8     owner;
 };
 
@@ -155,29 +150,24 @@ struct mthca_err_cqe {
 #define MTHCA_ARBEL_CQ_DB_REQ_NOT      (2 << 24)
 #define MTHCA_ARBEL_CQ_DB_REQ_NOT_MULT (3 << 24)
 
-static inline struct mthca_cqe *get_cqe_from_buf(struct mthca_cq_buf *buf,
-						 int entry)
+static inline struct mthca_cqe *get_cqe(struct mthca_cq *cq, int entry)
 {
-	if (buf->is_direct)
-		return buf->queue.direct.buf + (entry * MTHCA_CQ_ENTRY_SIZE);
+	if (cq->is_direct)
+		return cq->queue.direct.buf + (entry * MTHCA_CQ_ENTRY_SIZE);
 	else
-		return buf->queue.page_list[entry * MTHCA_CQ_ENTRY_SIZE / PAGE_SIZE].buf
+		return cq->queue.page_list[entry * MTHCA_CQ_ENTRY_SIZE / PAGE_SIZE].buf
 			+ (entry * MTHCA_CQ_ENTRY_SIZE) % PAGE_SIZE;
 }
 
-static inline struct mthca_cqe *get_cqe(struct mthca_cq *cq, int entry)
+static inline struct mthca_cqe *cqe_sw(struct mthca_cq *cq, int i)
 {
-	return get_cqe_from_buf(&cq->buf, entry);
-}
-
-static inline struct mthca_cqe *cqe_sw(struct mthca_cqe *cqe)
-{
+	struct mthca_cqe *cqe = get_cqe(cq, i);
 	return MTHCA_CQ_ENTRY_OWNER_HW & cqe->owner ? NULL : cqe;
 }
 
 static inline struct mthca_cqe *next_cqe_sw(struct mthca_cq *cq)
 {
-	return cqe_sw(get_cqe(cq, cq->cons_index & cq->ibcq.cqe));
+	return cqe_sw(cq, cq->cons_index & cq->ibcq.cqe);
 }
 
 static inline void set_cqe_hw(struct mthca_cqe *cqe)
@@ -203,18 +193,18 @@ static void dump_cqe(struct mthca_dev *dev, void *cqe_ptr)
 static inline void update_cons_index(struct mthca_dev *dev, struct mthca_cq *cq,
 				     int incr)
 {
+	__be32 doorbell[2];
+
 	if (mthca_is_memfree(dev)) {
 		*cq->set_ci_db = cpu_to_be32(cq->cons_index);
 		wmb();
 	} else {
-		mthca_write64(MTHCA_TAVOR_CQ_DB_INC_CI | cq->cqn, incr - 1,
+		doorbell[0] = cpu_to_be32(MTHCA_TAVOR_CQ_DB_INC_CI | cq->cqn);
+		doorbell[1] = cpu_to_be32(incr - 1);
+
+		mthca_write64(doorbell,
 			      dev->kar + MTHCA_CQ_DOORBELL,
 			      MTHCA_GET_DOORBELL_LOCK(&dev->doorbell_lock));
-		/*
-		 * Make sure doorbells don't leak out of CQ spinlock
-		 * and reach the HCA out of order:
-		 */
-		mmiowb();
 	}
 }
 
@@ -243,9 +233,9 @@ void mthca_cq_event(struct mthca_dev *dev, u32 cqn,
 	spin_lock(&dev->cq_table.lock);
 
 	cq = mthca_array_get(&dev->cq_table.cq, cqn & (dev->limits.num_cqs - 1));
-	if (cq)
-		++cq->refcount;
 
+	if (cq)
+		atomic_inc(&cq->refcount);
 	spin_unlock(&dev->cq_table.lock);
 
 	if (!cq) {
@@ -259,27 +249,26 @@ void mthca_cq_event(struct mthca_dev *dev, u32 cqn,
 	if (cq->ibcq.event_handler)
 		cq->ibcq.event_handler(&event, cq->ibcq.cq_context);
 
-	spin_lock(&dev->cq_table.lock);
-	if (!--cq->refcount)
+	if (atomic_dec_and_test(&cq->refcount))
 		wake_up(&cq->wait);
-	spin_unlock(&dev->cq_table.lock);
 }
 
-static inline int is_recv_cqe(struct mthca_cqe *cqe)
-{
-	if ((cqe->opcode & MTHCA_ERROR_CQE_OPCODE_MASK) ==
-	    MTHCA_ERROR_CQE_OPCODE_MASK)
-		return !(cqe->opcode & 0x01);
-	else
-		return !(cqe->is_send & 0x80);
-}
-
-void mthca_cq_clean(struct mthca_dev *dev, struct mthca_cq *cq, u32 qpn,
+void mthca_cq_clean(struct mthca_dev *dev, u32 cqn, u32 qpn,
 		    struct mthca_srq *srq)
 {
+	struct mthca_cq *cq;
 	struct mthca_cqe *cqe;
 	u32 prod_index;
-	int i, nfreed = 0;
+	int nfreed = 0;
+
+	spin_lock_irq(&dev->cq_table.lock);
+	cq = mthca_array_get(&dev->cq_table.cq, cqn & (dev->limits.num_cqs - 1));
+	if (cq)
+		atomic_inc(&cq->refcount);
+	spin_unlock_irq(&dev->cq_table.lock);
+
+	if (!cq)
+		return;
 
 	spin_lock_irq(&cq->lock);
 
@@ -291,14 +280,14 @@ void mthca_cq_clean(struct mthca_dev *dev, struct mthca_cq *cq, u32 qpn,
 	 * from our QP and therefore don't need to be checked.
 	 */
 	for (prod_index = cq->cons_index;
-	     cqe_sw(get_cqe(cq, prod_index & cq->ibcq.cqe));
+	     cqe_sw(cq, prod_index & cq->ibcq.cqe);
 	     ++prod_index)
 		if (prod_index == cq->cons_index + cq->ibcq.cqe)
 			break;
 
 	if (0)
 		mthca_dbg(dev, "Cleaning QPN %06x from CQN %06x; ci %d, pi %d\n",
-			  qpn, cq->cqn, cq->cons_index, prod_index);
+			  qpn, cqn, cq->cons_index, prod_index);
 
 	/*
 	 * Now sweep backwards through the CQ, removing CQ entries
@@ -307,7 +296,7 @@ void mthca_cq_clean(struct mthca_dev *dev, struct mthca_cq *cq, u32 qpn,
 	while ((int) --prod_index - (int) cq->cons_index >= 0) {
 		cqe = get_cqe(cq, prod_index & cq->ibcq.cqe);
 		if (cqe->my_qpn == cpu_to_be32(qpn)) {
-			if (srq && is_recv_cqe(cqe))
+			if (srq)
 				mthca_free_srq_wqe(srq, be32_to_cpu(cqe->wqe));
 			++nfreed;
 		} else if (nfreed)
@@ -316,68 +305,22 @@ void mthca_cq_clean(struct mthca_dev *dev, struct mthca_cq *cq, u32 qpn,
 	}
 
 	if (nfreed) {
-		for (i = 0; i < nfreed; ++i)
-			set_cqe_hw(get_cqe(cq, (cq->cons_index + i) & cq->ibcq.cqe));
 		wmb();
 		cq->cons_index += nfreed;
 		update_cons_index(dev, cq, nfreed);
 	}
 
 	spin_unlock_irq(&cq->lock);
+	if (atomic_dec_and_test(&cq->refcount))
+		wake_up(&cq->wait);
 }
 
-void mthca_cq_resize_copy_cqes(struct mthca_cq *cq)
+static int handle_error_cqe(struct mthca_dev *dev, struct mthca_cq *cq,
+			    struct mthca_qp *qp, int wqe_index, int is_send,
+			    struct mthca_err_cqe *cqe,
+			    struct ib_wc *entry, int *free_cqe)
 {
-	int i;
-
-	/*
-	 * In Tavor mode, the hardware keeps the consumer and producer
-	 * indices mod the CQ size.  Since we might be making the CQ
-	 * bigger, we need to deal with the case where the producer
-	 * index wrapped around before the CQ was resized.
-	 */
-	if (!mthca_is_memfree(to_mdev(cq->ibcq.device)) &&
-	    cq->ibcq.cqe < cq->resize_buf->cqe) {
-		cq->cons_index &= cq->ibcq.cqe;
-		if (cqe_sw(get_cqe(cq, cq->ibcq.cqe)))
-			cq->cons_index -= cq->ibcq.cqe + 1;
-	}
-
-	for (i = cq->cons_index; cqe_sw(get_cqe(cq, i & cq->ibcq.cqe)); ++i)
-		memcpy(get_cqe_from_buf(&cq->resize_buf->buf,
-					i & cq->resize_buf->cqe),
-		       get_cqe(cq, i & cq->ibcq.cqe), MTHCA_CQ_ENTRY_SIZE);
-}
-
-int mthca_alloc_cq_buf(struct mthca_dev *dev, struct mthca_cq_buf *buf, int nent)
-{
-	int ret;
-	int i;
-
-	ret = mthca_buf_alloc(dev, nent * MTHCA_CQ_ENTRY_SIZE,
-			      MTHCA_MAX_DIRECT_CQ_SIZE,
-			      &buf->queue, &buf->is_direct,
-			      &dev->driver_pd, 1, &buf->mr);
-	if (ret)
-		return ret;
-
-	for (i = 0; i < nent; ++i)
-		set_cqe_hw(get_cqe_from_buf(buf, i));
-
-	return 0;
-}
-
-void mthca_free_cq_buf(struct mthca_dev *dev, struct mthca_cq_buf *buf, int cqe)
-{
-	mthca_buf_free(dev, (cqe + 1) * MTHCA_CQ_ENTRY_SIZE, &buf->queue,
-		       buf->is_direct, &buf->mr);
-}
-
-static void handle_error_cqe(struct mthca_dev *dev, struct mthca_cq *cq,
-			     struct mthca_qp *qp, int wqe_index, int is_send,
-			     struct mthca_err_cqe *cqe,
-			     struct ib_wc *entry, int *free_cqe)
-{
+	int err;
 	int dbd;
 	__be32 new_wqe;
 
@@ -390,8 +333,8 @@ static void handle_error_cqe(struct mthca_dev *dev, struct mthca_cq *cq,
 	}
 
 	/*
-	 * For completions in error, only work request ID, status, vendor error
-	 * (and freed resource count for RD) have to be set.
+	 * For completions in error, only work request ID, status (and
+	 * freed resource count for RD) have to be set.
 	 */
 	switch (cqe->syndrome) {
 	case SYNDROME_LOCAL_LENGTH_ERR:
@@ -453,16 +396,16 @@ static void handle_error_cqe(struct mthca_dev *dev, struct mthca_cq *cq,
 		break;
 	}
 
-	entry->vendor_err = cqe->vendor_err;
-
 	/*
 	 * Mem-free HCAs always generate one CQE per WQE, even in the
 	 * error case, so we don't have to check the doorbell count, etc.
 	 */
 	if (mthca_is_memfree(dev))
-		return;
+		return 0;
 
-	mthca_free_err_wqe(dev, qp, is_send, wqe_index, &dbd, &new_wqe);
+	err = mthca_free_err_wqe(dev, qp, is_send, wqe_index, &dbd, &new_wqe);
+	if (err)
+		return err;
 
 	/*
 	 * If we're at the end of the WQE chain, or we've used up our
@@ -470,13 +413,15 @@ static void handle_error_cqe(struct mthca_dev *dev, struct mthca_cq *cq,
 	 * the next poll operation.
 	 */
 	if (!(new_wqe & cpu_to_be32(0x3f)) || (!cqe->db_cnt && dbd))
-		return;
+		return 0;
 
-	be16_add_cpu(&cqe->db_cnt, -dbd);
+	cqe->db_cnt   = cpu_to_be16(be16_to_cpu(cqe->db_cnt) - dbd);
 	cqe->wqe      = new_wqe;
 	cqe->syndrome = SYNDROME_WR_FLUSH_ERR;
 
 	*free_cqe = 0;
+
+	return 0;
 }
 
 static inline int mthca_poll_one(struct mthca_dev *dev,
@@ -492,7 +437,6 @@ static inline int mthca_poll_one(struct mthca_dev *dev,
 	int is_send;
 	int free_cqe = 1;
 	int err = 0;
-	u16 checksum;
 
 	cqe = next_cqe_sw(cq);
 	if (!cqe)
@@ -532,7 +476,7 @@ static inline int mthca_poll_one(struct mthca_dev *dev,
 		}
 	}
 
-	entry->qp = &(*cur_qp)->ibqp;
+	entry->qp_num = (*cur_qp)->qpn;
 
 	if (is_send) {
 		wq = &(*cur_qp)->sq;
@@ -548,17 +492,8 @@ static inline int mthca_poll_one(struct mthca_dev *dev,
 		entry->wr_id = srq->wrid[wqe_index];
 		mthca_free_srq_wqe(srq, wqe);
 	} else {
-		s32 wqe;
 		wq = &(*cur_qp)->rq;
-		wqe = be32_to_cpu(cqe->wqe);
-		wqe_index = wqe >> wq->wqe_shift;
-		/*
-		 * WQE addr == base - 1 might be reported in receive completion
-		 * with error instead of (rq size - 1) by Sinai FW 1.0.800 and
-		 * Arbel FW 5.1.400.  This bug should be fixed in later FW revs.
-		 */
-		if (unlikely(wqe_index < 0))
-			wqe_index = wq->max - 1;
+		wqe_index = be32_to_cpu(cqe->wqe) >> wq->wqe_shift;
 		entry->wr_id = (*cur_qp)->wrid[wqe_index];
 	}
 
@@ -572,9 +507,9 @@ static inline int mthca_poll_one(struct mthca_dev *dev,
 	}
 
 	if (is_error) {
-		handle_error_cqe(dev, cq, *cur_qp, wqe_index, is_send,
-				 (struct mthca_err_cqe *) cqe,
-				 entry, &free_cqe);
+		err = handle_error_cqe(dev, cq, *cur_qp, wqe_index, is_send,
+				       (struct mthca_err_cqe *) cqe,
+				       entry, &free_cqe);
 		goto out;
 	}
 
@@ -601,11 +536,11 @@ static inline int mthca_poll_one(struct mthca_dev *dev,
 			break;
 		case MTHCA_OPCODE_ATOMIC_CS:
 			entry->opcode    = IB_WC_COMP_SWAP;
-			entry->byte_len  = MTHCA_ATOMIC_BYTE_LEN;
+			entry->byte_len  = be32_to_cpu(cqe->byte_cnt);
 			break;
 		case MTHCA_OPCODE_ATOMIC_FA:
 			entry->opcode    = IB_WC_FETCH_ADD;
-			entry->byte_len  = MTHCA_ATOMIC_BYTE_LEN;
+			entry->byte_len  = be32_to_cpu(cqe->byte_cnt);
 			break;
 		case MTHCA_OPCODE_BIND_MW:
 			entry->opcode    = IB_WC_BIND_MW;
@@ -620,13 +555,13 @@ static inline int mthca_poll_one(struct mthca_dev *dev,
 		case IB_OPCODE_SEND_LAST_WITH_IMMEDIATE:
 		case IB_OPCODE_SEND_ONLY_WITH_IMMEDIATE:
 			entry->wc_flags = IB_WC_WITH_IMM;
-			entry->ex.imm_data = cqe->imm_etype_pkey_eec;
+			entry->imm_data = cqe->imm_etype_pkey_eec;
 			entry->opcode = IB_WC_RECV;
 			break;
 		case IB_OPCODE_RDMA_WRITE_LAST_WITH_IMMEDIATE:
 		case IB_OPCODE_RDMA_WRITE_ONLY_WITH_IMMEDIATE:
 			entry->wc_flags = IB_WC_WITH_IMM;
-			entry->ex.imm_data = cqe->imm_etype_pkey_eec;
+			entry->imm_data = cqe->imm_etype_pkey_eec;
 			entry->opcode = IB_WC_RECV_RDMA_WITH_IMM;
 			break;
 		default:
@@ -635,14 +570,12 @@ static inline int mthca_poll_one(struct mthca_dev *dev,
 			break;
 		}
 		entry->slid 	   = be16_to_cpu(cqe->rlid);
-		entry->sl   	   = cqe->sl_ipok >> 4;
+		entry->sl   	   = be16_to_cpu(cqe->sl_g_mlpath) >> 12;
 		entry->src_qp 	   = be32_to_cpu(cqe->rqpn) & 0xffffff;
-		entry->dlid_path_bits = cqe->g_mlpath & 0x7f;
+		entry->dlid_path_bits = be16_to_cpu(cqe->sl_g_mlpath) & 0x7f;
 		entry->pkey_index  = be32_to_cpu(cqe->imm_etype_pkey_eec) >> 16;
-		entry->wc_flags   |= cqe->g_mlpath & 0x80 ? IB_WC_GRH : 0;
-		checksum = (be32_to_cpu(cqe->rqpn) >> 24) |
-				((be32_to_cpu(cqe->my_ee) >> 16) & 0xff00);
-		entry->csum_ok = (cqe->sl_ipok & 1 && checksum == 0xffff);
+		entry->wc_flags   |= be16_to_cpu(cqe->sl_g_mlpath) & 0x80 ?
+					IB_WC_GRH : 0;
 	}
 
 	entry->status = IB_WC_SUCCESS;
@@ -670,14 +603,11 @@ int mthca_poll_cq(struct ib_cq *ibcq, int num_entries,
 
 	spin_lock_irqsave(&cq->lock, flags);
 
-	npolled = 0;
-repoll:
-	while (npolled < num_entries) {
+	for (npolled = 0; npolled < num_entries; ++npolled) {
 		err = mthca_poll_one(dev, cq, &qp,
 				     &freed, entry + npolled);
 		if (err)
 			break;
-		++npolled;
 	}
 
 	if (freed) {
@@ -685,73 +615,43 @@ repoll:
 		update_cons_index(dev, cq, freed);
 	}
 
-	/*
-	 * If a CQ resize is in progress and we discovered that the
-	 * old buffer is empty, then peek in the new buffer, and if
-	 * it's not empty, switch to the new buffer and continue
-	 * polling there.
-	 */
-	if (unlikely(err == -EAGAIN && cq->resize_buf &&
-		     cq->resize_buf->state == CQ_RESIZE_READY)) {
-		/*
-		 * In Tavor mode, the hardware keeps the producer
-		 * index modulo the CQ size.  Since we might be making
-		 * the CQ bigger, we need to mask our consumer index
-		 * using the size of the old CQ buffer before looking
-		 * in the new CQ buffer.
-		 */
-		if (!mthca_is_memfree(dev))
-			cq->cons_index &= cq->ibcq.cqe;
-
-		if (cqe_sw(get_cqe_from_buf(&cq->resize_buf->buf,
-					    cq->cons_index & cq->resize_buf->cqe))) {
-			struct mthca_cq_buf tbuf;
-			int tcqe;
-
-			tbuf         = cq->buf;
-			tcqe         = cq->ibcq.cqe;
-			cq->buf      = cq->resize_buf->buf;
-			cq->ibcq.cqe = cq->resize_buf->cqe;
-
-			cq->resize_buf->buf   = tbuf;
-			cq->resize_buf->cqe   = tcqe;
-			cq->resize_buf->state = CQ_RESIZE_SWAPPED;
-
-			goto repoll;
-		}
-	}
-
 	spin_unlock_irqrestore(&cq->lock, flags);
 
 	return err == 0 || err == -EAGAIN ? npolled : err;
 }
 
-int mthca_tavor_arm_cq(struct ib_cq *cq, enum ib_cq_notify_flags flags)
+int mthca_tavor_arm_cq(struct ib_cq *cq, enum ib_cq_notify notify)
 {
-	u32 dbhi = ((flags & IB_CQ_SOLICITED_MASK) == IB_CQ_SOLICITED ?
-		    MTHCA_TAVOR_CQ_DB_REQ_NOT_SOL :
-		    MTHCA_TAVOR_CQ_DB_REQ_NOT) |
-		to_mcq(cq)->cqn;
+	__be32 doorbell[2];
 
-	mthca_write64(dbhi, 0xffffffff, to_mdev(cq->device)->kar + MTHCA_CQ_DOORBELL,
+	doorbell[0] = cpu_to_be32((notify == IB_CQ_SOLICITED ?
+				   MTHCA_TAVOR_CQ_DB_REQ_NOT_SOL :
+				   MTHCA_TAVOR_CQ_DB_REQ_NOT)      |
+				  to_mcq(cq)->cqn);
+	doorbell[1] = (__force __be32) 0xffffffff;
+
+	mthca_write64(doorbell,
+		      to_mdev(cq->device)->kar + MTHCA_CQ_DOORBELL,
 		      MTHCA_GET_DOORBELL_LOCK(&to_mdev(cq->device)->doorbell_lock));
 
 	return 0;
 }
 
-int mthca_arbel_arm_cq(struct ib_cq *ibcq, enum ib_cq_notify_flags flags)
+int mthca_arbel_arm_cq(struct ib_cq *ibcq, enum ib_cq_notify notify)
 {
 	struct mthca_cq *cq = to_mcq(ibcq);
-	__be32 db_rec[2];
-	u32 dbhi;
-	u32 sn = cq->arm_sn & 3;
+	__be32 doorbell[2];
+	u32 sn;
+	__be32 ci;
 
-	db_rec[0] = cpu_to_be32(cq->cons_index);
-	db_rec[1] = cpu_to_be32((cq->cqn << 8) | (2 << 5) | (sn << 3) |
-				((flags & IB_CQ_SOLICITED_MASK) ==
-				 IB_CQ_SOLICITED ? 1 : 2));
+	sn = cq->arm_sn & 3;
+	ci = cpu_to_be32(cq->cons_index);
 
-	mthca_write_db_rec(db_rec, cq->arm_db);
+	doorbell[0] = ci;
+	doorbell[1] = cpu_to_be32((cq->cqn << 8) | (2 << 5) | (sn << 3) |
+				  (notify == IB_CQ_SOLICITED ? 1 : 2));
+
+	mthca_write_db_rec(doorbell, cq->arm_db);
 
 	/*
 	 * Make sure that the doorbell record in host memory is
@@ -759,26 +659,38 @@ int mthca_arbel_arm_cq(struct ib_cq *ibcq, enum ib_cq_notify_flags flags)
 	 */
 	wmb();
 
-	dbhi = (sn << 28) |
-		((flags & IB_CQ_SOLICITED_MASK) == IB_CQ_SOLICITED ?
-		 MTHCA_ARBEL_CQ_DB_REQ_NOT_SOL :
-		 MTHCA_ARBEL_CQ_DB_REQ_NOT) | cq->cqn;
+	doorbell[0] = cpu_to_be32((sn << 28)                       |
+				  (notify == IB_CQ_SOLICITED ?
+				   MTHCA_ARBEL_CQ_DB_REQ_NOT_SOL :
+				   MTHCA_ARBEL_CQ_DB_REQ_NOT)      |
+				  cq->cqn);
+	doorbell[1] = ci;
 
-	mthca_write64(dbhi, cq->cons_index,
+	mthca_write64(doorbell,
 		      to_mdev(ibcq->device)->kar + MTHCA_CQ_DOORBELL,
 		      MTHCA_GET_DOORBELL_LOCK(&to_mdev(ibcq->device)->doorbell_lock));
 
 	return 0;
 }
 
+static void mthca_free_cq_buf(struct mthca_dev *dev, struct mthca_cq *cq)
+{
+	mthca_buf_free(dev, (cq->ibcq.cqe + 1) * MTHCA_CQ_ENTRY_SIZE,
+		       &cq->queue, cq->is_direct, &cq->mr);
+}
+
 int mthca_init_cq(struct mthca_dev *dev, int nent,
 		  struct mthca_ucontext *ctx, u32 pdn,
 		  struct mthca_cq *cq)
 {
+	int size = nent * MTHCA_CQ_ENTRY_SIZE;
 	struct mthca_mailbox *mailbox;
 	struct mthca_cq_context *cq_context;
 	int err = -ENOMEM;
 	u8 status;
+	int i;
+
+	might_sleep();
 
 	cq->ibcq.cqe  = nent - 1;
 	cq->is_kernel = !ctx;
@@ -816,15 +728,19 @@ int mthca_init_cq(struct mthca_dev *dev, int nent,
 	cq_context = mailbox->buf;
 
 	if (cq->is_kernel) {
-		err = mthca_alloc_cq_buf(dev, &cq->buf, nent);
+		err = mthca_buf_alloc(dev, size, MTHCA_MAX_DIRECT_CQ_SIZE,
+				      &cq->queue, &cq->is_direct,
+				      &dev->driver_pd, 1, &cq->mr);
 		if (err)
 			goto err_out_mailbox;
+
+		for (i = 0; i < nent; ++i)
+			set_cqe_hw(get_cqe(cq, i));
 	}
 
 	spin_lock_init(&cq->lock);
-	cq->refcount = 1;
+	atomic_set(&cq->refcount, 1);
 	init_waitqueue_head(&cq->wait);
-	mutex_init(&cq->mutex);
 
 	memset(cq_context, 0, sizeof *cq_context);
 	cq_context->flags           = cpu_to_be32(MTHCA_CQ_STATUS_OK      |
@@ -838,7 +754,7 @@ int mthca_init_cq(struct mthca_dev *dev, int nent,
 	cq_context->error_eqn       = cpu_to_be32(dev->eq_table.eq[MTHCA_EQ_ASYNC].eqn);
 	cq_context->comp_eqn        = cpu_to_be32(dev->eq_table.eq[MTHCA_EQ_COMP].eqn);
 	cq_context->pd              = cpu_to_be32(pdn);
-	cq_context->lkey            = cpu_to_be32(cq->buf.mr.ibmr.lkey);
+	cq_context->lkey            = cpu_to_be32(cq->mr.ibmr.lkey);
 	cq_context->cqn             = cpu_to_be32(cq->cqn);
 
 	if (mthca_is_memfree(dev)) {
@@ -876,7 +792,7 @@ int mthca_init_cq(struct mthca_dev *dev, int nent,
 
 err_out_free_mr:
 	if (cq->is_kernel)
-		mthca_free_cq_buf(dev, &cq->buf, cq->ibcq.cqe);
+		mthca_free_cq_buf(dev, cq);
 
 err_out_mailbox:
 	mthca_free_mailbox(dev, mailbox);
@@ -898,23 +814,14 @@ err_out:
 	return err;
 }
 
-static inline int get_cq_refcount(struct mthca_dev *dev, struct mthca_cq *cq)
-{
-	int c;
-
-	spin_lock_irq(&dev->cq_table.lock);
-	c = cq->refcount;
-	spin_unlock_irq(&dev->cq_table.lock);
-
-	return c;
-}
-
 void mthca_free_cq(struct mthca_dev *dev,
 		   struct mthca_cq *cq)
 {
 	struct mthca_mailbox *mailbox;
 	int err;
 	u8 status;
+
+	might_sleep();
 
 	mailbox = mthca_alloc_mailbox(dev, GFP_KERNEL);
 	if (IS_ERR(mailbox)) {
@@ -942,7 +849,6 @@ void mthca_free_cq(struct mthca_dev *dev,
 	spin_lock_irq(&dev->cq_table.lock);
 	mthca_array_clear(&dev->cq_table.cq,
 			  cq->cqn & (dev->limits.num_cqs - 1));
-	--cq->refcount;
 	spin_unlock_irq(&dev->cq_table.lock);
 
 	if (dev->mthca_flags & MTHCA_FLAG_MSI_X)
@@ -950,10 +856,11 @@ void mthca_free_cq(struct mthca_dev *dev,
 	else
 		synchronize_irq(dev->pdev->irq);
 
-	wait_event(cq->wait, !get_cq_refcount(dev, cq));
+	atomic_dec(&cq->refcount);
+	wait_event(cq->wait, !atomic_read(&cq->refcount));
 
 	if (cq->is_kernel) {
-		mthca_free_cq_buf(dev, &cq->buf, cq->ibcq.cqe);
+		mthca_free_cq_buf(dev, cq);
 		if (mthca_is_memfree(dev)) {
 			mthca_free_db(dev, MTHCA_DB_TYPE_CQ_ARM,    cq->arm_db_index);
 			mthca_free_db(dev, MTHCA_DB_TYPE_CQ_SET_CI, cq->set_ci_db_index);
@@ -965,7 +872,7 @@ void mthca_free_cq(struct mthca_dev *dev,
 	mthca_free_mailbox(dev, mailbox);
 }
 
-int mthca_init_cq_table(struct mthca_dev *dev)
+int __devinit mthca_init_cq_table(struct mthca_dev *dev)
 {
 	int err;
 
@@ -986,7 +893,7 @@ int mthca_init_cq_table(struct mthca_dev *dev)
 	return err;
 }
 
-void mthca_cleanup_cq_table(struct mthca_dev *dev)
+void __devexit mthca_cleanup_cq_table(struct mthca_dev *dev)
 {
 	mthca_array_cleanup(&dev->cq_table.cq, dev->limits.num_cqs);
 	mthca_alloc_cleanup(&dev->cq_table.alloc);

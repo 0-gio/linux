@@ -111,7 +111,8 @@ static void sun3x_82072_fd_outb(unsigned char value, int port)
 }
 
 
-asmlinkage irqreturn_t sun3xflop_hardint(int irq, void *dev_id)
+asmlinkage irqreturn_t sun3xflop_hardint(int irq, void *dev_id,
+					 struct pt_regs * regs)
 {
 	register unsigned char st;
 
@@ -124,7 +125,7 @@ asmlinkage irqreturn_t sun3xflop_hardint(int irq, void *dev_id)
 	static int dma_wait=0;
 #endif
 	if(!doing_pdma) {
-		floppy_interrupt(irq, dev_id);
+		floppy_interrupt(irq, dev_id, regs);
 		return IRQ_HANDLED;
 	}
 
@@ -188,7 +189,7 @@ asmlinkage irqreturn_t sun3xflop_hardint(int irq, void *dev_id)
 		dma_wait=0;
 #endif
 
-		floppy_interrupt(irq, dev_id);
+		floppy_interrupt(irq, dev_id, regs);
 		return IRQ_HANDLED;
 	}
 
@@ -207,8 +208,7 @@ static int sun3xflop_request_irq(void)
 
 	if(!once) {
 		once = 1;
-		error = request_irq(FLOPPY_IRQ, sun3xflop_hardint,
-				    IRQF_DISABLED, "floppy", NULL);
+		error = request_irq(FLOPPY_IRQ, sun3xflop_hardint, SA_INTERRUPT, "floppy", 0);
 		return ((error == 0) ? 0 : -1);
 	} else return 0;
 }
@@ -238,7 +238,7 @@ static int sun3xflop_init(void)
 	*sun3x_fdc.fcr_r = 0;
 
 	/* Success... */
-	floppy_set_flags(NULL, 1, FD_BROKEN_DCL); // I don't know how to detect this.
+	floppy_set_flags(0, 1, FD_BROKEN_DCL); // I don't know how to detect this.
 	allowed_drive_mask = 0x01;
 	return (int) SUN3X_FDC;
 }

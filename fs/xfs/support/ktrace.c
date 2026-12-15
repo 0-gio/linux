@@ -21,10 +21,10 @@ static kmem_zone_t *ktrace_hdr_zone;
 static kmem_zone_t *ktrace_ent_zone;
 static int          ktrace_zentries;
 
-void __init
+void
 ktrace_init(int zentries)
 {
-	ktrace_zentries = roundup_pow_of_two(zentries);
+	ktrace_zentries = zentries;
 
 	ktrace_hdr_zone = kmem_zone_init(sizeof(ktrace_t),
 					"ktrace_hdr");
@@ -36,27 +36,24 @@ ktrace_init(int zentries)
 	ASSERT(ktrace_ent_zone);
 }
 
-void __exit
+void
 ktrace_uninit(void)
 {
-	kmem_zone_destroy(ktrace_hdr_zone);
-	kmem_zone_destroy(ktrace_ent_zone);
+	kmem_cache_destroy(ktrace_hdr_zone);
+	kmem_cache_destroy(ktrace_ent_zone);
 }
 
 /*
  * ktrace_alloc()
  *
  * Allocate a ktrace header and enough buffering for the given
- * number of entries. Round the number of entries up to a
- * power of 2 so we can do fast masking to get the index from
- * the atomic index counter.
+ * number of entries.
  */
 ktrace_t *
 ktrace_alloc(int nentries, unsigned int __nocast sleep)
 {
 	ktrace_t        *ktp;
 	ktrace_entry_t  *ktep;
-	int		entries;
 
 	ktp = (ktrace_t*)kmem_zone_alloc(ktrace_hdr_zone, sleep);
 
@@ -73,13 +70,12 @@ ktrace_alloc(int nentries, unsigned int __nocast sleep)
 	/*
 	 * Special treatment for buffers with the ktrace_zentries entries
 	 */
-	entries = roundup_pow_of_two(nentries);
-	if (entries == ktrace_zentries) {
+	if (nentries == ktrace_zentries) {
 		ktep = (ktrace_entry_t*)kmem_zone_zalloc(ktrace_ent_zone,
 							    sleep);
 	} else {
-		ktep = (ktrace_entry_t*)kmem_zalloc((entries * sizeof(*ktep)),
-							    sleep | KM_LARGE);
+		ktep = (ktrace_entry_t*)kmem_zalloc((nentries * sizeof(*ktep)),
+							    sleep);
 	}
 
 	if (ktep == NULL) {
@@ -89,16 +85,16 @@ ktrace_alloc(int nentries, unsigned int __nocast sleep)
 		if (sleep & KM_SLEEP)
 			panic("ktrace_alloc: NULL memory on KM_SLEEP request!");
 
-		kmem_free(ktp);
+		kmem_free(ktp, sizeof(*ktp));
 
 		return NULL;
 	}
 
+	spinlock_init(&(ktp->kt_lock), "kt_lock");
+
 	ktp->kt_entries  = ktep;
-	ktp->kt_nentries = entries;
-	ASSERT(is_power_of_2(entries));
-	ktp->kt_index_mask = entries - 1;
-	atomic_set(&ktp->kt_index, 0);
+	ktp->kt_nentries = nentries;
+	ktp->kt_index    = 0;
 	ktp->kt_rollover = 0;
 	return ktp;
 }
@@ -118,6 +114,8 @@ ktrace_free(ktrace_t *ktp)
 	if (ktp == (ktrace_t *)NULL)
 		return;
 
+	spinlock_destroy(&ktp->kt_lock);
+
 	/*
 	 * Special treatment for the Vnode trace buffer.
 	 */
@@ -126,7 +124,7 @@ ktrace_free(ktrace_t *ktp)
 	} else {
 		entries_size = (int)(ktp->kt_nentries * sizeof(ktrace_entry_t));
 
-		kmem_free(ktp->kt_entries);
+		kmem_free(ktp->kt_entries, entries_size);
 	}
 
 	kmem_zone_free(ktrace_hdr_zone, ktp);
@@ -157,6 +155,8 @@ ktrace_enter(
 	void            *val14,
 	void            *val15)
 {
+	static DEFINE_SPINLOCK(wrap_lock);
+	unsigned long	flags;
 	int             index;
 	ktrace_entry_t  *ktep;
 
@@ -165,8 +165,12 @@ ktrace_enter(
 	/*
 	 * Grab an entry by pushing the index up to the next one.
 	 */
-	index = atomic_add_return(1, &ktp->kt_index);
-	index = (index - 1) & ktp->kt_index_mask;
+	spin_lock_irqsave(&wrap_lock, flags);
+	index = ktp->kt_index;
+	if (++ktp->kt_index == ktp->kt_nentries)
+		ktp->kt_index = 0;
+	spin_unlock_irqrestore(&wrap_lock, flags);
+
 	if (!ktp->kt_rollover && index == ktp->kt_nentries - 1)
 		ktp->kt_rollover = 1;
 
@@ -199,12 +203,11 @@ int
 ktrace_nentries(
 	ktrace_t        *ktp)
 {
-	int	index;
-	if (ktp == NULL)
+	if (ktp == NULL) {
 		return 0;
+	}
 
-	index = atomic_read(&ktp->kt_index) & ktp->kt_index_mask;
-	return (ktp->kt_rollover ? ktp->kt_nentries : index);
+	return (ktp->kt_rollover ? ktp->kt_nentries : ktp->kt_index);
 }
 
 /*
@@ -229,7 +232,7 @@ ktrace_first(ktrace_t   *ktp, ktrace_snap_t     *ktsp)
 	int             nentries;
 
 	if (ktp->kt_rollover)
-		index = atomic_read(&ktp->kt_index) & ktp->kt_index_mask;
+		index = ktp->kt_index;
 	else
 		index = 0;
 

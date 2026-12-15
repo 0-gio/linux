@@ -1,4 +1,6 @@
 /*
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/maps/rpxlite.c#1 $
+ *
  * Handle mapping of the flash on the RPX Lite and CLLF boards
  */
 

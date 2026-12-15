@@ -1,4 +1,4 @@
-/* $Id: isdnl3.c,v 2.22.2.3 2004/01/13 14:31:25 keil Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/isdn/hisax/isdnl3.c#1 $
  *
  * Author       Karsten Keil
  *              based on the teles driver from Jan den Ouden
@@ -18,8 +18,9 @@
 #include <linux/init.h>
 #include "hisax.h"
 #include "isdnl3.h"
+#include <linux/config.h>
 
-const char *l3_revision = "$Revision: 2.22.2.3 $";
+const char *l3_revision = "$Revision: #1 $";
 
 static struct Fsm l3fsm;
 
@@ -230,6 +231,18 @@ no_l3_proto_spec(struct PStack *st, isdn_ctrl *ic)
 	printk(KERN_WARNING "HiSax: no specific protocol handler for proto %lu\n",ic->arg & 0xFF);
 	return(-1);
 }
+
+#ifdef	CONFIG_HISAX_EURO
+extern void setstack_dss1(struct PStack *st);
+#endif
+
+#ifdef  CONFIG_HISAX_NI1
+extern void setstack_ni1(struct PStack *st);
+#endif
+
+#ifdef	CONFIG_HISAX_1TR6
+extern void setstack_1tr6(struct PStack *st);
+#endif
 
 struct l3_process
 *getl3proc(struct PStack *st, int cr)

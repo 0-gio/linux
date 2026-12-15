@@ -1,6 +1,10 @@
 #ifndef _ASM_M32R_STAT_H
 #define _ASM_M32R_STAT_H
 
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-m32r/stat.h#1 $ */
+
+/* orig : i386 2.4.18 */
+
 #include <asm/byteorder.h>
 
 struct __old_kernel_stat {

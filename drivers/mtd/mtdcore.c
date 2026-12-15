@@ -1,30 +1,33 @@
 /*
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/mtdcore.c#1 $
+ *
  * Core registration and callback routines for MTD
  * drivers and users.
  *
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
+#include <linux/sched.h>
 #include <linux/ptrace.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/timer.h>
 #include <linux/major.h>
 #include <linux/fs.h>
-#include <linux/err.h>
 #include <linux/ioctl.h>
 #include <linux/init.h>
 #include <linux/mtd/compatmac.h>
+#ifdef CONFIG_PROC_FS
 #include <linux/proc_fs.h>
+#endif
 
 #include <linux/mtd/mtd.h>
 
-#include "mtdcore.h"
-
 /* These are exported solely for the purpose of mtd_blkdevs.c. You
    should not use them for _anything_ else */
-DEFINE_MUTEX(mtd_table_mutex);
+DECLARE_MUTEX(mtd_table_mutex);
 struct mtd_info *mtd_table[MAX_MTD_DEVICES];
 
 EXPORT_SYMBOL_GPL(mtd_table_mutex);
@@ -46,34 +49,25 @@ int add_mtd_device(struct mtd_info *mtd)
 {
 	int i;
 
-	BUG_ON(mtd->writesize == 0);
-	mutex_lock(&mtd_table_mutex);
+	down(&mtd_table_mutex);
 
 	for (i=0; i < MAX_MTD_DEVICES; i++)
 		if (!mtd_table[i]) {
-			struct mtd_notifier *not;
+			struct list_head *this;
 
 			mtd_table[i] = mtd;
 			mtd->index = i;
 			mtd->usecount = 0;
 
-			/* Some chips always power up locked. Unlock them now */
-			if ((mtd->flags & MTD_WRITEABLE)
-			    && (mtd->flags & MTD_POWERUP_LOCK) && mtd->unlock) {
-				if (mtd->unlock(mtd, 0, mtd->size))
-					printk(KERN_WARNING
-					       "%s: unlock failed, "
-					       "writes may not work\n",
-					       mtd->name);
-			}
-
 			DEBUG(0, "mtd: Giving out device %d to %s\n",i, mtd->name);
 			/* No need to get a refcount on the module containing
 			   the notifier, since we hold the mtd_table_mutex */
-			list_for_each_entry(not, &mtd_notifiers, list)
+			list_for_each(this, &mtd_notifiers) {
+				struct mtd_notifier *not = list_entry(this, struct mtd_notifier, list);
 				not->add(mtd);
+			}
 
-			mutex_unlock(&mtd_table_mutex);
+			up(&mtd_table_mutex);
 			/* We _know_ we aren't being removed, because
 			   our caller is still holding us here. So none
 			   of this try_ nonsense, and no bitching about it
@@ -82,7 +76,7 @@ int add_mtd_device(struct mtd_info *mtd)
 			return 0;
 		}
 
-	mutex_unlock(&mtd_table_mutex);
+	up(&mtd_table_mutex);
 	return 1;
 }
 
@@ -100,7 +94,7 @@ int del_mtd_device (struct mtd_info *mtd)
 {
 	int ret;
 
-	mutex_lock(&mtd_table_mutex);
+	down(&mtd_table_mutex);
 
 	if (mtd_table[mtd->index] != mtd) {
 		ret = -ENODEV;
@@ -109,12 +103,14 @@ int del_mtd_device (struct mtd_info *mtd)
 		       mtd->index, mtd->name, mtd->usecount);
 		ret = -EBUSY;
 	} else {
-		struct mtd_notifier *not;
+		struct list_head *this;
 
 		/* No need to get a refcount on the module containing
 		   the notifier, since we hold the mtd_table_mutex */
-		list_for_each_entry(not, &mtd_notifiers, list)
+		list_for_each(this, &mtd_notifiers) {
+			struct mtd_notifier *not = list_entry(this, struct mtd_notifier, list);
 			not->remove(mtd);
+		}
 
 		mtd_table[mtd->index] = NULL;
 
@@ -122,7 +118,7 @@ int del_mtd_device (struct mtd_info *mtd)
 		ret = 0;
 	}
 
-	mutex_unlock(&mtd_table_mutex);
+	up(&mtd_table_mutex);
 	return ret;
 }
 
@@ -139,7 +135,7 @@ void register_mtd_user (struct mtd_notifier *new)
 {
 	int i;
 
-	mutex_lock(&mtd_table_mutex);
+	down(&mtd_table_mutex);
 
 	list_add(&new->list, &mtd_notifiers);
 
@@ -149,7 +145,7 @@ void register_mtd_user (struct mtd_notifier *new)
 		if (mtd_table[i])
 			new->add(mtd_table[i]);
 
-	mutex_unlock(&mtd_table_mutex);
+	up(&mtd_table_mutex);
 }
 
 /**
@@ -166,7 +162,7 @@ int unregister_mtd_user (struct mtd_notifier *old)
 {
 	int i;
 
-	mutex_lock(&mtd_table_mutex);
+	down(&mtd_table_mutex);
 
 	module_put(THIS_MODULE);
 
@@ -175,7 +171,7 @@ int unregister_mtd_user (struct mtd_notifier *old)
 			old->remove(mtd_table[i]);
 
 	list_del(&old->list);
-	mutex_unlock(&mtd_table_mutex);
+	up(&mtd_table_mutex);
 	return 0;
 }
 
@@ -188,16 +184,16 @@ int unregister_mtd_user (struct mtd_notifier *old)
  *	Given a number and NULL address, return the num'th entry in the device
  *	table, if any.	Given an address and num == -1, search the device table
  *	for a device with that address and return if it's still present. Given
- *	both, return the num'th driver only if its address matches. Return
- *	error code if not.
+ *	both, return the num'th driver only if its address matches. Return NULL
+ *	if not.
  */
 
 struct mtd_info *get_mtd_device(struct mtd_info *mtd, int num)
 {
 	struct mtd_info *ret = NULL;
-	int i, err = -ENODEV;
+	int i;
 
-	mutex_lock(&mtd_table_mutex);
+	down(&mtd_table_mutex);
 
 	if (num == -1) {
 		for (i=0; i< MAX_MTD_DEVICES; i++)
@@ -209,91 +205,30 @@ struct mtd_info *get_mtd_device(struct mtd_info *mtd, int num)
 			ret = NULL;
 	}
 
-	if (!ret)
-		goto out_unlock;
+	if (ret && !try_module_get(ret->owner))
+		ret = NULL;
 
-	if (!try_module_get(ret->owner))
-		goto out_unlock;
+	if (ret)
+		ret->usecount++;
 
-	if (ret->get_device) {
-		err = ret->get_device(ret);
-		if (err)
-			goto out_put;
-	}
-
-	ret->usecount++;
-	mutex_unlock(&mtd_table_mutex);
+	up(&mtd_table_mutex);
 	return ret;
-
-out_put:
-	module_put(ret->owner);
-out_unlock:
-	mutex_unlock(&mtd_table_mutex);
-	return ERR_PTR(err);
-}
-
-/**
- *	get_mtd_device_nm - obtain a validated handle for an MTD device by
- *	device name
- *	@name: MTD device name to open
- *
- * 	This function returns MTD device description structure in case of
- * 	success and an error code in case of failure.
- */
-
-struct mtd_info *get_mtd_device_nm(const char *name)
-{
-	int i, err = -ENODEV;
-	struct mtd_info *mtd = NULL;
-
-	mutex_lock(&mtd_table_mutex);
-
-	for (i = 0; i < MAX_MTD_DEVICES; i++) {
-		if (mtd_table[i] && !strcmp(name, mtd_table[i]->name)) {
-			mtd = mtd_table[i];
-			break;
-		}
-	}
-
-	if (!mtd)
-		goto out_unlock;
-
-	if (!try_module_get(mtd->owner))
-		goto out_unlock;
-
-	if (mtd->get_device) {
-		err = mtd->get_device(mtd);
-		if (err)
-			goto out_put;
-	}
-
-	mtd->usecount++;
-	mutex_unlock(&mtd_table_mutex);
-	return mtd;
-
-out_put:
-	module_put(mtd->owner);
-out_unlock:
-	mutex_unlock(&mtd_table_mutex);
-	return ERR_PTR(err);
 }
 
 void put_mtd_device(struct mtd_info *mtd)
 {
 	int c;
 
-	mutex_lock(&mtd_table_mutex);
+	down(&mtd_table_mutex);
 	c = --mtd->usecount;
-	if (mtd->put_device)
-		mtd->put_device(mtd);
-	mutex_unlock(&mtd_table_mutex);
+	up(&mtd_table_mutex);
 	BUG_ON(c < 0);
 
 	module_put(mtd->owner);
 }
 
 /* default_mtd_writev - default mtd writev method for MTD devices that
- *			don't implement their own
+ *			dont implement their own
  */
 
 int default_mtd_writev(struct mtd_info *mtd, const struct kvec *vecs,
@@ -321,20 +256,50 @@ int default_mtd_writev(struct mtd_info *mtd, const struct kvec *vecs,
 	return ret;
 }
 
-EXPORT_SYMBOL_GPL(add_mtd_device);
-EXPORT_SYMBOL_GPL(del_mtd_device);
-EXPORT_SYMBOL_GPL(get_mtd_device);
-EXPORT_SYMBOL_GPL(get_mtd_device_nm);
-EXPORT_SYMBOL_GPL(put_mtd_device);
-EXPORT_SYMBOL_GPL(register_mtd_user);
-EXPORT_SYMBOL_GPL(unregister_mtd_user);
-EXPORT_SYMBOL_GPL(default_mtd_writev);
 
-#ifdef CONFIG_PROC_FS
+/* default_mtd_readv - default mtd readv method for MTD devices that dont
+ *		       implement their own
+ */
+
+int default_mtd_readv(struct mtd_info *mtd, struct kvec *vecs,
+		      unsigned long count, loff_t from, size_t *retlen)
+{
+	unsigned long i;
+	size_t totlen = 0, thislen;
+	int ret = 0;
+
+	if(!mtd->read) {
+		ret = -EIO;
+	} else {
+		for (i=0; i<count; i++) {
+			if (!vecs[i].iov_len)
+				continue;
+			ret = mtd->read(mtd, from, vecs[i].iov_len, &thislen, vecs[i].iov_base);
+			totlen += thislen;
+			if (ret || thislen != vecs[i].iov_len)
+				break;
+			from += vecs[i].iov_len;
+		}
+	}
+	if (retlen)
+		*retlen = totlen;
+	return ret;
+}
+
+
+EXPORT_SYMBOL(add_mtd_device);
+EXPORT_SYMBOL(del_mtd_device);
+EXPORT_SYMBOL(get_mtd_device);
+EXPORT_SYMBOL(put_mtd_device);
+EXPORT_SYMBOL(register_mtd_user);
+EXPORT_SYMBOL(unregister_mtd_user);
+EXPORT_SYMBOL(default_mtd_writev);
+EXPORT_SYMBOL(default_mtd_readv);
 
 /*====================================================================*/
 /* Support for /proc/mtd */
 
+#ifdef CONFIG_PROC_FS
 static struct proc_dir_entry *proc_mtd;
 
 static inline int mtd_proc_info (char *buf, int i)
@@ -348,245 +313,13 @@ static inline int mtd_proc_info (char *buf, int i)
 		       this->erasesize, this->name);
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static struct semaphore erase_lock_sema;
-
-static void mtd_erase_block_done(struct erase_info *self) {
-    up(&erase_lock_sema);
-
-    if(self->fail_addr != MTD_FAIL_ADDR_UNKNOWN) {
-        printk("[MTD%d]: callback erase failed\n", self->mtd->index);
-    }
-}
-
-static int mtd_erase_block(struct mtd_info *mtd, unsigned int addr, unsigned int len) {
-    static struct erase_info erase;
-    memset(&erase, 0, sizeof(erase));
-	erase.mtd = mtd;
-	erase.addr = addr;
-	erase.len = len;
-	erase.retries = 1;
-	erase.callback = mtd_erase_block_done;
-
-    if(mtd->erase(mtd, &erase)) {
-        printk("[MTD%d]: setup erase failed\n", mtd->index);
-        return -EFAULT;
-    }
-
-    if(down_interruptible(&erase_lock_sema)) {
-        printk("[MTD%d]: wait for erase failed\n", mtd->index);
-        return -EFAULT;
-    }
-
-    return erase.fail_addr == MTD_FAIL_ADDR_UNKNOWN ?  -EFAULT : 0;
-}
-
-static void mtd_read_block(struct mtd_info *mtd, unsigned int addr, unsigned int len, char *buf) {
-    size_t retlen;
-
-    if(mtd->read(mtd, addr, len, &retlen, buf)) {
-        printk(KERN_ERR "[MTD%d]: setup read failed\n", mtd->index);
-        return;
-    }
-    printk(KERN_ERR "[%s] %d, %d %d\n", __FUNCTION__, addr, len, retlen);
-}
-
-static void mtd_write_block(struct mtd_info *mtd, unsigned int addr, unsigned int len, char *buf) {
-    size_t retlen;
-
-    if(mtd->write(mtd, addr, len, &retlen, (const u_char*)buf)) {
-        printk(KERN_ERR "[MTD%d]: setup write failed\n", mtd->index);
-        printk(KERN_ERR "[%s] %d, %d %d\n", __FUNCTION__, addr, len, retlen);
-        return;
-    }
-    printk(KERN_ERR "[%s] %d, %d %d\n", __FUNCTION__, addr, len, retlen);
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static int mtd_write_proc (struct file *file, const char *buf,
-					 unsigned long count, void *data)
-{
-    int blocknr, mtd;
-    char *s, *ss, *end;
-    if((s = strstr(buf, "mtd")) != NULL) {
-        u_int32_t mtd_size;
-        u_int32_t mtd_erasesize;
-        u_int32_t mtd_blockcount;
-        mtd = simple_strtoul(s + sizeof("mtd"), &end, 0);
-
-        /*----------------------------------------------------------------------------------*\
-        \*----------------------------------------------------------------------------------*/
-        if(mtd >= MAX_MTD_DEVICES) {
-            printk(KERN_ERR "[MTD]: mtd %d ist no valid MTD\n", mtd);
-            return count;
-        }
-        if(mtd_table[mtd] == NULL) {
-            printk(KERN_ERR "[MTD]: mtd %d ist not initialized\n", mtd);
-            return count;
-        }
-        /*----------------------------------------------------------------------------------*\
-        \*----------------------------------------------------------------------------------*/
-        mtd_size = mtd_table[mtd]->size;
-        mtd_erasesize = mtd_table[mtd]->erasesize;
-        mtd_blockcount = mtd_table[mtd]->size / mtd_table[mtd]->erasesize;
-
-        printk(KERN_ERR "[MTD%d]: name = \"%s\"\n", mtd, mtd_table[mtd]->name);
-
-        sema_init (&erase_lock_sema, 1);
-        /*----------------------------------------------------------------------------------*\
-        \*----------------------------------------------------------------------------------*/
-        if((ss = strstr(s, "erase"))) {
-            printk(KERN_ERR "[MTD%d]: erase: mtd size 0x%x block size 0x%x erase block count 0x%x\n",
-                    mtd,
-                    mtd_table[mtd]->size,
-                    mtd_table[mtd]->erasesize,
-                    mtd_table[mtd]->size / mtd_table[mtd]->erasesize);
-            if((s = strstr(ss, "all"))) {
-                printk(KERN_ERR "[MTD%d]: erase all blocks.\n", mtd);
-                for(blocknr = 0 ; blocknr < mtd_blockcount ; blocknr++) {
-                    printk(KERN_ERR "[MTD%d]: erase block %d(0x%x) from %d(0x%x)\n", mtd, blocknr, blocknr, mtd_blockcount, mtd_blockcount);
-                    mtd_erase_block(mtd_table[mtd], mtd_erasesize * blocknr, mtd_erasesize);
-                }
-            } else {
-                blocknr = simple_strtoul(ss + sizeof("erase"), &end, 0);
-                printk(KERN_ERR "[MTD%d]: erase block %d(0x%x)\n", mtd, blocknr, blocknr);
-                mtd_erase_block(mtd_table[mtd], mtd_erasesize * blocknr, mtd_erasesize);
-            }
-            return count;
-        } else if((ss = strstr(s, "write_pattern"))) {
-            static char my_buf[2112];
-            int i;
-            for(i = 0; i < 2112; i++)
-                my_buf[i] = i&0xFF;
-            printk(KERN_ERR "[MTD%d]: write_pattern: mtd size 0x%x block size 0x%x erase block count 0x%x\n",
-                    mtd,
-                    mtd_table[mtd]->size,
-                    mtd_table[mtd]->erasesize,
-                    mtd_table[mtd]->size / mtd_table[mtd]->erasesize);
-            if((s = strstr(ss, "all"))) {
-                printk(KERN_ERR "[MTD%d]: write pattern to all blocks.\n", mtd);
-                for(blocknr = 0 ; blocknr < mtd_blockcount ; blocknr++) {
-                    printk(KERN_ERR "[MTD%d]: write pattern to block %d(0x%x) from %d(0x%x)\n", mtd, blocknr, blocknr, mtd_blockcount, mtd_blockcount);
-                    mtd_write_block(mtd_table[mtd], mtd_erasesize * blocknr, 2112, my_buf);
-                }
-            } else {
-                blocknr = simple_strtoul(ss + sizeof("write_pattern"), &end, 0);
-                printk(KERN_ERR "[MTD%d]: write pattern to block %d(0x%x)\n", mtd, blocknr, blocknr);
-                mtd_write_block(mtd_table[mtd], mtd_erasesize * blocknr, 2112, my_buf);
-            }
-            return count;
-        } else if((ss = strstr(s, "verify_pattern"))) {
-            static char my_buf[2112];
-            int i;
-            printk(KERN_ERR "[MTD%d]: verify_pattern: mtd size 0x%x block size 0x%x erase block count 0x%x\n",
-                    mtd,
-                    mtd_table[mtd]->size,
-                    mtd_table[mtd]->erasesize,
-                    mtd_table[mtd]->size / mtd_table[mtd]->erasesize);
-            if((s = strstr(ss, "all"))) {
-                printk(KERN_ERR "[MTD%d]: verify pattern of all blocks.\n", mtd);
-                for(blocknr = 0 ; blocknr < mtd_blockcount ; blocknr++) {
-                    printk(KERN_ERR "[MTD%d]: verify pattern of block %d(0x%x) from %d(0x%x)\n", mtd, blocknr, blocknr, mtd_blockcount, mtd_blockcount);
-                    mtd_read_block(mtd_table[mtd], mtd_erasesize * blocknr, 2112, my_buf);
-                    for(i = 0; i < 2112; i++) {
-                        char comp1, comp2;
-                        comp1 = (my_buf[i])&0xFF;
-                        comp2 = (char)(i&0xFF);
-                        if(comp1 != comp2) {
-                            printk("err %04d:%04d %02x (exp %02x)\n", blocknr, i, my_buf[i]&0xFF, i&0xFF);
-                        }
-                    }
-                }
-            } else {
-                blocknr = simple_strtoul(ss + sizeof("verify_pattern"), &end, 0);
-                printk(KERN_ERR "[MTD%d]: verify pattern of block %d(0x%x)\n", mtd, blocknr, blocknr);
-                mtd_read_block(mtd_table[mtd], mtd_erasesize * blocknr, 2112, my_buf);
-                for(i = 0; i < 2112; i++) {
-                    char comp1, comp2;
-                    comp1 = (my_buf[i])&0xFF;
-                    comp2 = (char)(i&0xFF);
-                    if(comp1 != comp2) {
-                        printk("err %04d:%04d %02x (exp %02x)\n", blocknr, i, my_buf[i]&0xFF, i&0xFF);
-                    }
-                }
-            }
-            return count;
-        } else if((ss = strstr(s, "write"))) {
-            static char my_buf[2112];
-            int i, block_no, page_no, offset;
-            for(i = 0; i < 2112; i++) {
-                my_buf[i] = i & 0xFF;
-            }
-
-            /*--- printk(KERN_ERR "1: %s\n", ss); ---*/
-            block_no = simple_strtoul( ss + sizeof("write"), &end, 0);
-
-            /*--- printk(KERN_ERR "2: %s\n", end + 1); ---*/
-            page_no  = simple_strtoul(end + 1, &end, 0);
-
-            /*--- printk(KERN_ERR "3: %s\n", end + 1); ---*/
-            offset   = simple_strtoul(end + 1, &end, 0);
-
-            while(*end == ' ') {
-                end++;
-            }
-            memcpy(my_buf, end, count + (end - buf));
-
-            /*--- printk(KERN_ERR "%d, %d, %d, '%s'\n", block_no, page_no, offset, end); ---*/
-
-            mtd_write_block(mtd_table[mtd], mtd_erasesize * block_no + page_no * 2112 + offset, count + (end - buf), my_buf);
-
-            return count;
-        } else if((ss = strstr(s, "read"))) {
-            static char my_buf[2112];
-            int i, block_no, page_no, offset, len;
-            for(i = 0; i < 2112; i++) {
-                my_buf[i] = i & 0xFF;
-            }
-
-            /*--- printk(KERN_ERR "1: %s\n", ss); ---*/
-            block_no = simple_strtoul( ss + sizeof("read"), &end, 0);
-
-            /*--- printk(KERN_ERR "2: %s\n", end + 1); ---*/
-            page_no  = simple_strtoul(end + 1, &end, 0);
-
-            /*--- printk(KERN_ERR "3: %s\n", end + 1); ---*/
-            offset   = simple_strtoul(end + 1, &end, 0);
-
-            /*--- printk(KERN_ERR "4: %s\n", end + 1); ---*/
-            len   = simple_strtoul(end + 1, &end, 0);
-
-            /*--- printk(KERN_ERR "%d, %d, %d, %d\n", block_no, page_no, offset, len); ---*/
-
-            mtd_read_block(mtd_table[mtd], mtd_erasesize * block_no + page_no * 2112 + offset, len, my_buf);
-
-            for(i = 0; i < len; i++) {
-                printk("%02x ", my_buf[i] & 0xFF);
-                if(!(len%10))
-                    printk("\n");
-            }
-            printk("\n");
-
-            return count;
-        }
-    }
-
-    printk(KERN_ERR "[MTD]: mtd <number> erase <block>|all\n");
-    printk(KERN_ERR "[MTD]: mtd <number> write <block> <page> <offset> <DATA>\n");
-    printk(KERN_ERR "[MTD]: mtd <number> read <block> <page> <offset> <len>\n");
-	return count;
-}
-
 static int mtd_read_proc (char *page, char **start, off_t off, int count,
 			  int *eof, void *data_unused)
 {
 	int len, l, i;
         off_t   begin = 0;
 
-	mutex_lock(&mtd_table_mutex);
+	down(&mtd_table_mutex);
 
 	len = sprintf(page, "dev:    size   erasesize  name\n");
         for (i=0; i< MAX_MTD_DEVICES; i++) {
@@ -604,35 +337,37 @@ static int mtd_read_proc (char *page, char **start, off_t off, int count,
         *eof = 1;
 
 done:
-	mutex_unlock(&mtd_table_mutex);
+	up(&mtd_table_mutex);
         if (off >= len+begin)
                 return 0;
         *start = page + (off-begin);
         return ((count < begin+len-off) ? count : begin+len-off);
 }
 
+#endif /* CONFIG_PROC_FS */
+
 /*====================================================================*/
 /* Init code */
 
 static int __init init_mtd(void)
 {
-	if ((proc_mtd = create_proc_entry( "mtd", 0, NULL ))){
+#ifdef CONFIG_PROC_FS
+	if ((proc_mtd = create_proc_entry( "mtd", 0, NULL )))
 		proc_mtd->read_proc = mtd_read_proc;
-		proc_mtd->write_proc = mtd_write_proc;
-    }
+#endif
 	return 0;
 }
 
 static void __exit cleanup_mtd(void)
 {
+#ifdef CONFIG_PROC_FS
         if (proc_mtd)
 		remove_proc_entry( "mtd", NULL);
+#endif
 }
 
 module_init(init_mtd);
 module_exit(cleanup_mtd);
-
-#endif /* CONFIG_PROC_FS */
 
 
 MODULE_LICENSE("GPL");

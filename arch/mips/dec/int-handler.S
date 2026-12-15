@@ -13,6 +13,7 @@
  * Rewritten extensively for controller-driven IRQ support
  * by Maciej W. Rozycki.
  */
+#include <linux/config.h>
 
 #include <asm/addrspace.h>
 #include <asm/asm.h>
@@ -35,7 +36,7 @@
 		.text
 		.set	noreorder
 /*
- * plat_irq_dispatch: Interrupt handler for DECstations
+ * decstation_handle_int: Interrupt handler for DECstations
  *
  * We follow the model in the Indy interrupt code by David Miller, where he
  * says: a lot of complication here is taken away because:
@@ -124,7 +125,11 @@
  * just take another exception, big deal.
  */
 		.align	5
-		NESTED(plat_irq_dispatch, PT_SIZE, ra)
+		NESTED(decstation_handle_int, PT_SIZE, ra)
+		.set	noat
+		SAVE_ALL
+		CLI				# TEST: interrupts should be off
+		.set	at
 		.set	noreorder
 
 		/*
@@ -264,7 +269,10 @@
 		 srlv	t3,t1,t2
 
 handle_it:
-		j	dec_irq_dispatch
+		jal	do_IRQ
+		 move	a1,sp
+
+		j	ret_from_irq
 		 nop
 
 #ifdef CONFIG_32BIT
@@ -276,7 +284,7 @@ fpu:
 spurious:
 		j	spurious_interrupt
 		 nop
-		END(plat_irq_dispatch)
+		END(decstation_handle_int)
 
 /*
  * Generic unimplemented interrupt routines -- cpu_mask_nr_tbl

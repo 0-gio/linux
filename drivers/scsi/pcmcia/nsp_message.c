@@ -6,9 +6,9 @@
    the GNU General Public License.
  */
 
-/* $Id: nsp_message.c,v 1.6 2003/07/26 14:21:09 elca Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/scsi/pcmcia/nsp_message.c#1 $ */
 
-static void nsp_message_in(struct scsi_cmnd *SCpnt)
+static void nsp_message_in(Scsi_Cmnd *SCpnt)
 {
 	unsigned int  base = SCpnt->device->host->io_port;
 	nsp_hw_data  *data = (nsp_hw_data *)SCpnt->device->host->hostdata;
@@ -50,7 +50,7 @@ static void nsp_message_in(struct scsi_cmnd *SCpnt)
 
 }
 
-static void nsp_message_out(struct scsi_cmnd *SCpnt)
+static void nsp_message_out(Scsi_Cmnd *SCpnt)
 {
 	nsp_hw_data *data = (nsp_hw_data *)SCpnt->device->host->hostdata;
 	int ret = 1;
