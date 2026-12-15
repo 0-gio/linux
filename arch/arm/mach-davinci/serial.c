@@ -1,133 +1,92 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * linux/arch/arm/mach-davinci/serial_davinci.c
+ * TI DaVinci serial driver
  *
- * TI DaVinci serial driver hookup file
- *
- * Copyright (C) 2004 Texas Instruments.
- *
- * ----------------------------------------------------------------------------
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- *  You should have received a copy of the GNU General Public License
- *  along with this program; if not, write to the Free Software
- *  Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
- * ----------------------------------------------------------------------------
- Modifications:
- ver. 1.0: Oct 2005, Swaminathan S
- -
- *
+ * Copyright (C) 2006 Texas Instruments.
  */
 
-#include <linux/config.h>
-#include <linux/module.h>
-#include <linux/tty.h>
-#include <linux/ioport.h>
-#include <linux/init.h>
-#include <linux/console.h>
-#include <linux/serial_core.h>
-#include <linux/serial.h>
-
-#include <asm/io.h>
-#include <asm/irq.h>
-#include <asm/hardware.h>
-#include <asm/serial.h>
-#include <asm/arch/hardware.h>
-#include <asm/arch/irqs.h>
-
-static struct uart_port davinci_serialport = {
-	.membase    = (unsigned char __iomem *)IO_ADDRESS(DAVINCI_UART0_BASE),
-	.irq        = IRQ_UARTINT0,
-	.uartclk    = 27000000,
-	.iotype     = UPIO_MEM,
-	.regshift   = 2,
-    .type       = PORT_DAVINCI,
-	.fifosize   = 16,
-    .flags      = 0,
-    .line       = 0,
-};
-
-/*
- * Just setup the initial console rest is taken care by the
- * Linux 8250 serial driver
- */
-void davinci_serial_init(void)
-{
-    printk("[davinci_serial_init]\n");
-#ifdef CONFIG_SERIAL_8250
-	early_serial_setup(&davinci_serialport);
-#endif
-}
-
-
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
-#include <asm/arch/hw_uart.h>
-#define UART_CLOCK 27000000
-
-void sio_init (unsigned int baudrate) {
-	int baud_divisor;
-    struct _sio_ *const SIO = (struct _sio_ *)(IO_ADDRESS(DAVINCI_UART0_BASE));
-
-    __REG(0x1c40004) |= 1;
-
-	baud_divisor = ((UART_CLOCK / MODE_X_DIV + (baudrate>>1)) / baudrate);
-	baud_divisor = (((UART_CLOCK >> 4) + (baudrate>>1)) / baudrate);
-
-    /*--- SIO->PWREMU_MGMT = 0xE003; ---*/              /*--- bring UART out of reset ---*/
-
-	SIO->IE = 0x00;
-	SIO->LC = LCR_BKSE | LCR_WLS_8;         /*--- 8n1 mode ---*/
-	SIO->DLL = baud_divisor & 0xff;
-	SIO->DLH = (baud_divisor >> 8) & 0xff;
-	SIO->LC = LCR_WLS_8;                    /*--- 8n1 mode ---*/
-	SIO->MC = 0;                            
-	SIO->IIR = FCR_FIFO_EN | FCR_RXCLR | FCR_TXCLR | DMA_MODE;
-}
-
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
-void sio_putc(const char c) {
-
-    struct _sio_ *const SIO = (struct _sio_ *)(IO_ADDRESS(DAVINCI_UART0_BASE));
-
-	while ((SIO->LS & LSR_THRE) == 0);
-	if (c == '\n')
-        SIO->DAT = '\r';
-	while ((SIO->LS & LSR_THRE) == 0);
-    SIO->DAT = c;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#include <stdarg.h>
 #include <linux/kernel.h>
+#include <linux/init.h>
+#include <linux/serial_8250.h>
+#include <linux/serial_reg.h>
+#include <linux/platform_device.h>
+#include <linux/delay.h>
+#include <linux/clk.h>
+#include <linux/io.h>
 
-void prom_printf(char *fmt, ...) {
+#include <mach/serial.h>
+#include <mach/cputype.h>
 
-	va_list args;
-	char ppbuf[1024];
-	char *bptr;
+static inline void serial_write_reg(struct plat_serial8250_port *p, int offset,
+				    int value)
+{
+	offset <<= p->regshift;
 
-	va_start(args, fmt);
-	vsprintf(ppbuf, fmt, args);
+	WARN_ONCE(!p->membase, "unmapped write: uart[%d]\n", offset);
 
-	bptr = ppbuf;
-
-	while (*bptr != 0) {
-		if (*bptr == '\n')
-			sio_putc('\r');
-
-		sio_putc(*bptr++);
-	}
-	va_end(args);
+	__raw_writel(value, p->membase + offset);
 }
 
+static void __init davinci_serial_reset(struct plat_serial8250_port *p)
+{
+	unsigned int pwremu = 0;
+
+	serial_write_reg(p, UART_IER, 0);  /* disable all interrupts */
+
+	/* reset both transmitter and receiver: bits 14,13 = UTRST, URRST */
+	serial_write_reg(p, UART_DAVINCI_PWREMU, pwremu);
+	mdelay(10);
+
+	pwremu |= (0x3 << 13);
+	pwremu |= 0x1;
+	serial_write_reg(p, UART_DAVINCI_PWREMU, pwremu);
+
+	if (cpu_is_davinci_dm646x())
+		serial_write_reg(p, UART_DM646X_SCR,
+				 UART_DM646X_SCR_TX_WATERMARK);
+}
+
+int __init davinci_serial_init(struct platform_device *serial_dev)
+{
+	int i, ret = 0;
+	struct device *dev;
+	struct plat_serial8250_port *p;
+	struct clk *clk;
+
+	/*
+	 * Make sure the serial ports are muxed on at this point.
+	 * You have to mux them off in device drivers later on if not needed.
+	 */
+	for (i = 0; serial_dev[i].dev.platform_data != NULL; i++) {
+		dev = &serial_dev[i].dev;
+		p = dev->platform_data;
+
+		ret = platform_device_register(&serial_dev[i]);
+		if (ret)
+			continue;
+
+		clk = clk_get(dev, NULL);
+		if (IS_ERR(clk)) {
+			pr_err("%s:%d: failed to get UART%d clock\n",
+			       __func__, __LINE__, i);
+			continue;
+		}
+
+		clk_prepare_enable(clk);
+
+		p->uartclk = clk_get_rate(clk);
+
+		if (!p->membase && p->mapbase) {
+			p->membase = ioremap(p->mapbase, SZ_4K);
+
+			if (p->membase)
+				p->flags &= ~UPF_IOREMAP;
+			else
+				pr_err("uart regs ioremap failed\n");
+		}
+
+		if (p->membase && p->type != PORT_AR7)
+			davinci_serial_reset(p);
+	}
+	return ret;
+}

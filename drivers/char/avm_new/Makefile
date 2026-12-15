@@ -1,89 +1,76 @@
-#####################################################################################
+# SPDX-License-Identifier: GPL-2.0+
+# Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de>
 #
 #   vim: noexpandtab
-#
-#####################################################################################
-#   
-#   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
-#
-#   This program is free software; you can redistribute it and/or modify
-#   it under the terms of the GNU General Public License as published by
-#   the Free Software Foundation; either version 2 of the License, or
-#   (at your option) any later version.
-#
-#   This program is distributed in the hope that it will be useful,
-#   but WITHOUT ANY WARRANTY; without even the implied warranty of
-#   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-#   GNU General Public License for more details.
-#
-#   You should have received a copy of the GNU General Public License
-#   along with this program; if not, write to the Free Software
-#   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
-# 
-#####################################################################################
+
+subdir-ccflags-y += -I$(srctree)/$(src)
+
+obj-$(CONFIG_AVM_SAMMEL) += avm.o
+
+# Note, ordering in Makefiles implies linking order,
+# which implies ordering of initcalls.
+
+avm-objs  = avm_sammel.o
+avm-objs-$(CONFIG_AVM_EVENT) += avm_factory_reset.o
+avm-objs += avm_helpers.o
+avm-objs-$(CONFIG_AVM_OOM_STATUS) += avm_oom_status.o
+avm-objs-$(CONFIG_AVM_PAGE_STATISTICS) += page-statistics.o
+avm-objs-$(CONFIG_AVM_PAGE_TRACE) += page-trace.o
+obj-$(CONFIG_AVM_REBOOT_STATUS) += reboot_status/
+avm-objs-$(CONFIG_AVM_STACK_USAGE) += avm_stack_usage.o
+avm-$(CONFIG_AVM_RTE) += simple_mempool.o
+avm-objs += simple_proc.o
+avm-$(CONFIG_AVM_PROM_ENV_SAMMEL) += prom_env.o
+avm-$(CONFIG_AVM_PROM_CONFIG) += prom_config_procfs.o
+avm-$(CONFIG_AVM_PROM_CONFIG) += prom_config.o
+avm-objs += compat.o
+avm-objs += $(avm-objs-y)
+
+### AVM Simple Profiling
+obj-$(CONFIG_AVM_SIMPLE_PROFILING) += profiling/
+
+### AVM Event
+obj-$(CONFIG_AVM_EVENT) += event/
+
+# Must follow the event code in linking order, since it depends on it.
+obj-$(CONFIG_AVM_WATCHDOG) += watchdog/
+
+avm-objs-$(CONFIG_AVM_EVENTNODE_PUMA7) += checkpoint_proc.o
 
 
-avm-objs	:= avm_sammel.o
+### AVM Debug
+avm-objs-$(CONFIG_AVM_DEBUG) += avm_debug.o avm_logger.o
 
 
-######################################################################################
-ifneq ($(CONFIG_AVM_LED),n)
-avm-objs	+= avm_led_init.o \
-				   avm_led_file.o \
-				   avm_led_write.o \
-				   avm_led_event.o \
-				   \
-				   avm_led_mode.o \
-				   avm_led_if.o \
-				   \
-				   avm_led_old.o \
-				   avm_led_hardware_error.o 
+### AVM Net Event
+avm-objs-$(CONFIG_AVM_NET_EVENT) += avm_net_event.o
 
-ifeq ($(CONFIG_AVM_LED_OUTPUT_GPIO),y)
-avm-objs     += \
-				   avm_led_gpio_bit_driver.o \
-				   avm_led_gpio_mask_driver.o 
+### AVM KPI
+# Test module wird nur gebaut und kann zum testen auf die box geladen werden
+avm-objs-$(CONFIG_AVM_KPI) += avm_kpi.o
+obj-$(if $(CONFIG_AVM_KPI),m) += avm_kpi_test.o
 
-ifneq ($(CONFIG_AVM_LED_BIER_HOLEN),n)
-avm-objs     += avm_led_shift_register_bier_holen_driver.o  \
- 				avm_led_gpio_bier_holen_driver.o 
+ifeq ($(CONFIG_AVM_KPI),y)
+avm-objs-$(CONFIG_ARCH_IPQ40XX) += arch_dakota_kpi.o
+avm-objs-$(CONFIG_ARCH_IPQ8074) += arch_dakota_kpi.o
 endif
 
-ifeq ($(CONFIG_AVM_LED_OUTPUT_DUAL_GPIO),y)
-avm-objs     += avm_led_gpio_dual_bit_driver.o 
-endif
-endif
+### AVM Core Debug
+avm_core_debug-objs = avm_proc_call.o
+obj-$(CONFIG_AVM_CORE_DEBUG) += avm_core_debug.o
 
-ifeq ($(CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER),y)
-avm-objs     += \
-				   avm_led_shift_register_bit_driver.o \
-				   avm_led_shift_register_mask_driver.o 
-endif
-ifeq ($(CONFIG_AVM_MIPS_PROFILING),y)
-avm-objs     += \
-				   avm_led_profile.o 
-endif
-endif
+### AVM Companion CPU Panic via GPIO
+avm-objs-$(CONFIG_AVM_COMPANION_PANIC) += avm_companion_panic.o
 
-######################################################################################
-ifneq ($(CONFIG_AVM_EVENT),n)
-    avm-objs     += avm_event_main.o \
-                    avm_event_file.o \
-                    avm_event_alloc.o
-ifeq ($(CONFIG_AVM_PUSH_BUTTON),y)
-    avm-objs     += avm_event_push_button.o
-endif
-endif
+### AVM Devicetree Urlader Environment
+avm-objs-$(CONFIG_AVM_DT_URLADER_ENV) += dt_urlader_env.o
 
-######################################################################################
-ifneq ($(CONFIG_AR7WDT),n)
-    avm-objs	 += ar7wdt_main.o \
-                    ar7wdt_file.o \
-					ar7wdt_hw_26.o
-endif
+### AVM Device Tree overlays from the command line
+avm-objs-$(CONFIG_AVM_OF_OVERLAY_CMDLINE) += avm_of_overlay_cmdline.o
 
-######################################################################################
-obj-$(CONFIG_AVM_SAMMEL) += avm.o 
+### AVM system load logging
+obj-$(CONFIG_AVM_SYSTEM_LOAD) += avm_system_load.o
 
-# EXTRA_CFLAGS	+= -g -ggdb -save-temps
-EXTRA_CFLAGS	+= -DAVM_NEW_HWREV_LIST="\" 112 118 117 110 114 111 115 108 94 101 120 102 121 104 103 105 95 107 106 \""
+obj-y += enh/
+
+obj-y += mac_address.o

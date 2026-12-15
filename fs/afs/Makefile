@@ -1,28 +1,42 @@
+# SPDX-License-Identifier: GPL-2.0
 #
 # Makefile for Red Hat Linux AFS client.
 #
 
-#CFLAGS += -finstrument-functions
+afs-cache-$(CONFIG_AFS_FSCACHE) := cache.o
 
-kafs-objs := \
+kafs-y := \
+	$(afs-cache-y) \
+	addr_list.o \
 	callback.o \
 	cell.o \
 	cmservice.o \
 	dir.o \
+	dir_edit.o \
+	dir_silly.o \
+	dynroot.o \
 	file.o \
+	flock.o \
 	fsclient.o \
+	fs_probe.o \
 	inode.o \
-	kafsasyncd.o \
-	kafstimod.o \
 	main.o \
 	misc.o \
 	mntpt.o \
-	proc.o \
+	rotate.o \
+	rxrpc.o \
+	security.o \
 	server.o \
+	server_list.o \
 	super.o \
 	vlclient.o \
-	vlocation.o \
-	vnode.o \
-	volume.o
+	vl_list.o \
+	vl_probe.o \
+	vl_rotate.o \
+	volume.o \
+	write.o \
+	xattr.o \
+	yfsclient.o
 
+kafs-$(CONFIG_PROC_FS) += proc.o
 obj-$(CONFIG_AFS_FS)  := kafs.o
