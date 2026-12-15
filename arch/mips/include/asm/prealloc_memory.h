@@ -21,7 +21,7 @@ int prom_c55_get_base_memory(unsigned int *base, unsigned int *len);
 static inline int prom_c55_get_base_memory(unsigned int *base __attribute__ ((unused)), unsigned int *len __attribute__ ((unused))) { return -1; } 
 #endif
 
-#if defined(CONFIG_MIPS_UR8_WLAN_MEMORY) && (CONFIG_MIPS_UR8_WLAN_MEMORY > 0)
+#if (defined(CONFIG_MIPS_UR8_WLAN_MEMORY) && (CONFIG_MIPS_UR8_WLAN_MEMORY > 0)) || (defined(CONFIG_AVM_ARCH_STATIC_WLAN_MEMORY) && (CONFIG_AVM_ARCH_STATIC_WLAN_MEMORY_SIZE > 0))
 int prom_wlan_get_base_memory(unsigned int *base, unsigned int *len);
 #else
 static inline int prom_wlan_get_base_memory(unsigned int *base __attribute__ ((unused)), unsigned int *len __attribute__ ((unused))) { return -1; } 
