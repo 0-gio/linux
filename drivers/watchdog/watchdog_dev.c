@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0+
 /*
  *	watchdog_dev.c
  *
@@ -7,7 +6,6 @@
  *
  *	(c) Copyright 2008-2011 Wim Van Sebroeck <wim@iguana.be>.
  *
- *	(c) Copyright 2021 Hewlett Packard Enterprise Development LP.
  *
  *	This source code is part of the generic code that can be used
  *	by all the watchdog timer drivers.
@@ -22,6 +20,11 @@
  *	  Satyam Sharma <satyam@infradead.org>
  *	  Randy Dunlap <randy.dunlap@oracle.com>
  *
+ *	This program is free software; you can redistribute it and/or
+ *	modify it under the terms of the GNU General Public License
+ *	as published by the Free Software Foundation; either version
+ *	2 of the License, or (at your option) any later version.
+ *
  *	Neither Alan Cox, CymruNet Ltd., Wim Van Sebroeck nor Iguana vzw.
  *	admit liability nor provide warranty for any of this software.
  *	This material is provided "AS-IS" and at no charge.
@@ -33,42 +36,48 @@
 #include <linux/errno.h>	/* For the -ENODEV/... values */
 #include <linux/fs.h>		/* For file operations */
 #include <linux/init.h>		/* For __init/__exit/... */
-#include <linux/hrtimer.h>	/* For hrtimers */
+#include <linux/jiffies.h>	/* For timeout functions */
 #include <linux/kernel.h>	/* For printk/panic/... */
-#include <linux/kthread.h>	/* For kthread_work */
 #include <linux/miscdevice.h>	/* For handling misc devices */
 #include <linux/module.h>	/* For module stuff/... */
 #include <linux/mutex.h>	/* For mutexes */
 #include <linux/slab.h>		/* For memory functions */
 #include <linux/types.h>	/* For standard types (like size_t) */
 #include <linux/watchdog.h>	/* For watchdog specific items */
+#include <linux/workqueue.h>	/* For workqueue */
 #include <linux/uaccess.h>	/* For copy_to_user/put_user/... */
 
 #include "watchdog_core.h"
 #include "watchdog_pretimeout.h"
+
+/*
+ * struct watchdog_core_data - watchdog core internal data
+ * @dev:	The watchdog's internal device
+ * @cdev:	The watchdog's Character device.
+ * @wdd:	Pointer to watchdog device.
+ * @lock:	Lock for watchdog core.
+ * @status:	Watchdog core internal status bits.
+ */
+struct watchdog_core_data {
+	struct device dev;
+	struct cdev cdev;
+	struct watchdog_device *wdd;
+	struct mutex lock;
+	unsigned long last_keepalive;
+	unsigned long last_hw_keepalive;
+	struct delayed_work work;
+	unsigned long status;		/* Internal status bits */
+#define _WDOG_DEV_OPEN		0	/* Opened ? */
+#define _WDOG_ALLOW_RELEASE	1	/* Did we receive the magic char ? */
+#define _WDOG_KEEPALIVE		2	/* Did we receive a keepalive ? */
+};
 
 /* the dev_t structure to store the dynamically allocated watchdog devices */
 static dev_t watchdog_devt;
 /* Reference to watchdog device behind /dev/watchdog */
 static struct watchdog_core_data *old_wd_data;
 
-static struct kthread_worker *watchdog_kworker;
-
-static bool handle_boot_enabled =
-	IS_ENABLED(CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED);
-
-static unsigned open_timeout = CONFIG_WATCHDOG_OPEN_TIMEOUT;
-
-static bool watchdog_past_open_deadline(struct watchdog_core_data *data)
-{
-	return ktime_after(ktime_get(), data->open_deadline);
-}
-
-static void watchdog_set_open_deadline(struct watchdog_core_data *data)
-{
-	data->open_deadline = open_timeout ?
-		ktime_get() + ktime_set(open_timeout, 0) : KTIME_MAX;
-}
+static struct workqueue_struct *watchdog_wq;
 
 static inline bool watchdog_need_worker(struct watchdog_device *wdd)
 {
@@ -93,34 +102,29 @@ static inline bool watchdog_need_worker(struct watchdog_device *wdd)
 		(t && !watchdog_active(wdd) && watchdog_hw_running(wdd));
 }
 
-static ktime_t watchdog_next_keepalive(struct watchdog_device *wdd)
+static long watchdog_next_keepalive(struct watchdog_device *wdd)
 {
 	struct watchdog_core_data *wd_data = wdd->wd_data;
 	unsigned int timeout_ms = wdd->timeout * 1000;
-	ktime_t keepalive_interval;
-	ktime_t last_heartbeat, latest_heartbeat;
-	ktime_t virt_timeout;
+	unsigned long keepalive_interval;
+	unsigned long last_heartbeat;
+	unsigned long virt_timeout;
 	unsigned int hw_heartbeat_ms;
 
-	if (watchdog_active(wdd))
-		virt_timeout = ktime_add(wd_data->last_keepalive,
-					 ms_to_ktime(timeout_ms));
-	else
-		virt_timeout = wd_data->open_deadline;
-
+	virt_timeout = wd_data->last_keepalive + msecs_to_jiffies(timeout_ms);
 	hw_heartbeat_ms = min_not_zero(timeout_ms, wdd->max_hw_heartbeat_ms);
-	keepalive_interval = ms_to_ktime(hw_heartbeat_ms / 2);
+	keepalive_interval = msecs_to_jiffies(hw_heartbeat_ms / 2);
+
+	if (!watchdog_active(wdd))
+		return keepalive_interval;
 
 	/*
 	 * To ensure that the watchdog times out wdd->timeout seconds
 	 * after the most recent ping from userspace, the last
 	 * worker ping has to come in hw_heartbeat_ms before this timeout.
 	 */
-	last_heartbeat = ktime_sub(virt_timeout, ms_to_ktime(hw_heartbeat_ms));
-	latest_heartbeat = ktime_sub(last_heartbeat, ktime_get());
-	if (ktime_before(latest_heartbeat, keepalive_interval))
-		return latest_heartbeat;
-	return keepalive_interval;
+	last_heartbeat = virt_timeout - msecs_to_jiffies(hw_heartbeat_ms);
+	return min_t(long, last_heartbeat - jiffies, keepalive_interval);
 }
 
 static inline void watchdog_update_worker(struct watchdog_device *wdd)
@@ -128,42 +132,34 @@ static inline void watchdog_update_worker(struct watchdog_device *wdd)
 	struct watchdog_core_data *wd_data = wdd->wd_data;
 
 	if (watchdog_need_worker(wdd)) {
-		ktime_t t = watchdog_next_keepalive(wdd);
+		long t = watchdog_next_keepalive(wdd);
 
 		if (t > 0)
-			hrtimer_start(&wd_data->timer, t,
-				      HRTIMER_MODE_REL_HARD);
+			mod_delayed_work(watchdog_wq, &wd_data->work, t);
 	} else {
-		hrtimer_cancel(&wd_data->timer);
+		cancel_delayed_work(&wd_data->work);
 	}
 }
 
 static int __watchdog_ping(struct watchdog_device *wdd)
 {
 	struct watchdog_core_data *wd_data = wdd->wd_data;
-	ktime_t earliest_keepalive, now;
+	unsigned long earliest_keepalive = wd_data->last_hw_keepalive +
+				msecs_to_jiffies(wdd->min_hw_heartbeat_ms);
 	int err;
 
-	earliest_keepalive = ktime_add(wd_data->last_hw_keepalive,
-				       ms_to_ktime(wdd->min_hw_heartbeat_ms));
-	now = ktime_get();
-
-	if (ktime_after(earliest_keepalive, now)) {
-		hrtimer_start(&wd_data->timer,
-			      ktime_sub(earliest_keepalive, now),
-			      HRTIMER_MODE_REL_HARD);
+	if (time_is_after_jiffies(earliest_keepalive)) {
+		mod_delayed_work(watchdog_wq, &wd_data->work,
+				 earliest_keepalive - jiffies);
 		return 0;
 	}
 
-	wd_data->last_hw_keepalive = now;
+	wd_data->last_hw_keepalive = jiffies;
 
 	if (wdd->ops->ping)
 		err = wdd->ops->ping(wdd);  /* ping the watchdog */
 	else
 		err = wdd->ops->start(wdd); /* restart watchdog */
-
-	if (err == 0)
-		watchdog_hrtimer_pretimeout_start(wdd);
 
 	watchdog_update_worker(wdd);
 
@@ -191,43 +187,23 @@ static int watchdog_ping(struct watchdog_device *wdd)
 
 	set_bit(_WDOG_KEEPALIVE, &wd_data->status);
 
-	wd_data->last_keepalive = ktime_get();
+	wd_data->last_keepalive = jiffies;
 	return __watchdog_ping(wdd);
 }
 
-static bool watchdog_worker_should_ping(struct watchdog_core_data *wd_data)
-{
-	struct watchdog_device *wdd = wd_data->wdd;
-
-	if (!wdd)
-		return false;
-
-	if (watchdog_active(wdd))
-		return true;
-
-	return watchdog_hw_running(wdd) && !watchdog_past_open_deadline(wd_data);
-}
-
-static void watchdog_ping_work(struct kthread_work *work)
+static void watchdog_ping_work(struct work_struct *work)
 {
 	struct watchdog_core_data *wd_data;
+	struct watchdog_device *wdd;
 
-	wd_data = container_of(work, struct watchdog_core_data, work);
+	wd_data = container_of(to_delayed_work(work), struct watchdog_core_data,
+			       work);
 
 	mutex_lock(&wd_data->lock);
-	if (watchdog_worker_should_ping(wd_data))
-		__watchdog_ping(wd_data->wdd);
+	wdd = wd_data->wdd;
+	if (wdd && (watchdog_active(wdd) || watchdog_hw_running(wdd)))
+		__watchdog_ping(wdd);
 	mutex_unlock(&wd_data->lock);
-}
-
-static enum hrtimer_restart watchdog_timer_expired(struct hrtimer *timer)
-{
-	struct watchdog_core_data *wd_data;
-
-	wd_data = container_of(timer, struct watchdog_core_data, timer);
-
-	kthread_queue_work(watchdog_kworker, &wd_data->work);
-	return HRTIMER_NORESTART;
 }
 
 /*
@@ -244,7 +220,7 @@ static enum hrtimer_restart watchdog_timer_expired(struct hrtimer *timer)
 static int watchdog_start(struct watchdog_device *wdd)
 {
 	struct watchdog_core_data *wd_data = wdd->wd_data;
-	ktime_t started_at;
+	unsigned long started_at;
 	int err;
 
 	if (watchdog_active(wdd))
@@ -252,24 +228,19 @@ static int watchdog_start(struct watchdog_device *wdd)
 
 	set_bit(_WDOG_KEEPALIVE, &wd_data->status);
 
-	started_at = ktime_get();
-	if (watchdog_hw_running(wdd) && wdd->ops->ping) {
-		err = __watchdog_ping(wdd);
-		if (err)
-			return err;
-	} else {
+	started_at = jiffies;
+	if (watchdog_hw_running(wdd) && wdd->ops->ping)
+		err = wdd->ops->ping(wdd);
+	else
 		err = wdd->ops->start(wdd);
-		if (err)
-			return err;
+	if (err == 0) {
+		set_bit(WDOG_ACTIVE, &wdd->status);
 		wd_data->last_keepalive = started_at;
 		wd_data->last_hw_keepalive = started_at;
+		watchdog_update_worker(wdd);
 	}
 
-	set_bit(WDOG_ACTIVE, &wdd->status);
-	watchdog_update_worker(wdd);
-	watchdog_hrtimer_pretimeout_start(wdd);
-
-	return 0;
+	return err;
 }
 
 /*
@@ -307,7 +278,6 @@ static int watchdog_stop(struct watchdog_device *wdd)
 	if (err == 0) {
 		clear_bit(WDOG_ACTIVE, &wdd->status);
 		watchdog_update_worker(wdd);
-		watchdog_hrtimer_pretimeout_stop(wdd);
 	}
 
 	return err;
@@ -343,9 +313,6 @@ static unsigned int watchdog_get_status(struct watchdog_device *wdd)
 
 	if (test_and_clear_bit(_WDOG_KEEPALIVE, &wd_data->status))
 		status |= WDIOF_KEEPALIVEPING;
-
-	if (IS_ENABLED(CONFIG_WATCHDOG_HRTIMER_PRETIMEOUT))
-		status |= WDIOF_PRETIMEOUT;
 
 	return status;
 }
@@ -397,13 +364,13 @@ static int watchdog_set_pretimeout(struct watchdog_device *wdd,
 {
 	int err = 0;
 
-	if (!watchdog_have_pretimeout(wdd))
+	if (!(wdd->info->options & WDIOF_PRETIMEOUT))
 		return -EOPNOTSUPP;
 
 	if (watchdog_pretimeout_invalid(wdd, timeout))
 		return -EINVAL;
 
-	if (wdd->ops->set_pretimeout && (wdd->info->options & WDIOF_PRETIMEOUT))
+	if (wdd->ops->set_pretimeout)
 		err = wdd->ops->set_pretimeout(wdd, timeout);
 	else
 		wdd->pretimeout = timeout;
@@ -440,29 +407,9 @@ static ssize_t nowayout_show(struct device *dev, struct device_attribute *attr,
 {
 	struct watchdog_device *wdd = dev_get_drvdata(dev);
 
-	return sysfs_emit(buf, "%d\n", !!test_bit(WDOG_NO_WAY_OUT,
-						  &wdd->status));
+	return sprintf(buf, "%d\n", !!test_bit(WDOG_NO_WAY_OUT, &wdd->status));
 }
-
-static ssize_t nowayout_store(struct device *dev, struct device_attribute *attr,
-				const char *buf, size_t len)
-{
-	struct watchdog_device *wdd = dev_get_drvdata(dev);
-	unsigned int value;
-	int ret;
-
-	ret = kstrtouint(buf, 0, &value);
-	if (ret)
-		return ret;
-	if (value > 1)
-		return -EINVAL;
-	/* nowayout cannot be disabled once set */
-	if (test_bit(WDOG_NO_WAY_OUT, &wdd->status) && !value)
-		return -EPERM;
-	watchdog_set_nowayout(wdd, value);
-	return len;
-}
-static DEVICE_ATTR_RW(nowayout);
+static DEVICE_ATTR_RO(nowayout);
 
 static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 				char *buf)
@@ -475,7 +422,7 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 	status = watchdog_get_status(wdd);
 	mutex_unlock(&wd_data->lock);
 
-	return sysfs_emit(buf, "0x%x\n", status);
+	return sprintf(buf, "0x%x\n", status);
 }
 static DEVICE_ATTR_RO(status);
 
@@ -484,7 +431,7 @@ static ssize_t bootstatus_show(struct device *dev,
 {
 	struct watchdog_device *wdd = dev_get_drvdata(dev);
 
-	return sysfs_emit(buf, "%u\n", wdd->bootstatus);
+	return sprintf(buf, "%u\n", wdd->bootstatus);
 }
 static DEVICE_ATTR_RO(bootstatus);
 
@@ -500,7 +447,7 @@ static ssize_t timeleft_show(struct device *dev, struct device_attribute *attr,
 	status = watchdog_get_timeleft(wdd, &val);
 	mutex_unlock(&wd_data->lock);
 	if (!status)
-		status = sysfs_emit(buf, "%u\n", val);
+		status = sprintf(buf, "%u\n", val);
 
 	return status;
 }
@@ -511,34 +458,16 @@ static ssize_t timeout_show(struct device *dev, struct device_attribute *attr,
 {
 	struct watchdog_device *wdd = dev_get_drvdata(dev);
 
-	return sysfs_emit(buf, "%u\n", wdd->timeout);
+	return sprintf(buf, "%u\n", wdd->timeout);
 }
 static DEVICE_ATTR_RO(timeout);
-
-static ssize_t min_timeout_show(struct device *dev,
-				struct device_attribute *attr, char *buf)
-{
-	struct watchdog_device *wdd = dev_get_drvdata(dev);
-
-	return sysfs_emit(buf, "%u\n", wdd->min_timeout);
-}
-static DEVICE_ATTR_RO(min_timeout);
-
-static ssize_t max_timeout_show(struct device *dev,
-				struct device_attribute *attr, char *buf)
-{
-	struct watchdog_device *wdd = dev_get_drvdata(dev);
-
-	return sysfs_emit(buf, "%u\n", wdd->max_timeout);
-}
-static DEVICE_ATTR_RO(max_timeout);
 
 static ssize_t pretimeout_show(struct device *dev,
 			       struct device_attribute *attr, char *buf)
 {
 	struct watchdog_device *wdd = dev_get_drvdata(dev);
 
-	return sysfs_emit(buf, "%u\n", wdd->pretimeout);
+	return sprintf(buf, "%u\n", wdd->pretimeout);
 }
 static DEVICE_ATTR_RO(pretimeout);
 
@@ -547,7 +476,7 @@ static ssize_t identity_show(struct device *dev, struct device_attribute *attr,
 {
 	struct watchdog_device *wdd = dev_get_drvdata(dev);
 
-	return sysfs_emit(buf, "%s\n", wdd->info->identity);
+	return sprintf(buf, "%s\n", wdd->info->identity);
 }
 static DEVICE_ATTR_RO(identity);
 
@@ -557,9 +486,9 @@ static ssize_t state_show(struct device *dev, struct device_attribute *attr,
 	struct watchdog_device *wdd = dev_get_drvdata(dev);
 
 	if (watchdog_active(wdd))
-		return sysfs_emit(buf, "active\n");
+		return sprintf(buf, "active\n");
 
-	return sysfs_emit(buf, "inactive\n");
+	return sprintf(buf, "inactive\n");
 }
 static DEVICE_ATTR_RO(state);
 
@@ -596,17 +525,19 @@ static DEVICE_ATTR_RW(pretimeout_governor);
 static umode_t wdt_is_visible(struct kobject *kobj, struct attribute *attr,
 				int n)
 {
-	struct device *dev = kobj_to_dev(kobj);
+	struct device *dev = container_of(kobj, struct device, kobj);
 	struct watchdog_device *wdd = dev_get_drvdata(dev);
 	umode_t mode = attr->mode;
 
 	if (attr == &dev_attr_timeleft.attr && !wdd->ops->get_timeleft)
 		mode = 0;
-	else if (attr == &dev_attr_pretimeout.attr && !watchdog_have_pretimeout(wdd))
+	else if (attr == &dev_attr_pretimeout.attr &&
+		 !(wdd->info->options & WDIOF_PRETIMEOUT))
 		mode = 0;
 	else if ((attr == &dev_attr_pretimeout_governor.attr ||
 		  attr == &dev_attr_pretimeout_available_governors.attr) &&
-		 (!watchdog_have_pretimeout(wdd) || !IS_ENABLED(CONFIG_WATCHDOG_PRETIMEOUT_GOV)))
+		 (!(wdd->info->options & WDIOF_PRETIMEOUT) ||
+		  !IS_ENABLED(CONFIG_WATCHDOG_PRETIMEOUT_GOV)))
 		mode = 0;
 
 	return mode;
@@ -615,8 +546,6 @@ static struct attribute *wdt_attrs[] = {
 	&dev_attr_state.attr,
 	&dev_attr_identity.attr,
 	&dev_attr_timeout.attr,
-	&dev_attr_min_timeout.attr,
-	&dev_attr_max_timeout.attr,
 	&dev_attr_pretimeout.attr,
 	&dev_attr_timeleft.attr,
 	&dev_attr_bootstatus.attr,
@@ -785,7 +714,7 @@ static long watchdog_ioctl(struct file *file, unsigned int cmd,
 		err = watchdog_ping(wdd);
 		if (err < 0)
 			break;
-		fallthrough;
+		/* Fall */
 	case WDIOC_GETTIMEOUT:
 		/* timeout == 0 means that we don't know the timeout */
 		if (wdd->timeout == 0) {
@@ -869,17 +798,8 @@ static int watchdog_open(struct inode *inode, struct file *file)
 	if (!hw_running)
 		get_device(&wd_data->dev);
 
-	/*
-	 * open_timeout only applies for the first open from
-	 * userspace. Set open_deadline to infinity so that the kernel
-	 * will take care of an always-running hardware watchdog in
-	 * case the device gets magic-closed or WDIOS_DISABLECARD is
-	 * applied.
-	 */
-	wd_data->open_deadline = KTIME_MAX;
-
 	/* dev/watchdog is a virtual (and thus non-seekable) filesystem */
-	return stream_open(inode, file);
+	return nonseekable_open(inode, file);
 
 out_mod:
 	module_put(wd_data->wdd->ops->owner);
@@ -925,7 +845,7 @@ static int watchdog_release(struct inode *inode, struct file *file)
 	 * or if WDIOF_MAGICCLOSE is not set. If nowayout was set then
 	 * watchdog_stop will fail.
 	 */
-	if (!watchdog_active(wdd))
+	if (!test_bit(WDOG_ACTIVE, &wdd->status))
 		err = 0;
 	else if (test_and_clear_bit(_WDOG_ALLOW_RELEASE, &wd_data->status) ||
 		 !(wdd->info->options & WDIOF_MAGICCLOSE))
@@ -961,7 +881,6 @@ static const struct file_operations watchdog_fops = {
 	.owner		= THIS_MODULE,
 	.write		= watchdog_write,
 	.unlocked_ioctl	= watchdog_ioctl,
-	.compat_ioctl	= compat_ptr_ioctl,
 	.open		= watchdog_open,
 	.release	= watchdog_release,
 };
@@ -1006,28 +925,14 @@ static int watchdog_cdev_register(struct watchdog_device *wdd)
 	wd_data->wdd = wdd;
 	wdd->wd_data = wd_data;
 
-	if (IS_ERR_OR_NULL(watchdog_kworker)) {
-		kfree(wd_data);
+	if (!watchdog_wq)
 		return -ENODEV;
-	}
 
-	device_initialize(&wd_data->dev);
-	wd_data->dev.devt = MKDEV(MAJOR(watchdog_devt), wdd->id);
-	wd_data->dev.class = &watchdog_class;
-	wd_data->dev.parent = wdd->parent;
-	wd_data->dev.groups = wdd->groups;
-	wd_data->dev.release = watchdog_core_data_release;
-	dev_set_drvdata(&wd_data->dev, wdd);
-	dev_set_name(&wd_data->dev, "watchdog%d", wdd->id);
+	INIT_DELAYED_WORK(&wd_data->work, watchdog_ping_work);
 
-	kthread_init_work(&wd_data->work, watchdog_ping_work);
-	hrtimer_init(&wd_data->timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL_HARD);
-	wd_data->timer.function = watchdog_timer_expired;
-	watchdog_hrtimer_pretimeout_init(wdd);
-
-	if (wdd->id == 0 && IS_ENABLED(CONFIG_AVM_WATCHDOG)) {
-		pr_info("AVM driver enabled, not creating device file for %s\n",
-				wdd->info->identity);
+	if (IS_ENABLED(CONFIG_AVM_WATCHDOG)) {
+		pr_info("AVM driver enabled, not creating device file #%d for %s\n",
+				wdd->id, wdd->info->identity);
 		goto skip_cdev;
 	}
 
@@ -1042,14 +947,22 @@ static int watchdog_cdev_register(struct watchdog_device *wdd)
 				pr_err("%s: a legacy watchdog module is probably present.\n",
 					wdd->info->identity);
 			old_wd_data = NULL;
-			put_device(&wd_data->dev);
+			kfree(wd_data);
 			return err;
 		}
 	}
 
+	device_initialize(&wd_data->dev);
+	wd_data->dev.devt = MKDEV(MAJOR(watchdog_devt), wdd->id);
+	wd_data->dev.class = &watchdog_class;
+	wd_data->dev.parent = wdd->parent;
+	wd_data->dev.groups = wdd->groups;
+	wd_data->dev.release = watchdog_core_data_release;
+	dev_set_drvdata(&wd_data->dev, wdd);
+	dev_set_name(&wd_data->dev, "watchdog%d", wdd->id);
+
 	/* Fill in the data structures */
 	cdev_init(&wd_data->cdev, &watchdog_fops);
-	wd_data->cdev.owner = wdd->ops->owner;
 
 	/* Add the device */
 	err = cdev_device_add(&wd_data->cdev, &wd_data->dev);
@@ -1059,15 +972,16 @@ static int watchdog_cdev_register(struct watchdog_device *wdd)
 		if (wdd->id == 0) {
 			misc_deregister(&watchdog_miscdev);
 			old_wd_data = NULL;
+			put_device(&wd_data->dev);
 		}
-		put_device(&wd_data->dev);
 		return err;
 	}
 
+	wd_data->cdev.owner = wdd->ops->owner;
+
 skip_cdev:
 	/* Record time of most recent heartbeat as 'just before now'. */
-	wd_data->last_hw_keepalive = ktime_sub(ktime_get(), 1);
-	watchdog_set_open_deadline(wd_data);
+	wd_data->last_hw_keepalive = jiffies - 1;
 
 	/*
 	 * If the watchdog is running, prevent its driver from being unloaded,
@@ -1076,12 +990,7 @@ skip_cdev:
 	if (watchdog_hw_running(wdd)) {
 		__module_get(wdd->ops->owner);
 		get_device(&wd_data->dev);
-		if (handle_boot_enabled)
-			hrtimer_start(&wd_data->timer, 0,
-				      HRTIMER_MODE_REL_HARD);
-		else
-			pr_info("watchdog%d running and kernel based pre-userspace handler disabled\n",
-				wdd->id);
+		queue_delayed_work(watchdog_wq, &wd_data->work, 0);
 	}
 
 	return 0;
@@ -1109,20 +1018,12 @@ static void watchdog_cdev_unregister(struct watchdog_device *wdd)
 	}
 
 skip_cdev:
-	if (watchdog_active(wdd) &&
-	    test_bit(WDOG_STOP_ON_UNREGISTER, &wdd->status)) {
-		watchdog_stop(wdd);
-	}
-
-	watchdog_hrtimer_pretimeout_stop(wdd);
-
 	mutex_lock(&wd_data->lock);
 	wd_data->wdd = NULL;
 	wdd->wd_data = NULL;
 	mutex_unlock(&wd_data->lock);
 
-	hrtimer_cancel(&wd_data->timer);
-	kthread_cancel_work_sync(&wd_data->work);
+	cancel_delayed_work_sync(&wd_data->work);
 
 	put_device(&wd_data->dev);
 }
@@ -1145,8 +1046,9 @@ int watchdog_dev_register(struct watchdog_device *wdd)
 		return ret;
 
 	ret = watchdog_register_pretimeout(wdd);
-	if (ret)
+	if (ret) {
 		watchdog_cdev_unregister(wdd);
+	}
 
 	return ret;
 }
@@ -1164,39 +1066,6 @@ void watchdog_dev_unregister(struct watchdog_device *wdd)
 	watchdog_unregister_pretimeout(wdd);
 	watchdog_cdev_unregister(wdd);
 }
-
-/*
- *	watchdog_set_last_hw_keepalive: set last HW keepalive time for watchdog
- *	@wdd: watchdog device
- *	@last_ping_ms: time since last HW heartbeat
- *
- *	Adjusts the last known HW keepalive time for a watchdog timer.
- *	This is needed if the watchdog is already running when the probe
- *	function is called, and it can't be pinged immediately. This
- *	function must be called immediately after watchdog registration,
- *	and min_hw_heartbeat_ms must be set for this to be useful.
- */
-int watchdog_set_last_hw_keepalive(struct watchdog_device *wdd,
-				   unsigned int last_ping_ms)
-{
-	struct watchdog_core_data *wd_data;
-	ktime_t now;
-
-	if (!wdd)
-		return -EINVAL;
-
-	wd_data = wdd->wd_data;
-
-	now = ktime_get();
-
-	wd_data->last_hw_keepalive = ktime_sub(now, ms_to_ktime(last_ping_ms));
-
-	if (watchdog_hw_running(wdd) && handle_boot_enabled)
-		return __watchdog_ping(wdd);
-
-	return 0;
-}
-EXPORT_SYMBOL_GPL(watchdog_set_last_hw_keepalive);
 
 #ifdef CONFIG_AVM_WATCHDOG_SHIM_SUPPORT
 int avm_watchdog_start(struct watchdog_device *wdd)
@@ -1234,12 +1103,12 @@ int __init watchdog_dev_init(void)
 {
 	int err;
 
-	watchdog_kworker = kthread_create_worker(0, "watchdogd");
-	if (IS_ERR(watchdog_kworker)) {
-		pr_err("Failed to create watchdog kworker\n");
-		return PTR_ERR(watchdog_kworker);
+	watchdog_wq = alloc_workqueue("watchdogd",
+				      WQ_HIGHPRI | WQ_MEM_RECLAIM, 0);
+	if (!watchdog_wq) {
+		pr_err("Failed to create watchdog workqueue\n");
+		return -ENOMEM;
 	}
-	sched_set_fifo(watchdog_kworker->task);
 
 	if (IS_ENABLED(CONFIG_AVM_WATCHDOG))
 		return 0;
@@ -1261,7 +1130,7 @@ int __init watchdog_dev_init(void)
 err_alloc:
 	class_unregister(&watchdog_class);
 err_register:
-	kthread_destroy_worker(watchdog_kworker);
+	destroy_workqueue(watchdog_wq);
 	return err;
 }
 
@@ -1275,62 +1144,5 @@ void __exit watchdog_dev_exit(void)
 {
 	unregister_chrdev_region(watchdog_devt, MAX_DOGS);
 	class_unregister(&watchdog_class);
-	kthread_destroy_worker(watchdog_kworker);
+	destroy_workqueue(watchdog_wq);
 }
-
-int watchdog_dev_suspend(struct watchdog_device *wdd)
-{
-	struct watchdog_core_data *wd_data = wdd->wd_data;
-	int ret = 0;
-
-	if (!wdd->wd_data)
-		return -ENODEV;
-
-	/* ping for the last time before suspend */
-	mutex_lock(&wd_data->lock);
-	if (watchdog_worker_should_ping(wd_data))
-		ret = __watchdog_ping(wd_data->wdd);
-	mutex_unlock(&wd_data->lock);
-
-	if (ret)
-		return ret;
-
-	/*
-	 * make sure that watchdog worker will not kick in when the wdog is
-	 * suspended
-	 */
-	hrtimer_cancel(&wd_data->timer);
-	kthread_cancel_work_sync(&wd_data->work);
-
-	return 0;
-}
-
-int watchdog_dev_resume(struct watchdog_device *wdd)
-{
-	struct watchdog_core_data *wd_data = wdd->wd_data;
-	int ret = 0;
-
-	if (!wdd->wd_data)
-		return -ENODEV;
-
-	/*
-	 * __watchdog_ping will also retrigger hrtimer and therefore restore the
-	 * ping worker if needed.
-	 */
-	mutex_lock(&wd_data->lock);
-	if (watchdog_worker_should_ping(wd_data))
-		ret = __watchdog_ping(wd_data->wdd);
-	mutex_unlock(&wd_data->lock);
-
-	return ret;
-}
-
-module_param(handle_boot_enabled, bool, 0444);
-MODULE_PARM_DESC(handle_boot_enabled,
-	"Watchdog core auto-updates boot enabled watchdogs before userspace takes over (default="
-	__MODULE_STRING(IS_ENABLED(CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED)) ")");
-
-module_param(open_timeout, uint, 0644);
-MODULE_PARM_DESC(open_timeout,
-	"Maximum time (in seconds, 0 means infinity) for userspace to take over a running watchdog (default="
-	__MODULE_STRING(CONFIG_WATCHDOG_OPEN_TIMEOUT) ")");

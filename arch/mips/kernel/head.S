@@ -35,8 +35,11 @@
 	.macro	setup_c0_status set clr
 	.set	push
 	mfc0	t0, CP0_STATUS
-	or	t0, ST0_KERNEL_CUMASK|\set|0x1f|\clr
+	or	t0, ST0_CU0|\set|0x1f|\clr
 	xor	t0, 0x1f|\clr
+#ifdef CONFIG_CPU_HAS_DSP_ASE
+	or      t0, ST0_MX
+#endif
 	mtc0	t0, CP0_STATUS
 	.set	noreorder
 	sll	zero,3				# ehb
@@ -47,7 +50,11 @@
 #ifdef CONFIG_64BIT
 	setup_c0_status ST0_KX 0
 #else
+#ifdef CONFIG_CPU_HAS_DSP_ASE
+	setup_c0_status ST0_MX 0
+#else
 	setup_c0_status 0 0
+#endif
 #endif
 	.endm
 
@@ -77,12 +84,26 @@ EXPORT(_stext)
 	 */
 FEXPORT(__kernel_entry)
 	j	kernel_entry
-#endif /* CONFIG_BOOT_RAW */
+#endif
+
+#ifdef CONFIG_IMAGE_CMDLINE_HACK
+	.ascii	"CMDLINE:"
+EXPORT(__image_cmdline)
+	.fill	0x400
+#endif /* CONFIG_IMAGE_CMDLINE_HACK */
 
 	__REF
 
 NESTED(kernel_entry, 16, sp)			# kernel entry point
+#ifdef CONFIG_AVM_FW_INFO_EMBED
+	b   9f
+	nop
 
+	.word	__avm_kernel_config_start
+
+
+9:
+#endif
 	kernel_entry_setup			# cpu specific setup
 
 	setup_c0_status_pri
@@ -93,6 +114,25 @@ NESTED(kernel_entry, 16, sp)			# kernel entry point
 	jr	t0
 0:
 
+#ifdef CONFIG_USE_OF
+#ifdef CONFIG_MIPS_RAW_APPENDED_DTB
+	PTR_LA		t2, __appended_dtb
+
+#ifdef CONFIG_CPU_BIG_ENDIAN
+	li		t1, 0xd00dfeed
+#else
+	li		t1, 0xedfe0dd0
+#endif
+	lw		t0, (t2)
+	beq		t0, t1, dtb_found
+#endif
+	li		t1, -2
+	move		t2, a1
+	beq		a0, t1, dtb_found
+
+	li		t2, 0
+dtb_found:
+#endif
 	PTR_LA		t0, __bss_start		# clear .bss
 	LONG_S		zero, (t0)
 	PTR_LA		t1, __bss_stop - LONGSIZE
@@ -106,10 +146,11 @@ NESTED(kernel_entry, 16, sp)			# kernel entry point
 	LONG_S		a2, fw_arg2
 	LONG_S		a3, fw_arg3
 
-	MTC0		zero, CP0_CONTEXT	# clear context register
-#ifdef CONFIG_64BIT
-	MTC0		zero, CP0_XCONTEXT
+#ifdef CONFIG_USE_OF
+	LONG_S		t2, fw_passed_dtb
 #endif
+
+	MTC0		zero, CP0_CONTEXT	# clear context register
 	PTR_LA		$28, init_thread_union
 	/* Set the SP after an empty pt_regs.  */
 	PTR_LI		sp, _THREAD_SIZE - 32 - PT_SIZE
@@ -136,9 +177,9 @@ NESTED(kernel_entry, 16, sp)			# kernel entry point
 	 * newly sync'd icache.
 	 */
 	jr.hb		v0
-#else  /* !CONFIG_RELOCATABLE */
+#else
 	j		start_kernel
-#endif /* !CONFIG_RELOCATABLE */
+#endif
 	END(kernel_entry)
 
 #ifdef CONFIG_SMP
@@ -146,9 +187,18 @@ NESTED(kernel_entry, 16, sp)			# kernel entry point
  * SMP slave cpus entry point.	Board specific code for bootstrap calls this
  * function after setting up the stack and gp registers.
  */
+.global smp_bootstrap_end
+
 NESTED(smp_bootstrap, 16, sp)
 	smp_slave_setup
 	setup_c0_status_sec
-	j	start_secondary
-	END(smp_bootstrap)
+#ifdef CONFIG_EVA
+	PTR_LA  t9, start_secondary
+	jr      t9
+	.align  8
+#else
+	j       start_secondary
+#endif /* CONFIG_EVA */
+        END(smp_bootstrap)
+smp_bootstrap_end:
 #endif /* CONFIG_SMP */

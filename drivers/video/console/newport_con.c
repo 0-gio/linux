@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * newport_con.c: Abscon for newport hardware
  * 
@@ -22,8 +21,9 @@
 #include <linux/slab.h>
 
 #include <asm/io.h>
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 #include <asm/page.h>
+#include <asm/pgtable.h>
 #include <asm/gio_device.h>
 
 #include <video/newport.h>
@@ -125,8 +125,6 @@ static const struct linux_logo *newport_show_logo(void)
 		npregs->go.hostrw0 = *data++ << 24;
 
 	return logo;
-#else
-	return NULL;
 #endif /* CONFIG_LOGO_SGI_CLUT224 */
 }
 
@@ -358,12 +356,12 @@ static void newport_clear(struct vc_data *vc, int sy, int sx, int height,
 
 	if (ystart < yend) {
 		newport_clear_screen(sx << 3, ystart, xend, yend,
-				     (vc->state.color & 0xf0) >> 4);
+				     (vc->vc_color & 0xf0) >> 4);
 	} else {
 		newport_clear_screen(sx << 3, ystart, xend, 1023,
-				     (vc->state.color & 0xf0) >> 4);
+				     (vc->vc_color & 0xf0) >> 4);
 		newport_clear_screen(sx << 3, 0, xend, yend,
-				     (vc->state.color & 0xf0) >> 4);
+				     (vc->vc_color & 0xf0) >> 4);
 	}
 }
 
@@ -574,8 +572,8 @@ static int newport_font_set(struct vc_data *vc, struct console_font *font, unsig
 	return newport_set_font(vc->vc_num, font);
 }
 
-static bool newport_scroll(struct vc_data *vc, unsigned int t, unsigned int b,
-		enum con_scroll dir, unsigned int lines)
+static int newport_scroll(struct vc_data *vc, int t, int b, int dir,
+			  int lines)
 {
 	int count, x, y;
 	unsigned short *s, *d;
@@ -588,14 +586,14 @@ static bool newport_scroll(struct vc_data *vc, unsigned int t, unsigned int b,
 			topscan = (topscan + (lines << 4)) & 0x3ff;
 			newport_clear_lines(vc->vc_rows - lines,
 					    vc->vc_rows - 1,
-					    (vc->state.color & 0xf0) >> 4);
+					    (vc->vc_color & 0xf0) >> 4);
 		} else {
 			topscan = (topscan + (-lines << 4)) & 0x3ff;
 			newport_clear_lines(0, lines - 1,
-					    (vc->state.color & 0xf0) >> 4);
+					    (vc->vc_color & 0xf0) >> 4);
 		}
 		npregs->cset.topscan = (topscan - 1) & 0x3ff;
-		return false;
+		return 0;
 	}
 
 	count = (b - t - lines) * vc->vc_cols;
@@ -670,10 +668,15 @@ static bool newport_scroll(struct vc_data *vc, unsigned int t, unsigned int b,
 			}
 		}
 	}
-	return true;
+	return 1;
 }
 
-static void newport_save_screen(struct vc_data *vc) { }
+static int newport_dummy(struct vc_data *c)
+{
+	return 0;
+}
+
+#define DUMMY (void *) newport_dummy
 
 const struct consw newport_con = {
 	.owner		  = THIS_MODULE,
@@ -689,7 +692,8 @@ const struct consw newport_con = {
 	.con_blank	  = newport_blank,
 	.con_font_set	  = newport_font_set,
 	.con_font_default = newport_font_default,
-	.con_save_screen  = newport_save_screen
+	.con_set_origin	  = DUMMY,
+	.con_save_screen  = DUMMY
 };
 
 static int newport_probe(struct gio_device *dev,
@@ -740,6 +744,18 @@ static struct gio_driver newport_driver = {
 	.probe = newport_probe,
 	.remove = newport_remove,
 };
-module_driver(newport_driver, gio_register_driver, gio_unregister_driver);
+
+int __init newport_console_init(void)
+{
+	return gio_register_driver(&newport_driver);
+}
+
+void __exit newport_console_exit(void)
+{
+	gio_unregister_driver(&newport_driver);
+}
+
+module_init(newport_console_init);
+module_exit(newport_console_exit);
 
 MODULE_LICENSE("GPL");

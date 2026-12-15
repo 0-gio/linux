@@ -1,10 +1,7 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef __ASM_TRAPS_H
 #define __ASM_TRAPS_H
 
-#define PARISC_ITLB_TRAP	6 /* defined by architecture. Do not change. */
-
-#if !defined(__ASSEMBLY__)
+#ifdef __KERNEL__
 struct pt_regs;
 
 /* traps.c */
@@ -17,7 +14,6 @@ void die_if_kernel(char *str, struct pt_regs *regs, long err);
 const char *trap_name(unsigned long code);
 void do_page_fault(struct pt_regs *regs, unsigned long code,
 		unsigned long address);
-int handle_nadtlb_fault(struct pt_regs *regs);
 #endif
 
 #endif

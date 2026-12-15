@@ -1,10 +1,14 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *	Ioctl handler
  *	Linux ethernet bridge
  *
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
+ *
+ *	This program is free software; you can redistribute it and/or
+ *	modify it under the terms of the GNU General Public License
+ *	as published by the Free Software Foundation; either version
+ *	2 of the License, or (at your option) any later version.
  */
 
 #include <linux/capability.h>
@@ -14,7 +18,7 @@
 #include <linux/slab.h>
 #include <linux/times.h>
 #include <net/net_namespace.h>
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 #include "br_private.h"
 
 static int get_bridge_ifindices(struct net *net, int *indices, int num)
@@ -71,8 +75,7 @@ static int get_fdb_entries(struct net_bridge *br, void __user *userbuf,
 
 	num = br_fdb_fillbuf(br, buf, maxnum, offset);
 	if (num > 0) {
-		if (copy_to_user(userbuf, buf,
-				 array_size(num, sizeof(struct __fdb_entry))))
+		if (copy_to_user(userbuf, buf, num*sizeof(struct __fdb_entry)))
 			num = -EFAULT;
 	}
 	kfree(buf);
@@ -95,13 +98,14 @@ static int add_del_if(struct net_bridge *br, int ifindex, int isadd)
 		return -EINVAL;
 
 	if (isadd)
-		ret = br_add_if(br, dev, NULL);
+		ret = br_add_if(br, dev);
 	else
 		ret = br_del_if(br, dev);
 
 	return ret;
 }
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
+
+#ifdef CONFIG_MCAST_SNOOPING
 
 /* Set router port ioctl request */
 static int mcast_snoop_set_router_port(struct net_bridge *br, struct ifreq *rq)
@@ -128,10 +132,14 @@ static int mcast_snoop_set_router_port(struct net_bridge *br, struct ifreq *rq)
 
 	if (rp.type == IPV4) {
 		port->igmp_router_port = 1;
-		mod_timer(&port->igmp_router_timer, jiffies + rp.expires * HZ);
+		if (rp.expires) {
+			mod_timer(&port->igmp_router_timer, jiffies + rp.expires * HZ);
+		}
 	} else if (rp.type == IPV6) {
 		port->mld_router_port = 1;
-		mod_timer(&port->mld_router_timer, jiffies + rp.expires * HZ);
+		if (rp.expires) {
+			mod_timer(&port->mld_router_timer, jiffies + rp.expires * HZ);
+		}
 	} else {
 		dev_put(dev);
 		return -EINVAL;
@@ -164,7 +172,7 @@ static int add_del_mg_entry(struct net_bridge *br, struct ifreq *rq, int isadd)
 
 	/* allocate buffer large enough to accommodate the src list also */
 	buf = kmalloc(sizeof(struct br_grp_rec) + nsrc * sizeof(ipaddr_t), GFP_KERNEL);
-	if(buf == NULL)
+	if (buf == NULL)
 		return -ENOMEM;
 
 	/* Step 2. now copy the entire record */
@@ -198,54 +206,22 @@ static int add_del_mg_entry(struct net_bridge *br, struct ifreq *rq, int isadd)
 	kfree(buf);
 	return ret;
 }
-
-/* Enable / Disable multicast snooping for particular bridge only */
-static int snooping_for_br_enable(struct net_bridge *br, struct ifreq *rq)
-{
-	bool   br_snooping_enabled;
-
-	if (!capable(CAP_NET_ADMIN))
-		return -EPERM;
-
-	if (copy_from_user((void *) &br_snooping_enabled, rq->ifr_data, sizeof(bool)))
-		return -EFAULT;
-
-	br->this_br_snooping_enabled = br_snooping_enabled;
-	return 0;
-}
-#endif /* CONFIG_LTQ_MCAST_SNOOPING */
+#endif /* CONFIG_MCAST_SNOOPING */
 
 /*
  * Legacy ioctl's through SIOCDEVPRIVATE
- * This interface is deprecated because it was too difficult
+ * This interface is deprecated because it was too difficult to
  * to do the translation for 32/64bit ioctl compatibility.
  */
-int br_dev_siocdevprivate(struct net_device *dev, struct ifreq *rq, void __user *data, int cmd)
+static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 {
 	struct net_bridge *br = netdev_priv(dev);
 	struct net_bridge_port *p = NULL;
 	unsigned long args[4];
-	void __user *argp;
 	int ret = -EOPNOTSUPP;
 
-	if (in_compat_syscall()) {
-		unsigned int cargs[4];
-
-		if (copy_from_user(cargs, data, sizeof(cargs)))
-			return -EFAULT;
-
-		args[0] = cargs[0];
-		args[1] = cargs[1];
-		args[2] = cargs[2];
-		args[3] = cargs[3];
-
-		argp = compat_ptr(args[1]);
-	} else {
-		if (copy_from_user(args, data, sizeof(args)))
-			return -EFAULT;
-
-		argp = (void __user *)args[1];
-	}
+	if (copy_from_user(args, rq->ifr_data, sizeof(args)))
+		return -EFAULT;
 
 	switch (args[0]) {
 	case BRCTL_ADD_IF:
@@ -276,7 +252,7 @@ int br_dev_siocdevprivate(struct net_device *dev, struct ifreq *rq, void __user 
 		b.hello_timer_value = br_timer_value(&br->hello_timer);
 		b.tcn_timer_value = br_timer_value(&br->tcn_timer);
 		b.topology_change_timer_value = br_timer_value(&br->topology_change_timer);
-		b.gc_timer_value = br_timer_value(&br->gc_work.timer);
+		b.gc_timer_value = br_timer_value(&br->gc_timer);
 		rcu_read_unlock();
 
 		if (copy_to_user((void __user *)args[1], &b, sizeof(b)))
@@ -302,7 +278,7 @@ int br_dev_siocdevprivate(struct net_device *dev, struct ifreq *rq, void __user 
 			return -ENOMEM;
 
 		get_port_ifindices(br, indices, num);
-		if (copy_to_user(argp, indices, array_size(num, sizeof(int))))
+		if (copy_to_user((void __user *)args[1], indices, num*sizeof(int)))
 			num =  -EFAULT;
 		kfree(indices);
 		return num;
@@ -363,7 +339,7 @@ int br_dev_siocdevprivate(struct net_device *dev, struct ifreq *rq, void __user 
 
 		rcu_read_unlock();
 
-		if (copy_to_user(argp, &p, sizeof(p)))
+		if (copy_to_user((void __user *)args[1], &p, sizeof(p)))
 			return -EFAULT;
 
 		return 0;
@@ -373,7 +349,8 @@ int br_dev_siocdevprivate(struct net_device *dev, struct ifreq *rq, void __user 
 		if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
 			return -EPERM;
 
-		ret = br_stp_set_enabled(br, args[1], NULL);
+		br_stp_set_enabled(br, args[1]);
+		ret = 0;
 		break;
 
 	case BRCTL_SET_BRIDGE_PRIORITY:
@@ -413,12 +390,13 @@ int br_dev_siocdevprivate(struct net_device *dev, struct ifreq *rq, void __user 
 	}
 
 	case BRCTL_GET_FDB_ENTRIES:
-		return get_fdb_entries(br, argp, args[2], args[3]);
+		return get_fdb_entries(br, (void __user *)args[1],
+				       args[2], args[3]);
 	}
 
 	if (!ret) {
 		if (p)
-			br_ifinfo_notify(RTM_NEWLINK, NULL, p);
+			br_ifinfo_notify(RTM_NEWLINK, p);
 		else
 			netdev_state_change(br->dev);
 	}
@@ -450,8 +428,7 @@ static int old_deviceless(struct net *net, void __user *uarg)
 
 		args[2] = get_bridge_ifindices(net, indices, args[2]);
 
-		ret = copy_to_user((void __user *)args[1], indices,
-				   array_size(args[2], sizeof(int)))
+		ret = copy_to_user((void __user *)args[1], indices, args[2]*sizeof(int))
 			? -EFAULT : args[2];
 
 		kfree(indices);
@@ -481,59 +458,54 @@ static int old_deviceless(struct net *net, void __user *uarg)
 	return -EOPNOTSUPP;
 }
 
-int br_ioctl_stub(struct net *net, struct net_bridge *br, unsigned int cmd,
-		  struct ifreq *ifr, void __user *uarg)
+int br_ioctl_deviceless_stub(struct net *net, unsigned int cmd, void __user *uarg)
 {
-	int ret = -EOPNOTSUPP;
-
-	rtnl_lock();
-
 	switch (cmd) {
 	case SIOCGIFBR:
 	case SIOCSIFBR:
-		ret = old_deviceless(net, uarg);
-		break;
+		return old_deviceless(net, uarg);
+
 	case SIOCBRADDBR:
 	case SIOCBRDELBR:
 	{
 		char buf[IFNAMSIZ];
 
-		if (!ns_capable(net->user_ns, CAP_NET_ADMIN)) {
-			ret = -EPERM;
-			break;
-		}
+		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
+			return -EPERM;
 
-		if (copy_from_user(buf, uarg, IFNAMSIZ)) {
-			ret = -EFAULT;
-			break;
-		}
+		if (copy_from_user(buf, uarg, IFNAMSIZ))
+			return -EFAULT;
 
 		buf[IFNAMSIZ-1] = 0;
 		if (cmd == SIOCBRADDBR)
-			ret = br_add_bridge(net, buf);
-		else
-			ret = br_del_bridge(net, buf);
+			return br_add_bridge(net, buf);
+
+		return br_del_bridge(net, buf);
 	}
-		break;
+	}
+	return -EOPNOTSUPP;
+}
+
+int br_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
+{
+	struct net_bridge *br = netdev_priv(dev);
+
+	switch (cmd) {
+	case SIOCDEVPRIVATE:
+		return old_dev_ioctl(dev, rq, cmd);
+
 	case SIOCBRADDIF:
 	case SIOCBRDELIF:
-		ret = add_del_if(br, ifr->ifr_ifindex, cmd == SIOCBRADDIF);
-		break;
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
+		return add_del_if(br, rq->ifr_ifindex, cmd == SIOCBRADDIF);
+#ifdef CONFIG_MCAST_SNOOPING
 	case SIOCBRADDMGREC:
 	case SIOCBRDELMGREC:
-		ret = add_del_mg_entry(br, rq, cmd == SIOCBRADDMGREC);
-		break;
+		return add_del_mg_entry(br, rq, cmd == SIOCBRADDMGREC);
 	case SIOCBRSETROUTERPORT:
-		ret = mcast_snoop_set_router_port(br, rq);
-		break;
-	case SIOCBRENABLESNOOPING:
-		return snooping_for_br_enable(br, rq);
-
-#endif /* CONFIG_LTQ_MCAST_SNOOPING */
+		return mcast_snoop_set_router_port(br, rq);
+#endif /* CONFIG_MCAST_SNOOPING */
 	}
 
-	rtnl_unlock();
-
-	return ret;
+	br_debug(br, "Bridge does not support ioctl 0x%x\n", cmd);
+	return -EOPNOTSUPP;
 }

@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * IOMMU API for s390 PCI devices
  *
@@ -9,6 +8,7 @@
 #include <linux/pci.h>
 #include <linux/iommu.h>
 #include <linux/iommu-helper.h>
+#include <linux/pci.h>
 #include <linux/sizes.h>
 #include <asm/pci_dma.h>
 
@@ -18,8 +18,6 @@
  * support so far).
  */
 #define S390_IOMMU_PGSIZES	(~0xFFFUL)
-
-static const struct iommu_ops s390_iommu_ops;
 
 struct s390_domain {
 	struct iommu_domain	domain;
@@ -87,10 +85,10 @@ static int s390_iommu_attach_device(struct iommu_domain *domain,
 				    struct device *dev)
 {
 	struct s390_domain *s390_domain = to_s390_domain(domain);
-	struct zpci_dev *zdev = to_zpci_dev(dev);
+	struct zpci_dev *zdev = to_pci_dev(dev)->sysdata;
 	struct s390_domain_device *domain_device;
 	unsigned long flags;
-	int cc, rc;
+	int rc;
 
 	if (!zdev)
 		return -ENODEV;
@@ -99,21 +97,14 @@ static int s390_iommu_attach_device(struct iommu_domain *domain,
 	if (!domain_device)
 		return -ENOMEM;
 
-	if (zdev->dma_table) {
-		cc = zpci_dma_exit_device(zdev);
-		if (cc) {
-			rc = -EIO;
-			goto out_free;
-		}
-	}
+	if (zdev->dma_table)
+		zpci_dma_exit_device(zdev);
 
 	zdev->dma_table = s390_domain->dma_table;
-	cc = zpci_register_ioat(zdev, 0, zdev->start_dma, zdev->end_dma,
+	rc = zpci_register_ioat(zdev, 0, zdev->start_dma, zdev->end_dma,
 				(u64) zdev->dma_table);
-	if (cc) {
-		rc = -EIO;
+	if (rc)
 		goto out_restore;
-	}
 
 	spin_lock_irqsave(&s390_domain->list_lock, flags);
 	/* First device defines the DMA range limits */
@@ -137,7 +128,6 @@ static int s390_iommu_attach_device(struct iommu_domain *domain,
 
 out_restore:
 	zpci_dma_init_device(zdev);
-out_free:
 	kfree(domain_device);
 
 	return rc;
@@ -147,7 +137,7 @@ static void s390_iommu_detach_device(struct iommu_domain *domain,
 				     struct device *dev)
 {
 	struct s390_domain *s390_domain = to_s390_domain(domain);
-	struct zpci_dev *zdev = to_zpci_dev(dev);
+	struct zpci_dev *zdev = to_pci_dev(dev)->sysdata;
 	struct s390_domain_device *domain_device, *tmp;
 	unsigned long flags;
 	int found = 0;
@@ -174,16 +164,27 @@ static void s390_iommu_detach_device(struct iommu_domain *domain,
 	}
 }
 
-static struct iommu_device *s390_iommu_probe_device(struct device *dev)
+static int s390_iommu_add_device(struct device *dev)
 {
-	struct zpci_dev *zdev = to_zpci_dev(dev);
+	struct iommu_group *group;
+	int rc;
 
-	return &zdev->iommu_dev;
+	group = iommu_group_get(dev);
+	if (!group) {
+		group = iommu_group_alloc();
+		if (IS_ERR(group))
+			return PTR_ERR(group);
+	}
+
+	rc = iommu_group_add_device(group, dev);
+	iommu_group_put(group);
+
+	return rc;
 }
 
-static void s390_iommu_release_device(struct device *dev)
+static void s390_iommu_remove_device(struct device *dev)
 {
-	struct zpci_dev *zdev = to_zpci_dev(dev);
+	struct zpci_dev *zdev = to_pci_dev(dev)->sysdata;
 	struct iommu_domain *domain;
 
 	/*
@@ -192,7 +193,7 @@ static void s390_iommu_release_device(struct device *dev)
 	 * to vfio-pci and completing the VFIO_SET_IOMMU ioctl (which triggers
 	 * the attach_dev), removing the device via
 	 * "echo 1 > /sys/bus/pci/devices/.../remove" won't trigger detach_dev,
-	 * only release_device will be called via the BUS_NOTIFY_REMOVED_DEVICE
+	 * only remove_device will be called via the BUS_NOTIFY_REMOVED_DEVICE
 	 * notifier.
 	 *
 	 * So let's call detach_dev from here if it hasn't been called before.
@@ -202,6 +203,8 @@ static void s390_iommu_release_device(struct device *dev)
 		if (domain)
 			s390_iommu_detach_device(domain, dev);
 	}
+
+	iommu_group_remove_device(dev);
 }
 
 static int s390_iommu_update_trans(struct s390_domain *s390_domain,
@@ -263,7 +266,7 @@ undo_cpu_trans:
 }
 
 static int s390_iommu_map(struct iommu_domain *domain, unsigned long iova,
-			  phys_addr_t paddr, size_t size, int prot, gfp_t gfp)
+			  phys_addr_t paddr, size_t size, int prot)
 {
 	struct s390_domain *s390_domain = to_s390_domain(domain);
 	int flags = ZPCI_PTE_VALID, rc = 0;
@@ -312,8 +315,7 @@ static phys_addr_t s390_iommu_iova_to_phys(struct iommu_domain *domain,
 }
 
 static size_t s390_iommu_unmap(struct iommu_domain *domain,
-			       unsigned long iova, size_t size,
-			       struct iommu_iotlb_gather *gather)
+			       unsigned long iova, size_t size)
 {
 	struct s390_domain *s390_domain = to_s390_domain(domain);
 	int flags = ZPCI_PTE_INVALID;
@@ -332,35 +334,7 @@ static size_t s390_iommu_unmap(struct iommu_domain *domain,
 	return size;
 }
 
-int zpci_init_iommu(struct zpci_dev *zdev)
-{
-	int rc = 0;
-
-	rc = iommu_device_sysfs_add(&zdev->iommu_dev, NULL, NULL,
-				    "s390-iommu.%08x", zdev->fid);
-	if (rc)
-		goto out_err;
-
-	rc = iommu_device_register(&zdev->iommu_dev, &s390_iommu_ops, NULL);
-	if (rc)
-		goto out_sysfs;
-
-	return 0;
-
-out_sysfs:
-	iommu_device_sysfs_remove(&zdev->iommu_dev);
-
-out_err:
-	return rc;
-}
-
-void zpci_destroy_iommu(struct zpci_dev *zdev)
-{
-	iommu_device_unregister(&zdev->iommu_dev);
-	iommu_device_sysfs_remove(&zdev->iommu_dev);
-}
-
-static const struct iommu_ops s390_iommu_ops = {
+static struct iommu_ops s390_iommu_ops = {
 	.capable = s390_iommu_capable,
 	.domain_alloc = s390_domain_alloc,
 	.domain_free = s390_domain_free,
@@ -369,9 +343,8 @@ static const struct iommu_ops s390_iommu_ops = {
 	.map = s390_iommu_map,
 	.unmap = s390_iommu_unmap,
 	.iova_to_phys = s390_iommu_iova_to_phys,
-	.probe_device = s390_iommu_probe_device,
-	.release_device = s390_iommu_release_device,
-	.device_group = generic_device_group,
+	.add_device = s390_iommu_add_device,
+	.remove_device = s390_iommu_remove_device,
 	.pgsize_bitmap = S390_IOMMU_PGSIZES,
 };
 

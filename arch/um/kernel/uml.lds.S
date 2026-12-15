@@ -1,5 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0 */
-#include <asm/vmlinux.lds.h>
+#include <asm-generic/vmlinux.lds.h>
 #include <asm/page.h>
 
 OUTPUT_FORMAT(ELF_FORMAT)
@@ -25,10 +24,10 @@ SECTIONS
   __binary_start = START;
 
   . = START + SIZEOF_HEADERS;
-  . = ALIGN(PAGE_SIZE);
 
   _text = .;
   INIT_TEXT_SECTION(0)
+  . = ALIGN(PAGE_SIZE);
 
   .text      :
   {
@@ -37,8 +36,6 @@ SECTIONS
     SCHED_TEXT
     CPUIDLE_TEXT
     LOCK_TEXT
-    IRQENTRY_TEXT
-    SOFTIRQENTRY_TEXT
     *(.fixup)
     /* .gnu.warning sections are handled specially by elf32.em.  */
     *(.gnu.warning)
@@ -114,8 +111,8 @@ SECTIONS
   PROVIDE (end = .);
 
   STABS_DEBUG
+
   DWARF_DEBUG
-  ELF_DETAILS
 
   DISCARDS
 }

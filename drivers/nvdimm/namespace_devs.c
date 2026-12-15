@@ -1,16 +1,23 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright(c) 2013-2015 Intel Corporation. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of version 2 of the GNU General Public License as
+ * published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
  */
 #include <linux/module.h>
 #include <linux/device.h>
 #include <linux/sort.h>
 #include <linux/slab.h>
+#include <linux/pmem.h>
 #include <linux/list.h>
 #include <linux/nd.h>
 #include "nd-core.h"
-#include "pmem.h"
-#include "pfn.h"
 #include "nd.h"
 
 static void namespace_io_release(struct device *dev)
@@ -45,9 +52,35 @@ static void namespace_blk_release(struct device *dev)
 	kfree(nsblk);
 }
 
-static bool is_namespace_pmem(const struct device *dev);
-static bool is_namespace_blk(const struct device *dev);
-static bool is_namespace_io(const struct device *dev);
+static struct device_type namespace_io_device_type = {
+	.name = "nd_namespace_io",
+	.release = namespace_io_release,
+};
+
+static struct device_type namespace_pmem_device_type = {
+	.name = "nd_namespace_pmem",
+	.release = namespace_pmem_release,
+};
+
+static struct device_type namespace_blk_device_type = {
+	.name = "nd_namespace_blk",
+	.release = namespace_blk_release,
+};
+
+static bool is_namespace_pmem(const struct device *dev)
+{
+	return dev ? dev->type == &namespace_pmem_device_type : false;
+}
+
+static bool is_namespace_blk(const struct device *dev)
+{
+	return dev ? dev->type == &namespace_blk_device_type : false;
+}
+
+static bool is_namespace_io(const struct device *dev)
+{
+	return dev ? dev->type == &namespace_io_device_type : false;
+}
 
 static int is_uuid_busy(struct device *dev, void *data)
 {
@@ -79,7 +112,7 @@ static int is_uuid_busy(struct device *dev, void *data)
 
 static int is_namespace_uuid_busy(struct device *dev, void *data)
 {
-	if (is_nd_region(dev))
+	if (is_nd_pmem(dev) || is_nd_blk(dev))
 		return device_for_each_child(dev, data, is_uuid_busy);
 	return 0;
 }
@@ -126,32 +159,13 @@ bool pmem_should_map_pages(struct device *dev)
 				IORES_DESC_NONE) == REGION_MIXED)
 		return false;
 
+#ifdef ARCH_MEMREMAP_PMEM
 	return ARCH_MEMREMAP_PMEM == MEMREMAP_WB;
+#else
+	return false;
+#endif
 }
 EXPORT_SYMBOL(pmem_should_map_pages);
-
-unsigned int pmem_sector_size(struct nd_namespace_common *ndns)
-{
-	if (is_namespace_pmem(&ndns->dev)) {
-		struct nd_namespace_pmem *nspm;
-
-		nspm = to_nd_namespace_pmem(&ndns->dev);
-		if (nspm->lbasize == 0 || nspm->lbasize == 512)
-			/* default */;
-		else if (nspm->lbasize == 4096)
-			return 4096;
-		else
-			dev_WARN(&ndns->dev, "unsupported sector size: %ld\n",
-					nspm->lbasize);
-	}
-
-	/*
-	 * There is no namespace label (is_namespace_io()), or the label
-	 * indicates the default sector size.
-	 */
-	return 512;
-}
-EXPORT_SYMBOL(pmem_sector_size);
 
 const char *nvdimm_namespace_disk_name(struct nd_namespace_common *ndns,
 		char *name)
@@ -241,10 +255,11 @@ static ssize_t __alt_name_store(struct device *dev, const char *buf,
 	if (dev->driver || to_ndns(dev)->claim)
 		return -EBUSY;
 
-	input = kstrndup(buf, len, GFP_KERNEL);
+	input = kmemdup(buf, len + 1, GFP_KERNEL);
 	if (!input)
 		return -ENOMEM;
 
+	input[len] = '\0';
 	pos = strim(input);
 	if (strlen(pos) + 1 > NSLABEL_NAME_LEN) {
 		rc = -EINVAL;
@@ -385,15 +400,15 @@ static ssize_t alt_name_store(struct device *dev,
 	struct nd_region *nd_region = to_nd_region(dev->parent);
 	ssize_t rc;
 
-	nd_device_lock(dev);
+	device_lock(dev);
 	nvdimm_bus_lock(dev);
 	wait_nvdimm_bus_probe_idle(dev);
 	rc = __alt_name_store(dev, buf, len);
 	if (rc >= 0)
 		rc = nd_namespace_label_update(nd_region, dev);
-	dev_dbg(dev, "%s(%zd)\n", rc < 0 ? "fail " : "", rc);
+	dev_dbg(dev, "%s: %s(%zd)\n", __func__, rc < 0 ? "fail " : "", rc);
 	nvdimm_bus_unlock(dev);
-	nd_device_unlock(dev);
+	device_unlock(dev);
 
 	return rc < 0 ? rc : len;
 }
@@ -542,11 +557,6 @@ static void space_valid(struct nd_region *nd_region, struct nvdimm_drvdata *ndd,
 {
 	bool is_reserve = strcmp(label_id->id, "pmem-reserve") == 0;
 	bool is_pmem = strncmp(label_id->id, "pmem", 4) == 0;
-	unsigned long align;
-
-	align = nd_region->align / nd_region->ndr_mappings;
-	valid->start = ALIGN(valid->start, align);
-	valid->end = ALIGN_DOWN(valid->end + 1, align) - 1;
 
 	if (valid->start >= valid->end)
 		goto invalid;
@@ -774,14 +784,14 @@ static int merge_dpa(struct nd_region *nd_region,
 	return 0;
 }
 
-int __reserve_free_pmem(struct device *dev, void *data)
+static int __reserve_free_pmem(struct device *dev, void *data)
 {
 	struct nvdimm *nvdimm = data;
 	struct nd_region *nd_region;
 	struct nd_label_id label_id;
 	int i;
 
-	if (!is_memory(dev))
+	if (!is_nd_pmem(dev))
 		return 0;
 
 	nd_region = to_nd_region(dev);
@@ -811,7 +821,7 @@ int __reserve_free_pmem(struct device *dev, void *data)
 	return 0;
 }
 
-void release_free_pmem(struct nvdimm_bus *nvdimm_bus,
+static void release_free_pmem(struct nvdimm_bus *nvdimm_bus,
 		struct nd_mapping *nd_mapping)
 {
 	struct nvdimm_drvdata *ndd = to_ndd(nd_mapping);
@@ -982,14 +992,14 @@ static ssize_t __size_store(struct device *dev, unsigned long long val)
 	if (uuid_not_set(uuid, dev, __func__))
 		return -ENXIO;
 	if (nd_region->ndr_mappings == 0) {
-		dev_dbg(dev, "not associated with dimm(s)\n");
+		dev_dbg(dev, "%s: not associated with dimm(s)\n", __func__);
 		return -ENXIO;
 	}
 
-	div_u64_rem(val, nd_region->align, &remainder);
+	div_u64_rem(val, SZ_4K * nd_region->ndr_mappings, &remainder);
 	if (remainder) {
-		dev_dbg(dev, "%llu is not %ldK aligned\n", val,
-				nd_region->align / SZ_1K);
+		dev_dbg(dev, "%llu is not %dK aligned\n", val,
+				(SZ_4K * nd_region->ndr_mappings) / SZ_1K);
 		return -EINVAL;
 	}
 
@@ -1007,7 +1017,7 @@ static ssize_t __size_store(struct device *dev, unsigned long long val)
 
 		allocated += nvdimm_allocated_dpa(ndd, &label_id);
 	}
-	available = nd_region_allocatable_dpa(nd_region);
+	available = nd_region_available_dpa(nd_region);
 
 	if (val > available + allocated)
 		return -ENOSPC;
@@ -1057,7 +1067,7 @@ static ssize_t size_store(struct device *dev,
 	if (rc)
 		return rc;
 
-	nd_device_lock(dev);
+	device_lock(dev);
 	nvdimm_bus_lock(dev);
 	wait_nvdimm_bus_probe_idle(dev);
 	rc = __size_store(dev, val);
@@ -1080,10 +1090,11 @@ static ssize_t size_store(struct device *dev,
 		*uuid = NULL;
 	}
 
-	dev_dbg(dev, "%llx %s (%d)\n", val, rc < 0 ? "fail" : "success", rc);
+	dev_dbg(dev, "%s: %llx %s (%d)\n", __func__, val, rc < 0
+			? "fail" : "success", rc);
 
 	nvdimm_bus_unlock(dev);
-	nd_device_unlock(dev);
+	device_unlock(dev);
 
 	return rc < 0 ? rc : len;
 }
@@ -1119,33 +1130,13 @@ resource_size_t nvdimm_namespace_capacity(struct nd_namespace_common *ndns)
 }
 EXPORT_SYMBOL(nvdimm_namespace_capacity);
 
-bool nvdimm_namespace_locked(struct nd_namespace_common *ndns)
-{
-	int i;
-	bool locked = false;
-	struct device *dev = &ndns->dev;
-	struct nd_region *nd_region = to_nd_region(dev->parent);
-
-	for (i = 0; i < nd_region->ndr_mappings; i++) {
-		struct nd_mapping *nd_mapping = &nd_region->mapping[i];
-		struct nvdimm *nvdimm = nd_mapping->nvdimm;
-
-		if (test_bit(NDD_LOCKED, &nvdimm->flags)) {
-			dev_dbg(dev, "%s locked\n", nvdimm_name(nvdimm));
-			locked = true;
-		}
-	}
-	return locked;
-}
-EXPORT_SYMBOL(nvdimm_namespace_locked);
-
 static ssize_t size_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
 	return sprintf(buf, "%llu\n", (unsigned long long)
 			nvdimm_namespace_capacity(to_ndns(dev)));
 }
-static DEVICE_ATTR(size, 0444, size_show, size_store);
+static DEVICE_ATTR(size, S_IRUGO, size_show, size_store);
 
 static u8 *namespace_to_uuid(struct device *dev)
 {
@@ -1235,7 +1226,7 @@ static int namespace_update_uuid(struct nd_region *nd_region,
 			if (!nd_label)
 				continue;
 			nd_label_gen_id(&label_id, nd_label->uuid,
-					nsl_get_flags(ndd, nd_label));
+					__le32_to_cpu(nd_label->flags));
 			if (strcmp(old_label_id.id, label_id.id) == 0)
 				set_bit(ND_LABEL_REAP, &label_ent->flags);
 		}
@@ -1266,7 +1257,7 @@ static ssize_t uuid_store(struct device *dev,
 	} else
 		return -ENXIO;
 
-	nd_device_lock(dev);
+	device_lock(dev);
 	nvdimm_bus_lock(dev);
 	wait_nvdimm_bus_probe_idle(dev);
 	if (to_ndns(dev)->claim)
@@ -1279,10 +1270,10 @@ static ssize_t uuid_store(struct device *dev,
 		rc = nd_namespace_label_update(nd_region, dev);
 	else
 		kfree(uuid);
-	dev_dbg(dev, "result: %zd wrote: %s%s", rc, buf,
-			buf[len - 1] == '\n' ? "" : "\n");
+	dev_dbg(dev, "%s: result: %zd wrote: %s%s", __func__,
+			rc, buf, buf[len - 1] == '\n' ? "" : "\n");
 	nvdimm_bus_unlock(dev);
-	nd_device_unlock(dev);
+	device_unlock(dev);
 
 	return rc < 0 ? rc : len;
 }
@@ -1309,65 +1300,46 @@ static ssize_t resource_show(struct device *dev,
 		return -ENXIO;
 	return sprintf(buf, "%#llx\n", (unsigned long long) res->start);
 }
-static DEVICE_ATTR_ADMIN_RO(resource);
+static DEVICE_ATTR_RO(resource);
 
-static const unsigned long blk_lbasize_supported[] = { 512, 520, 528,
+static const unsigned long ns_lbasize_supported[] = { 512, 520, 528,
 	4096, 4104, 4160, 4224, 0 };
-
-static const unsigned long pmem_lbasize_supported[] = { 512, 4096, 0 };
 
 static ssize_t sector_size_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
-	if (is_namespace_blk(dev)) {
-		struct nd_namespace_blk *nsblk = to_nd_namespace_blk(dev);
+	struct nd_namespace_blk *nsblk = to_nd_namespace_blk(dev);
 
-		return nd_size_select_show(nsblk->lbasize,
-				blk_lbasize_supported, buf);
-	}
+	if (!is_namespace_blk(dev))
+		return -ENXIO;
 
-	if (is_namespace_pmem(dev)) {
-		struct nd_namespace_pmem *nspm = to_nd_namespace_pmem(dev);
-
-		return nd_size_select_show(nspm->lbasize,
-				pmem_lbasize_supported, buf);
-	}
-	return -ENXIO;
+	return nd_sector_size_show(nsblk->lbasize, ns_lbasize_supported, buf);
 }
 
 static ssize_t sector_size_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t len)
 {
+	struct nd_namespace_blk *nsblk = to_nd_namespace_blk(dev);
 	struct nd_region *nd_region = to_nd_region(dev->parent);
-	const unsigned long *supported;
-	unsigned long *lbasize;
 	ssize_t rc = 0;
 
-	if (is_namespace_blk(dev)) {
-		struct nd_namespace_blk *nsblk = to_nd_namespace_blk(dev);
-
-		lbasize = &nsblk->lbasize;
-		supported = blk_lbasize_supported;
-	} else if (is_namespace_pmem(dev)) {
-		struct nd_namespace_pmem *nspm = to_nd_namespace_pmem(dev);
-
-		lbasize = &nspm->lbasize;
-		supported = pmem_lbasize_supported;
-	} else
+	if (!is_namespace_blk(dev))
 		return -ENXIO;
 
-	nd_device_lock(dev);
+	device_lock(dev);
 	nvdimm_bus_lock(dev);
 	if (to_ndns(dev)->claim)
 		rc = -EBUSY;
 	if (rc >= 0)
-		rc = nd_size_select_store(dev, buf, lbasize, supported);
+		rc = nd_sector_size_store(dev, buf, &nsblk->lbasize,
+				ns_lbasize_supported);
 	if (rc >= 0)
 		rc = nd_namespace_label_update(nd_region, dev);
-	dev_dbg(dev, "result: %zd %s: %s%s", rc, rc < 0 ? "tried" : "wrote",
-			buf, buf[len - 1] == '\n' ? "" : "\n");
+	dev_dbg(dev, "%s: result: %zd %s: %s%s", __func__,
+			rc, rc < 0 ? "tried" : "wrote", buf,
+			buf[len - 1] == '\n' ? "" : "\n");
 	nvdimm_bus_unlock(dev);
-	nd_device_unlock(dev);
+	device_unlock(dev);
 
 	return rc ? rc : len;
 }
@@ -1415,148 +1387,19 @@ static ssize_t dpa_extents_show(struct device *dev,
 }
 static DEVICE_ATTR_RO(dpa_extents);
 
-static int btt_claim_class(struct device *dev)
-{
-	struct nd_region *nd_region = to_nd_region(dev->parent);
-	int i, loop_bitmask = 0;
-
-	for (i = 0; i < nd_region->ndr_mappings; i++) {
-		struct nd_mapping *nd_mapping = &nd_region->mapping[i];
-		struct nvdimm_drvdata *ndd = to_ndd(nd_mapping);
-		struct nd_namespace_index *nsindex;
-
-		/*
-		 * If any of the DIMMs do not support labels the only
-		 * possible BTT format is v1.
-		 */
-		if (!ndd) {
-			loop_bitmask = 0;
-			break;
-		}
-
-		nsindex = to_namespace_index(ndd, ndd->ns_current);
-		if (nsindex == NULL)
-			loop_bitmask |= 1;
-		else {
-			/* check whether existing labels are v1.1 or v1.2 */
-			if (__le16_to_cpu(nsindex->major) == 1
-					&& __le16_to_cpu(nsindex->minor) == 1)
-				loop_bitmask |= 2;
-			else
-				loop_bitmask |= 4;
-		}
-	}
-	/*
-	 * If nsindex is null loop_bitmask's bit 0 will be set, and if an index
-	 * block is found, a v1.1 label for any mapping will set bit 1, and a
-	 * v1.2 label will set bit 2.
-	 *
-	 * At the end of the loop, at most one of the three bits must be set.
-	 * If multiple bits were set, it means the different mappings disagree
-	 * about their labels, and this must be cleaned up first.
-	 *
-	 * If all the label index blocks are found to agree, nsindex of NULL
-	 * implies labels haven't been initialized yet, and when they will,
-	 * they will be of the 1.2 format, so we can assume BTT2.0
-	 *
-	 * If 1.1 labels are found, we enforce BTT1.1, and if 1.2 labels are
-	 * found, we enforce BTT2.0
-	 *
-	 * If the loop was never entered, default to BTT1.1 (legacy namespaces)
-	 */
-	switch (loop_bitmask) {
-	case 0:
-	case 2:
-		return NVDIMM_CCLASS_BTT;
-	case 1:
-	case 4:
-		return NVDIMM_CCLASS_BTT2;
-	default:
-		return -ENXIO;
-	}
-}
-
 static ssize_t holder_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
 	struct nd_namespace_common *ndns = to_ndns(dev);
 	ssize_t rc;
 
-	nd_device_lock(dev);
+	device_lock(dev);
 	rc = sprintf(buf, "%s\n", ndns->claim ? dev_name(ndns->claim) : "");
-	nd_device_unlock(dev);
+	device_unlock(dev);
 
 	return rc;
 }
 static DEVICE_ATTR_RO(holder);
-
-static int __holder_class_store(struct device *dev, const char *buf)
-{
-	struct nd_namespace_common *ndns = to_ndns(dev);
-
-	if (dev->driver || ndns->claim)
-		return -EBUSY;
-
-	if (sysfs_streq(buf, "btt")) {
-		int rc = btt_claim_class(dev);
-
-		if (rc < NVDIMM_CCLASS_NONE)
-			return rc;
-		ndns->claim_class = rc;
-	} else if (sysfs_streq(buf, "pfn"))
-		ndns->claim_class = NVDIMM_CCLASS_PFN;
-	else if (sysfs_streq(buf, "dax"))
-		ndns->claim_class = NVDIMM_CCLASS_DAX;
-	else if (sysfs_streq(buf, ""))
-		ndns->claim_class = NVDIMM_CCLASS_NONE;
-	else
-		return -EINVAL;
-
-	return 0;
-}
-
-static ssize_t holder_class_store(struct device *dev,
-		struct device_attribute *attr, const char *buf, size_t len)
-{
-	struct nd_region *nd_region = to_nd_region(dev->parent);
-	int rc;
-
-	nd_device_lock(dev);
-	nvdimm_bus_lock(dev);
-	wait_nvdimm_bus_probe_idle(dev);
-	rc = __holder_class_store(dev, buf);
-	if (rc >= 0)
-		rc = nd_namespace_label_update(nd_region, dev);
-	dev_dbg(dev, "%s(%d)\n", rc < 0 ? "fail " : "", rc);
-	nvdimm_bus_unlock(dev);
-	nd_device_unlock(dev);
-
-	return rc < 0 ? rc : len;
-}
-
-static ssize_t holder_class_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct nd_namespace_common *ndns = to_ndns(dev);
-	ssize_t rc;
-
-	nd_device_lock(dev);
-	if (ndns->claim_class == NVDIMM_CCLASS_NONE)
-		rc = sprintf(buf, "\n");
-	else if ((ndns->claim_class == NVDIMM_CCLASS_BTT) ||
-			(ndns->claim_class == NVDIMM_CCLASS_BTT2))
-		rc = sprintf(buf, "btt\n");
-	else if (ndns->claim_class == NVDIMM_CCLASS_PFN)
-		rc = sprintf(buf, "pfn\n");
-	else if (ndns->claim_class == NVDIMM_CCLASS_DAX)
-		rc = sprintf(buf, "dax\n");
-	else
-		rc = sprintf(buf, "<unknown>\n");
-	nd_device_unlock(dev);
-
-	return rc;
-}
-static DEVICE_ATTR_RW(holder_class);
 
 static ssize_t mode_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
@@ -1566,7 +1409,7 @@ static ssize_t mode_show(struct device *dev,
 	char *mode;
 	ssize_t rc;
 
-	nd_device_lock(dev);
+	device_lock(dev);
 	claim = ndns->claim;
 	if (claim && is_nd_btt(claim))
 		mode = "safe";
@@ -1579,7 +1422,7 @@ static ssize_t mode_show(struct device *dev,
 	else
 		mode = "raw";
 	rc = sprintf(buf, "%s\n", mode);
-	nd_device_unlock(dev);
+	device_unlock(dev);
 
 	return rc;
 }
@@ -1616,7 +1459,6 @@ static struct attribute *nd_namespace_attributes[] = {
 	&dev_attr_force_raw.attr,
 	&dev_attr_sector_size.attr,
 	&dev_attr_dpa_extents.attr,
-	&dev_attr_holder_class.attr,
 	NULL,
 };
 
@@ -1625,21 +1467,26 @@ static umode_t namespace_visible(struct kobject *kobj,
 {
 	struct device *dev = container_of(kobj, struct device, kobj);
 
-	if (a == &dev_attr_resource.attr && is_namespace_blk(dev))
-		return 0;
+	if (a == &dev_attr_resource.attr) {
+		if (is_namespace_blk(dev))
+			return 0;
+		return 0400;
+	}
 
 	if (is_namespace_pmem(dev) || is_namespace_blk(dev)) {
 		if (a == &dev_attr_size.attr)
-			return 0644;
+			return S_IWUSR | S_IRUGO;
+
+		if (is_namespace_pmem(dev) && a == &dev_attr_sector_size.attr)
+			return 0;
 
 		return a->mode;
 	}
 
-	/* base is_namespace_io() attributes */
-	if (a == &dev_attr_nstype.attr || a == &dev_attr_size.attr ||
-	    a == &dev_attr_holder.attr || a == &dev_attr_holder_class.attr ||
-	    a == &dev_attr_force_raw.attr || a == &dev_attr_mode.attr ||
-	    a == &dev_attr_resource.attr)
+	if (a == &dev_attr_nstype.attr || a == &dev_attr_size.attr
+			|| a == &dev_attr_holder.attr
+			|| a == &dev_attr_force_raw.attr
+			|| a == &dev_attr_mode.attr)
 		return a->mode;
 
 	return 0;
@@ -1656,39 +1503,6 @@ static const struct attribute_group *nd_namespace_attribute_groups[] = {
 	&nd_numa_attribute_group,
 	NULL,
 };
-
-static const struct device_type namespace_io_device_type = {
-	.name = "nd_namespace_io",
-	.release = namespace_io_release,
-	.groups = nd_namespace_attribute_groups,
-};
-
-static const struct device_type namespace_pmem_device_type = {
-	.name = "nd_namespace_pmem",
-	.release = namespace_pmem_release,
-	.groups = nd_namespace_attribute_groups,
-};
-
-static const struct device_type namespace_blk_device_type = {
-	.name = "nd_namespace_blk",
-	.release = namespace_blk_release,
-	.groups = nd_namespace_attribute_groups,
-};
-
-static bool is_namespace_pmem(const struct device *dev)
-{
-	return dev ? dev->type == &namespace_pmem_device_type : false;
-}
-
-static bool is_namespace_blk(const struct device *dev)
-{
-	return dev ? dev->type == &namespace_blk_device_type : false;
-}
-
-static bool is_namespace_io(const struct device *dev)
-{
-	return dev ? dev->type == &namespace_io_device_type : false;
-}
 
 struct nd_namespace_common *nvdimm_namespace_common_probe(struct device *dev)
 {
@@ -1713,8 +1527,8 @@ struct nd_namespace_common *nvdimm_namespace_common_probe(struct device *dev)
 		 * Flush any in-progess probes / removals in the driver
 		 * for the raw personality of this namespace.
 		 */
-		nd_device_lock(&ndns->dev);
-		nd_device_unlock(&ndns->dev);
+		device_lock(&ndns->dev);
+		device_unlock(&ndns->dev);
 		if (ndns->dev.driver) {
 			dev_dbg(&ndns->dev, "is active, can't bind %s\n",
 					dev_name(dev));
@@ -1735,30 +1549,11 @@ struct nd_namespace_common *nvdimm_namespace_common_probe(struct device *dev)
 		}
 	}
 
-	if (nvdimm_namespace_locked(ndns))
-		return ERR_PTR(-EACCES);
-
 	size = nvdimm_namespace_capacity(ndns);
 	if (size < ND_MIN_NAMESPACE_SIZE) {
 		dev_dbg(&ndns->dev, "%pa, too small must be at least %#x\n",
 				&size, ND_MIN_NAMESPACE_SIZE);
 		return ERR_PTR(-ENODEV);
-	}
-
-	/*
-	 * Note, alignment validation for fsdax and devdax mode
-	 * namespaces happens in nd_pfn_validate() where infoblock
-	 * padding parameters can be applied.
-	 */
-	if (pmem_should_map_pages(dev)) {
-		struct nd_namespace_io *nsio = to_nd_namespace_io(&ndns->dev);
-		struct resource *res = &nsio->res;
-
-		if (!IS_ALIGNED(res->start | (res->end + 1),
-					memremap_compat_align())) {
-			dev_err(&ndns->dev, "%pr misaligned, unable to map\n", res);
-			return ERR_PTR(-EOPNOTSUPP);
-		}
 	}
 
 	if (is_namespace_pmem(&ndns->dev)) {
@@ -1774,7 +1569,8 @@ struct nd_namespace_common *nvdimm_namespace_common_probe(struct device *dev)
 		if (uuid_not_set(nsblk->uuid, &ndns->dev, __func__))
 			return ERR_PTR(-ENODEV);
 		if (!nsblk->lbasize) {
-			dev_dbg(&ndns->dev, "sector size not set\n");
+			dev_dbg(&ndns->dev, "%s: sector size not set\n",
+				__func__);
 			return ERR_PTR(-ENODEV);
 		}
 		if (!nd_namespace_blk_validate(nsblk))
@@ -1784,23 +1580,6 @@ struct nd_namespace_common *nvdimm_namespace_common_probe(struct device *dev)
 	return ndns;
 }
 EXPORT_SYMBOL(nvdimm_namespace_common_probe);
-
-int devm_namespace_enable(struct device *dev, struct nd_namespace_common *ndns,
-		resource_size_t size)
-{
-	if (is_namespace_blk(&ndns->dev))
-		return 0;
-	return devm_nsio_enable(dev, to_nd_namespace_io(&ndns->dev), size);
-}
-EXPORT_SYMBOL_GPL(devm_namespace_enable);
-
-void devm_namespace_disable(struct device *dev, struct nd_namespace_common *ndns)
-{
-	if (is_namespace_blk(&ndns->dev))
-		return;
-	devm_nsio_disable(dev, to_nd_namespace_io(&ndns->dev));
-}
-EXPORT_SYMBOL_GPL(devm_namespace_disable);
 
 static struct device **create_namespace_io(struct nd_region *nd_region)
 {
@@ -1839,32 +1618,30 @@ static bool has_uuid_at_pos(struct nd_region *nd_region, u8 *uuid,
 
 	for (i = 0; i < nd_region->ndr_mappings; i++) {
 		struct nd_mapping *nd_mapping = &nd_region->mapping[i];
-		struct nd_interleave_set *nd_set = nd_region->nd_set;
-		struct nvdimm_drvdata *ndd = to_ndd(nd_mapping);
 		struct nd_label_ent *label_ent;
 		bool found_uuid = false;
 
 		list_for_each_entry(label_ent, &nd_mapping->labels, list) {
 			struct nd_namespace_label *nd_label = label_ent->label;
 			u16 position, nlabel;
+			u64 isetcookie;
 
 			if (!nd_label)
 				continue;
-			position = nsl_get_position(ndd, nd_label);
-			nlabel = nsl_get_nlabel(ndd, nd_label);
+			isetcookie = __le64_to_cpu(nd_label->isetcookie);
+			position = __le16_to_cpu(nd_label->position);
+			nlabel = __le16_to_cpu(nd_label->nlabel);
 
-			if (!nsl_validate_isetcookie(ndd, nd_label, cookie))
+			if (isetcookie != cookie)
 				continue;
 
 			if (memcmp(nd_label->uuid, uuid, NSLABEL_UUID_LEN) != 0)
 				continue;
 
-			if (!nsl_validate_type_guid(ndd, nd_label,
-						    &nd_set->type_guid))
-				continue;
-
 			if (found_uuid) {
-				dev_dbg(ndd->dev, "duplicate entry for uuid\n");
+				dev_dbg(to_ndd(nd_mapping)->dev,
+						"%s duplicate entry for uuid\n",
+						__func__);
 				return false;
 			}
 			found_uuid = true;
@@ -1895,7 +1672,7 @@ static int select_pmem_id(struct nd_region *nd_region, u8 *pmem_id)
 		u64 hw_start, hw_end, pmem_start, pmem_end;
 		struct nd_label_ent *label_ent;
 
-		lockdep_assert_held(&nd_mapping->lock);
+		WARN_ON(!mutex_is_locked(&nd_mapping->lock));
 		list_for_each_entry(label_ent, &nd_mapping->labels, list) {
 			nd_label = label_ent->label;
 			if (!nd_label)
@@ -1916,8 +1693,8 @@ static int select_pmem_id(struct nd_region *nd_region, u8 *pmem_id)
 		 */
 		hw_start = nd_mapping->start;
 		hw_end = hw_start + nd_mapping->size;
-		pmem_start = nsl_get_dpa(ndd, nd_label);
-		pmem_end = pmem_start + nsl_get_rawsize(ndd, nd_label);
+		pmem_start = __le64_to_cpu(nd_label->dpa);
+		pmem_end = pmem_start + __le64_to_cpu(nd_label->rawsize);
 		if (pmem_start >= hw_start && pmem_start < hw_end
 				&& pmem_end <= hw_end && pmem_end > hw_start)
 			/* pass */;
@@ -1939,17 +1716,14 @@ static int select_pmem_id(struct nd_region *nd_region, u8 *pmem_id)
  * @nspm: target namespace to create
  * @nd_label: target pmem namespace label to evaluate
  */
-static struct device *create_namespace_pmem(struct nd_region *nd_region,
-					    struct nd_mapping *nd_mapping,
-					    struct nd_namespace_label *nd_label)
+struct device *create_namespace_pmem(struct nd_region *nd_region,
+		struct nd_namespace_label *nd_label)
 {
-	struct nvdimm_drvdata *ndd = to_ndd(nd_mapping);
-	struct nd_namespace_index *nsindex =
-		to_namespace_index(ndd, ndd->ns_current);
-	u64 cookie = nd_region_interleave_set_cookie(nd_region, nsindex);
 	u64 altcookie = nd_region_interleave_set_altcookie(nd_region);
+	u64 cookie = nd_region_interleave_set_cookie(nd_region);
 	struct nd_label_ent *label_ent;
 	struct nd_namespace_pmem *nspm;
+	struct nd_mapping *nd_mapping;
 	resource_size_t size = 0;
 	struct resource *res;
 	struct device *dev;
@@ -1961,10 +1735,10 @@ static struct device *create_namespace_pmem(struct nd_region *nd_region,
 		return ERR_PTR(-ENXIO);
 	}
 
-	if (!nsl_validate_isetcookie(ndd, nd_label, cookie)) {
+	if (__le64_to_cpu(nd_label->isetcookie) != cookie) {
 		dev_dbg(&nd_region->dev, "invalid cookie in label: %pUb\n",
 				nd_label->uuid);
-		if (!nsl_validate_isetcookie(ndd, nd_label, altcookie))
+		if (__le64_to_cpu(nd_label->isetcookie) != altcookie)
 			return ERR_PTR(-EAGAIN);
 
 		dev_dbg(&nd_region->dev, "valid altcookie in label: %pUb\n",
@@ -2020,30 +1794,25 @@ static struct device *create_namespace_pmem(struct nd_region *nd_region,
 	/* Calculate total size and populate namespace properties from label0 */
 	for (i = 0; i < nd_region->ndr_mappings; i++) {
 		struct nd_namespace_label *label0;
-		struct nvdimm_drvdata *ndd;
 
 		nd_mapping = &nd_region->mapping[i];
 		label_ent = list_first_entry_or_null(&nd_mapping->labels,
 				typeof(*label_ent), list);
-		label0 = label_ent ? label_ent->label : NULL;
+		label0 = label_ent ? label_ent->label : 0;
 
 		if (!label0) {
 			WARN_ON(1);
 			continue;
 		}
 
-		ndd = to_ndd(nd_mapping);
-		size += nsl_get_rawsize(ndd, label0);
-		if (nsl_get_position(ndd, label0) != 0)
+		size += __le64_to_cpu(label0->rawsize);
+		if (__le16_to_cpu(label0->position) != 0)
 			continue;
 		WARN_ON(nspm->alt_name || nspm->uuid);
-		nspm->alt_name = kmemdup(nsl_ref_name(ndd, label0),
-					 NSLABEL_NAME_LEN, GFP_KERNEL);
+		nspm->alt_name = kmemdup((void __force *) label0->name,
+				NSLABEL_NAME_LEN, GFP_KERNEL);
 		nspm->uuid = kmemdup((void __force *) label0->uuid,
 				NSLABEL_UUID_LEN, GFP_KERNEL);
-		nspm->lbasize = nsl_get_lbasize(ndd, label0);
-		nspm->nsio.common.claim_class =
-			nsl_get_claim_class(ndd, label0);
 	}
 
 	if (!nspm->alt_name || !nspm->uuid) {
@@ -2058,13 +1827,14 @@ static struct device *create_namespace_pmem(struct nd_region *nd_region,
 	namespace_pmem_release(dev);
 	switch (rc) {
 	case -EINVAL:
-		dev_dbg(&nd_region->dev, "invalid label(s)\n");
+		dev_dbg(&nd_region->dev, "%s: invalid label(s)\n", __func__);
 		break;
 	case -ENODEV:
-		dev_dbg(&nd_region->dev, "label not found\n");
+		dev_dbg(&nd_region->dev, "%s: label not found\n", __func__);
 		break;
 	default:
-		dev_dbg(&nd_region->dev, "unexpected err: %d\n", rc);
+		dev_dbg(&nd_region->dev, "%s: unexpected err: %d\n",
+				__func__, rc);
 		break;
 	}
 	return ERR_PTR(rc);
@@ -2114,6 +1884,7 @@ static struct device *nd_namespace_blk_create(struct nd_region *nd_region)
 	}
 	dev_set_name(dev, "namespace%d.%d", nd_region->id, nsblk->id);
 	dev->parent = &nd_region->dev;
+	dev->groups = nd_namespace_attribute_groups;
 
 	return &nsblk->common.dev;
 }
@@ -2124,7 +1895,7 @@ static struct device *nd_namespace_pmem_create(struct nd_region *nd_region)
 	struct resource *res;
 	struct device *dev;
 
-	if (!is_memory(&nd_region->dev))
+	if (!is_nd_pmem(&nd_region->dev))
 		return NULL;
 
 	nspm = kzalloc(sizeof(*nspm), GFP_KERNEL);
@@ -2144,6 +1915,8 @@ static struct device *nd_namespace_pmem_create(struct nd_region *nd_region)
 		return NULL;
 	}
 	dev_set_name(dev, "namespace%d.%d", nd_region->id, nspm->id);
+	dev->parent = &nd_region->dev;
+	dev->groups = nd_namespace_attribute_groups;
 	nd_namespace_pmem_set_resource(nd_region, nspm, 0);
 
 	return dev;
@@ -2230,7 +2003,7 @@ static int add_namespace_resource(struct nd_region *nd_region,
 		if (is_namespace_blk(devs[i])) {
 			res = nsblk_add_resource(nd_region, ndd,
 					to_nd_namespace_blk(devs[i]),
-					nsl_get_dpa(ndd, nd_label));
+					__le64_to_cpu(nd_label->dpa));
 			if (!res)
 				return -ENXIO;
 			nd_dbg_dpa(nd_region, ndd, res, "%d assign\n", count);
@@ -2246,22 +2019,16 @@ static int add_namespace_resource(struct nd_region *nd_region,
 	return i;
 }
 
-static struct device *create_namespace_blk(struct nd_region *nd_region,
+struct device *create_namespace_blk(struct nd_region *nd_region,
 		struct nd_namespace_label *nd_label, int count)
 {
 
 	struct nd_mapping *nd_mapping = &nd_region->mapping[0];
-	struct nd_interleave_set *nd_set = nd_region->nd_set;
 	struct nvdimm_drvdata *ndd = to_ndd(nd_mapping);
 	struct nd_namespace_blk *nsblk;
-	char name[NSLABEL_NAME_LEN];
+	char *name[NSLABEL_NAME_LEN];
 	struct device *dev = NULL;
 	struct resource *res;
-
-	if (!nsl_validate_type_guid(ndd, nd_label, &nd_set->type_guid))
-		return ERR_PTR(-EAGAIN);
-	if (!nsl_validate_blk_isetcookie(ndd, nd_label, nd_set->cookie2))
-		return ERR_PTR(-EAGAIN);
 
 	nsblk = kzalloc(sizeof(*nsblk), GFP_KERNEL);
 	if (!nsblk)
@@ -2270,19 +2037,20 @@ static struct device *create_namespace_blk(struct nd_region *nd_region,
 	dev->type = &namespace_blk_device_type;
 	dev->parent = &nd_region->dev;
 	nsblk->id = -1;
-	nsblk->lbasize = nsl_get_lbasize(ndd, nd_label);
-	nsblk->uuid = kmemdup(nd_label->uuid, NSLABEL_UUID_LEN, GFP_KERNEL);
-	nsblk->common.claim_class = nsl_get_claim_class(ndd, nd_label);
+	nsblk->lbasize = __le64_to_cpu(nd_label->lbasize);
+	nsblk->uuid = kmemdup(nd_label->uuid, NSLABEL_UUID_LEN,
+			GFP_KERNEL);
 	if (!nsblk->uuid)
 		goto blk_err;
-	nsl_get_name(ndd, nd_label, name);
+	memcpy(name, nd_label->name, NSLABEL_NAME_LEN);
 	if (name[0]) {
-		nsblk->alt_name = kmemdup(name, NSLABEL_NAME_LEN, GFP_KERNEL);
+		nsblk->alt_name = kmemdup(name, NSLABEL_NAME_LEN,
+				GFP_KERNEL);
 		if (!nsblk->alt_name)
 			goto blk_err;
 	}
 	res = nsblk_add_resource(nd_region, ndd, nsblk,
-			nsl_get_dpa(ndd, nd_label));
+			__le64_to_cpu(nd_label->dpa));
 	if (!res)
 		goto blk_err;
 	nd_dbg_dpa(nd_region, ndd, res, "%d: assign\n", count);
@@ -2323,7 +2091,6 @@ static struct device **scan_labels(struct nd_region *nd_region)
 	struct device *dev, **devs = NULL;
 	struct nd_label_ent *label_ent, *e;
 	struct nd_mapping *nd_mapping = &nd_region->mapping[0];
-	struct nvdimm_drvdata *ndd = to_ndd(nd_mapping);
 	resource_size_t map_end = nd_mapping->start + nd_mapping->size - 1;
 
 	/* "safe" because create_namespace_pmem() might list_move() label_ent */
@@ -2334,7 +2101,7 @@ static struct device **scan_labels(struct nd_region *nd_region)
 
 		if (!nd_label)
 			continue;
-		flags = nsl_get_flags(ndd, nd_label);
+		flags = __le32_to_cpu(nd_label->flags);
 		if (is_nd_blk(&nd_region->dev)
 				== !!(flags & NSLABEL_FLAG_LOCAL))
 			/* pass, region matches label type */;
@@ -2342,8 +2109,7 @@ static struct device **scan_labels(struct nd_region *nd_region)
 			continue;
 
 		/* skip labels that describe extents outside of the region */
-		if (nsl_get_dpa(ndd, nd_label) < nd_mapping->start ||
-		    nsl_get_dpa(ndd, nd_label) > map_end)
+		if (nd_label->dpa < nd_mapping->start || nd_label->dpa > map_end)
 			continue;
 
 		i = add_namespace_resource(nd_region, nd_label, devs, count);
@@ -2358,30 +2124,31 @@ static struct device **scan_labels(struct nd_region *nd_region)
 		kfree(devs);
 		devs = __devs;
 
-		if (is_nd_blk(&nd_region->dev))
+		if (is_nd_blk(&nd_region->dev)) {
 			dev = create_namespace_blk(nd_region, nd_label, count);
-		else
-			dev = create_namespace_pmem(nd_region, nd_mapping,
-						    nd_label);
-
-		if (IS_ERR(dev)) {
-			switch (PTR_ERR(dev)) {
-			case -EAGAIN:
-				/* skip invalid labels */
-				continue;
-			case -ENODEV:
-				/* fallthrough to seed creation */
-				break;
-			default:
+			if (IS_ERR(dev))
 				goto err;
-			}
-		} else
 			devs[count++] = dev;
-
+		} else {
+			dev = create_namespace_pmem(nd_region, nd_label);
+			if (IS_ERR(dev)) {
+				switch (PTR_ERR(dev)) {
+				case -EAGAIN:
+					/* skip invalid labels */
+					continue;
+				case -ENODEV:
+					/* fallthrough to seed creation */
+					break;
+				default:
+					goto err;
+				}
+			} else
+				devs[count++] = dev;
+		}
 	}
 
-	dev_dbg(&nd_region->dev, "discovered %d %s namespace%s\n",
-			count, is_nd_blk(&nd_region->dev)
+	dev_dbg(&nd_region->dev, "%s: discovered %d %s namespace%s\n",
+			__func__, count, is_nd_blk(&nd_region->dev)
 			? "blk" : "pmem", count == 1 ? "" : "s");
 
 	if (count == 0) {
@@ -2411,7 +2178,7 @@ static struct device **scan_labels(struct nd_region *nd_region)
 		}
 		dev->parent = &nd_region->dev;
 		devs[count++] = dev;
-	} else if (is_memory(&nd_region->dev)) {
+	} else if (is_nd_pmem(&nd_region->dev)) {
 		/* clean unselected labels */
 		for (i = 0; i < nd_region->ndr_mappings; i++) {
 			struct list_head *l, *e;
@@ -2454,7 +2221,7 @@ static struct device **scan_labels(struct nd_region *nd_region)
 
 static struct device **create_namespaces(struct nd_region *nd_region)
 {
-	struct nd_mapping *nd_mapping;
+	struct nd_mapping *nd_mapping = &nd_region->mapping[0];
 	struct device **devs;
 	int i;
 
@@ -2479,30 +2246,9 @@ static struct device **create_namespaces(struct nd_region *nd_region)
 	return devs;
 }
 
-static void deactivate_labels(void *region)
-{
-	struct nd_region *nd_region = region;
-	int i;
-
-	for (i = 0; i < nd_region->ndr_mappings; i++) {
-		struct nd_mapping *nd_mapping = &nd_region->mapping[i];
-		struct nvdimm_drvdata *ndd = nd_mapping->ndd;
-		struct nvdimm *nvdimm = nd_mapping->nvdimm;
-
-		mutex_lock(&nd_mapping->lock);
-		nd_mapping_free_labels(nd_mapping);
-		mutex_unlock(&nd_mapping->lock);
-
-		put_ndd(ndd);
-		nd_mapping->ndd = NULL;
-		if (ndd)
-			atomic_dec(&nvdimm->busy);
-	}
-}
-
 static int init_active_labels(struct nd_region *nd_region)
 {
-	int i, rc = 0;
+	int i;
 
 	for (i = 0; i < nd_region->ndr_mappings; i++) {
 		struct nd_mapping *nd_mapping = &nd_region->mapping[i];
@@ -2512,30 +2258,22 @@ static int init_active_labels(struct nd_region *nd_region)
 		int count, j;
 
 		/*
-		 * If the dimm is disabled then we may need to prevent
-		 * the region from being activated.
+		 * If the dimm is disabled then prevent the region from
+		 * being activated if it aliases DPA.
 		 */
 		if (!ndd) {
-			if (test_bit(NDD_LOCKED, &nvdimm->flags))
-				/* fail, label data may be unreadable */;
-			else if (test_bit(NDD_LABELING, &nvdimm->flags))
-				/* fail, labels needed to disambiguate dpa */;
-			else
-				continue;
-
-			dev_err(&nd_region->dev, "%s: is %s, failing probe\n",
-					dev_name(&nd_mapping->nvdimm->dev),
-					test_bit(NDD_LOCKED, &nvdimm->flags)
-					? "locked" : "disabled");
-			rc = -ENXIO;
-			goto out;
+			if ((nvdimm->flags & NDD_ALIASING) == 0)
+				return 0;
+			dev_dbg(&nd_region->dev, "%s: is disabled, failing probe\n",
+					dev_name(&nd_mapping->nvdimm->dev));
+			return -ENXIO;
 		}
 		nd_mapping->ndd = ndd;
 		atomic_inc(&nvdimm->busy);
 		get_ndd(ndd);
 
 		count = nd_label_active_count(ndd);
-		dev_dbg(ndd->dev, "count: %d\n", count);
+		dev_dbg(ndd->dev, "%s: %d\n", __func__, count);
 		if (!count)
 			continue;
 		for (j = 0; j < count; j++) {
@@ -2545,12 +2283,6 @@ static int init_active_labels(struct nd_region *nd_region)
 			if (!label_ent)
 				break;
 			label = nd_label_active(ndd, j);
-			if (test_bit(NDD_NOBLK, &nvdimm->flags)) {
-				u32 flags = nsl_get_flags(ndd, label);
-
-				flags &= ~NSLABEL_FLAG_LOCAL;
-				nsl_set_flags(ndd, label, flags);
-			}
 			label_ent->label = label;
 
 			mutex_lock(&nd_mapping->lock);
@@ -2558,21 +2290,16 @@ static int init_active_labels(struct nd_region *nd_region)
 			mutex_unlock(&nd_mapping->lock);
 		}
 
-		if (j < count)
-			break;
+		if (j >= count)
+			continue;
+
+		mutex_lock(&nd_mapping->lock);
+		nd_mapping_free_labels(nd_mapping);
+		mutex_unlock(&nd_mapping->lock);
+		return -ENOMEM;
 	}
 
-	if (i < nd_region->ndr_mappings)
-		rc = -ENOMEM;
-
-out:
-	if (rc) {
-		deactivate_labels(nd_region);
-		return rc;
-	}
-
-	return devm_add_action_or_reset(&nd_region->dev, deactivate_labels,
-					nd_region);
+	return 0;
 }
 
 int nd_region_register_namespaces(struct nd_region *nd_region, int *err)
@@ -2629,6 +2356,7 @@ int nd_region_register_namespaces(struct nd_region *nd_region, int *err)
 		if (id < 0)
 			break;
 		dev_set_name(dev, "namespace%d.%d", nd_region->id, id);
+		dev->groups = nd_namespace_attribute_groups;
 		nd_device_register(dev);
 	}
 	if (i)

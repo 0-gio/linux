@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  *  linux/fs/hfsplus/wrapper.c
  *
@@ -66,7 +65,7 @@ int hfsplus_submit_bio(struct super_block *sb, sector_t sector,
 
 	bio = bio_alloc(GFP_NOIO, 1);
 	bio->bi_iter.bi_sector = sector;
-	bio_set_dev(bio, sb->s_bdev);
+	bio->bi_bdev = sb->s_bdev;
 	bio_set_op_attrs(bio, op, op_flags);
 
 	if (op != WRITE && data)
@@ -127,34 +126,31 @@ static int hfsplus_read_mdb(void *bufptr, struct hfsplus_wd *wd)
 static int hfsplus_get_last_session(struct super_block *sb,
 				    sector_t *start, sector_t *size)
 {
-	struct cdrom_device_info *cdi = disk_to_cdi(sb->s_bdev->bd_disk);
+	struct cdrom_multisession ms_info;
+	struct cdrom_tocentry te;
+	int res;
 
 	/* default values */
 	*start = 0;
-	*size = i_size_read(sb->s_bdev->bd_inode) >> 9;
+	*size = sb->s_bdev->bd_inode->i_size >> 9;
 
 	if (HFSPLUS_SB(sb)->session >= 0) {
-		struct cdrom_tocentry te;
-
-		if (!cdi)
-			return -EINVAL;
-
 		te.cdte_track = HFSPLUS_SB(sb)->session;
 		te.cdte_format = CDROM_LBA;
-		if (cdrom_read_tocentry(cdi, &te) ||
-		    (te.cdte_ctrl & CDROM_DATA_TRACK) != 4) {
-			pr_err("invalid session number or type of track\n");
-			return -EINVAL;
+		res = ioctl_by_bdev(sb->s_bdev,
+			CDROMREADTOCENTRY, (unsigned long)&te);
+		if (!res && (te.cdte_ctrl & CDROM_DATA_TRACK) == 4) {
+			*start = (sector_t)te.cdte_addr.lba << 2;
+			return 0;
 		}
-		*start = (sector_t)te.cdte_addr.lba << 2;
-	} else if (cdi) {
-		struct cdrom_multisession ms_info;
-
-		ms_info.addr_format = CDROM_LBA;
-		if (cdrom_multisession(cdi, &ms_info) == 0 && ms_info.xa_flag)
-			*start = (sector_t)ms_info.addr.lba << 2;
+		pr_err("invalid session number or type of track\n");
+		return -EINVAL;
 	}
-
+	ms_info.addr_format = CDROM_LBA;
+	res = ioctl_by_bdev(sb->s_bdev, CDROMMULTISESSION,
+		(unsigned long)&ms_info);
+	if (!res && ms_info.xa_flag)
+		*start = (sector_t)ms_info.addr.lba << 2;
 	return 0;
 }
 
@@ -195,7 +191,7 @@ reread:
 	switch (sbi->s_vhdr->signature) {
 	case cpu_to_be16(HFSPLUS_VOLHEAD_SIGX):
 		set_bit(HFSPLUS_SB_HFSX, &sbi->flags);
-		fallthrough;
+		/*FALLTHRU*/
 	case cpu_to_be16(HFSPLUS_VOLHEAD_SIG):
 		break;
 	case cpu_to_be16(HFSP_WRAP_MAGIC):

@@ -1,25 +1,25 @@
 /******************************************************************************
-
-                         Copyright (c) 2012, 2014, 2015
-                            Lantiq Deutschland GmbH
-
-  For licensing information, see the file 'LICENSE' in the root folder of
-  this software module.
+                Copyright (c) 2016, 2017 Intel Corporation
 
 ******************************************************************************/
-
+/*****************************************************************************
+                Copyright (c) 2012, 2014, 2015
+                    Lantiq Deutschland GmbH
+    For licensing information, see the file 'LICENSE' in the root folder of
+    this software module.
+******************************************************************************/
 
 #ifndef _LTQ_ETHSW_API_LINUX_H_
 #define _LTQ_ETHSW_API_LINUX_H_
 
-#define PARAM_BUFFER_SIZE			2048
+#define PARAM_BUFFER_SIZE 2048
 typedef enum {
 	ETHSW_API_USERAPP = 0,
 	ETHSW_API_KERNEL,
 } ethsw_api_type_t;
 
 /* general declaration fits for all low-level functions. */
-typedef int (*LTQ_ll_fkt) (void *, u32);
+typedef int (*LTQ_ll_fkt)(void *, void *);
 typedef struct ltq_lowlevel_fkts_t ltq_lowlevel_fkts_t;
 /* Switch API low-level function tables to map all supported IOCTL commands */
 struct ltq_lowlevel_fkts_t {
@@ -28,7 +28,7 @@ struct ltq_lowlevel_fkts_t {
 	Additional tables, if exist,	can be found under this next pointer.
 	Every table comes along with a different 'nType'
 	parameter to differentiate.*/
-	ltq_lowlevel_fkts_t	*pNext;
+	ltq_lowlevel_fkts_t *pNext;
 	/* IOCTL type of all commands listed in the table. */
 	u16 nType;
 	/* Number of low-level functions listed in the table. */
@@ -39,12 +39,12 @@ struct ltq_lowlevel_fkts_t {
 	/* u32	*pIoctlCmds;*/
 	/* Pointer to the first entry of the function table.
 	Table size is given by the parameter 'nNumFkts'. */
-	LTQ_ll_fkt	*pFkts;
+	LTQ_ll_fkt *pFkts;
 };
 /* function type declaration for the default IOCTL low-level function in
    case the command cannot be found in the low-level function table,
 	or in case no low-level function table is provided.. */
-typedef int (*ioctl_default_fkt) (void*, int, int);
+typedef int (*ioctl_default_fkt)(void *, int, void *);
 /*typedef*/
 typedef struct {
 	ltq_lowlevel_fkts_t *pLlTable;
@@ -59,7 +59,7 @@ typedef struct {
 
 /*typedef*/
 typedef struct {
-	ltq_bool_t	bInternalSwitch;
+	ltq_bool_t bInternalSwitch;
 	/** Number of similar Low Level External Switch Devices */
 	u8 nExternalSwitchNum;
 	ioctl_cmd_handle_t *pIoctlHandle;
@@ -69,24 +69,30 @@ typedef struct {
 
 /*typedef*/
 typedef struct {
-	ltq_lowlevel_fkts_t	*pLlTable;
+	ltq_lowlevel_fkts_t *pLlTable;
 	/** Default callback handler. This handler is called in case the command
 	    cannot be found in the low-level function table, or in case no low-level
 	    function table is provided.
 	    Provide a 'NULL' pointer in case no default handler is provided. */
-	ioctl_default_fkt		default_handler;
+	ioctl_default_fkt default_handler;
 } ioctl_wrapper_init_t;
 
 /*typedef*/
 typedef struct {
-	u8				minor_number;
+	u8 minor_number;
 } dev_minor_num_t;
+
+struct fkts_linklist {
+	ltq_lowlevel_fkts_t *first_ptr;
+	ltq_lowlevel_fkts_t *last_ptr;
+};
 
 int gsw_api_drv_register(u32 major);
 int gsw_api_drv_unregister(u32 major);
-void	*ioctl_wrapper_init(ioctl_wrapper_init_t *pinit);
+void *ioctl_wrapper_init(ioctl_wrapper_init_t *pinit);
 int ioctl_wrapper_dev_add(ioctl_wrapper_ctx_t *pioctldev,
-	void *pcoredev, u8 mnum);
+			  void *pcoredev, u8 mnum);
 int gsw_api_ioctl_wrapper_cleanup(void);
+int gsw_cdev_interface(u32, u32, struct gswss *);
 
-#endif    /* _LTQ_ETHSW_API_LINUX_H_ */
+#endif /* _LTQ_ETHSW_API_LINUX_H_ */

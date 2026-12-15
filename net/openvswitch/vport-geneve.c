@@ -1,17 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Copyright (c) 2014 Nicira, Inc.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version
+ * 2 of the License, or (at your option) any later version.
  */
-
-/*
- * Includes Inango Systems Ltd’s changes/modifications dated: 2021.
- * Changed/modified portions - Copyright (c) 2021 , Inango Systems Ltd.
- */
-
-/*
-  Includes MaxLinear's changes dated: 2021, 2022, 2023.
-  Changed portions - Copyright 2021-2023 MaxLinear, Inc.
-*/
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
@@ -99,7 +93,7 @@ static struct vport *geneve_tnl_create(const struct vport_parms *parms)
 		return ERR_CAST(dev);
 	}
 
-	err = dev_change_flags(dev, dev->flags | IFF_UP, NULL);
+	err = dev_change_flags(dev, dev->flags | IFF_UP);
 	if (err < 0) {
 		rtnl_delete_link(dev);
 		rtnl_unlock();
@@ -120,11 +114,8 @@ static struct vport *geneve_create(const struct vport_parms *parms)
 	vport = geneve_tnl_create(parms);
 	if (IS_ERR(vport))
 		return vport;
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	return ovs_netdev_link(vport, parms->name,  parms->bridge_name);
-#else
+
 	return ovs_netdev_link(vport, parms->name);
-#endif
 }
 
 static struct vport_ops ovs_geneve_vport_ops = {

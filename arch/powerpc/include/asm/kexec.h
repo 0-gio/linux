@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef _ASM_POWERPC_KEXEC_H
 #define _ASM_POWERPC_KEXEC_H
 #ifdef __KERNEL__
@@ -54,7 +53,7 @@
 
 typedef void (*crash_shutdown_t)(void);
 
-#ifdef CONFIG_KEXEC_CORE
+#ifdef CONFIG_KEXEC
 
 /*
  * This function is responsible for capturing register states if coming
@@ -73,8 +72,6 @@ extern void kexec_smp_wait(void);	/* get and clear naca physid, wait for
 					  master to copy new code to 0 */
 extern int crashing_cpu;
 extern void crash_send_ipi(void (*crash_ipi_callback)(struct pt_regs *));
-extern void crash_ipi_callback(struct pt_regs *);
-extern int crash_wake_offline;
 
 struct kimage;
 struct pt_regs;
@@ -94,45 +91,7 @@ static inline bool kdump_in_progress(void)
 	return crashing_cpu >= 0;
 }
 
-void relocate_new_kernel(unsigned long indirection_page, unsigned long reboot_code_buffer,
-			 unsigned long start_address) __noreturn;
-
-#ifdef CONFIG_KEXEC_FILE
-extern const struct kexec_file_ops kexec_elf64_ops;
-
-#define ARCH_HAS_KIMAGE_ARCH
-
-struct kimage_arch {
-	struct crash_mem *exclude_ranges;
-
-	unsigned long backup_start;
-	void *backup_buf;
-	void *fdt;
-};
-
-char *setup_kdump_cmdline(struct kimage *image, char *cmdline,
-			  unsigned long cmdline_len);
-int setup_purgatory(struct kimage *image, const void *slave_code,
-		    const void *fdt, unsigned long kernel_load_addr,
-		    unsigned long fdt_load_addr);
-
-#ifdef CONFIG_PPC64
-struct kexec_buf;
-
-int load_crashdump_segments_ppc64(struct kimage *image,
-				  struct kexec_buf *kbuf);
-int setup_purgatory_ppc64(struct kimage *image, const void *slave_code,
-			  const void *fdt, unsigned long kernel_load_addr,
-			  unsigned long fdt_load_addr);
-unsigned int kexec_extra_fdt_size_ppc64(struct kimage *image);
-int setup_new_fdt_ppc64(const struct kimage *image, void *fdt,
-			unsigned long initrd_load_addr,
-			unsigned long initrd_len, const char *cmdline);
-#endif /* CONFIG_PPC64 */
-
-#endif /* CONFIG_KEXEC_FILE */
-
-#else /* !CONFIG_KEXEC_CORE */
+#else /* !CONFIG_KEXEC */
 static inline void crash_kexec_secondary(struct pt_regs *regs) { }
 
 static inline int overlaps_crashkernel(unsigned long start, unsigned long size)
@@ -157,25 +116,7 @@ static inline bool kdump_in_progress(void)
 	return false;
 }
 
-static inline void crash_ipi_callback(struct pt_regs *regs) { }
-
-static inline void crash_send_ipi(void (*crash_ipi_callback)(struct pt_regs *))
-{
-}
-
-#endif /* CONFIG_KEXEC_CORE */
-
-#ifdef CONFIG_PPC_BOOK3S_64
-#include <asm/book3s/64/kexec.h>
-#endif
-
-#ifndef reset_sprs
-#define reset_sprs reset_sprs
-static inline void reset_sprs(void)
-{
-}
-#endif
-
+#endif /* CONFIG_KEXEC */
 #endif /* ! __ASSEMBLY__ */
 #endif /* __KERNEL__ */
 #endif /* _ASM_POWERPC_KEXEC_H */

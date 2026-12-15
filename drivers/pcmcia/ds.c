@@ -1,6 +1,9 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * ds.c -- 16-bit PCMCIA core support
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  *
  * The initial developer of the original code is David A. Hinds
  * <dahinds@users.sourceforge.net>.  Portions created by David A. Hinds
@@ -64,7 +67,7 @@ static void pcmcia_check_driver(struct pcmcia_driver *p_drv)
 			       "be 0x%x\n", p_drv->name, did->prod_id[i],
 			       did->prod_id_hash[i], hash);
 			printk(KERN_DEBUG "pcmcia: see "
-				"Documentation/pcmcia/devicetable.rst for "
+				"Documentation/pcmcia/devicetable.txt for "
 				"details\n");
 		}
 		did++;
@@ -83,7 +86,7 @@ struct pcmcia_dynid {
 };
 
 /**
- * new_id_store() - add a new PCMCIA device ID to this driver and re-probe devices
+ * pcmcia_store_new_id - add a new PCMCIA device ID to this driver and re-probe devices
  * @driver: target device driver
  * @buf: buffer for scanning device ID data
  * @count: input size
@@ -92,7 +95,7 @@ struct pcmcia_dynid {
  * and causes the driver to probe for all devices again.
  */
 static ssize_t
-new_id_store(struct device_driver *driver, const char *buf, size_t count)
+pcmcia_store_new_id(struct device_driver *driver, const char *buf, size_t count)
 {
 	struct pcmcia_dynid *dynid;
 	struct pcmcia_driver *pdrv = to_pcmcia_drv(driver);
@@ -130,7 +133,7 @@ new_id_store(struct device_driver *driver, const char *buf, size_t count)
 		return retval;
 	return count;
 }
-static DRIVER_ATTR_WO(new_id);
+static DRIVER_ATTR(new_id, S_IWUSR, NULL, pcmcia_store_new_id);
 
 static void
 pcmcia_free_dynids(struct pcmcia_driver *drv)
@@ -350,7 +353,7 @@ static void pcmcia_card_remove(struct pcmcia_socket *s, struct pcmcia_device *le
 	return;
 }
 
-static void pcmcia_device_remove(struct device *dev)
+static int pcmcia_device_remove(struct device *dev)
 {
 	struct pcmcia_device *p_dev;
 	struct pcmcia_driver *p_drv;
@@ -371,6 +374,9 @@ static void pcmcia_device_remove(struct device *dev)
 		pcmcia_card_remove(p_dev->socket, p_dev);
 
 	/* detach the "instance" */
+	if (!p_drv)
+		return 0;
+
 	if (p_drv->remove)
 		p_drv->remove(p_dev);
 
@@ -386,9 +392,11 @@ static void pcmcia_device_remove(struct device *dev)
 				 "pcmcia: driver %s did not release window properly\n",
 				 p_drv->name);
 
-	/* references from pcmcia_device_probe */
+	/* references from pcmcia_probe_device */
 	pcmcia_put_dev(p_dev);
 	module_put(p_drv->owner);
+
+	return 0;
 }
 
 
@@ -511,8 +519,11 @@ static struct pcmcia_device *pcmcia_device_add(struct pcmcia_socket *s,
 	p_dev->dev.parent = s->dev.parent;
 	p_dev->dev.release = pcmcia_release_dev;
 	/* by default don't allow DMA */
-	p_dev->dma_mask = 0;
+	p_dev->dma_mask = DMA_MASK_NONE;
 	p_dev->dev.dma_mask = &p_dev->dma_mask;
+	dev_set_name(&p_dev->dev, "%d.%d", p_dev->socket->sock, p_dev->device_no);
+	if (!dev_name(&p_dev->dev))
+		goto err_free;
 	p_dev->devname = kasprintf(GFP_KERNEL, "pcmcia%s", dev_name(&p_dev->dev));
 	if (!p_dev->devname)
 		goto err_free;
@@ -570,15 +581,8 @@ static struct pcmcia_device *pcmcia_device_add(struct pcmcia_socket *s,
 
 	pcmcia_device_query(p_dev);
 
-	dev_set_name(&p_dev->dev, "%d.%d", p_dev->socket->sock, p_dev->device_no);
-	if (device_register(&p_dev->dev)) {
-		mutex_lock(&s->ops_mutex);
-		list_del(&p_dev->socket_device_list);
-		s->device_count--;
-		mutex_unlock(&s->ops_mutex);
-		put_device(&p_dev->dev);
-		return NULL;
-	}
+	if (device_register(&p_dev->dev))
+		goto err_unreg;
 
 	return p_dev;
 

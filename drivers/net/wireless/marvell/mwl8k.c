@@ -199,7 +199,7 @@ struct mwl8k_priv {
 	struct ieee80211_channel channels_24[14];
 	struct ieee80211_rate rates_24[13];
 	struct ieee80211_supported_band band_50;
-	struct ieee80211_channel channels_50[9];
+	struct ieee80211_channel channels_50[4];
 	struct ieee80211_rate rates_50[8];
 	u32 ap_macids_supported;
 	u32 sta_macids_supported;
@@ -383,11 +383,6 @@ static const struct ieee80211_channel mwl8k_channels_50[] = {
 	{ .band = NL80211_BAND_5GHZ, .center_freq = 5200, .hw_value = 40, },
 	{ .band = NL80211_BAND_5GHZ, .center_freq = 5220, .hw_value = 44, },
 	{ .band = NL80211_BAND_5GHZ, .center_freq = 5240, .hw_value = 48, },
-	{ .band = NL80211_BAND_5GHZ, .center_freq = 5745, .hw_value = 149, },
-	{ .band = NL80211_BAND_5GHZ, .center_freq = 5765, .hw_value = 153, },
-	{ .band = NL80211_BAND_5GHZ, .center_freq = 5785, .hw_value = 157, },
-	{ .band = NL80211_BAND_5GHZ, .center_freq = 5805, .hw_value = 161, },
-	{ .band = NL80211_BAND_5GHZ, .center_freq = 5825, .hw_value = 165, },
 };
 
 static const struct ieee80211_rate mwl8k_rates_50[] = {
@@ -440,9 +435,6 @@ static const struct ieee80211_rate mwl8k_rates_50[] = {
 #define MWL8K_CMD_UPDATE_ENCRYPTION	0x1122		/* per-vif */
 #define MWL8K_CMD_UPDATE_STADB		0x1123
 #define MWL8K_CMD_BASTREAM		0x1125
-
-#define MWL8K_LEGACY_5G_RATE_OFFSET \
-	(ARRAY_SIZE(mwl8k_rates_24) - ARRAY_SIZE(mwl8k_rates_50))
 
 static const char *mwl8k_cmd_name(__le16 cmd, char *buf, int bufsize)
 {
@@ -592,7 +584,7 @@ struct mwl8k_cmd_pkt {
 	__u8	seq_num;
 	__u8	macid;
 	__le16	result;
-	char	payload[];
+	char	payload[0];
 } __packed;
 
 /*
@@ -605,9 +597,8 @@ mwl8k_send_fw_load_cmd(struct mwl8k_priv *priv, void *data, int length)
 	dma_addr_t dma_addr;
 	int loops;
 
-	dma_addr = dma_map_single(&priv->pdev->dev, data, length,
-				  DMA_TO_DEVICE);
-	if (dma_mapping_error(&priv->pdev->dev, dma_addr))
+	dma_addr = pci_map_single(priv->pdev, data, length, PCI_DMA_TODEVICE);
+	if (pci_dma_mapping_error(priv->pdev, dma_addr))
 		return -ENOMEM;
 
 	iowrite32(dma_addr, regs + MWL8K_HIU_GEN_PTR);
@@ -636,7 +627,7 @@ mwl8k_send_fw_load_cmd(struct mwl8k_priv *priv, void *data, int length)
 		udelay(1);
 	} while (--loops);
 
-	dma_unmap_single(&priv->pdev->dev, dma_addr, length, DMA_TO_DEVICE);
+	pci_unmap_single(priv->pdev, dma_addr, length, PCI_DMA_TODEVICE);
 
 	return loops ? 0 : -ETIMEDOUT;
 }
@@ -807,8 +798,8 @@ static int mwl8k_load_firmware(struct ieee80211_hw *hw)
 struct mwl8k_dma_data {
 	__le16 fwlen;
 	struct ieee80211_hdr wh;
-	char data[];
-} __packed __aligned(2);
+	char data[0];
+} __packed;
 
 /* Routines to add/remove DMA header from skb.  */
 static inline void mwl8k_remove_dma_header(struct sk_buff *skb, __le16 qos)
@@ -1003,9 +994,9 @@ mwl8k_rxd_ap_process(void *_rxd, struct ieee80211_rx_status *status,
 	*noise = -rxd->noise_floor;
 
 	if (rxd->rate & MWL8K_AP_RATE_INFO_MCS_FORMAT) {
-		status->encoding = RX_ENC_HT;
+		status->flag |= RX_FLAG_HT;
 		if (rxd->rate & MWL8K_AP_RATE_INFO_40MHZ)
-			status->bw = RATE_INFO_BW_40;
+			status->flag |= RX_FLAG_40MHZ;
 		status->rate_idx = MWL8K_AP_RATE_INFO_RATEID(rxd->rate);
 	} else {
 		int i;
@@ -1020,9 +1011,8 @@ mwl8k_rxd_ap_process(void *_rxd, struct ieee80211_rx_status *status,
 
 	if (rxd->channel > 14) {
 		status->band = NL80211_BAND_5GHZ;
-		if (!(status->encoding == RX_ENC_HT) &&
-		    status->rate_idx >= MWL8K_LEGACY_5G_RATE_OFFSET)
-			status->rate_idx -= MWL8K_LEGACY_5G_RATE_OFFSET;
+		if (!(status->flag & RX_FLAG_HT))
+			status->rate_idx -= 5;
 	} else {
 		status->band = NL80211_BAND_2GHZ;
 	}
@@ -1119,19 +1109,18 @@ mwl8k_rxd_sta_process(void *_rxd, struct ieee80211_rx_status *status,
 	status->rate_idx = MWL8K_STA_RATE_INFO_RATEID(rate_info);
 
 	if (rate_info & MWL8K_STA_RATE_INFO_SHORTPRE)
-		status->enc_flags |= RX_ENC_FLAG_SHORTPRE;
+		status->flag |= RX_FLAG_SHORTPRE;
 	if (rate_info & MWL8K_STA_RATE_INFO_40MHZ)
-		status->bw = RATE_INFO_BW_40;
+		status->flag |= RX_FLAG_40MHZ;
 	if (rate_info & MWL8K_STA_RATE_INFO_SHORTGI)
-		status->enc_flags |= RX_ENC_FLAG_SHORT_GI;
+		status->flag |= RX_FLAG_SHORT_GI;
 	if (rate_info & MWL8K_STA_RATE_INFO_MCS_FORMAT)
-		status->encoding = RX_ENC_HT;
+		status->flag |= RX_FLAG_HT;
 
 	if (rxd->channel > 14) {
 		status->band = NL80211_BAND_5GHZ;
-		if (!(status->encoding == RX_ENC_HT) &&
-		    status->rate_idx >= MWL8K_LEGACY_5G_RATE_OFFSET)
-			status->rate_idx -= MWL8K_LEGACY_5G_RATE_OFFSET;
+		if (!(status->flag & RX_FLAG_HT))
+			status->rate_idx -= 5;
 	} else {
 		status->band = NL80211_BAND_2GHZ;
 	}
@@ -1170,8 +1159,7 @@ static int mwl8k_rxq_init(struct ieee80211_hw *hw, int index)
 
 	size = MWL8K_RX_DESCS * priv->rxd_ops->rxd_size;
 
-	rxq->rxd = dma_alloc_coherent(&priv->pdev->dev, size, &rxq->rxd_dma,
-				      GFP_KERNEL);
+	rxq->rxd = pci_zalloc_consistent(priv->pdev, size, &rxq->rxd_dma);
 	if (rxq->rxd == NULL) {
 		wiphy_err(hw->wiphy, "failed to alloc RX descriptors\n");
 		return -ENOMEM;
@@ -1179,8 +1167,7 @@ static int mwl8k_rxq_init(struct ieee80211_hw *hw, int index)
 
 	rxq->buf = kcalloc(MWL8K_RX_DESCS, sizeof(*rxq->buf), GFP_KERNEL);
 	if (rxq->buf == NULL) {
-		dma_free_coherent(&priv->pdev->dev, size, rxq->rxd,
-				  rxq->rxd_dma);
+		pci_free_consistent(priv->pdev, size, rxq->rxd, rxq->rxd_dma);
 		return -ENOMEM;
 	}
 
@@ -1208,8 +1195,9 @@ static int rxq_refill(struct ieee80211_hw *hw, int index, int limit)
 {
 	struct mwl8k_priv *priv = hw->priv;
 	struct mwl8k_rx_queue *rxq = priv->rxq + index;
-	int refilled = 0;
+	int refilled;
 
+	refilled = 0;
 	while (rxq->rxd_count < MWL8K_RX_DESCS && limit--) {
 		struct sk_buff *skb;
 		dma_addr_t addr;
@@ -1220,7 +1208,7 @@ static int rxq_refill(struct ieee80211_hw *hw, int index, int limit)
 		if (skb == NULL)
 			break;
 
-		addr = dma_map_single(&priv->pdev->dev, skb->data,
+		addr = pci_map_single(priv->pdev, skb->data,
 				      MWL8K_RX_MAXSZ, DMA_FROM_DEVICE);
 
 		rxq->rxd_count++;
@@ -1251,9 +1239,9 @@ static void mwl8k_rxq_deinit(struct ieee80211_hw *hw, int index)
 
 	for (i = 0; i < MWL8K_RX_DESCS; i++) {
 		if (rxq->buf[i].skb != NULL) {
-			dma_unmap_single(&priv->pdev->dev,
+			pci_unmap_single(priv->pdev,
 					 dma_unmap_addr(&rxq->buf[i], dma),
-					 MWL8K_RX_MAXSZ, DMA_FROM_DEVICE);
+					 MWL8K_RX_MAXSZ, PCI_DMA_FROMDEVICE);
 			dma_unmap_addr_set(&rxq->buf[i], dma, 0);
 
 			kfree_skb(rxq->buf[i].skb);
@@ -1264,9 +1252,9 @@ static void mwl8k_rxq_deinit(struct ieee80211_hw *hw, int index)
 	kfree(rxq->buf);
 	rxq->buf = NULL;
 
-	dma_free_coherent(&priv->pdev->dev,
-			  MWL8K_RX_DESCS * priv->rxd_ops->rxd_size, rxq->rxd,
-			  rxq->rxd_dma);
+	pci_free_consistent(priv->pdev,
+			    MWL8K_RX_DESCS * priv->rxd_ops->rxd_size,
+			    rxq->rxd, rxq->rxd_dma);
 	rxq->rxd = NULL;
 }
 
@@ -1345,9 +1333,9 @@ static int rxq_process(struct ieee80211_hw *hw, int index, int limit)
 
 		rxq->buf[rxq->head].skb = NULL;
 
-		dma_unmap_single(&priv->pdev->dev,
+		pci_unmap_single(priv->pdev,
 				 dma_unmap_addr(&rxq->buf[rxq->head], dma),
-				 MWL8K_RX_MAXSZ, DMA_FROM_DEVICE);
+				 MWL8K_RX_MAXSZ, PCI_DMA_FROMDEVICE);
 		dma_unmap_addr_set(&rxq->buf[rxq->head], dma, 0);
 
 		rxq->head++;
@@ -1462,8 +1450,7 @@ static int mwl8k_txq_init(struct ieee80211_hw *hw, int index)
 
 	size = MWL8K_TX_DESCS * sizeof(struct mwl8k_tx_desc);
 
-	txq->txd = dma_alloc_coherent(&priv->pdev->dev, size, &txq->txd_dma,
-				      GFP_KERNEL);
+	txq->txd = pci_zalloc_consistent(priv->pdev, size, &txq->txd_dma);
 	if (txq->txd == NULL) {
 		wiphy_err(hw->wiphy, "failed to alloc TX descriptors\n");
 		return -ENOMEM;
@@ -1471,8 +1458,7 @@ static int mwl8k_txq_init(struct ieee80211_hw *hw, int index)
 
 	txq->skb = kcalloc(MWL8K_TX_DESCS, sizeof(*txq->skb), GFP_KERNEL);
 	if (txq->skb == NULL) {
-		dma_free_coherent(&priv->pdev->dev, size, txq->txd,
-				  txq->txd_dma);
+		pci_free_consistent(priv->pdev, size, txq->txd, txq->txd_dma);
 		txq->txd = NULL;
 		return -ENOMEM;
 	}
@@ -1712,7 +1698,7 @@ mwl8k_txq_reclaim(struct ieee80211_hw *hw, int index, int limit, int force)
 		txq->skb[tx] = NULL;
 
 		BUG_ON(skb == NULL);
-		dma_unmap_single(&priv->pdev->dev, addr, size, DMA_TO_DEVICE);
+		pci_unmap_single(priv->pdev, addr, size, PCI_DMA_TODEVICE);
 
 		mwl8k_remove_dma_header(skb, tx_desc->qos_control);
 
@@ -1779,9 +1765,9 @@ static void mwl8k_txq_deinit(struct ieee80211_hw *hw, int index)
 	kfree(txq->skb);
 	txq->skb = NULL;
 
-	dma_free_coherent(&priv->pdev->dev,
-			  MWL8K_TX_DESCS * sizeof(struct mwl8k_tx_desc),
-			  txq->txd, txq->txd_dma);
+	pci_free_consistent(priv->pdev,
+			    MWL8K_TX_DESCS * sizeof(struct mwl8k_tx_desc),
+			    txq->txd, txq->txd_dma);
 	txq->txd = NULL;
 }
 
@@ -2046,10 +2032,10 @@ mwl8k_txq_xmit(struct ieee80211_hw *hw,
 		qos |= MWL8K_QOS_ACK_POLICY_NORMAL;
 	}
 
-	dma = dma_map_single(&priv->pdev->dev, skb->data, skb->len,
-			     DMA_TO_DEVICE);
+	dma = pci_map_single(priv->pdev, skb->data,
+				skb->len, PCI_DMA_TODEVICE);
 
-	if (dma_mapping_error(&priv->pdev->dev, dma)) {
+	if (pci_dma_mapping_error(priv->pdev, dma)) {
 		wiphy_debug(hw->wiphy,
 			    "failed to dma map skb, dropping TX frame.\n");
 		if (start_ba_session) {
@@ -2082,8 +2068,8 @@ mwl8k_txq_xmit(struct ieee80211_hw *hw,
 			}
 			mwl8k_tx_start(priv);
 			spin_unlock_bh(&priv->tx_lock);
-			dma_unmap_single(&priv->pdev->dev, dma, skb->len,
-					 DMA_TO_DEVICE);
+			pci_unmap_single(priv->pdev, dma, skb->len,
+					 PCI_DMA_TODEVICE);
 			dev_kfree_skb(skb);
 			return;
 		}
@@ -2242,12 +2228,10 @@ static int mwl8k_post_cmd(struct ieee80211_hw *hw, struct mwl8k_cmd_pkt *cmd)
 
 	cmd->result = (__force __le16) 0xffff;
 	dma_size = le16_to_cpu(cmd->length);
-	dma_addr = dma_map_single(&priv->pdev->dev, cmd, dma_size,
-				  DMA_BIDIRECTIONAL);
-	if (dma_mapping_error(&priv->pdev->dev, dma_addr)) {
-		rc = -ENOMEM;
-		goto exit;
-	}
+	dma_addr = pci_map_single(priv->pdev, cmd, dma_size,
+				  PCI_DMA_BIDIRECTIONAL);
+	if (pci_dma_mapping_error(priv->pdev, dma_addr))
+		return -ENOMEM;
 
 	priv->hostcmd_wait = &cmd_wait;
 	iowrite32(dma_addr, regs + MWL8K_HIU_GEN_PTR);
@@ -2262,8 +2246,8 @@ static int mwl8k_post_cmd(struct ieee80211_hw *hw, struct mwl8k_cmd_pkt *cmd)
 	priv->hostcmd_wait = NULL;
 
 
-	dma_unmap_single(&priv->pdev->dev, dma_addr, dma_size,
-			 DMA_BIDIRECTIONAL);
+	pci_unmap_single(priv->pdev, dma_addr, dma_size,
+					PCI_DMA_BIDIRECTIONAL);
 
 	if (!timeout) {
 		wiphy_err(hw->wiphy, "Command %s timeout after %u ms\n",
@@ -2287,7 +2271,6 @@ static int mwl8k_post_cmd(struct ieee80211_hw *hw, struct mwl8k_cmd_pkt *cmd)
 				     ms);
 	}
 
-exit:
 	if (bitmap)
 		mwl8k_enable_bsses(hw, true, bitmap);
 
@@ -2673,7 +2656,7 @@ struct mwl8k_cmd_mac_multicast_adr {
 	struct mwl8k_cmd_pkt header;
 	__le16 action;
 	__le16 numaddr;
-	__u8 addr[][ETH_ALEN];
+	__u8 addr[0][ETH_ALEN];
 };
 
 #define MWL8K_ENABLE_RX_DIRECTED	0x0001
@@ -2960,7 +2943,7 @@ mwl8k_cmd_rf_antenna(struct ieee80211_hw *hw, int antenna, int mask)
 struct mwl8k_cmd_set_beacon {
 	struct mwl8k_cmd_pkt header;
 	__le16 beacon_len;
-	__u8 beacon[];
+	__u8 beacon[0];
 };
 
 static int mwl8k_cmd_set_beacon(struct ieee80211_hw *hw,
@@ -4552,7 +4535,7 @@ static int mwl8k_cmd_update_stadb_add(struct ieee80211_hw *hw,
 	else
 		rates = sta->supp_rates[NL80211_BAND_5GHZ] << 5;
 	legacy_rate_mask_to_array(p->legacy_rates, rates);
-	memcpy(p->ht_rates, &sta->ht_cap.mcs, 16);
+	memcpy(p->ht_rates, sta->ht_cap.mcs.rx_mask, 16);
 	p->interop = 1;
 	p->amsdu_enabled = 0;
 
@@ -4635,16 +4618,16 @@ static irqreturn_t mwl8k_interrupt(int irq, void *dev_id)
 	return IRQ_HANDLED;
 }
 
-static void mwl8k_tx_poll(struct tasklet_struct *t)
+static void mwl8k_tx_poll(unsigned long data)
 {
-	struct mwl8k_priv *priv = from_tasklet(priv, t, poll_tx_task);
-	struct ieee80211_hw *hw = pci_get_drvdata(priv->pdev);
+	struct ieee80211_hw *hw = (struct ieee80211_hw *)data;
+	struct mwl8k_priv *priv = hw->priv;
 	int limit;
 	int i;
 
 	limit = 32;
 
-	spin_lock(&priv->tx_lock);
+	spin_lock_bh(&priv->tx_lock);
 
 	for (i = 0; i < mwl8k_tx_queues(priv); i++)
 		limit -= mwl8k_txq_reclaim(hw, i, limit, 0);
@@ -4654,7 +4637,7 @@ static void mwl8k_tx_poll(struct tasklet_struct *t)
 		priv->tx_wait = NULL;
 	}
 
-	spin_unlock(&priv->tx_lock);
+	spin_unlock_bh(&priv->tx_lock);
 
 	if (limit) {
 		writel(~MWL8K_A2H_INT_TX_DONE,
@@ -4664,10 +4647,10 @@ static void mwl8k_tx_poll(struct tasklet_struct *t)
 	}
 }
 
-static void mwl8k_rx_poll(struct tasklet_struct *t)
+static void mwl8k_rx_poll(unsigned long data)
 {
-	struct mwl8k_priv *priv = from_tasklet(priv, t, poll_rx_task);
-	struct ieee80211_hw *hw = pci_get_drvdata(priv->pdev);
+	struct ieee80211_hw *hw = (struct ieee80211_hw *)data;
+	struct mwl8k_priv *priv = hw->priv;
 	int limit;
 
 	limit = 32;
@@ -5034,7 +5017,7 @@ mwl8k_bss_info_changed_sta(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 			ap_legacy_rates =
 				ap->supp_rates[NL80211_BAND_5GHZ] << 5;
 		}
-		memcpy(ap_mcs_rates, &ap->ht_cap.mcs, 16);
+		memcpy(ap_mcs_rates, ap->ht_cap.mcs.rx_mask, 16);
 
 		rcu_read_unlock();
 
@@ -5525,7 +5508,7 @@ mwl8k_ampdu_action(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 			rc = -EBUSY;
 			break;
 		}
-		rc = IEEE80211_AMPDU_TX_START_IMMEDIATE;
+		ieee80211_start_tx_ba_cb_irqsafe(vif, addr, tid);
 		break;
 	case IEEE80211_AMPDU_TX_STOP_CONT:
 	case IEEE80211_AMPDU_TX_STOP_FLUSH:
@@ -6125,14 +6108,13 @@ static int mwl8k_firmware_load_success(struct mwl8k_priv *priv)
 	INIT_WORK(&priv->fw_reload, mwl8k_hw_restart_work);
 
 	/* TX reclaim and RX tasklets.  */
-	tasklet_setup(&priv->poll_tx_task, mwl8k_tx_poll);
+	tasklet_init(&priv->poll_tx_task, mwl8k_tx_poll, (unsigned long)hw);
 	tasklet_disable(&priv->poll_tx_task);
-	tasklet_setup(&priv->poll_rx_task, mwl8k_rx_poll);
+	tasklet_init(&priv->poll_rx_task, mwl8k_rx_poll, (unsigned long)hw);
 	tasklet_disable(&priv->poll_rx_task);
 
 	/* Power management cookie */
-	priv->cookie = dma_alloc_coherent(&priv->pdev->dev, 4,
-					  &priv->cookie_dma, GFP_KERNEL);
+	priv->cookie = pci_alloc_consistent(priv->pdev, 4, &priv->cookie_dma);
 	if (priv->cookie == NULL)
 		return -ENOMEM;
 
@@ -6163,8 +6145,6 @@ static int mwl8k_firmware_load_success(struct mwl8k_priv *priv)
 	if (priv->sta_macids_supported || priv->device_info->fw_image_sta)
 		hw->wiphy->interface_modes |= BIT(NL80211_IFTYPE_STATION);
 
-	wiphy_ext_feature_set(hw->wiphy, NL80211_EXT_FEATURE_CQM_RSSI_LIST);
-
 	rc = ieee80211_register_hw(hw);
 	if (rc) {
 		wiphy_err(hw->wiphy, "Cannot register device\n");
@@ -6180,8 +6160,8 @@ err_unprobe_hw:
 
 err_free_cookie:
 	if (priv->cookie != NULL)
-		dma_free_coherent(&priv->pdev->dev, 4, priv->cookie,
-				  priv->cookie_dma);
+		pci_free_consistent(priv->pdev, 4,
+				priv->cookie, priv->cookie_dma);
 
 	return rc;
 }
@@ -6344,7 +6324,7 @@ static void mwl8k_remove(struct pci_dev *pdev)
 
 	mwl8k_rxq_deinit(hw, 0);
 
-	dma_free_coherent(&priv->pdev->dev, 4, priv->cookie, priv->cookie_dma);
+	pci_free_consistent(priv->pdev, 4, priv->cookie, priv->cookie_dma);
 
 unmap:
 	pci_iounmap(pdev, priv->regs);

@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: MIT
 #include "nv20.h"
 #include "regs.h"
 
@@ -60,7 +59,7 @@ void *
 nv20_gr_chan_dtor(struct nvkm_object *object)
 {
 	struct nv20_gr_chan *chan = nv20_gr_chan(object);
-	nvkm_memory_unref(&chan->inst);
+	nvkm_memory_del(&chan->inst);
 	return chan;
 }
 
@@ -324,13 +323,13 @@ void *
 nv20_gr_dtor(struct nvkm_gr *base)
 {
 	struct nv20_gr *gr = nv20_gr(base);
-	nvkm_memory_unref(&gr->ctxtab);
+	nvkm_memory_del(&gr->ctxtab);
 	return gr;
 }
 
 int
 nv20_gr_new_(const struct nvkm_gr_func *func, struct nvkm_device *device,
-	     enum nvkm_subdev_type type, int inst, struct nvkm_gr **pgr)
+	     int index, struct nvkm_gr **pgr)
 {
 	struct nv20_gr *gr;
 
@@ -338,7 +337,7 @@ nv20_gr_new_(const struct nvkm_gr_func *func, struct nvkm_device *device,
 		return -ENOMEM;
 	*pgr = &gr->base;
 
-	return nvkm_gr_ctor(func, device, type, inst, true, &gr->base);
+	return nvkm_gr_ctor(func, device, index, true, &gr->base);
 }
 
 static const struct nvkm_gr_func
@@ -370,7 +369,7 @@ nv20_gr = {
 };
 
 int
-nv20_gr_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst, struct nvkm_gr **pgr)
+nv20_gr_new(struct nvkm_device *device, int index, struct nvkm_gr **pgr)
 {
-	return nv20_gr_new_(&nv20_gr, device, type, inst, pgr);
+	return nv20_gr_new_(&nv20_gr, device, index, pgr);
 }

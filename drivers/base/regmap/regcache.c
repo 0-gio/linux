@@ -1,10 +1,14 @@
-// SPDX-License-Identifier: GPL-2.0
-//
-// Register cache access API
-//
-// Copyright 2011 Wolfson Microelectronics plc
-//
-// Author: Dimitris Papastamos <dp@opensource.wolfsonmicro.com>
+/*
+ * Register cache access API
+ *
+ * Copyright 2011 Wolfson Microelectronics plc
+ *
+ * Author: Dimitris Papastamos <dp@opensource.wolfsonmicro.com>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ */
 
 #include <linux/bsearch.h>
 #include <linux/device.h>
@@ -68,7 +72,7 @@ static int regcache_hw_init(struct regmap *map)
 		map->cache_bypass = cache_bypass;
 		if (ret == 0) {
 			map->reg_defaults_raw = tmp_buf;
-			map->cache_free = true;
+			map->cache_free = 1;
 		} else {
 			kfree(tmp_buf);
 		}
@@ -222,7 +226,7 @@ void regcache_exit(struct regmap *map)
 }
 
 /**
- * regcache_read - Fetch the value of a given register from the cache.
+ * regcache_read: Fetch the value of a given register from the cache.
  *
  * @map: map to configure.
  * @reg: The register index.
@@ -253,7 +257,7 @@ int regcache_read(struct regmap *map,
 }
 
 /**
- * regcache_write - Set the value of a given register in the cache.
+ * regcache_write: Set the value of a given register in the cache.
  *
  * @map: map to configure.
  * @reg: The register index.
@@ -325,13 +329,8 @@ static int regcache_default_sync(struct regmap *map, unsigned int min,
 	return 0;
 }
 
-static int rbtree_all(const void *key, const struct rb_node *node)
-{
-	return 0;
-}
-
 /**
- * regcache_sync - Sync the register cache with the hardware.
+ * regcache_sync: Sync the register cache with the hardware.
  *
  * @map: map to configure.
  *
@@ -347,10 +346,6 @@ int regcache_sync(struct regmap *map)
 	unsigned int i;
 	const char *name;
 	bool bypass;
-	struct rb_node *node;
-
-	if (WARN_ON(map->cache_type == REGCACHE_NONE))
-		return -EINVAL;
 
 	BUG_ON(!map->cache_ops);
 
@@ -392,29 +387,6 @@ out:
 	map->async = false;
 	map->cache_bypass = bypass;
 	map->no_sync_defaults = false;
-
-	/*
-	 * If we did any paging with cache bypassed and a cached
-	 * paging register then the register and cache state might
-	 * have gone out of sync, force writes of all the paging
-	 * registers.
-	 */
-	rb_for_each(node, 0, &map->range_tree, rbtree_all) {
-		struct regmap_range_node *this =
-			rb_entry(node, struct regmap_range_node, node);
-
-		/* If there's nothing in the cache there's nothing to sync */
-		if (regcache_read(map, this->selector_reg, &i) != 0)
-			continue;
-
-		ret = _regmap_write(map, this->selector_reg, i);
-		if (ret != 0) {
-			dev_err(map->dev, "Failed to write %x = %x: %d\n",
-				this->selector_reg, i, ret);
-			break;
-		}
-	}
-
 	map->unlock(map->lock_arg);
 
 	regmap_async_complete(map);
@@ -426,7 +398,7 @@ out:
 EXPORT_SYMBOL_GPL(regcache_sync);
 
 /**
- * regcache_sync_region - Sync part  of the register cache with the hardware.
+ * regcache_sync_region: Sync part  of the register cache with the hardware.
  *
  * @map: map to sync.
  * @min: first register to sync
@@ -443,9 +415,6 @@ int regcache_sync_region(struct regmap *map, unsigned int min,
 	int ret = 0;
 	const char *name;
 	bool bypass;
-
-	if (WARN_ON(map->cache_type == REGCACHE_NONE))
-		return -EINVAL;
 
 	BUG_ON(!map->cache_ops);
 
@@ -485,7 +454,7 @@ out:
 EXPORT_SYMBOL_GPL(regcache_sync_region);
 
 /**
- * regcache_drop_region - Discard part of the register cache
+ * regcache_drop_region: Discard part of the register cache
  *
  * @map: map to operate on
  * @min: first register to discard
@@ -516,10 +485,10 @@ int regcache_drop_region(struct regmap *map, unsigned int min,
 EXPORT_SYMBOL_GPL(regcache_drop_region);
 
 /**
- * regcache_cache_only - Put a register map into cache only mode
+ * regcache_cache_only: Put a register map into cache only mode
  *
  * @map: map to configure
- * @enable: flag if changes should be written to the hardware
+ * @cache_only: flag if changes should be written to the hardware
  *
  * When a register map is marked as cache only writes to the register
  * map API will only update the register cache, they will not cause
@@ -538,7 +507,7 @@ void regcache_cache_only(struct regmap *map, bool enable)
 EXPORT_SYMBOL_GPL(regcache_cache_only);
 
 /**
- * regcache_mark_dirty - Indicate that HW registers were reset to default values
+ * regcache_mark_dirty: Indicate that HW registers were reset to default values
  *
  * @map: map to mark
  *
@@ -560,10 +529,10 @@ void regcache_mark_dirty(struct regmap *map)
 EXPORT_SYMBOL_GPL(regcache_mark_dirty);
 
 /**
- * regcache_cache_bypass - Put a register map into cache bypass mode
+ * regcache_cache_bypass: Put a register map into cache bypass mode
  *
  * @map: map to configure
- * @enable: flag if changes should not be written to the cache
+ * @cache_bypass: flag if changes should not be written to the cache
  *
  * When a register map is marked with the cache bypass option, writes
  * to the register map API will only update the hardware and not the
@@ -752,7 +721,7 @@ static int regcache_sync_block_raw_flush(struct regmap *map, const void **data,
 
 	map->cache_bypass = true;
 
-	ret = _regmap_raw_write(map, base, *data, count * val_bytes, false);
+	ret = _regmap_raw_write(map, base, *data, count * val_bytes);
 	if (ret)
 		dev_err(map->dev, "Unable to sync registers %#x-%#x. %d\n",
 			base, cur - map->reg_stride, ret);

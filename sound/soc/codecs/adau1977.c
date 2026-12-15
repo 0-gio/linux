@@ -1,9 +1,10 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * ADAU1977/ADAU1978/ADAU1979 driver
  *
  * Copyright 2014 Analog Devices Inc.
  *  Author: Lars-Peter Clausen <lars@metafoo.de>
+ *
+ * Licensed under the GPL-2.
  */
 
 #include <linux/delay.h>
@@ -12,6 +13,7 @@
 #include <linux/i2c.h>
 #include <linux/init.h>
 #include <linux/module.h>
+#include <linux/platform_data/adau1977.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
@@ -22,8 +24,6 @@
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
 #include <sound/tlv.h>
-
-#include <dt-bindings/sound/adi,adau1977.h>
 
 #include "adau1977.h"
 
@@ -236,6 +236,8 @@ static int adau1977_reset(struct adau1977 *adau1977)
 	ret = regmap_write(adau1977->regmap, ADAU1977_REG_POWER,
 			ADAU1977_POWER_RESET);
 	regcache_cache_bypass(adau1977->regmap, false);
+	if (ret)
+		return ret;
 
 	return ret;
 }
@@ -292,8 +294,8 @@ static int adau1977_lookup_mcs(struct adau1977 *adau1977, unsigned int rate,
 static int adau1977_hw_params(struct snd_pcm_substream *substream,
 	struct snd_pcm_hw_params *params, struct snd_soc_dai *dai)
 {
-	struct snd_soc_component *component = dai->component;
-	struct adau1977 *adau1977 = snd_soc_component_get_drvdata(component);
+	struct snd_soc_codec *codec = dai->codec;
+	struct adau1977 *adau1977 = snd_soc_codec_get_drvdata(codec);
 	unsigned int rate = params_rate(params);
 	unsigned int slot_width;
 	unsigned int ctrl0, ctrl0_mask;
@@ -386,7 +388,8 @@ static int adau1977_power_disable(struct adau1977 *adau1977)
 
 	regcache_mark_dirty(adau1977->regmap);
 
-	gpiod_set_value_cansleep(adau1977->reset_gpio, 0);
+	if (adau1977->reset_gpio)
+		gpiod_set_value_cansleep(adau1977->reset_gpio, 0);
 
 	regcache_cache_only(adau1977->regmap, true);
 
@@ -417,7 +420,8 @@ static int adau1977_power_enable(struct adau1977 *adau1977)
 			goto err_disable_avdd;
 	}
 
-	gpiod_set_value_cansleep(adau1977->reset_gpio, 1);
+	if (adau1977->reset_gpio)
+		gpiod_set_value_cansleep(adau1977->reset_gpio, 1);
 
 	regcache_cache_only(adau1977->regmap, false);
 
@@ -469,10 +473,10 @@ err_disable_avdd:
 	return ret;
 }
 
-static int adau1977_set_bias_level(struct snd_soc_component *component,
+static int adau1977_set_bias_level(struct snd_soc_codec *codec,
 	enum snd_soc_bias_level level)
 {
-	struct adau1977 *adau1977 = snd_soc_component_get_drvdata(component);
+	struct adau1977 *adau1977 = snd_soc_codec_get_drvdata(codec);
 	int ret = 0;
 
 	switch (level) {
@@ -481,7 +485,7 @@ static int adau1977_set_bias_level(struct snd_soc_component *component,
 	case SND_SOC_BIAS_PREPARE:
 		break;
 	case SND_SOC_BIAS_STANDBY:
-		if (snd_soc_component_get_bias_level(component) == SND_SOC_BIAS_OFF)
+		if (snd_soc_codec_get_bias_level(codec) == SND_SOC_BIAS_OFF)
 			ret = adau1977_power_enable(adau1977);
 		break;
 	case SND_SOC_BIAS_OFF:
@@ -495,7 +499,7 @@ static int adau1977_set_bias_level(struct snd_soc_component *component,
 static int adau1977_set_tdm_slot(struct snd_soc_dai *dai, unsigned int tx_mask,
 	unsigned int rx_mask, int slots, int width)
 {
-	struct adau1977 *adau1977 = snd_soc_component_get_drvdata(dai->component);
+	struct adau1977 *adau1977 = snd_soc_codec_get_drvdata(dai->codec);
 	unsigned int ctrl0, ctrl1, drv;
 	unsigned int slot[4];
 	unsigned int i;
@@ -601,7 +605,7 @@ static int adau1977_set_tdm_slot(struct snd_soc_dai *dai, unsigned int tx_mask,
 
 static int adau1977_mute(struct snd_soc_dai *dai, int mute, int stream)
 {
-	struct adau1977 *adau1977 = snd_soc_component_get_drvdata(dai->component);
+	struct adau1977 *adau1977 = snd_soc_codec_get_drvdata(dai->codec);
 	unsigned int val;
 
 	if (mute)
@@ -615,7 +619,7 @@ static int adau1977_mute(struct snd_soc_dai *dai, int mute, int stream)
 
 static int adau1977_set_dai_fmt(struct snd_soc_dai *dai, unsigned int fmt)
 {
-	struct adau1977 *adau1977 = snd_soc_component_get_drvdata(dai->component);
+	struct adau1977 *adau1977 = snd_soc_codec_get_drvdata(dai->codec);
 	unsigned int ctrl0 = 0, ctrl1 = 0, block_power = 0;
 	bool invert_lrclk;
 	int ret;
@@ -702,7 +706,7 @@ static int adau1977_set_dai_fmt(struct snd_soc_dai *dai, unsigned int fmt)
 static int adau1977_startup(struct snd_pcm_substream *substream,
 	struct snd_soc_dai *dai)
 {
-	struct adau1977 *adau1977 = snd_soc_component_get_drvdata(dai->component);
+	struct adau1977 *adau1977 = snd_soc_codec_get_drvdata(dai->codec);
 	u64 formats = 0;
 
 	if (adau1977->slot_width == 16)
@@ -727,7 +731,7 @@ static int adau1977_startup(struct snd_pcm_substream *substream,
 
 static int adau1977_set_tristate(struct snd_soc_dai *dai, int tristate)
 {
-	struct adau1977 *adau1977 = snd_soc_component_get_drvdata(dai->component);
+	struct adau1977 *adau1977 = snd_soc_codec_get_drvdata(dai->codec);
 	unsigned int val;
 
 	if (tristate)
@@ -788,10 +792,10 @@ static bool adau1977_check_sysclk(unsigned int mclk, unsigned int base_freq)
 	return true;
 }
 
-static int adau1977_set_sysclk(struct snd_soc_component *component,
+static int adau1977_set_sysclk(struct snd_soc_codec *codec,
 	int clk_id, int source, unsigned int freq, int dir)
 {
-	struct adau1977 *adau1977 = snd_soc_component_get_drvdata(component);
+	struct adau1977 *adau1977 = snd_soc_codec_get_drvdata(codec);
 	unsigned int mask = 0;
 	unsigned int clk_src;
 	unsigned int ret;
@@ -842,10 +846,10 @@ static int adau1977_set_sysclk(struct snd_soc_component *component,
 	return 0;
 }
 
-static int adau1977_component_probe(struct snd_soc_component *component)
+static int adau1977_codec_probe(struct snd_soc_codec *codec)
 {
-	struct snd_soc_dapm_context *dapm = snd_soc_component_get_dapm(component);
-	struct adau1977 *adau1977 = snd_soc_component_get_drvdata(component);
+	struct snd_soc_dapm_context *dapm = snd_soc_codec_get_dapm(codec);
+	struct adau1977 *adau1977 = snd_soc_codec_get_drvdata(codec);
 	int ret;
 
 	switch (adau1977->type) {
@@ -863,31 +867,34 @@ static int adau1977_component_probe(struct snd_soc_component *component)
 	return 0;
 }
 
-static const struct snd_soc_component_driver adau1977_component_driver = {
-	.probe			= adau1977_component_probe,
-	.set_bias_level		= adau1977_set_bias_level,
-	.set_sysclk		= adau1977_set_sysclk,
-	.controls		= adau1977_snd_controls,
-	.num_controls		= ARRAY_SIZE(adau1977_snd_controls),
-	.dapm_widgets		= adau1977_dapm_widgets,
-	.num_dapm_widgets	= ARRAY_SIZE(adau1977_dapm_widgets),
-	.dapm_routes		= adau1977_dapm_routes,
-	.num_dapm_routes	= ARRAY_SIZE(adau1977_dapm_routes),
-	.use_pmdown_time	= 1,
-	.endianness		= 1,
-	.non_legacy_dai_naming	= 1,
+static struct snd_soc_codec_driver adau1977_codec_driver = {
+	.probe = adau1977_codec_probe,
+	.set_bias_level = adau1977_set_bias_level,
+	.set_sysclk = adau1977_set_sysclk,
+	.idle_bias_off = true,
+
+	.component_driver = {
+		.controls		= adau1977_snd_controls,
+		.num_controls		= ARRAY_SIZE(adau1977_snd_controls),
+		.dapm_widgets		= adau1977_dapm_widgets,
+		.num_dapm_widgets	= ARRAY_SIZE(adau1977_dapm_widgets),
+		.dapm_routes		= adau1977_dapm_routes,
+		.num_dapm_routes	= ARRAY_SIZE(adau1977_dapm_routes),
+	},
 };
 
 static int adau1977_setup_micbias(struct adau1977 *adau1977)
 {
+	struct adau1977_platform_data *pdata = adau1977->dev->platform_data;
 	unsigned int micbias;
 
-	if (device_property_read_u32(adau1977->dev, "adi,micbias", &micbias))
-		micbias = ADAU1977_MICBIAS_8V5;
+	if (pdata) {
+		micbias = pdata->micbias;
+		if (micbias > ADAU1977_MICBIAS_9V0)
+			return -EINVAL;
 
-	if (micbias > ADAU1977_MICBIAS_9V0) {
-		dev_err(adau1977->dev, "Invalid value for 'adi,micbias'\n");
-		return -EINVAL;
+	} else {
+		micbias = ADAU1977_MICBIAS_8V5;
 	}
 
 	return regmap_update_bits(adau1977->regmap, ADAU1977_REG_MICBIAS,
@@ -963,7 +970,7 @@ int adau1977_probe(struct device *dev, struct regmap *regmap,
 	if (ret)
 		return ret;
 
-	return devm_snd_soc_register_component(dev, &adau1977_component_driver,
+	return snd_soc_register_codec(dev, &adau1977_codec_driver,
 			&adau1977_dai, 1);
 
 err_poweroff:
