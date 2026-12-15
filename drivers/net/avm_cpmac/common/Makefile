@@ -25,7 +25,7 @@ $(obj)/.avmnet-version.new: FORCE
 $(obj)/.avmnet-version: $(obj)/.avmnet-version.new
 	@if ! test -e $@ ; then touch $@ ; fi
 	@if ! cmp -s $@ $< || \
-	    test `find $(srctree)/(src)/.. -newer $(obj)/.avmnet-version -and -name "*.[ch]" -and -not -name ".avmnet-version.c" | wc -l` -gt 0 ; then \
+	    test `find $(srctree)/$(src)/.. -newer $(obj)/.avmnet-version -and -name "*.[ch]" -and -not -name ".avmnet-version.c" | wc -l` -gt 0 ; then \
 		echo "  REFRESH $@" ; \
 		mv $< $@ ; \
 	else \

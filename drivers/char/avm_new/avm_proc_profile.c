@@ -803,12 +803,12 @@ static int __init avm_profiler_init(void) {
 	if(profileprocdir == NULL) {
 		return 0;
 	}
-	proc_create("csv", 0444, profileprocdir, &readcsv_operations);
-	proc_create("statistic", 0444, profileprocdir, &profilestat_fops);
+	proc_create("csv", 0440, profileprocdir, &readcsv_operations);
+	proc_create("statistic", 0440, profileprocdir, &profilestat_fops);
 #if defined(CONFIG_KALLSYMS)
-	proc_create("totalcall", 0444, profileprocdir, &profilestat_fops);
-	proc_create("totalweight", 0444, profileprocdir, &profilestat_fops);
-	/*--- proc_create("totalweight2", 0444, profileprocdir, &profilestat_fops); ---*/
+	proc_create("totalcall", 0440, profileprocdir, &profilestat_fops);
+	proc_create("totalweight", 0440, profileprocdir, &profilestat_fops);
+	/*--- proc_create("totalweight2", 0440, profileprocdir, &profilestat_fops); ---*/
 #endif /*--- #if defined(CONFIG_KALLSYMS) ---*/
 	add_simple_proc_file( "avm/profile/help", NULL, lproc_profile_help, profile_helper);
 	add_simple_proc_file( "avm/profile/action", proc_write_profiler_action, NULL, profile_helper);

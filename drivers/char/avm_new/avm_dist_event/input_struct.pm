@@ -1238,7 +1238,7 @@ $struct{avm_event_smarthome} = {
 ##########################################################################################
 sub input_struct_init {
     my $count = 0; 
-    foreach my $i ( keys %struct ) {
+    foreach my $i ( sort keys %struct ) {
         $count++;
     }
     print STDERR "[avm_event_input_struct_init] " . $count . " structs defined\n";

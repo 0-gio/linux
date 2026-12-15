@@ -53,6 +53,11 @@
 #define ATH_DUMPREGISTER_MEMORY         ATH_REBOOT_LOGBUFFER
 #endif/*--- #if defined(ATH_SRAM_BASE_UNCACHED) ---*/
 
+static inline void arch_flush_mailbox(char *mbox, unsigned int len)
+{
+	dma_cache_wback((unsigned long)mbox, len);
+}
+
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static char *arch_get_mailbox(void){

@@ -339,6 +339,9 @@ int ntfs_attr_update_mapping_pairs(struct ntfs_attr *na, VCN from_vcn);
 
 int ntfs_attr_truncate(struct ntfs_attr *na, const s64 newsize);
 
+int ntfs_attr_truncate_i(struct ntfs_attr *na, const s64 newsize,
+			 enum hole_type holes);
+
 int antfs_do_cluster_alloc(struct ntfs_inode *ni, struct ntfs_attr *na,
 				  VCN vcn, size_t count, LCN *res_lcn);
 

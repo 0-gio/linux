@@ -5,6 +5,7 @@
 config AVM_PA
 	bool "AVM Packet acceleration"
 	depends on AVM_ENHANCED
+	depends on (L2TP || L2TP=n)
 	---help---
 	  The AVM Packet acceleration can be used to let packets travel
 	  directly from input device to output device.

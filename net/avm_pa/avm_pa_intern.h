@@ -143,7 +143,6 @@ union hdrunion {
 typedef union hdrunion hdrunion_t;
 
 #define LISP_DATAHDR_SIZE     8
-#define L2TP_DATAHDR_SIZE     8
 
 struct avm_pa_prio_map {
    int enabled;
@@ -319,6 +318,21 @@ ssize_t avm_pa_parse_selector_user(struct list_head *selector_list,
                                    size_t count);
 #endif
 
+
+/**
+ * @internal
+ * Cache entry for l2tp sessions
+ *
+ * Instead of holding a reference to "struct l2tp_session", we copy the fields
+ * relevant to us. We don't want to prevent tearing down sessions or tunnels by
+ * holding references.
+ */
+struct avm_pa_l2tp {
+   __be32 session_id;
+   __be32 peer_session_id;
+   u16 hdr_len; /* includes optional cookie, l2specific length and pad (all optional) */
+};
+
 #define EGRESS_POOL_SIZE (CONFIG_AVM_PA_MAX_SESSION > 64 ? 20 : 10)
 
 /**
@@ -327,8 +341,12 @@ ssize_t avm_pa_parse_selector_user(struct list_head *selector_list,
  */
 struct avm_pa_data {
    /** Global session array */
-   struct avm_pa_session     sessions[CONFIG_AVM_PA_MAX_SESSION];
-   struct avm_pa_egress      egress_pool[EGRESS_POOL_SIZE];
+   struct avm_pa_session sessions[CONFIG_AVM_PA_MAX_SESSION];
+   struct avm_pa_egress  egress_pool[EGRESS_POOL_SIZE];
+#ifdef CONFIG_L2TP
+#define MAX_L2TP_CACHE_ITEMS 16
+   struct avm_pa_l2tp    l2tp_cache[MAX_L2TP_CACHE_ITEMS];
+#endif
 };
 
 extern struct avm_pa_data pa_data;

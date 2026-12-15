@@ -42,6 +42,12 @@ extern unsigned int avm_nmi_taken;
 #include <linux/avm_kernel_config.h>
 #include <asm/reboot.h>
 
+static inline void arch_flush_mailbox(char *mbox __maybe_unused,
+				      unsigned int len __maybe_unused)
+{
+	dma_cache_wback((unsigned long)mbox, len);
+}
+
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static char *arch_get_mailbox(void){

@@ -28,7 +28,7 @@ struct _port8250_priv port8250_priv[] = {
 };
 #elif defined(CONFIG_ATH79)
 #include "ath79.h"
-#include <avm_atheros.h>
+#include <atheros.h>
 struct _port8250_priv port8250_priv[1] = {
     { 
         regs: (struct avm_8250_regs *)KSEG1ADDR(ATH_UART_BASE), 
@@ -279,7 +279,7 @@ static int uart_avm_8250_setup_irq(struct uart_port *port, unsigned int on){
 	struct avm_serial_priv *port_priv_data = port->private_data;
     if(on) {
         uart_avm_start_rx(port); /*--- hier schon rx-enablen, sonst gibt es unhandled irqs  ---*/
-        return request_irq(port->irq, uart_avm_8250_irq, 0, port_priv_data->uart_avm_name, port);
+        return request_irq(port->irq, uart_avm_8250_irq, IRQF_DISABLED, port_priv_data->uart_avm_name, port);
     }
 	disable_irq( port->irq);
 	free_irq( port->irq, port);

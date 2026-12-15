@@ -18,8 +18,8 @@ void I2C_WriteByte(unsigned char DeviceAddr, unsigned char addr, unsigned char B
 
 #define CDCEL949_DEVICE_ID           0xD8
 
-#define CDCEL949_GENERAL_ADDR        0x0        
-#define CDCEL949_PLL1_ADDR           0x10        
+#define CDCEL949_GENERAL_ADDR        0x0
+#define CDCEL949_PLL1_ADDR           0x10
 #define CDCEL949_BUFCOUNT_ADDR       0x6
 #define CDCEL949_PLL1_MUX_ADDR       0x14
 #define CDCEL949_PLL1_PDIV2_ADDR     0x16

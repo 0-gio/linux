@@ -1,11 +1,11 @@
-/*** LED-Events Version 2.28 ***/
+/*** LED-Events Version 2.29 ***/
 
 #ifndef _avm_led_event_h_
 #define _avm_led_event_h_
 
 #ifndef LED_EVENT_VERSION
 #define LED_EVENT_VERSION 2
-#define LED_EVENT_SUBVERSION 28
+#define LED_EVENT_SUBVERSION 29
 #endif
 
 #ifndef AVM_LED_INTERNAL
@@ -319,7 +319,8 @@ enum _led_event {
 	event_lan_pairing_timeout = 435,
 	event_lan_pairing_success = 436,
 	event_lan_pairing_done = 437,
-	LastEvent = 438
+	event_gpon_tx_disable = 440,
+	LastEvent = 441
 };
 #endif /*--- #ifndef AVM_LED_INTERNAL ---*/
 

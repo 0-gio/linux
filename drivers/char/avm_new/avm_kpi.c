@@ -70,6 +70,7 @@ struct kpi_attribute_absolute {
 	void *collector;
 	void *ctx;
 	size_t data_len;
+	size_t data_num;
 	u8 data[];
 };
 #define to_attr_absolute(x) container_of(x, struct kpi_attribute_absolute, attr)
@@ -138,20 +139,32 @@ static size_t data_type_size(enum kpi_attribute_data_type data_type)
 }
 
 static void collect(enum kpi_attribute_data_type data_type, u8 *to, size_t len,
-		    void *collector, void *ctx)
+		    size_t num, void *collector, void *ctx)
 {
 	switch (data_type) {
 	case KPI_ATTRIBUTE_DATA_U32:
-		*((u32 *)to) = ((kpi_collector_u32)collector)(ctx);
+		if (num == 1)
+			*((u32 *)to) = ((kpi_collector_u32)collector)(ctx);
+		else
+			((kpi_collector_u32_arr)collector)(ctx, (u32 *)to, num);
 		break;
 	case KPI_ATTRIBUTE_DATA_S32:
-		*((s32 *)to) = ((kpi_collector_s32)collector)(ctx);
+		if (num == 1)
+			*((s32 *)to) = ((kpi_collector_s32)collector)(ctx);
+		else
+			((kpi_collector_s32_arr)collector)(ctx, (s32 *)to, num);
 		break;
 	case KPI_ATTRIBUTE_DATA_U64:
-		*((u64 *)to) = ((kpi_collector_u64)collector)(ctx);
+		if (num == 1)
+			*((u64 *)to) = ((kpi_collector_u64)collector)(ctx);
+		else
+			((kpi_collector_u64_arr)collector)(ctx, (u64 *)to, num);
 		break;
 	case KPI_ATTRIBUTE_DATA_S64:
-		*((s64 *)to) = ((kpi_collector_s64)collector)(ctx);
+		if (num == 1)
+			*((s64 *)to) = ((kpi_collector_s64)collector)(ctx);
+		else
+			((kpi_collector_s64_arr)collector)(ctx, (s64 *)to, num);
 		break;
 	case KPI_ATTRIBUTE_DATA_STRING:
 		((kpi_collector_string)collector)(ctx, (char *)to, len);
@@ -511,11 +524,20 @@ static ssize_t absolute_show(__maybe_unused struct kpi_node *node,
 			     struct kpi_attribute *attr, char *buffer)
 {
 	struct kpi_attribute_absolute *abs = to_attr_absolute(attr);
+	int cur = 0;
+	size_t i;
 
-	collect(abs->data_type, abs->data, abs->data_len, abs->collector,
-		abs->ctx);
-	return format_value(abs->data_type, abs->data, abs->data_len, buffer,
-			    PAGE_SIZE);
+	collect(abs->data_type, abs->data, abs->data_len, abs->data_num,
+		abs->collector, abs->ctx);
+
+	for (i = 0; i < abs->data_num && PAGE_SIZE - cur > 1; ++i) {
+		cur += format_value(abs->data_type,
+				    abs->data + i * abs->data_len,
+				    abs->data_len, buffer + cur,
+				    PAGE_SIZE - cur);
+	}
+
+	return cur;
 }
 
 static ssize_t sampler_show(__maybe_unused struct kpi_node *node,
@@ -544,6 +566,21 @@ static unsigned int window_to_jiffies(const struct kpi_sliding_window *window)
 				window->num_samples);
 }
 
+static bool is_array_attr_length_valid(size_t num_elements)
+{
+	/**
+	 * This is necessary for two reasons:
+	 * 1. We decide based on this number which callback to invoke.
+	 * 2. Allowing would make no difference as userspace cannot distinguish
+	 *    between a scalar and a 1-element array.
+	 */
+	if (num_elements < 2) {
+		pr_err("Array attributes must have at least two elements");
+		return false;
+	}
+	return true;
+}
+
 static void collect_samples_worker(struct work_struct *work)
 {
 	struct delayed_work *dwork = to_delayed_work(work);
@@ -552,7 +589,7 @@ static void collect_samples_worker(struct work_struct *work)
 	mutex_lock(&sampler->collect_lock);
 
 	collect(sampler->data_type, sampler->samples[sampler->next_sample],
-		data_type_size(sampler->data_type), sampler->collector,
+		data_type_size(sampler->data_type), 1, sampler->collector,
 		sampler->ctx);
 
 	sampler->next_sample =
@@ -580,7 +617,7 @@ static int init_attribute(struct kpi_attribute *attr, const char *name,
 	attr->node = parent;
 	attr->show = show_fn;
 	attr->attr.name = attr->name;
-	attr->attr.mode = 0444;
+	attr->attr.mode = 0440;
 
 	return sysfs_create_file(&parent->kobj, &attr->attr);
 }
@@ -588,11 +625,16 @@ static int init_attribute(struct kpi_attribute *attr, const char *name,
 static struct kpi_attribute_absolute *
 add_absolute(const char *name, struct kpi_node *parent, void *collector,
 	     void *ctx, enum kpi_attribute_data_type data_type,
-	     size_t data_size)
+	     size_t data_size, size_t data_num)
 {
 	size_t size = data_type_size(data_type);
 	struct kpi_attribute_absolute *abs;
 	int err;
+
+	if (!data_num) {
+		pr_err("Attributes must have at least one element\n");
+		return NULL;
+	}
 
 	if (data_type == KPI_ATTRIBUTE_DATA_STRING)
 		size = data_size;
@@ -602,12 +644,14 @@ add_absolute(const char *name, struct kpi_node *parent, void *collector,
 		return NULL;
 	}
 
-	abs = kzalloc(size + sizeof(struct kpi_attribute_absolute), GFP_KERNEL);
+	abs = kzalloc(data_num * size + sizeof(struct kpi_attribute_absolute),
+		      GFP_KERNEL);
 
 	if (!abs)
 		return NULL;
 
 	abs->data_len = size;
+	abs->data_num = data_num;
 	abs->data_type = data_type;
 	abs->collector = collector;
 	abs->ctx = ctx;
@@ -798,7 +842,7 @@ struct kpi_attribute_absolute *kpi_add_attr_u32(const char *name,
 						void *ctx)
 {
 	return add_absolute(name, parent, collector, ctx,
-			    KPI_ATTRIBUTE_DATA_U32, 0);
+			    KPI_ATTRIBUTE_DATA_U32, 0, 1);
 }
 EXPORT_SYMBOL(kpi_add_attr_u32);
 
@@ -808,7 +852,7 @@ struct kpi_attribute_absolute *kpi_add_attr_u64(const char *name,
 						void *ctx)
 {
 	return add_absolute(name, parent, collector, ctx,
-			    KPI_ATTRIBUTE_DATA_U64, 0);
+			    KPI_ATTRIBUTE_DATA_U64, 0, 1);
 }
 EXPORT_SYMBOL(kpi_add_attr_u64);
 
@@ -818,7 +862,7 @@ struct kpi_attribute_absolute *kpi_add_attr_s32(const char *name,
 						void *ctx)
 {
 	return add_absolute(name, parent, collector, ctx,
-			    KPI_ATTRIBUTE_DATA_S32, 0);
+			    KPI_ATTRIBUTE_DATA_S32, 0, 1);
 }
 EXPORT_SYMBOL(kpi_add_attr_s32);
 
@@ -829,7 +873,7 @@ struct kpi_attribute_absolute *kpi_add_attr_s64(const char *name,
 
 {
 	return add_absolute(name, parent, collector, ctx,
-			    KPI_ATTRIBUTE_DATA_S64, 0);
+			    KPI_ATTRIBUTE_DATA_S64, 0, 1);
 }
 EXPORT_SYMBOL(kpi_add_attr_s64);
 
@@ -838,13 +882,14 @@ kpi_add_attr_string(const char *name, struct kpi_node *parent,
 		    kpi_collector_string collector, void *ctx, size_t size)
 {
 	return add_absolute(name, parent, collector, ctx,
-			    KPI_ATTRIBUTE_DATA_STRING, size);
+			    KPI_ATTRIBUTE_DATA_STRING, size, 1);
 }
 EXPORT_SYMBOL(kpi_add_attr_string);
 
 struct kpi_sampler *
-kpi_add_sampler_u32(const char *name, struct kpi_node *parent, void *collector,
-		    void *ctx, struct kpi_sliding_window sliding_window,
+kpi_add_sampler_u32(const char *name, struct kpi_node *parent,
+		    kpi_collector_u32 collector, void *ctx,
+		    struct kpi_sliding_window sliding_window,
 		    const enum kpi_reducer *reducers)
 {
 	return add_sampler(name, parent, collector, ctx, KPI_ATTRIBUTE_DATA_U32,
@@ -853,8 +898,9 @@ kpi_add_sampler_u32(const char *name, struct kpi_node *parent, void *collector,
 EXPORT_SYMBOL(kpi_add_sampler_u32);
 
 struct kpi_sampler *
-kpi_add_sampler_u64(const char *name, struct kpi_node *parent, void *collector,
-		    void *ctx, struct kpi_sliding_window sliding_window,
+kpi_add_sampler_u64(const char *name, struct kpi_node *parent,
+		    kpi_collector_u64 collector, void *ctx,
+		    struct kpi_sliding_window sliding_window,
 		    const enum kpi_reducer *reducers)
 {
 	return add_sampler(name, parent, collector, ctx, KPI_ATTRIBUTE_DATA_U64,
@@ -863,8 +909,9 @@ kpi_add_sampler_u64(const char *name, struct kpi_node *parent, void *collector,
 EXPORT_SYMBOL(kpi_add_sampler_u64);
 
 struct kpi_sampler *
-kpi_add_sampler_s32(const char *name, struct kpi_node *parent, void *collector,
-		    void *ctx, struct kpi_sliding_window sliding_window,
+kpi_add_sampler_s32(const char *name, struct kpi_node *parent,
+		    kpi_collector_s32 collector, void *ctx,
+		    struct kpi_sliding_window sliding_window,
 		    const enum kpi_reducer *reducers)
 {
 	return add_sampler(name, parent, collector, ctx, KPI_ATTRIBUTE_DATA_S32,
@@ -873,11 +920,64 @@ kpi_add_sampler_s32(const char *name, struct kpi_node *parent, void *collector,
 EXPORT_SYMBOL(kpi_add_sampler_s32);
 
 struct kpi_sampler *
-kpi_add_sampler_s64(const char *name, struct kpi_node *parent, void *collector,
-		    void *ctx, struct kpi_sliding_window sliding_window,
+kpi_add_sampler_s64(const char *name, struct kpi_node *parent,
+		    kpi_collector_s64 collector, void *ctx,
+		    struct kpi_sliding_window sliding_window,
 		    const enum kpi_reducer *reducers)
 {
 	return add_sampler(name, parent, collector, ctx, KPI_ATTRIBUTE_DATA_S64,
 			   sliding_window, reducers);
 }
 EXPORT_SYMBOL(kpi_add_sampler_s64);
+
+struct kpi_attribute_absolute *
+kpi_add_attr_u32_arr(const char *name, struct kpi_node *parent,
+		     kpi_collector_u32_arr collector, size_t num_elements,
+		     void *ctx)
+{
+	if (!is_array_attr_length_valid(num_elements))
+		return NULL;
+
+	return add_absolute(name, parent, collector, ctx,
+			    KPI_ATTRIBUTE_DATA_U32, 0, num_elements);
+}
+EXPORT_SYMBOL(kpi_add_attr_u32_arr);
+
+struct kpi_attribute_absolute *
+kpi_add_attr_u64_arr(const char *name, struct kpi_node *parent,
+		     kpi_collector_u64_arr collector, size_t num_elements,
+		     void *ctx)
+{
+	if (!is_array_attr_length_valid(num_elements))
+		return NULL;
+
+	return add_absolute(name, parent, collector, ctx,
+			    KPI_ATTRIBUTE_DATA_U64, 0, num_elements);
+}
+EXPORT_SYMBOL(kpi_add_attr_u64_arr);
+
+struct kpi_attribute_absolute *
+kpi_add_attr_s32_arr(const char *name, struct kpi_node *parent,
+		     kpi_collector_s32_arr collector, size_t num_elements,
+		     void *ctx)
+{
+	if (!is_array_attr_length_valid(num_elements))
+		return NULL;
+
+	return add_absolute(name, parent, collector, ctx,
+			    KPI_ATTRIBUTE_DATA_S32, 0, num_elements);
+}
+EXPORT_SYMBOL(kpi_add_attr_s32_arr);
+
+struct kpi_attribute_absolute *
+kpi_add_attr_s64_arr(const char *name, struct kpi_node *parent,
+		     kpi_collector_s64_arr collector, size_t num_elements,
+		     void *ctx)
+{
+	if (!is_array_attr_length_valid(num_elements))
+		return NULL;
+
+	return add_absolute(name, parent, collector, ctx,
+			    KPI_ATTRIBUTE_DATA_S64, 0, num_elements);
+}
+EXPORT_SYMBOL(kpi_add_attr_s64_arr);

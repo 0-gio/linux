@@ -38,8 +38,8 @@
 #include "volume.h"
 #include "misc.h"
 
-#define NTFSAVM_DEFAULT_BLKSIZE 512
-#define NTFSAVM_SUPER_MAGIC 0x65735546
+/* "NTFS" in hex, interpreted by "stat -f" command */
+#define ANTFS_SUPER_MAGIC 0x5346544e
 
 struct antfs_mount_data {
 	int fd;
@@ -336,7 +336,7 @@ static int antfs_statfs(struct dentry *dentry, struct kstatfs *buf)
 	}
 
 	antfs_log_enter();
-	buf->f_type = NTFSAVM_SUPER_MAGIC;
+	buf->f_type = ANTFS_SUPER_MAGIC;
 	/*
 	 * File system block size. Used to calculate used/free space by df.
 	 * Incorrectly documented as "optimal transfer block size".
@@ -355,7 +355,7 @@ static int antfs_statfs(struct dentry *dentry, struct kstatfs *buf)
 	buf->f_blocks = vol->nr_clusters;
 
 	/* Free blocks available for all and for non-privileged processes. */
-	size = vol->free_clusters;
+	size = vol->free_clusters - antfs_reserved_clusters(vol);
 	if (size < 0)
 		size = 0;
 	buf->f_bavail = buf->f_bfree = size;
@@ -410,6 +410,8 @@ static int antfs_statfs(struct dentry *dentry, struct kstatfs *buf)
 			(long long)buf->f_bavail, (long long)buf->f_files,
 			(long long)buf->f_ffree);
 
+	buf->f_fsid.val[0] = vol->serial_no & 0xffffffff;
+	buf->f_fsid.val[1] = (vol->serial_no >> 32) & 0xffffffff;
 	/* Maximum length of filenames. */
 	buf->f_namelen = NTFS_MAX_NAME_LEN;
 out:
@@ -417,15 +419,26 @@ out:
 }
 
 /**
- * @brief sets an inode's operations according to its mode
+ * antfs_inode_init: sets an inode's operations according to its mode
  *
- * @param inode	the vfs inode to initialize
+ * @inode    the vfs inode to initialize
+ * @create   Control the way inode collisions are handeled.
  *
  * antfs_inode_init sets the inode operations according to the type of
  * file the inode represents.
+ * If an inode collision in VFS is detected and create is 0, the inode supplied
+ * to this function is discarded and replaced with the colliding inode.
+ * If create is positive on inode collision, an error is reported and the inode
+ * is discarded but not replaced.
+ * If create is negative, the inode is discarded and deleted for extent inodes
+ * or NOT discarded at all for base inodes (caller is responsible for cleanup
+ * e.g. in @antfs_create_i).
+ *
+ * Return: 0 on success or negative error code.
  */
-int antfs_inode_init(struct inode *inode)
+int antfs_inode_init(struct inode **inode_in, enum antfs_inode_init_mode create)
 {
+	struct inode *inode = *inode_in;
 	struct ntfs_inode *ni = ANTFS_NI(inode);
 	int err = 0;
 
@@ -439,7 +452,7 @@ int antfs_inode_init(struct inode *inode)
 					inode->i_ino ==
 					(unsigned long)FILE_ROOT))) {
 		struct antfs_sb_info *sbi = ANTFS_SB(inode->i_sb);
-		struct timespec ts;
+		struct TIMESPEC ts;
 
 		/* Init a base mft record ("regular" inode):
 		 * this has to be done in context of either:
@@ -525,6 +538,24 @@ int antfs_inode_init(struct inode *inode)
 	 */
 	if (insert_inode_locked(inode) < 0) {
 		struct inode *c_inode = ilookup(inode->i_sb, inode->i_ino);
+		struct ntfs_inode *c_ni = c_inode ? ANTFS_NI(c_inode) : NULL;
+
+		/* Shut up unlock_new_inode in iget_failed. */
+		inode->i_state |= I_NEW;
+		NInoSetCollided(ni);
+		if (create == ANTFS_INODE_INIT_REPLACE &&
+				c_ni && c_ni->mft_no == ni->mft_no) {
+			antfs_log_info("Ino 0x%llx collided. Discard inode and "
+					"use valid counterpart instead.",
+					(long long)ni->mft_no);
+			*inode_in = c_inode;
+			iget_failed(inode);
+			/* Keep i_count at 1 for extents. */
+			if (c_ni->nr_extents < 0 && c_ni->base_ni &&
+					atomic_read(&c_inode->i_count) > 1)
+				iput(c_inode);
+			goto out;
+		}
 
 		antfs_logger(inode->i_sb->s_id,
 			    "[%s] insert_inode_locked failed.\n", __func__);
@@ -533,7 +564,6 @@ int antfs_inode_init(struct inode *inode)
 				" (%lu)", inode->i_ino);
 		if (c_inode) {
 			struct ntfs_inode *orig_ni = ANTFS_NI(inode);
-			struct ntfs_inode *c_ni = ANTFS_NI(c_inode);
 
 			if (is_bad_inode(c_inode))
 				antfs_log_error("Colliding inode is bad.");
@@ -576,15 +606,25 @@ int antfs_inode_init(struct inode *inode)
 					(long long)
 					c_ni->base_ni->mft_no);
 
-			NInoSetCollided(ni);
 			/* Trigger a rewrite of the original inode. */
 			ntfs_inode_mark_dirty(c_ni);
 			mark_inode_dirty(c_inode);
 			iput(c_inode);
 		}
-		/* Shut up unlock_new_inode in iget_failed. */
-		inode->i_state |= I_NEW;
 		err = -EEXIST;
+		if (create != ANTFS_INODE_INIT_REPLACE) {
+			if (create == ANTFS_INODE_INIT_DELETE) {
+				/* DELETE new extent inodes that failed to
+				 * insert. Don't delete base inodes though.
+				 * Caller is expected to do cleanup.
+				 */
+				if (ni->nr_extents < 0)
+					clear_nlink(inode);
+				else
+					goto out;
+			}
+			iget_failed(inode);
+		}
 		goto out;
 	}
 
@@ -714,10 +754,17 @@ static int antfs_write_inode(struct inode *inode,
 	antfs_log_enter();
 	if (is_bad_inode(inode))
 		goto out_unlocked;
+
+	if (NInoWritePending(ni)) {
+		err = -EAGAIN;
+		goto out_unlocked;
+	}
+
 	if (mutex_lock_interruptible_nested(&ni->ni_lock, NI_MUTEX_NORMAL)) {
 		err = -ERESTARTSYS;
 		goto out_unlocked;
 	}
+
 	if (!IS_ERR_OR_NULL(na)
 		&& NAttrNonResident(na)) {
 		err = ntfs_attr_truncate(na, inode->i_size);

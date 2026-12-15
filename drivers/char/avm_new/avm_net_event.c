@@ -1,4 +1,4 @@
-/*----------------------------------------------------------------------------*\
+/*
  *   Copyright (C) 2013 AVM GmbH <fritzbox_info@avm.de>
  *
  *   author: cbuettner@avm.de
@@ -16,7 +16,7 @@
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
-\*----------------------------------------------------------------------------*/
+ */
 
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -421,6 +421,24 @@ static struct _avmnet_linkstate_cache *update_cache_for_dev(struct net_device
 	return cache_entry;
 
 }
+
+static int delete_dev_from_cache(const struct net_device *netdev)
+{
+	unsigned int i;
+
+	if (!netdev)
+		return -ENODEV;
+
+	for (i = 0; i < avmnet_linkstate_cache_size; i++) {
+		if (avmnet_linkstate_cache[i].netdev == netdev) {
+			avmnet_linkstate_cache[i].netdev = NULL;
+			return 0;
+		}
+	}
+
+	return -ENODEV;
+}
+
 static int avmnet_netdev_event_handler(struct notifier_block *ev_block __maybe_unused,
 					   unsigned long event, void *ptr)
 {
@@ -450,6 +468,10 @@ static int avmnet_netdev_event_handler(struct notifier_block *ev_block __maybe_u
 			}
 			break;
 		}
+	case NETDEV_UNREGISTER:
+		/* Don't care if this fails - can do no harm either. */
+		delete_dev_from_cache(dev);
+		break;
 	}
 
 	return NOTIFY_DONE;
@@ -614,7 +636,7 @@ static int map_avmport_netdev_from_dt(struct map_avmport_netdev **map)
 	}
 
 	node = of_find_compatible_node(node, NULL, of_compatible);
-	if(node) {
+	if (node) {
 		result = of_get_child_count(node);
 	}
 	if (result == 0) {

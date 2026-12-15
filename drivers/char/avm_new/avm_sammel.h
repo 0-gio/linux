@@ -37,15 +37,25 @@
 
 #include <asm/yield_context.h>
 /*--- shit Kompatibilitaets-hack (AR10 - kein CONFIG_AVM_IPI_YIELD - yield_spinlock().. muss aber existieren) ---*/
-#define yield_wake_up_interruptible(a) if(yield_is_linux_context()) wake_up_interruptible(a)
-#define yield_wake_up(a) if(yield_is_linux_context()) wake_up(a)
+#define yield_wake_up_interruptible(a) if(!yield_is_avm_rte()) wake_up_interruptible(a)
+#define yield_wake_up(a) if(!yield_is_avm_rte()) wake_up(a)
 #define __BUILD_AVM_CONTEXT_FUNC(func) yield_##func
 
 #else
 
 #define __BUILD_AVM_CONTEXT_FUNC(func) func
-#define is_linux_context()        1
+#define is_avm_rte()        0
 
+#endif
+
+/*--- KOMPATIBILITAETS-DEFINITIONEN FÜR DIE UMBENENNUNG VON AVM_RTE MAKROS ---*/
+#ifndef is_avm_rte
+#ifdef yield_is_linux_context
+#define yield_is_avm_rte()	(!yield_is_linux_context())
+#endif
+#ifdef firq_is_linux_context
+#define firq_is_avm_rte()	(!firq_is_linux_context())
+#endif
 #endif
 
 /*--- #define AVM_LED_DEBUG ---*/

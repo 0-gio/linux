@@ -38,15 +38,15 @@ extern uint32_t avm_event_check_enum_range_wlan_info_special(enum wlan_info_spec
 extern uint32_t avm_event_check_enum_range_wlan_sm_states(enum wlan_sm_states E);
 
 #endif /*--- #ifndef _avm_event_gen_enum_range_h_ ---*/
-extern int check_enum_for_union_avm_event_tffs_call_union (enum avm_event_tffs_call_type E, unsigned int version __attribute__((unused)));
-extern int check_enum_for_union_avm_event_powermanagment_remote_union (enum avm_event_powermanagment_remote_action E, unsigned int version __attribute__((unused)));
-extern int check_enum_for_union_avm_event_wlan_client_status_u3 (enum wlan_event_sel E, unsigned int version __attribute__((unused)));
-extern int check_enum_for_union_avm_event_telephony_call_params (enum avm_event_telephony_param_sel E, unsigned int version __attribute__((unused)));
-extern int check_enum_for_union_avm_event_message_union (enum avm_event_msg_type E, unsigned int version __attribute__((unused)));
-extern int check_enum_for_union_avm_event_wlan_client_status_u2 (enum wlan_event_sel E, unsigned int version __attribute__((unused)));
-extern int check_enum_for_union_avm_event_data_union (enum _avm_event_id E, unsigned int version __attribute__((unused)));
-extern int check_enum_for_union_avm_event_wlan_client_status_u1 (enum wlan_event_sel E, unsigned int version __attribute__((unused)));
-extern int check_enum_for_union_avm_event_internet_new_ip_param (enum avm_event_internet_new_ip_param_sel E, unsigned int version __attribute__((unused)));
 extern int check_enum_for_union___powermanagment_status_union (enum _powermanagment_status_type E, unsigned int version __attribute__((unused)));
-extern int check_enum_for_union_wlan_event_data (enum wlan_event_id E, unsigned int version __attribute__((unused)));
 extern int check_enum_for_union__avm_event_cmd_param (enum __avm_event_cmd E, unsigned int version __attribute__((unused)));
+extern int check_enum_for_union_avm_event_data_union (enum _avm_event_id E, unsigned int version __attribute__((unused)));
+extern int check_enum_for_union_avm_event_internet_new_ip_param (enum avm_event_internet_new_ip_param_sel E, unsigned int version __attribute__((unused)));
+extern int check_enum_for_union_avm_event_message_union (enum avm_event_msg_type E, unsigned int version __attribute__((unused)));
+extern int check_enum_for_union_avm_event_powermanagment_remote_union (enum avm_event_powermanagment_remote_action E, unsigned int version __attribute__((unused)));
+extern int check_enum_for_union_avm_event_telephony_call_params (enum avm_event_telephony_param_sel E, unsigned int version __attribute__((unused)));
+extern int check_enum_for_union_avm_event_tffs_call_union (enum avm_event_tffs_call_type E, unsigned int version __attribute__((unused)));
+extern int check_enum_for_union_avm_event_wlan_client_status_u1 (enum wlan_event_sel E, unsigned int version __attribute__((unused)));
+extern int check_enum_for_union_avm_event_wlan_client_status_u2 (enum wlan_event_sel E, unsigned int version __attribute__((unused)));
+extern int check_enum_for_union_avm_event_wlan_client_status_u3 (enum wlan_event_sel E, unsigned int version __attribute__((unused)));
+extern int check_enum_for_union_wlan_event_data (enum wlan_event_id E, unsigned int version __attribute__((unused)));

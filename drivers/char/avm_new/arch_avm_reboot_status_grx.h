@@ -37,6 +37,12 @@
 #include <asm/reboot.h>
 #include <asm/bootinfo.h>
 
+static inline void arch_flush_mailbox(char *mbox __maybe_unused,
+				      unsigned int len __maybe_unused)
+{
+	dma_cache_wback((unsigned long)mbox, len);
+}
+
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static char *arch_get_mailbox(void){

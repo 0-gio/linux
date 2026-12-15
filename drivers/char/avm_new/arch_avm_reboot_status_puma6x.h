@@ -36,6 +36,11 @@
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
+
+static inline void arch_flush_mailbox(char *mbox __maybe_unused,
+				      unsigned int len __maybe_unused)
+{ }
+
 static char *arch_get_mailbox(void){
 	return NULL;
 }

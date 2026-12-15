@@ -53,6 +53,12 @@ enum ntfs_inode_state_bits {
 	NI_Collided,		/* 1: We collided with another ino. Use extra
 				 *    care with cleanup.
 				 */
+	NI_WritePending,        /* 1: We are currently writing to the inode
+				 * set in antfs_write_begin
+				 * unset in antfs_write_end
+				 * antfs_write_inode will look at this flag
+				 * to see if it can write back the inode
+				 */
 };
 
 #define  test_nino_flag(ni, flag)	   test_bit(NI_##flag, (&(ni)->state))
@@ -111,6 +117,13 @@ test_and_clear_nino_flag(ni, index_modified)
 #define NInoTestAndClearCollided(ni) \
 test_and_clear_nino_flag(ni, Collided)
 
+#define NInoWritePending(ni)                    test_nino_flag(ni, WritePending)
+#define NInoSetWritePending(ni)                  set_nino_flag(ni, WritePending)
+#define NInoClearWritePending(ni)              clear_nino_flag(ni, WritePending)
+#define NInoTestAndSetWritePending(ni) \
+	test_and_set_nino_flag(ni, WritePending)
+#define NInoTestAndClearWritePending(ni) \
+	test_and_clear_nino_flag(ni, WritePending)
 /**
 * struct _ntfs_inode - The NTFS in-memory inode structure.
 *
@@ -180,6 +193,12 @@ enum ntfs_time_update_flags {
 #define NTFS_UPDATE_MCTIME  (NTFS_UPDATE_MTIME | NTFS_UPDATE_CTIME)
 #define NTFS_UPDATE_AMCTIME (NTFS_UPDATE_ATIME | NTFS_UPDATE_MCTIME)
 
+enum antfs_inode_init_mode {
+	ANTFS_INODE_INIT_DELETE = -1,
+	ANTFS_INODE_INIT_REPLACE = 0,
+	ANTFS_INODE_INIT_DISCARD = 1,
+};
+
 struct ntfs_inode *ntfs_inode_base(struct ntfs_inode *ni);
 
 struct ntfs_inode *ntfs_inode_allocate(struct ntfs_volume *vol);
@@ -198,9 +217,6 @@ struct ntfs_inode *ntfs_extent_inode_open(struct ntfs_inode *base_ni,
 int ntfs_inode_attach_all_extents(struct ntfs_inode *ni);
 
 void ntfs_inode_mark_dirty(struct ntfs_inode *ni);
-
-extern void ntfs_inode_update_times(struct ntfs_inode *ni,
-				    enum ntfs_time_update_flags mask);
 
 int ntfs_inode_sync(struct ntfs_inode *ni);
 

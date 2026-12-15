@@ -1,5 +1,30 @@
 #include "avm_event_gen_types.h"
 
+char *get_enum___avm_event_cmd_name (enum __avm_event_cmd value) {
+	switch(value) {
+		default: return("__avm_event_cmd_unknown");
+		case avm_event_cmd_register: return("avm_event_cmd_register");
+		case avm_event_cmd_release: return("avm_event_cmd_release");
+		case avm_event_cmd_source_register: return("avm_event_cmd_source_register");
+		case avm_event_cmd_source_release: return("avm_event_cmd_source_release");
+		case avm_event_cmd_source_trigger: return("avm_event_cmd_source_trigger");
+		case avm_event_cmd_trigger: return("avm_event_cmd_trigger");
+		case avm_event_cmd_undef: return("avm_event_cmd_undef");
+	}
+}
+
+char *get_enum__avm_event_ethernet_speed_name (enum _avm_event_ethernet_speed value) {
+	switch(value) {
+		default: return("_avm_event_ethernet_speed_unknown");
+		case avm_event_ethernet_speed_no_link: return("avm_event_ethernet_speed_no_link");
+		case avm_event_ethernet_speed_10M: return("avm_event_ethernet_speed_10M");
+		case avm_event_ethernet_speed_100M: return("avm_event_ethernet_speed_100M");
+		case avm_event_ethernet_speed_1G: return("avm_event_ethernet_speed_1G");
+		case avm_event_ethernet_speed_error: return("avm_event_ethernet_speed_error");
+		case avm_event_ethernet_speed_items: return("avm_event_ethernet_speed_items");
+	}
+}
+
 char *get_enum__avm_event_id_name (enum _avm_event_id value) {
 	switch(value) {
 		default: return("_avm_event_id_unknown");
@@ -57,46 +82,51 @@ char *get_enum__avm_event_id_name (enum _avm_event_id value) {
 	}
 }
 
-char *get_enum_avm_event_internet_new_ip_param_sel_name (enum avm_event_internet_new_ip_param_sel value) {
+char *get_enum__avm_event_push_button_key_name (enum _avm_event_push_button_key value) {
 	switch(value) {
-		default: return("avm_event_internet_new_ip_param_sel_unknown");
-		case avm_event_internet_new_ip_v4: return("avm_event_internet_new_ip_v4");
-		case avm_event_internet_new_ip_v6: return("avm_event_internet_new_ip_v6");
-	}
-}
-
-char *get_enum_fax_file_event_type_name (enum fax_file_event_type value) {
-	switch(value) {
-		default: return("fax_file_event_type_unknown");
-		case FAX_FILE_EVENT_NEW_FILE: return("FAX_FILE_EVENT_NEW_FILE");
-		case FAX_FILE_EVENT_REMOVED_FILE: return("FAX_FILE_EVENT_REMOVED_FILE");
-	}
-}
-
-char *get_enum__avm_piglettype_name (enum _avm_piglettype value) {
-	switch(value) {
-		default: return("_avm_piglettype_unknown");
-		case piglet_tdm_down: return("piglet_tdm_down");
-		case piglet_tdm_ready: return("piglet_tdm_ready");
-	}
-}
-
-char *get_enum_fax_receive_mode_name (enum fax_receive_mode value) {
-	switch(value) {
-		default: return("fax_receive_mode_unknown");
-		case FAX_RECEIVE_MODE_OFF: return("FAX_RECEIVE_MODE_OFF");
-		case FAX_RECEIVE_MODE_MAIL_ONLY: return("FAX_RECEIVE_MODE_MAIL_ONLY");
-		case FAX_RECEIVE_MODE_STORE_ONLY: return("FAX_RECEIVE_MODE_STORE_ONLY");
-		case FAX_RECEIVE_MODE_MAIL_AND_STORE: return("FAX_RECEIVE_MODE_MAIL_AND_STORE");
-	}
-}
-
-char *get_enum_avm_event_tffs_notify_event_name (enum avm_event_tffs_notify_event value) {
-	switch(value) {
-		default: return("avm_event_tffs_notify_event_unknown");
-		case avm_event_tffs_notify_clear: return("avm_event_tffs_notify_clear");
-		case avm_event_tffs_notify_update: return("avm_event_tffs_notify_update");
-		case avm_event_tffs_notify_reinit: return("avm_event_tffs_notify_reinit");
+		default: return("_avm_event_push_button_key_unknown");
+		case avm_event_push_button_wlan_on_off: return("avm_event_push_button_wlan_on_off");
+		case avm_event_push_button_wlan_wps: return("avm_event_push_button_wlan_wps");
+		case avm_event_push_button_wlan_standby: return("avm_event_push_button_wlan_standby");
+		case avm_event_push_button_wlan_wps_station: return("avm_event_push_button_wlan_wps_station");
+		case avm_event_push_button_dect_paging: return("avm_event_push_button_dect_paging");
+		case avm_event_push_button_dect_pairing: return("avm_event_push_button_dect_pairing");
+		case avm_event_push_button_dect_on_off: return("avm_event_push_button_dect_on_off");
+		case avm_event_push_button_dect_standby: return("avm_event_push_button_dect_standby");
+		case avm_event_push_button_power_set_factory: return("avm_event_push_button_power_set_factory");
+		case avm_event_push_button_power_set_factory_kernel: return("avm_event_push_button_power_set_factory_kernel");
+		case avm_event_push_button_power_on_off: return("avm_event_push_button_power_on_off");
+		case avm_event_push_button_power_standby: return("avm_event_push_button_power_standby");
+		case avm_event_push_button_power_socket_on_off: return("avm_event_push_button_power_socket_on_off");
+		case avm_event_push_button_tools_profiling: return("avm_event_push_button_tools_profiling");
+		case avm_event_push_button_plc_on_off: return("avm_event_push_button_plc_on_off");
+		case avm_event_push_button_plc_pairing: return("avm_event_push_button_plc_pairing");
+		case avm_event_push_button_led_standby: return("avm_event_push_button_led_standby");
+		case avm_event_push_button_2fa_success: return("avm_event_push_button_2fa_success");
+		case avm_event_push_button_lte_wakeup: return("avm_event_push_button_lte_wakeup");
+		case avm_event_push_button_plc_pairing_off: return("avm_event_push_button_plc_pairing_off");
+		case avm_event_push_button_wlan_wps_off: return("avm_event_push_button_wlan_wps_off");
+		case avm_event_push_button_dect_pairing_off: return("avm_event_push_button_dect_pairing_off");
+		case avm_event_push_button_nexus_pairing_off: return("avm_event_push_button_nexus_pairing_off");
+		case avm_event_push_button_nexus_pairing: return("avm_event_push_button_nexus_pairing");
+		case avm_event_push_button_wlan_wps_station_off: return("avm_event_push_button_wlan_wps_station_off");
+		case avm_event_push_button_nexus_pairing_box: return("avm_event_push_button_nexus_pairing_box");
+		case avm_event_push_button_wlan_sta_wps_no_connect: return("avm_event_push_button_wlan_sta_wps_no_connect");
+		case avm_event_push_button_wlan_sta_wps_no_connect_off: return("avm_event_push_button_wlan_sta_wps_no_connect_off");
+		case avm_event_push_button_connect_methode1: return("avm_event_push_button_connect_methode1");
+		case avm_event_push_button_connect_methode2: return("avm_event_push_button_connect_methode2");
+		case avm_event_push_button_connect_methode3: return("avm_event_push_button_connect_methode3");
+		case avm_event_push_button_connect_methode4: return("avm_event_push_button_connect_methode4");
+		case avm_event_push_button_connect_methode5: return("avm_event_push_button_connect_methode5");
+		case avm_event_push_button_connect_methode6: return("avm_event_push_button_connect_methode6");
+		case avm_event_push_button_connect_off: return("avm_event_push_button_connect_off");
+		case avm_event_push_button_connect_timeout: return("avm_event_push_button_connect_timeout");
+		case avm_event_push_button_connect_error: return("avm_event_push_button_connect_error");
+		case avm_event_push_button_connect_success: return("avm_event_push_button_connect_success");
+		case avm_event_push_button_connect_started: return("avm_event_push_button_connect_started");
+		case avm_event_push_button_lan_pairing: return("avm_event_push_button_lan_pairing");
+		case avm_event_push_button_lan_pairing_off: return("avm_event_push_button_lan_pairing_off");
+		case avm_event_push_button_last: return("avm_event_push_button_last");
 	}
 }
 
@@ -110,11 +140,20 @@ char *get_enum__avm_logtype_name (enum _avm_logtype value) {
 	}
 }
 
-char *get_enum_avm_event_switch_type_name (enum avm_event_switch_type value) {
+char *get_enum__avm_piglettype_name (enum _avm_piglettype value) {
 	switch(value) {
-		default: return("avm_event_switch_type_unknown");
-		case binary: return("binary");
-		case percent: return("percent");
+		default: return("_avm_piglettype_unknown");
+		case piglet_tdm_down: return("piglet_tdm_down");
+		case piglet_tdm_ready: return("piglet_tdm_ready");
+	}
+}
+
+char *get_enum__avm_remote_wdt_cmd_name (enum _avm_remote_wdt_cmd value) {
+	switch(value) {
+		default: return("_avm_remote_wdt_cmd_unknown");
+		case wdt_register: return("wdt_register");
+		case wdt_release: return("wdt_release");
+		case wdt_trigger: return("wdt_trigger");
 	}
 }
 
@@ -126,24 +165,59 @@ char *get_enum__avm_remotepcmlinktype_name (enum _avm_remotepcmlinktype value) {
 	}
 }
 
-char *get_enum_ePLCState_name (enum ePLCState value) {
+char *get_enum__avm_rpctype_name (enum _avm_rpctype value) {
 	switch(value) {
-		default: return("ePLCState_unknown");
-		case PLCStateRunningNotConnected: return("PLCStateRunningNotConnected");
-		case PLCStateRunningConnected: return("PLCStateRunningConnected");
-		case PLCStateNotRunning: return("PLCStateNotRunning");
+		default: return("_avm_rpctype_unknown");
+		case command_to_arm: return("command_to_arm");
+		case command_to_atom: return("command_to_atom");
+		case reply_to_arm: return("reply_to_arm");
+		case reply_to_atom: return("reply_to_atom");
 	}
 }
 
-char *get_enum_wlan_info_special_name (enum wlan_info_special value) {
+char *get_enum__cputype_name (enum _cputype value) {
 	switch(value) {
-		default: return("wlan_info_special_unknown");
-		case STATUS_SUCCESS: return("STATUS_SUCCESS");
-		case STATUS_FAILURE: return("STATUS_FAILURE");
-		case STATUS_TIMEOUT: return("STATUS_TIMEOUT");
-		case STATUS_WPS_START: return("STATUS_WPS_START");
-		case STATUS_WPS_DISCOVERY: return("STATUS_WPS_DISCOVERY");
-		case STATUS_WPS_OVERLAP: return("STATUS_WPS_OVERLAP");
+		default: return("_cputype_unknown");
+		case host_cpu: return("host_cpu");
+		case remote_cpu: return("remote_cpu");
+	}
+}
+
+char *get_enum__powermanagment_device_name (enum _powermanagment_device value) {
+	switch(value) {
+		default: return("_powermanagment_device_unknown");
+		case powerdevice_none: return("powerdevice_none");
+		case powerdevice_cpuclock: return("powerdevice_cpuclock");
+		case powerdevice_dspclock: return("powerdevice_dspclock");
+		case powerdevice_systemclock: return("powerdevice_systemclock");
+		case powerdevice_wlan: return("powerdevice_wlan");
+		case powerdevice_isdnnt: return("powerdevice_isdnnt");
+		case powerdevice_isdnte: return("powerdevice_isdnte");
+		case powerdevice_analog: return("powerdevice_analog");
+		case powerdevice_dect: return("powerdevice_dect");
+		case powerdevice_ethernet: return("powerdevice_ethernet");
+		case powerdevice_dsl: return("powerdevice_dsl");
+		case powerdevice_usb_host: return("powerdevice_usb_host");
+		case powerdevice_usb_client: return("powerdevice_usb_client");
+		case powerdevice_charge: return("powerdevice_charge");
+		case powerdevice_loadrate: return("powerdevice_loadrate");
+		case powerdevice_temperature: return("powerdevice_temperature");
+		case powerdevice_dectsync: return("powerdevice_dectsync");
+		case powerdevice_usb_host2: return("powerdevice_usb_host2");
+		case powerdevice_usb_host3: return("powerdevice_usb_host3");
+		case powerdevice_dsp_loadrate: return("powerdevice_dsp_loadrate");
+		case powerdevice_vdsp_loadrate: return("powerdevice_vdsp_loadrate");
+		case powerdevice_lte: return("powerdevice_lte");
+		case powerdevice_loadrate2: return("powerdevice_loadrate2");
+		case powerdevice_dvbc: return("powerdevice_dvbc");
+		case powerdevice_maxdevices: return("powerdevice_maxdevices");
+	}
+}
+
+char *get_enum__powermanagment_status_type_name (enum _powermanagment_status_type value) {
+	switch(value) {
+		default: return("_powermanagment_status_type_unknown");
+		case dsl_status: return("dsl_status");
 	}
 }
 
@@ -199,190 +273,6 @@ char *get_enum_wlan_event_sel_name (enum wlan_event_sel value) {
 	}
 }
 
-char *get_enum_avm_event_firmware_type_name (enum avm_event_firmware_type value) {
-	switch(value) {
-		default: return("avm_event_firmware_type_unknown");
-		case box_firmware: return("box_firmware");
-		case fritz_fon_firmware: return("fritz_fon_firmware");
-		case fritz_dect_repeater: return("fritz_dect_repeater");
-		case fritz_plug_switch: return("fritz_plug_switch");
-		case fritz_hkr: return("fritz_hkr");
-	}
-}
-
-char *get_enum_avm_event_powermanagment_remote_action_name (enum avm_event_powermanagment_remote_action value) {
-	switch(value) {
-		default: return("avm_event_powermanagment_remote_action_unknown");
-		case avm_event_powermanagment_ressourceinfo: return("avm_event_powermanagment_ressourceinfo");
-		case avm_event_powermanagment_activatepowermode: return("avm_event_powermanagment_activatepowermode");
-	}
-}
-
-char *get_enum__avm_event_ethernet_speed_name (enum _avm_event_ethernet_speed value) {
-	switch(value) {
-		default: return("_avm_event_ethernet_speed_unknown");
-		case avm_event_ethernet_speed_no_link: return("avm_event_ethernet_speed_no_link");
-		case avm_event_ethernet_speed_10M: return("avm_event_ethernet_speed_10M");
-		case avm_event_ethernet_speed_100M: return("avm_event_ethernet_speed_100M");
-		case avm_event_ethernet_speed_1G: return("avm_event_ethernet_speed_1G");
-		case avm_event_ethernet_speed_error: return("avm_event_ethernet_speed_error");
-		case avm_event_ethernet_speed_items: return("avm_event_ethernet_speed_items");
-	}
-}
-
-char *get_enum_avm_event_tffs_call_type_name (enum avm_event_tffs_call_type value) {
-	switch(value) {
-		default: return("avm_event_tffs_call_type_unknown");
-		case avm_event_tffs_call_open: return("avm_event_tffs_call_open");
-		case avm_event_tffs_call_close: return("avm_event_tffs_call_close");
-		case avm_event_tffs_call_read: return("avm_event_tffs_call_read");
-		case avm_event_tffs_call_write: return("avm_event_tffs_call_write");
-		case avm_event_tffs_call_cleanup: return("avm_event_tffs_call_cleanup");
-		case avm_event_tffs_call_reindex: return("avm_event_tffs_call_reindex");
-		case avm_event_tffs_call_info: return("avm_event_tffs_call_info");
-		case avm_event_tffs_call_init: return("avm_event_tffs_call_init");
-		case avm_event_tffs_call_deinit: return("avm_event_tffs_call_deinit");
-		case avm_event_tffs_call_notify: return("avm_event_tffs_call_notify");
-		case avm_event_tffs_call_paniclog: return("avm_event_tffs_call_paniclog");
-	}
-}
-
-char *get_enum_avm_event_msg_type_name (enum avm_event_msg_type value) {
-	switch(value) {
-		default: return("avm_event_msg_type_unknown");
-		case avm_event_source_register_type: return("avm_event_source_register_type");
-		case avm_event_source_unregister_type: return("avm_event_source_unregister_type");
-		case avm_event_source_notifier_type: return("avm_event_source_notifier_type");
-		case avm_event_remote_source_trigger_request_type: return("avm_event_remote_source_trigger_request_type");
-		case avm_event_ping_type: return("avm_event_ping_type");
-		case avm_event_tffs_type: return("avm_event_tffs_type");
-	}
-}
-
-char *get_enum__avm_event_push_button_key_name (enum _avm_event_push_button_key value) {
-	switch(value) {
-		default: return("_avm_event_push_button_key_unknown");
-		case avm_event_push_button_wlan_on_off: return("avm_event_push_button_wlan_on_off");
-		case avm_event_push_button_wlan_wps: return("avm_event_push_button_wlan_wps");
-		case avm_event_push_button_wlan_standby: return("avm_event_push_button_wlan_standby");
-		case avm_event_push_button_wlan_wps_station: return("avm_event_push_button_wlan_wps_station");
-		case avm_event_push_button_dect_paging: return("avm_event_push_button_dect_paging");
-		case avm_event_push_button_dect_pairing: return("avm_event_push_button_dect_pairing");
-		case avm_event_push_button_dect_on_off: return("avm_event_push_button_dect_on_off");
-		case avm_event_push_button_dect_standby: return("avm_event_push_button_dect_standby");
-		case avm_event_push_button_power_set_factory: return("avm_event_push_button_power_set_factory");
-		case avm_event_push_button_power_set_factory_kernel: return("avm_event_push_button_power_set_factory_kernel");
-		case avm_event_push_button_power_on_off: return("avm_event_push_button_power_on_off");
-		case avm_event_push_button_power_standby: return("avm_event_push_button_power_standby");
-		case avm_event_push_button_power_socket_on_off: return("avm_event_push_button_power_socket_on_off");
-		case avm_event_push_button_tools_profiling: return("avm_event_push_button_tools_profiling");
-		case avm_event_push_button_plc_on_off: return("avm_event_push_button_plc_on_off");
-		case avm_event_push_button_plc_pairing: return("avm_event_push_button_plc_pairing");
-		case avm_event_push_button_led_standby: return("avm_event_push_button_led_standby");
-		case avm_event_push_button_2fa_success: return("avm_event_push_button_2fa_success");
-		case avm_event_push_button_lte_wakeup: return("avm_event_push_button_lte_wakeup");
-		case avm_event_push_button_plc_pairing_off: return("avm_event_push_button_plc_pairing_off");
-		case avm_event_push_button_wlan_wps_off: return("avm_event_push_button_wlan_wps_off");
-		case avm_event_push_button_dect_pairing_off: return("avm_event_push_button_dect_pairing_off");
-		case avm_event_push_button_nexus_pairing_off: return("avm_event_push_button_nexus_pairing_off");
-		case avm_event_push_button_nexus_pairing: return("avm_event_push_button_nexus_pairing");
-		case avm_event_push_button_wlan_wps_station_off: return("avm_event_push_button_wlan_wps_station_off");
-		case avm_event_push_button_nexus_pairing_box: return("avm_event_push_button_nexus_pairing_box");
-		case avm_event_push_button_wlan_sta_wps_no_connect: return("avm_event_push_button_wlan_sta_wps_no_connect");
-		case avm_event_push_button_wlan_sta_wps_no_connect_off: return("avm_event_push_button_wlan_sta_wps_no_connect_off");
-		case avm_event_push_button_connect_methode1: return("avm_event_push_button_connect_methode1");
-		case avm_event_push_button_connect_methode2: return("avm_event_push_button_connect_methode2");
-		case avm_event_push_button_connect_methode3: return("avm_event_push_button_connect_methode3");
-		case avm_event_push_button_connect_methode4: return("avm_event_push_button_connect_methode4");
-		case avm_event_push_button_connect_methode5: return("avm_event_push_button_connect_methode5");
-		case avm_event_push_button_connect_methode6: return("avm_event_push_button_connect_methode6");
-		case avm_event_push_button_connect_off: return("avm_event_push_button_connect_off");
-		case avm_event_push_button_connect_timeout: return("avm_event_push_button_connect_timeout");
-		case avm_event_push_button_connect_error: return("avm_event_push_button_connect_error");
-		case avm_event_push_button_connect_success: return("avm_event_push_button_connect_success");
-		case avm_event_push_button_connect_started: return("avm_event_push_button_connect_started");
-		case avm_event_push_button_lan_pairing: return("avm_event_push_button_lan_pairing");
-		case avm_event_push_button_lan_pairing_off: return("avm_event_push_button_lan_pairing_off");
-		case avm_event_push_button_last: return("avm_event_push_button_last");
-	}
-}
-
-char *get_enum__avm_remote_wdt_cmd_name (enum _avm_remote_wdt_cmd value) {
-	switch(value) {
-		default: return("_avm_remote_wdt_cmd_unknown");
-		case wdt_register: return("wdt_register");
-		case wdt_release: return("wdt_release");
-		case wdt_trigger: return("wdt_trigger");
-	}
-}
-
-char *get_enum__powermanagment_device_name (enum _powermanagment_device value) {
-	switch(value) {
-		default: return("_powermanagment_device_unknown");
-		case powerdevice_none: return("powerdevice_none");
-		case powerdevice_cpuclock: return("powerdevice_cpuclock");
-		case powerdevice_dspclock: return("powerdevice_dspclock");
-		case powerdevice_systemclock: return("powerdevice_systemclock");
-		case powerdevice_wlan: return("powerdevice_wlan");
-		case powerdevice_isdnnt: return("powerdevice_isdnnt");
-		case powerdevice_isdnte: return("powerdevice_isdnte");
-		case powerdevice_analog: return("powerdevice_analog");
-		case powerdevice_dect: return("powerdevice_dect");
-		case powerdevice_ethernet: return("powerdevice_ethernet");
-		case powerdevice_dsl: return("powerdevice_dsl");
-		case powerdevice_usb_host: return("powerdevice_usb_host");
-		case powerdevice_usb_client: return("powerdevice_usb_client");
-		case powerdevice_charge: return("powerdevice_charge");
-		case powerdevice_loadrate: return("powerdevice_loadrate");
-		case powerdevice_temperature: return("powerdevice_temperature");
-		case powerdevice_dectsync: return("powerdevice_dectsync");
-		case powerdevice_usb_host2: return("powerdevice_usb_host2");
-		case powerdevice_usb_host3: return("powerdevice_usb_host3");
-		case powerdevice_dsp_loadrate: return("powerdevice_dsp_loadrate");
-		case powerdevice_vdsp_loadrate: return("powerdevice_vdsp_loadrate");
-		case powerdevice_lte: return("powerdevice_lte");
-		case powerdevice_loadrate2: return("powerdevice_loadrate2");
-		case powerdevice_dvbc: return("powerdevice_dvbc");
-		case powerdevice_maxdevices: return("powerdevice_maxdevices");
-	}
-}
-
-char *get_enum_fax_storage_dest_name (enum fax_storage_dest value) {
-	switch(value) {
-		default: return("fax_storage_dest_unknown");
-		case FAX_STORAGE_INTERNAL: return("FAX_STORAGE_INTERNAL");
-		case FAX_STORAGE_EXTERNAL: return("FAX_STORAGE_EXTERNAL");
-	}
-}
-
-char *get_enum_wlan_event_id_name (enum wlan_event_id value) {
-	switch(value) {
-		default: return("wlan_event_id_unknown");
-		case CLIENT_STATE_CHANGE: return("CLIENT_STATE_CHANGE");
-		case CLIENT_CONNECT_INFO: return("CLIENT_CONNECT_INFO");
-		case WLAN_EVENT_SCAN: return("WLAN_EVENT_SCAN");
-		case CLIENT_STATE_IDLE: return("CLIENT_STATE_IDLE");
-		case WLAN_RADIO_RECOVERY: return("WLAN_RADIO_RECOVERY");
-	}
-}
-
-char *get_enum_wlan_event_scan_type_name (enum wlan_event_scan_type value) {
-	switch(value) {
-		default: return("wlan_event_scan_type_unknown");
-		case WLAN_EVENT_SCAN_FINISHED: return("WLAN_EVENT_SCAN_FINISHED");
-	}
-}
-
-char *get_enum__avm_rpctype_name (enum _avm_rpctype value) {
-	switch(value) {
-		default: return("_avm_rpctype_unknown");
-		case command_to_arm: return("command_to_arm");
-		case command_to_atom: return("command_to_atom");
-		case reply_to_arm: return("reply_to_arm");
-		case reply_to_atom: return("reply_to_atom");
-	}
-}
-
 char *get_enum_wlan_info_sel_name (enum wlan_info_sel value) {
 	switch(value) {
 		default: return("wlan_info_sel_unknown");
@@ -417,6 +307,25 @@ char *get_enum_wlan_info_sel_name (enum wlan_info_sel value) {
 	}
 }
 
+char *get_enum_avm_event_firmware_type_name (enum avm_event_firmware_type value) {
+	switch(value) {
+		default: return("avm_event_firmware_type_unknown");
+		case box_firmware: return("box_firmware");
+		case fritz_fon_firmware: return("fritz_fon_firmware");
+		case fritz_dect_repeater: return("fritz_dect_repeater");
+		case fritz_plug_switch: return("fritz_plug_switch");
+		case fritz_hkr: return("fritz_hkr");
+	}
+}
+
+char *get_enum_avm_event_internet_new_ip_param_sel_name (enum avm_event_internet_new_ip_param_sel value) {
+	switch(value) {
+		default: return("avm_event_internet_new_ip_param_sel_unknown");
+		case avm_event_internet_new_ip_v4: return("avm_event_internet_new_ip_v4");
+		case avm_event_internet_new_ip_v6: return("avm_event_internet_new_ip_v6");
+	}
+}
+
 char *get_enum_avm_event_led_id_name (enum avm_event_led_id value) {
 	switch(value) {
 		default: return("avm_event_led_id_unknown");
@@ -444,6 +353,34 @@ char *get_enum_avm_event_led_id_name (enum avm_event_led_id value) {
 	}
 }
 
+char *get_enum_avm_event_msg_type_name (enum avm_event_msg_type value) {
+	switch(value) {
+		default: return("avm_event_msg_type_unknown");
+		case avm_event_source_register_type: return("avm_event_source_register_type");
+		case avm_event_source_unregister_type: return("avm_event_source_unregister_type");
+		case avm_event_source_notifier_type: return("avm_event_source_notifier_type");
+		case avm_event_remote_source_trigger_request_type: return("avm_event_remote_source_trigger_request_type");
+		case avm_event_ping_type: return("avm_event_ping_type");
+		case avm_event_tffs_type: return("avm_event_tffs_type");
+	}
+}
+
+char *get_enum_avm_event_powermanagment_remote_action_name (enum avm_event_powermanagment_remote_action value) {
+	switch(value) {
+		default: return("avm_event_powermanagment_remote_action_unknown");
+		case avm_event_powermanagment_ressourceinfo: return("avm_event_powermanagment_ressourceinfo");
+		case avm_event_powermanagment_activatepowermode: return("avm_event_powermanagment_activatepowermode");
+	}
+}
+
+char *get_enum_avm_event_switch_type_name (enum avm_event_switch_type value) {
+	switch(value) {
+		default: return("avm_event_switch_type_unknown");
+		case binary: return("binary");
+		case percent: return("percent");
+	}
+}
+
 char *get_enum_avm_event_telephony_param_sel_name (enum avm_event_telephony_param_sel value) {
 	switch(value) {
 		default: return("avm_event_telephony_param_sel_unknown");
@@ -459,11 +396,111 @@ char *get_enum_avm_event_telephony_param_sel_name (enum avm_event_telephony_para
 	}
 }
 
+char *get_enum_avm_event_tffs_call_type_name (enum avm_event_tffs_call_type value) {
+	switch(value) {
+		default: return("avm_event_tffs_call_type_unknown");
+		case avm_event_tffs_call_open: return("avm_event_tffs_call_open");
+		case avm_event_tffs_call_close: return("avm_event_tffs_call_close");
+		case avm_event_tffs_call_read: return("avm_event_tffs_call_read");
+		case avm_event_tffs_call_write: return("avm_event_tffs_call_write");
+		case avm_event_tffs_call_cleanup: return("avm_event_tffs_call_cleanup");
+		case avm_event_tffs_call_reindex: return("avm_event_tffs_call_reindex");
+		case avm_event_tffs_call_info: return("avm_event_tffs_call_info");
+		case avm_event_tffs_call_init: return("avm_event_tffs_call_init");
+		case avm_event_tffs_call_deinit: return("avm_event_tffs_call_deinit");
+		case avm_event_tffs_call_notify: return("avm_event_tffs_call_notify");
+		case avm_event_tffs_call_paniclog: return("avm_event_tffs_call_paniclog");
+	}
+}
+
+char *get_enum_avm_event_tffs_notify_event_name (enum avm_event_tffs_notify_event value) {
+	switch(value) {
+		default: return("avm_event_tffs_notify_event_unknown");
+		case avm_event_tffs_notify_clear: return("avm_event_tffs_notify_clear");
+		case avm_event_tffs_notify_update: return("avm_event_tffs_notify_update");
+		case avm_event_tffs_notify_reinit: return("avm_event_tffs_notify_reinit");
+	}
+}
+
+char *get_enum_avm_event_tffs_open_mode_name (enum avm_event_tffs_open_mode value) {
+	switch(value) {
+		default: return("avm_event_tffs_open_mode_unknown");
+		case avm_event_tffs_mode_read: return("avm_event_tffs_mode_read");
+		case avm_event_tffs_mode_write: return("avm_event_tffs_mode_write");
+		case avm_event_tffs_mode_panic: return("avm_event_tffs_mode_panic");
+	}
+}
+
+char *get_enum_ePLCState_name (enum ePLCState value) {
+	switch(value) {
+		default: return("ePLCState_unknown");
+		case PLCStateRunningNotConnected: return("PLCStateRunningNotConnected");
+		case PLCStateRunningConnected: return("PLCStateRunningConnected");
+		case PLCStateNotRunning: return("PLCStateNotRunning");
+	}
+}
+
+char *get_enum_fax_file_event_type_name (enum fax_file_event_type value) {
+	switch(value) {
+		default: return("fax_file_event_type_unknown");
+		case FAX_FILE_EVENT_NEW_FILE: return("FAX_FILE_EVENT_NEW_FILE");
+		case FAX_FILE_EVENT_REMOVED_FILE: return("FAX_FILE_EVENT_REMOVED_FILE");
+	}
+}
+
+char *get_enum_fax_receive_mode_name (enum fax_receive_mode value) {
+	switch(value) {
+		default: return("fax_receive_mode_unknown");
+		case FAX_RECEIVE_MODE_OFF: return("FAX_RECEIVE_MODE_OFF");
+		case FAX_RECEIVE_MODE_MAIL_ONLY: return("FAX_RECEIVE_MODE_MAIL_ONLY");
+		case FAX_RECEIVE_MODE_STORE_ONLY: return("FAX_RECEIVE_MODE_STORE_ONLY");
+		case FAX_RECEIVE_MODE_MAIL_AND_STORE: return("FAX_RECEIVE_MODE_MAIL_AND_STORE");
+	}
+}
+
+char *get_enum_fax_storage_dest_name (enum fax_storage_dest value) {
+	switch(value) {
+		default: return("fax_storage_dest_unknown");
+		case FAX_STORAGE_INTERNAL: return("FAX_STORAGE_INTERNAL");
+		case FAX_STORAGE_EXTERNAL: return("FAX_STORAGE_EXTERNAL");
+	}
+}
+
+char *get_enum_wlan_event_id_name (enum wlan_event_id value) {
+	switch(value) {
+		default: return("wlan_event_id_unknown");
+		case CLIENT_STATE_CHANGE: return("CLIENT_STATE_CHANGE");
+		case CLIENT_CONNECT_INFO: return("CLIENT_CONNECT_INFO");
+		case WLAN_EVENT_SCAN: return("WLAN_EVENT_SCAN");
+		case CLIENT_STATE_IDLE: return("CLIENT_STATE_IDLE");
+		case WLAN_RADIO_RECOVERY: return("WLAN_RADIO_RECOVERY");
+	}
+}
+
 char *get_enum_wlan_event_radio_recovery_state_name (enum wlan_event_radio_recovery_state value) {
 	switch(value) {
 		default: return("wlan_event_radio_recovery_state_unknown");
 		case WLAN_EVENT_RADIO_RECOVERY_RADIO_DOWN: return("WLAN_EVENT_RADIO_RECOVERY_RADIO_DOWN");
 		case WLAN_EVENT_RADIO_RECOVERY_RADIO_UP: return("WLAN_EVENT_RADIO_RECOVERY_RADIO_UP");
+	}
+}
+
+char *get_enum_wlan_event_scan_type_name (enum wlan_event_scan_type value) {
+	switch(value) {
+		default: return("wlan_event_scan_type_unknown");
+		case WLAN_EVENT_SCAN_FINISHED: return("WLAN_EVENT_SCAN_FINISHED");
+	}
+}
+
+char *get_enum_wlan_info_special_name (enum wlan_info_special value) {
+	switch(value) {
+		default: return("wlan_info_special_unknown");
+		case STATUS_SUCCESS: return("STATUS_SUCCESS");
+		case STATUS_FAILURE: return("STATUS_FAILURE");
+		case STATUS_TIMEOUT: return("STATUS_TIMEOUT");
+		case STATUS_WPS_START: return("STATUS_WPS_START");
+		case STATUS_WPS_DISCOVERY: return("STATUS_WPS_DISCOVERY");
+		case STATUS_WPS_OVERLAP: return("STATUS_WPS_OVERLAP");
 	}
 }
 
@@ -478,43 +515,6 @@ char *get_enum_wlan_sm_states_name (enum wlan_sm_states value) {
 		case WLAN_SM_STATE_AUTHORIZED: return("WLAN_SM_STATE_AUTHORIZED");
 		case WLAN_SM_STATE_DEAUTHENTICATE: return("WLAN_SM_STATE_DEAUTHENTICATE");
 		case WLAN_SM_NUM_STATES: return("WLAN_SM_NUM_STATES");
-	}
-}
-
-char *get_enum___avm_event_cmd_name (enum __avm_event_cmd value) {
-	switch(value) {
-		default: return("__avm_event_cmd_unknown");
-		case avm_event_cmd_register: return("avm_event_cmd_register");
-		case avm_event_cmd_release: return("avm_event_cmd_release");
-		case avm_event_cmd_source_register: return("avm_event_cmd_source_register");
-		case avm_event_cmd_source_release: return("avm_event_cmd_source_release");
-		case avm_event_cmd_source_trigger: return("avm_event_cmd_source_trigger");
-		case avm_event_cmd_trigger: return("avm_event_cmd_trigger");
-		case avm_event_cmd_undef: return("avm_event_cmd_undef");
-	}
-}
-
-char *get_enum__cputype_name (enum _cputype value) {
-	switch(value) {
-		default: return("_cputype_unknown");
-		case host_cpu: return("host_cpu");
-		case remote_cpu: return("remote_cpu");
-	}
-}
-
-char *get_enum_avm_event_tffs_open_mode_name (enum avm_event_tffs_open_mode value) {
-	switch(value) {
-		default: return("avm_event_tffs_open_mode_unknown");
-		case avm_event_tffs_mode_read: return("avm_event_tffs_mode_read");
-		case avm_event_tffs_mode_write: return("avm_event_tffs_mode_write");
-		case avm_event_tffs_mode_panic: return("avm_event_tffs_mode_panic");
-	}
-}
-
-char *get_enum__powermanagment_status_type_name (enum _powermanagment_status_type value) {
-	switch(value) {
-		default: return("_powermanagment_status_type_unknown");
-		case dsl_status: return("dsl_status");
 	}
 }
 

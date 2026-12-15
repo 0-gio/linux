@@ -34,6 +34,10 @@ static inline char *arch_get_mailbox(void) {
 	return NULL;
 }
 
+static inline void arch_flush_mailbox(char *mbox __maybe_unused,
+				      unsigned int len __maybe_unused)
+{ }
+
 #endif
 
 /* vim: set ts=8 sw=8 noet cino=>8\:0l1(0: */

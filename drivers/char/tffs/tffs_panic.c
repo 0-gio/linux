@@ -749,6 +749,20 @@ static int tffs_read_dummy_log(char *buf, int buf_len, unsigned int id) {
 	return len;
 }
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
+#define HEADER_FORMAT_A	"UPTIME: %lu\n"
+
+#define HEADER_FORMAT_B	"(%s - panic on %s)\n"
+
+#define HEADER_FORMAT_C "%s %s\n"\
+			"HW: %s.%s\n"\
+			"FW: %s\n"\
+			"Bootloader: %s\n"\
+			"PANIC LOG VERSION 2.1\n"
+
+#define HEADER_FORMAT       HEADER_FORMAT_A""HEADER_FORMAT_B""HEADER_FORMAT_C
+#define HEADER_FORMAT_NMI   HEADER_FORMAT_A""HEADER_FORMAT_C
+
+
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void tffs_panic_log_printkbuf(struct kmsg_dumper *dumper) {
@@ -757,14 +771,19 @@ static void tffs_panic_log_printkbuf(struct kmsg_dumper *dumper) {
 		struct timespec uptime;
 		char htime[32], huptime[128];
 		char reboot_txt[128], *reboot_post_txt;
-		char time_stamp_buf[sizeof("UPTIME: \n") + sizeof(htime) + sizeof(huptime)
-				+ 10 + 128 + sizeof(reboot_txt) + 32 +
-				sizeof("\n( - panic on )\nPANIC LOG VERSION 2.1\n")];
+		char time_stamp_buf[sizeof(HEADER_FORMAT) + 
+					10 + 
+					sizeof(huptime) + sizeof(htime) +
+					sizeof(reboot_txt) +
+					4 + 2 +
+					30 +
+					8];
 		static char panic_log_buf[1 << CONFIG_LOG_BUF_SHIFT];
 		unsigned long time_stamp_buf_len;
 		char *fw_version;
 		char *hw_version;
 		char *hw_subversion;
+		char *bootloaderVersion;
 
 		tffs_panic_log_suppress = 1;
 		mb();
@@ -787,10 +806,10 @@ static void tffs_panic_log_printkbuf(struct kmsg_dumper *dumper) {
 		if ((hw_subversion = prom_getenv("HWSubRevision")) == NULL) {
 			hw_subversion = "0";
 		}
-		time_stamp_buf_len = snprintf(time_stamp_buf, sizeof(time_stamp_buf), "UPTIME: %lu\n(%s - panic on %s)\n"
-					"%s %s\n"
-					"HW: %s.%s\nFW: %s\n"
-					"PANIC LOG VERSION 2.1\n",
+		if ((bootloaderVersion = prom_getenv("bootloaderVersion")) == NULL) {
+			bootloaderVersion = "0";
+		}
+		time_stamp_buf_len = snprintf(time_stamp_buf, sizeof(time_stamp_buf), HEADER_FORMAT,
 					(unsigned long)uptime.tv_sec,
 					human_readable_time(huptime, sizeof(huptime), (unsigned long)uptime.tv_sec),
 					time_to_ascii((unsigned long)get_act_time(), htime, sizeof(htime), ""),
@@ -800,7 +819,8 @@ static void tffs_panic_log_printkbuf(struct kmsg_dumper *dumper) {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
 					avm_kernel_version_info ? avm_kernel_version_info->firmwarestring :
 #endif
-					fw_version
+					fw_version,
+					bootloaderVersion 
 					);
 		tffs_panic_log_write(time_stamp_buf, time_stamp_buf_len);
 #if defined(CONFIG_AVM_WATCHDOG)
@@ -874,6 +894,7 @@ void TFFS3_panic_dummy_log(const char *txt){
 	char *fw_version;
 	char *hw_version;
 	char *hw_subversion;
+	char *bootloaderVersion;
 	unsigned char uuid[16];
 
 	reboot_post_txt = "";
@@ -893,11 +914,12 @@ void TFFS3_panic_dummy_log(const char *txt){
 	if ((hw_subversion = prom_getenv("HWSubRevision")) == NULL) {
 		hw_subversion = "0";
 	}
+	if ((bootloaderVersion = prom_getenv("bootloaderVersion")) == NULL) {
+		bootloaderVersion = "0";
+	}
 	generate_random_uuid(uuid);
-	snprintf(panic_dummy_log, sizeof(panic_dummy_log), "UPTIME: 0\n(0)\n"
-					"%s %s\n"
-					"HW: %s.%s\nFW: %s\n"
-					"PANIC LOG VERSION 2.1\n%s\n%16ph\n",
+	snprintf(panic_dummy_log, sizeof(panic_dummy_log), HEADER_FORMAT_NMI"%s\n%16ph\n",
+					0UL,
 					reboot_txt, reboot_post_txt,
 					hw_version,
 					hw_subversion,
@@ -905,6 +927,7 @@ void TFFS3_panic_dummy_log(const char *txt){
 					avm_kernel_version_info ? avm_kernel_version_info->firmwarestring :
 #endif
 					fw_version,
+					bootloaderVersion, 
 					txt,
 					uuid
 					);

@@ -279,6 +279,7 @@ int ntfs_boot_sector_parse(struct ntfs_volume *vol,
 	antfs_log_debug("INDXRecordSize = 0x%x; INDXRecordSizeBits = %u",
 			(unsigned)vol->indx_record_size,
 			vol->indx_record_size_bits);
+	vol->serial_no = sle64_to_cpu(bs->volume_serial_number);
 	/*
 	 * Work out the size of the MFT mirror in number of mft records. If the
 	 * cluster size is less than or equal to the size taken by four mft

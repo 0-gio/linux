@@ -97,7 +97,13 @@ static int dt_remember_or_free_map(struct pinctrl *p, const char *statename,
 
 struct pinctrl_dev *of_pinctrl_get(struct device_node *np)
 {
-	return get_pinctrl_dev_from_of_node(np);
+	struct pinctrl_dev *pctldev;
+
+	pctldev = get_pinctrl_dev_from_of_node(np);
+	if (!pctldev)
+		return NULL;
+
+	return pctldev;
 }
 
 static int dt_to_map_one_config(struct pinctrl *p, const char *statename,
@@ -180,9 +186,7 @@ int pinctrl_dt_to_map(struct pinctrl *p)
 
 	/* CONFIG_OF enabled, p->dev not instantiated from DT */
 	if (!np) {
-		if (of_have_populated_dt())
-			dev_dbg(p->dev,
-				"no of_node; not parsing pinctrl DT\n");
+		dev_dbg(p->dev, "no of_node; not parsing pinctrl DT\n");
 		return 0;
 	}
 

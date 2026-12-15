@@ -1,5 +1,5 @@
-/*------------------------------------------------------------------------------------------*\
- *   
+/*
+ *
  *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -14,28 +14,19 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
-\*------------------------------------------------------------------------------------------*/
-/*------------------------------------------------------------------------------------------*\
- *
- *  $Id$
- *
- *  $Log$
- *
-\*------------------------------------------------------------------------------------------*/
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ */
+
 #ifndef _linux_ar7wdt_h_
 #define _linux_ar7wdt_h_
 
 
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 #define MAX_WDT_NAME_LEN        64
 #define MAX_WDT_APPLS           31   /*--- Position 31 ist fuer init-ueberwachung reserviert ---*/
 
-#if defined(CONFIG_GRX5) 
+#if defined(CONFIG_GRX5)
 #define WDT_DEFAULT_TIME  2
-#elif defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_LANTIQ) || defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79) || defined(CONFIG_ARCH_IPQ40XX)
+#elif defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_LANTIQ) || defined(CONFIG_ATH79) || defined(CONFIG_ARCH_IPQ40XX)
 #define WDT_DEFAULT_TIME  5
 #elif defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_X86) || defined(CONFIG_MACH_BCM963138) || defined(CONFIG_ARCH_AVALANCHE)
 #define WDT_DEFAULT_TIME  10
@@ -60,6 +51,7 @@ struct _ar7wdt_appl_data {
 	unsigned long avg_trigger;
 	unsigned long pagefaults;
 	unsigned int  crashflag;
+	unsigned int  is_announce;
 };
 
 struct _ar7wdt_data {
@@ -74,23 +66,24 @@ struct _ar7wdt_data {
 #endif
 };
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-extern int AVM_WATCHDOG_register(int, char *, int);
-extern int AVM_WATCHDOG_release(int, char *, int);
-extern int AVM_WATCHDOG_set_timeout(int, char *, int);
-extern int AVM_WATCHDOG_trigger(int, char *, int);
-extern int AVM_WATCHDOG_disable(int, char *, int);
-extern int AVM_WATCHDOG_read(int, char *, int);
-extern int AVM_WATCHDOG_init_start(int, char *, int);
-extern int AVM_WATCHDOG_init_done(int, char *, int);
-extern int AVM_WATCHDOG_reboot(int);
-extern int AVM_WATCHDOG_poll(int);
-extern void AVM_WATCHDOG_ungraceful_release(int);
+/**
+ */
+extern int AVM_WATCHDOG_register(int handle, char *name, int len);
+extern int AVM_WATCHDOG_announce(int handle, char *name, int len);
+extern int AVM_WATCHDOG_release(int handle, char *name, int len);
+extern int AVM_WATCHDOG_set_timeout(int handle, char *name, int len);
+extern int AVM_WATCHDOG_trigger(int handle, char *name, int len);
+extern int AVM_WATCHDOG_disable(int handle, char *name, int len);
+extern int AVM_WATCHDOG_read(int handle, char *name, int len);
+extern int AVM_WATCHDOG_init_start(int handle, char *name, int len);
+extern int AVM_WATCHDOG_init_done(int handle, char *name, int len);
+extern int AVM_WATCHDOG_reboot(int handle);
+extern int AVM_WATCHDOG_poll(int handle);
+extern void AVM_WATCHDOG_ungraceful_release(int handle);
 extern void AVM_WATCHDOG_emergency_retrigger(void);
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+/**
+ */
 extern void AVM_WATCHDOG_init(void);
 extern void AVM_WATCHDOG_deinit(void);
 extern void AVM_WATCHDOG_OOM_init(void);
@@ -100,9 +93,8 @@ extern int AVM_WATCHDOG_wait_event_interruptible(int handle);
 extern int ar7wdt_no_reboot;
 
 
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+/**
+ */
 void ar7wdt_hw_trigger(void);
 void ar7wdt_hw_reboot(void);
 void ar7wdt_hw_deinit(void);
@@ -111,13 +103,13 @@ int ar7wdt_hw_is_wdt_running(void);
 void ar7wdt_hw_secure_wdt_disable(void);
 
 #if defined(CONFIG_AVM_FASTIRQ)
-/**--------------------------------------------------------------------------------**\
+/**
  * der (pseudo-)nmi-handler ueber fastirq
-\**--------------------------------------------------------------------------------**/
+ */
 int register_nmi_notifier(struct notifier_block *nb);
 #endif /*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
-
-
+#define ATH_GET_NMI_MODE
+int ath_get_nmi_mode(void);
 
 #endif /*--- #ifndef _linux_ar7wdt_h_ ---*/

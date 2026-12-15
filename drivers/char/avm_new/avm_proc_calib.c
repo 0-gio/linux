@@ -29,6 +29,9 @@ static struct _calib_list {
 	{ .type = DECT,   .proc_device = PROC_CALIBDIR"/dect"   },
 	{ .type = DOCSIS, .proc_device = PROC_CALIBDIR"/docsis" },
 	{ .type = DSL,    .proc_device = PROC_CALIBDIR"/dsl"    },
+#if defined(HAS_AVMZERTIFIKATE)
+	{ .type = AVMZERTIFIKATE,   .proc_device = PROC_CALIBDIR"/avmzertifikate"   },
+#endif
 };
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/

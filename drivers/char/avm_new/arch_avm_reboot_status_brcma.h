@@ -101,4 +101,10 @@ static int arch_brcma_panic_notifier(struct notifier_block *notifier_block __may
 #define arch_panic_notifier arch_brcma_panic_notifier
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
+static inline void arch_flush_mailbox(char *mbox __maybe_unused,
+				      unsigned int len __maybe_unused)
+{
+	dmac_flush_range(mbox, mbox + len);
+}
+
 #endif /*--- #ifndef __arch_avm_reboot_status_brcma_h__ ---*/

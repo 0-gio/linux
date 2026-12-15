@@ -68,11 +68,33 @@ struct kpi_sliding_window {
 	unsigned int num_samples;
 };
 
+/**
+ * @kpi_collector_u32 - A callback that is used by scalar attributes.
+ * @ctx: User specified value as passed when creating the attribute.
+ *
+ * The task of the callback is to return the current value of the attribute.
+ *
+ * Return: Current value of the attribute.
+ */
 typedef u32 (*kpi_collector_u32)(void *ctx);
 typedef u64 (*kpi_collector_u64)(void *ctx);
 typedef s32 (*kpi_collector_s32)(void *ctx);
 typedef s64 (*kpi_collector_s64)(void *ctx);
 typedef void (*kpi_collector_string)(void *ctx, char *buf, size_t buffer_len);
+
+/**
+ * @kpi_collector_u32_arr - A callback that is used by array atttributes.
+ * @ctx: User specified value as passed when creating the attribute.
+ * @dest: Target array for the current attribute value.
+ * @num: Number of elements (NOT bytes) in the target array.
+ *
+ * The task of the callback is to copy the array elements to dest.
+ * The callback MUST copy each and array element each time it is called.
+ */
+typedef void (*kpi_collector_u32_arr)(void *ctx, u32 *dest, size_t num);
+typedef void (*kpi_collector_u64_arr)(void *ctx, u64 *dest, size_t num);
+typedef void (*kpi_collector_s32_arr)(void *ctx, s32 *dest, size_t num);
+typedef void (*kpi_collector_s64_arr)(void *ctx, s64 *dest, size_t num);
 
 /**
  * @kpi_get_section() - Get a reference to an existing section.
@@ -170,6 +192,43 @@ struct kpi_attribute_absolute *kpi_add_attr_s64(const char *name,
 						kpi_collector_s64 collector,
 						void *ctx);
 
+/**
+ * @kpi_add_attr_u32_arr() - Create a new array attribute.
+ * @name:      The name of the new attribute. Copied by this function.
+ * @parent:    Either a section or a dictionary.
+ * @collector: A function that supplies the attribute value.
+ * @num_elements: The number of u32 values the array consists of.
+ * @ctx:       Value that is passed as-is to the collector.
+ *
+ * An attribute is represented as a single file in the directory of the
+ * parent. The collector callback is called whenever a read happens to this
+ * file. This happens in syscall context where sleeping is tolerated. The
+ * individual values of the array are separated by newlines inside the sysfs
+ * file.
+ *
+ * Context: Process context. May sleep.
+ * Return: Reference to the new attribute or NULL on error.
+ */
+struct kpi_attribute_absolute *
+kpi_add_attr_u32_arr(const char *name, struct kpi_node *parent,
+		     kpi_collector_u32_arr collector, size_t num_elements,
+		     void *ctx);
+
+struct kpi_attribute_absolute *
+kpi_add_attr_u64_arr(const char *name, struct kpi_node *parent,
+		     kpi_collector_u64_arr collector, size_t num_elements,
+		     void *ctx);
+
+struct kpi_attribute_absolute *
+kpi_add_attr_s32_arr(const char *name, struct kpi_node *parent,
+		     kpi_collector_s32_arr collector, size_t num_elements,
+		     void *ctx);
+
+struct kpi_attribute_absolute *
+kpi_add_attr_s64_arr(const char *name, struct kpi_node *parent,
+		     kpi_collector_s64_arr collector, size_t num_elements,
+		     void *ctx);
+
 struct kpi_attribute_absolute *
 kpi_add_attr_string(const char *name, struct kpi_node *parent,
 		    kpi_collector_string collector, void *ctx, size_t size);
@@ -195,23 +254,27 @@ kpi_add_attr_string(const char *name, struct kpi_node *parent,
  * Return: Reference to the new sampler or NULL on error.
  */
 struct kpi_sampler *
-kpi_add_sampler_u32(const char *name, struct kpi_node *parent, void *collector,
-		    void *ctx, struct kpi_sliding_window sliding_window,
+kpi_add_sampler_u32(const char *name, struct kpi_node *parent,
+		    kpi_collector_u32 collector, void *ctx,
+		    struct kpi_sliding_window sliding_window,
 		    const enum kpi_reducer *reducers);
 
 struct kpi_sampler *
-kpi_add_sampler_u64(const char *name, struct kpi_node *parent, void *collector,
-		    void *ctx, struct kpi_sliding_window sliding_window,
+kpi_add_sampler_u64(const char *name, struct kpi_node *parent,
+		    kpi_collector_u64 collector, void *ctx,
+		    struct kpi_sliding_window sliding_window,
 		    const enum kpi_reducer *reducers);
 
 struct kpi_sampler *
-kpi_add_sampler_s32(const char *name, struct kpi_node *parent, void *collector,
-		    void *ctx, struct kpi_sliding_window sliding_window,
+kpi_add_sampler_s32(const char *name, struct kpi_node *parent,
+		    kpi_collector_s32 collector, void *ctx,
+		    struct kpi_sliding_window sliding_window,
 		    const enum kpi_reducer *reducers);
 
 struct kpi_sampler *
-kpi_add_sampler_s64(const char *name, struct kpi_node *parent, void *collector,
-		    void *ctx, struct kpi_sliding_window sliding_window,
+kpi_add_sampler_s64(const char *name, struct kpi_node *parent,
+		    kpi_collector_s64 collector, void *ctx,
+		    struct kpi_sliding_window sliding_window,
 		    const enum kpi_reducer *reducers);
 
 #endif /* AVM_KPI_H */

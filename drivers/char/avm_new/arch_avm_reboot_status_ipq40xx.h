@@ -45,6 +45,11 @@
 #include <linux/of_fdt.h>
 #endif /* defined(CONFIG_OF_AVM_DT) */
 
+static inline void arch_flush_mailbox(char *mbox, unsigned int len)
+{
+	dmac_flush_range(mbox, mbox + len);
+}
+
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static char *arch_get_mailbox(void){
@@ -71,37 +76,50 @@ static char *arch_get_mailbox(void){
 static int fastirq_dump_once = 0;
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
+static atomic_t crashed_cpu = ATOMIC_INIT(-1);
+#define SET_CRASHED_CPU(cpu) atomic_set(&crashed_cpu, cpu)
+#define GET_CRASHED_CPU() atomic_read(&crashed_cpu)
 static int arch_dakota_die_notifier(struct notifier_block *self __maybe_unused, unsigned long cmd, void *ptr) {
 	int this_cpu;
 	cpumask_t cpu_mask;
+	struct thread_info *pthread = NULL;
 	struct die_args *args = (struct die_args *)ptr;
 	struct pt_regs *regs = args->regs;
 	if(cmd == DIE_OOPS) {
-		struct task_struct *tsk = current;
-#if defined(CONFIG_AVM_FASTIRQ)
-		tsk = current_thread_info_depend_on_context(regs)->task;
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-		this_cpu = get_cpu();
-			cpumask_clear(&cpu_mask);
-			cpumask_set_cpu(this_cpu, &cpu_mask);
-			put_cpu();
+		struct task_struct *tsk = NULL;
+
+		pthread = current_thread_info_depend_on_context(regs);
+		if (virt_addr_valid(pthread)) {
+			tsk = pthread->task;
+		}
+
+		this_cpu = atomic_read(&crashed_cpu);
+		this_cpu = (this_cpu != -1) ? this_cpu : 0;
+		cpumask_clear(&cpu_mask);
+		cpumask_set_cpu(this_cpu, &cpu_mask);
 
 		avm_stack_check(tsk);
 		print_modules();
 
 		pr_emerg("Process %.*s (pid: %d, stack limit = 0x%p)\n",
-			 TASK_COMM_LEN, tsk->comm, task_pid_nr(tsk), end_of_stack(tsk));
-		avm_trigger_all_cpu_backtrace(regs, &cpu_mask); /*--- this cpu ---*/
+			 TASK_COMM_LEN, (tsk ? tsk->comm : NULL), (tsk ? task_pid_nr(tsk) : -1), end_of_stack(tsk));
+
+		if (!avm_trigger_all_cpu_backtrace(regs, &cpu_mask)) { /*--- this cpu ---*/
+			pr_err("\nFIQ backtrace trigger not ready, falling back ...\n");
+
+			return NOTIFY_OK;
+		}
+
 		print_code_range(NULL, "Code:", instruction_pointer(regs), thumb_mode(regs));
 
 		fastirq_dump_once = 1;
-		avm_fiq_dump_stat();
-		printk(KERN_ERR"\nBacktrace of all other CPU's:");
+		pr_emerg("\nBacktrace of all other CPU's:");
 		cpumask_setall(&cpu_mask);
 		cpumask_clear_cpu(this_cpu, &cpu_mask);
-		avm_trigger_all_cpu_backtrace(regs, &cpu_mask); /*--- all other cpus ---*/
-		printk(KERN_ERR"\nBacktrace of all other CPU's done\n\n");
-		avm_oom_show_memstat(0x1); /*--- oops_exit triggers kmsg_dump() -> last chance to get infos for panic-log ---*/
+		(void)avm_trigger_all_cpu_backtrace(regs, &cpu_mask); /*--- all other cpus ---*/
+		pr_emerg("\nBacktrace of all other CPU's done\n\n");
+		avm_fiq_dump_stat();
+
 		return NOTIFY_STOP;
 	}
 	return NOTIFY_OK;

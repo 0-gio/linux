@@ -235,7 +235,7 @@ irqreturn_t wdt_isr(int irq __attribute__((unused)), void *arg __attribute__((un
 
 	   if((forced_panic) || (atomic_read(&wd_count) == 0)) {
 
-		if(firq_is_linux_context()) {
+		if(!firq_is_avm_rte()) {
 			pregs = get_irq_regs();
 		} else {
 			//avm_tick_jiffies_update(); //--- auch im FASTIRQ-Fall jiffies korrigieren ---
