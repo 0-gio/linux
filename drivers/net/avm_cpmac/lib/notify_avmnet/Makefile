@@ -24,7 +24,7 @@ $(src)/notify_avmnet.o: $(src)/notify_avmnet.c
 $(src)/libnotify_avmnet.so.0.1: $(src)/notify_avmnet.o
 	$(CROSS_COMPILE)gcc $(CFLAGS) -I$(src)/../../../../include -shared -o $(src)/libnotify_avmnet.so.0.1 -Wl,-soname,libnotify_avmnet.so.0.1 $(src)/notify_avmnet.o
 
-$(src)/libnotify_avmnet.so: $(src)/libnotify_avmnet.so.0.1 FORCE
+$(src)/libnotify_avmnet.so: $(src)/libnotify_avmnet.so.0.1 
 	ln -f -s libnotify_avmnet.so.0.1 $(src)/libnotify_avmnet.so
 	ln -f -s libnotify_avmnet.so.0.1 $(src)/libnotify_avmnet.so.0
 	cp $(src)/libnotify_avmnet.so* $(INSTALL_MOD_PATH)/lib/

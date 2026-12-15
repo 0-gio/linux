@@ -1411,6 +1411,7 @@ config UBIK2_DEVELOPMENT_SUPPORT
 	default 0
 	help
 	  0x1 Touch-Datenerfassung/TDM-Rawdaten-Erfassung
+	  0x2 UK0-Interfacehack
 
 config UBIK2_MSEC_PER_IRQ
 	int "interrupt-trigger"

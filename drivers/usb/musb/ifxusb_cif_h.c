@@ -39,10 +39,6 @@
 	#include <ifx_led.h>
 #endif
 
-#if defined(__IS_AR10__)
-#include <linux/avm_hw_config.h>
-#endif
-
 #include "ifxusb_plat.h"
 #include "ifxusb_regs.h"
 #include "ifxusb_cif.h"
@@ -337,9 +333,6 @@ void ifxusb_host_core_init(ifxusb_core_if_t *_core_if, ifxusb_params_t  *_params
 
 	#if defined(IFX_GPIO_USB_VBUS1) || defined(IFX_LEDGPIO_USB_VBUS1) || defined(IFX_LEDLED_USB_VBUS1)
 		int ifxusb_vbus1_status =-1;
-	#if defined(__IS_AR10__)
-		int ifxusb_vbus1_GPIO =-1;
-	#endif
 	#endif
 
 	#if defined(IFX_GPIO_USB_VBUS2) || defined(IFX_LEDGPIO_USB_VBUS2) || defined(IFX_LEDLED_USB_VBUS2)
@@ -441,17 +434,6 @@ void ifxusb_vbus_init(ifxusb_core_if_t *_core_if)
 						ifxusb_vbus2_status=0;
 					#endif //IFX_GPIO_USB_VBUS2
 					ifxusb_vbus_gpio_inited|= (1<<_core_if->core_no);
-					
-					#if defined(__IS_AR10__)
-					#ifdef IFX_GPIO_USB_VBUS1
-					if (avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_usb_pwr_en0", &ifxusb_vbus1_GPIO, NULL) < 0) {
-						printk(KERN_DEBUG "Problem getting vbus1_GPIO pin\n");
-					}
-					#else
-						#error ifxusb_vbus1_GPIO not defined!
-					#endif //IFX_GPIO_USB_VBUS1
-					#endif
-					
 				}
 				else
 					IFX_PRINT("Register USB VBus Failed!!\n");
@@ -500,9 +482,6 @@ void ifxusb_vbus_free(ifxusb_core_if_t *_core_if)
 				#endif //IFX_GPIO_USB_VBUS
 				#ifdef IFX_GPIO_USB_VBUS1
 					ifxusb_vbus1_status=-1;
-					#if defined(__IS_AR10__)
-					ifxusb_vbus1_GPIO = -1;
-					#endif
 				#endif //IFX_GPIO_USB_VBUS1
 				#ifdef IFX_GPIO_USB_VBUS2
 					ifxusb_vbus2_status=-1;
@@ -551,7 +530,6 @@ void ifxusb_vbus_on(ifxusb_core_if_t *_core_if)
 			if(ifxusb_vbus_gpio_inited)
 			{
 				#if defined(IFX_GPIO_USB_VBUS)
-					#error IFX_GPIO_USB_VBUS is not supported for AVM board!
 					if(ifxusb_vbus_status==0)
 					{
 						ifx_gpio_output_set(IFX_GPIO_USB_VBUS,IFX_GPIO_MODULE_USB);
@@ -561,20 +539,11 @@ void ifxusb_vbus_on(ifxusb_core_if_t *_core_if)
 				#if defined(IFX_GPIO_USB_VBUS1)
 					if(_core_if->core_no==0 && ifxusb_vbus1_status==0)
 					{
-						#if defined(__IS_AR10__)
-						if (ifxusb_vbus1_GPIO >= 0) {
-							ifx_gpio_output_set(ifxusb_vbus1_GPIO, IFX_GPIO_MODULE_USB);
-						}
-						#else
-						ifx_gpio_output_set(IFX_GPIO_USB_VBUS1, IFX_GPIO_MODULE_USB);
-						#endif
+						ifx_gpio_output_set(IFX_GPIO_USB_VBUS1,IFX_GPIO_MODULE_USB);
 						ifxusb_vbus1_status=1;
 					}
 				#endif
 				#if defined(IFX_GPIO_USB_VBUS2)
-					#if defined(__IS_AR10__)
-						#error vbus2_GPIO is not supported for AR10
-					#endif
 					if(_core_if->core_no==1 && ifxusb_vbus2_status==0)
 					{
 						ifx_gpio_output_set(IFX_GPIO_USB_VBUS2,IFX_GPIO_MODULE_USB);
@@ -687,15 +656,7 @@ void ifxusb_vbus_off(ifxusb_core_if_t *_core_if)
 				#if defined(IFX_GPIO_USB_VBUS1)
 					if(_core_if->core_no==0 && ifxusb_vbus1_status==1)
 					{
-						#if defined(__IS_AR10__)
-						if (ifxusb_vbus1_GPIO >= 0) {
-							ifx_gpio_output_clear(ifxusb_vbus1_GPIO, IFX_GPIO_MODULE_USB);
-							printk (KERN_ERR "ifxusb_vbus1_GPIO %x \n", ifxusb_vbus1_GPIO);
-						}
-						#else
 						ifx_gpio_output_clear(IFX_GPIO_USB_VBUS1,IFX_GPIO_MODULE_USB);
-						#endif
-						
 						ifxusb_vbus1_status=0;
 					}
 				#endif

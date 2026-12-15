@@ -57,14 +57,15 @@
  */
 #define IFX_SSC_WAIT_EVENT(queue, event, flags)       \
     do {                                              \
-        wait_event((queue), test_bit((event), &(flags)));            \
+        wait_event_interruptible((queue),            \
+            test_bit((event), &(flags)));            \
         clear_bit((event), &(flags));                \
     }while (0)
 
 #define IFX_SSC_WAKEUP_EVENT(queue, event, flags)     \
     do {                                              \
         set_bit((event), &(flags));                   \
-        wake_up(&(queue));              \
+        wake_up_interruptible(&(queue));              \
     }while (0)
 
 #define IFX_SSC_IRQ_LOCK_INIT(port, _name)        spin_lock_init(&((port)->ssc_irq_lock))                    

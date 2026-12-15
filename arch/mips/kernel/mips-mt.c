@@ -194,17 +194,12 @@ void mips_mt_regdump(unsigned long mvpctl)
 			tcstatval = read_tc_c0_tcstatus();
 			printk("  TC %d\n", tc);
 		}
-		printk("   TCStatus:  %08lx\n", tcstatval);
-		printk("   TCBind:    %08lx\n", read_tc_c0_tcbind());
-		printk("   TCRestart: %08lx %pS\n",
+		printk("   TCStatus : %08lx\n", tcstatval);
+		printk("   TCBind : %08lx\n", read_tc_c0_tcbind());
+		printk("   TCRestart : %08lx %pS\n",
 		       read_tc_c0_tcrestart(), (void *) read_tc_c0_tcrestart());
-		printk("   TCHalt:    %08lx\n", haltval);
-		printk("   TCContext: %08lx\n", read_tc_c0_tccontext());
-        if(!haltval) {
-            printk("   SP:        %08lx\n", read_tc_gpr_sp());
-            printk("   GP:        %08lx\n", read_tc_gpr_gp());
-            printk("   RA:        %08lx %pS\n", read_tc_gpr_ra(), (void *)read_tc_gpr_ra());
-        }
+		printk("   TCHalt : %08lx\n", haltval);
+		printk("   TCContext : %08lx\n", read_tc_c0_tccontext());
 		if (!haltval)
 			write_tc_c0_tchalt(0);
 	}
@@ -216,58 +211,6 @@ void mips_mt_regdump(unsigned long mvpctl)
 	local_irq_restore(flags);
 }
 
-/*--------------------------------------------------------------------------------*\
- * ret: -1 invalid tc
- *       1 tc is halted
-\*--------------------------------------------------------------------------------*/
-int mips_mt_prepare_frametrace(unsigned int tc, struct pt_regs *regs) {
-	unsigned long flags;
-	unsigned long vpflags;
-	unsigned long mvpconf0;
-	int ntc;
-	int ret = 0;
-	unsigned long haltval;
-#ifdef CONFIG_MIPS_MT_SMTC
-	void smtc_soft_dump(void);
-#endif /* CONFIG_MIPT_MT_SMTC */
-
-    memset(regs, 0, sizeof(*regs));
-	local_irq_save(flags);
-	vpflags = dvpe();
-	mvpconf0 = read_c0_mvpconf0();
-	ntc = ((mvpconf0 & MVPCONF0_PTC) >> MVPCONF0_PTC_SHIFT) + 1;
-    if(tc >= ntc) {
-        ret = -1;
-        goto end_mt_prepare_registers;
-    }
-    settc(tc);
-	if (read_tc_c0_tcbind() == read_c0_tcbind()) {
-        /*--- printk(KERN_ERR "[%s]: read_tc_c0_tcbind() == read_c0_tcbind()\n", __FUNCTION__); ---*/
-        /* Are we dumping ourself?  */
-		haltval = 0; /* Then we're not halted, and mustn't be */
-        /*--- goto end_mt_prepare_registers; ---*/
-    } else {
-        haltval = read_tc_c0_tchalt();
-        /*--- printk(KERN_ERR "[%s]: %ld = read_tc_c0_tchalt()\n", __FUNCTION__, read_tc_c0_tchalt()); ---*/
-        write_tc_c0_tchalt(1);
-        ret = haltval;
-    }
-    /*--- regs->regs[28] = read_tc_gpr_gp(); ---*/
-    regs->regs[29] = read_tc_gpr_sp();
-    regs->regs[31] = read_tc_gpr_ra();
-    regs->cp0_epc =  read_tc_c0_tcrestart();  /*--- pc ---*/
-    /*--- printk("%s: $28 %08lx $29 %08lx $31 %08lx PC=%08lx\n", __func__, regs->regs[28], regs->regs[29], regs->regs[31], regs->cp0_epc); ---*/
-	if (!haltval) {
-        write_tc_c0_tchalt(0);
-    }
-end_mt_prepare_registers:
-#ifdef CONFIG_MIPS_MT_SMTC
-	smtc_soft_dump();
-#endif /* CONFIG_MIPT_MT_SMTC */
-	evpe(vpflags);
-	local_irq_restore(flags);
-    return ret;
-}
 static int mt_opt_norps;
 static int mt_opt_rpsctl = -1;
 static int mt_opt_nblsu = -1;

@@ -749,7 +749,7 @@ static int kspeedtest_tcp_thread(void)
 
 	while (err >= 0) {
 	    struct socket *client_sock;
-		struct socket_list **pp, *p;
+		struct socket_list **pp;
 
 		if (signal_pending(current)) 
 			break;
@@ -774,14 +774,13 @@ static int kspeedtest_tcp_thread(void)
 		for (pp = &tcp_thread->clients; *pp; pp = &(*pp)->next)
 		   ;
 
-	    p = kmalloc(sizeof(struct socket_list), GFP_KERNEL);
-		p->sock = client_sock;
-		p->next = 0;
+	    *pp = kmalloc(sizeof(struct socket_list), GFP_KERNEL);
+		(*pp)->sock = client_sock;
+		(*pp)->next = 0;
 
 		printk(KERN_ERR MODULE_NAME"(tcp_thread): accept new connection \n");
 		err = tcp_thread->sock->ops->accept(tcp_thread->sock, client_sock, O_NONBLOCK);
 
-		*pp = p;
 	}
 
 close_and_out:

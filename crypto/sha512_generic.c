@@ -22,6 +22,7 @@
 #include <asm/byteorder.h>
 
 static DEFINE_PER_CPU(u64[80], msg_schedule);
+
 static inline u64 Ch(u64 x, u64 y, u64 z)
 {
         return z ^ (x & (y ^ z));
@@ -90,13 +91,15 @@ sha512_transform(u64 *state, const u8 *input)
 	int i;
 	u64 *W = get_cpu_var(msg_schedule);
 
-	/* load the state into our registers */
+	/* load the input */
         for (i = 0; i < 16; i++)
                 LOAD_OP(i, W, input);
 
         for (i = 16; i < 80; i++) {
                 BLEND_OP(i, W);
         }
+
+	/* load the state into our registers */
 	a=state[0];   b=state[1];   c=state[2];   d=state[3];
 	e=state[4];   f=state[5];   g=state[6];   h=state[7];
 

@@ -32,7 +32,6 @@ static IFX_uint8_t PortRedirectFlag = 0;
 /******************************/
 /* Local Macros & Definitions */
 /******************************/
-#if  ( (defined (CONFIG_LTQ_STP ) && CONFIG_LTQ_STP ) || (defined (CONFIG_LTQ_8021X ) && CONFIG_LTQ_8021X ) )
 static PORT_STATE_t port_state_table[] = {
 	{ IFX_ETHSW_STP_PORT_STATE_FORWARD, IFX_ETHSW_8021X_PORT_STATE_AUTHORIZED, 1, IFX_FLOW_PORT_STATE_FORWARDING_ENABLE, 1 },
 	{ IFX_ETHSW_STP_PORT_STATE_FORWARD, IFX_ETHSW_8021X_PORT_STATE_UNAUTHORIZED, 1, IFX_FLOW_PORT_STATE_LISTENING_ONLY, 1 },
@@ -51,7 +50,6 @@ static PORT_STATE_t port_state_table[] = {
 	{ IFX_ETHSW_STP_PORT_STATE_BLOCKING, IFX_ETHSW_8021X_PORT_STATE_RX_AUTHORIZED, 1, IFX_FLOW_PORT_STATE_LISTENING_ONLY, 0 },
 	{ IFX_ETHSW_STP_PORT_STATE_BLOCKING, IFX_ETHSW_8021X_PORT_STATE_TX_AUTHORIZED, 1, IFX_FLOW_PORT_STATE_LISTENING_ONLY, 0 }
 };
-#endif
 
 static IFX_ETHSW_CapDesc_t CAP_Description[] = {
 	{ IFX_ETHSW_CAP_TYPE_PORT,                "Number of physical Ethernet ports"},
@@ -5651,7 +5649,7 @@ IFX_return_t IFX_FLOW_CPU_PortExtendCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_CPU_Po
 			value_vlan = 1;
 			break;
 	}
-	if ((pPar->bHeaderRemove == IFX_TRUE) && (pPar->eHeaderAdd != IFX_ETHSW_CPU_HEADER_NO)) {
+	if ((pPar->bHeaderRemove == IFX_ENABLE) && (pPar->eHeaderAdd != IFX_ETHSW_CPU_HEADER_NO)) {
 		IFXOS_PRINT_INT_RAW("The Header Can't be remove because the Header Add parameter is not 0");
 		return IFX_ERROR;
 	}  else {

@@ -276,11 +276,10 @@ static int capi_oslib_close(struct inode *inode __attribute__((unused)), struct 
 
     DEB_INFO("[%s]: capi_oslib_close:\n", "capi_oslib");
 
-    down(&capi_oslib_sema);
-    /*--- if(down_interruptible(&capi_oslib_sema)) { ---*/
-        /*--- DEB_ERR("%s down_interruptible() failed\n", "capi_oslib"); ---*/
-        /*--- return -ERESTARTSYS; ---*/
-    /*--- } ---*/
+    if(down_interruptible(&capi_oslib_sema)) {
+        DEB_ERR("%s down_interruptible() failed\n", "capi_oslib");
+        return -ERESTARTSYS;
+    }
     /*--- achtung auf ind wartende "gefreien" und warten bis alle fertig ---*/
 
     if(filp->private_data) {
@@ -734,10 +733,9 @@ capi_oslib_read_retry:
                     }
                 } else if(CA_IS_DATA_B3_CONF(rx_buffer)) {
                     /*--- DEB_INFO("[b3_conf] h=0x%x\n", copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_conf.Handle)); ---*/
-                } else {
-                    DEB_INFO("[read] %s(ApplID=%d MsgNr=%d)\n", CAPI_MESSAGE_NAME(M->capi_message_header.Command, M->capi_message_header.SubCommand), open_data->ApplId, extract_le_aligned_word(&M->capi_message_header.MessageNr));
                 }
             }
+            /*--- DEB_INFO("[read] %s\n", CAPI_MESSAGE_NAME(M->capi_message_header.Command, M->capi_message_header.SubCommand)); ---*/
             break;
         default:
             open_data->last_error = status;

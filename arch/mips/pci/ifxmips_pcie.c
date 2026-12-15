@@ -1728,18 +1728,12 @@ pcie_phy_rst(int pcie_port)
 static int
 pcie_rc_initialize(int pcie_port)
 {
-    int disable_interface = 0;
     int i;
 #define IFX_PCIE_PHY_LOOP_CNT  5
 
     if (pcie_rc_fused(pcie_port)) {
         printk(KERN_INFO "%s: PCIe Core %d and SERDES fused!!!!!!!!!!!\n", __func__, pcie_port);
         return -EIO;
-    }
-    if(avm_get_hw_config(AVM_HW_CONFIG_VERSION, 
-                pcie_port == 0 ? "pcie_disable_interface_0" : "pcie_disable_interface_1",
-                &disable_interface, NULL)) {
-        disable_interface = 0;
     }
     
     pcie_rcu_endian_setup(pcie_port);
@@ -1761,9 +1755,6 @@ pcie_rc_initialize(int pcie_port)
 
         /* Put PCIe EP in reset status */
         pcie_device_rst_assert(pcie_port);
-
-        if(disable_interface)  /* interface ist abgeschaltet */
-            return -EIO;
 
         /* PCI PHY & Core reset disabled, high active, sw programmed */
         pcie_core_rst_deassert(pcie_port);

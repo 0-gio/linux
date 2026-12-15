@@ -24,7 +24,7 @@
 #include <asm/unaligned.h>
 #include "br_private.h"
 
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE) && ( defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE))
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
   #include <net/ifx_ppa_api.h>
 #endif
 
@@ -166,7 +166,7 @@ void br_fdb_cleanup(unsigned long _data)
 			} else
 				printk("\n ap2ap module must required\n");
 #endif
-#if (!defined(CONFIG_IFX_PPA_AVM_USAGE)) && (defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE))
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
             if ( ppa_hook_bridge_entry_hit_time_fn != NULL && !f->is_local )
             {
                 uint32_t last_hit_time;
@@ -475,7 +475,7 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 		/* else  we lose race and someone else inserts
 		 * it first, don't bother updating
 		 */
-#if (!defined(CONFIG_IFX_PPA_AVM_USAGE)) && (defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE))
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
         if ( ppa_hook_bridge_entry_add_fn != NULL && source->dev )
             ppa_hook_bridge_entry_add_fn((unsigned char *)addr, source->dev, 0);
 #endif

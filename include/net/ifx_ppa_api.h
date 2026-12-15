@@ -386,16 +386,14 @@
 #define SESSION_IS_REPLY                        0x00000001
 #define SESSION_BRIDGING_VCI_CHECK              0x00000002
 #define SESSION_IS_TCP                          0x00000004
-#define SESSION_BYTE_STAMPING                   0x00000008 //for PPA session management purse
 #define SESSION_ADDED_IN_HW                     0x00000010
 #define SESSION_NON_ACCE_MASK   ~SESSION_ADDED_IN_HW    //for ioctl only
-#define SESSION_CAN_NOT_ACCEL                   0x00000020  // later may need to change the naming, so far it also used for sesson management
+#define SESSION_CAN_NOT_ACCEL                   0x00000020
 #define SESSION_STATIC                          0x00000040
 #define SESSION_DROP                            0x00000080
 #define SESSION_VALID_NAT_IP                    0x00000100
 #define SESSION_VALID_NAT_PORT                  0x00000200
 #define SESSION_VALID_NAT_SNAT                  0x00000400  //  src IP is replaced, otherwise dest IP is replaced
-#define SESSION_NOT_ACCELABLE                  0x00000800  //Session cannot be accelerated at all
 #define SESSION_VALID_VLAN_INS                  0x00001000
 #define SESSION_VALID_VLAN_RM                   0x00002000
 #define SESSION_VALID_OUT_VLAN_INS              0x00004000
@@ -412,48 +410,11 @@
 #define SESSION_TX_ITF_IPOA_PPPOA_MASK          (SESSION_TX_ITF_IPOA | SESSION_TX_ITF_PPPOA)
 #define SESSION_SRC_MAC_DROP_EN                 0x01000000
 #define SESSION_TUNNEL_6RD                      0x02000000
-#define SESSION_TUNNEL_DSLITE                   0x04000000
 #define SESSION_LAN_ENTRY                       0x10000000
 #define SESSION_WAN_ENTRY                       0x20000000
 #define SESSION_IS_IPV6                         0x40000000
 #endif
 
-#define WRAPROUND_24BITS  0xFFFFFF /*note, this value will be different with GRX500 platform */
-
-#define SESSION_FLAGS_ARRAY static const char *session_flags_array[] = { \
-        "IS_REPLY",                  \
-        "BR_VCI_CHECK",        \
-        "IS_TCP",            \
-        "STAMPING",                  \
-        "ADDED_IN_HW",               \
-        "CAN_NOT_ACCEL",             \
-        "STATIC",                    \
-        "DROP",                      \
-        "VALID_NAT_IP",              \
-        "VALID_NAT_PORT",            \
-        "VALID_NAT_SNAT",            \
-        "NOT_ACCELABLE",             \
-        "VALID_VLAN_INS",            \
-        "VALID_VLAN_RM",             \
-        "VALID_OUT_VLAN_INS",\
-        "VALID_OUT_VLAN_RM", \
-        "VALID_PPPOE",               \
-        "VALID_NEW_SRC_MAC",         \
-        "VALID_MTU",                 \
-        "VALID_NEW_DSCP",            \
-        "VALID_DSLWAN_QID",  \
-        "TX_ITF_IPOA",       \
-        "TX_ITF_PPPOA",      \
-        "INVALID",                   \
-        "SRC_MAC_DROP_EN",           \
-        "TUNNEL_6RD",        \
-        "TUNNEL_DSLITE",     \
-        "INVALID",                   \
-        "LAN_ENTRY",                 \
-        "WAN_ENTRY",                 \
-        "IPV6",                      \
-        "INVALID",                   \
-}
 /*
  * ####################################
  *              Data Type
@@ -777,7 +738,6 @@ typedef struct {
     uint32_t        max_mc_entries;             /*!<   Number of multicast sessions */
     uint32_t        max_bridging_entries;       /*!<   Number of bridging entries */
     uint32_t        add_requires_min_hits;      /*!<   Minimum number of calls to ppa_add before session would be added in h/w */
-    uint32_t        mtu; /*!<   specify PPA network internface's MTU size, default is 1500 */
     uint32_t        flags;  /*!< Flags for PPA Initialization. Currently this field is reserved. */
 
 } PPA_CMD_INIT_INFO;
@@ -958,10 +918,7 @@ typedef struct {
     PPA_IFNAME                tx_if_name[PPA_IF_NAME_SIZE]; /*!< txansmit interface name. */
     uint64_t                  mips_bytes;                   /*!< bytes processed by the mips */
     uint64_t                  hw_bytes;                     /*!< bytes proccesed by hareware acceleration unit*/
-    uint64_t                  prev_sess_bytes;             /*!< last bytes proccesed by hareware acceleration unit or */
     uint32_t                  session;                     /*!< PPA SESSION pointer. Note, here we just use its address to delete a session for ioctl*/
-    uint32_t                  collision_flag;            /*!< 1 mean the entry is in collsion table or none-hashed, like ASE/Danubel*/
-    uint32_t                  priority;                     /*!< skb->priority*/
 } PPA_CMD_SESSION_ENTRY;
 
 /*!
@@ -972,9 +929,6 @@ typedef struct {
     PPA_SESSION_EXTRA  session_extra; /*!< PPA SESSION extra pointer. */ 
     uint32_t                    flags;   /*!<   Internal flag : PPA_F_SESSION_NEW_DSCP \n
                                                             PPA_F_MTU, PPA_F_SESSION_OUT_VLAN, PPA_F_ACCEL_MODE ....\n                                                            
-                                                */
-    uint32_t     lan_wan_flags; /*!<   Internal flag : the flag to matcn LAN only, or WAN only or both \n
-                                                                              The possible value is SESSION_WAN_ENTRY, SESSION_LAN_ENTRY
                                                 */
 }PPA_CMD_SESSION_EXTRA_ENTRY;
 
@@ -1185,7 +1139,7 @@ typedef struct {
     uint32_t        portid;   /*!<  the phisical port id which support qos queue */
     uint32_t        queueid;  /*!<  the queu id. Now it only support 0 ~ 7 */
     uint32_t        rate;     /*!<  rate limit in kbps  */
-    uint32_t        burst;    /*!<  rate limit in bytes. Note: it is PPE FW QOS internal value. Normally there is no need to set this value or just set to default value zero */
+    uint32_t        burst;    /*!<  rate limit in kbps  */
     uint32_t        flags;    /*!<  Reserved currently */
 } PPA_CMD_RATE_INFO;
 
@@ -1369,8 +1323,7 @@ typedef union
 typedef struct 
 {    
     int32_t index; /*!< for get command, it is input, for add command, it is input. for del, it is input ( index must be valid in this case, -1 means delete all flow ) */
-    int32_t last_index; /*!< for get command. It will be used in ppacmd.c only */
-    uint32_t flag; /*!< Most time, it is input only. But for PPA_CMD_GET_MULTIFIELD_STATUS, it is input/ouput */
+    uint32_t flag; /*!< reserved for future */
     PPA_MULTIFIELD_FLOW_INFO flow;     /*!< the Mutiple Field Based Classification And VLAN Assigment configuration/information */
 } PPA_CMD_MULTIFIELD_FLOW_INFO ; 
 
@@ -1473,15 +1426,11 @@ typedef struct
 {
     uint32_t        max_lan_entries;      /*!< Maximum LAN session entries */
     uint32_t        max_wan_entries;      /*!< Maximum WAN session entries */
-    uint32_t        max_lan_collision_entries;      /*!< Maximum LAN session entries */
-    uint32_t        max_wan_collision_entries;      /*!< Maximum WAN session entries */
     uint32_t        max_mc_entries;       /*!< Maximum Multicast session entries */
     uint32_t        max_bridging_entries;/*!< Maximum Bridge session entries */    
     uint32_t        max_ipv6_addr_entries;      /*!< Maximum IPV6 address entries */
     uint32_t        max_fw_queue;                       /*!< Maximum PPE FW queue number */
     uint32_t        max_6rd_entries;       /*!<Maximum 6rd tunnel entries */
-	uint32_t        max_dslite_entries;    /*!<Maximum dslite tunnel entries */
-    uint32_t        max_mf_flow;       /*!<Maximum multiple filed flow */
 } PPA_MAX_ENTRY_INFO;
 
 /*!
@@ -1614,7 +1563,7 @@ typedef struct {
     uint32_t f_is_tcp;   //  1: TCP, 0: UDP
     uint32_t route_type;
     IP_ADDR_C new_ip;   //NAT IP
-    uint16_t new_port; //NAT UDP/TCP Port
+    uint32_t new_port; //NAT UDP/TCP Port (8bit ist zu wenig!)
     uint8_t  new_dst_mac[PPA_ETH_ALEN];
     PPE_ROUTE_MAC_INFO src_mac;
     PPE_MTU_INFO mtu_info;
@@ -1635,11 +1584,8 @@ typedef struct {
     uint32_t dest_list;
     uint32_t entry;
     uint32_t update_flags;  //for update_routing_entry only
-    uint32_t mib_count;  //for MIB
-    uint32_t mib_max;    //here will be wrapped: mib_max + 1 = 0
-    uint32_t mib_factor; //byte_count = mib_count * mib_factor
+    uint64_t bytes;  //for MIB
     uint32_t f_hit;  //only for test_and_clear_hit_stat
-    uint8_t  collision_flag; // 1 mean the entry is in collsion table or no hashed table, like ASE/Danube
     uint32_t active;
 } PPE_ROUTING_INFO;
 
@@ -1940,8 +1886,8 @@ typedef union
     PPA_CMD_READ_MEM_INFO           read_mem_info;    /*!< PPA read memory info */
     PPA_CMD_SET_MEM_INFO            set_mem_info;  /*!< PPA write memory info */
 #endif    
-#if defined(CONFIG_IFX_PPA_MFE) && CONFIG_IFX_PPA_MFE
-    PPA_CMD_ENABLE_MULTIFIELD_INFO  mf_ctrl_info;        /*!< PPA multiple field edting status info */
+#ifdef CONFIG_IFX_PPA_MFE
+    PPA_CMD_ENABLE_MULTIFIELD_INFO  mf_info;        /*!< PPA multiple field edting status info */
     PPA_CMD_MULTIFIELD_FLOW_INFO    mf_flow_info;   /*!< PPA multiple field flow info */
 #endif //end of CONFIG_IFX_PPA_MFE
 
@@ -2554,11 +2500,6 @@ PPA_IOC_MAXNR                            /*!< NR for PPA_IOC_MAXNR  */
 
 #ifdef __KERNEL__
 #ifdef NO_DOXY
-#ifdef CONFIG_IFX_PORT_MIRROR
-  extern struct net_device * (*ifx_get_mirror_netdev)(void);
-  extern uint32_t (*ifx_is_device_type_wireless)(void);
-   #define SKB_MIRROR_FLAG  0x2000
-#endif
 
 #define ENUM_STRING(x)   #x
   void ifx_ppa_subsystem_id(uint32_t *,
@@ -2630,10 +2571,7 @@ PPA_IOC_MAXNR                            /*!< NR for PPA_IOC_MAXNR  */
 
   int32_t ifx_ppa_get_max_entries(PPA_MAX_ENTRY_INFO *max_entry, uint32_t flags);
   int32_t ppa_ip_comare( PPA_IPADDR ip1, PPA_IPADDR ip2, uint32_t flag );
-  int32_t ppa_zero_ip( PPA_IPADDR ip);
   int32_t ppa_ip_sprintf( char *buf, PPA_IPADDR ip, uint32_t flag);
-  extern uint32_t g_ppa_ppa_mtu;
-  extern uint32_t g_ppa_min_hits;
 #endif //NO_DOXY
 
 #endif //end of  __KERNEL__
@@ -2641,27 +2579,6 @@ PPA_IOC_MAXNR                            /*!< NR for PPA_IOC_MAXNR  */
 #ifdef __KERNEL__
   #include <net/ifx_ppa_hook.h>
 #endif
-
-  /*------------------------------------------------------------------------------------------*\
-  \*------------------------------------------------------------------------------------------*/
-
-  /*
-   * returns ret:
-   *   ret == 0: setup qos queues successful
-   *   ret <  0: setup qos queue failure
-   */
-
-  extern int (*vcc_set_nr_qos_queues)(struct atm_vcc *, unsigned int);
-
-
-  /*------------------------------------------------------------------------------------------*\
-  \*------------------------------------------------------------------------------------------*/
-  /*
-   * returns ret:
-   *   ret == 0: success
-   *   ret != 0: failure
-   */
-  extern int (*vcc_map_skb_prio_qos_queue)(struct atm_vcc *, unsigned int, unsigned int);
 
 
 #endif  //   __IFX_PPA_API_H__20081031_1913__

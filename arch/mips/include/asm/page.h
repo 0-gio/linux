@@ -55,8 +55,8 @@ extern void build_copy_page(void);
  */
 #define ARCH_PFN_OFFSET		PFN_UP(PHYS_OFFSET)
 
-extern void (*clear_page)(void * page);
-extern void (*copy_page)(void * to, void * from);
+extern void clear_page(void * page);
+extern void copy_page(void * to, void * from);
 
 extern unsigned long shm_align_mask;
 

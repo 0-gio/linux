@@ -79,7 +79,6 @@ extern int AVM_WATCHDOG_init_done(int, char *, int);
 extern int AVM_WATCHDOG_reboot(int);
 extern int AVM_WATCHDOG_poll(int);
 extern void AVM_WATCHDOG_ungraceful_release(int);
-extern void AVM_WATCHDOG_emergency_retrigger(void);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

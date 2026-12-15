@@ -26,7 +26,7 @@
 #include "config_3370_1.h"
 #include "config_6840.h"
 #include "config_7360.h"
-#include "config_HW185.h"
+#include "config_7391.h"
 #include "config_HW202.h"
 #endif
 
@@ -41,22 +41,15 @@
 #include "config_HW198.h"
 #endif
 
-#if defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_AR724x)
-#include "config_HW173.h"
-#endif
-
-#if defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_AR934x)
+#if defined(CONFIG_MACH_ATHEROS) && !defined(CONFIG_MACH_QCA955x)
 #include "config_HW180.h"
 #include "config_6841.h"
 #include "config_HW190.h"
 #include "config_HW194.h"
 #include "config_HW195.h"
-#include "config_HW201v2.h"
-#include "config_HW207.h"
 #endif
-#if defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_QCA955x)
+#if defined(CONFIG_MACH_QCA955x)
 #include "config_HW200.h"
-#include "config_HW205.h"
 #endif
 
 #ifndef NUM_ENTITY
@@ -186,16 +179,8 @@ struct avmnet_hw_config_entry_struct avmnet_hw_config_table[] =
         .avm_devices = hw185_avmnet_avm_devices
     },
 #endif // defined(CONFIG_VR9)
-#if defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_AR724x)
-    {
-        // 300E
-        .hw_id = 173,
-        .config = &avmnet_HW173,
-        .nr_avm_devices = NUM_ENTITY( avmnet_hw173_avm_devices ),
-        .avm_devices = avmnet_hw173_avm_devices
-    },
-#endif /*--- #if defined(CONFIG_MACH_AR724x) ---*/
-#if defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_AR934x)
+
+#if defined(CONFIG_MACH_ATHEROS) && !defined(CONFIG_MACH_QCA955x)
     {
         // 6810
         .hw_id = 180,
@@ -218,21 +203,6 @@ struct avmnet_hw_config_entry_struct avmnet_hw_config_table[] =
         .avm_devices = avmnet_hw190_avm_devices
     },
     {
-        // 540E
-        .hw_id = 201,
-        .config = &avmnet_HW190,
-        .nr_avm_devices = NUM_ENTITY( avmnet_hw190_avm_devices ),
-        .avm_devices = avmnet_hw190_avm_devices
-    },
-    {
-        // 540E SubRevision 2
-        .hw_id = 201,
-        .hw_sub_id = 2,
-        .config = &avmnet_HW201v2,
-        .nr_avm_devices = NUM_ENTITY( avmnet_hw201v2_avm_devices ),
-        .avm_devices = avmnet_hw201v2_avm_devices
-    },
-    {
         // 310
         .hw_id = 194,
         .config = &avmnet_HW194,
@@ -246,32 +216,11 @@ struct avmnet_hw_config_entry_struct avmnet_hw_config_table[] =
         .nr_avm_devices = NUM_ENTITY( avmnet_hw195_avm_devices ),
         .avm_devices = avmnet_hw195_avm_devices
     },
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) && !defined(CONFIG_MACH_QCA955x) ---*/
+#if defined(CONFIG_MACH_QCA955x)
     {
-        // 6842 intel
-        .hw_id = 207,
-        .config = &avmnet_HW207,
-        .nr_avm_devices = NUM_ENTITY( avmnet_hw207_avm_devices ),
-        .avm_devices = avmnet_hw207_avm_devices
-    },
-#endif /*--- #if defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_QCA955x) ---*/
-#if defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_QCA955x)
-    {
-        // Repeater 450
+        // Repeater 340
         .hw_id = 200,
-        .config = &avmnet_hw200,
-        .nr_avm_devices = NUM_ENTITY( avmnet_hw200_avm_devices ),
-        .avm_devices = avmnet_hw200_avm_devices
-    },
-    {
-        // Repeater DVBC
-        .hw_id = 205,
-        .config = &avmnet_hw205,
-        .nr_avm_devices = NUM_ENTITY( avmnet_hw205_avm_devices ),
-        .avm_devices = avmnet_hw205_avm_devices
-    },
-    {
-        // Repeater AC (wie Repeater 450) 
-        .hw_id = 206,
         .config = &avmnet_hw200,
         .nr_avm_devices = NUM_ENTITY( avmnet_hw200_avm_devices ),
         .avm_devices = avmnet_hw200_avm_devices

@@ -51,7 +51,6 @@ typedef struct _avmnet_cfg_entry
 struct avmnet_hw_config_entry_struct
 {
     unsigned int    hw_id;
-    unsigned int    hw_sub_id;
     unsigned int    profile_id;
     avmnet_module_t *config;
     int nr_avm_devices;
@@ -73,9 +72,7 @@ avmnet_device_t *get_avmdev_by_name(const char *dev_name);
 int avmnet_netdev_open(struct net_device *dev);
 int avmnet_netdev_stop(struct net_device *dev);
 int avmnet_create_netdevices(void);
-void avmnet_destroy_netdevice(avmnet_device_t *avm_dev);
 struct workqueue_struct *avmnet_get_workqueue(void);
-
 
 extern struct avmnet_hw_config_entry_struct *avmnet_hw_config_entry;
 

@@ -552,13 +552,13 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
         printk(KERN_ERR"%s: invalid tffs_id: 0x%x\n", __func__, Id);
         return (unsigned int)-ENOENT;
     }
-    if(!tffs_panic_mode) down(&tffs_mtd_sema);
+    down(&tffs_mtd_sema);
 
     E = (struct _TFFS_Entry *)0;
     while((unsigned int)E + sizeof(struct _TFFS_Entry) + write_length < TFFS_mtd.size) {
         ret = MTD_READ(&TFFS_mtd, (unsigned long)E, sizeof(struct _TFFS_Entry), &retlen, (unsigned char *)&Entry);
         if(ret) {
-            if(!tffs_panic_mode) up(&tffs_mtd_sema);
+            up(&tffs_mtd_sema);
             return ret;
         }
 
@@ -575,7 +575,7 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
                 unsigned char *buff = kmalloc(Entry.Length, GFP_KERNEL);
                 if(!buff) {
                     DBG((KERN_ERR "TFFS_Write: malloc(%u) failed\n", Entry.Length));
-                    if(!tffs_panic_mode) up(&tffs_mtd_sema);
+                    up(&tffs_mtd_sema);
                     return (unsigned int)-ENOMEM;
                 }
                 DBG((KERN_INFO "TFFS_Write: malloc(%u) success\n", Entry.Length));
@@ -583,7 +583,7 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
                 if(ret) {
                     kfree(buff);
                     DBG((KERN_ERR "TFFS_Write: MTD_READ failed\n"));
-                    if(!tffs_panic_mode) up(&tffs_mtd_sema);
+                    up(&tffs_mtd_sema);
                     return ret;
                 }
 
@@ -591,7 +591,7 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
                     case tffs_memcmp_equal:
                         DBG((KERN_INFO "alter Eintrag mit neuem identisch\n"));
                         kfree(buff);
-                        if(!tffs_panic_mode) up(&tffs_mtd_sema);
+                        up(&tffs_mtd_sema);
                         return 0;
 
 #if 1
@@ -599,7 +599,7 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
                         DBG((KERN_INFO "alter Eintrag durch neuen überschreibbar\n"));
                         ret = MTD_WRITE(&TFFS_mtd, (unsigned long)E + sizeof(struct _TFFS_Entry), Entry.Length, &retlen, write_buffer);
                         kfree(buff);
-                        if(!tffs_panic_mode) up(&tffs_mtd_sema);
+                        up(&tffs_mtd_sema);
                         return ret;
 #endif
 
@@ -618,7 +618,7 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
                 ret = MTD_WRITE(&TFFS_mtd, (unsigned long)E, sizeof(struct _TFFS_Entry), &retlen, (unsigned char *)&Entry);
                 if(ret || (retlen != sizeof(struct _TFFS_Entry))) {
                     DBG((KERN_ERR "TFFS: write TFFS_Entry (id=SKIP) failed\n"));
-                    if(!tffs_panic_mode) up(&tffs_mtd_sema);
+                    up(&tffs_mtd_sema);
                     return ret || (unsigned int)-EIO;
                 }
 
@@ -635,7 +635,7 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
             \*-----------------------------------------------------------------------------------*/
             if(write_buffer == NULL) {
                 DBG((KERN_INFO "(1) nur loeschen kein neuer Eintrag\n"));
-                if(!tffs_panic_mode) up(&tffs_mtd_sema);
+                up(&tffs_mtd_sema);
                 return 0;
             }
         }
@@ -646,7 +646,7 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
             DBG((KERN_INFO "freier Eintrag gefunden\n"));
             if(write_buffer == NULL) {
                 DBG((KERN_INFO "(2) nur loeschen kein neuer Eintrag\n"));
-                if(!tffs_panic_mode) up(&tffs_mtd_sema);
+                up(&tffs_mtd_sema);
                 return 0;
             }
             Entry.ID     = (unsigned short)Id;
@@ -657,7 +657,7 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
             ret = MTD_WRITE(&TFFS_mtd, (unsigned long)E, sizeof(struct _TFFS_Entry), &retlen, (unsigned char *)&Entry);
             if(ret || (retlen != sizeof(struct _TFFS_Entry))) {
                 DBG((KERN_ERR "TFFS: write TFFS_Entry (id=0x%x, ptr 0x%x %u bytes) failed, reason %d\n", Id, (unsigned int)E, sizeof(struct _TFFS_Entry), ret));
-                if(!tffs_panic_mode) up(&tffs_mtd_sema);
+                up(&tffs_mtd_sema);
                 return ret ? ret : (unsigned int)-EIO;
             }
             DBG((KERN_INFO "header mit id %x geschrieben\n", Id));
@@ -665,7 +665,7 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
             ret = MTD_WRITE(&TFFS_mtd, (unsigned long)E + sizeof(struct _TFFS_Entry), Entry.Length, &retlen, write_buffer);
             if(ret || (retlen != Entry.Length)) {
                 DBG((KERN_ERR "TFFS: write data (id=0x%x, ptr 0x%x %u bytes) failed, reason %d\n", Id, (unsigned int)E + sizeof(struct _TFFS_Entry), Entry.Length, ret));
-                if(!tffs_panic_mode) up(&tffs_mtd_sema);
+                up(&tffs_mtd_sema);
                 return ret ? ret : (unsigned int)-EIO;
             }
 
@@ -675,7 +675,7 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
                 ret = MTD_WRITE(&TFFS_mtd, (unsigned long)E_ToClear, sizeof(struct _TFFS_Entry), &retlen, (unsigned char *)&Entry_ToClear);
                 if(ret || (retlen != sizeof(struct _TFFS_Entry))) {
                     DBG((KERN_ERR "TFFS: write TFFS_Entry (id=SKIP) failed\n"));
-                    if(!tffs_panic_mode) up(&tffs_mtd_sema);
+                    up(&tffs_mtd_sema);
                     return ret ? ret : (unsigned int)-EIO;
                 }
 
@@ -700,7 +700,7 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
                     tffs_send_event(TFFS_EVENT_CLEANUP);
                 }
             }
-            if(!tffs_panic_mode) up(&tffs_mtd_sema);
+            up(&tffs_mtd_sema);
             return 0;
         }
         
@@ -708,12 +708,12 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
         E = (struct _TFFS_Entry *)((unsigned int)E + sizeof(struct _TFFS_Entry) + Len);
     }
     if(level == 0) {
-        if(!tffs_panic_mode) up(&tffs_mtd_sema);
+        up(&tffs_mtd_sema);
         if(TFFS_Cleanup(handle) == 0) 
             return TFFS_Write(handle, Id, write_buffer, write_length, 1);
         return (unsigned int)-EIO;
     }
-    if(!tffs_panic_mode) up(&tffs_mtd_sema);
+    up(&tffs_mtd_sema);
     return (unsigned int)-EIO;
 }
 

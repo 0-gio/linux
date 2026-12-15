@@ -1123,8 +1123,8 @@ void _mcfw_snoop_recv(struct mcfw_netdriver *drv,
 	  return;
    if (iph->protocol != IPPROTO_IGMP)
 	  return;
-   iph->check = 0;
-   iph->check = ip_compute_csum((unsigned char *)iph, iph->ihl<<2);
+   if (ip_fast_csum((u8 *)iph, iph->ihl) != 0)
+	  return;
    igmph = (struct igmphdr *)(((u8 *)iph)+iphlen);
    len = ((u8 *)iph) - skb->data + iphlen;
    if (skb->len < len + sizeof(struct igmphdr))
@@ -1229,8 +1229,8 @@ void _mcfw_snoop_send(struct mcfw_netdriver *drv,
 	  return;
    if (iph->protocol != IPPROTO_IGMP)
 	  return;
-   iph->check = 0;
-   iph->check = ip_compute_csum((unsigned char *)iph, iph->ihl<<2);
+   if (ip_fast_csum((u8 *)iph, iph->ihl) != 0)
+	  return;
    igmph = (struct igmphdr *)(((u8 *)iph)+iphlen);
    len = ((u8 *)iph) - skb->data + iphlen;
    if (skb->len < len + sizeof(struct igmphdr))

@@ -87,6 +87,10 @@ extern u32 *aes_buff_in;
 extern u32 *aes_buff_out;
 #endif /* CONFIG_CRYPTO_DEV_DMA */
 
+spinlock_t aes_lock;
+#define CRTCL_SECT_INIT        spin_lock_init(&aes_lock)
+#define CRTCL_SECT_START       spin_lock_irqsave(&aes_lock, flag)
+#define CRTCL_SECT_END         spin_unlock_irqrestore(&aes_lock, flag)
 
 /* Definition of constants */
 #define AES_START   IFX_AES_CON
@@ -154,39 +158,32 @@ static int disable_deudma = 0;
 static int disable_deudma = 1;
 #endif /* CONFIG_CRYPTO_DEV_DMA */
 
-static spinlock_t power_lock;
-
-static void hexdump(unsigned char *buf, unsigned int len)
-{
-   print_hex_dump(KERN_CONT, "", DUMP_PREFIX_OFFSET,
-                   16, 1,
-                   buf, len, false);
-}
 void set_aes_algo_status(unsigned int aes_algo, int cmd)
 {
     unsigned long flag;
+    CRTCL_SECT_START;
 
     if (aes_algo > MAX_AES_ALGO) {
-        printk(KERN_ERR "algo choice error!!\n");
+        CRTCL_SECT_END;
+        printk("algo choice error!!\n");
 	return;
     }
-	spin_lock_irqsave(&power_lock, flag);
     algo_status[aes_algo] = cmd;
-	spin_unlock_irqrestore(&power_lock, flag);
+    CRTCL_SECT_END;
 }
 
 int read_aes_algo_status(void)
 {
     int i;
     unsigned long flag;
-	spin_lock_irqsave(&power_lock, flag);
+    CRTCL_SECT_START;
     for (i = 0; i < MAX_AES_ALGO; i++) {
         if (algo_status[i] != CRYPTO_IDLE) {
-			spin_unlock_irqrestore(&power_lock, flag);
+            CRTCL_SECT_END;
 	    return CRYPTO_STARTED;
          }
     }
-	spin_unlock_irqrestore(&power_lock, flag);
+    CRTCL_SECT_END;
     return CRYPTO_IDLE;
 }
 
@@ -204,7 +201,9 @@ int aes_set_key (struct crypto_tfm *tfm, const u8 *in_key, unsigned int key_len)
     struct aes_ctx *ctx = crypto_tfm_ctx(tfm);
     unsigned long *flags = (unsigned long *) &tfm->crt_flags;
 
-    printk(KERN_DEBUG "set_key in %s\n", __FILE__);
+    //printk("set_key in %s\n", __FILE__);
+
+    //aes_chip_init();
 
     if (key_len != 16 && key_len != 24 && key_len != 32) {
         *flags |= CRYPTO_TFM_RES_BAD_KEY_LEN;
@@ -257,6 +256,7 @@ void ifx_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
     volatile struct aes_t *aes = (volatile struct aes_t *) AES_START;
     struct aes_ctx *ctx = (struct aes_ctx *)ctx_arg;
     u32 *in_key = ctx->buf;
+    unsigned long flag;
     /*~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ */
     int key_len = ctx->key_length;
 
@@ -269,17 +269,17 @@ void ifx_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
     struct dma_device_info *dma_device = ifx_deu[0].dma_device;
     //deu_drv_priv_t *deu_priv = (deu_drv_priv_t *)dma_device->priv;
     int wlen = 0;
-	int bsize = nbytes;
     u32 *outcopy = NULL;
     u32 *dword_mem_aligned_in = NULL;
-    u32 timeout = 0;
 
 #ifdef CONFIG_CRYPTO_DEV_POLL_DMA
+    u32 timeout = 0;
     u32 *out_dma = NULL;
 #endif    
     
 #endif
 
+    CRTCL_SECT_START;
     /* 128, 192 or 256 bit key length */
     aes->controlr.K = key_len / 8 - 2;
         if (key_len == 128 / 8) {
@@ -308,7 +308,7 @@ void ifx_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
     }
     else {
         printk (KERN_ERR "[%s %s %d]: Invalid key_len : %d\n", __FILE__, __func__, __LINE__, key_len);
-		hexdump((u8 *) in_key, key_len);
+        CRTCL_SECT_END;
         return;// -EINVAL;
     }
 
@@ -358,28 +358,7 @@ void ifx_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
         byte_cnt -= 16;
     }
 
-	if (byte_cnt) {
-        aes->ID3R = INPUT_ENDIAN_SWAP(*((u32 *) in_arg + (i * 4) + 0));
-        aes->ID2R = INPUT_ENDIAN_SWAP(*((u32 *) in_arg + (i * 4) + 1));
-        aes->ID1R = INPUT_ENDIAN_SWAP(*((u32 *) in_arg + (i * 4) + 2));
-        aes->ID0R = INPUT_ENDIAN_SWAP(*((u32 *) in_arg + (i * 4) + 3));    /* start crypto */
-        
-        while (aes->controlr.BUS) {
-        }
-
-        *((volatile u32 *) out_arg + (i * 4) + 0) = aes->OD3R;
-        *((volatile u32 *) out_arg + (i * 4) + 1) = aes->OD2R;
-        *((volatile u32 *) out_arg + (i * 4) + 2) = aes->OD1R;
-        *((volatile u32 *) out_arg + (i * 4) + 3) = aes->OD0R;
-
-		/* to ensure that the extended pages are clean */
-		memset (out_arg + (i * 16) + (nbytes % AES_BLOCK_SIZE), 0, 
-					(AES_BLOCK_SIZE - (nbytes % AES_BLOCK_SIZE))); 
-
-	}
 #else // dma
-	if (bsize % AES_BLOCK_SIZE)
-	    nbytes = (bsize - (bsize % AES_BLOCK_SIZE) + AES_BLOCK_SIZE);
    
     /* memory alignment issue */ 
     dword_mem_aligned_in = (u32 *) DEU_DWORD_REORDERING(in_arg, aes_buff_in, BUFFER_IN, nbytes);
@@ -396,6 +375,7 @@ void ifx_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
     wlen = dma_device_write (dma_device, (u8 *)dword_mem_aligned_in, nbytes, NULL);
     if (wlen != nbytes) {
         dma->controlr.EN = 0;
+        CRTCL_SECT_END;
         printk (KERN_ERR "[%s %s %d]: dma_device_write fail!\n", __FILE__, __func__, __LINE__);
         return; // -EINVAL;
     }
@@ -411,13 +391,13 @@ void ifx_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
         
         if (timeout >= 333000) {
             dma->controlr.EN = 0;
+            CRTCL_SECT_END;
             printk (KERN_ERR "[%s %s %d]: timeout!!\n", __FILE__, __func__, __LINE__);
             return; // -EINVAL;
         }
     }
 
-    if (bsize % AES_BLOCK_SIZE)
-	    nbytes = nbytes - AES_BLOCK_SIZE + (bsize % AES_BLOCK_SIZE);
+    WAIT_AES_DMA_READY();  
     AES_MEMORY_COPY(outcopy, out_dma, out_arg, nbytes); 
    
 #else  
@@ -426,27 +406,25 @@ void ifx_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
     deu_priv->outcopy = outcopy; 
     deu_priv->deu_rx_len = nbytes;
 
+    CRTCL_SECT_END;
 
     /* Sleep and wait for Rx finished */
     DEU_WAIT_EVENT(deu_priv->deu_thread_wait, DEU_EVENT, deu_priv->deu_event_flags);
 
+    CRTCL_SECT_START;
 #endif
 
 #endif // dma
 
     //tc.chen : copy iv_arg back
     if (mode > 0) {
-	        *((u32 *) iv_arg) = aes->IV3R;
-	        *((u32 *) iv_arg + 1) = aes->IV2R;
-	        *((u32 *) iv_arg + 2) = aes->IV1R;
-	        *((u32 *) iv_arg + 3) = aes->IV0R;
-	        *((u32 *) iv_arg) = DEU_ENDIAN_SWAP(*((u32 *) iv_arg));
-	        *((u32 *) iv_arg + 1) = DEU_ENDIAN_SWAP(*((u32 *) iv_arg + 1));
-            *((u32 *) iv_arg + 2) = DEU_ENDIAN_SWAP(*((u32 *) iv_arg + 2));
-	        *((u32 *) iv_arg + 3) = DEU_ENDIAN_SWAP(*((u32 *) iv_arg + 3));
-    
+        *((u32 *) iv_arg) = DEU_ENDIAN_SWAP(*((u32 *) iv_arg));
+        *((u32 *) iv_arg + 1) = DEU_ENDIAN_SWAP(*((u32 *) iv_arg + 1));             
+        *((u32 *) iv_arg + 2) = DEU_ENDIAN_SWAP(*((u32 *) iv_arg + 2));             
+        *((u32 *) iv_arg + 3) = DEU_ENDIAN_SWAP(*((u32 *) iv_arg + 3));              
     }
 
+    CRTCL_SECT_END;
 }
 
 /*!
@@ -471,7 +449,6 @@ int ctr_rfc3686_aes_set_key (struct crypto_tfm *tfm, const uint8_t *in_key, unsi
 
     key_len -= CTR_RFC3686_NONCE_SIZE; // remove 4 bytes of nonce
 
-    printk(KERN_DEBUG "ctr_rfc3686_aes_set_key in %s, keylen: %d\n", __FILE__, key_len);
     if (key_len != 16 && key_len != 24 && key_len != 32) {
         *flags |= CRYPTO_TFM_RES_BAD_KEY_LEN;
         return -EINVAL;
@@ -628,16 +605,8 @@ void ifx_deu_aes_ctr (void *ctx, uint8_t *dst, const uint8_t *src,
 void aes_encrypt (struct crypto_tfm *tfm, uint8_t *out, const uint8_t *in)
 {
     struct aes_ctx *ctx = crypto_tfm_ctx(tfm);
-	unsigned long flag;
-
-    set_aes_algo_status(AES_STATUS, CRYPTO_STARTED);
-    CRTCL_SECT_START;
-    powerup_deu(AES_INIT);
     ifx_deu_aes (ctx, out, in, NULL, AES_BLOCK_SIZE,
             CRYPTO_DIR_ENCRYPT, 0);
-    powerdown_deu(AES_INIT);
-	CRTCL_SECT_END;
-    set_aes_algo_status(AES_STATUS, CRYPTO_IDLE);
 }
 
 /*! \fn void aes_decrypt (struct crypto_tfm *tfm, uint8_t *out, const uint8_t *in)
@@ -650,16 +619,8 @@ void aes_encrypt (struct crypto_tfm *tfm, uint8_t *out, const uint8_t *in)
 void aes_decrypt (struct crypto_tfm *tfm, uint8_t *out, const uint8_t *in)
 {
     struct aes_ctx *ctx = crypto_tfm_ctx(tfm);
-	unsigned long flag;
-
-    set_aes_algo_status(AES_STATUS, CRYPTO_STARTED);
-    CRTCL_SECT_START;
-    powerup_deu(AES_INIT);
     ifx_deu_aes (ctx, out, in, NULL, AES_BLOCK_SIZE,
             CRYPTO_DIR_DECRYPT, 0);
-    powerdown_deu(AES_INIT);
-	CRTCL_SECT_END;
-    set_aes_algo_status(AES_STATUS, CRYPTO_IDLE);
 }
 
 /* 
@@ -702,25 +663,22 @@ int ecb_aes_encrypt(struct blkcipher_desc *desc,
     struct aes_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
     struct blkcipher_walk walk;
     int err;
-	unsigned long flag;
     
     set_aes_algo_status(AES_ECB_STATUS, CRYPTO_STARTED);
+    powerup_deu(AES_INIT);
 
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
 
     while ((nbytes = walk.nbytes)) {
             nbytes -= (nbytes % AES_BLOCK_SIZE); 
-        CRTCL_SECT_START;
-        powerup_deu(AES_INIT);
         ifx_deu_aes_ecb(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
                        NULL, nbytes, CRYPTO_DIR_ENCRYPT, 0);
-        powerdown_deu(AES_INIT);
-	    CRTCL_SECT_END;
                 nbytes &= AES_BLOCK_SIZE - 1;
         err = blkcipher_walk_done(desc, &walk, nbytes);
     }
 
+    powerdown_deu(AES_INIT);
     set_aes_algo_status(AES_ECB_STATUS, CRYPTO_IDLE);
     return err;
 }
@@ -741,25 +699,22 @@ int ecb_aes_decrypt(struct blkcipher_desc *desc,
     struct aes_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
     struct blkcipher_walk walk;
     int err;
-	unsigned long flag;
 
     set_aes_algo_status(AES_ECB_STATUS, CRYPTO_STARTED);
+    powerup_deu(AES_INIT);
 
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
 
     while ((nbytes = walk.nbytes)) {
             nbytes -= (nbytes % AES_BLOCK_SIZE); 
-        CRTCL_SECT_START;
-        powerup_deu(AES_INIT);
         ifx_deu_aes_ecb(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
                        NULL, nbytes, CRYPTO_DIR_DECRYPT, 0);
-        powerdown_deu(AES_INIT);
-	    CRTCL_SECT_END;
         nbytes &= AES_BLOCK_SIZE - 1;
         err = blkcipher_walk_done(desc, &walk, nbytes);
     }
 
+    powerdown_deu(AES_INIT);
     set_aes_algo_status(AES_ECB_STATUS, CRYPTO_IDLE);
     return err;
 }
@@ -803,9 +758,9 @@ int cbc_aes_encrypt(struct blkcipher_desc *desc,
     struct aes_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
     struct blkcipher_walk walk;
     int err;
-	unsigned long flag;
 
     set_aes_algo_status(AES_CBC_STATUS, CRYPTO_STARTED);
+    powerup_deu(AES_INIT);
 
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
@@ -813,16 +768,13 @@ int cbc_aes_encrypt(struct blkcipher_desc *desc,
     while ((nbytes = walk.nbytes)) {
             u8 *iv = walk.iv;
             nbytes -= (nbytes % AES_BLOCK_SIZE);            
-   			CRTCL_SECT_START;
-   			powerup_deu(AES_INIT);
             ifx_deu_aes_cbc(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
                        iv, nbytes, CRYPTO_DIR_ENCRYPT, 0);  
-    		powerdown_deu(AES_INIT);
-    		CRTCL_SECT_END;
         nbytes &= AES_BLOCK_SIZE - 1;
         err = blkcipher_walk_done(desc, &walk, nbytes);
     }
 
+    powerdown_deu(AES_INIT);
     set_aes_algo_status(AES_CBC_STATUS, CRYPTO_IDLE);
     return err;
 }
@@ -843,25 +795,22 @@ int cbc_aes_decrypt(struct blkcipher_desc *desc,
     struct aes_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
     struct blkcipher_walk walk;
     int err;
-	unsigned long flag;
 
     set_aes_algo_status(AES_CBC_STATUS, CRYPTO_STARTED);
+    powerup_deu(AES_INIT);
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
 
     while ((nbytes = walk.nbytes)) {
         u8 *iv = walk.iv;
             nbytes -= (nbytes % AES_BLOCK_SIZE);        
-	    CRTCL_SECT_START;
-        powerup_deu(AES_INIT);
             ifx_deu_aes_cbc(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
                        iv, nbytes, CRYPTO_DIR_DECRYPT, 0);
-        powerdown_deu(AES_INIT);
-    	CRTCL_SECT_END;
         nbytes &= AES_BLOCK_SIZE - 1;
         err = blkcipher_walk_done(desc, &walk, nbytes);
     }
 
+    powerdown_deu(AES_INIT);
     set_aes_algo_status(AES_CBC_STATUS, CRYPTO_IDLE);
     return err;
 }
@@ -906,25 +855,22 @@ int ctr_basic_aes_encrypt(struct blkcipher_desc *desc,
     struct aes_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
     struct blkcipher_walk walk;
     int err;
-    unsigned long flag;
 
     set_aes_algo_status(AES_CTR_STATUS, CRYPTO_STARTED);
+    powerup_deu(AES_INIT);
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
 
     while ((nbytes = walk.nbytes)) {
             u8 *iv = walk.iv;
             nbytes -= (nbytes % AES_BLOCK_SIZE);            
-		CRTCL_SECT_START;
-        powerup_deu(AES_INIT);
             ifx_deu_aes_ctr(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
                        iv, nbytes, CRYPTO_DIR_ENCRYPT, 0);  
-        powerdown_deu(AES_INIT);
-		CRTCL_SECT_END;
         nbytes &= AES_BLOCK_SIZE - 1;
         err = blkcipher_walk_done(desc, &walk, nbytes);
     }
 
+    powerdown_deu(AES_INIT);
     set_aes_algo_status(AES_CTR_STATUS, CRYPTO_IDLE);
     return err;
 }
@@ -945,25 +891,22 @@ int ctr_basic_aes_decrypt(struct blkcipher_desc *desc,
     struct aes_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
     struct blkcipher_walk walk;
     int err;
-	unsigned long flag;
 
     set_aes_algo_status(AES_CTR_STATUS, CRYPTO_STARTED);
+    powerup_deu(AES_INIT);
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
 
     while ((nbytes = walk.nbytes)) {
         u8 *iv = walk.iv;
             nbytes -= (nbytes % AES_BLOCK_SIZE);        
-		CRTCL_SECT_START;
-        powerup_deu(AES_INIT);
             ifx_deu_aes_ctr(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
                        iv, nbytes, CRYPTO_DIR_DECRYPT, 0);
-        powerdown_deu(AES_INIT);
-		CRTCL_SECT_END;
         nbytes &= AES_BLOCK_SIZE - 1;
         err = blkcipher_walk_done(desc, &walk, nbytes);
     }
 
+    powerdown_deu(AES_INIT);
     set_aes_algo_status(AES_CTR_STATUS, CRYPTO_IDLE);
     return err;
 }
@@ -1007,11 +950,11 @@ int ctr_rfc3686_aes_encrypt(struct blkcipher_desc *desc,
 {
     struct aes_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
     struct blkcipher_walk walk;
-    int err, bsize = nbytes;
+    int err;
     u8 rfc3686_iv[16];
-	unsigned long flag;
 
     set_aes_algo_status(AES_RFC3686_STATUS, CRYPTO_STARTED);
+    powerup_deu(AES_INIT);
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
     
@@ -1023,52 +966,15 @@ int ctr_rfc3686_aes_encrypt(struct blkcipher_desc *desc,
     *(__be32 *)(rfc3686_iv + CTR_RFC3686_NONCE_SIZE + CTR_RFC3686_IV_SIZE) =
         cpu_to_be32(1);
 
-	if (nbytes == walk.nbytes)
-	{
-    	CRTCL_SECT_START;
-   	 	powerup_deu(AES_INIT);
+    while ((nbytes = walk.nbytes)) {
+            nbytes -= (nbytes % AES_BLOCK_SIZE);            
             ifx_deu_aes_ctr(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
                        rfc3686_iv, nbytes, CRYPTO_DIR_ENCRYPT, 0);  
-        powerdown_deu(AES_INIT);
-        CRTCL_SECT_END;
-
-		nbytes -= walk.nbytes;
+        nbytes &= AES_BLOCK_SIZE - 1;
         err = blkcipher_walk_done(desc, &walk, nbytes);
-		goto rfc3686_enc_done;
     }
    
-	while ((nbytes = walk.nbytes) && (walk.nbytes >= AES_BLOCK_SIZE))
-	{
-    	CRTCL_SECT_START;
-   	 	powerup_deu(AES_INIT);
-
-        ifx_deu_aes_ctr(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
-                       rfc3686_iv, nbytes, CRYPTO_DIR_ENCRYPT, 0);  
     powerdown_deu(AES_INIT);
-        CRTCL_SECT_END;
-
-	    nbytes -= walk.nbytes; 
-		bsize -= walk.nbytes; 
-
-        err = blkcipher_walk_done(desc, &walk, nbytes);
-
-	}
-
-    /* to handle remaining bytes < AES_BLOCK_SIZE */
-	if (walk.nbytes) {
-    	CRTCL_SECT_START;
-   	 	powerup_deu(AES_INIT);
-
-		ifx_deu_aes_ctr(ctx, walk.dst.virt.addr, walk.src.virt.addr,
-	                 rfc3686_iv, walk.nbytes, CRYPTO_DIR_ENCRYPT, 0);
-
-        powerdown_deu(AES_INIT);
-        CRTCL_SECT_END;
-
-		err = blkcipher_walk_done(desc, &walk, 0);
-	}
-
-rfc3686_enc_done:
     set_aes_algo_status(AES_RFC3686_STATUS, CRYPTO_IDLE);
     return err;
 }
@@ -1088,11 +994,11 @@ int ctr_rfc3686_aes_decrypt(struct blkcipher_desc *desc,
 {
     struct aes_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
     struct blkcipher_walk walk;
-    int err, bsize = nbytes;
+    int err;
     u8 rfc3686_iv[16];
-    unsigned long flag;
 
     set_aes_algo_status(AES_RFC3686_STATUS, CRYPTO_STARTED);
+    powerup_deu(AES_INIT);
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
 
@@ -1104,48 +1010,15 @@ int ctr_rfc3686_aes_decrypt(struct blkcipher_desc *desc,
     *(__be32 *)(rfc3686_iv + CTR_RFC3686_NONCE_SIZE + CTR_RFC3686_IV_SIZE) =
         cpu_to_be32(1);
 
-	if (nbytes == walk.nbytes)
-	{
-        CRTCL_SECT_START;
-        powerup_deu(AES_INIT);
-            ifx_deu_aes_ctr(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
-                       rfc3686_iv, nbytes, CRYPTO_DIR_ENCRYPT, 0);  
-
-        powerdown_deu(AES_INIT);
-        CRTCL_SECT_END;
-
-		nbytes -= walk.nbytes;
-		err = blkcipher_walk_done(desc, &walk, nbytes);
-		goto rfc3686_dec_done;
-	}
-
-	while ((nbytes = walk.nbytes) % (walk.nbytes >= AES_BLOCK_SIZE))
-	{
-            CRTCL_SECT_START;
-            powerup_deu(AES_INIT);
-
+    while ((nbytes = walk.nbytes)) {
+            nbytes -= (nbytes % AES_BLOCK_SIZE);        
             ifx_deu_aes_ctr(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
                        rfc3686_iv, nbytes, CRYPTO_DIR_DECRYPT, 0);
-            powerdown_deu(AES_INIT);
-            CRTCL_SECT_END;
-
-  			nbytes -= walk.nbytes;
-			bsize -= walk.nbytes; 
+        nbytes &= AES_BLOCK_SIZE - 1;
         err = blkcipher_walk_done(desc, &walk, nbytes);
     }
 
-	if (walk.nbytes) {
-        CRTCL_SECT_START;
-        powerup_deu(AES_INIT);
-		ifx_deu_aes_ctr(ctx, walk.dst.virt.addr, walk.src.virt.addr,
-	                 rfc3686_iv, walk.nbytes, CRYPTO_DIR_ENCRYPT, 0);
     powerdown_deu(AES_INIT);
-        CRTCL_SECT_END;
-
-		err = blkcipher_walk_done(desc, &walk, 0);
-	}
-
-rfc3686_dec_done:
     set_aes_algo_status(AES_RFC3686_STATUS, CRYPTO_IDLE);
     return err;
 }
@@ -1178,6 +1051,7 @@ void ifx_aes_toggle_algo (int mode)
 {
     int ret = 0;
 
+    printk("%s aes algo\n", mode ? "Unregister" : "Register");
 
     if (mode) {
          crypto_unregister_alg(&ifxdeu_aes_alg);
@@ -1272,7 +1146,7 @@ int __init ifxdeu_init_aes (void)
     if ((ret = crypto_register_alg(&ifxdeu_ctr_rfc3686_aes_alg)))
         goto ctr_rfc3686_aes_err;
 
-	spin_lock_init(&power_lock);
+    CRTCL_SECT_INIT;
 
 #ifdef CONFIG_CRYPTO_DEV_DMA
     if (ALLOCATE_MEMORY(BUFFER_IN, AES_ALGO) < 0) {

@@ -1181,12 +1181,9 @@ static inline int skb_gro_header_hard(struct sk_buff *skb, unsigned int hlen)
 static inline void *skb_gro_header_slow(struct sk_buff *skb, unsigned int hlen,
 					unsigned int offset)
 {
-	if (!pskb_may_pull(skb, hlen))
-		return NULL;
-
 	NAPI_GRO_CB(skb)->frag0 = NULL;
 	NAPI_GRO_CB(skb)->frag0_len = 0;
-	return skb->data + offset;
+	return pskb_may_pull(skb, hlen) ? skb->data + offset : NULL;
 }
 
 static inline void *skb_gro_mac_header(struct sk_buff *skb)
@@ -1911,7 +1908,7 @@ extern struct sk_buff *skb_gso_segment(struct sk_buff *skb, int features);
 #ifdef CONFIG_BUG
 extern void netdev_rx_csum_fault(struct net_device *dev);
 #else
-static inline void netdev_rx_csum_fault(struct net_device *dev __attribute__ ((unused)))
+static inline void netdev_rx_csum_fault(struct net_device *dev)
 {
 }
 #endif

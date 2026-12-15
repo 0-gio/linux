@@ -1068,16 +1068,6 @@ config AVM_SIMPLE_PROFILING
     bool "Enable AVM Simple Profiling"
     default n
 
-config AVM_SIMPLE_PROFILING_YIELD
-    bool "Enable AVM Simple Profiling based on yield feature"
-	depends on AVM_SIMPLE_PROFILING && CPU_MIPS_34K
-    default n
-
-config AVM_SIMPLE_PROFILING_YIELD_PCNT
-   bool "yield signal source is the MIPS performance counter, otherwise we use a generic timer"
-   depends on AVM_SIMPLE_PROFILING_YIELD && AR10
-   default y
-
 #
 # Place an empty function call at each tracepoint site. Can be
 # dynamically changed for a probe function.

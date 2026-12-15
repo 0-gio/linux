@@ -130,9 +130,6 @@ config IFX_PPE_E5_OFFCHIP_BONDING
 
 config IFX_PPA_IPv6_ENABLE
 	bool "PPA IPv6 support"
-	depends on IFX_PPA
+	depends on IFX_PPA_DATAPATH
 	default n
 
-config PTM_VECTORING
-	tristate "PTM Vectoring Error Report Support"
-	default n

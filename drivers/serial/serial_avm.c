@@ -36,8 +36,6 @@
 #include <linux/serial.h>
 #include <linux/serial_reg.h>
 #include <linux/interrupt.h>
-#include <linux/proc_fs.h>
-#include <linux/seq_file.h>
 
 #include <asm/io.h>
 #include <asm/irq.h>
@@ -68,6 +66,9 @@
 #define SERIAL_UART_AVM_MAJOR	TTY_MAJOR
 #define SERIAL_UART_AVM_MINOR	64
 
+#define tx_enabled(port) ((port)->unused[0])
+#define rx_enabled(port) ((port)->unused[1])
+
 #if defined(DEBUG_UART_AVM)
 	#define UART_ASSERT(a)   if(!(a)) { printk(KERN_ERR"UART_ASSERT(%s) %s:%u\n", #a,  __FILE__, __LINE__); for(;;); }
 	#define UART_PRINTK(...) printk(__VA_ARGS__)
@@ -79,7 +80,6 @@
 /*--------------------------------------------------------------------------------*\
  * HAL for various uarts
 \*--------------------------------------------------------------------------------*/
-static int proc_serial_avm_open(struct inode *inode, struct file *file);
 static unsigned int uart_avm_tx_empty(struct uart_port *port);
 static unsigned int uart_avm_get_mctrl(struct uart_port *port);
 static void uart_avm_set_mctrl(struct uart_port *port, unsigned int mctrl);
@@ -130,6 +130,7 @@ static struct avm_serial_priv avm_uarts_priv_data[] = {
     uart_avm_disable_rx_irq:    uart_avm_8250_disable_rx_irq,
 
     uart_avm_rx_chars:          uart_avm_8250_rx_chars,
+    uart_avm_tx_chars:          uart_avm_8250_tx_chars,
 
     uart_avm_tx_empty:          uart_avm_8250_tx_empty,
     uart_avm_set_baudrate:      uart_avm_8250_set_baudrate,
@@ -154,6 +155,7 @@ static struct avm_serial_priv avm_uarts_priv_data[] = {
     uart_avm_disable_rx_irq:    uart_avm_8250_disable_rx_irq,
 
     uart_avm_rx_chars:          uart_avm_8250_rx_chars,
+    uart_avm_tx_chars:          uart_avm_8250_tx_chars,
 
     uart_avm_tx_empty:          uart_avm_8250_tx_empty,
     uart_avm_set_baudrate:      uart_avm_8250_set_baudrate,
@@ -180,6 +182,7 @@ static struct avm_serial_priv avm_uarts_priv_data[] = {
     uart_avm_disable_rx_irq:    uart_avm_ath_hi_disable_rx_irq,
 
     uart_avm_rx_chars:          uart_avm_ath_hi_rx_chars,
+    uart_avm_tx_chars:          uart_avm_ath_hi_tx_chars,
 
     uart_avm_tx_empty:          uart_avm_ath_hi_tx_empty,
     uart_avm_set_baudrate:      uart_avm_ath_hi_set_baudrate,
@@ -207,13 +210,13 @@ static struct avm_serial_priv avm_uarts_priv_data[] = {
     uart_avm_disable_rx_irq:    uart_avm_asc_disable_rx_irq,
 
     uart_avm_rx_chars:          uart_avm_asc_rx_chars,
+    uart_avm_tx_chars:          uart_avm_asc_tx_chars,
 
     uart_avm_tx_empty:          uart_avm_asc_tx_empty,
     uart_avm_set_baudrate:      uart_avm_asc_set_baudrate,
     uart_avm_set_wordsize:      uart_avm_asc_set_wordsize,
 
     uart_avm_console_putchar:   uart_avm_asc_console_putchar,
-    proc_serial_avm_show:       uart_avm_asc_serial_avm_show,
 
     uart_avm_name: "AVM Serial (ASC)",
     baudval: 9600,
@@ -232,13 +235,13 @@ static struct avm_serial_priv avm_uarts_priv_data[] = {
     uart_avm_disable_rx_irq:    uart_avm_asc_disable_rx_irq,
 
     uart_avm_rx_chars:          uart_avm_asc_rx_chars,
+    uart_avm_tx_chars:          uart_avm_asc_tx_chars,
 
     uart_avm_tx_empty:          uart_avm_asc_tx_empty,
     uart_avm_set_baudrate:      uart_avm_asc_set_baudrate,
     uart_avm_set_wordsize:      uart_avm_asc_set_wordsize,
 
     uart_avm_console_putchar:   uart_avm_asc_console_putchar,
-    proc_serial_avm_show:       uart_avm_asc_serial_avm_show,
 
     uart_avm_name: "AVM Serial (ASC)",
     baudval: 9600,
@@ -246,28 +249,15 @@ static struct avm_serial_priv avm_uarts_priv_data[] = {
     },
 #endif/*--- #if defined(CONFIG_SERIAL_AVM_ASC) ---*/
 };
+
 static int uart_reboot(struct notifier_block *nb, unsigned long event, void *buf);
 static struct notifier_block uart_notifier = {
 	uart_reboot,   /* callback   */
 	NULL,         /* next block */
 	1             /* priority   */
 };
-
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-
-static struct proc_dir_entry *parent_proc_dir = NULL;
-
-static const struct file_operations read_searial_avm_fops =
-{
-   .open    = proc_serial_avm_open,
-   .read    = seq_read,
-   .llseek  = seq_lseek,
-   .release = seq_release,
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-
 static struct uart_ops uart_avm_ops = {
 	.tx_empty	    = uart_avm_tx_empty,
 	.get_mctrl	    = uart_avm_get_mctrl,
@@ -302,26 +292,18 @@ static DEFINE_SPINLOCK(avm_serial_lock);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-
-static int proc_serial_avm_open(struct inode *inode, struct file *file) {
-
-    struct avm_serial_priv *port_priv_data = PDE(inode)->data;
-    return single_open(file, port_priv_data->proc_serial_avm_show, port_priv_data );
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 static void uart_avm_stop_tx(struct uart_port *port) {
     unsigned long flags;
-	struct avm_serial_priv *port_priv_data = port->private_data;
     spin_lock_irqsave(&avm_serial_lock, flags);
-	if (port_priv_data->tx_enabled) {
+	if (tx_enabled(port)) {
+		struct avm_serial_priv *port_priv_data = port->private_data;
 #if defined(DEBUG_UART_AVM)
 		port_priv_data->stop_tx_cnt++;
 #endif
         UART_ASSERT(port_priv_data);
         UART_ASSERT(port_priv_data->uart_avm_disable_tx_irq);
         port_priv_data->uart_avm_disable_tx_irq(port_priv_data);
-		port_priv_data->tx_enabled = 0;
+		tx_enabled(port) = 0;
 	}
     spin_unlock_irqrestore(&avm_serial_lock, flags);
 }
@@ -329,9 +311,9 @@ static void uart_avm_stop_tx(struct uart_port *port) {
 \*------------------------------------------------------------------------------------------*/
 static void uart_avm_start_tx(struct uart_port *port) {
     unsigned long flags;
-    struct avm_serial_priv *port_priv_data = port->private_data;
     spin_lock_irqsave(&avm_serial_lock, flags);
-    if ( !port_priv_data->tx_enabled ) {
+    if (!tx_enabled(port)) {
+        struct avm_serial_priv *port_priv_data = port->private_data;
         UART_ASSERT(port_priv_data);
         UART_ASSERT(port_priv_data->uart_avm_enable_tx_irq);
 #if defined(DEBUG_UART_AVM)
@@ -340,7 +322,7 @@ static void uart_avm_start_tx(struct uart_port *port) {
         if(!uart_reboot_in_progress) {
             port_priv_data->uart_avm_enable_tx_irq(port_priv_data);
         }
-        port_priv_data->tx_enabled = 1;
+        tx_enabled(port) = 1;
     }
     spin_unlock_irqrestore(&avm_serial_lock, flags);
 }
@@ -348,16 +330,16 @@ static void uart_avm_start_tx(struct uart_port *port) {
 \*------------------------------------------------------------------------------------------*/
 void uart_avm_start_rx(struct uart_port *port) {
     unsigned long flags;
-    struct avm_serial_priv *port_priv_data = port->private_data;
     spin_lock_irqsave(&avm_serial_lock, flags);
-    if ( !port_priv_data->rx_enabled ) {
+    if (!rx_enabled(port)) {
+        struct avm_serial_priv *port_priv_data = port->private_data;
         UART_ASSERT(port_priv_data);
         UART_ASSERT(port_priv_data->uart_avm_enable_rx_irq);
 
         if(!uart_reboot_in_progress) {
             port_priv_data->uart_avm_enable_rx_irq(port_priv_data);
         }
-        port_priv_data->rx_enabled = 1;
+        rx_enabled(port) = 1;
     }
     spin_unlock_irqrestore(&avm_serial_lock, flags);
 }
@@ -365,13 +347,13 @@ void uart_avm_start_rx(struct uart_port *port) {
 \*------------------------------------------------------------------------------------------*/
 static void uart_avm_stop_rx(struct uart_port *port) {
     unsigned long flags;
-	struct avm_serial_priv *port_priv_data = port->private_data;
     spin_lock_irqsave(&avm_serial_lock, flags);
-	if (port_priv_data->rx_enabled) {
+	if (rx_enabled(port)) {
+		struct avm_serial_priv *port_priv_data = port->private_data;
         UART_ASSERT(port_priv_data);
         UART_ASSERT(port_priv_data->uart_avm_disable_rx_irq);
         port_priv_data ->uart_avm_disable_rx_irq(port_priv_data);
-		port_priv_data->rx_enabled = 0;
+		rx_enabled(port) = 0;
 	}
     spin_unlock_irqrestore(&avm_serial_lock, flags);
 }
@@ -426,8 +408,8 @@ static int uart_avm_startup(struct uart_port *port){
     UART_ASSERT(port_priv_data->uart_avm_set_baudrate);
     port_priv_data->uart_avm_set_baudrate(port);
 	 
-	port_priv_data->tx_enabled = 0;
-	port_priv_data->rx_enabled = 0;
+	tx_enabled(port) = 0;
+	rx_enabled(port) = 0;
 
     spin_unlock_irqrestore(&avm_serial_lock, flags);
     
@@ -680,21 +662,7 @@ static int __init uart_avm_init(void) {
 		int i;
 		for ( i = 0; i < ARRAY_ELEMENTS(uart_avm_port); i++){
             if(uart_avm_port[i].private_data){
-
-                struct avm_serial_priv *port_priv_data = uart_avm_port[i].private_data;
                 uart_add_one_port(&uart_avm_driver, &uart_avm_port[i]);
-
-                if ( port_priv_data->proc_serial_avm_show ) {
-                    if ( !parent_proc_dir ){
-                        parent_proc_dir = proc_mkdir( "driver/serial_avm", NULL );
-                    }
-                    snprintf(port_priv_data->proc_file_name, sizeof(port_priv_data->proc_file_name), "port_%d", i);
-                    port_priv_data->proc_entry = create_proc_entry(port_priv_data->proc_file_name, S_IRUGO | S_IWUSR, parent_proc_dir);
-                    if ( port_priv_data->proc_entry ){
-                        port_priv_data->proc_entry->proc_fops = &read_searial_avm_fops;
-                        port_priv_data->proc_entry->data = uart_avm_port[i].private_data;
-                    }
-                }
             }
 		}
 	}
@@ -707,19 +675,11 @@ static void __exit uart_avm_exit(void) {
 	unregister_reboot_notifier(&uart_notifier);
 	for ( i = 0; i <  ARRAY_ELEMENTS(uart_avm_port); i++){
         if(uart_avm_port[i].private_data){
-          	struct avm_serial_priv *port_priv_data = uart_avm_port[i].private_data;
             uart_remove_one_port(&uart_avm_driver, &uart_avm_port[i]);
-            if ( port_priv_data->proc_entry ){
-                remove_proc_entry( port_priv_data->proc_entry->name, parent_proc_dir );
-            }
         }
         iounmap(uart_avm_port[i].membase);
 	}
 	uart_unregister_driver(&uart_avm_driver);
-
-	if ( parent_proc_dir )
-        remove_proc_entry( parent_proc_dir->name, NULL );
-
 
 }
 
@@ -788,7 +748,6 @@ static struct uart_driver uart_avm_driver = {
 	.cons			= UART_AVM_CONSOLE,
 	/*--- .nr wird nach uart_avm_setup_ports() aufruf gesetzt ---*/
 };
-
 
 module_init(uart_avm_init);
 module_exit(uart_avm_exit);

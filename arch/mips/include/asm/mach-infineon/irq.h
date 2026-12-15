@@ -288,6 +288,5 @@ extern void ifx_icu_irsr_set(u32 irq);
 extern void ifx_icu_irsr_clr(u32 irq);
 
 extern void ifx_icu_irsr_set_on(u32 cpu, u32 irq);
-extern void ifx_icu_irsr_clr_on(u32 cpu, u32 irq);
 
 #endif  /*  IFX_IRQ_H */

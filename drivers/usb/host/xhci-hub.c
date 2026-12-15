@@ -24,8 +24,6 @@
 
 #include "xhci.h"
 
-extern int usb3port_config;
-
 static void xhci_hub_descriptor(struct xhci_hcd *xhci,
 		struct usb_hub_descriptor *desc)
 {
@@ -207,12 +205,8 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 			 * However, khubd will ignore the roothub events until
 			 * the roothub is registered.
 			 */
-			if ((wIndex < 2) && !((1<<wIndex) & usb3port_config)) {
-				printk (KERN_INFO "AVM: disable USB3 port#%d status = 0x%x\n", wIndex, temp);
-				xhci_writel(xhci, temp & ~ PORT_POWER, addr);
-			} else {
-				xhci_writel(xhci, temp | PORT_POWER, addr);
-			}
+			xhci_writel(xhci, temp | PORT_POWER, addr);
+
 			temp = xhci_readl(xhci, addr);
 			xhci_dbg(xhci, "set port power, actual port %d status  = 0x%x\n", wIndex, temp);
 			break;
@@ -237,11 +231,6 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 		temp = xhci_readl(xhci, addr);
 		temp = xhci_port_state_to_neutral(temp);
 		switch (wValue) {
-		case USB_PORT_FEAT_POWER:
-			status = 0; 
-			temp &= ~((u32)PORT_POWER);
-			port_change_bit = "power";
-			break;
 		case USB_PORT_FEAT_C_RESET:
 			status = PORT_RC;
 			port_change_bit = "reset";
@@ -255,7 +244,9 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 			port_change_bit = "over-current";
 			break;
 		case USB_PORT_FEAT_ENABLE:
-			status = PORT_PE; 
+			/* AVM/WK Workaround: USB 3.0 disable port is not possible, so do RESET */
+			status = PORT_RESET; 
+			temp &= ~((u32)PORT_PE);
 			port_change_bit = "enable";
 			break;
 		default:

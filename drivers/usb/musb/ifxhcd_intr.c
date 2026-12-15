@@ -3142,11 +3142,6 @@ static int32_t handle_hc_n_intr (ifxhcd_hcd_t *_ifxhcd, uint32_t _num)
 	IFX_DEBUGPL(DBG_HCDV, "  0x%08x & 0x%08x = 0x%08x\n",
 		    hcintval, hcintmsk, hcint.d32);
 
-	if (list_empty(&ifxhc->epqh->urbd_list)) {
-		IFX_WARN("handle_hc_n_intr: No urbd in hch#%d,flags=%X\n", _num, hcint.d32);
-		return 0;
-	}
-	
 	urbd = list_entry(ifxhc->epqh->urbd_list.next, ifxhcd_urbd_t, urbd_list_entry);
 
 	if (hcint.b.datatglerr)

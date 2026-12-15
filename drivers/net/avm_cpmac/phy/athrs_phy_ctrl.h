@@ -107,24 +107,6 @@
 #define ATHR_PHY_DEBUG_PORT_ADDRESS      29
 #define ATHR_PHY_DEBUG_PORT_DATA         30
 
-#define ATHR_PHY_CHIP_CONFIG             31
-
-#define     PHY_CHIP_CONFIG_BT_BX_REG_SEL   (1<<15)
-#define     PHY_CHIP_CONFIG_PRIORITY_SEL    (1<<10)
-
-#define     PHY_CHIP_CONFIG_BASET_RGMII         0x0
-#define     PHY_CHIP_CONFIG_BASET_SGMII         0x1
-#define     PHY_CHIP_CONFIG_FX100_RGMII_75      0xe
-#define     PHY_CHIP_CONFIG_FX100_RGMII_50      0x6
-#define     PHY_CHIP_CONFIG_FX100_CONV_75       0xf
-#define     PHY_CHIP_CONFIG_FX100_CONV_50       0x7
-#define     PHY_CHIP_CONFIG_BX1000_RGMII_75     0x3
-#define     PHY_CHIP_CONFIG_BX1000_RGMII_50     0x2
-#define     PHY_CHIP_CONFIG_BX1000_CONV_75      0x5
-#define     PHY_CHIP_CONFIG_BX1000_CONV_50      0x4
-#define     PHY_CHIP_CONFIG_RG_AUTO_MDET        0xb
-
-
 /* 
  * ATHR_PHY_CONTROL fields
  * common to all phys 

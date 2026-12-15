@@ -132,7 +132,7 @@ static struct file_operations g_ts_fops = {
 static unsigned int g_dbg_enable = DBG_ENABLE_MASK_ERR;
 
 static struct proc_dir_entry* g_proc_dir = NULL;
-static unsigned int g_thermal_sensor_enabled = 0;
+
 
 
 /*
@@ -257,9 +257,6 @@ int ifx_ts_get_temp(int *p_temp)
 {
     unsigned int temp_value;
 
-    if ( g_thermal_sensor_enabled == 0 )
-        return -ENOSYS;
-
     if ( p_temp == NULL )
         return -EINVAL;
 
@@ -308,7 +305,7 @@ static int __devinit ts_init(void)
     }
 
     IFX_REG_W32_MASK(0, 0x00080000, IFX_TS_REG);    //  turn on Thermal Sensor
-    g_thermal_sensor_enabled = 1;
+
 #ifdef GEN_TEMP_INTERRUPT
     ret = request_irq(IFX_TS_INT, ts_irq_handler, IRQF_DISABLED, "ts_isr", NULL);
     if ( ret ) {
@@ -338,8 +335,8 @@ static void __exit ts_exit(void)
     free_irq(IFX_TS_INT, NULL);
 #endif
 
-    g_thermal_sensor_enabled = 0;
     IFX_REG_W32_MASK(0x00080000, 0, IFX_TS_REG);    //  turn off Thermal Sensor
+
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
     if ( unregister_chrdev(g_ts_major, "ifx_ts") ) {
         err("Can not unregister TS device (major %d)!", g_ts_major);

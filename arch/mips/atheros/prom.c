@@ -26,10 +26,10 @@ static void  __init ath_init_cmdline(int argc, char *argv[]) {
 	char *cp;
 	int actr;
 
-    /*--- serial_print("[%s]:\n", __FUNCTION__); ---*/
-    /*--- serial_print("[%s]: argv[0] = '%s'\n", __FUNCTION__, argv[0]); ---*/
-    /*--- serial_print("[%s]: argv[1] = '%s'\n", __FUNCTION__, argv[1]); ---*/
-    /*--- serial_print("[%s]: argv[2] = '%s'\n", __FUNCTION__, argv[2]); ---*/
+    serial_print("[%s]:\n", __FUNCTION__);
+    serial_print("[%s]: argv[0] = '%s'\n", __FUNCTION__, argv[0]);
+    serial_print("[%s]: argv[1] = '%s'\n", __FUNCTION__, argv[1]);
+    serial_print("[%s]: argv[2] = '%s'\n", __FUNCTION__, argv[2]);
 	actr = 1; /* Always ignore argv[0] */
 
 	cp = &(arcs_cmdline[0]);
@@ -44,7 +44,7 @@ static void  __init ath_init_cmdline(int argc, char *argv[]) {
 		--cp;
 		*cp = '\0';
 	}
-    /*--- serial_print("[%s]:commandline = '%s'\n", __FUNCTION__, arcs_cmdline); ---*/
+    serial_print("[%s]:commandline = '%s'\n", __FUNCTION__, arcs_cmdline);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -66,18 +66,18 @@ static void __init mips_nmi_setup(void)
 \*------------------------------------------------------------------------------------------*/
 void __init prom_init(void) {
 
-    /*--- serial_print("[%s]:\n", __FUNCTION__); ---*/
+    serial_print("[%s]:\n", __FUNCTION__);
 	ath_init_cmdline(fw_arg0, (char **)fw_arg1);
-    /*--- serial_print("[%s]: call env_init\n", __FUNCTION__); ---*/
+    serial_print("[%s]: call env_init\n", __FUNCTION__);
     env_init((int *)fw_arg2, ENV_LOCATION_FLASH);
 
-    /*--- serial_print("[%s]: call set_wlan_dect_config_address\n", __FUNCTION__); ---*/
+    serial_print("[%s]: call set_wlan_dect_config_address\n", __FUNCTION__);
     set_wlan_dect_config_address((unsigned int *)fw_arg3);
     mips_machtype  = CONFIG_ATH_MACH_TYPE;
 
 	board_nmi_handler_setup = mips_nmi_setup;
 
-    /*--- serial_print("[%s]: done\n", __FUNCTION__); ---*/
+    serial_print("[%s]: done\n", __FUNCTION__);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -353,11 +353,12 @@ int test_wlan_dect_config(char *buffer, size_t *bufferlen) {
 int copy_wlan_dect_config2user(char *buffer, size_t bufferlen) {
 
     struct wlan_dect_config config;
-    char *ConfigStrings[MAX_TYPE] = { "WLAN", "DECT", "WLAN2", "ZERTIFIKATE", "DOCSIS", "DSL"};
+    char *ConfigStrings[5] = { "WLAN", "DECT", "WLAN2", "ZERTIFIKATE", "DOCSIS" };
     enum wlan_dect_type Type;
     char *p, *vbuffer, *map_buffer;
     struct file *fp;
     int    configlen, written;
+    struct task_struct *test;
 
     if (!bufferlen)
         return -1;
@@ -410,6 +411,8 @@ int copy_wlan_dect_config2user(char *buffer, size_t bufferlen) {
         return -1;
     }
 
+    test = current;
+    printk("test 0x%p\n", test->mm);
     /*--- printk("test 0x%p\n", current->mm); ---*/
 
     if (!get_wlan_dect_config(Type, vbuffer, configlen)) {

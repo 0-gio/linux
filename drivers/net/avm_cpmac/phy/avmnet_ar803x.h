@@ -12,7 +12,6 @@ struct athphy_config
     unsigned int duplex;
     unsigned int port;
     unsigned int mdi;
-    enum avmnet_pause_setup pause_setup;
 };
 
 enum link_state
@@ -29,14 +28,6 @@ enum link_state
 #define LINK_THRASH_LIMIT 5
 #define LINK_DOWN_DELAY 5
 
-#define AVMNET_GPIO_QUEUELEN 8
-struct avmnet_gpio
-{
-    unsigned int    read;
-    unsigned int    write;
-    unsigned short  queue[AVMNET_GPIO_QUEUELEN];
-};
-
 typedef struct avmnet_work_struct
 {
     struct workqueue_struct *workqueue;
@@ -48,7 +39,6 @@ struct athphy_context {
     struct semaphore        mutex;
     spinlock_t              irq_lock;
     avmnet_work_t           link_work;
-    avmnet_work_t           gpio_work;
     unsigned short          phyAddr;
     unsigned int            reset;
     unsigned int            irq;
@@ -65,7 +55,6 @@ struct athphy_context {
     unsigned int            irq_on;
     unsigned int            powerdown;
     unsigned long           linkdown_delay;
-    struct avmnet_gpio      gpio;
 };
 
 int avmnet_ar803x_status_poll(avmnet_module_t *this_module);
@@ -89,8 +78,6 @@ int avmnet_ar803x_ethtool_set_settings(avmnet_module_t *this, struct ethtool_cmd
 u32 avmnet_ar803x_ethtool_get_link(avmnet_module_t *this_module);
 void avmnet_ar803x_ethtool_get_pauseparam(avmnet_module_t *this, struct ethtool_pauseparam *param);
 int avmnet_ar803x_ethtool_set_pauseparam(avmnet_module_t *this, struct ethtool_pauseparam *param);
-
-int avmnet_ar8033_gpio_set(avmnet_module_t *, unsigned int gpio, unsigned int on_off);
 
 #define AR803X_ETHOPS \
 { \
@@ -117,56 +104,5 @@ int avmnet_ar8033_gpio_set(avmnet_module_t *, unsigned int gpio, unsigned int on
     .suspend            = avmnet_ar803x_suspend,         \
     .resume             = avmnet_ar803x_resume,          \
     .reinit             = avmnet_ar803x_reinit
-
-
-
-int avmnet_ar8033_status_poll(avmnet_module_t *this_module);
-int avmnet_ar8033_setup_interrupt(avmnet_module_t *this_module, unsigned int on_off);
-int avmnet_ar8033_setup(avmnet_module_t *this_module);
-int avmnet_ar8033_init(avmnet_module_t *this_module);
-int avmnet_ar8033_exit(avmnet_module_t *this_module);
-int avmnet_ar8033_powerup(avmnet_module_t *this);
-int avmnet_ar8033_powerdown(avmnet_module_t *this);
-unsigned int avmnet_ar8033_reg_read(avmnet_module_t *this, unsigned int addr, unsigned int reg);
-int avmnet_ar8033_reg_write(avmnet_module_t *this, unsigned int addr, unsigned int reg, unsigned int val);
-int avmnet_ar8033_lock(avmnet_module_t *this);
-void avmnet_ar8033_unlock(avmnet_module_t *this);
-void avmnet_ar8033_status_changed(avmnet_module_t *this, avmnet_module_t *child);
-int avmnet_ar8033_suspend(avmnet_module_t *this, avmnet_module_t *caller);
-int avmnet_ar8033_resume(avmnet_module_t *this, avmnet_module_t *caller);
-int avmnet_ar8033_reinit(avmnet_module_t *this);
-
-int avmnet_ar8033_ethtool_get_settings(avmnet_module_t *this, struct ethtool_cmd *cmd);
-int avmnet_ar8033_ethtool_set_settings(avmnet_module_t *this, struct ethtool_cmd *cmd);
-u32 avmnet_ar8033_ethtool_get_link(avmnet_module_t *this_module);
-void avmnet_ar8033_ethtool_get_pauseparam(avmnet_module_t *this, struct ethtool_pauseparam *param);
-int avmnet_ar8033_ethtool_set_pauseparam(avmnet_module_t *this, struct ethtool_pauseparam *param);
-
-#define AR8033_ETHOPS \
-{ \
-    .get_settings   = avmnet_ar8033_ethtool_get_settings,      \
-    .set_settings   = avmnet_ar8033_ethtool_set_settings,      \
-    .get_pauseparam = avmnet_ar8033_ethtool_get_pauseparam,    \
-    .set_pauseparam = avmnet_ar8033_ethtool_set_pauseparam,    \
-    .get_link       = avmnet_ar8033_ethtool_get_link,          \
-}
-
-#define AR8033_STDFUNCS \
-    .init               = avmnet_ar8033_init,            \
-    .setup              = avmnet_ar8033_setup,           \
-    .exit               = avmnet_ar8033_exit,            \
-    .reg_read           = avmnet_ar8033_reg_read,        \
-    .reg_write          = avmnet_ar8033_reg_write,       \
-    .lock               = avmnet_ar8033_lock,            \
-    .unlock             = avmnet_ar8033_unlock,          \
-    .status_changed     = avmnet_ar8033_status_changed,  \
-    .poll               = avmnet_ar8033_status_poll,     \
-    .setup_irq          = avmnet_ar8033_setup_interrupt, \
-    .powerup            = avmnet_ar8033_powerup,         \
-    .powerdown          = avmnet_ar8033_powerdown,       \
-    .suspend            = avmnet_ar8033_suspend,         \
-    .resume             = avmnet_ar8033_resume,          \
-    .reinit             = avmnet_ar8033_reinit
-
 
 #endif

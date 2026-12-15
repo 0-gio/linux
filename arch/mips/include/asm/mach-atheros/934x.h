@@ -495,7 +495,6 @@
 #define ATH_DDR_PLL_CONFIG		ATH_PLL_BASE+0x4
 #define ATH_SWITCH_CLK_CONFIG		ATH_PLL_BASE+0x24
 #define ATH_ETH_XMII_CONFIG		ATH_PLL_BASE+0x2c
-#define ATH_AUDIO_PLL_CONFIG		ATH_PLL_BASE+0x30
 #define ATH_FRAC_FREQ_CONFIG		ATH_PLL_BASE+0x34
 
 #define ATH_AUDIO_PLL_CFG_PWR_DWN   (1ul << 5)
@@ -2087,7 +2086,6 @@ for WASP -- START */
 #define ATH_RESET_SLIC			(1 << 30)
 #define ATH_RESET_EXTERNAL		(1 << 28)
 #define ATH_RESET_FULL_CHIP		(1 << 24)
-#define ATH_RESET_GE1_MDIO		(1 << 23)
 #define ATH_RESET_GE0_MDIO		(1 << 22)
 #define ATH_RESET_CPU_NMI		(1 << 21)
 #define ATH_RESET_CPU_COLD_RESET_MASK	(1 << 20)
@@ -2372,6 +2370,12 @@ for WASP -- START */
 
 #define ATH_WMAC_BASE		ATH_APB_BASE + 0x100000
 #define ATH_WMAC_LEN		0x1ffff /* XXX:Check this */
+
+/*
+ * Mii block
+ */
+#define ATH_MII0_CTRL		0x18070000
+#define ATH_MII1_CTRL		0x18070004
 
 #define ath_flush_ge(_unit) /* Not required for WASP */
 

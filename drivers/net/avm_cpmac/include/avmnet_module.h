@@ -33,35 +33,25 @@ typedef struct _avmnet_module avmnet_module_t;
 /*
  * Flags indicating the presence of config variables or device features (i.e. bugs)
  */
-#define AVMNET_CONFIG_FLAG_RESET                    (1 <<  0) // [var:smp:reset]     device with a real reset line
-#define AVMNET_CONFIG_FLAG_BASEADDR                 (1 <<  1) // [var:m:base_addr]   base address of MAC registers
-#define AVMNET_CONFIG_FLAG_MDIOADDR                 (1 <<  2) // [var:p:mdio_addr]   MDIO address of PHY
-#define AVMNET_CONFIG_FLAG_IRQ                      (1 <<  3) // [var:smp:irq]       IRQ line of device
-#define AVMNET_CONFIG_FLAG_MDIOPOLLING              (1 <<  4) // [flg:sm?]           enable automatic polling of PHY status by MAC/switch
-#define AVMNET_CONFIG_FLAG_INTERNAL                 (1 <<  5) // [flg:p]             PHY is integrated into switch/SoC
-#define AVMNET_CONFIG_FLAG_RX_DELAY                 (1 <<  6) // [var:mp:rx_delay]   RX delay on MII
-#define AVMNET_CONFIG_FLAG_TX_DELAY                 (1 <<  7) // [var:mp:tx_delay]   TX delay on MII
-#define AVMNET_CONFIG_FLAG_PHY_GBIT                 (1 <<  8) // [flg:p]             PHY is GBit version, used to distinguish between ar803[05] and PHY11G/22F
-#define AVMNET_CONFIG_FLAG_POLARITY                 (1 <<  9) // [var:p:polarity]    apply polarity correction on link lines
-#define AVMNET_CONFIG_FLAG_RST_ON_LINKFAIL          (1 << 10) // [flg:p]             PHY is broken and needs to be reset after link fail
-#define AVMNET_CONFIG_FLAG_LINKFAIL_TIME            (1 << 11) // [var:p:lnkf_time]   wait at least x jiffies before reporting link down
-#define AVMNET_CONFIG_FLAG_IRQ_ON                   (1 << 12) // [flg:?mp]           enable IRQ, do not wait for upper module to enable it
-#define AVMNET_CONFIG_FLAG_SWITCHPORT               (1 << 13) // [flg:m]             MAC is connected to a switch
-#define AVMNET_CONFIG_FLAG_PHY_MODE_CONF            (1 << 14) // [var:p:mode_conf]   limit PHY modes to this ethtool flags
-#define AVMNET_CONFIG_FLAG_PHY_PWDWN_ON_MAC_SUSPEND (1 << 15) // [var:p:mode_conf]   Put PHY to powerdown, while MAC suspended, might help to reinit DMA on IFX-Platforms
-#define AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM       (1 << 16) // [flg:m]             MAC supports SYM Pause
-#define AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM      (1 << 17) // [flg:m]             MAC supports ASYM Pause
-#define AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX         (1 << 18) // [flg:p]             default flow control setup: enable rx pause
-#define AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX         (1 << 19) // [flg:p]             default flow control setup: enable tx pause
-#define AVMNET_CONFIG_FLAG_BASEADDR_MDIO            (1 << 20) // [flg:m]             base address of MAC MDIO registers (differs on WASP/SCORPION)
-#define AVMNET_CONFIG_FLAG_NO_WANPORT               (1 << 21) // [flg:m]             on Wasp, connect WAN port PHY to switch
-
+#define AVMNET_CONFIG_FLAG_RESET             (1 <<  0) // [var:smp:reset]     device with a real reset line
+#define AVMNET_CONFIG_FLAG_BASEADDR          (1 <<  1) // [var:m:base_addr]   base address of MAC registers
+#define AVMNET_CONFIG_FLAG_MDIOADDR          (1 <<  2) // [var:p:mdio_addr]   MDIO address of PHY
+#define AVMNET_CONFIG_FLAG_IRQ               (1 <<  3) // [var:smp:irq]       IRQ line of device
+#define AVMNET_CONFIG_FLAG_MDIOPOLLING       (1 <<  4) // [flg:sm?]           enable automatic polling of PHY status by MAC/switch
+#define AVMNET_CONFIG_FLAG_INTERNAL          (1 <<  5) // [flg:p]             PHY is integrated into switch/SoC
+#define AVMNET_CONFIG_FLAG_RX_DELAY          (1 <<  6) // [var:mp:rx_delay]   RX delay on MII
+#define AVMNET_CONFIG_FLAG_TX_DELAY          (1 <<  7) // [var:mp:tx_delay]   TX delay on MII
+#define AVMNET_CONFIG_FLAG_PHY_GBIT          (1 <<  8) // [flg:p]             PHY is GBit version, used to distinguish between ar803[05] and PHY11G/22F
+#define AVMNET_CONFIG_FLAG_POLARITY          (1 <<  9) // [var:p:polarity]    apply polarity correction on link lines
+#define AVMNET_CONFIG_FLAG_RST_ON_LINKFAIL   (1 << 10) // [flg:p]             PHY is broken and needs to be reset after link fail
+#define AVMNET_CONFIG_FLAG_LINKFAIL_TIME     (1 << 11) // [var:p:lnkf_time]   wait at least x jiffies before reporting link down
+#define AVMNET_CONFIG_FLAG_IRQ_ON            (1 << 12) // [flg:?mp]           enable IRQ, do not wait for upper module to enable it
+#define AVMNET_CONFIG_FLAG_SWITCHPORT        (1 << 13) // [flg:m]             MAC is connected to a switch
+#define AVMNET_CONFIG_FLAG_PHY_MODE_CONF     (1 << 14) // [var:p:mode_conf]   limit PHY modes to this ethtool flags
 #define NETDEV_NAME_LEN                 32
 
 #define AVMNET_DEVICE_FLAG_INITIALIZED               (1 << 0)
 #define AVMNET_DEVICE_FLAG_WAIT_FOR_MODULE_FUNCTIONS (1 << 1)
-#define AVMNET_DEVICE_FLAG_DMA_TX_QUEUE_FULL         (1 << 2)
-#define AVMNET_DEVICE_FLAG_NO_MCFW                   (1 << 3)
 
 typedef union _avmnet_linkstatus_
 {
@@ -111,7 +101,6 @@ struct avmnet_initdata_mac
 {
     unsigned int flags;
     unsigned int base_addr;
-    unsigned int base_mdio;
     unsigned int mac_mode;
     unsigned int mac_nr;
     unsigned int rx_delay;
@@ -155,13 +144,6 @@ typedef enum _avmnet_modtype
     avmnet_modtype_switch,    //
     avmnet_modtype_pa,        // packet accelerator
 } avmnet_modtype_t;
-
-enum avmnet_pause_setup {
-	avmnet_pause_none = 0,
-	avmnet_pause_rx,
-	avmnet_pause_tx,
-	avmnet_pause_rx_tx,
-};
 
 typedef struct _avmnet_ethtool_ops
 {
@@ -271,7 +253,6 @@ typedef struct _avmnet_device
 {
     avmnet_linkstatus_t status;
     struct net_device *device;
-    unsigned int net_dev_features;
     struct napi_struct napi;
     avmnet_module_t *mac_module;
     struct net_device_ops device_ops;
@@ -281,7 +262,7 @@ typedef struct _avmnet_device
     unsigned int vlanID;
     int sizeof_priv;
     avmnet_ethtool_table_t ethtool_table;
-    volatile unsigned int flags;
+    unsigned int flags;
 
     void (*device_setup)(struct net_device *);    /* wird waehrend netdev_alloc ausgefuehrt */
     void (*device_setup_priv)(avmnet_device_t *); /* wird nach netdev_alloc ausgefuehrt, Treiber kann
@@ -291,9 +272,7 @@ typedef struct _avmnet_device
 typedef struct avmnet_netdev_priv {
     avmnet_device_t       *avm_dev;
     signed char            lantiq_device_index;
-    unsigned long          lantiq_ppe_hold_timeout;
 #   if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
-    unsigned char          mcfw_init_done;
     unsigned char          mcfw_used;
     struct mcfw_netdriver  mcfw_netdrv;
     int                    mcfw_sourceid;
@@ -329,11 +308,11 @@ typedef struct _avmnet_module
     int (*resume)(avmnet_module_t *, avmnet_module_t *);
     int (*reinit)(avmnet_module_t *);
 
-    int (*set_gpio)(avmnet_module_t *, unsigned int gpio, unsigned int on);
-
     avmnet_ethtool_ops_t ethtool_ops;
 
     avmnet_module_t *parent;
+    int num_net_devices;
+    avmnet_device_t **net_devices;
     int num_children;
     avmnet_module_t *children[];
 } avmnet_module_t;

@@ -18,8 +18,6 @@
 #ifndef LINUX_AVMNET_H
 #define LINUX_AVMNET_H
 
-#define AVMNET_VCC_QOS
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 enum avmnet_phy_power_mode {
@@ -35,17 +33,6 @@ enum avm_cpmac_magpie_reset
     CPMAC_MAGPIE_RESET_OFF = 1,
     CPMAC_MAGPIE_RESET_PULSE = 2
 };
-
-/*------------------------------------------------------------------------------------------*\
- * Steuern der GPIOs die an den Phys angeschlossen sind
- *  0 -  7  eth0
- *  7 - 15  eth1
- * 16 - 23  eth2
- * 24 - 31  eth3
- * 32 - 39  eth4
- *  ....
-\*------------------------------------------------------------------------------------------*/
-void avmnet_gpio(unsigned int gpio, unsigned int on);
 
 #endif /*--- #ifndef LINUX_AVMNET_H ---*/
 

@@ -37,21 +37,14 @@
 #include "../configs/avmnet_hw_config.h"
 #include "../management/avmnet_mgmt.h"
 #if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
-#include <avmnet_multicast.h>
+#include "../management/avmnet_multicast.h"
 #endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
 
 MODULE_AUTHOR("Maintainer: AVM GmbH");
 MODULE_DESCRIPTION("Central configuration Module for AVM network infrastructure");
 MODULE_LICENSE("GPL v2");
 
-int set_net_dev_features = 1;
-module_param(set_net_dev_features, int, S_IRUSR | S_IWUSR); 
-
-
-int additional_net_dev_features = 0;
-module_param(additional_net_dev_features, int, S_IRUSR | S_IWUSR);
 struct list_head module_list;
-
 DECLARE_MUTEX(module_cfg_mutex);
 
 static void do_avmnet_heartbeat(struct work_struct *work);
@@ -67,7 +60,7 @@ static avmnet_cfg_entry_t *get_entry_by_netdev(const struct net_device *);
 static avmnet_cfg_procentry_t *get_procentry(int, const char *);
 static int create_cfg_procentry(const avmnet_cfg_entry_t *cfg_entry, avmnet_cfg_procentry_t *proc_entry, avmnet_module_t *module);
 static int remove_cfg_procentry(const avmnet_cfg_entry_t *, avmnet_cfg_procentry_t *);
-static int avmnet_create_netdevice(avmnet_device_t *avm_dev);
+static int create_netdevice(avmnet_device_t *avm_dev);
 static void do_avmnet_heartbeat(struct work_struct *work);
 
 /*------------------------------------------------------------------------------------------*\
@@ -666,31 +659,18 @@ static avmnet_cfg_entry_t* get_entry_by_netdev(const struct net_device *netdev)
 \*------------------------------------------------------------------------------------------*/
 static int get_config(void)
 {
-    unsigned int hwrev, hwsubrev, i;
-    struct avmnet_hw_config_entry_struct *cfg_base, *cfg_sub_base;
+    unsigned int hwrev, i;
+    struct avmnet_hw_config_entry_struct *cfg_base;
     char *s;
 
     // stolen from avm_hw_config.c
     s = prom_getenv("HWRevision");
-    if(s){
+    if (s) {
         hwrev = simple_strtoul(s, NULL, 10);
     }     
 
     if((s == NULL) || (hwrev > 255)) {
         AVMNET_ERR("[%s] error: %s HWRevision detected in environment variables: %s\n", __func__, (s ? "invalid" : "no"), s);
-        BUG_ON(1);
-        return -1;
-    }
-
-    s = prom_getenv("HWSubRevision");
-    if(s){
-        hwsubrev = simple_strtoul(s, NULL, 10);
-    } else {
-        hwsubrev = 0;
-    }
-
-    if(hwsubrev > 255) {
-        AVMNET_ERR("[%s] error: %s HWSubRevision detected in environment variables: %s\n", __func__, (s ? "invalid" : "no"), s);
         BUG_ON(1);
         return -1;
     }
@@ -714,37 +694,20 @@ static int get_config(void)
         avmnet_profile = 0;
     }
 
-    AVMNET_INFO("[%s] Looking for HWRev %d, HWSubRev %d, profile ID %d\n", __func__, hwrev, hwsubrev, avmnet_profile);
+    AVMNET_INFO("[%s] Looking for profile ID %d\n", __func__, avmnet_profile);
     AVMNET_INFO("[%s] Entries in avmnet_hw config_table: %d\n", __func__, AVMNET_HW_CONFIG_TABLE_SIZE);
 
-    /*
-     * find the best configuration match for this box.
-     * Ideally, we will find a configuration that matches the hardware revision, sub-revision
-     * and profile ID.
-     */
     cfg_base = NULL;
-    cfg_sub_base = NULL;
     avmnet_hw_config_entry = NULL;
     for(i = 0; i < AVMNET_HW_CONFIG_TABLE_SIZE; ++i){
         if(avmnet_hw_config_table[i].hw_id == hwrev){
 
-            if(   avmnet_hw_config_table[i].hw_sub_id == 0
-               && avmnet_hw_config_table[i].profile_id == 0)
-            {
-                // this configuration is the absolute base profile for the hardware revision
+            if(avmnet_hw_config_table[i].profile_id == 0){
+                // remember base profile in case we can't find the exact profile ID
                 cfg_base = &avmnet_hw_config_table[i];
             }
 
-            if(   avmnet_hw_config_table[i].hw_sub_id == hwsubrev
-               && avmnet_hw_config_table[i].profile_id == 0)
-            {
-                // this configuration is the base profile for a hardware sub revision
-                cfg_sub_base = &avmnet_hw_config_table[i];
-            }
-
-            if(   avmnet_hw_config_table[i].hw_sub_id == hwsubrev
-               && avmnet_hw_config_table[i].profile_id == (unsigned int) avmnet_profile)
-            {
+            if(avmnet_hw_config_table[i].profile_id == (unsigned int) avmnet_profile){
                 // found an exact match, stop searching
                 avmnet_hw_config_entry = &avmnet_hw_config_table[i];
                 break;
@@ -753,19 +716,13 @@ static int get_config(void)
     }
 
     if(avmnet_hw_config_entry == NULL){
-        // no exact match found, try sub revision
-        AVMNET_ERR("No config found for HWRev %d, HWSubRev %d, Profile-ID %d, trying base config for HWSubRev\n", hwrev, hwsubrev, avmnet_profile);
-        avmnet_hw_config_entry = cfg_sub_base;
-    }
-
-    if(avmnet_hw_config_entry == NULL){
-        // still no match, try base hw revision
-        AVMNET_ERR("No config found for HWRev %d, HWSubRev %d, trying base config for HWRev\n", hwrev, hwsubrev);
+        // no exact match found, use base profile
+        AVMNET_ERR("[%s] No exact profile match found, trying base profile\n", __func__);
         avmnet_hw_config_entry = cfg_base;
     }
 
     if(avmnet_hw_config_entry != NULL){
-        // we have found a valid configuration
+        // valid profile found (either base or exact)
         return 0;
     }
 
@@ -830,9 +787,9 @@ int avmnet_create_netdevices(void) {
             continue;
         }
 
-        ret = avmnet_create_netdevice(avmnet_hw_config_entry->avm_devices[i]);
+        ret = create_netdevice(avmnet_hw_config_entry->avm_devices[i]);
         if(ret != 0) {
-            AVMNET_ERR("[%s] avmnet_create_netdevice returned with error\n", __func__);
+            AVMNET_ERR("[%s] create_netdevice returned with error\n", __func__);
             return ret;
         }
 
@@ -932,7 +889,7 @@ void dump_hwinfo( struct avm_pa_pid_hwinfo *pid_hwinfo __attribute__((unused)) )
 /*------------------------------------------------------------------------------------------*\
  * create netdevice
 \*------------------------------------------------------------------------------------------*/
-static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
+static int create_netdevice(avmnet_device_t *avm_dev)
 {
     avmnet_module_t *phy;
     struct ethtool_ops *eth_ops;
@@ -953,10 +910,6 @@ static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
     }
 
     avm_dev->device->netdev_ops = &avm_dev->device_ops;
-    if (set_net_dev_features){
-        avm_dev->device->features = avm_dev->net_dev_features | additional_net_dev_features;
-    }
-
     AVMNET_INFO("[%s] register_netdev %s \n", __func__, avm_dev->device_name );
 
     if ( avm_dev->device_setup_priv )
@@ -1009,15 +962,16 @@ static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
         AVMNET_ERR("[%s]: failed to register PA PID for device %s\n", __func__, avm_dev->device->name);
         kfree(vpid_cfg);
         kfree(pid_cfg);
+        dev_put(avm_dev->device);
         return register_res;
     }
 
     register_res = avm_pa_dev_vpid_register(&(avm_dev->device->avm_pa.devinfo), vpid_cfg);
     if (register_res < 0){
         AVMNET_ERR("[%s]: failed to register PA VPID for device %s\n", __func__, avm_dev->device->name);
-        avm_pa_dev_unregister(&(avm_dev->device->avm_pa.devinfo));
         kfree(vpid_cfg);
-        kfree(pid_cfg);
+        avm_pa_dev_unregister(&(avm_dev->device->avm_pa.devinfo));
+        dev_put(avm_dev->device);
         return register_res;
     }
 
@@ -1045,35 +999,13 @@ static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
     }
 #   endif /*--- #if defined(CONFIG_IFX_PPA) ---*/
 
-    kfree(vpid_cfg);
-    kfree(pid_cfg);
 	AVMNET_INFO("[%s] %s hard_header_len after setup %d.\n", __func__, avm_dev->device->name, avm_dev->device->hard_header_len );
+    dev_put(avm_dev->device);
 }
 #   endif /*--- #if defined(CONFIG_AVM_PA) ---*/
 
     return 0;
 }
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void avmnet_destroy_netdevice(avmnet_device_t *avm_dev) {
-
-#if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
-    avmnet_mcfw_exit(avm_dev);
-#endif
-
-    // unregister_netdev uebernimmt implizit das entfernen der AVM_PA vpid u. pid
-    unregister_netdev( avm_dev->device );
-    free_netdev( avm_dev->device );
-    avm_dev->device = NULL;
-    avm_dev->flags |= AVMNET_DEVICE_FLAG_WAIT_FOR_MODULE_FUNCTIONS;
-    avm_dev->flags &= ~AVMNET_DEVICE_FLAG_INITIALIZED;
-    memset(&avm_dev->device_ops, 0, sizeof(struct net_device_ops));
-    memset(&avm_dev->device_stats, 0, sizeof(struct net_device_stats));
-
-}
-EXPORT_SYMBOL(avmnet_destroy_netdevice);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -1187,9 +1119,6 @@ int avmnet_netdev_open(struct net_device *dev)
         AVMNET_WARN("[%s] Unable to find PHY for device %s\n", __func__, avm_dev->device_name);
     }
 
-#if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
-    avmnet_mcfw_enable(dev);
-#endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
 
     netif_start_queue(dev);
 //    napi_enable(&(avm_dev->napi));
@@ -1212,10 +1141,6 @@ int avmnet_netdev_stop(struct net_device *dev)
 
     netif_stop_queue(dev);
 //    napi_disable(&(avm_dev->napi));
-
-#if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
-    avmnet_mcfw_disable(dev);
-#endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
 
     if(phy != NULL){
         if(phy->setup_irq){

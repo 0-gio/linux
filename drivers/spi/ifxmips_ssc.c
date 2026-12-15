@@ -1209,8 +1209,6 @@ ifx_ssc_start_rx_last_word(struct ifx_ssc_port *port, char *buf, size_t size)
  * \return  none       
  * \ingroup IFX_SSC_INTERNAL 
  */
-#define IFX_SSC_WAIT(_p)        IFX_SSC_GET_STATE(_p) & IFX_SSC_STATE_BUSY
-
 static void
 ifx_ssc_start_tx_last_word(struct ifx_ssc_port *port, char *buf, size_t size)
 {
@@ -1223,7 +1221,6 @@ ifx_ssc_start_tx_last_word(struct ifx_ssc_port *port, char *buf, size_t size)
             break;
         case 3:
             IFX_SSC_TX_HALFWORD(*(u16 *)buf, port);
-            while (IFX_SSC_WAIT(port));             /*--- ohne WAIT geht das 3. Byte verloren ---*/
             IFX_SSC_TX_BYTE(*(u8 *)(buf + 2), port);
             break;
         case 4:
@@ -3856,6 +3853,12 @@ ifx_ssc_init(void)
     #endif /* CONFIG_IFX_SPI_DEBUG */
         port->dma_is_in_half_duplex = 1;
         atomic_set(&port->dma_wait_state, 0);
+        /* Either SSC tasklet or SSC kernel thread support, not both */
+    #ifdef CONFIG_IFX_SPI_ASYNCHRONOUS
+        ifx_ssc_tasklet_init(port);
+    #else
+        ifx_ssc_thread_init(port);
+    #endif /* CONFIG_IFX_SPI_ASYNCHRONOUS */
 
     #ifdef IFX_SSC_DMA_SUPPORT 
         /* The following buffer allocation for HW WAR, last 1~3 bytes in DMA 
@@ -3893,15 +3896,7 @@ ifx_ssc_init(void)
         IFX_SSC_SEM_INIT(port->dev_sem);
         IFX_SSC_WAKELIST_INIT(port->ssc_thread_wait);
         IFX_SSC_IRQ_LOCK_INIT(port, "ifx_ssc_lock");
-
-        /* Either SSC tasklet or SSC kernel thread support, not both */
-    #ifdef CONFIG_IFX_SPI_ASYNCHRONOUS
-        ifx_ssc_tasklet_init(port);
-    #else
-        ifx_ssc_thread_init(port);
-    #endif /* CONFIG_IFX_SPI_ASYNCHRONOUS */
-
- 
+        
         /* Activate SSC */
         SPI_PMU_SETUP(IFX_PMU_ENABLE);
       

@@ -841,7 +841,6 @@ void ar7240_pci_irq_init(int irq_base); /* ??? */
 #define ATH_RESET_SLIC			(1 << 30)
 #define ATH_RESET_EXTERNAL		(1 << 28)
 #define ATH_RESET_FULL_CHIP		(1 << 24)
-#define ATH_RESET_GE1_MDIO	    (1 << 23)	
 #define ATH_RESET_GE0_MDIO		(1 << 22)
 #define ATH_RESET_CPU_NMI		(1 << 21)
 #define ATH_RESET_CPU_COLD_RESET_MASK	(1 << 20)
@@ -894,72 +893,6 @@ void ar7240_pci_irq_init(int irq_base); /* ??? */
 	while((ath_reg_rd(ATH_DDR_USB_FLUSH) & 0x1)); \
 } while(0)
 
-/*------------------------------------------------------------------------------------------*\
- * Register Definitions
-\*------------------------------------------------------------------------------------------*/
-// 32'h002c (ETH_XMII)
-#define ETH_XMII_TX_INVERT_MSB                                       31
-#define ETH_XMII_TX_INVERT_LSB                                       31
-#define ETH_XMII_TX_INVERT_MASK                                      0x80000000
-#define ETH_XMII_TX_INVERT_GET(x)                                    (((x) & ETH_XMII_TX_INVERT_MASK) >> ETH_XMII_TX_INVERT_LSB)
-#define ETH_XMII_TX_INVERT_SET(x)                                    (((x) << ETH_XMII_TX_INVERT_LSB) & ETH_XMII_TX_INVERT_MASK)
-#define ETH_XMII_TX_INVERT_RESET                                     0
-#define ETH_XMII_GIGE_QUAD_MSB                                       30
-#define ETH_XMII_GIGE_QUAD_LSB                                       30
-#define ETH_XMII_GIGE_QUAD_MASK                                      0x40000000
-#define ETH_XMII_GIGE_QUAD_GET(x)                                    (((x) & ETH_XMII_GIGE_QUAD_MASK) >> ETH_XMII_GIGE_QUAD_LSB)
-#define ETH_XMII_GIGE_QUAD_SET(x)                                    (((x) << ETH_XMII_GIGE_QUAD_LSB) & ETH_XMII_GIGE_QUAD_MASK)
-#define ETH_XMII_GIGE_QUAD_RESET                                     0
-#define ETH_XMII_RX_DELAY_MSB                                        29
-#define ETH_XMII_RX_DELAY_LSB                                        28
-#define ETH_XMII_RX_DELAY_MASK                                       0x30000000
-#define ETH_XMII_RX_DELAY_GET(x)                                     (((x) & ETH_XMII_RX_DELAY_MASK) >> ETH_XMII_RX_DELAY_LSB)
-#define ETH_XMII_RX_DELAY_SET(x)                                     (((x) << ETH_XMII_RX_DELAY_LSB) & ETH_XMII_RX_DELAY_MASK)
-#define ETH_XMII_RX_DELAY_RESET                                      0
-#define ETH_XMII_TX_DELAY_MSB                                        27
-#define ETH_XMII_TX_DELAY_LSB                                        26
-#define ETH_XMII_TX_DELAY_MASK                                       0x0c000000
-#define ETH_XMII_TX_DELAY_GET(x)                                     (((x) & ETH_XMII_TX_DELAY_MASK) >> ETH_XMII_TX_DELAY_LSB)
-#define ETH_XMII_TX_DELAY_SET(x)                                     (((x) << ETH_XMII_TX_DELAY_LSB) & ETH_XMII_TX_DELAY_MASK)
-#define ETH_XMII_TX_DELAY_RESET                                      0
-#define ETH_XMII_GIGE_MSB                                            25
-#define ETH_XMII_GIGE_LSB                                            25
-#define ETH_XMII_GIGE_MASK                                           0x02000000
-#define ETH_XMII_GIGE_GET(x)                                         (((x) & ETH_XMII_GIGE_MASK) >> ETH_XMII_GIGE_LSB)
-#define ETH_XMII_GIGE_SET(x)                                         (((x) << ETH_XMII_GIGE_LSB) & ETH_XMII_GIGE_MASK)
-#define ETH_XMII_GIGE_RESET                                          0
-#define ETH_XMII_OFFSET_PHASE_MSB                                    24
-#define ETH_XMII_OFFSET_PHASE_LSB                                    24
-#define ETH_XMII_OFFSET_PHASE_MASK                                   0x01000000
-#define ETH_XMII_OFFSET_PHASE_GET(x)                                 (((x) & ETH_XMII_OFFSET_PHASE_MASK) >> ETH_XMII_OFFSET_PHASE_LSB)
-#define ETH_XMII_OFFSET_PHASE_SET(x)                                 (((x) << ETH_XMII_OFFSET_PHASE_LSB) & ETH_XMII_OFFSET_PHASE_MASK)
-#define ETH_XMII_OFFSET_PHASE_RESET                                  0
-#define ETH_XMII_OFFSET_COUNT_MSB                                    23
-#define ETH_XMII_OFFSET_COUNT_LSB                                    16
-#define ETH_XMII_OFFSET_COUNT_MASK                                   0x00ff0000
-#define ETH_XMII_OFFSET_COUNT_GET(x)                                 (((x) & ETH_XMII_OFFSET_COUNT_MASK) >> ETH_XMII_OFFSET_COUNT_LSB)
-#define ETH_XMII_OFFSET_COUNT_SET(x)                                 (((x) << ETH_XMII_OFFSET_COUNT_LSB) & ETH_XMII_OFFSET_COUNT_MASK)
-#define ETH_XMII_OFFSET_COUNT_RESET                                  0
-#define ETH_XMII_PHASE1_COUNT_MSB                                    15
-#define ETH_XMII_PHASE1_COUNT_LSB                                    8
-#define ETH_XMII_PHASE1_COUNT_MASK                                   0x0000ff00
-#define ETH_XMII_PHASE1_COUNT_GET(x)                                 (((x) & ETH_XMII_PHASE1_COUNT_MASK) >> ETH_XMII_PHASE1_COUNT_LSB)
-#define ETH_XMII_PHASE1_COUNT_SET(x)                                 (((x) << ETH_XMII_PHASE1_COUNT_LSB) & ETH_XMII_PHASE1_COUNT_MASK)
-#define ETH_XMII_PHASE1_COUNT_RESET                                  1
-#define ETH_XMII_PHASE0_COUNT_MSB                                    7
-#define ETH_XMII_PHASE0_COUNT_LSB                                    0
-#define ETH_XMII_PHASE0_COUNT_MASK                                   0x000000ff
-#define ETH_XMII_PHASE0_COUNT_GET(x)                                 (((x) & ETH_XMII_PHASE0_COUNT_MASK) >> ETH_XMII_PHASE0_COUNT_LSB)
-#define ETH_XMII_PHASE0_COUNT_SET(x)                                 (((x) << ETH_XMII_PHASE0_COUNT_LSB) & ETH_XMII_PHASE0_COUNT_MASK)
-#define ETH_XMII_PHASE0_COUNT_RESET                                  1
-#define ETH_XMII_ADDRESS                                             0x002c
-#define ETH_XMII_OFFSET                                              0x002c
-// SW modifiable bits
-#define ETH_XMII_SW_MASK                                             0xffffffff
-// bits defined at reset
-#define ETH_XMII_RSTMASK                                             0xffffffff
-// reset value (ignore bits undefined at reset)
-#define ETH_XMII_RESET                                               0x00000101
 
 
 #define PCIE_RC_REG_ADDRESS                                          0x180c0000

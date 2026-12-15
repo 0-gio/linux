@@ -76,7 +76,6 @@ static int __init memsize(void)
 	if (s) {
 		size = simple_strtoul(s, &p, 16);
 	} else {
-      size = 0;
 	  printk("[%s] memsize konnte nicht aus env ermittelt werden\n",__FUNCTION__);
 	  BUG_ON(1);
 	}

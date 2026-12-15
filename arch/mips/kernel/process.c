@@ -53,9 +53,9 @@
 
 /*--- #define STACK_TRC(args...) printk(KERN_INFO args) ---*/
 #define STACK_TRC(args...)
-extern unsigned int page_faultlink_max[NR_CPUS];
-extern unsigned int page_faultlink_sum[NR_CPUS];
-extern unsigned int page_faultlink_cnt[NR_CPUS];
+extern unsigned int page_faultlink_max;
+extern unsigned int page_faultlink_sum;
+extern unsigned int page_faultlink_cnt;
 /*--------------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------------*/
 static struct _cpu_idlecount {
@@ -72,13 +72,6 @@ static struct _cpu_idlecount {
 
 extern void r4k_wait_irqoff(void);
 #define COUNT_DIFF(act, last)   ((act) - (last))
-/*--------------------------------------------------------------------------------*\
- * liefert ob diese CPU im IDLE-Mode
-\*--------------------------------------------------------------------------------*/
-unsigned int cpu_idle_state(int vpe) {
-    struct _cpu_idlecount *pcpuidle = &cpu_idlecount[vpe];
-    return !pcpuidle->last_value_done;
-}
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 void cpu_wait_start(void) {
@@ -102,17 +95,7 @@ static struct _hist_task_times {
     unsigned long time_last;
     unsigned int pid;
     unsigned int mark;
-} hist_task_times[180];
-
-#if defined(CONFIG_AR9)
-#define CPU_TIMEOUT_10S  (394 / 2)
-#elif defined(CONFIG_LANTIQ)
-#define CPU_TIMEOUT_10S  (500 / 2)
-#elif defined(CONFIG_MACH_ATHEROS)
-#define CPU_TIMEOUT_10S  (700 / 2)
-#else /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
-#define CPU_TIMEOUT_10S  (360 / 2)
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
+} hist_task_times[150];
 
 #define ARRAY_EL(a) (sizeof(a) / sizeof(a[0]))
 /*--------------------------------------------------------------------------------*\
@@ -165,7 +148,6 @@ void accumulate_time(struct _accumulate_output *ao) {
     register unsigned long maxrun_time = 0;
     unsigned int tsks = 0;
     ao->maxrun_task = current;
-    ao->curr_time   = 0;
 	do_each_thread(g, p) {
         struct _hist_task_times *pht = get_histtask_by_pid(p->pid, &cache_idx);
         tsks++;
@@ -226,10 +208,8 @@ int cpu_wait_end(void) {
         return 0;
     }
 #ifdef CONFIG_AVM_POWERMETER
-#define LOAD_INT(x) ((x) >> FSHIFT)
-#define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
-
-    if((COUNT_DIFF(get_cycles(), pcpuidle->last_value) > (1000 * 1000 /* usec */ * CPU_TIMEOUT_10S))) {
+    //hbl: im 28er Kernel: if((COUNT_DIFF(get_cycles(), pcpuidle->last_value) > (1000 * 1000 /* usec */ * 250))) {
+    if((COUNT_DIFF(get_cycles(), pcpuidle->last_value) > (1000 * 1000 /* usec */ * 180))) {
         register unsigned long j_diff;
         unsigned long curr_percent = 0, max_percent = 0, sum_percent = 0, pg_fault_cnt, pg_fault_avg, pg_fault_max; 
         pcpuidle->last_value       = get_cycles();
@@ -246,10 +226,8 @@ int cpu_wait_end(void) {
         j_diff = COUNT_DIFF(jiffies, pcpuidle->fulldisp_jiffies);
         if(j_diff >= (10 * HZ)) {
             struct _accumulate_output ao;
-            unsigned long avnrun[3];
             pcpuidle->fulldisp_jiffies = jiffies;
             accumulate_time(&ao);
-            get_avenrun(avnrun, FIXED_1/200, 0);
             if(ao.sum_time) {
                 /*--- Promillewert im Verhaeltnis zu allen Tasks ---*/
                 curr_percent = (ao.curr_time * 100)   / j_diff;
@@ -257,25 +235,22 @@ int cpu_wait_end(void) {
                 sum_percent  = (ao.sum_time * 100)    / j_diff;
             }
 
-            pg_fault_cnt = page_faultlink_cnt[cpu];
-            pg_fault_max = page_faultlink_max[cpu];
+            pg_fault_cnt = page_faultlink_cnt;
+            pg_fault_max = page_faultlink_max;
             if(pg_fault_cnt) {
-                pg_fault_avg       = (page_faultlink_sum[cpu] * 10) / pg_fault_cnt;
-                page_faultlink_sum[cpu] = 0;
-                page_faultlink_cnt[cpu] = 0;
-                page_faultlink_max[cpu] = 0;
+                pg_fault_avg       = (page_faultlink_sum * 10) / pg_fault_cnt;
+                page_faultlink_sum = 0;
+                page_faultlink_cnt = 0;
+                page_faultlink_max = 0;
             } else {
                 pg_fault_avg = 0;
             }
-            printk(KERN_WARNING"[%u]system-load %d %s loadavg %lu.%lu %lu.%lu %lu.%lu - %d tasks:%lu %% curr:%s(%lu %%) max:%s(%lu %%, pid:%d), readytorun: %ld"
+            printk(KERN_WARNING"[%u]system-load %d %s %d tasks:%lu %% curr:%s(%lu %%) max:%s(%lu %%, pid:%d), readytorun: %ld"
                     ", pgfault %lu/s (max %lu avg %lu.%lu)"
                     "\n", 
                     cpu,
                     pcpuidle->fullrun >= 10 ? 100 : pcpuidle->fullrun,
                     pcpuidle->fullrun >= 10 ? "%" : "",
-                    LOAD_INT(avnrun[0]), LOAD_FRAC(avnrun[0]),
-                    LOAD_INT(avnrun[1]), LOAD_FRAC(avnrun[1]),
-                    LOAD_INT(avnrun[2]), LOAD_FRAC(avnrun[2]),
                     ao.tasks,
                     sum_percent,
                     current->comm,

@@ -33,7 +33,6 @@
 #include <linux/sched.h>
 #include <linux/spinlock.h>
 #include <linux/ethtool.h>
-#include <linux/avm_pa.h>
 
 #include <asm/irq.h>
 #include <asm/io.h>
@@ -62,27 +61,13 @@ static struct resource ath_gmac_gpio = {
 static unsigned athr_tx_desc_num[ATHR_GMAC_NMACS] = { CONFIG_ATHR_GMAC_NUMBER_TX_PKTS, CONFIG_ATHR_GMAC_NUMBER_TX_PKTS_1 };
 static unsigned athr_rx_desc_num[ATHR_GMAC_NMACS] = { CONFIG_ATHR_GMAC_NUMBER_RX_PKTS, CONFIG_ATHR_GMAC_NUMBER_RX_PKTS_1 };
 
+
 #ifdef ATHR_GMAC_SUPPORT_MULTIPLE_DS
 static int tx_len_per_ds = 0;
 #endif
 static int tx_max_desc_per_ds_pkt = 2;      /*--- darf im nicht kleiner als 2 sein, sonst funktioniert athr_gmac_tx_reap nicht ---*/
 int frame_sz = 0;
 extern int fifo_3;
-
-static inline avmnet_device_t *find_avmnet_device(unsigned int port)
-{
-    avmnet_device_t *avm_dev = NULL;
-    int i;
-
-    for(i = 0; i < avmnet_hw_config_entry->nr_avm_devices; ++i){
-        if(avmnet_hw_config_entry->avm_devices[i]->vlanID == port){
-            avm_dev = avmnet_hw_config_entry->avm_devices[i];
-            break;
-        }
-    }
-
-    return avm_dev;
-}
 
 /*------------------------------------------------------------------------------------------*\
  * allocate and init rings, descriptors etc.
@@ -160,9 +145,9 @@ static int athr_gmac_ring_alloc(athr_gmac_ring_t *r, int count) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static inline void athr_gmac_buffer_free(struct sk_buff *skb) {
+static void athr_gmac_buffer_free(struct sk_buff *skb) {
 
-    /*--- AVMNET_DEBUG("[%s] skb 0x%p skb->data 0x%p\n", __func__, skb, skb->data); ---*/
+    AVMNET_DEBUG("[%s] skb 0x%p skb->data 0x%p\n", __func__, skb, skb->data);
     if (in_irq())
         dev_kfree_skb_irq(skb);
     else
@@ -242,9 +227,127 @@ static int athr_gmac_tx_alloc(struct athmac_context *mac) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static inline struct sk_buff * athr_gmac_buffer_alloc(void) {
+static struct sk_buff * athr_gmac_buffer_alloc(void) {
 
+#if 0
+    struct sk_buff *skb;
+    unsigned long off;
+
+    skb = dev_alloc_skb(ATHR_GMAC_RX_BUF_SIZE + frame_sz);
+    if (unlikely(!skb))
+        return NULL;
+
+    off = ((unsigned long) skb->data) & (L1_CACHE_BYTES - 1);
+    AVMNET_ERR("[%s] skb->data %p off %d\n", __func__, skb->data, off);
+
+    if (off != 0)
+        skb_reserve(skb, L1_CACHE_BYTES - off);
+
+    /*--- Return unaligned address for skb data so that header processing will be aligned ---*/ 
+    /*--- skb_reserve(skb, (ATHR_GMAC_RX_RESERVE + 2)); ---*/
+
+#if 0
+    printk(KERN_ERR "[%s] skb 0x%p skb->data 0x%p skb->end 0x%p skb_shinfo(skb) 0x%p = 0x%08x 0x%08x\n", 
+            __func__, skb, skb->data, skb->end, 
+            skb_shinfo(skb),
+            *((unsigned int *)skb_shinfo(skb)),
+            *((unsigned int *)skb_shinfo(skb))
+            );
+#endif 
+    return skb; 
+#else
     return dev_alloc_skb(ATHR_GMAC_RX_BUF_SIZE + frame_sz);
+#endif
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+struct skb_save {
+    spinlock_t          spinlock;
+    atomic_t            count;
+    struct sk_buff_head list;
+    unsigned int        reused;
+    unsigned int        free;
+};
+
+static struct skb_save skb_store;
+void init_skb_store(void) {
+
+    spin_lock_init(&skb_store.spinlock);
+    skb_queue_head_init(&skb_store.list);    
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void athr_store_skb(struct sk_buff *skb) {
+
+    unsigned long flags;
+
+    AVMNET_DEBUG("[%s] count %d skblen %d min %d\n", __func__, atomic_read(&skb_store.count), skb_end_pointer(skb) - skb->head, (ATHR_GMAC_RX_BUF_SIZE + frame_sz));
+    if ((skb_end_pointer(skb) - skb->head) >= (ATHR_GMAC_RX_BUF_SIZE + frame_sz)) {
+
+        if (atomic_read(&skb_store.count) < 100) { 
+
+            if (likely(atomic_read(&skb->users) == 1))
+                smp_rmb();
+            else if ( ! likely(atomic_dec_and_test(&skb->users))) {
+                goto athr_store_skb_free;
+            }
+            atomic_inc(&skb_store.count);
+
+            /*--- AVMNET_DEBUG("[%s] skb->users %d\n", __func__, skb->users); ---*/
+            spin_lock_irqsave(&skb_store.spinlock, flags);
+            skb_queue_head(&skb_store.list, skb);
+            spin_unlock_irqrestore(&skb_store.spinlock, flags);
+            return;
+        }
+    }
+
+athr_store_skb_free:
+    /*--- AVMNET_DEBUG("[%s] free skb\n", __func__); ---*/
+    athr_gmac_buffer_free(skb);
+    return;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static struct sk_buff *athr_get_skb(void) {
+
+    struct sk_buff *skb;
+    unsigned long flags;
+    unsigned int len = (ATHR_GMAC_RX_BUF_SIZE + frame_sz);
+
+    spin_lock_irqsave(&skb_store.spinlock, flags);
+    skb = skb_dequeue_tail(&skb_store.list);
+    spin_unlock_irqrestore(&skb_store.spinlock, flags);
+
+    /*--- AVMNET_DEBUG("[%s] skb %p len %d skblen %d testlen %d\n", __func__, skb, len, skb ? skb->data_len : 0, skb ? skb_end_pointer(skb) - skb->head : 0); ---*/
+
+    if (skb) {
+        atomic_dec(&skb_store.count);
+        if (skb_recycle_check(skb, len)) {
+
+#if 0
+        {
+            unsigned long off;
+            off = ((unsigned long) skb->data) & (L1_CACHE_BYTES - 1);
+            if (off != 0) {
+                AVMNET_DEBUG("<reserve Offset %d>\n", off);
+                skb_reserve(skb, L1_CACHE_BYTES - off);
+            }
+        }
+#endif
+
+            skb_store.reused++;
+
+            /*--- AVMNET_DEBUG("[%s] return skb %p reused %d free %d\n", __func__, skb, skb_store.reused, skb_store.free); ---*/
+            return skb;
+        }
+        skb_store.free++;
+        /*--- AVMNET_DEBUG("[%s] <free skb %p>\n", __func__, skb); ---*/
+        dev_kfree_skb_any(skb);
+    } 
+    return athr_gmac_buffer_alloc();
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -309,25 +412,16 @@ static void athmac_gmac_setup_hw(struct athmac_context *mac) {
     athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_DMA_RX_STATUS, athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_RX_STATUS));
     athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_CFG1, (ATHR_GMAC_CFG1_RX_EN | ATHR_GMAC_CFG1_TX_EN));
 
-    /*--- AVMNET_INFO("[%s] mac->mac_unit %d\n", __func__, mac->mac_unit); ---*/
-
     switch (mac->mac_unit) {
         case 0:
-#if defined(CONFIG_MACH_QCA955x)
-            if (is_qca9556()) {
-                athr_gmac_reg_rmw_set(mac->BaseAddress, ATHR_GMAC_CFG2, (ATHR_GMAC_CFG2_PAD_CRC_EN | ATHR_GMAC_CFG2_LEN_CHECK));
-                athr_gmac_reg_rmw_set(mac->BaseAddress, ATHR_GMAC_FIFO_CFG_5, ATHR_GMAC_BYTE_PER_CLK_EN);
-            } else 
-#endif
-            {
-                athr_gmac_reg_rmw_set(mac->BaseAddress, ATHR_GMAC_CFG2, 
-                    (ATHR_GMAC_CFG2_PAD_CRC_EN | ATHR_GMAC_CFG2_LEN_CHECK | ATHR_GMAC_CFG2_IF_10_100));
-                athr_gmac_reg_rmw_clear(mac->BaseAddress, ATHR_GMAC_FIFO_CFG_5, ATHR_GMAC_BYTE_PER_CLK_EN);
-            }
+            athr_gmac_reg_rmw_set(mac->BaseAddress, ATHR_GMAC_CFG2, 
+                (ATHR_GMAC_CFG2_PAD_CRC_EN | ATHR_GMAC_CFG2_LEN_CHECK | ATHR_GMAC_CFG2_IF_10_100));
+            athr_gmac_reg_rmw_set(mac->BaseAddress, ATHR_GMAC_FIFO_CFG_5, (1 << 19));
             break;
         case 1:
             athr_gmac_reg_rmw_set(mac->BaseAddress, ATHR_GMAC_CFG2, 
                 (ATHR_GMAC_CFG2_FDX | ATHR_GMAC_CFG2_PAD_CRC_EN | ATHR_GMAC_CFG2_LEN_CHECK | ATHR_GMAC_CFG2_IF_1000)); 
+            athr_gmac_reg_rmw_clear(mac->BaseAddress, ATHR_GMAC_FIFO_CFG_5, ATHR_GMAC_BYTE_PER_CLK_EN);
             athr_gmac_reg_rmw_set(mac->BaseAddress, ATHR_GMAC_FIFO_CFG_5, ATHR_GMAC_BYTE_PER_CLK_EN);
             break;
 
@@ -356,14 +450,14 @@ static void athmac_gmac_setup_hw(struct athmac_context *mac) {
 #endif
 
     switch(mac->mac_unit) {
-        case 0:   /*--- 100 MBit ---*/
+        case 0:   /*--- GBIT ---*/
             athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_FIFO_CFG_1, 0x10ffff);
             athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_FIFO_CFG_2, 0x00aa0055);
 
             /*--- Weed out junk frames (CRC errored, short collision'ed frames etc.) ---*/
             athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_FIFO_CFG_4, 0x3ffff);
             break;
-        case 1:  /*--- GBIT ---*/
+        case 1:  /*--- 100 MBit ---*/
             athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_FIFO_CFG_1, 0x10ffff);
             athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_FIFO_CFG_2, 0x015500aa);
 
@@ -528,12 +622,17 @@ int athr_gmac_stop(struct net_device *device) {
 }
 #endif
 
+#define QUEUE_EMPTY(head, tail, anzahl)      ((head) == (tail))
+#define QUEUE_FILL(head, tail, anzahl)       ((head) > (tail) ? ((head) - (tail)) : ((anzahl) + 1) - (tail) + (head))
+#define QUEUE_FREE(head, tail, anzahl)       (((anzahl) + 1) - 1 - QUEUE_FILL(head, tail, anzahl))
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static inline int athr_gmac_ndesc_unused(athr_gmac_ring_t *ring) {
     int head = ring->ring_head, tail = ring->ring_tail;
 
     return ((tail > head ? 0 : ring->ring_nelem) + tail - head);
+    /*--- return QUEUE_FREE(head, tail, ring->ring_nelem); ---*/
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -544,6 +643,7 @@ static inline int athr_gmac_tx_reap_thresh(avmnet_module_t *this, int ac) {
     athr_gmac_ring_t *r = &mac->mac_txring[ac];
 
     return (athr_gmac_ndesc_unused(r) < mac->reap_thresh);
+    /*--- return QUEUE_FREE(r->ring_head, r->ring_tail, r->ring_nelem) < mac->reap_thresh; ---*/
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -558,6 +658,7 @@ static inline int athr_gmac_tx_ring_full(avmnet_module_t *this,int ac) {
         printk(KERN_ERR "{%s} ndesc_unused %d head %d tail %d\n", __func__, athr_gmac_ndesc_unused(r), r->ring_head, r->ring_tail);
 #endif
     return (athr_gmac_ndesc_unused(r) < tx_max_desc_per_ds_pkt);
+    /*--- return QUEUE_FREE(r->ring_head, r->ring_tail, r->ring_nelem) == 0; ---*/
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -572,11 +673,8 @@ static void athr_gmac_tx_reap(avmnet_module_t *this, int ac) {
     athr_gmac_ring_t   *r;
     athr_gmac_desc_t   *ds;
     int head, tail, i;
-
-#if (AVMNET_USE_DEBUG_LEVEL_DEBUG != 0)
     unsigned int tx_status = athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_TX_STATUS);
     unsigned int sent = (tx_status >> 16) & 0xFF;  /*--- gesendete Pakete ---*/
-#endif
 
     spin_lock_irqsave(&mac->spinlock, flags);
 
@@ -584,36 +682,34 @@ static void athr_gmac_tx_reap(avmnet_module_t *this, int ac) {
     head = r->ring_head;
     tail = r->ring_tail;
 
-    /*--- AVMNET_DEBUG("[%s] head %d tail %d DMA_TX_STAT 0x%x sent %d (%d pairs)\n", __func__, head, tail, tx_status, sent, sent >> 1); ---*/
+    AVMNET_DEBUG("[%s] head %d tail %d DMA_TX_STAT 0x%x sent %d (%d pairs)\n", __func__, head, tail, tx_status, sent, sent >> 1);
 
     while(tail != head) {
         ds = &r->ring_desc[tail * 2];
 
         if(athr_gmac_tx_owned_by_dma(ds)) {
-            /*--- AVMNET_DEBUG("[%s] header desc not ready (tail %d)\n", __FUNCTION__, tail); ---*/
+            AVMNET_DEBUG("[%s] header desc not ready (tail %d)\n", __FUNCTION__, tail);
             break;
         }
         if(athr_gmac_tx_owned_by_dma(ds + 1)) {
-            /*--- AVMNET_DEBUG("[%s] data desc not ready (tail %d)\n", __FUNCTION__, tail); ---*/
+            AVMNET_DEBUG("[%s] data desc not ready (tail %d)\n", __FUNCTION__, tail);
             break;
         }
-        /*--- AVMNET_DEBUG("[%s] acc desc (tail %d) sent %d \n", __FUNCTION__, tail, sent); ---*/
+        AVMNET_DEBUG("[%s] acc desc (tail %d) \n", __FUNCTION__, tail);
 
-        athr_gmac_buffer_free(r->ring_buffer[tail].buf_pkt);
+        athr_store_skb(r->ring_buffer[tail].buf_pkt);
         r->ring_buffer[tail].buf_pkt = NULL;
         athr_gmac_intr_ack_tx(mac->BaseAddress);
+        sent--;
         athr_gmac_intr_ack_tx(mac->BaseAddress);
-#if (AVMNET_USE_DEBUG_LEVEL_DEBUG != 0)
-        sent += 2;
-#endif
+        sent--;
         athr_gmac_ring_incr(tail);
     }
+    /*--- printk("*\n"); ---*/
 
     r->ring_tail = tail;
 
-    spin_unlock_irqrestore(&mac->spinlock, flags);
-
-    /*--- AVMNET_DEBUG("[%s] sent %d  (register %d)\n", __FUNCTION__, sent, (athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_TX_STATUS) >> 16) & 0xFF); ---*/
+    AVMNET_DEBUG("[%s] sent %d  (register %d)\n", __FUNCTION__, sent, (athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_TX_STATUS) >> 16) & 0xFF);
 
 #if defined(ATH_FLAGS)
     if (mac_has_flag(mac,WAN_QOS_SOFT_CLASS) && (athr_gmac_ndesc_unused(r) >= mac->qstart_thresh) && netif_carrier_ok(mac->mac_dev)) {
@@ -632,27 +728,22 @@ static void athr_gmac_tx_reap(avmnet_module_t *this, int ac) {
 #endif
             mac->dma_stopped = 0;
 
-            for(i = 0; i < avmnet_hw_config_entry->nr_avm_devices; ++i){
-                avmnet_device = avmnet_hw_config_entry->avm_devices[i];
-
-                if(avmnet_device->mac_module != this)
-                    continue;
-
-                if(   netif_queue_stopped(avmnet_device->device)
-                   && netif_carrier_ok(avmnet_device->device))
-                {
+            for (i = 0; i < this->num_net_devices; i++) {
+                avmnet_device = this->net_devices[i];
+                if (netif_queue_stopped(avmnet_device->device) && netif_carrier_ok(avmnet_device->device)) {
                     AVMNET_DEBUG("{%s} wakeup device %s\n", __func__, avmnet_device->device->name);
                     netif_tx_wake_all_queues(avmnet_device->device);
                 }
             }
-
         } else {
             AVMNET_DEBUG("{%s} enable Interrupt unused Buffer %d\n", __func__, athr_gmac_ndesc_unused(r));
             athr_gmac_intr_enable_tx(mac->BaseAddress);
         }
     }
 
-    /*--- AVMNET_DEBUG("[%s] tx_status 0x%x tx_enable 0x%x\n", __func__, athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_TX_STATUS), athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_TX_CTRL)); ---*/
+    spin_unlock_irqrestore(&mac->spinlock, flags);
+    
+    AVMNET_DEBUG("[%s] tx_status 0x%x tx_enable 0x%x\n", __func__, athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_TX_STATUS), athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_TX_CTRL));
 
 #if defined(ATH_FLAGS)
 done:
@@ -662,29 +753,21 @@ done:
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-athr_gmac_desc_t *athr_gmac_get_tx_ds(struct athmac_context *mac, struct sk_buff *skb) {
+static inline athr_gmac_desc_t *athr_gmac_get_tx_ds(struct athmac_context *mac, struct sk_buff *skb, int skb_priority) {
 
     athr_gmac_desc_t      *ds;
-    athr_gmac_ring_t      *r;
+    athr_gmac_ring_t      *r   = &mac->mac_txring[skb_priority];
 #if defined(ATH_FLAGS)
     athr_gmac_buffer_t    *bp;
 #endif
-    unsigned long       flags; 
-    
-    spin_lock_irqsave(&mac->spinlock, flags);
 
-    r   = &mac->mac_txring[skb->priority];
-    if (!r) {
-        AVMNET_ERR("[%s] skb->priority %d\n", __func__, skb->priority);
-        panic("!r");
-    }
-
-    /*--- AVMNET_DEBUG("{%s} ring_head 0x%d\n", __func__, r->ring_head); ---*/
+    /*--- printk("{%s} ring_head 0x%d\n", __func__, r->ring_head); ---*/
     ds = &r->ring_desc[r->ring_head * 2];  /* immer paarweise */
     ds->pkt_start_addr = (unsigned long)&(r->mac_txheader[r->ring_head]);
     r->ring_buffer[r->ring_head].buf_pkt = skb;
 
-    if (unlikely(athr_gmac_tx_owned_by_dma(ds))) {
+    /*--- BUG_ON(athr_gmac_tx_owned_by_dma(ds)); ---*/
+    if (athr_gmac_tx_owned_by_dma(ds)) {
         panic("get_tx_ds desc athr_gmac_tx_owned_by_dma\n");
     }
 
@@ -696,9 +779,8 @@ athr_gmac_desc_t *athr_gmac_get_tx_ds(struct athmac_context *mac, struct sk_buff
     }
 #endif
 
-    athr_gmac_ring_incr(r->ring_head);
 
-    spin_unlock_irqrestore(&mac->spinlock, flags);
+    athr_gmac_ring_incr(r->ring_head);
 
     return ds;
 }
@@ -724,7 +806,7 @@ static void athr_gmac_handle_tx_full(avmnet_module_t *this, int ac __attribute__
     struct athmac_context *mac = (struct athmac_context *)this->priv;
     int i;
 
-    AVMNET_DEBUG("[%s]: %s\n", __func__, this->name);
+    AVMNET_DEBUG("[%s]: %s %d\n", __func__, this->name, this->num_net_devices);
 
     /*--- Do nothing if the link went down while we are here. ---*/ 
     if (mac->dma_stopped) {
@@ -742,22 +824,16 @@ static void athr_gmac_handle_tx_full(avmnet_module_t *this, int ac __attribute__
     }
 #endif
 
-    for(i = 0; i < avmnet_hw_config_entry->nr_avm_devices; ++i){
-        avmnet_device = avmnet_hw_config_entry->avm_devices[i];
-
-        if(avmnet_device->mac_module != this)
-            continue;
-
-        if(!netif_queue_stopped(avmnet_device->device)){
+    for (i = 0; i < this->num_net_devices; i++) {
+        avmnet_device = this->net_devices[i];
+        if (!netif_queue_stopped(avmnet_device->device)) {
             AVMNET_DEBUG("{%s} %s stop queue\n", __func__, avmnet_device->device->name);
             netif_tx_stop_all_queues(avmnet_device->device);
         } else {
-            AVMNET_DEBUG("{%s} %s queue already stoped\n", __func__, avmnet_device->device->name);
+            AVMNET_DEBUG("{%s} %s queue always stoped\n", __func__, avmnet_device->device->name);
         }
-
         avmnet_device->device->stats.tx_fifo_errors ++;
     }
-
     athr_gmac_intr_enable_tx(mac->BaseAddress);
 
 }
@@ -771,9 +847,10 @@ int athr_gmac_hard_start(struct sk_buff *skb, struct net_device *device) {
     avmnet_module_t          *this = (avmnet_module_t *)avm_device->mac_module;
     struct athmac_context     *mac = (struct athmac_context *)this->priv;
 
+    athr_gmac_ring_t    *r;
     athr_gmac_desc_t    *ds, *head_ds;
-    unsigned int        ac;
-    /*--- unsigned long       flags; ---*/
+    unsigned int        ac = 0;
+    unsigned long       flags;
     athr_mac_packet_header_t *header;
 
     /*--------------------------------------------------------------------------------------*\
@@ -781,8 +858,8 @@ int athr_gmac_hard_start(struct sk_buff *skb, struct net_device *device) {
     \*--------------------------------------------------------------------------------------*/
     for (ac = 0;ac < mac->mac_noacs; ac++) {
         if (athr_gmac_tx_reap_thresh(this, ac)) {
-            /*--- AVMNET_DEBUG("[%s] name %s\n", __func__, this->name); ---*/
-            athr_gmac_tx_reap(this, ac);
+            AVMNET_DEBUG("[%s] name %s\n", __func__, this->name);
+            athr_gmac_tx_reap(this ,ac);
         }
     }
 
@@ -792,7 +869,17 @@ int athr_gmac_hard_start(struct sk_buff *skb, struct net_device *device) {
     }
     skb->priority = ENET_AC_BE;
 
-    /*--- spin_lock_irqsave(&mac->spinlock, flags); ---*/
+    spin_lock_irqsave(&mac->spinlock, flags);
+
+    r = &mac->mac_txring[skb->priority];
+
+    if (!r) {
+        AVMNET_ERR("[%s] skb->priority %d\n", __func__, skb->priority);
+        /*--- BUG_ON(1); ---*/
+        panic("!r");
+    }
+
+    athr_mac_dma_cache_sync(skb->data, skb->len);
 
 #if 0
     athr_gmac_tx_qos(mac,skb);
@@ -806,37 +893,25 @@ int athr_gmac_hard_start(struct sk_buff *skb, struct net_device *device) {
 #endif
 #endif
 
-#if (AVMNET_USE_DEBUG_LEVEL_DEBUG != 0)
-    {
-        athr_gmac_ring_t    *r = &mac->mac_txring[skb->priority];
-        printk(KERN_ERR "sent - h %d t %d l %d 0x%x 0x%x 0x%x 0x%x\n", 
-                            r->ring_head, 
-                            r->ring_tail, 
-                            skb->len, 
-                            athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_TX_STATUS), 
-                            athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_TX_CTRL), 
-                            athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_FIFO_DEPTH), 
-                            athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_TXFIFO_THRESH));
-    }
-#endif
 
-#   if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
-    {
-        avmnet_netdev_priv_t *priv = netdev_priv(device);
-        mcfw_portset set;
-        mcfw_portset_reset(&set);
-        mcfw_portset_port_add(&set, 0);
-        (void) mcfw_snoop_send(&priv->mcfw_netdrv, set, skb);
-    }
-#   endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
+#if (AVMNET_USE_DEBUG_LEVEL_DEBUG != 0)
+    printk(KERN_ERR "sent - h %d t %d l %d 0x%x 0x%x 0x%x 0x%x\n", 
+                        r->ring_head, 
+                        r->ring_tail, 
+                        skb->len, 
+                        athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_TX_STATUS), 
+                        athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_TX_CTRL), 
+                        athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_FIFO_DEPTH), 
+                        athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_TXFIFO_THRESH));
+#endif
 
     switch (mac->mac_unit) {
         case 0:
             /*------------------------------------------------------------------------------*\
-             * DMA Descriptor für den MAC Header ohne den Atheros Spezial Header (12 Bytes)   1.
+             * DMA Descriptor für den MAC Header und den Atheros Spezial Header (14 Bytes)   1.
              * DMA Descriptor für den Inhalt des Paketes ohne MAC Header (offset 12 Bytes)   2.
             \*------------------------------------------------------------------------------*/
-            head_ds = athr_gmac_get_tx_ds(mac, skb);
+            head_ds = athr_gmac_get_tx_ds(mac, skb, skb->priority);
             head_ds->res1           = 0;
             head_ds->more           = 1;
             head_ds->res2           = 0;
@@ -867,7 +942,7 @@ int athr_gmac_hard_start(struct sk_buff *skb, struct net_device *device) {
              * DMA Descriptor für den MAC Header und den Atheros Spezial Header (14 Bytes)   1.
              * DMA Descriptor für den Inhalt des Paketes ohne MAC Header (offset 12 Bytes)   2.
             \*------------------------------------------------------------------------------*/
-            head_ds = athr_gmac_get_tx_ds(mac, skb);
+            head_ds = athr_gmac_get_tx_ds(mac, skb, skb->priority);
             head_ds->res1           = 0;
             head_ds->more           = 1;
             head_ds->res2           = 0;
@@ -914,6 +989,9 @@ int athr_gmac_hard_start(struct sk_buff *skb, struct net_device *device) {
 
     wmb();
 
+    avm_device->device->stats.tx_packets ++;
+    avm_device->device->stats.tx_bytes += skb->len;
+
     /*--------------------------------------------------------------------------------------*\
      * Bei zweigeteilten Frames zuerst den Zweiten Teil auf DMA Owner setzen und anschließend
      * den ersten. Wenn man das umgekehrt macht, besteht die Gefahr, dass zwischen die beiden
@@ -924,8 +1002,6 @@ int athr_gmac_hard_start(struct sk_buff *skb, struct net_device *device) {
     \*--------------------------------------------------------------------------------------*/
     athr_gmac_tx_give_to_dma(ds);       
     athr_gmac_tx_give_to_dma(head_ds);
-
-    wmb();
 
 #if defined(ATH_FLAGS)
     if (mac_has_flag(mac,WAN_QOS_SOFT_CLASS)) {
@@ -939,16 +1015,16 @@ int athr_gmac_hard_start(struct sk_buff *skb, struct net_device *device) {
     }
 #endif
 
+
     for ( ac = 0;ac < mac->mac_noacs; ac++) {
         if (unlikely(athr_gmac_tx_ring_full(this, ac))) {
             athr_gmac_handle_tx_full(this, ac);
         }
     }
 
-    /*--- spin_unlock_irqrestore(&mac->spinlock, flags); ---*/
+    spin_unlock_irqrestore(&mac->spinlock, flags);
 
-    avm_device->device->stats.tx_packets ++;
-    avm_device->device->stats.tx_bytes += skb->len;
+    device->trans_start = jiffies;
 
     return NETDEV_TX_OK;
 
@@ -973,8 +1049,30 @@ void athr_gmac_tx_timeout(struct net_device *device) {
     struct athmac_context *mac = (struct athmac_context *)this->priv;
 
     printk(KERN_ERR "[%s] dev %s\n", __func__, device->name);
+
+    /*--- Do the reset outside of interrupt context ---*/ 
+#if 0
+    schedule_work(&mac->mac_tx_timeout);
+#endif
+
     tasklet_schedule(&mac->txreaptq);
 }
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if 0
+static void athr_gmac_tx_timeout_task(struct work_struct *ws) {  
+
+    struct athmac_context *mac = (struct athmac_context *)container_of(ws, struct athmac_context, mac_tx_timeout);
+
+    AVMNET_WARN("[%s]\n", __func__);
+
+    /*--- panic("athr_gmac_tx_timeout\n"); ---*/
+    if (mac->ops->check_dma_st)
+       mac->ops->check_dma_st(mac,0);
+
+}
+#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -1055,15 +1153,19 @@ void athr_gmac_set_mac_from_link(avmnet_module_t *this, avmnet_linkstatus_t stat
                 AVMNET_INFO("[%s] ATHR_PHY_SPEED_1000T\n", __func__);
 
 #if defined(CONFIG_MACH_QCA955x)
-                if (is_qca9556()) {
-                    ath_reg_wr(ETH_SGMII_ADDRESS, ETH_SGMII_GIGE_SET(1) | ETH_SGMII_CLK_SEL_SET(1));
-                } else {
-                    ath_reg_wr(ETH_XMII_ADDRESS, ETH_XMII_GIGE_SET(1) | ETH_XMII_TX_INVERT_SET(1));
-                }
-#elif defined(CONFIG_MACH_AR724x)
-                ath_reg_wr(ATH_ETH_XMII_CONFIG, 0x16000000);
+                ath_reg_wr(ATH_ETH_XMII_CONFIG, ETH_XMII_GIGE_SET(1) | ETH_XMII_TX_INVERT_SET(1));
 #else
                 ath_reg_wr(ATH_ETH_XMII_CONFIG, ETH_XMII_GIGE_SET(1));
+#endif
+#if 0
+                if (is_ar7242())
+                    ath_reg_wr(ATH_ETH_XMII_CONFIG, (1<<28)|(1<<26)|(1<<25));
+
+                if (is_ar934x() && (is_s16() || is_s17()))
+                    ath_reg_wr(ATH_ETH_XMII_CONFIG, (1<<26)|(1<<25));
+
+                if (is_ar934x() && is_f1e() )
+                    ath_reg_wr(ATH_ETH_XMII_CONFIG, (1<<28)|(1<<25));
 #endif
                 break;
 
@@ -1076,12 +1178,8 @@ void athr_gmac_set_mac_from_link(avmnet_module_t *this, avmnet_linkstatus_t stat
                 }
 
 #if defined(CONFIG_MACH_QCA955x)
-                if (is_qca9556()) {
-                    ath_reg_wr(ETH_SGMII_ADDRESS, ETH_SGMII_PHASE0_COUNT_SET(0x01)|ETH_SGMII_PHASE1_COUNT_SET(0x01));
-                } else {
-                    ath_reg_wr(ETH_XMII_ADDRESS,  
+                ath_reg_wr(ATH_ETH_XMII_CONFIG,  
                         ETH_XMII_TX_INVERT_SET(1)|ETH_XMII_PHASE0_COUNT_SET(0x01)|ETH_XMII_PHASE1_COUNT_SET(0x01));
-                }
 #else
                 ath_reg_wr(ATH_ETH_XMII_CONFIG,  
                         ETH_XMII_PHASE0_COUNT_SET(0x01)|ETH_XMII_PHASE1_COUNT_SET(0x01));
@@ -1097,12 +1195,8 @@ void athr_gmac_set_mac_from_link(avmnet_module_t *this, avmnet_linkstatus_t stat
                 }
 
 #if defined(CONFIG_MACH_QCA955x)
-                if (is_qca9556()) {
-                    ath_reg_wr(ETH_SGMII_ADDRESS, ETH_SGMII_PHASE0_COUNT_SET(0x13)|ETH_SGMII_PHASE1_COUNT_SET(0x13));
-                } else {
-                    ath_reg_wr(ETH_XMII_ADDRESS, 
+                ath_reg_wr(ATH_ETH_XMII_CONFIG, 
                         ETH_XMII_TX_INVERT_SET(1)|ETH_XMII_PHASE0_COUNT_SET(0x13)|ETH_XMII_PHASE1_COUNT_SET(0x13));
-                }
 #else
                 ath_reg_wr(ATH_ETH_XMII_CONFIG, 
                         ETH_XMII_PHASE0_COUNT_SET(0x13)|ETH_XMII_PHASE1_COUNT_SET(0x13));
@@ -1132,7 +1226,7 @@ static void athmac_reg_busy_wait(avmnet_module_t *this) {
 
     do {
         schedule();
-        rddata = athr_gmac_reg_rd(mac->BaseAddressMdio, ATHR_GMAC_MII_MGMT_IND) & 0x7;
+        rddata = athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_MII_MGMT_IND) & 0x7;
     } while (rddata && --ii);
 
     if (ii == 0) {
@@ -1149,13 +1243,13 @@ unsigned int athmac_reg_read(avmnet_module_t *this, unsigned int phyAddr, unsign
 
     /*--- printk(KERN_ERR "[%s/%d] unit 0x%x phy_addr 0x%x reg_addr 0x%x\n", __func__, __LINE__, mac, phyAddr, reg); ---*/
 
-    athr_gmac_reg_wr(mac->BaseAddressMdio, ATHR_GMAC_MII_MGMT_ADDRESS, addr);
-    athr_gmac_reg_wr(mac->BaseAddressMdio, ATHR_GMAC_MII_MGMT_CMD, ATHR_GMAC_MII_MGMT_CMD_READ);
+    athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_MII_MGMT_ADDRESS, addr);
+    athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_MII_MGMT_CMD, ATHR_GMAC_MII_MGMT_CMD_READ);
 
     athmac_reg_busy_wait(this);
 
-    val = athr_gmac_reg_rd(mac->BaseAddressMdio, ATHR_GMAC_MII_MGMT_STATUS);
-    athr_gmac_reg_wr(mac->BaseAddressMdio, ATHR_GMAC_MII_MGMT_CMD, 0x0);
+    val = athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_MII_MGMT_STATUS);
+    athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_MII_MGMT_CMD, 0x0);
 
     athmac_reg_busy_wait(this);
 
@@ -1171,8 +1265,8 @@ int athmac_reg_write(avmnet_module_t *this, unsigned int phyAddr, unsigned int r
 
     /*--- AVMNET_DEBUG("[%s/%d] count %u unit 0x%x phy_addr 0x%x reg_addr 0x%x value 0x%x\n", __func__, __LINE__, mdio_count, mac, phyAddr, reg, Value); ---*/
 
-    athr_gmac_reg_wr(mac->BaseAddressMdio, ATHR_GMAC_MII_MGMT_ADDRESS, addr);
-    athr_gmac_reg_wr(mac->BaseAddressMdio, ATHR_GMAC_MII_MGMT_CTRL, Value);
+    athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_MII_MGMT_ADDRESS, addr);
+    athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_MII_MGMT_CTRL, Value);
 
     athmac_reg_busy_wait(this);
 
@@ -1207,7 +1301,6 @@ void athmac_status_changed(avmnet_module_t *this, avmnet_module_t *caller) {
     avmnet_module_t *child = NULL;
     int i;
 
-    printk("{%s}\n", __func__);
     /*
      * find out which of our progeny demands our attention
      */
@@ -1321,6 +1414,7 @@ static int athr_gmac_rx_replenish(avmnet_module_t *this) {
 
     /*--- AVMNET_DEBUG("[%s] name %s head %d tail %d\n", __func__, this->name, head, tail); ---*/
 
+    /*--- while (!QUEUE_EMPTY(head, tail, size)) { ---*/
     while ( tail != head ) {
         bf = &r->ring_buffer[tail];
         ds = &r->ring_desc[tail];
@@ -1331,8 +1425,8 @@ static int athr_gmac_rx_replenish(avmnet_module_t *this) {
 
         BUG_ON(bf->buf_pkt);
 
-        bf->buf_pkt = athr_gmac_buffer_alloc();
-        if (unlikely( ! bf->buf_pkt)) {
+        bf->buf_pkt = athr_get_skb();   /*--- bf->buf_pkt = athr_gmac_buffer_alloc(); ---*/
+        if (!bf->buf_pkt) {
             refilled = -1;
             AVMNET_ERR("[%s] : outta skbs!\n", __func__);
             break;
@@ -1353,14 +1447,10 @@ static int athr_gmac_rx_replenish(avmnet_module_t *this) {
     /* Flush descriptors */
     wmb();
 
-#if 0
     if (is_ar7240() || is_ar933x() || is_qca955x()) {
-        /*--- AVMNET_DEBUG(KERN_ERR "{%s} ATHR_GMAC_CFG1 0x%x\n", __func__, athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_CFG1)); ---*/
-        /*--- athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_CFG1, (athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_CFG1) | 0xc)); ---*/
-        /*--- AVMNET_DEBUG(KERN_ERR "{%s} ATHR_GMAC_CFG1 0x%x\n", __func__, athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_CFG1)); ---*/
+        athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_CFG1, (athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_CFG1) | 0xc));
         athr_gmac_rx_start(this);
     }
-#endif
 
     r->ring_tail = tail;
 
@@ -1386,7 +1476,6 @@ static void athr_gmac_txreap_task(unsigned long data) {
 static int athr_gmac_recv_packets(struct net_device *dev, avmnet_module_t *this, int quota, int *work_done) {
 
     struct athmac_context *mac = (struct athmac_context *)this->priv;
-    unsigned short port;
 
     athr_gmac_ring_t       *r     = &mac->mac_rxring;
     athr_gmac_desc_t       *ds;
@@ -1405,9 +1494,12 @@ static int athr_gmac_recv_packets(struct net_device *dev, avmnet_module_t *this,
 
 process_pkts:
 
-    /*--- BUG_ON( ! (quota > 0)); ---*/ 
-    if (unlikely((status & ATHR_GMAC_RX_STATUS_PKT_RCVD) == 0)) {
-        AVMNET_DEBUG("[%s] exit ATHR_GMAC_RX_STATUS_PKT_RCVD == 0\n", __FUNCTION__);
+    BUG_ON( ! (quota > 0)); 
+
+    if (mac->dma_check) {
+        mac->dma_check = 0;
+    } else if ((status & ATHR_GMAC_RX_STATUS_PKT_RCVD) == 0) {
+        printk(KERN_ERR "[%s] exit ATHR_GMAC_RX_STATUS_PKT_RCVD == 0\n", __FUNCTION__);
         goto done;
     }
 
@@ -1428,6 +1520,7 @@ process_pkts:
 #endif
 
         if (athr_gmac_rx_owned_by_dma(ds)) {
+            BUG_ON(quota == start_quota);
             break;
         }
         athr_gmac_intr_ack_rx(mac->BaseAddress);
@@ -1447,6 +1540,27 @@ process_pkts:
          */
         athr_mac_cache_inv((unsigned long)(skb->data), skb->len);
 
+#if 0
+        {
+            typedef struct _atheros_special_header {
+                unsigned short version  : 2;
+                unsigned short priority : 2;
+                unsigned short type     : 4;
+                unsigned short from_cpu : 1;
+                unsigned short portnum  : 7;
+            } *p_atheros_special_header_t __attribute__ ((packed));
+            p_atheros_special_header_t header;
+
+            header = (p_atheros_special_header_t)(skb->data + 12);
+
+            printk(KERN_ERR "type=%d port=0x%x from_cpu=%d\n", header->type, header->portnum, header->from_cpu);
+
+
+            memmove(skb->data + 12, skb->data + 14, skb->len - 12);
+            skb->len -= 2;
+        }
+#endif
+
         /*------------------------------------------------------------------------------------------*\
          * hier die VLANs auseinanderpflücken und in die Daten ins richtige Device stecken
         \*------------------------------------------------------------------------------------------*/
@@ -1454,58 +1568,54 @@ process_pkts:
         switch(mac->mac_unit) {
             case 1:
                 {
+                    /*--- struct vlan_ethhdr *eth_head = vlan_eth_hdr(skb); ---*/
+                    avmnet_module_t *ath_switch = this->children[0];
+                    unsigned short vlan;
                     p_athr_special_header_t header;
 
-                    /*
-                     * find out which switch port (SW MAC 1-5) this frame was received on
-                     * and then remove the special header
-                     */
                     header = (p_athr_special_header_t)(skb->data + 12);
+                    vlan = header->portnum - 1;
 
-                    if (likely(header->version == 2) && (header->type == 0)) {
-                        port = header->portnum;
-                        memmove(skb->data + 2, skb->data, 12);
-                        skb_pull(skb, 2);
+                    if (vlan < ath_switch->num_children) {
+                        dev = ath_switch->children[vlan]->device_id->device;
                     } else {
-                        AVMNET_ERR("[%s] Received illegal Frame on %s version %d priority %d type %d portnum %d\n", __func__, 
-                                this->name, header->version, header->priority, header->type, header->portnum);
-                        athr_gmac_buffer_free(skb);
+                        AVMNET_ERR("[%s] illegal port %d on %s\n", __func__, vlan, dev->name);
+                        dev_kfree_skb_any(skb);
                         athr_gmac_ring_incr(head);
                         continue;
                     }
+                    memmove(skb->data + 2, skb->data, 12);
+                    skb_pull(skb, 2);
+
+                    dev->stats.rx_packets++;
+                    dev->stats.rx_bytes += skb->len;
                 }
                 break;
             case 0:
                 {
-                    // Phy on GMAC0 is always port 0
-                    port = 0;
+                    dev = this->children[0]->device_id->device;
+                    dev->stats.rx_packets++;
+                    dev->stats.rx_bytes += skb->len;
                 }
                 break;
             default:
                 panic("illegal mac unit\n");
         }
-
-        /*
-         *  complain loudly and abort if avm_device is not in lookup table.
-         */
-        if(unlikely(mac->devices_lookup[port] == NULL)){
-            AVMNET_ERR("[%s] Received Frame from illegal port %d on %s\n", __func__, port, this->name);
-            athr_gmac_buffer_free(skb);
-            athr_gmac_ring_incr(head);
-            continue;
-        }
-
-        dev = mac->devices_lookup[port]->device;
-
-        dev->stats.rx_packets++;
-        dev->stats.rx_bytes += skb->len;
+        
+#if 0
+        if(avm_pa_dev_receive(AVM_PA_DEVINFO(dev), skb) == 0)
+            return CPMAC_ERR_NOERR; /* skb accelerated */
+#endif
 
         /*--- AVMNET_DEBUG("[%s] dev %s\n", __func__, dev->name); ---*/
         skb->dev            = dev;
 #       if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
         {
             avmnet_netdev_priv_t *priv = netdev_priv(dev);
-            (void) mcfw_snoop_recv(&priv->mcfw_netdrv, 0, skb);
+            mcfw_portset set;
+            mcfw_portset_reset(&set);
+            mcfw_portset_port_add(&set, 0);
+            (void) mcfw_snoop_send(&priv->mcfw_netdrv, set, skb);
         }
 #       endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
         skb->protocol       = eth_type_trans(skb, dev);
@@ -1514,22 +1624,17 @@ process_pkts:
 #ifdef CONFIG_ATHRS_HW_NAT
         athr_nat_process_ingress_pkts(mac->mac_unit, skb, ds);
 #endif
-
-#if defined(CONFIG_AVM_PA)
-        if(unlikely(avm_pa_dev_receive(AVM_PA_DEVINFO(dev), skb) != AVM_PA_RX_ACCELERATED)) {
-            netif_receive_skb(skb);
-        } 
-#else
+        /*--- AVMNET_DEBUG("[%s] (%u) % *pB ... rx\n", __func__, skb->len, min(24u, skb->len), skb->data); ---*/
         netif_receive_skb(skb);
-#endif /*--- #if defined(CONFIG_AVM_PA) ---*/
+
+        if (mac->rx_dma_check) {
+            mac->rx_dma_check = 0;
+        }
 
         athr_gmac_ring_incr(head);
     }
 
-    if (start_quota == quota) {
-        printk(KERN_ERR "{%s} <start_quota == quota> %d %d\n", __func__, start_quota, quota);
-    }
-
+    BUG_ON(start_quota == quota);
     r->ring_head   =  head;
 
     replenished = athr_gmac_rx_replenish(this);
@@ -1551,15 +1656,24 @@ process_pkts:
     ret = ATHR_GMAC_RX_STATUS_NOT_DONE;
 
 done:
-    if (unlikely(replenished < 0)) {
-        return ATHR_GMAC_RX_STATUS_OOM;     /*--- bei OOM muss work_done == 0 sein ! ---*/
-    }
-
     *work_done   = (start_quota - quota);
+
+    if (unlikely(replenished < 0)) {
+        AVMNET_DEBUG("{ATHR_GMAC_RX_STATUS_OOM}\n");
+        return ATHR_GMAC_RX_STATUS_OOM;
+    }
 
     if (unlikely((ret == ATHR_GMAC_RX_STATUS_DONE) && ! (athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_RX_CTRL)))) {
         athr_gmac_rx_start(mac->BaseAddress);
         AVMNET_DEBUG("[%s] RXE %d RX_DMA_STATUS 0x%x\n", __FUNCTION__, athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_RX_CTRL), athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_RX_STATUS));
+    }
+
+    /*--- !oom; if stopped, restart h/w ---*/
+    if (unlikely(status & ATHR_GMAC_RX_STATUS_OVF)) {
+        /*--- mac->net_rx_over_errors ++; ---*/     /*--- keine Statistik - es gibt kein passendes Device ---*/
+
+        /*--- AVMNET_DEBUG("[%s] ATHR_GMAC_RX_STATUS_OVF\n", __FUNCTION__); ---*/
+        athr_gmac_intr_ack_rxovf(mac->BaseAddress);
     }
 
 #if defined(ATH_FLAGS)
@@ -1570,7 +1684,6 @@ done:
     return ret;
 }
 
-/*--- atomic_t athr_rx_disable_count; ---*/
 /*------------------------------------------------------------------------------------------*\
  * Interrupt handling:
  * - Recv NAPI style (refer to Documentation/networking/NAPI)
@@ -1611,7 +1724,7 @@ static irqreturn_t athr_gmac_intr(int irq __attribute__((unused)), void *dev) {
     isr   = athr_gmac_get_isr(mac->BaseAddress);
     imr   = athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_INTR_MASK);
 
-    AVMNET_DEBUG("[%s] %s isr 0x%x imr 0x%x\n", __func__, this->name, isr, imr);
+    /*--- AVMNET_DEBUG("[%s] %s isr 0x%x imr 0x%x\n", __func__, this->name, isr, imr); ---*/
 
     BUG_ON(isr != (isr & imr));
 
@@ -1631,8 +1744,8 @@ static irqreturn_t athr_gmac_intr(int irq __attribute__((unused)), void *dev) {
     }
     if (unlikely(isr & (ATHR_GMAC_INTR_RX_OVF))) {
         handled = 1;
-        AVMNET_DEBUG("[%s] RX_OVERRUN\n", __FUNCTION__);
         athr_gmac_intr_ack_rxovf(mac->BaseAddress);
+        AVMNET_DEBUG("[%s] RX_OVERRUN\n", __FUNCTION__);
 
         /*------------------------------------------------------------------------------------------*\
          * ist an dieser Stelle sinnlos
@@ -1663,7 +1776,15 @@ static irqreturn_t athr_gmac_intr(int irq __attribute__((unused)), void *dev) {
         handled = 1;
         athr_gmac_intr_ack_txbe(mac->BaseAddress);
     }
-    if (unlikely( ! handled)) {
+    if (!handled) {
+        /*
+         * Mac fast reset will clear the status register if we get a 
+         * previously queued interrupt after reset ignore it.
+         */
+        if (mac->dma_check) {
+            mac->dma_check = 0;
+            return IRQ_HANDLED;
+        }
         AVMNET_ERR("[%s]: unhandled intr isr %#x\n", __func__, isr);
         BUG_ON(1);
     }
@@ -1678,12 +1799,10 @@ static void athr_gmac_oom_timer(unsigned long data) {
 
     avmnet_module_t *this = (avmnet_module_t *)data;
     struct athmac_context *mac = (struct athmac_context *)this->priv;
-   
-    int count =  athr_gmac_rx_replenish(this);
 
-    AVMNET_DEBUG("[%s] %s count %d\n", __func__, this->name, count);
-    if (count < 0) {  /*--- OOM ---*/
-        int val = mod_timer(&mac->mac_oom_timer, jiffies + 500);
+    AVMNET_DEBUG("[%s] %s\n", __func__, this->name);
+    if (athr_gmac_rx_replenish(this) < 0) {  /*--- OOM ---*/
+        int val = mod_timer(&mac->mac_oom_timer, jiffies + 5);
         BUG_ON(val);
     } else {
         if ( ! (athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_RX_CTRL))) {
@@ -1691,6 +1810,7 @@ static void athr_gmac_oom_timer(unsigned long data) {
             AVMNET_DEBUG("[%s] RXE %d RX_DMA_STATUS 0x%x\n", __FUNCTION__, athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_RX_CTRL), athr_gmac_reg_rd(mac->BaseAddress, ATHR_GMAC_DMA_RX_STATUS));
         }
         napi_reschedule(&mac->napi);
+        /*--- napi_schedule(&mac->napi); ---*/
     }
 }
 
@@ -1698,60 +1818,29 @@ static void athr_gmac_oom_timer(unsigned long data) {
 \*------------------------------------------------------------------------------------------*/
 static void athmac_gmac_setup_mii(struct athmac_context *mac) {
     unsigned int mgmt_cfg_val = 0;
-#if ! defined(CONFIG_MACH_QCA955x)
-    unsigned int sw_only;
-#endif
 
     switch (mac->mac_unit) {
         case 0:
-#if defined(CONFIG_MACH_QCA955x)
-            if (is_qca9556()) {
-                ath_reg_wr(ATHR_GMAC_ETH_CFG, ATHR_GMAC_ETH_CFG_SGMII_GE0);
-            } else {
-                /*--- External RMII Mode on GE0,Master and High speed ---*/
-                AVMNET_INFO("set External RMII Mode on GE0\n");
-                ath_reg_wr(ATHR_GMAC_ETH_CFG, ATHR_GMAC_ETH_CFG_RGMII_EN);
-            }
-#else
             /*--- External RMII Mode on GE0,Master and High speed ---*/
             AVMNET_INFO("set External RMII Mode on GE0\n");
-
-            // make sure we keep WAN PHY attachment to switch, if set
-            sw_only = ath_reg_rd(ATHR_GMAC_ETH_CFG) & ATHR_GMAC_ETH_CFG_SW_ONLY_MODE;
-            ath_reg_wr(ATHR_GMAC_ETH_CFG, ATHR_GMAC_ETH_CFG_RGMII_EN | sw_only);
-#endif
+            ath_reg_wr(ATHR_GMAC_ETH_CFG, ATHR_GMAC_ETH_CFG_RGMII_GE0);
             break;
         case 1:
-#if defined(CONFIG_MACH_QCA955x)
-            if (is_qca9558()) {
-                AVMNET_INFO("set External SGMII Mode on GE1\n");
-                ath_reg_wr(ATHR_GMAC_ETH_CFG, ATHR_GMAC_ETH_CFG_RGMII_EN);
-            }
-#else
-            // if configured, connect WAN port PHY to switch MAC 5
-            if(mac->this_module->initdata.mac.flags & AVMNET_CONFIG_FLAG_NO_WANPORT){
-                ath_reg_rmw_set(ATHR_GMAC_ETH_CFG, ATHR_GMAC_ETH_CFG_SW_ONLY_MODE);
-            }
-#endif
+            /*--- athr_swap_phy(); ---*/
             break;
     }
 
-#if ! defined(CONFIG_MACH_AR724x)
-    if (is_ar934x() || is_qca955x()) {
+    if (is_ar934x()) {
         ath_reg_rmw_set(SWITCH_CLOCK_SPARE_ADDRESS, (1 << 6));      /*--- MDIO_CLK = 100MHz ---*/
     }
-#endif
 
-    if (is_qca955x()) {
-        mgmt_cfg_val = 0x7;
-    } else {
-        mgmt_cfg_val = 0x6;
-    }
+    mgmt_cfg_val = 0x6;
+    athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_MII_MGMT_CFG, mgmt_cfg_val | (1 << 31));
+    athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_MII_MGMT_CFG, mgmt_cfg_val);
 
-    athr_gmac_reg_wr(mac->BaseAddressMdio, ATHR_GMAC_MII_MGMT_CFG, mgmt_cfg_val | (1 << 31));
-    athr_gmac_reg_wr(mac->BaseAddressMdio, ATHR_GMAC_MII_MGMT_CFG, mgmt_cfg_val);
 }
 
+/*--- atomic_t athr_rx_disable_count; ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -1761,26 +1850,41 @@ static int athr_gmac_napi_poll(struct napi_struct *napi, int budget) {
     avmnet_module_t *this = mac->this_module;
     struct net_device *dev = mac->device;
 
-    int work_done = 0;
+
+    int work_done = 0, status = 0;
+    int max_work  = budget;
     athr_gmac_rx_status_t  ret;
 
-    ret = athr_gmac_recv_packets(dev, this, budget, &work_done);
+    ret = athr_gmac_recv_packets(dev, this, max_work, &work_done);
 
     /*--- AVMNET_INFO("[%s] device %s ret 0x%x\n", __func__, dev->name, ret); ---*/
 
+    /*------------------------------------------------------------------------------------------*\
+     * Fix ME: 2.6.31 kernel hits a corner case when budget == work done
+     * It tries to queue another request assuming that more packets are ready
+     * to be processed and if napi_complete is called by the driver it
+     * results in panic. Might not work for 2.6.15
+    \*------------------------------------------------------------------------------------------*/
     if (likely(ret == ATHR_GMAC_RX_STATUS_DONE) && (work_done < budget)) {
         napi_complete(&mac->napi);
         athr_gmac_intr_enable_recv(mac->BaseAddress);
+    } else if (likely(ret == ATHR_GMAC_RX_STATUS_NOT_DONE)) {
+        /*--- We have work left ---*/
+        status = 1;
+        napi_complete(&mac->napi);
+        napi_reschedule(&mac->napi);
     } else if (ret == ATHR_GMAC_RX_STATUS_OOM) {
-
         printk(KERN_ERR "[%s] athr_gmac_recv_packets: ATHR_GMAC_RX_STATUS_OOM\n", __FUNCTION__);
         AVMNET_INFO("[%s] oom..?\n", __func__);
-        athr_gmac_rx_stop(mac->BaseAddress);    /*--- disable RX ---*/
+        /*--- Start timer, stop polling, but do not enable rx interrupts. ---*/
         napi_complete(&mac->napi);
-        mod_timer(&mac->mac_oom_timer, jiffies + 500);
+        mod_timer(&mac->mac_oom_timer, jiffies + 5);
+    } else if(work_done < budget) {
+        printk("budget used up\n");
+        status = 1;
     }
 
-    return work_done;
+    return status;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -1800,14 +1904,14 @@ void athr_gmac_setup_eth_priv(avmnet_device_t *avm_dev) {
 
     avmnet_netdev_priv_t *priv;
     struct net_device *device = avm_dev->device;
-    
+
     AVMNET_INFO("[%s] devicename %s module %s\n", __func__, device->name, avm_dev->mac_module->name);
 
     priv = netdev_priv( device );
 
-    if ( priv ){
+    if ( priv )
         priv->avm_dev = avm_dev;
-    } else {
+    else {
         AVMNET_ERR("[%s] ERROR: priv = %p  avm_dev = %p\n", __func__, priv, avm_dev);
         return;
     }
@@ -1817,31 +1921,11 @@ void athr_gmac_setup_eth_priv(avmnet_device_t *avm_dev) {
             AVMNET_ERR("[%s] ERROR: %s set mac-Address\n" , __func__, avm_dev->device_name);
             BUG_ON(1);
         }
-        {
-            /* set the mac addr - Stichwort Pauseframes */
-            avmnet_module_t          *this = (avmnet_module_t *)avm_dev->mac_module;
-            struct athmac_context     *mac = (struct athmac_context *)this->priv;
-            unsigned int w1 = 0, w2 = 0;
-
-            addr_to_words(device->dev_addr, w1, w2);
-            athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_GE_MAC_ADDR1, w1);
-            athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_GE_MAC_ADDR2, w2);
-        }
     }
     if ( ! strncmp("eth1", avm_dev->device_name, sizeof("eth1")-1)) {
         if (avmnet_set_macaddr(1, device)) {
             AVMNET_ERR("[%s] ERROR: %s set mac-Address\n" , __func__, avm_dev->device_name);
             BUG_ON(1);
-        }
-        {
-            /* set the mac addr - Stichwort Pauseframes */
-            avmnet_module_t          *this = (avmnet_module_t *)avm_dev->mac_module;
-            struct athmac_context     *mac = (struct athmac_context *)this->priv;
-            unsigned int w1 = 0, w2 = 0;
-
-            addr_to_words(device->dev_addr, w1, w2);
-            athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_GE_MAC_ADDR1, w1);
-            athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_GE_MAC_ADDR2, w2);
         }
     }
     if ( ! strncmp("eth2", avm_dev->device_name, sizeof("eth2")-1)) {
@@ -1870,7 +1954,6 @@ void athr_gmac_setup_eth_priv(avmnet_device_t *avm_dev) {
 int athmac_gmac_setup(avmnet_module_t *this) {
 
     struct athmac_context *mac = (struct athmac_context *)this->priv;
-    avmnet_device_t *avm_dev;
     int i, result = -1;
     
     AVMNET_TRC("[%s] Setup on module %s called.\n", __func__, this->name);
@@ -1909,20 +1992,21 @@ int athmac_gmac_setup(avmnet_module_t *this) {
 
     napi_enable(&mac->napi);
 
+    /* set the mac addr */  /*--- nicht unbedingt Notwendig ---*/
+#if 0
+    {
+        unsigned int w1 = 0, w2 = 0;
+        addr_to_words(device->dev_addr, w1, w2);
+        athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_GE_MAC_ADDR1, w1);
+        athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_GE_MAC_ADDR2, w2);
+    }
+#endif
+
     if (this->initdata.mac.flags & AVMNET_CONFIG_FLAG_IRQ) {
         result = request_irq(mac->irq, athr_gmac_intr, IRQF_DISABLED, this->name, this);
         if(result < 0) {
             AVMNET_ERR("[%s] <ERROR: request irq %s - %d failed>\n", __func__, this->name, mac->irq);
             return -EINTR;
-        }
-    }
-
-    // find avmnet devices associated with this MAC unit and put them in its lookup table
-    for(i = 0; i < GMAC_MAX_ETH_DEVS; ++i){
-        avm_dev = find_avmnet_device(i);
-
-        if(avm_dev && avm_dev->mac_module == this){
-            mac->devices_lookup[i] = avm_dev;
         }
     }
 
@@ -2015,12 +2099,6 @@ int athmac_gmac_init(avmnet_module_t *this) {
         mac->BaseAddress = this->initdata.mac.base_addr;
     }
 
-    if (this->initdata.mac.flags & AVMNET_CONFIG_FLAG_BASEADDR_MDIO) {
-        mac->BaseAddressMdio = this->initdata.mac.base_mdio;
-    } else {
-        mac->BaseAddressMdio = mac->BaseAddress;
-    }
-
     if (this->initdata.mac.flags & AVMNET_CONFIG_FLAG_RESET) {
         mac->reset = this->initdata.mac.reset;
         /*--- Resourcen anmelden ---*/
@@ -2049,6 +2127,8 @@ int athmac_gmac_init(avmnet_module_t *this) {
     init_timer(&mac->mac_oom_timer);
     mac->mac_oom_timer.data     = (unsigned long)this;
     mac->mac_oom_timer.function = (void *)athr_gmac_oom_timer;
+
+    /*--- INIT_WORK(&mac->mac_tx_timeout, athr_gmac_tx_timeout_task); ---*/
 
     tasklet_init(&mac->txreaptq, athr_gmac_txreap_task, (unsigned long)this);
 
@@ -2096,3 +2176,67 @@ int athmac_gmac_exit(avmnet_module_t *this) {
     return 0;
 }
 
+#if 0
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+int athr_gmac_open_plc(struct net_device *device) {
+    int ret;
+    avmnet_device_t *avmdev;
+    struct ethtool_cmd cmd;
+    struct ethtool_pauseparam pause;
+
+    AVMNET_TRC("[%s]\n", __func__);
+
+    avmdev = get_avmdev_by_name("plc");
+    if(avmdev == NULL) {
+        AVMNET_ERR("[%s] Error! Could not get avmdev for 'plc'!\n", __func__);
+        return -1;
+    }
+    if(0 != avmdev->device->ethtool_ops->get_settings(avmdev->device, &cmd)) {
+        AVMNET_ERR("[%s] Error! Could not get the link settings for the plc port!\n", __func__);
+        return -1;
+    }
+
+    pause.cmd = ETHTOOL_SPAUSEPARAM;
+    pause.autoneg = 1;
+    pause.rx_pause = 0;
+    pause.tx_pause = 0;
+    if(0 != avmdev->device->ethtool_ops->set_pauseparam(avmdev->device, &pause)) {
+        AVMNET_ERR("[%s] Error! Could not set the pause parameters for the plc port!\n", __func__);
+        return -1;
+    }
+
+    /*--- ethtool_cmd_speed_set(&cmd, 100); ---*/
+    /*--- cmd.duplex = DUPLEX_FULL; ---*/
+    /*--- cmd.eth_tp_mdix = ETH_TP_MDI; ---*/
+    cmd.autoneg = AUTONEG_ENABLE;
+    cmd.advertising =   ADVERTISED_100baseT_Half
+                      | ADVERTISED_100baseT_Full
+                      | ADVERTISED_Autoneg
+                      | ADVERTISED_TP;
+
+    if(0 != avmdev->device->ethtool_ops->set_settings(avmdev->device, &cmd)) {
+        AVMNET_ERR("[%s] Error! Could not set the settings for the plc port!\n", __func__);
+        return -1;
+    }
+
+    ret = athr_gmac_open(device);
+
+    /* Get the PLC out of reset */
+    avm_gpio_out_bit(20, 1);
+
+    return ret;
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+int athr_gmac_stop_plc(struct net_device *device) {
+    AVMNET_TRC("[%s]\n", __func__);
+
+    /* Put the PLC into reset */
+    avm_gpio_out_bit(20, 0);
+
+    return athr_gmac_stop(device);
+}
+#endif

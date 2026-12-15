@@ -3,11 +3,9 @@
 # Copyright (C) 2011 AVM GmbH <fritzbox_info@avm.de>
 #
 
-EXTRA_CFLAGS += -DAVMNET_VERSION="\"`svn info $(src)/.. | grep URL | sed -e "s/^.*\/\([0-9.]\+\)-[^\/]*/\1/g"`  -  Revision `svnversion -cn $(src)/..`  -  `date +\"%a  %e.%m.%Y  %H:%M:%S\"` \""
+EXTRA_CFLAGS += -DAVMNET_VERSION="\"`svn info $(src)/.. | grep URL | sed -e "s/^.*\/\([0-9.]\+\)-[^\/]*/\1/g"`  -  Revision `svnversion -cn $(src)`  -  `date +\"%a  %e.%m.%Y  %H:%M:%S\"` \""
 
-obj-y	+= avmnet_config.o avmnet_common.o
-
-obj-$(CONFIG_IP_MULTICAST_FASTFORWARD)	+= avmnet_multicast.o
+obj-y		+= avmnet_config.o avmnet_common.o
 
 extra-y		+= supportdata 
 

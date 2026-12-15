@@ -7,12 +7,7 @@
 #include <linux/avm_pa_intern.h>
 #include <linux/avm_pa_hw.h>
 #include <linux/avm_pa_ifx_multiplexer.h>
-
-#include <avmnet_config.h>
-
 #include "swi_ifx_common.h"
-
-#define MULTIPLEXER_PROCFILE_NAME "avm_pa_ifx_multiplexer"
 
 /*------------------------------------------------------------------------------------------*\
  * AVM PA multiplexer
@@ -20,11 +15,11 @@
 struct avm_pa_multiplexer_session {
     struct avm_hardware_pa_instance *hw_pa_instance; 	/* identifiziert den HW_PA von dem die Session verarbeitet wird */
     struct avm_pa_session *avm_session;
-    volatile unsigned char valid_session;
+    unsigned char valid_session;
 };
 
 static int avm_pa_multiplexer_add_session(struct avm_pa_session *avm_session);
-static int avm_pa_multiplexer_remove_one_session(struct avm_pa_session *avm_session);
+static int avm_pa_multiplexer_remove_session(struct avm_pa_session *avm_session);
 static void avm_pa_multiplexer_remove_all_sessions( struct avm_hardware_pa_instance *hw_pa_instance );
 
 static DEFINE_RWLOCK( hw_pa_list_lock );
@@ -32,7 +27,7 @@ static DEFINE_SPINLOCK( session_list_lock );
 
 static struct avm_hardware_pa avm_pa_multiplexer = {
    .add_session               = avm_pa_multiplexer_add_session,
-   .remove_session            = avm_pa_multiplexer_remove_one_session,
+   .remove_session            = avm_pa_multiplexer_remove_session,
    .try_to_accelerate         = ifx_ppa_try_to_accelerate,
    .alloc_rx_channel          = ifx_ppa_alloc_virtual_rx_device,
    .alloc_tx_channel          = ifx_ppa_alloc_virtual_tx_device,
@@ -41,34 +36,20 @@ static struct avm_hardware_pa avm_pa_multiplexer = {
 };
 
 
-
-
 static struct avm_pa_multiplexer_session multiplexer_session_array[CONFIG_AVM_PA_MAX_SESSION];
 static struct avm_hardware_pa_instance *pa_instance_array[MAX_HW_PA_INSTANCES];
 
 #define PROC_BUFF_LEN 1024
 char proc_buff[PROC_BUFF_LEN];
 
-
-static int proc_read_avm_pa_ifx_multiplexer_open(struct inode *inode, struct file *file);
-static int proc_read_avm_pa_ifx_multiplexer_show(struct seq_file *seq, void *data);
-
+static int proc_read_avm_pa_ifx_multiplexer(char *page, char **start __attribute__ ((unused)),
+		off_t off, int count __attribute__ ((unused)), int *eof, void *data __attribute__ ((unused)));
 static int proc_write_avm_pa_ifx_multiplexer(struct file *file __attribute__ ((unused)), const char *buf,
-		size_t count, loff_t *data __attribute__ ((unused)));
-
-static const struct file_operations avm_pa_ifx_multiplexer_fops =
-{
-   .open    = proc_read_avm_pa_ifx_multiplexer_open,
-   .read    = seq_read,
-   .write   = proc_write_avm_pa_ifx_multiplexer,
-   .llseek  = seq_lseek,
-   .release = single_release,
-};
-
+		unsigned long count __attribute__ ((unused)), void *data __attribute__ ((unused)));
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void avm_pa_multiplexer_init(void){
-
+	struct proc_dir_entry *proc_entry;
 	int i;
 
     memset( &multiplexer_session_array[0], 0 , sizeof( struct avm_pa_multiplexer_session ) * CONFIG_AVM_PA_MAX_SESSION );
@@ -80,9 +61,11 @@ void avm_pa_multiplexer_init(void){
     avm_pa_register_hardware_pa( &avm_pa_multiplexer );
 
 	printk(KERN_ERR "[%s] start \n", __func__);
-
-    avmnet_cfg_add_seq_procentry( avmnet_hw_config_entry->config, MULTIPLEXER_PROCFILE_NAME, &avm_pa_ifx_multiplexer_fops);
-
+	proc_entry = create_proc_entry("avm_pa_ifx_multiplexer", 0, NULL);
+	if (proc_entry) {
+		proc_entry->read_proc = proc_read_avm_pa_ifx_multiplexer;
+		proc_entry->write_proc = proc_write_avm_pa_ifx_multiplexer;
+	}
 	printk(KERN_ERR "[%s] init complete \n", __func__);
 }
 EXPORT_SYMBOL(avm_pa_multiplexer_init);
@@ -90,19 +73,12 @@ EXPORT_SYMBOL(avm_pa_multiplexer_init);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if 0 //we never shut down
-void avm_pa_multiplexer_exit(void){
-    avmnet_cfg_remove_procentry( avmnet_hw_config_entry->config, MULTIPLEXER_PROCFILE_NAME );
-}
-#endif
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 
 void avm_pa_multiplexer_register_instance( struct avm_hardware_pa_instance *hw_pa_instance ) {
     unsigned long hlock_flags;
     int i;
 
-	printk(KERN_ERR "[%s] \n\tadd:%pF \n\tremove:%pF\n", __FUNCTION__, hw_pa_instance->add_session, hw_pa_instance->remove_session );
+	printk(KERN_ERR "[%s] add:%pF, remove:%pF\n", __FUNCTION__, hw_pa_instance->add_session, hw_pa_instance->remove_session );
 	hw_pa_instance->enabled = 1;
 
 	mb();
@@ -126,8 +102,9 @@ void avm_pa_multiplexer_unregister_instance( struct avm_hardware_pa_instance *hw
     unsigned long hlock_flags;
     int i;
 
-    printk(KERN_ERR "[%s] \n\tadd:%pF \n\tremove:%pF\n", __FUNCTION__, hw_pa_instance->add_session, hw_pa_instance->remove_session );
+    printk(KERN_ERR "[%s] add:%pF, remove:%pF\n", __FUNCTION__, hw_pa_instance->add_session, hw_pa_instance->remove_session );
     hw_pa_instance->enabled = 0;
+
     mb();
 
     write_lock_irqsave( &hw_pa_list_lock, hlock_flags);
@@ -174,9 +151,8 @@ static int avm_pa_multiplexer_add_session(struct avm_pa_session *avm_session){
             new_session.hw_pa_instance = hw_pa_instance;
             new_session.avm_session = avm_session;
             new_session.valid_session = 1;
-            mb();
 
-            // take_session_list_lock
+            // take_session_lock
             spin_lock_irqsave( &session_list_lock, slock_flags);
             if ( !multiplexer_session_array[ avm_session->session_handle ].valid_session ){
                 multiplexer_session_array[ avm_session->session_handle ] = new_session;
@@ -186,13 +162,11 @@ static int avm_pa_multiplexer_add_session(struct avm_pa_session *avm_session){
                 free_session = 1;
                 res = AVM_PA_TX_ERROR_SESSION;
             }
-            // release_session_list_lock
+            // release_session_lock
             spin_unlock_irqrestore( &session_list_lock, slock_flags);
 
-            if ( free_session ) {
+            if ( free_session )
                 hw_pa_instance->remove_session( avm_session );
-                printk(KERN_ERR "[%s] hw session already registered for session_id=%hu \n",  __func__ ,avm_session->session_handle );
-            }
         }
     }
 
@@ -201,46 +175,46 @@ static int avm_pa_multiplexer_add_session(struct avm_pa_session *avm_session){
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int avm_pa_multiplexer_remove_one_session( struct avm_pa_session *avm_session ){
+static int avm_pa_multiplexer_remove_session( struct avm_pa_session *avm_session ){
 	int status = AVM_PA_TX_ERROR_SESSION;
     unsigned long slock_flags;
     struct avm_pa_multiplexer_session session_to_remove;
 
     BUG_ON( avm_session->session_handle >= CONFIG_AVM_PA_MAX_SESSION);
 
-    // take_session_list_lock
+    // take_session_lock
 	spin_lock_irqsave( &session_list_lock, slock_flags);
     if ( ( avm_session == multiplexer_session_array[ avm_session->session_handle ].avm_session)
-            && multiplexer_session_array[ avm_session->session_handle ].valid_session
-            && multiplexer_session_array[ avm_session->session_handle ].hw_pa_instance->enabled ){
+            && multiplexer_session_array[ avm_session->session_handle ].valid_session ){
         session_to_remove = multiplexer_session_array[ avm_session->session_handle ];
-        multiplexer_session_array[ avm_session->session_handle ].valid_session = 0;
-        mb();
     } else {
         // no valid session found
-        // release_session_list_lock and return
+        // release_session_lock and return
 	    spin_unlock_irqrestore( &session_list_lock, slock_flags);
-        /* printk( KERN_ERR "[%s] %s session %hu of disabled PA will not be removed\n",
-                 __func__,
-                 multiplexer_session_array[ avm_session->session_handle ].valid_session?"valid":"invalid",
-                 avm_session->session_handle );
-        */
 	    return status;
     }
-    // release_session_list_lock
+    // release_session_lock
 	spin_unlock_irqrestore( &session_list_lock, slock_flags);
 
-	session_to_remove.hw_pa_instance->remove_session( avm_session );
+   	session_to_remove.hw_pa_instance->remove_session( avm_session );
 
-    // take_session_list_lock
+    // take_session_lock
 	spin_lock_irqsave( &session_list_lock, slock_flags);
-    memset( &multiplexer_session_array[ avm_session->session_handle ],0 ,sizeof(struct avm_pa_multiplexer_session) );
-    mb();
+    if ( ( avm_session == multiplexer_session_array[ avm_session->session_handle ].avm_session)
+            && multiplexer_session_array[ avm_session->session_handle ].valid_session ){
 
-    // release_session_list_lock
+        memset(&multiplexer_session_array[ avm_session->session_handle ],0 , sizeof(struct avm_pa_multiplexer_session) );
+    	status = AVM_PA_TX_OK;
+
+    } else {
+
+        printk(KERN_ERR "session has been removed already - double call for remove by avm_pa?!");
+        dump_stack();
+
+    }
+    // release_session_lock
 	spin_unlock_irqrestore( &session_list_lock, slock_flags);
 
-    status = AVM_PA_TX_OK;
 
     return status;
 }
@@ -250,48 +224,41 @@ static int avm_pa_multiplexer_remove_one_session( struct avm_pa_session *avm_ses
 \*------------------------------------------------------------------------------------------*/
 static void avm_pa_multiplexer_remove_all_sessions( struct avm_hardware_pa_instance *hw_pa_instance ){
     struct avm_pa_multiplexer_session session_to_remove;
-    unsigned int remove_count = 0;
-    unsigned int removed_count = 0;
     unsigned int i;
     unsigned long slock_flags;
 
     printk(KERN_ERR "[%s] \n", __FUNCTION__);
 
-    // take_session_list_lock
+    // take_session_lock
     spin_lock_irqsave( &session_list_lock, slock_flags);
     for (i = 0 ; i < CONFIG_AVM_PA_MAX_SESSION; i++){
         if( multiplexer_session_array[i].valid_session &&
                 ( multiplexer_session_array[i].hw_pa_instance == hw_pa_instance ) ){
 
-            session_to_remove = multiplexer_session_array[i];
-            multiplexer_session_array[i].valid_session = 0;
-            remove_count += 1;
-            mb();
-
-            // release_session_list_lock
+            session_to_remove =  multiplexer_session_array[i];
+            // release_session_lock
             spin_unlock_irqrestore( &session_list_lock, slock_flags);
 
-            if (session_to_remove.avm_session){
-                session_to_remove.hw_pa_instance->remove_session( session_to_remove.avm_session );
-                removed_count += 1;
-            }
+            session_to_remove.hw_pa_instance->remove_session( session_to_remove.avm_session );
+            printk(KERN_ERR "[%s] returned from  %pF\n", __FUNCTION__, session_to_remove.avm_session );
 
-            //take_session_list_lock
+            //take_session_lock
             spin_lock_irqsave( &session_list_lock, slock_flags);
             memset(&multiplexer_session_array[ i ],0 , sizeof(struct avm_pa_multiplexer_session) );
         }
     }
-    // release_session_list_lock
-    spin_unlock_irqrestore( &session_list_lock, slock_flags );
+    // release_session_lock
+    spin_unlock_irqrestore( &session_list_lock, slock_flags);
 
-    printk(KERN_ERR "[%s] removed %u / %d \n", __FUNCTION__,removed_count, remove_count);
+    printk(KERN_ERR "[%s] done\n", __FUNCTION__);
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
 static int proc_write_avm_pa_ifx_multiplexer(struct file *file __attribute__ ((unused)),
-		const char *buf, size_t count, loff_t *data __attribute__ ((unused))) {
+		const char *buf, unsigned long count __attribute__ ((unused)),
+		void *data __attribute__ ((unused))) {
 	int len;
 	int parse_res;
 	int pa_nr;
@@ -319,13 +286,10 @@ static int proc_write_avm_pa_ifx_multiplexer(struct file *file __attribute__ ((u
 
     read_lock_irqsave( &hw_pa_list_lock, hlock_flags);
     if ( (pa_nr >= 0) && (pa_nr < MAX_HW_PA_INSTANCES) && pa_instance_array[pa_nr] ) {
-        if (enable) {
+        if (enable)
             pa_instance_array[pa_nr]->enabled = 1;
-        }
-        else {
+        else
             pa_instance_array[pa_nr]->enabled = 0;
-            avm_pa_multiplexer_remove_all_sessions( pa_instance_array[pa_nr] );
-        }
     }
     mb();
     read_unlock_irqrestore( &hw_pa_list_lock, hlock_flags);
@@ -336,31 +300,33 @@ static int proc_write_avm_pa_ifx_multiplexer(struct file *file __attribute__ ((u
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-
-static int proc_read_avm_pa_ifx_multiplexer_show(struct seq_file *seq, void *data __attribute__((unused))){
+static int proc_read_avm_pa_ifx_multiplexer(char *page, char **start __attribute__ ((unused)),
+		off_t off __attribute__ ((unused)), int space __attribute__ ((unused)), int *eof,
+		void *data __attribute__ ((unused))) {
 
     int i;
+	int used = 0;
     unsigned long hlock_flags;
 
     read_lock_irqsave( &hw_pa_list_lock, hlock_flags);
     for (i = 0; i < MAX_HW_PA_INSTANCES; i++){
 		if ( pa_instance_array[i] ){
-            seq_printf(seq, "[%d] %s: {%s}\n", i, pa_instance_array[i]->name, (pa_instance_array[i]->enabled)?"enabled":"disabled" );
-            seq_printf(seq, "           add: %pF\n", pa_instance_array[i]->add_session );
-            seq_printf(seq, "           del: %pF\n", pa_instance_array[i]->remove_session );
-            seq_printf(seq, "\n");
+         	if (space > used)
+                used += sprintf(page + used, "[%d] %s: {%s}\n", i, pa_instance_array[i]->name, (pa_instance_array[i]->enabled)?"enabled":"disabled" );
+         	if (space > used)
+                used += sprintf(page + used, "           add: %pF\n", pa_instance_array[i]->add_session );
+         	if (space > used)
+                used += sprintf(page + used, "           del: %pF\n", pa_instance_array[i]->remove_session );
+         	if (space > used)
+                used += sprintf(page + used, "\n");
 		}
 	}
     read_unlock_irqrestore( &hw_pa_list_lock, hlock_flags);
-    ifx_ppa_show_virtual_devices(seq);
-	return 0;
-}
+	if (space > used)
+        used += ifx_ppa_show_virtual_devices(page + used, space - used);
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-static int proc_read_avm_pa_ifx_multiplexer_open(struct inode *inode __attribute__((unused)), struct file *file){
-    return single_open(file, proc_read_avm_pa_ifx_multiplexer_show, NULL);
+	*eof = 1;
+	return used;
 }
 
 

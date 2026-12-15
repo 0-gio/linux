@@ -66,6 +66,10 @@
 #include "ifxmips_deu_vr9.h"
 #endif
  
+static spinlock_t lock;
+#define CRTCL_SECT_INIT        spin_lock_init(&lock)
+#define CRTCL_SECT_START       spin_lock_irqsave(&lock, flag)
+#define CRTCL_SECT_END         spin_unlock_irqrestore(&lock, flag)
 
 /* Preprocessor declerations */
 #define ARC4_MIN_KEY_SIZE       1
@@ -225,6 +229,7 @@ static int arc4_set_key(struct crypto_tfm *tfm, const u8 *inkey,
         powerup_deu(ARC4_INIT);
                 
         // must program all bits at one go?!!!
+//#if 1
 #ifndef CONFIG_CRYPTO_DEV_DMA
         *IFX_ARC4_CON = ( (1<<31) | ((key_len - 1)<<27) | (1<<26) | (3<<16) );
         //NDC=1,ENDI=1,GO=0,KSAE=1,SM=0
@@ -461,6 +466,7 @@ int __init ifxdeu_init_arc4(void)
 
         arc4_chip_init ();
 
+        CRTCL_SECT_INIT;
 
         set_arc4_algo_status(ARC4_STATUS, CRYPTO_IDLE);
 

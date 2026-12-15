@@ -23,8 +23,6 @@
 #include "avmnet_module.h"
 #include "avmnet_config.h"
 
-#define GMAC_MAX_ETH_DEVS 6
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
@@ -97,6 +95,9 @@ do {                                                            \
         dma_cache_sync(NULL, (void *)d, s, DMA_FROM_DEVICE);    \
 } while (0)
 
+#define athr_gmac_ring_incr(_idx)                               \
+        if(unlikely(++(_idx) == r->ring_nelem)) (_idx) = 0;
+
 
 /*------------------------------------------------------------------------------------------*\
  * tx/rx stop start
@@ -150,7 +151,7 @@ switch(ac) {                               \
 #define ATHR_GMAC_INTR_MASK    (   ATHR_GMAC_INTR_RX            \
                                  | ATHR_GMAC_INTR_RX_BUS_ERROR  \
                                  | ATHR_GMAC_INTR_TX_BUS_ERROR  \
-                                 | ATHR_GMAC_INTR_RX_OVF \
+                                 /*--- | ATHR_GMAC_INTR_RX_OVF ---*/ \
                                  /*--- | ATHR_GMAC_INTR_TX_URN ---*/ \
                                  /*--- | ATHR_GMAC_INTR_TX ---*/ \
                                 )
@@ -214,17 +215,10 @@ typedef enum {
     ATHR_GMAC_RX_STATUS_OOM,
 }athr_gmac_rx_status_t;
 
-#if defined(CONFIG_CPU_BIG_ENDIAN)
-#define addr_to_words(addr, w1, w2)  {                                 \
-    w1 = (addr[5] << 24) | (addr[4] << 16) | (addr[3] << 8) | addr[2]; \
-    w2 = (addr[1] << 24) | (addr[0] << 16) | 0;                        \
-}
-#else
 #define addr_to_words(addr, w1, w2)  {                                 \
     w1 = (addr[0] << 24) | (addr[1] << 16) | (addr[2] << 8) | addr[3]; \
     w2 = (addr[4] << 24) | (addr[5] << 16) | 0;                        \
 }
-#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -234,7 +228,7 @@ typedef struct __attribute__ ((packed)) _athr_special_header {
     unsigned short type     : 4;
     unsigned short from_cpu : 1;
     unsigned short portnum  : 7;
-} athr_special_header_t ;
+} athr_special_header_t;
 typedef athr_special_header_t *p_athr_special_header_t;
 
 typedef union __attribute__ ((packed)) _athr_mac_packet_header {
@@ -245,7 +239,7 @@ typedef union __attribute__ ((packed)) _athr_mac_packet_header {
         unsigned short data;
     } s;
     unsigned char buff[2 * ETH_ALEN + sizeof(athr_special_header_t) + sizeof(unsigned short)];
-} athr_mac_packet_header_t ;
+} athr_mac_packet_header_t;
 
 /*------------------------------------------------------------------------------------------*\
  * h/w descriptor
@@ -294,7 +288,6 @@ typedef struct {
 struct athmac_context {
     avmnet_module_t         *this_module;
     unsigned int            BaseAddress;
-    unsigned int            BaseAddressMdio;
     unsigned int            reset;
     unsigned int            irq;
     unsigned int            mac_unit;
@@ -324,10 +317,9 @@ struct athmac_context {
 
     spinlock_t              spinlock;
     struct semaphore        lock;
-    avmnet_device_t         *devices_lookup[GMAC_MAX_ETH_DEVS];
 };
 
-#if 0
+#ifdef fklgjhkljglhkgjl
 extern atomic_t athr_rx_disable_count;
 
 static inline athr_gmac_intr_disable_recv(unsigned int BaseAddress) {
@@ -377,5 +369,7 @@ int athr_gmac_hard_start(struct sk_buff *skb, struct net_device *dev);
 void athr_gmac_tx_timeout(struct net_device *dev);
 void athr_gmac_setup_eth( struct net_device* dev);
 void athr_gmac_setup_eth_priv(avmnet_device_t *avm_device);
+
+void init_skb_store(void);
 
 #endif

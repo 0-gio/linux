@@ -1,6 +1,5 @@
 #include <asm/asm-offsets.h>
 #include <asm/page.h>
-#include <asm/thread_info.h>
 #include <asm-generic/vmlinux.lds.h>
 
 #undef mips
@@ -69,13 +68,6 @@ SECTIONS
 		__stop___dbe_table = .;
 	}
 
-	/* Bug table for data bus errors */
-	__bug_debug_table : {
-		__start___bug_debug_table = .;
-		*(__bug_debug_table )
-		__stop___bug_debug_table = .;
-	}
-
 	NOTES :text :note
 	.dummy : { *(.dummy) } :text
 
@@ -86,15 +78,11 @@ SECTIONS
 	.data : {	/* Data */
 		. = . + DATAOFFSET;		/* for CONFIG_MAPPED_KERNEL */
 
-		INIT_TASK_DATA(THREAD_SIZE)
+		INIT_TASK_DATA(PAGE_SIZE)
 		NOSAVE_DATA
 		CACHELINE_ALIGNED_DATA(1 << CONFIG_MIPS_L1_CACHE_SHIFT)
 		DATA_DATA
 		CONSTRUCTORS
-	    . = ALIGN(4 * 1024);		
-        __avm_kernel_config_start = .;
-        . += 4 * 1024;
-        __avm_kernel_config_end = .;
 	}
 	_gp = . + 0x8000;
 	.lit8 : {

@@ -119,7 +119,9 @@ struct cgu_clock_rates {
 #if defined(__KERNEL__)
     extern u32 cgu_get_cpu_clock(void);
     extern u32 cgu_get_io_region_clock(void);
+#if defined(CONFIG_VR9) || defined(CONFIG_HN1)
     extern u32 ifx_get_ddr_hz(void);
+#endif
 #if defined(CONFIG_DANUBE) || defined(CONFIG_VR9) || defined(CONFIG_AR10) || defined(CONFIG_HN1)
     extern u32 cgu_get_mips_clock(int);
     extern u32 cgu_get_fpi_bus_clock (int);
@@ -133,7 +135,6 @@ struct cgu_clock_rates {
     extern u32 cgu_get_ethernet_clock(void);
     extern u32 cgu_get_usb_clock(void);
     extern u32 cgu_get_clockout(int);
-    extern u32 cgu_set_clockout(int, u32);
 #endif  //  defined(__KERNEL__)
 
 #endif  //  IFX_CLK_H

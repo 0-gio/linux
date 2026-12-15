@@ -2263,7 +2263,7 @@ int ip_mc_sf_allow(struct sock *sk, __be32 loc_addr, __be32 rmt_addr, int dif)
 	int i;
 
 	if (!ipv4_is_multicast(loc_addr))
-		return sock_flag(sk, SOCK_BROADCAST) ? 1 : 0;
+		return 1;
 
 	for (pmc=inet->mc_list; pmc; pmc=pmc->next) {
 		if (pmc->multi.imr_multiaddr.s_addr == loc_addr &&

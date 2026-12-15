@@ -157,11 +157,11 @@
 
 struct atm_trafprm {
 	unsigned char	traffic_class;	/* traffic class (ATM_UBR, ...) */
-	unsigned int		max_pcr;	/* maximum PCR in cells per second */
-	unsigned int		pcr;		/* desired PCR in cells per second */
-	unsigned int		min_pcr;	/* minimum PCR in cells per second */
-	unsigned int		max_cdv;	/* maximum CDV in microseconds */
-	unsigned int		max_sdu;	/* maximum SDU in bytes */
+	int		max_pcr;	/* maximum PCR in cells per second */
+	int		pcr;		/* desired PCR in cells per second */
+	int		min_pcr;	/* minimum PCR in cells per second */
+	int		max_cdv;	/* maximum CDV in microseconds */
+	int		max_sdu;	/* maximum SDU in bytes */
 
     /* extra params for ABR */
     unsigned int icr;           /* Initial Cell Rate (24-bit) */

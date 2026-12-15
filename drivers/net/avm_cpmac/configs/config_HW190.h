@@ -11,8 +11,6 @@
 #include <atheros.h>
 
 extern avmnet_module_t HW190_gmac1;
-extern avmnet_module_t HW190_ath_switch, HW190_module_plc, HW190_module_plc_phy;
-extern avmnet_module_t HW190_module_eth1, HW190_module_eth2;
 
 avmnet_device_t avmnet_hw190_avm_device_0 ____cacheline_aligned =
 {
@@ -28,7 +26,7 @@ avmnet_device_t avmnet_hw190_avm_device_0 ____cacheline_aligned =
                           .ndo_start_xmit       = athr_gmac_hard_start
                         },
    .mac_module        = &HW190_gmac1,
-   .vlanID            = 1, // GMAC1, SW MAC 1
+   .vlanID            = 1,
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
@@ -48,7 +46,7 @@ avmnet_device_t avmnet_hw190_avm_device_1 ____cacheline_aligned =
                           .ndo_start_xmit       = athr_gmac_hard_start
                         },
    .mac_module        = &HW190_gmac1,
-   .vlanID            = 2, // GMAC1, SW MAC 2
+   .vlanID            = 2,
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
@@ -68,7 +66,7 @@ avmnet_device_t avmnet_hw190_avm_device_2 ____cacheline_aligned =
                           .ndo_start_xmit       = athr_gmac_hard_start
                         },
    .mac_module        = &HW190_gmac1,
-   .vlanID            = 3, // GMAC1, SW MAC 3
+   .vlanID            = 3,
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
@@ -100,6 +98,10 @@ avmnet_module_t avmnet_HW190 ____cacheline_aligned =
     .children       = { &HW190_gmac1 }
 };
 
+extern avmnet_module_t HW190_ath_switch, HW190_module_plc, HW190_module_plc_phy, HW190_module_eth1, HW190_module_eth2;
+
+avmnet_device_t *hw190_mac1_net_devices[] = { &avmnet_hw190_avm_device_0, &avmnet_hw190_avm_device_1, &avmnet_hw190_avm_device_2 };
+
 avmnet_module_t HW190_gmac1 ____cacheline_aligned =
 {
     .name           = "gmac1",
@@ -127,6 +129,8 @@ avmnet_module_t HW190_gmac1 ____cacheline_aligned =
     .parent         = &avmnet_HW190,
     .num_children   = 1,
     .children       = { &HW190_ath_switch },
+    .num_net_devices = 3,
+    .net_devices    = &hw190_mac1_net_devices[0]
 };
 
 avmnet_module_t HW190_ath_switch ____cacheline_aligned =

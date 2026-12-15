@@ -1,9 +1,8 @@
-#if !defined(__AVM_NET_SWI_IFX_COMMON_H)
-#define __AVM_NET_SWI_IFX_COMMON_H
+#if !defined(__AVM_NET_SWI_IFX_COMMON_)
+#define __AVM_NET_SWI_IFX_COMMON_
 
 #include <avmnet_module.h>
 #include <linux/list.h>
-#include <linux/atmdev.h>
 #include <linux/workqueue.h>
 #include <common_routines.h>
 
@@ -12,13 +11,13 @@
 #define SWI_DISABLE_PCE_PPA    ( 1 << 2 )
 
 #if defined(CONFIG_VR9)
-#include "../7port/swi_7port.h"
-#include "../7port/swi_7port_reg.h"
+#include "../vr9/swi_vr9.h"
+#include "../vr9/swi_reg.h"
 #endif
 
 #if defined(CONFIG_AR10)
-#include "../7port/swi_7port.h"
-#include "../7port/swi_7port_reg.h"
+#include "../vr9/swi_vr9.h"
+#include "../vr9/swi_reg.h"
 #endif
 
 #if defined(CONFIG_AR9)
@@ -35,31 +34,30 @@
 
 #define AVM_SETUP_MAC							1
 
-#define INIT_HW                                 1
+#define ENABLE_DEBUG                            1
 
-#if defined(CONFIG_AVMNET_DEBUG) 
-#define DEBUG_DUMP_INIT                         0
+#define DEBUG_DUMP_INIT                         1
+
 #define DEBUG_DUMP_SKB                          1
+
 #define DEBUG_DUMP_FLAG_HEADER                  1
+
 #define DEBUG_DUMP_PMAC_HEADER                  1
+
+#define INIT_HW		                            1
+
 #define ENABLE_ASSERT                           1
-#define DEBUG_PP32_PROC                         1
-#else
-#define DEBUG_DUMP_INIT                         0
-#define DEBUG_DUMP_SKB                          0
-#define DEBUG_DUMP_FLAG_HEADER                  0
-#define DEBUG_DUMP_PMAC_HEADER                  0
-#define ENABLE_ASSERT                           0
-#define DEBUG_PP32_PROC                         0
-#endif
+
+#define DEBUG_PP32_PROC 						1
+
 /*
  *  Debug Framework
  */
-#if defined(CONFIG_AVMNET_DEBUG) 
-  #define AVMNET_DEBUG_PRINT                    1
+#if defined(ENABLE_DEBUG) && ENABLE_DEBUG
+  #define ENABLE_DEBUG_PRINT                    1
   #define DISABLE_INLINE                        1
 #else
-  #define AVMNET_DEBUG_PRINT                    0
+  #define ENABLE_DEBUG_PRINT                    0
   #define DISABLE_INLINE                        0
 #endif
 
@@ -67,7 +65,7 @@
     || (defined(DEBUG_DUMP_FLAG_HEADER) && DEBUG_DUMP_FLAG_HEADER)  \
     || (defined(DEBUG_DUMP_PMAC_HEADER) && DEBUG_DUMP_PMAC_HEADER)  \
     || (defined(DEBUG_DUMP_INIT) && DEBUG_DUMP_INIT)                \
-    || (defined(AVMNET_DEBUG_PRINT) && AVMNET_DEBUG_PRINT)          \
+    || (defined(ENABLE_DEBUG_PRINT) && ENABLE_DEBUG_PRINT)          \
     || (defined(ENABLE_ASSERT) && ENABLE_ASSERT)
   #define ENABLE_DBG_PROC                       1
 
@@ -81,7 +79,7 @@
 #define err(format, arg...)                     printk(KERN_ERR __FILE__ ":%d:%s: " format "\n", __LINE__, __FUNCTION__, ##arg);
 #endif
 
-#if defined(AVMNET_DEBUG_PRINT) && AVMNET_DEBUG_PRINT
+#if defined(ENABLE_DEBUG_PRINT) && ENABLE_DEBUG_PRINT
 #undef  dbg_dma
 #define dbg_dma(format, arg...)                 do { if ( unlikely(g_dbg_datapath & DBG_ENABLE_MASK_DEBUG_DMA) ) printk(KERN_ERR __FILE__ ":%d:%s: " format "\n", __LINE__, __FUNCTION__, ##arg); } while ( 0 )
 #else
@@ -99,7 +97,7 @@
   #endif
 #endif
 
-#if defined(AVMNET_DEBUG_PRINT) && AVMNET_DEBUG_PRINT
+#if defined(ENABLE_DEBUG_PRINT) && ENABLE_DEBUG_PRINT
   #undef  dbg
   #undef  dbg_trace_ppa_data
   #define dbg(format, arg...)                   do { if ( unlikely(g_dbg_datapath & DBG_ENABLE_MASK_DEBUG_PRINT) ) printk(KERN_WARNING __FILE__ ":%d:%s: " format "\n", __LINE__, __FUNCTION__, ##arg); } while ( 0 )
@@ -180,7 +178,7 @@ extern int ifx_ppa_alloc_virtual_tx_device( avm_pid_handle pid_handle );
 extern int ifx_ppa_free_virtual_rx_device( avm_pid_handle pid_handle );
 extern int ifx_ppa_free_virtual_tx_device( avm_pid_handle pid_handle );
 
-extern void ifx_ppa_show_virtual_devices(struct seq_file *seq);
+int ifx_ppa_show_virtual_devices(char *buff, unsigned int buff_len);
 
 extern int (*ppa_pushthrough_hook)(uint32_t, struct sk_buff*, int32_t , uint32_t);
 /*------------------------------------------------------------------------------------------*\
@@ -206,11 +204,10 @@ extern char common_proc_read_buff[COMMON_BUFF_LEN];
 extern struct proc_dir_entry *g_eth_proc_dir;
 
 extern int g_dbg_datapath;
-extern volatile int g_datapath_mod_count;
+extern int g_datapath_mod_count;
 extern int avm_wan_mode;
 
 extern int in_avm_ata_mode(void);
-extern int check_if_avmnet_enables_ppa(void);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
@@ -224,7 +221,7 @@ extern int check_if_avmnet_enables_ppa(void);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-int avm_dev_to_mac_nr(avmnet_device_t *avm_dev);
+inline int avm_dev_to_mac_nr(avmnet_device_t *avm_dev);
 avmnet_device_t *mac_nr_to_avm_dev(int mac_nr);
 
 /*------------------------------------------------------------------------------------------*\
@@ -243,7 +240,7 @@ static inline int if_id_to_mac_nr( int if_id ) {
     int mac_nr;
     avmnet_device_t *avm_dev = NULL;
 
-    if (unlikely( if_id >= (int) NUM_ENTITY( g_eth_net_dev ) )) {
+    if ( if_id >= (int) NUM_ENTITY( g_eth_net_dev ) ) {
         err("if_id_to_mac_nr invalid if_id=%d\n", if_id);
         return 0;
     }
@@ -341,7 +338,7 @@ static inline int ifx_get_token(char **p1, char **p2, int *len, int *colon) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static inline unsigned int ifx_get_number(char **p, int *len, int is_hex) {
+static inline int ifx_get_number(char **p, int *len, int is_hex) {
 	int ret = 0;
 	int n = 0;
 
@@ -376,5 +373,8 @@ static inline unsigned int ifx_get_number(char **p, int *len, int is_hex) {
 
 	return ret;
 }
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 
 #endif

@@ -25,7 +25,7 @@
 #include "phy_wasp.h"
 
 static avmnet_module_t *wasp_module;
-volatile unsigned int wasp_in_reset;
+unsigned int wasp_in_reset;
 
 void do_wasp_heartbeat(struct work_struct *work);
 void cpmac_magpie_reset(enum avm_cpmac_magpie_reset value);
@@ -123,12 +123,7 @@ int avmnet_phy_wasp_setup(avmnet_module_t *this)
 
     avmnet_cfg_register_module(this);
 
-    /* WASP might not expect MDIO queries in normal operation. Therefore they
-     * might be harmful. Additionally, the results of a register dump are
-     * meaningless at the moment, because the contain only the last data from
-     * the pre boot phase.
-     * => Do no register dump for the moment. */
-    /*--- avmnet_cfg_add_seq_procentry(this, "mdio_regs", &phy_reg_fops); // cannot be done before avmnet_cfg_register_module ---*/
+    avmnet_cfg_add_seq_procentry(this, "mdio_regs", &phy_reg_fops); // cannot be done before avmnet_cfg_register_module
 
     ctx = (struct avmnet_phy_wasp_context *) this->priv;
     ctx->heartbeat.this = this;
@@ -252,13 +247,13 @@ int avmnet_phy_wasp_poll(avmnet_module_t *this)
 
     // wasp not in reset anymore
     // TODO: Query real state (waiting for firmware, booted, ready, etc.)
-//    if(!wasp_in_reset){
+    if(!wasp_in_reset){
         status.Details.link = 1;
         status.Details.speed = 2; // GBit
         status.Details.fullduplex = 1;
         status.Details.powerup = 1;
         status.Details.flowcontrol = 3; // RXTX
-//    }
+    }
 
     AVMNET_DEBUG("{%s} power%s, %slink, Speed %d, %sduplex\n", __FUNCTION__, status.Details.powerup ? "up":"down", status.Details.link ? "":"no", status.Details.speed, status.Details.fullduplex ? "full":"half");
 

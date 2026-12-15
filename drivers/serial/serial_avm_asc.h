@@ -229,8 +229,8 @@ typedef struct {        /* ifx_asc_reg_t */
     volatile unsigned long  asc_dmacon;                         /*0x00EC*/
     volatile unsigned long  asc_rsvd8[1];   /* for mapping */   /*0x00F0*/
     volatile unsigned long  asc_irnen;                          /*0x00F4*/
-    volatile unsigned long  asc_irncr;                          /*0x00F8*/
-    volatile unsigned long  asc_irnicr;                         /*0x00FC*/
+    volatile unsigned long  asc_irnicr;                         /*0x00F8*/
+    volatile unsigned long  asc_irncr;                          /*0x00FC*/
 } ifx_asc_reg_t;
 
 typedef struct ifx_asc_port_priv {               /* ifx_asc_port_priv_t */

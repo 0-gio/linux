@@ -325,8 +325,6 @@ static inline map_word map_word_load(struct map_info *map, const void *ptr)
 #endif
 	else if (map_bankwidth_is_large(map))
 		memcpy(r.x, ptr, map->bankwidth);
-    else
-        r.x[0] = 0;
 
 	return r;
 }
@@ -390,8 +388,6 @@ static inline map_word inline_map_read(struct map_info *map, unsigned long ofs)
 #endif
 	else if (map_bankwidth_is_large(map))
 		memcpy_fromio(r.x, map->virt+ofs, map->bankwidth);
-    else
-        r.x[0] = 0;
 
 	return r;
 }

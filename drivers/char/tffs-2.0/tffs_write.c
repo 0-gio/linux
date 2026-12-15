@@ -61,9 +61,6 @@ ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_len
         local_write_buffer = (char *)write_buffer;
     } else {
         local_write_buffer = vmalloc(write_length);
-        if (local_write_buffer == NULL) {
-            return (unsigned int)-ENOMEM;
-        }
         if(copy_from_user(local_write_buffer, write_buffer, write_length)) {
             vfree(local_write_buffer);
             return (unsigned int)-EFAULT;

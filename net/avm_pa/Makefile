@@ -4,6 +4,4 @@
 
 # KBUILD_CFLAGS	+= -ggdb -fno-function-sections
 
-obj-y += avm_pa.o 
-
-obj-m += avm_pa_fusiv.o
+obj-y += avm_pa.o

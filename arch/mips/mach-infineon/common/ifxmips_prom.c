@@ -427,7 +427,10 @@ void __init prom_init(void)
 	register_smp_ops(&vsmp_smp_ops);
 #endif
 #ifdef CONFIG_MIPS_MT_SMTC
-    register_smp_ops(&smtc_smp_ops);
+    {
+        extern struct plat_smp_ops ifx_smtc_smp_ops;
+        register_smp_ops(&ifx_smtc_smp_ops);
+    }
 #endif
 #ifdef DEBUG_PROM
     prom_printf("[%s %s %d]: finished\n", __FILE__, __func__, __LINE__);
@@ -563,9 +566,6 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
                         case DOCSIS:
                             DBG_WLAN_DECT("DOCSIS\n");
                             break;
-                        case DSL:
-                            DBG_WLAN_DECT("DSL\n");
-                            break;
                         case ZERTIFIKATE:
                             DBG_WLAN_DECT("ZERTIFIKATE\n");
                             break;
@@ -668,10 +668,6 @@ int test_wlan_dect_config(char *buffer, size_t *bufferlen) {
                             strcat(buffer, "DOCSIS\n");
                             tmp = strlen("DOCSIS\n");
                             break;
-                        case DSL:
-                            strcat(buffer, "DSL\n");
-                            tmp = strlen("DSL\n");
-                            break;
                         case ZERTIFIKATE:
                             strcat(buffer, "ZERTIFIKATE\n");
                             tmp = strlen("ZERTIFIKATE\n");
@@ -715,7 +711,7 @@ int test_wlan_dect_config(char *buffer, size_t *bufferlen) {
 int copy_wlan_dect_config2user(char *buffer, size_t bufferlen) {
 
     struct wlan_dect_config config;
-    char *ConfigStrings[7] = { "WLAN", "DECT", "WLAN2", "ZERTIFIKATE", "DOCSIS", "DSL" , "UNKNOWN"};
+    char *ConfigStrings[5] = { "WLAN", "DECT", "WLAN2", "ZERTIFIKATE", "DOCSIS" };
     enum wlan_dect_type Type;
     char *p, *vbuffer, *map_buffer;
     struct file *fp;

@@ -110,21 +110,6 @@ static inline void ifx_xbar_fpi_burst_disable(void)
     IFX_REG_W32(reg, IFX_XBAR_ALWAYS_LAST);
 }
 
-#define NVEC_INSTALLED	    0x45601CBA
-#define BOOT_NVEC_INSTALL   0xBF2001D8
-#define BOOT_NVEC           0xBF2001C4
-extern void nmi_handler(void);
-void __init setup_nmi(void) {
-
-     volatile ulong *base;
-     base = (ulong *)((ulong)BOOT_NVEC_INSTALL);
-     *base = (ulong)NVEC_INSTALLED;
-
-     base = (ulong *)((ulong)BOOT_NVEC);
-     *base = (ulong)nmi_handler;
-
-}
-
 /*
  *  Chip Specific Variable/Function
  */
@@ -144,14 +129,27 @@ void __init ifx_chip_setup(void)
 	ifx_bsp_basic_mps_decrypt = (const void (*)(unsigned int, int))0xbfc01918;
     else 
 	ifx_bsp_basic_mps_decrypt = (const void (*)(unsigned int, int))0xbfc012c0;
-
-    setup_nmi();
 }
 
 
+
+#define IFX_RCU_RESET_STATUS                  ((volatile u32*)(0xBF203014))
 unsigned int avm_reset_status(void) {
-    extern unsigned int ifx_reboot_status;
-    return ifx_reboot_status;
+
+    u32 reg;
+
+    reg = IFX_REG_R32(IFX_RCU_RESET_STATUS);
+
+    switch ((reg >> 24) & (0xA8)) {
+        case 0x08:          /*--- POR Reset ---*/
+            return 0;
+        case 0x20:          /*--- Software Reset ---*/
+            return 1;
+        case 0x80:          /*--- watchdog Reset ---*/
+            return 2;
+        default:
+            return (reg >> 24) & 0xF;
+    }
 }
 
 EXPORT_SYMBOL(avm_reset_status);

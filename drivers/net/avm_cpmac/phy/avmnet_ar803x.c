@@ -28,7 +28,6 @@
 #include "avmnet_debug.h"
 #include "avmnet_config.h"
 #include "avmnet_module.h"
-#include "avmnet_common.h"
 #include "avmnet_ar803x.h"
 #include "athrs_phy_ctrl.h"
 #include "mdio_reg.h"
@@ -36,13 +35,12 @@
 #undef INFINEON_CPU
 #if defined(CONFIG_VR9) || defined(CONFIG_AR9) || defined(CONFIG_AR10)
 #define INFINEON_CPU
-#define GPIO_REGISTER_BROKEN
 #include <ifx_gpio.h>
 #include <ifx_types.h>
 #endif
 
 #if defined(CONFIG_MACH_ATHEROS)
-#include <asm/mach_avm.h>
+#include <asm/mach-atheros/atheros_gpio.h>
 #endif
 
 #define MODULE_NAME "AVMNET_AR8035"
@@ -50,19 +48,6 @@
 #define AR803x_PHY_ID1 0x004D
 #define AR803x_PHY_ID2 0xD072
 #define AR8326_PHY_ID2 0xD042
-
-
-#define SUSPEND_PARENT(this) do{ \
-                                 if(this->parent->suspend){ \
-                                     this->parent->suspend(this->parent, this); \
-                                 } \
-                             }while(0);
-
-#define RESUME_PARENT(this) do{ \
-                                if(this->parent->resume){ \
-                                    this->parent->resume(this->parent, this); \
-                                } \
-                            }while(0);
 
 #if defined(CONFIG_MACH_ATHEROS)
 static struct resource ar803x_gpio ={.name = "ar803x_reset",
@@ -202,7 +187,9 @@ static avmnet_linkstatus_t check_linkfail(avmnet_module_t *this,
             /*
              * ask parent to resume sending us frames
              */
-            RESUME_PARENT(this);
+            if(this->parent->resume){
+                this->parent->resume(this->parent, this);
+            }
         }
 
 
@@ -315,8 +302,10 @@ static avmnet_linkstatus_t check_linkfail(avmnet_module_t *this,
         /*
          * if we are going to reset the phy, ask parent to stop sending us frames
          */
-        if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_RST_ON_LINKFAIL){
-            SUSPEND_PARENT(this);
+        if((this->initdata.phy.flags & AVMNET_CONFIG_FLAG_RST_ON_LINKFAIL)
+           && this->parent->suspend)
+        {
+            this->parent->suspend(this->parent, this);
         }
 
         if(phy->thrash_count == 0){
@@ -364,14 +353,14 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
 
     status.Status = 0;
 
-    if(phy->powerdown){
-        return status;
-    }
-
     if(down_interruptible(&(phy->mutex))){
         return status;
     }
 
+    if(phy->powerdown){
+        up(&(phy->mutex));
+        return status;
+    }
 
     phyControl = MDIO_READ(MDIO_CONTROL);
     phyStatus = MDIO_READ(MDIO_STATUS);
@@ -399,18 +388,6 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
             }else{
                 status.Details.mdix = AVMNET_LINKSTATUS_MDI_MDI;
             }
-
-            if(phyHwStatus & PHY_SPEC_STATUS_RXPAUSE_EN){
-                status.Details.flowcontrol |= AVMNET_LINKSTATUS_FC_RX;
-            }
-
-            if( (phyHwStatus & PHY_SPEC_STATUS_TXPAUSE_EN ) && ( phy->config.pause_setup != avmnet_pause_rx) ){
-
-                // TX pause: there is no way to advertise RX-Only, so we advertise
-                // symetric and asymetric RX, and disable TX pause frames here
-                status.Details.flowcontrol |= AVMNET_LINKSTATUS_FC_TX;
-            }
-
         }
 
     }
@@ -486,9 +463,11 @@ static int setup_interrupt(avmnet_module_t *this, unsigned int on_off)
         }
 
         phy->irq_on = on_off;
-    }
 
-    return 0;
+        return 0;
+    }else{
+        return 1;
+    }
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -540,6 +519,8 @@ int avmnet_ar803x_setup(avmnet_module_t *this)
     }else{
         phy->config.supported = ( ADVERTISED_TP
                                 | ADVERTISED_Autoneg
+                                | ADVERTISED_Pause
+                                | ADVERTISED_Asym_Pause
                                 | ADVERTISED_10baseT_Half
                                 | ADVERTISED_10baseT_Full
                                 | ADVERTISED_100baseT_Half
@@ -550,34 +531,6 @@ int avmnet_ar803x_setup(avmnet_module_t *this)
         }
 
     }
-
-    // setup default ethtool flocwcontrol, based on pyh initdata
-    if ( this->initdata.phy.flags & AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX ){
-        if ( this->initdata.phy.flags & AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX ){
-            phy->config.pause_setup = avmnet_pause_rx_tx;
-        }
-        else {
-            // most reasonable default config for ethernet switches:
-            // receive pause frames, but not to send pause frames
-            phy->config.pause_setup = avmnet_pause_rx;
-        }
-    }
-    else if ( this->initdata.phy.flags & AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX ){
-        phy->config.pause_setup = avmnet_pause_tx;
-    }
-    else {
-        phy->config.pause_setup = avmnet_pause_none;
-    }
-
-    // what kind of flow control is supported by the MAC, we are attached to?
-    phy->config.supported |= calc_advertise_pause_param(
-            (this->parent->initdata.mac.flags &  AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM),
-            (this->parent->initdata.mac.flags &  AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM),
-            phy->config.pause_setup );
-
-    AVMNET_INFO("[%s] default pause config is %d, asym_pause_adv=%d, sym_pause_adv=%d.\n", __func__,phy->config.pause_setup,
-            (phy->config.supported  &  ADVERTISED_Asym_Pause),
-            (phy->config.supported  &  ADVERTISED_Pause));
 
     if(phy->config.supported & ADVERTISED_Autoneg){
         phy->config.autoneg = AUTONEG_ENABLE;
@@ -768,11 +721,8 @@ static int setup_phy(avmnet_module_t *this)
 int avmnet_ar803x_init(avmnet_module_t *this)
 {
     struct athphy_context *phy;
-    int i, result;
-#if defined(INFINEON_CPU)
     static enum _avm_hw_param pin_param = avm_hw_param_no_param;
-    int irq_pin;
-#endif
+    int i, result, irq_pin;
 
     AVMNET_TRC("{%s} Init on module %s called.\n", __func__, this->name);
 
@@ -810,27 +760,23 @@ int avmnet_ar803x_init(avmnet_module_t *this)
         }
 
 #elif defined(INFINEON_CPU)
-
-#if defined(GPIO_REGISTER_BROKEN)
-        result = ifx_gpio_pin_reserve(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
-        if(result != IFX_SUCCESS)
-#else // defined(GPIO_REGISTER_BROKEN)
-        if(ifx_gpio_register(IFX_GPIO_MODULE_EXTPHY_RESET) != IFX_SUCCESS)
-#endif // defined(GPIO_REGISTER_BROKEN)
-        {
+#if 0
+        if(ifx_gpio_register(IFX_GPIO_MODULE_EXTPHY_RESET) != IFX_SUCCESS){
+            AVMNET_ERR("[%s] IFX_GPIO_MODULE_EXTPHY_RESET already registered\n", __func__);
+        }
+#endif
+        if(ifx_gpio_pin_reserve(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET)){
             AVMNET_ERR("[%s] ERROR request resource gpio %d\n", __FUNCTION__, phy->reset);
             kfree(phy);
             return -EIO;
         }
 
-#if defined(GPIO_REGISTER_BROKEN)
         ifx_gpio_dir_out_set(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
         ifx_gpio_altsel0_clear(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
         ifx_gpio_altsel1_clear(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
         ifx_gpio_open_drain_set(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
         ifx_gpio_pudsel_set(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
         ifx_gpio_puden_set(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
-#endif // defined(GPIO_REGISTER_BROKEN)
 
         if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_IRQ){
             result = avm_get_hw_config(AVM_HW_CONFIG_VERSION,
@@ -843,25 +789,21 @@ int avmnet_ar803x_init(avmnet_module_t *this)
                 return -EIO;
             }
 
-#if defined(GPIO_REGISTER_BROKEN)
+#if 0
+            if(ifx_gpio_register(IFX_GPIO_MODULE_EXTPHY_INT) != IFX_SUCCESS){
+                AVMNET_ERR("[%s] IFX_GPIO_MODULE_EXTPHY_INT already registered\n", __func__);
+            }
+#endif
             result = ifx_gpio_pin_reserve(irq_pin, IFX_GPIO_MODULE_EXTPHY_INT);
-            if(result != IFX_SUCCESS){
+            if(result != 0){
                 AVMNET_DEBUG("[%s]: GPIO EXTPHY_INT already registered, assuming it is configured by other PHY\n", __func__);
             }else{
                 ifx_gpio_dir_in_set(irq_pin, IFX_GPIO_MODULE_EXTPHY_INT);
                 ifx_gpio_altsel0_clear(irq_pin, IFX_GPIO_MODULE_EXTPHY_INT);
                 ifx_gpio_altsel1_set(irq_pin, IFX_GPIO_MODULE_EXTPHY_INT);
             }
-#else // defined(GPIO_REGISTER_BROKEN)
-            if(ifx_gpio_register(IFX_GPIO_MODULE_EXTPHY_INT) != IFX_SUCCESS){
-                AVMNET_ERR("[%s] ERROR registering IFX_GPIO_MODULE_EXTPHY_INT\n", __FUNCTION__);
-                kfree(phy);
-                return -EIO;
-            }
-#endif // defined(GPIO_REGISTER_BROKEN)
         }
-
-#endif // defined(INFINEON_CPU)
+#endif
         reset_phy(this, rst_on);
     }
 
@@ -970,22 +912,9 @@ int avmnet_ar803x_powerup(avmnet_module_t *this)
 
     phy->powerdown = 0;
 
-    result = 0;
-    /*
-     * On broken PHYs, do a full reset on power-up. Otherwise just restore its
-     * configuration
-     */
-    if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_RST_ON_LINKFAIL){
-        SUSPEND_PARENT(this);
+    set_config(this);
 
-        result = setup_phy(this);
-
-        RESUME_PARENT(this);
-    } else {
-        result = set_config(this);
-        phy->state = LINK_DOWN;
-    }
-
+    phy->state = LINK_FAILED;
 
     up(&(phy->mutex));
 
@@ -996,8 +925,9 @@ int avmnet_ar803x_powerup(avmnet_module_t *this)
         }
     }
 
-    return result;
+    return 0;
 }
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_ar803x_ethtool_get_settings(avmnet_module_t *this, struct ethtool_cmd *cmd)
@@ -1228,11 +1158,11 @@ void avmnet_ar803x_ethtool_get_pauseparam(avmnet_module_t *this,
         param->autoneg = AUTONEG_DISABLE;
     }
 
-    if(status.Details.flowcontrol & AVMNET_LINKSTATUS_FC_RX){
+    if(status.Details.flowcontrol & 0x1){
         param->rx_pause = 1;
     }
 
-    if(status.Details.flowcontrol & AVMNET_LINKSTATUS_FC_TX){
+    if(status.Details.flowcontrol & 0x2){
         param->tx_pause = 1;
     }
 }
@@ -1244,7 +1174,6 @@ int avmnet_ar803x_ethtool_set_pauseparam(avmnet_module_t *this,
 {
     struct athphy_context *phy = (struct athphy_context *) this->priv;
     u32 new_adv;
-    enum avmnet_pause_setup orig_pause_setup;
 
     if(!param->autoneg && (param->rx_pause || param->tx_pause)){
         AVMNET_ERR("[%s] ethtool request to force set flow control parameters, but can only be auto-negotiated\n", __func__);
@@ -1253,46 +1182,36 @@ int avmnet_ar803x_ethtool_set_pauseparam(avmnet_module_t *this,
 
     down(&(phy->mutex));
 
-    orig_pause_setup = phy->config.pause_setup;
     new_adv = phy->config.advertise;
     new_adv &= ~(ADVERTISED_Asym_Pause | ADVERTISED_Pause);
     if(param->autoneg){
 
-        phy->config.pause_setup = avmnet_pause_none;
-
-        // does our MAC support ASYM_PAUSE?
-        if (this->parent->initdata.mac.flags & AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM){
-
-            if(!param->rx_pause && param->tx_pause){
-                phy->config.pause_setup = avmnet_pause_tx;
+        if(param->tx_pause && !param->rx_pause){
+            // only send pause frames, don't receive
+            if(phy->config.supported & ADVERTISED_Asym_Pause){
+                new_adv |= ADVERTISED_Asym_Pause;
+            }else{
+                AVMNET_ERR("[%s] Phy %s: Asym_Pause not supported\n", __func__, this->name);
+                up(&(phy->mutex));
+                return -EINVAL;
             }
-
-            if(param->rx_pause && !param->tx_pause){
-                phy->config.pause_setup = avmnet_pause_rx;
+        }else if(param->rx_pause){
+            // accept pause frames and send them if negotiated with partner
+            if((phy->config.supported & (ADVERTISED_Asym_Pause | ADVERTISED_Pause))
+                    == (ADVERTISED_Asym_Pause | ADVERTISED_Pause))
+            {
+                new_adv |= (ADVERTISED_Asym_Pause | ADVERTISED_Pause);
+            }else{
+                AVMNET_ERR("[%s] Phy %s: Pause not supported\n", __func__, this->name);
+                up(&(phy->mutex));
+                return -EINVAL;
             }
         }
 
-        // does our MAC support any PAUSE?
-        if (this->parent->initdata.mac.flags & (AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM | AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM)){
-
-            if(param->rx_pause && param->tx_pause){
-                phy->config.pause_setup = avmnet_pause_rx_tx;
-            }
+        if(phy->config.advertise != new_adv){
+            phy->config.advertise = new_adv;
+            set_config(this);
         }
-
-        // calculate our current advertisement
-        new_adv |= calc_advertise_pause_param(
-            (this->parent->initdata.mac.flags &  AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM),
-            (this->parent->initdata.mac.flags &  AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM),
-            phy->config.pause_setup );
-
-        if((phy->config.advertise == new_adv) && (orig_pause_setup == phy->config.pause_setup)){
-            up(&(phy->mutex));
-            return -EINVAL;
-        }
-
-        phy->config.advertise = new_adv;
-        set_config(this);
     }
 
     up(&(phy->mutex));
@@ -1369,10 +1288,10 @@ static int set_config(avmnet_module_t *this)
         phyCtrl |= MDIO_CONTROL_AUTONEG_ENABLE;
     }
 
-    phyGCtrl = MDIO_READ(MDIO_MASTER_SLAVE_CTRL);
-    phyGCtrl &= ~(MDIO_MASTER_SLAVE_CTRL_ADV_FD | MDIO_MASTER_SLAVE_CTRL_ADV_HD);
-
     if(phy->gbit){
+        phyGCtrl = MDIO_READ(MDIO_MASTER_SLAVE_CTRL);
+        phyGCtrl &= ~(MDIO_MASTER_SLAVE_CTRL_ADV_FD | MDIO_MASTER_SLAVE_CTRL_ADV_HD);
+
         if(phy->config.advertise & ADVERTISED_1000baseT_Full){
             phyGCtrl |= MDIO_MASTER_SLAVE_CTRL_ADV_FD;
         }
@@ -1411,7 +1330,9 @@ static int set_config(avmnet_module_t *this)
     MDIO_WRITE(MDIO_AUTONEG_ADV, phyAdv);
     MDIO_WRITE(MDIO_CONTROL, phyCtrl);
 
-    MDIO_WRITE(MDIO_MASTER_SLAVE_CTRL, phyGCtrl);   /*--- set or clear 1GBit Advertisement ---*/
+    if(phy->gbit){
+        MDIO_WRITE(MDIO_MASTER_SLAVE_CTRL, phyGCtrl);
+    }
 
     return 0;
 }

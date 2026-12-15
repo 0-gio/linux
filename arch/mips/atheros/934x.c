@@ -359,8 +359,6 @@ ath_aphang_timer_init(void)
 int ath_platform_init(void)
 {
 	int ret;
-    unsigned int HWRevision = 0;
-    char *s;
 
 #ifdef CONFIG_SERIAL_8250
 	ath_uart_data[0].uartclk = ath_uart_freq;
@@ -378,25 +376,6 @@ int ath_platform_init(void)
 		ath_aphang_timer_init();
 	}
 #endif /*--- #ifdef ATH_WDT ---*/ 
-
-    s = prom_getenv("HWRevision");
-    if (s) {
-        HWRevision = simple_strtoul(s, NULL, 10);
-    }
-
-    switch (HWRevision) {
-        case 190:
-        case 201:
-        case 194:
-            /*--- printk(KERN_ERR "{%s} HWRevision %d\n", __func__, HWRevision); ---*/
-            ath_reg_wr(0x18116c40, 0x633c8166);
-            ath_reg_wr(0x18116c44, 0x10000000);     /*--- AR_PHY_PMU2 ---*/
-            ath_reg_wr(0x18116cc0, 0x1061060e);     /*--- change PCIE to reduce power about 18mA ---*/
-            ath_reg_wr(0x18116d00, 0x1061060e);     /*--- change PCIE to reduce power about 18mA ---*/
-            break;
-        default:
-            break;
-    }
 
 	return 0;
 }

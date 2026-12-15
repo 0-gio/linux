@@ -1165,7 +1165,6 @@ int dev_open(struct net_device *dev)
 		/*
 		 *	... and announce new interface.
 		 */
-		add_device_randomness(dev->dev_addr, dev->addr_len);
 		call_netdevice_notifiers(NETDEV_UP, dev);
 	}
 
@@ -2703,7 +2702,6 @@ void napi_reuse_skb(struct napi_struct *napi, struct sk_buff *skb)
 {
 	__skb_pull(skb, skb_headlen(skb));
 	skb_reserve(skb, NET_IP_ALIGN - skb_headroom(skb));
-	skb->vlan_tci = 0;
 	skb->dev = napi->dev;
 	skb->iif = 0;
 
@@ -4361,7 +4359,6 @@ int dev_set_mac_address(struct net_device *dev, struct sockaddr *sa)
 	err = ops->ndo_set_mac_address(dev, sa);
 	if (!err)
 		call_netdevice_notifiers(NETDEV_CHANGEADDR, dev);
-	add_device_randomness(dev->dev_addr, dev->addr_len);
 	return err;
 }
 EXPORT_SYMBOL(dev_set_mac_address);
@@ -4547,24 +4544,6 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
  *	This function handles all "interface"-type I/O control requests. The actual
  *	'doing' part of this is dev_ifsioc above.
  */
-static void release_offload_lock(int in_offload_lock){
-    if (in_offload_lock)
-        rtnl_offload_read_unlock();
-}
-
-static int acquire_offload_lock(struct net *net, const char *name){
-	struct net_device *dev;
-	int need_lock;
-
-    read_lock(&dev_base_lock);
-    dev = __dev_get_by_name(net, name);
-    need_lock = ( dev && (dev->priv_flags & IFF_AVM_WLAN_OFFLOAD_DEVICE));
-    read_unlock(&dev_base_lock);
-
-    if (need_lock)
-        rtnl_offload_read_lock();
-    return need_lock;
-}
 
 /**
  *	dev_ioctl	-	network device ioctl
@@ -4583,7 +4562,6 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	struct ifreq ifr;
 	int ret;
 	char *colon;
-	int in_offload_lock = 0;
 
 	/* One special case: SIOCGIFCONF takes ifconf argument
 	   and requires shared lock, because it sleeps writing
@@ -4628,11 +4606,9 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	case SIOCGIFINDEX:
 	case SIOCGIFTXQLEN:
 		dev_load(net, ifr.ifr_name);
-		in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
 		read_lock(&dev_base_lock);
 		ret = dev_ifsioc_locked(net, &ifr, cmd);
 		read_unlock(&dev_base_lock);
-		release_offload_lock(in_offload_lock);
 		if (!ret) {
 			if (colon)
 				*colon = ':';
@@ -4644,11 +4620,9 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 
 	case SIOCETHTOOL:
 		dev_load(net, ifr.ifr_name);
-		in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
 		rtnl_lock();
 		ret = dev_ethtool(net, &ifr);
 		rtnl_unlock();
-		release_offload_lock(in_offload_lock);
 		if (!ret) {
 			if (colon)
 				*colon = ':';
@@ -4670,11 +4644,9 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 		if (!capable(CAP_NET_ADMIN))
 			return -EPERM;
 		dev_load(net, ifr.ifr_name);
-		in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
 		rtnl_lock();
 		ret = dev_ifsioc(net, &ifr, cmd);
 		rtnl_unlock();
-        release_offload_lock(in_offload_lock);
 		if (!ret) {
 			if (colon)
 				*colon = ':';
@@ -4719,11 +4691,9 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	case SIOCBONDSLAVEINFOQUERY:
 	case SIOCBONDINFOQUERY:
 		dev_load(net, ifr.ifr_name);
-		in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
 		rtnl_lock();
 		ret = dev_ifsioc(net, &ifr, cmd);
 		rtnl_unlock();
-        release_offload_lock(in_offload_lock);
 		return ret;
 
 	case SIOCGIFMEM:
@@ -4743,23 +4713,17 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 		    (cmd >= SIOCDEVPRIVATE &&
 		     cmd <= SIOCDEVPRIVATE + 15)) {
 			dev_load(net, ifr.ifr_name);
-    		in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
 			rtnl_lock();
 			ret = dev_ifsioc(net, &ifr, cmd);
 			rtnl_unlock();
-            release_offload_lock(in_offload_lock);
 			if (!ret && copy_to_user(arg, &ifr,
 						 sizeof(struct ifreq)))
 				ret = -EFAULT;
 			return ret;
 		}
 		/* Take care of Wireless Extensions */
-		if (cmd >= SIOCIWFIRST && cmd <= SIOCIWLAST){
-    		in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
-		    ret = wext_handle_ioctl(net, &ifr, cmd, arg);
-            release_offload_lock(in_offload_lock);
-			return ret;
-		}
+		if (cmd >= SIOCIWFIRST && cmd <= SIOCIWLAST)
+			return wext_handle_ioctl(net, &ifr, cmd, arg);
 		return -EINVAL;
 	}
 }
@@ -5015,7 +4979,6 @@ int register_netdevice(struct net_device *dev)
 	dev_init_scheduler(dev);
 	dev_hold(dev);
 	list_netdevice(dev);
-	add_device_randomness(dev->dev_addr, dev->addr_len);
 
 	/* Notify protocols, that a new device appeared. */
 	ret = call_netdevice_notifiers(NETDEV_REGISTER, dev);

@@ -2,11 +2,6 @@
 #define _HW_NWSS_H_
 
 /*------------------------------------------------------------------------------------------*\
- * NWSS Defines
-\*------------------------------------------------------------------------------------------*/
-#define UR8_NWSS_CHANNELS 18
-
-/*------------------------------------------------------------------------------------------*\
  * NWSS DMA Register
 \*------------------------------------------------------------------------------------------*/
 union nwss_status {
@@ -90,28 +85,16 @@ struct __nwss_global_registers {
     volatile unsigned int  gp_mailbox[8]; 
 };
 
-struct __nwss_td_desc {
-    volatile unsigned int   nextPktPtr;   /* next (hardware) packet pointer */
-             unsigned short channel_no;   /* Affected channel               */
-             unsigned short channel_type; /* Channel type: 0 = Tx, 1 = Rx   */
-};
-
-struct __nwss_td_desc_size {
-    volatile unsigned int td_desc_size :  2;
-    volatile unsigned int reserved     : 30;
-};
-
-
 /*------------------------------------------------------------------------------------------*\
  * Global Register zusammen auf 0x030000000
 \*------------------------------------------------------------------------------------------*/
 struct ur8_nwss_register {
     struct __nwss_global_registers  global;
     volatile unsigned int           DSP_Register[(0xA000-0x40)/sizeof(unsigned int)];
-    struct __nwss_channel_cfg       Channel_Cfg[UR8_NWSS_CHANNELS];
+    struct __nwss_channel_cfg       Channel_Cfg[18];
     volatile unsigned int           reserved[(0xB000-0xA120)/sizeof(unsigned int)];
-    volatile struct __nwss_td_desc *TearDown_Array_Pointer;
-    struct __nwss_td_desc_size      TearDown_Array_pSize;
+    volatile unsigned int           TearDown_Array_Pointer;
+    volatile unsigned int           TearDown_Array_pSize;
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -258,6 +241,7 @@ struct ur8_queue_manager {
     /*--- rx-Queues ---*/
     struct __rx_prio                    rx_queue[8];
 };
+
 
 
 #endif /*--- #ifndef _HW_NWSS_H_ ---*/

@@ -21,14 +21,10 @@
 #include <avmnet_debug.h>
 #include <avmnet_module.h>
 #include <avmnet_config.h>
-#include <avmnet_common.h>
 #include <mdio_reg.h>
+#include <switch_api/ifxmips_sw_reg.h>
 
-#undef INFINEON_CPU
-#if (defined(CONFIG_VR9) || defined(CONFIG_AR9) || defined(CONFIG_AR10))
-#define INFINEON_CPU
-#define GPIO_REGISTER_BROKEN
-
+#include <switch_api/gphy_fw.h>
 #if defined(CONFIG_GPHY_DRIVER)
 #error AVM-Treiber kollidiert mit IFX-Treiber
 #else
@@ -36,22 +32,17 @@
 #include <switch_api/gphy_fw_fe.h>
 #endif
 
-#include <switch_api/ifxmips_sw_reg.h>
-#include <switch_api/gphy_fw.h>
+#undef INFINEON_CPU
+#if (defined(CONFIG_VR9) || defined(CONFIG_AR9) || defined(CONFIG_AR10))
+#define INFINEON_CPU
 #include <ifx_gpio.h>
-#include <ifx_types.h>
+#endif
 
 // #include <switch_api/gphy_fw_fe.h>
 // #include <switch_api/gphy_fw_ge.h>
 #include <ifx_pmu.h>
 #include <ifx_rcu.h>
 #include <ifx_regs.h>
-#endif /*--- #if (defined(CONFIG_VR9) || defined(CONFIG_AR9) || defined(CONFIG_AR10)) ---*/
-
-#if defined(CONFIG_MACH_ATHEROS)
-#include <asm/mach_avm.h>
-#endif
-
 #include <linux/crc32.h>
 #include "phy_11G.h"
 
@@ -68,10 +59,8 @@
 #define NUM_GPHYS 0
 #endif
 
-#define SNR_BAD_LIMIT    3           // threshold below which we consider SNR too low
-#define SNR_BAD_TIME     (5 * HZ)    // duration of bad SNR readings in seconds before we restart auto-negotiation
-#define SNR_THRASH_TIME  (3600 * HZ) // limit SNR autoneg restarts per this number of seconds
-#define SNR_THRASH_LIMIT 1           // do not restart autoneg more than this times per  SNR_THRASH_TIME seconds
+#define BAD_SNR_LIMIT  3 // threshold below which we consider SNR too low
+#define MAX_SNR_COUNT  5 // number of bad SNR readings before we restart auto-negotiation
 
 //#define DEBUG_11G_FIRWMWARE_LOAD 1
 
@@ -118,19 +107,12 @@ int avmnet_phy_11G_init(avmnet_module_t *this)
 
 #if defined(INFINEON_CPU)
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_RESET){
-#if !defined(GPIO_REGISTER_BROKEN)
-        if(ifx_gpio_register(IFX_GPIO_MODULE_EXTPHY_RESET) != IFX_SUCCESS)
-#else // !defined(GPIO_REGISTER_BROKEN)
-        result = ifx_gpio_pin_reserve(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
-        if(result != IFX_SUCCESS)
-#endif // !defined(GPIO_REGISTER_BROKEN)
-        {
+        if(ifx_gpio_pin_reserve(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET)){
             AVMNET_ERR("[%s] ERROR request resource gpio %d\n", __FUNCTION__, this->initdata.phy.reset);
             kfree(my_ctx);
             return -EIO;
         }
 
-#if defined(GPIO_REGISTER_BROKEN)
         ifx_gpio_dir_out_set(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
         ifx_gpio_altsel0_clear(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
         ifx_gpio_altsel1_clear(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
@@ -138,12 +120,10 @@ int avmnet_phy_11G_init(avmnet_module_t *this)
         ifx_gpio_pudsel_set(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
         ifx_gpio_puden_clear(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
     }
-#endif // !defined(GPIO_REGISTER_BROKEN)
-
 #endif
 
     // put PHY into reset
-//    AVMNET_INFO("[%s] %s: mdio-control(before reset):%x \n", __func__, this->name, MDIO_READ(MDIO_CONTROL) );
+//    AVMNET_WARN("[%s] %s: mdio-control(before reset):%x \n", __func__, this->name, MDIO_READ(MDIO_CONTROL) );
     reset_phy(this, rst_on);
 
     for(i = 0; i < this->num_children; ++i){
@@ -155,10 +135,8 @@ int avmnet_phy_11G_init(avmnet_module_t *this)
     return 0;
 }
 
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-
 int avmnet_phy_11G_setup(avmnet_module_t *this)
 {
     int i, result;
@@ -174,44 +152,15 @@ int avmnet_phy_11G_setup(avmnet_module_t *this)
 
     init_MUTEX(&(ctx->mutex));
 
-
     // default configuration
     ctx->config.advertise = (ADVERTISED_TP
                              | ADVERTISED_Autoneg
+                             | ADVERTISED_Pause
+                             | ADVERTISED_Asym_Pause
                              | ADVERTISED_10baseT_Half
                              | ADVERTISED_10baseT_Full
                              | ADVERTISED_100baseT_Half
                              | ADVERTISED_100baseT_Full);
-
-
-
-    // setup default ethtool flocwcontrol, based on pyh initdata
-    if ( this->initdata.phy.flags & AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX ){
-        if ( this->initdata.phy.flags & AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX ){
-            ctx->config.pause_setup = avmnet_pause_rx_tx;
-        }
-        else {
-            // most reasonable default config for ethernet switches:
-            // receive pause frames, but not to send pause frames
-            ctx->config.pause_setup = avmnet_pause_rx;
-        }
-    }
-    else if ( this->initdata.phy.flags & AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX ){
-        ctx->config.pause_setup = avmnet_pause_tx;
-    }
-    else {
-        ctx->config.pause_setup = avmnet_pause_none;
-    }
-
-    // what kind of flow control is supported by the MAC, we are attached to?
-    ctx->config.advertise |= calc_advertise_pause_param(
-        (this->parent->initdata.mac.flags &  AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM),
-        (this->parent->initdata.mac.flags &  AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM),
-        ctx->config.pause_setup );
-
-    AVMNET_INFO("[%s] default pause config is %d, asym_pause_adv=%d, sym_pause_adv=%d.\n", __func__,ctx->config.pause_setup,
-        (ctx->config.advertise  &  ADVERTISED_Asym_Pause),
-        (ctx->config.advertise  &  ADVERTISED_Pause));
 
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_PHY_GBIT){
         ctx->config.advertise |= (ADVERTISED_1000baseT_Half
@@ -223,9 +172,6 @@ int avmnet_phy_11G_setup(avmnet_module_t *this)
     ctx->config.mdi = ETH_TP_MDI;
     ctx->config.speed = SPEED_100;
 
-    ctx->snr_thrash_counter = 0;
-    ctx->snr_thrash_time = jiffies;
-    ctx->snr_bad_time = jiffies;
 
 #if defined(CONFIG_VR9) || defined(CONFIG_AR10)
     // firmware for internal phys has to be loaded -
@@ -261,7 +207,7 @@ int avmnet_phy_11G_setup(avmnet_module_t *this)
 
     mdelay(200);
 
-    AVMNET_INFO("[%s] %s: mdio-control(after reset removed):%x \n", __func__, this->name, MDIO_READ(MDIO_CONTROL) );
+    AVMNET_WARN("[%s] %s: mdio-control(after reset removed):%x \n", __func__, this->name, MDIO_READ(MDIO_CONTROL) );
 
     /*
      * check for hanging PHY.
@@ -366,7 +312,7 @@ int avmnet_phy_11G_exit(avmnet_module_t *this)
 {
     int i, result;
 
-    AVMNET_INFO("[%s] Exit on module %s called.\n", __func__, this->name);
+    AVMNET_INFO("[%s] Init on module %s called.\n", __func__, this->name);
 
     for(i = 0; i < this->num_children; ++i){
         result = this->children[i]->exit(this->children[i]);
@@ -566,37 +512,21 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
             phy_perf &= PHY11G_PHYPERF_SNR;
             phy_perf >>= 4;
 
-            if(time_is_before_eq_jiffies(ctx->snr_thrash_time + SNR_THRASH_TIME)){
-                ctx->snr_thrash_counter = 0;
-            }
-
             // check if SNR < 3
-            if((phy_perf < SNR_BAD_LIMIT) && (ctx->snr_thrash_counter < SNR_THRASH_LIMIT)){
+            if(phy_perf < BAD_SNR_LIMIT){
+                ++(ctx->snr_counter);
+
                 // restart auto-negotiation if we have seen bad SNR values
-                // BAD_SNR_TIME seconds in a row
-                if(time_is_before_eq_jiffies(ctx->snr_bad_time + SNR_BAD_TIME)){
-#if 0
-                    AVMNET_SUPPORT("[%s] PHY %s: SNR degradation detected, restarting auto-negotiation.\n", __func__, this->name);
+                // BAD_SNR_LIMIT times in a row
+                if(ctx->snr_counter >= MAX_SNR_COUNT){
+                    AVMNET_SUPPORT("[%s] PHY %s: SNR degradation on detected, restarting auto-negotiation.\n", __func__, this->name);
                     MDIO_WRITE(MDIO_CONTROL, phy_ctrl | MDIO_CONTROL_AUTONEG_RESTART);
                     phy_status &= ~MDIO_STATUS_LINK;
-#endif
-                    ctx->snr_bad_time = jiffies;
-
-                    if(ctx->snr_thrash_counter == 0){
-                        ctx->snr_thrash_time = jiffies;
-                    }
-                    ctx->snr_thrash_counter++;
-
-                    if(ctx->snr_thrash_counter == SNR_THRASH_LIMIT){
-#if 0
-                        AVMNET_SUPPORT("[%s] PHY %s: SNR thrash limit reached, pausing for %d seconds.\n", __func__, this->name, SNR_THRASH_TIME / HZ);
-#endif
-                        AVMNET_SUPPORT("[%s] PHY %s: SNR degradation detected.\n", __func__, this->name);
-                    }
+                    ctx->snr_counter = 0;
                 }
             }else{
-                // SNR is fine, reset the bad readings timer
-                ctx->snr_bad_time = jiffies;
+                // SNR is fine, reset the bad readings counter
+                ctx->snr_counter = 0;
             }
         }
 
@@ -620,16 +550,11 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
              * 2        Resolved Energy efficient mode: 0 off, 1 on
              * 1-0      Speed: 0 10MBit, 1 100MBit, 2 1000MBit, 3 undefined/reserved 
              */
-            if(phy_speed & PHY11G_MIISTAT_RX){
+            if(phy_speed & PHY11G_MIISTAT_RX)
                 status.Details.flowcontrol |= AVMNET_LINKSTATUS_FC_RX;
-            }
 
-            if( (phy_speed & PHY11G_MIISTAT_TX) && ( ctx->config.pause_setup != avmnet_pause_rx) ){
-
-                // TX pause: there is no way to advertise RX-Only, so we advertise 
-                // symetric and asymetric RX, and disable TX pause frames here
+            if(phy_speed & PHY11G_MIISTAT_TX)
                 status.Details.flowcontrol |= AVMNET_LINKSTATUS_FC_TX;
-            }
 
             status.Details.fullduplex = (phy_speed & PHY11G_MIISTAT_DPX) ? 1 : 0;
             status.Details.speed = phy_speed & PHY11G_MIISTAT_SPEED;
@@ -768,15 +693,6 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
         }else{
             /*
              * No valid link detected
-             */
-
-            /*
-             * make sure the bad SNR timer is not stale when the link comes back up again
-             */
-            ctx->snr_bad_time = jiffies;
-
-            /*
-             * check and update polarity correction state
              */
             switch(ctx->polarity_state){
             case POL_STATE_INIT:
@@ -1109,9 +1025,6 @@ int avmnet_phy_11G_ethtool_set_settings(avmnet_module_t *this, struct ethtool_cm
         ctx->config.duplex = cmd->duplex;
         ctx->config.autoneg = AUTONEG_DISABLE;
     }
-    AVMNET_INFO("[%s] set advertisement: (pause is done vial special func) pause=%d, asym_pause=%d\n", __func__,
-            (ctx->config.advertise & ADVERTISED_Pause),
-            (ctx->config.advertise & ADVERTISED_Asym_Pause) );
 
     up(&(ctx->mutex));
 
@@ -1246,11 +1159,11 @@ void avmnet_phy_11G_ethtool_get_pauseparam(avmnet_module_t *this, struct ethtool
         param->autoneg = AUTONEG_DISABLE;
     }
 
-    if(status.Details.flowcontrol & AVMNET_LINKSTATUS_FC_RX){
+    if(status.Details.flowcontrol & 0x1){
         param->rx_pause = 1;
     }
 
-    if(status.Details.flowcontrol & AVMNET_LINKSTATUS_FC_TX){
+    if(status.Details.flowcontrol & 0x2){
         param->tx_pause = 1;
     }
 }
@@ -1261,7 +1174,6 @@ int avmnet_phy_11G_ethtool_set_pauseparam(avmnet_module_t *this, struct ethtool_
 {
     struct avmnet_phy_11G_context *ctx;
     __u32 orig_adv, need_setting;
-    enum avmnet_pause_setup orig_pause_setup;
 
     ctx = (struct avmnet_phy_11G_context *) this->priv;
 
@@ -1273,45 +1185,20 @@ int avmnet_phy_11G_ethtool_set_pauseparam(avmnet_module_t *this, struct ethtool_
     down(&(ctx->mutex));
 
     orig_adv = ctx->config.advertise;
-    orig_pause_setup = ctx->config.pause_setup;
     ctx->config.advertise &= ~(ADVERTISED_Asym_Pause | ADVERTISED_Pause);
     need_setting = 0;
     if(param->autoneg){
 
-        ctx->config.pause_setup = avmnet_pause_none;
-
-        // does our MAC support ASYM_PAUSE?
-        if (this->parent->initdata.mac.flags & AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM){
-
-            if(!param->rx_pause && param->tx_pause){
-                ctx->config.pause_setup = avmnet_pause_tx;
-            }
-        
-            if(param->rx_pause && !param->tx_pause){
-                ctx->config.pause_setup = avmnet_pause_rx;
-            }
+        if(param->tx_pause && !param->rx_pause){
+            // only send pause frames, don't receive
+            ctx->config.advertise |= ADVERTISED_Asym_Pause;
+        } else if(param->rx_pause){
+            // accept pause frames and send them if negotiated with partner
+            ctx->config.advertise |= (ADVERTISED_Asym_Pause | ADVERTISED_Pause);
         }
 
-        // does our MAC support any PAUSE?
-        if (this->parent->initdata.mac.flags & (AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM | AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM)){
-
-            if(param->rx_pause && param->tx_pause){
-                ctx->config.pause_setup = avmnet_pause_rx_tx;
-            }
-        }
-
-        // calculate our current advertisement
-        ctx->config.advertise |= calc_advertise_pause_param(
-            (this->parent->initdata.mac.flags &  AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM),
-            (this->parent->initdata.mac.flags &  AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM),
-            ctx->config.pause_setup );
-
-
-        if((ctx->config.advertise != orig_adv) || ( ctx->config.pause_setup != orig_pause_setup )){
+        if(ctx->config.advertise != orig_adv){
             need_setting = 1;
-
-            AVMNET_INFO("[%s] setup new pause advertisement: ethtool_param->rx_pause=%d, ethtool_param->tx_pause=%d, adv_pause=%d, adv_asym_pause=%d , pause_setup =%d\n",
-                    __func__, param->rx_pause,param->tx_pause, (ctx->config.advertise & ADVERTISED_Pause), (ctx->config.advertise & ADVERTISED_Asym_Pause), ctx->config.pause_setup );
         }
     }
 
@@ -1654,32 +1541,13 @@ static void reset_phy(avmnet_module_t *this, enum rst_type type){
 
     if(type == rst_on || type == rst_pulse){
         ifx_gpio_output_clear(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
-        AVMNET_INFO( "ifx_gpio_output_clear (%d, %d)\n", this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
+        AVMNET_WARN( "ifx_gpio_output_clear (%d, %d)\n", this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
         mdelay(100);
     }
 
     if(type == rst_off || type == rst_pulse){
         ifx_gpio_output_set(this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
-        AVMNET_INFO( "ifx_gpio_output_set (%d, %d)\n", this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
-        mdelay(100);
-    }
-}
-#elif defined(CONFIG_MACH_ATHEROS)
-static void reset_phy(avmnet_module_t *this, enum rst_type type)
-{
-
-    if((this->initdata.phy.flags & AVMNET_CONFIG_FLAG_RESET) == 0){
-        AVMNET_ERR("[%s] Reset not configured for module %s\n", __func__, this->name);
-        return;
-    }
-
-    if(type == rst_on || type == rst_pulse){
-        ath_avm_gpio_out_bit(this->initdata.phy.reset, 0);
-        mdelay(100);
-    }
-
-    if(type == rst_off || type == rst_pulse){
-        ath_avm_gpio_out_bit(this->initdata.phy.reset, 1);
+        AVMNET_WARN( "ifx_gpio_output_set (%d, %d)\n", this->initdata.phy.reset, IFX_GPIO_MODULE_EXTPHY_RESET);
         mdelay(100);
     }
 }

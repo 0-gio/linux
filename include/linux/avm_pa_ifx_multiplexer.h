@@ -17,7 +17,7 @@
 
 struct avm_hardware_pa_instance {
     unsigned long features;
-    volatile unsigned char enabled;
+    unsigned char enabled;
     char *name;
     int (*add_session)(struct avm_pa_session *avm_session);
     int (*change_session)(struct avm_pa_session *avm_session);

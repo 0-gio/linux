@@ -20,13 +20,10 @@
 #include <linux/types.h>
 #include <linux/list.h>
 #include <linux/workqueue.h>
-#include <linux/atmdev.h>
-#include <linux/avmnet.h>
 
 #include <avmnet_debug.h>
 #include <avmnet_module.h>
 #include <avmnet_config.h>
-#include <avmnet_multicast.h>
 
 #ifdef CONFIG_AVM_PA
 #include <linux/avm_pa.h>
@@ -69,7 +66,7 @@ int g_dbg_datapath = DBG_ENABLE_MASK_ERR ;
 module_param(g_dbg_datapath, int, S_IRUSR | S_IWUSR); //kernel_commandline: swi_ifx_common.g_dbg_datapath
 EXPORT_SYMBOL(g_dbg_datapath);
 
-volatile int g_datapath_mod_count = 0;
+int g_datapath_mod_count = 0;
 EXPORT_SYMBOL(g_datapath_mod_count);
 
 /*------------------------------------------------------------------------------------------*\
@@ -121,8 +118,8 @@ int proc_write_avm_ata_dev(struct file *file __attribute__ ((unused)),
     int len = count < NETDEV_NAME_LEN ? count :  NETDEV_NAME_LEN - 1;
     rlen = copy_from_user( avm_ata_dev_name, buf, len );
     avm_ata_dev_name[len] = 0;
-#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
-    avmnet_swi_7port_set_ethwan_dev_by_name( avm_ata_dev_name );
+#if defined(CONFIG_VR9)
+    avmnet_swi_vr9_set_ethwan_dev_by_name( avm_ata_dev_name );
 #endif
 
     return count;
@@ -482,7 +479,7 @@ void dump_skb(struct sk_buff *skb, u32 len, char *title, int port, int ch, int i
     if ( skb->len < len )
         len = skb->len;
 
-    if ( len > (ETH_PKT_BUF_SIZE  + 100 ))
+    if ( len > ETH_PKT_BUF_SIZE )
     {
         printk("too big data length: skb = %08x, skb->data = %08x, skb->len = %d\n", (u32)skb, (u32)skb->data, skb->len);
         return;
@@ -516,11 +513,6 @@ avmnet_device_t *mac_nr_to_avm_dev(int mac_nr)
     int i;
     unsigned long flags;
 
-    if(mac_nr < 0 || mac_nr >= ARRAY_SIZE(lookup_table)){
-        AVMNET_WARN("[%s] mac_nr %d out of bounds!\n", __func__, mac_nr);
-        return NULL;
-    }
-
     if( unlikely( !optimized ) ){
         avmnet_device_t **avm_devices;
         local_irq_save(flags);
@@ -543,7 +535,11 @@ avmnet_device_t *mac_nr_to_avm_dev(int mac_nr)
         local_irq_restore(flags);
     }
 
-    return lookup_table[mac_nr];
+    if (mac_nr < MAX_ETH_INF)
+        return lookup_table[mac_nr];
+    else
+        return NULL;
+
 }
 EXPORT_SYMBOL(mac_nr_to_avm_dev);
 
@@ -551,16 +547,16 @@ EXPORT_SYMBOL(mac_nr_to_avm_dev);
 \*------------------------------------------------------------------------------------------*/
 
 /*
- * setup wan dev by name in AVM_PA flags, and remove wan_port from multicast returns mac_wan_mask
+ * setup wan dev by name in AVM_PA flags, returns mac_wan_mask
  */
 int avmnet_swi_ifx_common_set_ethwan_dev_by_name( const char *devname ) {
 	int wan_phy_mask = 0;
 	int i;
 
 	if (!devname)
-	    devname = "";
+	    return 0;
 
-	AVMNET_INFO("[%s] %s\n", __func__, devname);
+	AVMNET_ERR("[%s] %s\n", __func__, devname);
 
     for(i = 0; i < avmnet_hw_config_entry->nr_avm_devices; i++){
         struct avm_pa_pid_hwinfo *hw_info = NULL;
@@ -576,29 +572,18 @@ int avmnet_swi_ifx_common_set_ethwan_dev_by_name( const char *devname ) {
 
     		    //set ATA FLAG in AVM_PA HWINFO
     		    if (hw_info){
-                	AVMNET_INFO("[%s] set hw info ATA\n", __func__);
+                	AVMNET_ERR("[%s] set hw info ATA\n", __func__);
                     hw_info->flags |= AVMNET_DEVICE_IFXPPA_ETH_WAN;
     		    }
     	    }
-
-    	    // unregister ATA DEV in MULTICAST-Device-Group
-            if(avmnet_hw_config_entry->avm_devices[i]->device != NULL) { /* NULL before netdev initialization */
-                avmnet_mcfw_disable( avmnet_hw_config_entry->avm_devices[i]->device );
-            }
-
     	} else {
-            //reset ATA FLAG in AVM_PA HWINFO
-            if ( avmnet_hw_config_entry->avm_devices[i]->mac_module
-                    && hw_info
-                    && (hw_info->flags & AVMNET_DEVICE_IFXPPA_ETH_WAN )){
-                AVMNET_INFO("[%s] reset hw info ATA\n", __func__);
-                hw_info->flags &= ~AVMNET_DEVICE_IFXPPA_ETH_WAN;
-            }
-
-    	    // register ATA DEV in MULTICAST-Device-Group
-            if(avmnet_hw_config_entry->avm_devices[i]->device != NULL) { /* NULL before netdev initialization */
-                avmnet_mcfw_enable( avmnet_hw_config_entry->avm_devices[i]->device );
-            }
+    		    //reset ATA FLAG in AVM_PA HWINFO
+    		    if ( avmnet_hw_config_entry->avm_devices[i]->mac_module
+    		            && hw_info
+    		            && (hw_info->flags & AVMNET_DEVICE_IFXPPA_ETH_WAN )){
+                    AVMNET_ERR("[%s] reset hw info ATA\n", __func__);
+                    hw_info->flags &= ~AVMNET_DEVICE_IFXPPA_ETH_WAN;
+    		    }
     	}
     }
     return wan_phy_mask;
@@ -800,7 +785,7 @@ EXPORT_SYMBOL(ifx_ppa_alloc_virtual_tx_device);
 int ifx_ppa_free_virtual_tx_device(avm_pid_handle pid_handle){
 
     struct avm_pa_pid_hwinfo *hwinfo;
-    struct avm_pa_virt_tx_dev *virtdev;
+    struct avm_pa_virt_rx_dev *virtdev;
     int virt_dev_id;
 
     hwinfo = avm_pa_pid_get_hwinfo( pid_handle );
@@ -855,63 +840,49 @@ int ifx_ppa_free_virtual_rx_device(avm_pid_handle pid_handle){
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void ifx_ppa_show_virtual_devices(struct seq_file *seq){
+int ifx_ppa_show_virtual_devices(char *buff, unsigned int buff_len){
     int i;
-
-    seq_printf(seq, "push_through_devs_supported_by_datapath: %u\n", push_through_devs_supported_by_datapath);
+    unsigned int used_buffer_size = 0;
+    if (used_buffer_size < buff_len)
+        used_buffer_size += snprintf(buff + used_buffer_size, buff_len - used_buffer_size, "push_through_devs_supported_by_datapath: %u\n", push_through_devs_supported_by_datapath);
     for (i=0; i < MAX_PPA_PUSHTHROUGH_DEVICES; i++){
         if ( ppa_virt_rx_devs[i] ){
-            seq_printf(seq, "virt_rx_dev[%d]: \n", i);
-            seq_printf(seq, "   hw_dev_id[rx]        : %lu \n", ppa_virt_rx_devs[i]->hw_dev_id );
-            seq_printf(seq, "   ppa_dev_id           : %lu \n", ppa_virt_rx_devs[i]->hw_dev_id + IFX_VIRT_DEV_OFFSET );
-            seq_printf(seq, "   slow_cnt             : %lu \n", ppa_virt_rx_devs[i]->hw_pkt_slow_cnt );
-            seq_printf(seq, "   try_to_acc           : %lu \n", ppa_virt_rx_devs[i]->hw_pkt_try_to_acc );
-            seq_printf(seq, "   try_to_acc_dropped   : %lu \n", ppa_virt_rx_devs[i]->hw_pkt_try_to_acc_dropped );
-            seq_printf(seq, "   try_to_acc_not_ready : %lu \n", ppa_virt_rx_devs[i]->hw_pkt_try_to_acc_virt_chan_not_ready );
+            if (used_buffer_size < buff_len)
+                used_buffer_size += snprintf(buff + used_buffer_size, buff_len - used_buffer_size, "virt_rx_dev[%d]: \n", i);
+            if (used_buffer_size < buff_len)
+                used_buffer_size += snprintf(buff + used_buffer_size, buff_len - used_buffer_size, "   hw_dev_id[rx]        : %lu \n", ppa_virt_rx_devs[i]->hw_dev_id );
+            if (used_buffer_size < buff_len)
+                used_buffer_size += snprintf(buff + used_buffer_size, buff_len - used_buffer_size, "   ppa_dev_id           : %lu \n", ppa_virt_rx_devs[i]->hw_dev_id + IFX_VIRT_DEV_OFFSET );
+            if (used_buffer_size < buff_len)
+                used_buffer_size += snprintf(buff + used_buffer_size, buff_len - used_buffer_size, "   slow_cnt             : %lu \n", ppa_virt_rx_devs[i]->hw_pkt_slow_cnt );
+            if (used_buffer_size < buff_len)
+                used_buffer_size += snprintf(buff + used_buffer_size, buff_len - used_buffer_size, "   try_to_acc           : %lu \n", ppa_virt_rx_devs[i]->hw_pkt_try_to_acc );
+            if (used_buffer_size < buff_len)
+                used_buffer_size += snprintf(buff + used_buffer_size, buff_len - used_buffer_size, "   try_to_acc_dropped   : %lu \n", ppa_virt_rx_devs[i]->hw_pkt_try_to_acc_dropped );
+            if (used_buffer_size < buff_len)
+                used_buffer_size += snprintf(buff + used_buffer_size, buff_len - used_buffer_size, "   try_to_acc_not_ready : %lu \n", ppa_virt_rx_devs[i]->hw_pkt_try_to_acc_virt_chan_not_ready );
         }
     }
     for (i=0; i < MAX_PPA_PUSHTHROUGH_DEVICES; i++){
         if ( ppa_virt_tx_devs[i] ){
-            seq_printf(seq, "virt_tx_dev[%d]: \n", i);
-            seq_printf(seq, "   hw_dev_id[tx]       : %lu \n", ppa_virt_tx_devs[i]->hw_dev_id );
-            seq_printf(seq, "   ppa_dev_id          : %lu \n", ppa_virt_tx_devs[i]->hw_dev_id + IFX_VIRT_DEV_OFFSET );
-            seq_printf(seq, "   hw_pkt_tx           : %lu \n", ppa_virt_tx_devs[i]->hw_pkt_tx);
-            seq_printf(seq, "   hw_pkt_slookup_fail : %lu \n", ppa_virt_tx_devs[i]->hw_pkt_tx_session_lookup_failed);
+            if (used_buffer_size < buff_len)
+                used_buffer_size += snprintf(buff + used_buffer_size, buff_len - used_buffer_size, "virt_tx_dev[%d]: \n", i);
+            if (used_buffer_size < buff_len)
+                used_buffer_size += snprintf(buff + used_buffer_size, buff_len - used_buffer_size, "   hw_dev_id[tx]       : %lu \n", ppa_virt_tx_devs[i]->hw_dev_id );
+            if (used_buffer_size < buff_len)
+                used_buffer_size += snprintf(buff + used_buffer_size, buff_len - used_buffer_size, "   ppa_dev_id          : %lu \n", ppa_virt_tx_devs[i]->hw_dev_id + IFX_VIRT_DEV_OFFSET );
+            if (used_buffer_size < buff_len)
+                used_buffer_size += snprintf(buff + used_buffer_size, buff_len - used_buffer_size, "   hw_pkt_tx           : %lu \n", ppa_virt_tx_devs[i]->hw_pkt_tx);
+            if (used_buffer_size < buff_len)
+                used_buffer_size += snprintf(buff + used_buffer_size, buff_len - used_buffer_size, "   hw_pkt_slookup_fail : %lu \n", ppa_virt_tx_devs[i]->hw_pkt_tx_session_lookup_failed);
         }
     }
-    return;
+    return used_buffer_size;
 }
 EXPORT_SYMBOL(ifx_ppa_show_virtual_devices);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-void (*ppa_hook_mpoa_setup)(struct atm_vcc *, int, int) = NULL;
-EXPORT_SYMBOL(ppa_hook_mpoa_setup);
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-#ifdef AVMNET_VCC_QOS
-
-/*
-* returns ret:
-* 	ret == 0: setup qos queues successful
-* 	ret <  0: setup qos queue failure
-*/
-int (*vcc_set_nr_qos_queues)(struct atm_vcc *, unsigned int) = NULL;
-EXPORT_SYMBOL(vcc_set_nr_qos_queues);
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-/*
-* returns ret:
-* 	ret == 0: success
-* 	ret != 0: failure
-*/
-int (*vcc_map_skb_prio_qos_queue)(struct atm_vcc *, unsigned int, unsigned int) = NULL;
-EXPORT_SYMBOL(vcc_map_skb_prio_qos_queue);
-
-#endif 
 

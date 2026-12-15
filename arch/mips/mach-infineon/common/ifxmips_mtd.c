@@ -631,7 +631,7 @@ static int found_rootfs_ram = 0;
 char *str_rootfs[] = { "rootfs_ram", "rootfs", "filesystem" };
 struct mtd_info *ifx_urlader_mtd;
 
-void ifx_mtd_add_notifier(struct mtd_info *mtd) {
+void __init ifx_mtd_add_notifier(struct mtd_info *mtd) {
 
     int i, index;
 
@@ -639,8 +639,7 @@ void ifx_mtd_add_notifier(struct mtd_info *mtd) {
         DEBUG_MTD("Leeres MTD übergeben!");
         return;
     }
-    /*--- DEBUG_MTD("name %s" , mtd->name); ---*/
-    printk(KERN_ERR "{%s} name %s\n", __func__, mtd->name);
+    DEBUG_MTD("name %s" , mtd->name);
 
     for (i = 0; i < sizeof(str_rootfs) / sizeof(char*) ; i++) {
         if (!strcmp(mtd->name, str_rootfs[i])) {
@@ -688,7 +687,7 @@ void ifx_mtd_add_notifier(struct mtd_info *mtd) {
     }
 }
 
-void  ifx_mtd_rm_notifier(struct mtd_info *mtd) {
+void __init ifx_mtd_rm_notifier(struct mtd_info *mtd) {
     DEBUG_MTD("ignore %s", mtd->name);
 }
 
@@ -696,35 +695,6 @@ struct mtd_notifier ifx_mtd_notifier_ops = {
     add: ifx_mtd_add_notifier,
     remove: ifx_mtd_rm_notifier
 };
-
-/*------------------------------------------------------------------------------------------*\
- * disable AUTO precharge im Urlader (SPI-Flash)
-\*------------------------------------------------------------------------------------------*/
-int __init ifx_fix_timing(void) {
-
-    unsigned int buffer[2];
-    unsigned int readlen, writelen;
-
-    if (ifx_urlader_mtd && ifx_spi_partitions[0].name && ifx_spi_partitions[0].size) {
-        printk("<%s>\n", __func__);
-        ifx_urlader_mtd->read(ifx_urlader_mtd, 0x40, 2 * sizeof(unsigned int), &readlen, (unsigned char *)buffer);
-
-        if (readlen == (2 * sizeof(unsigned int))) {
-            if ((buffer[0] == 0xbf401000) && (buffer[1] == 0x10101)) {
-                buffer[1] &= ~(1<<16);
-                printk(KERN_ERR "{%s} try to fix 0x%x = 0x%x\n", __func__, buffer[0], buffer[1]);
-                ifx_urlader_mtd->write(ifx_urlader_mtd, 0x44, sizeof(unsigned int), &writelen, (unsigned char *)&buffer[1]);
-                if (writelen != sizeof(unsigned int)) {
-                    printk(KERN_ERR "{%s} failed to write\n", __func__);
-                }
-            }
-        } else {
-            printk(KERN_ERR "{%s} failed to read\n", __func__);
-        }
-    }
-    return 0;
-}
-late_initcall(ifx_fix_timing);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

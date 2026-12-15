@@ -20,17 +20,15 @@
 
 static DEFINE_MUTEX(genl_mutex); /* serialization of message processing */
 
-void genl_lock(void)
+static inline void genl_lock(void)
 {
 	mutex_lock(&genl_mutex);
 }
-EXPORT_SYMBOL(genl_lock);
 
-void genl_unlock(void)
+static inline void genl_unlock(void)
 {
 	mutex_unlock(&genl_mutex);
 }
-EXPORT_SYMBOL(genl_unlock);
 
 #define GENL_FAM_TAB_SIZE	16
 #define GENL_FAM_TAB_MASK	(GENL_FAM_TAB_SIZE - 1)

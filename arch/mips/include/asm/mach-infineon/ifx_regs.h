@@ -89,7 +89,6 @@
 #include "vr9/vr9.h"
 #elif defined(CONFIG_AR10)
 #include "ar10/ar10.h"
-#include "ar10/ifxmips_pcmdma.h"
 #elif defined(CONFIG_HN1)
 #include "hn1/hn1.h"
 #else

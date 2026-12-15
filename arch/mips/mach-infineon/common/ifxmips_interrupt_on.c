@@ -168,10 +168,6 @@ EXPORT_SYMBOL(request_irq_on);
 int free_irq_on(int cpu, unsigned int irq, void *dev_id) {
 #ifdef IFX_ENABLE_SMP
     struct _ifx_irq_on_work ifx_irq_on_work;
-    /*--------------------------------------------------------------------------------*\
-        mbahr: wichtiger Fix! Irq noch in diesem Kontext ausschalten:
-    \*--------------------------------------------------------------------------------*/
-    bsp_disable_irq_on(cpu, irq); 
     ifx_irq_on_work.type  = t_free_irq_on;
     SET_PARAM(param_free_irq_on, irq);
     SET_PARAM(param_free_irq_on, dev_id);

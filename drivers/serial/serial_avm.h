@@ -1,8 +1,6 @@
 #ifndef __serial_avm_h__
 #define __serial_avm_h__
 
-#define PROC_FILE_NAME_LEN 64
-
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 struct avm_serial_priv {
@@ -26,7 +24,6 @@ struct avm_serial_priv {
     void (*uart_avm_set_wordsize)(struct uart_port *, int );
 
     void (*uart_avm_console_putchar)(struct uart_port *, int );
-    int  (*proc_serial_avm_show)(struct seq_file *, void *);
 
     char *uart_avm_name;
 
@@ -36,11 +33,6 @@ struct avm_serial_priv {
 #endif
     u32 baudval;
     void *port_specificdata;
-    volatile int tx_enabled;
-    volatile int rx_enabled;
-
-    struct proc_dir_entry *proc_entry;
-    char proc_file_name[PROC_FILE_NAME_LEN];
 }; 
 
 void uart_avm_start_rx(struct uart_port *port);

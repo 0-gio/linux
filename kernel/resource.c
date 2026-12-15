@@ -111,7 +111,7 @@ struct resource gpio_resource = {
     .end    = 31,
 #   elif defined (CONFIG_MIPS_UR8)
     .end    = 43,
-#   elif defined (CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
+#   elif defined (CONFIG_MACH_AR934x)
     .end    = 116, /*--- 0..22, Shiftregister: 101..116 ---*/
 #   else /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
     .end    = 64,
@@ -243,7 +243,7 @@ static int __init ioresources_init(void)
 __initcall(ioresources_init);
 
 #endif /* CONFIG_PROC_FS */
-/*--- #define DEBUG_RESOURCE ---*/
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void print_resource_tree(struct resource *root __attribute__ ((unused)), unsigned int level __attribute__ ((unused))) {

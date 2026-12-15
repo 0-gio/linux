@@ -79,6 +79,17 @@ extern u32 *des_buff_in;
 extern u32 *des_buff_out;
 #endif  /* CONFIG_CRYPTO_DEV_DMA */
 
+#if 0
+     #define CRTCL_SECT_INIT        
+     #define CRTCL_SECT_START        
+     #define CRTCL_SECT_END         
+#else
+spinlock_t des_lock;
+#define CRTCL_SECT_INIT        spin_lock_init(&des_lock)
+#define CRTCL_SECT_START       spin_lock_irqsave(&des_lock, flag)
+#define CRTCL_SECT_END         spin_unlock_irqrestore(&des_lock, flag)
+#endif
+
 /* Preprocessor declerations */
 #ifdef CRYPTO_DEBUG
 extern char debug_level;
@@ -139,40 +150,39 @@ module_param(disable_multiblock, int, 0);
 MODULE_PARM_DESC(disable_multiblock, "Disable encryption of whole multiblock buffers");
 #endif
 void chip_version(void);
+//extern int disable_deudma;
 #ifdef CONFIG_CRYPTO_DEV_DMA
 static int disable_deudma = 0;
 #else
 static int disable_deudma = 1;
 #endif
 
-static spinlock_t power_lock;
-
 void set_des_algo_status(unsigned int des_algo, int cmd)
 {
     unsigned long flag;
+    CRTCL_SECT_START;
 
     if (des_algo > MAX_DES_ALGO) {
-        printk(KERN_ERR "algo choice error!!\n");
+        CRTCL_SECT_END;
+        printk("algo choice error!!\n");
         return;
     }
-    spin_lock_irqsave(&power_lock, flag);
     algo_status[des_algo] = cmd;
-	spin_unlock_irqrestore(&power_lock, flag);
+    CRTCL_SECT_END;
 }
 
 int read_des_algo_status(void)
 {
     int i;
     unsigned long flag;
-    
-	spin_lock_irqsave(&power_lock, flag);
+    CRTCL_SECT_START;
     for (i = 0; i < MAX_DES_ALGO; i++) {
         if (algo_status[i] != CRYPTO_IDLE) {
-            spin_unlock_irqrestore(&power_lock, flag);
-			return CRYPTO_STARTED;
+            CRTCL_SECT_END;
+            return CRYPTO_STARTED;
          }
     }
-    spin_unlock_irqrestore(&power_lock, flag);
+    CRTCL_SECT_END;
     return CRYPTO_IDLE;
 }
 
@@ -186,16 +196,16 @@ int read_des_algo_status(void)
 int des_setkey(struct crypto_tfm *tfm, const u8 *key,
                       unsigned int keylen)
 {
-	struct des_ctx *dctx = crypto_tfm_ctx(tfm);
+        struct des_ctx *dctx = crypto_tfm_ctx(tfm);
 
-	printk(KERN_DEBUG "setkey in %s\n", __FILE__);
+        //printk("setkey in %s\n", __FILE__);
 
-	dctx->controlr_M = 0;   
-	dctx->key_length = keylen;
+        dctx->controlr_M = 0;   // des
+        dctx->key_length = keylen;
 
-	memcpy ((u8 *) (dctx->expkey), key, keylen);
+        memcpy ((u8 *) (dctx->expkey), key, keylen);
 
-	return 0;
+        return 0;
 }
 
 
@@ -231,126 +241,131 @@ void ifx_deu_des_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
              u8 *iv_arg, u32 nbytes, int encdec, int mode)
 #endif
 {
-	volatile struct des_t *des = (struct des_t *) DES_3DES_START;
-	struct des_ctx *dctx = ctx_arg;
-	u32 *key = dctx->expkey;
-	u32 timeout = 0;
+        volatile struct des_t *des = (struct des_t *) DES_3DES_START;
+        struct des_ctx *dctx = ctx_arg;
+        u32 *key = dctx->expkey;
+        unsigned long flag;
 
 #ifndef CONFIG_CRYPTO_DEV_DMA
-	int i = 0;
-	int nblocks = 0;
+        int i = 0;
+        int nblocks = 0;
 #else
-	volatile struct deu_dma_t *dma = (struct deu_dma_t *) IFX_DEU_DMA_CON;
-	struct dma_device_info *dma_device = ifx_deu[0].dma_device;
-	int wlen = 0;
-	u32 *outcopy = NULL;
-	u32 *dword_mem_aligned_in = NULL;
-	
+        volatile struct deu_dma_t *dma = (struct deu_dma_t *) IFX_DEU_DMA_CON;
+        struct dma_device_info *dma_device = ifx_deu[0].dma_device;
+        //deu_drv_priv_t *deu_priv = (deu_drv_priv_t *)dma_device->priv;
+        int wlen = 0;
+        u32 *outcopy = NULL;
+        u32 *dword_mem_aligned_in = NULL;
+        
 #ifdef CONFIG_CRYPTO_DEV_POLL_DMA
-	u32 *out_dma = NULL;
+        u32 timeout = 0;
+        u32 *out_dma = NULL;
 #endif    
-	
+        
 #endif
-	des->controlr.M = dctx->controlr_M;
-	if (dctx->controlr_M == 0)      // des
-	{
-			des->K1HR = DEU_ENDIAN_SWAP(*((u32 *) key + 0));
-			des->K1LR = DEU_ENDIAN_SWAP(*((u32 *) key + 1));
 
-	}
-	else {
-		/* Hardware Section */
-		switch (dctx->key_length) {
-		case 24:
-			des->K3HR = DEU_ENDIAN_SWAP(*((u32 *) key + 4));
-			des->K3LR = DEU_ENDIAN_SWAP(*((u32 *) key + 5));
-			/* no break; */
+        CRTCL_SECT_START;
 
-		case 16:
-			des->K2HR = DEU_ENDIAN_SWAP(*((u32 *) key + 2));
-			des->K2LR = DEU_ENDIAN_SWAP(*((u32 *) key + 3));
+        des->controlr.M = dctx->controlr_M;
+        if (dctx->controlr_M == 0)      // des
+        {
+                des->K1HR = DEU_ENDIAN_SWAP(*((u32 *) key + 0));
+                des->K1LR = DEU_ENDIAN_SWAP(*((u32 *) key + 1));
 
-			/* no break; */
-		case 8:
-			des->K1HR = DEU_ENDIAN_SWAP(*((u32 *) key + 0));
-			des->K1LR = DEU_ENDIAN_SWAP(*((u32 *) key + 1));
-			break;
+        }
+        else {
+                /* Hardware Section */
+                switch (dctx->key_length) {
+                case 24:
+                        des->K3HR = DEU_ENDIAN_SWAP(*((u32 *) key + 4));
+                        des->K3LR = DEU_ENDIAN_SWAP(*((u32 *) key + 5));
+                        /* no break; */
 
-		default:
-			printk(KERN_ERR "Unknown keylength provided\n");
-			return;
-		}
-	}
+                case 16:
+                        des->K2HR = DEU_ENDIAN_SWAP(*((u32 *) key + 2));
+                        des->K2LR = DEU_ENDIAN_SWAP(*((u32 *) key + 3));
 
-	des->controlr.E_D = !encdec;    //encryption
-	des->controlr.O = mode; //0 ECB 1 CBC 2 OFB 3 CFB 4 CTR hexdump(prin,sizeof(*des));
+                        /* no break; */
+                case 8:
+                        des->K1HR = DEU_ENDIAN_SWAP(*((u32 *) key + 0));
+                        des->K1LR = DEU_ENDIAN_SWAP(*((u32 *) key + 1));
+                        break;
 
-	if (mode > 0) {
-		des->IVHR = DEU_ENDIAN_SWAP(*(u32 *) iv_arg);
-		des->IVLR = DEU_ENDIAN_SWAP(*((u32 *) iv_arg + 1));
-	};
+                default:
+                        CRTCL_SECT_END;
+                        return;
+                }
+        }
+
+        des->controlr.E_D = !encdec;    //encryption
+        des->controlr.O = mode; //0 ECB 1 CBC 2 OFB 3 CFB 4 CTR hexdump(prin,sizeof(*des));
+
+        if (mode > 0) {
+                des->IVHR = DEU_ENDIAN_SWAP(*(u32 *) iv_arg);
+                des->IVLR = DEU_ENDIAN_SWAP(*((u32 *) iv_arg + 1));
+        };
 
 #ifndef CONFIG_CRYPTO_DEV_DMA
-	nblocks = nbytes / 4;
+        nblocks = nbytes / 4;
 
-	for (i = 0; i < nblocks; i += 2) {
-		/* wait for busy bit to clear */
+        for (i = 0; i < nblocks; i += 2) {
+                /* wait for busy bit to clear */
 
-		/*--- Workaround ----------------------------------------------------
-		do a dummy read to the busy flag because it is not raised early
-		enough in CFB/OFB 3DES modes */
+                /*--- Workaround ----------------------------------------------------
+                do a dummy read to the busy flag because it is not raised early
+                enough in CFB/OFB 3DES modes */
 #ifdef CRYPTO_DEBUG
-		printk ("ihr: %x\n", (*((u32 *) in_arg + i)));
-		printk ("ilr: %x\n", (*((u32 *) in_arg + 1 + i)));
+                printk ("ihr: %x\n", (*((u32 *) in_arg + i)));
+                printk ("ilr: %x\n", (*((u32 *) in_arg + 1 + i)));
 #endif           
-		des->IHR = INPUT_ENDIAN_SWAP(*((u32 *) in_arg + i));
-		des->ILR = INPUT_ENDIAN_SWAP(*((u32 *) in_arg + 1 + i)); /* start crypto */
-		
-		while (des->controlr.BUS) {
-			timeout++;
-			if (timeout >= 333000) {
-				printk("timeout waiting for des busy bit toggle\n");
-				break;
-			}
-		}
+                des->IHR = INPUT_ENDIAN_SWAP(*((u32 *) in_arg + i));
+                des->ILR = INPUT_ENDIAN_SWAP(*((u32 *) in_arg + 1 + i)); /* start crypto */
+                
+                while (des->controlr.BUS) {
+                        // this will not take long
+                }
 
-		*((u32 *) out_arg + 0 + i) = des->OHR;
-		*((u32 *) out_arg + 1 + i) = des->OLR;
+                *((u32 *) out_arg + 0 + i) = des->OHR;
+                *((u32 *) out_arg + 1 + i) = des->OLR;
 
-	}
+        }
 
 #else /* dma mode */
 
     /* memory alignment issue */
     dword_mem_aligned_in = (u32 *) DEU_DWORD_REORDERING(in_arg, des_buff_in, BUFFER_IN, nbytes);
 
-    dma->controlr.ALGO = 0;  
+    dma->controlr.ALGO = 0;       //DES
     des->controlr.DAU = 0;
     dma->controlr.BS = 0;
     dma->controlr.EN = 1;
 
     while (des->controlr.BUS) {	
+         // wait for AES to be ready
     };
        
     wlen = dma_device_write (dma_device, (u8 *) dword_mem_aligned_in, nbytes, NULL);
     if (wlen != nbytes) {
         dma->controlr.EN = 0;
+        CRTCL_SECT_END;
         printk (KERN_ERR "[%s %s %d]: dma_device_write fail!\n", __FILE__, __func__, __LINE__);
-        return;
+        return; // -EINVAL;
     }
 
     WAIT_DES_DMA_READY();
     outcopy = (u32 *) DEU_DWORD_REORDERING(out_arg, des_buff_out, BUFFER_OUT, nbytes);
 
 #ifdef CONFIG_CRYPTO_DEV_POLL_DMA
-    /* polling DMA rx channel */
+
+    // polling DMA rx channel
     while ((dma_device_read (dma_device, (u8 **) &out_dma, NULL)) == 0) {
         timeout++;
         
         if (timeout >= 333000) {
             dma->controlr.EN = 0;
+            CRTCL_SECT_END;
             printk (KERN_ERR "[%s %s %d]: timeout!!\n", __FILE__, __func__, __LINE__);
-            return; 
+            return; // -EINVAL;
         }
     }
 
@@ -358,7 +373,9 @@ void ifx_deu_des_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
     DES_MEMORY_COPY(outcopy, out_dma, out_arg, nbytes); 
    
 
-#else /* Unused! */
+#else
+
+    CRTCL_SECT_END;    /* Sleep and wait for Rx finished */
     /* Prepare Rx buf length used in dma psuedo interrupt */
     deu_priv->deu_rx_buf = out_arg;
     deu_priv->deu_rx_len = nbytes;
@@ -368,11 +385,22 @@ void ifx_deu_des_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
 #endif
 
 #endif /* dma mode */
+
     if (mode > 0) {
         *(u32 *) iv_arg = DEU_ENDIAN_SWAP(des->IVHR);
         *((u32 *) iv_arg + 1) = DEU_ENDIAN_SWAP(des->IVLR);
     };
+
+    CRTCL_SECT_END;
 }
+
+//definitions from linux/include/crypto.h:
+//#define CRYPTO_TFM_MODE_ECB           0x00000001
+//#define CRYPTO_TFM_MODE_CBC           0x00000002
+//#define CRYPTO_TFM_MODE_CFB           0x00000004
+//#define CRYPTO_TFM_MODE_CTR           0x00000008
+//#define CRYPTO_TFM_MODE_OFB           0x00000010 // not even defined
+//but hardware definition: 0 ECB 1 CBC 2 OFB 3 CFB 4 CTR
 
 /*! \fn void ifx_deu_des(void *ctx_arg, u8 *out_arg, const u8 *in_arg, u8 *iv_arg, u32 nbytes, int encdec, int mode)
  *  \ingroup IFX_DES_FUNCTIONS
@@ -393,22 +421,25 @@ void ifx_deu_des (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
 	u32 remain = nbytes;
 	u32 inc;
 
-	while (remain > 0)
-	{
-		if (remain >= DEU_MAX_PACKET_SIZE) {
-			inc = DEU_MAX_PACKET_SIZE;
-		}
-		else {
-			inc = remain;
-		}
-		
-		remain -= inc;
+        while (remain > 0)
+        {
+            if (remain >= DEU_MAX_PACKET_SIZE)
+            {
+                inc = DEU_MAX_PACKET_SIZE;
+            }
+            else
+            {
+                inc = remain;
+            }
+            
+            remain -= inc;
+            
+            ifx_deu_des_core(ctx_arg, out_arg, in_arg, iv_arg, inc, encdec, mode);
 
-		ifx_deu_des_core(ctx_arg, out_arg, in_arg, iv_arg, inc, encdec, mode);
-
-		out_arg += inc;
-		in_arg += inc;
-   }
+            out_arg += inc;
+            in_arg += inc;
+        }
+        
 }             
 #endif
 
@@ -508,17 +539,9 @@ void ifx_deu_des_ctr (void *ctx, uint8_t *dst, const uint8_t *src,
 */                                               
 void des_encrypt (struct crypto_tfm *tfm, uint8_t * out, const uint8_t * in)
 {
-    struct des_ctx *ctx = crypto_tfm_ctx(tfm);
-	unsigned long flag;
-	
-	set_des_algo_status(DES_STATUS, CRYPTO_STARTED);
-	CRTCL_SECT_START;
-	powerup_deu(DES_INIT); 
-    ifx_deu_des (ctx, out, in, NULL, DES_BLOCK_SIZE,
+     struct des_ctx *ctx = crypto_tfm_ctx(tfm);
+     ifx_deu_des (ctx, out, in, NULL, DES_BLOCK_SIZE,
                     CRYPTO_DIR_ENCRYPT, 0);
-	powerdown_deu(DES_INIT); 
-	CRTCL_SECT_END;
-	set_des_algo_status(DES_STATUS, CRYPTO_IDLE);
 
 }
 
@@ -531,17 +554,9 @@ void des_encrypt (struct crypto_tfm *tfm, uint8_t * out, const uint8_t * in)
 */                                               
 void des_decrypt (struct crypto_tfm *tfm, uint8_t * out, const uint8_t * in)
 {
-    struct des_ctx *ctx = crypto_tfm_ctx(tfm);
-	unsigned long flag;
-
-	set_des_algo_status(DES_STATUS, CRYPTO_STARTED);
-	CRTCL_SECT_START;
-	powerup_deu(DES_INIT); 
-    ifx_deu_des (ctx, out, in, NULL, DES_BLOCK_SIZE,
+     struct des_ctx *ctx = crypto_tfm_ctx(tfm);
+     ifx_deu_des (ctx, out, in, NULL, DES_BLOCK_SIZE,
                     CRYPTO_DIR_DECRYPT, 0);
-	powerdown_deu(DES_INIT); 
-	CRTCL_SECT_END;
-	set_des_algo_status(DES_STATUS, CRYPTO_IDLE);
 }
 
 /*
@@ -568,14 +583,16 @@ void des_decrypt (struct crypto_tfm *tfm, uint8_t * out, const uint8_t * in)
 int des3_ede_setkey(struct crypto_tfm *tfm, const u8 *key,
                     unsigned int keylen)
 {
-	struct des_ctx *dctx = crypto_tfm_ctx(tfm);
+        struct des_ctx *dctx = crypto_tfm_ctx(tfm);
 
-	printk(KERN_DEBUG "setkey in %s\n", __FILE__);
-	/* 3DES EDE1 / EDE2 / EDE3 Mode */
-	dctx->controlr_M = keylen / 8 + 1;      
-	dctx->key_length = keylen;
-	memcpy ((u8 *) (dctx->expkey), key, keylen);
-	return 0;
+        //printk("setkey in %s\n", __FILE__);
+
+        dctx->controlr_M = keylen / 8 + 1;      // 3DES EDE1 / EDE2 / EDE3 Mode
+        dctx->key_length = keylen;
+
+        memcpy ((u8 *) (dctx->expkey), key, keylen);
+
+        return 0;
 }
 
 /*
@@ -630,29 +647,26 @@ int ecb_des_encrypt(struct blkcipher_desc *desc,
                     struct scatterlist *dst, struct scatterlist *src,
                     unsigned int nbytes)
 {
-	struct des_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
-	struct blkcipher_walk walk;
-	int err;
-	unsigned long flag;
+        struct des_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
+        struct blkcipher_walk walk;
+        int err;
 
 	set_des_algo_status(DES_ECB_STATUS, CRYPTO_STARTED);
-	blkcipher_walk_init(&walk, dst, src, nbytes);
-	err = blkcipher_walk_virt(desc, &walk);
+        powerup_deu(DES_INIT); 
+        blkcipher_walk_init(&walk, dst, src, nbytes);
+        err = blkcipher_walk_virt(desc, &walk);
 
-	while ((nbytes = walk.nbytes)) {
-		nbytes -= (nbytes % DES_BLOCK_SIZE); 
-		CRTCL_SECT_START;
-		powerup_deu(DES_INIT); 
-		ifx_deu_des_ecb(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
-					   NULL, nbytes, CRYPTO_DIR_ENCRYPT, 0);
-		nbytes &= DES_BLOCK_SIZE - 1;
-		powerdown_deu(DES_INIT); 
-		CRTCL_SECT_END;
-		err = blkcipher_walk_done(desc, &walk, nbytes);
-	}
+        while ((nbytes = walk.nbytes)) {
+                nbytes -= (nbytes % DES_BLOCK_SIZE); 
+                ifx_deu_des_ecb(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
+                               NULL, nbytes, CRYPTO_DIR_ENCRYPT, 0);
+                nbytes &= DES_BLOCK_SIZE - 1;
+                err = blkcipher_walk_done(desc, &walk, nbytes);
+        }
 
 	set_des_algo_status(DES_ECB_STATUS, CRYPTO_IDLE);
-	return err;
+        powerdown_deu(DES_INIT); 
+        return err;
 }
 
 /*! \fn int ecb_des_decrypt(struct blkcipher_desc *desc, struct scatterlist *dst, struct scatterlist *src, unsigned int nbytes)
@@ -668,30 +682,26 @@ int ecb_des_decrypt(struct blkcipher_desc *desc,
                     struct scatterlist *dst, struct scatterlist *src,
                     unsigned int nbytes)
 {
-	struct des_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
-	struct blkcipher_walk walk;
-	int err;
-	unsigned long flag;
+        struct des_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
+        struct blkcipher_walk walk;
+        int err;
 
 	set_des_algo_status(DES_ECB_STATUS, CRYPTO_STARTED);
-	powerup_deu(DES_INIT); 
-	blkcipher_walk_init(&walk, dst, src, nbytes);
-	err = blkcipher_walk_virt(desc, &walk);
+        powerup_deu(DES_INIT); 
+        blkcipher_walk_init(&walk, dst, src, nbytes);
+        err = blkcipher_walk_virt(desc, &walk);
 
-	while ((nbytes = walk.nbytes)) {
-		nbytes -= (nbytes % DES_BLOCK_SIZE); 
-		CRTCL_SECT_START;
-		powerup_deu(DES_INIT); 
-		ifx_deu_des_ecb(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
-					   NULL, nbytes, CRYPTO_DIR_DECRYPT, 0);
-		nbytes &= DES_BLOCK_SIZE - 1;
-		powerdown_deu(DES_INIT); 
-		CRTCL_SECT_END;
-		err = blkcipher_walk_done(desc, &walk, nbytes);
-	}
+        while ((nbytes = walk.nbytes)) {
+                nbytes -= (nbytes % DES_BLOCK_SIZE); 
+                ifx_deu_des_ecb(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
+                               NULL, nbytes, CRYPTO_DIR_DECRYPT, 0);
+                nbytes &= DES_BLOCK_SIZE - 1;
+                err = blkcipher_walk_done(desc, &walk, nbytes);
+        }
 
 	set_des_algo_status(DES_ECB_STATUS, CRYPTO_IDLE);
-	return err;
+        powerdown_deu(DES_INIT); 
+        return err;
 }
 
 /*
@@ -756,9 +766,9 @@ int cbc_des_encrypt(struct blkcipher_desc *desc,
         struct des_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
         struct blkcipher_walk walk;
         int err;
-		unsigned long flag;
 
-		set_des_algo_status(DES_CBC_STATUS, CRYPTO_STARTED);
+	set_des_algo_status(DES_CBC_STATUS, CRYPTO_STARTED);
+        powerup_deu(DES_INIT); 
 
         blkcipher_walk_init(&walk, dst, src, nbytes);
         err = blkcipher_walk_virt(desc, &walk);
@@ -766,18 +776,14 @@ int cbc_des_encrypt(struct blkcipher_desc *desc,
         while ((nbytes = walk.nbytes)) {
                 u8 *iv = walk.iv;
                 nbytes -= (nbytes % DES_BLOCK_SIZE); 
-				CRTCL_SECT_START;
-        		powerup_deu(DES_INIT); 
                 ifx_deu_des_cbc(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
                                iv, nbytes, CRYPTO_DIR_ENCRYPT, 0);      
-        		powerdown_deu(DES_INIT); 
-				CRTCL_SECT_END;
                 nbytes &= DES_BLOCK_SIZE - 1;
                 err = blkcipher_walk_done(desc, &walk, nbytes);
         }
-		set_des_algo_status(DES_CBC_STATUS, CRYPTO_IDLE);
 
-
+	set_des_algo_status(DES_CBC_STATUS, CRYPTO_IDLE);
+        powerdown_deu(DES_INIT); 
         return err;
 }
 
@@ -794,32 +800,27 @@ int cbc_des_decrypt(struct blkcipher_desc *desc,
                     struct scatterlist *dst, struct scatterlist *src,
                     unsigned int nbytes)
 {
-	struct des_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
-	struct blkcipher_walk walk;
-	int err;
-	unsigned long flag;
+        struct des_ctx *ctx = crypto_blkcipher_ctx(desc->tfm);
+        struct blkcipher_walk walk;
+        int err;
 
 	set_des_algo_status(DES_CBC_STATUS, CRYPTO_STARTED);
-	
-	blkcipher_walk_init(&walk, dst, src, nbytes);
-	err = blkcipher_walk_virt(desc, &walk);
+        powerup_deu(DES_INIT); 
+        blkcipher_walk_init(&walk, dst, src, nbytes);
+        err = blkcipher_walk_virt(desc, &walk);
 
-	while ((nbytes = walk.nbytes)) {
-		u8 *iv = walk.iv;
-		nbytes -= (nbytes % DES_BLOCK_SIZE); 
-		CRTCL_SECT_START;
-		powerup_deu(DES_INIT); 
-		ifx_deu_des_cbc(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
-					   iv, nbytes, CRYPTO_DIR_DECRYPT, 0);
-		powerdown_deu(DES_INIT); 
-		CRTCL_SECT_END;
-		nbytes &= DES_BLOCK_SIZE - 1;
-		err = blkcipher_walk_done(desc, &walk, nbytes);
-	}
+        while ((nbytes = walk.nbytes)) {
+                u8 *iv = walk.iv;
+                nbytes -= (nbytes % DES_BLOCK_SIZE); 
+                ifx_deu_des_cbc(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
+                               iv, nbytes, CRYPTO_DIR_DECRYPT, 0);
+                nbytes &= DES_BLOCK_SIZE - 1;
+                err = blkcipher_walk_done(desc, &walk, nbytes);
+        }
 
 	set_des_algo_status(DES_CBC_STATUS, CRYPTO_IDLE);
-
-	return err;
+        powerdown_deu(DES_INIT); 
+        return err;
 }
 
 /*
@@ -873,7 +874,7 @@ struct crypto_alg ifxdeu_cbc_des3_ede_alg = {
 void ifx_des_toggle_algo(int mode)
 {
     int ret = 0;
-
+    printk("%s des algo\n", mode ? "Unregister" : "Register");
     if (mode) {
         crypto_unregister_alg(&ifxdeu_des_alg);
         crypto_unregister_alg(&ifxdeu_ecb_des_alg);
@@ -951,41 +952,41 @@ int __init ifxdeu_init_des (void)
     printk(KERN_INFO "Lantiq Technologies DEU Driver version %s\n", IFX_DEU_DRV_VERSION);
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(2,6,20))
-	if (!disable_multiblock) {
-		ifxdeu_des_alg.cra_u.cipher.cia_max_nbytes = DES_BLOCK_SIZE;    //(size_t)-1;
-		ifxdeu_des_alg.cra_u.cipher.cia_req_align = 16;
-		ifxdeu_des_alg.cra_u.cipher.cia_ecb = ifx_deu_des_ecb;
-		ifxdeu_des_alg.cra_u.cipher.cia_cbc = ifx_deu_des_cbc;
-		ifxdeu_des_alg.cra_u.cipher.cia_cfb = ifx_deu_des_cfb;
-		ifxdeu_des_alg.cra_u.cipher.cia_ofb = ifx_deu_des_ofb;
-	}
+     if (!disable_multiblock) {
+                ifxdeu_des_alg.cra_u.cipher.cia_max_nbytes = DES_BLOCK_SIZE;    //(size_t)-1;
+                ifxdeu_des_alg.cra_u.cipher.cia_req_align = 16;
+                ifxdeu_des_alg.cra_u.cipher.cia_ecb = ifx_deu_des_ecb;
+                ifxdeu_des_alg.cra_u.cipher.cia_cbc = ifx_deu_des_cbc;
+                ifxdeu_des_alg.cra_u.cipher.cia_cfb = ifx_deu_des_cfb;
+                ifxdeu_des_alg.cra_u.cipher.cia_ofb = ifx_deu_des_ofb;
+        }
 #endif
 
-	ret = crypto_register_alg(&ifxdeu_des_alg);
-	if (ret < 0)
-		goto des_err;
+        ret = crypto_register_alg(&ifxdeu_des_alg);
+        if (ret < 0)
+                goto des_err;
 
-	ret = crypto_register_alg(&ifxdeu_ecb_des_alg);
-	if (ret < 0)
-		goto ecb_des_err;
+        ret = crypto_register_alg(&ifxdeu_ecb_des_alg);
+        if (ret < 0)
+                goto ecb_des_err;
 
-	ret = crypto_register_alg(&ifxdeu_cbc_des_alg);
-	if (ret < 0)
-		goto cbc_des_err;
+        ret = crypto_register_alg(&ifxdeu_cbc_des_alg);
+        if (ret < 0)
+                goto cbc_des_err;
 
-	ret = crypto_register_alg(&ifxdeu_des3_ede_alg);
-	if (ret < 0)
-		goto des3_ede_err;
+        ret = crypto_register_alg(&ifxdeu_des3_ede_alg);
+        if (ret < 0)
+                goto des3_ede_err;
 
-	ret = crypto_register_alg(&ifxdeu_ecb_des3_ede_alg);
-	if (ret < 0)
-		goto ecb_des3_ede_err;
+        ret = crypto_register_alg(&ifxdeu_ecb_des3_ede_alg);
+        if (ret < 0)
+                goto ecb_des3_ede_err;
 
-	ret = crypto_register_alg(&ifxdeu_cbc_des3_ede_alg);
-	if (ret < 0)
-		goto cbc_des3_ede_err;
+        ret = crypto_register_alg(&ifxdeu_cbc_des3_ede_alg);
+        if (ret < 0)
+                goto cbc_des3_ede_err;
 
-	spin_lock_init(&power_lock);
+        CRTCL_SECT_INIT;
 
 #ifdef CONFIG_CRYPTO_DEV_DMA
     if (ALLOCATE_MEMORY(BUFFER_IN, DES_ALGO) < 0) {
@@ -1007,29 +1008,29 @@ int __init ifxdeu_init_des (void)
     return ret;
 
 des_err:
-	crypto_unregister_alg(&ifxdeu_des_alg);
-	printk(KERN_ERR "IFX des initialization failed!\n");
-	return ret;
+        crypto_unregister_alg(&ifxdeu_des_alg);
+        printk(KERN_ERR "IFX des initialization failed!\n");
+        return ret;
 ecb_des_err:
-	crypto_unregister_alg(&ifxdeu_ecb_des_alg);
-	printk (KERN_ERR "IFX ecb_des initialization failed!\n");
-	return ret;
+        crypto_unregister_alg(&ifxdeu_ecb_des_alg);
+        printk (KERN_ERR "IFX ecb_des initialization failed!\n");
+        return ret;
 cbc_des_err:
-	crypto_unregister_alg(&ifxdeu_cbc_des_alg);
-	printk (KERN_ERR "IFX cbc_des initialization failed!\n");
-	return ret;
+        crypto_unregister_alg(&ifxdeu_cbc_des_alg);
+        printk (KERN_ERR "IFX cbc_des initialization failed!\n");
+        return ret;
 des3_ede_err:
-	crypto_unregister_alg(&ifxdeu_des3_ede_alg);
-	printk(KERN_ERR "IFX des3_ede initialization failed!\n");
-	return ret;
+        crypto_unregister_alg(&ifxdeu_des3_ede_alg);
+        printk(KERN_ERR "IFX des3_ede initialization failed!\n");
+        return ret;
 ecb_des3_ede_err:
-	crypto_unregister_alg(&ifxdeu_ecb_des3_ede_alg);
-	printk (KERN_ERR "IFX ecb_des3_ede initialization failed!\n");
-	return ret;
+        crypto_unregister_alg(&ifxdeu_ecb_des3_ede_alg);
+        printk (KERN_ERR "IFX ecb_des3_ede initialization failed!\n");
+        return ret;
 cbc_des3_ede_err:
-	crypto_unregister_alg(&ifxdeu_cbc_des3_ede_alg);
-	printk (KERN_ERR "IFX cbc_des3_ede initialization failed!\n");
-	return ret;
+        crypto_unregister_alg(&ifxdeu_cbc_des3_ede_alg);
+        printk (KERN_ERR "IFX cbc_des3_ede initialization failed!\n");
+        return ret;
 
 }
 
@@ -1039,12 +1040,12 @@ cbc_des3_ede_err:
 */                                 
 void __exit ifxdeu_fini_des (void)
 {
-	crypto_unregister_alg (&ifxdeu_des_alg);
-	crypto_unregister_alg (&ifxdeu_ecb_des_alg);
-	crypto_unregister_alg (&ifxdeu_cbc_des_alg);
-	crypto_unregister_alg (&ifxdeu_des3_ede_alg);
-	crypto_unregister_alg (&ifxdeu_ecb_des3_ede_alg);
-	crypto_unregister_alg (&ifxdeu_cbc_des3_ede_alg);
+        crypto_unregister_alg (&ifxdeu_des_alg);
+        crypto_unregister_alg (&ifxdeu_ecb_des_alg);
+        crypto_unregister_alg (&ifxdeu_cbc_des_alg);
+        crypto_unregister_alg (&ifxdeu_des3_ede_alg);
+        crypto_unregister_alg (&ifxdeu_ecb_des3_ede_alg);
+        crypto_unregister_alg (&ifxdeu_cbc_des3_ede_alg);
 
 #ifdef CONFIG_CRYPTO_DEV_DMA
     FREE_MEMORY(des_buff_in);

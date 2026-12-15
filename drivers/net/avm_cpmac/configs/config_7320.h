@@ -15,9 +15,6 @@ avmnet_device_t hw172_avmnet_avm_device_0 =
    .device            = NULL,
    .device_name       = "eth0",
    .external_port_no  = 0,
-#if defined(CONFIG_AVM_SCATTER_GATHER)
-   .net_dev_features  =  NETIF_F_SG | NETIF_F_IP_CSUM,
-#endif
    .device_ops        = {
                              .ndo_init             = avmnet_swi_ar9_eth_init,
                              .ndo_get_stats        = avmnet_swi_ar9_get_net_device_stats,
@@ -40,9 +37,6 @@ avmnet_device_t hw172_avmnet_avm_device_1 =
    .device            = NULL,
    .device_name       = "eth1",
    .external_port_no  = 1,
-#if defined(CONFIG_AVM_SCATTER_GATHER)
-   .net_dev_features  =  NETIF_F_SG | NETIF_F_IP_CSUM,
-#endif
    .device_ops        = {
                             .ndo_init             = avmnet_swi_ar9_eth_init,
                             .ndo_get_stats        = avmnet_swi_ar9_get_net_device_stats,
@@ -109,7 +103,6 @@ avmnet_module_t hw172_avmnet_mac_ar9_0 =
     .initdata.mac       = { 
                             .mac_nr = 0,
                             .mac_mode = MAC_MODE_RGMII_1000,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
 
      MAC_AR9_STDFUNCS,
@@ -127,7 +120,6 @@ avmnet_module_t hw172_avmnet_mac_ar9_1 =
     .initdata.mac       = { 
                             .mac_nr = 1,
                             .mac_mode = MAC_MODE_RGMII_1000,
-                            .flags = AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
                           },
 
      MAC_AR9_STDFUNCS,
@@ -145,12 +137,10 @@ avmnet_module_t hw172_avmnet_phy_11G_0 =
     .type               = avmnet_modtype_phy,
     .priv               = NULL,
     .initdata.phy       = {
-                            .flags = ( AVMNET_CONFIG_FLAG_PHY_GBIT
-                                     | AVMNET_CONFIG_FLAG_MDIOADDR
-                                     | AVMNET_CONFIG_FLAG_POLARITY
-                                     | AVMNET_CONFIG_FLAG_RESET
-                                     | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
-                                     | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX
+                            .flags = (AVMNET_CONFIG_FLAG_PHY_GBIT
+                                     |AVMNET_CONFIG_FLAG_MDIOADDR
+                                     |AVMNET_CONFIG_FLAG_POLARITY
+                                     |AVMNET_CONFIG_FLAG_RESET
                                      ),
                             .reset = 34,
                             .mdio_addr = 0x00,
@@ -179,12 +169,10 @@ avmnet_module_t hw172_avmnet_phy_11G_1 =
     .type               = avmnet_modtype_phy,
     .priv               = NULL,
     .initdata.phy       = {
-                            .flags = ( AVMNET_CONFIG_FLAG_PHY_GBIT
-                                     | AVMNET_CONFIG_FLAG_MDIOADDR
-                                     | AVMNET_CONFIG_FLAG_POLARITY
-                                     | AVMNET_CONFIG_FLAG_RESET
-                                     | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
-                                     | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX
+                            .flags = (AVMNET_CONFIG_FLAG_PHY_GBIT
+                                     |AVMNET_CONFIG_FLAG_MDIOADDR
+                                     |AVMNET_CONFIG_FLAG_POLARITY
+                                     |AVMNET_CONFIG_FLAG_RESET
                                      ),
                             .reset = 36,
                             .mdio_addr = 0x01,

@@ -55,7 +55,6 @@ unsigned int HOST_INIT(enum _capi_source CapiSource, unsigned int AnzAppliktions
     Karte       = CAPI_INDEX;
 
     sema_init(&Register_Release_Sema, 1);
-    sema_init(&ApplData_Sema, 1);
 
     for(Count = 0 ; Count < AnzAppliktions ; Count++) {
         sema_init(&(ApplData[Count].Sema), 1);
@@ -96,6 +95,7 @@ void HOST_RE_REGISTER(enum _capi_source CapiSource,
                       unsigned int B3Blocks, unsigned int SizeB3) {
     struct _ApplData *A;
     unsigned int      TmpMapperId;
+    int               Status;
     unsigned int      RegisterBlockSize = SizeB3; /*--- merken für CA_BLOCKSIZE() ---*/
 
     CA_MEM_SHOW();
@@ -106,7 +106,8 @@ void HOST_RE_REGISTER(enum _capi_source CapiSource,
                 CapiSource, ApplId, AnzahlMsgs, B3Connection, B3Blocks, SizeB3);
 
     /*--- Alle Release und Register Funktionen sind mit dier Semaphore geschützt ---*/
-    down(&Register_Release_Sema);
+    Status = down_interruptible(&Register_Release_Sema);
+    SYSTEM_ERROR_VOID("optain register_release_sema failed");
 
     /*--- existiert die ApplId schon ? ---*/
     TmpMapperId = Appl_Find_ApplId(CapiSource, ApplId);
@@ -124,13 +125,20 @@ void HOST_RE_REGISTER(enum _capi_source CapiSource,
             up(&Register_Release_Sema);
             return;
         }
+    } else {
+        if(ApplData[MapperId - 1].InUse == _entry_in_use_) {
+            DEB_ERR("HOST_REGISTER: source %u MapperId %u: not free\n", CapiSource, MapperId);
+            up(&Register_Release_Sema);
+            return;
+        }
     }
     DEB_INFO("HOST_REGISTER: MapperId=%u\n", MapperId);
 
     /*--- freinen Eintrag gefunden ---*/
     A = &ApplData[MapperId - 1];
 
-    down(&A->Sema);
+    Status = down_interruptible(&A->Sema);
+    SYSTEM_ERROR_VOID("optain A->Sema failed");
 
     A->ApplId            = ApplId;            /*--- host ApplId merken ---*/
     A->Nr                = MapperId - 1;      /*--- eigen Index merken ---*/
@@ -283,11 +291,13 @@ void HOST_RELEASE(enum _capi_source CapiSource, unsigned int ApplId) {
 #endif /*--- #if !defined(NO_BCHANNEL) ---*/
     unsigned int      Count;
     unsigned int      MapperId;
+    int               Status;
 
     DEB_INFO("HOST_RELEASE: source %u ApplId %u\n", CapiSource, ApplId);
 
     /*--- Alle Release und Register Funktionen sind mit dier Semaphore geschützt ---*/
-    down(&Register_Release_Sema);
+    Status = down_interruptible(&Register_Release_Sema);
+    SYSTEM_ERROR_VOID("optain semaphore Register_Release_Sema failed");
 
     MapperId = Appl_Find_ApplId(CapiSource, ApplId);     /*--- Mapper Id ermitteln ---*/
     if(MapperId == 0) {                 /*--- ist ApplId (noch) registriert ---*/
@@ -298,7 +308,8 @@ void HOST_RELEASE(enum _capi_source CapiSource, unsigned int ApplId) {
     A = &ApplData[MapperId - 1];        /*--- Appl Structur aufgrund des Index ---*/
     A->InUse = _entry_not_used_;
 
-    down(&A->Sema);
+    Status = down_interruptible(&A->Sema);
+    SYSTEM_ERROR_VOID("optain semaphore A->Sema failed");
 
     if(Stack_Release) {
         Stack_Release(A->CapiDataStruct);            /*--- Stack Release, aufräumen ... ---*/

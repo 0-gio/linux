@@ -444,7 +444,7 @@ unsigned int ifx_rcu_rst_stat_read(void)
     spin_lock_irqsave(&g_rcu_register_lock, sys_flags);
     ret = IFX_REG_R32(IFX_RCU_RST_STAT);
     spin_unlock_irqrestore(&g_rcu_register_lock, sys_flags);
-    /*--- printk("IFX_RCU_RST_REQ %x\n", IFX_REG_R32(IFX_RCU_RST_REQ)); ---*/
+
     return ret;
 }
 EXPORT_SYMBOL(ifx_rcu_rst_stat_read);

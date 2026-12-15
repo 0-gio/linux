@@ -142,7 +142,6 @@ enum {
     IFX_RCU_DOMAIN_PCIE_PHY,    //  PCIexpress PHY (VR9 only)
     IFX_RCU_DOMAIN_PCIE,        //  PCIexpress core (VR9 only)
     IFX_RCU_DOMAIN_HSNAND,      //  High Speed NAND Flash Interface (VR9 only)
-    IFX_RCU_DOMAIN_LDO,         //  LDO
     //  add more component in the future
     IFX_RCU_DOMAIN_MAX,
 };
@@ -176,7 +175,6 @@ enum {
         "PCIe PHY",                         \
         "PCIe core",                        \
         "High Speed NAND",                  \
-        "LDO",                              \
     }
 
 #endif

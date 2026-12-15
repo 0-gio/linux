@@ -1350,7 +1350,7 @@ void exit_sem(struct task_struct *tsk)
 			struct sem * semaphore = &sma->sem_base[i];
 			if (un->semadj[i]) {
 				semaphore->semval += un->semadj[i];
-				printk(KERN_NOTICE "%s(%d): sem-undo(%d) += %d (semval %d) \n",
+				printk(KERN_NOTICE "%s(%d): sem-undo(%d) += %ld (semval %d) \n",
 					               tsk->comm, tsk->pid,
 					               semid,
 								   un->semadj[i], semaphore->semval);

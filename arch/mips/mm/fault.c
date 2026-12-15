@@ -33,10 +33,10 @@
 #include <linux/avm_profile.h>
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 
-static atomic_t page_faultlink[NR_CPUS];
-unsigned int page_faultlink_max[NR_CPUS];
-unsigned int page_faultlink_sum[NR_CPUS];
-unsigned int page_faultlink_cnt[NR_CPUS];
+atomic_t page_faultlink;
+unsigned int page_faultlink_max;
+unsigned int page_faultlink_sum;
+unsigned int page_faultlink_cnt;
 /*
  * This routine handles page faults.  It determines the address,
  * and the problem, and then passes it off to one of the appropriate
@@ -50,7 +50,7 @@ asmlinkage void do_page_fault(struct pt_regs *regs, unsigned long write,
 	struct mm_struct *mm = tsk->mm;
 	const int field = sizeof(unsigned long) * 2;
 	siginfo_t info;
-	int fault, max, cpu;
+	int fault, max;
 
 #if 0
 	printk("Cpu%d[%s:%d:%0*lx:%ld:%0*lx]\n", raw_smp_processor_id(),
@@ -121,13 +121,12 @@ good_area:
 	 * make sure we exit gracefully rather than endlessly redo
 	 * the fault.
 	 */
-    cpu =  smp_processor_id();
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
     avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1001);
 #endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
-    max = atomic_inc_return(&page_faultlink[cpu]);
+    max = atomic_inc_return(&page_faultlink);
 	fault = handle_mm_fault(mm, vma, address, write ? FAULT_FLAG_WRITE : 0);
-    atomic_dec(&page_faultlink[cpu]);
+    atomic_dec(&page_faultlink);
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
     avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1001);
 #endif/*--- #endif ---*//*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
@@ -144,11 +143,11 @@ good_area:
 	else
 		tsk->min_flt++;
 
-    if(unlikely(max > page_faultlink_max[cpu])) {
-        page_faultlink_max[cpu] = max;
+    if(unlikely(max > page_faultlink_max)) {
+        page_faultlink_max = max;
     }
-    page_faultlink_sum[cpu] += max;
-    page_faultlink_cnt[cpu]++;
+    page_faultlink_sum += max;
+    page_faultlink_cnt++;
 	up_read(&mm->mmap_sem);
 	return;
 
@@ -201,7 +200,6 @@ write_protect_die:
 	       "virtual address %0*lx, epc == %0*lx, ra == %0*lx\n",
 	       raw_smp_processor_id(), field, address, field, regs->cp0_epc,
 	       field,  regs->regs[31]);
-
 	die("Oops", regs);
 
 out_of_memory:
