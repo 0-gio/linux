@@ -92,7 +92,7 @@ nf_nat_redirect_ipv6(struct sk_buff *skb, const struct nf_nat_range *range,
 
 	ct = nf_ct_get(skb, &ctinfo);
 	if (hooknum == NF_INET_LOCAL_OUT) {
-		newdst = loopback_addr;
+		ipv6_addr_copy(&(newdst), &(loopback_addr));
 	} else {
 		struct inet6_dev *idev;
 		struct inet6_ifaddr *ifa;

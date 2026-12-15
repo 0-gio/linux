@@ -117,7 +117,7 @@ void dst_cache_set_ip6(struct dst_cache *dst_cache, struct dst_entry *dst,
 	idst = this_cpu_ptr(dst_cache->cache);
 	dst_cache_per_cpu_dst_set(this_cpu_ptr(dst_cache->cache), dst,
 				  rt6_get_cookie((struct rt6_info *)dst));
-	idst->in6_saddr = *addr;
+	ipv6_addr_copy(&(idst->in6_saddr), &(*addr));
 }
 EXPORT_SYMBOL_GPL(dst_cache_set_ip6);
 
@@ -135,7 +135,7 @@ struct dst_entry *dst_cache_get_ip6(struct dst_cache *dst_cache,
 	if (!dst)
 		return NULL;
 
-	*saddr = idst->in6_saddr;
+	ipv6_addr_copy(&(*saddr), &(idst->in6_saddr));
 	return dst;
 }
 EXPORT_SYMBOL_GPL(dst_cache_get_ip6);

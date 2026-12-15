@@ -313,10 +313,8 @@ int mc13xxx_adc_do_conversion(struct mc13xxx *mc13xxx, unsigned int mode,
 		adc1 |= MC13783_ADC1_ATOX;
 
 	dev_dbg(mc13xxx->dev, "%s: request irq\n", __func__);
-	ret = mc13xxx_irq_request(mc13xxx, MC13XXX_IRQ_ADCDONE,
+	mc13xxx_irq_request(mc13xxx, MC13XXX_IRQ_ADCDONE,
 			mc13xxx_handler_adcdone, __func__, &adcdone_data);
-	if (ret)
-		goto out;
 
 	mc13xxx_reg_write(mc13xxx, MC13XXX_ADC0, adc0);
 	mc13xxx_reg_write(mc13xxx, MC13XXX_ADC1, adc1);
@@ -388,16 +386,16 @@ static int mc13xxx_probe_flags_dt(struct mc13xxx *mc13xxx)
 	if (!np)
 		return -ENODEV;
 
-	if (of_property_read_bool(np, "fsl,mc13xxx-uses-adc"))
+	if (of_get_property(np, "fsl,mc13xxx-uses-adc", NULL))
 		mc13xxx->flags |= MC13XXX_USE_ADC;
 
-	if (of_property_read_bool(np, "fsl,mc13xxx-uses-codec"))
+	if (of_get_property(np, "fsl,mc13xxx-uses-codec", NULL))
 		mc13xxx->flags |= MC13XXX_USE_CODEC;
 
-	if (of_property_read_bool(np, "fsl,mc13xxx-uses-rtc"))
+	if (of_get_property(np, "fsl,mc13xxx-uses-rtc", NULL))
 		mc13xxx->flags |= MC13XXX_USE_RTC;
 
-	if (of_property_read_bool(np, "fsl,mc13xxx-uses-touch"))
+	if (of_get_property(np, "fsl,mc13xxx-uses-touch", NULL))
 		mc13xxx->flags |= MC13XXX_USE_TOUCHSCREEN;
 
 	return 0;

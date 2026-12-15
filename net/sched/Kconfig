@@ -3,8 +3,9 @@
 # 
 
 menuconfig NET_SCHED
-	bool "QoS and/or fair queueing"
+	def_bool y
 	select NET_SCH_FIFO
+	select NET_SCH_FQ_CODEL
 	---help---
 	  When the kernel has several packets to send out over a network
 	  device, it has to decide which ones to send first, which ones to
@@ -148,6 +149,37 @@ config NET_SCH_SFQ
 
 	  To compile this code as a module, choose M here: the
 	  module will be called sch_sfq.
+
+config NET_SCH_ESFQ
+	tristate "Enhanced Stochastic Fairness Queueing (ESFQ)"
+	---help---
+	  Say Y here if you want to use the Enhanced Stochastic Fairness
+	  Queueing (ESFQ) packet scheduling algorithm for some of your network
+	  devices or as a leaf discipline for a classful qdisc such as HTB or
+	  CBQ (see the top of <file:net/sched/sch_esfq.c> for details and
+	  references to the SFQ algorithm).
+
+	  This is an enchanced SFQ version which allows you to control some
+	  hardcoded values in the SFQ scheduler.
+
+	  ESFQ also adds control of the hash function used to identify packet
+	  flows. The original SFQ discipline hashes by connection; ESFQ add
+	  several other hashing methods, such as by src IP or by dst IP, which
+	  can be more fair to users in some networking situations.
+
+	  To compile this code as a module, choose M here: the
+	  module will be called sch_esfq.
+
+config NET_SCH_ESFQ_NFCT
+	bool "Connection Tracking Hash Types"
+	depends on NET_SCH_ESFQ && NF_CONNTRACK
+	---help---
+	  Say Y here to enable support for hashing based on netfilter connection
+	  tracking information. This is useful for a router that is also using
+	  NAT to connect privately-addressed hosts to the Internet. If you want
+	  to provide fair distribution of upstream bandwidth, ESFQ must use
+	  connection tracking information, since all outgoing packets will share
+	  the same source address.
 
 config NET_SCH_TEQL
 	tristate "True Link Equalizer (TEQL)"
@@ -310,21 +342,15 @@ config NET_SCH_PIE
 	  If unsure, say N.
 
 config NET_SCH_INGRESS
-	tristate "Ingress/classifier-action Qdisc"
+	tristate "Ingress Qdisc"
 	depends on NET_CLS_ACT
 	select NET_INGRESS
-	select NET_EGRESS
 	---help---
-	  Say Y here if you want to use classifiers for incoming and/or outgoing
-	  packets. This qdisc doesn't do anything else besides running classifiers,
-	  which can also have actions attached to them. In case of outgoing packets,
-	  classifiers that this qdisc holds are executed in the transmit path
-	  before real enqueuing to an egress qdisc happens.
-
+	  Say Y here if you want to use classifiers for incoming packets.
 	  If unsure, say Y.
 
-	  To compile this code as a module, choose M here: the module will be
-	  called sch_ingress with alias of sch_clsact.
+	  To compile this code as a module, choose M here: the
+	  module will be called sch_ingress.
 
 config NET_SCH_PLUG
 	tristate "Plug network traffic until release (PLUG)"
@@ -423,12 +449,6 @@ config CLS_U32_MARK
 	---help---
 	  Say Y here to be able to use netfilter marks as u32 key.
 
-config CLS_U32_EXTMARK
-	bool "Netfilter extended marks support"
-	depends on NET_CLS_U32
-	---help---
-	  Say Y here to be able to use netfilter marks as u32 key.
-
 config NET_CLS_RSVP
 	tristate "IPv4 Resource Reservation Protocol (RSVP)"
 	select NET_CLS
@@ -499,16 +519,6 @@ config NET_CLS_FLOWER
 
 	  To compile this code as a module, choose M here: the module will
 	  be called cls_flower.
-
-config NET_CLS_MATCHALL
-	tristate "Match-all classifier"
-	select NET_CLS
-	---help---
-	  If you say Y here, you will be able to classify packets based on
-	  nothing. Every packet will match.
-
-	  To compile this code as a module, choose M here: the module will
-	  be called cls_matchall.
 
 config NET_EMATCH
 	bool "Extended Matches"
@@ -755,55 +765,6 @@ config NET_ACT_CONNMARK
 	  To compile this code as a module, choose M here: the
 	  module will be called act_connmark.
 
-config NET_ACT_SKBMOD
-        tristate "skb data modification action"
-        depends on NET_CLS_ACT
-        ---help---
-         Say Y here to allow modification of skb data
-
-         If unsure, say N.
-
-         To compile this code as a module, choose M here: the
-         module will be called act_skbmod.
-
-config NET_ACT_IFE
-        tristate "Inter-FE action based on IETF ForCES InterFE LFB"
-        depends on NET_CLS_ACT
-        ---help---
-	  Say Y here to allow for sourcing and terminating metadata
-	  For details refer to netdev01 paper:
-	  "Distributing Linux Traffic Control Classifier-Action Subsystem"
-	   Authors: Jamal Hadi Salim and Damascene M. Joachimpillai
-
-	  To compile this code as a module, choose M here: the
-	  module will be called act_ife.
-
-config NET_ACT_TUNNEL_KEY
-        tristate "IP tunnel metadata manipulation"
-        depends on NET_CLS_ACT
-        ---help---
-	  Say Y here to set/release ip tunnel metadata.
-
-	  If unsure, say N.
-
-	  To compile this code as a module, choose M here: the
-	  module will be called act_tunnel_key.
-
-config NET_IFE_SKBMARK
-        tristate "Support to encoding decoding skb mark on IFE action"
-        depends on NET_ACT_IFE
-        ---help---
-
-config NET_IFE_SKBPRIO
-        tristate "Support to encoding decoding skb prio on IFE action"
-        depends on NET_ACT_IFE
-        ---help---
-
-config NET_IFE_SKBTCINDEX
-        tristate "Support to encoding decoding skb tcindex on IFE action"
-        depends on NET_ACT_IFE
-        ---help---
-
 config NET_CLS_IND
 	bool "Incoming device classification"
 	depends on NET_CLS_U32 || NET_CLS_FW
@@ -811,17 +772,6 @@ config NET_CLS_IND
 	  Say Y here to extend the u32 and fw classifier to support
 	  classification based on the incoming device. This option is
 	  likely to disappear in favour of the metadata ematch.
-
-config NET_ACT_COLMARK
-	tristate "Color marking"
-	depends on NET_CLS_ACT
-	---help---
-	  Say Y here to configure color marking type and mode.
-
-	  If unsure, say N.
-
-	  To compile this code as a module, choose M here: the
-	  module will be called act_colmark.
 
 endif # NET_SCHED
 

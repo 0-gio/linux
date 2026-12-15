@@ -25,12 +25,6 @@
 #define PLL_VCO_HIGH_SHIFT 19
 #define PLL_VCO_LOW_SHIFT  30
 
-/*
- * PLL MACRO_SELECT modes 0 to 5 choose pre-calculated PLL output frequencies
- * from a look-up table. Mode 7 allows user to manipulate PLL clock dividers
- */
-#define PLL_USER_MODE 7
-
 /* number of delay loops waiting for PLL to lock */
 #define LOCK_DELAY 100
 
@@ -69,6 +63,16 @@ enum vco_freq_range {
 	VCO_MAX       = 4000000000U,
 };
 
+struct iproc_pll;
+
+struct iproc_clk {
+	struct clk_hw hw;
+	const char *name;
+	struct iproc_pll *pll;
+	unsigned long rate;
+	const struct iproc_clk_ctrl *ctrl;
+};
+
 struct iproc_pll {
 	void __iomem *status_base;
 	void __iomem *control_base;
@@ -78,12 +82,9 @@ struct iproc_pll {
 	const struct iproc_pll_ctrl *ctrl;
 	const struct iproc_pll_vco_param *vco_param;
 	unsigned int num_vco_entries;
-};
 
-struct iproc_clk {
-	struct clk_hw hw;
-	struct iproc_pll *pll;
-	const struct iproc_clk_ctrl *ctrl;
+	struct clk_onecell_data clk_data;
+	struct iproc_clk *clks;
 };
 
 #define to_iproc_clk(hw) container_of(hw, struct iproc_clk, hw)
@@ -214,10 +215,7 @@ static void __pll_put_in_reset(struct iproc_pll *pll)
 	const struct iproc_pll_reset_ctrl *reset = &ctrl->reset;
 
 	val = readl(pll->control_base + reset->offset);
-	if (ctrl->flags & IPROC_CLK_PLL_RESET_ACTIVE_LOW)
-		val |= BIT(reset->reset_shift) | BIT(reset->p_reset_shift);
-	else
-		val &= ~(BIT(reset->reset_shift) | BIT(reset->p_reset_shift));
+	val &= ~(1 << reset->reset_shift | 1 << reset->p_reset_shift);
 	iproc_pll_write(pll, pll->control_base, reset->offset, val);
 }
 
@@ -238,10 +236,7 @@ static void __pll_bring_out_reset(struct iproc_pll *pll, unsigned int kp,
 	iproc_pll_write(pll, pll->control_base, dig_filter->offset, val);
 
 	val = readl(pll->control_base + reset->offset);
-	if (ctrl->flags & IPROC_CLK_PLL_RESET_ACTIVE_LOW)
-		val &= ~(BIT(reset->reset_shift) | BIT(reset->p_reset_shift));
-	else
-		val |= BIT(reset->reset_shift) | BIT(reset->p_reset_shift);
+	val |= 1 << reset->reset_shift | 1 << reset->p_reset_shift;
 	iproc_pll_write(pll, pll->control_base, reset->offset, val);
 }
 
@@ -256,7 +251,6 @@ static int pll_set_rate(struct iproc_clk *clk, unsigned int rate_index,
 	u32 val;
 	enum kp_band kp_index;
 	unsigned long ref_freq;
-	const char *clk_name = clk_hw_get_name(&clk->hw);
 
 	/*
 	 * reference frequency = parent frequency / PDIV
@@ -279,34 +273,24 @@ static int pll_set_rate(struct iproc_clk *clk, unsigned int rate_index,
 		kp_index = KP_BAND_HIGH_HIGH;
 	} else {
 		pr_err("%s: pll: %s has invalid rate: %lu\n", __func__,
-				clk_name, rate);
+				clk->name, rate);
 		return -EINVAL;
 	}
 
 	kp = get_kp(ref_freq, kp_index);
 	if (kp < 0) {
-		pr_err("%s: pll: %s has invalid kp\n", __func__, clk_name);
+		pr_err("%s: pll: %s has invalid kp\n", __func__, clk->name);
 		return kp;
 	}
 
 	ret = __pll_enable(pll);
 	if (ret) {
-		pr_err("%s: pll: %s fails to enable\n", __func__, clk_name);
+		pr_err("%s: pll: %s fails to enable\n", __func__, clk->name);
 		return ret;
 	}
 
 	/* put PLL in reset */
 	__pll_put_in_reset(pll);
-
-	/* set PLL in user mode before modifying PLL controls */
-	if (ctrl->flags & IPROC_CLK_PLL_USER_MODE_ON) {
-		val = readl(pll->control_base + ctrl->macro_mode.offset);
-		val &= ~(bit_mask(ctrl->macro_mode.width) <<
-			ctrl->macro_mode.shift);
-		val |= PLL_USER_MODE << ctrl->macro_mode.shift;
-		iproc_pll_write(pll, pll->control_base,
-			ctrl->macro_mode.offset, val);
-	}
 
 	iproc_pll_write(pll, pll->control_base, ctrl->vco_ctrl.u_offset, 0);
 
@@ -348,7 +332,7 @@ static int pll_set_rate(struct iproc_clk *clk, unsigned int rate_index,
 
 	ret = pll_wait_for_lock(pll);
 	if (ret < 0) {
-		pr_err("%s: pll: %s failed to lock\n", __func__, clk_name);
+		pr_err("%s: pll: %s failed to lock\n", __func__, clk->name);
 		return ret;
 	}
 
@@ -384,15 +368,16 @@ static unsigned long iproc_pll_recalc_rate(struct clk_hw *hw,
 	u32 val;
 	u64 ndiv, ndiv_int, ndiv_frac;
 	unsigned int pdiv;
-	unsigned long rate;
 
 	if (parent_rate == 0)
 		return 0;
 
 	/* PLL needs to be locked */
 	val = readl(pll->status_base + ctrl->status.offset);
-	if ((val & (1 << ctrl->status.shift)) == 0)
+	if ((val & (1 << ctrl->status.shift)) == 0) {
+		clk->rate = 0;
 		return 0;
+	}
 
 	/*
 	 * PLL output frequency =
@@ -414,14 +399,14 @@ static unsigned long iproc_pll_recalc_rate(struct clk_hw *hw,
 	val = readl(pll->control_base + ctrl->pdiv.offset);
 	pdiv = (val >> ctrl->pdiv.shift) & bit_mask(ctrl->pdiv.width);
 
-	rate = (ndiv * parent_rate) >> 20;
+	clk->rate = (ndiv * parent_rate) >> 20;
 
 	if (pdiv == 0)
-		rate *= 2;
+		clk->rate *= 2;
 	else
-		rate /= pdiv;
+		clk->rate /= pdiv;
 
-	return rate;
+	return clk->rate;
 }
 
 static long iproc_pll_round_rate(struct clk_hw *hw, unsigned long rate,
@@ -511,7 +496,6 @@ static unsigned long iproc_clk_recalc_rate(struct clk_hw *hw,
 	struct iproc_pll *pll = clk->pll;
 	u32 val;
 	unsigned int mdiv;
-	unsigned long rate;
 
 	if (parent_rate == 0)
 		return 0;
@@ -521,12 +505,9 @@ static unsigned long iproc_clk_recalc_rate(struct clk_hw *hw,
 	if (mdiv == 0)
 		mdiv = 256;
 
-	if (ctrl->flags & IPROC_CLK_MCLK_DIV_BY_2)
-		rate = parent_rate / (mdiv * 2);
-	else
-		rate = parent_rate / mdiv;
+	clk->rate = parent_rate / mdiv;
 
-	return rate;
+	return clk->rate;
 }
 
 static long iproc_clk_round_rate(struct clk_hw *hw, unsigned long rate,
@@ -562,10 +543,7 @@ static int iproc_clk_set_rate(struct clk_hw *hw, unsigned long rate,
 	if (rate == 0 || parent_rate == 0)
 		return -EINVAL;
 
-	if (ctrl->flags & IPROC_CLK_MCLK_DIV_BY_2)
-		div = DIV_ROUND_UP(parent_rate, rate * 2);
-	else
-		div = DIV_ROUND_UP(parent_rate, rate);
+	div = DIV_ROUND_UP(parent_rate, rate);
 	if (div > 256)
 		return -EINVAL;
 
@@ -577,6 +555,7 @@ static int iproc_clk_set_rate(struct clk_hw *hw, unsigned long rate,
 		val |= div << ctrl->mdiv.shift;
 	}
 	iproc_pll_write(pll, pll->control_base, ctrl->mdiv.offset, val);
+	clk->rate = parent_rate / div;
 
 	return 0;
 }
@@ -615,13 +594,11 @@ void __init iproc_pll_clk_setup(struct device_node *node,
 				unsigned int num_clks)
 {
 	int i, ret;
+	struct clk *clk;
 	struct iproc_pll *pll;
 	struct iproc_clk *iclk;
 	struct clk_init_data init;
 	const char *parent_name;
-	struct iproc_clk *iclk_array;
-	struct clk_hw_onecell_data *clk_data;
-	const char *clk_name;
 
 	if (WARN_ON(!pll_ctrl) || WARN_ON(!clk_ctrl))
 		return;
@@ -630,14 +607,14 @@ void __init iproc_pll_clk_setup(struct device_node *node,
 	if (WARN_ON(!pll))
 		return;
 
-	clk_data = kzalloc(sizeof(*clk_data->hws) * num_clks +
-				sizeof(*clk_data), GFP_KERNEL);
-	if (WARN_ON(!clk_data))
+	pll->clk_data.clk_num = num_clks;
+	pll->clk_data.clks = kcalloc(num_clks, sizeof(*pll->clk_data.clks),
+				     GFP_KERNEL);
+	if (WARN_ON(!pll->clk_data.clks))
 		goto err_clk_data;
-	clk_data->num = num_clks;
 
-	iclk_array = kcalloc(num_clks, sizeof(struct iproc_clk), GFP_KERNEL);
-	if (WARN_ON(!iclk_array))
+	pll->clks = kcalloc(num_clks, sizeof(*pll->clks), GFP_KERNEL);
+	if (WARN_ON(!pll->clks))
 		goto err_clks;
 
 	pll->control_base = of_iomap(node, 0);
@@ -667,15 +644,11 @@ void __init iproc_pll_clk_setup(struct device_node *node,
 	/* initialize and register the PLL itself */
 	pll->ctrl = pll_ctrl;
 
-	iclk = &iclk_array[0];
+	iclk = &pll->clks[0];
 	iclk->pll = pll;
+	iclk->name = node->name;
 
-	ret = of_property_read_string_index(node, "clock-output-names",
-					    0, &clk_name);
-	if (WARN_ON(ret))
-		goto err_pll_register;
-
-	init.name = clk_name;
+	init.name = node->name;
 	init.ops = &iproc_pll_ops;
 	init.flags = 0;
 	parent_name = of_clk_get_parent_name(node, 0);
@@ -690,23 +663,26 @@ void __init iproc_pll_clk_setup(struct device_node *node,
 
 	iproc_pll_sw_cfg(pll);
 
-	ret = clk_hw_register(NULL, &iclk->hw);
-	if (WARN_ON(ret))
+	clk = clk_register(NULL, &iclk->hw);
+	if (WARN_ON(IS_ERR(clk)))
 		goto err_pll_register;
 
-	clk_data->hws[0] = &iclk->hw;
-	parent_name = clk_name;
+	pll->clk_data.clks[0] = clk;
 
 	/* now initialize and register all leaf clocks */
 	for (i = 1; i < num_clks; i++) {
+		const char *clk_name;
+
 		memset(&init, 0, sizeof(init));
+		parent_name = node->name;
 
 		ret = of_property_read_string_index(node, "clock-output-names",
 						    i, &clk_name);
 		if (WARN_ON(ret))
 			goto err_clk_register;
 
-		iclk = &iclk_array[i];
+		iclk = &pll->clks[i];
+		iclk->name = clk_name;
 		iclk->pll = pll;
 		iclk->ctrl = &clk_ctrl[i];
 
@@ -717,22 +693,22 @@ void __init iproc_pll_clk_setup(struct device_node *node,
 		init.num_parents = (parent_name ? 1 : 0);
 		iclk->hw.init = &init;
 
-		ret = clk_hw_register(NULL, &iclk->hw);
-		if (WARN_ON(ret))
+		clk = clk_register(NULL, &iclk->hw);
+		if (WARN_ON(IS_ERR(clk)))
 			goto err_clk_register;
 
-		clk_data->hws[i] = &iclk->hw;
+		pll->clk_data.clks[i] = clk;
 	}
 
-	ret = of_clk_add_hw_provider(node, of_clk_hw_onecell_get, clk_data);
+	ret = of_clk_add_provider(node, of_clk_src_onecell_get, &pll->clk_data);
 	if (WARN_ON(ret))
 		goto err_clk_register;
 
 	return;
 
 err_clk_register:
-	while (--i >= 0)
-		clk_hw_unregister(clk_data->hws[i]);
+	for (i = 0; i < num_clks; i++)
+		clk_unregister(pll->clk_data.clks[i]);
 
 err_pll_register:
 	if (pll->status_base != pll->control_base)
@@ -749,10 +725,10 @@ err_asiu_iomap:
 	iounmap(pll->control_base);
 
 err_pll_iomap:
-	kfree(iclk_array);
+	kfree(pll->clks);
 
 err_clks:
-	kfree(clk_data);
+	kfree(pll->clk_data.clks);
 
 err_clk_data:
 	kfree(pll);

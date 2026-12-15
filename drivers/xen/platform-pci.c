@@ -2,9 +2,6 @@
  * platform-pci.c
  *
  * Xen platform PCI device driver
- *
- * Authors: ssmith@xensource.com and stefano.stabellini@eu.citrix.com
- *
  * Copyright (c) 2005, Intel Corporation.
  * Copyright (c) 2007, XenSource Inc.
  * Copyright (c) 2010, Citrix
@@ -27,7 +24,7 @@
 
 #include <linux/interrupt.h>
 #include <linux/io.h>
-#include <linux/init.h>
+#include <linux/module.h>
 #include <linux/pci.h>
 
 #include <xen/platform_pci.h>
@@ -38,6 +35,10 @@
 #include <xen/xen-ops.h>
 
 #define DRV_NAME    "xen-platform-pci"
+
+MODULE_AUTHOR("ssmith@xensource.com and stefano.stabellini@eu.citrix.com");
+MODULE_DESCRIPTION("Xen platform PCI device");
+MODULE_LICENSE("GPL");
 
 static unsigned long platform_mmio;
 static unsigned long platform_mmio_alloc;
@@ -100,8 +101,8 @@ static int platform_pci_resume(struct pci_dev *pdev)
 	return 0;
 }
 
-static int platform_pci_probe(struct pci_dev *pdev,
-			      const struct pci_device_id *ent)
+static int platform_pci_init(struct pci_dev *pdev,
+			     const struct pci_device_id *ent)
 {
 	int i, ret;
 	long ioaddr;
@@ -149,7 +150,7 @@ static int platform_pci_probe(struct pci_dev *pdev,
 		if (ret) {
 			dev_warn(&pdev->dev, "Unable to set the evtchn callback "
 					 "err=%d\n", ret);
-			goto irq_out;
+			goto out;
 		}
 	}
 
@@ -157,7 +158,7 @@ static int platform_pci_probe(struct pci_dev *pdev,
 	grant_frames = alloc_xen_mmio(PAGE_SIZE * max_nr_gframes);
 	ret = gnttab_setup_auto_xlat_frames(grant_frames);
 	if (ret)
-		goto irq_out;
+		goto out;
 	ret = gnttab_init();
 	if (ret)
 		goto grant_out;
@@ -165,9 +166,6 @@ static int platform_pci_probe(struct pci_dev *pdev,
 	return 0;
 grant_out:
 	gnttab_free_auto_xlat_frames();
-irq_out:
-	if (!xen_have_vector_callback)
-		free_irq(pdev->irq, pdev);
 out:
 	pci_release_region(pdev, 0);
 mem_out:
@@ -183,17 +181,20 @@ static struct pci_device_id platform_pci_tbl[] = {
 	{0,}
 };
 
+MODULE_DEVICE_TABLE(pci, platform_pci_tbl);
+
 static struct pci_driver platform_driver = {
 	.name =           DRV_NAME,
-	.probe =          platform_pci_probe,
+	.probe =          platform_pci_init,
 	.id_table =       platform_pci_tbl,
 #ifdef CONFIG_PM
 	.resume_early =   platform_pci_resume,
 #endif
 };
 
-static int __init platform_pci_init(void)
+static int __init platform_pci_module_init(void)
 {
 	return pci_register_driver(&platform_driver);
 }
-device_initcall(platform_pci_init);
+
+module_init(platform_pci_module_init);

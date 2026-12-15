@@ -49,7 +49,7 @@
 #include <linux/cpu.h>
 #include <linux/jump_label.h>
 
-#include <asm/sections.h>
+#include <asm-generic/sections.h>
 #include <asm/cacheflush.h>
 #include <asm/errno.h>
 #include <asm/uaccess.h>
@@ -122,20 +122,12 @@ enum kprobe_slot_state {
 
 static void *alloc_insn_page(void)
 {
-#if defined(CONFIG_AVM_ENHANCED)
-	return kmalloc(PAGE_SIZE, GFP_KERNEL);
-#else
 	return module_alloc(PAGE_SIZE);
-#endif
 }
 
 void __weak free_insn_page(void *page)
 {
-#if defined(CONFIG_AVM_ENHANCED)
-	kfree(page);
-#else
 	module_memfree(page);
-#endif
 }
 
 struct kprobe_insn_cache kprobe_insn_slots = {
@@ -1624,14 +1616,12 @@ static struct kprobe *__disable_kprobe(struct kprobe *p)
 		/* Try to disarm and disable this/parent probe */
 		if (p == orig_p || aggr_kprobe_disabled(orig_p)) {
 			/*
-			 * Don't be lazy here.  Even if 'kprobes_all_disarmed'
-			 * is false, 'orig_p' might not have been armed yet.
-			 * Note arm_all_kprobes() __tries__ to arm all kprobes
-			 * on the best effort basis.
+			 * If kprobes_all_disarmed is set, orig_p
+			 * should have already been disarmed, so
+			 * skip unneed disarming process.
 			 */
-			if (!kprobes_all_disarmed && !kprobe_disabled(orig_p))
+			if (!kprobes_all_disarmed)
 				disarm_kprobe(orig_p, true);
-
 			orig_p->flags |= KPROBE_FLAG_DISABLED;
 		}
 	}
@@ -1908,9 +1898,6 @@ int register_kretprobe(struct kretprobe *rp)
 				return -EINVAL;
 		}
 	}
-
-	if (rp->data_size > KRETPROBE_MAX_DATA_SIZE)
-		return -E2BIG;
 
 	rp->kp.pre_handler = pre_handler_kretprobe;
 	rp->kp.post_handler = NULL;

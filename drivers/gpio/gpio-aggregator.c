@@ -21,7 +21,7 @@
 #include <linux/platform_device.h>
 #include <linux/spinlock.h>
 #include <linux/string.h>
-#include <linux/slab.h>
+#include "gpio-aggregator-avm-wrapper.h"
 
 /*
  * GPIO Aggregator sysfs interface
@@ -230,7 +230,7 @@ free_dev_id:
 	kfree(aggr->lookups->dev_id);
 remove_idr:
 	mutex_lock(&gpio_aggregator_lock);
-	idr_remove(&gpio_aggregator_idr, id);
+	idr_remove_wrapper(&gpio_aggregator_idr, id);
 	mutex_unlock(&gpio_aggregator_lock);
 free_table:
 	kfree(aggr->lookups);
@@ -265,7 +265,7 @@ static ssize_t delete_device_store(struct device_driver *driver,
 		return error;
 
 	mutex_lock(&gpio_aggregator_lock);
-	aggr = idr_remove(&gpio_aggregator_idr, id);
+	aggr = idr_remove_wrapper(&gpio_aggregator_idr, id);
 	mutex_unlock(&gpio_aggregator_lock);
 	if (!aggr)
 		return -ENOENT;
@@ -444,7 +444,12 @@ static int gpio_aggregator_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	for (i = 0; i < n; i++) {
+	/* AVM/CMM: very ugly patch for 6820(v3), see JZ-114304 */
+#if defined(CONFIG_ATH79_MACH_AVM_HW214) || defined(CONFIG_ATH79_MACH_AVM_HW254)
+		descs[i] = devm_gpiod_get_index(dev, NULL, i, GPIOD_OUT_LOW);
+#else
 		descs[i] = devm_gpiod_get_index(dev, NULL, i, GPIOD_ASIS);
+#endif
 		if (IS_ERR(descs[i]))
 			return PTR_ERR(descs[i]);
 	}

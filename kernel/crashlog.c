@@ -1,6 +1,6 @@
 /*
  * Crash information logger
- * Copyright (C) 2010 Felix Fietkau <nbd@nbd.name>
+ * Copyright (C) 2010 Felix Fietkau <nbd@openwrt.org>
  *
  * Based on ramoops.c
  *   Copyright (C) 2010 Marco Stornelli <marco.stornelli@gmail.com>
@@ -29,19 +29,18 @@
 #include <linux/kmsg_dump.h>
 #include <linux/module.h>
 #include <linux/pfn.h>
-#include <linux/vmalloc.h>
 #include <asm/io.h>
 
-#define CRASHLOG_PAGES 4
-#define CRASHLOG_SIZE (CRASHLOG_PAGES * PAGE_SIZE)
-#define CRASHLOG_MAGIC 0xa1eedead
+#define CRASHLOG_PAGES	4
+#define CRASHLOG_SIZE	(CRASHLOG_PAGES * PAGE_SIZE)
+#define CRASHLOG_MAGIC	0xa1eedead
 
 /*
  * Start the log at 1M before the end of RAM, as some boot loaders like
  * to use the end of the RAM for stack usage and other things
  * If this fails, fall back to using the last part.
  */
-#define CRASHLOG_OFFSET (1024 * 1024)
+#define CRASHLOG_OFFSET	(1024 * 1024)
 
 struct crashlog_data {
 	u32 magic;
@@ -57,57 +56,37 @@ static bool first = true;
 
 extern struct list_head *crashlog_modules;
 
-static bool crashlog_set_addr(phys_addr_t addr, phys_addr_t size)
-{
-	/* Limit to lower 64 MB to avoid highmem */
-	phys_addr_t limit = 64 * 1024 * 1024;
-
-	if (crashlog_addr)
-		return false;
-
-	if (addr > limit)
-		return false;
-
-	if (addr + size > limit)
-		size = limit - addr;
-
-	crashlog_addr = addr;
-
-	if (addr + size > CRASHLOG_OFFSET)
-		crashlog_addr += size - CRASHLOG_OFFSET;
-
-	return true;
-}
-
 #ifndef CONFIG_NO_BOOTMEM
 void __init crashlog_init_bootmem(bootmem_data_t *bdata)
 {
-	phys_addr_t start, end;
+	unsigned long addr;
 
-	start = PFN_PHYS(bdata->node_low_pfn);
-	end = PFN_PHYS(bdata->node_min_pfn);
-	if (!crashlog_set_addr(start, end - start))
+	if (crashlog_addr)
 		return;
 
-	if (reserve_bootmem(crashlog_addr, CRASHLOG_SIZE, BOOTMEM_EXCLUSIVE) < 0) {
-		printk("Crashlog failed to allocate RAM at address 0x%lx\n",
-		       crashlog_addr);
-		crashlog_addr = 0;
+	addr = PFN_PHYS(bdata->node_low_pfn) - CRASHLOG_OFFSET;
+	if (reserve_bootmem(addr, CRASHLOG_SIZE, BOOTMEM_EXCLUSIVE) < 0) {
+		printk("Crashlog failed to allocate RAM at address 0x%lx\n", addr);
+		bdata->node_low_pfn -= CRASHLOG_PAGES;
+		addr = PFN_PHYS(bdata->node_low_pfn);
 	}
+	crashlog_addr = addr;
 }
 #endif
 
 #ifdef CONFIG_HAVE_MEMBLOCK
-void __init_memblock crashlog_init_memblock(phys_addr_t addr, phys_addr_t size)
+void __meminit crashlog_init_memblock(phys_addr_t addr, phys_addr_t size)
 {
-	if (!crashlog_set_addr(addr, size))
+	if (crashlog_addr)
 		return;
 
-	if (memblock_reserve(crashlog_addr, CRASHLOG_SIZE)) {
-		printk("Crashlog failed to allocate RAM at address 0x%lx\n",
-		       crashlog_addr);
-		crashlog_addr = 0;
+	addr += size - CRASHLOG_OFFSET;
+	if (memblock_reserve(addr, CRASHLOG_SIZE)) {
+		printk("Crashlog failed to allocate RAM at address 0x%lx\n", (unsigned long) addr);
+		return;
 	}
+
+	crashlog_addr = addr;
 }
 #endif
 
@@ -117,12 +96,12 @@ static void __init crashlog_copy(void)
 		return;
 
 	if (!crashlog_buf->len || crashlog_buf->len >
-					  CRASHLOG_SIZE - sizeof(*crashlog_buf))
+	    CRASHLOG_SIZE - sizeof(*crashlog_buf))
 		return;
 
 	crashlog_blob.size = crashlog_buf->len;
 	crashlog_blob.data = kmemdup(crashlog_buf->data,
-				     crashlog_buf->len, GFP_KERNEL);
+		crashlog_buf->len, GFP_KERNEL);
 
 	debugfs_create_blob("crashlog", 0700, NULL, &crashlog_blob);
 }
@@ -148,7 +127,7 @@ static void crashlog_printf(const char *fmt, ...)
 }
 
 static void crashlog_do_dump(struct kmsg_dumper *dumper,
-			     enum kmsg_dump_reason reason)
+		enum kmsg_dump_reason reason)
 {
 	struct timeval tv;
 	struct module *m;
@@ -160,14 +139,14 @@ static void crashlog_do_dump(struct kmsg_dumper *dumper,
 
 	do_gettimeofday(&tv);
 	crashlog_printf("Time: %lu.%lu\n",
-			(long)tv.tv_sec, (long)tv.tv_usec);
+		(long)tv.tv_sec, (long)tv.tv_usec);
 
 	if (first) {
 		crashlog_printf("Modules:");
-		list_for_each_entry (m, crashlog_modules, list) {
+		list_for_each_entry(m, crashlog_modules, list) {
 			crashlog_printf("\t%s@%p+%x", m->name,
-					m->core_layout.base, m->core_layout.size,
-					m->init_layout.base, m->init_layout.size);
+			m->module_core, m->core_size,
+			m->module_init, m->init_size);
 		}
 		crashlog_printf("\n");
 		first = false;
@@ -180,23 +159,13 @@ static void crashlog_do_dump(struct kmsg_dumper *dumper,
 	crashlog_buf->len += len;
 }
 
+
 int __init crashlog_init_fs(void)
 {
-	struct page *pages[CRASHLOG_PAGES];
-	pgprot_t prot;
-	int i;
-
-	if (!crashlog_addr) {
-		printk("No memory allocated for crashlog\n");
+	if (!crashlog_addr)
 		return -ENOMEM;
-	}
 
-	printk("Crashlog allocated RAM at address 0x%lx\n", (unsigned long)crashlog_addr);
-	for (i = 0; i < CRASHLOG_PAGES; i++)
-		pages[i] = pfn_to_page((crashlog_addr >> PAGE_SHIFT) + i);
-
-	prot = pgprot_writecombine(PAGE_KERNEL);
-	crashlog_buf = vmap(pages, CRASHLOG_PAGES, VM_MAP, prot);
+	crashlog_buf = ioremap(crashlog_addr, CRASHLOG_SIZE);
 
 	crashlog_copy();
 

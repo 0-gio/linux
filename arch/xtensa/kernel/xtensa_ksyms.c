@@ -94,11 +94,13 @@ unsigned int __sync_fetch_and_or_4(volatile void *p, unsigned int v)
 }
 EXPORT_SYMBOL(__sync_fetch_and_or_4);
 
+#ifdef CONFIG_NET
 /*
  * Networking support
  */
 EXPORT_SYMBOL(csum_partial);
 EXPORT_SYMBOL(csum_partial_copy_generic);
+#endif /* CONFIG_NET */
 
 /*
  * Architecture-specific symbols

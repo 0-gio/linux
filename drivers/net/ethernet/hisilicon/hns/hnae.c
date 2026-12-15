@@ -80,7 +80,7 @@ static void hnae_unmap_buffer(struct hnae_ring *ring, struct hnae_desc_cb *cb)
 	if (cb->type == DESC_TYPE_SKB)
 		dma_unmap_single(ring_to_dev(ring), cb->dma, cb->length,
 				 ring_to_dma_dir(ring));
-	else if (cb->length)
+	else
 		dma_unmap_page(ring_to_dev(ring), cb->dma, cb->length,
 			       ring_to_dma_dir(ring));
 }
@@ -95,23 +95,21 @@ static struct hnae_buf_ops hnae_bops = {
 static int __ae_match(struct device *dev, const void *data)
 {
 	struct hnae_ae_dev *hdev = cls_to_ae_dev(dev);
+	const char *ae_id = data;
 
-	if (dev_of_node(hdev->dev))
-		return (data == &hdev->dev->of_node->fwnode);
-	else if (is_acpi_node(hdev->dev->fwnode))
-		return (data == hdev->dev->fwnode);
+	if (!strncmp(ae_id, hdev->name, AE_NAME_SIZE))
+		return 1;
 
-	dev_err(dev, "__ae_match cannot read cfg data from OF or acpi\n");
 	return 0;
 }
 
-static struct hnae_ae_dev *find_ae(const struct fwnode_handle *fwnode)
+static struct hnae_ae_dev *find_ae(const char *ae_id)
 {
 	struct device *dev;
 
-	WARN_ON(!fwnode);
+	WARN_ON(!ae_id);
 
-	dev = class_find_device(hnae_class, NULL, fwnode, __ae_match);
+	dev = class_find_device(hnae_class, NULL, ae_id, __ae_match);
 
 	return dev ? cls_to_ae_dev(dev) : NULL;
 }
@@ -320,8 +318,7 @@ EXPORT_SYMBOL(hnae_reinit_handle);
  * return handle ptr or ERR_PTR
  */
 struct hnae_handle *hnae_get_handle(struct device *owner_dev,
-				    const struct fwnode_handle	*fwnode,
-				    u32 port_id,
+				    const char *ae_id, u32 port_id,
 				    struct hnae_buf_ops *bops)
 {
 	struct hnae_ae_dev *dev;
@@ -329,7 +326,7 @@ struct hnae_handle *hnae_get_handle(struct device *owner_dev,
 	int i, j;
 	int ret;
 
-	dev = find_ae(fwnode);
+	dev = find_ae(ae_id);
 	if (!dev)
 		return ERR_PTR(-ENODEV);
 
@@ -408,6 +405,7 @@ int hnae_ae_register(struct hnae_ae_dev *hdev, struct module *owner)
 
 	if (!hdev->ops || !hdev->ops->get_handle ||
 	    !hdev->ops->toggle_ring_irq ||
+	    !hdev->ops->toggle_queue_status ||
 	    !hdev->ops->get_status || !hdev->ops->adjust_link)
 		return -EINVAL;
 
@@ -418,10 +416,8 @@ int hnae_ae_register(struct hnae_ae_dev *hdev, struct module *owner)
 	hdev->cls_dev.release = hnae_release;
 	(void)dev_set_name(&hdev->cls_dev, "hnae%d", hdev->id);
 	ret = device_register(&hdev->cls_dev);
-	if (ret) {
-		put_device(&hdev->cls_dev);
+	if (ret)
 		return ret;
-	}
 
 	__module_get(THIS_MODULE);
 
