@@ -54,11 +54,11 @@ override LOCALVERSION = $()
 export LOCALVERSION
 
 ifeq ($(INSTALL_HDR_PATH),)
-override INSTALL_HDR_PATH = $(FRITZ_BOX_BUILD_DIR)/KERNEL_miami_build/src/main/filesystem/usr
+override INSTALL_HDR_PATH = $(FRITZ_BOX_BUILD_DIR)/KERNEL_alder_build/src/main/filesystem/usr
 $(call show_info,.kernelvariables: Using cached INSTALL_HDR_PATH=$(INSTALL_HDR_PATH))
 endif
 ifeq ($(INSTALL_MOD_PATH),)
-override INSTALL_MOD_PATH = $(FRITZ_BOX_BUILD_DIR)/KERNEL_miami_build/src/main/filesystem
+override INSTALL_MOD_PATH = $(FRITZ_BOX_BUILD_DIR)/KERNEL_alder_build/src/main/filesystem
 $(call show_info,.kernelvariables: Using cached INSTALL_MOD_PATH=$(INSTALL_MOD_PATH))
 endif
 override INSTALL_HDR_PATH := $(INSTALL_HDR_PATH)
@@ -71,7 +71,7 @@ export INSTALL_MOD_STRIP
 CONFIG_DEBUG_SECTION_MISMATCH ?= y
 export CONFIG_DEBUG_SECTION_MISMATCH
 
-export AVM_KCONFIG_CONFIG = avm/conf/linux-5.4.miami
+export AVM_KCONFIG_CONFIG = avm/conf/linux-5.4.alder
 
 # Enable diffconfig output by default. Comment the following line in
 # <KGW>/templates/kbuild/kernelvariables to disable.
