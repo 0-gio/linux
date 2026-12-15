@@ -3,27 +3,27 @@
 	.previous
 	.gnu_attribute 4, 3
 
- # -G value = 0, Arch = 34kc, ISA = 33
- # GNU C (Buildroot 2011.08) version 4.6.1 (mips-unknown-linux-uclibc)
+ # -G value = 0, Arch = mips32r2, ISA = 33
+ # GNU C (Buildroot 2011.08) version 4.6.1 (mipsel-unknown-linux-uclibc)
  #	compiled by GNU C version 4.5.2, GMP version 5.0.1, MPFR version 3.0.1, MPC version 0.9
  # GGC heuristics: --param ggc-min-expand=100 --param ggc-min-heapsize=131072
  # angegebene Optionen:  -nostdinc -I include
- # -I /home/jpluschke/FBox/test/GPL_test/7330_05.20-22011/GPL/linux-2.6.32/arch/mips/include
- # -I arch/mips/include/asm/mach-infineon
- # -I /home/jpluschke/FBox/test/GPL_test/7330_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/mach-generic
- # -iprefix /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-ar9-gcc_x86_64/usr/bin/../lib/gcc/mips-unknown-linux-uclibc/4.6.1/
- # -isysroot /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-ar9-gcc_x86_64/usr/bin/../mips-unknown-linux-uclibc/sysroot
- # -D __KERNEL__ -D VMLINUX_LOAD_ADDRESS=0xFFFFFFFF80002000 -D DATAOFFSET=0
- # -U _MIPS_ISA -D _MIPS_ISA=_MIPS_ISA_MIPS32 -D KBUILD_STR(s)=#s
- # -D KBUILD_BASENAME=KBUILD_STR(asm_offsets)
+ # -I /home/jpluschke/FBox/test/GPL_test/7270_05.20-22011/GPL/linux-2.6.32/arch/mips/include
+ # -I /home/jpluschke/FBox/test/GPL_test/7270_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/mach-ur8
+ # -I /home/jpluschke/FBox/test/GPL_test/7270_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/mach-generic
+ # -iprefix /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-ur8-gcc_x86_64/usr/bin/../lib/gcc/mipsel-unknown-linux-uclibc/4.6.1/
+ # -isysroot /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-ur8-gcc_x86_64/usr/bin/../mipsel-unknown-linux-uclibc/sysroot
+ # -D __KERNEL__ -D VMLINUX_LOAD_ADDRESS=0xffffffff94100000 -D DATAOFFSET=0
+ # -D KBUILD_STR(s)=#s -D KBUILD_BASENAME=KBUILD_STR(asm_offsets)
  # -D KBUILD_MODNAME=KBUILD_STR(asm_offsets)
- # -isystem /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-ar9-gcc_x86_64/usr/bin/../lib/gcc/mips-unknown-linux-uclibc/4.6.1/include
+ # -isystem /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-ur8-gcc_x86_64/usr/bin/../lib/gcc/mipsel-unknown-linux-uclibc/4.6.1/include
  # -include include/linux/autoconf.h -MD arch/mips/kernel/.asm-offsets.s.d
  # arch/mips/kernel/asm-offsets.c -G 0 -mno-check-zero-division -mabi=32
- # -mno-abicalls -msoft-float -march=34kc -mtune=mips32r2 -mllsc -mno-synci
- # -mdsp -mno-shared -auxbase-strip arch/mips/kernel/asm-offsets.s -Os
+ # -mno-abicalls -msoft-float -march=mips32r2 -mtune=mips32r2 -mllsc
+ # -mno-synci -mno-shared -auxbase-strip arch/mips/kernel/asm-offsets.s -Os
  # -Wall -Wundef -Wstrict-prototypes -Wno-trigraphs
  # -Werror=implicit-function-declaration -Wno-format-security
+ # -Wno-error=implicit-function-declaration
  # -Wno-error=unused-but-set-variable -Wframe-larger-than=1024
  # -Wdeclaration-after-statement -Wno-pointer-sign -fno-strict-aliasing
  # -fno-common -fno-delete-null-pointer-checks
@@ -62,12 +62,12 @@
  # -ftree-reassoc -ftree-scev-cprop -ftree-sink -ftree-slp-vectorize
  # -ftree-sra -ftree-switch-conversion -ftree-ter -ftree-vect-loop-version
  # -ftree-vrp -funit-at-a-time -fverbose-asm -fzero-initialized-in-bss
- # -mbranch-likely -mdivide-traps -mdouble-float -mdsp -meb
- # -mexplicit-relocs -mextern-sdata -mfp-exceptions -mfp32 -mfused-madd
- # -mgp32 -mgpopt -mllsc -mlocal-sdata -mlong32 -mmemcpy -mno-mdmx
- # -mno-mips16 -mno-mips3d -msoft-float -msplit-addresses -muclibc
+ # -mbranch-likely -mdivide-traps -mdouble-float -mel -mexplicit-relocs
+ # -mextern-sdata -mfp-exceptions -mfp32 -mfused-madd -mgp32 -mgpopt -mllsc
+ # -mlocal-sdata -mlong32 -mmemcpy -mno-mdmx -mno-mips16 -mno-mips3d
+ # -msoft-float -msplit-addresses -muclibc
 
- # Compiler executable checksum: 683014648b35deb4d9eb289fcbc63c7a
+ # Compiler executable checksum: bb1454f3825df48dffc534974a8d18f1
 
 #APP
 	.macro _ssnop; sll $0, $0, 1; .endm
@@ -354,7 +354,7 @@ output_task_defines:
  # 0 "" 2
  # 84 "arch/mips/kernel/asm-offsets.c" 1
 	
-->TASK_STRUCT_SIZE 1200 sizeof(struct task_struct)	 #
+->TASK_STRUCT_SIZE 1160 sizeof(struct task_struct)	 #
  # 0 "" 2
  # 85 "arch/mips/kernel/asm-offsets.c" 1
 	

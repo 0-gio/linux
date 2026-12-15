@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2008,2009,...,2011 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -14,7 +14,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
-
 
 #include <linux/interrupt.h>
 #include <linux/timer.h>
@@ -49,6 +48,7 @@
 #include "cpmac_debug.h"
 #include "cpphy_types.h"
 #include "cpphy_mdio.h"
+#include "cpphy_if.h"
 #include "cpphy_adm6996.h"
 #include "cpphy_ar8216.h"
 #include "cpphy_mgmt.h"
@@ -298,34 +298,6 @@ cpmac_switch_configuration_t switch_configuration[CPMAC_SWITCH_CONF_MAX_PRODUCTS
                                         { {"eth0", 0x3f}
                                         }
                                    }
-    }, { /* ARX188 */
-        /* No legal mode        */ { 0, 0xff,
-                                        { {"", 0x0}
-                                        }
-                                   },
-        /* CPMAC_MODE_NORMAL    */ { 1, 0xff,
-                                        { {"eth0", 0x07}
-                                        }
-                                   },
-        /* CPMAC_MODE_ATA       */ { 2, 0,
-                                        { {"wan",  0x05},
-                                          {"eth0", 0x06}
-                                        }
-                                   },
-        /* CPMAC_MODE_SPLIT     */ { 2, 0xff,
-                                        { {"eth0", 0x05},
-                                          {"eth1", 0x06}
-                                        }
-                                   },
-        /* CPMAC_MODE_SPLIT_ATA */ { 2, 0,
-                                        { {"wan",  0x05},
-                                          {"eth0", 0x06}
-                                        }
-                                   },
-        /* CPMAC_MODE_ALL_PORTS */ { 1, 0xff,
-                                        { {"eth0", 0x07}
-                                        }
-                                   }
     }
 };
 
@@ -356,7 +328,7 @@ static char *switch_config_names[] = {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned int cpphy_switch_assign_vid(cpphy_mdio_t *mdio, unsigned short vid) {
+static unsigned int cpphy_switch_assign_vid(cpphy_mdio_t *mdio, unsigned short vid) {
     t_cpphy_switch_config *switch_config  = &mdio->switch_config;
     unsigned int i;
 
@@ -412,7 +384,7 @@ static void cpphy_switch_set_device(cpphy_mdio_t   *mdio,
         return;
     }
 
-    DEB_INFO("Configure cpmac device '%s' with target_mask 0x%x\n", name, portset);
+    DEB_INFO("[%s] Configure cpmac device '%s' with target_mask 0x%x\n", __FUNCTION__, name, portset);
 
     strncpy(switch_config->device[device].name, name, AVM_CPMAC_MAX_DEVICE_NAME_LENGTH);
     switch_config->device[device].portset = portset;
@@ -508,14 +480,16 @@ static void cpphy_switch_set_device(cpphy_mdio_t   *mdio,
         switch_config->map_portset_out[ps] = vid;
     }
     for(ps = 1; ps <= AVM_CPMAC_MAX_PORTSET; ps++) {
-        DEB_INFOTRC("[%s] Portset %#x -> VID %#x\n", __FUNCTION__, ps, switch_config->map_portset_out[ps]);
+        if(switch_config->map_portset_out[ps] != 0) {
+            DEB_INFOTRC("[%s] Portset %#x -> VID %#x\n", __FUNCTION__, ps, switch_config->map_portset_out[ps]);
+        }
     }
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_switch_reset_vlan(cpphy_mdio_t *mdio) {
+static void cpphy_switch_reset_vlan(cpphy_mdio_t *mdio) {
     if(mdio->f->vlan_clear) {
         mdio->f->vlan_clear(mdio);
     }
@@ -524,16 +498,12 @@ void cpphy_switch_reset_vlan(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_config_struct *config) {
+static cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_config_struct *config) {
     unsigned char device, port;
     unsigned short ps, vid_group, vid_group_count;
     unsigned int i;
     t_cpphy_switch_config *switch_config = &(mdio->switch_config);
 
-    /* TODO: There might be more than one CPU port in the future, because
-     *       - there might be more than one switch connected
-     *       - there might be an external switch connected to an internal switch
-     */
     /* Assert some given things to ease Klocworks checking */
     assert(switch_config->cpu_port < AVM_CPMAC_MAX_PORTS);
     assert(mdio->switch_predefined_configs[config->cpmac_mode].number_of_devices);
@@ -548,7 +518,7 @@ cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_config_s
      */
 
     /* Is the switch in a normal power mode? */
-    if(cpmac_global.power.global != CPPHY_POWER_GLOBAL_NONE) {
+    if(cpmac_global.global_power != CPPHY_POWER_GLOBAL_NONE) {
         DEB_WARN("[%s] Global power mode set. Aborting configuration.\n", __FUNCTION__);
         return CPMAC_ERR_CHAN_NOT_OPEN;
     }
@@ -583,7 +553,7 @@ cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_config_s
                      mdio->switch_predefined_configs[config->cpmac_mode].device[device].target_mask);
         }
         mask &= ~(1 << switch_config->cpu_port); /* Ignore CPU port for overlapping test */
-        for(device2 = device + 1; device2 < mdio->switch_config.devices; device2++) {
+        for(device2 = device + 1; device2 < mdio->switch_predefined_configs[config->cpmac_mode].number_of_devices; device2++) {
             if(mdio->switch_predefined_configs[config->cpmac_mode].device[device2].target_mask & mask) {
                 DEB_ERR("[%s] Attention! The masks for '%s' (%#x) and '%s' (%#x) overlap!\n", __FUNCTION__,
                         mdio->switch_predefined_configs[config->cpmac_mode].device[device].name,
@@ -604,10 +574,10 @@ cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_config_s
     }
 
     /* Make sure, that nothing works in parallel */
-    cpphy_mgmt_work_stop();
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /* There is no tasklet in the FUSIV */
+    cpphy_mgmt_work_stop(mdio);
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) /* There is no tasklet in the FUSIV */
     tasklet_disable(&mdio->cpmac_priv->tasklet);
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
     if(mdio->f->cpmac_transfer_startstop) {
         mdio->f->cpmac_transfer_startstop(0);
     }
@@ -640,6 +610,7 @@ cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_config_s
     for(port = 0; port < AVM_CPMAC_MAX_PORTS; port++) {
         switch_config->map_port_to_dev[port] = 0;
         switch_config->port[port].keep_tag_outgoing = 0;
+        switch_config->port[port].use_tag_incoming = 0;
     }
     for(ps = 1; ps <= AVM_CPMAC_MAX_PORTSET; ps++) {
         switch_config->map_portset_out[ps] = 0;
@@ -648,6 +619,9 @@ cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_config_s
     /*--- switch_config->used_vidgroup_mask = 0; ---*/
     switch_config->assigned_vids_count = 0;
     switch_config->wanport_keeptags = 0;
+
+    /* Make sure to unregister wan fast forward, before the port info is gone */
+    cpphy_switch_unregister_ffw_port(cpmac_global.cpphy[0].mdio.switch_config.wanport);
 
     /* Now start configuration */
     switch_config->enable_vlan = 1; /* FIXME Consider old 7170 and other hardware! */
@@ -671,11 +645,16 @@ cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_config_s
     for(device = 0; device < switch_config->devices; device++) {
         unsigned char *name = mdio->switch_predefined_configs[config->cpmac_mode].device[device].name;
         unsigned short vid;
+        unsigned int is_wan = (strcmp(name, "wan") == 0) ? 1 : 0;
         if(switch_config->device[device].vid == switch_config->port[switch_config->cpu_port].vid) {
             DEB_INFOTRC("[%s] No extra tagging needed for device '%s'\n", __FUNCTION__, name);
             vid = 0;
         } else {
             vid = switch_config->device[device].vid;
+        }
+        if(is_wan) {
+            cpphy_switch_register_ffw_port(cpmac_global.cpphy[0].mdio.switch_config.wan_receive_function,
+                                           cpmac_global.cpphy[0].mdio.switch_config.wanport);
         }
         switch_config->device[device].net_device = find_or_register_device(mdio, name, vid);
         assert(switch_config->device[device].net_device != NULL);
@@ -720,13 +699,13 @@ cpmac_err_t cpphy_switch_configure(cpphy_mdio_t *mdio, struct avm_cpmac_config_s
                     switch_config->assigned_vids[i]);
     }
     DEB_TRC("\n[%s] done\n", __FUNCTION__);
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /* There is no tasklet in the FUSIV */
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) /* There is no tasklet in the FUSIV */
     tasklet_enable(&mdio->cpmac_priv->tasklet);
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
     if(mdio->f->cpmac_transfer_startstop) {
         mdio->f->cpmac_transfer_startstop(1);
     }
-    cpphy_mgmt_work_start();
+    cpphy_mgmt_work_start(mdio);
 
 
 #if 0
@@ -1449,6 +1428,14 @@ cpmac_err_t cpphy_switch_configure2(cpphy_mdio_t *mdio, struct avm_cpmac_config_
 \*------------------------------------------------------------------------------------------*/
 cpmac_err_t cpphy_switch_configure_special(cpphy_mdio_t *mdio, 
                                            cpmac_switch_configuration_t *config) {
+    unsigned int i;
+
+    DEB_INFOTRC("[%s] Setting special mode with %u devices and wanport %#x:\n", 
+                __FUNCTION__, config->number_of_devices, config->wanport);
+    for(i = 0; i < config->number_of_devices; i++) {
+        DEB_INFOTRC("[%s]   '%s' on ports %#x\n",
+                    __FUNCTION__, config->device[i].name, config->device[i].target_mask);
+    }
     memcpy((unsigned char *) &mdio->switch_predefined_configs[CPMAC_MODE_SPECIAL], config, sizeof(cpmac_switch_configuration_t));
     return CPMAC_ERR_NOERR;
 }
@@ -1496,12 +1483,13 @@ void cpphy_switch_status(cpphy_mdio_t *mdio) {
     DEB_SUPPORT("\n");
     DEB_SUPPORT("    Ports:\n");
     for(port = 0; port < AVM_CPMAC_MAX_PORTS; port++) {
-        DEB_SUPPORT("        %u: portvlan %#x, vid %#x (%u), %s %s\n",
+        DEB_SUPPORT("        %u: portvlan %#x, vid %#x (%u), %s %s %s\n",
                     port,
                     switch_config->port[port].port_vlan_mask,
                     switch_config->port[port].vid,
                     switch_config->port[port].vid,
                     switch_config->port[port].keep_tag_outgoing ? "keep tags" : "keep no tags",
+                    switch_config->port[port].use_tag_incoming ? "+ use port VID" : "",
                     (port == switch_config->cpu_port) ? ", is CPU port"
                                                       : (port == switch_config->wanport) ? ", is WAN port"
                                                                                          : "");
@@ -1512,24 +1500,54 @@ void cpphy_switch_status(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+unsigned long cpphy_switch_port_mirror(cpphy_mdio_t *mdio) {
+    cpphy_mgmt_work_del(mdio, CPMAC_WORK_PORT_MIRROR);
+    if(mdio->f->mirror_port != NULL) {
+        mdio->f->mirror_port(mdio);
+    } else {
+        DEB_WARN("[%s] No function for port mirroring defined!\n", __FUNCTION__);
+    }
+    return 0;
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void avm_cpmac_mirror_port(unsigned char enable_ingress,
+                           unsigned char enable_egress,
+                           unsigned char mirror_from_port,
+                           unsigned char mirror_to_port) {
+    cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio;
+    mdio->switch_config.mirror_port.enable_ingress   = enable_ingress;
+    mdio->switch_config.mirror_port.enable_egress    = enable_egress;
+    mdio->switch_config.mirror_port.mirror_from_port = mirror_from_port;
+    mdio->switch_config.mirror_port.mirror_to_port   = mirror_to_port;
+
+    cpphy_mgmt_work_add(mdio, CPMAC_WORK_PORT_MIRROR, cpphy_switch_port_mirror, 0);
+}
+EXPORT_SYMBOL(avm_cpmac_mirror_port);
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 cpmac_err_t cpphy_switch_ioctl(cpphy_mdio_t                  *mdio, 
                                struct avm_cpmac_ioctl_struct *ioctl_struct) {
     cpmac_err_t ret;
 
     ret = CPMAC_ERR_NOERR;
-    DEB_INFOTRC("[%s] Generic switch config %s (%u) for instance %u called\n", 
+    DEB_INFOTRC("[%s] Generic switch config %s (%u) called\n", 
                  __FUNCTION__,
                  (ioctl_struct->type < 0x13) ? switch_config_names[ioctl_struct->type] : "",
-                 ioctl_struct->type,
-                 mdio->inst);
+                 ioctl_struct->type);
     switch(ioctl_struct->type) {
         case AVM_CPMAC_IOCTL_CONFIG_SET_PHY_REGISTER:
-            mdio_write(ioctl_struct->u.phy_register.phy, 
+            mdio_write(mdio, 
+                       ioctl_struct->u.phy_register.phy, 
                        ioctl_struct->u.phy_register.reg, 
                        ioctl_struct->u.phy_register.value);
             break;
         case AVM_CPMAC_IOCTL_CONFIG_GET_PHY_REGISTER:
-            ioctl_struct->u.phy_register.value = mdio_read(
+            ioctl_struct->u.phy_register.value = mdio_read(mdio, 
                                                            ioctl_struct->u.phy_register.phy,
                                                            ioctl_struct->u.phy_register.reg);
             break;
@@ -1541,7 +1559,11 @@ cpmac_err_t cpphy_switch_ioctl(cpphy_mdio_t                  *mdio,
             ret = CPMAC_ERR_INTERNAL;
             break;
         case AVM_CPMAC_IOCTL_SUPPORT_DATA:
-            cpphy_mgmt_support_data();
+            cpphy_mgmt_support_data(mdio);
+            break;
+        case AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER_DUMP:
+            mdio->switch_dump_value = ioctl_struct->u.value;
+            cpphy_mgmt_work_add(mdio, CPMAC_WORK_SWITCH_DUMP, switch_dump, 0);
             break;
 #       if defined(CPMAC_EXTERNAL_COMMAND_DEBUG)
         case AVM_CPMAC_IOCTL_CONFIG_TESTCMD:
@@ -1573,7 +1595,6 @@ cpmac_err_t cpphy_switch_ioctl(cpphy_mdio_t                  *mdio,
                     /* Make sure, that nothing works in parallel */
                     ret = cpphy_switch_configure(mdio, &ioctl_struct->u.switch_mode);
                     break;
-#               if defined(CONFIG_MIPS_UR8)
                 case AVM_CPMAC_IOCTL_CONFIG_ADD_PORT_TO_WAN:
                     ret = CPMAC_ERR_ILL_CONTROL;
                     if(mdio->f->add_port_to_wan != NULL) {
@@ -1582,6 +1603,7 @@ cpmac_err_t cpphy_switch_ioctl(cpphy_mdio_t                  *mdio,
                                                        ioctl_struct->u.config_port_vlan.vid);
                     }
                     break;
+#               if defined(CONFIG_MIPS_UR8)
                 case AVM_CPMAC_IOCTL_CONFIG_SET_PPPOA:
                     ret = adm_set_mode_pppoa(mdio, ioctl_struct->u.value);
                     break;
@@ -1603,21 +1625,17 @@ cpmac_err_t cpphy_switch_ioctl(cpphy_mdio_t                  *mdio,
                     break;
                 case AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_REGISTER:
                     if(mdio->f->set_switch_register) {
-                        mdio->f->set_switch_register(ioctl_struct->u.switch_register.reg, ioctl_struct->u.switch_register.value);
+                        mdio->f->set_switch_register(mdio, ioctl_struct->u.switch_register.reg, ioctl_struct->u.switch_register.value);
                     } else {
                         ret = CPMAC_ERR_ILL_CONTROL;
                     }
                     break;
                 case AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER:
                     if(mdio->f->get_switch_register) {
-                        ioctl_struct->u.switch_register.value = mdio->f->get_switch_register(ioctl_struct->u.switch_register.reg);
+                        ioctl_struct->u.switch_register.value = mdio->f->get_switch_register(mdio, ioctl_struct->u.switch_register.reg);
                     } else {
                         ret = CPMAC_ERR_ILL_CONTROL;
                     }
-                    break;
-                case AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER_DUMP:
-                    mdio->switch_dump_value = ioctl_struct->u.value;
-                    cpphy_mgmt_work_add(CPMAC_WORK_SWITCH_DUMP, switch_dump, 0);
                     break;
                 case AVM_CPMAC_IOCTL_CONFIG_SET_PHY_POWER:
                     ret = adm_switch_port_power_config(mdio, &ioctl_struct->u.phy_power_setup, 1);
@@ -1635,8 +1653,21 @@ cpmac_err_t cpphy_switch_ioctl(cpphy_mdio_t                  *mdio,
                             assert(port + mdio->switch_config.external_port_offset < AVM_CPMAC_MAX_PORTS);
                             ioctl_struct->u.port_out_vid_map[port] = mdio->switch_config.map_portset_out[1 << (port + mdio->switch_config.external_port_offset)];
                             /*--- ioctl_struct->u.port_out_vid_map[port] = mdio->switch_config.map_port_out[port + mdio->switch_config.external_port_offset]; ---*/
-                            DEB_TEST("map_port_out output: port %u = %#x\n", port, ioctl_struct->u.port_out_vid_map[port]);
+                            DEB_INFOTRC("[%s] map_port_out output: port %u = %#x\n", __FUNCTION__, port, ioctl_struct->u.port_out_vid_map[port]);
                         }
+                    }
+                    break;
+                case AVM_CPMAC_IOCTL_CONFIG_MIRROR_PORT:
+                    avm_cpmac_mirror_port(ioctl_struct->u.mirror_port.enable_ingress,
+                                          ioctl_struct->u.mirror_port.enable_egress,
+                                          ioctl_struct->u.mirror_port.mirror_from_port,
+                                          ioctl_struct->u.mirror_port.mirror_to_port);
+                    break;
+                case AVM_CPMAC_IOCTL_CONFIG_SET_IGMP_FWD:
+                    if(mdio->f->set_igmp_fwd) {
+                        mdio->f->set_igmp_fwd(mdio, ioctl_struct->u.igmp_fwd_portmap);
+                    } else {
+                        ret = CPMAC_ERR_ILL_CONTROL;
                     }
                     break;
                 default:
@@ -1754,4 +1785,41 @@ unsigned int cpmac_unregister_device_vlan_change_cb(char                        
     return 1;
 }
 EXPORT_SYMBOL(cpmac_unregister_device_vlan_change_cb);
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+unsigned int cpphy_switch_register_ffw_port(cpmac_fast_forward_rx_func_ptr f, 
+                                            unsigned char                  port) {
+    int irqs_are_enabled = !irqs_disabled();
+    if(irqs_are_enabled) {
+        local_bh_disable();
+    }
+    if((port >= AVM_CPMAC_MAX_PORTS) || (cpmac_global.ffw_rx_ptr[port] != NULL)) {
+        local_bh_enable();
+        DEB_WARN("[%s] Illegal port (%u) or fast forward already set!\n", __FUNCTION__, port);
+        return 1;
+    }
+    DEB_INFO("[%s] Register fast forward function %p for port %u\n", __FUNCTION__, f, port);
+    cpmac_global.ffw_rx_ptr[port] = f;
+    if(irqs_are_enabled) {
+        local_bh_enable();
+    }
+    return 0;
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void cpphy_switch_unregister_ffw_port(unsigned char port) {
+    if(port >= AVM_CPMAC_MAX_PORTS) {
+        DEB_WARN("[%s] Illegal port %u!\n", __FUNCTION__, port);
+        return;
+    }
+    local_bh_disable();
+    DEB_INFO("[%s] Unregister fast forward function for port %u\n", __FUNCTION__, port);
+    cpmac_global.ffw_rx_ptr[port] = NULL;
+    local_bh_enable();
+}
+
 

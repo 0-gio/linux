@@ -15,7 +15,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-
 #ifndef _CPPHY_IF_G_H_
 #define _CPPHY_IF_G_H_
 
@@ -31,4 +30,3 @@ void cpphy_if_g_data_to_phy_dma(cpphy_cppi_t *cppi, cpphy_tcb_t *tcb);
 void cpphy_if_g_isr_tasklet(unsigned long context);
 
 #endif /*--- #ifndef _CPPHY_IF_G_H_ ---*/
-

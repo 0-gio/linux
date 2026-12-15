@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -14,7 +14,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
-
 
 /*---------------------------------------------------------------------------*\
  * Address Resolution
@@ -74,28 +73,26 @@ static struct macportmap_global {
 
 static spinlock_t ar8216_spinlock = SPIN_LOCK_UNLOCKED;
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+
 static void macport_del(struct macportmap *p);
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
 static inline unsigned long ar8216_lock(void) {
     unsigned long flags;
     spin_lock_irqsave(&ar8216_spinlock, flags);
     return flags;
 }
 
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 static inline void ar8216_unlock(unsigned long flags) {
     spin_unlock_irqrestore(&ar8216_spinlock, flags);
 }
 
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
 static kmem_cache_t       *kmem_cache_macportmap = 0;
 #else
@@ -277,11 +274,11 @@ static void macport_del(struct macportmap *p) {
         macport_hash_del(p);
     macport_lru_del(p);
     ar8216_unlock(flags);
-    DEB_TRC("[%s] remove %02x:%02x:%02x:%02x:%02x:%02x port %d (%d skbs)\n",
+    DEB_TRC("[%s] remove %02x:%02x:%02x:%02x:%02x:%02x port %u (%d skbs)\n",
             __FUNCTION__, 
             p->mac[0], p->mac[1], p->mac[2],
             p->mac[3], p->mac[4], p->mac[5], 
-            (int) p->port, skb_queue_len(&p->list));
+            p->port, skb_queue_len(&p->list));
     while((skb = skb_dequeue(&p->list)) != 0) {
         arglob.skb_dropped++;
         atomic_dec(&arglob.nskbs);
@@ -333,7 +330,7 @@ static inline unsigned char *get_srcmac(struct sk_buff *skb) {
  * Return 100 on failure and enqueue the packet for later delivery,          *
  * when the MAC address is known.                                            *
 \*---------------------------------------------------------------------------*/
-unsigned char ar8216_get_phy_port(struct sk_buff *skb) {
+unsigned char ar8216_get_phy_port(cpphy_mdio_t *mdio, struct sk_buff *skb) {
     struct macportmap *p;
     unsigned char *mac;
     unsigned long flags;
@@ -383,18 +380,15 @@ unsigned char ar8216_get_phy_port(struct sk_buff *skb) {
               p->mac[3], p->mac[4], p->mac[5]);
     skb_queue_tail(&p->list, skb);
     atomic_inc(&arglob.nskbs);
-    cpphy_mgmt_work_schedule(CPMAC_WORK_UPDATE_MAC_TABLE, 0);
+    cpphy_mgmt_work_schedule(mdio, CPMAC_WORK_UPDATE_MAC_TABLE, 0);
     return 100; /* not resolved */
 }
 
-#if defined(CONFIG_FUSIV_VX180)
+#if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185)
 #define macport_rx(mdio, skb) cpmac_fusiv_if_rx(skb)
 #define MDIO_UNUSED    __attribute__ ((unused))
 #elif defined(CONFIG_ARCH_PUMA5)
 #define macport_rx(mdio, skb) cpmac_puma_if_rx(skb)
-#define MDIO_UNUSED    __attribute__ ((unused))
-#elif defined(CONFIG_AR9)
-#define macport_rx(mdio, skb)
 #define MDIO_UNUSED    __attribute__ ((unused))
 #else
 #define macport_rx(mdio, skb) cpmac_if_data_from_phy(mdio->cpmac_priv, skb, skb->len)
@@ -416,6 +410,15 @@ static int macport_set_port(cpphy_mdio_t *mdio MDIO_UNUSED,
             p->last_access = jiffies;
         macport_lru_del(p);
         macport_lru_add(p);
+#       if CPMAC_USE_DEBUG_LEVEL_TRACE
+        if(p->is_resolved && (p->port != port)) {
+            DEB_TRC("[%s] updating %02x:%02x:%02x:%02x:%02x:%02x port %u->%u (%d skbs)\n",
+                     __FUNCTION__,
+                     p->mac[0], p->mac[1], p->mac[2],
+                     p->mac[3], p->mac[4], p->mac[5], 
+                     p->port, port, skb_queue_len(&p->list));
+        }
+#       endif /*--- #if CPMAC_USE_DEBUG_LEVEL_TRACE ---*/
         p->port = port;
         p->isinmactable = 1;
         if(p->is_resolved) {
@@ -424,11 +427,11 @@ static int macport_set_port(cpphy_mdio_t *mdio MDIO_UNUSED,
         }
         p->is_resolved = 1;
         ar8216_unlock(flags);
-        DEB_TRC("[%s] new %02x:%02x:%02x:%02x:%02x:%02x port %d (%d skbs)\n",
+        DEB_TRC("[%s] new %02x:%02x:%02x:%02x:%02x:%02x port %u (%d skbs)\n",
                  __FUNCTION__,
                  p->mac[0], p->mac[1], p->mac[2],
                  p->mac[3], p->mac[4], p->mac[5], 
-                 (int)p->port, skb_queue_len(&p->list));
+                 p->port, skb_queue_len(&p->list));
         while((skb = skb_dequeue(&p->list)) != 0) {
             atomic_dec(&arglob.nskbs);
             skb->uniq_id &= ~(0xFF << 24);
@@ -453,18 +456,18 @@ static int macport_set_port(cpphy_mdio_t *mdio MDIO_UNUSED,
     p->last_access = jiffies;
     macport_lru_add(p);
     ar8216_unlock(flags);
-    DEB_TRC("[%s] got %02x:%02x:%02x:%02x:%02x:%02x port %d\n", 
+    DEB_TRC("[%s] got %02x:%02x:%02x:%02x:%02x:%02x port %u\n", 
              __FUNCTION__,
              p->mac[0], p->mac[1], p->mac[2],
              p->mac[3], p->mac[4], p->mac[5], 
-             (int)p->port);
+             p->port);
     return 0;
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void ar8216_print_table(cpphy_mdio_t *mdio __attribute__ ((unused))) {
+static void ar8216_print_table(cpphy_mdio_t *mdio __attribute__ ((unused))) {
 #   if CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_SUPPORT
     struct macportmap *p;
     DEB_SUPPORT("MAC table: %d entries, %d skbs (jiffies now: %lu)\n",
@@ -472,10 +475,10 @@ void ar8216_print_table(cpphy_mdio_t *mdio __attribute__ ((unused))) {
                  atomic_read(&arglob.nskbs),
                  jiffies);
     for(p = arglob.lru_tail; p; p = p->lru_prev) {
-        DEB_SUPPORT("    %02x:%02x:%02x:%02x:%02x:%02x port %d (%d skbs) last %lu\n",
+        DEB_SUPPORT("    %02x:%02x:%02x:%02x:%02x:%02x port %u (%d skbs) last %lu\n",
                     p->mac[0], p->mac[1], p->mac[2],
                     p->mac[3], p->mac[4], p->mac[5], 
-                    (int) p->port, skb_queue_len(&p->list), p->last_access);
+                    p->port, skb_queue_len(&p->list), p->last_access);
     }
 #   endif /*--- #if CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_SUPPORT ---*/
 }
@@ -487,10 +490,41 @@ void ar8316_print_table(cpphy_mdio_t *mdio) {
    ar8216_print_table(mdio);
 }
 
+
+/*------------------------------------------------------------------------------------------*\
+ * Remove MAC entries for the given port from switch MAC table and our MAC list
+\*------------------------------------------------------------------------------------------*/
+void ar8216_ar_del_port(cpphy_mdio_t *mdio, unsigned char port) {
+    struct macportmap *p, *next;
+    unsigned long flags;
+
+    ar8216_mdio_write16(mdio, 
+                        AR8216_GLOBAL_AR_1,
+                        0
+                        | AR_1_AT_BUSY 
+                        | AR_1_AT_FUNC_VALUE(AR_1_AT_FUNC_VALUE_FLUSH_PORT)
+                        | AR_1_AT_PORT_NUM_VALUE(port)
+                       );
+
+    flags = ar8216_lock();
+    for(p = arglob.lru_head; p; p = next) {
+        next = p->lru_next;
+        if(p->port == port) {
+            DEB_TRC("[%s] remove %02x:%02x:%02x:%02x:%02x:%02x port %u\n", 
+                     __FUNCTION__,
+                     p->mac[0], p->mac[1], p->mac[2],
+                     p->mac[3], p->mac[4], p->mac[5], 
+                     p->port);
+            macport_del(p);
+        }
+    }
+    ar8216_unlock(flags);
+}
+
+
 /*---------------------------------------------------------------------------*\
 \*---------------------------------------------------------------------------*/
-unsigned long ar8216_ar_work_item(void) {
-    cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio; /* FIXME */
+unsigned long ar8216_ar_work_item(cpphy_mdio_t *mdio) {
     unsigned int AR1 = 0, AR2, AR3;
     unsigned char mac[ETH_ALEN];
     unsigned char port;
@@ -500,7 +534,7 @@ unsigned long ar8216_ar_work_item(void) {
 #   endif /*--- #if CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_DEBUG ---*/
     int n,maxskbs = 0;
 
-    if(cpmac_global.power.global != CPPHY_POWER_GLOBAL_NONE) {
+    if(cpmac_global.global_power != CPPHY_POWER_GLOBAL_NONE) {
         DEB_INFOTRC("[%s] Waiting for global power settings to settle.\n", __FUNCTION__);
         return CPMAC_ARL_UPDATE_INTERVAL;
     }
@@ -512,18 +546,18 @@ unsigned long ar8216_ar_work_item(void) {
 
     for(;;) {
         do {
-            AR1 = ar8216_mdio_read32(AR8216_GLOBAL_AR_1) & AR_1_AT_BUSY;
+            AR1 = ar8216_mdio_read32(mdio, AR8216_GLOBAL_AR_1) & AR_1_AT_BUSY;
         } while(AR1);
 
-        ar8216_mdio_write16(AR8216_GLOBAL_AR_1, 0
+        ar8216_mdio_write16(mdio, AR8216_GLOBAL_AR_1, 0
             | AR_1_AT_BUSY 
-            | AR_1_AT_FUNC_VALUE(6)
+            | AR_1_AT_FUNC_VALUE(AR_1_AT_FUNC_VALUE_NEXT)
             | AR_1_AT_PORT_NUM_VALUE(0)
             );
 
-        AR1 = ar8216_mdio_read32(AR8216_GLOBAL_AR_1);
-        AR2 = ar8216_mdio_read32(AR8216_GLOBAL_AR_2);
-        AR3 = ar8216_mdio_read32(AR8216_GLOBAL_AR_3);
+        AR1 = ar8216_mdio_read32(mdio, AR8216_GLOBAL_AR_1);
+        AR2 = ar8216_mdio_read32(mdio, AR8216_GLOBAL_AR_2);
+        AR3 = ar8216_mdio_read32(mdio, AR8216_GLOBAL_AR_3);
         
         /* No more entries? */
         if((AR2 == 0) && (((AR1 >> AR_1_AT_ADDR_BYTE5_SHIFT) & 0xffff) == 0) && (AR3 == 0)) {
