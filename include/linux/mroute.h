@@ -126,9 +126,11 @@ struct igmpmsg
  */
 
 #ifdef __KERNEL__
-extern int ip_mroute_setsockopt(struct sock *, int, char *, int);
-extern int ip_mroute_getsockopt(struct sock *, int, char *, int *);
-extern int ipmr_ioctl(struct sock *sk, int cmd, unsigned long arg);
+#include <net/sock.h>
+
+extern int ip_mroute_setsockopt(struct sock *, int, char __user *, int);
+extern int ip_mroute_getsockopt(struct sock *, int, char __user *, int __user *);
+extern int ipmr_ioctl(struct sock *sk, int cmd, void __user *arg);
 extern void ip_mr_init(void);
 
 
@@ -215,7 +217,6 @@ struct pimreghdr
 	__u32	flags;
 };
 
-extern int pim_rcv(struct sk_buff *);
 extern int pim_rcv_v1(struct sk_buff *);
 
 struct rtmsg;

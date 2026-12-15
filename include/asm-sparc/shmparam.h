@@ -1,6 +1,8 @@
-/* $Id: shmparam.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $ */
+/* $Id: shmparam.h,v 1.6 1999/12/09 10:32:41 davem Exp $ */
 #ifndef _ASMSPARC_SHMPARAM_H
 #define _ASMSPARC_SHMPARAM_H
+
+#define __ARCH_FORCE_SHMLBA 	1
 
 extern int vac_cache_size;
 #define SHMLBA (vac_cache_size ? vac_cache_size : \

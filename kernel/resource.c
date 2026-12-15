@@ -7,72 +7,414 @@
  * Arbitrary resource management.
  */
 
+#include <linux/config.h>
+#include <linux/kernel.h>
+#include <linux/module.h>
 #include <linux/sched.h>
 #include <linux/errno.h>
 #include <linux/ioport.h>
 #include <linux/init.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
+#include <linux/fs.h>
+#include <linux/proc_fs.h>
+#include <linux/seq_file.h>
 #include <asm/io.h>
 
 
-#if defined(CONFIG_MIPS_AVALANCHE) || defined(CONFIG_MIPS_AVALANCHE_D)
+struct resource ioport_resource = {
+	.name	= "PCI IO",
+	.start	= 0,
+	.end	= IO_SPACE_LIMIT,
+	.flags	= IORESOURCE_IO,
+};
+EXPORT_SYMBOL(ioport_resource);
 
-#define PCI_IO_START_ADDR   0x70000000
-struct resource ioport_resource = { "PCI IO", PCI_IO_START_ADDR, PCI_IO_START_ADDR | IO_SPACE_LIMIT, IORESOURCE_IO };
+struct resource iomem_resource = {
+	.name	= "PCI mem",
+	.start	= 0,
+	.end	= -1,
+	.flags	= IORESOURCE_MEM,
+};
+EXPORT_SYMBOL(iomem_resource);
 
-#else	/* CONFIG_MIPS_AVALANCHE || CONFIG_AVALANCHE_D*/
+#ifdef CONFIG_MIPS_UR8
+struct resource nwss_tx_queue_resource = {
+    .name   = "NWSS Tx Queue",
+    .start  = 0,
+    .end    = 17,
+	.flags	= IORESOURCE_DMA
+};
+EXPORT_SYMBOL(nwss_tx_queue_resource);
 
-struct resource ioport_resource = { "PCI IO", 0x0000, IO_SPACE_LIMIT, IORESOURCE_IO };
+struct resource nwss_tx_completion_queue_resource = {
+    .name   = "NWSS Tx Completion Queue",
+    .start  = 0,
+    .end    = 3,
+	.flags	= IORESOURCE_DMA
+};
+EXPORT_SYMBOL(nwss_tx_completion_queue_resource);
 
-#endif	/* CONFIG_MIPS_AVALANCHE || CONFIG_AVALANCHE_D*/
+struct resource nwss_rx_queue_resource = {
+    .name   = "NWSS Rx Queue",
+    .start  = 0,
+    .end    = 7,
+	.flags	= IORESOURCE_DMA
+};
+EXPORT_SYMBOL(nwss_rx_queue_resource);
 
-struct resource iomem_resource = { "PCI mem", 0x00000000, 0xffffffff, IORESOURCE_MEM };
+struct resource nwss_free_buffer_queue_resource = {
+    .name   = "NWSS Free Buffer Descriptor Queue",
+    .start  = 0,
+    .end    = 3,
+	.flags	= IORESOURCE_DMA
+};
+EXPORT_SYMBOL(nwss_free_buffer_queue_resource);
 
-static rwlock_t resource_lock = RW_LOCK_UNLOCKED;
+struct resource nwss_free_packet_queue_resource = {
+    .name   = "NWSS Free Packet Descriptor Queue",
+    .start  = 0,
+    .end    = 1,
+	.flags	= IORESOURCE_DMA
+};
+EXPORT_SYMBOL(nwss_free_packet_queue_resource);
 
-/*
- * This generates reports for /proc/ioports and /proc/iomem
- */
-static char * do_resource_list(struct resource *entry, const char *fmt, int offset, char *buf, char *end)
+struct resource gpio_resource = {
+    .name   = "gpio",
+    .start  = 0,
+    .end    = 40,
+	.flags	= IORESOURCE_IO
+};
+EXPORT_SYMBOL(gpio_resource);
+
+struct resource timer_resource = {
+    .name   = "timer",
+    .start  = 0,
+    .end    = 3,
+	.flags	= IORESOURCE_IO
+};
+EXPORT_SYMBOL(timer_resource);
+#endif /*--- #ifdef CONFIG_MIPS_UR8 ---*/
+
+#if defined(CONFIG_ARCH_DAVINCI)
+extern int alloc_gpio_resource(unsigned int start, unsigned int end, unsigned long flags);
+
+struct resource gpio_resource = {
+    .name   = "gpio",
+    .start  = 0,
+    .end    = 63,
+	.flags	= IORESOURCE_IO,
+    .alloc  = alloc_gpio_resource
+};
+EXPORT_SYMBOL(gpio_resource);
+
+struct resource timer_resource = {
+    .name   = "timer",
+    .start  = 0,
+    .end    = 3,
+	.flags	= IORESOURCE_IO
+};
+EXPORT_SYMBOL(timer_resource);
+#endif /*--- #if defined(CONFIG_ARCH_DAVINCI) ---*/
+
+#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7)
+struct resource gpio_resource = {
+    .name   = "gpio",
+    .start  = 0,
+    .end    = 31,
+	.flags	= IORESOURCE_IO
+};
+EXPORT_SYMBOL(gpio_resource);
+
+struct resource timer_resource = {
+    .name   = "timer",
+    .start  = 0,
+    .end    = 1,
+	.flags	= IORESOURCE_IO
+};
+EXPORT_SYMBOL(timer_resource);
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) ---*/
+
+static DEFINE_RWLOCK(resource_lock);
+
+#ifdef CONFIG_PROC_FS
+
+enum { MAX_IORES_LEVEL = 5 };
+
+static void *r_next(struct seq_file *m, void *v, loff_t *pos)
 {
-	if (offset < 0)
-		offset = 0;
-
-	while (entry) {
-		const char *name = entry->name;
-		unsigned long from, to;
-
-		if ((int) (end-buf) < 80)
-			return buf;
-
-		from = entry->start;
-		to = entry->end;
-		if (!name)
-			name = "<BAD>";
-
-		buf += sprintf(buf, fmt + offset, from, to, name);
-		if (entry->child)
-			buf = do_resource_list(entry->child, fmt, offset-2, buf, end);
-		entry = entry->sibling;
-	}
-
-	return buf;
+	struct resource *p = v;
+	(*pos)++;
+	if (p->child)
+		return p->child;
+	while (!p->sibling && p->parent)
+		p = p->parent;
+	return p->sibling;
 }
 
-int get_resource_list(struct resource *root, char *buf, int size)
+static void *r_start(struct seq_file *m, loff_t *pos)
+	__acquires(resource_lock)
 {
-	char *fmt;
-	int retval;
-
-	fmt = "        %08lx-%08lx : %s\n";
-	if (root->end < 0x10000)
-		fmt = "        %04lx-%04lx : %s\n";
+	struct resource *p = m->private;
+	loff_t l = 0;
 	read_lock(&resource_lock);
-	retval = do_resource_list(root->child, fmt, 8, buf, buf + size) - buf;
+	for (p = p->child; p && l < *pos; p = r_next(m, p, &l))
+		;
+	return p;
+}
+
+static void r_stop(struct seq_file *m, void *v)
+	__releases(resource_lock)
+{
 	read_unlock(&resource_lock);
-	return retval;
-}	
+}
+
+static int r_show(struct seq_file *m, void *v)
+{
+	struct resource *root = m->private;
+	struct resource *r = v, *p;
+	int width = root->end < 0x10000 ? 4 : 8;
+	int depth;
+
+	for (depth = 0, p = r; depth < MAX_IORES_LEVEL; depth++, p = p->parent)
+		if (p->parent == root)
+			break;
+	seq_printf(m, "%*s%0*lx-%0*lx : %s\n",
+			depth * 2, "",
+			width, r->start,
+			width, r->end,
+			r->name ? r->name : "<BAD>");
+	return 0;
+}
+
+static struct seq_operations resource_op = {
+	.start	= r_start,
+	.next	= r_next,
+	.stop	= r_stop,
+	.show	= r_show,
+};
+
+static int ioports_open(struct inode *inode, struct file *file)
+{
+	int res = seq_open(file, &resource_op);
+	if (!res) {
+		struct seq_file *m = file->private_data;
+		m->private = &ioport_resource;
+	}
+	return res;
+}
+
+static int iomem_open(struct inode *inode, struct file *file)
+{
+	int res = seq_open(file, &resource_op);
+	if (!res) {
+		struct seq_file *m = file->private_data;
+		m->private = &iomem_resource;
+	}
+	return res;
+}
+
+static struct file_operations proc_ioports_operations = {
+	.open		= ioports_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= seq_release,
+};
+
+static struct file_operations proc_iomem_operations = {
+	.open		= iomem_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= seq_release,
+};
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_ARCH_DAVINCI) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7)
+static int iogpio_open(struct inode *inode, struct file *file)
+{
+	int res = seq_open(file, &resource_op);
+	if (!res) {
+		struct seq_file *m = file->private_data;
+		m->private = &gpio_resource;
+	}
+	return res;
+}
+
+static struct file_operations proc_gpio_operations = {
+    .open		= iogpio_open,
+    .read		= seq_read,
+    .llseek		= seq_lseek,
+    .release	= seq_release,
+};
+
+static int iotimer_open(struct inode *inode, struct file *file)
+{
+	int res = seq_open(file, &resource_op);
+	if (!res) {
+		struct seq_file *m = file->private_data;
+		m->private = &timer_resource;
+	}
+	return res;
+}
+
+static struct file_operations proc_timer_operations = {
+    .open		= iotimer_open,
+    .read		= seq_read,
+    .llseek		= seq_lseek,
+    .release	= seq_release,
+};
+#endif /*--- #if defined(CONFIG_MIPS_UR8) || defined(CONFIG_ARCH_DAVINCI) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) ---*/
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#ifdef CONFIG_MIPS_UR8
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+char *proc_nwss_names[] = {
+    "nwss_tx_queue",
+    "nwss_tx_completion_queue",
+    "nwss_rx_queue",
+    "nwss_free_buffer_queue",
+    "nwss_free_packet_queue",
+    NULL;
+};
+
+static int nwss_tx_queue_open(struct inode *inode, struct file *file)
+{
+	int res = seq_open(file, &resource_op);
+	if (!res) {
+		struct seq_file *m = file->private_data;
+		m->private = &nwss_tx_queue_resource;
+	}
+	return res;
+}
+
+static int nwss_tx_completion_queue_open(struct inode *inode, struct file *file)
+{
+	int res = seq_open(file, &resource_op);
+	if (!res) {
+		struct seq_file *m = file->private_data;
+		m->private = &nwss_tx_completion_queue_resource;
+	}
+	return res;
+}
+
+static int nwss_rx_queue_open(struct inode *inode, struct file *file)
+{
+	int res = seq_open(file, &resource_op);
+	if (!res) {
+		struct seq_file *m = file->private_data;
+		m->private = &nwss_rx_queue_resource;
+	}
+	return res;
+}
+
+static int nwss_free_buffer_queue_open(struct inode *inode, struct file *file)
+{
+	int res = seq_open(file, &resource_op);
+	if (!res) {
+		struct seq_file *m = file->private_data;
+		m->private = &nwss_free_buffer_queue_resource;
+	}
+	return res;
+}
+
+static int nwss_free_packet_queue_open(struct inode *inode, struct file *file)
+{
+	int res = seq_open(file, &resource_op);
+	if (!res) {
+		struct seq_file *m = file->private_data;
+		m->private = &nwss_free_packet_queue_resource;
+	}
+	return res;
+}
+
+static struct file_operations proc_nwss_operations[] = {
+    {
+        .open		= nsww_tx_queue_open,
+        .read		= seq_read,
+        .llseek		= seq_lseek,
+        .release	= seq_release,
+    },
+    {
+        .open		= nsww_tx_completion_queue_open,
+        .read		= seq_read,
+        .llseek		= seq_lseek,
+        .release	= seq_release,
+    },
+    {
+        .open		= nsww_rx_queue_open,
+        .read		= seq_read,
+        .llseek		= seq_lseek,
+        .release	= seq_release,
+    },
+    {
+        .open		= nsww_free_buffer_queue_open,
+        .read		= seq_read,
+        .llseek		= seq_lseek,
+        .release	= seq_release,
+    },
+    {
+        .open		= nsww_free_packet_queue_open,
+        .read		= seq_read,
+        .llseek		= seq_lseek,
+        .release	= seq_release,
+    }
+};
+#endif /*--- #ifdef CONFIG_MIPS_UR8 ---*/
+
+static int __init ioresources_init(void)
+{
+	struct proc_dir_entry *entry;
+    int i;
+
+    /*--------------------------------------------------------------------------------------*\
+    \*--------------------------------------------------------------------------------------*/
+	entry = create_proc_entry("ioports", 0, NULL);
+	if (entry)
+		entry->proc_fops = &proc_ioports_operations;
+
+    /*--------------------------------------------------------------------------------------*\
+    \*--------------------------------------------------------------------------------------*/
+	entry = create_proc_entry("iomem", 0, NULL);
+	if (entry)
+		entry->proc_fops = &proc_iomem_operations;
+
+#ifdef CONFIG_MIPS_UR8
+    /*--------------------------------------------------------------------------------------*\
+        nwss_tx_queue_resource
+        nwss_tx_completion_queue_resource 
+        nwss_rx_queue_resource
+        nwss_free_buffer_queue_resource
+        nwss_free_packet_queue_resource
+    \*--------------------------------------------------------------------------------------*/
+    for(i = 0 ; i < sizeof() / sizeof() ; i++) {
+        entry = create_proc_entry(proc_nwss_names[i], 0, NULL);
+        if (entry)
+            entry->proc_fops = &proc_nwss_operations[i];
+    }
+#endif /*--- #ifdef CONFIG_MIPS_UR8 ---*/
+#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_ARCH_DAVINCI) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7)
+    /*--------------------------------------------------------------------------------------*\
+    \*--------------------------------------------------------------------------------------*/
+	entry = create_proc_entry("gpio", 0, NULL);
+	if (entry)
+		entry->proc_fops = &proc_gpio_operations;
+
+    /*--------------------------------------------------------------------------------------*\
+    \*--------------------------------------------------------------------------------------*/
+	entry = create_proc_entry("hw_timer", 0, NULL);
+	if (entry)
+		entry->proc_fops = &proc_timer_operations;
+#endif /*--- #if defined(CONFIG_MIPS_UR8) || defined(CONFIG_ARCH_DAVINCI) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) ---*/
+	return 0;
+}
+__initcall(ioresources_init);
+
+#endif /* CONFIG_PROC_FS */
+
+static int __release_resource(struct resource *old);
 
 /* Return the conflict entry if you can't request it */
 static struct resource * __request_resource(struct resource *root, struct resource *new)
@@ -99,6 +441,14 @@ static struct resource * __request_resource(struct resource *root, struct resour
 		p = &tmp->sibling;
 		if (tmp->end < start)
 			continue;
+#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_ARCH_DAVINCI)
+        if(root->alloc) {
+            if(root->alloc(new->start, new->end, new->flags)) {
+                __release_resource(new);
+                return NULL;
+            }
+        }
+#endif /*--- #if defined(CONFIG_MIPS_UR8) || defined(CONFIG_ARCH_DAVINCI) ---*/
 		return tmp;
 	}
 }
@@ -122,6 +472,13 @@ static int __release_resource(struct resource *old)
 	return -EINVAL;
 }
 
+/**
+ * request_resource - request and reserve an I/O or memory resource
+ * @root: root resource descriptor
+ * @new: resource descriptor desired by caller
+ *
+ * Returns 0 for success, negative error code on error.
+ */
 int request_resource(struct resource *root, struct resource *new)
 {
 	struct resource *conflict;
@@ -132,6 +489,33 @@ int request_resource(struct resource *root, struct resource *new)
 	return conflict ? -EBUSY : 0;
 }
 
+EXPORT_SYMBOL(request_resource);
+
+/**
+ * ____request_resource - reserve a resource, with resource conflict returned
+ * @root: root resource descriptor
+ * @new: resource descriptor desired by caller
+ *
+ * Returns:
+ * On success, NULL is returned.
+ * On error, a pointer to the conflicting resource is returned.
+ */
+struct resource *____request_resource(struct resource *root, struct resource *new)
+{
+	struct resource *conflict;
+
+	write_lock(&resource_lock);
+	conflict = __request_resource(root, new);
+	write_unlock(&resource_lock);
+	return conflict;
+}
+
+EXPORT_SYMBOL(____request_resource);
+
+/**
+ * release_resource - release a previously reserved resource
+ * @old: resource pointer
+ */
 int release_resource(struct resource *old)
 {
 	int retval;
@@ -142,46 +526,43 @@ int release_resource(struct resource *old)
 	return retval;
 }
 
-int check_resource(struct resource *root, unsigned long start, unsigned long len)
-{
-	struct resource *conflict, tmp;
+EXPORT_SYMBOL(release_resource);
 
-	tmp.start = start;
-	tmp.end = start + len - 1;
-	write_lock(&resource_lock);
-	conflict = __request_resource(root, &tmp);
-	if (!conflict)
-		__release_resource(&tmp);
-	write_unlock(&resource_lock);
-	return conflict ? -EBUSY : 0;
-}
 
 /*
  * Find empty slot in the resource tree given range and alignment.
  */
 static int find_resource(struct resource *root, struct resource *new,
-			 unsigned long size,
-			 unsigned long min, unsigned long max,
-			 unsigned long align,
-			 void (*alignf)(void *, struct resource *, unsigned long),
+			 unsigned long size, unsigned long min,
+			 unsigned long max, unsigned long align,
+			 void (*alignf)(void *, struct resource *,
+					unsigned long, unsigned long),
 			 void *alignf_data)
 {
 	struct resource *this = root->child;
 
 	new->start = root->start;
+	/*
+	 * Skip past an allocated resource that starts at 0, since the assignment
+	 * of this->start - 1 to new->end below would cause an underflow.
+	 */
+	if (this && this->start == 0) {
+		new->start = this->end + 1;
+		this = this->sibling;
+	}
 	for(;;) {
 		if (this)
-			new->end = this->start;
+			new->end = this->start - 1;
 		else
 			new->end = root->end;
 		if (new->start < min)
 			new->start = min;
 		if (new->end > max)
 			new->end = max;
-		new->start = (new->start + align - 1) & ~(align - 1);
+		new->start = ALIGN(new->start, align);
 		if (alignf)
-			alignf(alignf_data, new, size);
-		if (new->start < new->end && new->end - new->start + 1 >= size) {
+			alignf(alignf_data, new, size, align);
+		if (new->start < new->end && new->end - new->start >= size - 1) {
 			new->end = new->start + size - 1;
 			return 0;
 		}
@@ -193,14 +574,22 @@ static int find_resource(struct resource *root, struct resource *new,
 	return -EBUSY;
 }
 
-/*
- * Allocate empty slot in the resource tree given range and alignment.
+/**
+ * allocate_resource - allocate empty slot in the resource tree given range & alignment
+ * @root: root resource descriptor
+ * @new: resource descriptor desired by caller
+ * @size: requested resource region size
+ * @min: minimum size to allocate
+ * @max: maximum size to allocate
+ * @align: alignment requested, in bytes
+ * @alignf: alignment function, optional, called if not NULL
+ * @alignf_data: arbitrary data to pass to the @alignf function
  */
 int allocate_resource(struct resource *root, struct resource *new,
-		      unsigned long size,
-		      unsigned long min, unsigned long max,
-		      unsigned long align,
-		      void (*alignf)(void *, struct resource *, unsigned long),
+		      unsigned long size, unsigned long min,
+		      unsigned long max, unsigned long align,
+		      void (*alignf)(void *, struct resource *,
+				     unsigned long, unsigned long),
 		      void *alignf_data)
 {
 	int err;
@@ -213,19 +602,149 @@ int allocate_resource(struct resource *root, struct resource *new,
 	return err;
 }
 
+EXPORT_SYMBOL(allocate_resource);
+
+/**
+ * insert_resource - Inserts a resource in the resource tree
+ * @parent: parent of the new resource
+ * @new: new resource to insert
+ *
+ * Returns 0 on success, -EBUSY if the resource can't be inserted.
+ *
+ * This function is equivalent to request_resource when no conflict
+ * happens. If a conflict happens, and the conflicting resources
+ * entirely fit within the range of the new resource, then the new
+ * resource is inserted and the conflicting resources become children of
+ * the new resource.
+ */
+int insert_resource(struct resource *parent, struct resource *new)
+{
+	int result;
+	struct resource *first, *next;
+
+	write_lock(&resource_lock);
+begin:
+	result = 0;
+	first = __request_resource(parent, new);
+	if (!first)
+		goto out;
+ 
+	result = -EBUSY;
+	if (first == parent)
+		goto out;
+ 
+	/* Resource fully contained by the clashing resource? Recurse into it */
+	if (first->start <= new->start && first->end >= new->end) {
+		parent = first;
+		goto begin;
+
+	}
+
+	for (next = first; ; next = next->sibling) {
+		/* Partial overlap? Bad, and unfixable */
+		if (next->start < new->start || next->end > new->end)
+			goto out;
+		if (!next->sibling)
+			break;
+		if (next->sibling->start > new->end)
+			break;
+	}
+
+	result = 0;
+
+	new->parent = parent;
+	new->sibling = next->sibling;
+	new->child = first;
+
+	next->sibling = NULL;
+	for (next = first; next; next = next->sibling)
+		next->parent = new;
+
+	if (parent->child == first) {
+		parent->child = new;
+	} else {
+		next = parent->child;
+		while (next->sibling != first)
+			next = next->sibling;
+		next->sibling = new;
+	}
+
+ out:
+	write_unlock(&resource_lock);
+	return result;
+}
+
+/**
+ * adjust_resource - modify a resource's start and size
+ * @res: resource to modify
+ * @start: new start value
+ * @size: new size
+ *
+ * Given an existing resource, change its start and size to match the
+ * arguments.  Returns 0 on success, -EBUSY if it can't fit.
+ * Existing children of the resource are assumed to be immutable.
+ */
+int adjust_resource(struct resource *res, unsigned long start, unsigned long size)
+{
+	struct resource *tmp, *parent = res->parent;
+	unsigned long end = start + size - 1;
+	int result = -EBUSY;
+
+	write_lock(&resource_lock);
+
+	if ((start < parent->start) || (end > parent->end))
+		goto out;
+
+	for (tmp = res->child; tmp; tmp = tmp->sibling) {
+		if ((tmp->start < start) || (tmp->end > end))
+			goto out;
+	}
+
+	if (res->sibling && (res->sibling->start <= end))
+		goto out;
+
+	tmp = parent->child;
+	if (tmp != res) {
+		while (tmp->sibling != res)
+			tmp = tmp->sibling;
+		if (start <= tmp->end)
+			goto out;
+	}
+
+	res->start = start;
+	res->end = end;
+	result = 0;
+
+ out:
+	write_unlock(&resource_lock);
+	return result;
+}
+
+EXPORT_SYMBOL(adjust_resource);
+
 /*
  * This is compatibility stuff for IO resources.
  *
  * Note how this, unlike the above, knows about
  * the IO flag meanings (busy etc).
  *
- * Request-region creates a new busy region.
+ * request_region creates a new busy region.
  *
- * Check-region returns non-zero if the area is already busy
+ * check_region returns non-zero if the area is already busy.
  *
- * Release-region releases a matching busy region.
+ * release_region releases a matching busy region.
  */
-struct resource * __request_region(struct resource *parent, unsigned long start, unsigned long n, const char *name)
+
+/**
+ * __request_region - create a new busy resource region
+ * @parent: parent resource descriptor
+ * @start: resource start address
+ * @n: resource region size
+ * @name: reserving caller's ID string
+ */
+struct resource * __request_region(struct resource *parent,
+				   unsigned long start, unsigned long n,
+				   const char *name)
 {
 	struct resource *res = kmalloc(sizeof(*res), GFP_KERNEL);
 
@@ -259,8 +778,25 @@ struct resource * __request_region(struct resource *parent, unsigned long start,
 	}
 	return res;
 }
+EXPORT_SYMBOL(__request_region);
 
-int __check_region(struct resource *parent, unsigned long start, unsigned long n)
+/**
+ * __check_region - check if a resource region is busy or free
+ * @parent: parent resource descriptor
+ * @start: resource start address
+ * @n: resource region size
+ *
+ * Returns 0 if the region is free at the moment it is checked,
+ * returns %-EBUSY if the region is busy.
+ *
+ * NOTE:
+ * This function is deprecated because its use is racy.
+ * Even if it returns 0, a subsequent call to request_region()
+ * may fail because another driver etc. just allocated the region.
+ * Do NOT use it.  It will be removed from the kernel.
+ */
+int __check_region(struct resource *parent, unsigned long start,
+			unsigned long n)
 {
 	struct resource * res;
 
@@ -272,14 +808,26 @@ int __check_region(struct resource *parent, unsigned long start, unsigned long n
 	kfree(res);
 	return 0;
 }
+EXPORT_SYMBOL(__check_region);
 
-void __release_region(struct resource *parent, unsigned long start, unsigned long n)
+/**
+ * __release_region - release a previously reserved resource region
+ * @parent: parent resource descriptor
+ * @start: resource start address
+ * @n: resource region size
+ *
+ * The described resource region must match a currently busy region.
+ */
+void __release_region(struct resource *parent, unsigned long start,
+			unsigned long n)
 {
 	struct resource **p;
 	unsigned long end;
 
 	p = &parent->child;
 	end = start + n - 1;
+
+	write_lock(&resource_lock);
 
 	for (;;) {
 		struct resource *res = *p;
@@ -294,13 +842,20 @@ void __release_region(struct resource *parent, unsigned long start, unsigned lon
 			if (res->start != start || res->end != end)
 				break;
 			*p = res->sibling;
+			write_unlock(&resource_lock);
 			kfree(res);
 			return;
 		}
 		p = &res->sibling;
 	}
-	printk("Trying to free nonexistent resource <%08lx-%08lx>\n", start, end);
+
+	write_unlock(&resource_lock);
+
+	printk(KERN_WARNING "Trying to free nonexistent resource "
+		"<%016lx-%016lx>\n", (unsigned long)start,
+		(unsigned long)end);
 }
+EXPORT_SYMBOL(__release_region);
 
 /*
  * Called from init/main.c to reserve IO ports.
@@ -308,7 +863,7 @@ void __release_region(struct resource *parent, unsigned long start, unsigned lon
 #define MAXRESERVE 4
 static int __init reserve_setup(char *str)
 {
-	static int reserved = 0;
+	static int reserved;
 	static struct resource reserve[MAXRESERVE];
 
 	for (;;) {

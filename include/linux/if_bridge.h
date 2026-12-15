@@ -4,7 +4,7 @@
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
  *
- *	$Id: if_bridge.h,v 1.1.1.1.2.2 2003/07/03 18:11:01 qle Exp $
+ *	$Id: if_bridge.h,v 1.1 2000/02/18 16:47:01 davem Exp $
  *
  *	This program is free software; you can redistribute it and/or
  *	modify it under the terms of the GNU General Public License
@@ -16,6 +16,12 @@
 #define _LINUX_IF_BRIDGE_H
 
 #include <linux/types.h>
+
+#define SYSFS_BRIDGE_ATTR	"bridge"
+#define SYSFS_BRIDGE_FDB	"brforward"
+#define SYSFS_BRIDGE_PORT_SUBDIR "brif"
+#define SYSFS_BRIDGE_PORT_ATTR	"brport"
+#define SYSFS_BRIDGE_PORT_LINK	"bridge"
 
 #define BRCTL_VERSION 1
 
@@ -38,15 +44,6 @@
 #define BRCTL_SET_PORT_PRIORITY 16
 #define BRCTL_SET_PATH_COST 17
 #define BRCTL_GET_FDB_ENTRIES 18
-#define BRCTL_SET_FILTER_ENTRY 19
-#define BRCTL_FLUSH_FILTER_ENTERIES 20
-#define BRCTL_SHOW_FILTER_ENTERIES 21
-#define BRCTL_SET_FILTER_STATE 22
-#define BRCTL_DELETE_FILTER_ENTRY 23
-
-#define BRCTL_SET_LIMIT	30		/* AVM */
-#define BRCTL_GET_LIMIT_INFO	31	/* AVM */
-
 
 #define BR_STATE_DISABLED 0
 #define BR_STATE_LISTENING 1
@@ -75,7 +72,6 @@ struct __bridge_info
 	__u32 tcn_timer_value;
 	__u32 topology_change_timer_value;
 	__u32 gc_timer_value;
-	__u8 br_filter_active;
 };
 
 struct __port_info
@@ -104,26 +100,13 @@ struct __fdb_entry
 	__u32 unused;
 };
 
-struct __br_filter_entry
-{
-        char sport[10];
-        char dport[10];
-	__u8 src_mac_addr[6];
-	__u8 dst_mac_addr[6];
-	__u16 proto;
-	__u8 access_type;
-	__u32 frames_matched;
-};
-
 #ifdef __KERNEL__
 
 #include <linux/netdevice.h>
 
-struct net_bridge;
-struct net_bridge_port;
-
-extern int (*br_ioctl_hook)(unsigned long arg);
-extern void (*br_handle_frame_hook)(struct sk_buff *skb);
+extern void brioctl_set(int (*ioctl_hook)(unsigned int, void __user *));
+extern int (*br_handle_frame_hook)(struct net_bridge_port *p, struct sk_buff **pskb);
+extern int (*br_should_route_hook)(struct sk_buff **pskb);
 
 #endif
 

@@ -91,7 +91,7 @@ static __inline__ void * os_timer_init(void (*func)(int))
     struct timer_list *ptimer;
     ptimer = (struct timer_list *) kmalloc(sizeof(struct timer_list),GFP_KERNEL);
     init_timer( ptimer );
-    (void *)ptimer->function = (void *)func;
+    ptimer->function = (void *)func;
     return (void *)ptimer;
 }
 

@@ -1,0 +1,14 @@
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.28-r164-trunk-scheduler_debugs
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+Bei Reboot Ausgabe von ein wenig Scheduler Statistik
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.27-r155-trunk-no_eth_details_event
+| Erzeugt mit SVN-Tagger Version 2.42.
++----------------------------------------------------------------------+
+Alle GUs: Passend zum CPMAC Ethernet-Event-Details entfernt

@@ -72,11 +72,19 @@ struct _avm_led_configs {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _avm_led_low_level_driver {
+    char *name;
     int (*init)(unsigned int, unsigned int, char *);
     char *(*show)(unsigned int, unsigned int *);
     void (*exit)(unsigned int);
     int (*action)(unsigned int, unsigned int);
     int (*sync)(unsigned int, unsigned int);
+    int (*get_flags)(void);
+#define AVM_LED_DRIVER_FLAGS_PRIO_0_INSTANCE        0
+#define AVM_LED_DRIVER_FLAGS_PRIO_1_INSTANCE        1
+#define AVM_LED_DRIVER_FLAGS_PRIO_2_INSTANCE        2
+#define AVM_LED_DRIVER_FLAGS_PRIO_3_INSTANCE        3
+
+#define AVM_LED_DRIVER_FLAGS_DISABLE_INSTANCES      4
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -108,6 +116,7 @@ extern struct _avm_led avm_led;
 \*------------------------------------------------------------------------------------------*/
 struct _avm_led_instance_handle {
     atomic_t link_count;
+    struct _avm_virt_led *V[AVM_LED_MAX_INSTANCE];
     unsigned int mask[AVM_LED_MAX_INSTANCE];
     unsigned int enable[AVM_LED_MAX_INSTANCE];
 };
@@ -181,6 +190,16 @@ char *avm_led_gpio_bit_driver_show(unsigned int handle, unsigned int *pPos);
 int avm_led_gpio_bit_driver_sync(unsigned int handle, unsigned int state_id);
 
 /*------------------------------------------------------------------------------------------*\
+ * avm_led_gpio_bit_driver.c
+\*------------------------------------------------------------------------------------------*/
+int avm_led_gpio_dual_bit_driver_init(unsigned int gpio, unsigned int pos, char *name);
+void avm_led_gpio_dual_bit_driver_exit(unsigned int handle);
+int avm_led_gpio_dual_bit_driver_action(unsigned int handle, unsigned int on);
+char *avm_led_gpio_dual_bit_driver_show(unsigned int handle, unsigned int *pPos);
+int avm_led_gpio_dual_bit_driver_sync(unsigned int handle, unsigned int state_id);
+int avm_led_gpio_dual_bit_driver_get_flags(void);
+
+/*------------------------------------------------------------------------------------------*\
  * avm_led_shift_register_bit_driver.c
 \*------------------------------------------------------------------------------------------*/
 int avm_led_shift_register_bit_driver_init(unsigned int gpio, unsigned int pos, char *name);
@@ -206,6 +225,15 @@ char *avm_led_gpio_bier_holen_driver_show(unsigned int handle, unsigned int *pPo
 void avm_led_gpio_bier_holen_driver_exit(unsigned int handle);
 int avm_led_gpio_bier_holen_driver_action(unsigned int handle, unsigned int on);
 int avm_led_gpio_bier_holen_driver_sync(unsigned int handle, unsigned int state_id);
+
+/*------------------------------------------------------------------------------------------*\
+ * avm_led_shift_register_bier_holen_driver.c
+\*------------------------------------------------------------------------------------------*/
+int avm_led_shift_register_bier_holen_driver_init(unsigned int gpio_mask, unsigned int virtled, char *name);
+char *avm_led_shift_register_bier_holen_driver_show(unsigned int handle, unsigned int *pPos);
+void avm_led_shift_register_bier_holen_driver_exit(unsigned int handle);
+int avm_led_shift_register_bier_holen_driver_action(unsigned int handle, unsigned int on);
+int avm_led_shift_register_bier_holen_driver_sync(unsigned int handle, unsigned int state_id);
 
 /*------------------------------------------------------------------------------------------*\
  * avm_led_mode.c

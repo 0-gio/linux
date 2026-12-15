@@ -16,7 +16,7 @@
  *      Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
-#include <asm/hardirq.h>
+#include <linux/interrupt.h>
 
 
 #define disable(oldspl) save_flags (oldspl)
@@ -59,9 +59,6 @@ struct ttystatics {
 
 
 #define getpid()    (current->pid)
-
-#define major(dev) MAJOR(dev)
-#define minor(dev) MINOR(dev)
 
 #define QSIZE SERIAL_XMIT_SIZE
 

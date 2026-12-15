@@ -30,20 +30,20 @@
 #include <asm/uaccess.h>
 #include <asm/system.h>
 #include <linux/delay.h>
-#include <linux/devfs_fs_kernel.h>
+#include <linux/cdev.h>
+#include <linux/fs.h>
 #include <linux/wait.h>
 #include <linux/proc_fs.h>
-#include <asm/avalanche/avalanche_map.h>
-#include <asm/avalanche/generic/hardware_error.h>
 
-#include <asm/avalanche/generic/led_config.h>
-#include <asm/avalanche/generic/led_ioctl.h>
+#include <asm/mach_avm.h>
+#include <asm/mach-ohio/led_ioctl.h>
+#include <asm/mach-ohio/led_config.h>
 #include "led_hal.h"
 #include "led_platform.h"
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-MODULE_LICENSE("\n(C) Copyright 2003, Texas Instruments, Inc\n(C) Copyright 2004, AVM");
+MODULE_LICENSE("\n(C) Copyright 2003, Texas Instruments, Inc\n(C) Copyright 2004, 2005, AVM");
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -59,6 +59,13 @@ MODULE_LICENSE("\n(C) Copyright 2003, Texas Instruments, Inc\n(C) Copyright 2004
 #define DEB_TRACE(args...)
 #endif
 
+extern void hardware_error_init(void);
+
+/*------------------------------------------------------------------------------------------*\
+ * FIXME Diesen Bereich unbedingt ansehen, ob er noch gueltig ist! FIXME                    *
+\*------------------------------------------------------------------------------------------*/
+#define  AVALANCHE_GPIO_OFF_MAP           {0xF34FFFC0} 
+#define  AVALANCHE_GPIO_PIN_COUNT         32             /* FIXME hier evtl. 40 ? */
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -66,8 +73,13 @@ MODULE_LICENSE("\n(C) Copyright 2003, Texas Instruments, Inc\n(C) Copyright 2004
 #define GPIO_MAP_LEN   ((MAX_GPIO_PIN_NUM/32) + 1)
 
 static int gpio_off_state[GPIO_MAP_LEN] = AVALANCHE_GPIO_OFF_MAP;
+static struct proc_dir_entry *led_dir;
 
-
+struct _avm_led {
+	struct char_device_struct *device_region;
+    dev_t                      device;
+    struct cdev               *cdev;
+} avm_led;
 
 static int led_ioctl( struct inode * inode, struct file * file,
                              unsigned int cmd, unsigned long arg )
@@ -119,10 +131,6 @@ static int led_ioctl( struct inode * inode, struct file * file,
                 DEB_TRACE("[led_ioctl/LED_GET_HANDLE]: led_mod: name=%s instance=%u\n", led_mod.name, led_mod.instance);
 
                 handle = (int)avalanche_led_register(led_mod.name, led_mod.instance);
-                if(handle == NULL) {
-                    ret =  -EFAULT;
-                    break;
-                }
 
                 if (copy_to_user((char *)(&(((LED_MODULE_T *)arg)->handle)), (char *)(&handle), sizeof(int)))
                 {
@@ -136,43 +144,6 @@ static int led_ioctl( struct inode * inode, struct file * file,
                     ret = 0;
                 else
                     ret = -1;
-            }
-            break;
-
-#if defined(CONFIG_LED_REMAP)
-        case LED_REMAP_ACTION:
-            {
-
-                struct _remap_led_table table;
-                if (copy_from_user((char *)&table, (char *)arg, sizeof(table)))
-                {
-                    ret =  -EFAULT;
-                    break;
-                }
-
-                DEB_TRACE("[led_ioctl/LED_REMAP_ACTION]: led_state: handle=0x%x\n", led_state.handle);
-
-                ret = avalanche_led_register_remap_led(&table);
-            }
-            break;
-#endif /*--- #if defined(CONFIG_LED_REMAP) ---*/
-
-
-        case LED_EVENT_ACTION:
-            {
-                LED_STATE_T led_state;
-
-                if (copy_from_user((char *)&led_state, (char *)arg, sizeof(led_state)))
-                {
-                    ret =  -EFAULT;
-                    break;
-                }
-
-                DEB_TRACE("[led_ioctl/LED_EVENT_ACTION]: led_state: handle=0x%x state=%u\n", led_state.handle, led_state.state_id);
-
-                avalanche_led_event_action((void *)led_state.handle, led_state.state_id, led_state.param_len, led_state.param);
-            
-                            
             }
             break;
 
@@ -197,7 +168,7 @@ static int led_ioctl( struct inode * inode, struct file * file,
         case LED_RELEASE_HANDLE:
             DEB_TRACE("[led_ioctl/LED_RELEASE_HANDLE]: handle=0x%x\n", arg);
             ret = avalanche_led_unregister((void *)arg);
-            break;
+        break;
 
         default:
             ret = -EINVAL;
@@ -235,10 +206,9 @@ led_ver_info(char *buf, char **start, off_t offset, int count, int *eof, void *d
 }                                                                                              
 
 
-/* proc interface /proc/avalanche/led  */
-int led_cfg_info(char* buf, char **start, off_t offset, int count,
-                              int *eof, void *data)
-{
+/* proc interface /proc/led/led_cfg  */
+int led_cfg_info(char* buf, char **start, off_t offset, int count, int *eof, void *data) {
+
     int mod_count = 0;
     int i;
     int len=0;
@@ -317,44 +287,63 @@ int led_cfg_info(char* buf, char **start, off_t offset, int count,
             }
         }
     }       
-       
-                                
-                        
+
     return len;
 }    
 
-
-
-int __init led_init(void)
-{
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+int led_init(void) {
+    int reason;
 
     /* register LED device */
-    devfs_register(NULL, "led", DEVFS_FL_AUTO_DEVNUM, 0, 0,
-                            S_IFCHR | S_IRUGO | S_IWUGO, &led_fops,NULL);
+    DEB_INFO("[avm_led] alloc_chrdev_region()\n");
+    avm_led.device = MKDEV(AVM_LED_MAJOR, 0);
+    reason = register_chrdev_region(avm_led.device, 1, "led");
+    if(reason) {
+        DEB_ERR("[avm_led] register_chrdev_region failed: reason %d!\n", reason);
+        return -ERESTARTSYS;
+    }
 
+	avm_led.cdev = cdev_alloc();
+	if (!avm_led.cdev) {
+        unregister_chrdev_region(avm_led.device, 1);
+        DEB_ERR("[avm_led] cdev_alloc failed!\n");
+        return -ERESTARTSYS;
+    }
+
+	avm_led.cdev->owner = led_fops.owner;
+	avm_led.cdev->ops = &led_fops;
+	kobject_set_name(&(avm_led.cdev->kobj), "led");
+
+    if (cdev_add(avm_led.cdev, avm_led.device, 1)) { 
+        kobject_put(&avm_led.cdev->kobj);
+        unregister_chrdev_region(avm_led.device, 1);
+        printk("[avm_led] cdev_add failed!\n");
+        return -ERESTARTSYS;
+    }
 
     avalanche_led_hal_init(gpio_off_state,AVALANCHE_GPIO_PIN_COUNT);
 
     /* create proc entry */
-    create_proc_read_entry("avalanche/led_cfg", 0, NULL, led_cfg_info, NULL);
-    create_proc_read_entry("avalanche/led_ver", 0, NULL, led_ver_info, NULL);
-
+#ifdef CONFIG_PROC_FS
+    led_dir = proc_mkdir("led", NULL);
+	if (led_dir) {
+        create_proc_read_entry("led_cfg", 0666, led_dir, led_cfg_info, NULL);
+        create_proc_read_entry("led_ver", 0, led_dir, led_ver_info, NULL);
+    }
+#endif
     hardware_error_init();
+
     return 0;
 }
 
-void led_exit(void)
-{
+void led_exit(void) {
     avalanche_led_hal_exit();
+    if(avm_led.cdev) {
+        cdev_del(avm_led.cdev); /* Delete char device */
+        unregister_chrdev_region(avm_led.device, 1);
+    }
     return;
 }
 
-/*--- module_init(led_init); ---*/
-/*--- module_exit(led_exit); ---*/
-
-
-EXPORT_SYMBOL_NOVERS(avalanche_led_register);
-EXPORT_SYMBOL_NOVERS(avalanche_led_action);
-EXPORT_SYMBOL_NOVERS(avalanche_led_unregister);
-EXPORT_SYMBOL_NOVERS(avalanche_led_config_set);
-EXPORT_SYMBOL_NOVERS(avalanche_led_config_get);

@@ -8,7 +8,7 @@
 #include <asm/ioctl.h>
 #include <asm/errno.h>
 #include <asm/uaccess.h>
-#include <asm/avalanche/sangam/sangam.h>
+#include <asm/mips-boards/ohio.h>
 #include <linux/ar7wdt.h>
 
 /*-----------------------------------------------------------------------------------------------*\
@@ -23,14 +23,14 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#define WDT_KICK_LOCK       (*(volatile unsigned *)(AVALANCHE_WATCHDOG_TIMER_BASE + 0x00)
-#define WDT_KICK            (*(volatile unsigned *)(AVALANCHE_WATCHDOG_TIMER_BASE + 0x04)
-#define WDT_CHANGE_LOCK     (*(volatile unsigned *)(AVALANCHE_WATCHDOG_TIMER_BASE + 0x08)
-#define WDT_CHANGE          (*(volatile unsigned *)(AVALANCHE_WATCHDOG_TIMER_BASE + 0x0C)  
-#define WDT_DISABLE_LOCK    (*(volatile unsigned *)(AVALANCHE_WATCHDOG_TIMER_BASE + 0x10)
-#define WDT_DISABLE         (*(volatile unsigned *)(AVALANCHE_WATCHDOG_TIMER_BASE + 0x14)
-#define WDT_PRESCALE_LOCK   (*(volatile unsigned *)(AVALANCHE_WATCHDOG_TIMER_BASE + 0x18)
-#define WDT_PRESCALE        (*(volatile unsigned *)(AVALANCHE_WATCHDOG_TIMER_BASE + 0x1C)
+#define WDT_KICK_LOCK       (*(volatile unsigned *)(OHIO_WDT_BASE + 0x00))
+#define WDT_KICK            (*(volatile unsigned *)(OHIO_WDT_BASE + 0x04))
+#define WDT_CHANGE_LOCK     (*(volatile unsigned *)(OHIO_WDT_BASE + 0x08))
+#define WDT_CHANGE          (*(volatile unsigned *)(OHIO_WDT_BASE + 0x0C)) 
+#define WDT_DISABLE_LOCK    (*(volatile unsigned *)(OHIO_WDT_BASE + 0x10))
+#define WDT_DISABLE         (*(volatile unsigned *)(OHIO_WDT_BASE + 0x14))
+#define WDT_PRESCALE_LOCK   (*(volatile unsigned *)(OHIO_WDT_BASE + 0x18))
+#define WDT_PRESCALE        (*(volatile unsigned *)(OHIO_WDT_BASE + 0x1C))
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -71,7 +71,7 @@ void ar7wdt_hw_init(void) {
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_deinit(void) {
-    DBG("stoping WDT\n");
+    DBG("stopping WDT\n");
     WDT_DISABLE_LOCK = 0x7777;
     WDT_DISABLE_LOCK = 0xCCCC;
     WDT_DISABLE_LOCK = 0xDDDD;

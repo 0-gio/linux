@@ -24,22 +24,24 @@
  */
 #include <linux/config.h>
 
+#include <asm/io.h>
 #include <asm/reboot.h>
 #include <asm/mips-boards/generic.h>
 #if defined(CONFIG_MIPS_ATLAS)
 #include <asm/mips-boards/atlas.h>
-#endif /* CONFIG_MIPS_ATLAS */
-
-#if defined(CONFIG_MIPS_AVALANCHE_SOC)
-#include <asm/avalanche/avalanche_map.h>
-
-#define AVALANCHE_RST_SWRCR (1<<0)  /* System software reset */
-#define AVALANCHE_GO_RESET   1
-#define AVALANCHE_GO_IDLE    1
-#define AVALANCHE_GO_STBY    2
-#define AVALANCHE_GO_HALT    3
-
-#endif /* CONFIG_MIPS_AVALANCHE_SOC  */
+#endif
+#if defined(CONFIG_MIPS_OHIO)
+#include <asm/mips-boards/ohio.h>
+#include <asm/mach-ohio/hw_reset.h>
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#if defined(CONFIG_MIPS_AR7)
+#include <asm/mips-boards/ar7.h>
+#include <asm/mach-ar7/hw_reset.h>
+#endif /*--- #if defined(CONFIG_MIPS_AR7) ---*/
+#if defined(CONFIG_MIPS_UR8)
+#include <asm/mips-boards/ur8.h>
+#include <asm/mach-ur8/hw_reset.h>
+#endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
 static void mips_machine_restart(char *command);
 static void mips_machine_halt(void);
@@ -47,58 +49,65 @@ static void mips_machine_halt(void);
 static void atlas_machine_power_off(void);
 #endif
 
-static void mips_machine_restart(char *command)
-{
-#if defined(CONFIG_MIPS_AVALANCHE_SOC)
-
-        /*--- avalanche_sys_reset(AVALANCHE_GO_RESET); ---*/
-        avalanche_sys_reset(0x02);
-
-        {
-                __asm__ __volatile(
-                        ".set noreorder\n\t"
-                        ".set mips3\n\t"
-                        "li $2,0xbfc00000\n\t"
-                        "jr $2\n\t"
-                        "nop\n\t"
-                        ".set mips0\n\t"
-                        ".set reorder\n\t");
-        }
-
-#else /* !CONFIG_MIPS_AVALANCHE_SOC  */
-        volatile unsigned int *softres_reg = (void *)SOFTRES_REG;
-
-	*softres_reg = GORESET;
-#endif /* CONFIG_MIPS_AVALANCHE_SOC  */
-}
-
-static void mips_machine_halt(void)
-{
-#if defined(CONFIG_MIPS_AVALANCHE_SOC)
-
-        avalanche_set_global_power_mode(AVALANCHE_GO_HALT);
-#else
-        volatile unsigned int *softres_reg = (void *)SOFTRES_REG;
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void mips_machine_restart(char *command) {
+#if defined(CONFIG_MIPS_OHIO)
+    struct _hw_reset *reset = (struct _hw_reset *)OHIO_RESET_BASE;
+    reset->reset_ctrl.Bits.swr1 = 1;
+    for( ;; )
+        printk(".");
+#elif defined(CONFIG_MIPS_AR7)
+    struct _hw_reset *reset = (struct _hw_reset *)AR7_RESET_BASE;
+    reset->reset_ctrl.Bits.swr1 = 1;
+    for( ;; )
+        printk(".");
+#elif defined(CONFIG_MIPS_UR8)
+    struct _hw_reset *reset = (struct _hw_reset *)UR8_RESET_BASE;
+    reset->reset_ctrl.Bits.swr1 = 1;
+    for( ;; )
+        printk(".");
+#else /*--- #if defined(CONFIG_MIPS_OHIO) und andere ---*/
+    volatile unsigned int *softres_reg = (unsigned int *)ioremap (SOFTRES_REG, sizeof(unsigned int));
 
 	*softres_reg = GORESET;
-#endif /* CONFIG_MIPS_AVALANCHE_SOC  */
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO)  und andere---*/
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void mips_machine_halt(void) {
+#if defined(CONFIG_MIPS_OHIO)
+    struct _hw_reset *reset = (struct _hw_reset *)OHIO_RESET_BASE;
+    reset->reset_ctrl.Bits.swr1 = 1;
+    for( ;; )
+        printk(".");
+#elif defined(CONFIG_MIPS_AR7)
+    struct _hw_reset *reset = (struct _hw_reset *)AR7_RESET_BASE;
+    reset->reset_ctrl.Bits.swr1 = 1;
+    for( ;; )
+        printk(".");
+#elif defined(CONFIG_MIPS_UR8)
+    struct _hw_reset *reset = (struct _hw_reset *)UR8_RESET_BASE;
+    reset->reset_ctrl.Bits.swr1 = 1;
+    for( ;; )
+        printk(".");
+#else /*--- #if defined(CONFIG_MIPS_OHIO) und andere ---*/
+    volatile unsigned int *softres_reg = (unsigned int *)ioremap (SOFTRES_REG, sizeof(unsigned int));
+
+	*softres_reg = GORESET;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) und andere ---*/
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 #if defined(CONFIG_MIPS_ATLAS)
-static void atlas_machine_power_off(void)
-{
-        volatile unsigned int *psustby_reg = (void *)ATLAS_PSUSTBY_REG;
+static void atlas_machine_power_off(void) {
+        volatile unsigned int *psustby_reg = (unsigned int *)ioremap(ATLAS_PSUSTBY_REG, sizeof(unsigned int));
 
 	*psustby_reg = ATLAS_GOSTBY;
 }
 #endif
-
-#if defined(CONFIG_MIPS_AVALANCHE_SOC)
-static void avalanche_machine_power_off(void)
-{
-    avalanche_set_global_power_mode(AVALANCHE_GO_STBY);
-}
-#endif /* CONFIG_MIPS_AVALANCHE_SOC  */
 
 void mips_reboot_setup(void)
 {
@@ -107,10 +116,7 @@ void mips_reboot_setup(void)
 #if defined(CONFIG_MIPS_ATLAS)
 	_machine_power_off = atlas_machine_power_off;
 #endif
-#if defined(CONFIG_MIPS_MALTA)
+#if defined(CONFIG_MIPS_MALTA) || defined(CONFIG_MIPS_SEAD)
 	_machine_power_off = mips_machine_halt;
 #endif
-#if defined(CONFIG_MIPS_AVALANCHE_SOC)
-	_machine_power_off = avalanche_machine_power_off;
-#endif /* CONFIG_MIPS_AVALANCHE_SOC  */
 }

@@ -17,6 +17,8 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 
+#include <linux/autoconf.h>
+#if !defined(CONFIG_MIPS_UR8)
 #include <linux/kernel.h>
 #include <linux/version.h>
 
@@ -27,17 +29,25 @@
 # include <asm/avalanche/sangam/hw_boot.h>
 # include <asm/avalanche/sangam/hw_emif.h>
 # include <asm/avalanche/sangam/hw_gpio.h>
+#  define avm_gpio_ctrl(pin, mode, dir)	avalanche_gpio_ctrl(pin, mode, dir)
+#  define avm_gpio_out_bit(pin, value)	avalanche_gpio_out_bit(pin, value)
 #else
 # if LINUX_VERSION_CODE == KERNEL_VERSION(2,6,13)
-#  include <asm/mips-boards/ohio.h>
-#  define AVALANCHE_EMIF_CONTROL_BASE 		OHIO_EMIF_BASE
+#if 0
+#if defined(CONFIG_MIPS_OHIO)
+#  define AVALANCHE_EMIF_CONTROL_BASE 		    OHIO_EMIF_BASE
 #  define AVALANCHE_DEVICE_CONFIG_LATCH_BASE 	OHIO_DEVICE_CONFIG_BASE
-#  include <asm/mips-boards/ohio_gpio.h>
-#  define avalanche_gpio_ctrl(pin, mode, dir)	ohio_gpio_ctrl(pin, mode, dir)
-#  define avalanche_gpio_out_bit(pin, value)	ohio_gpio_out_bit(pin, value)
-#  include <asm/mach-ohio/hw_boot.h>
-#  include <asm/mach-ohio/hw_emif.h>
-#  include <asm/mach-ohio/hw_gpio.h>
+#elif defined(CONFIG_MIPS_AR7)/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#  define AVALANCHE_EMIF_CONTROL_BASE 		    AR7_EMIF_BASE
+#  define AVALANCHE_DEVICE_CONFIG_LATCH_BASE 	AR7_DEVICE_CONFIG_BASE
+#endif/*--- #else ---*//*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#endif
+#  include <asm/mach_avm.h>
+/*--- #  define avalanche_gpio_ctrl(pin, mode, dir)	ohio_gpio_ctrl(pin, mode, dir) ---*/
+/*--- #  define avalanche_gpio_out_bit(pin, value)	ohio_gpio_out_bit(pin, value) ---*/
+/*--- #  include <asm/mach-ohio/hw_boot.h> ---*/
+/*--- #  include <asm/mach-ohio/hw_emif.h> ---*/
+/*--- #  include <asm/mach-ohio/hw_gpio.h> ---*/
 # else
 #  error "we_xilinx: Unknown kernel version!"
 # endif
@@ -59,9 +69,10 @@ int SuspendXILINX(int state){
         bit = xilinx_reset_bit;
     }
 
-    avalanche_gpio_ctrl(bit, GPIO_PIN, GPIO_OUTPUT_PIN);
-    avalanche_gpio_out_bit(bit, Start);
+    avm_gpio_ctrl(bit, GPIO_PIN, GPIO_OUTPUT_PIN);
+    avm_gpio_out_bit(bit, Start);
     state = state;
     DBG_TRC(("Suspend XILINX\n"));
     return 0;
 }
+#endif/*--- #if !defined(CONFIG_MIPS_UR8) ---*/

@@ -411,7 +411,7 @@ static void avalanche_led_init(void) {
         tmp_handle = avm_led_get_virt_led_handle( avm_led_old_mapping[i].name, avm_led_old_mapping[i].instance);
         if((tmp_handle <= 0) && (tmp_handle > -255)) {
             DEB_ERR("[avm_old_led] once: can't setup %s,%u\n", avm_led_old_mapping[i].name, avm_led_old_mapping[i].instance);
-            tmp_handle = NULL;
+            tmp_handle = 0;
         }
         avm_led_old_mapping[i].handle = tmp_handle;
     }

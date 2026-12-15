@@ -10,22 +10,22 @@
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
-#include <linux/devfs_fs_kernel.h>
+#include <linux/cdev.h>
 #include <linux/fs.h>
 #include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/vmalloc.h>
 #include <linux/poll.h>
-#include <asm/smplock.h>
 
 #define AVM_EVENT_INTERNAL
 #include <linux/avm_event.h>
+#include <asm/mach_avm.h>
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 /*--- MODULE_DESCRIPTION("AVM Central Event distribution"); ---*/
-/*--- MODULE_LICENSE("\n(C) Copyright 2004, AVM\n"); ---*/
+/*--- MODULE_LICENSE("\n(C) Copyright 2004, 2005 by AVM\n"); ---*/
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -41,6 +41,7 @@ static unsigned int avm_event_poll(struct file *filp, poll_table *wait);
 \*------------------------------------------------------------------------------------------*/
 struct _avm_event avm_event;
 struct semaphore avm_event_sema;
+spinlock_t avm_event_lock = SPIN_LOCK_UNLOCKED;
 unsigned long long avm_event_source_mask;
 
 /*------------------------------------------------------------------------------------------*\
@@ -58,49 +59,61 @@ struct file_operations avm_event_fops = {
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-int __init avm_event_init(void) {
+int avm_event_init(void) {
+    int reason;
 
-    DEB_INFO("[%s]: register_chrdev()\n", "avm_event");
-    avm_event.major = register_chrdev(0 /*--- dynamic major ---*/, "avm_event", &avm_event_fops);
-    if(avm_event.major < 1) {
-        DEB_ERR("%s: register_chrdrv failed: reason %d\n", "avm_event", avm_event.major);
+    DEB_INFO("[avm_event] register_chrdev_region()\n");
+    avm_event.device = MKDEV(AVM_EVENT_MAJOR, 0);
+    reason = register_chrdev_region(avm_event.device, 1, "avm_event");
+    if(reason) {
+        DEB_ERR("[avm_event] register_chrdev_region failed: reason %d!\n", reason);
         return -ERESTARTSYS;
     }
 
+	avm_event.cdev = cdev_alloc();
+	if (!avm_event.cdev) {
+        unregister_chrdev_region(avm_event.device, 1);
+        DEB_ERR("[avm_event] cdev_alloc failed!\n");
+        return -ERESTARTSYS;
+    }
+
+	avm_event.cdev->owner = avm_event_fops.owner;
+	avm_event.cdev->ops = &avm_event_fops;
+	kobject_set_name(&(avm_event.cdev->kobj), "avm_event");
+		
+    spin_lock_init(&avm_event_lock);
     sema_init(&avm_event_sema, 1);
 
     avm_event_init2(100 /* max_items */, 100 /* max_datas */);
 
-    avm_event.minor   = 0;
-	avm_event.devfs_handle = devfs_register(NULL, "avm_event", DEVFS_FL_DEFAULT, avm_event.major, avm_event.minor,
-                                	   S_IFCHR | S_IRUGO | S_IWUSR, &avm_event_fops, NULL);
+	if(cdev_add(avm_event.cdev, avm_event.device, 1)) {
+        kobject_put(&avm_event.cdev->kobj);
+        unregister_chrdev_region(avm_event.device, 1);
+        DEB_ERR("[avm_event] cdev_add failed!\n");
+        return -ERESTARTSYS;
+    }
 
-#if defined(CONFIG_AVM_PUSH_BUTTON)
+#   if defined(CONFIG_AVM_PUSH_BUTTON)
     avm_event_push_button_init();
-#endif /*--- #if defined(CONFIG_AVM_PUSH_BUTTON) ---*/
+#   endif /*--- #if defined(CONFIG_AVM_PUSH_BUTTON) ---*/
 
-    DEB_INFO("[%s]: major %d (success)\n", "avm_event", avm_event.major);
+    DEB_INFO("[avm_event]: major %d (success)\n", MAJOR(avm_event.device));
 
     return 0;
 }
 
-/*--- module_init(avm_event_init); ---*/
-
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void avm_event_cleanup(void) {
-    DEB_INFO("[%s]: unregister_chrdev(%u)\n", "avm_event", avm_event.major);
-#if defined(CONFIG_AVM_PUSH_BUTTON)
+    DEB_INFO("[avm_event]: unregister_chrdev(%u)\n", MAJOR(avm_event.device));
+#   if defined(CONFIG_AVM_PUSH_BUTTON)
     avm_event_push_button_deinit();
-#endif /*--- #if defined(CONFIG_AVM_PUSH_BUTTON) ---*/
+#   endif /*--- #if defined(CONFIG_AVM_PUSH_BUTTON) ---*/
+    cdev_del(avm_event.cdev); /* Delete char device */
     avm_event_deinit2();
-    if(avm_event.devfs_handle)
-	    devfs_unregister(avm_event.devfs_handle);
-	devfs_unregister_chrdev(avm_event.major, "avm_event");
+    unregister_chrdev_region(avm_event.device, 1);
     return;
 }
-
-/*--- module_exit(avm_event_cleanup); ---*/
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -158,7 +171,6 @@ static int avm_event_open(struct inode *inode, struct file *filp) {
     open_data->pf_owner = &(filp->f_owner);
     filp->private_data = (void *)open_data;
 
-    MOD_INC_USE_COUNT;
     up(&avm_event_sema);
     DEB_INFO("[%s]: avm_event_open: open success flags=0x%x\n", "avm_event", filp->f_flags);
     return 0;
@@ -199,7 +211,6 @@ static int avm_event_close(struct inode *inode, struct file *filp) {
         DEB_INFO("[close_6]\n");
     }
 
-    MOD_DEC_USE_COUNT;
     up(&avm_event_sema);
     return 0;
 }
@@ -408,8 +419,7 @@ avm_event_read_retry:
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-
-EXPORT_NO_SYMBOLS;
+/*--- EXPORT_NO_SYMBOLS; ---*/
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/

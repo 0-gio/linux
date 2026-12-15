@@ -55,7 +55,7 @@ static struct _avm_led_blink_mode_driver mode_driver[] = {
         sync:   avm_led_mode_sync,
         show:   NULL
     }
-#if defined(CONFIG_MIPS_OHIO_SIMPLE_PROFILING) && CONFIG_MIPS_OHIO_SIMPLE_PROFILING > 0
+#if defined(CONFIG_AVM_MIPS_PROFILING) 
     ,
     {  
         init:   avm_led_profile_init,
@@ -66,7 +66,7 @@ static struct _avm_led_blink_mode_driver mode_driver[] = {
         sync:   avm_led_profile_sync,
         show:   NULL
     }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO_SIMPLE_PROFILING) && CONFIG_MIPS_OHIO_SIMPLE_PROFILING > 0 ---*/
+#endif /*--- #if defined(CONFIG_AVM_MIPS_PROFILING) ---*/ 
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -77,11 +77,14 @@ struct _avm_led_low_level_driver gpio_driver[] = {
     \*--------------------------------------------------------------------------------------*/
     {  /* single PIN, gpio direct mapped */
 #ifdef CONFIG_AVM_LED_OUTPUT_GPIO
+        name:       "gpio_bit_driver",
         init:       avm_led_gpio_bit_driver_init,
         show:       avm_led_gpio_bit_driver_show,
         exit:       avm_led_gpio_bit_driver_exit,
         action:     avm_led_gpio_bit_driver_action,
         sync:       NULL
+#else
+        init:       NULL
 #endif /*--- #ifdef CONFIG_AVM_LED_OUTPUT_GPIO ---*/
     },
     /*--------------------------------------------------------------------------------------*\
@@ -89,11 +92,14 @@ struct _avm_led_low_level_driver gpio_driver[] = {
     \*--------------------------------------------------------------------------------------*/
     {  /* all PINs, gpio direct mapped */
 #ifdef CONFIG_AVM_LED_OUTPUT_GPIO
+        name:       "gpio_mask_driver",
         init:       avm_led_gpio_mask_driver_init,
         show:       avm_led_gpio_mask_driver_show,
         exit:       avm_led_gpio_mask_driver_exit,
         action:     avm_led_gpio_mask_driver_action,
         sync:       NULL
+#else
+        init:       NULL
 #endif /*--- #ifdef CONFIG_AVM_LED_OUTPUT_GPIO ---*/
     },
     /*--------------------------------------------------------------------------------------*\
@@ -101,11 +107,14 @@ struct _avm_led_low_level_driver gpio_driver[] = {
     \*--------------------------------------------------------------------------------------*/
     {  /* single PIN, gpio shift register mapped */
 #ifdef CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER
+        name:       "shift_register_bit_driver",
         init:       avm_led_shift_register_bit_driver_init,
         show:       avm_led_shift_register_bit_driver_show,
         exit:       avm_led_shift_register_bit_driver_exit,
         action:     avm_led_shift_register_bit_driver_action,
         sync:       NULL
+#else
+        init:       NULL
 #endif /*--- #ifdef CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER ---*/
     },
     /*--------------------------------------------------------------------------------------*\
@@ -113,15 +122,34 @@ struct _avm_led_low_level_driver gpio_driver[] = {
     \*--------------------------------------------------------------------------------------*/
     {  /* all PINs, gpio shift register mapped */
 #ifdef CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER
+        name:       "shift_register_mask_driver",
         init:       avm_led_shift_register_mask_driver_init,
         show:       avm_led_shift_register_mask_driver_show,
         exit:       avm_led_shift_register_mask_driver_exit,
         action:     avm_led_shift_register_mask_driver_action,
         sync:       NULL
+#else
+        init:       NULL
 #endif /*--- #ifdef CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER ---*/
     },
     /*--------------------------------------------------------------------------------------*\
-     * low level driver index 4 (allwayis not exsistent)
+     * low level driver index 4 (dual color led)
+    \*--------------------------------------------------------------------------------------*/
+    {
+#ifdef CONFIG_AVM_LED_OUTPUT_DUAL_GPIO
+        name:       "gpio_dual_bit_driver",
+        init:       avm_led_gpio_dual_bit_driver_init,
+        show:       avm_led_gpio_dual_bit_driver_show,
+        exit:       avm_led_gpio_dual_bit_driver_exit,
+        action:     avm_led_gpio_dual_bit_driver_action,
+        sync:       avm_led_gpio_dual_bit_driver_sync,
+        get_flags:  avm_led_gpio_dual_bit_driver_get_flags,
+#else
+        init:       NULL
+#endif /*--- #ifdef CONFIG_AVM_LED_OUTPUT_DUAL_GPIO ---*/
+    },
+    /*--------------------------------------------------------------------------------------*\
+     * low level driver index 5 (allway is not existent)
     \*--------------------------------------------------------------------------------------*/
     {
         init:       NULL,
@@ -131,10 +159,11 @@ struct _avm_led_low_level_driver gpio_driver[] = {
         sync:       NULL
     },
     /*--------------------------------------------------------------------------------------*\
-     * low level driver index 5
+     * low level driver index 6
     \*--------------------------------------------------------------------------------------*/
     {  /* all PINs, bier holen (bier holen, walking led) */
 #if defined(CONFIG_AVM_LED_BIER_HOLEN) && defined(CONFIG_AVM_LED_OUTPUT_GPIO)
+        name:       "gpio_bier_holen_driver",
         init:       avm_led_gpio_bier_holen_driver_init,
         show:       avm_led_gpio_bier_holen_driver_show,
         exit:       avm_led_gpio_bier_holen_driver_exit,
@@ -143,7 +172,7 @@ struct _avm_led_low_level_driver gpio_driver[] = {
 #endif /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) && defined(CONFIG_AVM_LED_OUTPUT_GPIO) ---*/
     },
     /*--------------------------------------------------------------------------------------*\
-     * low level driver index 6 (allwayis not exsistent)
+     * low level driver index 7 (allway is not existent)
     \*--------------------------------------------------------------------------------------*/
     {
         init:       NULL,
@@ -153,22 +182,39 @@ struct _avm_led_low_level_driver gpio_driver[] = {
         sync:       NULL
     },
     /*--------------------------------------------------------------------------------------*\
-     * low level driver index 7
+     * low level driver index 8
     \*--------------------------------------------------------------------------------------*/
     {  /* all PINs, bier holen (bier holen, walking led) */
-#if defined(CONFIG_AVM_LED_BIER_HOLEN) && defined(CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER) && 0
+#if defined(CONFIG_AVM_LED_BIER_HOLEN) && defined(CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER)
+        name:       "shift_register_bier_holen_driver",
         init:       avm_led_shift_register_bier_holen_driver_init,
         show:       avm_led_shift_register_bier_holen_driver_show,
         exit:       avm_led_shift_register_bier_holen_driver_exit,
         action:     avm_led_shift_register_bier_holen_driver_action,
         sync:       NULL
 #endif /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) && defined(CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER) ---*/
+    },
+    /*--------------------------------------------------------------------------------------*\
+     * low level driver index 9 (allway is not existent)
+    \*--------------------------------------------------------------------------------------*/
+    {
+        init:       NULL,
+        show:       NULL,
+        exit:       NULL,
+        action:     NULL,
+        sync:       NULL
     }
 };
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-struct _avm_led_state avm_led_states[AVM_LED_STATE_TABLE_SIZE + 1] = {
+#if defined(CONFIG_AVM_LED_BIER_HOLEN)
+struct _avm_led_state avm_led_states[2][AVM_LED_STATE_TABLE_SIZE + 1] 
+#else /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) ---*/
+struct _avm_led_state avm_led_states[1][AVM_LED_STATE_TABLE_SIZE + 1] 
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) ---*/
+                                                                        = {
+  {
     {   /*--- index 0 ---*/
         mode_index: 0,  /* OFF State */
         param1:     0,
@@ -289,6 +335,7 @@ struct _avm_led_state avm_led_states[AVM_LED_STATE_TABLE_SIZE + 1] = {
         param1:     1000,
         param2:     0
     }
+  }
 };
 
 
@@ -363,61 +410,83 @@ void avm_led_init_tables(void) {
     unsigned int i, count;
 
     for(i = 0 ; i < AVM_LED_STATE_TABLE_SIZE ; i++)
-        avm_led_states[i].index = i;
+        avm_led_states[0][i].index = i;
+
+#if defined(CONFIG_AVM_LED_BIER_HOLEN)
+    {
+        int mask, wert;
+
+        for(i = 0 ; i < AVM_LED_STATE_TABLE_SIZE ; i++)
+            avm_led_states[1][i].index = i;
+
+        for(i = 0 ; i < 100 ; i++) {
+            int bits, mask1;
+            wert = i ? (i-1) / 4 : 0;
+            mask1=((1 << ((wert / 4) * 4)) - 1);
+            bits = wert % 4 == 2 ? 0x5 : wert % 4 == 3 ? 0x7 : wert % 4;
+            mask=mask1 | (bits  << ((wert / 4)  * 4));
+ 
+            avm_led_states[1][i].mode_index = 10; /* VU - Meter */
+            avm_led_states[1][i].param1 = mask;
+        }
+        avm_led_states[1][100].mode_index = 10; /* VU - Meter */
+        avm_led_states[1][100].param1 = mask;
+    }
+#endif /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) ---*/
 
     /*--------------------------------------------------------------------------------------*\
      * 0x40 - 0x80
     \*--------------------------------------------------------------------------------------*/
     for(i = 0x40, count = 1 ; count <= 16 ; i += 4, count++) {
-        avm_led_states[i + 0].mode_index = 5;
-        avm_led_states[i + 1].mode_index = 5;
-        avm_led_states[i + 2].mode_index = 5;
-        avm_led_states[i + 3].mode_index = 5;
-        avm_led_states[i + 0].param1     = 1000;
-        avm_led_states[i + 1].param1     = 500;
-        avm_led_states[i + 2].param1     = 250;
-        avm_led_states[i + 3].param1     = 125;
-        avm_led_states[i + 0].param2     = count;
-        avm_led_states[i + 1].param2     = count;
-        avm_led_states[i + 2].param2     = count;
-        avm_led_states[i + 3].param2     = count;
+        avm_led_states[0][i + 0].mode_index = 5;
+        avm_led_states[0][i + 1].mode_index = 5;
+        avm_led_states[0][i + 2].mode_index = 5;
+        avm_led_states[0][i + 3].mode_index = 5;
+        avm_led_states[0][i + 0].param1     = 1000;
+        avm_led_states[0][i + 1].param1     = 500;
+        avm_led_states[0][i + 2].param1     = 250;
+        avm_led_states[0][i + 3].param1     = 125;
+        avm_led_states[0][i + 0].param2     = count;
+        avm_led_states[0][i + 1].param2     = count;
+        avm_led_states[0][i + 2].param2     = count;
+        avm_led_states[0][i + 3].param2     = count;
     }
     /*--------------------------------------------------------------------------------------*\
      * 0x80 - 0xC0
     \*--------------------------------------------------------------------------------------*/
     for(count = 1 ; count <= 16 ; i += 4, count++) {
-        avm_led_states[i + 0].mode_index = 6;
-        avm_led_states[i + 1].mode_index = 6;
-        avm_led_states[i + 2].mode_index = 6;
-        avm_led_states[i + 3].mode_index = 6;
-        avm_led_states[i + 0].param1     = 1000;
-        avm_led_states[i + 1].param1     = 500;
-        avm_led_states[i + 2].param1     = 250;
-        avm_led_states[i + 3].param1     = 125;
-        avm_led_states[i + 0].param2     = count;
-        avm_led_states[i + 1].param2     = count;
-        avm_led_states[i + 2].param2     = count;
-        avm_led_states[i + 3].param2     = count;
+        avm_led_states[0][i + 0].mode_index = 6;
+        avm_led_states[0][i + 1].mode_index = 6;
+        avm_led_states[0][i + 2].mode_index = 6;
+        avm_led_states[0][i + 3].mode_index = 6;
+        avm_led_states[0][i + 0].param1     = 1000;
+        avm_led_states[0][i + 1].param1     = 500;
+        avm_led_states[0][i + 2].param1     = 250;
+        avm_led_states[0][i + 3].param1     = 125;
+        avm_led_states[0][i + 0].param2     = count;
+        avm_led_states[0][i + 1].param2     = count;
+        avm_led_states[0][i + 2].param2     = count;
+        avm_led_states[0][i + 3].param2     = count;
     }
     /*--------------------------------------------------------------------------------------*\
      * 0xC0 - 0x100
     \*--------------------------------------------------------------------------------------*/
     for(count = 1 ; count <= 16 ; i += 4, count++) {
-        avm_led_states[i + 0].mode_index = 7;
-        avm_led_states[i + 1].mode_index = 7;
-        avm_led_states[i + 2].mode_index = 7;
-        avm_led_states[i + 3].mode_index = 7;
-        avm_led_states[i + 0].param1     = 1000;
-        avm_led_states[i + 1].param1     = 500;
-        avm_led_states[i + 2].param1     = 250;
-        avm_led_states[i + 3].param1     = 125;
-        avm_led_states[i + 0].param2     = count;
-        avm_led_states[i + 1].param2     = count;
-        avm_led_states[i + 2].param2     = count;
-        avm_led_states[i + 3].param2     = count;
+        avm_led_states[0][i + 0].mode_index = 7;
+        avm_led_states[0][i + 1].mode_index = 7;
+        avm_led_states[0][i + 2].mode_index = 7;
+        avm_led_states[0][i + 3].mode_index = 7;
+        avm_led_states[0][i + 0].param1     = 1000;
+        avm_led_states[0][i + 1].param1     = 500;
+        avm_led_states[0][i + 2].param1     = 250;
+        avm_led_states[0][i + 3].param1     = 125;
+        avm_led_states[0][i + 0].param2     = count;
+        avm_led_states[0][i + 1].param2     = count;
+        avm_led_states[0][i + 2].param2     = count;
+        avm_led_states[0][i + 3].param2     = count;
     }
 
-    avm_led_states[AVM_LED_GOTO_PRIVIOUS_STATE].mode_index = AVM_LED_GOTO_PRIVIOUS_STATE;
+    avm_led_states[0][AVM_LED_GOTO_PRIVIOUS_STATE].mode_index = AVM_LED_GOTO_PRIVIOUS_STATE;
 
     memset(&virt_led_list, 0, sizeof(virt_led_list));
 }
@@ -505,6 +574,7 @@ int avm_led_register_led(char *virt_led_name, unsigned int virt_led_instance, un
     memcpy(virt_led->name, virt_led_name, i);
     virt_led->name[i] = '\0';
     virt_led->instance = virt_led_instance;
+    virt_led->instance_handle->V[virt_led->instance] = virt_led;
 
     if(driver_type == AVM_LED_GPIO_DRIVER_INCREDIBLE) {
         DEB_NOTE("[avm_led] incredible virtual led (without states, modes, and driver)\n");
@@ -521,21 +591,35 @@ int avm_led_register_led(char *virt_led_name, unsigned int virt_led_instance, un
     }
 
     /*--- muster table kopieren ---*/
-    memcpy(virt_led->led_states, avm_led_states, sizeof(struct _avm_led_state) * (AVM_LED_STATE_TABLE_SIZE + 1));
+    if(driver_type >= 8)
+        memcpy(virt_led->led_states, avm_led_states[1], sizeof(struct _avm_led_state) * (AVM_LED_STATE_TABLE_SIZE + 1));
+    else
+        memcpy(virt_led->led_states, avm_led_states[0], sizeof(struct _avm_led_state) * (AVM_LED_STATE_TABLE_SIZE + 1));
 
     /*--- hardware treiber setzen ---*/
     virt_led->driver = &gpio_driver[driver_type];
+    DEB_NOTE("lowlevel-driver name: %s\n", virt_led->driver->name);
+
+    /*--- spezialbehandlung fuer dual color leds ---*/
+    if(virt_led->driver->get_flags) {
+        if((*virt_led->driver->get_flags)() & AVM_LED_DRIVER_FLAGS_DISABLE_INSTANCES) {
+            if(virt_led->instance_handle)
+                avm_led_free_instance(virt_led->instance_handle);
+            virt_led->instance_handle = NULL;
+        }
+    }
 
     /*--- hardware treiber initialisieren ---*/
-    if(virt_led->driver->init)
+    if(virt_led->driver && virt_led->driver->init) {
         virt_led->driver_handle = virt_led->driver->init(gpio, pin_pos, pin_name);
+    }
 
     /*--- mode treiber setzen ---*/
-#if defined(CONFIG_MIPS_OHIO_SIMPLE_PROFILING) && CONFIG_MIPS_OHIO_SIMPLE_PROFILING > 0
+#if defined(CONFIG_AVM_MIPS_PROFILING) 
     if(!strncmp(virt_led_name, "profile", 7)) {
         virt_led->mode = &mode_driver[1], printk("[avm_led] profile LED, use mode_driver[1]\n");
     } else
-#endif /*--- #if defined(CONFIG_MIPS_OHIO_SIMPLE_PROFILING) && CONFIG_MIPS_OHIO_SIMPLE_PROFILING > 0 ---*/
+#endif /*--- #if defined(CONFIG_AVM_MIPS_PROFILING) ---*/
         virt_led->mode = &mode_driver[0];
 
     /*--- mode treiber fuer alle modi initialisieren ---*/
@@ -611,8 +695,10 @@ void avm_led_release_led(int handle) {
     if(virt_led->mode->stop && virt_led->current_state &&  virt_led->mode_handle[virt_led->current_state->mode_index])
         (*virt_led->mode->stop)(virt_led->mode_handle[virt_led->current_state->mode_index]);
 
-    if(virt_led->instance_handle)
+    if(virt_led->instance_handle) {
+        virt_led->instance_handle->V[virt_led->instance] = NULL;
         avm_led_free_instance(virt_led->instance_handle);
+    }
 
     avm_led_del_from_list(&virt_led_list, (struct _avm_led_list_header *)virt_led);
 
@@ -658,7 +744,7 @@ int avm_led_map_led(int org_handle, int mapped_to_handle, int both) {
 
     if((virt_led->mapped_to_handle) && (mapped_to_handle == 0)) {
         struct _avm_virt_led *V = (struct _avm_virt_led *)virt_led->mapped_to_handle;
-        if(V->mode->stop && V->current_state && V->mode_handle[V->current_state->mode_index]) {
+        if(V->mode && V->mode->stop && V->current_state && V->mode_handle[V->current_state->mode_index]) {
             (*V->mode->stop)(V->mode_handle[V->current_state->mode_index]);
         }
         virt_led->mapped_to_handle = 0;
@@ -893,6 +979,14 @@ void avm_led_virt_led_action(int handle, unsigned int state) {
     }
 
     DEB_NOTE("[avm_led_virt_led_action] handle=0x%x (%s,%u) state=%u\n", handle, V->name, V->instance, state);
+
+    if(state > avm_led_last_state) {
+        DEB_ERR("[avm_led] illegal state %u\n", state);
+        return;
+    }
+
+    V->current_index = state;
+
     if(V->mapped_to_handle) {
         avm_led_virt_led_action(V->mapped_to_handle, state);
         if(V->mapped_both == 0)
@@ -905,13 +999,6 @@ void avm_led_virt_led_action(int handle, unsigned int state) {
         else
             printk("[avm_led] SET %s,%u = %u\n", V->name, V->instance, state);
     }
-
-    if(state > avm_led_last_state) {
-        DEB_ERR("[avm_led] illegal state %u\n", state);
-        return;
-    }
-
-    V->current_index = state;
 
     if(V->led_states == NULL) {
         DEB_NOTE("[avm_led] ignore any action on incredible virtual led\n");

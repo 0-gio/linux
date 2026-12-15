@@ -1,4 +1,22 @@
 #! /bin/sh
+# /*------------------------------------------------------------------------------------------*\
+# *   
+# *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+# *
+# *   This program is free software; you can redistribute it and/or modify
+# *   it under the terms of the GNU General Public License as published by
+# *   the Free Software Foundation; either version 2 of the License, or
+# *   (at your option) any later version.
+# *
+# *   This program is distributed in the hope that it will be useful,
+# *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+# *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# *   GNU General Public License for more details.
+# *
+# *   You should have received a copy of the GNU General Public License
+# *   along with this program; if not, write to the Free Software
+# *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+# \*------------------------------------------------------------------------------------------*/
 
 KERNEL_CLASS=$1
 DRIVER_NAME=$2
@@ -33,6 +51,7 @@ ln -fs `pwd`/linux_avm_event.h ../../../include/linux/avm_event.h
 ln -fs `pwd`/linux_avm_led.h ../../../include/linux/avm_led.h 
 ln -fs `pwd`/linux_ar7wdt.h  ../../../include/linux/ar7wdt.h 
 ln -fs `pwd`/linux_avm_profile.h  ../../../include/linux/avm_profile.h 
+ln -fs `pwd`/linux_avm_debug.h  ../../../include/linux/avm_debug.h 
 
 if [ -n "$FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD" ] ; then
     if [ ! -d $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux ] ; then
@@ -42,6 +61,7 @@ if [ -n "$FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD" ] ; then
     cp -vf `pwd`/linux_avm_led.h $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/avm_led.h 
     cp -vf `pwd`/linux_ar7wdt.h  $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/ar7wdt.h  
     cp -vf `pwd`/linux_avm_profile.h  $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/avm_profile.h  
+    cp -vf `pwd`/linux_avm_debug.h  $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/avm_debug.h  
 fi
 
 exit 0 

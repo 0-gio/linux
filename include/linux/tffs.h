@@ -49,10 +49,10 @@ enum _tffs_id {
     FLASH_FS_ID_CONFIG_4          = 0x0074,   /*--- /var/flash/ar7stat.cfg ---*/
     FLASH_FS_ID_CONFIG_5          = 0x0075,   /*--- /var/flash/net.update ---*/
     FLASH_FS_ID_CONFIG_6          = 0x0076,   /*--- /var/flash/vpn.cfg ---*/
-    FLASH_FS_ID_CONFIG_7          = 0x0077,
-    FLASH_FS_ID_CONFIG_8          = 0x0078,
-    FLASH_FS_ID_CONFIG_9          = 0x0079,
-    FLASH_FS_ID_CONFIG_10         = 0x007A,
+    FLASH_FS_ID_CONFIG_7          = 0x0077,   /*--- /var/flash/tr069.cfg ---*/
+    FLASH_FS_ID_CONFIG_8          = 0x0078,   /*--- /var/flash/user.cfg ---*/      
+    FLASH_FS_ID_CONFIG_9          = 0x0079,   /*--- /var/flash/userstat.cfg ---*/   
+    FLASH_FS_ID_CONFIG_10         = 0x007A,   /*--- /var/flash/voip_call_stat ---*/
     FLASH_FS_ID_CONFIG_11         = 0x007B,
     FLASH_FS_ID_CONFIG_12         = 0x007C,
     FLASH_FS_ID_CONFIG_13         = 0x007D,   /*--- /var/flash/pin ---*/
@@ -77,14 +77,28 @@ enum _tffs_id {
     FLASH_FS_ID_TEL_USER3         = 0x008B,   /*--- /var/flash/ansage_user3 ---*/
     FLASH_FS_ID_TEL_USER4         = 0x008C,   /*--- /var/flash/ansage_user4 ---*/
     FLASH_FS_ID_TEL_CALLLOG       = 0x008D,   /*--- /var/flash/calllog ---*/
-    /*--- FLASH_FS_ID_TEL_              = 0x008E, ---*/   /*--- /var/flash/ ---*/
-    /*--- FLASH_FS_ID_TEL_              = 0x008F, ---*/   /*--- /var/flash/ ---*/
+    FLASH_FS_ID_TEL_PHONEBOOK     = 0x008E,   /*--- /var/flash/phonebook ---*/
+    FLASH_FS_ID_TEL_FONCTRL       = 0x008F,   /*--- /var/flash/fonctrl ---*/
 
     /*-------------------------------------------------------------------------------------*\
      * Power Applikation
     \*-------------------------------------------------------------------------------------*/
     FLASH_FS_ID_POWERMODE         = 0x0090,   /*--- /var/flash/powermode ---*/
 
+    /*-------------------------------------------------------------------------------------*\
+     * Audio/Aura/USB Applikation(s)
+    \*-------------------------------------------------------------------------------------*/
+    FLASH_FS_ID_AURA_USB          = 0x00A0,   /*--- /var/flash/aura-usb ---*/
+
+    /*-------------------------------------------------------------------------------------*\
+     * Fritz Mini
+    \*-------------------------------------------------------------------------------------*/
+    FLASH_FS_ID_BROWSER_DATA      = 0x00A8,   /*--- /var/flash/browser-data ---*/
+
+    /*-------------------------------------------------------------------------------------*\
+     * DECT
+    \*-------------------------------------------------------------------------------------*/
+    FLASH_FS_ID_DECT_MISC         = 0x00B0,
 
     /*-------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------*/
@@ -157,6 +171,8 @@ enum _tffs_id {
     FLASH_FS_MTD_7                = 0x01B7,
     FLASH_FS_WLAN_CAL             = 0x01B8,
     FLASH_FS_JFFS2_SIZE           = 0x01B9,
+    FLASH_FS_TR069_SERIAL         = 0x01C0,
+    FLASH_FS_TR069_PASSPHRASE     = 0x01C1,  
 
     FLASH_FS_URLADER_VERSION      = 0x01FD,
     FLASH_FS_TABLE_VERSION        = 0x01FE, /*--- eintrag in wirklichkeit nicht vorhanden, nur id reserviert ---*/
@@ -208,9 +224,10 @@ struct _TFFS_Name_Table_Init T_Init[] =
 #else /*--- #if defined(URLADER) ---*/ 
 struct _TFFS_Name_Table T_Init[] =
 #endif /*--- #else ---*/ /*--- #if defined(URLADER) ---*/ 
+/*--- !!! alphabetisch sortiert -> !!! ---*/
 {
     /*--- neuer Versionseintrag ---*/
-    { FLASH_FS_TABLE_VERSION,     "@7" },
+    { FLASH_FS_TABLE_VERSION,     "@9" },
 
     /*--- grosser erster Buchstaben ---*/
     { FLASH_FS_AUTO_MDIX,         "AutoMDIX" },
@@ -268,6 +285,8 @@ struct _TFFS_Name_Table T_Init[] =
     { FLASH_FS_REQ_FULLRATE_FREQ, "req_fullrate_freq" },
     { FLASH_FS_SYSFREQUENCY,      "sysfrequency" },
     { FLASH_FS_SYSTYPE,           "systype" },
+    { FLASH_FS_TR069_PASSPHRASE,  "tr069_passphrase" },
+    { FLASH_FS_TR069_SERIAL,      "tr069_serial" },
     { FLASH_FS_URLADER_VERSION,   "urlader-version" },
     { FLASH_FS_MAC_USB_BOARD,     "usb_board_mac" },
     { FLASH_FS_MAC_USB_RNDIS,     "usb_rndis_mac" },
@@ -282,6 +301,7 @@ struct _TFFS_Name_Table T_Init[] =
 
     { 0, "zuende" }
 };
+/*--- !!! <- alphabetisch sortiert !!!!! ---*/
 #endif /*--- #if defined(TFFS_NAME_TABLE) ---*/
 
 /*-----------------------------------------------------------------------------------------*\
@@ -324,21 +344,6 @@ union _tffs_segment_entry {
 
 #endif /*--- #if defined(__KERNEL__) || defined(URLADER) ---*/
 
-/*-----------------------------------------------------------------------------------------------*\
-\*-----------------------------------------------------------------------------------------------*/
-#if defined(__KERNEL__)
-struct _tffs {
-    int major;
-    int minor;
-    int anzahl;
-    devfs_handle_t devfs_handle;
-    devfs_handle_t devfs_ticfg_handle;
-    /*--- devfs_handle_t devfs_shutdown_handle; ---*/
-	devfs_handle_t devfs_dir_handle;
-};
-extern struct _tffs tffs;
-
-#endif /*--- #if defined(__KERNEL__) ---*/
 
 /*-----------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------*/
@@ -394,6 +399,8 @@ extern unsigned char *TFFS_Write_Buffer(void *, unsigned int **);
 #endif /*--- #if defined(CONFIG_TFFS) ---*/
 
 #if defined(CONFIG_TFFS2)
+struct mtd_info;
+
 extern unsigned int TFFS_Init(unsigned int, unsigned int);
 extern void TFFS_Deinit(void);
 extern void *TFFS_Open(void);
@@ -401,7 +408,7 @@ extern void TFFS_Close(void *);
 extern unsigned int TFFS_Werkseinstellungen(void *);
 extern unsigned int TFFS_Minor(void *handle);
 extern unsigned int TFFS_Clear(void *, enum _tffs_id);
-extern unsigned int TFFS_Format(void *);
+extern unsigned int TFFS_Format(void *, struct mtd_info *mtd);
 extern unsigned int TFFS_Write(void *, enum _tffs_id, unsigned char *, unsigned int, unsigned int);
 extern unsigned int TFFS_Read(void *, enum _tffs_id, unsigned char *, unsigned int *);
 extern unsigned int TFFS_Create_Index(void);

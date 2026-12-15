@@ -19,7 +19,8 @@
 
 #define WLAN_ADAPTOR_VERSION WLAN_ADAPTOR_VERSION_1130  /*--- Fixme ---*/
 
-#include <linux/config.h>
+#include <linux/autoconf.h>
+#if !defined(CONFIG_MIPS_UR8)
 #include <linux/version.h>
 #include <asm/addrspace.h>
 #include <asm/uaccess.h>
@@ -119,6 +120,7 @@ int SuspendWLAN(int state){
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 int SuspendVLYNC(int state){
+#if defined(CONFIG_MIPS_OHIO)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
     unsigned int _reset_handle = OHIO_RESET_START_GPIO + 17;
     avm_put_device_into_reset(_reset_handle);
@@ -127,5 +129,7 @@ int SuspendVLYNC(int state){
 #endif /*--- #else ---*/ /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
     state = state;
     DBG_WE_TRC(("SuspendVLYNC\n"));
+#endif/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
     return 0;
 }
+#endif/*--- #if !defined(CONFIG_MIPS_UR8) ---*/

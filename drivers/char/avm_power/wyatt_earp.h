@@ -30,6 +30,7 @@ int SuspendXILINX(int state);
 
 #define FPGA_BASE           0xBE000000
 #define FPGA_WRITE_DWORD(addr, value)  (*(( volatile unsigned int *)(addr)) = value)
+#define FPGA_READ_DWORD(addr)           *(( volatile unsigned int *)(addr))
 #define DBG_TRC(a)          printk a
 #define DBG_ERR(a)          printk a
 

@@ -2,15 +2,6 @@
  * Carsten Langgaard, carstenl@mips.com
  * Copyright (C) 1999,2000 MIPS Technologies, Inc.  All rights reserved.
  *
- * Jeff Harrell, jharrell@ti.com
- * Copyright (C) 2000-2002 Texas Instruments, Inc.  All rights reserved.
- *
- * Nick Zajerko-McKee, nmckee@telogy.com
- * Copyright (C) 2002 Telogy Networks, Inc All rights reserved
- *
- *
- * ########################################################################
- *
  *  This program is free software; you can distribute it and/or modify it
  *  under the terms of the GNU General Public License (Version 2) as
  *  published by the Free Software Foundation.
@@ -24,74 +15,53 @@
  *  with this program; if not, write to the Free Software Foundation, Inc.,
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  *
- * ########################################################################
- *
  * Setting up the clock on the MIPS boards.
- *
  */
 
 #include <linux/types.h>
 #include <linux/config.h>
-#include <linux/module.h>
 #include <linux/init.h>
+#include <linux/module.h>
 #include <linux/kernel_stat.h>
 #include <linux/sched.h>
 #include <linux/spinlock.h>
+#include <linux/interrupt.h>
+#include <linux/time.h>
+#include <linux/timex.h>
+#include <linux/mc146818rtc.h>
 
 #include <asm/mipsregs.h>
 #include <asm/ptrace.h>
-#include <asm/hardirq.h>
 #include <asm/div64.h>
-#define _INCLUDED_FROM_TIME_C
-#include <linux/config.h>
-#include <asm/hrtime.h>
-
-#include <linux/interrupt.h>
-#include <linux/mc146818rtc.h>
-#include <linux/timex.h>
+#include <asm/cpu.h>
+#include <asm/time.h>
+#include <asm/mc146818-time.h>
 
 #include <asm/mips-boards/generic.h>
 #include <asm/mips-boards/prom.h>
-
-#if defined(CONFIG_MIPS_AVALANCHE_IIC)
-extern void iic_write_data(unsigned char addr,unsigned char data);
-
-/* AVALANCHE I2C routines */
-extern unsigned char iic_read_byte(unsigned int dtype, unsigned int dev, unsigned int adr);
-extern unsigned char iic_write_byte(unsigned char addr, unsigned char data);
-extern int iic_writeb_addr(unsigned int dtype, unsigned int dev, unsigned int adr, unsigned int dat);
-extern void init_iic(unsigned long cpu_freq);
-#endif
-
-#if defined(CONFIG_MIPS_AVALANCHE_SOC )
-#include <asm/avalanche/avalanche_map.h>
-
-/* AVALANCHE 7-segment display variables */
-unsigned long av_heartbeat_count;
-
-#if defined(CONFIG_MIPS_AVALANCHE_7SEG)   /*   P    S    P    L    5    1    t    i    t    a    n*/
-static unsigned char seven_segarray[] =    {0x66,0x5b,0x66,0x0e,0x5b,0x03,0x0f,0x01,0x0f,0x3d,0x15};
-#endif
-
-/* AVALANCHE Global cpu frequency variable */
-unsigned long cpu_freq;
-unsigned int mips_counter_frequency = 0;
-
+#if defined(CONFIG_MIPS_OHIO)
+#include <asm/mips-boards/ohio.h>
+#include <asm/mips-boards/ohioint.h>
+#include <asm/mach_avm.h>
+#elif defined(CONFIG_MIPS_AR7)
+#include <asm/mips-boards/ar7.h>
+#include <asm/mips-boards/ar7int.h>
+#include <asm/mach_avm.h>
+#elif defined(CONFIG_MIPS_UR8)
+#include <asm/mips-boards/ur8.h>
+#include <asm/mips-boards/ur8int.h>
+#include <asm/mach_avm.h>
 #else
+#error unknown CONFIG_MIPS_...
+#endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
-static long last_rtc_update = 0;
-#endif /* CONFIG_MIPS_AVALANCHE_SOC  */
+unsigned long cpu_khz;
 
-extern volatile unsigned long wall_jiffies;
-
-unsigned long missed_heart_beats = 0;
-
-unsigned long r4k_offset; /* Amount to increment compare reg each time */
-unsigned long r4k_cur;    /* What counter should be at next timer irq */
-extern rwlock_t xtime_lock;
-static unsigned int reschedule_int = 0;
-
+#if defined(CONFIG_MIPS_SEAD) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#define ALLINTS (IE_IRQ0 | IE_IRQ1 | IE_IRQ5)
+#else
 #define ALLINTS (IE_IRQ0 | IE_IRQ1 | IE_IRQ2 | IE_IRQ3 | IE_IRQ4 | IE_IRQ5)
+#endif
 
 #if defined(CONFIG_MIPS_ATLAS)
 static char display_string[] = "        LINUX ON ATLAS       ";
@@ -99,805 +69,296 @@ static char display_string[] = "        LINUX ON ATLAS       ";
 #if defined(CONFIG_MIPS_MALTA)
 static char display_string[] = "        LINUX ON MALTA       ";
 #endif
-
-
-#if defined(CONFIG_MIPS_AVALANCHE_SOC )
-#if defined(CONFIG_MIPS_AVALANCHE_7SEG)
-#define MAX_AVALANCHE_DISPLAY_COUNT = sizeof(seven_segarray);
+#if defined(CONFIG_MIPS_SEAD)
+static char display_string[] = "        LINUX ON SEAD       ";
 #endif
-#else
+#if defined(CONFIG_MIPS_OHIO)
+static char display_string[] = "        LINUX ON OHIO       ";
+#endif
+#if defined(CONFIG_MIPS_AR7)
+static char display_string[] = "        LINUX ON AR7       ";
+#endif
+#if defined(CONFIG_MIPS_UR8)
+static char display_string[] = "        LINUX ON UR8       ";
+#endif
 static unsigned int display_count = 0;
 #define MAX_DISPLAY_COUNT (sizeof(display_string) - 8)
+
+#define MIPS_CPU_TIMER_IRQ (NR_IRQS-1)
+
 static unsigned int timer_tick_count=0;
-#endif /* CONFIG_MIPS_AVALANCHE_SOC */
-#ifndef CONFIG_HIGH_RES_TIMERS /* TEST */
-#define TMR_OFFSET 625000
-#define MAX_TICK 800
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_AVM_MIPS_PROFILING) 
+#include <linux/avm_profile.h>
+#include <linux/skbuff.h>
+
+#if CONFIG_AVM_PROFILING_TRACE_MODE == 10
+# define PROFILE_BUFFER_LEN (0x80000 / sizeof(struct _avm_profile_data)) /* 512K */
 #else
-#define TMR_OFFSET 62500
-#define MAX_TICK 8000
+# define PROFILE_BUFFER_LEN (HZ*60*2) /* 2 min */
 #endif
 
-static inline void ack_r4ktimer(unsigned long newval)
-{
-	write_32bit_cp0_register(CP0_COMPARE, newval);
+struct _simple_profiling {
+    struct _avm_profile_data data[PROFILE_BUFFER_LEN];
+    atomic_t pos;
+    unsigned int len;
+    unsigned int enabled;
+} simple_profiling;
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void ohio_simple_profiling(struct pt_regs *regs) {
+    unsigned int pos, epc;
+    if(simple_profiling.enabled == 0) return;
+    epc = regs->cp0_epc;
+
+    switch(epc & 0xE0000000) {
+        case KERNEL_PERFOMANCE_USR_TRACE:
+        case KERNEL_PERFOMANCE_TRACE_SHARE:
+        case KERNEL_PERFOMANCE_TRACE_KERNEL:
+        case KERNEL_PERFOMANCE_TRACE_VM:
+            pos = atomic_inc_return(&(simple_profiling.pos)) - 1;
+            if(pos >= simple_profiling.len - 1) {
+                simple_profiling.enabled = 0;
+                printk("[simple_profiling] buffer full: %u entries recorded\n", simple_profiling.len);
+            }
+            simple_profiling.data[pos].addr = epc;
+            simple_profiling.data[pos].time = read_c0_count();
+            break;
+        default:
+            break;
+    }
+    return;
 }
-#ifndef CONFIG_HIGH_RES_TIMERS
+EXPORT_SYMBOL(ohio_simple_profiling);
 
-/* Number of usecs that the last interrupt was delayed */
-static int delay_at_last_interrupt;
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void ohio_simple_profiling_log(unsigned int addr, unsigned int id) {
+    unsigned int pos;
+    struct sk_buff *skb;
+    if(simple_profiling.enabled == 0) return;
+    pos = atomic_inc_return(&(simple_profiling.pos)) - 1;
+    if(pos >= simple_profiling.len - 1) {
+        simple_profiling.enabled = 0;
+        printk("[simple_profiling] buffer full: %u entries recorded\n", simple_profiling.len);
+    }
+    switch(id & 0xE0000000) {
+        case KERNEL_PERFOMANCE_TRACE_SKB:
+            skb = (struct sk_buff *)addr;
+            simple_profiling.data[pos].addr = ((skb->uniq_id) & ~0xFF800000) | id;
+            simple_profiling.data[pos].time = read_c0_count();
+            return;
+        case KERNEL_PERFOMANCE_TRACE_SHARE:
+        case KERNEL_PERFOMANCE_TRACE_KERNEL:
+        case KERNEL_PERFOMANCE_TRACE_VM:
+        case KERNEL_PERFOMANCE_USR_TRACE:
+            break;
+        case KERNEL_PERFOMANCE_TRACE_RESERVED1:
+        case KERNEL_PERFOMANCE_TRACE_RESERVED2:
+        case KERNEL_PERFOMANCE_TRACE_RESERVED3:
+            break;
+    }
+}
+EXPORT_SYMBOL(ohio_simple_profiling_log);
 
-#endif  /* CONFIG_HIGH_RES_TIMERS */
-#ifndef CONFIG_HIGH_RES_TIMERS
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CPU_PROFILE_LOG)
+void ohio_simple_profiling_text(const  char *text) {
+    unsigned int pos;
+    if(simple_profiling.enabled == 0) return;
+    pos = atomic_inc_return(&(simple_profiling.pos)) - 1;
+    if(pos >= simple_profiling.len - 1) {
+        simple_profiling.enabled = 0;
+        printk("[simple_profiling] buffer full: %u entries recorded\n", simple_profiling.len);
+    }
+    simple_profiling.data[pos].addr = ((unsigned int)text & ~0xE0000000) | KERNEL_TIMELOG_STRING;
+    simple_profiling.data[pos].time = read_c0_count();
+    return;
+}
+EXPORT_SYMBOL(ohio_simple_profiling_text);
+#endif /*--- #if defined(CPU_PROFILE_LOG) ---*/
 
-/* Number of usecs that the last interrupt was delayed */
-static int delay_at_last_interrupt;
-
-#endif  /* CONFIG_HIGH_RES_TIMERS */
-
-
-#if defined(CONFIG_MIPS_AVALANCHE_SOC )
-/* nothing */
-#else
-/*
- * In order to set the CMOS clock precisely, set_rtc_mmss has to be
- * called 500 ms after the second nowtime has started, because when
- * nowtime is written into the registers of the CMOS clock, it will
- * jump to the next second precisely 500 ms later. Check the Motorola
- * MC146818A or Dallas DS12887 data sheet for details.
- *
- * BUG: This routine does not handle hour overflow properly; it just
- *      sets the minutes. Usually you won't notice until after reboot!
- */
-static int set_rtc_mmss(unsigned long nowtime)
-{
-	int retval = 0;
-	int real_seconds, real_minutes, cmos_minutes;
-	unsigned char save_control, save_freq_select;
-
-	save_control = CMOS_READ(RTC_CONTROL); /* tell the clock it's being set */
-	CMOS_WRITE((save_control|RTC_SET), RTC_CONTROL);
-
-	save_freq_select = CMOS_READ(RTC_FREQ_SELECT); /* stop and reset prescaler */
-	CMOS_WRITE((save_freq_select|RTC_DIV_RESET2), RTC_FREQ_SELECT);
-
-	cmos_minutes = CMOS_READ(RTC_MINUTES);
-
-	/*
-	 * since we're only adjusting minutes and seconds,
-	 * don't interfere with hour overflow. This avoids
-	 * messing with unknown time zones but requires your
-	 * RTC not to be off by more than 15 minutes
-	 */
-	real_seconds = nowtime % 60;
-	real_minutes = nowtime / 60;
-	if (((abs(real_minutes - cmos_minutes) + 15)/30) & 1)
-		real_minutes += 30;		/* correct for half hour time zone */
-	real_minutes %= 60;
-
-	if (abs(real_minutes - cmos_minutes) < 30) {
-		CMOS_WRITE(real_seconds,RTC_SECONDS);
-		CMOS_WRITE(real_minutes,RTC_MINUTES);
-	} else {
-		printk(KERN_WARNING
-		       "set_rtc_mmss: can't update from %d to %d\n",
-		       cmos_minutes, real_minutes);
- 		retval = -1;
-	}
-
-	/* The following flags have to be released exactly in this order,
-	 * otherwise the DS12887 (popular MC146818A clone with integrated
-	 * battery and quartz) will not reset the oscillator and will not
-	 * update precisely 500 ms later. You won't find this mentioned in
-	 * the Dallas Semiconductor data sheets, but who believes data
-	 * sheets anyway ...                           -- Markus Kuhn
-	 */
-	CMOS_WRITE(save_control, RTC_CONTROL);
-	CMOS_WRITE(save_freq_select, RTC_FREQ_SELECT);
-
-	return retval;
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+struct _avm_profile_data *ohio_simple_profiling_enable(unsigned int on, unsigned int *count) {
+    if(on) {
+        simple_profiling.enabled = 1;
+        atomic_set(&(simple_profiling.pos), 0);
+        if(count) *count = 0;
+        return NULL;
+    }
+    simple_profiling.enabled = 0;
+    if(count) *count = simple_profiling.pos.counter;
+    printk("[simple_profiling] off: %u entries\n", simple_profiling.pos.counter);
+    return simple_profiling.data;
 }
 
-#endif /* CONFIG_MIPS_AVALANCHE_SOC  */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+int ohio_simple_profiling_init(void) {
+    simple_profiling.len = PROFILE_BUFFER_LEN;
+    simple_profiling.enabled = 0;
+    atomic_set(&(simple_profiling.pos), 0);
+    printk("[simple_profiling] %u entries %u min\n", simple_profiling.len, CONFIG_AVM_PROFILING_TRACE_MODE);
+    return 0;
+}
 
+module_init(ohio_simple_profiling_init);
+#endif /*--- #if defined(CONFIG_AVM_MIPS_PROFILING) ---*/
 
-/*
- * There are a lot of conceptually broken versions of the MIPS timer interrupt
- * handler floating around.  This one is rather different, but the algorithm
- * is provably more robust.
- */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void mips_timer_interrupt(struct pt_regs *regs)
 {
-	int cpu = smp_processor_id();
-	int irq = 7;
+    extern void r4k_wait_end(void);
+    r4k_wait_end();
+#if defined(CONFIG_AVM_MIPS_PROFILING) && CONFIG_AVM_PROFILING_TRACE_MODE != 10
+    ohio_simple_profiling(regs);
+#endif /*--- #if defined(CONFIG_AVM_MIPS_PROFILING) ---*/
 
-	if (r4k_offset == 0)
-		goto null;
-
-	irq_enter(cpu, irq);
-	do {
-		kstat.irqs[cpu][irq]++;
-#ifdef CONFIG_HIGH_RES_TIMERS
-		reschedule_int = 1;
-#endif		
-		do_timer(regs);
-
-#ifdef CONFIG_HIGH_RES_TIMERS
-        	if (!new_jiffie())
-		{
-#endif
-#if defined (CONFIG_MIPS_EVM3)
-            if (xtime.tv_usec < 100000/HZ)
-              {
-                if(avalanche_heartbeat_count >=  SEVEN_SEG_MAX_POS)
-                    avalanche_heartbeat_count = 0;
-                iic_write_data(SEVEN_SEGMENT_DISP, seven_segarray[evm3_heartbeat_count]);
-                avalanche_heartbeat_count++;
-              }
-#endif /* CONFIG_MIPS_EVM3 */
-
-#if defined(CONFIG_MIPS_AVALANCHE_SOC)
-            /*nothing*/
-#else
-		/* Historical comment/code:
- 		 * RTC time of day s updated approx. every 11
- 		 * minutes.  Because of how the numbers work out
- 		 * we need to make absolutely sure we do this update
- 		 * within 500ms before the * next second starts,
- 		 * thus the following code.
- 		 */
-		read_lock(&xtime_lock);
-		if ((time_status & STA_UNSYNC) == 0
-		    && xtime.tv_sec > last_rtc_update + 660
-		    && xtime.tv_usec >= 500000 - (tick >> 1)
-		    && xtime.tv_usec <= 500000 + (tick >> 1)) {
-			if (set_rtc_mmss(xtime.tv_sec) == 0)
-				last_rtc_update = xtime.tv_sec;
-			else
-				/* do it again in 60 s */
-	    			last_rtc_update = xtime.tv_sec - 600;
-		}
-		read_unlock(&xtime_lock);
-
-		if ((timer_tick_count++ % HZ) == 0) {
-		    mips_display_message(&display_string[display_count++]);
-		    if (display_count == MAX_DISPLAY_COUNT)
+#if defined(CONFIG_MIPS_OHIO)
+	kstat_this_cpu.irqs[MIPS_EXCEPTION_OFFSET - 7]++;
+    ohio_timer_interrupt();
+#elif defined(CONFIG_MIPS_AR7)
+	kstat_this_cpu.irqs[MIPS_EXCEPTION_OFFSET - 7]++;
+    ar7_timer_interrupt();
+#elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+	kstat_this_cpu.irqs[MIPS_EXCEPTION_OFFSET - 7]++;
+    ur8_timer_interrupt();
+#endif /*--- #elif ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+	if ((timer_tick_count++ % HZ) == 0) {
+		mips_display_message(&display_string[display_count++]);
+		if (display_count == MAX_DISPLAY_COUNT)
 		        display_count = 0;
-		}
-#endif /* CONFIG_MIPS_AVALANCHE_SOC  */
-#ifdef CONFIG_HIGH_RES_TIMERS
-		}
-		else
-		{
-        		jiffies_intr = 0;
-		}
-		if(reschedule_int)
-		{
-#endif		
-		r4k_cur += r4k_offset;
-		ack_r4ktimer(r4k_cur);
-#ifdef CONFIG_HIGH_RES_TIMERS		
-		}
-#endif	
-	} while (((unsigned long)read_32bit_cp0_register(CP0_COUNT)
-	         - r4k_cur) < 0x7fffffff);
-	irq_exit(cpu, irq);
 
-	if (softirq_pending(cpu))
-		do_softirq();
-
-	return;
-
-null:
-	ack_r4ktimer(0);
+	}
+	ll_timer_interrupt(MIPS_CPU_TIMER_IRQ, regs);
 }
 
-
-#ifdef CONFIG_HIGH_RES_TIMERS
 /*
- * ALL_PERIODIC mode is used if we MUST support the NMI watchdog.  In this
- * case we must continue to provide interrupts even if they are not serviced.
- * In this mode, we leave the chip in periodic mode programmed to interrupt
- * every jiffie.  This is done by, for short intervals, programming a short
- * time, waiting till it is loaded and then programming the 1/HZ.  The chip
- * will not load the 1/HZ count till the short count expires.  If the last
- * interrupt was programmed to be short, we need to program another short
- * to cover the remaining part of the jiffie and can then just leave the
- * chip alone.
+ * Estimate CPU frequency.  Sets mips_counter_frequency as a side-effect
  */
-IF_ALL_PERIODIC(static int last_was_long = 0;)
-int _schedule_next_int(unsigned long jiffie_f,long sub_jiffie_in, int always)
+static unsigned int __init estimate_cpu_frequency(void)
 {
-	long sub_jiff_offset = 0; 
-	unsigned long r4k_compare;	
-   	IF_ALL_PERIODIC( if ((sub_jiffie_in == -1) && last_was_long) return 0);
-    /* 
-         * First figure where we are in time. 
-	 * A note on locking.  We are under the timerlist_lock here.  This
-	 * means that interrupts are off already, so don't use irq versions.
-	*/
-	if_SMP( read_lock(&xtime_lock));
-	sub_jiff_offset = quick_update_jiffies_sub(jiffie_f);
-    if_SMP( read_unlock(&xtime_lock));
+	unsigned int count;
 
-	if ((IF_ALL_PERIODIC( last_was_long =) (sub_jiffie_in == -1 ))) {
-              		sub_jiff_offset = cycles_per_jiffies - sub_jiff_offset;
-		    }else{
-		sub_jiff_offset = sub_jiffie_in - sub_jiff_offset;
-	}
-	
+#ifdef CONFIG_MIPS_SEAD
+	unsigned int prid = read_c0_prid() & 0xffff00;
 	/*
-	* If time is already passed, just return saying so.
-	*/
-	if (! always && (sub_jiff_offset <  high_res_test_val)){
-		IF_ALL_PERIODIC( last_was_long = 0);
-		return 1;
-	}
-	/* 
-	 * This handles the case we're we are in negative offset or
-	 * that the offset is much bigger than a jiffie (shouldn't happen)
-	 * or for the case that the jiffy offset is very very small
+	 * The SEAD board doesn't have a real time clock, so we can't
+	 * really calculate the timer frequency
+	 * For now we hardwire the SEAD board frequency to 12MHz.
 	 */
-	if((sub_jiff_offset > r4k_offset) || (sub_jiff_offset < MIPS_GUARD_TIME))
-	{
-#if 0		
-		printk("\nERROR %ld value in schedule_next_int() %lu\n",sub_jiff_offset, (unsigned long)read_32bit_cp0_register(CP0_COUNT));
-#endif		
-		return 1;
-	}
-	reschedule_int = 0;
-	r4k_compare= (unsigned long)read_32bit_cp0_register(CP0_COUNT);
-	r4k_compare += sub_jiff_offset;
-
-	/* 
-	 * Handle the case we're we are close to a "normal interrupt" 
-	 * by changing it to occur in the future
-	 */
-	if(r4k_compare > r4k_cur)
-	{
-		r4k_cur += r4k_offset;
-	}
-	ack_r4ktimer(r4k_compare);
-	return 0;
-}
-
-#define DEBUG_HIGH_RES_TIMERS 0
-void __init hrtimer_init(void)
-{
-#if DEBUG_HIGH_RES_TIMERS	
-	unsigned long i = 10000;
-#endif	
-	        /*
-	         * The init_hrtimers macro is in the choosen support package
-		 * depending on the clock source.
-		 */
-	        init_hrtimers();
-		printk("Initialized High Resolution timers\n");
-#if DEBUG_HIGH_RES_TIMERS
-		printk("arch_to_usec = %lu\n",arch_to_usec);
-		printk("usec_to_arch = %lu\n",usec_to_arch);
-		printk("arch_to_nsec = %lu\n",arch_to_nsec);
-		printk("nsec_to_arch = %lu\n",nsec_to_arch);
-		printk("cycles_per_jiffies = %lu\n",cycles_per_jiffies);
-		printk("a->n = %u\n",arch_cycles_to_nsec(i));
-		printk("n->a = %u\n",nsec_to_arch_cycles(i));
-		printk("a->u = %u\n",arch_cycles_to_usec(i));
-		printk("u->a = %u\n",usec_to_arch_cycles(i));
-		
-	  
-#endif		
-}
-#else
-#define hrtimer_init()
-#endif /* ! CONFIG_HIGH_RES_TIMERS */ 
-
-#if defined(CONFIG_AVALANCHE_CPU_FREQUENCY_SWITCHING)
-#include <asm-mips/avalanche/generic/avalanche_misc.h>
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-unsigned int current_cpu_frequency;
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int change_cpu_frequency(unsigned int new_cpu_freq) {
-    unsigned int est_freq;
-
-    /*--------------------------------------------------------------------------------------*\
-    \*--------------------------------------------------------------------------------------*/
-    printk("change_cpu_frequency: to %u Hz\n", new_cpu_freq);
-    avalanche_clkc_set_freq(CLKC_MIPS, new_cpu_freq);
-    new_cpu_freq = avalanche_clkc_get_freq(CLKC_MIPS);
-    current_cpu_frequency = new_cpu_freq;
-    printk("change_cpu_frequency: changed to %u Hz\n", new_cpu_freq);
-
-    /*--------------------------------------------------------------------------------------*\
-    \*--------------------------------------------------------------------------------------*/
-	printk("calculating r4koff... ");
-	r4k_offset = current_cpu_frequency / 2 / HZ;
-
-	printk("%08lx(%d)\n", r4k_offset, (int) r4k_offset);
-
-	est_freq = 2*r4k_offset*HZ;	
-	est_freq += 5000;    /* round */
-	est_freq -= est_freq%10000;
-
-	printk("CPU frequency %d.%02d MHz\n", est_freq/1000000, 
-	       (est_freq%1000000)*100/1000000);
-  	hrtimer_init();
-	r4k_cur = (read_32bit_cp0_register(CP0_COUNT) + r4k_offset);
-
-	write_32bit_cp0_register(CP0_COMPARE, r4k_cur);
-	change_cp0_status(ST0_IM, ALLINTS);
-
-    return new_cpu_freq;
-
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-unsigned int (*p_dsp_voltage_set)(unsigned int);
-EXPORT_SYMBOL(p_dsp_voltage_set);
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int clocks_read_proc (char *page, char **start, off_t off, int count, int *eof, void *data) {
-	int len;
-
-    sprintf(page, "System: %u Hz MIPS: %u Hz USB: %u Hz DSP: %u Hz VBUS: %u Hz ",
-        avalanche_clkc_get_freq(CLKC_SYS),
-        avalanche_clkc_get_freq(CLKC_MIPS),
-        avalanche_clkc_get_freq(CLKC_USB),
-        avalanche_clkc_get_freq(CLKC_ADSLSS),
-        avalanche_get_vbus_freq()
-           );
-
-	len = strlen(page);
-
-    if(p_dsp_voltage_set)
-        sprintf(page + len, " Core %u mV\n", (p_dsp_voltage_set)(0));
-    else
-        sprintf(page + len, "\n");
-
-	len = strlen(page);
-
-	if (len <= off+count) *eof = 1;
-	*start = page + off;
-	len -= off;
-	if (len>count) len = count;
-	if (len<0) len = 0;
-	return len;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int clocks_write_proc (struct file *file, const char *buffer, unsigned long count, void *data) {
-    int clk_id, new_clk;
-    char *Name = NULL;
-    /*--- printk("clocks_write_proc: buffer(%u bytes)='%.*s'\n", (int)count, (int)count, buffer); ---*/
-    if(!strncmp(buffer, "System", sizeof("System") - 1)) {
-        clk_id = CLKC_SYS;
-        Name   = "System";
-        buffer += sizeof("System") - 1;
-    } else if(!strncmp(buffer, "MIPS", sizeof("MIPS") - 1)) {
-        clk_id = CLKC_MIPS;
-        Name   = "MIPS";
-        buffer += sizeof("MIPS") - 1;
-    } else if(!strncmp(buffer, "USB", sizeof("USB") - 1)) {
-        clk_id = CLKC_USB;
-        Name   = "USB";
-        buffer += sizeof("USB") - 1;
-    } else if(!strncmp(buffer, "DSP", sizeof("DSP") - 1)) {
-        clk_id = CLKC_ADSLSS;
-        Name   = "DSP";
-        buffer += sizeof("DSP") - 1;
-    } else if(!strncmp(buffer, "Core", sizeof("Core") - 1)) {
-        unsigned int ret;
-        buffer += sizeof("Core") - 1;
-        if(p_dsp_voltage_set) {
-            unsigned int millivolt;
-            while(*buffer && (*buffer == ' ' || *buffer == '\t'))
-                buffer++;
-            millivolt = simple_strtol(buffer, NULL, 0);
-            ret = (*p_dsp_voltage_set)(millivolt);
-            printk("Core is set to %u mV (want %u)\n", ret, millivolt);
-            return count;
-        }
-        printk("don't know how to set the core\n");
-        return count;
-    } else {
-        printk("clocks_write_proc: unknown clock '%.*s'\n", (int)count, buffer);
-        return count;
-    }
-
-    while(*buffer && (*buffer == ' ' || *buffer == '\t'))
-        buffer++;
-    new_clk = simple_strtol(buffer, NULL, 0);
-
-    switch(clk_id) {
-        case CLKC_USB:
-            printk("clocks_write_proc: change of USB Clock illegal\n");
-            return count;
-        case CLKC_ADSLSS:
-            avalanche_clkc_set_freq(clk_id, new_clk),
-            new_clk = avalanche_clkc_get_freq(clk_id);
-            break;
-        case CLKC_SYS:
-/*------------------------------------------------------------------------------------------*\
-    System: in=25000000 MHz prediv=1 mul=4 postdiv=1 = 100000000 MHz USB   : in=100000000 MHz prediv=25 mul=12 postdiv=1 = 48000000 MHz 
-    System: in=25000000 MHz prediv=1 mul=6 postdiv=5 = 30000000 MHz USB   : in=30000000 MHz prediv=5 mul=8 postdiv=1 = 48000000 MHz 
-    System: in=25000000 MHz prediv=1 mul=7 postdiv=3 = 58333333 MHz USB   : in=58333333 MHz prediv=17 mul=14 postdiv=1 = 48039208 MHz 
-    System: in=25000000 MHz prediv=1 mul=8 postdiv=5 = 40000000 MHz USB   : in=40000000 MHz prediv=10 mul=12 postdiv=1 = 48000000 MHz 
-    System: in=25000000 MHz prediv=1 mul=11 postdiv=3 = 91666666 MHz USB   : in=91666666 MHz prediv=21 mul=11 postdiv=1 = 48015869 MHz 
-    System: in=25000000 MHz prediv=1 mul=11 postdiv=7 = 39285714 MHz USB   : in=39285714 MHz prediv=9 mul=11 postdiv=1 = 48015869 MHz 
-    System: in=25000000 MHz prediv=1 mul=11 postdiv=9 = 30555555 MHz USB   : in=30555555 MHz prediv=7 mul=11 postdiv=1 = 48015869 MHz 
-    System: in=25000000 MHz prediv=1 mul=12 postdiv=5 = 60000000 MHz USB   : in=60000000 MHz prediv=1 mul=4 postdiv=5 = 48000000 MHz 
-    System: in=25000000 MHz prediv=1 mul=13 postdiv=4 = 81250000 MHz USB   : in=81250000 MHz prediv=11 mul=13 postdiv=2 = 48011359 MHz 
-    System: in=25000000 MHz prediv=1 mul=13 postdiv=8 = 40625000 MHz USB   : in=40625000 MHz prediv=11 mul=13 postdiv=1 = 48011353 MHz 
-    System: in=25000000 MHz prediv=1 mul=13 postdiv=11 = 29545454 MHz USB   : in=29545454 MHz prediv=8 mul=13 postdiv=1 = 48011353 MHz 
-    System: in=25000000 MHz prediv=1 mul=14 postdiv=3 = 116666666 MHz USB   : in=116666666 MHz prediv=17 mul=14 postdiv=2 = 48039215 MHz 
-    System: in=25000000 MHz prediv=1 mul=14 postdiv=6 = 58333333 MHz USB   : in=58333333 MHz prediv=17 mul=14 postdiv=1 = 48039208 MHz 
-    System: in=25000000 MHz prediv=3 mul=11 postdiv=1 = 91666663 MHz USB   : in=91666663 MHz prediv=21 mul=11 postdiv=1 = 48015869 MHz 
-    System: in=25000000 MHz prediv=3 mul=11 postdiv=3 = 30555554 MHz USB   : in=30555554 MHz prediv=7 mul=11 postdiv=1 = 48015869 MHz 
-    System: in=25000000 MHz prediv=3 mul=12 postdiv=1 = 99999996 MHz USB   : in=99999996 MHz prediv=25 mul=12 postdiv=1 = 47999988 MHz 
-    System: in=25000000 MHz prediv=3 mul=14 postdiv=1 = 116666662 MHz USB   : in=116666662 MHz prediv=17 mul=14 postdiv=2 = 48039208 MHz 
-    System: in=25000000 MHz prediv=3 mul=14 postdiv=2 = 58333331 MHz USB   : in=58333331 MHz prediv=17 mul=14 postdiv=1 = 48039208 MHz 
-    System: in=25000000 MHz prediv=4 mul=13 postdiv=2 = 40625000 MHz USB   : in=40625000 MHz prediv=11 mul=13 postdiv=1 = 48011353 MHz 
-    System: in=25000000 MHz prediv=5 mul=6 postdiv=1 = 30000000 MHz USB   : in=30000000 MHz prediv=5 mul=8 postdiv=1 = 48000000 MHz 
-    System: in=25000000 MHz prediv=5 mul=12 postdiv=1 = 60000000 MHz USB   : in=60000000 MHz prediv=15 mul=12 postdiv=1 = 48000000 MHz 
-    System: in=25000000 MHz prediv=5 mul=12 postdiv=2 = 30000000 MHz USB   : in=30000000 MHz prediv=5 mul=8 postdiv=1 = 48000000 MHz 
-    System: in=25000000 MHz prediv=6 mul=14 postdiv=1 = 58333324 MHz USB   : in=58333324 MHz prediv=17 mul=14 postdiv=1 = 48039208 MHz 
-    System: in=25000000 MHz prediv=7 mul=11 postdiv=1 = 39285708 MHz USB   : in=39285708 MHz prediv=3 mul=11 postdiv=3 = 48015865 MHz 
-    System: in=25000000 MHz prediv=7 mul=11 postdiv=1 = 39285708 MHz USB   : in=39285708 MHz prediv=9 mul=11 postdiv=1 = 48015858 MHz 
-    System: in=25000000 MHz prediv=8 mul=13 postdiv=1 = 40625000 MHz USB   : in=40625000 MHz prediv=11 mul=13 postdiv=1 = 48011353 MHz 
-    System: in=25000000 MHz prediv=9 mul=11 postdiv=1 = 30555547 MHz USB   : in=30555547 MHz prediv=7 mul=11 postdiv=1 = 48015858 MHz 
-    System: in=25000000 MHz prediv=10 mul=12 postdiv=1 = 30000000 MHz USB   : in=30000000 MHz prediv=5 mul=8 postdiv=1 = 48000000 MHz 
-    System: in=25000000 MHz prediv=11 mul=13 postdiv=1 = 29545451 MHz USB   : in=29545451 MHz prediv=8 mul=13 postdiv=1 = 48011353 MHz 
-\*------------------------------------------------------------------------------------------*/
-            switch(new_clk) {
-                case 150000000:
-                case 125000000:
-                case 116666666:
-                case 100000000:
-                case 91666666:
-                case 81250000:
-                case 60000000:
-                case 58333333:
-                case 40000000:
-                case 30000000:
-                    break;
-                default:
-                    printk("/proc/clocks: legal System Values: (150000000) 125000000 116666666 100000000 91666666 81250000 60000000 58333333 40000000 30000000\n");
-                    return count;
-            }
-            avalanche_clkc_set_freq(clk_id, new_clk),
-            new_clk = avalanche_clkc_get_freq(clk_id);
-            avalanche_set_vbus_freq(avalanche_clkc_get_freq(CLKC_VBUS));
-            /*--- avalanche_vbus_freq = new_clk / 2; ---*/
-            avalanche_clkc_set_freq(CLKC_USB, 48000000);
-            printk("USB: %u Hz ", avalanche_clkc_get_freq(CLKC_USB));
-#if defined(CONFIG_SERIAL_CONSOLE)
-            serial_console_setup(NULL, NULL);
-#endif /*--- #if defined(CONFIG_SERIAL_CONSOLE) ---*/
-            break;
-        case CLKC_MIPS:
-            new_clk = change_cpu_frequency(new_clk);
-            break;
-    }
-    printk("%s clock changed to %u Hz\n", Name ? Name : "unknown", new_clk);
-    return count;
-}
-
-#endif /*--- #if defined(CONFIG_AVALANCHE_CPU_FREQUENCY_SWITCHING) ---*/
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-/*
- * Figure out the r4k offset, the amount to increment the compare
- * register for each time tick.
- * Use the RTC to calculate offset.
- */
-static unsigned long __init cal_r4koff(void)
-{
-	unsigned long count;
-
-#if defined(CONFIG_MIPS_AVALANCHE_SOC )
-        unsigned char sec;
-        char *cpu_freq_ptr;
-
-        cpu_freq_ptr = prom_getenv("cpufrequency");
-        if(!cpu_freq_ptr)
-          {
-            cpu_freq = CONFIG_CPU_FREQUENCY_AVALANCHE * 1000000 ;
-          }
-        else
-          {
-            cpu_freq = simple_strtol(cpu_freq_ptr,NULL,0);
-          }
-
-        sec = 0;
-        count = cpu_freq / 2;
-
-#if defined(CONFIG_MIPS_AVALANCHE_IIC)
-        init_iic(cpu_freq);
+	
+	if ((prid == (PRID_COMP_MIPS | PRID_IMP_20KC)) ||
+	    (prid == (PRID_COMP_MIPS | PRID_IMP_25KF)))
+		count = 12000000;
+	else
+		count = 6000000;
 #endif
-
-#else /* !CONFIG_MIPS_AVALANCHE_SOC */
+#if defined(CONFIG_MIPS_ATLAS) || defined(CONFIG_MIPS_MALTA)
 	unsigned int flags;
 
-	__save_and_cli(flags);
+	local_irq_save(flags);
 
 	/* Start counter exactly on falling edge of update flag */
 	while (CMOS_READ(RTC_REG_A) & RTC_UIP);
 	while (!(CMOS_READ(RTC_REG_A) & RTC_UIP));
 
 	/* Start r4k counter. */
-	write_32bit_cp0_register(CP0_COUNT, 0);
+	write_c0_count(0);
 
 	/* Read counter exactly on falling edge of update flag */
 	while (CMOS_READ(RTC_REG_A) & RTC_UIP);
 	while (!(CMOS_READ(RTC_REG_A) & RTC_UIP));
 
-	count = read_32bit_cp0_register(CP0_COUNT);
+	count = read_c0_count();
 
 	/* restore interrupts */
-	__restore_flags(flags);
+	local_irq_restore(flags);
+#endif
+#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_OHIO_CLOCK_SWITCH) || defined(CONFIG_UR8_CLOCK_SWITCH) || defined(CONFIG_AR7_CLOCK_SWITCH) 
+    {
+    static unsigned int mips_time_cpu_frequenz_change(enum _avm_clock_id, unsigned int);
+    count = avm_get_clock_notify(avm_clock_id_cpu, mips_time_cpu_frequenz_change);
+    }
+#else /*--- #if defined(CONFIG_OHIO_CLOCK_SWITCH) || defined(CONFIG_UR8_CLOCK_SWITCH) || defined(CONFIG_AR7_CLOCK_SWITCH)  ---*/
+    count = avm_get_clock(avm_clock_id_cpu);
+#endif /*--- #else  ---*//*--- #if defined(CONFIG_OHIO_CLOCK_SWITCH) || defined(CONFIG_UR8_CLOCK_SWITCH) || defined(CONFIG_AR7_CLOCK_SWITCH)  ---*/
+	mips_hpt_frequency = count / 2;
+#endif
 
-#endif /* CONFIG_MIPS_AVALANCHE_SOC  */
-#if defined(CONFIG_AVALANCHE_CPU_FREQUENCY_SWITCHING)
-    current_cpu_frequency = cpu_freq;
-#endif /*--- #if defined(CONFIG_AVALANCHE_CPU_FREQUENCY_SWITCHING) ---*/
-	return (count / HZ);
+#if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_AR7) &&  !defined(CONFIG_MIPS_UR8) 
+	if ((prid != (PRID_COMP_MIPS | PRID_IMP_20KC)) &&
+	    (prid != (PRID_COMP_MIPS | PRID_IMP_25KF)))
+		count *= 2;
+
+	mips_hpt_frequency = count;
+#endif /*--- #if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_AR7) &&  !defined(CONFIG_MIPS_UR8)  ---*/
+
+	count += 5000;    /* round */
+	count -= count%10000;
+
+	return count;
 }
 
-static unsigned long __init get_mips_time(void)
-{
-	unsigned int year, mon, day, hour, min, sec;
-
-#if 0
-        unsigned char clkdat[8];
-        int regnum;
-
-        for(regnum=0; regnum < 8; regnum++)
-          {
-            clkdat[regnum] = iic_read_byte(I2C_RTC,EVM3_RTC_I2C_ADDR,regnum);
-          }
-
-        sec   = (clkdat[0] & 0xf);
-        sec  += (((clkdat[0] >> 4) & 0x7) * 10);
-        min   = (clkdat[1] & 0xf);
-        min  += (((clkdat[1] >> 4) & 0x7) * 10);
-        hour  = (clkdat[2] & 0xf);
-        hour += (((clkdat[2] >> 4) & 0x3) * 10);
-        day   = (clkdat[4] & 0xf);
-        day  += (((clkdat[4] >> 4) & 0x3) * 10);
-        mon   = (clkdat[5] & 0xf);
-        mon  += (((clkdat[5] >> 4) & 0x1) * 10);
-        year  = (clkdat[6] & 0xf);
-        year += (((clkdat[6] >> 4) & 0xf) * 10);
-
-        /* check suraj */
-#else 
-
-#if defined(CONFIG_MIPS_AVALANCHE_SOC)
-        year=2002;
-        mon=9;
-        day=8;
-        hour=12;
-        min=0;
-        sec=0;
-        return mktime(year, mon, day, hour, min, sec);
-#else /* !CONFIG_MIPS_AVALANCHE_SOC */
-
-	unsigned char save_control;
-
-	save_control = CMOS_READ(RTC_CONTROL);
-
-	/* Freeze it. */
-	CMOS_WRITE(save_control | RTC_SET, RTC_CONTROL);
-
-	/* Read regs. */
-	sec = CMOS_READ(RTC_SECONDS);
-	min = CMOS_READ(RTC_MINUTES);
-	hour = CMOS_READ(RTC_HOURS);
-
-	if (!(save_control & RTC_24H))
-	{
-		if ((hour & 0xf) == 0xc)
-		        hour &= 0x80;
-	        if (hour & 0x80)
-		        hour = (hour & 0xf) + 12;
-	}
-	day = CMOS_READ(RTC_DAY_OF_MONTH);
-	mon = CMOS_READ(RTC_MONTH);
-	year = CMOS_READ(RTC_YEAR);
-
-	/* Unfreeze clock. */
-	CMOS_WRITE(save_control, RTC_CONTROL);
-
-	if ((year += 1900) < 1970)
-	        year += 100;
-
-	return mktime(year, mon, day, hour, min, sec);
-
-#endif  /* CONFIG_MIPS_AVALANCHE_SOC */
-#endif 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_OHIO_CLOCK_SWITCH) || defined(CONFIG_AR7_CLOCK_SWITCH) || defined(CONFIG_UR8_CLOCK_SWITCH) 
+static unsigned int mips_time_cpu_frequenz_change(enum _avm_clock_id clock_id, unsigned int new_clk) {
+    printk("[mips_time_cpu_frequenz_change] change to %u Hz\n", new_clk);
+    return 0;
 }
+#endif /*--- #if defined(CONFIG_OHIO_CLOCK_SWITCH) || defined(CONFIG_AR7_CLOCK_SWITCH) || defined(CONFIG_UR8_CLOCK_SWITCH)  ---*/
 
-void __init time_init(void)
+#if defined(CONFIG_MIPS_RTC)
+unsigned long __init mips_rtc_get_time(void)
 {
-        unsigned int est_freq, flags;
+	return mc146818_get_cmos_time();
+}
+#endif /*--- #if defined(CONFIG_MIPS_RTC) ---*/
 
-#if !defined(CONFIG_MIPS_AVALANCHE_SOC)
-        /* Set Data mode - binary. */ 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void __init mips_time_init(void)
+{
+	unsigned int est_freq, flags;
+
+	local_irq_save(flags);
+
+#if defined(CONFIG_MIPS_ATLAS) || defined(CONFIG_MIPS_MALTA)
+        /* Set Data mode - binary. */
         CMOS_WRITE(CMOS_READ(RTC_CONTROL) | RTC_DM_BINARY, RTC_CONTROL);
 #endif
 
-	printk("calculating r4koff... ");
-	r4k_offset = cal_r4koff();
-	printk("%08lx(%d)\n", r4k_offset, (int) r4k_offset);
+	est_freq = estimate_cpu_frequency ();
 
-	est_freq = 2*r4k_offset*HZ;
-	est_freq += 5000;    /* round */
-	est_freq -= est_freq%10000;
-	printk("CPU frequency %d.%02d MHz\n", est_freq/1000000,
-	       (est_freq%1000000)*100/1000000);
-  	hrtimer_init();
-	r4k_cur = (read_32bit_cp0_register(CP0_COUNT) + r4k_offset);
+	printk("CPU frequency %d.%02d MHz\n", est_freq/1000000, (est_freq%1000000)*100/1000000);
 
-	write_32bit_cp0_register(CP0_COMPARE, r4k_cur);
-	change_cp0_status(ST0_IM, ALLINTS);
+        cpu_khz = est_freq / 1000;
 
-	/* Read time from the RTC chipset. */
-	write_lock_irqsave (&xtime_lock, flags);
-	xtime.tv_sec = get_mips_time();
-	xtime.tv_usec = 0;
-	write_unlock_irqrestore(&xtime_lock, flags);
+	local_irq_restore(flags);
 }
 
-/* This is for machines which generate the exact clock. */
-#define USECS_PER_JIFFY (1000000/HZ)
-#define USECS_PER_JIFFY_FRAC ((u32)((1000000ULL << 32) / HZ))
-
-/* Cycle counter value at the previous timer interrupt.. */
-#ifdef CONFIG_HIGH_RES_TIMERS
-static unsigned long do_fast_gettimeoffset(void)
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void __init mips_timer_setup(struct irqaction *irq)
 {
-        long tmp = quick_get_cpuctr();
-        long rtn = arch_cycles_to_usec(tmp + sub_jiffie());
-        return rtn;
-}	
-#else
-static unsigned int timerhi = 0, timerlo = 0;
+    /*--- printk("[mips_timer_setup] 1\n"); ---*/
+	/* we are using the cpu counter for timer interrupts */
+	irq->handler = no_action;     /* we use our own handler */
+    /*--- printk("[mips_timer_setup] 2\n"); ---*/
+	setup_irq(MIPS_CPU_TIMER_IRQ, irq);
 
-/*
- * FIXME: Does playing with the RP bit in c0_status interfere with this code?
- */
-static unsigned long do_fast_gettimeoffset(void)
-{
-	u32 count;
-	unsigned long res, tmp;
-
-	/* Last jiffy when do_fast_gettimeoffset() was called. */
-	static unsigned long last_jiffies=0;
-	unsigned long quotient;
-
-	/*
-	 * Cached "1/(clocks per usec)*2^32" value.
-	 * It has to be recalculated once each jiffy.
-	 */
-	static unsigned long cached_quotient=0;
-
-	tmp = jiffies;
-
-	quotient = cached_quotient;
-
-	if (tmp && last_jiffies != tmp) {
-		last_jiffies = tmp;
-#ifdef CONFIG_CPU_MIPS32
-		if (last_jiffies != 0) {
-			unsigned long r0;
-			do_div64_32(r0, timerhi, timerlo, tmp);
-			do_div64_32(quotient, USECS_PER_JIFFY,
-				    USECS_PER_JIFFY_FRAC, r0);
-			cached_quotient = quotient;
-		}
-#else
-		__asm__(".set\tnoreorder\n\t"
-			".set\tnoat\n\t"
-			".set\tmips3\n\t"
-			"lwu\t%0,%2\n\t"
-			"dsll32\t$1,%1,0\n\t"
-			"or\t$1,$1,%0\n\t"
-			"ddivu\t$0,$1,%3\n\t"
-			"mflo\t$1\n\t"
-			"dsll32\t%0,%4,0\n\t"
-			"nop\n\t"
-			"ddivu\t$0,%0,$1\n\t"
-			"mflo\t%0\n\t"
-			".set\tmips0\n\t"
-			".set\tat\n\t"
-			".set\treorder"
-			:"=&r" (quotient)
-			:"r" (timerhi),
-			 "m" (timerlo),
-			 "r" (tmp),
-			 "r" (USECS_PER_JIFFY));
-		cached_quotient = quotient;
-#endif
-	}
-
-	/* Get last timer tick in absolute kernel time */
-	count = read_32bit_cp0_register(CP0_COUNT);
-
-	/* .. relative to previous jiffy (32 bits is enough) */
-	count -= timerlo;
-
-	__asm__("multu\t%1,%2\n\t"
-		"mfhi\t%0"
-		:"=r" (res)
-		:"r" (count),
-		 "r" (quotient));
-
-	/*
- 	 * Due to possible jiffies inconsistencies, we need to check
-	 * the result so that we'll get a timer that is monotonic.
-	 */
-	if (res >= USECS_PER_JIFFY)
-		res = USECS_PER_JIFFY-1;
-
-	return res;
+    /*--- printk("[mips_timer_setup] 3\n"); ---*/
+        /* to generate the first timer interrupt */
+	write_c0_compare (read_c0_count() + mips_hpt_frequency/HZ);
+    /*--- printk("[mips_timer_setup] 4\n"); ---*/
+	set_c0_status(ALLINTS);
+    /*--- printk("[mips_timer_setup] 5\n"); ---*/
 }
-#endif  /* CONFIG_HIGH_RES_TIMERS */
-
-void do_gettimeofday(struct timeval *tv)
-{
-	unsigned int flags;
-
-	read_lock_irqsave (&xtime_lock, flags);
-	*tv = xtime;
-	tv->tv_usec += do_fast_gettimeoffset();
-
-	/*
-	 * xtime is atomically updated in timer_bh. jiffies - wall_jiffies
-	 * is nonzero if the timer bottom half hasnt executed yet.
-	 */
-	if (jiffies - wall_jiffies)
-		tv->tv_usec += USECS_PER_JIFFY;
-
-	read_unlock_irqrestore (&xtime_lock, flags);
-
-	if (tv->tv_usec >= USEC_PER_SEC) {
-		tv->tv_usec -= USEC_PER_SEC;
-		tv->tv_sec++;
-	}
-}
-
-void do_settimeofday(struct timeval *tv)
-{
-	write_lock_irq (&xtime_lock);
-
-	/* This is revolting. We need to set the xtime.tv_usec correctly.
-	 * However, the value in this location is is value at the last tick.
-	 * Discover what correction gettimeofday would have done, and then
-	 * undo it!
-	 */
-	tv->tv_usec -= do_fast_gettimeoffset();
-
-	if (tv->tv_usec < 0) {
-		tv->tv_usec += USEC_PER_SEC;
-		tv->tv_sec--;
-	}
-
-	xtime = *tv;
-	time_adjust = 0;		/* stop active adjtime() */
-	time_status |= STA_UNSYNC;
-	time_maxerror = NTP_PHASE_LIMIT;
-	time_esterror = NTP_PHASE_LIMIT;
-
-	write_unlock_irq (&xtime_lock);
-}
-
-
-
-

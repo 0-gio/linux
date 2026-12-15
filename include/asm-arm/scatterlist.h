@@ -1,13 +1,15 @@
 #ifndef _ASMARM_SCATTERLIST_H
 #define _ASMARM_SCATTERLIST_H
 
+#include <asm/memory.h>
 #include <asm/types.h>
 
 struct scatterlist {
-	char		*address;	/* virtual address		 */
-	struct page	*page;		/* Location for highmem page, if any */
+	struct page	*page;		/* buffer page			 */
+	unsigned int	offset;		/* buffer offset		 */
 	dma_addr_t	dma_address;	/* dma address			 */
 	unsigned int	length;		/* length			 */
+	char		*__address;	/* for set_dma_addr		 */
 };
 
 /*
@@ -19,7 +21,5 @@ struct scatterlist {
  */
 #define sg_dma_address(sg)      ((sg)->dma_address)
 #define sg_dma_len(sg)          ((sg)->length)
-
-#define ISA_DMA_THRESHOLD (0xffffffff)
 
 #endif /* _ASMARM_SCATTERLIST_H */

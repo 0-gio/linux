@@ -1,4 +1,4 @@
-/* $Id: sunbpp.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
+/* $Id: sunbpp.h,v 1.1 1999/08/08 14:09:49 shadow Exp $
  * include/asm-sparc/sunbpp.h
  */
 

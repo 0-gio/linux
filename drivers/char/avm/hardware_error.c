@@ -17,17 +17,11 @@
 #include <linux/wait.h>
 #include <linux/proc_fs.h>
 #include <linux/vmalloc.h>
-#include <asm/avalanche/avalanche_map.h>
-#include <asm/avalanche/generic/hardware_error.h>
 
 #include "led_platform.h"
-#include <asm/avalanche/generic/led_config.h>
+#include <asm/mips-boards/hardware_error.h>
+#include <asm/mach-ohio/led_config.h>
 #include "led_hal.h"
-
-/* include for gpio APIs */
-#include <asm/avalanche/generic/avalanche_misc.h>
-
-
 
 #define MAX_HARDWARE_ERRORS     20
 
@@ -51,7 +45,8 @@ static int hardware_error_info(char *buf, char **start, off_t offset, int count,
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void hardware_error_init(void) {
-    create_proc_read_entry("avalanche/hardware_errors", 0, NULL, hardware_error_info, NULL);
+    printk("[hardware_error_init]\n");
+    create_proc_read_entry("hardware_errors", 0, NULL, hardware_error_info, NULL);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -76,4 +71,4 @@ void hardware_error_log(char *error_msg, unsigned int blink_code) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-EXPORT_SYMBOL_NOVERS(hardware_error_log);
+EXPORT_SYMBOL(hardware_error_log);

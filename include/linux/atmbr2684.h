@@ -22,25 +22,22 @@
 #define BR2684_FCSIN_VERIFY	(2)
 
 /*
- * Is there FCS outbound on this 2684_ENCAPS_LLC        (1)
- * #define BR2684_ENCAPS_AUTODETECT (2)
+ * Is there FCS outbound on this VC?  This currently isn't supported.
  */
 #define BR2684_FCSOUT_NO	(0)
 #define BR2684_FCSOUT_SENDZERO	(1)
 #define BR2684_FCSOUT_GENERATE	(2)
 
 /*
- * Does this  include LLC encapsulation?
+ * Does this VC include LLC encapsulation?
  */
-#define BR2684_ENCAPS_LLC	 (0)	/* Bridged LLC */
-#define BR2684_ENCAPS_VC	 (1)	/* Bridged VC-mux */
+#define BR2684_ENCAPS_VC	(0)	/* VC-mux */
+#define BR2684_ENCAPS_LLC	(1)
 #define BR2684_ENCAPS_AUTODETECT (2)	/* Unsuported */
-#define BR2684_ENCAPS_LLC_ROUTED (3)	/* Routed LLC */
-#define BR2684_ENCAPS_VC_ROUTED  (4)	/* Routed VC-Mux */
 
 /*
  * This is for the ATM_NEWBACKENDIF call - these are like socket families:
- 2684_ENCAPS element of the structure is the backend number and the rest
+ * the first element of the structure is the backend number and the rest
  * is per-backend specific
  */
 struct atm_newif_br2684 {
@@ -100,62 +97,5 @@ struct br2684_filter_set {
 
 #define BR2684_SETFILT	_IOW( 'a', ATMIOC_BACKEND + 0, \
 				struct br2684_filter_set)
-
-#define ETHERTYPE_ARP   0x0806
-#define ETHERTYPE_IP    0x0800
-#define ETHERTYPE_IPX   0x8138
-
-#define ARPOP_REQUEST   1
-#define ARPOP_REPLY	2
-#define ARP_REVREQUEST  3
-#define ARP_REVREPLY    4
-
-#define ISC_MAX_ETH_SIZE        1514
-
-__u8      rfc2684_routed_mac[] = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55};
-
-/******
-* Ethernet Header
-******/
-struct ether_header
-{
-	__u8	ether_dhost[6];		// Ethernet detination address
-	__u8	ether_shost[6];		// Ethernet source address
-	__u16	ether_type;		// Ethernet Frame type
-};
-
-/******
- * * Common ARP request /reply header
- * *******/
-struct arpheader
-{
-	__u16     ar_hrd;		// format of hardware address
-	__u16     ar_pro;		// format of protocol address
-	__u8      ar_hln;		// length of hardware address
-	__u8      ar_pln;		// length of protocol address
-	__u16     ar_op;		// ARP/RARP operation
-};
-
-/******
- * * Ethernet ARP structure
- * ******/
-struct ether_arp
-{
-	struct arpheader ea_hdr;	// fixed-size header
-	__u8	arp_sha[6];		// sender hardware address
-	__u8	arp_spa[4];		// sender protocol address
-	__u8	arp_tha[6];		// target hardware adress
-	__u8	arp_tpa[4];		// target protocol address
-};
-
-/******
-* BR2684 Routed Header
-******/
-struct routed2684_header
-{
-	__u8	routed2684_llc[3];	// Routed 2684 LLC (0xAA-AA-03)
-	__u8	routed2684_oui[3];	// Routed 2684 OUI (0x00-00-00)
-	__u16	ethertype;		// Ethernet Frame type
-};
 
 #endif /* _LINUX_ATMBR2684_H */

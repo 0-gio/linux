@@ -1,4 +1,4 @@
-/* $Id: idprom.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
+/* $Id: idprom.h,v 1.2 1997/04/04 00:50:16 davem Exp $
  * idprom.h: Macros and defines for idprom routines
  *
  * Copyright (C) 1996 David S. Miller (davem@caip.rutgers.edu)

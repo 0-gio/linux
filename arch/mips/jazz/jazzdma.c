@@ -9,9 +9,11 @@
  */
 #include <linux/kernel.h>
 #include <linux/init.h>
+#include <linux/module.h>
 #include <linux/errno.h>
 #include <linux/mm.h>
 #include <linux/bootmem.h>
+#include <linux/spinlock.h>
 #include <asm/mipsregs.h>
 #include <asm/jazz.h>
 #include <asm/io.h>
@@ -26,6 +28,8 @@
 #define CONF_DEBUG_VDMA 0
 
 static unsigned long vdma_pagetable_start;
+
+static DEFINE_SPINLOCK(vdma_lock);
 
 /*
  * Debug stuff
@@ -42,10 +46,9 @@ static int debuglvl = 3;
  */
 static inline void vdma_pgtbl_init(void)
 {
-	int i;
+	VDMA_PGTBL_ENTRY *pgtbl = (VDMA_PGTBL_ENTRY *) vdma_pagetable_start;
 	unsigned long paddr = 0;
-	VDMA_PGTBL_ENTRY *pgtbl =
-	    (VDMA_PGTBL_ENTRY *) vdma_pagetable_start;
+	int i;
 
 	for (i = 0; i < VDMA_PGTBL_ENTRIES; i++) {
 		pgtbl[i].frame = paddr;
@@ -76,7 +79,7 @@ void __init vdma_init(void)
 	vdma_pgtbl_init();
 
 	r4030_write_reg32(JAZZ_R4030_TRSTBL_BASE,
-			  PHYSADDR(vdma_pagetable_start));
+			  CPHYSADDR(vdma_pagetable_start));
 	r4030_write_reg32(JAZZ_R4030_TRSTBL_LIM, VDMA_PGTBL_SIZE);
 	r4030_write_reg32(JAZZ_R4030_TRSTBL_INV, 0);
 
@@ -88,15 +91,9 @@ void __init vdma_init(void)
  */
 unsigned long vdma_alloc(unsigned long paddr, unsigned long size)
 {
-	VDMA_PGTBL_ENTRY *entry =
-	    (VDMA_PGTBL_ENTRY *) vdma_pagetable_start;
-	int first;
-	int last;
-	int pages;
-	unsigned int frame;
-	unsigned long laddr;
-	int i;
-	unsigned long flags;
+	VDMA_PGTBL_ENTRY *entry = (VDMA_PGTBL_ENTRY *) vdma_pagetable_start;
+	int first, last, pages, frame, i;
+	unsigned long laddr, flags;
 
 	/* check arguments */
 
@@ -112,7 +109,7 @@ unsigned long vdma_alloc(unsigned long paddr, unsigned long size)
 		return VDMA_ERROR;	/* invalid physical address */
 	}
 
-	save_and_cli(flags);
+	spin_lock_irqsave(&vdma_lock, flags);
 	/*
 	 * Find free chunk
 	 */
@@ -122,7 +119,7 @@ unsigned long vdma_alloc(unsigned long paddr, unsigned long size)
 		while (entry[first].owner != VDMA_PAGE_EMPTY &&
 		       first < VDMA_PGTBL_ENTRIES) first++;
 		if (first + pages > VDMA_PGTBL_ENTRIES) {	/* nothing free */
-			restore_flags(flags);
+			spin_unlock_irqrestore(&vdma_lock, flags);
 			return VDMA_ERROR;
 		}
 
@@ -153,8 +150,7 @@ unsigned long vdma_alloc(unsigned long paddr, unsigned long size)
 	r4030_write_reg32(JAZZ_R4030_TRSTBL_INV, 0);
 
 	if (vdma_debug > 1)
-		printk
-		    ("vdma_alloc: Allocated %d pages starting from %08lx\n",
+		printk("vdma_alloc: Allocated %d pages starting from %08lx\n",
 		     pages, laddr);
 
 	if (vdma_debug > 2) {
@@ -170,9 +166,12 @@ unsigned long vdma_alloc(unsigned long paddr, unsigned long size)
 		printk("\n");
 	}
 
-	restore_flags(flags);
+	spin_unlock_irqrestore(&vdma_lock, flags);
+
 	return laddr;
 }
+
+EXPORT_SYMBOL(vdma_alloc);
 
 /*
  * Free previously allocated dma translation pages
@@ -181,8 +180,7 @@ unsigned long vdma_alloc(unsigned long paddr, unsigned long size)
  */
 int vdma_free(unsigned long laddr)
 {
-	VDMA_PGTBL_ENTRY *pgtbl =
-	    (VDMA_PGTBL_ENTRY *) vdma_pagetable_start;
+	VDMA_PGTBL_ENTRY *pgtbl = (VDMA_PGTBL_ENTRY *) vdma_pagetable_start;
 	int i;
 
 	i = laddr >> 12;
@@ -206,12 +204,13 @@ int vdma_free(unsigned long laddr)
 	return 0;
 }
 
+EXPORT_SYMBOL(vdma_free);
+
 /*
  * Map certain page(s) to another physical address.
  * Caller must have allocated the page(s) before.
  */
-int vdma_remap(unsigned long laddr, unsigned long paddr,
-	       unsigned long size)
+int vdma_remap(unsigned long laddr, unsigned long paddr, unsigned long size)
 {
 	VDMA_PGTBL_ENTRY *pgtbl =
 	    (VDMA_PGTBL_ENTRY *) vdma_pagetable_start;
@@ -305,6 +304,8 @@ unsigned long vdma_phys2log(unsigned long paddr)
 	return (i << 12) + (paddr & (VDMA_PAGESIZE - 1));
 }
 
+EXPORT_SYMBOL(vdma_phys2log);
+
 /*
  * Translate a logical DMA address to a physical address
  */
@@ -315,6 +316,8 @@ unsigned long vdma_log2phys(unsigned long laddr)
 
 	return pgtbl[laddr >> 12].frame + (laddr & (VDMA_PAGESIZE - 1));
 }
+
+EXPORT_SYMBOL(vdma_log2phys);
 
 /*
  * Print DMA statistics
@@ -393,6 +396,8 @@ void vdma_enable(int channel)
 			  R4030_CHNL_ENABLE);
 }
 
+EXPORT_SYMBOL(vdma_enable);
+
 /*
  * Disable a DMA channel
  */
@@ -427,6 +432,8 @@ void vdma_disable(int channel)
 	 */
 	*((volatile unsigned int *) JAZZ_DUMMY_DEVICE);
 }
+
+EXPORT_SYMBOL(vdma_disable);
 
 /*
  * Set DMA mode. This function accepts the mode values used
@@ -495,6 +502,8 @@ void vdma_set_mode(int channel, int mode)
 	}
 }
 
+EXPORT_SYMBOL(vdma_set_mode);
+
 /*
  * Set Transfer Address
  */
@@ -506,6 +515,8 @@ void vdma_set_addr(int channel, long addr)
 
 	r4030_write_reg32(JAZZ_R4030_CHNL_ADDR + (channel << 5), addr);
 }
+
+EXPORT_SYMBOL(vdma_set_addr);
 
 /*
  * Set Transfer Count
@@ -519,6 +530,8 @@ void vdma_set_count(int channel, int count)
 	r4030_write_reg32(JAZZ_R4030_CHNL_COUNT + (channel << 5), count);
 }
 
+EXPORT_SYMBOL(vdma_set_count);
+
 /*
  * Get Residual
  */
@@ -526,8 +539,7 @@ int vdma_get_residue(int channel)
 {
 	int residual;
 
-	residual =
-	    r4030_read_reg32(JAZZ_R4030_CHNL_COUNT + (channel << 5));
+	residual = r4030_read_reg32(JAZZ_R4030_CHNL_COUNT + (channel << 5));
 
 	if (vdma_debug)
 		printk("vdma_get_residual: channel %d: residual=%d\n",

@@ -13,8 +13,6 @@
 #include <linux/ar7wdt.h>
 #include <linux/timer.h>
 
-/*--- #include <linux/proc_fs.h> ---*/
-/*--- #include <linux/sched.h> ---*/
 #include <linux/unistd.h>
 #include <linux/devfs_fs_kernel.h>
 #include <linux/fs.h>
@@ -24,16 +22,12 @@
 /*--- #if !defined(UINT32) ---*/
 #define UINT32      unsigned int
 #define INT32       signed int
-#include <asm-mips/avalanche/generic/hal_modules/wdtimer.h>
 #undef UINT32
 #undef INT32
 /*--- #else ---*/ /*--- #if !defined(UINT32) ---*/
 /*--- #include <asm-mips/avalanche/generic/hal_modules/wdtimer.h> ---*/
 /*--- #error UINT definiert ! ---*/
 /*--- #endif ---*/
-
-/*--- #include <asm/semaphore.h> ---*/
-/*--- #include <asm/smplock.h> ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -221,7 +215,7 @@ int AR7WDT_init_start(int handle, char *name, int len) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int AR7WDT_init_done(int handle, char *name, int len) {
-    printk("AR7WDT: System Init UEberwachung abgeschlossen (%u ms noch verfuegbar)\n", 10 * (ar7wdt_data.appl[MAX_WDT_APPLS].Timer.expires - jiffies));
+    printk("AR7WDT: System Init UEberwachung abgeschlossen (%lu ms noch verfuegbar)\n", 10 * (ar7wdt_data.appl[MAX_WDT_APPLS].Timer.expires - jiffies));
     _AR7WDT_ctrl_timer(AR7WDT_DEL_TIMER, MAX_WDT_APPLS);
     return handle;
 }
@@ -232,7 +226,7 @@ void AR7WDT_ungraceful_release(int handle)
 {
     DBG(KERN_INFO "AR7WDT_ungraceful_release(%u)\n", handle);
     if(handle < 1 || handle > MAX_WDT_APPLS) {
-        DBG(KERN_ERR "AR7WDT_ungraceful_release(hdl=%u): invalid handle\n", handle);
+        DBG(KERN_ERR "AR7WDT_ungraceful_release(hdl=%u): invallid handle\n", handle);
         return;
     }
     handle--;
@@ -294,12 +288,12 @@ int AR7WDT_register(int handle, char *name, int len) {
 \*------------------------------------------------------------------------------------------*/
 struct fasync_struct **AR7WDT_get_fasync_ptr(int handle) {
     if(handle < 1 || handle > MAX_WDT_APPLS) {
-        DBG(KERN_ERR "AR7WDT_get_fasync_ptr(hdl=%u): invalid handle\n", handle);
+        DBG(KERN_ERR "AR7WDT_get_fasync_ptr(hdl=%u): invallid handle\n", handle);
         return NULL; /*--- io error ---*/
     }
     handle--;
     if((ar7wdt_data.mask & (1 << handle)) == 0) {
-        DBG(KERN_ERR "AR7WDT_get_fasync_ptr(hdl=%u): invalid handle (not set in mask)\n", handle + 1);
+        DBG(KERN_ERR "AR7WDT_get_fasync_ptr(hdl=%u): invallid handle (not set in mask)\n", handle + 1);
         return NULL; /*--- io error ---*/
     }
     return &(ar7wdt_data.appl[handle].fasync);
@@ -309,12 +303,12 @@ struct fasync_struct **AR7WDT_get_fasync_ptr(int handle) {
 \*------------------------------------------------------------------------------------------*/
 wait_queue_head_t *AR7WDT_get_wait_queue(int handle) {
     if(handle < 1 || handle > MAX_WDT_APPLS) {
-        DBG(KERN_ERR "AR7WDT_get_wait_queue(hdl=%u): invalid handle\n", handle);
+        DBG(KERN_ERR "AR7WDT_get_wait_queue(hdl=%u): invallid handle\n", handle);
         return NULL; /*--- io error ---*/
     }
     handle--;
     if((ar7wdt_data.mask & (1 << handle)) == 0) {
-        DBG(KERN_ERR "AR7WDT_get_wait_queue(hdl=%u): invalid handle (not set in mask)\n", handle + 1);
+        DBG(KERN_ERR "AR7WDT_get_wait_queue(hdl=%u): invallid handle (not set in mask)\n", handle + 1);
         return NULL; /*--- io error ---*/
     }
     return &(ar7wdt_data.appl[handle].wait_queue);
@@ -324,12 +318,12 @@ wait_queue_head_t *AR7WDT_get_wait_queue(int handle) {
 \*------------------------------------------------------------------------------------------*/
 int AR7WDT_poll(int handle) {
     if(handle < 1 || handle > MAX_WDT_APPLS) {
-        DBG(KERN_ERR "AR7WDT_poll(hdl=%u): invalid handle\n", handle);
+        DBG(KERN_ERR "AR7WDT_poll(hdl=%u): invallid handle\n", handle);
         return -EINVAL; /*--- inval argument ---*/
     }
     handle--;
     if((ar7wdt_data.mask & (1 << handle)) == 0) {
-        DBG(KERN_ERR "AR7WDT_poll(hdl=%u): invalid handle (not set in mask)\n", handle + 1);
+        DBG(KERN_ERR "AR7WDT_poll(hdl=%u): invallid handle (not set in mask)\n", handle + 1);
         return -EINVAL; /*--- inval argument ---*/
     }
     return (ar7wdt_data.requested & (1 << handle)) ? 1 : 0;
@@ -343,7 +337,7 @@ int AR7WDT_release(int handle, char *name, int len) {
     len = AR7WDT_strip_name(&name, len);
 
     if(handle < 1 || handle > MAX_WDT_APPLS) {
-        DBG(KERN_ERR "AR7WDT_release(hdl=%u): invalid handle\n", handle);
+        DBG(KERN_ERR "AR7WDT_release(hdl=%u): invallid handle\n", handle);
         return -EINVAL; /*--- inval argument ---*/
     }
     handle--;
@@ -352,14 +346,14 @@ int AR7WDT_release(int handle, char *name, int len) {
             DBG(KERN_INFO "AR7WDT_release(hdl=%u): name='%s', len=%u (name and handle to not correspond)\n", handle, name, len);
             handle = AR7WDT_find_handle(name, len);
             if(handle == 0) {
-                DBG(KERN_ERR "AR7WDT_release(hdl=%u): invalid name\n", handle + 1);
+                DBG(KERN_ERR "AR7WDT_release(hdl=%u): invallid name\n", handle + 1);
                 return -EINVAL; /*--- inval argument ---*/
             }
             handle--;
         }
     }
     if((ar7wdt_data.mask & (1 << handle)) == 0) {
-        DBG(KERN_ERR "AR7WDT_release(hdl=%u): invalid handle (not set in mask)\n", handle + 1);
+        DBG(KERN_ERR "AR7WDT_release(hdl=%u): invallid handle (not set in mask)\n", handle + 1);
         return -EINVAL; /*--- inval argument ---*/
     }
     /*--- timer stopen ---*/
@@ -379,12 +373,12 @@ int AR7WDT_release(int handle, char *name, int len) {
 \*------------------------------------------------------------------------------------------*/
 int AR7WDT_set_timeout(int handle, char *time, int len) {
     if(handle < 1 || handle > MAX_WDT_APPLS) {
-        DBG(KERN_ERR "AR7WDT_set_timeout(hdl=%u): invalid handle\n", handle);
+        DBG(KERN_ERR "AR7WDT_set_timeout(hdl=%u): invallid handle\n", handle);
         return -EINVAL; /*--- inval argument ---*/
     }
     handle--;
     if((ar7wdt_data.mask & (1 << handle)) == 0) {
-        DBG(KERN_ERR "AR7WDT_set_timeout(hdl=%u): invalid handle\n", handle + 1);
+        DBG(KERN_ERR "AR7WDT_set_timeout(hdl=%u): invallid handle\n", handle + 1);
         return -EINVAL; /*--- inval argument ---*/
     }
     AR7WDT_LOCK();
@@ -399,13 +393,26 @@ int AR7WDT_set_timeout(int handle, char *time, int len) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int AR7WDT_trigger(int handle, char *time, int len) {
+
     if(handle < 1 || handle > MAX_WDT_APPLS) {
-        DBG(KERN_ERR "AR7WDT_trigger(hdl=%u): invalid handle\n", handle);
-        return -EINVAL; /*--- inval argument ---*/
+        int i;
+        AR7WDT_strip_name(&time, len);
+        for( i = 1 ; i < MAX_WDT_APPLS ; i++) { /*--- search by name ---*/
+            if(ar7wdt_data.mask & (1 << i)) {
+                if(!strcmp(ar7wdt_data.appl[i].Name, time)) {
+                    handle = i + 1;
+                    break;
+                }
+            }
+        }
+        if (i == MAX_WDT_APPLS) {
+            DBG(KERN_ERR "AR7WDT_trigger(hdl=%u): invallid handle\n", handle);
+            return -EINVAL; /*--- inval argument ---*/
+        }
     }
     handle--;
     if((ar7wdt_data.mask & (1 << handle)) == 0) {
-        DBG(KERN_ERR "AR7WDT_trigger(hdl=%u): invalid handle (not set in mask)\n", handle + 1);
+        DBG(KERN_ERR "AR7WDT_trigger(hdl=%u): invallid handle (not set in mask)\n", handle + 1);
         return -EINVAL; /*--- inval argument ---*/
     }
     AR7WDT_LOCK();
@@ -440,7 +447,7 @@ int AR7WDT_disable(int handle, char *time, int len) {
     }
     AR7WDT_UNLOCK();
     _AR7WDT_ctrl_timer(AR7WDT_DEL_TIMER, -1);
-    wdtimer_ctrl(WDTIMER_CTRL_DISABLE);
+    ar7wdt_hw_deinit();
     ar7wdt_no_reboot = 3;
     return 1; /*--- sonst Endlosschleife, weil private_data == 0 ---*/
 }
@@ -449,12 +456,12 @@ int AR7WDT_disable(int handle, char *time, int len) {
 \*------------------------------------------------------------------------------------------*/
 int AR7WDT_read(int handle, char *Buffer, int max_len) {
     if(handle < 1 || handle > MAX_WDT_APPLS) {
-        DBG(KERN_ERR "AR7WDT_read(hdl=%u): invalid handle\n", handle);
+        DBG(KERN_ERR "AR7WDT_read(hdl=%u): invallid handle\n", handle);
         return -EINVAL; /*--- inval argument ---*/
     }
     handle--;
     if((ar7wdt_data.mask & (1 << handle)) == 0) {
-        DBG(KERN_ERR "AR7WDT_read(hdl=%u): invalid handle (not set in mask)\n", handle + 1);
+        DBG(KERN_ERR "AR7WDT_read(hdl=%u): invallid handle (not set in mask)\n", handle + 1);
         return -EINVAL; /*--- inval argument ---*/
     }
     if((ar7wdt_data.requested & (1 << handle)) == 0) {
@@ -476,12 +483,12 @@ int AR7WDT_read(int handle, char *Buffer, int max_len) {
 \*------------------------------------------------------------------------------------------*/
 int AR7WDT_reboot(int handle) {
     if(handle < 1 || handle > MAX_WDT_APPLS) {
-        DBG(KERN_ERR "AR7WDT_reboot(hdl=%u): invalid handle\n", handle);
+        DBG(KERN_ERR "AR7WDT_reboot(hdl=%u): invallid handle\n", handle);
         return -EINVAL; /*--- inval argument ---*/
     }
     handle--;
     if((ar7wdt_data.mask & (1 << handle)) == 0) {
-        DBG(KERN_ERR "AR7WDT_reboot(hdl=%u): invalid handle (not set in mask)\n", handle + 1);
+        DBG(KERN_ERR "AR7WDT_reboot(hdl=%u): invallid handle (not set in mask)\n", handle + 1);
         return -EINVAL; /*--- inval argument ---*/
     }
     if(ar7wdt_data.states & (1 << handle)) {
@@ -519,7 +526,7 @@ void AR7WDT_check_all_triggered(void) {
     }
     if(mask == trigger) {
         ar7wdt_data.triggered = 0;
-        wdtimer_kick();
+        ar7wdt_hw_trigger();
     } else {
         DBG(KERN_INFO "AR7WDT_check_all_triggered(): not triggered mask 0x%x\n", mask ^ trigger);
     }
@@ -533,10 +540,9 @@ static void AR7WDT_timer_handler_action(unsigned int handle) {
     ar7wdt_data.states    |= 1 << handle;
     ar7wdt_data.requested |= 1 << handle;
 
+    wake_up_interruptible(&(ar7wdt_data.appl[handle].wait_queue));
     if(ar7wdt_data.appl[handle].fasync) {
         kill_fasync(&(ar7wdt_data.appl[handle].fasync), SIGIO, POLL_IN);
-    } else {
-        wake_up_interruptible(&(ar7wdt_data.appl[handle].wait_queue));
     }
 
     _AR7WDT_ctrl_timer(AR7WDT_SET_TIMER, handle);
@@ -555,17 +561,17 @@ static void AR7WDT_timer_handler(unsigned long _handle) {
     if(handle == -1) {
         _AR7WDT_ctrl_timer(AR7WDT_SET_TIMER, handle);
         /*--- AR7WDT_check_all_triggered(); ---*/
-        wdtimer_kick();
+        ar7wdt_hw_trigger();
         return;
     }
 
     if(handle < 1 || handle > MAX_WDT_APPLS) {
-        DBG(KERN_ERR "AR7WDT_timer_handler(hdl=%u): invalid handle\n", handle);
+        DBG(KERN_ERR "AR7WDT_timer_handler(hdl=%u): invallid handle\n", handle);
         return;
     }
     handle--;
     if((ar7wdt_data.mask & (1 << handle)) == 0) {
-        DBG(KERN_ERR "AR7WDT_timer_handler(hdl=%u): invalid handle\n", handle + 1);
+        DBG(KERN_ERR "AR7WDT_timer_handler(hdl=%u): invallid handle\n", handle + 1);
         return;
     }
     if(ar7wdt_data.states & (1 << handle)) {

@@ -15,36 +15,29 @@
 # along with this program; see the file COPYING.  If not, write to
 # the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
 #
-# $Source: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/char/ftape/lowlevel/Makefile,v $
-# $Revision: 1.1.1.1 $
-# $Date: 2003/06/23 22:18:26 $
+# $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/Makefile,v $
+# $Revision: 1.4 $
+# $Date: 1997/10/07 09:26:02 $
 #
 #      Makefile for the lowlevel part QIC-40/80/3010/3020 floppy-tape
 #      driver for Linux.
 #
 
-O_TARGET := ftape.o
+obj-$(CONFIG_FTAPE) += ftape.o
 
-export-objs := ftape_syms.o
+ftape-objs := ftape-init.o fdc-io.o fdc-isr.o \
+	      ftape-bsm.o ftape-ctl.o ftape-read.o ftape-rw.o \
+	      ftape-write.o ftape-io.o ftape-calibr.o ftape-ecc.o fc-10.o \
+	      ftape-buffer.o ftape-format.o ftape_syms.o
 
-obj-y     = ftape-init.o fdc-io.o fdc-isr.o \
-	    ftape-bsm.o ftape-ctl.o ftape-read.o ftape-rw.o \
-	    ftape-write.o ftape-io.o ftape-calibr.o ftape-ecc.o fc-10.o \
-	    ftape-buffer.o ftape-format.o ftape_syms.o
-
-obj-$(CONFIG_FTAPE) += ftape-setup.o
+ifeq ($(CONFIG_FTAPE),y)
+ftape-objs += ftape-setup.o
+endif
 
 ifndef CONFIG_FT_NO_TRACE_AT_ALL
-obj-y   += ftape-tracing.o
+ftape-objs += ftape-tracing.o
 endif
 
-ifeq ($(CONFIG_PROC_FS),y)
 ifeq ($(CONFIG_FT_PROC_FS),y)
-obj-y += ftape-proc.o
+ftape-objs += ftape-proc.o
 endif
-endif
-
-obj-m  = $(O_TARGET)
-
-include $(TOPDIR)/Rules.make
-

@@ -51,7 +51,8 @@ struct _led_time_step {
                                                 BRIGHTNESS(luxv3, 3) | \
                                                 BRIGHTNESS(luxv4, 4) 
     unsigned int on;
-#define TIME_STEP_FLAG_TIMER                0x01
+#define TIME_STEP_FLAG_TIMER                0x00
+#define TIME_STEP_FLAG_REFRESH_TIMER        0x01
 #define TIME_STEP_FLAG_USE_PARAM1           0x02
 #define TIME_STEP_FLAG_USE_PARAM2           0x04
 #define TIME_STEP_FLAG_DEC_PARAM2           0x08
@@ -59,7 +60,8 @@ struct _led_time_step {
 #define TIME_STEP_FLAG_RESTART_IF_PARAM2    0x20
 #define TIME_STEP_FLAG_RESTART_RELOAD       0x40
 #define TIME_STEP_FLAG_END                  0x80
-    unsigned char flag;
+#define TIME_STEP_PARAM1_AS_ON             0x100
+    unsigned short flag;
     unsigned char mult_factor;
     unsigned char div_factor;
 };
@@ -74,7 +76,7 @@ struct _led_time_step led_mode_off[] = {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _led_time_step led_mode_on[] = {
-    { on: BRIGHTNESS(4,0), flag: TIME_STEP_FLAG_END }
+    { on: BRIGHTNESS(4,0), flag: TIME_STEP_FLAG_RESTART | TIME_STEP_FLAG_REFRESH_TIMER | TIME_STEP_FLAG_END, mult_factor: 1000, div_factor: 1  }
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -291,13 +293,20 @@ struct _led_time_step led_mode_walking_led[] = {
     { on: BRIGHTNESS_LIST(0,0,0,0,2), flag: TIME_STEP_FLAG_USE_PARAM1 | TIME_STEP_FLAG_TIMER, mult_factor: 1, div_factor: 21 }, 
     { on: BRIGHTNESS_LIST(0,0,0,0,1), flag: TIME_STEP_FLAG_USE_PARAM1 | TIME_STEP_FLAG_RESTART_RELOAD, mult_factor: 1, div_factor: 21 }, 
 };
+
+/*------------------------------------------------------------------------------------------*\
+ * VU-Meter: 
+\*------------------------------------------------------------------------------------------*/
+struct _led_time_step led_mode_vu_meter[] = {
+    { on: BRIGHTNESS_LIST(0,0,0,0,0), flag: TIME_STEP_PARAM1_AS_ON | TIME_STEP_FLAG_END, mult_factor: 1, div_factor: 1}, 
+};
 #endif/*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _led_mode_table {
     struct _led_time_step *led_mode;
-} led_mode_table[] = {
+} led_mode_table[AVM_LED_MAX_MODE_DRIVER] = {
     /*--- mode 0 ---*/ { led_mode_off },
     /*--- mode 1 ---*/ { led_mode_on },
     /*--- mode 2 ---*/ { led_mode_flash_on },
@@ -309,6 +318,7 @@ struct _led_mode_table {
 #if defined(CONFIG_AVM_LED_BIER_HOLEN)
     /*--- mode 8 ---*/ { led_mode_bier_holen_code },
     /*--- mode 9 ---*/ { led_mode_walking_led },
+    /*--- mode 10 ---*/ { led_mode_vu_meter },
 #endif/*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) ---*/
     { NULL }
 };
@@ -363,13 +373,34 @@ static void avm_led_mode_output_to_driver(int handle, int on) {
     struct _avm_led_mode *mode = (struct _avm_led_mode *)handle;
 
     if(mode->virt_led && mode->virt_led->driver && mode->virt_led->driver->action) {
-        unsigned int i;
+        unsigned int i, ignore = 0;
         struct _avm_led_instance_handle *I = mode->virt_led->instance_handle;
-        I->mask[mode->virt_led->instance] = on;
-        for(i = 0, on = 0 ; i < AVM_LED_MAX_INSTANCE ; i++) {
-            on |= I->mask[i] & I->enable[i];
+        if(I) {
+            if(mode->virt_led->driver->get_flags) {
+                unsigned int prio_instance = (*mode->virt_led->driver->get_flags)() & 0xF;
+                if(mode->virt_led->instance_handle->V[prio_instance]) {
+                    if(mode->virt_led->instance_handle->V[prio_instance]->current_state) {
+                        if(mode->virt_led->instance_handle->V[prio_instance]->current_state->mode_index) {
+                            /*--- printk("[prio] prio is %u current is %u ", prio_instance, mode->virt_led->instance); ---*/
+                            if(prio_instance != mode->virt_led->instance) {
+                                /*--- printk("ignore\n"); ---*/
+                                ignore = 1;
+                            } else {
+                                /*--- printk("leave\n"); ---*/
+                            }
+                        }
+                    }
+                }
+            } else {
+                I->mask[mode->virt_led->instance] = on;
+                for(i = 0, on = 0 ; i < AVM_LED_MAX_INSTANCE ; i++) {
+                    on |= I->mask[i] & I->enable[i];
+                }
+            }
         }
-        (*mode->virt_led->driver->action)(mode->virt_led->driver_handle, on);
+
+        if(ignore == 0)
+            (*mode->virt_led->driver->action)(mode->virt_led->driver_handle, on);
     }
 }
 
@@ -379,10 +410,12 @@ void avm_led_mode_sync(int virt_led_handle) {
     struct _avm_virt_led *V = (struct _avm_virt_led *)virt_led_handle;
 
     if(V && V->driver && V->driver->action) {
-        unsigned int i, on;
+        unsigned int i, on = 0;
         struct _avm_led_instance_handle *I = V->instance_handle;
-        for(i = 0, on = 0 ; i < AVM_LED_MAX_INSTANCE ; i++) {
-            on |= I->mask[i] & I->enable[i];
+        if(I) {
+            for(i = 0 ; i < AVM_LED_MAX_INSTANCE ; i++) {
+                on |= I->mask[i] & I->enable[i];
+            }
         }
         (*V->driver->action)(V->driver_handle, on);
     }
@@ -423,12 +456,21 @@ void avm_led_mode_action(int handle, unsigned int param1, unsigned int param2) {
         DEB_NOTE("[avm_led_mode_action] current_pos=%u param1=%u param2=%u\n", mode->current_pos, param1, param2);
 
     /*--- DEB_NOTE("[avm_led_mode_action] mode=%p step=%p curpos: %u f=%x p1 %u p2 %u\n", mode, step, mode->current_pos, step->flag, mode->current_param1, mode->current_param2); ---*/
-    avm_led_mode_output_to_driver(handle, step->on);
+    if(step->flag & TIME_STEP_PARAM1_AS_ON) {
+        /*--- printk("[avm_led_mode_output_to_driver] param1=0x%x\n", param1); ---*/
+        avm_led_mode_output_to_driver(handle, param1);
+    } else {
+        avm_led_mode_output_to_driver(handle, step->on);
+    }
 
     if(step->flag & TIME_STEP_FLAG_END) {
-        DEB_NOTE("[avm_led_mode_action] end, no timer\n");
-        mode->current_pos = 0;
-        return;
+        if(step->flag & TIME_STEP_FLAG_REFRESH_TIMER) {
+            timer_value = 1;
+        } else {
+            mode->current_pos = 0;
+            DEB_NOTE("[avm_led_mode_action] end, no timer\n");
+            return;
+        }
     }
 
     if(step->flag & TIME_STEP_FLAG_USE_PARAM1)
@@ -460,7 +502,7 @@ void avm_led_mode_action(int handle, unsigned int param1, unsigned int param2) {
     }
 
     if(step->flag & TIME_STEP_FLAG_RESTART) {
-        DEB_NOTE("[avm_led_mode_action] restart with timer\n");
+        /*--- DEB_NOTE("[avm_led_mode_action] restart with timer\n"); ---*/
         mode->current_pos = 0;
         return;
     }

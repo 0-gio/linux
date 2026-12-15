@@ -1,4 +1,4 @@
-/* $Id: hfc_sx.h,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
+/* $Id: hfc_sx.h,v 1.2.6.1 2001/09/23 22:24:48 kai Exp $
  *
  * specific defines for CCD's HFC 2BDS0 S+,SP chips
  *
@@ -193,5 +193,4 @@ struct hfcsx_extra {
 };
 
 extern void main_irq_hfcsx(struct BCState *bcs);
-extern void inithfcsx(struct IsdnCardState *cs);
 extern void releasehfcsx(struct IsdnCardState *cs);

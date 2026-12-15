@@ -28,7 +28,9 @@
 #include <linux/slab.h>
 #include <linux/avm_led.h>
 #include <linux/avm_profile.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
 #include <linux/kallsyms.h>
+#endif
 #include <asm/uaccess.h>
 #include "avm_sammel.h"
 #include "avm_led.h"
@@ -136,8 +138,12 @@ void avm_led_profile_action(int handle, unsigned int param1, unsigned int param2
                 case KERNEL_PERFOMANCE_TRACE_VM:
                 case KERNEL_PERFOMANCE_TRACE_KERNEL:
                     _addr = data[i].addr;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
                     __sprint_symbol(Symbols, _addr);
                     sprintf(Buffer + strlen(Buffer), "0x%08x %s", _addr, Symbols);
+#else
+                    sprintf(Buffer + strlen(Buffer), "0x%08x", _addr);
+#endif
                     break;
                 case KERNEL_PERFOMANCE_TRACE_RESERVED1:
                 case KERNEL_PERFOMANCE_TRACE_RESERVED2:

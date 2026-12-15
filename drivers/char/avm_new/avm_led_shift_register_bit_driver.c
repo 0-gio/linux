@@ -42,6 +42,7 @@ struct _asm_led_shift_register_bit_context {
 };
 
 unsigned int avm_led_shift_register_contence;
+unsigned int avm_led_shift_register_length = 8;
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -57,6 +58,9 @@ int avm_led_shift_register_bit_driver_init(unsigned int shift_register_bit, unsi
     context->reverse = 1;
     memcpy(context->name, name, sizeof(context->name));
     context->name[sizeof(context->name) - 1] = '\0';
+
+    if(pos > 7)
+        avm_led_shift_register_length = 16;
 
     avm_gpio_ctrl(CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER_MASTER_RESET, GPIO_PIN, GPIO_OUTPUT_PIN);
     avm_gpio_ctrl(CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER_SHIFT_CLOCK, GPIO_PIN, GPIO_OUTPUT_PIN);
@@ -148,7 +152,7 @@ void avm_led_shift_register_load(unsigned int mask, unsigned int values) {
     R->master_reset.bit = 0; /*--- reset ---*/
     R->master_reset.bit = 1; /*--- non reset ---*/
 
-    for(mask = avm_led_shift_register_contence, i = 8 ; i ; i-- ) {
+    for(mask = avm_led_shift_register_contence, i = avm_led_shift_register_length ; i ; i-- ) {
         R->shift_clock.bit = 0;
         R->shift_data.bit  = (mask & (1 << (i - 1))) ? 1 : 0;
         R->shift_clock.bit = 1;

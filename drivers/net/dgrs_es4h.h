@@ -6,7 +6,7 @@
 /*		board.  Everything that says "es4h" should really be	*/
 /*		"se4".  But we'll keep the old name for now.		*/
 /*									*/
-/*	$Id: dgrs_es4h.h,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $		*/
+/*	$Id: es4h.h,v 1.10 1996/08/22 17:16:53 rick Exp $		*/
 /*									*/
 /************************************************************************/
 

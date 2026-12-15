@@ -1,14 +1,13 @@
-/***********************************************************************
- *
+/*
  * Copyright 2001 MontaVista Software Inc.
  * Author: MontaVista Software, Inc.
- *              ahennessy@mvista.com       
+ *              ahennessy@mvista.com
  *
  * arch/mips/jmr3927/common/rtc_ds1742.c
  * Based on arch/mips/ddb5xxx/common/rtc_ds1386.c
  *     low-level RTC hookups for s for Dallas 1742 chip.
  *
- * Copyright (C) 2000-2001 Toshiba Corporation 
+ * Copyright (C) 2000-2001 Toshiba Corporation
  *
  *  This program is free software; you can redistribute  it and/or modify it
  *  under  the terms of  the GNU General  Public License as published by the
@@ -29,8 +28,6 @@
  *  You should have received a copy of the  GNU General Public License along
  *  with this program; if not, write  to the Free Software Foundation, Inc.,
  *  675 Mass Ave, Cambridge, MA 02139, USA.
- *
- ***********************************************************************
  */
 
 
@@ -40,6 +37,7 @@
  * pointers expected by the MIPS generic timer code.
  */
 
+#include <linux/bcd.h>
 #include <linux/types.h>
 #include <linux/time.h>
 #include <linux/rtc.h>
@@ -52,26 +50,7 @@
 
 #define	EPOCH		2000
 
-#undef BCD_TO_BIN
-#define BCD_TO_BIN(val) (((val)&15) + ((val)>>4)*10)
-
-#undef BIN_TO_BCD
-#define BIN_TO_BCD(val) ((((val)/10)<<4) + (val)%10)
-
-#define WRITE_RTC(val, addr) jmr3927_nvram_out(val, addr)
-#define READ_RTC(addr)       jmr3927_nvram_in(addr)
-
 static unsigned long rtc_base;
-
-void rtc_ds1742_wait( void )
-{
-  volatile u8 val;
-
-  val = READ_RTC(RTC_SECONDS) & RTC_SECONDS_MASK;
-  while (val == (READ_RTC(RTC_SECONDS) & RTC_SECONDS_MASK)) ;
-
-  return;
-}
 
 static unsigned long
 rtc_ds1742_get_time(void)
@@ -79,24 +58,23 @@ rtc_ds1742_get_time(void)
 	unsigned int year, month, day, hour, minute, second;
 	unsigned int century;
 
+	CMOS_WRITE(RTC_READ, RTC_CONTROL);
+	second = BCD2BIN(CMOS_READ(RTC_SECONDS) & RTC_SECONDS_MASK);
+	minute = BCD2BIN(CMOS_READ(RTC_MINUTES));
+	hour = BCD2BIN(CMOS_READ(RTC_HOURS));
+	day = BCD2BIN(CMOS_READ(RTC_DATE));
+	month = BCD2BIN(CMOS_READ(RTC_MONTH));
+	year = BCD2BIN(CMOS_READ(RTC_YEAR));
+	century = BCD2BIN(CMOS_READ(RTC_CENTURY) & RTC_CENTURY_MASK);
+	CMOS_WRITE(0, RTC_CONTROL);
 
-	WRITE_RTC(RTC_READ, RTC_CONTROL);
-	second = BCD_TO_BIN(READ_RTC(RTC_SECONDS) & RTC_SECONDS_MASK);
-	minute = BCD_TO_BIN(READ_RTC(RTC_MINUTES));
-	hour = BCD_TO_BIN(READ_RTC(RTC_HOURS));
-	day = BCD_TO_BIN(READ_RTC(RTC_DATE));
-	month = BCD_TO_BIN(READ_RTC(RTC_MONTH));
-	year = BCD_TO_BIN(READ_RTC(RTC_YEAR));
-	century = BCD_TO_BIN(READ_RTC(RTC_CENTURY) & RTC_CENTURY_MASK);
-	WRITE_RTC(0, RTC_CONTROL);
-
-	year += EPOCH;
+	year += century * 100;
 
 	return mktime(year, month, day, hour, minute, second);
 }
 extern void to_tm(unsigned long tim, struct rtc_time * tm);
 
-static int 
+static int
 rtc_ds1742_set_time(unsigned long t)
 {
 	struct rtc_time tm;
@@ -104,63 +82,63 @@ rtc_ds1742_set_time(unsigned long t)
 	u8 cmos_year, cmos_month, cmos_day, cmos_hour, cmos_minute, cmos_second;
 	int cmos_century;
 
-	WRITE_RTC(RTC_READ, RTC_CONTROL);
-	cmos_second = (u8)(READ_RTC(RTC_SECONDS) & RTC_SECONDS_MASK);
-	cmos_minute = (u8)READ_RTC(RTC_MINUTES);
-	cmos_hour = (u8)READ_RTC(RTC_HOURS);
-	cmos_day = (u8)READ_RTC(RTC_DATE);
-	cmos_month = (u8)READ_RTC(RTC_MONTH);
-	cmos_year = (u8)READ_RTC(RTC_YEAR);
-	cmos_century = READ_RTC(RTC_CENTURY) & RTC_CENTURY_MASK;
+	CMOS_WRITE(RTC_READ, RTC_CONTROL);
+	cmos_second = (u8)(CMOS_READ(RTC_SECONDS) & RTC_SECONDS_MASK);
+	cmos_minute = (u8)CMOS_READ(RTC_MINUTES);
+	cmos_hour = (u8)CMOS_READ(RTC_HOURS);
+	cmos_day = (u8)CMOS_READ(RTC_DATE);
+	cmos_month = (u8)CMOS_READ(RTC_MONTH);
+	cmos_year = (u8)CMOS_READ(RTC_YEAR);
+	cmos_century = CMOS_READ(RTC_CENTURY) & RTC_CENTURY_MASK;
 
-	WRITE_RTC(RTC_WRITE, RTC_CONTROL);
+	CMOS_WRITE(RTC_WRITE, RTC_CONTROL);
 
 	/* convert */
 	to_tm(t, &tm);
 
 	/* check each field one by one */
-	year = BIN_TO_BCD(tm.tm_year - EPOCH);
+	year = BIN2BCD(tm.tm_year - EPOCH);
 	if (year != cmos_year) {
-		WRITE_RTC(year,RTC_YEAR);
+		CMOS_WRITE(year,RTC_YEAR);
 	}
 
-	month = BIN_TO_BCD(tm.tm_mon);
+	month = BIN2BCD(tm.tm_mon);
 	if (month != (cmos_month & 0x1f)) {
-		WRITE_RTC((month & 0x1f) | (cmos_month & ~0x1f),RTC_MONTH);
+		CMOS_WRITE((month & 0x1f) | (cmos_month & ~0x1f),RTC_MONTH);
 	}
 
-	day = BIN_TO_BCD(tm.tm_mday);
+	day = BIN2BCD(tm.tm_mday);
 	if (day != cmos_day) {
-	
-		WRITE_RTC(day, RTC_DATE);
+
+		CMOS_WRITE(day, RTC_DATE);
 	}
 
 	if (cmos_hour & 0x40) {
 		/* 12 hour format */
 		hour = 0x40;
 		if (tm.tm_hour > 12) {
-			hour |= 0x20 | (BIN_TO_BCD(hour-12) & 0x1f);
+			hour |= 0x20 | (BIN2BCD(hour-12) & 0x1f);
 		} else {
-			hour |= BIN_TO_BCD(tm.tm_hour);
+			hour |= BIN2BCD(tm.tm_hour);
 		}
 	} else {
 		/* 24 hour format */
-		hour = BIN_TO_BCD(tm.tm_hour) & 0x3f;
+		hour = BIN2BCD(tm.tm_hour) & 0x3f;
 	}
-	if (hour != cmos_hour) WRITE_RTC(hour, RTC_HOURS);
+	if (hour != cmos_hour) CMOS_WRITE(hour, RTC_HOURS);
 
-	minute = BIN_TO_BCD(tm.tm_min);
+	minute = BIN2BCD(tm.tm_min);
 	if (minute !=  cmos_minute) {
-		WRITE_RTC(minute, RTC_MINUTES);
+		CMOS_WRITE(minute, RTC_MINUTES);
 	}
 
-	second = BIN_TO_BCD(tm.tm_sec);
+	second = BIN2BCD(tm.tm_sec);
 	if (second !=  cmos_second) {
-		WRITE_RTC(second & RTC_SECONDS_MASK,RTC_SECONDS);
+		CMOS_WRITE(second & RTC_SECONDS_MASK,RTC_SECONDS);
 	}
-	
+
 	/* RTC_CENTURY and RTC_CONTROL share same address... */
-	WRITE_RTC(cmos_century, RTC_CONTROL);
+	CMOS_WRITE(cmos_century, RTC_CONTROL);
 
 	return 0;
 }
@@ -179,9 +157,9 @@ rtc_ds1742_init(unsigned long base)
 	rtc_set_time = rtc_ds1742_set_time;
 
 	/* clear oscillator stop bit */
-	WRITE_RTC(RTC_READ, RTC_CONTROL);
-	cmos_second = (u8)(READ_RTC(RTC_SECONDS) & RTC_SECONDS_MASK);
-	WRITE_RTC(RTC_WRITE, RTC_CONTROL);
-	WRITE_RTC(cmos_second, RTC_SECONDS); /* clear msb */
-	WRITE_RTC(0, RTC_CONTROL);
+	CMOS_WRITE(RTC_READ, RTC_CONTROL);
+	cmos_second = (u8)(CMOS_READ(RTC_SECONDS) & RTC_SECONDS_MASK);
+	CMOS_WRITE(RTC_WRITE, RTC_CONTROL);
+	CMOS_WRITE(cmos_second, RTC_SECONDS); /* clear msb */
+	CMOS_WRITE(0, RTC_CONTROL);
 }

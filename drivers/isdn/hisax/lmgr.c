@@ -1,4 +1,4 @@
-/* $Id: lmgr.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
+/* $Id: lmgr.c,v 1.7.6.2 2001/09/23 22:24:50 kai Exp $
  *
  * Layermanagement module
  *
@@ -10,7 +10,6 @@
  *
  */
 
-#define __NO_VERSION__
 #include "hisax.h"
 
 static void

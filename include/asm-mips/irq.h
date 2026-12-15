@@ -4,45 +4,52 @@
  * for more details.
  *
  * Copyright (C) 1994 by Waldorf GMBH, written by Ralf Baechle
- * Copyright (C) 1995, 96, 97, 98, 99, 2000, 2001 by Ralf Baechle
+ * Copyright (C) 1995, 96, 97, 98, 99, 2000, 01, 02, 03 by Ralf Baechle
  */
 #ifndef _ASM_IRQ_H
 #define _ASM_IRQ_H
 
 #include <linux/config.h>
-
-#if CONFIG_MIPS_AVALANCHE_SOC
-#include <asm/avalanche/generic/avalanche_intc.h>
-#define NR_IRQS AVALANCHE_INT_END+1   /* Largest number of ints of all machines.  */
-#else
-
-#define NR_IRQS 128		/* Largest number of ints of all machines.  */
-#endif /* CONFIG_MIPS_AVALANCHE_SOC */
-
-#define TIMER_IRQ 0
+#include <linux/linkage.h>
+#include <irq.h>
 
 #ifdef CONFIG_I8259
-static inline int irq_cannonicalize(int irq)
+static inline int irq_canonicalize(int irq)
 {
 	return ((irq == 2) ? 9 : irq);
 }
 #else
-#define irq_cannonicalize(irq) (irq)	/* Sane hardware, sane code ... */
+#define irq_canonicalize(irq) (irq)	/* Sane hardware, sane code ... */
 #endif
+
+struct pt_regs;
+
+#ifdef CONFIG_PREEMPT
+
+extern asmlinkage unsigned int do_IRQ(unsigned int irq, struct pt_regs *regs);
+
+#else
+
+/*
+ * do_IRQ handles all normal device IRQ's (the special
+ * SMP cross-CPU interrupts have their own specific
+ * handlers).
+ *
+ * Ideally there should be away to get this into kernel/irq/handle.c to
+ * avoid the overhead of a call for just a tiny function ...
+ */
+#define do_IRQ(irq, regs)						\
+do {									\
+	irq_enter();							\
+	__do_IRQ((irq), (regs));					\
+	irq_exit();							\
+} while (0)
+
+#endif
+
+extern void arch_init_irq(void);
 
 struct irqaction;
-extern int i8259_setup_irq(int irq, struct irqaction * new);
-extern void disable_irq(unsigned int);
-
-#ifndef CONFIG_NEW_IRQ
-#define disable_irq_nosync	disable_irq
-#else
-extern void disable_irq_nosync(unsigned int);
-#endif
-
-extern void enable_irq(unsigned int);
-
-/* Machine specific interrupt initialization  */
-extern void (*irq_setup)(void);
+int handle_IRQ_event(unsigned int, struct pt_regs *, struct irqaction *);
 
 #endif /* _ASM_IRQ_H */

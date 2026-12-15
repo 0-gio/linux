@@ -1,1 +1,1 @@
-/home/mpommerenke/Image.3941/GPL/kernel_ohio-8mb_build/kernel/linux-2.4.17_mvl21/drivers/isdn/isdn_fon2/./Makefile.24
+./Makefile.26

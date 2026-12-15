@@ -17,9 +17,9 @@
  the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
 
  *
- * $Source: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/char/ftape/lowlevel/ftape-read.c,v $
- * $Revision: 1.1.1.1 $
- * $Date: 2003/06/23 22:18:26 $
+ * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/ftape-read.c,v $
+ * $Revision: 1.6 $
+ * $Date: 1997/10/21 14:39:22 $
  *
  *      This file contains the reading code
  *      for the QIC-117 floppy-tape driver for Linux.
@@ -29,7 +29,6 @@
 #include <linux/string.h>
 #include <linux/errno.h>
 #include <linux/mm.h>
-#include <asm/segment.h>
 
 #include <linux/ftape.h>
 #include <linux/qic117.h>
@@ -590,6 +589,8 @@ TRACE(ft_t_info, "the famous ??? bug: max_floppy_track off by one !");
 		(max_floppy_track != 254 || max_floppy_sector != 128))
 #endif
 	   ) {
+		char segperheadz = ftape_segments_per_head ? ' ' : '?';
+		char segpercylz  = ftape_segments_per_cylinder ? ' ' : '?';
 		TRACE(ft_t_err,"Tape parameters inconsistency, please report");
 		TRACE(ft_t_err, "reported = %d/%d/%d/%d/%d/%d",
 		      ft_format_code,
@@ -598,14 +599,20 @@ TRACE(ft_t_info, "the famous ??? bug: max_floppy_track off by one !");
 		      max_floppy_side,
 		      max_floppy_track,
 		      max_floppy_sector);
-		TRACE(ft_t_err, "required = %d/%d/%d/%d/%d/%d",
+		TRACE(ft_t_err, "required = %d/%d/%d/%d%c/%d%c/%d",
 		      ft_format_code,
 		      ft_segments_per_track,
 		      ft_tracks_per_tape,
+		      ftape_segments_per_head ?
 		      ((ft_segments_per_track * ft_tracks_per_tape -1) / 
-		       ftape_segments_per_head ),
+		       ftape_segments_per_head ) :
+			(ft_segments_per_track * ft_tracks_per_tape -1),
+			segperheadz,
+		      ftape_segments_per_cylinder ?
 		      (ftape_segments_per_head / 
-		       ftape_segments_per_cylinder - 1 ),
+		       ftape_segments_per_cylinder - 1 ) :
+			ftape_segments_per_head - 1,
+			segpercylz,
 		      (ftape_segments_per_cylinder * FT_SECTORS_PER_SEGMENT));
 		TRACE_EXIT -EIO;
 	}

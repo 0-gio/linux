@@ -3,7 +3,7 @@
 /*
  * Squashfs
  *
- * Copyright (c) 2002, 2003, 2004 Phillip Lougher <plougher@users.sourceforge.net>
+ * Copyright (c) 2002, 2003, 2004, 2005 Phillip Lougher <phillip@lougher.demon.co.uk>
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -22,6 +22,14 @@
  * squashfs_fs.h
  */
 
+#ifdef	CONFIG_SQUASHFS_VMALLOC
+#define SQUASHFS_ALLOC(a)		vmalloc(a)
+#define SQUASHFS_FREE(a)		vfree(a)
+#else
+#define SQUASHFS_ALLOC(a)		kmalloc(a, GFP_KERNEL)
+#define SQUASHFS_FREE(a)		kfree(a)
+#endif
+#define SQUASHFS_CACHED_FRAGMENTS	CONFIG_SQUASHFS_FRAGMENT_CACHE_SIZE	
 #define SQUASHFS_MAJOR			2
 #define SQUASHFS_MINOR			1
 #define SQUASHFS_MINOR_LZMA     76
@@ -34,12 +42,10 @@
 #define SQUASHFS_METADATA_LOG		13
 
 /* default size of data blocks */
-/*--- #define SQUASHFS_FILE_SIZE		65536 ---*/
-#define SQUASHFS_FILE_SIZE		CONFIG_SQUASHFS_MAX_BLOCK_SIZE 
+#define SQUASHFS_FILE_SIZE		65536
 #define SQUASHFS_FILE_LOG		16
 
-/*--- #define SQUASHFS_FILE_MAX_SIZE		65536 ---*/
-#define SQUASHFS_FILE_MAX_SIZE	CONFIG_SQUASHFS_MAX_BLOCK_SIZE 	
+#define SQUASHFS_FILE_MAX_SIZE		65536
 
 /* Max number of uids and gids */
 #define SQUASHFS_UIDS			256
@@ -119,7 +125,6 @@ typedef unsigned int			squashfs_fragment_index;
 #define SQUASHFS_FRAGMENT_INDEX_OFFSET(A)	(SQUASHFS_FRAGMENT_BYTES(A) % SQUASHFS_METADATA_SIZE)
 #define SQUASHFS_FRAGMENT_INDEXES(A)	((SQUASHFS_FRAGMENT_BYTES(A) + SQUASHFS_METADATA_SIZE - 1) / SQUASHFS_METADATA_SIZE)
 #define SQUASHFS_FRAGMENT_INDEX_BYTES(A)	(SQUASHFS_FRAGMENT_INDEXES(A) * sizeof(squashfs_fragment_index))
-#define SQUASHFS_CACHED_FRAGMENTS	3
 
 /* cached data constants for filesystem */
 #define SQUASHFS_CACHED_BLKS		8

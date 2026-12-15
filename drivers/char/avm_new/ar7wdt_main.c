@@ -1,3 +1,21 @@
+/*------------------------------------------------------------------------------------------*\
+ *   
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+\*------------------------------------------------------------------------------------------*/
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 #include <linux/config.h>
@@ -18,12 +36,6 @@
 #include <linux/unistd.h>
 #include <linux/devfs_fs_kernel.h>
 #include <linux/fs.h>
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#if !defined(CONFIG_NO_PRINTK)
-#define __printk     printk
-#endif /*--- #if !defined(CONFIG_NO_PRINTK) ---*/
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -480,6 +492,16 @@ int AR7WDT_reboot(int handle) {
                 __printk(KERN_EMERG "  hdl=%u, name=%s\n", i + 1, ar7wdt_data.appl[i].Name);
             }
         }
+#ifdef CONFIG_SCHEDSTATS
+        if (ar7wdt_no_reboot == 0) {
+            restore_printk();
+        }
+        show_sched_stats();
+#endif
+        show_state();
+#ifdef CONFIG_MIPS_OHIO && CONFIG_SCHEDSTATS
+        show_process_eip(ar7wdt_data.appl[handle].Name);
+#endif
         if(ar7wdt_no_reboot == 0) {
             panic("ar7wdt_hw_reboot: watchdog expired\n");
         }

@@ -3,314 +3,158 @@
  * License.  See the file "COPYING" in the main directory of this archive
  * for more details.
  *
- * Copyright (C) 1994 - 2000, 2001 by Ralf Baechle
+ * Copyright (C) 1994 - 2000, 2001, 2003 Ralf Baechle
  * Copyright (C) 1999, 2000 Silicon Graphics, Inc.
  * Copyright (C) 2001 MIPS Technologies, Inc.
  */
 #include <linux/config.h>
-#include <linux/init.h>
-#include <linux/sys.h>
 
-#include <asm/addrspace.h>
 #include <asm/asm.h>
-#include <asm/cacheops.h>
-#include <asm/current.h>
-#include <asm/errno.h>
-#include <asm/mipsregs.h>
-#include <asm/page.h>
-#include <asm/pgtable.h>
-#include <asm/stackframe.h>
-#include <asm/processor.h>
+#include <asm/asmmacro.h>
 #include <asm/regdef.h>
-#include <asm/fpregdef.h>
-#include <asm/unistd.h>
+#include <asm/mipsregs.h>
+#include <asm/stackframe.h>
 #include <asm/isadep.h>
+#include <asm/thread_info.h>
+#include <asm/war.h>
 
-/* This duplicates the definition from <linux/sched.h> */
-#define PT_TRACESYS	0x00000002		/* tracing system calls */
-
-
-		.text
-		.align 4
-		.set	push
-		.set	reorder
-EXPORT(ret_from_fork)
-		move	a0, v0			# prev
-		jal	schedule_tail
-		lw	t0, TASK_PTRACE($28)	# syscall tracing enabled?
-		andi	t0, PT_TRACESYS
-		bnez	t0, tracesys_exit
-		j	ret_from_sys_call
-
-tracesys_exit:	jal	syscall_trace
-		b	ret_from_sys_call
-
-EXPORT(ret_from_irq)
-EXPORT(ret_from_exception)
-		lw	t0, PT_STATUS(sp)	# returning to kernel mode?
-		andi	t0, t0, KU_USER
-		bnez	t0, ret_from_sys_call
-
-#if CONFIG_MIPS_AVALANCHE_SOC
-                jal     trigger_softirq
+#ifdef CONFIG_PREEMPT
+	.macro	preempt_stop reg=t0
+	.endm
+#else
+	.macro	preempt_stop reg=t0
+	local_irq_disable \reg
+	.endm
+#define resume_kernel	restore_all
 #endif
-		j	restore_all
 
-reschedule:	jal	schedule 
+	.text
+	.align	5
+FEXPORT(ret_from_exception)
+	preempt_stop
+FEXPORT(ret_from_irq)
+	LONG_L	t0, PT_STATUS(sp)		# returning to kernel mode?
+	andi	t0, t0, KU_USER
+	beqz	t0, resume_kernel
 
-EXPORT(ret_from_sys_call)
-		.type	ret_from_irq,@function
+/*--- FEXPORT(resume_userspace) ---*/
+resume_userspace:
+	local_irq_disable	t0	# make sure we dont miss an
+					# interrupt setting need_resched
+					# between sampling and return
+	LONG_L	a2, TI_FLAGS($28)	# current->work
+	andi	a2, _TIF_WORK_MASK	# (ignoring syscall_trace)
+	bnez	a2, work_pending
+	j	restore_all
 
-#if defined (CONFIG_MIPS_AVALANCHE_SOC)
-                jal     trigger_softirq
+#ifdef CONFIG_PREEMPT
+/*--- ENTRY(resume_kernel) ---*/
+resume_kernel:
+	lw	t0, TI_PRE_COUNT($28)
+	bnez	t0, restore_all
+need_resched:
+	LONG_L	t0, TI_FLAGS($28)
+	andi	t1, t0, _TIF_NEED_RESCHED
+	beqz	t1, restore_all
+	LONG_L	t0, PT_STATUS(sp)		# Interrupts off?
+	andi	t0, 1
+	beqz	t0, restore_all
+	li	t0, PREEMPT_ACTIVE
+	sw	t0, TI_PRE_COUNT($28)
+	local_irq_enable t0
+	jal	schedule
+	sw	zero, TI_PRE_COUNT($28)
+	local_irq_disable t0
+	b	need_resched
 #endif
-		mfc0	t0, CP0_STATUS	# need_resched and signals atomic test
-		ori	t0, t0, 1
-		xori	t0, t0, 1
-		mtc0	t0, CP0_STATUS
-		nop; nop; nop
 
-		lw	v0, TASK_NEED_RESCHED($28)
-		lw	v1, TASK_SIGPENDING($28)
-		bnez	v0, reschedule
-		bnez	v1, signal_return
-		FEXPORT(restore_all)
-restore_all:	.set	noat
-		RESTORE_ALL_AND_RET
-		.set	at
+FEXPORT(ret_from_fork)
+	jal	schedule_tail		# a0 = task_t *prev
 
-/* Put this behind restore_all for the sake of the branch prediction.  */
-signal_return:
-		.type	signal_return, @function
+FEXPORT(syscall_exit)
+	local_irq_disable		# make sure need_resched and
+					# signals dont change between
+					# sampling and return
+	LONG_L	a2, TI_FLAGS($28)	# current->work
+	li	t0, _TIF_ALLWORK_MASK
+	and	t0, a2, t0
+	bnez	t0, syscall_exit_work
 
-		mfc0	t0, CP0_STATUS
-		ori	t0, t0, 1
-		mtc0	t0, CP0_STATUS
+/*--- FEXPORT(restore_all)			# restore full frame ---*/
+restore_all:
+	.set	noat
+	RESTORE_TEMP
+	RESTORE_AT
+	RESTORE_STATIC
+FEXPORT(restore_partial)		# restore partial frame
+	RESTORE_SOME
+	RESTORE_SP_AND_RET
+	.set	at
 
-		move	a0, zero
-		move	a1, sp
-		jal	do_signal
-		b	restore_all
+/*--- FEXPORT(work_pending) ---*/
+work_pending:
+	andi	t0, a2, _TIF_NEED_RESCHED
+	beqz	t0, work_notifysig
+work_resched:
+	jal	schedule
+
+	local_irq_disable t0		# make sure need_resched and
+					# signals dont change between
+					# sampling and return
+	LONG_L	a2, TI_FLAGS($28)
+	andi	t0, a2, _TIF_WORK_MASK	# is there any work to be done
+					# other than syscall tracing?
+	beqz	t0, restore_all
+	andi	t0, a2, _TIF_NEED_RESCHED
+	bnez	t0, work_resched
+
+work_notifysig:				# deal with pending signals and
+					# notify-resume requests
+	move	a0, sp
+	li	a1, 0
+	jal	do_notify_resume	# a2 already loaded
+	j	restore_all
+
+FEXPORT(syscall_exit_work_partial)
+	SAVE_STATIC
+/*--- FEXPORT(syscall_exit_work) ---*/
+syscall_exit_work:
+	LONG_L	t0, TI_FLAGS($28)
+	li	t1, _TIF_SYSCALL_TRACE | _TIF_SYSCALL_AUDIT
+	and	t0, t1
+	beqz	t0, work_pending	# trace bit is set
+	local_irq_enable		# could let do_syscall_trace()
+					# call schedule() instead
+	move	a0, sp
+	li	a1, 1
+	jal	do_syscall_trace
+	b	resume_userspace
 
 /*
  * Common spurious interrupt handler.
  */
-		.text
-		.align  5
+	.text
+	.align  5
 LEAF(spurious_interrupt)
-		/*
-		 * Someone tried to fool us by sending an interrupt but we
-		 * couldn't find a cause for it.
-		 */
-		lui     t1,%hi(irq_err_count)
-		.set	reorder
-		lw      t0,%lo(irq_err_count)(t1)
-		.set	noreorder
-		addiu   t0,1
-		sw      t0,%lo(irq_err_count)(t1)
-		j	ret_from_irq
-		END(spurious_interrupt)
-
-		__INIT
-
-		.set	reorder
-
-		NESTED(except_vec1_generic, 0, sp)
-		PANIC("Exception vector 1 called")
-		END(except_vec1_generic)
-
-		/*
-		 * General exception vector.  Used for all CPUs except R4000
-		 * and R4400 SC and MC versions.
-		 */
-		NESTED(except_vec3_generic, 0, sp)
-
-#if defined(CONFIG_CPU_R5432)
-		/* [jsun] work around a nasty bug in R5432 */
-		mfc0	k0, CP0_INDEX
-#endif
-		mfc0	k1, CP0_CAUSE
-		la	k0, exception_handlers
-		andi	k1, k1, 0x7c
-		addu	k0, k0, k1
-		lw	k0, (k0)
-		jr	k0
-		END(except_vec3_generic)
-		.set	at
-
-		/* General exception vector R4000 version. */
-		NESTED(except_vec3_r4000, 0, sp)
-		.set	push
-		.set    mips3
-		.set	noat
-		mfc0	k1, CP0_CAUSE
-		li	k0, 31<<2
-		andi	k1, k1, 0x7c
-		.set	noreorder
-		beq	k1, k0, handle_vced
-		 li	k0, 14<<2
-		beq	k1, k0, handle_vcei
-		 la	k0, exception_handlers
-		.set	reorder
-		addu	k0, k0, k1
-		lw	k0, (k0)
-		jr	k0
-
-		/*
-		 * Big shit, we now may have two dirty primary cache lines for
-		 * the same physical address.  We can savely invalidate the
-		 * line pointed to by c0_badvaddr because after return from
-		 * this exception handler the load / store will be re-executed.
-		 */
-handle_vced:
-		mfc0	k0, CP0_BADVADDR
-		li	k1, -4
-		and	k0, k1
-		mtc0	zero, CP0_TAGLO
-		cache	Index_Store_Tag_D,(k0)
-		cache	Hit_Writeback_Inv_SD,(k0)
-#ifdef CONFIG_PROC_FS
-		lui	k0, %hi(vced_count)
-		lw	k1, %lo(vced_count)(k0)
-		addiu	k1, 1
-		sw	k1, %lo(vced_count)(k0)
-#endif
-		eret
-
-handle_vcei:
-		mfc0	k0, CP0_BADVADDR
-		cache	Hit_Writeback_Inv_SD, (k0)	# also cleans pi
-#ifdef CONFIG_PROC_FS
-		lui	k0, %hi(vcei_count)
-		lw	k1, %lo(vcei_count)(k0)
-		addiu	k1, 1
-		sw	k1, %lo(vcei_count)(k0)
-#endif
-		eret
-		.set    pop
-		END(except_vec3_r4000)
-
-		__FINIT
-
-/*
- * Build a default exception handler for the exceptions that don't need
- * special handlers.  If you didn't know yet - I *like* playing games with
- * the C preprocessor ...
- */
-#define __BUILD_clear_none(exception)
-#define __BUILD_clear_sti(exception)                                    \
-		STI
-#define __BUILD_clear_cli(exception)                                    \
-		CLI
-#define __BUILD_clear_fpe(exception)                                    \
-		cfc1	a1,fcr31;                                       \
-		li	a2,~(0x3f<<12);                                 \
-		and	a2,a1;                                          \
-		ctc1	a2,fcr31;                                       \
-		STI
-#define __BUILD_clear_ade(exception)                                    \
-		.set	reorder;					\
-		MFC0	t0,CP0_BADVADDR;                                \
-		.set	noreorder;					\
-		REG_S	t0,PT_BVADDR(sp);                               \
-		KMODE
-#define __BUILD_silent(exception)
-
-#define fmt "Got %s at %08lx.\n"
-
-#define __BUILD_verbose(exception)                                      \
-		la	a1,8f;                                          \
-		TEXT	(#exception);                                   \
-		REG_L	a2,PT_EPC(sp);                                  \
-		PRINT(fmt)
-#define __BUILD_count(exception)                                        \
-		.set	reorder;                                        \
-		lw	t0,exception_count_##exception;                 \
-		.set	noreorder;                                      \
-		addiu	t0, 1;                                          \
-		sw	t0,exception_count_##exception;                 \
-		.data;                                                  \
-EXPORT(exception_count_##exception);                                    \
-		.word	0;                                              \
-		.previous;
-#define BUILD_HANDLER(exception,handler,clear,verbose)                  \
-		.align	5;                                              \
-		NESTED(handle_##exception, PT_SIZE, sp);                \
-		.set	noat;                                           \
-		SAVE_ALL;                                               \
-		FEXPORT(handle_##exception##_int);			\
-		__BUILD_clear_##clear(exception);                       \
-		.set	at;                                             \
-		__BUILD_##verbose(exception);                           \
-		jal	do_##handler;                                   \
-		 move	a0, sp;                                         \
-		j	ret_from_exception;                             \
-		 nop;                                                   \
-		END(handle_##exception)
-
-		BUILD_HANDLER(adel,ade,ade,silent)		/* #4  */
-		BUILD_HANDLER(ades,ade,ade,silent)		/* #5  */
-		BUILD_HANDLER(ibe,ibe,cli,silent)		/* #6  */
-		BUILD_HANDLER(dbe,dbe,cli,silent)		/* #7  */
-		BUILD_HANDLER(bp,bp,sti,silent)			/* #9  */
-#ifdef CONFIG_CPU_LX45XXX
-		BUILD_HANDLER(ri,lxRi,cli,silent)		/* #10 */
+	/*
+	 * Someone tried to fool us by sending an interrupt but we
+	 * couldn't find a cause for it.
+	 */
+#ifdef CONFIG_SMP
+	lui     t1, %hi(irq_err_count)
+1:	ll      t0, %lo(irq_err_count)(t1)
+	addiu   t0, 1
+	sc      t0, %lo(irq_err_count)(t1)
+#if R10000_LLSC_WAR
+	beqzl	t0, 1b
 #else
-		BUILD_HANDLER(ri,ri,sti,silent)			/* #10 */
-#endif /* CONFIG_MIPS_LXPB20K */	
-		BUILD_HANDLER(cpu,cpu,sti,silent)		/* #11 */
-		BUILD_HANDLER(ov,ov,sti,silent)			/* #12 */
-		BUILD_HANDLER(tr,tr,sti,silent)			/* #13 */
-		BUILD_HANDLER(fpe,fpe,fpe,silent)		/* #15 */
-		BUILD_HANDLER(watch,watch,sti,silent)		/* #23 */
-		BUILD_HANDLER(mcheck,mcheck,cli,silent)		/* #24 */
-		BUILD_HANDLER(reserved,reserved,sti,silent)	/* others */
-
-		.set	pop
-
-/*
- * Table of syscalls
- */
-		.data
-		.align	PTRLOG
-EXPORT(sys_call_table)
-#define SYS(call, narg) PTR call
-
-		/* Reserved space for all SVR4 syscalls. */
-		.space	(1000)*PTRSIZE
-
-#ifdef CONFIG_BINFMT_IRIX
-		/* 32bit IRIX5 system calls. */
-#include "irix5sys.h"
-#else
-		.space	(1000)*PTRSIZE		/* No IRIX syscalls */
+	beqz	t0, 1b
 #endif
-
-		/* Reserved space for all the BSD43 and POSIX syscalls. */
-		.space	(2000)*PTRSIZE
-
-		/* Linux flavoured syscalls. */
-#include "syscalls.h"
-
-/*
- * Number of arguments of each syscall
- */
-EXPORT(sys_narg_table)
-#undef SYS
-#define SYS(call, narg) .byte narg
-
-		/* Reserved space for all SVR4 flavoured syscalls. */
-		.space	(1000)
-
-#ifdef CONFIG_BINFMT_IRIX
-		/* 32bit IRIX5 system calls. */
-#include "irix5sys.h"
 #else
-		.space	(1000)			/* No IRIX syscalls */
+	lui     t1, %hi(irq_err_count)
+	lw      t0, %lo(irq_err_count)(t1)
+	addiu   t0, 1
+	sw      t0, %lo(irq_err_count)(t1)
 #endif
-
-		/* Reserved space for all the BSD43 and POSIX syscalls. */
-		.space	(2000)
-
-		/* Linux flavoured syscalls. */
-#include "syscalls.h"
+	j	ret_from_irq
+	END(spurious_interrupt)

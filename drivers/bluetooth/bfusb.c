@@ -32,18 +32,24 @@
 #include <linux/errno.h>
 #include <linux/skbuff.h>
 
+#include <linux/device.h>
 #include <linux/firmware.h>
+
 #include <linux/usb.h>
 
 #include <net/bluetooth/bluetooth.h>
 #include <net/bluetooth/hci_core.h>
 
-#ifndef CONFIG_BLUEZ_HCIBFUSB_DEBUG
+#ifndef CONFIG_BT_HCIBFUSB_DEBUG
 #undef  BT_DBG
 #define BT_DBG(D...)
 #endif
 
 #define VERSION "1.1"
+
+static int ignore = 0;
+
+static struct usb_driver bfusb_driver;
 
 static struct usb_device_id bfusb_table[] = {
 	/* AVM BlueFRITZ! USB */
@@ -57,16 +63,16 @@ MODULE_DEVICE_TABLE(usb, bfusb_table);
 
 #define BFUSB_MAX_BLOCK_SIZE	256
 
-#define BFUSB_BLOCK_TIMEOUT	(HZ * 3)
+#define BFUSB_BLOCK_TIMEOUT	3000
 
 #define BFUSB_TX_PROCESS	1
 #define BFUSB_TX_WAKEUP		2
 
-#define BFUSB_MAX_BULK_TX	1
-#define BFUSB_MAX_BULK_RX	1
+#define BFUSB_MAX_BULK_TX	2
+#define BFUSB_MAX_BULK_RX	2
 
 struct bfusb {
-	struct hci_dev		hdev;
+	struct hci_dev		*hdev;
 
 	unsigned long		state;
 
@@ -91,8 +97,8 @@ struct bfusb_scb {
 	struct urb *urb;
 };
 
-static void bfusb_tx_complete(struct urb *urb);
-static void bfusb_rx_complete(struct urb *urb);
+static void bfusb_tx_complete(struct urb *urb, struct pt_regs *regs);
+static void bfusb_rx_complete(struct urb *urb, struct pt_regs *regs);
 
 static struct urb *bfusb_get_completed(struct bfusb *bfusb)
 {
@@ -110,7 +116,7 @@ static struct urb *bfusb_get_completed(struct bfusb *bfusb)
 	return urb;
 }
 
-static inline void bfusb_unlink_urbs(struct bfusb *bfusb)
+static void bfusb_unlink_urbs(struct bfusb *bfusb)
 {
 	struct sk_buff *skb;
 	struct urb *urb;
@@ -119,7 +125,7 @@ static inline void bfusb_unlink_urbs(struct bfusb *bfusb)
 
 	while ((skb = skb_dequeue(&bfusb->pending_q))) {
 		urb = ((struct bfusb_scb *) skb->cb)->urb;
-		usb_unlink_urb(urb);
+		usb_kill_urb(urb);
 		skb_queue_tail(&bfusb->completed_q, skb);
 	}
 
@@ -136,24 +142,22 @@ static int bfusb_send_bulk(struct bfusb *bfusb, struct sk_buff *skb)
 
 	BT_DBG("bfusb %p skb %p len %d", bfusb, skb, skb->len);
 
-	if (!urb && !(urb = usb_alloc_urb(0)))
+	if (!urb && !(urb = usb_alloc_urb(0, GFP_ATOMIC)))
 		return -ENOMEM;
 
 	pipe = usb_sndbulkpipe(bfusb->udev, bfusb->bulk_out_ep);
 
-	FILL_BULK_URB(urb, bfusb->udev, pipe, skb->data, skb->len,
+	usb_fill_bulk_urb(urb, bfusb->udev, pipe, skb->data, skb->len,
 			bfusb_tx_complete, skb);
-
-	urb->transfer_flags = USB_QUEUE_BULK;
 
 	scb->urb = urb;
 
 	skb_queue_tail(&bfusb->pending_q, skb);
 
-	err = usb_submit_urb(urb);
+	err = usb_submit_urb(urb, GFP_ATOMIC);
 	if (err) {
 		BT_ERR("%s bulk tx submit failed urb %p err %d", 
-					bfusb->hdev.name, urb, err);
+					bfusb->hdev->name, urb, err);
 		skb_unlink(skb);
 		usb_free_urb(urb);
 	} else
@@ -189,7 +193,7 @@ static void bfusb_tx_wakeup(struct bfusb *bfusb)
 	clear_bit(BFUSB_TX_PROCESS, &bfusb->state);
 }
 
-static void bfusb_tx_complete(struct urb *urb)
+static void bfusb_tx_complete(struct urb *urb, struct pt_regs *regs)
 {
 	struct sk_buff *skb = (struct sk_buff *) urb->context;
 	struct bfusb *bfusb = (struct bfusb *) skb->dev;
@@ -198,13 +202,13 @@ static void bfusb_tx_complete(struct urb *urb)
 
 	atomic_dec(&bfusb->pending_tx);
 
-	if (!test_bit(HCI_RUNNING, &bfusb->hdev.flags))
+	if (!test_bit(HCI_RUNNING, &bfusb->hdev->flags))
 		return;
 
 	if (!urb->status)
-		bfusb->hdev.stat.byte_tx += skb->len;
+		bfusb->hdev->stat.byte_tx += skb->len;
 	else
-		bfusb->hdev.stat.err_tx++;
+		bfusb->hdev->stat.err_tx++;
 
 	read_lock(&bfusb->lock);
 
@@ -225,10 +229,10 @@ static int bfusb_rx_submit(struct bfusb *bfusb, struct urb *urb)
 
 	BT_DBG("bfusb %p urb %p", bfusb, urb);
 
-	if (!urb && !(urb = usb_alloc_urb(0)))
+	if (!urb && !(urb = usb_alloc_urb(0, GFP_ATOMIC)))
 		return -ENOMEM;
 
-	if (!(skb = bluez_skb_alloc(size, GFP_ATOMIC))) {
+	if (!(skb = bt_skb_alloc(size, GFP_ATOMIC))) {
 		usb_free_urb(urb);
 		return -ENOMEM;
 	}
@@ -240,17 +244,15 @@ static int bfusb_rx_submit(struct bfusb *bfusb, struct urb *urb)
 
 	pipe = usb_rcvbulkpipe(bfusb->udev, bfusb->bulk_in_ep);
 
-	FILL_BULK_URB(urb, bfusb->udev, pipe, skb->data, size,
+	usb_fill_bulk_urb(urb, bfusb->udev, pipe, skb->data, size,
 			bfusb_rx_complete, skb);
-
-	urb->transfer_flags = USB_QUEUE_BULK;
 
 	skb_queue_tail(&bfusb->pending_q, skb);
 
-	err = usb_submit_urb(urb);
+	err = usb_submit_urb(urb, GFP_ATOMIC);
 	if (err) {
 		BT_ERR("%s bulk rx submit failed urb %p err %d",
-					bfusb->hdev.name, urb, err);
+					bfusb->hdev->name, urb, err);
 		skb_unlink(skb);
 		kfree_skb(skb);
 		usb_free_urb(urb);
@@ -264,7 +266,7 @@ static inline int bfusb_recv_block(struct bfusb *bfusb, int hdr, unsigned char *
 	BT_DBG("bfusb %p hdr 0x%02x data %p len %d", bfusb, hdr, data, len);
 
 	if (hdr & 0x10) {
-		BT_ERR("%s error in block", bfusb->hdev.name);
+		BT_ERR("%s error in block", bfusb->hdev->name);
 		if (bfusb->reassembly)
 			kfree_skb(bfusb->reassembly);
 		bfusb->reassembly = NULL;
@@ -277,13 +279,13 @@ static inline int bfusb_recv_block(struct bfusb *bfusb, int hdr, unsigned char *
 		int pkt_len = 0;
 
 		if (bfusb->reassembly) {
-			BT_ERR("%s unexpected start block", bfusb->hdev.name);
+			BT_ERR("%s unexpected start block", bfusb->hdev->name);
 			kfree_skb(bfusb->reassembly);
 			bfusb->reassembly = NULL;
 		}
 
 		if (len < 1) {
-			BT_ERR("%s no packet type found", bfusb->hdev.name);
+			BT_ERR("%s no packet type found", bfusb->hdev->name);
 			return -EPROTO;
 		}
 
@@ -292,48 +294,48 @@ static inline int bfusb_recv_block(struct bfusb *bfusb, int hdr, unsigned char *
 		switch (pkt_type) {
 		case HCI_EVENT_PKT:
 			if (len >= HCI_EVENT_HDR_SIZE) {
-				hci_event_hdr *hdr = (hci_event_hdr *) data;
+				struct hci_event_hdr *hdr = (struct hci_event_hdr *) data;
 				pkt_len = HCI_EVENT_HDR_SIZE + hdr->plen;
 			} else {
-				BT_ERR("%s event block is too short", bfusb->hdev.name);
+				BT_ERR("%s event block is too short", bfusb->hdev->name);
 				return -EILSEQ;
 			}
 			break;
 
 		case HCI_ACLDATA_PKT:
 			if (len >= HCI_ACL_HDR_SIZE) {
-				hci_acl_hdr *hdr = (hci_acl_hdr *) data;
+				struct hci_acl_hdr *hdr = (struct hci_acl_hdr *) data;
 				pkt_len = HCI_ACL_HDR_SIZE + __le16_to_cpu(hdr->dlen);
 			} else {
-				BT_ERR("%s data block is too short", bfusb->hdev.name);
+				BT_ERR("%s data block is too short", bfusb->hdev->name);
 				return -EILSEQ;
 			}
 			break;
 
 		case HCI_SCODATA_PKT:
 			if (len >= HCI_SCO_HDR_SIZE) {
-				hci_sco_hdr *hdr = (hci_sco_hdr *) data;
+				struct hci_sco_hdr *hdr = (struct hci_sco_hdr *) data;
 				pkt_len = HCI_SCO_HDR_SIZE + hdr->dlen;
 			} else {
-				BT_ERR("%s audio block is too short", bfusb->hdev.name);
+				BT_ERR("%s audio block is too short", bfusb->hdev->name);
 				return -EILSEQ;
 			}
 			break;
 		}
 
-		skb = bluez_skb_alloc(pkt_len, GFP_ATOMIC);
+		skb = bt_skb_alloc(pkt_len, GFP_ATOMIC);
 		if (!skb) {
-			BT_ERR("%s no memory for the packet", bfusb->hdev.name);
+			BT_ERR("%s no memory for the packet", bfusb->hdev->name);
 			return -ENOMEM;
 		}
 
-		skb->dev = (void *) &bfusb->hdev;
+		skb->dev = (void *) bfusb->hdev;
 		skb->pkt_type = pkt_type;
 
 		bfusb->reassembly = skb;
 	} else {
 		if (!bfusb->reassembly) {
-			BT_ERR("%s unexpected continuation block", bfusb->hdev.name);
+			BT_ERR("%s unexpected continuation block", bfusb->hdev->name);
 			return -EIO;
 		}
 	}
@@ -349,7 +351,7 @@ static inline int bfusb_recv_block(struct bfusb *bfusb, int hdr, unsigned char *
 	return 0;
 }
 
-static void bfusb_rx_complete(struct urb *urb)
+static void bfusb_rx_complete(struct urb *urb, struct pt_regs *regs)
 {
 	struct sk_buff *skb = (struct sk_buff *) urb->context;
 	struct bfusb *bfusb = (struct bfusb *) skb->dev;
@@ -361,13 +363,13 @@ static void bfusb_rx_complete(struct urb *urb)
 
 	read_lock(&bfusb->lock);
 
-	if (!test_bit(HCI_RUNNING, &bfusb->hdev.flags))
+	if (!test_bit(HCI_RUNNING, &bfusb->hdev->flags))
 		goto unlock;
 
 	if (urb->status || !count)
 		goto resubmit;
 
-	bfusb->hdev.stat.byte_rx += count;
+	bfusb->hdev->stat.byte_rx += count;
 
 	skb_put(skb, count);
 
@@ -386,7 +388,7 @@ static void bfusb_rx_complete(struct urb *urb)
 
 		if (count < len) {
 			BT_ERR("%s block extends over URB buffer ranges",
-					bfusb->hdev.name);
+					bfusb->hdev->name);
 		}
 
 		if ((hdr & 0xe1) == 0xc1)
@@ -408,10 +410,10 @@ static void bfusb_rx_complete(struct urb *urb)
 resubmit:
 	urb->dev = bfusb->udev;
 
-	err = usb_submit_urb(urb);
+	err = usb_submit_urb(urb, GFP_ATOMIC);
 	if (err) {
 		BT_ERR("%s bulk resubmit failed urb %p err %d",
-					bfusb->hdev.name, urb, err);
+					bfusb->hdev->name, urb, err);
 	}
 
 unlock:
@@ -430,8 +432,6 @@ static int bfusb_open(struct hci_dev *hdev)
 	if (test_and_set_bit(HCI_RUNNING, &hdev->flags))
 		return 0;
 
-	MOD_INC_USE_COUNT;
-
 	write_lock_irqsave(&bfusb->lock, flags);
 
 	err = bfusb_rx_submit(bfusb, NULL);
@@ -440,7 +440,6 @@ static int bfusb_open(struct hci_dev *hdev)
 			bfusb_rx_submit(bfusb, NULL);
 	} else {
 		clear_bit(HCI_RUNNING, &hdev->flags);
-		MOD_DEC_USE_COUNT;
 	}
 
 	write_unlock_irqrestore(&bfusb->lock, flags);
@@ -470,13 +469,10 @@ static int bfusb_close(struct hci_dev *hdev)
 		return 0;
 
 	write_lock_irqsave(&bfusb->lock, flags);
+	write_unlock_irqrestore(&bfusb->lock, flags);
 
 	bfusb_unlink_urbs(bfusb);
 	bfusb_flush(hdev);
-
-	write_unlock_irqrestore(&bfusb->lock, flags);
-
-	MOD_DEC_USE_COUNT;
 
 	return 0;
 }
@@ -519,7 +515,7 @@ static int bfusb_send_frame(struct sk_buff *skb)
 	count = skb->len;
 
 	/* Max HCI frame size seems to be 1511 + 1 */
-	if (!(nskb = bluez_skb_alloc(count + 32, GFP_ATOMIC))) {
+	if (!(nskb = bt_skb_alloc(count + 32, GFP_ATOMIC))) {
 		BT_ERR("Can't allocate memory for new packet");
 		return -ENOMEM;
 	}
@@ -579,14 +575,19 @@ static int bfusb_load_firmware(struct bfusb *bfusb, unsigned char *firmware, int
 	unsigned char *buf;
 	int err, pipe, len, size, sent = 0;
 
-	BT_DBG("bfusb %p udev %p firmware %p count %d", bfusb, bfusb->udev, firmware, count);
+	BT_DBG("bfusb %p udev %p", bfusb, bfusb->udev);
 
 	BT_INFO("BlueFRITZ! USB loading firmware");
 
-	if (usb_set_configuration(bfusb->udev, 1) < 0) {
+	pipe = usb_sndctrlpipe(bfusb->udev, 0);
+
+	if (usb_control_msg(bfusb->udev, pipe, USB_REQ_SET_CONFIGURATION,
+				0, 1, 0, NULL, 0, USB_CTRL_SET_TIMEOUT) < 0) {
 		BT_ERR("Can't change to loading configuration");
 		return -EBUSY;
 	}
+
+	bfusb->udev->toggle[0] = bfusb->udev->toggle[1] = 0;
 
 	buf = kmalloc(BFUSB_MAX_BLOCK_SIZE + 3, GFP_ATOMIC);
 	if (!buf) {
@@ -619,10 +620,15 @@ static int bfusb_load_firmware(struct bfusb *bfusb, unsigned char *firmware, int
 		goto error;
 	}
 
-	if ((err = usb_set_configuration(bfusb->udev, 2)) < 0) {
+	pipe = usb_sndctrlpipe(bfusb->udev, 0);
+
+        if ((err = usb_control_msg(bfusb->udev, pipe, USB_REQ_SET_CONFIGURATION,
+				0, 2, 0, NULL, 0, USB_CTRL_SET_TIMEOUT)) < 0) {
 		BT_ERR("Can't change to running configuration");
 		goto error;
 	}
+
+	bfusb->udev->toggle[0] = bfusb->udev->toggle[1] = 0;
 
 	BT_INFO("BlueFRITZ! USB device ready");
 
@@ -635,33 +641,31 @@ error:
 	pipe = usb_sndctrlpipe(bfusb->udev, 0);
 
 	usb_control_msg(bfusb->udev, pipe, USB_REQ_SET_CONFIGURATION,
-				0, 0, 0, NULL, 0, BFUSB_BLOCK_TIMEOUT);
+				0, 0, 0, NULL, 0, USB_CTRL_SET_TIMEOUT);
 
 	return err;
 }
 
-static void *bfusb_probe(struct usb_device *udev, unsigned int ifnum, const struct usb_device_id *id)
+static int bfusb_probe(struct usb_interface *intf, const struct usb_device_id *id)
 {
 	const struct firmware *firmware;
-	char device[16];
-	struct usb_interface *iface;
-	struct usb_interface_descriptor *iface_desc;
-	struct usb_endpoint_descriptor *bulk_out_ep;
-	struct usb_endpoint_descriptor *bulk_in_ep;
+	struct usb_device *udev = interface_to_usbdev(intf);
+	struct usb_host_endpoint *bulk_out_ep;
+	struct usb_host_endpoint *bulk_in_ep;
 	struct hci_dev *hdev;
 	struct bfusb *bfusb;
 
-	BT_DBG("udev %p ifnum %d id %p", udev, ifnum, id);
+	BT_DBG("intf %p id %p", intf, id);
+
+	if (ignore)
+		return -ENODEV;
 
 	/* Check number of endpoints */
-	iface = &udev->actconfig->interface[0];
-	iface_desc = &iface->altsetting[0];
+	if (intf->cur_altsetting->desc.bNumEndpoints < 2)
+		return -EIO;
 
-	if (iface_desc->bNumEndpoints < 2)
-		return NULL;
-
-	bulk_out_ep = &iface_desc->endpoint[0];
-	bulk_in_ep  = &iface_desc->endpoint[1];
+	bulk_out_ep = &intf->cur_altsetting->endpoint[0];
+	bulk_in_ep  = &intf->cur_altsetting->endpoint[1];
 
 	if (!bulk_out_ep || !bulk_in_ep) {
 		BT_ERR("Bulk endpoints not found");
@@ -677,11 +681,11 @@ static void *bfusb_probe(struct usb_device *udev, unsigned int ifnum, const stru
 	memset(bfusb, 0, sizeof(struct bfusb));
 
 	bfusb->udev = udev;
-	bfusb->bulk_in_ep    = bulk_in_ep->bEndpointAddress;
-	bfusb->bulk_out_ep   = bulk_out_ep->bEndpointAddress;
-	bfusb->bulk_pkt_size = bulk_out_ep->wMaxPacketSize;
+	bfusb->bulk_in_ep    = bulk_in_ep->desc.bEndpointAddress;
+	bfusb->bulk_out_ep   = bulk_out_ep->desc.bEndpointAddress;
+	bfusb->bulk_pkt_size = le16_to_cpu(bulk_out_ep->desc.wMaxPacketSize);
 
-	bfusb->lock = RW_LOCK_UNLOCKED;
+	rwlock_init(&bfusb->lock);
 
 	bfusb->reassembly = NULL;
 
@@ -689,12 +693,12 @@ static void *bfusb_probe(struct usb_device *udev, unsigned int ifnum, const stru
 	skb_queue_head_init(&bfusb->pending_q);
 	skb_queue_head_init(&bfusb->completed_q);
 
-	snprintf(device, sizeof(device), "bfusb%3.3d%3.3d", udev->bus->busnum, udev->devnum);
-
-	if (request_firmware(&firmware, "bfubase.frm", device) < 0) {
+	if (request_firmware(&firmware, "bfubase.frm", &udev->dev) < 0) {
 		BT_ERR("Firmware request failed");
 		goto error;
 	}
+
+	BT_DBG("firmware data %p size %d", firmware->data, firmware->size);
 
 	if (bfusb_load_firmware(bfusb, firmware->data, firmware->size) < 0) {
 		BT_ERR("Firmware loading failed");
@@ -704,10 +708,17 @@ static void *bfusb_probe(struct usb_device *udev, unsigned int ifnum, const stru
 	release_firmware(firmware);
 
 	/* Initialize and register HCI device */
-	hdev = &bfusb->hdev;
+	hdev = hci_alloc_dev();
+	if (!hdev) {
+		BT_ERR("Can't allocate HCI device");
+		goto error;
+	}
+
+	bfusb->hdev = hdev;
 
 	hdev->type = HCI_USB;
 	hdev->driver_data = bfusb;
+	SET_HCIDEV_DEV(hdev, &intf->dev);
 
 	hdev->open     = bfusb_open;
 	hdev->close    = bfusb_close;
@@ -716,12 +727,17 @@ static void *bfusb_probe(struct usb_device *udev, unsigned int ifnum, const stru
 	hdev->destruct = bfusb_destruct;
 	hdev->ioctl    = bfusb_ioctl;
 
+	hdev->owner = THIS_MODULE;
+
 	if (hci_register_dev(hdev) < 0) {
 		BT_ERR("Can't register HCI device");
+		hci_free_dev(hdev);
 		goto error;
 	}
 
-	return bfusb;
+	usb_set_intfdata(intf, bfusb);
+
+	return 0;
 
 release:
 	release_firmware(firmware);
@@ -730,30 +746,35 @@ error:
 	kfree(bfusb);
 
 done:
-	return NULL;
+	return -EIO;
 }
 
-static void bfusb_disconnect(struct usb_device *udev, void *ptr)
+static void bfusb_disconnect(struct usb_interface *intf)
 {
-	struct bfusb *bfusb = (struct bfusb *) ptr;
-	struct hci_dev *hdev = &bfusb->hdev;
+	struct bfusb *bfusb = usb_get_intfdata(intf);
+	struct hci_dev *hdev = bfusb->hdev;
 
-	BT_DBG("udev %p ptr %p", udev, ptr);
+	BT_DBG("intf %p", intf);
 
 	if (!hdev)
 		return;
+
+	usb_set_intfdata(intf, NULL);
 
 	bfusb_close(hdev);
 
 	if (hci_unregister_dev(hdev) < 0)
 		BT_ERR("Can't unregister HCI device %s", hdev->name);
+
+	hci_free_dev(hdev);
 }
 
 static struct usb_driver bfusb_driver = {
-	name:		"bfusb",
-	probe:		bfusb_probe,
-	disconnect:	bfusb_disconnect,
-	id_table:	bfusb_table,
+	.owner		= THIS_MODULE,
+	.name		= "bfusb",
+	.probe		= bfusb_probe,
+	.disconnect	= bfusb_disconnect,
+	.id_table	= bfusb_table,
 };
 
 static int __init bfusb_init(void)
@@ -761,7 +782,6 @@ static int __init bfusb_init(void)
 	int err;
 
 	BT_INFO("BlueFRITZ! USB driver ver %s", VERSION);
-	BT_INFO("Copyright (C) 2003 Marcel Holtmann <marcel@holtmann.org>");
 
 	if ((err = usb_register(&bfusb_driver)) < 0)
 		BT_ERR("Failed to register BlueFRITZ! USB driver");
@@ -769,14 +789,18 @@ static int __init bfusb_init(void)
 	return err;
 }
 
-static void __exit bfusb_cleanup(void)
+static void __exit bfusb_exit(void)
 {
 	usb_deregister(&bfusb_driver);
 }
 
 module_init(bfusb_init);
-module_exit(bfusb_cleanup);
+module_exit(bfusb_exit);
+
+module_param(ignore, bool, 0644);
+MODULE_PARM_DESC(ignore, "Ignore devices from the matching table");
 
 MODULE_AUTHOR("Marcel Holtmann <marcel@holtmann.org>");
 MODULE_DESCRIPTION("BlueFRITZ! USB driver ver " VERSION);
+MODULE_VERSION(VERSION);
 MODULE_LICENSE("GPL");

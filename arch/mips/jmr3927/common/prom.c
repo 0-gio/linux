@@ -1,16 +1,15 @@
 /*
- *
  * BRIEF MODULE DESCRIPTION
  *    PROM library initialisation code, assuming a version of
  *    pmon is the boot code.
  *
  * Copyright 2001 MontaVista Software Inc.
  * Author: MontaVista Software, Inc.
- *              ahennessy@mvista.com       
+ *              ahennessy@mvista.com
  *
  * Based on arch/mips/au1000/common/prom.c
  *
- * This file was derived from Carsten Langgaard's 
+ * This file was derived from Carsten Langgaard's
  * arch/mips/mips-boards/xx files.
  *
  * Carsten Langgaard, carstenl@mips.com
@@ -36,17 +35,12 @@
  *  with this program; if not, write  to the Free Software Foundation, Inc.,
  *  675 Mass Ave, Cambridge, MA 02139, USA.
  */
-
-#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/string.h>
 
 #include <asm/bootinfo.h>
 
-/* #define DEBUG_CMDLINE */
-
-char arcs_cmdline[COMMAND_LINE_SIZE];
 extern int prom_argc;
 extern char **prom_argv, **prom_envp;
 
@@ -81,11 +75,7 @@ void  __init prom_init_cmdline(void)
 	*cp = '\0';
 }
 
-int __init page_is_ram(unsigned long pagenr)
+unsigned long __init prom_free_prom_memory(void)
 {
-    return 1;
-}
-
-void prom_free_prom_memory (void)
-{
+	return 0;
 }

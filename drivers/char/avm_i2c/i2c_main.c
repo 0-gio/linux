@@ -1,30 +1,28 @@
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
-#include <linux/proc_fs.h>
-#include <linux/sched.h>
-#include <asm/uaccess.h>
-#include <linux/config.h>
-#include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
-#include <linux/devfs_fs_kernel.h>
-#include <linux/fs.h>
-#include <asm/semaphore.h>
 #include <asm/errno.h>
+#include <asm/uaccess.h>
 #include <linux/wait.h>
-#include <linux/vmalloc.h>
 #include <linux/poll.h>
-#include <asm/smplock.h>
+#include <linux/ar7wdt.h>
 #include <linux/timer.h>
+#include <linux/cpufreq.h>
+#include <linux/kdev_t.h>
+#include <linux/cdev.h>
+#include <linux/fs.h>
 
+#include <asm/mach-ohio/hw_i2c.h>
+#include <asm/mips-boards/ohio.h>
+#include <asm/mips-boards/ohioint.h>
+#include <asm/mach_avm.h>
+#include <asm/mips-boards/prom.h>
 #include <linux/avm_i2c.h>
-#include <asm/avalanche/sangam/hw_i2c.h>
-#include <asm/avalanche/sangam/hw_gpio.h>
-#include <asm/avalanche/sangam/hw_clock.h>
-#include <asm/avalanche/sangam/hw_reset.h>
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -118,13 +116,13 @@ unsigned int i2c_hw_set_speed(unsigned int i2c_frequency) {
     if((i2c_frequency > I2C_CLOCK_DIV_MAX_CLOCK) || (i2c_frequency == 0))
         i2c_frequency = I2C_CLOCK_DIV_MAX_CLOCK;
 
-    divisor =  avalanche_get_vbus_freq() / i2c_frequency;
+    divisor = avm_get_clock(avm_clock_id_system) / i2c_frequency;
     /* Set the divisor of VBUS to the maximum speed allowed*/
     I2C_CLOCK_DIV = divisor;
     I2C_CONFIG    = I2C_CONFIG_SPIKE_MASK(0) | I2C_CONFIG_IRQ_MASK;
-    DEB_INFO("[i2c]: i2c_hw_init done (frequenz=%u divisor=0x%x, config=0x%x)\n",
-        avalanche_get_vbus_freq(), divisor,
-        I2C_CONFIG_SPIKE_MASK(0) | I2C_CONFIG_IRQ_MASK);
+    /*--- DEB_INFO("[i2c]: i2c_hw_init done (frequenz=%u divisor=0x%x, config=0x%x)\n", ---*/
+        /*--- avalanche_get_vbus_freq(), divisor, ---*/
+        /*--- I2C_CONFIG_SPIKE_MASK(0) | I2C_CONFIG_IRQ_MASK); ---*/
 
     return 0;
 }
@@ -132,20 +130,13 @@ unsigned int i2c_hw_set_speed(unsigned int i2c_frequency) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int i2c_hw_init(unsigned int i2c_frequency) {
-    union _hw_non_reset *RESET = (union _hw_non_reset *)AVALANCHE_RESET_CONTROL_BASE;
-    volatile unsigned int *fser_conf = (unsigned int *)AVALANCHE_FSER_BASE;
+    avm_reset_device(IIC_RESET_BIT, 1);
 
-    RESET->Reg |=  (IIC_RESET | UART1_RESET	| FSER_RESET);
-    i2c_wait_msec(1);
-    RESET->Reg |=  (IIC_RESET | UART1_RESET	| FSER_RESET);
-    CLK_PDCR   &= ~(PDCR_BIT_IIC | PDCR_BIT_UART1);
+    avm_gpio_ctrl(GPIO_BIT_FSER_D, FUNCTION_PIN, GPIO_OUTPUT_PIN);
+    avm_gpio_ctrl(GPIO_BIT_FSER_CLK, FUNCTION_PIN, GPIO_OUTPUT_PIN);
 
-    *fser_conf = 0;
-    avalanche_gpio_ctrl(4, FUNCTIONAL_PIN, GPIO_OUTPUT_PIN);
-    avalanche_gpio_ctrl(5, FUNCTIONAL_PIN, GPIO_OUTPUT_PIN);
-
-    DEB_INFO("[i2c]: i2c_hw_init(%u) : RESET=0x%x CLK_PDCR=0x%x GPIO_EN=0x%x (Mask 0x%x)\n", 
-            i2c_frequency, RESET->Reg, CLK_PDCR, GPIO_EN, (1 << 4) | (1 << 5));
+    /*--- DEB_INFO("[i2c]: i2c_hw_init(%u) : RESET=0x%x CLK_PDCR=0x%x GPIO_EN=0x%x (Mask 0x%x)\n", ---*/ 
+            /*--- i2c_frequency, RESET->Reg, CLK_PDCR, GPIO_EN, (1 << 4) | (1 << 5)); ---*/
     i2c_wait_msec(10);
 
 	/* In theory the write allowed bit is cleared if the bus master can
@@ -161,9 +152,8 @@ unsigned int i2c_hw_init(unsigned int i2c_frequency) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void i2c_hw_deinit(void) {
-    union _hw_non_reset *RESET = (union _hw_non_reset *)AVALANCHE_RESET_CONTROL_BASE;
-    RESET->Reg |=  (IIC_RESET | UART1_RESET	| FSER_RESET);
-    CLK_PDCR   |=  (PDCR_BIT_IIC | PDCR_BIT_UART1);
+    avm_put_device_into_reset(IIC_RESET_BIT);
+    /*--- CLK_PDCR   |=  (PDCR_BIT_IIC | PDCR_BIT_UART1); ---*/
 }
 
 /*------------------------------------------------------------------------------------------*\

@@ -17,9 +17,10 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 
+#include <linux/autoconf.h>
+#if !defined(CONFIG_MIPS_UR8)
 #include <linux/kernel.h>
 #include <linux/version.h>
-#include <linux/config.h>
 #include "wyatt_earp.h"
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
@@ -46,6 +47,7 @@ int SuspendLEDs(int state){
     LedReverseMask = ~(1 << 7) ;    /*--- Bit 7 ist highaktiv ---*/
     DBG_WE_TRC(("Suspend LED's\n"));
     avm_gpio_set_bitmask(LedMask, (LedMask & LedReverseMask)); /*--- alle Leds aus ---*/
+#if defined(CONFIG_MIPS_OHIO)
     {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
     /*--- W701V ---*/
@@ -99,6 +101,8 @@ int SuspendLEDs(int state){
     R->shift_clock.bit = 0;
 #endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
     }
+#endif/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
     state = state;
     return 0;
 }
+#endif/*--- #if !defined(CONFIG_MIPS_UR8) ---*/

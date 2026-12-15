@@ -5,7 +5,7 @@
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
  *
- *	$Id: br_if.c,v 1.3 2003/10/03 20:39:41 mhassler Exp $
+ *	$Id: br_if.c,v 1.7 2001/12/24 00:59:55 davem Exp $
  *
  *	This program is free software; you can redistribute it and/or
  *	modify it under the terms of the GNU General Public License
@@ -14,111 +14,142 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/netdevice.h>
+#include <linux/ethtool.h>
 #include <linux/if_arp.h>
-#include <linux/if_bridge.h>
-#include <linux/inetdevice.h>
+#include <linux/module.h>
+#include <linux/init.h>
 #include <linux/rtnetlink.h>
-#include <asm/uaccess.h>
+#include <net/sock.h>
+
 #include "br_private.h"
 
-static struct net_bridge *bridge_list;
-
+/*
+ * Determine initial path cost based on speed.
+ * using recommendations from 802.1d standard
+ *
+ * Need to simulate user ioctl because not all device's that support
+ * ethtool, use ethtool_ops.  Also, since driver might sleep need to
+ * not be holding any locks.
+ */
 static int br_initial_port_cost(struct net_device *dev)
 {
+
+	struct ethtool_cmd ecmd = { ETHTOOL_GSET };
+	struct ifreq ifr;
+	mm_segment_t old_fs;
+	int err;
+
+	strncpy(ifr.ifr_name, dev->name, IFNAMSIZ);
+	ifr.ifr_data = (void __user *) &ecmd;
+
+	old_fs = get_fs();
+	set_fs(KERNEL_DS);
+	err = dev_ethtool(&ifr);
+	set_fs(old_fs);
+	
+	if (!err) {
+		switch(ecmd.speed) {
+		case SPEED_100:
+			return 19;
+		case SPEED_1000:
+			return 4;
+		case SPEED_10000:
+			return 2;
+		case SPEED_10:
+			return 100;
+		default:
+			pr_info("bridge: can't decode speed from %s: %d\n",
+				dev->name, ecmd.speed);
+			return 100;
+		}
+	}
+
+	/* Old silly heuristics based on name */
 	if (!strncmp(dev->name, "lec", 3))
 		return 7;
-
-	if (!strncmp(dev->name, "eth", 3))
-		return 100;			/* FIXME handle 100Mbps */
 
 	if (!strncmp(dev->name, "plip", 4))
 		return 2500;
 
-	return 100;
+	return 100;	/* assume old 10Mbps */
 }
 
-/* called under bridge lock */
-static int __br_del_if(struct net_bridge *br, struct net_device *dev)
+static void destroy_nbp(struct net_bridge_port *p)
 {
-	struct net_bridge_port *p;
-	struct net_bridge_port **pptr;
+	struct net_device *dev = p->dev;
 
-	if ((p = dev->br_port) == NULL)
-		return -EINVAL;
-
-#ifdef AVM_DELAYQUEUE
-	br_delayqueue_discard_frames(br , dev);
-#endif
-
-	br_stp_disable_port(p);
-
-	dev_set_promiscuity(dev, -1);
-	dev->br_port = NULL;
-
-	pptr = &br->port_list;
-	while (*pptr != NULL) {
-		if (*pptr == p) {
-			*pptr = p->next;
-			break;
-		}
-
-		pptr = &((*pptr)->next);
-	}
-
-	br_fdb_delete_by_port(br, p);
-	kfree(p);
-
+	p->br = NULL;
+	p->dev = NULL;
 	dev_put(dev);
 
-	return 0;
+	br_sysfs_freeif(p);
 }
 
-struct net_bridge **__find_br(char *name)
+static void destroy_nbp_rcu(struct rcu_head *head)
 {
-	struct net_bridge **b;
-	struct net_bridge *br;
+	struct net_bridge_port *p =
+			container_of(head, struct net_bridge_port, rcu);
+	destroy_nbp(p);
+}
 
-	b = &bridge_list;
-	while ((br = *b) != NULL) {
-		if (!strncmp(br->dev.name, name, IFNAMSIZ))
-			return b;
+/* called with RTNL */
+static void del_nbp(struct net_bridge_port *p)
+{
+	struct net_bridge *br = p->br;
+	struct net_device *dev = p->dev;
 
-		b = &(br->next);
+	dev->br_port = NULL;
+	dev_set_promiscuity(dev, -1);
+
+	spin_lock_bh(&br->lock);
+	br_stp_disable_port(p);
+	spin_unlock_bh(&br->lock);
+
+	br_fdb_delete_by_port(br, p);
+
+	list_del_rcu(&p->list);
+
+	del_timer_sync(&p->message_age_timer);
+	del_timer_sync(&p->forward_delay_timer);
+	del_timer_sync(&p->hold_timer);
+	
+	call_rcu(&p->rcu, destroy_nbp_rcu);
+}
+
+/* called with RTNL */
+static void del_br(struct net_bridge *br)
+{
+	struct net_bridge_port *p, *n;
+
+	list_for_each_entry_safe(p, n, &br->port_list, list) {
+		br_sysfs_removeif(p);
+		del_nbp(p);
 	}
 
-	return NULL;
+	del_timer_sync(&br->gc_timer);
+
+	br_sysfs_delbr(br->dev);
+ 	unregister_netdevice(br->dev);
 }
 
-static void del_ifs(struct net_bridge *br)
-{
-	write_lock_bh(&br->lock);
-	while (br->port_list != NULL)
-		__br_del_if(br, br->port_list->dev);
-	write_unlock_bh(&br->lock);
-}
-
-static struct net_bridge *new_nb(char *name)
+static struct net_device *new_bridge_dev(const char *name)
 {
 	struct net_bridge *br;
 	struct net_device *dev;
 
-	if ((br = kmalloc(sizeof(*br), GFP_KERNEL)) == NULL)
+	dev = alloc_netdev(sizeof(struct net_bridge), name,
+			   br_dev_setup);
+	
+	if (!dev)
 		return NULL;
 
-	memset(br, 0, sizeof(*br));
-	dev = &br->dev;
+	br = netdev_priv(dev);
+	br->dev = dev;
 
-	strncpy(dev->name, name, IFNAMSIZ);
-	dev->priv = br;
-	ether_setup(dev);
-	br_dev_setup(dev);
-
-	br->lock = RW_LOCK_UNLOCKED;
-	br->hash_lock = RW_LOCK_UNLOCKED;
-
-#ifdef AVM_DELAYQUEUE
-	skb_queue_head_init(&br->delayqueue);
-#endif
+	spin_lock_init(&br->lock);
+	INIT_LIST_HEAD(&br->port_list);
+	spin_lock_init(&br->hash_lock);
 
 	br->bridge_id.prio[0] = 0x80;
 	br->bridge_id.prio[1] = 0x00;
@@ -128,188 +159,260 @@ static struct net_bridge *new_nb(char *name)
 	br->designated_root = br->bridge_id;
 	br->root_path_cost = 0;
 	br->root_port = 0;
-	br->bridge_max_age = br->max_age = 6 * HZ;
+	br->bridge_max_age = br->max_age = 20 * HZ;
 	br->bridge_hello_time = br->hello_time = 2 * HZ;
-	br->bridge_forward_delay = br->forward_delay = 4 * HZ;
+	br->bridge_forward_delay = br->forward_delay = 15 * HZ;
 	br->topology_change = 0;
 	br->topology_change_detected = 0;
-	br_timer_clear(&br->hello_timer);
-	br_timer_clear(&br->tcn_timer);
-	br_timer_clear(&br->topology_change_timer);
-
 	br->ageing_time = 300 * HZ;
-	br->gc_interval = 4 * HZ;
+	INIT_LIST_HEAD(&br->age_list);
 
-	/*Set Bridge Filter to be Off br Default*/
-	br->br_filter_active = 0;
+	br_stp_timer_init(br);
 
-	return br;
+	return dev;
 }
 
-/* called under bridge lock */
-static struct net_bridge_port *new_nbp(struct net_bridge *br, struct net_device *dev)
+/* find an available port number */
+static int find_portno(struct net_bridge *br)
 {
-	int i;
+	int index;
 	struct net_bridge_port *p;
+	unsigned long *inuse;
 
-	p = kmalloc(sizeof(*p), GFP_ATOMIC);
+	inuse = kmalloc(BITS_TO_LONGS(BR_MAX_PORTS)*sizeof(unsigned long),
+			GFP_KERNEL);
+	if (!inuse)
+		return -ENOMEM;
+
+	memset(inuse, 0, BITS_TO_LONGS(BR_MAX_PORTS)*sizeof(unsigned long));
+	set_bit(0, inuse);	/* zero is reserved */
+	list_for_each_entry(p, &br->port_list, list) {
+		set_bit(p->port_no, inuse);
+	}
+	index = find_first_zero_bit(inuse, BR_MAX_PORTS);
+	kfree(inuse);
+
+	return (index >= BR_MAX_PORTS) ? -EXFULL : index;
+}
+
+/* called with RTNL */
+static struct net_bridge_port *new_nbp(struct net_bridge *br, 
+				       struct net_device *dev,
+				       unsigned long cost)
+{
+	int index;
+	struct net_bridge_port *p;
+	
+	index = find_portno(br);
+	if (index < 0)
+		return ERR_PTR(index);
+
+	p = kmalloc(sizeof(*p), GFP_KERNEL);
 	if (p == NULL)
-		return p;
+		return ERR_PTR(-ENOMEM);
 
 	memset(p, 0, sizeof(*p));
 	p->br = br;
+	dev_hold(dev);
 	p->dev = dev;
-	p->path_cost = br_initial_port_cost(dev);
-	p->priority = 0x80;
-
+	p->path_cost = cost;
+ 	p->priority = 0x8000 >> BR_PORT_BITS;
 	dev->br_port = p;
-
-	for (i=1;i<255;i++)
-		if (br_get_port(br, i) == NULL)
-			break;
-
-	if (i == 255) {
-		kfree(p);
-		return NULL;
-	}
-
-	p->port_no = i;
+	p->port_no = index;
 	br_init_port(p);
 	p->state = BR_STATE_DISABLED;
-
-	p->next = br->port_list;
-	br->port_list = p;
+	kobject_init(&p->kobj);
 
 	return p;
 }
 
-int br_add_bridge(char *name)
+int br_add_bridge(const char *name)
 {
-	struct net_bridge *br;
+	struct net_device *dev;
+	int ret;
 
-	if ((br = new_nb(name)) == NULL)
+	dev = new_bridge_dev(name);
+	if (!dev) 
 		return -ENOMEM;
 
-	if (__dev_get_by_name(name) != NULL) {
-		kfree(br);
-		return -EEXIST;
+	rtnl_lock();
+	if (strchr(dev->name, '%')) {
+		ret = dev_alloc_name(dev, dev->name);
+		if (ret < 0)
+			goto err1;
 	}
 
-	br->next = bridge_list;
-	bridge_list = br;
+	ret = register_netdevice(dev);
+	if (ret)
+		goto err2;
 
-	br_inc_use_count();
-	register_netdev(&br->dev);
+	/* network device kobject is not setup until
+	 * after rtnl_unlock does it's hotplug magic.
+	 * so hold reference to avoid race.
+	 */
+	dev_hold(dev);
+	rtnl_unlock();
 
-	return 0;
+	ret = br_sysfs_addbr(dev);
+	dev_put(dev);
+
+	if (ret) 
+		unregister_netdev(dev);
+ out:
+	return ret;
+
+ err2:
+	free_netdev(dev);
+ err1:
+	rtnl_unlock();
+	goto out;
 }
 
-int br_del_bridge(char *name)
+int br_del_bridge(const char *name)
 {
-	struct net_bridge **b;
-	struct net_bridge *br;
+	struct net_device *dev;
+	int ret = 0;
 
-	if ((b = __find_br(name)) == NULL)
-		return -ENXIO;
+	rtnl_lock();
+	dev = __dev_get_by_name(name);
+	if (dev == NULL) 
+		ret =  -ENXIO; 	/* Could not find device */
 
-	br = *b;
-
-	if (br->dev.flags & IFF_UP)
-		return -EBUSY;
-
-#ifdef AVM_DELAYQUEUE
-	/* destroy the delay queue */
-	if (br->tokens_per_tick) {
-		br->tokens_per_tick = 0;
-		del_timer(&br->token_tick);
+	else if (!(dev->priv_flags & IFF_EBRIDGE)) {
+		/* Attempt to delete non bridge device! */
+		ret = -EPERM;
 	}
-	br_delayqueue_handle_frames(br);
-#endif
 
-	br_flush_filter(br);
+	else if (dev->flags & IFF_UP) {
+		/* Not shutdown yet. */
+		ret = -EBUSY;
+	} 
 
-	del_ifs(br);
+	else 
+		del_br(netdev_priv(dev));
 
-	*b = br->next;
-
-	unregister_netdev(&br->dev);
-	kfree(br);
-	br_dec_use_count();
-
-	return 0;
+	rtnl_unlock();
+	return ret;
 }
 
+/* Mtu of the bridge pseudo-device 1500 or the minimum of the ports */
+int br_min_mtu(const struct net_bridge *br)
+{
+	const struct net_bridge_port *p;
+	int mtu = 0;
+
+	ASSERT_RTNL();
+
+	if (list_empty(&br->port_list))
+		mtu = 1500;
+	else {
+		list_for_each_entry(p, &br->port_list, list) {
+			if (!mtu  || p->dev->mtu < mtu)
+				mtu = p->dev->mtu;
+		}
+	}
+	return mtu;
+}
+
+/*
+ * Recomputes features using slave's features
+ */
+void br_features_recompute(struct net_bridge *br)
+{
+	struct net_bridge_port *p;
+	unsigned long features, checksum;
+
+	features = NETIF_F_SG | NETIF_F_FRAGLIST 
+		| NETIF_F_HIGHDMA | NETIF_F_TSO;
+	checksum = NETIF_F_IP_CSUM;	/* least commmon subset */
+
+	list_for_each_entry(p, &br->port_list, list) {
+		if (!(p->dev->features 
+		      & (NETIF_F_IP_CSUM|NETIF_F_NO_CSUM|NETIF_F_HW_CSUM)))
+			checksum = 0;
+		features &= p->dev->features;
+	}
+
+	br->dev->features = features | checksum | NETIF_F_LLTX;
+}
+
+/* called with RTNL */
 int br_add_if(struct net_bridge *br, struct net_device *dev)
 {
 	struct net_bridge_port *p;
-
-	if (dev->br_port != NULL)
-		return -EBUSY;
+	int err = 0;
 
 	if (dev->flags & IFF_LOOPBACK || dev->type != ARPHRD_ETHER)
 		return -EINVAL;
 
-	dev_hold(dev);
-	write_lock_bh(&br->lock);
-	if ((p = new_nbp(br, dev)) == NULL) {
-		write_unlock_bh(&br->lock);
-		dev_put(dev);
-		return -EXFULL;
+	if (dev->hard_start_xmit == br_dev_xmit)
+		return -ELOOP;
+
+	if (dev->br_port != NULL)
+		return -EBUSY;
+
+	if (IS_ERR(p = new_nbp(br, dev, br_initial_port_cost(dev))))
+		return PTR_ERR(p);
+
+ 	if ((err = br_fdb_insert(br, p, dev->dev_addr)))
+		destroy_nbp(p);
+ 
+	else if ((err = br_sysfs_addif(p)))
+		del_nbp(p);
+	else {
+		dev_set_promiscuity(dev, 1);
+
+		list_add_rcu(&p->list, &br->port_list);
+
+		spin_lock_bh(&br->lock);
+		if (!br->automatic_mac_disabled) br_stp_recalculate_bridge_id(br);
+		br_features_recompute(br);
+		if ((br->dev->flags & IFF_UP) 
+		    && (dev->flags & IFF_UP) && netif_carrier_ok(dev))
+			br_stp_enable_port(p);
+		spin_unlock_bh(&br->lock);
+
+		dev_set_mtu(br->dev, br_min_mtu(br));
 	}
 
-	dev_set_promiscuity(dev, 1);
+	return err;
+}
 
-	if (!br->automatic_mac_disabled) br_stp_recalculate_bridge_id(br);
-	br_fdb_insert(br, p, dev->dev_addr, 1);
-	if ((br->dev.flags & IFF_UP) && (dev->flags & IFF_UP))
-		br_stp_enable_port(p);
-	write_unlock_bh(&br->lock);
+/* called with RTNL */
+int br_del_if(struct net_bridge *br, struct net_device *dev)
+{
+	struct net_bridge_port *p = dev->br_port;
+	
+	if (!p || p->br != br) 
+		return -EINVAL;
+
+	br_sysfs_removeif(p);
+	del_nbp(p);
+
+	spin_lock_bh(&br->lock);
+    if (!br->automatic_mac_disabled) br_stp_recalculate_bridge_id(br);
+    else {
+      /* AVM: be sure that the bridge id is still in the fdb */
+      /* note the the port in the fdb-entry will not be overwritten wi
+th 0, if the entry exists */
+      br_fdb_insert(br, 0, br->bridge_id.addr);
+    }
+	br_features_recompute(br);
+	spin_unlock_bh(&br->lock);
 
 	return 0;
 }
 
-int br_del_if(struct net_bridge *br, struct net_device *dev)
+void __exit br_cleanup_bridges(void)
 {
-	int retval;
+	struct net_device *dev, *nxt;
 
-	write_lock_bh(&br->lock);
-	retval = __br_del_if(br, dev);
-	if (!br->automatic_mac_disabled) br_stp_recalculate_bridge_id(br);
-	else {
-		/* UDO: be sure that the bridge id is still in the fdb */
-		/* note the the port in the fdb-entry will not be overwritten with 0, if the entry exists */
-		br_fdb_insert(br, 0, br->bridge_id.addr, 1/*local*/);
+	rtnl_lock();
+	for (dev = dev_base; dev; dev = nxt) {
+		nxt = dev->next;
+		if (dev->priv_flags & IFF_EBRIDGE)
+			del_br(dev->priv);
 	}
-	write_unlock_bh(&br->lock);
+	rtnl_unlock();
 
-	return retval;
-}
-
-int br_get_bridge_ifindices(int *indices, int num)
-{
-	struct net_bridge *br;
-	int i;
-
-	br = bridge_list;
-	for (i=0;i<num;i++) {
-		if (br == NULL)
-			break;
-
-		indices[i] = br->dev.ifindex;
-		br = br->next;
-	}
-
-	return i;
-}
-
-/* called under ioctl_lock */
-void br_get_port_ifindices(struct net_bridge *br, int *ifindices)
-{
-	struct net_bridge_port *p;
-
-	p = br->port_list;
-	while (p != NULL) {
-		ifindices[p->port_no] = p->dev->ifindex;
-		p = p->next;
-	}
 }

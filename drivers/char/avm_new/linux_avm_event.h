@@ -1,4 +1,22 @@
 /*------------------------------------------------------------------------------------------*\
+ *   
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+\*------------------------------------------------------------------------------------------*/
+/*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #ifndef _avm_linux_event_h_
 #define _avm_linux_event_h_
@@ -15,8 +33,6 @@
 #include <asm/ioctl.h>
 #include <linux/version.h>
 #endif /*--- #if defined(__KERNEL__) ---*/
-
-#include <linux/adm_reg.h>
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -60,8 +76,10 @@ enum _avm_event_id {
     avm_event_id_led_status              = 25,
     avm_event_id_led_info                = 26,
 
-    avm_event_id_ethernet_status         = 32,
+    /*--- avm_event_id_ethernet_status         = 32, ---*/
     avm_event_id_ethernet_connect_status = 33,
+
+    avm_event_id_pm_ressourceinfo_status = 40,
 
     avm_event_id_user_source_notify      = 63,
     avm_event_last                       = 64
@@ -324,18 +342,10 @@ struct cpmac_event_struct {
     struct cpmac_port port[5];  /* Data for the given port */
 };
 
-enum _avm_event_ethernet_chip {
-    avm_event_ethernet_chip_none = 0,
-    avm_event_ethernet_chip_adm6696l = 1
-};
-
-struct cpmac_event_struct_verbose {
-    struct _avm_event_header      event_header;
-    enum _avm_event_ethernet_chip chiptype;
-    union {
-        struct adm_struct adm6996l;
-    } data;
-};
+/* Derzeit keine Detailinfos notwendig */
+/*--- struct cpmac_event_struct_verbose { ---*/
+    /*--- struct _avm_event_header      event_header; ---*/
+/*--- }; ---*/
 
 enum _avm_event_led_id {
     logical_led_inval    = 0,
@@ -380,5 +390,37 @@ struct _avm_event_led_info {
     char Name[32];
 };
 
+/*--------------------------------------------------------------------------------*\
+ * aktueller "Power"-Zustand der Box
+\*--------------------------------------------------------------------------------*/
+struct _avm_event_pm_info_stat {
+	struct _avm_event_header header;
+    unsigned char   reserved1;
+	unsigned char   rate_sumact;      /*--- aktueller Energieverbrauch in Prozent ---*/
+	unsigned char   rate_sumcum;      /*--- kumulierter Energieverbrauch in Prozent (24 h-Fenster) ---*/
+	unsigned char   rate_systemact;   /*--- (gewichtete) aktuelle Aktivität MIPS, System und idle in Prozent ---*/
+	unsigned char   rate_systemcum;   /*--- (gewichtete) kumulierte Aktivität MIPS, System und idle in Prozent ---*/
+	unsigned char   system_status;    /*--- 0: Takt 125 MHz 1: 150 MHz 2: 62.5 MHz ---*/
+	unsigned char   rate_dspact;      /*--- aktueller Aktivität DSP in Prozent ---*/
+	unsigned char   rate_dspcum;      /*--- kumulierte Aktivität DSP in Prozent (24 h-Fenster) ---*/
+	unsigned char   rate_wlanact;     /*--- aktueller Verbrauch WLAN in Prozent ---*/
+	unsigned char   rate_wlancum;     /*--- kumulierter Verbrauch WLAN in Prozent (24 h-Fenster) ---*/
+	unsigned char   wlan_devices;     /*--- angemeldete WLAN-Devices ---*/
+	unsigned char   wlan_status;      /*--- WLAN-Status (1= ECO) ---*/
+	unsigned char   rate_ethact;      /*--- aktueller Ethernet-Verbrauch in Prozent ---*/
+	unsigned char   rate_ethcum;      /*--- kumulierter Ethernet-Verbrauch (24 h Fenster) ---*/
+	unsigned short  eth_status;       /*--- Maske: je 2 Bit ein LAN-Port: Lan1 ... dabei: Wert: 0 aus, 1 power_save, 2 normal, 3 verbunden ---*/
+	unsigned char   rate_abact;       /*--- aktueller Nebenstellen-Verbrauch in Prozent ---*/
+	unsigned char   rate_abcum;       /*--- kumulierter Nebenstellen-Verbrauch in Prozent (24 h Fenster) ---*/
+	unsigned short  isdn_status;      /*--- Maske: je 4 Bit ein Port (TEx/NTx): Bit0: TEx (E1+E3) aktiv, Bit1: NTx E1 aktiv, Bit2: NTx-E3 aktiv ---*/
+	unsigned char   rate_dectact;     /*--- aktueller Verbrauch DECT in Prozent ---*/
+	unsigned char   rate_dectcum;     /*--- kumulierter Verbrauch DECT in Prozent (24 h Fenster) ---*/
+    unsigned char   rate_battchargeact;/*--- Batterieladeverbrauch (DECT) in Prozent ---*/  
+    unsigned char   rate_battchargecum;/*--- kumulierter Batterieladeverbrauch (DECT) in Prozent ---*/  
+	unsigned char   dect_status;      /*--- DECT-Status 1: ECO-Mode aktiv ---*/
+	unsigned char   rate_usbhostact;  /*--- USB-Host-Leistungsverbrauch in Prozent ---*/
+	unsigned char   rate_usbhostcum;  /*--- kumulierter USB-Host-Leistungsverbrauch in Prozent ---*/
+	unsigned char   usb_status;       /*--- USB-Status 1= USB-Client angeschlossen ---*/
+};
 
 #endif /*--- #ifndef _avm_linux_event_h_ ---*/

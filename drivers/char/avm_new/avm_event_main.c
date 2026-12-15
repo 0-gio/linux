@@ -1,3 +1,21 @@
+/*------------------------------------------------------------------------------------------*\
+ *   
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+\*------------------------------------------------------------------------------------------*/
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
@@ -154,7 +172,7 @@ void dump_all_user_data(void) {
                 count, open_data->Name ? open_data->Name : "unknown",
                 open_data->item ? "has" : "has no");
         i = 0;
-        I = open_data->item;
+        I = (struct _avm_event_item *) open_data->item;
         while(I) {
             i++;
             if(I->data) {
@@ -170,7 +188,7 @@ void dump_all_user_data(void) {
             } else {
                 printk("\titem %u: ERROR: has no data\n", i);
             }
-            I = I->next;
+            I = (struct _avm_event_item *) I->next;
         }
         open_data = open_data->next;
     }
@@ -181,12 +199,12 @@ void dump_all_user_data(void) {
     \*--------------------------------------------------------------------------------------*/
     i = 0;  /* unused count */
     count = 0;  /* temp unsuged count */
-    I = avm_event_first_Item;
+    I = (struct _avm_event_item *) avm_event_first_Item;
 
     printk("[dump_all_user_data] Items:\n");
     while(I) {
         if(ILLEGAL_POINTER(I)) {
-            printk("[dump_all_user_data] Illegal Pointer I=0x%x\n", I);
+            printk("[dump_all_user_data] Illegal Pointer I=0x%p\n", I);
             return;
         }
         if((unsigned int)(I->next) == (unsigned int)-1) {
@@ -197,13 +215,13 @@ void dump_all_user_data(void) {
                 count = 0;
             }
             if(ILLEGAL_POINTER(I->data)) {
-                printk("[dump_all_user_data] Illegal Pointer I->data=0x%x\n", I->data);
+                printk("[dump_all_user_data] Illegal Pointer I->data=0x%p\n", I->data);
                 return;
             } else if(I->data) {
                 printk("\titem: link-count %u, len %u", 
                         I->data->link_count, I->data->data_length);
                 if(ILLEGAL_POINTER(I->data->data)) {
-                    printk("[dump_all_user_data] Illegal Pointer I->data->data=0x%x\n", I->data->data);
+                    printk("[dump_all_user_data] Illegal Pointer I->data->data=0x%p\n", I->data->data);
                 } else if(I->data->data) {
                     struct _avm_event_header *event_header; 
                     event_header = (struct _avm_event_header *)(I->data->data);
@@ -223,15 +241,15 @@ void dump_all_user_data(void) {
 
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
-    D = avm_event_first_Data;
+    D = (struct _avm_event_data *) avm_event_first_Data;
     count = 0, i = 0;  /* tmp and all unsigned count */
     printk("[dump_all_user_data] Data:\n");
     while(D) {
         if(ILLEGAL_POINTER(D)) {
-            printk("[dump_all_user_data] Illegal Pointer D=0x%x\n", D);
+            printk("[dump_all_user_data] Illegal Pointer D=0x%p\n", D);
             return;
         } else if(ILLEGAL_POINTER(D->data)) {
-            printk("[dump_all_user_data] Illegal Pointer D->data=0x%x\n", D->data);
+            printk("[dump_all_user_data] Illegal Pointer D->data=0x%p\n", D->data);
             return;
         } else if(D->data) {
             struct _avm_event_header *event_header; 
@@ -322,7 +340,7 @@ int avm_event_get(struct _avm_event_open_data *open_data, unsigned char **rx_buf
 \*------------------------------------------------------------------------------------------*/
 void avm_event_commit(struct _avm_event_open_data *open_data, unsigned int event_pos) {
     int flags;
-    struct _avm_event_item *I = open_data->item;
+    struct _avm_event_item *I = (struct _avm_event_item *) open_data->item;
     DEB_INFO("[avm_event_commit]: Name=%s\n", open_data->Name);
     if(I) { /*--- wenn ein event item vorhanden ---*/
         /*----------------------------------------------------------------------------------*\
@@ -543,9 +561,9 @@ int avm_event_source_trigger_one(struct _avm_event_open_data *O, struct _avm_eve
     if(O->item == NULL) { /*--- erster ---*/
         O->item = I;
     } else { /*--- ende finden und anhängen ---*/
-        struct _avm_event_item *i = O->item;
+        struct _avm_event_item *i = (struct _avm_event_item *) O->item;
         while(i->next) /*--- bis zum Ende die schlange abarbeiten ---*/
-            i = i->next;
+            i = (struct _avm_event_item *) i->next;
         i->next = I;
     }
     LOCAL_UNLOCK();

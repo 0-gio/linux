@@ -10,20 +10,18 @@
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
-#include <linux/devfs_fs_kernel.h>
 #include <linux/fs.h>
 #include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
-#include <asm/smplock.h>
 #include <linux/vmalloc.h>
-/*--- #include <linux/avm_event.h> ---*/
 #define AVM_EVENT_INTERNAL
 #include <linux/avm_event.h>
 #include <asm/atomic.h>
-#include <asm/avalanche/generic/avalanche_misc.h>
+#include <asm/mach_avm.h>
 
+#define CONFIG_AVM_PUSH_BUTTON_GPIO (8)
 #define AVM_EVENT_PUSH_BUTTON_SAMPLE_TIME       250
 /*--- #define AVM_EVENT_PUSH_BUTTON_SAMPLE_TIME       5000 ---*/
 #define MSEC(x)                                 ((HZ * (x)) / 1000)
@@ -62,7 +60,7 @@ void avm_event_push_button_timer_handler(unsigned long Data) {
     unsigned int state;
 
     del_timer(&(Button.timer));
-    state = avalanche_gpio_in_bit(CONFIG_AVM_PUSH_BUTTON_GPIO) ? avm_event_push_button_gpio_low : avm_event_push_button_gpio_high;
+    state = avm_gpio_in_bit(CONFIG_AVM_PUSH_BUTTON_GPIO) ? avm_event_push_button_gpio_low : avm_event_push_button_gpio_high;
     /*--- blabla("avm_event_push_button_timer_handler"); ---*/
 
     /*--- new button pressed ---*/
@@ -115,7 +113,7 @@ void avm_event_push_button_notify(void *Context, enum _avm_event_id id) {
         return;
 
     event->id      = avm_event_id_push_button;
-    event->key     = avalanche_gpio_in_bit(CONFIG_AVM_PUSH_BUTTON_GPIO) ? avm_event_push_button_gpio_low : avm_event_push_button_gpio_high;
+    event->key     = avm_gpio_in_bit(CONFIG_AVM_PUSH_BUTTON_GPIO) ? avm_event_push_button_gpio_low : avm_event_push_button_gpio_high;
     event->pressed = 0;
 
     avm_event_source_trigger(Button.handle, avm_event_id_push_button, sizeof(struct _avm_event_push_button), event);
@@ -124,9 +122,10 @@ void avm_event_push_button_notify(void *Context, enum _avm_event_id id) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void avm_event_push_button_init(void) {
+
     if(avm_event_enable_push_button == 0)
         return;
-    avalanche_gpio_ctrl(CONFIG_AVM_PUSH_BUTTON_GPIO, GPIO_PIN, GPIO_INPUT_PIN);
+    avm_gpio_ctrl(CONFIG_AVM_PUSH_BUTTON_GPIO, GPIO_PIN, GPIO_INPUT_PIN);
     Button.handle         = avm_event_source_register("push_button", (unsigned long long)1 << avm_event_id_push_button,avm_event_push_button_notify, (void *)0);
     Button.value          = avm_event_push_button_gpio_low;
     Button.jiffies_64     = jiffies_64;

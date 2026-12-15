@@ -1,4 +1,4 @@
-/* $Id: bbc_i2c.h,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $ */
+/* $Id: bbc_i2c.h,v 1.2 2001/04/02 09:59:25 davem Exp $ */
 #ifndef _BBC_I2C_H
 #define _BBC_I2C_H
 

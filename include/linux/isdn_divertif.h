@@ -1,4 +1,4 @@
-/* $Id: isdn_divertif.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
+/* $Id: isdn_divertif.h,v 1.4.6.1 2001/09/23 22:25:05 kai Exp $
  *
  * Header for the diversion supplementary interface for i4l.
  *

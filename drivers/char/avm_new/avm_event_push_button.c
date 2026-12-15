@@ -1,3 +1,21 @@
+/*------------------------------------------------------------------------------------------*\
+ *   
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+\*------------------------------------------------------------------------------------------*/
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
@@ -19,7 +37,7 @@
 #include <linux/poll.h>
 #include <linux/vmalloc.h>
 
-/*--- #define AVM_EVENT_PUSH_BUTTON_DEBUG ---*/
+#define AVM_EVENT_PUSH_BUTTON_DEBUG
 
 #if defined(AVM_EVENT_PUSH_BUTTON_DEBUG)
 #define DBG_TRC(args...)   printk(KERN_INFO args)
@@ -82,6 +100,7 @@ static struct _avm_event_push_config {
     unsigned int gpio;
     volatile unsigned int *register_address; /*--- != NULL -> es handelt sich um kein GPIO sondern Registeraddresse (GPIO gibt dann das Bit an ---*/
     unsigned int value;
+    unsigned int locked;
     unsigned int enable;
     enum { taster, pre_taster, switcher } button_type;  /*--- Taster, Pre_Taster: vor Notify darf Event gesammelt werden, oder Schalter ---*/
     unsigned int key[3];
@@ -105,7 +124,7 @@ static struct _avm_event_push_config {
         key: { avm_event_push_button_key_4, avm_event_push_button_key_5, avm_event_push_button_key_6 },
         names: { "button_key_4", "button_key_5", "button_key_6" },
         button_type: pre_taster,
-        enable: 1,
+        enable: 0,
         name: "Werkseinstellungs-Taster"
     },
 #endif /*--- #ifdef CONFIG_AVM_PUSH_BUTTON2 ---*/
@@ -152,6 +171,12 @@ void avm_event_push_button_timer_handler(unsigned long Data) {
                 TriggerEvent = 1;
             }
         } else {
+            if(state == avm_event_push_button_gpio_low)
+                P->locked = 0;
+            if(P->locked) {  /*--- warten bis Taste losgelassen wurde ---*/
+                P++;
+                continue;
+            }
             /*--- es handelt sich um einen Taster ---*/
             /*--- new button pressed ---*/
             if(state == avm_event_push_button_gpio_high && P->value == avm_event_push_button_gpio_low) {
@@ -160,8 +185,16 @@ void avm_event_push_button_timer_handler(unsigned long Data) {
                 P->value = avm_event_push_button_gpio_high;
                 DBG_TRC("[avm_new]push_button '%s' presses: GPIO=%u time=%u\n", P->name, P->gpio, (unsigned int)P->jiffies_64);
             }
+            /*--- losgelassen ---*/
             if(state == avm_event_push_button_gpio_low && P->value == avm_event_push_button_gpio_high) {
                 TriggerEvent = 1;
+            } else if(state == avm_event_push_button_gpio_high) {
+                unsigned int pressed = (unsigned int)(jiffies_64 - P->jiffies_64);
+                if(pressed > MSEC(9000)) {
+                    P->locked = 1;
+                    state = avm_event_push_button_gpio_low;
+                    TriggerEvent = 1;
+                }
             }
         }
         /*--- new button released ---*/

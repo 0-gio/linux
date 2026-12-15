@@ -23,6 +23,7 @@ void *avalanche_led_register (const char *module_name, int instance_num);
 void  avalanche_led_action (void *handle, int state_id);
 int avalanche_led_unregister (void *handle);
 void avalanche_led_free_all(void);
+void avalanche_led_late_actions(void);
 void avalanche_led_hal_exit (void);
 
 #endif /*__LED_HAL__ */

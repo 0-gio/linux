@@ -19,7 +19,8 @@
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-#include <linux/config.h>
+#include <linux/autoconf.h>
+#if !defined(CONFIG_MIPS_UR8)
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -47,6 +48,7 @@
 #include <asm/mips-boards/ohio_clk.h>
 #include <asm/mach-ohio/hw_uart.h>
 #include <asm/mach-ohio/hw_reset.h>
+#include <asm/mach-ohio/hw_emif.h>
 #include <asm/mach_avm.h>
 /* Reset Control bits */
 #define UART0_RESET		    (1 <<  0)
@@ -80,6 +82,7 @@
 #else /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
 #include <asm/avalanche/avalanche_map.h>
 #include <asm/avalanche/sangam/hw_reset.h>
+#include <asm/avalanche/sangam/hw_emif.h>
 #include <asm/avalanche/sangam/hw_uart.h>
 #endif/*--- #else ---*/ /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
 
@@ -88,8 +91,12 @@ int SuspendGPIOs(int state);
 int MinimizeClocks(int state);
 int MinimizeCoreVoltage(int state);
 
-/*--- volatile unsigned int dying_gasp_case; ---*/
-/*--- EXPORT_SYMBOL(dying_gasp_case); ---*/
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
+struct EMIF_register_memory_map *EMIF_addr = (struct EMIF_register_memory_map *) OHIO_EMIF_BASE;
+#else/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
+struct EMIF_register_memory_map *EMIF_addr = (struct EMIF_register_memory_map *) AVALANCHE_EMIF_CONTROL_BASE;
+#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -189,6 +196,13 @@ static inline void lock_icache_line(unsigned long addr) {
 }
 
 /*-----------------------------------------------------------------------------------------------*\
+\*-----------------------------------------------------------------------------------------------*/
+int printk_dummy(const char * fmt, ...) {
+    fmt = fmt;
+    return 0;
+}
+
+/*-----------------------------------------------------------------------------------------------*\
  *
  * ADSL2+ erfordert DYING-GASP, deshalb alle Module soweit moeglich schlafen legen  
     Sequenz 'Wyatt Earp':
@@ -214,18 +228,42 @@ static inline void lock_icache_line(unsigned long addr) {
     Mitteilung erfolgt über Mailbox-System des TIATM
 *-----------------------------------------------------------------------------------------------*/
 void Wyatt_Earp(int Mask) {
-    int state = 0, i;
-    unsigned long addr = (unsigned int)Wyatt_Earp & ~0xF;
+    int state = 0;
+    /*--- int i; ---*/
+    /*--- unsigned long addr = (unsigned int)Wyatt_Earp & ~0xF; ---*/
     if(Mask) {
-        DBG_WE_TRC(("IRQ OFF\n"));
+#if !defined(WE_DEBUG)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
+    if(Mask & 0x800){
+        set_printk(printk_dummy);
+    }
+#endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
+#endif/*--- #if defined(WE_DEBUG) ---*/
         local_irq_disable();
-        /*--- dying_gasp_case= 1; ---*/
     }
     DBG_WE_TRC(("Wyatt_Earp\n"));
     if(Mask) {
         local_irq_disable();
-        /*--- dying_gasp_case = 1; ---*/
         DBG_WE_TRC(("IRQ OFF\n"));
+    } else {
+        printk("Wyatt Earp:\n");
+        printk("\t0x0001: WLAN\n");
+        printk("\t0x0002: LED\n");
+        printk("\t0x0004: USB\n");
+        printk("\t0x0008: Ethernet\n");
+        printk("\t0x0010: ISDN\n");
+        printk("\t0x0020: VLYNC\n");
+        printk("\t0x0040: Piglet (disabled)\n");
+        printk("\t0x0080: Timer\n");
+        printk("\t0x0100: Minimize clocks\n");
+        printk("\t0x0200: Minimize core voltage\n");
+        printk("\t0x0400: (unused)\n");
+        printk("\t0x0800: (no exit procedure)\n");
+        printk("\t0x1000: Reset peripherie\n");
+        printk("\t0x2000: select Standby mode\n");
+        printk("\t0x4000: select Off mode\n");
+        printk("\t0x8000: (exit procedure)\n");
+        return;
     }
     if(Mask & 1)    SuspendWLAN(state);
     if(Mask & 2)    SuspendLEDs(state);
@@ -238,7 +276,6 @@ void Wyatt_Earp(int Mask) {
     if(Mask & 0x100)MinimizeClocks(state);
     if(Mask & 0x200)MinimizeCoreVoltage(state);
     if((Mask & 0x800) == 0){
-        /*--- dying_gasp_case = 0; ---*/
         local_irq_enable();
         /*--- printk("RESET_PRCR  %x\n", RESET_PRCR); ---*/
         return;
@@ -258,6 +295,7 @@ CachePreLoadReady:
     /*--- Reset-Register außer DSP alles aus ---*/
     /*--- Momentan an: UART0, GPIO, DSL, SAR, EMACA, DMA, VLINQ0, EMACB, MDIO ---*/
     /*--- nicht auschalten?!: GPIO, SAR ---*/
+    if(Mask & 0x1000)
     RESET_PRCR  = RESET_PRCR & (
 #if defined(WE_LIFE)
                   UART0_RESET   |
@@ -285,6 +323,19 @@ CachePreLoadReady:
                   ADSLSS_DSP_RESET | 
                   /*--- EMAC_PHY_RESET; ---*/
                   0);
+
+    if(Mask & 0x2000) {
+        EMIF_addr->SDRAMBankCR.Bits.sr = 1; 
+        *((volatile unsigned int *)0xa8610a00) = (*((volatile unsigned int *)0xa8610a00) & ~(3 << 30)) | (2 << 30);
+    }
+    if(Mask & 0x4000) {
+        *((volatile unsigned int *)0xa8610a00) = (*((volatile unsigned int *)0xa8610a00) & ~(3 << 30)) | (3 << 30);
+    }
+    if(Mask & 0x8000) {
+        local_irq_enable();
+        return;
+    }
+
     /*--- CPU (MIPS)	idle-Mode ---*/
     for(;Mask;) {
 #if defined(WE_LIFE)
@@ -310,25 +361,73 @@ int SuspendTimer(int state){
 int SuspendGPIOs(int state){
     return 0;
 }
-#define MIPS_MIN_FREQ 35328000 * 2
-#define SYS_MIN_FREQ  25000000 
+
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 int MinimizeClocks(int state) {
-
-    DBG_WE_TRC(("MinimizeClocks\n"));
+#if defined(CONFIG_MIPS_OHIO)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
-    avm_set_clock(avm_clock_id_system, SYS_MIN_FREQ);
-    avm_set_clock(avm_clock_id_cpu, MIPS_MIN_FREQ);
-#else /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
-    avalanche_clkc_set_freq(CLKC_SYS, SYS_MIN_FREQ);
-    avalanche_clkc_set_freq(CLKC_MIPS, MIPS_MIN_FREQ);
-#endif/*--- #else ---*/ /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
+    volatile unsigned int *system_pll_div1=(volatile unsigned int *)(CLOCK_BASE+0x118);
+    DBG_WE_TRC(("MinimizeClocks\n"));
+    /* Loesche Ratio-Bits im SystemDivider*/                  	
+    *system_pll_div1&=~(0x1F);
+    /* Setze Divider auf 10 => Geht davon aus, dass Standardeinstellung PreDiv=0 PLL=9 eingestellt ist.*/
+    *system_pll_div1|=9;
+#endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
+#elif defined(CONFIG_MIPS_UR8)/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#endif/*--- #elif defined(CONFIG_MIPS_UR8) ---*//*--- #if defined(CONFIG_MIPS_OHIO) ---*/
     return 0;
 }
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 int MinimizeCoreVoltage(int state){
+#if 0
+#ifdef CONFIG_MIPS_OHIO
+    /*
+     * The following code is used to boost CODEC voltage for Sangam250 by setting
+     * Buck Trim Bits in CTRL2. For Ohio250, the setting of Buck Trim Bits need
+     * to be set in datapump code because each reset of CODEC will clean these
+     * Buck Trim Bits.
+     */
+    struct _adsl_lock lock;
+    unsigned int rc;
+	
+	/* Hole Basisaddresse der CodeRegister auf dem DSP */
+    rc = dslhal_support_hostDspAddressTranslate((unsigned int)0x02040000, &lock);
+    if (rc== DSLHAL_ERROR_ADDRESS_TRANSLATE)
+    {
+        dprintf(1, "dslhal_support_hostDspAddressTranslate failed\n");
+        return DSLHAL_ERROR_ADDRESS_TRANSLATE;
+    }
+
+	//Setze Password (CodecRegister+103), um Buck digital Trim setzten zu können.
+	DSLHAL_REG8(rc+103)= 6;
+	
+	DSLHAL_REG8(rc+0x11) &= ~(0xF<<4); /* set Buck switcher Bits to Zero */
+    /*Sascha: Änderung der Spannung*/
+    /*--- if ( boost ){ ---*/
+    	/* set Buck switcher to 1,65V => 
+    	 * Wird bei retrain wieder auf 0 gesetzt, daher Buck Digital Trim auf Null.
+    	 * Dadurch wird der default (1,65V) aus trim block in PM benutzt. PDF S.24*/ 
+   		/* DSLHAL_REG8(rc+0x11) |= ((0x7<<5)|(1<<4)); */
+        /*--- printk("#### boostVoltage: DSP Core voltage set to 1,65 V ####\n"); ---*/
+    /*--- }else { ---*/ 
+    DSLHAL_REG8(rc+0x11) |= (1<<4); /* set Buck switcher to 1,5V (000) */
+    DBG_WE_TRC(("#### boostVoltage: DSP Core voltage set to 1,5 V ####\n"));
+    /*--- } ---*/
+    shim_osClockWait(64);
+    DBG_WE_TRC((5,"Set Buck Voltage for DSP\n"));
+    DBG_WE_TRC((6,"Current Contents of PRCR: 0x%x\n",(unsigned int)DSLHAL_REG32(REG_PRCR)));
+	
+	//DEBUG_ATM("[tiatm: %s] BuckSwitcherRegister=0x%02X\n",DSLHAL_REG8(rc+0x11));
+	/* Loesche Password: Zugriff ist nicht mehr erlaubt.*/
+	DSLHAL_REG8(rc+103)= 0;
+	
+    DBG_WE_TRC((4," dslhal_support_unresetDslSubsystem done\n"));
+
+#endif/*--- #ifdef CONFIG_MIPS_OHIO ---*/
+#endif
     return 0;
 }
+#endif/*--- #if !defined(CONFIG_MIPS_UR8) ---*/

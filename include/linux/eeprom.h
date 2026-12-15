@@ -1,7 +1,6 @@
 /* credit winbond-840.c
  */
 #include <asm/io.h>
-
 struct eeprom_ops {
 	void	(*set_cs)(void *ee);
 	void	(*clear_cs)(void *ee);
@@ -16,7 +15,7 @@ struct eeprom {
 	void *dev;
 	struct eeprom_ops *ops;
 
-	long		addr;
+	void __iomem *	addr;
 
 	unsigned	ee_addr_bits;
 
@@ -44,7 +43,7 @@ enum EEPROM_Cmds {
         EE_WriteCmd=(5 << 6), EE_ReadCmd=(6 << 6), EE_EraseCmd=(7 << 6),
 };
 
-void setup_ee_mem_bitbanger(struct eeprom *ee, long memaddr, int eesel_bit, int eeclk_bit, int eedo_bit, int eedi_bit, unsigned polarity)
+void setup_ee_mem_bitbanger(struct eeprom *ee, void __iomem *memaddr, int eesel_bit, int eeclk_bit, int eedo_bit, int eedi_bit, unsigned polarity)
 {
 	ee->addr = memaddr;
 	ee->eesel = 1 << eesel_bit;
@@ -60,7 +59,7 @@ void setup_ee_mem_bitbanger(struct eeprom *ee, long memaddr, int eesel_bit, int 
 /* foo. put this in a .c file */
 static inline void eeprom_update(struct eeprom *ee, u32 mask, int pol)
 {
-	long flags;
+	unsigned long flags;
 	u32 data;
 
 	spin_lock_irqsave(ee->lock, flags);

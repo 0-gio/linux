@@ -15,17 +15,31 @@
  * (C) Copyright 2002, Texas Instruments, Inc
  *******************************************************************************/
 
-#include <linux/config.h>
+#include <asm/semaphore.h>
 #include "led_platform.h"
-#include <asm/avalanche/generic/led_config.h>
-#include <asm/avalanche/generic/led_ioctl.h>
+#include <asm/mach-ohio/led_config.h>
 #include "led_hal.h"
+#if defined(CONFIG_MIPS_OHIO)
+#include <asm/mips-boards/ohio.h>
+#include <asm/mach_avm.h>
 #include <linux/avm_event.h>
 #include <asm/uaccess.h>
-
-/* include for gpio APIs */
-#include <asm/avalanche/generic/avalanche_misc.h>
-
+#include <linux/module.h>
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#if defined(CONFIG_MIPS_AR7)
+#include <asm/mips-boards/ar7.h>
+#include <asm/mach_avm.h>
+#include <linux/avm_event.h>
+#include <asm/uaccess.h>
+#include <linux/module.h>
+#endif /*--- #if defined(CONFIG_MIPS_AR7) ---*/
+#if defined(CONFIG_MIPS_UR8)
+#include <asm/mips-boards/ur8.h>
+#include <asm/mach_avm.h>
+#include <linux/avm_event.h>
+#include <asm/uaccess.h>
+#include <linux/module.h>
+#endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -34,19 +48,9 @@
 #else
 #define DEB_EVENT(args...)     
 #endif
-#if 0
-#define DEB_ERR(args...)     printk(KERN_ERR args)
-#define DEB_WARN(args...)    printk(KERN_WARNING args)
-#define DEB_INFO(args...)    printk(KERN_INFO args)
-#define DEB_TRACE(args...)   printk(KERN_INFO args)
-#else
-#define DEB_ERR(args...)     printk(KERN_ERR args)
-#define DEB_WARN(args...)
-#define DEB_INFO(args...)
-#define DEB_TRACE(args...)
-#endif
 
 #define REQUIRES_TIMER(x) ((x == LED_ONESHOT_ON) || (x == LED_ONESHOT_OFF) || (x == LED_FLASH) || (x == LED_BLINK_CODE0) || (x == LED_BLINK_CODE1) || (x == LED_BLINK_CODE2))
+
 
 /*******************TYPEDEFs**************************************************/
 typedef struct
@@ -84,11 +88,6 @@ typedef struct module_instance
         void *buffer;
     } event;
     STATE_ENTRY_T *states[MAX_STATE_ENTRIES];
-#if defined(CONFIG_LED_STATE_MEMORY)
-    unsigned int StateQueue[CONFIG_LED_STATE_MEMORY];
-    unsigned int read, write;
-#endif /*--- #if defined(CONFIG_LED_STATE_MEMORY) ---*/
-    void *module_entry;
 }
 MODULE_INSTANCE_T;
 
@@ -134,20 +133,6 @@ char *_led_blink_state_name[] = {
     "led_blink_2_state_next_pause"
 };
 
-#if CONFIG_LED_STATE_MEMORY_DEBUG > 0
-char *module_entry_name(void *module) {
-    MODULE_INSTANCE_T *pModule = (MODULE_INSTANCE_T *)module;
-    MODULE_ENTRY_T *pEntry     = (MODULE_ENTRY_T *)(pModule->module_entry);
-    if(pEntry)
-        return pEntry->name;
-    return "<invallid: no entry -> no name>";
-}
-
-unsigned int module_entry_instance(void *module) {
-    return ((MODULE_INSTANCE_T *)module)->instance;
-}
-#endif /*--- #if CONFIG_LED_STATE_MEMORY_DEBUG > 0 ---*/
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #define MAX_LATE_ACTIONS        20
@@ -164,7 +149,7 @@ static LED_OBJ_T *leds[MAX_LED_ENTRIES];
 static MODULE_ENTRY_T *modules[MAX_MODULE_ENTRIES];
 
 /* Declare Mutex lock */
-MUTEX_DECLARE (led_lock);
+spinlock_t avm_led_lock = SPIN_LOCK_UNLOCKED;
 
 /*  GPIO OFF STATE  */
 static unsigned int gpio_offstate_map[2];
@@ -174,137 +159,6 @@ static unsigned int num_gpios;
 
 /* LED handlers */
 static void (*led_mode_handler[NUM_LED_MODES]) (STATE_ENTRY_T * state);
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_LED_STATE_MEMORY)
-static void push_state(MODULE_INSTANCE_T *instance, unsigned int state) {
-    instance->StateQueue[instance->write] = state;
-    instance->write++;
-#if CONFIG_LED_STATE_MEMORY_DEBUG & 0x01
-    printk("[push_state] instance 0x%x: state=%u\n", (unsigned int)instance, state);
-#endif /*--- #if CONFIG_LED_STATE_MEMORY_DEBUG & 0x01 ---*/
-    if(instance->write == CONFIG_LED_STATE_MEMORY) {
-        instance->write = 0;
-    }
-    if(instance->write == instance->read) { /*--- wrap, overflow ---*/
-        instance->read++;
-        if(instance->read == CONFIG_LED_STATE_MEMORY) {
-            instance->read = 0;
-        }
-    }
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static unsigned int pop_state(MODULE_INSTANCE_T *instance) {
-    unsigned int state;
-    if(instance->write == instance->read) { /*--- empty ---*/
-        return -1;
-    }
-    state = instance->StateQueue[instance->read];
-    instance->read++;
-    if(instance->read == CONFIG_LED_STATE_MEMORY) {
-        instance->read = 0;
-    }
-#if CONFIG_LED_STATE_MEMORY_DEBUG & 0x01
-    printk("[push_state] instance 0x%x: state=%u\n", (unsigned int)instance, state);
-#endif /*--- #if CONFIG_LED_STATE_MEMORY_DEBUG & 0x01 ---*/
-    return state;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-struct _remap_led_table remap_led_table[10];
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-unsigned int avalanche_led_register_remap_led(struct _remap_led_table *table) {
-    unsigned int i;
-#if CONFIG_LED_STATE_MEMORY_DEBUG & 0x02
-    printk("[avalanche_led_register_remap_led] from=0x%x (\"%s\", %u) ",
-            table->from_module, 
-            module_entry_name(table->from_module),
-            module_entry_instance(table->from_module)
-    );
-    printk(" to=0x%x (\"%s\", %u) \n", 
-            table->to_module,
-            module_entry_name(table->to_module),
-            module_entry_instance(table->to_module)
-    );
-#endif /*--- #if CONFIG_LED_STATE_MEMORY_DEBUG & 0x02 ---*/
-    for(i = 0 ; i < 10 ; i++) {
-        if(remap_led_table[i].in_use == 0) {
-            remap_led_table[i] = *table;
-            remap_led_table[i].in_use = 1;  /* in_use wert ueberschreiben ! */
-#if CONFIG_LED_STATE_MEMORY_DEBUG & 0x02
-            printk("[avalanche_led_register_remap_led] success into entry %u\n", i);
-#endif /*--- #if CONFIG_LED_STATE_MEMORY_DEBUG & 0x02 ---*/
-            return 0;
-        }
-    }
-#if CONFIG_LED_STATE_MEMORY_DEBUG & 0x02
-    printk("[avalanche_led_register_remap_led] failed\n");
-#endif /*--- #if CONFIG_LED_STATE_MEMORY_DEBUG & 0x02 ---*/
-    return -1;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static int check_remap_led(MODULE_INSTANCE_T *module, unsigned int state_id) {
-    unsigned int i, ii;
-#if CONFIG_LED_STATE_MEMORY_DEBUG & 0x04
-    printk("[check_remap_led] module=0x%x (\"%s\", %u) state=%u\n", 
-            (unsigned int)module, 
-            module_entry_name(module),
-            module_entry_instance(module),
-            state_id);
-#endif /*--- #if CONFIG_LED_STATE_MEMORY_DEBUG & 0x04 ---*/
-    for(i = 0 ; i < 10 ; i++) {
-        if(remap_led_table[i].in_use == 0) {
-            continue;
-        }
-#if CONFIG_LED_STATE_MEMORY_DEBUG & 0x04
-        printk("[check_remap_led] test: remap_led_table[%u].from_module=0x%x (\"%s\", %u)  == module=0x%x (\"%s\", %u) \n", 
-                i,
-                (unsigned int)remap_led_table[i].from_module,
-                module_entry_name(remap_led_table[i].from_module),
-                module_entry_instance(remap_led_table[i].from_module),
-                (unsigned int)module,
-                module_entry_name(module),
-                module_entry_instance(module)
-              );
-#endif /*--- #if CONFIG_LED_STATE_MEMORY_DEBUG & 0x04 ---*/
-
-        if(remap_led_table[i].from_module == module) {
-#if CONFIG_LED_STATE_MEMORY_DEBUG & (0x04 | 0x08)
-            printk("[check_remap_led] entry found map to 0x%x (\"%s\", %u)\n", 
-                    (unsigned int)remap_led_table[i].to_module,
-                    module_entry_name(remap_led_table[i].to_module),
-                    module_entry_instance(remap_led_table[i].to_module)
-                    );
-#endif /*--- #if CONFIG_LED_STATE_MEMORY_DEBUG & (0x04 | 0x08) ---*/
-            for(ii = 0 ; ii < 10 ; ii++) {
-                if(remap_led_table[i].from_state[ii] == state_id) {
-                    if(remap_led_table[i].to_state[ii] == LED_STATE_IGNORE_STATE) {
-#if CONFIG_LED_STATE_MEMORY_DEBUG & (0x04 | 0x08)
-                        printk("[check_remap_led] state is mapped to ignore\n");
-#endif /*--- #if CONFIG_LED_STATE_MEMORY_DEBUG & (0x04 | 0x08) ---*/
-                        return 0;
-                    }
-#if CONFIG_LED_STATE_MEMORY_DEBUG & (0x04 | 0x08)
-                    printk("[check_remap_led] state is to %u\n", remap_led_table[i].to_state[ii]);
-#endif /*--- #if CONFIG_LED_STATE_MEMORY_DEBUG & (0x04 | 0x08) ---*/
-                    avalanche_led_action(remap_led_table[i].to_module, remap_led_table[i].to_state[ii]);
-                    return remap_led_table[i].remapped_only;
-                }
-            }
-            return 0;
-        }
-    }
-    return 0;
-}
-#endif /*--- #if defined(CONFIG_LED_STATE_MEMORY) ---*/
 
 
 
@@ -323,9 +177,9 @@ static void *led_malloc (int n) {
 unsigned led_state[2][MAX_MODULE_INSTANCES][32];  /*--- fuer 64 LEDs ---*/
 
 /*------------------------------------------------------------------------------------------*\
- *STATE_ENTRY_T * state
+ * STATE_ENTRY_T * state
 \*------------------------------------------------------------------------------------------*/
-static void avalanche_gpio_set(int * set_map,int *pos_map, STATE_ENTRY_T *state) {
+static void avalanche_gpio_set(int *set_map, int *pos_map, STATE_ENTRY_T *state) {
     
     unsigned int output_set_map;
     int i, index;
@@ -383,7 +237,7 @@ found:
         for(i = 0 ; i < 32 ; i++) {
             int ii;
             /*----------------------------------------------------------------------------------*\
-             * fuer jede LED die in pos_map gesetzt ist das zur instanz gehöhrende Bit in 
+             * fuer jede LED die in pos_map gesetzt ist das zur Instanz gehörende Bit in 
              * led_state löschen
             \*----------------------------------------------------------------------------------*/
             if(pos_map[index] & (1 << i)) {
@@ -392,7 +246,7 @@ found:
                 continue;
             }
             /*----------------------------------------------------------------------------------*\
-             * fuer jede LED die in set_map gesetzt ist das zur instanz gehöhrende Bit in 
+             * fuer jede LED die in set_map gesetzt ist das zur Instanz gehörende Bit in 
              * led_state setzen
             \*----------------------------------------------------------------------------------*/
             if((set_map[index] & (1 << i)) == 0) {
@@ -411,10 +265,18 @@ found:
 
         }
         output_set_map = ~output_set_map & pos_map[index];
-        
-        DEB_INFO("avalanche_gpio_set(output: 0x%x pos: 0x%x id=%u, index=%u)\n", output_set_map, pos_map[index], state->module_id, index);
-        /*--- die Power LED ist verkehrt herum angeschlossen ---*/
-        avalanche_gpio_out_value(output_set_map ^ (1 << 7), pos_map[index], index);
+
+        DEB_INFO("gpio_set(output: 0x%x pos: 0x%x id=%u, index=%u)\n", output_set_map, pos_map[index], state->module_id, index);
+#if defined(CONFIG_AVM_UBIK2)
+        ubik2_ioarea_systemservices->GPIO.GPOUT[index] &= ~pos_map[index];
+        ubik2_ioarea_systemservices->GPIO.GPOUT[index] |= output_set_map & pos_map[index];
+#endif /*--- #if defined(CONFIG_AVM_UBIK2) ---*/
+#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+        /*--- *GPIO_OUT &=  ~pos_map[index]; ---*/
+        /*--- *GPIO_OUT |= output_set_map & pos_map[index]; ---*/
+        avm_gpio_set_bitmask(pos_map[index], output_set_map); 
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+
     }
 }
 
@@ -447,7 +309,7 @@ static MODULE_INSTANCE_T *get_module (char *name, int instance)
             modules[module_id] = led_malloc (sizeof (MODULE_ENTRY_T));
 
             if (!modules[module_id])  {
-                DEB_ERR("[avalanche_led/get_module]: module (%u) not vallid\n", module_id);
+                DEB_ERR("[avalanche_led/get_module]: module (%u) not valid\n", module_id);
                 return NULL;
             }
 
@@ -467,14 +329,12 @@ static MODULE_INSTANCE_T *get_module (char *name, int instance)
 
     if (!modules[module_id]->module_instance[instance]) {
         modules[module_id]->module_instance[instance] = led_malloc (sizeof (MODULE_INSTANCE_T));
-
     }
 
     if (!modules[module_id]->module_instance[instance]) {
-        DEB_ERR("[avalanche_led/get_module]: instance (%u) not vallid\n", instance);
+        DEB_ERR("[avalanche_led/get_module]: instance (%u) not valid\n", instance);
         return NULL;
     }
-    modules[module_id]->module_instance[instance]->module_entry = modules[module_id];
 
     mod_inst = modules[module_id]->module_instance[instance];
     mod_inst->module_id = module_id;
@@ -545,12 +405,13 @@ static LED_OBJ_T *get_led (int * pos_map)
 static void led_oneshot_on_timer_func (int arg) {
     STATE_ENTRY_T *state = (STATE_ENTRY_T *) arg;
     LED_OBJ_T *led = state->led;
+    unsigned long flags;
 
-    MUTEX_GET (led_lock);
+    spin_lock_irqsave(&avm_led_lock, flags);
     state->timer_running = 0;
     led->state[state->instance] = LED_OFF;
-    avalanche_gpio_set (state->map2, led->pos_map, state);
-    MUTEX_RELEASE (led_lock);
+    avalanche_gpio_set(state->map2, led->pos_map, state);
+    spin_unlock_irqrestore(&avm_led_lock, flags);
 
 }
 
@@ -559,12 +420,13 @@ static void led_oneshot_on_timer_func (int arg) {
 static void led_oneshot_off_timer_func (int arg) {
     STATE_ENTRY_T *state = (STATE_ENTRY_T *) arg;
     LED_OBJ_T *led = state->led;
+    unsigned long flags;
 
-    MUTEX_GET (led_lock);
+    spin_lock_irqsave(&avm_led_lock, flags);
     state->timer_running = 0;
     led->state[state->instance] = LED_ON;
     avalanche_gpio_set(state->map2, led->pos_map, state);
-    MUTEX_RELEASE (led_lock);
+    spin_unlock_irqrestore(&avm_led_lock, flags);
 
 }
 
@@ -573,12 +435,13 @@ static void led_oneshot_off_timer_func (int arg) {
 static void led_flash_timer_func (int arg) {
     STATE_ENTRY_T *state = (STATE_ENTRY_T *) arg;
     LED_OBJ_T *led = state->led;
+    unsigned long flags;
 
-    MUTEX_GET (led_lock);
+    spin_lock_irqsave(&avm_led_lock, flags);
 
     if (led->state[state->instance] != LED_FLASH) {
         state->timer_running = 0;
-        MUTEX_RELEASE (led_lock);
+        spin_unlock_irqrestore(&avm_led_lock, flags);
         DEB_INFO("[led_flash_timer_func] instance = %u state (%u) != LED_FLASH: stop timer\n", state->instance, led->state[state->instance]);
         return;
     }
@@ -593,7 +456,7 @@ static void led_flash_timer_func (int arg) {
           os_timer_add (state->os_timer, state->param1, (int)state);
     }
 
-    MUTEX_RELEASE (led_lock);
+    spin_unlock_irqrestore(&avm_led_lock, flags);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -606,8 +469,9 @@ static void led_blink_code_timer_func (int arg) {
     LED_OBJ_T *led = state->led;
     enum _led_blink_state blink_state =  (state->timer_running >> 1) & 0xFF;
     unsigned int blink_count          = state->timer_running >> 9;
+    unsigned long flags;
 
-    MUTEX_GET (led_lock);
+    spin_lock_irqsave(&avm_led_lock, flags);
 
     switch(blink_state) {
         case led_blink_0_state_next_on_0:
@@ -635,7 +499,7 @@ static void led_blink_code_timer_func (int arg) {
             break;
     }
     if(state->timer_running == 0) {
-        MUTEX_RELEASE (led_lock);
+        spin_unlock_irqrestore(&avm_led_lock, flags);
         DEB_INFO("[led_blink_code_timer_funcX] instance = %u state (%u) != LED_LED_BLINK_CODE[012]: stop timer\n", state->instance, led->state[state->instance]);
         return;
     }
@@ -730,7 +594,7 @@ static void led_blink_code_timer_func (int arg) {
     }
     if(state->timer_running)
         state->timer_running = (blink_state << 1) | (blink_count << 9) | 1;
-    MUTEX_RELEASE (led_lock);
+    spin_unlock_irqrestore(&avm_led_lock, flags);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -950,7 +814,7 @@ static int led_get_map(LED_CONFIG_T *led_cfg, int *p_pos_map, int *p_map1, int *
             return -1;
         }
 
-        gpio_map = 1 << pos;        
+        gpio_map = 1 << pos;
 
         pos_map[index] |= gpio_map;
         
@@ -1045,8 +909,7 @@ static int configure_state(STATE_ENTRY_T *state_entry, LED_CONFIG_T *led_cfg) {
    
     /* enable gpio pins */
     for(i = 0 ; i < led_cfg->gpio_num ; i++) {
-        if((led_cfg->gpio[i] >= 0) && (led_cfg->gpio[i] < 32))
-            avalanche_gpio_ctrl(led_cfg->gpio[i], GPIO_PIN, GPIO_OUTPUT_PIN);
+        avm_gpio_ctrl(led_cfg->gpio[i], GPIO_PIN, GPIO_OUTPUT_PIN);
     }
 
     return 0;
@@ -1142,7 +1005,7 @@ int avalanche_led_hal_init (int  *gpio_off_value, int num_gpio_pins) {
     num_gpios = num_gpio_pins + 4;
     assign_map(gpio_offstate_map, gpio_off_value);
 
-    MUTEX_INIT (led_lock);
+    spin_lock_init(&avm_led_lock);
 
     /* initialize led state function handlers */
     led_mode_handler[LED_ON]          = led_on;
@@ -1174,7 +1037,8 @@ int avalanche_led_hal_init (int  *gpio_off_value, int num_gpio_pins) {
  ***************************************************************************/
 int avalanche_led_config_set(LED_CONFIG_T * led_cfg) {
     MODULE_INSTANCE_T *module;
-    MUTEX_GET (led_lock);
+    unsigned long flags;
+    spin_lock_irqsave(&avm_led_lock, flags);
     module = get_module (led_cfg->name, led_cfg->instance);
 
     if (!module)
@@ -1208,13 +1072,13 @@ int avalanche_led_config_set(LED_CONFIG_T * led_cfg) {
         goto config_failed;
     }
 
-    MUTEX_RELEASE (led_lock);
+    spin_unlock_irqrestore(&avm_led_lock, flags);
 
     return 0;
 
 config_failed:
 
-    MUTEX_RELEASE (led_lock);
+    spin_unlock_irqrestore(&avm_led_lock, flags);
     return -1;
 }
 
@@ -1231,20 +1095,10 @@ config_failed:
 
 void *avalanche_led_register (const char *mod_name, int instance) {
     void *p;
-#if CONFIG_LED_STATE_MEMORY_DEBUG & 0x10
-    printk("[avalanche_led_register] name=\"%s\" instance=%u\n", mod_name, instance);
-#endif /*--- #if CONFIG_LED_STATE_MEMORY_DEBUG & 0x10 ---*/
-    MUTEX_GET (led_lock);
+    unsigned long flags;
+    spin_lock_irqsave(&avm_led_lock, flags);
     p = (void *)get_module ((char *)mod_name, instance);
-    MUTEX_RELEASE (led_lock);
-
-#if CONFIG_LED_STATE_MEMORY_DEBUG & 0x10
-    printk("[avalanche_led_register] result: 0x%x (\"%s\", %u) \n", 
-            (MODULE_INSTANCE_T *)(p),
-            module_entry_name((MODULE_INSTANCE_T *)(p)),
-            module_entry_instance((MODULE_INSTANCE_T *)(p))
-    );
-#endif /*--- #if CONFIG_LED_STATE_MEMORY_DEBUG & 0x10 ---*/
+    spin_unlock_irqrestore(&avm_led_lock, flags);
     return p;
 }
 
@@ -1308,12 +1162,13 @@ void avalanche_led_event_action (void *module, int state_id, unsigned int param_
  ***************************************************************************/
 void avalanche_led_action (void *module, int state_id) {
 
-    MUTEX_GET (led_lock);
+    unsigned long flags;
+    spin_lock_irqsave(&avm_led_lock, flags);
     if(avalanche_led_configurated == 0) {
         int i;
         if(module == NULL) {
             DEB_ERR("[avalanche_led_action] no handle\n");
-            MUTEX_RELEASE (led_lock);
+            spin_unlock_irqrestore(&avm_led_lock, flags);
             return;
         }
         for(i = 0 ; i < MAX_LATE_ACTIONS ; i++) {
@@ -1331,44 +1186,22 @@ void avalanche_led_action (void *module, int state_id) {
                 break;
             }
         }
-        MUTEX_RELEASE (led_lock);
+        spin_unlock_irqrestore(&avm_led_lock, flags);
         return;
     }
-#if defined(CONFIG_LED_STATE_MEMORY)
-#if CONFIG_LED_STATE_MEMORY_DEBUG & 0x04
-    printk("[avalanche_led_action]: module 0x%x (\"%s\", %u) state %u\n",
-            (unsigned int)module,
-            module_entry_name(module),
-            module_entry_instance(module),
-            state_id);
-#endif /*--- #if CONFIG_LED_STATE_MEMORY_DEBUG & 0x04 ---*/
-    if(check_remap_led(module, state_id)) {
-#if CONFIG_LED_STATE_MEMORY_DEBUG & (0x04 | 0x08)
-        printk("[avalanche_led_action]: remap only\n");
-#endif /*--- #if CONFIG_LED_STATE_MEMORY_DEBUG & (0x04 | 0x08) ---*/ 
-        return;
-    }
-#endif /*--- #if defined(CONFIG_LED_STATE_MEMORY) ---*/
 
     if(avalanche_led_configurated == 1) {
         if(state_id & 0x8000) {
             state_id &= ~0x8000;
         } else {
-            MUTEX_RELEASE (led_lock);
+            spin_unlock_irqrestore(&avm_led_lock, flags);
             return;
         }
     }
 
     if (module && (state_id < MAX_STATE_ENTRIES)) {
+
         STATE_ENTRY_T *state = ((MODULE_INSTANCE_T *) (module))->states[state_id];
-#if defined(CONFIG_LED_STATE_MEMORY)
-        push_state(module, state);
-        if(state == LED_STATE_LAST_STATE) {
-            unsigned int tmp = pop_state(module);
-            if(tmp != -1)
-                state = 0; /*--- default off state ---*/
-        } else
-#endif /*--- #if defined(CONFIG_LED_STATE_MEMORY) ---*/
         if (state) {
             state->handler (state);
         } else {
@@ -1376,13 +1209,13 @@ void avalanche_led_action (void *module, int state_id) {
             int id = ((MODULE_INSTANCE_T *) (module))->module_id;
             char *name = modules[id]->name;
             name = name ? name : "unknown";
-            DEB_WARN("[avalanche_led_action]: '%s' state_id %u not vallid\n", name, state_id);
+            DEB_WARN("[avalanche_led_action]: '%s' state_id %u not valid\n", name, state_id);
 #endif
         }
     } else {
         DEB_ERR("[avalanche_led_action]: ERROR: module = 0x%p (null) or state_id(%u) >= MAX(%u)\n", module, state_id, MAX_STATE_ENTRIES);
     }
-    MUTEX_RELEASE (led_lock);
+    spin_unlock_irqrestore(&avm_led_lock, flags);
     return;
 }
 
@@ -1484,3 +1317,10 @@ int avalanche_led_config_get(LED_CONFIG_T *led_cfg,int module_id,int instance, i
 
     return -1;
 }
+
+
+/*******************Export Symbols********************************************/
+EXPORT_SYMBOL(avalanche_led_action);
+EXPORT_SYMBOL(avalanche_led_register);
+EXPORT_SYMBOL(avalanche_led_unregister);
+/*****************************************************************************/

@@ -1,29 +1,29 @@
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
-#include <linux/proc_fs.h>
-#include <linux/sched.h>
-#include <asm/uaccess.h>
-#include <linux/config.h>
-#include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
-#include <linux/devfs_fs_kernel.h>
-#include <linux/fs.h>
-#include <asm/semaphore.h>
 #include <asm/errno.h>
+#include <asm/uaccess.h>
 #include <linux/wait.h>
-#include <linux/vmalloc.h>
 #include <linux/poll.h>
-#include <asm/smplock.h>
+#include <linux/ar7wdt.h>
+#include <linux/timer.h>
+#include <linux/cpufreq.h>
+#include <linux/kdev_t.h>
+#include <linux/cdev.h>
+#include <linux/fs.h>
 
+#include <asm/mach_avm.h>
+#include <asm/mips-boards/prom.h>
 #include <linux/avm_i2c.h>
 
 #define MODULE_NAME     "avm-i2c"
 MODULE_DESCRIPTION("AVM I2C Driver");
-#define MODULE_VERSION "1.0"
+MODULE_VERSION("1.0");
 MODULE_LICENSE("\n(C) Copyright 2004, 2005, AVM");
 
 /*-----------------------------------------------------------------------------------------------*\
@@ -36,9 +36,12 @@ static void i2c_cleanup(void);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _i2c {
-    int major;
-    int minor;
-    devfs_handle_t devfs_handle;
+    /*--- int major; ---*/
+    /*--- int minor; ---*/
+    /*--- devfs_handle_t devfs_handle; ---*/
+	struct char_device_struct *device_region;
+    dev_t                      device;
+    struct cdev               *cdev;
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -70,25 +73,38 @@ struct file_operations i2c_fops = {
     /*--- poll: i2c_poll, ---*/
 };
 
+
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 int __init i2c_init(void) {
+    int reason;
 
-    DEB_INFO("[%s]: register_chrdev()\n", "i2c");
-    i2c.major = register_chrdev(0 /*--- dynamic major ---*/, "i2c", &i2c_fops);
-    if(i2c.major < 1) {
-        DEB_ERR("%s: register_chrdrv failed: reason %d\n", "i2c", i2c.major);
+    i2c.device = MKDEV(AVM_I2C_MAJOR, 0);
+    reason = register_chrdev_region(i2c.device, 1, "watchdog");
+    if(reason) {
+        printk("[i2c] register_chrdev_region failed: reason %d!\n", reason);
+        return -ERESTARTSYS;
+    }
+
+    i2c.cdev = cdev_alloc();
+    if (!i2c.cdev) {
+        unregister_chrdev_region(i2c.device, 1);
+        printk("[i2c] cdev_alloc failed!\n");
+        return -ERESTARTSYS;
+    }
+
+    i2c.cdev->owner = i2c_fops.owner;
+    i2c.cdev->ops = &i2c_fops;
+    kobject_set_name(&(i2c.cdev->kobj), "i2c");
+
+    if (cdev_add(i2c.cdev, i2c.device, 1)) { 
+        kobject_put(&i2c.cdev->kobj);
+        unregister_chrdev_region(i2c.device, 1);
+        printk("[i2c] cdev_add failed!\n");
         return -ERESTARTSYS;
     }
 
     sema_init(&i2c_sema, 1);
-
-    i2c_hw_init(i2c_frequency);
-    i2c.minor   = 0;
-	i2c.devfs_handle = devfs_register(NULL, "i2c", DEVFS_FL_DEFAULT, i2c.major, i2c.minor,
-                                	   S_IFCHR | S_IRUGO | S_IWUSR, &i2c_fops, NULL);
-
-    DEB_INFO("[%s]: major %d (success)\n", "i2c", i2c.major);
 
     return 0;
 }
@@ -98,11 +114,13 @@ module_init(i2c_init);
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void __exit i2c_cleanup(void) {
-    DEB_INFO("[%s]: unregister_chrdev(%u)\n", "i2c", i2c.major);
+    DEB_INFO("[%s]: unregister_chrdev(%u)\n", "i2c", MAJOR(i2c.device));
     i2c_hw_deinit();
-    if(i2c.devfs_handle)
-	    devfs_unregister(i2c.devfs_handle);
-	devfs_unregister_chrdev(i2c.major, "i2c");
+
+    if(i2c.cdev) {
+        cdev_del(i2c.cdev); /* Delete char device */
+        unregister_chrdev_region(i2c.device, 1);
+    }
     return;
 }
 
@@ -128,7 +146,6 @@ static int i2c_open(struct inode *inode, struct file *filp) {
         return -ERESTARTSYS;
     }
 
-    MOD_INC_USE_COUNT;
     up(&i2c_sema);
     DEB_INFO("[%s]: i2c_open: open success flags=0x%x\n", "i2c", filp->f_flags);
     return 0;
@@ -146,7 +163,6 @@ static int i2c_close(struct inode *inode, struct file *filp) {
     }
     /*--- achtung auf ind wartende "gefreien" und warten bis alle fertig ---*/
 
-    MOD_DEC_USE_COUNT;
     up(&i2c_sema);
     return 0;
 }
@@ -270,9 +286,3 @@ static int i2c_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl_
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-
-
-EXPORT_NO_SYMBOLS;
-
-/*-----------------------------------------------------------------------------------------------*\
-\*-----------------------------------------------------------------------------------------------*/

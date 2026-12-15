@@ -26,8 +26,6 @@
 /*
  * Generic virtual read/write
  */
-#define __arch_getw(a)		(*(volatile unsigned short *)(a))
-#define __arch_putw(v,a)	(*(volatile unsigned short *)(a) = (v))
 /*#define outsw   __arch_writesw
 #define outsl   __arch_writesl
 #define outsb   __arch_writesb
@@ -35,12 +33,7 @@
 #define insw    __arch_readsw
 #define insl    __arch_readsl*/
 
-#define __io(a)			(a)
+#define __io(a)			((void __iomem *)(a))
 #define __mem_pci(a)            (a) 
-#define __arch_getw(a)			(*(volatile unsigned short  *)(a))
-#define __arch_putw(v,a)		(*(volatile unsigned short *)(a) = (v))
-#define iomem_valid_addr(off,size) (1)
-#define iomem_to_phys(off) (off)
-
 
 #endif

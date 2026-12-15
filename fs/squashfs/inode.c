@@ -1,7 +1,7 @@
 /*
  * Squashfs - a compressed read only filesystem for Linux
  *
- * Copyright (c) 2002, 2003, 2004 Phillip Lougher <plougher@users.sourceforge.net>
+ * Copyright (c) 2002, 2003, 2004, 2005 Phillip Lougher <phillip@lougher.demon.co.uk>
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -16,42 +16,38 @@
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
  * Foundation, 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
- * Squashfs - a compressed read only filesystem for Linux
  *
  * inode.c
  */
 
 /*--- #define SQUASHFS_1_0_COMPATIBILITY ---*/
+#include <linux/config.h>
 
 #include <linux/types.h>
-
-#include <linux/zlib_fs.h>
-
 #include <linux/squashfs_fs.h>
 #include <linux/module.h>
 #include <linux/errno.h>
 #include <linux/slab.h>
 #include <linux/fs.h>
-#include <linux/locks.h>
+#include <linux/smp_lock.h>
+#include <linux/slab.h>
+#include <linux/squashfs_fs_sb.h>
+#include <linux/squashfs_fs_i.h>
+#include <linux/buffer_head.h>
+#include <linux/vfs.h>
 #include <linux/init.h>
 #include <linux/dcache.h>
 #include <asm/uaccess.h>
 #include <linux/wait.h>
 #include <asm/semaphore.h>
+#include <linux/zlib.h>
 #include <linux/blkdev.h>
 #include <linux/vmalloc.h>
 #include <linux/LzmaDecode.h>
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#define zlib_inflateInit            zlib_fs_inflateInit    
-#define zlib_inflate                zlib_fs_inflate
-#define zlib_inflateEnd             zlib_fs_inflateEnd
-#define zlib_inflate_workspacesize  zlib_fs_inflate_workspacesize
+/*--- #define SQUASH_FS_TRACE ---*/
 
-/*--- #define SQUASHFS_TRACE ---*/
-
-#ifdef SQUASHFS_TRACE
+#ifdef SQUASH_FS_TRACE
 #define TRACE(s, args...)				printk(KERN_NOTICE "SQUASHFS: "s, ## args)
 #else
 #define TRACE(s, args...)				{}
@@ -59,17 +55,15 @@
 
 #define ERROR(s, args...)				printk(KERN_ERR "SQUASHFS error: "s, ## args)
 
-#define SERROR(s, args...)				if(!silent) printk(KERN_ERR "SQUASHFS error: "s, ## args)
+#define SERROR(s, args...)				/* if(!silent) */printk(KERN_ERR "SQUASHFS error: "s, ## args)
 #define WARNING(s, args...)				printk(KERN_WARNING "SQUASHFS: "s, ## args)
 
-static struct super_block *squashfs_read_super(struct super_block *, void *, int);
-static void squashfs_put_super(struct super_block *);
-static int squashfs_statfs(struct super_block *, struct statfs *);
+static int squashfs_statfs(struct super_block *, struct kstatfs *);
 static int squashfs_symlink_readpage(struct file *file, struct page *page);
 static int squashfs_readpage(struct file *file, struct page *page);
 static int squashfs_readpage4K(struct file *file, struct page *page);
 static int squashfs_readdir(struct file *, void *, filldir_t);
-static struct dentry *squashfs_lookup(struct inode *, struct dentry *);
+static struct dentry *squashfs_lookup(struct inode *, struct dentry *, struct nameidata *);
 static unsigned int read_data(struct super_block *s, char *buffer,
 		unsigned int index, unsigned int length, unsigned int *next_index);
 static int squashfs_get_cached_block(struct super_block *s, char *buffer,
@@ -79,6 +73,15 @@ static struct inode *squashfs_iget(struct super_block *s, squashfs_inode inode);
 static unsigned int read_blocklist(struct inode *inode, int index, int readahead_blks,
 		char *block_list, unsigned short **block_p, unsigned int *bsize);
 static void squashfs_put_super(struct super_block *s);
+static struct super_block *squashfs_get_sb(struct file_system_type *, int, const char *, void *);
+static struct inode *squashfs_alloc_inode(struct super_block *sb);
+static void squashfs_destroy_inode(struct inode *inode);
+static int init_inodecache(void);
+static void destroy_inodecache(void);
+#if defined(CONFIG_NFSD) || defined(CONFIG_NFSD_MODULE)
+static struct dentry *squashfs_get_parent(struct dentry *child);
+/*--- static struct dentry *squashfs_get_dentry(struct super_block *sb, void *inump); ---*/
+#endif
 
 #ifdef SQUASHFS_1_0_COMPATIBILITY
 static int squashfs_readpage_lessthan4K(struct file *file, struct page *page);
@@ -93,105 +96,215 @@ static z_stream stream;
 static int use_lzma;
 static CLzmaDecoderState lzma_decoder_state;
 
-static DECLARE_FSTYPE_DEV(squashfs_fs_type, "squashfs", squashfs_read_super);
+static struct file_system_type squashfs_fs_type = {
+	.owner = THIS_MODULE,
+	.name = "squashfs",
+	.get_sb = squashfs_get_sb,
+	.kill_sb = kill_block_super,
+	.fs_flags = FS_REQUIRES_DEV
+	};
 
 static unsigned char squashfs_filetype_table[] = {
 	DT_UNKNOWN, DT_DIR, DT_REG, DT_LNK, DT_BLK, DT_CHR, DT_FIFO, DT_SOCK
 };
 
 static struct super_operations squashfs_ops = {
-	statfs: squashfs_statfs,
-	put_super: squashfs_put_super,
+	.alloc_inode = squashfs_alloc_inode,
+	.destroy_inode = squashfs_destroy_inode,
+	.statfs = squashfs_statfs,
+	.put_super = squashfs_put_super,
+    .read_inode = make_bad_inode,
 };
 
+#if defined(CONFIG_NFSD) || defined(CONFIG_NFSD_MODULE)
+static struct export_operations squashfs_export_ops = {
+	/*--- .get_dentry	= squashfs_get_dentry, ---*/
+	.get_parent = squashfs_get_parent,
+};
+#endif
+
 static struct address_space_operations squashfs_symlink_aops = {
-	readpage: squashfs_symlink_readpage
+	.readpage = squashfs_symlink_readpage
 };
 
 static struct address_space_operations squashfs_aops = {
-	readpage: squashfs_readpage
+	.readpage = squashfs_readpage
 };
 
 static struct address_space_operations squashfs_aops_4K = {
-	readpage: squashfs_readpage4K
+	.readpage = squashfs_readpage4K
 };
 
 #ifdef SQUASHFS_1_0_COMPATIBILITY
 static struct address_space_operations squashfs_aops_lessthan4K = {
-	readpage: squashfs_readpage_lessthan4K
+	.readpage = squashfs_readpage_lessthan4K
 };
 #endif
 
 static struct file_operations squashfs_dir_ops = {
-	read: generic_read_dir,
-	readdir: squashfs_readdir
+	.read = generic_read_dir,
+	.readdir = squashfs_readdir
 };
 
 static struct inode_operations squashfs_dir_inode_ops = {
-	lookup: squashfs_lookup
+	.lookup = squashfs_lookup
 };
 
 
-static struct buffer_head *get_block_length(struct super_block *s, int *cur_index, int *offset, int *c_byte)
+static inline struct squashfs_inode_info *SQUASHFS_I(struct inode *inode)
 {
-	squashfs_sb_info *msBlk = &s->u.squashfs_sb;
+	return list_entry(inode, struct squashfs_inode_info, vfs_inode);
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_NFSD) || defined(CONFIG_NFSD_MODULE)
+struct dentry *squashfs_get_parent(struct dentry *child)
+{
+	struct dentry *parent;
+	struct inode *inode;
+	struct dentry dotdot;
+    struct dentry *d_entry;
+
+	dotdot.d_name.name = "..";
+	dotdot.d_name.len = 2;
+
+    d_entry = squashfs_lookup(child->d_inode, &dotdot, NULL);
+    if (d_entry)
+        inode = d_entry->d_inode;
+    else {
+        printk("[squashfs_get_parent] no entry\n");
+        return ERR_PTR(-ENOENT);
+    }
+
+	if ((int)inode <= 0) {
+        printk("[squashfs_get_parent] no inode found 0x%p\n", inode);
+		return ERR_PTR(-EACCES);
+    }
+
+	parent = d_alloc_anon(inode);
+	if (!parent) {
+		iput(inode);
+		parent = ERR_PTR(-ENOMEM);
+	}
+
+    TRACE("[squashfs_get_parent] 0x%p %s\n", parent, parent->d_iname);
+	return parent;
+} 
+
+/*--- squashfs_iget kann an dieser Stelle nicht genutzt werden, da die i_ino des VFS ---*/
+/*--- nicht identisch mit der des Squashfs ist. Squashfs nutzt 32k Blöcke die für das VFS ---*/
+/*--- auf 4k Blöcke gemappt werden. ---*/ 
+#if 0
+static struct dentry *squashfs_get_dentry(struct super_block *sb, void *inump) {
+
+	struct inode *inode = NULL;
+	struct dentry *result;
+	__u32 *fh = inump;
+
+    printk("[squashfs_get_dentry] ino 0x%x\n", fh[0]);
+	inode = iget(sb, fh[0]);
+	if (!inode || is_bad_inode(inode) || inode->i_generation != fh[1]) {
+		if (inode)
+			iput(inode);
+		inode = NULL;
+        printk("[squashfs_get_dentry] no inode try again\n");
+	}
+
+    if (!inode) {
+        printk("[squashfs_get_dentry] call squashfs_iget 0x%x\n", fh[0]);
+        inode = squashfs_iget(sb, fh[0]);
+    }
+    if (!inode) {
+        printk("[squashfs_get_dentry] iget called no inode\n");
+        return ERR_PTR(-ESTALE);
+    }
+
+	/* now to find a dentry.
+	 * If possible, get a well-connected one
+	 */
+	result = d_alloc_anon(inode);
+	if (result == NULL) {
+		iput(inode);
+		return ERR_PTR(-ENOMEM);
+	}
+    return result;
+
+}
+#endif 
+#endif
+
+static struct buffer_head *get_block_length(struct super_block *s,
+				int *cur_index, int *offset, int *c_byte)
+{
+	squashfs_sb_info *msblk = s->s_fs_info;
 	unsigned short temp;
 	struct buffer_head *bh;
 
-	/*--- if(!(bh = sb_bread(s, *cur_index))) ---*/
-    if(!(bh = bread(s->s_dev, *cur_index, s->s_blocksize)))
-		return NULL;
+	if (!(bh = sb_bread(s, *cur_index)))
+		goto out;
 
-	if(msBlk->devblksize - *offset == 1) {
-		if(msBlk->swap)
-			((unsigned char *) &temp)[1] = *((unsigned char *) (bh->b_data + *offset));
+	if (msblk->devblksize - *offset == 1) {
+		if (msblk->swap)
+			((unsigned char *) &temp)[1] = *((unsigned char *)
+				(bh->b_data + *offset));
 		else
-			((unsigned char *) &temp)[0] = *((unsigned char *) (bh->b_data + *offset));
+			((unsigned char *) &temp)[0] = *((unsigned char *)
+				(bh->b_data + *offset));
 		brelse(bh);
-		/*--- if(!(bh = sb_bread(s, ++(*cur_index)))) ---*/
-        if(!(bh = bread(s->s_dev, ++(*cur_index), s->s_blocksize)))
-			return NULL;
-		if(msBlk->swap)
-			((unsigned char *) &temp)[0] = *((unsigned char *) bh->b_data); 
+		if (!(bh = sb_bread(s, ++(*cur_index))))
+			goto out;
+		if (msblk->swap)
+			((unsigned char *) &temp)[0] = *((unsigned char *)
+				bh->b_data); 
 		else
-			((unsigned char *) &temp)[1] = *((unsigned char *) bh->b_data); 
+			((unsigned char *) &temp)[1] = *((unsigned char *)
+				bh->b_data); 
 		*c_byte = temp;
 		*offset = 1;
-	}
-	else {
-		if(msBlk->swap) {
-			unsigned short temp;
-			((unsigned char *) &temp)[1] = *((unsigned char *) (bh->b_data + *offset));
-			((unsigned char *) &temp)[0] = *((unsigned char *) (bh->b_data + *offset + 1)); 
-			*c_byte = temp;
-		} else
-			*c_byte = *((unsigned short *) (bh->b_data + *offset));
+	} else {
+		if (msblk->swap) {
+			((unsigned char *) &temp)[1] = *((unsigned char *)
+				(bh->b_data + *offset));
+			((unsigned char *) &temp)[0] = *((unsigned char *)
+				(bh->b_data + *offset + 1)); 
+		} else {
+			((unsigned char *) &temp)[0] = *((unsigned char *)
+				(bh->b_data + *offset));
+			((unsigned char *) &temp)[1] = *((unsigned char *)
+				(bh->b_data + *offset + 1)); 
+		}
+		*c_byte = temp;
 		*offset += 2;
 	}
-	if(SQUASHFS_CHECK_DATA(msBlk->sBlk.flags)) {
-		if(*offset == msBlk->devblksize) {
-			brelse(bh);
-			/*--- if(!(bh = sb_bread(s, ++(*cur_index)))) ---*/
-            if(!(bh = bread(s->s_dev, ++(*cur_index), s->s_blocksize)))
-				return NULL;
-			offset = 0;
-		}
-		if(*((unsigned char *) (bh->b_data + *offset)) != SQUASHFS_MARKER_BYTE) {
-			ERROR("Metadata block marker corrupt @ %x\n", *cur_index);
-			brelse(bh);
-			return NULL;
-		}
-		*offset ++;
-	}
 
+	if (SQUASHFS_CHECK_DATA(msblk->sBlk.flags)) {
+		if (*offset == msblk->devblksize) {
+			brelse(bh);
+			if (!(bh = sb_bread(s, ++(*cur_index))))
+				goto out;
+			*offset = 0;
+		}
+		if (*((unsigned char *) (bh->b_data + *offset)) !=
+						SQUASHFS_MARKER_BYTE) {
+			ERROR("Metadata block marker corrupt @ %x\n",
+						*cur_index);
+			brelse(bh);
+			goto out;
+		}
+		(*offset)++;
+	}
 	return bh;
+
+out:
+	return NULL;
 }
 
 
 static unsigned int read_data(struct super_block *s, char *buffer,
 		unsigned int index, unsigned int length, unsigned int *next_index)
 {
-	squashfs_sb_info *msBlk = &s->u.squashfs_sb;
+	squashfs_sb_info *msBlk = (squashfs_sb_info *)s->s_fs_info;
 	struct buffer_head *bh[((SQUASHFS_FILE_MAX_SIZE - 1) >> msBlk->devblksize_log2) + 2];
 	unsigned int offset = index & ((1 << msBlk->devblksize_log2) - 1);
 	unsigned int cur_index = index >> msBlk->devblksize_log2;
@@ -208,12 +321,10 @@ static unsigned int read_data(struct super_block *s, char *buffer,
 
 		TRACE("Block @ 0x%x, %scompressed size %d\n", index, compressed ? "" : "un", (unsigned int) c_byte);
 
-		/*--- if(!(bh[0] = sb_getblk(s, cur_index))) ---*/
-		if(!(bh[0] = getblk(s->s_dev, cur_index, s->s_blocksize)))
+		if(!(bh[0] = sb_getblk(s, cur_index)))
 			goto block_release;
 		for(b = 1; bytes < c_byte; b++) {
-			/*--- if(!(bh[b] = sb_getblk(s, ++cur_index))) ---*/
-			if(!(bh[b] = getblk(s->s_dev, ++cur_index, s->s_blocksize)))
+			if(!(bh[b] = sb_getblk(s, ++cur_index)))
 				goto block_release;
 			bytes += msBlk->devblksize;
 		}
@@ -230,8 +341,7 @@ static unsigned int read_data(struct super_block *s, char *buffer,
 		TRACE("Block @ 0x%x, %scompressed size %d\n", index, compressed ? "" : "un", (unsigned int) c_byte);
 
 		for(b = 1; bytes < c_byte; b++) {
-			/*--- if(!(bh[b] = sb_getblk(s, ++cur_index))) ---*/
-			if(!(bh[b] = getblk(s->s_dev, ++cur_index, s->s_blocksize)))
+			if(!(bh[b] = sb_getblk(s, ++cur_index)))
 				goto block_release;
 			bytes += msBlk->devblksize;
 		}
@@ -244,6 +354,8 @@ static unsigned int read_data(struct super_block *s, char *buffer,
 	for(bytes = 0, k = 0; k < b; k++) {
 		avail_bytes = (c_byte - bytes) > (msBlk->devblksize - offset) ? msBlk->devblksize - offset : c_byte - bytes;
 		wait_on_buffer(bh[k]);
+		if (!buffer_uptodate(bh[k]))
+			goto block_release;
 		memcpy(c_buffer + bytes, bh[k]->b_data + offset, avail_bytes);
 		bytes += avail_bytes;
 		offset = 0;
@@ -296,11 +408,13 @@ read_failure:
 	ERROR("sb_bread failed reading block 0x%x\n", cur_index);
 	return 0;
 }
+
+
 static int squashfs_get_cached_block(struct super_block *s, char *buffer,
 		unsigned int block, unsigned int offset, int length,
 		unsigned int *next_block, unsigned int *next_offset)
 {
-	squashfs_sb_info *msBlk = &s->u.squashfs_sb;
+	squashfs_sb_info *msBlk = (squashfs_sb_info *)s->s_fs_info;
 	int n, i, bytes, return_length = length;
 	unsigned int next_index;
 
@@ -318,8 +432,15 @@ static int squashfs_get_cached_block(struct super_block *s, char *buffer,
 				if(msBlk->block_cache[i].block != SQUASHFS_USED_BLK)
 					break;
 			if(n == 0) {
-				up(&msBlk->block_cache_mutex);
-				sleep_on(&msBlk->waitq);
+				wait_queue_t wait;
+
+				init_waitqueue_entry(&wait, current);
+				add_wait_queue(&msBlk->waitq, &wait);
+ 				up(&msBlk->block_cache_mutex);
+				set_current_state(TASK_UNINTERRUPTIBLE);
+				schedule();
+				set_current_state(TASK_RUNNING);
+				remove_wait_queue(&msBlk->waitq, &wait);
 				continue;
 			}
 			msBlk->next_cache = (i + 1) % SQUASHFS_CACHED_BLKS;
@@ -344,13 +465,19 @@ static int squashfs_get_cached_block(struct super_block *s, char *buffer,
 			wake_up(&msBlk->waitq);
 			msBlk->block_cache[i].block = block;
 			msBlk->block_cache[i].next_index = next_index;
-			TRACE("Read cache block [%x:%x]\n", block, offset);
+			TRACE("Read cache block [%x:%x] len %d length %d\n", block, offset, msBlk->block_cache[i].length, length);
 		}
 
 		if(msBlk->block_cache[i].block != block) {
 			up(&msBlk->block_cache_mutex);
 			continue;
 		}
+
+        if(offset > msBlk->block_cache[i].length) {
+            printk("ERROR: squashfs_get_cached_block bytes2copy < 0\n");
+			up(&msBlk->block_cache_mutex);
+            return 0;
+        }
 
 		if((bytes = msBlk->block_cache[i].length - offset) >= length) {
 			if(buffer)
@@ -362,7 +489,6 @@ static int squashfs_get_cached_block(struct super_block *s, char *buffer,
 				*next_block = block;
 				*next_offset = offset + length;
 			}
-	
 			up(&msBlk->block_cache_mutex);
 			return return_length;
 		} else {
@@ -381,7 +507,7 @@ static int squashfs_get_cached_block(struct super_block *s, char *buffer,
 
 static int get_fragment_location(struct super_block *s, unsigned int fragment, unsigned int *fragment_start_block, unsigned int *fragment_size)
 {
-	squashfs_sb_info *msBlk = &s->u.squashfs_sb;
+	squashfs_sb_info *msBlk = (squashfs_sb_info *)s->s_fs_info;
 	unsigned int start_block = msBlk->fragment_index[SQUASHFS_FRAGMENT_INDEX(fragment)];
 	int offset = SQUASHFS_FRAGMENT_INDEX_OFFSET(fragment);
 	squashfs_fragment_entry fragment_entry;
@@ -417,7 +543,7 @@ void release_cached_fragment(squashfs_sb_info *msBlk, struct squashfs_fragment_c
 struct squashfs_fragment_cache *get_cached_fragment(struct super_block *s, unsigned int start_block, int length)
 {
 	int i, n;
-	squashfs_sb_info *msBlk = &s->u.squashfs_sb;
+	squashfs_sb_info *msBlk = (squashfs_sb_info *)s->s_fs_info;
 
 	for(;;) {
 		down(&msBlk->fragment_mutex);
@@ -427,15 +553,22 @@ struct squashfs_fragment_cache *get_cached_fragment(struct super_block *s, unsig
 				n && msBlk->fragment[i].locked; n--, i = (i + 1) % SQUASHFS_CACHED_FRAGMENTS);
 
 			if(n == 0) {
+				wait_queue_t wait;
+
+				init_waitqueue_entry(&wait, current);
+				add_wait_queue(&msBlk->fragment_wait_queue, &wait);
 				up(&msBlk->fragment_mutex);
-				sleep_on(&msBlk->fragment_wait_queue);
+				set_current_state(TASK_UNINTERRUPTIBLE);
+				schedule();
+				set_current_state(TASK_RUNNING);
+				remove_wait_queue(&msBlk->fragment_wait_queue, &wait);
 				continue;
 			}
 			msBlk->next_fragment = (msBlk->next_fragment + 1) % SQUASHFS_CACHED_FRAGMENTS;
 			
 			if(msBlk->fragment[i].data == NULL)
 				if(!(msBlk->fragment[i].data = (unsigned char *)
-							kmalloc(SQUASHFS_FILE_MAX_SIZE, GFP_KERNEL))) {
+							SQUASHFS_ALLOC(SQUASHFS_FILE_MAX_SIZE))) {
 					ERROR("Failed to allocate fragment cache block\n");
 					up(&msBlk->fragment_mutex);
 					return NULL;
@@ -468,7 +601,7 @@ struct squashfs_fragment_cache *get_cached_fragment(struct super_block *s, unsig
 static struct inode *squashfs_iget_1(struct super_block *s, squashfs_inode inode)
 {
 	struct inode *i = new_inode(s);
-	squashfs_sb_info *msBlk = &s->u.squashfs_sb;
+	squashfs_sb_info *msBlk = (squashfs_sb_info *)s->s_fs_info;
 	squashfs_super_block *sBlk = &msBlk->sBlk;
 	unsigned int block = SQUASHFS_INODE_BLK(inode) + sBlk->inode_table_start;
 	unsigned int offset = SQUASHFS_INODE_OFFSET(inode);
@@ -491,9 +624,9 @@ static struct inode *squashfs_iget_1(struct super_block *s, squashfs_inode inode
 
 	i->i_nlink = 1;
 
-	i->i_mtime = sBlk->mkfs_time;
-	i->i_atime = sBlk->mkfs_time;
-	i->i_ctime = sBlk->mkfs_time;
+	i->i_mtime.tv_sec = sBlk->mkfs_time;
+	i->i_atime.tv_sec = sBlk->mkfs_time;
+	i->i_ctime.tv_sec = sBlk->mkfs_time;
 
 	if(inodeb.inode_type != SQUASHFS_IPC_TYPE)
 		i->i_uid = msBlk->uid[((inodeb.inode_type - 1) / SQUASHFS_TYPES) * 16 + inodeb.uid];
@@ -526,16 +659,16 @@ static struct inode *squashfs_iget_1(struct super_block *s, squashfs_inode inode
 			else
 				i->i_data.a_ops = &squashfs_aops_lessthan4K;
 			i->i_mode |= S_IFREG;
-			i->i_mtime = inodep.mtime;
-			i->i_atime = inodep.mtime;
-			i->i_ctime = inodep.mtime;
+			i->i_mtime.tv_sec = inodep.mtime;
+			i->i_atime.tv_sec = inodep.mtime;
+			i->i_ctime.tv_sec = inodep.mtime;
 			i->i_blocks = ((i->i_size - 1) >> 9) + 1;
 			i->i_blksize = PAGE_CACHE_SIZE;
-			i->u.squashfs_i.u.s1.fragment_start_block = SQUASHFS_INVALID_BLK;
-			i->u.squashfs_i.u.s1.fragment_offset = 0;
-			i->u.squashfs_i.start_block = inodep.start_block;
-			i->u.squashfs_i.block_list_start = next_block;
-			i->u.squashfs_i.offset = next_offset;
+			SQUASHFS_I(i)->u.s1.fragment_start_block = SQUASHFS_INVALID_BLK;
+			SQUASHFS_I(i)->u.s1.fragment_offset = 0;
+			SQUASHFS_I(i)->start_block = inodep.start_block;
+			SQUASHFS_I(i)->block_list_start = next_block;
+			SQUASHFS_I(i)->offset = next_offset;
 			TRACE("File inode %x:%x, start_block %x, block_list_start %x, offset %x\n",
 					SQUASHFS_INODE_BLK(inode), offset, inodep.start_block, next_block, next_offset);
 			break;
@@ -559,12 +692,12 @@ static struct inode *squashfs_iget_1(struct super_block *s, squashfs_inode inode
 			i->i_op = &squashfs_dir_inode_ops;
 			i->i_fop = &squashfs_dir_ops;
 			i->i_mode |= S_IFDIR;
-			i->i_mtime = inodep.mtime;
-			i->i_atime = inodep.mtime;
-			i->i_ctime = inodep.mtime;
-			i->u.squashfs_i.start_block = inodep.start_block;
-			i->u.squashfs_i.offset = inodep.offset;
-			i->u.squashfs_i.u.s2.directory_index_count = 0;
+			i->i_mtime.tv_sec = inodep.mtime;
+			i->i_atime.tv_sec = inodep.mtime;
+			i->i_ctime.tv_sec = inodep.mtime;
+			SQUASHFS_I(i)->start_block = inodep.start_block;
+			SQUASHFS_I(i)->offset = inodep.offset;
+			SQUASHFS_I(i)->u.s2.directory_index_count = 0;
 			TRACE("Directory inode %x:%x, start_block %x, offset %x\n", SQUASHFS_INODE_BLK(inode), offset,
 					inodep.start_block, inodep.offset);
 			break;
@@ -588,8 +721,8 @@ static struct inode *squashfs_iget_1(struct super_block *s, squashfs_inode inode
 			i->i_op = &page_symlink_inode_operations;
 			i->i_data.a_ops = &squashfs_symlink_aops;
 			i->i_mode |= S_IFLNK;
-			i->u.squashfs_i.start_block = next_block;
-			i->u.squashfs_i.offset = next_offset;
+			SQUASHFS_I(i)->start_block = next_block;
+			SQUASHFS_I(i)->offset = next_offset;
 			TRACE("Symbolic link inode %x:%x, start_block %x, offset %x\n",
 				SQUASHFS_INODE_BLK(inode), offset, next_block, next_offset);
 			break;
@@ -612,7 +745,7 @@ static struct inode *squashfs_iget_1(struct super_block *s, squashfs_inode inode
 
 			i->i_size = 0;
 			i->i_mode |= (inodeb.inode_type == SQUASHFS_CHRDEV_TYPE) ? S_IFCHR : S_IFBLK;
-			init_special_inode(i, i->i_mode, inodep.rdev);
+			init_special_inode(i, i->i_mode, old_decode_dev(inodep.rdev));
 			TRACE("Device inode %x:%x, rdev %x\n", SQUASHFS_INODE_BLK(inode), offset, inodep.rdev);
 			break;
 		 }
@@ -662,14 +795,14 @@ failed_read1:
 static struct inode *squashfs_iget(struct super_block *s, squashfs_inode inode)
 {
 	struct inode *i = new_inode(s);
-	squashfs_sb_info *msBlk = &s->u.squashfs_sb;
+	squashfs_sb_info *msBlk = (squashfs_sb_info *)s->s_fs_info;
 	squashfs_super_block *sBlk = &msBlk->sBlk;
 	unsigned int block = SQUASHFS_INODE_BLK(inode) + sBlk->inode_table_start;
 	unsigned int offset = SQUASHFS_INODE_OFFSET(inode);
 	unsigned int next_block, next_offset;
 	squashfs_base_inode_header inodeb;
 
-	TRACE("Entered squashfs_iget\n");
+	TRACE("[squashfs_iget] 0x%Lx block 0x%x offset 0x%x inode_table_start 0x%x\n", inode, block, offset, sBlk->inode_table_start);
 
 	if(msBlk->swap) {
 		squashfs_base_inode_header sinodeb;
@@ -680,14 +813,15 @@ static struct inode *squashfs_iget(struct super_block *s, squashfs_inode inode)
 		SQUASHFS_SWAP_BASE_INODE_HEADER(&inodeb, &sinodeb, sizeof(sinodeb));
 	} else
 		if(!squashfs_get_cached_block(s, (char *) &inodeb, block,  offset,
-					sizeof(inodeb), &next_block, &next_offset))
+					sizeof(inodeb), &next_block, &next_offset)) {
 			goto failed_read;
+        }
 
 	i->i_nlink = 1;
 
-	i->i_mtime = sBlk->mkfs_time;
-	i->i_atime = sBlk->mkfs_time;
-	i->i_ctime = sBlk->mkfs_time;
+	i->i_mtime.tv_sec = sBlk->mkfs_time;
+	i->i_atime.tv_sec = sBlk->mkfs_time;
+	i->i_ctime.tv_sec = sBlk->mkfs_time;
 
 	i->i_uid = msBlk->uid[inodeb.uid];
 	i->i_ino = SQUASHFS_MK_VFS_INODE(block - sBlk->inode_table_start, offset);
@@ -710,12 +844,12 @@ static struct inode *squashfs_iget(struct super_block *s, squashfs_inode inode)
 							&next_block, &next_offset))
 					goto failed_read;
 
-			i->u.squashfs_i.u.s1.fragment_start_block = SQUASHFS_INVALID_BLK;
+			SQUASHFS_I(i)->u.s1.fragment_start_block = SQUASHFS_INVALID_BLK;
 			if(inodep.fragment != SQUASHFS_INVALID_BLK && !get_fragment_location(s, inodep.fragment,
-							&i->u.squashfs_i.u.s1.fragment_start_block, &i->u.squashfs_i.u.s1.fragment_size))
+							&SQUASHFS_I(i)->u.s1.fragment_start_block, &SQUASHFS_I(i)->u.s1.fragment_size))
 				goto failed_read;
 
-			i->u.squashfs_i.u.s1.fragment_offset = inodep.offset;
+			SQUASHFS_I(i)->u.s1.fragment_offset = inodep.offset;
 			i->i_size = inodep.file_size;
 			i->i_fop = &generic_ro_fops;
 			if(sBlk->block_size > 4096)
@@ -723,16 +857,16 @@ static struct inode *squashfs_iget(struct super_block *s, squashfs_inode inode)
 			else
 				i->i_data.a_ops = &squashfs_aops_4K;
 			i->i_mode |= S_IFREG;
-			i->i_mtime = inodep.mtime;
-			i->i_atime = inodep.mtime;
-			i->i_ctime = inodep.mtime;
+			i->i_mtime.tv_sec = inodep.mtime;
+			i->i_atime.tv_sec = inodep.mtime;
+			i->i_ctime.tv_sec = inodep.mtime;
 			i->i_blocks = ((i->i_size - 1) >> 9) + 1;
 			i->i_blksize = PAGE_CACHE_SIZE;
-			i->u.squashfs_i.start_block = inodep.start_block;
-			i->u.squashfs_i.block_list_start = next_block;
-			i->u.squashfs_i.offset = next_offset;
-			TRACE("File inode %x:%x, start_block %x, block_list_start %x, offset %x fragment_index %x fragment_offset %x\n",
-					SQUASHFS_INODE_BLK(inode), offset, inodep.start_block, next_block, next_offset, inodep.fragment, inodep.offset);
+			SQUASHFS_I(i)->start_block = inodep.start_block;
+			SQUASHFS_I(i)->block_list_start = next_block;
+			SQUASHFS_I(i)->offset = next_offset;
+			TRACE("File inode %x:%x, start_block %x, block_list_start %x, offset %x\n",
+					SQUASHFS_INODE_BLK(inode), offset, inodep.start_block, next_block, next_offset);
 			break;
 		}
 		case SQUASHFS_DIR_TYPE: {
@@ -754,12 +888,12 @@ static struct inode *squashfs_iget(struct super_block *s, squashfs_inode inode)
 			i->i_op = &squashfs_dir_inode_ops;
 			i->i_fop = &squashfs_dir_ops;
 			i->i_mode |= S_IFDIR;
-			i->i_mtime = inodep.mtime;
-			i->i_atime = inodep.mtime;
-			i->i_ctime = inodep.mtime;
-			i->u.squashfs_i.start_block = inodep.start_block;
-			i->u.squashfs_i.offset = inodep.offset;
-			i->u.squashfs_i.u.s2.directory_index_count = 0;
+			i->i_mtime.tv_sec = inodep.mtime;
+			i->i_atime.tv_sec = inodep.mtime;
+			i->i_ctime.tv_sec = inodep.mtime;
+			SQUASHFS_I(i)->start_block = inodep.start_block;
+			SQUASHFS_I(i)->offset = inodep.offset;
+			SQUASHFS_I(i)->u.s2.directory_index_count = 0;
 			TRACE("Directory inode %x:%x, start_block %x, offset %x\n", SQUASHFS_INODE_BLK(inode), offset,
 					inodep.start_block, inodep.offset);
 			break;
@@ -783,14 +917,14 @@ static struct inode *squashfs_iget(struct super_block *s, squashfs_inode inode)
 			i->i_op = &squashfs_dir_inode_ops;
 			i->i_fop = &squashfs_dir_ops;
 			i->i_mode |= S_IFDIR;
-			i->i_mtime = inodep.mtime;
-			i->i_atime = inodep.mtime;
-			i->i_ctime = inodep.mtime;
-			i->u.squashfs_i.start_block = inodep.start_block;
-			i->u.squashfs_i.offset = inodep.offset;
-			i->u.squashfs_i.u.s2.directory_index_start = next_block;
-			i->u.squashfs_i.u.s2.directory_index_offset = next_offset;
-			i->u.squashfs_i.u.s2.directory_index_count = inodep.i_count;
+			i->i_mtime.tv_sec = inodep.mtime;
+			i->i_atime.tv_sec = inodep.mtime;
+			i->i_ctime.tv_sec = inodep.mtime;
+			SQUASHFS_I(i)->start_block = inodep.start_block;
+			SQUASHFS_I(i)->offset = inodep.offset;
+			SQUASHFS_I(i)->u.s2.directory_index_start = next_block;
+			SQUASHFS_I(i)->u.s2.directory_index_offset = next_offset;
+			SQUASHFS_I(i)->u.s2.directory_index_count = inodep.i_count;
 			TRACE("Long directory inode %x:%x, start_block %x, offset %x\n", SQUASHFS_INODE_BLK(inode), offset,
 					inodep.start_block, inodep.offset);
 			break;
@@ -814,8 +948,8 @@ static struct inode *squashfs_iget(struct super_block *s, squashfs_inode inode)
 			i->i_op = &page_symlink_inode_operations;
 			i->i_data.a_ops = &squashfs_symlink_aops;
 			i->i_mode |= S_IFLNK;
-			i->u.squashfs_i.start_block = next_block;
-			i->u.squashfs_i.offset = next_offset;
+			SQUASHFS_I(i)->start_block = next_block;
+			SQUASHFS_I(i)->offset = next_offset;
 			TRACE("Symbolic link inode %x:%x, start_block %x, offset %x\n",
 				SQUASHFS_INODE_BLK(inode), offset, next_block, next_offset);
 			break;
@@ -838,7 +972,7 @@ static struct inode *squashfs_iget(struct super_block *s, squashfs_inode inode)
 
 			i->i_size = 0;
 			i->i_mode |= (inodeb.inode_type == SQUASHFS_CHRDEV_TYPE) ? S_IFCHR : S_IFBLK;
-			init_special_inode(i, i->i_mode, inodep.rdev);
+			init_special_inode(i, i->i_mode, old_decode_dev(inodep.rdev));
 			TRACE("Device inode %x:%x, rdev %x\n", SQUASHFS_INODE_BLK(inode), offset, inodep.rdev);
 			break;
 		 }
@@ -858,7 +992,6 @@ static struct inode *squashfs_iget(struct super_block *s, squashfs_inode inode)
 		i->i_gid = i->i_uid;
 	else
 		i->i_gid = msBlk->guid[inodeb.guid];
-
 	insert_inode_hash(i);
 	return i;
 
@@ -870,23 +1003,25 @@ failed_read1:
 }
 
 
-static struct super_block *squashfs_read_super(struct super_block *s,
+static int squashfs_fill_super(struct super_block *s,
 		void *data, int silent)
 {
-	kdev_t dev = s->s_dev;
-	squashfs_sb_info *msBlk = &s->u.squashfs_sb;
-	squashfs_super_block *sBlk = &msBlk->sBlk;
+	squashfs_sb_info *msBlk;
+	squashfs_super_block *sBlk;
 	int i;
+	char b[BDEVNAME_SIZE];
 
 	TRACE("Entered squashfs_read_superblock\n");
 
-	msBlk->devblksize = get_hardsect_size(dev);
-	if(msBlk->devblksize < BLOCK_SIZE)
-		msBlk->devblksize = BLOCK_SIZE;
+	if(!(s->s_fs_info = (void *) kmalloc(sizeof(squashfs_sb_info), GFP_KERNEL))) {
+		ERROR("Failed to allocate superblock\n");
+		return -ENOMEM;
+	}
+	msBlk = (squashfs_sb_info *) s->s_fs_info;
+	sBlk = &msBlk->sBlk;
+	
+	msBlk->devblksize = sb_min_blocksize(s, BLOCK_SIZE);
 	msBlk->devblksize_log2 = ffz(~msBlk->devblksize);
-	set_blocksize(dev, msBlk->devblksize);
-	s->s_blocksize = msBlk->devblksize;
-	s->s_blocksize_bits = msBlk->devblksize_log2;
 
 	init_MUTEX(&msBlk->read_page_mutex);
 	init_MUTEX(&msBlk->block_cache_mutex);
@@ -905,12 +1040,12 @@ static struct super_block *squashfs_read_super(struct super_block *s,
 	if((s->s_magic = sBlk->s_magic) != SQUASHFS_MAGIC) {
 		if(sBlk->s_magic == SQUASHFS_MAGIC_SWAP) {
 			squashfs_super_block sblk;
-			WARNING("Mounting a different endian SQUASHFS filesystem on %s\n", bdevname(dev));
+			WARNING("Mounting a different endian SQUASHFS filesystem on %s\n", bdevname(s->s_bdev, b));
 			SQUASHFS_SWAP_SUPER_BLOCK(&sblk, sBlk);
 			memcpy(sBlk, &sblk, sizeof(squashfs_super_block));
 			msBlk->swap = 1;
 		} else  {
-			SERROR("Can't find a SQUASHFS superblock on %s\n", bdevname(dev));
+			SERROR("Can't find a SQUASHFS superblock on %s\n", bdevname(s->s_bdev, b));
 			goto failed_mount;
 		}
 	}
@@ -932,7 +1067,7 @@ static struct super_block *squashfs_read_super(struct super_block *s,
 	}
 #endif
 
-	TRACE("Found valid superblock on %s\n", bdevname(dev));
+	TRACE("Found valid superblock on %s\n", bdevname(s->s_bdev, b));
 	TRACE("Inodes are %scompressed\n", SQUASHFS_UNCOMPRESSED_INODES(sBlk->flags) ? "un" : "");
 	TRACE("Data is %scompressed\n", SQUASHFS_UNCOMPRESSED_DATA(sBlk->flags) ? "un" : "");
 	TRACE("Check data is %s present in the filesystem\n", SQUASHFS_CHECK_DATA(sBlk->flags) ? "" : "not");
@@ -965,6 +1100,9 @@ static struct super_block *squashfs_read_super(struct super_block *s,
 
 	s->s_flags |= MS_RDONLY;
 	s->s_op = &squashfs_ops;
+#if defined(CONFIG_NFSD) || defined(CONFIG_NFSD_MODULE)
+    s->s_export_op = &squashfs_export_ops;
+#endif
 
 	/* Init inode_table block pointer array */
 	if(!(msBlk->block_cache = (squashfs_cache *) kmalloc(sizeof(squashfs_cache) * SQUASHFS_CACHED_BLKS, GFP_KERNEL))) {
@@ -994,8 +1132,7 @@ static struct super_block *squashfs_read_super(struct super_block *s,
 		msBlk->read_page = NULL;
 
 	/* Allocate uid and gid tables */
-	if(!(msBlk->uid = (squashfs_uid *) kmalloc((sBlk->no_uids +
-		sBlk->no_guids) * sizeof(squashfs_uid), GFP_KERNEL))) {
+	if(!(msBlk->uid = (squashfs_uid *) kmalloc((sBlk->no_uids + sBlk->no_guids) * sizeof(squashfs_uid), GFP_KERNEL))) {
 		ERROR("Failed to allocate uid/gid table\n");
 		goto failed_mount3;
 	}
@@ -1075,7 +1212,7 @@ allocate_root:
 	}
 
 	TRACE("Leaving squashfs_read_super\n");
-	return s;
+	return 0;
 
 failed_mount6:
 	kfree(msBlk->fragment_index);
@@ -1090,13 +1227,15 @@ failed_mount2:
 failed_mount1:
 	kfree(msBlk->block_cache);
 failed_mount:
-	return NULL;
+	kfree(s->s_fs_info);
+	s->s_fs_info = NULL;
+	return -EINVAL;
 }
 
 
-static int squashfs_statfs(struct super_block *s, struct statfs *buf)
+static int squashfs_statfs(struct super_block *s, struct kstatfs *buf)
 {
-	squashfs_super_block *sBlk = &s->u.squashfs_sb.sBlk;
+	squashfs_super_block *sBlk = &((squashfs_sb_info *)s->s_fs_info)->sBlk;
 
 	TRACE("Entered squashfs_statfs\n");
 	buf->f_type = SQUASHFS_MAGIC;
@@ -1114,12 +1253,12 @@ static int squashfs_symlink_readpage(struct file *file, struct page *page)
 {
 	struct inode *inode = page->mapping->host;
 	int index = page->index << PAGE_CACHE_SHIFT, length, bytes;
-	unsigned int block = inode->u.squashfs_i.start_block;
-	int offset = inode->u.squashfs_i.offset;
- 	void *pageaddr = kmap(page);
+	unsigned int block = SQUASHFS_I(inode)->start_block;
+	int offset = SQUASHFS_I(inode)->offset;
+	void *pageaddr = kmap(page);
 
-	TRACE("Entered squashfs_symlink_readpage, page index %x, start block %x, offset %x\n",
-		(unsigned int) page->index, inode->u.squashfs_i.start_block, inode->u.squashfs_i.offset);
+	TRACE("Entered squashfs_symlink_readpage, page index %d, start block %x, offset %x\n",
+		page->index, SQUASHFS_I(inode)->start_block, SQUASHFS_I(inode)->offset);
 
 	for(length = 0; length < index; length += bytes) {
 		if(!(bytes = squashfs_get_cached_block(inode->i_sb, NULL, block, offset,
@@ -1144,7 +1283,7 @@ skip_read:
 	kunmap(page);
 	flush_dcache_page(page);
 	SetPageUptodate(page);
-	UnlockPage(page);
+	unlock_page(page);
 
 	return 0;
 }
@@ -1156,12 +1295,12 @@ skip_read:
 static unsigned int read_blocklist_1(struct inode *inode, int index, int readahead_blks,
 		char *block_list, unsigned short **block_p, unsigned int *bsize)
 {
-	squashfs_sb_info *msBlk = &inode->i_sb->u.squashfs_sb;
+	squashfs_sb_info *msBlk = (squashfs_sb_info *)inode->i_sb->s_fs_info;
 	unsigned short *block_listp;
 	int i = 0;
-	int block_ptr = inode->u.squashfs_i.block_list_start;
-	int offset = inode->u.squashfs_i.offset;
-	unsigned int block = inode->u.squashfs_i.start_block;
+	int block_ptr = SQUASHFS_I(inode)->block_list_start;
+	int offset = SQUASHFS_I(inode)->offset;
+	unsigned int block = SQUASHFS_I(inode)->start_block;
 
 	for(;;) {
 		int blocks = (index + readahead_blks - i);
@@ -1199,16 +1338,15 @@ static unsigned int read_blocklist_1(struct inode *inode, int index, int readahe
 #endif
 
 
-
 static unsigned int read_blocklist(struct inode *inode, int index, int readahead_blks,
 		char *block_list, unsigned short **block_p, unsigned int *bsize)
 {
-	squashfs_sb_info *msBlk = &inode->i_sb->u.squashfs_sb;
+	squashfs_sb_info *msBlk = (squashfs_sb_info *)inode->i_sb->s_fs_info;
 	unsigned int *block_listp;
 	int i = 0;
-	int block_ptr = inode->u.squashfs_i.block_list_start;
-	int offset = inode->u.squashfs_i.offset;
-	unsigned int block = inode->u.squashfs_i.start_block;
+	int block_ptr = SQUASHFS_I(inode)->block_list_start;
+	int offset = SQUASHFS_I(inode)->offset;
+	unsigned int block = SQUASHFS_I(inode)->start_block;
 
 	for(;;) {
 		int blocks = (index + readahead_blks - i);
@@ -1245,7 +1383,7 @@ static unsigned int read_blocklist(struct inode *inode, int index, int readahead
 static int squashfs_readpage(struct file *file, struct page *page)
 {
 	struct inode *inode = page->mapping->host;
-	squashfs_sb_info *msBlk = &inode->i_sb->u.squashfs_sb;
+	squashfs_sb_info *msBlk = (squashfs_sb_info *)inode->i_sb->s_fs_info;
 	squashfs_super_block *sBlk = &msBlk->sBlk;
 	unsigned char block_list[SIZE];
 	unsigned int bsize, block, i = 0, bytes = 0, byte_offset = 0;
@@ -1259,13 +1397,13 @@ static int squashfs_readpage(struct file *file, struct page *page)
 	int end_index = start_index | mask;
 
 	TRACE("Entered squashfs_readpage, page index %x, start block %x\n", (unsigned int) page->index,
-		inode->u.squashfs_i.start_block);
+		SQUASHFS_I(inode)->start_block);
 
 	if(page->index >= ((inode->i_size + PAGE_CACHE_SIZE - 1) >> PAGE_CACHE_SHIFT)) {
 		goto skip_read;
 	}
 
-	if(inode->u.squashfs_i.u.s1.fragment_start_block == SQUASHFS_INVALID_BLK || index < (inode->i_size >> sBlk->block_log)) {
+	if(SQUASHFS_I(inode)->u.s1.fragment_start_block == SQUASHFS_INVALID_BLK || index < (inode->i_size >> sBlk->block_log)) {
 		if((block = (msBlk->read_blocklist)(inode, index, 1, block_list, NULL, &bsize)) == 0)
 			goto skip_read;
 
@@ -1276,12 +1414,12 @@ static int squashfs_readpage(struct file *file, struct page *page)
 			goto skip_read;
 		}
 	} else {
-		if((fragment = get_cached_fragment(inode->i_sb, inode->u.squashfs_i.u.s1.fragment_start_block, inode->u.squashfs_i.u.s1.fragment_size)) == NULL) {
-			ERROR("Unable to read page, block %x, size %x\n", inode->u.squashfs_i.u.s1.fragment_start_block, (int) inode->u.squashfs_i.u.s1.fragment_size);
+		if((fragment = get_cached_fragment(inode->i_sb, SQUASHFS_I(inode)->u.s1.fragment_start_block, SQUASHFS_I(inode)->u.s1.fragment_size)) == NULL) {
+			ERROR("Unable to read page, block %x, size %x\n", SQUASHFS_I(inode)->u.s1.fragment_start_block, (int) SQUASHFS_I(inode)->u.s1.fragment_size);
 			goto skip_read;
 		}
-		bytes = inode->u.squashfs_i.u.s1.fragment_offset + (inode->i_size & (sBlk->block_size - 1));
-		byte_offset = inode->u.squashfs_i.u.s1.fragment_offset;
+		bytes = SQUASHFS_I(inode)->u.s1.fragment_offset + (inode->i_size & (sBlk->block_size - 1));
+		byte_offset = SQUASHFS_I(inode)->u.s1.fragment_offset;
 		data_ptr = fragment->data;
 	}
 
@@ -1297,7 +1435,7 @@ static int squashfs_readpage(struct file *file, struct page *page)
 			kunmap(page);
 			flush_dcache_page(page);
 			SetPageUptodate(page);
-			UnlockPage(page);
+			unlock_page(page);
 		} else if((push_page = grab_cache_page_nowait(page->mapping, i))) {
  			void *pageaddr = kmap(push_page);
 			memcpy(pageaddr, data_ptr + byte_offset, available_bytes);
@@ -1305,12 +1443,12 @@ static int squashfs_readpage(struct file *file, struct page *page)
 			kunmap(push_page);
 			flush_dcache_page(push_page);
 			SetPageUptodate(push_page);
-			UnlockPage(push_page);
+			unlock_page(push_page);
 			page_cache_release(push_page);
 		}
 	}
 
-	if(inode->u.squashfs_i.u.s1.fragment_start_block == SQUASHFS_INVALID_BLK || index < (inode->i_size >> sBlk->block_log))
+	if(SQUASHFS_I(inode)->u.s1.fragment_start_block == SQUASHFS_INVALID_BLK || index < (inode->i_size >> sBlk->block_log))
 		up(&msBlk->read_page_mutex);
 	else
 		release_cached_fragment(msBlk, fragment);
@@ -1322,7 +1460,7 @@ skip_read:
 	kunmap(page);
 	flush_dcache_page(page);
 	SetPageUptodate(page);
-	UnlockPage(page);
+	unlock_page(page);
 
 	return 0;
 }
@@ -1331,20 +1469,20 @@ skip_read:
 static int squashfs_readpage4K(struct file *file, struct page *page)
 {
 	struct inode *inode = page->mapping->host;
-	squashfs_sb_info *msBlk = &inode->i_sb->u.squashfs_sb;
+	squashfs_sb_info *msBlk = (squashfs_sb_info *)inode->i_sb->s_fs_info;
 	squashfs_super_block *sBlk = &msBlk->sBlk;
 	unsigned char block_list[SIZE];
 	unsigned int bsize, block, bytes = 0;
  	void *pageaddr = kmap(page);
 	
 	TRACE("Entered squashfs_readpage4K, page index %x, start block %x\n", (unsigned int) page->index,
-		inode->u.squashfs_i.start_block);
+		SQUASHFS_I(inode)->start_block);
 
 	if(page->index >= ((inode->i_size + PAGE_CACHE_SIZE - 1) >> PAGE_CACHE_SHIFT)) {
 		goto skip_read;
 	}
 
-	if(inode->u.squashfs_i.u.s1.fragment_start_block == SQUASHFS_INVALID_BLK || page->index < (inode->i_size >> sBlk->block_log)) {
+	if(SQUASHFS_I(inode)->u.s1.fragment_start_block == SQUASHFS_INVALID_BLK || page->index < (inode->i_size >> sBlk->block_log)) {
 		block = (msBlk->read_blocklist)(inode, page->index, 1, block_list, NULL, &bsize);
 
 		if(!(bytes = read_data(inode->i_sb, pageaddr, block, bsize, NULL)))
@@ -1352,11 +1490,11 @@ static int squashfs_readpage4K(struct file *file, struct page *page)
 	} else {
 		struct squashfs_fragment_cache *fragment;
 
-		if((fragment = get_cached_fragment(inode->i_sb, inode->u.squashfs_i.u.s1.fragment_start_block, inode->u.squashfs_i.u.s1.fragment_size)) == NULL)
-			ERROR("Unable to read page, block %x, size %x\n", inode->u.squashfs_i.u.s1.fragment_start_block, (int) inode->u.squashfs_i.u.s1.fragment_size);
+		if((fragment = get_cached_fragment(inode->i_sb, SQUASHFS_I(inode)->u.s1.fragment_start_block, SQUASHFS_I(inode)->u.s1.fragment_size)) == NULL)
+			ERROR("Unable to read page, block %x, size %x\n", SQUASHFS_I(inode)->u.s1.fragment_start_block, (int) SQUASHFS_I(inode)->u.s1.fragment_size);
 		else {
 			bytes = inode->i_size & (sBlk->block_size - 1);
-			memcpy(pageaddr, fragment->data + inode->u.squashfs_i.u.s1.fragment_offset, bytes);
+			memcpy(pageaddr, fragment->data + SQUASHFS_I(inode)->u.s1.fragment_offset, bytes);
 			release_cached_fragment(msBlk, fragment);
 		}
 	}
@@ -1366,7 +1504,7 @@ skip_read:
 	kunmap(page);
 	flush_dcache_page(page);
 	SetPageUptodate(page);
-	UnlockPage(page);
+	unlock_page(page);
 
 	return 0;
 }
@@ -1376,7 +1514,7 @@ skip_read:
 static int squashfs_readpage_lessthan4K(struct file *file, struct page *page)
 {
 	struct inode *inode = page->mapping->host;
-	squashfs_sb_info *msBlk = &inode->i_sb->u.squashfs_sb;
+	squashfs_sb_info *msBlk = (squashfs_sb_info *)inode->i_sb->s_fs_info;
 	squashfs_super_block *sBlk = &msBlk->sBlk;
 	unsigned char block_list[SIZE];
 	unsigned short *block_listp, block, bytes = 0;
@@ -1389,7 +1527,7 @@ static int squashfs_readpage_lessthan4K(struct file *file, struct page *page)
 	int byte;
 
 	TRACE("Entered squashfs_readpage_lessthan4K, page index %x, start block %x\n", (unsigned int) page->index,
-		inode->u.squashfs_i.start_block);
+		SQUASHFS_I(inode)->start_block);
 
 	block = read_blocklist_1(inode, index, readahead_blks, block_list, &block_listp, NULL);
 
@@ -1414,7 +1552,7 @@ skip_read:
 	kunmap(page);
 	flush_dcache_page(page);
 	SetPageUptodate(page);
-	UnlockPage(page);
+	unlock_page(page);
 
 	return 0;
 }
@@ -1425,7 +1563,7 @@ static int get_dir_index_using_offset(struct super_block *s, unsigned int *next_
 	unsigned int *next_offset, unsigned int index_start, unsigned int index_offset,
 	int i_count, long long f_pos)
 {
-	squashfs_sb_info *msBlk = &s->u.squashfs_sb;
+	squashfs_sb_info *msBlk = (squashfs_sb_info *)s->s_fs_info;
 	squashfs_super_block *sBlk = &msBlk->sBlk;
 	int i, length = 0;
 	squashfs_dir_index index;
@@ -1464,7 +1602,7 @@ static int get_dir_index_using_name(struct super_block *s, unsigned int *next_bl
 	unsigned int *next_offset, unsigned int index_start, unsigned int index_offset,
 	int i_count, const char *name, int size)
 {
-	squashfs_sb_info *msBlk = &s->u.squashfs_sb;
+	squashfs_sb_info *msBlk = (squashfs_sb_info *)s->s_fs_info;
 	squashfs_super_block *sBlk = &msBlk->sBlk;
 	int i, length = 0;
 	char buffer[sizeof(squashfs_dir_index) + SQUASHFS_NAME_LEN + 1];
@@ -1472,7 +1610,7 @@ static int get_dir_index_using_name(struct super_block *s, unsigned int *next_bl
 	char str[SQUASHFS_NAME_LEN + 1];
 
 	TRACE("Entered get_dir_index_using_name, i_count %d\n", i_count);
-
+    
     /*------------------------------------------------------------------------------------------*\
      * mapom: auf calle's anregung
     \*------------------------------------------------------------------------------------------*/
@@ -1481,7 +1619,7 @@ static int get_dir_index_using_name(struct super_block *s, unsigned int *next_bl
         return -ENAMETOOLONG;
     }
 
-	strncpy(str, name, size );
+	strncpy(str, name, size);
 	str[size] = '\0';
 
 	for(i = 0; i < i_count; i++) {
@@ -1510,22 +1648,24 @@ static int get_dir_index_using_name(struct super_block *s, unsigned int *next_bl
 	return length;
 }
 
-
+		
 static int squashfs_readdir(struct file *file, void *dirent, filldir_t filldir)
 {
 	struct inode *i = file->f_dentry->d_inode;
-	squashfs_sb_info *msBlk = &i->i_sb->u.squashfs_sb;
+	squashfs_sb_info *msBlk = (squashfs_sb_info *)i->i_sb->s_fs_info;
 	squashfs_super_block *sBlk = &msBlk->sBlk;
-	int next_block = i->u.squashfs_i.start_block + sBlk->directory_table_start, next_offset =
-		i->u.squashfs_i.offset, length = 0, dirs_read = 0, dir_count;
+	int next_block = SQUASHFS_I(i)->start_block + sBlk->directory_table_start, next_offset =
+		SQUASHFS_I(i)->offset, length = 0, dirs_read = 0, dir_count;
 	squashfs_dir_header dirh;
 	char buffer[sizeof(squashfs_dir_entry) + SQUASHFS_NAME_LEN + 1];
 	squashfs_dir_entry *dire = (squashfs_dir_entry *) buffer;
 
 	TRACE("Entered squashfs_readdir [%x:%x]\n", next_block, next_offset);
 
-	length = get_dir_index_using_offset(i->i_sb, &next_block, &next_offset, i->u.squashfs_i.u.s2.directory_index_start,
-		i->u.squashfs_i.u.s2.directory_index_offset, i->u.squashfs_i.u.s2.directory_index_count, file->f_pos);
+	lock_kernel();
+
+	length = get_dir_index_using_offset(i->i_sb, &next_block, &next_offset, SQUASHFS_I(i)->u.s2.directory_index_start,
+		SQUASHFS_I(i)->u.s2.directory_index_offset, SQUASHFS_I(i)->u.s2.directory_index_count, file->f_pos);
 
 	while(length < i->i_size) {
 		/* read directory header */
@@ -1576,7 +1716,12 @@ static int squashfs_readdir(struct file *file, void *dirent, filldir_t filldir)
 			if(filldir(dirent, dire->name, dire->size + 1, file->f_pos, SQUASHFS_MK_VFS_INODE(dirh.start_block,
 							dire->offset), squashfs_filetype_table[dire->type]) < 0) {
 				TRACE("Filldir returned less than 0\n");
+				unlock_kernel();
+#if defined(CONFIG_NFSD) || defined(CONFIG_NFSD_MODULE)
+                return 0;
+#else
 				return dirs_read;
+#endif
 			}
 
 			file->f_pos = length;
@@ -1584,23 +1729,25 @@ static int squashfs_readdir(struct file *file, void *dirent, filldir_t filldir)
 		}
 	}
 
+	unlock_kernel();
 	return dirs_read;
 
 failed_read:
+	unlock_kernel();
 	ERROR("Unable to read directory block [%x:%x]\n", next_block, next_offset);
 	return 0;
 }
 
 
-static struct dentry *squashfs_lookup(struct inode *i, struct dentry *dentry)
+static struct dentry *squashfs_lookup(struct inode *i, struct dentry *dentry, struct nameidata *nd)
 {
-	const char *name =dentry->d_name.name;
+	const unsigned char *name =dentry->d_name.name;
 	int len = dentry->d_name.len;
 	struct inode *inode = NULL;
-	squashfs_sb_info *msBlk = &i->i_sb->u.squashfs_sb;
+	squashfs_sb_info *msBlk = (squashfs_sb_info *)i->i_sb->s_fs_info;
 	squashfs_super_block *sBlk = &msBlk->sBlk;
-	int next_block = i->u.squashfs_i.start_block + sBlk->directory_table_start, next_offset =
-		i->u.squashfs_i.offset, length = 0, dir_count;
+	int next_block = SQUASHFS_I(i)->start_block + sBlk->directory_table_start, next_offset =
+		SQUASHFS_I(i)->offset, length = 0, dir_count;
 	squashfs_dir_header dirh;
 	char buffer[sizeof(squashfs_dir_entry) + SQUASHFS_NAME_LEN];
 	squashfs_dir_entry *dire = (squashfs_dir_entry *) buffer;
@@ -1608,7 +1755,7 @@ static struct dentry *squashfs_lookup(struct inode *i, struct dentry *dentry)
 
 	TRACE("Entered squashfs_lookup [%x:%x]\n", next_block, next_offset);
 
-    /*------------------------------------------------------------------------------------------*\
+     /*------------------------------------------------------------------------------------------*\
      * mapom: auf calle's anregung
     \*------------------------------------------------------------------------------------------*/
     if(dentry->d_name.len > SQUASHFS_NAME_LEN) {
@@ -1616,8 +1763,10 @@ static struct dentry *squashfs_lookup(struct inode *i, struct dentry *dentry)
         return ERR_PTR(-ENAMETOOLONG);
     }
 
-	length = get_dir_index_using_name(i->i_sb, &next_block, &next_offset, i->u.squashfs_i.u.s2.directory_index_start,
-		i->u.squashfs_i.u.s2.directory_index_offset, i->u.squashfs_i.u.s2.directory_index_count, name, len);
+	lock_kernel();
+
+	length = get_dir_index_using_name(i->i_sb, &next_block, &next_offset, SQUASHFS_I(i)->u.s2.directory_index_start,
+		SQUASHFS_I(i)->u.s2.directory_index_offset, SQUASHFS_I(i)->u.s2.directory_index_count, name, len);
 
 	while(length < i->i_size) {
 		/* read directory header */
@@ -1674,6 +1823,7 @@ static struct dentry *squashfs_lookup(struct inode *i, struct dentry *dentry)
 
 exit_loop:
 	d_add(dentry, inode);
+	unlock_kernel();
 	return ERR_PTR(0);
 
 failed_read:
@@ -1686,46 +1836,53 @@ static void squashfs_put_super(struct super_block *s)
 {
 	int i;
 
-	squashfs_sb_info *sbi = (squashfs_sb_info *) &s->u.squashfs_sb;
-	if(sbi->block_cache) {
-		for(i = 0; i < SQUASHFS_CACHED_BLKS; i++)
-			if(sbi->block_cache[i].block != SQUASHFS_INVALID_BLK)
-				kfree(sbi->block_cache[i].data);
-		kfree(sbi->block_cache);
+	if(s->s_fs_info) {
+		squashfs_sb_info *sbi = (squashfs_sb_info *) s->s_fs_info;
+		if(sbi->block_cache) {
+			for(i = 0; i < SQUASHFS_CACHED_BLKS; i++)
+				if(sbi->block_cache[i].block != SQUASHFS_INVALID_BLK)
+					kfree(sbi->block_cache[i].data);
+			kfree(sbi->block_cache);
+		}
+		if(sbi->read_data) kfree(sbi->read_data);
+		if(sbi->read_page) kfree(sbi->read_page);
+		if(sbi->uid) kfree(sbi->uid);
+		if(sbi->fragment) {
+			for(i = 0; i < SQUASHFS_CACHED_FRAGMENTS; i++) 
+				if(sbi->fragment[i].data != NULL)
+					SQUASHFS_FREE(sbi->fragment[i].data);
+			kfree(sbi->fragment);
+		}
+		if(sbi->fragment_index) kfree(sbi->fragment_index);
+		kfree(s->s_fs_info);
+		s->s_fs_info = NULL;
 	}
-	if(sbi->read_data) kfree(sbi->read_data);
-	if(sbi->read_page) kfree(sbi->read_page);
-	if(sbi->uid) kfree(sbi->uid);
-	if(sbi->fragment) {
-		for(i = 0; i < SQUASHFS_CACHED_FRAGMENTS; i++) 
-			if(sbi->fragment[i].data != NULL)
-				kfree(sbi->fragment[i].data);
-		kfree(sbi->fragment);
-	}
-	if(sbi->fragment_index) kfree(sbi->fragment_index);
-	sbi->block_cache = NULL;
-	sbi->uid = NULL;
-	sbi->read_data = NULL;
-	sbi->read_page = NULL;
-	sbi->fragment = NULL;
-	sbi->fragment_index = NULL;
+}
+
+
+static struct super_block *squashfs_get_sb(struct file_system_type *fs_type, int flags, const char *dev_name, void *data)
+{
+	return get_sb_bdev(fs_type, flags, dev_name, data, squashfs_fill_super);
 }
 
 
 static int __init init_squashfs_fs(void)
 {
-	int err;
+	int err = init_inodecache();
+	if(err)
+		return err;
 
-	printk(KERN_INFO "Squashfs 2.1-r2b (released 2004/12/15) (C) 2002-2004 Phillip Lougher\n");
+	printk(KERN_INFO "Squashfs 2.2-r2b (released 2006/02/23) (C) 2002-2005 Phillip Lougher\n");
 
 	if(!(stream.workspace = (char *) vmalloc(zlib_inflate_workspacesize()))) {
 		ERROR("Failed to allocate zlib workspace\n");
+		destroy_inodecache();
 		return -ENOMEM;
 	}
 
 	if((err = register_filesystem(&squashfs_fs_type))) {
 		vfree(stream.workspace);
-
+		destroy_inodecache();
 	}
 
 	return err;
@@ -1737,13 +1894,60 @@ static void __exit exit_squashfs_fs(void)
     if (!use_lzma)
         vfree(stream.workspace);
 	unregister_filesystem(&squashfs_fs_type);
+	destroy_inodecache();
 }
 
 
-EXPORT_NO_SYMBOLS;
+static kmem_cache_t * squashfs_inode_cachep;
+
+
+static struct inode *squashfs_alloc_inode(struct super_block *sb)
+{
+	struct squashfs_inode_info *ei;
+	ei = (struct squashfs_inode_info *)kmem_cache_alloc(squashfs_inode_cachep, SLAB_KERNEL);
+	if (!ei)
+		return NULL;
+	return &ei->vfs_inode;
+}
+
+
+static void squashfs_destroy_inode(struct inode *inode)
+{
+	kmem_cache_free(squashfs_inode_cachep, SQUASHFS_I(inode));
+}
+
+
+static void init_once(void * foo, kmem_cache_t * cachep, unsigned long flags)
+{
+	struct squashfs_inode_info *ei = (struct squashfs_inode_info *) foo;
+
+	if ((flags & (SLAB_CTOR_VERIFY|SLAB_CTOR_CONSTRUCTOR)) ==
+	    SLAB_CTOR_CONSTRUCTOR)
+		inode_init_once(&ei->vfs_inode);
+}
+ 
+
+static int init_inodecache(void)
+{
+	squashfs_inode_cachep = kmem_cache_create("squashfs_inode_cache",
+					     sizeof(struct squashfs_inode_info),
+					     0, SLAB_HWCACHE_ALIGN|SLAB_RECLAIM_ACCOUNT,
+					     init_once, NULL);
+	if (squashfs_inode_cachep == NULL)
+		return -ENOMEM;
+	return 0;
+}
+
+
+static void destroy_inodecache(void)
+{
+	if (kmem_cache_destroy(squashfs_inode_cachep))
+		printk(KERN_INFO "squashfs_inode_cache: not all structures were freed\n");
+}
+
 
 module_init(init_squashfs_fs);
 module_exit(exit_squashfs_fs);
 MODULE_DESCRIPTION("squashfs, a compressed read-only filesystem");
-MODULE_AUTHOR("Phillip Lougher <plougher@users.sourceforge.net>");
+MODULE_AUTHOR("Phillip Lougher <phillip@lougher.demon.co.uk>");
 MODULE_LICENSE("GPL");

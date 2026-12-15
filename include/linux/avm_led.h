@@ -1,1 +1,1 @@
-/home/mpommerenke/Image.3941/GPL/kernel_ohio-8mb_build/kernel/linux-2.4.17_mvl21/drivers/char/avm_new/linux_avm_led.h
+../../drivers/char/avm_new/linux_avm_led.h

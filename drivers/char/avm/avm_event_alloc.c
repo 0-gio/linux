@@ -10,13 +10,11 @@
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
-#include <linux/devfs_fs_kernel.h>
 #include <linux/fs.h>
 #include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
-#include <asm/smplock.h>
 #include <linux/vmalloc.h>
 /*--- #include <linux/avm_event.h> ---*/
 #define AVM_EVENT_INTERNAL
@@ -25,12 +23,10 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+extern spinlock_t avm_event_lock;
 static struct _avm_event_item *Items;
 static struct _avm_event_data *Datas;
 static unsigned int max_Items, max_Datas;
-
-struct _avm_event_item *avm_event_first_Item;
-struct _avm_event_data *avm_event_first_Data;
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -42,23 +38,6 @@ struct _avm_event_queue {
 
 struct _avm_event_queue free_Items;
 struct _avm_event_queue free_Datas;
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static int atomic_sub_and_test_zero(unsigned int *Addr, unsigned int value) {
-    int ret = 0;
-    int flags;
-	save_flags(flags);
-	cli();
-    if(*Addr) {
-        *Addr -= value;
-    }
-    if(*Addr == 0) {
-        ret = 1;
-    }
-	restore_flags(flags);
-    return ret;
-}
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -79,9 +58,6 @@ int avm_event_deinit2(void) {
             return 1;
         }
     }
-
-    avm_event_first_Item = NULL;
-    avm_event_first_Data = NULL;
 
     if(Items) 
         kfree(Items);
@@ -115,14 +91,9 @@ int avm_event_init2(unsigned int max_items, unsigned int max_datas) {
         kfree(Items);
         return -ENOMEM;
     }
-    avm_event_first_Item = &(free_Items.data[0]);
     for(i = 0 ; i < max_items ; i++) {
         free_Items.data[i] = &Items[i];
-        if(i < max_items - 1)
-            Items[i].debug = &(Items[i + 1]);
     }
-    Items[i].debug = NULL;
-
     free_Items.rx    = 0;
     free_Items.tx    = max_items;
     free_Items.count = max_items;
@@ -144,14 +115,9 @@ int avm_event_init2(unsigned int max_items, unsigned int max_datas) {
         return -ENOMEM;
     }
 
-    avm_event_first_Data = &(free_Datas.data[i]);
     for(i = 0 ; i < max_datas ; i++) {
         free_Datas.data[i] = &Datas[i];
-        if(i < max_datas - 1)
-            Datas[i].debug = &(Datas[i + 1]);
     }
-    Datas[i].debug = NULL;
-
     free_Datas.rx    = 0;
     free_Datas.tx    = max_datas;
     free_Datas.count = max_datas;
@@ -164,42 +130,41 @@ int avm_event_init2(unsigned int max_items, unsigned int max_datas) {
 \*------------------------------------------------------------------------------------------*/
 struct _avm_event_data *avm_event_alloc_data(void) {
     struct _avm_event_data *D;
-    int flags;
-	save_flags(flags);
-	cli();
+    unsigned long flags;
+    
+    spin_lock_irqsave(&avm_event_lock, flags);
 
     if(free_Datas.rx == free_Datas.tx) {
-	    restore_flags(flags);
+        spin_unlock_irqrestore(&avm_event_lock, flags);
         return NULL;
     }
-
-    /*--- aus der free queue holen ---*/
     D = free_Datas.data[free_Datas.rx++];
     if(free_Datas.rx >= free_Datas.size)
         free_Datas.rx = 0;
     free_Datas.count--;
 
-    restore_flags(flags);
-
-    D->link_count  = 0;
-    D->data        = NULL;
-    D->data_length = 0;
+    spin_unlock_irqrestore(&avm_event_lock, flags);
     return D;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void avm_event_free_data(struct _avm_event_data *D) {
-    int flags;
+    unsigned long flags;
 
-    if(atomic_sub_and_test_zero(&(D->link_count), 1) == 0) {
+    spin_lock_irqsave(&avm_event_lock, flags);
+    if(D->link_count) {
+        D->link_count--;
+    }
+    if(D->link_count) {
+        spin_unlock_irqrestore(&avm_event_lock, flags);
         return;
     }
-    kfree(D->data);
-    D->data = NULL;
+	spin_unlock_irqrestore(&avm_event_lock, flags);
 
-	save_flags(flags);
-	cli();
+    kfree(D->data);
+
+    spin_lock_irqsave(&avm_event_lock, flags);
 
     /*--- es sind auf jeden fall genügend elemente in der Queue ---*/
     free_Datas.data[free_Datas.tx++] = D;
@@ -207,7 +172,7 @@ void avm_event_free_data(struct _avm_event_data *D) {
         free_Datas.tx = 0;
     free_Datas.count++;
 
-    restore_flags(flags);
+	spin_unlock_irqrestore(&avm_event_lock, flags);
     return;
 }
 
@@ -215,12 +180,11 @@ void avm_event_free_data(struct _avm_event_data *D) {
 \*------------------------------------------------------------------------------------------*/
 struct _avm_event_item *avm_event_alloc_item(void) {
     struct _avm_event_item *I;
-    int flags;
-	save_flags(flags);
-	cli();
+    unsigned long flags;
+    spin_lock_irqsave(&avm_event_lock, flags);
 
     if(free_Items.rx == free_Items.tx) {
-	    restore_flags(flags);
+        spin_unlock_irqrestore(&avm_event_lock, flags);
         return NULL;
     }
     I = free_Items.data[free_Items.rx++];
@@ -228,9 +192,7 @@ struct _avm_event_item *avm_event_alloc_item(void) {
         free_Items.rx = 0;
     free_Items.count--;
 
-    restore_flags(flags);
-    I->next = NULL;
-    I->data = NULL;
+    spin_unlock_irqrestore(&avm_event_lock, flags);
     return I;
 }
 
@@ -238,15 +200,13 @@ struct _avm_event_item *avm_event_alloc_item(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void avm_event_free_item(struct _avm_event_item *I) {
-    int flags;
+    unsigned long flags;
 
     if(I->data) {
         avm_event_free_data(I->data);
     }
-    I->next = (unsigned int)-1;
 
-	save_flags(flags);
-	cli();
+    spin_lock_irqsave(&avm_event_lock, flags);
 
     /*--- es sind auf jeden fall genügend elemente in der Queue ---*/
     free_Items.data[free_Items.tx++] = I;
@@ -254,7 +214,7 @@ void avm_event_free_item(struct _avm_event_item *I) {
         free_Items.tx = 0;
     free_Items.count++;
 
-    restore_flags(flags);
+    spin_unlock_irqrestore(&avm_event_lock, flags);
     return;
 }
 

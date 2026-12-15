@@ -12,24 +12,19 @@
 #include <linux/poll.h>
 #include <linux/ar7wdt.h>
 #include <linux/timer.h>
-#include <asm-mips/avalanche/sangam/sangam.h>
-#include <asm-mips/avalanche/sangam/sangam_clk_cntl.h>
+#include <linux/cpufreq.h>
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#define UINT32      unsigned int
-#define INT32       signed int
-#include <asm-mips/avalanche/generic/hal_modules/wdtimer.h>
-#undef UINT32
-#undef INT32
+#include <asm/mach_avm.h>
+#include <asm/mips-boards/prom.h>
 
-/*--- #include <linux/proc_fs.h> ---*/
-/*--- #include <linux/sched.h> ---*/
-/*--- #include <linux/slab.h> ---*/
-#include <linux/devfs_fs_kernel.h>
+#define UINT32 unsigned int
+#define INT32  int
+
+#include <asm/mach-ohio/wdtimer.h>
+
+#include <linux/kdev_t.h>
+#include <linux/cdev.h>
 #include <linux/fs.h>
-/*--- #include <asm/semaphore.h> ---*/
-/*--- #include <asm/smplock.h> ---*/
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -98,14 +93,18 @@ struct file_operations ar7wdt_fops = {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int ar7wdt_major = 0;
-devfs_handle_t ar7wdt_handle;
+static struct _avm_wdt {
+	struct char_device_struct *device_region;
+    dev_t                      device;
+    struct cdev               *cdev;
+} avmwdt;
 
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 int __init ar7wdt_init(void) {
-    unsigned int ret;
+    int reason;
+
     printk("AR7WDT: Watchdog Driver for AR7 Hardware (Version %s, build: %s %s)\n", "1.0", __DATE__, __TIME__);
 
 #if defined(CONFIG_AVM_SAMMEL)
@@ -140,26 +139,37 @@ int __init ar7wdt_init(void) {
         printk("panic reboot disabled\n");
     }
 
-    ar7wdt_major = register_chrdev(0 /*--- dynamic major ---*/, "[ar7wdt]", &ar7wdt_fops);
-    if(ar7wdt_major < 1) {
-        DBG(KERN_ERR "%s: register_chrdrv failed: reason %d\n", "[ar7wdt]", ar7wdt_major);
+    DBG(KERN_INFO "[avmwdt] register_chrdev_region()\n");
+    avmwdt.device = MKDEV(WATCHDOG_MAJOR,0);
+    reason = register_chrdev_region(avmwdt.device, 1, "watchdog");
+    if(reason) {
+        DBG(KERN_ERR "[avmwdt] register_chrdev_region()\n");
+        printk("[avmwdt] register_chrdev_region failed: reason %d!\n", reason);
         return -ERESTARTSYS;
     }
-	ar7wdt_handle = devfs_register(NULL, "watchdog", DEVFS_FL_DEFAULT, ar7wdt_major, 0, S_IFCHR | S_IRUGO | S_IWUSR, &ar7wdt_fops, NULL);
+
+    avmwdt.cdev = cdev_alloc();
+    if (!avmwdt.cdev) {
+        unregister_chrdev_region(avmwdt.device, 1);
+        printk("[avmwdt] cdev_alloc failed!\n");
+        return -ERESTARTSYS;
+    }
+
+    avmwdt.cdev->owner = ar7wdt_fops.owner;
+    avmwdt.cdev->ops = &ar7wdt_fops;
+    kobject_set_name(&(avmwdt.cdev->kobj), "watchdog");
+
+    if (cdev_add(avmwdt.cdev, avmwdt.device, 1)) { 
+        kobject_put(&avmwdt.cdev->kobj);
+        unregister_chrdev_region(avmwdt.device, 1);
+        printk("[avmwdt] cdev_add failed!\n");
+        return -ERESTARTSYS;
+    }
 
     AR7WDT_init();
-    wdtimer_init(AVALANCHE_WATCHDOG_TIMER_BASE, avalanche_clkc_get_freq(CLKC_SYS) / 2);
-    if((ret = wdtimer_set_period( 42 * 1000 )) != WDTIMER_RET_OK) {
-        printk("[ERROR wdtimer_set_period(42 * 1000) %d] \n", ret);
-        return -1;
-    }
-
-    if((ret = wdtimer_ctrl(WDTIMER_CTRL_ENABLE)) != WDTIMER_RET_OK) {
-        printk("[ERROR wdtimer_ctrl %d] \n", ret);
-        return -1;
-    }
-
-    wdtimer_kick();
+    ar7wdt_hw_init();
+    ar7wdt_hw_trigger();
+    
     return 0;
 }
 
@@ -173,9 +183,11 @@ void ar7wdt_cleanup(void) {
         return;
     }
     AR7WDT_deinit();
-    if(ar7wdt_handle )
-	    devfs_unregister(ar7wdt_handle);
-    wdtimer_ctrl(WDTIMER_CTRL_DISABLE);
+    if(avmwdt.cdev) {
+        cdev_del(avmwdt.cdev); /* Delete char device */
+        unregister_chrdev_region(avmwdt.device, 1);
+    }
+    ar7wdt_hw_deinit();
     return;
 }
 
@@ -218,7 +230,6 @@ static unsigned int ar7wdt_poll(struct file *filp, poll_table *wait) {
 \*-----------------------------------------------------------------------------------------------*/
 static int ar7wdt_open(struct inode *inode, struct file *filp) {
     DBG(KERN_INFO "ar7wdt_open: always success\n");
-    MOD_INC_USE_COUNT;
     filp->private_data = 0;
     return 0;
 }
@@ -227,11 +238,9 @@ static int ar7wdt_open(struct inode *inode, struct file *filp) {
 \*-----------------------------------------------------------------------------------------------*/
 static int ar7wdt_release(struct inode *inode, struct file *filp) {
     DBG(KERN_INFO "ar7wdt_release: always success\n");
-    MOD_DEC_USE_COUNT;
     if(filp->private_data)
     {
         AR7WDT_ungraceful_release((int)filp->private_data);
-        /*--- AR7WDT_reboot((int)filp->private_data); ---*/
         return 0;
     }
     return 0;
@@ -320,7 +329,3 @@ static ssize_t ar7wdt_write(struct file *filp, const char *write_buffer, size_t 
     return write_length;
 }
 
-EXPORT_NO_SYMBOLS;
-
-/*-----------------------------------------------------------------------------------------------*\
-\*-----------------------------------------------------------------------------------------------*/
