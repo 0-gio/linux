@@ -376,6 +376,8 @@ void __init arm_memblock_init(struct meminfo *mi, struct machine_desc *mdesc)
 	if (mdesc->reserve)
 		mdesc->reserve();
 
+	early_init_fdt_scan_reserved_mem();
+
 	/*
 	 * reserve memory for DMA contigouos allocations,
 	 * must come from DMA area inside low memory
@@ -722,6 +724,9 @@ void __init mem_init(void)
 	}
 }
 
+void qcom_unregister_notifiers(void) __weak;
+void qcom_unregister_notifiers(void) {}
+
 void free_initmem(void)
 {
 #ifdef CONFIG_HAVE_TCM
@@ -730,6 +735,8 @@ void free_initmem(void)
 	poison_init_mem(&__tcm_start, &__tcm_end - &__tcm_start);
 	free_reserved_area(&__tcm_start, &__tcm_end, 0, "TCM link");
 #endif
+
+	qcom_unregister_notifiers();
 
 	poison_init_mem(__init_begin, __init_end - __init_begin);
 	if (!machine_is_integrator() && !machine_is_cintegrator())

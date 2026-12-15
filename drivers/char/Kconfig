@@ -584,6 +584,254 @@ config DEVPORT
 	depends on ISA || PCI
 	default y
 
+config TFFS
+	select ZLIB_INFLATE
+	select ZLIB_DEFLATE
+	bool "AVM (T)iny (F)lash (F)ile (S)ystem"
+	default y
+
+choice
+	prompt "Select TFFS version"
+	depends on TFFS
+
+config TFFS2
+	bool "AVM TFFS v2"
+
+config TFFS3
+	bool "AVM TFFS v3"
+
+endchoice
+
+config TFFS_DEV_MTDNOR
+	bool "Enable support for NOR MTD as TFFS backing device"
+	default n
+	depends on TFFS3
+
+config TFFS_DEV_MTDNAND
+	bool "Enable support for NAND MTD as TFFS backing device"
+	default n
+	depends on TFFS3
+
+config TFFS_DEV_BDEV
+	bool "Enable support for block device as TFFS backing device"
+	default n
+	depends on TFFS3
+
+config TFFS_DEV_CACHE
+	bool "Enable support for caching only (dummy) TFFS backing device"
+	default n
+	depends on TFFS3
+
+config TFFS_DEV_REMOTE
+	bool "Enable support for limited access to TFFS on remote event node"
+	default n
+	depends on TFFS3 && AVM_EVENT_20
+    
+config TFFS_DEV_LEGACY
+	bool "Enable support for legacy TFFS v2 format"
+	default y
+	depends on TFFS3
+
+config TFFS_MTD_DEVICE_0
+	int "MTD partition used for first TFFS buffer"
+	default 3
+	depends on TFFS2 || TFFS_DEV_LEGACY
+
+config TFFS_MTD_DEVICE_1
+	int "MTD partition used for second TFFS buffer"
+	default 4
+	depends on TFFS2 || TFFS_DEV_LEGACY
+
+config TFFS_ENV
+	depends on TFFS
+	bool "AVM TFFS Environment support"
+	default y
+
+config TFFS_VERIFY_WRITE
+	depends on TFFS_DEV_LEGACY
+	bool "Verify entry after write"
+	default n
+	
+config TFFS_CRYPT
+	depends on TFFS
+	bool "AVM TFFS crypt support"
+	default y
+config TFFS_PANIC_LOG
+	bool "Enable TFFS Panic Log"
+	depends on TFFS
+
+config TFFS_PANIC_LOG_ID
+	int "TFFS ID for TFFS panic log"
+	depends on TFFS_PANIC_LOG
+
+config TFFS_DEBUGFS
+	bool "Enable TFFS debugfs interface"
+	depends on TFFS && DEBUG_FS
+	default n
+
+config AVM_NET_TRACE
+	bool "AVM net trace"
+	default y
+	help
+	  This driver provides tracing of network packets in pcap format.
+
+config AVM_POWER
+	bool "AVM power managment support"
+	default y
+	help
+	  This driver provides power managment functions for AVMs own drivers.
+	  
+	  To compile this driver as a module, choose M here. The module
+	  will be called avm.
+
+config AVM_POWERMETER
+	bool "AVM powermeter support"
+    depends on AVM_POWER
+	default y
+	help
+	  This driver provides power managment ressource info function for AVMs own drivers.
+
+config AVM_POWER_REMOTE_SOURCE
+	bool "Powermanagment Remote-Source"
+    depends on AVM_POWER && AVM_EVENTNODE_PUMA6
+	default y
+	help
+	  This powermanager service send messages to other cpu
+
+config AVM_POWER_REMOTE_SINK
+	bool "Powermanagment Remote-Sink"
+    depends on AVM_POWER && AVM_EVENTNODE_PUMA6
+	default y
+	help
+	  This powermanager service receive messages from other cpu
+
+
+config AVM_DECT_IO
+	tristate "AVM dect IO managment support"
+	default n
+	help
+	  This driver provides power managment functions for AVMs own drivers.
+
+	  To compile this driver as a module, choose M here. The module
+	  will be called avm.
+
+config AVM_DECT_SYNC
+	int "AVM dect sync support"
+	depends on AVM_DECT_IO
+	default -1
+	help
+	  the number of gpio for sync-usage, -1: ignore sync
+
+config AVM_SAMMEL
+	tristate "AVM general support (LED, Event, Watchdog)"
+	default y
+	help
+	  This driver provides general functions for AVMs own drivers.
+
+	  To compile this driver as a module, choose M here. The module
+	  will be called avm.
+
+config AVM_EVENT
+	bool "AVM event support"
+	depends on AVM_SAMMEL
+	default y
+	help
+	  This driver provides support for event handling.
+
+config AVM_EVENT_20
+	bool "AVM event support Version 2.0"
+	depends on AVM_SAMMEL && AVM_EVENT
+	default y
+	help
+	  This driver provides support for event handling.
+
+
+config AVM_AUDIO
+	tristate "AVM audio support"
+	default n
+	help
+	  This driver provides the AVM audio support.
+
+config AVM_EVENTNODE_PUMA6
+	bool "Remote AVM events on Puma6"
+	depends on AVM_EVENT && (MACH_PUMA6 || ARCH_GEN3)
+	default n
+	help
+		This driver enables distribution of AVM events between Atom and ARM core on Puma6.
+
+config AVM_WATCHDOG
+	bool "Watchdog support"
+	depends on AVM_SAMMEL
+	default n
+	help
+	  This driver provides the watchdog support.
+
+config AVM_LED_EVENTS
+	tristate "support for AVM Led event based version"
+	default n
+
+config AVM_DEBUG
+	bool "support for AVM Debug"
+	depends on AVM_SAMMEL
+	default y
+
+config AVM_FLASH_UPDATE
+	tristate "FLASH_UPDATE Driver Support (AVM)"
+	default n
+
+config AVM_PIGLET
+	tristate "AVM Piglet load support"
+	default n
+	help
+	  This driver provides the piglet load support.
+
+config AVM_PIGLET_NOEMIF
+	tristate "AVM Piglet load support (No Emif)"
+	default n
+	help
+	  This driver provides the piglet load support (without Emif).
+
+config AVM_PIGLET_DECT
+	bool "AVM Piglet DECT Loader support (only on Piglet No Emif)"
+	depends on AVM_PIGLET_NOEMIF
+	default y
+	help
+	  This driver provides the DECT loader support in piglet
+
+config UBIK2
+	tristate "UBIK2/PCMLINK Driver Support (AVM)"
+	default n
+
+config UBIK2_DEVELOPMENT_SUPPORT
+	int "Mask for Developmentfeature"
+	depends on UBIK2
+	default 0
+	help
+	  0x1 Touch-Datenerfassung/TDM-Rawdaten-Erfassung
+	  0x2 integrierter Ec-Generator
+
+config UBIK2_MSEC_PER_IRQ
+	int "interrupt-trigger"
+	depends on UBIK2
+	default 8
+	help
+	  only 4 or 8 ms supported
+
+config UBIK2_ISDNSTACK_ON_CPU
+	int "interrupt on cpuX"
+#	depends on UBIK2 && SMP  # HACK für GPL: define wird verwendet, UBIK2 ist aber auskonfiguriert 
+	default 1
+	help
+	  ISDN-Stack have to bind on fixed cpu
+
+config UBIK2_ISDNSTACK_ON_CPU
+	int "interrupt on cpuX"
+	depends on UBIK2 && SMP
+	default 1
+	help
+	  ISDN-Stack have to bind on fixed cpu
+
+
 source "drivers/s390/char/Kconfig"
 
 config MSM_SMD_PKT
@@ -607,3 +855,4 @@ config TILE_SROM
 
 endmenu
 
+source "drivers/char/Kconfig.ifx"

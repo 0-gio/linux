@@ -26,6 +26,12 @@
  *				for datagram xmit
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */ 
+
 #include <linux/errno.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
@@ -168,6 +174,14 @@ int ip6_output(struct sk_buff *skb)
 		return 0;
 	}
 
+// AVM/TKL: MERGE Ikanos unconditional
+#if defined(CONFIG_MACH_FUSIV)
+	/* Bug28539: Moved the following two assignments from ip6_finish_output2 to this function
+	** This is done to ensure skb is updated with protocol before hooks process it.
+	*/
+	skb->protocol = htons(ETH_P_IPV6);
+	skb->dev = dev;
+#endif
 	return NF_HOOK_COND(NFPROTO_IPV6, NF_INET_POST_ROUTING, skb, NULL, dev,
 			    ip6_finish_output,
 			    !(IP6CB(skb)->flags & IP6SKB_REROUTED));
@@ -342,6 +356,9 @@ static int ip6_forward_proxy_check(struct sk_buff *skb)
 
 static inline int ip6_forward_finish(struct sk_buff *skb)
 {
+#ifdef CONFIG_AVM_PA
+	avm_pa_mark_routed(skb);
+#endif
 	return dst_output(skb);
 }
 
@@ -533,11 +550,30 @@ static void ip6_copy_metadata(struct sk_buff *to, struct sk_buff *from)
 #ifdef CONFIG_NET_SCHED
 	to->tc_index = from->tc_index;
 #endif
+#ifdef CONFIG_AVM_PA
+    memcpy(&to->avm_pa.pktinfo, &from->avm_pa.pktinfo,
+                                sizeof(from->avm_pa.pktinfo));
+#endif
 	nf_copy(to, from);
 #if IS_ENABLED(CONFIG_NETFILTER_XT_TARGET_TRACE)
 	to->nf_trace = from->nf_trace;
 #endif
 	skb_copy_secmark(to, from);
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+    /* copy apFlowData of actual skb header to fragment skb header*/
+    memcpy(&(to->apFlowData),&(from->apFlowData),sizeof(from->apFlowData));
+#else
+    /* Copy the QOS related information from packet to the corresponding
+       fragments also */
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_HOST_IPQOS)
+#if CONFIG_FUSIV_KERNEL_IPQOS_APQOS
+    memcpy(&(to->apFlowData.qosInfo),&(from->apFlowData.qosInfo),sizeof(from->apFlowData.qosInfo));
+#else
+    memcpy(&(to->qosInfo),&(from->qosInfo),sizeof(from->qosInfo));
+#endif
+#endif
+#endif
+
 }
 
 static void ipv6_select_ident(struct frag_hdr *fhdr, struct rt6_info *rt)
@@ -1286,7 +1322,8 @@ int ip6_append_data(struct sock *sk, int getfrag(void *from, char *to,
 	if (((length > mtu) ||
 	     (skb && skb_has_frags(skb))) &&
 	    (sk->sk_protocol == IPPROTO_UDP) &&
-	    (rt->dst.dev->features & NETIF_F_UFO)) {
+	    (rt->dst.dev->features & NETIF_F_UFO) &&
+	    (sk->sk_type == SOCK_DGRAM)) {
 		err = ip6_ufo_append_data(sk, getfrag, from, length,
 					  hh_len, fragheaderlen,
 					  transhdrlen, mtu, flags, rt);

@@ -2699,6 +2699,7 @@ module_init(proc_vmalloc_init);
 
 void get_vmalloc_info(struct vmalloc_info *vmi)
 {
+    unsigned long flags;
 	struct vmap_area *va;
 	unsigned long free_area_size;
 	unsigned long prev_end;
@@ -2708,7 +2709,7 @@ void get_vmalloc_info(struct vmalloc_info *vmi)
 
 	prev_end = VMALLOC_START;
 
-	spin_lock(&vmap_area_lock);
+	spin_lock_irqsave(&vmap_area_lock, flags);
 
 	if (list_empty(&vmap_area_list)) {
 		vmi->largest_chunk = VMALLOC_TOTAL;
@@ -2742,7 +2743,15 @@ void get_vmalloc_info(struct vmalloc_info *vmi)
 		vmi->largest_chunk = VMALLOC_END - prev_end;
 
 out:
-	spin_unlock(&vmap_area_lock);
+	spin_unlock_irqrestore(&vmap_area_lock, flags);
+}
+
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+unsigned int get_used_vmalloc_mem(void) {
+    struct vmalloc_info vmi;
+    get_vmalloc_info(&vmi);
+    return vmi.used;
 }
 #endif
 
