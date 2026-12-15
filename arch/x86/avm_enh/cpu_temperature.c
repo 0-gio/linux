@@ -1,9 +1,16 @@
 #include <linux/kernel.h>
 #include <linux/percpu.h>
-#include <avm/power/power.h>
-#include <avm/sammel/helpers.h>
+#include <linux/avm_power.h>
+#include <linux/avm_helpers.h>
 
-#define TEMPERATURE_DEVICE_NAME "/sys/devices/platform/coretemp.0/temp1_input"
+#if  KERNEL_VERSION(3, 15, 0) >= LINUX_VERSION_CODE
+#define TEMPERATURE_DEVICE_NAME \
+	"/sys/devices/platform/coretemp.0/temp2_input"
+#else
+#define TEMPERATURE_DEVICE_NAME \
+	"/sys/devices/platform/coretemp.0/hwmon/hwmon0/temp2_input"
+#endif
+
 #define TEMPERATURE_SENSOR_INDEX 0u
 
 static int cpu_temperature_callback(__maybe_unused void *handle,
@@ -34,6 +41,7 @@ static int __init cpu_temperature_init(void)
 				      TEMPERATURE_SENSOR_INDEX)) {
 		pr_err("Could not register CPU Temperature sensor to AVM Power driver.\n");
 	}
+
 	return 0;
 }
 

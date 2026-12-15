@@ -163,6 +163,15 @@ struct _power_managment_ressource_info {
 
 #define ETH_MASK_BITS(a, clearmask, setmask) (((a) & ~(clearmask)) | (setmask))
 
+#if defined(CONFIG_AR10)
+/**
+ * temperature_policy.c
+ */
+unsigned int temperature_policy(signed int temperature);
+#else/*--- #if defined(CONFIG_AR10) ---*/
+#define temperature_policy(a) 0
+#endif/*--- #else ---*//*--- #if defined(CONFIG_AR10) ---*/
+
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
 extern void get_avenrun(unsigned long *loads, unsigned long offset, int shift);
 #endif/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32) ---*/

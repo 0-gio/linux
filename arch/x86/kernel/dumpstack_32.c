@@ -7,151 +7,217 @@
 #include <linux/uaccess.h>
 #include <linux/hardirq.h>
 #include <linux/kdebug.h>
-#include <linux/module.h>
+#include <linux/export.h>
 #include <linux/ptrace.h>
 #include <linux/kexec.h>
 #include <linux/sysfs.h>
 #include <linux/bug.h>
 #include <linux/nmi.h>
-#include <linux/mm.h>
 
 #include <asm/stacktrace.h>
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/avm_enh/avm_enh.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
-
-void dump_trace(struct task_struct *task, struct pt_regs *regs,
-		unsigned long *stack, unsigned long bp,
-		const struct stacktrace_ops *ops, void *data)
+void stack_type_str(enum stack_type type, const char **begin, const char **end)
 {
-	int graph = 0;
-
-	if (!task)
-		task = current;
-
-	if (!stack) {
-		unsigned long dummy;
-
-		stack = &dummy;
-		if (task && task != current)
-			stack = (unsigned long *)task->thread.sp;
-	}
-
-	if (!bp)
-		bp = stack_frame(task, regs);
-
-	for (;;) {
-		struct thread_info *context;
-
-		context = (struct thread_info *)
-			((unsigned long)stack & (~(THREAD_SIZE - 1)));
-		bp = ops->walk_stack(context, stack, bp, ops, data, NULL, &graph);
-
-		stack = (unsigned long *)context->previous_esp;
-		if (!stack)
-			break;
-		if (ops->stack(data, "IRQ") < 0)
-			break;
-		touch_nmi_watchdog();
+	switch (type) {
+	case STACK_TYPE_IRQ:
+	case STACK_TYPE_SOFTIRQ:
+		*begin = "IRQ";
+		*end   = "EOI";
+		break;
+	default:
+		*begin = NULL;
+		*end   = NULL;
 	}
 }
-EXPORT_SYMBOL(dump_trace);
 
-void
-show_stack_log_lvl(struct task_struct *task, struct pt_regs *regs,
-		   unsigned long *sp, unsigned long bp, char *log_lvl)
+static bool in_hardirq_stack(int cpu, unsigned long *stack, struct stack_info *info)
+{
+	unsigned long *begin = (unsigned long *)per_cpu(hardirq_stack, cpu);
+	unsigned long *end   = begin + (THREAD_SIZE / sizeof(long));
+
+	/*
+	 * This is a software stack, so 'end' can be a valid stack pointer.
+	 * It just means the stack is empty.
+	 */
+	if (stack < begin || stack > end)
+		return false;
+
+	info->type	= STACK_TYPE_IRQ;
+	info->begin	= begin;
+	info->end	= end;
+
+	/*
+	 * See irq_32.c -- the next stack pointer is stored at the beginning of
+	 * the stack.
+	 */
+	info->next_sp	= (unsigned long *)*begin;
+
+	return true;
+}
+
+static bool in_softirq_stack(int cpu, unsigned long *stack, struct stack_info *info)
+{
+	unsigned long *begin = (unsigned long *)per_cpu(softirq_stack, cpu);
+	unsigned long *end   = begin + (THREAD_SIZE / sizeof(long));
+
+	/*
+	 * This is a software stack, so 'end' can be a valid stack pointer.
+	 * It just means the stack is empty.
+	 */
+	if (stack < begin || stack > end)
+		return false;
+
+	info->type	= STACK_TYPE_SOFTIRQ;
+	info->begin	= begin;
+	info->end	= end;
+
+	/*
+	 * The next stack pointer is stored at the beginning of the stack.
+	 * See irq_32.c.
+	 */
+	info->next_sp	= (unsigned long *)*begin;
+
+	return true;
+}
+
+int get_stack_info(unsigned long *stack, struct task_struct *task,
+		   struct stack_info *info, unsigned long *visit_mask)
+{
+	int cpu;
+
+	if (!stack)
+		goto unknown;
+
+	task = task ? : current;
+	cpu = task_cpu(task);
+
+	if (in_task_stack(stack, task, info))
+		goto recursion_check;
+
+	if (cpu == smp_processor_id() && task != current)
+		goto unknown;
+
+	if (in_hardirq_stack(cpu, stack, info))
+		goto recursion_check;
+
+	if (in_softirq_stack(cpu, stack, info))
+		goto recursion_check;
+
+	goto unknown;
+
+recursion_check:
+	/*
+	 * Make sure we don't iterate through any given stack more than once.
+	 * If it comes up a second time then there's something wrong going on:
+	 * just break out and report an unknown stack type.
+	 */
+	if (visit_mask) {
+		if (*visit_mask & (1UL << info->type))
+			goto unknown;
+		*visit_mask |= 1UL << info->type;
+	}
+
+	return 0;
+
+unknown:
+	info->type = STACK_TYPE_UNKNOWN;
+	return -EINVAL;
+}
+
+void show_stack_log_lvl(struct task_struct *task, struct pt_regs *regs,
+			unsigned long *sp, char *log_lvl)
 {
 	unsigned long *stack;
 	int i;
 
-	if (sp == NULL) {
-		if (task)
-			sp = (unsigned long *)task->thread.sp;
-		else
-			sp = (unsigned long *)&sp;
-	}
+	if (!try_get_task_stack(task))
+		return;
+
+	sp = sp ? : get_stack_pointer(task, regs);
 
 	stack = sp;
 	for (i = 0; i < kstack_depth_to_print; i++) {
 		if (kstack_end(stack))
 			break;
-		if (i && ((i % STACKSLOTS_PER_LINE) == 0))
-			printk(KERN_CONT "\n");
-		printk(KERN_CONT " %08lx", *stack++);
+		if ((i % STACKSLOTS_PER_LINE) == 0) {
+			if (i != 0)
+				pr_cont("\n");
+			printk("%s %08lx", log_lvl, *stack++);
+		} else
+			pr_cont(" %08lx", *stack++);
 		touch_nmi_watchdog();
 	}
-	printk(KERN_CONT "\n");
-	show_trace_log_lvl(task, regs, sp, bp, log_lvl);
+	pr_cont("\n");
+#if defined(CONFIG_AVM_ENHANCED)
+	show_stacktrace_memoryclassifier(regs);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+	show_trace_log_lvl(task, regs, sp, log_lvl);
+
+	put_task_stack(task);
 }
 
-/*
- * On old kernels (pre-v3.3 at least), nested NMIs are not handled correctly.
- * In an NMI handler, triggering a page fault allows nested NMIs to happen, so
- * this must be avoided.  Since vmalloc'ed memory can go away anytime, we
- * better not access it from nmi context.
- */
-#define probe_kernel_address_nmisafe(addr, c)			\
-	({							\
-		in_nmi() && !virt_addr_valid(addr) ?		\
-			-EFAULT :				\
-			probe_kernel_address((addr), c);	\
-	})
-
-void show_regs(struct pt_regs *regs)
+void show_task_regs(struct task_struct *task, struct pt_regs *regs)
 {
 	int i;
 
-	print_modules();
-	__show_regs(regs, 0);
+	if (!task)
+		task = current;
 
-	printk(KERN_EMERG "Process %.*s (pid: %d, ti=%p task=%p task.ti=%p)\n",
-		TASK_COMM_LEN, current->comm, task_pid_nr(current),
-		current_thread_info(), current, task_thread_info(current));
+	show_regs_print_info(KERN_EMERG, task);
+#if defined(CONFIG_AVM_ENHANCED)
+	show_register_memoryclassifier(regs);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+	__show_regs(regs, !user_mode(regs));
+
 	/*
 	 * When in-kernel, we also print out the stack and code at the
 	 * time of the fault..
 	 */
-	if (!user_mode_vm(regs)) {
+	if (!user_mode(regs)) {
 		unsigned int code_prologue = code_bytes * 43 / 64;
 		unsigned int code_len = code_bytes;
 		unsigned char c;
 		u8 *ip;
 
-		printk(KERN_EMERG "Stack:\n");
-		show_stack_log_lvl(NULL, regs, &regs->sp, 0, KERN_EMERG);
+		pr_emerg("Stack:\n");
+		show_stack_log_lvl(task, regs, NULL, KERN_EMERG);
 
-		printk(KERN_EMERG "Code: ");
+		pr_emerg("Code:");
 
 		ip = (u8 *)regs->ip - code_prologue;
-		if (ip < (u8 *)PAGE_OFFSET ||
-				probe_kernel_address_nmisafe(ip, c)) {
+		if (ip < (u8 *)PAGE_OFFSET || probe_kernel_address(ip, c)) {
 			/* try starting at IP */
 			ip = (u8 *)regs->ip;
 			code_len = code_len - code_prologue + 1;
 		}
 		for (i = 0; i < code_len; i++, ip++) {
-			bool bad_probe = false;
-
 			if (ip < (u8 *)PAGE_OFFSET ||
-					(bad_probe = probe_kernel_address_nmisafe(ip, c))) {
-				if (bad_probe && in_nmi())
-					printk(" Unsafe EIP address.");
-				else
-					printk(" Bad EIP value.");
+					probe_kernel_address(ip, c)) {
+				pr_cont("  Bad EIP value.");
 				break;
 			}
 			if (ip == (u8 *)regs->ip)
-				printk("<%02x> ", c);
+				pr_cont(" <%02x>", c);
 			else
-				printk("%02x ", c);
+				pr_cont(" %02x", c);
 		}
 	}
-	printk("\n");
+	pr_cont("\n");
+}
+
+void show_regs(struct pt_regs *regs)
+{
+	show_task_regs(NULL, regs);
 }
 
 int is_valid_bugaddr(unsigned long ip)
 {
 	unsigned short ud2;
 
-	if (ip < PAGE_OFFSET)
+	if (!__kernel_text_address(ip))
 		return 0;
 	if (probe_kernel_address((unsigned short *)ip, ud2))
 		return 0;

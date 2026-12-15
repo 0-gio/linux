@@ -49,6 +49,7 @@
 
 #pragma GCC pop_options
 
+#include "wyatt_earp.h"
 #include "avm_power.h"
 
 #define STD_SYSTEMCLK           120000000
@@ -316,7 +317,7 @@ int pm_ressourceinfo_limit_set_eth(struct _power_managment_ressource_info *pm_in
 static int pm_ressourceinfo_thread(void *data)
 {
 	struct _power_managment_ressource_info *pm_info = (struct _power_managment_ressource_info *)data;
-	unsigned int isdn_status =  0;
+	unsigned int policy, isdn_status =  0;
 #if IS_ENABLED(CONFIG_AVM_EVENT)
 	int device, mWatt, norm_p, rate, normmwatt, usbmwatt;
 	int activ_ethports, i;
@@ -376,8 +377,12 @@ static int pm_ressourceinfo_thread(void *data)
 									  (PM_GET_RATE(pm_info->deviceinfo[powerdevice_ethernet].power_rate * 100) /
 									   PM_GET_RATE(pm_info->deviceinfo[powerdevice_ethernet].norm_power_rate));      /*--- aktueller Ethernet-Verbrauch in Prozent ---*/
 		activ_ethports              = PM_ETHERNET_GET_DEVICEMASK(pm_info->deviceinfo[powerdevice_ethernet].power_rate); /*--- Maske je Bit ein LAN-Port Bit0: Lan1 ... ---*/
+		policy = temperature_policy(pm_info->stat.act_temperature);
 		pm_info->stat.eth_status = 0;
 		for (i = 0; i < AVMPOWER_MAX_ETHERNETPORTS; i++) {
+			if (policy) {
+				pm_info->eth_status[i] = ETH_MASK_BITS(pm_info->eth_status[i], ETH_THROTTLE_DEMAND_POLICY | ETH_NORMAL_DEMAND_POLICY, policy);
+			}
 			pm_ressourceinfo_limit_set_eth(pm_info, i, 0);
 			pm_info->stat.eth_status |=  ((activ_ethports & (1 << i)) ? (3 << (i * 2)) : (pm_info->eth_status[i] & 0x3) << (i * 2));
 		}

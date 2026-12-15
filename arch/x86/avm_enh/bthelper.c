@@ -16,6 +16,7 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
  *
+ *   mips-helper-functions for stackdump on smp etc.
 \*------------------------------------------------------------------------------------------*/
 #include <linux/kernel.h>
 #include <linux/version.h>
@@ -26,10 +27,11 @@
 #include <linux/kallsyms.h>
 #include <linux/module.h>
 #include <linux/proc_fs.h>
-#include <avm/sammel/debug.h>
+#include <linux/avm_debug.h>
 #include <linux/vmalloc.h>
 #include <asm/avm_enh/avm_enh.h>
 #include <asm/mmu_context.h>
+#include <asm/sections.h>
 
 /**
  */
@@ -76,7 +78,6 @@ static char *print_vmflags(char *txt, unsigned int txtlen, unsigned long vm_flag
 	if (vm_flags & VM_ALLOC)  {snprintf_add(txt, txtlen, "vmalloc ")};
 	if (vm_flags & VM_MAP)	  {snprintf_add(txt, txtlen, "vmap ")};
 	if (vm_flags & VM_USERMAP){snprintf_add(txt, txtlen, "user ")};
-	if (vm_flags & VM_VPAGES) {snprintf_add(txt, txtlen, "vpages ")};
 	return txt_start;
 }
 /**
@@ -142,6 +143,7 @@ char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long
 		return txt_start;
 	}
 	if (PageSlab(page)) {
+#if 0 /* AVM slab stuff disabled when migrating to Linux v4.9 */
 		if((start = get_kmemalloc_area(addr, &caller, &name, &size, &freed))) {
 			if(caller) {
 				snprintf(sym, sizeof(sym), " %s by:%pS", freed ? "freed" : "allocated", (void *)caller);
@@ -152,9 +154,10 @@ char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long
 																	   addr - start, 
 																	   sym);
 		}
+#endif
 	} else if(PageReserved(page)) {
 		snprintf(txt, txtlen, "[page: type:reserved]");
-	} else if((atomic_read(&page->_count))) {
+	} else if(page_ref_count(page)) {
 		unsigned long current_pc = 0;
 #if defined(CONFIG_AVM_PAGE_TRACE)
 		current_pc = avm_get_page_current_pc(page);
@@ -188,51 +191,41 @@ static int match_data(unsigned long data, unsigned long data_array[], unsigned i
 }
 /**
  */
-void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs) {
-	unsigned long data_hist[40];
+void arch_show_stacktrace_memoryclassifier(struct pt_regs *pregs) {
+	unsigned long data_hist[40] = {0};
 	char txt[KSYM_SYMBOL_LEN];
 	unsigned int start = 0, limit = 0;
 	unsigned long stackdata;
-	unsigned long __user *sp;
-	mm_segment_t old_fs;
+	unsigned long *sp;
 
-	if(pregs == NULL) {
+	if (pregs == NULL || user_mode(pregs))
 		return;
-	}
-	sp = (unsigned long __user *)pregs->sp;
-	old_fs = get_fs();
-	while ((unsigned long) sp & (PAGE_SIZE - 1)) {
-		if (limit > 39) {
-			break;
-		}
-		set_fs(KERNEL_DS);
 
-		if (__get_user(stackdata, sp++)) {
+	sp = (unsigned long *)kernel_stack_pointer(pregs);
+
+	for (limit = 0; limit < ARRAY_SIZE(data_hist); ++limit) {
+		if (kstack_end(sp))
 			break;
-		}
-		if(start >= ARRAY_SIZE(data_hist)) {
-			printk(KERN_ERR"...\n");
-			break;
-		}
-		if(stackdata && match_data(stackdata, data_hist, ARRAY_SIZE(data_hist))) {
+
+		stackdata = *sp++;
+
+		if (stackdata && match_data(stackdata, data_hist,
+					ARRAY_SIZE(data_hist)))
 			continue;
-		}
+
 		print_memory_classifier(txt, sizeof(txt), stackdata, 0);
-		if(txt[0]) {
-			if(start == 0) {
-				printk(KERN_ERR"Classified pointer on stack:\n");
-			}
-			start++;
-			printk(KERN_ERR"%08lx %s\n", stackdata, txt);
-		}
-		set_fs(old_fs);
-		limit++;
+		if (!txt[0])
+			continue;
+
+		if (start++ == 0)
+			pr_err("Classified pointer on stack:\n");
+		pr_err("%08lx %s\n", stackdata, txt);
 	}
 }
 static char *reg_name[] = {"eax","ebx","ecx","edx","esi","edi","ebp", "esp"};
 /**
  */
-void arch_show_register_memoryclassifier(const struct pt_regs *regs) {
+void arch_show_register_memoryclassifier(struct pt_regs *regs) {
 	unsigned long reg[8];
 	char txt[KSYM_SYMBOL_LEN];
 	unsigned int i, start = 0;

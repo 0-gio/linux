@@ -395,8 +395,6 @@ static int TFFS3_CACHE_Write(struct tffs_module *this, void *handle, uint8_t *wr
 
     if(ctx->ram_only == false){
         result = ctx->backend->write(ctx->backend, my_handle->backend_handle, write_buffer, write_length, rlen, final);
-	if (result == 0)
-		tffs_write_statistic(my_handle->id, write_length, 1, 0);
     } else {
         /* calling write with NULL write_buffer is legal to remove an entry */
         if(write_buffer != NULL){

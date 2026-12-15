@@ -182,6 +182,9 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 	unsigned int org_write_length;
 #endif
 	const struct _power_managment_dest_entry *powermodetab __attribute__((unused)) = NULL;
+#if defined(CONFIG_FUSIV_VX180)
+	int Mask;
+#endif/*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 
 	if (write_pos != NULL) {
 		DEB_INFO("[%s]: %s write_length = %u *write_pos = 0x%llx\n", MODULE_NAME, __func__, write_length, *write_pos);
@@ -233,6 +236,20 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 		}
 		SKIP_SPACES(p);
 		powermodetab = find_powermode(p, PM_ACCESS_APPL);
+#if defined(CONFIG_FUSIV_VX180)
+	} else if (!strncmp(WE_CMD_MODE, p, sizeof(WE_CMD_MODE) - 1)) {
+		extern void Wyatt_Earp(int Mask);
+		p += sizeof(WE_CMD_MODE) - 1;
+		if (avm_power_write_find_special_char(&p, '=')) {
+			DEB_ERR("[%s] format error: \""WE_CMD_MODE" = <hexmask> : 0x0: help 0x10000: set only we-mask 0x800: simulate dying gasp\n", MODULE_NAME);
+			/*--- return -EPERM; ---*/
+			return write_length;
+		}
+		SKIP_SPACES(p);
+		sscanf(p, "%x", &Mask);
+		Wyatt_Earp(Mask);
+		return write_length;
+#endif /*--- defined(CONFIG_FUSIV_VX180) ---*/
 #if defined(CONFIG_AVM_POWERMETER)
 	} else if (!strncmp(PMINFO_MODE, p, sizeof(PMINFO_MODE) - 1)) {
 		p += sizeof(PMINFO_MODE) - 1;

@@ -130,6 +130,12 @@ int __init avm_power_init(void)
 	if (avm_power_file_init()) {
 		return -ERESTARTSYS;
 	}
+#if defined(CONFIG_FUSIV_VX180)
+	{
+		extern void Wyatt_Earp_Init_GPIO(void);
+		Wyatt_Earp_Init_GPIO();
+	}
+#endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 #if defined(CONFIG_AVM_EVENT_20)
 	avm_event_node_established(powermanagment_remote_event_node_established, NULL, 0, 0);
 #else/*--- #if defined(CONFIG_AVM_EVENT_20) ---*/

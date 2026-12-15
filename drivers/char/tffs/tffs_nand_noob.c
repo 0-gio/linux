@@ -888,8 +888,7 @@ static int TFFS3_NAND_Write(struct tffs_module *this, void *handle,
     ctx = (struct tffs_nand_ctx *)this->priv;
 
 #if 0
-    pr_err("[%s] handle: %p Id. 0x%x data_buf: %p data_len: %d bytes\n",
-           __func__, handle, state->id, data_buf, data_len);
+    pr_err("[%s] handle: %p Id. 0x%x data_buf: %p data_len: 0x%x\n", __func__, handle, state->id, data_buf, data_len);
 #endif
 
 
@@ -1647,19 +1646,12 @@ static int recycle_blocks(struct tffs_nand_ctx *ctx, unsigned int async)
     struct TFFS_NAND_Block *blk, *best_blk;
     uint32_t highest_ratio, curr_ratio;
     size_t dead_space, live_space;
-    int result, num_before_recycle;
-
-#if 0
-    pr_debug("[%s] free_block = %d, min_block = %d, optimal_blocks = %d\n",
-             __func__, num_free_blocks(ctx), MIN_FREE_BLOCKS, OPT_FREE_BLOCKS);
-#endif
+    int result;
 
     result = 0;
     if(num_free_blocks(ctx) >= OPT_FREE_BLOCKS){
         goto err_out;
     }
-
-    num_before_recycle = num_free_blocks(ctx);
 
     while(num_free_blocks(ctx) < MIN_FREE_BLOCKS || async != 0){
         curr_ratio = 0;
@@ -1717,8 +1709,7 @@ static int recycle_blocks(struct tffs_nand_ctx *ctx, unsigned int async)
     }
 
     // if we are still below optimal free block count, trigger async recycle (again)
-    // but only if we made progress...
-    if((num_free_blocks(ctx) < OPT_FREE_BLOCKS) && (num_free_blocks(ctx) > num_before_recycle)){
+    if(num_free_blocks(ctx) < OPT_FREE_BLOCKS){
         tffs_send_event(TFFS_EVENT_CLEANUP);
     }
 

@@ -778,11 +778,11 @@ static void arm_performance_counter_action(char *p)
 					sscanf(p1, "%u", &tmp[idx++]);
 				SKIP_NON_SPACE(p1);
 				SKIP_SPACE(p1);
-				/* FALLTHRU */
+				/*--- kein break; ---*/
 			case one_param:
 				if (*p1 >= '0' && *p1 <= '9')
 					sscanf(p1, "%u", &tmp[idx]);
-				/* FALLTHRU */
+				/*--- kein break; ---*/
 			case no_param:
 				if (pph->func) {
 					ret = pph->func(tmp[0], tmp[1]);

@@ -1,27 +1,28 @@
 /*
- * ti_hil_core.c - Core HIL API.
- *
- * Description:
- *  The file contains routines that are exposed by the HIL Core Module and 
- *  to install and work with new profiles.
- *
- *  The file is system independent.
- *
- * Copyright (C) <2008>, Texas Instruments, Incorporated
- *
- *  This program is free software; you can distribute it and/or modify it
- *  under the terms of the GNU General Public License (Version 2) as
- *  published by the Free Software Foundation.
- *
- *  This program is distributed in the hope it will be useful, but WITHOUT
- *  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- *  FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
- *  for more details.
- *
- *  You should have received a copy of the GNU General Public License along
- *  with this program; if not, write to the Free Software Foundation, Inc.,
- *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
- */
+  GPL LICENSE SUMMARY
+
+  Copyright(c) 2016-2018 Intel Corporation.
+
+  This program is free software; you can redistribute it and/or modify
+  it under the terms of version 2 of the GNU General Public License as
+  published by the Free Software Foundation.
+
+  This program is distributed in the hope that it will be useful, but
+  WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+  General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program; if not, write to the Free Software
+  Foundation, Inc., 51 Franklin St - Fifth Floor, Boston, MA 02110-1301 USA.
+  The full GNU General Public License is included in this distribution
+  in the file called LICENSE.GPL.
+
+  Contact Information:
+    Intel Corporation
+    2200 Mission College Blvd.
+    Santa Clara, CA  97052
+*/
 
 /**************************************************************************
  *************************** Include Files ********************************
@@ -36,32 +37,105 @@
 #include <linux/netdevice.h>
 #include <linux/inetdevice.h>
 #include <linux/rtnetlink.h>
+#include <linux/byteorder/generic.h>
 #include <linux/ti_hil.h>
 #include <linux/notifier.h>
+
+#if PUMA7_OR_NEWER_SOC_TYPE
+# ifdef CONFIG_ARM_AVALANCHE_SOC
+#  include "synopsys_gbe_interface.h"
+# else
+#  include <linux/avalanche/puma7/synopsys_gbe_interface.h>
+#  include <linux/avalanche/puma7/puma7_defs.h>
+# endif
+#endif
+
+#ifdef CONFIG_NF_CONNTRACK
+#include <linux/netfilter.h>
+#include <net/netfilter/nf_conntrack.h>
+#include <net/netfilter/nf_conntrack_helper.h>
+#include <linux/netfilter_ipv4/ip_tables.h>
+#endif
+
+#ifdef CONFIG_APPCPU_GW_PP_HANDLE
+#include <linux/skbuff.h>
+#include <linux/netdevice.h>
+#endif
 
 /**************************************************************************
  ***************************** Static Declarations  ***********************
  **************************************************************************/
+#ifdef CONFIG_APPCPU_GW_PP_HANDLE
+static unsigned int notifier_list_was_init = 0;
+static struct   atomic_notifier_head notifier_list;
+
+#ifndef CONFIG_TI_PACKET_PROCESSOR
+static unsigned int dropped_packets_bit_map;
+#define DROPPED_PACKETS_BITMAP_IS_SET(__n)          ((dropped_packets_bit_map & (1 << (__n))) != 0)
+#endif
+
+static int hil_core_register_notifier_block(struct notifier_block *nb)
+{
+    if(!notifier_list_was_init)
+    {
+        notifier_list_was_init = 1;
+        ATOMIC_INIT_NOTIFIER_HEAD(&notifier_list);
+    }
+    atomic_notifier_chain_register(&notifier_list, nb);
+    return 0;
+}
+EXPORT_SYMBOL(hil_core_register_notifier_block);
+
+static int hil_core_unregister_notifier_block(struct notifier_block *nb)
+{
+    if(!notifier_list_was_init)
+    {
+        return 0;
+    }
+
+    atomic_notifier_chain_unregister(&notifier_list, nb);
+    return 0;
+}
+EXPORT_SYMBOL(hil_core_unregister_notifier_block);
+
+/*!
+ * \fn create_drop_session
+ * \brief store the event in the pp info and send the packet to the ARM using data pipe
+ *
+ * \param sk_buff* skb to be sent
+ * \param event    the specific drop event value
+*/
+int create_drop_session(struct sk_buff* skb, unsigned long event)
+{
+    struct hil_core_notifier_param param;
+
+    TI_HIL_NETDEV_SET_EVENT(skb, event);
+
+    param.skb = skb;
+    atomic_notifier_call_chain(&notifier_list, 0, &param);
+    return 0;
+}
+#endif /* CONFIG_APPCPU_GW_PP_HANDLE */
 
 /* HIL Core Event Handler for all networking events. */
 static int ti_hil_net_event_handler(struct notifier_block *chain, unsigned long event, void *ptr);
 
 /* Dev Notifier Block for the HIL; this will get notifications for all the dev related events. */
-static struct notifier_block hil_dev_notifier_block = 
+static struct notifier_block hil_dev_notifier_block =
 {
-	.notifier_call = ti_hil_net_event_handler,
+    .notifier_call = ti_hil_net_event_handler,
 };
 
 /* INET Addr Notifier Block for the PPM; this will get notifications for all the INET related events. */
-static struct notifier_block hil_inetaddr_notifier_block = 
+static struct notifier_block hil_inetaddr_notifier_block =
 {
-	.notifier_call = ti_hil_net_event_handler,
+    .notifier_call = ti_hil_net_event_handler,
 };
 
 /* PP Notifier Block for the PP; this will get notifications for all the PP related events. */
-static struct notifier_block hil_pp_notifier_block = 
+static struct notifier_block hil_pp_notifier_block =
 {
-	.notifier_call = ti_hil_net_event_handler,
+    .notifier_call = ti_hil_net_event_handler,
 };
 
 /**************************************************************************
@@ -88,13 +162,20 @@ typedef struct TI_HIL_MCB
 TI_HIL_MCB             hil_mcb;
 
 /* Packet Processor Notifier Chain */
-BLOCKING_NOTIFIER_HEAD(pp_chain);
+RAW_NOTIFIER_HEAD(pp_chain);
 
 #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
+
+/* Mac Counter feature session notification */
+TI_HIL_MCS_START_SESSION ti_hil_mcs_ctl_start_session_notification_cb = NULL;
+EXPORT_SYMBOL(ti_hil_mcs_ctl_start_session_notification_cb);
+
 /* DOCSIS Packet processor start session notification Callback */
 TI_HIL_START_SESSION ti_hil_start_session_notification_cb = NULL;
+EXPORT_SYMBOL(ti_hil_start_session_notification_cb);
 /* DOCSIS Packet processor delete session notification Callback */
 TI_HIL_DELETE_SESSION ti_hil_delete_session_notification_cb = NULL;
+EXPORT_SYMBOL(ti_hil_delete_session_notification_cb);
 #endif /* CONFIG_TI_PACKET_PROCESSOR_STATS */
 
 /**************************************************************************
@@ -106,7 +187,7 @@ TI_HIL_DELETE_SESSION ti_hil_delete_session_notification_cb = NULL;
  **************************************************************************
  * DESCRIPTION   :
  *  HIL Core registered event handler. This function receives event from all
- *  over the networking subsystem. 
+ *  over the networking subsystem.
  *
  * RETURNS       :
  *  Always returns NOTIFY_DONE
@@ -217,10 +298,10 @@ int ti_hil_register_profile (TI_HIL_PROFILE* ptr_profile)
     if (ptr_profile == NULL)
         return -1;
 
-    /* Check if a profile already exists? */ 
+    /* Check if a profile already exists? */
     if (hil_mcb.active_profile != NULL)
     {
-        /* Profile already exists. We need to unload the profile and load the 
+        /* Profile already exists. We need to unload the profile and load the
          * new one instead. */
         ti_hil_unload_profile (hil_mcb.active_profile);
 
@@ -264,14 +345,14 @@ int ti_hil_initialize (void)
     /* Initialize the HIL Master Control Block */
     memset ((void *)&hil_mcb, 0, sizeof(TI_HIL_MCB));
 
-	/* Register the HIL core to receive netdevice events */
-	register_netdevice_notifier(&hil_dev_notifier_block);
+    /* Register the HIL core to receive netdevice events */
+    register_netdevice_notifier(&hil_dev_notifier_block);
 
-	/* Register the HIL core to receive inet events */
+    /* Register the HIL core to receive inet events */
     register_inetaddr_notifier(&hil_inetaddr_notifier_block);
 
     /* Register the HIL core to receive events */
-    blocking_notifier_chain_register(&pp_chain, &hil_pp_notifier_block);
+    raw_notifier_chain_register(&pp_chain, &hil_pp_notifier_block);
 
     /* The HIL core is operational now. */
     hil_mcb.initialized = 1;
@@ -289,10 +370,151 @@ int ti_hil_initialize (void)
  *  0   -   Success
  *  <0  -   Error
  **************************************************************************/
+#ifdef CONFIG_TI_PACKET_PROCESSOR
 int ti_hil_pp_event(unsigned long val, void *v)
 {
-    return blocking_notifier_call_chain(&pp_chain, val, v);
+	return raw_notifier_call_chain(&pp_chain, val, v);
 }
+#else /* CONFIG_TI_PACKET_PROCESSOR */
+int ti_hil_pp_event(unsigned long event, void *v)
+{
+    struct sk_buff*              skb;
+    struct xt_table              *xt;
+    /* Handle only the events currently supported in Atom SDK */
+    switch (event)
+    {
+        case TI_BRIDGE_PACKET_FLOODED:
+        {
+            /* Event indicates that the packet will now be flooded onto all interfaces. This can happen in any of the following cases:-
+             *  a) Unicast packet but no matching FDB entry is found.
+             *  b) Broadcast packet
+             *  c) Multicast packet but no layer2 extensions eg IGMP snooping exists */
+            skb = (struct sk_buff*) v;
+
+            /* In the intrusive mode profile these packets are not considered as candidates for acceleration so mark the packet BYPASS mode so that the egress hook is bypassed */
+            TI_HIL_ADD_PP_INFO_FLAGS(skb, TI_HIL_PACKET_FLAG_PP_SESSION_BYPASS);
+            break;
+        }
+#ifdef CONFIG_APPCPU_GW_PP_HANDLE
+        case TI_IP_DISCARD_PKT_IPV4:
+        case TI_IP_DISCARD_PKT_IPV6:
+            if (((event == TI_IP_DISCARD_PKT_IPV4) && DROPPED_PACKETS_BITMAP_IS_SET(4)) ||
+                ((event == TI_IP_DISCARD_PKT_IPV6) && DROPPED_PACKETS_BITMAP_IS_SET(6)))
+            {
+                /* Hanlde event*/
+            }
+            else
+            {
+                break;  /* Appropriate bit is not set, discard event */
+            }
+#ifdef CONFIG_NETFILTER
+        case TI_CT_NETFILTER_DISCARD_PKT:
+#endif
+        {
+            struct sk_buff* new_skb  = NULL;
+            skb = (struct sk_buff *)v;
+
+            if (!skb)
+            {
+                printk(KERN_NOTICE "%s[%u]: Recevied null skb. Failed to create drop session  \n", __FUNCTION__, __LINE__);
+                break;
+            }
+
+            if (SKB_GET_PP_INFO_P(skb)->input_device_index == 0)
+            {
+                break;
+            }
+
+            if(0 == skb->len)
+            {
+                break;
+            }
+
+            new_skb  = dev_alloc_skb(2048);
+            if(!new_skb)
+            {
+                printk(KERN_NOTICE "%s[%u]: failed to alloc skb \n", __FUNCTION__, __LINE__);
+                break;
+            }
+
+            memcpy(SKB_GET_COOKIE_P(new_skb), SKB_GET_COOKIE_P(skb), sizeof(SKB_INTEL_COOKIE));
+            memcpy(new_skb->data, skb->data, skb->len);
+            skb_put(new_skb, skb->len);
+
+            create_drop_session(new_skb, event);
+            break;
+        }
+
+        case TI_CT_NETFILTER_TABLE_UPDATE:
+        {
+            xt = (struct xt_table *)v; /* Get the netfilter table */
+
+            /* Flush all sessions only for NAT... No need to do anything for Mangle and Firewall */
+            if (strcmp (xt->name, "nat") == 0 || strcmp (xt->name, "filter") == 0)
+            {
+                /*pp_client MRPC call to invoke flush avalanche API on ARM to flush the session*/
+                if (avalanche_pp_flush_sessions( AVALANCHE_PP_MAX_VPID, PP_LIST_ID_ALL ) != PP_RC_SUCCESS)
+                {
+                    printk ("Error: Unable to flush all sessions\n");
+                    return 0;
+                }
+                printk ("NAT Table update all sessions flushed\n");
+            }
+            break;
+        }
+#endif /*  CONFIG_APPCPU_GW_PP_HANDLE */
+        default:
+        {
+            printk (KERN_NOTICE "Intrusive -> Does not handle event 0x%x\n", event);
+            break;
+        }
+
+    }
+    return 0;
+}
+#endif /* ! TI_PACKET_PROCESSOR */
+
+
+#if PUMA7_OR_NEWER_SOC_TYPE
+/**************************************************************************
+ * FUNCTION NAME : ti_hil_is_gbe_device
+ **************************************************************************
+ * DESCRIPTION   :
+ *  Return true if this is a gbe device
+ *
+ * RETURNS       :
+ *  None
+ **************************************************************************/
+int ti_hil_is_gbe_device(struct net_device *origDev)
+{
+    if (0 == strcmp(origDev->name, NSGMII0_NAME))
+    {
+        return 1;
+    }
+
+    if (0 == strcmp(origDev->name, NSGMII1_NAME))
+    {
+        return 1;
+    }
+
+    if (0 == strcmp(origDev->name, NRGMII2_NAME))
+    {
+        return 1;
+    }
+
+    if (0 == strcmp(origDev->name, NRGMII3_NAME))
+    {
+        return 1;
+    }
+
+    if (0 == strcmp(origDev->name, NGMII_TO_ATOM_NAME))
+    {
+        return 1;
+    }
+
+    return 0;
+}
+#endif
 
 /**************************************************************************
  * FUNCTION NAME : ti_hil_clone_netdev_pp_info
@@ -305,45 +527,101 @@ int ti_hil_pp_event(unsigned long val, void *v)
  **************************************************************************/
 void ti_hil_clone_netdev_pp_info(struct net_device *newDev, struct net_device *origDev)
 {
-#ifdef CONFIG_ARM_AVALANCHE_PPD
-    /*
-	 * really, really bad Intel didn't know it's own code.
-	 * only vpid_block should be copied, because other members are
-	 * only for devices that have a PID.
-	 *
-	 * 2014-03-14 c.paeth@avm.de
-	 */
-    memcpy((void *)&newDev->vpid_block, (void *)&origDev->vpid_block, sizeof(TI_PP_VPID));
-#else
-	/*
-	 * Because we install egress hook also for PID devices and let
-	 * egress hook for PID devices install sessions, we do not copy
-	 * pid_handle.
-	 *   2015-01-10 calle
-	 */
-    memcpy((void *)&PA_DEVINFO(newDev)->vpid_block, (void *)&PA_DEVINFO(origDev)->vpid_block, sizeof(AVALANCHE_PP_VPID_INFO_t));
-    PA_DEVINFO(newDev)->qos_setup_hook = PA_DEVINFO(origDev)->qos_setup_hook;
-    PA_DEVINFO(newDev)->qos_shutdown_hook = PA_DEVINFO(origDev)->qos_shutdown_hook;
-    PA_DEVINFO(newDev)->qos_select_hook = PA_DEVINFO(origDev)->qos_select_hook;
-    PA_DEVINFO(newDev)->qos_virtual_scheme_idx  = PA_DEVINFO(origDev)->qos_virtual_scheme_idx;
-    newDev->devInstance = origDev->devInstance;
+    newDev->pid_handle              = origDev->pid_handle;
+    memcpy((void *)&newDev->vpid_block, (void *)&origDev->vpid_block, sizeof(origDev->vpid_block));
+#if PUMA7_OR_NEWER_SOC_TYPE
+    strncpy(newDev->vpid_block.devName, newDev->name, VPID_IF_NAME_SIZE);
+#endif
+    newDev->qos_setup_hook          = origDev->qos_setup_hook;
+    newDev->qos_shutdown_hook       = origDev->qos_shutdown_hook;
+    newDev->qos_select_hook         = origDev->qos_select_hook;
+#if PUMA7_OR_NEWER_SOC_TYPE
+    newDev->qos_get_params_hook     = origDev->qos_get_params_hook;
+    newDev->netdev_set_psi_hook     = origDev->netdev_set_psi_hook;
+#endif
+    newDev->qos_virtual_scheme_idx  = origDev->qos_virtual_scheme_idx;
+    newDev->devInstance             = origDev->devInstance;
+
+#if PUMA7_OR_NEWER_SOC_TYPE
+#ifdef CONFIG_ARM_AVALANCHE_SOC
+    if (ti_hil_is_gbe_device(origDev))
+#endif
+    {
+        if (origDev->netdev_copy_priv_hook)
+        {
+            origDev->netdev_copy_priv_hook(newDev, origDev);
+            newDev->netdev_copy_priv_hook = origDev->netdev_copy_priv_hook;
+        }
+    }
 #endif
 }
+EXPORT_SYMBOL(ti_hil_clone_netdev_pp_info);
 
 #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
+
+/**************************************************************************
+ * FUNCTION NAME : ti_hil_mcs_ctl_register_start_session_notification
+ **************************************************************************
+ * DESCRIPTION   :
+ *  Register the start session notification for mcs feature
+ *  callback function
+ *
+ * RETURNS       :
+ *  0   -   Success
+ *  <0  -   Error
+ **************************************************************************/
+int ti_hil_mcs_ctl_register_start_session_notification(TI_HIL_MCS_START_SESSION ti_hil_mcs_start_session_notification)
+{
+    if (ti_hil_mcs_ctl_start_session_notification_cb != NULL)
+    {
+        printk( "Error: Mac Count element start session notification callback already exist\n");
+        return -1;
+    }
+
+    printk( "Register ti_hil_mcs_ctl_register_start_session_notification  succeed \n");
+    ti_hil_mcs_ctl_start_session_notification_cb = ti_hil_mcs_start_session_notification;
+
+    return 0;
+}
+
+/**************************************************************************
+ * FUNCTION NAME : ti_hil_mcs_ctl_unregister_start_session_notification
+ **************************************************************************
+ * DESCRIPTION   :
+ *  Un-Register start session notification for mac aging feature
+ *  callback function
+ *
+ * RETURNS       :
+ *  0   -   Success
+ *  <0  -   Error
+ **************************************************************************/
+int ti_hil_mcs_ctl_unregister_start_session_notification(void)
+{
+    if (ti_hil_mcs_ctl_start_session_notification_cb == NULL)
+    {
+        printk(KERN_DEBUG "Error: Mac Count element start session notification callback empty\n");
+        return -1;
+    }
+
+    ti_hil_mcs_ctl_start_session_notification_cb = NULL;
+
+    return 0;
+}
+
+
 /**************************************************************************
  * FUNCTION NAME : ti_hil_register_start_session_notification
  **************************************************************************
  * DESCRIPTION   :
- *  Register the DOCSIS Packet Processor start session notification 
- *  callback function 
+ *  Register the DOCSIS Packet Processor start session notification
+ *  callback function
  *
  * RETURNS       :
  *  0   -   Success
  *  <0  -   Error
  **************************************************************************/
 int ti_hil_register_start_session_notification(TI_HIL_START_SESSION ti_hil_start_session_notification)
-{   
+{
     if (ti_hil_start_session_notification_cb != NULL)
     {
         printk ("Error: DOCSIS Packet Processor start session notification callback already exist\n");
@@ -359,15 +637,15 @@ int ti_hil_register_start_session_notification(TI_HIL_START_SESSION ti_hil_start
  * FUNCTION NAME : ti_hil_unregister_start_session_notification
  **************************************************************************
  * DESCRIPTION   :
- *  Un-Register the DOCSIS Packet Processor start session notification 
- *  callback function 
+ *  Un-Register the DOCSIS Packet Processor start session notification
+ *  callback function
  *
  * RETURNS       :
  *  0   -   Success
  *  <0  -   Error
  **************************************************************************/
 int ti_hil_unregister_start_session_notification(void)
-{   
+{
     if (ti_hil_start_session_notification_cb == NULL)
     {
         printk ("Error: DOCSIS Packet Processor start session notification callback empty\n");
@@ -383,15 +661,15 @@ int ti_hil_unregister_start_session_notification(void)
  * FUNCTION NAME : ti_hil_register_delete_session_notification
  **************************************************************************
  * DESCRIPTION   :
- *  Register the DOCSIS Packet processor delete session notification 
- *  callback function 
+ *  Register the DOCSIS Packet processor delete session notification
+ *  callback function
  *
  * RETURNS       :
  *  0   -   Success
  *  <0  -   Error
  **************************************************************************/
 int ti_hil_register_delete_session_notification(TI_HIL_DELETE_SESSION ti_hil_delete_session_notification)
-{   
+{
     if (ti_hil_delete_session_notification_cb != NULL)
     {
         printk ("Error: DOCSIS Packet Processor delete session notification callback already exist\n");
@@ -407,15 +685,15 @@ int ti_hil_register_delete_session_notification(TI_HIL_DELETE_SESSION ti_hil_del
  * FUNCTION NAME : ti_hil_unregister_delete_session_notification
  **************************************************************************
  * DESCRIPTION   :
- *  Un-Register the DOCSIS Packet processor delete session notification 
- *  callback function 
+ *  Un-Register the DOCSIS Packet processor delete session notification
+ *  callback function
  *
  * RETURNS       :
  *  0   -   Success
  *  <0  -   Error
  **************************************************************************/
 int ti_hil_unregister_delete_session_notification(void)
-{   
+{
     if (ti_hil_delete_session_notification_cb == NULL)
     {
         printk ("Error: DOCSIS Packet Processor delete session notification callback empty\n");
@@ -433,10 +711,14 @@ EXPORT_SYMBOL(ti_hil_initialize);
 EXPORT_SYMBOL(ti_hil_register_profile);
 EXPORT_SYMBOL(ti_hil_pp_event);
 #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
+
+/* Mac counter */
+EXPORT_SYMBOL(ti_hil_mcs_ctl_register_start_session_notification);
+EXPORT_SYMBOL(ti_hil_mcs_ctl_unregister_start_session_notification);
+
 /* DOCSIS Packet processor start/delete session notification API */
-EXPORT_SYMBOL(ti_hil_register_start_session_notification); 
-EXPORT_SYMBOL(ti_hil_unregister_start_session_notification); 
+EXPORT_SYMBOL(ti_hil_register_start_session_notification);
+EXPORT_SYMBOL(ti_hil_unregister_start_session_notification);
 EXPORT_SYMBOL(ti_hil_register_delete_session_notification);
 EXPORT_SYMBOL(ti_hil_unregister_delete_session_notification);
 #endif /* CONFIG_TI_PACKET_PROCESSOR_STATS */
-

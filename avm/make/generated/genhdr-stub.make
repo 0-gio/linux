@@ -39,8 +39,7 @@ avm-compat-headers-file := $(srctree)/$(src)/avm/conf/compat.headers
 # avm-compat-headers-file is optional
 ifneq (,$(wildcard $(avm-compat-headers-file)))
 # Collect compatibility header files to generate in include/generated/
-_hash := \#
-avm-compat-headers := $(shell awk '/^[^$(_hash)]/{ if (match($$1, "^uapi/")) { print "include/generated/" $$1; } else { print "include/generated/lisi/" $$1; }}' $(avm-compat-headers-file))
+avm-compat-headers := $(shell awk '/^[^\#]/{ if (match($$1, "^uapi/")) { print "include/generated/" $$1; } else { print "include/generated/lisi/" $$1; }}' $(avm-compat-headers-file))
 else
 avm-compat-headers :=
 endif
@@ -69,29 +68,17 @@ gen-headers: $(avm-autogen-headers-y) $(avm-compat-headers)
 # For header files put into uapi/, this also creates a forwarding but drops the
 # uapi/ path component on install. (Done via unifdef which undefines __KERNEL__)
 #
-# Compatibility header files will produce a warning to complain about the
-# deprecated include path to not break old code, these warnings are exempted
-# from -Werror.
-#
 define gen_compat_header
 	$(Q)set -e;\
 	$(kecho) "  COMPAT  $@";\
 	mkdir -p $(dir $@);\
 	awk '$$1 == "$1" {\
 		print "#ifdef __KERNEL__";\
-		print "#pragma GCC diagnostic push"; \
-		print "#pragma GCC diagnostic warning \"-Wcpp\""; \
-		print "#warning <" $$1 "> is deprecated, instead use <" $$2 ">"; \
-		print "#pragma GCC diagnostic pop"; \
 		print "#include <" $$2 ">";\
 		if (match($$1, "^uapi/")) {\
 			sub(/^uapi\//, "", $$1);\
 			sub(/^uapi\//, "", $$2);\
 			print "#else";\
-			print "#pragma GCC diagnostic push"; \
-			print "#pragma GCC diagnostic warning \"-Wcpp\""; \
-			print "#warning <" $$1 "> is deprecated, instead use <" $$2 ">"; \
-			print "#pragma GCC diagnostic pop"; \
 			print "#include <" $$2 ">";\
 		};\
 		print "#endif";\
@@ -120,7 +107,7 @@ install-headers: $(__avm_uapi_install_targets)
 # the compatibility header files.
 #
 $(__avm_uapi_install_targets): __uapi_install/%/: % %/Kbuild FORCE
-	$(Q)$(MAKE) $(hdr-inst)=$(<:$(srctree)/%=%) \
+	$(MAKE) $(hdr-inst)=$(<:$(srctree)/%=%) \
 		dst=$(<:$(srctree)/$(src)/%=%) \
 		gen=$(<:$(srctree)/$(src)/include/%=include/generated/%)
 
