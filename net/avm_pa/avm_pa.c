@@ -1,10 +1,10 @@
-#define AVM_PA_VERSION "3.1.1 2012-11-28"
+#define AVM_PA_VERSION "3.1.2 2013-01-28"
 /*
  * Packet Accelerator Interface
  *
  * vim:set expandtab shiftwidth=3 softtabstop=3:
  *
- * Copyright (c) 2011-2012 AVM GmbH <info@avm.de>
+ * Copyright (c) 2011-2013 AVM GmbH <info@avm.de>
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -463,7 +463,7 @@ struct avm_pa_global {
 #define LOADCONTROL_IDLE      0x04
    int                       load_reduce;
    int                       telephony_active;
-   unsigned                  telephony_reduce;
+   unsigned                  telephony_reduce;   
    int                       tbf_enabled;
    unsigned                  irq_mswin_low;   /* max irq ms/s */
    unsigned                  irq_mswin_high;  /* overload irq ms/s */
@@ -4561,7 +4561,7 @@ void avm_pa_flush_sessions_for_pid(avm_pid_handle pid_handle)
 }
 EXPORT_SYMBOL(avm_pa_flush_sessions_for_pid);
 
-void avm_pa_telefon_state(int state)
+static void avm_pa_sip_is_active(int state)
 {
    struct avm_pa_global *ctx = &pa_glob;
    unsigned rate;
@@ -4587,7 +4587,12 @@ void avm_pa_telefon_state(int state)
          printk(KERN_INFO "avm_pa: telephony inactive\n");
       }
       ctx->telephony_active = 0;
-   }
+   }   
+}
+
+void avm_pa_telefon_state(int state)
+{
+   printk(KERN_INFO "avm_pa: avm_pa_telefon_state\n");
 }
 EXPORT_SYMBOL(avm_pa_telefon_state);
 
@@ -5796,6 +5801,14 @@ static int avm_pa_write_cmds (struct file *file, const char *buffer,
       }
       printk(KERN_DEBUG "avm_pa: telephony_reduce %u\n", 
                         ctx->telephony_reduce);
+   } else if (strcmp(argv[0], "sipactive") == 0) {
+      int sip_is_active;
+      if (argv[1]) {
+         sip_is_active = simple_strtoul(argv[1], 0, 10);
+         avm_pa_sip_is_active(sip_is_active);
+      }
+      printk(KERN_DEBUG "avm_pa: sip telephony is %sactive\n", 
+                        sip_is_active ? "" : "not ");
 
    /* nodbg */
    } else if (strcmp(argv[0], "nodbg") == 0) {

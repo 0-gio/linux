@@ -98,14 +98,12 @@ static unsigned long ai_word;
 static unsigned long ai_dword;
 
 
-int ai_usermode = UNALIGNED_ACTION_FIXUP 
-                  /*--- | UNALIGNED_WARN ---*/
-                                ;
-int ai_kernelmode = UNALIGNED_ACTION_FIXUP 
-                  /*---   | UNALIGNED_WARN ---*/
-                   ;
+int ai_usermode = UNALIGNED_ACTION_FIXUP;
+int ai_kernelmode = 0;
+
 #ifdef CONFIG_DEBUG_FS
-u32 unaligned_instructions;
+extern u32 unaligned_instructions;
+extern u32 unaligned_action;
 #endif
 
 extern void show_registers(struct pt_regs *regs);
@@ -113,30 +111,30 @@ extern void show_registers(struct pt_regs *regs);
 static void emulate_load_store_insn(struct pt_regs *regs,
 	void __user *addr, unsigned int __user *pc)
 {
-	union mips_instruction insn;
-	unsigned long value;
-	unsigned int res;
-	siginfo_t info;
+    union mips_instruction insn;
+    unsigned long value;
+    unsigned int res;
+    siginfo_t info;
 
-	regs->regs[0] = 0;
+    regs->regs[0] = 0;
 
     /*--------------------------------------------------------------------------------------*\
      * An address error exception occurs on an instruction or data access when an attempt 
      * is made to execute one of the following:
      *
-        • Fetch an instruction, load a word, or store a word that is not aligned on a word boundary
-        • Load or store a halfword that is not aligned on a halfword boundary
-        • Reference the kernel address space from user mode
+     • Fetch an instruction, load a word, or store a word that is not aligned on a word boundary
+     • Load or store a halfword that is not aligned on a halfword boundary
+     • Reference the kernel address space from user mode
 
      * Note that in the case of an instruction fetch that is not aligned on a word boundary,
      * PC is updated before the condition is detected. Therefore, both EPC and BadVAddr point 
      * to the unaligned instruction address. In the case of a data access the exception is 
      * taken if either an unaligned address or an address that was inaccessible in the 
      * current processor mode was referenced by a load or store instruction.
-    \*--------------------------------------------------------------------------------------*/
+     \*--------------------------------------------------------------------------------------*/
     if (user_mode(regs) && !unlikely(access_ok(VERIFY_READ, pc, 4))) {
         printk(KERN_ERR "[%s] illegal address 0x%p (sigill)\n", __FUNCTION__, pc);
-		goto sigill;
+        goto sigill;
     }
 
     if(__get_user(insn.word, pc)) {
@@ -144,612 +142,612 @@ static void emulate_load_store_insn(struct pt_regs *regs,
         goto sigbus;
     }
 
-	switch (insn.i_format.opcode) {
-	/*
-	 * These are instructions that a compiler doesn't generate.  We
-	 * can assume therefore that the code is MIPS-aware and
-	 * really buggy.  Emulating these instructions would break the
-	 * semantics anyway.
-	 */
-	case ll_op:
-	case lld_op:
-	case sc_op:
-	case scd_op:
-
-	/*
-	 * For these instructions the only way to create an address
-	 * error is an attempted access to kernel/supervisor address
-	 * space.
-	 */
-	case ldl_op:
-	case ldr_op:
-	case lwl_op:
-	case lwr_op:
-	case sdl_op:
-	case sdr_op:
-	case swl_op:
-	case swr_op:
-	case lb_op:
-	case lbu_op:
-	case sb_op:
-		goto sigbus;
-
-        /* 
-         * DSP instructions
+    switch (insn.i_format.opcode) {
+        /*
+         * These are instructions that a compiler doesn't generate.  We
+         * can assume therefore that the code is MIPS-aware and
+         * really buggy.  Emulating these instructions would break the
+         * semantics anyway.
          */
-    case spec3_op:
-        /*--- printk("[%s] special opcode 3 found\n", __FUNCTION__); ---*/
-	    switch (insn.sp3_format.sp3_opcode) {
-            case lxx_op:
+        case ll_op:
+        case lld_op:
+        case sc_op:
+        case scd_op:
+
+            /*
+             * For these instructions the only way to create an address
+             * error is an attempted access to kernel/supervisor address
+             * space.
+             */
+        case ldl_op:
+        case ldr_op:
+        case lwl_op:
+        case lwr_op:
+        case sdl_op:
+        case sdr_op:
+        case swl_op:
+        case swr_op:
+        case lb_op:
+        case lbu_op:
+        case sb_op:
+            goto sigbus;
+
+            /* 
+             * DSP instructions
+             */
+        case spec3_op:
+            /*--- printk("[%s] special opcode 3 found\n", __FUNCTION__); ---*/
+            switch (insn.sp3_format.sp3_opcode) {
+                case lxx_op:
                     /*--- if(unaligned_action & UNALIGNED_WARN) { ---*/
-                /*--- printk(KERN_INFO "[%s] opcode group LX found opcode=0x%x base=%d index=%d rd=%d lx_opcode=0x%x sp3_opcode=0x%x at 0x%x\n", ---*/ 
-                        /*--- __FUNCTION__, ---*/
-                        /*--- insn.lx_format.opcode, insn.lx_format.base, insn.lx_format.index, insn.lx_format.rd, ---*/
-                        /*--- insn.lx_format.lx_opcode, insn.lx_format.sp3_opcode, regs->cp0_epc); ---*/
+                    /*--- printk(KERN_INFO "[%s] opcode group LX found opcode=0x%x base=%d index=%d rd=%d lx_opcode=0x%x sp3_opcode=0x%x at 0x%x\n", ---*/ 
+                    /*--- __FUNCTION__, ---*/
+                    /*--- insn.lx_format.opcode, insn.lx_format.base, insn.lx_format.index, insn.lx_format.rd, ---*/
+                    /*--- insn.lx_format.lx_opcode, insn.lx_format.sp3_opcode, regs->cp0_epc); ---*/
                     /*--- } ---*/
-	            switch (insn.lx_format.lx_opcode) {
-                    case lwx_op: {
-                                     unsigned int dest = 0;
-                                     unsigned char *base  = (unsigned char *)(regs->regs[insn.lx_format.base]);
-                                     unsigned int index   = regs->regs[insn.lx_format.index];
+                    switch (insn.lx_format.lx_opcode) {
+                        case lwx_op: {
+                                         unsigned int dest = 0;
+                                         unsigned char *base  = (unsigned char *)(regs->regs[insn.lx_format.base]);
+                                         unsigned int index   = regs->regs[insn.lx_format.index];
 
                                          if (user_mode(regs) && !access_ok(VERIFY_READ, addr, 4))
-                                         goto sigbus;
+                                             goto sigbus;
 
-                                     __asm__ __volatile__ (".set\tnoat\n"
+                                         __asm__ __volatile__ (".set\tnoat\n"
 #ifdef __BIG_ENDIAN
-                                     /*--- dest |= base[index + 0] << 24; ---*/
-                                     /*--- dest |= base[index + 1] << 16; ---*/
-                                     /*--- dest |= base[index + 2] <<  8; ---*/
-                                     /*--- dest |= base[index + 3] <<  0; ---*/
-                                             "1:\tlbu\t$1, 0(%2)\n"
-                                             "sll\t$1, 0x18\n\t"
-                                             "or\t%0, $1\n\t"
-                                             "2:\tlbu\t$1, 1(%2)\n\t"
-                                             "sll\t$1, 0x10\n\t"
-                                             "or\t%0, $1\n\t"
-                                             "3:\tlbu\t$1, 2(%2)\n\t"
-                                             "sll\t$1, 0x8\n\t"
-                                             "or\t%0, $1\n\t"
-                                             "4:\tlbu\t$1, 3(%2)\n\t"
-                                             "or\t%0, $1\n\t"
+                                                 /*--- dest |= base[index + 0] << 24; ---*/
+                                                 /*--- dest |= base[index + 1] << 16; ---*/
+                                                 /*--- dest |= base[index + 2] <<  8; ---*/
+                                                 /*--- dest |= base[index + 3] <<  0; ---*/
+                                                 "1:\tlbu\t$1, 0(%2)\n"
+                                                 "sll\t$1, 0x18\n\t"
+                                                 "or\t%0, $1\n\t"
+                                                 "2:\tlbu\t$1, 1(%2)\n\t"
+                                                 "sll\t$1, 0x10\n\t"
+                                                 "or\t%0, $1\n\t"
+                                                 "3:\tlbu\t$1, 2(%2)\n\t"
+                                                 "sll\t$1, 0x8\n\t"
+                                                 "or\t%0, $1\n\t"
+                                                 "4:\tlbu\t$1, 3(%2)\n\t"
+                                                 "or\t%0, $1\n\t"
 #endif
 #ifdef __LITTLE_ENDIAN
-                                     /*--- dest |= base[index + 3] << 24; ---*/
-                                     /*--- dest |= base[index + 2] << 16; ---*/
-                                     /*--- dest |= base[index + 1] <<  8; ---*/
-                                     /*--- dest |= base[index + 0] <<  0; ---*/
-                                             "1:\tlbu\t$1, 3(%2)\n"
-                                             "sll\t$1, 0x18\n\t"
-                                             "or\t%0, $1\n\t"
-                                             "2:\tlbu\t$1, 2(%2)\n\t"
-                                             "sll\t$1, 0x10\n\t"
-                                             "or\t%0, $1\n\t"
-                                             "3:\tlbu\t$1, 1(%2)\n\t"
-                                             "sll\t$1, 0x8\n\t"
-                                             "or\t%0, $1\n\t"
-                                             "4:\tlbu\t$1, 0(%2)\n\t"
-                                             "or\t%0, $1\n\t"
+                                                 /*--- dest |= base[index + 3] << 24; ---*/
+                                                 /*--- dest |= base[index + 2] << 16; ---*/
+                                                 /*--- dest |= base[index + 1] <<  8; ---*/
+                                                 /*--- dest |= base[index + 0] <<  0; ---*/
+                                                 "1:\tlbu\t$1, 3(%2)\n"
+                                                 "sll\t$1, 0x18\n\t"
+                                                 "or\t%0, $1\n\t"
+                                                 "2:\tlbu\t$1, 2(%2)\n\t"
+                                                 "sll\t$1, 0x10\n\t"
+                                                 "or\t%0, $1\n\t"
+                                                 "3:\tlbu\t$1, 1(%2)\n\t"
+                                                 "sll\t$1, 0x8\n\t"
+                                                 "or\t%0, $1\n\t"
+                                                 "4:\tlbu\t$1, 0(%2)\n\t"
+                                                 "or\t%0, $1\n\t"
 #endif
-                                             "li\t%1, 0\n"
-                                             "5:\t.set\tat\n\t"
-                                             ".section\t.fixup,\"ax\"\n\t"
-                                             "6:\tli\t%1, %3\n\t"
-                                             "j\t5b\n\t"
-                                             ".previous\n\t"
-                                             ".section\t__ex_table,\"a\"\n\t"
-                                             STR(PTR)"\t1b, 6b\n\t"
-                                             STR(PTR)"\t2b, 6b\n\t"
-                                             STR(PTR)"\t3b, 6b\n\t"
-                                             STR(PTR)"\t4b, 6b\n\t"
-                                             ".previous"
-                                             : "+r" (dest), "=r" (res)
-                                             : "r" (&base[index]), "i" (-EFAULT));
-                                     if (res)
-                                         goto fault;
-                                     regs->regs[insn.lx_format.rd] = dest;
+                                                 "li\t%1, 0\n"
+                                                 "5:\t.set\tat\n\t"
+                                                 ".section\t.fixup,\"ax\"\n\t"
+                                                 "6:\tli\t%1, %3\n\t"
+                                                 "j\t5b\n\t"
+                                                 ".previous\n\t"
+                                                 ".section\t__ex_table,\"a\"\n\t"
+                                                 STR(PTR)"\t1b, 6b\n\t"
+                                                 STR(PTR)"\t2b, 6b\n\t"
+                                                 STR(PTR)"\t3b, 6b\n\t"
+                                                 STR(PTR)"\t4b, 6b\n\t"
+                                                 ".previous"
+                                                 : "+r" (dest), "=r" (res)
+                                                 : "r" (&base[index]), "i" (-EFAULT));
+                                         if (res)
+                                             goto fault;
+                                         regs->regs[insn.lx_format.rd] = dest;
                                          if(unaligned_action & UNALIGNED_WARN) {
                                              printk(KERN_INFO "[%s] LWX r%d, r%d ( r%d ) #   0x%lx = *(unsigned int *)(0x%lx + 0x%lx)\n",
                                                      __FUNCTION__, 
                                                      insn.lx_format.rd, insn.lx_format.index, insn.lx_format.base,
                                                      regs->regs[insn.lx_format.rd], regs->regs[insn.lx_format.index], 
                                                      regs->regs[insn.lx_format.base]);
-                                 }
+                                         }
                                      }
-		                         compute_return_epc(regs);
-                                 break;
-                    case lhx_op: {
-                                     unsigned int dest = 0;
-                                     unsigned char *base  = (unsigned char *)(regs->regs[insn.lx_format.base]);
-                                     unsigned int index   = regs->regs[insn.lx_format.index];
+                                     compute_return_epc(regs);
+                                     break;
+                        case lhx_op: {
+                                         unsigned int dest = 0;
+                                         unsigned char *base  = (unsigned char *)(regs->regs[insn.lx_format.base]);
+                                         unsigned int index   = regs->regs[insn.lx_format.index];
 
                                          if (user_mode(regs) && !access_ok(VERIFY_READ, addr, 2))
-                                         goto sigbus;
+                                             goto sigbus;
 
-                                     __asm__ __volatile__ (".set\tnoat\n"
+                                         __asm__ __volatile__ (".set\tnoat\n"
 #ifdef __BIG_ENDIAN
-                                     /*--- dest |= base[index + 0] <<  8; ---*/
-                                     /*--- dest |= base[index + 1] <<  0; ---*/
-                                             "1:\tlbu\t$1, 0(%2)\n"
-                                             "sll\t$1, 0x8\n\t"
-                                             "or\t%0, $1\n\t"
-                                             "2:\tlbu\t$1, 1(%2)\n\t"
-                                             "or\t%0, $1\n\t"
+                                                 /*--- dest |= base[index + 0] <<  8; ---*/
+                                                 /*--- dest |= base[index + 1] <<  0; ---*/
+                                                 "1:\tlbu\t$1, 0(%2)\n"
+                                                 "sll\t$1, 0x8\n\t"
+                                                 "or\t%0, $1\n\t"
+                                                 "2:\tlbu\t$1, 1(%2)\n\t"
+                                                 "or\t%0, $1\n\t"
 #endif
 #ifdef __LITTLE_ENDIAN
-                                     /*--- dest |= base[index + 1] <<  8; ---*/
-                                     /*--- dest |= base[index + 0] <<  0; ---*/
-                                             "1:\tlbu\t$1, 1(%2)\n"
-                                             "sll\t$1, 0x8\n\t"
-                                             "or\t%0, $1\n\t"
-                                             "2:\tlbu\t$1, 0(%2)\n\t"
-                                             "or\t%0, $1\n\t"
+                                                 /*--- dest |= base[index + 1] <<  8; ---*/
+                                                 /*--- dest |= base[index + 0] <<  0; ---*/
+                                                 "1:\tlbu\t$1, 1(%2)\n"
+                                                 "sll\t$1, 0x8\n\t"
+                                                 "or\t%0, $1\n\t"
+                                                 "2:\tlbu\t$1, 0(%2)\n\t"
+                                                 "or\t%0, $1\n\t"
 #endif
-                                             "li\t%1, 0\n"
-                                             "3:\t.set\tat\n\t"
-                                             ".section\t.fixup,\"ax\"\n\t"
-                                             "4:\tli\t%1, %3\n\t"
-                                             "j\t3b\n\t"
-                                             ".previous\n\t"
-                                             ".section\t__ex_table,\"a\"\n\t"
-                                             STR(PTR)"\t1b, 4b\n\t"
-                                             STR(PTR)"\t2b, 4b\n\t"
-                                             ".previous"
-                                             : "+r" (dest), "=r" (res)
-                                             : "r" (&base[index]), "i" (-EFAULT));
-                                     if (res)
-                                         goto fault;
-                                     regs->regs[insn.lx_format.rd] = dest;
+                                                 "li\t%1, 0\n"
+                                                 "3:\t.set\tat\n\t"
+                                                 ".section\t.fixup,\"ax\"\n\t"
+                                                 "4:\tli\t%1, %3\n\t"
+                                                 "j\t3b\n\t"
+                                                 ".previous\n\t"
+                                                 ".section\t__ex_table,\"a\"\n\t"
+                                                 STR(PTR)"\t1b, 4b\n\t"
+                                                 STR(PTR)"\t2b, 4b\n\t"
+                                                 ".previous"
+                                                 : "+r" (dest), "=r" (res)
+                                                 : "r" (&base[index]), "i" (-EFAULT));
+                                         if (res)
+                                             goto fault;
+                                         regs->regs[insn.lx_format.rd] = dest;
                                          if(unaligned_action & UNALIGNED_WARN) {
                                              printk(KERN_INFO "[%s] LHX r%d, r%d ( r%d ) #   0x%lx = (unsigned int)*(unsigned short *)(0x%lx + 0x%lx)\n",
                                                      __FUNCTION__, 
                                                      insn.lx_format.rd, insn.lx_format.index, insn.lx_format.base,
                                                      regs->regs[insn.lx_format.rd], regs->regs[insn.lx_format.index], 
                                                      regs->regs[insn.lx_format.base]);
-                                 }
+                                         }
                                      }
-		                         compute_return_epc(regs);
-                                 break;
+                                     compute_return_epc(regs);
+                                     break;
 
-                    case lbux_op: /*--- 8 Bit zugriffe können nicht analigned sein ---*/
-                    default:
-                        printk(KERN_ERR "[%s] opcode group LX found, unknown element 0x%x.\n", __FUNCTION__, insn.lx_format.lx_opcode);
-                         goto sigbus;
-                }
-                break;
+                        case lbux_op: /*--- 8 Bit zugriffe können nicht analigned sein ---*/
+                        default:
+                                     printk(KERN_ERR "[%s] opcode group LX found, unknown element 0x%x.\n", __FUNCTION__, insn.lx_format.lx_opcode);
+                                     goto sigbus;
+                    }
+                    break;
 
-            case ext_op:
-            case dextm_op:
-            case dextu_op:
-            case dext_op:
-            case ins_op:
-            case dinsm_op:
-            case dinsu_op:
-            case dins_op:
-            case insv_op:
-            case adduqb_op:
-            case bshfl_op:
-            case dbshfl_op:
-            case extrwph_op:
-            case rdhwr_op:
-            default:
+                case ext_op:
+                case dextm_op:
+                case dextu_op:
+                case dext_op:
+                case ins_op:
+                case dinsm_op:
+                case dinsu_op:
+                case dins_op:
+                case insv_op:
+                case adduqb_op:
+                case bshfl_op:
+                case dbshfl_op:
+                case extrwph_op:
+                case rdhwr_op:
+                default:
                     goto sigbus;
-        }
-        break;
-        /*
-         * The remaining opcodes are the ones that are really of interest.
-         */
-    case lh_op:
+            }
+            break;
+            /*
+             * The remaining opcodes are the ones that are really of interest.
+             */
+        case lh_op:
             if (user_mode(regs) && !access_ok(VERIFY_READ, addr, 2))
-            goto sigbus;
-         ai_word++;
-		__asm__ __volatile__ (".set\tnoat\n"
+                goto sigbus;
+            ai_word++;
+            __asm__ __volatile__ (".set\tnoat\n"
 #ifdef __BIG_ENDIAN
-			"1:\tlb\t%0, 0(%2)\n"
-			"2:\tlbu\t$1, 1(%2)\n\t"
+                    "1:\tlb\t%0, 0(%2)\n"
+                    "2:\tlbu\t$1, 1(%2)\n\t"
 #endif
 #ifdef __LITTLE_ENDIAN
-			"1:\tlb\t%0, 1(%2)\n"
-			"2:\tlbu\t$1, 0(%2)\n\t"
+                    "1:\tlb\t%0, 1(%2)\n"
+                    "2:\tlbu\t$1, 0(%2)\n\t"
 #endif
-			"sll\t%0, 0x8\n\t"
-			"or\t%0, $1\n\t"
-			"li\t%1, 0\n"
-			"3:\t.set\tat\n\t"
-			".section\t.fixup,\"ax\"\n\t"
-			"4:\tli\t%1, %3\n\t"
-			"j\t3b\n\t"
-			".previous\n\t"
-			".section\t__ex_table,\"a\"\n\t"
-			STR(PTR)"\t1b, 4b\n\t"
-			STR(PTR)"\t2b, 4b\n\t"
-			".previous"
-			: "=&r" (value), "=r" (res)
-			: "r" (addr), "i" (-EFAULT));
-		if (res)
-			goto fault;
-		compute_return_epc(regs);
-		regs->regs[insn.i_format.rt] = value;
-		break;
+                    "sll\t%0, 0x8\n\t"
+                    "or\t%0, $1\n\t"
+                    "li\t%1, 0\n"
+                    "3:\t.set\tat\n\t"
+                    ".section\t.fixup,\"ax\"\n\t"
+                    "4:\tli\t%1, %3\n\t"
+                    "j\t3b\n\t"
+                    ".previous\n\t"
+                    ".section\t__ex_table,\"a\"\n\t"
+                    STR(PTR)"\t1b, 4b\n\t"
+                    STR(PTR)"\t2b, 4b\n\t"
+                    ".previous"
+                    : "=&r" (value), "=r" (res)
+                    : "r" (addr), "i" (-EFAULT));
+            if (res)
+                goto fault;
+            compute_return_epc(regs);
+            regs->regs[insn.i_format.rt] = value;
+            break;
 
-	case lw_op:
+        case lw_op:
             if (user_mode(regs) && !access_ok(VERIFY_READ, addr, 4))
-			goto sigbus;
-         ai_dword++;
-		__asm__ __volatile__ (
+                goto sigbus;
+            ai_dword++;
+            __asm__ __volatile__ (
 #ifdef __BIG_ENDIAN
 #ifdef CONFIG_MACH_FUSIV_MIPS1
-			"\tli\t %1, 1\n\t"
-			"1:\tlbu\t%0, (%2)\n"
-			"2:\tlbu\t$23, 1(%2)\n\t"
-			"5:\tlbu\t$22, 2(%2)\n\t"
-			"6:\tlbu\t$21, 3(%2)\n\t"
+                    "\tli\t %1, 1\n\t"
+                    "1:\tlbu\t%0, (%2)\n"
+                    "2:\tlbu\t$23, 1(%2)\n\t"
+                    "5:\tlbu\t$22, 2(%2)\n\t"
+                    "6:\tlbu\t$21, 3(%2)\n\t"
 #else
-			"1:\tlwl\t%0, (%2)\n"
-			"2:\tlwr\t%0, 3(%2)\n\t"
+                    "1:\tlwl\t%0, (%2)\n"
+                    "2:\tlwr\t%0, 3(%2)\n\t"
 #endif
 #endif
 #ifdef __LITTLE_ENDIAN
-			"1:\tlwl\t%0, 3(%2)\n"
-			"2:\tlwr\t%0, (%2)\n\t"
+                    "1:\tlwl\t%0, 3(%2)\n"
+                    "2:\tlwr\t%0, (%2)\n\t"
 #endif
 #ifdef CONFIG_MACH_FUSIV_MIPS1
-			"sll\t%0,0x8\n\t"
-			"or\t%0,$23\n\t"
-			"sll\t%0,0x8\n\t"
-			"or\t%0,$22\n\t"
-			"sll\t%0,0x8\n\t"
-			"or\t%0,$21\n\t"
+                    "sll\t%0,0x8\n\t"
+                    "or\t%0,$23\n\t"
+                    "sll\t%0,0x8\n\t"
+                    "or\t%0,$22\n\t"
+                    "sll\t%0,0x8\n\t"
+                    "or\t%0,$21\n\t"
 #endif
-			"li\t%1, 0\n"
+                    "li\t%1, 0\n"
 #ifdef CONFIG_MACH_FUSIV_MIPS1
-			"3:\t.set\tat\n\t"
-			"\t.section\t.fixup,\"ax\"\n\t"
+                    "3:\t.set\tat\n\t"
+                    "\t.section\t.fixup,\"ax\"\n\t"
 #else
-			"3:\t.section\t.fixup,\"ax\"\n\t"
+                    "3:\t.section\t.fixup,\"ax\"\n\t"
 #endif
-			"4:\tli\t%1, %3\n\t"
-			"j\t3b\n\t"
-			".previous\n\t"
-			".section\t__ex_table,\"a\"\n\t"
-			STR(PTR)"\t1b, 4b\n\t"
-			STR(PTR)"\t2b, 4b\n\t"
+                    "4:\tli\t%1, %3\n\t"
+                    "j\t3b\n\t"
+                    ".previous\n\t"
+                    ".section\t__ex_table,\"a\"\n\t"
+                    STR(PTR)"\t1b, 4b\n\t"
+                    STR(PTR)"\t2b, 4b\n\t"
 #ifdef CONFIG_MACH_FUSIV_MIPS1
-			STR(PTR)"\t5b, 4b\n\t"
-			STR(PTR)"\t6b, 4b\n\t"
+                    STR(PTR)"\t5b, 4b\n\t"
+                    STR(PTR)"\t6b, 4b\n\t"
 #endif
-			".previous"
-			: "=&r" (value), "=r" (res)
+                    ".previous"
+                    : "=&r" (value), "=r" (res)
 #ifdef CONFIG_MACH_FUSIV_MIPS1
-			: "r" (addr), "i" (-EFAULT)
-			:"$23","$22","$21");
+                    : "r" (addr), "i" (-EFAULT)
+                    :"$23","$22","$21");
 #else
-			: "r" (addr), "i" (-EFAULT));
+            : "r" (addr), "i" (-EFAULT));
 #endif
-		if (res)
-			goto fault;
+            if (res)
+                goto fault;
 
-		compute_return_epc(regs);
-		regs->regs[insn.i_format.rt] = value;
-		break;
+            compute_return_epc(regs);
+            regs->regs[insn.i_format.rt] = value;
+            break;
 
-	case lhu_op:
+        case lhu_op:
             if (user_mode(regs) && !access_ok(VERIFY_READ, addr, 2))
-			goto sigbus;
-         ai_word++;
-		__asm__ __volatile__ (
-			".set\tnoat\n"
+                goto sigbus;
+            ai_word++;
+            __asm__ __volatile__ (
+                    ".set\tnoat\n"
 #ifdef __BIG_ENDIAN
-			"1:\tlbu\t%0, 0(%2)\n"
-			"2:\tlbu\t$1, 1(%2)\n\t"
+                    "1:\tlbu\t%0, 0(%2)\n"
+                    "2:\tlbu\t$1, 1(%2)\n\t"
 #endif
 #ifdef __LITTLE_ENDIAN
-			"1:\tlbu\t%0, 1(%2)\n"
-			"2:\tlbu\t$1, 0(%2)\n\t"
+                    "1:\tlbu\t%0, 1(%2)\n"
+                    "2:\tlbu\t$1, 0(%2)\n\t"
 #endif
-			"sll\t%0, 0x8\n\t"
-			"or\t%0, $1\n\t"
-			"li\t%1, 0\n"
-			"3:\t.set\tat\n\t"
-			".section\t.fixup,\"ax\"\n\t"
-			"4:\tli\t%1, %3\n\t"
-			"j\t3b\n\t"
-			".previous\n\t"
-			".section\t__ex_table,\"a\"\n\t"
-			STR(PTR)"\t1b, 4b\n\t"
-			STR(PTR)"\t2b, 4b\n\t"
-			".previous"
-			: "=&r" (value), "=r" (res)
-			: "r" (addr), "i" (-EFAULT));
-		if (res)
-			goto fault;
-		compute_return_epc(regs);
-		regs->regs[insn.i_format.rt] = value;
-		break;
+                    "sll\t%0, 0x8\n\t"
+                    "or\t%0, $1\n\t"
+                    "li\t%1, 0\n"
+                    "3:\t.set\tat\n\t"
+                    ".section\t.fixup,\"ax\"\n\t"
+                    "4:\tli\t%1, %3\n\t"
+                    "j\t3b\n\t"
+                    ".previous\n\t"
+                    ".section\t__ex_table,\"a\"\n\t"
+                    STR(PTR)"\t1b, 4b\n\t"
+                    STR(PTR)"\t2b, 4b\n\t"
+                    ".previous"
+                    : "=&r" (value), "=r" (res)
+                    : "r" (addr), "i" (-EFAULT));
+            if (res)
+                goto fault;
+            compute_return_epc(regs);
+            regs->regs[insn.i_format.rt] = value;
+            break;
 
-	case lwu_op:
+        case lwu_op:
 #ifdef CONFIG_64BIT
-		/*
-		 * A 32-bit kernel might be running on a 64-bit processor.  But
-		 * if we're on a 32-bit processor and an i-cache incoherency
-		 * or race makes us see a 64-bit instruction here the sdl/sdr
-		 * would blow up, so for now we don't handle unaligned 64-bit
-		 * instructions on 32-bit kernels.
-		 */
+            /*
+             * A 32-bit kernel might be running on a 64-bit processor.  But
+             * if we're on a 32-bit processor and an i-cache incoherency
+             * or race makes us see a 64-bit instruction here the sdl/sdr
+             * would blow up, so for now we don't handle unaligned 64-bit
+             * instructions on 32-bit kernels.
+             */
             if (user_mode(regs) && !access_ok(VERIFY_READ, addr, 4))
-			goto sigbus;
+                goto sigbus;
 
-		__asm__ __volatile__ (
+            __asm__ __volatile__ (
 #ifdef __BIG_ENDIAN
-			"1:\tlwl\t%0, (%2)\n"
-			"2:\tlwr\t%0, 3(%2)\n\t"
+                    "1:\tlwl\t%0, (%2)\n"
+                    "2:\tlwr\t%0, 3(%2)\n\t"
 #endif
 #ifdef __LITTLE_ENDIAN
-			"1:\tlwl\t%0, 3(%2)\n"
-			"2:\tlwr\t%0, (%2)\n\t"
+                    "1:\tlwl\t%0, 3(%2)\n"
+                    "2:\tlwr\t%0, (%2)\n\t"
 #endif
-			"dsll\t%0, %0, 32\n\t"
-			"dsrl\t%0, %0, 32\n\t"
-			"li\t%1, 0\n"
-			"3:\t.section\t.fixup,\"ax\"\n\t"
-			"4:\tli\t%1, %3\n\t"
-			"j\t3b\n\t"
-			".previous\n\t"
-			".section\t__ex_table,\"a\"\n\t"
-			STR(PTR)"\t1b, 4b\n\t"
-			STR(PTR)"\t2b, 4b\n\t"
-			".previous"
-			: "=&r" (value), "=r" (res)
-			: "r" (addr), "i" (-EFAULT));
-		if (res)
-			goto fault;
-		compute_return_epc(regs);
-		regs->regs[insn.i_format.rt] = value;
-		break;
+                    "dsll\t%0, %0, 32\n\t"
+                    "dsrl\t%0, %0, 32\n\t"
+                    "li\t%1, 0\n"
+                    "3:\t.section\t.fixup,\"ax\"\n\t"
+                    "4:\tli\t%1, %3\n\t"
+                    "j\t3b\n\t"
+                    ".previous\n\t"
+                    ".section\t__ex_table,\"a\"\n\t"
+                    STR(PTR)"\t1b, 4b\n\t"
+                    STR(PTR)"\t2b, 4b\n\t"
+                    ".previous"
+                    : "=&r" (value), "=r" (res)
+                    : "r" (addr), "i" (-EFAULT));
+            if (res)
+                goto fault;
+            compute_return_epc(regs);
+            regs->regs[insn.i_format.rt] = value;
+            break;
 #endif /* CONFIG_64BIT */
 
-		/* Cannot handle 64-bit instructions in 32-bit kernel */
-		goto sigill;
+            /* Cannot handle 64-bit instructions in 32-bit kernel */
+            goto sigill;
 
-	case ld_op:
+        case ld_op:
 #ifdef CONFIG_64BIT
-		/*
-		 * A 32-bit kernel might be running on a 64-bit processor.  But
-		 * if we're on a 32-bit processor and an i-cache incoherency
-		 * or race makes us see a 64-bit instruction here the sdl/sdr
-		 * would blow up, so for now we don't handle unaligned 64-bit
-		 * instructions on 32-bit kernels.
-		 */
+            /*
+             * A 32-bit kernel might be running on a 64-bit processor.  But
+             * if we're on a 32-bit processor and an i-cache incoherency
+             * or race makes us see a 64-bit instruction here the sdl/sdr
+             * would blow up, so for now we don't handle unaligned 64-bit
+             * instructions on 32-bit kernels.
+             */
             if (user_mode(regs) && !access_ok(VERIFY_READ, addr, 8))
-			goto sigbus;
+                goto sigbus;
 
-		__asm__ __volatile__ (
+            __asm__ __volatile__ (
 #ifdef __BIG_ENDIAN
-			"1:\tldl\t%0, (%2)\n"
-			"2:\tldr\t%0, 7(%2)\n\t"
+                    "1:\tldl\t%0, (%2)\n"
+                    "2:\tldr\t%0, 7(%2)\n\t"
 #endif
 #ifdef __LITTLE_ENDIAN
-			"1:\tldl\t%0, 7(%2)\n"
-			"2:\tldr\t%0, (%2)\n\t"
+                    "1:\tldl\t%0, 7(%2)\n"
+                    "2:\tldr\t%0, (%2)\n\t"
 #endif
-			"li\t%1, 0\n"
-			"3:\t.section\t.fixup,\"ax\"\n\t"
-			"4:\tli\t%1, %3\n\t"
-			"j\t3b\n\t"
-			".previous\n\t"
-			".section\t__ex_table,\"a\"\n\t"
-			STR(PTR)"\t1b, 4b\n\t"
-			STR(PTR)"\t2b, 4b\n\t"
-			".previous"
-			: "=&r" (value), "=r" (res)
-			: "r" (addr), "i" (-EFAULT));
-		if (res)
-			goto fault;
-		compute_return_epc(regs);
-		regs->regs[insn.i_format.rt] = value;
-		break;
+                    "li\t%1, 0\n"
+                    "3:\t.section\t.fixup,\"ax\"\n\t"
+                    "4:\tli\t%1, %3\n\t"
+                    "j\t3b\n\t"
+                    ".previous\n\t"
+                    ".section\t__ex_table,\"a\"\n\t"
+                    STR(PTR)"\t1b, 4b\n\t"
+                    STR(PTR)"\t2b, 4b\n\t"
+                    ".previous"
+                    : "=&r" (value), "=r" (res)
+                    : "r" (addr), "i" (-EFAULT));
+            if (res)
+                goto fault;
+            compute_return_epc(regs);
+            regs->regs[insn.i_format.rt] = value;
+            break;
 #endif /* CONFIG_64BIT */
 
-		/* Cannot handle 64-bit instructions in 32-bit kernel */
-		goto sigill;
+            /* Cannot handle 64-bit instructions in 32-bit kernel */
+            goto sigill;
 
-	case sh_op:
+        case sh_op:
             if (user_mode(regs) && !access_ok(VERIFY_WRITE, addr, 2))
-			goto sigbus;
-        ai_word++;
-		value = regs->regs[insn.i_format.rt];
-		__asm__ __volatile__ (
+                goto sigbus;
+            ai_word++;
+            value = regs->regs[insn.i_format.rt];
+            __asm__ __volatile__ (
 #ifdef __BIG_ENDIAN
-			".set\tnoat\n"
-			"1:\tsb\t%1, 1(%2)\n\t"
-			"srl\t$1, %1, 0x8\n"
-			"2:\tsb\t$1, 0(%2)\n\t"
-			".set\tat\n\t"
+                    ".set\tnoat\n"
+                    "1:\tsb\t%1, 1(%2)\n\t"
+                    "srl\t$1, %1, 0x8\n"
+                    "2:\tsb\t$1, 0(%2)\n\t"
+                    ".set\tat\n\t"
 #endif
 #ifdef __LITTLE_ENDIAN
-			".set\tnoat\n"
-			"1:\tsb\t%1, 0(%2)\n\t"
-			"srl\t$1,%1, 0x8\n"
-			"2:\tsb\t$1, 1(%2)\n\t"
-			".set\tat\n\t"
+                    ".set\tnoat\n"
+                    "1:\tsb\t%1, 0(%2)\n\t"
+                    "srl\t$1,%1, 0x8\n"
+                    "2:\tsb\t$1, 1(%2)\n\t"
+                    ".set\tat\n\t"
 #endif
-			"li\t%0, 0\n"
-			"3:\n\t"
-			".section\t.fixup,\"ax\"\n\t"
-			"4:\tli\t%0, %3\n\t"
-			"j\t3b\n\t"
-			".previous\n\t"
-			".section\t__ex_table,\"a\"\n\t"
-			STR(PTR)"\t1b, 4b\n\t"
-			STR(PTR)"\t2b, 4b\n\t"
-			".previous"
-			: "=r" (res)
-			: "r" (value), "r" (addr), "i" (-EFAULT));
-		if (res)
-			goto fault;
-		compute_return_epc(regs);
-		break;
+                    "li\t%0, 0\n"
+                    "3:\n\t"
+                    ".section\t.fixup,\"ax\"\n\t"
+                    "4:\tli\t%0, %3\n\t"
+                    "j\t3b\n\t"
+                    ".previous\n\t"
+                    ".section\t__ex_table,\"a\"\n\t"
+                    STR(PTR)"\t1b, 4b\n\t"
+                    STR(PTR)"\t2b, 4b\n\t"
+                    ".previous"
+                    : "=r" (res)
+                    : "r" (value), "r" (addr), "i" (-EFAULT));
+            if (res)
+                goto fault;
+            compute_return_epc(regs);
+            break;
 
-	case sw_op:
+        case sw_op:
             if (user_mode(regs) && !access_ok(VERIFY_WRITE, addr, 4))
-			goto sigbus;
-        ai_dword++;
-		value = regs->regs[insn.i_format.rt];
-		__asm__ __volatile__ (
+                goto sigbus;
+            ai_dword++;
+            value = regs->regs[insn.i_format.rt];
+            __asm__ __volatile__ (
 #ifdef __BIG_ENDIAN
 #ifdef CONFIG_MACH_FUSIV_MIPS1
-			"1:\tsb\t%1,3(%2)\n"
-			"srl\t$23,%1,0x8\n"
-			"2:\tsb\t$23, 2(%2)\n\t"
-			"srl\t$23,%1,0x10\n"
-			"5:\tsb\t$23, 1(%2)\n\t"
-			"srl\t$23,%1,0x18\n"
-			"6:\tsb\t$23, 0(%2)\n\t"
+                    "1:\tsb\t%1,3(%2)\n"
+                    "srl\t$23,%1,0x8\n"
+                    "2:\tsb\t$23, 2(%2)\n\t"
+                    "srl\t$23,%1,0x10\n"
+                    "5:\tsb\t$23, 1(%2)\n\t"
+                    "srl\t$23,%1,0x18\n"
+                    "6:\tsb\t$23, 0(%2)\n\t"
 #else
-			"1:\tswl\t%1,(%2)\n"
-			"2:\tswr\t%1, 3(%2)\n\t"
+                    "1:\tswl\t%1,(%2)\n"
+                    "2:\tswr\t%1, 3(%2)\n\t"
 #endif
 #endif
 #ifdef __LITTLE_ENDIAN
-			"1:\tswl\t%1, 3(%2)\n"
-			"2:\tswr\t%1, (%2)\n\t"
+                    "1:\tswl\t%1, 3(%2)\n"
+                    "2:\tswr\t%1, (%2)\n\t"
 #endif
-			"li\t%0, 0\n"
-			"3:\n\t"
-			".section\t.fixup,\"ax\"\n\t"
-			"4:\tli\t%0, %3\n\t"
-			"j\t3b\n\t"
-			".previous\n\t"
-			".section\t__ex_table,\"a\"\n\t"
-			STR(PTR)"\t1b, 4b\n\t"
-			STR(PTR)"\t2b, 4b\n\t"
+                    "li\t%0, 0\n"
+                    "3:\n\t"
+                    ".section\t.fixup,\"ax\"\n\t"
+                    "4:\tli\t%0, %3\n\t"
+                    "j\t3b\n\t"
+                    ".previous\n\t"
+                    ".section\t__ex_table,\"a\"\n\t"
+                    STR(PTR)"\t1b, 4b\n\t"
+                    STR(PTR)"\t2b, 4b\n\t"
 #ifdef CONFIG_MACH_FUSIV_MIPS1
-			STR(PTR)"\t5b, 4b\n\t"
-			STR(PTR)"\t6b, 4b\n\t"
+                    STR(PTR)"\t5b, 4b\n\t"
+                    STR(PTR)"\t6b, 4b\n\t"
 #endif
-			".previous"
-		: "=r" (res)
+                    ".previous"
+                    : "=r" (res)
 #ifdef CONFIG_MACH_FUSIV_MIPS1
-		: "r" (value), "r" (addr), "i" (-EFAULT)
-		: "$23");
+                    : "r" (value), "r" (addr), "i" (-EFAULT)
+                    : "$23");
 #else
-		: "r" (value), "r" (addr), "i" (-EFAULT));
+            : "r" (value), "r" (addr), "i" (-EFAULT));
 #endif
-		if (res)
-			goto fault;
+            if (res)
+                goto fault;
 
-		compute_return_epc(regs);
-		break;
+            compute_return_epc(regs);
+            break;
 
-	case sd_op:
+        case sd_op:
 #ifdef CONFIG_64BIT
-		/*
-		 * A 32-bit kernel might be running on a 64-bit processor.  But
-		 * if we're on a 32-bit processor and an i-cache incoherency
-		 * or race makes us see a 64-bit instruction here the sdl/sdr
-		 * would blow up, so for now we don't handle unaligned 64-bit
-		 * instructions on 32-bit kernels.
-		 */
+            /*
+             * A 32-bit kernel might be running on a 64-bit processor.  But
+             * if we're on a 32-bit processor and an i-cache incoherency
+             * or race makes us see a 64-bit instruction here the sdl/sdr
+             * would blow up, so for now we don't handle unaligned 64-bit
+             * instructions on 32-bit kernels.
+             */
             if (user_mode(regs) && !access_ok(VERIFY_WRITE, addr, 8))
-			goto sigbus;
+                goto sigbus;
 
-		value = regs->regs[insn.i_format.rt];
-		__asm__ __volatile__ (
+            value = regs->regs[insn.i_format.rt];
+            __asm__ __volatile__ (
 #ifdef __BIG_ENDIAN
-			"1:\tsdl\t%1,(%2)\n"
-			"2:\tsdr\t%1, 7(%2)\n\t"
+                    "1:\tsdl\t%1,(%2)\n"
+                    "2:\tsdr\t%1, 7(%2)\n\t"
 #endif
 #ifdef __LITTLE_ENDIAN
-			"1:\tsdl\t%1, 7(%2)\n"
-			"2:\tsdr\t%1, (%2)\n\t"
+                    "1:\tsdl\t%1, 7(%2)\n"
+                    "2:\tsdr\t%1, (%2)\n\t"
 #endif
-			"li\t%0, 0\n"
-			"3:\n\t"
-			".section\t.fixup,\"ax\"\n\t"
-			"4:\tli\t%0, %3\n\t"
-			"j\t3b\n\t"
-			".previous\n\t"
-			".section\t__ex_table,\"a\"\n\t"
-			STR(PTR)"\t1b, 4b\n\t"
-			STR(PTR)"\t2b, 4b\n\t"
-			".previous"
-		: "=r" (res)
-		: "r" (value), "r" (addr), "i" (-EFAULT));
-		if (res)
-			goto fault;
-		compute_return_epc(regs);
-		break;
+                    "li\t%0, 0\n"
+                    "3:\n\t"
+                    ".section\t.fixup,\"ax\"\n\t"
+                    "4:\tli\t%0, %3\n\t"
+                    "j\t3b\n\t"
+                    ".previous\n\t"
+                    ".section\t__ex_table,\"a\"\n\t"
+                    STR(PTR)"\t1b, 4b\n\t"
+                    STR(PTR)"\t2b, 4b\n\t"
+                    ".previous"
+                    : "=r" (res)
+                    : "r" (value), "r" (addr), "i" (-EFAULT));
+            if (res)
+                goto fault;
+            compute_return_epc(regs);
+            break;
 #endif /* CONFIG_64BIT */
 
-		/* Cannot handle 64-bit instructions in 32-bit kernel */
-		goto sigill;
+            /* Cannot handle 64-bit instructions in 32-bit kernel */
+            goto sigill;
 
-	case lwc1_op:
-	case ldc1_op:
-	case swc1_op:
-	case sdc1_op:
-		/*
-		 * I herewith declare: this does not happen.  So send SIGBUS.
-		 */
-		goto sigbus;
+        case lwc1_op:
+        case ldc1_op:
+        case swc1_op:
+        case sdc1_op:
+            /*
+             * I herewith declare: this does not happen.  So send SIGBUS.
+             */
+            goto sigbus;
 
-	case lwc2_op:
-	case ldc2_op:
-	case swc2_op:
-	case sdc2_op:
-		/*
-		 * These are the coprocessor 2 load/stores.  The current
-		 * implementations don't use cp2 and cp2 should always be
-		 * disabled in c0_status.  So send SIGILL.
-                 * (No longer true: The Sony Praystation uses cp2 for
-                 * 3D matrix operations.  Dunno if that thingy has a MMU ...)
-		 */
-	default:
-		/*
-		 * Pheeee...  We encountered an yet unknown instruction or
-		 * cache coherence problem.  Die sucker, die ...
-		 */
-		goto sigill;
-	}
+        case lwc2_op:
+        case ldc2_op:
+        case swc2_op:
+        case sdc2_op:
+            /*
+             * These are the coprocessor 2 load/stores.  The current
+             * implementations don't use cp2 and cp2 should always be
+             * disabled in c0_status.  So send SIGILL.
+             * (No longer true: The Sony Praystation uses cp2 for
+             * 3D matrix operations.  Dunno if that thingy has a MMU ...)
+             */
+        default:
+            /*
+             * Pheeee...  We encountered an yet unknown instruction or
+             * cache coherence problem.  Die sucker, die ...
+             */
+            goto sigill;
+    }
 
 #ifdef CONFIG_DEBUG_FS
-	unaligned_instructions++;
+    unaligned_instructions++;
 #endif
 
-	return;
+    return;
 
 fault:
-	/* Did we have an exception handler installed? */
-	if (fixup_exception(regs))
-		return;
+    /* Did we have an exception handler installed? */
+    if (fixup_exception(regs))
+        return;
 
-	die_if_kernel("Unhandled kernel unaligned access", regs);
+    die_if_kernel("Unhandled kernel unaligned access", regs);
 
     info.si_signo = SIGSEGV;
     info.si_errno = 0;
-	info.si_code = SEGV_MAPERR;
+    info.si_code = SEGV_MAPERR;
     info.si_addr = (void __user *) addr;
-	force_sig_info(SIGSEGV, &info, current);
+    send_sig_info(SIGSEGV, &info, current);
 
-	return;
+    return;
 
 sigbus:
-	die_if_kernel("Unhandled kernel unaligned access", regs);
+    die_if_kernel("Unhandled kernel unaligned access", regs);
     info.si_signo = SIGBUS;
     info.si_errno = 0;
-	info.si_code = BUS_ADRERR;
+    info.si_code = BUS_ADRERR;
     info.si_addr = (void __user *) addr;
-	force_sig_info(SIGBUS, &info, current);
+    send_sig_info(SIGBUS, &info, current);
 
-	return;
+    return;
 
 sigill:
-	die_if_kernel("Unhandled kernel unaligned access or invalid instruction", regs);
+    die_if_kernel("Unhandled kernel unaligned access or invalid instruction", regs);
     info.si_signo = SIGILL;
     info.si_errno = 0;
-	info.si_code = ILL_ILLOPC;
+    info.si_code = ILL_ILLOPC;
     info.si_addr = (void __user *) addr;
-	force_sig_info(SIGILL, &info, current);
+    send_sig_info(SIGILL, &info, current);
 }
 #define IS_MIPS16_EXTEND_OR_JAL(a) ((((a) >> (27 - 16)) == 30) | (((a) >> (27 - 16)) == 3))  /*--- Opcode EXTEND oder JAL ---*/
 /*--------------------------------------------------------------------------------*\
@@ -873,25 +871,25 @@ asmlinkage void do_ade(struct pt_regs *regs)
 		goto sigbus;
 
 	pc = (unsigned int __user *) exception_epc(regs);
-	/*--- if (user_mode(regs) && !test_thread_flag(TIF_FIXADE)) { ---*/
-		/*--- goto sigbus; ---*/
-    /*--- } ---*/
+	if (user_mode(regs) && !test_thread_flag(TIF_FIXADE)) {
+		goto sigbus;
+    }
     if (!user_mode(regs)) {
         ai_sys++;
-        if(ai_kernelmode & UNALIGNED_WARN) {
+        if(ai_kernelmode) {
             int ret;
             printk(KERN_ERR "[kernel-unaligned %lu] pc=0x%p(%pF) addr=0x%08lx task=%s pid=%d ra=0x%08lx(%pF)\n", 
-                  ai_sys, pc, pc, regs->cp0_badvaddr, current->comm, current->pid,
-                  regs->regs[31], (void *)regs->regs[31]
-            );
+                      ai_sys, pc, pc, regs->cp0_badvaddr, current->comm, current->pid,
+                      regs->regs[31], (void *)regs->regs[31]
+                );
             ret = print_code_range(pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
             if(ret == -1) {
                 goto sigill;
             } else if(ret == -2) {
                 goto sigbus;
             }
-	        if(print_mem_config(current->active_mm, (unsigned long)pc))
-	            print_mem_config(current->mm, (unsigned long)pc);
+            if(print_mem_config(current->active_mm, (unsigned long)pc))
+                print_mem_config(current->mm, (unsigned long)pc);
         }
     } else {
         ai_user++;
@@ -1002,7 +1000,7 @@ proc_alignment_read(char *page, char **start, off_t off, int count, int *eof,
 	p += sprintf(p, "Word:\t\t%lu\n", ai_word);
 	p += sprintf(p, "DWord:\t\t%lu\n", ai_dword);
 	p += sprintf(p, "User faults:\t%i (%s)\n", ai_usermode, usermode_action[ai_usermode]);
-	p += sprintf(p, "Kernel faults:\t%i (%s)\n", ai_kernelmode, usermode_action[ai_kernelmode]);
+	p += sprintf(p, "Kernel faults:\t%i (%s)\n", ai_kernelmode, usermode_action[ai_kernelmode ? 3 : 2]);
 
 	len = (p - page) - off;
 	if (len < 0)
@@ -1025,7 +1023,7 @@ static int proc_alignment_write(struct file *file, const char __user *buffer,
 		if (mode >= '0' && mode <= '5') {
 			ai_usermode = mode - '0';
         } else if (mode >= '6' && mode <= '7') {
-            ai_kernelmode = (mode - '6') == 0 ? UNALIGNED_ACTION_FIXUP : UNALIGNED_ACTION_FIXUP_WARN;
+            ai_kernelmode = mode - '6';
         }
 	}
 	return count;

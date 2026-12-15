@@ -300,7 +300,8 @@ static inline uint32_t cfi_build_cmd_addr(uint32_t cmd_ofs,
 	if (((type * interleave) > bankwidth) && ((uint8_t)cmd_ofs == 0xaa))
 		addr |= (type >> 1)*interleave;
 
-	return  addr;
+	/*--- printk("[%s], addr=%#x, cmd_ofs=%#x, type=%#x, interleave=%#x \n", __FUNCTION__, addr, cmd_ofs, type, interleave); ---*/
+	return  addr ;
 }
 
 /*
@@ -452,6 +453,7 @@ static inline uint32_t cfi_send_gen_cmd(u_char cmd, uint32_t cmd_addr, uint32_t 
 	if (prev_val)
 		*prev_val = map_cmd_read(map, addr);
 
+	/*--- printk("[%s], addr=%#x, val=%#x map_cmd_write %pF\n", __FUNCTION__, addr, val, map->cmd_write); ---*/
 	map_cmd_write(map, val, addr);
 
 	return addr - base;
@@ -494,6 +496,9 @@ extern unsigned int tffs_panic_mode;
 static inline void cfi_udelay(int us)
 {
     if(tffs_panic_mode) {
+        for(; us > 1000; us -= 1000) {
+		    udelay(1000);
+        }
 		udelay(us);
         return;
     }
@@ -526,7 +531,6 @@ struct cfi_fixup {
 
 #define CFI_MFR_AMD 0x0001
 #define CFI_MFR_ATMEL 0x001F
-#define CFI_MFR_SAMSUNG 0x00EC
 #define CFI_MFR_ST  0x0020 	/* STMicroelectronics */
 
 void cfi_fixup(struct mtd_info *mtd, struct cfi_fixup* fixups);
@@ -539,3 +543,4 @@ int cfi_varsize_frob(struct mtd_info *mtd, varsize_frob_t frob,
 
 
 #endif /* __MTD_CFI_H__ */
+

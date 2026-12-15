@@ -50,7 +50,6 @@
  *  PPA Specific Head File
  */
 #include <net/ifx_ppa_api.h>
-#include "ifx_ppe_drv_wrapper.h"
 #include <net/ifx_ppa_ppe_hal.h>
 #include "ifx_ppa_api_netif.h"
 #include "ifx_ppa_api_misc.h"
@@ -82,7 +81,7 @@
 /*
  *  implemented in PPA PPE Low Level Driver (Data Path)
  */
-//extern int get_dslwan_qid_with_vcc(PPA_VCC *vcc);
+extern int get_dslwan_qid_with_vcc(PPA_VCC *vcc);
 
 
 
@@ -193,9 +192,7 @@ static INLINE void ppa_netif_free_item(struct netif_info *obj)  //  free_netif_i
 {
     if ( ppa_atomic_dec(&obj->count) == 0 )
     {
-        PPE_ROUTE_MAC_INFO mac_info = {0};
-        mac_info.mac_ix = obj->mac_entry;
-        ifx_ppa_drv_del_mac_entry( &mac_info, 0);
+        del_mac_entry(obj->mac_entry);
         ppa_free(obj);
     }
 }
@@ -269,33 +266,31 @@ static void ppa_netif_free_list(void)    //  free_netif_info_list
 int32_t ppa_phys_port_add(PPA_IFNAME *ifname, uint32_t port)
 {
     struct phys_port_info *obj;
+    uint32_t flags;
     uint32_t mode = 0;
     uint32_t type = 0;
     uint32_t vlan = 0;
-    PPE_IFINFO if_info;
 
     if ( !ifname )
         return IFX_EINVAL;
 
-    ppa_memset( &if_info, 0, sizeof(if_info) );
-    if_info.port = port;
-    ifx_ppa_drv_get_phys_port_info( &if_info, 0);
-    if ( (if_info.if_flags & IFX_PPA_PHYS_PORT_FLAGS_VALID) )
+    get_phys_port_info(port, &flags, NULL);
+    if ( (flags & IFX_PPA_PHYS_PORT_FLAGS_VALID) )
     {
-        switch ( if_info.if_flags & IFX_PPA_PHYS_PORT_FLAGS_MODE_MASK )
+        switch ( flags & IFX_PPA_PHYS_PORT_FLAGS_MODE_MASK )
         {
         case IFX_PPA_PHYS_PORT_FLAGS_MODE_LAN: mode = 1; break;
         case IFX_PPA_PHYS_PORT_FLAGS_MODE_WAN: mode = 2; break;
         case IFX_PPA_PHYS_PORT_FLAGS_MODE_MIX: mode = 3;
         }
-        switch ( if_info.if_flags & IFX_PPA_PHYS_PORT_FLAGS_TYPE_MASK )
+        switch ( flags & IFX_PPA_PHYS_PORT_FLAGS_TYPE_MASK )
         {
         case IFX_PPA_PHYS_PORT_FLAGS_TYPE_CPU: type = 0; break;
         case IFX_PPA_PHYS_PORT_FLAGS_TYPE_ATM: type = 1; break;
         case IFX_PPA_PHYS_PORT_FLAGS_TYPE_ETH: type = 2; break;
         case IFX_PPA_PHYS_PORT_FLAGS_TYPE_EXT: type = 3;
         }
-        vlan = (if_info.if_flags & IFX_PPA_PHYS_PORT_FLAGS_OUTER_VLAN) ? 2 : 1;
+        vlan = (flags & IFX_PPA_PHYS_PORT_FLAGS_OUTER_VLAN) ? 2 : 1;
     }
 
     ppa_lock_get(&g_phys_port_lock);
@@ -414,12 +409,12 @@ void ppa_phys_port_stop_iteration(void)
 int32_t ppa_netif_add(PPA_IFNAME *ifname, int f_is_lan, struct netif_info **pp_ifinfo)
 {
     struct netif_info *p_ifinfo;
-    PPA_NETIF *netif, *netif_tmp;
+    PPA_NETIF *netif;
     PPA_VCC *vcc;
     int32_t dslwan_qid;
     PPA_IFNAME underlying_ifname[PPA_IF_NAME_SIZE];
     uint32_t vid[2];
-    struct phys_port_info *p_phys_port = NULL;
+    struct phys_port_info *p_phys_port;
     #define DEFAULT_OUTER_VLAN_ID 0x81000000
     PPA_NETIF *tmp_vlan_netif[2]={NULL};
 
@@ -436,20 +431,10 @@ int32_t ppa_netif_add(PPA_IFNAME *ifname, int f_is_lan, struct netif_info **pp_i
         {
             p_ifinfo->netif = netif;
 
-            if(netif->type == ARPHRD_SIT){
-                p_ifinfo->flags |= NETIF_PHY_TUNNEL;
-                if(ppa_get_6rd_phyif_fn == NULL || (netif_tmp = ppa_get_6rd_phyif_fn(netif)) == NULL){
-                    printk("%s: Add sit device: %s, but cannot find the physical device\n", __FUNCTION__, netif->name);
-                }else{
-                    dbg("sit device:%s, physical device:%s\n", netif->name, netif_tmp->name);
-                    netif = netif_tmp;
-                }
-            }
-            
             if ( ppa_get_physical_if(netif, NULL, p_ifinfo->phys_netif_name) == IFX_SUCCESS )
                 p_ifinfo->flags |= NETIF_PHY_IF_GOT;
 
-            if ( ppa_if_is_ipoa(netif, NULL) && ppa_br2684_get_vcc(netif, &vcc) == IFX_SUCCESS && (dslwan_qid = ifx_ppa_drv_get_dslwan_qid_with_vcc(vcc)) >= 0 )
+            if ( ppa_if_is_ipoa(netif, NULL) && ppa_br2684_get_vcc(netif, &vcc) == IFX_SUCCESS && (dslwan_qid = get_dslwan_qid_with_vcc(vcc)) >= 0 )
             {
                 p_ifinfo->flags |= NETIF_PHY_ATM | NETIF_BR2684 | NETIF_IPOA;
                 p_ifinfo->vcc = vcc;
@@ -467,7 +452,7 @@ int32_t ppa_netif_add(PPA_IFNAME *ifname, int f_is_lan, struct netif_info **pp_i
                         p_ifinfo->flags |= NETIF_PPPOE;
                     netif = ppa_get_netif(underlying_ifname);
                 }
-                else if ( ppa_if_is_pppoa(netif, NULL) && ppa_pppoa_get_vcc(netif, &vcc) == IFX_SUCCESS && (dslwan_qid = ifx_ppa_drv_get_dslwan_qid_with_vcc(vcc)) >= 0 )
+                else if ( ppa_if_is_pppoa(netif, NULL) && ppa_pppoa_get_vcc(netif, &vcc) == IFX_SUCCESS && (dslwan_qid = get_dslwan_qid_with_vcc(vcc)) >= 0 )
                 {
                     p_ifinfo->flags |= NETIF_PHY_ATM | NETIF_PPPOATM;
                     p_ifinfo->vcc = vcc;
@@ -501,7 +486,7 @@ int32_t ppa_netif_add(PPA_IFNAME *ifname, int f_is_lan, struct netif_info **pp_i
             {
                 if ( ppa_if_is_br_if(netif, NULL) )
                     p_ifinfo->flags |= NETIF_BRIDGE;
-                else if ( ppa_if_is_br2684(netif, NULL) && ppa_br2684_get_vcc(netif, &vcc) == IFX_SUCCESS && (dslwan_qid = ifx_ppa_drv_get_dslwan_qid_with_vcc(vcc)) >= 0 )
+                else if ( ppa_if_is_br2684(netif, NULL) && ppa_br2684_get_vcc(netif, &vcc) == IFX_SUCCESS && (dslwan_qid = get_dslwan_qid_with_vcc(vcc)) >= 0 )
                 {
                     p_ifinfo->flags |= NETIF_PHY_ATM | NETIF_BR2684 | NETIF_EOA;
                     p_ifinfo->vcc = vcc;
@@ -595,13 +580,8 @@ PPA_NETIF_ADD_ATM_BASED_NETIF_DONE:
 
         if ( (p_ifinfo->flags & NETIF_MAC_AVAILABLE) )
         {
-            PPE_ROUTE_MAC_INFO mac_info={0};
-            ppa_memcpy(mac_info.mac, p_ifinfo->mac, sizeof(mac_info.mac));
-            if ( ifx_ppa_drv_add_mac_entry( &mac_info, 0) == IFX_SUCCESS )
-            {
-                p_ifinfo->mac_entry = mac_info.mac_ix;
+            if ( add_mac_entry(p_ifinfo->mac, &p_ifinfo->mac_entry) == IFX_SUCCESS )
                 p_ifinfo->flags |= NETIF_MAC_ENTRY_CREATED;
-            }
             else
                 err("add_mac_entry failed");
         }
@@ -630,9 +610,7 @@ void ppa_netif_remove(PPA_IFNAME *ifname, int f_is_lan)
             ppa_netif_remove_item(ifname, NULL);
             if ( (p_ifinfo->flags & NETIF_MAC_ENTRY_CREATED) )
             {
-                PPE_ROUTE_MAC_INFO mac_info={0};
-                mac_info.mac_ix = p_ifinfo->mac_entry;
-                ifx_ppa_drv_del_mac_entry(&mac_info, 0);
+                del_mac_entry(p_ifinfo->mac_entry);
                 p_ifinfo->mac_entry = ~0;
                 p_ifinfo->flags &= ~NETIF_MAC_ENTRY_CREATED;
             }
@@ -673,23 +651,19 @@ int32_t ppa_netif_update(PPA_NETIF *netif, PPA_IFNAME *ifname)
 {
     struct netif_info *p_info;
     int f_need_update = 0;
-    uint32_t flags;    
-    PPE_ROUTE_MAC_INFO mac_info={0};
+    uint32_t flags;
+    uint8_t mac[PPA_ETH_ALEN];
 
     if ( netif )
         ifname = ppa_get_netif_name(netif);
     else
         netif = ppa_get_netif(ifname);
 
-    if ( !netif || !ifname ){
-        dbg("%s fail: cannot find device\n", __FUNCTION__);
+    if ( !netif || !ifname )
         return IFX_EINVAL;
-    }
 
-    if ( ppa_netif_lookup(ifname, &p_info) != IFX_SUCCESS ){
-        dbg("%s fail: device: %s not accelerated\n", __FUNCTION__, ifname);
+    if ( ppa_netif_lookup(ifname, &p_info) != IFX_SUCCESS )
         return IFX_ENOTAVAIL;
-    }
 
     flags = p_info->flags;
 
@@ -713,31 +687,26 @@ int32_t ppa_netif_update(PPA_NETIF *netif, PPA_IFNAME *ifname)
     if ( !f_need_update && (flags & (NETIF_BRIDGE | NETIF_PHY_ETH | NETIF_EOA)) != 0 )
     {
         //  update MAC address
-        if ( ppa_get_netif_hwaddr(netif, mac_info.mac) == IFX_SUCCESS
-            && (mac_info.mac[0] | mac_info.mac[1] | mac_info.mac[2] | mac_info.mac[3] | mac_info.mac[4] | mac_info.mac[5]) != 0 )
+        if ( ppa_get_netif_hwaddr(netif, mac) == IFX_SUCCESS
+            && (mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5]) != 0 )
         {
-            if ( ppa_memcmp(p_info->mac, mac_info.mac, PPA_ETH_ALEN) != 0 )
-            {                
-                mac_info.mac_ix = p_info->mac_entry;
-                ifx_ppa_drv_del_mac_entry( &mac_info, 0);
-                if ( ifx_ppa_drv_add_mac_entry( &mac_info, 0) == IFX_SUCCESS )
-                {
-                    p_info->mac_entry = mac_info.mac_ix;
+            if ( ppa_memcmp(p_info->mac, mac, PPA_ETH_ALEN) != 0 )
+            {
+                del_mac_entry(p_info->mac_entry);
+                if ( add_mac_entry(mac, &p_info->mac_entry) == IFX_SUCCESS )
                     p_info->flags |= NETIF_MAC_ENTRY_CREATED;
-                }
                 else
                 {
                     p_info->mac_entry = ~0;
                     p_info->flags &= ~NETIF_MAC_ENTRY_CREATED;
                 }
-                ppa_memcpy(p_info->mac, mac_info.mac, PPA_ETH_ALEN);
+                ppa_memcpy(p_info->mac, mac, PPA_ETH_ALEN);
                 p_info->flags |= NETIF_MAC_AVAILABLE;
             }
         }
         else
         {
-            mac_info.mac_ix = p_info->mac_entry;
-            ifx_ppa_drv_del_mac_entry( &mac_info, 0);
+            del_mac_entry(p_info->mac_entry);
             p_info->mac_entry = ~0;
             p_info->flags &= ~(NETIF_MAC_ENTRY_CREATED | NETIF_MAC_AVAILABLE);
         }
@@ -752,15 +721,11 @@ int32_t ppa_netif_update(PPA_NETIF *netif, PPA_IFNAME *ifname)
         if ( (flags & NETIF_WAN_IF) )
             ppa_netif_remove(ifname, 0);
 
-        if ( (flags & NETIF_LAN_IF) && ppa_netif_add(ifname, 1, NULL) != IFX_SUCCESS ){
-            dbg("%s: update lan interface %s fail\n", __FUNCTION__, ifname);
+        if ( (flags & NETIF_LAN_IF) && ppa_netif_add(ifname, 1, NULL) != IFX_SUCCESS )
             return IFX_FAILURE;
-        }
 
-        if ( (flags & NETIF_WAN_IF) && ppa_netif_add(ifname, 0, NULL) != IFX_SUCCESS ){
-            dbg("%s: update wan interface %s fail\n", __FUNCTION__, ifname);
+        if ( (flags & NETIF_WAN_IF) && ppa_netif_add(ifname, 0, NULL) != IFX_SUCCESS )
             return IFX_FAILURE;
-        }
     }
 
     return IFX_SUCCESS;
@@ -805,6 +770,8 @@ void ppa_netif_stop_iteration(void)
     ppa_netif_unlock_list();
 }
 
+
+
 /*
  * ####################################
  *           Init/Cleanup API
@@ -813,26 +780,23 @@ void ppa_netif_stop_iteration(void)
 
 int32_t ppa_api_netif_manager_init(void)
 {
+    uint32_t num_of_phys_port;
+    uint32_t flags;
+    PPA_IFNAME ifname[PPA_IF_NAME_SIZE];
     struct phys_port_info *p_phys_port_info;
-#if defined(CONFIG_IFX_PPA_API_DIRECTPATH)
     struct ppe_directpath_data *info;
     uint32_t pos;
-#endif
     int i;
-    PPE_IFINFO if_info;
-    PPE_COUNT_CFG count={0};
 
     ppa_netif_free_list();
     ppa_phys_port_free_list();
 
-    ifx_ppa_drv_get_number_of_phys_port( &count, 0);
+    num_of_phys_port = get_number_of_phys_port();
 
-    for ( i = 0; i < count.num; i++ )
+    for ( i = 0; i < num_of_phys_port; i++ )
     {
-        
-        if_info.port = i;
-        ifx_ppa_drv_get_phys_port_info( &if_info, 0);
-        switch ( (if_info.if_flags & (IFX_PPA_PHYS_PORT_FLAGS_TYPE_MASK | IFX_PPA_PHYS_PORT_FLAGS_MODE_MASK | IFX_PPA_PHYS_PORT_FLAGS_VALID)) )
+        get_phys_port_info(i, &flags, ifname);
+        switch ( (flags & (IFX_PPA_PHYS_PORT_FLAGS_TYPE_MASK | IFX_PPA_PHYS_PORT_FLAGS_MODE_MASK | IFX_PPA_PHYS_PORT_FLAGS_VALID)) )
         {
         case IFX_PPA_PHYS_PORT_FLAGS_MODE_CPU_VALID:
             if ( g_phys_port_cpu == ~0 )
@@ -841,26 +805,26 @@ int32_t ppa_api_netif_manager_init(void)
         case IFX_PPA_PHYS_PORT_FLAGS_MODE_ATM_WAN_VALID:
             if ( g_phys_port_atm_wan == ~0 )
                 g_phys_port_atm_wan = i;
-            g_phys_port_atm_wan_vlan = (if_info.if_flags & IFX_PPA_PHYS_PORT_FLAGS_OUTER_VLAN) ? 2 : 1;
+            g_phys_port_atm_wan_vlan = (flags & IFX_PPA_PHYS_PORT_FLAGS_OUTER_VLAN) ? 2 : 1;
             break;
         case IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_LAN_VALID:
         case IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_WAN_VALID:
         case IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_MIX_VALID:
         case IFX_PPA_PHYS_PORT_FLAGS_MODE_EXT_LAN_VALID:
-            if ( if_info.ifname[0] )
+            if ( ifname[0] )
             {
                 p_phys_port_info = ppa_phys_port_alloc_item();
                 if ( !p_phys_port_info )
                     goto PPA_API_NETIF_MANAGER_INIT_FAIL;
-                strcpy(p_phys_port_info->ifname, if_info.ifname);
-                switch ( (if_info.if_flags & IFX_PPA_PHYS_PORT_FLAGS_MODE_MASK) )
+                strcpy(p_phys_port_info->ifname, ifname);
+                switch ( (flags & IFX_PPA_PHYS_PORT_FLAGS_MODE_MASK) )
                 {
                 case IFX_PPA_PHYS_PORT_FLAGS_MODE_LAN: p_phys_port_info->mode = 1; break;
                 case IFX_PPA_PHYS_PORT_FLAGS_MODE_WAN: p_phys_port_info->mode = 2; break;
                 case IFX_PPA_PHYS_PORT_FLAGS_MODE_MIX: p_phys_port_info->mode = 3;
                 }
-                p_phys_port_info->type = (if_info.if_flags & IFX_PPA_PHYS_PORT_FLAGS_TYPE_MASK) == IFX_PPA_PHYS_PORT_FLAGS_TYPE_ETH ? 2 : 3;
-                p_phys_port_info->vlan = (if_info.if_flags & IFX_PPA_PHYS_PORT_FLAGS_OUTER_VLAN) ? 2 : 1;
+                p_phys_port_info->type = (flags & IFX_PPA_PHYS_PORT_FLAGS_TYPE_MASK) == IFX_PPA_PHYS_PORT_FLAGS_TYPE_ETH ? 2 : 3;
+                p_phys_port_info->vlan = (flags & IFX_PPA_PHYS_PORT_FLAGS_OUTER_VLAN) ? 2 : 1;
                 p_phys_port_info->port = i;
                 ppa_lock_get(&g_phys_port_lock);
                 p_phys_port_info->next = g_phys_port_info;
@@ -870,7 +834,6 @@ int32_t ppa_api_netif_manager_init(void)
         }
     }
 
-#if defined(CONFIG_IFX_PPA_API_DIRECTPATH)
     pos = 0;
     if ( ppa_directpath_data_start_iteration(&pos, &info) == IFX_SUCCESS )
     {
@@ -881,7 +844,7 @@ int32_t ppa_api_netif_manager_init(void)
         } while ( ppa_directpath_data_iterate_next(&pos, &info) == IFX_SUCCESS );
     }
     ppa_directpath_data_stop_iteration();
-#endif
+
     return IFX_SUCCESS;
 
 PPA_API_NETIF_MANAGER_INIT_FAIL:

@@ -24,14 +24,17 @@
 
 #include <asm/visws/cobalt.h>
 #include <asm/visws/piix4.h>
+#include <asm/arch_hooks.h>
 #include <asm/io_apic.h>
 #include <asm/fixmap.h>
 #include <asm/reboot.h>
 #include <asm/setup.h>
-#include <asm/apic.h>
 #include <asm/e820.h>
-#include <asm/time.h>
 #include <asm/io.h>
+
+#include <mach_ipi.h>
+
+#include "mach_apic.h"
 
 #include <linux/kernel_stat.h>
 
@@ -46,6 +49,8 @@
 
 extern int no_broadcast;
 
+#include <asm/apic.h>
+
 char visws_board_type	= -1;
 char visws_board_rev	= -1;
 
@@ -54,7 +59,7 @@ int is_visws_box(void)
 	return visws_board_type >= 0;
 }
 
-static void __init visws_time_init(void)
+static int __init visws_time_init(void)
 {
 	printk(KERN_INFO "Starting Cobalt Timer system clock\n");
 
@@ -67,13 +72,21 @@ static void __init visws_time_init(void)
 	/* Enable (unmask) the timer interrupt */
 	co_cpu_write(CO_CPU_CTRL, co_cpu_read(CO_CPU_CTRL) & ~CO_CTRL_TIMEMASK);
 
-	setup_default_timer_irq();
+	/*
+	 * Zero return means the generic timer setup code will set up
+	 * the standard vector:
+	 */
+	return 0;
 }
 
-/* Replaces the default init_ISA_irqs in the generic setup */
-static void __init visws_pre_intr_init(void)
+static int __init visws_pre_intr_init(void)
 {
 	init_VISWS_APIC_irqs();
+
+	/*
+	 * We dont want ISA irqs to be set up by the generic code:
+	 */
+	return 1;
 }
 
 /* Quirk for machine specific memory setup. */
@@ -149,8 +162,12 @@ static void visws_machine_power_off(void)
 	outl(PIIX_SPECIAL_STOP, 0xCFC);
 }
 
-static void __init visws_get_smp_config(unsigned int early)
+static int __init visws_get_smp_config(unsigned int early)
 {
+	/*
+	 * Prevent MP-table parsing by the generic code:
+	 */
+	return 1;
 }
 
 /*
@@ -159,31 +176,33 @@ static void __init visws_get_smp_config(unsigned int early)
  * No problem for Linux.
  */
 
-static void __init MP_processor_info(struct mpc_cpu *m)
+static void __init MP_processor_info(struct mpc_config_processor *m)
 {
 	int ver, logical_apicid;
 	physid_mask_t apic_cpus;
 
-	if (!(m->cpuflag & CPU_ENABLED))
+	if (!(m->mpc_cpuflag & CPU_ENABLED))
 		return;
 
-	logical_apicid = m->apicid;
+	logical_apicid = m->mpc_apicid;
 	printk(KERN_INFO "%sCPU #%d %u:%u APIC version %d\n",
-	       m->cpuflag & CPU_BOOTPROCESSOR ? "Bootup " : "",
-	       m->apicid, (m->cpufeature & CPU_FAMILY_MASK) >> 8,
-	       (m->cpufeature & CPU_MODEL_MASK) >> 4, m->apicver);
+	       m->mpc_cpuflag & CPU_BOOTPROCESSOR ? "Bootup " : "",
+	       m->mpc_apicid,
+	       (m->mpc_cpufeature & CPU_FAMILY_MASK) >> 8,
+	       (m->mpc_cpufeature & CPU_MODEL_MASK) >> 4,
+	       m->mpc_apicver);
 
-	if (m->cpuflag & CPU_BOOTPROCESSOR)
-		boot_cpu_physical_apicid = m->apicid;
+	if (m->mpc_cpuflag & CPU_BOOTPROCESSOR)
+		boot_cpu_physical_apicid = m->mpc_apicid;
 
-	ver = m->apicver;
-	if ((ver >= 0x14 && m->apicid >= 0xff) || m->apicid >= 0xf) {
+	ver = m->mpc_apicver;
+	if ((ver >= 0x14 && m->mpc_apicid >= 0xff) || m->mpc_apicid >= 0xf) {
 		printk(KERN_ERR "Processor #%d INVALID. (Max ID: %d).\n",
-			m->apicid, MAX_APICS);
+			m->mpc_apicid, MAX_APICS);
 		return;
 	}
 
-	apic_cpus = apic->apicid_to_cpu_present(m->apicid);
+	apic_cpus = apicid_to_cpu_present(m->mpc_apicid);
 	physids_or(phys_cpu_present_map, phys_cpu_present_map, apic_cpus);
 	/*
 	 * Validate version
@@ -191,15 +210,15 @@ static void __init MP_processor_info(struct mpc_cpu *m)
 	if (ver == 0x0) {
 		printk(KERN_ERR "BIOS bug, APIC version is 0 for CPU#%d! "
 			"fixing up to 0x10. (tell your hw vendor)\n",
-			m->apicid);
+			m->mpc_apicid);
 		ver = 0x10;
 	}
-	apic_version[m->apicid] = ver;
+	apic_version[m->mpc_apicid] = ver;
 }
 
-static void __init visws_find_smp_config(unsigned int reserve)
+static int __init visws_find_smp_config(unsigned int reserve)
 {
-	struct mpc_cpu *mp = phys_to_virt(CO_CPU_TAB_PHYS);
+	struct mpc_config_processor *mp = phys_to_virt(CO_CPU_TAB_PHYS);
 	unsigned short ncpus = readw(phys_to_virt(CO_CPU_NUM_PHYS));
 
 	if (ncpus > CO_CPU_MAX) {
@@ -219,9 +238,21 @@ static void __init visws_find_smp_config(unsigned int reserve)
 		MP_processor_info(mp++);
 
 	mp_lapic_addr = APIC_DEFAULT_PHYS_BASE;
+
+	return 1;
 }
 
-static void visws_trap_init(void);
+static int visws_trap_init(void);
+
+static struct x86_quirks visws_x86_quirks __initdata = {
+	.arch_time_init		= visws_time_init,
+	.arch_pre_intr_init	= visws_pre_intr_init,
+	.arch_memory_setup	= visws_memory_setup,
+	.arch_intr_init		= NULL,
+	.arch_trap_init		= visws_trap_init,
+	.mach_get_smp_config	= visws_get_smp_config,
+	.mach_find_smp_config	= visws_find_smp_config,
+};
 
 void __init visws_early_detect(void)
 {
@@ -234,14 +265,11 @@ void __init visws_early_detect(void)
 		return;
 
 	/*
-	 * Override the default platform setup functions
+	 * Install special quirks for timer, interrupt and memory setup:
+	 * Fall back to generic behavior for traps:
+	 * Override generic MP-table parsing:
 	 */
-	x86_init.resources.memory_setup = visws_memory_setup;
-	x86_init.mpparse.get_smp_config = visws_get_smp_config;
-	x86_init.mpparse.find_smp_config = visws_find_smp_config;
-	x86_init.irqs.pre_vector_init = visws_pre_intr_init;
-	x86_init.irqs.trap_init = visws_trap_init;
-	x86_init.timers.timer_init = visws_time_init;
+	x86_quirks = &visws_x86_quirks;
 
 	/*
 	 * Install reboot quirks:
@@ -380,10 +408,12 @@ static __init void cobalt_init(void)
 		co_apic_read(CO_APIC_ID));
 }
 
-static void __init visws_trap_init(void)
+static int __init visws_trap_init(void)
 {
 	lithium_init();
 	cobalt_init();
+
+	return 1;
 }
 
 /*
@@ -556,7 +586,7 @@ static struct irq_chip piix4_virtual_irq_type = {
 static irqreturn_t piix4_master_intr(int irq, void *dev_id)
 {
 	int realirq;
-	struct irq_desc *desc;
+	irq_desc_t *desc;
 	unsigned long flags;
 
 	spin_lock_irqsave(&i8259A_lock, flags);

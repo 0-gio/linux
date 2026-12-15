@@ -15,7 +15,7 @@
 #ifndef __LINUX_IF_PPPOL2TP_H
 #define __LINUX_IF_PPPOL2TP_H
 
-#include <linux/types.h>
+#include <asm/types.h>
 
 #ifdef __KERNEL__
 #include <linux/in.h>
@@ -26,7 +26,7 @@
  */
 struct pppol2tp_addr
 {
-	__kernel_pid_t	pid;		/* pid that owns the fd.
+	pid_t	pid;			/* pid that owns the fd.
 					 * 0 => current */
 	int	fd;			/* FD of UDP socket to use */
 

@@ -303,7 +303,7 @@ void avm_simple_profiling_enable(unsigned int on, unsigned int mask, unsigned in
             memset(simple_profiling.data, 0, sizeof(void *) * profile_BlockNeeded);
             simple_profiling.len = profile_DataSetsPerBlock * profile_BlockNeeded;
             for(i = 0 ; i < profile_BlockNeeded ; i++) {
-                struct page *ptr = alloc_pages(__GFP_NORETRY, 1);
+                struct page *ptr = alloc_pages(__GFP_NORETRY, 0);
                 if(ptr == NULL) {
                     simple_profiling.len = profile_DataSetsPerBlock * i;
                     printk("[avm_simple_profiling_enable] resize %d pages instead %d pages\n", i, profile_BlockNeeded);

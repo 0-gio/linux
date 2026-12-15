@@ -3,17 +3,6 @@
 #ifndef _hw_gpio_h_
 #define _hw_gpio_h_
 
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
-/* GPIO registers */
-/*--- #define GPIO_R_IN           (*(volatile unsigned int *)(UR8_GPIO_BASE+0x0)) ---*/
-/*--- #define GPIO_R_OUT   		(*(volatile unsigned int *)(UR8_GPIO_BASE+0x4)) ---*/
-/*--- #define GPIO_R_DIR   		(*(volatile unsigned int *)(UR8_GPIO_BASE+0x8)) ---*/     /* 0=o/p, 1=i/p */
-/*--- #define GPIO_R_EN    		(*(volatile unsigned int *)(UR8_GPIO_BASE+0xc)) ---*/     /* 0=GPIO Mux 1=GPIO */
-/*--- #define GPIO_VERSION        (*(volatile unsigned int *)(UR8_GPIO_BASE+0x14)) ---*/
-
-/*--- #define UR8_CVR (*(volatile unsigned int *)(UR8_GPIO_BASE+0x14)) ---*/ /* see _chip_version */
-
 
 #define GPIO_BITS               32
 

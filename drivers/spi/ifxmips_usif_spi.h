@@ -34,11 +34,7 @@
 #include <linux/interrupt.h>
 #include <linux/sched.h>
 #include <linux/completion.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,26)
 #include <linux/semaphore.h>
-#else
-#include <asm/semaphore.h>
-#endif
 #include <ifx_usif_spi.h>
 #include "ifxmips_usif_reg.h"
 
@@ -444,13 +440,5 @@ typedef struct ifx_usif_port {
 #endif  /* CONFIG_SYSCTL */
 }ifx_usif_port_t;
 /* @} */
-
-#ifdef CONFIG_VR9
-#include "ifxmips_usif_spi_vr9.h"
-#elif defined CONFIG_AR10
-#include "ifxmips_usif_spi_ar10.h"
-#else
-#error "USIF platform not defined!!!!"
-#endif 
 #endif /* IFXMIPS_USIF_SPI_H */
 

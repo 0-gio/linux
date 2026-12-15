@@ -13,9 +13,9 @@
 
 #include <linux/types.h>
 
-#ifdef __KERNEL__
+typedef struct { volatile int counter; } atomic_t;
 
-#include <asm/system.h>
+#ifdef __KERNEL__
 
 #define ATOMIC_INIT(i)  { (i) }
 
@@ -161,5 +161,5 @@ static inline int __atomic24_sub(int i, atomic24_t *v)
 
 #endif /* !(__KERNEL__) */
 
-#include <asm-generic/atomic-long.h>
+#include <asm-generic/atomic.h>
 #endif /* !(__ARCH_SPARC_ATOMIC__) */

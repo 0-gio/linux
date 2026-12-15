@@ -44,8 +44,6 @@
   \brief Amazon-S (AR9) PPA PPE A5 HAL layer driver file
  */
 
-
-
 /*
  * ####################################
  *              Head File
@@ -61,12 +59,8 @@
 #include <linux/version.h>
 #include <linux/types.h>
 #include <linux/init.h>
-#include <linux/netdevice.h>
-#include <linux/ip.h>
-#include <net/checksum.h>
-#include <net/ipip.h>
-#include <linux/if_arp.h>
-#include <linux/in.h>
+#include <linux/proc_fs.h>
+//#include <linux/skbuff.h>
 #include <asm/uaccess.h>
 
 /*
@@ -74,8 +68,8 @@
  */
 #include <net/ifx_ppa_api.h>
 #include <net/ifx_ppa_ppe_hal.h>
-#include "../../ifx_ppa_datapath.h"
 #include "ifxmips_ppa_hal_vr9_a5.h"
+#include "ifxmips_ppa_proc_vr9_a5.h"
 
 
 
@@ -85,36 +79,33 @@
  * ####################################
  */
 
-
-
 /*
  * ####################################
- *              Version No.
+ *				Version No.
  * ####################################
  */
-#define VER_FAMILY      0x40            //  bit      0: res
-                                        //      1: Danube
-                                        //      2: Twinpass
-                                        //      3: Amazon-SE
-                                        //      4: res
-                                        //      5: AR9
-                                        //      6: VR9
-                                        //      7: AR10
+#define VER_FAMILY      0x20        //  bit 0: res
+										//		1: Danube
+										//		2: Twinpass
+										//		3: Amazon-SE
+										//		4: res
+										//		5: AR9
+										//		6: GR9
 #define VER_DRTYPE      0x04        //  bit 0: Normal Data Path driver
-                                        //      1: Indirect-Fast Path driver
-                                        //      2: HAL driver
-                                        //      3: Hook driver
-                                        //      4: Stack/System Adaption Layer driver
-                                        //      5: PPA API driver
+										//		1: Indirect-Fast Path driver
+										//		2: HAL driver
+										//		3: Hook driver
+										//		4: Stack/System Adaption Layer driver
+										//		5: PPA API driver
 #define VER_INTERFACE   0x07        //  bit 0: MII 0
-                                        //      1: MII 1
-                                        //      2: ATM WAN
-                                        //      3: PTM WAN
+										//		1: MII 1
+										//		2: ATM WAN
+										//		3: PTM WAN
 #define VER_ACCMODE     0x03        //  bit 0: Routing
-                                        //      1: Bridging
+										//		1: Bridging
 #define VER_MAJOR       0
-#define VER_MID         1
-#define VER_MINOR       3
+#define VER_MID         0
+#define VER_MINOR       2
 
 /*
  *  Compilation Switch
@@ -150,12 +141,9 @@
 
 #if defined(ENABLE_DEBUG_PRINT) && ENABLE_DEBUG_PRINT
   #undef  dbg
-  static unsigned int ifx_ppa_hal_dbg_enable = 0;
-  #define dbg(format, arg...)                   do { if ( ifx_ppa_hal_dbg_enable  ) printk(KERN_WARNING ":%d:%s: " format "\n", __LINE__, __FUNCTION__, ##arg); } while ( 0 )
-#else
-  #if !defined(dbg)
-    #define dbg(format, arg...)
-  #endif
+  #define dbg(format, arg...)                   do { printk(KERN_WARNING __FILE__ ":%d:%s: " format "\n", __LINE__, __FUNCTION__, ##arg); } while ( 0 )
+#elif !defined(dbg)
+  #define dbg(format, arg...)
 #endif
 
 #if defined(ENABLE_ASSERT) && ENABLE_ASSERT
@@ -166,28 +154,32 @@
 #define ATM_QUEUE_NUMBER                        15
 
 
-
 /*
  * ####################################
  *             Declaration
  * ####################################
  */
-static void add_tunnel_6rd_header(volatile struct iphdr *iph, __be32 saddr, __be32 daddr );
 
+static int print_fw_ver(char *, int);
+static int print_driver_ver(char *, int, char *, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int);
+
+/*
+ *  Proc File
+ */
+static INLINE void proc_file_create(void);
+static INLINE void proc_file_delete(void);
+static int proc_read_ver(char *, char **, off_t, int, int *, void *);
 #ifdef CONFIG_IFX_PPA_QOS
     extern u32 cgu_get_pp32_clock(void);
+    static int proc_read_qos(char *, char **, off_t, int, int *, void *);
     static int32_t get_basic_time_tick(void);
-    static int32_t set_qos_rate( uint32_t portid, uint32_t queueid, uint32_t rate, uint32_t burst, uint32_t flag);
-    static int32_t get_qos_rate( uint32_t portid, uint32_t queueid, uint32_t *rate, uint32_t *burst, uint32_t flag);
-    static int32_t get_qos_wfq( uint32_t portid, uint32_t queueid, uint32_t *weight_level, uint32_t flag);
-    static int32_t get_qos_wfq( uint32_t portid, uint32_t queueid, uint32_t *weight_level, uint32_t flag);
     static uint32_t qos_queue_portid = 1;  //QOS note: At present A5 Ethernet WAN mode and D5's portid is 1, and E5's port id is 7
     #define PPE_MAX_ETH1_QOS_QUEUE 8
    #ifdef CONFIG_IFX_PPA_QOS_WFQ
         #define IFX_PPA_DRV_QOS_WFQ_WLEVEL_2_W  ( 200 )
         static uint32_t wfq_multiple = IFX_PPA_DRV_QOS_WFQ_WLEVEL_2_W;
         static uint32_t wfq_strict_pri_weight = 0x7FFFFF;
-        int32_t get_qos_wfq( uint32_t portid, uint32_t queueid, uint32_t *weight_level, uint32_t flag);
+        int32_t ifx_ppa_drv_get_qos_wfq( uint32_t portid, uint32_t queueid, uint32_t *weight_level, uint32_t flag);
     #endif
 
     #ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
@@ -199,28 +191,32 @@ static void add_tunnel_6rd_header(volatile struct iphdr *iph, __be32 saddr, __be
 
         uint32_t wan_itf = *CFG_WAN_PORTMAP;
         uint32_t mixed_mode = *CFG_MIXED_PORTMAP;
-
-        if( mixed_mode ) //not support QOS in mixed mode
+        
+        if( mixed_mode ) //not support QOS in mixed mode  
         {
-            qos_queue_portid = -1; //invalid
+            qos_queue_portid = -1; //invalid           
             res = IFX_FAILURE;
         }
 
-        if( wan_itf & IFX_PPA_DEST_LIST_ETH0 ) qos_queue_portid = 0;
+        if( wan_itf & IFX_PPA_DEST_LIST_ETH0 ) qos_queue_portid = 0;            
         else if( wan_itf & IFX_PPA_DEST_LIST_ETH1 ) qos_queue_portid = 1;
         //else if ( E5 ptm ) qos_queue_portid = 7;
         else
         {
-            qos_queue_portid = -1; //invalid
+            qos_queue_portid = -1; //invalid           
             res = IFX_FAILURE;
         }
 
         return res;
     }
-
+    
 #endif
 
-
+static void *proc_read_bridge_seq_start(struct seq_file *seq, loff_t *ppos);
+static void *proc_read_bridge_seq_next(struct seq_file *seq, void *v, loff_t *ppos);
+static void proc_read_bridge_seq_stop(struct seq_file *seq, void *v);
+static int proc_read_bridge_seq_show(struct seq_file *seq, void *v);
+static int ifx_ppa_drv_proc_read_bridge_seq_open(struct inode *inode, struct file *file);
 
 /*
  * ####################################
@@ -259,17 +255,43 @@ static PPA_LOCK g_outer_vlan_lock;
 static uint32_t g_classification_entry_counter[MAX_CLASSIFICATION_ENTRIES] = {0};
 static PPA_LOCK g_classification_lock;
 
-static uint32_t g_6rd_tunnel_counter[MAX_6RD_TUNNEL_ENTRIES] = {0};
-static PPA_LOCK g_6rd_tunnel_lock;
+//static PPA_LOCK g_itf_cfg_lock;
+
 static PPA_LOCK             g_mac_tbl_lock;
 static struct mac_tbl_item *g_mac_tbl_hash[BRIDGING_SESSION_LIST_HASH_TABLE_SIZE] = {0};
 static PPA_MEM_CACHE       *g_mac_tbl_item_cache = NULL;
+
+/*
+ *  PROC
+ */
+static int g_ppa_proc_dir_flag = 0;
+static struct proc_dir_entry *g_ppa_proc_dir = NULL;
+static int g_ppa_ppe_hal_proc_dir_flag = 0;
+static struct proc_dir_entry *g_ppa_ppe_hal_proc_dir = NULL;
+static struct proc_dir_entry *g_ppa_ppe_a4_hal_proc_dir = NULL;
+
+static struct seq_operations g_proc_read_bridge_seq_ops = {
+    .start      = proc_read_bridge_seq_start,
+    .next       = proc_read_bridge_seq_next,
+    .stop       = proc_read_bridge_seq_stop,
+    .show       = proc_read_bridge_seq_show,
+};
+
+static uint32_t g_proc_read_bridge_pos = 0;
+static struct file_operations g_proc_file_bridge_seq_fops = {
+    .owner      = THIS_MODULE,
+    .open       = ifx_ppa_drv_proc_read_bridge_seq_open,
+    .read       = seq_read,
+    .llseek     = seq_lseek,
+    .release    = seq_release,
+};
 
 static int g_ipv6_acc_en = 0;
 static int g_wan_itf = ~0;
 static int g_mix_map = ~0;
 
-
+int32_t (*ifx_ppa_drv_hal_generic_hook)(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t flag)=NULL;
+EXPORT_SYMBOL(ifx_ppa_drv_hal_generic_hook);
 
 /*
  * ####################################
@@ -277,14 +299,7 @@ static int g_mix_map = ~0;
  * ####################################
  */
 
-extern int32_t (*ifx_ppa_drv_datapath_mac_entry_setting)(uint8_t  *mac, uint32_t fid, uint32_t portid, uint32_t agetime, uint32_t st_entry , uint32_t action) ;
-static int32_t mac_entry_setting(uint8_t  *mac, uint32_t fid, uint32_t portid, uint32_t agetime, uint32_t st_entry , uint32_t action)
-{
-    if( !ifx_ppa_drv_datapath_mac_entry_setting ) return IFX_FAILURE;
-
-    return ifx_ppa_drv_datapath_mac_entry_setting(mac, fid, portid, agetime, st_entry, action );
-}
-
+extern int mac_entry_setting(unsigned char *mac, uint32_t fid, uint32_t portid, uint32_t agetime, uint32_t st_entry , uint32_t action);
 
 
 /*
@@ -301,7 +316,380 @@ static int32_t mac_entry_setting(uint8_t  *mac, uint32_t fid, uint32_t portid, u
  * ####################################
  */
 
-#ifdef CONFIG_IFX_PPA_QOS_PROC
+static int print_fw_ver(char *buf, int buf_len)
+{
+    static char * fw_ver_family_str[] = {
+        "reserved - 0",
+        "Danube",
+        "Twinpass",
+        "Amazon-SE",
+        "reserved - 4",
+        "AR9",
+        "GR9",
+        "VR9",
+        NULL
+    };
+    static char * fw_ver_type_str[] = {
+        "reserved - 0",
+        "Standard",
+        "Acceleration",
+        "VDSL2 Bonding",
+        NULL
+    };
+    static char * fw_ver_interface_str[] = {
+        "MII0",
+        "MII0 + MII1",
+        "MII0 + ATM",
+        "MII0 + PTM",
+        "MII0/1 + ATM",
+        "MII0/1 + PTM",
+        NULL
+    };
+    static char * fw_ver_mode_str[] = {
+        "reserved - 0",
+        "reserved - 1",
+        "reserved - 2",
+        "Routing",
+        "reserved - 4",
+        "Bridging",
+        "Bridging + IPv4 Routing",
+        "Bridging + IPv4/6 Routing",
+        NULL
+    };
+
+    int len = 0;
+
+    len += snprintf(buf + len, buf_len - len, "PPE firmware info:\n");
+    len += snprintf(buf + len, buf_len - len, "  Version ID: %d.%d.%d.%d.%d.%d\n", (int)FW_VER_ID->family, (int)FW_VER_ID->fwtype, (int)FW_VER_ID->interface, (int)FW_VER_ID->fwmode, (int)FW_VER_ID->major, (int)FW_VER_ID->minor);
+    if ( FW_VER_ID->family > NUM_ENTITY(fw_ver_family_str) )
+        len += snprintf(buf + len, buf_len - len, "  Family    : reserved - %d\n", (int)FW_VER_ID->family);
+    else
+        len += snprintf(buf + len, buf_len - len, "  Family    : %s\n", fw_ver_family_str[FW_VER_ID->family]);
+    if ( FW_VER_ID->fwtype > NUM_ENTITY(fw_ver_type_str) )
+        len += snprintf(buf + len, buf_len - len, "  FW Type   : reserved - %d\n", (int)FW_VER_ID->fwtype);
+    else
+        len += snprintf(buf + len, buf_len - len, "  FW Type   : %s\n", fw_ver_type_str[FW_VER_ID->fwtype]);
+    if ( FW_VER_ID->interface > NUM_ENTITY(fw_ver_interface_str) )
+        len += snprintf(buf + len, buf_len - len, "  Interface : reserved - %d\n", (int)FW_VER_ID->interface);
+    else
+        len += snprintf(buf + len, buf_len - len, "  Interface : %s\n", fw_ver_interface_str[FW_VER_ID->interface]);
+    if ( FW_VER_ID->fwmode > NUM_ENTITY(fw_ver_mode_str) )
+        len += snprintf(buf + len, buf_len - len, "  Mode      : reserved - %d\n", (int)FW_VER_ID->fwmode);
+    else
+        len += snprintf(buf + len, buf_len - len, "  Mode      : %s\n", fw_ver_mode_str[FW_VER_ID->fwmode]);
+    len += snprintf(buf + len, buf_len - len, "  Release   : %d.%d\n", (int)FW_VER_ID->major, (int)FW_VER_ID->minor);
+
+    return len;
+}
+
+static int print_driver_ver(char *buf, int buf_len, char *title, unsigned int family, unsigned int type, unsigned int itf, unsigned int mode, unsigned int major, unsigned int mid, unsigned int minor)
+{
+    static char * dr_ver_family_str[] = {
+        NULL,
+        "Danube",
+        "Twinpass",
+        "Amazon-SE",
+        NULL,
+        "AR9",
+        "GR9",
+        "VR9",
+        NULL
+    };
+    static char * dr_ver_type_str[] = {
+        "Normal Data Path",
+        "Indirect-Fast Path",
+        "HAL",
+        "Hook",
+        "OS Adatpion Layer",
+        "PPA API",
+        NULL
+    };
+    static char * dr_ver_interface_str[] = {
+        "MII0",
+        "MII1",
+        "ATM",
+        "PTM",
+        NULL
+    };
+    static char * dr_ver_accmode_str[] = {
+        "Routing",
+        "Bridging",
+        NULL
+    };
+
+    int len = 0;
+    unsigned int bit;
+    int i, j;
+
+    len += snprintf(buf + len, buf_len - len, "%s:\n", title);
+    len += snprintf(buf + len, buf_len - len, "  Version ID: %d.%d.%d.%d.%d.%d.%d\n", family, type, itf, mode, major, mid, minor);
+    len += snprintf(buf + len, buf_len - len, "  Family    : ");
+    for ( bit = family, i = j = 0; bit != 0 && i < NUM_ENTITY(dr_ver_family_str); bit >>= 1, i++ )
+        if ( (bit & 0x01) && dr_ver_family_str[i] != NULL )
+        {
+            if ( j )
+                len += snprintf(buf + len, buf_len - len, " | %s", dr_ver_family_str[i]);
+            else
+                len += snprintf(buf + len, buf_len - len, dr_ver_family_str[i]);
+            j++;
+        }
+    if ( j )
+        len += snprintf(buf + len, buf_len - len, "\n");
+    else
+        len += snprintf(buf + len, buf_len - len, "N/A\n");
+    len += snprintf(buf + len, buf_len - len, "  DR Type   : ");
+    for ( bit = type, i = j = 0; bit != 0 && i < NUM_ENTITY(dr_ver_type_str); bit >>= 1, i++ )
+        if ( (bit & 0x01) && dr_ver_type_str[i] != NULL )
+        {
+            if ( j )
+                len += snprintf(buf + len, buf_len - len, " | %s", dr_ver_type_str[i]);
+            else
+                len += snprintf(buf + len, buf_len - len, dr_ver_type_str[i]);
+            j++;
+        }
+    if ( j )
+        len += snprintf(buf + len, buf_len - len, "\n");
+    else
+        len += snprintf(buf + len, buf_len - len, "N/A\n");
+    len += snprintf(buf + len, buf_len - len, "  Interface : ");
+    for ( bit = itf, i = j = 0; bit != 0 && i < NUM_ENTITY(dr_ver_interface_str); bit >>= 1, i++ )
+        if ( (bit & 0x01) && dr_ver_interface_str[i] != NULL )
+        {
+            if ( j )
+                len += snprintf(buf + len, buf_len - len, " | %s", dr_ver_interface_str[i]);
+            else
+                len += snprintf(buf + len, buf_len - len, dr_ver_interface_str[i]);
+            j++;
+        }
+    if ( j )
+        len += snprintf(buf + len, buf_len - len, "\n");
+    else
+        len += snprintf(buf + len, buf_len - len, "N/A\n");
+    len += snprintf(buf + len, buf_len - len, "  Mode      : ");
+    for ( bit = mode, i = j = 0; bit != 0 && i < NUM_ENTITY(dr_ver_accmode_str); bit >>= 1, i++ )
+        if ( (bit & 0x01) && dr_ver_accmode_str[i] != NULL )
+        {
+            if ( j )
+                len += snprintf(buf + len, buf_len - len, " | %s", dr_ver_accmode_str[i]);
+            else
+                len += snprintf(buf + len, buf_len - len, dr_ver_accmode_str[i]);
+            j++;
+        }
+    if ( j )
+        len += snprintf(buf + len, buf_len - len, "\n");
+    else
+        len += snprintf(buf + len, buf_len - len, "N/A\n");
+    len += snprintf(buf + len, buf_len - len, "  Release   : %d.%d.%d\n", major, mid, minor);
+
+    return len;
+}
+
+static INLINE void proc_file_create(void)
+{
+    struct proc_dir_entry *res;
+
+    for ( res = proc_root.subdir; res; res = res->next )
+        if ( res->namelen == 3
+            && res->name[0] == 'p'
+            && res->name[1] == 'p'
+            && res->name[2] == 'a' ) //  "ppa"
+        {
+            g_ppa_proc_dir = res;
+            break;
+        }
+    if ( !res )
+    {
+        g_ppa_proc_dir = proc_mkdir("ppa", NULL);
+        g_ppa_proc_dir_flag = 1;
+    }
+
+    for ( res = g_ppa_proc_dir->subdir; res; res = res->next )
+        if ( res->namelen == 3
+            && res->name[0] == 'h'
+            && res->name[1] == 'a'
+            && res->name[2] == 'l' ) //  "hal"
+        {
+            g_ppa_ppe_hal_proc_dir = res;
+            break;
+        }
+    if ( !res )
+    {
+        g_ppa_ppe_hal_proc_dir = proc_mkdir("hal", g_ppa_proc_dir);
+        g_ppa_ppe_hal_proc_dir_flag = 1;
+    }
+
+    g_ppa_ppe_a4_hal_proc_dir = proc_mkdir("a5", g_ppa_ppe_hal_proc_dir);
+
+    res = create_proc_read_entry("ver",
+                                  0,
+                                  g_ppa_ppe_a4_hal_proc_dir,
+                                  proc_read_ver,
+                                  NULL);
+
+    res = create_proc_read_entry("mib",
+                                  0,
+                                  g_ppa_ppe_a4_hal_proc_dir,
+                                  ifx_ppa_drv_proc_read_hal_mib,
+                                  NULL);
+    if ( res )
+        res->write_proc = ifx_ppa_drv_proc_write_hal_mib;
+
+    res = create_proc_read_entry("route",
+                                  0,
+                                  g_ppa_ppe_a4_hal_proc_dir,
+                                  ifx_ppa_drv_proc_read_route,
+                                  NULL);
+    if ( res )
+        res->write_proc = ifx_ppa_drv_proc_write_hal_route;
+
+    res = create_proc_entry("bridge",
+                            0,
+                            g_ppa_ppe_a4_hal_proc_dir);
+    if ( res )
+        res->proc_fops = &g_proc_file_bridge_seq_fops;
+
+    res = create_proc_read_entry("mc",
+                                  0,
+                                  g_ppa_ppe_a4_hal_proc_dir,
+                                  ifx_ppa_drv_proc_read_mc,
+                                  NULL);
+
+    res = create_proc_read_entry("genconf",
+                                  0,
+                                  g_ppa_ppe_a4_hal_proc_dir,
+                                  ifx_ppa_drv_proc_read_genconf,
+                                  NULL);
+    if ( res )
+        res->write_proc = ifx_ppa_drv_proc_write_genconf;
+
+    res = create_proc_read_entry("pppoe",
+                                  0,
+                                  g_ppa_ppe_a4_hal_proc_dir,
+                                  ifx_ppa_drv_proc_read_pppoe,
+                                  NULL);
+    if ( res )
+        res->write_proc = ifx_ppa_drv_proc_write_pppoe;
+
+    res = create_proc_read_entry("mtu",
+                                  0,
+                                  g_ppa_ppe_a4_hal_proc_dir,
+                                  ifx_ppa_drv_proc_read_mtu,
+                                  NULL);
+    if ( res )
+        res->write_proc = ifx_ppa_drv_proc_write_mtu;
+
+    res = create_proc_read_entry("hit",
+                                  0,
+                                  g_ppa_ppe_a4_hal_proc_dir,
+                                  ifx_ppa_drv_proc_read_hit,
+                                  NULL);
+    if ( res )
+        res->write_proc = ifx_ppa_drv_proc_write_hit;
+
+    res = create_proc_read_entry("mac",
+                                  0,
+                                  g_ppa_ppe_a4_hal_proc_dir,
+                                  ifx_ppa_drv_proc_read_mac,
+                                  NULL);
+    if ( res )
+        res->write_proc = ifx_ppa_drv_proc_write_mac;
+
+    res = create_proc_read_entry("out_vlan",
+                                  0,
+                                  g_ppa_ppe_a4_hal_proc_dir,
+                                  ifx_ppa_drv_proc_read_out_vlan,
+                                  NULL);
+    if ( res )
+        res->write_proc = ifx_ppa_drv_proc_write_out_vlan;
+
+    if ( g_ipv6_acc_en )
+    {
+        res = create_proc_entry("ipv6_ip",
+                                0,
+                                g_ppa_ppe_a4_hal_proc_dir);
+        if ( res )
+            res->read_proc  = ifx_ppa_drv_proc_read_ipv6_ip;
+    }
+
+#ifdef CONFIG_IFX_PPA_QOS
+    create_proc_read_entry("qos",
+                           0,
+                           g_ppa_ppe_a4_hal_proc_dir,
+                           proc_read_qos,
+                           NULL);
+#endif
+}
+
+static INLINE void proc_file_delete(void)
+{
+#ifdef CONFIG_IFX_PPA_QOS
+    remove_proc_entry("qos",
+                      g_ppa_ppe_a4_hal_proc_dir);
+#endif
+
+    if ( g_ipv6_acc_en )
+    {
+        remove_proc_entry("ipv6_ip",
+                          g_ppa_ppe_a4_hal_proc_dir);
+    }
+
+    remove_proc_entry("out_vlan",
+                      g_ppa_ppe_a4_hal_proc_dir);
+
+    remove_proc_entry("mac",
+                      g_ppa_ppe_a4_hal_proc_dir);
+
+    remove_proc_entry("hit",
+                      g_ppa_ppe_a4_hal_proc_dir);
+
+    remove_proc_entry("mtu",
+                      g_ppa_ppe_a4_hal_proc_dir);
+
+    remove_proc_entry("pppoe",
+                      g_ppa_ppe_a4_hal_proc_dir);
+
+    remove_proc_entry("genconf",
+                      g_ppa_ppe_a4_hal_proc_dir);
+
+    remove_proc_entry("mc",
+                      g_ppa_ppe_a4_hal_proc_dir);
+
+    remove_proc_entry("bridge",
+                      g_ppa_ppe_a4_hal_proc_dir);
+
+    remove_proc_entry("route",
+                      g_ppa_ppe_a4_hal_proc_dir);
+
+    remove_proc_entry("mib",
+                      g_ppa_ppe_a4_hal_proc_dir);
+
+    remove_proc_entry("ver",
+                      g_ppa_ppe_a4_hal_proc_dir);
+
+    remove_proc_entry("a5",
+                      g_ppa_ppe_hal_proc_dir);
+
+    if ( g_ppa_ppe_hal_proc_dir_flag )
+        remove_proc_entry("hal",
+                          g_ppa_proc_dir);
+
+    if ( g_ppa_proc_dir_flag )
+        remove_proc_entry("ppa", NULL);
+}
+
+static int proc_read_ver(char *page, char **start, off_t off, int count, int *eof, void *data)
+{
+    int len = 0;
+
+    len += print_driver_ver(page + off + len, count - len, "PPE HAL driver info", VER_FAMILY, VER_DRTYPE, VER_INTERFACE, VER_ACCMODE, VER_MAJOR, VER_MID, VER_MINOR);
+    len += print_fw_ver(page + off + len, count - len);
+
+    *eof = 1;
+
+    return len;
+}
+
+#ifdef CONFIG_IFX_PPA_QOS
 static int proc_read_qos(char *page, char **start, off_t off, int count, int *eof, void *data)
 {
     int len = 0;
@@ -319,9 +707,9 @@ static int proc_read_qos(char *page, char **start, off_t off, int count, int *eo
 
     __sync();
 
-    if( set_qos_port_id() != IFX_SUCCESS )
+    if( set_qos_port_id() != IFX_SUCCESS ) 
     {
-
+        
         llen = sprintf(pstr, "\n  Note: PPA QOS is disabled for wan_itf=%x  mixed_itf=%x\n", *CFG_WAN_PORTMAP, *CFG_MIXED_PORTMAP);
         pstr += llen;
         len += llen;
@@ -366,10 +754,10 @@ static int proc_read_qos(char *page, char **start, off_t off, int count, int *eo
         {
             qos_cfg = *WTX_EG_Q_SHAPING_CFG(i);
 #ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
-            get_qos_rate( qos_queue_portid, i, &bit_rate_kbps, NULL,0);
+            ifx_ppa_drv_get_qos_rate( qos_queue_portid, i, &bit_rate_kbps, NULL,0);
 #endif
 #ifdef CONFIG_IFX_PPA_QOS_WFQ
-            get_qos_wfq( qos_queue_portid, i, &weight_level, 0);
+            ifx_ppa_drv_get_qos_wfq( qos_queue_portid, i, &weight_level, 0);
 #endif
 
             llen = sprintf(str, "\n      %2u:  %03u  %05u  %05u   %07u            %08u   %03u        @0x%p   %08u    %03u     %05u\n", i, qos_cfg.t, qos_cfg.r, qos_cfg.s, bit_rate_kbps, qos_cfg.w, weight_level, WTX_EG_Q_SHAPING_CFG(i), qos_cfg.d, qos_cfg.tick_cnt, qos_cfg.b);
@@ -393,7 +781,7 @@ static int proc_read_qos(char *page, char **start, off_t off, int count, int *eo
         {
             qos_cfg = *WTX_EG_Q_PORT_SHAPING_CFG(0);
 #ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
-            get_qos_rate( qos_queue_portid, i, &bit_rate_kbps, NULL,0);
+            ifx_ppa_drv_get_qos_rate( qos_queue_portid, i, &bit_rate_kbps, NULL,0);
 #endif
 
             llen = sprintf(str, "\n    port:  %03u  %05u  %05u   %07u                                  @0x%p   %08u    %03u     %05u\n", qos_cfg.t, qos_cfg.r, qos_cfg.s, bit_rate_kbps, WTX_EG_Q_PORT_SHAPING_CFG(0), qos_cfg.d, qos_cfg.tick_cnt, qos_cfg.b);
@@ -467,6 +855,7 @@ static int proc_read_qos(char *page, char **start, off_t off, int count, int *eo
         pstr += llen;
         len += llen;
     }
+    
 
     *eof = 1;
 
@@ -482,6 +871,7 @@ PROC_READ_MAC_OVERRUN_END:
  *           Global Function
  * ####################################
  */
+
 
 void get_ppe_hal_id(uint32_t *p_family,
                     uint32_t *p_type,
@@ -544,7 +934,7 @@ uint32_t get_firmware_id(uint32_t pp32_index,
 
     if ( p_minor )
         *p_minor = id.minor;
-    return IFX_SUCCESS;
+    return IFX_SUCCESS;		
 }
 
 uint32_t get_number_of_phys_port(void)
@@ -568,7 +958,7 @@ void get_phys_port_info(uint32_t port,
     };
 /*
     uint32_t flags[] = {
-        0,  //GEN_MODE_CFG1->sys_cfg == 2 ? IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_MIX_VALID : IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_LAN_VALID,
+        0,	//GEN_MODE_CFG1->sys_cfg == 2 ? IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_MIX_VALID : IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_LAN_VALID,
         0,  //  real flags for port 1 could be found below
         IFX_PPA_PHYS_PORT_FLAGS_MODE_CPU_VALID,
         IFX_PPA_PHYS_PORT_FLAGS_MODE_EXT_LAN_VALID | IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU0,
@@ -602,53 +992,53 @@ void get_phys_port_info(uint32_t port,
             *p_flags |= IFX_PPA_PHYS_PORT_FLAGS_OUTER_VLAN;
     }
  */
-    if(p_flags)
-    {
-        *p_flags = 0;
-        switch(port)
-        {
-            case 0: /*eth0*/
-            case 1: /*eth1*/
-                if(g_wan_itf & (1 << port)){//ethx wan
-                    if(g_mix_map & (1 << port)){//mix mode
-                        *p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_MIX_VALID;
-                    }else{
-                        *p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_WAN_VALID;
-                    }
-                }else{
-                    *p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_LAN_VALID;
-                }
-                break;
+ 	if(p_flags)
+ 	{
+ 	    *p_flags = 0;
+ 		switch(port)
+ 		{
+ 			case 0: /*eth0*/
+			case 1: /*eth1*/
+				if(g_wan_itf & (1 << port)){//ethx wan
+					if(g_mix_map & (1 << port)){//mix mode
+						*p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_MIX_VALID;
+					}else{
+						*p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_WAN_VALID;
+					}
+				}else{
+					*p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_ETH_LAN_VALID;
+				}
+				break;
 
-            case 2: /*CPU port*/
-                *p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_CPU_VALID;
-                break;
+			case 2: /*CPU port*/
+				*p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_CPU_VALID;
+				break;
+				
+			case 3: /*EXT port*/
+			case 4:
+			case 5:
+				if(g_wan_itf & ( 1 << port)){
+					*p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_EXT_WAN_VALID | IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU0;
+				}else{
+					*p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_EXT_LAN_VALID | IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU0;
+				}
+				if(port == 5){
+					*p_flags |= IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU1;
+				}
+				break;
 
-            case 3: /*EXT port*/
-            case 4:
-            case 5:
-                if(g_wan_itf & ( 1 << port)){
-                    *p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_EXT_WAN_VALID | IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU0;
-                }else{
-                    *p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_EXT_LAN_VALID | IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU0;
-                }
-                if(port == 5){
-                    *p_flags |= IFX_PPA_PHYS_PORT_FLAGS_EXT_CPU1;
-                }
-                break;
+			case 7:
+				if(g_wan_itf & (1 << port)){
+					*p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_ATM_WAN_VALID;
+				}
+				break;
 
-            case 7:
-                if(g_wan_itf & (1 << port)){
-                    *p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_ATM_WAN_VALID;
-                }
-                break;
+			default:
+				*p_flags = 0;
+				break;
+ 		}
 
-            default:
-                *p_flags = 0;
-                break;
-        }
-
-        if ( (GEN_MODE_CFG2->itf_outer_vlan_vld & (1 << port))
+		if ( (GEN_MODE_CFG2->itf_outer_vlan_vld & (1 << port))
             && (*p_flags & IFX_PPA_PHYS_PORT_FLAGS_TYPE_MASK) != IFX_PPA_PHYS_PORT_FLAGS_TYPE_ATM )
             *p_flags |= IFX_PPA_PHYS_PORT_FLAGS_OUTER_VLAN;
     }
@@ -680,7 +1070,89 @@ void get_max_bridging_entries(uint32_t *p_entry)
     if ( p_entry )
         *p_entry = MAX_BRIDGING_ENTRIES;    //  tricky to help bridging over ATM
 }
+static void *proc_read_bridge_seq_start(struct seq_file *seq, loff_t *ppos)
+{
+    struct mac_tbl_item *p_item = NULL;
+    int idx;
+    uint32_t l;
 
+    l = (g_proc_read_bridge_pos = (uint32_t)*ppos) + 1;
+
+    ppa_lock_get(&g_mac_tbl_lock);
+
+    for ( idx = 0; l && idx < NUM_ENTITY(g_mac_tbl_hash); idx++ )
+    {
+        for ( p_item = g_mac_tbl_hash[idx]; p_item; p_item = p_item->next )
+            if ( !--l )
+                break;
+    }
+
+    if ( l == 0 && p_item )
+    {
+        *ppos = ++g_proc_read_bridge_pos;
+        return p_item;
+    }
+    else
+        return NULL;
+}
+static void *proc_read_bridge_seq_next(struct seq_file *seq, void *v, loff_t *ppos)
+{
+    struct mac_tbl_item *p_item = v;
+    int idx;
+
+    ASSERT((uint32_t)v >= KSEG0 && (uint32_t)v < KSEG1, "v (%08x) out of range", (uint32_t)v);
+
+    if ( !p_item )
+        return NULL;
+
+    if ( p_item->next )
+    {
+        *ppos = ++g_proc_read_bridge_pos;
+        return p_item->next;
+    }
+    else
+    {
+        for ( idx = BRIDGING_SESSION_LIST_HASH_VALUE(p_item->mac0) + 1; idx < NUM_ENTITY(g_mac_tbl_hash); idx++ )
+            if ( g_mac_tbl_hash[idx] )
+            {
+                *ppos = ++g_proc_read_bridge_pos;
+                return g_mac_tbl_hash[idx];
+            }
+        return NULL;
+    }
+}
+
+
+static void proc_read_bridge_seq_stop(struct seq_file *seq, void *v)
+{
+    ppa_lock_release(&g_mac_tbl_lock);
+}
+
+
+static int proc_read_bridge_seq_show(struct seq_file *seq, void *v)
+{
+    struct mac_tbl_item *p_item = v;
+
+    ASSERT((uint32_t)v >= KSEG0 && (uint32_t)v < KSEG1, "v (%08x) out of range", (uint32_t)v);
+
+    if ( g_proc_read_bridge_pos == 1 )
+        seq_printf(seq, "Bridging Table\n");
+
+    seq_printf(seq,     "  no. %u\n", g_proc_read_bridge_pos);
+    seq_printf(seq,     "    next      = %08X\n", (uint32_t)p_item->next);
+    seq_printf(seq,     "    ref       = %d\n",   p_item->ref);
+    seq_printf(seq,     "    mac0      = %08X\n", p_item->mac0);
+    seq_printf(seq,     "    mac1      = %08X\n", p_item->mac1);
+    seq_printf(seq,     "    age       = %u\n",   p_item->age);
+    seq_printf(seq,     "    timestamp = %u\n",   p_item->timestamp);
+
+    return 0;
+}
+
+int ifx_ppa_drv_proc_read_bridge_seq_open(struct inode *inode, struct file *file)
+{
+    return seq_open(file, &g_proc_read_bridge_seq_ops);
+}
 
 /*!
   \fn void set_wan_vlan_id(uint32_t vlan_id)
@@ -1176,6 +1648,79 @@ int32_t get_ipv6_ip_entry(uint32_t entry,
     return 0;
 }
 
+int32_t add_ipv6_routing_entry(uint32_t f_is_lan,
+                               uint32_t src_ip[4],
+                               uint32_t src_port,
+                               uint32_t dst_ip[4],
+                               uint32_t dst_port,
+                               uint32_t f_is_tcp,    //  1: TCP, 0: UDP
+                               uint32_t route_type,
+                               uint32_t new_ip,
+                               uint32_t new_port,
+                               uint8_t  new_mac[PPA_ETH_ALEN],
+                               uint32_t new_src_mac_ix,
+                               uint32_t mtu_ix,
+                               uint32_t f_new_dscp_enable,
+                               uint32_t new_dscp,
+                               uint32_t f_vlan_ins_enable,
+                               uint32_t new_vci,
+                               uint32_t f_vlan_rm_enable,
+                               uint32_t pppoe_mode,
+                               uint32_t pppoe_ix,
+                               uint32_t f_out_vlan_ins_enable,
+                               uint32_t out_vlan_ix,
+                               uint32_t f_out_vlan_rm_enable,
+                               uint32_t dslwan_qid,
+                               uint32_t dest_list,
+                               uint32_t *p_entry)
+{
+    uint32_t src_ip_entry, dst_ip_entry, entry;
+
+    if ( add_ipv6_ip_entry(src_ip, &src_ip_entry) != 0 )
+        goto ADD_SRC_IP_FAIL;
+
+    if ( add_ipv6_ip_entry(dst_ip, &dst_ip_entry) != 0 )
+        goto ADD_DST_IP_FAIL;
+
+    if ( add_routing_entry(f_is_lan,
+                           src_ip_entry | *PSEUDO_IPv4_BASE_ADDR,
+                           src_port,
+                           dst_ip_entry | *PSEUDO_IPv4_BASE_ADDR,
+                           dst_port,
+                           f_is_tcp,
+                           route_type,
+                           new_ip,
+                           new_port,
+                           new_mac,
+                           new_src_mac_ix,
+                           mtu_ix,
+                           f_new_dscp_enable,
+                           new_dscp,
+                           f_vlan_ins_enable,
+                           new_vci,
+                           f_vlan_rm_enable,
+                           pppoe_mode,
+                           pppoe_ix,
+                           f_out_vlan_ins_enable,
+                           out_vlan_ix,
+                           f_out_vlan_rm_enable,
+                           dslwan_qid,
+                           dest_list,
+                           &entry) != 0 )
+        goto ADD_ROUTING_ENTRY_FAIL;
+
+    ASSERT(p_entry != NULL, "p_entry == NULL");
+    *p_entry = entry;
+
+    return 0;
+
+ADD_ROUTING_ENTRY_FAIL:
+    del_ipv6_ip_entry(dst_ip_entry);
+ADD_DST_IP_FAIL:
+    del_ipv6_ip_entry(src_ip_entry);
+ADD_SRC_IP_FAIL:
+    return -1;
+}
 
 /*!
   \fn int32_t add_routing_entry(uint32_t f_is_lan,
@@ -1228,7 +1773,6 @@ int32_t get_ipv6_ip_entry(uint32_t entry,
   \param f_out_vlan_rm_enable   remove outer VLAN tag, this tag is used for PVCs differentiation of WAN side traffic
   \param dslwan_qid             destination WAN QID (PVC) or LAN QID (Switch Queue)
   \param dest_list              destination ports, bit 0: eth0, bit 1: eth1, bit 7: ATM
-  \param activate_at_once       1: activate routing entry,
   \param p_entry                a data pointer to get entry number
   \return 0: OK, otherwise: fail
  */
@@ -1256,10 +1800,7 @@ int32_t add_routing_entry(uint32_t f_is_lan,
                           uint32_t f_out_vlan_rm_enable,
                           uint32_t dslwan_qid,
                           uint32_t dest_list,
-                          uint32_t tunnel_idx,
-                          uint32_t activate_at_once,
                           uint32_t *p_entry)
-
 {
     uint32_t sys_flag;
     PPA_LOCK *p_lock;
@@ -1450,15 +1991,7 @@ ADD_ROUTING_ENTRY_GOON:
     action.out_vlan_rm        = f_out_vlan_rm_enable ? 1 : 0;
     if ( f_is_lan )
         action.mpoa_type      = WRX_QUEUE_CONFIG((dslwan_qid >> 8) & 0xFF)->mpoa_type;
-    if(tunnel_idx & 0x01){
-        if(f_is_lan){
-             action.encap_tunnel = 1;
-             action.tnnl_hdr_idx = (tunnel_idx >> 1) & 0x03;
-        }else{
-             action.encap_tunnel = 1; //do decap actually, so don't need tunnel idx
-        }
-    }
-    action.dest_qid           = dslwan_qid & 0xFF;
+    action.dest_qid			  = dslwan_qid & 0xFF;
 
     compare.src_ip            = src_ip;
     compare.dest_ip           = dst_ip;
@@ -1507,8 +2040,7 @@ ADD_ROUTING_ENTRY_GOON:
     sys_flag = ppa_disable_int();
     *phit &= hitbit;
     paction->dest_list = dest_list;
-    if ( activate_at_once )
-        paction->entry_vld = 1;         //  enable this entry finally
+    paction->entry_vld = 1;         //  enable this entry finally
     ppa_enable_int(sys_flag);
 
     ppa_lock_release(p_lock);
@@ -1521,123 +2053,6 @@ ADD_ROUTING_ENTRY_GOON:
 
     return IFX_SUCCESS;
 }
-
-int32_t add_ipv6_routing_entry(uint32_t f_is_lan,
-                               uint32_t src_ip[4],
-                               uint32_t src_port,
-                               uint32_t dst_ip[4],
-                               uint32_t dst_port,
-                               uint32_t f_is_tcp,    //  1: TCP, 0: UDP
-                               uint32_t route_type,
-                               uint32_t new_ip,
-                               uint32_t new_port,
-                               uint8_t  new_mac[PPA_ETH_ALEN],
-                               uint32_t new_src_mac_ix,
-                               uint32_t mtu_ix,
-                               uint32_t f_new_dscp_enable,
-                               uint32_t new_dscp,
-                               uint32_t f_vlan_ins_enable,
-                               uint32_t new_vci,
-                               uint32_t f_vlan_rm_enable,
-                               uint32_t pppoe_mode,
-                               uint32_t pppoe_ix,
-                               uint32_t f_out_vlan_ins_enable,
-                               uint32_t out_vlan_ix,
-                               uint32_t f_out_vlan_rm_enable,
-                               uint32_t dslwan_qid,
-                               uint32_t dest_list,
-                               uint32_t tunnel_idx,
-                               uint32_t activate_at_once,
-                               uint32_t *p_entry)
-{
-    uint32_t src_ip_entry, dst_ip_entry, entry;
-    int32_t ret = IFX_FAILURE;
-
-    if ( add_ipv6_ip_entry(src_ip, &src_ip_entry) != 0 )
-        goto ADD_SRC_IP_FAIL;
-
-    if ( add_ipv6_ip_entry(dst_ip, &dst_ip_entry) != 0 )
-        goto ADD_DST_IP_FAIL;
-
-    if ( (ret = add_routing_entry(f_is_lan,
-                           src_ip_entry | *PSEUDO_IPv4_BASE_ADDR,
-                           src_port,
-                           dst_ip_entry | *PSEUDO_IPv4_BASE_ADDR,
-                           dst_port,
-                           f_is_tcp,
-                           route_type,
-                           new_ip,
-                           new_port,
-                           new_mac,
-                           new_src_mac_ix,
-                           mtu_ix,
-                           f_new_dscp_enable,
-                           new_dscp,
-                           f_vlan_ins_enable,
-                           new_vci,
-                           f_vlan_rm_enable,
-                           pppoe_mode,
-                           pppoe_ix,
-                           f_out_vlan_ins_enable,
-                           out_vlan_ix,
-                           f_out_vlan_rm_enable,
-                           dslwan_qid,
-                           dest_list,
-                           tunnel_idx,
-                           activate_at_once,
-                           &entry)) != IFX_SUCCESS)
-        goto ADD_ROUTING_ENTRY_FAIL;
-
-    ASSERT(p_entry != NULL, "p_entry == NULL");
-    *p_entry = entry;
-
-    return ret;
-
-ADD_ROUTING_ENTRY_FAIL:
-    del_ipv6_ip_entry(dst_ip_entry);
-ADD_DST_IP_FAIL:
-    del_ipv6_ip_entry(src_ip_entry);
-ADD_SRC_IP_FAIL:
-    return ret;
-}
-
-
-int32_t activate_routing_entry(uint32_t entry){
-    PPA_LOCK *p_lock;
-    volatile struct rout_forward_action_tbl *paction;
-    if ( (entry & 0x80000000) )
-    {
-        p_lock = &g_lan_routing_lock;
-        entry &= 0x7FFFFFFF;
-        if ( entry >= MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK )
-        {
-            paction  = ROUT_LAN_COLL_ACT_TBL(entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK);
-        }
-        else
-        {
-            paction  = ROUT_LAN_HASH_ACT_TBL(entry);
-        }
-    }
-    else
-    {
-        p_lock = &g_wan_routing_lock;
-        if ( entry >= MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK )
-        {
-            paction  = ROUT_WAN_COLL_ACT_TBL(entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK);
-        }
-        else
-        {
-            paction  = ROUT_WAN_HASH_ACT_TBL(entry);
-        }
-    }
-
-    ppa_lock_get(p_lock);
-    paction->entry_vld = 1;
-    ppa_lock_release(p_lock);
-
-    return IFX_SUCCESS;
-}
-
 
 /*!
   \fn void del_routing_entry(uint32_t entry)
@@ -2232,9 +2647,10 @@ int32_t add_bridging_entry(uint32_t port,
     int idx;
     uint32_t ret = 0;
     const uint32_t fid = 1;
-    const uint32_t portid = 6; //cpu port
-    const uint32_t st_entry = 1; //static entry
-    const uint32_t agetime = 3;
+	const uint32_t portid = 6; //cpu port
+	const uint32_t st_entry = 1; //static entry
+	const uint32_t agetime = 3; 
+    //uint32_t sys_flag;
 
     *p_entry = ~0;
     if(port <= get_number_of_phys_port()){//switch will deal with it
@@ -2270,6 +2686,15 @@ int32_t add_bridging_entry(uint32_t port,
             return IFX_SUCCESS;
         }
 
+#if 0
+    //sys_flag = ppa_disable_int();
+    while ( (*AMAZON_S_SW_ADR_TB_ST2 & (1 << 31)) );
+    *AMAZON_S_SW_ADR_TB_CTL0 = p_item->mac0;
+    *AMAZON_S_SW_ADR_TB_CTL1 = p_item->mac1 | ((dest_list & 0xFF) << 20);
+    *AMAZON_S_SW_ADR_TB_CTL2 = (0 << 20) | (7 << 16);       //  create new entry
+    while ( ((reg_value = *AMAZON_S_SW_ADR_TB_ST2) & (1 << 31)) );
+    //ppa_enable_int(sys_flag);
+#endif
     ret = mac_entry_setting(p_item->mac, fid, portid, agetime, st_entry, MAC_TABLE_ENTRY_ADD);
 
     if ( ret != IFX_SUCCESS)
@@ -2295,6 +2720,8 @@ void del_bridging_entry(uint32_t entry)
     struct mac_tbl_item *p_search_item, *p_prev;
     const uint32_t fid = 1;
     int idx;
+//    uint32_t reg_value;
+    //uint32_t sys_flag;
 
     if ( entry < KSEG0 || entry >= KSEG1 )
         return;
@@ -2316,6 +2743,15 @@ void del_bridging_entry(uint32_t entry)
                     p_prev->next = p_item->next;
                 ppa_lock_release(&g_mac_tbl_lock);
 
+#if 0
+                //sys_flag = ppa_disable_int();
+                while ( (*AMAZON_S_SW_ADR_TB_ST2 & (1 << 31)) );
+                *AMAZON_S_SW_ADR_TB_CTL0 = p_item->mac0;
+                *AMAZON_S_SW_ADR_TB_CTL1 = p_item->mac1;
+                *AMAZON_S_SW_ADR_TB_CTL2 = (1 << 20) | (0x0F << 16);    //  remove entry
+                while ( ((reg_value = *AMAZON_S_SW_ADR_TB_ST2) & (1 << 31)) );
+                //ppa_enable_int(sys_flag);
+#endif
                 mac_entry_setting(p_item->mac, fid, 0, 0, 0, MAC_TABLE_ENTRY_REMOVE);
                 ppa_mem_cache_free(p_item, g_mac_tbl_item_cache);
                 return;
@@ -2325,164 +2761,6 @@ void del_bridging_entry(uint32_t entry)
         p_prev = p_search_item;
     }
     ppa_lock_release(&g_mac_tbl_lock);
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-/*!
-  \fn add_avm_6rd_tunnel_entry(struct net_device *dev,
-                                        uint32_t *tunnel_idx)
-  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
-  \brief add tunnel ID
-  \param dev     tunnel device
-  \param tunnel_idx          a data pointer to get tunnel id
-  \return 0: OK, otherwise: fail
- */
-
-uint32_t add_6rd_tunnel_entry(uint32_t *tunnel_idx, __be32 saddr, __be32 daddr ) {
-    uint32_t entry;
-    uint32_t empty_entry = MAX_6RD_TUNNEL_ENTRIES;
-    volatile struct iphdr *iph;
-    uint32_t ret;
-
-    ppa_lock_get(&g_6rd_tunnel_lock);
-
-    for(entry = 0; entry < MAX_6RD_TUNNEL_ENTRIES; entry ++){
-        if(!g_6rd_tunnel_counter[entry] && empty_entry >= MAX_6RD_TUNNEL_ENTRIES){
-            empty_entry = entry;
-        }else{
-            iph = (struct iphdr *)TUNNEL_6RD_TBL(entry);
-            if(iph->saddr == saddr && iph->daddr == daddr){
-                goto ADD_TUNNEL_ENTRY_GOON;
-            }
-        }
-    }
-
-    entry = empty_entry;
-    if(entry >= MAX_6RD_TUNNEL_ENTRIES){
-        ret = IFX_EAGAIN;
-        goto ADD_TUNNEL_ENTRY_FAILURE;
-    }else{
-        ppa_memset((void *)TUNNEL_6RD_TBL(entry), 0, sizeof(struct iphdr));
-        add_tunnel_6rd_header( (struct iphdr *)TUNNEL_6RD_TBL(entry), saddr, daddr);
-    }
-
-ADD_TUNNEL_ENTRY_GOON:
-    g_6rd_tunnel_counter[entry] ++;
-    ASSERT(tunnel_idx != NULL, "tunnel_idx == NULL");
-    *tunnel_idx = entry;
-    ppa_lock_release(&g_6rd_tunnel_lock);
-
-    return IFX_SUCCESS;
-
-ADD_TUNNEL_ENTRY_FAILURE:
-    ppa_lock_release(&g_6rd_tunnel_lock);
-    return ret;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#if 0
-/*!
-  \fn add_6rd_tunnel_entry(struct net_device *dev,
-                                        uint32_t *tunnel_idx)
-  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
-  \brief add tunnel ID
-  \param dev     tunnel device
-  \param tunnel_idx          a data pointer to get tunnel id
-  \return 0: OK, otherwise: fail
- */
-
-uint32_t add_6rd_tunnel_entry(struct net_device *dev, uint32_t *tunnel_idx)
-{
-    uint32_t entry;
-    uint32_t empty_entry = MAX_6RD_TUNNEL_ENTRIES;
-    volatile struct iphdr *iph;
-    uint32_t ret;
-    struct ip_tunnel *t;
-
-    ASSERT(dev->type == ARPHRD_SIT, "device is not a sit device");
-    t = (struct ip_tunnel *)netdev_priv(dev);
-
-    ppa_lock_get(&g_6rd_tunnel_lock);
-
-    for(entry = 0; entry < MAX_6RD_TUNNEL_ENTRIES; entry ++){
-        if(!g_6rd_tunnel_counter[entry] && empty_entry >= MAX_6RD_TUNNEL_ENTRIES){
-            empty_entry = entry;
-        }else{
-            iph = (struct iphdr *)TUNNEL_6RD_TBL(entry);
-            if(iph->saddr == t->parms.iph.saddr && iph->daddr == t->parms.iph.daddr){
-                goto ADD_TUNNEL_ENTRY_GOON;
-            }
-        }
-    }
-
-    entry = empty_entry;
-    if(entry >= MAX_6RD_TUNNEL_ENTRIES){
-        ret = IFX_EAGAIN;
-        goto ADD_TUNNEL_ENTRY_FAILURE;
-    }else{
-        ppa_memset((void *)TUNNEL_6RD_TBL(entry), 0, sizeof(struct iphdr));
-        add_tunnel_6rd_header( (struct iphdr *)TUNNEL_6RD_TBL(entry), t->parms.iph.saddr, t->parms.iph.daddr);
-    }
-
-ADD_TUNNEL_ENTRY_GOON:
-    g_6rd_tunnel_counter[entry] ++;
-    ASSERT(tunnel_idx != NULL, "tunnel_idx == NULL");
-    *tunnel_idx = entry;
-    ppa_lock_release(&g_6rd_tunnel_lock);
-
-    return IFX_SUCCESS;
-
-ADD_TUNNEL_ENTRY_FAILURE:
-    ppa_lock_release(&g_6rd_tunnel_lock);
-    return ret;
-}
-#endif
-
-/*!
-  \fn void del_6rd_tunnel_entry(uint32_t tunnel_type, uint32_t entry)
-  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
-  \brief delete tunnel ID
-  \param entry  entry number got from function call "add_tunnel_entry"
-  \return no return value
- */
-void del_6rd_tunnel_entry(uint32_t entry)
-{
-    if ( entry >= MAX_6RD_TUNNEL_ENTRIES )
-        return;
-
-    ppa_lock_get(&g_6rd_tunnel_lock);
-
-    if ( g_6rd_tunnel_counter[entry] && !--g_6rd_tunnel_counter[entry] ){
-        ppa_memset((void *)TUNNEL_6RD_TBL(entry), 0, sizeof(struct iphdr));
-    }
-
-    ppa_lock_release(&g_6rd_tunnel_lock);
-    return;
-
-}
-
-
-/*!
-  \fn add_tunnel_6rd_header(volatile struct iphdr *iph, __be32 saddr, __be32 daddr )
-  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
-  \brief add tunnel 6RD(IPv4) header
-  \param iph                     a data pointer to fill the iph header including calculate the CRC
-  \return void
- */
-
-static void add_tunnel_6rd_header(volatile struct iphdr *iph, __be32 saddr, __be32 daddr ) {
-    iph->version		= 4;
-    iph->protocol		= IPPROTO_IPV6;
-    iph->ihl		= 5;
-    iph->ttl		= 64;
-    iph->saddr      = saddr;
-    iph->daddr      = daddr;
-    iph->check = ip_fast_csum((unsigned char *)iph, iph->ihl);
-    ASSERT(iph->saddr != 0 || iph->daddr != 0, "iphdr src/dst address is zero");
-
-    return;
 }
 
 /*!
@@ -2687,14 +2965,14 @@ uint32_t get_routing_entry_bytes(uint32_t entry)
 {
     PPA_LOCK *p_lock;
     volatile struct rout_forward_action_tbl *paction;
-    // uint16_t *p_occupation;
-    uint32_t byte_cnt = 0;
+    uint16_t *p_occupation;
+	uint32_t byte_cnt = 0;
 
     if ( (entry & 0x80000000) )
     {
         p_lock = &g_lan_routing_lock;
         entry &= 0x7FFFFFFF;
-        // p_occupation = g_lan_routing_entry_occupation;
+        p_occupation = g_lan_routing_entry_occupation;
         if ( entry >= MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK )
         {
             paction  = ROUT_LAN_COLL_ACT_TBL(entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK);
@@ -2707,7 +2985,7 @@ uint32_t get_routing_entry_bytes(uint32_t entry)
     else
     {
         p_lock = &g_wan_routing_lock;
-        // p_occupation = g_wan_routing_entry_occupation;
+        p_occupation = g_wan_routing_entry_occupation;
         if ( entry >= MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK )
         {
             paction  = ROUT_WAN_COLL_ACT_TBL(entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK);
@@ -2941,7 +3219,7 @@ uint8_t ifx_ppe_drv_multifield_control(uint8_t enable, uint32_t flag)
                IFX_SUCCESS on sucess \n
                IFX_FAILURE on error
 */
-uint8_t ifx_ppe_drv_get_multifield_status(uint32_t *enable, uint32_t flag)
+uint8_t ifx_ppe_drv_get_multifield_status(uint8_t *enable, uint32_t flag)
 {
     ASSERT(enable != NULL, "enable == NULL");
 
@@ -3299,7 +3577,7 @@ uint32_t test_and_clear_hit_stat_batch(uint32_t entry)
     {
         uint32_t ret;
         volatile u32 *phit;
-        // u32 hitbit;
+        u32 hitbit;
 
         if ( (entry & 0x80000000) )
         {
@@ -3308,12 +3586,12 @@ uint32_t test_and_clear_hit_stat_batch(uint32_t entry)
             if ( entry >= MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK )
             {
                 phit = ROUT_LAN_COLL_HIT_STAT_TBL((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) >> 5);
-                // hitbit = 1 << (BITSIZEOF_UINT32 - 1 - ((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) & 0x1F));
+                hitbit = 1 << (BITSIZEOF_UINT32 - 1 - ((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) & 0x1F));
             }
             else
             {
                 phit = ROUT_LAN_HASH_HIT_STAT_TBL(entry >> 5);
-                // hitbit = 1 << (BITSIZEOF_UINT32 - 1 - (entry & 0x1F));
+                hitbit = 1 << (BITSIZEOF_UINT32 - 1 - (entry & 0x1F));
             }
         }
         else
@@ -3322,12 +3600,12 @@ uint32_t test_and_clear_hit_stat_batch(uint32_t entry)
             if ( entry >= MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK )
             {
                 phit = ROUT_WAN_COLL_HIT_STAT_TBL((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) >> 5);
-                // hitbit = 1 << (BITSIZEOF_UINT32 - 1 - ((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) & 0x1F));
+                hitbit = 1 << (BITSIZEOF_UINT32 - 1 - ((entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK) & 0x1F));
             }
             else
             {
                 phit = ROUT_WAN_HASH_HIT_STAT_TBL(entry >> 5);
-                // hitbit = 1 << (BITSIZEOF_UINT32 - 1 - (entry & 0x1F));
+                hitbit = 1 << (BITSIZEOF_UINT32 - 1 - (entry & 0x1F));
             }
         }
 
@@ -3462,137 +3740,15 @@ static int32_t get_basic_time_tick(void)
     \param[in] flag reserved for future
     \return returns the queue number supported on this port.
 */
-int32_t get_qos_qnum( uint32_t portid, uint32_t flag)
+int32_t ifx_ppa_drv_get_qos_qnum( uint32_t portid, uint32_t flag)
 {
     if( set_qos_port_id() != IFX_SUCCESS ) return 0;
-
+    
     if ( qos_queue_portid != portid )
         return 0;
 
     return TX_QOS_CFG->eth1_eg_qnum;
 }
-
-int32_t get_qos_status( PPA_QOS_STATUS *stat)
-{
-    struct wtx_eg_q_shaping_cfg qos_cfg;
-    struct eth_wan_mib_table qos_queue_mib;
-    volatile struct tx_qos_cfg tx_qos_cfg = *TX_QOS_CFG;
-    volatile struct wtx_qos_q_desc_cfg qos_q_desc_cfg[PPE_MAX_ETH1_QOS_QUEUE];
-
-    if( !stat ) return IFX_FAILURE;
-
-    stat->qos_queue_portid = qos_queue_portid;
-
-    if( set_qos_port_id() != IFX_SUCCESS )
-    {
-        return IFX_SUCCESS;
-    }
-
-    stat->wan_port_map = *CFG_WAN_PORTMAP;
-    stat->wan_mix_map = *CFG_MIXED_PORTMAP;
-    stat->eth1_qss = tx_qos_cfg.eth1_qss;
-    stat->wfq_en = tx_qos_cfg.wfq_en;
-    stat->shape_en = tx_qos_cfg.shape_en;
-    stat->time_tick= tx_qos_cfg.time_tick;
-    stat->overhd_bytes = tx_qos_cfg.overhd_bytes;
-    stat->eth1_eg_qnum = tx_qos_cfg.eth1_eg_qnum;
-    stat->tx_qos_cfg_addr = (uint32_t )TX_QOS_CFG;
-
-    stat->pp32_clk = cgu_get_pp32_clock();
-    stat->basic_time_tick = get_basic_time_tick();
-
-
-
-#ifdef CONFIG_IFX_PPA_QOS_WFQ
-    stat->wfq_multiple = wfq_multiple;
-    stat->wfq_strict_pri_weight_addr = (uint32_t )&wfq_multiple;
-#endif
-
-    if ( tx_qos_cfg.eth1_eg_qnum )
-    {
-        uint32_t bit_rate_kbps=0;
-        uint32_t weight_level=0;
-        int i;
-
-        for ( i = 0; i < PPE_MAX_ETH1_QOS_QUEUE && i<=stat->max_buffer_size; i++ )
-        {
-            qos_cfg = *WTX_EG_Q_SHAPING_CFG(i);
-#ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
-            get_qos_rate( qos_queue_portid, i, &bit_rate_kbps, NULL,0);
-            stat->queue_internal[i].bit_rate_kbps = bit_rate_kbps;
-#endif
-#ifdef CONFIG_IFX_PPA_QOS_WFQ
-            get_qos_wfq( qos_queue_portid, i, &weight_level, 0);
-            stat->queue_internal[i].weight_level = weight_level;
-#endif
-
-            stat->queue_internal[i].t = qos_cfg.t;
-            stat->queue_internal[i].r = qos_cfg.r;
-            stat->queue_internal[i].s = qos_cfg.s;
-
-            stat->queue_internal[i].w = qos_cfg.w;
-            stat->queue_internal[i].d = qos_cfg.d;
-            stat->queue_internal[i].tick_cnt = qos_cfg.tick_cnt;
-            stat->queue_internal[i].b = qos_cfg.b;
-
-            stat->queue_internal[i].reg_addr = (uint32_t )WTX_EG_Q_SHAPING_CFG(i);
-        }
-
-        //QOS Note: For ethernat wan mode only. For E5 ptm mode, it is not necessary since there is no port based rate shaping
-        {
-            qos_cfg = *WTX_EG_Q_PORT_SHAPING_CFG(0);
-
-#ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
-            get_qos_rate( qos_queue_portid, i, &bit_rate_kbps, NULL,0);
-            stat->qos_port_rate_internal.bit_rate_kbps = bit_rate_kbps;
-#endif
-
-            stat->qos_port_rate_internal.t = qos_cfg.t;
-            stat->qos_port_rate_internal.r = qos_cfg.r;
-            stat->qos_port_rate_internal.s = qos_cfg.s;
-
-            stat->qos_port_rate_internal.w = qos_cfg.w;
-            stat->qos_port_rate_internal.d = qos_cfg.d;
-            stat->qos_port_rate_internal.tick_cnt = qos_cfg.tick_cnt;
-            stat->qos_port_rate_internal.b = qos_cfg.b;
-
-            stat->qos_port_rate_internal.reg_addr = (uint32_t)WTX_EG_Q_PORT_SHAPING_CFG(0);
-        }
-
-        for ( i = 0; i < PPE_MAX_ETH1_QOS_QUEUE && i<=stat->max_buffer_size; i++ )
-        {
-            qos_queue_mib = *ETH_WAN_TX_MIB_TABLE(i);
-            stat->mib[i].mib.total_rx_pkt= qos_queue_mib.wrx_total_pdu;
-            stat->mib[i].mib.total_rx_bytes  = qos_queue_mib.wrx_total_bytes;
-            stat->mib[i].mib.total_tx_pkt  = qos_queue_mib.wtx_total_pdu;
-            stat->mib[i].mib.total_tx_bytes  = qos_queue_mib.wtx_total_bytes;
-            stat->mib[i].mib.cpu_path_small_pkt_drop_cnt  = qos_queue_mib.wtx_cpu_drop_small_pdu;
-            stat->mib[i].mib.cpu_path_total_pkt_drop_cnt  = qos_queue_mib.wtx_cpu_drop_pdu;
-            stat->mib[i].mib.fast_path_small_pkt_drop_cnt  = qos_queue_mib.wtx_fast_drop_small_pdu;
-            stat->mib[i].mib.fast_path_total_pkt_drop_cnt  = qos_queue_mib.wtx_fast_drop_pdu;
-
-            stat->mib[i].reg_addr = (uint32_t)ETH_WAN_TX_MIB_TABLE(i);
-        }
-
-
-        //QOS queue descriptor
-        for(i=0;  i < PPE_MAX_ETH1_QOS_QUEUE && i<=stat->max_buffer_size; i++)
-        {
-            qos_q_desc_cfg[i] = *WTX_QOS_Q_DESC_CFG(i);
-
-            stat->desc_cfg_interanl[i].threshold = qos_q_desc_cfg[i].threshold;
-            stat->desc_cfg_interanl[i].length = qos_q_desc_cfg[i].length;
-            stat->desc_cfg_interanl[i].addr = qos_q_desc_cfg[i].addr;
-            stat->desc_cfg_interanl[i].rd_ptr = qos_q_desc_cfg[i].rd_ptr;
-            stat->desc_cfg_interanl[i].wr_ptr = qos_q_desc_cfg[i].wr_ptr;
-
-            stat->desc_cfg_interanl[i].reg_addr = (uint32_t)WTX_QOS_Q_DESC_CFG(i);
-        }
-    }
-
-    return IFX_SUCCESS;
-}
-
 
 /*!
     \brief This is to get the mib couter for specified port and queue
@@ -3602,7 +3758,7 @@ int32_t get_qos_status( PPA_QOS_STATUS *stat)
     \param[in] flag reserved for future
     \return returns the queue number supported on this port.
 */
-int32_t get_qos_mib(uint32_t portid, uint32_t queueid, PPA_QOS_MIB *mib, uint32_t flag)
+int32_t ifx_ppa_drv_get_qos_mib(uint32_t portid, uint32_t queueid, PPA_QOS_MIB *mib, uint32_t flag)
 {
     if( set_qos_port_id() != IFX_SUCCESS ) return IFX_FAILURE; //QOS Note: Different condition with different mode/platfrom
 
@@ -3663,7 +3819,7 @@ int32_t get_qos_mib(uint32_t portid, uint32_t queueid, PPA_QOS_MIB *mib, uint32_
                - IFX_SUCCESS on success \n
                - IFX_FAILURE on error \n
 */
-int32_t set_ctrl_qos_rate( uint32_t portid, uint32_t enable, uint32_t flag)
+int32_t ifx_ppa_drv_set_ctrl_qos_rate( uint32_t portid, uint32_t enable, uint32_t flag)
 {
     struct tx_qos_cfg tx_qos_cfg = {0};
 
@@ -3705,7 +3861,7 @@ int32_t set_ctrl_qos_rate( uint32_t portid, uint32_t enable, uint32_t flag)
                - IFX_SUCCESS on success \n
                - IFX_FAILURE on error \n
 */
-int32_t get_ctrl_qos_rate( uint32_t portid, uint32_t *enable, uint32_t flag)
+int32_t ifx_ppa_drv_get_ctrl_qos_rate( uint32_t portid, uint32_t *enable, uint32_t flag)
 {
     if( set_qos_port_id() != IFX_SUCCESS )  return IFX_FAILURE; //QOS Note: Different condition with different mode/platfrom
 
@@ -3735,7 +3891,7 @@ int32_t get_ctrl_qos_rate( uint32_t portid, uint32_t *enable, uint32_t flag)
                - IFX_SUCCESS on success \n
                - IFX_FAILURE on error \n
 */
-int32_t set_qos_rate( uint32_t portid, uint32_t queueid, uint32_t rate, uint32_t burst, uint32_t flag)
+int32_t ifx_ppa_drv_set_qos_rate( uint32_t portid, uint32_t queueid, uint32_t rate, uint32_t burst, uint32_t flag)
 {
     int i;
     struct wtx_eg_q_shaping_cfg qos_cfg = {0};
@@ -3802,7 +3958,7 @@ int32_t set_qos_rate( uint32_t portid, uint32_t queueid, uint32_t rate, uint32_t
                - IFX_SUCCESS on success \n
                - IFX_FAILURE on error \n
 */
-int32_t get_qos_rate( uint32_t portid, uint32_t queueid, uint32_t *rate, uint32_t *burst, uint32_t flag)
+int32_t ifx_ppa_drv_get_qos_rate( uint32_t portid, uint32_t queueid, uint32_t *rate, uint32_t *burst, uint32_t flag)
 {
     struct wtx_eg_q_shaping_cfg qos_cfg = {0};
 
@@ -3841,23 +3997,23 @@ int32_t get_qos_rate( uint32_t portid, uint32_t queueid, uint32_t *rate, uint32_
                - IFX_SUCCESS on success \n
                - IFX_FAILURE on error \n
 */
-int32_t reset_qos_rate( uint32_t portid, uint32_t queueid, uint32_t flag )
+int32_t ifx_ppa_drv_reset_qos_rate( uint32_t portid, uint32_t queueid, uint32_t flag )
 {
     if( set_qos_port_id() != IFX_SUCCESS ) return IFX_FAILURE;
     if ( qos_queue_portid != portid )
         return IFX_FAILURE;
-    set_qos_rate(portid, queueid, 1000000, default_qos_rateshaping_burst, flag);
+    ifx_ppa_drv_set_qos_rate(portid, queueid, 1000000, default_qos_rateshaping_burst, flag);
     return IFX_SUCCESS;
 }
 
-int32_t init_qos_rate(void)
+int32_t ifx_ppa_drv_init_qos_rate(void)
 {
     int i;
 
     if( set_qos_port_id() != IFX_SUCCESS ) return IFX_FAILURE; //QOS Note: Different condition with different mode/platfrom
 
-    for ( i = 0; i <= get_qos_qnum(qos_queue_portid, 0); i++ )  //here we purposely use <= to set port based rate sahping also
-        reset_qos_rate(qos_queue_portid, i, 0);
+    for ( i = 0; i <= ifx_ppa_drv_get_qos_qnum(qos_queue_portid, 0); i++ )  //here we purposely use <= to set port based rate sahping also
+        ifx_ppa_drv_reset_qos_rate(qos_queue_portid, i, 0);
 
     return IFX_SUCCESS;
 }
@@ -3875,7 +4031,7 @@ int32_t init_qos_rate(void)
                - IFX_SUCCESS on success \n
                - IFX_FAILURE on error \n
 */
-int32_t set_ctrl_qos_wfq( uint32_t portid, uint32_t enable, uint32_t flag)
+int32_t ifx_ppa_drv_set_ctrl_qos_wfq( uint32_t portid, uint32_t enable, uint32_t flag)
 {
 
     struct tx_qos_cfg tx_qos_cfg = {0};
@@ -3921,7 +4077,7 @@ int32_t set_ctrl_qos_wfq( uint32_t portid, uint32_t enable, uint32_t flag)
                - IFX_SUCCESS on success \n
                - IFX_FAILURE on error \n
 */
-int32_t get_ctrl_qos_wfq( uint32_t portid, uint32_t *enable, uint32_t flag)
+int32_t ifx_ppa_drv_get_ctrl_qos_wfq( uint32_t portid, uint32_t *enable, uint32_t flag)
 {
     if( set_qos_port_id() != IFX_SUCCESS ) return IFX_FAILURE; //QOS Note: Different condition with different mode/platfrom
 
@@ -3948,7 +4104,7 @@ int32_t get_ctrl_qos_wfq( uint32_t portid, uint32_t *enable, uint32_t flag)
                - IFX_SUCCESS on success \n
                - IFX_FAILURE on error \n
 */
-int32_t set_qos_wfq( uint32_t portid, uint32_t queueid, uint32_t weight_level, uint32_t flag)
+int32_t ifx_ppa_drv_set_qos_wfq( uint32_t portid, uint32_t queueid, uint32_t weight_level, uint32_t flag)
 {
     struct wtx_eg_q_shaping_cfg qos_cfg = {0};
 
@@ -3987,7 +4143,7 @@ int32_t set_qos_wfq( uint32_t portid, uint32_t queueid, uint32_t weight_level, u
                - IFX_SUCCESS on success \n
                - IFX_FAILURE on error \n
 */
-int32_t get_qos_wfq( uint32_t portid, uint32_t queueid, uint32_t *weight_level, uint32_t flag)
+int32_t ifx_ppa_drv_get_qos_wfq( uint32_t portid, uint32_t queueid, uint32_t *weight_level, uint32_t flag)
 {
     struct wtx_eg_q_shaping_cfg qos_cfg = {0};
 
@@ -4027,19 +4183,19 @@ int32_t get_qos_wfq( uint32_t portid, uint32_t queueid, uint32_t *weight_level, 
                - IFX_SUCCESS on success \n
                - IFX_FAILURE on error \n
 */
-int32_t reset_qos_wfq( uint32_t portid, uint32_t queueid, uint32_t flag )
+int32_t ifx_ppa_drv_reset_qos_wfq( uint32_t portid, uint32_t queueid, uint32_t flag )
 {
-    return set_qos_wfq(portid, queueid, 100, flag);
+    return ifx_ppa_drv_set_qos_wfq(portid, queueid, 100, flag);
 }
 
-int32_t init_qos_wfq(void)
+int32_t ifx_ppa_drv_init_qos_wfq(void)
 {
     int i;
 
     if( set_qos_port_id() != IFX_SUCCESS ) return IFX_FAILURE; //QOS Note: Different condition with different mode/platfrom
 
-    for ( i = 0; i < get_qos_qnum(qos_queue_portid, 0); i++ )
-        reset_qos_wfq(qos_queue_portid, i, 0);
+    for ( i = 0; i < ifx_ppa_drv_get_qos_qnum(qos_queue_portid, 0); i++ )
+        ifx_ppa_drv_reset_qos_wfq(qos_queue_portid, i, 0);
 
     return IFX_SUCCESS;
 }
@@ -4050,7 +4206,7 @@ int32_t init_qos_wfq(void)
 int32_t ifx_ppa_drv_get_mib(PPA_DSL_QUEUE_MIB *buffer, uint32_t flag)
 {
     int i;
-
+    
     if( /* ethwan== 0 && */buffer)
     {
         buffer->queue_num = ATM_QUEUE_NUMBER > sizeof(buffer->drop_mib)/sizeof(buffer->drop_mib[0]) ? sizeof(buffer->drop_mib)/sizeof(buffer->drop_mib):ATM_QUEUE_NUMBER;
@@ -4068,7 +4224,7 @@ int32_t ifx_ppa_drv_get_mib(PPA_DSL_QUEUE_MIB *buffer, uint32_t flag)
 int32_t ifx_ppa_drv_clear_mib(PPA_DSL_QUEUE_MIB *buffer, uint32_t flag)
 {
     int i;
-
+    
     //if(  ethwan== 0 )
     {
         for(i=0; i<ATM_QUEUE_NUMBER; i++)
@@ -4082,652 +4238,23 @@ int32_t ifx_ppa_drv_clear_mib(PPA_DSL_QUEUE_MIB *buffer, uint32_t flag)
     return -1;
 }
 
-static INLINE uint32_t ifx_ppa_drv_get_phys_port_num(void)
-{
-        return 8;
-}
-
 static int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t flag)
 {
-    dbg("ppa_hal_generic_hook cmd 0x%x\n", cmd );
     switch (cmd)  {
     case PPA_GENERIC_HAL_GET_DSL_MIB:
-        return ifx_ppa_drv_get_mib( (PPA_DSL_QUEUE_MIB *)buffer, flag);
-
+        ifx_ppa_drv_get_mib( (PPA_DSL_QUEUE_MIB *)buffer, flag);
+        break;
     case PPA_GENERIC_HAL_CLEAR_DSL_MIB:
-        return ifx_ppa_drv_clear_mib( (PPA_DSL_QUEUE_MIB *)buffer, flag);
-
-    case PPA_GENERIC_WAN_INFO:
-        {
-            PPA_WAN_INFO *wan_info = (PPA_WAN_INFO *)buffer;
-            wan_info->mixed = *CFG_MIXED_PORTMAP;
-            wan_info->wan_port_map = *CFG_WAN_PORTMAP;
-        }
-        return IFX_SUCCESS;
-
-    case PPA_GENERIC_HAL_GET_PORT_MIB:
-        {
-            int i=0;
-            int num;
-            PPA_PORT_MIB *mib = (PPA_PORT_MIB*) buffer;
-            num = NUM_ENTITY(mib->mib_info) > ifx_ppa_drv_get_phys_port_num() ? ifx_ppa_drv_get_phys_port_num():NUM_ENTITY(mib->mib_info) ;
-            for(i=0; i<num; i++)
-            {
-                mib->mib_info[i].ig_fast_brg_pkts = ITF_MIB_TBL(i)->ig_fast_brg_pkts;
-                mib->mib_info[i].ig_fast_brg_bytes = ITF_MIB_TBL(i)->ig_fast_brg_bytes;
-                mib->mib_info[i].ig_fast_rt_ipv4_udp_pkts = ITF_MIB_TBL(i)->ig_fast_rt_ipv4_udp_pkts;
-                mib->mib_info[i].ig_fast_rt_ipv4_tcp_pkts = ITF_MIB_TBL(i)->ig_fast_rt_ipv4_tcp_pkts;
-                mib->mib_info[i].ig_fast_rt_ipv4_mc_pkts = ITF_MIB_TBL(i)->ig_fast_rt_ipv4_mc_pkts;
-                mib->mib_info[i].ig_fast_rt_ipv4_bytes = ITF_MIB_TBL(i)->ig_fast_rt_ipv4_bytes;
-                mib->mib_info[i].ig_fast_rt_ipv6_udp_pkts = ITF_MIB_TBL(i)->ig_fast_rt_ipv6_udp_pkts;
-                mib->mib_info[i].ig_fast_rt_ipv6_tcp_pkts = ITF_MIB_TBL(i)->ig_fast_rt_ipv6_tcp_pkts;
-                mib->mib_info[i].ig_fast_rt_ipv6_bytes = ITF_MIB_TBL(i)->ig_fast_rt_ipv6_bytes;
-                mib->mib_info[i].ig_cpu_pkts = ITF_MIB_TBL(i)->ig_cpu_pkts;
-                mib->mib_info[i].ig_cpu_bytes = ITF_MIB_TBL(i)->ig_cpu_bytes;
-                mib->mib_info[i].ig_drop_pkts = ITF_MIB_TBL(i)->ig_drop_pkts;
-                mib->mib_info[i].ig_drop_bytes = ITF_MIB_TBL(i)->ig_drop_bytes;
-                mib->mib_info[i].eg_fast_pkts = ITF_MIB_TBL(i)->eg_fast_pkts;
-                if( i== 0 || i == 1 )
-                    mib->mib_info[i].port_flag = PPA_PORT_MODE_ETH;
-                else if( i==6 || i== 7 )
-                    mib->mib_info[i].port_flag = PPA_PORT_MODE_DSL;
-                else if( i == 2)  // 2 is CPU port
-                    mib->mib_info[i].port_flag = PPA_PORT_MODE_CPU;
-                else
-                    mib->mib_info[i].port_flag = PPA_PORT_MODE_EXT;
-            }
-            mib->port_num = num;
-            dbg("port_num=%d\n", mib->port_num);
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_CLEAR_PORT_MIB:
-        {
-            int i;
-            for(i = 0; i < ifx_ppa_drv_get_phys_port_num(); i ++)
-            {
-                 ppa_memset( (void *)(ITF_MIB_TBL(i)), 0, sizeof(struct itf_mib));
-            }
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_SET_DEBUG:
-        {
-#if defined(ENABLE_DEBUG_PRINT) && ENABLE_DEBUG_PRINT
-            ifx_ppa_hal_dbg_enable = *(unsigned int *) buffer;
-            dbg("Set ifx_ppa_hal_dbg_enable to 0x%x\n", ifx_ppa_hal_dbg_enable );
-#endif
-        }
-        return IFX_SUCCESS;
-
-    case PPA_GENERIC_HAL_GET_FEATURE_LIST:
-        {
-            PPA_FEATURE_INFO *feature = (PPA_FEATURE_INFO *) buffer;
-
-            feature->ipv6_en = GEN_MODE_CFG1->ipv6_acc_en ? 1 : 0 ;
-            feature->qos_en= TX_QOS_CFG->eth1_eg_qnum;
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_GET_MAX_ENTRIES:
-        {
-            PPA_MAX_ENTRY_INFO *entry=(PPA_MAX_ENTRY_INFO *)buffer;
-
-            entry->max_lan_entries = MAX_ROUTING_ENTRIES/2;
-            entry->max_wan_entries = MAX_ROUTING_ENTRIES/2;
-            entry->max_mc_entries = MAX_WAN_MC_ENTRIES;
-            entry->max_bridging_entries = MAX_BRIDGING_ENTRIES;
-            entry->max_6rd_entries = MAX_6RD_TUNNEL_ENTRIES;
-            if( GEN_MODE_CFG1->ipv6_acc_en  )
-                entry->max_ipv6_addr_entries =  MAX_IPV6_IP_ENTRIES_PER_BLOCK* MAX_IPV6_IP_ENTRIES_BLOCK;
-            else
-                entry->max_ipv6_addr_entries = 0;
-            entry->max_fw_queue= TX_QOS_CFG->eth1_eg_qnum;
-
-            return IFX_SUCCESS;
-        }
-
-//Fix warning message when exports API from different PPE FW Driver--begin
-    case PPA_GENERIC_HAL_GET_HAL_VERSION:
-        {
-            PPA_VERSION *v=(PPA_VERSION *)buffer;
-            get_ppe_hal_id( &v->family, &v->type,&v->itf, &v->mode, &v->major, &v->mid, &v->minor );
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_GET_PPE_FW_VERSION:
-        {
-            PPA_VERSION *v=(PPA_VERSION *)buffer;
-            return get_firmware_id(v->index, &v->family, &v->type,&v->itf, &v->mode, &v->major, &v->minor );
-        }
-
-    case PPA_GENERIC_HAL_GET_PHYS_PORT_NUM:
-        {
-            PPE_COUNT_CFG *count=(PPE_COUNT_CFG *)buffer;
-            count->num = get_number_of_phys_port();
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_GET_PHYS_PORT_INFO:
-        {
-            PPE_IFINFO *info = (PPE_IFINFO *) buffer;
-            get_phys_port_info(info->port, &info->if_flags, info->ifname);
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_SET_MIX_WAN_VLAN_ID:
-        {
-            PPE_WAN_VID_RANGE *range_vlan=(PPE_WAN_VID_RANGE *)buffer;
-            set_wan_vlan_id(range_vlan->vid);
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_GET_MIX_WAN_VLAN_ID:
-        {
-            PPE_WAN_VID_RANGE *range_vlan=(PPE_WAN_VID_RANGE *)buffer;
-            range_vlan->vid = get_wan_vlan_id();
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_SET_ROUT_CFG:
-        {
-            PPE_ROUTING_CFG *cfg=(PPE_ROUTING_CFG *)buffer;
-
-            set_route_cfg(cfg->f_is_lan, cfg->entry_num, cfg->mc_entry_num, cfg->f_ip_verify, cfg->f_tcpudp_verify,
-                          cfg->f_tcpudp_err_drop, cfg->f_drop_on_no_hit, cfg->f_mc_drop_on_no_hit, cfg->flags);
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_SET_BRDG_CFG:
-        {
-            PPE_BRDG_CFG *cfg=(PPE_BRDG_CFG *)buffer;
-
-            set_bridging_cfg( cfg->entry_num,
-                              cfg->br_to_src_port_mask,  cfg->br_to_src_port_en,
-                              cfg->f_dest_vlan_en,
-                              cfg->f_src_vlan_en,
-                              cfg->f_mac_change_drop,
-                              cfg->flags);
-
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_SET_FAST_MODE_CFG:
-        {
-            PPE_FAST_MODE_CFG *cfg=(PPE_FAST_MODE_CFG *)buffer;
-
-            set_fast_mode( cfg->mode, cfg->flags);
-
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_SET_DEST_LIST:
-        {
-            PPE_DEST_LIST *dst =(PPE_DEST_LIST *)buffer;
-            set_default_dest_list(dst->uc_dest_list, dst->mc_dest_list, dst->if_no );
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_SET_ACC_ENABLE:
-        {
-            PPE_ACC_ENABLE *cfg=(PPE_ACC_ENABLE *)buffer;
-
-            set_acc_mode( cfg->f_is_lan, cfg->f_enable);
-
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_GET_ACC_ENABLE:
-        {
-            PPE_ACC_ENABLE *cfg=(PPE_ACC_ENABLE *)buffer;
-
-            get_acc_mode( cfg->f_is_lan, &cfg->f_enable);
-
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_GET_BRDG_VLAN_CFG:
-        {
-            PPE_BRDG_VLAN_CFG *cfg=(PPE_BRDG_VLAN_CFG *)buffer;
-
-            get_bridge_if_vlan_config( cfg->if_no,
-                                       &cfg->f_eg_vlan_insert,
-                                       &cfg->f_eg_vlan_remove,
-                                       &cfg->f_ig_vlan_aware,
-                                       &cfg->f_ig_src_ip_based,
-                                       &cfg->f_ig_eth_type_based,
-                                       &cfg->f_ig_vlanid_based,
-                                       &cfg->f_ig_port_based,
-                                       &cfg->f_eg_out_vlan_insert,
-                                       &cfg->f_eg_out_vlan_remove,
-                                       &cfg->f_ig_out_vlan_aware );
-
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_SET_BRDG_VLAN_CFG:
-        {
-            PPE_BRDG_VLAN_CFG *cfg=(PPE_BRDG_VLAN_CFG *)buffer;
-
-            set_bridge_if_vlan_config( cfg->if_no,
-                                       cfg->f_eg_vlan_insert,
-                                       cfg->f_eg_vlan_remove,
-                                       cfg->f_ig_vlan_aware,
-                                       cfg->f_ig_src_ip_based,
-                                       cfg->f_ig_eth_type_based,
-                                       cfg->f_ig_vlanid_based,
-                                       cfg->f_ig_port_based,
-                                       cfg->f_eg_out_vlan_insert,
-                                       cfg->f_eg_out_vlan_remove,
-                                       cfg->f_ig_out_vlan_aware );
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_ADD_BRDG_VLAN_FITLER:
-        {
-            PPE_BRDG_VLAN_FILTER_MAP *filter=(PPE_BRDG_VLAN_FILTER_MAP *)buffer;
-
-            return add_vlan_map( filter->ig_criteria_type,
-                                 filter->ig_criteria,
-                                 filter->new_vci,
-                                 filter->dest_qos,
-                                 filter->out_vlan_info.vlan_entry,
-                                 filter->in_out_etag_ctrl,
-                                 filter->vlan_port_map);
-        }
-
-    case PPA_GENERIC_HAL_DEL_BRDG_VLAN_FITLER:
-        {
-            PPE_BRDG_VLAN_FILTER_MAP *filter=(PPE_BRDG_VLAN_FILTER_MAP *)buffer;
-
-            del_vlan_map( filter->ig_criteria_type, filter->ig_criteria);
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_GET_BRDG_VLAN_FITLER:
-        {
-            PPE_BRDG_VLAN_FILTER_MAP *filter=(PPE_BRDG_VLAN_FILTER_MAP *)buffer;
-
-            return get_vlan_map( filter->ig_criteria_type,
-                                 filter->entry,
-                                 &filter->ig_criteria,
-                                 &filter->new_vci,
-                                 &filter->dest_qos,
-                                 &filter->out_vlan_info.vlan_entry,
-                                 &filter->in_out_etag_ctrl,
-                                 &filter->vlan_port_map);
-        }
-
-    case PPA_GENERIC_HAL_DEL_BRDG_VLAN_ALL_FITLER_MAP:
-        {
-            del_all_vlan_map( );
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_GET_MAX_VFILTER_ENTRY_NUM: //get the maxumum entry for vlan filter
-        {
-            PPE_VFILTER_COUNT_CFG *vlan_count=(PPE_VFILTER_COUNT_CFG *)buffer;
-            vlan_count->num = get_max_vfilter_entries( vlan_count->vfitler_type );
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_GET_IPV6_FLAG:
-        {
-            return is_ipv6_enabled();
-        }
-
-    case PPA_GENERIC_HAL_ACTIVATE_ROUTE_ENTRY:
-        {
-            PPE_ROUTING_INFO *route=(PPE_ROUTING_INFO *)buffer;
-            return activate_routing_entry( route->entry );
-        }
-    case PPA_GENERIC_HAL_ADD_ROUTE_ENTRY:
-        {
-            PPE_ROUTING_INFO *route=(PPE_ROUTING_INFO *)buffer;
-
-            if( !route->src_ip.f_ipv6 && !route->dst_ip.f_ipv6 && !route->new_ip.f_ipv6) //all are IPV4
-            {  //need to check dslite later ????
-                return add_routing_entry(route->f_is_lan,  route->src_ip.ip.ip, route->src_port, route->dst_ip.ip.ip, route->dst_port,
-                          route->f_is_tcp, route->route_type, route->new_ip.ip.ip, route->new_port,
-                          route->new_dst_mac, route->src_mac.mac_ix, route->mtu_info.mtu_ix, route->f_new_dscp_enable, route->new_dscp,
-                          route->f_vlan_ins_enable, route->new_vci, route->f_vlan_rm_enable, route->pppoe_mode, route->pppoe_info.pppoe_ix,
-                          route->f_out_vlan_ins_enable, route->out_vlan_info.vlan_entry, route->f_out_vlan_rm_enable,
-                          route->dslwan_qid,  route->dest_list, route->tnnl_info.tunnel_idx, route->active, &route->entry );
-            }
-            else if( route->src_ip.f_ipv6 && route->dst_ip.f_ipv6 ) //both are IPV6
-            { //late need to check 6rd ???
-                return add_ipv6_routing_entry(route->f_is_lan,  route->src_ip.ip.ip6, route->src_port, route->dst_ip.ip.ip6, route->dst_port,
-                          route->f_is_tcp, route->route_type, route->new_ip.ip.ip, route->new_port,
-                          route->new_dst_mac, route->src_mac.mac_ix, route->mtu_info.mtu_ix, route->f_new_dscp_enable, route->new_dscp,
-                          route->f_vlan_ins_enable, route->new_vci, route->f_vlan_rm_enable, route->pppoe_mode, route->pppoe_info.pppoe_ix,
-                          route->f_out_vlan_ins_enable, route->out_vlan_info.vlan_entry, route->f_out_vlan_rm_enable,
-                          route->dslwan_qid,  route->dest_list, route->tnnl_info.tunnel_idx, route->active, &route->entry );
-            }
-            else
-            {
-                dbg("ip type not match at all:%d/%d/%d(src_ip/dst_ip/new_ip))\n", route->src_ip.f_ipv6, route->dst_ip.f_ipv6, route->new_ip.f_ipv6);
-                return IFX_FAILURE;
-            }
-        }
-
-    case PPA_GENERIC_HAL_DEL_ROUTE_ENTRY:
-        {
-            PPE_ROUTING_INFO *route=(PPE_ROUTING_INFO *)buffer;
-            del_routing_entry( route->entry );
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_UPDATE_ROUTE_ENTRY:
-        {
-            PPE_ROUTING_INFO *route=(PPE_ROUTING_INFO *)buffer;
-            return update_routing_entry( route->entry,  route->route_type, route->new_ip.ip.ip, route->new_port,
-                                         route->new_dst_mac, route->src_mac.mac_ix, route->mtu_info.mtu_ix,  route->f_new_dscp_enable, route->new_dscp,
-                                         route->f_vlan_ins_enable, route->new_vci, route->f_vlan_rm_enable, route->pppoe_mode, route->pppoe_info.pppoe_ix,
-                                         route->f_out_vlan_ins_enable, route->out_vlan_info.vlan_entry, route->f_out_vlan_rm_enable, route->dslwan_qid,
-                                         route->dest_list, route->update_flags);
-        }
-
-    case PPA_GENERIC_HAL_ADD_MC_ENTRY:
-        {
-           PPE_MC_INFO *mc = (PPE_MC_INFO *)buffer;
-
-           return add_wan_mc_entry(mc->dest_ip_compare, mc->f_vlan_ins_enable, mc->new_vci, mc->f_vlan_rm_enable, mc->f_src_mac_enable,
-                                   mc->src_mac_ix, mc->pppoe_mode, mc->f_out_vlan_ins_enable, mc->out_vlan_info.vlan_entry,  mc->f_out_vlan_rm_enable,
-                                   mc->f_new_dscp_enable, mc->new_dscp, mc->dest_qid, mc->dest_list, mc->route_type,
-                                   &mc->p_entry);
-        }
-
-    case PPA_GENERIC_HAL_DEL_MC_ENTRY:
-        {
-            PPE_MC_INFO *mc = (PPE_MC_INFO *)buffer;
-
-            del_wan_mc_entry(mc->p_entry);
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_UPDATE_MC_ENTRY:
-        {
-            PPE_MC_INFO *mc = (PPE_MC_INFO *)buffer;
-
-            return update_wan_mc_entry(mc->p_entry, mc->f_vlan_ins_enable, mc->new_vci, mc->f_vlan_rm_enable, mc->f_src_mac_enable,
-                                       mc->src_mac_ix, mc->pppoe_mode, mc->f_out_vlan_ins_enable, mc->out_vlan_info.vlan_entry, mc->f_out_vlan_rm_enable,
-                                       mc->f_new_dscp_enable, mc->new_dscp, mc->dest_qid, mc->dest_list, mc->update_flags);
-       }
-
-    case PPA_GENERIC_HAL_ADD_BR_MAC_BRIDGING_ENTRY:
-        {
-            PPE_BR_MAC_INFO *br_mac = (PPE_BR_MAC_INFO *)buffer;
-
-            return add_bridging_entry(br_mac->port, br_mac->mac, br_mac->f_src_mac_drop, br_mac->dslwan_qid, br_mac->dest_list, &br_mac->p_entry);
-        }
-
-    case PPA_GENERIC_HAL_DEL_BR_MAC_BRIDGING_ENTRY:
-        {
-            PPE_BR_MAC_INFO *br_mac = (PPE_BR_MAC_INFO *)buffer;
-
-            del_bridging_entry(br_mac->p_entry);
-            return IFX_SUCCESS;
-        }
-
-// 6rd aus AR9-Code kopiert ------ begin --------
-    case PPA_GENERIC_HAL_ADD_6RD_TUNNEL_ENTRY:
-        {
-            PPE_TUNNEL_INFO *tnnl_info = (PPE_TUNNEL_INFO *)buffer;
-            return add_6rd_tunnel_entry( &tnnl_info->tunnel_idx, tnnl_info->saddr, tnnl_info->daddr);
-        }
-
-    case PPA_GENERIC_HAL_DEL_6RD_TUNNEL_ENTRY:
-        {
-            PPE_TUNNEL_INFO *tnnl_info = (PPE_TUNNEL_INFO *)buffer;
-            del_6rd_tunnel_entry(tnnl_info->tunnel_idx);
-            return IFX_SUCCESS;
-        }
-// 6rd aus AR9-Code kopiert ------ ende --------
-
-    case PPA_GENERIC_HAL_ADD_PPPOE_ENTRY:
-        {
-            PPE_PPPOE_INFO *pppoe_info=(PPE_PPPOE_INFO *)buffer;
-            return add_pppoe_entry( pppoe_info->pppoe_session_id, &pppoe_info->pppoe_ix);
-        }
-
-    case PPA_GENERIC_HAL_DEL_PPPOE_ENTRY:
-        {
-            PPE_PPPOE_INFO *pppoe_info=(PPE_PPPOE_INFO *)buffer;
-            del_pppoe_entry(  pppoe_info->pppoe_ix);
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_GET_PPPOE_ENTRY:
-        {
-            PPE_PPPOE_INFO *pppoe_info=(PPE_PPPOE_INFO *)buffer;
-            return get_pppoe_entry(  pppoe_info->pppoe_ix, &pppoe_info->pppoe_session_id);
-        }
-
-    case PPA_GENERIC_HAL_ADD_MTU_ENTRY:
-        {
-            PPE_MTU_INFO *mtu_info=(PPE_MTU_INFO *)buffer;
-            return add_mtu_entry( mtu_info->mtu, &mtu_info->mtu_ix);
-        }
-
-    case PPA_GENERIC_HAL_DEL_MTU_ENTRY:
-        {
-            PPE_MTU_INFO *mtu_info=(PPE_MTU_INFO *)buffer;
-            del_mtu_entry( mtu_info->mtu_ix);
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_GET_MTU_ENTRY:
-        {
-            PPE_MTU_INFO *mtu_info=(PPE_MTU_INFO *)buffer;
-            return get_mtu_entry( mtu_info->mtu_ix, &mtu_info->mtu);
-        }
-
-    case PPA_GENERIC_HAL_GET_ROUTE_ACC_BYTES:
-        {
-            PPE_ROUTING_INFO *route=(PPE_ROUTING_INFO *)buffer;
-            route->bytes = get_routing_entry_bytes( route->entry);
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_ADD_MAC_ENTRY:
-        {
-            PPE_ROUTE_MAC_INFO *mac_info=(PPE_ROUTE_MAC_INFO *)buffer;
-            return add_mac_entry( mac_info->mac, &mac_info->mac_ix);
-        }
-
-    case PPA_GENERIC_HAL_DEL_MAC_ENTRY:
-        {
-            PPE_ROUTE_MAC_INFO *mac_info=(PPE_ROUTE_MAC_INFO *)buffer;
-            del_mac_entry( mac_info->mac_ix);
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_GET_MAC_ENTRY:
-        {
-            PPE_ROUTE_MAC_INFO *mac_info=(PPE_ROUTE_MAC_INFO *)buffer;
-            return get_mac_entry( mac_info->mac_ix, mac_info->mac);
-        }
-
-    case PPA_GENERIC_HAL_ADD_OUT_VLAN_ENTRY:
-        {
-            PPE_OUT_VLAN_INFO *vlan=(PPE_OUT_VLAN_INFO *)buffer;
-            return add_outer_vlan_entry( vlan->vlan_id, &vlan->vlan_entry);
-        }
-
-    case PPA_GENERIC_HAL_DEL_OUT_VLAN_ENTRY:
-        {
-            PPE_OUT_VLAN_INFO *vlan=(PPE_OUT_VLAN_INFO *)buffer;
-            del_outer_vlan_entry( vlan->vlan_entry);
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_GET_OUT_VLAN_ENTRY:
-        {
-            PPE_OUT_VLAN_INFO *vlan=(PPE_OUT_VLAN_INFO *)buffer;
-            return get_outer_vlan_entry( vlan->vlan_entry, &vlan->vlan_id);
-        }
-
-    case PPA_GENERIC_HAL_GET_ITF_MIB:
-        {
-            PPE_ITF_MIB_INFO *mib=(PPE_ITF_MIB_INFO *)buffer;
-            get_itf_mib( mib->itf, &mib->mib);
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_MFE_CONTROL:   //enable/disable multiple field vlan editing feature
-        {
-            PPE_ENABLE_CFG *cfg=(PPE_ENABLE_CFG *)buffer;
-            return ifx_ppe_drv_multifield_control( cfg->f_enable, cfg->flags);
-        }
-
-    case PPA_GENERIC_HAL_MFE_STATUS:  // get a multiple field vlan editing feature status: enabled/disabled
-        {
-            PPE_ENABLE_CFG *cfg=(PPE_ENABLE_CFG *)buffer;
-            return ifx_ppe_drv_get_multifield_status( &cfg->f_enable, cfg->flags);
-        }
-
-    case PPA_GENERIC_HAL_MFE_GET_FLOW_MAX_ENTRY: // get muaximum entry number for multiple field vlan editing
-        {
-            PPE_COUNT_CFG *count=(PPE_COUNT_CFG *)buffer;
-            count->num = ifx_ppe_drv_get_multifield_max_entry( count->flags);
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_MFE_ADD_FLOW:   //add a multiple field vlan editing entry
-        {
-            PPE_MULTIFILED_FLOW *flow=(PPE_MULTIFILED_FLOW *)buffer;
-            return ifx_ppe_drv_add_multifield_entry( &flow->multifield_info, &flow->entry, flow->flag);
-        }
-
-    case PPA_GENERIC_HAL_MFE_DEL_FLOW:   //del a multiple field vlan editing entry
-        {
-            PPE_MULTIFILED_FLOW *flow=(PPE_MULTIFILED_FLOW *)buffer;
-            return ifx_ppe_drv_del_multifield_entry( &flow->multifield_info, flow->flag);
-        }
-
-    case PPA_GENERIC_HAL_MFE_DEL_FLOW_VIA_ENTRY:  //del a multiple field vlan editing entry
-        {
-            PPE_MULTIFILED_FLOW *flow=(PPE_MULTIFILED_FLOW *)buffer;
-            return ifx_ppe_drv_del_multifield_entry_via_index( flow->entry, flow->flag);
-        }
-
-    case PPA_GENERIC_HAL_MFE_GET_FLOW:  //get a multiple field vlan editing entr
-        {
-            PPE_MULTIFILED_FLOW *flow=(PPE_MULTIFILED_FLOW *)buffer;
-            return ifx_ppe_drv_get_multifield_entry( flow->entry, &flow->multifield_info, flow->flag);
-        }
-
-    case PPA_GENERIC_HAL_TEST_CLEAR_ROUTE_HIT_STAT:  //check whether a routing entry is hit or not
-        {
-            PPE_ROUTING_INFO *route=(PPE_ROUTING_INFO *)buffer;
-            route->f_hit = test_and_clear_hit_stat( route->entry);
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_TEST_CLEAR_BR_HIT_STAT:  //check whether a bridge mac entry is hit or not
-        {
-            PPE_BR_MAC_INFO *br_mac=(PPE_BR_MAC_INFO *)buffer;
-            br_mac->f_hit = test_and_clear_bridging_hit_stat( br_mac->p_entry);
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_INIT: //init HAL
-        {
-            return IFX_SUCCESS;
-        }
-
-    case PPA_GENERIC_HAL_EXIT: //EXIT HAL
-        {
-            return IFX_SUCCESS;
-        }
-
-#ifdef CONFIG_IFX_PPA_QOS
-    case PPA_GENERIC_HAL_GET_QOS_STATUS:  //get QOS status
-        {
-            return get_qos_status((PPA_QOS_STATUS *)buffer);
-        }
-    case PPA_GENERIC_HAL_GET_QOS_QUEUE_NUM:  //get maximum QOS queue number
-        {
-            PPE_QOS_COUNT_CFG *count=(PPE_QOS_COUNT_CFG *)buffer;
-            count->num = get_qos_qnum( count->portid, count->flags );
-            return IFX_SUCCESS;
-        }
-    case PPA_GENERIC_HAL_GET_QOS_MIB:  //get maximum QOS queue number
-        {
-            PPE_QOS_MIB_INFO *mib_info=(PPE_QOS_MIB_INFO *)buffer;
-            return get_qos_mib(mib_info->portid, mib_info->queueid, &mib_info->mib, mib_info->flag );
-        }
-  #ifdef CONFIG_IFX_PPA_QOS_WFQ
-    case PPA_GENERIC_HAL_SET_QOS_WFQ_CTRL:  //enable/disable WFQ
-        {
-            PPE_QOS_ENABLE_CFG *enable_cfg=(PPE_QOS_ENABLE_CFG *)buffer;
-            return set_ctrl_qos_wfq( enable_cfg->portid, enable_cfg->f_enable, enable_cfg->flag );
-        }
-    case PPA_GENERIC_HAL_GET_QOS_WFQ_CTRL:  //get  WFQ status: enabeld/disabled
-        {
-            PPE_QOS_ENABLE_CFG *enable_cfg=(PPE_QOS_ENABLE_CFG *)buffer;
-            return get_ctrl_qos_wfq( enable_cfg->portid, &enable_cfg->f_enable, enable_cfg->flag );
-        }
-    case PPA_GENERIC_HAL_SET_QOS_WFQ_CFG:  //set WFQ cfg
-        {
-            PPE_QOS_WFQ_CFG *cfg=(PPE_QOS_WFQ_CFG *)buffer;
-            return set_qos_wfq( cfg->portid, cfg->queueid, cfg->weight_level, cfg->flag );
-        }
-    case PPA_GENERIC_HAL_RESET_QOS_WFQ_CFG:  //reset WFQ cfg
-        {
-            PPE_QOS_WFQ_CFG *cfg=(PPE_QOS_WFQ_CFG *)buffer;
-            return reset_qos_wfq( cfg->portid, cfg->queueid, cfg->flag );
-        }
-    case PPA_GENERIC_HAL_GET_QOS_WFQ_CFG:  //get WFQ cfg
-        {
-            PPE_QOS_WFQ_CFG *cfg=(PPE_QOS_WFQ_CFG *)buffer;
-            return get_qos_wfq( cfg->portid, cfg->queueid, &cfg->weight_level, cfg->flag );
-        }
-    case PPA_GENERIC_HAL_INIT_QOS_WFQ: // init QOS Rateshapping
-        {
-            return init_qos_wfq();
-        }
-  #endif //end of CONFIG_IFX_PPA_QOS_WFQ
-  #ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
-    case PPA_GENERIC_HAL_SET_QOS_RATE_SHAPING_CTRL:  //enable/disable Rate shaping
-        {
-            PPE_QOS_ENABLE_CFG *enable_cfg=(PPE_QOS_ENABLE_CFG *)buffer;
-            return set_ctrl_qos_rate( enable_cfg->portid, enable_cfg->f_enable, enable_cfg->flag );
-        }
-    case PPA_GENERIC_HAL_GET_QOS_RATE_SHAPING_CTRL:  //get  Rateshaping status: enabeld/disabled
-        {
-            PPE_QOS_ENABLE_CFG *enable_cfg=(PPE_QOS_ENABLE_CFG *)buffer;
-            return get_ctrl_qos_rate( enable_cfg->portid, &enable_cfg->f_enable, enable_cfg->flag );
-        }
-    case PPA_GENERIC_HAL_SET_QOS_RATE_SHAPING_CFG:  //set rate shaping
-        {
-            PPE_QOS_RATE_SHAPING_CFG*cfg=(PPE_QOS_RATE_SHAPING_CFG *)buffer;
-            return set_qos_rate( cfg->portid, cfg->queueid, cfg->rate_in_kbps, cfg->burst, cfg->flag );
-        }
-    case PPA_GENERIC_HAL_GET_QOS_RATE_SHAPING_CFG:  //get rate shaping cfg
-        {
-            PPE_QOS_RATE_SHAPING_CFG*cfg=(PPE_QOS_RATE_SHAPING_CFG *)buffer;
-            return get_qos_rate( cfg->portid, cfg->queueid, &cfg->rate_in_kbps, &cfg->burst, cfg->flag );
-        }
-    case PPA_GENERIC_HAL_RESET_QOS_RATE_SHAPING_CFG:  //reset rate shaping cfg
-        {
-            PPE_QOS_RATE_SHAPING_CFG*cfg=(PPE_QOS_RATE_SHAPING_CFG *)buffer;
-            return reset_qos_rate( cfg->portid, cfg->queueid, cfg->flag );
-        }
-    case PPA_GENERIC_HAL_INIT_QOS_RATE_SHAPING: // init QOS Rateshapping
-        {
-            return init_qos_rate();
-        }
-  #endif //end of CONFIG_IFX_PPA_QOS_RATE_SHAPING
-#endif //end of CONFIG_IFX_PPA_QOS
-
-//Fix warning message when exports API from different PPE FW Driver--End
-    default:
-        dbg("ppa_hal_generic_hook not support cmd 0x%x\n", cmd );
-        return IFX_FAILURE;
+        ifx_ppa_drv_clear_mib( (PPA_DSL_QUEUE_MIB *)buffer, flag);
+        break;
+        
+        
+    default: 
+        return -1;
     }
 
-    return IFX_FAILURE;
+    return 0;
+   
 }
 
 
@@ -4738,7 +4265,7 @@ static int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint
  * ####################################
  */
 
-static inline void hal_init(void)
+static INLINE void hal_init(void)
 {
     int i;
 
@@ -4751,14 +4278,13 @@ static inline void hal_init(void)
     *KEY_SEL_n(3) = 0x52430000;
     GEN_MODE_CFG1->classification_num = MAX_CLASSIFICATION_ENTRIES;
 
-    g_lan_collision_routing_entries = LAN_ROUT_TBL_CFG->rout_num;
-    g_wan_collision_routing_entries = WAN_ROUT_TBL_CFG->rout_num;
-    g_wan_mc_entries = WAN_ROUT_TBL_CFG->wan_rout_mc_num;
     g_ipv6_acc_en = GEN_MODE_CFG1->ipv6_acc_en ? 1 : 0;
-    g_wan_itf = *CFG_WAN_PORTMAP;
-    g_mix_map = *CFG_MIXED_PORTMAP;
+	g_wan_itf = *CFG_WAN_PORTMAP;
+	g_mix_map = *CFG_MIXED_PORTMAP;
 
     ppa_mem_cache_create("mac_tbl_item", sizeof(struct mac_tbl_item), &g_mac_tbl_item_cache);
+
+    proc_file_create();
 
     ppa_lock_init(&g_ipv6_ip_lock);
     ppa_lock_init(&g_lan_routing_lock);
@@ -4769,17 +4295,23 @@ static inline void hal_init(void)
     ppa_lock_init(&g_mac_lock);
     ppa_lock_init(&g_outer_vlan_lock);
     ppa_lock_init(&g_classification_lock);
-    ppa_lock_init(&g_6rd_tunnel_lock);
+    //ppa_lock_init(&g_itf_cfg_lock);
     ppa_lock_init(&g_mac_tbl_lock);
+    ifx_ppa_drv_add_ipv6_routing_entry_fn = add_ipv6_routing_entry;
+    ifx_ppa_drv_add_routing_entry_fn = add_routing_entry;
+    ifx_ppa_drv_del_routing_entry_fn = del_routing_entry;
+    ifx_ppa_drv_hal_generic_hook = ppa_hal_generic_hook;
 }
 
-static inline void hal_exit(void)
+static INLINE void hal_exit(void)
 {
     if ( g_mac_tbl_item_cache )
     {
         ppa_mem_cache_destroy(g_mac_tbl_item_cache);
         g_mac_tbl_item_cache = NULL;
     }
+
+    proc_file_delete();
 
     ppa_lock_destroy(&g_ipv6_ip_lock);
     ppa_lock_destroy(&g_lan_routing_lock);
@@ -4790,23 +4322,106 @@ static inline void hal_exit(void)
     ppa_lock_destroy(&g_mac_lock);
     ppa_lock_destroy(&g_outer_vlan_lock);
     ppa_lock_destroy(&g_classification_lock);
-    ppa_lock_destroy(&g_6rd_tunnel_lock);
+    //ppa_lock_destroy(&g_itf_cfg_lock);
     ppa_lock_destroy(&g_mac_tbl_lock);
 }
 
-static int __init ppe_hal_init(void)
+int ifx_ppa_ppe_hal_init(void)
 {
     hal_init();
-    ifx_ppa_drv_hal_generic_hook = ppa_hal_generic_hook;
-    return 0;
+
+    return IFX_SUCCESS;
 }
-static void __exit ppe_hal_exit(void)
+
+void ifx_ppa_ppe_hal_exit(void)
 {
-    ifx_ppa_drv_hal_generic_hook = NULL;
     hal_exit();
 }
 
-module_init(ppe_hal_init);
-module_exit(ppe_hal_exit);
+EXPORT_SYMBOL(get_ppe_hal_id);
+EXPORT_SYMBOL(get_firmware_id);
+EXPORT_SYMBOL(get_number_of_phys_port);
+EXPORT_SYMBOL(get_phys_port_info);
+EXPORT_SYMBOL(get_max_route_entries);
+EXPORT_SYMBOL(get_max_bridging_entries);
+EXPORT_SYMBOL(set_wan_vlan_id);
+EXPORT_SYMBOL(get_wan_vlan_id);
+EXPORT_SYMBOL(set_if_type);
+EXPORT_SYMBOL(get_if_type);
+EXPORT_SYMBOL(set_route_cfg);
+EXPORT_SYMBOL(set_bridging_cfg);
+EXPORT_SYMBOL(set_fast_mode);
+EXPORT_SYMBOL(set_if_wfq);
+EXPORT_SYMBOL(set_dplus_wfq);
+EXPORT_SYMBOL(set_fastpath_wfq);
+EXPORT_SYMBOL(get_acc_mode);
+EXPORT_SYMBOL(set_acc_mode);
+EXPORT_SYMBOL(set_default_dest_list);
+EXPORT_SYMBOL(set_bridge_if_vlan_config);
+EXPORT_SYMBOL(get_bridge_if_vlan_config);
+EXPORT_SYMBOL(add_vlan_map);
+EXPORT_SYMBOL(del_vlan_map);
+EXPORT_SYMBOL(get_vlan_map);
+EXPORT_SYMBOL(del_all_vlan_map);
+EXPORT_SYMBOL(is_ipv6_enabled);
+EXPORT_SYMBOL(add_ipv6_routing_entry);
+EXPORT_SYMBOL(add_routing_entry);
+EXPORT_SYMBOL(del_routing_entry);
+EXPORT_SYMBOL(update_routing_entry);
+EXPORT_SYMBOL(add_wan_mc_entry);
+EXPORT_SYMBOL(del_wan_mc_entry);
+EXPORT_SYMBOL(update_wan_mc_entry);
+EXPORT_SYMBOL(get_dest_ip_from_wan_mc_entry);
+EXPORT_SYMBOL(add_bridging_entry);
+EXPORT_SYMBOL(del_bridging_entry);
+EXPORT_SYMBOL(add_pppoe_entry);
+EXPORT_SYMBOL(del_pppoe_entry);
+EXPORT_SYMBOL(get_pppoe_entry);
+EXPORT_SYMBOL(add_mtu_entry);
+EXPORT_SYMBOL(del_mtu_entry);
+EXPORT_SYMBOL(get_mtu_entry);
+EXPORT_SYMBOL(get_routing_entry_bytes);
+EXPORT_SYMBOL(add_mac_entry);
+EXPORT_SYMBOL(del_mac_entry);
+EXPORT_SYMBOL(get_mac_entry);
+EXPORT_SYMBOL(add_outer_vlan_entry);
+EXPORT_SYMBOL(del_outer_vlan_entry);
+EXPORT_SYMBOL(get_outer_vlan_entry);
+EXPORT_SYMBOL(ifx_ppe_drv_multifield_control);
+EXPORT_SYMBOL(ifx_ppe_drv_get_multifield_status);
+EXPORT_SYMBOL(ifx_ppe_drv_get_multifield_max_entry);
+EXPORT_SYMBOL(ifx_ppe_drv_add_multifield_entry);
+EXPORT_SYMBOL(ifx_ppe_drv_get_multifield_entry);
+EXPORT_SYMBOL(ifx_ppe_drv_del_multifield_entry);
+EXPORT_SYMBOL(ifx_ppe_drv_del_multifield_entry_via_index);
+EXPORT_SYMBOL(get_itf_mib);
+EXPORT_SYMBOL(test_and_clear_hit_stat);
+EXPORT_SYMBOL(test_and_clear_hit_stat_batch);
+EXPORT_SYMBOL(test_and_clear_mc_hit_stat);
+EXPORT_SYMBOL(test_and_clear_mc_hit_stat_batch);
+EXPORT_SYMBOL(test_and_clear_bridging_hit_stat);
+EXPORT_SYMBOL(test_and_clear_bridging_hit_stat_batch);
+EXPORT_SYMBOL(get_max_vfilter_entries);
+EXPORT_SYMBOL(ifx_ppa_ppe_hal_init);
+EXPORT_SYMBOL(ifx_ppa_ppe_hal_exit);
+#ifdef CONFIG_IFX_PPA_QOS
+  EXPORT_SYMBOL(ifx_ppa_drv_get_qos_qnum);
+  EXPORT_SYMBOL(ifx_ppa_drv_get_qos_mib);
+ #ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
+  EXPORT_SYMBOL(ifx_ppa_drv_set_ctrl_qos_rate);
+  EXPORT_SYMBOL(ifx_ppa_drv_get_ctrl_qos_rate);
+  EXPORT_SYMBOL(ifx_ppa_drv_set_qos_rate);
+  EXPORT_SYMBOL(ifx_ppa_drv_get_qos_rate);
+  EXPORT_SYMBOL(ifx_ppa_drv_reset_qos_rate);
+  EXPORT_SYMBOL(ifx_ppa_drv_init_qos_rate);
+ #endif //end of CONFIG_IFX_PPA_QOS_RATE_SHAPING
+ #ifdef CONFIG_IFX_PPA_QOS_WFQ
+  EXPORT_SYMBOL(ifx_ppa_drv_set_ctrl_qos_wfq);
+  EXPORT_SYMBOL(ifx_ppa_drv_get_ctrl_qos_wfq);
+  EXPORT_SYMBOL(ifx_ppa_drv_set_qos_wfq);
+  EXPORT_SYMBOL(ifx_ppa_drv_get_qos_wfq);
+  EXPORT_SYMBOL(ifx_ppa_drv_reset_qos_wfq);
+  EXPORT_SYMBOL(ifx_ppa_drv_init_qos_wfq);
+ #endif //CONFIG_IFX_PPA_QOS_WFQ
+#endif
 
-MODULE_LICENSE("GPL");

@@ -30,8 +30,8 @@
  */
 
 #define IFX_LEDC_VER_MAJOR              1
-#define IFX_LEDC_VER_MID                1
-#define IFX_LEDC_VER_MINOR              3
+#define IFX_LEDC_VER_MID                0
+#define IFX_LEDC_VER_MINOR              4
 
 
 
@@ -44,7 +44,6 @@
 /*
  *  Common Head File
  */
-#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
@@ -53,8 +52,7 @@
 #include <linux/init.h>
 #include <linux/ioctl.h>
 #include <linux/kallsyms.h>
-#include <linux/timer.h>
-#include <linux/delay.h>
+#include <asm/delay.h>
 
 /*
  *  Chip Specific Head File
@@ -66,7 +64,6 @@
 #include <ifx_gpio.h>
 #include <ifx_gptu.h>
 #include "ifxmips_ledc.h"
-
 
 
 /*
@@ -115,26 +112,15 @@ static INLINE int setup_gpt(int, unsigned long);
 static INLINE void release_gpt(int);
 
 /*
- *  Kernel Timer Setup & Release
- */
-static void timer_update_led(unsigned long);
-static INLINE int setup_update_timer(unsigned long);
-static INLINE void release_update_timer(void);
-
-/*
  *  Proc File Functions
  */
 static INLINE void proc_file_create(void);
 static INLINE void proc_file_delete(void);
 static int proc_read_version(char *, char **, off_t, int, int *, void *);
-static int proc_read_dbg(char *, char **, off_t, int, int *, void *);
-static int proc_write_dbg(struct file *, const char *, unsigned long, void *);
-static int proc_read_register(char *, char **, off_t, int, int *, void *);
 
 /*
  *  Proc Help Functions
  */
-static INLINE int strincmp(const char *, const char *, int);
 
 /*
  *  Init Help Functions
@@ -154,14 +140,12 @@ extern struct ifx_ledc_config_param g_board_ledc_hw_config; //  defined in board
  * ####################################
  */
 
-static spinlock_t g_ledc_register_lock; //  use spinlock rather than semaphore or mutex
-                                        //  because most functions run in user context
-                                        //  and they do not take much time to finish operation
+spinlock_t g_ledc_register_lock;//  use spinlock rather than semaphore or mutex
+                                //  because most functions run in user context
+                                //  and they do not take much time to finish operation
 
 static unsigned int g_f_ledc_on = 0;
 static unsigned long g_gpt_freq = 0;
-static struct timer_list g_update_timer;
-static unsigned long g_update_timer_interval = 0;
 
 static struct file_operations g_ledc_fops = {
     .open    = ifx_ledc_open,
@@ -360,53 +344,8 @@ static INLINE void release_gpt(int timer)
     }
 }
 
-static void timer_update_led(unsigned long arg)
-{
-    update_led();
-
-    if ( g_update_timer_interval ) {
-        g_update_timer.expires = jiffies + g_update_timer_interval;
-        add_timer(&g_update_timer);
-    }
-}
-
-static INLINE int setup_update_timer(unsigned long freq)
-{
-    unsigned long interval;
-
-    if ( freq == 0 ) {
-        release_update_timer();
-        return IFX_SUCCESS;
-    }
-
-    interval = (HZ * 10 + freq / 2) / freq;
-    if ( interval == 0 )
-        interval++;
-
-    if ( g_update_timer_interval == interval )
-        return IFX_SUCCESS;
-
-    if ( g_update_timer_interval )
-        release_update_timer();
-
-    g_update_timer_interval = interval;
-
-    g_update_timer.expires = jiffies + g_update_timer_interval;
-    add_timer(&g_update_timer);
-
-    return IFX_SUCCESS;
-}
-
-static INLINE void release_update_timer(void)
-{
-    del_timer(&g_update_timer);
-    g_update_timer_interval = 0;
-}
-
 static INLINE void proc_file_create(void)
 {
-    struct proc_dir_entry *res;
-
     g_ledc_dir = proc_mkdir("driver/ifx_ledc", NULL);
 
     create_proc_read_entry("version",
@@ -414,28 +353,10 @@ static INLINE void proc_file_create(void)
                             g_ledc_dir,
                             proc_read_version,
                             NULL);
-
-    res = create_proc_entry("dbg",
-                            0,
-                            g_ledc_dir);
-    if ( res ) {
-        res->read_proc  = proc_read_dbg;
-        res->write_proc = proc_write_dbg;
-    }
-
-    create_proc_read_entry("register",
-                            0,
-                            g_ledc_dir,
-                            proc_read_register,
-                            NULL);
 }
 
 static INLINE void proc_file_delete(void)
 {
-    remove_proc_entry("register", g_ledc_dir);
-
-    remove_proc_entry("dbg", g_ledc_dir);
-
     remove_proc_entry("version", g_ledc_dir);
 
     remove_proc_entry("driver/ifx_ledc", NULL);
@@ -457,129 +378,6 @@ static int proc_read_version(char *buf, char **start, off_t offset, int count, i
         return count;
     *eof = 1;
     return len;
-}
-
-static int proc_read_dbg(char *buf, char **start, off_t offset, int count, int *eof, void *data)
-{
-    int len = 0;
-
-    len += sprintf(buf + len, "error print      - %s\n", (g_dbg_enable & DBG_ENABLE_MASK_ERR)               ? "enabled" : "disabled");
-    len += sprintf(buf + len, "debug print      - %s\n", (g_dbg_enable & DBG_ENABLE_MASK_DEBUG_PRINT)       ? "enabled" : "disabled");
-    len += sprintf(buf + len, "assert           - %s\n", (g_dbg_enable & DBG_ENABLE_MASK_ASSERT)            ? "enabled" : "disabled");
-
-    *eof = 1;
-
-    return len;
-}
-
-static int proc_write_dbg(struct file *file, const char *buf, unsigned long count, void *data)
-{
-    static const char *dbg_enable_mask_str[] = {
-        " error print",
-        " err",
-        " debug print",
-        " dbg",
-        " assert",
-        " assert",
-        " all"
-    };
-    static const int dbg_enable_mask_str_len[] = {
-        12, 4,
-        12, 4,
-        7,  7,
-        4
-    };
-    u32 dbg_enable_mask[] = {
-        DBG_ENABLE_MASK_ERR,
-        DBG_ENABLE_MASK_DEBUG_PRINT,
-        DBG_ENABLE_MASK_ASSERT,
-        DBG_ENABLE_MASK_ALL
-    };
-
-    char str[2048];
-    char *p;
-
-    int len, rlen;
-
-    int f_enable = 0;
-    int i;
-
-    len = count < sizeof(str) ? count : sizeof(str) - 1;
-    rlen = len - copy_from_user(str, buf, len);
-    while ( rlen && str[rlen - 1] <= ' ' )
-        rlen--;
-    str[rlen] = 0;
-    for ( p = str; *p && *p <= ' '; p++, rlen-- );
-    if ( !*p )
-        return 0;
-
-    if ( strincmp(p, "enable", 6) == 0 ) {
-        p += 6;
-        f_enable = 1;
-    }
-    else if ( strincmp(p, "disable", 7) == 0 ) {
-        p += 7;
-        f_enable = -1;
-    }
-    else if ( strincmp(p, "help", 4) == 0 || *p == '?' ) {
-        printk("echo <enable/disable> [err/dbg/assert/all] > /proc/driver/ifx_ledc/dbg\n");
-    }
-
-    if ( f_enable ) {
-        if ( *p == 0 ) {
-            if ( f_enable > 0 )
-                g_dbg_enable |= DBG_ENABLE_MASK_ALL;
-            else
-                g_dbg_enable &= ~DBG_ENABLE_MASK_ALL;
-        }
-        else {
-            do {
-                for ( i = 0; i < NUM_ENTITY(dbg_enable_mask_str); i++ )
-                    if ( strincmp(p, dbg_enable_mask_str[i], dbg_enable_mask_str_len[i]) == 0 ) {
-                        if ( f_enable > 0 )
-                            g_dbg_enable |= dbg_enable_mask[i >> 1];
-                        else
-                            g_dbg_enable &= ~dbg_enable_mask[i >> 1];
-                        p += dbg_enable_mask_str_len[i];
-                        break;
-                    }
-            } while ( i < NUM_ENTITY(dbg_enable_mask_str) );
-        }
-    }
-
-    return count;
-}
-
-static int proc_read_register(char *buf, char **start, off_t offset, int count, int *eof, void *data)
-{
-    int len = 0;
-
-    len += sprintf(buf + len, "LED_CON0 - 0x%08x\n", IFX_REG_R32(IFX_LED_CON0));
-    len += sprintf(buf + len, "LED_CON1 - 0x%08x\n", IFX_REG_R32(IFX_LED_CON1));
-    len += sprintf(buf + len, "LED_CPU0 - 0x%08x\n", IFX_REG_R32(IFX_LED_CPU0));
-    len += sprintf(buf + len, "LED_CPU1 - 0x%08x\n", IFX_REG_R32(IFX_LED_CPU1));
-    len += sprintf(buf + len, "LED_AR   - 0x%08x\n", IFX_REG_R32(IFX_LED_AR));
-
-    *eof = 1;
-
-    return len;
-}
-
-static INLINE int strincmp(const char *p1, const char *p2, int n)
-{
-    int c1 = 0, c2;
-
-    while ( n && *p1 && *p2 ) {
-        c1 = *p1 >= 'A' && *p1 <= 'Z' ? *p1 + 'a' - 'A' : *p1;
-        c2 = *p2 >= 'A' && *p2 <= 'Z' ? *p2 + 'a' - 'A' : *p2;
-        if ( (c1 -= c2) )
-            return c1;
-        p1++;
-        p2++;
-        n--;
-    }
-
-    return n ? *p1 - *p2 : c1;
 }
 
 static INLINE int ifx_ledc_version(char *buf)
@@ -652,24 +450,6 @@ int ifx_ledc_set_data(unsigned int led, unsigned int data)
 }
 EXPORT_SYMBOL(ifx_ledc_set_data);
 
-int ifx_ledc_set_data2(unsigned int led1, unsigned int data1, unsigned int led2, unsigned int data2)
-{
-    unsigned long sys_flags;
-
-    if ( (led1 >= IFX_LEDC_MAX_LED) || (led2 > IFX_LEDC_MAX_LED) )
-        return IFX_ERROR;
-
-    spin_lock_irqsave(&g_ledc_register_lock, sys_flags);
-    LED_CPU0_LEDn_ON_SET2(led1, data1, led2, data2);
-    spin_unlock_irqrestore(&g_ledc_register_lock, sys_flags);
-
-    if ( LED_CON1_UPDATE_SRC == 0x00 )
-        return update_led();
-    else
-        return IFX_SUCCESS;
-}
-EXPORT_SYMBOL(ifx_ledc_set_data2);
-
 /*
  *  Description:
  *    Config LED controller.
@@ -713,19 +493,19 @@ int ifx_ledc_config(struct ifx_ledc_config_param *param)
     int i;
 
     if ( param == NULL ) {
-        err("param == NULL");
+        dbg("param == NULL");
         return IFX_ERROR;
     }
 
     if ( (param->operation_mask & IFX_LEDC_CFG_OP_NUMBER_OF_LED) && param->number_of_enabled_led > 0 && param->number_of_enabled_led <= IFX_LEDC_MAX_LED ) {
         if ( turn_on_ledc() != IFX_SUCCESS ) {
-            err("turn_on_ledc fail");
+            dbg("turn_on_ledc fail");
             return IFX_ERROR;
         }
     }
 
     if ( g_f_ledc_on == 0 ) {
-        err("ledc turned off");
+        dbg("ledc turned off");
         return IFX_ERROR;
     }
 
@@ -734,7 +514,7 @@ int ifx_ledc_config(struct ifx_ledc_config_param *param)
         mask = param->source_mask;
         while ( (i = clz(mask)) >= 0 ) {
             if ( i >= LED_CON0_EXT_SRC_MAX ) {
-                err("source_mask exceed range: 0x%08lx", param->source_mask);
+                dbg("source_mask exceed range: 0x%08lx", param->source_mask);
                 return IFX_ERROR;
             }
             spin_lock_irqsave(&g_ledc_register_lock, sys_flags);
@@ -749,7 +529,7 @@ int ifx_ledc_config(struct ifx_ledc_config_param *param)
         mask = param->blink_mask;
         while ( (i = clz(mask)) >= 0 ) {
             if ( i >= IFX_LEDC_MAX_LED ) {
-                err("blink_mask exceed range: 0x%08lx", param->blink_mask);
+                dbg("blink_mask exceed range: 0x%08lx", param->blink_mask);
                 return IFX_ERROR;
             }
             spin_lock_irqsave(&g_ledc_register_lock, sys_flags);
@@ -769,16 +549,12 @@ int ifx_ledc_config(struct ifx_ledc_config_param *param)
     /*  Update Clock    */
     if ( (param->operation_mask & IFX_LEDC_CFG_OP_UPDATE_CLOCK) ) {
         if ( param->update_clock > 0x02 ) {
-            err("update_clock exceed range: %lu", param->update_clock);
+            dbg("update_clock exceed range: %lu", param->update_clock);
             return IFX_ERROR;
         }
 
         switch ( param->update_clock ) {
             case LED_CON1_UPDATE_SRC_SOFTWARE:
-                if ( setup_update_timer(param->fpid) != IFX_SUCCESS ) {
-                    err("setup_update_timer fail");
-                    return IFX_ERROR;
-                }
                 spin_lock_irqsave(&g_ledc_register_lock, sys_flags);
                 LED_CON1_UPDATE_SRC_SET(0);
                 spin_unlock_irqrestore(&g_ledc_register_lock, sys_flags);
@@ -786,20 +562,18 @@ int ifx_ledc_config(struct ifx_ledc_config_param *param)
                 break;
             case LED_CON1_UPDATE_SRC_GPT:
                 if ( setup_gpt(LEDC_GPT_SRC_TIMER, param->fpid) != IFX_SUCCESS ) { //  Timer 2B
-                    err("setup_gpt fail");
+                    dbg("setup_gpt fail");
                     return IFX_ERROR;
                 }
-                release_update_timer();
                 spin_lock_irqsave(&g_ledc_register_lock, sys_flags);
                 LED_CON1_UPDATE_SRC_SET(1);
                 spin_unlock_irqrestore(&g_ledc_register_lock, sys_flags);
                 break;
             case LED_CON1_UPDATE_SRC_FPI:
                 if ( param->fpid > 3 ) {
-                    err("fpid exceed range: %lu", param->fpid);
+                    dbg("fpid exceed range: %lu", param->fpid);
                     return IFX_ERROR;
                 }
-                release_update_timer();
                 spin_lock_irqsave(&g_ledc_register_lock, sys_flags);
 #if defined(CONFIG_AMAZON_SE)
                 IFX_REG_W32_MASK(0, 1 << 16, IFX_CGU_IF_CLK);
@@ -810,7 +584,7 @@ int ifx_ledc_config(struct ifx_ledc_config_param *param)
                 release_gpt(LEDC_GPT_SRC_TIMER);
                 break;
             default:
-                err("update_clock not correct: %lu", param->update_clock);
+                dbg("update_clock not correct: %lu", param->update_clock);
                 return IFX_ERROR;
         }
     }
@@ -825,7 +599,7 @@ int ifx_ledc_config(struct ifx_ledc_config_param *param)
     /*  Shift Clock */
     if ( (param->operation_mask & IFX_LEDC_CFG_OP_SHIFT_CLOCK) ) {
         if ( param->fpis > 0x03 ) {
-            err("fpis exceed range: %lu", param->fpis);
+            dbg("fpis exceed range: %lu", param->fpis);
             return IFX_ERROR;
         }
         spin_lock_irqsave(&g_ledc_register_lock, sys_flags);
@@ -836,7 +610,7 @@ int ifx_ledc_config(struct ifx_ledc_config_param *param)
     /*  Data Offset */
     if ( (param->operation_mask & IFX_LEDC_CFG_OP_DATA_OFFSET) ) {
         if ( param->data_offset > 0x03 ) {
-            err("data_offset exceed range: %lu", param->data_offset);
+            dbg("data_offset exceed range: %lu", param->data_offset);
             return IFX_ERROR;
         }
         spin_lock_irqsave(&g_ledc_register_lock, sys_flags);
@@ -847,7 +621,7 @@ int ifx_ledc_config(struct ifx_ledc_config_param *param)
     /*  Number of LED   */
     if ( (param->operation_mask & IFX_LEDC_CFG_OP_NUMBER_OF_LED) ) {
         if ( param->number_of_enabled_led > IFX_LEDC_MAX_LED ) {
-            err("number_of_enabled_led exceed range: 0x%08lx", param->number_of_enabled_led);
+            dbg("number_of_enabled_led exceed range: 0x%08lx", param->number_of_enabled_led);
             return IFX_ERROR;
         }
         else if ( param->number_of_enabled_led > 16 ) {
@@ -874,7 +648,7 @@ int ifx_ledc_config(struct ifx_ledc_config_param *param)
         mask = param->mips0_access_mask;
         while ( (i = clz(mask)) >= 0 ) {
             if ( i >= IFX_LEDC_MAX_LED ) {
-                err("mips0_access_mask exceed range: 0x%08lx", param->mips0_access_mask);
+                dbg("mips0_access_mask exceed range: 0x%08lx", param->mips0_access_mask);
                 return IFX_ERROR;
             }
             spin_lock_irqsave(&g_ledc_register_lock, sys_flags);
@@ -889,7 +663,7 @@ int ifx_ledc_config(struct ifx_ledc_config_param *param)
         mask = param->data_mask;
         while ( (i = clz(mask)) >= 0 ) {
             if ( i >= IFX_LEDC_MAX_LED ) {
-                err("data_mask exceed range: 0x%08lx", param->data_mask);
+                dbg("data_mask exceed range: 0x%08lx", param->data_mask);
                 return IFX_ERROR;
             }
             spin_lock_irqsave(&g_ledc_register_lock, sys_flags);
@@ -916,30 +690,6 @@ EXPORT_SYMBOL(ifx_ledc_config);
  * ####################################
  */
 
-static int __devinit ifx_ledc_early_init(void)
-{
-    int ret;
-    struct ifx_ledc_config_param config = g_board_ledc_hw_config;
-
-    spin_lock_init(&g_ledc_register_lock);
-    setup_timer(&g_update_timer, timer_update_led, 0);
-
-    if ( (config.operation_mask & IFX_LEDC_CFG_OP_NUMBER_OF_LED) && config.number_of_enabled_led > 0 && config.number_of_enabled_led <= IFX_LEDC_MAX_LED ) {
-        if ( (config.operation_mask & IFX_LEDC_CFG_OP_UPDATE_CLOCK) && config.update_clock == LED_CON1_UPDATE_SRC_GPT ) {
-            config.update_clock = LED_CON1_UPDATE_SRC_SOFTWARE;
-            config.fpid = 0;
-        }
-        ret = ifx_ledc_config(&config);
-        if ( ret != IFX_SUCCESS ) {
-            err("LEDC board dependent init fail - %d", ret);
-            return ret;
-        }
-    }
-
-    return IFX_SUCCESS;
-}
-postcore_initcall(ifx_ledc_early_init);
-
 /**
  *  ifx_port_init - Initialize port structures
  *
@@ -952,15 +702,13 @@ postcore_initcall(ifx_ledc_early_init);
 static int __devinit ifx_ledc_init(void)
 {
     int ret;
-    struct ifx_ledc_config_param config = g_board_ledc_hw_config;
     char ver_str[256];
 
-    if ( (config.operation_mask & IFX_LEDC_CFG_OP_NUMBER_OF_LED) && config.number_of_enabled_led > 0 && config.number_of_enabled_led <= IFX_LEDC_MAX_LED
-        && (config.operation_mask & IFX_LEDC_CFG_OP_UPDATE_CLOCK) && config.update_clock == LED_CON1_UPDATE_SRC_GPT ) {
-        config.operation_mask &= IFX_LEDC_CFG_OP_UPDATE_CLOCK;
-        ret = ifx_ledc_config(&config);
+    spin_lock_init(&g_ledc_register_lock);
+
+    if ( (g_board_ledc_hw_config.operation_mask & IFX_LEDC_CFG_OP_NUMBER_OF_LED) && g_board_ledc_hw_config.number_of_enabled_led > 0 && g_board_ledc_hw_config.number_of_enabled_led <= IFX_LEDC_MAX_LED ) {
+        ret =ifx_ledc_config(&g_board_ledc_hw_config);
         if ( ret != IFX_SUCCESS ) {
-            turn_off_ledc();
             err("LEDC board dependent init fail - %d", ret);
             return ret;
         }
@@ -986,13 +734,7 @@ static void __exit ifx_ledc_exit(void)
 {
     proc_file_delete();
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-    if ( unregister_chrdev(IFX_LEDC_MAJOR, "ifx_ledc") ) {
-        err("Can not unregister LEDC device (major %d)!", IFX_LEDC_MAJOR);
-    }
-#else
     unregister_chrdev(IFX_LEDC_MAJOR, "ifx_ledc");
-#endif
 
     turn_off_ledc();
 }

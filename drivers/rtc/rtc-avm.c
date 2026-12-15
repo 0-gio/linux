@@ -20,7 +20,7 @@
 /*--- #define RTC_AVM_DEBUG           1 ---*/
 /*--- #define RTC_AVM_DEVICE_COUNT    2 ---*/
 
-static struct platform_device *rtc_avm0 = NULL, *rtc_avm1 __attribute__((unused)) = NULL;
+static struct platform_device *rtc_avm0 = NULL, *rtc_avm1 = NULL;
 
 #define RTC_AVM_AIE         0x01
 #define RTC_AVM_UIE         0x02
@@ -153,7 +153,7 @@ static int avm_rtc_set_alarm(struct device *dev, struct rtc_wkalrm *alrm) {
 \*--------------------------------------------------------------------------------*/
 static int avm_rtc_read_time(struct device *dev, struct rtc_time *tm) {
     unsigned long long time;
-	unsigned long flags __attribute__((unused));
+	unsigned long flags;
     time = rtc_avm_time;
 
 	rtc_time_to_tm((unsigned int)(time), tm);
@@ -184,7 +184,6 @@ static int avm_rtc_set_time(struct device *dev, struct rtc_time *tm) {
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static int avm_rtc_set_mmss(struct device *dev, unsigned long secs)__attribute__((unused));
 static int avm_rtc_set_mmss(struct device *dev, unsigned long secs) {
 #ifdef RTC_AVM_DEBUG
     printk(KERN_ERR "[avm-rtc]: avm_rtc_set_mmss\n");
@@ -277,7 +276,7 @@ static int avm_rtc_ioctl(struct device *dev, unsigned int cmd, unsigned long arg
 
         case RTC_IRQP_READ:
             {
-                if (copy_to_user(uarg, (void const*)&avm_irq_rate, sizeof(avm_irq_rate)))
+                if (copy_to_user(uarg, &avm_irq_rate, sizeof(avm_irq_rate)))
                     return -EFAULT;
 #ifdef RTC_AVM_DEBUG
                 printk(KERN_ERR "[avm-rtc] read irq poll rate\n");
@@ -290,7 +289,7 @@ static int avm_rtc_ioctl(struct device *dev, unsigned int cmd, unsigned long arg
 #ifdef RTC_AVM_DEBUG
                 printk(KERN_ERR "[avm-rtc] set irq poll rate\n");
 #endif /*--- #ifdef RTC_AVM_DEBUG ---*/
-                if (copy_to_user((void*)&avm_irq_rate, uarg, sizeof(avm_irq_rate)))
+                if (copy_to_user(&avm_irq_rate, uarg, sizeof(avm_irq_rate)))
                     return -EFAULT;
             }
             break;
@@ -377,10 +376,7 @@ static int avm_rtc_probe(struct platform_device *plat_dev) {
 		err = PTR_ERR(rtc);
 		return err;
 	}
-	err = device_create_file(&plat_dev->dev, &dev_attr_irq);
-    if(err) {
-        printk(KERN_ERR "[avm-rtc]: device_create_file returned the following error: %d\n", err);
-    }
+	device_create_file(&plat_dev->dev, &dev_attr_irq);
 
 	platform_set_drvdata(plat_dev, rtc);
 
@@ -407,7 +403,7 @@ static int __devexit avm_rtc_remove(struct platform_device *plat_dev) {
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static struct platform_driver avm_driver = {
+static struct platform_driver avm_drv = {
 	.probe	= avm_rtc_probe,
 	.remove = __devexit_p(avm_rtc_remove),
 	.driver = {
@@ -424,7 +420,7 @@ static int __init avm_rtc_init(void)
 
 	spin_lock_init(&avm_rtc_irq_lock);
 
-	if ((err = platform_driver_register(&avm_driver)))
+	if ((err = platform_driver_register(&avm_drv)))
 		return err;
 
 	if ((rtc_avm0 = platform_device_alloc("rtc-avm", 0)) == NULL) {
@@ -458,9 +454,7 @@ static int __init avm_rtc_init(void)
 
 	return 0;
 
-#if RTC_AVM_DEVICE_COUNT > 1
 exit_device_unregister:
-#endif /*--- #if RTC_AVM_DEVICE_COUNT > 1 ---*/
 	platform_device_unregister(rtc_avm0);
 
 exit_free_avm1:
@@ -468,13 +462,11 @@ exit_free_avm1:
 	platform_device_put(rtc_avm1);
 #endif /*--- #if RTC_AVM_DEVICE_COUNT > 1 ---*/
 
-#if RTC_AVM_DEVICE_COUNT > 1
 exit_free_avm0:
-#endif /*--- #if RTC_AVM_DEVICE_COUNT > 1 ---*/
 	platform_device_put(rtc_avm0);
 
 exit_driver_unregister:
-	platform_driver_unregister(&avm_driver);
+	platform_driver_unregister(&avm_drv);
 	return err;
 }
 
@@ -489,7 +481,7 @@ static void __exit avm_rtc_exit(void)
 #endif /*--- #if RTC_AVM_DEVICE_COUNT > 1 ---*/
     device_destroy(rtc_avm_osclass, rtc_avm0->dev.devt);
     class_destroy(rtc_avm_osclass);
-	platform_driver_unregister(&avm_driver);
+	platform_driver_unregister(&avm_drv);
 }
 
 /*--- MODULE_AUTHOR("Alessandro Zummo <a.zummo@towertech.it>"); ---*/
