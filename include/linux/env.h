@@ -1,7 +1,7 @@
 #ifndef _ENV_H_
 #define _ENV_H_
 #include <linux/types.h>
-#include <avm/enh/prom_config_legacy.h>
+#include <avm/enh/prom_config.h>
 
 #if IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT)
 
