@@ -32,6 +32,7 @@
 #include <avm/sammel/helpers.h>
 #include <avm/compat/timer.h>
 #include <avm/compat/misc.h>
+#include <asm/mach_avm.h>
 
 
 #if defined(CONFIG_AVM_FASTIRQ)
@@ -46,36 +47,33 @@
 #define MAILBOX_SIZE 512U
 
 #if defined(CONFIG_SOC_GRX500)
-#include "platform_grx.h"
+#include "arch_grx.h"
 #endif /*--- #if defined(CONFIG_SOC_GRX500) ---*/
 
 #if defined(CONFIG_MACH_PUMA7)
 #if defined(CONFIG_X86_PUMA7)
-#include "platform_puma7x.h"
+#include "arch_puma7x.h"
 #else
-#include "platform_puma7.h"
+#include "arch_puma7.h"
 #endif
 
 #endif
 
-#if defined(CONFIG_MACH_BCM963138) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM96764) || defined(CONFIG_BCM96766)
-#include "platform_brcma.h"
+#if defined(CONFIG_MACH_BCM963138) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM96764)
+#include "arch_brcma.h"
 #endif /*--- #if defined(CONFIG_MACH_BCM963138) || defined(CONFIG_BCM963178) ---*/
 
 #if defined(CONFIG_ARCH_IPQ9574) || defined(CONFIG_ARCH_IPQ5018) \
 	|| defined(CONFIG_ARCH_IPQ40XX) || defined(CONFIG_ARCH_IPQ5332) \
 	|| defined(CONFIG_ARCH_IPQ8074)
-#include "platform_ipq.h"
+#include "arch_ipq.h"
 #endif
 
-#if defined(CONFIG_ARCH_ECONET)
-#include "platform_airoha01.h"
-#endif
 
 #if defined(CONFIG_SOC_AR724X) || defined(CONFIG_SOC_AR934X) ||                \
 	defined(CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_QCA953X) ||          \
 	defined(CONFIG_SOC_QCA956X)
-#include "platform_scrpn.h"
+#include "arch_scrpn.h"
 #endif /*--- #if defined(CONFIG_SOC_AR724X) || defined(CONFIG_SOC_AR934X) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_QCA953X) || defined(CONFIG_SOC_QCA956X)  ---*/
 
 #include <avm/enh/fw_info.h>

@@ -12,49 +12,9 @@
 #include <linux/interrupt.h>
 #include <linux/ratelimit.h>
 #include <linux/irq.h>
+#include <linux/sched/isolation.h>
 
 #include "internals.h"
-
-#ifdef CONFIG_BCM_KF_CPU_AFFINITY_HINT
-void bcm63xx_rehint_one_irq(struct irq_desc *desc, int cpu)
-{
-	struct irq_data *d = irq_desc_get_irq_data(desc);
-	struct cpumask *affinity_dst;
-	const struct cpumask *affinity = affinity_dst = d->common->affinity;
-	struct irq_chip *c;
-
-	/*
-	 * If this is a per-CPU interrupt then we have nothing to do.
-	 */
-	if (irqd_is_per_cpu(d))
-		return;
-
-	/*
-	 * If there is no affinity_hint then we have nothing to do.
-	 */
-	if (!desc->affinity_hint)
-		return;
-
-	/*
-	 * If affinity matches affinity_hint then we have nothing to do.
-	 */
-	if (cpumask_equal(affinity, desc->affinity_hint))
-		return;
-
-	affinity = desc->affinity_hint;
-
-	// ignore irq_set_affinity failures due to affinity_hint
-	// not intersecting cpu_online_mask
-	c = irq_data_get_irq_chip(d);
-	if (!c->irq_set_affinity)
-		pr_warn("IRQ%u: unable to set affinity\n", d->irq);
-	else if (c->irq_set_affinity(d, affinity, false) == IRQ_SET_MASK_OK) {
-		pr_info("IRQ%d: affinity change from %32pbl to %32pbl\n",
-				d->irq, affinity_dst, affinity);
-		cpumask_copy(affinity_dst, affinity);
-	}
-}
-#endif
 
 /* For !GENERIC_IRQ_EFFECTIVE_AFF_MASK this looks at general affinity mask */
 static inline bool irq_needs_fixup(struct irq_data *d)
@@ -160,13 +120,6 @@ static bool migrate_one_irq(struct irq_desc *desc)
 			irq_shutdown_and_deactivate(desc);
 			return false;
 		}
-#ifdef CONFIG_BCM_KF_CPU_AFFINITY_HINT
-		// affine cpu is offline; any hinted cpu online?
-		if (desc->affinity_hint && cpumask_any_and(desc->affinity_hint,
-					cpu_online_mask) < nr_cpu_ids)
-			affinity = desc->affinity_hint;
-		else
-#endif
 		affinity = cpu_online_mask;
 		brokeaff = true;
 	}
@@ -213,10 +166,24 @@ void irq_migrate_all_off_this_cpu(void)
 		raw_spin_unlock(&desc->lock);
 
 		if (affinity_broken) {
-			pr_warn_ratelimited("IRQ %u: no longer affine to CPU%u\n",
+			pr_debug_ratelimited("IRQ %u: no longer affine to CPU%u\n",
 					    irq, smp_processor_id());
 		}
 	}
+}
+
+static bool hk_should_isolate(struct irq_data *data, unsigned int cpu)
+{
+	const struct cpumask *hk_mask;
+
+	if (!housekeeping_enabled(HK_FLAG_MANAGED_IRQ))
+		return false;
+
+	hk_mask = housekeeping_cpumask(HK_FLAG_MANAGED_IRQ);
+	if (cpumask_subset(irq_data_get_effective_affinity_mask(data), hk_mask))
+		return false;
+
+	return cpumask_test_cpu(cpu, hk_mask);
 }
 
 static void irq_restore_affinity_of_irq(struct irq_desc *desc, unsigned int cpu)
@@ -236,9 +203,11 @@ static void irq_restore_affinity_of_irq(struct irq_desc *desc, unsigned int cpu)
 	/*
 	 * If the interrupt can only be directed to a single target
 	 * CPU then it is already assigned to a CPU in the affinity
-	 * mask. No point in trying to move it around.
+	 * mask. No point in trying to move it around unless the
+	 * isolation mechanism requests to move it to an upcoming
+	 * housekeeping CPU.
 	 */
-	if (!irqd_is_single_target(data))
+	if (!irqd_is_single_target(data) || hk_should_isolate(data, cpu))
 		irq_set_affinity_locked(data, affinity, false);
 }
 
@@ -256,9 +225,6 @@ int irq_affinity_online_cpu(unsigned int cpu)
 		desc = irq_to_desc(irq);
 		raw_spin_lock_irq(&desc->lock);
 		irq_restore_affinity_of_irq(desc, cpu);
-#ifdef CONFIG_BCM_KF_CPU_AFFINITY_HINT
-		bcm63xx_rehint_one_irq(desc, cpu);
-#endif
 		raw_spin_unlock_irq(&desc->lock);
 	}
 	irq_unlock_sparse();

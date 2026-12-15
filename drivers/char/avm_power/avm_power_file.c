@@ -38,8 +38,11 @@
 #include <linux/swap.h>
 #include <asm/errno.h>
 #include <linux/cdev.h>
+#include <asm/mach_avm.h>
 
 #include "avm_power.h"
+
+#define LOCAL_MAJOR     AVM_POWER_MAJOR
 
 /*--- #define DEBUG_TRACE_POWERTAB ---*/
 #if defined(DEBUG_TRACE_POWERTAB)

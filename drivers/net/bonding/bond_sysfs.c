@@ -1,5 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * Copyright(c) 2004-2005 Intel Corporation. All rights reserved.
+ * Copyright(c) 2004-2017 Intel Corporation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms of the GNU General Public License as published by the
@@ -319,6 +320,18 @@ static ssize_t bonding_show_arp_targets(struct device *d,
 static DEVICE_ATTR(arp_ip_target, 0644,
 		   bonding_show_arp_targets, bonding_sysfs_store_option);
 
+/* Show the arp missed max. */
+static ssize_t bonding_show_missed_max(struct device *d,
+				       struct device_attribute *attr,
+				       char *buf)
+{
+	struct bonding *bond = to_bond(d);
+
+	return sprintf(buf, "%u\n", bond->params.missed_max);
+}
+static DEVICE_ATTR(arp_missed_max, 0644,
+		   bonding_show_missed_max, bonding_sysfs_store_option);
+
 /* Show the up and down delays. */
 static ssize_t bonding_show_downdelay(struct device *d,
 				      struct device_attribute *attr,
@@ -343,10 +356,36 @@ static ssize_t bonding_show_updelay(struct device *d,
 static DEVICE_ATTR(updelay, 0644,
 		   bonding_show_updelay, bonding_sysfs_store_option);
 
-/* Show the LACP interval. */
-static ssize_t bonding_show_lacp(struct device *d,
-				 struct device_attribute *attr,
-				 char *buf)
+static ssize_t bonding_show_peer_notif_delay(struct device *d,
+					     struct device_attribute *attr,
+					     char *buf)
+{
+	struct bonding *bond = to_bond(d);
+
+	return sprintf(buf, "%d\n",
+		       bond->params.peer_notif_delay * bond->params.miimon);
+}
+static DEVICE_ATTR(peer_notif_delay, 0644,
+		   bonding_show_peer_notif_delay, bonding_sysfs_store_option);
+
+/* Show the LACP activity and interval. */
+static ssize_t bonding_show_lacp_active(struct device *d,
+					struct device_attribute *attr,
+					char *buf)
+{
+	struct bonding *bond = to_bond(d);
+	const struct bond_opt_value *val;
+
+	val = bond_opt_get_val(BOND_OPT_LACP_ACTIVE, bond->params.lacp_active);
+
+	return sprintf(buf, "%s %d\n", val->string, bond->params.lacp_active);
+}
+static DEVICE_ATTR(lacp_active, 0644,
+		   bonding_show_lacp_active, bonding_sysfs_store_option);
+
+static ssize_t bonding_show_lacp_rate(struct device *d,
+				      struct device_attribute *attr,
+				      char *buf)
 {
 	struct bonding *bond = to_bond(d);
 	const struct bond_opt_value *val;
@@ -356,7 +395,7 @@ static ssize_t bonding_show_lacp(struct device *d,
 	return sprintf(buf, "%s %d\n", val->string, bond->params.lacp_fast);
 }
 static DEVICE_ATTR(lacp_rate, 0644,
-		   bonding_show_lacp, bonding_sysfs_store_option);
+		   bonding_show_lacp_rate, bonding_sysfs_store_option);
 
 static ssize_t bonding_show_min_links(struct device *d,
 				      struct device_attribute *attr,
@@ -389,6 +428,7 @@ static ssize_t bonding_show_num_peer_notif(struct device *d,
 					   char *buf)
 {
 	struct bonding *bond = to_bond(d);
+
 	return sprintf(buf, "%d\n", bond->params.num_peer_notif);
 }
 static DEVICE_ATTR(num_grat_arp, 0644,
@@ -500,6 +540,7 @@ static ssize_t bonding_show_ad_aggregator(struct device *d,
 
 	if (BOND_MODE(bond) == BOND_MODE_8023AD) {
 		struct ad_info ad_info;
+
 		count = sprintf(buf, "%d\n",
 				bond_3ad_get_active_agg_info(bond, &ad_info)
 				?  0 : ad_info.aggregator_id);
@@ -520,6 +561,7 @@ static ssize_t bonding_show_ad_num_ports(struct device *d,
 
 	if (BOND_MODE(bond) == BOND_MODE_8023AD) {
 		struct ad_info ad_info;
+
 		count = sprintf(buf, "%d\n",
 				bond_3ad_get_active_agg_info(bond, &ad_info)
 				?  0 : ad_info.ports);
@@ -540,6 +582,7 @@ static ssize_t bonding_show_ad_actor_key(struct device *d,
 
 	if (BOND_MODE(bond) == BOND_MODE_8023AD && capable(CAP_NET_ADMIN)) {
 		struct ad_info ad_info;
+
 		count = sprintf(buf, "%d\n",
 				bond_3ad_get_active_agg_info(bond, &ad_info)
 				?  0 : ad_info.actor_key);
@@ -560,6 +603,7 @@ static ssize_t bonding_show_ad_partner_key(struct device *d,
 
 	if (BOND_MODE(bond) == BOND_MODE_8023AD && capable(CAP_NET_ADMIN)) {
 		struct ad_info ad_info;
+
 		count = sprintf(buf, "%d\n",
 				bond_3ad_get_active_agg_info(bond, &ad_info)
 				?  0 : ad_info.partner_key);
@@ -580,6 +624,7 @@ static ssize_t bonding_show_ad_partner_mac(struct device *d,
 
 	if (BOND_MODE(bond) == BOND_MODE_8023AD && capable(CAP_NET_ADMIN)) {
 		struct ad_info ad_info;
+
 		if (!bond_3ad_get_active_agg_info(bond, &ad_info))
 			count = sprintf(buf, "%pM\n", ad_info.partner_system);
 	}
@@ -664,6 +709,7 @@ static ssize_t bonding_show_tlb_dynamic_lb(struct device *d,
 					   char *buf)
 {
 	struct bonding *bond = to_bond(d);
+
 	return sprintf(buf, "%d\n", bond->params.tlb_dynamic_lb);
 }
 static DEVICE_ATTR(tlb_dynamic_lb, 0644,
@@ -724,22 +770,6 @@ static ssize_t bonding_show_ad_user_port_key(struct device *d,
 static DEVICE_ATTR(ad_user_port_key, 0644,
 		   bonding_show_ad_user_port_key, bonding_sysfs_store_option);
 
-#if defined(CONFIG_BCM_KF_KBONDING) && defined(CONFIG_BCM_KERNEL_BONDING)
-static ssize_t bonding_show_async_linkspeed(struct device *d,
-				 struct device_attribute *attr,
-				 char *buf)
-{
-	struct bonding *bond = to_bond(d);
-	const struct bond_opt_value *val;
-
-	val = bond_opt_get_val(BOND_OPT_ASYNC_LINKSPEED, bond->params.async_linkspeed);
-
-	return sprintf(buf, "%s %d\n", val->string, bond->params.async_linkspeed);
-}
-static DEVICE_ATTR(async_linkspeed, S_IRUGO | S_IWUSR,
-		   bonding_show_async_linkspeed, bonding_sysfs_store_option);
-#endif /* defined(CONFIG_BCM_KF_KBONDING) && defined(CONFIG_BCM_KERNEL_BONDING) */
-
 static struct attribute *per_bond_attrs[] = {
 	&dev_attr_slaves.attr,
 	&dev_attr_mode.attr,
@@ -750,6 +780,8 @@ static struct attribute *per_bond_attrs[] = {
 	&dev_attr_arp_ip_target.attr,
 	&dev_attr_downdelay.attr,
 	&dev_attr_updelay.attr,
+	&dev_attr_peer_notif_delay.attr,
+	&dev_attr_lacp_active.attr,
 	&dev_attr_lacp_rate.attr,
 	&dev_attr_ad_select.attr,
 	&dev_attr_xmit_hash_policy.attr,
@@ -776,9 +808,7 @@ static struct attribute *per_bond_attrs[] = {
 	&dev_attr_ad_actor_sys_prio.attr,
 	&dev_attr_ad_actor_system.attr,
 	&dev_attr_ad_user_port_key.attr,
-#if defined(CONFIG_BCM_KF_KBONDING) && defined(CONFIG_BCM_KERNEL_BONDING)
-	&dev_attr_async_linkspeed.attr,
-#endif /* defined(CONFIG_BCM_KF_KBONDING) && defined(CONFIG_BCM_KERNEL_BONDING) */
+	&dev_attr_arp_missed_max.attr,
 	NULL,
 };
 
@@ -836,3 +866,107 @@ void bond_prepare_sysfs_group(struct bonding *bond)
 	bond->dev->sysfs_groups[0] = &bonding_group;
 }
 
+/* sysfs handlers */
+ssize_t bonding_show_man_linkprop(struct device *dev, struct device_attribute *attr,
+		char *buf)
+{
+	struct slave * slave;
+
+	printk(KERN_ERR"bonding_show_man_linkprop\n");
+
+	slave = container_of(attr, struct slave, man_linkprop);
+
+	return scnprintf(buf, (ssize_t)PAGE_SIZE, "%d %d %d\n", slave->man_link, slave->man_speed, slave->man_duplex);
+}
+
+ssize_t bonding_store_man_linkprop(struct device *dev, struct device_attribute *attr,
+		 const char *buf, size_t count)
+{
+	struct slave * slave;
+    int man_link;
+    int man_speed;
+    int man_duplex;
+    int link_changed;
+    int link_prev;
+    int prev_speed;
+    int prev_duplex;
+
+	slave = container_of(attr, struct slave, man_linkprop);
+
+	sscanf(buf,"%d %d %d", &man_link, &man_speed, &man_duplex);
+
+	link_prev = slave->man_link;
+	prev_speed = slave->man_duplex;
+	prev_duplex = man_duplex;
+	link_changed = (prev_speed != man_speed) || (prev_duplex != man_duplex);
+
+	slave->man_link   = man_link;
+	slave->man_speed  = man_speed;
+	slave->man_duplex = man_duplex;
+
+	switch(man_link) {
+	    case 1:
+	    	switch (link_prev) {
+	    	case 1: /* UP->UP */
+	    		if (link_changed) {
+	    			bond_slave_netdev_event(NETDEV_CHANGE, slave->dev);
+	    		}
+	    		break;
+
+	    	case -1: /* AUTODETECT->UP */
+			    bond_slave_netdev_event(NETDEV_UP, slave->dev);
+			    break;
+
+	    	case 0:  /* DOWN->UP */
+			    bond_slave_netdev_event(NETDEV_UP, slave->dev);
+			    break;
+
+	    	default: 
+	    		/* kernel overrun */
+                break;
+	    	}
+	    	break;
+
+	    case 0: /* ANY->DOWN */
+	    	if (link_prev != 0) {
+	    	    bond_slave_netdev_event(NETDEV_DOWN, slave->dev);
+	    	}
+	    	break;
+
+	    case -1:
+	    	switch (link_prev) {
+	    	case 1: /* UP->AUTODETECT */
+	    		if (bond_slave_is_up(slave)) {
+	    		   bond_slave_netdev_event(NETDEV_CHANGE, slave->dev);
+	    		}
+	    		else
+	    		{
+		    	   bond_slave_netdev_event(NETDEV_DOWN, slave->dev);
+	    		}
+	    		break;
+
+	    	case 0: /* DOWN->AUTODETECT */
+	    		if (bond_slave_is_up(slave)) {
+	    			bond_slave_netdev_event(NETDEV_UP, slave->dev);
+	    		}
+	    		break;
+
+	    	case -1: /* AUTODETECT->AUTODETECT */
+	    		break; /* nothing to do */
+
+	    	default:
+	    		/* kernel overrun */
+	      		break;
+	    	}
+	    	break;
+
+	    default:
+	    	/* illegal value. recover previous values */
+	    	slave->man_link = link_prev;
+	    	slave->man_speed  = prev_speed;
+	    	slave->man_duplex = prev_duplex;
+	    	break;
+
+	}
+	return count;
+}
