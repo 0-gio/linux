@@ -1,6 +1,6 @@
-/**
+/*------------------------------------------------------------------------------------------*\
  * Backtrace
- */
+\*------------------------------------------------------------------------------------------*/
 #include <asm/sections.h>
 #include <asm/inst.h>
 #include <linux/kernel.h>
@@ -24,9 +24,8 @@
 //#include <asm/mipsmtregs.h>
 //#include <asm/mach_avm.h>
 #include <asm/ptrace.h>
-
-/**
- */
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
 //ORINGINAL: mips_frame_info [arch/mips/kernel/process.c +207]
 struct mips_frame_info {
 	void            *func;
@@ -34,26 +33,22 @@ struct mips_frame_info {
 	int             frame_size;
 	int             pc_offset;
 };
-
-/**
- * ORIGINAL: is_kernel [kernel/kallsyms.c +70]
- */
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+//ORIGINAL: is_kernel [kernel/kallsyms.c +70]
 static inline int is_kernel(unsigned long addr)
 {
 	//that will only work with CONFIG_KALLSYMS_ALL = 1//
-	if (addr >= (unsigned long)_stext && addr <= (unsigned long)_end)
+	if(addr >= (unsigned long)_stext && addr <= (unsigned long)_end)
 		return 1;
 	return 0;
 }
-
-/**
- */
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
 extern const unsigned long kallsyms_num_syms __attribute__((weak, section(".rodata")));
 extern const unsigned long kallsyms_addresses[] __attribute__((weak));
 
-/**
- * ORIGINAL: get_symbol_pos [kernel/kallsyms.c +214]
- */
+//ORIGINAL: get_symbol_pos [kernel/kallsyms.c +214]
 static unsigned long get_symbol_pos(unsigned long addr)
 {
 	unsigned long symbol_start = 0, symbol_end = 0;
@@ -103,43 +98,42 @@ static unsigned long get_symbol_pos(unsigned long addr)
 	return addr - symbol_start;
 
 }
-
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 101)
-/**
- */
+/**--------------------------------------------------------------------------------**\
+\**--------------------------------------------------------------------------------**/
 static const char *symname(struct mod_kallsyms *kallsyms, unsigned int symnum)
 {
 	return kallsyms->strtab + kallsyms->symtab[symnum].st_name;
 }
-
-/**
- * ORIGINAL: get_ksymbol [kernel/module.c +3520]
- */
+/**--------------------------------------------------------------------------------**\
+\**--------------------------------------------------------------------------------**/
+//ORIGINAL: get_ksymbol [kernel/module.c +3520]
 static unsigned long get_ksymbol(struct module *mod, unsigned long addr)
 {
 	unsigned int i, best = 0;
 	struct mod_kallsyms *kallsyms = rcu_dereference_sched(mod->kallsyms);
 
-	/* Scan for closest preceding symbol. (ELF starts real symbols at 1). */
+	/* Scan for closest preceding symbol. (ELF
+	   starts real symbols at 1). */
 	for (i = 1; i < kallsyms->num_symtab; i++) {
 		if (kallsyms->symtab[i].st_shndx == SHN_UNDEF)
 			continue;
 
-		/* We ignore unnamed symbols: they're uninformative * and inserted at a whim. */
+		/* We ignore unnamed symbols: they're uninformative
+		 * and inserted at a whim. */
 		if (*symname(kallsyms, i) == '\0')
 			continue;
 
 		if (kallsyms->symtab[i].st_value <= addr
 			&& kallsyms->symtab[i].st_value > kallsyms->symtab[best].st_value)
 			best = i;
-#if 0
-		/* We ignore unnamed symbols: they're uninformative and inserted at a whim. */
-		if (kallsyms->symtab[i].st_value <= addr
-			&& kallsyms->symtab[i].st_value > kallsyms->symtab[best].st_value
-			&& *(mod->strtab + mod->symtab[i].st_name) != '\0'
-			&& !is_arm_mapping_symbol(mod->strtab + mod->symtab[i].st_name))
-			best = i;
-#endif
+//  	/* We ignore unnamed symbols: they're uninformative
+//  	 * and inserted at a whim. */
+//  	if (kallsyms->symtab[i].st_value <= addr
+//  	    && kallsyms->symtab[i].st_value > kallsyms->symtab[best].st_value
+//  	    && *(mod->strtab + mod->symtab[i].st_name) != '\0')
+//  	   // && !is_arm_mapping_symbol(mod->strtab + mod->symtab[i].st_name))
+//  		best = i;
 	}
 
 	if (!best)
@@ -152,12 +146,14 @@ static unsigned long get_ksymbol(struct module *mod, unsigned long addr)
 {
 	unsigned int i, best = 0;
 
-	/* Scan for closest preceding symbol. (ELF starts real symbols at 1). */
+	/* Scan for closest preceding symbol. (ELF
+	   starts real symbols at 1). */
 	for (i = 1; i < mod->num_symtab; i++) {
 		if (mod->symtab[i].st_shndx == SHN_UNDEF)
 			continue;
 
-		/* We ignore unnamed symbols: they're uninformative and inserted at a whim. */
+		/* We ignore unnamed symbols: they're uninformative
+		 * and inserted at a whim. */
 		if (mod->symtab[i].st_value <= addr
 			&& mod->symtab[i].st_value > mod->symtab[best].st_value
 			&& *(mod->strtab + mod->symtab[i].st_name) != '\0')
@@ -171,31 +167,28 @@ static unsigned long get_ksymbol(struct module *mod, unsigned long addr)
 	return addr - mod->symtab[best].st_value;
 }
 #endif
-
-/**
- * ORIGINAL: kallsyms_lookup_size_offset [kernel/kallsyms.c +274]
- */
+/**--------------------------------------------------------------------------------**\
+\**--------------------------------------------------------------------------------**/
+//ORIGINAL: kallsyms_lookup_size_offset [kernel/kallsyms.c +274]
 static inline int kallsyms_lookup_offset(unsigned long addr, unsigned long *offset)
 {
 	struct module *mod = NULL;
-
-	//alles was nicht im Kernel ist interessiert uns erstmal nicht
-	if (is_kernel(addr)) {
+	//alles was nicht im Kernel ist interessiert uns erstmal nicht 
+	if(is_kernel(addr)) {
 		*offset = get_symbol_pos(addr);
 		return 1;
 	}
 	mod = __module_address(addr);
-	if (mod) { //falls wir ein modul gefunden haben müssen wir den offset setzen!
-		*offset = get_ksymbol(mod, addr);
+	if(mod) { //falls wir ein modul gefunden haben müssen wir den offset setzen!
+		*offset = get_ksymbol(mod,addr); 
 		return 1;
 	}
 	return 0;
 
 }
-
-/**
- * ORIGINIAL: is_ra_save_ins [arch/mips/kernel/process.c +217]
- */
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+//ORIGINIAL: is_ra_save_ins [arch/mips/kernel/process.c +217]
 static inline int is_ra_save_ins(union mips_instruction *ip)
 {
 	/* sw / sd $ra, offset($sp) */
@@ -203,10 +196,9 @@ static inline int is_ra_save_ins(union mips_instruction *ip)
 		ip->i_format.rs == 29 &&
 		ip->i_format.rt == 31;
 }
-
-/**
- * ORIGINIAL: is_jump_ins [arch/mips/kernel/process.c +257]
- */
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+//ORIGINIAL: is_jump_ins [arch/mips/kernel/process.c +257]
 static inline int is_jump_ins(union mips_instruction *ip)
 {
 	if (ip->j_format.opcode == j_op)
@@ -218,10 +210,9 @@ static inline int is_jump_ins(union mips_instruction *ip)
 	return ip->r_format.func == jalr_op || ip->r_format.func == jr_op;
 
 }
-
-/**
- * ORIGINIAL: is_sp_move_ins [arch/mips/kernel/process.c +291]
- */
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+//ORIGINIAL: is_sp_move_ins [arch/mips/kernel/process.c +291]
 static inline int is_sp_move_ins(union mips_instruction *ip)
 {
 	/* addiu/daddiu sp,sp,-imm */
@@ -231,15 +222,14 @@ static inline int is_sp_move_ins(union mips_instruction *ip)
 		return 1;
 	return 0;
 }
-
-/**
- * ORINGINAL: get_frame_info [arch/mips/kernel/process.c +323]
- */
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+//ORINGINAL: get_frame_info [arch/mips/kernel/process.c +323]
 static int get_frame_info(struct mips_frame_info *info)
 {
 	union mips_instruction *ip = info->func;
-	unsigned int max_insns = info->func_size / sizeof(union mips_instruction);
-	unsigned int i;
+	unsigned max_insns = info->func_size / sizeof(union mips_instruction);
+	unsigned i;
 
 	info->pc_offset = -1;
 	info->frame_size = 0;
@@ -256,8 +246,9 @@ static int get_frame_info(struct mips_frame_info *info)
 		if (is_jump_ins(ip))
 			break;
 		if (!info->frame_size) {
-			if (is_sp_move_ins(ip)) {
-				info->frame_size = -ip->i_format.simmediate;
+			if (is_sp_move_ins(ip))
+			{
+				info->frame_size = - ip->i_format.simmediate;
 			}
 			continue;
 		}
@@ -275,18 +266,16 @@ static int get_frame_info(struct mips_frame_info *info)
 err:
 	return -1;
 }
-
-extern void ret_from_irq(void);
-extern void ret_from_exception(void);
-
-/**
- * ORIGNIAL: unwind_stack_by_address [arch/mips/kernel/process.c +458]
- */
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+//ORIGNIAL: unwind_stack_by_address [arch/mips/kernel/process.c +458]
 unsigned int _arch_mips_backtrace(unsigned long stack_page, unsigned int *sp, unsigned int pc, unsigned int *lr)
 {
 	struct mips_frame_info info;
 	unsigned long ofs;
 	int leaf;
+	extern void ret_from_irq(void);
+	extern void ret_from_exception(void);
 
 	/*
 	 * If we reached the bottom of interrupt context,
@@ -295,7 +284,6 @@ unsigned int _arch_mips_backtrace(unsigned long stack_page, unsigned int *sp, un
 	if (pc == (unsigned long)ret_from_irq ||
 		pc == (unsigned long)ret_from_exception) {
 		struct pt_regs *regs;
-
 		if (*sp >= stack_page &&
 			*sp + sizeof(*regs) <= stack_page + THREAD_SIZE - 32) {
 			regs = (struct pt_regs *)*sp;
@@ -310,7 +298,7 @@ unsigned int _arch_mips_backtrace(unsigned long stack_page, unsigned int *sp, un
 	}
 
 	//alles was nicht im Kernel ist interessiert uns nicht
-	if (!kallsyms_lookup_offset(pc, &ofs))
+	if(!kallsyms_lookup_offset(pc,&ofs))
 		return 0;
 
 	/*
@@ -349,9 +337,8 @@ unsigned int _arch_mips_backtrace(unsigned long stack_page, unsigned int *sp, un
 	*lr = 0;
 	return __kernel_text_address(pc) ? pc : 0;
 }
-
-/**
- */
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
 void arch_mips_backtrace(unsigned int sp, unsigned int pc, unsigned int lr, unsigned int *bt, int size_bt)
 {
 	unsigned long stack_page;
@@ -365,17 +352,17 @@ void arch_mips_backtrace(unsigned int sp, unsigned int pc, unsigned int lr, unsi
 		return;
 
 	ra = lr;
-	for (i = 0; i < size_bt; i++) {
-		if (pc != 0) {
-			pc = _arch_mips_backtrace(stack_page, &sp, pc, &ra);
-			if ((first_ra) && (pc == 0)) {
+	for(i=0;i<size_bt;i++){
+		if(pc!=0){
+			pc = _arch_mips_backtrace(stack_page,&sp,pc,&ra);
+			if((first_ra) && (pc == 0)) {
 				pc       = first_ra;
 				sp       = first_sp;
-				pc = _arch_mips_backtrace(stack_page, &sp, pc, &ra);
+				pc = _arch_mips_backtrace(stack_page,&sp,pc,&ra);
 			}
 			first_ra = 0;
 			bt[i]    = pc;
-		} else {
+		}else{
 			return;
 		}
 	}

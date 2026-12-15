@@ -93,9 +93,6 @@
 #if defined(CONFIG_AVM_ENHANCED)
 #include <asm/avm_enh/avm_enh.h>
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-#include <linux/avm_profile.h>
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 #define STR(x)	__STR(x)
 #define __STR(x)  #x
@@ -2308,10 +2305,6 @@ asmlinkage void do_ade(struct pt_regs *regs)
 #if defined(CONFIG_AVM_ENHANCED)
 	siginfo_t info;
 #endif
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_log(avm_profile_data_type_exception_begin, regs->cp0_epc,
-		(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 	prev_state = exception_enter();
 	perf_sw_event(PERF_COUNT_SW_ALIGNMENT_FAULTS,
@@ -2367,10 +2360,6 @@ asmlinkage void do_ade(struct pt_regs *regs)
 			emulate_load_store_MIPS16e(regs,
 				(void __user *)regs->cp0_badvaddr);
 			set_fs(seg);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-			avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
-				(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 			return;
 	}
@@ -2388,18 +2377,10 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	emulate_load_store_insn(regs, (void __user *)regs->cp0_badvaddr, pc);
 	set_fs(seg);
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
-				(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	return;
 
 sigbus:
 	die_if_kernel("Kernel unaligned instruction access", regs);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
-				(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 #if defined(CONFIG_AVM_ENHANCED)
 	info.si_code = BUS_ADRERR;
 	info.si_signo = SIGBUS;

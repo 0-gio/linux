@@ -18,11 +18,11 @@
  * ########################################################################
  * mbahr:
  * 1.) hold and get reboot-status after Soft/NMI-Reboot
- * 2.) handle die-notifier
- * 3.) handle panic-notifier
+ * 2.) handle die-notifier 
+ * 3.) handle panic-notifier 
  */
 
-#define pr_fmt(fmt) KBUILD_MODNAME ": reboot_status: " fmt
+
 
 #include <linux/kernel.h>
 #include <linux/version.h>
@@ -60,7 +60,7 @@
 #include "arch_avm_reboot_status_ifx.h"
 #endif/*--- #if defined(CONFIG_VR9) || defined(CONFIG_AR10) ---*/
 
-#if defined(CONFIG_MACH_PUMA6)
+#if defined(CONFIG_MACH_PUMA6) 
 #include "arch_avm_reboot_status_puma6a.h"
 #elif defined(CONFIG_X86) && !defined(CONFIG_X86_PUMA7)
 #include "arch_avm_reboot_status_puma6x.h"
@@ -74,15 +74,15 @@
 
 #endif
 
-#if defined(CONFIG_MACH_BCM963138)
+#if defined(CONFIG_MACH_BCM963138) 
 #include "arch_avm_reboot_status_brcma.h"
 #endif/*--- #if defined(CONFIG_MACH_BCM963138) ---*/
 
-#if defined(CONFIG_MACH_BCM963138)
+#if defined(CONFIG_MACH_BCM963138) 
 #include "arch_avm_reboot_status_brcma.h"
 #endif/*--- #if defined(CONFIG_MACH_BCM963138) ---*/
 
-#if defined(CONFIG_ARCH_IPQ40XX)
+#if defined(CONFIG_ARCH_IPQ40XX) 
 #include "arch_avm_reboot_status_ipq40xx.h"
 #endif/*--- #if defined(CONFIG_ARCH_IPQ40XX)  ---*/
 
@@ -103,7 +103,7 @@ enum _avm_reset_status avm_reset_status(void){
 		case RS_OOPS:
 			status = RS_REBOOT;
 			break;
-		default:
+		default: 
 			status = avm_reboot_status;
 	}
 	return status;
@@ -293,9 +293,6 @@ static void set_reboot_status(int nofix, enum _avm_reset_status status) {
 	arch_set_mailbox_msg(text);
 	#endif
 	write_reboot_counters(&mailbox[len + 1], 511 - len); /*--- dazwischen nullterminiert ---*/
-
-	arch_flush_mailbox(mailbox, 512U - 1U);
-
 	if (nofix == 0){
 		printk(KERN_ERR"%s: %s%s%s%s%s%s\n", __func__,
 			reboot_info[idx].printouttext,
@@ -340,18 +337,6 @@ static int avm_reboot_handler(struct notifier_block *nb __maybe_unused, unsigned
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-#if defined(CONFIG_AVM_FASTIRQ)
-#ifdef CONFIG_ARCH_QCOM
-void avm_set_crashed_cpu(int cpu)
-{
-   SET_CRASHED_CPU(cpu);
-}
-int avm_get_crashed_cpu(void)
-{
-   return(GET_CRASHED_CPU());
-}
-#endif/*--- #ifdef CONFIG_ARCH_QCOM ---*/
-#endif/*--- #ifdef CONFIG_AVM_FASTIRQ ---*/
 static int panic_handler(struct notifier_block *notifier_block, unsigned long event, void *cause_string);
 static struct notifier_block panic_notifier = {
 	.notifier_call = panic_handler,
@@ -425,12 +410,11 @@ static __init int get_reboot_status(void) {
 				int idx = get_fieldindex_by_status(RS_NMIWATCHDOG);
 				if(idx >= 0) {
 					char txt[128];
-					unsigned long error_epc  = read_c0_errorepc();
-					unsigned int sticky_reg = ath_reg_rd(ATH_RESET_BASE + ATH_RESET_REG_STICKY);
+					unsigned long error_epc = read_c0_errorepc();
 					i = idx;
 					reboot_info[i].reboot_count++;
-					snprintf(txt, sizeof(txt), "Maybe watchdog without log\nerror-epc=%pS\nsticky-reg=0x%08x\n",
-							(void *)error_epc, sticky_reg);
+					snprintf(txt, sizeof(txt), "Maybe watchdog without log\nerror-epc=%pS\n",
+							(void *)error_epc);
 					TFFS3_panic_dummy_log(txt);
 				}
 			}

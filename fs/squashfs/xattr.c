@@ -103,7 +103,7 @@ ssize_t squashfs_listxattr(struct dentry *d, char *buffer,
 			goto failed;
 
 		err = squashfs_read_metadata(sb, NULL, &start, &offset,
-						squash_le32_to_cpu(val.vsize));
+						le32_to_cpu(val.vsize));
 		if (err < 0)
 			goto failed;
 	}
@@ -200,7 +200,7 @@ static int squashfs_xattr_get(struct inode *inode, int name_index,
 		if (err < 0)
 			goto failed;
 		err = squashfs_read_metadata(sb, NULL, &start, &offset,
-						squash_le32_to_cpu(val.vsize));
+						le32_to_cpu(val.vsize));
 		if (err < 0)
 			goto failed;
 	}

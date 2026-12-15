@@ -107,13 +107,6 @@ int ath_nmi_mode(char *str) {
 }
 __setup("nmi=", ath_nmi_mode);
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-int ath_get_nmi_mode(void) {
-	return ath_watchdog_mode;
-}
-EXPORT_SYMBOL(ath_get_nmi_mode);
-
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_init(void) {
@@ -219,13 +212,13 @@ static int nmi_notify_first(struct notifier_block *self __maybe_unused,
 	ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NONE);
 	wmb();
 	memset(&nmi_workaround_func, 0, sizeof(struct _nmi_workaround_func));
-#elif defined(CONFIG_ATH79)
+#elif defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
 	ath_reg_wr(ATH_WATCHDOG_TMR, (10 /* s */ * get_ath_wdt_freq()));
 	wmb();
 	ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_RESET);
 	wmb();
 	atomic_set(&wdt_active, 0);
-#endif /*--- #if defined(CONFIG_ATH79) ---*/
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	status = read_c0_status();
 	status &= ~(1 << 0);  /* disable all interrupts */
 	status &= ~(1 << 19); /* reset NMI status */

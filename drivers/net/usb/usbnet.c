@@ -51,8 +51,6 @@
 #include <linux/avm_pa.h>
 #endif
 
-#include <linux/usb/cdc.h>
-
 #define DRIVER_VERSION		"22-Aug-2005"
 
 
@@ -1741,10 +1739,10 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 			goto out1;
 
 /*--- 20180222 AVM/WKR - we need lte0 for LTE product ---*/
-#if defined (CONFIG_ATH79_MACH_AVM_HW214) || defined (CONFIG_ATH79_MACH_AVM_HW254)
+#if defined (CONFIG_ATH79_MACH_AVM_HW214)
 		strcpy(net->name, "lte%d");
 #endif
-
+		
 /*--- 20160222 AVM/VGJ - CHANGESET: AVM-TWEAK: we always want usb0, not eth4  ---*/
 #if 0
 		// heuristic:  "usb%d" for links we know are two-host,

@@ -193,39 +193,39 @@ void *module_alloc(unsigned long size)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void *module_alloc(unsigned long size, char *name, enum _module_alloc_type_ type __attribute__ ((unused))) {
-	void *ptr;
-	switch(type) {
-		case module_alloc_type_init:
-			ptr = vmalloc(size);
-			break;
-		case module_alloc_type_core:
-			ptr = (void *)module_alloc_size_list_alloc(size, name, type);
-			if(ptr == NULL)
-			ptr = vmalloc_exec(size);
-			break;
-		default:
-		case module_alloc_type_page:
-			ptr = vmalloc_exec(size);
-			break;
-	}
-	/*--- do_memory_check(); ---*/
-	return ptr;
+    void *ptr;
+    switch(type) {
+        case module_alloc_type_init:
+            ptr = vmalloc(size);
+            break;
+        case module_alloc_type_core:
+            ptr = (void *)module_alloc_size_list_alloc(size, name, type);
+            if(ptr == NULL)
+                ptr = vmalloc_exec(size);
+            break;
+        default:
+        case module_alloc_type_page:
+            ptr = vmalloc_exec(size);
+            break;
+    }
+    /*--- do_memory_check(); ---*/
+    return ptr;
 }
 
 /* Free memory returned from module_alloc */
 void module_memfree(void *module_region) {
-	if(is_kernel_module_addr((unsigned long)module_region)) {
-		if (module_alloc_size_list_free((unsigned long)module_region) != 0) {
-			pr_warn("Module list allocation was not freed. (allocation = %p)", module_region);
-			WARN_ON(1);
-		}
-		return;
-	}
-	if((((unsigned long)module_region) & 0xE0000000) == 0xC0000000) {
-		vfree(module_region);
-		return;
-	}
-	return;
+    if(is_kernel_module_addr((unsigned long)module_region)) {
+        if (module_alloc_size_list_free((unsigned long)module_region) != 0) {
+            pr_warn("Module list allocation was not freed. (allocation = %p)", module_region);
+            WARN_ON(1);
+        }
+        return;
+    }
+    if((((unsigned long)module_region) & 0xE0000000) == 0xC0000000) {
+        vfree(module_region);
+        return;
+    }
+    return;
 }
 #endif/*--- #else  ---*//*--- if !defined(CONFIG_AVM_ENHANCED) ---*/
 
@@ -333,8 +333,8 @@ int module_frob_arch_sections(Elf_Ehdr *hdr, Elf_Shdr *sechdrs,
 	if ((core_size + init_size) == 0)
 		return 0;
 
-	/* no physical mapping is used, therefore phys_plt_tbl does not need to be
-	 * allocated */
+    /* no physical mapping is used, therefore phys_plt_tbl does not need to be
+     * allocated */
 
 	mod->arch.virt_plt_tbl = module_alloc(core_size + init_size, mod->name, module_alloc_type_init);
 	if (!mod->arch.virt_plt_tbl) {
@@ -354,16 +354,13 @@ int apply_r_mips_none(struct module *me, u32 *location, Elf_Addr v)
 static int apply_r_mips_32_rel(struct module *me, u32 *location, Elf_Addr v)
 {
 #if defined(CONFIG_AVM_ENHANCED)
-	if((u32)location & 0x3) {
-		/*--- supress unaligned trap-handling ---*/
-		u32 tmp = extract_unaligned_dword(location);
-		set_unaligned_dword(location, tmp + v);
-	} else {
+    if((u32)location & 0x3) {
+        /*--- supress unaligned trap-handling ---*/
+        u32 tmp = extract_unaligned_dword(location);
+        set_unaligned_dword(location, tmp + v);
+    } else 
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-		*location += v;
-#if defined(CONFIG_AVM_ENHANCED)
-	}
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+	*location += v;
 
 	return 0;
 }
@@ -393,11 +390,11 @@ static Elf_Addr add_plt_entry(struct module *me, void *location, Elf_Addr v)
 		return add_plt_entry_to(&me->arch.phys_plt_offset,
 				me->arch.phys_plt_tbl, v);
 #else
-		printk(KERN_ERR "physcial relocation is not supported.");
-		BUG_ON(1);
-		return 0;
+        printk(KERN_ERR "physcial relocation is not supported.");
+        BUG_ON(1);
+        return 0;
 #endif
-	} else
+    } else
 		return add_plt_entry_to(&me->arch.virt_plt_offset,
 				me->arch.virt_plt_tbl, v);
 }
@@ -643,10 +640,10 @@ int module_finalize(const Elf_Ehdr *hdr,
 		me->arch.virt_plt_tbl = NULL;
 	}
 #else
-	if (me->arch.virt_plt_offset == 0) {
-		module_memfree(me->arch.virt_plt_tbl);
+    if (me->arch.virt_plt_offset == 0) {
+        module_memfree(me->arch.virt_plt_tbl);
 		me->arch.virt_plt_tbl = NULL;
-	}
+    }
 #endif
 
 	return 0;
@@ -655,9 +652,6 @@ int module_finalize(const Elf_Ehdr *hdr,
 void module_arch_freeing_init(struct module *mod)
 {
 #if !defined(CONFIG_AVM_ENHANCED)
-	if (mod->state == MODULE_STATE_LIVE)
-		return;
-
 	if (mod->arch.phys_plt_tbl) {
 		__module_free(mod->arch.phys_plt_tbl);
 		mod->arch.phys_plt_tbl = NULL;

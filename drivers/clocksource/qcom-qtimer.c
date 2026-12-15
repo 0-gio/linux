@@ -15,10 +15,7 @@
 #include <asm/mach/arch.h>
 #include <clocksource/qcom-qtimer.h>
 
-/* IO_ADDR */
-#include <asm/mach/map.h>
-
-const void * __iomem apcs_qtmr_base;
+void * __iomem apcs_qtmr_base;
 
 static const struct of_device_id qtimer_ipq40xx_match_table[] = {
 	{ .compatible = "qcom,qtimer-ipq40xx" },
@@ -48,11 +45,7 @@ static int qtimer_ipq40xx_probe(struct platform_device *pdev)
         return -ENODEV;
     mem = platform_get_resource(pdev, IORESOURCE_MEM, 0);
     
-#ifdef CONFIG_AVM_FASTIRQ
-    apcs_qtmr_base = IO_ADDR(mem->start);
-#else
     apcs_qtmr_base = devm_ioremap_resource(dev, mem);
-#endif
     
     if (IS_ERR(apcs_qtmr_base))
         return PTR_ERR(apcs_qtmr_base);

@@ -18,7 +18,7 @@
 
 #ifdef CONFIG_AVM_FASTIRQ
 #include <asm/avm_enh/avm_fiq_groups.h>
-#define CLIENT_FIQ_PRIO FIQ_PRIO_MONITOR
+#define CLIENT_FIQ_PRIO FIQ_PRIO_WATCHDOG
 #endif
 
 #include <linux/kernel.h>
@@ -72,8 +72,8 @@
 #define __NONLINUX_CONTEXT_NAME    "FastIrq"
 #define _BUILD_AVM_CONTEXT_FUNC(func) firq_##func
 
-#define firq_start_critical_timings()  if (!firq_is_avm_rte()) start_critical_timings()
-#define firq_stop_critical_timings()   if (!firq_is_avm_rte()) stop_critical_timings()
+#define firq_start_critical_timings()  if(firq_is_linux_context()) start_critical_timings()
+#define firq_stop_critical_timings()   if(firq_is_linux_context()) stop_critical_timings()
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -87,7 +87,7 @@ static u64 firq_local_clock(void) {
 }
 #else
 #define _BUILD_AVM_CONTEXT_FUNC(func) func
-#define is_avm_rte()        0
+#define is_linux_context()        1
 #endif
 
 int console_printk[4] = {
@@ -144,7 +144,7 @@ static int __down_trylock_console_sem(unsigned long ip)
 {
 	if (_BUILD_AVM_CONTEXT_FUNC(down_trylock)(&console_sem))
 		return 1;
-	if (!_BUILD_AVM_CONTEXT_FUNC(is_avm_rte)()) {
+	if (_BUILD_AVM_CONTEXT_FUNC(is_linux_context)()) {
 		mutex_acquire(&console_lock_dep_map, 0, 1, ip);
 	}
 	return 0;
@@ -152,7 +152,7 @@ static int __down_trylock_console_sem(unsigned long ip)
 #define down_trylock_console_sem() __down_trylock_console_sem(_RET_IP_)
 
 #define up_console_sem() do {						\
-	if (!_BUILD_AVM_CONTEXT_FUNC(is_avm_rte)()) {		\
+	if(_BUILD_AVM_CONTEXT_FUNC(is_linux_context)()) {		\
 		mutex_release(&console_lock_dep_map, 1, _RET_IP_);	\
 	}								\
 	_BUILD_AVM_CONTEXT_FUNC(up)(&console_sem);			\
@@ -513,7 +513,7 @@ static int log_store(int facility, int level,
 	msg->level = level & 7;
 	msg->flags = flags & 0x1f;
 #if defined(CONFIG_AVM_DEBUG)
-	if (!_BUILD_AVM_CONTEXT_FUNC(is_avm_rte)()) {
+	if(_BUILD_AVM_CONTEXT_FUNC(is_linux_context)()) {
 		msg->cpu = raw_smp_processor_id();
 	} else {
 		msg->cpu = raw_smp_processor_id() | 0x80;
@@ -1528,7 +1528,7 @@ static void call_console_drivers(int level,
 			continue;
 		if (!con->write)
 			continue;
-		if (!cpu_online(raw_smp_processor_id()) &&
+		if (!cpu_online(smp_processor_id()) &&
 		    !(con->flags & CON_ANYTIME))
 			continue;
 		if (con->flags & CON_EXTENDED)
@@ -1775,7 +1775,7 @@ asmlinkage int vprintk_emit(int facility, int level,
 		level = LOGLEVEL_DEFAULT;
 		in_sched = true;
 	}
-	if (!_BUILD_AVM_CONTEXT_FUNC(is_avm_rte)()) {
+	if(_BUILD_AVM_CONTEXT_FUNC(is_linux_context)()) {
 		boot_delay_msec(level);
 		printk_delay();
 #if defined(CONFIG_AVM_DEBUG)
@@ -2535,7 +2535,7 @@ skip:
 	if (retry && console_trylock())
 		goto again;
 
-	if (wake_klogd && !_BUILD_AVM_CONTEXT_FUNC(is_avm_rte)())
+	if (wake_klogd && _BUILD_AVM_CONTEXT_FUNC(is_linux_context)())
 		wake_up_klogd();
 }
 EXPORT_SYMBOL(console_unlock);

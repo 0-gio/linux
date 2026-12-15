@@ -118,8 +118,5 @@ struct zram {
 	 * zram is claimed so open request will be failed
 	 */
 	bool claim; /* Protected by bdev->bd_mutex */
-
-	/* Used to add useful information to the oom info */
-	struct notifier_block oom_info_block;
 };
 #endif

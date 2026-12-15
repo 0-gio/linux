@@ -30,11 +30,7 @@
 #endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 #if defined(CONFIG_AVM_POWER) 
 #include <linux/avm_power.h>
-#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/
-
-#if defined(CONFIG_AVM_FASTIRQ)
-#include <asm/avm_enh/avm_fiq_os.h>
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/ 
 
 #include "fault.h"
 
@@ -144,9 +140,6 @@ static void
 __do_kernel_fault(struct mm_struct *mm, unsigned long addr, unsigned int fsr,
 		  struct pt_regs *regs)
 {
-#if defined(CONFIG_AVM_FASTIRQ)
-	struct pt_regs fregs;
-#endif
 	/*
 	 * Are we prepared to handle this kernel fault?
 	 */
@@ -156,10 +149,6 @@ __do_kernel_fault(struct mm_struct *mm, unsigned long addr, unsigned int fsr,
 	/*
 	 * No handler, we'll have to terminate things with extreme prejudice.
 	 */
-#if defined(CONFIG_AVM_FASTIRQ)
-	prepare_register_for_trap(&fregs, &regs);
-	set_exc_regs(regs);
-#endif
 	bust_spinlocks(1);
 	pr_alert("Unable to handle kernel %s at virtual address %08lx\n",
 		 (addr < PAGE_SIZE) ? "NULL pointer dereference" :
@@ -593,22 +582,11 @@ do_DataAbort(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 	const struct fsr_info *inf = fsr_info + fsr_fs(fsr);
 	struct siginfo info;
 
-#if defined(CONFIG_AVM_FASTIRQ)
-	struct pt_regs fregs;
-#endif
 	if (!inf->fn(addr, fsr & ~FSR_LNX_PF, regs))
 		return;
 
 	pr_alert("Unhandled fault: %s (0x%03x) at 0x%08lx\n",
 		inf->name, fsr, addr);
-
-#if defined(CONFIG_AVM_FASTIRQ)
-	if (!user_mode(regs)) {
-		prepare_register_for_trap(&fregs, &regs);
-		set_exc_regs(regs);
-	}
-#endif
-
 	show_pte(current->mm, addr);
 
 	info.si_signo = inf->sig;
@@ -637,21 +615,11 @@ do_PrefetchAbort(unsigned long addr, unsigned int ifsr, struct pt_regs *regs)
 	const struct fsr_info *inf = ifsr_info + fsr_fs(ifsr);
 	struct siginfo info;
 
-#if defined(CONFIG_AVM_FASTIRQ)
-	struct pt_regs fregs;
-#endif
 	if (!inf->fn(addr, ifsr | FSR_LNX_PF, regs))
 		return;
 
 	pr_alert("Unhandled prefetch abort: %s (0x%03x) at 0x%08lx\n",
 		inf->name, ifsr, addr);
-
-#if defined(CONFIG_AVM_FASTIRQ)
-	if (!user_mode(regs)) {
-		prepare_register_for_trap(&fregs, &regs);
-		set_exc_regs(regs);
-	}
-#endif
 
 	info.si_signo = inf->sig;
 	info.si_errno = 0;

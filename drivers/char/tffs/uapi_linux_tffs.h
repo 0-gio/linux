@@ -316,7 +316,6 @@ enum _tffs_id {
     FLASH_FS_WLAN_SSID            = 0x01C8,
     FLASH_FS_GPON_SERIAL          = 0x01C9,
     FLASH_FS_MAC_WLAN3            = 0x01CA,
-	FLASH_FS_HWFEATURES			  = 0x01CB,
 
     FLASH_FS_URLADER_VERSION      = 0x01FD,
     FLASH_FS_TABLE_VERSION        = 0x01FE, /*--- eintrag in wirklichkeit nicht vorhanden, nur id reserviert ---*/
@@ -464,12 +463,11 @@ struct _TFFS_Name_Table T_Init[] =
 /*--- !!! alphabetisch sortiert -> !!! ---*/
 {
     /*--- neuer Versionseintrag ---*/
-    { FLASH_FS_TABLE_VERSION,     "@M" },
+    { FLASH_FS_TABLE_VERSION,     "@N" },
 
     /*--- grosser erster Buchstaben ---*/
     { FLASH_FS_AUTO_MDIX,         "AutoMDIX" },
     { FLASH_FS_DMC,               "DMC" },
-	{ FLASH_FS_HWFEATURES,		  "HardwareFeatures" },
     { FLASH_FS_HWREVISION,        "HWRevision" },
     { FLASH_FS_HWSUBREVISION,     "HWSubRevision" },
     { FLASH_FS_PRODUCTID,         "ProductID" },

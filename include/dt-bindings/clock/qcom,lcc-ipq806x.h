@@ -27,5 +27,4 @@
 #define SPDIF_CLK			10
 #define AHBIX_CLK			11
 
-#define LCC_PCM_RESET			0
 #endif

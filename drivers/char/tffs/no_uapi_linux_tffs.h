@@ -85,8 +85,6 @@ enum _tffs_id {
     FLASH_FS_ID_CONFIG_14         = 0x007E,   /*--- /var/flash/hcid.conf ---*/
     FLASH_FS_ID_PROV_CONFIG_15    = 0x002F,   /*--- /var/flash/provider-default/link_key ---*/
     FLASH_FS_ID_CONFIG_15         = 0x007F,   /*--- /var/flash/link_key ---*/
-    FLASH_FS_ID_PROV_CONFIG_16    = 0x001C,   /*--- /var/flash/provider-default/tr369.cfg ---*/
-    FLASH_FS_ID_CONFIG_16         = 0x0092,   /*--- /var/flash/tr369.cfg ---*/
 
     /*-------------------------------------------------------------------------------------*\
      * Telefon Applikation
@@ -190,9 +188,6 @@ enum _tffs_id {
     /*-------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------*/
     FLASH_FS_ID_AVMNEXUS          = 0xCD,    /*--- /var/flash/avmnexus.cfg - config for avmnexusd ---*/
-    /*-------------------------------------------------------------------------------------*\
-    \*-------------------------------------------------------------------------------------*/
-    FLASH_FS_ID_MESHD             = 0xCE,    /*--- /var/flash/meshd.cfg - config for meshd ---*/
     
     /*-------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------*/
@@ -695,7 +690,6 @@ struct tffs_core_handle {
 
 typedef struct mtd_info *(*panic_setup_cb)(struct mtd_info *mtd);
 
-extern void TFFS3_Backend_Ready(void);
 extern int TFFS3_Register_NAND(struct mtd_info *mtd);
 extern int TFFS3_Register_REMOTE(unsigned int node_id);
 extern int TFFS3_Register_SERVER(unsigned int node_id);

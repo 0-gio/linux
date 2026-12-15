@@ -1,5 +1,3 @@
-#include <dt-bindings/thermal/thermal.h>
-
 / {
 	model = "AVM FRITZ!Repeater 600";
 	nmi-relocation = <1>;
@@ -51,8 +49,24 @@
 			out-function = <22>;
 		};
 
+		gpio_avm_i2c_clk {
+			value = <3>;
+			param = <AVM_DEF_HW_PARAM_GPIO_IN_OUT_ACTIVE_LOW>;
+			out-function = <73>;
+			/* reg 4 ofs 16 */
+			in-function = <18>;
+		};
+
+		gpio_avm_i2c_data {
+			value = <2>;
+			param = <AVM_DEF_HW_PARAM_GPIO_IN_OUT_ACTIVE_LOW>;
+			out-function = <77>;
+			/* reg 4 ofs 24 */
+			in-function = <19>;
+		};
+
 		gpio_avm_lm75_os {
-			value = <4>;
+			value = <5>;
 			param = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
 		};
 	};
@@ -69,32 +83,25 @@
 				status = "okay";
 			};
 
-			gpio: gpio@18040000 {
-				status = "okay";
-			};
-
 			pll-controller@18050000 {
 				clocks = <&extosc>;
 			};
+
+
+			i2c0: i2c@18018000 {
+				status = "okay";
+				clock-frequency = <100000>;
+
+				lm75: lm75@48 {
+					compatible = "national,lm75";
+					reg = <0x48>;
+				};
+			};
+
 		};
 
 		spi_0: spi@1f000000 {
 			status = "okay";
-		};
-	};
-
-	i2c@0 {
-		status="okay";
-		compatible = "i2c-gpio";
-		gpios = <&gpio 2 0 &gpio 3 0>;
-		i2c-gpio,delay-us = <5>;	/* ~100 kHz */
-		#address-cells = <1>;
-		#size-cells = <0>;
-
-		lm75: lm75@48 {
-			compatible = "national,lm75";
-			reg = <0x48>;
-			#thermal-sensor-cells = <0>;
 		};
 	};
 
@@ -107,51 +114,9 @@
 		interrupts = <1>;
 		interrupt-names = "legacy";
 		status = "ok";
-
-		#cooling-cells = <2>;
 	};
 
 	avm_pmu@18116CC0 {
 		reg = <0x18116cC0 0x8>;
-	};
-
-	thermal-zones {
-		package_thermal: package-thermal {
-			polling-delay-passive = <250>;
-			polling-delay = <1000>;
-
-			thermal-sensors = <&lm75>;
-
-			/*
-			 * Trip at <temperature>
-			 * Reset at <temperatur - hysteresis>
-			 */
-			trips {
-				t0: t0 {
-					temperature = <100000>;
-					hysteresis = <5000>;
-					type = "passive";
-				};
-
-				t1: t1 {
-					temperature = <103000>;
-					hysteresis = <3000>;
-					type = "hot";
-				};
-
-				t2: t2 {
-					temperature = <105000>;
-					hysteresis = <2000>;
-					type = "hot";
-				};
-			};
-
-			cooling-maps {
-				map0 {
-					trip = <&t0>;
-					cooling-device = <&wifi0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
-				};
-			};
-		};
 	};
 };

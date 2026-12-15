@@ -25,7 +25,7 @@ sub struct_erzeugen {
     my @bit_field_stack = ();
 
 
-    foreach my $s ( sort { $struct{$a}->{priority} <=> $struct{$b}->{priority}} sort keys %struct ) {
+    foreach my $s ( sort { $struct{$a}->{priority} <=> $struct{$b}->{priority}} keys %struct ) {
         my $S = $struct{$s};
         my $buffer = "";
         if(defined($S->{ab_version}) and ($S->{ab_version} > $version)) {

@@ -52,11 +52,11 @@ static void ath79_misc_irq_handler(struct irq_desc *desc)
 	while (pending) {
 		int bit = __ffs(pending);
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-		avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + ATH79_MISC_IRQ(bit)), ATH79_MISC_IRQ(bit));
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + ATH79_MISC_IRQ(bit)), ATH79_MISC_IRQ(bit));
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 		generic_handle_irq(ATH79_MISC_IRQ(bit));
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-		avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)(irq_desc + ATH79_MISC_IRQ(bit)), ATH79_MISC_IRQ(bit));
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)(irq_desc + ATH79_MISC_IRQ(bit)), ATH79_MISC_IRQ(bit));
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 		pending &= ~BIT(bit);
 	}
@@ -439,35 +439,35 @@ asmlinkage void plat_irq_dispatch(void)
 	int irq;
 
 #if defined(CONFIG_AVM_POWER)
-	avm_cpu_wait_end(); /*--- auch wenn es r4k_wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/
+    avm_cpu_wait_end(); /*--- auch wenn es r4k_wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/
 #endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
 
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-	avm_simple_profiling_enter_irq_context(regs->cp0_epc, regs->regs[31]);
+    avm_simple_profiling_enter_irq_context(regs->cp0_epc, regs->regs[31]);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 
-	do {
-		pending = read_c0_status() & read_c0_cause() & ST0_IM;
+    do {
+        pending = read_c0_status() & read_c0_cause() & ST0_IM;
 
-		if (!pending) {
-			spurious_interrupt();
-			return;
-		}
+        if (!pending) {
+            spurious_interrupt();
+            return;
+        }
 
-		pending >>= CAUSEB_IP;
+        pending >>= CAUSEB_IP;
 
-		irq = fls(pending) - 1;
-		if (irq < ARRAY_SIZE(irq_wb_chan) && irq_wb_chan[irq] != -1)
-			ath79_ddr_wb_flush(irq_wb_chan[irq]);
+        irq = fls(pending) - 1;
+        if (irq < ARRAY_SIZE(irq_wb_chan) && irq_wb_chan[irq] != -1)
+            ath79_ddr_wb_flush(irq_wb_chan[irq]);
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-		avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, MIPS_CPU_IRQ_BASE + irq, irq);
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, MIPS_CPU_IRQ_BASE + irq, irq);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
-		do_IRQ(MIPS_CPU_IRQ_BASE + irq);
+        do_IRQ(MIPS_CPU_IRQ_BASE + irq);
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-		avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, MIPS_CPU_IRQ_BASE + irq, irq);
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, MIPS_CPU_IRQ_BASE + irq, irq);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
-		pending &= ~BIT(irq);
-	} while(pending);
+        pending &= ~BIT(irq);
+    } while(pending);
 }
 
 #ifdef CONFIG_IRQCHIP
@@ -677,7 +677,19 @@ void __init arch_init_irq(void)
 	ip3_chip.irq_enable = ath79_ip3_enable;
 
 	if (mips_machtype == ATH79_MACH_GENERIC_OF ||
-		ath79_mach_is_avm(mips_machtype)) {
+        mips_machtype == ATH79_MACH_AVM_HW190  ||
+        mips_machtype == ATH79_MACH_AVM_HW194  ||
+        mips_machtype == ATH79_MACH_AVM_HW200  ||
+        mips_machtype == ATH79_MACH_AVM_HW201  ||
+        mips_machtype == ATH79_MACH_AVM_HW205  ||
+        mips_machtype == ATH79_MACH_AVM_HW206  ||
+        mips_machtype == ATH79_MACH_AVM_HW214  ||
+        mips_machtype == ATH79_MACH_AVM_HW215  ||
+        mips_machtype == ATH79_MACH_AVM_HW216  ||
+        mips_machtype == ATH79_MACH_AVM_HW219  ||
+        mips_machtype == ATH79_MACH_AVM_HW222  ||
+        mips_machtype == ATH79_MACH_AVM_HW238  ||
+        mips_machtype == ATH79_MACH_AVM_HW240) {
 		irqchip_init();
 		if (soc_is_qca956x() || soc_is_tp9343() || soc_is_qcn550x()) {
 			/*

@@ -871,14 +871,12 @@ static int device_add_class_symlinks(struct device *dev)
 	struct device_node *of_node = dev_of_node(dev);
 	int error;
 
-#if !IS_ENABLED(AVM_THIN_SYSFS)
 	if (of_node) {
 		error = sysfs_create_link(&dev->kobj, &of_node->kobj,"of_node");
 		if (error)
 			dev_warn(dev, "Error %d creating of_node link\n",error);
 		/* An error here doesn't warrant bringing down the device */
 	}
-#endif
 
 	if (!dev->class)
 		return 0;
@@ -922,10 +920,8 @@ out_devnode:
 
 static void device_remove_class_symlinks(struct device *dev)
 {
-#if !IS_ENABLED(AVM_THIN_SYSFS)
 	if (dev_of_node(dev))
 		sysfs_remove_link(&dev->kobj, "of_node");
-#endif
 
 	if (!dev->class)
 		return;

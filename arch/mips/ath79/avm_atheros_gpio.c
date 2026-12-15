@@ -36,9 +36,6 @@ static unsigned int current_gpio_table_size;
 unsigned int ath_gpio_int_both_edge;
 unsigned int ath_gpio_int_active_low;
 unsigned int ath_gpio_shiftreg_size;
-#if defined(CONFIG_SOC_QCN550X)
-unsigned int ath_gpio_shiftreg_rclk_pin = -1;
-#endif
 unsigned int ath_gpio_shiftreg_clk_pin = -1;
 unsigned int ath_gpio_shiftreg_din_pin = -1;
 
@@ -65,17 +62,6 @@ void ath_gpio_config_input(int gpio)
 	else
 		ath_reg_rmw_clear(ATH_GPIO_OE, (1 << gpio));
 }
-
-
-void ath_avm_gpio_set_polarity(unsigned int gpio, unsigned int pol)
-{
-	if (pol) {
-		ath_reg_rmw_set(ATH_GPIO_INT_POLARITY, (1 << gpio));
-	} else {
-		ath_reg_rmw_clear(ATH_GPIO_INT_POLARITY, (1 << gpio));
-	}
-}
-EXPORT_SYMBOL(ath_avm_gpio_set_polarity);
 
 #define gpio_ath_reg_wr(_phys, _val)  ((*(volatile ath_reg_t *)KSEG1ADDR(_phys)) = (_val))
 
@@ -521,9 +507,7 @@ void ath_gpio_shift_register_load(unsigned int mask, unsigned int values)
 
 	ath_gpio_shiftreg_value &= ~mask;
 	ath_gpio_shiftreg_value |= mask & values;
-#ifndef CONFIG_SOC_QCN550X
 	ath_gpio_shiftreg_value |= 1 << (ath_gpio_shiftreg_size - 1);	  /*--- muss zum Reset gesetzt sein ---*/
-#endif
 
 	for (i = ath_gpio_shiftreg_size; i; i--) {
 #if 0
@@ -543,13 +527,7 @@ void ath_gpio_shift_register_load(unsigned int mask, unsigned int values)
 		wmb();
 	}
 
-#if defined(CONFIG_SOC_QCN550X)
-	gpio_ath_reg_wr(ATH_GPIO_SET, 1 << ath_gpio_shiftreg_rclk_pin);
-	udelay(1);
-	gpio_ath_reg_wr(ATH_GPIO_CLEAR, 1 << ath_gpio_shiftreg_rclk_pin | clk | din);
-#else
 	gpio_ath_reg_wr(ATH_GPIO_CLEAR, clk|din);
-#endif
 }
 
 int ath_gpio_setup_pin_mode(unsigned int gpio_pin, enum _hw_gpio_function pin_mode, enum _hw_gpio_direction pin_dir)
@@ -822,14 +800,12 @@ EXPORT_SYMBOL(gpio_set_value);
 int ath_avm_gpio_init(void)
 {
 #if defined(CONFIG_SOC_AR934X) || defined(CONFIG_SOC_QCA953X) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
-	int gpio;
+    int gpio;
 #endif
 	/*--- ath_avm_gpio_dump_registers(__func__); ---*/
 	ath_avm_gpio_first_handle = NULL;
 	ath_avm_gpio_init_functions();
-#if defined(CONFIG_SOC_QCN550X)
-	avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_shift_rclk", &ath_gpio_shiftreg_rclk_pin, NULL);
-#endif
+
 #if defined(CONFIG_SOC_AR934X) || defined(CONFIG_SOC_QCA953X) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
 	avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_shift_clk", &ath_gpio_shiftreg_clk_pin, NULL);
 	avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_shift_din", &ath_gpio_shiftreg_din_pin, NULL);

@@ -24,11 +24,10 @@
 #include <linux/const.h>
 #include <asm/thread_info.h>
 #include <asm/page.h>
-#include <asm/cache.h>
 
 #include <asm/avm_enh/avm_gic.h>
 
-#ifdef CONFIG_ARCH_QCOM
+#ifdef CONFIG_ARCH_IPQ40XX
 #include <mach/avm_gic_smc.h>
 #endif
 
@@ -40,35 +39,7 @@
 	.global avm_secmon_fiqhandler_begin
 	.global avm_secmon_fiqhandler_end
 
-	.balign L1_CACHE_BYTES
-avm_fiqhandler_regsave:
-	.long	0x00000000
-	.long	0x00000000
-	.long	0x00000000
-	.long	0x00000000
-
-	.balign L1_CACHE_BYTES
-// cpu1:
-	.long	0x00000000
-	.long	0x00000000
-	.long	0x00000000
-	.long	0x00000000
-
-	.balign L1_CACHE_BYTES
-// cpu2:
-	.long	0x00000000
-	.long	0x00000000
-	.long	0x00000000
-	.long	0x00000000
-
-	.balign L1_CACHE_BYTES
-// cpu3:
-	.long	0x00000000
-	.long	0x00000000
-	.long	0x00000000
-	.long	0x00000000
-
-	.balign L1_CACHE_BYTES
+	.balign 32
 avm_secmon_fiqhandler_begin:
 	.long	0x00000000
 	.long	0x00000000
@@ -79,9 +50,6 @@ avm_secmon_fiqhandler_begin:
 	.long	0x00000000
 	.long	0x00000000
 	.long	0x00000000
-
-#ifndef CONFIG_ARCH_QCOM
-
 #if 0
 ENTRY(avm_secmon_fiqhandler)
 
@@ -189,7 +157,6 @@ ENTRY(avm_secmon_fiqhandler_cleanup)
 	bx	lr
 ENDPROC(avm_secmon_fiqhandler_cleanup)
 
-#endif
 
 /* ===   AVM FIQ   === */
 
@@ -200,14 +167,8 @@ avm_fiq_stacks:
 	.long	0
 
 	.text
-	.global avm_fiqhandler_regsave
-#ifdef CONFIG_ARCH_QCOM
-	.global jump_into_linux
-#endif
 	.global avm_fiq_handler_begin
 	.global avm_fiq_handler_end
-
-#ifndef CONFIG_ARCH_QCOM
 
 /* Secmon-FIQ Transition, ab hier im FIQ-Modus
     - R0: SPSR, R0_orig in avm_secmon_fiqhandler_begin
@@ -271,55 +232,6 @@ avm_fiq_stacks:
 
 	//subs	pc, lr, #4
 
-#else   // #ifndef CONFIG_ARCH_QCOM
-
-/* Secmon-FIQ Transition, ab hier im FIQ-Modus
-   CPU MODE: FIRQ non-secure
-   FIRQ is already Acked and stored in R2
-
-    - R0: SPSR,   R0_orig in avm_fiqhandler_regsave + (CPUNr * 64)
-    - R1: LR,     R1_orig in avm_fiqhandler_regsave + (CPUNr * 64) +4
-    - R2: FIRQ-Nr R2_orig in avm_fiqhandler_regsave + (CPUNr * 64) +8
-    - R3: Garbage R3_orig in avm_fiqhandler_regsave + (CPUNr * 64) +12
-*/
-
-
-jump_into_linux:
-
-	@ Save original lr in its position in pt_regs structure on stack
-	str	lr, [sp, #-20]
-
-	@ Restore overwritten registers
-	msr    spsr_cxsf, r0
-	mov    lr, r1
-
-	@ Get CPU number to restore, used registers
-
-	push    {r4-r5,lr}
-	mrc     p15, 0, r4, c0, c0, 5   @ Current MPIDR.
-	and     r4, r4, #0xFF           @ AFFL0 is the CPU number
-
-	@ calculate base offset for each cpu
-	@ | cpu id 0   | r0, r1, r2 |
-	@ | cpu id n+1 | r0, r1, r2 |
-	lsl     r4, r4, #L1_CACHE_SHIFT
-	ldr     r5, =avm_fiqhandler_regsave
-	add     r5, r4
-
-	@ invalidate avm_fiqhandler_regsave area for actual cpu
-	mov	r0, r5
-	add	r1, r5, #L1_CACHE_BYTES
-	bl	v7_dma_inv_range
-
-	ldr     r0, [r5]
-	ldr     r1, [r5, #4]
-	ldr     r2, [r5, #8]
-	ldr     r3, [r5, #12]
-
-	pop     {r4-r5,lr}
-
-#endif
-
 /* Initial vorbereitetes Register:
  *  - SP : Stackpointer
  */
@@ -363,7 +275,7 @@ avm_fiq_handler_begin:
 	ldr	r11, [r9], #4
 	ldr	r12, [r9]
 
-#ifndef CONFIG_ARCH_QCOM
+#ifndef CONFIG_ARCH_IPQ40XX
 	/* Hoechste anliegende Prioritaet lesen */
 	ldr	r9, [r12, #OFFSET_ICCHPIR]
 
@@ -376,9 +288,19 @@ avm_fiq_handler_begin:
 
 	/* Ack für den Interrupt nur im nicht-Watchdog Fall; Interrupt-Nr jetzt in R9 */
 	moveq	r9, r8
-	ldrne	r9, [r12, #OFFSET_ICCIAR]
 #endif
 
+#ifdef CONFIG_ARCH_IPQ40XX
+	/* beq 6f*/
+    	movw r0, #:lower16:AVM_SMC_GIC_ACK
+	movt r0, #:upper16:AVM_SMC_GIC_ACK
+    //.arch_extension sec
+    	smc #0
+    	mov r9, r0
+#else
+	ldrne	r9, [r12, #OFFSET_ICCIAR]
+#endif
+6:
         /* --- Kern der FIQ-Routine ---
 
 	/* Register
@@ -422,16 +344,25 @@ avm_fiq_handler_begin:
         /* ---------------------------- */
 
 
-#ifndef CONFIG_ARCH_QCOM
+#ifndef CONFIG_ARCH_IPQ40XX
 	/* Watchdog */
 	cmp	r9, #AVM_IRQ_WD			@ Watchdog? Dann spaetes Ack, denn wir kommen nur hierher,
 						@ wenn auf der anderen CPU das Handling bereits begonnen hat.
 	//ldreq	r9, [r12, #OFFSET_ICCIAR]
-
-	/* EOI */
-	strne	r9, [r12, #OFFSET_ICCEOIR]
 #endif
 
+	/* EOI */
+#ifdef CONFIG_ARCH_IPQ40XX
+	/* beq 7f*/
+	movw r0, #:lower16:AVM_SMC_GIC_EOI
+	movt r0, #:upper16:AVM_SMC_GIC_EOI
+	mov  r1, r9
+    //.arch_extension sec
+	smc #0
+#else
+	strne	r9, [r12, #OFFSET_ICCEOIR]
+#endif
+7:
         /* ---------------------------- */
 
 
@@ -445,12 +376,6 @@ avm_fiq_handler_begin:
 	ldmia	r0!, {r1-r12}			@ R1 - R12 wieder herstellen
 	ldr	sp, [r0], #4
 	ldr	lr, [r0], #4
-
-	/* siehe ARM DDI 0406C.bID072512 Abschnitt A3.4 'Synchronization and semaphores',
-	   und besonders die Unterabschnitte A3.4.4 und A3.4.5.
-	   Bitte auch den Kommentar in ./arch/arm/include/asm/atomic.h beachten! */
-	clrex
-
 	ldmia   sp!, {r0,pc}^			@ Zum Schluss R0 und PC holen, mit Modewechsel ueber SPSR ...
 
 ENDPROC(avm_fiq_handler)

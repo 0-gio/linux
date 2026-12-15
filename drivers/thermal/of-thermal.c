@@ -34,27 +34,6 @@
 
 #include "thermal_core.h"
 
-/*
- * For some reason QCOM introduced checks throughout this code
- * to abort calls when the thermal zone is disabled.
- *
- * However these checks seem to be completely counter-productive and
- * unnessecary. Especially the thermal-core checks upon zone instantiation
- * if the trip points are properly configured and usable. As the device
- * is initializied disabled these checks will fail and the core will
- * permanently disable the trip handling of these zones.
- *
- * This may be working for the tsense driver which seems to use hw based
- * trip points. But this definitly does not work for polled sensor
- * configurations like the lm75 might be. Therefore this disabled check
- * is only active when the tsens driver is enabled.
- */
-#if CONFIG_QCOM_TSENS
-#define CHECK_MODE_DISABLED (data->mode == THERMAL_DEVICE_DISABLED)
-#else
-#define CHECK_MODE_DISABLED 0
-#endif
-
 /***   Private data structures to represent thermal device tree data ***/
 
 /**
@@ -116,7 +95,7 @@ static int of_thermal_get_temp(struct thermal_zone_device *tz,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (!data->ops->get_temp || CHECK_MODE_DISABLED)
+	if (!data->ops->get_temp || (data->mode == THERMAL_DEVICE_DISABLED))
 		return -EINVAL;
 
 	return data->ops->get_temp(data->sensor_data, temp);
@@ -127,7 +106,8 @@ static int of_thermal_set_trips(struct thermal_zone_device *tz,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (!data->ops || !data->ops->set_trips || CHECK_MODE_DISABLED)
+	if (!data->ops || !data->ops->set_trips
+			|| (data->mode == THERMAL_DEVICE_DISABLED))
 		return -EINVAL;
 
 	return data->ops->set_trips(data->sensor_data, low, high);
@@ -213,7 +193,7 @@ static int of_thermal_set_emul_temp(struct thermal_zone_device *tz,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (CHECK_MODE_DISABLED)
+	if (data->mode == THERMAL_DEVICE_DISABLED)
 		return -EINVAL;
 
 	return data->ops->set_emul_temp(data->sensor_data, temp);
@@ -224,7 +204,7 @@ static int of_thermal_get_trend(struct thermal_zone_device *tz, int trip,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (!data->ops->get_trend || CHECK_MODE_DISABLED)
+	if (!data->ops->get_trend || (data->mode == THERMAL_DEVICE_DISABLED))
 		return -EINVAL;
 
 	return data->ops->get_trend(data->sensor_data, trip, trend);
@@ -322,7 +302,8 @@ static int of_thermal_get_trip_type(struct thermal_zone_device *tz, int trip,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (trip >= data->ntrips || trip < 0)
+	if (trip >= data->ntrips || trip < 0
+				|| (data->mode == THERMAL_DEVICE_DISABLED))
 		return -EDOM;
 
 	*type = data->trips[trip].type;
@@ -335,7 +316,8 @@ static int of_thermal_activate_trip_type(struct thermal_zone_device *tz,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (trip >= data->ntrips || trip < 0 || CHECK_MODE_DISABLED)
+	if (trip >= data->ntrips || trip < 0
+				|| (data->mode == THERMAL_DEVICE_DISABLED))
 		return -EDOM;
 
 	/*
@@ -360,7 +342,8 @@ static int of_thermal_get_trip_temp(struct thermal_zone_device *tz, int trip,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (trip >= data->ntrips || trip < 0 || CHECK_MODE_DISABLED)
+	if (trip >= data->ntrips || trip < 0
+				|| (data->mode == THERMAL_DEVICE_DISABLED))
 		return -EDOM;
 
 	*temp = data->trips[trip].temperature;
@@ -373,7 +356,8 @@ static int of_thermal_set_trip_temp(struct thermal_zone_device *tz, int trip,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (trip >= data->ntrips || trip < 0 || CHECK_MODE_DISABLED)
+	if (trip >= data->ntrips || trip < 0
+				|| (data->mode == THERMAL_DEVICE_DISABLED))
 		return -EDOM;
 
 	if (data->ops->set_trip_temp) {
@@ -395,7 +379,8 @@ static int of_thermal_get_trip_hyst(struct thermal_zone_device *tz, int trip,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (trip >= data->ntrips || trip < 0 || CHECK_MODE_DISABLED)
+	if (trip >= data->ntrips || trip < 0
+				|| (data->mode == THERMAL_DEVICE_DISABLED))
 		return -EDOM;
 
 	*hyst = data->trips[trip].hysteresis;
@@ -408,7 +393,8 @@ static int of_thermal_set_trip_hyst(struct thermal_zone_device *tz, int trip,
 {
 	struct __thermal_zone *data = tz->devdata;
 
-	if (trip >= data->ntrips || trip < 0 || CHECK_MODE_DISABLED)
+	if (trip >= data->ntrips || trip < 0
+				|| (data->mode == THERMAL_DEVICE_DISABLED))
 		return -EDOM;
 
 	/* thermal framework should take care of data->mask & (1 << trip) */

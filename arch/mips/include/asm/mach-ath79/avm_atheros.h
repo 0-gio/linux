@@ -4,9 +4,9 @@
  *--- Necessary functions from atheros.h BSP from kernel 2.6.32 ---*
 \*-----------------------------------------------------------------*/
 #include <generated/autoconf.h>
-#include <asm/mach-ath79/ath79.h>
-#include <asm/mach-ath79/ar71xx_regs.h>
-#include <asm/mach-ath79/irq.h>
+#include <ath79.h>
+#include <ar71xx_regs.h>
+#include <irq.h>
 #include <asm/mach_avm.h>
 
 /* Read and Write functions for registers */
@@ -215,11 +215,7 @@ extern void ath_spi_disable_mm(void);
 #define ATH_RST_RESET                    ATH_RESET
 
 /* === End register name compatibility === */
-#if defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
-#define ATH_GPIO_FUNCTION_JTAG_DISABLE BIT(1)
-#else
-#define ATH_GPIO_FUNCTION_JTAG_DISABLE (AR724X_GPIO_FUNC_JTAG_DISABLE)
-#endif
+#define ATH_GPIO_FUNCTION_JTAG_DISABLE  (AR724X_GPIO_FUNC_JTAG_DISABLE) 
 
 /* === GPIO defines unused in QCA Kernel === */
 #define ATH_GPIO_OUT_FUNC_REG(pin)  (ATH_GPIO_OUT_FUNCTION (0) + (pin & ~0x00000003))

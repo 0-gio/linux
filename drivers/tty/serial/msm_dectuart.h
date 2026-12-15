@@ -5,8 +5,7 @@ struct _msm_dectuart {
     struct uart_port *port;
     unsigned int mr1;
     unsigned int mr2;
-    unsigned int imr;
-    atomic_t     busy;
+    unsigned int open;
 
     int (*msm_dectuart_get_char)(void);
     void (*msm_dectuart_put_char)(unsigned char ch);
@@ -50,6 +49,8 @@ static inline int msm_dectuart_pipe_dequeue(struct _msm_dectuart *pdectuart) {
     pdectuart->read_idx = ((read_idx + 1) & MSM_PIPE_MASK);
     return c;
 }
-static inline int msm_dectuart_is_busy(struct _msm_dectuart *pdectuart) {
-    return atomic_read(&pdectuart->busy);
+/**--------------------------------------------------------------------------------**\
+\**--------------------------------------------------------------------------------**/
+static inline int msm_dectuart_is_open(struct _msm_dectuart *pdectuart) {
+    return pdectuart->open;
 }

@@ -18,7 +18,6 @@
 #if defined(CONFIG_MIPS) && LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
 #include <asm/avm_enh/avm_enh.h>
 #endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0) && defined(CONFIG_MIPS) ---*/
-#include <asm/mach_avm.h>
 
 struct _call_list {
 	unsigned int  args[5];
@@ -424,6 +423,16 @@ static unsigned long scan_addr_and_param(char *txt, unsigned int *param)
 	return addr;
 }
 
+static void sim_timer_func(unsigned long context __maybe_unused)
+{
+	int i;
+
+	pr_err("%s: block timer-list for 5 s\n", __func__);
+	for (i = 0; i < 5000; i++) {
+		mdelay(1);
+	}
+}
+
 struct cmd {
 	const char *name;
 	const char *help;
@@ -453,7 +462,7 @@ static int class_cmd(char *p)
 }
 #endif
 
-static int wdr_cmd(char *p __maybe_unused)
+static int wdr_cmd(char *p)
 {
 	pr_err("\nSimulate Watchdog-Reboot with '%s'\n", SIMULATE_WD);
 	simulate_wdr();
@@ -533,7 +542,32 @@ static int oom_cmd(char *p)
 	return 0;
 }
 
-static int bug_on_cmd(char *p __maybe_unused)
+static int nastytimer_cmd(char *p)
+{
+	static struct timer_list sim_timer[NR_CPUS];
+	void (*_sim_timer_func)(unsigned long);
+	unsigned int cpu = 0;
+
+	_sim_timer_func = (void *)scan_addr_and_param(p, &cpu);
+	if (!func_ptr_is_kernel_text(_sim_timer_func)) {
+		_sim_timer_func = sim_timer_func;
+	}
+	if (cpu >= NR_CPUS) {
+		cpu = 0;
+	}
+	pr_err("\nSimulate nasty-timer %pS on cpu%u in 5 seconds\n", _sim_timer_func, cpu);
+	if (sim_timer[cpu].function) {
+		del_timer_sync(&sim_timer[cpu]);
+		sim_timer[cpu].function = NULL;
+	}
+	setup_timer(&sim_timer[cpu], _sim_timer_func, 0);
+	sim_timer[cpu].expires = jiffies + HZ * 5;
+	add_timer_on(&sim_timer[cpu], cpu);
+
+	return 0;
+}
+
+static int bug_on_cmd(char *p)
 {
 	int is_true = false;
 
@@ -559,7 +593,7 @@ static int event_ovr_cmd(char *p)
 	return 0;
 }
 
-static int kcrash_cmd(char *p __maybe_unused)
+static int kcrash_cmd(char *p)
 {
 	pr_err("\nSimulate Kernel-Crash\n");
 	simulate_kernel_crash();
@@ -567,7 +601,7 @@ static int kcrash_cmd(char *p __maybe_unused)
 	return 0;
 }
 
-static int hw_wdog_cmd(char *p __maybe_unused)
+static int hw_wdog_cmd(char *p)
 {
 #if defined(CONFIG_SMP)
 	on_each_cpu(knockout_cpu, NULL, 0);
@@ -579,81 +613,6 @@ static int hw_wdog_cmd(char *p __maybe_unused)
 	return 0;
 }
 
-
-static DEFINE_PER_CPU(struct timer_list, trigger_timer);
-
-static void waste_timer_func(unsigned long percent)
-{
-	int cpu;
-	unsigned long ta, te, tdiff;
-	struct timer_list *pt;
-
-	ta = avm_get_cycles();
-	tdiff = ((avm_get_cyclefreq() / 10 / 100) * percent);
-
-	cpu = get_cpu();
-	pt = &per_cpu(trigger_timer, cpu);
-	mod_timer(pt, jiffies + msecs_to_jiffies(100));
-	put_cpu();
-
-	for (;;) {
-		te = avm_get_cycles();
-		if ((te - ta) > tdiff) {
-			break;
-		}
-		udelay(10);
-	}
-	{
-		static int count[4];
-		if(count[cpu]++ > 50)  {
-			pr_err("%s: %u: percent=%lu te=%lu ta=%lu tdiff=%lu\n", __func__, __LINE__, percent, te, ta, tdiff);
-			count[cpu] = 0;
-		}
-	}
-}
-
-static int timer_cmd(char *p)
-{
-       	unsigned int cpu;
-	cpumask_t cpu_mask;
-	unsigned int percent;
-
-	percent = 50;
-       	cpu = num_possible_cpus();
-	sscanf(p, "%u %u",  &percent, &cpu);
-
-	if (cpu >= num_possible_cpus()) {
-		cpumask_setall(&cpu_mask);
-	} else {
-		cpumask_clear(&cpu_mask);
-		cpumask_set_cpu(cpu, &cpu_mask);
-	}
-	if (percent > 100) {
-		percent = 100;
-	}
-	pr_err("\nSimulate waste %u %% on timer on %scpu%c\n",
-			percent,
-			cpu >= num_possible_cpus() ? "all " : "",
-			cpu >= num_possible_cpus() ? 's':  cpu + '0');
-	for_each_online_cpu(cpu) {
-		struct timer_list *pt = &per_cpu(trigger_timer, cpu);
-
-		if (!cpumask_test_cpu(cpu, &cpu_mask)) {
-			continue;
-		}
-		if (pt->function) {
-			del_timer_sync(pt);
-			pt->function = NULL;
-		}
-		if (percent == 0) {
-			continue;
-		}
-		setup_timer(pt, waste_timer_func, percent);
-		pt->expires = jiffies + msecs_to_jiffies(100);
-		add_timer_on(pt, cpu);
-	}
-	return 0;
-}
 /*
  * NOTICE: currently command names are only matched as prefix, therefore
  * longer more specific commands must be listed first.
@@ -667,11 +626,11 @@ static struct cmd cmds[] = {
 	{.name = "raddr", .func = raddr_cmd, .help = "<addr> <count> - Read from address"},
 	{.name = "oomslab", .func = oomslab_cmd, .help = "- OOM via slab allocation"},
 	{.name = "oom", .func = oom_cmd, .help = "- OOM via vmalloc"},
+	{.name = "nastytimer", .func = nastytimer_cmd},
 	{.name = "bug_on", .func = bug_on_cmd},
 	{.name = "event_ovr", .func = event_ovr_cmd, .help = "<trigger_msec> <count>"},
 	{.name = "kcrash", .func = kcrash_cmd},
 	{.name = "hw_wdog", .func = hw_wdog_cmd, .help = "- Lock up all cpus"},
-	{.name = "timer", .func = timer_cmd, .help = "- waste <percent> time in sw-irq on <cpu>"},
 	{}
 };
 
@@ -701,7 +660,7 @@ static int lproc_simulate_write(char *buffer, void *priv __attribute__((unused))
 	return 0;
 }
 
-static void lproc_simulate_read(struct seq_file *f, void *ctx __maybe_unused)
+static void lproc_simulate_read(struct seq_file *f, void *ctx)
 {
 	int i;
 

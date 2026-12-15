@@ -85,7 +85,7 @@ enum ath79_mach_type {
 	ATH79_MACH_ESR1750,		/* EnGenius ESR1750 */
 	ATH79_MACH_EPG5000,		/* EnGenius EPG5000 */
 	ATH79_MACH_F9K1115V2,		/* Belkin AC1750DB */
-	ATH79_MACH_GL_AR150,		/* GL-AR150 support */
+	ATH79_MACH_GL_AR150,    	/* GL-AR150 support */
 	ATH79_MACH_GL_AR300,		/* GL-AR300 */
 	ATH79_MACH_GL_DOMINO,		/* Domino */
 	ATH79_MACH_GL_INET,		/* GL-CONNECT GL-INET */
@@ -204,18 +204,18 @@ enum ath79_mach_type {
 	ATH79_MACH_UBNT_AIRGWP,		/* Ubiquiti AirGateway Pro */
 	ATH79_MACH_UBNT_AIRROUTER,	/* Ubiquiti AirRouter */
 	ATH79_MACH_UBNT_BULLET_M,	/* Ubiquiti Bullet M */
-	ATH79_MACH_UBNT_LOCO_M_XW,	/* Ubiquiti Loco M XW */
+	ATH79_MACH_UBNT_LOCO_M_XW, 	/* Ubiquiti Loco M XW */
 	ATH79_MACH_UBNT_LSSR71,		/* Ubiquiti LS-SR71 */
 	ATH79_MACH_UBNT_LSX,		/* Ubiquiti LSX */
-	ATH79_MACH_UBNT_NANO_M,		/* Ubiquiti NanoStation M */
-	ATH79_MACH_UBNT_NANO_M_XW,	/* Ubiquiti NanoStation M XW */
+	ATH79_MACH_UBNT_NANO_M, 	/* Ubiquiti NanoStation M */
+	ATH79_MACH_UBNT_NANO_M_XW, 	/* Ubiquiti NanoStation M XW */
 	ATH79_MACH_UBNT_ROCKET_M,	/* Ubiquiti Rocket M */
 	ATH79_MACH_UBNT_ROCKET_M_XW,	/* Ubiquiti Rocket M XW */
 	ATH79_MACH_UBNT_ROCKET_M_TI,	/* Ubiquiti Rocket M TI */
 	ATH79_MACH_UBNT_RSPRO,		/* Ubiquiti RouterStation Pro */
 	ATH79_MACH_UBNT_RS,		/* Ubiquiti RouterStation */
 	ATH79_MACH_UBNT_UAP_PRO,	/* Ubiquiti UniFi AP Pro */
-	ATH79_MACH_UBNT_UNIFI,		/* Ubiquiti Unifi */
+	ATH79_MACH_UBNT_UNIFI, 		/* Ubiquiti Unifi */
 	ATH79_MACH_UBNT_UNIFIAC,	/* Ubiquiti Unifi AC */
 	ATH79_MACH_UBNT_UNIFI_OUTDOOR,	/* Ubiquiti UnifiAP Outdoor */
 	ATH79_MACH_UBNT_UNIFI_OUTDOOR_PLUS, /* Ubiquiti UnifiAP Outdoor+ */
@@ -251,30 +251,19 @@ enum ath79_mach_type {
 	ATH79_MACH_WZR_450HP2,		/* Buffalo WZR-450HP2 */
 	ATH79_MACH_ZCN_1523H_2,		/* Zcomax ZCN-1523H-2-xx */
 	ATH79_MACH_ZCN_1523H_5,		/* Zcomax ZCN-1523H-5-xx */
-	ATH79_MACH_AVM_HW190,       /* AVM Powerline 546E */
-	ATH79_MACH_AVM_HW194,       /* AVM Powerline 546E */
-	ATH79_MACH_AVM_HW200,       /* AVM FritzRepeater 450E */
-	ATH79_MACH_AVM_HW201,       /* AVM Powerline 540E */
-	ATH79_MACH_AVM_HW205,       /* AVM FritzRepeater DVB-C */
-	ATH79_MACH_AVM_HW206,       /* AVM FritzRepeater 1750E */
-	ATH79_MACH_AVM_HW214,       /* AVM FritzBox 6820 LTE */
-	ATH79_MACH_AVM_HW215,       /* AVM FritzRepeater 310v2 */
-	ATH79_MACH_AVM_HW216,       /* AVM FritzRepeater 1160 */
-	ATH79_MACH_AVM_HW219,       /* AVM FritzBox 4020  */
-	ATH79_MACH_AVM_HW222,       /* AVM Powerline 1240E  */
-	ATH79_MACH_AVM_HW238,       /* AVM FritzBox 7490 - Target */
-	ATH79_MACH_AVM_HW240,       /* AVM FritzRepeater 600 */
-	ATH79_MACH_AVM_HW241,       /* AVM FritzRepeater 2400 */
-	ATH79_MACH_AVM_HW254,       /* AVM FritzBox 6820v3 LTE */
-
-	ATH79_MACH_AVM_LAST,
-	ATH79_MACH_AVM_FIRST = ATH79_MACH_AVM_HW190
+    ATH79_MACH_AVM_HW190,       /* AVM Powerline 546E */
+    ATH79_MACH_AVM_HW194,       /* AVM Powerline 546E */
+    ATH79_MACH_AVM_HW200,       /* AVM FritzRepeater 450E */
+    ATH79_MACH_AVM_HW201,       /* AVM Powerline 540E */
+    ATH79_MACH_AVM_HW205,       /* AVM FritzRepeater DVB-C */
+    ATH79_MACH_AVM_HW206,       /* AVM FritzRepeater 1750E */
+    ATH79_MACH_AVM_HW214,       /* AVM FritzBox 6820 LTE */
+    ATH79_MACH_AVM_HW215,       /* AVM FritzRepeater 310v2 */
+    ATH79_MACH_AVM_HW216,       /* AVM FritzRepeater 1160 */
+    ATH79_MACH_AVM_HW219,       /* AVM FritzBox 4020  */
+    ATH79_MACH_AVM_HW222,       /* AVM Powerline 1240E  */
+    ATH79_MACH_AVM_HW238,       /* AVM FritzBox 7490 - Target */
+    ATH79_MACH_AVM_HW240,       /* AVM FritzRepeater 600 */
 };
-
-static inline int ath79_mach_is_avm(enum ath79_mach_type type)
-{
-	return ATH79_MACH_AVM_FIRST <= type && type <= ATH79_MACH_AVM_LAST;
-}
-
 
 #endif /* _ATH79_MACHTYPE_H */

@@ -39,39 +39,32 @@
 
 #if defined(CONFIG_SOC_QCA953x)
 #define ATH_SRAM_PRINTKLEN      (AR934X_SRAM_SIZE_HBEE - 0x500)
-#define ATH_REBOOT_LOGBUFFER    (AR934X_SRAM_BASE_UNCACHED + AR934X_SRAM_SIZE_HBEE - ATH_SRAM_PRINTKLEN)
+#define ATH_REBOOT_LOGBUFFER    (AR934X_SRAM_BASE_UNCACHED + AR934X_SRAM_SIZE_HBEE - ATH_SRAM_PRINTKLEN)  	
 #elif defined(AR934X_SRAM_SIZE)
 /*--- use internal sram, but not at the begin, because here maybe data from mni-workarround (aprox first 0x500 bytes) ---*/
 #define ATH_SRAM_PRINTKLEN      (AR934X_SRAM_SIZE - 0x500)
-#define ATH_REBOOT_LOGBUFFER    (AR934X_SRAM_BASE_UNCACHED + AR934X_SRAM_SIZE - ATH_SRAM_PRINTKLEN)
+#define ATH_REBOOT_LOGBUFFER    (AR934X_SRAM_BASE_UNCACHED + AR934X_SRAM_SIZE - ATH_SRAM_PRINTKLEN)  	
 #else/*--- #if defined(CONFIG_SOC_AR934x) ---*/
 #error ATH_REBOOT_LOGBUFFER not defined
 #undef ATH_SRAM_PRINTKLEN
-#endif	/*--- #else ---*/	       /*--- #if defined(ATH_SRAM_SIZE) ---*/
+#endif/*--- #else ---*//*--- #if defined(ATH_SRAM_SIZE) ---*/
 
 #if defined(ATH_SRAM_BASE_UNCACHED)
 #define ATH_DUMPREGISTER_MEMORY         ATH_REBOOT_LOGBUFFER
 #endif/*--- #if defined(ATH_SRAM_BASE_UNCACHED) ---*/
 
-static inline void arch_flush_mailbox(char *mbox, unsigned int len)
-{
-	dma_cache_wback((unsigned long)mbox, len);
-}
-
-/**
- */
-static char *arch_get_mailbox(void)
-{
-	return (char *)ATH_REBOOT_LOGBUFFER;
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static char *arch_get_mailbox(void){
+	return (char *) ATH_REBOOT_LOGBUFFER;
 }
 
 extern void show_registers(struct pt_regs *regs);
-
-/**
- */
-static int arch_scrpn_die_notifier(struct notifier_block *self __maybe_unused, unsigned long cmd __maybe_unused, void *ptr __maybe_unused)
-{
-	if (cmd == DIE_OOPS) {
+/**--------------------------------------------------------------------------------**\
+\**--------------------------------------------------------------------------------**/
+static int arch_scrpn_die_notifier(struct notifier_block *self __maybe_unused, unsigned long cmd __maybe_unused,
+								 void *ptr __maybe_unused) {
+	if(cmd == DIE_OOPS) {
 		struct die_args *args = (struct die_args *)ptr;
 		struct pt_regs *regs = args->regs;
 		static int die_counter;
@@ -81,7 +74,7 @@ static int arch_scrpn_die_notifier(struct notifier_block *self __maybe_unused, u
 		console_verbose();
 		bust_spinlocks(1);
 
-		pr_info("%s[#%d]:\n", args->str, ++die_counter);
+		printk("%s[#%d]:\n", args->str, ++die_counter);
 		avm_stack_check(current);
 		show_registers(regs);
 		add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
@@ -93,6 +86,5 @@ static int arch_scrpn_die_notifier(struct notifier_block *self __maybe_unused, u
 	}
 	return NOTIFY_OK;
 }
-
 #define arch_die_notifier arch_scrpn_die_notifier
 #endif /*--- #ifndef __arch_avm_reboot_status_scrpn_h__ ---*/

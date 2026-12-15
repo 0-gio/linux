@@ -64,9 +64,6 @@
 #include <asm/types.h>
 #include <asm/stacktrace.h>
 #include <asm/uasm.h>
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-#include <linux/avm_profile.h>
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 #if defined(CONFIG_AVM_ENHANCED)
 #include <asm/avm_enh/avm_enh.h>
 #include <asm/mach_avm.h>
@@ -265,14 +262,14 @@ static void show_code(unsigned int __user *pc)
 	long i;
 	unsigned short __user *pc16 = NULL;
 
-	printk(KERN_ERR"\nCode:");
+	printk("\nCode:");
 
 	if ((unsigned long)pc & 1)
 		pc16 = (unsigned short __user *)((unsigned long)pc & ~1);
 	for(i = -3 ; i < 6 ; i++) {
 		unsigned int insn;
 		if (pc16 ? __get_user(insn, pc16 + i) : __get_user(insn, pc + i)) {
-			printk(KERN_ERR" (Bad address in epc)\n");
+			printk(" (Bad address in epc)\n");
 			break;
 		}
 		printk("%c%0*x%c", (i?' ':'<'), pc16 ? 4 : 8, insn, (i?' ':'>'));
@@ -296,7 +293,7 @@ char *get_kernel_or_user_symbol(char *txt, unsigned int maxttxlen, const struct 
 static void __show_regs(const struct pt_regs *regs)
 {
 #if defined(CONFIG_AVM_ENHANCED)
-    char txt[KSYM_NAME_LEN];
+    char txt[64];
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	const int field = 2 * sizeof(unsigned long);
 	unsigned int cause = regs->cp0_cause;
@@ -324,10 +321,10 @@ static void __show_regs(const struct pt_regs *regs)
 	}
 
 #ifdef CONFIG_CPU_HAS_SMARTMIPS
-	printk(KERN_ERR"Acx    : %0*lx\n", field, regs->acx);
+	printk("Acx    : %0*lx\n", field, regs->acx);
 #endif
-	printk(KERN_ERR"Hi    : %0*lx\n", field, regs->hi);
-	printk(KERN_ERR"Lo    : %0*lx\n", field, regs->lo);
+	printk("Hi    : %0*lx\n", field, regs->hi);
+	printk("Lo    : %0*lx\n", field, regs->lo);
 
 #if !defined(CONFIG_AVM_ENHANCED)
 	/*
@@ -335,12 +332,11 @@ static void __show_regs(const struct pt_regs *regs)
 	 */
 	printk("epc   : %0*lx %pS\n", field, regs->cp0_epc,
 	       (void *) regs->cp0_epc);
-	printk(KERN_ERR"    %s\n", print_tainted());
-	printk(KERN_ERR"ra    : %0*lx %pS\n", field, regs->regs[31],
+	printk("ra    : %0*lx %pS\n", field, regs->regs[31],
 	       (void *) regs->regs[31]);
 #endif/*--- #if !defined(CONFIG_AVM_ENHANCED) ---*/
 
-	printk(KERN_ERR"Status: %08x	", (uint32_t) regs->cp0_status);
+	printk("Status: %08x	", (uint32_t) regs->cp0_status);
 
 	if (cpu_has_3kex) {
 		if (regs->cp0_status & ST0_KUO)
@@ -406,7 +402,7 @@ static void __show_regs(const struct pt_regs *regs)
 #endif
 
 	if (1 <= exccode && exccode <= 5)
-		printk(KERN_ERR"BadVA : %0*lx\n", field, regs->cp0_badvaddr);
+		printk("BadVA : %0*lx\n", field, regs->cp0_badvaddr);
 
 #if defined(CONFIG_AVM_ENHANCED)
 /*--- 	printk(KERN_ERR"errepc: %08lx %pS\n", read_c0_errorepc(), (void *)read_c0_errorepc()); ---*/
@@ -417,7 +413,7 @@ static void __show_regs(const struct pt_regs *regs)
 	printk("PrId  : %08x (%s)\n", read_c0_prid(),
 	       cpu_name_string());
 #if defined(CONFIG_AVM_ENHANCED)
-	show_register_memoryclassifier(regs);
+	show_register_memory_classifier(regs);
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 }
 
@@ -429,7 +425,7 @@ void show_regs(struct pt_regs *regs)
 	__show_regs((struct pt_regs *)regs);
 }
 
-void show_registers(const struct pt_regs *regs)
+void show_registers(struct pt_regs *regs)
 {
 	const int field = 2 * sizeof(unsigned long);
 	mm_segment_t old_fs = get_fs();
@@ -521,10 +517,6 @@ asmlinkage void do_be(struct pt_regs *regs)
 	int action = MIPS_BE_FATAL;
 	enum ctx_state prev_state;
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_log(avm_profile_data_type_exception_begin, regs->cp0_epc,
-		(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	prev_state = exception_enter();
 	/* XXX For now.	 Fixme, this searches the wrong table ...  */
 	if (data && !user_mode(regs))
@@ -536,10 +528,6 @@ asmlinkage void do_be(struct pt_regs *regs)
 	if (board_be_handler)
 		action = board_be_handler(regs, fixup != NULL);
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
-		(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	switch (action) {
 	case MIPS_BE_DISCARD:
 		goto out;
@@ -1615,17 +1603,9 @@ asmlinkage void do_watch(struct pt_regs *regs)
 {
 	enum ctx_state prev_state;
 	u32 cause;
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_log(avm_profile_data_type_exception_begin, regs->cp0_epc,
-				(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 #if defined(CONFIG_AVM_WP)
 	if (avm_wp_dispatcher(regs)) {
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-		avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
-				(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 		local_irq_enable();
 		return;
 	}
@@ -1652,10 +1632,6 @@ asmlinkage void do_watch(struct pt_regs *regs)
 		mips_clear_watch_registers();
 		local_irq_enable();
 	}
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
-				(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	exception_exit(prev_state);
 }
 

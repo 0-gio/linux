@@ -17,8 +17,7 @@ dtb-$(CONFIG_OF_AVM_DT) += \
 	Fritz_Box_HW238-0.dtb \
 	Fritz_Box_HW219-0.dtb \
 	Fritz_Box_HW240-0.dtb \
-	Fritz_Box_HW241-0.dtb \
-	Fritz_Box_HW254-0.dtb
+	Fritz_Box_HW241-0.dtb
 else
 dts-dirs	+= brcm
 dts-dirs	+= cavium-octeon

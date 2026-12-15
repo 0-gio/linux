@@ -162,37 +162,11 @@ void ipq_mbox_desc_own(u32 channel_id, int desc_no, int own)
 }
 EXPORT_SYMBOL(ipq_mbox_desc_own);
 
-void ipq_mbox_multi_desc_own(u32 channel_id, int desc_no,
-				int own, int no_of_desc)
-{
-	struct ipq_mbox_desc *desc;
-	struct ipq_mbox_rt_dir_priv *rtdir;
-	u32 chan;
-	u32 dir;
-	uint32_t i;
-
-	chan = ipq_convert_id_to_channel(channel_id);
-	dir = ipq_convert_id_to_dir(channel_id);
-
-	rtdir = &mbox_rtime[chan]->dir_priv[dir];
-
-	desc = rtdir->dma_virt_head;
-	desc = ipq_increment_desc(desc, desc_no);
-
-	for (i = 0; i < no_of_desc; i++) {
-		rtdir->write = desc_no + i;
-		desc->OWN = own;
-		desc->ei = 1;
-		desc = ipq_increment_desc(desc, 1);
-	}
-}
-EXPORT_SYMBOL(ipq_mbox_multi_desc_own);
-
 u32 ipq_mbox_get_played_offset(u32 channel_id)
 {
 	struct ipq_mbox_desc *desc, *write;
 	struct ipq_mbox_rt_dir_priv *rtdir;
-	unsigned int i, size_played = 0, desc_cnt = 0;
+	unsigned int i, size_played = 0;
 	u32 chan;
 	u32 dir;
 
@@ -206,16 +180,19 @@ u32 ipq_mbox_get_played_offset(u32 channel_id)
 
 	desc = ipq_increment_desc(desc, rtdir->read);
 
-	do {
-		size_played = desc->size;
-		rtdir->read = (rtdir->read + 1) % rtdir->ndescs;
+	for (i = 0; i < rtdir->ndescs; i++) {
+		if (desc->OWN == 0) {
+			size_played = desc->size;
+			rtdir->read = (rtdir->read + 1) % rtdir->ndescs;
+		} else {
+			break;
+		}
 
-		if (desc == write)
+		if (desc != write)
 			break;
 
 		desc = get_next(rtdir, desc);
-		desc_cnt++;
-	} while (desc->OWN == 0 && desc_cnt < rtdir->ndescs);
+	}
 
 	return size_played * rtdir->read;
 }

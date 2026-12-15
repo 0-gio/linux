@@ -1177,11 +1177,9 @@ ar8xxx_sw_reset_switch(struct switch_dev *dev)
 	for (i = 0; i < AR8X16_MAX_VLANS; i++)
 		priv->vlan_id[i] = i;
 
-	if (priv->init) {
-		/* Configure all ports */
-		for (i = 0; i < dev->ports; i++)
-			chip->init_port(priv, i);
-	}
+	/* Configure all ports */
+	for (i = 0; i < dev->ports; i++)
+		chip->init_port(priv, i);
 
 	priv->mirror_rx = false;
 	priv->mirror_tx = false;
@@ -2111,11 +2109,6 @@ ar8xxx_phy_probe(struct phy_device *phydev)
 	struct ar8xxx_priv *priv;
 	struct switch_dev *swdev;
 	int ret;
-
-#if defined(CONFIG_OF)
-	if (of_machine_is_compatible("qcom,ipq8064-ap161"))
-		return -ENODEV;
-#endif
 
 	/* skip PHYs at unused adresses */
 	if (phydev->addr != 0 && phydev->addr != 4)

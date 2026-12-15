@@ -51,7 +51,5 @@ enum led_source {
 };
 
 int ipq_led_source_select(int led_num, enum led_source src_type);
-int ipq_led_set_blink(int led_idx,
-		       unsigned long delay_on, unsigned long delay_off);
-int ipq_led_set_brightness(int led_idx, unsigned int brightness);
+
 #endif

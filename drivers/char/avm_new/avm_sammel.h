@@ -1,3 +1,21 @@
+/*------------------------------------------------------------------------------------------*\
+ *   
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+\*------------------------------------------------------------------------------------------*/
 #ifndef _AVM_SAMMEL_H_
 #define _AVM_SAMMEL_H_
 
@@ -19,25 +37,15 @@
 
 #include <asm/yield_context.h>
 /*--- shit Kompatibilitaets-hack (AR10 - kein CONFIG_AVM_IPI_YIELD - yield_spinlock().. muss aber existieren) ---*/
-#define yield_wake_up_interruptible(a) if(!yield_is_avm_rte()) wake_up_interruptible(a)
-#define yield_wake_up(a) if(!yield_is_avm_rte()) wake_up(a)
+#define yield_wake_up_interruptible(a) if(yield_is_linux_context()) wake_up_interruptible(a)
+#define yield_wake_up(a) if(yield_is_linux_context()) wake_up(a)
 #define __BUILD_AVM_CONTEXT_FUNC(func) yield_##func
 
 #else
 
 #define __BUILD_AVM_CONTEXT_FUNC(func) func
-#define is_avm_rte()        0
+#define is_linux_context()        1
 
-#endif
-
-/*--- KOMPATIBILITAETS-DEFINITIONEN FÜR DIE UMBENENNUNG VON AVM_RTE MAKROS ---*/
-#ifndef is_avm_rte
-#ifdef yield_is_linux_context
-#define yield_is_avm_rte()	(!yield_is_linux_context())
-#endif
-#ifdef firq_is_linux_context
-#define firq_is_avm_rte()	(!firq_is_linux_context())
-#endif
 #endif
 
 /*--- #define AVM_LED_DEBUG ---*/
@@ -74,7 +82,7 @@ void avm_oom_show_memstat(unsigned int force);
 
 /**
  * @brief mmput() with none-forced might_sleep()
- * it's dirty but mmput() is also called from timer or nmi-context
+ * it's dirty but mmput() is also called from timer or nmi-context 
  * so have to prevent might_sleep() if not necessary
  */
 void mmput_avm_context(struct mm_struct *mm);

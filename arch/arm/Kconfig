@@ -1839,7 +1839,7 @@ config AVM_FASTIRQ_DEBUG
 
 config AVM_FASTIRQ_TZ
 	bool "AVM fast interrupt with trust zone support"
-	depends on AVM_FASTIRQ && ARCH_IPQ40XX || CONFIG_ARCH_IPQ807x
+	depends on AVM_FASTIRQ && ARCH_IPQ40XX
 	default n
 	help
 	  This option enables fast interrupt support via trust zone for cortex boards.

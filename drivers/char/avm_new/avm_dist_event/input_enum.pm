@@ -539,7 +539,7 @@ $enum{fax_file_event_type} = {
 ##########################################################################################
 sub input_enum_init {
     my $count = 0; 
-    foreach my $i ( sort %enum ) {
+    foreach my $i ( keys %enum ) {
         $count++;
     }
     print STDERR "[avm_event_input_enum_init] " . $count . " structs defined\n";

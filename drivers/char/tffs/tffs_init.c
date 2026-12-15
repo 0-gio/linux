@@ -179,16 +179,11 @@ static void tffs_init_cleanup(void)
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-
-#if defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7)
-extern void avm_prom_tffs_sync(void);
-#endif
-
 int
 #if defined(CONFIG_TFFS_MODULE)
     __init 
 #endif
-           do_tffs_init(void)
+           tffs_init(void)
 {
     int reason;
 
@@ -247,35 +242,8 @@ int
     avm_urlader_env_init();
 #endif /* CONFIG_SYSCTL */
 
-#if defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7)
-    avm_prom_tffs_sync();
-#endif
-
     return 0;
 }
-
-#if (defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7)) || defined(CONFIG_ARCH_IPQ807x)
-/* TODO: Problem with this is we may finish initialization after userland init
- *       already got started.
- */
-static void tffs_init_work_func(struct work_struct * __always_unused work)
-{
-    TFFS3_Wait_For_Backend();
-    do_tffs_init();
-}
-
-static DECLARE_WORK(tffs_init_work, tffs_init_work_func);
-
-static int __init tffs_init(void)
-{
-    schedule_work(&tffs_init_work);
-    return 0;
-}
-#else /* !(CONFIG_MACH_PUMA7 && CONFIG_X86_PUMA7) */
-static int __init tffs_init(void) {
-    return do_tffs_init();
-}
-#endif
 late_initcall(tffs_init);
 
 /*-----------------------------------------------------------------------------------------------*\
@@ -286,4 +254,3 @@ static void tffs_cleanup(void)
 
 module_exit(tffs_cleanup);
 
-/* vim: set sw=4 ts=4 et ai cc=80 : */

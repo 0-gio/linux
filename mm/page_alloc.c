@@ -2702,7 +2702,6 @@ void warn_alloc_failed(gfp_t gfp_mask, unsigned int order, const char *fmt, ...)
 
 	pr_warn("%s: page allocation failure: order:%u, mode:0x%x\n",
 		current->comm, order, gfp_mask);
-	add_taint(TAINT_ALLOC_FAIL, LOCKDEP_STILL_OK);
 
 	dump_stack();
 	if (!should_suppress_show_mem())

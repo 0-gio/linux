@@ -204,7 +204,7 @@ void __show_regs(struct pt_regs *regs)
 	}
 #endif
 #if defined(CONFIG_AVM_ENHANCED)
-	show_register_memoryclassifier(regs);
+	show_register_memory_classifier(regs);
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 }
 

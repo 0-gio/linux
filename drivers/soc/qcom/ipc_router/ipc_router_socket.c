@@ -22,7 +22,6 @@
 #include <linux/msm_ipc.h>
 #include <linux/sched.h>
 #include <linux/thread_info.h>
-#include <linux/qmi_encdec.h>
 #include <linux/slab.h>
 #include <linux/kmemleak.h>
 #include <linux/ipc_logging.h>
@@ -204,7 +203,7 @@ static int msm_ipc_router_create(struct net *net,
 	sock->ops = &msm_ipc_proto_ops;
 	sock_init_data(sock, sk);
 	sk->sk_data_ready = NULL;
-	sk->sk_write_space = ipc_router_dummy_write_space;
+	sk->sk_write_space = NULL;
 	sk->sk_rcvtimeo = DEFAULT_RCV_TIMEO;
 	sk->sk_sndtimeo = DEFAULT_SND_TIMEO;
 
@@ -258,10 +257,6 @@ int msm_ipc_router_bind(struct socket *sock, struct sockaddr *uaddr,
 	port_ptr = msm_ipc_sk_port(sk);
 	if (!port_ptr)
 		return -ENODEV;
-
-	if (!msm_ipc_sk(sk)->default_node_vote_info)
-		msm_ipc_sk(sk)->default_node_vote_info =
-			msm_ipc_load_default_node();
 	lock_sock(sk);
 
 	ret = msm_ipc_router_register_server(port_ptr, &addr->address);
@@ -443,10 +438,6 @@ static int msm_ipc_router_ioctl(struct socket *sock,
 		break;
 
 	case IPC_ROUTER_IOCTL_LOOKUP_SERVER:
-		if (!msm_ipc_sk(sk)->default_node_vote_info)
-			msm_ipc_sk(sk)->default_node_vote_info =
-				msm_ipc_load_default_node();
-
 		ret = copy_from_user(&server_arg, (void *)arg,
 				     sizeof(server_arg));
 		if (ret) {
@@ -547,20 +538,11 @@ static unsigned int msm_ipc_router_poll(struct file *file,
 static int msm_ipc_router_close(struct socket *sock)
 {
 	struct sock *sk = sock->sk;
-	struct msm_ipc_port *port_ptr;
+	struct msm_ipc_port *port_ptr = msm_ipc_sk_port(sk);
 	int ret;
 
-	if (!sk)
-		return -EINVAL;
-
 	lock_sock(sk);
-	port_ptr = msm_ipc_sk_port(sk);
-	if (!port_ptr) {
-		release_sock(sk);
-		return -EINVAL;
-	}
 	ret = msm_ipc_router_close_port(port_ptr);
-	msm_ipc_unload_default_node(msm_ipc_sk(sk)->default_node_vote_info);
 	release_sock(sk);
 	sock_put(sk);
 	sock->sk = NULL;

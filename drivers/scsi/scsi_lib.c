@@ -950,7 +950,7 @@ void scsi_io_completion(struct scsi_cmnd *cmd, unsigned int good_bytes)
 				 * and quietly refuse further access.
 				 */
 /* == 20171005 AVM/VGJ - Some devices need a retry after resume == */
-#if defined(CONFIG_AVM_USB_PM)
+#if CONFIG_AVM_USB_PM
 				action = ACTION_DELAYED_RETRY;
 				printk(KERN_INFO "%s(): possible media change detected - retry\n", __func__);
 #else

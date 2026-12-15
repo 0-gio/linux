@@ -42,29 +42,21 @@ extern unsigned int avm_nmi_taken;
 #include <linux/avm_kernel_config.h>
 #include <asm/reboot.h>
 
-static inline void arch_flush_mailbox(char *mbox __maybe_unused, unsigned int len __maybe_unused)
-{
-	dma_cache_wback((unsigned long)mbox, len);
-}
-
-/**
- */
-static char *arch_get_mailbox(void)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static char *arch_get_mailbox(void){
 	char *mailbox = (char *)(0xA1000000 - 512);
-
 	return mailbox;
 }
 
-/**
- */
+/**--------------------------------------------------------------------------------**\
+\**--------------------------------------------------------------------------------**/
 static int arch_ifx_die_notifier(struct notifier_block *self __maybe_unused, unsigned long cmd __maybe_unused,
-                                 void *ptr __maybe_unused)
-{
+								 void *ptr __maybe_unused) {
 	int this_cpu;
 	cpumask_t cpu_mask;
 
-	if (cmd == DIE_OOPS) {
+	if(cmd == DIE_OOPS) {
 		struct die_args *args = (struct die_args *)ptr;
 		struct pt_regs *regs = args->regs;
 		static int die_counter;
@@ -82,7 +74,7 @@ static int arch_ifx_die_notifier(struct notifier_block *self __maybe_unused, uns
 		mips_mt_regdump(0);
 #endif /* CONFIG_MIPS_MT_SMTC */
 
-		pr_info("%s[#%d]:\n", args->str, ++die_counter);
+		printk("%s[#%d]:\n", args->str, ++die_counter);
 		avm_stack_check(current);
 		show_registers(regs);
 		add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
@@ -93,6 +85,5 @@ static int arch_ifx_die_notifier(struct notifier_block *self __maybe_unused, uns
 	}
 	return NOTIFY_OK;
 }
-
 #define arch_die_notifier arch_ifx_die_notifier
 #endif /*--- #ifndef __arch_avm_reboot_status_ifx_h__ ---*/

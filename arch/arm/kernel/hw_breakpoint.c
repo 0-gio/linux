@@ -157,9 +157,6 @@ u8 arch_get_debug_arch(void)
 static int debug_arch_supported(void)
 {
 	u8 arch = get_debug_arch();
-	// For now disable the hw_breakpoint unit
-	// TODO: Disable via KConfig
-	return 0;
 
 	/* We don't support the memory-mapped interface. */
 	return (arch >= ARM_DEBUG_ARCH_V6 && arch <= ARM_DEBUG_ARCH_V7_ECP14) ||

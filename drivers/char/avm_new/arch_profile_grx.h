@@ -1,12 +1,10 @@
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
 #ifndef __arch_profile_grx_h__
 #define __arch_profile_grx_h__
 
 #include <asm/time.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
 #include <asm/gic.h>
-#else
-#include <linux/irqchip/mips-gic.h>
-#endif
 #include <asm/yield_context.h>
 #include <asm/mach_avm.h>
 #include <lantiq.h>
@@ -25,17 +23,17 @@
 #if defined(ARCH_MIPS_PROFILE_C)
 static struct _cpucore_profile mips_cpu_config[2] = {
 	/*--- linux_os_mask wird dynamisch gefuellt s.u. ---*/
-	{ .cpu_nr_offset = 0, .vpe_nr = 2, .linux_os_mask = 0, .next_core = &mips_cpu_config[1] },
-	{ .cpu_nr_offset = 2, .vpe_nr = 2, .linux_os_mask = 0, .next_core = NULL },
+	{ cpu_nr_offset: 0, vpe_nr: 2, linux_os_mask:  0, next_core: &mips_cpu_config[1] },
+	{ cpu_nr_offset: 2, vpe_nr: 2, linux_os_mask:  0, next_core: NULL },
 };
 
 #define PROFILING_USEC_TO_TIMER(usec)     ((usec) * 125)
-#define PROFILING_TRIGGER_SHIFT           19
-#define PROFILING_TRIGGER_MASK            ((1 << PROFILING_TRIGGER_SHIFT) - 1)          /*--- Range: shift=19: / 600 = 873 us ---*/
+#define PROFILING_TRIGGER_SHIFT           19      
+#define PROFILING_TRIGGER_MASK            ((1 << PROFILING_TRIGGER_SHIFT) -1)          /*--- Range: shift=19: / 600 = 873 us ---*/
 
  /*--- GPIO fuer Uart missbrauchen: ---*/
-#define GRX_GPIO_OUT_SET_OFFSET       0x40
-#define GRX_GPIO_OUT_CLEAR_OFFSET     0x44
+#define GRX_GPIO_OUT_SET_OFFSET       0x40 
+#define GRX_GPIO_OUT_CLEAR_OFFSET     0x44 
 
 #include <lantiq_soc.h>
 
@@ -192,10 +190,9 @@ typedef struct {        /* ifx_asc_reg_t */
 #define ASCTXFCON_TXFITLMASK            0x3F00
 #define ASCTXFCON_TXFITLOFF             8
 
-/**
- */
-static void get_fdv_and_reload_value(unsigned int baudrate, unsigned int *fdv, unsigned int *reload)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void get_fdv_and_reload_value(unsigned int baudrate, unsigned int *fdv, unsigned int *reload) {
 	struct clk *pfpiclk;
 	unsigned int fpi_clk;
 	unsigned long long baudrate1 = (unsigned long long)baudrate * 8192;
@@ -207,19 +204,19 @@ static void get_fdv_and_reload_value(unsigned int baudrate, unsigned int *fdv, u
 	unsigned int bg;
 
 	pfpiclk = clk_get_sys("fpi", "fpi");
-	if (!pfpiclk || IS_ERR(pfpiclk)) {
-		pr_err("failed to get fpi clk\n");
+	if(!pfpiclk || IS_ERR(pfpiclk)) {
+		printk(KERN_ERR"failed to get fpi clk\n");
 		clk_put(pfpiclk);
 		return;
 	}
 	fpi_clk = clk_get_rate(pfpiclk);
 	/* Sanity check first */
 	if (baudrate >= (fpi_clk >> 4)) {
-		pr_err("%s current fpi clock %u can't provide baudrate %u\n", __func__, fpi_clk, baudrate);
+		printk(KERN_ERR"%s current fpi clock %u can't provide baudrate %u\n", __func__, fpi_clk, baudrate);
 		clk_put(pfpiclk);
 		return;
 	}
-	/*--- pr_err("%s current fpi clock %u baudrate %u\n", __func__, fpi_clk, baudrate); ---*/
+/*--- 	printk(KERN_ERR"%s current fpi clock %u baudrate %u\n", __func__, fpi_clk, baudrate); ---*/
 	min_difference = UINT_MAX;
 	fdv_over_bg_fpi = baudrate1;
 	for (bg = 1; bg <= 8192; bg++, fdv_over_bg_fpi += baudrate1) {
@@ -243,28 +240,24 @@ static void get_fdv_and_reload_value(unsigned int baudrate, unsigned int *fdv, u
 		}
 	}
 	clk_put(pfpiclk);
-	/*--- printk(KERN_ERR"%s baud=%u *fdv=%u *reload=%u\n", __func__, baudrate, *fdv, *reload); ---*/
+/*--- 	printk(KERN_ERR"%s baud=%u *fdv=%u *reload=%u\n", __func__, baudrate, *fdv, *reload); ---*/
 }
 
-/**
- * hier dynamisch linux_os_mask auffuellen
- */
-static inline void arch_init_mips_cpu_config(void)
-{
+/*--------------------------------------------------------------------------------*\
+	hier dynamisch linux_os_mask auffuellen
+\*--------------------------------------------------------------------------------*/
+static inline void arch_init_mips_cpu_config(void) {
 	unsigned int core;
 	/*--- hier dynamisch linux_os_mask auffuellen ---*/
 	unsigned int tc;
-
 	memset(cpu_nr_to_tc_and_core, 0xFF, sizeof(cpu_nr_to_tc_and_core));
-	for (core  = 0; core < ARRAY_SIZE(mips_cpu_config); core++) {
+	for(core  = 0; core < ARRAY_SIZE(mips_cpu_config); core++) {
 		unsigned int linux_os_mask = 0;
-
-		for (tc = 0; tc < PROFILING_MAX_COUNT_TCS; tc++) {
+		for(tc = 0; tc < PROFILING_MAX_COUNT_TCS; tc++) {
 			int cpu_id = get_cpuid_by_mt(core, tc, NULL);
-
-			if (cpu_id < 0) {
+			if(cpu_id < 0) {
 				continue;
-			}
+			} 
 			cpu_nr_to_tc_and_core[cpu_id].core = core;
 			cpu_nr_to_tc_and_core[cpu_id].tc   = tc;
 			linux_os_mask |= 1 << tc;
@@ -273,11 +266,9 @@ static inline void arch_init_mips_cpu_config(void)
 		/*--- printk(KERN_INFO"%s: linux_os_mask %x\n", __func__, linux_os_mask); ---*/
 	}
 }
-
-/**
- */
-static inline cycle_t gic_readcount(void)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline cycle_t gic_readcount(void) {
 	unsigned int hi, hi2, lo;
 
 	do {
@@ -288,43 +279,34 @@ static inline cycle_t gic_readcount(void)
 
 	return (((cycle_t) hi) << 32) + lo;
 }
-
-/**
+/*--------------------------------------------------------------------------------*\
  * nur dummy
- */
-int arch_trigger_valid(void)
-{
+\*--------------------------------------------------------------------------------*/
+int arch_trigger_valid(void) {
 	return 1;
 }
-
-/**
- */
-static inline void arch_set_next_trigger(unsigned int next)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void arch_set_next_trigger(unsigned int next) {
 	cycle_t next_cnt = (cycle_t)next + gic_readcount();
-
 	GICWRITE(GIC_REG(VPE_LOCAL, GIC_VPE_COMPARE_HI), (unsigned int)(next_cnt >> 32));
 	GICWRITE(GIC_REG(VPE_LOCAL, GIC_VPE_COMPARE_LO), (unsigned int)(next_cnt));
 }
-
-/**
- */
-static inline int arch_yield_map_setup(unsigned int cpu, unsigned int irq, unsigned int mode, unsigned int pin)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline int arch_yield_map_setup(unsigned int cpu, unsigned int irq, unsigned int mode, unsigned int pin) {
 	return gic_map_setup(cpu, irq, mode, pin);
 }
-
-/**
+/*--------------------------------------------------------------------------------*\
  * ret: 0 ok
- */
-static inline int arch_uart_init(unsigned int core __maybe_unused, unsigned int baud)
-{
+\*--------------------------------------------------------------------------------*/
+static inline int arch_uart_init(unsigned int core __maybe_unused, unsigned int baud) {
 	ifx_asc_reg_t *asc_reg = (ifx_asc_reg_t *)ASC_UART1_BASE;
 	unsigned int fdv = 0, reload = 0;
 
 	asc_reg->asc_clc  =  0x1 <<  ASCCLC_RMCOFFSET; /* Set CLC register*/
 	asc_reg->asc_mcon =  ASCMCON_M_8ASYNC | 0x00c00000;  /* Initialy we are in async mode */
-
+	
 	asc_reg->asc_irnen = IFX_ASC_IRQ_LINE_MASK_ALL; /* disable ASC interrupts in module */
 	asc_reg->asc_irncr = 0xFF;
 
@@ -351,15 +333,12 @@ static inline int arch_uart_init(unsigned int core __maybe_unused, unsigned int 
 	asc_reg->asc_mcon |= ASCMCON_R;        /* turn on baudrate generator */
 	return 0;
 }
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void arch_uart_send_byte(unsigned int core __maybe_unused, unsigned char value) {
+	ifx_asc_reg_t*asc_reg = (ifx_asc_reg_t *)ASC_UART1_BASE;
 
-/**
- */
-static inline void arch_uart_send_byte(unsigned int core __maybe_unused, unsigned char value)
-{
-	ifx_asc_reg_t *asc_reg = (ifx_asc_reg_t *)ASC_UART1_BASE;
-
-	while (asc_reg->asc_fstat & ASCFSTAT_TXFFLMASK)
-		;
+	while(asc_reg->asc_fstat & ASCFSTAT_TXFFLMASK) ;
 
 /*---     if((asc_reg->asc_id & ASCID_TX32)) { ---*/
 /*---         *(((char*)&asc_reg->asc_tbuf) + 3) = value; ---*/
@@ -367,25 +346,20 @@ static inline void arch_uart_send_byte(unsigned int core __maybe_unused, unsigne
 		asc_reg->asc_tbuf = value;
 /*---     } ---*/
 }
-
-/**
- */
-static inline void arch_uart_send_word(unsigned int core, unsigned int val32)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void arch_uart_send_word(unsigned int core, unsigned int val32) {
 	arch_uart_send_byte(core, (unsigned char)(val32 >> 0));
 	arch_uart_send_byte(core, (unsigned char)(val32 >> 8));
 	arch_uart_send_byte(core, (unsigned char)(val32 >> 16));
 	arch_uart_send_byte(core, (unsigned char)(val32 >> 24));
 }
-
-/**
- */
-static inline void arch_next_trigger_for_cpu(int cpu, unsigned int next)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void arch_next_trigger_for_cpu(int cpu, unsigned int next){
 	cycle_t next_cnt;
 
-	if (next < PROFILING_USEC_TO_TIMER(1))
-		next = PROFILING_USEC_TO_TIMER(1);
+	if(next < PROFILING_USEC_TO_TIMER(1)) next = PROFILING_USEC_TO_TIMER(1);
 	next_cnt = (cycle_t)next + gic_readcount();
 	gic_write_compare_for_cpu(cpu, next_cnt);
 }

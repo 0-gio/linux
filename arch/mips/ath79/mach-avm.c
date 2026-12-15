@@ -234,8 +234,6 @@ MIPS_MACHINE(ATH79_MACH_AVM_HW219, "HW219", "AVM FRITZ!Box 4020", avm_generic_se
 MIPS_MACHINE(ATH79_MACH_AVM_HW222, "HW222", "AVM Powerline 1240E", avm_generic_setup);
 MIPS_MACHINE(ATH79_MACH_AVM_HW238, "HW238", "AVM FritzBox 7490 - Target", avm_generic_setup);
 MIPS_MACHINE(ATH79_MACH_AVM_HW240, "HW240", "AVM FritzRepeater 600", avm_generic_setup);
-MIPS_MACHINE(ATH79_MACH_AVM_HW241, "HW241", "AVM FritzRepeater 2400", avm_generic_setup);
-MIPS_MACHINE(ATH79_MACH_AVM_HW254, "HW254", "AVM FRITZ!Box 6820v3 LTE", avm_generic_setup);
 
 #ifdef AVM_PMU_DEBUG
 static int avm_pmu_proc_reg_write(char *string, void *reg)

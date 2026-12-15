@@ -31,8 +31,6 @@
 #include <linux/ipc_router.h>
 #include <linux/ipc_router_xprt.h>
 #include <linux/kref.h>
-#include <soc/qcom/subsystem_notif.h>
-#include <soc/qcom/subsystem_restart.h>
 
 #include <asm/byteorder.h>
 
@@ -147,8 +145,6 @@ struct msm_ipc_router_xprt_info {
 	struct work_struct read_data;
 	struct workqueue_struct *workqueue;
 	void *log_ctx;
-	struct kref ref;
-	struct completion ref_complete;
 };
 
 #define RT_HASH_SIZE 4
@@ -196,11 +192,6 @@ static void *ipc_router_get_log_ctx(char *sub_name);
 static int process_resume_tx_msg(union rr_control_msg *msg,
 				 struct rr_packet *pkt);
 static void ipc_router_reset_conn(struct msm_ipc_router_remote_port *rport_ptr);
-static int ipc_router_get_xprt_info_ref(
-		struct msm_ipc_router_xprt_info *xprt_info);
-static void ipc_router_put_xprt_info_ref(
-		struct msm_ipc_router_xprt_info *xprt_info);
-static void ipc_router_release_xprt_info_ref(struct kref *ref);
 
 struct pil_vote_info {
 	void *pil_handle;
@@ -1530,14 +1521,6 @@ static int msm_ipc_router_lookup_resume_tx_port(
 }
 
 /**
- * ipc_router_dummy_write_space() - Dummy write space available callback
- * @sk:	Socket pointer for which the callback is called.
- */
-void ipc_router_dummy_write_space(struct sock *sk)
-{
-}
-
-/**
  * post_resume_tx() - Post the resume_tx event
  * @rport_ptr: Pointer to the remote port
  * @pkt : The data packet that is received on a resume_tx event
@@ -1573,11 +1556,10 @@ static void post_resume_tx(struct msm_ipc_router_remote_port *rport_ptr,
 				read_lock(&sk->sk_callback_lock);
 				write_space = sk->sk_write_space;
 				read_unlock(&sk->sk_callback_lock);
+				if (write_space)
+					write_space(sk);
 			}
-			if (write_space &&
-			    write_space != ipc_router_dummy_write_space)
-				write_space(sk);
-			else
+			if (!write_space)
 				post_pkt_to_port(local_port, pkt, 1);
 		} else {
 			IPC_RTR_ERR("%s: Local Port %d not Found",
@@ -2058,11 +2040,6 @@ static int forward_msg(struct msm_ipc_router_xprt_info *xprt_info,
 
 	down_read(&rt_entry->lock_lha4);
 	fwd_xprt_info = rt_entry->xprt_info;
-	ret = ipc_router_get_xprt_info_ref(fwd_xprt_info);
-	if (ret < 0) {
-		IPC_RTR_ERR("%s: Abort invalid xprt\n", __func__);
-		goto fm_error_xprt;
-	}
 	ret = prepend_header(pkt, fwd_xprt_info);
 	if (ret < 0) {
 		IPC_RTR_ERR("%s: Prepend Header failed\n", __func__);
@@ -2097,8 +2074,6 @@ static int forward_msg(struct msm_ipc_router_xprt_info *xprt_info,
 fm_error3:
 	mutex_unlock(&fwd_xprt_info->tx_lock_lhb2);
 fm_error2:
-	ipc_router_put_xprt_info_ref(fwd_xprt_info);
-fm_error_xprt:
 	up_read(&rt_entry->lock_lha4);
 fm_error1:
 	if (rt_entry)
@@ -2181,6 +2156,7 @@ static void cleanup_rmt_server(struct msm_ipc_router_xprt_info *xprt_info,
 {
 	union rr_control_msg ctl;
 
+	ipc_router_reset_conn(rport_ptr);
 	memset(&ctl, 0, sizeof(ctl));
 	ctl.cmd = IPC_ROUTER_CTRL_CMD_REMOVE_SERVER;
 	ctl.srv.service = server->name.service;
@@ -2211,7 +2187,6 @@ static void cleanup_rmt_ports(struct msm_ipc_router_xprt_info *xprt_info,
 			server = rport_ptr->server;
 			rport_ptr->server = NULL;
 			mutex_unlock(&rport_ptr->rport_lock_lhb2);
-			ipc_router_reset_conn(rport_ptr);
 			if (server) {
 				cleanup_rmt_server(xprt_info, rport_ptr,
 						   server);
@@ -2366,13 +2341,13 @@ static void ipc_router_reset_conn(struct msm_ipc_router_remote_port *rport_ptr)
 	list_for_each_entry_safe(conn_info, tmp_conn_info,
 				&rport_ptr->conn_info_list, list) {
 		port_ptr = ipc_router_get_port_ref(conn_info->port_id);
-		if (port_ptr) {
-			mutex_lock(&port_ptr->port_lock_lhc3);
-			port_ptr->conn_status = CONNECTION_RESET;
-			mutex_unlock(&port_ptr->port_lock_lhc3);
-			wake_up(&port_ptr->port_rx_wait_q);
-			kref_put(&port_ptr->ref, ipc_router_release_port);
-		}
+		if (!port_ptr)
+			continue;
+		mutex_lock(&port_ptr->port_lock_lhc3);
+		port_ptr->conn_status = CONNECTION_RESET;
+		mutex_unlock(&port_ptr->port_lock_lhc3);
+		wake_up(&port_ptr->port_rx_wait_q);
+		kref_put(&port_ptr->ref, ipc_router_release_port);
 
 		list_del(&conn_info->list);
 		kfree(conn_info);
@@ -2656,7 +2631,6 @@ static int process_rmv_client_msg(struct msm_ipc_router_xprt_info *xprt_info,
 		server = rport_ptr->server;
 		rport_ptr->server = NULL;
 		mutex_unlock(&rport_ptr->rport_lock_lhb2);
-		ipc_router_reset_conn(rport_ptr);
 		down_write(&server_list_lock_lha2);
 		if (server)
 			cleanup_rmt_server(NULL, rport_ptr, server);
@@ -3073,13 +3047,6 @@ static int msm_ipc_router_write_pkt(struct msm_ipc_port *src,
 	}
 	down_read(&rt_entry->lock_lha4);
 	xprt_info = rt_entry->xprt_info;
-	ret = ipc_router_get_xprt_info_ref(xprt_info);
-	if (ret < 0) {
-		IPC_RTR_ERR("%s: Abort invalid xprt\n", __func__);
-		up_read(&rt_entry->lock_lha4);
-		kref_put(&rt_entry->ref, ipc_router_release_rtentry);
-		return ret;
-	}
 	ret = prepend_header(pkt, xprt_info);
 	if (ret < 0) {
 		IPC_RTR_ERR("%s: Prepend Header failed\n", __func__);
@@ -3112,7 +3079,6 @@ out_write_pkt:
 		ipc_router_log_msg(xprt_info->log_ctx,
 			IPC_ROUTER_LOG_EVENT_TX_ERR, pkt, hdr, src, rport_ptr);
 
-		ipc_router_put_xprt_info_ref(xprt_info);
 		return ret;
 	}
 	update_comm_mode_info(&src->mode_info, xprt_info);
@@ -3130,7 +3096,6 @@ out_write_pkt:
 			(hdr->size & 0xffff));
 	}
 
-	ipc_router_put_xprt_info_ref(xprt_info);
 	return hdr->size;
 }
 
@@ -3274,15 +3239,8 @@ static int msm_ipc_router_send_resume_tx(void *data)
 				__func__, hdr->src_node_id);
 		return -ENODEV;
 	}
-	ret = ipc_router_get_xprt_info_ref(rt_entry->xprt_info);
-	if (ret < 0) {
-		IPC_RTR_ERR("%s: Abort invalid xprt\n", __func__);
-		kref_put(&rt_entry->ref, ipc_router_release_rtentry);
-		return ret;
-	}
 	ret = ipc_router_send_ctl_msg(rt_entry->xprt_info, &msg,
 				      hdr->src_node_id);
-	ipc_router_put_xprt_info_ref(rt_entry->xprt_info);
 	kref_put(&rt_entry->ref, ipc_router_release_rtentry);
 	if (ret < 0)
 		IPC_RTR_ERR(
@@ -3666,97 +3624,6 @@ int msm_ipc_router_close(void)
 	up_write(&xprt_info_list_lock_lha5);
 	return 0;
 }
-
-/**
- * pil_vote_load_worker() - Process vote to load the modem
- *
- * @work: Work item to process
- *
- * This function is called to process votes to load the modem that have been
- * queued by msm_ipc_load_default_node().
- */
-static void pil_vote_load_worker(struct work_struct *work)
-{
-	struct pil_vote_info *vote_info;
-
-	vote_info = container_of(work, struct pil_vote_info, load_work);
-	if (strlen(default_peripheral)) {
-		vote_info->pil_handle = subsystem_get(default_peripheral);
-		if (IS_ERR(vote_info->pil_handle)) {
-			IPC_RTR_ERR("%s: Failed to load %s\n",
-				    __func__, default_peripheral);
-			vote_info->pil_handle = NULL;
-		}
-	} else {
-		vote_info->pil_handle = NULL;
-	}
-}
-
-/**
- * pil_vote_unload_worker() - Process vote to unload the modem
- *
- * @work: Work item to process
- *
- * This function is called to process votes to unload the modem that have been
- * queued by msm_ipc_unload_default_node().
- */
-static void pil_vote_unload_worker(struct work_struct *work)
-{
-	struct pil_vote_info *vote_info;
-
-	vote_info = container_of(work, struct pil_vote_info, unload_work);
-
-	if (vote_info->pil_handle) {
-		subsystem_put(vote_info->pil_handle);
-		vote_info->pil_handle = NULL;
-	}
-	kfree(vote_info);
-}
-
-/**
- * msm_ipc_load_default_node() - Queue a vote to load the modem.
- *
- * @return: PIL vote info structure on success, NULL on failure.
- *
- * This function places a work item that loads the modem on the
- * single-threaded workqueue used for processing PIL votes to load
- * or unload the modem.
- */
-void *msm_ipc_load_default_node(void)
-{
-	struct pil_vote_info *vote_info;
-
-	vote_info = kmalloc(sizeof(*vote_info), GFP_KERNEL);
-	if (!vote_info)
-		return vote_info;
-
-	INIT_WORK(&vote_info->load_work, pil_vote_load_worker);
-	queue_work(msm_ipc_router_workqueue, &vote_info->load_work);
-
-	return vote_info;
-}
-
-/**
- * msm_ipc_unload_default_node() - Queue a vote to unload the modem.
- *
- * @pil_vote: PIL vote info structure, containing the PIL handle
- * and work structure.
- *
- * This function places a work item that unloads the modem on the
- * single-threaded workqueue used for processing PIL votes to load
- * or unload the modem.
- */
-void msm_ipc_unload_default_node(void *pil_vote)
-{
-	struct pil_vote_info *vote_info;
-
-	if (pil_vote) {
-		vote_info = (struct pil_vote_info *)pil_vote;
-		INIT_WORK(&vote_info->unload_work, pil_vote_unload_worker);
-		queue_work(msm_ipc_router_workqueue, &vote_info->unload_work);
-	}
-}
-
 #if defined(CONFIG_DEBUG_FS)
 static void dump_routing_table(struct seq_file *s)
 {
@@ -4004,66 +3871,6 @@ static void *ipc_router_get_log_ctx(char *sub_name)
 	return log_ctx;
 }
 
-/**
- * ipc_router_get_xprt_info_ref() - Get a reference to the xprt_info structure
- * @xprt_info: pointer to the xprt_info.
- *
- * @return: Zero on success, -ENODEV on failure.
- *
- * This function is used to obtain a reference to the xprt_info structure
- * corresponding to the requested @xprt_info pointer.
- */
-static int ipc_router_get_xprt_info_ref(
-		struct msm_ipc_router_xprt_info *xprt_info)
-{
-	int ret = -ENODEV;
-	struct msm_ipc_router_xprt_info *tmp_xprt_info;
-
-	if (!xprt_info)
-		return 0;
-
-	down_read(&xprt_info_list_lock_lha5);
-	list_for_each_entry(tmp_xprt_info, &xprt_info_list, list) {
-		if (tmp_xprt_info == xprt_info) {
-			kref_get(&xprt_info->ref);
-			ret = 0;
-			break;
-		}
-	}
-	up_read(&xprt_info_list_lock_lha5);
-
-	return ret;
-}
-
-/**
- * ipc_router_put_xprt_info_ref() - Put a reference to the xprt_info structure
- * @xprt_info: pointer to the xprt_info.
- *
- * This function is used to put the reference to the xprt_info structure
- * corresponding to the requested @xprt_info pointer.
- */
-static void ipc_router_put_xprt_info_ref(
-		struct msm_ipc_router_xprt_info *xprt_info)
-{
-	if (xprt_info)
-		kref_put(&xprt_info->ref, ipc_router_release_xprt_info_ref);
-}
-
-/**
- * ipc_router_release_xprt_info_ref() - release the xprt_info last reference
- * @ref: Reference to the xprt_info structure.
- *
- * This function is called when all references to the xprt_info structure
- * are released.
- */
-static void ipc_router_release_xprt_info_ref(struct kref *ref)
-{
-	struct msm_ipc_router_xprt_info *xprt_info =
-		container_of(ref, struct msm_ipc_router_xprt_info, ref);
-
-	complete_all(&xprt_info->ref_complete);
-}
-
 static int msm_ipc_router_add_xprt(struct msm_ipc_router_xprt *xprt)
 {
 	struct msm_ipc_router_xprt_info *xprt_info;
@@ -4086,8 +3893,6 @@ static int msm_ipc_router_add_xprt(struct msm_ipc_router_xprt *xprt)
 	xprt_info->abort_data_read = 0;
 	INIT_WORK(&xprt_info->read_data, do_read_data);
 	INIT_LIST_HEAD(&xprt_info->list);
-	kref_init(&xprt_info->ref);
-	init_completion(&xprt_info->ref_complete);
 
 	xprt_info->workqueue = create_singlethread_workqueue(xprt->name);
 	if (!xprt_info->workqueue) {
@@ -4151,9 +3956,6 @@ static void msm_ipc_router_remove_xprt(struct msm_ipc_router_xprt *xprt)
 #ifdef CONFIG_PM_SLEEP
 		wakeup_source_trash(&xprt_info->ws);
 #endif
-
-		ipc_router_put_xprt_info_ref(xprt_info);
-		wait_for_completion(&xprt_info->ref_complete);
 
 		xprt->priv = 0;
 		kfree(xprt_info);

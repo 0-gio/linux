@@ -11,8 +11,6 @@
 /* For ATH79 */
 #define AVM_DEF_HW_PARAM_GPIO_IN_OUT_ACTIVE_LOW 16
 #define AVM_DEF_HW_PARAM_GPIO_IN_OUT_ACTIVE_HIGH 17
-/* RGB LED */
-#define AVM_DEF_HW_PARAM_GPIO_OUT_RGB 18
 
 //enums from mach_avm.h are stored here as defines for the device tree generation
 #define  AVM_DEF_HW_FUNCTION_GPIO_PIN     0x0

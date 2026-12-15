@@ -240,6 +240,7 @@ static struct em28xx_reg_seq silvercrest_reg_seq[] = {
 	{EM28XX_R08_GPIO,	0x01,	0xf7,		10},
 	{	-1,		-1,	-1,		-1},
 };
+#endif
 
 /* 1b80:e425 MaxMedia UB425-TC
  * 1b80:e1cc Delock 61959
@@ -252,7 +253,6 @@ static struct em28xx_reg_seq maxmedia_ub425_tc[] = {
 	{EM2874_R80_GPIO,  0x43,  0xff,  100}, /* GPIO_7 = 0 */
 	{-1,                 -1,    -1,   -1},
 };
-#endif
 
 /* eb1a:8175 FRITZ!WLAN Repeater DVB-C
  * GPIO_0 - Switch, 1=active

@@ -71,7 +71,7 @@ void r4k_wait(void)
 void r4k_wait_irqoff(void)
 {
 #if defined(CONFIG_AVM_POWER)
-	avm_cpu_wait_start();
+    avm_cpu_wait_start();
 #endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 	if (!need_resched())
 		__asm__(
@@ -80,11 +80,11 @@ void r4k_wait_irqoff(void)
 		"	wait			\n"
 		"	.set	pop		\n");
 #if defined(CONFIG_AVM_POWER)
-	avm_cpu_wait_end();
+     avm_cpu_wait_end();
 #endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 	local_irq_enable();
 #if defined(CONFIG_AVM_POWER)
-	avm_cpu_wait_info();
+    avm_cpu_wait_info();
 #endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 }
 

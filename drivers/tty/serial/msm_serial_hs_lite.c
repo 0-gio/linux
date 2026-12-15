@@ -541,7 +541,7 @@ static void msm_hsl_start_tx(struct uart_port *port)
 		return;
 	}
 #if defined(CONFIG_AVM_ENHANCED)
-    if(msm_dectuart_is_busy(&msm_dectuart)) {
+    if(msm_dectuart_is_open(&msm_dectuart)) {
         return;
     }
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
@@ -627,7 +627,7 @@ static void handle_rx(struct uart_port *port, unsigned int misr)
 					continue;
 			}
 #if defined(CONFIG_AVM_ENHANCED)
-            if(msm_dectuart_is_busy(&msm_dectuart)) {
+            if(msm_dectuart_is_open(&msm_dectuart)) {
                 msm_dectuart_pipe_enqueue(&msm_dectuart, buf[i]);
                 continue;
             }
@@ -654,12 +654,6 @@ static void handle_tx(struct uart_port *port)
 	int x;
 	unsigned int tf_pointer = 0;
 	unsigned int vid;
-
-#if defined(CONFIG_AVM_ENHANCED)
-    if(msm_dectuart_is_busy(&msm_dectuart)) {
-        return;
-    }
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 	vid = UART_TO_MSM(port)->ver_id;
 	tx_count = uart_circ_chars_pending(xmit);
@@ -2050,13 +2044,9 @@ static void msm_dectuart_dm_save(struct _msm_dectuart *pdectuart) {
 	unsigned int vid;
 
 	vid = msm_hsl_port->ver_id;
-/*--- 	dump_msm_regs(__func__, port); ---*/
+    /*--- dump_msm_regs(__func__, port); ---*/
 	pdectuart->mr1  = msm_hsl_read(port, regmap[vid][UARTDM_MR1]);
 	pdectuart->mr2  = msm_hsl_read(port, regmap[vid][UARTDM_MR2]);
-	pdectuart->imr	= msm_hsl_port->imr; /*--- save actual imr-Status ---*/
-	/* switch of all interrupts */
-	msm_hsl_port->imr = 0;
-	msm_hsl_write(port, msm_hsl_port->imr, regmap[vid][UARTDM_IMR]);
 }
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
@@ -2067,7 +2057,6 @@ static void msm_dectuart_dm_restore(struct _msm_dectuart *pdectuart) {
 
 	vid = msm_hsl_port->ver_id;
     /*--- pr_info("%s\n", __func__); ---*/
-	msm_hsl_port->imr = pdectuart->imr;
 	msm_hsl_write(port, pdectuart->mr1, regmap[vid][UARTDM_MR1]);
 	msm_hsl_write(port, pdectuart->mr2, regmap[vid][UARTDM_MR2]);
 	msm_hsl_write(port, msm_hsl_port->imr, regmap[vid][UARTDM_IMR]);
@@ -2140,26 +2129,22 @@ static void msm_hsl_dectuart_init(unsigned int baud, int mode){
     /*--- dump_msm_regs(__func__, port); ---*/
     if(mode == 0) {
         spin_lock_irqsave(&port->lock, flags);
-	atomic_inc(&pdectuart->busy);
         msm_dectuart_dm_init(pdectuart);
         msm_hsl_set_baud_rate(port, baud);
         msm_dectuart_pipe_flush(pdectuart);
         msm_hsl_stop_tx(port);
 
+        pdectuart->open = 1;
         spin_unlock_irqrestore(&port->lock, flags);
     }
 }
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
 static void msm_hsl_console_stop(void) {
-    unsigned long flags;
     struct _msm_dectuart *pdectuart = &msm_dectuart;
     struct uart_port *port = pdectuart->port;
     if(port){
-	spin_lock_irqsave(&port->lock, flags);
-	atomic_set(&pdectuart->busy, 1);
-	msm_dectuart_dm_save(pdectuart);
-	spin_unlock_irqrestore(&port->lock, flags);
+        msm_dectuart_dm_save(pdectuart);
         console_stop(port->cons);
     }
 }
@@ -2173,8 +2158,7 @@ static void msm_hsl_console_start(void) {
         spin_lock_irqsave(&port->lock, flags);
         /*--- msm_set_baud_rate(port, 115200, &flags); ---*/
         msm_dectuart_dm_restore(pdectuart);
-	atomic_set(&pdectuart->busy, 0);
-	msm_hsl_start_tx(port);
+        pdectuart->open = 0;
         spin_unlock_irqrestore(&port->lock, flags);
         console_start(port->cons);
     }
@@ -2182,8 +2166,9 @@ static void msm_hsl_console_start(void) {
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
 static void msm_hsl_dectuart_exit(void){
-	struct _msm_dectuart *pdectuart = &msm_dectuart;
-	atomic_dec(&pdectuart->busy);
+    struct _msm_dectuart *pdectuart = &msm_dectuart;
+    /*--- pr_info("%s\n", __func__); ---*/
+    pdectuart->open = 0;
 }
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 

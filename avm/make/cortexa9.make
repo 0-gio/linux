@@ -5,6 +5,9 @@ START_SCRIPT_PIGLET := $(FILESYSTEM)/etc/init.d/S11-piglet
 
 START_SCRIPTS_ARCH := ""
 
+# Disable separate build directory
+LINUX_KERNEL_BUILDDIR := $(LINUX_KERNEL_SOURCE)
+
 ADD_FILE_HELPER := $(wildcard add_file_helper/*)
 ADD_FILE_HELPER := $(wildcard scripts/add-file-helper/*)
 
@@ -28,6 +31,13 @@ $(FILESYSTEM)/$(KERNEL_IMG_NAME): $(LINUX_KERNEL_BUILDDIR)/vmlinux
 install: install_arch_scripts
 install_arch_scripts:
 #	$(foreach script,$(START_SCRIPTS_ARCH),$(call cmd_install,$(script),$(FILESYSTEM)/etc/init.d/))
+
+.PHONY: install_add_file_helper
+install: install_add_file_helper 
+install_add_file_helper: $(ADD_FILE_HELPER) 
+	@echo "  INSTALL kernel scripts"
+	mkdir -p $(FILESYSTEM)/Config
+	$(foreach script,$(ADD_FILE_HELPER),$(call cmd_install,$(script),$(FILESYSTEM)/Config/))
 
 dtbs = $(wildcard $(LINUX_KERNEL_BUILDDIR)/arch/$(ARCH)/boot/dts/Fritz_Box_*.dtb)
 install: install_dtbs

@@ -1,6 +1,3 @@
-#include <dt-bindings/thermal/thermal.h>
-#include <dt-bindings/gpio/gpio.h>
-
 / {
 	model = "AVM FRITZ!Repeater 2400";
 	nmi-relocation = <1>;
@@ -31,15 +28,6 @@
 			value = <3>;
 			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
 		};
-		gpio_avm_shift_rclk {
-			value = <0>;
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
-		};
-		shift_register_size {
-			value = <8>;
-			param = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_HIGH>;
-			function = <0x00000000>;
-		};
 		gpio_avm_led_fsi0 {
 			value = <100>;
 		};
@@ -62,7 +50,7 @@
 			value = <106>;
 		};
 		gpio_avm_led_lan {
-			value = <107>;
+			value = <200>;
 		};
 		gpio_avm_button_wlan {
 			value = <1>;
@@ -89,17 +77,6 @@
 			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
 			default = <1>;
 		};
-
-		/* Although these gpio are managed by the gpio module, configure them here to disable jtag */
-		gpio_avm_i2c_clk {
-			value = <17>;
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
-		};
-
-		gpio_avm_i2c_data {
-			value = <16>;
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
-		};
 	};
 
 	extosc: oscillator {
@@ -111,10 +88,6 @@
 	ahb {
 		apb {
 			uart@18020000 {
-				status = "okay";
-			};
-
-			gpio: gpio@18040000 {
 				status = "okay";
 			};
 
@@ -142,21 +115,6 @@
 		};
 	};
 
-	i2c@0 {
-		status="okay";
-		compatible = "i2c-gpio";
-		gpios = <&gpio 16 0 &gpio 17 0>;
-		i2c-gpio,delay-us = <5>;	/* ~100 kHz */
-		#address-cells = <1>;
-		#size-cells = <0>;
-
-		lm75: lm75@48 {
-			compatible = "national,lm75";
-			reg = <0x48>;
-			#thermal-sensor-cells = <0>;
-		};
-	};
-
 	wifi0: wifi@b8100000 {
 		compatible = "qca,wifi-ar550x";
 		reg = <0xb8100000 0x20000>;
@@ -166,51 +124,9 @@
 		interrupts = <1>;
 		interrupt-names = "legacy";
 		status = "ok";
-
-		#cooling-cells = <2>;
 	};
 
 	avm_pmu@18116CC0 {
 		reg = <0x18116cC0 0x8>;
-	};
-
-	thermal-zones {
-		package_thermal: package-thermal {
-			polling-delay-passive = <250>;
-			polling-delay = <1000>;
-
-			thermal-sensors = <&lm75>;
-
-			/*
-			 * Trip at <temperature>
-			 * Reset at <temperatur - hysteresis>
-			 */
-			trips {
-				t0: t0 {
-					temperature = <100000>;
-					hysteresis = <5000>;
-					type = "passive";
-				};
-
-				t1: t1 {
-					temperature = <103000>;
-					hysteresis = <3000>;
-					type = "hot";
-				};
-
-				t2: t2 {
-					temperature = <105000>;
-					hysteresis = <2000>;
-					type = "hot";
-				};
-			};
-
-			cooling-maps {
-				map0 {
-					trip = <&t0>;
-					cooling-device = <&wifi0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
-				};
-			};
-		};
 	};
 };

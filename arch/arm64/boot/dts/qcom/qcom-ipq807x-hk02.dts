@@ -41,52 +41,6 @@
 };
 
 &tlmm {
-	leds_pins: leds_pinmux {
-
-		led0_5g0 {
-			pins = "gpio18";
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-		led1_5g1 {
-			pins = "gpio19";
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-		led2_2g {
-			pins = "gpio20";
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-		led_wifi_son_0 {
-			pins = "gpio25";
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-		led_wifi_son_1 {
-			pins = "gpio28";
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-		led_wifi_son_2 {
-			pins = "gpio29";
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-		led_usb0 {
-			pins = "gpio58";
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-	};
-
 	mdio_pins: mdio_pinmux {
 		mux_0 {
 			pins = "gpio68";
@@ -202,15 +156,6 @@
 		};
 	};
 
-	button_pins: button_pins {
-		wps_button {
-			pins = "gpio34";
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-up;
-		};
-	};
-
 	uniphy_pins: uniphy_pinmux {
 		mux {
 			pins = "gpio60";
@@ -221,79 +166,10 @@
 };
 
 &soc {
-	gpio_keys {
-		compatible = "gpio-keys";
-		pinctrl-0 = <&button_pins>;
-		pinctrl-names = "default";
-
-		button@1 {
-			label = "wps";
-			linux,code = <KEY_WPS_BUTTON>;
-			gpios = <&tlmm 34 GPIO_ACTIVE_LOW>;
-			linux,input-type = <1>;
-			debounce-interval = <60>;
-		};
-	};
-
-	leds {
-		compatible = "gpio-leds";
-		pinctrl-0 = <&leds_pins>;
-		pinctrl-names = "default";
-
-		led@18 {
-			label = "led0_5g0";
-			gpios = <&tlmm 18 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "led_5g0";
-			default-state = "off";
-		};
-
-		led@19 {
-			label = "led1_5g1";
-			gpios = <&tlmm 19 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "led_5g1";
-			default-state = "off";
-		};
-
-		led@20 {
-			label = "led2_2g";
-			gpios = <&tlmm 20 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "led_2g";
-			default-state = "off";
-		};
-
-		led@25 {
-			label = "led_wifi_son_0";
-			gpio = <&tlmm 25 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "led_wifi_son_0";
-			default-state = "off";
-		};
-
-		led@28 {
-			label = "led_wifi_son_1";
-			gpio = <&tlmm 28 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "led_wifi_son_1";
-			default-state = "off";
-		};
-
-		led@29 {
-			label = "led_wifi_son_2";
-			gpio = <&tlmm 29 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "led_wifi_son_2";
-			default-state = "off";
-		};
-
-		led@58 {
-			label = "led_usb0";
-			gpio = <&tlmm 58 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "led_usb0";
-			default-state = "off";
-		};
-	};
-
 	mdio@90000 {
 		pinctrl-0 = <&mdio_pins>;
 		pinctrl-names = "default";
-		phy-reset-gpio = <&tlmm 37 0>;
+		phy-reset-gpio = <&tlmm 37 0 &tlmm 63 1>;
 		phy0: ethernet-phy@0 {
 			reg = <0>;
 		};

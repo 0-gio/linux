@@ -34,14 +34,9 @@
 											 "(c) AVM 2016, Reboot Status is: Software-Reboot" \
 											 "(c) AVM 2016, Reboot Status is: Software-Reboot"
 
-/**
- */
-static inline void arch_flush_mailbox(char *mbox __maybe_unused, unsigned int len __maybe_unused)
-{
-}
-
-static char *arch_get_mailbox(void)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static char *arch_get_mailbox(void){
 	return NULL;
 }
 #endif /*--- #ifndef __arch_avm_reboot_status_puma6a_h__ ---*/

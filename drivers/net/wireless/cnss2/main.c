@@ -32,10 +32,8 @@
 #define FILE_SYSTEM_READY		1
 #define FW_READY_TIMEOUT		5000
 #define CNSS_EVENT_PENDING		2989
-#define MAX_NUMBER_OF_SOCS 4
 
-static struct cnss_plat_data *plat_env[MAX_NUMBER_OF_SOCS];
-static int plat_env_index;
+static struct cnss_plat_data *plat_env;
 
 static DECLARE_RWSEM(cnss_pm_sem);
 
@@ -97,37 +95,13 @@ static enum cnss_dev_bus_type cnss_get_dev_bus_type(struct device *dev)
 static void cnss_set_plat_priv(struct platform_device *plat_dev,
 			       struct cnss_plat_data *plat_priv)
 {
-	if (plat_env_index >= MAX_NUMBER_OF_SOCS) {
-		printk("ERROR: No space to allocate save the plat_priv\n");
-		return;
-	}
-	plat_env[plat_env_index++] = plat_priv;
-}
-
-static struct cnss_plat_data *cnss_get_plat_priv_by_device_id(int id)
-{
-	int i;
-
-	for (i = 0; i < plat_env_index; i++) {
-		if (plat_env[i]->device_id == id)
-			return plat_env[i];
-	}
-	return NULL;
+	plat_env = plat_priv;
 }
 
 static struct cnss_plat_data *cnss_get_plat_priv(struct platform_device
 						 *plat_dev)
 {
-	int i;
-
-	if (!plat_dev)
-		return NULL;
-
-	for (i = 0; i < plat_env_index; i++) {
-		if (plat_env[i]->plat_dev == plat_dev)
-			return plat_env[i];
-	}
-	return NULL;
+	return plat_env;
 }
 
 void *cnss_bus_dev_to_bus_priv(struct device *dev)
@@ -160,7 +134,7 @@ struct cnss_plat_data *cnss_bus_dev_to_plat_priv(struct device *dev)
 	case CNSS_BUS_PCI:
 		return cnss_pci_priv_to_plat_priv(bus_priv);
 	case CNSS_BUS_AHB:
-		return cnss_get_plat_priv(to_platform_device(dev));
+		return plat_env;
 	default:
 		return NULL;
 	}
@@ -219,9 +193,10 @@ int cnss_get_fw_files_for_target(struct cnss_fw_files *pfw_files,
 }
 EXPORT_SYMBOL(cnss_get_fw_files_for_target);
 
-int cnss_request_bus_bandwidth(int bandwidth, struct cnss_plat_data *plat_priv)
+int cnss_request_bus_bandwidth(int bandwidth)
 {
-	int ret;
+	int ret = 0;
+	struct cnss_plat_data *plat_priv = cnss_bus_dev_to_plat_priv(NULL);
 	struct cnss_bus_bw_info *bus_bw_info;
 
 	if (!plat_priv)
@@ -269,7 +244,7 @@ EXPORT_SYMBOL(cnss_get_platform_cap);
 
 int cnss_get_soc_info(struct device *dev, struct cnss_soc_info *info)
 {
-	int ret;
+	int ret = 0;
 	struct cnss_plat_data *plat_priv = cnss_bus_dev_to_plat_priv(dev);
 	void *bus_priv = cnss_bus_dev_to_bus_priv(dev);
 
@@ -351,19 +326,13 @@ int cnss_wlan_enable(struct device *dev,
 	struct cnss_plat_data *plat_priv = cnss_bus_dev_to_plat_priv(dev);
 	struct wlfw_wlan_cfg_req_msg_v01 req;
 	u32 i;
-	int ret;
-
-	if (!plat_priv)
-		return 0;
+	int ret = 0;
 
 	if (plat_priv->device_id == QCA6174_DEVICE_ID)
 		return 0;
 
 	if (qmi_bypass)
 		return 0;
-
-	if (mode == CNSS_CALIBRATION)
-		goto skip_cfg;
 
 	if (!config || !host_version) {
 		cnss_pr_err("Invalid config or host_version pointer\n");
@@ -420,11 +389,10 @@ int cnss_wlan_enable(struct device *dev,
 #else
 	req.shadow_reg_v2_valid = 0;
 #endif
-	if (mode != QMI_WLFW_CALIBRATION_V01) {
-		ret = cnss_wlfw_wlan_cfg_send_sync(plat_priv, &req);
-		if (ret)
-			goto out;
-	}
+
+	ret = cnss_wlfw_wlan_cfg_send_sync(plat_priv, &req);
+	if (ret)
+		goto out;
 
 skip_cfg:
 	ret = cnss_wlfw_wlan_mode_send_sync(plat_priv, mode);
@@ -436,9 +404,6 @@ EXPORT_SYMBOL(cnss_wlan_enable);
 int cnss_wlan_disable(struct device *dev, enum cnss_driver_mode mode)
 {
 	struct cnss_plat_data *plat_priv = cnss_bus_dev_to_plat_priv(dev);
-
-	if (!plat_priv)
-		return 0;
 
 	if (plat_priv->device_id == QCA6174_DEVICE_ID)
 		return 0;
@@ -473,25 +438,13 @@ out:
 	return ret;
 }
 
-int cnss_is_fw_ready(struct device *dev)
+int cnss_is_fw_ready(void)
 {
-	struct cnss_plat_data *plat_priv = cnss_bus_dev_to_plat_priv(dev);
-
-	if (test_bit(CNSS_FW_READY, &plat_priv->driver_state))
+	if (test_bit(CNSS_FW_READY, &plat_env->driver_state))
 		return 1;
 	return 0;
 }
 EXPORT_SYMBOL(cnss_is_fw_ready);
-
-int cnss_is_cold_boot_cal_done(struct device *dev)
-{
-	struct cnss_plat_data *plat_priv = cnss_bus_dev_to_plat_priv(dev);
-
-	if (test_bit(CNSS_COLD_BOOT_CAL_DONE, &plat_priv->driver_state))
-		return 1;
-	return 0;
-}
-EXPORT_SYMBOL(cnss_is_cold_boot_cal_done);
 
 static int cnss_fw_ready_hdlr(struct cnss_plat_data *plat_priv)
 {
@@ -727,14 +680,14 @@ EXPORT_SYMBOL(cnss_power_up);
 
 int cnss_power_down(struct device *dev)
 {
-	int ret;
+	int ret = 0;
 	void *bus_priv = cnss_bus_dev_to_bus_priv(dev);
 	struct cnss_plat_data *plat_priv = cnss_bus_dev_to_plat_priv(dev);
 
 	if (!bus_priv || !plat_priv)
 		return -ENODEV;
 
-	cnss_request_bus_bandwidth(CNSS_BUS_WIDTH_NONE, plat_priv);
+	cnss_request_bus_bandwidth(CNSS_BUS_WIDTH_NONE);
 	cnss_pci_set_monitor_wake_intr(bus_priv, false);
 	cnss_pci_set_auto_suspended(bus_priv, 0);
 
@@ -748,100 +701,39 @@ int cnss_power_down(struct device *dev)
 }
 EXPORT_SYMBOL(cnss_power_down);
 
-int cnss_unregister_qca8074_cb(struct cnss_plat_data *plat_priv)
-{
-	void *handler = plat_priv->esoc_info.modem_notify_handler;
-
-	if (handler) {
-		subsys_notif_unregister_notifier(handler, &plat_priv->modem_nb);
-		plat_priv->esoc_info.modem_notify_handler = NULL;
-	}
-}
-
-static int cnss_qca8074_notifier_nb(struct notifier_block *nb,
-				  unsigned long code,
-				  void *ss_handle)
-{
-	struct cnss_plat_data *plat_priv =
-		container_of(nb, struct cnss_plat_data, modem_nb);
-	struct cnss_pci_data *pci_priv = plat_priv->bus_priv;
-	struct cnss_wlan_driver *driver_ops;
-
-	driver_ops = plat_priv->driver_ops;
-
-	if (code == SUBSYS_AFTER_POWERUP) {
-		driver_ops->probe(plat_priv->plat_dev, plat_priv->plat_dev_id);
-	} else if (code == SUBSYS_BEFORE_SHUTDOWN) {
-		driver_ops->remove(plat_priv->plat_dev);
-	} else if (code == SUBSYS_RAMDUMP_NOTIFICATION) {
-		driver_ops->reinit(plat_priv->plat_dev, plat_priv->plat_dev_id);
-		return NOTIFY_DONE;
-	}
-
-	return NOTIFY_OK;
-}
-
-void *cnss_register_qca8074_cb(struct cnss_plat_data *plat_priv)
-{
-	struct cnss_subsys_info *subsys_info;
-	subsys_info = &plat_priv->subsys_info;
-	plat_priv->modem_nb.notifier_call = cnss_qca8074_notifier_nb;
-	return subsys_notif_register_notifier(subsys_info->subsys_desc.name,
-						&plat_priv->modem_nb);
-}
-
 int cnss_wlan_register_driver(struct cnss_wlan_driver *driver_ops)
 {
-	int ret, i;
-	struct cnss_plat_data *plat_priv;
+	int ret = 0;
+	struct cnss_plat_data *plat_priv = cnss_get_plat_priv(NULL);
 	struct cnss_subsys_info *subsys_info;
-	struct cnss_esoc_info *esoc_info;
 
-	for (i = 0; i < plat_env_index; i++) {
-		plat_priv = plat_env[i];
-
-		if (!plat_priv)
-			continue;
-
-		if (plat_priv->device_id != QCA8074_DEVICE_ID ||
-				strncmp(driver_ops->name, "pld_ahb", 7) != 0)
-			continue;
-
-		if (!plat_priv) {
-			cnss_pr_err("plat_priv is NULL!\n");
-			ret = -ENODEV;
-			goto out;
-		}
-
-		if (plat_priv->driver_ops) {
-			cnss_pr_err("Driver has already registered!\n");
-			ret = -EEXIST;
-			goto out;
-		}
-
-		plat_priv->driver_status = CNSS_LOAD_UNLOAD;
-		plat_priv->driver_ops = driver_ops;
-
-		if (plat_priv->device_id == QCA8074_DEVICE_ID) {
-			cnss_register_subsys(plat_priv);
-			esoc_info = &plat_priv->esoc_info;
-			esoc_info->modem_notify_handler =
-					cnss_register_qca8074_cb(plat_priv);
-		}
-
-		subsys_info = &plat_priv->subsys_info;
-		subsys_info->subsys_handle =
-			subsystem_get(subsys_info->subsys_desc.name);
-		if (!subsys_info->subsys_handle) {
-			ret = -EINVAL;
-			goto reset_ctx;
-		} else if (IS_ERR(subsys_info->subsys_handle)) {
-			ret = PTR_ERR(subsys_info->subsys_handle);
-			goto reset_ctx;
-		}
-
-		plat_priv->driver_status = CNSS_INITIALIZED;
+	if (!plat_priv) {
+		cnss_pr_err("plat_priv is NULL!\n");
+		ret = -ENODEV;
+		goto out;
 	}
+
+	if (plat_priv->driver_ops) {
+		cnss_pr_err("Driver has already registered!\n");
+		ret = -EEXIST;
+		goto out;
+	}
+
+	plat_priv->driver_status = CNSS_LOAD_UNLOAD;
+	plat_priv->driver_ops = driver_ops;
+	subsys_info = &plat_priv->subsys_info;
+
+	subsys_info->subsys_handle =
+		subsystem_get(subsys_info->subsys_desc.name);
+	if (!subsys_info->subsys_handle) {
+		ret = -EINVAL;
+		goto reset_ctx;
+	} else if (IS_ERR(subsys_info->subsys_handle)) {
+		ret = PTR_ERR(subsys_info->subsys_handle);
+		goto reset_ctx;
+	}
+
+	plat_priv->driver_status = CNSS_INITIALIZED;
 
 	return 0;
 reset_ctx:
@@ -855,81 +747,26 @@ EXPORT_SYMBOL(cnss_wlan_register_driver);
 
 void cnss_wlan_unregister_driver(struct cnss_wlan_driver *driver_ops)
 {
-	struct cnss_plat_data *plat_priv;
+	struct cnss_plat_data *plat_priv = cnss_get_plat_priv(NULL);
 	struct cnss_subsys_info *subsys_info;
-	struct cnss_wlan_driver *ops;
-	int i;
 
-	for (i = 0; i < plat_env_index; i++) {
-		plat_priv = plat_env[i];
-
-		if (!plat_priv) {
-			cnss_pr_err("plat_priv is NULL!\n");
-			return;
-		}
-
-		if (plat_priv->device_id != QCA8074_DEVICE_ID ||
-				strncmp(driver_ops->name, "pld_ahb", 7) != 0)
-			continue;
-		plat_priv->driver_status = CNSS_LOAD_UNLOAD;
-		ops = plat_priv->driver_ops;
-
-		subsys_info = &plat_priv->subsys_info;
-		if (subsys_info->subsys_handle)
-			subsystem_put(subsys_info->subsys_handle);
-		else
-			ops->remove(plat_priv->plat_dev);
-
-		subsys_info->subsys_handle = NULL;
-		cnss_unregister_qca8074_cb(plat_priv);
-		plat_priv->driver_ops = NULL;
-		plat_priv->driver_status = CNSS_UNINITIALIZED;
+	if (!plat_priv) {
+		cnss_pr_err("plat_priv is NULL!\n");
+		return;
 	}
+
+	plat_priv->driver_status = CNSS_LOAD_UNLOAD;
+	subsys_info = &plat_priv->subsys_info;
+	subsystem_put(subsys_info->subsys_handle);
+	subsys_info->subsys_handle = NULL;
+	plat_priv->driver_ops = NULL;
+	plat_priv->driver_status = CNSS_UNINITIALIZED;
 }
 EXPORT_SYMBOL(cnss_wlan_unregister_driver);
 
-void  *cnss_subsystem_get(struct device *dev)
-{
-	struct cnss_plat_data *plat_priv;
-	struct cnss_subsys_info *subsys_info;
-	plat_priv = cnss_get_plat_priv_by_device_id(QCA8074_DEVICE_ID);
-
-	if (!plat_priv) {
-		return NULL;
-	}
-	subsys_info = &plat_priv->subsys_info;
-
-	if (subsys_info->subsys_handle) {
-		printk("Error: subsys handle is not NULL");
-		return NULL;
-	}
-	subsys_info->subsys_handle =
-				subsystem_get(subsys_info->subsys_desc.name);
-	return subsys_info->subsys_handle;
-}
-EXPORT_SYMBOL(cnss_subsystem_get);
-
-void cnss_subsystem_put(struct device *dev)
-{
-	struct cnss_plat_data *plat_priv;
-	struct cnss_subsys_info *subsys_info;
-
-	plat_priv = cnss_get_plat_priv_by_device_id(QCA8074_DEVICE_ID);
-
-	if (!plat_priv)
-		return;
-
-	subsys_info = &plat_priv->subsys_info;
-	if (subsys_info->subsys_handle)
-		subsystem_put(subsys_info->subsys_handle);
-
-	subsys_info->subsys_handle = NULL;
-}
-EXPORT_SYMBOL(cnss_subsystem_put);
-
 static int cnss_get_resources(struct cnss_plat_data *plat_priv)
 {
-	int ret;
+	int ret = 0;
 
 	ret = cnss_get_vreg(plat_priv);
 	if (ret) {
@@ -1127,7 +964,7 @@ static int cnss_qca6174_shutdown(struct cnss_plat_data *plat_priv)
 		return -EINVAL;
 
 	if (plat_priv->driver_status == CNSS_LOAD_UNLOAD) {
-		cnss_request_bus_bandwidth(CNSS_BUS_WIDTH_NONE, plat_priv);
+		cnss_request_bus_bandwidth(CNSS_BUS_WIDTH_NONE);
 		plat_priv->driver_ops->remove(pci_priv->pci_dev);
 		cnss_pci_set_monitor_wake_intr(pci_priv, false);
 		cnss_pci_set_auto_suspended(pci_priv, 0);
@@ -1265,7 +1102,7 @@ static int cnss_qca6290_shutdown(struct cnss_plat_data *plat_priv)
 		goto bypass_driver_remove;
 
 	if (plat_priv->driver_status == CNSS_LOAD_UNLOAD) {
-		cnss_request_bus_bandwidth(CNSS_BUS_WIDTH_NONE, plat_priv);
+		cnss_request_bus_bandwidth(CNSS_BUS_WIDTH_NONE);
 		plat_priv->driver_ops->remove(pci_priv->pci_dev);
 		cnss_pci_set_monitor_wake_intr(pci_priv, false);
 		cnss_pci_set_auto_suspended(pci_priv, 0);
@@ -1505,9 +1342,6 @@ int cnss_register_subsys(struct cnss_plat_data *plat_priv)
 	case QCA6290_DEVICE_ID:
 		subsys_info->subsys_desc.name = "QCA6290";
 		break;
-	case QCA8074_DEVICE_ID:
-		subsys_info->subsys_desc.name = "q6v5-wcss";
-		return 0;
 	default:
 		cnss_pr_err("Unknown device ID: 0x%lx\n", plat_priv->device_id);
 		ret = -ENODEV;
@@ -1536,9 +1370,6 @@ out:
 void cnss_unregister_subsys(struct cnss_plat_data *plat_priv)
 {
 	struct cnss_subsys_info *subsys_info;
-
-	if (plat_priv->device_id == QCA8074_DEVICE_ID)
-		return;
 
 	subsys_info = &plat_priv->subsys_info;
 	subsys_unregister(subsys_info->subsys_device);
@@ -1815,6 +1646,7 @@ static int cnss_probe(struct platform_device *plat_dev)
 		ret = -EEXIST;
 		goto out;
 	}
+
 	of_id = of_match_device(cnss_of_match_table, &plat_dev->dev);
 	if (!of_id || !of_id->data) {
 		cnss_pr_err("Failed to find of match device!\n");
@@ -1833,7 +1665,6 @@ static int cnss_probe(struct platform_device *plat_dev)
 
 	plat_priv->plat_dev = plat_dev;
 	plat_priv->device_id = device_id->driver_data;
-	plat_priv->plat_dev_id = device_id;
 
 	switch(plat_priv->device_id) {
 		case QCA6290_DEVICE_ID:
@@ -1930,6 +1761,7 @@ static int cnss_remove(struct platform_device *plat_dev)
 	cnss_pci_deinit(plat_priv);
 	cnss_put_resources(plat_priv);
 	platform_set_drvdata(plat_dev, NULL);
+	plat_env = NULL;
 
 	return 0;
 }

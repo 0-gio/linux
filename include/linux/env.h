@@ -57,8 +57,6 @@ enum wlan_dect_type {
 #define AVM_CALIB_WLAN3
 	WLAN3_ZIP = 18,
 	WLAN3 = 19,
-#define HAS_AVMZERTIFIKATE
-	AVMZERTIFIKATE = 20,
 	MAX_TYPE
 };
 

@@ -15,21 +15,9 @@ dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW235-0.dtb
 dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW235-1.dtb
 dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW236-0.dtb
 dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW236-1.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW236-2.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW242-0.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW242-1.dtb
 dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW244-0.dtb
 dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW244-1.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW245-0.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW245-1.dtb
 dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW246-0.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW246-1.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW246-2.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW247-0.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW247-1.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW247-2.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW249-0.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW249-1.dtb
 
 dtb-$(CONFIG_ARCH_ALPINE) += \
 	alpine-db.dtb
@@ -578,11 +566,9 @@ dtb-$(CONFIG_ARCH_QCOM) += \
 	qcom-msm8974-sony-xperia-honami.dtb \
 	qcom-ipq807x-hk01.dtb \
 	qcom-ipq807x-hk01.c2.dtb \
-	qcom-ipq807x-hk01.internal.dtb \
 	qcom-ipq807x-hk02.dtb \
 	qcom-ipq807x-hk05.dtb \
 	qcom-ipq807x-hk06.dtb \
-	qcom-ipq807x-hk07.dtb \
 	qcom-ipq807x-db.hk01.dtb \
 	qcom-ipq807x-db.hk02.dtb
 dtb-$(CONFIG_ARCH_REALVIEW) += \

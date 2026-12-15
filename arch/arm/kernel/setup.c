@@ -804,6 +804,9 @@ static void __init request_standard_resources(const struct machine_desc *mdesc)
 		if (kernel_data.start >= res->start &&
 		    kernel_data.end <= res->end)
 			request_resource(res, &kernel_data);
+#if defined(CONFIG_AVM_BOOTMEM)
+		module_alloc_bootmem_init(res, __phys_to_virt(SZ_8M));
+#endif/*--- #if defined(CONFIG_AVM_BOOTMEM) ---*/
 	}
 
 	if (mdesc->video_start) {
@@ -979,9 +982,6 @@ void __init setup_arch(char **cmdline_p)
 #endif
 	setup_dma_zone(mdesc);
 	sanity_check_meminfo();
-#ifdef CONFIG_AVM_ENHANCED
-	init_avm_kernel_config();
-#endif
 	arm_memblock_init(mdesc);
 
 	paging_init(mdesc);
@@ -990,6 +990,9 @@ void __init setup_arch(char **cmdline_p)
 	if (mdesc->restart)
 		arm_pm_restart = mdesc->restart;
 
+#ifdef CONFIG_AVM_ENHANCED
+    init_avm_kernel_config();
+#endif
 	unflatten_device_tree();
 
 	arm_dt_init_cpu_maps();

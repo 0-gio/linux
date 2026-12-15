@@ -154,13 +154,6 @@ static void nand_release_device(struct mtd_info *mtd)
 {
 	struct nand_chip *chip = mtd->priv;
 
-	/* AVM */
-#ifdef CONFIG_TFFS_PANIC_LOG
-	/* We never release device in panic. */
-	if (chip->ecc.get_tffs_panic_state &&
-			unlikely(chip->ecc.get_tffs_panic_state(mtd)))
-		return;
-#endif
 	/* Release the controller and the chip */
 	spin_lock(&chip->controller->lock);
 	chip->controller->active = NULL;
@@ -851,19 +844,6 @@ nand_get_device(struct mtd_info *mtd, int new_state)
 	spinlock_t *lock = &chip->controller->lock;
 	wait_queue_head_t *wq = &chip->controller->wq;
 	DECLARE_WAITQUEUE(wait, current);
-
-	/* AVM */
-#ifdef CONFIG_TFFS_PANIC_LOG
-	WARN_ONCE(!chip->ecc.get_tffs_panic_state,
-			"NAND: get_tffs_panic_state not set!\n");
-
-	/* Either now or never. */
-	if (chip->ecc.get_tffs_panic_state &&
-			unlikely(chip->ecc.get_tffs_panic_state(mtd))) {
-		panic_nand_get_device(chip, mtd, new_state);
-		return 0;
-	}
-#endif
 retry:
 	spin_lock(lock);
 
@@ -940,16 +920,7 @@ static int nand_wait(struct mtd_info *mtd, struct nand_chip *chip)
 
 	chip->cmdfunc(mtd, NAND_CMD_STATUS, -1, -1);
 
-
-	/* AVM */
-#ifdef CONFIG_TFFS_PANIC_LOG
-	if (in_interrupt() || oops_in_progress || (
-				chip->ecc.get_tffs_panic_state &&
-				unlikely(chip->ecc.get_tffs_panic_state(mtd))
-				))
-#else
 	if (in_interrupt() || oops_in_progress)
-#endif
 		panic_nand_wait(mtd, chip, timeo);
 	else {
 		timeo = jiffies + msecs_to_jiffies(timeo);
