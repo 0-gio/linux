@@ -894,7 +894,7 @@ static struct mfc_cache *ipmr_cache_alloc_unres(void)
 
 	if (c) {
 		skb_queue_head_init(&c->mfc_un.unres.unresolved);
-		c->mfc_un.unres.expires = jiffies + 10*HZ;
+		c->mfc_un.unres.expires = jiffies + HZ/2;
 	}
 	return c;
 }
@@ -1866,6 +1866,13 @@ forward:
 	mrt->vif_table[vif].pkt_in++;
 	mrt->vif_table[vif].bytes_in += skb->len;
 
+	if (ip_hdr(skb)->protocol != IPPROTO_IGMP &&
+			ip_hdr(skb)->ttl <= 1 && strncmp(skb->dev->name, "br-lan", strlen("br-lan")))
+	{
+		ip_hdr(skb)->ttl = 2;
+		ip_hdr(skb)->check = 0;
+		ip_hdr(skb)->check = ip_fast_csum(skb_network_header(skb), ip_hdr(skb)->ihl);
+	}
 	/*
 	 *	Forward the frame
 	 */
@@ -2014,7 +2021,7 @@ int ip_mr_input(struct sk_buff *skb)
 
 		read_lock(&mrt_lock);
 		vif = ipmr_find_vif(mrt, skb->dev);
-		if (vif >= 0) {
+		if (vif >= 0 && local) {
 			int err2 = ipmr_cache_unresolved(mrt, vif, skb);
 			read_unlock(&mrt_lock);
 

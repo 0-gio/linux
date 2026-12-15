@@ -20,7 +20,7 @@
 #include <asm/cache.h>
 #include <asm/io.h>
 
-#include <dma-coherence.h>
+#include <asm/mach-generic/dma-coherence.h>
 
 int coherentio = 0;	/* User defined DMA coherency from command line. */
 EXPORT_SYMBOL_GPL(coherentio);
@@ -91,7 +91,7 @@ static gfp_t massage_gfp_flags(const struct device *dev, gfp_t gfp)
 	else
 #endif
 #if defined(CONFIG_ZONE_DMA) && !defined(CONFIG_ZONE_DMA32)
-	     if (dev->coherent_dma_mask < DMA_BIT_MASK(sizeof(phys_addr_t) * 8))
+	if (dev == NULL || dev->coherent_dma_mask <= DMA_BIT_MASK(64))
 		dma_flag = __GFP_DMA;
 	else
 #endif

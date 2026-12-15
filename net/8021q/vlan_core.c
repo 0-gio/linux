@@ -5,6 +5,11 @@
 #include <linux/export.h>
 #include "vlan.h"
 
+#ifdef CONFIG_VLAN_MULTICAST_IPTV
+const struct tp_iptv_hooks *iptv_hooks = NULL;
+EXPORT_SYMBOL_GPL(iptv_hooks);
+#endif
+
 bool vlan_do_receive(struct sk_buff **skbp)
 {
 	struct sk_buff *skb = *skbp;
@@ -117,7 +122,10 @@ struct sk_buff *vlan_untag(struct sk_buff *skb)
 {
 	struct vlan_hdr *vhdr;
 	u16 vlan_tci;
-
+	u16 tmp_tci;
+#ifdef CONFIG_VLAN_MULTICAST_IPTV
+	const struct tp_iptv_hooks *hooks;
+#endif/*CONFIG_TP_IMAGE*/
 	if (unlikely(vlan_tx_tag_present(skb))) {
 		/* vlan_tci is already set-up so leave this for another time */
 		return skb;
@@ -132,6 +140,15 @@ struct sk_buff *vlan_untag(struct sk_buff *skb)
 
 	vhdr = (struct vlan_hdr *) skb->data;
 	vlan_tci = ntohs(vhdr->h_vlan_TCI);
+#ifdef CONFIG_VLAN_MULTICAST_IPTV
+	hooks = rcu_dereference(iptv_hooks);
+	if (hooks)
+	{
+		//tmp_tci  = iptv_handle_frame_hook(skb, vlan_tci, 0);
+		tmp_tci  = hooks->iptv_handle_frame_hook(skb, vlan_tci, 0);
+		vlan_tci = tmp_tci?tmp_tci:vlan_tci;
+	}
+#endif
 	__vlan_hwaccel_put_tag(skb, skb->protocol, vlan_tci);
 
 	skb_pull_rcsum(skb, VLAN_HLEN);

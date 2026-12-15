@@ -10,6 +10,7 @@
 #define _ASM_WAR_H
 
 #include <war.h>
+#include <asm/mach-ralink/war.h>
 
 /*
  * Work around certain R4000 CPU errata (as implemented by GCC):

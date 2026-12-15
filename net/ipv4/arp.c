@@ -186,6 +186,51 @@ struct neigh_table arp_tbl = {
 };
 EXPORT_SYMBOL(arp_tbl);
 
+#include <linux/timer.h>	/* Add by yangnaijun, 25Jan2013 */
+/* Add by yangnaijun, 25Jan2013 
+ * Limit the number of replies to bellow arp packets per seconds:
+ * 1. IP conflict garp packets.
+ * When receive such arp packets(in arp_process), we start a timer. The timer 
+ * reset the replay count(int arp_count) every ARP_RESP_INTERVAL. 
+ */
+#define ARP_COUNT_LIMIT 10		/* Limit in every interval. */
+#define ARP_RESP_INTERVAL (HZ * 2)	/* Interval to reset arp_count. */
+
+static struct timer_list arp_timer;
+static int arp_timer_on = 0;
+static int arp_count = 0;
+
+static void arp_timer_handle(unsigned long data)
+{
+	arp_count = 0;
+	mod_timer(&arp_timer, jiffies + ARP_RESP_INTERVAL);
+}
+
+static void arp_timer_start(void)
+{
+	if (arp_timer_on)
+	{
+		return;
+	}
+
+	init_timer(&arp_timer);
+	arp_timer.function = (void *)arp_timer_handle;
+	arp_timer.expires = jiffies + ARP_COUNT_LIMIT;
+	add_timer(&arp_timer);
+
+	arp_timer_on = 1;
+}
+static int ip_belong_to_dev(__be32 ip, struct in_device* in_dev)
+{
+	struct in_ifaddr *ifa_list = in_dev->ifa_list;
+	for (;ifa_list != NULL;ifa_list = ifa_list->ifa_next)
+	{
+		if (ifa_list->ifa_address == ip)
+			return 1;
+	}
+	return 0;
+}
+
 int arp_mc_map(__be32 addr, u8 *haddr, struct net_device *dev, int dir)
 {
 	switch (dev->type) {
@@ -830,6 +875,27 @@ static int arp_process(struct sk_buff *skb)
  */
 
 	/* Special case: IPv4 duplicate address detection packet (RFC2131) */
+
+	if (ip_belong_to_dev(sip, in_dev) == 1) 		/* sender ip is our IP */							
+	{			
+		if (arp->ar_op == htons(ARPOP_REQUEST)){	
+			if (printk_ratelimit()) {
+				printk(" sender ip is our IP!!!\n");
+			}
+			arp_timer_start();		
+			if (arp_count < ARP_COUNT_LIMIT)
+			{
+				arp_count++;
+				/* reply to this bad boy */
+				arp_send(ARPOP_REPLY,ETH_P_ARP,sip,dev,sip,sha,dev->dev_addr,sha);
+				/* tell everyone I am the owner of this IP */
+				arp_send(ARPOP_REQUEST,ETH_P_ARP,sip,dev,sip,NULL,dev->dev_addr,NULL);
+				goto out;	
+			}		
+		}
+		goto out;				
+	 }
+
 	if (sip == 0) {
 		if (arp->ar_op == htons(ARPOP_REQUEST) &&
 		    inet_addr_type(net, tip) == RTN_LOCAL &&
@@ -860,7 +926,7 @@ static int arp_process(struct sk_buff *skb)
 					neigh_release(n);
 				}
 			}
-			goto out;
+			/*goto out;*/
 		} else if (IN_DEV_FORWARD(in_dev)) {
 			if (addr_type == RTN_UNICAST  &&
 			    (arp_fwd_proxy(in_dev, dev, rt) ||
@@ -907,6 +973,31 @@ static int arp_process(struct sk_buff *skb)
 		int state = NUD_REACHABLE;
 		int override;
 
+		/* If we find arp request source mac has be conflicted with permanent
+		 * entry in arp table, then we need to send garp anyway.
+		 * Add by Jason Guo<guodongxian@tp-link.net>, 20140801
+		 */
+		/*printk("bind mac: %02x-%02x-%02x-%02x-%02x-%02x\n",
+				n->ha[0], n->ha[1], n->ha[2], n->ha[3], n->ha[4], n->ha[5]);*/
+		 struct timeval now;
+		 
+		#define GARP_INTERVAL 1 /* 1 second */
+
+		if ((n->nud_state & NUD_PERMANENT) && memcmp(sha, n->ha, dev->addr_len))
+		{
+			do_gettimeofday(&now);
+			if ((now.tv_sec - n->time_record.tv_sec) > GARP_INTERVAL || !n->time_record.tv_sec)
+			{
+				arp_send(ARPOP_REPLY, ETH_P_ARP, sip, dev, sip, sha, n->ha, sha);
+
+				arp_send(ARPOP_REQUEST, ETH_P_ARP, sip, dev, sip, NULL, n->ha, NULL);
+
+				/* printk("interval: %u\n", (now.tv_sec - n->time_record.tv_sec)); */
+				n->time_record = now;
+			}
+			neigh_release(n);
+			goto out;
+		}
 		/* If several different ARP replies follows back-to-back,
 		   use the FIRST one. It is possible, if several proxy
 		   agents are active. Taking the first reply prevents

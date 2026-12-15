@@ -601,6 +601,15 @@ int __close_fd(struct files_struct *files, unsigned fd)
 	rcu_assign_pointer(fdt->fd[fd], NULL);
 	__clear_close_on_exec(fd, fdt);
 	__put_unused_fd(files, fd);
+
+	/* USB stroage device may be unpluged after write complete.
+         * So, we have to flush cache to disk after sys_close()
+         * by Steven
+         */
+        if (file->f_mode == (FMODE_WRITE | FMODE_LSEEK | FMODE_PREAD)) {
+            sys_sync();
+        }
+
 	spin_unlock(&files->file_lock);
 	return filp_close(file, files);
 

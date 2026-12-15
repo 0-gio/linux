@@ -8,4 +8,31 @@ config SRCARCH
 	string
 	option env="SRCARCH"
 
+config SUPPORT_OPENWRT
+	bool "Support OpenWrt"
+	default n
+
+choice
+	prompt "Select the products"
+	config PRODUCT_ARCHER_A10
+	bool "PRODUCT_ARCHER_A10"
+
+	config PRODUCT_ARCHER_C2300
+	bool "PRODUCT_ARCHER_C2300"
+
+	config PRODUCT_ARCHER_C6U
+	bool "PRODUCT_ARCHER_C6U"
+
+	config PRODUCT_ARCHER_AX23
+	bool "PRODUCT_ARCHER_AX23"
+endchoice
+
+
 source "arch/$SRCARCH/Kconfig"
+
+config CMD_TEST_MODE
+	bool "Uboot Command support for Test Mode Control"
+	default n
+	help
+	  This option support to set uboot command test_mode 
+	  

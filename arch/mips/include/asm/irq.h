@@ -16,6 +16,7 @@
 #include <asm/mipsmtregs.h>
 
 #include <irq.h>
+#include <asm/mach-generic/irq.h>
 
 #ifdef CONFIG_I8259
 static inline int irq_canonicalize(int irq)

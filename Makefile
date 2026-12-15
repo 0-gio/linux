@@ -770,6 +770,11 @@ vmlinux-deps := $(KBUILD_LDS) $(KBUILD_VMLINUX_INIT) $(KBUILD_VMLINUX_MAIN)
       cmd_link-vmlinux = $(CONFIG_SHELL) $< $(LD) $(LDFLAGS) $(LDFLAGS_vmlinux)
 quiet_cmd_link-vmlinux = LINK    $@
 
+linux.7z: vmlinux
+	$(OBJCOPY) -O binary -S vmlinux linux.bin
+	$(SUPPLIER_TOOLS)/lzma -9 -f -S .lzma linux.bin
+	@$(SUPPLIER_TOOLS)/mkkernelimage -A mips -O linux -T kernel -C lzma -a $(CONFIG_KERNEL_START_ADDR) -e $(shell readelf -h vmlinux | grep "Entry" | awk '{print $$4}') -n "Linux Kernel Image"  -d linux.bin.lzma linux.7z
+
 # Include targets which we want to
 # execute if the rest of the kernel build went well.
 vmlinux: scripts/link-vmlinux.sh $(vmlinux-deps) FORCE

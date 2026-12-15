@@ -100,8 +100,9 @@ static void jffs2_erase_block(struct jffs2_sb_info *c,
 	}
 
 	if (ret == -EROFS)
-		pr_warn("Erase at 0x%08x failed immediately: -EROFS. Is the sector locked?\n",
-			jeb->offset);
+	{
+		//pr_warn("Erase at 0x%08x failed immediately: -EROFS. Is the sector locked?\n", jeb->offset);
+	}
 	else
 		pr_warn("Erase at 0x%08x failed immediately: errno %d\n",
 			jeb->offset, ret);
