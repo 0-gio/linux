@@ -4,7 +4,6 @@
 #include <linux/sched.h>
 #include <linux/mm.h>
 #include <linux/ptrace.h>
-#include <asm/desc.h>
 
 unsigned long convert_ip_to_linear(struct task_struct *child, struct pt_regs *regs)
 {
@@ -24,7 +23,7 @@ unsigned long convert_ip_to_linear(struct task_struct *child, struct pt_regs *re
 	 * and APM bios ones we just ignore here.
 	 */
 	if ((seg & SEGMENT_TI_MASK) == SEGMENT_LDT) {
-		struct desc_struct *desc;
+		u32 *desc;
 		unsigned long base;
 
 		seg &= ~7UL;
@@ -34,10 +33,12 @@ unsigned long convert_ip_to_linear(struct task_struct *child, struct pt_regs *re
 			addr = -1L; /* bogus selector, access would fault */
 		else {
 			desc = child->mm->context.ldt + seg;
-			base = get_desc_base(desc);
+			base = ((desc[0] >> 16) |
+				((desc[1] & 0xff) << 16) |
+				(desc[1] & 0xff000000));
 
 			/* 16-bit code segment? */
-			if (!desc->d)
+			if (!((desc[1] >> 22) & 1))
 				addr &= 0xffff;
 			addr += base;
 		}
@@ -74,7 +75,7 @@ static int is_setting_trap_flag(struct task_struct *child, struct pt_regs *regs)
 
 #ifdef CONFIG_X86_64
 		case 0x40 ... 0x4f:
-			if (!user_64bit_mode(regs))
+			if (regs->cs != __USER_CS)
 				/* 32-bit mode: register increment */
 				return 0;
 			/* 64-bit mode: REX prefix */
@@ -157,32 +158,20 @@ static int enable_single_step(struct task_struct *child)
 	return 1;
 }
 
-void set_task_blockstep(struct task_struct *task, bool on)
+/*
+ * Install this value in MSR_IA32_DEBUGCTLMSR whenever child is running.
+ */
+static void write_debugctlmsr(struct task_struct *child, unsigned long val)
 {
-	unsigned long debugctl;
+	if (child->thread.debugctlmsr == val)
+		return;
 
-	/*
-	 * Ensure irq/preemption can't change debugctl in between.
-	 * Note also that both TIF_BLOCKSTEP and debugctl should
-	 * be changed atomically wrt preemption.
-	 *
-	 * NOTE: this means that set/clear TIF_BLOCKSTEP is only safe if
-	 * task is current or it can't be running, otherwise we can race
-	 * with __switch_to_xtra(). We rely on ptrace_freeze_traced() but
-	 * PTRACE_KILL is not safe.
-	 */
-	local_irq_disable();
-	debugctl = get_debugctlmsr();
-	if (on) {
-		debugctl |= DEBUGCTLMSR_BTF;
-		set_tsk_thread_flag(task, TIF_BLOCKSTEP);
-	} else {
-		debugctl &= ~DEBUGCTLMSR_BTF;
-		clear_tsk_thread_flag(task, TIF_BLOCKSTEP);
-	}
-	if (task == current)
-		update_debugctlmsr(debugctl);
-	local_irq_enable();
+	child->thread.debugctlmsr = val;
+
+	if (child != current)
+		return;
+
+	update_debugctlmsr(val);
 }
 
 /*
@@ -194,13 +183,20 @@ static void enable_step(struct task_struct *child, bool block)
 	 * Make sure block stepping (BTF) is not enabled unless it should be.
 	 * Note that we don't try to worry about any is_setting_trap_flag()
 	 * instructions after the first when using block stepping.
-	 * So no one should try to use debugger block stepping in a program
+	 * So noone should try to use debugger block stepping in a program
 	 * that uses user-mode single stepping itself.
 	 */
-	if (enable_single_step(child) && block)
-		set_task_blockstep(child, true);
-	else if (test_tsk_thread_flag(child, TIF_BLOCKSTEP))
-		set_task_blockstep(child, false);
+	if (enable_single_step(child) && block) {
+		set_tsk_thread_flag(child, TIF_DEBUGCTLMSR);
+		write_debugctlmsr(child,
+				  child->thread.debugctlmsr | DEBUGCTLMSR_BTF);
+	} else {
+		write_debugctlmsr(child,
+				  child->thread.debugctlmsr & ~DEBUGCTLMSR_BTF);
+
+		if (!child->thread.debugctlmsr)
+			clear_tsk_thread_flag(child, TIF_DEBUGCTLMSR);
+	}
 }
 
 void user_enable_single_step(struct task_struct *child)
@@ -218,8 +214,11 @@ void user_disable_single_step(struct task_struct *child)
 	/*
 	 * Make sure block stepping (BTF) is disabled.
 	 */
-	if (test_tsk_thread_flag(child, TIF_BLOCKSTEP))
-		set_task_blockstep(child, false);
+	write_debugctlmsr(child,
+			  child->thread.debugctlmsr & ~DEBUGCTLMSR_BTF);
+
+	if (!child->thread.debugctlmsr)
+		clear_tsk_thread_flag(child, TIF_DEBUGCTLMSR);
 
 	/* Always clear TIF_SINGLESTEP... */
 	clear_tsk_thread_flag(child, TIF_SINGLESTEP);
