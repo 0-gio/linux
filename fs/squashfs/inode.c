@@ -185,10 +185,9 @@ struct _lzma_buffer_queue {
 } lzma_buffer_queue = {
     .read = 0,
     .write = 0,
-    .size = LZMA_MAX_BUFFERS
+    .size = LZMA_MAX_BUFFERS + 1
 };
 #endif
-
 char lzma_buffers[LZMA_MAX_BUFFERS][64 << 10];
 
 #if !defined(LZMA_BUFFER_SMALL_VERSION)
@@ -196,17 +195,13 @@ struct semaphore lzma_buffer_sema = __SEMAPHORE_INITIALIZER(lzma_buffer_sema, 0)
 #else
 struct semaphore lzma_buffer_sema = __SEMAPHORE_INITIALIZER(lzma_buffer_sema, 1);
 #endif
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if !defined(LZMA_BUFFER_SMALL_VERSION)
 void free_lzma_buffer(void *ptr) {
-
-    if (ptr != lzma_buffers[0]) {
-        vfree(ptr);
-        return;
-    }
     lzma_buffer_queue.buffer[lzma_buffer_queue.write++] = ptr;
-    if(lzma_buffer_queue.write > lzma_buffer_queue.size)
+    if(lzma_buffer_queue.write >= lzma_buffer_queue.size)
         lzma_buffer_queue.write = 0;
     up(&lzma_buffer_sema);
 }
@@ -221,16 +216,13 @@ void *alloc_lzma_buffer(void) {
             free_lzma_buffer(lzma_buffers[i]);
     }
 
-    if(down_interruptible(&lzma_buffer_sema)) {
+    if(down_interruptible(&lzma_buffer_sema))
         return NULL;
-    }
 
-    ptr = (void *)lzma_buffer_queue.buffer[lzma_buffer_queue.read++];
-    if(lzma_buffer_queue.read > lzma_buffer_queue.size)
+    ptr = lzma_buffer_queue.buffer[lzma_buffer_queue.read++];
+    if(lzma_buffer_queue.read >= lzma_buffer_queue.size)
         lzma_buffer_queue.read = 0;
-    /*--- if (lzma_buffer_queue.read == LZMA_MAX_BUFFERS) { ---*/
-        /*--- printk("SQUSHFS: %d LZMA Buffer used\n", lzma_buffer_queue.read); ---*/
-    /*--- } ---*/
+    /*--- printk("SQUSHFS: %d LZMA Buffer used\n", LZMA_MAX_BUFFERS - lzma_buffer_sema.count ---*/
     return ptr;
 }
 #else
@@ -266,10 +258,15 @@ SQSH_EXTERN unsigned int squashfs_read_data(struct super_block *s, char *buffer,
 	/*--- debug_msblk = msblk; ---*/
 
 	if(msblk->use_lzma) {
+#if 0
+		lzma_buffer = vmalloc(0x10000);
+		if(lzma_buffer == NULL) {
+			printk("ERROR: no memory\n");
+			return 0;
+		}
+#else
 		lzma_buffer = alloc_lzma_buffer();
-        if (!lzma_buffer) {
-            panic("no lzma_buffer\n");
-        }
+#endif
 	}
 
 	bh = kmalloc(((sblk->block_size >> msblk->devblksize_log2) + 1) *
@@ -348,6 +345,8 @@ SQSH_EXTERN unsigned int squashfs_read_data(struct super_block *s, char *buffer,
 			msblk->stream.avail_in = avail_bytes;
 
 			if(msblk->use_lzma) {
+				/*--- static unsigned char lzma_buffer[0x10000]; ---*/
+				/*--- static unsigned int lzma_buffer_len; ---*/
 				unsigned int processed_in = 0, processed_out = 0;
 				if (k == 0) {
 					lzma_buffer_len = 0;
@@ -389,7 +388,7 @@ SQSH_EXTERN unsigned int squashfs_read_data(struct super_block *s, char *buffer,
 					/*--- dump_block("LzmaDecode", msblk->stream.next_in, msblk->stream.avail_in); ---*/
 
 					if ((zlib_err != LZMA_RESULT_OK) || !processed_in) { 
-						/*--- int ii; ---*/
+						int ii __attribute__((unused));
 						ERROR("<LzmaDecode returned Error 0x%x>\n", zlib_err);
 						/*--- printk("LZMA: avail_out 0x%x avail_in 0x%x lzma_buffer_len 0x%x c_byte 0x%x\n", msblk->stream.avail_out, msblk->stream.avail_in, lzma_buffer_len, c_byte); ---*/
 						/*--- printk("LZAM: processed: in 0x%x out 0x%x lzma_used %d\n", processed_in, processed_out, lzma_used); ---*/
@@ -487,9 +486,16 @@ SQSH_EXTERN unsigned int squashfs_read_data(struct super_block *s, char *buffer,
 				(SQUASHFS_CHECK_DATA(msblk->sblk.flags) ? 3 : 2));
 	}
 
+
+
+	kfree(bh);
+#if 0
+	if(lzma_buffer)
+		vfree(lzma_buffer);
+#else
 	if(lzma_buffer)
         free_lzma_buffer(lzma_buffer);
-	kfree(bh);
+#endif
 	return bytes;
 
 release_mutex:
@@ -501,8 +507,13 @@ block_release:
 
 read_failure:
 	ERROR("sb_bread failed reading block 0x%x\n", cur_index);
+#if 0
+	if(lzma_buffer)
+		vfree(lzma_buffer);
+#else
 	if(lzma_buffer)
         free_lzma_buffer(lzma_buffer);
+#endif
 	kfree(bh);
 	return 0;
 }

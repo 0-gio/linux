@@ -1,6 +1,6 @@
 /******************************************************************************
 
-                              Copyright (c) 2010
+                               Copyright (c) 2011
                             Lantiq Deutschland GmbH
                      Am Campeon 3; 85579 Neubiberg, Germany
 
@@ -8,90 +8,32 @@
   this software module.
 
 ******************************************************************************/
-
 #ifndef _VR9_SWITCH_H
 #define _VR9_SWITCH_H
 /* -------------------------------------------------------------------------- */
 /* Register: 'Ethernet Switch ResetControl Register' */
 /* Bit: 'R1' */
-/* Description: 'Hardware Reset' */
+/* Description: 'GSWIP Software Reset' */
 #define VR9_ETHSW_SWRES_R1_OFFSET                         0x000
 #define VR9_ETHSW_SWRES_R1_SHIFT                          1
 #define VR9_ETHSW_SWRES_R1_SIZE                           1
 /* Bit: 'R0' */
-/* Description: 'Register Configuration' */
+/* Description: 'GSWIP Hardware Reset' */
 #define VR9_ETHSW_SWRES_R0_OFFSET                         0x000
 #define VR9_ETHSW_SWRES_R0_SHIFT                          0
 #define VR9_ETHSW_SWRES_R0_SIZE                           1
 /* -------------------------------------------------------------------------- */
 /* Register: 'Ethernet Switch Clock ControlRegister ' */
-/* Bit: 'EXP_SLEEP' */
-/* Description: 'Exponent to put system into sleep' */
-#define VR9_ETHSW_CLK_EXP_SLEEP_OFFSET                    0x001
-#define VR9_ETHSW_CLK_EXP_SLEEP_SHIFT                     12
-#define VR9_ETHSW_CLK_EXP_SLEEP_SIZE                      4
-/* Bit: 'EXP_WAKE' */
-/* Description: 'Exponent to wake up system' */
-#define VR9_ETHSW_CLK_EXP_WAKE_OFFSET                     0x001
-#define VR9_ETHSW_CLK_EXP_WAKE_SHIFT                      8
-#define VR9_ETHSW_CLK_EXP_WAKE_SIZE                       4
-/* Bit: 'CLK2_EN' */
-/* Description: 'CLK2 Input for MAC' */
-#define VR9_ETHSW_CLK_CLK2_EN_OFFSET                      0x001
-#define VR9_ETHSW_CLK_CLK2_EN_SHIFT                       7
-#define VR9_ETHSW_CLK_CLK2_EN_SIZE                        1
-/* Bit: 'EXT_DIV_EN' */
-/* Description: 'External Clock Divider Enable' */
-#define VR9_ETHSW_CLK_EXT_DIV_EN_OFFSET                   0x001
-#define VR9_ETHSW_CLK_EXT_DIV_EN_SHIFT                    6
-#define VR9_ETHSW_CLK_EXT_DIV_EN_SIZE                     1
-/* Bit: 'RAM_DBG_EN' */
-/* Description: 'Clock Gating Enable' */
-#define VR9_ETHSW_CLK_RAM_DBG_EN_OFFSET                   0x001
-#define VR9_ETHSW_CLK_RAM_DBG_EN_SHIFT                    5
-#define VR9_ETHSW_CLK_RAM_DBG_EN_SIZE                     1
-/* Bit: 'REG_GAT_EN' */
-/* Description: 'Clock Gating Enable' */
-#define VR9_ETHSW_CLK_REG_GAT_EN_OFFSET                   0x001
-#define VR9_ETHSW_CLK_REG_GAT_EN_SHIFT                    4
-#define VR9_ETHSW_CLK_REG_GAT_EN_SIZE                     1
-/* Bit: 'GAT_EN' */
-/* Description: 'Clock Gating Enable' */
-#define VR9_ETHSW_CLK_GAT_EN_OFFSET                       0x001
-#define VR9_ETHSW_CLK_GAT_EN_SHIFT                        3
-#define VR9_ETHSW_CLK_GAT_EN_SIZE                         1
-/* Bit: 'MAC_GAT_EN' */
-/* Description: 'Clock Gating Enable' */
-#define VR9_ETHSW_CLK_MAC_GAT_EN_OFFSET                   0x001
-#define VR9_ETHSW_CLK_MAC_GAT_EN_SHIFT                    2
-#define VR9_ETHSW_CLK_MAC_GAT_EN_SIZE                     1
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch Debug ControlRegister' */
-/* Bit: 'CLK_SEL' */
-/* Description: 'Trigger Enable' */
-#define VR9_ETHSW_DBG_CLK_SEL_OFFSET                      0x002
-#define VR9_ETHSW_DBG_CLK_SEL_SHIFT                       12
-#define VR9_ETHSW_DBG_CLK_SEL_SIZE                        4
-/* Bit: 'MON_EN' */
-/* Description: 'Monitoring Enable' */
-#define VR9_ETHSW_DBG_MON_EN_OFFSET                       0x002
-#define VR9_ETHSW_DBG_MON_EN_SHIFT                        11
-#define VR9_ETHSW_DBG_MON_EN_SIZE                         1
-/* Bit: 'TRIG_EN' */
-/* Description: 'Trigger Enable' */
-#define VR9_ETHSW_DBG_TRIG_EN_OFFSET                      0x002
-#define VR9_ETHSW_DBG_TRIG_EN_SHIFT                       9
-#define VR9_ETHSW_DBG_TRIG_EN_SIZE                        2
-/* Bit: 'MODE' */
-/* Description: 'Debug Mode' */
-#define VR9_ETHSW_DBG_MODE_OFFSET                         0x002
-#define VR9_ETHSW_DBG_MODE_SHIFT                          8
-#define VR9_ETHSW_DBG_MODE_SIZE                           1
-/* Bit: 'STEP_TIME' */
-/* Description: 'Clock Step Size' */
-#define VR9_ETHSW_DBG_STEP_TIME_OFFSET                    0x002
-#define VR9_ETHSW_DBG_STEP_TIME_SHIFT                     0
-#define VR9_ETHSW_DBG_STEP_TIME_SIZE                      8
+/* Bit: 'CORACT_OVR' */
+/* Description: 'Core Active Override' */
+#define VR9_ETHSW_CLK_CORACT_OVR_OFFSET                   0x001
+#define VR9_ETHSW_CLK_CORACT_OVR_SHIFT                    1
+#define VR9_ETHSW_CLK_CORACT_OVR_SIZE                     1
+/* Bit: 'LNKDWN_OVR' */
+/* Description: 'Link Down Override' */
+#define VR9_ETHSW_CLK_LNKDWN_OVR_OFFSET                   0x001
+#define VR9_ETHSW_CLK_LNKDWN_OVR_SHIFT                    0
+#define VR9_ETHSW_CLK_LNKDWN_OVR_SIZE                     1
 /* -------------------------------------------------------------------------- */
 /* Register: 'Ethernet Switch SharedSegment Buffer Mode Register' */
 /* Bit: 'ADDE' */
@@ -315,118 +257,6 @@
 #define VR9_ETHSW_ISR_BMINT_OFFSET                        0x015
 #define VR9_ETHSW_ISR_BMINT_SHIFT                         0
 #define VR9_ETHSW_ISR_BMINT_SIZE                          1
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch SpareCells 0' */
-/* Bit: 'SPARE' */
-/* Description: 'SPARE0 ' */
-#define VR9_ETHSW_SPARE_0_SPARE_OFFSET                    0x016
-#define VR9_ETHSW_SPARE_0_SPARE_SHIFT                     0
-#define VR9_ETHSW_SPARE_0_SPARE_SIZE                      16
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch SpareCells 1' */
-/* Bit: 'SPARE' */
-/* Description: 'SPARE1 ' */
-#define VR9_ETHSW_SPARE_1_SPARE_OFFSET                    0x017
-#define VR9_ETHSW_SPARE_1_SPARE_SHIFT                     0
-#define VR9_ETHSW_SPARE_1_SPARE_SIZE                      16
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch SpareCells 2' */
-/* Bit: 'SPARE' */
-/* Description: 'SPARE2 ' */
-#define VR9_ETHSW_SPARE_2_SPARE_OFFSET                    0x018
-#define VR9_ETHSW_SPARE_2_SPARE_SHIFT                     0
-#define VR9_ETHSW_SPARE_2_SPARE_SIZE                      16
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch SpareCells 3' */
-/* Bit: 'SPARE' */
-/* Description: 'SPARE3 ' */
-#define VR9_ETHSW_SPARE_3_SPARE_OFFSET                    0x019
-#define VR9_ETHSW_SPARE_3_SPARE_SHIFT                     0
-#define VR9_ETHSW_SPARE_3_SPARE_SIZE                      16
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch SpareCells 4' */
-/* Bit: 'SPARE' */
-/* Description: 'SPARE4 ' */
-#define VR9_ETHSW_SPARE_4_SPARE_OFFSET                    0x01A
-#define VR9_ETHSW_SPARE_4_SPARE_SHIFT                     0
-#define VR9_ETHSW_SPARE_4_SPARE_SIZE                      16
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch SpareCells 5' */
-/* Bit: 'SPARE' */
-/* Description: 'SPARE5 ' */
-#define VR9_ETHSW_SPARE_5_SPARE_OFFSET                    0x01B
-#define VR9_ETHSW_SPARE_5_SPARE_SHIFT                     0
-#define VR9_ETHSW_SPARE_5_SPARE_SIZE                      16
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch SpareCells 6' */
-/* Bit: 'SPARE' */
-/* Description: 'SPARE6 ' */
-#define VR9_ETHSW_SPARE_6_SPARE_OFFSET                    0x01C
-#define VR9_ETHSW_SPARE_6_SPARE_SHIFT                     0
-#define VR9_ETHSW_SPARE_6_SPARE_SIZE                      16
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch SpareCells 7' */
-/* Bit: 'SPARE' */
-/* Description: 'SPARE7 ' */
-#define VR9_ETHSW_SPARE_7_SPARE_OFFSET                    0x01D
-#define VR9_ETHSW_SPARE_7_SPARE_SHIFT                     0
-#define VR9_ETHSW_SPARE_7_SPARE_SIZE                      16
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch SpareCells 8' */
-/* Bit: 'SPARE' */
-/* Description: 'SPARE8 ' */
-#define VR9_ETHSW_SPARE_8_SPARE_OFFSET                    0x01E
-#define VR9_ETHSW_SPARE_8_SPARE_SHIFT                     0
-#define VR9_ETHSW_SPARE_8_SPARE_SIZE                      16
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch SpareCells 9' */
-/* Bit: 'SPARE' */
-/* Description: 'SPARE9 ' */
-#define VR9_ETHSW_SPARE_9_SPARE_OFFSET                    0x01F
-#define VR9_ETHSW_SPARE_9_SPARE_SHIFT                     0
-#define VR9_ETHSW_SPARE_9_SPARE_SIZE                      16
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch SpareCells 10' */
-/* Bit: 'SPARE' */
-/* Description: 'SPARE10 ' */
-#define VR9_ETHSW_SPARE_10_SPARE_OFFSET                   0x020
-#define VR9_ETHSW_SPARE_10_SPARE_SHIFT                    0
-#define VR9_ETHSW_SPARE_10_SPARE_SIZE                     16
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch SpareCells 11' */
-/* Bit: 'SPARE' */
-/* Description: 'SPARE11 ' */
-#define VR9_ETHSW_SPARE_11_SPARE_OFFSET                   0x021
-#define VR9_ETHSW_SPARE_11_SPARE_SHIFT                    0
-#define VR9_ETHSW_SPARE_11_SPARE_SIZE                     16
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch SpareCells 12' */
-/* Bit: 'SPARE' */
-/* Description: 'SPARE12 ' */
-#define VR9_ETHSW_SPARE_12_SPARE_OFFSET                   0x022
-#define VR9_ETHSW_SPARE_12_SPARE_SHIFT                    0
-#define VR9_ETHSW_SPARE_12_SPARE_SIZE                     16
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch SpareCells 13' */
-/* Bit: 'SPARE' */
-/* Description: 'SPARE13 ' */
-#define VR9_ETHSW_SPARE_13_SPARE_OFFSET                   0x023
-#define VR9_ETHSW_SPARE_13_SPARE_SHIFT                    0
-#define VR9_ETHSW_SPARE_13_SPARE_SIZE                     16
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch SpareCells 14' */
-/* Bit: 'SPARE' */
-/* Description: 'SPARE14 ' */
-#define VR9_ETHSW_SPARE_14_SPARE_OFFSET                   0x024
-#define VR9_ETHSW_SPARE_14_SPARE_SHIFT                    0
-#define VR9_ETHSW_SPARE_14_SPARE_SIZE                     16
-/* -------------------------------------------------------------------------- */
-/* Register: 'Ethernet Switch SpareCells 15' */
-/* Bit: 'SPARE' */
-/* Description: 'SPARE15 ' */
-#define VR9_ETHSW_SPARE_15_SPARE_OFFSET                   0x025
-#define VR9_ETHSW_SPARE_15_SPARE_SHIFT                    0
-#define VR9_ETHSW_SPARE_15_SPARE_SIZE                     16
 /* -------------------------------------------------------------------------- */
 /* Register: 'RAM Value Register 3' */
 /* Bit: 'VAL3' */
@@ -753,7 +583,7 @@ Enable' */
 /* Description: 'Port Number' */
 #define VR9_BM_CISEL_PORT_OFFSET                          0x056
 #define VR9_BM_CISEL_PORT_SHIFT                           0
-#define VR9_BM_CISEL_PORT_SIZE                            3
+#define VR9_BM_CISEL_PORT_SIZE                            4
 /* -------------------------------------------------------------------------- */
 /* Register: 'Debug Control Register' */
 /* Bit: 'DBG_SEL' */
@@ -770,6 +600,11 @@ Enable' */
 #define VR9_BM_DEBUG_VAL_DBG_DAT_SIZE                     16
 /* -------------------------------------------------------------------------- */
 /* Register: 'Buffer Manager PortConfiguration Register' */
+/* Bit: 'IGCNT' */
+/* Description: 'Ingress Special Tag RMON count' */
+#define VR9_BM_PCFG_IGCNT_OFFSET                          0x080
+#define VR9_BM_PCFG_IGCNT_SHIFT                           1
+#define VR9_BM_PCFG_IGCNT_SIZE                            1
 /* Bit: 'CNTEN' */
 /* Description: 'RMON Counter Enable' */
 #define VR9_BM_PCFG_CNTEN_OFFSET                          0x080
@@ -788,13 +623,6 @@ Enable' */
 #define VR9_BM_RMON_CTRL_RAM1_RES_SHIFT                   0
 #define VR9_BM_RMON_CTRL_RAM1_RES_SIZE                    1
 /* -------------------------------------------------------------------------- */
-/* Register: 'Packet Queue ManagerDrop Probability Register' */
-/* Bit: 'DPROB' */
-/* Description: 'Drop Probability Profile' */
-#define VR9_PQM_DP_DPROB_OFFSET                           0x100
-#define VR9_PQM_DP_DPROB_SHIFT                            0
-#define VR9_PQM_DP_DPROB_SIZE                             2
-/* -------------------------------------------------------------------------- */
 /* Register: 'Packet Queue ManagerRate Shaper Assignment Register' */
 /* Bit: 'EN2' */
 /* Description: 'Rate Shaper 2 Enable' */
@@ -805,7 +633,7 @@ Enable' */
 /* Description: 'Rate Shaper 2' */
 #define VR9_PQM_RS_RS2_OFFSET                             0x101
 #define VR9_PQM_RS_RS2_SHIFT                              8
-#define VR9_PQM_RS_RS2_SIZE                               6
+#define VR9_PQM_RS_RS2_SIZE                               4
 /* Bit: 'EN1' */
 /* Description: 'Rate Shaper 1 Enable' */
 #define VR9_PQM_RS_EN1_OFFSET                             0x101
@@ -815,7 +643,7 @@ Enable' */
 /* Description: 'Rate Shaper 1' */
 #define VR9_PQM_RS_RS1_OFFSET                             0x101
 #define VR9_PQM_RS_RS1_SHIFT                              0
-#define VR9_PQM_RS_RS1_SIZE                               6
+#define VR9_PQM_RS_RS1_SIZE                               4
 /* -------------------------------------------------------------------------- */
 /* Register: 'Rate Shaper ControlRegister' */
 /* Bit: 'RSEN' */
@@ -851,6 +679,62 @@ Enable' */
 #define VR9_RS_CIR_MANT_MANT_OFFSET                       0x144
 #define VR9_RS_CIR_MANT_MANT_SHIFT                        0
 #define VR9_RS_CIR_MANT_MANT_SIZE                         10
+/* -------------------------------------------------------------------------- */
+/* Register: 'Table Key Data 15' */
+/* Bit: 'KEY15' */
+/* Description: 'Key Value[15:0]' */
+#define VR9_PCE_TBL_KEY_15_KEY15_OFFSET                   0x438
+#define VR9_PCE_TBL_KEY_15_KEY15_SHIFT                    0
+#define VR9_PCE_TBL_KEY_15_KEY15_SIZE                     16
+/* -------------------------------------------------------------------------- */
+/* Register: 'Table Key Data 14' */
+/* Bit: 'KEY14' */
+/* Description: 'Key Value[15:0]' */
+#define VR9_PCE_TBL_KEY_14_KEY14_OFFSET                   0x439
+#define VR9_PCE_TBL_KEY_14_KEY14_SHIFT                    0
+#define VR9_PCE_TBL_KEY_14_KEY14_SIZE                     16
+/* -------------------------------------------------------------------------- */
+/* Register: 'Table Key Data 13' */
+/* Bit: 'KEY13' */
+/* Description: 'Key Value[15:0]' */
+#define VR9_PCE_TBL_KEY_13_KEY13_OFFSET                   0x43A
+#define VR9_PCE_TBL_KEY_13_KEY13_SHIFT                    0
+#define VR9_PCE_TBL_KEY_13_KEY13_SIZE                     16
+/* -------------------------------------------------------------------------- */
+/* Register: 'Table Key Data 12' */
+/* Bit: 'KEY12' */
+/* Description: 'Key Value[15:0]' */
+#define VR9_PCE_TBL_KEY_12_KEY12_OFFSET                   0x43B
+#define VR9_PCE_TBL_KEY_12_KEY12_SHIFT                    0
+#define VR9_PCE_TBL_KEY_12_KEY12_SIZE                     16
+/* -------------------------------------------------------------------------- */
+/* Register: 'Table Key Data 11' */
+/* Bit: 'KEY11' */
+/* Description: 'Key Value[15:0]' */
+#define VR9_PCE_TBL_KEY_11_KEY11_OFFSET                   0x43C
+#define VR9_PCE_TBL_KEY_11_KEY11_SHIFT                    0
+#define VR9_PCE_TBL_KEY_11_KEY11_SIZE                     16
+/* -------------------------------------------------------------------------- */
+/* Register: 'Table Key Data 10' */
+/* Bit: 'KEY10' */
+/* Description: 'Key Value[15:0]' */
+#define VR9_PCE_TBL_KEY_10_KEY10_OFFSET                   0x43D
+#define VR9_PCE_TBL_KEY_10_KEY10_SHIFT                    0
+#define VR9_PCE_TBL_KEY_10_KEY10_SIZE                     16
+/* -------------------------------------------------------------------------- */
+/* Register: 'Table Key Data 9' */
+/* Bit: 'KEY9' */
+/* Description: 'Key Value[15:0]' */
+#define VR9_PCE_TBL_KEY_9_KEY9_OFFSET                     0x43E
+#define VR9_PCE_TBL_KEY_9_KEY9_SHIFT                      0
+#define VR9_PCE_TBL_KEY_9_KEY9_SIZE                       16
+/* -------------------------------------------------------------------------- */
+/* Register: 'Table Key Data 8' */
+/* Bit: 'KEY8' */
+/* Description: 'Key Value[15:0]' */
+#define VR9_PCE_TBL_KEY_8_KEY8_OFFSET                     0x43F
+#define VR9_PCE_TBL_KEY_8_KEY8_SHIFT                      0
+#define VR9_PCE_TBL_KEY_8_KEY8_SIZE                       16
 /* -------------------------------------------------------------------------- */
 /* Register: 'Table Key Data 7' */
 /* Bit: 'KEY7' */
@@ -896,7 +780,7 @@ Enable' */
 /* -------------------------------------------------------------------------- */
 /* Register: 'Table Key Data 1' */
 /* Bit: 'KEY1' */
-/* Description: 'Key Value[31:16]' */
+/* Description: 'Key Value[15:0]' */
 #define VR9_PCE_TBL_KEY_1_KEY1_OFFSET                     0x446
 #define VR9_PCE_TBL_KEY_1_KEY1_SHIFT                      0
 #define VR9_PCE_TBL_KEY_1_KEY1_SIZE                       16
@@ -973,6 +857,11 @@ Enable' */
 #define VR9_PCE_TBL_CTRL_VLD_OFFSET                       0x44F
 #define VR9_PCE_TBL_CTRL_VLD_SHIFT                        12
 #define VR9_PCE_TBL_CTRL_VLD_SIZE                         1
+/* Bit: 'KEYFORM' */
+/* Description: 'Key Format' */
+#define VR9_PCE_TBL_CTRL_KEYFORM_OFFSET                   0x44F
+#define VR9_PCE_TBL_CTRL_KEYFORM_SHIFT                    11
+#define VR9_PCE_TBL_CTRL_KEYFORM_SIZE                     1
 /* Bit: 'GMAP' */
 /* Description: 'Group Map' */
 #define VR9_PCE_TBL_CTRL_GMAP_OFFSET                      0x44F
@@ -1104,6 +993,26 @@ Enable' */
 #define VR9_PCE_GCTRL_0_MTFL_SIZE                         1
 /* -------------------------------------------------------------------------- */
 /* Register: 'PCE Global Control Register1' */
+/* Bit: 'PARSER_DBG' */
+/* Description: 'Parser Debug Selection' */
+#define VR9_PCE_GCTRL_1_PARSER_DBG_OFFSET                 0x457
+#define VR9_PCE_GCTRL_1_PARSER_DBG_SHIFT                  14
+#define VR9_PCE_GCTRL_1_PARSER_DBG_SIZE                   2
+/* Bit: 'FLOWPTR_LIST_EN' */
+/* Description: 'Flow Pointer List enable' */
+#define VR9_PCE_GCTRL_1_FLOWPTR_LIST_EN_OFFSET            0x457
+#define VR9_PCE_GCTRL_1_FLOWPTR_LIST_EN_SHIFT             4
+#define VR9_PCE_GCTRL_1_FLOWPTR_LIST_EN_SIZE              1
+/* Bit: 'MAC_GLOCKMOD' */
+/* Description: 'MAC Address Table Lock forwarding mode' */
+#define VR9_PCE_GCTRL_1_MAC_GLOCKMOD_OFFSET               0x457
+#define VR9_PCE_GCTRL_1_MAC_GLOCKMOD_SHIFT                3
+#define VR9_PCE_GCTRL_1_MAC_GLOCKMOD_SIZE                 1
+/* Bit: 'MAC_GLOCK' */
+/* Description: 'MAC Address Table Lock' */
+#define VR9_PCE_GCTRL_1_MAC_GLOCK_OFFSET                  0x457
+#define VR9_PCE_GCTRL_1_MAC_GLOCK_SHIFT                   2
+#define VR9_PCE_GCTRL_1_MAC_GLOCK_SIZE                    1
 /* Bit: 'PCE_DIS' */
 /* Description: 'PCE Disable after currently processed packet' */
 #define VR9_PCE_GCTRL_1_PCE_DIS_OFFSET                    0x457
@@ -1624,6 +1533,11 @@ Enable' */
 #define VR9_PCE_PCTRL_2_PCLASS_SIZE                       4
 /* -------------------------------------------------------------------------- */
 /* Register: 'PCE Port ControlRegister 3' */
+/* Bit: 'VIO_8' */
+/* Description: 'Violation Type 8 Mirroring Enable' */
+#define VR9_PCE_PCTRL_3_VIO_8_OFFSET                      0x483
+#define VR9_PCE_PCTRL_3_VIO_8_SHIFT                       12
+#define VR9_PCE_PCTRL_3_VIO_8_SIZE                        1
 /* Bit: 'EDIR' */
 /* Description: 'Egress Redirection Mode' */
 #define VR9_PCE_PCTRL_3_EDIR_OFFSET                       0x483
@@ -1693,6 +1607,11 @@ Enable' */
 #define VR9_WOL_CTRL_PORT_SIZE                            1
 /* -------------------------------------------------------------------------- */
 /* Register: 'PCE VLAN ControlRegister' */
+/* Bit: 'VID0' */
+/* Description: 'Priority Tagged Rule' */
+#define VR9_PCE_VCTRL_VID0_OFFSET                         0x485
+#define VR9_PCE_VCTRL_VID0_SHIFT                          6
+#define VR9_PCE_VCTRL_VID0_SIZE                           1
 /* Bit: 'VSR' */
 /* Description: 'VLAN Security Rule' */
 #define VR9_PCE_VCTRL_VSR_OFFSET                          0x485
@@ -1734,6 +1653,11 @@ Enable' */
 #define VR9_PCE_PSTAT_LRNCNT_SIZE                         16
 /* -------------------------------------------------------------------------- */
 /* Register: 'Parser and ClassificationEngine Port Interrupt Enable Register' */
+/* Bit: 'FRZDRP' */
+/* Description: 'MAC Table Freeze Drop Interrupt Enable' */
+#define VR9_PCE_PIER_FRZDRP_OFFSET                        0x488
+#define VR9_PCE_PIER_FRZDRP_SHIFT                         6
+#define VR9_PCE_PIER_FRZDRP_SIZE                          1
 /* Bit: 'CLDRP' */
 /* Description: 'Classification Drop Interrupt Enable' */
 #define VR9_PCE_PIER_CLDRP_OFFSET                         0x488
@@ -1755,17 +1679,22 @@ Enable' */
 #define VR9_PCE_PIER_WOL_SHIFT                            2
 #define VR9_PCE_PIER_WOL_SIZE                             1
 /* Bit: 'LOCK' */
-/* Description: 'Port Limit Alert Interrupt Enable' */
+/* Description: 'Port Lock Alert Interrupt Enable' */
 #define VR9_PCE_PIER_LOCK_OFFSET                          0x488
 #define VR9_PCE_PIER_LOCK_SHIFT                           1
 #define VR9_PCE_PIER_LOCK_SIZE                            1
 /* Bit: 'LIM' */
-/* Description: 'Port Lock Alert Interrupt Enable' */
+/* Description: 'Port Limit Alert Interrupt Enable' */
 #define VR9_PCE_PIER_LIM_OFFSET                           0x488
 #define VR9_PCE_PIER_LIM_SHIFT                            0
 #define VR9_PCE_PIER_LIM_SIZE                             1
 /* -------------------------------------------------------------------------- */
 /* Register: 'Parser and ClassificationEngine Port Interrupt Status Register' */
+/* Bit: 'FRZDRP' */
+/* Description: 'MAC Table Freeze Drop Interrupt' */
+#define VR9_PCE_PISR_FRZDRP_OFFSET                        0x489
+#define VR9_PCE_PISR_FRZDRP_SHIFT                         6
+#define VR9_PCE_PISR_FRZDRP_SIZE                          1
 /* Bit: 'CLDRP' */
 /* Description: 'Classification Drop Interrupt' */
 #define VR9_PCE_PISR_CLDRP_OFFSET                         0x489
@@ -1912,14 +1841,14 @@ Enable' */
 /* Description: 'MAC Interrupt Enable' */
 #define VR9_MAC_IER_MACIEN_OFFSET                         0x8C8
 #define VR9_MAC_IER_MACIEN_SHIFT                          0
-#define VR9_MAC_IER_MACIEN_SIZE                           8
+#define VR9_MAC_IER_MACIEN_SIZE                           13
 /* -------------------------------------------------------------------------- */
 /* Register: 'MAC Interrupt StatusRegister' */
 /* Bit: 'MACINT' */
 /* Description: 'MAC Interrupt' */
 #define VR9_MAC_ISR_MACINT_OFFSET                         0x8C9
 #define VR9_MAC_ISR_MACINT_SHIFT                          0
-#define VR9_MAC_ISR_MACINT_SIZE                           8
+#define VR9_MAC_ISR_MACINT_SIZE                           13
 /* -------------------------------------------------------------------------- */
 /* Register: 'MAC Port Status Register' */
 /* Bit: 'PACT' */
@@ -1984,6 +1913,16 @@ Enable' */
 #define VR9_MAC_PSTAT_RXLPI_SIZE                          1
 /* -------------------------------------------------------------------------- */
 /* Register: 'MAC Interrupt Status Register' */
+/* Bit: 'PHYERR' */
+/* Description: 'PHY Error Interrupt' */
+#define VR9_MAC_PISR_PHYERR_OFFSET                        0x901
+#define VR9_MAC_PISR_PHYERR_SHIFT                         15
+#define VR9_MAC_PISR_PHYERR_SIZE                          1
+/* Bit: 'ALIGN' */
+/* Description: 'Allignment Error Interrupt' */
+#define VR9_MAC_PISR_ALIGN_OFFSET                         0x901
+#define VR9_MAC_PISR_ALIGN_SHIFT                          14
+#define VR9_MAC_PISR_ALIGN_SIZE                           1
 /* Bit: 'PACT' */
 /* Description: 'PHY Active Status' */
 #define VR9_MAC_PISR_PACT_OFFSET                          0x901
@@ -2056,6 +1995,16 @@ Enable' */
 #define VR9_MAC_PISR_RXPAUSE_SIZE                         1
 /* -------------------------------------------------------------------------- */
 /* Register: 'MAC Interrupt Enable Register' */
+/* Bit: 'PHYERR' */
+/* Description: 'PHY Error Interrupt' */
+#define VR9_MAC_PIER_PHYERR_OFFSET                        0x902
+#define VR9_MAC_PIER_PHYERR_SHIFT                         15
+#define VR9_MAC_PIER_PHYERR_SIZE                          1
+/* Bit: 'ALIGN' */
+/* Description: 'Allignment Error Interrupt' */
+#define VR9_MAC_PIER_ALIGN_OFFSET                         0x902
+#define VR9_MAC_PIER_ALIGN_SHIFT                          14
+#define VR9_MAC_PIER_ALIGN_SIZE                           1
 /* Bit: 'PACT' */
 /* Description: 'PHY Active Status' */
 #define VR9_MAC_PIER_PACT_OFFSET                          0x902
@@ -2128,11 +2077,6 @@ Enable' */
 #define VR9_MAC_PIER_RXPAUSE_SIZE                         1
 /* -------------------------------------------------------------------------- */
 /* Register: 'MAC Control Register0' */
-/* Bit: 'LCOL' */
-/* Description: 'Late Collision Control' */
-#define VR9_MAC_CTRL_0_LCOL_OFFSET                        0x903
-#define VR9_MAC_CTRL_0_LCOL_SHIFT                         13
-#define VR9_MAC_CTRL_0_LCOL_SIZE                          2
 /* Bit: 'BM' */
 /* Description: 'Burst Mode Control' */
 #define VR9_MAC_CTRL_0_BM_OFFSET                          0x903
@@ -2180,6 +2124,11 @@ Enable' */
 #define VR9_MAC_CTRL_0_GMII_SIZE                          2
 /* -------------------------------------------------------------------------- */
 /* Register: 'MAC Control Register1' */
+/* Bit: 'DEFERMODE' */
+/* Description: 'Defer Model' */
+#define VR9_MAC_CTRL_1_DEFERMODE_OFFSET                   0x904
+#define VR9_MAC_CTRL_1_DEFERMODE_SHIFT                    15
+#define VR9_MAC_CTRL_1_DEFERMODE_SIZE                     1
 /* Bit: 'SHORTPRE' */
 /* Description: 'Short Preamble Control' */
 #define VR9_MAC_CTRL_1_SHORTPRE_OFFSET                    0x904
@@ -2216,13 +2165,18 @@ Enable' */
 #define VR9_MAC_CTRL_3_RCNT_SIZE                          4
 /* -------------------------------------------------------------------------- */
 /* Register: 'MAC Control Register4' */
+/* Bit: 'GWAIT' */
+/* Description: 'LPI Wait Time for 1G' */
+#define VR9_MAC_CTRL_4_GWAIT_OFFSET                       0x907
+#define VR9_MAC_CTRL_4_GWAIT_SHIFT                        8
+#define VR9_MAC_CTRL_4_GWAIT_SIZE                         7
 /* Bit: 'LPIEN' */
 /* Description: 'LPI Mode Enable' */
 #define VR9_MAC_CTRL_4_LPIEN_OFFSET                       0x907
 #define VR9_MAC_CTRL_4_LPIEN_SHIFT                        7
 #define VR9_MAC_CTRL_4_LPIEN_SIZE                         1
 /* Bit: 'WAIT' */
-/* Description: 'LPI Wait Time' */
+/* Description: 'LPI Wait Time for 100M' */
 #define VR9_MAC_CTRL_4_WAIT_OFFSET                        0x907
 #define VR9_MAC_CTRL_4_WAIT_SHIFT                         0
 #define VR9_MAC_CTRL_4_WAIT_SIZE                          7
@@ -2239,60 +2193,6 @@ state' */
 #define VR9_MAC_CTRL_5_PJPS_BP_OFFSET                     0x908
 #define VR9_MAC_CTRL_5_PJPS_BP_SHIFT                      0
 #define VR9_MAC_CTRL_5_PJPS_BP_SIZE                       1
-/* -------------------------------------------------------------------------- */
-/* Register: 'Transmit and ReceiveBuffer Control Register' */
-/* Bit: 'RBUF_DLY_WP' */
-/* Description: 'Delay' */
-#define VR9_MAC_CTRL_6_RBUF_DLY_WP_OFFSET                 0x909
-#define VR9_MAC_CTRL_6_RBUF_DLY_WP_SHIFT                  9
-#define VR9_MAC_CTRL_6_RBUF_DLY_WP_SIZE                   3
-/* Bit: 'RBUF_INIT' */
-/* Description: 'Receive Buffer Initialization' */
-#define VR9_MAC_CTRL_6_RBUF_INIT_OFFSET                   0x909
-#define VR9_MAC_CTRL_6_RBUF_INIT_SHIFT                    8
-#define VR9_MAC_CTRL_6_RBUF_INIT_SIZE                     1
-/* Bit: 'RBUF_BYPASS' */
-/* Description: 'Bypass the Receive Buffer' */
-#define VR9_MAC_CTRL_6_RBUF_BYPASS_OFFSET                 0x909
-#define VR9_MAC_CTRL_6_RBUF_BYPASS_SHIFT                  6
-#define VR9_MAC_CTRL_6_RBUF_BYPASS_SIZE                   1
-/* Bit: 'XBUF_DLY_WP' */
-/* Description: 'Delay' */
-#define VR9_MAC_CTRL_6_XBUF_DLY_WP_OFFSET                 0x909
-#define VR9_MAC_CTRL_6_XBUF_DLY_WP_SHIFT                  3
-#define VR9_MAC_CTRL_6_XBUF_DLY_WP_SIZE                   3
-/* Bit: 'XBUF_INIT' */
-/* Description: 'Initialize the Transmit Buffer' */
-#define VR9_MAC_CTRL_6_XBUF_INIT_OFFSET                   0x909
-#define VR9_MAC_CTRL_6_XBUF_INIT_SHIFT                    2
-#define VR9_MAC_CTRL_6_XBUF_INIT_SIZE                     1
-/* Bit: 'XBUF_BYPASS' */
-/* Description: 'Bypass the Transmit Buffer' */
-#define VR9_MAC_CTRL_6_XBUF_BYPASS_OFFSET                 0x909
-#define VR9_MAC_CTRL_6_XBUF_BYPASS_SHIFT                  0
-#define VR9_MAC_CTRL_6_XBUF_BYPASS_SIZE                   1
-/* -------------------------------------------------------------------------- */
-/* Register: 'MAC Receive and TransmitBuffer Status Register' */
-/* Bit: 'RBUF_UFL' */
-/* Description: 'Receive Buffer Underflow Indicator' */
-#define VR9_MAC_BUFST_RBUF_UFL_OFFSET                     0x90A
-#define VR9_MAC_BUFST_RBUF_UFL_SHIFT                      3
-#define VR9_MAC_BUFST_RBUF_UFL_SIZE                       1
-/* Bit: 'RBUF_OFL' */
-/* Description: 'Receive Buffer Overflow Indicator' */
-#define VR9_MAC_BUFST_RBUF_OFL_OFFSET                     0x90A
-#define VR9_MAC_BUFST_RBUF_OFL_SHIFT                      2
-#define VR9_MAC_BUFST_RBUF_OFL_SIZE                       1
-/* Bit: 'XBUF_UFL' */
-/* Description: 'Transmit Buffer Underflow Indicator' */
-#define VR9_MAC_BUFST_XBUF_UFL_OFFSET                     0x90A
-#define VR9_MAC_BUFST_XBUF_UFL_SHIFT                      1
-#define VR9_MAC_BUFST_XBUF_UFL_SIZE                       1
-/* Bit: 'XBUF_OFL' */
-/* Description: 'Transmit Buffer Overflow Indicator' */
-#define VR9_MAC_BUFST_XBUF_OFL_OFFSET                     0x90A
-#define VR9_MAC_BUFST_XBUF_OFL_SHIFT                      0
-#define VR9_MAC_BUFST_XBUF_OFL_SIZE                       1
 /* -------------------------------------------------------------------------- */
 /* Register: 'MAC Test Enable Register' */
 /* Bit: 'JTEN' */
@@ -2312,11 +2212,11 @@ state' */
 #define VR9_MAC_TESTEN_LOOP_SIZE                          1
 /* -------------------------------------------------------------------------- */
 /* Register: 'Ethernet Switch FetchDMA Control Register' */
-/* Bit: 'LPI_THRESHOLD' */
-/* Description: 'Low Power Idle Threshold' */
-#define VR9_FDMA_CTRL_LPI_THRESHOLD_OFFSET                0xA40
-#define VR9_FDMA_CTRL_LPI_THRESHOLD_SHIFT                 7
-#define VR9_FDMA_CTRL_LPI_THRESHOLD_SIZE                  5
+/* Bit: 'EGCNT' */
+/* Description: 'Egress Special Tag RMON count' */
+#define VR9_FDMA_CTRL_EGCNT_OFFSET                        0xA40
+#define VR9_FDMA_CTRL_EGCNT_SHIFT                         7
+#define VR9_FDMA_CTRL_EGCNT_SIZE                          1
 /* Bit: 'LPI_MODE' */
 /* Description: 'Low Power Idle Mode' */
 #define VR9_FDMA_CTRL_LPI_MODE_OFFSET                     0xA40
@@ -2332,11 +2232,6 @@ state' */
 #define VR9_FDMA_CTRL_IGSTAG_OFFSET                       0xA40
 #define VR9_FDMA_CTRL_IGSTAG_SHIFT                        1
 #define VR9_FDMA_CTRL_IGSTAG_SIZE                         1
-/* Bit: 'EXCOL' */
-/* Description: 'Excessive Collision Handling' */
-#define VR9_FDMA_CTRL_EXCOL_OFFSET                        0xA40
-#define VR9_FDMA_CTRL_EXCOL_SHIFT                         0
-#define VR9_FDMA_CTRL_EXCOL_SIZE                          1
 /* -------------------------------------------------------------------------- */
 /* Register: 'Special Tag EthertypeControl Register' */
 /* Bit: 'ETYPE' */
@@ -2374,7 +2269,7 @@ state' */
 /* Description: 'Packet Sent Interrupt Enable' */
 #define VR9_FDMA_IER_PCKT_OFFSET                          0xA44
 #define VR9_FDMA_IER_PCKT_SHIFT                           0
-#define VR9_FDMA_IER_PCKT_SIZE                            8
+#define VR9_FDMA_IER_PCKT_SIZE                            13
 /* -------------------------------------------------------------------------- */
 /* Register: 'Fetch DMA Global InterruptStatus Register' */
 /* Bit: 'PCKTD' */
@@ -2391,11 +2286,16 @@ state' */
 /* Description: 'Packet Sent Event' */
 #define VR9_FDMA_ISR_PCKT_OFFSET                          0xA45
 #define VR9_FDMA_ISR_PCKT_SHIFT                           0
-#define VR9_FDMA_ISR_PCKT_SIZE                            8
+#define VR9_FDMA_ISR_PCKT_SIZE                            13
 /* -------------------------------------------------------------------------- */
 /* Register: 'Ethernet SwitchFetch DMA Port Control Register' */
+/* Bit: 'ST_TYPE' */
+/* Description: 'Special Tag Ethertype Mode' */
+#define VR9_FDMA_PCTRL_ST_TYPE_OFFSET                     0xA80
+#define VR9_FDMA_PCTRL_ST_TYPE_SHIFT                      5
+#define VR9_FDMA_PCTRL_ST_TYPE_SIZE                       1
 /* Bit: 'VLANMOD' */
-/* Description: 'VLAN Modification Enable' */
+/* Description: 'VLAN Modification Control' */
 #define VR9_FDMA_PCTRL_VLANMOD_OFFSET                     0xA80
 #define VR9_FDMA_PCTRL_VLANMOD_SHIFT                      3
 #define VR9_FDMA_PCTRL_VLANMOD_SIZE                       2
@@ -2461,6 +2361,17 @@ state' */
 #define VR9_FDMA_TSTAMP1_TSTH_SIZE                        16
 /* -------------------------------------------------------------------------- */
 /* Register: 'Ethernet Switch StoreDMA Control Register' */
+/* Bit: 'RMON_ALIGN' */
+/* Description: 'MUX to select what to count on align error rmon
+counter' */
+#define VR9_SDMA_CTRL_RMON_ALIGN_OFFSET                   0xB40
+#define VR9_SDMA_CTRL_RMON_ALIGN_SHIFT                    2
+#define VR9_SDMA_CTRL_RMON_ALIGN_SIZE                     2
+/* Bit: 'ARBIT' */
+/* Description: 'SIMPLE ARBITER FOR PARSER FILLING' */
+#define VR9_SDMA_CTRL_ARBIT_OFFSET                        0xB40
+#define VR9_SDMA_CTRL_ARBIT_SHIFT                         1
+#define VR9_SDMA_CTRL_ARBIT_SIZE                          1
 /* Bit: 'TSTEN' */
 /* Description: 'Time Stamp Enable' */
 #define VR9_SDMA_CTRL_TSTEN_OFFSET                        0xB40
@@ -2567,7 +2478,7 @@ state' */
 /* Description: 'Frame Received Successfully' */
 #define VR9_SDMA_IER_FRX_OFFSET                           0xB4B
 #define VR9_SDMA_IER_FRX_SHIFT                            0
-#define VR9_SDMA_IER_FRX_SIZE                             8
+#define VR9_SDMA_IER_FRX_SIZE                             13
 /* -------------------------------------------------------------------------- */
 /* Register: 'SDMA Interrupt Status Register' */
 /* Bit: 'BPEX' */
@@ -2589,7 +2500,7 @@ state' */
 /* Description: 'Frame Received Successfully' */
 #define VR9_SDMA_ISR_FRX_OFFSET                           0xB4C
 #define VR9_SDMA_ISR_FRX_SHIFT                            0
-#define VR9_SDMA_ISR_FRX_SIZE                             8
+#define VR9_SDMA_ISR_FRX_SIZE                             13
 /* -------------------------------------------------------------------------- */
 /* Register: 'Ethernet SwitchStore DMA Port Control Register' */
 /* Bit: 'DTHR' */
@@ -2659,6 +2570,36 @@ state' */
 #define VR9_SDMA_PCTRL_PEN_SIZE                           1
 /* -------------------------------------------------------------------------- */
 /* Register: 'Ethernet SwitchStore DMA Port Priority Register' */
+/* Bit: 'MIN_IFG' */
+/* Description: 'Minimum IFG,SFD and preamble' */
+#define VR9_SDMA_PRIO_MIN_IFG_OFFSET                      0xBC1
+#define VR9_SDMA_PRIO_MIN_IFG_SHIFT                       7
+#define VR9_SDMA_PRIO_MIN_IFG_SIZE                        5
+/* Bit: 'PHYEIGN' */
+/* Description: 'Ignore PHY Error Frames' */
+#define VR9_SDMA_PRIO_PHYEIGN_OFFSET                      0xBC1
+#define VR9_SDMA_PRIO_PHYEIGN_SHIFT                       6
+#define VR9_SDMA_PRIO_PHYEIGN_SIZE                        1
+/* Bit: 'ALGIGN' */
+/* Description: 'Ignore Alignment Error Frames' */
+#define VR9_SDMA_PRIO_ALGIGN_OFFSET                       0xBC1
+#define VR9_SDMA_PRIO_ALGIGN_SHIFT                        5
+#define VR9_SDMA_PRIO_ALGIGN_SIZE                         1
+/* Bit: 'LENIGN' */
+/* Description: 'Ignore Length Errored Frames' */
+#define VR9_SDMA_PRIO_LENIGN_OFFSET                       0xBC1
+#define VR9_SDMA_PRIO_LENIGN_SHIFT                        4
+#define VR9_SDMA_PRIO_LENIGN_SIZE                         1
+/* Bit: 'OSIGN' */
+/* Description: 'Ignore Oversized Frames' */
+#define VR9_SDMA_PRIO_OSIGN_OFFSET                        0xBC1
+#define VR9_SDMA_PRIO_OSIGN_SHIFT                         3
+#define VR9_SDMA_PRIO_OSIGN_SIZE                          1
+/* Bit: 'USIGN' */
+/* Description: 'Ignore Undersized Frames' */
+#define VR9_SDMA_PRIO_USIGN_OFFSET                        0xBC1
+#define VR9_SDMA_PRIO_USIGN_SHIFT                         2
+#define VR9_SDMA_PRIO_USIGN_SIZE                          1
 /* Bit: 'PRIO' */
 /* Description: 'SDMA PRIO' */
 #define VR9_SDMA_PRIO_PRIO_OFFSET                         0xBC1

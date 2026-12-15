@@ -9,10 +9,9 @@
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 enum _entry_use {
-    _entry_not_used_        = 0,
-    _entry_in_use_          = 1,
-    _entry_register_pending = 2,
-    _entry_release_pending  = 3
+    _entry_not_used_       = 0,
+    _entry_in_use_         = 1,
+    _entry_release_pending = 2
 };
 
 enum _capi_source {
@@ -70,7 +69,6 @@ extern struct _ApplData *ApplData;
 extern unsigned int MaxApplData;            /* Array, große bei Treiber Init gesetzt   */
 extern unsigned int Karte;                  /* CAPI_INDEX                              */
 extern struct semaphore Register_Release_Sema;  /* Semaphore für Register/Release Operation*/
-extern struct semaphore ApplData_Sema;     /* Semaphore für Register/Release Operation*/
 /*--- extern NU_SEMAPHORE S_ToLink; ---*/               /* Semaphore zum Senden auf Linkinterface  */
 
 extern void (*Stack_Register)(void *, unsigned int); /* Callback Register im Stack */

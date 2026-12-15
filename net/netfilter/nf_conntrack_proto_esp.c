@@ -1,22 +1,35 @@
 /*
-This program is free software; you can distribute it and/or modify it
-under the terms of the GNU General Public License (Version 2) as
-published by the Free Software Foundation.
+<:copyright-gpl
+ Copyright 2008 Broadcom Corp. All Rights Reserved.
 
-This program is distributed in the hope it will be useful, but WITHOUT
-ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
-FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
-for more details.
+ This program is free software; you can distribute it and/or modify it
+ under the terms of the GNU General Public License (Version 2) as
+ published by the Free Software Foundation.
 
-You should have received a copy of the GNU General Public License along
-with this program; if not, write to the Free Software Foundation, Inc.,
-59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
+ This program is distributed in the hope it will be useful, but WITHOUT
+ ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ for more details.
+
+ You should have received a copy of the GNU General Public License along
+ with this program; if not, write to the Free Software Foundation, Inc.,
+ 59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
 :>
 */
 /******************************************************************************
-Filename:       nf_conntrack_proto_esp.c
-Description:
-Implements the ESP ALG connectiontracking.
+ Filename:       nf_conntrack_proto_esp.c
+ Author:         Pavan Kumar
+ Creation Date:  05/27/04
+
+ Description:
+  Implements the ESP ALG connectiontracking.
+  Migrated to kernel 2.6.21.5 on April 16, 2008 by Dan-Han Tsai.
+
+  Updates to ESP conntracking on October,2010,by Manamohan,Lantiq Deutschland GmbH: 
+          - Added the support for sessions with two or more different remote servers
+            from single or multiple lan clients with same lan and remote SPI Ids 
+          - Support for associating the multiple LAN side sessions waiting 
+            for the reply from same remote server with the one which is created first 
 *****************************************************************************/
 
 #include <linux/module.h>
@@ -34,7 +47,7 @@ Implements the ESP ALG connectiontracking.
 #include <linux/netfilter/nf_conntrack_proto_esp.h>
 
 #if 0
-#define DEBUGP(format, args...) printk(KERN_DEBUG "%s: " format, __FUNCTION__, ## args)
+#define DEBUGP(format, args...)	printk(KERN_DEBUG "%s: " format, __FUNCTION__, ## args)
 #else
 #define DEBUGP(x, args...)
 #endif
@@ -49,7 +62,10 @@ Implements the ESP ALG connectiontracking.
 #define MAX_PORTS      64
 #define TEMP_SPI_START 1500
 
-struct _esp_table
+
+#define LANTIQ_UPDATES 
+
+struct _esp_table 
 {
    u_int32_t l_spi;
    u_int32_t r_spi;
@@ -62,6 +78,9 @@ struct _esp_table
    int    pkt_rcvd;
    int    ntimeouts;
    int    inuse;
+#ifdef LANTIQ_UPDATES 
+   unsigned long allocation_time;
+#endif
 };
 
 static struct _esp_table esp_table[MAX_PORTS];
@@ -140,6 +159,9 @@ struct _esp_table *alloc_esp_entry( void )
       esp_table[idx].refresh_timer.expires = jiffies + ESP_REF_TMOUT;
       esp_table[idx].refresh_timer.function = esp_refresh_ct;
       add_timer(&esp_table[idx].refresh_timer);
+#ifdef LANTIQ_UPDATES 
+      esp_table[idx].allocation_time = jiffies;
+#endif
       return (&esp_table[idx]);
    }
    return NULL;
@@ -149,6 +171,8 @@ struct _esp_table *alloc_esp_entry( void )
  * Search an ESP table entry by source IP.
  * If found one, update the spi value
  */
+
+#ifndef LANTIQ_UPDATES 
 struct _esp_table *search_esp_entry_by_ip( const struct nf_conntrack_tuple *tuple, const __u32 spi )
 {
    int idx = 0;
@@ -161,7 +185,7 @@ struct _esp_table *search_esp_entry_by_ip( const struct nf_conntrack_tuple *tupl
       DEBUGP("   Searching IP %u.%u.%u.%u <-> %u.%u.%u.%u,  %u.%u.%u.%u\n",
           NIPQUAD(srcIP), NIPQUAD(esp_entry->l_ip), 
           NIPQUAD(esp_entry->r_ip));
-     
+      
       /* make sure l_ip is LAN IP */
       if( (srcIP == esp_entry->l_ip) && (((unsigned char *)&(srcIP))[0] == 192) )
       {
@@ -186,17 +210,20 @@ struct _esp_table *search_esp_entry_by_ip( const struct nf_conntrack_tuple *tupl
             esp_entry->r_spi = spi;
             return esp_entry;
          }
-         /* We cannot handle spi changed at WAN side */
+	 /* We cannot handle spi changed at WAN side */
          DEBUGP("   found entry with r_ip but r_spi != 0\n");
       }
    }
    DEBUGP( "   %s No Entry\n", __FUNCTION__);
    return NULL;
 }
+#endif
+
 
 /*
  * Search an ESP table entry by spi
  */
+#ifndef LANTIQ_UPDATES 
 struct _esp_table *search_esp_entry_by_spi( const __u32 spi, const __u32 srcIP )
 {
    int idx = 0;
@@ -206,7 +233,7 @@ struct _esp_table *search_esp_entry_by_spi( const __u32 spi, const __u32 srcIP )
    {
       DEBUGP("   Searching spi %x <-> %x, %x\n",
           spi, esp_entry->l_spi, esp_entry->r_spi);
-     
+      
       if( (spi == esp_entry->l_spi) || (spi == esp_entry->r_spi) )
       {
          DEBUGP("   In %s, found entry %d with tspi %u\n",
@@ -214,10 +241,10 @@ struct _esp_table *search_esp_entry_by_spi( const __u32 spi, const __u32 srcIP )
 
          /* l_spi and r_spi may be the same */
          if( (spi == esp_entry->l_spi) && (srcIP == esp_entry->r_ip) )
-         {
+	 {
             DEBUGP("  In %s, l_spi==r_spi\n",  __FUNCTION__);
             esp_entry->r_spi = spi;
-         }
+	 }
 
          return esp_entry;
       }
@@ -226,14 +253,73 @@ struct _esp_table *search_esp_entry_by_spi( const __u32 spi, const __u32 srcIP )
    return NULL;
 
 }
+#endif
+
+#ifdef LANTIQ_UPDATES 
+struct _esp_table *search_esp_entry_by_spi( const __u32 spi, const __u32 srcIP, const __u32 dstIP)
+{
+	int idx = 0;
+	struct _esp_table *esp_entry = esp_table;
+        int  first_entry =-1;
+	for( ; idx < MAX_PORTS; idx++, esp_entry++ ) {
+			DEBUGP("   Searching spi %x <-> %x, %x\n",
+			spi, esp_entry->l_spi, esp_entry->r_spi);
+
+		if ( esp_entry->l_spi != 0 && esp_entry->r_spi != 0 ) { //1
+
+			if( (spi == esp_entry->l_spi) || (spi == esp_entry->r_spi) ) {
+				DEBUGP("   In %s, found entry %d with tspi %u\n",
+				__FUNCTION__, idx, esp_entry->tspi);
+
+				/* lan side traffic */
+				if( (spi == esp_entry->l_spi) && (srcIP == esp_entry->l_ip) &&  (dstIP == esp_entry->r_ip)) {
+					DEBUGP("  In %s, l_spi==r_spi\n",  __FUNCTION__);
+					return esp_entry;
+				}
+                                /* Remote side traffic   */
+				/* Unable to support session from two lan side clients with same Server with same                                          lan and remote SPI Id's  */
+				else if( (spi == esp_entry->r_spi) && (srcIP == esp_entry->r_ip) ) {
+					return esp_entry;
+					}
+			}
+			continue;
+		} //1
+		/* If we have seen traffic only one way */
+		if ( esp_entry->l_spi != 0 && esp_entry->r_spi == 0 ) {
+				/* We have traffic from local */
+			if( (spi == esp_entry->l_spi ) && (srcIP == esp_entry->l_ip) && (dstIP == esp_entry->r_ip) ) {
+				return esp_entry;
+			}
+			else if (srcIP == esp_entry->r_ip) {
+                        /* Traffic from Remote  */
+			/* Associate the multiple LAN side sessions waiting for the reply from same remote server with the one which is created first */
+				if(first_entry == -1) 
+					first_entry = idx;
+                                else  if(esp_table[first_entry].allocation_time > esp_entry->allocation_time) {
+						first_entry = idx;
+                                     }
+				}
+				//continue;
+		}
+	}  /*End of the for loop  */
+        if(first_entry != -1 )  {
+                esp_entry = &esp_table[first_entry];
+		esp_entry->r_spi = spi;
+		return esp_entry;
+     	}
+
+	DEBUGP( "   %s No Entry\n", __FUNCTION__);
+	return NULL;
+}
+#endif
 
 /* invert esp part of tuple */
 static int esp_invert_tuple(struct nf_conntrack_tuple *tuple,
-                            const struct nf_conntrack_tuple *orig)
+			    const struct nf_conntrack_tuple *orig)
 {
    DEBUGP("%s with spi = 0x%u\n",  __FUNCTION__, orig->src.u.esp.spi);
-   tuple->src.u.esp.spi = orig->dst.u.esp.spi;
-   tuple->dst.u.esp.spi = orig->src.u.esp.spi;
+   tuple->dst.u.esp.spi = orig->dst.u.esp.spi;
+   tuple->src.u.esp.spi = orig->src.u.esp.spi;
    return 1;
 }
 
@@ -260,20 +346,22 @@ static int esp_pkt_to_tuple(const struct sk_buff *skb, unsigned int dataoff,
     *             if yes, do the tspi and pkt count update
     *             if no, create a new entry
     */
-   if( (esp_entry = search_esp_entry_by_spi(esphdr->spi, tuple->src.u3.ip)) == NULL ) 
+   if( (esp_entry = search_esp_entry_by_spi(esphdr->spi, tuple->src.u3.ip, tuple->dst.u3.ip)) == NULL ) 
    {
+#ifndef LANTIQ_UPDATES 
       if( (esp_entry = 
            search_esp_entry_by_ip(tuple, esphdr->spi)) == NULL )
-      {
+#endif
+  {
 #if 0
-         /* Because SA is simplex, it's possible that WAN starts connection first.
-          * We need to make sure that the connection starts from LAN.
-          */
+         /* Because SA is simplex, it's possible that WAN starts connection first. 
+	  * We need to make sure that the connection starts from LAN.
+	  */
          if( ((unsigned char *)&(tuple->src.u3.ip))[0] != 192 )
-         {
-              DEBUGP("srcIP %u.%u.%u.%u is WAN IP, DROP packet\n", NIPQUAD(tuple->src.u3.ip));
-              return 0;
-         }
+	 {
+ 	      DEBUGP("srcIP %u.%u.%u.%u is WAN IP, DROP packet\n", NIPQUAD(tuple->src.u3.ip));
+	      return 0;
+	 }
 #endif
          esp_entry = alloc_esp_entry();
          if( esp_entry == NULL ) 
@@ -317,12 +405,16 @@ static int esp_packet(struct nf_conn *ct, const struct sk_buff *skb,
                       unsigned int dataoff, enum ip_conntrack_info ctinfo,
                       int pf, unsigned int hooknum)
 {
-   //const struct iphdr *iph = skb->nh.iph;
+  /* Porting to 2.6.32 Kernel  */
+  /* const struct iphdr *iph = skb->nh.iph; */
+
+   const struct iphdr *iph; 
+   iph = ip_hdr(skb);
    struct esphdr _esphdr, *esphdr;
 
    esphdr = skb_header_pointer(skb, dataoff, sizeof(_esphdr), &_esphdr);
 
-   //DEBUGP("%s (0x%x) %u.%u.%u.%u <-> %u.%u.%u.%u status %s info %d %s\n", __FUNCTION__, esphdr->spi, NIPQUAD(iph->saddr), NIPQUAD(iph->daddr), (ct->status & IPS_SEEN_REPLY) ? "SEEN" : "NOT_SEEN", ctinfo, (ctinfo == IP_CT_NEW ) ? "CT_NEW" : "SEEN_REPLY" );
+   DEBUGP("%s (0x%x) %u.%u.%u.%u <-> %u.%u.%u.%u status %s info %d %s\n", __FUNCTION__, esphdr->spi, NIPQUAD(iph->saddr), NIPQUAD(iph->daddr), (ct->status & IPS_SEEN_REPLY) ? "SEEN" : "NOT_SEEN", ctinfo, (ctinfo == IP_CT_NEW ) ? "CT_NEW" : "SEEN_REPLY" );
 
    /* If we've seen traffic both ways, this is some kind of ESP
       stream.  Extend timeout. */
@@ -343,20 +435,25 @@ static int esp_packet(struct nf_conn *ct, const struct sk_buff *skb,
 static int esp_new(struct nf_conn *ct, const struct sk_buff *skb,
                    unsigned int dataoff)
 {
-   //const struct iphdr *iph = skb->nh.iph;
+  /* Porting to 2.6.32 Kernel  */
+   /* const struct iphdr *iph = skb->nh.iph; */
+
+   const struct iphdr *iph; 
+   iph = ip_hdr(skb);
+
    struct _esp_table *esp_entry;
    struct esphdr _esphdr, *esphdr;
-	
+
    ct->proto.esp.stream_timeout = ESP_STREAM_TIMEOUT;
    ct->proto.esp.timeout = ESP_TIMEOUT;
 
    esphdr = skb_header_pointer(skb, dataoff, sizeof(_esphdr), &_esphdr);
 
-   //DEBUGP("%s SPI(0x%x) %u.%u.%u.%u <-> %u.%u.%u.%u ct %p\n",
-     //      __FUNCTION__, esphdr->spi, NIPQUAD(iph->saddr), NIPQUAD(iph->daddr), ct);
+   DEBUGP("%s SPI(0x%x) %u.%u.%u.%u <-> %u.%u.%u.%u ct %p\n",
+           __FUNCTION__, esphdr->spi, NIPQUAD(iph->saddr), NIPQUAD(iph->daddr), ct);
 
-   if( (esp_entry = search_esp_entry_by_spi(esphdr->spi, 0)) != NULL ) 
-     esp_entry->ct = ct;
+   if( (esp_entry = search_esp_entry_by_spi(esphdr->spi, 0, 0)) != NULL ) 
+      esp_entry->ct = ct;
    else
       DEBUGP("In esp_new(), cannot find an entry with SPI %x\n", esphdr->spi);
 
@@ -390,4 +487,3 @@ module_init(nf_ct_proto_esp_init);
 module_exit(nf_ct_proto_esp_fini);
 
 MODULE_LICENSE("GPL");
-

@@ -11,7 +11,10 @@ config DANUBE
 	select DMA_NONCOHERENT
 	select BOOT_ELF32
 	select IRQ_CPU
+	select CEVT_R4K
+	select CSRC_R4K
 	select HW_HAS_PCI
+#	select SWAP_IO_SPACE
 	help
 	  This enables support for the Infineon Technologies Danube chip family.
 
@@ -28,10 +31,6 @@ endchoice
 endmenu
 
 menu "Extra Configuration"
-config IFX_EXTRA_CFG
-	bool "IFX extra configuration"
-
-if IFX_EXTRA_CFG
 
 config IFX_DMA_DESCRIPTOR_NUMBER
 	int "DMA descript number"
@@ -45,7 +44,12 @@ config NAPI_ENABLED
 	help
 	  This option will enable NAPI support for IFX
 
-endif  # IFX_EXTRA_CFG
+config DMA_HW_POLL_DISABLED
+	bool "Disable DMA HW polling mode, use interrupt mode"
+	default no
+	help
+	  This option will disable DMA HW polling for IFX, and use interrupt mode.
+
 endmenu
 
 endif  # DANUBE
@@ -63,6 +67,9 @@ config AMAZON_SE
 	select DMA_NONCOHERENT
 	select BOOT_ELF32
 	select IRQ_CPU
+	select CEVT_R4K
+	select CSRC_R4K
+#	select SWAP_IO_SPACE
 	select USB_ARCH_HAS_HCD
 	help
 	  This enables support for the Infineon Technologies Amazon-SE chip
@@ -80,12 +87,7 @@ config AMAZON_SE_REF_BOARD
 endchoice
 endmenu
 
-
 menu "Extra Configuration"
-config IFX_EXTRA_CFG
-	bool "IFX extra configuration"
-
-if IFX_EXTRA_CFG
 
 config IFX_DMA_DESCRIPTOR_NUMBER
 	int "DMA descript number"
@@ -99,9 +101,12 @@ config NAPI_ENABLED
 	help
 	  This option will enable NAPI support for IFX
 
+config DMA_HW_POLL_DISABLED
+	bool "Disable DMA HW polling mode, use interrupt mode"
+	default no
+	help
+	  This option will disable DMA HW polling for IFX, and use interrupt mode.
 
-
-endif  # IFX_EXTRA_CFG
 endmenu
 
 endif  # AMAZON_SE
@@ -123,6 +128,7 @@ config AR9
 	select CEVT_R4K
 	select CSRC_R4K
 	select HW_HAS_PCI
+#	select SWAP_IO_SPACE	# Atheros driver need turn on, USB driver need turn off, after discuss with Mars, disable this item, and Atheros promise to fix it in WLAN driver
 	select USB_ARCH_HAS_HCD
 	help
 	  This enables support for the Infineon Technologies AR9 chip family.
@@ -136,25 +142,29 @@ choice
 config AR9_REF_BOARD
 	bool "AR9 Reference Board"
 
+
+config AR9_CUSTOM_BOARD
+	bool "AR9 Customer Board"
+
 config AR9_AVM_FRITZ_BOX
 	bool "AVM Fritz Box with AR9"
-
 endchoice
 
-endmenu
+config IFX_GW188
+        bool "Indicate if it is GW188 board"
+        default no
+        help
+          This option will indicate the GW188 board
 
-menu "AR9 Clock Change"
-
-config IFX_CLOCK_CHANGE
-        bool "Clock frequency changes on the fly"
+config LTQ_VB300
+	bool "Indicate if it is VB300 board"
+	default no
+	help
+	  This option will indicate the VB300 board
 
 endmenu
 
 menu "Extra Configuration"
-config IFX_EXTRA_CFG
-	bool "IFX extra configuration"
-
-if IFX_EXTRA_CFG
 
 config IFX_DMA_DESCRIPTOR_NUMBER
 	int "DMA descript number"
@@ -168,7 +178,18 @@ config NAPI_ENABLED
 	help
 	  This option will enable NAPI support for IFX
 
-endif  # IFX_EXTRA_CFG
+config DMA_HW_POLL_DISABLED
+	bool "Disable DMA HW polling mode, use interrupt mode"
+	default no
+	help
+	  This option will disable DMA HW polling for IFX, and use interrupt mode.
+
+config IFX_CLOCK_CHANGE
+	bool "Clock Frequency Changes on The Fly"
+	default yes
+	help
+	  This option enable CPU/DDR/FPI clock change on the fly.
+
 endmenu
 
 endif  # AR9
@@ -177,19 +198,23 @@ config VR9
 	bool "VR9 Family"
 	select SYS_HAS_CPU_MIPS32_R1
 	select SYS_HAS_CPU_MIPS32_R2
+	select CPU_MIPSR2_R2
 	select CPU_MIPSR2_IRQ_VI
 	select CPU_MIPSR2_SRS
 	select SYS_SUPPORTS_32BIT_KERNEL
 	select SYS_SUPPORTS_100HZ
+    select SYS_SUPPORTS_250HZ
 	select SYS_SUPPORTS_1000HZ
 	select SYS_SUPPORTS_BIG_ENDIAN
 	select SYS_SUPPORTS_MULTITHREADING
+        select CPU_SUPPORTS_CPUFREQ
 	select DMA_NONCOHERENT
 	select BOOT_ELF32
+	select IRQ_CPU
 	select CEVT_R4K
 	select CSRC_R4K
-	select IRQ_CPU
 	select HW_HAS_PCI
+#	select SWAP_IO_SPACE
 	select USB_ARCH_HAS_HCD
 	help
 	  This enables support for the Infineon Technologies VR9 chip family.
@@ -207,11 +232,189 @@ config VR9_AVM_FRITZ_BOX
 	bool "AVM Fritz Box with VR9"
 
 endchoice
+
+config LTQ_RT288
+	bool "Indicate if it is RT288 board"
+	default no
+	help
+	  This option will indicate the RT288 board
+
+endmenu
+
+menu "Extra Configuration"
+
+config IFX_DMA_DESCRIPTOR_NUMBER
+	int "DMA descript number"
+	default "32"
+	help
+	  This option will assign DMA descriptor number
+
+config NAPI_ENABLED
+	bool "Enable NAPI Implementation (USE WITH CAUTION)"
+	default yes
+	help
+	  This option will enable NAPI support for IFX
+
+config DMA_HW_POLL_DISABLED
+	bool "Disable DMA HW polling mode, use interrupt mode"
+	default no
+	help
+	  This option will disable DMA HW polling for IFX, and use interrupt mode.
+
+config DMA_PACKET_ARBITRATION_ENABLED
+	bool "Enable DMA Packet Arbitration"
+	default yes
+	help
+	  This option will enable packet arbitration, which improves DMA overall performance. VR9 A14b requires DDR auto refresh mode 1, which issue auto refresh on the next command boundary to avoid hang issue. VR9 A21 does not have this prerequisite.
+
+config IFX_CLOCK_CHANGE
+	bool "Clock Frequency Changes on The Fly"
+	default yes
+	help
+	  This option enable CPU/DDR/FPI clock change on the fly.
+
+config GRX_25M_MODEL
+	bool "GRX 25M Model"
+	default no
+	help
+	   Enable this option with GRX Model.
+
+endmenu 
+
+endif  # VR9
+
+config HN1
+	bool "HNX100 Family"
+	select SYS_HAS_CPU_MIPS32_R1
+	select SYS_HAS_CPU_MIPS32_R2
+	select CPU_MIPSR2_IRQ_VI
+	select CPU_MIPSR2_SRS
+	select SYS_SUPPORTS_32BIT_KERNEL
+	select SYS_SUPPORTS_100HZ
+	select SYS_SUPPORTS_1000HZ
+	select SYS_SUPPORTS_BIG_ENDIAN
+	select SYS_SUPPORTS_MULTITHREADING
+	select DMA_NONCOHERENT
+	select BOOT_ELF32
+	select IRQ_CPU
+	select CEVT_R4K
+	select CSRC_R4K
+	select HW_HAS_PCI
+	select USB_ARCH_HAS_HCD
+	help
+	  This enables the support for the Lantiq HNX100 chip family.
+
+if HN1
+
+menu "HNX Boards"
+choice
+	prompt "Board Type"
+	default HN1_EVAL_BOARD
+
+config HN1_EVAL_BOARD
+	bool "HNX Evaluation Board"
+
+config HN1_REF_BOARD
+	bool "HNX Reference Board"
+
+endchoice
+endmenu
+
+menu "Extra Configuration"
+
+config IFX_DMA_DESCRIPTOR_NUMBER
+	int "DMA descript number"
+	default "32"
+	help
+	  This option assigns DMA descriptor number
+
+config NAPI_ENABLED
+	bool "Enable NAPI Implementation (USE WITH CAUTION)"
+	default yes
+	help
+	  This option enables NAPI support 
+
+config DMA_HW_POLL_DISABLED
+	bool "Disable DMA HW polling mode, use interrupt mode"
+	default no
+	help
+	  This option disables DMA HW polling for IFX, and use interrupt mode.
+
+config DMA_PACKET_ARBITRATION_ENABLED
+	bool "Enable DMA Packet Arbitration"
+	default yes
+	help
+	  This option enables packet arbitration, which improves DMA overall performance.
+
+config IFX_CLOCK_CHANGE
+	bool "Clock Frequency Changes on The Fly"
+	default no
+	help
+	  This option enables CPU/DDR/FPI clock change on the fly.
+
+endmenu
+
+endif  # HN1
+
+config AR10
+	bool "AR10 Family"
+	select SYS_HAS_CPU_MIPS32_R1
+	select SYS_HAS_CPU_MIPS32_R2
+	select CPU_MIPSR2_IRQ_VI
+	select CPU_MIPSR2_SRS
+	select SYS_SUPPORTS_32BIT_KERNEL
+	select SYS_SUPPORTS_100HZ
+	select SYS_SUPPORTS_1000HZ
+	select SYS_SUPPORTS_BIG_ENDIAN
+	select SYS_SUPPORTS_MULTITHREADING
+	select DMA_NONCOHERENT
+	select BOOT_ELF32
+	select IRQ_CPU
+	select CEVT_R4K
+	select CSRC_R4K
+	select HW_HAS_PCI
+	select USB_ARCH_HAS_HCD
+	help
+	  This enables support for the Infineon Technologies AR10 chip family.
+
+if AR10
+
+menu "AR10 Boards"
+choice
+	prompt "Board Type"
+
+config AR10_REF_BOARD
+	bool "AR10 Reference Board"
+
+config AR10_AVM_FRITZ_BOX
+	bool "AVM Fritz Box with AR10"
+
+endchoice
+endmenu
+
+menu "AR10 Boards Family"
+choice
+	prompt "Board Revision"
+
+config AR10_EVAL_BOARD
+	bool "AR10 Eval Board"
+
+config AR10_FAMILY_BOARD_1_1
+	bool "AR10 Family Board V1.1"
+
+config AR10_FAMILY_BOARD_1_2
+	bool "AR10 Family Board V1.2"
+
+config AR10_FAMILY_BOARD_2
+	bool "AR10 Family Board 2"
+
+endchoice
 endmenu
 
 menu "Emulator Support"
 config USE_EMULATOR
 	bool "Support for FPGA emulation platform"
+	default no
 	help
 	  Use FPGA emulator as platform
 
@@ -229,18 +432,7 @@ config USE_PALLADIUM
 endchoice
 endmenu
 
-menu "VR9 Clock Change"
-
-config IFX_CLOCK_CHANGE
-        bool "Clock frequency changes on the fly"
-
-endmenu
-
 menu "Extra Configuration"
-config IFX_EXTRA_CFG
-	bool "IFX extra configuration"
-
-if IFX_EXTRA_CFG
 
 config IFX_DMA_DESCRIPTOR_NUMBER
 	int "DMA descript number"
@@ -254,22 +446,37 @@ config NAPI_ENABLED
 	help
 	  This option will enable NAPI support for IFX
 
-endif  # IFX_EXTRA_CFG
+config DMA_HW_POLL_DISABLED
+	bool "Disable DMA HW polling mode, use interrupt mode"
+	default no
+	help
+	  This option will disable DMA HW polling for IFX, and use interrupt mode.
+
+config DMA_PACKET_ARBITRATION_ENABLED
+	bool "Enable DMA Packet Arbitration"
+	default yes
+	help
+	  This option will enable packet arbitration, which improves DMA overall performance.
+
+config IFX_CLOCK_CHANGE
+	bool "Clock Frequency Changes on The Fly"
+	default yes
+	help
+	  This option enable CPU/DDR/FPI clock change on the fly.
+
 endmenu
 
-endif  # VR9
+endif  # AR10
 
 config AR9VR9_C55_MEMORY_SIZE
-    hex "AR9/VR9 c55 Memory allocation in KBytes (0 disabled)"
-    depends on AR9 || VR9
-    default 0x100
+    hex "AR9/VR9/AR10 vpe-Memory allocation in KBytes (0 disabled)"
+    depends on AR9 || VR9  || AR10
+    default 0x80
 
 config AR9VR9_C55_MEMORY_START
-    hex "AR9/VR9 c55 Start address for memory usage"
-    depends on AR9 || VR9
-    default 0x2FC0000
-    help
-        Note: AR9VR9_C55_MEMORY_START + AR9VR9_C55_MEMORY_SIZE * 1024 must be 16Mb aligned!
+    hex "AR9/VR9/AR10 vpe-Memory Start address for memory usage"
+    depends on AR9 || VR9 || AR10
+    default 0xFC0000
 
 config AR9VR9_AVM_CPUFREQ
     bool "CPUFREQ interface support"
@@ -284,4 +491,3 @@ config AR9VR9_AVM_CPUIDLE
     default no
 	help
 	  This option will enable CPUIDLE interface support on AR)/VR9
-

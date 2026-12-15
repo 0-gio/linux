@@ -51,6 +51,7 @@
  */
 #include <net/ifx_ppa_api.h>
 #include <net/ifx_ppa_ppe_hal.h>
+#include "ifx_ppe_drv_wrapper.h"
 #include "ifx_ppa_api_misc.h"
 #include "ifx_ppa_api_session.h"
 #include "ifx_ppa_api_netif.h"
@@ -128,6 +129,13 @@ static int proc_read_session_seq_open(struct inode *, struct file *);
 static int stricmp(const char *, const char *);
 static int strincmp(const char *, const char *, int);
 
+#if defined (CONFIG_IFX_PPA_AVM_USAGE)
+#if defined(CONFIG_AVM_IFX_PA_ADD_SESSION_PROC)
+extern int proc_write_avm_add_session(struct file *file, const char *buf, unsigned long count, void *data);
+extern int proc_write_avm_del_session(struct file *file, const char *buf, unsigned long count, void *data);
+extern int proc_read_avm_get_pppoeid( char *buf, char **start, off_t offset, int count, int *eof, void *data);
+#endif
+#endif
 
 
 /*
@@ -217,6 +225,10 @@ static char *g_str_dest[] = {
   static uint32_t g_proc_read_directpath_pos = 0;
 #endif
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
+extern struct proc_dir_entry proc_root;
+#endif
+
 
 
 /*
@@ -251,6 +263,8 @@ static struct ppa_dgb_info dbg_enable_mask_str[] = {
     {"pwm",       "dbg pwm",                        DBG_ENABLE_MASK_PWM},
     {"mfe",       "dbg multiple field",             DBG_ENABLE_MASK_MFE},
     {"pri",       "test qos queue only",            DBG_ENABLE_MASK_PRI_TEST},
+    {"avm",       "trace avm ppa",                  DBG_ENABLE_MASK_AVM_PPA},
+    {"vsdbg",     "virtual channel session dbg",    DBG_ENABLE_MASK_VDEV_SESSION},
 
     /*the last one */
     {"all",       "enable all debug",                -1}
@@ -272,6 +286,31 @@ static int proc_read_dbg(char *page, char **start, off_t off, int count, int *eo
 
     return off + len;
 }
+
+
+#if defined(CONFIG_DEBUG_AVM_PPA_VDEV)
+static int proc_read_hitcount(char *page, char **start, off_t off, int count, int *eof, void *data)
+{
+    int len = 0;
+    int i;
+
+    if ( off )
+        return off;
+
+    len += ppa_sprintf(page + off + len, "------------LAN: ------------\n");
+    for ( i = 0; i <avm_sessionh_table_lan_size ; i++  ) {
+        len += ppa_sprintf(page + off + len, "%d: \t %d\n", i, avm_session_hit_count_lan_table[i] );
+    }
+    len += ppa_sprintf(page + off + len, "------------WAN: ------------\n");
+    for ( i = 0; i < avm_sessionh_table_wan_size; i++  ) {
+        len += ppa_sprintf(page + off + len, "%d: \t %d\n", i, avm_session_hit_count_wan_table[i] );
+    }
+
+    *eof = 1;
+
+    return off + len;
+}
+#endif
 
 static int proc_write_dbg(struct file *file, const char *buf, unsigned long count, void *data)
 {
@@ -375,6 +414,7 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
     char str[64];
     char *p;
     int i;
+    PPA_VERSION ppe_fw={0};
 
     len = min(count, (unsigned long)sizeof(str) - 1);
     len -= ppa_copy_from_user(str, buf, len);
@@ -425,17 +465,20 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
             add_requires_min_hits   : 2
         };
 
-        uint32_t family, itf, mode;
         uint32_t f_incorrect_fw = 1;
 
-       if( get_firmware_id(1, &family, NULL, &itf, &mode, NULL, NULL) != IFX_SUCCESS )
-         get_firmware_id(0, &family, NULL, &itf, &mode, NULL, NULL);
+        ppe_fw.index = 1;
+        if( ifx_ppa_drv_get_firmware_id(&ppe_fw, 0) != IFX_SUCCESS )
+        {
+            ppe_fw.index = 0;
+            ifx_ppa_drv_get_firmware_id(&ppe_fw, 0);
+        }
 
-        switch ( family )
+        switch ( ppe_fw.family )
         {
         case 1: //  Danube/Twinpass
         case 2:
-            if ( itf == 1 )         //  D4
+            if ( ppe_fw.itf == 1 )         //  D4
             {
                 ppa_init_info.max_lan_source_entries = 128;
                 ppa_init_info.max_wan_source_entries = 128;
@@ -446,7 +489,7 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
                     if ( strcmp(lanif_info[i].ifname, "eth1") == 0 )
                         lanif_info[i].ifname = NULL;
             }
-            else if ( itf == 2 )    //  A4
+            else if ( ppe_fw.itf == 2 )    //  A4
             {
                 ppa_init_info.max_lan_source_entries = 64;
                 ppa_init_info.max_wan_source_entries = 64;
@@ -462,7 +505,7 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
             }
             break;
         case 3: //  Amazon SE
-            if ( itf == 2 )         //  A4
+            if ( ppe_fw.itf == 2 )         //  A4
             {
                 ppa_init_info.max_lan_source_entries = 44;
                 ppa_init_info.max_wan_source_entries = 44;
@@ -476,10 +519,24 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
                     if ( strcmp(wanif_info[i].ifname, "eth1") == 0 )
                         wanif_info[i].ifname = NULL;
             }
+            else if ( ppe_fw.itf == 3 )    //  E4
+            {
+                ppa_init_info.max_lan_source_entries = 0;
+                ppa_init_info.max_wan_source_entries = 88;
+                ppa_init_info.max_mc_entries         = 32;
+                ppa_init_info.max_bridging_entries   = 128;
+                f_incorrect_fw = 0;
+                for ( i = 0; i < NUM_ENTITY(lanif_info); i++ )
+                    if ( strcmp(lanif_info[i].ifname, "eth1") == 0 )
+                        lanif_info[i].ifname = NULL;
+                for ( i = 0; i < NUM_ENTITY(wanif_info); i++ )
+                    if ( strcmp(wanif_info[i].ifname, "eth1") == 0 )
+                        wanif_info[i].ifname = "ptm0";
+            }
             break;
         case 5: //  AR9/GR9
         case 6:
-            if ( itf == 1 )         //  D5
+            if ( ppe_fw.itf == 1 )         //  D5
             {
                 ppa_init_info.max_lan_source_entries = 576;
                 ppa_init_info.max_wan_source_entries = 576;
@@ -490,7 +547,7 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
                     if ( strcmp(lanif_info[i].ifname, "eth1") == 0 )
                         lanif_info[i].ifname = NULL;
             }
-            else if ( itf == 4 )    //  A5
+            else if ( ppe_fw.itf == 4 )    //  A5
             {
                 ppa_init_info.max_lan_source_entries = 192;
                 ppa_init_info.max_wan_source_entries = 192;
@@ -501,9 +558,20 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
                     if ( strcmp(wanif_info[i].ifname, "eth1") == 0 )
                         wanif_info[i].ifname = NULL;
             }
+            else if ( ppe_fw.itf == 5 )    //  E5
+            {
+                ppa_init_info.max_lan_source_entries = 192;
+                ppa_init_info.max_wan_source_entries = 192;
+                ppa_init_info.max_mc_entries         = 64;
+                ppa_init_info.max_bridging_entries   = 512;
+                f_incorrect_fw = 0;
+                for ( i = 0; i < NUM_ENTITY(wanif_info); i++ )
+                    if ( strcmp(wanif_info[i].ifname, "eth1") == 0 )
+                        wanif_info[i].ifname = "ptm0";
+            }
             break;
         case 7:
-            if ( itf == 1 )         //  D5/E5
+            if ( ppe_fw.itf == 1 )         //  D5/E5
             {
                 ppa_init_info.max_lan_source_entries = 192;
                 ppa_init_info.max_wan_source_entries = 192;
@@ -514,7 +582,7 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
                     if ( strcmp(lanif_info[i].ifname, "eth1") == 0 )
                         lanif_info[i].ifname = NULL;
             }
-            else if ( itf == 4 )         //  A5
+            else if ( ppe_fw.itf == 4 )         //  A5
             {
                 ppa_init_info.max_lan_source_entries = 192;
                 ppa_init_info.max_wan_source_entries = 192;
@@ -530,16 +598,14 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
 
         if ( !f_incorrect_fw )
         {
-            uint32_t max_rt_entry_num, max_mc_entry_num;
-            uint32_t max_brg_entry_num;
+            PPA_MAX_ENTRY_INFO entry={0};
 
-            get_max_route_entries(&max_rt_entry_num, &max_mc_entry_num);
-            get_max_bridging_entries(&max_brg_entry_num);
+            ifx_ppa_drv_get_max_entries(&entry, 0);
 
-            ppa_init_info.max_lan_source_entries = max_rt_entry_num / 2;
-            ppa_init_info.max_wan_source_entries = max_rt_entry_num / 2;
-            ppa_init_info.max_mc_entries         = max_mc_entry_num;
-            ppa_init_info.max_bridging_entries   = max_brg_entry_num;
+            ppa_init_info.max_lan_source_entries = entry.max_lan_entries;
+            ppa_init_info.max_wan_source_entries = entry.max_wan_entries;
+            ppa_init_info.max_mc_entries         = entry.max_mc_entries;
+            ppa_init_info.max_bridging_entries   = entry.max_bridging_entries;
 
             ifx_ppa_exit();
             ifx_ppa_init(&ppa_init_info, 0);
@@ -547,7 +613,7 @@ static int proc_write_hook(struct file *file, const char *buf, unsigned long cou
         }
         else
         {
-           printk("wrong version:family=%d, and itf=%d\n", family, itf );
+           printk("wrong version:family=%d, and itf=%d\n", ppe_fw.family, ppe_fw.itf );
         }
     }
     else if ( stricmp(p, "disable") == 0 )
@@ -566,7 +632,7 @@ static void *proc_read_phys_port_seq_start(struct seq_file *seq, loff_t *ppos)
     struct phys_port_info *ifinfo;
 
     if ( *ppos != 0 )
-        *ppos--;
+        (*ppos)--;
 
     g_proc_read_phys_port_pos = (uint32_t)*ppos;
     if ( ppa_phys_port_start_iteration(&g_proc_read_phys_port_pos, &ifinfo) == IFX_SUCCESS )
@@ -699,7 +765,7 @@ static int proc_read_netif_seq_show(struct seq_file *seq, void *v)
         "INVALID",
         "NETIF_PHY_ETH",            //  0x00000010
         "NETIF_PHY_ATM",
-        "INVALID",
+        "NETIF_PHY_TUNNEL",
         "INVALID",
         "NETIF_BR2684",             //  0x00000100
         "NETIF_EOA",
@@ -1065,12 +1131,12 @@ static void print_session_flags(struct seq_file *seq, char *str, uint32_t flags)
         "SESSION_TX_ITF_PPPOA",
         "INVALID",
         "SRC_MAC_DROP_EN",          //  0x01000000
-        "INVALID",
+        "SESSION_TUNNEL_6RD",
         "INVALID",
         "INVALID",
         "LAN_ENTRY",                //  0x10000000
         "WAN_ENTRY",
-        "INVALID",
+        "IPV6",
         "INVALID",
     };
 
@@ -1087,7 +1153,7 @@ static void print_session_flags(struct seq_file *seq, char *str, uint32_t flags)
             if ( flag++ )
                 seq_printf(seq, "| ");
             seq_printf(seq, str_flag[i]);
-            seq_printf(seq, " ");
+            //seq_printf(seq, " ");
         }
     if ( flag )
         seq_printf(seq, "\n");
@@ -1184,18 +1250,21 @@ static void print_session_debug_flags(struct seq_file *seq, char *str, uint32_t 
 #endif
 }
 
+extern int global_session_count;
+extern int global_fail_count;
 static INLINE int proc_read_routing_session_seq_show(struct seq_file *seq, void *v)
 {
     struct session_list_item *p_item = v;
     uint32_t pos = g_proc_read_session_pos & 0x0FFFFFFF;
-	int8_t strbuf[64];
+    int8_t strbuf[64];
 
-    if ( pos == 1 )
-        seq_printf(seq, "Session List (Unicast Routing)\n");
+    if ( pos == 1 ){
+        seq_printf(seq, "Session List (Unicast Routing) current global_session_count=%d, global_fail_count=%d\n", global_session_count, global_fail_count);
+    }
 
     seq_printf(seq,     "  no. %d\n", pos);
     seq_printf(seq,     "    next             = %08X\n", (uint32_t)p_item->next);
-    seq_printf(seq,     "    session          = %08X\n", (uint32_t)p_item->session);
+    seq_printf(seq,     "    session_id       = %d\n",   (uint32_t)p_item->session_id);
     seq_printf(seq,     "    ip_proto         = %u\n",   (uint32_t)p_item->ip_proto);
     seq_printf(seq,     "    ip_tos           = %u\n",   (uint32_t)p_item->ip_tos);
     seq_printf(seq,     "    src_ip           = %s\n",   ppa_get_pkt_ip_string(p_item->src_ip, p_item->flags & SESSION_IS_IPV6, strbuf));
@@ -1206,15 +1275,18 @@ static INLINE int proc_read_routing_session_seq_show(struct seq_file *seq, void 
     seq_printf(seq,     "    dst_mac[6]       = %s\n",   ppa_get_pkt_mac_string(p_item->dst_mac, strbuf));
     seq_printf(seq,     "    nat_ip           = %s\n",   ppa_get_pkt_ip_string(p_item->nat_ip, p_item->flags & SESSION_IS_IPV6, strbuf));
     seq_printf(seq,     "    nat_port         = %u\n",   (uint32_t)p_item->nat_port);
+    seq_printf(seq,     "    new_src_mac[6]   = %s\n",   ppa_get_pkt_mac_string(p_item->new_src_mac, strbuf));
     seq_printf(seq,     "    num_adds         = %u\n",   (uint32_t)p_item->num_adds);
+#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
     if ( (uint32_t)p_item->rx_if < KSEG0 || (uint32_t)p_item->rx_if >= KSEG1 )
         seq_printf(seq,     "    rx_if            = %s (%08X)\n", "N/A", (uint32_t)p_item->rx_if);
     else
-    seq_printf(seq,     "    rx_if            = %s (%08X)\n", p_item->rx_if == NULL ? "N/A" : ppa_get_netif_name(p_item->rx_if), (uint32_t)p_item->rx_if);
+        seq_printf(seq,     "    rx_if            = %s (%08X)\n", p_item->rx_if == NULL ? "N/A" : ppa_get_netif_name(p_item->rx_if), (uint32_t)p_item->rx_if);
     if ( (uint32_t)p_item->tx_if < KSEG0 || (uint32_t)p_item->tx_if >= KSEG1 )
-        seq_printf(seq,     "    tx_if            = %s (%08X)\n", "N/A", (uint32_t)p_item->tx_if);
+        seq_printf(seq,     "    tx_if            = %s (%08X)\n", "N/A(may no ip output hook)", (uint32_t)p_item->tx_if);
     else
-    seq_printf(seq,     "    tx_if            = %s (%08X)\n", p_item->tx_if == NULL ? "N/A" : ppa_get_netif_name(p_item->tx_if), (uint32_t)p_item->tx_if);
+        seq_printf(seq,     "    tx_if            = %s (%08X)\n", p_item->tx_if == NULL ? "N/A" : ppa_get_netif_name(p_item->tx_if), (uint32_t)p_item->tx_if);
+#endif
     seq_printf(seq,     "    timeout          = %u\n",   p_item->timeout);
     seq_printf(seq,     "    last_hit_time    = %u (now %u)\n",   p_item->last_hit_time, ppa_get_time_in_sec());
     seq_printf(seq,     "    new_dscp         = %u\n",   (uint32_t)p_item->new_dscp);
@@ -1227,6 +1299,8 @@ static INLINE int proc_read_routing_session_seq_show(struct seq_file *seq, void 
     seq_printf(seq,     "    skb priority     = %02d\n",   p_item->priority);
 #endif
     print_session_ifid(seq, "    dest_ifid        = ",   p_item->dest_ifid);
+    if ( p_item->flags & SESSION_VALID_AVM_PORTMAP )
+        seq_printf(seq, "    dest_portmap     = %#x\n",   p_item->dest_port_map);
 
     print_session_flags(seq, "    flags            = ", p_item->flags);
 
@@ -1252,8 +1326,14 @@ static INLINE int proc_read_routing_session_seq_show(struct seq_file *seq, void 
         seq_printf(seq, "    out_vlan_entry   = N/A\n");
     else
         seq_printf(seq, "    out_vlan_entry   = %u\n",   p_item->out_vlan_entry);
-    seq_printf(seq, 	"    mips bytes       = %u\n",   p_item->bytes);
-    seq_printf(seq, 	"    hw accel bytes   = %u\n",   get_routing_entry_bytes(p_item->routing_entry));
+
+    if ( p_item->flags & SESSION_TUNNEL_6RD ){
+    	seq_printf(seq,     "    tunnel_src       = %s\n",   ppa_get_pkt_ip_string(p_item->tun_saddr, 0, strbuf));
+    	seq_printf(seq,     "    tunnel_dst       = %s\n",   ppa_get_pkt_ip_string(p_item->tun_daddr, 0, strbuf));
+    }
+
+    seq_printf(seq, 	"    mips bytes       = %llu\n",   p_item->mips_bytes);
+    seq_printf(seq, 	"    hw accel bytes   = %llu\n",   p_item->acc_bytes);
 
     return 0;
 }
@@ -1271,7 +1351,7 @@ static INLINE int proc_read_mc_group_seq_show(struct seq_file *seq, void *v)
     seq_printf(seq,         "  no. %d\n", pos);
     seq_printf(seq,         "    next             = %08X\n", (uint32_t)p_item->next);
     seq_printf(seq,         "    mode             = %s\n", p_item->bridging_flag ?  "bridging": "routing");
-    seq_printf(seq,         "    ip_mc_group      = %u.%u.%u.%u\n", p_item->ip_mc_group >> 24, (p_item->ip_mc_group >> 16) & 0xFF, (p_item->ip_mc_group >> 8) & 0xFF, p_item->ip_mc_group & 0xFF);
+    seq_printf(seq,         "    ip_mc_group      = %u.%u.%u.%u\n", p_item->ip_mc_group.ip.ip >> 24, (p_item->ip_mc_group.ip.ip >> 16) & 0xFF, (p_item->ip_mc_group.ip.ip >> 8) & 0xFF, p_item->ip_mc_group.ip.ip & 0xFF);
     seq_printf(seq,         "    interfaces       = %d\n", p_item->num_ifs);
     for ( i = 0; i < p_item->num_ifs; i++ )
         if ( (p_item->if_mask & (1 << i)) && p_item->netif[i] != NULL )
@@ -1287,10 +1367,7 @@ static INLINE int proc_read_mc_group_seq_show(struct seq_file *seq, void *v)
     for ( i = j = 0, bit = 1; i < sizeof(p_item->dest_ifid) * 8; i++, bit <<= 1 )
         if ( (p_item->dest_ifid & bit) )
         {
-            if ( j++ == 0 )
-                print_session_ifid(seq, "    dest_ifid        = ", i);
-            else
-                print_session_ifid(seq, ", ", i);
+            print_session_ifid(seq, "    dest_ifid        = ", i);
         }
 
     print_session_flags(seq, "    flags            = ", p_item->flags);
@@ -1370,7 +1447,7 @@ static void *proc_read_directpath_seq_start(struct seq_file *seq, loff_t *ppos)
     struct ppe_directpath_data *info;
 
     if ( *ppos != 0 )
-        *ppos--;
+        (*ppos)--;
 
     g_proc_read_directpath_pos = (uint32_t)*ppos;
     if ( ppa_directpath_data_start_iteration(&g_proc_read_directpath_pos, &info) == IFX_SUCCESS )
@@ -1475,6 +1552,7 @@ static int proc_read_directpath_seq_open(struct inode *inode, struct file *file)
     return seq_open(file, &g_proc_read_directpath_seq_ops);
 }
 
+#if 0 //yixin remove test codes.
 static int dp_dummy_eth_init(PPA_NETIF *dev)
 {
     ether_setup(dev);   /*  assign some members */
@@ -1515,19 +1593,21 @@ static PPA_DIRECTPATH_CB g_dp_dummy_cp = {
     rx_fn:          dp_dummy_fp_rx
 };
 
+#endif
+
 static ssize_t proc_file_write_directpath(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
 {
     int len;
     char str[64];
     char *p;
 
-    int32_t ret;
+//    int32_t ret;
     uint32_t start_ifid, end_ifid;
-    uint32_t ifid;
-    uint32_t flags;
-    int pos;
-    int f_register_netdev = 0;
-    int i;
+//    uint32_t ifid;
+//    uint32_t flags;
+//    int pos;
+//    int f_register_netdev = 0;
+//    int i;
 
     if ( !ppa_hook_directpath_register_dev_fn )
     {
@@ -1570,7 +1650,7 @@ static ssize_t proc_file_write_directpath(struct file *file, const char __user *
     else if ( strincmp(p, "clean ", 6) == 0 || strincmp(p, "clear ", 6) == 0 )
     {
         struct ppe_directpath_data *info;
-        uint32_t pos;
+        uint32_t pos = 0;
 
         p += 6;
         for ( ; *p && *p <= ' '; p++ );
@@ -1591,6 +1671,7 @@ static ssize_t proc_file_write_directpath(struct file *file, const char __user *
         }
         ppa_directpath_data_stop_iteration();
     }
+#if 0
     else if ( stricmp(p, "add") == 0 || strincmp(p, "add ", 4) == 0 )
     {
         flags = PPA_F_DIRECTPATH_REGISTER | PPA_F_DIRECTPATH_ETH_IF;
@@ -1666,6 +1747,10 @@ static ssize_t proc_file_write_directpath(struct file *file, const char __user *
                 printk("ifid %u is not registered\n", ifid);
         }
     }
+#else
+    else{
+    };
+#endif
 
     return count;
 }
@@ -1730,13 +1815,17 @@ static int strincmp(const char *p1, const char *p2, int n)
 void ppa_api_proc_file_create(void)
 {
     struct proc_dir_entry *res;
-    uint32_t fw_family, fw_itf;
     uint32_t f_incorrect_fw = 1;
     int i;
+    PPA_VERSION ver={0};
 
-    if( get_firmware_id(1, &fw_family, NULL, &fw_itf, NULL, NULL, NULL) != IFX_SUCCESS)
-        get_firmware_id(0, &fw_family, NULL, &fw_itf, NULL, NULL, NULL);
-    switch ( fw_family )
+    ver.index = 1;
+    if( ifx_ppa_drv_get_firmware_id(&ver, 0) != IFX_SUCCESS)
+    {
+        ver.index = 0;
+        ifx_ppa_drv_get_firmware_id(&ver, 0);
+    }
+    switch ( ver.family )
     {
     case 1: //  Danube
     case 2: //  Twinpass
@@ -1748,13 +1837,13 @@ void ppa_api_proc_file_create(void)
         g_str_dest[5] = "EXT_INT3";
         g_str_dest[6] = "EXT_INT4";
         g_str_dest[7] = "EXT_INT5";
-        if ( fw_itf == 1        //  D4
-            && fw_family != 3)
+        if ( ver.itf == 1        //  D4
+            && ver.family != 3)
         {
             g_str_dest[1] = "ETH1";
             f_incorrect_fw = 0;
         }
-        else if ( fw_itf == 2 ) //  A4
+        else if ( ver.itf == 2 ) //  A4
         {
             g_str_dest[1] = "ATM";
             f_incorrect_fw = 0;
@@ -1768,16 +1857,41 @@ void ppa_api_proc_file_create(void)
         g_str_dest[3] = "EXT_INT1";
         g_str_dest[4] = "EXT_INT2";
         g_str_dest[5] = "EXT_INT3";
-        if ( fw_itf == 1 )      //  D5
+        if ( ver.itf == 1 )      //  D5
         {
             g_str_dest[6] = "EXT_INT4";
             g_str_dest[7] = "EXT_INT5";
             f_incorrect_fw = 0;
         }
-        else if ( fw_itf == 4 ) //  A5
+        else if ( ver.itf == 4 ) //  A5
         {
             g_str_dest[6] = "ATM_res";
             g_str_dest[7] = "ATM";
+            f_incorrect_fw = 0;
+        }
+    case 7: //  VR9
+        g_str_dest[0] = "ETH0";
+        g_str_dest[1] = "ETH1";
+        g_str_dest[2] = "CPU0";
+        g_str_dest[3] = "EXT_INT1";
+        g_str_dest[4] = "EXT_INT2";
+        g_str_dest[5] = "EXT_INT3";
+        if ( ver.itf == 1 )      //  D5
+        {
+            g_str_dest[6] = "EXT_INT4";
+            g_str_dest[7] = "EXT_INT5";
+            f_incorrect_fw = 0;
+        }
+        else if ( ver.itf == 4 ) //  A5
+        {
+            g_str_dest[6] = "ATM_res";
+            g_str_dest[7] = "ATM";
+            f_incorrect_fw = 0;
+        }
+        else if ( ver.itf == 5 ) //  E5
+        {
+            g_str_dest[6] = "PTM_res";
+            g_str_dest[7] = "PTM";
             f_incorrect_fw = 0;
         }
     }
@@ -1826,6 +1940,16 @@ void ppa_api_proc_file_create(void)
         res->write_proc = proc_write_dbg;
     }
 
+#if defined(CONFIG_DEBUG_AVM_PPA_VDEV)
+    res = create_proc_entry("hitcount",
+                            0,
+                            g_ppa_api_proc_dir);
+    if ( res )
+    {
+        res->read_proc  = proc_read_hitcount;
+    }
+#endif
+
     res = create_proc_entry("hook",
                             0,
                             g_ppa_api_proc_dir);
@@ -1853,6 +1977,28 @@ void ppa_api_proc_file_create(void)
     if ( res )
         res->proc_fops = &g_proc_file_session_seq_fops;
 
+#if defined (CONFIG_IFX_PPA_AVM_USAGE)
+
+#if defined(CONFIG_AVM_IFX_PA_ADD_SESSION_PROC)
+	res = create_proc_entry("avm_add_session", 0, g_ppa_api_proc_dir);
+	if (res) {
+		res->read_proc = NULL;
+		res->write_proc = proc_write_avm_add_session;
+	}
+
+	res = create_proc_entry("avm_del_session", 0, g_ppa_api_proc_dir);
+	if (res) {
+		res->read_proc = NULL;
+		res->write_proc = proc_write_avm_del_session;
+	}
+	res = create_proc_entry("avm_get_pppoeid", 0, g_ppa_api_proc_dir);
+	if (res) {
+		res->read_proc = proc_read_avm_get_pppoeid;
+		res->write_proc = NULL;
+	}
+#endif
+#endif
+
 #ifdef CONFIG_IFX_PPA_API_DIRECTPATH
     res = create_proc_entry("directpath",
                             0,
@@ -1866,6 +2012,19 @@ void ppa_api_proc_file_destroy(void)
 {
 #ifdef CONFIG_IFX_PPA_API_DIRECTPATH
     remove_proc_entry("directpath",
+                      g_ppa_api_proc_dir);
+#endif
+
+#if defined (CONFIG_IFX_PPA_AVM_USAGE)
+#if defined(CONFIG_AVM_IFX_PA_ADD_SESSION_PROC)
+	remove_proc_entry("avm_add_session", g_ppa_api_proc_dir);
+	remove_proc_entry("avm_del_session", g_ppa_api_proc_dir);
+	remove_proc_entry("avm_get_pppoeid", g_ppa_api_proc_dir);
+#endif
+#endif
+
+#if defined(CONFIG_DEBUG_AVM_PPA_VDEV)
+    remove_proc_entry("hitcount",
                       g_ppa_api_proc_dir);
 #endif
 

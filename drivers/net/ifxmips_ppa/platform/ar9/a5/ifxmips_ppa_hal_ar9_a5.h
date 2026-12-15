@@ -67,7 +67,8 @@
 #define MAX_MAC_ENTRIES                         16
 #define MAX_OUTER_VLAN_ENTRIES                  32
 #define MAX_CLASSIFICATION_ENTRIES              32
-
+#define MAX_6RD_TUNNEL_ENTRIES                  4
+#define MAX_DSLITE_TUNNEL_ENTRIES               4
 
 /*
  *  FPI Configuration Bus Register and Memory Address Mapping
@@ -130,6 +131,7 @@
                                                  0 ) )
 
 #define FW_VER_ID                               ((volatile struct fw_ver_id *)              SB_BUFFER(0x2001))
+#define CFG_FEATURES                            SB_BUFFER(0x2003)   //  reserved for future
 
 #define CFG_WRX_HTUTS                           SB_BUFFER(0x2010)   /*  WAN RX HTU Table Size, must be configured before enable PPE firmware.               */
 #define CFG_STD_DATA_LEN                        ((volatile struct cfg_std_data_len *)       SB_BUFFER(0x2011))
@@ -160,8 +162,8 @@
 
 #define DSL_WAN_MIB_TABLE                       ((volatile struct dsl_wan_mib_table *)      SB_BUFFER(0x2030))
 #define DSL_QUEUE_RX_MIB_TABLE(i)               ((volatile struct dsl_queue_mib *)          SB_BUFFER(0x2040 + (i) * 2))    /*  i < 2   */
-#define DSL_QUEUE_TX_MIB_TABLE(i)               ((volatile struct dsl_queue_mib *)          SB_BUFFER(0x2D60 + (i) * 2))    /*  i < 15  */
-#define DSL_QUEUE_TX_DROP_MIB_TABLE(i)          ((volatile struct dsl_queue_drop_mib *)     SB_BUFFER(0x2D80 + (i)))    /*  i < 15  */
+#define DSL_QUEUE_TX_MIB_TABLE(i)               ((volatile struct dsl_queue_mib *)          SB_BUFFER(0x2D70 + (i) * 2))    /*  i < 15  */
+#define DSL_QUEUE_TX_DROP_MIB_TABLE(i)          ((volatile struct dsl_queue_drop_mib *)     SB_BUFFER(0x2D90 + (i)))    /*  i < 15  */
 #define ETH_WAN_TX_MIB_TABLE(i)                 ((volatile struct eth_wan_mib_table *)      SB_BUFFER(0x3B90 + (i) * 8))    /*  i < 8   */
 
 #define HTU_ENTRY(i)                            ((volatile struct htu_entry *)              SB_BUFFER(0x2298 + (i)))        /*  i < 24  */
@@ -173,9 +175,14 @@
 #define PPPOE_CFG_TBL(i)                        SB_BUFFER(0x3AB0 + (i))         /*  i < 8   */
 #define MTU_CFG_TBL(i)                          SB_BUFFER(0x3AB8 + (i))         /*  i < 8   */
 #define ROUT_MAC_CFG_TBL(i)                     SB_BUFFER(0x3A90 + (i) * 2)     /*  i < 16  */
+#define TUNNEL_6RD_TBL(i)                       SB_BUFFER(0x2600 + (i) * 5)     /*  i < 4    */
+#define TUNNEL_DSLITE_TBL(i)                    SB_BUFFER(0x2d40 + (i) * 10)    /*  i < 4    */
+#define TUNNEL_MAX_ID                           SB_BUFFER(0x2025)				/* IPv4 Header Identification value */
 
 
 #define IPv6_IP_IDX_TBL(x, i)                   SB_BUFFER(((x == 0) ? 0x2500 : 0x2C40) + (i) * 4)   /*  i < 64 */
+#define  CFG_CLASS2QID_MAP(i)                   SB_BUFFER(0x3430 + (i))         /*  i < 4   */
+#define  CFG_QID2CLASS_MAP(i)                   SB_BUFFER(0x3434 + (i))         /*  i < 4   */
 
 //-------------------------------------
 // Hit Status
@@ -236,7 +243,7 @@
 #define CLASSIFICATION_MSK_TBL(i)               SB_BUFFER(__CLASSIFICATION_MSK_TBL_BASE + (i) * 4)  //  i < 32
 #define CLASSIFICATION_ACT_TBL(i)               ((volatile struct classification_act_tbl *)SB_BUFFER(__CLASSIFICATION_ACT_TBL_BASE + (i)))  //  i < 32
 
-#define DSLWAN_TX_PKT_CNTx(i)                   SB_BUFFER(0x32D0 + (i)) //  i < 8
+#define DSLWAN_TX_PKT_CNTx(i)                   SB_BUFFER(0x32D0 + (i)) //  i < 15
 
 /*
  *  destlist
@@ -590,11 +597,11 @@
     unsigned int    new_src_mac_ix      :4;
     /*  4h  */
     unsigned int    new_in_vci          :16;//  New Inner VLAN Tag to be inserted
-    unsigned int    res1                :1;
+    unsigned int    encap_tunnel        :1; //  encapsulate tunnel
     unsigned int    out_vlan_ix         :5; //  New Outer VLAN Tag pointed by this field to be inserted
     unsigned int    out_vlan_ins        :1; //  Outer VLAN Insertion Enable
     unsigned int    out_vlan_rm         :1; //  Outer VLAN Remove Enable
-    unsigned int    res2                :2;
+    unsigned int    tnnl_hdr_idx        :2; //  tunnel header index
     unsigned int    mpoa_type           :2; //  not valid for WAN entry, reserved in D5
     unsigned int    dest_qid          	:4; //  in D5, dest_qid for both sides, in A5 DSL WAN Qid (PVC) for LAN side, dest_qid for WAN side
     /*  5h  */
@@ -723,10 +730,180 @@ struct mac_tbl_item {
     u32             timestamp;
 };
 
+struct dmrx_dba { //@612
+    unsigned int    res                 :18;
+    unsigned int    dbase               :14;
+};
+  
+struct dmrx_cba { //@613
+    unsigned int    res                 :18;
+    unsigned int    cbase               :14;
+}; 
+
+struct dmrx_cfg { //@614
+    unsigned int    sen                 :1;   //bit 31
+    unsigned int    res0                :5;   
+    unsigned int    trlpg               :1;   //bit 25
+    unsigned int    hdlen               :7;   //bit 24:18
+    unsigned int    res1                :3;   
+    unsigned int    endian              :1;   //bit 14     
+    unsigned int    psize               :2;   //bit 13:12
+    unsigned int    res2                :4;
+    unsigned int    pnum                :8;   //bit 7:0    
+};  
+
+struct dmrx_pgcnt {//@615
+    unsigned int    res0                :5;
+    unsigned int    pgptr               :8;  //bit 26:19
+    unsigned int    dsrc                :2;   //bit 18:17     
+    unsigned int    dval                :8;   //bit 16:9
+    unsigned int    dcmd                :1;   //bit 8
+    unsigned int    upage               :8;   //bit 7:0    
+};  
 
 
+struct dmrx_pktcnt { //@616
+    unsigned int    res                 :21;
+    unsigned int    dsrc                :2;   //bit 10:9
+    unsigned int    dcmd                :1;   //bit 8
+    unsigned int    upkt                :8;   //bit 7:0    
+};  
+
+struct dsrx_dba { //@710
+    unsigned int    res                 :18;
+    unsigned int    dbase               :14;  //bit 13:0
+  };
+  
+struct dsrx_cba { // @711
+    unsigned int    res                 :18;
+    unsigned int    cbase               :14;  //bit 13:0
+  };  
+
+struct dsrx_cfg { // @712
+    unsigned int    res0                :16;
+    unsigned int    dren                :1;   //bit 15
+    unsigned int    endian              :1;   //bit 14           
+    unsigned int    psize               :2;   //bit 13:12
+    unsigned int    res1                :4;
+    unsigned int    pnum                :8;   //bit 7:0    
+  };  
+
+  struct dsrx_pgcnt { //@713
+    unsigned int    res0                :5;
+    unsigned int    pgptr               :8;  //bit 26:19
+    unsigned int    isrc                :2;   //bit 18:17     
+    unsigned int    ival                :8;   //bit 16:9
+    unsigned int    icmd                :1;   //bit  8
+    unsigned int    upage               :8;   //bit 7:0    
+  };  
+  struct ctrl_dmrx_2_fw {
+    unsigned int    pg_val              :8;
+    unsigned int    byte_off            :8;
+    unsigned int    res                 :5; 
+    unsigned int    cos                 :2;
+    unsigned int    bytes_cnt           :8; 
+    unsigned int    eof                 :1;    
+};
+
+    struct ctrl_fw_2_dsrx {
+      unsigned int    pg_val              :8;
+      unsigned int    byte_off            :8;
+      unsigned int    acc_sel             :2;
+      unsigned int    res                 :3;
+      unsigned int    cos                 :2;
+      unsigned int    bytes_cnt           :8;
+      unsigned int    eof                 :1;      
+  };
 
 
+  struct SFSM_dba  {
+    unsigned int    res     :17;
+    unsigned int    dbase   :15;
+} ;
+
+ struct SFSM_cba {
+    unsigned int    res     :15;
+    unsigned int    cbase   :17;
+} ;
+
+  struct SFSM_cfg {
+    unsigned int    res     :14;
+    unsigned int    rlsync  :1;
+    unsigned int    endian  :1;
+    unsigned int    idlekeep:1;
+    unsigned int    sen     :1;
+    unsigned int    res1    :6;
+    unsigned int    pnum    :8;
+} ;
+
+  struct SFSM_pgcnt {
+    unsigned int    res     :14;
+    unsigned int    dsrc    :1;    
+    unsigned int    pptr    :8;
+    unsigned int    dcmd    :1;
+    unsigned int    upage   :8;
+} ;
+
+  struct FFSM_dba {
+    unsigned int    res     :17;
+    unsigned int    dbase   :15;
+} ;
+
+ struct FFSM_cfg  {
+    unsigned int    res     :12;
+    unsigned int    rstptr  :1;
+    unsigned int    clvpage :1;
+    unsigned int    fidle   :1;
+    unsigned int    endian  :1;
+    unsigned int    res1    :8;
+    unsigned int    pnum    :8;
+} ;
+
+  struct FFSM_pgcnt {
+    unsigned int    res     :1;
+    unsigned int    bptr    :7;
+    unsigned int    pptr    :8;
+    unsigned int    res0    :1;
+    unsigned int    ival    :6;
+    unsigned int    icmd    :1;
+    unsigned int    vpage   :8;
+} ;
+
+  struct PTM_CW_CTRL {
+    unsigned int    state   :1;
+    unsigned int    bad     :1;
+    unsigned int    ber     :9;
+    unsigned int    spos    :7;
+    unsigned int    ffbn    :7;
+    unsigned int    shrt    :1;
+    unsigned int    preempt :1;
+    unsigned int    cwer    :2;
+    unsigned int    cwid    :3;        
+}; 
+
+  struct sll_cmd1 { //@0x900
+    unsigned int res0       :8;
+    unsigned int mtype      :1;     //    bit 23
+    unsigned int esize      :4;     //    bit 22:19
+    unsigned int ksize      :4;     //    bit 18:15
+    unsigned int res1       :2;      
+    unsigned int embase     :13;    //    bit 12:0
+  };
+
+  struct sll_cmd0 { //@901 
+    unsigned int res0       :6;
+    unsigned int cmd        :1;     //    bit 25
+    unsigned int eynum      :9;     //    bit 24:16
+    unsigned int res1       :3;   
+    unsigned int eybase     :13;    //    bit 12:0
+  };
+
+  struct sll_result{ //@910
+    unsigned int res0       :21;    //
+    unsigned int vld        :1;     //bit 10
+    unsigned int fo         :1;     //bit 9
+    unsigned int index      :9;     //bit 8:0
+  };
 #endif /* IFXMIPS_PPA_HAL_AR9_A5_H */
 
 

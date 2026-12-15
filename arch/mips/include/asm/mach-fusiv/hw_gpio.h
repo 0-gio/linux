@@ -3,10 +3,20 @@
 #ifndef _hw_gpio_h_
 #define _hw_gpio_h_
 
+/*-------------------------------------------------------------------------------------*\
+\*-------------------------------------------------------------------------------------*/
+/* GPIO registers */
+/*--- #define GPIO_R_IN           (*(volatile unsigned int *)(UR8_GPIO_BASE+0x0)) ---*/
+/*--- #define GPIO_R_OUT   		(*(volatile unsigned int *)(UR8_GPIO_BASE+0x4)) ---*/
+/*--- #define GPIO_R_DIR   		(*(volatile unsigned int *)(UR8_GPIO_BASE+0x8)) ---*/     /* 0=o/p, 1=i/p */
+/*--- #define GPIO_R_EN    		(*(volatile unsigned int *)(UR8_GPIO_BASE+0xc)) ---*/     /* 0=GPIO Mux 1=GPIO */
+/*--- #define GPIO_VERSION        (*(volatile unsigned int *)(UR8_GPIO_BASE+0x14)) ---*/
+
+/*--- #define UR8_CVR (*(volatile unsigned int *)(UR8_GPIO_BASE+0x14)) ---*/ /* see _chip_version */
+
 
 #define GPIO_BITS               32
 
-#if defined(CONFIG_FUSIV_VX180)
 #define GPIO_BIT_SPI_ERR        0   /*--- SPI Master mode input  ---*/
 #define GPIO_BIT_SPI_CS1_OUT    1   /*--- SPI Master mode ---*/
 #define GPIO_BIT_SPI_CS2_OUT    2   /*--- SPI Master mode ---*/
@@ -73,75 +83,6 @@
 #define GPIO_MASK_29            (1 << 29)
 #define GPIO_MASK_30            (1 << 30)
 #define GPIO_MASK_31            (1 << 31)
-
-#elif defined(CONFIG_FUSIV_VX185)
-
-#define GPIO_BIT_SPI0_CS_FLASH  0
-#define GPIO_BIT_USB1_PWR_EN    1
-#define GPIO_BIT_SPI0_WP_FLASH  2
-#define GPIO_BIT_VOIP_RST       3
-#define GPIO_BIT_USB1_OC_FAULT  4
-#define GPIO_BIT_SPI1_CS1_DECT  5
-#define GPIO_BIT_SPI1_CS2_VOIP  6
-#define GPIO_BIT_USB0_PWR_EN    7
-#define GPIO_BIT_USB0_OC_FAULT  8
-#define GPIO_BIT_DECT_RST       9
-#define GPIO_BIT_ETH_RESET      10
-#define GPIO_BIT_UART2_TXD      11
-#define GPIO_BIT_UART2_RXD      12
-#define GPIO_BIT_TP_13          13
-#define GPIO_BIT_TP_14          14
-#define GPIO_BIT_PCIE_RESET     15
-#define GPIO_BIT_16             16
-#define GPIO_BIT_17             17
-#define GPIO_BIT_18             18
-#define GPIO_BIT_19             19
-#define GPIO_BIT_20             20
-#define GPIO_BIT_21             21
-#define GPIO_BIT_22             22
-#define GPIO_BIT_23             23
-#define GPIO_BIT_24             24
-#define GPIO_BIT_PERIPH_RESET   25
-#define GPIO_BIT_ETH_IRQ        26
-#define GPIO_BIT_DECT_IRQ       27
-#define GPIO_BIT_DECT_BUTTON    28
-#define GPIO_BIT_WLAN_BUTTON    29
-#define GPIO_BIT_DYING_GASP     30
-#define GPIO_BIT_VOIP_IRQ       31
-
-#define GPIO_MASK_SPI0_CS_FLASH  (1 << 0)
-#define GPIO_MASK_USB1_PWR_EN    (1 << 1)
-#define GPIO_MASK_SPI0_WP_FLASH  (1 << 2)
-#define GPIO_MASK_VOIP_RST       (1 << 3)
-#define GPIO_MASK_USB1_OC_FAULT  (1 << 4)
-#define GPIO_MASK_SPI1_CS1_DECT  (1 << 5)
-#define GPIO_MASK_SPI1_CS2_VOIP  (1 << 6)
-#define GPIO_MASK_USB0_PWR_EN    (1 << 7)
-#define GPIO_MASK_USB0_OC_FAULT  (1 << 8)
-#define GPIO_MASK_DECT_RST       (1 << 9)
-#define GPIO_MASK_ETH_RESET      (1 << 10)
-#define GPIO_MASK_UART2_TXD      (1 << 11)
-#define GPIO_MASK_UART2_RXD      (1 << 12)
-#define GPIO_MASK_TP_13          (1 << 13)
-#define GPIO_MASK_TP_14          (1 << 14)
-#define GPIO_MASK_PCIE_RESET     (1 << 15)
-#define GPIO_MASK_16             (1 << 16)
-#define GPIO_MASK_17             (1 << 17)
-#define GPIO_MASK_18             (1 << 18)
-#define GPIO_MASK_19             (1 << 19)
-#define GPIO_MASK_20             (1 << 20)
-#define GPIO_MASK_21             (1 << 21)
-#define GPIO_MASK_22             (1 << 22)
-#define GPIO_MASK_23             (1 << 23)
-#define GPIO_MASK_24             (1 << 24)
-#define GPIO_MASK_PERIPH_RESET   (1 << 25)
-#define GPIO_MASK_ETH_IRQ        (1 << 26)
-#define GPIO_MASK_DECT_IRQ       (1 << 27)
-#define GPIO_MASK_DECT_BUTTON    (1 << 28)
-#define GPIO_MASK_WLAN_BUTTON    (1 << 29)
-#define GPIO_MASK_DYING_GASP     (1 << 30)
-#define GPIO_MASK_VOIP_IRQ       (1 << 31)
-#endif // if defined(CONFIG_FUSIV_VX180) elif defined(CONFIG_FUSIV_VX185)
 
 enum _hw_gpio_direction {
     GPIO_OUTPUT_PIN = 0,

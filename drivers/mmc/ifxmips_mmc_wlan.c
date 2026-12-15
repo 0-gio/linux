@@ -28,9 +28,9 @@
 #include <linux/timer.h>
 
 #include <asm/irq.h>
-#include <asm/ifx/ifx_mmc_wlan.h>
-#include <asm/ifx/ifx_pmu.h>
-#include <asm/ifx/ifx_dma_core.h>
+#include <ifx_mmc_wlan.h>
+#include <ifx_pmu.h>
+#include <ifx_dma_core.h>
 #include "ifxmips_mmc_reg.h"
 #if defined(CONFIG_DANUBE)
 #include "ifxmips_mmc_danube.h"
@@ -940,7 +940,7 @@ static int _ifx_sdio_read_async(ifx_int_sdio_config_t *cfg, uint32_t address,
 
         /* provide data buffer to DMA */
         /* TODO: Do proper checking of buffer for burst alignment */
-    dma_device_desc_setup(cfg->dma.dma_device, data, count);
+    dma_device_desc_setup(cfg->dma.dma_device, data, count, dma_rx_chan_no);
     if (!cfg->dma.rx_dma_opened) {
         for (i = 0; i < cfg->dma.dma_device->num_rx_chan; i++) {
             cfg->dma.dma_device->rx_chan[i]->open (cfg->dma.dma_device->rx_chan[i]);

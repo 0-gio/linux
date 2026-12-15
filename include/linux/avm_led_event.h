@@ -1,11 +1,11 @@
-/*** LED-Events Version 2.10 ***/
+/*** LED-Events Version 2.9 ***/
 
 #ifndef _avm_led_event_h_
 #define _avm_led_event_h_
 
 #ifndef LED_EVENT_VERSION
 #define LED_EVENT_VERSION 2
-#define LED_EVENT_SUBVERSION 10
+#define LED_EVENT_SUBVERSION 9
 #endif
 
 #ifndef AVM_LED_INTERNAL
@@ -235,9 +235,7 @@ enum _led_event {
 	event_acmeter_ctrl_prog_run = 343,
 	event_lte_antenna_external = 350,
 	event_lte_antenna_internal = 351,
-	event_button_events_enable = 360,
-	event_button_events_disable = 361,
-	LastEvent = 362
+	LastEvent = 352
 };
 #endif /*--- #ifndef AVM_LED_INTERNAL ---*/
 

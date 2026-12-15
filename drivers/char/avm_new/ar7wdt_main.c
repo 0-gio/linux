@@ -720,7 +720,7 @@ static void show_task_statistic(void) {
         if(pht->mark == 2) {
             if(((pht->stime_act - pht->stime_last) * 100 > (unsigned long)stime_sum) || 
                ((pht->utime_act - pht->utime_last) * 100 > (unsigned long)utime_sum)) {
-                printk(KERN_EMERG "name: %-13s pid %4d s/u %3lu %%%% %3lu %%%%)\n", 
+                printk(KERN_EMERG "name: %13s pid: %4d s/u %3lu %%%% %3lu %%%%)\n", 
                     pht->name, pht->pid,
                     ((pht->stime_act - pht->stime_last) * 1000) / (unsigned long)stime_sum,
                     ((pht->utime_act - pht->utime_last) * 1000) / (unsigned long)utime_sum);
@@ -732,34 +732,36 @@ static void show_task_statistic(void) {
     }
 }
 #endif/*--- #if defined(WATCHDOG_LIST_TASK_STATISTIC) ---*/
-
-volatile struct task_struct *hungingtask = NULL;
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static struct task_struct *watchdog_task_list(int notrigger_handle) {
+static int watchdog_task_list(int notrigger_handle) {
     char txtbuf[2][64];
-	struct task_struct *g, *p, *parent, *hungtask = NULL;
+	struct task_struct *g, *p, *parent;
 	unsigned long flags, page_faults;
     int handle, delayed = 0;
     unsigned int handle_mask = 0;
-    int (*saved_printk)(const char *format, ...);
+	siginfo_t info;
+
+	info.si_signo = SIGBUS;
+	info.si_errno = ETIME;
+	info.si_code  = BUS_OBJERR;
+	info.si_addr  = (void *)0xEBADEBAD;
+
 	read_lock_irqsave(&tasklist_lock, flags);
 
-    saved_printk = printk;
-    set_printk(__printk); /*--- folgende Ausgaben sofort ausgeben: ---*/
-    /*--- printk("utime_sum: %lld unorm %d\n", utime_sum, unorm); ---*/
-    printk(KERN_EMERG "[%lu]AVM_WATCHDOG_reboot(hdl=%u, name=%s): reboot (current: %s pgfault %lu)\n", 
+    /*--- __printk("utime_sum: %lld unorm %d\n", utime_sum, unorm); ---*/
+    __printk(KERN_EMERG "[%lu]AVM_WATCHDOG_reboot(hdl=%u, name=%s): reboot (current: %s pgfault %lu)\n", 
                                     jiffies,
                                     notrigger_handle + 1, ar7wdt_data.appl[notrigger_handle].Name, 
                                     current->comm,
                                     current->signal->cmaj_flt
             );
     page_faults =  get_act_pagefaults();
-    printk(KERN_EMERG "pagefaults absolut %lu since last %s-trigger %lu\n",  page_faults, ar7wdt_data.appl[notrigger_handle].Name, page_faults - ar7wdt_data.appl[notrigger_handle].pagefaults);
+    __printk(KERN_EMERG "pagefaults absolut %lu since last %s-trigger %lu\n",  page_faults, ar7wdt_data.appl[notrigger_handle].Name, page_faults - ar7wdt_data.appl[notrigger_handle].pagefaults);
 	do_each_thread(g, p) {
         if((handle = cmp_wdt_name(p->comm)) == 0) {
 #if 0
-            printk(KERN_EMERG "name=%-13s pid %4d state: %c pgfault %lu\n", p->comm, p->pid, 
+            __printk(KERN_EMERG "name=%13s pid %d state: %c pgfault %lu\n", p->comm, p->pid, 
                                                                                      task_state(p->state),
                                                               current->signal->cmaj_flt
                                                          );
@@ -769,7 +771,7 @@ static struct task_struct *watchdog_task_list(int notrigger_handle) {
         handle--;
         handle_mask |= (1 << handle); 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)
-        printk(KERN_EMERG "  hdl=%2u, name=%-13s pid %4d last-delta: trigger %s(avg %s) state: %c pgfault %lu\n", handle + 1, 
+        __printk(KERN_EMERG "  hdl=%u, name=%13s pid %d last-delta: trigger %s(avg %s) state: %c pgfault %lu\n", handle + 1, 
                             ar7wdt_data.appl[handle].Name, p->pid,
                             human_timediff(txtbuf[0], jiffies - ar7wdt_data.appl[handle].req_jiffies, 0),
                             human_timediff(txtbuf[1], ar7wdt_data.appl[handle].avg_trigger, 0),
@@ -777,84 +779,55 @@ static struct task_struct *watchdog_task_list(int notrigger_handle) {
                             p->signal->cmaj_flt
                             );
 #else/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32) ---*/
-        printk(KERN_EMERG "  hdl=%2u, name=%-13s pid %4d last-delta: trigger %s(avg: %s) state: %c\n", handle + 1, 
+        __printk(KERN_EMERG "  hdl=%u, name=%13s pid %d last-delta: trigger %s(avg: %s) state: %c\n", handle + 1, 
                             ar7wdt_data.appl[handle].Name, p->pid,
                             human_timediff(txtbuf[0], jiffies - ar7wdt_data.appl[handle].req_jiffies, 0),
                             human_timediff(txtbuf[1], ar7wdt_data.appl[handle].avg_trigger, 0),
                             task_state(p->state));
 #endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32) ---*/
-        parent     = p;
+        parent = p;
         /*--- parent dieser Applikation ermitteln: ---*/
         while(parent->real_parent && (parent != parent->real_parent) && (strcmp(parent->real_parent->comm, parent->comm) == 0)) {
-            /*--- printk(KERN_EMERG "  parent: %s pid %4d\n", parent->real_parent->comm, parent->real_parent->pid); ---*/
+            /*--- __printk(KERN_EMERG "  parent: %s pid :%d\n", parent->real_parent->comm, parent->real_parent->pid); ---*/
             parent = parent->real_parent;
         }
         if((notrigger_handle == handle) && (delayed == 0)) {
             delayed = 1;
-            if((p->state == TASK_UNINTERRUPTIBLE) &&
-               (parent->state & TASK_INTERRUPTIBLE)) {
-                /*--------------------------------------------------------------------------------*\
-                falls parent nicht TASK_INTERRUPTIBLE, jedoch aktueller Thread TASK_UNINTERRUPTIBLE:
-                dann diesen statt parent abschiessen 
-                \*--------------------------------------------------------------------------------*/
-                parent = p;
-            }
-            printk(KERN_EMERG " force SIGBUS for %s (pid= %d)\n", parent->comm, parent->pid);
-            hungtask = parent;
+            __printk(KERN_EMERG " force SIGBUS for %s (pid= %d)\n", parent->comm, parent->pid);
+            force_sig_info(SIGBUS, &info, parent);
         }
 	} while_each_thread(g, p);
 
     for(handle = 0; handle < MAX_WDT_APPLS; handle++) {
         if((ar7wdt_data.mask & (1 << handle))) {
             if((handle_mask & (1 << handle)) == 0) {
-                printk(KERN_EMERG "  hdl=%2u, name=%-13s trigger-delta: %s (avg: %s) maybe crashed\n", handle + 1, ar7wdt_data.appl[handle].Name,
+                __printk(KERN_EMERG "  hdl=%u, name=%13s trigger-delta: %s (avg: %s) maybe crashed\n", handle + 1, ar7wdt_data.appl[handle].Name,
                                      human_timediff(txtbuf[0], jiffies - ar7wdt_data.appl[handle].req_jiffies, 0),
                                      human_timediff(txtbuf[1], ar7wdt_data.appl[handle].avg_trigger, 0));
             }
         }
     }
-    if(hungtask) {
-        printk(KERN_EMERG "ar7wdt_hw_reboot: kernel context for %s (pid= %d):\n", hungtask->comm, hungtask->pid);
-        sched_show_task(hungtask);
-    }
-    printk(KERN_EMERG "ar7wdt_hw_reboot: kernel context for all blocked tasks:\n");
-	show_state_filter(TASK_UNINTERRUPTIBLE);
-    set_printk(saved_printk); /*--- ... und zurueck, um restore_printk() zu  ermoeglichen ---*/
 	read_unlock_irqrestore(&tasklist_lock, flags);
-    ar7wdt_hw_trigger();
-    return hungtask;
+    return delayed;
 }
+#if 0
+#if defined(MIPSEL) || defined(MIPSEB)
 /*--------------------------------------------------------------------------------*\
- * 2 stufig:
- * context != 0: hartes wakeup des haengenden Tasks (auch wenn TASK_UNINTERRUPTIBLE)
- * context  == 0: panic
 \*--------------------------------------------------------------------------------*/
-static void panic_function(unsigned long context) {
-    ar7wdt_hw_trigger();
-    restore_printk();
-    if(context) {
-        struct task_struct *hungtask = (struct task_struct *)context; 
-        siginfo_t info;
+static void show_mips_threadinfo(char *name, struct task_struct *ptask) {
+    unsigned long esp = 0, eip = 0, ra;
 
-        info.si_signo = SIGBUS;
-        info.si_errno = ETIME;
-        info.si_code  = BUS_OBJERR;
-        info.si_addr  = (void *)0xEBADEBAD;
-
-        force_sig_info(SIGBUS, &info, hungtask);
-        if(hungtask->state == TASK_UNINTERRUPTIBLE) {
-            printk(KERN_EMERG "ar7wdt_hw_reboot: violent wake up task %s (pid= %d):\n", hungtask->comm, hungtask->pid);
-            hungingtask = hungtask; /*--- in sched.h bekanntmachen ---*/
-            wake_up_process(hungtask);
-        }
-        /*--- und nun noch panic verzoegert triggern ---*/
-        PanicTimer.data     = 0;
-        PanicTimer.function = panic_function;
-        PanicTimer.expires  = jiffies + HZ * 5;
-        add_timer(&PanicTimer);
-    } else {
-        panic("ar7wdt_hw_reboot: delayed watchdog expired\n");
-    }
+    eip = KSTK_EIP(ptask);
+    esp = KSTK_ESP(ptask);
+    ra = KSTK_RA(ptask);
+    __printk("%13s: pc: %08lx sp: %08lx ra: %08lx\n", name, eip, esp, ra);
+}
+#endif
+#endif
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void panic_function(unsigned long context __attribute__((unused))) {
+    panic("ar7wdt_hw_reboot: delayed watchdog expired\n");
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -869,7 +842,22 @@ int AVM_WATCHDOG_reboot(int handle) {
         return -EINVAL; /*--- inval argument ---*/
     }
     if(ar7wdt_data.states & (1 << handle)) {
-        struct task_struct *hungtask = watchdog_task_list(handle);
+        unsigned int delayed;
+        delayed = watchdog_task_list(handle);
+#if 0
+        for (i = 0; i < MAX_WDT_APPLS; i++) {
+            if((ar7wdt_data.mask & (1 << i))) {
+                struct task_struct *pt = get_task_by_name(ar7wdt_data.appl[i].Name);
+                if(pt == NULL) {
+                    continue;
+                }
+#if defined(MIPSEL) || defined(MIPSEB)
+                show_mips_threadinfo(ar7wdt_data.appl[i].Name, pt);
+#endif/*--- #if defined(MIPSEL) || defined(MIPSEB) ---*/
+                /*--- show_state_filter(0); ---*/
+            }
+        }
+#endif
 #ifdef CONFIG_SCHEDSTATS
         if (ar7wdt_no_reboot == 1) {
 #if KERNEL_VERSION(2, 6, 19) >= LINUX_VERSION_CODE
@@ -932,12 +920,15 @@ int AVM_WATCHDOG_reboot(int handle) {
                 } 
             }
 #endif       
-            init_timer(&PanicTimer);
-            PanicTimer.data     = (unsigned long)hungtask;
-            PanicTimer.function = panic_function;
-            PanicTimer.expires  = hungtask ? (jiffies + HZ * 1) : (jiffies + HZ * 5);
-            add_timer(&PanicTimer);
-            return 0;
+            if(delayed) {
+                init_timer(&PanicTimer);
+                PanicTimer.function = panic_function;
+                PanicTimer.expires  = jiffies + HZ * 5;
+                add_timer(&PanicTimer);
+                return 0;
+            } else {
+                panic("ar7wdt_hw_reboot: watchdog expired\n");
+            }
         }
     }
     printk(KERN_ERR "AVM_WATCHDOG_reboot(hdl=%u): timer not triggered\n", handle + 1);
@@ -1023,17 +1014,6 @@ static void AVM_WATCHDOG_timer_handler(unsigned long _handle) {
     AVM_WATCHDOG_timer_handler_action(handle);
     return;
 }
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void AVM_WATCHDOG_emergency_retrigger(void) {
-
-    if ( ! ar7wdt_no_reboot) {
-        ar7wdt_hw_trigger();
-    }
-}
-EXPORT_SYMBOL(AVM_WATCHDOG_emergency_retrigger);
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 EXPORT_SYMBOL(AVM_WATCHDOG_register);

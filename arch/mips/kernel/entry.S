@@ -11,7 +11,6 @@
 #include <asm/asm.h>
 #include <asm/asmmacro.h>
 #include <asm/regdef.h>
-#include <asm/irqflags.h>
 #include <asm/mipsregs.h>
 #include <asm/stackframe.h>
 #include <asm/isadep.h>

@@ -75,7 +75,7 @@
  *  Chip Specific Head File
  */
 #include <net/ifx_ppa_api.h>
-
+#include <net/ifx_ppa_api_directpath.h>
 
 
 /*
@@ -175,7 +175,7 @@ int32_t (*ppa_hook_mc_group_update_fn)(PPA_MC_GROUP *, uint32_t) = NULL;
   * input parameter uint32_t: for future purpose
   * return: IFX_PPA_SESSION_ADDED: this multicast session is added into PPE FW sucessfully
 **********************************************************************************************/
-int32_t (*ppa_hook_mc_group_get_fn)(IPADDR, PPA_MC_GROUP *, uint32_t) = NULL;
+int32_t (*ppa_hook_mc_group_get_fn)(IP_ADDR_C, PPA_MC_GROUP *, uint32_t) = NULL;
 
 /********************************************************************************************** 
   * PPA multicast hook function:ppa_hook_mc_entry_modify_fn
@@ -187,7 +187,7 @@ int32_t (*ppa_hook_mc_group_get_fn)(IPADDR, PPA_MC_GROUP *, uint32_t) = NULL;
   * return: IFX_SUCCESS: modified/updated sucessfully.
   *            IFX_FAILURE: failed to update
 **********************************************************************************************/
-int32_t (*ppa_hook_mc_entry_modify_fn)(IPADDR, PPA_MC_GROUP *, PPA_SESSION_EXTRA *, uint32_t) = NULL;
+int32_t (*ppa_hook_mc_entry_modify_fn)(IP_ADDR_C, PPA_MC_GROUP *, PPA_SESSION_EXTRA *, uint32_t) = NULL;
 
 
 /********************************************************************************************** 
@@ -198,7 +198,7 @@ int32_t (*ppa_hook_mc_entry_modify_fn)(IPADDR, PPA_MC_GROUP *, PPA_SESSION_EXTRA
   * input parameter uint32_t: indicate which kinds of paramter's value want to get
   * return: IFX_SUCCESS: sucessfully get the multicast session's special parameter values.
 **********************************************************************************************/
-int32_t (*ppa_hook_mc_entry_get_fn)(IPADDR, PPA_SESSION_EXTRA *, uint32_t) = NULL;
+int32_t (*ppa_hook_mc_entry_get_fn)(IP_ADDR_C, PPA_SESSION_EXTRA *, uint32_t) = NULL;
 
 
 /********************************************************************************************** 
@@ -546,6 +546,16 @@ int32_t (*ppa_hook_wan_mii0_vlan_range_del_fn)(PPA_VLAN_RANGE *, int32_t) = NULL
 **********************************************************************************************/   
 int32_t (*ppa_hook_wan_mii0_vlan_ranges_get_fn)(int32_t *, PPA_VLAN_RANGE *, uint32_t) = NULL;
 
+/********************************************************************************************** 
+  * PPA LAN/WAN mode hook function :ppa_get_6rd_dmac_fn
+  * it is used to get 6rd packet's destnation mac address
+  * input parameter PPA_NETIF: the netdevice pointer 
+  * return: IFX_SUCCESS: get destination mac address sucessully
+  *            IFX_FAILURE: fail to get destination mac address
+**********************************************************************************************/   
+int32_t (*ppa_get_6rd_dmac_fn)(PPA_NETIF *netif, uint8_t *mac) = NULL;
+PPA_NETIF* (*ppa_get_6rd_phyif_fn)(PPA_NETIF *netif)= NULL;
+
 #ifdef CONFIG_IFX_PPA_QOS
 int32_t (*ifx_ppa_hook_get_qos_qnum)( uint32_t portid, uint32_t flag) = NULL;
 int32_t (*ifx_ppa_hook_get_qos_mib)( uint32_t portid, uint32_t queueid, PPA_QOS_MIB *mib, uint32_t flag) = NULL;
@@ -577,7 +587,86 @@ int32_t (*ifx_ppa_hook_quick_del_multifield_flow)( int32_t index, uint32_t flag)
 #endif //end of CONFIG_IFX_PPA_MFE
 
 int32_t (*ifx_ppa_hook_get_dsl_mib)(PPA_DSL_QUEUE_MIB *mib, uint32_t flag) = NULL;
+int32_t (*ifx_ppa_hook_get_port_mib)(PPA_PORT_MIB *mib) = NULL;
 
+
+#if IFX_PPA_DP_DBG_PARAM_ENABLE
+/*Below varabiles are used for debugging only: force PPE driver to use kernel's boot parameter:
+   if ifx_ppa_drv_datapath_dbg_param_enable is enabled, then PPE driver will take parameter from kernel's boot paramter whether
+   PPE driver is static build in kernel or dynamic modules.
+
+   Note, only if ifx_ppa_drv_dp_dbg_param_enable is enabled and PPE driver is in loadable module, then this feature may be activated.
+   Otherwise, it will never be activated at all.
+
+   For other non-linux OS, just disabled this feature, ie, not enable macro IFX_PPA_DP_DBG_PARAM_ENABLE
+*/
+int  ifx_ppa_drv_dp_dbg_param_enable = 0;
+int  ifx_ppa_drv_dp_dbg_param_ethwan = 0;
+int  ifx_ppa_drv_dp_dbg_param_wanitf = ~0;
+int  ifx_ppa_drv_dp_dbg_param_ipv6_acc_en = 1;
+int  ifx_ppa_drv_dp_dbg_param_wanqos_en = 8;
+
+static int __init ifx_ppa_drv_dp_dbg_param_enable_setup(char *line)
+{
+    if ( strcmp(line, "1") == 0 )
+        ifx_ppa_drv_dp_dbg_param_enable = 1;       
+        
+   return 0;
+}
+
+static int __init ifx_ppa_drv_dp_dbg_param_wan_mode_setup(char *line)
+{
+    if ( strcmp(line, "1") == 0 )
+        ifx_ppa_drv_dp_dbg_param_ethwan = 1;
+    else if ( strcmp(line, "2") == 0 )
+        ifx_ppa_drv_dp_dbg_param_ethwan = 2;    
+
+    return 0;
+}
+
+static int __init ifx_ppa_drv_dp_dbg_param_wanitf_setup(char *line)
+{
+    ifx_ppa_drv_dp_dbg_param_wanitf = simple_strtoul(line, NULL, 0);
+
+    if ( ifx_ppa_drv_dp_dbg_param_wanitf > 0xFF )
+        ifx_ppa_drv_dp_dbg_param_wanitf = ~0;
+
+    return 0;
+}
+
+static int __init ifx_ppa_drv_dp_dbg_param_ipv6_acc_en_setup(char *line)
+{
+    if ( strcmp(line, "0") == 0 )
+        ifx_ppa_drv_dp_dbg_param_ipv6_acc_en = 0;
+    else
+        ifx_ppa_drv_dp_dbg_param_ipv6_acc_en = 1;
+
+    return 0;
+}
+
+static int __init ifx_ppa_drv_dp_dbg_param_wanqos_en_setup(char *line)
+{
+    ifx_ppa_drv_dp_dbg_param_wanqos_en = simple_strtoul(line, NULL, 0);
+
+    if ( ifx_ppa_drv_dp_dbg_param_wanqos_en > 8 )
+        ifx_ppa_drv_dp_dbg_param_wanqos_en = 0;
+
+    return 0;
+}
+
+__setup("param_en=", ifx_ppa_drv_dp_dbg_param_enable_setup);
+__setup("ethwan=", ifx_ppa_drv_dp_dbg_param_wan_mode_setup);
+__setup("wanitf=", ifx_ppa_drv_dp_dbg_param_wanitf_setup);
+__setup("ipv6_acc_en=", ifx_ppa_drv_dp_dbg_param_ipv6_acc_en_setup);
+__setup("wanqos_en=", ifx_ppa_drv_dp_dbg_param_wanqos_en_setup);
+#endif //end of IFX_PPA_DP_DBG_PARAM_ENABLE
+
+EXPORT_SYMBOL(ifx_ppa_drv_dp_dbg_param_enable);
+EXPORT_SYMBOL(ifx_ppa_drv_dp_dbg_param_ethwan);
+EXPORT_SYMBOL(ifx_ppa_drv_dp_dbg_param_wanitf);
+EXPORT_SYMBOL(ifx_ppa_drv_dp_dbg_param_ipv6_acc_en);
+EXPORT_SYMBOL(ifx_ppa_drv_dp_dbg_param_wanqos_en);
+/* End of debugging code */    
 
 EXPORT_SYMBOL(ppa_hook_init_fn);
 EXPORT_SYMBOL(ppa_hook_exit_fn);
@@ -652,3 +741,7 @@ EXPORT_SYMBOL(ifx_ppa_hook_reset_qos_wfq);
 #endif // end of CONFIG_IFX_PPA_QOS_WFQ
 #endif //end of CONFIG_IFX_PPA_QOS
 EXPORT_SYMBOL(ifx_ppa_hook_get_dsl_mib);
+EXPORT_SYMBOL(ifx_ppa_hook_get_port_mib);
+EXPORT_SYMBOL(ppa_get_6rd_dmac_fn);
+EXPORT_SYMBOL(ppa_get_6rd_phyif_fn);
+

@@ -50,13 +50,6 @@
 #endif /*--- #if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE ---*/ 
 
 
-#if LINUX_VERSION_CODE == KERNEL_VERSION(2, 6, 32)
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static int avm_event_proc_list(ctl_table *ctl, int write, void *buffer, size_t *lenp, loff_t *ppos);
-static char *avm_event_get_function_mask_names(unsigned long long mask);
-#endif/*--- #if LINUX_VERSION_CODE == KERNEL_VERSION(2, 6, 32) ---*/
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static struct _avm_event_open_data *first, *last;
@@ -407,7 +400,6 @@ void avm_event_commit(struct _avm_event_open_data *open_data, unsigned int event
             }
         }
     }
-    open_data->receive_count++;
     return;
 }
 
@@ -457,7 +449,6 @@ void *avm_event_source_register(char *name, unsigned long long id_mask, void (*n
     S->notify     = notify;
     S->Context    = Context;
     S->event_mask = id_mask;
-    S->send_count = 0;
 
     for( i = 0 ; i < MAX_AVM_EVENT_SOURCES ; i++) {
         if(atomic_test_and_set((unsigned int *)&avm_event_source[i], (unsigned int)S)) {
@@ -539,7 +530,6 @@ int avm_event_source_trigger(void *handle, enum _avm_event_id id, unsigned int d
     struct _avm_event_data *D;
     struct _avm_event_open_data *O = first;
     struct _avm_event_header *H;
-    struct _avm_event_source *S;
     int status;
 
     DEB_INFO("[avm_event_source_trigger]: handle=0x%x id=%u data=0x%p len=%u (%s)\n", (unsigned int)handle, id, data, data_length, current->comm);
@@ -551,10 +541,6 @@ int avm_event_source_trigger(void *handle, enum _avm_event_id id, unsigned int d
             kfree(data);
         return 0;
     }
-    S = (struct _avm_event_source *)handle;
-
-    S->send_count++;
-
     if(!H || H->id != id) {
         DEB_ERR("[avm_event_source_trigger]: avm_event_header inkorrekt !\n");
         if(data)
@@ -631,8 +617,6 @@ int avm_event_source_trigger_one(struct _avm_event_open_data *O, struct _avm_eve
 
     DEB_INFO("[avm_event_source_trigger_one]: wake up '%s'\n", O->Name);
 
-    O->queue_count++;
-
     wake_up(&(O->wait_queue));
     return 0;
 }
@@ -643,189 +627,3 @@ EXPORT_SYMBOL(avm_event_source_check_id);
 EXPORT_SYMBOL(avm_event_source_trigger);
 EXPORT_SYMBOL(avm_event_source_release);
 EXPORT_SYMBOL(avm_event_source_register);
-
-#if LINUX_VERSION_CODE == KERNEL_VERSION(2, 6, 32)
-
-#define AVM_EVENT_PROC_LIST_SERVERS         1
-#define AVM_EVENT_PROC_LIST_CLIENTS         2
-#define AVM_EVENT_PROC_LIST_EVENT           3
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-ctl_table avm_event_proc_table[] = {
-	{
-        .ctl_name       = AVM_EVENT_PROC_LIST_SERVERS, 
-        .procname       = "servers", 
-        .data           = NULL,
-        .maxlen         = 0,
-        .mode           = 0444, 
-        .child          = NULL, 
-        .proc_handler   = &avm_event_proc_list,
-    }, {
-        .ctl_name       = AVM_EVENT_PROC_LIST_CLIENTS, 
-        .procname       = "clients", 
-        .data           = NULL,
-        .maxlen         = 0,
-        .mode           = 0444, 
-        .child          = NULL, 
-        .proc_handler   = &avm_event_proc_list,
-#if 0
-    }, {
-        .ctl_name       = AVM_EVENT_PROC_LIST_EVENT, 
-        .procname       = "events", 
-        .data           = NULL, 
-        .maxlen         = 0,
-        .mode           = 0444, 
-        .child          = NULL, 
-        .proc_handler   = &avm_event_proc_list,
-#endif
-    }, {
-        .ctl_name       = 0
-    }
-};
-
-ctl_table avm_event_proc_root_table[] = {
-	{
-        .ctl_name       = 0, 
-        .procname       = "avm_event", 
-        .data           = NULL, 
-        .maxlen         = 0, 
-        .mode           = 0555, 
-        .child          = avm_event_proc_table 
-    }, {
-        .ctl_name       = 0
-    }
-};
-
-static struct ctl_table_header *avm_event_proc_header;
-
-char *avm_event_function_names[64] = {
-    [0] = "avm_event_id_wlan_client_status",
-
-    [7] = "avm_event_id_autoprov",
-    [8] = "avm_event_id_usb_status",
-
-    [11] = "avm_event_id_dsl_get_arch_kernel",
-    [12] = "avm_event_id_dsl_set_arch",
-    [13] = "avm_event_id_dsl_get_arch",
-    [14] = "avm_event_id_dsl_set",
-    [15] = "avm_event_id_dsl_get",
-    [16] = "avm_event_id_dsl_status",
-    [17] = "avm_event_id_dsl_connect_status",
-
-    [19] = "avm_event_id_push_button",
-    [20] = "avm_event_id_telefon_wlan_command",
-    [21] = "avm_event_id_capiotcp_startstop",
-    [22] = "avm_event_id_telefon_up",
-    [23] = "avm_event_id_reboot_req",
-
-    [24] = "avm_event_id_appl_status",
-    [25] = "avm_event_id_led_status",
-    [26] = "avm_event_id_led_info",
-
-    [27] = "avm_event_id_telefonprofile",
-    [28] = "avm_event_id_temperature",
-    [29] = "avm_event_id_cpu_idle",
-    [30] = "avm_event_id_powermanagment_status",
-
-    [32] = "avm_event_id_ethernet_status",
-    [33] = "avm_event_id_ethernet_connect_status",
-
-    [40] = "avm_event_id_pm_ressourceinfo_status",
-
-    [63] = "avm_event_id_user_source_notify",
-};
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void avm_event_proc_init(void) {
-	avm_event_proc_header  = register_sysctl_table(avm_event_proc_root_table);
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static char *avm_event_get_function_mask_names(unsigned long long mask) {
-    int i;
-    static char buffer[1024];
-    int len = 0;
-    for(i = 0 ; i < sizeof(unsigned long long) * 8 ; i++) {
-        if((mask & (1ULL << i)) == 0)
-            continue;
-        if(avm_event_function_names[i]) {
-            len += snprintf(buffer + len, sizeof(buffer) - len, "%s ", avm_event_function_names[i]);
-        } else {
-            len += snprintf(buffer + len, sizeof(buffer) - len, "undef-%d ", i);
-        }
-    }
-    return buffer;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static int avm_event_proc_list(ctl_table *ctl, int write, void *user_buffer, size_t *lenp, loff_t *ppos) {
-    size_t len = 0;
-    int count;
-    struct _avm_event_source *S;
-    struct _avm_event_open_data *O;
-    char *buffer = kmalloc(*lenp, GFP_KERNEL);
-
-    if (!*lenp || (*ppos && !write) || !buffer) {
-        *lenp = 0;
-        return 0;
-    }
-
-    /*--- printk(KERN_ERR "[%s] *lenp = %d, *ppos = %lld\n", __FUNCTION__, *lenp, *ppos); ---*/
-
-    switch(ctl->ctl_name) {
-        case AVM_EVENT_PROC_LIST_SERVERS:
-            /*--- printk(KERN_ERR "[%s] AVM_EVENT_PROC_LIST_SERVERS\n", __FUNCTION__); ---*/
-            *ppos = 0ULL;
-            len = sprintf(buffer, "[avm_event] list Event Servers\n");
-            for( count = 0; count < sizeof(avm_event_source) / sizeof(avm_event_source[0]) ; count++) {
-                int ii;
-                S = avm_event_source[count];
-                if(S == NULL)
-                    continue;
-                ii = snprintf(buffer + len, *lenp - len, "Server: %*.s sent:%5d notify: %60.60pF: Function: %s\n",
-                        MAX_EVENT_SOURCE_NAME_LEN, S->Name, 
-                        S->send_count,
-                        S->notify ?  S->notify : "NULL",
-                        avm_event_get_function_mask_names(S->event_mask));
-                /*--- printk(KERN_ERR "Buffer[%d .. %d] = '%*.*s'\n", len, len + ii, ii, ii, buffer + len); ---*/
-
-                len += ii;
-            }
-            len += snprintf(buffer + len, *lenp - len, "--------------------------\n");
-            *ppos += len;
-            *lenp = len;
-            /*--- printk(KERN_ERR "[%s] len = %d *lenp = %d, *ppos = %lld\n", __FUNCTION__, len, *lenp, *ppos); ---*/
-            break;
-        case AVM_EVENT_PROC_LIST_CLIENTS:
-            /*--- printk(KERN_ERR "[%s] AVM_EVENT_PROC_LIST_SERVERS\n", __FUNCTION__); ---*/
-            *ppos = 0ULL;
-            len = sprintf(buffer, "[avm_event] list Event Clients\n");
-
-            O = first;
-            for(O = first ; O ; O = O->next) {
-                len += snprintf(buffer + len, *lenp - len, "Client: %*.s: receive:%5d Functions: %s\n",
-                        MAX_EVENT_SOURCE_NAME_LEN, O->Name, 
-                        O->receive_count,
-                        avm_event_get_function_mask_names(O->event_mask_registered));
-                if(O->receive_count != O->queue_count) {
-                    len += snprintf(buffer + len, *lenp - len, "\t\t%5d event still pending.\n", 
-                            O->queue_count - O->receive_count);
-                }
-            }
-            len += snprintf(buffer + len, *lenp - len, "--------------------------\n");
-            *ppos += len;
-            *lenp = len;
-            /*--- printk(KERN_ERR "[%s] len = %d *lenp = %d, *ppos = %lld\n", __FUNCTION__, len, *lenp, *ppos); ---*/
-            break;
-        case AVM_EVENT_PROC_LIST_EVENT:
-            break;
-    }
-    copy_to_user(user_buffer, buffer, len);
-    kfree(buffer);
-    return 0;
-}
-#endif/*--- #if LINUX_VERSION_CODE == KERNEL_VERSION(2, 6, 32) ---*/

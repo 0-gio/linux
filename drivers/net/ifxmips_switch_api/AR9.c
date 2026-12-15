@@ -8,9 +8,9 @@
   this software module.
 
 ******************************************************************************/
-#include "switch_api/commonReg.h"
-#include "switch_api/AR9.h"
-#include "switch_api/regmapper.h"
+#include <switch_api/commonReg.h>
+#include <switch_api/AR9.h>
+#include <switch_api/regmapper.h>
 
 IFX_ETHSW_regMapper_t regMapper_AR9[] =
 {

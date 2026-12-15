@@ -34,7 +34,7 @@
 #include <net/ifx_ppa_ppe_hal.h>
 #include "ifx_ppa_api_misc.h"
 #include "ifx_ppa_api_session.h"
-
+#include "ifx_ppe_drv_wrapper.h"
 
 
 static IFX_PMCU_STATE_t ppa_psw_stat_curr   = IFX_PMCU_STATE_D0;
@@ -66,9 +66,15 @@ int32_t ppa_pwm_pre_set_current_state(IFX_PMCU_STATE_t e_state, int32_t flag)
     {
         pos = 0;
         ret = ppa_session_start_iteration(&pos, (struct session_list_item **)&p_item);
+        if ( ret == IFX_SUCCESS ) {
+            do {
+                if ( (((struct session_list_item *)p_item)->flags & SESSION_ADDED_IN_HW) ) {
+                    ppa_session_stop_iteration();
+                    return IFX_ERROR;
+                }
+            } while ( ppa_session_iterate_next(&pos, (struct session_list_item **)&p_item) == IFX_SUCCESS );
+        }
         ppa_session_stop_iteration();
-        if ( ret == IFX_SUCCESS && p_item != NULL )
-            return IFX_ERROR;
 
 /*
         pos = 0;
@@ -97,10 +103,7 @@ int32_t ppa_pwm_post_set_current_state(IFX_PMCU_STATE_t e_state, int32_t flag)
     {
         int pwm_level = e_state == IFX_PMCU_STATE_D0 ? IFX_PPA_PWM_LEVEL_D0 : IFX_PPA_PWM_LEVEL_D3;
 
-#if 0
-// xuliang: temporary workaround for improper PMCU behavior
-        ppe_clk_change(pwm_level, 0);
-#endif
+         ifx_ppa_drv_ppe_clk_change(pwm_level, 0);
 
         ppa_psw_stat_curr = e_state;
     }

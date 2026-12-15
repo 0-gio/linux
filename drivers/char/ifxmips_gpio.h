@@ -48,7 +48,8 @@
 #define IFX_GPIO_MAJOR                  240
 
 #define GPIO_PIN_STATUS_APP_MASK        0x80000000
-#define GPIO_PIN_STATUS_MODULE_ID_MASK  (~GPIO_PIN_STATUS_APP_MASK)
+#define GPIN_PIN_STATUS_RES_MASK        0xFF000000
+#define GPIO_PIN_STATUS_MODULE_ID_MASK  (~GPIN_PIN_STATUS_RES_MASK)
 
 /*
  *  Debug/Assert/Error Message
@@ -57,6 +58,7 @@
 #define DBG_ENABLE_MASK_ERR             (1 << 0)
 #define DBG_ENABLE_MASK_DEBUG_PRINT     (1 << 1)
 #define DBG_ENABLE_MASK_ASSERT          (1 << 2)
+#define DBG_ENABLE_MASK_ALL             (DBG_ENABLE_MASK_ERR | DBG_ENABLE_MASK_DEBUG_PRINT | DBG_ENABLE_MASK_ASSERT)
 
 #define err(format, arg...)             do { if ( (g_dbg_enable & DBG_ENABLE_MASK_ERR) ) printk(KERN_ERR __FILE__ ":%d:%s: " format "\n", __LINE__, __FUNCTION__, ##arg); } while ( 0 )
 
@@ -101,6 +103,22 @@ typedef struct {
     unsigned int            pin_status[IFX_GPIO_PIN_NUMBER_PER_PORT];
 } ifx_gpio_port_t;
 
+typedef struct {
+    unsigned char          *name;
+    unsigned char          *desc;
+} ifx_gpio_slewrate_value_t;
+
+typedef struct {
+    char                   *name;
+    volatile unsigned long *reg;
+    unsigned int            bit_base;
+    unsigned int            bit_num;
+    ifx_gpio_slewrate_value_t
+                           *values;
+} ifx_gpio_slewrate_pin_t;
+
+
+
 /*
  * ####################################
  *        Platform Header File
@@ -113,8 +131,10 @@ typedef struct {
 #include "ifxmips_gpio_amazon_se.h"
 #elif defined(CONFIG_AR9)
 #include "ifxmips_gpio_ar9.h"
-#elif defined(CONFIG_VR9)
+#elif defined(CONFIG_VR9) || defined(CONFIG_HN1)
 #include "ifxmips_gpio_vr9.h"
+#elif defined(CONFIG_AR10)
+#include "ifxmips_gpio_ar10.h"
 #else
 #error Platform is not specified!
 #endif

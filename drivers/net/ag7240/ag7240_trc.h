@@ -25,12 +25,12 @@ typedef struct {
     u32     val;
     char    comment[32];
 
-} ag7240_trc_entry_t;
+}ag7240_trc_entry_t;
 
 typedef struct {
     int                 cur;
     ag7240_trc_entry_t  entry[TRC_SIZE];
-} ag7240_trc_t;
+}ag7240_trc_t;
 
 #ifdef CONFIG_AG7240_USE_TRC
 
@@ -43,7 +43,7 @@ typedef struct {
         mac->tb.entry[i].val = 0x7f;            \
         mac->tb.entry[i].comment[0] = '\0';     \
     }                                           \
-} while(0);
+}while(0);
 
 #define ag7240_trc_new(_x,_y)     do {               \
     unsigned long flags;                             \
@@ -60,33 +60,31 @@ typedef struct {
     else                                             \
         mac->tb.cur ++;                              \
     spin_unlock_irqrestore(&mac->mac_lock, flags);   \
-} while(0);
+}while(0);
 
 #define ag7240_trc ag7240_trc_new
 
 #define ag7240_trc_dump()      do {                         \
     unsigned long flags;                                    \
     spin_lock_irqsave(&mac->mac_lock, flags);               \
-    {   \
-        int i, cur = mac->tb.cur;                               \
-        printk(MODULE_NAME": head %d tail %d\n", mac->mac_txring.ring_head, mac->mac_txring.ring_tail);\
-        for(i = 0; i < TRC_SIZE; i++) {                         \
-            if (mac->tb.entry[cur].line) {                      \
-                printk("%d %d %08x %s\n",                       \
-                    mac->tb.entry[cur].unit,                    \
-                    mac->tb.entry[cur].line,                    \
-                    mac->tb.entry[cur].val,                     \
-                    mac->tb.entry[cur].comment);                \
-                mac->tb.entry[cur].line = 0;                    \
-            }                                                   \
-            if (cur == (TRC_SIZE - 1))                          \
-                cur = 0;                                        \
-            else                                                \
-                cur++ ;                                         \
-        }                                                       \
+    int i, cur = mac->tb.cur;                               \
+    printk(MODULE_NAME": head %d tail %d\n", mac->mac_txring.ring_head, mac->mac_txring.ring_tail);\
+    for(i = 0; i < TRC_SIZE; i++) {                         \
+        if (mac->tb.entry[cur].line) {                      \
+            printk("%d %d %08x %s\n",                       \
+                mac->tb.entry[cur].unit,                    \
+                mac->tb.entry[cur].line,                    \
+                mac->tb.entry[cur].val,                     \
+                mac->tb.entry[cur].comment);                \
+            mac->tb.entry[cur].line = 0;                    \
+        }                                                   \
+        if (cur == (TRC_SIZE - 1))                          \
+            cur = 0;                                        \
+        else                                                \
+            cur++ ;                                         \
     }                                                       \
     spin_unlock_irqrestore(&mac->mac_lock, flags);          \
-} while(0);
+}while(0);
 
 #else
 

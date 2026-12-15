@@ -26,6 +26,10 @@
 #ifndef VR9_H
 #define VR9_H
 
+#if !defined(CONFIG_VR9)
+#error: obscure platform
+#endif/*--- #if defined(CONFIG_VR9) ---*/
+
 #include <asm/bootinfo.h>
 /******************************************************************************
        Copyright (c) 2002, Infineon Technologies.  All rights reserved.
@@ -52,6 +56,7 @@
    other party has been advised of the possibility of such damages.
 ******************************************************************************/
 #define MACH_GROUP_IFX MACH_GROUP_VR9
+#define MACH_TYPE_IFX  MACH_VR9
 
 
 /***********************************************************************/
@@ -130,11 +135,12 @@
 #define IFX_RCU_RST_REQ_GPHY0                   (1 << 31)
 #define IFX_RCU_RST_REQ_SRST                    (1 << 30)
 #define IFX_RCU_RST_REQ_GPHY1                   (1 << 29)
+#define IFX_RCU_RST_REQ_SWITCH                  (1 << 21)
 #define IFX_RCU_RST_REQ_DSP                     (1 << 3)
 #define IFX_RCU_RST_REQ_MIPS0                   (1 << 1)
 
 /* CPU0, CPU1, CPUSUB, HRST, WDT0, WDT1, DMA, ETHPHY1, ETHPHY0 */
-#define IFX_RCU_RST_REQ_ALL                     (IFX_RCU_RST_REQ_SRST | IFX_RCU_RST_REQ_GPHY0 | IFX_RCU_RST_REQ_GPHY1)
+#define IFX_RCU_RST_REQ_ALL                     (IFX_RCU_RST_REQ_SRST | IFX_RCU_RST_REQ_GPHY0 | IFX_RCU_RST_REQ_GPHY1 | IFX_RCU_RST_REQ_MIPS0)
 
 #define IFX_RCU_RST_REQ_DFE                     (1 << 7)
 #define IFX_RCU_RST_REQ_AFE                     (1 << 11)
@@ -183,10 +189,10 @@
 #define IFX_SLAVE_BCU_EDAT                      ((volatile u32*)(0x0028 + IFX_SLAVE_BCU_BASE_ADDR))
 #define IFX_BCU_IRNEN                           ((volatile u32*)(0x00F4 + IFX_BCU_BASE_ADDR))
 #define IFX_SLAVE_BCU_IRNEN                     ((volatile u32*)(0x00F4 + IFX_SLAVE_BCU_BASE_ADDR))
-#define IFX_BCU_IRNICR                          ((volatile u32*)(0x00F8 + IFX_BCU_BASE_ADDR))
-#define IFX_SLAVE_BCU_IRNICR                    ((volatile u32*)(0x00F8 + IFX_SLAVE_BCU_BASE_ADDR))
-#define IFX_BCU_IRNCR                           ((volatile u32*)(0x00FC + IFX_BCU_BASE_ADDR))
-#define IFX_SLAVE_BCU_IRNCR                     ((volatile u32*)(0x00FC + IFX_SLAVE_BCU_BASE_ADDR))
+#define IFX_BCU_IRNICR                          ((volatile u32*)(0x00FC + IFX_BCU_BASE_ADDR))
+#define IFX_SLAVE_BCU_IRNICR                    ((volatile u32*)(0x00FC + IFX_SLAVE_BCU_BASE_ADDR))
+#define IFX_BCU_IRNCR                           ((volatile u32*)(0x00F8 + IFX_BCU_BASE_ADDR))
+#define IFX_SLAVE_BCU_IRNCR                     ((volatile u32*)(0x00F8 + IFX_SLAVE_BCU_BASE_ADDR))
 
 
 /***********************************************************************/
@@ -486,6 +492,13 @@ enum {
 #define IFX_PCI_DELAY_SHIFT         21
 #define IFX_PCI_DELAY_MASK          (0x7 << IFX_PCI_DELAY_SHIFT)
 
+/***GPHY Configuration Registers**/
+#define IFX_GPHY0_CFG                           ((volatile u32*)(IFX_CGU + 0x004C))
+#define IFX_GPHY1_CFG                           ((volatile u32*)(IFX_CGU + 0x0040))
+#define IFX_SSC_HIGH_BAUD_DELAY_MASK             0x00000060
+#define IFX_SSC_HIGH_BAUD_DELAY_TWO_HALF_CLOCK   0x00000020
+#define IFX_SSC_HIGH_BAUD_DELAY_THREE_CLOCK      0x00000040
+#define IFX_SSC_HIGH_BAUD_DELAY_THREE_HALF_CLOCK 0x00000060
 
 /***********************************************************************/
 /*  Module      :  MCD register address and bits                       */
@@ -1171,7 +1184,9 @@ enum {
 #define IFX_DMA_CIS(i)                          (volatile u32*)(IFX_DMA_BASE + 0x28 + 0x38 * (i))
 #define IFX_DMA_CIE(i)                          (volatile u32*)(IFX_DMA_BASE + 0x2C + 0x38 * (i))
 
-#define IFX_DMA_CGBL                                (volatile u32*)(IFX_DMA_BASE + 0x30)
+#define IFX_DMA_CGBL                            (volatile u32*)(IFX_DMA_BASE + 0x30)
+
+#define IFX_DMA_CDPTNRD(i)                      (volatile u32*)(IFX_DMA_BASE + 0x34 + 0x04 * (i))
 
 #define IFX_DMA_PS(i)                           (volatile u32*)(IFX_DMA_BASE + 0x40 + 0x30 * (i))
 #define IFX_DMA_PCTRL(i)                        (volatile u32*)(IFX_DMA_BASE + 0x44 + 0x30 * (i))
@@ -1488,6 +1503,7 @@ enum {
 
 #define IFX_MPS_VCPU_FW_AD                      ((volatile u32*)(KSEG1 | 0x1F2001E0))
 
+#define IFX_FUSE_ID_CFG                         ((volatile u32*)(KSEG1 | 0x1F107350))
 #define IFX_FUSE_BASE_ADDR                      (KSEG1 | 0x1F107354)
 
 
@@ -1767,6 +1783,7 @@ enum {
 /*
  *  Routine for Voice
  */
-extern void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n);
+extern const void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n);
+extern int ifx_is_vr9_a21_chip(void);
 
 #endif /* VR9_H */

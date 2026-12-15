@@ -255,9 +255,9 @@ void capi_oslib_dump_open_data_list(char *text) {
     struct _capi_oslib_open_data *O = NULL;
     unsigned int i = 1;
     O = first_open_data;
-    DEB_ERR("[capi_oslib_dump_open_data_list-%s] first=0x%p\n", text, first_open_data);
+    DEB_ERR("[capi_oslib_dump_open_data_list-%s] first=0x%08p\n", text, first_open_data);
     while(O) {
-        DEB_ERR("\t[%u] ApplId=%u 0x%p <-- 0x%p --> 0x%p\n", i++, O->ApplId, O->prev, O, O->next);
+        DEB_ERR("\t[%u] ApplId=%u 0x%08p <-- 0x%08p --> 0x%08p\n", i++, O->ApplId, O->prev, O, O->next);
         O = O->next;
     }
 }
