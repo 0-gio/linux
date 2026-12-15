@@ -29,7 +29,7 @@ sub enums_range_erzeugen {
     foreach my $e ( sort keys %enum ) {
         my $E = $enum{$e};
         if(not defined($E->{name}) or (length($E->{name}) < 1)) {
-            print "INTERNAL ERROR: enum with no name\n";
+            print STDERR "INTERNAL ERROR: enum with no name\n";
             next;
         }
 
@@ -62,7 +62,7 @@ sub enums_erzeugen {
             next;
         }
         if(not defined($E->{name}) or (length($E->{name}) < 1)) {
-            print "INTERNAL ERROR: enum with no name\n";
+            print STDERR "INTERNAL ERROR: enum with no name\n";
             next;
         }
 

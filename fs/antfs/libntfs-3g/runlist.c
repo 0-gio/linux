@@ -891,7 +891,7 @@ static struct runlist_element
 		 */
 		b = *buf & 0xf;
 		if (b) {
-			if (buf + b > attr_end)
+			if (buf + b >= attr_end)
 				goto io_error;
 			for (deltaxcn = (s8)buf[b--]; b; b--)
 				deltaxcn = (deltaxcn << 8) + buf[b];
@@ -927,7 +927,7 @@ static struct runlist_element
 			/* Get the lcn change which really can be negative. */
 			u8 b2 = *buf & 0xf;
 			b = b2 + ((*buf >> 4) & 0xf);
-			if (buf + b > attr_end)
+			if (buf + b >= attr_end)
 				goto io_error;
 			for (deltaxcn = (s8)buf[b--]; b > b2; b--)
 				deltaxcn = (deltaxcn << 8) + buf[b];

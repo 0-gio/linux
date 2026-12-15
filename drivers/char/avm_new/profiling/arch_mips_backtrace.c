@@ -233,9 +233,8 @@ static int get_frame_info(struct mips_frame_info *info)
 		if (is_jump_ins(ip))
 			break;
 		if (!info->frame_size) {
-			if (is_sp_move_ins(ip)) {
+			if (is_sp_move_ins(ip))
 				info->frame_size = -ip->i_format.simmediate;
-			}
 			continue;
 		}
 		if (info->pc_offset == -1 && is_ra_save_ins(ip)) {

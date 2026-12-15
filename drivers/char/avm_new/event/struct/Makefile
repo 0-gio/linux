@@ -27,15 +27,11 @@ AVM_EVENT_GEN_H_FILES     := \
 						avm_event_gen_endian_external_defines.h \
 						avm_event_gen_endian.h \
 						avm_event_gen_enum_range.h \
-						avm_event_gen_flow.dot \
 						avm_event_gen_types.h
 
 AVM_EVENT_GEN_C_FILES     := \
 						avm_event_gen_debug.c \
 						avm_event_gen_enum_range.c
-AVM_EVENT_GEN_O_FILES     := \
-						avm_event_gen_enum_range.o \
-						avm_event_gen_debug.o
 
 AVM_EVENT_GEN_PERL_FILES  := avm_event_generate.pl \
 						avm_event_generate_enum.pm \
@@ -46,15 +42,12 @@ AVM_EVENT_GEN_PERL_FILES  := avm_event_generate.pl \
 						input_struct.pm \
 						input_union.pm
 
-$(AVM_EVENT_GEN_H_FILES) $(AVM_EVENT_GEN_C_FILES): $(AVM_EVENT_GEN_PERL_FILES)
+$(AVM_EVENT_GEN_H_FILES) $(AVM_EVENT_GEN_C_FILES) &: $(AVM_EVENT_GEN_PERL_FILES)
 	perl avm_event_generate.pl
 
-.NOTPARALLEL: $(AVM_EVENT_GEN_H_FILES) $(AVM_EVENT_GEN_C_FILES)
-
 endian.c:       $(AVM_EVENT_GEN_H_FILES)
-avm_dist_event_types.h: $(AVM_EVENT_GEN_H_FILES)
 
-obj-$(CONFIG_AVM_EVENT_20) += endian.o $(AVM_EVENT_GEN_O_FILES)
+obj-$(CONFIG_AVM_EVENT_20) += endian.o $(AVM_EVENT_GEN_C_FILES:%.c=%.o)
 
 # EXTRA_CFLAGS	+= -g -ggdb -save-temps
 # EXTRA_CFLAGS	+= -DAVM_NEW_HWREV_LIST="\" 156 191 171 137 168 197 139 145 167 141 144 170 175 177 181 183 196 202 203 185 193 192 198 189 179 188 180 96 184 195 190 201 194 200 205 206 172 173 \""

@@ -43,11 +43,10 @@ void set_rtk_wdt_ph1_threshold(int sec)
 	reg |= (wdg_clk_sc << WDT_CLK_SC_SHIFT);
 	reg |= wdg_rest_mode;
 
-	if (sec == 0) {
+	if (sec == 0)
 		REG32(BSP_WDTCTRLR) = reg | (31 << WDT_PH1_TO_SHIFT);
-	} else {
+	else
 		REG32(BSP_WDTCTRLR) = reg | (sec << WDT_PH1_TO_SHIFT);
-	}
 }
 
 static irqreturn_t watch_dog_timer_phase1_timeout_isr(int irq, void *dev_instance)

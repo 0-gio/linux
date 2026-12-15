@@ -49,9 +49,8 @@ static void dump_data(const char *prefix, const unsigned char *data,
 		      unsigned int len)
 {
 	pr_err("%s: data len=%d:", prefix, len);
-	while (len--) {
+	while (len--)
 		pr_cont("%02x,", *data++);
-	}
 	pr_cont("\n");
 }
 #else /*--- #if defined(DEBUG_AVM_EVENT_FILE) ---*/
@@ -80,21 +79,21 @@ struct file_operations avm_event_fops = {
  */
 int __init avm_event_init(void)
 {
-	int reason;
+	int err;
+	struct device *device;
 
 	DBG_TRC("%s: register_chrdev_region()\n", __func__);
-	reason = alloc_chrdev_region(&avm_event.device, 0, 1, "avm_event");
-	if (reason) {
-		DBG_ERR("%s: register_chrdev_region failed: reason %d!\n",
-			__func__, reason);
-		return -ERESTARTSYS;
+	err = alloc_chrdev_region(&avm_event.device, 0, 1, "avm_event");
+	if (err < 0) {
+		DBG_ERR("%s: register_chrdev_region failed: %d!\n", __func__, err);
+		goto fail;
 	}
 
 	avm_event.cdev = cdev_alloc();
 	if (!avm_event.cdev) {
-		unregister_chrdev_region(avm_event.device, 1);
 		DBG_ERR("%s: cdev_alloc failed!\n", __func__);
-		return -ERESTARTSYS;
+		err = -ENOMEM;
+		goto free_region;
 	}
 
 	avm_event.cdev->owner = avm_event_fops.owner;
@@ -105,18 +104,37 @@ int __init avm_event_init(void)
 
 	avm_event_init2(512 /* max_items */, 512 /* max_datas */);
 
-	if (cdev_add(avm_event.cdev, avm_event.device, 1)) {
+	err = cdev_add(avm_event.cdev, avm_event.device, 1);
+	if (err < 0) {
 		kobject_put(&avm_event.cdev->kobj);
-		unregister_chrdev_region(avm_event.device, 1);
 		DBG_ERR("%s: cdev_add failed!\n", __func__);
-		return -ERESTARTSYS;
+		goto free_region;
 	}
 	/*--- Geraetedatei anlegen: ---*/
 	avm_event.osclass = class_create(THIS_MODULE, "avm_event");
-	device_create(avm_event.osclass, NULL, avm_event.device, NULL, "avm_event");
+	if (IS_ERR(avm_event.osclass)) {
+		err = PTR_ERR(avm_event.osclass);
+		DBG_ERR("%s: create_class failed!\n", __func__);
+		goto free_cdev;
+	}
+	device = device_create(avm_event.osclass, NULL, avm_event.device, NULL, "avm_event");
+	if (IS_ERR(device)) {
+		err = PTR_ERR(device);
+		DBG_ERR("%s: device_create failed!\n", __func__);
+		goto free_class;
+	}
 
 	avm_event_proc_init();
 	return 0;
+
+free_class:
+	class_destroy(avm_event.osclass);
+free_cdev:
+	cdev_del(avm_event.cdev);
+free_region:
+	unregister_chrdev_region(avm_event.device, 1);
+fail:
+	return err;
 }
 
 /*--- module_init(avm_event_init); ---*/
@@ -185,13 +203,12 @@ static int avm_event_open(struct inode *inode, struct file *filp)
 		DBG_ERR("%s: down_interruptible() failed\n", __func__);
 		return -ERESTARTSYS;
 	}
-	open_data = kmalloc(sizeof(struct _avm_event_open_data), GFP_KERNEL);
+	open_data = kzalloc(sizeof(struct _avm_event_open_data), GFP_KERNEL);
 	if (!open_data) {
 		DBG_ERR("%s: open malloc failed\n", __func__);
 		up(&avm_event_sema);
 		return -EFAULT;
 	}
-	memset(open_data, 0, sizeof(*open_data));
 
 	init_waitqueue_head(&(open_data->wait_queue));
 	open_data->pf_owner = &(filp->f_owner);
@@ -247,7 +264,7 @@ static int avm_event_close(struct inode *inode, struct file *filp)
  * Runs only if .event_mask_registered & avm_event_id_user_source_notify is
  * set.
  */
-void avm_event_source_user_mode_notify(void *Context, enum _avm_event_id id)
+static void avm_event_source_user_mode_notify(void *Context, enum _avm_event_id id)
 {
 	struct _avm_event_open_data *O = (struct _avm_event_open_data *)Context;
 	struct _avm_event_data *D;
@@ -260,13 +277,13 @@ void avm_event_source_user_mode_notify(void *Context, enum _avm_event_id id)
 
 		N = kmalloc(sizeof(struct _avm_event_user_mode_source_notify),
 			    GFP_KERNEL);
-		if (N == NULL) {
+		if (!N) {
 			DBG_ERR("[%s]: out of memory\n", __func__);
 			return;
 		}
 
 		D = (struct _avm_event_data *)avm_event_alloc_data();
-		if (D == NULL) {
+		if (!D) {
 			kfree(N);
 			DBG_ERR("[%s]: out of memory\n", __func__);
 			return;
@@ -306,14 +323,15 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer,
 		return -EFAULT;
 	}
 	dump_data(__func__, (const char *)&Buffer, sizeof(Buffer));
-	if ((Buffer.cmd != avm_event_cmd_register) &&
-	    (open_data->registered == 0)) {
-		DBG_ERR("%s: not registered\n", __func__);
-		return -EFAULT;
-	}
 	if (down_interruptible(&avm_event_sema)) {
 		DBG_ERR("%s down_interruptible() failed\n", __func__);
 		return -ERESTARTSYS;
+	}
+	if ((Buffer.cmd != avm_event_cmd_register) &&
+	    (open_data->registered == 0)) {
+		DBG_ERR("%s: not registered\n", __func__);
+		status = -EFAULT;
+		goto out;
 	}
 	switch (Buffer.cmd) {
 	case avm_event_cmd_register:
@@ -351,19 +369,17 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer,
 			Buffer.param.avm_event_cmd_param_source_register.Name,
 			&Buffer.param.avm_event_cmd_param_source_register.mask,
 			avm_event_source_user_mode_notify, open_data);
-		if (open_data->event_source_handle) {
+		if (open_data->event_source_handle)
 			status = 0;
-		} else {
+		else
 			status = -EACCES;
-		}
 		break;
 
 	case avm_event_cmd_source_release:
 		DBG_TRC("%s: avm_event_cmd_source_release\n", __func__);
 		status = 0;
-		if (open_data->event_source_handle == NULL) {
+		if (!open_data->event_source_handle)
 			break;
-		}
 		avm_event_source_release(open_data->event_source_handle);
 		open_data->event_source_handle = NULL;
 		break;
@@ -374,23 +390,21 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer,
 			Buffer.param.avm_event_cmd_param_source_trigger.id,
 			Buffer.param.avm_event_cmd_param_source_trigger
 				.data_length);
-		if (open_data->event_source_handle == NULL) {
+		if (!open_data->event_source_handle) {
 			status = -EACCES;
 			break;
 		}
 		data_length = Buffer.param.avm_event_cmd_param_source_trigger
 				      .data_length;
-		data = kmalloc(data_length, GFP_KERNEL);
-		if (data == NULL) {
-			status = -ENOMEM;
+		if (data_length > write_length - sizeof(Buffer)) {
+			status = -EINVAL;
 			break;
 		}
-		if (copy_from_user(data,
-				   write_buffer + sizeof(struct _avm_event_cmd),
-				   data_length)) {
-			kfree(data);
-			DBG_ERR("%s: copy_from_user failed\n", __func__);
-			return -EFAULT;
+		data = memdup_user(write_buffer + sizeof(struct _avm_event_cmd),
+				   data_length);
+		if (IS_ERR(data)) {
+			status = PTR_ERR(data);
+			break;
 		}
 		avm_event_source_trigger(
 			open_data->event_source_handle,
@@ -404,6 +418,7 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer,
 		DBG_ERR("%s: avm_event_cmd_undef\n", __func__);
 		status = -EINVAL;
 	}
+out:
 	up(&avm_event_sema);
 	if (status)
 		return status;
@@ -439,11 +454,10 @@ avm_event_read_retry:
 			__func__, open_data->Name, rx_buffer_length, *read_pos,
 			current->comm);
 		copy_length = rx_buffer_length - *read_pos;
-		if (copy_length <= max_read_length) {
+		if (copy_length <= max_read_length)
 			commit = 1;
-		} else {
+		else
 			copy_length = max_read_length;
-		}
 	/**
 	 * sind wir blockierend, nein
 	 */

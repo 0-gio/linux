@@ -145,7 +145,7 @@ static int companion_panic_probe(struct platform_device *pdev)
 
 	irq = gpiod_to_irq(ctx->gpio_in);
 	if (irq < 0)
-		return rv;
+		return irq;
 
 	rv = devm_request_irq(dev, irq, companion_other_panic_irq_handler,
 			      IRQF_TRIGGER_RISING | IRQF_SHARED, pdev->name,

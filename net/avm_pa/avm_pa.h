@@ -64,7 +64,6 @@ struct nf_conn;
 #define PKT struct sk_buff
 
 /* ------------------------------------------------------------------------ */
-#define AVM_PA_HAS_LISP_SUPPORT
 #define AVM_PA_RTP_SESSION_AVAILABLE
 
 /* ------------------------------------------------------------------------ */
@@ -84,7 +83,6 @@ struct avm_pa_stats {
    u32 rx_broadcast;
    u32 rx_search;
    u32 rx_match;
-   u32 rx_lispchanged;
    u32 rx_df;
    u32 rx_mod;
    u32 rx_overlimit;
@@ -102,6 +100,7 @@ struct avm_pa_stats {
    u32 tx_local;
    u32 tx_loopback;
    u32 tx_already;
+   u32 tx_abort;
    u32 tx_bypass;
    u32 tx_sess_error;
    u32 tx_sess_ok;
@@ -204,8 +203,6 @@ struct avm_pa_node_cfg {
 #define AVM_PA_IS_MULTICAST  1 /* ((u32 *)(&stats->rx_unicast_pkt))[1] */
 #define AVM_PA_IS_BROADCAST  2 /* ((u32 *)(&stats->rx_unicast_pkt))[2] */
 
-#define AVM_PA_MAX_PRIOS       10
-
 struct avm_pa_traffic_stats {
    u64 bytes;
    u32 pkts;
@@ -256,7 +253,6 @@ enum avm_pa_match_type {
    AVM_PA_ICMPV4,
    AVM_PA_ICMPV6,
    AVM_PA_LLC_SNAP,
-   AVM_PA_LISP,
    AVM_PA_L2TP,
    AVM_PA_GRE,
    AVM_PA_ESP,
@@ -292,7 +288,7 @@ struct avm_pa_match_info {
 #define AVM_PA_PKTTYPE_PROTO_MASK    0x00FF
 #define AVM_PA_PKTTYPE_IPPROTO(t)    ((t) & AVM_PA_PKTTYPE_PROTO_MASK)
 #define AVM_PA_PKTTYPE_NONE          0x0000
-#define AVM_PA_PKTTYPE_LISP          0x0100
+/*                     FREE          0x0100 */
 /*  used               IPBIT1        0x0200 */
 /*  used               IPBIT2        0x0400 */
 #define AVM_PA_PKTTYPE_L2TP          0x0800
@@ -334,7 +330,6 @@ struct avm_pa_pkt_match {
    unsigned char               hdrlen;
    unsigned char               pppoe_offset; /* offset of pppoe header */
    unsigned char               encap_offset; /* offset of tunnel header */
-   unsigned char               lisp_offset;  /* offset of lisp data header */
    unsigned char               ip_offset;    /* offset of (inner) ip header */
    unsigned char               l4_offset;    /* offset of (inner) layer 4 header */
    unsigned char               full_hdrlen;  /* hdrlen including bytes not stored in hdrcopy */
@@ -356,18 +351,15 @@ struct avm_pa_pkt_info {
    u8                          routed;
    u8                          do_not_accelerate;
    u8                          is_accelerated;
-   u8                          prioack_result;
-#define PRIOACK_UNKOWN 0
-#define PRIOACK_NORMAL 1
-#define PRIOACK_ACK 2
    u8                          already_modified;
-   u8                          tcp_nodata;
    /* Use bits field for less used fields to save space */
+#define AVM_PA_PKT_INFO_SHAPED 1 /* temporary, shaped is going to be removed */
    u8                          shaped : 1,
                                use_protocol_specific : 1,
                                no_hw : 1,
                                rps_override : 1,
-                               realtime : 1;
+                               realtime : 1,
+                               flush : 1;
 #ifdef CONFIG_AVM_PA_RPS
    u8                          rps_done;
    struct cpumask              rps_allowed_mask;
@@ -439,7 +431,6 @@ struct avm_pa_mod_rec {
    /* outer ip version if push_encap_len is set, otherwise inner ip version */
    unsigned char            outer_ipversion;
    unsigned char            push_encap_len;  /* to add tunnel header */
-   unsigned char            push_udpoffset;  /* if lisp */
    unsigned char            push_l2_len;
 };
 
@@ -524,9 +515,6 @@ struct avm_pa_egress {
    /* statistic */
    struct avm_pa_session_stats     sw_stats;
    struct avm_pa_session_stats     hw_stats;
-   /* TCP ACK .... */
-   u32                             tx_pkts;
-   u32                             tcpack_pkts;
 };
 
 struct avm_pa_session_list {
@@ -587,12 +575,12 @@ struct avm_pa_session {
    unsigned short                  timeout;
    unsigned char                   negress;
 #ifdef CONFIG_AVM_PA_RPS
-   unsigned char                   rps_cpu; /* CPU+1, 0 means not set */
+   s8                              rps_cpu; /* CPU, -1 means not set */
 #endif
    u8                              on_list;
    u8                              needed_headroom;
-   u8                              ingress_priority;
    avm_pid_handle                  ingress_pid_handle;
+   struct kref                     ref;
 };
 
 
@@ -917,6 +905,44 @@ int avm_pa_pid_set_framing(avm_pid_handle pid_handle,
 bool avm_pa_pid_set_bridging(avm_pid_handle pid_handle, bool bridging_ok);
 #define AVM_PA_PID_SET_BRIDGING 1
 
+enum vlan_pid_change_handling {
+   VLAN_PID_CHANGE_HANDLING_DISABLE,
+   VLAN_PID_CHANGE_HANDLING_REENABLE,
+};
+
+/**
+ * Disable or re-enable VLAN pid change handling on an ingress pid
+ *
+ * You may want to disable VLAN pid change handling, when the pid
+ * may observe MAC addresses in multiple VLANs. In that context the
+ * internal "pid change" detection logic would cause excessive
+ * flushing.
+ *
+ * Internally a counter tracks the number of active disable calls,
+ * allowing multiple callers to disable or re-enable VLAN pid change
+ * handling independently. As long as a single caller has disabled
+ * VLAN pid change handling and has not re-enabled it yet,
+ * it will stay disabled.
+ *
+ * @note Re-enable VLAN pid change handling after disabling,
+ * as soon as you don't need it to be disabled anymore.
+ *
+ * @warning Only re-enable VLAN pid change handling, if you have
+ * previously successfully disabled it.
+ *
+ * @param pid_handle the pid which is to be configured
+ * @param handling disable or re-enable VLAN pid change handling
+ * @returns -EINVAL @if handling is not VLAN_PID_CHANGE_HANDLING_DISABLE
+ *                  or VLAN_PID_CHANGE_HANDLING_REENABLE
+ * @returns -ESRCH @if the corresponding ingress pid could not be found
+ * @returns -ERANGE @if incrementing would overflow the internal counter
+ * @returns -ERANGE @if decrementing would underflow the internal counter
+ * @returns 0 otherwise, indicating that the counter was successfully changed.
+ */
+int avm_pa_pid_set_vlan_pid_change_handling(avm_pid_handle pid_handle, enum vlan_pid_change_handling handling);
+
+#define AVM_PA_PID_VLAN_PID_CHANGE 1
+
 /*
  * avm_pa_dev_pid_set_hwinfo()
  *    set hw info for a registered pid for dev
@@ -1043,62 +1069,6 @@ struct avm_pa_pid_hwinfo *avm_pa_pid_get_hwinfo(avm_pid_handle pid_handle);
  */
 int avm_pa_pid_activate_hw_accelaration(avm_pid_handle pid_handle);
 
-#define AVM_PA_PRIO_MAP_TACK 0x0000
-#define AVM_PA_PRIO_MAP_TGET 0x0001
-
-#define AVM_PA_PID_HAS_PRIO_MAP_INTERFACE
-
-/*
-* avm_pa_pid_prio_map_enable()
-*   enable or disable a priority map attached to a pid
-* returns:
-*       0: prio_map enabled/disabled
-*      -1: pid_handle not registered
-*      -2: prio_map does not exist
-*/
-int avm_pa_pid_prio_map_enable(avm_pid_handle pid_handle, unsigned short prio_map, int enable);
-
-/*
-* avm_pa_pid_prio_map_reset()
-*   resets a priority map attached to a pid
-* returns:
-*       0: prio_map resetted
-*      -1: pid_handle not registered
-*      -2: prio_map does not exist
-*/
-int avm_pa_pid_prio_map_reset(avm_pid_handle pid_handle, unsigned short prio_map);
-
-/*
- * avm_pa_pid_prio_map_set_prio_per_queue()
- *   sets the priority for a queue in a priority map attached to a pid
- * returns:
- *       0: priority set successfully
- *      -1: pid_handle not registered
- *      -2: prio_map does not exist
- *      -3: prio_map queue out of bounds
- */
-int avm_pa_pid_prio_map_set_prio_per_queue(avm_pid_handle pid_handle, unsigned short prio_map, unsigned int queue, unsigned int prio);
-
-/*
- * avm_pa_pid_activate_tcpackprio
- *    enable tcpackprio handling for a pid
- * returns:
- *       0: prioack enabled
- *      -1: pid_handle not registered
- */
-#define AVM_PA_PID_ACTIVATE_TCPACKPRIO
-int avm_pa_pid_activate_tcpackprio(avm_pid_handle pid_handle, int enable, unsigned int prio);
-
-/*
- * avm_pa_pid_activate_tgetprio
- *    enable tget (turbo http-get) handling for a pid
- * returns:
- *       0: tget enabled
- *      -1: pid_handle not registered
- */
-#define AVM_PA_PID_ACTIVATE_TGETPRIO
-int avm_pa_pid_activate_tgetprio(avm_pid_handle pid_handle, int enable, unsigned int prio);
-
 /**
  * De-register a pid via avm_pa_dev_info
  *
@@ -1208,12 +1178,6 @@ int avm_pa_dev_set_mtu(struct avm_pa_dev_info *devinfo, u16 v4_mtu, u16 v6_mtu);
  *    flushes all sessions
  */
 void avm_pa_flush_sessions(void);
-
-/*
- * avm_pa_flush_lispencap_sessions()
- *    flushes lisp encap sessions
- */
-void avm_pa_flush_lispencap_sessions(void);
 
 /*
  * avm_pa_flush_rtp_session()
@@ -1400,6 +1364,7 @@ void avm_pa_do_not_accelerate(PKT *pkt);
  */
 void avm_pa_set_hstart(PKT *pkt, unsigned int hstart);
 
+#define AVM_PA_TX_SESSION_ABORTED   6  /* session creation aborted midway */
 #define AVM_PA_TX_SESSION_BUSY      5  /* temporary resource outage */
 #define AVM_PA_TX_BYPASS            4  /* packet cannot be accelerated */
 #define AVM_PA_TX_SESSION_EXISTS    3  /* session already exists */
@@ -1811,7 +1776,6 @@ static inline void avm_pa_mark_routed(struct sk_buff *skb) {}
 static inline void avm_pa_reset_skb(struct sk_buff *skb) {}
 
 static inline void avm_pa_flush_sessions(void) {}
-static inline void avm_pa_flush_lispencap_sessions(void) {}
 static inline void avm_pa_flush_rtp_session(struct sock *sk) {}
 static inline void avm_pa_flush_multicast_sessions(void) {}
 static inline void avm_pa_flush_multicast_sessions_for_group(u32 group) {}

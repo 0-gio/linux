@@ -21,15 +21,30 @@
 #include <linux/random.h>
 #include <linux/mm.h>
 #include <linux/limits.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 14, 0)
+#include <linux/panic_notifier.h>
+#endif
 
 #include <avm/event/event.h>
 #include <avm/enh/semi_seq.h>
+#include <avm/sammel/helpers.h>
 
 #include <avm/rte/rte.h>
 
 #if IS_ENABLED(CONFIG_AVM_CORE_DEBUG_WASTE_TIME) || \
     IS_ENABLED(CONFIG_AVM_CORE_DEBUG_ALLOC_STRESS)
-#include <asm/mach_avm.h>
+#include <avm/enh/cycles.h>
+#endif
+
+#if defined(CONFIG_AVM_CORE_DEBUG_PSEUDO_NMI_COMMANDS)
+#include <avm/rte/rte_pseudo_nmi.h>
+#if defined(CONFIG_ARCH_ECONET)
+// use the watchdog irq, since it is the easiest one avaiable
+int get_tr471_timer_irq(void);
+#define DEBUG_PNMI_IRQ get_tr471_timer_irq()
+#else
+#error "DEBUG_PNMI_IRQ not defined"
+#endif
 #endif
 
 #if defined(CONFIG_AVM_CORE_DEBUG_FIQ_COMMANDS)
@@ -313,7 +328,7 @@ static int lproc_call(char *buffer, void *priv)
 	pcall = kzalloc(sizeof(struct _call_list) + strlen(buffer) + 1 +
 			ARRAY_SIZE(pcall->args),
 			GFP_KERNEL);
-	if (pcall == NULL)
+	if (!pcall)
 		return -ENOMEM;
 
 	pcall->tmpbuf = (char *)(pcall + 1);
@@ -327,11 +342,11 @@ static int lproc_call(char *buffer, void *priv)
 		memcpy(namebuf, p, len);
 		namebuf[len] = 0;
 		pcall->func = (unsigned long)__symbol_get(namebuf);
-		__symbol_put(namebuf);
 	}
-	if (pcall->func == 0) {
+	if (pcall->func == 0)
 		sscanf(p, "%lx", &pcall->func);
-	}
+	else
+		__symbol_put(namebuf);
 	if (!func_ptr_is_kernel_text((void *)pcall->func)) {
 		pr_err("invalid func-addr\n");
 		ret = -EINVAL;
@@ -339,17 +354,15 @@ static int lproc_call(char *buffer, void *priv)
 	}
 	/*--- extrahiere Argumente: ---*/
 	p = scan_arguments(p, pcall);
-	if (p == NULL) {
+	if (!p) {
 		ret = -EINVAL;
 		goto end_call;
 	}
 	/*--- nur simulieren (geparste Argumente anzeigen) ? ---*/
-	if (strstr(p, "sim")) {
+	if (strstr(p, "sim"))
 		pcall->simulate = 1;
-	}
-	if (strstr(p, "asm")) {
+	if (strstr(p, "asm"))
 		pcall->asmlink = 1;
-	}
 	/*---ausfuehren auf CPU<x> ? ---*/
 	this_cpu = get_cpu();
 	p1 = strstr(p, "cpu");
@@ -369,9 +382,9 @@ static int lproc_call(char *buffer, void *priv)
 	}
 #endif
 #if defined(CONFIG_SMP)
-	if (cpu_online(cpu) && (cpu != this_cpu)) {
+	if (cpu_online(cpu) && (cpu != this_cpu))
 		smp_call_function_single(cpu, start_func_on_cpu, pcall, 0);
-	} else
+	else
 #endif /*--- #if defined(CONFIG_SMP) ---*/
 		call_function(pcall);
 end_call:
@@ -400,7 +413,7 @@ static noinline int simulate_kernel_crash_frame0(unsigned int count,
 
 	/* test stacktrace-feature: (dwarftorch/avmterm) */
 	for (i = 0; i < ARRAY_SIZE(array_frame0); i++)
-		array_frame0[i] = 0x80000000 | count++;
+		array_frame0[i] = count++ | 0x80000000;
 	p = (unsigned char *)&mytasklet;
 	for (i = 0; i < sizeof(mytasklet); i++)
 		*p++ = count++;
@@ -420,7 +433,7 @@ static noinline int simulate_kernel_crash_frame1(unsigned int count, unsigned ch
 	unsigned short array_frame1[7];
 
 	for (i = 0; i < ARRAY_SIZE(array_frame1); i++)
-		array_frame1[i] = 0x4000 | count++;
+		array_frame1[i] = count++ | 0x4000;
 
 	ret = simulate_kernel_crash_frame0(count, array_frame1, array_frame2);
 	pr_info("%s count=%u result=%x\n", __func__, count, ret);
@@ -467,11 +480,10 @@ static void simulate_oom(unsigned int order,
 		kfree(memtable);
 		memtable = NULL;
 	}
-	if (limit) {
-		memtable = kzalloc((limit + 1) * sizeof(void *), GFP_KERNEL);
-	} else {
+	if (limit)
+		memtable = kcalloc((limit + 1), sizeof(void *), GFP_KERNEL);
+	else
 		limit = UINT_MAX;
-	}
 	start_time = ktime_get();
 	for (i = 0; i < limit; i++) {
 		unsigned int *p;
@@ -483,12 +495,10 @@ static void simulate_oom(unsigned int order,
 			pr_debug("[%u]kvmalloc(%u) = %p\n",  i, size, memtable[i]);
 		}
 
-		if (p == NULL) {
+		if (!p)
 			break;
-		}
-		for (ii = 0; ii < size / sizeof(unsigned int); ii++) {
+		for (ii = 0; ii < size / sizeof(unsigned int); ii++)
 			p[ii] = ii ^ (size_t)p;
-		}
 	}
 	stop_time = ktime_get();
 	tdiff = ktime_us_delta(stop_time, start_time);
@@ -508,12 +518,12 @@ static void knockout_cpu(void *dummy)
 			txt++;                                                 \
 	} while (0)
 
-static unsigned long scan_addr_and_param(char *txt, unsigned int *param)
+static unsigned long scan_addr_and_param(const char *txt, unsigned int *param)
 {
 	size_t len;
 	char namebuf[KSYM_NAME_LEN];
 	unsigned long addr;
-	char *p;
+	const char *p;
 
 	txt = skip_spaces(txt);
 	p = txt;
@@ -540,7 +550,7 @@ struct cmd {
 	const char *args;
 	const char *help;
 
-	int (*func)(char *params);
+	int (*func)(const char *params);
 };
 
 #if defined(print_memory_classifier)
@@ -642,7 +652,7 @@ static void mclass_free_function(void *p, enum _mclass_type type)
 }
 /**
  */
-static int class_cmd(char *param)
+static int class_cmd(const char *param)
 {
 	unsigned long addr = 0;
 	unsigned int i, val = 0;
@@ -666,24 +676,22 @@ static int class_cmd(char *param)
 		val = 1;
 	for (i = 0; i < val; i++) {
 		print_memory_classifier(sym, sizeof(sym), addr, 0);
-		if (sym[0] || (i == 0) || (i == (val - 1))) {
+		if (sym[0] || (i == 0) || (i == (val - 1)))
 			pr_err("%08lx --> %s\n", addr, sym);
-		}
 		addr += PAGE_SIZE;
 	}
 	return 0;
 }
 #endif
 
-static int waddr_cmd(char *p)
+static int waddr_cmd(const char *p)
 {
 	unsigned long addr;
 	unsigned int val = 0;
 
 	addr = scan_addr_and_param(p, &val);
-	if (addr < PAGE_SIZE) {
+	if (addr < PAGE_SIZE)
 		return 0;
-	}
 	pr_err("waddr: *(%lx) = %x\n", addr, val);
 	*((unsigned int *)addr) = val;
 	wmb();
@@ -691,15 +699,14 @@ static int waddr_cmd(char *p)
 	return 0;
 }
 
-static int raddr_cmd(char *p)
+static int raddr_cmd(const char *p)
 {
 	unsigned long addr;
 	unsigned int i, s = 3, count = 0, val;
 
 	addr = scan_addr_and_param(p, &count);
-	if (addr == 0) {
+	if (addr == 0)
 		return 0;
-	}
 	if (count == 0)
 		count = 1;
 	pr_err("raddr: addr=%lx count=%x\n", addr, count);
@@ -719,21 +726,20 @@ static int raddr_cmd(char *p)
 	return 0;
 }
 
-static int oom_cmd(char *p)
+static int oom_cmd(const char *p)
 {
 	unsigned int order = 0, limit = 0;
 
 	sscanf(p, "%u %u", &order, &limit);
-	if (order == 0) {
+	if (order == 0)
 		order = 14;
-	}
 	pr_err("\nSimulate OOM per kvmalloc order=%u limit=%u\n", order, limit);
 	simulate_oom(order, limit);
 
 	return 0;
 }
 
-static int bug_on_cmd(char *p)
+static int bug_on_cmd(const char *p)
 {
 	int is_true = false;
 
@@ -744,21 +750,19 @@ static int bug_on_cmd(char *p)
 
 /**
  */
-static unsigned int parse_obj(char *p, char *name, int hex)
+static unsigned int parse_obj(const char *p, const char *name, int hex)
 {
 	unsigned int value = 0;
 
 	p = strstr(p, name);
-	if (p == NULL) {
+	if (!p)
 		return 0;
-	}
 	p += strlen(name);
 	p = skip_spaces(p);
-	if (hex)  {
+	if (hex)
 		sscanf(p, "%x", &value);
-	} else {
+	else
 		sscanf(p, "%u", &value);
-	}
 	return value;
 }
 
@@ -850,17 +854,14 @@ static void add_generic_stat(struct _generic_stat *pdest,
 			      struct _generic_stat *psrc,
 			      unsigned int reset)
 {
-	if (psrc->cnt == 0) {
+	if (psrc->cnt == 0)
 		return;
-	}
 	pdest->cnt += psrc->cnt;
 	pdest->avg += psrc->avg;
-	if (psrc->max > pdest->max) {
+	if (psrc->max > pdest->max)
 		pdest->max = psrc->max;
-	}
-	if (reset) {
+	if (reset)
 		psrc->cnt = 0;
-	}
 }
 
 /**
@@ -874,11 +875,10 @@ static void print_generic(struct seq_file *seq, const char *prefix, int i, struc
 	unsigned long usec_norm = avm_get_cyclefreq() / (1000 * 1000);
 	unsigned long long cnt;
 
-	if ((i >= 0) && (i < ARRAY_SIZE(size_tab))) {
+	if ((i >= 0) && (i < ARRAY_SIZE(size_tab)))
 		snprintf(prebuf, sizeof(prebuf), "%s-%u", prefix, size_tab[i]);
-	} else {
+	else
 		snprintf(prebuf, sizeof(prebuf), "%s", prefix);
-	}
 	cnt = pgstat->cnt;
 	if (cnt == 0)
 		return;
@@ -888,8 +888,8 @@ static void print_generic(struct seq_file *seq, const char *prefix, int i, struc
 		cnt    >>= 1;
 		us_erg >>= 1;
 	}
-	do_div(us_erg, cnt);
-	ns_erg = do_div(us_erg, usec_norm);
+	us_erg = div64_u64(us_erg, cnt);
+	us_erg = div64_ul_rem(us_erg, usec_norm, &ns_erg);
 	ns_erg = (ns_erg * 1000) / usec_norm;
 
 	sseq_printf(seq, "%-13s: cnt =%10llu avg =%5llu.%03lu max =%7lu us\n",
@@ -931,7 +931,7 @@ static void slub_stat(struct seq_file *seq, int order)
 	struct kmem_cache *s;
 
 	s = get_kcache(order);
-	if (s == NULL)
+	if (!s)
 		return;
 
 	for (i = 0; i < NR_SLUB_STAT_ITEMS; i++) {
@@ -987,9 +987,8 @@ static char *print_size_order(char *txt, int txtlen, unsigned int order_mask)
 	for (i = 0; i < ARRAY_SIZE(size_tab); i++) {
 		int local_add_len;
 
-		if ((order_mask & (1 << i)) == 0) {
+		if ((order_mask & (1 << i)) == 0)
 			continue;
-		}
 		local_add_len = snprintf(ptxt, txtlen, "kmalloc-%u ", size_tab[i]);
 		if (local_add_len > 0) {
 			int tail = min_t(int, txtlen, local_add_len);
@@ -1011,11 +1010,10 @@ static char *human_bytes(char *buf, int buflen, unsigned long long bytes)
 		rest = do_div(bytes, 1024);
 		i++;
 	}
-	if (rest) {
+	if (rest)
 		snprintf(buf, buflen, "%u.%03u %s", (unsigned int)bytes, (rest * 1000) / 1024, tab[i]);
-	} else {
+	else
 		snprintf(buf, buflen, "%u %s", (unsigned int)bytes, tab[i]);
-	}
 	return buf;
 }
 /**
@@ -1041,9 +1039,8 @@ static void print_alloc_statistic(struct seq_file *seq, unsigned int reset)
 		if (cpu >= pas->num_threads)
 			break;
 		/*--- time_after(a,b) returns true if the time a is after time b. ---*/
-		if (time_after(start_jiffies, pas->start_jiffies)) {
+		if (time_after(start_jiffies, pas->start_jiffies))
 			start_jiffies = pas->start_jiffies;
-		}
 		spin_lock(&pas->lock);
 		alloc_sum_size += pas->alloc_sum_size;
 		if (reset) {
@@ -1059,9 +1056,8 @@ static void print_alloc_statistic(struct seq_file *seq, unsigned int reset)
 
 		if (cpu >= pas->num_threads)
 			break;
-		if (time_after(pas->stop_jiffies, stop_jiffies)) {
+		if (time_after(pas->stop_jiffies, stop_jiffies))
 			stop_jiffies = pas->stop_jiffies;
-		}
 	}
 	tdiff = (stop_jiffies - start_jiffies) | 0x1;
 
@@ -1114,8 +1110,8 @@ static void print_alloc_statistic(struct seq_file *seq, unsigned int reset)
 		unsigned long long allocs_per_sec = sum_alloc_stat.cnt * HZ;
 		unsigned long long bytes_per_sec = alloc_sum_size * HZ;
 
-		do_div(allocs_per_sec, tdiff);
-		do_div(bytes_per_sec, tdiff);
+		allocs_per_sec = div64_ul(allocs_per_sec, tdiff);
+		bytes_per_sec = div64_ul(bytes_per_sec, tdiff);
 
 		sseq_printf(seq, "alloc-sum-size: %s (%s/s - %lu/s - brutto)\n",
 			    human_bytes(txtbuf[0], sizeof(txtbuf[0]), alloc_sum_size),
@@ -1140,9 +1136,8 @@ static int alloc_entry(struct _alloc_stress *pas)
 	buf = kmalloc(size, pas->gfp_flag);
 	te = avm_get_cycles();
 
-	if (buf == NULL) {
+	if (!buf)
 		return -ENOMEM;
-	}
 	pdata = (struct _allocstress_data *)buf;
 
 	memset(buf, (smp_processor_id() << 4) | order_idx, size);
@@ -1153,11 +1148,10 @@ static int alloc_entry(struct _alloc_stress *pas)
 	pas->alloc_sum_size += size;
 
 	spin_lock(&pas->lock);
-	if (pas->last_alloc_anchor) {
+	if (pas->last_alloc_anchor)
 		pas->last_alloc_anchor->next = pdata;
-	} else {
+	else
 		pas->alloc_anchor = pdata;
-	}
 	pas->last_alloc_anchor = pdata;
 	pas->alloc_act_size += size;
 	generic_stat(&pas->alloc_stat[order_idx], te - ta);
@@ -1199,7 +1193,7 @@ static int free_buffers(struct _alloc_stress *pas, int force)
 			spin_unlock(&pas->lock);
 			break;
 		}
-		if (pas->alloc_anchor == NULL) {
+		if (!pas->alloc_anchor) {
 			spin_unlock(&pas->lock);
 			break;
 		}
@@ -1211,9 +1205,8 @@ static int free_buffers(struct _alloc_stress *pas, int force)
 		}
 
 		pas->alloc_anchor = pdata->next;
-		if (pdata->next == NULL) {
+		if (!pdata->next)
 			pas->last_alloc_anchor = NULL;
-		}
 		pas->alloc_act_size -= pdata->size;
 		spin_unlock(&pas->lock);
 
@@ -1262,9 +1255,8 @@ static int alloc_stress_thread(void *data)
 		pas->stop_jiffies   = jiffies;
 		alloc_buffers(pas);
 		for_each_online_cpu(cpu) {
-			if ((cpu == smp_processor_id()) && (pas->num_threads > 1)) {
+			if ((cpu == smp_processor_id()) && (pas->num_threads > 1))
 				continue;
-			}
 			pat = &per_cpu(alloc_stress, cpu);
 			free_buffers(pat, 0);
 			/*--- usleep_range(1000 + (10 * cpu), 1500 - (10 * cpu)); ---*/
@@ -1332,11 +1324,10 @@ static void alloc_stress_start(struct _alloc_stress_configuration *pconf, int nu
 	if (pas->order_mask == 0)
 		pas->order_mask = DEFAULT_ORDER_MASK;
 
-	if (hweight32(pas->order_mask) == 1) {
+	if (hweight32(pas->order_mask) == 1)
 		pas->one_order_idx = fls(pas->order_mask) - 1;
-	} else {
+	else
 		pas->one_order_idx = MAX_ALLOC_ORDER;
-	}
 	pr_err("%s:cpu%u limit=%u KByte age=%u %s order-mask=0x%x(%s)\n", __func__,
 	       cpu,
 	       pas->alloc_limit / 1024, pas->alloc_age,
@@ -1361,7 +1352,7 @@ static void lproc_allocstress_read(struct seq_file *seq, void *ctx __maybe_unuse
 
 /**
  */
-static int alloc_stress_cmd(char *p)
+static int alloc_stress_cmd(const char *p)
 {
 	static int init_alloc_proc;
 	int cpu;
@@ -1385,12 +1376,10 @@ static int alloc_stress_cmd(char *p)
 	config.alloc_age   = parse_obj(p, "age=", 0);
 	num_threads = parse_obj(p, "num=", 0);
 
-	if (strstr(p, "GFP_KERNEL")) {
+	if (strstr(p, "GFP_KERNEL"))
 		config.gfp_flag = GFP_KERNEL;
-	}
-	if ((num_threads == 0) || (num_threads > num_possible_cpus())) {
+	if ((num_threads == 0) || (num_threads > num_possible_cpus()))
 		num_threads = num_possible_cpus();
-	}
 	for_each_online_cpu(cpu)
 		alloc_stress_start(&config, num_threads, cpu);
 	return 0;
@@ -1410,7 +1399,7 @@ static void __init alloc_stress_init(void)
 static void __init alloc_stress_init(void) {}
 #endif
 
-static int oomskb_cmd(char *p)
+static int oomskb_cmd(const char *p)
 {
 	unsigned char len;
 	unsigned int alloc_limit = parse_obj(p, "limit=", 0);
@@ -1429,7 +1418,7 @@ static int oomskb_cmd(char *p)
 	return 0;
 }
 
-static int faila_cmd(char *p __maybe_unused)
+static int faila_cmd(const char *p __maybe_unused)
 {
 	void *s;
 
@@ -1449,7 +1438,7 @@ static int faila_cmd(char *p __maybe_unused)
 }
 /**
  */
-static int kcrash_cmd(char *p __maybe_unused)
+static int kcrash_cmd(const char *p __maybe_unused)
 {
 	pr_err("\nSimulate Kernel-Crash\n");
 	simulate_kernel_crash();
@@ -1457,7 +1446,7 @@ static int kcrash_cmd(char *p __maybe_unused)
 	return 0;
 }
 
-static int hw_wdog_cmd(char *p)
+static int hw_wdog_cmd(const char *p)
 {
 	int cpu;
 
@@ -1493,9 +1482,8 @@ static void waste_timer_func(struct timer_list *pt)
 
 	for (;;) {
 		te = avm_get_cycles();
-		if ((te - ta) > tdiff) {
+		if ((te - ta) > tdiff)
 			break;
-		}
 		udelay(10);
 	}
 	{
@@ -1509,7 +1497,7 @@ static void waste_timer_func(struct timer_list *pt)
 	}
 }
 
-static int timer_cmd(char *p)
+static int timer_cmd(const char *p)
 {
 	int cpu;
 	cpumask_t cpu_mask;
@@ -1525,9 +1513,8 @@ static int timer_cmd(char *p)
 		cpumask_clear(&cpu_mask);
 		cpumask_set_cpu(cpu, &cpu_mask);
 	}
-	if (percent > 100) {
+	if (percent > 100)
 		percent = 100;
-	}
 	pr_err("\nSimulate waste %u %% on timer on %scpu%c\n",
 	       percent,
 	       cpu >= (int)num_possible_cpus() ? "all " : "",
@@ -1536,16 +1523,14 @@ static int timer_cmd(char *p)
 		struct waste_timer *wt = &per_cpu(trigger_timer, cpu);
 		struct timer_list *pt = &wt->timer;
 
-		if (!cpumask_test_cpu(cpu, &cpu_mask)) {
+		if (!cpumask_test_cpu(cpu, &cpu_mask))
 			continue;
-		}
 		if (pt->function) {
 			del_timer_sync(pt);
 			pt->function = NULL;
 		}
-		if (percent == 0) {
+		if (percent == 0)
 			continue;
-		}
 		wt->percent = percent;
 		timer_setup(pt, waste_timer_func, 0);
 		pt->expires = jiffies + msecs_to_jiffies(100);
@@ -1579,7 +1564,7 @@ static int mutex_hanging_task_fun(void *data)
 #  define DEFAULT_HUNG_TASK_TIMEOUT 30
 #endif
 
-static int mutex_hang_cmd(char *p)
+static int mutex_hang_cmd(const char *p)
 {
 	struct task_struct *k;
 	unsigned int timeout;
@@ -1604,11 +1589,158 @@ static int mutex_hang_cmd(char *p)
 	return 0;
 }
 
-static int panic_cmd(char *p)
+static int panic_notifier_hang(struct notifier_block *self, unsigned long v,
+			       void *p)
+{
+	pr_emerg("%s: deadlocking...\n", __func__);
+	local_irq_disable();
+
+	while (1)
+		cpu_relax();
+
+	return 0;
+}
+
+static struct notifier_block panic_hang_notifier = {
+	.notifier_call = panic_notifier_hang,
+};
+
+static int panic_hang_cmd(const char *p)
+{
+	atomic_notifier_chain_register(&panic_notifier_list,
+				       &panic_hang_notifier);
+
+	panic("avm simulated panic with hanging notifier\n");
+	return 0;
+}
+
+static int panic_cmd(const char *p)
 {
 	panic("avm simulated panic\n");
 	return 0;
 }
+
+#if defined(CONFIG_AVM_CORE_DEBUG_PSEUDO_NMI_COMMANDS)
+
+enum pnmi_command {
+	Bug,
+	Kcrash,
+	Panic,
+	Deadlock
+};
+
+static irqreturn_t pnmi_callback(enum pnmi_command cmd)
+{
+	switch (cmd) {
+	case Bug:
+		BUG_ON(true);
+		break;
+	case Kcrash:
+		simulate_kernel_crash();
+		break;
+	case Panic:
+		panic("avm simulated pnmi panic\n");
+		break;
+	case Deadlock:
+		rte_pnmi_local_irqsave();
+		break;
+	}
+
+	return IRQ_HANDLED;
+}
+
+static irqreturn_t bug_on_pnmi_callback(int irq, void *data)
+{
+	return pnmi_callback(Bug);
+}
+
+static irqreturn_t kcrash_pnmi_callback(int irq, void *data)
+{
+	return pnmi_callback(Kcrash);
+}
+
+static irqreturn_t panic_pnmi_callback(int irq, void *data)
+{
+	return pnmi_callback(Panic);
+}
+
+static irqreturn_t deadlock_pnmi_callback(int irq, void *data)
+{
+	return pnmi_callback(Deadlock);
+}
+
+static int trigger_irq(int irq)
+{
+	return irq_set_irqchip_state(irq, IRQCHIP_STATE_PENDING, true);
+}
+
+static int pnmi_command(enum pnmi_command cmd)
+{
+	char *name;
+	int err = 0;
+	int irq = DEBUG_PNMI_IRQ;
+	int cpu = raw_smp_processor_id();
+	irqreturn_t (*callback)(int, void*);
+
+	switch (cmd) {
+	case Bug:
+		callback = bug_on_pnmi_callback;
+		name = "bug_on_pnmi_cmd";
+		break;
+	case Kcrash:
+		callback = kcrash_pnmi_callback;
+		name = "kcrash_pnmi_cmd";
+		break;
+	case Panic:
+		callback = panic_pnmi_callback;
+		name = "panic_pnmi_cmd";
+		break;
+	case Deadlock:
+		callback = deadlock_pnmi_callback;
+		name = "deadlock_cmd";
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	err = rte_request_interrupt(irq,
+				    cpumask_of(cpu),
+				    callback,
+				    name,
+				    NULL);
+
+	if (err < 0) {
+		pr_err("[%s] Could not get irq: %d\n", __func__, err);
+		goto out;
+	}
+
+	err = trigger_irq(irq);
+	if (err)
+		pr_err("[%s] Could not trigger irq=%d: %d\n", __func__, irq, err);
+out:
+	return err;
+}
+
+static int bug_on_pnmi_cmd(const char *p)
+{
+	return pnmi_command(Bug);
+}
+
+static int kcrash_pnmi_cmd(const char *p)
+{
+	return pnmi_command(Kcrash);
+}
+
+static int panic_pnmi_cmd(const char *p)
+{
+	return pnmi_command(Panic);
+}
+
+static int deadlock_cmd(const char *p)
+{
+	return pnmi_command(Deadlock);
+}
+#endif
 
 #if defined(CONFIG_AVM_CORE_DEBUG_FIQ_COMMANDS)
 
@@ -1621,7 +1753,7 @@ static irqreturn_t bug_on_firq_callback(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-static int bug_on_firq_cmd(char *p)
+static int bug_on_firq_cmd(const char *p)
 {
 	int cpu = raw_smp_processor_id();
 	int pin = DEBUG_FIQ_PIN;
@@ -1641,7 +1773,7 @@ static irqreturn_t kcrash_firq_callback(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-static int kcrash_firq_cmd(char *p)
+static int kcrash_firq_cmd(const char *p)
 {
 	int cpu = raw_smp_processor_id();
 	int pin = DEBUG_FIQ_PIN;
@@ -1661,7 +1793,7 @@ static irqreturn_t panic_firq_callback(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-static int panic_firq_cmd(char *p)
+static int panic_firq_cmd(const char *p)
 {
 	int cpu = raw_smp_processor_id();
 	int pin = DEBUG_FIQ_PIN;
@@ -1675,13 +1807,38 @@ static int panic_firq_cmd(char *p)
 	return 0;
 }
 
-static int deadlock_cmd(char *p)
+static int deadlock_cmd(const char *p)
 {
 	avm_arch_local_fiq_and_iq_save();
 	return 0;
 }
 
 #endif
+
+#ifdef CONFIG_PREEMPT_NONE
+static DEFINE_PER_CPU(int, lock_nesting);
+
+static int busy_cmd(const char *p)
+{
+	unsigned long t_jiff;
+	unsigned int timeout;
+
+	if (sscanf(p, "%u", &timeout) < 1)
+		timeout = 1;
+
+	t_jiff = jiffies;
+
+	pr_info("%s: busy for %u s lock_nesting=%u\n", __func__, timeout, this_cpu_inc_return(lock_nesting));
+	while ((jiffies - t_jiff) < timeout * HZ)
+		cpu_relax();
+
+	pr_info("%s: busy end %u s lock_nesting=%u\n", __func__, timeout, this_cpu_dec_return(lock_nesting));
+	return 0;
+}
+#endif
+
+#if defined __has_attribute
+#  if __has_attribute (stack_protect)
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 18, 0)
 #define COMPAT_STACK_PROTECTOR CONFIG_STACKPROTECTOR
@@ -1690,9 +1847,9 @@ static int deadlock_cmd(char *p)
 #endif
 
 #ifdef COMPAT_STACK_PROTECTOR
-static int stackfail_cmd(char *p __maybe_unused) __attribute__((stack_protect));
+static int stackfail_cmd(const char *p) __attribute__((stack_protect));
 
-static int stackfail_cmd(char *p __maybe_unused)
+static int stackfail_cmd(const char *p)
 {
 	char test[4] = {0};
 	unsigned int overwrite;
@@ -1700,23 +1857,21 @@ static int stackfail_cmd(char *p __maybe_unused)
 	/* tricky: verhindere builtin-stack-overflow-Erkennung" */
 	overwrite = parse_obj("sf=10", "sf=", 0);
 	pr_err("%s before: %10ph\n", __func__, test);
-#if __GNUC__ >= 7
-#endif
 	/* gewolltes Stack-zerschreiben um __stack_chk_fail()-Ausgabe zu testen: */
 	memset(test, 0xEE, overwrite);
-#if __GNUC__ >= 7
-#endif
 	pr_err("%s after: %10ph\n", __func__, test);
 	return 0;
 }
-#endif
+#endif /*--- #ifdef COMPAT_STACK_PROTECTOR ---*/
+#  endif /*--- #if __has_attribute (stack_protect) ---*/
+#endif  /*--- #if defined __has_attribute ---*/
 
 /*
  * NOTICE: currently command names are only matched as prefix, therefore
  * longer more specific commands must be listed first.
  */
 // clang-format off
-static struct cmd cmds[] = {
+static const struct cmd cmds[] = {
 #define SIM_CALL(_name, _func, _args, _help) {.name = _name, .args = _args, .help = _help, .func = _func}
 #if defined(print_memory_classifier)
 	SIM_CALL("class",        class_cmd,        "<addr> <page-count>",    "Classify pages, addr=0: quick-check"),
@@ -1737,11 +1892,21 @@ static struct cmd cmds[] = {
 #endif
 	SIM_CALL("faila",        faila_cmd,        0,                        "Check double-free, invalid kfree-pointer"),
 	SIM_CALL("panic",        panic_cmd,        0,                        "Trigger kernel panic"),
+	SIM_CALL("panic_hang",   panic_hang_cmd,   0,                        "Deadlock in panic notifier"),
+#if defined(CONFIG_AVM_CORE_DEBUG_PSEUDO_NMI_COMMANDS)
+	SIM_CALL("bug_on_pnmi",  bug_on_pnmi_cmd,  0,                        "Trigger bug on in pnmi mode"),
+	SIM_CALL("kcrash_pnmi",  kcrash_pnmi_cmd,  0,                        "NULL-Pointer access in pnmi mode"),
+	SIM_CALL("panic_pnmi",   panic_pnmi_cmd,   0,                        "Trigger panic in pnmi mode"),
+	SIM_CALL("deadlock",     deadlock_cmd,     0,                        "Lock all nmi and normal interrupts"),
+#endif
 #if defined(CONFIG_AVM_CORE_DEBUG_FIQ_COMMANDS)
 	SIM_CALL("bug_on_firq",  bug_on_firq_cmd,  0,                        "Trigger bug on in fiq mode"),
 	SIM_CALL("kcrash_firq",  kcrash_firq_cmd,  0,                        "NULL-Pointer access in fiq mode"),
 	SIM_CALL("panic_firq",   panic_firq_cmd,   0,                        "Trigger panic in fiq mode"),
 	SIM_CALL("deadlock",     deadlock_cmd,     0,                        "Lock all fast and normal interrupts"),
+#endif
+#ifdef CONFIG_PREEMPT_NONE
+	SIM_CALL("busy",         busy_cmd,         "<busy-timeout>",         "busy thread for seconds - without schedule"),
 #endif
 #ifdef COMPAT_STACK_PROTECTOR
 	SIM_CALL("stackfail",    stackfail_cmd,    0,                        "Check stackfail"),
@@ -1769,7 +1934,7 @@ static int lproc_simulate_write(char *buffer, void *priv)
 
 	cmd_len = temp - p;
 
-	for (i = 0; cmds[i].name != NULL; i++) {
+	for (i = 0; cmds[i].name; i++) {
 		size_t len = strlen(cmds[i].name);
 
 		if ((cmd_len == len) && (strncmp(p, cmds[i].name, len) == 0)) {
@@ -1789,7 +1954,7 @@ static void lproc_simulate_read(struct seq_file *f, void *ctx)
 	int i;
 	size_t max_len = 0;
 
-	for (i = 0; cmds[i].name != NULL; i++) {
+	for (i = 0; cmds[i].name; i++) {
 		size_t len = 6;
 
 		len += strlen(cmds[i].name);
@@ -1799,7 +1964,7 @@ static void lproc_simulate_read(struct seq_file *f, void *ctx)
 			max_len = len;
 	}
 
-	for (i = 0; cmds[i].name != NULL; i++) {
+	for (i = 0; cmds[i].name; i++) {
 		seq_setwidth(f, max_len);
 		seq_printf(f, "  %s %s", cmds[i].name, cmds[i].args ?: "");
 		seq_pad(f, ' ');

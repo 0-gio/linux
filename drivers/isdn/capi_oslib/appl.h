@@ -14,8 +14,8 @@ enum _entry_use {
 
 enum _capi_source {
 	SOURCE_UNKNOWN     = 0,  /*--- fuer globale initialisierung ---*/
-	SOURCE_PTR_CAPI    = 1,  /*--- new /dev/capi20 ---*/
-	SOURCE_DEV_CAPI    = 2,  /*--- old /dev/capi20 ---*/
+	SOURCE_PTR_CAPI    = 1,  /*--- obsolete broken memmap-mode removed, /dev/capi20 ---*/
+	SOURCE_DEV_CAPI    = 2,  /*--- /dev/capi20 ---*/
 	SOURCE_SOCKET_CAPI = 3,
 	SOURCE_KERNEL_CAPI = 4,
 	SOURCE_ANZAHL      = 5

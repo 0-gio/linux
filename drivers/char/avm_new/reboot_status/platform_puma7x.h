@@ -146,7 +146,6 @@ static int arch_x86_die_notifier(struct notifier_block *self,
 	console_verbose();
 	bust_spinlocks(1);
 
-	show_regs(regs);
 	add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
 	avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE);
 

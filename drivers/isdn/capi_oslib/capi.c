@@ -57,7 +57,9 @@ EXPORT_SYMBOL(CAPI_INIT);
 unsigned int CAPI_REGISTER(unsigned int MessageBufferSize, unsigned int MaxNCCIs,
 			   unsigned int WindowSize, unsigned int B3BlockSize, unsigned int *ApplId)
 {
-	return LOCAL_CAPI_REGISTER(SOURCE_KERNEL_CAPI, MessageBufferSize, MaxNCCIs, WindowSize, B3BlockSize, ApplId);
+	return LOCAL_CAPI_REGISTER(SOURCE_KERNEL_CAPI, MessageBufferSize,
+				   min(MaxNCCIs, CAPI_MAX_NCCI_LIMIT),
+				   WindowSize, B3BlockSize, ApplId);
 }
 EXPORT_SYMBOL(CAPI_REGISTER);
 

@@ -51,7 +51,6 @@ long capi_oslib_ioctl(struct file *file, unsigned int cmd, unsigned long args);
 static unsigned int capi_oslib_poll(struct file *filp, poll_table *wait);
 
 static int capi_oslib_capi_register(struct _capi_oslib_open_data *open_data,
-				    unsigned char *Buffer, unsigned int BufferSize,
 				    unsigned int MessageBufferSize, unsigned int MaxNCCIs,
 				    unsigned int WindowSize, unsigned int B3BlockSize);
 static int capi_oslib_capi_release(struct _capi_oslib_open_data *open_data);
@@ -143,7 +142,6 @@ void capi_oslib_file_cleanup(void)
 void capi_oslib_file_activate(void)
 {
 	HOST_INIT(SOURCE_DEV_CAPI, 25 /* max APPLs */, 100 /* max NCCIs */, 0 /* CAPI_INDEX */);
-	HOST_INIT(SOURCE_PTR_CAPI, 25 /* max APPLs */, 100 /* max NCCIs */, 0 /* CAPI_INDEX */);
 	capi_oslib.activated = 1;
 	DEB_INFO("%s: activated\n", __func__);
 }
@@ -603,8 +601,7 @@ static ssize_t capi_oslib_write(struct file *filp, const char __user *write_buff
 
 	/*--- DEB_INFO("[write]%s %s\n", current->comm, CAPI_MESSAGE_NAME(header->Command, header->SubCommand)); ---*/
 
-	if (open_data->mode == SOURCE_PTR_CAPI)
-		capi_oslib_map_addr(open_data, (void *)data);
+	BUG_ON(open_data->mode == SOURCE_PTR_CAPI);
 	if (open_data->mode == SOURCE_DEV_CAPI) {
 		struct __packed _capi_message *C = (struct __packed _capi_message *)data;
 		if (CA_IS_DATA_B3_REQ(data)) {
@@ -682,8 +679,7 @@ static ssize_t capi_oslib_read(struct file *filp, char __user *read_buffer, size
 
 	if (open_data->ApplId == 0) {
 		DEB_ERR("[read]%s not registered\n", current->comm);
-		return capi_oslib_dump_open_data(filp, rx_buffer, max_read_length, read_pos);
-		/*--- return -EFAULT; ---*/
+		return -EFAULT;
 	}
 
 capi_oslib_read_retry:
@@ -700,8 +696,7 @@ capi_oslib_read_retry:
 		M = (struct __packed _capi_message *)(rx_buffer);
 		rx_buffer_length = copy_word_from_le_unaligned((unsigned char *)&(M->capi_message_header.Length));
 		/*--- printk(KERN_ERR "[read] rx_buffer 0x%x 0x%x rx_buffer_length = 0x%x\n", rx_buffer[0], rx_buffer[1], rx_buffer_length); ---*/
-		if (open_data->mode == SOURCE_PTR_CAPI)
-			capi_oslib_map_addr(open_data, rx_buffer);
+		BUG_ON(open_data->mode == SOURCE_PTR_CAPI);
 		if (open_data->mode == SOURCE_DEV_CAPI) {
 			struct __packed _capi_message *C = (struct __packed _capi_message *)rx_buffer;
 
@@ -782,9 +777,9 @@ capi_oslib_read_retry:
 
 /**
  */
-static int capi_oslib_capi_register(struct _capi_oslib_open_data *open_data, unsigned char *Buffer,
-				    unsigned int BufferSize, unsigned int MessageBufferSize,
-				    unsigned int MaxNCCIs, unsigned int WindowSize, unsigned int B3BlockSize)
+static int capi_oslib_capi_register(struct _capi_oslib_open_data *open_data,
+				    unsigned int MessageBufferSize, unsigned int MaxNCCIs,
+				    unsigned int WindowSize, unsigned int B3BlockSize)
 {
 	unsigned int status;
 
@@ -792,16 +787,7 @@ static int capi_oslib_capi_register(struct _capi_oslib_open_data *open_data, uns
 		DEB_ERR("[register]%s already registered (ApplId=%u) !\n", current->comm, open_data->ApplId);
 		return ERR_ResourceError;
 	}
-reregister:
 	status = LOCAL_CAPI_REGISTER(open_data->mode, MessageBufferSize, MaxNCCIs, WindowSize, B3BlockSize, &(open_data->ApplId));
-	if ((status == ERR_NoError) && (open_data->mode == SOURCE_PTR_CAPI)) {
-		if (capi_oslib_register_user_space_blocks(open_data, Buffer, BufferSize, MaxNCCIs, WindowSize, B3BlockSize)) {
-			DEB_WARN("[register] change from SOURCE_PTR_CAPI to SOURCE_DEV_CAPI mode\n");
-			LOCAL_CAPI_RELEASE(open_data->mode, open_data->ApplId);
-			open_data->mode = SOURCE_DEV_CAPI;
-			goto reregister;
-		}
-	}
 	open_data->read_pipe = LOCAL_CAPI_GET_MESSAGE_WAIT_QUEUE(open_data->mode, open_data->ApplId, &(open_data->wait_queue), NULL);
 
 	open_data->B3BlockSize        = B3BlockSize;
@@ -843,6 +829,7 @@ long capi_oslib_ioctl(struct file *filp, unsigned int cmd, unsigned long args)
 	unsigned int type = _IOC_TYPE(cmd);
 	unsigned int nr   = _IOC_NR(cmd);
 	unsigned int size = _IOC_SIZE(cmd);
+	unsigned int maxNCCIs;
 
 	/*--- DEB_ERR("[ioctl] cmd: 0x%04x\n", cmd); ---*/
 	/*--- DEB_ERR("[ioctl] args: %d\n", args); ---*/
@@ -864,12 +851,6 @@ long capi_oslib_ioctl(struct file *filp, unsigned int cmd, unsigned long args)
 	case 0x01: /*--- #define CAPI_REGISTER	_IOW('C',0x01,struct capi_register_params) ---*/
 		{
 			capi_register_params *p_capi_register_params = &capi_ioctl_struct.rparams;
-			struct _extended_register {
-				unsigned char *b3_buffer;
-				unsigned int b3_buffer_len;
-			} *extended_register = (struct _extended_register *)(&p_capi_register_params[1]);
-			unsigned int b3_buffer_len;
-			unsigned char *b3_buffer;
 			short *p_Error = &capi_ioctl_struct.errcode;
 
 			if (args) {
@@ -883,44 +864,16 @@ long capi_oslib_ioctl(struct file *filp, unsigned int cmd, unsigned long args)
 					nr, size, current->comm);
 				return -EFAULT;
 			}
-			DEB_INFO("[register] size=%u sizeof(capi_register_params)=%zu sizeof(struct _extended_register)=%zu\n",
-				 size, sizeof(capi_register_params), sizeof(struct _extended_register));
+			DEB_INFO("[register] size=%u sizeof(capi_register_params)=%zu\n", size, sizeof(capi_register_params));
 
-			if (size < sizeof(capi_register_params) + sizeof(struct _extended_register)) {
-				b3_buffer       = NULL;
-				b3_buffer_len   = 0;
-				open_data->mode = SOURCE_DEV_CAPI;
-				DEB_WARN("no user space b3_buffer\n");
-			} else {
-				b3_buffer       = extended_register->b3_buffer;
-				b3_buffer_len   = extended_register->b3_buffer_len;
-				open_data->mode = SOURCE_PTR_CAPI;
-				DEB_INFO("user space b3_buffer = 0x%p len=%u\n", b3_buffer, b3_buffer_len);
-				if (b3_buffer_len == 0) {
-					open_data->last_error = ERR_OS_Resource;
-					DEB_ERR("[capi_register] failed status=%d no user space buffer length\n", status);
-					return -EIO;
-				} else {
-					int Len;
-
-					Len = capi_oslib_get_data_b3_ind_buffer_size(p_capi_register_params->level3cnt,
-										     p_capi_register_params->datablklen,
-										     p_capi_register_params->datablkcnt);
-					if (Len > (int)b3_buffer_len) {
-						DEB_ERR("[capi_register] failed user space buffer too small (should be %u is %u)\n",
-							Len, b3_buffer_len);
-						open_data->last_error = ERR_OS_Resource;
-						return -EIO;
-					}
-				}
-			}
-
+			BUG_ON(size != sizeof(capi_register_params));
+			open_data->mode = SOURCE_DEV_CAPI;
+			maxNCCIs = min(p_capi_register_params->level3cnt, CAPI_MAX_NCCI_LIMIT);
 			status = capi_oslib_capi_register(open_data,
-							  b3_buffer, b3_buffer_len,
-							  1024 + (1024 * p_capi_register_params->level3cnt) /* MessageBufferSize */,
-							  p_capi_register_params->level3cnt  /* MaxNCCIs */,
-							  p_capi_register_params->datablkcnt /* WindowSize */,
-							  p_capi_register_params->datablklen /* B3BlockSize */);
+							  1024 + (1024 * maxNCCIs),            /* MessageBufferSize */
+							  maxNCCIs,                            /* MaxNCCIs */
+							  p_capi_register_params->datablkcnt,  /* WindowSize */
+							  p_capi_register_params->datablklen); /* B3BlockSize */
 
 			if (status) {
 				open_data->last_error = status;

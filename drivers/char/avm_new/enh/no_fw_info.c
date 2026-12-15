@@ -27,8 +27,9 @@ __weak struct _avm_kernel_module_memory_config *avm_kernel_module_memory_config;
 __weak struct _avm_kernel_urlader_env *avm_kernel_urlader_env;
 __weak struct avm_firmware_build_info *avm_fw_build_info;
 
-__init void avm_fw_info_init(void)
+__init int avm_fw_info_init(void)
 {
+	return 0;
 }
 
 struct _avm_kernel_module_memory_config *avm_fw_module_sizes(void)

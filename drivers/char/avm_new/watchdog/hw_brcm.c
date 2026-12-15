@@ -57,9 +57,8 @@ void nonsec_wdt_reset(void)
 
 void nonsec_wdt_set_timeout(unsigned int timeout)
 {
-	if (ar7wdt_hw_initialized()) {
+	if (ar7wdt_hw_initialized())
 		writel(timeout, &WDTIMER0->WatchDogDefCount);
-	}
 }
 
 /* used by brcm code */

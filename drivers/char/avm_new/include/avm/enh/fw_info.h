@@ -14,7 +14,7 @@
  * be called before.
  */
 
-extern __init void avm_fw_info_init(void);
+extern __init int avm_fw_info_init(void);
 extern __init int avm_fw_info_print_banner(void);
 
 enum avm_fw_buildtype {
@@ -102,7 +102,6 @@ static inline int avm_fw_buildtype(void)
 	return avm_fw_build_info->buildtype;
 }
 
-#if IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT)
 extern void avm_get_firmware_info(struct avm_firmware_info *fwinfo,
 				  unsigned int fwinfo_version);
 #define AVM_FIRMWARE_INFO_SIZE	200
@@ -110,7 +109,6 @@ size_t avm_snprint_firmware_info(const struct avm_firmware_info *fwinfo,
 				 char *str, size_t size);
 size_t avm_snprint_firmware_info_kernel(const struct avm_firmware_info *fwinfo,
 					char *str, size_t size);
-#endif
 
 extern struct _avm_kernel_module_memory_config *avm_fw_module_sizes(void);
 

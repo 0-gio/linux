@@ -266,7 +266,7 @@ static void tffs_statistic(char *buf, unsigned int buflen, unsigned int reset)
 	}
 	len = print_entry(buf, buflen, " summary write", &writesum, 1);
 	buflen -= len, buf += len;
-	len = snprintf(buf, buflen, "\n");
+	snprintf(buf, buflen, "\n");
 }
 
 /**

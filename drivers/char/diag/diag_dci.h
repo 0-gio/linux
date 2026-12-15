@@ -1,32 +1,29 @@
-/* Copyright (c) 2012-2018 The Linux Foundation. All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 and
- * only version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
+/* SPDX-License-Identifier: GPL-2.0 */
+/* Copyright (c) 2012-2019 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 #ifndef DIAG_DCI_H
 #define DIAG_DCI_H
 
-#define MAX_DCI_CLIENTS		10
 #define DCI_PKT_RSP_CODE	0x93
 #define DCI_DELAYED_RSP_CODE	0x94
 #define DCI_CONTROL_PKT_CODE	0x9A
+#define EXT_HDR_CMD_CODE	0x98
 #define LOG_CMD_CODE		0x10
 #define EVENT_CMD_CODE		0x60
 #define DCI_PKT_RSP_TYPE	0
 #define DCI_LOG_TYPE		-1
 #define DCI_EVENT_TYPE		-2
+#define DCI_EXT_HDR_TYPE	-3
 #define SET_LOG_MASK		1
 #define DISABLE_LOG_MASK	0
 #define MAX_EVENT_SIZE		512
 #define DCI_CLIENT_INDEX_INVALID -1
 #define DCI_LOG_CON_MIN_LEN		16
 #define DCI_EVENT_CON_MIN_LEN		16
+
+#define EXT_HDR_LEN		8
+#define EXT_HDR_VERSION		1
 
 #define DCI_BUF_PRIMARY		1
 #define DCI_BUF_SECONDARY	2
@@ -62,7 +59,8 @@ extern unsigned int dci_max_clients;
 #define DCI_LOCAL_PROC		0
 #define DCI_REMOTE_BASE		1
 #define DCI_MDM_PROC		DCI_REMOTE_BASE
-#define DCI_REMOTE_LAST		(DCI_REMOTE_BASE + 1)
+#define DCI_MDM_2_PROC		(DCI_REMOTE_BASE + 1)
+#define DCI_REMOTE_LAST		(DCI_REMOTE_BASE + 2)
 
 #ifndef CONFIG_DIAGFWD_BRIDGE_CODE
 #define NUM_DCI_PROC		1
@@ -71,10 +69,6 @@ extern unsigned int dci_max_clients;
 #endif
 
 #define DCI_REMOTE_DATA	0
-
-#define NUM_REMOTE_DATA_DEV     3
-#define DIAGFWD_MDM_DCI         NUM_REMOTE_DATA_DEV
-#define NUM_REMOTE_DCI_DEV      (DIAGFWD_MDM_DCI - NUM_REMOTE_DATA_DEV + 1)
 
 #define VALID_DCI_TOKEN(x)	((x >= 0 && x < NUM_DCI_PROC) ? 1 : 0)
 #define BRIDGE_TO_TOKEN(x)	(x - DIAGFWD_MDM_DCI + DCI_REMOTE_BASE)
@@ -175,8 +169,7 @@ struct diag_dci_peripherals_t {
 	uint16_t list;
 } __packed;
 
-/* This is used for querying DCI Log
-   or Event Mask */
+/* This is used for querying DCI Log or Event Mask */
 struct diag_log_event_stats {
 	int client_id;
 	uint16_t code;
@@ -252,7 +245,7 @@ enum {
 #define DCI_REQ_BUF_SIZE (uint32_t)(DIAG_MAX_REQ_SIZE + DCI_REQ_HDR_SIZE)
 
 #ifdef CONFIG_DEBUG_FS
-/* To collect debug information during each smd read */
+/* To collect debug information during each socket read */
 struct diag_dci_data_info {
 	unsigned long iteration;
 	int data_size;
@@ -271,7 +264,7 @@ void diag_dci_channel_init(void);
 void diag_dci_exit(void);
 int diag_dci_register_client(struct diag_dci_reg_tbl_t *reg_entry);
 int diag_dci_deinit_client(struct diag_dci_client_tbl *entry);
-void diag_dci_channel_open_work(struct work_struct *);
+void diag_dci_channel_open_work(struct work_struct *work);
 void diag_dci_notify_client(int peripheral_mask, int data, int proc);
 void diag_dci_wakeup_clients(void);
 void diag_process_apps_dci_read_data(int data_type, void *buf, int recd_bytes);
@@ -290,7 +283,8 @@ void update_dci_cumulative_log_mask(int offset, unsigned int byte_index,
 						uint8_t byte_mask, int token);
 void diag_dci_invalidate_cumulative_log_mask(int token);
 int diag_send_dci_log_mask(int token);
-void extract_dci_log(unsigned char *buf, int len, int data_source, int token);
+void extract_dci_log(unsigned char *buf, int len, int data_source, int token,
+	void *ext_hdr);
 int diag_dci_clear_log_mask(int client_id);
 int diag_dci_query_log_mask(struct diag_dci_client_tbl *entry,
 			    uint16_t log_code);
@@ -299,7 +293,10 @@ void update_dci_cumulative_event_mask(int offset, uint8_t byte_mask, int token);
 void diag_dci_invalidate_cumulative_event_mask(int token);
 int diag_send_dci_event_mask(int token);
 void extract_dci_events(unsigned char *buf, int len, int data_source,
-			int token);
+			int token, void *ext_hdr);
+/* DCI extended header handling functions */
+void extract_dci_ext_pkt(unsigned char *buf, int len, int data_source,
+		int token);
 int diag_dci_clear_event_mask(int client_id);
 int diag_dci_query_event_mask(struct diag_dci_client_tbl *entry,
 			      uint16_t event_id);
@@ -310,7 +307,7 @@ int diag_dci_set_real_time(struct diag_dci_client_tbl *entry,
 			   uint8_t real_time);
 int diag_dci_copy_health_stats(struct diag_dci_health_stats_proc *stats_proc);
 int diag_dci_write_proc(uint8_t peripheral, int pkt_type, char *buf, int len);
-void dci_drain_data(unsigned long data);
+void dci_drain_data(struct timer_list *tlist);
 
 #ifdef CONFIG_DIAGFWD_BRIDGE_CODE
 int diag_send_dci_log_mask_remote(int token);

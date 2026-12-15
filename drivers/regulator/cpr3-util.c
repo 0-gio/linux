@@ -1539,13 +1539,13 @@ int cpr3_determine_part_type(struct cpr3_regulator *vreg, int fuse_volt)
 {
 	int i, rc, len;
 	u32 volt;
-	u32 soc_version_major;
+	int soc_version_major;
 	char prop_name[100];
 	const char prop_name_def[] = "qcom,cpr-parts-voltage";
 	const char prop_name_v2[] = "qcom,cpr-parts-voltage-v2";
 
 	soc_version_major = read_ipq_soc_version_major();
-	BUG_ON(soc_version_major <= 0);
+        BUG_ON(soc_version_major <= 0);
 
 	if (of_property_read_u32(vreg->of_node, "qcom,cpr-part-types",
 				  &vreg->part_type_supported))
@@ -1970,9 +1970,23 @@ int cpr3_parse_closed_loop_voltage_adjustments(
 	int i, rc;
 	u32 *ro_all_scale;
 
-	char volt_adj[] = "qcom,cpr-closed-loop-voltage-adjustment";
-	char volt_fuse_adj[] = "qcom,cpr-closed-loop-voltage-fuse-adjustment";
+	char volt_adj[75];
+	char volt_fuse_adj[75];
 	char ro_scaling[] = "qcom,cpr-ro-scaling-factor";
+
+	if (vreg->part_type_supported) {
+		snprintf(volt_adj, sizeof(volt_adj),
+				"qcom,cpr-closed-loop-voltage-adjustment-%d",
+				vreg->part_type);
+		snprintf(volt_fuse_adj, sizeof(volt_fuse_adj),
+				"qcom,cpr-closed-loop-voltage-fuse-adjustment-%d",
+				vreg->part_type);
+	} else {
+		strlcpy(volt_adj, "qcom,cpr-closed-loop-voltage-adjustment",
+				sizeof(volt_adj));
+		strlcpy(volt_fuse_adj, "qcom,cpr-closed-loop-voltage-fuse-adjustment",
+				sizeof(volt_fuse_adj));
+	}
 
 	if (!of_find_property(vreg->of_node, volt_adj, NULL)
 	    && !of_find_property(vreg->of_node, volt_fuse_adj, NULL)

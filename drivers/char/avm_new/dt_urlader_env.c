@@ -48,17 +48,6 @@ static struct ctl_table sysctl_urlader[] = {
 	{ },
 };
 
-static struct ctl_table sysctl_root[] = {
-	{
-		.procname = "urlader",
-		.data = NULL,
-		.maxlen = 0,
-		.mode = 0555,
-		.child = sysctl_urlader,
-	},
-	{ },
-};
-
 static int probe(struct platform_device *pdev)
 {
 	struct device_node *np = pdev->dev.of_node;
@@ -172,7 +161,7 @@ static int probe(struct platform_device *pdev)
 	sysctl_urlader[ENVIRONMENT_SLOT].data = ctx.env_string;
 	sysctl_urlader[ENVIRONMENT_SLOT].maxlen = cur - ctx.env_string;
 
-	ctx.ctl_table = register_sysctl_table(sysctl_root);
+	ctx.ctl_table = register_sysctl("urlader", sysctl_urlader);
 	if (!ctx.ctl_table) {
 		pr_err("failed to register \"/sys/urlader\"");
 		ret = -ENODEV;

@@ -4,9 +4,9 @@
 #include <linux/types.h>
 
 struct _TFFS_Entry {
-	unsigned short ID;
-	unsigned short Length;
-};
+	__u16 ID;
+	__u16 Length;
+} __packed;
 
 /* NAND specific stuff: */
 
@@ -18,7 +18,7 @@ struct _TFFS_Block_Hdr_NAND {
 	__be32 sect_per_pg;
 	__be32 num_bad_pages;
 	__be64 bad_pages[TFFS3_MAX_BADPAGES];
-} __attribute__((packed));
+} __packed;
 
 struct _TFFS_Block_Hdr {
 #define TFFS3_HDR_MAGIC     0x41564d5f54464653ULL // AVM_TFFS
@@ -28,7 +28,7 @@ struct _TFFS_Block_Hdr {
 	union {
 		struct _TFFS_Block_Hdr_NAND mtdnand;
 	};
-} __attribute__((packed));
+} __packed;
 
 struct _TFFS_NAND_Entry {
 	__be32 ID;
@@ -37,13 +37,13 @@ struct _TFFS_NAND_Entry {
 	__be32 revision_nr;
 	__be32 segment_nr;
 	__be32 next_segment;
-} __attribute__((packed));
+} __packed;
 
 struct _TFFS_NAND_OOB {
 	__be32 ID;
 	__be32 Length;
 	__be32 Revision;
-} __attribute__((packed));
+} __packed;
 
 struct _TFFS_NAND_Entry_31 {
 #define TFFS_ENTRY_MAGIC 0x544646535F4E3331 // TFFS_E31
@@ -55,7 +55,7 @@ struct _TFFS_NAND_Entry_31 {
 	__be32 segment_nr;
 	__be32 next_segment;
 	__be32 crc;
-} __attribute__((packed));
+} __packed;
 
 #define TFFS_VERSION(major, minor) ((((major)&0xffff) << 16) + ((minor)&0xffff))
 #define TFFS3_TYPE_MTDNOR	   0x1

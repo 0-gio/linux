@@ -23,7 +23,6 @@
 #include <linux/kernel.h>
 #include <linux/list.h>
 #include <linux/kconfig.h>
-#include <linux/env.h>
 
 #if defined(CONFIG_TFFS_DEV_SERVER) || defined(CONFIG_TFFS_DEV_CLIENT)
 #include <avm/event/event.h>

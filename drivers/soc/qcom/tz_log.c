@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015-2017, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2015-2017, 2020 The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -26,6 +26,7 @@
 #include <linux/irqreturn.h>
 #include <linux/io.h>
 #include <linux/of.h>
+#include <linux/of_address.h>
 #include <linux/irq.h>
 #include <linux/platform_device.h>
 #include <linux/threads.h>
@@ -33,124 +34,72 @@
 #include <linux/mm.h>
 #include <linux/gfp.h>
 #include <linux/sizes.h>
-#include <linux/of_reserved_mem.h>
-#include <linux/memblock.h>
 
-#include <asm/avm_enh/avm_tz.h>
+#include <avm/rte/avm_tz.h>
 
-#define DEFAULT_TZBSP_DIAG_BUF_LEN	SZ_4K
+#define SMMU_DISABLE_NONE  0x0 /* SMMU Stage2 Enabled */
+#define SMMU_DISABLE_S2    0x1 /* SMMU Stage2 bypass */
+#define SMMU_DISABLE_ALL   0x2 /* SMMU Disabled */
+
+#define HVC_DIAG_RING_OFFSET		2
+#define HVC_DIAG_LOG_POS_INFO_OFFSET	3
+#define TZ_LEGACY_RING_OFFSET		7
+#define TZ_LEGACY_LOG_POS_INFO_OFFSET	522
+#define TZ_LEGACY_BUF_LEN		0x1000
 #define TZBSP_AES_256_ENCRYPTED_KEY_SIZE 256
 #define TZBSP_NONCE_LEN 12
 #define TZBSP_TAG_LEN 16
 #define TZBSP_ENCRYPTION_HEADERS_SIZE 0x400
 
 static unsigned int paniconaccessviolation = 0;
+module_param(paniconaccessviolation, uint, 0644);
+MODULE_PARM_DESC(paniconaccessviolation, "Panic on Access Violation detected: 0,1");
+
 static char *smmu_state;
-static uint32_t tz_diag_buf_start = 0;
-static uint32_t log_encrypt_supported = 0;
 
-/* Maximum size for buffers to support AARCH64 TZ */
-#define TZ_64 BIT(0)
-#define TZ_KPSS BIT(1)
-#define TZ_HK BIT(2)
-#define TZ_CP BIT(3)
-#define TZ_MP BIT(4)
-
+/**
+ * struct tzbsp_log_pos_t - log position structure
+ * @wrap: ring buffer wrap-around ctr
+ * @offset: ring buffer current position
+ */
 struct tzbsp_log_pos_t {
-	uint16_t wrap;		/* Ring buffer wrap-around ctr */
-	uint16_t offset;	/* Ring buffer current position */
-};
-
-struct tzbsp_diag_log_t {
-	struct tzbsp_log_pos_t log_pos;	/* Ring buffer position mgmt */
-	uint8_t log_buf[1];		/* Open ended array to the end
-					 * of the 4K IMEM buffer
-					 */
-};
-
-struct tzbsp_diag_t {
-	uint32_t unused[7];	/* Unused variable is to support the
-				 * corresponding structure in trustzone
-				 */
-	uint32_t ring_off;
-	uint32_t unused1[514];
-	struct tzbsp_diag_log_t log;
-};
-
-struct tzbsp_diag_t_kpss {
-	uint32_t magic_num;	/* Magic Number */
-	uint32_t version;	/* Major.Minor version */
-	uint32_t skip1[5];
-	uint32_t ring_off;	/* Ring Buffer Offset */
-	uint32_t ring_len;	/* Ring Buffer Len */
-	uint32_t skip2[369];
-	uint8_t ring_buffer[];	/* TZ Ring Buffer */
-};
-
-/* Below structure to support AARCH64 TZ */
-struct ipq807x_tzbsp_diag_t_v8 {
-	uint32_t unused[7];	/* Unused variable is to support the
-				 * corresponding structure in trustzone
-				 * and size is varying based on AARCH64 TZ
-				 */
-	uint32_t ring_off;
-	uint32_t unused1[571];
-	struct tzbsp_diag_log_t log;
-};
-
-struct ipq6018_tzbsp_diag_t_v8 {
-	uint32_t unused[7];	/* Unused variable is to support the
-				 * corresponding structure in trustzone
-				 * and size is varying based on AARCH64 TZ
-				 */
-	uint32_t ring_off;
-	uint32_t unused1[802];
-	struct tzbsp_diag_log_t log;
-};
-
-struct ipq50xx_tzbsp_diag_t_v8 {
-	uint32_t unused[7];	/* Unused variable is to support the
-				 * corresponding structure in trustzone
-				 * and size is varying based on AARCH64 TZ
-				 */
-	uint32_t ring_off;
-	uint32_t unused1[447];
-	struct tzbsp_diag_log_t log;
-};
-
-typedef struct hyp_log_pos_s {
 	uint16_t wrap;
 	uint16_t offset;
-} hyp_log_pos_t;
+};
 
-/* Boot Info Table */
-typedef struct hyp_diag_boot_info_s {
-	uint32_t warm_entry_cnt;
-	uint32_t warm_exit_cnt;
-	uint32_t warmboot_marker;
-} hyp_diag_boot_info_t;
-
-typedef struct hyp_diag_log_s {
-	uint32_t magic_num;
-	uint32_t cpu_count;
-	uint32_t ring_off;
-	hyp_log_pos_t log_pos;
-	uint32_t  log_len;
-	uint32_t  s2_fault_counter;
-	hyp_diag_boot_info_t    boot_info[NR_CPUS];
-	char *log_buf_p;
-} hyp_diag_log_t;
-
+/**
+ * struct tz_hvc_log_struct - TZ / HVC log info structure
+ * @debugfs_dir: qti_debug_logs debugfs directory
+ * @ker_buf: kernel buffer shared with TZ to get the diag log
+ * @copy_buf: kernel buffer used to copy the diag log
+ * @copy_len: length of the diag log that has been copied into the buffer
+ * @log_buf_start: start address of the tz log buffer only available for ipq6018 and ipq9574
+ * @tz_ring_off: offset in tz log buffer that contains the ring start offset
+ * @tz_log_pos_info_off: offset in tz log buffer that contains log position info
+ * @hvc_ring_off: offset in hvc log buffer that contains the ring start offset
+ * @hvc_log_pos_info_off: offset in hvc log buffer that contains log position info
+ * @buf_len: kernel buffer length
+ * @lock: mutex lock for synchronization
+ * @tz_kpss: boolean to handle ipq806x which has different diag log structure
+ * @is_diag_id : indicates if legacy diag id scm call is available
+ * @is_encrypted: indicates if tz log is encrypted on this target
+ */
 struct tz_hvc_log_struct {
-	struct dentry *tz_dirret;
+	struct dentry *debugfs_dir;
 	char *ker_buf;
 	char *copy_buf;
 	int copy_len;
-	int flags;
+	uint32_t log_buf_start;
+	uint32_t last_log_buf_start;
+	uint32_t tz_ring_off;
+	uint32_t tz_log_pos_info_off;
+	uint32_t hvc_ring_off;
+	uint32_t hvc_log_pos_info_off;
 	int buf_len;
-	int hvc_buf_len;
-	u32 hyp_scm_cmd_id;
 	struct mutex lock;
+	bool tz_kpss;
+	bool is_diag_id;
+	bool is_encrypted;
 };
 
 struct tzbsp_encr_log_t {
@@ -189,19 +138,19 @@ static int get_non_encrypted_tz_log(char *buf, uint32_t diag_start,
 
 }
 
-int print_text(char *intro_message,
+unsigned int print_text(char *intro_message,
 			unsigned char *text_addr,
 			unsigned int size,
 			char *buf, uint32_t buf_len)
 {
 	unsigned int i;
-	int len = 0;
+	unsigned int len = 0;
 
-	pr_debug("begin address %p, size %d\n", text_addr, size);
+	pr_debug("begin address 0x%lx, size 0x%x\n", (uintptr_t)text_addr, size);
 	len += scnprintf(buf + len, buf_len - len, "%s\n", intro_message);
 	for (i = 0;  i < size;  i++) {
 		if (buf_len <= len + 6) {
-			pr_err("buffer not enough, buf_len %d, len %d\n",
+			pr_err("buffer not enough, buf_len %d, len %u\n",
 				buf_len, len);
 			return buf_len;
 		}
@@ -223,7 +172,7 @@ int parse_encrypted_log(char *ker_buf, uint32_t buf_len, char *copy_buf,
 	uint32_t display_buf_size = buf_len;
 
 	encr_log_head = (struct tzbsp_encr_log_t *)ker_buf;
-	pr_debug("display_buf_size = %d, encr_log_buff_size = %d\n",
+	pr_debug("display_buf_size = 0x%x, encr_log_buff_size = 0x%x\n",
 		buf_len, encr_log_head->encr_log_buff_size);
 	size = encr_log_head->encr_log_buff_size;
 
@@ -256,8 +205,8 @@ int parse_encrypted_log(char *ker_buf, uint32_t buf_len, char *copy_buf,
 
 	if (len > display_buf_size - size)
 		pr_warn("Cannot fit all info into the buffer\n");
-	pr_debug("encrypted log size %d, disply buffer size %d, used len %d\n",
-		size, display_buf_size, len);
+	pr_debug("encrypted log size 0x%x, display buffer size 0x%x, used len 0x%x\n",
+		size, display_buf_size, (unsigned int)len);
 	len += print_text("\nLog : ", encr_log_head->log_buf, size,
 				copy_buf + len, display_buf_size - len);
 	return len;
@@ -269,11 +218,11 @@ static int get_encrypted_tz_log(char *ker_buf, uint32_t buf_len, char *copy_buf)
 	int ret;
 
 	/* SCM call to TZ to get encrypted tz log */
-	ret = qti_scm_tz_log_encrypted(ker_buf, buf_len,
+	ret = qti_scm_get_encrypted_tz_log(ker_buf, buf_len,
 					QTI_TZ_DIAG_LOG_ENCR_ID);
-	if (ret == TZ_LOG_NO_UPDATE) {
+	if (ret == QTI_TZ_LOG_NO_UPDATE) {
 		pr_err("No TZ log updation from last read\n");
-		return TZ_LOG_NO_UPDATE;
+		return QTI_TZ_LOG_NO_UPDATE;
 	} else if (ret != 0) {
 		pr_err("Error in getting encrypted tz log %d\n", ret);
 		return -1;
@@ -281,119 +230,134 @@ static int get_encrypted_tz_log(char *ker_buf, uint32_t buf_len, char *copy_buf)
 	return parse_encrypted_log(ker_buf, buf_len, copy_buf, QTI_TZ_DIAG_LOG_ENCR_ID);
 }
 
-static int tz_log_open(struct inode *inode, struct file *file)
+static int tz_hvc_log_open(struct inode *inode, struct file *file)
 {
 	struct tz_hvc_log_struct *tz_hvc_log;
 	char *ker_buf;
-	char *tmp_buf;
+	char *copy_buf;
 	uint32_t buf_len;
-	uint16_t wrap;
-	struct tzbsp_diag_t *tz_diag;
-	struct ipq807x_tzbsp_diag_t_v8 *ipq807x_diag_buf;
-	struct ipq6018_tzbsp_diag_t_v8 *ipq6018_diag_buf;
-	struct ipq50xx_tzbsp_diag_t_v8 *ipq50xx_diag_buf;
-	struct tzbsp_diag_t_kpss *tz_diag_kpss;
-	struct tzbsp_diag_log_t *log;
-	uint16_t offset;
+	uint32_t ring_off;
+	uint32_t log_pos_info_off;
+
+	uint32_t *diag_buf;
 	uint16_t ring;
+	struct tzbsp_log_pos_t *log;
+	uint16_t offset;
+	uint16_t wrap;
 	int ret;
+
 	file->private_data = inode->i_private;
 
 	tz_hvc_log = file->private_data;
 	mutex_lock(&tz_hvc_log->lock);
 
 	ker_buf = tz_hvc_log->ker_buf;
-	tmp_buf = tz_hvc_log->copy_buf;
+	copy_buf = tz_hvc_log->copy_buf;
 	buf_len = tz_hvc_log->buf_len;
 	tz_hvc_log->copy_len = 0;
 
-	if ((tz_hvc_log->flags & TZ_CP) && log_encrypt_supported) {
-		/* SCM call to TZ to get boot fuse state*/
-		ret = qcom_qfprom_show_authenticate();
-		if (ret == -1) {
-			goto out_err;
-		} else if (ret == 0) {
-			/* Getting Non-secure board log*/
-			ret = get_non_encrypted_tz_log(ker_buf,
-						tz_diag_buf_start, buf_len);
-			if (ret == -1)
+	if (!strncmp(file->f_path.dentry->d_iname, "tz_log", sizeof("tz_log"))) {
+		/* SCM call to TZ to get the tz log */
+		if (tz_hvc_log->is_diag_id) {
+			ret = qti_scm_tz_log(ker_buf, buf_len);
+			if (ret != 0) {
+				pr_err("Error in getting tz log, ret = %d\n",
+					ret);
 				goto out_err;
+			}
 		} else {
-			/* Getting Secure board log*/
-			ret = qti_scm_tz_log_is_encrypted();
-			if (ret == -1) {
-				goto out_err;
-			} else if (ret == 0) {
-				/* Getting Non-encrypted Secure board log*/
-				ret = get_non_encrypted_tz_log(ker_buf,
-						tz_diag_buf_start, buf_len);
-				if (ret == -1)
-					goto out_err;
-			} else {
-				/* Getting Encrypted Secure board log*/
+			if (tz_hvc_log->is_encrypted) {
 				ret = get_encrypted_tz_log(ker_buf, buf_len,
-						tmp_buf);
+							    copy_buf);
 				if (ret == -1)
 					goto out_err;
-				else if (ret == TZ_LOG_NO_UPDATE)
-					return 0;
+				else if (ret == QTI_TZ_LOG_NO_UPDATE)
+					goto out_success;
 				tz_hvc_log->copy_len = ret;
-				return 0;
+				goto out_success;
+			} else {
+				/* we have regular system RAM addresses here, if we use our last log mechanism */
+				if (avm_tz_supported_features() & AVM_TZ_FEAT_ATF_LAST_LOG) {
+					memcpy(ker_buf, (const void *) phys_to_virt(tz_hvc_log->log_buf_start), buf_len);
+				} else {
+					ret = get_non_encrypted_tz_log(ker_buf,
+							tz_hvc_log->log_buf_start,
+							buf_len);
+					if (ret == -1)
+						goto out_err;
+				}
 			}
 		}
 
+		ring_off = tz_hvc_log->tz_ring_off;
+		log_pos_info_off = tz_hvc_log->tz_log_pos_info_off;
+	} else if (!strncmp(file->f_path.dentry->d_iname, "tz_log_last", sizeof("tz_log_last"))) {
+		ret = get_non_encrypted_tz_log(ker_buf,
+				tz_hvc_log->last_log_buf_start,
+				buf_len);
+		if (ret == -1)
+			goto out_err;
+
+		ring_off = tz_hvc_log->tz_ring_off;
+		log_pos_info_off = tz_hvc_log->tz_log_pos_info_off;
 	} else {
-		/* SCM call to TZ to get the tz log */
-		ret = qcom_scm_tz_log(SCM_SVC_INFO, TZ_INFO_GET_DIAG_ID,
-							ker_buf, buf_len);
+		/* SCM call to TZ to get the hvc log */
+		ret = qti_scm_hvc_log(ker_buf, buf_len);
 		if (ret != 0) {
-			pr_err("Error in getting tz log\n");
+			pr_err("Error in getting hvc log\n");
 			goto out_err;
 		}
+
+		ring_off = tz_hvc_log->hvc_ring_off;
+		log_pos_info_off = tz_hvc_log->hvc_log_pos_info_off;
 	}
-	if (tz_hvc_log->flags & TZ_KPSS) {
-		tz_diag_kpss = (struct tzbsp_diag_t_kpss *)ker_buf;
-		ring = tz_diag_kpss->ring_off;
-		memcpy(tmp_buf, (ker_buf + ring), (buf_len - ring));
-		tz_hvc_log->copy_len = buf_len - ring;
+
+	diag_buf = (uint32_t *) ker_buf;
+	ring = diag_buf[ring_off];
+	log = (struct tzbsp_log_pos_t *) &diag_buf[log_pos_info_off];
+	offset = log->offset;
+	wrap = log->wrap;
+
+	if (ring >= buf_len) {
+		pr_err("tz log open: ring (%u) is too large (max %u)\n",
+			ring, buf_len - 1);
+		goto out_err;
+	}
+
+	if (offset + ring > buf_len) {
+		pr_err("tz log open: offset + ring (%u) is too large (max %u)\n",
+			offset + ring, buf_len);
+		goto out_err;
+	}
+
+	/* To support IPQ806x platform */
+	if (tz_hvc_log->tz_kpss) {
+		offset = buf_len - ring;
+		wrap = 0;
+	}
+
+	if (wrap != 0) {
+		/* since ring wrap occurred, log starts at the offset position
+		 * and offset will be in the middle of the ring.
+		 * ring buffer - [ <second half of log> $ <first half of log> ]
+		 * $ - represents current position of the log start i.e. offset
+		 */
+		memcpy(copy_buf, (ker_buf + ring + offset),
+				(buf_len - ring - offset));
+		memcpy(copy_buf + (buf_len - ring - offset),
+				(ker_buf + ring), offset);
+		tz_hvc_log->copy_len = (buf_len - offset - ring)
+			+ offset;
 	} else {
-		if (tz_hvc_log->flags & TZ_HK) {
-			ipq807x_diag_buf =
-				(struct ipq807x_tzbsp_diag_t_v8 *)ker_buf;
-			ring = ipq807x_diag_buf->ring_off;
-			log = &ipq807x_diag_buf->log;
-		} else if (tz_hvc_log->flags & TZ_CP) {
-			ipq6018_diag_buf =
-				(struct ipq6018_tzbsp_diag_t_v8 *)ker_buf;
-			ring = ipq6018_diag_buf->ring_off;
-			log = &ipq6018_diag_buf->log;
-		} else if (tz_hvc_log->flags & TZ_MP) {
-			ipq50xx_diag_buf =
-				(struct ipq50xx_tzbsp_diag_t_v8 *)ker_buf;
-			ring = ipq50xx_diag_buf->ring_off;
-			log = &ipq50xx_diag_buf->log;
-		} else {
-			tz_diag = (struct tzbsp_diag_t *) ker_buf;
-			ring = tz_diag->ring_off;
-			log = &tz_diag->log;
-		}
-
-		offset = log->log_pos.offset;
-		wrap = log->log_pos.wrap;
-
-		if (wrap != 0) {
-			memcpy(tmp_buf, (ker_buf + offset + ring),
-					(buf_len - offset - ring));
-			memcpy(tmp_buf + (buf_len - offset - ring),
-					(ker_buf + ring), offset);
-			tz_hvc_log->copy_len = (buf_len - offset - ring)
-					+ offset;
-		} else {
-			memcpy(tmp_buf, (ker_buf + ring), offset);
-			tz_hvc_log->copy_len = offset;
-		}
+		/* since there is no ring wrap condition, log starts at the
+		 * start of the ring and offset will be the end of the log.
+		 */
+		memcpy(copy_buf, (ker_buf + ring), offset);
+		tz_hvc_log->copy_len = offset;
 	}
 
+out_success:
+	mutex_unlock(&tz_hvc_log->lock);
 	return 0;
 
 out_err:
@@ -401,116 +365,7 @@ out_err:
 	return -EIO;
 }
 
-#ifdef CONFIG_AVM_FASTIRQ
-static int tz_log_last_open(struct inode *inode, struct file *file)
-{
-	struct tz_hvc_log_struct *tz_hvc_log;
-	char *ker_buf;
-	char *tmp_buf;
-	uint32_t buf_len;
-	uint16_t wrap;
-	struct tzbsp_diag_t *tz_diag;
-	struct ipq807x_tzbsp_diag_t_v8 *ipq807x_diag_buf;
-	struct ipq6018_tzbsp_diag_t_v8 *ipq6018_diag_buf;
-	struct ipq50xx_tzbsp_diag_t_v8 *ipq50xx_diag_buf;
-	struct tzbsp_diag_t_kpss *tz_diag_kpss;
-	struct tzbsp_diag_log_t *log;
-	uint16_t offset;
-	uint16_t ring;
-	int ret;
-
-	file->private_data = inode->i_private;
-
-	tz_hvc_log = file->private_data;
-	mutex_lock(&tz_hvc_log->lock);
-
-	ker_buf = tz_hvc_log->ker_buf;
-	tmp_buf = tz_hvc_log->copy_buf;
-	buf_len = tz_hvc_log->buf_len;
-	tz_hvc_log->copy_len = 0;
-
-	/* SCM call to TZ to get the tz log */
-	if (avm_tz_supported_features() & AVM_TZ_FEAT_ATF_LAST_LOG)
-		ret = avm_get_atf_last_log(ker_buf, buf_len);
-	else
-		ret = qcom_scm_avm_tz_log_last(SCM_SVC_AVM, SCM_SVC_AVM_TZ_LOG_LAST, ker_buf,
-				buf_len);
-
-	if (ret != 0) {
-		pr_err("Error in getting tz last log\n");
-		mutex_unlock(&tz_hvc_log->lock);
-		return -EIO;
-	}
-
-	if (tz_hvc_log->flags & TZ_KPSS) {
-		tz_diag_kpss = (struct tzbsp_diag_t_kpss *)ker_buf;
-		ring = tz_diag_kpss->ring_off;
-		memcpy(tmp_buf, (ker_buf + ring), (buf_len - ring));
-		tz_hvc_log->copy_len = buf_len - ring;
-	} else {
-		if (tz_hvc_log->flags & TZ_HK) {
-			ipq807x_diag_buf =
-				(struct ipq807x_tzbsp_diag_t_v8 *)ker_buf;
-			ring = ipq807x_diag_buf->ring_off;
-			log = &ipq807x_diag_buf->log;
-		} else if (tz_hvc_log->flags & TZ_CP) {
-			ipq6018_diag_buf =
-				(struct ipq6018_tzbsp_diag_t_v8 *)ker_buf;
-			ring = ipq6018_diag_buf->ring_off;
-			log = &ipq6018_diag_buf->log;
-		} else if (tz_hvc_log->flags & TZ_MP) {
-			ipq50xx_diag_buf =
-				(struct ipq50xx_tzbsp_diag_t_v8 *)ker_buf;
-			ring = ipq50xx_diag_buf->ring_off;
-			log = &ipq50xx_diag_buf->log;
-		} else {
-			tz_diag = (struct tzbsp_diag_t *) ker_buf;
-			ring = tz_diag->ring_off;
-			log = &tz_diag->log;
-		}
-
-		offset = log->log_pos.offset;
-		wrap = log->log_pos.wrap;
-
-		if (wrap != 0) {
-			memcpy(tmp_buf, (ker_buf + offset + ring),
-					(buf_len - offset - ring));
-			memcpy(tmp_buf + (buf_len - offset - ring),
-					(ker_buf + ring), offset);
-			tz_hvc_log->copy_len = (buf_len - offset - ring)
-					+ offset;
-		} else {
-			memcpy(tmp_buf, (ker_buf + ring), offset);
-			tz_hvc_log->copy_len = offset;
-		}
-	}
-
-	return 0;
-}
-static int tz_log_last_read_once_open(struct inode *inode, struct file *file)
-{
-	static int already_opened = 0;
-	if (already_opened) {
-		pr_info("TZ log file was already opened\n");
-		return -EIO;
-	}
-	already_opened = 1;
-	return tz_log_last_open(inode, file);
-}
-#endif /* CONFIG_AVM_FASTIRQ */
-
-static int tz_log_release(struct inode *inode, struct file *file)
-{
-	struct tz_hvc_log_struct *tz_hvc_log;
-
-	tz_hvc_log = file->private_data;
-	mutex_unlock(&tz_hvc_log->lock);
-
-	return 0;
-}
-
-/* Read file operation */
-static ssize_t tz_log_read(struct file *fp, char __user *user_buffer,
+static ssize_t tz_hvc_log_read(struct file *fp, char __user *user_buffer,
 				size_t count, loff_t *position)
 {
 	struct tz_hvc_log_struct *tz_hvc_log;
@@ -522,15 +377,44 @@ static ssize_t tz_log_read(struct file *fp, char __user *user_buffer,
 					tz_hvc_log->copy_len);
 }
 
-static int tz_smmu_state_open(struct inode *inode, struct file *file)
+static int tz_hvc_log_release(struct inode *inode, struct file *file)
 {
+	struct tz_hvc_log_struct *tz_hvc_log;
+
+	tz_hvc_log = file->private_data;
+	mutex_unlock(&tz_hvc_log->lock);
+
 	return 0;
 }
 
-/* Read file operation */
-#define SMMU_DISABLE_NONE  0x0 //SMMU Stage2 Enabled
-#define SMMU_DISABLE_S2    0x1 //SMMU Stage2 bypass
-#define SMMU_DISABLE_ALL   0x2 //SMMU Disabled
+static int tz_log_last_read_once_open(struct inode *inode, struct file *file)
+{
+	static int already_opened;
+
+	if (already_opened) {
+		pr_info("TZ log file was already opened\n");
+		return -EIO;
+	}
+	already_opened = 1;
+	return tz_hvc_log_open(inode, file);
+}
+
+static const struct file_operations fops_tz_log_last = {
+	.open = tz_hvc_log_open,
+	.read = tz_hvc_log_read,
+	.release = tz_hvc_log_release,
+};
+static const struct file_operations fops_tz_log_last_read_once = {
+	.open = tz_log_last_read_once_open,
+	.read = tz_hvc_log_read,
+	.release = tz_hvc_log_release,
+};
+
+static const struct file_operations fops_tz_hvc_log = {
+	.open = tz_hvc_log_open,
+	.read = tz_hvc_log_read,
+	.release = tz_hvc_log_release,
+};
 
 static ssize_t tz_smmu_state_read(struct file *fp, char __user *user_buffer,
 				size_t count, loff_t *position)
@@ -539,111 +423,8 @@ static ssize_t tz_smmu_state_read(struct file *fp, char __user *user_buffer,
 				smmu_state, strlen(smmu_state));
 }
 
-static int tz_smmu_state_release(struct inode *inode, struct file *file)
-{
-	return 0;
-}
-
-
-static int hvc_log_open(struct inode *inode, struct file *file)
-{
-	struct tz_hvc_log_struct *tz_hvc_log;
-	int ret;
-	uint16_t offset;
-	uint16_t ring;
-	uint32_t buf_len;
-	hyp_diag_log_t *phyp_diag_log;
-	uint16_t wrap;
-	char *ker_buf;
-	char *tmp_buf;
-
-	file->private_data = inode->i_private;
-	tz_hvc_log = file->private_data;
-	mutex_lock(&tz_hvc_log->lock);
-
-	ker_buf = tz_hvc_log->ker_buf;
-	tmp_buf = tz_hvc_log->copy_buf;
-	buf_len = tz_hvc_log->hvc_buf_len;
-
-	/* SCM call to TZ to get the hvc log */
-	ret = qcom_scm_hvc_log(SCM_SVC_INFO, tz_hvc_log->hyp_scm_cmd_id,
-							ker_buf, buf_len);
-	if (ret != 0) {
-		pr_err("Error in getting hvc log\n");
-		mutex_unlock(&tz_hvc_log->lock);
-		return -EIO;
-	}
-
-	phyp_diag_log = (hyp_diag_log_t *)ker_buf;
-	offset = phyp_diag_log->log_pos.offset;
-	ring = phyp_diag_log->ring_off;
-	wrap = phyp_diag_log->log_pos.wrap;
-
-	if (wrap != 0) {
-		memcpy(tmp_buf, (ker_buf + offset + ring),
-				(buf_len - offset - ring));
-		memcpy(tmp_buf + (buf_len - offset - ring), (ker_buf + ring),
-			offset);
-		tz_hvc_log->copy_len = (buf_len - offset - ring) + offset;
-	} else {
-		memcpy(tmp_buf, (ker_buf + ring), offset);
-		tz_hvc_log->copy_len = offset;
-	}
-
-	return 0;
-}
-
-static int hvc_log_release(struct inode *inode, struct file *file)
-{
-	struct tz_hvc_log_struct *tz_hvc_log;
-
-	tz_hvc_log = file->private_data;
-	mutex_unlock(&tz_hvc_log->lock);
-
-	return 0;
-}
-
-static ssize_t hvc_log_read(struct file *fp, char __user *user_buffer,
-				size_t count, loff_t *position)
-{
-	struct tz_hvc_log_struct *tz_hvc_log;
-
-	tz_hvc_log = fp->private_data;
-
-	return simple_read_from_buffer(user_buffer, count,
-					position, tz_hvc_log->copy_buf,
-					tz_hvc_log->copy_len);
-}
-
-static const struct file_operations fops_tz_log = {
-	.open = tz_log_open,
-	.read = tz_log_read,
-	.release = tz_log_release,
-};
-
-#ifdef CONFIG_AVM_FASTIRQ
-static const struct file_operations fops_tz_log_last = {
-	.open = tz_log_last_open,
-	.read = tz_log_read,
-	.release = tz_log_release,
-};
-static const struct file_operations fops_tz_log_last_read_once = {
-	.open = tz_log_last_read_once_open,
-	.read = tz_log_read,
-	.release = tz_log_release,
-};
-#endif /* CONFIG_AVM_FASTIRQ */
-
-static const struct file_operations fops_hvc_log = {
-	.open = hvc_log_open,
-	.read = hvc_log_read,
-	.release = hvc_log_release,
-};
-
 static const struct file_operations fops_tz_smmu_state = {
-	.open = tz_smmu_state_open,
 	.read = tz_smmu_state_read,
-	.release = tz_smmu_state_release,
 };
 
 static irqreturn_t tzerr_irq(int irq, void *data)
@@ -652,35 +433,23 @@ static irqreturn_t tzerr_irq(int irq, void *data)
 		panic("WARN: Access Violation!!!");
 	} else {
 		pr_emerg_ratelimited("WARN: Access Violation!!!, "
-			"Run \"cat /sys/kernel/debug/qcom_debug_logs/tz_log\" "
+			"Run \"cat /sys/kernel/debug/qti_debug_logs/tz_log\" "
 			"for more details \n");
 	}
 	return IRQ_HANDLED;
 }
 
-static const struct of_device_id qca_tzlog_of_match[] = {
-	{ .compatible = "qca,tzlog" },
-	{ .compatible = "qca,tz64-hv-log", .data = (void *)TZ_HK},
-	{ .compatible = "qca,tzlog_ipq6018", .data = (void *)TZ_CP},
-	{ .compatible = "qca,tz64log", .data = (void *)TZ_64},
-	{ .compatible = "qca,tzlog_ipq806x", .data = (void *)TZ_KPSS },
-	{ .compatible = "qca,tzlog_ipq50xx", .data = (void *)TZ_MP },
-	{}
-};
-MODULE_DEVICE_TABLE(of, qca_tzlog_of_match);
-
-static int qca_tzlog_probe(struct platform_device *pdev)
+static int qti_tzlog_probe(struct platform_device *pdev)
 {
-	int irq;
-	int ret = 0;
-	const struct of_device_id *id;
-	struct dentry *tz_fileret;
-	struct dentry *tz_smmustate;
-	struct dentry *hvc_fileret;
-	struct tz_hvc_log_struct *tz_hvc_log;
-	struct page *page_buf;
 	struct device_node *np = pdev->dev.of_node;
-	struct reserved_mem *rmem;
+	struct device_node *imem_np;
+	struct tz_hvc_log_struct *tz_hvc_log;
+	struct dentry *fileret;
+	struct page *page_buf;
+	bool tz_legacy_scm = false;
+	int ret = 0;
+	int irq;
+	void __iomem *imem_base;
 
 	tz_hvc_log = (struct tz_hvc_log_struct *)
 			kzalloc(sizeof(struct tz_hvc_log_struct), GFP_KERNEL);
@@ -689,32 +458,93 @@ static int qca_tzlog_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	}
 
-	id = of_match_device(qca_tzlog_of_match, &pdev->dev);
+	tz_hvc_log->is_diag_id = !(of_device_is_compatible(np, "qti,tzlog-ipq5332") ||
+				   of_device_is_compatible(np, "qti,tzlog-ipq6018") ||
+				   of_device_is_compatible(np, "qti,tzlog-ipq5018") ||
+				   of_device_is_compatible(np, "qti,tzlog-ipq9574") ||
+				   qti_scm_is_tz_log_encryption_supported());
+	if (!tz_hvc_log->is_diag_id) {
+		imem_np = of_find_compatible_node(NULL, NULL,
+						  "qcom,msm-imem-tz-log-buf-addr");
+		if (!imem_np) {
+			dev_err(&pdev->dev,
+				"tz_log_buf_addr imem DT node does not exist\n");
+			return -ENODEV;
+		}
 
-	if (is_scm_armv8()) {
-		tz_hvc_log->flags = id ? (unsigned long)id->data : 0;
+		imem_base = of_iomap(imem_np, 0);
+		if (!imem_base) {
+			dev_err(&pdev->dev,
+				"tz_log_buf_addr imem offset mapping failed\n");
+			return -ENOMEM;
+		}
 
-		ret = of_property_read_u32(np, "qca,tzbsp-diag-buf-size",
-				&(tz_hvc_log->buf_len));
-		if (ret)
-			tz_hvc_log->buf_len = DEFAULT_TZBSP_DIAG_BUF_LEN;
+		memcpy_fromio(&tz_hvc_log->log_buf_start, imem_base, 4);
+		dev_dbg(&pdev->dev, "Log Buf Start address is 0x%x\n",
+			tz_hvc_log->log_buf_start);
+		iounmap(imem_base);
 
-	} else {
-		tz_hvc_log->flags = 0;
-		tz_hvc_log->buf_len = 0x1000;
+		if (qti_scm_is_tz_log_encryption_supported()) {
+			tz_hvc_log->is_encrypted = (qti_qfprom_show_authenticate() &&
+						    qti_scm_is_tz_log_encrypted());
+		}
 	}
 
-	tz_hvc_log->hvc_buf_len = tz_hvc_log->buf_len;
+	if (avm_tz_supported_features() & AVM_TZ_FEAT_ATF_LAST_LOG) {
+		imem_np = of_find_compatible_node(NULL, NULL,
+						  "qcom,msm-imem-tz-last-log-buf-addr");
+		if (!imem_np) {
+			dev_err(&pdev->dev,
+				"tz_last_log_buf_addr imem DT node does not exist\n");
+			return -ENODEV;
+		}
 
-	log_encrypt_supported = qti_scm_is_log_encrypt_supported();
+		imem_base = of_iomap(imem_np, 0);
+		if (!imem_base) {
+			dev_err(&pdev->dev,
+				"tz_last_log_buf_addr imem offset mapping failed\n");
+			return -ENOMEM;
+		}
 
-	if((tz_hvc_log->flags & TZ_CP) && log_encrypt_supported
-				&& qcom_qfprom_show_authenticate()) {
+		memcpy_fromio(&tz_hvc_log->last_log_buf_start, imem_base, 4);
+		dev_dbg(&pdev->dev, "Last Log Buf Start address is 0x%x\n",
+			tz_hvc_log->last_log_buf_start);
+		iounmap(imem_base);
+	}
 
-		ret = qti_scm_tz_log_is_encrypted();
-		if (ret == 1)
-			tz_hvc_log->buf_len = tz_hvc_log->buf_len * 2 +
-						TZBSP_ENCRYPTION_HEADERS_SIZE;
+	tz_hvc_log->tz_kpss = of_property_read_bool(np, "qti,tz_kpss");
+
+	tz_legacy_scm = !is_scm_armv8();
+
+	ret = of_property_read_u32(np, "qti,tz-diag-buf-size",
+				   &(tz_hvc_log->buf_len));
+	if (ret < 0) {
+		dev_err(&pdev->dev, "unable to get diag-buf-size property\n");
+		goto free_mem;
+	}
+
+	ret = of_property_read_u32(np, "qti,tz-ring-off",
+				   &(tz_hvc_log->tz_ring_off));
+	if (ret < 0) {
+		dev_err(&pdev->dev, "unable to get ring-off property\n");
+		goto free_mem;
+	}
+
+	ret = of_property_read_u32(np, "qti,tz-log-pos-info-off",
+				   &(tz_hvc_log->tz_log_pos_info_off));
+	if (ret < 0) {
+		dev_err(&pdev->dev, "unable to get log-pos-info-off property\n");
+		goto free_mem;
+	}
+
+	tz_hvc_log->hvc_ring_off = HVC_DIAG_RING_OFFSET;
+	tz_hvc_log->hvc_log_pos_info_off = HVC_DIAG_LOG_POS_INFO_OFFSET;
+
+	/* To support TZ 2.10 */
+	if (tz_legacy_scm) {
+		tz_hvc_log->tz_ring_off = TZ_LEGACY_RING_OFFSET;
+		tz_hvc_log->tz_log_pos_info_off = TZ_LEGACY_LOG_POS_INFO_OFFSET;
+		tz_hvc_log->buf_len = TZ_LEGACY_BUF_LEN;
 	}
 
 	page_buf = alloc_pages(GFP_KERNEL,
@@ -739,56 +569,50 @@ static int qca_tzlog_probe(struct platform_device *pdev)
 
 	mutex_init(&tz_hvc_log->lock);
 
-	tz_hvc_log->tz_dirret = debugfs_create_dir("qcom_debug_logs", NULL);
-	if (IS_ERR_OR_NULL(tz_hvc_log->tz_dirret)) {
+	tz_hvc_log->debugfs_dir = debugfs_create_dir("qti_debug_logs", NULL);
+	if (IS_ERR_OR_NULL(tz_hvc_log->debugfs_dir)) {
 		dev_err(&pdev->dev, "unable to create debugfs\n");
 		ret = -EIO;
 		goto free_mem;
 	}
 
-	tz_fileret = debugfs_create_file("tz_log", 0444,  tz_hvc_log->tz_dirret,
-					tz_hvc_log, &fops_tz_log);
-	if (IS_ERR_OR_NULL(tz_fileret)) {
+	fileret = debugfs_create_file("tz_log", 0444,  tz_hvc_log->debugfs_dir,
+					tz_hvc_log, &fops_tz_hvc_log);
+	if (IS_ERR_OR_NULL(fileret)) {
 		dev_err(&pdev->dev, "unable to create tz_log debugfs\n");
 		ret = -EIO;
 		goto remove_debugfs;
 	}
 
-#ifdef CONFIG_AVM_FASTIRQ
-	tz_fileret = debugfs_create_file("tz_log_last", 0444,  tz_hvc_log->tz_dirret,
-					tz_hvc_log, &fops_tz_log_last);
-	if (IS_ERR(tz_fileret) || !tz_fileret) {
-		dev_err(&pdev->dev, "unable to create tz_log_last debugfs\n");
-		ret = -EIO;
-		goto remove_debugfs;
+	if (avm_tz_supported_features() & AVM_TZ_FEAT_ATF_LAST_LOG) {
+		fileret = debugfs_create_file("tz_log_last", 0444,  tz_hvc_log->debugfs_dir,
+						tz_hvc_log, &fops_tz_log_last);
+		if (IS_ERR(fileret) || !fileret) {
+			dev_err(&pdev->dev, "unable to create tz_log_last debugfs\n");
+			ret = -EIO;
+			goto remove_debugfs;
+		}
+		fileret = debugfs_create_file("tz_log_last_read_once", 0444,  tz_hvc_log->debugfs_dir,
+						tz_hvc_log, &fops_tz_log_last_read_once);
+		if (IS_ERR(fileret) || !fileret) {
+			dev_err(&pdev->dev, "unable to create tz_log_last_read_once debugfs\n");
+			ret = -EIO;
+			goto remove_debugfs;
+		}
 	}
-	tz_fileret = debugfs_create_file("tz_log_last_read_once", 0444,  tz_hvc_log->tz_dirret,
-					tz_hvc_log, &fops_tz_log_last_read_once);
-	if (IS_ERR(tz_fileret) || !tz_fileret) {
-		dev_err(&pdev->dev, "unable to create tz_log_last_read_once debugfs\n");
-		ret = -EIO;
-		goto remove_debugfs;
-	}
-#endif /* CONFIG_AVM_FASTIRQ */
 
-	if (is_scm_armv8() && of_property_read_bool(np, "qca,hyp-enabled")) {
-
-		ret = of_property_read_u32(np, "hyp-scm-cmd-id",
-						&(tz_hvc_log->hyp_scm_cmd_id));
-		if (ret)
-			tz_hvc_log->hyp_scm_cmd_id = HVC_INFO_GET_DIAG_ID;
-
-		hvc_fileret = debugfs_create_file("hvc_log", 0444,
-			tz_hvc_log->tz_dirret, tz_hvc_log, &fops_hvc_log);
-		if (IS_ERR_OR_NULL(hvc_fileret)) {
+	if (!tz_legacy_scm && of_property_read_bool(np, "qti,hvc-enabled")) {
+		fileret = debugfs_create_file("hvc_log", 0444,
+			tz_hvc_log->debugfs_dir, tz_hvc_log, &fops_tz_hvc_log);
+		if (IS_ERR_OR_NULL(fileret)) {
 			dev_err(&pdev->dev, "can't create hvc_log debugfs\n");
 			ret = -EIO;
 			goto remove_debugfs;
 		}
 	}
 
-	if ((tz_hvc_log->flags & TZ_CP) || (tz_hvc_log->flags & TZ_HK)) {
-		ret = qcom_scm_get_smmustate();
+	if (of_property_read_bool(np, "qti,get-smmu-state")) {
+		ret = qti_scm_get_smmustate();
 		switch(ret) {
 			case SMMU_DISABLE_NONE:
 				smmu_state = "SMMU Stage2 Enabled\n";
@@ -804,20 +628,13 @@ static int qca_tzlog_probe(struct platform_device *pdev)
 		}
 		pr_notice("TZ SMMU State: %s", smmu_state);
 
-		tz_smmustate = debugfs_create_file("tz_smmu_state", 0444,
-			tz_hvc_log->tz_dirret, tz_hvc_log, &fops_tz_smmu_state);
-		if (IS_ERR_OR_NULL(tz_smmustate)) {
+		fileret = debugfs_create_file("tz_smmu_state", 0444,
+			tz_hvc_log->debugfs_dir, NULL, &fops_tz_smmu_state);
+		if (IS_ERR_OR_NULL(fileret)) {
 			dev_err(&pdev->dev, "can't create tz_smmu_state\n");
 			ret = -EIO;
 			goto remove_debugfs;
 		}
-	}
-
-	if((tz_hvc_log->flags & TZ_CP) && log_encrypt_supported) {
-		ret = of_property_read_u32(np, "qca,tzbsp-diag-buf-start",
-				&(tz_diag_buf_start));
-		if(ret)
-			dev_err(&pdev->dev, "unable to fetch TZ diag memory\n");
 	}
 
 	irq = platform_get_irq(pdev, 0);
@@ -834,25 +651,10 @@ static int qca_tzlog_probe(struct platform_device *pdev)
 		printk("TZ Log : Will warn on Access Violation, as paniconaccessviolation is not set\n");
 	}
 
-#ifdef CONFIG_AVM_TZ_TYPE_ATF_RTE
-	/*
-	 * If we have an older TrustZone (major version <7),
-	 * then the reserved memory block from the device tree
-	 * is unnecessary, so free it.
-	 */
-	np = of_find_node_by_name(NULL, "tzlog");
-	rmem = of_reserved_mem_lookup(np);
-	if (rmem && avm_tz_version_compare("7.0.0.0") >= 0) {
-		pr_info("removing reserved memory node: tzlog\n");
-		memblock_free(rmem->base, rmem->size);
-		memblock_add(rmem->base, rmem->size);
-	}
-#endif
-
 	return 0;
 
 remove_debugfs:
-	debugfs_remove_recursive(tz_hvc_log->tz_dirret);
+	debugfs_remove_recursive(tz_hvc_log->debugfs_dir);
 free_mem:
 	if (tz_hvc_log->copy_buf)
 		__free_pages(virt_to_page(tz_hvc_log->copy_buf),
@@ -867,30 +669,43 @@ free_mem:
 	return ret;
 }
 
-static int qca_tzlog_remove(struct platform_device *pdev)
+static int qti_tzlog_remove(struct platform_device *pdev)
 {
 	struct tz_hvc_log_struct *tz_hvc_log = platform_get_drvdata(pdev);
 
-	/* removing the directory recursively which
-	in turn cleans all the file */
-	debugfs_remove_recursive(tz_hvc_log->tz_dirret);
-	__free_pages(virt_to_page(tz_hvc_log->ker_buf),
-			get_order(tz_hvc_log->buf_len));
+	/* removing the directory recursively */
+	debugfs_remove_recursive(tz_hvc_log->debugfs_dir);
+
+	if (tz_hvc_log->copy_buf)
+		__free_pages(virt_to_page(tz_hvc_log->copy_buf),
+				get_order(tz_hvc_log->buf_len));
+
+	if (tz_hvc_log->ker_buf)
+		__free_pages(virt_to_page(tz_hvc_log->ker_buf),
+				get_order(tz_hvc_log->buf_len));
 
 	kfree(tz_hvc_log);
 
 	return 0;
 }
 
-static struct platform_driver qca_tzlog_driver = {
-	.probe = qca_tzlog_probe,
-	.remove = qca_tzlog_remove,
+static const struct of_device_id qti_tzlog_of_match[] = {
+	{ .compatible = "qti,tzlog" },
+	{ .compatible = "qti,tzlog-ipq5332" },
+	{ .compatible = "qti,tzlog-ipq6018" },
+	{ .compatible = "qti,tzlog-ipq5018" },
+	{ .compatible = "qti,tzlog-ipq9574" },
+	{}
+};
+MODULE_DEVICE_TABLE(of, qti_tzlog_of_match);
+
+static struct platform_driver qti_tzlog_driver = {
+	.probe = qti_tzlog_probe,
+	.remove = qti_tzlog_remove,
 	.driver  = {
-		.name  = "qca_tzlog",
-		.of_match_table = qca_tzlog_of_match,
+		.name  = "qti_tzlog",
+		.of_match_table = qti_tzlog_of_match,
 	},
 };
 
-MODULE_PARM_DESC(paniconaccessviolation, "Panic on Access Violation detected: 0,1");
-module_platform_driver(qca_tzlog_driver);
-module_param(paniconaccessviolation, uint, 0644);
+module_platform_driver(qti_tzlog_driver);

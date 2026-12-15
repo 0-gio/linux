@@ -14,6 +14,7 @@
 #include <linux/uaccess.h>
 #include <linux/highmem.h>
 #include <linux/proc_fs.h>
+#include <linux/jiffies.h>
 
 #include <avm/compat/misc.h>
 #include <avm/rte/rte.h>
@@ -33,9 +34,11 @@
 
 static int oom_notify(struct notifier_block *self, unsigned long dummy,
 		      void *param);
-extern void show_slab(void) __attribute__((weak));
-static unsigned long oom_show_jiffies;
+void __weak show_slab(void)
+{
+}
 
+// ATOMIC
 ATOMIC_NOTIFIER_HEAD(oom_info_chain);
 
 int avm_oom_info_chain_register(struct notifier_block *nb)
@@ -49,6 +52,21 @@ int avm_oom_info_chain_unregister(struct notifier_block *nb)
 	return atomic_notifier_chain_unregister(&oom_info_chain, nb);
 }
 EXPORT_SYMBOL(avm_oom_info_chain_unregister);
+
+// BLOCKING
+BLOCKING_NOTIFIER_HEAD(oom_info_chain_blocking);
+
+int avm_oom_info_chain_blocking_register(struct notifier_block *nb)
+{
+	return blocking_notifier_chain_register(&oom_info_chain_blocking, nb);
+}
+EXPORT_SYMBOL(avm_oom_info_chain_blocking_register);
+
+int avm_oom_info_chain_blocking_unregister(struct notifier_block *nb)
+{
+	return blocking_notifier_chain_unregister(&oom_info_chain_blocking, nb);
+}
+EXPORT_SYMBOL(avm_oom_info_chain_blocking_unregister);
 
 static struct notifier_block oom_nb = {
 	.notifier_call = oom_notify,
@@ -90,29 +108,28 @@ static int oom_notify(struct notifier_block *self,
 	unsigned long *freed = param;
 
 	if (oom_retry()) {
+		int ret;
+
 		*freed = 1;
 		schedule();
-		avm_write_to_file("/proc/sys/vm/drop_caches", "3", 1);
+		ret = avm_write_to_file("/proc/sys/vm/drop_caches", "3", 1);
+		if (ret)
+			pr_err("Error writing /proc/sys/vm/drop_caches: %d\n", ret);
 		return NOTIFY_OK;
 	}
 	*freed = 0;
-	if (sysctl_panic_on_oom ||
-	    ((jiffies - oom_show_jiffies) >= 10UL * HZ)) {
-		oom_show_jiffies = jiffies | 1;
-		mb();
-		if (sysctl_panic_on_oom) {
-			bust_spinlocks(1);
-			avm_set_reset_status(RS_OOM);
-			avm_stack_check(NULL);
+
+	bust_spinlocks(1);
+	avm_set_reset_status(RS_OOM);
+	avm_stack_check(NULL);
 #if defined(CONFIG_AVM_WATCHDOG)
-			set_watchdog_in_progress();
+	set_watchdog_in_progress();
 #endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
-			console_verbose();
-			avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE | AVM_OOM_MEMSTAT_ALL);
-			/*--- make panic here - because oom-kernel infos obsolete ---*/
-			panic("Out of memory: panic_on_oom is enabled\n");
-		}
-	}
+	console_verbose();
+	avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE | AVM_OOM_MEMSTAT_ALL);
+	/*--- make panic here - because oom-kernel infos obsolete ---*/
+	panic("Out of memory: panic_on_oom is enabled\n");
+
 	return NOTIFY_OK;
 }
 
@@ -288,29 +305,10 @@ static int watermark_under_low(void)
 
 	for_each_populated_zone(zone) {
 		if (zone_page_state(zone, NR_FREE_PAGES) <
-		    low_wmark_pages(zone)) {
+		    low_wmark_pages(zone))
 			return 1;
-		}
 	}
 	return 0;
-}
-
-static unsigned long total_slab_pages(void)
-{
-	unsigned long sum;
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
-	sum = global_node_page_state_pages(NR_SLAB_RECLAIMABLE_B) +
-	      global_node_page_state_pages(NR_SLAB_UNRECLAIMABLE_B);
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 13, 0)
-	sum = global_node_page_state(NR_SLAB_RECLAIMABLE) +
-	      global_node_page_state(NR_SLAB_UNRECLAIMABLE);
-#else
-	sum = global_page_state(NR_SLAB_RECLAIMABLE) +
-	      global_page_state(NR_SLAB_UNRECLAIMABLE);
-#endif
-
-	return sum;
 }
 
 /**
@@ -337,9 +335,8 @@ void avm_oom_show_memstat(unsigned int force)
 	unsigned long slab_pages = 0;
 	int low = 1;
 
-	if (atomic_add_return(!!(force & AVM_OOM_MEMSTAT_ONCE), &print_one_time) > 1) {
+	if (atomic_add_return(!!(force & AVM_OOM_MEMSTAT_ONCE), &print_one_time) > 1)
 		return;
-	}
 
 	if (!(force & AVM_OOM_MEMSTAT_ALL)) {
 		slab_pages = total_slab_pages();
@@ -354,9 +351,7 @@ void avm_oom_show_memstat(unsigned int force)
 		show_mem();
 
 		atomic_notifier_call_chain(&oom_info_chain, 0, ssseq_to_seq(ssseq));
-		if (!IS_ERR_OR_NULL(&show_slab)) {
-			show_slab();
-		}
+		show_slab();
 	}
 }
 

@@ -43,8 +43,22 @@
 #include <net/icmp.h>
 #include <net/inet_ecn.h>
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 13, 0)
+/* We must compile against recent mainline kernels without additional AVM dependencies,
+ * this external compat headers are only permitted for older kernels (that are only
+ * relevant inside AVM).
+ *
+ * Also means we can only use compat helper that map new interfaces to old ones
+ * on old kernels, no explicit compat_* helpers or the like.
+ */
+#ifdef CONFIG_AVM_SAMMEL
+#include <avm/compat/proc_fs.h>
+#endif
+#endif
+
 #define AVM_PA_AVOID_UNALIGNED    1
 #if AVM_PA_AVOID_UNALIGNED
+#define PA_IPVERSION(iph)       (((((u8 *)iph)[0])&0xf0)>>4)
 #define PA_IPHLEN(iph)          (((((u8 *)iph)[0])&0xf)<<2)
 #define PA_IPTOTLEN(iph)        (((u16 *)iph)[1])
 #define PA_TCP_FIN(tcph)        (((u8 *)tcph)[13]&0x01)
@@ -52,9 +66,9 @@
 #define PA_TCP_RST(tcph)        (((u8 *)tcph)[13]&0x04)
 #define PA_TCP_ACK(tcph)        (((u8 *)tcph)[13]&0x10)
 #define PA_TCP_FIN_OR_RST(tcph) (((u8 *)tcph)[13]&0x05)
-#define PA_TCP_DOFF(tcph)       (((((u8 *)tcph)[12]&0xf0)>>4)*4)
 #define PA_IP6_PAYLOADLEN(ip6h) (((u16 *)ip6h)[2])
 #else
+#define PA_IPVERSION(iph)       ((iph)->version)
 #define PA_IPHLEN(iph)          ((iph)->ihl<<2)
 #define PA_IPTOTLEN(iph)        ((iph)->tot_len)
 #define PA_TCP_FIN(tcph)        ((tcph)->fin)
@@ -62,7 +76,6 @@
 #define PA_TCP_RST(tcph)        ((tcph)->rst)
 #define PA_TCP_ACK(tcph)        ((tcph)->ack)
 #define PA_TCP_FIN_OR_RST(tcph) ((tcph)->fin || (tcph)->rst)
-#define PA_TCP_DOFF(tcph)       (((((tcph)->doff)&0xf000)>>12)*4)
 #define PA_IP6_PAYLOADLEN(ip6h) ((ip6h)->payload_len)
 #endif
 
@@ -73,7 +86,7 @@
 
 /* ------------------------------------------------------------------------ */
 
-typedef int pa_fprintf(void *, const char *, ...)
+typedef void pa_fprintf(void *, const char *, ...)
 #ifdef __GNUC__
         __attribute__ ((__format__(__printf__, 2, 3)))
 #endif
@@ -136,12 +149,15 @@ struct tlb_grehdr { /* GRE Header for Transparent LAN Bridging */
 /* ------------------------------------------------------------------------ */
 
 union hdrunion {
-   struct ethhdr   ethh;
-   struct vlanhdr  vlanh;
+   u8                 raw;
+   struct ethhdr      ethh;
+   struct vlanhdr     vlanh;
+   struct vlan_ethhdr vlanethh;
    struct pppoehdr pppoeh;
-   u8              ppph[1];
+   __be16          pppproto;
    struct iphdr    iph;
    struct ipv6hdr  ipv6h;
+   struct ipv6fraghdr fragh;
    u32             ipv6_vpfl; /* Version, Priority and Flow Label */
    u16             ports[2];
    struct tcphdr   tcph;
@@ -157,17 +173,11 @@ union hdrunion {
 typedef union hdrunion hdrunion_t;
 
 #define IPV6_VPFL_TC_OFFSET 20
-#define IPV6_VPFL_ECN_MASK (INET_ECN_MASK << IPV6_VPFL_TC_OFFSET)
 
 #define LISP_DATAHDR_SIZE     8
 
 #define AVM_PA_MAX_HASH (CONFIG_AVM_PA_MAX_SESSION > 2048 ? 2048 : CONFIG_AVM_PA_MAX_SESSION)
 #define AVM_PA_MAX_MACADDR (CONFIG_AVM_PA_MAX_SESSION)
-
-struct avm_pa_prio_map {
-   int enabled;
-   unsigned int prios[AVM_PA_MAX_PRIOS];
-};
 
 struct avm_pa_pid {
    /* avm_pa_pid is reference counted, and may be unregistered lazily. */
@@ -195,22 +205,12 @@ struct avm_pa_pid {
                               rx_channel_activated:1,
                               tx_channel_activated:1,
                               rx_channel_stopped:1;
-
-   /* Provide an array of avm_pa_prio_map structs to store multiple priority
-    * maps which allow us to specificy per priority in which upstream queue
-    * classified TCP ACK (tack) and HTTP-GET (tget; JAZZ 10051) traffic should
-    * be enqueued. This enables us to configure the upstream prioritization in
-    * such way that tack traffic for priority 7 will not be enqeued in
-    * queue 5 (important) but in queue 7 (low). This is a prerequisite for the
-    * downstream regulation to work properly.
-    */
-#define AVM_PA_COUNT_PRIO_MAPS  2 /* tack and tget */
-   struct avm_pa_prio_map     prio_maps[AVM_PA_COUNT_PRIO_MAPS];
-   unsigned                   prioack_acks;
-   unsigned                   prioack_accl_acks;
-
+   atomic_t vlan_pid_changes_disabled;
    /* stats */
    u32                        tx_pkts;
+#ifdef CONFIG_AVM_PA_RPS
+   u8                         next_rps_cpu;
+#endif
 };
 
 /**
@@ -521,6 +521,14 @@ static inline bool avm_pa_session_valid(struct avm_pa_session *session)
    return (which != AVM_PA_LIST_FREE && which < AVM_PA_LIST_MAX) && session->session_handle != 0;
 }
 
+/**
+ * @internal
+ * Flush sessions that hold a device reference in the ergress.
+ *
+ * For use in NETDEV_UNREGISTER handlers.
+ */
+void avm_pa_flush_sessions_for_egress_netdev(struct net_device *dev);
+
 enum avm_pa_session_flags {
    PA_S_CREATING,     /* To serialize creation in face of multiple egress */
    PA_S_CHANGING,     /* Ditto */
@@ -529,14 +537,11 @@ enum avm_pa_session_flags {
    PA_S_HW_BOUND,     /* Only if PA_S_IN_HW is set */
    PA_S_HW_UNBOUND,   /* Only if PA_S_IN_HW is set */
    PA_S_HW_VOID,      /* Only if PA_S_IN_HW is set */
-   PA_S_HW_REM_ASYNC, /* Only if PA_S_IN_HW is set */
    PA_S_HW_LOCAL,     /* Only if PA_S_IN_HW is set */
+   PA_S_HW_ASYNC,     /* */
    PA_S_NO_HW,
    PA_S_ROUTED,
    PA_S_REALTIME,
-   PA_S_PRIOACK_CHECK,
-   PA_S_PRIOACK_DONE,
-   PA_S_PRIOACK_ACK,
 };
 
 enum pa_egress_flags {
@@ -627,19 +632,6 @@ int __init pa_dev_init(void);
 void __exit pa_dev_exit(void);
 
 /* ------------------------------------------------------------------------ */
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0)
-#define file_inode(file) (file->f_path.dentry->d_inode)
-#define PDE_DATA(_inode) (PDE(_inode)->data)
-static inline void kfree_skb_list(struct sk_buff *skb)
-{
-   while (skb) {
-      struct sk_buff *nskb = skb->next;
-      kfree_skb(skb);
-      skb = nskb;
-   }
-}
-#endif
 
 #if LINUX_VERSION_CODE <= KERNEL_VERSION(3, 17, 0)
 /* See mainline commits:
@@ -770,30 +762,6 @@ static inline int ktime_compare(const ktime_t cmp1, const ktime_t cmp2)
 #define ALIGN_DOWN(x, a)       __ALIGN_KERNEL((x) - ((a) - 1), (a))
 #endif
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 6, 0)
-/* See mainline commits:
- * commit 97a32539b956 proc: convert everything to "struct proc_ops"
- * commit d56c0d45f0e2 proc: decouple proc from VFS with "struct proc_ops"
- *
- * proc_ops replaces file_operations and must be passed to proc_* interfaces.
- */
-struct proc_ops {
-#define proc_open    _fops.open
-#define proc_read    _fops.read
-#define proc_write   _fops.write
-#define proc_lseek   _fops.llseek
-#define proc_release _fops.release
-	struct file_operations _fops;
-};
-
-#define proc_create_data(name, mode, proc_dir, proc_ops, data) \
-	proc_create_data(name, mode, proc_dir, &(proc_ops)->_fops, data)
-
-#define proc_create(name, mode, proc_dir, proc_ops) \
-	proc_create(name, mode, proc_dir, &(proc_ops)->_fops)
-
-#endif
-
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
 /* See mainline commit:
  * commit bfc18e389c7a atomics/treewide: Rename __atomic_add_unless() => atomic_fetch_add_unless()
@@ -816,6 +784,17 @@ static inline void skb_gso_reset(struct sk_buff *skb)
 	skb_shinfo(skb)->gso_size = 0;
 	skb_shinfo(skb)->gso_segs = 0;
 	skb_shinfo(skb)->gso_type = 0;
+}
+
+static inline bool eth_type_vlan(__be16 ethertype)
+{
+	switch (ethertype) {
+	case htons(ETH_P_8021Q):
+	case htons(ETH_P_8021AD):
+		return true;
+	default:
+		return false;
+	}
 }
 #endif
 

@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include <avm/dt-bindings/mac_address.h>
+
+/*
+ * avm special mac address definitions
+ *
+ * AVM mac address definitions used by all ipq9574 and ipq5332 platforms
+ * are defined here. These include:
+ * - avm_mac_addr_macwifi_[n]
+ * - avm_mac_addr_maca
+ * - avm_mac_addr_macb
+ * - avm_mac_addr_macrouter_[n]
+ * - avm_mac_addr_macvoip_[n]
+ *
+ * Some mac address definitions must be set in the device specific dts.
+ * This is done by assigning the following labels to the corresponding
+ * Ethernet nodes and by adding the mac-address property to the node.
+ * The following labels are used:
+ * - avm_mac_addr_maceth_[n]
+ *
+ */
+&soc {
+	avm_mac_addr_macwifi_0: dummy {
+		mac-address = [000000000000];
+		avm,mac-name = "macwifi_0";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WIFI>;
+	};
+	avm_mac_addr_macwifi_1: dummy1 {
+		mac-address = [000000000000];
+		avm,mac-name = "macwifi_1";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WIFI>;
+	};
+	avm_mac_addr_macwifi_2: dummy2 {
+		mac-address = [000000000000];
+		avm,mac-name = "macwifi_2";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WIFI>;
+	};
+	avm_mac_addr_macwifi_3: dummy3 {
+		mac-address = [000000000000];
+		avm,mac-name = "macwifi_3";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WIFI>;
+	};
+	avm_mac_addr_macwifi_4: dummy4 {
+		mac-address = [000000000000];
+		avm,mac-name = "macwifi_4";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WIFI>;
+	};
+	avm_mac_addr_macwifi_5: dummy5 {
+		mac-address = [000000000000];
+		avm,mac-name = "macwifi_5";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WIFI>;
+	};
+	avm_mac_addr_macwifi_6: dummy6 {
+		mac-address = [000000000000];
+		avm,mac-name = "macwifi_6";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WIFI>;
+	};
+	avm_mac_addr_macwifi_7: dummy7 {
+		mac-address = [000000000000];
+		avm,mac-name = "macwifi_7";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WIFI>;
+	};
+	avm_mac_addr_macwifi_8: dummy8 {
+		mac-address = [000000000000];
+		avm,mac-name = "macwifi_8";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WIFI>;
+	};
+	avm_mac_addr_macwifi_9: dummy9 {
+		mac-address = [000000000000];
+		avm,mac-name = "macwifi_9";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WIFI>;
+	};
+	avm_mac_addr_macwifi_10: dummy10 {
+		mac-address = [000000000000];
+		avm,mac-name = "macwifi_10";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WIFI>;
+	};
+	avm_mac_addr_macwifi_11: dummy11 {
+		mac-address = [000000000000];
+		avm,mac-name = "macwifi_11";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WIFI>;
+	};
+	avm_mac_addr_macwifi_12: dummy12 {
+		mac-address = [000000000000];
+		avm,mac-name = "macwifi_12";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WIFI>;
+	};
+	avm_mac_addr_macwifi_13: dummy13 {
+		mac-address = [000000000000];
+		avm,mac-name = "macwifi_13";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WIFI>;
+	};
+	avm_mac_addr_macwifi_14: dummy14 {
+		mac-address = [000000000000];
+		avm,mac-name = "macwifi_14";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WIFI>;
+	};
+	avm_mac_addr_macwifi_15: dummy15 {
+		mac-address = [000000000000];
+		avm,mac-name = "macwifi_15";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WIFI>;
+	};
+	avm_mac_addr_maca: dummy16 {
+		mac-address = [000000000000];
+		avm,mac-name = "maca";
+	};
+	avm_mac_addr_macb: dummy17 {
+		mac-address = [000000000000];
+		avm,mac-name = "macb";
+	};
+	avm_mac_addr_macrouter_0: dummy18 {
+		mac-address = [000000000000];
+		avm,mac-name = "macrouter_0";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WAN>;
+	};
+	avm_mac_addr_macrouter_1: dummy19 {
+		mac-address = [000000000000];
+		avm,mac-name = "macrouter_1";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WAN>;
+	};
+	avm_mac_addr_macrouter_2: dummy20 {
+		mac-address = [000000000000];
+		avm,mac-name = "macrouter_2";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WAN>;
+	};
+	avm_mac_addr_macvoip_0: dummy21 {
+		mac-address = [000000000000];
+		avm,mac-name = "macvoip_0";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WAN>;
+	};
+	avm_mac_addr_macrouter_3: dummy22 {
+		mac-address = [000000000000];
+		avm,mac-name = "macrouter_3";
+		avm,mac-type = <AVM_MAC_ADDR_TYPE_WAN>;
+	};
+};

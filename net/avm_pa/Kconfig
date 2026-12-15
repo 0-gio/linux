@@ -102,19 +102,6 @@ config AVM_PA_SCH_LLQ
 	  To compile this code as a module, choose M here: the
 	  module will be called sch_llq.
 
-config AVM_PA_SCH_TACK
-	tristate "Ack compression accelerator (Turbo ACK)"
-	depends on NET_SCHED
-	default n
-	help
-	  Say Y here if you want to use the turbo ack accelerator which
-	  accelerates TCP traffic by merging TCP ACK packets on egress.
-
-	  To compile this driver as a module, choose M here: the module
-	  will be called sch_tack.
-
-	  If unsure, say N.
-
 config AVM_PA_GENERIC_CT
 	bool "AVM generic connection tracking interface"
 	depends on !AVM_GENERIC_CONNTRACK
@@ -134,5 +121,12 @@ config AVM_PA_GENERIC_CT_PP_SUPPORT
 	  running together. This allows the connection tracking with
 	  generic interface to distinguish between AVM_PA and vendor sessions.
           If unsure, say N.
+
+config AVM_PA_SKB_TRACE
+	bool "Packet tracing framework using dynamic network interfaces"
+	default y
+	help
+	  This packet tracing framework spawns dynamic network interfaces
+	  that can be used with tcpdump and other general infrastructure.
 
 source "net/avm_pa/sch_cake/Kconfig"

@@ -1,21 +1,9 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
 /dts-v1/;
-/*
- * Copyright (c) 2017, The Linux Foundation. All rights reserved.
- *
- * Permission to use, copy, modify, and/or distribute this software for any
- * purpose with or without fee is hereby granted, provided that the above
- * copyright notice and this permission notice appear in all copies.
- *
- * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
- * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
- * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
- * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
- * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
- * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
- */
-#include "qcom-ipq807x-soc.dtsi"
-#include "qcom-ipq807x-audio.dtsi"
+
+#include "ipq8074.dtsi"
+#include "ipq8074-audio.dtsi"
 
 / {
 	#address-cells = <0x2>;
@@ -59,6 +47,8 @@
 		};
 	};
 };
+
+/delete-node/ &hsuart_pins;
 
 &tlmm {
 	mdio_pins: mdio_pinmux {
@@ -246,7 +236,7 @@
 		#size-cells = <0>;
 		pinctrl-0 = <&mdio_pins>;
 		pinctrl-names = "default";
-		phy-reset-gpio = <&tlmm 37 0 &tlmm 44 1>;
+		phy-reset-gpio = <&tlmm 37 GPIO_ACTIVE_LOW &tlmm 44 GPIO_ACTIVE_LOW>;
 		phy0: ethernet-phy@0 {
 			reg = <0>;
 		};

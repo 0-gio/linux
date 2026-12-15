@@ -269,9 +269,8 @@ static inline void check_complete_memory_pool(struct _memory_pool *pmp)
 	while (memlist) {
 		unsigned int use = atomic_read(&memlist->used);
 
-		if (CHECK_MEMORY_USED(use) && check_memory(txt, memlist, 0)) {
+		if (CHECK_MEMORY_USED(use) && check_memory(txt, memlist, 0))
 			break;
-		}
 		memlist = memlist->u.next;
 	}
 #endif /*--- #if defined(MEMORY_CORRUPT_DEBUG) ---*/
@@ -282,14 +281,12 @@ static inline void check_complete_memory_pool(struct _memory_pool *pmp)
 static void register_memory_pool(struct _memory_pool *pmp)
 {
 #if defined(__KERNEL__)
-	if (down_interruptible(&mempool_list_sema)) {
+	if (down_interruptible(&mempool_list_sema))
 		return;
-	}
 	list_add(&pmp->list, &mempool_list);
 #if defined(CONFIG_PROC_FS)
-	if (mempoolprocdir == NULL) {
+	if (!mempoolprocdir)
 		mempoolprocdir = proc_mkdir(PROC_MEMPOOLDIR, NULL);
-	}
 	if (mempoolprocdir) {
 		proc_create(pmp->poolname, 0440, mempoolprocdir,
 			    &mempoolstat_fops);
@@ -307,9 +304,8 @@ static struct _memory_pool *get_memory_pool_by_name(const char *poolname)
 	struct _memory_pool *pmp;
 
 	list_for_each_entry(pmp, &mempool_list, list) {
-		if (strcmp(pmp->poolname, poolname) == 0) {
+		if (strcmp(pmp->poolname, poolname) == 0)
 			return pmp;
-		}
 	}
 	return NULL;
 }
@@ -321,9 +317,8 @@ static void release_memory_pool(struct _memory_pool *pmp)
 {
 #if defined(__KERNEL__)
 
-	if (down_interruptible(&mempool_list_sema)) {
+	if (down_interruptible(&mempool_list_sema))
 		return;
-	}
 	list_del(&pmp->list);
 #if defined(CONFIG_PROC_FS)
 	if (mempoolprocdir) {
@@ -342,12 +337,10 @@ static void simplemempool_dump_all(void)
 {
 	struct _memory_pool *pmp;
 
-	if (down_interruptible(&mempool_list_sema)) {
+	if (down_interruptible(&mempool_list_sema))
 		return;
-	}
-	list_for_each_entry(pmp, &mempool_list, list) {
+	list_for_each_entry(pmp, &mempool_list, list)
 		simplemempool_dump(pmp);
-	}
 	up(&mempool_list_sema);
 }
 
@@ -358,9 +351,8 @@ static void simplemempool_check_all(void)
 {
 	struct _memory_pool *pmp;
 
-	if (down_interruptible(&mempool_list_sema)) {
+	if (down_interruptible(&mempool_list_sema))
 		return;
-	}
 	list_for_each_entry(pmp, &mempool_list, list) {
 		pr_err("check: mempool: %s act_used=%lu\n", pmp->poolname,
 		       pmp->act_used);
@@ -390,9 +382,8 @@ static int dump_memory_pool(const char *prefix, struct _memory_pool *pmp,
 					   sizeof(struct _memory_list) *
 						   table_elements,
 				   GFP_ATOMIC);
-		if (pmp_proc == NULL) {
+		if (!pmp_proc)
 			return 1;
-		}
 		memtable = (struct _memory_list *)(pmp_proc + 1);
 	}
 	rte_spin_lock_irqsave(&pmp->memlock, flags);
@@ -418,11 +409,10 @@ static int dump_memory_pool(const char *prefix, struct _memory_pool *pmp,
 				MEMLIST_OFFSET(pmp, memlist->prev),
 				MEMLIST_OFFSET(pmp, memprev));
 		}
-		if (CHECK_MEMORY_USED(use)) {
+		if (CHECK_MEMORY_USED(use))
 			used++;
-		} else if (maxfree_size < memlist->size) {
+		else if (maxfree_size < memlist->size)
 			maxfree_size = memlist->size;
-		}
 		if (CHECK_MEMORY_USED(use) &&
 		    (memlist->size > greatest_blocksize)) {
 			greatest_blocksize = memlist->size;
@@ -502,9 +492,8 @@ static int dump_memory_pool(const char *prefix, struct _memory_pool *pmp,
 			       CHECK_MEMORY_READED(use) ? "   " : "NEW",
 			       memlist->demand_size, memlist->size,
 			       memlist->caller, comm, is_kstrdup ? "" : "\n");
-			if (is_kstrdup) {
+			if (is_kstrdup)
 				pr_info(" '%s'\n", (char *)memlist->u.memaddr);
-			}
 		}
 #else /*--- #if defined(DEBUG_MEMORYPOOL_TRACE) ---*/
 		pr_err("[%4lu] %p used=%u %s size=%5u(%5u)%s\n", i,
@@ -517,11 +506,10 @@ static int dump_memory_pool(const char *prefix, struct _memory_pool *pmp,
 		pr_err("... further elements exist (%lu)\n",
 		       entry_idx - table_elements);
 	}
-	if (pmp->failed) {
+	if (pmp->failed)
 		snprintf(txt, sizeof(txt), "Alloc failed=%lu ", pmp->failed);
-	} else {
+	else
 		txt[0] = 0;
-	}
 	if (minimal && greatest_blocksize && memtable) {
 		if (greatest_entry < table_elements) {
 			char *comm = "";
@@ -577,16 +565,14 @@ static inline int check_memory_entry(struct _memory_list *mem_entry,
 {
 	if (mem_entry->u.next) {
 		if ((unsigned char *)mem_entry->u.next !=
-		    (unsigned char *)mem_entry + mem_entry->size) {
+		    (unsigned char *)mem_entry + mem_entry->size)
 			return 1;
-		}
 		return 0;
 	}
 	if (mem_entry->size + ((unsigned long)mem_entry -
 			       (unsigned long)pmp->memlist_anchor) >
-	    pmp->pool_size) {
+	    pmp->pool_size)
 		return 2;
-	}
 	return 0;
 }
 
@@ -677,9 +663,8 @@ static struct _memory_list *get_memory(struct _memory_pool *pmp,
 				memlist->size = needed_size;
 				pmp->act_entries++;
 			}
-			if (next) {
+			if (next)
 				next->prev = memlist;
-			}
 #if defined(DEBUG_MEMORYPOOL_TRACE)
 			memlist->caller = caller;
 #endif /*--- #if defined(DEBUG_MEMORYPOOL_TRACE) ---*/
@@ -693,9 +678,8 @@ static struct _memory_list *get_memory(struct _memory_pool *pmp,
 			}
 #endif /*--- #if defined(MY_TESTMEMPOOL) ---*/
 			pmp->act_used += memlist->size;
-			if (pmp->act_used > pmp->max_used) {
+			if (pmp->act_used > pmp->max_used)
 				pmp->max_used = pmp->act_used;
-			}
 			memlist->demand_size = size;
 			check_memory_init(memlist);
 			atomic_set(&memlist->used, MEMORYPOOL_MAGIC | 0x1);
@@ -719,9 +703,8 @@ static struct _memory_list *get_memory(struct _memory_pool *pmp,
 		}
 		memlist = memlist->u.next;
 	}
-	if (best_match && memlistmatch) {
+	if (best_match && memlistmatch)
 		return get_memory(pmp, memlistmatch, size, 0, caller);
-	}
 	DBG_TRC("%s error: can't reserve memory for size=%u (%pS)\n", __func__,
 		size, caller);
 	return NULL;
@@ -743,9 +726,8 @@ static int put_memory(struct _memory_pool *pmp, struct _memory_list *entry)
 	if (CHECK_MEMORY_ENTRY(use) == 0) {
 		char *name = NULL;
 
-		if (!is_rte_context()) {
+		if (!is_rte_context())
 			name = current->comm;
-		}
 		DBG_ERR("%s error: invalid memorypool(%s)-entry %p [%s]\n",
 			__func__, pmp->poolname, memlist, name ? name : "");
 		return -1;
@@ -776,9 +758,8 @@ static int put_memory(struct _memory_pool *pmp, struct _memory_list *entry)
 				atomic_set(&memlist->used, 0);
 				pmp->act_entries--;
 			}
-			if (memnext) {
+			if (memnext)
 				memnext->prev = memlist;
-			}
 		}
 		atomic_set(&memlist->used, MEMORYPOOL_MAGIC);
 		mb();
@@ -794,9 +775,8 @@ static struct _memory_pool *alloc_pool(unsigned int alloc_size)
 	struct _memory_pool *pmp =
 		alloc_pages_exact(alloc_size, GFP_KERNEL | __GFP_ZERO);
 
-	if (pmp) {
+	if (pmp)
 		pmp->alloc_size = alloc_size;
-	}
 	return pmp;
 }
 
@@ -815,23 +795,20 @@ void *simplemempool_alloc_init(const char *name, unsigned int pool_size)
 		       __func__);
 		return NULL;
 	}
-	if (name) {
+	if (name)
 		name_len = strlen(name) + 1;
-	}
 	header_len = ALIGN_SIZE(sizeof(struct _memory_pool) + name_len) +
-		     max(sizeof(struct _memory_list), (1U << ALIGN_SHIFT));
+		     max(sizeof(struct _memory_list), (size_t)(1U << ALIGN_SHIFT));
 	pool_size = ALIGN_SIZE(pool_size);
 	pmp = alloc_pool(pool_size + header_len);
 	DBG_TRC("%s(%u)\n", __func__, pool_size);
-	if (pmp == NULL) {
+	if (!pmp)
 		return NULL;
-	}
 	pmp->pool_size = pool_size;
 	pmp->poolname = (char *)(pmp + 1);
 	rte_spin_lock_init(&pmp->memlock);
-	if (name) {
+	if (name)
 		strcpy(pmp->poolname, name);
-	}
 	anchor = (struct _memory_list *)
 			 ((unsigned long)pmp + header_len -
 			    sizeof(struct _memory_list)); /* somit sind alle Memory-Startdressen auf ALIGN_SIZE() aligned */
@@ -862,9 +839,8 @@ void simplemempool_alloc_exit(void *_pmp)
 	if (pmp) {
 		release_memory_pool(pmp);
 		atomic_sub(1, &pmp->linkcount);
-		while ((atomic_read(&pmp->linkcount) > 0) && try_cnt--) {
+		while ((atomic_read(&pmp->linkcount) > 0) && try_cnt--)
 			schedule_timeout(HZ / 10);
-		}
 		if (atomic_read(&pmp->linkcount)) {
 			dump_memory_pool(
 				"Error - further reference on Memorypool exist",
@@ -881,9 +857,8 @@ static void simplemempool_dump(void *_pmp)
 {
 	struct _memory_pool *pmp = (struct _memory_pool *)_pmp;
 
-	if (!is_rte_context() && pmp) {
+	if (!is_rte_context() && pmp)
 		dump_memory_pool("Memorypool", pmp, NULL, 0);
-	}
 }
 
 /**
@@ -897,9 +872,8 @@ void *simplemempool_alloc(void *_pmp, unsigned int size, int zero, void *caller)
 	unsigned long flags;
 
 	DBG_TRC("%s(%u)\n", __func__, size);
-	if (!unlikely(pmp)) {
+	if (!unlikely(pmp))
 		return NULL;
-	}
 	atomic_add(1, &pmp->linkcount);
 	rte_spin_lock_irqsave(&pmp->memlock, flags);
 	/*--- best-Match-Suche, wenn Erster nicht frei bzw Erster kleiner als die Haelfte des Pools ---*/
@@ -910,18 +884,17 @@ void *simplemempool_alloc(void *_pmp, unsigned int size, int zero, void *caller)
 	mementry =
 		get_memory(pmp, pmp->memlist_anchor, size, best_match, caller);
 	rte_spin_unlock_irqrestore(&pmp->memlock, flags);
-	if (mementry == NULL) {
+	if (!mementry) {
 		char txt[256];
 
 		dump_stack();
 		snprintf(txt, sizeof(txt),
 			 "%s: [%s] Error: Can't reserve Memory size=%u %pS\n",
 			 __func__, pmp->poolname, size, caller);
-		if (pmp->failed++ < 10) {
+		if (pmp->failed++ < 10)
 			dump_memory_pool(txt, pmp, NULL, 1);
-		} else {
+		else
 			rte_panic(txt);
-		}
 		atomic_sub(1, &pmp->linkcount);
 		return mementry;
 	}
@@ -929,9 +902,8 @@ void *simplemempool_alloc(void *_pmp, unsigned int size, int zero, void *caller)
 #if defined(MEMORY_CORRUPT_DEBUG)
 	/*--- pr_err("%s:MemoryPool(%s) %pS entry %p(%p) size=%u(%u)\n", __func__, pmp->poolname, caller, mementry, ptr, mementry->demand_size, mementry->size); ---*/
 #endif /*--- #if defined(MEMORY_CORRUPT_DEBUG) ---*/
-	if (zero) {
+	if (zero)
 		memset(ptr, 0, size);
-	}
 	return ptr;
 }
 EXPORT_SYMBOL(simplemempool_alloc);
@@ -945,12 +917,10 @@ void simplemempool_free(void *_pmp, const void *ptr, void *caller)
 	int ret;
 	unsigned long flags;
 
-	if (ptr == NULL) {
+	if (!ptr)
 		return;
-	}
-	if (!unlikely(pmp)) {
+	if (!unlikely(pmp))
 		return;
-	}
 	mementry = ((struct _memory_list *)ptr) - 1;
 	DBG_TRC("%s(%p)\n", __func__, mementry);
 	rte_spin_lock_irqsave(&pmp->memlock, flags);
@@ -963,9 +933,8 @@ void simplemempool_free(void *_pmp, const void *ptr, void *caller)
 		pr_err("%s: Can't find ptr=%p %s(pool-area: %p - size=%lu)  %pS\n",
 		       __func__, ptr, in_pool_area ? "" : "outside pool! ",
 		       pmp->memlist_anchor, pmp->pool_size, caller);
-		if (in_pool_area) {
+		if (in_pool_area)
 			simplemempool_dump(_pmp);
-		}
 	} else {
 		atomic_sub(1, &pmp->linkcount);
 	}
@@ -982,20 +951,17 @@ int simplemempool_size(void *_pmp, const void *ptr)
 	int size = -1;
 	unsigned int use;
 
-	if (ptr == NULL) {
+	if (!ptr)
 		return size;
-	}
-	if (!unlikely(pmp)) {
+	if (!unlikely(pmp))
 		return size;
-	}
 	mementry = ((struct _memory_list *)ptr) - 1;
 	rte_spin_lock_irqsave(&pmp->memlock, flags);
 	use = atomic_read(&mementry->used);
-	if (CHECK_MEMORY_USED(use)) {
+	if (CHECK_MEMORY_USED(use))
 		size = mementry->demand_size;
-	} else {
+	else
 		check_memory(__func__, mementry, 1);
-	}
 	rte_spin_unlock_irqrestore(&pmp->memlock, flags);
 	return size;
 }
@@ -1010,9 +976,8 @@ static struct _memory_pool *get_mempool_by_ptr(const void *ptr)
 
 	list_for_each_entry(pmp, &mempool_list, list) {
 		atomic_add(1, &pmp->linkcount);
-		if (PTR_IN_AREA(ptr, pmp->memlist_anchor, pmp->pool_size)) {
+		if (PTR_IN_AREA(ptr, pmp->memlist_anchor, pmp->pool_size))
 			return pmp;
-		}
 		atomic_sub(1, &pmp->linkcount);
 	}
 	return NULL;
@@ -1040,16 +1005,14 @@ unsigned long get_simplemempool_area(unsigned long addr, unsigned long *caller,
 	struct _memory_list *memlist;
 
 	pmp = get_mempool_by_ptr((void *)addr);
-	if (pmp == NULL) {
+	if (!pmp)
 		return 0;
-	}
 	if (!rte_spin_trylock_irqsave(&pmp->memlock, flags)) {
 		put_mempool(pmp);
 		return 0;
 	}
-	if (mempool_name) {
+	if (mempool_name)
 		snprintf(mempool_name, mempool_name_size, "%s", pmp->poolname);
-	}
 	memlist = pmp->memlist_anchor;
 	while (memlist) {
 		unsigned int use = atomic_read(&memlist->used);
@@ -1109,13 +1072,11 @@ static unsigned int size_to_idx(unsigned int size)
 {
 	unsigned int idx = fls(size - 1);
 
-	if (idx <= MIN_MEMPOOL_SIZE_SHIFT) {
+	if (idx <= MIN_MEMPOOL_SIZE_SHIFT)
 		return 0;
-	}
 	idx -= MIN_MEMPOOL_SIZE_SHIFT;
-	if (idx >= ARRAY_SIZE(TestPoolHandle)) {
+	if (idx >= ARRAY_SIZE(TestPoolHandle))
 		idx = ARRAY_SIZE(TestPoolHandle) - 1;
-	}
 	return idx;
 }
 #endif /*--- #if defined(MY_TESTMEMPOOL) ---*/
@@ -1243,9 +1204,8 @@ int my_ksize(const void *ptr)
 			(struct _memory_pool *)TestPoolHandle[i];
 
 		if (TestPoolHandle[i] &&
-		    PTR_IN_AREA(ptr, pmp->memlist_anchor, pmp->pool_size)) {
+		    PTR_IN_AREA(ptr, pmp->memlist_anchor, pmp->pool_size))
 			return simplemempool_size(pmp, ptr);
-		}
 	}
 	return 0;
 }
@@ -1260,11 +1220,10 @@ void *my_krealloc(const void *p, size_t new_size, gfp_t flags,
 	unsigned int i;
 	void *ret;
 
-	if (p == NULL) {
+	if (!p) {
 		p = my_kmalloc(new_size, flags, caller);
-		if (p) {
+		if (p)
 			return (void *)p;
-		}
 	}
 	for (i = 0; i < ARRAY_SIZE(TestPoolHandle); i++) {
 		struct _memory_pool *pmp =
@@ -1274,13 +1233,11 @@ void *my_krealloc(const void *p, size_t new_size, gfp_t flags,
 		    PTR_IN_AREA(p, pmp->memlist_anchor, pmp->pool_size)) {
 			int ks = my_ksize(p);
 
-			if (ks >= (int)new_size) {
+			if (ks >= (int)new_size)
 				return (void *)p;
-			}
 			ret = my_kmalloc(new_size, flags, caller);
-			if (ret && p) {
+			if (ret && p)
 				memcpy(ret, p, ks);
-			}
 			return ret;
 		}
 	}
@@ -1296,9 +1253,8 @@ EXPORT_SYMBOL(my_krealloc);
 static int update_iter(struct _memorypool_proc *iter, loff_t pos)
 {
 	iter->pos = pos;
-	if (iter->pos >= min(iter->entries, iter->table_entries)) {
+	if (iter->pos >= min(iter->entries, iter->table_entries))
 		return 0;
-	}
 	return 1;
 }
 
@@ -1308,9 +1264,8 @@ static void *s_next(struct seq_file *m, void *p, loff_t *pos)
 {
 	(*pos)++;
 
-	if (!update_iter(m->private, *pos)) {
+	if (!update_iter(m->private, *pos))
 		return NULL;
-	}
 	return p;
 }
 
@@ -1318,9 +1273,8 @@ static void *s_next(struct seq_file *m, void *p, loff_t *pos)
  */
 static void *s_start(struct seq_file *m, loff_t *pos)
 {
-	if (!update_iter(m->private, *pos)) {
+	if (!update_iter(m->private, *pos))
 		return NULL;
-	}
 	return m->private;
 }
 
@@ -1358,9 +1312,8 @@ static int s_show(struct seq_file *m, void *p)
 		   CHECK_MEMORY_READED(use) ? "   " : "NEW",
 		   memlist->demand_size, memlist->size, memlist->caller, comm,
 		   is_kstrdup ? "" : "\n");
-	if (is_kstrdup) {
+	if (is_kstrdup)
 		seq_printf(m, " '%s'\n", (char *)memlist->u.memaddr);
-	}
 #else /*--- #if defined(DEBUG_MEMORYPOOL_TRACE) ---*/
 	seq_printf(m, "[%4lu] %p used=%u %s size=%5u(%5u) %s\n",
 		   (unsigned long)iter->pos, memlist->u.memaddr,
@@ -1418,11 +1371,10 @@ static int mempooldump_open(struct inode *inode, struct file *file)
 			   (char *)file->f_path.dentry->d_name.name :
 			   "";
 
-	if (down_interruptible(&mempool_list_sema)) {
+	if (down_interruptible(&mempool_list_sema))
 		return -EBUSY;
-	}
 	pmp = get_memory_pool_by_name(poolname);
-	if (pmp == NULL) {
+	if (!pmp) {
 		up(&mempool_list_sema);
 		return -EINVAL;
 	}
@@ -1436,9 +1388,8 @@ static int mempooldump_open(struct inode *inode, struct file *file)
 	 */
 	ret = seq_open(file, &mempool_op);
 	((struct seq_file *)file->private_data)->private = iter;
-	if (ret) {
+	if (ret)
 		up(&mempool_list_sema);
-	}
 	return ret;
 }
 
@@ -1477,17 +1428,16 @@ static const struct proc_ops mempoolstat_fops = {
  */
 char *human_time(char *buf, double time)
 {
-	if (time < 1e-6) {
+	if (time < 1e-6)
 		sprintf(buf, "%lf psec", time * 1e9);
-	} else if (time < 1e-3) {
+	else if (time < 1e-3)
 		sprintf(buf, "%lf nsec", time * 1e6);
-	} else if (time < 1e-0) {
+	else if (time < 1e-0)
 		sprintf(buf, "%lf usec", time * 1e3);
-	} else if (time < 1e3) {
+	else if (time < 1e3)
 		sprintf(buf, "%lf msec", time * 1e0);
-	} else {
+	else
 		sprintf(buf, "%lf sec", time / 1e3);
-	}
 	return buf;
 }
 
@@ -1510,9 +1460,8 @@ int main(int arc, char **argv)
 	for (i = 0; i < 500000; i++) {
 		idx = rand() % (ARRAY_SIZE(p) - 1);
 		size = rand() % 200;
-		if (size == 0) {
+		if (size == 0)
 			continue;
-		}
 		if (p[idx]) {
 			simplemempool_free(pmp, p[idx], NULL);
 			ops++;
@@ -1521,9 +1470,8 @@ int main(int arc, char **argv)
 		}
 		p[idx] = simplemempool_alloc(pmp, size, 1, NULL);
 		ops++;
-		if (p[idx]) {
+		if (p[idx])
 			memset(p[idx], size & 0xFF, size);
-		}
 	}
 	gettimeofday(&te, NULL);
 	simplemempool_dump(pmp);
