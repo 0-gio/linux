@@ -37,10 +37,10 @@ export AVM_KCONFIG_CONFIG = avm/conf/linux-5.4.maple
 #reproducibility = yes
 
 ifneq ($(reproducibility),)
-export SOURCE_DATE_EPOCH = 1793980963
+export SOURCE_DATE_EPOCH = 1792748830
 export KBUILD_BUILD_USER = kbuild-team
 export KBUILD_BUILD_HOST = core.avm.de
-export KBUILD_BUILD_TIMESTAMP = 2026-11-06
+export KBUILD_BUILD_TIMESTAMP = 2026-10-23
 endif
 
 # Disable diffconfig output by default.  Re-enable by un-commenting the
