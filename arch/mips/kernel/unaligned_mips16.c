@@ -34,11 +34,16 @@
 #include <asm/inst_mips16.h>
 #include <asm/uaccess.h>
 #include <asm/system.h>
-#include <linux/proc_fs.h>
-#include "unaligned.h"
 
 #define REG_SP 29
 #define REG_RA 31
+
+#ifdef CONFIG_DEBUG_FS
+extern u32 unaligned_instructions;
+extern u32 unaligned_action;
+#else
+#define unaligned_action UNALIGNED_ACTION_QUIET
+#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -46,29 +51,18 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
 	void __user *addr, unsigned int __user *pc)
 {
 	union mips16_instruction insn;
-    char inst_buf[16];
 
 #ifdef __BIG_ENDIAN
     short offset, rx, ry;
     unsigned char *base, *val;
     unsigned int dest = 0;
-    unsigned int res;
 #endif
-	siginfo_t info;
 
-    inst_buf[0]   = 0;
 	regs->regs[0] = 0;
 
     if(read_mips16_insn(&insn, (unsigned int)pc & ~0x1 ))
         goto sigsegv;
 
-    if(unaligned_action & UNALIGNED_WARN) {
-        if(MIPS16_INSN_SIZE(insn.meta.opcode) > 2) {
-            sprintf(inst_buf, " 0x%04x 0x%04x", insn.halfword[0], insn.halfword[1]);
-        } else {
-            sprintf(inst_buf, " 0x%04x", insn.halfword[0]);
-        }
-    }
     switch (insn.meta.opcode) {
 #ifdef __BIG_ENDIAN
         case mips16_op_lwsp: /*--- load word SP-relative ---*/
@@ -79,51 +73,16 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
             else
                 base = (unsigned char *)regs->cp0_epc; /*--- in delay slot: addr of jump instruction ---*/
 
-            if(unaligned_action & UNALIGNED_WARN) {
-                printk(KERN_ERR "[%s] %s:LW%s%s r%d, 0x%x ( %s ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,
-                         inst_buf,
-                        (insn.meta.opcode == mips16_op_lwsp) ? "SP" : "PC",
-                        insn.meta.is_extended ? "_EXT" : "", rx,  offset, 
-                        (insn.meta.opcode == mips16_op_lwsp) ? "SP" : "PC",
-                        regs->regs[rx], (unsigned int)base,  offset);
-            }
+            printk(KERN_ERR "[%s] LW%s%s r%d, 0x%x ( %s ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
+                    (insn.meta.opcode == mips16_op_lwsp) ? "SP" : "PC",
+                    insn.meta.is_extended ? "_EXT" : "", rx,  offset, 
+                    (insn.meta.opcode == mips16_op_lwsp) ? "SP" : "PC",
+                    regs->regs[rx], (unsigned int)base,  offset);
 
-            if (!access_ok(VERIFY_READ, addr, 4))
-                goto sigbus;
-
-            /*--- dest |= base[offset + 0] << 24; ---*/
-            /*--- dest |= base[offset + 1] << 16; ---*/
-            /*--- dest |= base[offset + 2] <<  8; ---*/
-            /*--- dest |= base[offset + 3] <<  0; ---*/
-
-            __asm__ __volatile__ (".set\tnoat\n"
-                    "1:\tlbu\t$1, 0(%2)\n"
-                    "sll\t$1, 0x18\n\t"
-                    "or\t%0, $1\n\t"
-                    "2:\tlbu\t$1, 1(%2)\n\t"
-                    "sll\t$1, 0x10\n\t"
-                    "or\t%0, $1\n\t"
-                    "3:\tlbu\t$1, 2(%2)\n\t"
-                    "sll\t$1, 0x8\n\t"
-                    "or\t%0, $1\n\t"
-                    "4:\tlbu\t$1, 3(%2)\n\t"
-                    "or\t%0, $1\n\t"
-                    "li\t%1, 0\n"
-                    "5:\t.set\tat\n\t"
-                    ".section\t.fixup,\"ax\"\n\t"
-                    "6:\tli\t%1, %3\n\t"
-                    "j\t5b\n\t"
-                    ".previous\n\t"
-                    ".section\t__ex_table,\"a\"\n\t"
-                    STR(PTR)"\t1b, 6b\n\t"
-                    STR(PTR)"\t2b, 6b\n\t"
-                    STR(PTR)"\t3b, 6b\n\t"
-                    STR(PTR)"\t4b, 6b\n\t"
-                    ".previous"
-                    : "+r" (dest), "=r" (res)
-                    : "r" (&base[offset]), "i" (-EFAULT));
-            if (res)
-                goto fault;
+            dest |= base[offset + 0] << 24;
+            dest |= base[offset + 1] << 16;
+            dest |= base[offset + 2] <<  8;
+            dest |= base[offset + 3] <<  0;
 
             if((insn.meta.opcode == mips16_op_lwpc) && (((int)base+offset) & 0x11)) {
                 /*--- => XXX auch wenn (!insn.meta.is_extended)? Oder dann nur unteren 2 Bits löschen? ---*/
@@ -139,50 +98,15 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
             get_mips16_rxy(&insn, &rx, &ry, &offset, 2);
             base  = (unsigned char *)(regs->regs[rx]);
 
-            if(unaligned_action & UNALIGNED_WARN) {
-                printk(KERN_ERR "[%s] %s:LW%s r%d, 0x%x ( r%d ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
-                         inst_buf,
-                        insn.meta.is_extended ? "_EXT" : "", ry, offset, rx, regs->regs[ry], (unsigned int)base,  offset);
-            }
+            printk(KERN_ERR "[%s] LW%s r%d, 0x%x ( r%d ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
+                    insn.meta.is_extended ? "_EXT" : "", ry, offset, rx, regs->regs[ry], (unsigned int)base,  offset);
 
-            if (!access_ok(VERIFY_READ, addr, 4))
-                goto sigbus;
-
-            /*--- dest |= base[offset + 0] << 24; ---*/
-            /*--- dest |= base[offset + 1] << 16; ---*/
-            /*--- dest |= base[offset + 2] <<  8; ---*/
-            /*--- dest |= base[offset + 3] <<  0; ---*/
-
-            __asm__ __volatile__ (".set\tnoat\n"
-                    "1:\tlbu\t$1, 0(%2)\n"
-                    "sll\t$1, 0x18\n\t"
-                    "or\t%0, $1\n\t"
-                    "2:\tlbu\t$1, 1(%2)\n\t"
-                    "sll\t$1, 0x10\n\t"
-                    "or\t%0, $1\n\t"
-                    "3:\tlbu\t$1, 2(%2)\n\t"
-                    "sll\t$1, 0x8\n\t"
-                    "or\t%0, $1\n\t"
-                    "4:\tlbu\t$1, 3(%2)\n\t"
-                    "or\t%0, $1\n\t"
-                    "li\t%1, 0\n"
-                    "5:\t.set\tat\n\t"
-                    ".section\t.fixup,\"ax\"\n\t"
-                    "6:\tli\t%1, %3\n\t"
-                    "j\t5b\n\t"
-                    ".previous\n\t"
-                    ".section\t__ex_table,\"a\"\n\t"
-                    STR(PTR)"\t1b, 6b\n\t"
-                    STR(PTR)"\t2b, 6b\n\t"
-                    STR(PTR)"\t3b, 6b\n\t"
-                    STR(PTR)"\t4b, 6b\n\t"
-                    ".previous"
-                    : "+r" (dest), "=r" (res)
-                    : "r" (&base[offset]), "i" (-EFAULT));
-            if (res)
-                goto fault;
+            dest |= base[offset + 0] << 24;
+            dest |= base[offset + 1] << 16;
+            dest |= base[offset + 2] <<  8;
+            dest |= base[offset + 3] <<  0;
             regs->regs[ry] = dest;
-
+    
             compute_return_epc(regs);
             break;
 
@@ -191,38 +115,11 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
             get_mips16_rxy(&insn, &rx, &ry, &offset, 1);
             base  = (unsigned char *)(regs->regs[rx]);
 
-            if(unaligned_action & UNALIGNED_WARN) {
-                printk(KERN_ERR "[%s] %s: LH%s r%d, 0x%x ( r%d ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
-                         inst_buf,
-                        insn.meta.is_extended ? "_EXT" : "", ry, offset, rx, regs->regs[ry], (unsigned int)base,  offset);
-            }
+            printk(KERN_ERR "[%s] LH%s r%d, 0x%x ( r%d ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
+                    insn.meta.is_extended ? "_EXT" : "", ry, offset, rx, regs->regs[ry], (unsigned int)base,  offset);
 
-            /*--- dest |= base[offset + 0] << 8; ---*/
-            /*--- dest |= base[offset + 1] << 0; ---*/
-
-            if (!access_ok(VERIFY_READ, addr, 2))
-                goto sigbus;
-
-            __asm__ __volatile__ (".set\tnoat\n"
-                    "1:\tlbu\t$1, 0(%2)\n"
-                    "sll\t$1, 0x8\n\t"
-                    "or\t%0, $1\n\t"
-                    "2:\tlbu\t$1, 1(%2)\n\t"
-                    "or\t%0, $1\n\t"
-                    "li\t%1, 0\n"
-                    "3:\t.set\tat\n\t"
-                    ".section\t.fixup,\"ax\"\n\t"
-                    "4:\tli\t%1, %3\n\t"
-                    "j\t3b\n\t"
-                    ".previous\n\t"
-                    ".section\t__ex_table,\"a\"\n\t"
-                    STR(PTR)"\t1b, 4b\n\t"
-                    STR(PTR)"\t2b, 4b\n\t"
-                    ".previous"
-                    : "+r" (dest), "=r" (res)
-                    : "r" (&base[offset]), "i" (-EFAULT));
-            if (res)
-                goto fault;
+            dest |= base[offset + 0] << 8;
+            dest |= base[offset + 1] << 0;
             regs->regs[ry] = (insn.meta.opcode == mips16_op_lh) ? (short)dest : (unsigned short)dest;
             compute_return_epc(regs);
             break;
@@ -232,37 +129,11 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
             base = (unsigned char *)(regs->regs[rx]);
             val  = (unsigned char *)&(regs->regs[ry]);
 
-            if(unaligned_action & UNALIGNED_WARN) {
-                printk(KERN_ERR "[%s] %s: SH%s r%d, 0x%x ( r%d ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
-                         inst_buf,
-                        insn.meta.is_extended ? "_EXT" : "", ry, offset, rx, regs->regs[ry], (unsigned int)base,  offset);
-            }
+            printk(KERN_ERR "[%s] SH%s r%d, 0x%x ( r%d ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
+                    insn.meta.is_extended ? "_EXT" : "", ry, offset, rx, regs->regs[ry], (unsigned int)base,  offset);
 
-            if (!access_ok(VERIFY_WRITE, addr, 2))
-                goto sigbus;
-
-            /*--- base[offset + 0] = val[0]; ---*/
-            /*--- base[offset + 1] = val[1]; ---*/
-
-            __asm__ __volatile__ (".set\tnoat\n"
-                    "lbu\t$1, 0(%3)\n"
-                    "1:\tsb\t$1, 0(%1)\n"
-                    "lbu\t$1, 1(%3)\n"
-                    "2:\tsb\t$1, 1(%1)\n"
-                    "li\t%0, 0\n"
-                    "3:\t.set\tat\n\t"
-                    ".section\t.fixup,\"ax\"\n\t"
-                    "4:\tli\t%0, %2\n\t"
-                    "j\t3b\n\t"
-                    ".previous\n\t"
-                    ".section\t__ex_table,\"a\"\n\t"
-                    STR(PTR)"\t1b, 4b\n\t"
-                    STR(PTR)"\t2b, 4b\n\t"
-                    ".previous"
-                    : "=r" (res) 
-                    : "r" (&base[offset]), "i" (-EFAULT), "r" (&val[0]));
-            if (res)
-                goto fault;
+            base[offset + 0] = val[0];
+            base[offset + 1] = val[1];
             compute_return_epc(regs);
             break;
 
@@ -271,45 +142,13 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
             base = (unsigned char *)(regs->regs[rx]);
             val  = (unsigned char *)&(regs->regs[ry]);
 
-            if(unaligned_action & UNALIGNED_WARN) {
-                printk(KERN_ERR "[%s] %s: SW%s r%d, 0x%x ( r%d ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
-                         inst_buf,
-                        insn.meta.is_extended ? "_EXT" : "", ry, offset, rx, regs->regs[ry], (unsigned int)base,  offset);
-            }
+            printk(KERN_ERR "[%s] SW%s r%d, 0x%x ( r%d ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
+                    insn.meta.is_extended ? "_EXT" : "", ry, offset, rx, regs->regs[ry], (unsigned int)base,  offset);
 
-            if (!access_ok(VERIFY_WRITE, addr, 4))
-                goto sigbus;
-
-            /*--- base[offset + 0] = val[0]; ---*/
-            /*--- base[offset + 1] = val[1]; ---*/
-            /*--- base[offset + 2] = val[2]; ---*/
-            /*--- base[offset + 3] = val[3]; ---*/
-
-            __asm__ __volatile__ (".set\tnoat\n"
-                    "lbu\t$1, 0(%3)\n"
-                    "1:\tsb\t$1, 0(%1)\n"
-                    "lbu\t$1, 1(%3)\n"
-                    "2:\tsb\t$1, 1(%1)\n"
-                    "lbu\t$1, 2(%3)\n"
-                    "3:\tsb\t$1, 2(%1)\n"
-                    "lbu\t$1, 3(%3)\n"
-                    "4:\tsb\t$1, 3(%1)\n"
-                    "li\t%0, 0\n"
-                    "5:\t.set\tat\n\t"
-                    ".section\t.fixup,\"ax\"\n\t"
-                    "6:\tli\t%0, %2\n\t"
-                    "j\t5b\n\t"
-                    ".previous\n\t"
-                    ".section\t__ex_table,\"a\"\n\t"
-                    STR(PTR)"\t1b, 6b\n\t"
-                    STR(PTR)"\t2b, 6b\n\t"
-                    STR(PTR)"\t3b, 6b\n\t"
-                    STR(PTR)"\t4b, 6b\n\t"
-                    ".previous"
-                    : "=r" (res) 
-                    : "r" (&base[offset]), "i" (-EFAULT), "r" (&val[0]));
-            if (res)
-                goto fault;
+            base[offset + 0] = val[0];
+            base[offset + 1] = val[1];
+            base[offset + 2] = val[2];
+            base[offset + 3] = val[3];
             compute_return_epc(regs);
             break;
 
@@ -326,44 +165,13 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
             base = (unsigned char *)(regs->regs[REG_SP]);
             val  = (unsigned char *)&(regs->regs[rx]);
 
-            if(unaligned_action & UNALIGNED_WARN) {
-                printk(KERN_ERR "[%s] %s: SWSP%s r%d, 0x%x ( SP ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
-                         inst_buf,
-                        insn.meta.is_extended ? "_EXT" : "", rx, offset, regs->regs[rx], (unsigned int)base,  offset);
-            }
+            printk(KERN_ERR "[%s] SWSP%s r%d, 0x%x ( SP ) #   0x%lx = *(unsigned int *)(0x%x + 0x%x)\n", __FUNCTION__,  
+                    insn.meta.is_extended ? "_EXT" : "", rx, offset, regs->regs[rx], (unsigned int)base,  offset);
 
-            if (!access_ok(VERIFY_WRITE, addr, 4))
-                goto sigbus;
-
-            /*--- base[offset + 0] = val[0]; ---*/
-            /*--- base[offset + 1] = val[1]; ---*/
-            /*--- base[offset + 2] = val[2]; ---*/
-            /*--- base[offset + 3] = val[3]; ---*/
-            __asm__ __volatile__ (".set\tnoat\n"
-                    "lbu\t$1, 0(%3)\n"
-                    "1:\tsb\t$1, 0(%1)\n"
-                    "lbu\t$1, 1(%3)\n"
-                    "2:\tsb\t$1, 1(%1)\n"
-                    "lbu\t$1, 2(%3)\n"
-                    "3:\tsb\t$1, 2(%1)\n"
-                    "lbu\t$1, 3(%3)\n"
-                    "4:\tsb\t$1, 3(%1)\n"
-                    "li\t%0, 0\n"
-                    "5:\t.set\tat\n\t"
-                    ".section\t.fixup,\"ax\"\n\t"
-                    "6:\tli\t%0, %2\n\t"
-                    "j\t5b\n\t"
-                    ".previous\n\t"
-                    ".section\t__ex_table,\"a\"\n\t"
-                    STR(PTR)"\t1b, 6b\n\t"
-                    STR(PTR)"\t2b, 6b\n\t"
-                    STR(PTR)"\t3b, 6b\n\t"
-                    STR(PTR)"\t4b, 6b\n\t"
-                    ".previous"
-                    : "=r" (res) 
-                    : "r" (&base[offset]), "i" (-EFAULT), "r" (&val[0]));
-            if (res)
-                goto fault;
+            base[offset + 0] = val[0];
+            base[offset + 1] = val[1];
+            base[offset + 2] = val[2];
+            base[offset + 3] = val[3];
             compute_return_epc(regs);
             break;
 
@@ -377,46 +185,27 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
 
 	return;
 
-#ifdef __BIG_ENDIAN
-fault: 
+/*--- fault: ---*/
 	/*--- Did we have an exception handler installed? ---*/
-	if (fixup_exception(regs))
-		return;
+	/*--- if (fixup_exception(regs)) ---*/
+		/*--- return; ---*/
 
-	die_if_kernel("Unhandled kernel unaligned access", regs);
+	/*--- die_if_kernel("Unhandled kernel unaligned access", regs); ---*/
+	/*--- send_sig(SIGSEGV, current, 1); ---*/
 
-    info.si_signo = SIGSEGV;
-    info.si_errno = 0;
-    info.si_code = SEGV_MAPERR;
-    info.si_addr = (void __user *) addr;
-	force_sig_info(SIGSEGV, &info, current);
-
-	return;
-#endif /*--- #ifdef __BIG_ENDIAN ---*/
+	/*--- return; ---*/
 
 sigbus:
-    if(unaligned_action & UNALIGNED_WARN) {
-        printk(KERN_ERR "[%s] ERROR - no unaligned handling for instruction 0x%x (opcode=%d%s) at address 0x%x\n",
-                __FUNCTION__,  insn.word, insn.meta.opcode, insn.meta.is_extended ? ", extended" : "", (unsigned int)pc);
-    }
+    printk(KERN_ERR "[%s] ERROR - no unaligned handling for instruction 0x%x (opcode=%d%s) at address 0x%x\n",
+            __FUNCTION__,  insn.word, insn.meta.opcode, insn.meta.is_extended ? ", extended" : "", (unsigned int)pc);
 	die_if_kernel("Unhandled kernel unaligned access", regs);
-    info.si_signo = SIGBUS;
-    info.si_errno = 0;
-    info.si_code = BUS_ADRERR;
-    info.si_addr = (void __user *) addr;
-	force_sig_info(SIGBUS, &info, current);
+	send_sig(SIGBUS, current, 1);
 
 	return;
 
 sigsegv:
-    if(unaligned_action & UNALIGNED_WARN) {
-        printk("[%s] %s: ERROR on decoding instruction - sending SIGSEGV.\n", __FUNCTION__, current->comm);
-    }
-    info.si_signo = SIGSEGV;
-    info.si_errno = 0;
-    info.si_code = SEGV_MAPERR;
-    info.si_addr = (void __user *) addr;
-    force_sig_info(SIGSEGV, &info, current);
+	printk("[%s] %s: ERROR on decoding instruction - sending SIGSEGV.\n", __FUNCTION__, current->comm);
+	force_sig(SIGSEGV, current);
 	return;
 
 /*--- sigill: ---*/

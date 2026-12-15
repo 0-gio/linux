@@ -2002,19 +2002,13 @@ EXPORT_SYMBOL(remap_vmalloc_range);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int get_vmalloc_pages(char *addr, unsigned int* segm_table) {
+void get_vmalloc_pages(char *addr, unsigned int* segm_table) {
 	struct vm_struct *vm = NULL;
 	int i;
     unsigned int ad = 0;
 
 	read_lock(&vmlist_lock);
 	vm = find_vm_area(addr);
-	if (!vm) {
-        /*--- printk(KERN_ERR "{%s} no vm found\n", __func__); ---*/
-        read_unlock(&vmlist_lock);
-		return -EINVAL;
-    }
-
 	/*--- printk("[%s] addr=%#x is mapped on %d pages \n", __FUNCTION__, (unsigned int)addr, vm->nr_pages); ---*/
 	for ( i = 0; i < vm->nr_pages; i++ ){
 		struct page *p = vm->pages[i];
@@ -2022,8 +2016,6 @@ int get_vmalloc_pages(char *addr, unsigned int* segm_table) {
         *segm_table++ = ad;
 	}
 	read_unlock(&vmlist_lock);
-
-    return 0;
 }
 
 EXPORT_SYMBOL(get_vmalloc_pages);
@@ -2374,7 +2366,7 @@ void pcpu_free_vm_areas(struct vm_struct **vms, int nr_vms)
 	kfree(vms);
 }
 
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 static void *s_start(struct seq_file *m, loff_t *pos)
 {
 	loff_t n = *pos;

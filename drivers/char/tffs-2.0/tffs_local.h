@@ -38,7 +38,7 @@ extern unsigned char *tffs_fs_key;
 /*--- #define TFFS_DEBUG ---*/
 
 extern unsigned int tffs_panic_mode;
-#if defined(CONFIG_TFFS_PANIC_LOG) && (defined(CONFIG_VR9) || defined(CONFIG_AR10))
+#if defined(CONFIG_TFFS_PANIC_LOG) && defined(CONFIG_VR9)
 #define SPI_PANIC_LOG
 #endif
 
@@ -132,7 +132,6 @@ int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl_param,
 ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *offp);
 ssize_t tffs_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *offp);
 int tffs_open(struct inode *inode, struct file *filp);
-int tffs_flush(struct file *filp, fl_owner_t id);
 int tffs_release(struct inode *inode, struct file *filp);
 int tffs_lock(void);
 void tffs_unlock(void);

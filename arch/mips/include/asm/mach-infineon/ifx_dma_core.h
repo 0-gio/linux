@@ -184,8 +184,8 @@ typedef struct dma_channel_info {
     int irq;                /*!< DMA channel IRQ number */
     unsigned int desc_base; /*!< Channel descriptor base address*/
     int desc_len;           /*!< Num of descriptors per channel */
-    volatile int curr_desc;          /*!< Current Descriptor number*/
-    volatile int prev_desc;          /*!< Previous Descriptor number */
+    int curr_desc;          /*!< Current Descriptor number*/
+    int prev_desc;          /*!< Previous Descriptor number */
     int byte_offset;        /*!< Byte offset */
     int desc_handle;        /*!< Descriptor handled flag ( to handle Rx Descriptor by client driver)*/
     int weight;             /*!< WFQ present weight value for DMA channel */
@@ -196,7 +196,6 @@ typedef struct dma_channel_info {
     int channel_packet_drop_enable; /*!< Config channel based packet drop(supported only VR9)*/
     int channel_packet_drop_counter;/*!< Channel based packet drop counter */
     int peri_to_peri;       /*!< Config Peripheral to Peripheral(not supported Danube) */
-    int no_cpu_data;	    /* added by avm: this channel is a direct path channel (data is not going through mips-cpu) */
     int global_buffer_len;  /*!< Config global buffer length, valid only when enabled peri_to_peri) */
     int loopback_enable;    /*!< Config Loop back between the DMA channels (Supported only VRx)*/
     int loopback_channel_number;    /*!< Config the loopback Channel number (supported only VRx) */
@@ -211,7 +210,6 @@ typedef struct dma_channel_info {
     void (*reset)(struct dma_channel_info* pCh);/*!< Reset DMA channel */
     void (*enable_irq)(struct dma_channel_info* pCh);/*!< Enable DMA channel interrupt */
     void (*disable_irq)(struct dma_channel_info* pCh);/*!< Disable DMA channel interrupt */
-    char interrupt_name[32];
 } _dma_channel_info;
 
 /*! \typedef _dma_device_info
@@ -219,7 +217,6 @@ typedef struct dma_channel_info {
  when the peripheral driver need to register with DMA core device driver.
 */
 typedef struct dma_device_info {
-    struct list_head parachute_list;
     char device_name[16];       /*!< Peripheral Device name */
     int port_reserved;          /*!< Reserve the device by client driver */
     int port_num;               /*!< Port number */
@@ -231,6 +228,8 @@ typedef struct dma_device_info {
     int mem_port_control;       /*!< Configure the mem port control, only used Memory Ports */
     ifx_dma_endian_t tx_endianness_mode;    /*!< Configure the Endiannes in Tx direction */
     ifx_dma_endian_t rx_endianness_mode;    /*!< Configure the Endiannes in Rx direction */
+    int current_tx_chan;        /*!< Current Tx channel of the device*/
+    int current_rx_chan;        /*!< Current Rx channel of the device */
     int	num_tx_chan;            /*!< Config the num of Tx channels for device */
     int	num_rx_chan;            /*!< Config the num of Rx channels for device */
     int max_rx_chan_num;        /*!< Max number of Rx channels supported */
@@ -241,7 +240,7 @@ typedef struct dma_device_info {
     _dma_channel_info* rx_chan[MAX_DMA_CHANNEL_NUM];    /*!< Max number of Channesl */
     u8* (*buffer_alloc)(int len, int* offset, void** opt);  /*!< Buffer allocation */
     int (*buffer_free)(u8* dataptr, void* opt);             /*!< Buffer free */
-    int (*intr_handler)(struct dma_device_info* info, int status, int chan_no); /*!< DMA pseudo interrupt handler */
+    int (*intr_handler)(struct dma_device_info* info, int status); /*!< DMA pseudo interrupt handler */
     void (*activate_poll)(struct dma_device_info* dma_dev); /*!< activate the polling  (Used when NAPI enables)*/
     void (*inactivate_poll)(struct dma_device_info* dma_dev);   /*!< Deactivate the polling (used when NAPI enabled) */
     void * priv;        /*!< Pointer to the device private structure */	
@@ -276,18 +275,18 @@ extern int dma_device_unregister(_dma_device_info* info);
 *      to the client driver.
 *   This functions is called when the client driver gets a pseudo DMA interrupt(RCV_INT).
 *   Handle with care when call this function as well as dma_device_desc_setup function.*/
-extern int dma_device_read(struct dma_device_info* info, u8** dataptr, void** opt, int chan_no) __attribute__ ((hot));
+extern int dma_device_read(struct dma_device_info* info, u8** dataptr, void** opt) __attribute__ ((hot));
 
 /** Write data Packet to DMA Tx channel.
 *   This function gets the data packet from the client driver and send over on DMA channel.*/
-extern int dma_device_write(struct dma_device_info* info, u8* dataptr, int len, void* opt, int chan_no) __attribute__ ((hot));
+extern int dma_device_write(struct dma_device_info* info, u8* dataptr, int len, void* opt) __attribute__ ((hot));
 
 /** Setup the DMA channel descriptor.
 *   This function setup the descriptor of the DMA channel used by client driver.
 *   The client driver will take care the buffer allocation and do proper checking of 
 *       buffer for DMA burst alignment.
 *   Handle with care when call this function as well as dma_device_read function */
-extern int dma_device_desc_setup(_dma_device_info *dma_dev, char *buf, size_t len, int chan_no);
+extern int dma_device_desc_setup(_dma_device_info *dma_dev, char *buf, size_t len);
 
 /** Clear the interrupt status flag
 *   This function used to exit from DMA tasklet(tasklet don't need to run again and again )
@@ -297,7 +296,7 @@ extern int dma_device_clear_int(_dma_device_info *dma_dev, int dir);
 /**Clear the descriptor status word from the client driver once receive 
     a pseudo interrupt(RCV_INT) from the DMA module to avoid duplicate interrupts from tasklet.
 */
-extern int dma_device_clear_desc_status_word(_dma_device_info *dma_dev, int dir, int chan_no);
+extern int dma_device_clear_desc_status_word(_dma_device_info *dma_dev, int dir);
 
 /** Poll the DMA device channel descriptors
 *   This function polls the interrupts status in polling mode. */

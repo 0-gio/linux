@@ -48,10 +48,6 @@
 #include <asm/types.h>
 #include <asm/stacktrace.h>
 #include <asm/irq.h>
-#include <asm/watch.h>
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-#include <atheros.h>
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 
 extern void check_wait(void);
 extern asmlinkage void r4k_wait(void);
@@ -87,8 +83,6 @@ extern int fpu_emulator_cop1Handler(struct pt_regs *xcp,
 extern asmlinkage void octeon_cop2_restore(struct octeon_cop2_state *task);
 #endif
 
-static unsigned int error_epc;
-
 void (*board_be_init)(void);
 int (*board_be_handler)(struct pt_regs *regs, int is_fixup);
 void (*board_nmi_handler_setup)(void);
@@ -101,26 +95,21 @@ static void show_raw_backtrace(unsigned long reg29)
 	unsigned long *sp = (unsigned long *)(reg29 & ~3);
 	unsigned long addr;
 
-			/*--- printk(KERN_ERR " %s/%d", __FUNCTION__, __LINE__); ---*/
-	printk(KERN_ERR "Call Trace:\n");
+	printk("Call Trace:");
+#ifdef CONFIG_KALLSYMS
+	printk("\n");
+#endif
 	while (!kstack_end(sp)) {
 		unsigned long __user *p =
 			(unsigned long __user *)(unsigned long)sp++;
 		if (__get_user(addr, p)) {
-			printk("\n");
-			printk(KERN_ERR " (Bad stack address)");
+			printk(" (Bad stack address)");
 			break;
 		}
-		if (__kernel_text_address(addr)) {
-			/*--- printk(KERN_ERR " %s/%d", __FUNCTION__, __LINE__); ---*/
-            /*--- printk(KERN_ERR); ---*/
-            printk(KERN_ERR "[<%p>] %pS\n", (void *)addr, (void *)addr);
-			/*--- print_ip_sym(addr); ---*/
-        }
-			/*--- printk("\n"); ---*/
-			/*--- printk(KERN_ERR " %s/%d", __FUNCTION__, __LINE__); ---*/
+		if (__kernel_text_address(addr))
+			print_ip_sym(addr);
 	}
-	/*--- printk("\n"); ---*/
+	printk("\n");
 }
 
 #ifdef CONFIG_KALLSYMS
@@ -210,7 +199,6 @@ void show_stack(struct task_struct *task, unsigned long *sp)
 void dump_stack(void)
 {
 	struct pt_regs regs;
-    restore_printk();
 
 	prepare_frametrace(&regs);
 	show_backtrace(current, &regs);
@@ -240,7 +228,7 @@ static void show_code(unsigned int __user *pc)
 static void __show_regs(const struct pt_regs *regs)
 {
 	const int field = 2 * sizeof(unsigned long);
-	unsigned int cause = regs->cp0_cause, exc_code;
+	unsigned int cause = regs->cp0_cause;
 	int i;
 
 	printk("Cpu %d\n", smp_processor_id());
@@ -268,16 +256,16 @@ static void __show_regs(const struct pt_regs *regs)
 #endif
 	printk("Hi    : %0*lx\n", field, regs->hi);
 	printk("Lo    : %0*lx\n", field, regs->lo);
-#if defined(__mips_dsp)
-	printk("ac1Hi: %0*lx ac1Lo: %0*lx\n", field, regs->ac1hi, field, regs->ac1lo);
-	printk("ac2Hi: %0*lx ac2Lo: %0*lx\n", field, regs->ac2hi, field, regs->ac2lo);
-	printk("ac3Hi: %0*lx ac3Lo: %0*lx\n", field, regs->ac3hi, field, regs->ac3lo);
-	printk("dspcontrol: %0*lx\n", field, regs->dspctrl);
-#endif/*--- #if defined(__mips_dsp) ---*/
 
 	/*
 	 * Saved cp0 registers
 	 */
+	printk("epc   : %0*lx %pS\n", field, regs->cp0_epc,
+	       (void *) regs->cp0_epc);
+	printk("    %s\n", print_tainted());
+	printk("ra    : %0*lx %pS\n", field, regs->regs[31],
+	       (void *) regs->regs[31]);
+
 	printk("Status: %08x    ", (uint32_t) regs->cp0_status);
 
 	if (current_cpu_data.isa_level == MIPS_CPU_ISA_I) {
@@ -323,27 +311,11 @@ static void __show_regs(const struct pt_regs *regs)
 	}
 	printk("\n");
 
-	exc_code = (cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE;
-	printk("Cause : %08x exc_code:%d %s\n", cause, exc_code,
-                exc_code == 1 ? "Mod"  :
-                exc_code == 2 ? "TLBL" :
-                exc_code == 3 ? "TLBS" :
-                exc_code == 4 ? "AdEL" :
-                exc_code == 5 ? "AdES" :
-                exc_code == 6 ? "IBE"  :
-                exc_code == 7 ? "DBE"  :
-                exc_code == 25 ? "Thread"  :
-                exc_code == 31 ? "CacheErr"  : ""
-                );
+	printk("Cause : %08x\n", cause);
 
 	cause = (cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE;
-	if (1 <= exc_code && exc_code <= 5) {
+	if (1 <= cause && cause <= 5)
 		printk("BadVA : %0*lx\n", field, regs->cp0_badvaddr);
-    }
-	printk("epc   : %0*lx %pS\n", field, regs->cp0_epc, (void *) regs->cp0_epc);
-	printk("errepc: %08lx %pS\n", error_epc ? error_epc : read_c0_errorepc(), (void *)(error_epc ? error_epc : read_c0_errorepc()));
-	printk("    %s\n", print_tainted());
-	printk("ra    : %0*lx %pS\n", field, regs->regs[31], (void *) regs->regs[31]);
 
 	printk("PrId  : %08x (%s)\n", read_c0_prid(),
 	       cpu_name_string());
@@ -384,20 +356,18 @@ static DEFINE_SPINLOCK(die_lock);
 void __noreturn die(const char * str, const struct pt_regs * regs)
 {
 	static int die_counter;
-#if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
+#ifdef CONFIG_MIPS_MT_SMTC
 	unsigned long dvpret = dvpe();
-#endif /*--- #if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC) ---*/
+#endif /* CONFIG_MIPS_MT_SMTC */
 
 	console_verbose();
 	spin_lock_irq(&die_lock);
 	bust_spinlocks(1);
-#if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
+#ifdef CONFIG_MIPS_MT_SMTC
 	mips_mt_regdump(dvpret);
-#endif /*--- #if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC) ---*/
+#endif /* CONFIG_MIPS_MT_SMTC */
 	printk("%s[#%d]:\n", str, ++die_counter);
-#ifndef        CONFIG_MAPPING
 	show_registers(regs);
-#endif
 	add_taint(TAINT_DIE);
 	spin_unlock_irq(&die_lock);
 
@@ -681,6 +651,10 @@ asmlinkage void do_fpe(struct pt_regs *regs, unsigned long fcr31)
 		return;
 	die_if_kernel("FP exception in kernel code", regs);
 
+#ifdef CONFIG_ATH_2X8
+		printk("ATH-2X8: %s(%d): FP Error\n", __func__, __LINE__);
+		info.si_code = FPE_FLTINV;
+#else
 	if (fcr31 & FPU_CSR_UNI_X) {
 		int sig;
 
@@ -726,6 +700,7 @@ asmlinkage void do_fpe(struct pt_regs *regs, unsigned long fcr31)
 		info.si_code = FPE_FLTRES;
 	else
 		info.si_code = __SI_FAULT;
+#endif
 	info.si_signo = SIGFPE;
 	info.si_errno = 0;
 	info.si_addr = (void __user *) regs->cp0_epc;
@@ -774,8 +749,12 @@ static void do_trap_or_bp(struct pt_regs *regs, unsigned int code,
 		 * Terminate if exception was recognized as a delay slot return
 		 * otherwise handle as normal.
 		 */
+#ifdef CONFIG_ATH_2X8
+		printk("ATH-2X8: %s(%d): FP Error\n", __func__, __LINE__);
+#else
 		if (do_dsemulret(regs))
 			return;
+#endif
 
 		die_if_kernel("Math emu break/trap", regs);
 		force_sig(SIGTRAP, current);
@@ -866,6 +845,7 @@ asmlinkage void do_ri(struct pt_regs *regs)
 	}
 }
 
+#if !defined(CONFIG_ATH_2X8)
 /*
  * MIPS MT processors may have fewer FPU contexts than CPU threads. If we've
  * emulated more than some threshold number of instructions, force migration to
@@ -894,6 +874,7 @@ static void mt_ase_fp_affinity(void)
 	}
 #endif /* CONFIG_MIPS_MT_FPAFF */
 }
+#endif
 
 asmlinkage void do_cpu(struct pt_regs *regs)
 {
@@ -938,6 +919,10 @@ asmlinkage void do_cpu(struct pt_regs *regs)
 		return;
 
 	case 1:
+#ifdef CONFIG_ATH_2X8
+		printk("ATH-2X8: %s(%d): FP Error\n", __func__, __LINE__);
+		force_sig(SIGFPE, current);
+#else
 		if (used_math())	/* Using the FPU again.  */
 			own_fpu(1);
 		else {			/* First time FPU user.  */
@@ -954,6 +939,7 @@ asmlinkage void do_cpu(struct pt_regs *regs)
 			else
 				mt_ase_fp_affinity();
 		}
+#endif
 
 		return;
 
@@ -981,8 +967,6 @@ asmlinkage void do_mdmx(struct pt_regs *regs)
 	force_sig(SIGILL, current);
 }
 
-
-
 /*
  * Called with interrupts disabled.
  */
@@ -990,13 +974,6 @@ asmlinkage void do_watch(struct pt_regs *regs)
 {
 	u32 cause;
 
-
-#if defined(CONFIG_AVM_WP)
-	if (avm_wp_dispatcher()) {
-		local_irq_enable();
-		return;
-	}
-#endif
 	/*
 	 * Clear WP (bit 22) bit of cause register so we don't loop
 	 * forever.
@@ -1004,7 +981,6 @@ asmlinkage void do_watch(struct pt_regs *regs)
 	cause = read_c0_cause();
 	cause &= ~(1 << 22);
 	write_c0_cause(cause);
-    
 
 	/*
 	 * If the current thread has the watch registers loaded, save
@@ -1281,89 +1257,44 @@ void ejtag_exception_handler(struct pt_regs *regs)
 #include <asm/current.h>
 #include <linux/sched.h>
 /*--- extern void ar7wdt_hw_deinit(void); ---*/
-/*--------------------------------------------------------------------------------*\
-Atheros: Exception 0xbfc00380 wird auch auf nmi_exception_handler gelegt
-\*--------------------------------------------------------------------------------*/
-void nmi_exception_handler(struct pt_regs *regs) {
-    static struct pt_regs tmp_regs;
+NORET_TYPE void ATTRIB_NORET nmi_exception_handler(struct pt_regs *regs)
+{
     struct task_struct *curr __attribute__ ((unused));
     int status __attribute__ ((unused));
 
-#ifdef CONFIG_SMP
-	dvpe();
-#endif/*--- #ifdef CONFIG_SMP ---*/
 	bust_spinlocks(1);
+	printk("HardwareWatchDog - NMI taken!!!!\n");
+
 #if defined(CONFIG_VR9) 
     *(volatile unsigned int *)(0xbf101000 + 0xF0) = (1<<31);
 #endif /*--- #if defined(CONFIG_VR9) ---*/ 
+#if defined(CONFIG_VR9) || defined(CONFIG_MACH_ATHEROS)
+    /*--- ar7wdt_hw_deinit(); ---*/
+    regs->cp0_epc = read_c0_errorepc();
+
     status = read_c0_status();
     status &= ~(1 << 0);  /* disable all interrupts */
     status &= ~(1 << 19); /* reset NMI status */
     status &= ~(1 << 22); /* bootstap bit BEV zurücksetzen */
     write_c0_status(status);
 
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-    /*--------------------------------------------------------------------------------*\
-    da die Funktionen im virtuellen Speicher liegen koennen (Piglet-Treiber) -> hier kein Zugriff moeglich: 
-    Watchdog aus und dann Fkt-Struktur reseten
-    \*--------------------------------------------------------------------------------*/
-    ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NONE);
-    memset(&nmi_workaround_func, 0, sizeof(struct _nmi_workaround_func));
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
-
-
-    if(error_epc == 0) {
-        printk(KERN_EMERG"\nHardwareWatchDog - NMI taken!!!!\n");
-        /*--------------------------------------------------------------------------------*\
-        im NMI-Kontext funktionieren Symbolausfloesungen auf virtuelle Adressen nicht 
-        (ausser sie stehen bereits im TLB):
-        -> NMI verlassen und error_epc=nmi_exception_handler -> retrigger im normalen Kontext 
-        \*--------------------------------------------------------------------------------*/
-        error_epc = read_c0_errorepc();
-        memcpy(&tmp_regs, regs, sizeof(tmp_regs));
-        write_c0_errorepc(nmi_exception_handler);
-        write_c0_epc(nmi_exception_handler);  /*--- eigentlich nicht notwendig, sollte aber auch nicht schaden ... ---*/
-        return;
-#if defined(CONFIG_MACH_ATHEROS)
-    } else {
-        unsigned int status = read_c0_status();
-        regs          = &tmp_regs;
-		if ((status & ST0_ERL)) {
-            return;
-        }
-		if ((status & ST0_EXL) && (((read_c0_cause() & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE) == 7)) {
-            /*--------------------------------------------------------------------------------*\
-             * DBE-Error: EXL ist noch gesetzt
-             * fuehrt u.U. auch nochmal zur fehlenden Symbolaufloesung - fuer 2. Versuch dann 
-             * deshalb Register lokal in aus tmp_regs verwenden 
-            \*--------------------------------------------------------------------------------*/
-            printk(KERN_EMERG"\nDBE-Fault: status=%08x cause=%08x epc=%08lx error_epc =%08x!!!!\n", status, read_c0_cause(), regs->cp0_epc, error_epc);
-        }
-#endif/*--- #else ---*//*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
-    }
-    regs = &tmp_regs;
-#if defined(CONFIG_LANTIQ) || defined(CONFIG_MACH_ATHEROS)
-    /*--- ar7wdt_hw_deinit(); ---*/
-    show_registers(regs);
     curr = get_current();
     if (curr) {
-	    printk(KERN_EMERG"<current pid %d name %s>\n", curr->pid, curr->comm);
+	    printk("<current pid %d name %s>\n", curr->pid, curr->comm);
     } else {
-        printk(KERN_EMERG"<no current found>\n");
+        printk("<no current found>\n");
     }
-    restore_printk();
 
+	show_stacktrace(curr, regs);
+
+    restore_printk();
     panic("HardwareWatchDog");
-#endif /*--- #if defined(CONFIG_LANTIQ) || defined(CONFIG_MACH_ATHEROS) ---*/
+#endif /*--- #if defined(CONFIG_VR9) || defined(CONFIG_MACH_ATHEROS) ---*/
 
 	die("NMI", regs);
 }
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-EXPORT_SYMBOL(nmi_exception_handler);
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 
-
-#if defined(CONFIG_LANTIQ)
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
 #define VECTORSPACING 0x200     /* for EI/VI mode */
 #else
 #define VECTORSPACING 0x100	/* for EI/VI mode */
@@ -1537,6 +1468,11 @@ static int smp_restore_fp_context(struct sigcontext __user *sc)
 	       ? _restore_fp_context(sc)
 	       : fpu_emulator_restore_context(sc);
 }
+#endif
+
+#ifdef CONFIG_ATH_2X8
+int fpu_emulator_save_context(struct sigcontext __user *sc) { return 0; }
+int fpu_emulator_restore_context(struct sigcontext __user *sc) { return 0; }
 #endif
 
 static inline void signal_init(void)
@@ -1776,6 +1712,7 @@ void __init trap_init(void)
 	if (kgdb_early_setup)
 		return;	/* Already done */
 #endif
+
 #if 0
 	printk("[%s] rollback = %d \n", __FUNCTION__, rollback);
 	if (cpu_has_veic ) printk("[%s] cpu_has_veic \n", __FUNCTION__);

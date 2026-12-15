@@ -1,7 +1,6 @@
 #ifndef _consts_h_
 #define _consts_h_
 
-#include <linux/version.h>
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
@@ -13,15 +12,8 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
-/*--- hier gibt es leider keine Realtime-Workqueues: Kernelthread mit hoher Prio besser als Workqueue ! ---*/
-#define USE_THREAD
-#else
-/*--- Realtime-Workqueues sind deutlich performanter als Kernelthreads! ---*/
 #define USE_WORKQUEUES
-#endif
 /*--- #define USE_TASKLETS ---*/
 
 
 #endif /*--- #ifndef _consts_h_ ---*/
-#include <linux/pcmlink_ul.h>

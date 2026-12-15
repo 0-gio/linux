@@ -1,3 +1,4 @@
+#include <linux/autoconf.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/version.h>
@@ -18,6 +19,7 @@
 #include "capi_pipe.h"
 #include "local_capi.h"
 #include "zugriff.h"
+#include <linux/smp_lock.h>
 #include <linux/poll.h>
 #include <linux/netdevice.h>
 #include <linux/utsname.h>
@@ -251,7 +253,7 @@ static void capi_oslib_socket_put
                                 memcpy(data_buffer, &buffer[msg_len], copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen));
                                 C->capi_message_part.data_b3_req.Data = data_buffer;
 #if defined(CAPIOSLIB_CHECK_LATENCY)
-                                /*--- capi_generate_timestamp(0x20 + (conn->ApplId & 0x1F), data_buffer, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen)); ---*/
+                                capi_generate_timestamp(0x20 + (conn->ApplId & 0x1F), data_buffer, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen));
 #endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
                             }
                         } else {
@@ -488,7 +490,7 @@ static void capi_oslib_socket_get
                                 tocopy = min((unsigned int)thissize, data_left);
                                 memcpy(data, &C->capi_message_part.data_b3_ind.Data[copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.DataLen) - data_left], tocopy);
 #if defined(CAPIOSLIB_CHECK_LATENCY)
-                                /*--- capi_parse_timestamp(0x20 + (conn->ApplId & 0x1F), (char *)__func__, data, tocopy); ---*/
+                                capi_parse_timestamp(0x20 + (conn->ApplId & 0x1F), (char *)__func__, data, tocopy);
 #endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
                                 data_left -= tocopy;
                             }
@@ -620,12 +622,8 @@ static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev, struct p
                 skb->tstamp.off_usec = tv.tv_usec;
             }
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 22)
-            {
-            struct timeval tv;
-            skb_get_timestamp(skb, &tv);
-            if (tv.tv_sec == 0) {
+            if (skb->tstamp.tv.sec == 0) {
                 __net_timestamp(skb);
-            }
             }
 #else
             if (skb->stamp.tv_sec == 0) {
@@ -720,7 +718,7 @@ static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev, struct p
                         break;
                     case 1:
                         skb_queue_tail(&conn->recvqueue, skb); /* add to receive queue */
-                        queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, capi_remote_put_workqueue, &conn->tx_work);
+                        queue_work(capi_remote_put_workqueue, &conn->tx_work);
                         return NET_RX_SUCCESS;
                         break;
                     default:
@@ -736,7 +734,7 @@ static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev, struct p
         case RCAPI_TYPE_APPL_CONT:
         case RCAPI_TYPE_APPL_END:
             skb_queue_tail(&conn->recvqueue, skb); /* add to receive queue */
-            queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, capi_remote_put_workqueue, &conn->tx_work);
+            queue_work(capi_remote_put_workqueue, &conn->tx_work);
             return NET_RX_SUCCESS;
         case RCAPI_TYPE_RESERVED:
             printk(KERN_WARNING "capi_oslib: got msg of type RCAPI_TYPE_RESERVED\n");
@@ -778,7 +776,7 @@ exit_reader_thread:
 #else
     INIT_WORK(&conn->remove, capi_oslib_remove_conn);
 #endif
-    queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, capi_remote_put_workqueue, &conn->remove);
+    queue_work(capi_remote_put_workqueue, &conn->remove);
 freeskb:
    kfree_skb(skb);
 out_of_mem:

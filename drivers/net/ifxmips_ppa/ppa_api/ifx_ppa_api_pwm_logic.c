@@ -34,7 +34,7 @@
 #include <net/ifx_ppa_ppe_hal.h>
 #include "ifx_ppa_api_misc.h"
 #include "ifx_ppa_api_session.h"
-#include "ifx_ppe_drv_wrapper.h"
+
 
 
 static IFX_PMCU_STATE_t ppa_psw_stat_curr   = IFX_PMCU_STATE_D0;
@@ -103,7 +103,7 @@ int32_t ppa_pwm_post_set_current_state(IFX_PMCU_STATE_t e_state, int32_t flag)
     {
         int pwm_level = e_state == IFX_PMCU_STATE_D0 ? IFX_PPA_PWM_LEVEL_D0 : IFX_PPA_PWM_LEVEL_D3;
 
-         ifx_ppa_drv_ppe_clk_change(pwm_level, 0);
+        ppe_clk_change(pwm_level, 0);
 
         ppa_psw_stat_curr = e_state;
     }

@@ -1,21 +1,9 @@
-
-config IFX_PPA_NAPI_ENABLE
-	bool
-
 config IFX_PPA
 	bool "PPA Acceleration Package"
 	depends on NET_ETHERNET
 	default n
-    select IFX_PPA_NAPI_ENABLE
 	help
 	  Acceleration Package Support
-
-config IFX_PPA_AVM_USAGE
-	bool "IFX PPA AVM Usage"
-	depends on IFX_PPA
-	default y
-	help
-      Use the IFX PPA the AVM way without NF_CONNTRACK 
 
 config IFX_PPA_API
 	tristate "PPA Acceleration Package - Kernel APIs"
@@ -30,13 +18,6 @@ config IFX_PPA_API_DIRECTPATH
 	default y
 	help
 	  Direct Path Support (e.g. WLAN) for PPA API
-
-config DEBUG_AVM_PPA_VDEV
-	bool "Direct Path Debugging for AVM IFX PPA"
-	depends on IFX_PPA_API
-	default n
-	help
-	   Direct Path Debugging for AVM IFX PPA
 
 config IFX_PPA_API_DIRECTPATH_BRIDGING
 	bool "Bridging Support in Direct Path"
@@ -123,13 +104,7 @@ config IFX_PPA_E5
 
 endchoice
 
-config IFX_PPE_E5_OFFCHIP_BONDING
-	bool "PPA E5 Off-chip Bonding Support"
-	depends on VR9 && IFX_PPA_E5
-	default n
-
 config IFX_PPA_IPv6_ENABLE
-	bool "PPA IPv6 support"
+	bool "IPv6 support"
 	depends on IFX_PPA_DATAPATH
 	default n
-

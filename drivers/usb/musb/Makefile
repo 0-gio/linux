@@ -53,13 +53,6 @@ ifeq ($(CONFIG_MIPS_VR9),y)
         EXTRA_CFLAGS        += -D__IS_VR9__
 endif
 
-ifeq ($(CONFIG_AR10),y)
-        EXTRA_CFLAGS        += -D__IS_AR10__
-endif
-ifeq ($(CONFIG_MIPS_AR10),y)
-        EXTRA_CFLAGS        += -D__IS_AR10__
-endif
-
 ifeq ($(CONFIG_USB_HOST_IFX),y)
 	EXTRA_CFLAGS  += -Dlinux -D__LINUX__
 	EXTRA_CFLAGS  += -D__IS_HOST__

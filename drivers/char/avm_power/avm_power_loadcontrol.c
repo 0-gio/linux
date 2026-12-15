@@ -20,7 +20,6 @@
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/avm_power.h>
-#include <linux/slab.h>
 #include "avm_power.h"
 
 /*-------------------------------------------------------------------------------------*\
@@ -42,7 +41,7 @@ static struct _power_managment_loadcontrol {
     int load_control_scale;
 } PwLoadControl;
 
-static DEFINE_SPINLOCK(lock);
+static spinlock_t lock = SPIN_LOCK_UNLOCKED;
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/

@@ -57,7 +57,6 @@
 #define MAX_MAC_ENTRIES                         16
 #define MAX_OUTER_VLAN_ENTRIES                  32
 #define MAX_CLASSIFICATION_ENTRIES              (64 - 1)
-#define MAX_6RD_TUNNEL_ENTRIES                  4
 
 /*
  *  FPI Configuration Bus Register and Memory Address Mapping
@@ -153,9 +152,6 @@
 #define PPPOE_CFG_TBL(i)                        SB_BUFFER(0x20B0 + (i))         /*  i < 8   */
 #define MTU_CFG_TBL(i)                          SB_BUFFER(0x20B8 + (i))         /*  i < 8   */
 #define ROUT_MAC_CFG_TBL(i)                     SB_BUFFER(0x20C0 + (i) * 2)     /*  i < 16  */
-#define TUNNEL_6RD_TBL(i)                       SB_BUFFER(0x26C8  + (i) * 5)     /*  i < 4    */
-#define TUNNEL_DSLITE_TBL(i)                    SB_BUFFER(0x2FA8 + (i) * 10)    /*  i < 4    */
-#define TUNNEL_MAX_ID                           SB_BUFFER(0x2025)
 
 #define IPv6_IP_IDX_TBL(x, i)                   SB_BUFFER(((x == 0) ? 0x27C0 : 0x3700) + (i) * 4)   /*  i < 64 */
 
@@ -512,11 +508,11 @@ enum{
     unsigned int    new_src_mac_ix      :4;
     /*  4h  */
     unsigned int    new_in_vci          :16;//  New Inner VLAN Tag to be inserted
-    unsigned int    encap_tunnel        :1; //  encapsulate tunnel
+    unsigned int    res1                :1;
     unsigned int    out_vlan_ix         :5; //  New Outer VLAN Tag pointed by this field to be inserted
     unsigned int    out_vlan_ins        :1; //  Outer VLAN Insertion Enable
     unsigned int    out_vlan_rm         :1; //  Outer VLAN Remove Enable
-    unsigned int    tnnl_hdr_idx        :2; //  tunnel header index
+    unsigned int    res2                :2;
     unsigned int    mpoa_type           :2; //  not valid for WAN entry, reserved in D5
     unsigned int    dest_qid            :4; //  in D5, dest_qid for both sides, in A5 DSL WAN Qid (PVC) for LAN side, dest_qid for WAN side
     /*  5h  */
@@ -635,176 +631,5 @@ struct mac_tbl_item {
     u32             age;
     u32             timestamp;
 };
-
-struct dmrx_dba {
-    unsigned int    res                 :16;
-    unsigned int    dbase               :16;
-};
-  
-struct dmrx_cba {
-    unsigned int    res                 :16;
-    unsigned int    cbase               :16;
-}; 
-
-struct dmrx_cfg {
-    unsigned int    sen                 :1;
-    unsigned int    res0                :5;
-    unsigned int    trlpg               :1;
-    unsigned int    hdlen               :7;
-    unsigned int    res1                :3;
-    unsigned int    endian              :1;        
-    unsigned int    psize               :2;
-    unsigned int    pnum                :12;    
-};  
-
-struct dmrx_pgcnt {
-    unsigned int    pgptr               :12;
-    unsigned int    dval                :5;        
-    unsigned int    dsrc                :2;
-    unsigned int    dcmd                :1;
-    unsigned int    upage               :12;    
-};  
-
-
-struct dmrx_pktcnt {
-    unsigned int    res                 :17;
-    unsigned int    dsrc                :2;
-    unsigned int    dcmd                :1;
-    unsigned int    upkt                :12;    
-};  
-
-struct dsrx_dba {
-    unsigned int    res                 :16;
-    unsigned int    dbase               :16;
-  };
-  
-struct dsrx_cba {
-    unsigned int    res                 :16;
-    unsigned int    cbase               :16;
-  };  
-
-struct dsrx_cfg {
-    unsigned int    res0                :16;
-    unsigned int    dren                :1;
-    unsigned int    endian              :1;        
-    unsigned int    psize               :2;
-    unsigned int    pnum                :12;    
-  };  
-
-  struct dsrx_pgcnt {
-    unsigned int    pgptr               :12;
-    unsigned int    ival                :5;        
-    unsigned int    isrc                :2;
-    unsigned int    icmd                :1;
-    unsigned int    upage               :12;    
-  };  
-  struct ctrl_dmrx_2_fw {
-    unsigned int    pg_val              :8;
-    unsigned int    byte_off            :8;
-    unsigned int    res                 :5; 
-    unsigned int    cos                 :2;
-    unsigned int    bytes_cnt           :8; 
-    unsigned int    eof                 :1;    
-};
-
-    struct ctrl_fw_2_dsrx {
-      unsigned int    pg_val              :8;
-      unsigned int    byte_off            :8;
-      unsigned int    acc_sel             :2;
-      unsigned int    res                 :3;
-      unsigned int    cos                 :2;
-      unsigned int    bytes_cnt           :8;
-      unsigned int    eof                 :1;      
-  };
-
-
-  struct SFSM_dba  {
-    unsigned int    res     :17;
-    unsigned int    dbase   :15;
-} ;
-
- struct SFSM_cba {
-    unsigned int    res     :15;
-    unsigned int    cbase   :17;
-} ;
-
-  struct SFSM_cfg {
-    unsigned int    res     :14;
-    unsigned int    rlsync  :1;
-    unsigned int    endian  :1;
-    unsigned int    idlekeep:1;
-    unsigned int    sen     :1;
-    unsigned int    res1    :6;
-    unsigned int    pnum    :8;
-} ;
-
-  struct SFSM_pgcnt {
-    unsigned int    res     :14;
-    unsigned int    dsrc    :1;    
-    unsigned int    pptr    :8;
-    unsigned int    dcmd    :1;
-    unsigned int    upage   :8;
-} ;
-
-  struct FFSM_dba {
-    unsigned int    res     :17;
-    unsigned int    dbase   :15;
-} ;
-
- struct FFSM_cfg  {
-    unsigned int    res     :12;
-    unsigned int    rstptr  :1;
-    unsigned int    clvpage :1;
-    unsigned int    fidle   :1;
-    unsigned int    endian  :1;
-    unsigned int    res1    :8;
-    unsigned int    pnum    :8;
-} ;
-
-  struct FFSM_pgcnt {
-    unsigned int    res     :1;
-    unsigned int    bptr    :7;
-    unsigned int    pptr    :8;
-    unsigned int    res0    :1;
-    unsigned int    ival    :6;
-    unsigned int    icmd    :1;
-    unsigned int    vpage   :8;
-} ;
-
-  struct PTM_CW_CTRL {
-    unsigned int    state   :1;
-    unsigned int    bad     :1;
-    unsigned int    ber     :9;
-    unsigned int    spos    :7;
-    unsigned int    ffbn    :7;
-    unsigned int    shrt    :1;
-    unsigned int    preempt :1;
-    unsigned int    cwer    :2;
-    unsigned int    cwid    :3;        
-}; 
-
-  struct sll_cmd1 { //0x900
-    unsigned int res0       :8;
-    unsigned int mtype      :1;
-    unsigned int esize      :4;
-    unsigned int ksize      :4;
-    unsigned int res1       :2;
-    unsigned int embase     :13;
-  };
-
-  struct sll_cmd0 {
-    unsigned int res0       :6;
-    unsigned int cmd        :1;
-    unsigned int eynum      :9;
-    unsigned int res1       :3;
-    unsigned int eybase     :13;
-  };
-
-  struct sll_result{
-    unsigned int res0       :21;
-    unsigned int vld        :1;
-    unsigned int fo         :1;
-    unsigned int index      :9;
-  };
-#endif /* IFXMIPS_PPA_HAL_AR9_A5_H */
+#endif
 

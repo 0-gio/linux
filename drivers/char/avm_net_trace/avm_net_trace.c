@@ -84,10 +84,10 @@ static struct pcap_hdr_mgc pcap_hdr = {
 	network: 0
 };
 
-static long avm_net_device_ioctl(struct file *file,
+static int avm_net_device_ioctl(struct inode *inode, struct file *file,
                                            unsigned int cmd, unsigned long arg)
 {
-	DEFINE_SPINLOCK(lock);
+	spinlock_t lock = SPIN_LOCK_UNLOCKED;
 	unsigned long flags;
 	int ret = -EINVAL;
 
@@ -258,7 +258,7 @@ static int avm_net_device_open(struct inode *inode, struct file *file) {
 
 	unsigned int minor = MINOR (file->f_dentry->d_inode->i_rdev);
 	struct avm_net_trace *ant = NULL;
-	DEFINE_SPINLOCK(lock);
+	spinlock_t lock = SPIN_LOCK_UNLOCKED;
 	unsigned long flags;
 
 	if (minor == 0)
@@ -291,10 +291,6 @@ static int avm_net_device_open(struct inode *inode, struct file *file) {
 
 	spin_unlock_irqrestore (&lock, flags);
 
-	if (ant->ant_state_change != NULL) {
-		ant->ant_state_change(ant->ntd, AVM_NET_TRACE_STATE_CHG_OPEN);
-	}
-
 	return 0;
 }
 
@@ -302,15 +298,11 @@ static int avm_net_device_release(struct inode *inode, struct file *file) {
 
 	unsigned int minor = MINOR (file->f_dentry->d_inode->i_rdev);
 	struct avm_net_trace *ant = (struct avm_net_trace *) file->private_data;
-	DEFINE_SPINLOCK(lock);
+	spinlock_t lock = SPIN_LOCK_UNLOCKED;
 	unsigned long flags;
 
 	if (minor == 0)
 		return 0;
-
-	if (ant->ant_state_change != NULL) {
-		ant->ant_state_change(ant->ntd, AVM_NET_TRACE_STATE_CHG_RELEASE);
-	}
 
 	spin_lock_irqsave (&lock, flags);
 
@@ -340,7 +332,7 @@ static unsigned int avm_net_device_poll(struct file *file, poll_table * wait) {
 
 static struct file_operations avm_net_trace_fops = {
 	owner:		THIS_MODULE,
-	unlocked_ioctl:		avm_net_device_ioctl,
+	ioctl:		avm_net_device_ioctl,
 	read:		avm_net_device_read,
 	open:		avm_net_device_open,
 	release:	avm_net_device_release,
@@ -351,7 +343,7 @@ static struct file_operations avm_net_trace_fops = {
 int register_avm_net_trace_device (struct avm_net_trace_device *ntd) {
 
 	int i;
-	DEFINE_SPINLOCK(lock);
+	spinlock_t lock = SPIN_LOCK_UNLOCKED;
 	unsigned long flags;
 	struct avm_net_trace *ant = NULL;
 
@@ -394,7 +386,6 @@ int register_avm_net_trace_device (struct avm_net_trace_device *ntd) {
 
 	ant->ntd = ntd;
 	ant->is_open = 0;
-	ant->ant_state_change = NULL;
 	ntd->ant = ant;
 
 	printk (KERN_INFO "avm_net_trace: New net trace device '%s' registered with minor %d.\n",
@@ -408,7 +399,7 @@ EXPORT_SYMBOL(register_avm_net_trace_device);
 
 void deregister_avm_net_trace_device (struct avm_net_trace_device *ntd) {
 
-	DEFINE_SPINLOCK(lock);
+	spinlock_t lock = SPIN_LOCK_UNLOCKED;
 	unsigned long flags;
 
 	spin_lock_irqsave (&lock, flags);
@@ -430,52 +421,6 @@ void deregister_avm_net_trace_device (struct avm_net_trace_device *ntd) {
 }
 EXPORT_SYMBOL(deregister_avm_net_trace_device);
 
-int register_avm_net_device_state_change_cb (struct avm_net_trace_device *ntd, void (*cb)(struct avm_net_trace_device *, int)) {
-
-	spinlock_t lock = SPIN_LOCK_UNLOCKED;
-	unsigned long flags;
-	struct avm_net_trace *ant;
-
-	spin_lock_irqsave (&lock, flags);
-
-	ant = ntd->ant;
-
-	if (ant == NULL) {
-		spin_unlock_irqrestore (&lock, flags);
-		return -EINVAL;
-	}
-
-	ntd->ant->ant_state_change = cb;
-
-	spin_unlock_irqrestore (&lock, flags);
-
-	return 0;
-}
-EXPORT_SYMBOL(register_avm_net_device_state_change_cb);
-
-int deregister_avm_net_device_state_change_cb (struct avm_net_trace_device *ntd) {
-
-	spinlock_t lock = SPIN_LOCK_UNLOCKED;
-	unsigned long flags;
-	struct avm_net_trace *ant;
-
-	spin_lock_irqsave (&lock, flags);
-
-	ant = ntd->ant;
-
-	if (ant == NULL) {
-		spin_unlock_irqrestore (&lock, flags);
-		return -EINVAL;
-	}
-
-	ntd->ant->ant_state_change = NULL;
-
-	spin_unlock_irqrestore (&lock, flags);
-
-	return 0;
-}
-EXPORT_SYMBOL(deregister_avm_net_device_state_change_cb);
-
 static int __init avm_net_trace_init (void) {
 
 	int ret;
@@ -495,7 +440,7 @@ static int __init avm_net_trace_init (void) {
 static void __exit avm_net_trace_exit (void) {
 
 	int i;
-	DEFINE_SPINLOCK(lock);
+	spinlock_t lock = SPIN_LOCK_UNLOCKED;
 	unsigned long flags;
 
 	spin_lock_irqsave (&lock, flags);

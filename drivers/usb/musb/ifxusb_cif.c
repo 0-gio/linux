@@ -824,7 +824,7 @@ void ifxusb_phy_power_off (ifxusb_core_if_t *_core_if)
  \brief Reset on the USB Core RCU
  \param _core_if Pointer of core_if structure
  */
-#if defined(__IS_VR9__) || defined (__IS_AR10__)
+#if defined(__IS_VR9__)
 	int already_hard_reset=0;
 #endif
 void ifxusb_hard_reset(ifxusb_core_if_t *_core_if)
@@ -884,37 +884,6 @@ void ifxusb_hard_reset(ifxusb_core_if_t *_core_if)
 			}
 		#endif //defined(__IS_VR9__)
 
-		#if defined(__IS_AR10__)
-			if(_core_if->core_no==0)
-			{
-				#if defined (__IS_HOST__)
-
-					clear_bit (AR10_USBCFG_HDSEL_BIT, (volatile unsigned long *)AR10_RCU_USB1CFG);
-				#elif defined (__IS_DEVICE__)
-
-
-
-
-					set_bit (AR10_USBCFG_HDSEL_BIT, (volatile unsigned long *)AR10_RCU_USB1CFG);
-				#endif
-			}
-			else
-			{
-				#if defined (__IS_HOST__)
-					clear_bit (AR10_USBCFG_HDSEL_BIT, (volatile unsigned long *)AR10_RCU_USB2CFG);
-				#elif defined (__IS_DEVICE__)
-
-
-
-
-
-
-
-					set_bit (AR10_USBCFG_HDSEL_BIT, (volatile unsigned long *)AR10_RCU_USB2CFG);
-				#endif
-			}
-		#endif //defined(__IS_AR10__)
-
 
 		// set the HC's byte-order to big-endian
 		#if defined(__IS_TWINPASS__) || defined(__IS_DANUBE__)
@@ -949,20 +918,6 @@ void ifxusb_hard_reset(ifxusb_core_if_t *_core_if)
 				clear_bit (VR9_USBCFG_SLV_END_BIT, (volatile unsigned long *)VR9_RCU_USB2CFG);
 			}
 		#endif //defined(__IS_VR9__)
-		#if defined(__IS_AR10__)
-			if(_core_if->core_no==0)
-			{
-				set_bit   (AR10_USBCFG_HOST_END_BIT, (volatile unsigned long *)AR10_RCU_USB1CFG);
-				clear_bit (AR10_USBCFG_SLV_END_BIT, (volatile unsigned long *)AR10_RCU_USB1CFG);
-			}
-			else
-			{
-				set_bit   (AR10_USBCFG_HOST_END_BIT, (volatile unsigned long *)AR10_RCU_USB2CFG);
-				clear_bit (AR10_USBCFG_SLV_END_BIT, (volatile unsigned long *)AR10_RCU_USB2CFG);
-			}
-		#endif //defined(__IS_AR10__)
-
-
 
 		#if defined(__IS_TWINPASS__) || defined(__IS_DANUBE__)
 		    set_bit (4, DANUBE_RCU_RESET);
@@ -1002,16 +957,6 @@ void ifxusb_hard_reset(ifxusb_core_if_t *_core_if)
 				already_hard_reset=1;
 			}
 		#endif //defined(__IS_VR9__)
-		#if defined(__IS_AR10__)
-			if(!already_hard_reset)
-			{
-				set_bit (4, AR10_RCU_USBRESET);
-				MDELAY(500);
-				clear_bit (4, AR10_RCU_USBRESET);
-				MDELAY(500);
-				already_hard_reset=1;
-			}
-		#endif //defined(__IS_AR10__)
 
 		#if defined(__IS_TWINPASS__)
 			ifxusb_enable_afe_oc();

@@ -26,10 +26,6 @@
 #ifndef AR10_H
 #define AR10_H
 
-#if !defined(CONFIG_AR10)
-#error: obscure platform
-#endif/*--- #if defined(CONFIG_AR10) ---*/
-
 #include <asm/bootinfo.h>
 /******************************************************************************
        Copyright (c) 2002, Infineon Technologies.  All rights reserved.
@@ -99,80 +95,23 @@
 #define IFX_RCU                                 (KSEG1 | 0x1F203000)
 
 /* Reset Request Register */
-
-/* CPU0, CPU1, CPUSUB, HRST, WDT0, WDT1, DMA, ETHPHY1, ETHPHY0 */
-
-/*--- #define IFX_RCU_RST_REQ_AFE                     (1 << 11) ---*/
-/*--- #define IFX_RCU_RST_REQ_ARC_JTAG                (1 << 20) ---*/
-
-
-
-/* Reset Request Register */
 #define IFX_RCU_RST_REQ                         ((volatile u32*)(IFX_RCU + 0x0010))
-#define IFX_RCU_RST_REQ_GPHY0                   (1 << 31)  /*---    ---*/
-#define IFX_RCU_RST_REQ_SWRST                   (1 << 30)  /*---    ---*/
-#define IFX_RCU_RST_REQ_SRST                    IFX_RCU_RST_REQ_SWRST                   
-#define IFX_RCU_RST_REQ_GPHY1                   (1 << 29)  /*---    ---*/
-#define IFX_RCU_RST_REQ_GPHY2                   (1 << 28)  /*---    ---*/
-#define IFX_RCU_RST_REQ_PCIe2                   (1 << 27)  /*---    ---*/
-#define IFX_RCU_RST_REQ_LDO_PD                  (1 << 26)  /*---    ---*/
-#define IFX_RCU_RST_REQ_Endinit                 (1 << 25)  /*---    ---*/
-#define IFX_RCU_RST_REQ_WLAN                    (1 << 24)  /*---    ---*/
-#define IFX_RCU_RST_REQ_ATM_TC                  (1 << 23)  /*---    ---*/
-#define IFX_RCU_RST_REQ_PCIe1                   (1 << 22)  /*---    ---*/
-#define IFX_RCU_RST_REQ_ETHSW                   (1 << 21)  /*---    ---*/
-#define IFX_RCU_RST_REQ_SWITCH                  IFX_RCU_RST_REQ_ETHSW                        
-#define IFX_RCU_RST_REQ_DSP_EN                  (1 << 20)  /*---    ---*/
-#define IFX_RCU_RST_REQ_DSP                     IFX_RCU_RST_REQ_DSP_EN                  
-#define IFX_RCU_RST_REQ_ARC_JTAG                IFX_RCU_RST_REQ_DSP_EN                  
-#define IFX_RCU_RST_REQ_TDM                     (1 << 19)  /*---    ---*/
-#define IFX_RCU_RST_REQ_NMI_PLL1                (1 << 18)  /*---    ---*/
-#define IFX_RCU_RST_REQ_BB_SPI_EN               (1 << 17)  /*---    ---*/
-#define IFX_RCU_RST_REQ_NAND                    (1 << 16)  /*---    ---*/
-#define IFX_RCU_RST_REQ_NMI_PLL0                (1 << 15)  /*---    ---*/
-#define IFX_RCU_RST_REQ_XBAR                    (1 << 14)  /*---    ---*/
-#define IFX_RCU_RST_REQ_PCIe_PHY2               (1 << 13)  /*---    ---*/
-#define IFX_RCU_RST_REQ_PCIe_PHY1               (1 << 12)  /*---    ---*/
-#define IFX_RCU_RST_REQ_BB_UART_EN              (1 << 11)  /*---    ---*/
-#define IFX_RCU_RST_REQ_reserved                (1 << 10)  /*---    ---*/
-#define IFX_RCU_RST_REQ_DMA                     (1 <<  9)  /*---    ---*/
-#define IFX_RCU_RST_REQ_PPE                     (1 <<  8)  /*---    ---*/
-#define IFX_RCU_RST_REQ_DSL                     (1 <<  7)  /*---    ---*/
-#define IFX_RCU_RST_REQ_DFE                     IFX_RCU_RST_REQ_DSL                     
-#define IFX_RCU_RST_REQ_AHB                     (1 <<  6)  /*---    ---*/
-#define IFX_RCU_RST_REQ_HRST_CFG                (1 <<  5)  /*---    ---*/
-#define IFX_RCU_RST_REQ_USB0                    (1 <<  4)  /*---    ---*/
-#define IFX_RCU_RST_REQ_USB1                    (1 <<  3)  /*---    ---*/
-#define IFX_RCU_RST_REQ_FPI                     (1 <<  2)  /*---    ---*/
-#define IFX_RCU_RST_REQ_CPU                     (1 <<  1)  /*---    ---*/
-#define IFX_RCU_RST_REQ_MIPS0                   IFX_RCU_RST_REQ_CPU                     
-#define IFX_RCU_RST_REQ_HRST                    (1 <<  0)  /*---    ---*/
-
-/*--- #define IFX_RCU_RST_REQ_HOT_RST                 0x00000001 ---*/    /* Hot reset, domain 0*/
-#define IFX_RCU_RST_REQ_ALL                     IFX_RCU_RST_REQ_SRST
+#define IFX_RCU_RST_REQ_HOT_RST                 0x00000001    /* Hot reset, domain 0*/
 
 #define IFX_RCU_RST_STAT                        ((volatile u32*)(IFX_RCU + 0x0014))
 #define IFX_RCU_USB0_CFG                        ((volatile u32*)(IFX_RCU + 0x0018))
 #define IFX_RCU_GPIO_STRAP                      ((volatile u32*)(IFX_RCU + 0x001C))
 #define IFX_RCU_GPHY0_FW_ADDR                   ((volatile u32*)(IFX_RCU + 0x0020))
-#define IFX_RCU_RST_STAT2                       ((volatile u32*)(IFX_RCU + 0x0024))
+#define IFX_RCU_SLIC_USB_RST_STAT               ((volatile u32*)(IFX_RCU + 0x0024))
 #define IFX_RCU_PCI_BOOT_READY                  ((volatile u32*)(IFX_RCU + 0x0028))
 #define IFX_RCU_PPE_CONF                        ((volatile u32*)(IFX_RCU + 0x002C))
-#define IFX_RCU_PPE_CONF_DFE_MEM                (1 <<  31)  /*---    ---*/
-#define IFX_RCU_PPE_CONF_RST_A_SS               (1 <<  4)  /*---    ---*/
-#define IFX_RCU_PPE_CONF_RST_ADC                (1 <<  3)  /*---    ---*/
-#define IFX_RCU_PPE_CONF_RST_AFE_SS             (1 <<  2)  /*---    ---*/
-#define IFX_RCU_PPE_CONF_RST_AFE                (1 <<  1)  /*---    ---*/
-
 #define IFX_RCU_PCIE_PHY_CON_STAT               ((volatile u32*)(IFX_RCU + 0x0030))
 #define IFX_RCU_USB1_CFG                        ((volatile u32*)(IFX_RCU + 0x0034))
 #define IFX_RCU_USB_AFE_CFG_1A                  ((volatile u32*)(IFX_RCU + 0x0038))
 #define IFX_RCU_USB_AFE_CFG_1B                  ((volatile u32*)(IFX_RCU + 0x003C))
 #define IFX_RCU_USB_AFE_CFG_2A                  ((volatile u32*)(IFX_RCU + 0x0040))
 #define IFX_RCU_USB_AFE_CFG_2B                  ((volatile u32*)(IFX_RCU + 0x0044))
-
-#define IFX_RCU_RST_REQ2                        ((volatile u32*)(IFX_RCU + 0x0048))
-#define IFX_RCU_RST_REQ2_AFE                    (1 << 16)  /*---    ---*/
+#define IFX_RCU_SLIC_USB_RST_REQ                ((volatile u32*)(IFX_RCU + 0x0048))
 
 /* AHB Endian Register */
 #define IFX_RCU_AHB_ENDIAN                      ((volatile u32*)(IFX_RCU + 0x004C))
@@ -192,21 +131,19 @@
 #define IFX_RCU_BE_PCIE0M                        0x00001000  /* RC0 Master as big endian */
 #define IFX_RCU_BE_PCIE1M                        0x00002000  /* RC1 Master as big endian */
 
-
-#define IFX_RCU_AHB_BE_PCIE_M                    IFX_RCU_BE_AHB4S     /*--- 0x00000001 ---*/  /* Configure AHB master port that connects to PCIe RC in big endian */
-#define IFX_RCU_AHB_BE_XBAR_M                    IFX_RCU_BE_AHB3M     /*--- 0x00000002 ---*/  /* Configure AHB master port that connects to XBAR in big endian */
-#define IFX_RCU_AHB_BE_USIF                      IFX_RCU_BE_USIF      /*--- 0x00000004 ---*/  /* Configure AHB slave port that connects to USIF in big endian */
-#define IFX_RCU_AHB_BE_XBAR_S                    IFX_RCU_BE_AHB2S     /*--- 0x00000008 ---*/  /* Configure AHB slave port that connects to XBAR in big endian */
-#define IFX_RCU_AHB_BE_PCIE_S                    IFX_RCU_BE_PCIE0S    /*--- 0x00000010 ---*/  /* Configure AHB slave port that connects to PCIe RC in little endian */
-#define IFX_RCU_AHB_BE_PCIE_DBI                  IFX_RCU_BE_PCIE0_DBI /*--- 0x00000020 ---*/  /* Configure DBI module in big endian*/
-#define IFX_RCU_AHB_BE_DC_PDI                    IFX_RCU_BE_DCDC_PDI  /*--- 0x00000040 ---*/  /* Configure DC PDI module in big endian*/
-#define IFX_RCU_AHB_BE_PCIE_PDI                  IFX_RCU_BE_PCIE0_PDI /*--- 0x00000080 ---*/  /* Configure PCIE PDI module in big endian*/
-
-
-
 #define IFX_RCU_CPU_CFG                         ((volatile u32*)(IFX_RCU + 0x0060))
 #define IFX_RCU_GPHY1_FW_ADDR                   ((volatile u32*)(IFX_RCU + 0x0068))
-#define IFX_RCU_GPHY2_FW_ADDR                   ((volatile u32*)(IFX_RCU + 0x00AC))
+
+/* Reset Request Register */
+#define IFX_RCU_RST_REQ_SRST                    (1 << 30)
+
+/* CPU0, CPU1, CPUSUB, HRST, WDT0, WDT1, DMA, ETHPHY1, ETHPHY0 */
+#define IFX_RCU_RST_REQ_ALL                     IFX_RCU_RST_REQ_SRST
+
+#define IFX_RCU_RST_REQ_DFE                     (1 << 7)
+#define IFX_RCU_RST_REQ_AFE                     (1 << 11)
+#define IFX_RCU_RST_REQ_ARC_JTAG                (1 << 20)
+
 
 /***********************************************************************/
 /*  Module      :  BCU  register address and bits                      */
@@ -261,133 +198,133 @@
 /*  Module      :  MEI register address and bits                       */
 /***********************************************************************/
 
-#define IFX_MEI_SPACE_ACCESS                    (KSEG1 | 0x1E116000)
+#define IFXMIPS_MEI_BASE_ADDR                   (KSEG1 | 0x1E116000)
 #define IFX_DFE_LDST_BASE_ADDR                  (KSEG1 | 0x1EF00000)
 
 /***    Register address offsets, relative to MEI_SPACE_ADDRESS ***/
 #if 0
-#define MEI_DATA_XFR                        ((volatile u32*)(0x0000 + IFX_MEI_SPACE_ACCESS))
-#define MEI_VERSION                         ((volatile u32*)(0x0004 + IFX_MEI_SPACE_ACCESS))
-#define MEI_ARC_GP_STAT                     ((volatile u32*)(0x0008 + IFX_MEI_SPACE_ACCESS))
-#define MEI_DATA_XFR_STAT                   ((volatile u32*)(0x000C + IFX_MEI_SPACE_ACCESS))
-#define MEI_XFR_ADDR                        ((volatile u32*)(0x0010 + IFX_MEI_SPACE_ACCESS))
-#define MEI_MAX_WAIT                        ((volatile u32*)(0x0014 + IFX_MEI_SPACE_ACCESS))
-#define MEI_TO_ARC_INT                      ((volatile u32*)(0x0018 + IFX_MEI_SPACE_ACCESS))
-#define ARC_TO_MEI_INT                      ((volatile u32*)(0x0004 + IFX_MEI_SPACE_ACCESS))
-#define ARC_TO_MEI_INT_MASK                 ((volatile u32*)(0x0020 + IFX_MEI_SPACE_ACCESS))
-#define MEI_DEBUG_WAD                       ((volatile u32*)(0x0024 + IFX_MEI_SPACE_ACCESS))
-#define MEI_DEBUG_RAD                       ((volatile u32*)(0x0028 + IFX_MEI_SPACE_ACCESS))
-#define MEI_DEBUG_DATA                      ((volatile u32*)(0x002C + IFX_MEI_SPACE_ACCESS))
-#define MEI_DEBUG_DEC                       ((volatile u32*)(0x0030 + IFX_MEI_SPACE_ACCESS))
-#define MEI_CONFIG                          ((volatile u32*)(0x0034 + IFX_MEI_SPACE_ACCESS))
-#define MEI_RST_CONTROL                     ((volatile u32*)(0x0038 + IFX_MEI_SPACE_ACCESS))
-#define MEI_DBG_MASTER                      ((volatile u32*)(0x003C + IFX_MEI_SPACE_ACCESS))
-#define MEI_CLK_CONTROL                     ((volatile u32*)(0x0040 + IFX_MEI_SPACE_ACCESS))
-#define MEI_BIST_CONTROL                    ((volatile u32*)(0x0044 + IFX_MEI_SPACE_ACCESS))
-#define MEI_BIST_STAT                       ((volatile u32*)(0x0048 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XDATA_BASE_SH                   ((volatile u32*)(0x004c + IFX_MEI_SPACE_ACCESS))
-#define MEI_XDATA_BASE                      ((volatile u32*)(0x0050 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR_BASE                   ((volatile u32*)(0x0054 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR0                       ((volatile u32*)(0x0054 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR1                       ((volatile u32*)(0x0058 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR2                       ((volatile u32*)(0x005C + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR3                       ((volatile u32*)(0x0060 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR4                       ((volatile u32*)(0x0064 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR5                       ((volatile u32*)(0x0068 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR6                       ((volatile u32*)(0x006C + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR7                       ((volatile u32*)(0x0070 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR8                       ((volatile u32*)(0x0074 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR9                       ((volatile u32*)(0x0078 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR10                      ((volatile u32*)(0x007C + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR11                      ((volatile u32*)(0x0080 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR12                      ((volatile u32*)(0x0084 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR13                      ((volatile u32*)(0x0088 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR14                      ((volatile u32*)(0x008C + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR15                      ((volatile u32*)(0x0090 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR16                      ((volatile u32*)(0x0094 + IFX_MEI_SPACE_ACCESS))
+#define MEI_DATA_XFR                        ((volatile u32*)(0x0000 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_VERSION                         ((volatile u32*)(0x0004 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_ARC_GP_STAT                     ((volatile u32*)(0x0008 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_DATA_XFR_STAT                   ((volatile u32*)(0x000C + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XFR_ADDR                        ((volatile u32*)(0x0010 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_MAX_WAIT                        ((volatile u32*)(0x0014 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_TO_ARC_INT                      ((volatile u32*)(0x0018 + IFXMIPS_MEI_BASE_ADDR))
+#define ARC_TO_MEI_INT                      ((volatile u32*)(0x0004 + IFXMIPS_MEI_BASE_ADDR))
+#define ARC_TO_MEI_INT_MASK                 ((volatile u32*)(0x0020 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_DEBUG_WAD                       ((volatile u32*)(0x0024 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_DEBUG_RAD                       ((volatile u32*)(0x0028 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_DEBUG_DATA                      ((volatile u32*)(0x002C + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_DEBUG_DEC                       ((volatile u32*)(0x0030 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_CONFIG                          ((volatile u32*)(0x0034 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_RST_CONTROL                     ((volatile u32*)(0x0038 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_DBG_MASTER                      ((volatile u32*)(0x003C + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_CLK_CONTROL                     ((volatile u32*)(0x0040 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_BIST_CONTROL                    ((volatile u32*)(0x0044 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_BIST_STAT                       ((volatile u32*)(0x0048 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XDATA_BASE_SH                   ((volatile u32*)(0x004c + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XDATA_BASE                      ((volatile u32*)(0x0050 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR_BASE                   ((volatile u32*)(0x0054 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR0                       ((volatile u32*)(0x0054 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR1                       ((volatile u32*)(0x0058 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR2                       ((volatile u32*)(0x005C + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR3                       ((volatile u32*)(0x0060 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR4                       ((volatile u32*)(0x0064 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR5                       ((volatile u32*)(0x0068 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR6                       ((volatile u32*)(0x006C + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR7                       ((volatile u32*)(0x0070 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR8                       ((volatile u32*)(0x0074 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR9                       ((volatile u32*)(0x0078 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR10                      ((volatile u32*)(0x007C + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR11                      ((volatile u32*)(0x0080 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR12                      ((volatile u32*)(0x0084 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR13                      ((volatile u32*)(0x0088 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR14                      ((volatile u32*)(0x008C + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR15                      ((volatile u32*)(0x0090 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR16                      ((volatile u32*)(0x0094 + IFXMIPS_MEI_BASE_ADDR))
 
 
-#define MEI_VERSION                         ((volatile u32*)(0x0000 + IFX_MEI_SPACE_ACCESS))
-#define ARC_TO_MEI_INT                      ((volatile u32*)(0x0004 + IFX_MEI_SPACE_ACCESS))
-#define ARC_TO_MEI_INT_MASK                 ((volatile u32*)(0x0008 + IFX_MEI_SPACE_ACCESS))
-#define MEI_TO_ARC_INT                      ((volatile u32*)(0x000C + IFX_MEI_SPACE_ACCESS))
-#define ME_ME2ARC_STAT                      ((volatile u32*)(0x0010 + IFX_MEI_SPACE_ACCESS))
-#define MEI_CLK_CONTROL                     ((volatile u32*)(0x0014 + IFX_MEI_SPACE_ACCESS))
-#define MEI_RST_CONTROL                     ((volatile u32*)(0x0018 + IFX_MEI_SPACE_ACCESS))
-#define ME_CHIP_CONFIG                      ((volatile u32*)(0x001C + IFX_MEI_SPACE_ACCESS))
-#define MEI_DBG_MASTER                      ((volatile u32*)(0x0020 + IFX_MEI_SPACE_ACCESS))
-#define MEI_DEBUG_DEC                       ((volatile u32*)(0x0024 + IFX_MEI_SPACE_ACCESS))
-#define ME_DBG_PORT_SEL                     ((volatile u32*)(0x0028 + IFX_MEI_SPACE_ACCESS))
-#define MEI_DEBUG_RAD                       ((volatile u32*)(0x002C + IFX_MEI_SPACE_ACCESS))
-#define MEI_DEBUG_WAD                       ((volatile u32*)(0x0030 + IFX_MEI_SPACE_ACCESS))
-#define MEI_DEBUG_DATA                      ((volatile u32*)(0x0034 + IFX_MEI_SPACE_ACCESS))
-#define ME_DX_PORT_SEL                      ((volatile u32*)(0x0038 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XFR_ADDR                        ((volatile u32*)(0x003C + IFX_MEI_SPACE_ACCESS))
-#define MEI_DATA_XFR                        ((volatile u32*)(0x0040 + IFX_MEI_SPACE_ACCESS))
-#define MEI_DATA_XFR_STAT                   ((volatile u32*)(0x0044 + IFX_MEI_SPACE_ACCESS))
-#define MEI_MAX_WAIT                        ((volatile u32*)(0x0048 + IFX_MEI_SPACE_ACCESS))
-#define MEI_ARC_GP_STAT                     ((volatile u32*)(0x004C + IFX_MEI_SPACE_ACCESS))
-#define MEI_XDATA_BASE_SH                   ((volatile u32*)(0x0050 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XDATA_BASE                      ((volatile u32*)(0x0054 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR_BASE                   ((volatile u32*)(0x0058 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR0                       ((volatile u32*)(0x0058 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR1                       ((volatile u32*)(0x005C + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR2                       ((volatile u32*)(0x0060 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR3                       ((volatile u32*)(0x0064 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR4                       ((volatile u32*)(0x0068 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR5                       ((volatile u32*)(0x006C + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR6                       ((volatile u32*)(0x0070 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR7                       ((volatile u32*)(0x0074 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR8                       ((volatile u32*)(0x0078 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR9                       ((volatile u32*)(0x007C + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR10                      ((volatile u32*)(0x0080 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR11                      ((volatile u32*)(0x0084 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR12                      ((volatile u32*)(0x0088 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR13                      ((volatile u32*)(0x008C + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR14                      ((volatile u32*)(0x0090 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR15                      ((volatile u32*)(0x0094 + IFX_MEI_SPACE_ACCESS))
-#define MEI_XMEM_BAR16                      ((volatile u32*)(0x0098 + IFX_MEI_SPACE_ACCESS))
+#define MEI_VERSION                         ((volatile u32*)(0x0000 + IFXMIPS_MEI_BASE_ADDR))
+#define ARC_TO_MEI_INT                      ((volatile u32*)(0x0004 + IFXMIPS_MEI_BASE_ADDR))
+#define ARC_TO_MEI_INT_MASK                 ((volatile u32*)(0x0008 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_TO_ARC_INT                      ((volatile u32*)(0x000C + IFXMIPS_MEI_BASE_ADDR))
+#define ME_ME2ARC_STAT                      ((volatile u32*)(0x0010 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_CLK_CONTROL                     ((volatile u32*)(0x0014 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_RST_CONTROL                     ((volatile u32*)(0x0018 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_CHIP_CONFIG                      ((volatile u32*)(0x001C + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_DBG_MASTER                      ((volatile u32*)(0x0020 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_DEBUG_DEC                       ((volatile u32*)(0x0024 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_DBG_PORT_SEL                     ((volatile u32*)(0x0028 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_DEBUG_RAD                       ((volatile u32*)(0x002C + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_DEBUG_WAD                       ((volatile u32*)(0x0030 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_DEBUG_DATA                      ((volatile u32*)(0x0034 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_DX_PORT_SEL                      ((volatile u32*)(0x0038 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XFR_ADDR                        ((volatile u32*)(0x003C + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_DATA_XFR                        ((volatile u32*)(0x0040 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_DATA_XFR_STAT                   ((volatile u32*)(0x0044 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_MAX_WAIT                        ((volatile u32*)(0x0048 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_ARC_GP_STAT                     ((volatile u32*)(0x004C + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XDATA_BASE_SH                   ((volatile u32*)(0x0050 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XDATA_BASE                      ((volatile u32*)(0x0054 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR_BASE                   ((volatile u32*)(0x0058 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR0                       ((volatile u32*)(0x0058 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR1                       ((volatile u32*)(0x005C + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR2                       ((volatile u32*)(0x0060 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR3                       ((volatile u32*)(0x0064 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR4                       ((volatile u32*)(0x0068 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR5                       ((volatile u32*)(0x006C + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR6                       ((volatile u32*)(0x0070 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR7                       ((volatile u32*)(0x0074 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR8                       ((volatile u32*)(0x0078 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR9                       ((volatile u32*)(0x007C + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR10                      ((volatile u32*)(0x0080 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR11                      ((volatile u32*)(0x0084 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR12                      ((volatile u32*)(0x0088 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR13                      ((volatile u32*)(0x008C + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR14                      ((volatile u32*)(0x0090 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR15                      ((volatile u32*)(0x0094 + IFXMIPS_MEI_BASE_ADDR))
+#define MEI_XMEM_BAR16                      ((volatile u32*)(0x0098 + IFXMIPS_MEI_BASE_ADDR))
 //#else
-#define ME_VERSION                         ((volatile u32*)(0x0000 + IFX_MEI_SPACE_ACCESS))
-#define ME_ARC2ME_STAT                     ((volatile u32*)(0x0004 + IFX_MEI_SPACE_ACCESS))
-#define ME_ARC2ME_MASK                 	   ((volatile u32*)(0x0008 + IFX_MEI_SPACE_ACCESS))
-#define ME_ME2ARC_INT                      ((volatile u32*)(0x000C + IFX_MEI_SPACE_ACCESS))
-#define ME_ME2ARC_STAT                     ((volatile u32*)(0x0010 + IFX_MEI_SPACE_ACCESS))
-#define ME_CLK_CTRL                        ((volatile u32*)(0x0014 + IFX_MEI_SPACE_ACCESS))
-#define ME_RST_CTRL                        ((volatile u32*)(0x0018 + IFX_MEI_SPACE_ACCESS))
-#define ME_CHIP_CONFIG                     ((volatile u32*)(0x001C + IFX_MEI_SPACE_ACCESS))
-#define ME_DBG_MASTER                      ((volatile u32*)(0x0020 + IFX_MEI_SPACE_ACCESS))
-#define ME_DBG_DECODE                      ((volatile u32*)(0x0024 + IFX_MEI_SPACE_ACCESS))
-#define ME_DBG_PORT_SEL                    ((volatile u32*)(0x0028 + IFX_MEI_SPACE_ACCESS))
-#define ME_DBG_RD_AD                       ((volatile u32*)(0x002C + IFX_MEI_SPACE_ACCESS))
-#define ME_DBG_WR_AD                       ((volatile u32*)(0x0030 + IFX_MEI_SPACE_ACCESS))
-#define ME_DBG_DATA                        ((volatile u32*)(0x0034 + IFX_MEI_SPACE_ACCESS))
-#define ME_DX_PORT_SEL                     ((volatile u32*)(0x0038 + IFX_MEI_SPACE_ACCESS))
-#define ME_DX_AD                           ((volatile u32*)(0x003C + IFX_MEI_SPACE_ACCESS))
-#define ME_DX_DATA                         ((volatile u32*)(0x0040 + IFX_MEI_SPACE_ACCESS))
-#define ME_DX_STAT                         ((volatile u32*)(0x0044 + IFX_MEI_SPACE_ACCESS))
-#define ME_DX_MWS                          ((volatile u32*)(0x0048 + IFX_MEI_SPACE_ACCESS))
-#define ME_ARC_GP_STAT                     ((volatile u32*)(0x004C + IFX_MEI_SPACE_ACCESS))
-#define ME_XDATA_BASE_SH                   ((volatile u32*)(0x0050 + IFX_MEI_SPACE_ACCESS))
-#define ME_XDATA_BASE                      ((volatile u32*)(0x0054 + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR_BASE                   ((volatile u32*)(0x0058 + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR0                       ((volatile u32*)(0x0058 + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR1                       ((volatile u32*)(0x005C + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR2                       ((volatile u32*)(0x0060 + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR3                       ((volatile u32*)(0x0064 + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR4                       ((volatile u32*)(0x0068 + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR5                       ((volatile u32*)(0x006C + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR6                       ((volatile u32*)(0x0070 + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR7                       ((volatile u32*)(0x0074 + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR8                       ((volatile u32*)(0x0078 + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR9                       ((volatile u32*)(0x007C + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR10                      ((volatile u32*)(0x0080 + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR11                      ((volatile u32*)(0x0084 + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR12                      ((volatile u32*)(0x0088 + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR13                      ((volatile u32*)(0x008C + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR14                      ((volatile u32*)(0x0090 + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR15                      ((volatile u32*)(0x0094 + IFX_MEI_SPACE_ACCESS))
-#define ME_XMEM_BAR16                      ((volatile u32*)(0x0098 + IFX_MEI_SPACE_ACCESS))
+#define ME_VERSION                         ((volatile u32*)(0x0000 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_ARC2ME_STAT                     ((volatile u32*)(0x0004 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_ARC2ME_MASK                 	   ((volatile u32*)(0x0008 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_ME2ARC_INT                      ((volatile u32*)(0x000C + IFXMIPS_MEI_BASE_ADDR))
+#define ME_ME2ARC_STAT                     ((volatile u32*)(0x0010 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_CLK_CTRL                        ((volatile u32*)(0x0014 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_RST_CTRL                        ((volatile u32*)(0x0018 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_CHIP_CONFIG                     ((volatile u32*)(0x001C + IFXMIPS_MEI_BASE_ADDR))
+#define ME_DBG_MASTER                      ((volatile u32*)(0x0020 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_DBG_DECODE                      ((volatile u32*)(0x0024 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_DBG_PORT_SEL                    ((volatile u32*)(0x0028 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_DBG_RD_AD                       ((volatile u32*)(0x002C + IFXMIPS_MEI_BASE_ADDR))
+#define ME_DBG_WR_AD                       ((volatile u32*)(0x0030 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_DBG_DATA                        ((volatile u32*)(0x0034 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_DX_PORT_SEL                     ((volatile u32*)(0x0038 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_DX_AD                           ((volatile u32*)(0x003C + IFXMIPS_MEI_BASE_ADDR))
+#define ME_DX_DATA                         ((volatile u32*)(0x0040 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_DX_STAT                         ((volatile u32*)(0x0044 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_DX_MWS                          ((volatile u32*)(0x0048 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_ARC_GP_STAT                     ((volatile u32*)(0x004C + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XDATA_BASE_SH                   ((volatile u32*)(0x0050 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XDATA_BASE                      ((volatile u32*)(0x0054 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR_BASE                   ((volatile u32*)(0x0058 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR0                       ((volatile u32*)(0x0058 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR1                       ((volatile u32*)(0x005C + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR2                       ((volatile u32*)(0x0060 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR3                       ((volatile u32*)(0x0064 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR4                       ((volatile u32*)(0x0068 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR5                       ((volatile u32*)(0x006C + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR6                       ((volatile u32*)(0x0070 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR7                       ((volatile u32*)(0x0074 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR8                       ((volatile u32*)(0x0078 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR9                       ((volatile u32*)(0x007C + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR10                      ((volatile u32*)(0x0080 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR11                      ((volatile u32*)(0x0084 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR12                      ((volatile u32*)(0x0088 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR13                      ((volatile u32*)(0x008C + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR14                      ((volatile u32*)(0x0090 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR15                      ((volatile u32*)(0x0094 + IFXMIPS_MEI_BASE_ADDR))
+#define ME_XMEM_BAR16                      ((volatile u32*)(0x0098 + IFXMIPS_MEI_BASE_ADDR))
 #endif
 
 
@@ -486,9 +423,6 @@
 #define IFX_CGU_PLL2_CFG                        ((volatile u32*)(IFX_CGU + 0x0060))
 /***CGU Clock SYS Mux Register***/
 #define IFX_CGU_SYS                             ((volatile u32*)(IFX_CGU + 0x000C))
-#define IFX_CGU_SYS_CPU_M                       (0x1 << 8)
-#define IFX_CGU_SYS_U_FREQ                      (0x1 << 7)
-
 /***CGU CGU Clock Frequency Select Register***/
 #define IFX_CGU_CLKFSR                          ((volatile u32*)(IFX_CGU + 0x0010))
 /**Update CGU Register***/
@@ -497,15 +431,6 @@
 #define IFX_CGU_IF_CLK                          ((volatile u32*)(IFX_CGU + 0x0024))
 /***CGU PCI Clock Control Register**/
 #define IFX_CGU_PCI_CR                          ((volatile u32*)(IFX_CGU + 0x0038))
-
-#define IFX_GPHY0_CFG                           ((volatile u32*)(IFX_CGU + 0x004C))
-#define IFX_GPHY1_CFG                           ((volatile u32*)(IFX_CGU + 0x0040))
-#define IFX_SSC_HIGH_BAUD_DELAY_MASK             0x00000060
-#define IFX_SSC_HIGH_BAUD_DELAY_TWO_HALF_CLOCK   0x00000020
-#define IFX_SSC_HIGH_BAUD_DELAY_THREE_CLOCK      0x00000040
-#define IFX_SSC_HIGH_BAUD_DELAY_THREE_HALF_CLOCK 0x00000060
-
-#define IFX_GPHY2_CFG                           ((volatile u32*)(IFX_CGU + 0x0044))
 
 #define IFX_PCI_CLK_SHIFT			 20
 #define IFX_PCI_CLK_MASK			(0x1F << IFX_PCI_CLK_SHIFT)
@@ -552,7 +477,7 @@
 /*  Module      :  EBU register address and bits                       */
 /***********************************************************************/
 
-#define IFX_EBU                                 (KSEG1 | 0x16000000)
+#define IFX_EBU                                 (KSEG1 | 0x1E105300)
 
 /***EBU Clock Control Register***/
 #define IFX_EBU_CLC                             ((volatile u32*)(IFX_EBU + 0x0000))
@@ -596,6 +521,33 @@
 #define IFX_EBU_ADDSEL3_MASK(value)             (((( 1 << 4) - 1) & (value)) << 4)
 #define IFX_EBU_ADDSEL3_MIRRORE                 (1 << 1)
 #define IFX_EBU_ADDSEL3_REGEN                   (1 << 0)
+
+/*** NAND Controler Registers ***/
+#define IFX_NDAC_CTL_1				((volatile u32 *)IFX_EBU + 0x0010)
+#define IFX_NDAC_CTL_2				((volatile u32 *)IFX_EBU + 0x0014)
+#define EBU_INT_MSK_CTL				((volatile u32 *)IFX_EBU + 0x0024)
+#define EBU_INT_STAT				((volatile u32 *)IFX_EBU + 0x0028)
+#define IFX_HSMD_CTL				((volatile u32 *)IFX_EBU + 0x0030)
+#define IFX_ND_PARA0				((volatile u32 *)IFX_EBU + 0x003C)
+#define IFX_ND_ODD_ECC				((volatile u32 *)IFX_EBU + 0x0040)
+#define IFX_ND_ODD_ECC1				((volatile u32 *)IFX_EBU + 0x0044)
+#define IFX_ND_EVEN_ECC				((volatile u32 *)IFX_EBU + 0x0048)
+#define IFX_ND_EVEN_ECC1			((volatile u32 *)IFX_EBU + 0x004C)
+
+#define IFX_NAND_TYPE_S				18
+#define IFX_NAND_TYPE				0x000000001
+#define IFX_NAND_PCOUNT_S			10
+#define IFX_NAND_PCOUNT				0x00000000
+#define IFX_NAND_PLANE_MODE_S			9
+#define IFX_NAND_PLANE_MODE			0x00000000
+#define IFX_NAND_ECC_MODE_S			8
+#define IFX_NAND_ECC_MODE			0x00000001
+#define IFX_NAND_ECC_LOC_S			7
+#define IFX_NAND_ECC_LOC			0x00000001
+#define IFX_NAND_ECC_STRENGTH_S			6
+#define IFX_NAND_ECC_STRENGTH			0x00000000
+#define IFX_NAND_PIB_S				4
+#define IFX_NAND_PIB				0x00000000
 
 /***EBU Bus Configuration Register 0***/
 #define IFX_EBU_BUSCON0                         ((volatile u32*)(IFX_EBU+ 0x0060))
@@ -683,7 +635,6 @@ enum {
     IFX_EBU_BUSCON0_WAIT_SYNC,
 };
 #define IFX_EBU_BUSCON0_SETUP_EN                0x00400000 /* Disable by default */
-#define IFX_EBU_BUSCON1_SETUP_EN                0x00400000 /* Disable by default */
 
 #define IFX_EBU_BUSCON0_AGEN                    0x07000000
 #define IFX_EBU_BUSCON0_AGEN_S                  24
@@ -847,7 +798,7 @@ enum {
 #define IFX_EBU_NAND_CON_CSMUX_E_S                 1
 enum {
     IFX_EBU_NAND_CON_CSMUX_E_DISABLE = 0,/* Default after reset */
-    IFX_EBU_NAND_CON_CSMUX_E_ENABLE,
+    IFX_EBU_NAND_CON_CSMUX_E_ENALBE,
      };
 
 #define IFX_EBU_NAND_CON_CS_P                   (1<<4)
@@ -891,7 +842,7 @@ enum {
     IFX_EBU_NAND_CON_OUT_CS1,
      };
 
-#define IFX_EBU_NAND_WAIT_RD                    (1<<0)
+#define IFX_EBU_NAND_WAIT_RD                    (0x1)
 #define IFX_EBU_NAND_WAIT_BY_E                  (1<<1)
 #define IFX_EBU_NAND_WAIT_RD_E                  (1<<2)
 #define IFX_EBU_NAND_WAIT_WR_C                  (1<<3)
@@ -899,40 +850,7 @@ enum {
 #define IFX_EBU_NAND_ECC0                       (volatile u32*)(IFX_EBU + 0xB8)
 #define IFX_EBU_NAND_ECC_AC                     (volatile u32*)(IFX_EBU + 0xBC)
 
-/***********************************************************************/
-/*  Module      :  HSNAND register address and bits                       */
-/***********************************************************************/
-#define IFX_NAND				(KSEG1 | 0x16000100)
 
-#ifdef CONFIG_AR10
-#define IFX_NDAC_CTL_1				(volatile u32 *)(IFX_NAND + 0x0010)
-#define IFX_NDAC_CTL_2				(volatile u32 *)(IFX_NAND + 0x0014)
-#define EBU_INT_MSK_CTL				(volatile u32 *)(IFX_NAND + 0x0024)
-#define EBU_INT_STAT				(volatile u32 *)(IFX_NAND + 0x0028)
-#define IFX_HSMD_CTL				(volatile u32 *)(IFX_NAND + 0x0030)
-#define IFX_ND_PARA0				(volatile u32 *)(IFX_NAND + 0x003C)
-#define IFX_ND_ODD_ECC				(volatile u32 *)(IFX_NAND + 0x0040)
-#define IFX_ND_ODD_ECC1				(volatile u32 *)(IFX_NAND + 0x0044)
-#define IFX_ND_EVEN_ECC				(volatile u32 *)(IFX_NAND + 0x0048)
-#define IFX_ND_EVEN_ECC1			(volatile u32 *)(IFX_NAND + 0x004C)
-
-#define IFX_NAND_TYPE_S				18
-#define IFX_NAND_TYPE				0x00040000
-#define IFX_NAND_PCOUNT_S			10
-#define IFX_NAND_PCOUNT				0x0003FC00
-#define IFX_NAND_PLANE_MODE_S			9
-#define IFX_NAND_PLANE_MODE			0x00000200
-#define IFX_NAND_ECC_MODE_S			8
-#define IFX_NAND_ECC_MODE			0x00000100
-#define IFX_NAND_ECC_LOC_S			7
-#define IFX_NAND_ECC_LOC			0x00000080
-#define IFX_NAND_ECC_STRENGTH_S			6
-#define IFX_NAND_ECC_STRENGTH			0x00000040
-#define IFX_NAND_PIB_S				4
-#define IFX_NAND_PIB				0x00000030
-#define IFX_NAND_PAGE_SIZE_S			0
-#define IFX_NAND_PAGE_SIZE			0x0000000F
-#endif
 
 /***********************************************************************/
 /*  Module      :  SDRAM register address and bits                     */
@@ -947,22 +865,8 @@ enum {
 #define IFX_SDRAM_MC_ERRCAUSE_CAUSE(value)      (((( 1 << 2) - 1) & (value)) << 0)
 #define IFX_SDRAM_MC_ERRCAUSE_Res(value)        (((( 1 << NaN) - 1) & (value)) << NaN)
 
-/*--- Global Status Register 0 ---*/
-#define IFX_SDRAM_GSR0                         ((volatile u32*)(IFX_SDRAM + 0x01C0))
-#define IFX_SDRAM_GSR0_SRA                     (1 << 0)
-#define IFX_SDRAM_GSR0_CKE                     (1 << 1)
-#define IFX_SDRAM_GSR0_RIP                     (1 << 2)
-#define IFX_SDRAM_GSR0_CBUSY                   (1 << 3)
-#define IFX_SDRAM_GSR0_QAF                     (1 << 4)
-
 /***MC Access Error Address Register***/
 #define IFX_SDRAM_MC_ERRADDR                    ((volatile u32*)(IFX_SDRAM + 0x0108))
-
-/*--- Global Control Register 0 ---*/
-#define IFX_SDRAM_GCR0                         ((volatile u32*)(IFX_SDRAM + 0x01C8))
-#define IFX_SDRAM_GCR0_SRR                     (1 << 0) 
-/*--- Input Port Priority  ---*/
-#define IFX_SDRAM_PRIO_IN                      ((volatile u32*)(IFX_SDRAM + 0x01D0))
 
 /***MC I/O General Purpose Register***/
 #define IFX_SDRAM_MC_IOGP                       ((volatile u32*)(IFX_SDRAM + 0x0800))
@@ -976,26 +880,16 @@ enum {
 #define IFX_SDRAM_MC_IOGP_CLKRAT(value)         (((( 1 << 4) - 1) & (value)) << 4)
 #define IFX_SDRAM_MC_IOGP_RDDEL(value)          (((( 1 << 4) - 1) & (value)) << 0)
 
-/*--- Echo Gate DLL0 Control ---*/
-#define IFX_SDRAM_ECHO_DLL0                    ((volatile u32*)(IFX_SDRAM + 0x01D8))
-
 /***MC Self Refresh Register***/
 #define IFX_SDRAM_MC_SELFRFSH                   ((volatile u32*)(IFX_SDRAM + 0x0A00))
 #define IFX_SDRAM_MC_SELFRFSH_PWDS              (1 << 1)
 #define IFX_SDRAM_MC_SELFRFSH_PWD               (1 << 0)
 #define IFX_SDRAM_MC_SELFRFSH_Res(value)        (((( 1 << 30) - 1) & (value)) << 2)
 
-/*--- Echo Gate DLL1 Control ---*/
-#define IFX_SDRAM_ECHO_DLL1                    ((volatile u32*)(IFX_SDRAM + 0x01E0))
-
 /***MC Enable Register***/
 #define IFX_SDRAM_MC_CTRLENA                    ((volatile u32*)(IFX_SDRAM + 0x1000))
 #define IFX_SDRAM_MC_CTRLENA_ENA                (1 << 0)
 #define IFX_SDRAM_MC_CTRLENA_Res(value)         (((( 1 << 31) - 1) & (value)) << 1)
-
-/*--- Control Register x (a) 0-55---*/
-#define IFX_SDRAM_CCR(a)                       ((volatile u32*)(IFX_SDRAM + 0x1000 + ((a) << 2)))
-#define IFX_SDRAM_CCR00_START                  (1 << 0)
 
 /***MC Mode Register Setup Code***/
 #define IFX_SDRAM_MC_MRSCODE                    ((volatile u32*)(IFX_SDRAM + 0x1008))
@@ -1003,9 +897,6 @@ enum {
 #define IFX_SDRAM_MC_MRSCODE_CL(value)          (((( 1 << 3) - 1) & (value)) << 4)
 #define IFX_SDRAM_MC_MRSCODE_WT                 (1 << 3)
 #define IFX_SDRAM_MC_MRSCODE_BL(value)          (((( 1 << 3) - 1) & (value)) << 0)
-
-/*--- PHY Register x (a) 0-15 ---*/
-#define IFX_SDRAM_PHYR(a)                      ((volatile u32*)(IFX_SDRAM + 0x1400 + ((a) << 4)))
 
 /***MC Configuration Data-word Width Register***/
 #define IFX_SDRAM_MC_CFGDW                      ((volatile u32*)(IFX_SDRAM + 0x1010))
@@ -1043,9 +934,11 @@ enum {
 #define IFX_DDR_MC_DC03                         ((volatile u32*)(IFX_SDRAM + 0x1030))
 /***MC DDR Control Register 17***/
 #define IFX_DDR_MC_DC17                         ((volatile u32*)(IFX_SDRAM + 0x1110))
+
 /***********************************************************************/
 /*  Module      :  ASC1 register address and bits                      */
 /***********************************************************************/
+
 #define IFX_ASC1                                (KSEG1 | 0x1E100C00)
 
 /***ASC Clock Control Register***/
@@ -1521,7 +1414,6 @@ enum {
 
 #define IFX_MPS_VCPU_FW_AD                      ((volatile u32*)(KSEG1 | 0x1F2001E0))
 
-#define IFX_FUSE_ID_CFG                         ((volatile u32*)(KSEG1 | 0x1F107350))
 #define IFX_FUSE_BASE_ADDR                      (KSEG1 | 0x1F107354)
 
 
@@ -1680,7 +1572,7 @@ enum {
 #define IFX_PP32_SB2_CTRLBASE                   ((IFX_PPE32_BASE + (0x92E0 * 4)))
 
 
-#if 0   //  AR10 has 7 port switch inherited from VR9
+
 /************************************************************************/
 /*   Module       :   3-port Switch register address and bits           */
 /************************************************************************/
@@ -1787,7 +1679,6 @@ enum {
 #define IFX_SW_RA_2F_2C                         (IFX_SW + 0x1AC)
 #define IFX_SW_F0                               (IFX_SW + 0x1B0)
 #define IFX_SW_F1                               (IFX_SW + 0x1B4)
-#endif
 
 /************************************************************************/
 /*   Module       :   XBAR Register definition                          */

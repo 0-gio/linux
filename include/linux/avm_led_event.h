@@ -1,11 +1,10 @@
-/*** LED-Events Version 2.9 ***/
+/*** LED-Events Version 2.4 ***/
 
 #ifndef _avm_led_event_h_
 #define _avm_led_event_h_
 
 #ifndef LED_EVENT_VERSION
 #define LED_EVENT_VERSION 2
-#define LED_EVENT_SUBVERSION 9
 #endif
 
 #ifndef AVM_LED_INTERNAL
@@ -114,7 +113,6 @@ enum _led_event {
 	event_wlan_starting = 152,
 	event_wlan_stopping = 153,
 	event_wlan_configuring = 154,
-	event_wlan_dfs_starting = 155,
 	event_wlan_device_init = 157,
 	event_wlan_device_present = 158,
 	event_wlan_device_gone = 159,
@@ -132,12 +130,6 @@ enum _led_event {
 	event_wireless_stick_and_surf_timeout = 175,
 	event_wireless_stick_and_surf_success = 176,
 	event_wireless_stick_and_surf_done = 177,
-	event_wlan_guest_enabled = 178,
-	event_wlan_guest_disabled = 179,
-	event_wlan_guest_device_present = 180,
-	event_wlan_guest_device_allgone = 181,
-	event_wlan_device_max_reached = 182,
-	event_wlan_device_max_not_reached = 183,
 	event_usb_host_stick_and_surf_start = 184,
 	event_usb_host_stick_and_surf_error = 185,
 	event_usb_host_stick_and_surf_done = 186,
@@ -194,8 +186,6 @@ enum _led_event {
 	event_switch_info_to_usb_host = 263,
 	event_switch_info_to_usb_client = 264,
 	event_switch_info_to_budget = 265,
-	event_switch_info_to_wlan_guest_active = 266,
-	event_switch_info_to_wlan_guest_device = 267,
 	event_irda_pulse = 270,
 	event_irda___internal___ = 271,
 	event_play_start = 274,
@@ -213,29 +203,11 @@ enum _led_event {
 	event_temperature_warning_reboot = 293,
 	event_display_suspend = 295,
 	event_display_wakeup = 296,
-	event_display_suspend_on_idle = 297,
 	event_festnetz_led_enable = 300,
 	event_festnetz_led_disable = 301,
 	event_dect_led_enable = 302,
 	event_dect_led_disable = 303,
-	event_socket_on = 310,
-	event_socket_off = 311,
-	event_socket_overcurrent_protection = 312,
-	event_plc_on = 330,
-	event_plc_off = 331,
-	event_plc_standby_start = 332,
-	event_plc_standby_stop = 333,
-	event_plc_not_connect = 334,
-	event_plc_pairing_start = 335,
-	event_plc_pairing_stop = 336,
-	event_plc_pairing_done = 337,
-	event_acmeter_ctrl_run = 340,
-	event_acmeter_ctrl_reset = 341,
-	event_acmeter_ctrl_prog_start = 342,
-	event_acmeter_ctrl_prog_run = 343,
-	event_lte_antenna_external = 350,
-	event_lte_antenna_internal = 351,
-	LastEvent = 352
+	LastEvent = 304
 };
 #endif /*--- #ifndef AVM_LED_INTERNAL ---*/
 
@@ -258,7 +230,6 @@ int led_event_with_event(enum _led_event event, unsigned int param_len, void *pa
 \*------------------------------------------------------------------------------------------*/
 #include "linux/errno.h"
 extern int (*led_event_action)(int version, enum _led_event event, unsigned int value);
-void led_event_disable_timer(void) __attribute__((weak));
 
 
 /*------------------------------------------------------------------------------------------*\

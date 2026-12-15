@@ -1,6 +1,6 @@
 #############################################
-# Makefile: automaticly genereated by ./init_avm
-#           Di 26. Mär 14:13:50 CET 2013
+# Makefile: automaticly genereated by /home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/drivers/char/avm_new/init_avm
+#           Fr 23. Mär 14:44:47 CET 2012
 #############################################
 
 #####################################################################################
@@ -94,13 +94,13 @@ endif
 ifeq ($(CONFIG_ARCH_PUMA5),y)
 	avm-objs     += ar7wdt_hw_26.o
 endif
-ifeq ($(CONFIG_MACH_PUMA6),y)
-	avm-objs     += ar7wdt_hw_26.o
-endif
-ifeq ($(CONFIG_MIPS_FUSIV),y)
+ifeq ($(CONFIG_FUSIV_VX180),y)
 	avm-objs     += ikan_wdt.o
 endif
-ifeq ($(CONFIG_LANTIQ),y)
+ifeq ($(CONFIG_AR9),y)
+	avm-objs     += ifxmips_wdt.o
+endif
+ifeq ($(CONFIG_VR9),y)
 	avm-objs     += ifxmips_wdt.o
 endif
 ifeq ($(CONFIG_MACH_ATHEROS),y)
@@ -122,4 +122,4 @@ obj-$(CONFIG_AVM_SAMMEL) += avm.o
 
 EXTRA_CFLAGS	+= -Wall -Wextra
 # EXTRA_CFLAGS	+= -g -ggdb -save-temps
-EXTRA_CFLAGS	+= -DAVM_NEW_HWREV_LIST="\" 156 191 171 137 168 197 139 145 167 141 144 170 175 177 181 183 196 185 193 192 198 189 179 188 180 96 184 195 190 194 200 172 173 \""
+EXTRA_CFLAGS	+= -DAVM_NEW_HWREV_LIST="\" \""

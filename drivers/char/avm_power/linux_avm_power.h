@@ -152,7 +152,7 @@ enum _powermanagment_device {
     powerdevice_usb_host      = 11,       /*--- power_rate in Milli-Ampere ---*/ 
     powerdevice_usb_client    = 12,       /*--- power_rate 100 % der Maximal-Last ---*/   
     powerdevice_charge        = 13,       /*--- power_rate in Milli-Watt ---*/
-    powerdevice_loadrate      = 14,       /*--- power_rate in % (100 - % Idle-Wert) falls SMP: je 8 Bit eine CPU ---*/    
+    powerdevice_loadrate      = 14,       /*--- power_rate in % (100 - % Idle-Wert) ---*/    
     powerdevice_temperature   = 15,       /*--- power_rate in Grad Celcius ---*/    
     powerdevice_dectsync      = 16,       /*--- power_rate clks_per_jiffies---*/    
     powerdevice_usb_host2     = 17,       /*--- power_rate in Milli-Ampere ---*/ 

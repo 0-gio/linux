@@ -24,7 +24,7 @@
 
 #include "nf_internals.h"
 
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE) && (defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE))
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
   #include <net/ifx_ppa_api.h>
 #endif
 
@@ -182,8 +182,7 @@ next_hook:
 	if (verdict == NF_ACCEPT || verdict == NF_STOP) {
 		ret = 1;
 	} else if (verdict == NF_DROP) {
-
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE) && (defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE))
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
         if ( ppa_hook_session_del_fn != NULL )
         {
             struct nf_conn *ct = NULL;

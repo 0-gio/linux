@@ -37,10 +37,6 @@
 #include <asm/cacheflush.h>
 #include <asm/prom.h>
 
-#ifdef CONFIG_AVM_ARCH_STATIC_WLAN_MEMORY
-unsigned int wlan_mem_start = 0;
-#endif
-
 #include <ifx_regs.h>
 #include <ifx_types.h>
 #include <ifx_gpio.h>
@@ -51,10 +47,6 @@ unsigned int wlan_mem_start = 0;
 
 extern void prom_printf(const char * fmt, ...);
 extern void ifx_chip_setup(void);
-
-#ifdef CONFIG_AR9
-extern void ifx_enhance_phy_clock(void);
-#endif
 
 /* for Multithreading (APRP), vpe.c will use it */
 unsigned long physical_memsize = 0;
@@ -139,7 +131,7 @@ static char * chip_env[] =
 
 static struct callvectors *debug_vectors;
 
-void init_gpio_config(void);
+void set_gpio_config(void);
 void set_wlan_dect_config_address(unsigned int *pConfig);
 
 /*------------------------------------------------------------------------------------------*\
@@ -207,7 +199,7 @@ void __init prom_init(void)
 #endif
     char *scr __attribute__((unused));
 
-    prom_printf("\nLantiq xDSL CPE " BOARD_SYSTEM_TYPE "\n");
+    prom_printf("Lantiq xDSL CPE " BOARD_SYSTEM_TYPE "\n");
 
     ifx_chip_setup();
 
@@ -252,16 +244,10 @@ void __init prom_init(void)
     env_init((int*)envp, ENV_LOCATION_PHY_RAM);
 
 #ifdef CONFIG_AR9
-    ifx_enhance_phy_clock();
-#endif
-
-    init_gpio_config();
-
-#if !defined(CONFIG_AR10)
+    set_gpio_config();
     /*--- Configure 25MHz Clk-Out on GPIO3 ---*/
     ifx_gpio_register(IFX_GPIO_MODULE_EXTPHY_25MHZ_CLOCK);
 #endif
-
     set_wlan_dect_config_address((unsigned int *)fw_arg3);
 #endif
 #ifdef DEBUG_PROM
@@ -411,14 +397,7 @@ void __init prom_init(void)
     /* Set memory regions */
     ioport_resource.start = 0;      /* Should be KSEGx ???  */
     ioport_resource.end = 0xffffffff;   /* Should be ???    */
-#ifdef CONFIG_AVM_ARCH_STATIC_WLAN_MEMORY
-    wlan_mem_start = (cp0_memsize - (CONFIG_AVM_ARCH_STATIC_WLAN_MEMORY_SIZE << 10)) & PAGE_MASK;
-    printk("wlan_mem_start = 0x%08x\n", wlan_mem_start);
-    add_memory_region(0, wlan_mem_start, BOOT_MEM_RAM);
-#else
     add_memory_region(0, cp0_memsize, BOOT_MEM_RAM);
-#endif
-
 
 #ifdef CONFIG_MIPS_CMP
 	register_smp_ops(&cmp_smp_ops);
@@ -790,19 +769,6 @@ int copy_wlan_dect_config2user(char *buffer, size_t bufferlen) {
     return 0;
 
 }
-
-#ifdef CONFIG_AVM_ARCH_STATIC_WLAN_MEMORY
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int prom_wlan_get_base_memory(unsigned int *base, unsigned int *len) {
-  if(base)
-    *base = wlan_mem_start;
-  if(len)
-    *len = (CONFIG_AVM_ARCH_STATIC_WLAN_MEMORY_SIZE << 10);
-  return 0;
-}
-EXPORT_SYMBOL(prom_wlan_get_base_memory);
-#endif
 
 EXPORT_SYMBOL(copy_wlan_dect_config2user);
 EXPORT_SYMBOL(test_wlan_dect_config);

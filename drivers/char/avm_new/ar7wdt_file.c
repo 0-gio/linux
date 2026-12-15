@@ -36,8 +36,8 @@
 #include "avm_sammel.h"
 #include "ar7wdt.h"
 
-typedef unsigned int UINT32;
-typedef int INT32;
+#define UINT32 unsigned int
+#define INT32  int
 #include <asm/mach_avm.h>
 #if defined(CONFIG_MIPS)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28)

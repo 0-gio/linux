@@ -75,7 +75,6 @@ static void tffs_cleanup(void);
 struct file_operations tffs_fops = {
     owner:   THIS_MODULE,
     open:    tffs_open,
-    flush:   tffs_flush,
     release: tffs_release,
     read:    tffs_read,
     write:   tffs_write,
@@ -197,9 +196,9 @@ int
 
     DBG((KERN_INFO "[tffs] alloc_chrdev_region() param=mtd%u\n", tffs_mtd[0]));
     DBG((KERN_INFO "[tffs] CONFIG_TFFS_MTD_DEVICE_0=%u CONFIG_TFFS_MTD_DEVICE_1=%u\n", CONFIG_TFFS_MTD_DEVICE_0, CONFIG_TFFS_MTD_DEVICE_1));
-    tffs.device = MKDEV(0, 0);
-    /*--- reason = register_chrdev_region(tffs.device, 1, "tffs"); ---*/
-    reason = alloc_chrdev_region(&tffs.device, 0, 1, "tffs");
+    tffs.device = MKDEV(TFFS_MAJOR, 0);
+    reason = register_chrdev_region(tffs.device, 1, "tffs");
+    /*--- reason = alloc_chrdev_region(&tffs.device, 0, 1, "tffs"); ---*/
     if(reason < 0) {
         /*--- DBG((KERN_ERR "[tffs] alloc_chrdev_region failed: reason %d!\n", reason)); ---*/
         DBG((KERN_ERR "[tffs] register_chrdev_region failed: reason %d!\n", reason));

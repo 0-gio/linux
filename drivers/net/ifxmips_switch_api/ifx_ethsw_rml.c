@@ -11,7 +11,7 @@
    \remarks implement the register mapping layer.
  *****************************************************************************/
 
-#include "ifx_ethsw_rml.h"
+#include "switch_api/ifx_ethsw_rml.h"
 
 extern IFX_ETHSW_regMapper_t regMapper_TANTOS_3G[];
 extern IFX_ETHSW_regMapper_t regMapper_AR9[];
@@ -238,21 +238,27 @@ IFX_return_t IFX_PSB6970_RML_Write(IFX_void_t *pCxtHandle,
 */
 IFX_void_t *IFX_PSB6970_RML_init(IFX_PSB6970_RML_Init_t *pInit)
 {
-	IFX_PSB6970_RML_Dev_t *pDev;
-	
-	pDev = (IFX_PSB6970_RML_Dev_t*) IFXOS_BlockAlloc (sizeof (IFX_PSB6970_RML_Dev_t));
-	if(pDev == IFX_NULL) {
-		IFXOS_PRINT_INT_RAW("Error : %s memory allocation failed !!\n", __func__);
-		return pDev;
-	}
-	
-	pDev->register_write = pInit->register_write;
+    IFX_PSB6970_RML_Dev_t *pDev;
+
+//#ifdef IFXOS_SUPPORT 
+    pDev = (IFX_PSB6970_RML_Dev_t*) IFXOS_BlockAlloc (sizeof (IFX_PSB6970_RML_Dev_t));
+//#else
+//    pDev = (IFX_PSB6970_RML_Dev_t *) kmalloc (sizeof (IFX_PSB6970_RML_Dev_t), GFP_KERNEL);
+//#endif
+
+    if(pDev == IFX_NULL) {
+        IFXOS_PRINT_INT_RAW("Error : %s memory allocation failed !!\n", __func__);
+        return IFX_NULL;
+    }
+
+    pDev->register_write = pInit->register_write;
     pDev->register_read = pInit->register_read;
     pDev->pRegAccessHandle = pInit->pRegAccessHandle;
     pDev->nBaseAddress = pInit->nBaseAddress;
 
-    switch (pInit->eDev) {
-    	case IFX_PSB6970_DEV_AR9:
+    switch (pInit->eDev)
+    {
+        case IFX_PSB6970_DEV_AR9:
              pDev->tableHandle = regMapper_AR9;
              break;
         case IFX_PSB6970_DEV_TANTOS_3G:
@@ -260,15 +266,9 @@ IFX_void_t *IFX_PSB6970_RML_init(IFX_PSB6970_RML_Init_t *pInit)
              pDev->tableHandle = regMapper_TANTOS_3G;
              break;
         default:
-        	pDev->tableHandle = IFX_NULL;
-        	IFXOS_PRINT_INT_RAW("ERROR: %s:%s:%d (RML eDev not found) \n", __FILE__, __FUNCTION__, __LINE__);
-        	if (pDev) {
-        		kfree(pDev);
-        		pDev = IFX_NULL;
-        		
-        	}
-//        	return IFX_NULL;
+             return IFX_NULL;
     }
-    return (pDev);
+
+    return pDev;
 }
 

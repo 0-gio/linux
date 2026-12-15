@@ -74,7 +74,7 @@ ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_len
             (int)open_data->stream.total_in, open_data->stream.next_in, (int)open_data->stream.avail_in,
             (int)open_data->stream.total_out, open_data->stream.next_out, (int)open_data->stream.avail_out));
 
-    status = zlib_deflate(&open_data->stream, Z_NO_FLUSH);
+    status = zlib_deflate(&open_data->stream, 0);
 
     DBG((KERN_INFO "after: deflate(total_in=%u next_in=0x%p avail_in=%u total_out=%u next_out=0x%p avail_out=%u): status = %d\n", 
             (int)open_data->stream.total_in, open_data->stream.next_in, (int)open_data->stream.avail_in,

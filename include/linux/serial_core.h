@@ -182,8 +182,6 @@
 
 #define PORT_IFX_ASC    90
 
-#define PORT_ATHEROS_HI	91	/* Atheros High Speed UART */
-
 #ifdef __KERNEL__
 
 #include <linux/compiler.h>
@@ -446,7 +444,7 @@ static inline int uart_tx_stopped(struct uart_port *port)
  * The following are helper functions for the low level drivers.
  */
 static inline int
-uart_handle_sysrq_char(struct uart_port *port __attribute__((unused)), unsigned int ch __attribute__((unused)))
+uart_handle_sysrq_char(struct uart_port *port, unsigned int ch)
 {
 #ifdef SUPPORT_SYSRQ
 	if (port->sysrq) {

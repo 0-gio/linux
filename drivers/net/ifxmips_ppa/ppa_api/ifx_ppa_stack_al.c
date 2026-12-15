@@ -83,12 +83,8 @@
 #include <../net/bridge/br_private.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
 #include <../net/8021q/vlan.h>
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
 #include <net/netfilter/nf_conntrack_helper.h>
 #endif
-#endif
-#include <net/ipip.h>
-#include <linux/if_tunnel.h>
 #include <linux/kallsyms.h>
 /*Note, don't call any other PPA functions/varaible outside of stack adaption layer, like g_ppa_dbg_enable. The reason is the ppa
    stack layer is the first module loaded into kernel. All other PPA modules depend on it. */
@@ -98,15 +94,10 @@
  */
 #include <net/ifx_ppa_stack_al.h>
 #include <net/ifx_ppa_api.h>
-
-#include "ifx_ppa_api_misc.h"
-
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
 #if defined(CONFIG_NF_CONNTRACK_SUPPORT) || defined(CONFIG_NF_CONNTRACK)
   #define ppa_conntrack_get             nf_ct_get
 #else
   #define ppa_conntrack_get             ip_conntrack_get
-#endif
 #endif
 
 
@@ -164,10 +155,7 @@
  */
 
 extern uint32_t __div64_32(uint64_t *n, uint32_t base);
-//extern uint32_t g_ppa_dbg_enable;
 
-uint32_t g_ppa_dbg_enable = DBG_ENABLE_MASK_ERR;
-EXPORT_SYMBOL(g_ppa_dbg_enable);
 
 
 /*
@@ -242,14 +230,12 @@ void ppa_get_stack_al_id(uint32_t *p_family,
         *p_minor = VER_MINOR;
 }
 
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
 PPA_SESSION *ppa_get_session(PPA_BUF *ppa_buf)
 {
     enum ip_conntrack_info ctinfo;
 
     return ppa_conntrack_get(ppa_buf, &ctinfo);
 }
-#endif
 
 /*
     port functions from 2.6.32, make it easier to port to 2.6.32
@@ -290,8 +276,20 @@ static uint8_t *ppa_get_transport_header(const PPA_BUF *ppa_buf)
 
     struct iphdr *iph = NULL;
 #if defined(CONFIG_IFX_PPA_IPv6_ENABLE) && (defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE))
-    if(ppa_is_pkt_ipv6(ppa_buf)){//ipv6 frame with extention header is already filtered
-        return (skb_network_header(ppa_buf) + sizeof(struct ipv6hdr));
+    if(ppa_is_pkt_ipv6(ppa_buf)){
+        uint8_t nexthdr;
+        struct ipv6hdr *ip6hdr;
+        int offset = 0;
+
+        ip6hdr = ipv6_hdr(ppa_buf);
+        nexthdr = ip6hdr->nexthdr; 
+        /* if (ipv6_ext_hdr(nexthdr)) */ {
+            /* now skip over extension headers */
+            offset = ipv6_skip_exthdr(ppa_buf, sizeof(struct ipv6hdr), &nexthdr);
+            if (offset < 0)
+                return 0;
+        }	        
+        return (skb_network_header(ppa_buf) + offset);
     }
 #endif
 
@@ -307,19 +305,16 @@ uint8_t ppa_get_ipv6_l4_proto(PPA_BUF *ppa_buf)
 {
     uint8_t nexthdr;
     struct ipv6hdr *ip6hdr;
-    //int offset;
+    int offset;
 
     ip6hdr = ipv6_hdr(ppa_buf);
     nexthdr = ip6hdr->nexthdr;
-
-/* only check the next header for normal IPv6 packet for PPE firmware doesn't support multiple IPv6 header
     if (ipv6_ext_hdr(nexthdr)) {
-        // now skip over extension headers 
+        /* now skip over extension headers */
         offset = ipv6_skip_exthdr(ppa_buf, sizeof(struct ipv6hdr), &nexthdr);
         if (offset < 0)
             return 0;
     }
-*/
 
     return nexthdr;
 }
@@ -676,301 +671,7 @@ uint32_t ppa_set_pkt_priority(PPA_BUF *ppa_buf, uint32_t new_pri)
         return 0;
 }
 
-#define AVM_PPPOE 0 
-#if defined (AVM_PPPOE)
-
-struct dslinterface *(*registered_export_dsl_fn)(int if_nr) = NULL;
-unsigned int         (*registered_export_sid_fn)(int if_nr) = NULL;
-unsigned int         (*registered_export_mac_fn)(int if_nr, unsigned char *mac) = NULL;
-unsigned int         (*registered_export_ip_fn)(int if_nr) = NULL;
-
-struct vcc_connection;
-struct netinterface;
-struct dslifaceconfig;
-struct vlanparam;
-struct dsliface_stat;
-struct datapipe;
-
-enum llctype {
-   llctype_unknown = 0,
-   llctype_ether = 1,
-   llctype_ip = 2,
-   llctype_ppp = 3
-};
-
-enum dslencap { /* enum */
-    dslencap_pppoe = 1,
-    dslencap_pppoa_llc = 2,
-    dslencap_pppoa = 3,
-    dslencap_ether = 4,
-    dslencap_ipnlpid = 5,
-    dslencap_ipsnap = 6,
-    dslencap_isdn = 7,
-    dslencap_ipraw = 8,
-    dslencap_mixed = 9,
-    dslencap_inherit = 10,
-    dslencap_auto = 11,
-    dslencap_serial = 12
-};
-
-struct dsliface_stat {
-   __u64 tx_bytes;     /* EthernetBytesSent */
-   __u64 rx_bytes;     /* EthernetBytesReceived */
-   __u32 tx_pkts;      /* EthernetPacketSent */
-   __u32 rx_pkts;      /* EthernetPacketReceived */
-   __u32 tx_errors;    /* EthernetErrorsSent */
-   __u32 rx_errors;    /* EthernetErrorsReceived */
-   __u32 tx_unicast;   /* EthernetUnicastPacketsSent */
-   __u32 rx_unicast;   /* EthernetUnicastPacketsReceived */
-   __u32 tx_discard;   /* EthernetDiscardPacketsSent */
-   __u32 rx_discard;   /* EthernetDiscardPacketsReceived */
-   __u32 tx_multicast; /* EthernetMulticastPacketsSent */
-   __u32 rx_multicast; /* EthernetMulticastPacketsReceived */
-   __u32 tx_broadcast; /* EthernetBroadcastPacketsSent */
-   __u32 rx_broadcast; /* EthernetBroadcastPacketsReceived */
-   __u32 rx_unknown;   /* EthernetUnkownProtoPacketsReceived */
-   __u32 tx_filtered;
-   __u32 rx_filtered;
-   __u32 tx_dropped;
-   __u32 rx_dropped;
-};
-
-typedef struct stringlist {
-    struct stringlist *next;
-	char              *s;
-} STRINGLIST;
-
-struct dslinterface {
-   struct dslinterface *next;
-
-   char                  *name;
-   int                    enabled;
-
-   struct vcc_connection *vcc; /* back */
-
-   char                   netifacename[IFNAMSIZ];
-   struct netinterface   *netiface;
-
-   int                    nr;
-   size_t                 hlen;  /* length of data before IP header */
-   size_t                 encaplen;
-
-   struct dslifaceconfig *cfg;
-   enum dslencap          encap;
-   enum llctype           llctype;
-   u16                    pcapencap;
-   struct vlanparam      *vlancfg;
-   struct vlanparam      *vlancfg_saved;
-   int                    vlan_autodetect;
-   int                    vlan_autodetect_start_with_vlan;
-   int                    is_mcupstream;
-   int                    uses_dhcp;
-
-   int                    activate_vlan_on_disconnect;
-
-   void                 (*receive)(void *arg, struct sk_buff *skb);
-   void                  *receive_arg;
-
-   /* dslencap_ether, dslencap_ipnlpid, dslencap_ipsnap, dslencap_ipraw */
-   struct datapipe *pipe;
-
-   /* dslencap_pppoe, dslencap_pppoa, dslencap_pppoa_llc */
-   int connected_ipv4;
-   int connected_ipv6;
-
-   unsigned char  mac1[ETH_ALEN]; /* dslencap_pppoe, dslencap_ether */
-   unsigned char  mac2[ETH_ALEN]; /* tcom_targetarch */
-   unsigned char *mac;            /* selected mac, normaly pointer to mac1 */
-
-   /*
-    * redial & username switching 
-    */
-   int rediallocktimer;         /* > 0 => no redial */
-   int redial_lock_activated;   /* !0 => no redial */
-   unsigned long redial_nretry;
-   char       *orig_username;
-   STRINGLIST *cur_uprefix;
-
-   /*
-    * connect triggers
-    */
-   int doreconnect;
-   int automatic_reconnect;
-   
-   /* statistic */
-   struct dsliface_stat stat;
-
-};
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-int register_dsl_export(struct dslinterface *(*export_dsl_fn)(int if_nr)) {
-    if (registered_export_dsl_fn){
-        printk("[%s] there is already a function registered %pF\n", __FUNCTION__, registered_export_dsl_fn);
-        return IFX_EINVAL;
-    }
-
-    registered_export_dsl_fn = export_dsl_fn;
-    printk("[%s] registered %pF\n", __FUNCTION__, registered_export_dsl_fn);
-    return IFX_SUCCESS;
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_AVM_IFX_PA_ADD_SESSION_PROC)
-
-
-int proc_read_avm_get_pppoeid( char *buf, char **start, off_t offset, int count, int *eof, void *data){
-	int len = 0;
-
-	if (count < 50){
-		*eof = 1;
-		return len;
-	}
-
-    if (!registered_export_sid_fn ){
-    	len += sprintf(buf+len, "no registered_export_sid_fn\n");
-    } else {
-    	int pppoe_id = registered_export_sid_fn(0);
-        len += sprintf(buf+len, "%d\n", pppoe_id);
-    }
-    *eof = 1;
-    return len;
-}
-#endif
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-int register_sid_export(unsigned int (*export_sid_fn)(int if_nr)){
-    if (registered_export_sid_fn){
-        printk("[%s] there is already a function registered %pF\n", __FUNCTION__, registered_export_sid_fn );
-        return IFX_EINVAL;
-    }
-
-    registered_export_sid_fn = export_sid_fn;
-    printk("[%s] registered %pF\n", __FUNCTION__, registered_export_sid_fn );
-    return IFX_SUCCESS;
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-int register_mac_export(unsigned int (*export_mac_fn)(int if_nr, unsigned char *mac)){
-    if (registered_export_mac_fn){
-        printk("[%s] there is already a function registered %pF\n", __FUNCTION__, registered_export_mac_fn);
-        return IFX_EINVAL;
-    }
-
-    registered_export_mac_fn = export_mac_fn;
-    printk("[%s] registered %pF\n", __FUNCTION__, registered_export_mac_fn);
-    return IFX_SUCCESS;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-int register_ip_export(unsigned int (*export_ip_fn)(int if_nr)){
-    if ( registered_export_ip_fn ){
-        printk("[%s] there is already a function registered %pF\n", __FUNCTION__, registered_export_ip_fn);
-        return IFX_EINVAL;
-    }
-
-    registered_export_ip_fn = export_ip_fn;
-    printk("[%s] registered %pF\n", __FUNCTION__, registered_export_ip_fn);
-    return IFX_SUCCESS;
-}
-
-
-EXPORT_SYMBOL(register_dsl_export);
-EXPORT_SYMBOL(register_mac_export);
-EXPORT_SYMBOL(register_ip_export);
-EXPORT_SYMBOL(register_sid_export);
-EXPORT_SYMBOL(registered_export_ip_fn);
-extern struct dslinterface *export_dsl_interface(int if_nr) ;
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-int32_t ppa_pppoe_get_pppoe_addr(PPA_NETIF *netif, struct pppoe_addr *pa) {
-    
-    if (!registered_export_mac_fn){
-        printk("[%s] no export dsl function registered \n", __FUNCTION__);
-        return IFX_EINVAL;
-    }
-    
-    if (netif && netif->name && strncmp(netif->name, "dsl", 3) == 0){
-        registered_export_mac_fn(0, pa->remote);
-        printk("[%s] got mac: %:6B \n", __FUNCTION__, pa->remote);
-        return IFX_SUCCESS;
-    }
-    return IFX_EINVAL;
-
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-int32_t ppa_ppp_get_chan(struct net_device *netif, struct ppp_channel **chan){
-    printk(KERN_ERR "[%s] %d\n", __FUNCTION__, __LINE__);
-    return 0;
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-__u16 ppa_pppoe_get_pppoe_session_id(PPA_NETIF *netif) {
-    __u16 sid = 0;
-
-    if (!registered_export_sid_fn){
-        printk("[%s] no export dsl function registered \n", __FUNCTION__);
-        return IFX_EINVAL;
-    }
-    
-    if (netif && netif->name && strncmp(netif->name, "dsl", 3) == 0){
-
-        sid = registered_export_sid_fn(0);
-    }
-    printk(KERN_ERR "[%s] sid=%d\n", __FUNCTION__, sid);
-    return sid;
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-__u16 ppa_get_pkt_pppoe_session_id(struct sk_buff *skb) {
-    printk(KERN_ERR "[%s] %d\n", __FUNCTION__, __LINE__);
-    return 0;
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#if 0
-int32_t ppa_pppoe_get_eth_netif(PPA_NETIF *netif, PPA_IFNAME pppoe_eth_ifname[PPA_IF_NAME_SIZE]) {
-    printk(KERN_ERR "[%s] %d\n", __FUNCTION__, __LINE__);
-    strcpy (pppoe_eth_ifname, "dsl");
-    return IFX_SUCCESS;
-}
-#endif
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int32_t ppa_pppoe_get_eth_netif(struct net_device *netif, char pppoe_eth_ifname[IFNAMSIZ]) {
-
-    printk(KERN_ERR "[%s] %d\n", __FUNCTION__, __LINE__);
-
-    if ( !netif || !pppoe_eth_ifname )
-        return -1;
-
-    if ( !(netif->flags & IFF_POINTOPOINT) ){
-        printk(KERN_ERR "[%s] %d not a IFF_POINTOPOINT device\n", __FUNCTION__, __LINE__);
-        return -1;   //  not PPP
-    }
-
-    strcpy (pppoe_eth_ifname, "ptm_vr9");
-    printk(KERN_ERR "[%s] %d return ptm_vr9\n", __FUNCTION__, __LINE__);
-    return IFX_SUCCESS;
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-#endif /*--- #if defined (AVM_PPPOE) ---*/
-
-#if 0
+#if !defined(CONFIG_PPPOE) && !defined(CONFIG_PPPOE_MODULE)
 int32_t ppa_pppoe_get_pppoe_addr(PPA_NETIF *netif, struct pppoe_addr *pa)
 {
     return IFX_EPERM;
@@ -994,7 +695,7 @@ int32_t ppa_pppoe_get_eth_netif(PPA_NETIF *netif, PPA_IFNAME pppoe_eth_ifname[PP
 
 int32_t ppa_pppoe_get_physical_if(PPA_NETIF *netif, PPA_IFNAME *ifname, PPA_IFNAME phy_ifname[PPA_IF_NAME_SIZE])
 {
-#if (!defined(CONFIG_PPPOE) && !defined(CONFIG_PPPOE_MODULE)) || (!defined(CONFIG_IFX_PPA_API) && !defined(CONFIG_IFX_PPA_API_MODULE))
+#if defined(CONFIG_PPPOE) || defined(CONFIG_PPPOE_MODULE)
     if ( !netif )
         netif = ppa_get_netif(ifname);
 
@@ -1013,7 +714,7 @@ int32_t ppa_pppoe_get_physical_if(PPA_NETIF *netif, PPA_IFNAME *ifname, PPA_IFNA
 uint32_t ppa_check_is_ppp_netif(PPA_NETIF *netif)
 {
 #if defined(CONFIG_PPPOE) || defined(CONFIG_PPPOE_MODULE)
-    return (netif->type != ARPHRD_SIT && (netif->flags & IFF_POINTOPOINT) ? 1 : 0);
+    return (netif->flags & IFF_POINTOPOINT) ? 1 : 0;
 #else
     return 0;
 #endif
@@ -1025,9 +726,6 @@ uint32_t ppa_check_is_pppoe_netif(PPA_NETIF *netif)
     struct pppoe_addr pa;
 
     if ( !(netif->flags & IFF_POINTOPOINT) )
-        return 0;
-
-    if(netif->type == ARPHRD_SIT) //6rd device
         return 0;
 
     return ppa_pppoe_get_pppoe_addr(netif, &pa) == IFX_SUCCESS ? 1 : 0;
@@ -1056,51 +754,7 @@ int32_t ppa_pppoe_get_dst_mac(PPA_NETIF *netif, uint8_t mac[PPA_ETH_ALEN])
 #endif
 }
 
-static int32_t ppa_get_6rd_dst_mac(struct net_device *dev, uint8_t *mac)
-{
-#if defined(CONFIG_IPV6_SIT) || defined(CONFIG_IPV6_SIT_MODULE)
-    struct net_device *phy_dev;
-
-    if(!ppa_get_6rd_phyif_fn)
-        return IFX_ENOTAVAIL;
-
-    phy_dev = ppa_get_6rd_phyif_fn(dev);
-    if(!phy_dev){
-        printk("%s: cannot get infrastructural device\n", __FUNCTION__);
-        return IFX_ENOTAVAIL;
-    }
-        /* First need to check if PPP output interface */
-    if ( ppa_check_is_ppp_netif(phy_dev) )
-    {
-#if defined(CONFIG_PPPOE) || defined(CONFIG_PPPOE_MODULE)
-        /* Check if PPPoE interface */
-        if ( !ppa_check_is_pppoe_netif(phy_dev) )
-        {
-            printk("not pppoe netif: %s\n", phy_dev->name);
-            return IFX_ENOTPOSSIBLE;
-        }
-        /* Determine PPPoE MAC address */
-        if( ppa_pppoe_get_dst_mac(phy_dev, mac) == IFX_SUCCESS){
-            return IFX_SUCCESS;
-        }
-#else
-        //printk("failed in getting PPPoE mac\n");
-        return IFX_ENOTPOSSIBLE;
-#endif
-     }else{
-        if(ppa_get_6rd_dmac_fn != NULL && ppa_get_6rd_dmac_fn(dev, mac) == IFX_SUCCESS){
-            return IFX_SUCCESS;
-        }
-     }
-
-     return IFX_ENOTAVAIL;
-#else
-    return IFX_EPERM;
-#endif
-
-}
-
-int32_t ppa_get_dst_mac(PPA_BUF *ppa_buf, uint8_t mac[PPA_ETH_ALEN])
+int32_t ppa_get_dst_mac(PPA_BUF *ppa_buf, PPA_SESSION *p_session, uint8_t mac[PPA_ETH_ALEN])
 {
     int32_t ret;
     struct hh_cache *hh;
@@ -1110,9 +764,6 @@ int32_t ppa_get_dst_mac(PPA_BUF *ppa_buf, uint8_t mac[PPA_ETH_ALEN])
      *  Assumption, function only gets called from POSTROUTING so skb->dev = o/p i/f
      */
 
-    if(ppa_buf->dev->type == ARPHRD_SIT){
-        return ppa_get_6rd_dst_mac(ppa_buf->dev, mac);
-    }
     /* First need to check if PPP output interface */
     if ( ppa_check_is_ppp_netif(ppa_buf->dev) )
     {
@@ -1245,21 +896,8 @@ int32_t ppa_get_netif_hwaddr(PPA_NETIF *netif, uint8_t mac[PPA_ETH_ALEN])
 
         return IFX_SUCCESS;
     }
-#if defined(CONFIG_IPV6_SIT) || defined(CONFIG_IPV6_SIT_MODULE)
-    else if ( netif->type == ARPHRD_SIT )
-    {
-        if ( ppa_get_6rd_phyif_fn == NULL || (netif = ppa_get_6rd_phyif_fn(netif)) == NULL )
-            return IFX_ENOTAVAIL;
-        else
-            return ppa_get_netif_hwaddr(netif, mac);
-    }
-#endif
     else
-    {
         return IFX_ENOTAVAIL;
-    }
-
-    return IFX_SUCCESS;
 
 //    printk("+++ ppa_get_netif_hwaddr(%s): (br_port == %08X ) %02X:%02X:%02X:%02X:%02X:%02X\n", netif->name, (uint32_t)netif->br_port, (uint32_t)mac[0], (uint32_t)mac[1], (uint32_t)mac[2], (uint32_t)mac[3], (uint32_t)mac[4], (uint32_t)mac[5]);
 }
@@ -1316,22 +954,6 @@ int32_t ppa_get_physical_if(PPA_NETIF *netif, PPA_IFNAME *ifname, PPA_IFNAME phy
         return ret;
     }
 
-#if defined(CONFIG_IPV6_SIT) || defined(CONFIG_IPV6_SIT_MODULE)
-
-    if( netif->type == ARPHRD_SIT){ //6RD device
-        if(ppa_get_6rd_phyif_fn == NULL || (netif = ppa_get_6rd_phyif_fn(netif)) == NULL){
-            dbg("%s : 6RD, cannot get physical device\n", __FUNCTION__);
-            return IFX_FAILURE;
-
-        }else{
-            dbg("6RD physical device name: %s \n", netif->name);
-        }
-
-        return ppa_get_physical_if(netif, NULL, phy_ifname);
-
-    }
- #endif
-
     strcpy(phy_ifname, netif->name);
     return IFX_SUCCESS;
 }
@@ -1377,7 +999,7 @@ int32_t ppa_if_is_vlan_if(PPA_NETIF *netif, PPA_IFNAME *ifname)
     if ( (netif->priv_flags & IFF_BR2684_VLAN) )
         return 1;
 #endif
-
+    
 #endif
 
     return 0;
@@ -1398,9 +1020,9 @@ int32_t ppa_vlan_get_underlying_if(PPA_NETIF *netif, PPA_IFNAME *ifname, PPA_IFN
 /*
  * This order of eval below is important, so that nas0.10 iface
  * is correctly eval as VLAN_8021Q, and then nas0 can be eval
- * as BR2684_VLAN :-)
+ * as BR2684_VLAN :-) 
 */
-#if defined(CONFIG_VLAN_8021Q) && !defined(CONFIG_VLAN_8021Q_MODULE)
+#if defined(CONFIG_VLAN_8021Q) && !defined(CONFIG_VLAN_8021Q_MODULE) 
     if ( (netif->priv_flags & IFF_802_1Q_VLAN) ) {
         strcpy(underlying_ifname, VLAN_DEV_INFO(netif)->real_dev->name);
         ret=IFX_SUCCESS;
@@ -1447,7 +1069,7 @@ extern int br2684_vlan_dev_get_vid(struct net_device *dev, uint16_t *vid);
 uint32_t ppa_get_vlan_id(PPA_NETIF *netif)
 {
     unsigned short vid = ~0;
-
+    
     if ( !netif )
         return ~0;
 #if defined(CONFIG_VLAN_8021Q) || defined(CONFIG_VLAN_8021Q_MODULE)
@@ -1498,7 +1120,7 @@ int32_t ppa_if_is_br_if(PPA_NETIF *netif, PPA_IFNAME *ifname)
 {
     if ( !netif )
     {
-        if ( !ifname || !(netif = ppa_get_netif(ifname)) )
+        if ( !ifname && !(netif = ppa_get_netif(ifname)) )
             return 0;
     }
 
@@ -1521,7 +1143,7 @@ int32_t ppa_get_br_dst_port(PPA_NETIF *netif, PPA_BUF *ppa_buf, PPA_NETIF **p_ne
 
     br = netdev_priv(netif);
     //dest = ppa_buf->data;
-    if ( (ret = ppa_get_dst_mac(ppa_buf, dest)) != IFX_SUCCESS )
+    if ( (ret = ppa_get_dst_mac(ppa_buf, NULL, dest)) != IFX_SUCCESS )
         return ret == IFX_ENOTAVAIL ? IFX_EAGAIN : IFX_FAILURE;
 
     if ( (dest[0] & 1) )
@@ -1532,12 +1154,12 @@ int32_t ppa_get_br_dst_port(PPA_NETIF *netif, PPA_BUF *ppa_buf, PPA_NETIF **p_ne
     if((dst = __br_fdb_get(br,dest)) != NULL)
     {
         *p_netif = dst->dst->dev;
-        ret = IFX_SUCCESS;
+        ret = IFX_SUCCESS;    
     }
     rcu_read_unlock();
     return ret;
-
-#if 0
+    
+#if 0    
     if ( (dst = br_fdb_get(br, dest)) != NULL )
     {
         *p_netif = dst->dst->dev;
@@ -1568,11 +1190,11 @@ int32_t ppa_get_br_dst_port_with_mac(PPA_NETIF *netif, uint8_t mac[PPA_ETH_ALEN]
     if((dst = __br_fdb_get(br,mac)) != NULL)
     {
         *p_netif = dst->dst->dev;
-        ret = IFX_SUCCESS;
+        ret = IFX_SUCCESS;    
     }
     rcu_read_unlock();
     return ret;
-
+    
 #if 0
     if ( (dst = br_fdb_get(br, mac)) != NULL )
     {
@@ -1585,7 +1207,6 @@ int32_t ppa_get_br_dst_port_with_mac(PPA_NETIF *netif, uint8_t mac[PPA_ETH_ALEN]
 #endif
 }
 
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
 #if !defined(CONFIG_ATM_BR2684) && !defined(CONFIG_ATM_BR2684_MODULE)
 int32_t ppa_br2684_get_vcc(PPA_NETIF *netif, PPA_VCC **pvcc)
 {
@@ -1602,6 +1223,7 @@ int32_t ppa_if_is_ipoa(PPA_NETIF *netif, PPA_IFNAME *ifname)
     return 0;
 }
 #endif
+
 #if !defined(CONFIG_PPPOATM) && !defined(CONFIG_PPPOATM_MODULE)
 int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc)
 {
@@ -1613,48 +1235,6 @@ int32_t ppa_if_is_pppoa(PPA_NETIF *netif, PPA_IFNAME *ifname)
     return 0;
 }
 #endif
-#else
-#if !defined(CONFIG_ATM_BR2684) && !defined(CONFIG_ATM_BR2684_MODULE)
-int32_t ppa_br2684_get_vcc(PPA_NETIF *netif, PPA_VCC **pvcc)
-{
-    printk(KERN_ERR "[%s] PPA_AVM_USAGE: this function cannot be used anymore!\n", __FUNCTION__);
-    dump_stack();
-    return IFX_EPERM;
-}
-
-int32_t ppa_if_is_br2684(PPA_NETIF *netif, PPA_IFNAME *ifname)
-{
-    printk(KERN_ERR "[%s] PPA_AVM_USAGE: this function is just a dummy!\n", __FUNCTION__);
-    /*--- dump_stack(); ---*/
-    return 0;
-}
-
-int32_t ppa_if_is_ipoa(PPA_NETIF *netif, PPA_IFNAME *ifname)
-{
-    printk(KERN_ERR "[%s] PPA_AVM_USAGE: this function is just a dummy!\n", __FUNCTION__);
-    /*--- dump_stack(); ---*/
-    return 0;
-}
-#endif
-
-#if !defined(CONFIG_PPPOATM) && !defined(CONFIG_PPPOATM_MODULE)
-int32_t ppa_pppoa_get_vcc(PPA_NETIF *netif, PPA_VCC **patmvcc)
-{
-    printk(KERN_ERR "[%s] PPA_AVM_USAGE: this function cannot be used anymore!\n", __FUNCTION__);
-    dump_stack();
-    return IFX_EPERM;
-}
-
-int32_t ppa_if_is_pppoa(PPA_NETIF *netif, PPA_IFNAME *ifname)
-{
-    printk(KERN_ERR "[%s] PPA_AVM_USAGE: this function cannot be used anymore!\n", __FUNCTION__);
-    dump_stack();
-    return 0;
-}
-#endif
-#endif
-
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
 
 uint32_t ppa_is_session_equal(PPA_SESSION *session1, PPA_SESSION *session2)
 {
@@ -1732,7 +1312,6 @@ int32_t ppa_is_tcp_open(PPA_SESSION *ppa_session)
     //  return nonzero if the tcp state is not TIME_WAIT or error
     return ppa_session->proto.tcp.state < TCP_CONNTRACK_TIME_WAIT ? 1 : 0;
 }
-#endif
 
 int32_t ppa_lock_init(PPA_LOCK *p_lock)
 {
@@ -2176,7 +1755,6 @@ static INLINE struct net_device *ppa_dev_get_by_name(const PPA_IFNAME *ifname)
 #else
     return dev_get_by_name(&init_net, ifname);
 #endif
-
 }
 
 static INLINE int ppa_dev_is_br(PPA_NETIF *netif)
@@ -2204,10 +1782,7 @@ module_exit(ifx_ppa_api_stack_exit);
 
 
 EXPORT_SYMBOL(ppa_get_stack_al_id);
-
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
 EXPORT_SYMBOL(ppa_get_session);
-#endif
 EXPORT_SYMBOL(ppa_is_pkt_ipv6);
 EXPORT_SYMBOL(ppa_get_pkt_ip_proto);
 EXPORT_SYMBOL(ppa_get_pkt_ip_tos);
@@ -2254,12 +1829,6 @@ EXPORT_SYMBOL(ppa_get_bridge_member_ifs);
 EXPORT_SYMBOL(ppa_if_is_br_if);
 EXPORT_SYMBOL(ppa_get_br_dst_port);
 EXPORT_SYMBOL(ppa_get_br_dst_port_with_mac);
-EXPORT_SYMBOL(ppa_is_pkt_fragment);
-EXPORT_SYMBOL(ppa_get_pkt_mac_string);
-EXPORT_SYMBOL(ppa_is_pkt_multicast);
-EXPORT_SYMBOL(ppa_is_pkt_routing);
-EXPORT_SYMBOL(ppa_is_pkt_mc_routing);
-
 #if !defined(CONFIG_ATM_BR2684) && !defined(CONFIG_ATM_BR2684_MODULE)
   EXPORT_SYMBOL(ppa_br2684_get_vcc);
   EXPORT_SYMBOL(ppa_if_is_br2684);
@@ -2269,19 +1838,20 @@ EXPORT_SYMBOL(ppa_is_pkt_mc_routing);
   EXPORT_SYMBOL(ppa_pppoa_get_vcc);
   EXPORT_SYMBOL(ppa_if_is_pppoa);
 #endif
-
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
 EXPORT_SYMBOL(ppa_is_session_equal);
 EXPORT_SYMBOL(ppa_get_session_helper);
 EXPORT_SYMBOL(ppa_check_is_special_session);
+EXPORT_SYMBOL(ppa_is_pkt_fragment);
 EXPORT_SYMBOL(ppa_is_pkt_host_output);
 EXPORT_SYMBOL(ppa_is_pkt_broadcast);
-EXPORT_SYMBOL(ppa_is_pkt_local);
+EXPORT_SYMBOL(ppa_get_pkt_mac_string);
+EXPORT_SYMBOL(ppa_is_pkt_multicast);
 EXPORT_SYMBOL(ppa_is_pkt_loopback);
+EXPORT_SYMBOL(ppa_is_pkt_local);
+EXPORT_SYMBOL(ppa_is_pkt_routing);
+EXPORT_SYMBOL(ppa_is_pkt_mc_routing);
 EXPORT_SYMBOL(ppa_is_tcp_established);
 EXPORT_SYMBOL(ppa_is_tcp_open);
-#endif
-
 EXPORT_SYMBOL(ppa_lock_init);
 EXPORT_SYMBOL(ppa_lock_get);
 EXPORT_SYMBOL(ppa_lock_release);
@@ -2335,8 +1905,5 @@ EXPORT_SYMBOL(ppa_ioc_verify_read);
 EXPORT_SYMBOL(ppa_ioc_verify_write);
 EXPORT_SYMBOL(ppa_printk);
 EXPORT_SYMBOL(ppa_vlan_dev_get_egress_qos_mask);
-#if defined(CONFIG_AVM_IFX_PA_ADD_SESSION_PROC)
-EXPORT_SYMBOL(proc_read_avm_get_pppoeid);
-#endif
 
 

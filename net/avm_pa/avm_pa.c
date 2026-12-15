@@ -1,4 +1,4 @@
-#define AVM_PA_VERSION "3.1.1 2012-11-28"
+#define AVM_PA_VERSION "2.6.4 2012-02-24"
 /*
  * Packet Accelerator Interface
  *
@@ -107,18 +107,12 @@
 #endif
 #include <linux/kallsyms.h> // sprint_symbol()
 #include <linux/miscdevice.h>
+#include <linux/smp_lock.h> // (un)lock_kernel()
 
 /* ------------------------------------------------------------------------ */
 
 #include <asm/cputime.h>
 #include <linux/kernel_stat.h>
-
-#ifndef cputime_to_msecs
-#define cputime_to_msecs(__ct)      jiffies_to_msecs(__ct)
-#endif
-#ifndef msecs_to_cputime
-#define msecs_to_cputime(__msecs)   msecs_to_jiffies(__msecs)
-#endif
 
 #ifndef arch_irq_stat_cpu
 #define arch_irq_stat_cpu(cpu) 0
@@ -151,29 +145,11 @@ static inline void skb_dst_set(struct sk_buff *skb, struct dst_entry *dst)
 #define AVM_PA_TOKSTATS           0
 #define AVM_PA_UNALIGNED_CHECK    0
 
-#define AVM_PA_AVOID_UNALIGNED    1
-
-#if AVM_PA_AVOID_UNALIGNED
-#define IPHLEN(iph)          (((((u8 *)iph)[0])&0xf)<<2)
-#define TCP_FIN(tcph)        (((u8 *)tcph)[13]&0x01)
-#define TCP_SYN(tcph)        (((u8 *)tcph)[13]&0x02)
-#define TCP_RST(tcph)        (((u8 *)tcph)[13]&0x04)
-#define TCP_ACK(tcph)        (((u8 *)tcph)[13]&0x10)
-#define TCP_FIN_OR_RST(tcph) (((u8 *)tcph)[13]&0x05)
-#else
-#define IPHLEN(iph)          ((iph)->ihl<<2)
-#define TCP_FIN(tcph)        ((tcph)->fin)
-#define TCP_SYN(tcph)        ((tcph)->syn)
-#define TCP_RST(tcph)        ((tcph)->rst)
-#define TCP_ACK(tcph)        ((tcph)->ack)
-#define TCP_FIN_OR_RST(tcph) ((tcph)->fin || (tcph)->rst)
-#endif
-
 /* ------------------------------------------------------------------------ */
 
 static inline void set_ip_checksum(struct iphdr *iph)
 {
-   int iphlen = IPHLEN(iph);
+   int iphlen = iph->ihl<<2;
    iph->check = 0;
    iph->check = csum_fold(csum_partial((unsigned char *)iph, iphlen, 0));
 }
@@ -181,7 +157,7 @@ static inline void set_ip_checksum(struct iphdr *iph)
 #if AVM_PA_CRCCHECK
 static inline int ip_checksum_ok(struct iphdr *iph)
 {
-   int iphlen = IPHLEN(iph);
+   int iphlen = iph->ihl<<2;
    unsigned int sum;
    sum = csum_fold(csum_partial((unsigned char *)iph, iphlen, 0));
    return sum == 0;
@@ -189,7 +165,7 @@ static inline int ip_checksum_ok(struct iphdr *iph)
 
 static inline void set_tcp_checksum(struct iphdr *iph)
 {
-   int iphlen = IPHLEN(iph);
+   int iphlen = iph->ihl<<2;
    struct tcphdr *tcph = (struct tcphdr *)(((char *)iph)+iphlen);
    u16 len = ntohs(iph->tot_len)-iphlen; /* ntohs(udph->len); */
    unsigned int sum;
@@ -202,7 +178,7 @@ static inline void set_tcp_checksum(struct iphdr *iph)
 
 static inline int tcp_checksum_ok(struct iphdr *iph)
 {
-   int iphlen = IPHLEN(iph);
+   int iphlen = iph->ihl<<2;
    struct tcphdr *tcph = (struct tcphdr *)(((char *)iph)+iphlen);
    u16 len = ntohs(iph->tot_len)-iphlen; /* ntohs(udph->len); */
    unsigned int sum;
@@ -214,7 +190,7 @@ static inline int tcp_checksum_ok(struct iphdr *iph)
 
 static inline void set_udp_checksum(struct iphdr *iph)
 {
-   int iphlen = IPHLEN(iph);
+   int iphlen = iph->ihl<<2;
    struct udphdr *udph = (struct udphdr *)(((char *)iph)+iphlen);
    u16 len = ntohs(iph->tot_len)-iphlen; /* ntohs(udph->len); */
    unsigned int sum;
@@ -228,7 +204,7 @@ static inline void set_udp_checksum(struct iphdr *iph)
 
 static inline int udp_checksum_ok(struct iphdr *iph)
 {
-   int iphlen = IPHLEN(iph);
+   int iphlen = iph->ihl<<2;
    struct udphdr *udph = (struct udphdr *)(((char *)iph)+iphlen);
    u16 len = ntohs(iph->tot_len)-iphlen; /* ntohs(udph->len); */
    unsigned int sum;
@@ -240,7 +216,7 @@ static inline int udp_checksum_ok(struct iphdr *iph)
 
 static inline void set_icmp_checksum(struct iphdr *iph)
 {
-   int iphlen = IPHLEN(iph);
+   int iphlen = iph->ihl<<2;
    struct icmphdr *icmph = (struct icmphdr *)(((char *)iph)+iphlen);
    unsigned short len = ntohs(iph->tot_len)-iphlen;
 
@@ -250,7 +226,7 @@ static inline void set_icmp_checksum(struct iphdr *iph)
 
 static inline int icmp_checksum_ok(struct iphdr *iph)
 {
-   int iphlen = IPHLEN(iph);
+   int iphlen = iph->ihl<<2;
    struct icmphdr *icmph = (struct icmphdr *)(((char *)iph)+iphlen);
    unsigned short len = ntohs(iph->tot_len)-iphlen;
    unsigned int sum;
@@ -338,6 +314,9 @@ static DEFINE_RWLOCK(avm_pa_lock);
 #define AVM_PA_GC_TIMEOUT               1 /* secs */
 #define AVM_PA_LC_TIMEOUT               2 /* secs */
 #define AVM_PA_TRAFFIC_IDLE_TBFDISABLE 10 /* secs */
+#define AVM_PA_MAX_PID                 32
+#define AVM_PA_MAX_VPID                32
+#define AVM_PA_MAX_SESSION            256
 
 /* ------------------------------------------------------------------------ */
 
@@ -348,36 +327,31 @@ static DEFINE_RWLOCK(avm_pa_lock);
 #define AVM_PA_MINRATE                  1000
 #define AVM_PA_DEFAULT_PKTBUFFER        1024
 #define AVM_PA_DEFAULT_PKTPEAK           256
-#define AVM_PA_DEFAULT_TELEPHONY_REDUCE   65
+#define AVM_PA_DEFAULT_TELEPHONY_REDUCE   25
 
 #define AVM_PA_EST_DEFAULT_IDX                0 /* 0 - 5 => 0.25sec - 8sec */
 #define AVM_PA_EST_DEFAULT_EWMA_LOG           3 /* 1 - 31 */
 #define AVM_PA_CPUTIME_EST_DEFAULT_IDX        2 /* 0 - 5 => 0.25sec - 8sec */
 #define AVM_PA_CPUTIME_EST_DEFAULT_EWMA_LOG   1 /* 1 - 31 */
 
-#define AVM_PA_CPUTIME_IRQ_MSWIN_LOW            300 /* ms/s */
-#define AVM_PA_CPUTIME_IRQ_MSWIN_HIGH           400 /* ms/s */
+#define AVM_PA_CPUTIME_IRQ_MSWIN_LOW            550 /* ms/s */
+#define AVM_PA_CPUTIME_IRQ_MSWIN_HIGH           650 /* ms/s */
 #define AVM_PA_CPUTIME_IDLE_MSWIN_LOW           10  /* ms/s */
 #define AVM_PA_CPUTIME_IDLE_MSWIN_HIGH          50  /* ms/s */
 
 /* ------------------------------------------------------------------------ */
 
 struct avm_pa_pid {
-   struct avm_pa_pid_cfg      cfg;
-   struct avm_pa_pid_ecfg     ecfg;
-   avm_pid_handle             pid_handle;
-   avm_pid_handle             ingress_pid_handle;
-   enum avm_pa_framing        ingress_framing;
-   enum avm_pa_framing        egress_framing;
-   struct avm_pa_session     *hash_sess[CONFIG_AVM_PA_MAX_SESSION];
-   struct avm_pa_bsession    *hash_bsess[CONFIG_AVM_PA_MAX_SESSION];
-   struct avm_pa_pid_hwinfo  *hw;
-   /* channel acceleration via hw */
-   int                        rx_channel_activated:1,
-                              tx_channel_activated:1,
-                              rx_channel_stopped:1;
-   /* stats */
-   u32                        tx_pkts;
+   struct avm_pa_pid_cfg     cfg;
+   struct avm_pa_pid_ecfg    ecfg;
+   avm_pid_handle            pid_handle;
+   avm_pid_handle            ingress_pid_handle;
+   enum avm_pa_framing       ingress_framing;
+   enum avm_pa_framing       egress_framing;
+   struct avm_pa_session    *hash_sess[AVM_PA_MAX_SESSION];
+   struct avm_pa_bsession   *hash_bsess[AVM_PA_MAX_SESSION];
+   struct avm_pa_pid_hwinfo *hw;
+   u32                       tx_pkts;
 };
 
 struct avm_pa_vpid {
@@ -415,7 +389,6 @@ struct avm_pa_global {
    int                       disabled;
    int                       fw_disabled;
    int                       misc_is_open; /* means fw_disabled */
-   int                       dbgcapture;
    int                       dbgsession;
    int                       dbgnosession;
    int                       dbgtrace;
@@ -426,14 +399,13 @@ struct avm_pa_global {
    unsigned long             fin_timeout_secs;
    unsigned long             udp_timeout_secs;
    unsigned long             echo_timeout_secs;
-   unsigned long             bridge_timeout_secs;
-   struct avm_pa_pid         pid_array[CONFIG_AVM_PA_MAX_PID];
-   struct avm_pa_vpid        vpid_array[CONFIG_AVM_PA_MAX_VPID];
-   struct avm_pa_session     sess_array[CONFIG_AVM_PA_MAX_SESSION];
+   struct avm_pa_pid         pid_array[AVM_PA_MAX_PID];
+   struct avm_pa_vpid        vpid_array[AVM_PA_MAX_VPID];
+   struct avm_pa_session     sess_array[AVM_PA_MAX_SESSION];
    struct avm_pa_session_lru sess_lru[AVM_PA_LRU_MAX];
-   struct avm_pa_bsession    bsess_array[CONFIG_AVM_PA_MAX_SESSION];
-   struct avm_pa_macaddr     macaddr_array[CONFIG_AVM_PA_MAX_SESSION];
-   struct avm_pa_macaddr    *macaddr_hash[CONFIG_AVM_PA_MAX_SESSION];
+   struct avm_pa_bsession    bsess_array[AVM_PA_MAX_SESSION];
+   struct avm_pa_macaddr     macaddr_array[AVM_PA_MAX_SESSION];
+   struct avm_pa_macaddr    *macaddr_hash[AVM_PA_MAX_SESSION];
    struct avm_pa_stats       stats;
 
    struct timer_list         gc_timer;
@@ -500,18 +472,15 @@ struct avm_pa_global {
    .disabled = 0,
    .fw_disabled = 0,
 #endif
-   .dbgcapture = 0,
    .dbgsession = 0,
    .dbgnosession = 0,
    .dbgtrace = 0,
    .dbgmatch = 0,
-   .dbgcputime = 0,
    .crccheck = 0,
    .tcp_timeout_secs = 30,
    .fin_timeout_secs = 0,
    .udp_timeout_secs = 10,
    .echo_timeout_secs = 3,
-   .bridge_timeout_secs = 30,
    .load_control = LOADCONTROL_IDLE,
    .telephony_reduce = AVM_PA_DEFAULT_TELEPHONY_REDUCE,
    .irq_mswin_low = AVM_PA_CPUTIME_IRQ_MSWIN_LOW,
@@ -529,10 +498,10 @@ struct avm_pa_global {
 };
 
 
-#define PA_PID(ctx, handle)     (&ctx->pid_array[(handle)%CONFIG_AVM_PA_MAX_PID])
-#define PA_VPID(ctx, handle)    (&ctx->vpid_array[(handle)%CONFIG_AVM_PA_MAX_VPID])
-#define PA_SESSION(ctx, handle) (&ctx->sess_array[(handle)%CONFIG_AVM_PA_MAX_SESSION])
-#define PA_BSESSION(ctx, handle) (&ctx->bsess_array[(handle)%CONFIG_AVM_PA_MAX_SESSION])
+#define PA_PID(ctx, handle)     (&ctx->pid_array[(handle)%AVM_PA_MAX_PID])
+#define PA_VPID(ctx, handle)    (&ctx->vpid_array[(handle)%AVM_PA_MAX_VPID])
+#define PA_SESSION(ctx, handle) (&ctx->sess_array[(handle)%AVM_PA_MAX_SESSION])
+#define PA_BSESSION(ctx, handle) (&ctx->bsess_array[(handle)%AVM_PA_MAX_SESSION])
 typedef int pa_fprintf(void *, const char *, ...)
 #ifdef __GNUC__
         __attribute__ ((__format__(__printf__, 2, 3)))
@@ -546,29 +515,10 @@ static void pa_kill_session_locked(struct avm_pa_session *session,
                                    const char *why);
 static void pa_show_session(struct avm_pa_session *session,
                             pa_fprintf fprintffunc, void *arg);
-static int avm_pa_pid_receive(avm_pid_handle pid_handle, PKT *pkt);
 
 /* ------------------------------------------------------------------------ */
 /* -------- utilities ----------------------------------------------------- */
 /* ------------------------------------------------------------------------ */
-
-static const char *rc2str(int rc)
-{
-   switch (rc) {
-      case AVM_PA_RX_BROADCAST       : return "is broadcast";
-      case AVM_PA_RX_TTL             : return "ttl/hoplimit <= 1";
-      case AVM_PA_RX_FRAGMENT        : return "is fragment";
-      case AVM_PA_RX_BYPASS          : return "bypass";
-      case AVM_PA_RX_OK              : return "ok";
-      case AVM_PA_RX_ACCELERATED	 : return "accelerated";
-      case AVM_PA_RX_ERROR_STATE     : return "state machine problem ?";
-      case AVM_PA_RX_ERROR_LEN       : return "packet too short";
-      case AVM_PA_RX_ERROR_IPVERSION : return "illegal ip version";
-      case AVM_PA_RX_ERROR_MATCH     : return "too much header";
-      case AVM_PA_RX_ERROR_HDR       : return "too much ip header";
-   }
-   return "???";
-}
 
 static const char *framing2str(enum avm_pa_framing framing)
 {
@@ -578,7 +528,6 @@ static const char *framing2str(enum avm_pa_framing framing)
      case avm_pa_framing_ip: return "ip";
      case avm_pa_framing_dev: return "dev";
      case avm_pa_framing_ptype: return "local";
-     case avm_pa_framing_llcsnap: return "llcsnap";
    }
    return "undef";
 }
@@ -695,14 +644,6 @@ static char *pidflags2str(unsigned long flags, char *buf, int bufsiz)
       snprintf(s, end-s, "%sno_pid_changed_check", s == buf ? "" : ",");
       s += strlen(s);
    }
-   if (flags & AVM_PA_PID_FLAG_HSTART_ON_INGRESS) {
-      snprintf(s, end-s, "%shstart_on_ingress", s == buf ? "" : ",");
-      s += strlen(s);
-   }
-   if (flags & AVM_PA_PID_FLAG_HSTART_ON_EGRESS) {
-      snprintf(s, end-s, "%shstart_on_egress", s == buf ? "" : ",");
-      s += strlen(s);
-   }
    if (s == buf)
       snprintf(s, end-s, "none");
    return buf;
@@ -751,23 +692,17 @@ static inline int pa_add_match(struct avm_pa_pkt_match *info,
 }
 
 static int set_pkt_match(enum avm_pa_framing framing,
-                         unsigned int hstart,
                          PKT *pkt,
                          struct avm_pa_pkt_match *info,
                          int ffaspkt)
 {
-#define RETURN(retval)	do { ret = retval; goto out; } while (0)
-   int ret = AVM_PA_RX_ERROR_LEN;
    int state = 0;
    u8 *data, *p, *end;
-   u32 daddr;
    u16 ethproto;
    u8 ipproto;
-   int ttl;
 
    data = PKT_DATA(pkt);
    end = data + PKT_LEN(pkt);
-   data += hstart;
 
    switch (framing) {
       case avm_pa_framing_ip:
@@ -800,10 +735,6 @@ static int set_pkt_match(enum avm_pa_framing framing,
             return AVM_PA_RX_ERROR_IPVERSION;
          }
          break;
-      case avm_pa_framing_llcsnap:
-         state = AVM_PA_LLC_SNAP;
-         break;
-
    }
    if (end - data > AVM_PA_MAX_HEADER - AVM_PA_MAX_HDROFF)
       end = data + AVM_PA_MAX_HEADER - AVM_PA_MAX_HDROFF;
@@ -815,7 +746,7 @@ static int set_pkt_match(enum avm_pa_framing framing,
       switch (state) {
          case AVM_PA_ETH:
             if (pa_add_match(info, offset, AVM_PA_ETH) < 0)
-               RETURN(AVM_PA_RX_ERROR_MATCH);
+               return AVM_PA_RX_ERROR_MATCH;
             p += sizeof(struct ethhdr);
             state = AVM_PA_ETH_PROTO;
             ethproto = hdr->ethh.h_proto;
@@ -823,17 +754,15 @@ static int set_pkt_match(enum avm_pa_framing framing,
 
          case AVM_PA_VLAN:
             if (pa_add_match(info, offset, AVM_PA_VLAN) < 0)
-               RETURN(AVM_PA_RX_ERROR_MATCH);
+               return AVM_PA_RX_ERROR_MATCH;
             p += sizeof(struct vlanhdr);
             state = AVM_PA_ETH_PROTO;
             ethproto = hdr->vlanh.vlan_proto;
             if (hdr->ethh.h_dest[0] & 1) {
-               if (hdr->ethh.h_dest[0] == 0xff) {
+               if (hdr->ethh.h_dest[0] == 0xff)
                   info->casttype = AVM_PA_IS_BROADCAST;
-                  RETURN(AVM_PA_RX_BYPASS);
-               } else {
+               else
                   info->casttype = AVM_PA_IS_MULTICAST;
-               }
             }
             continue;
 
@@ -852,11 +781,11 @@ static int set_pkt_match(enum avm_pa_framing framing,
                   state = AVM_PA_VLAN;
                   continue;
             }
-            RETURN(AVM_PA_RX_BYPASS);
+            return AVM_PA_RX_BYPASS;
 
          case AVM_PA_PPPOE:
             if (pa_add_match(info, offset, AVM_PA_PPPOE) < 0)
-               RETURN(AVM_PA_RX_ERROR_MATCH);
+               return AVM_PA_RX_ERROR_MATCH;
             p += sizeof(struct pppoehdr);
             info->pppoe_offset = offset;
             state = AVM_PA_PPP;
@@ -869,41 +798,37 @@ static int set_pkt_match(enum avm_pa_framing framing,
             }
             if (p[0] == 0x21) {
                if (pa_add_match(info, offset, AVM_PA_PPP) < 0)
-                  RETURN(AVM_PA_RX_ERROR_MATCH);
+                  return AVM_PA_RX_ERROR_MATCH;
                p++;
                state = AVM_PA_IPV4;
                continue;
             }
             if (p[0] == 0x57) {
                if (pa_add_match(info, offset, AVM_PA_PPP) < 0)
-                  RETURN(AVM_PA_RX_ERROR_MATCH);
+                  return AVM_PA_RX_ERROR_MATCH;
                p++;
                state = AVM_PA_IPV6;
                continue;
             }
-            RETURN(AVM_PA_RX_BYPASS);
+            return AVM_PA_RX_BYPASS;
 
          case AVM_PA_IPV4:
             if (pa_add_match(info, offset, AVM_PA_IPV4) < 0)
-               RETURN(AVM_PA_RX_ERROR_MATCH);
-			ttl = hdr->iph.ttl;
-            p += IPHLEN(&hdr->iph);
+               return AVM_PA_RX_ERROR_MATCH;
             if (hdr->iph.frag_off & constant_htons(IP_OFFSET))
-               RETURN(AVM_PA_RX_FRAGMENT);
+               return AVM_PA_RX_FRAGMENT;
             if ((hdr->iph.frag_off & constant_htons(IP_MF)) && !ffaspkt)
-               RETURN(AVM_PA_RX_FRAGMENT);
-            daddr = get_unaligned(&hdr->iph.daddr);
-            if (ipv4_is_lbcast(daddr)) {
+               return AVM_PA_RX_FRAGMENT;
+            p += (hdr->iph.ihl<<2);
+            if (ipv4_is_lbcast(hdr->iph.daddr)) 
                info->casttype = AVM_PA_IS_BROADCAST;
-               RETURN(AVM_PA_RX_BYPASS);
-            } else if (ipv4_is_multicast(daddr))  {
+            else if (ipv4_is_multicast(hdr->iph.daddr)) 
                info->casttype = AVM_PA_IS_MULTICAST;
-            }
             if ((hdr->iph.frag_off & constant_htons(IP_DF)) == 0)
                info->fragok = 1;
             if (hdr->iph.protocol == IPPROTO_IPV6) {
                if (info->pkttype != AVM_PA_PKTTYPE_NONE) 
-                  RETURN(AVM_PA_RX_ERROR_HDR);
+                  return AVM_PA_RX_ERROR_HDR;
                info->pkttype |= AVM_PA_PKTTYPE_IPV4ENCAP;
                info->encap_offset = offset;
                state = AVM_PA_IPV6;
@@ -911,7 +836,7 @@ static int set_pkt_match(enum avm_pa_framing framing,
             }
             if (hdr->iph.protocol == IPPROTO_IPENCAP) {
                if (info->pkttype != AVM_PA_PKTTYPE_NONE) 
-                  RETURN(AVM_PA_RX_ERROR_HDR);
+                  return AVM_PA_RX_ERROR_HDR;
                info->pkttype |= AVM_PA_PKTTYPE_IPV4ENCAP;
                info->encap_offset = offset;
                state = AVM_PA_IPV4;
@@ -927,14 +852,13 @@ static int set_pkt_match(enum avm_pa_framing framing,
 
          case AVM_PA_IPV6:
             if (pa_add_match(info, offset, AVM_PA_IPV6) < 0)
-               RETURN(AVM_PA_RX_ERROR_MATCH);
-			ttl = hdr->ipv6h.hop_limit;
+               return AVM_PA_RX_ERROR_MATCH;
             p += sizeof(struct ipv6hdr);
             if (hdr->ipv6h.daddr.s6_addr[0] == 0xff)
                info->casttype = AVM_PA_IS_MULTICAST;
             if (hdr->ipv6h.nexthdr == IPPROTO_IPV6) {
                if (info->pkttype != AVM_PA_PKTTYPE_NONE) 
-                  RETURN(AVM_PA_RX_ERROR_HDR);
+                  return AVM_PA_RX_ERROR_HDR;
                info->pkttype |= AVM_PA_PKTTYPE_IPV6ENCAP;
                info->encap_offset = offset;
                state = AVM_PA_IPV6;
@@ -942,7 +866,7 @@ static int set_pkt_match(enum avm_pa_framing framing,
             }
             if (hdr->ipv6h.nexthdr == IPPROTO_IPENCAP) {
                if (info->pkttype != AVM_PA_PKTTYPE_NONE) 
-                  RETURN(AVM_PA_RX_ERROR_HDR);
+                  return AVM_PA_RX_ERROR_HDR;
                info->pkttype |= AVM_PA_PKTTYPE_IPV6ENCAP;
                info->encap_offset = offset;
                state = AVM_PA_IPV4;
@@ -953,9 +877,9 @@ static int set_pkt_match(enum avm_pa_framing framing,
                info->pkttype |= AVM_PA_PKTTYPE_IPV6;
                info->ip_offset = offset;
                if (fragh->frag_off & constant_htons(IP6_OFFSET)) 
-                  RETURN(AVM_PA_RX_FRAGMENT);
+                  return AVM_PA_RX_FRAGMENT;
                if ((fragh->frag_off & constant_htons(IP6_MF)) && !ffaspkt)
-                  RETURN(AVM_PA_RX_FRAGMENT);
+                  return AVM_PA_RX_FRAGMENT;
                p += sizeof(struct ipv6fraghdr);
                state = AVM_PA_IP_PROTO;
                ipproto = fragh->nexthdr;
@@ -971,76 +895,57 @@ static int set_pkt_match(enum avm_pa_framing framing,
          case AVM_PA_IP_PROTO:
             switch (ipproto) {
                case IPPROTO_TCP:
-                  if (TCP_FIN_OR_RST(&hdr->tcph)) 
+                  if (hdr->tcph.fin || hdr->tcph.rst)
                      info->fin = 1;
-                  else if (TCP_SYN(&hdr->tcph) && !TCP_ACK(&hdr->tcph))
+                  else if (hdr->tcph.syn && !hdr->tcph.ack)
                      info->syn = 1;
                   /* no break */
                case IPPROTO_UDP:
                   info->pkttype |= ipproto;
                   if (p + 2*sizeof(u16) > end)
-                     RETURN(AVM_PA_RX_ERROR_LEN);
+                     return AVM_PA_RX_ERROR_LEN;
                   if (pa_add_match(info, offset, AVM_PA_PORTS) < 0)
-                     RETURN(AVM_PA_RX_ERROR_MATCH);
+                     return AVM_PA_RX_ERROR_MATCH;
                   p += 2*sizeof(u16);
-                  RETURN(AVM_PA_RX_OK);
+                  info->hdrlen = p-data;
+                  memcpy(HDRCOPY(info), data, info->hdrlen);
+                  return AVM_PA_RX_OK;
                case IPPROTO_ICMP:
                   info->pkttype |= ipproto;
                   if (p + sizeof(struct icmphdr) > end)
-                     RETURN(AVM_PA_RX_ERROR_LEN);
+                     return AVM_PA_RX_ERROR_LEN;
                   if (   hdr->icmph.type == ICMP_ECHO
                       || hdr->icmph.type == ICMP_ECHOREPLY) {
                      if (pa_add_match(info, offset, AVM_PA_ICMPV4) < 0)
-                        RETURN(AVM_PA_RX_ERROR_MATCH);
+                        return AVM_PA_RX_ERROR_MATCH;
                      p += sizeof(struct icmphdr);
-                     RETURN(AVM_PA_RX_OK);
+                     info->hdrlen = p-data;
+                     memcpy(HDRCOPY(info), data, info->hdrlen);
+                     return AVM_PA_RX_OK;
                   }
                   break;
                case IPPROTO_ICMPV6:
                   info->pkttype |= ipproto;
                   if (p + sizeof(struct icmp6hdr) > end)
-                     RETURN(AVM_PA_RX_ERROR_LEN);
-                  if (   hdr->icmpv6h.icmp6_type == ICMPV6_ECHO_REQUEST
-                      || hdr->icmpv6h.icmp6_type == ICMPV6_ECHO_REPLY) {
+                     return AVM_PA_RX_ERROR_LEN;
+                  if (   hdr->icmpv6h.icmp6_identifier == ICMPV6_ECHO_REQUEST
+                      || hdr->icmpv6h.icmp6_identifier == ICMPV6_ECHO_REPLY) {
                      if (pa_add_match(info, offset, AVM_PA_ICMPV6) < 0)
-                        RETURN(AVM_PA_RX_ERROR_MATCH);
+                        return AVM_PA_RX_ERROR_MATCH;
                      p += sizeof(struct icmp6hdr);
-                     RETURN(AVM_PA_RX_OK);
+                     info->hdrlen = p-data;
+                     memcpy(HDRCOPY(info), data, info->hdrlen);
+                     return AVM_PA_RX_OK;
                   }
                   break;
             }
-            RETURN(AVM_PA_RX_BYPASS);
-
-         case AVM_PA_LLC_SNAP:
-            if (   hdr->llcsnap.dsap  != 0xAA
-                || hdr->llcsnap.ssap  != 0xAA
-                || hdr->llcsnap.ui    != 0x03)
-               /* not checking:
-                * RFC1042_SNAP 0x00,0x00,0x00
-                * BTEP_SNAP    0x00,0x00,0xf8
-                */
-               RETURN(AVM_PA_RX_BYPASS);
-
-            if (pa_add_match(info, offset, AVM_PA_LLC_SNAP) < 0)
-               RETURN(AVM_PA_RX_ERROR_MATCH);
-            p += sizeof(struct llc_snap_hdr);
-            state = AVM_PA_ETH_PROTO;
-            ethproto = get_unaligned(&hdr->llcsnap.type);
-            continue;
+            return AVM_PA_RX_BYPASS;
 
          default:
-            RETURN(AVM_PA_RX_ERROR_STATE);
+            return AVM_PA_RX_ERROR_STATE;
       }
    }
-out:
-   if (ret == AVM_PA_RX_OK && ttl <= 1)
-      ret = AVM_PA_RX_TTL;
-   if (ret == AVM_PA_RX_OK || pa_glob.dbgmatch) {
-      info->hdrlen = p-data;
-      memcpy(HDRCOPY(info), data, info->hdrlen);
-   }
-   return ret;
-#undef RETURN
+   return AVM_PA_RX_ERROR_LEN;
 }
 
 static inline void pa_match_set_hash(struct avm_pa_pkt_match *info)
@@ -1087,26 +992,23 @@ static inline void pa_match_set_hash(struct avm_pa_pkt_match *info)
             break;
          case AVM_PA_ICMPV4:
          case AVM_PA_ICMPV6:
-            info->hash ^= hdr->ports[0]; /* type + code */
-            info->hash ^= hdr->ports[2]; /* id */
+            info->hash ^= hdr->ports[0];
             break;
       }
    }
    info->hash = (info->hash >> 16) ^ (info->hash & 0xffff);
    info->hash = (info->hash >> 8) ^ (info->hash & 0xff);
-   info->hash %= CONFIG_AVM_PA_MAX_SESSION;
+   info->hash %= AVM_PA_MAX_SESSION;
 }
 
 static int pa_set_pkt_match(enum avm_pa_framing framing,
-                            unsigned int hstart,
                             PKT *pkt,
                             struct avm_pa_pkt_match *match,
                             int ffaspkt)
 {
    int rc;
    pa_reset_match(match);
-   rc = set_pkt_match(framing, hstart, pkt, match, ffaspkt);
-   if (rc == AVM_PA_RX_OK)
+   if ((rc = set_pkt_match(framing, pkt, match, ffaspkt)) == AVM_PA_RX_OK)
       pa_match_set_hash(match);
    return rc;
 }
@@ -1165,23 +1067,14 @@ static inline int pa_match_cmp(struct avm_pa_pkt_match *a1,
                         sizeof(struct in6_addr));
             break;
          case AVM_PA_PORTS:
-            rc = (int)h1->ports[0] - (int)h2->ports[0]; /* source */
+            rc = (int)h1->ports[1] - (int)h2->ports[1];
             if (rc) goto out;
-            rc = (int)h1->ports[1] - (int)h2->ports[1]; /* dest */
-            if (rc) goto out;
-            break;
+            /* no break */
          case AVM_PA_ICMPV4:
          case AVM_PA_ICMPV6:
-            rc = (int)h1->ports[0] - (int)h2->ports[0]; /* type + code */
-            if (rc) goto out;
-            rc = (int)h1->ports[2] - (int)h2->ports[2]; /* id */
+            rc = (int)h1->ports[0] - (int)h2->ports[0];
             if (rc) goto out;
             break;
-         case AVM_PA_LLC_SNAP:
-            rc = (int)h1->llcsnap.type - (int)h2->llcsnap.type;
-            if (rc) goto out;
-            break;
-            
       }
    }
 out:
@@ -1227,10 +1120,10 @@ static void pa_show_pkt_match(struct avm_pa_pkt_match *match,
       prompt = 0;
       switch (p->type) {
          case AVM_PA_ETH:
-            prompt = "Eth Hdr DS";
-            mac2str(&hdr->ethh.h_dest, s, end-s); s += strlen(s);
-            *s++ = ' ';
+            prompt = "Eth Hdr";
             mac2str(&hdr->ethh.h_source, s, end-s); s += strlen(s);
+            *s++ = ' ';
+            mac2str(&hdr->ethh.h_dest, s, end-s); s += strlen(s);
             *s++ = ' ';
             snprintf(s, end-s, "%04X", ntohs(hdr->ethh.h_proto));
             break;
@@ -1273,13 +1166,11 @@ static void pa_show_pkt_match(struct avm_pa_pkt_match *match,
             switch (hdr->icmph.type) {
                case ICMP_ECHOREPLY: 
                   prompt = "ICMPv4";
-                  snprintf(buf, sizeof(buf), "echo reply id=%hu",
-                           hdr->icmph.un.echo.id);
+                  strcpy(buf, "echo reply");
                   break;
                case ICMP_ECHO:
                   prompt = "ICMPv4";
-                  snprintf(buf, sizeof(buf), "echo request id=%hu",
-                           hdr->icmph.un.echo.id);
+                  strcpy(buf, "echo request");
                   break;
                default:
                   strcpy(buf, "??????");
@@ -1290,21 +1181,15 @@ static void pa_show_pkt_match(struct avm_pa_pkt_match *match,
             prompt = "ICMPv6";
             switch (hdr->icmpv6h.icmp6_type) {
                case ICMPV6_ECHO_REQUEST:
-                  snprintf(buf, sizeof(buf), "echo request id=%hu",
-                           hdr->icmpv6h.icmp6_identifier);
+                  strcpy(buf, "echo request");
                   break;
                case ICMPV6_ECHO_REPLY:
-                  snprintf(buf, sizeof(buf), "echo reply id=%hu",
-                           hdr->icmpv6h.icmp6_identifier);
+                  strcpy(buf, "echo reply");
                   break;
                default:
                   strcpy(buf, "??????");
                   break;
             }
-            break;
-         case AVM_PA_LLC_SNAP:
-            prompt = "LLC SNAP";
-            snprintf(buf, sizeof(buf), "%04X", ntohs(hdr->llcsnap.type));
             break;
       }
       if (prompt)
@@ -1471,8 +1356,8 @@ static int pa_set_v4_mod_rec(struct avm_pa_v4_mod_rec *mod,
    }
    mod->l4crc_update = 0;
    if (mod->l4crc_offset) {
-      u16 *iports = (u16 *)(in + IPHLEN(iiph));
-      u16 *oports = (u16 *)(out + IPHLEN(oiph));
+      u16 *iports = (u16 *)(in + (iiph->ihl<<2));
+      u16 *oports = (u16 *)(out + (oiph->ihl<<2));
       if (isicmp) {
          l4_check = 0;
          mod->id = oports[2];
@@ -1503,19 +1388,14 @@ static void pa_do_v4_mod_rec(struct avm_pa_v4_mod_rec *mod, u8 *data)
 {
    struct avm_pa_global *ctx = &pa_glob;
    struct iphdr *iph = (struct iphdr *)data;
-   u16 *ports = (u16 *)(data + IPHLEN(iph));
+   u16 *ports = (u16 *)(data + (iph->ihl<<2));
    u32 sum;
    u16 csum;
 
    ctx->stats.rx_mod++;
 
-
-   if (((unsigned long)iph) & 0x3) {
-      memcpy(&iph->saddr, &mod->saddr, 2*sizeof(u32));
-   } else {
-      iph->saddr = mod->saddr;
-      iph->daddr = mod->daddr;
-   }
+   iph->saddr = mod->saddr;
+   iph->daddr = mod->daddr;
    iph->tos = mod->tos;
    if (mod->flags & AVM_PA_V4_MOD_UPDATE_TTL)
       iph->ttl--;
@@ -1669,7 +1549,7 @@ static void pa_show_mod_rec(struct avm_pa_mod_rec *mod,
    }
    if (mod->push_encap_len) {
       prompt = "Encap push";
-      data2hex(HDRCOPY(mod)+mod->push_l2_len, mod->push_encap_len,
+      data2hex(mod->hdrcopy+mod->push_l2_len, mod->push_encap_len,
                   buf, sizeof(buf));
       (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
    }
@@ -1692,13 +1572,7 @@ static int pa_egress_precheck(struct avm_pa_pid *pid,
                               struct avm_pa_pkt_match *ingress,
                               struct avm_pa_pkt_match *egress)
 {
-   unsigned int hstart;
-   if (pid->ecfg.flags & AVM_PA_PID_FLAG_HSTART_ON_EGRESS)
-      hstart = AVM_PKT_INFO(pkt)->hstart;
-   else
-      hstart = 0;
-   if (pa_set_pkt_match(pid->egress_framing, hstart,
-                        pkt, egress, 1) != AVM_PA_RX_OK)
+   if (pa_set_pkt_match(pid->egress_framing, pkt, egress, 1) != AVM_PA_RX_OK)
       return -1;
    if (AVM_PA_PKTTYPE_BASE_EQ(egress->pkttype, ingress->pkttype))
       return 0;
@@ -1716,8 +1590,7 @@ static int pa_calc_modify(struct avm_pa_session *session,
    int change = 0;
 
    mod->hdrlen = egress->hdrlen;
-   mod->hdroff = egress->hdroff;
-   memcpy(HDRCOPY(mod), HDRCOPY(egress), mod->hdrlen);
+   memcpy(mod->hdrcopy, HDRCOPY(egress), mod->hdrlen);
    mod->protocol = 0;
    if (AVM_PA_PKTTYPE_EQ(ingress->pkttype, egress->pkttype)) {
       mod->pull_encap_len = 0;
@@ -1778,7 +1651,7 @@ static int pa_calc_modify(struct avm_pa_session *session,
       int egress_offset = mod->push_l2_len + mod->push_encap_len;
       if (pa_set_v4_mod_rec(&mod->v4_mod, session->routed,
                             HDRCOPY(ingress)+ingress_offset,
-                            HDRCOPY(mod)+egress_offset))
+                            mod->hdrcopy+egress_offset))
          change++;
    } else if (mod->ipversion == 6) {
       if (session->routed) {
@@ -1821,10 +1694,6 @@ static inline void _pa_transmit(struct avm_pa_egress *egress, PKT *pkt)
       }
       pkt->priority = egress->output.priority;
       pkt->tc_index = egress->output.tc_index;
-      if (pid->ecfg.cb_len) {
-         memcpy(&pkt->cb[pid->ecfg.cb_start],
-                egress->output.cb, pid->ecfg.cb_len);
-      }
       pkt->uniq_id &= 0xffffff;
       pkt->uniq_id |= ((unsigned long)egress->output.cpmac_prio) << 24;
 
@@ -1870,7 +1739,7 @@ static inline u16 calc_frag_size(u16 mtu, u16 len)
 static void zero_fragment_options(struct iphdr *iph)
 {
    unsigned char *p = (unsigned char *)(iph+1);
-   unsigned char *e = p + IPHLEN(iph);
+   unsigned char *e = p + (iph->ihl << 2);
    unsigned char olen;
    while (p < e) {
       if (*p == IPOPT_EOL) {
@@ -1896,7 +1765,7 @@ static void pa_fragment_ipv4(struct avm_pa_egress *egress, u16 omtu, PKT *pkt)
    struct iphdr *iph;
 
    iph = (struct iphdr *)PKT_DATA(pkt);
-   iphlen = (u16)IPHLEN(iph);
+   iphlen = (u16)(iph->ihl << 2);
 
    mtu = (u16)((omtu - iphlen) & ~7); /* set mtu to multiple of 8 */
    left = (u16)(PKT_LEN(pkt) - iphlen);
@@ -2045,11 +1914,11 @@ pa_do_modify_and_send(struct avm_pa_session *session, PKT *pkt)
    if (mod->push_encap_len) {
       unsigned len = PKT_LEN(pkt);
       memcpy(PKT_PUSH(pkt, mod->push_encap_len),
-             HDRCOPY(mod)+mod->push_l2_len, mod->push_encap_len);
+             mod->hdrcopy+mod->push_l2_len, mod->push_encap_len);
       if (mod->push_ipversion == 4) {
          struct iphdr *iph = (struct iphdr *)PKT_DATA(pkt);
          iph->id = rand() & 0xffff;
-         iph->tot_len = htons(IPHLEN(iph)+len);
+         iph->tot_len = htons((iph->ihl<<2)+len);
          set_ip_checksum(iph);
       } else {
          struct ipv6hdr *ipv6h = (struct ipv6hdr *)PKT_DATA(pkt);
@@ -2140,7 +2009,7 @@ _pa_macaddr_link(unsigned char mac[ETH_ALEN], avm_pid_handle pid_handle)
    
    hash = macaddr_hash(mac);
 
-   for (p = ctx->macaddr_hash[hash%CONFIG_AVM_PA_MAX_SESSION]; p; p = p->link) {
+   for (p = ctx->macaddr_hash[hash%AVM_PA_MAX_SESSION]; p; p = p->link) {
       if (memcmp(p->mac, mac, ETH_ALEN) == 0) {
          p->refcount++;
          p->pid_handle = pid_handle;
@@ -2149,14 +2018,14 @@ _pa_macaddr_link(unsigned char mac[ETH_ALEN], avm_pid_handle pid_handle)
       }
    }
 
-   for (i=0; i < CONFIG_AVM_PA_MAX_SESSION; i++) {
+   for (i=0; i < AVM_PA_MAX_SESSION; i++) {
       p = &ctx->macaddr_array[i];
       if (p->refcount == 0) {
          memcpy(p->mac, mac, ETH_ALEN);
          p->pid_handle = pid_handle;
          p->refcount++;
-         p->link = ctx->macaddr_hash[hash%CONFIG_AVM_PA_MAX_SESSION];
-         ctx->macaddr_hash[hash%CONFIG_AVM_PA_MAX_SESSION] = p;
+         p->link = ctx->macaddr_hash[hash%AVM_PA_MAX_SESSION];
+         ctx->macaddr_hash[hash%AVM_PA_MAX_SESSION] = p;
          if (ctx->dbgsession) {
             pa_printk(KERN_DEBUG, "\navm_pa: new macaddr:\n");
             pa_show_macaddr(p, pa_printk, KERN_DEBUG);
@@ -2187,7 +2056,7 @@ static void pa_macaddr_unlink(struct avm_pa_macaddr *destmac)
       return;
 
    hash = macaddr_hash(destmac->mac);
-   pp = &ctx->macaddr_hash[hash%CONFIG_AVM_PA_MAX_SESSION];
+   pp = &ctx->macaddr_hash[hash%AVM_PA_MAX_SESSION];
    while ((p = *pp) != 0) {
       if (p == destmac) {
          *pp = p->link;
@@ -2213,7 +2082,7 @@ static void pa_check_and_handle_ingress_pid_change(unsigned char mac[ETH_ALEN],
 
    AVM_PA_READ_LOCK();
    
-   for (p = ctx->macaddr_hash[hash%CONFIG_AVM_PA_MAX_SESSION]; p; p = p->link) {
+   for (p = ctx->macaddr_hash[hash%AVM_PA_MAX_SESSION]; p; p = p->link) {
       if (memcmp(mac, &p->mac, ETH_ALEN) == 0) {
          if (   p->pid_handle != pid_handle
              && PA_PID(ctx, p->pid_handle)->ingress_pid_handle != pid_handle)
@@ -2264,7 +2133,7 @@ pa_bsession_search(struct avm_pa_pid *pid, u32 hash, struct ethhdr *ethh)
    AVM_PA_LOCK_DECLARE;
 
    AVM_PA_READ_LOCK();
-   for (p = pid->hash_bsess[hash%CONFIG_AVM_PA_MAX_SESSION]; p; p = p->link) {
+   for (p = pid->hash_bsess[hash%AVM_PA_MAX_SESSION]; p; p = p->link) {
       if (memcmp(ethh, &p->ethh, sizeof(struct ethhdr)) == 0)
          break;
    }
@@ -2279,7 +2148,7 @@ pa_bsession_alloc(u32 hash, struct ethhdr *ethh,
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_bsession *p = &ctx->bsess_array[session_handle];
    p->link = 0;
-   p->hash = hash%CONFIG_AVM_PA_MAX_SESSION;
+   p->hash = hash%AVM_PA_MAX_SESSION;
    memcpy(&p->ethh, ethh, sizeof(struct ethhdr));
    p->session_handle = session_handle;
    ctx->stats.nbsessions++;
@@ -2311,10 +2180,10 @@ static void pa_show_bsession(struct avm_pa_bsession *bsession,
    (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
 
    s = buf;
-   prompt = "Eth Hdr DS";
-   mac2str(&bsession->ethh.h_dest, s, end-s); s += strlen(s);
-   *s++ = ' ';
+   prompt = "Eth Hdr";
    mac2str(&bsession->ethh.h_source, s, end-s); s += strlen(s);
+   *s++ = ' ';
+   mac2str(&bsession->ethh.h_dest, s, end-s); s += strlen(s);
    *s++ = ' ';
    snprintf(s, end-s, "%04X", ntohs(bsession->ethh.h_proto));
    (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
@@ -2369,7 +2238,7 @@ pa_session_hash_search(struct avm_pa_pid *pid, struct avm_pa_pkt_match *ingress)
    AVM_PA_LOCK_DECLARE;
 
    AVM_PA_READ_LOCK();
-   for (p = pid->hash_sess[ingress->hash%CONFIG_AVM_PA_MAX_SESSION]; p; p = p->link) {
+   for (p = pid->hash_sess[ingress->hash%AVM_PA_MAX_SESSION]; p; p = p->link) {
       if (pa_match_cmp(ingress, &p->ingress) == 0)
          break;
    }
@@ -2500,7 +2369,7 @@ static void __init avm_pa_init_freelist(void)
    AVM_PA_LOCK_DECLARE;
 
    AVM_PA_WRITE_LOCK();
-   for (i=CONFIG_AVM_PA_MAX_SESSION-1; i > 0; i--) {
+   for (i=AVM_PA_MAX_SESSION-1; i > 0; i--) {
       struct avm_pa_session *session = PA_SESSION(ctx, i);
       pa_session_lru_update(AVM_PA_LRU_FREE, session);
    }
@@ -2608,17 +2477,6 @@ static void pa_show_session(struct avm_pa_session *session,
       (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
    }
 
-#ifdef CONFIG_GENERIC_CONNTRACK
-   if (session->generic_ct) {
-      prompt = "CT dir";
-      if (session->generic_ct_dir == GENERIC_CT_DIR_ORIGINAL)
-         snprintf(buf, sizeof(buf), "original");
-      else
-         snprintf(buf, sizeof(buf), "reply");
-      (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
-   }
-#endif
-
    prompt = "Realtime";
    snprintf(buf, sizeof(buf), "%s", session->realtime ? "yes" : "no");
    (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
@@ -2717,7 +2575,6 @@ static void pa_delete_session(struct avm_pa_session *session)
 
 #if AVM_PA_TRACE
    if (ctx->dbgtrace) {
-      struct avm_pa_pid *pid = PA_PID(ctx, session->ingress_pid_handle);
       pa_printk(KERN_DEBUG, "avm_pa: delete session %d (%s) %s\n",
                             session->session_handle, pid->cfg.name, why);
    }
@@ -2849,7 +2706,7 @@ static void pa_kill_sessions_with_destmac(struct avm_pa_macaddr *destmac)
    AVM_PA_LOCK_DECLARE;
 
    AVM_PA_WRITE_LOCK();
-   for (i=1; i < CONFIG_AVM_PA_MAX_SESSION; i++) {
+   for (i=1; i < AVM_PA_MAX_SESSION; i++) {
       struct avm_pa_session *session = PA_SESSION(ctx, i);
       for (j = 0; j < session->negress; j++) {
          if (session->egress[j].destmac == destmac) {
@@ -2898,10 +2755,6 @@ static void pa_show_stats(pa_fprintf fprintffunc, void *arg)
                        (unsigned long)ctx->stats.rx_pkts);
    (*fprintffunc)(arg, "Rx bypass      : %lu\n",
                        (unsigned long)ctx->stats.rx_bypass);
-   (*fprintffunc)(arg, "Rx ttl <= 1    : %lu\n",
-                       (unsigned long)ctx->stats.rx_ttl);
-   (*fprintffunc)(arg, "Rx broadcast   : %lu\n",
-                       (unsigned long)ctx->stats.rx_broadcast);
    (*fprintffunc)(arg, "Rx search      : %lu\n",
                        (unsigned long)ctx->stats.rx_search);
    (*fprintffunc)(arg, "Rx match       : %lu\n",
@@ -2914,8 +2767,6 @@ static void pa_show_stats(pa_fprintf fprintffunc, void *arg)
                        (unsigned long)ctx->stats.rx_overlimit);
    (*fprintffunc)(arg, "Rx dropped     : %lu\n",
                        (unsigned long)ctx->stats.rx_dropped);
-   (*fprintffunc)(arg, "Rx filtered    : %lu\n",
-                       (unsigned long)ctx->stats.rx_filtered);
    (*fprintffunc)(arg, "Rx irq         : %lu\n",
                        (unsigned long)ctx->stats.rx_irq);
    (*fprintffunc)(arg, "Rx irq dropped : %lu\n",
@@ -2975,12 +2826,6 @@ static void pa_show_stats(pa_fprintf fprintffunc, void *arg)
    (*fprintffunc)(arg, "sess pid change: %lu\n",
                        (unsigned long)ctx->stats.sess_pidchanged);
 
-   (*fprintffunc)(arg, "rxch no rx slow: %lu\n",
-                       (unsigned long)ctx->stats.rx_channel_no_rx_slow);
-   (*fprintffunc)(arg, "rxch stopped   : %lu\n",
-                       (unsigned long)ctx->stats.rx_channel_stopped);
-   (*fprintffunc)(arg, "txch dropped   : %lu\n",
-                       (unsigned long)ctx->stats.tx_channel_dropped);
    (*fprintffunc)(arg, "user msecs/sec : %lu\n",
                        (unsigned long)ctx->stats.userms);
    (*fprintffunc)(arg, "idle msecs/sec : %lu\n",
@@ -3201,66 +3046,6 @@ static void avm_pa_irq_tasklet(unsigned long data)
    if (skb_queue_len(&ctx->irqqueue))
       tasklet_schedule(&ctx->irqtasklet);
 }
-/* ------------------------------------------------------------------------ */
-/* ------------------------------------------------------------------------ */
-/* ------------------------------------------------------------------------ */
-
-void avm_pa_rx_channel_suspend(avm_pid_handle pid_handle)
-{
-   struct avm_pa_global *ctx = &pa_glob;
-   struct avm_pa_pid *pid = PA_PID(ctx, pid_handle);
-   pid->rx_channel_stopped = 1;
-}
-EXPORT_SYMBOL(avm_pa_rx_channel_suspend);
-
-void avm_pa_rx_channel_resume(avm_pid_handle pid_handle)
-{
-   struct avm_pa_global *ctx = &pa_glob;
-   struct avm_pa_pid *pid = PA_PID(ctx, pid_handle);
-   pid->rx_channel_stopped = 0;
-}
-EXPORT_SYMBOL(avm_pa_rx_channel_resume);
-
-void avm_pa_rx_channel_packet_not_accelerated(avm_pid_handle pid_handle,
-                                           struct sk_buff *skb)
-{
-   struct avm_pa_global *ctx = &pa_glob;
-   struct avm_pa_pid *pid = PA_PID(ctx, pid_handle);
-
-   if (avm_pa_pid_receive(pid_handle, skb) == AVM_PA_RX_ACCELERATED)
-      return;
-
-   if (likely(pid && pid->ecfg.rx_slow)) {
-      (*pid->ecfg.rx_slow)(pid->ecfg.rx_slow_arg, skb);
-      return;
-   }
-   PKT_FREE(skb);
-   ctx->stats.rx_channel_no_rx_slow++;
-}
-EXPORT_SYMBOL(avm_pa_rx_channel_packet_not_accelerated);
-
-void avm_pa_tx_channel_accelerated_packet(avm_pid_handle pid_handle,
-                                       avm_session_handle session_handle,
-                                       struct sk_buff *skb)
-{
-   struct avm_pa_global *ctx = &pa_glob;
-   struct avm_pa_session *session = pa_session_get(session_handle);
-   if (session) {
-      int i;
-      for (i = 0; i < session->negress; i++) {
-         struct avm_pa_egress *egress = &session->egress[i];
-         if (egress->pid_handle == pid_handle) {
-            skb_reset_mac_header(skb);
-            skb_pull(skb, ETH_HLEN);
-            _pa_transmit(egress, skb);
-            return;
-         }
-      }
-   }
-   PKT_FREE(skb);
-   ctx->stats.tx_channel_dropped++;
-}
-EXPORT_SYMBOL(avm_pa_tx_channel_accelerated_packet);
 
 /* ------------------------------------------------------------------------ */
 /* -------- exported functions -------------------------------------------- */
@@ -3293,7 +3078,6 @@ static int avm_pa_pid_receive(avm_pid_handle pid_handle, PKT *pkt)
    struct avm_pa_pkt_info *info;
    struct avm_pa_session *session;
    struct ethhdr *ethh;
-   unsigned int hstart;
    int rc;
 
    if (ctx->disabled)
@@ -3319,12 +3103,7 @@ static int avm_pa_pid_receive(avm_pid_handle pid_handle, PKT *pkt)
    info->is_accelerated = 0;
    info->routed = 0;
    info->session_handle = 0;
-   if (pid->ecfg.flags & AVM_PA_PID_FLAG_HSTART_ON_INGRESS)
-      hstart = AVM_PKT_INFO(pkt)->hstart;
-   else
-      hstart = 0;
-   rc = pa_set_pkt_match(pid->ingress_framing, hstart,
-                         pkt, &info->match, 0);
+   rc = pa_set_pkt_match(pid->ingress_framing, pkt, &info->match, 0);
 
    if (rc == AVM_PA_RX_OK) {
       info->can_be_accelerated = 1;
@@ -3340,99 +3119,86 @@ static int avm_pa_pid_receive(avm_pid_handle pid_handle, PKT *pkt)
                char buf[64];
                data2hex(PKT_DATA(pkt), PKT_LEN(pkt), buf, sizeof(buf));
                pa_printk(KERN_DEBUG, "%-10s: %s\n", "Data", buf);
-			   pa_show_pkt_info(info, pa_printk, KERN_DEBUG);
-			}
-		 }
+               pa_show_pkt_info(info, pa_printk, KERN_DEBUG);
+            }
+         }
 #endif
-		 return AVM_PA_RX_OK;
-	  }
-	  ctx->stats.rx_match++;
-
-	  if (session->egress[0].pid_handle == 0) {
-		 if (session->ingress_vpid_handle) {
-			struct avm_pa_vpid *vpid = PA_VPID(ctx, session->ingress_vpid_handle);
-			((u32 *)(&vpid->stats.rx_unicast_pkt))[session->ingress.casttype]++;
-			vpid->stats.rx_bytes += PKT_LEN(pkt);
-		 }
-		 ctx->stats.rx_filtered++;
-		 PKT_FREE(pkt);
-		 pa_session_update(session);
-		 return AVM_PA_RX_ACCELERATED;
-	  }
-
-	  if (pa_egress_size_check(session, pkt) < 0) {
-		 ctx->stats.rx_df++;
-		 info->ingress_pid_handle = pid_handle;
+         return AVM_PA_RX_OK;
+      }
+      ctx->stats.rx_match++;
+      if (pa_egress_size_check(session, pkt) < 0) {
+         ctx->stats.rx_df++;
+         info->ingress_pid_handle = pid_handle;
 #if AVM_PA_TRACE
-		 if (ctx->dbgtrace)
-			pa_printk(KERN_DEBUG, "avm_pa: %lu - avm_pa_pid_receive(%s) - %s\n",
-				  pkt->uniq_id & 0xffffff, pid->cfg.name,
-				  "size problem");
+         if (ctx->dbgtrace)
+            pa_printk(KERN_DEBUG, "avm_pa: %lu - avm_pa_pid_receive(%s) - %s\n",
+                                  pkt->uniq_id & 0xffffff, pid->cfg.name,
+                                  "size problem");
 #endif
-		 return AVM_PA_RX_OK;
-	  }
-	  if (info->match.fin)
-		 session->timeout = ctx->fin_timeout_secs*HZ;
+         return AVM_PA_RX_OK;
+      }
+      if (info->match.fin)
+         session->timeout = ctx->fin_timeout_secs*HZ;
 
 accelerate:
-	  pa_session_update(session);
+      pa_session_update(session);
 
-	  if (ctx->fw_disabled || ctx->misc_is_open) {
-		 if (session->timeout == 0)
-			pa_kill_session_locked(session, "fast timeout");
+      if (ctx->fw_disabled || ctx->misc_is_open) {
+         if (session->timeout == 0)
+            pa_kill_session_locked(session, "fast timeout");
 #if AVM_PA_TRACE
-		 if (ctx->dbgtrace)
-			pa_printk(KERN_DEBUG, "avm_pa: %lu - avm_pa_pid_receive(%s) - %s\n",
-				  pkt->uniq_id & 0xffffff, pid->cfg.name,
-				  "forward disabled");
+         if (ctx->dbgtrace)
+            pa_printk(KERN_DEBUG, "avm_pa: %lu - avm_pa_pid_receive(%s) - %s\n",
+                                  pkt->uniq_id & 0xffffff, pid->cfg.name,
+                                  "forward disabled");
 #endif
-		 return AVM_PA_RX_OK;
-	  }
+         return AVM_PA_RX_OK;
+      }
 
-	  if (pid->ingress_framing == avm_pa_framing_dev)
-		 PKT_PUSH(pkt, PKT_DATA(pkt) - skb_mac_header(pkt));
+      if (pid->ingress_framing == avm_pa_framing_dev)
+         PKT_PUSH(pkt, pkt->data - skb_mac_header(pkt));
 
-	  if (skb_headroom(pkt) < session->needed_headroom) {
-		 struct sk_buff *npkt;
-		 if (net_ratelimit())
-			printk(KERN_ERR "avm_pa: pid %u (%s): headroom %u < %u\n", 
-				  pid_handle, pid->cfg.name,
-				  skb_headroom(pkt),
-				  (unsigned)session->needed_headroom);
-		 ctx->stats.rx_headroom_too_small++;
-		 npkt = skb_realloc_headroom(pkt, session->needed_headroom);
-		 if (npkt == 0) {
-			if (net_ratelimit())
-			   printk(KERN_ERR "avm_pa: pid %u (%s): skb_realloc_headroom(%u) failed\n", 
-					 pid_handle, pid->cfg.name,
-					 (unsigned)session->needed_headroom);
-			ctx->stats.rx_realloc_headroom_failed++;
-			/* go slow path */
-			return AVM_PA_RX_OK;
-		 } else {
-			kfree_skb(pkt);
-			pkt = npkt;
-		 }
-	  }
+      if (skb_headroom(pkt) < session->needed_headroom) {
+         struct sk_buff *npkt;
+         if (net_ratelimit())
+            printk(KERN_ERR "avm_pa: pid %u (%s): headroom %u < %u\n", 
+                            pid_handle, pid->cfg.name,
+                            skb_headroom(pkt),
+                            (unsigned)session->needed_headroom);
+         ctx->stats.rx_headroom_too_small++;
+         npkt = skb_realloc_headroom(pkt, session->needed_headroom);
+         if (npkt == 0) {
+            if (net_ratelimit())
+               printk(KERN_ERR "avm_pa: pid %u (%s): skb_realloc_headroom(%u) failed\n", 
+                               pid_handle, pid->cfg.name,
+                               (unsigned)session->needed_headroom);
+            ctx->stats.rx_realloc_headroom_failed++;
+            /* go slow path */
+            return AVM_PA_RX_OK;
+         } else {
+            kfree(pkt);
+            pkt = npkt;
+         }
+      }
 
 #if AVM_PA_TRACE
-	  if (ctx->dbgtrace)
-		 pa_printk(KERN_DEBUG, "avm_pa: %lu - avm_pa_pid_receive(%s) - %s\n",
-			   pkt->uniq_id & 0xffffff, pid->cfg.name,
-			   "accelerated");
+      if (ctx->dbgtrace)
+         pa_printk(KERN_DEBUG, "avm_pa: %lu - avm_pa_pid_receive(%s) - %s\n",
+                               pkt->uniq_id & 0xffffff, pid->cfg.name,
+                               "accelerated");
 #endif
 
-	  if (in_irq() || irqs_disabled()) {
-		 if (skb_queue_len(&ctx->irqqueue) > AVM_PA_MAX_IRQ_QUEUE_LEN) {
-			ctx->stats.rx_irqdropped++;
-			PKT_FREE(pkt);
-		 } else {
-			info = AVM_PKT_INFO(pkt);
-			info->session_handle = session->session_handle;
-			skb_queue_tail(&ctx->irqqueue, pkt);
-			atomic_inc(&session->skb_in_irqqueue);
-			ctx->stats.rx_irq++;
-			tasklet_schedule(&ctx->irqtasklet);
+      if (in_irq() || irqs_disabled()) {
+         if (skb_queue_len(&ctx->irqqueue) > AVM_PA_MAX_IRQ_QUEUE_LEN) {
+            ctx->stats.rx_irqdropped++;
+            PKT_FREE(pkt);
+         } else {
+            info = AVM_PKT_INFO(pkt);
+            info->session_handle = session->session_handle;
+            skb_queue_tail(&ctx->irqqueue, pkt);
+            atomic_inc(&session->skb_in_irqqueue);
+            ctx->stats.rx_irq++;
+            tasklet_schedule(&ctx->irqtasklet);
          }
       } else {
          avm_pa_tbf_transmit(session, pkt);
@@ -3442,25 +3208,13 @@ accelerate:
 
    if (ctx->dbgmatch) {
       char buf[64];
-      pa_printk(KERN_DEBUG, "---------->\n");
-      pa_printk(KERN_DEBUG, "%-10s: %d %s\n", "RC", rc, rc2str(rc));
+      pa_printk(KERN_DEBUG, "%-10s: %d\n", "RC", rc);
       data2hex(PKT_DATA(pkt), PKT_LEN(pkt), buf, sizeof(buf));
       pa_printk(KERN_DEBUG, "%-10s: %s\n", "Data", buf);
       pa_show_pkt_info(info, pa_printk, KERN_DEBUG);
-      pa_printk(KERN_DEBUG, "<----------\n");
    }
    pa_reset_match(&info->match);
-   switch (rc) {
-      case AVM_PA_RX_TTL:
-	     ctx->stats.rx_ttl++;
-		 break;
-      case AVM_PA_RX_BROADCAST:
-	     ctx->stats.rx_broadcast++;
-		 break;
-	  default:
-         ctx->stats.rx_bypass++;
-		 break;
-   }
+   ctx->stats.rx_bypass++;
 #if AVM_PA_TRACE
    if (ctx->dbgtrace)
       pa_printk(KERN_DEBUG, "avm_pa: %lu - avm_pa_pid_receive(%s) - %s (rc %d)\n",
@@ -3483,7 +3237,6 @@ static inline void avm_pa_vpid_snoop_receive(avm_vpid_handle handle, PKT *pkt)
    AVM_PKT_INFO(pkt)->ingress_vpid_handle = handle;
 }
 
-
 int avm_pa_dev_receive(struct avm_pa_dev_info *devinfo, PKT *pkt)
 {
    int rc = AVM_PA_RX_OK;
@@ -3497,29 +3250,6 @@ int avm_pa_dev_receive(struct avm_pa_dev_info *devinfo, PKT *pkt)
    return rc;
 }
 EXPORT_SYMBOL(avm_pa_dev_receive);
-
-int avm_pa_dev_pid_receive(struct avm_pa_dev_info *devinfo, PKT *pkt)
-{
-   struct avm_pa_global *ctx = &pa_glob;
-   int rc = AVM_PA_RX_OK;
-   if (devinfo->pid_handle) {
-      struct avm_hardware_pa *hwpa = &ctx->hardware_pa;
-      if (!ctx->hw_ppa_disabled && hwpa && hwpa->try_to_accelerate) {
-         struct avm_pa_pid *pid = PA_PID(ctx, devinfo->pid_handle);
-         if (pid->rx_channel_activated) {
-            if (pid->rx_channel_stopped == 0) {
-               if ((*hwpa->try_to_accelerate)(devinfo->pid_handle, pkt) <= 0)
-                  return AVM_PA_RX_STOLEN;
-            } else {
-               ctx->stats.rx_channel_stopped++;
-            }
-         }
-      }
-      rc = avm_pa_pid_receive(devinfo->pid_handle, pkt);
-   }
-   return rc;
-}
-EXPORT_SYMBOL(avm_pa_dev_pid_receive);
 
 void avm_pa_dev_vpid_snoop_receive(struct avm_pa_dev_info *devinfo, PKT *pkt)
 {
@@ -3562,12 +3292,6 @@ void avm_pa_do_not_accelerate(PKT *pkt)
 #endif
 }
 EXPORT_SYMBOL(avm_pa_do_not_accelerate);
-
-void avm_pa_set_hstart(PKT *pkt, unsigned int hstart)
-{
-   AVM_PKT_INFO(pkt)->hstart = hstart;
-}
-EXPORT_SYMBOL(avm_pa_set_hstart);
 
 static inline void avm_pa_vpid_snoop_transmit(avm_vpid_handle handle, PKT *pkt)
 {
@@ -3613,7 +3337,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
    }
 #endif
 
-   if (ctx->disabled)
+   if (ctx->disabled) 
       return AVM_PA_TX_OK;
 
    if (!info->can_be_accelerated) {
@@ -3702,50 +3426,42 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          egress->output.priority = pkt->priority;
          egress->output.tc_index = pkt->tc_index;
          egress->output.cpmac_prio = (u8)(pkt->uniq_id >> 24);
-         if (epid->ecfg.cb_len) {
-            memcpy(egress->output.cb,
-                   &pkt->cb[epid->ecfg.cb_start], epid->ecfg.cb_len);
-         }
       }
       if (ethh)
          egress->destmac = pa_macaddr_link(ethh->h_dest, pid_handle);
-      if (   ethh
+      if (   pa_calc_modify(session, &info->match, &match) == 0
+          && ethh
           && info->routed == 0
           && info->use_protocol_specific == 0
           && pa_match_cmp(&info->match, &match) == 0) {
-         session->timeout = ctx->bridge_timeout_secs*HZ;
          session->bsession = pa_bsession_alloc(hash, ethh,
                                                session->session_handle);
-         pa_change_to_bridge_match(&session->ingress);
-         session->mod.protocol = ethh->h_proto;
-         egress->pppoe_offset = AVM_PA_OFFSET_NOT_SET;
-         egress->push_l2_len = 0;
-         egress->mtu = 0xffff;
-         pa_bsession_add(ipid, session->bsession);
-      } else {
-         (void)pa_calc_modify(session, &info->match, &match);
-         if (match.encap_offset == AVM_PA_OFFSET_NOT_SET)
-            egress->push_l2_len = match.ip_offset;
-         else egress->push_l2_len = match.encap_offset;
-         headroom =   (session->mod.push_encap_len + egress->push_l2_len)
-                    - (session->mod.pull_l2_len + session->mod.pull_encap_len);
-         if (headroom > 0 && headroom > session->needed_headroom)
-            session->needed_headroom = headroom;
-         egress->pppoe_offset = match.pppoe_offset;
-         if (egress->pppoe_offset != AVM_PA_OFFSET_NOT_SET)
-            egress->pppoe_hdrlen = egress->pppoe_offset + sizeof(struct pppoehdr);
-         egress->mtu = epid->cfg.default_mtu;
-         if (egress->vpid_handle) {
-            evpid = PA_VPID(ctx, egress->vpid_handle);
-            if (session->mod.protocol == constant_htons(ETH_P_IP)) {
-               if (evpid->cfg.v4_mtu < egress->mtu)
-                  egress->mtu = evpid->cfg.v4_mtu;
-            } else if (session->mod.protocol == constant_htons(ETH_P_IPV6)) {
-               if (evpid->cfg.v6_mtu < egress->mtu)
-                  egress->mtu = evpid->cfg.v6_mtu;
-            }
+         if (session->bsession) {
+            pa_change_to_bridge_match(&session->ingress);
+            pa_bsession_add(ipid, session->bsession);
          }
       }
+      egress->mtu = epid->cfg.default_mtu;
+      if (egress->vpid_handle) {
+         evpid = PA_VPID(ctx, egress->vpid_handle);
+         if (session->mod.protocol == constant_htons(ETH_P_IP)) {
+            if (evpid->cfg.v4_mtu < egress->mtu)
+               egress->mtu = evpid->cfg.v4_mtu;
+         } else if (session->mod.protocol == constant_htons(ETH_P_IPV6)) {
+            if (evpid->cfg.v6_mtu < egress->mtu)
+               egress->mtu = evpid->cfg.v6_mtu;
+         }
+      }
+      if (match.encap_offset == AVM_PA_OFFSET_NOT_SET)
+         egress->push_l2_len = match.ip_offset;
+      else egress->push_l2_len = match.encap_offset;
+      headroom =   (session->mod.push_encap_len + egress->push_l2_len)
+                 - (session->mod.pull_l2_len + session->mod.pull_encap_len);
+      if (headroom > 0 && headroom > session->needed_headroom)
+         session->needed_headroom = headroom;
+      egress->pppoe_offset = match.pppoe_offset;
+      if (egress->pppoe_offset != AVM_PA_OFFSET_NOT_SET)
+         egress->pppoe_hdrlen = egress->pppoe_offset + sizeof(struct pppoehdr);
 #if AVM_PA_TRACE
       if (ctx->dbgtrace) {
          pa_printk(KERN_DEBUG, "avm_pa: add session %d (%s)\n",
@@ -3871,12 +3587,6 @@ void _avm_pa_add_local_session(PKT *pkt, struct sock *sk)
 }
 EXPORT_SYMBOL(_avm_pa_add_local_session);
 
-void avm_pa_filter_packet(PKT *pkt)
-{
-   (void)avm_pa_pid_snoop_transmit(AVM_PKT_INFO(pkt)->ptype_pid_handle, pkt, 0);
-}
-EXPORT_SYMBOL(avm_pa_filter_packet);
-
 int avm_pa_dev_pidhandle_register_with_ingress(struct avm_pa_dev_info *devinfo,
                                                avm_pid_handle pid_handle,
                                                struct avm_pa_pid_cfg *cfg,
@@ -3895,11 +3605,11 @@ int avm_pa_dev_pidhandle_register_with_ingress(struct avm_pa_dev_info *devinfo,
       n = pid_handle;
       goto slot_found;
    }
-   for (n=1; n < CONFIG_AVM_PA_MAX_PID; n++) {
+   for (n=1; n < AVM_PA_MAX_PID; n++) {
       if (strncmp(cfg->name, PA_PID(ctx, n)->cfg.name, AVM_PA_MAX_NAME) == 0)
          goto slot_found;
    }
-   for (n=1; n < CONFIG_AVM_PA_MAX_PID; n++) {
+   for (n=1; n < AVM_PA_MAX_PID; n++) {
       if (PA_PID(ctx, n)->pid_handle == 0)
          goto slot_found;
    }
@@ -3920,7 +3630,6 @@ slot_found:
    memset(&PA_PID(ctx, n)->ecfg, 0, sizeof(PA_PID(ctx, n)->ecfg));
    PA_PID(ctx, n)->ingress_framing = cfg->framing;
    switch (cfg->framing) {
-      case avm_pa_framing_llcsnap:
       case avm_pa_framing_ether:
       case avm_pa_framing_ppp:
       case avm_pa_framing_ip:
@@ -3939,7 +3648,6 @@ slot_found:
    }
    PA_PID(ctx, n)->hw = 0;
    devinfo->pid_handle = n;
-
    return 0;
 }
 EXPORT_SYMBOL(avm_pa_dev_pidhandle_register_with_ingress);
@@ -3974,72 +3682,18 @@ int avm_pa_pid_set_ecfg(avm_pid_handle pid_handle,
 {
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_pid *pid = PA_PID(ctx, pid_handle);
-   unsigned int cbsize = sizeof(((struct sk_buff *)0)->cb);
 
    if (pid->pid_handle != pid_handle)
       return -1;
-   memset(&pid->ecfg, 0, sizeof(struct avm_pa_pid_ecfg));
    switch (ecfg->version) {
-      case 2:
-        pid->ecfg.rx_slow = ecfg->rx_slow;
-        pid->ecfg.rx_slow_arg = ecfg->rx_slow_arg;
-      case 1:
-        pid->ecfg.cb_start = ecfg->cb_start;
-        pid->ecfg.cb_len = ecfg->cb_len;
       case 0:
         pid->ecfg.flags = ecfg->flags;
+        /* no break; */
    }
-   if (pid->ecfg.cb_start + pid->ecfg.cb_len > cbsize)
-      return -2;
    pid->ecfg.version = ecfg->version;
    return 0;
 }
 EXPORT_SYMBOL(avm_pa_pid_set_ecfg);
-
-int avm_pa_pid_set_framing(avm_pid_handle pid_handle,
-                           enum avm_pa_framing ingress_framing, 
-                           enum avm_pa_framing egress_framing)
-{
-   struct avm_pa_global *ctx = &pa_glob;
-   struct avm_pa_pid *pid = PA_PID(ctx, pid_handle);
-
-   if (pid->pid_handle != pid_handle)
-      return -1;
-
-   switch (ingress_framing) {
-      case avm_pa_framing_llcsnap:
-      case avm_pa_framing_ether:
-      case avm_pa_framing_ppp:
-      case avm_pa_framing_ip:
-      case avm_pa_framing_dev:
-         pid->ingress_framing = ingress_framing;
-         pid->cfg.ptype = 0;
-         break;
-      case avm_pa_framing_ptype:
-         if (pid->ingress_framing != ingress_framing)
-            return -2;
-         pid->cfg.tx_func = 0;
-         pid->cfg.tx_arg = 0;
-         break;
-   }
-   switch (egress_framing) {
-      case avm_pa_framing_llcsnap:
-      case avm_pa_framing_ether:
-      case avm_pa_framing_ppp:
-      case avm_pa_framing_ip:
-         pid->egress_framing = egress_framing;
-         pid->cfg.ptype = 0;
-         break;
-      case avm_pa_framing_dev:
-         pid->egress_framing = avm_pa_framing_ether;
-         pid->cfg.ptype = 0;
-         break;
-      case avm_pa_framing_ptype:
-         return -3;
-   }
-   return 0;
-}
-EXPORT_SYMBOL(avm_pa_pid_set_framing);
 
 static void pa_show_pids(pa_fprintf fprintffunc, void *arg)
 
@@ -4048,7 +3702,7 @@ static void pa_show_pids(pa_fprintf fprintffunc, void *arg)
    char buf[128];
    avm_pid_handle n;
 
-   for (n=1; n < CONFIG_AVM_PA_MAX_PID; n++) {
+   for (n=1; n < AVM_PA_MAX_PID; n++) {
       struct avm_pa_pid *pid = PA_PID(ctx, n);
       if (pid->pid_handle == 0) continue;
       if (pid->ingress_pid_handle == pid->pid_handle) {
@@ -4092,12 +3746,12 @@ int avm_pa_dev_vpidhandle_register(struct avm_pa_dev_info *devinfo,
       n = vpid_handle;
       goto slot_found;
    }
-   for (n=1; n < CONFIG_AVM_PA_MAX_VPID; n++) {
+   for (n=1; n < AVM_PA_MAX_VPID; n++) {
       if (strncmp(cfg->name, PA_VPID(ctx, n)->cfg.name, AVM_PA_MAX_NAME) == 0) {
          goto slot_found;
       }
    }
-   for (n=1; n < CONFIG_AVM_PA_MAX_VPID; n++) {
+   for (n=1; n < AVM_PA_MAX_VPID; n++) {
       if (PA_VPID(ctx, n)->vpid_handle == 0)
          goto slot_found;
    }
@@ -4129,25 +3783,12 @@ void avm_pa_dev_unregister(struct avm_pa_dev_info *devinfo)
    if (devinfo->pid_handle) {
       struct avm_pa_pid *pid = PA_PID(ctx, devinfo->pid_handle);
       if (devinfo->pid_handle == pid->pid_handle) {
-         struct avm_hardware_pa *hwpa = &ctx->hardware_pa;
          avm_pid_handle n;
-         /* free virtual channels */
-         if (pid->tx_channel_activated && hwpa && hwpa->free_tx_channel) {
-             hwpa->free_tx_channel( pid->pid_handle );
-             pid->tx_channel_activated = 0;
-         }
-         if (pid->rx_channel_activated && hwpa && hwpa->free_rx_channel) {
-             hwpa->free_rx_channel( pid->pid_handle );
-             pid->rx_channel_activated = 0;
-         }
-         if (pid->hw)
-             kfree(pid->hw);
-
          /* keep cfg, for reuse by name */
          pid->pid_handle = 0;
          pid->hw = 0;
          /* check if pid is used as ingress pid */
-         for (n=1; n < CONFIG_AVM_PA_MAX_PID; n++) {
+         for (n=1; n < AVM_PA_MAX_PID; n++) {
             pid = PA_PID(ctx, n);
             if (pid->ingress_pid_handle == devinfo->pid_handle)
                 pid->ingress_pid_handle = pid->pid_handle;
@@ -4178,13 +3819,7 @@ int avm_pa_pid_set_hwinfo(avm_pid_handle pid_handle,
                       pid_handle);
       return -1;
    }
-   pid->hw = kmalloc(sizeof(struct avm_pa_pid_hwinfo), GFP_KERNEL);
-   if ( !pid->hw ) {
-      printk(KERN_ERR "avm_pa_pid_set_hwinfo: kmalloc failed\n");
-      return -1;
-   }
-   memcpy(pid->hw, hw, sizeof(struct avm_pa_pid_hwinfo));
-
+   pid->hw = hw;
    return 0;
 }
 EXPORT_SYMBOL(avm_pa_pid_set_hwinfo);
@@ -4195,44 +3830,15 @@ struct avm_pa_pid_hwinfo *avm_pa_pid_get_hwinfo(avm_pid_handle pid_handle)
    struct avm_pa_pid *pid = PA_PID(ctx, pid_handle);
    if (pid_handle != pid->pid_handle) {
       if (net_ratelimit())
-         printk(KERN_ERR "avm_pa_pid_get_hwinfo: pid %u not registered\n", 
+         printk(KERN_ERR "avm_pa_pid_set_hwinfo: pid %u not registered\n", 
                          pid_handle);
       return 0;
    }
    pid = PA_PID(ctx, pid_handle);
    return pid->hw;
-}
-EXPORT_SYMBOL(avm_pa_pid_get_hwinfo);
-
-int avm_pa_pid_activate_hw_accelaration(avm_pid_handle pid_handle)
-{
-   struct avm_pa_global *ctx = &pa_glob;
-   struct avm_pa_pid *pid = PA_PID(ctx, pid_handle);
-   struct avm_hardware_pa *hwpa;
-   if (pid_handle != pid->pid_handle) {
-      printk(KERN_ERR "avm_pa_pid_activate_hw_accelaration: pid %u not registered\n", 
-                      pid_handle);
-      return -1;
-   }
-   hwpa = &ctx->hardware_pa;
-   if (   pid->rx_channel_activated == 0
-       && pid->ingress_framing == avm_pa_framing_ether
-       && pid->ecfg.rx_slow
-       && hwpa->alloc_rx_channel) {
-      if ((*hwpa->alloc_rx_channel)(pid_handle) == 0)
-         pid->rx_channel_activated = 1;
-   }else {
-       printk(KERN_ERR "don_t alloc_rx_channel: %d, %d, %pF, %pF\n", pid->rx_channel_activated, pid->ingress_framing,pid->ecfg.rx_slow, hwpa->alloc_rx_channel );
-   }
-   if (   pid->tx_channel_activated == 0
-       && pid->ingress_framing == avm_pa_framing_ether
-       && hwpa->alloc_tx_channel) {
-      if ((*hwpa->alloc_tx_channel)(pid_handle) == 0)
-         pid->tx_channel_activated = 1;
-   }
    return 0;
 }
-EXPORT_SYMBOL(avm_pa_pid_activate_hw_accelaration);
+EXPORT_SYMBOL(avm_pa_pid_get_hwinfo);
 
 void avm_pa_hardware_session_report(avm_session_handle session_handle,
                                     u32 pkts, u64 bytes)
@@ -4291,8 +3897,6 @@ static void pa_show_brief(pa_fprintf fprintffunc, void *arg)
    avm_vpid_handle n;
    char *mode;
 
-   (*fprintffunc)(arg, "Version        : %s\n", AVM_PA_VERSION);
-
    if (ctx->disabled) mode = "disabled";
    else if (ctx->fw_disabled) mode = "testmode";
    else if (ctx->misc_is_open) mode = "capture";
@@ -4329,10 +3933,6 @@ static void pa_show_brief(pa_fprintf fprintffunc, void *arg)
                        (unsigned long)ctx->stats.rx_pkts);
    (*fprintffunc)(arg, "Rx bypass      : %lu\n",
                        (unsigned long)ctx->stats.rx_bypass);
-   (*fprintffunc)(arg, "Rx ttl <= 1    : %lu\n",
-                       (unsigned long)ctx->stats.rx_ttl);
-   (*fprintffunc)(arg, "Rx broadcast   : %lu\n",
-                       (unsigned long)ctx->stats.rx_broadcast);
    (*fprintffunc)(arg, "Rx search      : %lu\n",
                        (unsigned long)ctx->stats.rx_search);
    (*fprintffunc)(arg, "Rx match       : %lu\n",
@@ -4343,7 +3943,7 @@ static void pa_show_brief(pa_fprintf fprintffunc, void *arg)
                        (unsigned long)ctx->stats.fw_pkts);
    (*fprintffunc)(arg, "Fw local       : %lu\n",
                        (unsigned long)ctx->stats.fw_local);
-   for (n=1; n < CONFIG_AVM_PA_MAX_VPID; n++) {
+   for (n=1; n < AVM_PA_MAX_VPID; n++) {
       struct avm_pa_vpid *vpid = PA_VPID(ctx, n);
       unsigned long rx, tx;
       if (vpid->vpid_handle == 0) continue;
@@ -4407,7 +4007,7 @@ static void pa_show_vpids(pa_fprintf fprintffunc, void *arg)
    struct avm_pa_global *ctx = &pa_glob;
    avm_vpid_handle n;
 
-   for (n=1; n < CONFIG_AVM_PA_MAX_VPID; n++) {
+   for (n=1; n < AVM_PA_MAX_VPID; n++) {
       struct avm_pa_vpid *vpid = PA_VPID(ctx, n);
       if (vpid->vpid_handle == 0) continue;
       (*fprintffunc)(arg, "VPID%-2d: %4d/%4d  %s\n", 
@@ -4572,7 +4172,11 @@ void avm_pa_telefon_state(int state)
    if (state) {
       if (ctx->telephony_active == 0) {
          rate = ctx->tbf_enabled ? ctx->rate : ctx->maxrate;
-         ctx->rate = rate - (rate*ctx->telephony_reduce)/100;
+         if (   ctx->stats.irqms >= ctx->irq_mswin_high
+             && ctx->stats.fw_pps > AVM_PA_MINRATE)
+            ctx->rate = rate - (rate*ctx->telephony_reduce)/100;
+         else
+            ctx->rate = rate;
          ctx->load_control = LOADCONTROL_POWERIRQ;
          avm_pa_tbf_update(ctx->rate, ctx->pktbuffer, ctx->pktpeak);
          ctx->tbf_enabled = 1;
@@ -5215,7 +4819,7 @@ struct handle_iter {
 static inline unsigned short
 next_session(struct avm_pa_global *ctx, unsigned short handle)
 {
-   while (++handle < CONFIG_AVM_PA_MAX_SESSION) {
+   while (++handle < AVM_PA_MAX_SESSION) {
       if (pa_session_get(handle))
          return handle;
    }
@@ -5288,7 +4892,7 @@ static const struct file_operations sess_show_fops = {
 static inline unsigned short 
 next_bsession(struct avm_pa_global *ctx, unsigned short handle)
 {
-   while (++handle < CONFIG_AVM_PA_MAX_SESSION) {
+   while (++handle < AVM_PA_MAX_SESSION) {
       struct avm_pa_session *session;
       if ((session = pa_session_get(handle)) != 0 && session->bsession)
          return handle;
@@ -5363,7 +4967,7 @@ static const struct file_operations bsess_show_fops = {
 static inline int 
 next_macaddrhash(struct avm_pa_global *ctx, int idx)
 {
-   while (++idx < CONFIG_AVM_PA_MAX_SESSION) {
+   while (++idx < AVM_PA_MAX_SESSION) {
       if (ctx->macaddr_hash[idx])
          return idx;
    }
@@ -5445,7 +5049,7 @@ static const struct file_operations macaddr_show_fops = {
 static inline unsigned short
 next_pid(struct avm_pa_global *ctx, unsigned short handle)
 {
-   while (++handle < CONFIG_AVM_PA_MAX_PID) {
+   while (++handle < AVM_PA_MAX_PID) {
       if (PA_PID(ctx, handle)->pid_handle)
          return handle;
    }
@@ -5490,7 +5094,7 @@ static int hash_show_seq_show(struct seq_file *seq, void *v)
    int i;
    seq_printf(seq, "PID%-3d: %s\n",
          it->handle, PA_PID(ctx, it->handle)->cfg.name);
-   for (i = 0; i < CONFIG_AVM_PA_MAX_SESSION; i++) {
+   for (i = 0; i < AVM_PA_MAX_SESSION; i++) {
       if ((p = pid->hash_sess[i]) != 0) {
          seq_printf(seq, "%3d: ", i);
          for (; p; p = p->link)
@@ -5799,7 +5403,6 @@ static int avm_pa_write_cmds (struct file *file, const char *buffer,
 
    /* nodbg */
    } else if (strcmp(argv[0], "nodbg") == 0) {
-      ctx->dbgcapture = 0;
       ctx->dbgsession = 0;
       ctx->dbgnosession = 0;
       ctx->dbgtrace = 0;
@@ -5807,15 +5410,6 @@ static int avm_pa_write_cmds (struct file *file, const char *buffer,
       ctx->dbgcputime = 0;
       ctx->crccheck = 0;
       printk(KERN_DEBUG "avm_pa: all debugs off\n");
-
-   /* dbgcapture | nodbgcapture */
-   } else if (strcmp(argv[0], "dbgcapture") == 0) {
-      ctx->dbgcapture = 1;
-	  ctx->misc_is_open = 0;
-      printk(KERN_DEBUG "avm_pa: %s\n", argv[0]);
-   } else if (strcmp(argv[0], "nodbgcapture") == 0) {
-      ctx->dbgcapture = 0;
-      printk(KERN_DEBUG "avm_pa: %s\n", argv[0]);
 
    /* dbgsession | nodbgsession */
    } else if (strcmp(argv[0], "dbgsession") == 0) {
@@ -5999,15 +5593,18 @@ static unsigned int avm_pa_misc_poll(struct file *file, poll_table *wait)
 static int avm_pa_misc_open(struct inode *inode, struct file *file)
 {
    struct avm_pa_global *ctx = &pa_glob;
-   if (ctx->dbgcapture == 0)
-      ctx->misc_is_open = 1;
+   lock_kernel();
+   ctx->misc_is_open = 1;
+   unlock_kernel();
    return 0;
 }
 
 static int avm_pa_misc_release(struct inode *inode, struct file *file)
 {
    struct avm_pa_global *ctx = &pa_glob;
+   lock_kernel();
    ctx->misc_is_open = 0;
+   unlock_kernel();
    return 0;
 }
 

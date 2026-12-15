@@ -407,7 +407,6 @@
 #define SESSION_TX_ITF_PPPOA                    0x00400000
 #define SESSION_TX_ITF_IPOA_PPPOA_MASK          (SESSION_TX_ITF_IPOA | SESSION_TX_ITF_PPPOA)
 #define SESSION_SRC_MAC_DROP_EN                 0x01000000
-#define SESSION_TUNNEL_6RD                      0x02000000
 #define SESSION_LAN_ENTRY                       0x10000000
 #define SESSION_WAN_ENTRY                       0x20000000
 #define SESSION_IS_IPV6                         0x40000000
@@ -432,7 +431,6 @@
 typedef struct {
     PPA_IFNAME *ifname;     /*!< Name of the stack interface */
     uint32_t    if_flags;   /*!< Flags for Interface. Valid values are below: PPA_F_LAN_IF and PPA_F_WAN_IF */
-    uint32_t    port;       /*!< physical port id  for this Interface. Valid values are below: 0 ~  */
 } PPA_IFINFO;
 
 /*!
@@ -516,29 +514,12 @@ typedef struct {
 } IF_TTL_ENTRY;
 
 /*!
-    \brief This is the data structure for basic IPV4/IPV6 address
-*/
-typedef union {
-        uint32_t ip;     /*!< ipv4 address */
-        uint32_t ip6[4];   /*!< ipv6 address */
-}IP_ADDR;
-
-/*!
-    \brief This is the data structure for complex IPV4/IPV6 address
-*/
-typedef struct {
-    uint32_t f_ipv6; /*!< flag to specify the ipv4 version: 0---IPV4, 1 -- IPV6 */
-    IP_ADDR ip;  /*!< multiple ip address format support */
-} IP_ADDR_C;
-
-
-/*!
     \brief This is the data structure for PPA Multicast Group membership. It specifies the interfaces which are members of
             the specified IP Multicast Group address. Please see the discussion on outer and inner VLAN tags in the
             section on PPA_SESSION_EXTRA data structure.
 */
 typedef struct {
-    IP_ADDR_C       ip_mc_group;    /*!<   Multicast IP address group */
+    IPADDR          ip_mc_group;    /*!<   Multicast IP address group */
     int8_t          num_ifs;        /*!<   Number of Interfaces which are member of this Multicast IP group address */
     IF_TTL_ENTRY    array_mem_ifs[PPA_MAX_MC_IFS_NUM];  /*!< Array of interface elements of maximum PPA_MAX_MC_IFS_NUM elements.
                                                          Actual number of entries is specified by num_ifs */
@@ -563,8 +544,6 @@ typedef struct {
 
     uint32_t        bridging_flag;          /*!<   0 - routing mode/igmp proxy, 1 - bridge mode/igmp snooping. */
     uint8_t         mac[PPA_ETH_ALEN];      /*!<  reserved for future */
-    uint8_t         SSM_flag;     /*!< Set the flag if source specific forwarding is required default 0*/ 
-    PPA_IPADDR      source_ip;    /*!<  source ip address */
 } PPA_MC_GROUP;
 
 /*!
@@ -753,9 +732,7 @@ typedef struct {
     \brief This is the data structure for MAC table entry used in PPA ioctl interface
 */
 typedef struct {
-    IP_ADDR_C              mcast_addr; /*!< MC  address of the entry */
-    IP_ADDR                  source_ip;  /*!< source ip */
-    uint8_t                     SSM_flag; /*!< ssm flag */
+    IPADDR              mcast_addr; /*!< MAC address of the entry */
     PPA_SESSION_EXTRA   mc_extra;   /*!< Pointer to PPA Multicast session parameters like VLAN configuration, DSCP remarking */
     uint32_t            flags;      /*!< Flags for the PPA Multicast entry info structure. Reserved currently. */
 
@@ -983,7 +960,6 @@ typedef struct {
     \brief This is the data structure for basic ppa Versions
 */
 typedef struct {
-     uint32_t index; /*!< index for PP32 */
      uint32_t family; /*!< ppa version hardware family */
      uint32_t type; /*!< ppa version hardware type */
      uint32_t itf;/*!< ppa version itf */
@@ -1002,14 +978,6 @@ typedef struct{
 } PPA_WAN_INFO;
 
 /*!
-    \brief This is the data structure for ppa supported feature list information
-*/
-typedef struct{
-    uint8_t   ipv6_en;   /*!< ipv6 enable/disable status */   
-    uint8_t   qos_en;   /*!< qos enable/disable status  */       
-} PPA_FEATURE_INFO;
-
-/*!
     \brief This is the data structure for PPA subsystem Versions, like ppa subsystem, ppe fw, ppe driver and so on
 */
 typedef struct {
@@ -1019,9 +987,6 @@ typedef struct {
     PPA_VERSION ppe_fw_ver[2];                /*!< PPA FW verion */
     PPA_VERSION ppa_subsys_ver;            /*!< PPA Subsystem verion */
     PPA_WAN_INFO ppa_wan_info;            /*!< PPA WAN INFO */
-    PPA_FEATURE_INFO  ppe_fw_feature;  /*!< PPE FW feature lists */
-    PPA_FEATURE_INFO  ppa_feature;  /*!< PPA Level feature lists */
-    
 } PPA_CMD_VERSION_INFO;
 
 /*!
@@ -1056,35 +1021,7 @@ typedef struct {
     uint32_t        flags;   /*!< reserved for future */
 } PPA_CMD_BRIDGE_ENABLE_INFO;
 
-typedef struct { 
-    uint32_t   t; /*!<  Time Tick */
-    uint32_t   w; /*!<  weight */
-    uint32_t   s; /*!<  burst */
-    uint32_t   r; /*!<  Replenish */
-    uint32_t   d; /*!<  ppe internal variable */
-    uint32_t   tick_cnt; /*!<  ppe internal variable */
-    uint32_t   b; /*!<  ppe internal variable */
-
-    /*For PPA Level only */
-    uint32_t   reg_addr;  /*!<  register address */
-    uint32_t bit_rate_kbps;  /*!<  rate shaping in kbps */  
-    uint32_t weight_level;   /*!<  internal wfq weight */
-    
-}PPA_QOS_INTERVAL;
-
-typedef struct  {
-    //struct wtx_qos_q_desc_cfg
-    uint32_t    threshold; /*!<  qos wtx threshold */
-    uint32_t    length;  /*!<  qos wtx length  */
-    uint32_t    addr; /*!<  qos wtx address */
-    uint32_t    rd_ptr; /*!<  qos wtx read pointer  */
-    uint32_t    wr_ptr; /*!<  qos wtx write pointer */
-
-        /*For PPA Level only */
-   uint32_t   reg_addr;  /*!<  register address */     
-}PPA_QOS_DESC_CFG_INTERNAL;
-
-
+#ifdef CONFIG_IFX_PPA_QOS
 /*!
     \brief This is the data structure for PPA QOS to get the maximum queue number supported for one physical port
 */
@@ -1130,6 +1067,7 @@ typedef struct {
     uint32_t        flags;   /*!<  Reserved currently */
 } PPA_CMD_QOS_CTRL_INFO;
 
+#ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
 /*!
     \brief This is the data structure for PPA Rate Shapping Set/Get/Reset one queue's rate limit
 */
@@ -1140,9 +1078,9 @@ typedef struct {
     uint32_t        burst;    /*!<  rate limit in kbps  */
     uint32_t        flags;    /*!<  Reserved currently */
 } PPA_CMD_RATE_INFO;
+#endif
 
-
-
+#ifdef CONFIG_IFX_PPA_QOS_WFQ
 /*!
     \brief This is the data structure for PPA WFQ Set/Get/Reset one queue's weight
 */
@@ -1152,6 +1090,8 @@ typedef struct {
     uint32_t        weight;   /*!<  WFQ weight. The value is from 0 ~ 100 */
     uint32_t        flags;    /*!<  Reserved currently */
 } PPA_CMD_WFQ_INFO;
+#endif  //end of CONFIG_IFX_PPA_QOS_WFQ
+#endif  //end of CONFIG_IFX_PPA_QOS
 
 #if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
 /*!
@@ -1386,7 +1326,6 @@ typedef PPA_HOOK_ENABLE_INFO PPA_CMD_HOOK_ENABLE_INFO;
 typedef struct 
 {
     uint32_t  addr;  /*!< The memory adddress to read */
-    uint32_t  addr_mapped;  /*!< The mapped memory adddress to read */
     uint32_t shift;  /*!< the bits to shitf */
     uint32_t size; /*!< size of bits to read*/
     uint32_t repeat; /*!< read repeat times  */
@@ -1403,7 +1342,6 @@ typedef PPA_READ_MEM_INFO PPA_CMD_READ_MEM_INFO;
 typedef struct 
 {
     uint32_t addr;  /*!< The memory adddress to set */
-    uint32_t  addr_mapped;  /*!< The mapped memory adddress to read */
     uint32_t shift;  /*!< the bits to shitf */
     uint32_t size; /*!< size of bits */
     uint32_t value;  /*!< value of the data*/
@@ -1426,9 +1364,6 @@ typedef struct
     uint32_t        max_wan_entries;      /*!< Maximum WAN session entries */
     uint32_t        max_mc_entries;       /*!< Maximum Multicast session entries */
     uint32_t        max_bridging_entries;/*!< Maximum Bridge session entries */    
-    uint32_t        max_ipv6_addr_entries;      /*!< Maximum IPV6 address entries */
-    uint32_t        max_fw_queue;                       /*!< Maximum PPE FW queue number */
-    uint32_t        max_6rd_entries;       /*!<Maximum 6rd tunnel entries */
 } PPA_MAX_ENTRY_INFO;
 
 /*!
@@ -1454,10 +1389,10 @@ typedef struct{
 */
 typedef struct{
     uint32_t   queue_num;   /*!< the queue number filled in the drop mib*/   
-    uint32_t   drop_mib[16]; /*!< the drop mib counter */
+    uint32_t   drop_mib[16];
 
     //later other DSL mib counter will be added here
-    uint32_t   flag; /*!< reserved for futurer */    
+    
 } PPA_DSL_QUEUE_MIB;
 
 /*!
@@ -1510,81 +1445,7 @@ typedef struct{
 typedef struct{  
     PPA_PORT_MIB_INFO mib_info[8];     /*!<  mib array: eth0, eth1, DSL, DSL(IPOA/PPPOA), ext1, ext2, ext3, ext4 */
     uint32_t                    port_num;   /*!< maximum port number supported */
-    uint32_t                    flags;   /*!< reserved for future */
 }PPA_PORT_MIB;
-
-
-/*!
-    \brief This is the data structure for changing to FPI address
-*/
-typedef struct{  
-    uint32_t                    addr_orig;   /*!< original address */
-    uint32_t                    addr_fpi;   /*!< converted FPI address */
-    uint32_t                    flags;   /*!< reserved for future */
-}PPA_FPI_ADDR;
-
-
-#ifdef NO_DOXY
-typedef struct {
-    uint32_t mtu_ix;
-    uint32_t mtu;  // for add/del/get mtu entry only 
-} PPE_MTU_INFO;
-
-typedef struct {
-    uint32_t pppoe_ix;
-    uint32_t pppoe_session_id;  // for add/del/get a pppoe entry only 
-} PPE_PPPOE_INFO;
-
-typedef struct {
-    uint32_t mac_ix;
-    uint8_t mac[PPA_ETH_ALEN]; // for add/del/get a MAC entry only 
-} PPE_ROUTE_MAC_INFO;
-
-typedef struct {
-    uint32_t vlan_id;
-    uint32_t vlan_entry;
-} PPE_OUT_VLAN_INFO;
-
-typedef struct {
-    uint32_t tunnel_idx;
-    uint32_t tunnel_type;
-    struct net_device *tx_dev;
-} PPE_TUNNEL_INFO;
-
-typedef struct {
-    uint32_t f_is_lan;
-    IP_ADDR_C src_ip;
-    uint32_t src_port;
-    IP_ADDR_C dst_ip;
-    uint32_t dst_port;
-    uint32_t f_is_tcp;   //  1: TCP, 0: UDP
-    uint32_t route_type;
-    IP_ADDR_C new_ip;   //NAT IP
-    uint8_t new_port; //NAT UDP/TCP Port
-    uint8_t  new_dst_mac[PPA_ETH_ALEN];
-    PPE_ROUTE_MAC_INFO src_mac;
-    PPE_MTU_INFO mtu_info;
-    uint32_t pppoe_mode;
-    PPE_PPPOE_INFO pppoe_info;
-    PPE_TUNNEL_INFO tnnl_info;
-
-    uint32_t f_new_dscp_enable;
-    uint32_t new_dscp;
-    uint32_t f_vlan_ins_enable;
-    uint32_t new_vci;
-    uint32_t f_vlan_rm_enable;
-
-    uint32_t f_out_vlan_ins_enable;
-    PPE_OUT_VLAN_INFO out_vlan_info;
-    uint32_t f_out_vlan_rm_enable;
-    uint32_t dslwan_qid;
-    uint32_t dest_list;
-    uint32_t entry;
-    uint32_t update_flags;  //for update_routing_entry only
-    uint64_t bytes;  //for MIB
-    uint32_t f_hit;  //only for test_and_clear_hit_stat
-} PPE_ROUTING_INFO;
-
 
 /*!
     \brief This is the data structure to get the PORT queue mib for IOCTL.
@@ -1593,248 +1454,6 @@ typedef struct{
     PPA_PORT_MIB mib;  /*!< port mib counter. */
     uint32_t   flags;    /*!< reserved for future */
 } PPA_CMD_PORT_MIB_INFO;
-
-typedef struct{
-    uint32_t f_is_lan;
-    uint32_t entry_num;
-    uint32_t mc_entry_num;
-    uint32_t f_ip_verify;
-    uint32_t f_tcpudp_verify;
-    uint32_t f_tcpudp_err_drop;
-    uint32_t f_drop_on_no_hit;
-    uint32_t f_mc_drop_on_no_hit;
-    uint32_t flags; 
-} PPE_ROUTING_CFG;
-
-typedef struct{
-    uint32_t entry_num;
-    uint32_t br_to_src_port_mask; uint32_t br_to_src_port_en;
-    uint32_t f_dest_vlan_en;
-    uint32_t f_src_vlan_en;
-    uint32_t f_mac_change_drop;
-    uint32_t flags;
-} PPE_BRDG_CFG;
-
-typedef struct{
-    uint32_t mode;
-    uint32_t flags;
-} PPE_FAST_MODE_CFG;
-
-typedef struct {
-    uint32_t        f_is_lan;  
-    uint32_t        f_enable; 
-    uint32_t        flags;
-} PPE_ACC_ENABLE;
-
-typedef struct {
-    uint32_t uc_dest_list;
-    uint32_t mc_dest_list;
-    uint32_t if_no;
-} PPE_DEST_LIST;
-
-typedef struct {
-    uint32_t if_no;
-    uint32_t f_eg_vlan_insert;
-    uint32_t f_eg_vlan_remove;
-    uint32_t f_ig_vlan_aware;
-    uint32_t f_ig_src_ip_based;
-    uint32_t f_ig_eth_type_based;
-    uint32_t f_ig_vlanid_based;
-    uint32_t f_ig_port_based;
-    uint32_t f_eg_out_vlan_insert;
-    uint32_t f_eg_out_vlan_remove;
-    uint32_t f_ig_out_vlan_aware;
-} PPE_BRDG_VLAN_CFG;
-
-
-typedef struct {
-    uint32_t entry;  /*so far it is only for get command*/
-    uint32_t ig_criteria_type;
-    uint32_t ig_criteria;;
-    uint32_t new_vci;
-    uint32_t dest_qos;
-    PPE_OUT_VLAN_INFO out_vlan_info;
-    uint32_t in_out_etag_ctrl;
-    uint32_t vlan_port_map;
-} PPE_BRDG_VLAN_FILTER_MAP;
-
-typedef struct {
-    uint32_t dest_ip_compare;
-    uint32_t f_vlan_ins_enable;
-    uint32_t new_vci;
-    uint32_t f_vlan_rm_enable;
-    uint32_t f_src_mac_enable;
-    uint32_t src_mac_ix;
-    uint32_t pppoe_mode;
-    uint32_t f_out_vlan_ins_enable;
-    PPE_OUT_VLAN_INFO out_vlan_info;
-    uint32_t f_out_vlan_rm_enable;
-    uint32_t f_new_dscp_enable;
-    uint32_t new_dscp;
-    uint32_t dest_qid;
-    uint32_t dest_list;
-    uint32_t route_type;
-    uint32_t p_entry;
-    uint32_t update_flags;  //only for update only,not for new added one
-} PPE_MC_INFO;
-
-typedef struct {
-    uint32_t port;
-    uint8_t  mac[PPA_ETH_ALEN];
-    uint32_t f_src_mac_drop;
-    uint32_t dslwan_qid;
-    uint32_t dest_list;
-    uint32_t p_entry;
-    uint32_t f_hit; //only for test_and_clear_bridging_hit_stat
-} PPE_BR_MAC_INFO;
-
-struct ppe_itf_mib {
-    uint32_t             ig_fast_brg_pkts;           // 0 bridge ?
-    uint32_t             ig_fast_brg_bytes;          // 1 ?
-
-    uint32_t             ig_fast_rt_ipv4_udp_pkts;   // 2 IPV4 routing
-    uint32_t             ig_fast_rt_ipv4_tcp_pkts;   // 3
-    uint32_t             ig_fast_rt_ipv4_mc_pkts;    // 4
-    uint32_t             ig_fast_rt_ipv4_bytes;      // 5
-
-    uint32_t             ig_fast_rt_ipv6_udp_pkts;   // 6 IPV6 routing
-    uint32_t             ig_fast_rt_ipv6_tcp_pkts;   // 7
-    uint32_t             res0;                       // 8
-    uint32_t             ig_fast_rt_ipv6_bytes;      // 9
-
-    uint32_t             res1;                       // A
-    uint32_t             ig_cpu_pkts;
-    uint32_t             ig_cpu_bytes;
-
-    uint32_t             ig_drop_pkts;
-    uint32_t             ig_drop_bytes;
-
-    uint32_t             eg_fast_pkts;
-};
-
-
-typedef struct {
-    uint32_t itf ; //port
-    struct ppe_itf_mib mib;
-    uint32_t flag;
-} PPE_ITF_MIB_INFO;
-
-typedef struct {
-    uint32_t f_enable ; 
-    uint32_t flags ; 
-} PPE_ENABLE_CFG;
-
-typedef struct {
-    int32_t num ; 
-    uint32_t flags ; 
-} PPE_COUNT_CFG;
-
-typedef struct {
-    uint32_t vfitler_type;
-    int32_t num ; 
-    uint32_t flags ; 
-} PPE_VFILTER_COUNT_CFG;
-
-typedef struct {    
-    PPA_MULTIFIELD_FLOW_INFO multifield_info;
-    uint32_t entry;
-    uint32_t flag;
-} PPE_MULTIFILED_FLOW;
-
-typedef struct {
-    uint32_t portid;
-    uint32_t num ; 
-    uint32_t flags ; 
-} PPE_QOS_COUNT_CFG;
-
-typedef struct {
-    uint32_t portid;
-    uint32_t queueid;
-    PPA_QOS_MIB mib;
-    uint32_t reg_addr; 
-    uint32_t flag;
-} PPE_QOS_MIB_INFO;
-
-typedef struct {
-    uint32_t portid;
-    uint32_t queueid;
-    uint32_t weight_level;
-    uint32_t flag;
-} PPE_QOS_WFQ_CFG;
-
-typedef struct {
-    uint32_t portid;
-    uint32_t f_enable;
-    uint32_t flag;
-} PPE_QOS_ENABLE_CFG;
-
-typedef struct {
-    uint32_t portid;
-    uint32_t queueid;
-    uint32_t rate_in_kbps;
-    uint32_t burst;
-    uint32_t flag;
-} PPE_QOS_RATE_SHAPING_CFG;
-
-
-typedef struct {
-    uint32_t vid;
-} PPE_WAN_VID_RANGE;
-
-typedef struct {
-    PPA_IFNAME ifname[PPA_IF_NAME_SIZE];     /*!< Name of the stack interface */
-    uint32_t    if_flags;   /*!< Flags for Interface. Valid values are below: PPA_F_LAN_IF and PPA_F_WAN_IF */
-    uint32_t    port;   /*!< physical port id  for this Interface. Valid values are below: 0 ~  */
-} PPE_IFINFO;
-
-#endif  //end of NO_DOXY
-
-typedef struct
-{
-    uint32_t qos_queue_portid; /*!<  the port id which support qos. at present, only one port can support QOS at run time */
-
-    //port's qos status
-    uint32_t time_tick     ; /*!<    number of PP32 cycles per basic time tick */
-    uint32_t overhd_bytes  ; /*!<    number of overhead bytes per packet in rate shaping */
-    uint32_t eth1_eg_qnum  ; /*!<    maximum number of egress QoS queues; */        
-    uint32_t eth1_burst_chk; /*!<    always 1, more accurate WFQ */    
-    uint32_t eth1_qss      ; /*!<    1-FW QoS, 0-HW QoS */
-    uint32_t shape_en      ; /*!<    1-enable rate shaping, 0-disable */
-    uint32_t wfq_en        ; /*!<    1-WFQ enabled, 0-strict priority enabled */
-	
-    uint32_t tx_qos_cfg_addr; /*!<  qos cfg address */
-    uint32_t pp32_clk;   /*!<  pp32 clock  */
-    uint32_t basic_time_tick; /*!<  pp32 qos time tick  */
-	
-    uint32_t wfq_multiple; /*!<  qos wfq multipler  */
-    uint32_t wfq_multiple_addr; /*!<  qos wfq multipler address  */
-	
-    uint32_t wfq_strict_pri_weight; /*!<  strict priority's weight value */
-    uint32_t wfq_strict_pri_weight_addr; /*!<  strict priority's weight address  */	
-
-    uint32_t    wan_port_map;  /*!<  wan port interface register value  */
-    uint32_t    wan_mix_map;   /*!<  mixed register value  */
-
-
-    PPA_QOS_INTERVAL qos_port_rate_internal;   /*!<  internal qos port parameters  */
-
-    uint32_t max_buffer_size;  /*!<  must match with below arrays, ie, here set to 8 */
-    PPE_QOS_MIB_INFO  mib[8];
-    PPA_QOS_INTERVAL queue_internal[8];   /*!<  internal qos queue parameters */
-    PPA_QOS_DESC_CFG_INTERNAL desc_cfg_interanl[8];/*!<  internal desc cfg parameters */
-  
-} PPA_QOS_STATUS;
-
-
-/*!
-    \brief This is the data structure for PPA QOS to get the status
-*/
-typedef struct {
-    PPA_QOS_STATUS qstat; /*!< qos status buffer */
-    uint32_t        flags;    /*!<  Reserved currently */
-} PPA_CMD_QOS_STATUS_INFO;
-
-
 
 /*!
     \brief This is the data structure for IOCTL
@@ -1865,7 +1484,6 @@ typedef union
     PPA_CMD_SIZE_INFO               size_info; /*!< PPA major structure size parameter */ 
     PPA_CMD_BRIDGE_ENABLE_INFO      br_enable_info; /*!< PPA enable/disable bridging mac learning parameter */
 #ifdef CONFIG_IFX_PPA_QOS
-    PPA_CMD_QOS_STATUS_INFO        qos_status_info; /*!< PPA qos status parameter */
     PPA_CMD_QUEUE_NUM_INFO          qnum_info;  /*!< PPA qos queue parameter */
     PPA_CMD_QOS_CTRL_INFO           qos_ctrl_info;  /*!< PPA qos control parameter */
     PPA_CMD_QOS_MIB_INFO            qos_mib_info; /*!< PPA qos mib parameter */
@@ -1983,7 +1601,8 @@ PPA_CMD_GET_SESSION_TIMER_NR,                             /*!< NR for PPA_CMD_GE
 PPA_CMD_GET_PORT_MIB_NR,                        /*!< NR for PPA_GET_PORT_MIB  */
 PPA_CMD_CLEAR_PORT_MIB_NR,                      /*!< NR for PPA_CLEAR_PORT_MIB  */
 PPA_CMD_SET_HAL_DBG_FLAG_NR,                    /*!< NR for PPA_CMD_SET_HAL_DBG_FLAG  */
-PPA_CMD_GET_QOS_STATUS_NR,                       /*!< NR for PPA_CMD_GET_QOS_STATUS  */
+
+
 
 /*  PPA_IOC_MAXNR should be the last one in the enumberation */    
 PPA_IOC_MAXNR                            /*!< NR for PPA_IOC_MAXNR  */
@@ -2265,13 +1884,6 @@ PPA_IOC_MAXNR                            /*!< NR for PPA_IOC_MAXNR  */
 #define PPA_CMD_GET_BRIDGE_STATUS          _IOR(PPA_IOC_MAGIC, PPA_CMD_GET_BRIDGE_STATUS_NR, PPA_CMD_BRIDGE_ENABLE_INFO)
 
 #ifdef CONFIG_IFX_PPA_QOS
-/** PPA GET QOS status. Value is manipulated by _IOR() macro for final value
-    \param[out] PPA_CMD_QOS_STATUS_INFO The parameter points to a
-                \ref PPA_CMD_QOS_STATUS_INFO structure 
-*/
-#define PPA_CMD_GET_QOS_STATUS  _IOR(PPA_IOC_MAGIC, PPA_CMD_GET_QOS_STATUS_NR, PPA_CMD_QOS_STATUS_INFO) 
-
-
 /** PPA GET the maximum queue supported for WFQ/RateShapping. Value is manipulated by _IOR() macro for final value
     \param[out] PPA_CMD_QUEUE_NUM_INFO The parameter points to a
                 \ref PPA_CMD_QUEUE_NUM_INFO structure 
@@ -2496,8 +2108,6 @@ PPA_IOC_MAXNR                            /*!< NR for PPA_IOC_MAXNR  */
 
 #ifdef __KERNEL__
 #ifdef NO_DOXY
-
-#define ENUM_STRING(x)   #x
   void ifx_ppa_subsystem_id(uint32_t *,
                             uint32_t *,
                             uint32_t *,
@@ -2528,9 +2138,9 @@ PPA_IOC_MAXNR                            /*!< NR for PPA_IOC_MAXNR  */
   int32_t ifx_ppa_session_get(PPA_SESSION ***, PPA_SESSION_EXTRA **, int32_t *, uint32_t);
 
   int32_t ifx_ppa_mc_group_update(PPA_MC_GROUP *, uint32_t);
-  int32_t ifx_ppa_mc_group_get(IP_ADDR_C, PPA_MC_GROUP *, uint32_t);
-  int32_t ifx_ppa_mc_entry_modify(IP_ADDR_C, PPA_MC_GROUP *, PPA_SESSION_EXTRA *, uint32_t);
-  int32_t ifx_ppa_mc_entry_get(IP_ADDR_C, PPA_SESSION_EXTRA *, uint32_t);
+  int32_t ifx_ppa_mc_group_get(IPADDR, PPA_MC_GROUP *, uint32_t);
+  int32_t ifx_ppa_mc_entry_modify(IPADDR, PPA_MC_GROUP *, PPA_SESSION_EXTRA *, uint32_t);
+  int32_t ifx_ppa_mc_entry_get(IPADDR, PPA_SESSION_EXTRA *, uint32_t);
   int32_t ifx_ppa_multicast_pkt_srcif_add(PPA_BUF *, PPA_NETIF *);
 
   int32_t ifx_ppa_inactivity_status(PPA_U_SESSION *);

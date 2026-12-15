@@ -81,7 +81,7 @@ struct _avm_event avm_event;
 struct semaphore avm_event_sema;
 unsigned long long avm_event_source_mask;
 #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
-DEFINE_SPINLOCK(avm_event_lock);
+spinlock_t avm_event_lock = SPIN_LOCK_UNLOCKED;
 #endif /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/ 
 
 /*------------------------------------------------------------------------------------------*\

@@ -90,7 +90,6 @@
 #include "ifx_ppa_hook.h"
 #include "ifx_ppa_api_core.h"
 #include "ifx_ppa_api_tools.h"
-#include "ifx_ppe_drv_wrapper.h"
 #if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
 #include "ifx_ppa_api_pwm.h"
 #endif
@@ -109,6 +108,8 @@
  */
 
 #define MIN_HITS                        2
+
+
 /*
  * ####################################
  *              Data Type
@@ -128,15 +129,7 @@ static uint32_t g_broadcast_bridging_entry = ~0;
 
 static uint32_t g_min_hits = MIN_HITS;
 static uint8_t g_bridging_mac_learning = 1;
-static uint8_t mc_updating_flag = 0;
 
-
-extern uint32_t g_ppa_dbg_enable;
-
-/*
-* uint32_t g_ppa_dbg_enable = 0;
-* EXPORT_SYMBOL(g_ppa_dbg_enable);
-*/
 
 /*
  * ####################################
@@ -144,37 +137,223 @@ extern uint32_t g_ppa_dbg_enable;
  * ####################################
  */
 
-int32_t ifx_ppa_avm_mini_init( void ){
-    uint32_t sys_flag;
-    uint32_t ret;
-    PPE_ACC_ENABLE acc_cfg={0};
-    PPE_FAST_MODE_CFG fast_mode={0};
 
-    printk(KERN_ERR "[%s]", __FUNCTION__);
-    sys_flag = ppa_disable_int();
 
-    acc_cfg.f_is_lan = 1;
-    acc_cfg.f_enable = IFX_PPA_ACC_MODE_ROUTING;
-    ifx_ppa_drv_set_acc_mode( &acc_cfg, 0);
+/*
+ * ####################################
+ *            Local Function
+ * ####################################
+ */
 
-    acc_cfg.f_is_lan = 2;
-    acc_cfg.f_enable = IFX_PPA_ACC_MODE_ROUTING;
-    ifx_ppa_drv_set_acc_mode( &acc_cfg, 0);
+static int32_t ppa_init(PPA_INIT_INFO *p_info, uint32_t flags)
+{
+    int32_t ret;
+    uint32_t max_rt_entry_num, max_mc_entry_num;
+    uint32_t max_brg_entry_num;
+    uint32_t num_of_phys_port;
+    uint8_t broadcast_mac[PPA_ETH_ALEN] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    uint32_t i;
 
-    fast_mode.mode = IFX_PPA_SET_FAST_MODE_CPU1_INDIRECT | IFX_PPA_SET_FAST_MODE_ETH1_DIRECT;
-    fast_mode.flags = IFX_PPA_SET_FAST_MODE_CPU1 | IFX_PPA_SET_FAST_MODE_ETH1;
-    if( ifx_ppa_drv_set_fast_mode( &fast_mode, 0 ) != IFX_SUCCESS )
-        dbg("ifx_ppa_drv_set_fast_mode fail\n");
+    get_max_route_entries(&max_rt_entry_num, &max_mc_entry_num);
 
-    ppa_enable_int(sys_flag);
+    get_max_bridging_entries(&max_brg_entry_num);
 
-    if ( (ret = ppa_api_session_manager_init()) != IFX_SUCCESS ){
-    	printk(KERN_ERR "[%s] session manager init failed %d", __FUNCTION__, ret);
-    	ppa_api_session_manager_exit();
+    ret = IFX_EINVAL;
+    if ( p_info->max_lan_source_entries + p_info->max_wan_source_entries > max_rt_entry_num )
+        goto MAX_SOURCE_ENTRIES_ERROR;
+    if ( p_info->max_mc_entries > max_mc_entry_num )
+        goto MAX_MC_ENTRIES_ERROR;
+    if ( p_info->max_bridging_entries > max_brg_entry_num )
+        goto MAX_BRG_ENTRIES_ERROR;
+
+    //  disable accelation mode by default
+    set_acc_mode(1, IFX_PPA_ACC_MODE_NONE);
+    set_acc_mode(0, IFX_PPA_ACC_MODE_NONE);
+    if( ppa_hook_list_init() != IFX_SUCCESS )
+    {
+        goto MAX_BRG_ENTRIES_ERROR;
     }
 
+    if ( max_rt_entry_num || max_mc_entry_num )
+    {
+        set_route_cfg(1,
+                      p_info->max_lan_source_entries,
+                      0,
+                      p_info->lan_rx_checks.f_ip_verify,
+                      p_info->lan_rx_checks.f_tcp_udp_verify,
+                      p_info->lan_rx_checks.f_tcp_udp_err_drop,
+                      p_info->lan_rx_checks.f_drop_on_no_hit,
+                      0,
+                      IFX_PPA_SET_ROUTE_CFG_ENTRY_NUM | IFX_PPA_SET_ROUTE_CFG_IP_VERIFY | IFX_PPA_SET_ROUTE_CFG_TCPUDP_VERIFY | IFX_PPA_SET_ROUTE_CFG_DROP_ON_NOT_HIT);
+
+        set_route_cfg(0,
+                      p_info->max_wan_source_entries,
+                      p_info->max_mc_entries,
+                      p_info->wan_rx_checks.f_ip_verify,
+                      p_info->wan_rx_checks.f_tcp_udp_verify,
+                      p_info->wan_rx_checks.f_tcp_udp_err_drop,
+                      p_info->wan_rx_checks.f_drop_on_no_hit,
+                      p_info->wan_rx_checks.f_mc_drop_on_no_hit,
+                      IFX_PPA_SET_ROUTE_CFG_ENTRY_NUM | IFX_PPA_SET_ROUTE_CFG_MC_ENTRY_NUM | IFX_PPA_SET_ROUTE_CFG_IP_VERIFY | IFX_PPA_SET_ROUTE_CFG_TCPUDP_VERIFY | IFX_PPA_SET_ROUTE_CFG_DROP_ON_NOT_HIT | IFX_PPA_SET_ROUTE_CFG_MC_DROP_ON_NOT_HIT);
+    }
+
+    if ( max_brg_entry_num )
+    {
+        num_of_phys_port = get_number_of_phys_port();
+        set_bridging_cfg(p_info->max_bridging_entries,
+                         (1 << num_of_phys_port) - 1,   //  br_to_src_port_mask
+                         0x00,                          //  br_to_src_port_en
+                         0,                             //  f_dest_vlan_en
+                         0,                             //  f_src_vlan_en
+                         0,                             //  f_mac_change_drop
+                         IFX_PPA_SET_BRIDGING_CFG_ENTRY_NUM | IFX_PPA_SET_BRIDGING_CFG_BR_TO_SRC_PORT_EN | IFX_PPA_SET_BRIDGING_CFG_DEST_VLAN_EN | IFX_PPA_SET_BRIDGING_CFG_SRC_VLAN_EN | IFX_PPA_SET_BRIDGING_CFG_MAC_CHANGE_DROP);
+    }
+
+    if ( (ret = ppa_api_netif_manager_init()) != IFX_SUCCESS || !IFX_PPA_IS_PORT_CPU0_AVAILABLE() )
+        goto PPA_API_NETIF_CREATE_INIT_FAIL;
+
+    if ( (ret = ppa_api_session_manager_init()) != IFX_SUCCESS )
+        goto PPA_API_SESSION_MANAGER_INIT_FAIL;
+
+    for ( i = 0; i < p_info->num_lanifs; i++ )
+        if ( p_info->p_lanifs[i].ifname != NULL && ppa_netif_add(p_info->p_lanifs[i].ifname, 1, NULL) != IFX_SUCCESS )
+            err("Failed in adding LAN side network interface - %s, reason could be no sufficient memory or LAN/WAN rule violation with physical network interface.", p_info->p_lanifs[i].ifname);
+    for ( i = 0; i < p_info->num_wanifs; i++ )
+        if ( p_info->p_wanifs[i].ifname != NULL && ppa_netif_add(p_info->p_wanifs[i].ifname, 0, NULL) != IFX_SUCCESS )
+            err("Failed in adding WAN side network interface - %s, reason could be no sufficient memory or LAN/WAN rule violation with physical network interface.", p_info->p_wanifs[i].ifname);
+
+/***** network interface mode will not be set by PPA API
+    it should be configured by low level driver (eth/atm driver)
+    #ifdef CONFIG_IFX_PPA_A4
+        set_if_type(eth0_iftype, 0);
+        set_wan_vlan_id((0x010 << 16) | 0x000);  //  high 16 bits is upper of WAN VLAN ID, low 16 bits is min WAN VLAN ID
+    #else
+        set_if_type(eth0_iftype, 0);
+        set_if_type(eth1_iftype, 1);
+    #endif
+*/
+    //  this is default setting for LAN/WAN mix mode to use VLAN tag to differentiate LAN/WAN traffic
+    set_wan_vlan_id((0x010 << 16) | 0x000);         //  high 16 bits is upper of WAN VLAN ID, low 16 bits is min WAN VLAN ID
+
+/*** WFQ is hidden and not to be changed after firmware running. ***
+  set_if_wfq(ETX_WFQ_D4, 1);
+  set_fastpath_wfq(FASTPATH_WFQ_D4);
+  set_dplus_wfq(DPLUS_WFQ_D4);
+*/
+    for ( i = 0; i < 8; i++ )
+        set_default_dest_list(1 << IFX_PPA_PORT_CPU0, 1 << IFX_PPA_PORT_CPU0, i);
+
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+    set_fast_mode(IFX_PPA_SET_FAST_MODE_CPU1_INDIRECT | IFX_PPA_SET_FAST_MODE_ETH1_DIRECT, IFX_PPA_SET_FAST_MODE_CPU1 | IFX_PPA_SET_FAST_MODE_ETH1);
+#else
+    set_fast_mode(IFX_PPA_SET_FAST_MODE_CPU1_DIRECT | IFX_PPA_SET_FAST_MODE_ETH1_DIRECT, IFX_PPA_SET_FAST_MODE_CPU1 | IFX_PPA_SET_FAST_MODE_ETH1);
+#endif
+
+    add_bridging_entry(IFX_PPA_PORT_CPU0,
+                       broadcast_mac,
+                       0,                       //  f_src_mac_drop
+                       0,                       //  dslwan_qid, A4/A5 only
+                       IFX_PPA_DEST_LIST_CPU0,
+                       &g_broadcast_bridging_entry);
+
+    g_min_hits = p_info->add_requires_min_hits;
+
+    ppa_hook_enable_fn              = ifx_ppa_enable;
+    ppa_hook_get_status_fn          = ifx_ppa_get_status;
+
+    ppa_add_hook_map( "ppa_hook_enable_fn", (uint32_t )&ppa_hook_enable_fn, (uint32_t )ppa_hook_enable_fn);
+    ppa_add_hook_map( "ppa_hook_get_status_fn", (uint32_t ) &ppa_hook_get_status_fn, (uint32_t ) ppa_hook_get_status_fn);
+
+    if ( max_rt_entry_num )
+    {
+        ppa_hook_session_add_fn         = ifx_ppa_session_add;
+        ppa_hook_session_del_fn         = ifx_ppa_session_delete;
+        ppa_hook_session_modify_fn      = ifx_ppa_session_modify;
+        ppa_hook_session_get_fn         = ifx_ppa_session_get;
+
+        ppa_add_hook_map( "ppa_hook_session_add_fn", (uint32_t ) &ppa_hook_session_add_fn, (uint32_t ) ppa_hook_session_add_fn);
+        ppa_add_hook_map( "ppa_hook_session_del_fn", (uint32_t ) &ppa_hook_session_del_fn, (uint32_t ) ppa_hook_session_del_fn);
+        ppa_add_hook_map(  "ppa_hook_session_modify_fn", (uint32_t ) &ppa_hook_session_modify_fn, (uint32_t ) ppa_hook_session_modify_fn);
+        ppa_add_hook_map(  "ppa_hook_session_get_fn", (uint32_t ) &ppa_hook_session_get_fn, (uint32_t ) ppa_hook_session_get_fn);
+    }
+
+    if ( max_mc_entry_num )
+    {
+        ppa_hook_mc_group_update_fn     = ifx_ppa_mc_group_update;
+        ppa_hook_mc_group_get_fn        = ifx_ppa_mc_group_get;
+        ppa_hook_mc_entry_modify_fn     = ifx_ppa_mc_entry_modify;
+        ppa_hook_mc_entry_get_fn        = ifx_ppa_mc_entry_get;
+        ppa_hook_multicast_pkt_srcif_add_fn = ifx_ppa_multicast_pkt_srcif_add;
+
+        ppa_add_hook_map( "ppa_hook_mc_group_update_fn", (uint32_t ) &ppa_hook_mc_group_update_fn, (uint32_t ) ppa_hook_mc_group_update_fn);
+        ppa_add_hook_map( "ppa_hook_mc_group_get_fn", (uint32_t ) &ppa_hook_mc_group_get_fn, (uint32_t ) ppa_hook_mc_group_get_fn);
+        ppa_add_hook_map( "ppa_hook_mc_entry_modify_fn", (uint32_t ) &ppa_hook_mc_entry_modify_fn, (uint32_t ) ppa_hook_mc_entry_modify_fn);
+        ppa_add_hook_map( "ppa_hook_mc_entry_get_fn", (uint32_t ) &ppa_hook_mc_entry_get_fn, (uint32_t ) ppa_hook_mc_entry_get_fn);
+        ppa_add_hook_map( "ppa_hook_multicast_pkt_srcif_add_fn", (uint32_t ) &ppa_hook_multicast_pkt_srcif_add_fn, (uint32_t ) ppa_hook_multicast_pkt_srcif_add_fn);
+    }
+
+    if ( max_rt_entry_num || max_mc_entry_num )
+    {
+        ppa_hook_inactivity_status_fn   = ifx_ppa_inactivity_status;
+        ppa_hook_set_inactivity_fn      = ifx_ppa_set_session_inactivity;
+
+        ppa_add_hook_map(  "ppa_hook_inactivity_status_fn", (uint32_t ) &ppa_hook_inactivity_status_fn, (uint32_t ) ppa_hook_inactivity_status_fn);
+        ppa_add_hook_map( "ppa_hook_set_inactivity_fn", (uint32_t ) &ppa_hook_set_inactivity_fn, (uint32_t ) ppa_hook_set_inactivity_fn);
+    }
+
+    if ( max_brg_entry_num )
+    {
+        ppa_hook_bridge_entry_add_fn               = ifx_ppa_bridge_entry_add;
+        ppa_hook_bridge_entry_delete_fn            = ifx_ppa_bridge_entry_delete;
+        ppa_hook_bridge_entry_hit_time_fn          = ifx_ppa_bridge_entry_hit_time;
+        ppa_hook_bridge_entry_inactivity_status_fn = ifx_ppa_bridge_entry_inactivity_status;
+        ppa_hook_set_bridge_entry_timeout_fn       = ifx_ppa_set_bridge_entry_timeout;
+        ppa_hook_bridge_enable_fn                  = ifx_ppa_hook_bridge_enable;
+
+        ppa_hook_set_bridge_if_vlan_config_fn       = ifx_ppa_set_bridge_if_vlan_config;
+        ppa_hook_get_bridge_if_vlan_config_fn       = ifx_ppa_get_bridge_if_vlan_config;
+        ppa_hook_vlan_filter_add_fn                 = ifx_ppa_vlan_filter_add;
+        ppa_hook_vlan_filter_del_fn                 = ifx_ppa_vlan_filter_del;
+        ppa_hook_vlan_filter_get_all_fn             = ifx_ppa_vlan_filter_get_all;
+        ppa_hook_vlan_filter_del_all_fn             = ifx_ppa_vlan_filter_del_all;
+
+        ppa_add_hook_map( "ppa_hook_bridge_entry_add_fn", (uint32_t ) &ppa_hook_bridge_entry_add_fn, (uint32_t ) ppa_hook_bridge_entry_add_fn);
+        ppa_add_hook_map( "ppa_hook_bridge_entry_delete_fn", (uint32_t ) &ppa_hook_bridge_entry_delete_fn, (uint32_t ) ppa_hook_bridge_entry_delete_fn);
+        ppa_add_hook_map( "ppa_hook_bridge_entry_hit_time_fn", (uint32_t ) &ppa_hook_bridge_entry_hit_time_fn, (uint32_t ) ppa_hook_bridge_entry_hit_time_fn);
+        ppa_add_hook_map( "ppa_hook_bridge_entry_inactivity_status_fn", (uint32_t ) &ppa_hook_bridge_entry_inactivity_status_fn, (uint32_t ) ppa_hook_bridge_entry_inactivity_status_fn);
+        ppa_add_hook_map( "ppa_hook_set_bridge_entry_timeout_fn", (uint32_t ) &ppa_hook_set_bridge_entry_timeout_fn, (uint32_t ) &ppa_hook_set_bridge_entry_timeout_fn);
+        ppa_add_hook_map( "ppa_hook_bridge_enable_fn", (uint32_t ) &ppa_hook_bridge_enable_fn, (uint32_t ) ppa_hook_bridge_enable_fn);
+
+        ppa_add_hook_map( "ppa_hook_set_bridge_if_vlan_config_fn", (uint32_t ) &ppa_hook_set_bridge_if_vlan_config_fn, (uint32_t ) ppa_hook_set_bridge_if_vlan_config_fn);
+        ppa_add_hook_map( "ppa_hook_get_bridge_if_vlan_config_fn", (uint32_t ) &ppa_hook_get_bridge_if_vlan_config_fn, (uint32_t ) ppa_hook_get_bridge_if_vlan_config_fn);
+        ppa_add_hook_map( "ppa_hook_vlan_filter_add_fn", (uint32_t ) &ppa_hook_vlan_filter_add_fn,(uint32_t ) ppa_hook_vlan_filter_add_fn);
+        ppa_add_hook_map( "ppa_hook_vlan_filter_del_fn", (uint32_t ) &ppa_hook_vlan_filter_del_fn, (uint32_t ) ppa_hook_vlan_filter_del_fn);
+        ppa_add_hook_map( "ppa_hook_vlan_filter_get_all_fn", (uint32_t ) &ppa_hook_vlan_filter_get_all_fn, (uint32_t ) ppa_hook_vlan_filter_get_all_fn);
+        ppa_add_hook_map( "ppa_hook_vlan_filter_del_fn", (uint32_t ) &ppa_hook_vlan_filter_del_fn, (uint32_t ) ppa_hook_vlan_filter_del_fn);
+
+    }
+
+    ppa_hook_get_if_stats_fn        = ifx_ppa_get_if_stats;
+    ppa_hook_get_accel_stats_fn     = ifx_ppa_get_accel_stats;
+    ppa_add_hook_map("ppa_hook_get_if_stats_fn",  (uint32_t ) &ppa_hook_get_if_stats_fn,  (uint32_t ) ppa_hook_get_if_stats_fn);
+    ppa_add_hook_map( "ppa_hook_get_accel_stats_fn", (uint32_t ) &ppa_hook_get_accel_stats_fn, (uint32_t ) ppa_hook_get_accel_stats_fn);
+
+    ppa_hook_set_if_mac_address_fn  = ifx_ppa_set_if_mac_address;
+    ppa_hook_get_if_mac_address_fn  = ifx_ppa_get_if_mac_address;
+    ppa_add_hook_map( "ppa_hook_set_if_mac_address_fn", (uint32_t ) &ppa_hook_set_if_mac_address_fn, (uint32_t ) ppa_hook_set_if_mac_address_fn);
+    ppa_add_hook_map( "ppa_hook_get_if_mac_address_fn", (uint32_t ) &ppa_hook_get_if_mac_address_fn, (uint32_t ) ppa_hook_get_if_mac_address_fn);
+
+    ppa_hook_add_if_fn              = ifx_ppa_add_if;
+    ppa_hook_del_if_fn              = ifx_ppa_del_if;
+    ppa_hook_get_if_fn              = ifx_ppa_get_if;
+
+    ppa_add_hook_map( "ppa_hook_add_if_fn", (uint32_t ) &ppa_hook_add_if_fn, (uint32_t ) ppa_hook_add_if_fn);
+    ppa_add_hook_map( "ppa_hook_del_if_fn", (uint32_t ) &ppa_hook_del_if_fn, (uint32_t ) ppa_hook_del_if_fn);
+    ppa_add_hook_map( "ppa_hook_get_if_fn", (uint32_t ) &ppa_hook_get_if_fn, (uint32_t ) ppa_hook_get_if_fn);
+
+
+
 #ifdef CONFIG_IFX_PPA_API_DIRECTPATH
-    ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "settting up directpath\n");
     ppa_hook_directpath_register_dev_fn = ifx_ppa_directpath_register_dev;
     ppa_hook_directpath_send_fn         = ifx_ppa_directpath_send;
     ppa_hook_directpath_rx_stop_fn      = ifx_ppa_directpath_rx_stop;
@@ -190,21 +369,95 @@ int32_t ifx_ppa_avm_mini_init( void ){
     ppa_add_hook_map( "ppa_hook_get_ifid_for_netif_fn", (uint32_t ) &ppa_hook_get_ifid_for_netif_fn, (uint32_t ) ppa_hook_get_ifid_for_netif_fn);
 #endif
 
+    ppa_hook_wan_mii0_vlan_range_add_fn = ifx_ppa_hook_wan_mii0_vlan_range_add;
+    ppa_hook_wan_mii0_vlan_range_del_fn = ifx_ppa_hook_wan_mii0_vlan_range_del;
+    ppa_hook_wan_mii0_vlan_ranges_get_fn= ifx_ppa_hook_wan_mii0_vlan_ranges_get;
+
+    ppa_add_hook_map( "ppa_hook_wan_mii0_vlan_range_add_fn", (uint32_t ) &ppa_hook_wan_mii0_vlan_range_add_fn, (uint32_t ) ppa_hook_wan_mii0_vlan_range_add_fn);
+    ppa_add_hook_map( "ppa_hook_wan_mii0_vlan_range_del_fn", (uint32_t ) &ppa_hook_wan_mii0_vlan_range_del_fn, (uint32_t ) ppa_hook_wan_mii0_vlan_range_del_fn);
+    ppa_add_hook_map( "ppa_hook_wan_mii0_vlan_ranges_get_fn", (uint32_t ) &ppa_hook_wan_mii0_vlan_ranges_get_fn, (uint32_t ) ppa_hook_wan_mii0_vlan_ranges_get_fn);
+
+#ifdef CONFIG_IFX_PPA_QOS
+    ifx_ppa_hook_get_qos_qnum = ifx_ppa_get_qos_qnum;
+    ppa_add_hook_map( "ifx_ppa_hook_get_qos_qnum", (uint32_t ) &ifx_ppa_hook_get_qos_qnum, (uint32_t ) ifx_ppa_hook_get_qos_qnum);
+
+    ifx_ppa_hook_get_qos_mib = ifx_ppa_get_qos_mib;
+    ppa_add_hook_map( "ifx_ppa_hook_get_qos_mib", (uint32_t ) &ifx_ppa_hook_get_qos_mib, (uint32_t ) ifx_ppa_hook_get_qos_mib);
+#ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
+    ifx_ppa_hook_set_ctrl_qos_rate= ifx_ppa_set_ctrl_qos_rate;
+    ifx_ppa_hook_get_ctrl_qos_rate = ifx_ppa_get_ctrl_qos_rate;
+    ifx_ppa_hook_set_qos_rate = ifx_ppa_set_qos_rate;
+    ifx_ppa_hook_get_qos_rate = ifx_ppa_get_qos_rate;
+    ifx_ppa_hook_reset_qos_rate = ifx_ppa_reset_qos_rate;
+
+    ppa_add_hook_map( "ifx_ppa_hook_set_ctrl_qos_rate", (uint32_t ) &ifx_ppa_hook_set_ctrl_qos_rate, (uint32_t ) ifx_ppa_hook_set_ctrl_qos_rate);
+    ppa_add_hook_map( "ifx_ppa_hook_get_ctrl_qos_rate", (uint32_t ) &ifx_ppa_hook_get_ctrl_qos_rate, (uint32_t ) ifx_ppa_hook_get_ctrl_qos_rate);
+    ppa_add_hook_map( "ifx_ppa_hook_set_qos_rate",      (uint32_t ) &ifx_ppa_hook_set_qos_rate,       (uint32_t ) ifx_ppa_hook_set_qos_rate);
+    ppa_add_hook_map( "ifx_ppa_hook_get_qos_rate",      (uint32_t ) &ifx_ppa_hook_get_qos_rate,       (uint32_t ) ifx_ppa_hook_get_qos_rate);
+    ppa_add_hook_map( "ifx_ppa_hook_reset_qos_rate",    (uint32_t ) &ifx_ppa_hook_reset_qos_rate,     (uint32_t ) ifx_ppa_hook_reset_qos_rate);
+
+    ifx_ppa_drv_init_qos_rate();
+#endif //end of CONFIG_IFX_PPA_QOS_RATE_SHAPING
+
+
+#ifdef CONFIG_IFX_PPA_QOS_WFQ
+    ifx_ppa_hook_set_ctrl_qos_wfq= ifx_ppa_set_ctrl_qos_wfq;
+    ifx_ppa_hook_get_ctrl_qos_wfq = ifx_ppa_get_ctrl_qos_wfq;
+    ifx_ppa_hook_set_qos_wfq = ifx_ppa_set_qos_wfq;
+    ifx_ppa_hook_get_qos_wfq = ifx_ppa_get_qos_wfq;
+    ifx_ppa_hook_reset_qos_wfq = ifx_ppa_reset_qos_wfq;
+
+    ppa_add_hook_map( "ifx_ppa_hook_set_ctrl_qos_wfq", (uint32_t ) &ifx_ppa_hook_set_ctrl_qos_wfq, (uint32_t ) ifx_ppa_hook_set_ctrl_qos_wfq);
+    ppa_add_hook_map( "ifx_ppa_hook_get_ctrl_qos_wfq", (uint32_t ) &ifx_ppa_hook_get_ctrl_qos_wfq, (uint32_t ) ifx_ppa_hook_get_ctrl_qos_wfq);
+    ppa_add_hook_map( "ifx_ppa_hook_set_qos_wfq",      (uint32_t ) &ifx_ppa_hook_set_qos_wfq,       (uint32_t ) ifx_ppa_hook_set_qos_wfq);
+    ppa_add_hook_map( "ifx_ppa_hook_get_qos_wfq",      (uint32_t ) &ifx_ppa_hook_get_qos_wfq,       (uint32_t ) ifx_ppa_hook_get_qos_wfq);
+    ppa_add_hook_map( "ifx_ppa_hook_reset_qos_wfq",    (uint32_t ) &ifx_ppa_hook_reset_qos_wfq,     (uint32_t ) ifx_ppa_hook_reset_qos_wfq);
+
+    ifx_ppa_drv_init_qos_wfq();
+#endif //end of CONFIG_IFX_PPA_QOS_WFQ
+#endif  //end of CONFIG_IFX_PPA_QOS
+
+#if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
+    ifx_ppa_pwm_init();
+#endif
+
+#ifdef CONFIG_IFX_PPA_MFE
+    ifx_ppa_hook_multifield_control = ifx_ppa_multifield_control;
+    ifx_ppa_hook_get_multifield_status = ifx_ppa_get_multifield_status;
+    ifx_ppa_hook_get_multifield_max_flow = ifx_ppa_get_multifield_max_flow;
+    ifx_ppa_hook_add_multifield_flow = ifx_ppa_add_multifield_flow;
+    ifx_ppa_hook_del_multifield_flow =ifx_ppa_del_multifield_flow;
+    ifx_ppa_hook_quick_del_multifield_flow = ifx_ppa_quick_del_multifield_flow;
+    ifx_ppa_multifield_control(0, 0); //by default, disable it
+
+    ppa_add_hook_map( "ifx_ppa_hook_multifield_control", (uint32_t ) &ifx_ppa_hook_multifield_control, (uint32_t ) ifx_ppa_hook_multifield_control);
+    ppa_add_hook_map("ifx_ppa_hook_get_multifield_status",  (uint32_t ) &ifx_ppa_hook_get_multifield_status,  (uint32_t ) ifx_ppa_hook_get_multifield_status);
+    ppa_add_hook_map( "ifx_ppa_hook_get_multifield_max_flow", (uint32_t ) &ifx_ppa_hook_get_multifield_max_flow, (uint32_t ) ifx_ppa_hook_get_multifield_max_flow);
+    ppa_add_hook_map( "ifx_ppa_hook_add_multifield_flow", (uint32_t ) &ifx_ppa_hook_add_multifield_flow, (uint32_t ) ifx_ppa_hook_add_multifield_flow);
+    ppa_add_hook_map( "ifx_ppa_hook_del_multifield_flow", (uint32_t ) &ifx_ppa_hook_del_multifield_flow, (uint32_t ) ifx_ppa_hook_del_multifield_flow);
+    ppa_add_hook_map( "ifx_ppa_hook_quick_del_multifield_flow", (uint32_t ) &ifx_ppa_hook_quick_del_multifield_flow,(uint32_t ) ifx_ppa_hook_quick_del_multifield_flow);
+
+#endif //end of CONFIG_IFX_PPA_MFE
+
+    ifx_ppa_hook_get_dsl_mib = ifx_ppa_get_dsl_mib;
+    ifx_ppa_hook_get_port_mib = ifx_ppa_get_port_mib;
+
     g_init = 1;
+    return IFX_SUCCESS;
+
+PPA_API_SESSION_MANAGER_INIT_FAIL:
+    ppa_api_session_manager_exit();
+PPA_API_NETIF_CREATE_INIT_FAIL:
+    ppa_api_netif_manager_exit();
+MAX_BRG_ENTRIES_ERROR:
+MAX_MC_ENTRIES_ERROR:
+MAX_SOURCE_ENTRIES_ERROR:
+    err("failed in PPA init");
     return ret;
 }
 
-/*
- * ####################################
- *            Local Function
- * ####################################
- */
-
-
 static void ppa_exit(void)
 {
-    PPE_BR_MAC_INFO br_mac={0};
-
     ppa_hook_enable_fn              = NULL;
     ppa_hook_get_status_fn          = NULL;
 
@@ -297,8 +550,7 @@ static void ppa_exit(void)
 
     ifx_ppa_vlan_filter_del_all(0); //sgh add,
 
-    br_mac.p_entry = g_broadcast_bridging_entry;
-    ifx_ppa_drv_del_bridging_entry(&br_mac, 0);
+    del_bridging_entry(g_broadcast_bridging_entry);
 
     ppa_api_session_manager_exit();
 
@@ -308,402 +560,6 @@ static void ppa_exit(void)
 
     g_init = 0;
 }
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-
-static int32_t ppa_init(PPA_INIT_INFO *p_info, uint32_t flags)
-{
-    int32_t ret;
-    uint8_t broadcast_mac[PPA_ETH_ALEN] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-    uint32_t i;
-    PPA_MAX_ENTRY_INFO entry={0};
-    PPE_FAST_MODE_CFG fast_mode={0};
-    PPE_WAN_VID_RANGE vlan_id;
-    PPE_ACC_ENABLE acc_cfg={0};
-    PPE_BR_MAC_INFO br_mac={0};
-
-
-    ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "ppa_init baby\n");
-    ifx_ppa_drv_get_max_entries(&entry, 0);
-
-    ret = IFX_EINVAL;
-    if ( p_info->max_lan_source_entries + p_info->max_wan_source_entries > (entry.max_lan_entries + entry.max_wan_entries ))
-    {
-        dbg("Two many entries:%d > %d",  p_info->max_lan_source_entries + p_info->max_wan_source_entries , (entry.max_lan_entries + entry.max_wan_entries ) );
-        goto MAX_SOURCE_ENTRIES_ERROR;
-    }
-    if ( p_info->max_mc_entries > entry.max_mc_entries)
-    {
-        dbg("Two many multicast entries:%d > %d",   p_info->max_mc_entries , entry.max_mc_entries);
-        goto MAX_MC_ENTRIES_ERROR;
-    }
-    if ( p_info->max_bridging_entries > entry.max_bridging_entries)
-    {
-        dbg("Two many bridge entries:%d > %d",   p_info->max_bridging_entries , entry.max_bridging_entries);
-        goto MAX_BRG_ENTRIES_ERROR;
-    }
-
-    //  disable accelation mode by default
-    acc_cfg.f_is_lan = 1;
-    acc_cfg.f_enable = IFX_PPA_ACC_MODE_NONE;
-    if( ifx_ppa_drv_set_acc_mode( &acc_cfg, 0) != IFX_SUCCESS )
-    {
-        dbg("ifx_ppa_drv_set_acc_mode lan fail\n");
-    }
-    acc_cfg.f_is_lan = 0;
-    acc_cfg.f_enable = IFX_PPA_ACC_MODE_NONE;
-    if( ifx_ppa_drv_set_acc_mode( &acc_cfg, 0) != IFX_SUCCESS )
-    {
-        dbg("ifx_ppa_drv_set_acc_mode  wan fail\n");
-    }
-
-    if( ppa_hook_list_init() != IFX_SUCCESS )
-    {
-        dbg("ppa_hook_list_init  fail\n");
-        goto MAX_BRG_ENTRIES_ERROR;
-    }
-
-    if ( (entry.max_lan_entries + entry.max_wan_entries ) || entry.max_mc_entries )
-    {
-        PPE_ROUTING_CFG cfg;
-
-        //set LAN acceleration
-        ppa_memset( &cfg, 0, sizeof(cfg));
-        cfg.f_is_lan = 1;
-        cfg.entry_num = p_info->max_lan_source_entries;
-        cfg.mc_entry_num = 0;
-        cfg.f_ip_verify = p_info->lan_rx_checks.f_ip_verify;
-        cfg.f_tcpudp_verify=p_info->lan_rx_checks.f_tcp_udp_verify;
-        cfg.f_tcpudp_err_drop=p_info->lan_rx_checks.f_tcp_udp_err_drop;
-        cfg.f_drop_on_no_hit = p_info->lan_rx_checks.f_drop_on_no_hit;
-        cfg.f_mc_drop_on_no_hit = 0;
-        cfg.flags = IFX_PPA_SET_ROUTE_CFG_ENTRY_NUM | IFX_PPA_SET_ROUTE_CFG_IP_VERIFY | IFX_PPA_SET_ROUTE_CFG_TCPUDP_VERIFY | IFX_PPA_SET_ROUTE_CFG_DROP_ON_NOT_HIT;
-        if( ifx_ppa_drv_set_route_cfg(&cfg, 0) != IFX_SUCCESS )
-            dbg("ifx_ppa_drv_set_route_cfg lan fail\n");
-
-        //set WAN acceleration
-        ppa_memset( &cfg, 0, sizeof(cfg));
-        cfg.f_is_lan = 0;
-        cfg.entry_num = p_info->max_wan_source_entries;
-        cfg.mc_entry_num = p_info->max_mc_entries;
-        cfg.f_ip_verify = p_info->wan_rx_checks.f_ip_verify;
-        cfg.f_tcpudp_verify=p_info->wan_rx_checks.f_tcp_udp_verify;
-        cfg.f_tcpudp_err_drop=p_info->wan_rx_checks.f_tcp_udp_err_drop;
-        cfg.f_drop_on_no_hit = p_info->wan_rx_checks.f_drop_on_no_hit;
-        cfg.f_mc_drop_on_no_hit =  p_info->wan_rx_checks.f_mc_drop_on_no_hit;
-        cfg.flags = IFX_PPA_SET_ROUTE_CFG_ENTRY_NUM | IFX_PPA_SET_ROUTE_CFG_MC_ENTRY_NUM | IFX_PPA_SET_ROUTE_CFG_IP_VERIFY | IFX_PPA_SET_ROUTE_CFG_TCPUDP_VERIFY | IFX_PPA_SET_ROUTE_CFG_DROP_ON_NOT_HIT | IFX_PPA_SET_ROUTE_CFG_MC_DROP_ON_NOT_HIT;
-        if( ifx_ppa_drv_set_route_cfg( &cfg, 0) != IFX_SUCCESS )
-            dbg("ifx_ppa_drv_set_route_cfg wan fail\n");
-    }
-
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
-    if ( entry.max_bridging_entries )
-    {
-        PPE_BRDG_CFG br_cfg;
-        PPE_COUNT_CFG count={0};
-        if( ifx_ppa_drv_get_number_of_phys_port( &count, 0) == IFX_SUCCESS )
-        {
-            dbg("ifx_ppa_drv_get_number_of_phys_port  fail\n");
-        }
-
-        ppa_memset( &br_cfg, 0, sizeof(br_cfg));
-        br_cfg.entry_num = p_info->max_bridging_entries;
-        br_cfg.br_to_src_port_mask = (1 << count.num) - 1;   //  br_to_src_port_mask
-        br_cfg.flags = IFX_PPA_SET_BRIDGING_CFG_ENTRY_NUM | IFX_PPA_SET_BRIDGING_CFG_BR_TO_SRC_PORT_EN | IFX_PPA_SET_BRIDGING_CFG_DEST_VLAN_EN | IFX_PPA_SET_BRIDGING_CFG_SRC_VLAN_EN | IFX_PPA_SET_BRIDGING_CFG_MAC_CHANGE_DROP;
-
-        if( ifx_ppa_drv_set_bridging_cfg( &br_cfg, 0) != IFX_SUCCESS )
-            dbg("ifx_ppa_drv_set_bridging_cfg  fail\n");
-    }
-#endif
-
-    ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "ppa_init baby\n");
-    if ( (ret = ppa_api_netif_manager_init()) != IFX_SUCCESS || !IFX_PPA_IS_PORT_CPU0_AVAILABLE() )
-    {
-        if( ret != IFX_SUCCESS )
-            dbg("ppa_api_netif_manager_init  fail\n");
-        else
-            dbg("CPU0 not available\n");
-        goto PPA_API_NETIF_CREATE_INIT_FAIL;
-    }
-
-    if ( (ret = ppa_api_session_manager_init()) != IFX_SUCCESS )
-    {
-        dbg("ppa_api_session_manager_init  fail\n");
-        goto PPA_API_SESSION_MANAGER_INIT_FAIL;
-    }
-    for ( i = 0; i < p_info->num_lanifs; i++ )
-        if ( p_info->p_lanifs[i].ifname != NULL && ppa_netif_add(p_info->p_lanifs[i].ifname, 1, NULL) != IFX_SUCCESS )
-            err("Failed in adding LAN side network interface - %s, reason could be no sufficient memory or LAN/WAN rule violation with physical network interface.", p_info->p_lanifs[i].ifname);
-    for ( i = 0; i < p_info->num_wanifs; i++ )
-        if ( p_info->p_wanifs[i].ifname != NULL && ppa_netif_add(p_info->p_wanifs[i].ifname, 0, NULL) != IFX_SUCCESS )
-            err("Failed in adding WAN side network interface - %s, reason could be no sufficient memory or LAN/WAN rule violation with physical network interface.", p_info->p_wanifs[i].ifname);
-
-    ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "ppa_init baby\n");
-/***** network interface mode will not be set by PPA API
-    it should be configured by low level driver (eth/atm driver)
-    #ifdef CONFIG_IFX_PPA_A4
-        set_if_type(eth0_iftype, 0);
-        set_wan_vlan_id((0x010 << 16) | 0x000);  //  high 16 bits is upper of WAN VLAN ID, low 16 bits is min WAN VLAN ID
-    #else
-        set_if_type(eth0_iftype, 0);
-        set_if_type(eth1_iftype, 1);
-    #endif
-*/
-    //  this is default setting for LAN/WAN mix mode to use VLAN tag to differentiate LAN/WAN traffic
-    vlan_id.vid =(  0x010 << 16) | 0x000; //  high 16 bits is upper of WAN VLAN ID, low 16 bits is min WAN VLAN ID
-    if( ifx_ppa_drv_set_mixed_wan_vlan_id( &vlan_id, 0) != IFX_SUCCESS )//  high 16 bits is upper of WAN VLAN ID, low 16 bits is min WAN VLAN ID
-        dbg("ifx_ppa_drv_set_mixed_wan_vlan_id fail\n");
-
-/*** WFQ is hidden and not to be changed after firmware running. ***
-  set_if_wfq(ETX_WFQ_D4, 1);
-  set_fastpath_wfq(FASTPATH_WFQ_D4);
-  set_dplus_wfq(DPLUS_WFQ_D4);
-*/
-    for ( i = 0; i < 8; i++ )
-    {
-        PPE_DEST_LIST cfg;
-        cfg.uc_dest_list = 1 << IFX_PPA_PORT_CPU0;
-        cfg.mc_dest_list = 1 << IFX_PPA_PORT_CPU0;
-        cfg.if_no = i;
-        if( ifx_ppa_drv_set_default_dest_list( &cfg, 0 ) != IFX_SUCCESS )
-            dbg("ifx_ppa_drv_set_default_dest_list fail\n");
-    }
-
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10)
-    fast_mode.mode = IFX_PPA_SET_FAST_MODE_CPU1_INDIRECT | IFX_PPA_SET_FAST_MODE_ETH1_DIRECT;
-    fast_mode.flags = IFX_PPA_SET_FAST_MODE_CPU1 | IFX_PPA_SET_FAST_MODE_ETH1;
-    if( ifx_ppa_drv_set_fast_mode( &fast_mode, 0 ) != IFX_SUCCESS )
-        dbg("ifx_ppa_drv_set_fast_mode fail\n");
-#else
-    fast_mode.mode = IFX_PPA_SET_FAST_MODE_CPU1_DIRECT | IFX_PPA_SET_FAST_MODE_ETH1_DIRECT;
-    fast_mode.flags = IFX_PPA_SET_FAST_MODE_CPU1 | IFX_PPA_SET_FAST_MODE_ETH1;
-    if( ifx_ppa_drv_set_fast_mode( &fast_mode, 0 ) != IFX_SUCCESS )
-        dbg("ifx_ppa_drv_set_fast_mode fail\n");
-#endif
-
-    br_mac.port = IFX_PPA_PORT_CPU0;
-    ppa_memcpy(br_mac.mac, broadcast_mac, sizeof(br_mac.mac));
-    br_mac.f_src_mac_drop = 0;
-    br_mac.dslwan_qid = 0;
-    br_mac.dest_list = IFX_PPA_DEST_LIST_CPU0;
-    br_mac.p_entry = g_broadcast_bridging_entry;
-
-    if( ifx_ppa_drv_add_bridging_entry(&br_mac, 0) != IFX_SUCCESS )
-        dbg("ifx_ppa_drv_add_bridging_entry broadcast fail\n");
-    g_broadcast_bridging_entry = br_mac.p_entry;
-
-    g_min_hits = p_info->add_requires_min_hits;
-
-    ppa_hook_enable_fn              = ifx_ppa_enable;
-    ppa_hook_get_status_fn          = ifx_ppa_get_status;
-
-    ppa_add_hook_map( "ppa_hook_enable_fn", (uint32_t )&ppa_hook_enable_fn, (uint32_t )ppa_hook_enable_fn);
-    ppa_add_hook_map( "ppa_hook_get_status_fn", (uint32_t ) &ppa_hook_get_status_fn, (uint32_t ) ppa_hook_get_status_fn);
-
-    ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "ppa_init baby\n");
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
-    if ( (entry.max_lan_entries + entry.max_wan_entries ) )
-    {
-        ppa_hook_session_add_fn         = ifx_ppa_session_add;
-        ppa_hook_session_del_fn         = ifx_ppa_session_delete;
-        ppa_hook_session_modify_fn      = ifx_ppa_session_modify;
-        ppa_hook_session_get_fn         = ifx_ppa_session_get;
-
-        ppa_add_hook_map( "ppa_hook_session_add_fn", (uint32_t ) &ppa_hook_session_add_fn, (uint32_t ) ppa_hook_session_add_fn);
-        ppa_add_hook_map( "ppa_hook_session_del_fn", (uint32_t ) &ppa_hook_session_del_fn, (uint32_t ) ppa_hook_session_del_fn);
-        ppa_add_hook_map(  "ppa_hook_session_modify_fn", (uint32_t ) &ppa_hook_session_modify_fn, (uint32_t ) ppa_hook_session_modify_fn);
-        ppa_add_hook_map(  "ppa_hook_session_get_fn", (uint32_t ) &ppa_hook_session_get_fn, (uint32_t ) ppa_hook_session_get_fn);
-    }
-
-    if ( entry.max_mc_entries )
-    {
-        ppa_hook_mc_group_update_fn     = ifx_ppa_mc_group_update;
-        ppa_hook_mc_group_get_fn        = ifx_ppa_mc_group_get;
-        ppa_hook_mc_entry_modify_fn     = ifx_ppa_mc_entry_modify;
-        ppa_hook_mc_entry_get_fn        = ifx_ppa_mc_entry_get;
-        ppa_hook_multicast_pkt_srcif_add_fn = ifx_ppa_multicast_pkt_srcif_add;
-
-        ppa_add_hook_map( "ppa_hook_mc_group_update_fn", (uint32_t ) &ppa_hook_mc_group_update_fn, (uint32_t ) ppa_hook_mc_group_update_fn);
-        ppa_add_hook_map( "ppa_hook_mc_group_get_fn", (uint32_t ) &ppa_hook_mc_group_get_fn, (uint32_t ) ppa_hook_mc_group_get_fn);
-        ppa_add_hook_map( "ppa_hook_mc_entry_modify_fn", (uint32_t ) &ppa_hook_mc_entry_modify_fn, (uint32_t ) ppa_hook_mc_entry_modify_fn);
-        ppa_add_hook_map( "ppa_hook_mc_entry_get_fn", (uint32_t ) &ppa_hook_mc_entry_get_fn, (uint32_t ) ppa_hook_mc_entry_get_fn);
-        ppa_add_hook_map( "ppa_hook_multicast_pkt_srcif_add_fn", (uint32_t ) &ppa_hook_multicast_pkt_srcif_add_fn, (uint32_t ) ppa_hook_multicast_pkt_srcif_add_fn);
-    }
-
-    if ( entry.max_lan_entries + entry.max_wan_entries || entry.max_mc_entries )
-    {
-        ppa_hook_inactivity_status_fn   = ifx_ppa_inactivity_status;
-        ppa_hook_set_inactivity_fn      = ifx_ppa_set_session_inactivity;
-
-        ppa_add_hook_map(  "ppa_hook_inactivity_status_fn", (uint32_t ) &ppa_hook_inactivity_status_fn, (uint32_t ) ppa_hook_inactivity_status_fn);
-        ppa_add_hook_map( "ppa_hook_set_inactivity_fn", (uint32_t ) &ppa_hook_set_inactivity_fn, (uint32_t ) ppa_hook_set_inactivity_fn);
-    }
-
-    if ( entry.max_bridging_entries )
-    {
-        ppa_hook_bridge_entry_add_fn               = ifx_ppa_bridge_entry_add;
-        ppa_hook_bridge_entry_delete_fn            = ifx_ppa_bridge_entry_delete;
-        ppa_hook_bridge_entry_hit_time_fn          = ifx_ppa_bridge_entry_hit_time;
-        ppa_hook_bridge_entry_inactivity_status_fn = ifx_ppa_bridge_entry_inactivity_status;
-        ppa_hook_set_bridge_entry_timeout_fn       = ifx_ppa_set_bridge_entry_timeout;
-        ppa_hook_bridge_enable_fn                  = ifx_ppa_hook_bridge_enable;
-
-        ppa_hook_set_bridge_if_vlan_config_fn       = ifx_ppa_set_bridge_if_vlan_config;
-        ppa_hook_get_bridge_if_vlan_config_fn       = ifx_ppa_get_bridge_if_vlan_config;
-        ppa_hook_vlan_filter_add_fn                 = ifx_ppa_vlan_filter_add;
-        ppa_hook_vlan_filter_del_fn                 = ifx_ppa_vlan_filter_del;
-        ppa_hook_vlan_filter_get_all_fn             = ifx_ppa_vlan_filter_get_all;
-        ppa_hook_vlan_filter_del_all_fn             = ifx_ppa_vlan_filter_del_all;
-
-        ppa_add_hook_map( "ppa_hook_bridge_entry_add_fn", (uint32_t ) &ppa_hook_bridge_entry_add_fn, (uint32_t ) ppa_hook_bridge_entry_add_fn);
-        ppa_add_hook_map( "ppa_hook_bridge_entry_delete_fn", (uint32_t ) &ppa_hook_bridge_entry_delete_fn, (uint32_t ) ppa_hook_bridge_entry_delete_fn);
-        ppa_add_hook_map( "ppa_hook_bridge_entry_hit_time_fn", (uint32_t ) &ppa_hook_bridge_entry_hit_time_fn, (uint32_t ) ppa_hook_bridge_entry_hit_time_fn);
-        ppa_add_hook_map( "ppa_hook_bridge_entry_inactivity_status_fn", (uint32_t ) &ppa_hook_bridge_entry_inactivity_status_fn, (uint32_t ) ppa_hook_bridge_entry_inactivity_status_fn);
-        ppa_add_hook_map( "ppa_hook_set_bridge_entry_timeout_fn", (uint32_t ) &ppa_hook_set_bridge_entry_timeout_fn, (uint32_t ) &ppa_hook_set_bridge_entry_timeout_fn);
-        ppa_add_hook_map( "ppa_hook_bridge_enable_fn", (uint32_t ) &ppa_hook_bridge_enable_fn, (uint32_t ) ppa_hook_bridge_enable_fn);
-
-        ppa_add_hook_map( "ppa_hook_set_bridge_if_vlan_config_fn", (uint32_t ) &ppa_hook_set_bridge_if_vlan_config_fn, (uint32_t ) ppa_hook_set_bridge_if_vlan_config_fn);
-        ppa_add_hook_map( "ppa_hook_get_bridge_if_vlan_config_fn", (uint32_t ) &ppa_hook_get_bridge_if_vlan_config_fn, (uint32_t ) ppa_hook_get_bridge_if_vlan_config_fn);
-        ppa_add_hook_map( "ppa_hook_vlan_filter_add_fn", (uint32_t ) &ppa_hook_vlan_filter_add_fn,(uint32_t ) ppa_hook_vlan_filter_add_fn);
-        ppa_add_hook_map( "ppa_hook_vlan_filter_del_fn", (uint32_t ) &ppa_hook_vlan_filter_del_fn, (uint32_t ) ppa_hook_vlan_filter_del_fn);
-        ppa_add_hook_map( "ppa_hook_vlan_filter_get_all_fn", (uint32_t ) &ppa_hook_vlan_filter_get_all_fn, (uint32_t ) ppa_hook_vlan_filter_get_all_fn);
-        ppa_add_hook_map( "ppa_hook_vlan_filter_del_fn", (uint32_t ) &ppa_hook_vlan_filter_del_fn, (uint32_t ) ppa_hook_vlan_filter_del_fn);
-
-    }
-#endif
-
-    ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "ppa_init baby\n");
-
-    ppa_hook_get_if_stats_fn        = ifx_ppa_get_if_stats;
-    ppa_hook_get_accel_stats_fn     = ifx_ppa_get_accel_stats;
-    ppa_add_hook_map("ppa_hook_get_if_stats_fn",  (uint32_t ) &ppa_hook_get_if_stats_fn,  (uint32_t ) ppa_hook_get_if_stats_fn);
-    ppa_add_hook_map( "ppa_hook_get_accel_stats_fn", (uint32_t ) &ppa_hook_get_accel_stats_fn, (uint32_t ) ppa_hook_get_accel_stats_fn);
-
-    ppa_hook_set_if_mac_address_fn  = ifx_ppa_set_if_mac_address;
-    ppa_hook_get_if_mac_address_fn  = ifx_ppa_get_if_mac_address;
-    ppa_add_hook_map( "ppa_hook_set_if_mac_address_fn", (uint32_t ) &ppa_hook_set_if_mac_address_fn, (uint32_t ) ppa_hook_set_if_mac_address_fn);
-    ppa_add_hook_map( "ppa_hook_get_if_mac_address_fn", (uint32_t ) &ppa_hook_get_if_mac_address_fn, (uint32_t ) ppa_hook_get_if_mac_address_fn);
-
-    ppa_hook_add_if_fn              = ifx_ppa_add_if;
-    ppa_hook_del_if_fn              = ifx_ppa_del_if;
-    ppa_hook_get_if_fn              = ifx_ppa_get_if;
-
-    ppa_add_hook_map( "ppa_hook_add_if_fn", (uint32_t ) &ppa_hook_add_if_fn, (uint32_t ) ppa_hook_add_if_fn);
-    ppa_add_hook_map( "ppa_hook_del_if_fn", (uint32_t ) &ppa_hook_del_if_fn, (uint32_t ) ppa_hook_del_if_fn);
-    ppa_add_hook_map( "ppa_hook_get_if_fn", (uint32_t ) &ppa_hook_get_if_fn, (uint32_t ) ppa_hook_get_if_fn);
-
-
-
-#ifdef CONFIG_IFX_PPA_API_DIRECTPATH
-    ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "settting up directpath\n");
-    ppa_hook_directpath_register_dev_fn = ifx_ppa_directpath_register_dev;
-    ppa_hook_directpath_send_fn         = ifx_ppa_directpath_send;
-    ppa_hook_directpath_rx_stop_fn      = ifx_ppa_directpath_rx_stop;
-    ppa_hook_directpath_rx_restart_fn   = ifx_ppa_directpath_rx_restart;
-    ppa_hook_get_netif_for_ppa_ifid_fn  = ifx_ppa_get_netif_for_ppa_ifid;
-    ppa_hook_get_ifid_for_netif_fn      = ifx_ppa_get_ifid_for_netif;
-
-    ppa_add_hook_map( "ppa_hook_directpath_register_dev_fn", (uint32_t ) &ppa_hook_directpath_register_dev_fn, (uint32_t ) ppa_hook_directpath_register_dev_fn);
-    ppa_add_hook_map( "ppa_hook_directpath_send_fn", (uint32_t ) &ppa_hook_directpath_send_fn, (uint32_t ) ppa_hook_directpath_send_fn);
-    ppa_add_hook_map( "ppa_hook_directpath_rx_stop_fn", (uint32_t ) &ppa_hook_directpath_rx_stop_fn, (uint32_t ) ppa_hook_directpath_rx_stop_fn);
-    ppa_add_hook_map( "ppa_hook_directpath_rx_restart_fn", (uint32_t ) &ppa_hook_directpath_rx_restart_fn, (uint32_t ) ppa_hook_directpath_rx_restart_fn);
-    ppa_add_hook_map( "ppa_hook_get_netif_for_ppa_ifid_fn", (uint32_t ) &ppa_hook_get_netif_for_ppa_ifid_fn, (uint32_t ) ppa_hook_get_netif_for_ppa_ifid_fn);
-    ppa_add_hook_map( "ppa_hook_get_ifid_for_netif_fn", (uint32_t ) &ppa_hook_get_ifid_for_netif_fn, (uint32_t ) ppa_hook_get_ifid_for_netif_fn);
-#endif
-
-    ppa_hook_wan_mii0_vlan_range_add_fn = ifx_ppa_hook_wan_mii0_vlan_range_add;
-    ppa_hook_wan_mii0_vlan_range_del_fn = ifx_ppa_hook_wan_mii0_vlan_range_del;
-    ppa_hook_wan_mii0_vlan_ranges_get_fn= ifx_ppa_hook_wan_mii0_vlan_ranges_get;
-
-    ppa_add_hook_map( "ppa_hook_wan_mii0_vlan_range_add_fn", (uint32_t ) &ppa_hook_wan_mii0_vlan_range_add_fn, (uint32_t ) ppa_hook_wan_mii0_vlan_range_add_fn);
-    ppa_add_hook_map( "ppa_hook_wan_mii0_vlan_range_del_fn", (uint32_t ) &ppa_hook_wan_mii0_vlan_range_del_fn, (uint32_t ) ppa_hook_wan_mii0_vlan_range_del_fn);
-    ppa_add_hook_map( "ppa_hook_wan_mii0_vlan_ranges_get_fn", (uint32_t ) &ppa_hook_wan_mii0_vlan_ranges_get_fn, (uint32_t ) ppa_hook_wan_mii0_vlan_ranges_get_fn);
-
-#ifdef CONFIG_IFX_PPA_QOS
-    ifx_ppa_hook_get_qos_qnum = ifx_ppa_get_qos_qnum;
-    ppa_add_hook_map( "ifx_ppa_hook_get_qos_qnum", (uint32_t ) &ifx_ppa_hook_get_qos_qnum, (uint32_t ) ifx_ppa_hook_get_qos_qnum);
-
-    ifx_ppa_hook_get_qos_mib = ifx_ppa_get_qos_mib;
-    ppa_add_hook_map( "ifx_ppa_hook_get_qos_mib", (uint32_t ) &ifx_ppa_hook_get_qos_mib, (uint32_t ) ifx_ppa_hook_get_qos_mib);
-#ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
-    ifx_ppa_hook_set_ctrl_qos_rate= ifx_ppa_set_ctrl_qos_rate;
-    ifx_ppa_hook_get_ctrl_qos_rate = ifx_ppa_get_ctrl_qos_rate;
-    ifx_ppa_hook_set_qos_rate = ifx_ppa_set_qos_rate;
-    ifx_ppa_hook_get_qos_rate = ifx_ppa_get_qos_rate;
-    ifx_ppa_hook_reset_qos_rate = ifx_ppa_reset_qos_rate;
-
-    ppa_add_hook_map( "ifx_ppa_hook_set_ctrl_qos_rate", (uint32_t ) &ifx_ppa_hook_set_ctrl_qos_rate, (uint32_t ) ifx_ppa_hook_set_ctrl_qos_rate);
-    ppa_add_hook_map( "ifx_ppa_hook_get_ctrl_qos_rate", (uint32_t ) &ifx_ppa_hook_get_ctrl_qos_rate, (uint32_t ) ifx_ppa_hook_get_ctrl_qos_rate);
-    ppa_add_hook_map( "ifx_ppa_hook_set_qos_rate",      (uint32_t ) &ifx_ppa_hook_set_qos_rate,       (uint32_t ) ifx_ppa_hook_set_qos_rate);
-    ppa_add_hook_map( "ifx_ppa_hook_get_qos_rate",      (uint32_t ) &ifx_ppa_hook_get_qos_rate,       (uint32_t ) ifx_ppa_hook_get_qos_rate);
-    ppa_add_hook_map( "ifx_ppa_hook_reset_qos_rate",    (uint32_t ) &ifx_ppa_hook_reset_qos_rate,     (uint32_t ) ifx_ppa_hook_reset_qos_rate);
-
-    if( ifx_ppa_drv_init_qos_rate(0) != IFX_SUCCESS )
-        dbg("ifx_ppa_drv_init_qos_rate  fail\n");
-#endif //end of CONFIG_IFX_PPA_QOS_RATE_SHAPING
-
-
-#ifdef CONFIG_IFX_PPA_QOS_WFQ
-    ifx_ppa_hook_set_ctrl_qos_wfq= ifx_ppa_set_ctrl_qos_wfq;
-    ifx_ppa_hook_get_ctrl_qos_wfq = ifx_ppa_get_ctrl_qos_wfq;
-    ifx_ppa_hook_set_qos_wfq = ifx_ppa_set_qos_wfq;
-    ifx_ppa_hook_get_qos_wfq = ifx_ppa_get_qos_wfq;
-    ifx_ppa_hook_reset_qos_wfq = ifx_ppa_reset_qos_wfq;
-
-    ppa_add_hook_map( "ifx_ppa_hook_set_ctrl_qos_wfq", (uint32_t ) &ifx_ppa_hook_set_ctrl_qos_wfq, (uint32_t ) ifx_ppa_hook_set_ctrl_qos_wfq);
-    ppa_add_hook_map( "ifx_ppa_hook_get_ctrl_qos_wfq", (uint32_t ) &ifx_ppa_hook_get_ctrl_qos_wfq, (uint32_t ) ifx_ppa_hook_get_ctrl_qos_wfq);
-    ppa_add_hook_map( "ifx_ppa_hook_set_qos_wfq",      (uint32_t ) &ifx_ppa_hook_set_qos_wfq,       (uint32_t ) ifx_ppa_hook_set_qos_wfq);
-    ppa_add_hook_map( "ifx_ppa_hook_get_qos_wfq",      (uint32_t ) &ifx_ppa_hook_get_qos_wfq,       (uint32_t ) ifx_ppa_hook_get_qos_wfq);
-    ppa_add_hook_map( "ifx_ppa_hook_reset_qos_wfq",    (uint32_t ) &ifx_ppa_hook_reset_qos_wfq,     (uint32_t ) ifx_ppa_hook_reset_qos_wfq);
-
-    if( ifx_ppa_drv_init_qos_wfq( 0) != IFX_SUCCESS )
-        dbg("ifx_ppa_drv_init_qos_wfq  fail\n");
-#endif //end of CONFIG_IFX_PPA_QOS_WFQ
-#endif  //end of CONFIG_IFX_PPA_QOS
-
-#if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
-    ifx_ppa_pwm_init();
-#endif
-
-#ifdef CONFIG_IFX_PPA_MFE
-    ifx_ppa_hook_multifield_control = ifx_ppa_multifield_control;
-    ifx_ppa_hook_get_multifield_status = ifx_ppa_get_multifield_status;
-    ifx_ppa_hook_get_multifield_max_flow = ifx_ppa_get_multifield_max_flow;
-    ifx_ppa_hook_add_multifield_flow = ifx_ppa_add_multifield_flow;
-    ifx_ppa_hook_del_multifield_flow =ifx_ppa_del_multifield_flow;
-    ifx_ppa_hook_quick_del_multifield_flow = ifx_ppa_quick_del_multifield_flow;
-    if( ifx_ppa_multifield_control(0, 0) != IFX_SUCCESS ) //by default, disable it
-        dbg("ifx_ppa_multifield_control  fail\n");
-
-    ppa_add_hook_map( "ifx_ppa_hook_multifield_control", (uint32_t ) &ifx_ppa_hook_multifield_control, (uint32_t ) ifx_ppa_hook_multifield_control);
-    ppa_add_hook_map("ifx_ppa_hook_get_multifield_status",  (uint32_t ) &ifx_ppa_hook_get_multifield_status,  (uint32_t ) ifx_ppa_hook_get_multifield_status);
-    ppa_add_hook_map( "ifx_ppa_hook_get_multifield_max_flow", (uint32_t ) &ifx_ppa_hook_get_multifield_max_flow, (uint32_t ) ifx_ppa_hook_get_multifield_max_flow);
-    ppa_add_hook_map( "ifx_ppa_hook_add_multifield_flow", (uint32_t ) &ifx_ppa_hook_add_multifield_flow, (uint32_t ) ifx_ppa_hook_add_multifield_flow);
-    ppa_add_hook_map( "ifx_ppa_hook_del_multifield_flow", (uint32_t ) &ifx_ppa_hook_del_multifield_flow, (uint32_t ) ifx_ppa_hook_del_multifield_flow);
-    ppa_add_hook_map( "ifx_ppa_hook_quick_del_multifield_flow", (uint32_t ) &ifx_ppa_hook_quick_del_multifield_flow,(uint32_t ) ifx_ppa_hook_quick_del_multifield_flow);
-
-#endif //end of CONFIG_IFX_PPA_MFE
-
-    ifx_ppa_hook_get_dsl_mib = ifx_ppa_get_dsl_mib;
-    ifx_ppa_hook_get_port_mib = ifx_ppa_get_ports_mib;
-
-    g_init = 1;
-    return IFX_SUCCESS;
-
-PPA_API_SESSION_MANAGER_INIT_FAIL:
-    ppa_api_session_manager_exit();
-PPA_API_NETIF_CREATE_INIT_FAIL:
-    ppa_api_netif_manager_exit();
-MAX_BRG_ENTRIES_ERROR:
-MAX_MC_ENTRIES_ERROR:
-MAX_SOURCE_ENTRIES_ERROR:
-    err("failed in PPA init");
-    return ret;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 
 
 
@@ -786,8 +642,6 @@ void ifx_ppa_get_api_id(uint32_t *p_family,
         *p_minor = VER_MINOR;
 }
 
-
-
 int32_t ifx_ppa_init(PPA_INIT_INFO *p_info, uint32_t flags)
 {
     int32_t ret;
@@ -819,20 +673,14 @@ void ifx_ppa_exit(void)
 int32_t ifx_ppa_enable(uint32_t lan_rx_ppa_enable, uint32_t wan_rx_ppa_enable, uint32_t flags)
 {
     u32 sys_flag;
-    PPE_ACC_ENABLE acc_cfg;
 
     if ( g_init )
     {
         lan_rx_ppa_enable = lan_rx_ppa_enable ? IFX_PPA_ACC_MODE_ROUTING : IFX_PPA_ACC_MODE_NONE;
         wan_rx_ppa_enable = wan_rx_ppa_enable ? IFX_PPA_ACC_MODE_ROUTING : IFX_PPA_ACC_MODE_NONE;
         sys_flag = ppa_disable_int();
-        acc_cfg.f_is_lan =1;
-        acc_cfg.f_enable = lan_rx_ppa_enable;
-        ifx_ppa_drv_set_acc_mode(&acc_cfg, 0);
-
-        acc_cfg.f_is_lan =0;
-        acc_cfg.f_enable = wan_rx_ppa_enable;
-        ifx_ppa_drv_set_acc_mode(&acc_cfg, 0);
+        set_acc_mode(1, lan_rx_ppa_enable);
+        set_acc_mode(0, wan_rx_ppa_enable);
         ppa_enable_int(sys_flag);
         return IFX_SUCCESS;
     }
@@ -843,15 +691,8 @@ int32_t ifx_ppa_get_status(uint32_t *lan_rx_ppa_enable, uint32_t *wan_rx_ppa_ena
 {
     if ( g_init )
     {
-        PPE_ACC_ENABLE cfg;
-
-        cfg.f_is_lan = 1;
-        ifx_ppa_drv_get_acc_mode(&cfg, 0);
-		if( lan_rx_ppa_enable ) *lan_rx_ppa_enable = cfg.f_enable;
-
-        cfg.f_is_lan = 0;
-        ifx_ppa_drv_get_acc_mode(&cfg, 0);
-		if( wan_rx_ppa_enable ) *wan_rx_ppa_enable = cfg.f_enable;
+        get_acc_mode(1, lan_rx_ppa_enable);
+        get_acc_mode(0, wan_rx_ppa_enable);
         return IFX_SUCCESS;
     }
     return IFX_FAILURE;
@@ -861,7 +702,6 @@ int32_t ifx_ppa_get_status(uint32_t *lan_rx_ppa_enable, uint32_t *wan_rx_ppa_ena
  *  PPA Routing Session Operation Functions
  */
 
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
 int32_t ifx_ppa_session_add(PPA_BUF *ppa_buf, PPA_SESSION *p_session, uint32_t flags)
 {
     int32_t ret;
@@ -965,7 +805,6 @@ int32_t ifx_ppa_session_add(PPA_BUF *ppa_buf, PPA_SESSION *p_session, uint32_t f
         p_session = ppa_get_session(ppa_buf);
         if ( !p_session )
         {
-            dbg("why no session ???\n");
             return IFX_PPA_SESSION_NOT_ADDED;
         }
     }
@@ -1109,6 +948,7 @@ int32_t ifx_ppa_session_add(PPA_BUF *ppa_buf, PPA_SESSION *p_session, uint32_t f
             dbg("ppa_hw_add_session(p_item) fail");
             return IFX_PPA_SESSION_NOT_ADDED;
         }
+
 #if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
         ifx_ppa_pwm_activate_module();
 #endif
@@ -1118,9 +958,7 @@ int32_t ifx_ppa_session_add(PPA_BUF *ppa_buf, PPA_SESSION *p_session, uint32_t f
         return IFX_PPA_SESSION_ADDED;
     }
 }
-#endif
 
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
 int32_t ifx_ppa_session_delete(PPA_SESSION *p_session, uint32_t flags)
 {
     int32_t ret = IFX_FAILURE;
@@ -1152,9 +990,7 @@ int32_t ifx_ppa_session_delete(PPA_SESSION *p_session, uint32_t flags)
 
     return ret;
 }
-#endif
 
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
 int32_t ifx_ppa_session_modify(PPA_SESSION *p_session, PPA_SESSION_EXTRA *p_extra, uint32_t flags)
 {
     struct session_list_item *p_item;
@@ -1196,19 +1032,17 @@ int32_t ifx_ppa_session_get(PPA_SESSION ***pp_sessions, PPA_SESSION_EXTRA **pp_e
  *  PPA Multicast Routing Session Operation Functions
  */
 
-#endif
 int32_t ifx_ppa_mc_group_update(PPA_MC_GROUP *ppa_mc_entry, uint32_t flags)
 {
     struct mc_group_list_item *p_item;
-    PPE_MC_INFO mc={0};
 
-    { //for print debug information only
-        ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ifx_ppa_mc_group_update for group: %d.%d.%d.%d ", ppa_mc_entry->ip_mc_group.ip.ip >> 24, (ppa_mc_entry->ip_mc_group.ip.ip >> 16) & 0xFF, (ppa_mc_entry->ip_mc_group.ip.ip >> 8) & 0xFF, ppa_mc_entry->ip_mc_group.ip.ip & 0xFF);
+    { //for print debug information only        
+        ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ifx_ppa_mc_group_update for group: %d.%d.%d.%d ", ppa_mc_entry->ip_mc_group >> 24, (ppa_mc_entry->ip_mc_group >> 16) & 0xFF, (ppa_mc_entry->ip_mc_group >> 8) & 0xFF, ppa_mc_entry->ip_mc_group & 0xFF);
         ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "from %s ", ppa_mc_entry->src_ifname ? ppa_mc_entry->src_ifname: "NULL" );
-
+        
         ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "to ");
         if( ppa_mc_entry->num_ifs ==0 ) ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "NULL" );
-        else
+        else 
         {
             int i, bit;
             for(i=0, bit=1; i<ppa_mc_entry->num_ifs; i++ )
@@ -1219,51 +1053,33 @@ int32_t ifx_ppa_mc_group_update(PPA_MC_GROUP *ppa_mc_entry, uint32_t flags)
                 bit = bit<<1;
             }
         }
-        ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "with ssm=%d\n",  ppa_mc_entry->SSM_flag );
+        ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "\n" );
     }
-    if ( ppa_mc_entry->ip_mc_group.f_ipv6 > 0 )
-    {
-        ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ifx_ppa_mc_group_update not support non-ipv4 multicast yet:%d\n", ppa_mc_entry->ip_mc_group.f_ipv6);
-        return IFX_FAILURE;
-    }
-    if( ppa_mc_entry->ip_mc_group.ip.ip == 0 )
-    {
-        ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ifx_ppa_mc_group_update not support zero ip address\n");
-        return IFX_FAILURE;
-    }
-    if ( ppa_mc_entry->SSM_flag == 1 )  /*at present, PPE FW does not support source-ip based multicast acceleration. so we have to delete this session now */
-    {
-        /*temporary we force num_ifs to zero to force to delete this acceleraton session */
-        ppa_mc_entry->num_ifs = 0;
-        ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "SSM_flag is set\n" );
-    }
-
+    
     if ( ppa_lookup_mc_group(ppa_mc_entry->ip_mc_group, &p_item) != IFX_PPA_SESSION_EXISTS )
     {
         if( ppa_mc_entry->num_ifs == 0 )
                 return IFX_SUCCESS;
-
+        
         //  add new mc groups
         if ( ppa_add_mc_group(ppa_mc_entry, &p_item, flags) != IFX_SUCCESS )
-        {
-            ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ppa_add_mc_group fail\n");
             return IFX_PPA_SESSION_NOT_ADDED;
-        }
 
         if ( p_item->src_netif == NULL )    // only added in PPA level, not PPE FW level since source interface not get yet.
         {
-            ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "IGMP request no src_netif. No acceleration !\n");
+            ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "IGMP request no src_netif\n");
             return IFX_PPA_SESSION_ADDED;
-        }
+        }        
         if ( ppa_hw_add_mc_group(p_item) != IFX_SUCCESS )
         {
-            ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ppa_hw_add_mc_group(%d.%d.%d.%d): fail", ppa_mc_entry->ip_mc_group.ip.ip >> 24, (ppa_mc_entry->ip_mc_group.ip.ip >> 16) & 0xFF, (ppa_mc_entry->ip_mc_group.ip.ip >> 8) & 0xFF, ppa_mc_entry->ip_mc_group.ip.ip & 0xFF);
-            ppa_remove_mc_group(p_item);
+            ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ppa_hw_add_mc_group(%d.%d.%d.%d): fail", ppa_mc_entry->ip_mc_group >> 24, (ppa_mc_entry->ip_mc_group >> 16) & 0xFF, (ppa_mc_entry->ip_mc_group >> 8) & 0xFF, ppa_mc_entry->ip_mc_group & 0xFF);
             return IFX_PPA_SESSION_NOT_ADDED;
         }
+
 #if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
         ifx_ppa_pwm_activate_module();
 #endif
+
         ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "hardware added");
 
         return IFX_PPA_SESSION_ADDED;
@@ -1271,36 +1087,26 @@ int32_t ifx_ppa_mc_group_update(PPA_MC_GROUP *ppa_mc_entry, uint32_t flags)
     else
     {
         //  update
-        uint32_t bfNeedChange, change_out_vlan_entry=0;
+        uint32_t i, j, bfFound,bfNeedChange;        
         struct mc_group_list_item tmp_mc_item = {0};
-        ppa_init_mc_group_list_item ( &tmp_mc_item );
-        tmp_mc_item.flags = p_item->flags ; //based on original flag, we try to calculate the new flag
-        tmp_mc_item.new_dscp = p_item->new_dscp;
-
+        ppa_memset( &tmp_mc_item, 0, sizeof(tmp_mc_item) );
+             
         if( ppa_mc_group_checking(ppa_mc_entry, &tmp_mc_item, flags ) !=IFX_SUCCESS )
         {    //sanity check ffailure
-            ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "old_new flag:%x_%xl\n",p_item->flags, tmp_mc_item.flags );
             if(  p_item->flags & SESSION_ADDED_IN_HW )
             { //remove from hw
-                mc_updating_flag = 1;
+                ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ifx_ppa_mc_group_update:  remove from HW\n");
                 ppa_hw_del_mc_group(p_item);
 #if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
                 ifx_ppa_pwm_deactivate_module();
 #endif
             }
             ppa_remove_mc_group(p_item);
-            if( mc_updating_flag ) mc_updating_flag = 0;
-
+            
             if( ppa_mc_entry->num_ifs == 0 )
-            {
-
                 return IFX_SUCCESS;
-            }
-            else
-            {
-                ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ppa_mc_group_checking fail\n");
+            else 
                 return IFX_FAILURE;
-            }
         }
 
         //  if no interface, delete
@@ -1311,137 +1117,67 @@ int32_t ifx_ppa_mc_group_update(PPA_MC_GROUP *ppa_mc_entry, uint32_t flags)
             ppa_mc_group_checking(ppa_mc_entry, p_item, flags );
             return IFX_SUCCESS;
         }
-
+         if( p_item->src_netif != NULL && tmp_mc_item.src_netif  == NULL )
+            tmp_mc_item.src_netif  = p_item->src_netif; //use old src_netif although there is no src_if in tmp_mc_item. 
 
         //check whether any down stream interface changes
         bfNeedChange = 0;
-        if(  tmp_mc_item.flags != p_item->flags )
-            bfNeedChange = 1;
-        else if( tmp_mc_item.dest_ifid != p_item->dest_ifid )
-             bfNeedChange = 1;
-        else if ( (p_item->flags & SESSION_VALID_VLAN_INS ) && (p_item->new_vci != tmp_mc_item.new_vci ) )
-            bfNeedChange = 1;
-        else if ( (p_item->flags & SESSION_VALID_OUT_VLAN_INS) && (p_item->out_vlan_tag != tmp_mc_item.out_vlan_tag) )
+        for ( i = 0; i < p_item->num_ifs; i++ )
         {
-            bfNeedChange = 1;
-            change_out_vlan_entry = 1;
-        }
-        else if ( (p_item->flags & SESSION_VALID_SRC_MAC) && (p_item->src_mac_entry != tmp_mc_item.src_mac_entry) )
-            bfNeedChange = 1;
-        else if ( (p_item->flags & SESSION_VALID_NEW_DSCP) && (p_item->new_dscp != tmp_mc_item.new_dscp) )
-            bfNeedChange = 1;
-        else if( p_item->dslwan_qid != p_item->dslwan_qid )
-            bfNeedChange = 1;
-
-        if( p_item->src_netif != NULL && tmp_mc_item.src_netif  == NULL )
-        {   //still no need to change
-            ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "why no valid src_if now\n");
-            tmp_mc_item.src_netif  = p_item->src_netif; //use old src_netif although there is no src_if in tmp_mc_item.
-        }
-        else if( p_item->src_netif == NULL && tmp_mc_item.src_netif  != NULL )
-        {  //need to change in this case for
-            bfNeedChange = 1;
-            if( p_item->flags & SESSION_ADDED_IN_HW)
-            { //wrong
-                ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "Wrong here: last call no src_if but already added into HW ???\n");;
-                mc_updating_flag = 1;
-                ppa_hw_del_mc_group(p_item);
-                ppa_remove_mc_group(p_item);
-#if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
-                ifx_ppa_pwm_deactivate_module();
-#endif
-                mc_updating_flag = 0;
-                return IFX_FAILURE;
+            bfFound=0;
+            for ( j = 0; j < p_item->num_ifs; j++ )
+            {
+                if ( strcmp(tmp_mc_item.netif[i]->name, p_item->netif[j]->name) == 0 )
+                {
+                    //  found
+                    bfFound = 1;
+                    break;
+                }
             }
-        }
-        else if ( p_item->src_netif  != tmp_mc_item.src_netif )
-        {
-            bfNeedChange = 1;
-        }
+
+            if ( !bfFound )
+            {
+                bfNeedChange = 1;
+                break;
+            }
+         }    
 
         if ( !bfNeedChange )
         {
             ppa_mc_group_checking(ppa_mc_entry, p_item, flags );
-            ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "no change \n");
             return IFX_SUCCESS;
         }
-
+        
         ppa_mc_group_checking(ppa_mc_entry, p_item, flags );
-        if( !(p_item->flags & SESSION_ADDED_IN_HW) )
+        
+        if ( update_wan_mc_entry(p_item->mc_entry,
+                                 p_item->flags & SESSION_VALID_VLAN_INS,
+                                 p_item->new_vci,
+                                 p_item->flags & SESSION_VALID_VLAN_RM,
+                                 p_item->flags & SESSION_VALID_SRC_MAC,
+                                 p_item->src_mac_entry,
+                                 p_item->flags & SESSION_VALID_PPPOE,
+                                 p_item->flags & SESSION_VALID_OUT_VLAN_INS,
+                                 p_item->out_vlan_entry,
+                                 p_item->flags & SESSION_VALID_OUT_VLAN_RM,
+                                 p_item->flags & SESSION_VALID_NEW_DSCP,
+                                 p_item->new_dscp,
+                                 p_item->dslwan_qid,
+                                 p_item->dest_ifid,
+                                 IFX_PPA_UPDATE_WAN_MC_ENTRY_DEST_LIST) != IFX_SUCCESS )
         {
-            if ( ppa_hw_add_mc_group(p_item) != IFX_SUCCESS )
-            {
-                ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ppa_hw_add_mc_group2(%d.%d.%d.%d): fail", ppa_mc_entry->ip_mc_group.ip.ip >> 24, (ppa_mc_entry->ip_mc_group.ip.ip >> 16) & 0xFF, (ppa_mc_entry->ip_mc_group.ip.ip >> 8) & 0xFF, ppa_mc_entry->ip_mc_group.ip.ip & 0xFF);
-                ppa_remove_mc_group(p_item);
-                return IFX_PPA_SESSION_NOT_ADDED;
-            }
-#if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
-            ifx_ppa_pwm_activate_module();
-#endif
-            ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "hardware added 2");
-        }
-        else
-        {
-            mc.p_entry = p_item->mc_entry;
-            mc.f_vlan_ins_enable = p_item->flags & SESSION_VALID_VLAN_INS;
-            mc.new_vci = p_item->new_vci;
-            mc.f_vlan_rm_enable = p_item->flags & SESSION_VALID_VLAN_RM;
-            mc.f_src_mac_enable = p_item->flags & SESSION_VALID_SRC_MAC;
-            mc.src_mac_ix = p_item->src_mac_entry;
-            mc.pppoe_mode = p_item->flags & SESSION_VALID_PPPOE;
-            mc.f_out_vlan_ins_enable = p_item->flags & SESSION_VALID_OUT_VLAN_INS;
-            if ( mc.f_out_vlan_ins_enable && change_out_vlan_entry )
-            {
-                ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "Need update out_vlan_entry from %d ", p_item->out_vlan_entry);
-                mc.out_vlan_info.vlan_entry = p_item->out_vlan_entry; //get old out_vlan_entry and delete it
-                ifx_ppa_drv_del_outer_vlan_entry(&mc.out_vlan_info, 0);
-                p_item->out_vlan_entry = ~0;
-                //  create new OUT VLAN entry
-                mc.out_vlan_info.vlan_id = p_item->out_vlan_tag;
-                if ( ifx_ppa_drv_add_outer_vlan_entry( &mc.out_vlan_info, 0) != IFX_SUCCESS )
-                {
-                   ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "Need update out_vlan_entry from %d ", p_item->out_vlan_entry);
-                    mc_updating_flag = 1;
-                    ppa_hw_del_mc_group(p_item);
-                    ppa_remove_mc_group(p_item);
-#if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
-                   ifx_ppa_pwm_deactivate_module();
-#endif
-                    mc_updating_flag = 0;
-                    return IFX_FAILURE;
-                }
-                p_item->out_vlan_entry = mc.out_vlan_info.vlan_entry; //save the new entry to
-                ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "to %d \n", p_item->out_vlan_entry );
-            }
-            else mc.out_vlan_info.vlan_entry = p_item->out_vlan_entry;
-
-            mc.f_out_vlan_rm_enable = p_item->flags & SESSION_VALID_OUT_VLAN_RM;
-            mc.f_new_dscp_enable= p_item->flags & SESSION_VALID_NEW_DSCP;
-            mc.new_dscp = p_item->new_dscp;
-            mc.dest_qid = p_item->dslwan_qid;
-            mc.dest_list = p_item->dest_ifid;
-            mc.update_flags= IFX_PPA_UPDATE_WAN_MC_ENTRY_DEST_LIST;
-
-            if ( ifx_ppa_drv_update_wan_mc_entry(&mc, 0) != IFX_SUCCESS )
-            {
-                //  update failed
-                ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "update_wan_mc_entry failed for group: %d.%d.%d.%d", ppa_mc_entry->ip_mc_group.ip.ip >> 24, (ppa_mc_entry->ip_mc_group.ip.ip >> 16) & 0xFF, (ppa_mc_entry->ip_mc_group.ip.ip >> 8) & 0xFF, ppa_mc_entry->ip_mc_group.ip.ip & 0xFF);
-                mc_updating_flag = 1;
-                ppa_hw_del_mc_group(p_item);
-                ppa_remove_mc_group(p_item);
-#if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
-                ifx_ppa_pwm_deactivate_module();
-#endif
-                mc_updating_flag = 0;
-                return IFX_FAILURE;
-            }
+            //  update failed
+            ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "update_wan_mc_entry failed for group: %d.%d.%d.%d", ppa_mc_entry->ip_mc_group >> 24, (ppa_mc_entry->ip_mc_group >> 16) & 0xFF, (ppa_mc_entry->ip_mc_group >> 8) & 0xFF, ppa_mc_entry->ip_mc_group & 0xFF);
+            ppa_hw_del_mc_group(p_item);
+            p_item->flags &= ~SESSION_ADDED_IN_HW;
+            return IFX_FAILURE;
         }
     }
 
     return IFX_SUCCESS;
 }
 
-int32_t ifx_ppa_mc_group_get(IP_ADDR_C  ip_mc_group, PPA_MC_GROUP *ppa_mc_entry, uint32_t flags)
+int32_t ifx_ppa_mc_group_get(IPADDR ip_mc_group, PPA_MC_GROUP *ppa_mc_entry, uint32_t flags)
 {
     struct mc_group_list_item *p_item;
     struct mc_group_list_item item;
@@ -1455,8 +1191,7 @@ int32_t ifx_ppa_mc_group_get(IP_ADDR_C  ip_mc_group, PPA_MC_GROUP *ppa_mc_entry,
 
     item = *p_item;
 
-    ppa_memcpy( &ppa_mc_entry->ip_mc_group, &item.ip_mc_group, sizeof( ppa_mc_entry->ip_mc_group  ) );
-
+    ppa_mc_entry->ip_mc_group = item.ip_mc_group;
 
     for ( i = 0, bit = 1, idx = 0; i < PPA_MAX_MC_IFS_NUM; i++, bit <<= 1 )
         if ( (item.if_mask & bit) )
@@ -1477,7 +1212,7 @@ int32_t ifx_ppa_mc_group_get(IP_ADDR_C  ip_mc_group, PPA_MC_GROUP *ppa_mc_entry,
     return IFX_SUCCESS;
 }
 
-int32_t ifx_ppa_mc_entry_modify(IP_ADDR_C ip_mc_group, PPA_MC_GROUP *ppa_mc_entry, PPA_SESSION_EXTRA *p_extra, uint32_t flags)
+int32_t ifx_ppa_mc_entry_modify(IPADDR ip_mc_group, PPA_MC_GROUP *ppa_mc_entry, PPA_SESSION_EXTRA *p_extra, uint32_t flags)
 {
     struct mc_group_list_item *p_item;
 
@@ -1489,13 +1224,8 @@ int32_t ifx_ppa_mc_entry_modify(IP_ADDR_C ip_mc_group, PPA_MC_GROUP *ppa_mc_entr
             if ( ppa_hw_update_mc_group_extra(p_item, flags) != IFX_SUCCESS )
             {
                 //  update failed
-                mc_updating_flag = 1;
                 ppa_hw_del_mc_group(p_item);
-                ppa_remove_mc_group(p_item);
-                mc_updating_flag = 0;
-#if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
-                ifx_ppa_pwm_deactivate_module();
-#endif
+                p_item->flags &= ~SESSION_ADDED_IN_HW;
                 return IFX_FAILURE;
             }
         }
@@ -1505,7 +1235,7 @@ int32_t ifx_ppa_mc_entry_modify(IP_ADDR_C ip_mc_group, PPA_MC_GROUP *ppa_mc_entr
         return IFX_FAILURE;
 }
 
-int32_t ifx_ppa_mc_entry_get(IP_ADDR_C ip_mc_group, PPA_SESSION_EXTRA *p_extra, uint32_t flags)
+int32_t ifx_ppa_mc_entry_get(IPADDR ip_mc_group, PPA_SESSION_EXTRA *p_extra, uint32_t flags)
 {
     struct mc_group_list_item *p_item;
 
@@ -1567,7 +1297,6 @@ int32_t ifx_ppa_mc_entry_get(IP_ADDR_C ip_mc_group, PPA_SESSION_EXTRA *p_extra, 
  *  PPA Unicast Session Timeout Functions
  */
 
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE)
 int32_t ifx_ppa_inactivity_status(PPA_U_SESSION *p_session)
 {
     int f_flag;
@@ -1655,7 +1384,6 @@ int32_t ifx_ppa_set_session_inactivity(PPA_U_SESSION *p_session, int32_t timeout
 
     return IFX_SUCCESS;
 }
-#endif
 
 /*
  *  PPA Bridge Session Operation Functions
@@ -1667,26 +1395,17 @@ int32_t ifx_ppa_bridge_entry_add(uint8_t *mac_addr, PPA_NETIF *netif, uint32_t f
 
     if( !g_bridging_mac_learning ) return IFX_FAILURE;
 
-    if ( ppa_bridging_lookup_session(mac_addr, netif, &p_item) == IFX_PPA_SESSION_EXISTS ) {
+    if ( ppa_bridging_lookup_session(mac_addr, netif, &p_item) == IFX_PPA_SESSION_EXISTS )
+    {
         if ( (p_item->flags & SESSION_ADDED_IN_HW) )    //  added in hardware/firmware
             return IFX_PPA_SESSION_ADDED;
-        else 
-            dbg("got old session, but not ADDED_IN_HW yet");
     }
     else if ( ppa_bridging_add_session(mac_addr, netif, &p_item, flags) != 0 )
         return IFX_PPA_SESSION_NOT_ADDED;
 
     if ( ppa_bridging_hw_add_session(p_item) != IFX_SUCCESS )
     {
-        if (g_ppa_dbg_enable & DBG_ENABLE_MASK_AVM_PPA)  {
-            dbg("ppa_bridging_hw_add_session(%02x:%02x:%02x:%02x:%02x:%02x): fail", 
-                    (uint32_t)p_item->mac[0], 
-                    (uint32_t)p_item->mac[1], 
-                    (uint32_t)p_item->mac[2], 
-                    (uint32_t)p_item->mac[3], 
-                    (uint32_t)p_item->mac[4], 
-                    (uint32_t)p_item->mac[5]);
-        }
+        dbg("ppa_bridging_hw_add_session(%02x:%02x:%02x:%02x:%02x:%02x): fail", (uint32_t)p_item->mac[0], (uint32_t)p_item->mac[1], (uint32_t)p_item->mac[2], (uint32_t)p_item->mac[3], (uint32_t)p_item->mac[4], (uint32_t)p_item->mac[5]);
         return IFX_PPA_SESSION_NOT_ADDED;
     }
 
@@ -1718,7 +1437,8 @@ int32_t ifx_ppa_bridge_entry_delete(uint8_t *mac_addr, uint32_t flags)
 
     dump_bridging_list_item(p_item, "ifx_ppa_bridge_entry_delete");
 
-    //  ppa_bridging_remove_session->ppa_bridging_free_session_list_item->ppa_bridging_hw_del_session will delete MAC entry from Firmware/Hardware
+    //ppa_bridging_hw_del_session(p_item);
+
     ppa_bridging_remove_session(p_item);
 
     return IFX_SUCCESS;
@@ -1777,7 +1497,6 @@ int32_t ifx_ppa_set_bridge_entry_timeout(uint8_t *mac_addr, uint32_t timeout)
 int32_t ifx_ppa_set_bridge_if_vlan_config(PPA_NETIF *netif, PPA_VLAN_TAG_CTRL *vlan_tag_control, PPA_VLAN_CFG *vlan_cfg, uint32_t flags)
 {
     struct netif_info *ifinfo;
-    PPE_BRDG_VLAN_CFG cfg={0};
 
     if ( ppa_netif_update(netif, NULL) != IFX_SUCCESS )
         return IFX_FAILURE;
@@ -1791,18 +1510,18 @@ int32_t ifx_ppa_set_bridge_if_vlan_config(PPA_NETIF *netif, PPA_VLAN_TAG_CTRL *v
         return IFX_FAILURE;
     }
 
-    cfg.if_no = ifinfo->phys_port;
-    cfg.f_eg_vlan_insert= vlan_tag_control->insertion | vlan_tag_control->replace;
-    cfg.f_eg_vlan_remove= vlan_tag_control->remove | vlan_tag_control->replace;
-    cfg.f_ig_vlan_aware = vlan_cfg->vlan_aware | (vlan_tag_control->unmodified ? 0 : 1) | vlan_tag_control->insertion | vlan_tag_control->remove | vlan_tag_control->replace |(vlan_tag_control->out_unmodified ? 0 : 1) | vlan_tag_control->out_insertion | vlan_tag_control->out_remove | vlan_tag_control->out_replace;
-    cfg.f_ig_src_ip_based = vlan_cfg->src_ip_based_vlan,
-    cfg.f_ig_eth_type_based= vlan_cfg->eth_type_based_vlan;
-    cfg.f_ig_vlanid_based = vlan_cfg->vlanid_based_vlan;
-    cfg.f_ig_port_based= vlan_cfg->port_based_vlan;
-    cfg.f_eg_out_vlan_insert = vlan_tag_control->out_insertion | vlan_tag_control->out_replace;
-    cfg.f_eg_out_vlan_remove = vlan_tag_control->out_remove | vlan_tag_control->out_replace;
-    cfg.f_ig_out_vlan_aware = vlan_cfg->out_vlan_aware | (vlan_tag_control->out_unmodified ? 0 : 1) | vlan_tag_control->out_insertion | vlan_tag_control->out_remove | vlan_tag_control->out_replace;
-    ifx_ppa_drv_set_bridge_if_vlan_config( &cfg, 0);
+    set_bridge_if_vlan_config(ifinfo->phys_port,
+                              vlan_tag_control->insertion | vlan_tag_control->replace,
+                              vlan_tag_control->remove | vlan_tag_control->replace,
+                              vlan_cfg->vlan_aware | (vlan_tag_control->unmodified ? 0 : 1) | vlan_tag_control->insertion | vlan_tag_control->remove | vlan_tag_control->replace |(vlan_tag_control->out_unmodified ? 0 : 1) | vlan_tag_control->out_insertion | vlan_tag_control->out_remove | vlan_tag_control->out_replace,
+                              vlan_cfg->src_ip_based_vlan,
+                              vlan_cfg->eth_type_based_vlan,
+                              vlan_cfg->vlanid_based_vlan,
+                              vlan_cfg->port_based_vlan,
+                              vlan_tag_control->out_insertion | vlan_tag_control->out_replace,
+                              vlan_tag_control->out_remove | vlan_tag_control->out_replace,
+                              vlan_cfg->out_vlan_aware | (vlan_tag_control->out_unmodified ? 0 : 1) | vlan_tag_control->out_insertion | vlan_tag_control->out_remove | vlan_tag_control->out_replace
+                              );
 
     ppa_netif_put(ifinfo);
 
@@ -1812,7 +1531,16 @@ int32_t ifx_ppa_set_bridge_if_vlan_config(PPA_NETIF *netif, PPA_VLAN_TAG_CTRL *v
 int32_t ifx_ppa_get_bridge_if_vlan_config(PPA_NETIF *netif, PPA_VLAN_TAG_CTRL *vlan_tag_control, PPA_VLAN_CFG *vlan_cfg, uint32_t flags)
 {
     struct netif_info *ifinfo;
-    PPE_BRDG_VLAN_CFG cfg={0};
+    uint32_t f_eg_vlan_insert;
+    uint32_t f_eg_vlan_remove;
+    uint32_t f_ig_vlan_aware;
+    uint32_t f_ig_src_ip_based;
+    uint32_t f_ig_eth_type_based;
+    uint32_t f_ig_vlanid_based;
+    uint32_t f_ig_port_based;
+    uint32_t f_eg_out_vlan_insert;
+    uint32_t f_eg_out_vlan_remove;
+    uint32_t f_ig_out_vlan_aware;
 
     if ( ppa_netif_update(netif, NULL) != IFX_SUCCESS )
         return IFX_FAILURE;
@@ -1826,23 +1554,33 @@ int32_t ifx_ppa_get_bridge_if_vlan_config(PPA_NETIF *netif, PPA_VLAN_TAG_CTRL *v
         return IFX_FAILURE;
     }
 
-    cfg.if_no = ifinfo->phys_port;
-    ifx_ppa_drv_get_bridge_if_vlan_config( &cfg, 0);
+    get_bridge_if_vlan_config(ifinfo->phys_port,
+                              &f_eg_vlan_insert,
+                              &f_eg_vlan_remove,
+                              &f_ig_vlan_aware,
+                              &f_ig_src_ip_based,
+                              &f_ig_eth_type_based,
+                              &f_ig_vlanid_based,
+                              &f_ig_port_based,
+                              &f_eg_out_vlan_insert,
+                              &f_eg_out_vlan_remove,
+                              &f_ig_out_vlan_aware
+                              );
 
-    vlan_tag_control->unmodified    = cfg.f_ig_vlan_aware ? 0 : 1;
-    vlan_tag_control->insertion     = cfg.f_eg_vlan_insert ? 1 : 0;
-    vlan_tag_control->remove        = cfg.f_eg_vlan_remove ? 1 : 0;
-    vlan_tag_control->replace       = cfg.f_eg_vlan_insert && cfg.f_eg_vlan_remove ? 1 : 0;
-    vlan_cfg->vlan_aware            = cfg.f_ig_vlan_aware ? 1 : 0;
-    vlan_cfg->src_ip_based_vlan     = cfg.f_ig_src_ip_based ? 1 : 0;
-    vlan_cfg->eth_type_based_vlan   = cfg.f_ig_eth_type_based ? 1 : 0;
-    vlan_cfg->vlanid_based_vlan     = cfg.f_ig_vlanid_based ? 1 : 0;
-    vlan_cfg->port_based_vlan       = cfg.f_ig_port_based ? 1 : 0;
-    vlan_tag_control->out_unmodified    = cfg.f_ig_out_vlan_aware ? 0 : 1;
-    vlan_tag_control->out_insertion     = cfg.f_eg_out_vlan_insert ? 1 : 0;
-    vlan_tag_control->out_remove        = cfg.f_eg_out_vlan_remove ? 1 : 0;
-    vlan_tag_control->out_replace       = cfg.f_eg_out_vlan_insert && cfg.f_eg_out_vlan_remove ? 1 : 0;
-    vlan_cfg->out_vlan_aware            = cfg.f_ig_out_vlan_aware ? 1 : 0;
+    vlan_tag_control->unmodified    = f_ig_vlan_aware ? 0 : 1;
+    vlan_tag_control->insertion     = f_eg_vlan_insert ? 1 : 0;
+    vlan_tag_control->remove        = f_eg_vlan_remove ? 1 : 0;
+    vlan_tag_control->replace       = f_eg_vlan_insert && f_eg_vlan_remove ? 1 : 0;
+    vlan_cfg->vlan_aware            = f_ig_vlan_aware ? 1 : 0;
+    vlan_cfg->src_ip_based_vlan     = f_ig_src_ip_based ? 1 : 0;
+    vlan_cfg->eth_type_based_vlan   = f_ig_eth_type_based ? 1 : 0;
+    vlan_cfg->vlanid_based_vlan     = f_ig_vlanid_based ? 1 : 0;
+    vlan_cfg->port_based_vlan       = f_ig_port_based ? 1 : 0;
+    vlan_tag_control->out_unmodified    = f_ig_out_vlan_aware ? 0 : 1;
+    vlan_tag_control->out_insertion     = f_eg_out_vlan_insert ? 1 : 0;
+    vlan_tag_control->out_remove        = f_eg_out_vlan_remove ? 1 : 0;
+    vlan_tag_control->out_replace       = f_eg_out_vlan_insert && f_eg_out_vlan_remove ? 1 : 0;
+    vlan_cfg->out_vlan_aware            = f_ig_out_vlan_aware ? 1 : 0;
 
     ppa_netif_put(ifinfo);
 
@@ -1851,12 +1589,15 @@ int32_t ifx_ppa_get_bridge_if_vlan_config(PPA_NETIF *netif, PPA_VLAN_TAG_CTRL *v
 
 int32_t ifx_ppa_vlan_filter_add(PPA_VLAN_MATCH_FIELD *vlan_match_field, PPA_VLAN_INFO *vlan_info, uint32_t flags)
 {
+    uint32_t ig_criteria_type;
+    uint32_t ig_criteria;
+    uint32_t new_vci;
+    uint32_t vlan_port_map;
     struct netif_info *ifinfo;
     int i;
-    PPE_BRDG_VLAN_FILTER_MAP vlan_filter={0};
+    uint32_t out_vlan_ix=0;
 
-    vlan_filter.out_vlan_info.vlan_id= vlan_info->out_vlan_id;
-    if ( ifx_ppa_drv_add_outer_vlan_entry( &vlan_filter.out_vlan_info , 0) != IFX_SUCCESS )
+    if ( add_outer_vlan_entry(vlan_info->out_vlan_id, &out_vlan_ix) != IFX_SUCCESS )
     {
         dbg("add out_vlan_ix error for out vlan id:%d", vlan_info->out_vlan_id);
         return IFX_FAILURE;
@@ -1874,29 +1615,29 @@ int32_t ifx_ppa_vlan_filter_add(PPA_VLAN_MATCH_FIELD *vlan_match_field, PPA_VLAN
             ppa_netif_put(ifinfo);
             return IFX_FAILURE;
         }
-        vlan_filter.ig_criteria_type    = IFX_PPA_BRG_VLAN_IG_COND_TYPE_DEF;
-        vlan_filter.ig_criteria         = ifinfo->phys_port;
+        ig_criteria_type    = IFX_PPA_BRG_VLAN_IG_COND_TYPE_DEF;
+        ig_criteria         = ifinfo->phys_port;
         ppa_netif_put(ifinfo);
         break;
     case PPA_F_VLAN_FILTER_IP_SRC:
-        vlan_filter.ig_criteria_type    = IFX_PPA_BRG_VLAN_IG_COND_TYPE_SRC_IP;
-        vlan_filter.ig_criteria         = vlan_match_field->match_field.ip_src;
+        ig_criteria_type    = IFX_PPA_BRG_VLAN_IG_COND_TYPE_SRC_IP;
+        ig_criteria         = vlan_match_field->match_field.ip_src;
         break;
     case PPA_F_VLAN_FILTER_ETH_PROTO:
-        vlan_filter.ig_criteria_type    = IFX_PPA_BRG_VLAN_IG_COND_TYPE_ETH_TYPE;
-        vlan_filter.ig_criteria         = vlan_match_field->match_field.eth_protocol;
+        ig_criteria_type    = IFX_PPA_BRG_VLAN_IG_COND_TYPE_ETH_TYPE;
+        ig_criteria         = vlan_match_field->match_field.eth_protocol;
         break;
     case PPA_F_VLAN_FILTER_VLAN_TAG:
-        vlan_filter.ig_criteria_type    = IFX_PPA_BRG_VLAN_IG_COND_TYPE_VLAN;
-        vlan_filter.ig_criteria         = vlan_match_field->match_field.ingress_vlan_tag;
+        ig_criteria_type    = IFX_PPA_BRG_VLAN_IG_COND_TYPE_VLAN;
+        ig_criteria         = vlan_match_field->match_field.ingress_vlan_tag;
         break;
     default:
         return IFX_FAILURE;
     }
 
-    vlan_filter.new_vci             = vlan_info->vlan_vci;
+    new_vci             = vlan_info->vlan_vci;
 
-    vlan_filter.vlan_port_map = 0;
+    vlan_port_map = 0;
     for ( i = 0; i < vlan_info->num_ifs; i++ )
     {
         if ( ppa_netif_update(NULL, vlan_info->vlan_if_membership[i].ifname) != IFX_SUCCESS )
@@ -1904,24 +1645,29 @@ int32_t ifx_ppa_vlan_filter_add(PPA_VLAN_MATCH_FIELD *vlan_match_field, PPA_VLAN
         if ( ppa_netif_lookup(vlan_info->vlan_if_membership[i].ifname, &ifinfo) != IFX_SUCCESS )
             continue;
         if ( (ifinfo->flags & NETIF_PHYS_PORT_GOT) )
-            vlan_filter.vlan_port_map |= 1 << ifinfo->phys_port;
+            vlan_port_map |= 1 << ifinfo->phys_port;
         ppa_netif_put(ifinfo);
     }
 
-    vlan_filter.dest_qos = vlan_info->qid;
-    vlan_filter.in_out_etag_ctrl = vlan_info->inner_vlan_tag_ctrl | vlan_info->out_vlan_tag_ctrl;
-
-    return ifx_ppa_drv_add_vlan_map( &vlan_filter, 0);
+    return add_vlan_map(ig_criteria_type,
+                        ig_criteria,
+                        new_vci,
+                        vlan_info->qid,
+                        out_vlan_ix,
+                        vlan_info->inner_vlan_tag_ctrl | vlan_info->out_vlan_tag_ctrl,
+                        vlan_port_map);
 }
 
 int32_t ifx_ppa_vlan_filter_del(PPA_VLAN_MATCH_FIELD *vlan_match_field, PPA_VLAN_INFO *vlan_info, uint32_t flags)
 {
-    PPE_BRDG_VLAN_FILTER_MAP filter={0};
-    PPE_VFILTER_COUNT_CFG vfilter_count={0};
+    uint32_t ig_criteria_type;
+    uint32_t ig_criteria;
     struct netif_info *ifinfo;
     uint32_t i;
     uint8_t bfMatch=0;
-    int32_t res;
+    int32_t max_entries, res;
+
+    uint32_t tmp_ig_criteria, tmp_new_vci, tmp_out_vlan_ix, in_out_etag_ctrl,  tmp_qid, tmp_vlan_port_map;
 
     switch ( vlan_match_field->match_flags )
     {
@@ -1935,33 +1681,38 @@ int32_t ifx_ppa_vlan_filter_del(PPA_VLAN_MATCH_FIELD *vlan_match_field, PPA_VLAN
             ppa_netif_put(ifinfo);
             return IFX_FAILURE;
         }
-        filter.ig_criteria_type    = IFX_PPA_BRG_VLAN_IG_COND_TYPE_DEF;
-        filter.ig_criteria         = ifinfo->phys_port;
+        ig_criteria_type    = IFX_PPA_BRG_VLAN_IG_COND_TYPE_DEF;
+        ig_criteria         = ifinfo->phys_port;
         ppa_netif_put(ifinfo);
         break;
     case PPA_F_VLAN_FILTER_IP_SRC:
-        filter.ig_criteria_type    = IFX_PPA_BRG_VLAN_IG_COND_TYPE_SRC_IP;
-        filter.ig_criteria         = vlan_match_field->match_field.ip_src;
+        ig_criteria_type    = IFX_PPA_BRG_VLAN_IG_COND_TYPE_SRC_IP;
+        ig_criteria         = vlan_match_field->match_field.ip_src;
         break;
     case PPA_F_VLAN_FILTER_ETH_PROTO:
-        filter.ig_criteria_type    = IFX_PPA_BRG_VLAN_IG_COND_TYPE_ETH_TYPE;
-        filter.ig_criteria         = vlan_match_field->match_field.eth_protocol;
+        ig_criteria_type    = IFX_PPA_BRG_VLAN_IG_COND_TYPE_ETH_TYPE;
+        ig_criteria         = vlan_match_field->match_field.eth_protocol;
         break;
     case PPA_F_VLAN_FILTER_VLAN_TAG:
-        filter.ig_criteria_type    = IFX_PPA_BRG_VLAN_IG_COND_TYPE_VLAN;
-        filter.ig_criteria         = vlan_match_field->match_field.ingress_vlan_tag;
+        ig_criteria_type    = IFX_PPA_BRG_VLAN_IG_COND_TYPE_VLAN;
+        ig_criteria         = vlan_match_field->match_field.ingress_vlan_tag;
         break;
     default:
         return IFX_FAILURE;
     }
 
     //check whether there is such kind of vlan filter to delete
-    vfilter_count.vfitler_type = filter.ig_criteria_type;
-    ifx_ppa_drv_get_max_vfilter_entries( &vfilter_count, 0 );
-    for ( i = 0; i < vfilter_count.num; i++ )
+    max_entries = get_max_vfilter_entries( ig_criteria_type );
+    for ( i = 0; i < max_entries; i++ )
     {
-        filter.entry = i;
-        if ( (res = ifx_ppa_drv_get_vlan_map(&filter , 0) ) != -1 ) //get fail. break;
+        if ( (res = get_vlan_map(ig_criteria_type,
+                                 i,
+                                 &tmp_ig_criteria,
+                                 &tmp_new_vci,
+                                 &tmp_qid,
+                                 &tmp_out_vlan_ix,
+                                 &in_out_etag_ctrl,
+                                 &tmp_vlan_port_map ) ) != -1 ) //get fail. break;
         {
             bfMatch = 1;
             break;
@@ -1976,9 +1727,9 @@ int32_t ifx_ppa_vlan_filter_del(PPA_VLAN_MATCH_FIELD *vlan_match_field, PPA_VLAN
     if ( res == 0 ) //blank item
         return IFX_SUCCESS;
 
-    ifx_ppa_drv_del_vlan_map( &filter, 0 );
+    del_vlan_map(ig_criteria_type, ig_criteria);
 
-    ifx_ppa_drv_del_outer_vlan_entry( &filter.out_vlan_info, 0);
+    del_outer_vlan_entry(tmp_out_vlan_ix);
 
     return IFX_SUCCESS;
 }
@@ -1991,28 +1742,31 @@ int32_t ifx_ppa_vlan_filter_get_all(int32_t *num_filters, PPA_VLAN_FILTER_CONFIG
 
 int32_t ifx_ppa_vlan_filter_del_all(uint32_t flags)
 {
-    int32_t i, j;
+    int32_t i, j, max_entries;
     uint32_t vlan_filter_type[]={PPA_F_VLAN_FILTER_IFNAME, PPA_F_VLAN_FILTER_IP_SRC, PPA_F_VLAN_FILTER_ETH_PROTO, PPA_F_VLAN_FILTER_VLAN_TAG};
-    PPE_BRDG_VLAN_FILTER_MAP filter={0};
-    PPE_VFILTER_COUNT_CFG vfilter_count={0};
+    uint32_t tmp_ig_criteria, tmp_new_vci, tmp_out_vlan_ix, in_out_etag_ctrl,  tmp_qid, tmp_vlan_port_map;
 
     for ( i = 0; i < NUM_ENTITY(vlan_filter_type); i++ )
     {
-        vfilter_count.vfitler_type = vlan_filter_type[i];
-        ifx_ppa_drv_get_max_vfilter_entries( &vfilter_count, 0);
+        max_entries = get_max_vfilter_entries(vlan_filter_type[i]);
 
-        for ( j = 0; j < vfilter_count.num; j++ )
+        for ( j = 0; j < max_entries; j++ )
         {
-            filter.ig_criteria_type = vlan_filter_type[i];
-            filter.entry = j;
-            if( ifx_ppa_drv_get_vlan_map( &filter, 0)  == 1 )
+            if( get_vlan_map(vlan_filter_type[i],
+                             j,
+                             &tmp_ig_criteria,
+                             &tmp_new_vci,
+                             &tmp_qid,
+                             &tmp_out_vlan_ix,
+                             &in_out_etag_ctrl,
+                             &tmp_vlan_port_map ) == 1 )
             {
-                ifx_ppa_drv_del_outer_vlan_entry( &filter.out_vlan_info, 0);
+                del_outer_vlan_entry(tmp_out_vlan_ix);
             }
         }
     }
 
-    ifx_ppa_drv_del_all_vlan_map( 0);
+    del_all_vlan_map();
     return IFX_SUCCESS;
 }
 
@@ -2023,26 +1777,27 @@ int32_t ifx_ppa_vlan_filter_del_all(uint32_t flags)
 int32_t ifx_ppa_get_if_stats(PPA_IFNAME *ifname, PPA_IF_STATS *p_stats, uint32_t flags)
 {
     struct netif_info *p_info;
+    uint32_t port;
     uint32_t port_flags;
-    PPE_ITF_MIB_INFO itf_mib={0};
+    struct ppe_itf_mib mib = {0};
 
     if ( !ifname || !p_stats )
         return IFX_EINVAL;
 
     if ( ppa_netif_lookup(ifname, &p_info) != IFX_SUCCESS )
         return IFX_EIO;
-    itf_mib.itf= p_info->phys_port;
+    port = p_info->phys_port;
     port_flags = p_info->flags;
     ppa_netif_put(p_info);
 
     if ( !(port_flags & NETIF_PHYS_PORT_GOT) )
         return IFX_EIO;
 
-    ifx_ppa_drv_get_itf_mib(&itf_mib, 0);
+    get_itf_mib(port, &mib);
 
-    p_stats->rx_pkts            = itf_mib.mib.ig_cpu_pkts;
-    p_stats->tx_discard_pkts    = itf_mib.mib.ig_drop_pkts;
-    p_stats->rx_bytes           = itf_mib.mib.ig_cpu_bytes;
+    p_stats->rx_pkts            = mib.ig_cpu_pkts;
+    p_stats->tx_discard_pkts    = mib.ig_drop_pkts;
+    p_stats->rx_bytes           = mib.ig_cpu_bytes;
 
     return IFX_SUCCESS;
 }
@@ -2050,33 +1805,33 @@ int32_t ifx_ppa_get_if_stats(PPA_IFNAME *ifname, PPA_IF_STATS *p_stats, uint32_t
 int32_t ifx_ppa_get_accel_stats(PPA_IFNAME *ifname, PPA_ACCEL_STATS *p_stats, uint32_t flags)
 {
     struct netif_info *p_info;
+    uint32_t port;
     uint32_t port_flags;
-    PPE_ITF_MIB_INFO mib = {0};
+    struct ppe_itf_mib mib = {0};
 
     if ( !ifname || !p_stats )
         return IFX_EINVAL;
 
     if ( ppa_netif_lookup(ifname, &p_info) != IFX_SUCCESS )
         return IFX_EIO;
+    port = p_info->phys_port;
     port_flags = p_info->flags;
     ppa_netif_put(p_info);
 
     if ( !(port_flags & NETIF_PHYS_PORT_GOT) )
         return IFX_EIO;
 
-    mib.itf = p_info->phys_port;
-    mib.flag = flags;
-    ifx_ppa_drv_get_itf_mib(&mib, 0);
+    get_itf_mib(port, &mib);
 
-    p_stats->fast_routed_tcp_pkts       = mib.mib.ig_fast_rt_ipv4_tcp_pkts + mib.mib.ig_fast_rt_ipv6_tcp_pkts;
-    p_stats->fast_routed_udp_pkts       = mib.mib.ig_fast_rt_ipv4_udp_pkts + mib.mib.ig_fast_rt_ipv6_udp_pkts;
-    p_stats->fast_routed_udp_mcast_pkts = mib.mib.ig_fast_rt_ipv4_mc_pkts;
-    p_stats->fast_drop_pkts             = mib.mib.ig_drop_pkts;
-    p_stats->fast_drop_bytes            = mib.mib.ig_drop_bytes;
-    p_stats->fast_ingress_cpu_pkts      = mib.mib.ig_cpu_pkts;
-    p_stats->fast_ingress_cpu_bytes     = mib.mib.ig_cpu_bytes;
-    p_stats->fast_bridged_ucast_pkts    = mib.mib.ig_fast_brg_pkts;
-    p_stats->fast_bridged_bytes         = mib.mib.ig_fast_brg_bytes;
+    p_stats->fast_routed_tcp_pkts       = mib.ig_fast_rt_ipv4_tcp_pkts + mib.ig_fast_rt_ipv6_tcp_pkts;
+    p_stats->fast_routed_udp_pkts       = mib.ig_fast_rt_ipv4_udp_pkts + mib.ig_fast_rt_ipv6_udp_pkts;
+    p_stats->fast_routed_udp_mcast_pkts = mib.ig_fast_rt_ipv4_mc_pkts;
+    p_stats->fast_drop_pkts             = mib.ig_drop_pkts;
+    p_stats->fast_drop_bytes            = mib.ig_drop_bytes;
+    p_stats->fast_ingress_cpu_pkts      = mib.ig_cpu_pkts;
+    p_stats->fast_ingress_cpu_bytes     = mib.ig_cpu_bytes;
+    p_stats->fast_bridged_ucast_pkts    = mib.ig_fast_brg_pkts;
+    p_stats->fast_bridged_bytes         = mib.ig_fast_brg_bytes;
 
     return IFX_SUCCESS;
 }
@@ -2088,7 +1843,6 @@ int32_t ifx_ppa_get_accel_stats(PPA_IFNAME *ifname, PPA_ACCEL_STATS *p_stats, ui
 int32_t ifx_ppa_set_if_mac_address(PPA_IFNAME *ifname, uint8_t *mac_addr, uint32_t flags)
 {
     struct netif_info *ifinfo;
-    PPE_ROUTE_MAC_INFO mac_info={0};
 
     if ( !ifname || !mac_addr )
         return IFX_EINVAL;
@@ -2098,8 +1852,7 @@ int32_t ifx_ppa_set_if_mac_address(PPA_IFNAME *ifname, uint8_t *mac_addr, uint32
 
     if ( (ifinfo->flags & NETIF_MAC_ENTRY_CREATED) )
     {
-        mac_info.mac_ix= ifinfo->mac_entry;
-        ifx_ppa_drv_del_mac_entry(&mac_info, 0);
+        del_mac_entry(ifinfo->mac_entry);
         ifinfo->mac_entry = ~0;
         ifinfo->flags &= ~NETIF_MAC_ENTRY_CREATED;
     }
@@ -2107,12 +1860,8 @@ int32_t ifx_ppa_set_if_mac_address(PPA_IFNAME *ifname, uint8_t *mac_addr, uint32
     ppa_memcpy(ifinfo->mac, mac_addr, PPA_ETH_ALEN);
     ifinfo->flags |= NETIF_MAC_AVAILABLE;
 
-    ppa_memcmp(mac_info.mac, mac_addr, sizeof(mac_info.mac));
-    if ( ifx_ppa_drv_add_mac_entry( &mac_info, 0) == IFX_SUCCESS )
-    {
-        ifinfo->mac_entry = mac_info.mac_ix;
+    if ( add_mac_entry(mac_addr, &ifinfo->mac_entry) == IFX_SUCCESS )
         ifinfo->flags |= NETIF_MAC_ENTRY_CREATED;
-    }
 
     ppa_netif_put(ifinfo);
 
@@ -2171,14 +1920,9 @@ int32_t ifx_ppa_get_if(int32_t *num_ifs, PPA_IFINFO **ifinfo, uint32_t flags)
         return IFX_EINVAL;
 
     p_ifinfo = (PPA_IFINFO *)ppa_malloc(100 * sizeof(PPA_IFINFO));  //  assume max 100 netif
-    if(!p_ifinfo){
-        return IFX_ENOMEM;
-    }
 
-    if ( ppa_netif_start_iteration(&pos, &info) != IFX_SUCCESS ){
-        ppa_free(p_ifinfo);
+    if ( ppa_netif_start_iteration(&pos, &info) != IFX_SUCCESS )
         return IFX_FAILURE;
-    }
 
     do
     {
@@ -2206,7 +1950,7 @@ int32_t ifx_ppa_get_if(int32_t *num_ifs, PPA_IFINFO **ifinfo, uint32_t flags)
 
 int32_t ifx_ppa_multicast_pkt_srcif_add(PPA_BUF *pkt_buf, PPA_NETIF *rx_if)
 {
-    IP_ADDR_C ip={0};
+    IPADDR ip;
     struct mc_group_list_item *p_item;
     struct netif_info *p_netif_info;
     int32_t res = IFX_PPA_SESSION_NOT_ADDED;
@@ -2216,21 +1960,17 @@ int32_t ifx_ppa_multicast_pkt_srcif_add(PPA_BUF *pkt_buf, PPA_NETIF *rx_if)
         rx_if = ppa_get_pkt_src_if( pkt_buf);
     }
 
-    //Now it only support IPv4 yet
-    ip.ip.ip = ppa_get_pkt_src_ip2( pkt_buf);
-    ip.f_ipv6 = 0;
-
-    if( ip.ip.ip == 0 )
+    ip = ppa_get_pkt_src_ip2( pkt_buf);
+    if( ip == 0 )
     {
         return res;
     }
 
-    if( mc_updating_flag ) return IFX_PPA_SESSION_NOT_ADDED;
     if ( ppa_lookup_mc_group(ip, &p_item) == IFX_PPA_SESSION_EXISTS )
     {
         if( p_item->src_netif &&  p_item->src_netif != rx_if )
         { /*at present, we don't allowed to change multicast src_if */
-            ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "Not matched src if: original srcif is %s, but new srcif is %s: %d.%d.%d.%d\n", ppa_get_netif_name(p_item->src_netif), ppa_get_netif_name(rx_if), ip.ip.ip >> 24, (ip.ip.ip >> 16) & 0xFF, (ip.ip.ip >> 8) & 0xFF, ip.ip.ip & 0xFF);
+            ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "Not matched src if: original srcif is %s, but new srcif is %s: %d.%d.%d.%d\n", ppa_get_netif_name(p_item->src_netif), ppa_get_netif_name(rx_if), ip >> 24, (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF);
             return res;
         }
         if( p_item->flags & SESSION_ADDED_IN_HW )
@@ -2246,7 +1986,7 @@ int32_t ifx_ppa_multicast_pkt_srcif_add(PPA_BUF *pkt_buf, PPA_NETIF *rx_if)
         //  add to HW if possible
         if (  ppa_netif_lookup( ppa_get_netif_name( rx_if), &p_netif_info) != IFX_SUCCESS )
         {
-            ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ifx_ppa_multicast_pkt_srcif_add cannot get interface %s for  multicast session info: %d.%d.%d.%d\n", ppa_get_netif_name(rx_if), ip.ip.ip >> 24, (ip.ip.ip >> 16) & 0xFF, (ip.ip.ip >> 8) & 0xFF, ip.ip.ip & 0xFF) ;
+            ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ifx_ppa_multicast_pkt_srcif_add cannot get interface %s for  multicast session info: %d.%d.%d.%d\n", ppa_get_netif_name(rx_if), ip >> 24, (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF) ;
             return IFX_PPA_SESSION_NOT_ADDED;
         }
 
@@ -2275,21 +2015,18 @@ int32_t ifx_ppa_multicast_pkt_srcif_add(PPA_BUF *pkt_buf, PPA_NETIF *rx_if)
 
             if( ppa_hw_add_mc_group(p_item) != IFX_SUCCESS )
             {
-                ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ppa_hw_add_mc_group(%d.%d.%d.%d): fail ???", ip.ip.ip >> 24, (ip.ip.ip >> 16) & 0xFF, (ip.ip.ip >> 8) & 0xFF, ip.ip.ip& 0xFF);
+                ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ppa_hw_add_mc_group(%d.%d.%d.%d): fail ???", ip >> 24, (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF);
             }
             else
             {
-#if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
-                ifx_ppa_pwm_activate_module();
-#endif
                 res = IFX_PPA_SESSION_ADDED;
-                ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ppa_hw_add_mc_group(%d.%d.%d.%d): sucessfully", ip.ip.ip >> 24, (ip.ip.ip >> 16) & 0xFF, (ip.ip.ip >> 8) & 0xFF, ip.ip.ip & 0xFF);
+                ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "ppa_hw_add_mc_group(%d.%d.%d.%d): sucessfully", ip >> 24, (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF);
             }
         }
     }
     else
     {
-        ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "Not found the multicast group in existing list:%u.%u.%u.%u\n", NIPQUAD((ip.ip.ip)) );
+        ppa_debug(DBG_ENABLE_MASK_DUMP_MC_GROUP, "Not found the multicast group in existing list:%u.%u.%u.%u\n", NIPQUAD(ip) );
     }
 
     return res;
@@ -2299,10 +2036,8 @@ int32_t ifx_ppa_hook_wan_mii0_vlan_range_add(PPA_VLAN_RANGE *vlan_range, uint32_
 {
     if ( vlan_range )
     {
-        PPE_WAN_VID_RANGE vid={0};
         dbg("vlanrange: from %x to %x", vlan_range->start_vlan_range, vlan_range->end_vlan_range);
-        vid.vid = (vlan_range->start_vlan_range & 0xFFF ) | ( (vlan_range->end_vlan_range & 0xFFF ) << 16) ;
-        ifx_ppa_drv_set_mixed_wan_vlan_id( &vid, 0 );
+        set_wan_vlan_id( (vlan_range->start_vlan_range & 0xFFF ) | ( (vlan_range->end_vlan_range & 0xFFF ) << 16) );
 
         return IFX_SUCCESS;
     }
@@ -2313,9 +2048,7 @@ int32_t ifx_ppa_hook_wan_mii0_vlan_range_del(PPA_VLAN_RANGE *vlan_range, int32_t
 {
     if ( vlan_range )
     {
-        PPE_WAN_VID_RANGE vid = {0};
-        vid.vid = (vlan_range->start_vlan_range & 0xFFF ) | ( (vlan_range->end_vlan_range & 0xFFF ) << 16) ;
-        ifx_ppa_drv_set_mixed_wan_vlan_id(&vid, 0);
+        set_wan_vlan_id(0);
         return IFX_SUCCESS;
     }
 
@@ -2326,12 +2059,10 @@ int32_t ifx_ppa_hook_wan_mii0_vlan_ranges_get(int32_t *num_ranges, PPA_VLAN_RANG
 {
     if ( vlan_ranges && num_ranges )
     {
-        PPE_WAN_VID_RANGE vlanid = {0};
+        uint32_t vlanid = get_wan_vlan_id();
 
-        ifx_ppa_drv_get_mixed_wan_vlan_id(&vlanid, 0);
-
-        vlan_ranges->start_vlan_range = vlanid.vid& 0xFFF;
-        vlan_ranges->end_vlan_range = ( vlanid.vid>> 12 ) & 0xFFF;
+        vlan_ranges->start_vlan_range = vlanid & 0xFFF;
+        vlan_ranges->end_vlan_range = ( vlanid >> 12 ) & 0xFFF;
 
         *num_ranges = 1;
         return IFX_SUCCESS;
@@ -2342,9 +2073,14 @@ int32_t ifx_ppa_hook_wan_mii0_vlan_ranges_get(int32_t *num_ranges, PPA_VLAN_RANG
 
 int32_t ifx_ppa_get_max_entries(PPA_MAX_ENTRY_INFO *max_entry, uint32_t flags)
 {
+    uint32_t max_routing_num=0;
     if( !max_entry ) return IFX_FAILURE;
 
-    ifx_ppa_drv_get_max_entries(max_entry, 0);
+    get_max_route_entries( &max_routing_num, &max_entry->max_mc_entries);
+    max_entry->max_lan_entries = max_routing_num/2;
+    max_entry->max_wan_entries = max_routing_num/2;
+
+    get_max_bridging_entries( &max_entry->max_bridging_entries );
 
     return IFX_SUCCESS;
 }
@@ -2390,4 +2126,3 @@ EXPORT_SYMBOL(ifx_ppa_del_if);
 EXPORT_SYMBOL(ifx_ppa_get_max_entries);
 EXPORT_SYMBOL( ppa_ip_sprintf);
 EXPORT_SYMBOL(ppa_ip_comare);
-EXPORT_SYMBOL(ifx_ppa_avm_mini_init);

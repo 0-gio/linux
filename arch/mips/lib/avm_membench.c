@@ -22,7 +22,7 @@
 #endif
 #if defined(CONFIG_MIPS_UR8)
     #include <ur8_clk.h>
-#elif defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
+#elif defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x)
     #include <atheros.h>
     #include <asm/mach_avm.h>
 #endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
@@ -35,33 +35,23 @@
     extern unsigned int ar7240_cpu_freq, ar7240_ahb_freq, ar7240_ddr_freq;
     #define CPU_CLOCK           ar7240_cpu_freq
     #define BUS_CLOCK           ar7240_ddr_freq
-    #define WORTBREITE          16
 #elif defined(CONFIG_MACH_AR724x) 
     extern unsigned int ath_cpu_freq, ath_ahb_freq, ath_ddr_freq;
     #define CPU_CLOCK           ath_cpu_freq
     #define BUS_CLOCK           ath_ddr_freq
-    #define WORTBREITE          16
-#elif defined(CONFIG_MACH_AR934x) 
+#elif defined(CONFIG_MACH_AR934x)
     extern unsigned int ath_cpu_freq, ath_ahb_freq, ath_ddr_freq;
     #define CPU_CLOCK           ath_get_clock(avm_clock_id_cpu)
     #define BUS_CLOCK           ath_get_clock(avm_clock_id_ddr)
-    #define WORTBREITE          (is_ar9341() ? 16 : 32)
-#elif defined(CONFIG_MACH_QCA955x)
-    extern unsigned int ath_cpu_freq, ath_ahb_freq, ath_ddr_freq;
-    #define CPU_CLOCK           500
-    #define BUS_CLOCK           250
-    #define WORTBREITE          16
 #elif defined(CONFIG_MIPS_UR8)
     #define CPU_CLOCK           ur8_get_clock(avm_clock_id_cpu)
     #define BUS_CLOCK           ur8_get_clock(avm_clock_id_vbus)
-    #define WORTBREITE          16
-#elif defined(CONFIG_LANTIQ)
+#elif defined(CONFIG_AR9) || defined(CONFIG_VR9)
     extern u32 ifx_get_ddr_hz(void);
     extern unsigned int ifx_get_cpu_hz(void);
 
     #define CPU_CLOCK           ifx_get_cpu_hz()
-    #define BUS_CLOCK           ifx_get_ddr_hz() * 2
-    #define WORTBREITE          16
+    #define BUS_CLOCK           ifx_get_ddr_hz()
 #else
     #error "Unknown Architecture!!!"
 #endif
@@ -477,10 +467,6 @@ int do_dettmer_bench(char *argv_read, char* argv_mb, char *argv_mhz)
     {
         char *kmem = kmalloc(512, GFP_ATOMIC);
         uint32_t counter = 0;
-        if(!kmem) {
-            printk(KERN_EMERG "[%s:%d]error: kmalloc failed\n", __FUNCTION__, __LINE__);
-            return -1;
-        }
         // set start address
         // get starting time
         start = get_timer(0);
@@ -643,7 +629,6 @@ int do_dettmer_bench(char *argv_read, char* argv_mb, char *argv_mhz)
                 start = get_timer(0);
             }
         }
-        kfree(kmem);
 
     }else
     {
@@ -820,7 +805,7 @@ static void print_head(char *buf, off_t off, int *len, int loops, int wortbreite
     *len += sprintf(buf + off + *len, "=============================================\n");
     *len += sprintf(buf + off + *len, "IRQs: off (alle Tests mit deaktivierten IRQs)\n");
     *len += sprintf(buf + off + *len, "CPU-Clock: %u\n", CPU_CLOCK);
-    *len += sprintf(buf + off + *len, "RAM-Clock: %u (eff. Datentaktrate)\n", BUS_CLOCK);
+    *len += sprintf(buf + off + *len, "RAM-Clock: %u\n", BUS_CLOCK);
     *len += sprintf(buf + off + *len, "BUS-Breite (Word=): %d Bit\n", wortbreite);
     *len += sprintf(buf + off + *len, "Measure-Time: %d * %d.%ds\n\n", loops, ZEIT_S, ZEIT_MS);
 
@@ -913,7 +898,12 @@ static void print_write(char *buf, off_t off, int *len, int loops, int wortbreit
 static int do_complete_membench(char *buf, char **start, off_t off, int count, int *eof, void *data) {
     int len = 0;
 	int loops = 1;
-	int wortbreite = WORTBREITE;
+#if defined(CONFIG_MACH_AR934x)
+	int wortbreite = 32;
+#else /*--- #if defined(CONFIG_MACH_AR934x) ---*/
+	int wortbreite = 16;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_AR934x) ---*/
+
     char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 
     if(kmem) {
@@ -970,7 +960,11 @@ static int do_help(char *buf, char **start, off_t off, int count, int *eof, void
 static int do_read_extreme(char *buf, char **start, off_t off, int count, int *eof, void *data) {
     int len = 0;
 	int loops = 1;
-    int wortbreite = WORTBREITE;
+#if defined(CONFIG_MACH_AR934x)
+	int wortbreite = 32;
+#else /*--- #if defined(CONFIG_MACH_AR934x) ---*/
+	int wortbreite = 16;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_AR934x) ---*/
 
     char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 
@@ -994,7 +988,11 @@ static int do_read_extreme(char *buf, char **start, off_t off, int count, int *e
 static int do_read_pipe(char *buf, char **start, off_t off, int count, int *eof, void *data) {
     int len = 0;
 	int loops = 1;
-    int wortbreite = WORTBREITE;
+#if defined(CONFIG_MACH_AR934x)
+	int wortbreite = 32;
+#else /*--- #if defined(CONFIG_MACH_AR934x) ---*/
+	int wortbreite = 16;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_AR934x) ---*/
 
     char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 
@@ -1018,7 +1016,11 @@ static int do_read_pipe(char *buf, char **start, off_t off, int count, int *eof,
 static int do_read_write(char *buf, char **start, off_t off, int count, int *eof, void *data) {
     int len = 0;
 	int loops = 1;
-    int wortbreite = WORTBREITE;
+#if defined(CONFIG_MACH_AR934x)
+	int wortbreite = 32;
+#else /*--- #if defined(CONFIG_MACH_AR934x) ---*/
+	int wortbreite = 16;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_AR934x) ---*/
 
     char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 
@@ -1042,7 +1044,11 @@ static int do_read_write(char *buf, char **start, off_t off, int count, int *eof
 static int do_write(char *buf, char **start, off_t off, int count, int *eof, void *data) {
     int len = 0;
 	int loops = 1;
-    int wortbreite = WORTBREITE;
+#if defined(CONFIG_MACH_AR934x)
+	int wortbreite = 32;
+#else /*--- #if defined(CONFIG_MACH_AR934x) ---*/
+	int wortbreite = 16;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_AR934x) ---*/
 
     char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 

@@ -1,3 +1,4 @@
+#include <linux/autoconf.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/new_capi.h>

@@ -82,7 +82,6 @@ enum {
     IFX_GPIO_MODULE_USB,
     IFX_GPIO_MODULE_INTERNAL_SWITCH,
     IFX_GPIO_MODULE_PCI,
-    IFX_GPIO_MODULE_PCIE,
     IFX_GPIO_MODULE_NAND,
     IFX_GPIO_MODULE_PPA,
     IFX_GPIO_MODULE_TAPI_VMMC,
@@ -102,10 +101,9 @@ enum {
     IFX_GPIO_MODULE_PAGE,   //  page button gpio
     IFX_GPIO_MODULE_DECT,   //  DECT
     IFX_GPIO_MODULE_SI,
-    IFX_GPIO_MODULE_SWRESET,// sw reset button
+    IFX_GPIO_MODULE_PCIE,
     IFX_GPIO_MODULE_PIGLET,
     IFX_GPIO_MODULE_PCMLINK,
-    IFX_GPIO_MODULE_TDMCHECK,
     IFX_GPIO_MODULE_SYSTEM,
     IFX_GPIO_MODULE_EXTPHY_INT,
     IFX_GPIO_MODULE_EXTPHY_MDIO,
@@ -113,8 +111,6 @@ enum {
     IFX_GPIO_MODULE_EXTPHY_25MHZ_CLOCK,
     IFX_GPIO_MODULE_FPGA,
     IFX_GPIO_MODULE_WLAN_OFFLOAD_WASP_RESET,
-    IFX_GPIO_MODULE_WLAN_PEACOCK_RESET,
-    IFX_GPIO_MODULE_PLL,
     //  add more component in the future
     IFX_GPIO_MODULE_MAX,
     //  flag to init module during system bootup no matter whether this module is loaded or not
@@ -134,7 +130,6 @@ enum {
         "USB",                              \
         "INT_SW",                           \
         "PCI",                              \
-        "PCIE",                             \
         "NAND",                             \
         "PPA",                              \
         "TAPI-VMMC",                        \
@@ -154,19 +149,16 @@ enum {
         "PAGE_BUTTON",                      \
         "DECT",                             \
         "SERIAL_IN",                        \
-        "SWRESET",                          \
+        "PCIE",                             \
         "PIGLET",                           \
         "PCMLINK",                          \
-        "TDMCHECK",                         \
         "SYSTEM",                           \
         "EXTPHY_INT",                       \
         "EXTPHY_MDIO",                      \
         "EXTPHY_RESET",                     \
         "EXTPHY_25MHZ_CLOCK",               \
         "FPGA",                             \
-        "WLAN_OFFLOAD_WASP_RESET",          \
-        "WLAN_PEACOCK_RESET",               \
-        "PLL"                               \
+        "WLAN_OFFLOAD_WASP_RESET"           \
     }
 
 

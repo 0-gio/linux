@@ -305,7 +305,7 @@ static int proc_write_mib(struct file *, const char *, unsigned long, void *);
   static int proc_read_dbg(char *, char **, off_t, int, int *, void *);
   static int proc_write_dbg(struct file *, const char *, unsigned long, void *);
   static int proc_write_mem(struct file *, const char *, unsigned long, void *);
- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
+ #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
   static int proc_read_pp32(char *, char **, off_t, int, int *, void *);
   static int proc_write_pp32(struct file *, const char *, unsigned long, void *);
  #endif
@@ -352,9 +352,7 @@ static INLINE void init_tx_tables(void);
 #else
   static inline void ifx_push_oam(unsigned char *dummy) {}
 #endif
-
-// TKL: CPE_MEI nicht im Kernel einkonfiguriert, wird aber vom DSL_SDK implementiert
-#if defined(CONFIG_IFXMIPS_DSL_CPE_MEI) || defined(CONFIG_IFXMIPS_DSL_CPE_MEI_MODULE) || defined(CONFIG_IFX_PPA_AVM_USAGE)
+#if defined(CONFIG_IFXMIPS_DSL_CPE_MEI) || defined(CONFIG_IFXMIPS_DSL_CPE_MEI_MODULE)
  #if !defined(ENABLE_LED_FRAMEWORK) || !ENABLE_LED_FRAMEWORK
   extern int ifx_mei_atm_led_blink(void) __attribute__ ((weak));
  #endif
@@ -379,9 +377,7 @@ static INLINE void init_tx_tables(void);
 #else
   static struct sk_buff* (*ifx_atm_alloc_tx)(struct atm_vcc *, unsigned int) = NULL;
 #endif
-
-// TKL: CPE_MEI nicht im Kernel einkonfiguriert, wird aber vom DSL_SDK implementiert
-#if defined(CONFIG_IFXMIPS_DSL_CPE_MEI) || defined(CONFIG_IFXMIPS_DSL_CPE_MEI_MODULE) || defined(CONFIG_IFX_PPA_AVM_USAGE)
+#if defined(CONFIG_IFXMIPS_DSL_CPE_MEI) || defined(CONFIG_IFXMIPS_DSL_CPE_MEI_MODULE)
   extern int (*ifx_mei_atm_showtime_enter)(struct port_cell_info *, void *) __attribute__ ((weak));
   extern int (*ifx_mei_atm_showtime_exit)(void) __attribute__ ((weak));
 #else
@@ -2089,7 +2085,7 @@ static INLINE void proc_file_create(void)
     if ( res != NULL )
        res->write_proc = proc_write_mem;
 
- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
+ #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
     res = create_proc_entry("pp32",
                             0,
                             g_atm_dir);
@@ -2164,7 +2160,7 @@ static INLINE void proc_file_delete(void)
 #endif
 
 #if defined(ENABLE_DBG_PROC) && ENABLE_DBG_PROC
- #if defined(CONFIG_AR9) || defined(CONFIG_VR9)  || defined(CONFIG_AR10) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
+ #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
     remove_proc_entry("pp32", g_atm_dir);
  #endif
 
@@ -2678,7 +2674,7 @@ static int proc_write_mem(struct file *file, const char *buf, unsigned long coun
     return count;
 }
 
- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10)
+ #if defined(CONFIG_AR9) || defined(CONFIG_VR9)
 
 static int proc_read_pp32(char *page, char **start, off_t off, int count, int *eof, void *data)
 {

@@ -21,8 +21,5 @@ obj-$(CONFIG_TFFS)	+= tffs_init.o tffs_open.o \
 
 obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_panic.o
 ifdef CONFIG_VR9
-obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_direct_spi_lantiq.o
-endif
-ifdef CONFIG_AR10
-obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_direct_spi_lantiq.o
+obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_direct_spi_vr9.o
 endif

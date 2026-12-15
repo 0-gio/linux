@@ -3128,10 +3128,14 @@ static int32_t handle_hc_n_intr (ifxhcd_hcd_t *_ifxhcd, uint32_t _num)
 	ifxhcd_hc_t      *ifxhc;
 	ifxusb_hc_regs_t *hc_regs;
 	ifxhcd_urbd_t     *urbd;
+	unsigned long     flags;
 
 	int retval = 0;
 
 	IFX_DEBUGPL(DBG_HCDV, "--Host Channel Interrupt--, Channel %d\n", _num);
+
+	/*== AVM/BC 20101111 Lock needed ==*/
+	SPIN_LOCK_IRQSAVE(&_ifxhcd->lock, flags);
 
 	ifxhc = &_ifxhcd->ifxhc[_num];
 	hc_regs = _ifxhcd->core_if.hc_regs[_num];
@@ -3174,6 +3178,8 @@ static int32_t handle_hc_n_intr (ifxhcd_hcd_t *_ifxhcd, uint32_t _num)
 
 	/* == 20110901 AVM/WK Fix: Never clear possibly new intvals ==*/
 	//ifxusb_wreg(&hc_regs->hcint,hcintval);
+
+	SPIN_UNLOCK_IRQRESTORE(&_ifxhcd->lock, flags);
 
 	return retval;
 }
@@ -3219,9 +3225,12 @@ static int32_t handle_sof_intr (ifxhcd_hcd_t *_ifxhcd)
 	hfnum_data_t hfnum;
 	uint32_t fndiff;
 
+	unsigned long flags;
 #ifdef __USE_TIMER_4_SOF__
 	uint32_t wait_for_sof = 0x10000;
 #endif
+
+	SPIN_LOCK_IRQSAVE(&_ifxhcd->lock, flags);
 
 	{
 		int               num_channels;
@@ -3400,11 +3409,12 @@ static int32_t handle_sof_intr (ifxhcd_hcd_t *_ifxhcd)
 		}
 #endif
 	}
+	SPIN_UNLOCK_IRQRESTORE(&_ifxhcd->lock, flags);
 
 	if(ready_on)
 		select_eps(_ifxhcd);
 	else if(active_on)
-		process_channels_sub(_ifxhcd);
+		process_channels(_ifxhcd);
 
 	/* Clear interrupt */
 	{
@@ -3651,29 +3661,22 @@ int32_t ifxhcd_handle_intr (ifxhcd_hcd_t *_ifxhcd)
 {
 	int retval = 0;
 
-	unsigned long     flags;
-
 	ifxusb_core_if_t *core_if = &_ifxhcd->core_if;
 	/* AVM/BC 20101111 Unnecesary variable removed*/
 	//gint_data_t gintsts,gintsts2;
 	gint_data_t gintsts;
 
-	SPIN_LOCK_IRQSAVE(&_ifxhcd->lock, flags);
-
 	/* Check if HOST Mode */
 	if (ifxusb_is_device_mode(core_if))
 	{
-		SPIN_UNLOCK_IRQRESTORE(&_ifxhcd->lock, flags);
 		IFX_ERROR("%s() CRITICAL!  IN DEVICE MODE\n", __func__);
 		return 0;
 	}
 
 	gintsts.d32 = ifxusb_read_core_intr(core_if);
 
-	if (!gintsts.d32) {
-		SPIN_UNLOCK_IRQRESTORE(&_ifxhcd->lock, flags);
+	if (!gintsts.d32)
 		return 0;
-	}
 
 	//Common INT
 	if (gintsts.b.modemismatch)
@@ -3733,8 +3736,5 @@ int32_t ifxhcd_handle_intr (ifxhcd_hcd_t *_ifxhcd)
 				retval |= handle_hc_n_intr (_ifxhcd, i);
 		gintsts.b.hcintr=0;
 	}
-
-	SPIN_UNLOCK_IRQRESTORE(&_ifxhcd->lock, flags);
-
 	return retval;
 }

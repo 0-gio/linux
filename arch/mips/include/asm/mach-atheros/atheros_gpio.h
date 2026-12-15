@@ -92,7 +92,7 @@ enum _hw_gpio_function {
 #ifdef CONFIG_MACH_AR724x
     FUNCTION2_PIN = 2,
     FUNCTION3_PIN = 3,
-#elif defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
+#elif defined(CONFIG_MACH_AR934x)
     /*--- mit dem Wasp koennen beliebige Funktionen auf beliebige Pins multiplexed werden ---*/
     FUNCTION_TDM_FS   = 2,
     FUNCTION_TDM_CLK  = 3,
@@ -186,146 +186,58 @@ struct _gpio_function gpio_func_hw96[] = {
  * FRITZ!Box 6810 LTE (ab C-Karten)
 \*------------------------------------------------------------------------------------------*/
 struct _gpio_function gpio_func_hw180[] = {
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  0:  JTCK            ---*/
-    { IGNORE_FUNCTION,        GPIO_INPUT_PIN  },  /*--- GPIO  1:  JTDI            ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  2:  JTDO            ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  3:  JTMS            ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO  4:  WLAN_TASTER     ---*/
-    { GPIO_OUT_SPI_CS_0,      GPIO_OUTPUT_PIN },  /*--- GPIO  5:  SPI_CS          ---*/
-    { GPIO_OUT_SPI_CLK,       GPIO_OUTPUT_PIN },  /*--- GPIO  6:  SPI_CLK         ---*/
-    { GPIO_OUT_SPI_MOSI,      GPIO_OUTPUT_PIN },  /*--- GPIO  7:  SPI_MOSI        ---*/
-    { GPIO_IN_SPI_MISO,       GPIO_INPUT_PIN  },  /*--- GPIO  8:  SPI_MISO        ---*/
-    { GPIO_IN_UART0_SIN,      GPIO_INPUT_PIN  },  /*--- GPIO  9:  UART_I_DECT     ---*/
-    { GPIO_OUT_UART0_SOUT,    GPIO_OUTPUT_PIN },  /*--- GPIO 10:  UART_SOUT       ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 11:  /DECT_RSTN      ---*/
-    { GPIO_IN_SLIC_PCM_FS,    GPIO_INPUT_PIN  },  /*--- GPIO 12:  TDM_FSC (slave) ---*/
-    { GPIO_IN_I2S_MCLK,       GPIO_INPUT_PIN  },  /*--- GPIO 13:  TDM_DCL (slave) ---*/
-    { GPIO_OUT_SLIC_DATA_OUT, GPIO_OUTPUT_PIN },  /*--- GPIO 14:  TDM_DO          ---*/
-    { GPIO_IN_SLIC_DATA_IN,   GPIO_INPUT_PIN  },  /*--- GPIO 15:  TDM_DI          ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO 16:  DECT_TASTER     ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 17:  /DECT_INT       ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 18:  LED1            ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 19:  LED2            ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 20:  LED3            ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 21:  LED4            ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN }   /*--- GPIO 22:  LED5            ---*/
+    { IGNORE_FUNCTION,     GPIO_OUTPUT_PIN },  /*--- GPIO  0:  JTCK        ---*/
+    { IGNORE_FUNCTION,     GPIO_INPUT_PIN  },  /*--- GPIO  1:  JTDI        ---*/
+    { IGNORE_FUNCTION,     GPIO_OUTPUT_PIN },  /*--- GPIO  2:  JTDO        ---*/
+    { IGNORE_FUNCTION,     GPIO_OUTPUT_PIN },  /*--- GPIO  3:  JTMS        ---*/
+    { NO_FUNCTION,         GPIO_INPUT_PIN  },  /*--- GPIO  4:  WLAN_TASTER ---*/
+    { GPIO_OUT_SPI_CS_0,   GPIO_OUTPUT_PIN },  /*--- GPIO  5:  SPI_CS      ---*/
+    { GPIO_OUT_SPI_CLK,    GPIO_OUTPUT_PIN },  /*--- GPIO  6:  SPI_CLK     ---*/
+    { GPIO_OUT_SPI_MOSI,   GPIO_OUTPUT_PIN },  /*--- GPIO  7:  SPI_MOSI    ---*/
+    { GPIO_IN_SPI_MISO,    GPIO_INPUT_PIN  },  /*--- GPIO  8:  SPI_MISO    ---*/
+    { GPIO_IN_UART0_SIN,   GPIO_INPUT_PIN  },  /*--- GPIO  9:  UART_I_DECT ---*/
+    { GPIO_OUT_UART0_SOUT, GPIO_OUTPUT_PIN },  /*--- GPIO 10:  UART_SOUT   ---*/
+    { NO_FUNCTION,         GPIO_OUTPUT_PIN },  /*--- GPIO 11:  /DECT_RSTN  ---*/
+    { GPIO_IN_SLIC_PCM_FS, GPIO_INPUT_PIN },   /*--- GPIO 12:  TDM_FSC (slave) ---*/
+    { GPIO_IN_I2S_MCLK,    GPIO_INPUT_PIN },   /*--- GPIO 13:  TDM_DCL (slave) ---*/
+    { GPIO_OUT_SLIC_DATA_OUT, GPIO_OUTPUT_PIN },  /*--- GPIO 14:  TDM_DO       ---*/
+    { GPIO_IN_SLIC_DATA_IN,   GPIO_INPUT_PIN },   /*--- GPIO 15:  TDM_DI       ---*/
+    { NO_FUNCTION,         GPIO_INPUT_PIN  },  /*--- GPIO 16:  DECT_TASTER ---*/
+    { NO_FUNCTION,         GPIO_OUTPUT_PIN },  /*--- GPIO 17:  /DECT_INT   ---*/
+    { NO_FUNCTION,         GPIO_OUTPUT_PIN },  /*--- GPIO 18:  LED1        ---*/
+    { NO_FUNCTION,         GPIO_OUTPUT_PIN },  /*--- GPIO 19:  LED2        ---*/
+    { NO_FUNCTION,         GPIO_OUTPUT_PIN },  /*--- GPIO 20:  LED3        ---*/
+    { NO_FUNCTION,         GPIO_OUTPUT_PIN },  /*--- GPIO 21:  LED4        ---*/
+    { NO_FUNCTION,         GPIO_OUTPUT_PIN }   /*--- GPIO 22:  LED5        ---*/
 };
 
 /*------------------------------------------------------------------------------------------*\
  * FRITZ!Box 6841 LTE (ab C-Karten)
 \*------------------------------------------------------------------------------------------*/
 struct _gpio_function gpio_func_hw184[] = {
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  0:  JTCK            ---*/
-    { IGNORE_FUNCTION,        GPIO_INPUT_PIN  },  /*--- GPIO  1:  JTDI            ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  2:  JTDO            ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  3:  JTMS            ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO  4:  WLAN_TASTER     ---*/
-    { GPIO_OUT_SPI_CS_0,      GPIO_OUTPUT_PIN },  /*--- GPIO  5:  SPI_CS          ---*/
-    { GPIO_OUT_SPI_CLK,       GPIO_OUTPUT_PIN },  /*--- GPIO  6:  SPI_CLK         ---*/
-    { GPIO_OUT_SPI_MOSI,      GPIO_OUTPUT_PIN },  /*--- GPIO  7:  SPI_MOSI        ---*/
-    { GPIO_IN_SPI_MISO,       GPIO_INPUT_PIN  },  /*--- GPIO  8:  SPI_MISO        ---*/
-    { GPIO_IN_UART0_SIN,      GPIO_INPUT_PIN  },  /*--- GPIO  9:  UART_I_DECT     ---*/
-    { GPIO_OUT_UART0_SOUT,    GPIO_OUTPUT_PIN },  /*--- GPIO 10:  UART_SOUT       ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO 11:  ETHER_INT       ---*/
-    { GPIO_IN_SLIC_PCM_FS,    GPIO_INPUT_PIN  },  /*--- GPIO 12:  TDM_FSC (slave) ---*/
-    { GPIO_IN_I2S_MCLK,       GPIO_INPUT_PIN  },  /*--- GPIO 13:  TDM_DCL (slave) ---*/
-    { GPIO_OUT_SLIC_DATA_OUT, GPIO_OUTPUT_PIN },  /*--- GPIO 14:  TDM_DO          ---*/
-    { GPIO_IN_SLIC_DATA_IN,   GPIO_INPUT_PIN  },  /*--- GPIO 15:  TDM_DI          ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO 16:  DECT_TASTER     ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO 17:                  ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 18:  /ETHER_RESET    ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 19:  /RESET_USB      ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 20:  SDCLK           ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 21:  /DECT_RSTN      ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN }   /*--- GPIO 22:  SDIN            ---*/
-};
-
-/*------------------------------------------------------------------------------------------*\
- * FRITZ!Powerline 546E
-\*------------------------------------------------------------------------------------------*/
-struct _gpio_function gpio_func_hw190[] = {
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  0:                      ---*/
-    { IGNORE_FUNCTION,        GPIO_INPUT_PIN  },  /*--- GPIO  1:                      ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  2:                      ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  3:                      ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO  4:  PB_Mode             ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  5:                      ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  6:                      ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  7:                      ---*/
-    { IGNORE_FUNCTION,        GPIO_INPUT_PIN  },  /*--- GPIO  8:                      ---*/
-    { GPIO_IN_UART0_SIN,      GPIO_INPUT_PIN  },  /*--- GPIO  9:  UART1_RX (Debug)    ---*/
-    { GPIO_OUT_UART0_SOUT,    GPIO_OUTPUT_PIN },  /*--- GPIO 10:  UART1_TX (Debug)    ---*/
-    { GPIO_OUT_UART1_RTS,     GPIO_OUTPUT_PIN },  /*--- GPIO 11:  UART2 RTS Flow control ---*/
-    { GPIO_IN_UART1_CTS,      GPIO_INPUT_PIN  },  /*--- GPIO 12:  UART2 CTS Flow control ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 13:  LED_WLAN            ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO 14:  POWER_TASTER        ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 15:  /PB_Reset           ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO 16:  PLC_TASTER          ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 17:  LED_POWER           ---*/
-    { GPIO_IN_UART1_RD,       GPIO_INPUT_PIN  },  /*--- GPIO 18:  UART2_RX (Prolific) ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 19:  LED_PLC             ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 20:  /RESET_PLC          ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO 21:  WLAN_TASTER         ---*/
-    { GPIO_OUT_UART1_TD,      GPIO_OUTPUT_PIN }   /*--- GPIO 22:  UART2_TX (Prolific) ---*/
-    /*--- { GPIO_OUT_UART0_SOUT,      GPIO_OUTPUT_PIN } ---*/   /*--- GPIO 22:  UART2_TX (Prolific) ---*/
-};
-
-/*------------------------------------------------------------------------------------------*\
- * FRITZ!Repeater 310
-\*------------------------------------------------------------------------------------------*/
-struct _gpio_function gpio_func_hw194[] = {
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  0:  JTCK         ---*/
-    { IGNORE_FUNCTION,        GPIO_INPUT_PIN  },  /*--- GPIO  1:  JTDI         ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  2:  JTDO         ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  3:  JTMS         ---*/
-    { IGNORE_FUNCTION,        GPIO_INPUT_PIN  },  /*--- GPIO  4:               ---*/
-    { GPIO_OUT_SPI_CS_0,      GPIO_OUTPUT_PIN },  /*--- GPIO  5:  SPI_CS       ---*/
-    { GPIO_OUT_SPI_CLK,       GPIO_OUTPUT_PIN },  /*--- GPIO  6:  SPI_CLK      ---*/
-    { GPIO_OUT_SPI_MOSI,      GPIO_OUTPUT_PIN },  /*--- GPIO  7:  SPI_MOSI     ---*/
-    { GPIO_IN_SPI_MISO,       GPIO_INPUT_PIN  },  /*--- GPIO  8:  SPI_MISO     ---*/
-    { GPIO_IN_UART0_SIN,      GPIO_INPUT_PIN  },  /*--- GPIO  9:  UART_RX      ---*/
-    { GPIO_OUT_UART0_SOUT,    GPIO_OUTPUT_PIN },  /*--- GPIO 10:  UART_TX      ---*/
-    { IGNORE_FUNCTION,        GPIO_INPUT_PIN  },  /*--- GPIO 11:               ---*/
-    { IGNORE_FUNCTION,        GPIO_INPUT_PIN  },  /*--- GPIO 12:               ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 13:  FSI_LED0     ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 14:  FSI_LED1     ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 15:  FSI_LED2     ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 16:  FSI_LED3     ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 17:  FSI_LED4     ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO 18:               ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 19:  LED_WLAN     ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 20:  LED_POWER    ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO 21:               ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  }   /*--- GPIO 22:  WPS_TASTER   ---*/
-};
-
-/*------------------------------------------------------------------------------------------*\
- * FRITZ!Box 6842 LTE
-\*------------------------------------------------------------------------------------------*/
-struct _gpio_function gpio_func_hw195[] = {
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  0:  JTCK            ---*/
-    { IGNORE_FUNCTION,        GPIO_INPUT_PIN  },  /*--- GPIO  1:  JTDI            ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  2:  JTDO            ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  3:  JTMS            ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO  4:  WLAN_TASTER     ---*/
-    { GPIO_OUT_SPI_CS_0,      GPIO_OUTPUT_PIN },  /*--- GPIO  5:  SPI_CS          ---*/
-    { GPIO_OUT_SPI_CLK,       GPIO_OUTPUT_PIN },  /*--- GPIO  6:  SPI_CLK         ---*/
-    { GPIO_OUT_SPI_MOSI,      GPIO_OUTPUT_PIN },  /*--- GPIO  7:  SPI_MOSI        ---*/
-    { GPIO_IN_SPI_MISO,       GPIO_INPUT_PIN  },  /*--- GPIO  8:  SPI_MISO        ---*/
-    { GPIO_IN_UART0_SIN,      GPIO_INPUT_PIN  },  /*--- GPIO  9:  UART_I_DECT     ---*/
-    { GPIO_OUT_UART0_SOUT,    GPIO_OUTPUT_PIN },  /*--- GPIO 10:  UART_SOUT       ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO 11:  ETHER_INT       ---*/
-    { GPIO_IN_SLIC_PCM_FS,    GPIO_INPUT_PIN  },  /*--- GPIO 12:  TDM_FSC (slave) ---*/
-    { GPIO_IN_I2S_MCLK,       GPIO_INPUT_PIN  },  /*--- GPIO 13:  TDM_DCL (slave) ---*/
-    { GPIO_OUT_SLIC_DATA_OUT, GPIO_OUTPUT_PIN },  /*--- GPIO 14:  TDM_DO          ---*/
-    { GPIO_IN_SLIC_DATA_IN,   GPIO_INPUT_PIN  },  /*--- GPIO 15:  TDM_DI          ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO 16:  DECT_TASTER     ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO 17:                  ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 18:  LTE_PWR_EN      ---*/
-    { GPIO_OUT_ATT_LED,       GPIO_OUTPUT_PIN },  /*--- GPIO 19:  XLNA_BIAS0      ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 20:  SDCLK           ---*/
-    { GPIO_OUT_PWR_LED,       GPIO_OUTPUT_PIN },  /*--- GPIO 21:  XLNA_BIAS1      ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN }   /*--- GPIO 22:  SDIN            ---*/
+    { IGNORE_FUNCTION,     GPIO_OUTPUT_PIN },  /*--- GPIO  0:  JTCK         ---*/
+    { IGNORE_FUNCTION,     GPIO_INPUT_PIN  },  /*--- GPIO  1:  JTDI         ---*/
+    { IGNORE_FUNCTION,     GPIO_OUTPUT_PIN },  /*--- GPIO  2:  JTDO         ---*/
+    { IGNORE_FUNCTION,     GPIO_OUTPUT_PIN },  /*--- GPIO  3:  JTMS         ---*/
+    { NO_FUNCTION,         GPIO_INPUT_PIN  },  /*--- GPIO  4:  WLAN_TASTER  ---*/
+    { GPIO_OUT_SPI_CS_0,   GPIO_OUTPUT_PIN },  /*--- GPIO  5:  SPI_CS       ---*/
+    { GPIO_OUT_SPI_CLK,    GPIO_OUTPUT_PIN },  /*--- GPIO  6:  SPI_CLK      ---*/
+    { GPIO_OUT_SPI_MOSI,   GPIO_OUTPUT_PIN },  /*--- GPIO  7:  SPI_MOSI     ---*/
+    { GPIO_IN_SPI_MISO,    GPIO_INPUT_PIN  },  /*--- GPIO  8:  SPI_MISO     ---*/
+    { GPIO_IN_UART0_SIN,   GPIO_INPUT_PIN  },  /*--- GPIO  9:  UART_I_DECT  ---*/
+    { GPIO_OUT_UART0_SOUT, GPIO_OUTPUT_PIN },  /*--- GPIO 10:  UART_SOUT    ---*/
+    { NO_FUNCTION,         GPIO_INPUT_PIN },   /*--- GPIO 11:  ETHER_INT    ---*/
+    { GPIO_IN_SLIC_PCM_FS, GPIO_INPUT_PIN },   /*--- GPIO 12:  TDM_FSC (slave) ---*/
+    { GPIO_IN_I2S_MCLK,    GPIO_INPUT_PIN },   /*--- GPIO 13:  TDM_DCL (slave) ---*/
+    { GPIO_OUT_SLIC_DATA_OUT, GPIO_OUTPUT_PIN },  /*--- GPIO 14:  TDM_DO       ---*/
+    { GPIO_IN_SLIC_DATA_IN,   GPIO_INPUT_PIN },   /*--- GPIO 15:  TDM_DI       ---*/
+    { NO_FUNCTION,         GPIO_INPUT_PIN  },  /*--- GPIO 16:  DECT_TASTER  ---*/
+    { NO_FUNCTION,         GPIO_INPUT_PIN },   /*--- GPIO 17:               ---*/
+    { NO_FUNCTION,         GPIO_OUTPUT_PIN },  /*--- GPIO 18:  /ETHER_RESET ---*/
+    { NO_FUNCTION,         GPIO_OUTPUT_PIN },  /*--- GPIO 19:  /RESET_USB   ---*/
+    { NO_FUNCTION,         GPIO_INPUT_PIN },   /*--- GPIO 20:  SDCLK        ---*/
+    { NO_FUNCTION,         GPIO_OUTPUT_PIN },  /*--- GPIO 21:  /DECT_RSTN   ---*/
+    { NO_FUNCTION,         GPIO_INPUT_PIN }    /*--- GPIO 22:  SDIN         ---*/
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -334,48 +246,8 @@ struct _gpio_func_table gpio_func_tables[] = {
     {  96, gpio_func_hw96,  23 }, /*--- FRITZ!Box ATH DB120 ---*/
     { 180, gpio_func_hw180, 23 }, /*--- FRITZ!Box 6810 LTE (ab C-Karten) ---*/
     { 184, gpio_func_hw184, 23 }, /*--- FRITZ!Box 6841 LTE ---*/
-    { 190, gpio_func_hw190, 23 }, /*--- FRITZ!Powerline 546E ---*/
-    { 194, gpio_func_hw194, 23 }, /*--- FRITZ!Repeater 310 ---*/
-    { 195, gpio_func_hw195, 23 }, /*--- FRITZ!Box 6842 LTE ---*/
 };
 #endif /*--- #ifdef CONFIG_MACH_AR934x ---*/
-
-#if defined(CONFIG_MACH_QCA955x) 
-/*------------------------------------------------------------------------------------------*\
- * FRITZ!Repeater 450
-\*------------------------------------------------------------------------------------------*/
-struct _gpio_function gpio_func_hw200[] = {
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  0:  JTCK         ---*/
-    { IGNORE_FUNCTION,        GPIO_INPUT_PIN  },  /*--- GPIO  1:  JTDI         ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  2:  JTDO         ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  3:  JTMS         ---*/
-    { IGNORE_FUNCTION,        GPIO_INPUT_PIN  },  /*--- GPIO  4:               ---*/
-    { GPIO_OUT_SPI_CS_0,      GPIO_OUTPUT_PIN },  /*--- GPIO  5:  SPI_CS       ---*/
-    { GPIO_OUT_SPI_CLK,       GPIO_OUTPUT_PIN },  /*--- GPIO  6:  SPI_CLK      ---*/
-    { GPIO_OUT_SPI_MOSI,      GPIO_OUTPUT_PIN },  /*--- GPIO  7:  SPI_MOSI     ---*/
-    { GPIO_IN_SPI_MISO,       GPIO_INPUT_PIN  },  /*--- GPIO  8:  SPI_MISO     ---*/
-    { GPIO_IN_UART0_SIN,      GPIO_INPUT_PIN  },  /*--- GPIO  9:  UART_RX      ---*/
-    { GPIO_OUT_UART0_SOUT,    GPIO_OUTPUT_PIN },  /*--- GPIO 10:  UART_TX      ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO 11:  ETHER_INT    ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 12:  ETHER_RESET  ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 13:  FSI_LED0     ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 14:  FSI_LED1     ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 15:  FSI_LED2     ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 16:  FSI_LED3     ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 17:  FSI_LED4     ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 18:  LED_LAN      ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 19:  LED_STATUS1  ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 20:  LED_STATUS0  ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO 21:  BUTTON       ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN }   
-};
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-struct _gpio_func_table gpio_func_tables[] = {
-    { 200, gpio_func_hw200, 23 }, /*--- FRITZ!Repeater 450 ---*/
-};
-#endif /*--- #if defined(CONFIG_MACH_QCA955x) ---*/ 
 
 #endif /*--- #ifdef GPIO_FUNCTION_TABLE ---*/
 

@@ -601,7 +601,7 @@ ifdef CONFIG_MIPS_74K_KERNEL_OPTIMIZATION
 KBUILD_CFLAGS	+= $(call cc-option,-funit-at-a-time)
 KBUILD_CFLAGS	+= $(call cc-option,-pipe)
 KBUILD_CFLAGS	+= $(call cc-option,-mtune=74kc)
-# KBUILD_CFLAGS	+= $(call cc-option,-Os)
+KBUILD_CFLAGS	+= $(call cc-option,-Os)
 endif
 
 # arch Makefile may override CC so keep this after arch Makefile is included

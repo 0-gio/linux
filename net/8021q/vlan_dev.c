@@ -215,7 +215,7 @@ err_free:
 	return NET_RX_DROP;
 }
 
-u16
+static inline u16
 vlan_dev_get_egress_qos_mask(struct net_device *dev, struct sk_buff *skb)
 {
 	struct vlan_priority_tci_mapping *mp;
@@ -848,7 +848,7 @@ void vlan_setup(struct net_device *dev)
 
 	memset(dev->broadcast, 0, ETH_ALEN);
 }
-#if defined(CONFIG_IFX_PPA_API_MODULE) || defined(CONFIG_IFX_PPA_AVM_USAGE)
+#if defined(CONFIG_IFX_PPA_API_MODULE)
 EXPORT_SYMBOL(vlan_dev_get_vid);
 EXPORT_SYMBOL(vlan_dev_get_egress_qos_mask);
 #endif

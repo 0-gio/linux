@@ -25,9 +25,6 @@
 #include <asm/uaccess.h>
 #include <asm/ptrace.h>
 #include <asm/highmem.h>		/* For VMALLOC_END */
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-#include <atheros.h>
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 #include <linux/avm_profile.h>
@@ -187,9 +184,6 @@ no_context:
 		return;
 	}
 write_protect_die:
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-    ath_workaround_nmi_stop();
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 	/*
 	 * Oops. The kernel tried to access some bad page. We'll have to
 	 * terminate things with extreme prejudice.

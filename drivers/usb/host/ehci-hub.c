@@ -558,13 +558,6 @@ ehci_hub_status_data (struct usb_hcd *hcd, char *buf)
 	for (i = 0; i < ports; i++) {
 		temp = ehci_readl(ehci, &ehci->regs->port_status [i]);
 
-#ifdef CONFIG_MACH_AR934x
-		if ((ehci->is_port_active) && (temp & PORT_CONNECT) && (!(temp & (PORT_PE | PORT_PEC | PORT_RESET | PORT_SUSPEND)))) {
-			printk(KERN_INFO "%s setting PORT_CSC (babble error wa)\n", __FUNCTION__);
-			temp |= PORT_CSC;
-		}
-#endif
-
 		/*
 		 * Return status information even for ports with OWNER set.
 		 * Otherwise khubd wouldn't see the disconnect event when a
@@ -680,9 +673,6 @@ static int ehci_hub_control (
 		switch (wValue) {
 		case USB_PORT_FEAT_ENABLE:
 			ehci_writel(ehci, temp & ~PORT_PE, status_reg);
-#ifdef CONFIG_MACH_AR934x
-			ehci->is_port_active = 0;
-#endif
 			break;
 		case USB_PORT_FEAT_C_ENABLE:
 			ehci_writel(ehci, (temp & ~PORT_RWC_BITS) | PORT_PEC,
@@ -752,16 +742,6 @@ static int ehci_hub_control (
 		status = 0;
 		temp = ehci_readl(ehci, status_reg);
 
-#ifdef CONFIG_MACH_AR934x
-		if ((ehci->is_port_active) && (temp & PORT_CONNECT) && (!(temp & (PORT_PE | PORT_PEC | PORT_RESET | PORT_SUSPEND)))) {
-			printk(KERN_INFO "%s setting PORT_CSC (babble error wa) %x\n", __FUNCTION__, temp);
-			temp |= PORT_CSC;
-		}
-	
-		if (!(temp & PORT_PE)) {
-			ehci->is_port_active = 0;
-		}
-#endif
 		// wPortChange bits
 		if (temp & PORT_CSC)
 			status |= 1 << USB_PORT_FEAT_C_CONNECTION;
@@ -937,12 +917,8 @@ static int ehci_hub_control (
 			} else
 				status |= ehci_port_speed(ehci, temp);
 		}
-		if (temp & PORT_PE) {
+		if (temp & PORT_PE)
 			status |= 1 << USB_PORT_FEAT_ENABLE;
-#ifdef CONFIG_MACH_AR934x
-			ehci->is_port_active = 1;
-#endif
-		}
 
 		/* maybe the port was unsuspended without our knowledge */
 		if (temp & (PORT_SUSPEND|PORT_RESUME)) {
@@ -1006,9 +982,6 @@ static int ehci_hub_control (
 			if ((temp & PORT_PE) == 0
 					|| (temp & PORT_RESET) != 0)
 				goto error;
-#ifdef CONFIG_MACH_AR934x
-			ehci->is_port_active = 0;
-#endif
 			ehci_writel(ehci, temp | PORT_SUSPEND, status_reg);
 			/* After above check the port must be connected.
 			 * Set appropriate bit thus could put phy into low power
@@ -1053,9 +1026,6 @@ static int ehci_hub_control (
 				ehci_vdbg (ehci, "port %d reset\n", wIndex + 1);
 				temp |= PORT_RESET;
 				temp &= ~PORT_PE;
-#ifdef CONFIG_MACH_AR934x
-				ehci->is_port_active = 0;
-#endif
 
 				/*
 				 * caller must wait, then call GetPortStatus

@@ -1,13 +1,15 @@
 #
 # Makefile for the switch api
 #
-EXTRA_CFLAGS := -I$(srctree)/include/switch_api -I$(srctree)/arch/mips/include/asm/mach-infineon/switch_api
+EXTRA_CFLAGS := -I$(srctree)/include/switch_api
 
 obj-$(CONFIG_IFX_ETHSW_API)	+= drv_switch_api.o
 obj-$(CONFIG_GPHY_DRIVER)     += GPHY/
 
 drv_switch_api-objs	:= ifx_ethsw_linux.o
 drv_switch_api-objs	+= ifx_ethsw_init.o
+
+extra-y			+= switch_utility
 
 ##################### AR9 ######################
 ifeq ($(CONFIG_AR9),y)
@@ -75,28 +77,6 @@ endif
 ##################### VR9 ######################
 ifeq ($(CONFIG_VR9),y)
   EXTRA_CFLAGS += -DVR9
-  EXTRA_CFLAGS += -DGSWIP
-  drv_switch_api-objs   += ifx_ethsw_core_platform_vr9.o
-  drv_switch_api-objs   += ifx_ethsw_flow_api.o
-  drv_switch_api-objs   += ifx_ethsw_flow_ll_table.o
-  drv_switch_api-objs   += ifx_ethsw_pce.o
-  drv_switch_api-objs   += ifx_ethsw_vr9_ral.o
-  drv_switch_api-objs   += ifx_ethsw_vr9_reg_direct_access.o
-ifeq ($(CONFIG_IFX_ETHSW_API_COC),y)
-  EXTRA_CFLAGS += -DIFX_ETHSW_API_COC
-  drv_switch_api-objs	+= ifx_ethsw_pm.o
-  drv_switch_api-objs	+= ifx_ethsw_pm_plat.o
-ifeq ($(CONFIG_IFX_ETHSW_API_COC_PMCU),y)
-  EXTRA_CFLAGS += -DIFX_ETHSW_API_COC_PMCU
-  drv_switch_api-objs	+= ifx_ethsw_pm_pmcu.o
-endif
-endif
-endif
-
-##################### AR10 ######################
-ifeq ($(CONFIG_AR10),y)
-  EXTRA_CFLAGS += -DAR10
-  EXTRA_CFLAGS += -DGSWIP
   drv_switch_api-objs   += ifx_ethsw_core_platform_vr9.o
   drv_switch_api-objs   += ifx_ethsw_flow_api.o
   drv_switch_api-objs   += ifx_ethsw_flow_ll_table.o
@@ -105,21 +85,11 @@ ifeq ($(CONFIG_AR10),y)
   drv_switch_api-objs   += ifx_ethsw_vr9_reg_direct_access.o
 endif
 
+$(src)/switch_utility: FORCE
+	$(CROSS_COMPILE)gcc $(CFLAGS) -O2 -I$(src)/../../../include -I$(src)/../../../arch/mips/include/asm/mach-infineon/switch_api -I$(src)/../../../arch/mips/include/asm/mach-infineon/ -o $(src)/switch_utility $(src)/switch_utility.c
+	mkdir -p $(INSTALL_MOD_PATH)/sbin/
+	cp $(src)/switch_utility $(INSTALL_MOD_PATH)/sbin/switch_utility
+	mkdir -p $(INSTALL_MOD_PATH)/etc/init.d/
+	cp $(src)/rc.switch_api $(INSTALL_MOD_PATH)/etc/init.d/
+	cp $(src)/tag_based_vlan.sh $(INSTALL_MOD_PATH)/etc/init.d/
 
-##################### HN1 ######################            
-ifeq ($(CONFIG_HN1),y)                                      
-ifeq ($(CONFIG_LTQ_SWITCH_VPE1),y)
-#  EXTRA_CFLAGS += -I$(TOPDIR)/drivers/char                  
-  EXTRA_CFLAGS += -I$(srctree)/drivers/char
-  EXTRA_CFLAGS += -DHN1                                     
-  drv_switch_api-objs   += ltq_ethsw_vpe1_mailbox.o                     
-else
-  EXTRA_CFLAGS += -DVR9
-  drv_switch_api-objs   += ifx_ethsw_core_platform_vr9.o
-  drv_switch_api-objs   += ifx_ethsw_flow_api.o
-  drv_switch_api-objs   += ifx_ethsw_flow_ll_table.o
-  drv_switch_api-objs   += ifx_ethsw_pce.o
-  drv_switch_api-objs   += ifx_ethsw_vr9_ral.o
-  drv_switch_api-objs   += ifx_ethsw_vr9_reg_direct_access.o
-endif                 
-endif    

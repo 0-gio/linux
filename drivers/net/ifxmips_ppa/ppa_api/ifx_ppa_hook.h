@@ -31,6 +31,8 @@
 
 #include <net/ifx_ppa_api_common.h>
 
+
+
 /** \addtogroup  PPA_HOOK_API */
 /*@{*/
 
@@ -41,7 +43,6 @@
  */
 
 #ifdef __KERNEL__
-
 
 /*! 
     \brief This command Initialize the PPA module and the embedded acceleration functions.            
@@ -237,9 +238,9 @@ extern int32_t ppa_hook_mc_group_update_fn(PPA_MC_GROUP *ppa_mc_entry, uint32_t 
                - IFX_FAILURE \n
 */
 #ifdef NO_DOXY
-extern int32_t (*ppa_hook_mc_group_get_fn)(IP_ADDR_C ip_mc_group, PPA_MC_GROUP *ppa_mc_entry, uint32_t flags);
+extern int32_t (*ppa_hook_mc_group_get_fn)(IPADDR ip_mc_group, PPA_MC_GROUP *ppa_mc_entry, uint32_t flags);
 #else
-extern int32_t ppa_hook_mc_group_get_fn(IP_ADDR_C ip_mc_group, PPA_MC_GROUP *ppa_mc_entry, uint32_t flags);
+extern int32_t ppa_hook_mc_group_get_fn(IPADDR ip_mc_group, PPA_MC_GROUP *ppa_mc_entry, uint32_t flags);
 #endif
 
 /*! 
@@ -253,9 +254,9 @@ extern int32_t ppa_hook_mc_group_get_fn(IP_ADDR_C ip_mc_group, PPA_MC_GROUP *ppa
                - IFX_FAILURE otherwise \n
 */
 #ifdef NO_DOXY
-extern int32_t (*ppa_hook_mc_entry_modify_fn)(IP_ADDR_C ip_mc_group, PPA_MC_GROUP *ppa_mc_entry, PPA_SESSION_EXTRA *p_extra, uint32_t flags);
+extern int32_t (*ppa_hook_mc_entry_modify_fn)(IPADDR ip_mc_group, PPA_MC_GROUP *ppa_mc_entry, PPA_SESSION_EXTRA *p_extra, uint32_t flags);
 #else
-extern int32_t ppa_hook_mc_entry_modify_fn(IP_ADDR_C ip_mc_group, PPA_MC_GROUP *ppa_mc_entry, PPA_SESSION_EXTRA *p_extra, uint32_t flags);
+extern int32_t ppa_hook_mc_entry_modify_fn(IPADDR ip_mc_group, PPA_MC_GROUP *ppa_mc_entry, PPA_SESSION_EXTRA *p_extra, uint32_t flags);
 #endif
 
 /*! 
@@ -268,9 +269,9 @@ extern int32_t ppa_hook_mc_entry_modify_fn(IP_ADDR_C ip_mc_group, PPA_MC_GROUP *
                - IFX_FAILURE otherwise \n
 */
 #ifdef NO_DOXY
-extern int32_t (*ppa_hook_mc_entry_get_fn)(IP_ADDR_C ip_mc_group, PPA_SESSION_EXTRA *p_extra, uint32_t flags);
+extern int32_t (*ppa_hook_mc_entry_get_fn)(IPADDR ip_mc_group, PPA_SESSION_EXTRA *p_extra, uint32_t flags);
 #else
-extern int32_t ppa_hook_mc_entry_get_fn(IP_ADDR_C ip_mc_group, PPA_SESSION_EXTRA *p_extra, uint32_t flags);
+extern int32_t ppa_hook_mc_entry_get_fn(IPADDR ip_mc_group, PPA_SESSION_EXTRA *p_extra, uint32_t flags);
 #endif
 
 /*! 
@@ -1079,39 +1080,10 @@ extern int32_t ifx_ppa_hook_get_dsl_mib(PPA_DSL_QUEUE_MIB *mib, uint32_t flag);
                IFX_FAILURE on error
 */
 #ifdef NO_DOXY
-extern int32_t (*ifx_ppa_hook_get_port_mib)( PPA_PORT_MIB *mib);
+extern int32_t (*ifx_ppa_hook_get_port_mib)( PPA_PORT_MIB *mib, uint32_t flag);
 #else
-extern int32_t ifx_ppa_hook_get_port_mib(PPA_PORT_MIB *mib);
+extern int32_t ifx_ppa_hook_get_port_mib(PPA_PORT_MIB *mib, uint32_t flag);
 #endif //end of NO_DOXY
-
-
-/*!
-    \brief This is to get 6rd tunnel's destination mac address
-    \param[in] network device pointer
-    \param[out] buffer to store ethernet mac address
-    \return int32_t, The return value can be any one of the following:  \n
-               IFX_SUCCESS on sucess \n
-               IFX_FAILURE on error
-*/
-#ifdef NO_DOXY
-extern int32_t (*ppa_get_6rd_dmac_fn)(PPA_NETIF *netif, uint8_t *mac);
-#else
-extern int32_t ppa_get_6rd_dmac_fn(PPA_NETIF *netif, uint8_t *mac);
-#endif
-
-/*!
-    \brief This is to get 6rd tunnel's underlayer device
-    \param[in] network device pointer
-    \return int32_t, The return value can be any one of the following:  \n
-               pointer to the 6rd's underlayer device \n
-               NULL on error
-*/
-#ifdef NO_DOXY
-extern PPA_NETIF* (*ppa_get_6rd_phyif_fn)(PPA_NETIF *netif);
-#else
-extern PPA_NETIF* ppa_get_6rd_phyif_fn(PPA_NETIF *netif);
-
-#endif
 
 #endif //end of __KERNEL__
 

@@ -1,6 +1,6 @@
 /******************************************************************************
 
-                               Copyright (c) 2011
+                              Copyright (c) 2010
                             Lantiq Deutschland GmbH
                      Am Campeon 3; 85579 Neubiberg, Germany
 
@@ -8,6 +8,7 @@
   this software module.
 
 ******************************************************************************/
+
 #ifndef _VR9_TOP_H
 #define _VR9_TOP_H
 /* -------------------------------------------------------------------------- */
@@ -95,11 +96,6 @@
 #define VR9_MDC_CFG_0_PEN_0_OFFSET                        0x00B
 #define VR9_MDC_CFG_0_PEN_0_SHIFT                         0
 #define VR9_MDC_CFG_0_PEN_0_SIZE                          1
-/* Bit: 'PEN_0~PEN_5' */
-/* Description: 'Polling State Machine Enable' */
-#define VR9_MDC_CFG_0_PEN_ALL_OFFSET					0x00B
-#define VR9_MDC_CFG_0_PEN_ALL_SHIFT						0
-#define VR9_MDC_CFG_0_PEN_ALL_SIZE						6
 /* -------------------------------------------------------------------------- */
 /* Register: 'MDC Clock ConfigurationRegister 1' */
 /* Bit: 'RES' */
@@ -310,17 +306,7 @@
 #define VR9_PHY_ADDR_0_ADDR_SHIFT                         0
 #define VR9_PHY_ADDR_0_ADDR_SIZE                          5
 /* -------------------------------------------------------------------------- */
-/* Register: 'PHY MDIO PollingStatus per PORT' */
-/* Bit: 'CLK_STOP_CAPABLE' */
-/* Description: 'PHY supports MAC turning of TX clk' */
-#define VR9_MDIO_STAT_0_CLK_STOP_CAPABLE_OFFSET           0x016
-#define VR9_MDIO_STAT_0_CLK_STOP_CAPABLE_SHIFT            8
-#define VR9_MDIO_STAT_0_CLK_STOP_CAPABLE_SIZE             1
-/* Bit: 'EEE_CAPABLE' */
-/* Description: 'PHY and link partner support EEE for current speed' */
-#define VR9_MDIO_STAT_0_EEE_CAPABLE_OFFSET                0x016
-#define VR9_MDIO_STAT_0_EEE_CAPABLE_SHIFT                 7
-#define VR9_MDIO_STAT_0_EEE_CAPABLE_SIZE                  1
+/* Register: 'PHY MDIO Polling Statusper PORT' */
 /* Bit: 'PACT' */
 /* Description: 'PHY Active Status' */
 #define VR9_MDIO_STAT_0_PACT_OFFSET                       0x016
@@ -352,17 +338,165 @@
 #define VR9_MDIO_STAT_0_TXPAUEN_SHIFT                     0
 #define VR9_MDIO_STAT_0_TXPAUEN_SIZE                      1
 /* -------------------------------------------------------------------------- */
-/* Register: 'EEE auto negotiationoverides' */
-/* Bit: 'CLK_STOP_CAPABLE' */
-/* Description: 'clk stop capable' */
-#define VR9_ANEG_EEE_0_CLK_STOP_CAPABLE_OFFSET            0x01C
-#define VR9_ANEG_EEE_0_CLK_STOP_CAPABLE_SHIFT             2
-#define VR9_ANEG_EEE_0_CLK_STOP_CAPABLE_SIZE              2
-/* Bit: 'EEE_CAPABLE' */
-/* Description: 'EEE capable' */
-#define VR9_ANEG_EEE_0_EEE_CAPABLE_OFFSET                 0x01C
-#define VR9_ANEG_EEE_0_EEE_CAPABLE_SHIFT                  0
-#define VR9_ANEG_EEE_0_EEE_CAPABLE_SIZE                   2
+/* Register: 'PHY MDIO Polling Status per PORT' */
+/* Bit: 'PACT' */
+/* Description: 'PHY Active Status' */
+#define VR9_MDIO_STAT_1_PACT_OFFSET                       0x017
+#define VR9_MDIO_STAT_1_PACT_SHIFT                        6
+#define VR9_MDIO_STAT_1_PACT_SIZE                         1
+/* Bit: 'LSTAT' */
+/* Description: 'Link Status' */
+#define VR9_MDIO_STAT_1_LSTAT_OFFSET                      0x017
+#define VR9_MDIO_STAT_1_LSTAT_SHIFT                       5
+#define VR9_MDIO_STAT_1_LSTAT_SIZE                        1
+/* Bit: 'SPEED' */
+/* Description: 'Speed Control' */
+#define VR9_MDIO_STAT_1_SPEED_OFFSET                      0x017
+#define VR9_MDIO_STAT_1_SPEED_SHIFT                       3
+#define VR9_MDIO_STAT_1_SPEED_SIZE                        2
+/* Bit: 'FDUP' */
+/* Description: 'Full Duplex Status' */
+#define VR9_MDIO_STAT_1_FDUP_OFFSET                       0x017
+#define VR9_MDIO_STAT_1_FDUP_SHIFT                        2
+#define VR9_MDIO_STAT_1_FDUP_SIZE                         1
+/* Bit: 'RXPAUEN' */
+/* Description: 'Receive Pause Enable Status' */
+#define VR9_MDIO_STAT_1_RXPAUEN_OFFSET                    0x017
+#define VR9_MDIO_STAT_1_RXPAUEN_SHIFT                     1
+#define VR9_MDIO_STAT_1_RXPAUEN_SIZE                      1
+/* Bit: 'TXPAUEN' */
+/* Description: 'Transmit Pause Enable Status' */
+#define VR9_MDIO_STAT_1_TXPAUEN_OFFSET                    0x017
+#define VR9_MDIO_STAT_1_TXPAUEN_SHIFT                     0
+#define VR9_MDIO_STAT_1_TXPAUEN_SIZE                      1
+/* -------------------------------------------------------------------------- */
+/* Register: 'PHY MDIO Polling Status per PORT' */
+/* Bit: 'PACT' */
+/* Description: 'PHY Active Status' */
+#define VR9_MDIO_STAT_2_PACT_OFFSET                       0x018
+#define VR9_MDIO_STAT_2_PACT_SHIFT                        6
+#define VR9_MDIO_STAT_2_PACT_SIZE                         1
+/* Bit: 'LSTAT' */
+/* Description: 'Link Status' */
+#define VR9_MDIO_STAT_2_LSTAT_OFFSET                      0x018
+#define VR9_MDIO_STAT_2_LSTAT_SHIFT                       5
+#define VR9_MDIO_STAT_2_LSTAT_SIZE                        1
+/* Bit: 'SPEED' */
+/* Description: 'Speed Control' */
+#define VR9_MDIO_STAT_2_SPEED_OFFSET                      0x018
+#define VR9_MDIO_STAT_2_SPEED_SHIFT                       3
+#define VR9_MDIO_STAT_2_SPEED_SIZE                        2
+/* Bit: 'FDUP' */
+/* Description: 'Full Duplex Status' */
+#define VR9_MDIO_STAT_2_FDUP_OFFSET                       0x018
+#define VR9_MDIO_STAT_2_FDUP_SHIFT                        2
+#define VR9_MDIO_STAT_2_FDUP_SIZE                         1
+/* Bit: 'RXPAUEN' */
+/* Description: 'Receive Pause Enable Status' */
+#define VR9_MDIO_STAT_2_RXPAUEN_OFFSET                    0x018
+#define VR9_MDIO_STAT_2_RXPAUEN_SHIFT                     1
+#define VR9_MDIO_STAT_2_RXPAUEN_SIZE                      1
+/* Bit: 'TXPAUEN' */
+/* Description: 'Transmit Pause Enable Status' */
+#define VR9_MDIO_STAT_2_TXPAUEN_OFFSET                    0x018
+#define VR9_MDIO_STAT_2_TXPAUEN_SHIFT                     0
+#define VR9_MDIO_STAT_2_TXPAUEN_SIZE                      1
+/* -------------------------------------------------------------------------- */
+/* Register: 'PHY MDIO Polling Status per PORT' */
+/* Bit: 'PACT' */
+/* Description: 'PHY Active Status' */
+#define VR9_MDIO_STAT_3_PACT_OFFSET                       0x019
+#define VR9_MDIO_STAT_3_PACT_SHIFT                        6
+#define VR9_MDIO_STAT_3_PACT_SIZE                         1
+/* Bit: 'LSTAT' */
+/* Description: 'Link Status' */
+#define VR9_MDIO_STAT_3_LSTAT_OFFSET                      0x019
+#define VR9_MDIO_STAT_3_LSTAT_SHIFT                       5
+#define VR9_MDIO_STAT_3_LSTAT_SIZE                        1
+/* Bit: 'SPEED' */
+/* Description: 'Speed Control' */
+#define VR9_MDIO_STAT_3_SPEED_OFFSET                      0x019
+#define VR9_MDIO_STAT_3_SPEED_SHIFT                       3
+#define VR9_MDIO_STAT_3_SPEED_SIZE                        2
+/* Bit: 'FDUP' */
+/* Description: 'Full Duplex Status' */
+#define VR9_MDIO_STAT_3_FDUP_OFFSET                       0x019
+#define VR9_MDIO_STAT_3_FDUP_SHIFT                        2
+#define VR9_MDIO_STAT_3_FDUP_SIZE                         1
+/* Bit: 'RXPAUEN' */
+/* Description: 'Receive Pause Enable Status' */
+#define VR9_MDIO_STAT_3_RXPAUEN_OFFSET                    0x019
+#define VR9_MDIO_STAT_3_RXPAUEN_SHIFT                     1
+#define VR9_MDIO_STAT_3_RXPAUEN_SIZE                      1
+/* Bit: 'TXPAUEN' */
+/* Description: 'Transmit Pause Enable Status' */
+#define VR9_MDIO_STAT_3_TXPAUEN_OFFSET                    0x019
+#define VR9_MDIO_STAT_3_TXPAUEN_SHIFT                     0
+#define VR9_MDIO_STAT_3_TXPAUEN_SIZE                      1
+/* -------------------------------------------------------------------------- */
+/* Register: 'PHY MDIO Polling Status per PORT' */
+/* Bit: 'PACT' */
+/* Description: 'PHY Active Status' */
+#define VR9_MDIO_STAT_4_PACT_OFFSET                       0x01A
+#define VR9_MDIO_STAT_4_PACT_SHIFT                        6
+#define VR9_MDIO_STAT_4_PACT_SIZE                         1
+/* Bit: 'LSTAT' */
+/* Description: 'Link Status' */
+#define VR9_MDIO_STAT_4_LSTAT_OFFSET                      0x01A
+#define VR9_MDIO_STAT_4_LSTAT_SHIFT                       5
+#define VR9_MDIO_STAT_4_LSTAT_SIZE                        1
+/* Bit: 'SPEED' */
+/* Description: 'Speed Control' */
+#define VR9_MDIO_STAT_4_SPEED_OFFSET                      0x01A
+#define VR9_MDIO_STAT_4_SPEED_SHIFT                       3
+#define VR9_MDIO_STAT_4_SPEED_SIZE                        2
+/* Bit: 'FDUP' */
+/* Description: 'Full Duplex Status' */
+#define VR9_MDIO_STAT_4_FDUP_OFFSET                       0x01A
+#define VR9_MDIO_STAT_4_FDUP_SHIFT                        2
+#define VR9_MDIO_STAT_4_FDUP_SIZE                         1
+/* Bit: 'RXPAUEN' */
+/* Description: 'Receive Pause Enable Status' */
+#define VR9_MDIO_STAT_4_RXPAUEN_OFFSET                    0x01A
+#define VR9_MDIO_STAT_4_RXPAUEN_SHIFT                     1
+#define VR9_MDIO_STAT_4_RXPAUEN_SIZE                      1
+/* Bit: 'TXPAUEN' */
+/* Description: 'Transmit Pause Enable Status' */
+#define VR9_MDIO_STAT_4_TXPAUEN_OFFSET                    0x01A
+#define VR9_MDIO_STAT_4_TXPAUEN_SHIFT                     0
+#define VR9_MDIO_STAT_4_TXPAUEN_SIZE                      1
+/* -------------------------------------------------------------------------- */
+/* Register: 'PHY MDIO Polling Status per PORT' */
+/* Bit: 'PACT' */
+/* Description: 'PHY Active Status' */
+#define VR9_MDIO_STAT_5_PACT_OFFSET                       0x01B
+#define VR9_MDIO_STAT_5_PACT_SHIFT                        6
+#define VR9_MDIO_STAT_5_PACT_SIZE                         1
+/* Bit: 'LSTAT' */
+/* Description: 'Link Status' */
+#define VR9_MDIO_STAT_5_LSTAT_OFFSET                      0x01B
+#define VR9_MDIO_STAT_5_LSTAT_SHIFT                       5
+#define VR9_MDIO_STAT_5_LSTAT_SIZE                        1
+/* Bit: 'SPEED' */
+/* Description: 'Speed Control' */
+#define VR9_MDIO_STAT_5_SPEED_OFFSET                      0x01B
+#define VR9_MDIO_STAT_5_SPEED_SHIFT                       3
+#define VR9_MDIO_STAT_5_SPEED_SIZE                        2
+/* Bit: 'FDUP' */
+/* Description: 'Full Duplex Status' */
+#define VR9_MDIO_STAT_5_FDUP_OFFSET                       0x01B
+#define VR9_MDIO_STAT_5_FDUP_SHIFT                        2
+#define VR9_MDIO_STAT_5_FDUP_SIZE                         1
+/* Bit: 'RXPAUEN' */
+/* Description: 'Receive Pause Enable Status' */
+#define VR9_MDIO_STAT_5_RXPAUEN_OFFSET                    0x01B
+#define VR9_MDIO_STAT_5_RXPAUEN_SHIFT                     1
+#define VR9_MDIO_STAT_5_RXPAUEN_SIZE                      1
+/* Bit: 'TXPAUEN' */
+/* Description: 'Transmit Pause Enable Status' */
+#define VR9_MDIO_STAT_5_TXPAUEN_OFFSET                    0x01B
+#define VR9_MDIO_STAT_5_TXPAUEN_SHIFT                     0
+#define VR9_MDIO_STAT_5_TXPAUEN_SIZE                      1
 /* -------------------------------------------------------------------------- */
 /* Register: 'xMII Port 0 ConfigurationRegister' */
 /* Bit: 'RES' */
@@ -375,16 +509,6 @@
 #define VR9_MII_CFG_0_EN_OFFSET                           0x036
 #define VR9_MII_CFG_0_EN_SHIFT                            14
 #define VR9_MII_CFG_0_EN_SIZE                             1
-/* Bit: 'ISOL' */
-/* Description: 'ISOLATE xMII Interface' */
-#define VR9_MII_CFG_0_ISOL_OFFSET                         0x036
-#define VR9_MII_CFG_0_ISOL_SHIFT                          13
-#define VR9_MII_CFG_0_ISOL_SIZE                           1
-/* Bit: 'LDCLKDIS' */
-/* Description: 'Link Down Clock Disable' */
-#define VR9_MII_CFG_0_LDCLKDIS_OFFSET                     0x036
-#define VR9_MII_CFG_0_LDCLKDIS_SHIFT                      12
-#define VR9_MII_CFG_0_LDCLKDIS_SIZE                       1
 /* Bit: 'CRS' */
 /* Description: 'CRS Sensitivity Configuration' */
 #define VR9_MII_CFG_0_CRS_OFFSET                          0x036
@@ -411,7 +535,7 @@
 #define VR9_MII_CFG_0_MIIMODE_SHIFT                       0
 #define VR9_MII_CFG_0_MIIMODE_SIZE                        4
 /* -------------------------------------------------------------------------- */
-/* Register: 'Configuration of ClockDelay for Port 0' */
+/* Register: 'Configuration of Clock Delayfor Port 0' */
 /* Bit: 'RXLOCK' */
 /* Description: 'Lock Status MDL of Receive PCDU' */
 #define VR9_PCDU_0_RXLOCK_OFFSET                          0x037
@@ -422,11 +546,41 @@
 #define VR9_PCDU_0_TXLOCK_OFFSET                          0x037
 #define VR9_PCDU_0_TXLOCK_SHIFT                           14
 #define VR9_PCDU_0_TXLOCK_SIZE                            1
+/* Bit: 'RXSEL_CLK' */
+/* Description: 'Input Clock Selection for Receive PCDU' */
+#define VR9_PCDU_0_RXSEL_CLK_OFFSET                       0x037
+#define VR9_PCDU_0_RXSEL_CLK_SHIFT                        12
+#define VR9_PCDU_0_RXSEL_CLK_SIZE                         2
+/* Bit: 'RXINIT' */
+/* Description: 'Reset of Receive PCDU' */
+#define VR9_PCDU_0_RXINIT_OFFSET                          0x037
+#define VR9_PCDU_0_RXINIT_SHIFT                           11
+#define VR9_PCDU_0_RXINIT_SIZE                            1
+/* Bit: 'RXPD' */
+/* Description: 'Power Down of Receive PCDU' */
+#define VR9_PCDU_0_RXPD_OFFSET                            0x037
+#define VR9_PCDU_0_RXPD_SHIFT                             10
+#define VR9_PCDU_0_RXPD_SIZE                              1
 /* Bit: 'RXDLY' */
 /* Description: 'Configure Receive Clock Delay' */
 #define VR9_PCDU_0_RXDLY_OFFSET                           0x037
 #define VR9_PCDU_0_RXDLY_SHIFT                            7
 #define VR9_PCDU_0_RXDLY_SIZE                             3
+/* Bit: 'TXSEL_CLK' */
+/* Description: 'Input Reference Clock Selection for Transmit PCDU' */
+#define VR9_PCDU_0_TXSEL_CLK_OFFSET                       0x037
+#define VR9_PCDU_0_TXSEL_CLK_SHIFT                        5
+#define VR9_PCDU_0_TXSEL_CLK_SIZE                         2
+/* Bit: 'TXINIT' */
+/* Description: 'Reset of Transmit PCDU' */
+#define VR9_PCDU_0_TXINIT_OFFSET                          0x037
+#define VR9_PCDU_0_TXINIT_SHIFT                           4
+#define VR9_PCDU_0_TXINIT_SIZE                            1
+/* Bit: 'TXPD' */
+/* Description: 'Power Down of Transmit PCDU' */
+#define VR9_PCDU_0_TXPD_OFFSET                            0x037
+#define VR9_PCDU_0_TXPD_SHIFT                             3
+#define VR9_PCDU_0_TXPD_SIZE                              1
 /* Bit: 'TXDLY' */
 /* Description: 'Configure Transmit PCDU' */
 #define VR9_PCDU_0_TXDLY_OFFSET                           0x037
@@ -444,16 +598,6 @@
 #define VR9_MII_CFG_1_EN_OFFSET                           0x038
 #define VR9_MII_CFG_1_EN_SHIFT                            14
 #define VR9_MII_CFG_1_EN_SIZE                             1
-/* Bit: 'ISOL' */
-/* Description: 'ISOLATE xMII Interface' */
-#define VR9_MII_CFG_1_ISOL_OFFSET                         0x038
-#define VR9_MII_CFG_1_ISOL_SHIFT                          13
-#define VR9_MII_CFG_1_ISOL_SIZE                           1
-/* Bit: 'LDCLKDIS' */
-/* Description: 'Link Down Clock Disable' */
-#define VR9_MII_CFG_1_LDCLKDIS_OFFSET                     0x038
-#define VR9_MII_CFG_1_LDCLKDIS_SHIFT                      12
-#define VR9_MII_CFG_1_LDCLKDIS_SIZE                       1
 /* Bit: 'CRS' */
 /* Description: 'CRS Sensitivity Configuration' */
 #define VR9_MII_CFG_1_CRS_OFFSET                          0x038
@@ -480,7 +624,7 @@
 #define VR9_MII_CFG_1_MIIMODE_SHIFT                       0
 #define VR9_MII_CFG_1_MIIMODE_SIZE                        4
 /* -------------------------------------------------------------------------- */
-/* Register: 'Configuration of ClockDelay for Port 1' */
+/* Register: 'Configuration of Clock Delayfor Port 1' */
 /* Bit: 'RXLOCK' */
 /* Description: 'Lock Status MDL of Receive PCDU' */
 #define VR9_PCDU_1_RXLOCK_OFFSET                          0x039
@@ -491,16 +635,97 @@
 #define VR9_PCDU_1_TXLOCK_OFFSET                          0x039
 #define VR9_PCDU_1_TXLOCK_SHIFT                           14
 #define VR9_PCDU_1_TXLOCK_SIZE                            1
+/* Bit: 'RXSEL_CLK' */
+/* Description: 'Input Clock Selection for Receive PCDU' */
+#define VR9_PCDU_1_RXSEL_CLK_OFFSET                       0x039
+#define VR9_PCDU_1_RXSEL_CLK_SHIFT                        12
+#define VR9_PCDU_1_RXSEL_CLK_SIZE                         2
+/* Bit: 'RXINIT' */
+/* Description: 'Reset of Receive PCDU' */
+#define VR9_PCDU_1_RXINIT_OFFSET                          0x039
+#define VR9_PCDU_1_RXINIT_SHIFT                           11
+#define VR9_PCDU_1_RXINIT_SIZE                            1
+/* Bit: 'RXPD' */
+/* Description: 'Power Down of Receive PCDU' */
+#define VR9_PCDU_1_RXPD_OFFSET                            0x039
+#define VR9_PCDU_1_RXPD_SHIFT                             10
+#define VR9_PCDU_1_RXPD_SIZE                              1
 /* Bit: 'RXDLY' */
 /* Description: 'Configure Receive Clock Delay' */
 #define VR9_PCDU_1_RXDLY_OFFSET                           0x039
 #define VR9_PCDU_1_RXDLY_SHIFT                            7
 #define VR9_PCDU_1_RXDLY_SIZE                             3
+/* Bit: 'TXSEL_CLK' */
+/* Description: 'Input Reference Clock Selection for Transmit PCDU' */
+#define VR9_PCDU_1_TXSEL_CLK_OFFSET                       0x039
+#define VR9_PCDU_1_TXSEL_CLK_SHIFT                        5
+#define VR9_PCDU_1_TXSEL_CLK_SIZE                         2
+/* Bit: 'TXINIT' */
+/* Description: 'Reset of Transmit PCDU' */
+#define VR9_PCDU_1_TXINIT_OFFSET                          0x039
+#define VR9_PCDU_1_TXINIT_SHIFT                           4
+#define VR9_PCDU_1_TXINIT_SIZE                            1
+/* Bit: 'TXPD' */
+/* Description: 'Power Down of Transmit PCDU' */
+#define VR9_PCDU_1_TXPD_OFFSET                            0x039
+#define VR9_PCDU_1_TXPD_SHIFT                             3
+#define VR9_PCDU_1_TXPD_SIZE                              1
 /* Bit: 'TXDLY' */
 /* Description: 'Configure Transmit PCDU' */
 #define VR9_PCDU_1_TXDLY_OFFSET                           0x039
 #define VR9_PCDU_1_TXDLY_SHIFT                            0
 #define VR9_PCDU_1_TXDLY_SIZE                             3
+/* -------------------------------------------------------------------------- */
+/* Register: 'xMII Port 2 ConfigurationRegister' */
+/* Bit: 'EN' */
+/* Description: 'xMII Interface Enable' */
+#define VR9_MII_CFG_2_EN_OFFSET                           0x03A
+#define VR9_MII_CFG_2_EN_SHIFT                            14
+#define VR9_MII_CFG_2_EN_SIZE                             1
+/* Bit: 'MIIRATE' */
+/* Description: 'xMII Port Interface Clock Rate' */
+#define VR9_MII_CFG_2_MIIRATE_OFFSET                      0x03A
+#define VR9_MII_CFG_2_MIIRATE_SHIFT                       4
+#define VR9_MII_CFG_2_MIIRATE_SIZE                        3
+/* Bit: 'MIIMODE' */
+/* Description: 'xMII Interface Mode' */
+#define VR9_MII_CFG_2_MIIMODE_OFFSET                      0x03A
+#define VR9_MII_CFG_2_MIIMODE_SHIFT                       0
+#define VR9_MII_CFG_2_MIIMODE_SIZE                        4
+/* -------------------------------------------------------------------------- */
+/* Register: 'xMII Port 3 ConfigurationRegister' */
+/* Bit: 'EN' */
+/* Description: 'xMII Interface Enable' */
+#define VR9_MII_CFG_3_EN_OFFSET                           0x03C
+#define VR9_MII_CFG_3_EN_SHIFT                            14
+#define VR9_MII_CFG_3_EN_SIZE                             1
+/* Bit: 'MIIRATE' */
+/* Description: 'xMII Port Interface Clock Rate' */
+#define VR9_MII_CFG_3_MIIRATE_OFFSET                      0x03C
+#define VR9_MII_CFG_3_MIIRATE_SHIFT                       4
+#define VR9_MII_CFG_3_MIIRATE_SIZE                        3
+/* Bit: 'MIIMODE' */
+/* Description: 'xMII Interface Mode' */
+#define VR9_MII_CFG_3_MIIMODE_OFFSET                      0x03C
+#define VR9_MII_CFG_3_MIIMODE_SHIFT                       0
+#define VR9_MII_CFG_3_MIIMODE_SIZE                        4
+/* -------------------------------------------------------------------------- */
+/* Register: 'xMII Port 4 ConfigurationRegister' */
+/* Bit: 'EN' */
+/* Description: 'xMII Interface Enable' */
+#define VR9_MII_CFG_4_EN_OFFSET                           0x03E
+#define VR9_MII_CFG_4_EN_SHIFT                            14
+#define VR9_MII_CFG_4_EN_SIZE                             1
+/* Bit: 'MIIRATE' */
+/* Description: 'xMII Port Interface Clock Rate' */
+#define VR9_MII_CFG_4_MIIRATE_OFFSET                      0x03E
+#define VR9_MII_CFG_4_MIIRATE_SHIFT                       4
+#define VR9_MII_CFG_4_MIIRATE_SIZE                        3
+/* Bit: 'MIIMODE' */
+/* Description: 'xMII Interface Mode' */
+#define VR9_MII_CFG_4_MIIMODE_OFFSET                      0x03E
+#define VR9_MII_CFG_4_MIIMODE_SHIFT                       0
+#define VR9_MII_CFG_4_MIIMODE_SIZE                        4
 /* -------------------------------------------------------------------------- */
 /* Register: 'xMII Port 5 ConfigurationRegister' */
 /* Bit: 'RES' */
@@ -513,21 +738,6 @@
 #define VR9_MII_CFG_5_EN_OFFSET                           0x040
 #define VR9_MII_CFG_5_EN_SHIFT                            14
 #define VR9_MII_CFG_5_EN_SIZE                             1
-/* Bit: 'ISOL' */
-/* Description: 'ISOLATE xMII Interface' */
-#define VR9_MII_CFG_5_ISOL_OFFSET                         0x040
-#define VR9_MII_CFG_5_ISOL_SHIFT                          13
-#define VR9_MII_CFG_5_ISOL_SIZE                           1
-/* Bit: 'LDCLKDIS' */
-/* Description: 'Link Down Clock Disable' */
-#define VR9_MII_CFG_5_LDCLKDIS_OFFSET                     0x040
-#define VR9_MII_CFG_5_LDCLKDIS_SHIFT                      12
-#define VR9_MII_CFG_5_LDCLKDIS_SIZE                       1
-/* Bit: 'CRS' */
-/* Description: 'CRS Sensitivity Configuration' */
-#define VR9_MII_CFG_5_CRS_OFFSET                          0x040
-#define VR9_MII_CFG_5_CRS_SHIFT                           9
-#define VR9_MII_CFG_5_CRS_SIZE                            2
 /* Bit: 'RGMII_IBS' */
 /* Description: 'RGMII In Band Status' */
 #define VR9_MII_CFG_5_RGMII_IBS_OFFSET                    0x040
@@ -544,7 +754,7 @@
 #define VR9_MII_CFG_5_MIIMODE_SHIFT                       0
 #define VR9_MII_CFG_5_MIIMODE_SIZE                        4
 /* -------------------------------------------------------------------------- */
-/* Register: 'Configuration of ClockDelay for External Port 5' */
+/* Register: 'Configuration of Clock Delayfor Port 5' */
 /* Bit: 'RXLOCK' */
 /* Description: 'Lock Status MDL of Receive PCDU' */
 #define VR9_PCDU_5_RXLOCK_OFFSET                          0x041
@@ -555,79 +765,46 @@
 #define VR9_PCDU_5_TXLOCK_OFFSET                          0x041
 #define VR9_PCDU_5_TXLOCK_SHIFT                           14
 #define VR9_PCDU_5_TXLOCK_SIZE                            1
+/* Bit: 'RXSEL_CLK' */
+/* Description: 'Input Clock Selection for Receive PCDU' */
+#define VR9_PCDU_5_RXSEL_CLK_OFFSET                       0x041
+#define VR9_PCDU_5_RXSEL_CLK_SHIFT                        12
+#define VR9_PCDU_5_RXSEL_CLK_SIZE                         2
+/* Bit: 'RXINIT' */
+/* Description: 'Reset of Receive PCDU' */
+#define VR9_PCDU_5_RXINIT_OFFSET                          0x041
+#define VR9_PCDU_5_RXINIT_SHIFT                           11
+#define VR9_PCDU_5_RXINIT_SIZE                            1
+/* Bit: 'RXPD' */
+/* Description: 'Power Down of Receive PCDU' */
+#define VR9_PCDU_5_RXPD_OFFSET                            0x041
+#define VR9_PCDU_5_RXPD_SHIFT                             10
+#define VR9_PCDU_5_RXPD_SIZE                              1
 /* Bit: 'RXDLY' */
 /* Description: 'Configure Receive Clock Delay' */
 #define VR9_PCDU_5_RXDLY_OFFSET                           0x041
 #define VR9_PCDU_5_RXDLY_SHIFT                            7
 #define VR9_PCDU_5_RXDLY_SIZE                             3
+/* Bit: 'TXSEL_CLK' */
+/* Description: 'Input Reference Clock Selection for Transmit PCDU' */
+#define VR9_PCDU_5_TXSEL_CLK_OFFSET                       0x041
+#define VR9_PCDU_5_TXSEL_CLK_SHIFT                        5
+#define VR9_PCDU_5_TXSEL_CLK_SIZE                         2
+/* Bit: 'TXINIT' */
+/* Description: 'Reset of Transmit PCDU' */
+#define VR9_PCDU_5_TXINIT_OFFSET                          0x041
+#define VR9_PCDU_5_TXINIT_SHIFT                           4
+#define VR9_PCDU_5_TXINIT_SIZE                            1
+/* Bit: 'TXPD' */
+/* Description: 'Power Down of Transmit PCDU' */
+#define VR9_PCDU_5_TXPD_OFFSET                            0x041
+#define VR9_PCDU_5_TXPD_SHIFT                             3
+#define VR9_PCDU_5_TXPD_SIZE                              1
 /* Bit: 'TXDLY' */
 /* Description: 'Configure Transmit PCDU' */
 #define VR9_PCDU_5_TXDLY_OFFSET                           0x041
 #define VR9_PCDU_5_TXDLY_SHIFT                            0
 #define VR9_PCDU_5_TXDLY_SIZE                             3
-/* -------------------------------------------------------------------------- */
-/* Register: 'Receive Buffer ControlRegister for Port 0' */
-/* Bit: 'RBUF_UFL' */
-/* Description: 'Receive Buffer Underflow Indicator' */
-#define VR9_RXB_CTL_0_RBUF_UFL_OFFSET                     0x056
-#define VR9_RXB_CTL_0_RBUF_UFL_SHIFT                      15
-#define VR9_RXB_CTL_0_RBUF_UFL_SIZE                       1
-/* Bit: 'RBUF_OFL' */
-/* Description: 'Receive Buffer Overflow Indicator' */
-#define VR9_RXB_CTL_0_RBUF_OFL_OFFSET                     0x056
-#define VR9_RXB_CTL_0_RBUF_OFL_SHIFT                      14
-#define VR9_RXB_CTL_0_RBUF_OFL_SIZE                       1
-/* Bit: 'RBUF_DLY_WP' */
-/* Description: 'Delay' */
-#define VR9_RXB_CTL_0_RBUF_DLY_WP_OFFSET                  0x056
-#define VR9_RXB_CTL_0_RBUF_DLY_WP_SHIFT                   0
-#define VR9_RXB_CTL_0_RBUF_DLY_WP_SIZE                    3
-/* -------------------------------------------------------------------------- */
-/* Register: 'Receive Buffer ControlRegister External Port 1' */
-/* Bit: 'RBUF_UFL' */
-/* Description: 'Receive Buffer Underflow Indicator' */
-#define VR9_RXB_CTL_1_RBUF_UFL_OFFSET                     0x057
-#define VR9_RXB_CTL_1_RBUF_UFL_SHIFT                      15
-#define VR9_RXB_CTL_1_RBUF_UFL_SIZE                       1
-/* Bit: 'RBUF_OFL' */
-/* Description: 'Receive Buffer Overflow Indicator' */
-#define VR9_RXB_CTL_1_RBUF_OFL_OFFSET                     0x057
-#define VR9_RXB_CTL_1_RBUF_OFL_SHIFT                      14
-#define VR9_RXB_CTL_1_RBUF_OFL_SIZE                       1
-/* Bit: 'RBUF_DLY_WP' */
-/* Description: 'Delay' */
-#define VR9_RXB_CTL_1_RBUF_DLY_WP_OFFSET                  0x057
-#define VR9_RXB_CTL_1_RBUF_DLY_WP_SHIFT                   0
-#define VR9_RXB_CTL_1_RBUF_DLY_WP_SIZE                    3
-/* -------------------------------------------------------------------------- */
-/* Register: 'Receive Buffer ControlRegister External Port 5' */
-/* Bit: 'RBUF_UFL' */
-/* Description: 'Receive Buffer Underflow Indicator' */
-#define VR9_RXB_CTL_5_RBUF_UFL_OFFSET                     0x05B
-#define VR9_RXB_CTL_5_RBUF_UFL_SHIFT                      15
-#define VR9_RXB_CTL_5_RBUF_UFL_SIZE                       1
-/* Bit: 'RBUF_OFL' */
-/* Description: 'Receive Buffer Overflow Indicator' */
-#define VR9_RXB_CTL_5_RBUF_OFL_OFFSET                     0x05B
-#define VR9_RXB_CTL_5_RBUF_OFL_SHIFT                      14
-#define VR9_RXB_CTL_5_RBUF_OFL_SIZE                       1
-/* Bit: 'RBUF_DLY_WP' */
-/* Description: 'Delay' */
-#define VR9_RXB_CTL_5_RBUF_DLY_WP_OFFSET                  0x05B
-#define VR9_RXB_CTL_5_RBUF_DLY_WP_SHIFT                   0
-#define VR9_RXB_CTL_5_RBUF_DLY_WP_SIZE                    3
-/* -------------------------------------------------------------------------- */
-/* Register: 'Debug Control Register' */
-/* Bit: 'DBG_EN' */
-/* Description: 'Debug enable' */
-#define VR9_DBG_CTL_DBG_EN_OFFSET                         0x081
-#define VR9_DBG_CTL_DBG_EN_SHIFT                          14
-#define VR9_DBG_CTL_DBG_EN_SIZE                           1
-/* Bit: 'DBG_SEL' */
-/* Description: 'Debug select' */
-#define VR9_DBG_CTL_DBG_SEL_OFFSET                        0x081
-#define VR9_DBG_CTL_DBG_SEL_SHIFT                         0
-#define VR9_DBG_CTL_DBG_SEL_SIZE                          1
 /* -------------------------------------------------------------------------- */
 /* Register: 'PMAC Header ControlRegister' */
 /* Bit: 'FC' */
@@ -782,17 +959,5 @@
 #define VR9_PMAC_EWAN_EWAN_OFFSET                         0x08D
 #define VR9_PMAC_EWAN_EWAN_SHIFT                          0
 #define VR9_PMAC_EWAN_EWAN_SIZE                           6
-/* -------------------------------------------------------------------------- */
-/* Register: 'PMAC Control Register' */
-/* Bit: 'SPEED' */
-/* Description: 'Speed Control' */
-#define VR9_PMAC_CTL_SPEED_OFFSET                         0x08E
-#define VR9_PMAC_CTL_SPEED_SHIFT                          1
-#define VR9_PMAC_CTL_SPEED_SIZE                           1
-/* Bit: 'EN' */
-/* Description: 'PMAC Enable' */
-#define VR9_PMAC_CTL_EN_OFFSET                            0x08E
-#define VR9_PMAC_CTL_EN_SHIFT                             0
-#define VR9_PMAC_CTL_EN_SIZE                              1
 /* -------------------------------------------------------------------------- */
 #endif /* #ifndef _VR9_TOP_H */

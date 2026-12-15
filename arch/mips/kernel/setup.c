@@ -31,11 +31,10 @@
 #include <asm/setup.h>
 #include <asm/smp-ops.h>
 #include <asm/system.h>
-#include <asm/prom.h>
 
-#if defined(CONFIG_LANTIQ)
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
     #include "../mach-infineon/common/ifxmips_core.h"
-#endif /*--- #if defined(CONFIG_LANTIQ) ---*/
+#endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
 
 struct cpuinfo_mips cpu_data[NR_CPUS] __read_mostly;
 
@@ -570,57 +569,23 @@ static void __init resource_init(void)
         request_resource(res, &code_resource);
         request_resource(res, &data_resource);
 
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
         {
+            extern struct resource *ar9vr9_alloc_c55_code(unsigned long start, unsigned long end);
+            struct resource *pc55req;
             static char run_once = 0;
 
             if(!run_once) {
-#if defined(CONFIG_MIPS_VPE_LOADER)
-                extern struct resource *ar9vr9_alloc_c55_code(unsigned long start, unsigned long end);
-                struct resource *pc55req;
-                /*--- struct resource *pmodulereq; ---*/
                 pc55req = ar9vr9_alloc_c55_code(res->start, res->end);
                 if(pc55req) {
                     request_resource(res, pc55req);
                     /*--- reserved memory for all time: ---*/
-                    if(reserve_bootmem(pc55req->start, pc55req->end - pc55req->start + 1, BOOTMEM_DEFAULT)) {
-                        printk(KERN_ERR "[c55-alloc] reserve memory for module-load failed (start 0x%x end 0x%x)\n",
-                                pc55req->start, pc55req->end);
-                    }
+                    reserve_bootmem(pc55req->start, pc55req->end - pc55req->start + 1, BOOTMEM_DEFAULT);
+                    run_once = 1;
                 }
-#endif/*--- #if defined(CONFIG_MIPS_VPE_LOADER) ---*/
-
-
-                {
-                    extern unsigned long module_alloc_size_list_base;
-                    extern unsigned int module_alloc_size_list_size;
-                    static struct resource module_param;
-                    char *arg;
-                    if((arg = prom_getenv("modulemem")) != NULL) {
-                        module_alloc_size_list_size = simple_strtoul(arg, NULL, 0);
-                    }
-                    if(module_alloc_size_list_size == 0UL) {
-                        printk("[module-alloc-by-name] 'modulemem' not set, function disabled\n");
-                    } else {
-                        module_alloc_size_list_base = (unsigned long)alloc_bootmem_pages((module_alloc_size_list_size >> PAGE_SHIFT) + 1);
-                        module_param.start = CPHYSADDR(module_alloc_size_list_base);
-                        module_param.end = CPHYSADDR(module_alloc_size_list_base + module_alloc_size_list_size);
-                        module_param.name  = "module memory";
-                        module_param.flags = IORESOURCE_MEM | IORESOURCE_BUSY;
-                        if(request_resource(res, &module_param)) {
-                            printk(KERN_ERR "[module-alloc] use 0x%x bytes at 0x%lx\n", module_alloc_size_list_size, module_alloc_size_list_base);
-                        } else {
-                            printk(KERN_ERR "[module-alloc] failed 0x%x bytes at 0x%lx\n", module_alloc_size_list_size, module_alloc_size_list_base);
-                        }
-                        if(reserve_bootmem(module_param.start, module_param.end - module_param.start + 1, BOOTMEM_DEFAULT)) {
-                            printk(KERN_ERR "[module-alloc] reserve memory for module-load failed (start 0x%x end 0x%x)\n",
-                                    module_param.start, module_param.end);
-                        }
-                    }
-
-                }
-                run_once = 1;
             }
         }
+#endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
     }
 }
 
@@ -672,9 +637,6 @@ __setup("nodsp", dsp_disable);
 
 unsigned long kernelsp[NR_CPUS];
 unsigned long fw_arg0, fw_arg1, fw_arg2, fw_arg3;
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-EXPORT_SYMBOL(kernelsp);
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 
 #ifdef CONFIG_DEBUG_FS
 struct dentry *mips_debugfs_dir;

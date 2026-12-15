@@ -67,8 +67,8 @@
 
 #ifdef CONFIG_CRYPTO_DEV_DMA
 #include "ifxmips_deu_dma.h"
-#include <irq.h>
-#include <ifx_dma_core.h>
+#include <asm/ifx/irq.h>
+#include <asm/ifx/ifx_dma_core.h>
 extern _ifx_deu_device ifx_deu[1];
 #define DEU_DWORD_REORDERING(ptr, buffer, in_out, bytes)      memory_alignment(ptr, buffer, in_out, bytes)
 #define AES_MEMORY_COPY(outcopy, out_dma, out_arg, nbytes)    aes_dma_memory_copy(outcopy, out_dma, out_arg, nbytes)
@@ -81,32 +81,13 @@ extern _ifx_deu_device ifx_deu[1];
 #define FREE_MEMORY(buff)	
 #endif /* CONFIG_CRYPTO_DEV_DMA */
 
-/* proc stuffs */
-#define MAX_DEU_ALGO 7
-struct deu_proc {
-    char name[10];
-    int deu_status;
-    void (*toggle_algo)(int mode);
-    int (*get_deu_algo_state)(void);
-};
-
-void ifx_aes_toggle_algo (int mode);
-void ifx_des_toggle_algo (int mode);
-void ifx_md5_toggle_algo (int mode);
-void ifx_sha1_toggle_algo (int mode);
-void ifx_md5_hmac_toggle_algo (int mode);
-void ifx_sha1_hmac_toggle_algo (int mode);
-void ifx_arc4_toggle_algo (int mode);
-
-int read_aes_algo_status(void);
-int read_des_algo_status(void);
-int read_arc4_algo_status(void);
-int read_md5_algo_status(void);
-int read_sha1_algo_status(void);
-int read_md5_hmac_algo_status(void);
-int read_sha1_hmac_algo_status(void);
-
-void md5_init_registers(void);
+#define AES_INIT 1
+#define DES_INIT 2
+#define ARC4_INIT 3
+#define SHA1_INIT 4
+#define MD5_INIT 5
+#define SHA1_HMAC_INIT 6
+#define MD5_HMAC_INIT 7
 
 #define AES_START IFX_AES_CON
 #define DES_3DES_START  IFX_DES_CON

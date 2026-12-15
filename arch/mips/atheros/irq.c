@@ -36,12 +36,6 @@
  * when one IC is connected to another, this will be used to enable to Parent
  * IC's irq line to which the child IC is connected
  */
-
-irqreturn_t ath_no_action(int cpl, void *dev_id)
-{
-	return IRQ_HANDLED;
-}
-
 static struct irqaction cascade = {
 	.handler = no_action,
 	.name = "cascade",
@@ -49,14 +43,11 @@ static struct irqaction cascade = {
 
 static void ath_dispatch_misc_intr(void);
 void ath_dispatch_wlan_intr(void);
-void ath_demux_usb_pciep_rc2(void);
 static void ath_dispatch_gpio_intr(void);
 static void ath_misc_irq_init(int irq_base);
 extern pgd_t swapper_pg_dir[_PTRS_PER_PGD];
 extern unsigned long pgd_current[NR_CPUS];
-
-static void ath_misc_irq_ack(unsigned int irq);
-static void ath_misc_irq_enable(unsigned int irq);
+extern int cpu_wait_end(void);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -71,7 +62,7 @@ void __init arch_init_irq(void)
 
 #ifdef CONFIG_PCI
 	ath_pci_irq_init(ATH_PCI_IRQ_BASE);
-#endif /* CONFIG_PCI */
+#endif
 
 	/*
 	 * enable cascades
@@ -97,47 +88,33 @@ struct _misc_irq_tab_ {
     unsigned int irq;
     void (*irq_handler)(void);
 } misc_irq_tab[32] = {
-#define MIMR_BITS(INT) RST_MISC_INTERRUPT_STATUS_ ##INT ##_LSB
-    [MIMR_BITS(TIMER_INT)] =          { .irq = ATH_MISC_IRQ_TIMER,        .irq_handler = NULL },			
-    [MIMR_BITS(ERROR_INT)] =          { .irq = ATH_MISC_IRQ_ERROR,        .irq_handler = NULL },			
-    [MIMR_BITS(GPIO_INT)] =           { .irq = ATH_MISC_IRQ_GPIO,         .irq_handler = ath_dispatch_gpio_intr },			
-    [MIMR_BITS(UART_INT)] =           { .irq = ATH_MISC_IRQ_UART,         .irq_handler = NULL },			
-    [MIMR_BITS(WATCHDOG_INT)] =       { .irq = ATH_MISC_IRQ_WATCHDOG,     .irq_handler = NULL },		
-    [MIMR_BITS(PC_INT)] =             { .irq = ATH_MISC_IRQ_PERF_COUNTER, .irq_handler = NULL },	
-#if defined(CONFIG_ATH_HS_UART) || defined(CONFIG_ATH_HS_UART_MODULE) || defined(CONFIG_SERIAL_AVM_ATH_HI) || defined(CONFIG_SERIAL_AVM_ATH_HI_MODULE)
-    [MIMR_BITS(UART1_INT)] =          { .irq = ATH_MISC_IRQ_UART1,        .irq_handler = NULL },		
+    [MIMR_TIMER_BITS] =         { .irq = ATH_MISC_IRQ_TIMER,        .irq_handler = NULL },			
+    [MIMR_ERROR_BITS] =         { .irq = ATH_MISC_IRQ_ERROR,        .irq_handler = NULL },			
+    [MIMR_GPIO_BITS] =          { .irq = ATH_MISC_IRQ_GPIO,         .irq_handler = ath_dispatch_gpio_intr },			
+    [MIMR_UART_BITS] =          { .irq = ATH_MISC_IRQ_UART,         .irq_handler = NULL },			
+    [MIMR_WATCHDOG_BITS] =      { .irq = ATH_MISC_IRQ_WATCHDOG,     .irq_handler = NULL },		
+    [MIMR_PERF_COUNTER_BITS] =  { .irq = ATH_MISC_IRQ_PERF_COUNTER, .irq_handler = NULL },	
+#ifdef CONFIG_ATH_HS_UART
+    [MIMR_HS_UART_BITS] =       { .irq = ATH_MISC_IRQ_HS_UART,      .irq_handler = NULL },		
 #else
-    [MIMR_BITS(USB_OHCI_INT)] =       { .irq = ATH_MISC_IRQ_USB_OHCI,     .irq_handler = NULL },		
+    [MIMR_OHCI_USB_BITS] =      { .irq = ATH_MISC_IRQ_USB_OHCI,     .irq_handler = NULL },		
 #endif
-    [MIMR_BITS(MBOX_INT)] =           { .irq = ATH_MISC_IRQ_DMA,          .irq_handler = NULL },			
-#if defined(CONFIG_MACH_AR934x) ||  defined(CONFIG_CONFIG_MACH_QCA955x)
-    [MIMR_BITS(TIMER2_INT)] =         { .irq = ATH_MISC_IRQ_TIMER2,       .irq_handler = NULL },			
-    [MIMR_BITS(TIMER3_INT)] =         { .irq = ATH_MISC_IRQ_TIMER3,       .irq_handler = NULL },			
-    [MIMR_BITS(TIMER4_INT)] =         { .irq = ATH_MISC_IRQ_TIMER4,       .irq_handler = NULL },			
-    [MIMR_BITS(DDR_PERF_INT)] =       { .irq = ATH_MISC_IRQ_DDR_PERF,     .irq_handler = NULL },			
+    [MIMR_DMA_BITS] =           { .irq = ATH_MISC_IRQ_DMA,          .irq_handler = NULL },			
+#if defined(CONFIG_MACH_AR934x)
+    [MIMR_TIMER2_BITS] =        { .irq = ATH_MISC_IRQ_TIMER2,       .irq_handler = NULL },			
+    [MIMR_TIMER3_BITS] =        { .irq = ATH_MISC_IRQ_TIMER3,       .irq_handler = NULL },			
+    [MIMR_TIMER4_BITS] =        { .irq = ATH_MISC_IRQ_TIMER4,       .irq_handler = NULL },			
 #endif
-#ifdef CONFIG_MACH_QCA955x
-    [MIMR_BITS(SGMII_MAC_INT)] =      { .irq = ATH_MISC_IRQ_ENET_LINK,    .irq_handler = NULL },		
-#else
-    [MIMR_BITS(S26_MAC_INT)] =        { .irq = ATH_MISC_IRQ_ENET_LINK,    .irq_handler = NULL },		
-#endif
-#if defined(CONFIG_MACH_AR934x) ||  defined(CONFIG_CONFIG_MACH_QCA955x)
-    [MIMR_BITS(LUTS_AGER_INT)] =      { .irq = ATH_MISC_IRQ_NAT_AGER,     .irq_handler = NULL },
-    [MIMR_BITS(OTP_INT)] =            { .irq = ATH_MISC_IRQ_OTP,          .irq_handler = NULL },
-    [MIMR_BITS(CHKSUM_ACC_INT)] =     { .irq = ATH_MISC_IRQ_CHKSUM_ACC,   .irq_handler = NULL },   
-    [MIMR_BITS(DDR_SF_ENTRY)] =       { .irq = ATH_MISC_IRQ_DDR_SF_ENTRY, .irq_handler = NULL },   
-    [MIMR_BITS(DDR_SF_EXIT)] =        { .irq = ATH_MISC_IRQ_DDR_SF_EXIT,  .irq_handler = NULL },   
-    [MIMR_BITS(DDR_ACTIVITY_IN_SF)] = { .irq = ATH_MISC_IRQ_DDR_ACTIVITY_IN_SF, .irq_handler = NULL },    
-    [MIMR_BITS(SLIC_INTR)] =          { .irq = ATH_MISC_IRQ_SLIC,         .irq_handler = NULL },   
-    [MIMR_BITS(WOW_INTR)] =           { .irq = ATH_MISC_IRQ_WOW,          .irq_handler = NULL },   
-    [MIMR_BITS(NANDF_INTR)] =         { .irq = ATH_MISC_IRQ_NANDF,        .irq_handler = NULL }   
-#endif
-#ifdef CONFIG_MACH_QCA955x
-    [MIMR_BITS(PGPIO_INT)]     =      { .irq = ATH_MISC_IRQ_PGPIO,        .irq_handler = NULL },          
-    [MIMR_BITS(FDC_INT)]       =      { .irq = ATH_MISC_IRQ_FDC,          .irq_handler = NULL },          
-    [MIMR_BITS(I2C_INT)]       =      { .irq = ATH_MISC_IRQ_I2C,          .irq_handler = NULL },          
-    [MIMR_BITS(USB1_PLL_LOCK)] =      { .irq = ATH_MISC_IRQ_USB1_PLL_LOCK,.irq_handler = NULL },             
-    [MIMR_BITS(USB2_PLL_LOCK)] =      { .irq = ATH_MISC_IRQ_USB2_PLL_LOCK,.irq_handler = NULL },             
+    [MIMR_ENET_LINK_BITS] =     { .irq = ATH_MISC_IRQ_ENET_LINK,    .irq_handler = NULL },		
+#if defined(CONFIG_MACH_AR934x)
+    [MIMR_NAT_AGER_BITS] =      { .irq = ATH_MISC_IRQ_NAT_AGER,     .irq_handler = NULL },
+    [MIMR_CHKSUM_ACC_BITS] =    { .irq = ATH_MISC_IRQ_CHKSUM_ACC,       .irq_handler = NULL },   
+    [MIMR_DDR_SF_ENTRY_BITS] =  { .irq = ATH_MISC_IRQ_DDR_SF_ENTRY,     .irq_handler = NULL },   
+    [MIMR_DDR_SF_EXIT_BITS] =   { .irq = ATH_MISC_IRQ_DDR_SF_EXIT,      .irq_handler = NULL },   
+    [MIMR_DDR_ACT_IN_SF_BITS] = { .irq = ATH_MISC_IRQ_DDR_ACT_IN_SF,    .irq_handler = NULL },    
+    [MIMR_SLIC_BITS] =          { .irq = ATH_MISC_IRQ_SLIC,             .irq_handler = NULL },   
+    [MIMR_WOW_BITS] =           { .irq = ATH_MISC_IRQ_WOW,              .irq_handler = NULL },   
+    [MIMR_NANDF_BITS] =         { .irq = ATH_MISC_IRQ_NANDF,            .irq_handler = NULL }   
 #endif
 }; 
 
@@ -147,7 +124,6 @@ static void ath_dispatch_misc_intr(void) {
     int bit = 0;
 
     pending = ath_reg_rd(ATH_MISC_INT_STATUS) & ath_reg_rd(ATH_MISC_INT_MASK);
-    /*--- pending &= ~0x100; ---*/
 
     while (1) {
         bit = ffs(pending) - 1;
@@ -172,7 +148,7 @@ static void ath_dispatch_misc_intr(void) {
         } else {
             printk( KERN_ERR "{%s} unknown Interrupt %d\n", __func__, bit);
         }
-		/*--- ath_reg_rmw_clear(ATH_MISC_INT_STATUS, (1 << bit)); ---*/
+		ath_reg_rmw_clear(ATH_MISC_INT_STATUS, (1 << bit));
     } 
 }
 
@@ -182,9 +158,9 @@ static void ath_dispatch_gpio_intr(void)
 {
 	int pending, i;
 
+    cpu_wait_end();
 	pending = ath_reg_rd(ATH_GPIO_INT_PENDING) & ath_reg_rd(ATH_GPIO_INT_MASK);
 
-    ath_misc_irq_ack(ATH_MISC_IRQ_GPIO);
 	for (i = 0; i < ATH_GPIO_IRQ_COUNT; i++) {
 		if (pending & (1 << i)) {
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
@@ -197,10 +173,8 @@ static void ath_dispatch_gpio_intr(void)
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
         }
 	}
-	ath_misc_irq_enable(ATH_MISC_IRQ_GPIO);
 }
 
-extern int cpu_wait_end(void);
 /*------------------------------------------------------------------------------------------*\
  * Dispatch interrupts.
  * XXX: This currently does not prioritize except in calling order. Eventually
@@ -216,11 +190,7 @@ asmlinkage void plat_irq_dispatch(void)
     struct pt_regs regs;
     regs.cp0_epc = read_c0_epc();
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
-
-    cpu_wait_end(); /*--- auch wenn es r4k_wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-    ath_workaround_nmi_check_cpugrant();   
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
+    cpu_wait_end();
 #if 0
 	if (!(pending & CAUSEF_IP7))
 		printk("%s: in irq dispatch \n", __func__);
@@ -237,9 +207,6 @@ asmlinkage void plat_irq_dispatch(void)
         avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + irq), irq);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
         do_IRQ(ATH_CPU_IRQ_TIMER);
-/*--- #ifdef CONFIG_MACH_QCA955x ---*/
-/*--- ath_aphang_timer_fn(); ---*/
-/*--- #endif ---*/
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
         avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)(irq_desc + irq), irq);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
@@ -295,17 +262,18 @@ asmlinkage void plat_irq_dispatch(void)
         }
         avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + irq), irq);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
-#ifdef CONFIG_MACH_QCA955x
-		ath_demux_usb_pciep_rc2();
-#elif defined(CONFIG_MACH_AR934x)
 		do_IRQ(ATH_CPU_IRQ_USB);
-#endif
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
         avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)(irq_desc + irq), irq);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
     }
 	else if (pending & CAUSEF_IP6) {
+        unsigned int irq = ATH_CPU_IRQ_MISC;
+	    clear_c0_status(0x100 << (irq - MIPS_CPU_IRQ_BASE));
+	    irq_disable_hazard();
         ath_dispatch_misc_intr();
+        set_c0_status(0x100 << (irq - MIPS_CPU_IRQ_BASE));
+        irq_enable_hazard();
     }
 
 	/*
@@ -334,7 +302,8 @@ static void ath_misc_irq_enable(unsigned int irq)
 	vpk("%s: %u ", __func__, irq);
 	vps("%s\n", __builtin_return_address(0));
 #endif
-	ath_reg_rmw_set(ATH_MISC_INT_MASK, (1 << (irq - ATH_MISC_IRQ_BASE)));
+	ath_reg_rmw_set(ATH_MISC_INT_MASK,
+			   (1 << (irq - ATH_MISC_IRQ_BASE)));
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -345,7 +314,8 @@ static void ath_misc_irq_disable(unsigned int irq)
 	vpk("%s: %u ", __func__, irq);
 	vps("%s\n", __builtin_return_address(0));
 #endif
-	ath_reg_rmw_clear(ATH_MISC_INT_MASK, (1 << (irq - ATH_MISC_IRQ_BASE)));
+	ath_reg_rmw_clear(ATH_MISC_INT_MASK,
+			     (1 << (irq - ATH_MISC_IRQ_BASE)));
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -381,7 +351,6 @@ static void ath_misc_irq_ack(unsigned int irq)
 	vps("%s\n", __builtin_return_address(0));
 #endif
 	ath_misc_irq_disable(irq);
-    ath_reg_rmw_clear(ATH_MISC_INT_STATUS, (1 << (irq - ATH_MISC_IRQ_BASE)));
 }
 
 /*------------------------------------------------------------------------------------------*\

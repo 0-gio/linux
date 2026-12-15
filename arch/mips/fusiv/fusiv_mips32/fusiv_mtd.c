@@ -626,7 +626,7 @@ void fusiv_mtd_add_notifier(struct mtd_info *mtd) {
                 root_dev_setup(root_device);
                 return;
             } else {
-                DEBUG_MTD("error: could not find any root device for %s" , mtd->name);
+                DEBUG_MTD("%s is not my root device" , mtd_table[index] ? mtd_table[index]->name : "<NULL>");
             }
         }
     }

@@ -345,7 +345,7 @@ marke_c:
 	PTR_SUBU	sp, 4 * SZREG		# init stack pointer
 #ifdef CONFIG_BDI_SWITCH
     /* Setup the PTE pointers for the Abatron bdiGDB.  */  
-    la t0, 0x800002f0
+    la t0, bdi_ptbase
     la t1, swapper_pg_dir
     sw t1, (t0)
     addiu t0, 4
@@ -387,3 +387,6 @@ NESTED(smp_bootstrap, 16, sp)
 #endif /* CONFIG_SMP */
 
 	__FINIT
+#ifdef CONFIG_BDI_SWITCH
+    .comm bdi_ptbase, SZREG*2, SZREG  /* BDI PTBASE should point to this */
+#endif

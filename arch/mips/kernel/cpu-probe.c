@@ -52,8 +52,6 @@ static void r39xx_wait(void)
 	local_irq_enable();
 }
 
-extern void cpu_wait_start(void);
-extern int cpu_wait_end(void);
 extern void r4k_wait(void);
 
 /*
@@ -63,16 +61,14 @@ extern void r4k_wait(void);
  * interrupt is requested" restriction in the MIPS32/MIPS64 architecture makes
  * using this version a gamble.
  */
-void r4k_wait_irqoff(void)
+inline void r4k_wait_irqoff(void)
 {
 	local_irq_disable();
-    cpu_wait_start();
 	if (!need_resched())
 		__asm__("	.set	push		\n"
 			"	.set	mips3		\n"
 			"	wait			\n"
 			"	.set	pop		\n");
-    cpu_wait_end();
 	local_irq_enable();
 	__asm__(" 	.globl __pastwait	\n"
 		"__pastwait:			\n");
@@ -180,10 +176,9 @@ void __init check_wait(void)
 	case CPU_34K:
 	case CPU_1004K:
         if(cpu_wait == NULL) {
-            if (read_c0_config7() & MIPS_CONF7_WII) {
-                printk(KERN_ERR "wait instruction: r4k_wait_irqoff\n");
+            if (read_c0_config7() & MIPS_CONF7_WII)
                 cpu_wait = r4k_wait_irqoff;
-            } else
+            else
                 cpu_wait = r4k_wait;
         } else {
             printk(KERN_ERR "[%s] cpu_wait already set up %pF\n", __FUNCTION__, cpu_wait);
@@ -192,10 +187,8 @@ void __init check_wait(void)
 
 	case CPU_74K:
 		cpu_wait = r4k_wait;
-		if ((c->processor_id & 0xff) >= PRID_REV_ENCODE_332(2, 1, 0)) {
-            printk(KERN_ERR "wait instruction: r4k_wait_irqoff\n");
+		if ((c->processor_id & 0xff) >= PRID_REV_ENCODE_332(2, 1, 0))
 			cpu_wait = r4k_wait_irqoff;
-        }
 		break;
 
 	case CPU_TX49XX:
@@ -739,7 +732,7 @@ static void __cpuinit decode_configs(struct cpuinfo_mips *c)
 	mips_probe_watch_registers(c);
 }
 
-#ifdef CONFIG_CPU_MIPSR2
+#if defined(CONFIG_CPU_MIPSR2) && !defined(CONFIG_ATH_2X8)
 extern void spram_config(void);
 #else
 static inline void spram_config(void) {}

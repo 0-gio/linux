@@ -152,8 +152,8 @@ EXPORT_SYMBOL(ath_slic_status_rd);
 EXPORT_SYMBOL(ath_slic_setup);
 #endif /* ATH_SLIC_CNTRL */
 
-/*--- EXPORT_SYMBOL(ath_slic_cntrl_rd); ---*/
-/*--- EXPORT_SYMBOL(ath_slic_cntrl_wr); ---*/
+EXPORT_SYMBOL(ath_slic_cntrl_rd);
+EXPORT_SYMBOL(ath_slic_cntrl_wr);
 
 /*
  * STEREO Block Helper Functions

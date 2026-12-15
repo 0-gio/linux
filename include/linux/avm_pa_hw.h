@@ -54,7 +54,7 @@
 
 struct avm_pa_v4_mod_rec {
     u16 flags;
-    u32 saddr; /* saddr + daddr must have same order as in ip header */
+    u32 saddr;
     u32 daddr;
     u8  tos;
     u16 l3crc_update;  /* iphdr checksum */
@@ -69,7 +69,6 @@ struct avm_pa_v4_mod_rec {
 
 struct avm_pa_mod_rec {
    u8                       hdrcopy[AVM_PA_MAX_HEADER];
-   unsigned char            hdroff; /* where hdrcopy starts (alignment) */
    unsigned char            hdrlen;
    unsigned char            pull_l2_len;     /* to strip l2 header */
    unsigned char            pull_encap_len;  /* to strip tunnel header */
@@ -105,7 +104,6 @@ struct avm_pa_egress {
          u8                        cpmac_prio;
          u16                       tc_index;
          u32                       priority;
-		 u8                        cb[48];
       } output;
       struct avm_pa_localinfo {
          struct net_device        *dev;
@@ -173,52 +171,17 @@ struct avm_pa_session {
 #define AVM_PA_HW_FEATURE_DSLITE    0x00000001
 #define AVM_PA_HW_FEATURE_6TO4      0x00000002
 
-#define ALLOC_VIRT_DEV_FAILED         -1
-#define FREE_VIRT_DEV_FAILED          -1
-
-void avm_pa_rx_channel_suspend(avm_pid_handle pid_handle);
-void avm_pa_rx_channel_resume(avm_pid_handle pid_handle);
-void avm_pa_rx_channel_packet_not_accelerated(avm_pid_handle pid_handle, struct sk_buff *skb);
-void avm_pa_tx_channel_accelerated_packet(avm_pid_handle pid_handle, avm_session_handle session_handle, struct sk_buff *skb);
-
-struct avm_pa_virt_rx_dev {
-   avm_pid_handle   pid_handle;
-
-   /* HW Accelerator private */
-   unsigned long  hw_dev_id;
-   unsigned long  hw_pkt_try_to_acc;
-   unsigned long  hw_pkt_try_to_acc_dropped;
-   unsigned long  hw_pkt_try_to_acc_virt_chan_not_ready;
-   unsigned long  hw_pkt_slow_cnt;
-};
-
-struct avm_pa_virt_tx_dev {
-   avm_pid_handle   pid_handle;
-
-   /* HW Accelerator private */
-   unsigned long    hw_dev_id;
-   unsigned long    hw_pkt_tx;
-   unsigned long    hw_pkt_tx_session_lookup_failed;
-};
-
 struct avm_hardware_pa {
     unsigned long features;
-    int (*add_session)( struct avm_pa_session *avm_session );
-    int (*change_session)( struct avm_pa_session *avm_session );
-    int (*remove_session)( struct avm_pa_session *avm_session );
-
-    /* virtual device handling */
-    int  (*alloc_rx_channel)(avm_pid_handle pid_handle);
-    int  (*alloc_tx_channel)(avm_pid_handle pid_handle);
-    int  (*free_rx_channel)(avm_pid_handle pid_handle);
-    int  (*free_tx_channel)(avm_pid_handle pid_handle);
-    int  (*try_to_accelerate)(avm_pid_handle pid_handle, struct sk_buff *skb);
+    int (*add_session)(struct avm_pa_session *avm_session);
+    int (*change_session)(struct avm_pa_session *avm_session);
+    int (*remove_session)(struct avm_pa_session *avm_session);
 };
 
-void avm_pa_register_hardware_pa( struct avm_hardware_pa *pa_functions );
+void avm_pa_register_hardware_pa(struct avm_hardware_pa *pa_functions);
 
-void avm_pa_hardware_session_report( avm_session_handle session_id,
-                                    u32 pkts, u64 bytes );
+void avm_pa_hardware_session_report(avm_session_handle session_id,
+                                    u32 pkts, u64 bytes);
 
 /* ------------------------------------------------------------------------ */
 

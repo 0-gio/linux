@@ -46,7 +46,7 @@
 
 #include <asm/irq.h>
 
-#if defined (CONFIG_AVM_POWERMETER) && (LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32))
+#ifdef CONFIG_AVM_POWERMETER
 #include <linux/avm_power.h>
 #endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
@@ -120,16 +120,14 @@ void ifxhcd_complete_urb(ifxhcd_hcd_t *_ifxhcd, ifxhcd_urbd_t *_urbd,  int _stat
 	urb->hcpriv=NULL;
 	kfree(_urbd);
 
-	/*== AVM/BC 20100630 - 2.6.28 needs HCD link/unlink URBs ==*/
 	usb_hcd_unlink_urb_from_ep(ifxhcd_to_syshcd(_ifxhcd), urb);
-
-	SPIN_UNLOCK(&_ifxhcd->lock);
+	SPIN_UNLOCK_IRQRESTORE(&_ifxhcd->lock, flags);
 
 //    usb_hcd_giveback_urb(ifxhcd_to_syshcd(_ifxhcd), urb);
-	usb_hcd_giveback_urb(ifxhcd_to_syshcd(_ifxhcd), urb, _status);
+    usb_hcd_giveback_urb(ifxhcd_to_syshcd(_ifxhcd), urb, _status);
 
-	SPIN_LOCK(&_ifxhcd->lock);
-
+    /*== AVM/BC 20100630 - 2.6.28 needs HCD link/unlink URBs ==*/
+	SPIN_LOCK_IRQSAVE(&_ifxhcd->lock, flags);
 }
 
 /*== AVM/BC 20101111 URB Complete deferred
@@ -202,6 +200,11 @@ void epqh_list_free(ifxhcd_hcd_t *_ifxhcd, struct list_head *_epqh_list)
 //static
 void epqh_list_free_all(ifxhcd_hcd_t *_ifxhcd)
 {
+	unsigned long flags;
+
+	/*== AVM/BC 20101111 - 2.6.28 Needs Spinlock ==*/
+	SPIN_LOCK_IRQSAVE(&_ifxhcd->lock, flags);
+
 	epqh_list_free(_ifxhcd, &_ifxhcd->epqh_np_active   );
 	epqh_list_free(_ifxhcd, &_ifxhcd->epqh_np_ready    );
 	epqh_list_free(_ifxhcd, &_ifxhcd->epqh_intr_active );
@@ -211,6 +214,9 @@ void epqh_list_free_all(ifxhcd_hcd_t *_ifxhcd)
 		epqh_list_free(_ifxhcd, &_ifxhcd->epqh_isoc_ready  );
 	#endif
 	epqh_list_free(_ifxhcd, &_ifxhcd->epqh_stdby       );
+
+	SPIN_UNLOCK_IRQRESTORE(&_ifxhcd->lock, flags);
+
 }
 
 
@@ -602,8 +608,6 @@ int ifxhcd_urb_enqueue( struct usb_hcd           *_syshcd,
 	struct usb_host_endpoint *_sysep = ifxhcd_urb_to_endpoint(_urb);
 	ifxhcd_epqh_t *epqh;
 
-	unsigned long flags;
-	
 	#ifdef __DEBUG__
 		if (CHK_DEBUG_LEVEL(DBG_HCDV | DBG_HCD_URB))
 			dump_urb_info(_urb, "ifxusb_hcd_urb_enqueue");
@@ -620,13 +624,10 @@ int ifxhcd_urb_enqueue( struct usb_hcd           *_syshcd,
 		}
 	#endif
 
-	SPIN_LOCK_IRQSAVE(&ifxhcd->lock, flags);
-
 	retval=ifxhcd_urbd_create (ifxhcd,_urb);
 
 	if (retval)
 	{
-		SPIN_UNLOCK_IRQRESTORE(&ifxhcd->lock, flags);
 		IFX_ERROR("IFXUSB HCD URB Enqueue failed creating URBD\n");
 		return retval;
 	}
@@ -641,8 +642,6 @@ int ifxhcd_urb_enqueue( struct usb_hcd           *_syshcd,
 		gintsts.b.sofintr = 1;
 		ifxusb_mreg(&ifxhcd->core_if.core_global_regs->gintmsk, 0,gintsts.d32);
 	}
-
-	SPIN_UNLOCK_IRQRESTORE(&ifxhcd->lock, flags);
 
 	return retval;
 }
@@ -731,31 +730,22 @@ int ifxhcd_urb_dequeue( struct usb_hcd *_syshcd,
 
 	if(is_active)
 	{
-
+		SPIN_UNLOCK_IRQRESTORE(&ifxhcd->lock, flags);
 	}
 	else
 	{
 		list_del_init(&urbd->urbd_list_entry);
+		kfree (urbd);
 
 		/*== AVM/BC 20100630 - 2.6.28 needs HCD link/unlink URBs ==*/
 		usb_hcd_unlink_urb_from_ep(_syshcd, _urb);
 
-
-		kfree (urbd);
-
+		SPIN_UNLOCK_IRQRESTORE(&ifxhcd->lock, flags);
 		_urb->hcpriv = NULL;
 //		usb_hcd_giveback_urb(_syshcd, _urb);
-
-		SPIN_UNLOCK(&ifxhcd->lock);
-
 		usb_hcd_giveback_urb(_syshcd, _urb, status /* neu in 2.6.28 */);
-
-		SPIN_LOCK(&ifxhcd->lock);
-		
 		select_eps(ifxhcd);
 	}
-
-	SPIN_UNLOCK_IRQRESTORE(&ifxhcd->lock, flags);
 
 	return 0;
 }
@@ -796,8 +786,6 @@ void ifxhcd_endpoint_disable( struct usb_hcd *_syshcd,
 						 " URBD List for this endpoint is not empty\n");
 					break;
 				}
-				SPIN_UNLOCK_IRQRESTORE(&ifxhcd->lock, flags);
-				SPIN_LOCK_IRQSAVE(&ifxhcd->lock, flags);
 				kill_all_urbs_in_epqh(ifxhcd, epqh, -ETIMEDOUT);
 			}
 #else
@@ -1042,8 +1030,7 @@ int ifxhcd_hub_control( struct usb_hcd *_syshcd,
 			if (!_wIndex || _wIndex > 1)
 				goto error;
 
-#			if defined (CONFIG_AVM_POWERMETER) && (LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32))
-			// in AVM Kernel 32 this is done in usb/core
+#       	ifdef CONFIG_AVM_POWERMETER
 			{
 				/* first port only, but 2 Hosts */
 				static unsigned char ucOldPower1 = 255;
@@ -1663,9 +1650,7 @@ static void select_eps_func(unsigned long data)
 
 void select_eps(ifxhcd_hcd_t *_ifxhcd)
 {
-	/* 20120521 AVM/WK Chg: Always use Tasklet */
-	
-//	if(in_irq())
+	if(in_irq())
 	{
 		if(!_ifxhcd->select_eps.func)
 		{
@@ -1677,9 +1662,9 @@ void select_eps(ifxhcd_hcd_t *_ifxhcd)
 		}
 		tasklet_schedule(&_ifxhcd->select_eps);
 	}
-#if 0
 	else
 	{
+		unsigned long flags;
 
 		/* AVM/BC 20101111 select_eps_in_use flag removed */
 
@@ -1699,7 +1684,6 @@ void select_eps(ifxhcd_hcd_t *_ifxhcd)
 
 		SPIN_UNLOCK_IRQRESTORE(&_ifxhcd->lock, flags);
 	}
-#endif
 }
 
 /*!
@@ -1901,15 +1885,12 @@ void process_channels_sub(ifxhcd_hcd_t *_ifxhcd)
 	}
 }
 
-/*
-
-** 20120521 AVM/WK Function no more needed, always use process_channels_sub **
-
 void process_channels(ifxhcd_hcd_t *_ifxhcd)
 {
 	unsigned long flags;
 
-	// AVM/WK Fix: use spin_lock instead busy flag
+	/* AVM/WK Fix: use spin_lock instead busy flag
+	**/
 	SPIN_LOCK_IRQSAVE(&_ifxhcd->lock, flags);
 
 	//if(_ifxhcd->process_channels_in_use)
@@ -1921,7 +1902,6 @@ void process_channels(ifxhcd_hcd_t *_ifxhcd)
 	SPIN_UNLOCK_IRQRESTORE(&_ifxhcd->lock, flags);
 }
 
-*/
 
 #ifdef __HC_XFER_TIMEOUT__
 	static void hc_xfer_timeout(unsigned long _ptr)

@@ -43,12 +43,6 @@
   #define IFX_GPIO_USB_VBUS2              IFX_GPIO_PIN_ID(3, 0)
  #endif
 #endif
-#if defined(CONFIG_AR10_FAMILY_BOARD_1_2)
-  #define IFX_LEDLED_USB_VBUS1            4
-  #define IFX_LEDLED_USB_VBUS2            7
-#endif
-
-#endif 
 
 
 #endif  /* AR10_REF_BOARD_H */

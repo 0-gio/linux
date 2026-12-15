@@ -111,8 +111,6 @@ struct resource gpio_resource = {
     .end    = 31,
 #   elif defined (CONFIG_MIPS_UR8)
     .end    = 43,
-#   elif defined (CONFIG_MACH_AR934x)
-    .end    = 116, /*--- 0..22, Shiftregister: 101..116 ---*/
 #   else /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
     .end    = 64,
 #   endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/

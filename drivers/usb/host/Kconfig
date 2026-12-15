@@ -410,18 +410,6 @@ config USB_EHCI_ATH
 	select USB_EHCI_ROOT_HUB_TT if MACH_AR934x
 	help
 	  Support for Atheros EHCI controller
-	  
-config USB_EHCI_ATH_HOST1
-	bool "USB EHCI Host1 support for Atheros"
-	depends on MACH_QCA955x && USB_EHCI_HCD
-	help
-	  Support for Atheros host1 EHCI controller
-
-config USB_EHCI_ATH_HOST2
-	bool "USB EHCI Host2 support for Atheros"
-	depends on MACH_QCA955x && USB_EHCI_HCD
-	help
-	  Support for Atheros host2 EHCI controller
 
 config USB_ATH_OTG
 	bool "USB EHCI-OTG support for Atheros"

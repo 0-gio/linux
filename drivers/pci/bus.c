@@ -90,8 +90,10 @@ int pci_bus_add_device(struct pci_dev *dev)
 		return retval;
 
 	dev->is_added = 1;
+#ifndef CONFIG_ATH_2X8
 	pci_proc_attach_device(dev);
 	pci_create_sysfs_dev_files(dev);
+#endif
 	return 0;
 }
 

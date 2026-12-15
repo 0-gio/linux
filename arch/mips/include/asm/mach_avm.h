@@ -365,6 +365,7 @@ int avm_urlader_env_defrag(void);
 #define AVM_USERMAN_MAJOR	    228
 #define KDSLD_USERMAN_MAJOR	    229
 #define AVM_TIATM_MAJOR         230
+#define TFFS_MAJOR              240
 #define AVM_EVENT_MAJOR         241
 #define WATCHDOG_MAJOR          242
 #define KDSLD_MAJOR             243
@@ -443,7 +444,7 @@ int avm_urlader_env_defrag(void);
 
 #endif /*--- #ifdef CONFIG_MIPS_UR8 ---*/ 
 
-#if defined(CONFIG_LANTIQ)
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
 /*------------------------------------------------------------------------------------------*\
  * ARX188  ARX188  ARX188  ARX188  ARX188  ARX188  ARX188  ARX188  ARX188  ARX188  ARX188  
 \*------------------------------------------------------------------------------------------*/
@@ -482,6 +483,7 @@ extern unsigned int arx188_set_clock(enum _avm_clock_id clock_id, unsigned int c
 #define AVM_USERMAN_MAJOR	    228
 #define KDSLD_USERMAN_MAJOR	    229
 #define AVM_TIATM_MAJOR         230
+#define TFFS_MAJOR              240
 #define AVM_EVENT_MAJOR         241
 #define WATCHDOG_MAJOR          242
 #define KDSLD_MAJOR             243
@@ -499,7 +501,7 @@ extern unsigned int arx188_set_clock(enum _avm_clock_id clock_id, unsigned int c
 #define AVM_HSK_MAJOR		    254
 #define AVM_ATH_EEPROM		    239
 
-#endif/*--- #if defined(CONFIG_LANTIQ) ---*/
+#endif/*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
 
 /*------------------------------------------------------------------------------------------*\
  * IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS IKANOS 
@@ -570,6 +572,7 @@ int avm_urlader_env_defrag(void);
 #define AVM_USERMAN_MAJOR	    228
 #define KDSLD_USERMAN_MAJOR	    229
 #define AVM_TIATM_MAJOR         230
+#define TFFS_MAJOR              240
 #define AVM_EVENT_MAJOR         241
 #define WATCHDOG_MAJOR          242
 #define KDSLD_MAJOR             243
@@ -648,7 +651,7 @@ int avm_urlader_env_defrag(void);
 /*------------------------------------------------------------------------------------------*\
  * VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN 
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MACH_AR7240) || defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
+#if defined(CONFIG_MACH_AR7240) || defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -666,7 +669,7 @@ int avm_urlader_env_defrag(void);
 #define avm_gpio_disable_irq    ar7240_avm_gpio_disable_irq
 #endif /*--- #if defined(CONFIG_MACH_AR7240) ---*/ 
 
-#if defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
+#if defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x)
 #include <atheros.h>
 #include <atheros_gpio.h>
 #define avm_gpio_init           ath_avm_gpio_init			/*--- init ath_avm_gpio_init(void) ---*/ 
@@ -691,7 +694,7 @@ enum _avm_clock_id {
 };
 extern unsigned int ath_get_clock(enum _avm_clock_id id);
 #define avm_get_clock           ath_get_clock
-#endif /*--- #if defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x) ---*/
+#endif /*--- #if defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x) ---*/
 
 extern void ath_avm_gpio_dump_registers(const char *prefix);
 /*------------------------------------------------------------------------------------------*\
@@ -718,6 +721,7 @@ int avm_urlader_env_defrag(void);
 #define AVM_USERMAN_MAJOR	    228
 #define KDSLD_USERMAN_MAJOR	    229
 #define AVM_TIATM_MAJOR         230
+#define TFFS_MAJOR              240
 #define AVM_EVENT_MAJOR         241
 #define WATCHDOG_MAJOR          242
 #define KDSLD_MAJOR             243

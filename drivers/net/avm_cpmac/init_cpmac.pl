@@ -1,6 +1,6 @@
 #!/usr/bin/perl -w
 ##########################################################################################
-# vim: fileencoding=utf8
+# vim: fileencoding=utf8:encoding=utf8
 ##########################################################################################
 
 #### FIXME Only for test FIXME ####
@@ -22,8 +22,6 @@ my $DRIVER_NAME = $ARGV[1];
 #print "KERNEL_CLASS = '$KERNEL_CLASS'\n"; # FIXME
 #print "DRIVER_NAME  = '$DRIVER_NAME'\n";  # FIXME
 
-system("ln -fs `pwd`/include/linux_avmnet.h ../../../include/linux/avmnet.h");
-
 if($KERNEL_CLASS eq "") {
     $KERNEL_CLASS = 26;
 }
@@ -33,4 +31,8 @@ unless(-e "./Makefile.$KERNEL_CLASS") {
 }
 unlink("./Makefile");
 system("ln -sf ./Makefile.$KERNEL_CLASS ./Makefile");
+system("chmod +x prepare_config.pl");
+system("ln -fs `pwd`/linux_avm_cpmac.h ../../../include/linux/avm_cpmac.h");
+system("ln -fs `pwd`/linux_adm_reg.h ../../../include/linux/adm_reg.h");
+system("ln -fs `pwd`/linux_ar_reg.h ../../../include/linux/ar_reg.h");
 

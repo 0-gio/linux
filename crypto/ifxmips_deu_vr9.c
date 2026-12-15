@@ -45,10 +45,9 @@
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <asm/io.h> //dma_cache_inv
-#include <ifx_dma_core.h>
-#include <ifx_regs.h>
+#include <asm/ifx/ifx_dma_core.h>
+#include <asm/ifx/ifx_regs.h>
 
-#include "ifxmips_deu.h"
 #include "ifxmips_deu_dma.h"
 #include "ifxmips_deu_vr9.h"
 
@@ -115,6 +114,10 @@ int deu_dma_init (void)
     g_dma_page_ptr = (u8 *)__get_free_page(GFP_KERNEL); // need 16-byte alignment memory block
     g_dma_block = g_dma_page_ptr; // need 16-byte alignment memory block
     g_dma_block2 = (u8 *)(g_dma_page_ptr + (PAGE_SIZE >> 1)); // need 16-byte alignment memory block
+
+#ifndef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE   
+    deu_dma_priv_init();
+#endif
 
     deu_dma_device_ptr = dma_device_reserve ("DEU");
     if (!deu_dma_device_ptr) {
@@ -279,7 +282,7 @@ void aes_chip_init (void)
     asm("sync");
     aes->controlr.NDC = 1;
     asm("sync");
-    aes->controlr.ENDI = 0;
+    aes->controlr.ENDI = 0;     
 #endif
 	
 }
@@ -320,41 +323,3 @@ void chip_version(void)
     return;
 }
 
-struct deu_proc ifx_deu_algo[] = {
-    {
-        .name = "aes",
-        .deu_status = 1,
-        .toggle_algo = ifx_aes_toggle_algo,
-        .get_deu_algo_state = read_aes_algo_status
-    },{
-        .name = "des",
-        .deu_status = 1,
-        .toggle_algo = ifx_des_toggle_algo,
-        .get_deu_algo_state = read_des_algo_status
-    },{
-        .name = "md5",
-        .deu_status = 1,
-        .toggle_algo = ifx_md5_toggle_algo,
-        .get_deu_algo_state = read_md5_algo_status
-    },{
-        .name = "sha1",
-        .deu_status = 1,
-        .toggle_algo = ifx_sha1_toggle_algo,
-        .get_deu_algo_state = read_sha1_algo_status
-    },{
-        .name = "md5_hmac",
-        .deu_status = 1,
-        .toggle_algo = ifx_md5_hmac_toggle_algo,
-        .get_deu_algo_state = read_md5_hmac_algo_status
-    },{
-        .name = "sha1_hmac",
-        .deu_status = 1,
-        .toggle_algo = ifx_sha1_hmac_toggle_algo,
-        .get_deu_algo_state = read_sha1_hmac_algo_status
-    },{
-        .name = "arc4",
-        .deu_status = 1,
-        .toggle_algo = ifx_arc4_toggle_algo,
-        .get_deu_algo_state = read_arc4_algo_status
-    }
-};

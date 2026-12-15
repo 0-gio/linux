@@ -21,7 +21,7 @@ void ath_dispatch_wlan_intr(void)
 	do_IRQ(ATH_CPU_IRQ_WLAN);
 }
 
-void ath_sys_frequency(void)
+static void ath_sys_frequency(void)
 {
 #ifdef CONFIG_ATH_EMULATION
 #ifdef CONFIG_HORNET_EMULATION_WLAN_HARDI	/* FPGA WLAN emulation */
@@ -106,7 +106,6 @@ void ath_sys_frequency(void)
 	ath_ahb_freq = pll_freq / ahb_div;
 #endif
 }
-EXPORT_SYMBOL(ath_sys_frequency);
 
 
 void UartInit(void)

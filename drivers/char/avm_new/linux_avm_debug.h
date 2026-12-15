@@ -10,7 +10,7 @@
  * alle Daten koennen mit cat /dev/debug abgeholt werden
 \*--------------------------------------------------------------------------------*/
 void avm_DebugPrintf(const char *format, ...);
-int avm_DebugvPrintf(unsigned *Mode, const char *format, va_list marker);
+int avm_DebugvPrintf(unsigned Mode, const char *format, va_list marker);
 
 /*-------------------------------------------------------------------------------------*\
  * Debug-Funktion am Treiber anmelden
@@ -43,7 +43,7 @@ typedef ssize_t (*avm_debug_write_t)(struct file *, const char *, size_t , loff_
 typedef ssize_t (*avm_debug_read_t)(struct file *, char *, size_t , loff_t *);
 typedef int (*avm_debug_open_t)(struct inode *, struct file *);
 typedef int (*avm_debug_close_t)(struct inode *, struct file *);
-typedef long (*avm_debug_ioctl_t)(struct file *, unsigned, unsigned long);
+typedef int (*avm_debug_ioctl_t)(struct inode *, struct file *, unsigned, unsigned long);
 
 int avm_debug_register_minor(int minor, 
                              avm_debug_open_t,

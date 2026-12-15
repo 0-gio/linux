@@ -72,8 +72,8 @@ extern int ifx_danube_pre_1_4;
 /* DMA specific header and variables */
 #ifdef CONFIG_CRYPTO_DEV_DMA
 #include "ifxmips_deu_dma.h"
-#include <irq.h>
-#include <ifx_dma_core.h>
+#include <asm/ifx/irq.h>
+#include <asm/ifx/ifx_dma_core.h>
 extern _ifx_deu_device ifx_deu[1];
 extern u32 *des_buff_in;
 extern u32 *des_buff_out;
@@ -105,16 +105,6 @@ extern char debug_level;
 #define DES3_EDE_EXPKEY_WORDS   (3 * DES_EXPKEY_WORDS)
 #define DES3_EDE_BLOCK_SIZE     DES_BLOCK_SIZE
 
-#define MAX_DES_ALGO        5
-#define DES_STATUS	    0
-#define DES_ECB_STATUS      1
-#define DES_CBC_STATUS      2
-#define DES3_ECB_STATUS     3
-#define DES3_CBC_STATUS     4
-#define DES3_CBC_ECB_STATUS 5
-
-static int algo_status[MAX_DES_ALGO];
-
 /* Function Declaration to prevent warning messages */
 void des_chip_init (void);
 u32 endian_swap(u32 input);
@@ -141,6 +131,7 @@ struct des_ctx {
         u32 expkey[DES3_EDE_EXPKEY_WORDS];
 };
 
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 static int disable_multiblock = 0;
 void powerup_deu(int crypto);
 void powerdown_deu(int crypto);
@@ -156,35 +147,11 @@ static int disable_deudma = 0;
 #else
 static int disable_deudma = 1;
 #endif
+#else 
+extern int disable_multiblock;
+extern int disable_deudma;
+#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 
-void set_des_algo_status(unsigned int des_algo, int cmd)
-{
-    unsigned long flag;
-    CRTCL_SECT_START;
-
-    if (des_algo > MAX_DES_ALGO) {
-        CRTCL_SECT_END;
-        printk("algo choice error!!\n");
-        return;
-    }
-    algo_status[des_algo] = cmd;
-    CRTCL_SECT_END;
-}
-
-int read_des_algo_status(void)
-{
-    int i;
-    unsigned long flag;
-    CRTCL_SECT_START;
-    for (i = 0; i < MAX_DES_ALGO; i++) {
-        if (algo_status[i] != CRYPTO_IDLE) {
-            CRTCL_SECT_END;
-            return CRYPTO_STARTED;
-         }
-    }
-    CRTCL_SECT_END;
-    return CRYPTO_IDLE;
-}
 
 /*! \fn	int des_setkey(struct crypto_tfm *tfm, const u8 *key, unsigned int keylen)
  *  \ingroup IFX_DES_FUNCTIONS
@@ -263,7 +230,7 @@ void ifx_deu_des_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
 #endif    
         
 #endif
-
+        
         CRTCL_SECT_START;
 
         des->controlr.M = dctx->controlr_M;
@@ -386,6 +353,7 @@ void ifx_deu_des_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
 
 #endif /* dma mode */
 
+    
     if (mode > 0) {
         *(u32 *) iv_arg = DEU_ENDIAN_SWAP(des->IVHR);
         *((u32 *) iv_arg + 1) = DEU_ENDIAN_SWAP(des->IVLR);
@@ -651,8 +619,9 @@ int ecb_des_encrypt(struct blkcipher_desc *desc,
         struct blkcipher_walk walk;
         int err;
 
-	set_des_algo_status(DES_ECB_STATUS, CRYPTO_STARTED);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
         powerup_deu(DES_INIT); 
+#endif
         blkcipher_walk_init(&walk, dst, src, nbytes);
         err = blkcipher_walk_virt(desc, &walk);
 
@@ -664,8 +633,9 @@ int ecb_des_encrypt(struct blkcipher_desc *desc,
                 err = blkcipher_walk_done(desc, &walk, nbytes);
         }
 
-	set_des_algo_status(DES_ECB_STATUS, CRYPTO_IDLE);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
         powerdown_deu(DES_INIT); 
+#endif
         return err;
 }
 
@@ -686,8 +656,10 @@ int ecb_des_decrypt(struct blkcipher_desc *desc,
         struct blkcipher_walk walk;
         int err;
 
-	set_des_algo_status(DES_ECB_STATUS, CRYPTO_STARTED);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
         powerup_deu(DES_INIT); 
+#endif
+        DPRINTF(1, "\n");
         blkcipher_walk_init(&walk, dst, src, nbytes);
         err = blkcipher_walk_virt(desc, &walk);
 
@@ -699,8 +671,9 @@ int ecb_des_decrypt(struct blkcipher_desc *desc,
                 err = blkcipher_walk_done(desc, &walk, nbytes);
         }
 
-	set_des_algo_status(DES_ECB_STATUS, CRYPTO_IDLE);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
         powerdown_deu(DES_INIT); 
+#endif
         return err;
 }
 
@@ -767,9 +740,10 @@ int cbc_des_encrypt(struct blkcipher_desc *desc,
         struct blkcipher_walk walk;
         int err;
 
-	set_des_algo_status(DES_CBC_STATUS, CRYPTO_STARTED);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
         powerup_deu(DES_INIT); 
-
+#endif
+        DPRINTF(1, "\n");
         blkcipher_walk_init(&walk, dst, src, nbytes);
         err = blkcipher_walk_virt(desc, &walk);
 
@@ -782,8 +756,9 @@ int cbc_des_encrypt(struct blkcipher_desc *desc,
                 err = blkcipher_walk_done(desc, &walk, nbytes);
         }
 
-	set_des_algo_status(DES_CBC_STATUS, CRYPTO_IDLE);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
         powerdown_deu(DES_INIT); 
+#endif
         return err;
 }
 
@@ -804,8 +779,10 @@ int cbc_des_decrypt(struct blkcipher_desc *desc,
         struct blkcipher_walk walk;
         int err;
 
-	set_des_algo_status(DES_CBC_STATUS, CRYPTO_STARTED);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
         powerup_deu(DES_INIT); 
+#endif
+        DPRINTF(1, "\n");
         blkcipher_walk_init(&walk, dst, src, nbytes);
         err = blkcipher_walk_virt(desc, &walk);
 
@@ -818,8 +795,9 @@ int cbc_des_decrypt(struct blkcipher_desc *desc,
                 err = blkcipher_walk_done(desc, &walk, nbytes);
         }
 
-	set_des_algo_status(DES_CBC_STATUS, CRYPTO_IDLE);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
         powerdown_deu(DES_INIT); 
+#endif
         return err;
 }
 
@@ -871,85 +849,22 @@ struct crypto_alg ifxdeu_cbc_des3_ede_alg = {
         }
 };
 
-void ifx_des_toggle_algo(int mode)
-{
-    int ret = 0;
-    printk("%s des algo\n", mode ? "Unregister" : "Register");
-    if (mode) {
-        crypto_unregister_alg(&ifxdeu_des_alg);
-        crypto_unregister_alg(&ifxdeu_ecb_des_alg);
-        crypto_unregister_alg(&ifxdeu_cbc_des_alg);
-        crypto_unregister_alg(&ifxdeu_des3_ede_alg);
-        crypto_unregister_alg(&ifxdeu_ecb_des3_ede_alg);
-        crypto_unregister_alg(&ifxdeu_cbc_des3_ede_alg);
-
-        ifxdeu_des_alg.cra_flags = CRYPTO_ALG_TYPE_BLKCIPHER;
-        ifxdeu_ecb_des_alg.cra_flags = CRYPTO_ALG_TYPE_BLKCIPHER;
-        ifxdeu_cbc_des_alg.cra_flags = CRYPTO_ALG_TYPE_BLKCIPHER;
-        ifxdeu_des3_ede_alg.cra_flags = CRYPTO_ALG_TYPE_BLKCIPHER;
-        ifxdeu_ecb_des3_ede_alg.cra_flags = CRYPTO_ALG_TYPE_BLKCIPHER;
-        ifxdeu_cbc_des3_ede_alg.cra_flags = CRYPTO_ALG_TYPE_BLKCIPHER;
-    }
-    else {
-        ret = crypto_register_alg(&ifxdeu_des_alg);
-	if (ret < 0)
-	    goto des_err;
-        ret = crypto_register_alg(&ifxdeu_ecb_des_alg);
-	if (ret < 0)
-	    goto ecb_des_err;
-        ret = crypto_register_alg(&ifxdeu_cbc_des_alg);
-	if (ret < 0)
-	    goto cbc_des_err;
-        ret = crypto_register_alg(&ifxdeu_des3_ede_alg);
-	if (ret < 0)
-	    goto des3_ede_err;
-        ret = crypto_register_alg(&ifxdeu_ecb_des3_ede_alg);
-	if (ret < 0)
-	    goto ecb_des3_ede_err;
-        ret = crypto_register_alg(&ifxdeu_cbc_des3_ede_alg);
-	if (ret < 0)
-	    goto cbc_des3_ede_err;
-    }
-  
-    return;
- 
-des_err:
-        crypto_unregister_alg(&ifxdeu_des_alg);
-        printk(KERN_ERR "IFX des initialization failed!\n");
-        return;
-ecb_des_err:
-        crypto_unregister_alg(&ifxdeu_ecb_des_alg);
-        printk (KERN_ERR "IFX ecb_des initialization failed!\n");
-        return;
-cbc_des_err:
-        crypto_unregister_alg(&ifxdeu_cbc_des_alg);
-        printk (KERN_ERR "IFX cbc_des initialization failed!\n");
-        return;
-des3_ede_err:
-        crypto_unregister_alg(&ifxdeu_des3_ede_alg);
-        printk(KERN_ERR "IFX des3_ede initialization failed!\n");
-        return;
-ecb_des3_ede_err:
-        crypto_unregister_alg(&ifxdeu_ecb_des3_ede_alg);
-        printk (KERN_ERR "IFX ecb_des3_ede initialization failed!\n");
-        return;
-cbc_des3_ede_err:
-        crypto_unregister_alg(&ifxdeu_cbc_des3_ede_alg);
-        printk (KERN_ERR "IFX cbc_des3_ede initialization failed!\n");
-        return;
-}
-
-
 /*! \fn int __init ifxdeu_init_des (void)
  *  \ingroup IFX_DES_FUNCTIONS
  *  \brief initialize des driver      
 */                                 
 int __init ifxdeu_init_des (void)
 {
-    int i, ret = -ENOSYS;
+    int ret = -ENOSYS;
 
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE 
 #define IFX_DEU_DRV_VERSION  "2.0.0"
     printk(KERN_INFO "Lantiq Technologies DEU Driver version %s\n", IFX_DEU_DRV_VERSION);
+
+#if 0
+    deu_dma_init();
+#endif
+#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(2,6,20))
      if (!disable_multiblock) {
@@ -986,6 +901,9 @@ int __init ifxdeu_init_des (void)
         if (ret < 0)
                 goto cbc_des3_ede_err;
 
+#ifndef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE 
+        des_chip_init();
+#endif
         CRTCL_SECT_INIT;
 
 #ifdef CONFIG_CRYPTO_DEV_DMA
@@ -997,15 +915,11 @@ int __init ifxdeu_init_des (void)
         printk(KERN_ERR "[%s %s %d]: malloc memory fail!\n", __FILE__, __func__, __LINE__);
         goto cbc_des3_ede_err;
     }
-    
 #endif
 
-    for (i = 0; i < MAX_DES_ALGO; i++)
-        set_des_algo_status(i, CRYPTO_IDLE);
 
-
-    printk (KERN_NOTICE "IFX DEU DES initialized%s%s.\n", disable_multiblock ? "" : " (multiblock)", disable_deudma ? "" : " (DMA)");
-    return ret;
+         printk (KERN_NOTICE "IFX DEU DES initialized%s%s.\n", disable_multiblock ? "" : " (multiblock)", disable_deudma ? "" : " (DMA)");
+        return ret;
 
 des_err:
         crypto_unregister_alg(&ifxdeu_des_alg);
@@ -1047,9 +961,11 @@ void __exit ifxdeu_fini_des (void)
         crypto_unregister_alg (&ifxdeu_ecb_des3_ede_alg);
         crypto_unregister_alg (&ifxdeu_cbc_des3_ede_alg);
 
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 #ifdef CONFIG_CRYPTO_DEV_DMA
     FREE_MEMORY(des_buff_in);
     FREE_MEMORY(des_buff_out);
 #endif /* CONFIG_CRYPTO_DEV_DMA_DANUBE */
+#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 }
 

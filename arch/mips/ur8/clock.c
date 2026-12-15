@@ -922,7 +922,7 @@ static unsigned int ur8_clk_set_emif(struct _ur8_clock_pll *Pll, unsigned int mu
         if ((new_clk > clk) || set) {
 
             HWRevision = prom_getenv("HWRevision");
-            if (HWRevision && strstr(HWRevision, "122"))
+            if (strstr(HWRevision, "122"))
                 sdram_timing_index = 2;     /*--- hier wurden auch langsamere SDRAMs verbaut ---*/
 
             __ur8_clk_set_emif(new_clk, sdram_timing_index);

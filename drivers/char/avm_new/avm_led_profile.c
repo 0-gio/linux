@@ -148,8 +148,6 @@ char *avm_profile_data_short_names[] = {
     "ECPR", /*--- avm_profile_data_type_cpphyrx_end, ---*/
     "BFUN", /*--- avm_profile_data_type_func_begin, ---*/
     "EFUN", /*--- avm_profile_data_type_func_end, ---*/
-    "BTLT", /*--- avm_profile_data_type_trigger_tasklet_begin, ---*/
-    "ETLT", /*--- avm_profile_data_type_trigger_tasklet_end, ---*/
     "ERROR", /*--- avm_profile_data_type_unknown ---*/
     NULL
 };
@@ -178,8 +176,6 @@ char *avm_profile_data_long_names[] = {
     "end cpphy_rx", /*--- avm_profile_data_type_cpphyrx_end, ---*/
     "begin func", /*--- avm_profile_data_type_func_begin, ---*/
     "end func", /*--- avm_profile_data_type_func_end, ---*/
-    "begin tasklet-trigger", /*--- avm_profile_data_type_trigger_tasklet_begin, ---*/
-    "end tasklet-trigge", /*--- avm_profile_data_type_trigger_tasklet_end, ---*/
     "unknown", /*--- avm_profile_data_type_unknown ---*/
     NULL
 };
@@ -771,8 +767,7 @@ write_file:
                         sprint_symbol(Symbols, data->addr);
                         switch(handle) {
                             case 3:
-                                sprintf(p, "%x;0x%08X;0x%08X;0x%08X;CODE;0x%08x;%s;%.*s;%u\n", 
-                                        data->cpu_id, 
+                                sprintf(p, "0x%08X;0x%08X;0x%08X;CODE;0x%08x;%s;%.*s;%u\n", 
                                         data->time, 
                                         data->total_access, 
                                         data->total_activate,
@@ -782,8 +777,7 @@ write_file:
                                 printk("c");
                                 break;
                             case 4:
-                                sprintf(p, "%x;0x%08X: CODE 0x%08x %s (%.*s interrupted by irq %u)\n", 
-                                        data->cpu_id, 
+                                sprintf(p, "0x%08X: CODE 0x%08x %s (%.*s interrupted by irq %u)\n", 
                                         data->time, 
                                         data->addr, 
                                         Symbols, 
@@ -793,8 +787,7 @@ write_file:
                                 printk("c");
                                 break;
                             case 5:
-                                printk("%x;0x%08X: CODE 0x%08x %s (%.*s interrupted by irq %u)\n", 
-                                        data->cpu_id, 
+                                printk("0x%08X: CODE 0x%08x %s (%.*s interrupted by irq %u)\n", 
                                         data->time, 
                                         data->addr, 
                                         Symbols, 
@@ -808,8 +801,7 @@ write_file:
                         sprint_symbol(Symbols, data->addr);
                         switch(handle) {
                             case 3:
-                                sprintf(p, "%x;0x%08X;0x%08X;0x%08X;DATA;0x%08x;%s;%.*s;%u\n", 
-                                        data->cpu_id, 
+                                sprintf(p, "0x%08X;0x%08X;0x%08X;DATA;0x%08x;%s;%.*s;%u\n", 
                                         data->total_access, 
                                         data->total_activate, 
                                         data->time, 
@@ -821,8 +813,7 @@ write_file:
                                 printk("d");
                                 break;
                             case 4:
-                                sprintf(p, "%x;0x%08X: DATA 0x%08x %s (%.*s interrupted by irq %u)\n", 
-                                        data->cpu_id, 
+                                sprintf(p, "0x%08X: DATA 0x%08x %s (%.*s interrupted by irq %u)\n", 
                                         data->time, 
                                         data->addr, 
                                         Symbols, 
@@ -832,8 +823,7 @@ write_file:
                                 printk("d");
                                 break;
                             case 5:
-                                printk("%x;0x%08X: DATA 0x%08x %s (%.*s interrupted by irq %u)\n", 
-                                        data->cpu_id, 
+                                printk("0x%08X: DATA 0x%08x %s (%.*s interrupted by irq %u)\n", 
                                         data->time, 
                                         data->addr, 
                                         Symbols, 
@@ -869,10 +859,6 @@ write_file:
                     case avm_profile_data_type_hi_tasklet_end:
                         description = "id:";
                         goto print_work_trace;
-                    case avm_profile_data_type_trigger_tasklet_begin:
-                    case avm_profile_data_type_trigger_tasklet_end:
-                        description = "id:";
-                        goto print_work_trace;
                     case avm_profile_data_type_workitem_begin:
                     case avm_profile_data_type_workitem_end:
                         description = "id:";
@@ -890,8 +876,7 @@ print_work_trace:
                         sprint_symbol(Symbols, data->addr);
                         switch(handle) {
                             case 3:
-                                sprintf(p, "%x;0x%08X;0x%08X;0x%08X;%s;0x%08x;%s;%.*s;%u;\n", 
-                                        data->cpu_id, 
+                                sprintf(p, "0x%08X;0x%08X;0x%08X;%s;0x%08x;%s;%.*s;%u;\n", 
                                         data->time, 
                                         data->total_access, 
                                         data->total_activate, 
@@ -904,8 +889,7 @@ print_work_trace:
                                 printk("d");
                                 break;
                             case 4:
-                                sprintf(p, "%x;0x%08X:%s 0x%08x %s (%.*s %s %u);\n", 
-                                        data->cpu_id, 
+                                sprintf(p, "0x%08X:%s 0x%08x %s (%.*s %s %u);\n", 
                                         data->time, 
                                         avm_profile_data_short_names[data->type], 
                                         data->addr, 
@@ -916,8 +900,7 @@ print_work_trace:
                                 printk("d");
                                 break;
                             case 5:
-                                printk("%x;0x%08X: %s 0x%08x %s (%.*s %s %u)\n", 
-                                        data->cpu_id, 
+                                printk("0x%08X: %s 0x%08x %s (%.*s %s %u)\n", 
                                         data->time, 
                                         avm_profile_data_long_names[data->type], 
                                         data->addr, 

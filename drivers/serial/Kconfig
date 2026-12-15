@@ -6,8 +6,8 @@ menu "Serial drivers"
 	depends on HAS_IOMEM
 
 config ATH_HS_UART
-	tristate "Atheros High Speed UART"
-	depends on MACH_AR934x || MACH_QCA955x
+	bool "Atheros High Speed UART"
+	depends on MACH_AR934x
 	default n
 	help
 	  Use Atheros High Speed UART as console
@@ -15,6 +15,7 @@ config ATH_HS_UART
 # The new 8250/16550 serial drivers
 config SERIAL_8250
 	tristate "8250/16550 and compatible serial support"
+	depends on !ATH_HS_UART
 	select SERIAL_CORE
 	---help---
 	  This selects whether you want to include the driver for the standard
@@ -1524,43 +1525,26 @@ config SERIAL_BCM63XX_CONSOLE
 	  If you have enabled the serial port on the bcm63xx CPU
 	  you can make it the console by answering Y to this option.
 
-config SERIAL_AVM
-	bool "AVM Serial Driver environment"
-    default y
-
-config SERIAL_AVM_8250
-	bool "UART AVM 8250" 
-	depends on SERIAL_AVM
-	select SERIAL_CORE
-	default n 
-
-config SERIAL_AVM_8250_CONSOLE
-	bool "AVM 8250 Serial Console Support"
-	depends on SERIAL_AVM_8250
-	default n 
-	select SERIAL_CORE_CONSOLE
-
-config SERIAL_AVM_ATH_HI
-	bool "UART AVM Atheros Highspeed UART" 
-    depends on SERIAL_AVM
-	select SERIAL_CORE
-	default n 
-
-config SERIAL_AVM_ATH_HI_CONSOLE
-	bool "UART AVM Atheros Highspeed UART - Console Support" 
-	depends on SERIAL_AVM_ATH_HI && !SERIAL_AVM_8250_CONSOLE
-	default n 
-	select SERIAL_CORE_CONSOLE
-
 config SERIAL_AVM_ASC
 	bool "UART AVM IFX ASC"
-	depends on SERIAL_AVM && LANTIQ
+	depends on VR9 || AR9
 	select SERIAL_CORE
 	default n 
 
 config SERIAL_AVM_ASC_CONSOLE
 	bool "AVM ASC Serial Console Support"
 	depends on SERIAL_AVM_ASC
+	default n 
+	select SERIAL_CORE_CONSOLE
+
+config SERIAL_AVM_8250
+	bool "UART AVM 8250" 
+	select SERIAL_CORE
+	default n 
+
+config SERIAL_AVM_8250_CONSOLE
+	bool "AVM 8250 Serial Console Support"
+	depends on SERIAL_AVM_8250
 	default n 
 	select SERIAL_CORE_CONSOLE
 

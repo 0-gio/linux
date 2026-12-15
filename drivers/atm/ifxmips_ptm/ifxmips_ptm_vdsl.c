@@ -207,9 +207,7 @@ static INLINE void clear_tables(void);
 /*
  *  Exteranl Function
  */
-
-// TKL: CPE_MEI nicht im Kernel einkonfiguriert, wird aber vom DSL_SDK implementiert
-#if defined(CONFIG_IFXMIPS_DSL_CPE_MEI) || defined(CONFIG_IFXMIPS_DSL_CPE_MEI_MODULE) || defined(CONFIG_IFX_PPA_AVM_USAGE)
+#if defined(CONFIG_IFXMIPS_DSL_CPE_MEI) || defined(CONFIG_IFXMIPS_DSL_CPE_MEI_MODULE)
  #if !defined(ENABLE_LED_FRAMEWORK) || !ENABLE_LED_FRAMEWORK
   extern int ifx_mei_atm_led_blink(void) __attribute__ ((weak));
  #endif
@@ -229,9 +227,7 @@ static INLINE void clear_tables(void);
 /*
  *  External variable
  */
-
-// TKL: CPE_MEI nicht im Kernel einkonfiguriert, wird aber vom DSL_SDK implementiert
-#if defined(CONFIG_IFXMIPS_DSL_CPE_MEI) || defined(CONFIG_IFXMIPS_DSL_CPE_MEI_MODULE) || defined(CONFIG_IFX_PPA_AVM_USAGE)
+#if defined(CONFIG_IFXMIPS_DSL_CPE_MEI) || defined(CONFIG_IFXMIPS_DSL_CPE_MEI_MODULE) || defined(CONFIG_IFX_ATM)
   extern int (*ifx_mei_atm_showtime_enter)(struct port_cell_info *, void *) __attribute__ ((weak));
   extern int (*ifx_mei_atm_showtime_exit)(void) __attribute__ ((weak));
 #else

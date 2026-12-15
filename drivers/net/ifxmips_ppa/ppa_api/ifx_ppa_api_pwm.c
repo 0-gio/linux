@@ -50,16 +50,6 @@
 
 
 
-/* define dependency list;  state D0D3 means don't care */
-/* static declaration is necessary to let gcc accept this static initialisation. */
-static IFX_PMCU_MODULE_DEP_t depList=
-{
-    1,
-    {
-        {IFX_PMCU_MODULE_CPU, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0, IFX_PMCU_STATE_D0D3}
-    }
-};
-
 /*!
  \brief the callback function by pmcu to request PPA Power Mangement to change to new state
     \param pmcuState This parameter is a PMCU state.
@@ -166,7 +156,7 @@ void ifx_ppa_pwm_init(void)
 
     pmcuRegister.pmcuModule     = IFX_PMCU_MODULE_PPE;
     pmcuRegister.pmcuModuleNr   = 0;
-    pmcuRegister.pmcuModuleDep  = &depList;
+    pmcuRegister.pmcuModuleDep  = NULL;
 
     /* Register callback function for PMCU*/
     pmcuRegister.pre                    = ifx_ppa_pwm_prechange;

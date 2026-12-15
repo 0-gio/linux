@@ -35,8 +35,6 @@
 
 #ifdef __EPQD_DESTROY_TIMEOUT__
 	#define epqh_self_destroy_timeout 5
-	
-	#error AVM not supported
 	static void eqph_destroy_func(unsigned long _ptr)
 	{
 		ifxhcd_epqh_t *epqh=(ifxhcd_epqh_t *)_ptr;
@@ -180,7 +178,7 @@ ifxhcd_epqh_t *ifxhcd_epqh_create (ifxhcd_hcd_t *_ifxhcd, struct urb *_urb)
  */
 void ifxhcd_epqh_free (ifxhcd_epqh_t *_epqh)
 {
-//	unsigned long     flags;
+	unsigned long     flags;
 
 	if(_epqh->sysep) _epqh->sysep->hcpriv=NULL;
 	_epqh->sysep=NULL;
@@ -189,7 +187,7 @@ void ifxhcd_epqh_free (ifxhcd_epqh_t *_epqh)
 		return;
 
 	/* Free each QTD in the QTD list */
-//	local_irq_save (flags);
+	local_irq_save (flags);
 	if (!list_empty(&_epqh->urbd_list))
 		IFX_WARN("%s() invalid epqh state\n",__func__);
 
@@ -212,7 +210,7 @@ void ifxhcd_epqh_free (ifxhcd_epqh_t *_epqh)
 
 
 	kfree (_epqh);
-//	local_irq_restore (flags);
+	local_irq_restore (flags);
 }
 
 /*!
@@ -222,8 +220,8 @@ void ifxhcd_epqh_free (ifxhcd_epqh_t *_epqh)
  */
 void ifxhcd_epqh_ready(ifxhcd_hcd_t *_ifxhcd, ifxhcd_epqh_t *_epqh)
 {
-//	unsigned long flags;
-	//local_irq_save(flags);
+	unsigned long flags;
+	local_irq_save(flags);
 	if (list_empty(&_epqh->epqh_list_entry))
 	{
 		#ifdef __EN_ISOC__
@@ -252,9 +250,9 @@ void ifxhcd_epqh_ready(ifxhcd_hcd_t *_ifxhcd, ifxhcd_epqh_t *_epqh)
 	#ifdef __EPQD_DESTROY_TIMEOUT__
 		del_timer(&_epqh->destroy_timer);
 	#endif
-	//local_irq_restore(flags);
+	local_irq_restore(flags);
 }
-/*
+
 void ifxhcd_epqh_active(ifxhcd_hcd_t *_ifxhcd, ifxhcd_epqh_t *_epqh)
 {
 	unsigned long flags;
@@ -276,11 +274,11 @@ void ifxhcd_epqh_active(ifxhcd_hcd_t *_ifxhcd, ifxhcd_epqh_t *_epqh)
 	#endif
 	local_irq_restore(flags);
 }
-*/
+
 void ifxhcd_epqh_idle(ifxhcd_hcd_t *_ifxhcd, ifxhcd_epqh_t *_epqh)
 {
-//	unsigned long flags;
-//	local_irq_save(flags);
+	unsigned long flags;
+	local_irq_save(flags);
 
 	if (list_empty(&_epqh->urbd_list))
 	{
@@ -311,17 +309,17 @@ void ifxhcd_epqh_idle(ifxhcd_hcd_t *_ifxhcd, ifxhcd_epqh_t *_epqh)
 			list_move_tail(&_epqh->epqh_list_entry, &_ifxhcd->epqh_np_ready);
 	}
 	_epqh->is_active=0;
-//	local_irq_restore(flags);
+	local_irq_restore(flags);
 }
 
 
 void ifxhcd_epqh_idle_periodic(ifxhcd_epqh_t *_epqh)
 {
-//	unsigned long flags;
+	unsigned long flags;
 	if(_epqh->ep_type != IFXUSB_EP_TYPE_ISOC && _epqh->ep_type != IFXUSB_EP_TYPE_INTR)
 		return;
 
-//	local_irq_save(flags);
+	local_irq_save(flags);
 
 	if (list_empty(&_epqh->epqh_list_entry))
 		IFX_WARN("%s() invalid epqh state\n",__func__);
@@ -336,7 +334,7 @@ void ifxhcd_epqh_idle_periodic(ifxhcd_epqh_t *_epqh)
 		add_timer(&_epqh->destroy_timer );
 	#endif
 
-//	local_irq_restore(flags);
+	local_irq_restore(flags);
 }
 
 
@@ -345,11 +343,13 @@ int ifxhcd_urbd_create (ifxhcd_hcd_t *_ifxhcd,struct urb *_urb)
 	ifxhcd_urbd_t            *urbd;
 	struct usb_host_endpoint *sysep;
 	ifxhcd_epqh_t            *epqh;
+	unsigned long             flags;
 	/* == AVM/WK 20100714 retval correctly initialized ==*/
 	int                       retval = -ENOMEM;
 
 	/*== AVM/BC 20100630 - Spinlock ==*/
 	//local_irq_save(flags);
+	SPIN_LOCK_IRQSAVE(&_ifxhcd->lock, flags);
 
 //		urbd =  (ifxhcd_urbd_t *) kmalloc (sizeof(ifxhcd_urbd_t), GFP_KERNEL);
 	urbd =  (ifxhcd_urbd_t *) kmalloc (sizeof(ifxhcd_urbd_t), GFP_ATOMIC);
@@ -368,6 +368,7 @@ int ifxhcd_urbd_create (ifxhcd_hcd_t *_ifxhcd,struct urb *_urb)
 				retval = -ENOSPC;
 				kfree(urbd);
 				//local_irq_restore (flags);
+				SPIN_UNLOCK_IRQRESTORE(&_ifxhcd->lock, flags);
 				return retval;
 			}
 			sysep->hcpriv = epqh;
@@ -381,6 +382,7 @@ int ifxhcd_urbd_create (ifxhcd_hcd_t *_ifxhcd,struct urb *_urb)
 		if (unlikely(retval)){
 			kfree(urbd);
 			kfree(epqh);
+			SPIN_UNLOCK_IRQRESTORE(&_ifxhcd->lock, flags);
 			return retval;
 		}
 
@@ -410,6 +412,7 @@ int ifxhcd_urbd_create (ifxhcd_hcd_t *_ifxhcd,struct urb *_urb)
 		}
 	}
 	//local_irq_restore (flags);
+	SPIN_UNLOCK_IRQRESTORE(&_ifxhcd->lock, flags);
 	return retval;
 }
 

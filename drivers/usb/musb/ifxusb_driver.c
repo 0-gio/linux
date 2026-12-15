@@ -103,8 +103,6 @@ static void parse_parms(void);
 #warning "Compiled as AR9"
 #elif defined(__IS_VR9__)
 #warning "Compiled as VR9"
-#elif defined(__IS_AR10__)
-#warning "Compiled as AR10"
 #else
 #error "No Platform defined"
 #endif

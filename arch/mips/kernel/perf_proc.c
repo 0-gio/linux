@@ -74,7 +74,7 @@ static int proc_write_perf(struct file *file, const char *buffer,
 	int len;
 	int nparsed;
 	int index;
-	static char mybuf[TXTBUFSZ];
+	char mybuf[TXTBUFSZ];
 
 	int which[4];
 	unsigned long control[4];

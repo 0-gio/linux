@@ -129,9 +129,9 @@ struct switch_command commands[] =
   { "CfgGet", "", IFX_ETHSW_CFG_GET,"",
     "\tRETURN:      Configure DATA\n" },
     // take off eMulticastTableAgeTimer
-  { "CfgSet", "llllls", IFX_ETHSW_CFG_SET,
+  { "CfgSet", "lllls", IFX_ETHSW_CFG_SET,
     //"<Enable> <Mac Table Aging Timer> <VLAN Aware> <Packet Length> <Pause Mac Mode> <Pause Mac Address>",
-    "<Mac Table Aging Timer> <VLAN Aware> <Packet Length> <Learning Limit Action (0=drop)> <Pause Mac Mode> <Pause Mac Address>",
+    "<Mac Table Aging Timer> <VLAN Aware> <Packet Length> <Pause Mac Mode> <Pause Mac Address>",
     //"\tEnable:                          0: Disable 1:Enable\n"
     //"\t                                 Only support on WAIT_INIT=1\n"
     "\tMac Table Aging timer:           1: 1 second\n"
@@ -3080,9 +3080,9 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
            x.cfg_Data.bVLAN_Aware = cmd_arg[1];
            // x.cfg_Data.eMulticastTableAgeTimer = cmd_arg[3];
            x.cfg_Data.nMaxPacketLen = cmd_arg[2];
-           x.cfg_Data.bLearningLimitAction = cmd_arg[3];
-           x.cfg_Data.bPauseMAC_ModeSrc = cmd_arg[4];
-           if( convert_mac_adr_str((char*)cmd_arg[5], &x.cfg_Data.nPauseMAC_Src[0]) != IFX_SUCCESS)
+           // x.portcfg.bLearningLimitAction = cmd_arg[3];
+           x.cfg_Data.bPauseMAC_ModeSrc = cmd_arg[3];
+           if( convert_mac_adr_str((char*)cmd_arg[4], &x.cfg_Data.nPauseMAC_Src[0]) != IFX_SUCCESS)
                return -1;
            // x.cfg_Data.nPauseMAC_Src[6] = cmd_arg[5];
           ioctl_params = (void *)&x.cfg_Data;
@@ -3208,8 +3208,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
          case IFX_ETHSW_VLAN_PORT_MEMBER_READ:
          	break;
          case IFX_ETHSW_RMON_GET:
-/*--- #ifdef VERBOSE_PRINT ---*/
-#if 1 
+#ifdef VERBOSE_PRINT
                 printf("\tPort Id                                       = %d\n", x.RMON_cnt.nPortId);
                 printf("\tReceive Packet Count                          = %d\n", x.RMON_cnt.nRxGoodPkts);
                 printf("\tReceive Unicast Packet Count                  = %d\n", x.RMON_cnt.nRxUnicastPkts);
@@ -3582,7 +3581,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                 printf("\tMAC_Table Age Timer = %d\n", x.cfg_Data.eMAC_TableAgeTimer);
                 printf("\tVLAN_Aware          = %d\n", x.cfg_Data.bVLAN_Aware);
                 printf("\tMax Packet Len      = %d\n", x.cfg_Data.nMaxPacketLen);
-                printf("\tbLearningLimitAction= %d\n", x.cfg_Data.bLearningLimitAction);
+                printf("\tMax Packet Len      = %d\n", x.cfg_Data.bLearningLimitAction);
                 printf("\tPause MAC Mode      = %d\n", x.cfg_Data.bPauseMAC_ModeSrc);
                 printf("\tPause MAC Src       = %02x:%02x:%02x:%02x:%02x:%02x\n",
                                                          x.cfg_Data.nPauseMAC_Src[0],
@@ -3596,7 +3595,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                 printf("eMAC_TableAgeTimer=%d ", x.cfg_Data.eMAC_TableAgeTimer);
                 printf("bVLAN_Aware=%d ", x.cfg_Data.bVLAN_Aware);
                 printf("nMaxPacketLen=%d ", x.cfg_Data.nMaxPacketLen);
-                printf("bLearningLimitAction=%d\n", x.cfg_Data.bLearningLimitAction);
+/*                printf("\tMax Packet Len      = %d\n", x.cfg_Data.bLearningLimitAction); */
                 printf("bPauseMAC_ModeSrc=%d ", x.cfg_Data.bPauseMAC_ModeSrc);
                 printf("nPauseMAC_Src=%02x:%02x:%02x:%02x:%02x:%02x\n",
                                                          x.cfg_Data.nPauseMAC_Src[0],

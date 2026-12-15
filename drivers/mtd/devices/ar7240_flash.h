@@ -54,6 +54,6 @@
 }while(0);
 
 #define ar7240_spi_delay_8()    ar7240_spi_bit_banger(0)
-#define ar7240_spi_done()       { do ath_reg_wr(ATH_SPI_FS, 0); while(ath_reg_rd(ATH_SPI_FS) == 1); } /*--- mbahr: workaround: seems sometimes unreliable ---*/
+#define ar7240_spi_done()       ath_reg_wr(ATH_SPI_FS, 0)
 
 #endif /*_AR7240_SPI_H*/

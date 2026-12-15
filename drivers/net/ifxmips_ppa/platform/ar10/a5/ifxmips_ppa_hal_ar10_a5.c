@@ -223,31 +223,6 @@ static void *proc_read_bridge_seq_next(struct seq_file *seq, void *v, loff_t *pp
 static void proc_read_bridge_seq_stop(struct seq_file *seq, void *v);
 static int proc_read_bridge_seq_show(struct seq_file *seq, void *v);
 static int ifx_ppa_drv_proc_read_bridge_seq_open(struct inode *inode, struct file *file);
-int32_t add_routing_entry(uint32_t f_is_lan,
-                          uint32_t src_ip,
-                          uint32_t src_port,
-                          uint32_t dst_ip,
-                          uint32_t dst_port,
-                          uint32_t f_is_tcp,    //  1: TCP, 0: UDP
-                          uint32_t route_type,
-                          uint32_t new_ip,
-                          uint32_t new_port,
-                          uint8_t  new_mac[PPA_ETH_ALEN],
-                          uint32_t new_src_mac_ix,
-                          uint32_t mtu_ix,
-                          uint32_t f_new_dscp_enable,
-                          uint32_t new_dscp,
-                          uint32_t f_vlan_ins_enable,
-                          uint32_t new_vci,
-                          uint32_t f_vlan_rm_enable,
-                          uint32_t pppoe_mode,
-                          uint32_t pppoe_ix,
-                          uint32_t f_out_vlan_ins_enable,
-                          uint32_t out_vlan_ix,
-                          uint32_t f_out_vlan_rm_enable,
-                          uint32_t dslwan_qid,
-                          uint32_t dest_list,
-                          uint32_t *p_entry);
 
 /*
  * ####################################

@@ -246,15 +246,15 @@ void move_masked_irq(int irq);
 
 #else /* CONFIG_GENERIC_PENDING_IRQ */
 
-static inline void move_irq(int irq __attribute__ ((unused)))
+static inline void move_irq(int irq)
 {
 }
 
-static inline void move_native_irq(int irq __attribute__ ((unused)))
+static inline void move_native_irq(int irq)
 {
 }
 
-static inline void move_masked_irq(int irq __attribute__ ((unused)))
+static inline void move_masked_irq(int irq)
 {
 }
 
@@ -448,15 +448,13 @@ extern int set_irq_msi(unsigned int irq, struct msi_desc *entry);
  * Allocates affinity and pending_mask cpumask if required.
  * Returns true if successful (or not required).
  */
-static inline bool alloc_desc_masks(struct irq_desc *desc __attribute__ ((unused)), int node __attribute__ ((unused)),
-							bool boot __attribute__ ((unused)))
+static inline bool alloc_desc_masks(struct irq_desc *desc, int node,
+							bool boot)
 {
-#ifdef CONFIG_CPUMASK_OFFSTACK
 	gfp_t gfp = GFP_ATOMIC;
 
 	if (boot)
 		gfp = GFP_NOWAIT;
-#endif /*--- #ifdef CONFIG_CPUMASK_OFFSTACK ---*/
 
 #ifdef CONFIG_CPUMASK_OFFSTACK
 	if (!alloc_cpumask_var_node(&desc->affinity, gfp, node))
@@ -490,8 +488,8 @@ static inline void init_desc_masks(struct irq_desc *desc)
  * irq_desc struct so the copy is redundant.
  */
 
-static inline void init_copy_desc_masks(struct irq_desc *old_desc __attribute__ ((unused)),
-					struct irq_desc *new_desc __attribute__ ((unused)))
+static inline void init_copy_desc_masks(struct irq_desc *old_desc,
+					struct irq_desc *new_desc)
 {
 #ifdef CONFIG_CPUMASK_OFFSTACK
 	cpumask_copy(new_desc->affinity, old_desc->affinity);
@@ -502,8 +500,8 @@ static inline void init_copy_desc_masks(struct irq_desc *old_desc __attribute__ 
 #endif
 }
 
-static inline void free_desc_masks(struct irq_desc *old_desc __attribute__ ((unused)),
-				   struct irq_desc *new_desc __attribute__ ((unused)))
+static inline void free_desc_masks(struct irq_desc *old_desc,
+				   struct irq_desc *new_desc)
 {
 	free_cpumask_var(old_desc->affinity);
 

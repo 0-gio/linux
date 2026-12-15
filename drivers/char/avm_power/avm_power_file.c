@@ -19,6 +19,7 @@
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
+#include <linux/autoconf.h>
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -109,11 +110,11 @@ MODULE_LICENSE("GPL");
 #define LOAD_MODE    "LOAD_MODE"
 
 static volatile struct _power_managment_clients *PwClientAnker;
-static DEFINE_SPINLOCK(avmpower_lock);
+static spinlock_t avm_power_lock = SPIN_LOCK_UNLOCKED;
 
-#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_FUSIV_VX180)
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_FUSIV)
 static unsigned int WyattEarpMode = 0x1FFF;
-#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_FUSIV_VX180) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_FUSIV) ---*/
 
 int avm_power_disp_loadrate = 0; 
 #define ETH_THROTTLE_DEMAND     (0x1 << 2)
@@ -464,16 +465,16 @@ struct file_operations avm_power_fops = {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-__inline static unsigned long avm_power_lock(void) {
+__inline static unsigned long LOCK(void) {
     unsigned long flags;
-    spin_lock_irqsave(&avmpower_lock, flags);
+    spin_lock_irqsave(&avm_power_lock, flags);
     return flags;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-__inline static void avm_power_unlock(unsigned long flags) {
-	spin_unlock_irqrestore(&avmpower_lock, flags);
+__inline static void UNLOCK(unsigned long flags) {
+	spin_unlock_irqrestore(&avm_power_lock, flags);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -557,7 +558,7 @@ int __init avm_power_init(void) {
     }
 #endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
-    spin_lock_init(&avmpower_lock);
+    spin_lock_init(&avm_power_lock);
 #if defined(AVM_POWER_UDEV)
     reason = alloc_chrdev_region(&avm_power.device, 0, 1, MODULE_NAME);
 #else /*--- #if defined(AVM_POWER_UDEV) ---*/
@@ -602,12 +603,12 @@ int __init avm_power_init(void) {
     pm_ressourceinfo_init();
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
-#if defined(CONFIG_FUSIV_VX180)
+#if defined(CONFIG_MIPS_FUSIV)
     {
         extern void Wyatt_Earp_Init_GPIO(void);
         Wyatt_Earp_Init_GPIO();
     }
-#endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
 
     PowerManagmentRegister("avm_event", avm_power_event_Callback);
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
@@ -708,11 +709,11 @@ static int avm_power_close(struct inode *inode __attribute__((unused)), struct f
 \*------------------------------------------------------------------------------------------*/
 static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *write_pos) {
     char Buffer[256], *p;
-    unsigned int org_write_length __attribute__((unused));
+    unsigned int org_write_length;
     struct _power_managment_dest_entry *powermodetab = NULL;
-#if defined(CONFIG_FUSIV_VX180)
+#if defined(CONFIG_MIPS_FUSIV)
     int Mask;
-#endif/*--- #if defined(CONFIG_FUSIV_VX180) ---*/
+#endif/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
      
     if(write_pos != NULL) {
         DEB_INFO("[%s]: write_length = %u *write_pos = 0x%LX\n", "avm_power_write", write_length, *write_pos);
@@ -760,7 +761,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
         }
         SKIP_SPACES(p);
         powermodetab = find_powermode(p, PM_ACESS_APPL);
-#if defined(CONFIG_FUSIV_VX180)
+#if defined(CONFIG_MIPS_FUSIV)
     } else if(!strncmp(WE_CMD_MODE, p, sizeof(WE_CMD_MODE) - 1)) {
         p += sizeof(WE_CMD_MODE) - 1;
         if(avm_power_write_find_special_char(&p, '=')) {
@@ -777,7 +778,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
             Wyatt_Earp(Mask);
         }
         return write_length;
-#endif /*--- defined(CONFIG_FUSIV_VX180) ---*/
+#endif /*--- defined(CONFIG_MIPS_FUSIV) ---*/
 #ifdef CONFIG_AVM_POWERMETER
     } else if(!strncmp(PMINFO_MODE, p, sizeof(PMINFO_MODE) - 1)) {
         p += sizeof(PMINFO_MODE) - 1;
@@ -906,12 +907,11 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 
 /*-------------------------------------------------------------------------------------*\
  * hier werden die Tabelleneintraege (struct _power_managment_dest_entry ...[]) 
- * "ausgeführt"
+ * "ausgeführt" 
 \*-------------------------------------------------------------------------------------*/
 static int powermode_action(struct _power_managment_dest_entry *powermodetab) {
     struct _power_managment_clients *registered_client;
-    int ret = 0, i = 0, locked = 0;
-    unsigned long flags;
+    int ret = 0, i = 0, flags = 0, locked = 0;
     if(powermodetab == NULL) {
         return 1;
     }
@@ -927,7 +927,7 @@ static int powermode_action(struct _power_managment_dest_entry *powermodetab) {
         } else {
             if((powermodetab[i].mandatory & AVM_PM_LOCK) && (locked == 0)) {
                 locked = 1;
-                flags = avm_power_lock();
+                flags = LOCK();
             }
             if((ret = registered_client->CallBackPowerManagmentControl(powermodetab[i].state))) {
                 if(powermodetab[i].mandatory & (AVM_PM_CB_UNINSTALLED_OR_FAILED | AVM_PM_CB_FAILED)) {
@@ -946,7 +946,7 @@ static int powermode_action(struct _power_managment_dest_entry *powermodetab) {
         i++;
     }
     if(locked) {
-        avm_power_unlock(flags);
+        UNLOCK(flags);
     }
     return ret;
 }
@@ -1025,7 +1025,7 @@ static struct _power_managment_clients *find_pwclient_by_name(char *client_name)
 \*-------------------------------------------------------------------------------------*/
 static struct _power_managment_clients *add_pwclient(char *client_name, int (*CallBackPowerManagmentControl)(int state)) {
     struct _power_managment_clients *new;
-    unsigned long flags;
+    int flags;
 
     new = kmalloc(sizeof(struct _power_managment_clients) + strlen(client_name) + 1, GFP_KERNEL);
     if(new == NULL) {
@@ -1035,10 +1035,10 @@ static struct _power_managment_clients *add_pwclient(char *client_name, int (*Ca
     strcpy(new->client_name, client_name);
     new->CallBackPowerManagmentControl = CallBackPowerManagmentControl;
     new->next = NULL;
-    flags = avm_power_lock();
+    flags = LOCK();
     new->next     = (struct _power_managment_clients *)PwClientAnker;
     PwClientAnker = new;
-    avm_power_unlock(flags);
+    UNLOCK(flags);
     return new; 
 }
 
@@ -1046,7 +1046,7 @@ static struct _power_managment_clients *add_pwclient(char *client_name, int (*Ca
 \*-------------------------------------------------------------------------------------*/
 static void del_pwclient(struct _power_managment_clients *delclient) {
     struct _power_managment_clients *prevclient = NULL; 
-    unsigned long flags = avm_power_lock();
+    int flags = LOCK();
     struct _power_managment_clients *client = (struct _power_managment_clients *)PwClientAnker;
     while(client) {
         if(client == delclient) {
@@ -1056,14 +1056,14 @@ static void del_pwclient(struct _power_managment_clients *delclient) {
             } else {
                 prevclient->next = client->next;
             }
-            avm_power_unlock(flags);
+            UNLOCK(flags);
             kfree(client);
             return;
         }
         prevclient = client;
         client     = client->next;
     }
-    avm_power_unlock(flags);
+    UNLOCK(flags);
 }
 
 /*-------------------------------------------------------------------------------------*\
@@ -1262,7 +1262,7 @@ static unsigned int read_from_file(char *filename, char *str, int maxlen) {
  *        (da nicht im gleichen Kontext) 
 \*--------------------------------------------------------------------------------*/
 static int avm_power_speedstep_Callback(int state){
-    unsigned long flags = avm_power_lock();
+    int flags = LOCK();
     DEB_TRC_PT("%s(%x): speedstep=%x govfreq=%x sema=%d\n", __func__, state, pm_ressourceinfo.speedstep_state,
                                                                       pm_ressourceinfo.act_gov_cpufreqstate,
                                                                       pm_ressourceinfo.speedstep_sema);
@@ -1293,7 +1293,7 @@ static int avm_power_speedstep_Callback(int state){
                 if((pm_ressourceinfo.act_gov_cpufreqstate & 0x1) == 0 ||
                    (pm_ressourceinfo.act_gov_cpufreqstate & 0x4) == 0
                    ) {
-                    avm_power_unlock(flags);
+                    UNLOCK(flags);
                     /*--- es ist garantiert das speedstep aus ---*/
                     return 1;
                 }
@@ -1301,7 +1301,6 @@ static int avm_power_speedstep_Callback(int state){
             break;
         case 0x80: {
             char buf[128];
-            avm_power_unlock(flags);
             read_from_file(GOVERNOR_CPUFREQ_FILENAME, buf, sizeof(buf) - 1), 
             printk("governor: %smask=%x sema=%d\n", buf,
                                     pm_ressourceinfo.act_gov_cpufreqstate,
@@ -1311,7 +1310,7 @@ static int avm_power_speedstep_Callback(int state){
             }
     }
     pm_ressourceinfo.Changes++;
-    avm_power_unlock(flags);
+    UNLOCK(flags);
     wake_up_interruptible(&pm_ressourceinfo.wait_queue);
     return 0;
 }
@@ -1321,21 +1320,21 @@ static int avm_power_speedstep_Callback(int state){
 static void avm_power_speedstep_mode(void) {
     char *p;
     unsigned int act_gov_cpufreqstate;  
-    unsigned long flags = avm_power_lock();
 
+    int flags = LOCK();
     if(pm_ressourceinfo.speedstep_state == pm_ressourceinfo.act_gov_cpufreqstate) {
-        avm_power_unlock(flags);
+        UNLOCK(flags);
         return;
     }
     pm_ressourceinfo.speedstep_state &= ~0x8; /*--- pending loeschen ---*/
     act_gov_cpufreqstate              = pm_ressourceinfo.speedstep_state;
-    avm_power_unlock(flags);
+    UNLOCK(flags);
     /* Disable parameter checking */
     p = (act_gov_cpufreqstate == 0x7) ? "ondemand" : "performance";
     write_to_file(GOVERNOR_CPUFREQ_FILENAME, p, strlen(p) + 1);
-    flags = avm_power_lock();
+    flags = LOCK();
     pm_ressourceinfo.act_gov_cpufreqstate = act_gov_cpufreqstate;
-    avm_power_unlock(flags);
+    UNLOCK(flags);
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -1403,7 +1402,7 @@ static void avmevent_telefonprofile_notify(void *context, enum _avm_event_id id)
 	event->on              = ptp->on;
 	handled = avm_event_source_trigger(ptp->handle, id, sizeof(struct _avm_event_telefonprofile), event);
     if(handled == 0) {
-        /*--- printk(KERN_WARNING "[avm_power]event: %d not handled\n", id); ---*/
+        printk(KERN_WARNING "[avm_power]event: %d not handled\n", id);
     }
 }
 /*--------------------------------------------------------------------------------*\
@@ -1463,7 +1462,7 @@ static void avmevent_cpu_idle_notify(void *context, enum _avm_event_id id) {
     struct _power_managment_ressource_info *pm_info = (struct _power_managment_ressource_info *)context;
     struct _avm_event_cpu_idle *event;
     struct sysinfo meminfo;
-/*--- 	unsigned long inactive; ---*/
+	unsigned long inactive;
 	unsigned long active;
 	unsigned long free;
     unsigned long hard_mem;
@@ -1484,7 +1483,7 @@ static void avmevent_cpu_idle_notify(void *context, enum _avm_event_id id) {
 	event->voice_dsp_idle = pm_info->deviceinfo[powerdevice_vdsp_loadrate].power_rate > 100 ? 0 : 100 - pm_info->deviceinfo[powerdevice_vdsp_loadrate].power_rate;
 
 	free     = global_page_state(NR_FREE_PAGES);
-    /*--- inactive = global_page_state(NR_INACTIVE_ANON) + global_page_state(NR_INACTIVE_FILE); ---*/
+    inactive = global_page_state(NR_INACTIVE_ANON) + global_page_state(NR_INACTIVE_FILE);
     active   = global_page_state(NR_ACTIVE_ANON) + global_page_state(NR_ACTIVE_FILE);
 
     si_meminfo(&meminfo);
@@ -1735,9 +1734,9 @@ static int pm_ressourceinfo_thread( void *data ) {
         if(wait_event_interruptible( pm_info->wait_queue, pm_info->Changes)){
             break;
         }
-        flags = avm_power_lock();
+        flags = LOCK();
         pm_info->Changes--;
-        avm_power_unlock(flags);
+        UNLOCK(flags);
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
         if(init) {
             /*--- Startphase ignorieren ---*/
@@ -1968,7 +1967,7 @@ static void pm_ressourceinfo_parse(char *line) {
 static void pm_ressourceinfo_scriptparse(char *line) {
     struct _power_managment_device_info *df;
     char *p = line;
-    int mWatt, device, i;
+    int mWatt, device, i, flags;
     SKIP_SPACES(p);
     sscanf(p, "%d", &device);
     if(device <= powerdevice_none || device >= powerdevice_maxdevices) {
@@ -2014,27 +2013,17 @@ static void pm_ressourceinfo_scriptparse(char *line) {
     } else {
         DEB_ERR("[avm_power] pm_ressourceinfo_scriptparse: warning divider is zero '%s'\n", line);
     }
+    flags = LOCK();
     pm_ressourceinfo.Changes++;
+    UNLOCK(flags);
     wake_up_interruptible(&pm_ressourceinfo.wait_queue);
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline unsigned int cpusloadrate_to_powerrate(unsigned int cpuspowerrate) {
-    unsigned int i;
-    unsigned int run = 0;
-    for(i = 0; i < NR_CPUS; i++) {
-        run += cpuspowerrate & 0xFF;
-        cpuspowerrate >>= 8;
-    }
-    return run / NR_CPUS;
 }
 /*--------------------------------------------------------------------------------*\
  * Funktion wird von Treibern aufgerufen um Infos ueber den aktuellen Power-Status zu liefern
 \*--------------------------------------------------------------------------------*/
 int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_rate){
-    int changes = 0, ready;
-    unsigned int cpus_loadrate;
-
+    int flags = 0, changes = 0, ready;
+    
     if((unsigned)device >= powerdevice_maxdevices) {
         DEB_ERR("[avm_power]PowerManagmentRessourceInfo: unknown device: %d\n", device);
         return 0;
@@ -2069,8 +2058,6 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
     }
 #endif/*--- #if defined(DECTSYNC_PATCH) ---*/
     if(device == powerdevice_loadrate) {
-        cpus_loadrate = power_rate;
-        power_rate = cpusloadrate_to_powerrate(cpus_loadrate);
         pm_ressourceinfo.loadcntrl = avm_powermanager_load_control_handler(power_rate);
 #if defined(DECTSYNC_PATCH)
         {
@@ -2082,6 +2069,7 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
         }
 #endif/*--- #if defined(DECTSYNC_PATCH) ---*/
     }
+    if(ready) flags = LOCK();   /*--- falls vor Initialisierung dieses Moduls aufgerufen: kein lock ---*/
     if(pm_ressourceinfo.deviceinfo[device].power_rate != power_rate) {
         if((device == powerdevice_isdnte) || (device == powerdevice_isdnnt)) {
             convert_isdnpowerstate(&pm_ressourceinfo.deviceinfo[device].power_rate, power_rate);
@@ -2092,16 +2080,7 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
 #if defined(DECTSYNC_PATCH)
             if(display_dectsync(pm_ressourceinfo.loadcntrl)) {
 #endif/*--- #else ---*//*--- #if defined(DECTSYNC_PATCH) ---*/
-#if NR_CPUS == 2
-                printk(KERN_ERR"idle: %d/%d %%(%d/%d %%) loadcntrl %d\n", 
-                                       100 - ((cpus_loadrate >> 0) & 0xFF), 100 - ((cpus_loadrate >> 8) & 0xFF), 
-                                       (cpus_loadrate >> 0) & 0xFF, (cpus_loadrate >> 8) & 0xFF, 
-                                       pm_ressourceinfo.loadcntrl
-                                       );
-#else
                 printk(KERN_ERR"[%lu]idle: %d %%(%d %%) loadcntrl %d\n", jiffies, 100 - power_rate, power_rate, pm_ressourceinfo.loadcntrl);
-#endif
-
 #if defined(DECTSYNC_PATCH)
             }
 #endif/*--- #if defined(DECTSYNC_PATCH) ---*/
@@ -2110,6 +2089,7 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
         pm_ressourceinfo.Changes += changes;
         if((avm_power_disp_loadrate & 2) && (device != powerdevice_loadrate)) printk(KERN_ERR"[avm_power]PowerManagmentRessourceInfo: device: %s value=(0x%x)%d changes=%d\n", pm_name_device(device), power_rate, power_rate, pm_ressourceinfo.Changes);
     }
+    if(ready) UNLOCK(flags);
     if(changes) {
         wake_up_interruptible(&pm_ressourceinfo.wait_queue);
     }

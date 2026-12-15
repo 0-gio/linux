@@ -35,7 +35,6 @@ struct _avm_cache_setting avm_cache_settings[] = {
     { 167, CONF_CM_CACHABLE_NO_WA },       /*--- FRITZ!Box Fon WLAN 7270 v4 ---*/
     { 168, CONF_CM_CACHABLE_NO_WA },       /*--- FRITZ!Box WLAN 3270 v3 ---*/
     { 170, CONF_CM_CACHABLE_NO_WA },       /*--- Speedport W 503V AVM ---*/
-    { 197, CONF_CM_CACHABLE_NO_WA },       /*--- FRITZ!Box WLAN 3270 v3 Edition Italia ---*/
 /*--- IKS ---*/
     { 150, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Ikanos ---*/
     { 152, CONF_CM_CACHABLE_NONCOHERENT }, /*--- Speedport W 722V ---*/
@@ -55,22 +54,13 @@ struct _avm_cache_setting avm_cache_settings[] = {
     { 181, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7360 SL ---*/
     { 183, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7360 ---*/
     { 185, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7391 ---*/
-    { 193, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 3390 ---*/
-    { 196, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7360v2 ---*/
-/*--- AR10 ---*/
-    { 198, CONF_CM_CACHABLE_NONCOHERENT }, /*--- Italo-R ---*/
-    { 192, CONF_CM_CACHABLE_NONCOHERENT }, /*--- Italo ---*/
 /*--- VIRIAN ---*/
     { 173, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!WLAN Repeater 300E ---*/
 /*--- WASP ---*/
     { 180, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box 6810 LTE ---*/
     { 184, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box 6841 LTE ---*/
     { 190, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Powerline 546E ---*/
-    { 194, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Repeater 310 ---*/
-    { 195, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box 6842 LTE ---*/
     { 96,  CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box ATH DB120 ---*/
-/*--- Scorpian ---*/
-    { 200, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Repeater 450 ---*/
 };
 
 

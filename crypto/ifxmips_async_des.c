@@ -20,7 +20,6 @@
 ** $Date        $Author             $Comment
 ** 08,Sept 2009 Mohammad Firdaus    Initial UEIP release
 ** 11, Oct 2010 Mohammad Firdaus    Kernel Port incl. Async. Ablkcipher mode
-** 21,March 2011 Mohammad Firdaus   Changes for Kernel 2.6.32 and IPSec integration
 *******************************************************************************/
 /*!
  \defgroup IFX_DEU IFX_DEU_DRIVERS
@@ -75,8 +74,8 @@ extern int ifx_danube_pre_1_4;
 /* DMA specific header and variables */
 #ifdef CONFIG_CRYPTO_DEV_DMA
 #include "ifxmips_deu_dma.h"
-#include <irq.h>
-#include <ifx_dma_core.h>
+#include <asm/ifx/irq.h>
+#include <asm/ifx/ifx_dma_core.h>
 extern _ifx_deu_device ifx_deu[1];
 extern u32 *des_buff_in;
 extern u32 *des_buff_out;
@@ -126,9 +125,11 @@ struct des_ctx {
         u32 expkey[DES3_EDE_EXPKEY_WORDS];
 };
 
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 extern void powerup_deu(int crypto);
 extern void powerdown_deu(int crypto);
 extern void deu_dma_priv_init(void);
+#endif
 
 static int disable_multiblock = 0;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2,4,0)
@@ -142,8 +143,6 @@ static int disable_deudma = 0;
 #else
 static int disable_deudma = 1;
 #endif
-
-static int algo_status;
 
 struct des_container {
     u8 *iv;
@@ -162,16 +161,6 @@ struct des_container {
 
 des_priv_t *des_queue;
 extern deu_drv_priv_t deu_dma_priv;
-
-void set_des_algo_status(unsigned int des_algo, int cmd)
-{
-    algo_status = cmd;
-}
-
-int read_des_algo_status(void)
-{
-    return algo_status;
-}
 
 void hexdump1(unsigned char *buf, unsigned int len)
 {
@@ -328,11 +317,12 @@ static int lq_deu_des_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
     deu_priv->outcopy = outcopy;
     deu_priv->event_src = DES_ASYNC_EVENT;
      
-    CRTCL_SECT_END; 
     if (mode > 0) {
         *(u32 *) iv_arg = DEU_ENDIAN_SWAP(des->IVHR);
         *((u32 *) iv_arg + 1) = DEU_ENDIAN_SWAP(des->IVLR);
     };
+
+    CRTCL_SECT_END; 
 
     return -EINPROGRESS;
 
@@ -372,17 +362,17 @@ static inline struct des_container *des_container_cast(
 
 static void lq_sg_complete(struct des_container *des_con)
 {
-    unsigned long queue_flag;
- 
-    spin_lock_irqsave(&des_queue->lock, queue_flag);
+    unsigned long flag;
+  
+    CRTCL_SECT_START;
     kfree(des_con); 
-    if (des_queue->list.qlen == 0) {
-        set_des_algo_status(DES_INIT, CRYPTO_IDLE);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
+    spin_lock_irqsave(&des_queue->lock, des_queue->lock_flag);
+    if (des_queue->list.qlen == 0)
         powerdown_deu(DES_INIT);
-        spin_unlock_irqrestore(&des_queue->lock, queue_flag);
-        return;
-    }
-    spin_unlock_irqrestore(&des_queue->lock, queue_flag);
+    spin_unlock_irqrestore(&des_queue->lock, des_queue->lock_flag);
+#endif
+   CRTCL_SECT_END;
 }
 
 /* \fn void lq_sg_init(struct scatterlist *src,
@@ -405,29 +395,18 @@ static void lq_sg_init(struct des_container *des_con, struct scatterlist *src,
     des_con->dst_buf = (char *) dst_page;
 }
 
-/* \fn static int process_next_packet(struct des_container *des_con,  struct ablkcipher_request *areq,
- *                                     int state)
- * \ingroup IFX_DES_FUNCTIONS
- * \brief Process the next packet after dequeuing the packet from crypto queue
- * \param *des_con  Pointer to DES container structure
- * \param *areq     Pointer to ablkcipher_request container
- * \param state     State of the packet (scattered packet or new packet to be processed)
- * \return -EINVAL: DEU failure, -EINPROGRESS: DEU encrypt/decrypt in progress, 1: no scatterlist left
-*/
-
 static int process_next_packet(struct des_container *des_con,  struct ablkcipher_request *areq,
                                int state) 
 {
-    u8 *iv;
     int mode, encdec, err = -EINVAL;
+    u8 *iv;
     u32 remain, inc, chunk_size, nbytes;
     struct scatterlist *src = NULL;
     struct scatterlist *dst = NULL;
     struct crypto_ablkcipher *cipher;
     struct des_ctx *ctx;
-    unsigned long queue_flag;
- 
-    spin_lock_irqsave(&des_queue->lock, queue_flag);
+
+    spin_lock_irqsave(&des_queue->lock, des_queue->lock_flag);
 
     mode = des_con->mode;
     encdec = des_con->encdec;
@@ -438,7 +417,7 @@ static int process_next_packet(struct des_container *des_con,  struct ablkcipher
         dst = scatterwalk_sg_next(areq->dst);
 
         if (!src || !dst) {
-            spin_unlock_irqrestore(&des_queue->lock, queue_flag);
+            spin_unlock_irqrestore(&des_queue->lock, des_queue->lock_flag);
       	    return 1;
         }
     }
@@ -479,27 +458,23 @@ static int process_next_packet(struct des_container *des_con,  struct ablkcipher
         des_queue->hw_status = DES_STARTED;
     }
 
-    des_con->bytes_processed -= des_con->nbytes;
     err = ablkcipher_enqueue_request(&des_queue->list, &des_con->arequest);
+
     if (err == -EBUSY) {
         printk("Failed to enqueue request, ln: %d, err: %d\n",
                __LINE__, err);
-        spin_unlock_irqrestore(&des_queue->lock, queue_flag);
+        spin_unlock_irqrestore(&des_queue->lock, des_queue->lock_flag);
         return -EINVAL;
     }
 
-    spin_unlock_irqrestore(&des_queue->lock, queue_flag);
-    err = lq_deu_des_core(ctx, des_con->dst_buf, des_con->src_buf, iv, nbytes, encdec, mode);
+    spin_unlock_irqrestore(&des_queue->lock, des_queue->lock_flag);
+    //printk("dst: %08x, src: %08x\n", des_con->dst_buf, des_con->src_buf);
+    lq_deu_des_core(ctx, des_con->dst_buf, des_con->src_buf,
+                           iv, nbytes, encdec, mode);
  
-    return err;
+    //printk("debug line: %d, func: %s\n", __LINE__, __func__);
+    return -EINPROGRESS;
 }
-
-/* \fn static void process_queue(unsigned long data)
- * \ingroup IFX_DES_FUNCTIONS
- * \brief Process next packet in queue
- * \param data not used
- * \return 
-*/
 
 static void process_queue(unsigned long data)
 {
@@ -520,7 +495,6 @@ static int des_crypto_thread(void *data)
     struct des_container *des_con = NULL;
     struct ablkcipher_request *areq = NULL;
     int err;
-    unsigned long queue_flag;
 
     daemonize("lq_des_thread");
    
@@ -528,8 +502,9 @@ static int des_crypto_thread(void *data)
     {  
        DEU_WAIT_EVENT(deu_dma_priv.deu_thread_wait, DES_ASYNC_EVENT, 
                        deu_dma_priv.des_event_flags);
-       spin_lock_irqsave(&des_queue->lock, queue_flag);
+       spin_lock_irqsave(&des_queue->lock, des_queue->lock_flag);
 
+       //printk("debug line: %d, func: %s\n", __LINE__, __func__);
        /* wait to prevent starting a crypto session before 
         * exiting the dma interrupt thread.
         */
@@ -537,33 +512,38 @@ static int des_crypto_thread(void *data)
        if (des_queue->hw_status == DES_STARTED) {
             areq = ablkcipher_dequeue_request(&des_queue->list);
             des_con = des_container_cast(areq);
+            //printk("debug line: %d, func: %s, bytes: %d\n", __LINE__, __func__, des_con->bytes_processed);
+            des_con->bytes_processed -= des_con->nbytes;
             des_queue->hw_status = DES_BUSY;
        }
        else if (des_queue->hw_status == DES_IDLE) {
             areq = ablkcipher_dequeue_request(&des_queue->list);
             des_con = des_container_cast(areq);
+            //printk("debug idle: %d, func: %s, bytes: %d\n", __LINE__, __func__, des_con->bytes_processed);
             des_queue->hw_status = DES_STARTED;
        }
        else if (des_queue->hw_status == DES_BUSY) {
             areq = ablkcipher_dequeue_request(&des_queue->list);
-            des_con = des_container_cast(areq);
+            des_con->bytes_processed -= des_con->nbytes;
        }
        else if (des_queue->hw_status == DES_COMPLETED) {
-            areq->base.complete(&areq->base, 0);
             lq_sg_complete(des_con);
             des_queue->hw_status = DES_IDLE;
-            spin_unlock_irqrestore(&des_queue->lock, queue_flag);
+            areq->base.complete(&areq->base, 0);
+            spin_unlock_irqrestore(&des_queue->lock, des_queue->lock_flag);
             return 0;
        }
-       spin_unlock_irqrestore(&des_queue->lock, queue_flag);
             
        if ((des_con->bytes_processed == 0)) {
+            spin_unlock_irqrestore(&des_queue->lock, des_queue->lock_flag);
             goto des_done;
        }
 
        if (!des_con) {
+           spin_unlock_irqrestore(&des_queue->lock, des_queue->lock_flag);
            goto des_done;
        }
+       spin_unlock_irqrestore(&des_queue->lock, des_queue->lock_flag);
 
        if (des_con->flag & PROCESS_NEW_PACKET) { 
            des_con->flag = PROCESS_SCATTER;
@@ -572,32 +552,26 @@ static int des_crypto_thread(void *data)
        else
            err = process_next_packet(des_con, areq, PROCESS_SCATTER);  
        
-       if (err == -EINVAL) {
+       if (err == -EINVAL)
            areq->base.complete(&areq->base, err);
-           lq_sg_complete(des_con);
-           printk("src/dst returned -EINVAL in func: %s\n", __func__);
-       }
-       else if (err > 0) { 
-           printk("src/dst returned zero in func: %s\n", __func__);
-           goto des_done;
+       else if (err > 0) {
+            goto des_done;
        }
 
        continue;
    
 des_done:
-       //printk("debug line - %d, func: %s, qlen: %d\n", __LINE__, __func__, des_queue->list.qlen);
-       areq->base.complete(&areq->base, 0);
        lq_sg_complete(des_con);
+       areq->base.complete(&areq->base, 0);
+       //printk("debug line - %d, func: %s, qlen: %d\n", __LINE__, __func__, des_queue->list.qlen);
 
-       spin_lock_irqsave(&des_queue->lock, queue_flag);
-       if (des_queue->list.qlen > 0) {
-           spin_unlock_irqrestore(&des_queue->lock, queue_flag);
+       spin_lock_irqsave(&des_queue->lock, des_queue->lock_flag);
+       des_queue->hw_status = DES_IDLE;
+       spin_unlock_irqrestore(&des_queue->lock, des_queue->lock_flag);
+
+       if (des_queue->list.qlen > 0)
            tasklet_schedule(&des_queue->des_task);
-       } 
-       else {
-           des_queue->hw_status = DES_IDLE;
-           spin_unlock_irqrestore(&des_queue->lock, queue_flag);
-       }
+    
     } // while(1)
     
     return 0;
@@ -619,31 +593,23 @@ des_done:
 static int lq_queue_mgr(struct des_ctx *ctx, struct ablkcipher_request *areq, 
                         u8 *iv, int encdec, int mode)
 {
+    u32 remain, inc, nbytes = areq->nbytes;
+    u32 chunk_bytes;
     int err = -EINVAL;
-    unsigned long queue_flag;
     struct scatterlist *src = areq->src;
     struct scatterlist *dst = areq->dst;
-    struct des_container *des_con = NULL;
-    u32 remain, inc, nbytes = areq->nbytes;
-    u32 chunk_bytes = src->length;
+    struct des_container *des_con;
    
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
+    powerup_deu(DES_INIT);
+#endif
     des_con = (struct des_container *)kmalloc(sizeof(struct des_container), 
                                        GFP_KERNEL);
 
-    if (!(des_con)) {
-        printk("Cannot allocate memory for AES container, fn %s, ln %d\n",
-                __func__, __LINE__);
-        return -ENOMEM;
-    }
-  
-    /* DES encrypt/decrypt mode  */
-    if (mode == 5) {
-        nbytes = DES_BLOCK_SIZE;
-        chunk_bytes = DES_BLOCK_SIZE;
-        mode = 0;
-    }
-
-    des_con->bytes_processed = nbytes;
+    spin_lock_irqsave(&des_queue->lock, des_queue->lock_flag);
+ 
+    chunk_bytes = src->length;
+    des_con->bytes_processed = areq->nbytes;
     des_con->arequest = (*areq);
     remain = nbytes;
 
@@ -671,46 +637,36 @@ static int lq_queue_mgr(struct des_ctx *ctx, struct ablkcipher_request *areq,
     des_con->mode = mode;
     des_con->encdec = encdec;
 
-    spin_lock_irqsave(&des_queue->lock, queue_flag);
-
-    if (des_queue->list.qlen == 0) {
-        set_des_algo_status(DES_INIT, CRYPTO_STARTED);
-        powerup_deu(DES_INIT);
+    if (des_queue->hw_status == DES_IDLE) {
+        des_queue->hw_status = DES_STARTED;            
     }
-
-    if (des_queue->hw_status == DES_STARTED || des_queue->hw_status == DES_BUSY ||
-        des_queue->list.qlen > 0) {
-
+    else if (des_queue->hw_status == DES_STARTED || des_queue->hw_status == DES_BUSY ||
+             des_queue->list.qlen > 0) {
+        //printk("enqueued new packet\n");
         des_con->flag = PROCESS_NEW_PACKET;
         err = ablkcipher_enqueue_request(&des_queue->list, &des_con->arequest);
+
         if (err == -EBUSY) {
-            spin_unlock_irqrestore(&des_queue->lock, queue_flag); 
             printk("Fail to enqueue ablkcipher request ln: %d, err: %d\n",
                    __LINE__, err);
-            return err;
         }
-
-        spin_unlock_irqrestore(&des_queue->lock, queue_flag); 
-        return -EINPROGRESS;
+        spin_unlock_irqrestore(&des_queue->lock, des_queue->lock_flag); 
+        return err;
               
-    }
-    else if (des_queue->hw_status == DES_IDLE) {
-        des_queue->hw_status = DES_STARTED;            
     }
    
     des_con->flag = PROCESS_SCATTER;
-    des_con->bytes_processed -= des_con->nbytes;
-
     err = ablkcipher_enqueue_request(&des_queue->list, &des_con->arequest);
+
     if (err == -EBUSY) {
         printk("Fail to enqueue ablkcipher request ln: %d, err: %d\n",
 	       __LINE__, err);
 
-        spin_unlock_irqrestore(&des_queue->lock, queue_flag);
+        spin_unlock_irqrestore(&des_queue->lock, des_queue->lock_flag);
         return err;
      }
                   
-     spin_unlock_irqrestore(&des_queue->lock, queue_flag); 
+     spin_unlock_irqrestore(&des_queue->lock, des_queue->lock_flag); 
      return lq_deu_des_core(ctx, des_con->dst_buf, des_con->src_buf, iv, inc, encdec, mode);
 
 }
@@ -726,9 +682,20 @@ static int lq_des_encrypt(struct ablkcipher_request *areq)
 {
     struct crypto_ablkcipher *cipher = crypto_ablkcipher_reqtfm(areq);
     struct des_ctx *ctx = crypto_ablkcipher_ctx(cipher);
+    struct scatterlist *src = areq->src;
+    struct scatterlist *dst = areq->dst;
+    struct des_container *des_con;
+    int err = -EINVAL;
     
-    return lq_queue_mgr(ctx, areq, NULL, CRYPTO_DIR_ENCRYPT, 5);
+    des_con = (struct des_container *)kmalloc(sizeof(struct des_container),
+               GFP_KERNEL); 
 
+    lq_sg_init(des_con, src, dst);
+   
+    err = lq_deu_des_core(ctx, des_con->dst_buf, des_con->src_buf, NULL,
+                           DES_BLOCK_SIZE, CRYPTO_DIR_ENCRYPT, 0);    
+    kfree(des_con);
+    return err;
 }
 
 /* \fn static int lq_des_decrypt(struct ablkcipher_request *areq)
@@ -740,10 +707,23 @@ static int lq_des_encrypt(struct ablkcipher_request *areq)
 
 static int lq_des_decrypt(struct ablkcipher_request *areq)
 {
+
     struct crypto_ablkcipher *cipher = crypto_ablkcipher_reqtfm(areq);
     struct des_ctx *ctx = crypto_ablkcipher_ctx(cipher);
+    struct scatterlist *src = areq->src;
+    struct scatterlist *dst = areq->dst;
+    struct des_container *des_con;
+    int err = -EINVAL;
+    
+    des_con = (struct des_container *)kmalloc(sizeof(struct des_container),
+               GFP_KERNEL); 
 
-    return lq_queue_mgr(ctx, areq, NULL, CRYPTO_DIR_DECRYPT, 5);
+    lq_sg_init(des_con, src, dst);
+   
+    err = lq_deu_des_core(ctx, des_con->dst_buf, des_con->src_buf, NULL,
+                           DES_BLOCK_SIZE, CRYPTO_DIR_DECRYPT, 0);    
+    kfree(des_con);
+    return err;
 }
 
 /* \fn static int lq_ecb_des_encrypt(struct ablkcipher_request *areq)
@@ -757,8 +737,9 @@ static int lq_ecb_des_encrypt(struct ablkcipher_request *areq)
 {
     struct crypto_ablkcipher *cipher = crypto_ablkcipher_reqtfm(areq);
     struct des_ctx *ctx = crypto_ablkcipher_ctx(cipher);
-    
-    return lq_queue_mgr(ctx, areq, areq->info, CRYPTO_DIR_ENCRYPT, 0);
+
+    return lq_queue_mgr(ctx, areq, areq->info,
+                         CRYPTO_DIR_ENCRYPT, 0);
 }
 
 /* \fn static int lq_ecb_des_decrypt(struct ablkcipher_request *areq)
@@ -772,7 +753,8 @@ static int lq_ecb_des_decrypt(struct ablkcipher_request *areq)
     struct crypto_ablkcipher *cipher = crypto_ablkcipher_reqtfm(areq);
     struct des_ctx *ctx = crypto_ablkcipher_ctx(cipher);
 
-    return lq_queue_mgr(ctx, areq, areq->info, CRYPTO_DIR_DECRYPT, 0);
+    return lq_queue_mgr(ctx, areq, areq->info,
+                         CRYPTO_DIR_DECRYPT, 0);
 
 }
 
@@ -788,7 +770,8 @@ static int lq_cbc_des_encrypt(struct ablkcipher_request *areq)
     struct crypto_ablkcipher *cipher = crypto_ablkcipher_reqtfm(areq);
     struct des_ctx *ctx = crypto_ablkcipher_ctx(cipher);
 
-    return lq_queue_mgr(ctx, areq, areq->info, CRYPTO_DIR_ENCRYPT, 1);
+    return lq_queue_mgr(ctx, areq, areq->info,
+                         CRYPTO_DIR_ENCRYPT, 1);
 }
 /* \fn static int lq_cbc_des_decrypt(struct ablkcipher_request *areq)
  * \ingroup IFX_DES_FUNCTIONS
@@ -802,7 +785,8 @@ static int lq_cbc_des_decrypt(struct ablkcipher_request *areq)
     struct crypto_ablkcipher *cipher = crypto_ablkcipher_reqtfm(areq);
     struct des_ctx *ctx = crypto_ablkcipher_ctx(cipher);
 
-    return lq_queue_mgr(ctx, areq, areq->info, CRYPTO_DIR_DECRYPT, 1);
+    return lq_queue_mgr(ctx, areq, areq->info,
+                         CRYPTO_DIR_DECRYPT, 1);
 }
 
 struct lq_des_alg {
@@ -815,7 +799,8 @@ static struct lq_des_alg des_drivers_alg [] = {
         .alg = {
             .cra_name        = "des",
             .cra_driver_name = "lqdeu-des",
-            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER | CRYPTO_ALG_ASYNC, 
+            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER |
+                               CRYPTO_ALG_ASYNC,
             .cra_blocksize   = DES_BLOCK_SIZE,
             .cra_ctxsize     = sizeof(struct des_ctx),
             .cra_type        = &crypto_ablkcipher_type,
@@ -836,7 +821,8 @@ static struct lq_des_alg des_drivers_alg [] = {
         .alg = {
             .cra_name        = "ecb(des)",
             .cra_driver_name = "lqdeu-ecb(des)",
-            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER | CRYPTO_ALG_ASYNC, 
+            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER |
+                               CRYPTO_ALG_ASYNC,
             .cra_blocksize   = DES_BLOCK_SIZE,
             .cra_ctxsize     = sizeof(struct des_ctx),
             .cra_type        = &crypto_ablkcipher_type,
@@ -856,7 +842,8 @@ static struct lq_des_alg des_drivers_alg [] = {
         .alg = {
             .cra_name        = "cbc(des)",
             .cra_driver_name = "lqdeu-cbc(des)",
-            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER | CRYPTO_ALG_ASYNC, 
+            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER |
+                               CRYPTO_ALG_ASYNC,
             .cra_blocksize   = DES_BLOCK_SIZE,
             .cra_ctxsize     = sizeof(struct des_ctx),
             .cra_type        = &crypto_ablkcipher_type,
@@ -876,7 +863,8 @@ static struct lq_des_alg des_drivers_alg [] = {
         .alg = {
             .cra_name        = "des3_ede",
             .cra_driver_name = "lqdeu-des3_ede",
-            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER | CRYPTO_ALG_ASYNC, 
+            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER |
+                               CRYPTO_ALG_ASYNC,
             .cra_blocksize   = DES_BLOCK_SIZE,
             .cra_ctxsize     = sizeof(struct des_ctx),
             .cra_type        = &crypto_ablkcipher_type,
@@ -896,7 +884,8 @@ static struct lq_des_alg des_drivers_alg [] = {
         .alg = {
             .cra_name        = "ecb(des3_ede)",
             .cra_driver_name = "lqdeu-ecb(des3_ede)",
-            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER | CRYPTO_ALG_ASYNC, 
+            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER |
+                               CRYPTO_ALG_ASYNC,
             .cra_blocksize   = DES_BLOCK_SIZE,
             .cra_ctxsize     = sizeof(struct des_ctx),
             .cra_type        = &crypto_ablkcipher_type,
@@ -916,7 +905,8 @@ static struct lq_des_alg des_drivers_alg [] = {
         .alg = {
             .cra_name        = "cbc(des3_ede)",
             .cra_driver_name = "lqdeu-cbc(des3_ede)",
-            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER | CRYPTO_ALG_ASYNC, 
+            .cra_flags       = CRYPTO_ALG_TYPE_ABLKCIPHER |
+                               CRYPTO_ALG_ASYNC,
             .cra_blocksize   = DES_BLOCK_SIZE,
             .cra_ctxsize     = sizeof(struct des_ctx),
             .cra_type        = &crypto_ablkcipher_type,
@@ -934,36 +924,6 @@ static struct lq_des_alg des_drivers_alg [] = {
          }
     } 
 };
-
-void ifx_des_toggle_algo(int mode)
-{
-    int i, j, ret = 0;
-    printk("%s des algo\n", mode ? "Unregister" : "Register");
-
-    if (mode) {
-        for (i = 0; i < ARRAY_SIZE(des_drivers_alg); i++) {
-            crypto_unregister_alg(&des_drivers_alg[i].alg);
-	    des_drivers_alg[i].alg.cra_flags = CRYPTO_ALG_TYPE_ABLKCIPHER | 
-					       CRYPTO_ALG_ASYNC;
-	}
-    }
-    else {
-        for (i = 0; i < ARRAY_SIZE(des_drivers_alg); i++) {
-            ret = crypto_register_alg(&des_drivers_alg[i].alg);
-            if (ret)
-                goto des_err;
-        }
-    }
-
-    return;
-
-des_err:
-    for (j = 0; j < i; j++)
-       crypto_unregister_alg(&des_drivers_alg[i].alg);
-
-    printk(KERN_ERR "Lantiq %s driver initialization failed!\n", (char *)&des_drivers_alg[i].alg.cra_driver_name);
-    return;
-}
 
 /*! \fn int __init lqdeu_async_des_init (void)
  *  \ingroup IFX_DES_FUNCTIONS
@@ -990,11 +950,14 @@ int __init lqdeu_async_des_init (void)
              goto des_err;
      }
             
+#ifndef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
+     des_chip_init();
+#endif
      CRTCL_SECT_INIT;
 
 #ifdef CONFIG_CRYPTO_DEV_DMA
     des_queue = kmalloc(sizeof(des_priv_t), GFP_KERNEL);
-    crypto_init_queue(&des_queue->list, 500);
+    crypto_init_queue(&des_queue->list, 100);
     spin_lock_init(&des_queue->lock);
    
     tasklet_init(&des_queue->des_task, process_queue, 0);
@@ -1013,8 +976,6 @@ int __init lqdeu_async_des_init (void)
         goto cbc_des3_ede_err;
     }
 #endif
-
-    set_des_algo_status(DES_INIT, CRYPTO_IDLE);
 
     printk (KERN_NOTICE "IFX DEU DES initialized%s%s.\n", disable_multiblock ? "" : " (multiblock)", disable_deudma ? "" : " (DMA)");
     return ret;
@@ -1052,10 +1013,12 @@ void __exit lqdeu_fini_async_des (void)
                                  deu_dma_priv.des_event_flags); 
    
     kfree(des_queue);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 #ifdef CONFIG_CRYPTO_DEV_DMA
     ifxdeu_fini_dma();
     FREE_MEMORY(des_buff_in);
     FREE_MEMORY(des_buff_out);
 #endif /* CONFIG_CRYPTO_DEV_DMA_DANUBE */
+#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 }
 

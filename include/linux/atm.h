@@ -139,7 +139,7 @@
 
 #else
     #define ATM_ANYCLASS	5		/* compatible with everything */
-	#if defined(CONFIG_LANTIQ)
+	#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
 		#define ATM_VBR_NRT     ATM_VBR
 		#define ATM_VBR_RT      6
 		#define ATM_UBR_PLUS    7
@@ -180,8 +180,10 @@ struct atm_trafprm {
     unsigned int spare     : 9; /* spare bits */ 
 
     /* extra params for VBR(NRT-VBR) and RT-VBR */
+#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_VR9) || defined(CONFIG_AR9)
     // bk Adding support for the VBR for TI DSL chips which support this QoS
     unsigned int scr;           /* sustained rate in cells per second */
+#endif
     int          mbs;           /* maximum burst size (MBS) in cells */
     int          cdv;           /* Cell delay varition */
 };

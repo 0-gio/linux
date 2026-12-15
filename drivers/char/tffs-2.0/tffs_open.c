@@ -146,7 +146,7 @@ int tffs_open(struct inode *inode, struct file *filp) {
         open_data->panic_mode = major == 0 ? 1 : 0;
         if(open_data->panic_mode) {
             printk("WARNING: use tffs in panic mode (minor %d)\n", minor);
-#if defined(SPI_PANIC_LOG) && (defined(CONFIG_VR9) || defined(CONFIG_AR10))
+#if defined(SPI_PANIC_LOG) && defined(CONFIG_VR9)
             if(tffs_spi_mode) {
                 if(tffs_spi_init() < 0)
                     printk("[%s] ERROR: reinit of SPI Flash failed\n", __FUNCTION__);
@@ -373,36 +373,6 @@ int tffs_open(struct inode *inode, struct file *filp) {
     return 0;
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int tffs_flush(struct file *filp, fl_owner_t id) {
-
-    int status = 0;
-    struct _tffs_open *open_data = (struct _tffs_open *)filp->private_data;
-
-    if(!open_data) return -EFAULT;
-
-    if(open_data->id) {
-        if(filp->f_flags & O_WRONLY) {
-
-            DBG((KERN_INFO "{%s} Z_SYNC_FLUSH: zlib_deflate(total_in=%u next_in=0x%p avail_in=%u total_out=%u next_out=0x%p avail_out=%u): status = %d\n", 
-                    __func__,
-                    (int)open_data->stream.total_in, open_data->stream.next_in, (int)open_data->stream.avail_in,
-                    (int)open_data->stream.total_out, open_data->stream.next_out, (int)open_data->stream.avail_out,
-                    status));
-
-            status = zlib_deflate(&open_data->stream, Z_SYNC_FLUSH);
-
-            /*--- if ((status != Z_OK) || ((status == Z_OK) && ( ! open_data->stream.avail_out))) { ---*/
-            if (status != Z_OK) {
-                status = -ENOSPC;
-            }
-        }
-    }
-
-    return status;
-}
-
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 int tffs_release(struct inode *inode, struct file *filp) {
@@ -417,8 +387,7 @@ int tffs_release(struct inode *inode, struct file *filp) {
             open_data->stream.avail_in  = 0;
             status = zlib_deflate(&open_data->stream, Z_FINISH);
 
-            DBG((KERN_INFO "{%s} Z_FINISH: zlib_deflate(total_in=%u next_in=0x%p avail_in=%u total_out=%u next_out=0x%p avail_out=%u): status = %d\n", 
-                    __func__,
+            DBG((KERN_INFO "Z_FINISH: zlib_deflate(total_in=%u next_in=0x%p avail_in=%u total_out=%u next_out=0x%p avail_out=%u): status = %d\n", 
                     (int)open_data->stream.total_in, open_data->stream.next_in, (int)open_data->stream.avail_in,
                     (int)open_data->stream.total_out, open_data->stream.next_out, (int)open_data->stream.avail_out,
                     status));
@@ -481,7 +450,7 @@ int tffs_release(struct inode *inode, struct file *filp) {
                 }
                 status = 0; /*--- kein Fehler ---*/
             } else {
-                status = -ENOSPC;
+                status = -EFAULT;
             }
         } else {
             zlib_inflateEnd(&open_data->stream);

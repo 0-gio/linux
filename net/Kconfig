@@ -53,7 +53,6 @@ config COMPAT_NETLINK_MESSAGES
 menu "Networking options"
 
 source "net/avm_pa/Kconfig"
-source "net/avm_rtp_timestamp/Kconfig"
 source "net/kspeedtest/Kconfig"
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"

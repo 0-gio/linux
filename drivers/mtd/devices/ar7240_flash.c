@@ -14,8 +14,6 @@
 #include <linux/mtd/partitions.h>
 #include <linux/mtd/plat_ar7240_flash.h>
 #include <asm/delay.h>
-#include <asm/cacheflush.h>
-#include <asm/r4kcache.h>
 #include <asm/io.h>
 #include <asm/div64.h>
 #ifdef CONFIG_MACH_AR7240
@@ -38,85 +36,6 @@
 #define AR7240_FLASH_NAME               "ath-nor"
 #endif
 
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-static spinlock_t nmi_lock = SPIN_LOCK_UNLOCKED;
-
-/*--- #define FLASH_ACCESS_STATISTIC ---*/
-#if defined(FLASH_ACCESS_STATISTIC)
-struct _generic_stat {
-    unsigned long long avg;
-    unsigned long cnt; 
-    unsigned long min;
-    unsigned long max;
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void init_generic_stat(struct _generic_stat *pgstat) {
-    pgstat->min = ULONG_MAX;
-    pgstat->max = 0;
-    pgstat->cnt = 0;
-    pgstat->avg = 0;
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void generic_stat(struct _generic_stat *pgstat, signed long val) {
-    if(pgstat->cnt == 0) {
-        init_generic_stat(pgstat);
-    }
-    if(val > pgstat->max) pgstat->max = val;
-    if(val < pgstat->min) pgstat->min = val;
-    pgstat->avg += (unsigned long long) val;
-    pgstat->cnt++;
-}
-#define CYCLE_MHZ  280
-#define CLK_TO_USEC(a) ((a) / CYCLE_MHZ)
-/*--------------------------------------------------------------------------------*\
- * timebase: 0 unveraendert, 1: clk ->  usec
- * reset: Statistik ruecksetzen
-\*--------------------------------------------------------------------------------*/
-static void display_generic_stat(char *prefix, struct _generic_stat *pgstat, unsigned int timebase, unsigned int reset) {
-    struct _generic_stat gstat;
-    unsigned long flags, tmp;
-    signed long cnt = pgstat->cnt;
-    spin_lock_irqsave(&nmi_lock, flags);
-    if(cnt == 0) {
-        spin_unlock_irqrestore(&nmi_lock, flags);
-        return;
-    }
-    memcpy(&gstat,pgstat, sizeof(gstat));
-    if(reset) {
-        pgstat->cnt = 0;
-    }
-    spin_unlock_irqrestore(&nmi_lock, flags);
-    tmp = cnt;
-    while(gstat.avg > 0xFFFFFFFFLU) {
-        gstat.avg  >>= 1;
-        tmp        >>= 1;
-    }
-    switch(timebase) {
-        case 0: 
-            printk(KERN_ERR "%s[%lu] min=%lu max=%lu avg=%lu\n", prefix, cnt, gstat.min, gstat.max, tmp ? (long)gstat.avg / tmp : 0);
-            break;
-        case 1: 
-            printk(KERN_ERR "%s[%lu] min=%lu max=%lu avg=%lu usec\n", prefix, cnt, CLK_TO_USEC(gstat.min), CLK_TO_USEC(gstat.max), tmp ? CLK_TO_USEC((long)gstat.avg / tmp) : 0);
-            break;
-    }
-}
-static struct _generic_stat erase_stat, write_stat, read_stat;
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void display_periodical_statistic(void) {
-    static unsigned int last;
-    if((jiffies - last) >  10 * HZ) {   
-        last = jiffies;
-        /*--- display_generic_stat("flash:read", &read_stat, 1, 1); ---*/
-        display_generic_stat("flash:write", &write_stat, 1, 1);
-        display_generic_stat("flash:erase", &erase_stat, 1, 1);
-    }
-}
-#endif/*--- #if defined(FLASH_ACCESS_STATISTIC) ---*/
-
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 /*------------------------------------------------------------------------------------------*\
  * Prototypes
 \*------------------------------------------------------------------------------------------*/
@@ -126,7 +45,7 @@ static int __devinit ar7240_flash_probe(struct platform_device*);
 static int ar7240_flash_remove(struct platform_device *dev);
 
 static void ar7240_spi_write_enable(void);
-static void ar7240_spi_poll(unsigned int locked);
+static void ar7240_spi_poll(void);
 static void ar7240_spi_write_page(uint32_t addr, uint8_t *data, int len);
 static void ar7240_spi_sector_erase(uint32_t addr);
 
@@ -205,9 +124,8 @@ static int ar7240_flash_erase(struct mtd_info *mtd,struct erase_info *instr) {
     do {
         ar7240_spi_sector_erase(s_curr * AR7240_SPI_SECTOR_SIZE);
     } while (++s_curr < s_last);
-#if !defined(CONFIG_NMI_ARBITER_WORKAROUND)
+
     ar7240_spi_done();
-#endif/*--- #if !defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 
     ar7240_flash_spi_up();
 
@@ -215,9 +133,6 @@ static int ar7240_flash_erase(struct mtd_info *mtd,struct erase_info *instr) {
 	instr->state |= MTD_ERASE_DONE;
         instr->callback (instr);
     }
-#if defined(FLASH_ACCESS_STATISTIC)
-    display_periodical_statistic();
-#endif/*--- #if defined(FLASH_ACCESS_STATISTIC) ---*/
 
     return 0;
 }
@@ -244,21 +159,14 @@ void set_nmi_vetor_gap(unsigned int start, unsigned int firmware_size, unsigned 
 \*------------------------------------------------------------------------------------------*/
 static void local_memcpy(uint8_t *to, uint8_t *from, size_t len) {
     uint32_t addr = (uint32_t)from | 0xbf000000;
-    flush_icache_range((uint32_t)to, (uint32_t)to + len);
     memcpy(to, (void *)addr, len);
 }
 
 static int ar7240_flash_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen ,u_char *buf) {
-#if defined(FLASH_ACCESS_STATISTIC)
-    /*--- unsigned int cycles = get_cycles(); ---*/
-#endif/*--- #if defined(FLASH_ACCESS_STATISTIC) ---*/
     uint32_t addr = from;
 
     if (!len) return (0);
-    if (from + len > mtd->size) {
-        printk("%s:error: from=%llx len=%d\n", __func__, from, len);
-        return (-EINVAL);
-    }
+    if (from + len > mtd->size) return (-EINVAL);
 
     ar7240_flash_spi_down();
 
@@ -293,10 +201,6 @@ static int ar7240_flash_read(struct mtd_info *mtd, loff_t from, size_t len, size
 
     ar7240_flash_spi_up();
 
-#if defined(FLASH_ACCESS_STATISTIC)
-    /*--- generic_stat(&read_stat, get_cycles() - cycles); ---*/
-#endif/*--- #if defined(FLASH_ACCESS_STATISTIC) ---*/
-    
     return 0;
 }
 
@@ -308,6 +212,7 @@ ar7240_flash_write(struct mtd_info *mtd, loff_t dst, size_t len,
 	uint32_t val;
 
 	//printk("write len: %lu dst: 0x%x src: %p\n", len, dst, src);
+
 	*retlen = len;
 
 	for (; len; len--, dst++, src++) {
@@ -319,7 +224,7 @@ ar7240_flash_write(struct mtd_info *mtd, loff_t dst, size_t len,
 		ar7240_spi_bit_banger(val);
 
 		ar7240_spi_go();
-		ar7240_spi_poll(0);
+		ar7240_spi_poll();
 	}
 	/*
 	 * Disable the Function Select
@@ -341,11 +246,7 @@ static int ar7240_flash_write (struct mtd_info *mtd, loff_t to, size_t len, size
 
     ar7240_flash_spi_down();
 
-    /*--- printk("spi: SPI_CONTROL %08x: %08x divider=%d+1\n", ATH_SPI_CLOCK, ath_reg_rd(ATH_SPI_CLOCK), (ath_reg_rd(ATH_SPI_CLOCK) & ~(0x1 << 5))); ---*/
-
-
     while(total < len) {
-
         mem              = (u_char *)(buf + total);
         addr             = to  + total;
         bytes_this_page  = AR7240_SPI_PAGE_SIZE - (addr % AR7240_SPI_PAGE_SIZE);
@@ -354,18 +255,16 @@ static int ar7240_flash_write (struct mtd_info *mtd, loff_t to, size_t len, size
         ar7240_spi_write_page(addr, mem, len_this_lp);
         total += len_this_lp;
     }
-#if !defined(CONFIG_NMI_ARBITER_WORKAROUND)
+
     ar7240_spi_done();
-#endif/*--- #if !defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 
     ar7240_flash_spi_up();
-#if defined(FLASH_ACCESS_STATISTIC)
-    display_periodical_statistic();
-#endif/*--- #if defined(FLASH_ACCESS_STATISTIC) ---*/
 
     *retlen = len;
     return 0;
 }
+
+
 #endif
 
 
@@ -489,49 +388,25 @@ static int ar7240_flash_remove(struct platform_device *dev) {
 \*------------------------------------------------------------------------------------------*/
 
 static void ar7240_spi_write_enable()  {
-    do {
-        ath_reg_wr_nf(ATH_SPI_FS, 1);
-    } while(ath_reg_rd(ATH_SPI_FS) != 1);
+    ath_reg_wr_nf(ATH_SPI_FS, 1);                  
     ath_reg_wr_nf(ATH_SPI_WRITE, ATH_SPI_CS_DIS);     
     ar7240_spi_bit_banger(ATH_SPI_CMD_WREN);             
     ar7240_spi_go();
 }
-static void ar7240_spi_poll(unsigned int locked) {
+
+static void ar7240_spi_poll() {
     int rd;                                                 
-    /*--------------------------------------------------------------------------------*\
-     * ausgemessen: 5 Durchlaeufe pro 10 usec - es werden mindestens 500 us benoetigt
-    \*--------------------------------------------------------------------------------*/
     do {
         ath_reg_wr_nf(ATH_SPI_WRITE, ATH_SPI_CS_DIS);     
         ar7240_spi_bit_banger(ATH_SPI_CMD_RD_STATUS);        
         ar7240_spi_delay_8();
         rd = (ath_reg_rd(ATH_SPI_RD_STATUS) & 1);               
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-        if(locked == 0) {
-            unsigned long flags;
-            /*--------------------------------------------------------------------------------*\
-             * wegen NMI-Workaround
-             * wir sind im Erase-Modus: geschuetzt warten, um CPU-Zugriff zu entspannen
-             * da kein Preempt kommen aktuell sowieso nur Sw-Irqs/Irqs ran
-            \*--------------------------------------------------------------------------------*/
-            spin_lock_irqsave(&nmi_lock, flags);
-            udelay(100);
-            spin_unlock_irqrestore(&nmi_lock, flags);
-        }
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
     }while(rd);
 }
 
 static void ar7240_spi_write_page(uint32_t addr, uint8_t *data, int len) {
     int i;
     uint8_t ch;
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-    unsigned long flags;
-    unsigned long cycles __attribute__((unused));
-    spin_lock_irqsave(&nmi_lock, flags);
-    cycles = get_cycles();
-    ath_workaround_nmi_suspendresume(0x1 | 0x2);
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 
     ar7240_spi_write_enable();
     ar7240_spi_bit_banger(ATH_SPI_CMD_PAGE_PROG);
@@ -543,29 +418,10 @@ static void ar7240_spi_write_page(uint32_t addr, uint8_t *data, int len) {
     }
 
     ar7240_spi_go();
-    ar7240_spi_poll(1);
-
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-    ar7240_spi_done();
-
-    dma_cache_wback_inv((unsigned int)data, len);
-    ath_workaround_nmi_suspendresume(0x0 | 0x2);
-#if defined(FLASH_ACCESS_STATISTIC)
-    generic_stat(&write_stat, get_cycles() - cycles);
-#endif/*--- #if defined(FLASH_ACCESS_STATISTIC) ---*/
-    spin_unlock_irqrestore(&nmi_lock, flags);
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
+    ar7240_spi_poll();
 }
 
-/*--------------------------------------------------------------------------------*\
- * flash-erase dauert bis zu 400 ms -> kein irq-save !!!!!
-\*--------------------------------------------------------------------------------*/
 static void ar7240_spi_sector_erase(uint32_t addr) {
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-    unsigned long cycles __attribute__((unused));
-    cycles = get_cycles();
-    ath_workaround_nmi_suspendresume(0x1 | 0x4);
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 	ar7240_spi_write_enable();
 	ar7240_spi_bit_banger(ATH_SPI_CMD_SECTOR_ERASE);
 	ar7240_spi_send_addr(addr);
@@ -577,16 +433,7 @@ static void ar7240_spi_sector_erase(uint32_t addr) {
 	 */
 	display(0x7d);
 #endif
-	ar7240_spi_poll(0);
-
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-    ar7240_spi_done();
-    ath_workaround_nmi_suspendresume(0x0 | 0x4);
-#if defined(FLASH_ACCESS_STATISTIC)
-    generic_stat(&erase_stat, get_cycles() - cycles);
-#endif/*--- #if defined(FLASH_ACCESS_STATISTIC) ---*/
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
-
+	ar7240_spi_poll();
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -594,13 +441,6 @@ static void ar7240_spi_sector_erase(uint32_t addr) {
 \*------------------------------------------------------------------------------------------*/
 static int __init ar7240_flash_init (void) {
     printk(KERN_INFO "Registering AR7240-flash-driver...\n");
-
-#if defined(FLASH_ACCESS_STATISTIC)
-    init_generic_stat(&erase_stat);
-    init_generic_stat(&write_stat);
-    init_generic_stat(&read_stat);
-#endif/*--- #if defined(FLASH_ACCESS_STATISTIC) ---*/
-
     return platform_driver_register(&ar7240_flash_driver);
 }
 

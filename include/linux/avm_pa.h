@@ -62,15 +62,12 @@ struct avm_pa_stats {
    /* in avm_pa_pid_receive */
    u32 rx_pkts;
    u32 rx_bypass;
-   u32 rx_ttl;
-   u32 rx_broadcast;
    u32 rx_search;
    u32 rx_match;
    u32 rx_df;
    u32 rx_mod;
    u32 rx_overlimit;
    u32 rx_dropped;
-   u32 rx_filtered;
    u32 rx_irq;
    u32 rx_irqdropped;
    u32 rx_headroom_too_small;
@@ -104,11 +101,6 @@ struct avm_pa_stats {
    u32 sess_timedout;
    u32 sess_flushed;
    u32 sess_pidchanged;
-   /* rx channel */
-   u32 rx_channel_no_rx_slow;
-   u32 rx_channel_stopped;
-   /* tx channel */
-   u32 tx_channel_dropped;
    /* cputime per second */
    u32 userms;
    u32 idlems;
@@ -120,8 +112,7 @@ enum avm_pa_framing {
    avm_pa_framing_ppp = 2,      /* start with ppp header */
    avm_pa_framing_ip = 3,       /* start with ipv4/ipv6 header */
    avm_pa_framing_dev = 4,      /* start after ethhdr, check skb->protocol */
-   avm_pa_framing_ptype = 5,    /* packet_type */
-   avm_pa_framing_llcsnap = 6,  /* llc snap (WLAN) */
+   avm_pa_framing_ptype = 5     /* packet_type */
 };
 
 #define AVM_PA_MAX_NAME 32
@@ -135,21 +126,12 @@ struct avm_pa_pid_cfg {
    struct packet_type    *ptype; /* avm_pa_framing_ptype */
 };
 
-#define AVM_PA_PID_ECFG_VERSION 2
+#define AVM_PA_PID_ECFG_VERSION 0
 struct avm_pa_pid_ecfg {
     int           version;
-	/* version 0 */
 #define AVM_PA_PID_FLAG_NONE                  0x00000000
 #define AVM_PA_PID_FLAG_NO_PID_CHANGED_CHECK  0x00000001
-#define AVM_PA_PID_FLAG_HSTART_ON_INGRESS     0x00000002
-#define AVM_PA_PID_FLAG_HSTART_ON_EGRESS      0x00000004
     unsigned long flags;
-	/* version 1 */
-	unsigned int  cb_start;
-	unsigned int  cb_len;
-	/* version 2 */
-	void  (*rx_slow)(void *arg, PKT *pkt);
-    void  *rx_slow_arg;
 };
 
 struct avm_pa_vpid_cfg {
@@ -251,25 +233,10 @@ int avm_pa_dev_pidhandle_register(struct avm_pa_dev_info *devinfo,
  *    set extended config for a pid
  * returns:
  *       0: extended config set
- *      -1: pid_handle not registered
- *      -2: cb save parameter illegal
+ *      <0: pid_handle not registered
  */
 int avm_pa_pid_set_ecfg(avm_pid_handle pid_handle,
                         struct avm_pa_pid_ecfg *ecfg);
-
-/*
- * avm_pa_pid_set_framing()
- *    set framing for a pid
- * returns:
- *       0: framing set
- *      -1: pid_handle not registered
- *      -2: illegal ingress_framing
- *      -3: illegal egress_framing
- */
-#define AVM_PA_PID_SET_FRAMING_IMPLEMENTED
-int avm_pa_pid_set_framing(avm_pid_handle pid_handle,
-                           enum avm_pa_framing ingress_framing, 
-                           enum avm_pa_framing egress_framing); 
 /*
  * avm_pa_dev_pid_set_hwinfo()
  *    set hw info for a registered pid for dev
@@ -277,39 +244,16 @@ int avm_pa_pid_set_framing(avm_pid_handle pid_handle,
  *     0: hw info set
  *    <0: pid not registered
  */
-
-#ifdef CONFIG_IFX_PPA
-#define AVMNET_DEVICE_IFXPPA_ETH_WAN 				 (1 << 10)
-#define AVMNET_DEVICE_IFXPPA_ETH_LAN 				 (1 << 11)
-#define AVMNET_DEVICE_IFXPPA_PTM_WAN 				 (1 << 12)
-#define AVMNET_DEVICE_IFXPPA_ATM_WAN			     (1 << 13)
-#define AVMNET_DEVICE_IFXPPA_VIRT_RX 			     (1 << 14)
-#define AVMNET_DEVICE_IFXPPA_VIRT_TX 			     (1 << 15)
-#endif
-
-#define AVM_PA_HWINFO_HAS_ATMVCC
 struct avm_pa_pid_hwinfo {
-   void *atmvcc; /* points to struct atm_vcc for ATM */
-   struct avm_pa_virt_rx_dev *virt_rx_dev;
-   struct avm_pa_virt_tx_dev *virt_tx_dev;
-#ifdef CONFIG_IFX_PPA
-   int mac_nr;
-   int flags;
+   int dummy;
+#ifdef CONFIG_IFX_PA
+   int if_id;
 #endif
 };
 
-
-/*
- * set hwinfo for pid, hwinfo will be copied
- */
 int avm_pa_pid_set_hwinfo(avm_pid_handle pid_handle,
                           struct avm_pa_pid_hwinfo *hw);
 struct avm_pa_pid_hwinfo *avm_pa_pid_get_hwinfo(avm_pid_handle pid_handle);
-
-/*
- * call after all pid parameters set
- */
-int avm_pa_pid_activate_hw_accelaration(avm_pid_handle pid_handle);
 
 /*
  * avm_pa_dev_vpid_register()
@@ -439,10 +383,9 @@ void avm_pa_flush_sessions_for_pid(avm_pid_handle pid_handle);
 #define AVM_PA_PORTS            6
 #define AVM_PA_ICMPV4           7
 #define AVM_PA_ICMPV6           8
-#define AVM_PA_LLC_SNAP         9
 /* states */
-#define AVM_PA_ETH_PROTO        10
-#define AVM_PA_IP_PROTO         11
+#define AVM_PA_ETH_PROTO        9
+#define AVM_PA_IP_PROTO         10
 
 #define AVM_PA_MAX_MATCH        16
 
@@ -505,16 +448,12 @@ struct avm_pa_pkt_info {
    u8                          can_be_accelerated;
    u8                          is_accelerated;
    struct avm_pa_pkt_match     match;
-   unsigned int                hstart;
 };
 
-#define AVM_PA_RX_BROADCAST         5  /* is broadcast */
-#define AVM_PA_RX_TTL               4  /* ttl/hoplimit is 1 */
 #define AVM_PA_RX_FRAGMENT          3  /* is fragment, cannot be accelerated */
 #define AVM_PA_RX_BYPASS            2  /* packet cannot be accelerated */
 #define AVM_PA_RX_OK                1  /* packet maybe be accelerated */
-#define AVM_PA_RX_STOLEN            0  /* packet consumed (accelerated) */
-#define AVM_PA_RX_ACCELERATED	    AVM_PA_RX_STOLEN
+#define AVM_PA_RX_ACCELERATED	    0  /* packet was accelerated */
 #define AVM_PA_RX_ERROR_STATE      -1  /* state machine problem ? */
 #define AVM_PA_RX_ERROR_LEN        -2  /* packet too short */
 #define AVM_PA_RX_ERROR_IPVERSION  -3  /* illegal ip version */
@@ -533,16 +472,6 @@ struct avm_pa_pkt_info {
  * - net/core/dev.c: netif_receive_skb() before protocol handling
  */
 int avm_pa_dev_receive(struct avm_pa_dev_info *devinfo, PKT *pkt);
-/*
- * avm_pa_dev_pid_receive()
- *   if pid set:  function tries to accelerate packet
- * returns:
- *   < 0: you can free the packet or send it the slow way to get it dropped
- *     0: packet was accelerated (so it is gone, don't free it)
- *   > 0: send packet the slow way
- * should be called when pid may have rx channel handling
- */
-int avm_pa_dev_pid_receive(struct avm_pa_dev_info *devinfo, PKT *pkt);
 
 /*
  * avm_pa_dev_vpid_snoop_receive()
@@ -577,16 +506,6 @@ void avm_pa_use_protocol_specific_session(PKT *pkt);
  * - in net/bridge/br_forward.c: for flooded packets
  */
 void avm_pa_do_not_accelerate(PKT *pkt);
-
-
-/*
- * avm_pa_set_hstart()
- *   store offset where encap header starts
- * should be called, when hstart != 0 before calling
- *   avm_pa_dev_receive()
- *   avm_pa_dev_snoop_transmit()
- */
-void avm_pa_set_hstart(PKT *pkt, unsigned int hstart);
 
 #define AVM_PA_TX_BYPASS            4  /* packet cannot be accelerated */
 #define AVM_PA_TX_SESSION_EXISTS    3  /* session already exists */
@@ -625,8 +544,6 @@ void avm_pa_dev_vpid_snoop_transmit(struct avm_pa_dev_info *devinfo, PKT *pkt);
  * - in net/ipv6/udp.c: __udp6_lib_lookup_skb()
  */
 void _avm_pa_add_local_session(PKT *pkt, struct sock *sk);
-
-void avm_pa_filter_packet(PKT *pkt);
 
 /*
  * avm_pa_telefon_state()

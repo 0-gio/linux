@@ -30,44 +30,19 @@ obj-y	+=	prom.o	\
 obj-$(CONFIG_MACH_AR724x) += 724x.o
 obj-$(CONFIG_MACH_AR933x) += 933x.o
 obj-$(CONFIG_MACH_AR934x) += 934x.o
-obj-$(CONFIG_MACH_QCA955x) += 955x.o
-
-ifndef CONFIG_ATH_EMULATION
-obj-$(CONFIG_MACH_AR934x) += otp.o
-obj-$(CONFIG_MACH_QCA955x) += otp.o
+# obj-$(CONFIG_MACH_AR934x) += otp.o
 obj-$(CONFIG_MACH_AR934x) += clksw.o
-endif
-
-obj-$(CONFIG_ATH_HWCS) 	  += hwcs.o
-
-ifndef CONFIG_MACH_AR724x
-ifneq ($(strip $(CONFIG_ATH_DDR_RELEASE_TIMER)),0) #{
-obj-y 	  += timers.o
-else #}{
-ifdef CONFIG_ATH_TURN_ON_DDR_HOG #{
-obj-y 	  += timers.o
-endif #}
-endif #}
-endif
 
 ifdef CONFIG_CUS100
 CFLAGS_gpio.o += -DCONFIG_CUS100=1
 endif
 
 ifndef JUMPSTART_GPIO
-ifneq ($(CONFIG_JUMPSTART_GPIO_SUPPORT),)
-JUMPSTART_GPIO=$(CONFIG_JUMPSTART_GPIO_NUMBER)
-else
 JUMPSTART_GPIO=12
-endif
 endif
 
 ifndef WPS_LED_GPIO_PIN
-ifneq ($(CONFIG_AP_WPS_LED_GPIO_SUPPORT),)
-WPS_LED_GPIO_PIN=$(CONFIG_AP_WPS_LED_GPIO_NUMBER)
-else
 WPS_LED_GPIO_PIN=5
-endif
 endif
 
 CFLAGS_gpio.o += -DWPS_LED_GPIO=$(WPS_LED_GPIO_PIN)
@@ -77,12 +52,16 @@ ifdef CONFIG_I2S
 CFLAGS_gpio.o += -DCONFIG_I2S=$(CONFIG_I2S)
 endif
 
-ifneq ($(CONFIG_AP_USB_LED_GPIO_SUPPORT),)
-CFLAGS_gpio.o += -DAP_USB_LED_GPIO=$(CONFIG_AP_USB_LED_GPIO_NUMBER)
-else
 ifdef AP_USB_LED_GPIO
 CFLAGS_gpio.o += -DAP_USB_LED_GPIO=$(AP_USB_LED_GPIO)
 endif
+
+ifdef POWER_ON_RLED_GPIO
+CFLAGS_gpio.o += -DPOWER_ON_RLED_GPIO=$(POWER_ON_RLED_GPIO)
+endif
+
+ifdef POWER_ON_GLED_GPIO
+CFLAGS_gpio.o += -DPOWER_ON_GLED_GPIO=$(POWER_ON_GLED_GPIO)
 endif
 
 ifeq ($(BUILD_EMU), 24)

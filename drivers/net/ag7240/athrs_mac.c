@@ -576,7 +576,7 @@ athr_gmac_hw_setup(athr_gmac_t *mac)
      * Drop CRC Errors, Pause Frames ,Length Error frames, Truncated Frames
      * dribble nibble and rxdv error frames.
      */
-    /*--- printk("Setting Drop CRC Errors, Pause Frames and Length Error frames \n"); ---*/
+    printk("Setting Drop CRC Errors, Pause Frames and Length Error frames \n");
 
     if (is_8021()) {
        athr_gmac_reg_wr(mac, ATHR_GMAC_FIFO_CFG_5, 0xbefff);

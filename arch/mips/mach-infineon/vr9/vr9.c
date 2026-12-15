@@ -134,7 +134,7 @@ static inline void  __init ifx_pmu_usif_eco_fix(void)
 #define NVEC_INSTALLED	    0x45601CBA
 #define BOOT_NVEC_INSTALL   0xBF2001D8
 #define BOOT_NVEC           0xBF2001C4
-extern void nmi_handler(void);
+extern void nmi_exception_handler(struct pt_regs *regs);
 void __init setup_nmi(void) {
 
      volatile ulong *base;
@@ -142,7 +142,7 @@ void __init setup_nmi(void) {
      *base = (ulong)NVEC_INSTALLED;
 
      base = (ulong *)((ulong)BOOT_NVEC);
-     *base = (ulong)nmi_handler;
+     *base = (ulong)nmi_exception_handler;
 
 }
 
@@ -200,5 +200,5 @@ int ifx_is_vr9_a21_chip(void)
 /*
  *  Voice firmware decryt function pointer in Boot Rom
  */
-const void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n) = (const void (*)(unsigned int, int))0xbfc01ea4;
+void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n) = (void (*)(unsigned int, int))0xbfc01ea4;
 EXPORT_SYMBOL(ifx_bsp_basic_mps_decrypt);

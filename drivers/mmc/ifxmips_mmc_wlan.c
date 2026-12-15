@@ -940,7 +940,7 @@ static int _ifx_sdio_read_async(ifx_int_sdio_config_t *cfg, uint32_t address,
 
         /* provide data buffer to DMA */
         /* TODO: Do proper checking of buffer for burst alignment */
-    dma_device_desc_setup(cfg->dma.dma_device, data, count, dma_rx_chan_no);
+    dma_device_desc_setup(cfg->dma.dma_device, data, count);
     if (!cfg->dma.rx_dma_opened) {
         for (i = 0; i < cfg->dma.dma_device->num_rx_chan; i++) {
             cfg->dma.dma_device->rx_chan[i]->open (cfg->dma.dma_device->rx_chan[i]);

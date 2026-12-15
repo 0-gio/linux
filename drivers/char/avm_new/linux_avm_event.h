@@ -69,12 +69,10 @@ enum _avm_event_id {
     avm_event_id_autoprov                = 7,  
     avm_event_id_usb_status              = 8,
 
-    avm_event_id_dsl_set_arch            = 12, /*--- structs for avm_event_id_dsl_set_arch in avm_dsl_global_interface.h ---*/
-    avm_event_id_dsl_get_arch            = 13, /*--- structs for avm_event_id_dsl_get_arch in avm_dsl_global_interface.h ---*/
-    avm_event_id_dsl_set                 = 14, /*--- structs for avm_event_id_dsl_set in avm_dsl_global_interface.h ---*/
-    avm_event_id_dsl_get                 = 15, /*--- structs for avm_event_id_dsl_get in avm_dsl_global_interface.h ---*/
-    avm_event_id_dsl_status              = 16, /*--- structs for avm_event_id_dsl_status in avm_dsl_global_interface.h ---*/
-    avm_event_id_dsl_connect_status      = 17, /*--- structs for avm_event_id_dsl_connect_status in avm_dsl_global_interface.h ---*/
+    avm_event_id_dsl_set                 = 14, /*--- structs for avm_event_id_dsl_set in dsl_avm_event.h ---*/
+    avm_event_id_dsl_get                 = 15, /*--- structs for avm_event_id_dsl_get in dsl_avm_event.h ---*/
+    avm_event_id_dsl_status              = 16, /*--- structs for avm_event_id_dsl_status in dsl_avm_event.h ---*/
+    avm_event_id_dsl_connect_status      = 17, /*--- structs for avm_event_id_dsl_connect_status in dsl_avm_event.h ---*/
 
     avm_event_id_push_button             = 19,
     avm_event_id_telefon_wlan_command    = 20,
@@ -340,12 +338,8 @@ enum _avm_event_push_button_key {
         avm_event_push_button_power_set_factory         = 7,  /*--- ehemals avm_event_push_button_key_6 ---*/
         avm_event_push_button_power_on_off              = 51,
         avm_event_push_button_power_standby             = 52,
-        avm_event_push_button_power_socket_on_off       = 53,
 
         avm_event_push_button_tools_profiling           = 61,
-
-        avm_event_push_button_plc_on_off                = 71,
-        avm_event_push_button_plc_pairing               = 72
 
 /*--- Alte Push-Button-Namen - nicht mehr verwenden! ---*/
 #define avm_event_push_button_gpio_low    0

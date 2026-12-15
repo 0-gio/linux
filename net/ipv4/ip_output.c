@@ -80,8 +80,7 @@
 #include <linux/netlink.h>
 #include <linux/tcp.h>
 
-#if defined(CONFIG_NF_CONNTRACK) && ( defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE))
-IFX_int32_t cpu_port_extended_cfg_get( int fd ) {
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
   #include <net/ifx_ppa_api.h>
 #endif
 #ifdef  CONFIG_MAPPING
@@ -224,7 +223,8 @@ static inline int ip_finish_output2(struct sk_buff *skb)
 		kfree_skb(skb);
 		skb = skb2;
 	}
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE) && ( defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE))
+
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
         if ( ppa_hook_session_add_fn != NULL )
         {
             struct nf_conn *ct;

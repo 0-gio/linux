@@ -119,10 +119,6 @@
 /* LED Data Output CPU 0 Register */
 #define LED_CPU0_LEDn_ON(n)             (IFX_LED_CON1(IFX_LED_CPU0) & (1 << n))
 #define LED_CPU0_LEDn_ON_SET(n, x)      IFX_REG_W32_MASK(1 << (n), (x) ? (1 << (n)) : 0, IFX_LED_CPU0)
-#define LED_CPU0_LEDn_ON_SET2(n1, x1, n2, x2)  \
-                                        IFX_REG_W32_MASK((1 << (n1) | 1 << (n2)),			      \
-                                                         ((x1) ? (1 << (n1)) : 0) | ((x2) ? (1 << (n2)) : 0), \
-                                                         IFX_LED_CPU0)
 
 /* LED Data Output CPU 1 Register */
 #define LED_CPU1_LEDn_ON(n)             (IFX_LED_CON1(IFX_LED_CPU1) & (1 << n))
@@ -140,7 +136,7 @@
   #define LED_CON0_EXT_SRC_MAX          6
   #define LED_CON0_EXT_SRC_CON1         LED_CON0_EXT_SRC_MAX
   #define LED_CON0_EXT_SRC_CON1_SHIFT   0
-#elif defined(CONFIG_VR9) || defined(CONFIG_HN1)
+#elif defined(CONFIG_VR9)
   #define LED_CON0_EXT_SRC_MAX          8
   #define LED_CON0_EXT_SRC_CON1         5
   #define LED_CON0_EXT_SRC_CON1_SHIFT   15
@@ -168,7 +164,7 @@ static inline int LED_CON_EXT_SRCn_map(unsigned int n, volatile unsigned int **p
      *  15 - AR10: WLAN Security LED0 (Dual Color)
      *  16 - AR10: WLAN Security LED1 (Dual Color)
      */
-#if defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE) || defined(CONFIG_AR9) || defined(CONFIG_VR9)  || defined(CONFIG_AR10) || defined(CONFIG_HN1)
+#if defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE) || defined(CONFIG_AR9) || defined(CONFIG_VR9)
     if ( n < LED_CON0_EXT_SRC_MAX ) {
         if ( n < LED_CON0_EXT_SRC_CON1 ) {
             *ppreg = IFX_LED_CON0;

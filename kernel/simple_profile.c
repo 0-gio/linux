@@ -93,8 +93,7 @@ unsigned int avm_simple_profiling(struct pt_regs *regs, unsigned int irq_num) {
 
 #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
     data = &((struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]))[pos % profile_DataSetsPerBlock];
-    data->type   = avm_profile_data_type_code_address_info;
-    data->cpu_id = smp_processor_id();
+    data->type = avm_profile_data_type_code_address_info;
     data->curr = current;
     data->id   = irq_num;
     data->addr = epc;
@@ -103,7 +102,6 @@ unsigned int avm_simple_profiling(struct pt_regs *regs, unsigned int irq_num) {
     data->total_activate = avm_profile_sdramactivate();
 #else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
     simple_profiling.data[pos].type = avm_profile_data_type_code_address_info;
-    simple_profiling.data[pos].cpu_id= smp_processor_id();
     simple_profiling.data[pos].curr = current;
     simple_profiling.data[pos].id   = irq_num;
     simple_profiling.data[pos].addr = epc;
@@ -136,7 +134,6 @@ void avm_simple_profiling_skb(unsigned int addr, unsigned int where, volatile st
 
 #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
     data->type = avm_profile_data_type_trace_skb;
-    data->cpu_id = smp_processor_id();
     data->id   = skb_cloned(skb);
     data->addr = (unsigned long)__builtin_return_address(0);
     data->time = time;
@@ -144,7 +141,6 @@ void avm_simple_profiling_skb(unsigned int addr, unsigned int where, volatile st
     data->total_activate = where;
 #else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
     simple_profiling.data[pos].type = avm_profile_data_type_trace_skb;
-    simple_profiling.data[pos].cpu_id= smp_processor_id();
     simple_profiling.data[pos].id   = skb_cloned(skb);
     simple_profiling.data[pos].addr = addr;
     simple_profiling.data[pos].time = time;
@@ -200,14 +196,12 @@ avm_simple_profiling_current_pos = pos;
         case avm_profile_data_type_data_address_info:
 #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
             data->type = type;
-            data->cpu_id = smp_processor_id();
             data->addr = addr;
             data->time = time;
             data->total_access   = avm_profile_sdramacess();
             data->total_activate = avm_profile_sdramactivate();
 #else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
             simple_profiling.data[pos].type = type;
-            simple_profiling.data[pos].cpu_id = smp_processor_id();
             simple_profiling.data[pos].addr = addr;
             simple_profiling.data[pos].time = time;
             simple_profiling.data[pos].total_access   = avm_profile_sdramacess();
@@ -235,15 +229,13 @@ avm_simple_profiling_current_pos = pos;
         case avm_profile_data_type_func_end:
 #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
             data->type = type;
-            data->cpu_id = smp_processor_id();
             data->id   = id;
             data->addr = addr;
             data->time = time;
             data->total_access   = avm_profile_sdramacess();
             data->total_activate = avm_profile_sdramactivate();
 #else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
-            simple_profiling.data[pos].type   = type;
-            simple_profiling.data[pos].cpu_id = smp_processor_id();
+            simple_profiling.data[pos].type = type;
             simple_profiling.data[pos].id   = id;
             simple_profiling.data[pos].addr = addr;
             simple_profiling.data[pos].time = time;
@@ -270,14 +262,12 @@ void avm_simple_profiling_text(const  char *text) {
 #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
     data = (struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]) + (pos % profile_DataSetsPerBlock);
     data->type = avm_profile_data_type_text;
-    data->cpu_id = smp_processor_id();
     data->time = time;
     data->addr = (unsigned int)text;
     data->total_access   = avm_profile_sdramacess();
     data->total_activate = avm_profile_sdramactivate();
 #else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
     simple_profiling.data[pos].type = avm_profile_data_type_text;
-    simple_profiling.data[pos].cpu_id = smp_processor_id();
     simple_profiling.data[pos].time = time;
     simple_profiling.data[pos].addr = (unsigned int)text;
     simple_profiling.data[pos].total_access   = avm_profile_sdramacess();
