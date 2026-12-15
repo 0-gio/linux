@@ -93,6 +93,7 @@ ifx_gptu_pmcu_state_req(IFX_PMCU_STATE_t pmcuState)
 static IFX_PMCU_RETURN_t 
 ifx_gptu_pmcu_state_get(IFX_PMCU_STATE_t *pmcuState)
 {
+    *pmcuState = IFX_PMCU_STATE_D0;
     return IFX_PMCU_RETURN_SUCCESS;
 }
 
@@ -110,7 +111,7 @@ ifx_gptu_pmcu_state_get(IFX_PMCU_STATE_t *pmcuState)
 static IFX_PMCU_RETURN_t 
 ifx_gptu_pmcu_prechange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
 {
-    return IFX_PMCU_RETURN_SUCCESS;
+    return IFX_PMCU_RETURN_NOACTIVITY;
 }
 
 /**
@@ -127,21 +128,7 @@ ifx_gptu_pmcu_prechange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState,
 static IFX_PMCU_RETURN_t 
 ifx_gptu_pmcu_postchange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
 {
-    return IFX_PMCU_RETURN_SUCCESS;
-}
-
-/**
- * \fn IFX_PMCU_RETURN_t ifx_gptu_pmcu_destroy(void)
- * \brief Apply all callbacks registered to be executed before a state change for pmcuModule
- * 
- * \return IFX_PMCU_RETURN_SUCCESS  Successfully
- * \return IFX_PMCU_RETURN_ERROR    Error
- * \ingroup IFX_GPTU_PM
- */
-static IFX_PMCU_RETURN_t 
-ifx_gptu_pmcu_destroy(void)
-{
-    return IFX_PMCU_RETURN_SUCCESS;
+    return IFX_PMCU_RETURN_NOACTIVITY;
 }
 
 /** 
@@ -160,8 +147,9 @@ ifx_gptu_pmcu_init(void)
 
     /* State function register */
     memset(&pmcuRegister, 0, sizeof(IFX_PMCU_REGISTER_t));
-    pmcuRegister.pmcuModule = IFX_PMCU_MODULE_SPI;
+    pmcuRegister.pmcuModule = IFX_PMCU_MODULE_GPTC;
     pmcuRegister.pmcuModuleNr = 0;
+    pmcuRegister.pmcuModuleDep = NULL;
     pmcuRegister.ifx_pmcu_state_req = ifx_gptu_pmcu_state_req;
     pmcuRegister.ifx_pmcu_state_get = ifx_gptu_pmcu_state_get;
     pmcuRegister.pre = ifx_gptu_pmcu_prechange;
@@ -199,7 +187,7 @@ ifx_gptu_pmcu_exit(void)
 
    /* XXX, hook driver context */
    
-    pmcuUnRegister.pmcuModule = IFX_PMCU_MODULE_SPI; 
+    pmcuUnRegister.pmcuModule = IFX_PMCU_MODULE_GPTC; 
     pmcuUnRegister.pmcuModuleNr = 0;
     ifx_pmcu_unregister(&pmcuUnRegister);
 }

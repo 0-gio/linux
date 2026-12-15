@@ -26,10 +26,16 @@
 #ifndef DANUBE_REF_BOARD_H
 #define DANUBE_REF_BOARD_H
 
+#ifndef AUTOCONF_INCLUDED
+#include <linux/config.h>
+#endif /* AUTOCONF_INCLUDED */
+
 #if defined(CONFIG_IFX_SPI_FLASH) || defined (CONFIG_IFX_SPI_FLASH_MODULE)
 #define IFX_MTD_SPI_PART_NB               3
 #define IFX_SPI_FLASH_MAX                 7
 #endif /* defined(CONFIG_IFX_SPI_FLASH) || defined (CONFIG_IFX_SPI_FLASH_MODULE) */
+
+#define IFX_LEDLED_USB_VBUS  
 
 #endif  /* DANUBE_REF_BOARD_H */
 

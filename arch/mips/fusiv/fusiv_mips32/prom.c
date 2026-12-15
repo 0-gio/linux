@@ -21,8 +21,6 @@
 #include <asm/pmon.h>
 #include <asm/prom.h>
 #include <linux/initrd.h>
-#include <asm/traps.h>
-#include <asm/cacheflush.h>
 
 //AVMbk
 unsigned int xtensa_mem_start = 0;
@@ -39,19 +37,6 @@ extern int plat_setup(void);
 
 unsigned long g_fusiv_nor_flash_start = -1;
 unsigned long g_fusiv_nor_flash_size = 0;
-
-static void __init mips_nmi_setup(void)
-{
-	void *base;
-	extern char except_vec_nmi;
-
-	base = cpu_has_veic ?
-		(void *)(CAC_BASE + 0xa80) :
-		(void *)(CAC_BASE + 0x380);
-	memcpy(base, &except_vec_nmi, 0x80);
-    printk(KERN_ERR "[%s] setup NMI vector to base 0x%p\n", __FUNCTION__, base);
-	flush_icache_range((unsigned long)base, (unsigned long)base + 0x80);
-}
 
 void __init prom_init(void)
 {
@@ -148,9 +133,6 @@ void __init prom_init(void)
 
  	change_c0_status(ST0_BEV,0);
 	// adi6843_setup();
-    
-	board_nmi_handler_setup = mips_nmi_setup;
-
 	plat_setup();
 }
 
@@ -178,7 +160,7 @@ EXPORT_SYMBOL(board_memsize);
 extern struct mtd_info *fusiv_urlader_mtd;
 static unsigned int wlan_dect_config[XR9_MAX_CONFIG_ENTRIES];
 
-void __init set_wlan_dect_config_address(unsigned int *pConfig) {
+void set_wlan_dect_config_address(unsigned int *pConfig) {
     int i = 0;
 
     if(pConfig == NULL)

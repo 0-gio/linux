@@ -2,7 +2,6 @@
 #ifndef SERIAL_AVM_8250_H
 #define SERIAL_AVM_8250_H
 
-static void uart_avm_console_putchar(struct uart_port *port, int ch);
 void uart_avm_post_setup_ports(void);
 
 #if 0
@@ -49,15 +48,6 @@ struct avm_8250_regs_dlab {
 	volatile unsigned int scr;       /*  0x001C  */
 };
                                       
-struct avm_8250_priv {
-    struct avm_8250_regs *base;      /* Port base address */
-    u8                   is_console;
-#if defined(DEBUG_UART_AVM)
-	u32					 stop_tx_cnt;
-	u32					 start_tx_cnt;
-#endif
-}; 
-
-#define NR_MAX_UARTS 4
-struct avm_8250_priv avm_uarts_priv_data[NR_MAX_UARTS];
+#define NR_MAX_UARTS 2
+/*--- #define NR_MAX_UARTS 1 ---*/
 #endif

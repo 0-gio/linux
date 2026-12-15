@@ -36,6 +36,10 @@
 #  include "ar9/model.h"
 #elif defined(CONFIG_VR9)
 #  include "vr9/model.h"
+#elif defined(CONFIG_AR10)
+#  include "ar10/model.h"
+#elif defined(CONFIG_HN1)
+#  include "hn1/model.h"
 #else
 #  error unknown chip
 #endif

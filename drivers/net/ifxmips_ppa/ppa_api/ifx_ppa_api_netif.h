@@ -59,6 +59,7 @@
 #define NETIF_BRIDGE                            0x00000002
 #define NETIF_PHY_ETH                           0x00000010
 #define NETIF_PHY_ATM                           0x00000020
+#define NETIF_PHY_TUNNEL                        0x00000040
 #define NETIF_BR2684                            0x00000100
 #define NETIF_EOA                               0x00000200
 #define NETIF_IPOA                              0x00000400
@@ -102,7 +103,7 @@ struct netif_info {
     uint8_t                     mac[PPA_ETH_ALEN];
     uint32_t                    flags;  //  NETIF_VLAN, NETIF_BRIDGE, NETIF_PHY_ETH, NETIF_PHY_ATM,
                                         //  NETIF_BR2684, NETIF_EOA, NETIF_IPOA, NETIF_PPPOATM,
-                                        //  NETIF_PPPOE,
+                                        //  NETIF_PPPOE, NETIF_PHY_TUNNEL
                                         //  NETIF_VLAN_INNER, NETIF_VLAN_OUTER, NETIF_VLAN_CANT_SUPPORT,
                                         //  NETIF_LAN_IF, NETIF_WAN_IF,
                                         //  NETIF_PHY_IF_GOT, NETIF_PHYS_PORT_GOT,
@@ -116,6 +117,7 @@ struct netif_info {
     uint32_t                    mac_entry;
     PPA_NETIF                   *out_vlan_netif;
     PPA_NETIF                   *in_vlan_netif;
+    
 };
 
 

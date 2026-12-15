@@ -38,7 +38,7 @@
 #endif
 #include <linux/timer.h>
 #include <linux/ar7wdt.h>
-#if defined(CONFIG_ARCH_PUMA5)
+#if defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6)
 #include <mach/hw_timer.h>
 #endif/*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
 #include "avm_sammel.h"
@@ -73,7 +73,7 @@
 #define WDT_DISABLE         (*(volatile unsigned *)(UR8_WDT_BASE + 0x14))
 #define WDT_PRESCALE_LOCK   (*(volatile unsigned *)(UR8_WDT_BASE + 0x18))
 #define WDT_PRESCALE        (*(volatile unsigned *)(UR8_WDT_BASE + 0x1C))
-#elif defined(CONFIG_ARCH_PUMA5)
+#elif defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6)
 #define WDT_KICK_LOCK       (*(volatile unsigned *)(PUMA_WDT_BASE + 0x00))
 #define WDT_KICK            (*(volatile unsigned *)(PUMA_WDT_BASE + 0x04))
 #define WDT_CHANGE_LOCK     (*(volatile unsigned *)(PUMA_WDT_BASE + 0x08))

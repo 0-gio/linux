@@ -18,6 +18,7 @@ static int var_is_in_area(unsigned long test, unsigned long range_min, unsigned 
     return 0;
 }
 
+#ifdef HAVE_prom_c55_get_base_memory
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int prom_c55_get_base_memory(unsigned int *base, unsigned int *len) {
@@ -26,6 +27,7 @@ int prom_c55_get_base_memory(unsigned int *base, unsigned int *len) {
     return 0;
 }
 EXPORT_SYMBOL(prom_c55_get_base_memory);
+#endif
 
 /*--------------------------------------------------------------------------------*\
  * keine Ueberschneidung mit Kernel!
@@ -35,7 +37,7 @@ EXPORT_SYMBOL(prom_c55_get_base_memory);
  *
  *     +---+ 16MB aligned (0xXX000000)  ^ (oberes Ende)
  *     |   |                            |
- *     |   |                   CONFIG_C44_MEMORY_SIZE
+ *     |   |                   CONFIG_C55_MEMORY_SIZE
  *     |   |                            |
  *     +---+ CONFIG_C55_MEMORY_START    v
  *     |   |

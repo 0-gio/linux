@@ -3,7 +3,11 @@
 #include <linux/pci.h>
 #include <linux/delay.h>
 #include <asm/delay.h>
+#ifdef CONFIG_MACH_AR7240
 #include "ar7240.h"
+#else
+#include "atheros.h"
+#endif
 /*
  * PCI cfg an I/O routines are done by programming a 
  * command/byte enable register, and then read/writing
@@ -27,19 +31,19 @@ ar7240_local_read_config(int where, int size, uint32_t *value)
         case 1:
             addr = where & ~3;
             mask = 0xff000000 >> ((where % 4) * 8);
-            tval = ar7240_reg_rd(AR7240_PCI_CRP + addr);
+            tval = ath_reg_rd(ATH_PCI_CRP + addr);
             tval = tval & ~mask;
             *value = (tval >> ((4 - (where % 4))*8));
             break;
         case 2:
             addr = where & ~3;
             mask = 0xffff0000 >> ((where % 4)*8);
-            tval = ar7240_reg_rd(AR7240_PCI_CRP + addr);
+            tval = ath_reg_rd(ATH_PCI_CRP + addr);
             tval = tval & ~mask;
             *value = (tval >> ((4 - (where % 4))*8));
             break;
         case 4:
-            *value = ar7240_reg_rd(AR7240_PCI_CRP + where);
+            *value = ath_reg_rd(ATH_PCI_CRP + where);
             break;
         default:
             spin_unlock_irqrestore(&ar7100_pci_lock, flags);
@@ -61,23 +65,23 @@ ar7240_local_write_config(int where, int size, uint32_t value)
     spin_lock_irqsave(&ar7100_pci_lock, flags);
     switch (size) {
         case 1:
-            addr = (AR7240_PCI_CRP + where) & ~3;
+            addr = (ATH_PCI_CRP + where) & ~3;
             mask = 0xff000000 >> ((where % 4)*8);
-            tval = ar7240_reg_rd(addr);
+            tval = ath_reg_rd(addr);
             tval = tval & ~mask;
             tval |= (value << ((4 - (where % 4))*8)) & mask;
-            ar7240_reg_wr(addr,tval);
+            ath_reg_wr(addr,tval);
             break;
         case 2:
-            addr = (AR7240_PCI_CRP + where) & ~3;
+            addr = (ATH_PCI_CRP + where) & ~3;
             mask = 0xffff0000 >> ((where % 4)*8);
-            tval = ar7240_reg_rd(addr);
+            tval = ath_reg_rd(addr);
             tval = tval & ~mask;
             tval |= (value << ((4 - (where % 4))*8)) & mask;
-            ar7240_reg_wr(addr,tval);
+            ath_reg_wr(addr,tval);
             break;
         case 4:
-            ar7240_reg_wr((AR7240_PCI_CRP + where),value);
+            ath_reg_wr((ATH_PCI_CRP + where),value);
             break;
         default:
             spin_unlock_irqrestore(&ar7100_pci_lock, flags);
@@ -102,19 +106,19 @@ ar7240_pci_read_config(struct pci_bus *bus, unsigned int devfn, int where,
 
 	err = PCIBIOS_SUCCESSFUL;
 
-	ar7240_reg_wr(0xb80f0000, 0x0ffc1);	// Address Translation disable
+	ath_reg_wr(0xb80f0000, 0x0ffc1);	// Address Translation disable
 
 	switch(bus->number) {
-	case AR7240_PRI_BUS_NO:
+	case ATH_PRI_BUS_NO:
 		offset = where & (~3);
-		*data = ar7240_reg_rd(0x15100000 + offset);
+		*data = ath_reg_rd(0x15100000 + offset);
 		break;
-	case AR7240_PORT0_BUS_NO:
+	case ATH_PORT0_BUS_NO:
 		offset = where & (~3);
-		*data = ar7240_reg_rd(0x16000000 + offset);
+		*data = ath_reg_rd(0x16000000 + offset);
 		break;
-	case AR7240_PORT1_BUS_NO:
-		*data = ar7240_reg_rd(0x17000000 + where);
+	case ATH_PORT1_BUS_NO:
+		*data = ath_reg_rd(0x17000000 + where);
 		break;
 	default:
 		*data = 0xdeadbeef;
@@ -133,7 +137,7 @@ ar7240_pci_read_config(struct pci_bus *bus, unsigned int devfn, int where,
 	}
 
 out:
-	ar7240_reg_wr(0xb80f0000, 0x1ffc1);	// Address Translation enable
+	ath_reg_wr(0xb80f0000, 0x1ffc1);	// Address Translation enable
 	return err;
 }
 
@@ -155,8 +159,8 @@ ar7240_pci_write_config(struct pci_bus *bus,  unsigned int devfn, int where,
 	 * register from ar7240_pcibios_init()
 	 */
 	if (where == PCI_COMMAND &&
-	    (((unsigned)bus == AR7240_PORT0_BUS_NO) ||
-	     ((unsigned)bus == AR7240_PORT1_BUS_NO))) {
+	    (((unsigned)bus == ATH_PORT0_BUS_NO) ||
+	     ((unsigned)bus == ATH_PORT1_BUS_NO))) {
 		busno = (unsigned)bus;
 	} else {
 		busno = bus->number;
@@ -173,9 +177,9 @@ ar7240_pci_write_config(struct pci_bus *bus,  unsigned int devfn, int where,
 
 	err = PCIBIOS_SUCCESSFUL;
 
-	ar7240_reg_wr(0xb80f0000, 0x0ffc1);	// Address Translation disable
+	ath_reg_wr(0xb80f0000, 0x0ffc1);	// Address Translation disable
 	switch (busno) {
-	case AR7240_PRI_BUS_NO:
+	case ATH_PRI_BUS_NO:
 		/*
 		 * Don't allow linux to override, the setup done
 		 * by ar7240_pcibios_init
@@ -190,10 +194,10 @@ ar7240_pci_write_config(struct pci_bus *bus,  unsigned int devfn, int where,
 		}
 		base = 0x15100000;
 		break;
-	case AR7240_PORT0_BUS_NO:
+	case ATH_PORT0_BUS_NO:
 		base = 0x16000000;
 		break;
-	case AR7240_PORT1_BUS_NO:
+	case ATH_PORT1_BUS_NO:
 		base = 0x17000000;
 		break;
 	default:
@@ -205,28 +209,28 @@ ar7240_pci_write_config(struct pci_bus *bus,  unsigned int devfn, int where,
 	case 1:
 		offset = (base + where) & ~3;
 		mask = 0xff000000 >> ((where % 4) * 8);
-		tval = ar7240_reg_rd(offset);
+		tval = ath_reg_rd(offset);
 		tval = tval & mask;
 		tval |= (data << ((4 - (where % 4)) * 8)) & ~mask;
-		ar7240_reg_wr(offset, tval);
+		ath_reg_wr(offset, tval);
 		break;
 	case 2:
 		offset = (base + where) & ~3;
 		mask = 0xffff0000 >> ((where % 4) * 8);
-		tval = ar7240_reg_rd(offset);
+		tval = ath_reg_rd(offset);
 		tval = tval & mask;
 		tval |= (data << ((4 - (where % 4)) * 8)) & ~mask;
-		ar7240_reg_wr(offset, tval);
+		ath_reg_wr(offset, tval);
 		break;
 	case 4:
-		ar7240_reg_wr(base + where, data);
+		ath_reg_wr(base + where, data);
 		break;
 	default:
 		err = PCIBIOS_BAD_REGISTER_NUMBER;
 		goto out;
 	}
 out:
-	ar7240_reg_wr(0xb80f0000, 0x1ffc1);	// Address Translation enable
+	ath_reg_wr(0xb80f0000, 0x1ffc1);	// Address Translation enable
 	return err;
 }
 #else
@@ -247,26 +251,26 @@ ar7240_pci_read_config(struct pci_bus *bus, unsigned int devfn, int where,
         case 1:
             addr = where & ~3;
             mask = 0xff000000 >> ((where % 4) * 8);
-            tval = ar7240_reg_rd(AR7240_PCI_DEV_CFGBASE + addr);
+            tval = ath_reg_rd(ATH_PCI_DEV_CFGBASE + addr);
             tval = tval & ~mask;
             *value = (tval >> ((4 - (where % 4))*8));
             break;
         case 2:
             addr = where & ~3;
             mask = 0xffff0000 >> ((where % 4)*8);
-            tval = ar7240_reg_rd(AR7240_PCI_DEV_CFGBASE + addr);
+            tval = ath_reg_rd(ATH_PCI_DEV_CFGBASE + addr);
             tval = tval & ~mask;
             *value = (tval >> ((4 - (where % 4))*8));
             break;
         case 4:
-            *value = ar7240_reg_rd(AR7240_PCI_DEV_CFGBASE + where);
+            *value = ath_reg_rd(ATH_PCI_DEV_CFGBASE + where);
             if (is_ar7240()) {
                 /*
                  * WAR for BAR issue - We are unable to access the PCI device spac 
                  * if we set the BAR with proper base address 
                  */
                 if(where == 0x10)
-                    ar7240_reg_wr((AR7240_PCI_DEV_CFGBASE + where),0xffff);
+                    ath_reg_wr((ATH_PCI_DEV_CFGBASE + where),0xffff);
             }
             break;
         default:
@@ -293,23 +297,23 @@ ar7240_pci_write_config(struct pci_bus *bus,  unsigned int devfn, int where,
     spin_lock_irqsave(&ar7100_pci_lock, flags);
     switch (size) {
         case 1:
-            addr = (AR7240_PCI_DEV_CFGBASE + where) & ~3;
+            addr = (ATH_PCI_DEV_CFGBASE + where) & ~3;
             mask = 0xff000000 >> ((where % 4)*8);
-            tval = ar7240_reg_rd(addr);
+            tval = ath_reg_rd(addr);
             tval = tval & ~mask;
             tval |= (value << ((4 - (where % 4))*8)) & mask;
-            ar7240_reg_wr(addr,tval);
+            ath_reg_wr(addr,tval);
             break;
         case 2:
-            addr = (AR7240_PCI_DEV_CFGBASE + where) & ~3;
+            addr = (ATH_PCI_DEV_CFGBASE + where) & ~3;
             mask = 0xffff0000 >> ((where % 4)*8);
-            tval = ar7240_reg_rd(addr);
+            tval = ath_reg_rd(addr);
             tval = tval & ~mask;
             tval |= (value << ((4 - (where % 4))*8)) & mask;
-            ar7240_reg_wr(addr,tval);
+            ath_reg_wr(addr,tval);
             break;
         case 4:
-            ar7240_reg_wr((AR7240_PCI_DEV_CFGBASE + where),value);
+            ath_reg_wr((ATH_PCI_DEV_CFGBASE + where),value);
             break;
         default:
             spin_unlock_irqrestore(&ar7100_pci_lock, flags);

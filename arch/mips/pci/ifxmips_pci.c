@@ -54,8 +54,8 @@
 #endif /* CONFIG_IFX_PMCU */
 
 #define IFX_PCI_VER_MAJOR          1
-#define IFX_PCI_VER_MID            1
-#define IFX_PCI_VER_MINOR          9
+#define IFX_PCI_VER_MID            2
+#define IFX_PCI_VER_MINOR          0
 
 extern u32 max_pfn, max_low_pfn;
 
@@ -131,6 +131,18 @@ ifx_pci_dev_reset(void)
     mdelay(1);
 }
 #endif /* CONFIG_IFX_PCI_DANUBE_EBU_LED_RST */
+
+static u32 round_up_to_next_power_of_two(u32 x)
+{
+    x--;
+    x |= x >> 1;
+    x |= x >> 2;
+    x |= x >> 4;
+    x |= x >> 8;
+    x |= x >> 16;
+    x++;
+    return x;
+}
 
 static void
 ifx_pci_startup(void)
@@ -273,7 +285,7 @@ ifx_pci_startup(void)
      */
     /* At least 16M. Otherwise there will be discontiguous memory region. */
     reg = IFX_PCI_BAR_PREFETCH;
-    reg |= ((-(max_low_pfn << PAGE_SHIFT)) & 0x0F000000);
+    reg |= ((-round_up_to_next_power_of_two((max_low_pfn << PAGE_SHIFT))) & 0x0F000000);
     IFX_REG_W32(reg, IFX_PCI_BAR11MASK);
     
     IFX_REG_W32(0x0, IFX_PCI_ADDR_MAP11);

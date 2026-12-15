@@ -113,11 +113,7 @@ static void __spin_lock_debug(spinlock_t *lock)
 		}
 		/* lockup suspected: */
 		if (print_once) {
-            /*--- extern spinlock_t logbuf_lock; ---*/
 			print_once = 0;
-            /*--- if(lock == &logbuf_lock) { ---*/
-                /*--- spin_unlock(lock); ---*/
-            /*--- } ---*/
             restore_printk();
 			printk(KERN_EMERG "BUG: spinlock lockup on CPU#%d, "
 					"%s/%d, %p\n",

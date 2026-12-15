@@ -10,9 +10,10 @@ config ASE_SWITCH_GPIO_ACCESS
 	Supported only ASE, Use GPIO to access swicth instead of MDC/MDIO
 
 config IFX_ETOP_ETHERNET
-    bool "IFX Ethernet support"
-    depends on NET_ETHERNET && (AMAZON_SE || DANUBE) && !IFX_PPA
+    tristate "IFX Ethernet support"
+    depends on NET_ETHERNET && (AMAZON_SE || DANUBE) && IFX_PPA_DATAPATH != y
     default y
+    select IFX_ETH_FRAMEWORK
     help
     Supported only Danube/ASE
 
@@ -38,9 +39,10 @@ config REV_MII_MAC_MODE
 endchoice
 
 config IFX_3PORT_SWITCH
-    bool "AR9 Ethernet"
-    depends on AR9 && NET_ETHERNET && !IFX_PPA
+    tristate "AR9 Ethernet"
+    depends on AR9 && NET_ETHERNET && IFX_PPA_DATAPATH != y
     default y
+#    select IFX_ETH_FRAMEWORK
     help
     Supported AR9 only
 
@@ -54,22 +56,19 @@ config SW_ROUTING_MODE
 choice
     prompt "MII0 Link Setting"
     depends on IFX_3PORT_SWITCH
-    default MII0_RGMII_MODE
+    default MII0_RGMII_MODE 
     help
     RGMII interface is connected to externl Switch, which supported RGMII mode
 
 config MII0_RGMII_MODE
     bool "1000MB"
 
-config MII0_RGMII_MODE_100MB
-    bool "100MB"
-
 endchoice
 
 choice
     prompt "MII1 Link Setting"
     depends on IFX_3PORT_SWITCH || (AR9 && IFX_PPA_DATAPATH)
-    default MII1_AUTONEG
+    default MII1_SETUP_AVMNET
 
 config MII1_AUTONEG
     bool "Auto-negotiate"
@@ -79,18 +78,18 @@ config MII1_RGMII_MODE_100MB
 
 config MII1_RGMII_MODE
     bool "1000MB"
-endchoice
 
-config NAPI_ENABLED
-	bool "NAPI (Network API) polling support"
-    depends on IFX_3PORT_SWITCH
-    default y
+config MII_SETUP_AVMNET
+    bool "MII Setup will be done by AVMNET"
+
+endchoice
 
 #VR9 setup
 config IFX_7PORT_SWITCH
-    bool "VR9 Ethernet"
-    depends on VR9 && NET_ETHERNET && !IFX_PPA
+    tristate "VR9 Ethernet"
+    depends on VR9 && NET_ETHERNET && IFX_PPA_DATAPATH != y
     default y
+    select IFX_ETH_FRAMEWORK
     help
     Supported VR9 only
 
@@ -272,3 +271,10 @@ config MII5_RGMII_MODE
 config MII5_MII_MAC_MODE
     bool "MII MAC  "
 endchoice
+
+source "drivers/net/ifxmips_a2_se/Kconfig"
+
+config IFX_ETH_FRAMEWORK
+    bool
+    default n
+

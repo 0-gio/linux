@@ -29,7 +29,7 @@
 
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
 
-#if defined(CONFIG_ARCH_PUMA5)
+#if defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6)
 #include <asm/performance.h>
 static inline unsigned int avm_profile_counter(void) {
     return read_p15_cycle_counter() << 5; /*--- / 64 * 32 = takt / 2 ->  wie get_cycle() auf dem MIPS ---*/
@@ -136,6 +136,8 @@ enum _avm_profile_data_type {
     avm_profile_data_type_cpphyrx_end = 20,
     avm_profile_data_type_func_begin = 21,
     avm_profile_data_type_func_end = 22,
+    avm_profile_data_type_trigger_tasklet_begin = 23,
+    avm_profile_data_type_trigger_tasklet_end = 24,
     avm_profile_data_type_unknown
 };
 
