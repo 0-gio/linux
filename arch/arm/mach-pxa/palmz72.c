@@ -19,7 +19,7 @@
  */
 
 #include <linux/platform_device.h>
-#include <linux/syscore_ops.h>
+#include <linux/sysdev.h>
 #include <linux/delay.h>
 #include <linux/irq.h>
 #include <linux/gpio_keys.h>
@@ -33,23 +33,22 @@
 #include <linux/i2c-gpio.h>
 
 #include <asm/mach-types.h>
-#include <asm/suspend.h>
 #include <asm/mach/arch.h>
 #include <asm/mach/map.h>
 
 #include <mach/pxa27x.h>
 #include <mach/audio.h>
 #include <mach/palmz72.h>
-#include <linux/platform_data/mmc-pxamci.h>
-#include <linux/platform_data/video-pxafb.h>
-#include <linux/platform_data/irda-pxaficp.h>
-#include <linux/platform_data/keypad-pxa27x.h>
+#include <mach/mmc.h>
+#include <mach/pxafb.h>
+#include <mach/irda.h>
+#include <plat/pxa27x_keypad.h>
 #include <mach/udc.h>
-#include <linux/platform_data/asoc-palm27x.h>
+#include <mach/palmasoc.h>
 #include <mach/palm27x.h>
 
 #include <mach/pm.h>
-#include <linux/platform_data/camera-pxa.h>
+#include <mach/camera.h>
 
 #include <media/soc_camera.h>
 
@@ -234,9 +233,9 @@ static struct palmz72_resume_info palmz72_resume_info = {
 
 static unsigned long store_ptr;
 
-/* syscore_ops for Palm Zire 72 PM */
+/* sys_device for Palm Zire 72 PM */
 
-static int palmz72_pm_suspend(void)
+static int palmz72_pm_suspend(struct sys_device *dev, pm_message_t msg)
 {
 	/* setup the resume_info struct for the original bootloader */
 	palmz72_resume_info.resume_addr = (u32) cpu_resume;
@@ -250,23 +249,31 @@ static int palmz72_pm_suspend(void)
 	return 0;
 }
 
-static void palmz72_pm_resume(void)
+static int palmz72_pm_resume(struct sys_device *dev)
 {
 	*PALMZ72_SAVE_DWORD = store_ptr;
+	return 0;
 }
 
-static struct syscore_ops palmz72_pm_syscore_ops = {
+static struct sysdev_class palmz72_pm_sysclass = {
+	.name = "palmz72_pm",
 	.suspend = palmz72_pm_suspend,
 	.resume = palmz72_pm_resume,
 };
 
+static struct sys_device palmz72_pm_device = {
+	.cls = &palmz72_pm_sysclass,
+};
+
 static int __init palmz72_pm_init(void)
 {
+	int ret = -ENODEV;
 	if (machine_is_palmz72()) {
-		register_syscore_ops(&palmz72_pm_syscore_ops);
-		return 0;
+		ret = sysdev_class_register(&palmz72_pm_sysclass);
+		if (ret == 0)
+			ret = sysdev_register(&palmz72_pm_device);
 	}
-	return -ENODEV;
+	return ret;
 }
 
 device_initcall(palmz72_pm_init);
@@ -399,12 +406,9 @@ static void __init palmz72_init(void)
 }
 
 MACHINE_START(PALMZ72, "Palm Zire72")
-	.atag_offset	= 0x100,
+	.boot_params	= 0xa0000100,
 	.map_io		= pxa27x_map_io,
-	.nr_irqs	= PXA_NR_IRQS,
 	.init_irq	= pxa27x_init_irq,
-	.handle_irq	= pxa27x_handle_irq,
-	.init_time	= pxa_timer_init,
-	.init_machine	= palmz72_init,
-	.restart	= pxa_restart,
+	.timer		= &pxa_timer,
+	.init_machine	= palmz72_init
 MACHINE_END

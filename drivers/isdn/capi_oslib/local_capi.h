@@ -14,26 +14,41 @@
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _local_capi_appl {
-    unsigned int    InUse;
-#define LOCAL_APPL_KENNUNG  0x1F2E3D4C
-    unsigned int    Kennung;
-    struct capi_pipe *Pipe;
-    unsigned int    MaxMessageSize;
-    unsigned int    MessageLost;
-    unsigned char  *MessageBuffer;
-    unsigned char  *PipePointer;
-    unsigned int    TmpBufferSize;
-    unsigned char  *TmpBuffer;
-    unsigned int    EventBit;
-    struct capi_events *SignalEvent;
+	atomic_t		InUse;
+	atomic_t		ref_count;
+	struct capi_pipe *Pipe;
+	unsigned int    MaxMessageSize;
+	unsigned int    MessageLost;
+	unsigned char  *MessageBuffer;
+	unsigned char  *PipePointer;
+	unsigned int    TmpBufferSize;
+	unsigned char  *TmpBuffer;
+	unsigned int    EventBit;
+	struct capi_events *SignalEvent;
 };
 
 struct _adr_b3_ind_data {
-    enum _entry_use InUse;
-    unsigned char *Kernel_Buffer;
-    unsigned char *User_Buffer;
+	enum _entry_use InUse;
+	unsigned char *Kernel_Buffer;
+	unsigned char *User_Buffer;
 };
-
+/**
+ */
+static inline void init_local_capi_appl(struct _local_capi_appl *lca) {
+	memset((unsigned char *)lca + offsetof(struct _local_capi_appl, Pipe), 0,
+				sizeof(struct _local_capi_appl)
+				- offsetof(struct _local_capi_appl, Pipe));
+	atomic_set(&lca->ref_count, 0);
+}
+/**
+ */
+static inline const char *name_entry_in_use(enum _entry_use use) {
+	if(use == _entry_not_used_)			return "entry_not_used_";
+	if(use == _entry_in_use_)			return "entry_in_use_";
+	if(use == _entry_register_pending)	return "entry_register_pending";
+	if(use == _entry_release_pending)	return "entry_release_pending";
+	return "entry_?";
+}
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #define CA_IS_DATA_B3_REQ(Msg)    ((Msg[4] == 0x86) && (Msg[5] == 0x80))  /*--- nur CAPI 2.0 ---*/

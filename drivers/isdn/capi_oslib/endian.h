@@ -28,17 +28,17 @@
  */
 static inline unsigned long __lien_to_machine_2(void *ptr, unsigned int byte_count) 
 {
-    unsigned long value = 0;
-    unsigned long tmp;
-    unsigned char *cptr = ptr;  
-    unsigned int counter;  
+	unsigned long value = 0;
+	unsigned long tmp;
+	unsigned char *cptr = ptr;  
+	unsigned int counter;  
  
-    for (counter = 0; counter < byte_count; counter++)  
-    {  
-        tmp = cptr[counter];
-        value |= (tmp << ((counter & 0x07) << 3));  
-    }  
-    return value;  
+	for (counter = 0; counter < byte_count; counter++)  
+	{  
+		tmp = cptr[counter];
+		value |= (tmp << ((counter & 0x07) << 3));  
+	}  
+	return value;  
 }
 
 /* Name: __machine_to_lien
@@ -53,41 +53,41 @@ static inline unsigned long __lien_to_machine_2(void *ptr, unsigned int byte_cou
  */
 static inline void* __machine_to_lien(unsigned long value, unsigned int byte_len, void *ptr) 
 {
-    unsigned int counter;  
-    unsigned char tmp;
-    unsigned char *cptr = ptr;
-    
-    for (counter = 0; counter < byte_len; counter++)  
-    {  
-        tmp = (value >> ((counter & 0x07) << 3)) & 0xFF;  
-        cptr[counter] = tmp;  
-    }
-    return ptr;
+	unsigned int counter;  
+	unsigned char tmp;
+	unsigned char *cptr = ptr;
+	
+	for (counter = 0; counter < byte_len; counter++)  
+	{  
+		tmp = (value >> ((counter & 0x07) << 3)) & 0xFF;  
+		cptr[counter] = tmp;  
+	}
+	return ptr;
 }
 
 
 /*static inline unsigned int __lien_to_machine_1(unsigned char *ptr, unsigned int byte_len) 
 {
-    unsigned int value = 0;
+	unsigned int value = 0;
 
-    switch(byte_len) 
-    {
-        case 1:
-            value |= (*ptr >> 0);
-            break;
-        case 2:
-            value |= (*ptr >> 0);
-            value |= (*ptr >> 8);
-            break;
-        case 4:
-            value |= (*ptr >> 0);
-            value |= (*ptr >> 8);
-            value |= (*ptr >> 16);
-            value |= (*ptr >> 24);
-            break;
-        default:
-            break;
-    }
-    return value;
+	switch(byte_len) 
+	{
+		case 1:
+			value |= (*ptr >> 0);
+			break;
+		case 2:
+			value |= (*ptr >> 0);
+			value |= (*ptr >> 8);
+			break;
+		case 4:
+			value |= (*ptr >> 0);
+			value |= (*ptr >> 8);
+			value |= (*ptr >> 16);
+			value |= (*ptr >> 24);
+			break;
+		default:
+			break;
+	}
+	return value;
 }
 */

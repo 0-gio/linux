@@ -1,9 +1,8 @@
-/*------------------------------------------------------------------------------------------*\
+/*----------------------------------------------------------------------------*\
  *   Copyright (C) 2013 AVM GmbH <fritzbox_info@avm.de>
  *
  *   author: cbuettner@avm.de
  *   description: generic avm_event source for ethernet device drivers
- *   TODO: Initialize via device-tree
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -17,13 +16,14 @@
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
-\*------------------------------------------------------------------------------------------*/
+\*----------------------------------------------------------------------------*/
 
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/netdevice.h>
 #include <linux/rtnetlink.h>
 #include <linux/env.h>
+#include <linux/of.h>
 
 #if defined(CONFIG_AVM_POWER)
 #include <linux/avm_power.h>
@@ -33,14 +33,14 @@
 #include <linux/avm_event.h>
 #endif
 
-#if defined (CONFIG_AVM_KERNEL)
+#if defined(CONFIG_AVM_KERNEL)
 #include <asm/mach_avm.h>
 #include <linux/avm_hw_config.h>
 #endif
 
 #if defined(CONFIG_AVM_LED_EVENTS)
 #include <linux/avm_led_event.h>
-#if((LED_EVENT_VERSION <= 2) && (LED_EVENT_SUBVERSION < 12))
+#if ((LED_EVENT_VERSION <= 2) && (LED_EVENT_SUBVERSION < 12))
 #error we dont support legacy led events
 #endif
 #endif
@@ -51,10 +51,14 @@ struct map_avmport_netdev {
 	bool wanport;
 };
 
-// TODO: Das wird schnell unübersichtlich!
-// Kriegt man die Infos auch woanders her?
-// Anders unterbringen/in HW_CONFIG?
-// AMY
+/* TODO: Das wird schnell unübersichtlich!
+ * Kriegt man die Infos auch woanders her?
+ * Anders unterbringen/in HW_CONFIG?
+ * AMY
+ *
+ * .. Siehe JZ-50409 ..
+ * Als Nächstes: Aufräumen!
+ */
 
 struct map_avmport_netdev map7560[] = {
 	{"lan1", "eth0", false},
@@ -71,7 +75,7 @@ struct map_avmport_netdev map7580[] = {
 	{"wan", "wan", true}
 };
 
-// Die Reihenfolge der Einträge hier ist wichtig!
+/* Die Reihenfolge der Einträge hier ist wichtig! */
 struct map_avmport_netdev mapHW227[] = {
 	{"lan1", "eth0", false},
 	{"lan2", "eth1", false},
@@ -79,7 +83,7 @@ struct map_avmport_netdev mapHW227[] = {
 	{"lan4", "eth3", false},
 	{"wan", "wan", true}
 };
-// Die Reihenfolge der Einträge hier ist wichtig!
+
 struct map_avmport_netdev mapHW229[] = {
 	{"lan1", "eth0", false},
 };
@@ -112,10 +116,10 @@ struct _avmnet_linkstate_cache {
 };
 
 #if defined(CONFIG_AVM_EVENT)
-static void *avm_event_handle = NULL;
+static void *avm_event_handle;
 #endif
-static struct _avmnet_linkstate_cache *avmnet_linkstate_cache = NULL;
-static size_t avmnet_linkstate_cache_size = 0;
+static struct _avmnet_linkstate_cache *avmnet_linkstate_cache;
+static size_t avmnet_linkstate_cache_size;
 
 #if defined(CONFIG_AVM_LED_EVENTS)
 struct _led_event_map {
@@ -137,6 +141,7 @@ static enum _led_event lookup_led_event(const char *avmdev_name,
 					bool link_active)
 {
 	size_t i;
+
 	for (i = 0; i < ARRAY_SIZE(led_event_map); i++) {
 		if (strncmp(avmdev_name, led_event_map[i].avmdev_name,
 			    IFNAMSIZ) == 0) {
@@ -183,6 +188,7 @@ static void avm_event_handler(void *context __attribute__ ((unused)),
 			      enum _avm_event_id id)
 {
 	void *event_handle = avm_event_handle;
+
 	if (id != avm_event_id_ethernet_connect_status)
 		return;
 	if (!avm_event_source_check_id(event_handle,
@@ -251,8 +257,7 @@ static int avm_pwrmgmnt_set_phy_state(int state)
 
 static const char *ethtool_speed_string(const struct ethtool_cmd *ep)
 {
-	u32 speed;
-	speed = ethtool_cmd_speed(ep);
+	u32 speed = ethtool_cmd_speed(ep);
 
 	switch (speed) {
 	case SPEED_10:
@@ -272,22 +277,24 @@ static const char *ethtool_speed_string(const struct ethtool_cmd *ep)
 static struct _avmnet_linkstate_cache *lookup_cache(struct net_device
 						    *netdev)
 {
-    size_t i;
+	size_t i;
 
-    for (i = 0; i < avmnet_linkstate_cache_size; i++) {
-        if (avmnet_linkstate_cache[i].netdev == netdev) {
-            return &avmnet_linkstate_cache[i];
-        }
-    }
-    for (i = 0; i < avmnet_linkstate_cache_size; i++) {
-        if (strncmp(avmnet_linkstate_cache[i].netdev_name,
-                    netdev->name, IFNAMSIZ) == 0) {
-            pr_debug("setup cache for netdev \"%s\" on %d\n", netdev->name, i);
-            avmnet_linkstate_cache[i].netdev = netdev;
-            return &avmnet_linkstate_cache[i];
-        }
-    }
-    return NULL;
+	for (i = 0; i < avmnet_linkstate_cache_size; i++) {
+		if (avmnet_linkstate_cache[i].netdev == netdev) {
+			return &avmnet_linkstate_cache[i];
+		}
+	}
+	for (i = 0; i < avmnet_linkstate_cache_size; i++) {
+		if (strncmp(avmnet_linkstate_cache[i].netdev_name,
+					netdev->name, IFNAMSIZ) == 0) {
+			pr_debug("setup cache for netdev \"%s\" on %d\n",
+					netdev->name, i);
+			avmnet_linkstate_cache[i].netdev = netdev;
+			return &avmnet_linkstate_cache[i];
+		}
+	}
+
+	return NULL;
 }
 
 #if defined(CONFIG_AVM_LED_EVENTS)
@@ -303,7 +310,6 @@ static void notify_led(struct _avmnet_linkstate_cache *cache_entry)
 			     lookup_led_event(cache_entry->avmdev_name,
 					      cache_entry->link_state), 1);
 	cache_entry->led_event_pending = false;
-	return;
 }
 #endif
 
@@ -350,7 +356,8 @@ static struct _avmnet_linkstate_cache *update_cache_for_dev(struct net_device
 	if (!dev->ethtool_ops->get_link)
 		return NULL;
 
-	if (!(cache_entry = lookup_cache(dev)))
+	cache_entry = lookup_cache(dev);
+	if (!cache_entry)
 		return NULL;
 
 	dev->ethtool_ops->get_settings(dev, &ecmd);
@@ -417,81 +424,87 @@ static struct _avmnet_linkstate_cache *update_cache_for_dev(struct net_device
 static int avmnet_netdev_event_handler(struct notifier_block *ev_block __maybe_unused,
 				       unsigned long event, void *ptr)
 {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3,14,0)
-    struct net_device *dev = ptr;
+#if KERNEL_VERSION(3, 14, 0) > LINUX_VERSION_CODE
+	struct net_device *dev = ptr;
 #else
-    const struct netdev_notifier_info *info = ptr;
-    struct net_device *dev = netdev_notifier_info_to_dev(info);
+	const struct netdev_notifier_info *info = ptr;
+	struct net_device *dev = netdev_notifier_info_to_dev(info);
 #endif
 
-    if (!dev)
-        return NOTIFY_DONE;
+	if (!dev)
+		return NOTIFY_DONE;
 
-    pr_debug("[%s] called; event=0x%lx, dev: 0x%08x; dev->name: \"%s\"\n", __func__,
-            event, (unsigned int)dev, dev->name);
+	pr_debug("[%s] called; event=0x%lx, dev: 0x%08x; dev->name: \"%s\"\n",
+			__func__, event, (unsigned int)dev, dev->name);
 
-    switch (event) {
-        case NETDEV_UP:
-        case NETDEV_REGISTER:
-        case NETDEV_CHANGE:
-            {
-                struct _avmnet_linkstate_cache *cache_entry;
-                cache_entry = update_cache_for_dev(dev);
+	switch (event) {
+	case NETDEV_UP:
+	case NETDEV_REGISTER:
+	case NETDEV_CHANGE:
+		{
+			struct _avmnet_linkstate_cache *cache_entry =
+				update_cache_for_dev(dev);
 
-                if (cache_entry) {
-                    notify_avm_listeners(cache_entry);
-                }
-                break;
-            }
+			if (cache_entry) {
+				notify_avm_listeners(cache_entry);
+			}
+			break;
+		}
+	}
 
-    }
-    return NOTIFY_DONE;
+	return NOTIFY_DONE;
 }
 
 static int plc_reset_gpio = -1;
-static int avmnet_netdev_plc_event_handler(struct notifier_block *ev_block __maybe_unused,
-				       unsigned long event, void *ptr)
+static int avmnet_netdev_plc_event_handler(
+		struct notifier_block *ev_block __maybe_unused,
+		unsigned long event, void *ptr)
 {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3,14,0)
-    struct net_device *dev = ptr;
+#if KERNEL_VERSION(3, 14, 0) > LINUX_VERSION_CODE
+	struct net_device *dev = ptr;
 #else
-    const struct netdev_notifier_info *info = ptr;
-    struct net_device *dev = netdev_notifier_info_to_dev(info);
+	const struct netdev_notifier_info *info = ptr;
+	struct net_device *dev = netdev_notifier_info_to_dev(info);
 #endif
 
-    if (!dev)
-        return NOTIFY_DONE;
+	if (!dev)
+		return NOTIFY_DONE;
 
-    if(strcmp(dev->name,"plc"))
-        return NOTIFY_DONE;
+	if (strcmp(dev->name, "plc"))
+		return NOTIFY_DONE;
 
-    pr_debug("[%s] called; event=0x%lx, dev: 0x%08x; dev->name: \"%s\"\n", __func__,
-            event, (unsigned int)dev, dev->name);
+	pr_debug("[%s] called; event=0x%lx, dev: 0x%08x; dev->name: \"%s\"\n",
+			__func__, event, (unsigned int)dev, dev->name);
 
-    if(plc_reset_gpio == -1)
-        pr_err("[%s] Cannot reset plc as plc_reset_gpio is not set\n", __func__);    
+	if (plc_reset_gpio == -1) {
+		pr_err("[%s] Cannot reset plc as plc_reset_gpio is not set\n",
+				__func__);
+		return NOTIFY_DONE;
+	}
 
-    switch (event) {
-        case NETDEV_UP:
-                avm_gpio_out_bit(plc_reset_gpio, 1);
-            break;
-        case NETDEV_DOWN:
-                avm_gpio_out_bit(plc_reset_gpio, 0);
-            break;
-    }
-    return NOTIFY_DONE;
+	switch (event) {
+	case NETDEV_UP:
+		avm_gpio_out_bit(plc_reset_gpio, 1);
+		break;
+	case NETDEV_DOWN:
+		avm_gpio_out_bit(plc_reset_gpio, 0);
+		break;
+	}
+
+	return NOTIFY_DONE;
 }
 
 #if defined(CONFIG_AVM_LED_EVENTS)
-static int avmnet_module_event_handler(struct notifier_block *self __maybe_unused,
-				       unsigned long val, void *data)
+static int avmnet_module_event_handler(
+		struct notifier_block *self __maybe_unused,
+		unsigned long val, void *data)
 {
 	struct module *mod = data;
 	size_t i;
 
-    pr_debug("[%s] called; val=0x%lx\n", __func__, val);
+	pr_debug("[%s] called; val=0x%lx\n", __func__, val);
 	if (val == MODULE_STATE_LIVE &&
-	    strstr(mod->name, "led_modul_Fritz_Box_")) {
+			strstr(mod->name, "led_modul_Fritz_Box_")) {
 		pr_debug("%s is up and running\n", mod->name);
 
 		/*
@@ -528,34 +541,179 @@ static void setup_device_mapping(struct map_avmport_netdev map[], size_t size)
 	avmnet_linkstate_cache_size = size;
 	pr_debug("[%s]\n", __func__);
 	avmnet_linkstate_cache =
-	    kzalloc(size * sizeof(struct _avmnet_linkstate_cache), GFP_KERNEL);
+		kzalloc(size * sizeof(struct _avmnet_linkstate_cache),
+				GFP_KERNEL);
 	if (!avmnet_linkstate_cache)
 		BUG();
 
 	for (i = 0; i < size; i++) {
 		strncpy(avmnet_linkstate_cache[i].avmdev_name,
-			map[i].avmdev_name, IFNAMSIZ);
+				map[i].avmdev_name, IFNAMSIZ);
 		strncpy(avmnet_linkstate_cache[i].netdev_name,
-			map[i].netdev_name, IFNAMSIZ);
+				map[i].netdev_name, IFNAMSIZ);
 		pr_debug("avmdev=%s, netdev=%s, wan=%d\n",
-			 map[i].avmdev_name, map[i].netdev_name,
-			 map[i].wanport);
+				map[i].avmdev_name, map[i].netdev_name,
+				map[i].wanport);
 		avmnet_linkstate_cache[i].avm_portnum = i;
 	}
 };
+
+/**
+ * Load map_avmport_netdev mapping from device tree.
+ *
+ * Allocates and populates a map_avmport_netdev array from a "avm,port_netdev"
+ * compatible node in device tree. The avmdev_name is derived from the child
+ * node names. The netdev property is used to set the netdev_name.
+ * wanport is a boolean property to set wanport variable.
+ * Put "plcport" property below compatible to trigger installation of plc
+ * reset handlers.
+ * On success, caller is responsible for freeing the pointer returned in @map.
+ *
+ * Example node (taken from dakota Fritz_Box_HW227-0.dts):
+ *		avm_netdev_map {
+ *			compatible = "avm,port_netdev";
+ *
+ *			lan1 {
+ *				netdev = "eth0";
+ *			};
+ *			lan2 {
+ *				netdev = "eth1";
+ *			};
+ *			lan3 {
+ *				netdev = "eth2";
+ *			};
+ *			lan4 {
+ *				netdev = "eth3";
+ *			};
+ *			wan {
+ *				netdev = "wan";
+ *				wanport;
+ *			};
+ *		};
+ *
+ * Note that order of nodes matters!
+ *
+ * @map: Pointer to fill with array of map_avmport_netdev structs.
+ *
+ * Returns positive number of valid array entries and valid pointer in @map or
+ *         negative error code and @map set to NULL.
+ */
+static int map_avmport_netdev_from_dt(struct map_avmport_netdev **map)
+{
+#if defined(CONFIG_OF)
+	struct device_node *node = NULL, *child;
+	int result = 0, i;
+	const char *of_compatible = "avm,port_netdev";
+
+	*map = NULL;
+	if (!of_have_populated_dt()) {
+		pr_debug("[%s] Device Tree not populated, cannot read map_avmport_netdev\n",
+				__func__);
+		result = -ENOMSG;
+		goto err_out;
+	}
+
+	node = of_find_compatible_node(node, NULL, of_compatible);
+	if(node) {
+		result = of_get_child_count(node);
+	}
+	if (result == 0) {
+		pr_debug("[%s] Compatible node %s not found.\n", __func__,
+				of_compatible);
+		result = -ENOENT;
+		goto err_out;
+	}
+
+	*map = kmalloc_array(result, sizeof(**map), GFP_KERNEL);
+	if (*map == NULL) {
+		result = -ENOMEM;
+		goto err_out;
+	}
+
+	i = 0;
+	for_each_child_of_node(node, child) {
+		const char *tmpstr;
+
+		result = of_property_read_string(child, "netdev", &tmpstr);
+		if (child->name == NULL || result != 0) {
+			pr_warn("[%s] Error %d reading name or netdev property for child %d. Skip.\n",
+					__func__, result, i);
+			continue;
+		}
+		strncpy((*map)[i].netdev_name, tmpstr, IFNAMSIZ - 1);
+		strncpy((*map)[i].avmdev_name, child->name, IFNAMSIZ - 1);
+		(*map)[i].wanport = of_property_read_bool(child, "wanport");
+
+		pr_debug("[%s] DT entry %d: netdev: %s; avmdev: %s; wanport: %d\n",
+				__func__, i, (*map)[i].netdev_name,
+				(*map)[i].avmdev_name, (*map)[i].wanport
+				);
+		++i;
+	}
+
+	if (i == 0)
+		result = -ENOENT;
+	else
+		result = i;
+
+	if (result > 0 && of_property_read_bool(node, "plcport")) {
+		int ret;
+
+		pr_debug("[%s] Got plcport property.\n", __func__);
+		ret = register_netdevice_notifier(
+				&avmnet_plc_event_notifier);
+		if (ret < 0) {
+			pr_warn("[%s] Failed to register plc netdevice notifier\n",
+					__func__);
+			result = -EAGAIN;
+			goto err_out;
+		}
+		ret = avm_get_hw_config(AVM_HW_CONFIG_VERSION,
+				"gpio_avm_reset_plc", &plc_reset_gpio,
+				NULL);
+		if (ret < 0) {
+			pr_warn("[%s] Problem getting gpio_avm_reset_plc pin.",
+					__func__);
+			result = ret;
+			goto err_out;
+		}
+	}
+
+err_out:
+	of_node_put(node);
+
+	if (result < 0 && *map) {
+		kfree(*map);
+		*map = NULL;
+	}
+	return result;
+#else
+	*map = NULL;
+
+	return -ENOENT;
+#endif
+}
 
 int __init avmnet_event_init(void)
 {
 	int ret;
 	char *hwid = NULL;
+	struct map_avmport_netdev *map;
 
-	hwid = prom_getenv("HWRevision");
-	if (!hwid)
-		return -ENODEV;
+	ret = map_avmport_netdev_from_dt(&map);
+	if (ret > 0) {
+		setup_device_mapping(map, ret);
+		kfree(map);
+	} else {
+		if (ret && ret != -ENOENT)
+			pr_warn("[%s] Error %d reading avmnet mappings from DT. Trying fallback.\n",
+					__func__, ret);
+		/* Fallback: Get local mappings. */
+		hwid = prom_getenv("HWRevision");
+		if (!hwid)
+			return -ENODEV;
 
-	/*
-	 */
-	switch (simple_strtol(hwid, NULL, 0)) {
+		switch (simple_strtol(hwid, NULL, 0)) {
 		case 221:
 		case 236:
 			setup_device_mapping(map7560, ARRAY_SIZE(map7560));
@@ -573,15 +731,18 @@ int __init avmnet_event_init(void)
 			break;
 		case 229:
 			setup_device_mapping(mapHW229, ARRAY_SIZE(mapHW229));
-		case 235: /* TODO: Create device mapping for HW235 (with plc or eth0?) */
+			/* FALLTHRU */
+		case 235:
 			ret = register_netdevice_notifier(&avmnet_plc_event_notifier);
 			if (ret < 0) {
-				pr_warn("Failed to register plc netdevice notifier\n");
+				pr_warn("[%s] Failed to register plc netdevice notifier\n",
+						__func__);
 				return -EAGAIN;
 			}
 			ret = avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_reset_plc", &plc_reset_gpio, NULL);
 			if (ret < 0) {
-				printk(KERN_DEBUG "Problem getting gpio_avm_reset_plc pin.");
+				pr_warn("[%s] Problem getting gpio_avm_reset_plc pin.",
+						__func__);
 				return ret;
 			}
 			break;
@@ -595,9 +756,10 @@ int __init avmnet_event_init(void)
 		default:
 			pr_err("no support for hwid %s\n", hwid);
 			return -ENODEV;
+		}
 	}
 
-    ret = register_netdevice_notifier(&avmnet_net_event_notifier);
+	ret = register_netdevice_notifier(&avmnet_net_event_notifier);
 	if (ret < 0) {
 		pr_warn("Failed to register netdevice notifier\n");
 		return -EAGAIN;
@@ -613,12 +775,13 @@ int __init avmnet_event_init(void)
 #if defined(CONFIG_AVM_EVENT)
 	{
 		struct _avm_event_id_mask id_mask;
+
 		avm_event_handle =
-		    avm_event_source_register("Ethernet status",
-					      avm_event_build_id_mask(&id_mask,
-								      1,
-								      avm_event_id_ethernet_connect_status),
-					      avm_event_handler, NULL);
+			avm_event_source_register("Ethernet status",
+					avm_event_build_id_mask(&id_mask,
+						1,
+						avm_event_id_ethernet_connect_status),
+					avm_event_handler, NULL);
 	}
 #endif
 

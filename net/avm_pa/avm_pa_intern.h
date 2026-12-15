@@ -167,8 +167,8 @@ struct avm_pa_pid {
    avm_pid_handle             ingress_pid_handle;
    enum avm_pa_framing        ingress_framing;
    enum avm_pa_framing        egress_framing;
-   struct avm_pa_session     *hash_sess[CONFIG_AVM_PA_MAX_SESSION];
-   struct avm_pa_bsession    *hash_bsess[CONFIG_AVM_PA_MAX_SESSION];
+   struct hlist_head          hash_sess[CONFIG_AVM_PA_MAX_SESSION];
+   struct hlist_head          hash_bsess[CONFIG_AVM_PA_MAX_SESSION];
    struct avm_pa_pid_hwinfo  *hw;
    /* channel acceleration via hw */
    unsigned                   rx_channel_activated:1,
@@ -319,6 +319,8 @@ ssize_t avm_pa_parse_selector_user(struct list_head *selector_list,
                                    size_t count);
 #endif
 
+#define EGRESS_POOL_SIZE (CONFIG_AVM_PA_MAX_SESSION > 64 ? 20 : 10)
+
 /**
  * @internal
  * Global data (zero-initialized).
@@ -326,6 +328,7 @@ ssize_t avm_pa_parse_selector_user(struct list_head *selector_list,
 struct avm_pa_data {
    /** Global session array */
    struct avm_pa_session     sessions[CONFIG_AVM_PA_MAX_SESSION];
+   struct avm_pa_egress      egress_pool[EGRESS_POOL_SIZE];
 };
 
 extern struct avm_pa_data pa_data;
@@ -350,6 +353,57 @@ static inline bool avm_pa_session_valid(struct avm_pa_session *session)
 #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 32)
 int kstrtol(const char *s, unsigned int base, long *res);
 int kstrtoul(const char *s, unsigned int base, unsigned long *res);
+#endif
+
+#if LINUX_VERSION_CODE <= KERNEL_VERSION(3, 17, 0)
+/* See mainline commits:
+ * commit 1d023284 list: fix order of arguments for hlist_add_after(_rcu)
+ *
+ * Note that the macro was renamed and arguments order swapped.
+ */
+#define hlist_add_behind_rcu(new, prev) hlist_add_after_rcu(prev, new)
+#endif
+
+/* See mainline commits:
+ * commit b67bfe0d hlist: drop the node parameter from iterators
+ **/
+#if LINUX_VERSION_CODE <= KERNEL_VERSION(3, 8, 0)
+
+#define hlist_entry_safe(ptr, type, member) \
+	({ typeof(ptr) ____ptr = (ptr); \
+	   ____ptr ? hlist_entry(____ptr, type, member) : NULL; \
+	})
+
+#undef hlist_for_each_entry_rcu
+#define hlist_for_each_entry_rcu(pos, head, member)			\
+	for (pos = hlist_entry_safe (rcu_dereference_raw(hlist_first_rcu(head)),\
+			typeof(*(pos)), member);			\
+		pos;							\
+		pos = hlist_entry_safe(rcu_dereference_raw(hlist_next_rcu(\
+			&(pos)->member)), typeof(*(pos)), member))
+
+#undef hlist_for_each_entry_rcu_bh
+#define hlist_for_each_entry_rcu_bh(pos, head, member)			\
+	for (pos = hlist_entry_safe(rcu_dereference_bh(hlist_first_rcu(head)),\
+			typeof(*(pos)), member);			\
+		pos;							\
+		pos = hlist_entry_safe(rcu_dereference_bh(hlist_next_rcu(\
+			&(pos)->member)), typeof(*(pos)), member))
+
+#undef hlist_for_each_entry_continue_rcu
+#define hlist_for_each_entry_continue_rcu(pos, member)			\
+	for (pos = hlist_entry_safe(rcu_dereference((pos)->member.next),\
+			typeof(*(pos)), member);			\
+	     pos;							\
+	     pos = hlist_entry_safe(rcu_dereference((pos)->member.next),\
+			typeof(*(pos)), member))
+
+#undef hlist_for_each_entry_safe
+#define hlist_for_each_entry_safe(pos, n, head, member) 		\
+	for (pos = hlist_entry_safe((head)->first, typeof(*pos), member);\
+	     pos && ({ n = pos->member.next; 1; });			\
+	     pos = hlist_entry_safe(n, typeof(*pos), member))
+
 #endif
 
 #endif /* _LINUX_AVM_PA_INTERN */

@@ -63,6 +63,7 @@ struct sk_buff;
 
 struct avm_pa_stats {
    unsigned short nsessions;
+   unsigned short nbsessions;
    unsigned short maxsessions;
    /* packet/sec */
    u32 rx_pps;
@@ -80,7 +81,6 @@ struct avm_pa_stats {
    u32 rx_mod;
    u32 rx_overlimit;
    u32 rx_dropped;
-   u32 rx_filtered;
    u32 rx_irq;
    u32 rx_irqdropped;
    u32 rx_headroom_too_small;
@@ -356,6 +356,7 @@ struct avm_pa_pkt_info {
    avm_pid_handle              egress_pid_handle;
    avm_pid_handle              ptype_pid_handle;
    avm_session_handle          session_handle;
+   struct avm_pa_egress       *forced_egress; /* valid if already_modified == 1 */
    u8                          routed;
 #ifdef CONFIG_AVM_PA_RPS
    u8                          rps_done;
@@ -363,7 +364,6 @@ struct avm_pa_pkt_info {
    u8                          can_be_accelerated;
    u8                          is_accelerated;
    u8                          already_modified;
-   u8                          egress_offset;
    u8                          vpid_counted_slow;
    /* Use bits field for less used fields to save space */
    u8                          shaped : 1,
@@ -455,6 +455,7 @@ enum avm_pa_egresstype {
 } __attribute__((packed));
 
 struct avm_pa_egress {
+   struct hlist_node               egress_list;
    struct avm_pa_pkt_match         match;
    avm_pid_handle                  pid_handle;
    avm_vpid_handle                 vpid_handle;
@@ -508,7 +509,7 @@ struct avm_pa_session_list {
 };
 
 struct avm_pa_bsession {
-   struct avm_pa_bsession *next;
+   struct hlist_node       hash_list;
    u32                     hash;
    struct ethhdr           ethh;
    avm_session_handle      session_handle;
@@ -522,11 +523,11 @@ struct avm_pa_bsession {
 #define AVM_PA_MAX_EGRESS   4
 
 struct avm_pa_session {
-   struct avm_pa_session __rcu    *next;
+   struct hlist_node               hash_list;
    struct list_head                session_list;
    struct rcu_head                 kill_rcu;
+   struct hlist_head               egress_head;
    avm_session_handle              session_handle;
-   u32                             hashed;
    u8                              routed:1,
                                    in_hw:1,
                                    realtime:1,
@@ -538,14 +539,13 @@ struct avm_pa_session {
    u8                              ingress_priority;
    avm_session_handle              associated_session_handle;
    u32                             uniq_id; /* monotonically increasing to detect recycle */
-   atomic_t                        transmit_in_progress;
    avm_pid_handle                  ingress_pid_handle;
    avm_vpid_handle                 ingress_vpid_handle;
    unsigned short                  timeout;
    unsigned long                   endtime;
    struct avm_pa_pkt_match         ingress;  /* key */
    struct avm_pa_mod_rec           mod;
-   struct avm_pa_egress            egress[AVM_PA_MAX_EGRESS]; /* egress->pid_handle == 0 during egress construction */
+   struct avm_pa_egress            static_egress;
    unsigned char                   negress;
 #ifdef CONFIG_AVM_PA_RPS
    unsigned char                   rps_cpu; /* CPU+1, 0 means not set */
@@ -568,16 +568,30 @@ struct avm_pa_session {
 
 };
 
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0)
 /**
  * Iterate over all egress of a session.
  *
- * rcu_read_lock() must ben held as egress can be added concurrently.
+ * rcu_read_lock() must be held as egress can be added concurrently. This
+ * is held already if used inside hardware_pa callbacks.
  *
  * @param egress Loop cursor (may be uninitialized)
  * @param session The session
  */
 #define avm_pa_for_each_egress(egress_, session) \
-   for (egress_ = &session->egress[0]; egress_ < &session->egress[session->negress]; egress_++)
+   hlist_for_each_entry_rcu(egress_, &session->egress_head, egress_list)
+
+#else
+/* open-code updated hlist_for_each_entry_rcu() macro introduced by
+ * mainline commit b67bfe0d42 */
+#define avm_pa_for_each_egress(egress_, session)                                           \
+   for (egress_ = hlist_entry(rcu_dereference_raw(hlist_first_rcu(&session->egress_head)), \
+                              struct avm_pa_egress, egress_list);                          \
+        NULL != &(egress_)->egress_list;                                                   \
+        egress_ = hlist_entry(rcu_dereference_raw(hlist_next_rcu(&egress_->egress_list)),  \
+                              struct avm_pa_egress, egress_list))
+#endif
 
 /**
  * Get the first egress of a session.
@@ -586,7 +600,7 @@ struct avm_pa_session {
  *
  * @param session
  */
-#define avm_pa_first_egress(session) (&session->egress[0])
+#define avm_pa_first_egress(session) (&session->static_egress)
 
 #define AVM_PA_IS_ENABLED
 /*

@@ -66,6 +66,7 @@ typedef struct _avmnet_module avmnet_module_t;
 #define AVMNET_CONFIG_FLAG_SWITCH_LAN               (1 << 24)
 #define AVMNET_CONFIG_FLAG_SGMII_ENABLE             (1 << 25) // [flg:m]             on Atheros, enabled SGMII-Link
 #define AVMNET_CONFIG_FLAG_USE_VLAN                 (1 << 26) // [var:s]             VLAN-Config Value
+#define AVMNET_CONFIG_FLAG_USE_GPON                 (1 << 27) // [var:s]             VLAN-Config Value
 
 #define NETDEV_NAME_LEN                 32
 

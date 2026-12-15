@@ -5,21 +5,21 @@
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _stack_interrupt_library {
-    void (*enable_irq)( void );
-    void (*disable_irq)( void );
-    void (*tasklet_func)(unsigned long);
+	void (*enable_irq)( void );
+	void (*disable_irq)( void );
+	void (*tasklet_func)(unsigned long);
 };
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _stack_init_params {
-    int	io_addr;
-    int	irq_num;
-    int	dect_hw;
-    int	dect_on;
-    int	local_ec;
-    int	debug_mode;
-    int	trace_mode;
+	int	io_addr;
+	int	irq_num;
+	int	dect_hw;
+	int	dect_on;
+	int	local_ec;
+	int	debug_mode;
+	int	trace_mode;
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -34,7 +34,7 @@ typedef struct __f {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 typedef struct __cb {
-    unsigned int controllers;
+	unsigned int controllers;
 
 	unsigned (* cm_start) (void);
 	char * (* cm_init) (unsigned, unsigned);
@@ -45,9 +45,9 @@ typedef struct __cb {
 	void (* cm_timer_irq_control) (unsigned);
 	void (* cm_register_ca_functions) (functions_p);
 	unsigned (* check_controller) (unsigned, unsigned *);
-    unsigned (*cm_bufsize)(void);
-    unsigned (*cm_ctrl_tasklet)(unsigned int);
-    unsigned char *(*cm_getprofile)(unsigned int);
+	unsigned (*cm_bufsize)(void);
+	unsigned (*cm_ctrl_tasklet)(unsigned int);
+	unsigned char *(*cm_getprofile)(unsigned int);
 
 	void * (* lib_heap_init) (void *, unsigned);
 	void (* lib_heap_exit) (void *);
@@ -67,8 +67,8 @@ int avm_stack_detach(lib_callback_t *stack_library);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 enum _tasklet_control {
-    tasklet_control_enter_critical = 0,
-    tasklet_control_leave_critical = 1
+	tasklet_control_enter_critical = 0,
+	tasklet_control_leave_critical = 1
 };
 void capi_oslib_init_tasklet_control(void (* tasklet_control)(enum _tasklet_control));
 

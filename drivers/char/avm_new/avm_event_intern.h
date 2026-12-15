@@ -77,14 +77,14 @@ struct _avm_event_open_data {
     \*--------------------------------------------------------------------------------*/
     void (*event_received)(void *, unsigned char *buf, unsigned int len);
     void *context;
-    volatile unsigned int busy;
+    atomic_t busy;
     volatile struct workqueue_struct *pwq_sink_handle;
     struct work_struct wq_sink;
 };
 
 struct _avm_event_data {
     struct _avm_event_data *debug; /*--- verkettung zu debug zwecken ---*/
-    unsigned int link_count;
+    atomic_t link_count;
     void *data;
     unsigned int data_length;
 };

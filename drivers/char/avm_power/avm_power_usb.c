@@ -27,13 +27,3 @@ int avm_power_usb_init(void) {
     usbpower_handle = PowerManagmentRegister("usbpower", avm_power_usb_Callback);
     return usbpower_handle ? 0 : -1;
 }
-#ifdef CONFIG_AVM_POWER_MODULE
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void avm_power_usb_exit(void) {
-    if(usbpower_handle){
-        PowerManagmentRelease(usbpower_handle);
-        usbpower_handle = NULL;
-    }
-}
-#endif/*--- #ifdef CONFIG_AVM_POWER_MODULE ---*/

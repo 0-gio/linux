@@ -6,6 +6,7 @@
 #include <linux/file.h>
 #include <linux/fs.h>
 #include <linux/avm_power.h>
+#include <linux/avm_helpers.h>
 #include <asm/uaccess.h>
 #include "avm_power.h"
 
@@ -18,36 +19,9 @@ struct _speedstep {
 } speedstep;
 
 #if defined(CONFIG_SOC_GRX500)
-
 #define GOVERNOR_KICK      "/sys/devices/system/cpu/cpufreq/kick"
-
 #define GOVERNOR_PAUSE     "lock"
 #define GOVERNOR_RESTART   "unlock"
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void write_to_file (char *filename, char *str, int len) {
-    struct file *fp;
-    mm_segment_t oldfs;
-
-    DBG_TRC("%s: write %s to %s\n", __func__,  str, filename);
-    fp = filp_open(filename, O_WRONLY, 00);
-    if(IS_ERR(fp) || (fp->f_op == 0)) {
-        /*--- printk(KERN_ERR " failed: open : %s\n", filename); ---*/
-        return;
-    }
-    /* Schreibzugriff auf File(system) erlaubt? */
-    if (fp->f_op->write == NULL) {
-        printk(KERN_ERR "[avm_power]speedstep failed: write %s\n", filename);
-        filp_close(fp, NULL);
-        return;
-    }
-    oldfs = get_fs();
-    set_fs(KERNEL_DS);
-    fp->f_pos = 0; /* Von Anfang an schreiben*/
-    fp->f_op->write(fp, str, len, &fp->f_pos);
-    set_fs(oldfs);
-    filp_close(fp, NULL); /* Close the file */
-}
 #endif/*--- #if defined(CONFIG_SOC_GRX500) ---*/
 
 /*--------------------------------------------------------------------------------*\
@@ -59,15 +33,15 @@ static int avm_power_speedstep_Callback(int state){
     DBG_TRC("%s: state=0x%x\n", __func__,  state);
 #if defined(CONFIG_SOC_GRX500)
     if(state == 1) {
-        write_to_file(GOVERNOR_KICK, GOVERNOR_PAUSE, sizeof(GOVERNOR_PAUSE) - 1);
+        avm_write_to_file(GOVERNOR_KICK, GOVERNOR_PAUSE, sizeof(GOVERNOR_PAUSE) - 1);
     } else if(state == 2) {
-        write_to_file(GOVERNOR_KICK, GOVERNOR_RESTART, sizeof(GOVERNOR_RESTART) - 1);
+        avm_write_to_file(GOVERNOR_KICK, GOVERNOR_RESTART, sizeof(GOVERNOR_RESTART) - 1);
     } else if(state == 0x80) {
         /*--- JZ-33133 ---*/
-        write_to_file("/sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq", "200000" , sizeof("200000") - 1);
+        avm_write_to_file("/sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq", "200000" , sizeof("200000") - 1);
     } else if(state == 0x81) {
         /*--- JZ-33133 ---*/
-        write_to_file("/sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq", "333333" , sizeof("333333") - 1);
+        avm_write_to_file("/sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq", "333333" , sizeof("333333") - 1);
     }
 #endif/*--- #if defined(CONFIG_SOC_GRX500) ---*/
     return 0;

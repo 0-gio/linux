@@ -195,6 +195,7 @@ static int nmi_notify_first(struct notifier_block *self __maybe_unused,
 	wmb();
 	ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_RESET);
 	wmb();
+    atomic_set(&wdt_active, 0);
 #endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/ 
 	status = read_c0_status();
 	status &= ~(1 << 0);  /* disable all interrupts */

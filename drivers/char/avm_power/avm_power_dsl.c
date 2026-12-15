@@ -82,19 +82,3 @@ int avm_power_dsl_init(void) {
     }
     return ret;
 }
-#ifdef CONFIG_AVM_POWER_MODULE
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void avm_power_dsl_exit(void) {
-#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-    if(powermanagment_status_event.handle){
-        avm_event_source_release(powermanagment_status_event.handle);
-        powermanagment_status_event.handle = NULL;
-    }
-#endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
-    if(powermanagment_status_event.powerhandle) {
-        PowerManagmentRelease(powermanagment_status_event.powerhandle);
-        powermanagment_status_event.powerhandle = NULL;
-    }
-}
-#endif/*--- #ifdef CONFIG_AVM_POWER_MODULE ---*/

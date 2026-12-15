@@ -12,23 +12,23 @@
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct capi_pipe {
-    char *Name;
-    unsigned char *Buffer;
-    volatile unsigned int ReadPos;
-    volatile unsigned int WritePos;
-    unsigned int BufferLen;
-    unsigned int MaxMessageLen;
-    unsigned int with_lock;
-    volatile unsigned int delete_pending;
-    atomic_t rx_waiting;
-    atomic_t tx_waiting;
-    struct semaphore Lock;
-    struct semaphore rx_Wait;
-    struct semaphore tx_Wait;
-    struct completion complete;
-    wait_queue_head_t *rx_wait_queue;
-    wait_queue_head_t *tx_wait_queue;
-    void *Conn;
+	char *Name;
+	unsigned char *Buffer;
+	volatile unsigned int ReadPos;
+	volatile unsigned int WritePos;
+	unsigned int BufferLen;
+	unsigned int MaxMessageLen;
+	unsigned int with_lock;
+	volatile unsigned int delete_pending;
+	atomic_t rx_waiting;
+	atomic_t tx_waiting;
+	struct semaphore Lock;
+	struct semaphore rx_Wait;
+	struct semaphore tx_Wait;
+	struct completion complete;
+	wait_queue_head_t *rx_wait_queue;
+	wait_queue_head_t *tx_wait_queue;
+	void *Conn;
 };
 
 #define CAPI_VARIABLE_SIZE           0
@@ -54,7 +54,5 @@ int Capi_Pipe_Options(struct capi_pipe *, wait_queue_head_t *rx_wait_queue, wait
 int Capi_Delete_Pipe(struct capi_pipe *);
 char *Capi_Pipe_Status(struct capi_pipe *);
 int Capi_Pipe_Init(void);
-        
-        
 
 #endif /*--- #ifndef _capi_pipe_h_ ---*/

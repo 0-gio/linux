@@ -132,41 +132,41 @@ unsigned CM_WakeupSupportable (void);
 	PowerManagement Control
 
 	bPowerDown == TRUE: Device soll runtergefahren werden
-	    bForce == TRUE:	unbedingt, ohne Möglichkeit zur Ablehnung
+		bForce == TRUE:	unbedingt, ohne Möglichkeit zur Ablehnung
 				in diesem Fall bWakeupControl ohne Bedeutung
-	    bForce == FALSE:	Ablehnung, wenn nicht möglich/sinnvoll
+		bForce == FALSE:	Ablehnung, wenn nicht möglich/sinnvoll
 		bWakeupControl == TRUE:	wenn keine IRQs/Aktivitäten mehr 
 		bWakeupControl == FALSE: wenn keine Anwendung im LISTEN o.ä.
 
-        --- nur aktive Karten: ---
-            pStackData : Daten des Stacks für späteres Aufwecken
-            pStackDataLen : Input:  MaxStackDatalen
-                            Output: ActStackDataLen
-        --- nur aktive Karten ---
+		--- nur aktive Karten: ---
+			pStackData : Daten des Stacks für späteres Aufwecken
+			pStackDataLen : Input:  MaxStackDatalen
+							Output: ActStackDataLen
+		--- nur aktive Karten ---
 
 
 	bPowerDown == FALSE:Aufwecken nach erfolgtem Powerdown
-	    bForce == TRUE:	HW komplett neu aufsetzen
-	    bForce == FALSE:	HW ist in altem Zustand
-	    bWakeupControl == TRUE: Powerup wegen Wakeup (aus der E1)
-	    bWakeupControll == FALSE: PowerUp wegen Useraktivität (z.B. CAPIMessage)
+		bForce == TRUE:	HW komplett neu aufsetzen
+		bForce == FALSE:	HW ist in altem Zustand
+		bWakeupControl == TRUE: Powerup wegen Wakeup (aus der E1)
+		bWakeupControll == FALSE: PowerUp wegen Useraktivität (z.B. CAPIMessage)
 
-        --- nur aktive Karten: ---
-            pStackData : Daten des Stacks vom früheren PowerDown
-            pStackDataLen : StackDatalen
-        --- nur aktive Karten: ---
+		--- nur aktive Karten: ---
+			pStackData : Daten des Stacks vom früheren PowerDown
+			pStackDataLen : StackDatalen
+		--- nur aktive Karten: ---
 
 	Returnwert:
-	    0: Anforderung abgelehnt, sollte nur bei (BPowerDown && !bForce) auftreten
-	    ansonsten: ok
-	    
+		0: Anforderung abgelehnt, sollte nur bei (BPowerDown && !bForce) auftreten
+		ansonsten: ok
+		
 	U: Wird erst nach CM_Activate () aufgerufen
 \*---------------------------------------------------------------------------*/
 #if defined(C_PASSIV)
 unsigned CM_PowerControl (unsigned bPowerDown, unsigned bWakeupEnabled, unsigned bForce);
 #else
 unsigned CM_PowerControl (unsigned bPowerDown, unsigned bWakeupEnabled, unsigned bForce,
-                          void *pStackData, unsigned *pStackDataLen);
+						  void *pStackData, unsigned *pStackDataLen);
 #endif
 
 /*---------------------------------------------------------------------------*\

@@ -1191,7 +1191,7 @@ static int do_cleanup(struct tffs_module *this)
     loff_t offset, dest_offset, end;
     unsigned int flash_len;
     uint32_t current_number;
-    unsigned char *cleanup_buf;
+    unsigned char *cleanup_buf = NULL;
 
     result = 0;
     skip_cnt = 0;
@@ -1345,8 +1345,7 @@ static int do_cleanup(struct tffs_module *this)
             goto fail;
         }
 
-        tffs_write_statistic(FLASH_FS_ID_SKIP, retlen, 1, 0); /*--- internal write ---*/
-
+        tffs_write_statistic(FLASH_FS_ID_SKIP, sizeof(struct _TFFS_Entry), 1, 0); /*--- internal write ---*/
 
         /*------------------------------------------------------------------------------------------*\
          * collect valid entries and copy them one by one to the other segment/mtd

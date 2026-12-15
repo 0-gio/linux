@@ -43,7 +43,6 @@
 #include <linux/input/sparse-keymap.h>
 
 #include <acpi/acpi_drivers.h>
-#include <acpi/video.h>
 
 MODULE_AUTHOR("Carlos Corbacho");
 MODULE_DESCRIPTION("Acer Laptop WMI Extras Driver");
@@ -95,46 +94,21 @@ MODULE_ALIAS("wmi:676AA15E-6A47-4D9F-A2CC-1E6D18D14026");
 
 enum acer_wmi_event_ids {
 	WMID_HOTKEY_EVENT = 0x1,
-	WMID_ACCEL_EVENT = 0x5,
 };
 
 static const struct key_entry acer_wmi_keymap[] = {
 	{KE_KEY, 0x01, {KEY_WLAN} },     /* WiFi */
-	{KE_KEY, 0x03, {KEY_WLAN} },     /* WiFi */
-	{KE_KEY, 0x04, {KEY_WLAN} },     /* WiFi */
 	{KE_KEY, 0x12, {KEY_BLUETOOTH} },	/* BT */
 	{KE_KEY, 0x21, {KEY_PROG1} },    /* Backup */
 	{KE_KEY, 0x22, {KEY_PROG2} },    /* Arcade */
 	{KE_KEY, 0x23, {KEY_PROG3} },    /* P_Key */
 	{KE_KEY, 0x24, {KEY_PROG4} },    /* Social networking_Key */
-	{KE_KEY, 0x29, {KEY_PROG3} },    /* P_Key for TM8372 */
-	{KE_IGNORE, 0x41, {KEY_MUTE} },
-	{KE_IGNORE, 0x42, {KEY_PREVIOUSSONG} },
-	{KE_IGNORE, 0x4d, {KEY_PREVIOUSSONG} },
-	{KE_IGNORE, 0x43, {KEY_NEXTSONG} },
-	{KE_IGNORE, 0x4e, {KEY_NEXTSONG} },
-	{KE_IGNORE, 0x44, {KEY_PLAYPAUSE} },
-	{KE_IGNORE, 0x4f, {KEY_PLAYPAUSE} },
-	{KE_IGNORE, 0x45, {KEY_STOP} },
-	{KE_IGNORE, 0x50, {KEY_STOP} },
-	{KE_IGNORE, 0x48, {KEY_VOLUMEUP} },
-	{KE_IGNORE, 0x49, {KEY_VOLUMEDOWN} },
-	{KE_IGNORE, 0x4a, {KEY_VOLUMEDOWN} },
-	{KE_IGNORE, 0x61, {KEY_SWITCHVIDEOMODE} },
-	{KE_IGNORE, 0x62, {KEY_BRIGHTNESSUP} },
-	{KE_IGNORE, 0x63, {KEY_BRIGHTNESSDOWN} },
 	{KE_KEY, 0x64, {KEY_SWITCHVIDEOMODE} },	/* Display Switch */
-	{KE_IGNORE, 0x81, {KEY_SLEEP} },
-	{KE_KEY, 0x82, {KEY_TOUCHPAD_TOGGLE} },	/* Touch Pad Toggle */
-	{KE_KEY, KEY_TOUCHPAD_ON, {KEY_TOUCHPAD_ON} },
-	{KE_KEY, KEY_TOUCHPAD_OFF, {KEY_TOUCHPAD_OFF} },
-	{KE_IGNORE, 0x83, {KEY_TOUCHPAD_TOGGLE} },
-	{KE_KEY, 0x85, {KEY_TOUCHPAD_TOGGLE} },
+	{KE_KEY, 0x82, {KEY_TOUCHPAD_TOGGLE} },	/* Touch Pad On/Off */
 	{KE_END, 0}
 };
 
 static struct input_dev *acer_wmi_input_dev;
-static struct input_dev *acer_wmi_accel_dev;
 
 struct event_return_value {
 	u8 function;
@@ -148,9 +122,7 @@ struct event_return_value {
  */
 #define ACER_WMID3_GDS_WIRELESS		(1<<0)	/* WiFi */
 #define ACER_WMID3_GDS_THREEG		(1<<6)	/* 3G */
-#define ACER_WMID3_GDS_WIMAX		(1<<7)	/* WiMAX */
 #define ACER_WMID3_GDS_BLUETOOTH	(1<<11)	/* BT */
-#define ACER_WMID3_GDS_TOUCHPAD		(1<<1)	/* Touchpad */
 
 struct lm_input_params {
 	u8 function_num;        /* Function Number */
@@ -166,14 +138,7 @@ struct lm_return_value {
 	u16 reserved;
 } __attribute__((packed));
 
-struct wmid3_gds_set_input_param {     /* Set Device Status input parameter */
-	u8 function_num;        /* Function Number */
-	u8 hotkey_number;       /* Hotkey Number */
-	u16 devices;            /* Set Device */
-	u8 volume_value;        /* Volume Value */
-} __attribute__((packed));
-
-struct wmid3_gds_get_input_param {     /* Get Device Status input parameter */
+struct wmid3_gds_input_param {	/* Get Device Status input parameter */
 	u8 function_num;	/* Function Number */
 	u8 hotkey_number;	/* Hotkey Number */
 	u16 devices;		/* Get Device */
@@ -191,11 +156,6 @@ struct hotkey_function_type_aa {
 	u8 length;
 	u16 handle;
 	u16 commun_func_bitmap;
-	u16 application_func_bitmap;
-	u16 media_func_bitmap;
-	u16 display_func_bitmap;
-	u16 others_func_bitmap;
-	u8 commun_fn_key_number;
 } __attribute__((packed));
 
 /*
@@ -206,7 +166,6 @@ struct hotkey_function_type_aa {
 #define ACER_CAP_BLUETOOTH		(1<<2)
 #define ACER_CAP_BRIGHTNESS		(1<<3)
 #define ACER_CAP_THREEG			(1<<4)
-#define ACER_CAP_ACCEL			(1<<5)
 #define ACER_CAP_ANY			(0xFFFFFFFF)
 
 /*
@@ -216,7 +175,6 @@ enum interface_flags {
 	ACER_AMW0,
 	ACER_AMW0_V2,
 	ACER_WMID,
-	ACER_WMID_v2,
 };
 
 #define ACER_DEFAULT_WIRELESS  0
@@ -232,8 +190,6 @@ static int threeg = -1;
 static int force_series;
 static bool ec_raw_mode;
 static bool has_type_aa;
-static u16 commun_func_bitmap;
-static u8 commun_fn_key_number;
 
 module_param(mailled, int, 0444);
 module_param(brightness, int, 0444);
@@ -334,12 +290,8 @@ static struct quirk_entry quirk_fujitsu_amilo_li_1718 = {
 	.wireless = 2,
 };
 
-static struct quirk_entry quirk_lenovo_ideapad_s205 = {
-	.wireless = 3,
-};
-
 /* The Aspire One has a dummy ACPI-WMI interface - disable it */
-static struct dmi_system_id acer_blacklist[] = {
+static struct dmi_system_id __devinitdata acer_blacklist[] = {
 	{
 		.ident = "Acer Aspire One (SSD)",
 		.matches = {
@@ -484,105 +436,6 @@ static struct dmi_system_id acer_quirks[] = {
 		},
 		.driver_data = &quirk_medion_md_98300,
 	},
-	{
-		.callback = dmi_matched,
-		.ident = "Lenovo Ideapad S205",
-		.matches = {
-			DMI_MATCH(DMI_SYS_VENDOR, "LENOVO"),
-			DMI_MATCH(DMI_PRODUCT_NAME, "10382LG"),
-		},
-		.driver_data = &quirk_lenovo_ideapad_s205,
-	},
-	{
-		.callback = dmi_matched,
-		.ident = "Lenovo Ideapad S205 (Brazos)",
-		.matches = {
-			DMI_MATCH(DMI_SYS_VENDOR, "LENOVO"),
-			DMI_MATCH(DMI_PRODUCT_NAME, "Brazos"),
-		},
-		.driver_data = &quirk_lenovo_ideapad_s205,
-	},
-	{
-		.callback = dmi_matched,
-		.ident = "Lenovo 3000 N200",
-		.matches = {
-			DMI_MATCH(DMI_SYS_VENDOR, "LENOVO"),
-			DMI_MATCH(DMI_PRODUCT_NAME, "0687A31"),
-		},
-		.driver_data = &quirk_fujitsu_amilo_li_1718,
-	},
-	{
-		.callback = dmi_matched,
-		.ident = "Lenovo Ideapad S205-10382JG",
-		.matches = {
-			DMI_MATCH(DMI_SYS_VENDOR, "LENOVO"),
-			DMI_MATCH(DMI_PRODUCT_NAME, "10382JG"),
-		},
-		.driver_data = &quirk_lenovo_ideapad_s205,
-	},
-	{
-		.callback = dmi_matched,
-		.ident = "Lenovo Ideapad S205-1038DPG",
-		.matches = {
-			DMI_MATCH(DMI_SYS_VENDOR, "LENOVO"),
-			DMI_MATCH(DMI_PRODUCT_NAME, "1038DPG"),
-		},
-		.driver_data = &quirk_lenovo_ideapad_s205,
-	},
-	{}
-};
-
-static int video_set_backlight_video_vendor(const struct dmi_system_id *d)
-{
-	interface->capability &= ~ACER_CAP_BRIGHTNESS;
-	pr_info("Brightness must be controlled by generic video driver\n");
-	return 0;
-}
-
-static const struct dmi_system_id video_vendor_dmi_table[] = {
-	{
-		.callback = video_set_backlight_video_vendor,
-		.ident = "Acer TravelMate 4750",
-		.matches = {
-			DMI_MATCH(DMI_BOARD_VENDOR, "Acer"),
-			DMI_MATCH(DMI_PRODUCT_NAME, "TravelMate 4750"),
-		},
-	},
-	{
-		.callback = video_set_backlight_video_vendor,
-		.ident = "Acer Extensa 5235",
-		.matches = {
-			DMI_MATCH(DMI_BOARD_VENDOR, "Acer"),
-			DMI_MATCH(DMI_PRODUCT_NAME, "Extensa 5235"),
-		},
-	},
-	{
-		.callback = video_set_backlight_video_vendor,
-		.ident = "Acer TravelMate 5760",
-		.matches = {
-			DMI_MATCH(DMI_BOARD_VENDOR, "Acer"),
-			DMI_MATCH(DMI_PRODUCT_NAME, "TravelMate 5760"),
-		},
-	},
-	{
-		.callback = video_set_backlight_video_vendor,
-		.ident = "Acer Aspire 5750",
-		.matches = {
-			DMI_MATCH(DMI_BOARD_VENDOR, "Acer"),
-			DMI_MATCH(DMI_PRODUCT_NAME, "Aspire 5750"),
-		},
-	},
-	{
-		/*
-		 * Note no video_set_backlight_video_vendor, we must use the
-		 * acer interface, as there is no native backlight interface.
-		 */
-		.ident = "Acer KAV80",
-		.matches = {
-			DMI_MATCH(DMI_SYS_VENDOR, "Acer"),
-			DMI_MATCH(DMI_PRODUCT_NAME, "KAV80"),
-		},
-	},
 	{}
 };
 
@@ -644,7 +497,8 @@ struct acpi_buffer *result)
 	return status;
 }
 
-static acpi_status AMW0_get_u32(u32 *value, u32 cap)
+static acpi_status AMW0_get_u32(u32 *value, u32 cap,
+struct wmi_interface *iface)
 {
 	int err;
 	u8 result;
@@ -670,12 +524,6 @@ static acpi_status AMW0_get_u32(u32 *value, u32 cap)
 			return AE_OK;
 		case 2:
 			err = ec_read(0x71, &result);
-			if (err)
-				return AE_ERROR;
-			*value = result & 0x1;
-			return AE_OK;
-		case 3:
-			err = ec_read(0x78, &result);
 			if (err)
 				return AE_ERROR;
 			*value = result & 0x1;
@@ -714,7 +562,7 @@ static acpi_status AMW0_get_u32(u32 *value, u32 cap)
 	return AE_OK;
 }
 
-static acpi_status AMW0_set_u32(u32 value, u32 cap)
+static acpi_status AMW0_set_u32(u32 value, u32 cap, struct wmi_interface *iface)
 {
 	struct wmab_args args;
 
@@ -786,33 +634,6 @@ static acpi_status AMW0_find_mailled(void)
 	return AE_OK;
 }
 
-static int AMW0_set_cap_acpi_check_device_found;
-
-static acpi_status AMW0_set_cap_acpi_check_device_cb(acpi_handle handle,
-	u32 level, void *context, void **retval)
-{
-	AMW0_set_cap_acpi_check_device_found = 1;
-	return AE_OK;
-}
-
-static const struct acpi_device_id norfkill_ids[] = {
-	{ "VPC2004", 0},
-	{ "IBM0068", 0},
-	{ "LEN0068", 0},
-	{ "SNY5001", 0},	/* sony-laptop in charge */
-	{ "", 0},
-};
-
-static int AMW0_set_cap_acpi_check_device(void)
-{
-	const struct acpi_device_id *id;
-
-	for (id = norfkill_ids; id->id[0]; id++)
-		acpi_get_devices(id->id, AMW0_set_cap_acpi_check_device_cb,
-				NULL, NULL);
-	return AMW0_set_cap_acpi_check_device_found;
-}
-
 static acpi_status AMW0_set_capabilities(void)
 {
 	struct wmab_args args;
@@ -826,9 +647,7 @@ static acpi_status AMW0_set_capabilities(void)
 	 * work.
 	 */
 	if (wmi_has_guid(AMW0_GUID2)) {
-		if ((quirks != &quirk_unknown) ||
-		    !AMW0_set_cap_acpi_check_device())
-			interface->capability |= ACER_CAP_WIRELESS;
+		interface->capability |= ACER_CAP_WIRELESS;
 		return AE_OK;
 	}
 
@@ -908,7 +727,7 @@ WMI_execute_u32(u32 method_id, u32 in, u32 *out)
 	struct acpi_buffer input = { (acpi_size) sizeof(u32), (void *)(&in) };
 	struct acpi_buffer result = { ACPI_ALLOCATE_BUFFER, NULL };
 	union acpi_object *obj;
-	u32 tmp = 0;
+	u32 tmp;
 	acpi_status status;
 
 	status = wmi_evaluate_method(WMID_GUID1, 1, method_id, &input, &result);
@@ -917,14 +736,11 @@ WMI_execute_u32(u32 method_id, u32 in, u32 *out)
 		return status;
 
 	obj = (union acpi_object *) result.pointer;
-	if (obj) {
-		if (obj->type == ACPI_TYPE_BUFFER &&
-			(obj->buffer.length == sizeof(u32) ||
-			obj->buffer.length == sizeof(u64))) {
-			tmp = *((u32 *) obj->buffer.pointer);
-		} else if (obj->type == ACPI_TYPE_INTEGER) {
-			tmp = (u32) obj->integer.value;
-		}
+	if (obj && obj->type == ACPI_TYPE_BUFFER &&
+		obj->buffer.length == sizeof(u32)) {
+		tmp = *((u32 *) obj->buffer.pointer);
+	} else {
+		tmp = 0;
 	}
 
 	if (out)
@@ -935,7 +751,8 @@ WMI_execute_u32(u32 method_id, u32 in, u32 *out)
 	return status;
 }
 
-static acpi_status WMID_get_u32(u32 *value, u32 cap)
+static acpi_status WMID_get_u32(u32 *value, u32 cap,
+struct wmi_interface *iface)
 {
 	acpi_status status;
 	u8 tmp;
@@ -971,7 +788,7 @@ static acpi_status WMID_get_u32(u32 *value, u32 cap)
 	return status;
 }
 
-static acpi_status WMID_set_u32(u32 value, u32 cap)
+static acpi_status WMID_set_u32(u32 value, u32 cap, struct wmi_interface *iface)
 {
 	u32 method_id = 0;
 	char param;
@@ -1014,181 +831,6 @@ static acpi_status WMID_set_u32(u32 value, u32 cap)
 	return WMI_execute_u32(method_id, (u32)value, NULL);
 }
 
-static acpi_status wmid3_get_device_status(u32 *value, u16 device)
-{
-	struct wmid3_gds_return_value return_value;
-	acpi_status status;
-	union acpi_object *obj;
-	struct wmid3_gds_get_input_param params = {
-		.function_num = 0x1,
-		.hotkey_number = commun_fn_key_number,
-		.devices = device,
-	};
-	struct acpi_buffer input = {
-		sizeof(struct wmid3_gds_get_input_param),
-		&params
-	};
-	struct acpi_buffer output = { ACPI_ALLOCATE_BUFFER, NULL };
-
-	status = wmi_evaluate_method(WMID_GUID3, 0, 0x2, &input, &output);
-	if (ACPI_FAILURE(status))
-		return status;
-
-	obj = output.pointer;
-
-	if (!obj)
-		return AE_ERROR;
-	else if (obj->type != ACPI_TYPE_BUFFER) {
-		kfree(obj);
-		return AE_ERROR;
-	}
-	if (obj->buffer.length != 8) {
-		pr_warn("Unknown buffer length %d\n", obj->buffer.length);
-		kfree(obj);
-		return AE_ERROR;
-	}
-
-	return_value = *((struct wmid3_gds_return_value *)obj->buffer.pointer);
-	kfree(obj);
-
-	if (return_value.error_code || return_value.ec_return_value)
-		pr_warn("Get 0x%x Device Status failed: 0x%x - 0x%x\n",
-			device,
-			return_value.error_code,
-			return_value.ec_return_value);
-	else
-		*value = !!(return_value.devices & device);
-
-	return status;
-}
-
-static acpi_status wmid_v2_get_u32(u32 *value, u32 cap)
-{
-	u16 device;
-
-	switch (cap) {
-	case ACER_CAP_WIRELESS:
-		device = ACER_WMID3_GDS_WIRELESS;
-		break;
-	case ACER_CAP_BLUETOOTH:
-		device = ACER_WMID3_GDS_BLUETOOTH;
-		break;
-	case ACER_CAP_THREEG:
-		device = ACER_WMID3_GDS_THREEG;
-		break;
-	default:
-		return AE_ERROR;
-	}
-	return wmid3_get_device_status(value, device);
-}
-
-static acpi_status wmid3_set_device_status(u32 value, u16 device)
-{
-	struct wmid3_gds_return_value return_value;
-	acpi_status status;
-	union acpi_object *obj;
-	u16 devices;
-	struct wmid3_gds_get_input_param get_params = {
-		.function_num = 0x1,
-		.hotkey_number = commun_fn_key_number,
-		.devices = commun_func_bitmap,
-	};
-	struct acpi_buffer get_input = {
-		sizeof(struct wmid3_gds_get_input_param),
-		&get_params
-	};
-	struct wmid3_gds_set_input_param set_params = {
-		.function_num = 0x2,
-		.hotkey_number = commun_fn_key_number,
-		.devices = commun_func_bitmap,
-	};
-	struct acpi_buffer set_input = {
-		sizeof(struct wmid3_gds_set_input_param),
-		&set_params
-	};
-	struct acpi_buffer output = { ACPI_ALLOCATE_BUFFER, NULL };
-	struct acpi_buffer output2 = { ACPI_ALLOCATE_BUFFER, NULL };
-
-	status = wmi_evaluate_method(WMID_GUID3, 0, 0x2, &get_input, &output);
-	if (ACPI_FAILURE(status))
-		return status;
-
-	obj = output.pointer;
-
-	if (!obj)
-		return AE_ERROR;
-	else if (obj->type != ACPI_TYPE_BUFFER) {
-		kfree(obj);
-		return AE_ERROR;
-	}
-	if (obj->buffer.length != 8) {
-		pr_warn("Unknown buffer length %d\n", obj->buffer.length);
-		kfree(obj);
-		return AE_ERROR;
-	}
-
-	return_value = *((struct wmid3_gds_return_value *)obj->buffer.pointer);
-	kfree(obj);
-
-	if (return_value.error_code || return_value.ec_return_value) {
-		pr_warn("Get Current Device Status failed: 0x%x - 0x%x\n",
-			return_value.error_code,
-			return_value.ec_return_value);
-		return status;
-	}
-
-	devices = return_value.devices;
-	set_params.devices = (value) ? (devices | device) : (devices & ~device);
-
-	status = wmi_evaluate_method(WMID_GUID3, 0, 0x1, &set_input, &output2);
-	if (ACPI_FAILURE(status))
-		return status;
-
-	obj = output2.pointer;
-
-	if (!obj)
-		return AE_ERROR;
-	else if (obj->type != ACPI_TYPE_BUFFER) {
-		kfree(obj);
-		return AE_ERROR;
-	}
-	if (obj->buffer.length != 4) {
-		pr_warn("Unknown buffer length %d\n", obj->buffer.length);
-		kfree(obj);
-		return AE_ERROR;
-	}
-
-	return_value = *((struct wmid3_gds_return_value *)obj->buffer.pointer);
-	kfree(obj);
-
-	if (return_value.error_code || return_value.ec_return_value)
-		pr_warn("Set Device Status failed: 0x%x - 0x%x\n",
-			return_value.error_code,
-			return_value.ec_return_value);
-
-	return status;
-}
-
-static acpi_status wmid_v2_set_u32(u32 value, u32 cap)
-{
-	u16 device;
-
-	switch (cap) {
-	case ACER_CAP_WIRELESS:
-		device = ACER_WMID3_GDS_WIRELESS;
-		break;
-	case ACER_CAP_BLUETOOTH:
-		device = ACER_WMID3_GDS_BLUETOOTH;
-		break;
-	case ACER_CAP_THREEG:
-		device = ACER_WMID3_GDS_THREEG;
-		break;
-	default:
-		return AE_ERROR;
-	}
-	return wmid3_set_device_status(value, device);
-}
-
 static void type_aa_dmi_decode(const struct dmi_header *header, void *dummy)
 {
 	struct hotkey_function_type_aa *type_aa;
@@ -1202,7 +844,6 @@ static void type_aa_dmi_decode(const struct dmi_header *header, void *dummy)
 
 	pr_info("Function bitmap for Communication Button: 0x%x\n",
 		type_aa->commun_func_bitmap);
-	commun_func_bitmap = type_aa->commun_func_bitmap;
 
 	if (type_aa->commun_func_bitmap & ACER_WMID3_GDS_WIRELESS)
 		interface->capability |= ACER_CAP_WIRELESS;
@@ -1210,8 +851,6 @@ static void type_aa_dmi_decode(const struct dmi_header *header, void *dummy)
 		interface->capability |= ACER_CAP_THREEG;
 	if (type_aa->commun_func_bitmap & ACER_WMID3_GDS_BLUETOOTH)
 		interface->capability |= ACER_CAP_BLUETOOTH;
-
-	commun_fn_key_number = type_aa->commun_fn_key_number;
 }
 
 static acpi_status WMID_set_capabilities(void)
@@ -1226,29 +865,24 @@ static acpi_status WMID_set_capabilities(void)
 		return status;
 
 	obj = (union acpi_object *) out.pointer;
-	if (obj) {
-		if (obj->type == ACPI_TYPE_BUFFER &&
-			(obj->buffer.length == sizeof(u32) ||
-			obj->buffer.length == sizeof(u64))) {
-			devices = *((u32 *) obj->buffer.pointer);
-		} else if (obj->type == ACPI_TYPE_INTEGER) {
-			devices = (u32) obj->integer.value;
-		} else {
-			kfree(out.pointer);
-			return AE_ERROR;
-		}
+	if (obj && obj->type == ACPI_TYPE_BUFFER &&
+		obj->buffer.length == sizeof(u32)) {
+		devices = *((u32 *) obj->buffer.pointer);
 	} else {
 		kfree(out.pointer);
 		return AE_ERROR;
 	}
 
-	pr_info("Function bitmap for Communication Device: 0x%x\n", devices);
-	if (devices & 0x07)
+	dmi_walk(type_aa_dmi_decode, NULL);
+	if (!has_type_aa) {
 		interface->capability |= ACER_CAP_WIRELESS;
-	if (devices & 0x40)
 		interface->capability |= ACER_CAP_THREEG;
-	if (devices & 0x10)
-		interface->capability |= ACER_CAP_BLUETOOTH;
+		if (devices & 0x10)
+			interface->capability |= ACER_CAP_BLUETOOTH;
+	}
+
+	/* WMID always provides brightness methods */
+	interface->capability |= ACER_CAP_BRIGHTNESS;
 
 	if (!(devices & 0x20))
 		max_brightness = 0x9;
@@ -1261,10 +895,6 @@ static struct wmi_interface wmid_interface = {
 	.type = ACER_WMID,
 };
 
-static struct wmi_interface wmid_v2_interface = {
-	.type = ACER_WMID_v2,
-};
-
 /*
  * Generic Device (interface-independent)
  */
@@ -1275,23 +905,15 @@ static acpi_status get_u32(u32 *value, u32 cap)
 
 	switch (interface->type) {
 	case ACER_AMW0:
-		status = AMW0_get_u32(value, cap);
+		status = AMW0_get_u32(value, cap, interface);
 		break;
 	case ACER_AMW0_V2:
 		if (cap == ACER_CAP_MAILLED) {
-			status = AMW0_get_u32(value, cap);
+			status = AMW0_get_u32(value, cap, interface);
 			break;
 		}
 	case ACER_WMID:
-		status = WMID_get_u32(value, cap);
-		break;
-	case ACER_WMID_v2:
-		if (cap & (ACER_CAP_WIRELESS |
-			   ACER_CAP_BLUETOOTH |
-			   ACER_CAP_THREEG))
-			status = wmid_v2_get_u32(value, cap);
-		else if (wmi_has_guid(WMID_GUID2))
-			status = WMID_get_u32(value, cap);
+		status = WMID_get_u32(value, cap, interface);
 		break;
 	}
 
@@ -1305,10 +927,10 @@ static acpi_status set_u32(u32 value, u32 cap)
 	if (interface->capability & cap) {
 		switch (interface->type) {
 		case ACER_AMW0:
-			return AMW0_set_u32(value, cap);
+			return AMW0_set_u32(value, cap, interface);
 		case ACER_AMW0_V2:
 			if (cap == ACER_CAP_MAILLED)
-				return AMW0_set_u32(value, cap);
+				return AMW0_set_u32(value, cap, interface);
 
 			/*
 			 * On some models, some WMID methods don't toggle
@@ -1318,21 +940,14 @@ static acpi_status set_u32(u32 value, u32 cap)
 			 */
 			if (cap == ACER_CAP_WIRELESS ||
 				cap == ACER_CAP_BLUETOOTH) {
-				status = WMID_set_u32(value, cap);
+				status = WMID_set_u32(value, cap, interface);
 				if (ACPI_FAILURE(status))
 					return status;
 
-				return AMW0_set_u32(value, cap);
+				return AMW0_set_u32(value, cap, interface);
 			}
 		case ACER_WMID:
-			return WMID_set_u32(value, cap);
-		case ACER_WMID_v2:
-			if (cap & (ACER_CAP_WIRELESS |
-				   ACER_CAP_BLUETOOTH |
-				   ACER_CAP_THREEG))
-				return wmid_v2_set_u32(value, cap);
-			else if (wmi_has_guid(WMID_GUID2))
-				return WMID_set_u32(value, cap);
+			return WMID_set_u32(value, cap, interface);
 		default:
 			return AE_BAD_PARAMETER;
 		}
@@ -1346,12 +961,10 @@ static void __init acer_commandline_init(void)
 	 * These will all fail silently if the value given is invalid, or the
 	 * capability isn't available on the given interface
 	 */
-	if (mailled >= 0)
-		set_u32(mailled, ACER_CAP_MAILLED);
-	if (!has_type_aa && threeg >= 0)
+	set_u32(mailled, ACER_CAP_MAILLED);
+	if (!has_type_aa)
 		set_u32(threeg, ACER_CAP_THREEG);
-	if (brightness >= 0)
-		set_u32(brightness, ACER_CAP_BRIGHTNESS);
+	set_u32(brightness, ACER_CAP_BRIGHTNESS);
 }
 
 /*
@@ -1368,7 +981,7 @@ static struct led_classdev mail_led = {
 	.brightness_set = mail_led_set,
 };
 
-static int acer_led_init(struct device *dev)
+static int __devinit acer_led_init(struct device *dev)
 {
 	return led_classdev_register(dev, &mail_led);
 }
@@ -1410,7 +1023,7 @@ static const struct backlight_ops acer_bl_ops = {
 	.update_status = update_bl_status,
 };
 
-static int acer_backlight_init(struct device *dev)
+static int __devinit acer_backlight_init(struct device *dev)
 {
 	struct backlight_properties props;
 	struct backlight_device *bd;
@@ -1439,58 +1052,76 @@ static void acer_backlight_exit(void)
 	backlight_device_unregister(acer_backlight_device);
 }
 
-/*
- * Accelerometer device
- */
-static acpi_handle gsensor_handle;
-
-static int acer_gsensor_init(void)
+static acpi_status wmid3_get_device_status(u32 *value, u16 device)
 {
+	struct wmid3_gds_return_value return_value;
 	acpi_status status;
-	struct acpi_buffer output;
-	union acpi_object out_obj;
+	union acpi_object *obj;
+	struct wmid3_gds_input_param params = {
+		.function_num = 0x1,
+		.hotkey_number = 0x01,
+		.devices = device,
+	};
+	struct acpi_buffer input = {
+		sizeof(struct wmid3_gds_input_param),
+		&params
+	};
+	struct acpi_buffer output = { ACPI_ALLOCATE_BUFFER, NULL };
 
-	output.length = sizeof(out_obj);
-	output.pointer = &out_obj;
-	status = acpi_evaluate_object(gsensor_handle, "_INI", NULL, &output);
+	status = wmi_evaluate_method(WMID_GUID3, 0, 0x2, &input, &output);
 	if (ACPI_FAILURE(status))
-		return -1;
+		return status;
 
-	return 0;
+	obj = output.pointer;
+
+	if (!obj)
+		return AE_ERROR;
+	else if (obj->type != ACPI_TYPE_BUFFER) {
+		kfree(obj);
+		return AE_ERROR;
+	}
+	if (obj->buffer.length != 8) {
+		pr_warning("Unknown buffer length %d\n", obj->buffer.length);
+		kfree(obj);
+		return AE_ERROR;
+	}
+
+	return_value = *((struct wmid3_gds_return_value *)obj->buffer.pointer);
+	kfree(obj);
+
+	if (return_value.error_code || return_value.ec_return_value)
+		pr_warning("Get Device Status failed: "
+			"0x%x - 0x%x\n", return_value.error_code,
+			return_value.ec_return_value);
+	else
+		*value = !!(return_value.devices & device);
+
+	return status;
 }
 
-static int acer_gsensor_open(struct input_dev *input)
+static acpi_status get_device_status(u32 *value, u32 cap)
 {
-	return acer_gsensor_init();
-}
+	if (wmi_has_guid(WMID_GUID3)) {
+		u16 device;
 
-static int acer_gsensor_event(void)
-{
-	acpi_status status;
-	struct acpi_buffer output;
-	union acpi_object out_obj[5];
+		switch (cap) {
+		case ACER_CAP_WIRELESS:
+			device = ACER_WMID3_GDS_WIRELESS;
+			break;
+		case ACER_CAP_BLUETOOTH:
+			device = ACER_WMID3_GDS_BLUETOOTH;
+			break;
+		case ACER_CAP_THREEG:
+			device = ACER_WMID3_GDS_THREEG;
+			break;
+		default:
+			return AE_ERROR;
+		}
+		return wmid3_get_device_status(value, device);
 
-	if (!has_cap(ACER_CAP_ACCEL))
-		return -1;
-
-	output.length = sizeof(out_obj);
-	output.pointer = out_obj;
-
-	status = acpi_evaluate_object(gsensor_handle, "RDVL", NULL, &output);
-	if (ACPI_FAILURE(status))
-		return -1;
-
-	if (out_obj->package.count != 4)
-		return -1;
-
-	input_report_abs(acer_wmi_accel_dev, ABS_X,
-		(s16)out_obj->package.elements[0].integer.value);
-	input_report_abs(acer_wmi_accel_dev, ABS_Y,
-		(s16)out_obj->package.elements[1].integer.value);
-	input_report_abs(acer_wmi_accel_dev, ABS_Z,
-		(s16)out_obj->package.elements[2].integer.value);
-	input_sync(acer_wmi_accel_dev);
-	return 0;
+	} else {
+		return get_u32(value, cap);
+	}
 }
 
 /*
@@ -1503,15 +1134,9 @@ static void acer_rfkill_update(struct work_struct *ignored)
 	u32 state;
 	acpi_status status;
 
-	if (has_cap(ACER_CAP_WIRELESS)) {
-		status = get_u32(&state, ACER_CAP_WIRELESS);
-		if (ACPI_SUCCESS(status)) {
-			if (quirks->wireless == 3)
-				rfkill_set_hw_state(wireless_rfkill, !state);
-			else
-				rfkill_set_sw_state(wireless_rfkill, !state);
-		}
-	}
+	status = get_u32(&state, ACER_CAP_WIRELESS);
+	if (ACPI_SUCCESS(status))
+		rfkill_set_sw_state(wireless_rfkill, !state);
 
 	if (has_cap(ACER_CAP_BLUETOOTH)) {
 		status = get_u32(&state, ACER_CAP_BLUETOOTH);
@@ -1520,7 +1145,8 @@ static void acer_rfkill_update(struct work_struct *ignored)
 	}
 
 	if (has_cap(ACER_CAP_THREEG) && wmi_has_guid(WMID_GUID3)) {
-		status = get_u32(&state, ACER_WMID3_GDS_THREEG);
+		status = wmid3_get_device_status(&state,
+				ACER_WMID3_GDS_THREEG);
 		if (ACPI_SUCCESS(status))
 			rfkill_set_sw_state(threeg_rfkill, !state);
 	}
@@ -1561,7 +1187,7 @@ static struct rfkill *acer_rfkill_register(struct device *dev,
 	if (!rfkill_dev)
 		return ERR_PTR(-ENOMEM);
 
-	status = get_u32(&state, cap);
+	status = get_device_status(&state, cap);
 
 	err = rfkill_register(rfkill_dev);
 	if (err) {
@@ -1577,24 +1203,19 @@ static struct rfkill *acer_rfkill_register(struct device *dev,
 
 static int acer_rfkill_init(struct device *dev)
 {
-	int err;
-
-	if (has_cap(ACER_CAP_WIRELESS)) {
-		wireless_rfkill = acer_rfkill_register(dev, RFKILL_TYPE_WLAN,
-			"acer-wireless", ACER_CAP_WIRELESS);
-		if (IS_ERR(wireless_rfkill)) {
-			err = PTR_ERR(wireless_rfkill);
-			goto error_wireless;
-		}
-	}
+	wireless_rfkill = acer_rfkill_register(dev, RFKILL_TYPE_WLAN,
+		"acer-wireless", ACER_CAP_WIRELESS);
+	if (IS_ERR(wireless_rfkill))
+		return PTR_ERR(wireless_rfkill);
 
 	if (has_cap(ACER_CAP_BLUETOOTH)) {
 		bluetooth_rfkill = acer_rfkill_register(dev,
 			RFKILL_TYPE_BLUETOOTH, "acer-bluetooth",
 			ACER_CAP_BLUETOOTH);
 		if (IS_ERR(bluetooth_rfkill)) {
-			err = PTR_ERR(bluetooth_rfkill);
-			goto error_bluetooth;
+			rfkill_unregister(wireless_rfkill);
+			rfkill_destroy(wireless_rfkill);
+			return PTR_ERR(bluetooth_rfkill);
 		}
 	}
 
@@ -1603,44 +1224,30 @@ static int acer_rfkill_init(struct device *dev)
 			RFKILL_TYPE_WWAN, "acer-threeg",
 			ACER_CAP_THREEG);
 		if (IS_ERR(threeg_rfkill)) {
-			err = PTR_ERR(threeg_rfkill);
-			goto error_threeg;
+			rfkill_unregister(wireless_rfkill);
+			rfkill_destroy(wireless_rfkill);
+			rfkill_unregister(bluetooth_rfkill);
+			rfkill_destroy(bluetooth_rfkill);
+			return PTR_ERR(threeg_rfkill);
 		}
 	}
 
 	rfkill_inited = true;
 
-	if ((ec_raw_mode || !wmi_has_guid(ACERWMID_EVENT_GUID)) &&
-	    has_cap(ACER_CAP_WIRELESS | ACER_CAP_BLUETOOTH | ACER_CAP_THREEG))
+	if (ec_raw_mode || !wmi_has_guid(ACERWMID_EVENT_GUID))
 		schedule_delayed_work(&acer_rfkill_work,
 			round_jiffies_relative(HZ));
 
 	return 0;
-
-error_threeg:
-	if (has_cap(ACER_CAP_BLUETOOTH)) {
-		rfkill_unregister(bluetooth_rfkill);
-		rfkill_destroy(bluetooth_rfkill);
-	}
-error_bluetooth:
-	if (has_cap(ACER_CAP_WIRELESS)) {
-		rfkill_unregister(wireless_rfkill);
-		rfkill_destroy(wireless_rfkill);
-	}
-error_wireless:
-	return err;
 }
 
 static void acer_rfkill_exit(void)
 {
-	if ((ec_raw_mode || !wmi_has_guid(ACERWMID_EVENT_GUID)) &&
-	    has_cap(ACER_CAP_WIRELESS | ACER_CAP_BLUETOOTH | ACER_CAP_THREEG))
+	if (ec_raw_mode || !wmi_has_guid(ACERWMID_EVENT_GUID))
 		cancel_delayed_work_sync(&acer_rfkill_work);
 
-	if (has_cap(ACER_CAP_WIRELESS)) {
-		rfkill_unregister(wireless_rfkill);
-		rfkill_destroy(wireless_rfkill);
-	}
+	rfkill_unregister(wireless_rfkill);
+	rfkill_destroy(wireless_rfkill);
 
 	if (has_cap(ACER_CAP_BLUETOOTH)) {
 		rfkill_unregister(bluetooth_rfkill);
@@ -1662,10 +1269,11 @@ static ssize_t show_bool_threeg(struct device *dev,
 {
 	u32 result; \
 	acpi_status status;
-
-	pr_info("This threeg sysfs will be removed in 2012 - used by: %s\n",
-		current->comm);
-	status = get_u32(&result, ACER_CAP_THREEG);
+	if (wmi_has_guid(WMID_GUID3))
+		status = wmid3_get_device_status(&result,
+				ACER_WMID3_GDS_THREEG);
+	else
+		status = get_u32(&result, ACER_CAP_THREEG);
 	if (ACPI_SUCCESS(status))
 		return sprintf(buf, "%u\n", result);
 	return sprintf(buf, "Read error\n");
@@ -1676,10 +1284,8 @@ static ssize_t set_bool_threeg(struct device *dev,
 {
 	u32 tmp = simple_strtoul(buf, NULL, 10);
 	acpi_status status = set_u32(tmp, ACER_CAP_THREEG);
-	pr_info("This threeg sysfs will be removed in 2012 - used by: %s\n",
-		current->comm);
-	if (ACPI_FAILURE(status))
-		return -EINVAL;
+		if (ACPI_FAILURE(status))
+			return -EINVAL;
 	return count;
 }
 static DEVICE_ATTR(threeg, S_IRUGO | S_IWUSR, show_bool_threeg,
@@ -1688,8 +1294,6 @@ static DEVICE_ATTR(threeg, S_IRUGO | S_IWUSR, show_bool_threeg,
 static ssize_t show_interface(struct device *dev, struct device_attribute *attr,
 	char *buf)
 {
-	pr_info("This interface sysfs will be removed in 2012 - used by: %s\n",
-		current->comm);
 	switch (interface->type) {
 	case ACER_AMW0:
 		return sprintf(buf, "AMW0\n");
@@ -1697,8 +1301,6 @@ static ssize_t show_interface(struct device *dev, struct device_attribute *attr,
 		return sprintf(buf, "AMW0 v2\n");
 	case ACER_WMID:
 		return sprintf(buf, "WMID\n");
-	case ACER_WMID_v2:
-		return sprintf(buf, "WMID v2\n");
 	default:
 		return sprintf(buf, "Error!\n");
 	}
@@ -1712,13 +1314,10 @@ static void acer_wmi_notify(u32 value, void *context)
 	union acpi_object *obj;
 	struct event_return_value return_value;
 	acpi_status status;
-	u16 device_state;
-	const struct key_entry *key;
-	u32 scancode;
 
 	status = wmi_get_event_data(value, &response);
 	if (status != AE_OK) {
-		pr_warn("bad event status 0x%x\n", status);
+		pr_warning("bad event status 0x%x\n", status);
 		return;
 	}
 
@@ -1727,12 +1326,12 @@ static void acer_wmi_notify(u32 value, void *context)
 	if (!obj)
 		return;
 	if (obj->type != ACPI_TYPE_BUFFER) {
-		pr_warn("Unknown response received %d\n", obj->type);
+		pr_warning("Unknown response received %d\n", obj->type);
 		kfree(obj);
 		return;
 	}
 	if (obj->buffer.length != 8) {
-		pr_warn("Unknown buffer length %d\n", obj->buffer.length);
+		pr_warning("Unknown buffer length %d\n", obj->buffer.length);
 		kfree(obj);
 		return;
 	}
@@ -1742,41 +1341,26 @@ static void acer_wmi_notify(u32 value, void *context)
 
 	switch (return_value.function) {
 	case WMID_HOTKEY_EVENT:
-		device_state = return_value.device_state;
-		pr_debug("device state: 0x%x\n", device_state);
-
-		key = sparse_keymap_entry_from_scancode(acer_wmi_input_dev,
-							return_value.key_num);
-		if (!key) {
-			pr_warn("Unknown key number - 0x%x\n",
-				return_value.key_num);
-		} else {
-			scancode = return_value.key_num;
-			switch (key->keycode) {
-			case KEY_WLAN:
-			case KEY_BLUETOOTH:
-				if (has_cap(ACER_CAP_WIRELESS))
-					rfkill_set_sw_state(wireless_rfkill,
-						!(device_state & ACER_WMID3_GDS_WIRELESS));
-				if (has_cap(ACER_CAP_THREEG))
-					rfkill_set_sw_state(threeg_rfkill,
-						!(device_state & ACER_WMID3_GDS_THREEG));
-				if (has_cap(ACER_CAP_BLUETOOTH))
-					rfkill_set_sw_state(bluetooth_rfkill,
-						!(device_state & ACER_WMID3_GDS_BLUETOOTH));
-				break;
-			case KEY_TOUCHPAD_TOGGLE:
-				scancode = (device_state & ACER_WMID3_GDS_TOUCHPAD) ?
-						KEY_TOUCHPAD_ON : KEY_TOUCHPAD_OFF;
-			}
-			sparse_keymap_report_event(acer_wmi_input_dev, scancode, 1, true);
+		if (return_value.device_state) {
+			u16 device_state = return_value.device_state;
+			pr_debug("deivces states: 0x%x\n", device_state);
+			if (has_cap(ACER_CAP_WIRELESS))
+				rfkill_set_sw_state(wireless_rfkill,
+				!(device_state & ACER_WMID3_GDS_WIRELESS));
+			if (has_cap(ACER_CAP_BLUETOOTH))
+				rfkill_set_sw_state(bluetooth_rfkill,
+				!(device_state & ACER_WMID3_GDS_BLUETOOTH));
+			if (has_cap(ACER_CAP_THREEG))
+				rfkill_set_sw_state(threeg_rfkill,
+				!(device_state & ACER_WMID3_GDS_THREEG));
 		}
-		break;
-	case WMID_ACCEL_EVENT:
-		acer_gsensor_event();
+		if (!sparse_keymap_report_event(acer_wmi_input_dev,
+				return_value.key_num, 1, true))
+			pr_warning("Unknown key number - 0x%x\n",
+				return_value.key_num);
 		break;
 	default:
-		pr_warn("Unknown function number - %d - %d\n",
+		pr_warning("Unknown function number - %d - %d\n",
 			return_value.function, return_value.key_num);
 		break;
 	}
@@ -1805,7 +1389,7 @@ wmid3_set_lm_mode(struct lm_input_params *params,
 		return AE_ERROR;
 	}
 	if (obj->buffer.length != 4) {
-		pr_warn("Unknown buffer length %d\n", obj->buffer.length);
+		pr_warning("Unknown buffer length %d\n", obj->buffer.length);
 		kfree(obj);
 		return AE_ERROR;
 	}
@@ -1830,11 +1414,11 @@ static int acer_wmi_enable_ec_raw(void)
 	status = wmid3_set_lm_mode(&params, &return_value);
 
 	if (return_value.error_code || return_value.ec_return_value)
-		pr_warn("Enabling EC raw mode failed: 0x%x - 0x%x\n",
-			return_value.error_code,
-			return_value.ec_return_value);
+		pr_warning("Enabling EC raw mode failed: "
+		       "0x%x - 0x%x\n", return_value.error_code,
+		       return_value.ec_return_value);
 	else
-		pr_info("Enabled EC raw mode\n");
+		pr_info("Enabled EC raw mode");
 
 	return status;
 }
@@ -1853,90 +1437,11 @@ static int acer_wmi_enable_lm(void)
 	status = wmid3_set_lm_mode(&params, &return_value);
 
 	if (return_value.error_code || return_value.ec_return_value)
-		pr_warn("Enabling Launch Manager failed: 0x%x - 0x%x\n",
-			return_value.error_code,
-			return_value.ec_return_value);
+		pr_warning("Enabling Launch Manager failed: "
+		       "0x%x - 0x%x\n", return_value.error_code,
+		       return_value.ec_return_value);
 
 	return status;
-}
-
-#define ACER_WMID_ACCEL_HID	"BST0001"
-
-static acpi_status __init acer_wmi_get_handle_cb(acpi_handle ah, u32 level,
-						void *ctx, void **retval)
-{
-	struct acpi_device *dev;
-
-	if (!strcmp(ctx, "SENR")) {
-		if (acpi_bus_get_device(ah, &dev))
-			return AE_OK;
-		if (strcmp(ACER_WMID_ACCEL_HID, acpi_device_hid(dev)))
-			return AE_OK;
-	} else
-		return AE_OK;
-
-	*(acpi_handle *)retval = ah;
-
-	return AE_CTRL_TERMINATE;
-}
-
-static int __init acer_wmi_get_handle(const char *name, const char *prop,
-					acpi_handle *ah)
-{
-	acpi_status status;
-	acpi_handle handle;
-
-	BUG_ON(!name || !ah);
-
-	handle = NULL;
-	status = acpi_get_devices(prop, acer_wmi_get_handle_cb,
-					(void *)name, &handle);
-	if (ACPI_SUCCESS(status) && handle) {
-		*ah = handle;
-		return 0;
-	} else {
-		return -ENODEV;
-	}
-}
-
-static int __init acer_wmi_accel_setup(void)
-{
-	int err;
-
-	err = acer_wmi_get_handle("SENR", ACER_WMID_ACCEL_HID, &gsensor_handle);
-	if (err)
-		return err;
-
-	interface->capability |= ACER_CAP_ACCEL;
-
-	acer_wmi_accel_dev = input_allocate_device();
-	if (!acer_wmi_accel_dev)
-		return -ENOMEM;
-
-	acer_wmi_accel_dev->open = acer_gsensor_open;
-
-	acer_wmi_accel_dev->name = "Acer BMA150 accelerometer";
-	acer_wmi_accel_dev->phys = "wmi/input1";
-	acer_wmi_accel_dev->id.bustype = BUS_HOST;
-	acer_wmi_accel_dev->evbit[0] = BIT_MASK(EV_ABS);
-	input_set_abs_params(acer_wmi_accel_dev, ABS_X, -16384, 16384, 0, 0);
-	input_set_abs_params(acer_wmi_accel_dev, ABS_Y, -16384, 16384, 0, 0);
-	input_set_abs_params(acer_wmi_accel_dev, ABS_Z, -16384, 16384, 0, 0);
-
-	err = input_register_device(acer_wmi_accel_dev);
-	if (err)
-		goto err_free_dev;
-
-	return 0;
-
-err_free_dev:
-	input_free_device(acer_wmi_accel_dev);
-	return err;
-}
-
-static void acer_wmi_accel_destroy(void)
-{
-	input_unregister_device(acer_wmi_accel_dev);
 }
 
 static int __init acer_wmi_input_setup(void)
@@ -2000,14 +1505,9 @@ static u32 get_wmid_devices(void)
 		return 0;
 
 	obj = (union acpi_object *) out.pointer;
-	if (obj) {
-		if (obj->type == ACPI_TYPE_BUFFER &&
-			(obj->buffer.length == sizeof(u32) ||
-			obj->buffer.length == sizeof(u64))) {
-			devices = *((u32 *) obj->buffer.pointer);
-		} else if (obj->type == ACPI_TYPE_INTEGER) {
-			devices = (u32) obj->integer.value;
-		}
+	if (obj && obj->type == ACPI_TYPE_BUFFER &&
+		obj->buffer.length == sizeof(u32)) {
+		devices = *((u32 *) obj->buffer.pointer);
 	}
 
 	kfree(out.pointer);
@@ -2017,7 +1517,7 @@ static u32 get_wmid_devices(void)
 /*
  * Platform device
  */
-static int acer_platform_probe(struct platform_device *device)
+static int __devinit acer_platform_probe(struct platform_device *device)
 {
 	int err;
 
@@ -2060,7 +1560,8 @@ static int acer_platform_remove(struct platform_device *device)
 	return 0;
 }
 
-static int acer_suspend(struct device *dev)
+static int acer_platform_suspend(struct platform_device *dev,
+pm_message_t state)
 {
 	u32 value;
 	struct acer_data *data = &interface->data;
@@ -2082,7 +1583,7 @@ static int acer_suspend(struct device *dev)
 	return 0;
 }
 
-static int acer_resume(struct device *dev)
+static int acer_platform_resume(struct platform_device *device)
 {
 	struct acer_data *data = &interface->data;
 
@@ -2095,13 +1596,8 @@ static int acer_resume(struct device *dev)
 	if (has_cap(ACER_CAP_BRIGHTNESS))
 		set_u32(data->brightness, ACER_CAP_BRIGHTNESS);
 
-	if (has_cap(ACER_CAP_ACCEL))
-		acer_gsensor_init();
-
 	return 0;
 }
-
-static SIMPLE_DEV_PM_OPS(acer_pm, acer_suspend, acer_resume);
 
 static void acer_platform_shutdown(struct platform_device *device)
 {
@@ -2118,10 +1614,11 @@ static struct platform_driver acer_platform_driver = {
 	.driver = {
 		.name = "acer-wmi",
 		.owner = THIS_MODULE,
-		.pm = &acer_pm,
 	},
 	.probe = acer_platform_probe,
 	.remove = acer_platform_remove,
+	.suspend = acer_platform_suspend,
+	.resume = acer_platform_resume,
 	.shutdown = acer_platform_shutdown,
 };
 
@@ -2209,20 +1706,12 @@ static int __init acer_wmi_init(void)
 	if (!wmi_has_guid(AMW0_GUID1) && wmi_has_guid(WMID_GUID1))
 		interface = &wmid_interface;
 
-	if (wmi_has_guid(WMID_GUID3))
-		interface = &wmid_v2_interface;
-
-	if (interface)
-		dmi_walk(type_aa_dmi_decode, NULL);
-
 	if (wmi_has_guid(WMID_GUID2) && interface) {
-		if (!has_type_aa && ACPI_FAILURE(WMID_set_capabilities())) {
+		if (ACPI_FAILURE(WMID_set_capabilities())) {
 			pr_err("Unable to detect available WMID devices\n");
 			return -ENODEV;
 		}
-		/* WMID always provides brightness methods */
-		interface->capability |= ACER_CAP_BRIGHTNESS;
-	} else if (!wmi_has_guid(WMID_GUID2) && interface && !has_type_aa) {
+	} else if (!wmi_has_guid(WMID_GUID2) && interface) {
 		pr_err("No WMID device detection method found\n");
 		return -ENODEV;
 	}
@@ -2246,14 +1735,10 @@ static int __init acer_wmi_init(void)
 
 	set_quirks();
 
-	if (dmi_check_system(video_vendor_dmi_table))
-		acpi_video_dmi_promote_vendor();
-	if (acpi_video_backlight_support()) {
+	if (acpi_video_backlight_support() && has_cap(ACER_CAP_BRIGHTNESS)) {
 		interface->capability &= ~ACER_CAP_BRIGHTNESS;
-		pr_info("Brightness must be controlled by acpi video driver\n");
-	} else {
-		pr_info("Disabling ACPI video driver\n");
-		acpi_video_unregister();
+		pr_info("Brightness must be controlled by "
+		       "generic video driver\n");
 	}
 
 	if (wmi_has_guid(WMID_GUID3)) {
@@ -2274,14 +1759,11 @@ static int __init acer_wmi_init(void)
 		err = acer_wmi_input_setup();
 		if (err)
 			return err;
-		err = acer_wmi_accel_setup();
-		if (err && err != -ENODEV)
-			pr_warn("Cannot enable accelerometer\n");
 	}
 
 	err = platform_driver_register(&acer_platform_driver);
 	if (err) {
-		pr_err("Unable to register platform driver\n");
+		pr_err("Unable to register platform driver.\n");
 		goto error_platform_register;
 	}
 
@@ -2322,8 +1804,6 @@ error_device_alloc:
 error_platform_register:
 	if (wmi_has_guid(ACERWMID_EVENT_GUID))
 		acer_wmi_input_destroy();
-	if (has_cap(ACER_CAP_ACCEL))
-		acer_wmi_accel_destroy();
 
 	return err;
 }
@@ -2332,9 +1812,6 @@ static void __exit acer_wmi_exit(void)
 {
 	if (wmi_has_guid(ACERWMID_EVENT_GUID))
 		acer_wmi_input_destroy();
-
-	if (has_cap(ACER_CAP_ACCEL))
-		acer_wmi_accel_destroy();
 
 	remove_sysfs(acer_platform_device);
 	remove_debugfs();

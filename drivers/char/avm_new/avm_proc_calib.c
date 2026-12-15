@@ -23,6 +23,9 @@ static struct _calib_list {
 }calib_list[] = {
     { .type = WLAN,   .proc_device = PROC_CALIBDIR"/wlan"   },
     { .type = WLAN2,  .proc_device = PROC_CALIBDIR"/wlan2"  },
+#if defined(AVM_CALIB_WLAN3)
+    { .type = WLAN3,  .proc_device = PROC_CALIBDIR"/wlan3"  },
+#endif
     { .type = DECT,   .proc_device = PROC_CALIBDIR"/dect"   },
     { .type = DOCSIS, .proc_device = PROC_CALIBDIR"/docsis" },
     { .type = DSL,    .proc_device = PROC_CALIBDIR"/dsl"    },

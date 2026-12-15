@@ -1,7 +1,7 @@
 
 TARGET		 := "isdn_oslib"
 
-EXTRA_CFLAGS += -D__CAPI_OSLIB__ -Wall -Wextra
+EXTRA_CFLAGS += -D__CAPI_OSLIB__ -Wall -Wextra -Wno-unused-parameter
 
 ifneq ($(CONFIG_CAPI_OSLIB_DEBUG),y)
 EXTRA_CFLAGS		+= -DNDEBUG 

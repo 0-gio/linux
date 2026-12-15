@@ -64,22 +64,6 @@ struct _avm_event_queue free_Datas;
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int atomic_sub_and_test_zero(unsigned int *Addr, unsigned int value) {
-    int ret = 0;
-    unsigned long flags;
-    LOCAL_LOCK();
-    if(*Addr) {
-        *Addr -= value;
-    }
-    if(*Addr == 0) {
-        ret = 1;
-    }
-    LOCAL_UNLOCK();
-    return ret;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 int avm_event_deinit2(void) {
     if(free_Items.data) {
         /*--- check if all Items are in free Queue ---*/
@@ -207,7 +191,7 @@ struct _avm_event_data *avm_event_alloc_data(void) {
 
     LOCAL_UNLOCK();
 
-    D->link_count  = 0;
+    atomic_set(&D->link_count, 0);
     D->data        = NULL;
     D->data_length = 0;
     return D;
@@ -218,7 +202,7 @@ struct _avm_event_data *avm_event_alloc_data(void) {
 void avm_event_free_data(struct _avm_event_data *D) {
     unsigned long flags;
 
-    if(atomic_sub_and_test_zero(&(D->link_count), 1) == 0) {
+    if (atomic_dec_and_test(&D->link_count) == 0) {
         return;
     }
     kfree(D->data);

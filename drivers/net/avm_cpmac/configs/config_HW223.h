@@ -37,7 +37,7 @@ avmnet_device_t hw223_avmnet_avm_device_0 =
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = ifx_ppa_setup_eth,
    .device_setup_priv = ifx_ppa_setup_priv,
-   .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_WAN | AVMNET_CONFIG_FLAG_SWITCH_WAN,
+   .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_WAN | AVMNET_CONFIG_FLAG_SWITCH_WAN | AVMNET_CONFIG_FLAG_USE_GPON,
    .mac_module        = &hw223_avmnet_mac_7port_0,
    .etht_stat         = {
                             DEFAULT_HW_STATS,

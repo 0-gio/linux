@@ -133,21 +133,3 @@ int avm_power_cpuidle_init(void){
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
     return 0;
 }
-#ifdef CONFIG_AVM_POWER_MODULE
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void avm_power_cpuidle_exit(void){
-#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-    if(cpu_idle_eventhandle) {
-      avm_event_source_release(cpu_idle_eventhandle);
-      cpu_idle_eventhandle = NULL;
-    }
-#if defined(CONFIG_AVM_EVENT_20)
-    if(cpu_run_eventhandle) {
-      avm_event_source_release(cpu_run_eventhandle);
-      cpu_run_eventhandle = NULL;
-    }
-#endif/*--- #if defined(CONFIG_AVM_EVENT_20) ---*/
-#endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
-}
-#endif/*--- #ifdef CONFIG_AVM_POWER_MODULE ---*/

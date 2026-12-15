@@ -200,7 +200,7 @@ static void checkpoint_node_established(void *private __attribute__((unused)),
         goto err_out;
     }
 
-    remote_event_sink_handle = avm_event_sink_register("avm_event_checkpint_sink",
+    remote_event_sink_handle = avm_event_sink_register("avm_event_checkpoint_sink",
                                                             avm_event_build_id_mask(&id_mask, 1, avm_event_id_checkpoint),
                                                             avm_event_checkpoint_remote_sink,
                                                             NULL

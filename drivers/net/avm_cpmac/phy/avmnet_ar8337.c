@@ -1640,6 +1640,7 @@ static int bridge_add_pa_session(struct avm_pa_session *avm_pa_session)
     unsigned int negress = 0;
     struct avm_pa_pid_hwinfo *ingress_hw;
     struct avm_pa_pid_hwinfo *egress_hw;
+    struct avm_pa_egress     *avm_egress;
     struct aths17_context *ctx = NULL;
     struct acl_rule *acl_rule;
     struct acl_pattern_mac *mac_pattern;
@@ -1705,8 +1706,8 @@ static int bridge_add_pa_session(struct avm_pa_session *avm_pa_session)
     mac_pattern->da[5] = avm_pa_session->bsession->ethh.h_dest[1];
 #endif
 
-    for(n = 0; n < avm_pa_session->negress; n++) {
-        egress_hw = avm_pa_pid_get_hwinfo(avm_pa_session->egress[n].pid_handle);
+    avm_pa_for_each_egress(avm_egress, avm_pa_session) {
+        egress_hw = avm_pa_pid_get_hwinfo(avm_egress->pid_handle);
         if(egress_hw && (egress_hw->flags & (AVMNET_DEVICE_IFXPPA_ETH_LAN))) {
             /* TODO IFX flag?! */
             action->des_port |= 1 << (egress_hw->port_number);

@@ -18,11 +18,7 @@
 #endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 #include <asm/mach_avm.h>
 #if defined(CONFIG_AVM_ENHANCED) 
-
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 39)
-//#include <asm/avm_enh/avm_enh.h>
-#endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 39) ---*/
-
+#include <asm/avm_enh/avm_enh.h>
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)

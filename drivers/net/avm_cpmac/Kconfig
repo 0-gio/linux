@@ -53,7 +53,7 @@ config AVM_CPMAC_ATH_PPA
       Supports direct MAC routing in the switch
 
 config AVM_CPMAC_ATH_PPA_HNAT
-    bool "Support PPA like functions for Atheros hardware"
+    bool "Support PPA like functions for HNAT on Atheros hardware"
     depends on AVM_CPMAC_ATH_PPA
     default n
     help

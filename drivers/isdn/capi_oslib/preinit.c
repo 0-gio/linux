@@ -32,47 +32,47 @@
 char *PREINIT_Params = "\0\0\0\0"; /*----- cmd == 1 --###*/
 
 typedef enum {
-    wait_for_cmd,
-    wait_for_len,
-    wait_for_params
+	wait_for_cmd,
+	wait_for_len,
+	wait_for_params
 } _state;
 
 /*-----------------------------##########################*/
 void PREINIT(unsigned long data) {
 
-    static _state state = wait_for_cmd;
-    static char **store = 0;
-    static unsigned long len = 0;
-    static int anz = 0;
+	static _state state = wait_for_cmd;
+	static char **store = 0;
+	static unsigned long len = 0;
+	static int anz = 0;
 
-    switch (state) {
-        /*-----------------------------##########################*/
-        case wait_for_cmd:
-            if (data == 1)
-                store = &PREINIT_Params;
-            else
-                store = 0;
-            state = wait_for_len;
-            break;
-        /*-----------------------------##########################*/
-        case wait_for_len:
-            anz = 0;
-            len = (int)data;
-            if (store != 0) {
-                *store = (char *)malloc((unsigned)len+4);
-                if(*store) {
-                    memset(*store, 0, (unsigned)len+4);
-                }
-            }
-            state = wait_for_params;
-            break;
-        /*-----------------------------##########################*/
-        case wait_for_params:
-            if (store != 0)
-                memcpy ((*store)+anz, &data, 4);
-            anz += 4;
-            if (anz >= len)
-                state = wait_for_cmd;
-            break;
-    }
+	switch (state) {
+		/*-----------------------------##########################*/
+		case wait_for_cmd:
+			if (data == 1)
+				store = &PREINIT_Params;
+			else
+				store = 0;
+			state = wait_for_len;
+			break;
+		/*-----------------------------##########################*/
+		case wait_for_len:
+			anz = 0;
+			len = (int)data;
+			if (store != 0) {
+				*store = (char *)malloc((unsigned)len+4);
+				if(*store) {
+					memset(*store, 0, (unsigned)len+4);
+				}
+			}
+			state = wait_for_params;
+			break;
+		/*-----------------------------##########################*/
+		case wait_for_params:
+			if (store != 0)
+				memcpy ((*store)+anz, &data, 4);
+			anz += 4;
+			if (anz >= len)
+				state = wait_for_cmd;
+			break;
+	}
 }
