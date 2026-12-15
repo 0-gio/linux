@@ -26,6 +26,7 @@
 #include <linux/netfilter/nf_conntrack_common.h>
 #include <linux/netfilter_ipv4/ip_tables.h>
 #include <linux/proc_fs.h>
+#include <linux/version.h>
 
 #define LFP_DEBUG 0
 
@@ -108,7 +109,11 @@ static inline int lfp_func(int pf, unsigned int hook, struct sk_buff *skb)
 }
 
 #ifdef CONFIG_PROC_FS
+#if LINUX_VERSION_CODE > KERNEL_VERSION(3,10,13)
+static int lfp_ctrl(struct file *file, const char __user *buffer, size_t length, loff_t *data)
+#else
 static int lfp_ctrl(struct file *file, const char *buffer, unsigned long length, void *data)
+#endif
 {
 	char s[10];
 
@@ -125,11 +130,24 @@ static int lfp_ctrl(struct file *file, const char *buffer, unsigned long length,
 	return length;	
 }
 
+#if LINUX_VERSION_CODE > KERNEL_VERSION(3,10,13)
+static int lfp_read_proc(struct file *file, __user char *buffer, size_t count, loff_t *data)
+#else
 static int lfp_read_proc(char *page, char **start, off_t off, int count, int *eof, void *data)
+#endif
 {
-	sprintf(page, "%x,%p,%d\n", lfp_ip, lfp_hit_hook, LFP_DEBUG);
+	int len;
+
+#if LINUX_VERSION_CODE > KERNEL_VERSION(3,10,13)
+	char buf[128];
+	len = sprintf(buf, "%x,%p,%d\n", lfp_ip, lfp_hit_hook, LFP_DEBUG);
+	copy_to_user(buffer, buf, len);
+#else
+	len = sprintf(page, "%x,%p,%d\n", lfp_ip, lfp_hit_hook, LFP_DEBUG);
 	*eof = 1;
-        return strlen(page);
+#endif
+
+        return len;
 }
 
 /* Add port to LFP ports list
@@ -229,7 +247,11 @@ int lfp_query_port(unsigned int port)
 	return 0;
 }
 
+#if LINUX_VERSION_CODE > KERNEL_VERSION(3,10,13)
+static int lfp_port_write_proc(struct file *file, const char __user *buffer, size_t length, loff_t *data)
+#else
 static int lfp_port_write_proc(struct file *file, const char *buffer, unsigned long length, void *data)
+#endif
 {
 	unsigned int port = 0;
 
@@ -239,10 +261,18 @@ static int lfp_port_write_proc(struct file *file, const char *buffer, unsigned l
 	return length;
 }
 
+#if LINUX_VERSION_CODE > KERNEL_VERSION(3,10,13)
+static int lfp_port_read_proc(struct file *file, __user char *buffer, size_t count, loff_t *data)
+#else
 static int lfp_port_read_proc(char *page, char **start, off_t off, int count, int *eof, void *data)
+#endif
 {
 	int i, len = 0, c = 0;
 	struct lfp_port_s *p;
+
+#if LINUX_VERSION_CODE > KERNEL_VERSION(3,10,13)
+	char buf[128];
+#endif
 
 	if (next_slot < NR_STATIC_LFP_PORTS || next_slot >= NR_ALL_LFP_PORTS)
 		next_slot = NR_STATIC_LFP_PORTS;
@@ -255,32 +285,61 @@ static int lfp_port_read_proc(char *page, char **start, off_t off, int count, in
 	for (i = NR_STATIC_LFP_PORTS, p = &lfp_ports[NR_STATIC_LFP_PORTS]; i < NR_ALL_LFP_PORTS; ++i, ++p) {
 		if (!p->port)
 			continue;
-
+#if LINUX_VERSION_CODE > KERNEL_VERSION(3,10,13)
+		len += sprintf(buf + len, "%d%c\n", p->port, (c || i != next_slot)?' ':'*');
+#else
 		len += sprintf(page + len, "%d%c\n", p->port, (c || i != next_slot)?' ':'*');
+#endif
 	}
 
+#if LINUX_VERSION_CODE > KERNEL_VERSION(3,10,13)
+	copy_to_user(buffer, buf, len);
+#else
 	*eof = 1;
+#endif
+
         return len;
 }
 #endif	/* CONFIG_PROC_FS */
+
+#ifdef CONFIG_PROC_FS
+#if LINUX_VERSION_CODE > KERNEL_VERSION(3,10,13)
+static const struct file_operations lfpctrl_proc_ops = {
+	.read		= lfp_read_proc,
+	.write		= lfp_ctrl,
+};
+
+static const struct file_operations lfp_ports_ctrl_proc_ops = {
+	.read		= lfp_port_read_proc,
+	.write		= lfp_port_write_proc,
+};
+#endif
+#endif
 
 static int __init init(void)
 {
 #ifdef CONFIG_PROC_FS
 	struct proc_dir_entry *p;
 
+#if LINUX_VERSION_CODE > KERNEL_VERSION(3,10,13)
+	p = proc_create("lfpctrl", 0600, init_net.proc_net, &lfpctrl_proc_ops);
+#else
 	p = create_proc_entry("lfpctrl", 0600, init_net.proc_net);
-
 	if (p) {
 		p->read_proc = lfp_read_proc;
 		p->write_proc = lfp_ctrl;
 	}
+#endif
 
+#if LINUX_VERSION_CODE > KERNEL_VERSION(3,10,13)
+	p = proc_create("lfp_ports_ctrl", 0600, init_net.proc_net, &lfp_ports_ctrl_proc_ops);
+#else
 	p = create_proc_entry("lfp_ports_ctrl", 0600, init_net.proc_net);
 	if (p) {
 		p->read_proc = lfp_port_read_proc;
 		p->write_proc = lfp_port_write_proc;
 	}
+#endif
 #endif
 	// it will be enabled later
 	lfp_hit_hook_func (NULL);

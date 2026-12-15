@@ -71,7 +71,7 @@
 #endif
 //#include <asm/system.h>
 //asus
-#define	MTD_JFFS2_PART_SIZE	0x100000
+//#define	MTD_JFFS2_PART_SIZE	0x100000
 int ranand_read(char *buf, unsigned int from, int datalen);
 //asus
 
@@ -103,15 +103,23 @@ unsigned int CFG_BLOCKSIZE;
 #ifdef RW_ROOTFS
 #define FILE_SYSTEM_START_ADDRESS	(LARGE_MTD_BOOT_PART_SIZE +  LARGE_MTD_CONFIG_PART_SIZE + LARGE_MTD_FACTORY_PART_SIZE)
 #else
-#define FILE_SYSTEM_START_ADDRESS	IMAGE1_SIZE
+//#define FILE_SYSTEM_START_ADDRESS	IMAGE1_SIZE
+#define FILE_SYSTEM_START_ADDRESS	(IMAGE1_SIZE - MTD_JFFS2_PART_SIZE - 0x80000)	/* 0x80000? asus add for the boundry of skip_bad_block */
 #endif
 #ifdef CONFIG_RT2880_ROOTFS_IN_FLASH
 #define NAND_MTD_ROOTFS_PARTITION_NO            5
 #endif
 static int shift_on_bbt = 0;
+static int is_skip_bad_block(struct mtd_info *mtd, int page);
 extern void nand_bbt_set(struct mtd_info *mtd, int page, int flag);
 extern int nand_bbt_get(struct mtd_info *mtd, int page);
 int mtk_nand_read_oob_hw(struct mtd_info *mtd, struct nand_chip *chip, int page);
+#endif
+
+#if defined(CONFIG_SUPPORT_OPENWRT)
+int OpenWRT_rootfs_upgrading = 0;
+unsigned int rootfs_data_offset = 0;
+unsigned int rootfs_offset = 0;
 #endif
 
 //#define PMT 							1
@@ -883,7 +891,10 @@ static bool mtk_nand_check_bch_error(struct mtd_info *mtd, u8 * pDataBuf, u32 u4
         }
         if ((correct_count > 2) && bRet)
         {
-            mtd->ecc_stats.corrected++;
+#if defined(SKIP_BAD_BLOCK)
+		if (!is_skip_bad_block(mtd, u4PageAddr))
+#endif
+            		mtd->ecc_stats.corrected++;
         } else
         {
             printk(KERN_INFO "Less than 2 bit error, ignore\n");
@@ -915,10 +926,16 @@ static bool mtk_nand_check_bch_error(struct mtd_info *mtd, u8 * pDataBuf, u32 u4
                     u4ErrByteLoc = u4ErrBitLoc1th / 8;
                     u4BitOffset = u4ErrBitLoc1th % 8;
                     pDataBuf[u4ErrByteLoc] = pDataBuf[u4ErrByteLoc] ^ (1 << u4BitOffset);
-                    mtd->ecc_stats.corrected++;
+#if defined(SKIP_BAD_BLOCK)
+		    if (!is_skip_bad_block(mtd, u4PageAddr))
+#endif
+                        mtd->ecc_stats.corrected++;
                 } else
                 {
-                    mtd->ecc_stats.failed++;
+#if defined(SKIP_BAD_BLOCK)
+		    if (!is_skip_bad_block(mtd, u4PageAddr))
+#endif
+                    mtd->ecc_stats.corrected++;
                     //printk(KERN_ERR"UnCorrectable ErrLoc=%d\n", au4ErrBitLoc[i]);
                 }
                 u4ErrBitLoc2nd = (au4ErrBitLoc[i] >> 16) & 0x1FFF;
@@ -929,10 +946,16 @@ static bool mtk_nand_check_bch_error(struct mtd_info *mtd, u8 * pDataBuf, u32 u4
                         u4ErrByteLoc = u4ErrBitLoc2nd / 8;
                         u4BitOffset = u4ErrBitLoc2nd % 8;
                         pDataBuf[u4ErrByteLoc] = pDataBuf[u4ErrByteLoc] ^ (1 << u4BitOffset);
-                        mtd->ecc_stats.corrected++;
+#if defined(SKIP_BAD_BLOCK)
+			if (!is_skip_bad_block(mtd, u4PageAddr))
+#endif
+                            mtd->ecc_stats.corrected++;
                     } else
                     {
-                        mtd->ecc_stats.failed++;
+#if defined(SKIP_BAD_BLOCK)
+		    	if (!is_skip_bad_block(mtd, u4PageAddr))
+#endif
+                        mtd->ecc_stats.corrected++;
                         //printk(KERN_ERR"UnCorrectable High ErrLoc=%d\n", au4ErrBitLoc[i]);
                     }
                 }
@@ -2300,6 +2323,20 @@ static int block_remap(struct mtd_info *mtd, int block)
 		printk("ERROR!! can not find start_blk and end_blk\n");
 		return -1;
 	}
+#if defined(CONFIG_SUPPORT_OPENWRT)
+	if ((block >= (rootfs_offset >> chip->phys_erase_shift)) && (block < (rootfs_data_offset >> chip->phys_erase_shift)))
+	{
+		if (OpenWRT_rootfs_upgrading)
+		{
+			//printk("OpenWRT_rootfs_upgrading = 1 force unmap block %x\n", block);
+			return block;
+		}
+		start_blk = rootfs_offset >> chip->phys_erase_shift;
+		end_blk = rootfs_data_offset >> chip->phys_erase_shift;
+	}
+	else
+		return block;
+#endif
 
 	block_offset = block - start_blk;
 	for (j = start_blk; j <= end_blk;j++)
@@ -2339,7 +2376,10 @@ static int block_remap(struct mtd_info *mtd, int block)
 
 int check_block_remap(struct mtd_info *mtd, int block)
 {
-	if (shift_on_bbt)
+	struct nand_chip *chip = mtd->priv;
+	int page_per_block_bit = chip->phys_erase_shift - chip->page_shift;
+
+	if ((shift_on_bbt) && (is_skip_bad_block(mtd, (block << page_per_block_bit))))
 		return  block_remap(mtd, block);
 	else
 		return block;
@@ -3293,6 +3333,18 @@ static int mtk_nand_erase(struct mtd_info *mtd, int page)
     int page_in_block = page % page_per_block;
     int block = page / page_per_block;
 	int mapped_block = block;
+
+#if defined(CONFIG_SUPPORT_OPENWRT)
+	if (((page << chip->page_shift) >= (int)rootfs_offset) && ((page << chip->page_shift) < (int)rootfs_data_offset))
+	{
+		if (!OpenWRT_rootfs_upgrading)
+		{
+			OpenWRT_rootfs_upgrading = 1;
+			//printk("OpenWRT_rootfs_upgrading = 1\n");
+		}
+		//printk("Erasing page = %x\n", page);
+	}
+#endif
 
 #if defined(SKIP_BAD_BLOCK)
 	if (!is_skip_bad_block(mtd, page))
@@ -4404,6 +4456,7 @@ int mtk_nand_probe()
     u8 ext_id1, ext_id2, ext_id3;
     int i;
 
+#if 0
 //asus
 	loff_t offs;
 	struct __image_header {
@@ -4420,6 +4473,7 @@ int mtk_nand_probe()
 		uint8_t p[4];
 	} u;
 //asus
+#endif
 		
 	{	
 		u32 data;
@@ -4724,6 +4778,10 @@ int mtk_nand_probe()
 	if (load_fact_bbt(mtd) == 0)
 	{
 		int i;
+		int total_block, bbt_size;
+
+		total_block = 1 << (nand_chip->chip_shift - nand_chip->phys_erase_shift);
+		bbt_size = total_block >> 2;
 
 		//for (i = 0; i < 0x100; i++)
 		//{
@@ -4731,12 +4789,12 @@ int mtk_nand_probe()
 		//	if (!((i+1) & 0x1f))
 		//		printk("\n");
 		//}
-		for (i = 0; i < 0x100; i++)
+		for (i = 0; i < bbt_size; i++)
 		{
 			nand_chip->bbt[i] |= fact_bbt[i];
 		}
 		//printk("\n");
-		for (i = 0; i < 0x100; i++)
+		for (i = 0; i < bbt_size; i++)
 		{
 			printk("%02x ", nand_chip->bbt[i]);
 			if (!((i+1) & 0x1f))
@@ -4767,9 +4825,16 @@ int mtk_nand_probe()
 #else
 #if defined (__KERNEL_NAND__)
 	/* modify partition table */
+#if 1	//+++++ asus add
+    g_pasStatic_Partition[0].size = LARGE_MTD_BOOT_PART_SIZE;		//Bootloader partition
+    g_pasStatic_Partition[1].size = LARGE_MTD_CONFIG_PART_SIZE;		//nvram partition
+    g_pasStatic_Partition[2].size = LARGE_MTD_FACTORY_PART_SIZE;	//Factory partition
+    g_pasStatic_Partition[3].size = LARGE_MTD_FACTORY_PART_SIZE;	//Factory2 partition
+#else
 	g_pasStatic_Partition[1].size = LARGE_MTD_BOOT_PART_SIZE;
     g_pasStatic_Partition[2].size = LARGE_MTD_CONFIG_PART_SIZE;
     g_pasStatic_Partition[3].size = LARGE_MTD_FACTORY_PART_SIZE;
+#endif
 #ifdef CONFIG_RT2880_ROOTFS_IN_FLASH
 	//g_pasStatic_Partition[4].size = CONFIG_MTD_KERNEL_PART_SIZ;
 	g_pasStatic_Partition[5].size = IMAGE1_SIZE - (LARGE_MTD_BOOT_PART_SIZE + LARGE_MTD_CONFIG_PART_SIZE \
@@ -4825,19 +4890,20 @@ int mtk_nand_probe()
 #error "No cpde to handle this case in MTK NAND Driver..."
 #endif		
 #endif
+#if 0
+//+++++  asus add
     MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);
-    //+++++  asus add
-    //offs = MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE;
-    offs = 0x140000; //firmware partition start address
+    offs = LARGE_MTD_BOOT_PART_SIZE + LARGE_MTD_CONFIG_PART_SIZE + LARGE_MTD_FACTORY_PART_SIZE;
+    //offs = 0x140000; //firmware partition start address
     //ramtd_read(NULL, offs, sizeof(hdr), (size_t *)&i, (u_char *)(&hdr));
-     u8 *p = NULL;
-     p = (u8 *)kmalloc(sizeof(hdr) +1, GFP_KERNEL);
-     int len = 0;
-	u8 *block_buf;
-	//int ret;
-	//char* buffers;
+    u8 *p = NULL;
+    p = (u8 *)kmalloc(sizeof(hdr) +1, GFP_KERNEL);
+    int len = 0;
+    u8 *block_buf;
+    //int ret;
+    //char* buffers;
 
-	 len =  ranand_read((u_char *)(&hdr), offs, sizeof(hdr));
+    len =  ranand_read((u_char *)(&hdr), offs, sizeof(hdr));
 
    
 #if 0
@@ -4851,38 +4917,38 @@ int mtk_nand_probe()
 
 
     for (j = 0; j < (MAX_VER*2); ++j, ++hw2) {
-    MSG(INIT, "[mtk_nand] Line = %d  hw2->major = %02x!\n", __LINE__,  hw2->major);                   
+        MSG(INIT, "[mtk_nand] Line = %d  hw2->major = %02x!\n", __LINE__,  hw2->major);                   
 
         if (hw2->major != ROOTFS_OFFSET_MAGIC){
-    MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);                   
+            MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);                   
             continue;
         }
-    MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);        
+        MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);        
         u.p[1] = hw2->minor;
         hw2++;
         u.p[2] = hw2->major;
         u.p[3] = hw2->minor;
-    MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);        
+        MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);        
         rfs_offset = ntohl(u.rfs_offset_net_endian);
-    MSG(INIT, "[mtk_nand] Line = %d rfs_offset = %08X!\n", __LINE__, rfs_offset);
+        MSG(INIT, "[mtk_nand] Line = %d rfs_offset = %08X!\n", __LINE__, rfs_offset);
     }
-    MSG(INIT, "[mtk_nand] Line = %d MTD_BOOT_PART_SIZE = %08X  MTD_CONFIG_PART_SIZE= %08X  MTD_FACTORY_PART_SIZE=%08X!\n", __LINE__, MTD_BOOT_PART_SIZE, MTD_CONFIG_PART_SIZE, MTD_FACTORY_PART_SIZE);
+    MSG(INIT, "[mtk_nand] Line = %d LARGE_MTD_BOOT_PART_SIZE = %08X  LARGE_MTD_CONFIG_PART_SIZE= %08X  LARGE_MTD_FACTORY_PART_SIZE=%08X!\n", __LINE__, LARGE_MTD_BOOT_PART_SIZE, LARGE_MTD_CONFIG_PART_SIZE, LARGE_MTD_FACTORY_PART_SIZE);
 
     if (rfs_offset != 0) {
-    MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);
-        //g_pasStatic_Partition[4].offset = MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE + rfs_offset;
-        //g_pasStatic_Partition[4].mask_flags |= MTD_WRITEABLE
-        g_pasStatic_Partition[4].offset = 0x140000 + rfs_offset;
+        MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);
+        g_pasStatic_Partition[4].offset = LARGE_MTD_BOOT_PART_SIZE + LARGE_MTD_CONFIG_PART_SIZE + LARGE_MTD_FACTORY_PART_SIZE + rfs_offset;
         g_pasStatic_Partition[4].mask_flags |= MTD_WRITEABLE;
+        //g_pasStatic_Partition[4].offset = 0x140000 + rfs_offset;
+        //g_pasStatic_Partition[4].mask_flags |= MTD_WRITEABLE;
         g_pasStatic_Partition[4].size = g_pasStatic_Partition[4].size - rfs_offset;
        
         if (mtd->size > 0x800000) {
-    MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);
-          //  g_pasStatic_Partition[3].size = mtd->size - (MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE) - MTD_JFFS2_PART_SIZE;
-          //  g_pasStatic_Partition[4].size = mtd->size - g_pasStatic_Partition[4].offset - MTD_JFFS2_PART_SIZE;
-         //   g_pasStatic_Partition[5].offset = mtd->size - MTD_JFFS2_PART_SIZE;
+            MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);
+            g_pasStatic_Partition[3].size = mtd->size - (LARGE_MTD_BOOT_PART_SIZE + LARGE_MTD_CONFIG_PART_SIZE + LARGE_MTD_FACTORY_PART_SIZE) - MTD_JFFS2_PART_SIZE;
+            g_pasStatic_Partition[4].size = mtd->size - g_pasStatic_Partition[4].offset - MTD_JFFS2_PART_SIZE;
+            g_pasStatic_Partition[5].offset = mtd->size - MTD_JFFS2_PART_SIZE;
         } else {
-    MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);
+            MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);
 #if 0    
             g_pasStatic_Partition[3].size = mtd->size - (MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE);
             g_pasStatic_Partition[4].size = mtd->size - g_pasStatic_Partition[4].offset;
@@ -4890,19 +4956,91 @@ int mtk_nand_probe()
             g_pasStatic_Partition[5].size = g_pasStatic_Partition[6].size;
             g_pasStatic_Partition[5].offset = g_pasStatic_Partition[6].offset;
 #endif  
-          //  g_pasStatic_Partition[4].size = mtd->size - (MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE);
+            //  g_pasStatic_Partition[4].size = mtd->size - (MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE);
             g_pasStatic_Partition[4].size = mtd->size - g_pasStatic_Partition[5].offset;
             g_pasStatic_Partition[4].name = g_pasStatic_Partition[6].name;
-           // g_pasStatic_Partition[5].offset = g_pasStatic_Partition[6].offset;          
+            // g_pasStatic_Partition[5].offset = g_pasStatic_Partition[6].offset;          
         }
-  MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);
+        MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);
         MSG(INIT, "partion 3: %x %x\n", (unsigned int)g_pasStatic_Partition[3].offset, (unsigned int)g_pasStatic_Partition[3].size);
         MSG(INIT, "partion 4: %x %x\n", (unsigned int)g_pasStatic_Partition[4].offset, (unsigned int)g_pasStatic_Partition[4].size);
-
     }
-
- MSG(INIT, "[mtk_nand] end find root file system!\n");
+    MSG(INIT, "[mtk_nand] end find root file system!\n");
 //----- asus add
+#endif
+
+//+++++  asus add
+    MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);
+
+    for(i = 0; i < TRX_FW_NUM; i++) {
+    	int len = 0, shift = 0, trx_firmware_size = 0;
+
+	loff_t offs;
+	struct __image_header {
+		uint8_t unused[60];
+		uint32_t ih_ksz;
+	};
+
+	int j;
+	image_header_t hdr;
+	version_t *hw2 = &hdr.u.tail.hw[0];
+	uint32_t rfs_offset = 0;
+	union {
+		uint32_t rfs_offset_net_endian;
+		uint8_t p[4];
+	} u;
+    
+	shift = i * 2;	/* for partition index shift */
+
+        if (i)
+	    trx_firmware_size = TRX_FIRMWARE_SIZE * i;
+
+        offs = LARGE_MTD_BOOT_PART_SIZE + LARGE_MTD_CONFIG_PART_SIZE + (LARGE_MTD_FACTORY_PART_SIZE*2) + trx_firmware_size;
+
+        len =  ranand_read((u_char *)(&hdr), offs, sizeof(hdr));
+   
+        /* Looking for rootfilesystem offset */
+        MSG(INIT, "[mtk_nand] start find root file system!\n");
+        u.rfs_offset_net_endian = 0;
+
+        for (j = 0; j < (MAX_VER*2); ++j, ++hw2) {
+            MSG(INIT, "[mtk_nand] Line = %d  hw2->major = %02x!\n", __LINE__,  hw2->major);                   
+
+            if (hw2->major != ROOTFS_OFFSET_MAGIC){
+                MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);                   
+                continue;
+            }
+            MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);        
+            u.p[1] = hw2->minor;
+            hw2++;
+            u.p[2] = hw2->major;
+            u.p[3] = hw2->minor;
+            MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);        
+            rfs_offset = ntohl(u.rfs_offset_net_endian);
+            MSG(INIT, "[mtk_nand] Line = %d rfs_offset = %08X!\n", __LINE__, rfs_offset);
+        }
+    
+        if (rfs_offset != 0) {
+            MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);
+    	    g_pasStatic_Partition[4 + shift].offset = LARGE_MTD_BOOT_PART_SIZE + LARGE_MTD_CONFIG_PART_SIZE + (LARGE_MTD_FACTORY_PART_SIZE*2) + trx_firmware_size;
+            g_pasStatic_Partition[5 + shift].offset = LARGE_MTD_BOOT_PART_SIZE + LARGE_MTD_CONFIG_PART_SIZE + (LARGE_MTD_FACTORY_PART_SIZE*2) + trx_firmware_size + rfs_offset;
+            g_pasStatic_Partition[5 + shift].mask_flags |= MTD_WRITEABLE;
+       
+            if (mtd->size > 0x800000) {
+                MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);
+                g_pasStatic_Partition[4 + shift].size = TRX_FIRMWARE_SIZE;
+                g_pasStatic_Partition[5 + shift].size = TRX_FIRMWARE_SIZE - rfs_offset;
+                if (i)
+		    g_pasStatic_Partition[6 + shift].offset = mtd->size - MTD_JFFS2_PART_SIZE;       
+            }
+            MSG(INIT, "[mtk_nand] Line = %d!\n", __LINE__);
+            MSG(INIT, "partition %d: %x %x\n", 4 + shift, (unsigned int)g_pasStatic_Partition[4 + shift].offset, (unsigned int)g_pasStatic_Partition[4 + shift].size);
+            MSG(INIT, "partition %d: %x %x\n", 5 + shift, (unsigned int)g_pasStatic_Partition[5 + shift].offset, (unsigned int)g_pasStatic_Partition[5 + shift].size);
+        }
+        MSG(INIT, "[mtk_nand] end find root file system!\n");
+    }
+//----- asus add
+
 	err = add_mtd_partitions(mtd, g_pasStatic_Partition, part_num);
 	//err = mtd_device_register(mtd, g_pasStatic_Partition, part_num);
 #endif
@@ -4920,6 +5058,9 @@ int mtk_nand_probe()
         nand_disable_clock();
 #if defined(SKIP_BAD_BLOCK)
 	shift_on_bbt = 1;
+#if defined(CONFIG_SUPPORT_OPENWRT)
+	printk("rootfs = %x to %x\n", (int)rootfs_offset, (int)rootfs_data_offset);
+#endif
 	// for debug
 	//{
 	//	int i;

@@ -100,7 +100,11 @@ enum DstPort {
 	DP_GMAC2 = 61,
 	DP_PCI = 62,
 	DP_USB = 63,
+#ifdef ASUS_EXT
+	MAX_IF_NUM = 128
+#else
 	MAX_IF_NUM
+#endif
 };
 
 typedef struct {
@@ -110,7 +114,7 @@ typedef struct {
 	uint32_t CRSN:5;
 	uint32_t SPORT:3;
 	uint32_t ALG:10;
-#elif defined (CONFIG_RALINK_MT7621)
+#elif defined (CONFIG_RALINK_MT7621) || defined (CONFIG_ARCH_MT7623)
 	uint16_t MAGIC_TAG;
 	uint32_t FOE_Entry:14;
 	uint32_t CRSN:5;
@@ -163,8 +167,39 @@ typedef struct {
 	uint8_t is_mcast;
 
 } PktParseResult;
+#if defined (CONFIG_SUPPORT_WLAN_OPTIMIZE)
+typedef struct {
+	//layer2 header
+	uint8_t dmac[6];
+	uint8_t smac[6];
 
+	//vlan header 
+	uint16_t vlan_tag;
+	uint16_t vlan1_gap;
+	uint16_t vlan1;
+	uint16_t vlan2_gap;
+	uint16_t vlan2;
+	uint16_t vlan_layer;
 
+	//pppoe header
+	uint32_t pppoe_gap;
+	uint16_t ppp_tag;
+	uint16_t pppoe_sid;
+
+	//layer3 header
+	uint16_t eth_type;
+	struct iphdr iph;
+	struct ipv6hdr ip6h;
+
+	//layer4 header
+	struct tcphdr th;
+	struct udphdr uh;
+
+	uint32_t pkt_type;
+	uint8_t is_mcast;
+
+} PktRxParseResult;
+#endif
 /*
  * DEFINITIONS AND MACROS
  */
@@ -192,9 +227,18 @@ typedef struct {
 #define FOE_MAGIC_PPE		    0x7276
 
 /* choose one of them to keep HNAT related information in somewhere. */
-#define HNAT_USE_HEADROOM
+#if defined (CONFIG_SUPPORT_OPENWRT)
+//#define HNAT_USE_HEADROOM
 //#define HNAT_USE_TAILROOM
+#define HNAT_USE_SKB_CB
+#else
+//#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,5,0)) && defined (CONFIG_MT7621_ASIC)
+//#define HNAT_USE_TAILROOM
+//#else
+#define HNAT_USE_HEADROOM
+//#endif
 //#define HNAT_USE_SKB_CB
+#endif
 
 #if defined (HNAT_USE_HEADROOM)
 #define IS_SPACE_AVAILABLED(skb)    ((skb_headroom(skb) >= FOE_INFO_LEN) ? 1 : 0)

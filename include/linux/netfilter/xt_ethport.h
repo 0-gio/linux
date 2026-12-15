@@ -3,7 +3,7 @@
  * (C) 2002 Harald Welte <laforge@gnumonks.org>
  * This software is distributed under GNU GPL v2, 1991
  *
- * xt_ethport.h, 2009/06/09 
+ * xt_ethport.h, 2009/06/09
 */
 #ifndef _XT_ETHPORT_H
 #define _XT_ETHPORT_H

@@ -8,7 +8,7 @@
  *
  * This software is distributed under GNU GPL v2, 1991
  */
-
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/skbuff.h>
 #include <linux/ip.h>
@@ -37,6 +37,10 @@
 #define NF_IP_LOCAL_OUT		NF_INET_LOCAL_OUT
 #define NF_IP_POST_ROUTING	NF_INET_POST_ROUTING
 #define NF_IP_NUMHOOKS		NF_INET_NUMHOOKS
+
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,36)
+#define IPT_CONTINUE XT_CONTINUE
+#endif
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Cedric de Launois <delaunois@info.ucl.ac.be>");
@@ -67,6 +71,17 @@ static int route(struct sk_buff *skb,
 	struct rtable *rt;
 	struct iphdr *iph  = ip_hdr(skb);
 	struct flowi fl = {
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,36)
+		.u = {
+			.ip4 = {
+				.flowi4_oif = ifindex,
+				.daddr = iph->daddr,
+				.saddr = 0,
+				.flowi4_tos = RT_TOS(iph->tos),
+				.flowi4_scope = RT_SCOPE_UNIVERSE,
+			}
+		}
+#else
 		.oif = ifindex,
 		.nl_u = {
 			.ip4_u = {
@@ -76,14 +91,25 @@ static int route(struct sk_buff *skb,
 				.scope = RT_SCOPE_UNIVERSE,
 			}
 		} 
+#endif
 	};
 	
 	/* The destination address may be overloaded by the target */
 	if (route_info->gw)
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,36)
+		fl.u.ip4.daddr = route_info->gw;
+#else
 		fl.fl4_dst = route_info->gw;
+#endif
 	
 	/* Trying to route the packet using the standard routing table. */
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,36)
+	rt = ip_route_output_key(&init_net, (struct flowi4*)&fl);
+	if (IS_ERR(rt)) {
+		err = (int)PTR_ERR(rt);
+#else
 	if ((err = ip_route_output_key(&init_net, &rt, &fl))) {
+#endif
 		if (net_ratelimit()) 
 			DEBUGP("ipt_ROUTE: couldn't route pkt (err: %i)",err);
 		return -1;
@@ -119,10 +145,16 @@ static int route(struct sk_buff *skb,
 static void ip_direct_send(struct sk_buff *skb)
 {
 	struct dst_entry *dst = skb_dst(skb);
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,36)
+	struct neighbour *neigh = dst_neigh_lookup_skb(dst, skb) ;
+#else
 	struct hh_cache *hh = dst->hh;
+#endif
 	struct net_device *dev = dst->dev;
 	int hh_len = LL_RESERVED_SPACE(dev);
+#if LINUX_VERSION_CODE <= KERNEL_VERSION(2,6,36)
 	unsigned seq;
+#endif
 
 	/* Be paranoid, rather than too clever. */
 	if (unlikely(skb_headroom(skb) < hh_len && dev->header_ops->create)) {
@@ -139,6 +171,10 @@ static void ip_direct_send(struct sk_buff *skb)
 		skb = skb2;
 	}
 
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,36)
+	if (neigh)
+		dst_neigh_output(dst, neigh, skb);
+#else
 	if (hh) {
 		do {
 			int hh_alen;
@@ -151,6 +187,7 @@ static void ip_direct_send(struct sk_buff *skb)
 		hh->hh_output(skb);
 	} else if (dst->neighbour)
 		dst->neighbour->output(skb);
+#endif
 	else {
 		if (net_ratelimit())
 			DEBUGP(KERN_DEBUG "ipt_ROUTE: no hdr & no neighbour cache!\n");
@@ -309,6 +346,19 @@ static unsigned int ipt_route_target (struct sk_buff *skb,
 		if (iph->ttl <= 1) {
 			struct rtable *rt;
 			struct flowi fl = {
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,36)
+				.u = {
+					.ip4 = {
+						.flowi4_oif = 0,
+						.daddr = iph->daddr,
+						.saddr = iph->saddr,
+						.flowi4_tos = RT_TOS(iph->tos),
+						.flowi4_scope = ((iph->tos & RTO_ONLINK) ?
+							  RT_SCOPE_LINK :
+							  RT_SCOPE_UNIVERSE)
+					}
+				}
+#else
 				.oif = 0,
 				.nl_u = {
 					.ip4_u = {
@@ -320,9 +370,15 @@ static unsigned int ipt_route_target (struct sk_buff *skb,
 							  RT_SCOPE_UNIVERSE)
 					}
 				} 
+#endif
 			};
 
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,36)
+			rt = ip_route_output_key(&init_net, (struct flowi4*)&fl);
+			if (IS_ERR(rt)) {
+#else
 			if (ip_route_output_key(&init_net, &rt, &fl)) {
+#endif
 				return NF_DROP;
 			}
 
@@ -360,7 +416,11 @@ static unsigned int ipt_route_target (struct sk_buff *skb,
 		 * on its way as if nothing happened. The copy should be
 		 * independantly delivered to the ROUTE --gw.
 		 */
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,36)
+		skb = skb_copy(skb, GFP_ATOMIC);
+#else
 		skb = skb_copy(*pskb, GFP_ATOMIC);
+#endif
 		if (!skb) {
 			if (net_ratelimit()) 
 				DEBUGP(KERN_DEBUG "ipt_ROUTE: copy failed!\n");

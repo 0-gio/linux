@@ -7,8 +7,8 @@
  * Description:
  *   This is kernel module for port-triggering.
  *
- *   The module follows the Netfilter framework, called extended packet 
- *   matching modules. 
+ *   The module follows the Netfilter framework, called extended packet
+ *   matching modules.
  *
  * History:
  *
@@ -33,7 +33,7 @@
 #include <linux/netfilter_ipv4.h>
 #include <linux/netfilter_ipv4/ip_tables.h>
 #include <linux/netfilter_ipv4/ip_autofw.h>
-#include <linux/netfilter/nf_conntrack_common.h>
+
 #include <net/netfilter/nf_nat.h>
 #include <net/netfilter/nf_nat_helper.h>
 #include <net/netfilter/nf_conntrack_core.h>
@@ -174,7 +174,6 @@ static void trigger_flush(void)
 static inline int trigger_out_matched(const struct ipt_trigger *i,
 				      const u_int16_t proto, const u_int16_t dport, const struct ipt_trigger_info *info)
 {
-		DEBUGP("%s\n", __FUNCTION__);
 	return
 	    i->mproto == proto &&
 	    i->ports.mport[0] <= dport &&
@@ -274,7 +273,6 @@ static unsigned int trigger_in(struct sk_buff **pskb)
 	struct tcphdr *tcph;
 
 	ct = nf_ct_get(*pskb, &ctinfo);
-
 	if ((ct == NULL) || !(ct->status & IPS_TRIGGER))
 		return XT_CONTINUE;
 
@@ -289,7 +287,7 @@ static unsigned int trigger_in(struct sk_buff **pskb)
 		/* Yeah, it exists. We need to update(delay) the destroying timer. */
 		trigger_timer_refresh(trig);
 
-		return NF_ACCEPT;	/* Accept it, or the imcoming packet could be 
+		return NF_ACCEPT;	/* Accept it, or the imcoming packet could be
 					   dropped in the FORWARD chain */
 	}
 
@@ -303,7 +301,8 @@ static unsigned int trigger_dnat(struct sk_buff **pskb, unsigned int hooknum)
 	struct tcphdr *tcph;
 	struct nf_conn *ct;
 	enum ip_conntrack_info ctinfo;
-	struct nf_nat_multi_range_compat newrange;
+	//struct nf_nat_ipv4_multi_range_compat newrange;
+	struct nf_nat_range newrange;
 
 	iph = ip_hdr(*pskb);
 	tcph = (void *)iph + (iph->ihl << 2);	/* Might be TCP, UDP */
@@ -323,17 +322,23 @@ static unsigned int trigger_dnat(struct sk_buff **pskb, unsigned int hooknum)
 	nf_ct_dump_tuple_ip(&ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple);
 
 	/* Alter the destination of imcoming packet. */
-	newrange = ((struct nf_nat_multi_range_compat) {
+	/*newrange = ((struct nf_nat_ipv4_multi_range_compat) {
 		    1, { {
-		    IP_NAT_RANGE_MAP_IPS, trig->srcip, trig->srcip, {
+		    NF_NAT_RANGE_MAP_IPS, trig->srcip, trig->srcip, {
 		    0}, {
 		    0}
-		    }}});
+		    }}});*/
+	newrange.flags       = NF_NAT_RANGE_MAP_IPS;
+	newrange.min_addr.ip = trig->srcip;
+	newrange.max_addr.ip = trig->srcip;
+	//newrange.min_proto   = 0;
+	//newrange.max_proto   = 0;
 
-	/*ct->status |= IPS_TRIGGER;*/
+	ct->status |= IPS_TRIGGER;
 
 	/* Hand modified range to generic setup. */
-	return nf_nat_setup_info(ct, &newrange.range[0], IP_NAT_MANIP_DST);
+	//return nf_nat_setup_info(ct, &newrange.range[0], NF_NAT_MANIP_DST);
+	return nf_nat_setup_info(ct, &newrange, NF_NAT_MANIP_DST);
 }
 
 static inline int trigger_refresh_matched(const struct ipt_trigger *i, u_int16_t proto, u_int16_t sport)
@@ -373,7 +378,7 @@ static unsigned int target(struct sk_buff *skb, const struct xt_action_param *pa
 	unsigned int hooknum = par->hooknum;
 	const struct iphdr *iph = ip_hdr(skb);
 
-	/* DEBUGP("%s: type = %s\n", __FUNCTION__, 
+	/* DEBUGP("%s: type = %s\n", __FUNCTION__,
 	   (info->type == IPT_TRIGGER_DNAT) ? "dnat" :
 	   (info->type == IPT_TRIGGER_IN) ? "in" : "out"); */
 

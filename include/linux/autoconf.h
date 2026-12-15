@@ -1,1 +1,1 @@
-../../include/generated/autoconf.h
+../generated/autoconf.h

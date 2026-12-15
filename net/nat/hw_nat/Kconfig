@@ -77,7 +77,7 @@ endchoice
 
 config  HNAT_V2
 	bool
-	default y if (RALINK_MT7620 || RALINK_MT7621)
+	default y if (RALINK_MT7620 || RALINK_MT7621 || ARCH_MT7623)
 	depends on RA_HW_NAT
 
 choice
@@ -101,8 +101,48 @@ config  RA_HW_NAT_HASH3
         bool "Hash3-Complex"
 	depends on RA_HW_NAT && HNAT_V2
 
+config  RA_HW_NAT_HASH_DBG
+        bool "Hash-Debug"
+	depends on RA_HW_NAT && ARCH_MT7623
+
 endchoice
 
+choice
+        prompt "HW_NAT OP MODE"
+	depends on RA_HW_NAT && (RA_HW_NAT_HASH1 || RA_HW_NAT_HASH2)
+	default HW_NAT_AUTO_MODE
+	help
+	HW_NAT OPERATIONE MODE
+
+config  HW_NAT_AUTO_MODE
+        bool "AUTO_MODE"
+	depends on RA_HW_NAT
+
+config  HW_NAT_SEMI_AUTO_MODE
+        bool "SEMI_AUTO_MODE"
+	depends on RA_HW_NAT
+	
+config  HW_NAT_MANUAL_MODE
+        bool "MANUAL_MODE"
+	depends on RA_HW_NAT	
+
+endchoice
+
+choice
+	prompt "Hash DBG Mode"
+	depends on RA_HW_NAT_HASH_DBG
+	default RA_HW_NAT_HASH_DBG_SPORT
+	
+config  RA_HW_NAT_HASH_DBG_IPV6_SIP
+        bool "IPv6 source IP[15:0]"
+
+config  RA_HW_NAT_HASH_DBG_IPV4_SIP
+        bool "IPv4 source IP[15:0]"
+
+config  RA_HW_NAT_HASH_DBG_SPORT
+        bool "source port[15:0]"
+
+endchoice
 
 config  RA_HW_NAT_PRE_ACL_SIZE
         int "Pre ACL Table Size"
@@ -319,7 +359,7 @@ config  RA_HW_NAT_NTU_DLTA
 	
 config  RA_HW_NAT_IPV6
         bool "IPv6 Acceleration"
-	depends on RA_HW_NAT && (RALINK_MT7620 || RALINK_MT7621)
+	depends on RA_HW_NAT && (RALINK_MT7620 || RALINK_MT7621 || ARCH_MT7623) 
 	default n
 	help
 	"ipv6 routing accelerated by HNAT"
@@ -332,16 +372,31 @@ config  RA_HW_NAT_ACL2UP_HELPER
 
 config  RA_HW_NAT_PREBIND
         bool "Pre-bind support"
-	depends on RA_HW_NAT && RALINK_MT7621
+	depends on RA_HW_NAT && (RALINK_MT7621 || ARCH_MT7623)
+
+config  RA_HW_NAT_PBND_RD_PRD
+        int "check interval in pause state (us) Max:65535"
+	default 1000
+	depends on RA_HW_NAT_PREBIND
+
+config  RA_HW_NAT_PBND_RD_LMT
+        int "max retyr count"
+	default 10
+	depends on RA_HW_NAT_PREBIND
 
 config  PPE_MCAST
         bool "PPE built-in multicast table support"
-	depends on RA_HW_NAT && RALINK_MT7621
+	depends on RA_HW_NAT && (RALINK_MT7621 || ARCH_MT7623)
 
 config  RA_HW_NAT_WIFI
 	bool "WiFi Acceleration"
-	depends on RA_HW_NAT
-
+	depends on RA_HW_NAT 
+	select RA_HW_NAT_WIFI_NEW_ARCH if CHIP_MT7615E
+	
+config  RA_HW_NAT_WIFI_NEW_ARCH
+	bool "WiFi Acceleration New Architecture"
+	depends on RA_HW_NAT_WIFI && CHIP_MT7615E
+	
 config  RA_HW_NAT_NIC_USB
 	bool "PCIe Ethernet NIC/USB Acceleration"
 	depends on RA_HW_NAT
@@ -352,9 +407,27 @@ config  RA_HW_NAT_PPTP_L2TP
 	help
 	MT7621: RAETHER with PAMA + GMAC1 only (No GMAC2 support).
 
+config  RA_HW_NAT_PACKET_SAMPLING
+	bool "Packet Sampling to CPU"
+	depends on RA_HW_NAT && (ARCH_MT7623) 
+
 config RA_HW_NAT_ACCNT_MAINTAINER
 	bool "byte/pkt count for LAN/WAN port"
 	depends on RA_HW_NAT && HNAT_V2
 	help
 	"if you need 64bits bytes/pkts counter, and ask HNAT module to get statistic counter periodically, please enable it"
 
+config SUPPORT_WLAN_OPTIMIZE
+	bool "PCIe/Wifi to Lan not binding"
+	default y
+	depends on RA_HW_NAT
+
+config  SUPPORT_WLAN_OPTIMIZE_TX
+	bool "Lan to Wifi not binding"
+	default y
+	depends on SUPPORT_WLAN_OPTIMIZE
+
+config  SUPPORT_WLAN_OPTIMIZE_RX
+	bool "Wifi to Lan not binding"
+	default y
+	depends on SUPPORT_WLAN_OPTIMIZE

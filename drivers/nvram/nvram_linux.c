@@ -63,6 +63,11 @@
 #include <linux/mtd/mtd.h>
 #include <linux/nls.h>
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,2,0)
+#include <mtd/mtd-abi.h>
+#define MTD_OOB_RAW MTD_OPS_RAW
+#endif
+
 #ifdef ASUS_NVRAM
 	// Only mips and sh architecture have this file
 #else	// !ASUS_NVRAM
@@ -117,7 +122,8 @@ static struct device *s_nvram_device = NULL;
 #define MTD_NVRAM_NAME	"nvram"
 #define NVRAM_DRV_NAME	MTD_NVRAM_NAME
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,18)
+
+#if 0//LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,18)
 // Following macros are removed from linux/mtd/mtd.h since linux-2.6.0
 #       define MTD_ERASE(mtd, args...) (*(mtd->erase))(mtd, args)
 #       define MTD_POINT(mtd, a,b,c,d) (*(mtd->point))(mtd, a,b,c, (u_char **)(d))
@@ -131,6 +137,19 @@ static struct device *s_nvram_device = NULL;
 #       define MTD_READOOB(mtd, args...) (*(mtd->read_oob))(mtd, args)
 #       define MTD_WRITEOOB(mtd, args...) (*(mtd->write_oob))(mtd, args)
 #       define MTD_SYNC(mtd) do { if (mtd->sync) (*(mtd->sync))(mtd);  } while (0)
+#else
+#       define MTD_ERASE(mtd, args...) (*(mtd->_erase))(mtd, args)
+#       define MTD_POINT(mtd, a,b,c,d) (*(mtd->_point))(mtd, a,b,c, (u_char **)(d))
+#       define MTD_UNPOINT(mtd, arg) (*(mtd->_unpoint))(mtd, (u_char *)arg)
+#       define MTD_READ(mtd, args...) (*(mtd->_read))(mtd, args)
+#       define MTD_WRITE(mtd, args...) (*(mtd->_write))(mtd, args)
+#       define MTD_READV(mtd, args...) (*(mtd->_readv))(mtd, args)
+#       define MTD_WRITEV(mtd, args...) (*(mtd->_writev))(mtd, args)
+#       define MTD_READECC(mtd, args...) (*(mtd->_read_ecc))(mtd, args)
+#       define MTD_WRITEECC(mtd, args...) (*(mtd->_write_ecc))(mtd, args)
+#       define MTD_READOOB(mtd, args...) (*(mtd->_read_oob))(mtd, args)
+#       define MTD_WRITEOOB(mtd, args...) (*(mtd->_write_oob))(mtd, args)
+#       define MTD_SYNC(mtd) do { if (mtd->_sync) (*(mtd->_sync))(mtd);  } while (0)
 #endif
 
 #define flush_cache_all()                       do { } while (0)
@@ -199,7 +218,12 @@ asusnls_u2c(char *name)
 		{
 			printk("NLS table is null!!\n");
 		} else {
-			if ((ret=utf8s_to_utf16s(xfrstr, (int)strlen(xfrstr), unibuf)))
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,0,0)
+			ret=utf8s_to_utf16s(xfrstr, (int)strlen(xfrstr), UTF16_HOST_ENDIAN, unibuf, sizeof(unibuf)/2);
+#else
+			ret=utf8s_to_utf16s(xfrstr, (int)strlen(xfrstr), unibuf);
+#endif
+			if (ret)
 			{
 				int i;
 				len = 0;
@@ -541,11 +565,17 @@ hndcrc8(
 
 #define NVRAM_DRIVER_VERSION	"0.05"
 
-static int 
-nvram_proc_version_read(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,14)
+static int nvram_proc_version_read(struct file *file, __user char *buffer, size_t count, loff_t *data)
+#else
+static int nvram_proc_version_read(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+#endif
 {
 	int len = 0;
 	char type[32];
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,14)
+       char buf[512];
+#endif
 
 	if (nvram_mtd->type == MTD_NORFLASH)
 		strcpy(type, "NORFLASH");
@@ -576,7 +606,11 @@ nvram_proc_version_read(char *buf, char **start, off_t offset, int count, int *e
 	len += snprintf (buf+len, count-len, "rsv_blk_size : 0x%x\n", rsv_blk_size);
 #endif	/* WL_NVRAM */
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,14)
+       copy_to_user(buffer, buf, len);
+#else
 	*eof = 1;
+#endif
 	return len;
 }
 
@@ -613,7 +647,12 @@ _nvram_read(char *buf)
 	/* find latest commited unit */
 	t1 = jiffies;
 	valid_h->magic = 0;
-	for (valid_offset = i = rsv_blk_size; i < nvram_mtd->size; i = ni) {
+#ifdef CONFIG_MTK_MTD_NAND
+	for (valid_offset = i = rsv_blk_size; i < nvram_mtd->erasesize; i = ni)
+#else
+	for (valid_offset = i = rsv_blk_size; i < nvram_mtd->size; i = ni)
+#endif
+	{
 	    ni = i + step_unit;
 	    if ((ret = MTD_READ(nvram_mtd, i, sizeof(header_buf), &len, header_buf)) ||
 		len != sizeof(header_buf)) {
@@ -665,19 +704,33 @@ _nvram_read(char *buf)
 			g_wlnv.last_commit_times = cmt_times;
 			g_wlnv.cur_offset = valid_offset;
 			g_wlnv.next_offset = ROUNDUP(valid_offset + rlen, step_unit);
+#ifdef CONFIG_MTK_MTD_NAND
+			g_wlnv.may_erase_nexttime = ((g_wlnv.next_offset + g_wlnv.avg_len) >= nvram_mtd->erasesize)?1:0;
+#else
 			g_wlnv.may_erase_nexttime = ((g_wlnv.next_offset + g_wlnv.avg_len) >= nvram_mtd->size)?1:0;
+#endif
 		}
 	} else {
 		/* try to read last unit (size: NVRAM_SPACE). for compatible */
 		g_wlnv.cur_offset = rsv_blk_size;
+#ifdef CONFIG_MTK_MTD_NAND
+		if ((ret = MTD_READ(nvram_mtd, nvram_mtd->erasesize - NVRAM_SPACE, NVRAM_SPACE, &len, buf)) ||
+		    len != NVRAM_SPACE || header->magic != NVRAM_MAGIC)
+#else
 		if ((ret = MTD_READ(nvram_mtd, nvram_mtd->size - NVRAM_SPACE, NVRAM_SPACE, &len, buf)) ||
-		    len != NVRAM_SPACE || header->magic != NVRAM_MAGIC) {
+		    len != NVRAM_SPACE || header->magic != NVRAM_MAGIC)
+#endif
+		{
 			recover_flag = 3;
 		} else {
 			memcpy(valid_buf, buf, sizeof(valid_buf));
 			g_wlnv.last_commit_times = 0;
 			g_wlnv.next_offset = ROUNDUP(rsv_blk_size + valid_h->len, step_unit);
+#ifdef CONFIG_MTK_MTD_NAND
+			g_wlnv.may_erase_nexttime = ((g_wlnv.next_offset + valid_h->len) >= nvram_mtd->erasesize)?1:0;
+#else
 			g_wlnv.may_erase_nexttime = ((g_wlnv.next_offset + valid_h->len) >= nvram_mtd->size)?1:0;
+#endif
 		}
 	}
 
@@ -846,6 +899,7 @@ nvram_commit(void)
 	unsigned int i;
 #endif	/* WL_NVRAM */
 
+	printk(KERN_DEBUG "%s(): pid %d comm [%s]\n", __func__, current->pid, current->comm);
 	if (!nvram_mtd) {
 		printk("nvram_commit: NVRAM not found\n");
 		return -ENODEV;
@@ -870,7 +924,12 @@ nvram_commit(void)
 	ret = _nvram_commit(header);
 	spin_unlock_irqrestore(&nvram_lock, flags);
 
-	if ((g_wlnv.next_offset + header->len) > nvram_mtd->size) {
+#ifdef CONFIG_MTK_MTD_NAND
+	if ((g_wlnv.next_offset + header->len) > (nvram_mtd->erasesize))
+#else
+	if ((g_wlnv.next_offset + header->len) > nvram_mtd->size)
+#endif
+	{
 		/* last unit and the data length exceed nvram_mtd */
 		g_wlnv.next_offset = rsv_blk_size;
 	}
@@ -917,9 +976,9 @@ nvram_commit(void)
 	rlen = header->len;
 	ret = MTD_READ(nvram_mtd, unit_offset, rlen, &len, chk_sector_buf);
 	if (ret || len != rlen) {
-		printk("nvram_commit: read error at 0x%x ret %d, len 0x%x/%x\n", unit_offset, ret, len, rlen);
-		ret = -EIO;
-		goto done;
+		printk(KERN_WARNING "%s: read error at 0x%x ret %d, len 0x%x/%x\n",
+			__func__, unit_offset, ret, len, rlen);
+		need_erase = 1;
 	}
 
 	/* check if we need to erase */
@@ -943,16 +1002,20 @@ nvram_commit(void)
 			rlen = rsv_blk_size;
 			ret = MTD_READ(nvram_mtd, 0, rlen, &len, reserved_block);
 			if (ret || len != rlen) {
-				printk("nvram_commit: read error at 0x%x ret %d, len 0x%x/%x\n", 0, ret, len, rlen);
-				ret = -EIO;
-				goto done;
+				printk(KERN_WARNING "%s: read error at 0x%x ret %d, len 0x%x/%x. drop reserved block\n",
+					__func__, 0, ret, len, rlen);
+				memset(reserved_block, 0, rlen);
 			}
 		}
 
 		init_waitqueue_head(&wait_q);
+#ifdef CONFIG_MTK_MTD_NAND
+                for (offset = 0; offset < nvram_mtd->size; offset += nvram_mtd->erasesize)
+#else
 		for (offset = erase_offset;
 		     offset < (erase_offset + hdr_shift + header->len);
 		     offset += nvram_mtd->erasesize)
+#endif
 		{
 			erase.mtd = nvram_mtd;
 			erase.addr = offset;
@@ -964,14 +1027,18 @@ nvram_commit(void)
 			add_wait_queue(&wait_q, &wait);
 
 			/* Unlock sector blocks */
-			if (nvram_mtd->unlock)
-				nvram_mtd->unlock(nvram_mtd, offset, nvram_mtd->erasesize);
+			if (nvram_mtd->_unlock)
+				nvram_mtd->_unlock(nvram_mtd, offset, nvram_mtd->erasesize);
 
 			if ((ret = MTD_ERASE(nvram_mtd, &erase))) {
 				set_current_state(TASK_RUNNING);
 				remove_wait_queue(&wait_q, &wait);
+#ifdef CONFIG_MTK_MTD_NAND
+				continue;
+#else
 				printk("nvram_commit: erase error\n");
 				goto done;
+#endif
 			}
 
 			/* Wait for erase to finish */
@@ -982,7 +1049,7 @@ nvram_commit(void)
 
 	/* Write partition up to end of data area */
 	wlen = header->len;
-	if (nvram_mtd->type == MTD_UBIVOLUME)
+	//if (nvram_mtd->type == MTD_UBIVOLUME)
 		wlen = ROUNDUP(header->len, nvram_mtd->writesize);
 	ret = MTD_WRITE(nvram_mtd, unit_offset, wlen, &len, (char*)header);
 	if (ret || len != wlen) {
@@ -1007,7 +1074,11 @@ nvram_commit(void)
 		g_wlnv.avg_len = (g_wlnv.avg_len + header->len) / 2;
 	else
 		g_wlnv.avg_len = header->len;
+#ifdef CONFIG_MTK_MTD_NAND
+	g_wlnv.may_erase_nexttime = ((g_wlnv.next_offset + g_wlnv.avg_len) >= nvram_mtd->erasesize)? 1:0;
+#else
 	g_wlnv.may_erase_nexttime = ((g_wlnv.next_offset + g_wlnv.avg_len) >= nvram_mtd->size)? 1:0;
+#endif
 
 	offset = unit_offset;
 	ret = MTD_READ(nvram_mtd, offset, 4, &len, commit_buf);
@@ -1195,7 +1266,7 @@ nvram_xfr(const char *buf)
 	ssize_t ret=0;
 
 	//printk("nvram xfr 1: %s\n", buf);	// tmp test
-	if (copy_from_user(name, buf, strlen(buf)+1)) {
+	if (copy_from_user(name, buf, sizeof(tmpbuf))) {
 		ret = -EFAULT;
 		goto done;
 	}
@@ -1204,7 +1275,7 @@ nvram_xfr(const char *buf)
 	{
 		asusnls_u2c(tmpbuf);
 	}
-	else if (strncmp(buf, NLS_NVRAM_C2U, strlen(NLS_NVRAM_C2U))==0)
+	else if (strncmp(tmpbuf, NLS_NVRAM_C2U, strlen(NLS_NVRAM_C2U))==0)
 	{
 		asusnls_c2u(tmpbuf);
 	}
@@ -1214,7 +1285,7 @@ nvram_xfr(const char *buf)
 		//printk("nvram xfr 2: %s\n", tmpbuf);	// tmp test
 	}
 	
-	if (copy_to_user(buf, tmpbuf, strlen(tmpbuf)+1)) 
+	if (copy_to_user((char*)buf, tmpbuf, sizeof(tmpbuf)))
 	{
 		ret = -EFAULT;
 		goto done;
@@ -1396,6 +1467,13 @@ dev_nvram_exit(void)
 	_nvram_exit();
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,14)
+static struct file_operations nvram_version_read_proc_operations =
+{
+		.read		= nvram_proc_version_read,
+};
+#endif
+
 static int __init
 dev_nvram_init(void)
 {
@@ -1435,7 +1513,12 @@ dev_nvram_init(void)
 		else
 		{
 			if (!strcmp(nvram_mtd->name, MTD_NVRAM_NAME) &&
-			    nvram_mtd->size >= NVRAM_SPACE)
+#ifdef CONFIG_MTK_MTD_NAND
+			    nvram_mtd->erasesize >= NVRAM_SPACE
+#else
+			    nvram_mtd->size >= NVRAM_SPACE
+#endif
+			)
 			{
 				break;
 			}
@@ -1532,7 +1615,11 @@ dev_nvram_init(void)
 #endif	// ASUS_NVRAM
 
 #ifdef ASUS_NVRAM
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,14)
+	g_pdentry = proc_create(NVRAM_DRV_NAME, 0444, NULL, &nvram_version_read_proc_operations);
+#else
 	g_pdentry = create_proc_read_entry(NVRAM_DRV_NAME, 0444, NULL, nvram_proc_version_read, NULL);
+#endif
 	if (g_pdentry == NULL) {
 		printk(KERN_ERR "%s(): Create /proc/nvram fail!\n", __func__);
 		ret  = -ENOMEM;

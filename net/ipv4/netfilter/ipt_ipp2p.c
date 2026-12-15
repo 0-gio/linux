@@ -433,7 +433,7 @@ int search_bittorrent(const unsigned char *payload, const u16 plen)
 				return (IPP2P_BIT * 100 + 2);
 		}
 	} else {
-		/* bitcomet encryptes the first packet, so we have to detect another 
+		/* bitcomet encryptes the first packet, so we have to detect another
 		 * one later in the flow */
 		/* first try failed, too many missdetections */
 		//if ( size == 5 && get_u32(t,0) == __constant_htonl(1) && t[4] < 3) return (IPP2P_BIT * 100 + 3);
@@ -536,7 +536,7 @@ int search_all_edk(const unsigned char *payload, const u16 plen)
 	if (payload[0] != 0xe3)
 		return 0;
 	else {
-		//t += head_len;        
+		//t += head_len;
 		const u16 cmd = get_u16(payload, 1);
 		if (cmd == (plen - 5)) {
 			switch (payload[5]) {

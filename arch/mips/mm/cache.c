@@ -15,12 +15,12 @@
 #include <linux/sched.h>
 #include <linux/syscalls.h>
 #include <linux/mm.h>
-#include <linux/highmem.h>
 
 #include <asm/cacheflush.h>
 #include <asm/processor.h>
 #include <asm/cpu.h>
 #include <asm/cpu-features.h>
+#include <linux/highmem.h>
 
 /* Cache operations. */
 void (*flush_cache_all)(void);
@@ -33,17 +33,26 @@ void (*flush_cache_page)(struct vm_area_struct *vma, unsigned long page,
 void (*flush_icache_range)(unsigned long start, unsigned long end);
 void (*local_flush_icache_range)(unsigned long start, unsigned long end);
 
-void (*__flush_cache_vmap)(void);
-void (*__flush_cache_vunmap)(void);
+void (*__flush_cache_vmap)(unsigned long start, unsigned long end);
+void (*__flush_cache_vunmap)(unsigned long start, unsigned long end);
+
+void (*__flush_kernel_vmap_range)(unsigned long vaddr, int size);
+void (*__invalidate_kernel_vmap_range)(unsigned long vaddr, int size);
+
+EXPORT_SYMBOL_GPL(__flush_kernel_vmap_range);
 
 /* MIPS specific cache operations */
 void (*flush_cache_sigtramp)(unsigned long addr);
 void (*local_flush_data_cache_page)(void * addr);
 void (*flush_data_cache_page)(unsigned long addr);
+void (*mips_flush_data_cache_range)(struct vm_area_struct *vma,
+      struct page *page, unsigned long addr, unsigned long size);
 void (*flush_icache_all)(void);
 
 EXPORT_SYMBOL_GPL(local_flush_data_cache_page);
 EXPORT_SYMBOL(flush_data_cache_page);
+EXPORT_SYMBOL(mips_flush_data_cache_range);
+EXPORT_SYMBOL(flush_icache_all);
 
 #ifdef CONFIG_DMA_NONCOHERENT
 
@@ -53,7 +62,7 @@ void (*_dma_cache_wback)(unsigned long start, unsigned long size);
 void (*_dma_cache_inv)(unsigned long start, unsigned long size);
 
 EXPORT_SYMBOL(_dma_cache_wback_inv);
-EXPORT_SYMBOL(_dma_cache_inv);
+
 #endif /* CONFIG_DMA_NONCOHERENT */
 
 /*
@@ -88,9 +97,9 @@ void __flush_dcache_page(struct page *page)
 	 * get faulted into the tlb (and thus flushed) anyways.
 	 */
 	if (PageHighMem(page)) {
-		addr = kmap_atomic(page, KM_PTE1);
+		addr = kmap_atomic(page);
 		flush_data_cache_page((unsigned long)addr);
-		kunmap_atomic(addr, KM_PTE1);
+		kunmap_atomic(addr);
 	} else {
 		addr = (void *) page_address(page);
 		flush_data_cache_page((unsigned long)addr);
@@ -130,9 +139,9 @@ void __flush_anon_page(struct page *page, unsigned long vmaddr)
 			} else {
 				void *kaddr;
 
-				kaddr = kmap_atomic(page, KM_PTE1);
+				kaddr = kmap_atomic(page);
 				flush_data_cache_page((unsigned long)kaddr);
-				kunmap_atomic(kaddr, KM_PTE1);
+				kunmap_atomic(kaddr);
 				ClearPageDcacheDirty(page);
 			}
 		}
@@ -157,7 +166,7 @@ void __update_cache(struct vm_area_struct *vma, unsigned long address,
 	if (page_mapped(page) && Page_dcache_dirty(page)) {
 		void *kaddr = NULL;
 		if (PageHighMem(page)) {
-			addr = (unsigned long)kmap_atomic(page, KM_PTE1);
+			addr = (unsigned long)kmap_atomic(page);
 			kaddr = (void *)addr;
 		} else
 			addr = (unsigned long) page_address(page);
@@ -168,7 +177,7 @@ void __update_cache(struct vm_area_struct *vma, unsigned long address,
 		}
 
 		if (kaddr)
-			kunmap_atomic((void *)kaddr, KM_PTE1);
+			kunmap_atomic((void *)kaddr);
 	}
 	wmb();  /* finish any outstanding arch cache flushes before ret to user */
 }
@@ -178,7 +187,7 @@ EXPORT_SYMBOL(_page_cachable_default);
 
 static inline void setup_protection_map(void)
 {
-	if (kernel_uses_smartmips_rixi) {
+	if (cpu_has_rixi) {
 		protection_map[0]  = __pgprot(_page_cachable_default | _PAGE_PRESENT | _PAGE_NO_EXEC | _PAGE_NO_READ);
 		protection_map[1]  = __pgprot(_page_cachable_default | _PAGE_PRESENT | _PAGE_NO_EXEC);
 		protection_map[2]  = __pgprot(_page_cachable_default | _PAGE_PRESENT | _PAGE_NO_EXEC | _PAGE_NO_READ);
@@ -261,4 +270,3 @@ int __weak __uncached_access(struct file *file, unsigned long addr)
 
 	return addr >= __pa(high_memory);
 }
-

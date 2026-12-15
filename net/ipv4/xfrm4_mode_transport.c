@@ -13,11 +13,6 @@
 #include <net/ip.h>
 #include <net/xfrm.h>
 
-#if defined (CONFIG_RALINK_HWCRYPTO) || defined (CONFIG_RALINK_HWCRYPTO_MODULE)
-#include <net/esp.h>
-#include <linux/crypto.h>
-#endif
-
 /* Add encapsulation header.
  *
  * The IP header will be moved forward to make space for the encapsulation
@@ -29,29 +24,27 @@ static int xfrm4_transport_output(struct xfrm_state *x, struct sk_buff *skb)
 	int ihl = iph->ihl * 4;
 
 #if defined (CONFIG_RALINK_HWCRYPTO) || defined (CONFIG_RALINK_HWCRYPTO_MODULE)
-	if (x->type->proto==IPPROTO_ESP)
 	{
-		struct esp_data *esp;
-		int header_len;
-
-		esp = x->data;
-		if (!esp)
+		int offset = 0;
+		if (x->props.mode == XFRM_MODE_TUNNEL)
 		{	
-			printk("%s: esp is NULL\n", __FUNCTION__);
-			return -EPERM;
+			if (x->encap)
+				offset = 20+8;
+			else
+				offset = 20;
 		}
-		
-		header_len = (x->props.header_len) - (sizeof(struct ip_esp_hdr) +  crypto_aead_ivsize(esp->aead));
-		if (header_len < 0)
+		else
 		{
-			printk("%s: Wrong value for header_len:%d\n", __FUNCTION__, header_len);
-			return -EPERM;
-		}	
-		skb_set_network_header(skb, -header_len);
+			if (x->encap)
+				offset = 8;
+			else
+				offset = 0;
+		}		
+		skb_set_network_header(skb, -offset);
 	}
-	else	
-#endif
+#else
 	skb_set_network_header(skb, -x->props.header_len);
+#endif
 
 	skb->mac_header = skb->network_header +
 			  offsetof(struct iphdr, protocol);

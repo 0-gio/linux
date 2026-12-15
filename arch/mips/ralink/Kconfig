@@ -4,6 +4,8 @@ choice
         prompt "Soc Hardware Type"
 	default RT2880_ASIC
 
+config  RT2880_FPGA 
+        bool "RT2880-FPGA"
 config  RT2880_ASIC 
         bool "RT2880-ASIC"
 endchoice
@@ -17,6 +19,8 @@ choice
         prompt "Soc Hardware Type"
 	default RT2883_ASIC
 
+config  RT2883_FPGA 
+        bool "RT2883-FPGA"
 config  RT2883_ASIC 
         bool "RT2883-ASIC"
 endchoice
@@ -31,6 +35,8 @@ choice
         prompt "Soc Hardware Type"
 	default RT3052_ASIC
 
+config  RT3052_FPGA 
+        bool "RT305x/RT3350-FPGA"
 config  RT3052_ASIC 
         bool "RT305x/RT3350-ASIC"
 endchoice
@@ -48,6 +54,11 @@ choice
         prompt "Soc Hardware Type"
 	default RT3352_ASIC
 
+config  RT3352_FPGA 
+	bool "RT3352-FPGA"
+	select USB_ARCH_HAS_OHCI
+	select USB_ARCH_HAS_EHCI
+
 config  RT3352_ASIC 
 	bool "RT3352-ASIC"
 	select USB_ARCH_HAS_OHCI
@@ -63,7 +74,12 @@ if RALINK_RT3883
 
 choice
         prompt "Soc Hardware Type"
-	default RT3883_ASIC
+	default RT3883_FPGA
+
+config  RT3883_FPGA 
+	bool "RT3883/RT3662-FPGA"
+	select USB_ARCH_HAS_OHCI
+	select USB_ARCH_HAS_EHCI
 
 config  RT3883_ASIC 
 	bool "RT3883/RT3662-ASIC"
@@ -98,6 +114,11 @@ choice
 	prompt "Soc Hardware Type"
 	default RT5350_ASIC
 
+config	RT5350_FPGA 
+	bool "RT5350-FPGA"
+	select USB_ARCH_HAS_OHCI
+	select USB_ARCH_HAS_EHCI
+
 config	RT5350_ASIC 
 	bool "RT5350-ASIC"
 	select USB_ARCH_HAS_OHCI
@@ -114,6 +135,11 @@ if RALINK_RT6855
 choice
         prompt "Soc Hardware Type"
 	default RT6855_ASIC
+
+config  RT6855_FPGA 
+	bool "RT6855-FPGA"
+	select USB_ARCH_HAS_OHCI
+	select USB_ARCH_HAS_EHCI
 
 config  RT6855_ASIC 
 	bool "RT6855-ASIC"
@@ -132,6 +158,11 @@ choice
         prompt "Soc Hardware Type"
 	default MT7620_ASIC
 
+config  MT7620_FPGA 
+	bool "MT7620-FPGA"
+	select USB_ARCH_HAS_OHCI
+	select USB_ARCH_HAS_EHCI
+
 config  MT7620_ASIC 
 	bool "MT7620-ASIC"
 	select USB_ARCH_HAS_OHCI
@@ -149,8 +180,15 @@ choice
         prompt "Soc Hardware Type"
 	default MT7621_ASIC
 
+config  MT7621_FPGA 
+	bool "MT7621-FPGA"
+	select USB_ARCH_HAS_HCD
+	select USB_ARCH_HAS_XHCI
+
 config  MT7621_ASIC 
 	bool "MT7621-ASIC"
+	select USB_ARCH_HAS_HCD
+	select USB_ARCH_HAS_XHCI
 
 endchoice
 
@@ -162,6 +200,11 @@ if RALINK_MT7628
 choice
         prompt "Soc Hardware Type"
 	default MT7628_ASIC
+
+config  MT7628_FPGA 
+	bool "MT7628-FPGA"
+	select USB_ARCH_HAS_OHCI
+	select USB_ARCH_HAS_EHCI
 
 config  MT7628_ASIC 
 	bool "MT7628-ASIC"
@@ -203,6 +246,10 @@ config RT2880_DRAM_512M
        depends on  RALINK_MT7621
        select HIGHMEM
 
+config RT2880_DRAM_1024M
+       bool "1024M"
+       depends on  RALINK_MT7621
+
 endchoice
 
 
@@ -241,10 +288,9 @@ endchoice
 
 choice
        prompt "Flash Size"
-       default RT2880_FLASH_8M if EXTEND_NVRAM
-       default RT2880_FLASH_4M if !EXTEND_NVRAM
+       default RT2880_FLASH_4M
 #       depends on  FLASH_REMAP_NEED
-       depends on  FLASH_REMAP_NEED || DUAL_IMAGE || EXTEND_NVRAM
+       depends on  FLASH_REMAP_NEED || DUAL_IMAGE
 
 config RT2880_FLASH_2M
        bool "2M"
@@ -266,16 +312,6 @@ config  DUAL_IMAGE
 
 config  KERNEL_NVRAM
 	bool 'Kernel NVRAM'
-	default n
-
-config	EXTEND_NVRAM
-	bool "NVRAM Extension"
-	depends on KERNEL_NVRAM
-	select CONFIG_SHRINK
-	default n
-	
-config	CONFIG_SHRINK
-	bool
 	default n
 
 #config  RT2880_FLASH_32M
@@ -335,7 +371,7 @@ config  RT2880_ROOTFS_IN_RAM
 
 config  RT2880_ROOTFS_IN_FLASH
         bool "RootFS_in_FLASH"
-	depends on RALINK_MT7628
+        depends on SUPPORT_OPENWRT
 endchoice
 
 config BLK_DEV_RAM_SIZE

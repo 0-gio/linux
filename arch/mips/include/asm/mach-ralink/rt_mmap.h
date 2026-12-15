@@ -797,6 +797,5 @@
 #define MT7628_P2_EPHY_AIO_EN          (0x1<<18)
 #define MT7628_P3_EPHY_AIO_EN          (0x1<<19)
 #define MT7628_P4_EPHY_AIO_EN          (0x1<<20)
-
 #endif
 #endif

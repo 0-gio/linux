@@ -96,8 +96,7 @@ const char *get_system_type(void)
 extern void mips_time_init(void);
 extern void mips_timer_setup(struct irqaction *irq);
 
-int coherentio = -1;    /* no DMA cache coherency (may be set by user) */
-int hw_coherentio;      /* init to 0 => no HW DMA cache coherency (reflects real HW) */
+extern int coherentio;    /* no DMA cache coherency (may be set by user) */
 static int __init setcoherentio(char *str)
 {
         if (coherentio < 0)

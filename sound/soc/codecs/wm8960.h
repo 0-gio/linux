@@ -114,7 +114,6 @@
 #define ADDITIONAL1_DATSEL(x)         	(((x) & 0x3) << 2)
 #define PWRMGMT3_LMIC			(1<<5)
 #define PWRMGMT3_RMIC                   (1<<4)
-
 #define PWRMGMT2_DACL               	(1 << 8)
 #define PWRMGMT2_DACR                   (1 << 7)
 #define PWRMGMT2_LOUT1                  (1 << 6)
@@ -140,14 +139,7 @@
 #define AINTFCE1_FORMAT_I2S             (2 << 0)
 #define CLOCKING1_SYSCLKDIV_2		(2 << 1)
 #define CLOCKING1_CLKSEL_PLL		(1 << 0)
-#define LEFTGAIN_LDVU                   (1 << 8)
-#define LEFTGAIN_LDACVOL(x)         	((x) & 0xff)
-#define RIGHTGAIN_RDVU                  (1 << 8)
-#define RIGHTGAIN_RDACVOL(x)        	((x) & 0xff)
 
 
 #endif
-extern struct snd_soc_dai wm8960_dai;
-extern struct snd_soc_codec_device soc_codec_dev_wm8960;
-
 #endif

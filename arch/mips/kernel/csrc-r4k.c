@@ -23,8 +23,8 @@ static cycle_t c0_hpt_read(struct clocksource *cs)
 
 static struct clocksource clocksource_mips = {
 	.name		= "MIPS",
-	.mask		= CLOCKSOURCE_MASK(32),
 	.read		= c0_hpt_read,
+	.mask		= CLOCKSOURCE_MASK(32),
 	.flags		= CLOCK_SOURCE_IS_CONTINUOUS,
 };
 
@@ -110,11 +110,10 @@ int __init init_r4k_clocksource(void)
 
 	/* Calculate a somewhat reasonable rating value */
 	clocksource_mips.rating = 200 + mips_hpt_frequency / 10000000;
-	clocksource_set_clock(&clocksource_mips, mips_hpt_frequency);
 #ifdef CONFIG_MET
 	setup_hres_sched_clock(mips_hpt_frequency);
 #endif
-	clocksource_register(&clocksource_mips);
+	clocksource_register_hz(&clocksource_mips, mips_hpt_frequency);
 
 	return 0;
 }

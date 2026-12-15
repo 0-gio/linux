@@ -102,6 +102,12 @@ enum FoeIPAct {
 	IPV6_6RD = 7,
 };
 
+enum FoeEntryFmt {
+    IPV4_NAPT=0,
+    IPV4_NAT=1,
+    IPV6_ROUTING=5
+};
+
 #define IS_IPV4_HNAPT(x)	(((x)->bfib1.pkt_type == IPV4_HNAPT) ? 1: 0)
 #define IS_IPV4_HNAT(x)		(((x)->bfib1.pkt_type == IPV4_HNAT) ? 1 : 0)
 #define IS_IPV6_1T_ROUTE(x)	(((x)->bfib1.pkt_type == IPV6_1T_ROUTE) ? 1 : 0)
@@ -133,6 +139,9 @@ struct bf_info_blk1 {
 	uint32_t psn:1;		/* egress packet has PPPoE session */
 #if defined (CONFIG_RALINK_MT7621)
 	uint32_t vpm:2;		/* 0:ethertype remark, 1:0x8100, 2:0x88a8 */
+#elif defined (CONFIG_ARCH_MT7623)
+	uint32_t vpm:1;		/* 0:ethertype remark, 1:0x8100(CR default)*/
+	uint32_t ps:1;		/* packet sampling */
 #else
 	uint32_t dvp:1;		/* inform switch of keeping VPRI */
 	uint32_t drm:1;		/* inform switch of keeping DSCP(IPv4) or TC(IPv6) */
@@ -147,7 +156,7 @@ struct bf_info_blk1 {
 };
 
 struct _info_blk2 {
-#if defined (CONFIG_RALINK_MT7621)
+#if defined (CONFIG_RALINK_MT7621) || defined (CONFIG_ARCH_MT7623)
 	uint32_t qid:4;		/* QID in Qos Port */
 	uint32_t fqos:1;	/* force to PSE QoS port */
 	uint32_t dp:3;		/* force to PSE port x 
@@ -344,7 +353,7 @@ struct _ipv4_dslite {
 
 	uint8_t flow_lbl[3];	/* in order to consist with Linux kernel (should be 20bits) */
 	uint16_t priority:4;	/* in order to consist with Linux kernel (should be 8bits) */
-	uint16_t resv:4;
+	uint16_t resv1:4;
 	uint32_t hop_limit:8;
 	uint32_t resv2:18;
 	uint32_t act_dp:6;	/* UDF */
@@ -492,7 +501,13 @@ struct _ipv6_6rd {
 	uint32_t dscp:8;
 	uint32_t ttl:8;
 	uint32_t flag:3;
+#if defined (CONFIG_ARCH_MT7623) || defined(CONFIG_ARCH_MT7622)
+	uint32_t resv1:13;
+	uint32_t per_flow_6rd_id:1;
+	uint32_t resv2:9;
+#else
 	uint32_t resv1:23;
+#endif
 	uint32_t act_dp:6;	/* UDF */
 
 	union {
@@ -527,6 +542,22 @@ struct FoeEntry {
 	};
 };
 
+
+#if defined (CONFIG_RA_HW_NAT_PACKET_SAMPLING)
+struct PsEntry {
+	uint8_t  en;
+	uint8_t  acl;
+	uint16_t pkt_len;
+	uint16_t pkt_cnt;
+	uint8_t  time_period;
+	uint8_t  resv0;
+	uint32_t resv1;
+	uint16_t hw_pkt_cnt;
+	uint16_t hw_time;
+
+};
+#endif
+
 struct FoePriKey {
 	/* TODO: add new primary key to support dslite, 6rd */
 
@@ -553,10 +584,17 @@ struct FoePriKey {
 
 	/* IPv6 */
 	struct {
+		uint32_t sip0;
+		uint32_t sip1;
+		uint32_t sip2;
+		uint32_t sip3;
 		uint32_t dip0;
 		uint32_t dip1;
 		uint32_t dip2;
 		uint32_t dip3;
+		uint16_t sport;
+		uint16_t dport;
+		uint32_t is_udp:1;
 	} ipv6_routing;
 
 	struct {
@@ -654,10 +692,16 @@ struct FoePriKey {
 
 	/* IPv6 */
 	struct {
+		uint32_t sip0;
+		uint32_t sip1;
+		uint32_t sip2;
+		uint32_t sip3;
 		uint32_t dip0;
 		uint32_t dip1;
 		uint32_t dip2;
 		uint32_t dip3;
+		uint16_t sport;
+		uint16_t dport;
 	} ipv6;
 
 	uint32_t pkt_type;	/* entry format */
@@ -672,8 +716,10 @@ void FoeDumpEntry(uint32_t Index);
 int FoeGetAllEntries(struct hwnat_args *opt);
 int FoeBindEntry(struct hwnat_args *opt);
 int FoeUnBindEntry(struct hwnat_args *opt);
+int FoeDropEntry(struct hwnat_args *opt);
 int FoeDelEntryByNum(uint32_t entry_num);
 void FoeTblClean(void);
 int FoeDumpCacheEntry(void);
-
+int FoeAddEntry(struct hwnat_tuple *opt);
+int FoeDelEntry(struct hwnat_tuple *opt);
 #endif

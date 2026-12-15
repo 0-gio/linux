@@ -56,7 +56,14 @@
 #include <asm/gcmpregs.h>
 #endif
 
+#if !defined(CONFIG_RALINK_MT7620)
+#define UART_BAUDRATE	CONFIG_MT7621_BAUDRATE
+#else
+#define UART_BAUDRATE	CONFIG_MT7620_BAUDRATE
+#endif
+
 extern unsigned long surfboard_sysclk;
+extern void show_sdk_patch_info(void);
 //extern unsigned long mips_machgroup;
 u32 mips_cpu_feq;
 
@@ -218,6 +225,47 @@ static void prom_pcieinit(void)
 	}
 
 }
+#elif defined (CONFIG_MT7621_ASIC)
+#define RALINK_SYSTEM_CONTROL_BASE	0xbe000000
+#define RALINK_CLKCFG1			*(unsigned int *)(RALINK_SYSTEM_CONTROL_BASE + 0x30)
+#define RALINK_RSTCTRL			*(unsigned int *)(RALINK_SYSTEM_CONTROL_BASE + 0x34)
+#define RALINK_PCIE0_RST_CLK		(1<<24)
+#define RALINK_PCIE1_RST_CLK		(1<<25)
+#define RALINK_PCIE2_RST_CLK		(1<<26)
+#define DEASSERT_SYSRST_PCIE(val) 	do {	\
+						if ((*(unsigned int *)(0xbe00000c)&0xFFFF) == 0x0101)	\
+							RALINK_RSTCTRL &= ~val;	\
+						else	\
+							RALINK_RSTCTRL |= val;	\
+					} while(0)
+static void prom_pcieinit(void)
+{
+	u32 val = 0;
+
+	/* aseert PCIe RC RST */
+#if !defined (CONFIG_PCIE_PORT0)
+	val |= RALINK_PCIE0_RST_CLK;
+#endif
+#if !defined (CONFIG_PCIE_PORT1)
+	val |= RALINK_PCIE1_RST_CLK;
+#endif
+#if !defined (CONFIG_PCIE_PORT2)
+	val |= RALINK_PCIE2_RST_CLK;
+#endif
+	DEASSERT_SYSRST_PCIE(val);
+
+	/* disable PCIe clock */
+	RALINK_CLKCFG1 &= ~val;
+
+#if !defined (CONFIG_PCIE_PORT0) && !defined (CONFIG_PCIE_PORT1)
+	/* set  PCIe PHY to 1.3mA for power saving */
+	(*((volatile u32 *)(RALINK_PCI_BASE + 0x9000))) = 0x10;
+#endif
+#if !defined (CONFIG_PCIE_PORT2)
+	/* set  PCIe PHY to 1.3mA for power saving */
+	(*((volatile u32 *)(RALINK_PCI_BASE + 0xA000))) = 0x10;
+#endif
+}
 #elif defined (CONFIG_RALINK_MT7628)
 static void prom_pcieinit(void)
 {
@@ -232,8 +280,13 @@ static void prom_pcieinit(void)
 	val = (*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x30)));
 	val &= ~(0x1<<26);
 	(*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x30))) = val;
+
+#if !defined (CONFIG_PCI)
+	/* set  PCIe PHY to 1.3mA for power saving */
+	(*((volatile u32 *)(RALINK_PCI_BASE + 0x9000))) = 0x10;
+#endif
 }
-#else
+#else /* CONFIG_RALINK_MT7620 */
 static void prom_pcieinit(void)
 {
 }
@@ -596,15 +649,15 @@ void prom_init_sysclk(void)
 	(*((volatile u32 *)(RALINK_RBUS_MATRIXCTL_BASE + 0x14))) = (reg | 0xC0000000);
 #elif defined (CONFIG_RALINK_MT7628)
 #ifdef CONFIG_USB_SUPPORT
-	        reg = (*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x440)));
-		reg &= ~(0xf0f);
-		reg |= 0x606;
-		(*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x440))) = reg;
+	reg = (*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x440)));
+	reg &= ~(0xf0f);
+	reg |= 0x606;
+	(*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x440))) = reg;
 #else
-	        reg = (*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x440)));
-		reg &= ~(0xf0f);
-		reg |= 0xa0a;
-		(*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x440))) = reg;
+	reg = (*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x440)));
+	reg &= ~(0xf0f);
+	reg |= 0xa0a;
+	(*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x440))) = reg;
 #endif /* CONFIG_USB_SUPPORT */
 	reg = (*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x444)));
 	(*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x444))) = (reg | 0x80000000);
@@ -630,7 +683,7 @@ void prom_init_sysclk(void)
 ** this function is called.
 */
 static struct uart_port serial_req[2];
-int prom_init_serial_port(void)
+__init int prom_init_serial_port(void)
 {
 
   /*
@@ -688,7 +741,7 @@ int prom_init_serial_port(void)
 }
 
 
-int prom_get_ttysnum(void)
+__init int prom_get_ttysnum(void)
 {
 	char *argptr;
 	int ttys_num = 0;       /* default */
@@ -747,7 +800,6 @@ static void serial_setbrg(unsigned long wBaud)
 #endif
 }
 
-
 int serial_init(unsigned long wBaud)
 {
         serial_setbrg(wBaud);
@@ -769,13 +821,15 @@ __init void prom_init(void)
 #endif
 
 	prom_init_cmdline();
+
 	prom_init_sysclk();
 
 	set_io_port_base(KSEG1);
 	write_c0_wired(0);
-	serial_init(57600);
+	serial_init(UART_BAUDRATE);
 
 	prom_init_serial_port();  /* Needed for Serial Console */
+
 	prom_meminit();
 	prom_usbinit();		/* USB power saving*/
 	prom_pcieinit();	/* PCIe power saving*/
@@ -786,11 +840,14 @@ __init void prom_init(void)
 #elif defined(CONFIG_RT2880_ASIC) || defined(CONFIG_RT3052_ASIC) || defined(CONFIG_RT3352_ASIC) || defined (CONFIG_RT2883_ASIC) || defined (CONFIG_RT3883_ASIC) || defined (CONFIG_RT5350_ASIC) || defined (CONFIG_RT6855_ASIC) || defined (CONFIG_MT7620_ASIC) || defined (CONFIG_MT7621_ASIC) || defined (CONFIG_MT7628_ASIC)
 	prom_printf("\n THIS IS ASIC\n");
 #endif
+	show_sdk_patch_info();
 
 #if defined (CONFIG_IRQ_GIC)
+
+
+#if 0 /* for 2.6.36.x */
  	/* Early detection of CMP support */
         result = gcmp_probe(GCMP_BASE_ADDR, GCMP_ADDRSPACE_SZ);
-
 #ifdef CONFIG_MIPS_CMP
         if (result)
                 register_smp_ops(&cmp_smp_ops);
@@ -803,8 +860,22 @@ __init void prom_init(void)
 	register_smp_ops(&vsmp_smp_ops);
 #endif // CONFIG_MIPS_CMP //
 #endif // CONFIG_MIPS_MT_SMP //
+#endif /* if 0, for 2.6.36.x */
+
+	/* Early detection of CMP support */
+	if (gcmp_probe(GCMP_BASE_ADDR, GCMP_ADDRSPACE_SZ)){
+#ifdef CONFIG_MIPS_CMP
+		if (!register_cmp_smp_ops())
+			return;
+#endif
+        }                                                        
+
+#ifdef CONFIG_MIPS_MT_SMP
+	if (!register_vsmp_smp_ops())
+		return;
+#endif
+
 #endif // CONFIG_IRQ_GIC //
 }
 
 EXPORT_SYMBOL(mips_cpu_feq);
-

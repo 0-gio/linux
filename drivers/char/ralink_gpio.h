@@ -65,8 +65,6 @@
 #define RALINK_GPIO_SET_DIR_OUT		0x12
 #define	RALINK_GPIO_READ		0x02
 #define	RALINK_GPIO_WRITE		0x03
-#define RALINK_GPIO_READ_BIT            0x04
-#define RALINK_GPIO_WRITE_BIT           0x05
 #define	RALINK_GPIO_SET			0x21
 #define	RALINK_GPIO_CLEAR		0x31
 #define	RALINK_GPIO_READ_INT		0x02 //same as read

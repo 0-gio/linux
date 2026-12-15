@@ -5,7 +5,6 @@
 /*
  * MIPS floating point support
  * Copyright (C) 1994-2000 Algorithmics Ltd.
- * http://www.algor.co.uk
  *
  * ########################################################################
  *
@@ -57,7 +56,7 @@
 
 #define CLPAIR(x, y)	((x)*6+(y))
 
-#define CLEARCX	\
+#define CLEARCX \
   (ieee754_csr.cx = 0)
 
 #define SETCX(x) \
@@ -84,10 +83,17 @@
     if(ve == SP_EMAX+1+SP_EBIAS){\
 	if(vm == 0)\
 	  vc = IEEE754_CLASS_INF;\
-	else if(vm & SP_MBIT(SP_MBITS-1)) \
-	  vc = IEEE754_CLASS_SNAN;\
-	else \
-	  vc = IEEE754_CLASS_QNAN;\
+	else if (ieee754_csr.nan2008) { \
+	  if(vm & SP_MBIT(SP_MBITS-1)) \
+	    vc = IEEE754_CLASS_QNAN;\
+	  else \
+	    vc = IEEE754_CLASS_SNAN;\
+	} else { \
+	  if(vm & SP_MBIT(SP_MBITS-1)) \
+	    vc = IEEE754_CLASS_SNAN;\
+	  else \
+	    vc = IEEE754_CLASS_QNAN;\
+	} \
     } else if(ve == SP_EMIN-1+SP_EBIAS) {\
 	if(vm) {\
 	    ve = SP_EMIN;\
@@ -118,10 +124,17 @@ u64 ym; int ye; int ys; int yc
     if(ve == DP_EMAX+1+DP_EBIAS){\
 	if(vm == 0)\
 	  vc = IEEE754_CLASS_INF;\
-	else if(vm & DP_MBIT(DP_MBITS-1)) \
-	  vc = IEEE754_CLASS_SNAN;\
-	else \
-	  vc = IEEE754_CLASS_QNAN;\
+	else if (ieee754_csr.nan2008) { \
+	  if(vm & DP_MBIT(DP_MBITS-1)) \
+	    vc = IEEE754_CLASS_QNAN;\
+	  else \
+	    vc = IEEE754_CLASS_SNAN;\
+	} else { \
+	  if(vm & DP_MBIT(DP_MBITS-1)) \
+	    vc = IEEE754_CLASS_SNAN;\
+	  else \
+	    vc = IEEE754_CLASS_QNAN;\
+	} \
     } else if(ve == DP_EMIN-1+DP_EBIAS) {\
 	if(vm) {\
 	    ve = DP_EMIN;\

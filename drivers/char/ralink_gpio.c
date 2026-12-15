@@ -90,9 +90,6 @@ u32 ralink_gpio9564_intp = 0;
 u32 ralink_gpio9564_edge = 0;
 #endif
 ralink_gpio_reg_info ralink_gpio_info[RALINK_GPIO_NUMBER];
-#ifdef CONFIG_ASUS_LEDDRV
-EXPORT_SYMBOL(ralink_gpio_info);
-#endif
 extern unsigned long volatile jiffies;
 
 #ifdef CONFIG_RALINK_GPIO_LED
@@ -304,8 +301,8 @@ int ralink_gpio_led_set(ralink_gpio_led_info led)
 }
 EXPORT_SYMBOL(ralink_gpio_led_set);
 
-#if defined (CONFIG_RALINK_MT7628)
-static int mt7628_gpio_set_mode(unsigned long arg)
+#if defined (CONFIG_RALINK_MT7621)
+static int mt7621_gpio_set_mode(unsigned long arg)
 {
 	int idx    = (arg >>  0) & 0xffff;
 	int isgpio = (arg >> 16) & 0xffff;
@@ -315,120 +312,99 @@ static int mt7628_gpio_set_mode(unsigned long arg)
 	regData = le32_to_cpu(*(volatile u32 *)regAddr);
 
 	/* config multi-function pin to GPIO mode */
-	if(idx >= 0 && idx <= 3)
-	{ // I2S_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_I2S;
-		else
-			regData = (regData & ~RALINK_GPIOMODE_I2S);
+	if(idx == 0)
+	{ // GPIO0
 	}
-	else if(idx >= 4 && idx <= 5)
-	{ // I2C_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_I2C;
-		else
-			regData = (regData & ~RALINK_GPIOMODE_I2C);
-	}
-	else if(idx == 6)
-	{ // SPI_CS1_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_SPI_CS1;
-		else
-			regData = (regData & ~RALINK_GPIOMODE_SPI_CS1);	
-	}
-	else if(idx >= 7 && idx <= 10)
-	{ // SPI_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_SPI;
-		else
-			regData = (regData & ~RALINK_GPIOMODE_SPI);
-	}
-	else if(idx == 11)
-	{ // GPIO_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_GPIO;
-		else
-			regData = (regData & ~RALINK_GPIOMODE_GPIO);
-	}
-	else if(idx >= 12 && idx <= 13)
-	{ // UART0_GPIO_MODE
-	}	
-	else if(idx >= 14 && idx <= 17)
-	{ // SPI_SLAVE_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_SPI_SLAVE;
-		else
-			regData = (regData & ~RALINK_GPIOMODE_SPI_SLAVE);
-	}
-	else if(idx == 18)
-	{ // PWM0_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_PWM0;
-		else
-			regData = (regData & ~RALINK_GPIOMODE_PWM0);
-	}
-	else if(idx == 19)
-	{ // PWM1_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_PWM1;
-		else
-			regData = (regData & ~RALINK_GPIOMODE_PWM1);
-	}
-	else if(idx >= 20 && idx <= 21)
-	{ // UART2_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_UART2;
-		else
-			regData = (regData & ~RALINK_GPIOMODE_UART2);
-	}
-	else if(idx >= 22 && idx <= 29)
-	{ // SDXC_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_SDXC;
-		else
-			regData = (regData & ~RALINK_GPIOMODE_SDXC);
-	}
-	else if(idx == 36)
-	{ // PERST_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_PERST;
-		else
-			regData = (regData & ~RALINK_GPIOMODE_PERST);
-	}
-	else if(idx == 37)
-	{ // REFCLK_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_REFCLK;
-		else
-			regData = (regData & ~RALINK_GPIOMODE_REFCLK);
-	}
-	else if(idx == 38)
-	{ // WDT_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_WDT;
-		else
-			regData = (regData & ~RALINK_GPIOMODE_WDT);
-	}
-	else if(idx >= 39 && idx <= 43)
-	{ // EPHY_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_EPHY;
-		else
-			regData = (regData & ~RALINK_GPIOMODE_EPHY);
-	}
-	else if(idx == 44)
-	{ // WLED_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_WLED;
-		else
-			regData = (regData & ~RALINK_GPIOMODE_WLED);
-	}
-	else if(idx >= 45 && idx <= 46)
+	else if(idx >= 1 && idx <= 2)
 	{ // UART1_GPIO_MODE
 		if(isgpio)
 			regData |= RALINK_GPIOMODE_UART1;
 		else
 			regData = (regData & ~RALINK_GPIOMODE_UART1);
+	}
+	else if(idx >= 3 && idx <= 4)
+	{ // I2C_GPIO_MODE
+		if(isgpio)
+			regData |= RALINK_GPIOMODE_I2C;
+		else
+			regData =  (regData & ~RALINK_GPIOMODE_I2C);
+	}
+	else if(idx >= 5 && idx <= 8)
+	{ // UART3_GPIO_MODE
+		if(isgpio)
+			regData |=  RALINK_GPIOMODE_UART3;
+		else
+			regData =  (regData & ~RALINK_GPIOMODE_UART3);
+	}
+	else if(idx >= 9 && idx <= 12)
+	{ // UART2_GPIO_MODE
+		if(isgpio)
+			regData |=  RALINK_GPIOMODE_UART2;
+		else
+			regData =  (regData & ~RALINK_GPIOMODE_UART2);
+	}
+	else if(idx >= 13 && idx <= 17)
+	{ // JTAG_GPIO_MODE
+		if(isgpio)
+			regData |=  RALINK_GPIOMODE_JTAG;
+		else
+			regData =  (regData & ~RALINK_GPIOMODE_JTAG);
+	}
+	else if(idx == 18 )
+	{ // WDT_GPIO_MODE
+		if(isgpio)
+			regData |= RALINK_GPIOMODE_WDT;
+		else
+			regData =  (regData & ~RALINK_GPIOMODE_WDT);
+	}
+	else if(idx == 19)
+	{ // PERST_GPIO_MODE
+		if(isgpio)
+			regData |=  RALINK_GPIOMODE_PERST;
+		else
+			regData =  (regData & ~RALINK_GPIOMODE_PERST);
+	}
+	else if(idx >= 20 && idx <= 21)
+	{ // MDIO_GPIO_MODE
+		if(isgpio)
+			regData |= RALINK_GPIOMODE_MDIO;
+		else
+			regData =  (regData & ~RALINK_GPIOMODE_MDIO);
+	}
+	else if(idx >= 22 && idx <= 33)
+	{ // RGMII2_GPIO_MODE
+		if(isgpio)
+			regData |= RALINK_GPIOMODE_GE2;
+		else
+			regData =  (regData & ~RALINK_GPIOMODE_GE2);
+	}
+	else if(idx >= 34 && idx <= 40)
+	{ // SPI_GPIO_MODE
+		if(isgpio)
+			regData |= RALINK_GPIOMODE_SPI;
+		else
+			regData =  (regData & ~RALINK_GPIOMODE_SPI);
+	}
+	else if(idx >= 41 && idx <= 48)
+	{ // SDXC_GPIO_MODE
+		if(isgpio)
+			regData |= RALINK_GPIOMODE_SDXC;
+		else
+			regData =  (regData & ~RALINK_GPIOMODE_SDXC);
+	}
+	else if(idx >= 49 && idx <= 60)
+	{ // RGMII1_GPIO_MODE
+		if(isgpio)
+			regData |= RALINK_GPIOMODE_GE1;
+		else
+			regData =  (regData & ~RALINK_GPIOMODE_GE1);
+	}
+	else if(idx == 61)
+	{ // ESWINT_GPIO_MODE
+		if(isgpio)
+			regData |= RALINK_GPIOMODE_ESWINT;
+		else
+			regData =  (regData & ~RALINK_GPIOMODE_ESWINT);
 	}
 	else
 	{
@@ -488,7 +464,16 @@ int ralink_gpio_ioctl(struct inode *inode, struct file *file, unsigned int req,
 		*(volatile u32 *)(RALINK_REG_INTENA) = cpu_to_le32(RALINK_INTCTL_PIO);
 		break;
 	case RALINK_GPIO_DISABLE_INTP:
+#if defined (CONFIG_RALINK_MT7621) || defined (CONFIG_RALINK_MT7628)
+		*(volatile u32 *)(RALINK_REG_PIORENA) = 0;
+		*(volatile u32 *)(RALINK_REG_PIOFENA) = 0;
+		*(volatile u32 *)(RALINK_REG_PIO6332RENA) = 0;
+		*(volatile u32 *)(RALINK_REG_PIO6332FENA) = 0;
+		*(volatile u32 *)(RALINK_REG_PIO9564RENA) = 0;
+		*(volatile u32 *)(RALINK_REG_PIO9564FENA) = 0;
+#else
 		*(volatile u32 *)(RALINK_REG_INTDIS) = cpu_to_le32(RALINK_INTCTL_PIO);
+#endif
 		break;
 	case RALINK_GPIO_REG_IRQ:
 		copy_from_user(&info, (ralink_gpio_reg_info *)arg, sizeof(info));
@@ -513,12 +498,27 @@ int ralink_gpio_ioctl(struct inode *inode, struct file *file, unsigned int req,
 			}
 #elif defined (RALINK_GPIO_HAS_9532)
 			if (info.irq <= 31) {
-				tmp = le32_to_cpu(*(volatile u32 *)(RALINK_REG_PIORENA));
-				tmp |= (0x1 << info.irq);
-				*(volatile u32 *)(RALINK_REG_PIORENA) = cpu_to_le32(tmp);
-				tmp = le32_to_cpu(*(volatile u32 *)(RALINK_REG_PIOFENA));
-				tmp |= (0x1 << info.irq);
-				*(volatile u32 *)(RALINK_REG_PIOFENA) = cpu_to_le32(tmp);
+#if defined (CONFIG_FB_MEDIATEK_ILITEK) || defined (CONFIG_FB_MEDIATEK_TRULY)&& defined (CONFIG_RALINK_MT7621)
+				if(info.irq !=10){
+					tmp = le32_to_cpu(*(volatile u32 *)(RALINK_REG_PIORENA));
+					tmp |= (0x1 << info.irq);
+					*(volatile u32 *)(RALINK_REG_PIORENA) = cpu_to_le32(tmp);
+					tmp = le32_to_cpu(*(volatile u32 *)(RALINK_REG_PIOFENA));
+					tmp |= (0x1 << info.irq);
+					*(volatile u32 *)(RALINK_REG_PIOFENA) = cpu_to_le32(tmp);
+				}else if (info.irq ==10){
+					tmp = le32_to_cpu(*(volatile u32 *)(RALINK_REG_PIOFENA));
+					tmp |= (0x1 << info.irq);
+					*(volatile u32 *)(RALINK_REG_PIOFENA) = cpu_to_le32(tmp);
+				}
+#else
+					tmp = le32_to_cpu(*(volatile u32 *)(RALINK_REG_PIORENA));
+					tmp |= (0x1 << info.irq);
+					*(volatile u32 *)(RALINK_REG_PIORENA) = cpu_to_le32(tmp);
+					tmp = le32_to_cpu(*(volatile u32 *)(RALINK_REG_PIOFENA));
+					tmp |= (0x1 << info.irq);
+					*(volatile u32 *)(RALINK_REG_PIOFENA) = cpu_to_le32(tmp);
+#endif
 			} else if (info.irq <= 63) {
 				tmp = le32_to_cpu(*(volatile u32 *)(RALINK_REG_PIO6332RENA));
 				tmp |= (0x1 << (info.irq-32));
@@ -926,11 +926,13 @@ int ralink_gpio_ioctl(struct inode *inode, struct file *file, unsigned int req,
 		printk(KERN_ERR NAME ": gpio led support not built\n");
 #endif
 		break;
-#if defined (CONFIG_RALINK_MT7628)
 	case RALINK_GPIO_SET_MODE:
-		mt7628_gpio_set_mode(arg);
-		break;
+#if defined (CONFIG_RALINK_MT7621)
+		mt7621_gpio_set_mode(arg);
+#else
+		printk("skip gpio mode\n");
 #endif
+		break;
 	default:
 		return -ENOIOCTLCMD;
 	}
@@ -1253,8 +1255,8 @@ static void ralink_gpio_led_do_timer(unsigned long unused)
 		}
 	}
 #else
-	#if defined (RALINK_GPIO_HAS_9532)
-	for (i = 0; i < 31; i++) {
+#if defined (RALINK_GPIO_HAS_9532)
+	for (i = 0; i < 32; i++) {
 		ralink_gpio_led_stat[i].ticks++;
 		if (ralink_gpio_led_data[i].gpio == -1){ //-1 means unused	
 			continue;
@@ -2605,10 +2607,6 @@ int __init ralink_gpio_init(void)
 	unsigned int i;
 	u32 gpiomode;
 
-#if CONFIG_MODEL_RTN11PB1	
-	u32 gpiomode2;
-#endif	
-
 #ifdef  CONFIG_DEVFS_FS
 	if (devfs_register_chrdev(ralink_gpio_major, RALINK_GPIO_DEVNAME,
 				&ralink_gpio_fops)) {
@@ -2635,7 +2633,11 @@ int __init ralink_gpio_init(void)
 	//config these pins to gpio mode
 	gpiomode = le32_to_cpu(*(volatile u32 *)(RALINK_REG_GPIOMODE));
 #if !defined (CONFIG_RALINK_RT2880)
-	gpiomode &= ~0x1C;  //clear bit[2:4]UARTF_SHARE_MODE
+#if defined(CONFIG_MODEL_RPAC87)
+	 gpiomode &= ~0x1A;  //clear bit[1,3,4]UARTF_SHARE_MODE
+#else
+	 gpiomode &= ~0x1C;  //clear bit[2:4]UARTF_SHARE_MODE
+#endif	 
 #endif
 #if defined (CONFIG_RALINK_MT7620)
 	gpiomode &= ~0x2000;  //clear bit[13] WLAN_LED
@@ -2706,13 +2708,19 @@ void ralink_gpio_notify_user(int usr)
 	}
 
 	if (usr == 1) {
+		#if defined (CONFIG_FB_MEDIATEK_ILITEK) || defined (CONFIG_FB_MEDIATEK_TRULY)&& defined (CONFIG_RALINK_MT7621)
+		#else
 		printk(KERN_NOTICE NAME ": sending a SIGUSR1 to process %d\n",
 				ralink_gpio_info[ralink_gpio_irqnum].pid);
+		#endif
 		send_sig(SIGUSR1, p, 0);
 	}
 	else if (usr == 2) {
+		#if defined (CONFIG_FB_MEDIATEK_ILITEK) || defined (CONFIG_FB_MEDIATEK_TRULY)&& defined (CONFIG_RALINK_MT7621)
+		#else
 		printk(KERN_NOTICE NAME ": sending a SIGUSR2 to process %d\n",
 				ralink_gpio_info[ralink_gpio_irqnum].pid);
+		#endif
 		send_sig(SIGUSR2, p, 0);
 	}
 }
@@ -2791,7 +2799,9 @@ void ralink_gpio_save_clear_intp(void)
 
 #endif
 }
-
+#if defined (CONFIG_FB_MEDIATEK_ILITEK) || defined (CONFIG_FB_MEDIATEK_TRULY)&& defined (CONFIG_RALINK_MT7621)
+int lcdtimes=0;
+#endif
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,0)
 void ralink_gpio_irq_handler(unsigned int irq, struct irqaction *irqaction)
 #else
@@ -2889,6 +2899,17 @@ irqreturn_t ralink_gpio_irq_handler(int irq, void *irqaction)
 		}
 		else { //falling edge
 			 record[i].falling = now;
+			#if defined (CONFIG_FB_MEDIATEK_ILITEK) || defined (CONFIG_FB_MEDIATEK_TRULY)&& defined (CONFIG_RALINK_MT7621)
+			
+			  lcdtimes++;
+			  if(lcdtimes <=4 ){
+			    schedule_work(&gpio_event_click);
+				}
+				if (lcdtimes > 4){
+					schedule_work(&gpio_event_hold);
+					lcdtimes=0;
+		  	}
+			#endif
 		}
 		break;
 	}
@@ -3186,9 +3207,7 @@ struct irqaction ralink_gpio_irqaction = {
 
 void __init ralink_gpio_init_irq(void)
 {
-#ifndef CONFIG_ASUS_LEDDRV
 	setup_irq(SURFBOARDINT_GPIO, &ralink_gpio_irqaction);
-#endif
 }
 
 module_init(ralink_gpio_init);

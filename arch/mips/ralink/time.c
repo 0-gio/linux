@@ -313,6 +313,8 @@ static int udelay_recal(void)
 	lpj = (*((volatile u32 *)(RALINK_RBUS_MATRIXCTL_BASE + 0x10)));
         lpj &= ~(0xF << 8);
         lpj |= (0xA << 8);
+        lpj &= ~(0xF);
+        lpj |= (0xA);
         (*((volatile u32 *)(RALINK_RBUS_MATRIXCTL_BASE + 0x10))) = lpj;
 #endif
 
@@ -328,22 +330,7 @@ u32 get_surfboard_sysclk(void)
 
 void __init plat_time_init(void)
 {
-#if defined(CONFIG_MODEL_RTAC1200GU)
-		if(mips_cpu_feq == 875 * 1000 * 1000 || mips_cpu_feq == 880 * 1000 * 1000){
-			mips_hpt_frequency = mips_cpu_feq / 2;
-		}
-		else if(mips_cpu_feq == 1100 * 1000 * 1000){
-			mips_hpt_frequency = mips_cpu_feq / 4;
-		}
-		else
-		{
-			mips_cpu_feq = 1100 * 1000 * 1000;
-			mips_hpt_frequency = mips_cpu_feq / 4;
-		}
-
-#else
-		mips_hpt_frequency = mips_cpu_feq / 2;
-#endif
+        mips_hpt_frequency = mips_cpu_feq / 2;
 
 #ifdef CONFIG_RALINK_SYSTICK
 	ra_systick_clockevent_init();

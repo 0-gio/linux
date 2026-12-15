@@ -99,7 +99,7 @@ static DEFINE_SPINLOCK(con_lock);
 static char buf[1024];
 
 /* NOTE:  must call prom_setup_printf before using this function */
-void __init prom_printf(char *fmt, ...)
+void prom_printf(char *fmt, ...)
 {
 	va_list args;
 	int l;

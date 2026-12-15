@@ -209,6 +209,10 @@ void set_wdg_timer_ebl(unsigned int timer, unsigned int ebl)
 	sysRegWrite(RSTSTAT, result);
     }
 #endif
+#else
+#if defined(CONFIG_RALINK_MT7620)
+  sysRegWrite(0xB0000038, 0x80000000); //disable wdt_output
+#endif
 #endif 
 }
 

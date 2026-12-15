@@ -6,7 +6,7 @@
 #
 #
 ###############################################################################
-
+EXTRA_CFLAGS += -Werror
 
 .S.s:
 	$(CPP) $(CFLAGS) $< -o $*.s
@@ -14,7 +14,7 @@
 	$(CC) $(CFLAGS) -c $< -o $*.o
 
 obj-y    := reset.o init.o irq.o \
-            memory.o printf.o cmdline.o setup.o time.o
+            memory.o printf.o cmdline.o setup.o time.o patchinfo.o
 
 ifeq ($(CONFIG_MIPS_MT_SMP),y)
 	obj-y += malta-amon.o
@@ -38,8 +38,3 @@ obj-$(CONFIG_RALINK_RT5350) +=  ehci_ohci.o udc.o
 obj-$(CONFIG_RALINK_RT6855) +=  ehci_ohci.o udc.o
 obj-$(CONFIG_RALINK_MT7620) +=  ehci_ohci.o udc.o
 obj-$(CONFIG_RALINK_MT7628) +=  ehci_ohci.o udc.o
-
-#ifeq ($(CONFIG_CONFIG_SHRINK),y)
-	EXTRA_CFLAGS += -DCONFIG_SHRINK #-DHT_DEBUG #-DHASH_STAT_DBG
-	obj-y += hash_utils.o #list_utils.o
-#endif
