@@ -90,7 +90,7 @@ XATTR_SUPPORT = 1
 #
 # If unselected, Mksquashfs/Unsquashfs won't store and extract xattrs by
 # default.  Users can enable xattrs by using the -xattrs option.
-XATTR_DEFAULT = 1
+XATTR_DEFAULT = 0
 
 
 ###############################################
@@ -267,6 +267,7 @@ install: mksquashfs unsquashfs
 	cp unsquashfs $(INSTALL_DIR)
 
 .PHONY: xzutils xzutils-configure
+unexport CC CFLGAS LFLAGS LTCFLAGS CCASFLAGS AS OBJDUMP LD NM AR STRIP RANLIB
 xzutils: $(XZUTILSDIR)/configure $(XZUTILSDIR)/Makefile
 	$(MAKE) -C $(XZUTILSDIR)
 

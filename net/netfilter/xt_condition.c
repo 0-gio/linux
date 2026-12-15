@@ -32,7 +32,8 @@
 #include <asm/uaccess.h>
 #include <linux/netfilter/x_tables.h>
 #include <linux/netfilter/xt_condition.h>
-
+#include <linux/uidgid.h>
+#include <linux/internal.h>
 #ifndef CONFIG_PROC_FS
 #error  "Proc file system support is required for this module"
 #endif
@@ -42,7 +43,6 @@ static unsigned int condition_list_perms = 0644;
 static unsigned int compat_dir_name = 0;
 static unsigned int condition_uid_perms = 0;
 static unsigned int condition_gid_perms = 0;
-
 MODULE_AUTHOR("Stephane Ouellette <ouellettes@videotron.ca> and Massimiliano Hofer <max@nucleus.it>");
 MODULE_DESCRIPTION("Allows rules to match against condition variables");
 MODULE_LICENSE("GPL");
@@ -134,7 +134,13 @@ match(const struct sk_buff *skb, struct xt_action_param *par)
 	return condition_status ^ info->invert;
 }
 
-
+#if 1
+static const struct file_operations x_fops = {
+        .owner = THIS_MODULE,
+        .read = xt_condition_read_info,
+        .write = xt_condition_write_info,
+};
+#endif
 
 static int
 checkentry(const struct xt_mtchk_param *par)
@@ -183,8 +189,11 @@ checkentry(const struct xt_mtchk_param *par)
 	}
 
 	/* Create the condition variable's proc file entry. */
+#if 1
+	 newvar->status_proc = proc_create(info->name, condition_list_perms, proc_net_condition,&x_fops);
+#else
 	newvar->status_proc = create_proc_entry(info->name, condition_list_perms, proc_net_condition);
-
+#endif
 	if (!newvar->status_proc) {
 		kfree(newvar);
 		mutex_unlock(&proc_lock);
@@ -195,16 +204,18 @@ checkentry(const struct xt_mtchk_param *par)
 	newvar->enabled = 0;
 	newvar->status_proc->data = newvar;
 	wmb();
+
+#if 0
 	newvar->status_proc->read_proc = xt_condition_read_info;
 	newvar->status_proc->write_proc = xt_condition_write_info;
-
+#endif
 	list_add_rcu(&newvar->list, &conditions_list);
 
-	newvar->status_proc->uid = condition_uid_perms;
-	newvar->status_proc->gid = condition_gid_perms;
 
+	newvar->status_proc->uid.val = condition_uid_perms;
+	newvar->status_proc->gid.val = condition_gid_perms;
+	
 	mutex_unlock(&proc_lock);
-
 	return 0;
 }
 

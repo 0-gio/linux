@@ -6,6 +6,7 @@
 #include <linux/netfilter/x_tables.h>
 #include <linux/netfilter/xt_IMQ.h>
 #include <linux/imq.h>
+
 static unsigned int imq_target(struct sk_buff *pskb,
 				const struct xt_action_param *par)
 {
@@ -21,9 +22,8 @@ static int imq_checkentry(const struct xt_tgchk_param *par)
 	struct xt_imq_info *mr = par->targinfo;
 
 	if (mr->todev > IMQ_MAX_DEVS - 1) {
-		printk(KERN_WARNING
-		       "IMQ: invalid device specified, highest is %u\n",
-		       IMQ_MAX_DEVS - 1);
+		pr_warn("IMQ: invalid device specified, highest is %u\n",
+			IMQ_MAX_DEVS - 1);
 		return -EINVAL;
 	}
 

@@ -50,6 +50,8 @@ static struct lfp_port_s lfp_ports[NR_ALL_LFP_PORTS] = {
 };
 static int next_slot = NR_STATIC_LFP_PORTS;
 
+#define NFC_LFP_ENABLE (1<<30)
+
 typedef int (*lfpHitHook)(int pf, unsigned int hook, struct sk_buff *skb);
 lfpHitHook lfp_hit_hook = NULL;
 
@@ -108,12 +110,13 @@ static inline int lfp_func(int pf, unsigned int hook, struct sk_buff *skb)
 }
 
 #ifdef CONFIG_PROC_FS
-static int lfp_ctrl(struct file *file, const char *buffer, unsigned long length, void *data)
+static ssize_t lfp_ctrl(struct file *file, const char __user *input, size_t length, loff_t *ofs)
 {
 	char s[10];
 
 	if ((length > 0) && (length < 10)) {
-		memcpy(s, buffer, length);
+		if (copy_from_user(s, input, length))
+			return -EFAULT;
 		s[length] = 0;
 		lfp_ip = simple_strtoul(s, NULL, 16);
 	}
@@ -122,14 +125,13 @@ static int lfp_ctrl(struct file *file, const char *buffer, unsigned long length,
 	if(lfp_ip==0) lfp_hit_hook_func (NULL);
 	else lfp_hit_hook_func(lfp_func);
 	
-	return length;	
+	return length;
 }
 
-static int lfp_read_proc(char *page, char **start, off_t off, int count, int *eof, void *data)
+static int lfp_read_proc(struct seq_file *m, void *v)
 {
-	sprintf(page, "%x,%p,%d\n", lfp_ip, lfp_hit_hook, LFP_DEBUG);
-	*eof = 1;
-        return strlen(page);
+	seq_printf(m, "%x,%p,%d\n", lfp_ip, lfp_hit_hook, LFP_DEBUG);
+        return 0;
 }
 
 /* Add port to LFP ports list
@@ -229,19 +231,24 @@ int lfp_query_port(unsigned int port)
 	return 0;
 }
 
-static int lfp_port_write_proc(struct file *file, const char *buffer, unsigned long length, void *data)
+static ssize_t lfp_port_write_proc(struct file *file, const char __user *input, size_t length, loff_t *ofs)
 {
-	unsigned int port = 0;
-
-	port = simple_strtoul(buffer, NULL, 10);
-	lfp_add_port(port);
+	if ((length > 0) && (length < 6)) {
+		char s[6];
+		unsigned int port;
+		if (copy_from_user(s, input, length))
+			return -EFAULT;
+		s[length] = 0;
+		port = simple_strtoul(s, NULL, 10);
+		lfp_add_port(port);
+	}
 
 	return length;
 }
 
-static int lfp_port_read_proc(char *page, char **start, off_t off, int count, int *eof, void *data)
+static int lfp_port_read_proc(struct seq_file *m, void *v)
 {
-	int i, len = 0, c = 0;
+	int i, c = 0;
 	struct lfp_port_s *p;
 
 	if (next_slot < NR_STATIC_LFP_PORTS || next_slot >= NR_ALL_LFP_PORTS)
@@ -256,12 +263,39 @@ static int lfp_port_read_proc(char *page, char **start, off_t off, int count, in
 		if (!p->port)
 			continue;
 
-		len += sprintf(page + len, "%d%c\n", p->port, (c || i != next_slot)?' ':'*');
+		seq_printf(m, "%d%c\n", p->port, (c || i != next_slot)?' ':'*');
 	}
 
-	*eof = 1;
-        return len;
+        return 0;
 }
+
+static int lfp_open_proc(struct inode *inode, struct file *file)
+{
+	return single_open(file, lfp_read_proc, NULL);
+}
+
+static int lfp_port_open_proc(struct inode *inode, struct file *file)
+{
+	return single_open(file, lfp_port_read_proc, NULL);
+}
+
+static const struct file_operations lfp_ctl_ops = {
+	.owner   = THIS_MODULE,
+	.open    = lfp_open_proc,
+	.read    = seq_read,
+	.write	 = lfp_ctrl,
+	.llseek  = seq_lseek,
+	.release = seq_release_net,
+};
+
+static const struct file_operations lfp_port_ops = {
+	.owner   = THIS_MODULE,
+	.open    = lfp_port_open_proc,
+	.read    = seq_read,
+	.write	 = lfp_port_write_proc,
+	.llseek  = seq_lseek,
+	.release = seq_release_net,
+};
 #endif	/* CONFIG_PROC_FS */
 
 static int __init init(void)
@@ -269,22 +303,26 @@ static int __init init(void)
 #ifdef CONFIG_PROC_FS
 	struct proc_dir_entry *p;
 
-	p = create_proc_entry("lfpctrl", 0600, init_net.proc_net);
+	p = proc_create("lfpctrl", 0600, init_net.proc_net, &lfp_ctl_ops);
+	if (!p)
+		goto err1;
 
-	if (p) {
-		p->read_proc = lfp_read_proc;
-		p->write_proc = lfp_ctrl;
-	}
-
-	p = create_proc_entry("lfp_ports_ctrl", 0600, init_net.proc_net);
-	if (p) {
-		p->read_proc = lfp_port_read_proc;
-		p->write_proc = lfp_port_write_proc;
-	}
+	p = proc_create("lfp_ports_ctrl", 0600, init_net.proc_net, &lfp_port_ops);
+	if (!p)
+		goto err2;
 #endif
 	// it will be enabled later
 	lfp_hit_hook_func (NULL);
 	return 0;
+
+#ifdef CONFIG_PROC_FS
+err2:
+	remove_proc_entry("lfpctrl", init_net.proc_net);
+err1:
+	DEBUGP("LFP proc create fail!\n");
+	return -ENOMEM;
+#endif
+
 }
 
 static void __exit fini(void)

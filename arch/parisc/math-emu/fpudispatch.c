@@ -22,7 +22,7 @@
  * BEGIN_DESC
  *
  *  File:
- *	@(#)	pa/fp/fpudispatch.c		$Revision: #1 $
+ *	@(#)	pa/fp/fpudispatch.c		$Revision: 1.1 $
  *
  *  Purpose:
  *	<<please update with a synopsis of the functionality provided by this file>>
@@ -50,6 +50,7 @@
 #define FPUDEBUG 0
 
 #include "float.h"
+#include <linux/bug.h>
 #include <linux/kernel.h>
 #include <asm/processor.h>
 /* #include <sys/debug.h> */

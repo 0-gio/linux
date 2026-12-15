@@ -1,5 +1,5 @@
 /* iptables kernel module for the geoip match
- * 
+ *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
  * the Free Software Foundation; either version 2 of the License, or
@@ -35,14 +35,14 @@ static struct geoip_info *add_node(struct geoip_info *memcpy)
       (struct geoip_info *)kmalloc(sizeof(struct geoip_info), GFP_KERNEL);
 
    struct geoip_subnet *s;
-   
+
    if ((p == NULL) || (copy_from_user(p, memcpy, sizeof(struct geoip_info)) != 0))
       return NULL;
 
    s = (struct geoip_subnet *)kmalloc(p->count * sizeof(struct geoip_subnet), GFP_KERNEL);
    if ((s == NULL) || (copy_from_user(s, p->subnets, p->count * sizeof(struct geoip_subnet)) != 0))
       return NULL;
-  
+
    spin_lock_bh(&geoip_lock);
 
    p->subnets = s;
@@ -59,14 +59,14 @@ static struct geoip_info *add_node(struct geoip_info *memcpy)
 static void remove_node(struct geoip_info *p)
  {
    spin_lock_bh(&geoip_lock);
-   
+
    if (p->next) { /* Am I following a node ? */
       p->next->prev = p->prev;
       if (p->prev) p->prev->next = p->next; /* Is there a node behind me ? */
       else head = p->next; /* No? Then I was the head */
    }
-   
-   else 
+
+   else
       if (p->prev) /* Is there a node behind me ? */
          p->prev->next = NULL;
       else
@@ -78,8 +78,8 @@ static void remove_node(struct geoip_info *p)
 
    kfree(p->subnets);
    kfree(p);
-   
-   spin_unlock_bh(&geoip_lock);   
+
+   spin_unlock_bh(&geoip_lock);
    return;
 }
 
@@ -87,10 +87,10 @@ static struct geoip_info *find_node(u_int16_t cc)
 {
    struct geoip_info *p = head;
    spin_lock_bh(&geoip_lock);
-   
+
    while (p) {
       if (p->cc == cc) {
-         spin_unlock_bh(&geoip_lock);         
+         spin_unlock_bh(&geoip_lock);
          return p;
       }
       p = p->next;
@@ -116,7 +116,7 @@ static bool xt_geoip_mt(const struct sk_buff *skb, struct xt_action_param *par)
       if ((node = info->mem[i]) == NULL) {
          printk(KERN_ERR "xt_geoip: what the hell ?? '%c%c' isn't loaded into memory... skip it!\n",
                COUNTRY(info->cc[i]));
-         
+
          continue;
       }
 
@@ -126,14 +126,14 @@ static bool xt_geoip_mt(const struct sk_buff *skb, struct xt_action_param *par)
             return (info->flags & XT_GEOIP_INV) ? 0 : 1;
          }
    }
-   
+
    spin_unlock_bh(&geoip_lock);
    return (info->flags & XT_GEOIP_INV) ? 1 : 0;
 }
 
 static int xt_geoip_mt_checkentry(const struct xt_mtchk_param *par)
 {
-   
+
    struct xt_geoip_match_info *info = par->matchinfo;
    struct geoip_info *node;
    u_int8_t i;
@@ -154,10 +154,10 @@ static int xt_geoip_mt_checkentry(const struct xt_mtchk_param *par)
       atomic_inc((atomic_t *)info->refcount);
       return 0;
    }
-   
-   
+
+
    for (i = 0; i < info->count; i++) {
-     
+
       if ((node = find_node(info->cc[i])) != NULL)
             atomic_inc((atomic_t *)&node->ref);   //increase the reference
       else
@@ -196,7 +196,7 @@ static int xt_geoip_mt_checkentry(const struct xt_mtchk_param *par)
       return -ENOMEM;
    }
    *(info->refcount) = 1;
-   
+
    return 0;
 }
 
@@ -205,7 +205,7 @@ static void xt_geoip_mt_destroy(const struct xt_mtdtor_param *par)
    struct xt_geoip_match_info *info = par->matchinfo;
    struct geoip_info *node; /* this keeps the code sexy */
    u_int8_t i;
- 
+
    /* Decrease the previously increased refcount in checkentry()
     * If it's equal to 1, we know this entry is just moving
     * but not removed. We simply return to avoid useless destroy()
@@ -219,12 +219,12 @@ static void xt_geoip_mt_destroy(const struct xt_mtdtor_param *par)
     * Bug found with nfsim.. the netfilter's best
     * friend. --peejix */
    kfree(info->refcount);
- 
+
    /* This entry has been removed from the table so
     * decrease the refcount of all countries it is
     * using.
     */
-  
+
    for (i = 0; i < info->count; i++)
       if ((node = info->mem[i]) != NULL) {
          atomic_dec((atomic_t *)&node->ref);

@@ -67,27 +67,30 @@ int xfrm4_transport_finish(struct sk_buff *skb, int async)
 }
 
 #ifdef CONFIG_IPSEC_NAT_TRAVERSAL
+#include <net/xfrmudp.h>
+
 static xfrm4_rcv_encap_t xfrm4_rcv_encap_func = NULL;
 
 int udp4_register_esp_rcvencap(xfrm4_rcv_encap_t func,
-			       xfrm4_rcv_encap_t *oldfunc)
+                              xfrm4_rcv_encap_t *oldfunc)
 {
-	if(oldfunc != NULL)
-		*oldfunc = xfrm4_rcv_encap_func;
+       if(oldfunc != NULL)
+               *oldfunc = xfrm4_rcv_encap_func;
 
-	xfrm4_rcv_encap_func = func;
-	return 0;
+       xfrm4_rcv_encap_func = func;
+       return 0;
 }
 
 int udp4_unregister_esp_rcvencap(xfrm4_rcv_encap_t func)
 {
-	if(xfrm4_rcv_encap_func != func)
-		return -1;
+       if(xfrm4_rcv_encap_func != func)
+               return -1;
 
-	xfrm4_rcv_encap_func = NULL;
-	return 0;
+       xfrm4_rcv_encap_func = NULL;
+       return 0;
 }
 #endif /* CONFIG_IPSEC_NAT_TRAVERSAL */
+
 
 /* If it's a keepalive packet, then just eat it.
  * If it's an encapsulated packet, then pass it to the
@@ -156,7 +159,7 @@ int xfrm4_udp_encap_rcv(struct sock *sk, struct sk_buff *skb)
 	 * header and optional ESP marker bytes) and then modify the
 	 * protocol to ESP, and then call into the transform receiver.
 	 */
-	if (skb_cloned(skb) && pskb_expand_head(skb, 0, 0, GFP_ATOMIC))
+	if (skb_unclone(skb, GFP_ATOMIC))
 		goto drop;
 
 	/* Now we can update and verify the packet length... */
@@ -177,13 +180,13 @@ int xfrm4_udp_encap_rcv(struct sock *sk, struct sk_buff *skb)
 
 	/* process ESP */
 #ifdef CONFIG_IPSEC_NAT_TRAVERSAL
-	if (xfrm4_rcv_encap_func != NULL)
-		ret = (*xfrm4_rcv_encap_func)(skb, encap_type);
-	else
+       if (xfrm4_rcv_encap_func != NULL)
+               ret = (*xfrm4_rcv_encap_func)(skb, IPPROTO_ESP, 0, encap_type);
+       else
 #endif
-	ret = xfrm4_rcv_encap(skb, IPPROTO_ESP, 0, encap_type);
+       ret = xfrm4_rcv_encap(skb, IPPROTO_ESP, 0, encap_type);
 
-	return ret;
+       return ret;
 
 drop:
 	kfree_skb(skb);
@@ -200,3 +203,5 @@ EXPORT_SYMBOL(xfrm4_rcv);
 EXPORT_SYMBOL(udp4_register_esp_rcvencap);
 EXPORT_SYMBOL(udp4_unregister_esp_rcvencap);
 #endif
+
+

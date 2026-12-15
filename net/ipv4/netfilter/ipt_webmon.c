@@ -1,10 +1,10 @@
-/*  webmon --	A netfilter module to match URLs in HTTP requests 
+/*  webmon --	A netfilter module to match URLs in HTTP requests
  *  		This module can match using string match or regular expressions
  *  		Originally designed for use with Gargoyle router firmware (gargoyle-router.com)
  *
  *
  *  Copyright © 2008-2010 by Eric Bishop <eric@gargoyle-router.com>
- * 
+ *
  *  This file is free software: you may copy, redistribute and/or modify it
  *  under the terms of the GNU General Public License as published by the
  *  Free Software Foundation, either version 2 of the License, or (at your
@@ -240,7 +240,7 @@ char *strnistr(const char *s, const char *find, size_t slen)
 	return ((char *)s);
 }
 
-/* NOTE: This is not quite real edit distance -- all differences are assumed to be in one contiguous block 
+/* NOTE: This is not quite real edit distance -- all differences are assumed to be in one contiguous block
  *       If differences are not in a contiguous block computed edit distance will be greater than real edit distance.
  *       Edit distance computed here is an upper bound on real edit distance.
  */
@@ -280,13 +280,13 @@ int within_edit_distance(char *s1, char *s2, int max_edit)
 /*
  * line is the line to be parsed -- it is not modified in any way
  * max_pieces indicates number of pieces to return, if negative this is determined dynamically
- * include_remainder_at_max indicates whether the last piece, when max pieces are reached, 
+ * include_remainder_at_max indicates whether the last piece, when max pieces are reached,
  * 	should be what it would normally be (0) or the entire remainder of the line (1)
  * 	if max_pieces < 0 this parameter is ignored
  *
  *
  * returns all non-separator pieces in a line
- * result is dynamically allocated, MUST be freed after call-- even if 
+ * result is dynamically allocated, MUST be freed after call-- even if
  * line is empty (you still get a valid char** pointer to to a NULL char*)
  */
 char **split_on_separators(char *line, char *separators, int num_separators, int max_pieces, int include_remainder_at_max,

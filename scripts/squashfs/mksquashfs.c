@@ -59,6 +59,7 @@
 #else
 #include <endian.h>
 #include <sys/sysinfo.h>
+#include <sys/sysmacros.h>
 #endif
 
 #ifdef SQUASHFS_TRACE

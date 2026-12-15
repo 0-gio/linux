@@ -18,7 +18,6 @@
  * Setting up the clock on the MIPS boards.
  */
 
-#include <linux/init.h>
 #include <linux/time.h>
 #include <linux/err.h>
 #include <linux/clk.h>
@@ -29,6 +28,9 @@
 void __init plat_time_init(void)
 {
 	struct clk *cpu_clk;
+
+	/* Initialize ar7 clocks so the CPU clock frequency is correct */
+	ar7_init_clocks();
 
 	cpu_clk = clk_get(NULL, "cpu");
 	if (IS_ERR(cpu_clk)) {

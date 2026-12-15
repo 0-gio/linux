@@ -350,7 +350,18 @@ BCMINITFN(_nvram_get)(const char *name)
 	i = hash(name) % ARRAYSIZE(nvram_hash);
 
 	/* Find the associated tuple in the hash table */
+#if 0
 	for (t = nvram_hash[i]; t && strcmp(t->name, name); t = t->next);
+#else /* workaround */
+	for (t = nvram_hash[i]; t; t = t->next) {
+		if ( !t->name ) { /* invalid tuple... */
+			printk("ERROR!! [%s]invalid tuple name!\n", __func__);
+			return NULL;
+		}
+		if ( !strcmp(t->name, name) )
+			break;
+	}
+#endif
 
 	value = t ? t->value : NULL;
 
@@ -368,8 +379,19 @@ BCMINITFN(_nvram_set)(const char *name, const char *value)
 	i = hash(name) % ARRAYSIZE(nvram_hash);
 
 	/* Find the associated tuple in the hash table */
+#if 0
 	for (prev = &nvram_hash[i], t = *prev; t && strcmp(t->name, name);
 	     prev = &t->next, t = *prev);
+#else /* workaround */
+	for (prev = &nvram_hash[i], t = *prev; t ;prev = &t->next, t = *prev) {
+		if ( !t->name ) { /* invalid tuple... */
+			printk("ERROR!! [%s]invalid tuple name!\n", __func__);
+			return -EFAULT;
+		}
+		if ( !strcmp(t->name, name) )
+			break;
+	}
+#endif
 
 	/* (Re)allocate tuple */
 	if (!(u = _nvram_realloc(t, name, value)))
@@ -407,8 +429,19 @@ BCMINITFN(_nvram_unset)(const char *name)
 	i = hash(name) % ARRAYSIZE(nvram_hash);
 
 	/* Find the associated tuple in the hash table */
+#if 0
 	for (prev = &nvram_hash[i], t = *prev; t && strcmp(t->name, name);
 	     prev = &t->next, t = *prev);
+#else /* workaround */
+	for (prev = &nvram_hash[i], t = *prev; t ;prev = &t->next, t = *prev) {
+		if ( !t->name ) { /* invalid tuple... */
+			printk("ERROR!! [%s]invalid tuple name!\n", __func__);
+			return -EFAULT;
+		}
+		if ( !strcmp(t->name, name) )
+			break;
+	}
+#endif
 
 	/* Move it to the dead table */
 	if (t) {
@@ -494,6 +527,12 @@ BCMINITFN(_nvram_commit)(struct nvram_header *header)
 	/* Write out all tuples */
 	for (i = 0; i < ARRAYSIZE(nvram_hash); i++) {
 		for (t = nvram_hash[i]; t; t = t->next) {
+#if 1 /* workaround */
+			if ( !t->name ) { /* invalid tuple... */
+				printk("ERROR!! [%s]invalid tuple name!\n", __func__);
+				return -EFAULT;
+			}
+#endif
 			if ((ptr + strlen(t->name) + 1 + strlen(t->value) + 1) > end)
 				break;
 			ptr += sprintf(ptr, "%s=%s", t->name, t->value) + 1;
