@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   
+ *
  *   Copyright (C) 2011 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -14,7 +14,7 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
 #if defined (CONFIG_AVM_NET_TRACE)
@@ -68,7 +68,7 @@ void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int statu
 	if (urb->setup_packet && (USB_TYPE_VENDOR == (USB_TYPE_MASK & urb->setup_packet[0]))) {
 		return;
 	}
-	
+
 	skb = alloc_skb (sizeof(*usb_hdr)+MAX_DATA_TRACE_LEN, GFP_ATOMIC);
 	if (skb == NULL) {
 		return;
@@ -127,7 +127,7 @@ void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int statu
 			}
 		} else {
 			data = skb_put(skb, usb_hdr->len_cap);
-			usb_hdr->len_cap = 
+			usb_hdr->len_cap =
 				sg_copy_to_buffer(urb->sg, urb->num_sgs, data, usb_hdr->len_cap);
 			usb_hdr->flag_data = 0;
 		}

@@ -60,13 +60,18 @@
 	.text
 
 /* Prototype: void *memcpy(void *dest, const void *src, size_t n); */
-ENTRY(mmiocpy)
+
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
 .weak memcpy
 ENTRY(__memcpy)
+#endif
+ENTRY(mmiocpy)
 ENTRY(memcpy)
 
 #include "copy_template.S"
 
 ENDPROC(memcpy)
 ENDPROC(mmiocpy)
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
 ENDPROC(__memcpy)
+#endif

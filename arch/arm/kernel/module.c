@@ -12,12 +12,10 @@
  */
 #include <linux/module.h>
 #include <linux/moduleloader.h>
-#include <linux/kasan.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/elf.h>
 #include <linux/vmalloc.h>
-#include <linux/slab.h>
 #include <linux/fs.h>
 #include <linux/string.h>
 #include <linux/gfp.h>
@@ -36,34 +34,53 @@
  * recompiling the whole kernel when CONFIG_XIP_KERNEL is turned on/off.
  */
 #undef MODULES_VADDR
-#define MODULES_VADDR	(((unsigned long)_etext + ~PMD_MASK) & PMD_MASK)
+#define MODULES_VADDR	(((unsigned long)_exiprom + ~PMD_MASK) & PMD_MASK)
 #endif
 
 #ifdef CONFIG_MMU
 void *module_alloc(unsigned long size)
 {
-	unsigned long gfp_flags = GFP_KERNEL;
+	gfp_t gfp_mask = GFP_KERNEL;
 	void *p;
 
+	/* Silence the initial allocation */
 	if (IS_ENABLED(CONFIG_ARM_MODULE_PLTS))
-		gfp_flags = gfp_flags | __GFP_NOWARN;
+		gfp_mask |= __GFP_NOWARN;
 
+#if defined(CONFIG_BCM_KF_ARM_KASAN) && defined(CONFIG_KASAN)
 	p = __vmalloc_node_range(size, MODULE_ALIGN, MODULES_VADDR, MODULES_END,
-				gfp_flags, PAGE_KERNEL_EXEC, 0, NUMA_NO_NODE,
+#else
+	p = __vmalloc_node_range(size, 1, MODULES_VADDR, MODULES_END,
+#endif
+				gfp_mask, PAGE_KERNEL_EXEC, 0, NUMA_NO_NODE,
 				__builtin_return_address(0));
-	if (p && (kasan_module_alloc(p, size) < 0)) {
-		vfree(p);
-		return NULL;
-	}
-
 	if (!IS_ENABLED(CONFIG_ARM_MODULE_PLTS) || p)
 		return p;
-
+#if defined(CONFIG_BCM_KF_ARM_KASAN) && defined(CONFIG_KASAN)
+	return __vmalloc_node_range(size, PAGE_SIZE,  VMALLOC_START, VMALLOC_END,
+#else
 	return __vmalloc_node_range(size, 1,  VMALLOC_START, VMALLOC_END,
+#endif
 				GFP_KERNEL, PAGE_KERNEL_EXEC, 0, NUMA_NO_NODE,
 				__builtin_return_address(0));
 }
 #endif
+
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
+bool module_init_section(const char *name)
+{
+	return strstarts(name, ".init") ||
+		strstarts(name, ".ARM.extab.init") ||
+		strstarts(name, ".ARM.exidx.init");
+}
+
+bool module_exit_section(const char *name)
+{
+	return strstarts(name, ".exit") ||
+		strstarts(name, ".ARM.extab.exit") ||
+		strstarts(name, ".ARM.exidx.exit");
+}
+#endif /* #ifdef CONFIG_BCM_KF_MISC_BACKPORTS */
 
 int
 apply_relocate(Elf32_Shdr *sechdrs, const char *strtab, unsigned int symindex,
@@ -101,10 +118,6 @@ apply_relocate(Elf32_Shdr *sechdrs, const char *strtab, unsigned int symindex,
 			       rel->r_offset, dstsec->sh_size);
 			return -ENOEXEC;
 		}
-
-		if ((IS_ERR_VALUE(sym->st_value) || !sym->st_value) &&
-		    ELF_ST_BIND(sym->st_info) == STB_WEAK)
-			continue;
 
 		loc = dstsec->sh_addr + rel->r_offset;
 
@@ -173,8 +186,17 @@ apply_relocate(Elf32_Shdr *sechdrs, const char *strtab, unsigned int symindex,
 		       break;
 
 		case R_ARM_PREL31:
-			offset = *(u32 *)loc + sym->st_value - loc;
-			*(u32 *)loc = offset & 0x7fffffff;
+			offset = (*(s32 *)loc << 1) >> 1; /* sign extend */
+			offset += sym->st_value - loc;
+			if (offset >= 0x40000000 || offset < -0x40000000) {
+				pr_err("%s: section %u reloc %u sym '%s': relocation %u out of range (%#lx -> %#x)\n",
+				       module->name, relindex, i, symname,
+				       ELF32_R_TYPE(rel->r_info), loc,
+				       sym->st_value);
+				return -ENOEXEC;
+			}
+			*(u32 *)loc &= 0x80000000;
+			*(u32 *)loc |= offset & 0x7fffffff;
 			break;
 
 		case R_ARM_MOVW_ABS_NC:

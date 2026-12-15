@@ -19,12 +19,23 @@
 #define TTB_IRGN_WT	((1 << 0) | (0 << 6))
 #define TTB_IRGN_WB	((1 << 0) | (1 << 6))
 
+#if defined(CONFIG_BCM_KF_GLB_COHERENCY) && defined(CONFIG_BCM_GLB_COHERENCY)
+/* PTWs cacheable, inner WB shareable, outer WB shareable */
+#define TTB_FLAGS_UP	TTB_IRGN_WB|TTB_S|TTB_RGN_OC_WB
+#define PMD_FLAGS_UP	PMD_SECT_WB|PMD_SECT_S
+#else
 /* PTWs cacheable, inner WB not shareable, outer WB not shareable */
 #define TTB_FLAGS_UP	TTB_IRGN_WB|TTB_RGN_OC_WB
 #define PMD_FLAGS_UP	PMD_SECT_WB
+#endif
 
+#if defined(CONFIG_BCM_KF_GLB_COHERENCY) && defined(CONFIG_BCM_GLB_COHERENCY)
+/* PTWs cacheable, inner WBWA shareable, outer WBWA shareable */
+#define TTB_FLAGS_SMP	TTB_IRGN_WBWA|TTB_S|TTB_RGN_OC_WBWA
+#else
 /* PTWs cacheable, inner WBWA shareable, outer WBWA not shareable */
 #define TTB_FLAGS_SMP	TTB_IRGN_WBWA|TTB_S|TTB_NOS|TTB_RGN_OC_WBWA
+#endif
 #define PMD_FLAGS_SMP	PMD_SECT_WBWA|PMD_SECT_S
 
 /*
@@ -61,47 +72,6 @@ ENTRY(cpu_v7_switch_mm)
 #endif
 	bx	lr
 ENDPROC(cpu_v7_switch_mm)
-
-/*
- * Qualcomm Technologies Inc. Krait processors - require bp invalidation
- */
-ENTRY(cpu_krait_switch_mm)
-/* Sanitize link stack
- * The below instrucitons will cause lr to be loaded with a value
- * which will never be used, thus nullyfying branch prediction based
- * attacks
- */
-	push	{lr}
-	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	mov     lr, #0
-	mcr     p15, 0, lr, c7, c5, 6   @ BPIALL
-	isb
-#ifdef CONFIG_MMU
-	mmid	r1, r1				@ get mm->context.id
-	ALT_SMP(orr	r0, r0, #TTB_FLAGS_SMP)
-	ALT_UP(orr	r0, r0, #TTB_FLAGS_UP)
-#ifdef CONFIG_PID_IN_CONTEXTIDR
-	mrc	p15, 0, r2, c13, c0, 1		@ read current context ID
-	lsr	r2, r2, #8			@ extract the PID
-	bfi	r1, r2, #8, #24			@ insert into new context ID
-#endif
-#ifdef CONFIG_ARM_ERRATA_754322
-	dsb
-#endif
-	mcr	p15, 0, r1, c13, c0, 1		@ set context ID
-	isb
-	mcr	p15, 0, r0, c2, c0, 0		@ set TTB 0
-	isb
-#endif
-	pop	{pc}
-ENDPROC(cpu_krait_switch_mm)
 
 /*
  *	cpu_v7_set_pte_ext(ptep, pte)
@@ -178,8 +148,14 @@ ENDPROC(cpu_v7_set_pte_ext)
 	 *   NS1 = PRRR[19] = 1		- normal shareable property
 	 *   NOS = PRRR[24+n] = 1	- not outer shareable
 	 */
+#if defined(CONFIG_BCM_KF_GLB_COHERENCY) && defined(CONFIG_BCM_GLB_COHERENCY)
+/* All NOS - Outer Shareable, Write-Back, Write-Allocate */
+.equ	PRRR,	0xa81a8
+.equ	NMRR,	0x555540e0
+#else
 .equ	PRRR,	0xff0a81a8
 .equ	NMRR,	0x40e040e0
+#endif
 
 	/*
 	 * Macro for setting up the TTBRx and TTBCR registers.

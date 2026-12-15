@@ -1,7 +1,18 @@
-// SPDX-License-Identifier: ISC
 /*
  * Copyright (c) 2012-2017 Qualcomm Atheros, Inc.
- * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2018, The Linux Foundation. All rights reserved.
+ *
+ * Permission to use, copy, modify, and/or distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
 #include <linux/moduleparam.h>
@@ -12,11 +23,9 @@
 #include "txrx.h"
 #include "wmi.h"
 #include "trace.h"
-#include "ftm.h"
 
-/* set the default max assoc sta to max supported by driver */
-uint max_assoc_sta = WIL6210_MAX_CID;
-module_param(max_assoc_sta, uint, 0444);
+static uint max_assoc_sta = WIL6210_MAX_CID;
+module_param(max_assoc_sta, uint, 0644);
 MODULE_PARM_DESC(max_assoc_sta, " Max number of stations associated to the AP");
 
 int agg_wsize; /* = 0; */
@@ -30,7 +39,7 @@ MODULE_PARM_DESC(led_id,
 		 " 60G device led enablement. Set the led ID (0-2) to enable");
 
 #define WIL_WAIT_FOR_SUSPEND_RESUME_COMP 200
-#define WIL_WMI_PCP_STOP_TO_MS 5000
+#define WIL_WMI_CALL_GENERAL_TO_MS 100
 
 /**
  * WMI event receiving - theory of operations
@@ -144,10 +153,8 @@ const struct fw_map talyn_fw_mapping[] = {
 	{0x8a0000, 0x8a1000, 0x8a0000, "otp", true, false},
 	/* DMA EXT RGF 64k */
 	{0x8b0000, 0x8c0000, 0x8b0000, "dma_ext_rgf", true, true},
-	/* upper1 area 768k */
-	{0x900000, 0x9c0000, 0x900000, "upper1", true, true},
-	/* upper2 area 512k */
-	{0xa00000, 0xa80000, 0xa00000, "upper2", true, true},
+	/* upper area 1536k */
+	{0x900000, 0xa80000, 0x900000, "upper", true, true},
 	/* UCODE areas - accessible by debugfs blobs but not by
 	 * wmi_addr_remap. UCODE areas MUST be added AFTER FW areas!
 	 */
@@ -201,10 +208,8 @@ const struct fw_map talyn_mb_fw_mapping[] = {
 	{0x8c2000, 0x8c2128, 0x8c2000, "dma_ofu", true, true},
 	/* ucode debug 4k */
 	{0x8c3000, 0x8c4000, 0x8c3000, "ucode_debug", true, true},
-        /* upper1 area 768k */
-        {0x900000, 0x9c0000, 0x900000, "upper1", true, true},
-        /* upper2 area 512k */
-        {0xa00000, 0xa80000, 0xa00000, "upper2", true, true},
+	/* upper area 1536k */
+	{0x900000, 0xa80000, 0x900000, "upper", true, true},
 	/* UCODE areas - accessible by debugfs blobs but not by
 	 * wmi_addr_remap. UCODE areas MUST be added AFTER FW areas!
 	 */
@@ -221,14 +226,6 @@ struct blink_on_off_time led_blink_time[] = {
 	{WIL_LED_BLINK_ON_MED_MS, WIL_LED_BLINK_OFF_MED_MS},
 	{WIL_LED_BLINK_ON_FAST_MS, WIL_LED_BLINK_OFF_FAST_MS},
 };
-
-struct auth_no_hdr {
-	__le16 auth_alg;
-	__le16 auth_transaction;
-	__le16 status_code;
-	/* possibly followed by Challenge text */
-	u8 variable[0];
-} __packed;
 
 u8 led_polarity = LED_POLARITY_LOW_ACTIVE;
 
@@ -469,24 +466,8 @@ static const char *cmdid2name(u16 cmdid)
 		return "WMI_CFG_DEF_RX_OFFLOAD_CMD";
 	case WMI_LINK_STATS_CMDID:
 		return "WMI_LINK_STATS_CMD";
-	case WMI_SET_VRING_PRIORITY_WEIGHT_CMDID:
-		return "WMI_SET_VRING_PRIORITY_WEIGHT_CMD";
-	case WMI_SET_VRING_PRIORITY_CMDID:
-		return "WMI_SET_VRING_PRIORITY_CMD";
-	case WMI_FT_AUTH_CMDID:
-		return "WMI_FT_AUTH_CMD";
-	case WMI_FT_REASSOC_CMDID:
-		return "WMI_FT_REASSOC_CMD";
-	case WMI_UPDATE_FT_IES_CMDID:
-		return "WMI_UPDATE_FT_IES_CMD";
 	case WMI_SW_TX_REQ_EXT_CMDID:
 		return "WMI_SW_TX_REQ_EXT_CMDID";
-	case WMI_TEMP_SENSE_ALL_CMDID:
-		return "WMI_TEMP_SENSE_ALL_CMDID";
-	case WMI_RBUFCAP_CFG_CMDID:
-		return "WMI_RBUFCAP_CFG_CMD";
-	case WMI_SET_VR_PROFILE_CMDID:
-		return "WMI_SET_VR_PROFILE_CMD";
 	default:
 		return "Untracked CMD";
 	}
@@ -625,29 +606,13 @@ static const char *eventid2name(u16 eventid)
 		return "WMI_LINK_STATS_CONFIG_DONE_EVENT";
 	case WMI_LINK_STATS_EVENTID:
 		return "WMI_LINK_STATS_EVENT";
-	case WMI_SET_VRING_PRIORITY_WEIGHT_EVENTID:
-		return "WMI_SET_VRING_PRIORITY_WEIGHT_EVENT";
-	case WMI_SET_VRING_PRIORITY_EVENTID:
-		return "WMI_SET_VRING_PRIORITY_EVENT";
-	case WMI_COMMAND_NOT_SUPPORTED_EVENTID:
-		return "WMI_COMMAND_NOT_SUPPORTED_EVENT";
-	case WMI_FT_AUTH_STATUS_EVENTID:
-		return "WMI_FT_AUTH_STATUS_EVENT";
-	case WMI_FT_REASSOC_STATUS_EVENTID:
-		return "WMI_FT_REASSOC_STATUS_EVENT";
-	case WMI_TEMP_SENSE_ALL_DONE_EVENTID:
-		return "WMI_TEMP_SENSE_ALL_DONE_EVENTID";
-	case WMI_RBUFCAP_CFG_EVENTID:
-		return "WMI_RBUFCAP_CFG_EVENT";
-	case WMI_SET_VR_PROFILE_EVENTID:
-		return "WMI_SET_VR_PROFILE_EVENT";
 	default:
 		return "Untracked EVENT";
 	}
 }
 
 static int __wmi_send(struct wil6210_priv *wil, u16 cmdid, u8 mid,
-		      void *buf, u16 len, bool force_send)
+		      void *buf, u16 len)
 {
 	struct {
 		struct wil6210_mbox_hdr hdr;
@@ -679,7 +644,7 @@ static int __wmi_send(struct wil6210_priv *wil, u16 cmdid, u8 mid,
 
 	might_sleep();
 
-	if (!test_bit(wil_status_fwready, wil->status) && !force_send) {
+	if (!test_bit(wil_status_fwready, wil->status)) {
 		wil_err(wil, "WMI: cannot send command while FW not ready\n");
 		return -EAGAIN;
 	}
@@ -718,7 +683,7 @@ static int __wmi_send(struct wil6210_priv *wil, u16 cmdid, u8 mid,
 	wil_dbg_wmi(wil, "Head 0x%08x -> 0x%08x\n", r->head, next_head);
 	/* wait till FW finish with previous command */
 	for (retry = 5; retry > 0; retry--) {
-		if (!test_bit(wil_status_fwready, wil->status) && !force_send) {
+		if (!test_bit(wil_status_fwready, wil->status)) {
 			wil_err(wil, "WMI: cannot send command while FW not ready\n");
 			rc = -EAGAIN;
 			goto out;
@@ -773,19 +738,7 @@ int wmi_send(struct wil6210_priv *wil, u16 cmdid, u8 mid, void *buf, u16 len)
 	int rc;
 
 	mutex_lock(&wil->wmi_mutex);
-	rc = __wmi_send(wil, cmdid, mid, buf, len, false);
-	mutex_unlock(&wil->wmi_mutex);
-
-	return rc;
-}
-
-int wmi_force_send(struct wil6210_priv *wil, u16 cmdid, u8 mid, void *buf,
-		   u16 len)
-{
-	int rc;
-
-	mutex_lock(&wil->wmi_mutex);
-	rc = __wmi_send(wil, cmdid, mid, buf, len, true);
+	rc = __wmi_send(wil, cmdid, mid, buf, len);
 	mutex_unlock(&wil->wmi_mutex);
 
 	return rc;
@@ -797,7 +750,6 @@ static void wmi_evt_ready(struct wil6210_vif *vif, int id, void *d, int len)
 	struct wil6210_priv *wil = vif_to_wil(vif);
 	struct wiphy *wiphy = wil_to_wiphy(wil);
 	struct wmi_ready_event *evt = d;
-	u8 fw_max_assoc_sta;
 
 	wil_info(wil, "FW ver. %s(SW %d); MAC %pM; %d MID's\n",
 		 wil->fw_version, le32_to_cpu(evt->sw_version),
@@ -815,25 +767,6 @@ static void wmi_evt_ready(struct wil6210_vif *vif, int id, void *d, int len)
 			    evt->rfc_read_calib_result);
 		wil->fw_calib_result = evt->rfc_read_calib_result;
 	}
-
-	fw_max_assoc_sta = WIL6210_RX_DESC_MAX_CID;
-	if (len > offsetof(struct wmi_ready_event, max_assoc_sta) &&
-	    evt->max_assoc_sta > 0) {
-		fw_max_assoc_sta = evt->max_assoc_sta;
-		wil_dbg_wmi(wil, "fw reported max assoc sta %d\n",
-			    fw_max_assoc_sta);
-
-		if (fw_max_assoc_sta > WIL6210_MAX_CID) {
-			wil_dbg_wmi(wil,
-				    "fw max assoc sta %d exceeds max driver supported %d\n",
-				    fw_max_assoc_sta, WIL6210_MAX_CID);
-			fw_max_assoc_sta = WIL6210_MAX_CID;
-		}
-	}
-
-	max_assoc_sta = min_t(uint, max_assoc_sta, fw_max_assoc_sta);
-	wil_dbg_wmi(wil, "setting max assoc sta to %d\n", max_assoc_sta);
-
 	wil_set_recovery_state(wil, fw_recovery_idle);
 	set_bit(wil_status_fwready, wil->status);
 	/* let the reset sequence continue */
@@ -870,7 +803,7 @@ static void wmi_evt_rx_mgmt(struct wil6210_vif *vif, int id, void *d, int len)
 	}
 
 	ch_no = data->info.channel + 1;
-	freq = ieee80211_channel_to_frequency(ch_no, IEEE80211_BAND_60GHZ);
+	freq = ieee80211_channel_to_frequency(ch_no, NL80211_BAND_60GHZ);
 	channel = ieee80211_get_channel(wiphy, freq);
 	if (test_bit(WMI_FW_CAPABILITY_RSSI_REPORTING, wil->fw_capabilities))
 		signal = 100 * data->info.rssi;
@@ -892,14 +825,6 @@ static void wmi_evt_rx_mgmt(struct wil6210_vif *vif, int id, void *d, int len)
 	if (!channel) {
 		wil_err(wil, "Frame on unsupported channel\n");
 		return;
-	}
-
-	if (vif->umac_vap) {
-		int rc = wil->umac_ops.mgmt_rx(vif->umac_vap, data->info.rssi,
-					       data->info.channel,
-					       rx_mgmt_frame, flen);
-		if (rc != WIL_UMAC_FRAME_NOT_HANDLED)
-			return;
 	}
 
 	if (ieee80211_is_beacon(fc) || ieee80211_is_probe_resp(fc)) {
@@ -955,14 +880,16 @@ static void wmi_evt_scan_complete(struct wil6210_vif *vif, int id,
 	if (vif->scan_request) {
 		struct wmi_scan_complete_event *data = d;
 		int status = le32_to_cpu(data->status);
-		bool aborted = (status != WMI_SCAN_SUCCESS) &&
-				(status != WMI_SCAN_ABORT_REJECTED);
+		struct cfg80211_scan_info info = {
+			.aborted = ((status != WMI_SCAN_SUCCESS) &&
+				(status != WMI_SCAN_ABORT_REJECTED)),
+		};
 
 		wil_dbg_wmi(wil, "SCAN_COMPLETE(0x%08x)\n", status);
 		wil_dbg_misc(wil, "Complete scan_request 0x%p aborted %d\n",
-			     vif->scan_request, aborted);
+			     vif->scan_request, info.aborted);
 		del_timer_sync(&vif->scan_timer);
-		cfg80211_scan_done(vif->scan_request, aborted);
+		cfg80211_scan_done(vif->scan_request, &info);
 		if (vif->mid == 0)
 			wil->radio_wdev = wil->main_ndev->ieee80211_ptr;
 		vif->scan_request = NULL;
@@ -977,46 +904,14 @@ static void wmi_evt_scan_complete(struct wil6210_vif *vif, int id,
 	mutex_unlock(&wil->vif_mutex);
 }
 
-static void wmi_evt_survey_complete(struct wil6210_vif *vif, int id,
-				    void *d, int len)
-{
-	struct wil6210_priv *wil = vif_to_wil(vif);
-	struct wmi_acs_passive_scan_complete_event *evt =
-			(struct wmi_acs_passive_scan_complete_event *)d;
-
-	int expected_size = sizeof(struct wmi_acs_passive_scan_complete_event) +
-			    evt->num_scanned_channels *
-			    sizeof(struct scan_acs_info);
-
-	if (evt->status != WMI_SCAN_SUCCESS) {
-		wil_err(wil, "Survey event failed with error 0x%08x\n",
-			evt->status);
-		wil->survey_reply.evt.status = evt->status;
-		goto out;
-	}
-
-	if (len < expected_size) {
-		wil_err(wil, "Survey event size is too small (%d): expected %d channels\n",
-			len, evt->num_scanned_channels);
-		wil->survey_reply.evt.status = WMI_SCAN_FAILED;
-		goto out;
-	}
-
-	memcpy(&wil->survey_reply, d, sizeof(wil->survey_reply));
-out:
-	wil->survey_ready = true;
-	wake_up_interruptible(&wil->wq);
-}
-
 static void wmi_evt_connect(struct wil6210_vif *vif, int id, void *d, int len)
 {
 	struct wil6210_priv *wil = vif_to_wil(vif);
 	struct net_device *ndev = vif_to_ndev(vif);
 	struct wireless_dev *wdev = vif_to_wdev(vif);
 	struct wmi_connect_event *evt = d;
-	int ch; /* channel number (primary) */
-	u8 spec_ch = 0; /* spec channel number */
-	struct station_info sinfo;
+	int ch; /* channel number */
+	struct station_info *sinfo;
 	u8 *assoc_req_ie, *assoc_resp_ie;
 	size_t assoc_req_ielen, assoc_resp_ielen;
 	/* capinfo(u16) + listen_interval(u16) + IEs */
@@ -1037,23 +932,14 @@ static void wmi_evt_connect(struct wil6210_vif *vif, int id, void *d, int len)
 			evt->assoc_req_len, evt->assoc_resp_len);
 		return;
 	}
-	if (evt->cid >= max_assoc_sta) {
+	if (evt->cid >= WIL6210_MAX_CID) {
 		wil_err(wil, "Connect CID invalid : %d\n", evt->cid);
 		return;
 	}
 
 	ch = evt->channel + 1;
-
-	if (evt->edmg_channel &&
-	    test_bit(WMI_FW_CAPABILITY_CHANNEL_BONDING, wil->fw_capabilities))
-		wil_wmi2spec_ch(evt->edmg_channel, &spec_ch);
-	if (spec_ch)
-		wil_info(wil, "Connect %pM EDMG channel [%d] primary channel [%d] cid %d aid %d\n",
-			 evt->bssid, spec_ch, ch, evt->cid, evt->aid);
-	else
 	wil_info(wil, "Connect %pM channel [%d] cid %d aid %d\n",
 		 evt->bssid, ch, evt->cid, evt->aid);
-
 	wil_hex_dump_wmi("connect AI : ", DUMP_PREFIX_OFFSET, 16, 1,
 			 evt->assoc_info, len - sizeof(*evt), true);
 
@@ -1106,14 +992,13 @@ static void wmi_evt_connect(struct wil6210_vif *vif, int id, void *d, int len)
 	ether_addr_copy(wil->sta[evt->cid].addr, evt->bssid);
 	wil->sta[evt->cid].mid = vif->mid;
 	wil->sta[evt->cid].status = wil_sta_conn_pending;
-	wil_sta_info_amsdu_init(&wil->sta[evt->cid]);
 
 	rc = wil_ring_init_tx(vif, evt->cid);
 	if (rc) {
 		wil_err(wil, "config tx vring failed for CID %d, rc (%d)\n",
 			evt->cid, rc);
 		wmi_disconnect_sta(vif, wil->sta[evt->cid].addr,
-				   WLAN_REASON_UNSPECIFIED, false);
+				   WLAN_REASON_UNSPECIFIED, false, false);
 	} else {
 		wil_info(wil, "successful connection to CID %d\n", evt->cid);
 	}
@@ -1130,38 +1015,42 @@ static void wmi_evt_connect(struct wil6210_vif *vif, int id, void *d, int len)
 						GFP_KERNEL);
 			goto out;
 		} else {
-			 cfg80211_connect_result(ndev, evt->bssid,
-						assoc_req_ie, assoc_req_ielen,
-						assoc_resp_ie, assoc_resp_ielen,
-						WLAN_STATUS_SUCCESS,
-						GFP_KERNEL);
+			struct wiphy *wiphy = wil_to_wiphy(wil);
+
+			cfg80211_ref_bss(wiphy, vif->bss);
+			cfg80211_connect_bss(ndev, evt->bssid, vif->bss,
+					     assoc_req_ie, assoc_req_ielen,
+					     assoc_resp_ie, assoc_resp_ielen,
+					     WLAN_STATUS_SUCCESS, GFP_KERNEL,
+					     NL80211_TIMEOUT_UNSPECIFIED);
 		}
 		vif->bss = NULL;
 	} else if ((wdev->iftype == NL80211_IFTYPE_AP) ||
 		   (wdev->iftype == NL80211_IFTYPE_P2P_GO)) {
+
 		if (rc) {
-			if (disable_ap_sme || umac_mode)
+			if (disable_ap_sme)
 				/* notify new_sta has failed */
 				cfg80211_del_sta(ndev, evt->bssid, GFP_KERNEL);
-			if (vif->umac_vap)
-				wil->umac_ops.sta_deleted(vif->umac_vap,
-							  evt->bssid);
 			goto out;
 		}
 
-		memset(&sinfo, 0, sizeof(sinfo));
-
-		sinfo.generation = wil->sinfo_gen++;
-
-		if (assoc_req_ie) {
-			sinfo.assoc_req_ies = assoc_req_ie;
-			sinfo.assoc_req_ies_len = assoc_req_ielen;
+		sinfo = kzalloc(sizeof(*sinfo), GFP_KERNEL);
+		if (!sinfo) {
+			rc = -ENOMEM;
+			goto out;
 		}
 
-		cfg80211_new_sta(ndev, evt->bssid, &sinfo, GFP_KERNEL);
-		if (wdev->iftype == NL80211_IFTYPE_AP)
-			wil_indicate_layer2_update(vif, &wil->sta[evt->cid]);
+		sinfo->generation = wil->sinfo_gen++;
 
+		if (assoc_req_ie) {
+			sinfo->assoc_req_ies = assoc_req_ie;
+			sinfo->assoc_req_ies_len = assoc_req_ielen;
+		}
+
+		cfg80211_new_sta(ndev, evt->bssid, sinfo, GFP_KERNEL);
+
+		kfree(sinfo);
 	} else {
 		wil_err(wil, "unhandled iftype %d for CID %d\n", wdev->iftype,
 			evt->cid);
@@ -1172,7 +1061,7 @@ static void wmi_evt_connect(struct wil6210_vif *vif, int id, void *d, int len)
 	wil->sta[evt->cid].aid = evt->aid;
 	if (!test_and_set_bit(wil_vif_fwconnected, vif->status))
 		atomic_inc(&wil->connected_vifs);
-	wil_update_cid_net_queues_bh(wil, vif, evt->cid, false);
+	wil_update_net_queues_bh(wil, vif, NULL, false);
 
 out:
 	if (rc) {
@@ -1203,24 +1092,7 @@ static void wmi_evt_disconnect(struct wil6210_vif *vif, int id,
 	}
 
 	mutex_lock(&wil->mutex);
-	wil6210_disconnect_complete(vif, evt->bssid, reason_code);
-	if (disable_ap_sme) {
-		struct wireless_dev *wdev = vif_to_wdev(vif);
-		struct net_device *ndev = vif_to_ndev(vif);
-
-		/* disconnect event in disable_ap_sme mode means link loss */
-		switch (wdev->iftype) {
-		/* AP-like interface */
-		case NL80211_IFTYPE_AP:
-		case NL80211_IFTYPE_P2P_GO:
-			/* notify hostapd about link loss */
-			cfg80211_cqm_pktloss_notify(ndev, evt->bssid, 0,
-						    GFP_KERNEL);
-			break;
-		default:
-			break;
-		}
-	}
+	wil6210_disconnect(vif, evt->bssid, reason_code, true);
 	mutex_unlock(&wil->mutex);
 }
 
@@ -1258,11 +1130,11 @@ static void wmi_evt_eapol_rx(struct wil6210_vif *vif, int id, void *d, int len)
 		return;
 	}
 
-	eth = (struct ethhdr *)skb_put(skb, ETH_HLEN);
+	eth = skb_put(skb, ETH_HLEN);
 	ether_addr_copy(eth->h_dest, ndev->dev_addr);
 	ether_addr_copy(eth->h_source, evt->src_mac);
 	eth->h_proto = cpu_to_be16(ETH_P_PAE);
-	memcpy(skb_put(skb, eapol_len), evt->eapol, eapol_len);
+	skb_put_data(skb, evt->eapol, eapol_len);
 	skb->protocol = eth_type_trans(skb, ndev);
 	if (likely(netif_rx_ni(skb) == NET_RX_SUCCESS)) {
 		ndev->stats.rx_packets++;
@@ -1284,9 +1156,6 @@ static void wmi_evt_ring_en(struct wil6210_vif *vif, int id, void *d, int len)
 	struct wmi_ring_en_event *evt = d;
 	u8 vri = evt->ring_index;
 	struct wireless_dev *wdev = vif_to_wdev(vif);
-	struct wil_sta_info *sta;
-	int cid;
-	struct key_params params;
 
 	wil_dbg_wmi(wil, "Enable vring %d MID %d\n", vri, vif->mid);
 
@@ -1295,33 +1164,13 @@ static void wmi_evt_ring_en(struct wil6210_vif *vif, int id, void *d, int len)
 		return;
 	}
 
-	if (wdev->iftype != NL80211_IFTYPE_AP || !disable_ap_sme ||
-	    test_bit(wil_vif_ft_roam, vif->status))
-		/* in AP mode with disable_ap_sme that is not FT,
-		 * this is done by wil_cfg80211_change_station()
+	if (wdev->iftype != NL80211_IFTYPE_AP || !disable_ap_sme)
+		/* in AP mode with disable_ap_sme, this is done by
+		 * wil_cfg80211_change_station()
 		 */
 		wil->ring_tx_data[vri].dot1x_open = true;
 	if (vri == vif->bcast_ring) /* no BA for bcast */
 		return;
-
-	cid = wil->ring2cid_tid[vri][0];
-	if (!wil_cid_valid(cid)) {
-		wil_err(wil, "invalid cid %d for vring %d\n", cid, vri);
-		return;
-	}
-
-	/* In FT mode we get key but not store it as it is received
-	 * before WMI_CONNECT_EVENT received from FW.
-	 * wil_set_crypto_rx is called here to reset the security PN
-	 */
-	sta = &wil->sta[cid];
-	if (test_bit(wil_vif_ft_roam, vif->status)) {
-		memset(&params, 0, sizeof(params));
-		wil_set_crypto_rx(0, WMI_KEY_USE_PAIRWISE, sta, &params);
-		if (wdev->iftype != NL80211_IFTYPE_AP)
-			clear_bit(wil_vif_ft_roam, vif->status);
-	}
-
 	if (agg_wsize >= 0)
 		wil_addba_tx_request(wil, vri, agg_wsize);
 }
@@ -1362,16 +1211,9 @@ static void wmi_evt_addba_rx_req(struct wil6210_vif *vif, int id,
 				 void *d, int len)
 {
 	struct wil6210_priv *wil = vif_to_wil(vif);
-	u8 cid, tid;
 	struct wmi_rcp_addba_req_event *evt = d;
 
-	if (evt->cidxtid != CIDXTID_EXTENDED_CID_TID) {
-		parse_cidxtid(evt->cidxtid, &cid, &tid);
-	} else {
-		cid = evt->cid;
-		tid = evt->tid;
-	}
-	wil_addba_rx_request(wil, vif->mid, cid, tid, evt->dialog_token,
+	wil_addba_rx_request(wil, vif->mid, evt->cidxtid, evt->dialog_token,
 			     evt->ba_param_set, evt->ba_timeout,
 			     evt->ba_seq_ctrl);
 }
@@ -1387,19 +1229,7 @@ __acquires(&sta->tid_rx_lock) __releases(&sta->tid_rx_lock)
 	struct wil_tid_ampdu_rx *r;
 
 	might_sleep();
-
-	if (evt->cidxtid != CIDXTID_EXTENDED_CID_TID) {
-		parse_cidxtid(evt->cidxtid, &cid, &tid);
-	} else {
-		cid = evt->cid;
-		tid = evt->tid;
-	}
-
-	if (!wil_cid_valid(cid)) {
-		wil_err(wil, "DELBA: Invalid CID %d\n", cid);
-		return;
-	}
-
+	parse_cidxtid(evt->cidxtid, &cid, &tid);
 	wil_dbg_wmi(wil, "DELBA MID %d CID %d TID %d from %s reason %d\n",
 		    vif->mid, cid, tid,
 		    evt->from_initiator ? "originator" : "recipient",
@@ -1435,29 +1265,6 @@ __acquires(&sta->tid_rx_lock) __releases(&sta->tid_rx_lock)
 	wil_tid_ampdu_rx_free(wil, r);
 
 	spin_unlock_bh(&sta->tid_rx_lock);
-}
-
-static void wmi_evt_aoa_meas(struct wil6210_vif *vif, int id, void *d, int len)
-{
-	struct wmi_aoa_meas_event *evt = d;
-
-	wil_aoa_evt_meas(vif, evt, len);
-}
-
-static void wmi_evt_ftm_session_ended(struct wil6210_vif *vif, int id,
-				      void *d, int len)
-{
-	struct wmi_tof_session_end_event *evt = d;
-
-	wil_ftm_evt_session_ended(vif, evt);
-}
-
-static void wmi_evt_per_dest_res(struct wil6210_vif *vif, int id,
-				 void *d, int len)
-{
-	struct wmi_tof_ftm_per_dest_res_event *evt = d;
-
-	wil_ftm_evt_per_dest_res(vif, evt);
 }
 
 static void
@@ -1527,7 +1334,7 @@ wmi_evt_sched_scan_result(struct wil6210_vif *vif, int id, void *d, int len)
 		wil_err(wil, "cfg80211_inform_bss_frame() failed\n");
 	}
 
-	cfg80211_sched_scan_results(wiphy);
+	cfg80211_sched_scan_results(wiphy, 0);
 }
 
 static void wil_link_stats_store_basic(struct wil6210_vif *vif,
@@ -1655,269 +1462,6 @@ wmi_evt_link_stats(struct wil6210_vif *vif, int id, void *d, int len)
 }
 
 /**
- * find cid and ringid for the station vif
- *
- * return error, if other interfaces are used or ring was not found
- */
-static int wil_find_cid_ringid_sta(struct wil6210_priv *wil,
-				   struct wil6210_vif *vif,
-				   int *cid,
-				   int *ringid)
-{
-	struct wil_ring *ring;
-	struct wil_ring_tx_data *txdata;
-	int min_ring_id = wil_get_min_tx_ring_id(wil);
-	int i;
-	u8 lcid;
-
-	if (!(vif->wdev.iftype == NL80211_IFTYPE_STATION ||
-	      vif->wdev.iftype == NL80211_IFTYPE_P2P_CLIENT)) {
-		wil_err(wil, "invalid interface type %d\n", vif->wdev.iftype);
-		return -EINVAL;
-	}
-
-	/* In the STA mode, it is expected to have only one ring
-	 * for the AP we are connected to.
-	 * find it and return the cid associated with it.
-	 */
-	for (i = min_ring_id; i < WIL6210_MAX_TX_RINGS; i++) {
-		ring = &wil->ring_tx[i];
-		txdata = &wil->ring_tx_data[i];
-		if (!ring->va || !txdata->enabled || txdata->mid != vif->mid)
-			continue;
-
-		lcid = wil->ring2cid_tid[i][0];
-		if (lcid >= max_assoc_sta) /* skip BCAST */
-			continue;
-
-		wil_dbg_wmi(wil, "find sta -> ringid %d cid %d\n", i, lcid);
-		*cid = lcid;
-		*ringid = i;
-		return 0;
-	}
-
-	wil_dbg_wmi(wil, "find sta cid while no rings active?\n");
-
-	return -ENOENT;
-}
-
-static void
-wmi_evt_auth_status(struct wil6210_vif *vif, int id, void *d, int len)
-{
-	struct wil6210_priv *wil = vif_to_wil(vif);
-	struct net_device *ndev = vif_to_ndev(vif);
-	struct wmi_ft_auth_status_event *data = d;
-	int ie_len = len - offsetof(struct wmi_ft_auth_status_event, ie_info);
-	int rc, cid = 0, ringid = 0;
-	struct cfg80211_ft_event_params ft;
-	u16 d_len;
-	/* auth_alg(u16) + auth_transaction(u16) + status_code(u16) */
-	const size_t auth_ie_offset = sizeof(u16) * 3;
-	struct auth_no_hdr *auth = (struct auth_no_hdr *)data->ie_info;
-
-	/* check the status */
-	if (ie_len >= 0 && data->status != WMI_FW_STATUS_SUCCESS) {
-		wil_err(wil, "FT: auth failed. status %d\n", data->status);
-		goto fail;
-	}
-
-	if (ie_len < auth_ie_offset) {
-		wil_err(wil, "FT: auth event too short, len %d\n", len);
-		goto fail;
-	}
-
-	d_len = le16_to_cpu(data->ie_len);
-	if (d_len != ie_len) {
-		wil_err(wil,
-			"FT: auth ie length mismatch, d_len %d should be %d\n",
-			d_len, ie_len);
-		goto fail;
-	}
-
-	if (!test_bit(wil_vif_ft_roam, wil->status)) {
-		wil_err(wil, "FT: Not in roaming state\n");
-		goto fail;
-	}
-
-	if (le16_to_cpu(auth->auth_transaction) != 2) {
-		wil_err(wil, "FT: auth error. auth_transaction %d\n",
-			le16_to_cpu(auth->auth_transaction));
-		goto fail;
-	}
-
-	if (le16_to_cpu(auth->auth_alg) != WLAN_AUTH_FT) {
-		wil_err(wil, "FT: auth error. auth_alg %d\n",
-			le16_to_cpu(auth->auth_alg));
-		goto fail;
-	}
-
-	wil_dbg_wmi(wil, "FT: Auth to %pM successfully\n", data->mac_addr);
-	wil_hex_dump_wmi("FT Auth ies : ", DUMP_PREFIX_OFFSET, 16, 1,
-			 data->ie_info, d_len, true);
-
-	/* find cid and ringid */
-	rc = wil_find_cid_ringid_sta(wil, vif, &cid, &ringid);
-	if (rc) {
-		wil_err(wil, "No valid cid found\n");
-		goto fail;
-	}
-
-	if (vif->privacy) {
-		/* For secure assoc, remove old keys */
-		rc = wmi_del_cipher_key(vif, 0, wil->sta[cid].addr,
-					WMI_KEY_USE_PAIRWISE);
-		if (rc) {
-			wil_err(wil, "WMI_DELETE_CIPHER_KEY_CMD(PTK) failed\n");
-			goto fail;
-		}
-		rc = wmi_del_cipher_key(vif, 0, wil->sta[cid].addr,
-					WMI_KEY_USE_RX_GROUP);
-		if (rc) {
-			wil_err(wil, "WMI_DELETE_CIPHER_KEY_CMD(GTK) failed\n");
-			goto fail;
-		}
-	}
-
-	memset(&ft, 0, sizeof(ft));
-	ft.ies = data->ie_info + auth_ie_offset;
-	ft.ies_len = d_len - auth_ie_offset;
-	ft.target_ap = data->mac_addr;
-	cfg80211_ft_event(ndev, &ft);
-
-	return;
-
-fail:
-	wil6210_disconnect(vif, NULL, WLAN_REASON_PREV_AUTH_NOT_VALID);
-}
-
-static void
-wmi_evt_reassoc_status(struct wil6210_vif *vif, int id, void *d, int len)
-{
-	struct wil6210_priv *wil = vif_to_wil(vif);
-	struct net_device *ndev = vif_to_ndev(vif);
-	struct wiphy *wiphy = wil_to_wiphy(wil);
-	struct wmi_ft_reassoc_status_event *data = d;
-	int ies_len = len - offsetof(struct wmi_ft_reassoc_status_event,
-				     ie_info);
-	int rc = -ENOENT, cid = 0, ringid = 0;
-	int ch; /* channel number (primary) */
-	u8 spec_ch = 0; /* spec channel number */
-	size_t assoc_req_ie_len = 0, assoc_resp_ie_len = 0;
-	u8 *assoc_req_ie = NULL, *assoc_resp_ie = NULL;
-	/* capinfo(u16) + listen_interval(u16) + current_ap mac addr + IEs */
-	const size_t assoc_req_ie_offset = sizeof(u16) * 2 + ETH_ALEN;
-	/* capinfo(u16) + status_code(u16) + associd(u16) + IEs */
-	const size_t assoc_resp_ie_offset = sizeof(u16) * 3;
-	u16 d_len;
-
-	if (ies_len < 0) {
-		wil_err(wil, "ft reassoc event too short, len %d\n", len);
-		goto fail;
-	}
-
-	wil_dbg_wmi(wil, "Reasoc Status event: status=%d, aid=%d",
-		    data->status, data->aid);
-	wil_dbg_wmi(wil, "    mac_addr=%pM, beacon_ie_len=%d",
-		    data->mac_addr, data->beacon_ie_len);
-	wil_dbg_wmi(wil, "    reassoc_req_ie_len=%d, reassoc_resp_ie_len=%d",
-		    le16_to_cpu(data->reassoc_req_ie_len),
-		    le16_to_cpu(data->reassoc_resp_ie_len));
-
-	d_len = le16_to_cpu(data->beacon_ie_len) +
-		le16_to_cpu(data->reassoc_req_ie_len) +
-		le16_to_cpu(data->reassoc_resp_ie_len);
-	if (d_len != ies_len) {
-		wil_err(wil,
-			"ft reassoc ie length mismatch, d_len %d should be %d\n",
-			d_len, ies_len);
-		goto fail;
-	}
-
-	/* check the status */
-	if (data->status != WMI_FW_STATUS_SUCCESS) {
-		wil_err(wil, "ft reassoc failed. status %d\n", data->status);
-		goto fail;
-	}
-
-	/* find cid and ringid */
-	rc = wil_find_cid_ringid_sta(wil, vif, &cid, &ringid);
-	if (rc) {
-		wil_err(wil, "No valid cid found\n");
-		goto fail;
-	}
-
-	ch = data->channel + 1;
-	if (data->edmg_channel &&
-	    test_bit(WMI_FW_CAPABILITY_CHANNEL_BONDING, wil->fw_capabilities))
-		wil_wmi2spec_ch(data->edmg_channel, &spec_ch);
-	if (spec_ch)
-		wil_info(wil, "FT: Roam %pM EDMG channel [%d] primary channel [%d] cid %d aid %d\n",
-			 data->mac_addr, spec_ch, ch, cid, data->aid);
-	else
-		wil_info(wil, "FT: Roam %pM channel [%d] cid %d aid %d\n",
-			 data->mac_addr, ch, cid, data->aid);
-
-	wil_hex_dump_wmi("reassoc AI : ", DUMP_PREFIX_OFFSET, 16, 1,
-			 data->ie_info, len - sizeof(*data), true);
-
-	/* figure out IE's */
-	if (le16_to_cpu(data->reassoc_req_ie_len) > assoc_req_ie_offset) {
-		assoc_req_ie = &data->ie_info[assoc_req_ie_offset];
-		assoc_req_ie_len = le16_to_cpu(data->reassoc_req_ie_len) -
-			assoc_req_ie_offset;
-	}
-	if (le16_to_cpu(data->reassoc_resp_ie_len) <= assoc_resp_ie_offset) {
-		wil_err(wil, "FT: reassoc resp ie len is too short, len %d\n",
-			le16_to_cpu(data->reassoc_resp_ie_len));
-		goto fail;
-	}
-
-	assoc_resp_ie = &data->ie_info[le16_to_cpu(data->reassoc_req_ie_len) +
-		assoc_resp_ie_offset];
-	assoc_resp_ie_len = le16_to_cpu(data->reassoc_resp_ie_len) -
-		assoc_resp_ie_offset;
-
-	if (test_bit(wil_status_resetting, wil->status) ||
-	    !test_bit(wil_status_fwready, wil->status)) {
-		wil_err(wil, "FT: status_resetting, cancel reassoc event\n");
-		/* no need for cleanup, wil_reset will do that */
-		return;
-	}
-
-	mutex_lock(&wil->mutex);
-
-	/* ring modify to set the ring for the roamed AP settings */
-	wil_dbg_wmi(wil,
-		    "ft modify tx config for connection CID %d ring %d\n",
-		    cid, ringid);
-
-	rc = wil->txrx_ops.tx_ring_modify(vif, ringid, cid, 0);
-	if (rc) {
-		wil_err(wil, "modify TX for CID %d MID %d ring %d failed (%d)\n",
-			cid, vif->mid, ringid, rc);
-		mutex_unlock(&wil->mutex);
-		goto fail;
-	}
-
-	/* Update the driver STA members with the new bss */
-	wil->sta[cid].aid = data->aid;
-	wil->sta[cid].stats.ft_roams++;
-	ether_addr_copy(wil->sta[cid].addr, vif->bss->bssid);
-	mutex_unlock(&wil->mutex);
-	del_timer_sync(&vif->connect_timer);
-
-	cfg80211_ref_bss(wiphy, vif->bss);
-	cfg80211_roamed_bss(ndev, vif->bss, assoc_req_ie, assoc_req_ie_len,
-			    assoc_resp_ie, assoc_resp_ie_len, GFP_KERNEL);
-	vif->bss = NULL;
-
-	return;
-
-fail:
-	wil6210_disconnect(vif, NULL, WLAN_REASON_PREV_AUTH_NOT_VALID);
-}
-
-/**
  * Some events are ignored for purpose; and need not be interpreted as
  * "unhandled events"
  */
@@ -1933,31 +1477,21 @@ static const struct {
 	void (*handler)(struct wil6210_vif *vif,
 			int eventid, void *data, int data_len);
 } wmi_evt_handlers[] = {
-	{WMI_READY_EVENTID,			wmi_evt_ready},
+	{WMI_READY_EVENTID,		wmi_evt_ready},
 	{WMI_FW_READY_EVENTID,			wmi_evt_ignore},
-	{WMI_RX_MGMT_PACKET_EVENTID,		wmi_evt_rx_mgmt},
+	{WMI_RX_MGMT_PACKET_EVENTID,	wmi_evt_rx_mgmt},
 	{WMI_TX_MGMT_PACKET_EVENTID,		wmi_evt_tx_mgmt},
-	{WMI_SCAN_COMPLETE_EVENTID,		wmi_evt_scan_complete},
-	{WMI_ACS_PASSIVE_SCAN_COMPLETE_EVENTID, wmi_evt_survey_complete},
-	{WMI_CONNECT_EVENTID,			wmi_evt_connect},
-	{WMI_DISCONNECT_EVENTID,		wmi_evt_disconnect},
-	{WMI_EAPOL_RX_EVENTID,			wmi_evt_eapol_rx},
-	{WMI_BA_STATUS_EVENTID,			wmi_evt_ba_status},
-	{WMI_RCP_ADDBA_REQ_EVENTID,		wmi_evt_addba_rx_req},
-	{WMI_DELBA_EVENTID,			wmi_evt_delba},
-	{WMI_RING_EN_EVENTID,			wmi_evt_ring_en},
+	{WMI_SCAN_COMPLETE_EVENTID,	wmi_evt_scan_complete},
+	{WMI_CONNECT_EVENTID,		wmi_evt_connect},
+	{WMI_DISCONNECT_EVENTID,	wmi_evt_disconnect},
+	{WMI_EAPOL_RX_EVENTID,		wmi_evt_eapol_rx},
+	{WMI_BA_STATUS_EVENTID,		wmi_evt_ba_status},
+	{WMI_RCP_ADDBA_REQ_EVENTID,	wmi_evt_addba_rx_req},
+	{WMI_DELBA_EVENTID,		wmi_evt_delba},
+	{WMI_RING_EN_EVENTID,		wmi_evt_ring_en},
 	{WMI_DATA_PORT_OPEN_EVENTID,		wmi_evt_ignore},
 	{WMI_SCHED_SCAN_RESULT_EVENTID,		wmi_evt_sched_scan_result},
-	{WMI_AOA_MEAS_EVENTID,			wmi_evt_aoa_meas},
-	{WMI_TOF_SESSION_END_EVENTID,		wmi_evt_ftm_session_ended},
-	{WMI_TOF_GET_CAPABILITIES_EVENTID,	wmi_evt_ignore},
-	{WMI_TOF_SET_LCR_EVENTID,		wmi_evt_ignore},
-	{WMI_TOF_SET_LCI_EVENTID,		wmi_evt_ignore},
-	{WMI_TOF_FTM_PER_DEST_RES_EVENTID,	wmi_evt_per_dest_res},
-	{WMI_TOF_CHANNEL_INFO_EVENTID,		wmi_evt_ignore},
 	{WMI_LINK_STATS_EVENTID,		wmi_evt_link_stats},
-	{WMI_FT_AUTH_STATUS_EVENTID,		wmi_evt_auth_status},
-	{WMI_FT_REASSOC_STATUS_EVENTID,		wmi_evt_reassoc_status},
 };
 
 /*
@@ -2041,7 +1575,6 @@ void wmi_recv_cmd(struct wil6210_priv *wil)
 			u16 id = le16_to_cpu(wmi->command_id);
 			u8 mid = wmi->mid;
 			u32 tstamp = le32_to_cpu(wmi->fw_timestamp);
-			wil_nl_60g_receive_wmi_evt(wil, cmd, len);
 			if (test_bit(wil_status_resuming, wil->status)) {
 				if (id == WMI_TRAFFIC_RESUME_EVENTID)
 					clear_bit(wil_status_resuming,
@@ -2118,7 +1651,7 @@ int wmi_call(struct wil6210_priv *wil, u16 cmdid, u8 mid, void *buf, u16 len,
 	reinit_completion(&wil->wmi_call);
 	spin_unlock_irqrestore(&wil->wmi_ev_lock, flags);
 
-	rc = __wmi_send(wil, cmdid, mid, buf, len, false);
+	rc = __wmi_send(wil, cmdid, mid, buf, len);
 	if (rc)
 		goto out;
 
@@ -2156,8 +1689,7 @@ int wmi_echo(struct wil6210_priv *wil)
 	};
 
 	return wmi_call(wil, WMI_ECHO_CMDID, vif->mid, &cmd, sizeof(cmd),
-			WMI_ECHO_RSP_EVENTID, NULL, 0,
-			WIL_WMI_CALL_GENERAL_TO_MS);
+			WMI_ECHO_RSP_EVENTID, NULL, 0, 50);
 }
 
 int wmi_set_mac_address(struct wil6210_priv *wil, void *addr)
@@ -2216,7 +1748,7 @@ int wmi_led_cfg(struct wil6210_priv *wil, bool enable)
 
 	rc = wmi_call(wil, WMI_LED_CFG_CMDID, vif->mid, &cmd, sizeof(cmd),
 		      WMI_LED_CFG_DONE_EVENTID, &reply, sizeof(reply),
-		      WIL_WMI_CALL_GENERAL_TO_MS);
+		      100);
 	if (rc)
 		goto out;
 
@@ -2230,56 +1762,20 @@ out:
 	return rc;
 }
 
-int wmi_rbufcap_cfg(struct wil6210_priv *wil, bool enable, u16 threshold)
-{
-	struct wil6210_vif *vif = ndev_to_vif(wil->main_ndev);
-	int rc;
-
-	struct wmi_rbufcap_cfg_cmd cmd = {
-		.enable = enable,
-		.rx_desc_threshold = cpu_to_le16(threshold),
-	};
-	struct {
-		struct wmi_cmd_hdr wmi;
-		struct wmi_rbufcap_cfg_event evt;
-	} __packed reply = {
-		.evt = {.status = WMI_FW_STATUS_FAILURE},
-	};
-
-	rc = wmi_call(wil, WMI_RBUFCAP_CFG_CMDID, vif->mid, &cmd, sizeof(cmd),
-		      WMI_RBUFCAP_CFG_EVENTID, &reply, sizeof(reply),
-		      WIL_WMI_CALL_GENERAL_TO_MS);
-	if (rc)
-		return rc;
-
-	if (reply.evt.status != WMI_FW_STATUS_SUCCESS) {
-		wil_err(wil, "RBUFCAP_CFG failed. status %d\n",
-			reply.evt.status);
-		rc = -EINVAL;
-	}
-
-	return rc;
-}
-
-int wmi_pcp_start(struct wil6210_vif *vif, int bi, u8 wmi_nettype,
-		  u8 chan, u8 wmi_edmg_chan, u8 hidden_ssid, u8 is_go)
+int wmi_pcp_start(struct wil6210_vif *vif,
+		  int bi, u8 wmi_nettype, u8 chan, u8 hidden_ssid, u8 is_go)
 {
 	struct wil6210_priv *wil = vif_to_wil(vif);
 	int rc;
-	bool preemptive_switch_en = preemptive_ring_switch &&
-			test_bit(WMI_FW_CAPABILITY_PREEMPTIVE_RING_SWITCH,
-				 wil->fw_capabilities);
 
 	struct wmi_pcp_start_cmd cmd = {
 		.bcon_interval = cpu_to_le16(bi),
 		.network_type = wmi_nettype,
 		.disable_sec_offload = 1,
 		.channel = chan - 1,
-		.edmg_channel = wmi_edmg_chan,
 		.pcp_max_assoc_sta = max_assoc_sta,
 		.hidden_ssid = hidden_ssid,
 		.is_go = is_go,
-		.preemptive_switch_en = preemptive_switch_en,
 		.ap_sme_offload_mode = disable_ap_sme ?
 				       WMI_AP_SME_OFFLOAD_PARTIAL :
 				       WMI_AP_SME_OFFLOAD_FULL,
@@ -2292,23 +1788,15 @@ int wmi_pcp_start(struct wil6210_vif *vif, int bi, u8 wmi_nettype,
 		.evt = {.status = WMI_FW_STATUS_FAILURE},
 	};
 
-	if (test_bit(WMI_FW_CAPABILITY_CHANNEL_BONDING, wil->fw_capabilities))
-		if (wil->force_edmg_channel) {
-			rc = wil_spec2wmi_ch(wil->force_edmg_channel,
-					     &cmd.edmg_channel);
-			if (rc)
-				wil_err(wil, "wmi channel for channel %d not found",
-					wil->force_edmg_channel);
-		}
-
 	if (!vif->privacy)
 		cmd.disable_sec = 1;
 
 	if ((cmd.pcp_max_assoc_sta > WIL6210_MAX_CID) ||
 	    (cmd.pcp_max_assoc_sta <= 0)) {
-		wil_err(wil, "unexpected max_assoc_sta %d\n",
-			cmd.pcp_max_assoc_sta);
-		return -EOPNOTSUPP;
+		wil_info(wil,
+			 "Requested connection limit %u, valid values are 1 - %d. Setting to %d\n",
+			 max_assoc_sta, WIL6210_MAX_CID, WIL6210_MAX_CID);
+		cmd.pcp_max_assoc_sta = WIL6210_MAX_CID;
 	}
 
 	if (disable_ap_sme &&
@@ -2316,14 +1804,6 @@ int wmi_pcp_start(struct wil6210_vif *vif, int bi, u8 wmi_nettype,
 		      wil->fw_capabilities)) {
 		wil_err(wil, "disable_ap_sme not supported by FW\n");
 		return -EOPNOTSUPP;
-	}
-	if (umac_mode) {
-		if (!test_bit(WMI_FW_CAPABILITY_AP_SME_OFFLOAD_NONE,
-			      wil->fw_capabilities)) {
-			wil_err(wil, "AP_SME_OFFLOAD_NONE not supported by FW\n");
-			return -EOPNOTSUPP;
-		}
-		cmd.ap_sme_offload_mode = WMI_AP_SME_OFFLOAD_NONE;
 	}
 
 	/*
@@ -2355,8 +1835,7 @@ int wmi_pcp_stop(struct wil6210_vif *vif)
 		return rc;
 
 	return wmi_call(wil, WMI_PCP_STOP_CMDID, vif->mid, NULL, 0,
-			WMI_PCP_STOPPED_EVENTID, NULL, 0,
-			WIL_WMI_PCP_STOP_TO_MS);
+			WMI_PCP_STOPPED_EVENTID, NULL, 0, 20);
 }
 
 int wmi_set_ssid(struct wil6210_vif *vif, u8 ssid_len, const void *ssid)
@@ -2387,8 +1866,7 @@ int wmi_get_ssid(struct wil6210_vif *vif, u8 *ssid_len, void *ssid)
 	memset(&reply, 0, sizeof(reply));
 
 	rc = wmi_call(wil, WMI_GET_SSID_CMDID, vif->mid, NULL, 0,
-		      WMI_GET_SSID_EVENTID, &reply, sizeof(reply),
-		      WIL_WMI_CALL_GENERAL_TO_MS);
+		      WMI_GET_SSID_EVENTID, &reply, sizeof(reply), 20);
 	if (rc)
 		return rc;
 
@@ -2425,8 +1903,7 @@ int wmi_get_channel(struct wil6210_priv *wil, int *channel)
 	memset(&reply, 0, sizeof(reply));
 
 	rc = wmi_call(wil, WMI_GET_PCP_CHANNEL_CMDID, vif->mid, NULL, 0,
-		      WMI_GET_PCP_CHANNEL_EVENTID, &reply, sizeof(reply),
-		      WIL_WMI_CALL_GENERAL_TO_MS);
+		      WMI_GET_PCP_CHANNEL_EVENTID, &reply, sizeof(reply), 20);
 	if (rc)
 		return rc;
 
@@ -2522,8 +1999,7 @@ int wmi_stop_discovery(struct wil6210_vif *vif)
 	wil_dbg_wmi(wil, "sending WMI_DISCOVERY_STOP_CMDID\n");
 
 	rc = wmi_call(wil, WMI_DISCOVERY_STOP_CMDID, vif->mid, NULL, 0,
-		      WMI_DISCOVERY_STOPPED_EVENTID, NULL, 0,
-		      WIL_WMI_CALL_GENERAL_TO_MS);
+		      WMI_DISCOVERY_STOPPED_EVENTID, NULL, 0, 100);
 
 	if (rc)
 		wil_err(wil, "Failed to stop discovery\n");
@@ -2611,40 +2087,6 @@ out:
 	return rc;
 }
 
-int wmi_update_ft_ies(struct wil6210_vif *vif, u16 ie_len, const void *ie)
-{
-	struct wil6210_priv *wil = vif_to_wil(vif);
-	u16 len;
-	struct wmi_update_ft_ies_cmd *cmd;
-	int rc;
-
-	if (!ie)
-		ie_len = 0;
-
-	len = sizeof(struct wmi_update_ft_ies_cmd) + ie_len;
-	if (len < ie_len) {
-		wil_err(wil, "wraparound. ie len %d\n", ie_len);
-		return -EINVAL;
-	}
-
-	cmd = kzalloc(len, GFP_KERNEL);
-	if (!cmd) {
-		rc = -ENOMEM;
-		goto out;
-	}
-
-	cmd->ie_len = cpu_to_le16(ie_len);
-	memcpy(cmd->ie_info, ie, ie_len);
-	rc = wmi_send(wil, WMI_UPDATE_FT_IES_CMDID, vif->mid, cmd, len);
-	kfree(cmd);
-
-out:
-	if (rc)
-		wil_err(wil, "update ft ies failed : %d\n", rc);
-
-	return rc;
-}
-
 /**
  * wmi_rxon - turn radio on/off
  * @on:		turn on if true, off otherwise
@@ -2669,14 +2111,12 @@ int wmi_rxon(struct wil6210_priv *wil, bool on)
 	if (on) {
 		rc = wmi_call(wil, WMI_START_LISTEN_CMDID, vif->mid, NULL, 0,
 			      WMI_LISTEN_STARTED_EVENTID,
-			      &reply, sizeof(reply),
-			      WIL_WMI_CALL_GENERAL_TO_MS);
+			      &reply, sizeof(reply), 100);
 		if ((rc == 0) && (reply.evt.status != WMI_FW_STATUS_SUCCESS))
 			rc = -EINVAL;
 	} else {
 		rc = wmi_call(wil, WMI_DISCOVERY_STOP_CMDID, vif->mid, NULL, 0,
-			      WMI_DISCOVERY_STOPPED_EVENTID, NULL, 0,
-			      WIL_WMI_CALL_GENERAL_TO_MS);
+			      WMI_DISCOVERY_STOPPED_EVENTID, NULL, 0, 20);
 	}
 
 	return rc;
@@ -2715,7 +2155,7 @@ int wmi_rx_chain_add(struct wil6210_priv *wil, struct wil_ring *vring)
 		if (ch)
 			cmd.sniffer_cfg.channel = ch->hw_value - 1;
 		cmd.sniffer_cfg.phy_info_mode =
-			cpu_to_le32(WMI_SNIFFER_PHY_INFO_DISABLED);
+			cpu_to_le32(ndev->type == ARPHRD_IEEE80211_RADIOTAP);
 		cmd.sniffer_cfg.phy_support =
 			cpu_to_le32((wil->monitor_flags & MONITOR_FLAG_CONTROL)
 				    ? WMI_SNIFFER_CP : WMI_SNIFFER_BOTH_PHYS);
@@ -2765,8 +2205,7 @@ int wmi_get_temperature(struct wil6210_priv *wil, u32 *t_bb, u32 *t_rf)
 	memset(&reply, 0, sizeof(reply));
 
 	rc = wmi_call(wil, WMI_TEMP_SENSE_CMDID, vif->mid, &cmd, sizeof(cmd),
-		      WMI_TEMP_SENSE_DONE_EVENTID, &reply, sizeof(reply),
-		      WIL_WMI_CALL_GENERAL_TO_MS);
+		      WMI_TEMP_SENSE_DONE_EVENTID, &reply, sizeof(reply), 100);
 	if (rc)
 		return rc;
 
@@ -2778,49 +2217,12 @@ int wmi_get_temperature(struct wil6210_priv *wil, u32 *t_bb, u32 *t_rf)
 	return 0;
 }
 
-int wmi_get_all_temperatures(struct wil6210_priv *wil,
-			     struct wmi_temp_sense_all_done_event
-			     *sense_all_evt)
-{
-	struct wil6210_vif *vif = ndev_to_vif(wil->main_ndev);
-	int rc;
-	struct wmi_temp_sense_all_cmd cmd = {
-		.measure_baseband_en = true,
-		.measure_rf_en = true,
-		.measure_mode = TEMPERATURE_MEASURE_NOW,
-	};
-	struct {
-		struct wmi_cmd_hdr wmi;
-		struct wmi_temp_sense_all_done_event evt;
-	} __packed reply;
-
-	if (!sense_all_evt) {
-		wil_err(wil, "Invalid sense_all_evt value\n");
-		return -EINVAL;
-	}
-
-	memset(&reply, 0, sizeof(reply));
-	reply.evt.status = WMI_FW_STATUS_FAILURE;
-	rc = wmi_call(wil, WMI_TEMP_SENSE_ALL_CMDID, vif->mid, &cmd,
-		      sizeof(cmd), WMI_TEMP_SENSE_ALL_DONE_EVENTID,
-		      &reply, sizeof(reply), WIL_WMI_CALL_GENERAL_TO_MS);
-	if (rc)
-		return rc;
-
-	if (reply.evt.status == WMI_FW_STATUS_FAILURE) {
-		wil_err(wil, "Failed geting TEMP_SENSE_ALL\n");
-		return -EINVAL;
-	}
-
-	memcpy(sense_all_evt, &reply.evt, sizeof(reply.evt));
-	return 0;
-}
-
-int wmi_disconnect_sta(struct wil6210_vif *vif, const u8 *mac, u16 reason,
-		       bool del_sta)
+int wmi_disconnect_sta(struct wil6210_vif *vif, const u8 *mac,
+		       u16 reason, bool full_disconnect, bool del_sta)
 {
 	struct wil6210_priv *wil = vif_to_wil(vif);
 	int rc;
+	u16 reason_code;
 	struct wmi_disconnect_sta_cmd disc_sta_cmd = {
 		.disconnect_reason = cpu_to_le16(reason),
 	};
@@ -2853,8 +2255,21 @@ int wmi_disconnect_sta(struct wil6210_vif *vif, const u8 *mac, u16 reason,
 		wil_fw_error_recovery(wil);
 		return rc;
 	}
-	wil->sinfo_gen++;
 
+	if (full_disconnect) {
+		/* call event handler manually after processing wmi_call,
+		 * to avoid deadlock - disconnect event handler acquires
+		 * wil->mutex while it is already held here
+		 */
+		reason_code = le16_to_cpu(reply.evt.protocol_reason_status);
+
+		wil_dbg_wmi(wil, "Disconnect %pM reason [proto %d wmi %d]\n",
+			    reply.evt.bssid, reason_code,
+			    reply.evt.disconnect_reason);
+
+		wil->sinfo_gen++;
+		wil6210_disconnect(vif, reply.evt.bssid, reason_code, true);
+	}
 	return 0;
 }
 
@@ -2889,22 +2304,15 @@ int wmi_delba_tx(struct wil6210_priv *wil, u8 mid, u8 ringid, u16 reason)
 	return wmi_send(wil, WMI_RING_BA_DIS_CMDID, mid, &cmd, sizeof(cmd));
 }
 
-int wmi_delba_rx(struct wil6210_priv *wil, u8 mid, u8 cid, u8 tid, u16 reason)
+int wmi_delba_rx(struct wil6210_priv *wil, u8 mid, u8 cidxtid, u16 reason)
 {
 	struct wmi_rcp_delba_cmd cmd = {
+		.cidxtid = cidxtid,
 		.reason = cpu_to_le16(reason),
 	};
 
-	if (cid >= WIL6210_RX_DESC_MAX_CID) {
-		cmd.cidxtid = CIDXTID_EXTENDED_CID_TID;
-		cmd.cid = cid;
-		cmd.tid = tid;
-	} else {
-		cmd.cidxtid = mk_cidxtid(cid, tid);
-	}
-
-	wil_dbg_wmi(wil, "delba_rx: (CID %d TID %d reason %d)\n", cid,
-		    tid, reason);
+	wil_dbg_wmi(wil, "delba_rx: (CID %d TID %d reason %d)\n", cidxtid & 0xf,
+		    (cidxtid >> 4) & 0xf, reason);
 
 	return wmi_send(wil, WMI_RCP_DELBA_CMDID, mid, &cmd, sizeof(cmd));
 }
@@ -2915,10 +2323,11 @@ int wmi_addba_rx_resp(struct wil6210_priv *wil,
 {
 	int rc;
 	struct wmi_rcp_addba_resp_cmd cmd = {
+		.cidxtid = mk_cidxtid(cid, tid),
 		.dialog_token = token,
 		.status_code = cpu_to_le16(status),
 		/* bit 0: A-MSDU supported
-		 * bit 1: policy (controlled by FW)
+		 * bit 1: policy (should be 0 for us)
 		 * bits 2..5: TID
 		 * bits 6..15: buffer size
 		 */
@@ -2933,14 +2342,6 @@ int wmi_addba_rx_resp(struct wil6210_priv *wil,
 		.evt = {.status = cpu_to_le16(WMI_FW_STATUS_FAILURE)},
 	};
 
-	if (cid >= WIL6210_RX_DESC_MAX_CID) {
-		cmd.cidxtid = CIDXTID_EXTENDED_CID_TID;
-		cmd.cid = cid;
-		cmd.tid = tid;
-	} else {
-		cmd.cidxtid = mk_cidxtid(cid, tid);
-	}
-
 	wil_dbg_wmi(wil,
 		    "ADDBA response for MID %d CID %d TID %d size %d timeout %d status %d AMSDU%s\n",
 		    mid, cid, tid, agg_wsize,
@@ -2948,7 +2349,7 @@ int wmi_addba_rx_resp(struct wil6210_priv *wil,
 
 	rc = wmi_call(wil, WMI_RCP_ADDBA_RESP_CMDID, mid, &cmd, sizeof(cmd),
 		      WMI_RCP_ADDBA_RESP_SENT_EVENTID, &reply, sizeof(reply),
-		      WIL_WMI_CALL_GENERAL_TO_MS);
+		      100);
 	if (rc)
 		return rc;
 
@@ -2972,15 +2373,15 @@ int wmi_addba_rx_resp_edma(struct wil6210_priv *wil, u8 mid, u8 cid, u8 tid,
 		.dialog_token = token,
 		.status_code = cpu_to_le16(status),
 		/* bit 0: A-MSDU supported
-		 * bit 1: policy (controlled by FW)
+		 * bit 1: policy (should be 0 for us)
 		 * bits 2..5: TID
 		 * bits 6..15: buffer size
 		 */
 		.ba_param_set = cpu_to_le16((amsdu ? 1 : 0) | (tid << 2) |
 					    (agg_wsize << 6)),
 		.ba_timeout = cpu_to_le16(timeout),
-		/* route all the connections to same Rx status ring */
-		.status_ring_id = wil->rx_sring_idx,
+		/* route all the connections to status ring 0 */
+		.status_ring_id = WIL_DEFAULT_RX_STATUS_RING_ID,
 	};
 	struct {
 		struct wmi_cmd_hdr wmi;
@@ -2992,7 +2393,7 @@ int wmi_addba_rx_resp_edma(struct wil6210_priv *wil, u8 mid, u8 cid, u8 tid,
 	wil_dbg_wmi(wil,
 		    "ADDBA response for CID %d TID %d size %d timeout %d status %d AMSDU%s, sring_id %d\n",
 		    cid, tid, agg_wsize, timeout, status, amsdu ? "+" : "-",
-		    cmd.status_ring_id);
+		    WIL_DEFAULT_RX_STATUS_RING_ID);
 
 	rc = wmi_call(wil, WMI_RCP_ADDBA_RESP_EDMA_CMDID, mid, &cmd,
 		      sizeof(cmd), WMI_RCP_ADDBA_RESP_SENT_EVENTID, &reply,
@@ -3030,7 +2431,7 @@ int wmi_ps_dev_profile_cfg(struct wil6210_priv *wil,
 	rc = wmi_call(wil, WMI_PS_DEV_PROFILE_CFG_CMDID, vif->mid,
 		      &cmd, sizeof(cmd),
 		      WMI_PS_DEV_PROFILE_CFG_EVENTID, &reply, sizeof(reply),
-		      WIL_WMI_CALL_GENERAL_TO_MS);
+		      100);
 	if (rc)
 		return rc;
 
@@ -3067,7 +2468,7 @@ int wmi_set_mgmt_retry(struct wil6210_priv *wil, u8 retry_short)
 	rc = wmi_call(wil, WMI_SET_MGMT_RETRY_LIMIT_CMDID, vif->mid,
 		      &cmd, sizeof(cmd),
 		      WMI_SET_MGMT_RETRY_LIMIT_EVENTID, &reply, sizeof(reply),
-		      WIL_WMI_CALL_GENERAL_TO_MS);
+		      100);
 	if (rc)
 		return rc;
 
@@ -3097,7 +2498,7 @@ int wmi_get_mgmt_retry(struct wil6210_priv *wil, u8 *retry_short)
 	memset(&reply, 0, sizeof(reply));
 	rc = wmi_call(wil, WMI_GET_MGMT_RETRY_LIMIT_CMDID, vif->mid, NULL, 0,
 		      WMI_GET_MGMT_RETRY_LIMIT_EVENTID, &reply, sizeof(reply),
-		      WIL_WMI_CALL_GENERAL_TO_MS);
+		      100);
 	if (rc)
 		return rc;
 
@@ -3140,101 +2541,6 @@ int wmi_new_sta(struct wil6210_vif *vif, const u8 *mac, u8 aid)
 	return rc;
 }
 
-int wmi_set_tt_cfg(struct wil6210_priv *wil, struct wmi_tt_data *tt_data)
-{
-	struct wil6210_vif *vif = ndev_to_vif(wil->main_ndev);
-	int rc;
-	struct wmi_set_thermal_throttling_cfg_cmd cmd = {
-		.tt_data = *tt_data,
-	};
-	struct {
-		struct wmi_cmd_hdr wmi;
-		struct wmi_set_thermal_throttling_cfg_event evt;
-	} __packed reply;
-
-	if (!test_bit(WMI_FW_CAPABILITY_THERMAL_THROTTLING,
-		      wil->fw_capabilities))
-		return -EOPNOTSUPP;
-
-	memset(&reply, 0, sizeof(reply));
-
-	rc = wmi_call(wil, WMI_SET_THERMAL_THROTTLING_CFG_CMDID, vif->mid,
-		      &cmd, sizeof(cmd),
-		      WMI_SET_THERMAL_THROTTLING_CFG_EVENTID,
-		      &reply, sizeof(reply), WIL_WMI_CALL_GENERAL_TO_MS);
-	if (rc) {
-		wil_err(wil, "failed to set thermal throttling\n");
-		return rc;
-	}
-	if (reply.evt.status) {
-		wil_err(wil, "set thermal throttling failed, error %d\n",
-			reply.evt.status);
-		return -EIO;
-	}
-
-	return 0;
-}
-
-int wmi_get_tt_cfg(struct wil6210_priv *wil, struct wmi_tt_data *tt_data)
-{
-	struct wil6210_vif *vif = ndev_to_vif(wil->main_ndev);
-	int rc;
-	struct {
-		struct wmi_cmd_hdr wmi;
-		struct wmi_get_thermal_throttling_cfg_event evt;
-	} __packed reply;
-
-	if (!test_bit(WMI_FW_CAPABILITY_THERMAL_THROTTLING,
-		      wil->fw_capabilities))
-		return -EOPNOTSUPP;
-
-	rc = wmi_call(wil, WMI_GET_THERMAL_THROTTLING_CFG_CMDID, vif->mid,
-		      NULL, 0, WMI_GET_THERMAL_THROTTLING_CFG_EVENTID, &reply,
-		      sizeof(reply), WIL_WMI_CALL_GENERAL_TO_MS);
-	if (rc) {
-		wil_err(wil, "failed to get thermal throttling\n");
-		return rc;
-	}
-
-	if (tt_data)
-		*tt_data = reply.evt.tt_data;
-
-	return 0;
-}
-
-int wmi_set_tof_tx_rx_offset(struct wil6210_priv *wil, u32 tx_offset,
-			     u32 rx_offset)
-{
-	struct wil6210_vif *vif = ndev_to_vif(wil->main_ndev);
-	struct wmi_tof_set_tx_rx_offset_cmd cmd;
-	struct {
-		struct wmi_cmd_hdr wmi;
-		struct wmi_tof_set_tx_rx_offset_event evt;
-	} __packed reply = {
-		.evt = {.status = WMI_FW_STATUS_FAILURE},
-	};
-	int rc;
-
-	if (!test_bit(WMI_FW_CAPABILITY_FTM, wil->fw_capabilities))
-		return -EOPNOTSUPP;
-
-	memset(&cmd, 0, sizeof(cmd));
-	cmd.tx_offset = cpu_to_le32(tx_offset);
-	cmd.rx_offset = cpu_to_le32(rx_offset);
-	rc = wmi_call(wil, WMI_TOF_SET_TX_RX_OFFSET_CMDID, vif->mid,
-		      &cmd, sizeof(cmd), WMI_TOF_SET_TX_RX_OFFSET_EVENTID,
-		      &reply, sizeof(reply), 100);
-	if (rc < 0)
-		return rc;
-	if (reply.evt.status) {
-		wil_err(wil, "set_tof_tx_rx_offset failed, error %d\n",
-			reply.evt.status);
-		return -EIO;
-	}
-
-	return 0;
-}
-
 void wmi_event_flush(struct wil6210_priv *wil)
 {
 	ulong flags;
@@ -3257,10 +2563,6 @@ static const char *suspend_status2name(u8 status)
 	switch (status) {
 	case WMI_TRAFFIC_SUSPEND_REJECTED_LINK_NOT_IDLE:
 		return "LINK_NOT_IDLE";
-	case WMI_TRAFFIC_SUSPEND_REJECTED_DISCONNECT:
-		return "DISCONNECT";
-	case WMI_TRAFFIC_SUSPEND_REJECTED_OTHER:
-		return "OTHER";
 	default:
 		return "Untracked status";
 	}
@@ -3350,9 +2652,6 @@ static void resume_triggers2string(u32 triggers, char *string, int str_size)
 
 	if (triggers & WMI_RESUME_TRIGGER_WMI_EVT)
 		strlcat(string, " WMI_EVT", str_size);
-
-	if (triggers & WMI_RESUME_TRIGGER_DISCONNECT)
-		strlcat(string, " DISCONNECT", str_size);
 }
 
 int wmi_resume(struct wil6210_priv *wil)
@@ -3381,65 +2680,6 @@ int wmi_resume(struct wil6210_priv *wil)
 		   le32_to_cpu(reply.evt.resume_triggers));
 
 	return reply.evt.status;
-}
-
-int wmi_link_maintain_cfg_write(struct wil6210_priv *wil,
-				const u8 *addr,
-				bool fst_link_loss)
-{
-	struct net_device *ndev = wil->main_ndev;
-	struct wireless_dev *wdev = ndev->ieee80211_ptr;
-	struct wil6210_vif *vif = ndev_to_vif(ndev);
-	int rc;
-	int cid = wil_find_cid(wil, vif->mid, addr);
-	u32 cfg_type;
-	struct wmi_link_maintain_cfg_write_cmd cmd;
-	struct {
-		struct wmi_cmd_hdr wmi;
-		struct wmi_link_maintain_cfg_write_done_event evt;
-	} __packed reply;
-
-	if (cid < 0)
-		return cid;
-
-	switch (wdev->iftype) {
-	case NL80211_IFTYPE_STATION:
-		cfg_type = fst_link_loss ?
-			   WMI_LINK_MAINTAIN_CFG_TYPE_DEFAULT_FST_STA :
-			   WMI_LINK_MAINTAIN_CFG_TYPE_DEFAULT_NORMAL_STA;
-		break;
-	case NL80211_IFTYPE_AP:
-		cfg_type = fst_link_loss ?
-			   WMI_LINK_MAINTAIN_CFG_TYPE_DEFAULT_FST_AP :
-			   WMI_LINK_MAINTAIN_CFG_TYPE_DEFAULT_NORMAL_AP;
-		break;
-	default:
-		wil_err(wil, "Unsupported for iftype %d", wdev->iftype);
-		return -EINVAL;
-	}
-
-	wil_dbg_misc(wil, "Setting cid:%d with cfg_type:%d\n", cid, cfg_type);
-
-	cmd.cfg_type = cpu_to_le32(cfg_type);
-	cmd.cid = cpu_to_le32(cid);
-
-	reply.evt.status = cpu_to_le32(WMI_FW_STATUS_FAILURE);
-
-	rc = wmi_call(wil, WMI_LINK_MAINTAIN_CFG_WRITE_CMDID, vif->mid,
-		      &cmd, sizeof(cmd),
-		      WMI_LINK_MAINTAIN_CFG_WRITE_DONE_EVENTID, &reply,
-		      sizeof(reply), 250);
-	if (rc) {
-		wil_err(wil, "Failed to %s FST link loss",
-			fst_link_loss ? "enable" : "disable");
-	} else if (reply.evt.status == WMI_FW_STATUS_SUCCESS) {
-		wil->sta[cid].fst_link_loss = fst_link_loss;
-	} else {
-		wil_err(wil, "WMI_LINK_MAINTAIN_CFG_WRITE_CMDID returned status %d",
-			reply.evt.status);
-		rc = -EINVAL;
-	}
-	return rc;
 }
 
 int wmi_port_allocate(struct wil6210_priv *wil, u8 mid,
@@ -3562,7 +2802,7 @@ static void wmi_event_handle(struct wil6210_priv *wil,
 
 		if (mid == MID_BROADCAST)
 			mid = 0;
-		if (mid >= GET_MAX_VIFS(wil)) {
+		if (mid >= ARRAY_SIZE(wil->vifs) || mid >= wil->max_vifs) {
 			wil_dbg_wmi(wil, "invalid mid %d, event skipped\n",
 				    mid);
 			return;
@@ -3680,37 +2920,6 @@ bool wil_is_wmi_idle(struct wil6210_priv *wil)
 out:
 	spin_unlock_irqrestore(&wil->wmi_ev_lock, flags);
 	return rc;
-}
-
-int wmi_set_snr_thresh(struct wil6210_priv *wil, short omni, short direct)
-{
-	struct wil6210_vif *vif = ndev_to_vif(wil->main_ndev);
-	int rc;
-	struct wmi_set_connect_snr_thr_cmd cmd = {
-		.enable = true,
-		.omni_snr_thr = cpu_to_le16(omni),
-		.direct_snr_thr = cpu_to_le16(direct),
-	};
-
-	if (!test_bit(WMI_FW_CAPABILITY_CONNECT_SNR_THR, wil->fw_capabilities))
-		return -ENOTSUPP;
-
-	if (omni == 0 && direct == 0)
-		cmd.enable = false;
-
-	wil_dbg_wmi(wil, "%s snr thresh omni=%d, direct=%d (1/4 dB units)\n",
-		    cmd.enable ? "enable" : "disable", omni, direct);
-
-	rc = wmi_send(wil, WMI_SET_CONNECT_SNR_THR_CMDID, vif->mid,
-		      &cmd, sizeof(cmd));
-	if (rc)
-		return rc;
-
-	wil->snr_thresh.enabled = cmd.enable;
-	wil->snr_thresh.omni = omni;
-	wil->snr_thresh.direct = direct;
-
-	return 0;
 }
 
 static void
@@ -3974,7 +3183,7 @@ int wmi_mgmt_tx_ext(struct wil6210_vif *vif, const u8 *buf, size_t len,
 	return rc;
 }
 
-int wil_wmi_tx_sring_cfg(struct wil6210_priv *wil, int ring_id, u8 irq_mode)
+int wil_wmi_tx_sring_cfg(struct wil6210_priv *wil, int ring_id)
 {
 	int rc;
 	struct wil6210_vif *vif = ndev_to_vif(wil->main_ndev);
@@ -3983,18 +3192,18 @@ int wil_wmi_tx_sring_cfg(struct wil6210_priv *wil, int ring_id, u8 irq_mode)
 		.ring_cfg = {
 			.ring_size = cpu_to_le16(sring->size),
 		},
-		.irq_index = WIL_TX_STATUS_IRQ_IDX,
-		.irq_mode = irq_mode,
+		.irq_index = WIL_TX_STATUS_IRQ_IDX
 	};
 	struct {
 		struct wmi_cmd_hdr hdr;
 		struct wmi_tx_status_ring_cfg_done_event evt;
-	} __packed reply;
+	} __packed reply = {
+		.evt = {.status = WMI_FW_STATUS_FAILURE},
+	};
 
 	cmd.ring_cfg.ring_id = ring_id;
 
 	cmd.ring_cfg.ring_mem_base = cpu_to_le64(sring->pa);
-	reply.evt.status = WMI_FW_STATUS_FAILURE;
 	rc = wmi_call(wil, WMI_TX_STATUS_RING_ADD_CMDID, vif->mid, &cmd,
 		      sizeof(cmd), WMI_TX_STATUS_RING_CFG_DONE_EVENTID,
 		      &reply, sizeof(reply), WIL_WMI_CALL_GENERAL_TO_MS);
@@ -4014,8 +3223,7 @@ int wil_wmi_tx_sring_cfg(struct wil6210_priv *wil, int ring_id, u8 irq_mode)
 	return 0;
 }
 
-int wil_wmi_cfg_def_rx_offload(struct wil6210_priv *wil,
-			       u16 max_rx_pl_per_desc, bool checksum)
+int wil_wmi_cfg_def_rx_offload(struct wil6210_priv *wil, u16 max_rx_pl_per_desc)
 {
 	struct net_device *ndev = wil->main_ndev;
 	struct wil6210_vif *vif = ndev_to_vif(ndev);
@@ -4025,8 +3233,7 @@ int wil_wmi_cfg_def_rx_offload(struct wil6210_priv *wil,
 		.max_rx_pl_per_desc = cpu_to_le16(max_rx_pl_per_desc),
 		.decap_trans_type = WMI_DECAP_TYPE_802_3,
 		.l2_802_3_offload_ctrl = 0,
-		.l3_l4_ctrl =
-			(checksum ? 1 << L3_L4_CTRL_TCPIP_CHECKSUM_EN_POS : 0),
+		.l3_l4_ctrl = 1 << L3_L4_CTRL_TCPIP_CHECKSUM_EN_POS,
 	};
 	struct {
 		struct wmi_cmd_hdr hdr;
@@ -4071,10 +3278,11 @@ int wil_wmi_rx_sring_add(struct wil6210_priv *wil, u16 ring_id)
 	struct {
 		struct wmi_cmd_hdr hdr;
 		struct wmi_rx_status_ring_cfg_done_event evt;
-	} __packed reply;
+	} __packed reply = {
+		.evt = {.status = WMI_FW_STATUS_FAILURE},
+	};
 
 	cmd.ring_cfg.ring_mem_base = cpu_to_le64(sring->pa);
-	reply.evt.status = WMI_FW_STATUS_FAILURE;
 	rc = wmi_call(wil, WMI_RX_STATUS_RING_ADD_CMDID, vif->mid, &cmd,
 		      sizeof(cmd), WMI_RX_STATUS_RING_CFG_DONE_EVENTID, &reply,
 		      sizeof(reply), WIL_WMI_CALL_GENERAL_TO_MS);
@@ -4111,11 +3319,12 @@ int wil_wmi_rx_desc_ring_add(struct wil6210_priv *wil, int status_ring_id)
 	struct {
 		struct wmi_cmd_hdr hdr;
 		struct wmi_rx_desc_ring_cfg_done_event evt;
-	} __packed reply;
+	} __packed reply = {
+		.evt = {.status = WMI_FW_STATUS_FAILURE},
+	};
 
 	cmd.ring_cfg.ring_mem_base = cpu_to_le64(ring->pa);
 	cmd.sw_tail_host_addr = cpu_to_le64(ring->edma_rx_swtail.pa);
-	reply.evt.status = WMI_FW_STATUS_FAILURE;
 	rc = wmi_call(wil, WMI_RX_DESC_RING_ADD_CMDID, vif->mid, &cmd,
 		      sizeof(cmd), WMI_RX_DESC_RING_CFG_DONE_EVENTID, &reply,
 		      sizeof(reply), WIL_WMI_CALL_GENERAL_TO_MS);
@@ -4136,9 +3345,10 @@ int wil_wmi_rx_desc_ring_add(struct wil6210_priv *wil, int status_ring_id)
 }
 
 int wil_wmi_tx_desc_ring_add(struct wil6210_vif *vif, int ring_id, int cid,
-			     int tid, int sring_id, u8 irq_mode)
+			     int tid)
 {
 	struct wil6210_priv *wil = vif_to_wil(vif);
+	int sring_id = wil->tx_sring_idx; /* there is only one TX sring */
 	int rc;
 	struct wil_ring *ring = &wil->ring_tx[ring_id];
 	struct wil_ring_tx_data *txdata = &wil->ring_tx_data[ring_id];
@@ -4155,17 +3365,16 @@ int wil_wmi_tx_desc_ring_add(struct wil6210_vif *vif, int ring_id, int cid,
 		.schd_params = {
 			.priority = cpu_to_le16(0),
 			.timeslot_us = cpu_to_le16(0xfff),
-		},
-		.irq_index = ring_id,
-		.irq_mode = irq_mode,
+		}
 	};
 	struct {
 		struct wmi_cmd_hdr hdr;
 		struct wmi_tx_desc_ring_cfg_done_event evt;
-	} __packed reply;
+	} __packed reply = {
+		.evt = {.status = WMI_FW_STATUS_FAILURE},
+	};
 
 	cmd.ring_cfg.ring_mem_base = cpu_to_le64(ring->pa);
-	reply.evt.status = WMI_FW_STATUS_FAILURE;
 	rc = wmi_call(wil, WMI_TX_DESC_RING_ADD_CMDID, vif->mid, &cmd,
 		      sizeof(cmd), WMI_TX_DESC_RING_CFG_DONE_EVENTID, &reply,
 		      sizeof(reply), WIL_WMI_CALL_GENERAL_TO_MS);
@@ -4189,8 +3398,7 @@ int wil_wmi_tx_desc_ring_add(struct wil6210_vif *vif, int ring_id, int cid,
 	return 0;
 }
 
-int wil_wmi_bcast_desc_ring_add(struct wil6210_vif *vif, int ring_id,
-				int sring_id)
+int wil_wmi_bcast_desc_ring_add(struct wil6210_vif *vif, int ring_id)
 {
 	struct wil6210_priv *wil = vif_to_wil(vif);
 	struct wil_ring *ring = &wil->ring_tx[ring_id];
@@ -4200,18 +3408,18 @@ int wil_wmi_bcast_desc_ring_add(struct wil6210_vif *vif, int ring_id,
 			.ring_size = cpu_to_le16(ring->size),
 			.ring_id = ring_id,
 		},
-		.max_msdu_size = cpu_to_le16(wil_mtu2macbuf(mtu_max)),
-		.status_ring_id = sring_id,
+		.status_ring_id = wil->tx_sring_idx,
 		.encap_trans_type = WMI_VRING_ENC_TYPE_802_3,
 	};
 	struct {
 		struct wmi_cmd_hdr hdr;
 		struct wmi_rx_desc_ring_cfg_done_event evt;
-	} __packed reply;
+	} __packed reply = {
+		.evt = {.status = WMI_FW_STATUS_FAILURE},
+	};
 	struct wil_ring_tx_data *txdata = &wil->ring_tx_data[ring_id];
 
 	cmd.ring_cfg.ring_mem_base = cpu_to_le64(ring->pa);
-	reply.evt.status = WMI_FW_STATUS_FAILURE;
 	rc = wmi_call(wil, WMI_BCAST_DESC_RING_ADD_CMDID, vif->mid, &cmd,
 		      sizeof(cmd), WMI_TX_DESC_RING_CFG_DONE_EVENTID, &reply,
 		      sizeof(reply), WIL_WMI_CALL_GENERAL_TO_MS);
@@ -4262,170 +3470,6 @@ int wmi_link_stats_cfg(struct wil6210_vif *vif, u32 type, u8 cid, u32 interval)
 
 	if (reply.evt.status != WMI_FW_STATUS_SUCCESS) {
 		wil_err(wil, "Link statistics config failed, status %d\n",
-			reply.evt.status);
-		return -EINVAL;
-	}
-
-	return 0;
-}
-
-int wil_wmi_ring_priority_weight(struct wil6210_vif *vif, size_t num_weights,
-				 u8 *weights)
-{
-	struct wil6210_priv *wil = vif_to_wil(vif);
-	int rc, i;
-	struct wmi_set_vring_priority_weight_cmd cmd;
-	struct {
-		struct wmi_cmd_hdr hdr;
-		struct wmi_set_vring_priority_weight_event evt;
-	} __packed reply = {
-		.evt = {.status = WMI_FW_STATUS_FAILURE},
-	};
-
-	memset(&cmd, 0, sizeof(cmd));
-	if (num_weights > ARRAY_SIZE(cmd.weight)) {
-		wil_err(wil, "too many weights %zu\n", num_weights);
-		return -EINVAL;
-	}
-	for (i = 0; i < num_weights; i++)
-		cmd.weight[i] = weights[i];
-
-	rc = wmi_call(wil, WMI_SET_VRING_PRIORITY_WEIGHT_CMDID, vif->mid, &cmd,
-		      sizeof(cmd), WMI_SET_VRING_PRIORITY_WEIGHT_EVENTID,
-		      &reply, sizeof(reply), WIL_WMI_CALL_GENERAL_TO_MS);
-	if (rc) {
-		wil_err(wil, "SET_VRING_PRIORITY_WEIGHT failed, rc %d\n", rc);
-		return rc;
-	}
-
-	if (reply.evt.status != WMI_FW_STATUS_SUCCESS) {
-		wil_err(wil, "set ring priority weight failed, status %d\n",
-			reply.evt.status);
-		return -EINVAL;
-	}
-
-	return 0;
-}
-
-int wil_wmi_ring_priority(struct wil6210_vif *vif, int ring_idx,
-			  int priority)
-{
-	struct wil6210_priv *wil = vif_to_wil(vif);
-	int rc;
-	struct {
-		struct wmi_set_vring_priority_cmd cmd;
-		struct wmi_vring_priority vring_priority;
-	} __packed cmd = {
-		.vring_priority = {
-			.vring_idx = ring_idx,
-			.priority = priority,
-		},
-	};
-	struct {
-		struct wmi_cmd_hdr hdr;
-		struct wmi_set_vring_priority_event evt;
-	} __packed reply = {
-		.evt = {.status = WMI_FW_STATUS_FAILURE},
-	};
-
-	cmd.cmd.num_of_vrings = (ring_idx == WIL6210_MAX_TX_RINGS ?
-				 WMI_QOS_SET_VIF_PRIORITY : 1);
-
-	rc = wmi_call(wil, WMI_SET_VRING_PRIORITY_CMDID, vif->mid, &cmd,
-		      sizeof(cmd), WMI_SET_VRING_PRIORITY_EVENTID,
-		      &reply, sizeof(reply), WIL_WMI_CALL_GENERAL_TO_MS);
-	if (rc) {
-		wil_err(wil, "SET_VRING_PRIORITY failed, rc %d\n", rc);
-		return rc;
-	}
-
-	if (reply.evt.status != WMI_FW_STATUS_SUCCESS) {
-		wil_err(wil, "set ring priority failed, status %d\n",
-			reply.evt.status);
-		return -EINVAL;
-	}
-
-	return 0;
-}
-
-int wmi_lo_power_calib_from_otp(struct wil6210_priv *wil, u8 index)
-{
-	struct net_device *ndev = wil->main_ndev;
-	struct wil6210_vif *vif = ndev_to_vif(ndev);
-	int rc;
-	struct wmi_lo_power_calib_from_otp_cmd cmd = {
-		.index = index,
-	};
-	struct {
-		struct wmi_cmd_hdr wmi;
-		struct wmi_lo_power_calib_from_otp_event evt;
-	} __packed reply;
-
-	wil_dbg_wmi(wil, "Setting lo power calibration #%d from otp\n", index);
-
-	if (!test_bit(WMI_FW_CAPABILITY_LO_POWER_CALIB_FROM_OTP,
-		      wil->fw_capabilities))
-		return -ENOTSUPP;
-
-	reply.evt.status = WMI_FW_STATUS_FAILURE;
-
-	rc = wmi_call(wil, WMI_LO_POWER_CALIB_FROM_OTP_CMDID, vif->mid, &cmd,
-		      sizeof(cmd), WMI_LO_POWER_CALIB_FROM_OTP_EVENTID, &reply,
-		      sizeof(reply), WIL_WMI_CALL_GENERAL_TO_MS);
-	if (rc)
-		return rc;
-
-	if (reply.evt.status != WMI_FW_STATUS_SUCCESS) {
-		wil_err(wil, "Failed to set lo power calibration #%d from otp. status %d\n",
-			index, reply.evt.status);
-		return -EINVAL;
-	}
-
-	wil->lo_calib = index;
-
-	return 0;
-}
-
-const char *
-wil_get_vr_profile_name(enum wmi_vr_profile profile)
-{
-	switch (profile) {
-	case WMI_VR_PROFILE_DISABLED:
-		return "DISABLED";
-	case WMI_VR_PROFILE_COMMON_AP:
-		return "COMMON_AP";
-	case WMI_VR_PROFILE_COMMON_STA:
-		return "COMMON_STA";
-	default:
-		return "unknown";
-	}
-}
-
-int wmi_set_vr_profile(struct wil6210_priv *wil, u8 profile)
-{
-	int rc;
-	struct net_device *ndev = wil->main_ndev;
-	struct wil6210_vif *vif = ndev_to_vif(ndev);
-	struct wmi_set_vr_profile_cmd cmd = {0};
-	struct {
-		struct wmi_cmd_hdr hdr;
-		struct wmi_set_vr_profile_event evt;
-	} __packed reply = {
-		.evt = {.status = WMI_FW_STATUS_FAILURE},
-	};
-
-	cmd.profile = profile;
-	wil_info(wil, "sending set vr config command, profile=%d\n", profile);
-	rc = wmi_call(wil, WMI_SET_VR_PROFILE_CMDID, vif->mid, &cmd,
-		      sizeof(cmd), WMI_SET_VR_PROFILE_EVENTID,
-		      &reply, sizeof(reply), WIL_WMI_CALL_GENERAL_TO_MS);
-	if (rc) {
-		wil_err(wil, "WMI_SET_VR_PROFILE_CMDID failed, rc %d\n", rc);
-		return rc;
-	}
-
-	if (reply.evt.status != WMI_FW_STATUS_SUCCESS) {
-		wil_err(wil, "set vr profile failed, status %d\n",
 			reply.evt.status);
 		return -EINVAL;
 	}

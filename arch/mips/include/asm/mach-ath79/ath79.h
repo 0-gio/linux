@@ -37,7 +37,6 @@ enum ath79_soc_type {
 	ATH79_SOC_QCA9558,
 	ATH79_SOC_TP9343,
 	ATH79_SOC_QCA956X,
-	ATH79_SOC_QCN5502,
 };
 
 extern enum ath79_soc_type ath79_soc;
@@ -149,31 +148,9 @@ static inline int soc_is_qca956x(void)
 	return soc_is_qca9561() || soc_is_qca9563();
 }
 
-static inline int is_qca9558(void) {
-	return ath79_soc == ATH79_SOC_QCA9558;
-}
-
-static inline int is_qca9556(void) {
-	return ath79_soc == ATH79_SOC_QCA9556;
-}
-
-static inline int is_qca956x(void) {
-	return ath79_soc == ATH79_SOC_QCA956X;
-}
-
-static inline int soc_is_qcn5502(void)
-{
-	return ath79_soc == ATH79_SOC_QCN5502;
-}
-
-static inline int soc_is_qcn550x(void)
-{
-	return soc_is_qcn5502();
-}
-
+void ath79_ddr_wb_flush(unsigned int reg);
 void ath79_ddr_set_pci_windows(void);
 
-extern void __iomem *ath79_gpio_base;
 extern void __iomem *ath79_pll_base;
 extern void __iomem *ath79_reset_base;
 
@@ -200,9 +177,9 @@ static inline u32 ath79_reset_rr(unsigned reg)
 
 void ath79_device_reset_set(u32 mask);
 void ath79_device_reset_clear(u32 mask);
-u32 ath79_device_reset_get(u32 mask);
 
-void ath79_flash_acquire(void);
-void ath79_flash_release(void);
+void ath79_cpu_irq_init(unsigned irq_wb_chan2, unsigned irq_wb_chan3);
+void ath79_misc_irq_init(void __iomem *regs, int irq,
+			int irq_base, bool is_ar71xx);
 
 #endif /* __ASM_MACH_ATH79_H */

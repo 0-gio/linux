@@ -21,17 +21,6 @@
 #include <linux/thermal.h>
 #include "tsens.h"
 
-static int tsens_panic_notify(void *data)
-{
-	const struct tsens_sensor *s = data;
-	struct tsens_device *tmdev = s->tmdev;
-
-	if (tmdev->ops->panic_notify)
-		tmdev->ops->panic_notify(tmdev, s->id);
-
-	return 0;
-}
-
 static int tsens_get_temp(void *data, int *temp)
 {
 	const struct tsens_sensor *s = data;
@@ -42,7 +31,7 @@ static int tsens_get_temp(void *data, int *temp)
 
 static int tsens_get_trend(void *p, int trip, enum thermal_trend *trend)
 {
-	struct tsens_sensor *s = p;
+	const struct tsens_sensor *s = p;
 	struct tsens_device *tmdev = s->tmdev;
 
 	if (tmdev->ops->get_trend)
@@ -51,10 +40,9 @@ static int tsens_get_trend(void *p, int trip, enum thermal_trend *trend)
 	return -ENOTSUPP;
 }
 
-static int  __maybe_unused tsens_suspend(struct device *data)
+static int  __maybe_unused tsens_suspend(struct device *dev)
 {
-	struct tsens_sensor *s = (struct tsens_sensor *)data;
-	struct tsens_device *tmdev = s->tmdev;
+	struct tsens_device *tmdev = dev_get_drvdata(dev);
 
 	if (tmdev->ops && tmdev->ops->suspend)
 		return tmdev->ops->suspend(tmdev);
@@ -62,10 +50,9 @@ static int  __maybe_unused tsens_suspend(struct device *data)
 	return 0;
 }
 
-static int __maybe_unused tsens_resume(struct device *data)
+static int __maybe_unused tsens_resume(struct device *dev)
 {
-	struct tsens_sensor *s = (struct tsens_sensor *)data;
-	struct tsens_device *tmdev = s->tmdev;
+	struct tsens_device *tmdev = dev_get_drvdata(dev);
 
 	if (tmdev->ops && tmdev->ops->resume)
 		return tmdev->ops->resume(tmdev);
@@ -73,49 +60,21 @@ static int __maybe_unused tsens_resume(struct device *data)
 	return 0;
 }
 
-static int  __maybe_unused tsens_set_trip_temp(void *data, int trip, int temp)
-{
-	struct tsens_sensor *s = data;
-	struct tsens_device *tmdev = s->tmdev;
-
-	if (tmdev->ops && tmdev->ops->set_trip_temp)
-		return tmdev->ops->set_trip_temp(s, trip, temp);
-
-	return 0;
-}
-
-static int __maybe_unused tsens_activate_trip_type(void *data, int trip,
-					enum thermal_trip_activation_mode mode)
-{
-	struct tsens_sensor *s = data;
-	struct tsens_device *tmdev = s->tmdev;
-
-	if (tmdev->ops && tmdev->ops->set_trip_activate)
-		return tmdev->ops->set_trip_activate(s, trip, mode);
-
-	return 0;
-}
-
-
 static SIMPLE_DEV_PM_OPS(tsens_pm_ops, tsens_suspend, tsens_resume);
 
 static const struct of_device_id tsens_table[] = {
 	{
 		.compatible = "qcom,msm8916-tsens",
+		.data = &data_8916,
 	}, {
 		.compatible = "qcom,msm8974-tsens",
+		.data = &data_8974,
 	}, {
-		.compatible = "qcom,ipq8064-tsens",
-		.data = &data_ipq8064,
+		.compatible = "qcom,msm8996-tsens",
+		.data = &data_8996,
 	}, {
-		.compatible = "qcom,ipq807x-tsens",
-		.data = &data_ipq807x,
-	}, {
-		.compatible = "qcom,ipq6018-tsens",
-		.data = &data_ipq807x,
-	}, {
-		.compatible = "qcom,ipq5018-tsens",
-		.data = &data_ipq5018,
+		.compatible = "qcom,tsens-v2",
+		.data = &data_tsens_v2,
 	},
 	{}
 };
@@ -123,10 +82,7 @@ MODULE_DEVICE_TABLE(of, tsens_table);
 
 static const struct thermal_zone_of_device_ops tsens_of_ops = {
 	.get_temp = tsens_get_temp,
-	.panic_notify = tsens_panic_notify,
 	.get_trend = tsens_get_trend,
-	.set_trip_temp = tsens_set_trip_temp,
-	.set_trip_activate = tsens_activate_trip_type,
 };
 
 static int tsens_register(struct tsens_device *tmdev)
@@ -159,10 +115,10 @@ static int tsens_probe(struct platform_device *pdev)
 	int ret, i;
 	struct device *dev;
 	struct device_node *np;
-	struct tsens_sensor *s;
 	struct tsens_device *tmdev;
 	const struct tsens_data *data;
 	const struct of_device_id *id;
+	u32 num_sensors;
 
 	if (pdev->dev.of_node)
 		dev = &pdev->dev;
@@ -175,24 +131,27 @@ static int tsens_probe(struct platform_device *pdev)
 	if (id)
 		data = id->data;
 	else
-		return -EINVAL;
+		data = &data_8960;
 
-	if (data->num_sensors <= 0) {
+	num_sensors = data->num_sensors;
+
+	if (np)
+		of_property_read_u32(np, "#qcom,sensors", &num_sensors);
+
+	if (num_sensors <= 0) {
 		dev_err(dev, "invalid number of sensors\n");
 		return -EINVAL;
 	}
 
-	tmdev = devm_kzalloc(dev, sizeof(*tmdev) +
-			     data->num_sensors * sizeof(*s), GFP_KERNEL);
+	tmdev = devm_kzalloc(dev,
+			     struct_size(tmdev, sensor, num_sensors),
+			     GFP_KERNEL);
 	if (!tmdev)
 		return -ENOMEM;
 
 	tmdev->dev = dev;
-	tmdev->num_sensors = data->num_sensors;
+	tmdev->num_sensors = num_sensors;
 	tmdev->ops = data->ops;
-
-	tmdev->tsens_irq = platform_get_irq(pdev, 0);
-
 	for (i = 0;  i < tmdev->num_sensors; i++) {
 		if (data->hw_ids)
 			tmdev->sensor[i].hw_id = data->hw_ids[i];
@@ -212,7 +171,8 @@ static int tsens_probe(struct platform_device *pdev)
 	if (tmdev->ops->calibrate) {
 		ret = tmdev->ops->calibrate(tmdev);
 		if (ret < 0) {
-			dev_err(dev, "tsens calibration failed\n");
+			if (ret != -EPROBE_DEFER)
+				dev_err(dev, "tsens calibration failed\n");
 			return ret;
 		}
 	}
