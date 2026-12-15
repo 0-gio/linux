@@ -7,12 +7,12 @@
 #include <linux/spinlock.h>
 #include <linux/proc_fs.h>
 #include <linux/memblock.h>
-#include <linux/bootmem.h>
 #include <linux/of.h>
 #include <linux/ioport.h>
 #include <linux/env.h>
 #include <linux/version.h>
 #include <linux/kmemleak.h>
+#include <linux/random.h>
 
 #include <asm-generic/sections.h>
 #include <asm/pgtable.h>
@@ -21,14 +21,36 @@
 #include <asm/mach/map.h>
 #endif
 
+/*
+ *  Choose an early bootmem allocator to use.
+ *
+ *  In theory, all allocators being available on a system should work.  This
+ *  is true for systems where nobootmem is available, where both the boomem
+ *  and the memblock API should work.  It's also true for kernels >= 4.20,
+ *  where only memblock is available, and on legacy bootmem-only platforms.
+ *
+ *  For archs where both proper memblock and proper bootmem are available, the
+ *  arch setup code has to keep the two in sync.  One arch falling into this
+ *  category is MIPS, before it was converted to nobootmen.
+ *
+ *  Looking at the mainline history of this, I think we better do not trust
+ *  the arch code on such platforms, and use memblock in the Sammeltreiber
+ *  only if nobootmem is available, or with kernels >= 4.20 where bootmem has
+ *  been removed entirely.
+ */
+#define HAVE_BOOTMEM \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0))
+#define USE_MEMBLOCK \
+	(!HAVE_BOOTMEM || IS_ENABLED(CONFIG_NO_BOOTMEM))
+
+#if HAVE_BOOTMEM
+#  include <linux/bootmem.h>
+#endif
+
 #include <avm/sammel/simple_proc.h>
 
 #include <avm/enh/fw_info.h>
 #include <avm/enh/module_mem.h>
-
-#define USE_MEMBLOCK                         \
-	(IS_ENABLED(CONFIG_HAVE_MEMBLOCK) && \
-	 !IS_ENABLED(CONFIG_ARCH_DISCARD_MEMBLOCK))
 
 /*
  * Module mem basically consists of five main parts.
@@ -394,10 +416,42 @@ static __init void free_space(unsigned long base, unsigned long size)
 
 #else
 
+#define MODULE_MEM_ASLR_MAX_TRIES 10
+
+#if IS_ENABLED(CONFIG_RANDOMIZE_BASE) && \
+	IS_ENABLED(CONFIG_MIPS) && CONFIG_RANDOMIZE_BASE_MIN_ADDR
+static __init unsigned long alloc_space(unsigned long size)
+{
+	unsigned int i;
+	unsigned long min_addr, req_base, base = 0;
+
+	min_addr = CONFIG_RANDOMIZE_BASE_MIN_ADDR;
+	for (i = 0; i < MODULE_MEM_ASLR_MAX_TRIES; ++i) {
+		if (base)
+			free_bootmem(base, size);
+
+		req_base = get_random_long();
+
+		req_base &= CONFIG_RANDOMIZE_BASE_MAX_OFFSET - 1;
+		req_base += min_addr;
+		req_base = PAGE_ALIGN(req_base);
+		req_base = CPHYSADDR(req_base);
+
+		base = CPHYSADDR(__alloc_bootmem_nopanic(size, PAGE_SIZE, req_base));
+		if (base == req_base)
+			return base;
+	}
+
+	pr_warn("%s randomized allocation failed, returning a predictable address\n",
+		__func__);
+	return base;
+}
+#else
 static __init unsigned long alloc_space(unsigned long size)
 {
 	return CPHYSADDR(alloc_bootmem_pages(size));
 }
+#endif
 
 static __init void free_space(unsigned long base, unsigned long size)
 {
@@ -434,8 +488,9 @@ static __init unsigned long calc_space_size(unsigned int *_module_count)
 	 * Try fallback to prom specified size
 	 */
 	if (!mod) {
-		*_module_count = 50;
-		return calc_space_size_prom();
+		size = calc_space_size_prom();
+		*_module_count = size ? 50 : 0;
+		return size;
 	}
 	for (; mod->name; mod++) {
 		if (!avm_module_is_allowed(mod->name))
@@ -501,6 +556,12 @@ void __init avm_module_mem_init(void)
 
 	// Allocate mem for module_spaces
 	module_spaces = module_mem_alloc(array_size);
+
+	// No more space in module memory
+	if (!module_spaces) {
+		pr_err("module memory exhausted.\n");
+		goto out_fail;
+	}
 	memset(module_spaces, 0, array_size);
 
 	/*

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0 */
+/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 
 #ifndef __UAPI_AVM_ENH_FW_INFO__
 #define __UAPI_AVM_ENH_FW_INFO__
@@ -286,8 +286,6 @@ enum _avm_kernel_config_tags {
 
 #endif
 
-#ifndef _INCLUDE_LINUX_AVM_KERNEL_CONFIG_H_
-
 struct _avm_kernel_module_memory_config {
 	const char *name;
 	unsigned int core_size;
@@ -302,17 +300,33 @@ struct _avm_kernel_config {
 	void *config;
 };
 
-struct _avm_kernel_version_info {
+enum avm_fwinfo_source {
+	AVM_FWINFO_SOURCE_CRASHKERNEL,
+	AVM_FWINFO_SOURCE_MAILBOX,
+	AVM_FWINFO_SOURCE_CURRENTFW,
+};
+
+struct avm_firmware_build_info {
 	char buildnumber[32];
-	char svnversion[32];
 	char firmwarestring[128];
+	int buildtype;
+	int builddirty;
+};
+
+#define AVM_FWINFO_VERSION(major, minor) (((major) << 8) | ((minor) & 0xff))
+struct avm_firmware_info {
+	unsigned int fwinfo_version;
+	enum avm_fwinfo_source src;
+	char fw_version[32];
+	char hw_revision[32];
+	char hw_subrevision[32];
+	char bootloader_version[32];
+	struct avm_firmware_build_info *build;
 };
 
 struct _avm_kernel_urlader_env {
 	char name[64];
 	char value[256];
 };
-
-#endif
 
 #endif

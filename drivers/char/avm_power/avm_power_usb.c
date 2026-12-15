@@ -1,12 +1,8 @@
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/ioport.h>
-#pragma GCC pop_options
 
 #include <avm/power/power.h>
 #include "avm_power.h"

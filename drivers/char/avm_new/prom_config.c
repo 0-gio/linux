@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 #define pr_fmt(fmt) "[avm_prom_config] " fmt
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/module.h>
 
 #include <linux/vmalloc.h>
@@ -11,14 +8,16 @@
 #include <linux/genhd.h>
 #include <linux/zlib.h>
 #include <linux/of.h>
+#include <linux/delay.h>
 #include <linux/pagemap.h>
 #include <linux/blkdev.h>
 #include <linux/version.h>
-#pragma GCC pop_options
 
 #include <avm/enh/prom_config.h>
 #include <avm/enh/prom_config_legacy.h>
 #include "prom_config_internal.h"
+
+#define AVM_PROM_DEVICEWAIT_MS 1000
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 3, 0)
 static inline int mtd_read(struct mtd_info *mtd, loff_t from, size_t len,
@@ -77,6 +76,7 @@ static struct config_data configs[AVM_PROM_NUM_TYPES] = {
 	[PRODCERT4]      = { .procfs_export = 1, .is_aligned = 1 },
 	[PRODENV]        = { .procfs_export = 1, .is_aligned = 1 },
 	[AVMZERTIFIKATE] = { .procfs_export = 1, },
+	[LRWPAN]         = { .procfs_export = 1, },
 };
 
 static struct avm_prom_config_device *avm_prom_config_device;
@@ -403,8 +403,11 @@ static struct block_device *blkdev_get_by_name(const char *name)
 	return bdev;
 }
 
+static int prom_device_schedule_timeout(unsigned long msecs);
+
 static int avm_prom_detect_config_device(void)
 {
+	static unsigned long timeout;
 	const char *name;
 	struct mtd_info *mtd;
 	struct block_device *blk;
@@ -413,8 +416,11 @@ static int avm_prom_detect_config_device(void)
 	if (avm_prom_config_device_ready())
 		return 0;
 
+	if (!timeout)
+		timeout = jiffies + msecs_to_jiffies(AVM_PROM_DEVICEWAIT_MS);
 	name = avm_prom_get_config_device_name();
 
+retry:
 	// First try if a mtd exists
 	mtd = get_mtd_device_nm(name);
 	if (!IS_ERR(mtd)) {
@@ -455,6 +461,13 @@ static int avm_prom_detect_config_device(void)
 		blkdev_put(blk, FMODE_READ);
 
 		return ret;
+	}
+
+	if (time_is_after_jiffies(timeout)) {
+		ret = prom_device_schedule_timeout(100);
+		if (ret)
+			return ret;
+		goto retry;
 	}
 
 	pr_err("Could not find config device\n");
@@ -613,26 +626,19 @@ int avm_prom_load_config_entries(void)
 	return 0;
 }
 
-/**
- * Automatically read config offsets from the devicetree
- */
-int avm_prom_load_config_devicetree(void)
+#if defined(CONFIG_OF_AVM_DT_ENV)
+static void __avm_prom_load_config_devicetree(struct work_struct *work)
 {
 	struct avm_prom_config_device *prom_dev;
 	int count, i, ret;
 	const __be32 *lbas;
 
-	if (!IS_ENABLED(CONFIG_OF_AVM_DT_ENV))
-		return 0;
-
-	if (!of_have_populated_dt() || !of_chosen) {
+	if (!of_have_populated_dt() || !of_chosen)
 		pr_err("Don't have chosen node in DT\n");
-		return -ENODEV;
-	}
 
 	ret = avm_prom_detect_config_device();
 	if (ret)
-		return ret;
+		return;
 
 	prom_dev = avm_prom_config_device;
 	BUG_ON(!prom_dev || !prom_dev->ops);
@@ -640,7 +646,7 @@ int avm_prom_load_config_devicetree(void)
 	lbas = of_get_property(of_chosen, "wlan_dect_configs", &count);
 	if (!lbas) {
 		pr_err("No wlan_dect_configs property in chosen node\n");
-		return -EINVAL;
+		return;
 	}
 
 	count /= sizeof(__be32);
@@ -652,16 +658,36 @@ int avm_prom_load_config_devicetree(void)
 
 		if (ret != 0 && ret != -ENOENT) {
 			pr_err("Error reading entry %d: %d\n", i, ret);
-			return ret;
+			return;
 		}
 	}
-
-	return 0;
 }
 
-#if defined(CONFIG_OF_AVM_DT_ENV)
+static DECLARE_DELAYED_WORK(dev_init_dwork, __avm_prom_load_config_devicetree);
+
+/**
+ * Automatically read config offsets from the devicetree
+ */
+static int avm_prom_load_config_devicetree(void)
+{
+	schedule_delayed_work(&dev_init_dwork, 0);
+	return 0;
+}
 late_initcall(avm_prom_load_config_devicetree);
-#endif /*--- defined(CONFIG_OF_AVM_DT_ENV) ---*/
+
+static int prom_device_schedule_timeout(unsigned long msecs)
+{
+	schedule_delayed_work(&dev_init_dwork, msecs_to_jiffies(msecs));
+	return -EAGAIN;
+}
+#else /* if !CONFIG_OF_AVM_DT_ENV */
+static int prom_device_schedule_timeout(unsigned long msecs)
+{
+	msleep(msecs);
+	return 0;
+}
+#endif /* CONFIG_OF_AVM_DT_ENV */
+
 
 static ssize_t avm_prom_get_config_raw_alloc(enum avm_prom_config_type type,
 					     void **buf, size_t max_len)
@@ -700,7 +726,7 @@ static ssize_t avm_prom_get_config_raw_alloc(enum avm_prom_config_type type,
 				len - pos);
 		if (ret <= 0) {
 			if (alloced_buffer)
-				vfree(buf);
+				vfree(*buf);
 
 			return ret ?: -EIO;
 		}

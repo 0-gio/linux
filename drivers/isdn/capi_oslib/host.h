@@ -1,17 +1,12 @@
+/* SPDX-License-Identifier: GPL-2.0+ */
 #ifndef _HOST_H_
 #define _HOST_H_
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 #include "appl.h"
 
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
 extern struct capi_pipe CapiReceivePipe;
 extern struct semaphore S_ToHost;
 
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
 unsigned int HOST_INIT(enum _capi_source CapiSource, unsigned int AnzAppliktions, unsigned int AnzNCCIs, unsigned int CAPI_INDEX);
 void HOST_REGISTER(enum _capi_source CapiSource, unsigned int ApplId, unsigned int AnzahlMsgs, unsigned int B3Connection, unsigned int B3Blocks, unsigned int SizeB3);
 void HOST_RE_REGISTER(enum _capi_source CapiSource, unsigned int ApplId, unsigned int MapperId, unsigned int AnzahlMsgs, unsigned int B3Connection, unsigned int B3Blocks, unsigned int SizeB3);

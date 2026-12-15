@@ -39,22 +39,23 @@ int printk_avm_console_bend(unsigned int activate)
 	int ret = is_bend;
 	int locked = 1;
 
+	if (activate == ret)
+		return ret;
+
 	/*
-	 * In normal context we can simply take the console_lock and be safe in
-	 * when working on console_drivers and the flags.o
-	 *
 	 * However during panic we're inside an avm_rte context and may not be
 	 * able to take this lock. But it is crucial that we "unbend" the
 	 * console in this case to make output appear on the serial for
 	 * debugging.
 	 */
-	if (oops_in_progress) {
-		if (!console_trylock()) {
-			pr_warn("Could not get console log, bend anyway...\n");
-			locked = 0;
-		}
-	} else
-		console_lock();
+	if (!console_trylock())
+		locked = 0;
+
+	if (locked == 0) {
+		if (!oops_in_progress)
+			return ret;
+		pr_warn("Could not get console log, bend anyway...\n");
+	}
 
 	/*
 	 * First we mute/unmute all tty devices

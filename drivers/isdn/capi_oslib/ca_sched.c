@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0+
 #pragma GCC push_options
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 #pragma GCC diagnostic ignored "-Wsign-compare"
@@ -26,98 +27,79 @@
 /*--- #define OSLIB_STAT ---*/
 #if defined(OSLIB_STAT)
 #define CLK_TO_USEC(a) ((a) / 250)
-DEFINE_SPINLOCK(stat_lock);
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
+static DEFINE_SPINLOCK(stat_lock);
+/**
+ */
 struct _generic_stat {
 	signed long cnt;
 	signed long avg;
 	signed long min;
 	signed long max;
 };
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void init_generic_stat(struct _generic_stat *pgstat) {
+/**
+ */
+void init_generic_stat(struct _generic_stat *pgstat)
+{
 	pgstat->min = LONG_MAX;
 	pgstat->max = LONG_MIN;
 	pgstat->cnt = 0;
 	pgstat->avg = 0;
 }
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void generic_stat(struct _generic_stat *pgstat, signed long val) {
-	if(pgstat->cnt == 0) {
+/**
+ */
+void generic_stat(struct _generic_stat *pgstat, signed long val)
+{
+	if (pgstat->cnt == 0) {
 		init_generic_stat(pgstat);
 	}
-	if(val > pgstat->max) pgstat->max = val;
-	if(val < pgstat->min) pgstat->min = val;
+	if (val > pgstat->max)
+		pgstat->max = val;
+	if (val < pgstat->min)
+		pgstat->min = val;
 	pgstat->avg += val;
 	pgstat->cnt++;
 }
-/*--------------------------------------------------------------------------------*\
+/*
  * reset: Statistik ruecksetzen
  * mode: 0 in msec
  *       1 nur Wert
  *       2 in usec
-\*--------------------------------------------------------------------------------*/
-void display_generic_stat(char *prefix, struct _generic_stat *pgstat, unsigned int mode, unsigned int reset) {
+ */
+void display_generic_stat(char *prefix, struct _generic_stat *pgstat, unsigned int mode, unsigned int reset)
+{
 	struct _generic_stat gstat;
 	signed long cnt;
 	unsigned long flags;
 
-	pcmlink_ul_lock(&stat_lock, &flags);
+	rte_spin_lock_irqsave(&stat_lock, flags);
 	cnt = pgstat->cnt;
-	if(cnt == 0) {
-		pcmlink_ul_unlock(&stat_lock, &flags);
+	if (cnt == 0) {
+		rte_spin_unlock_irqrestore(&stat_lock, flags);
 		return;
 	}
 	memcpy(&gstat, pgstat, sizeof(gstat));
-	if(reset) {
+	if (reset) {
 		pgstat->cnt = 0;
 	}
-	pcmlink_ul_unlock(&stat_lock, &flags);
-	printk("%s[%ld] min=%ld max=%ld avg=%ld %s\n", prefix, cnt, gstat.min, gstat.max, gstat.avg / cnt, mode == 0 ? "msec" :
-																												   mode == 2 ? "usec" : "");
+	rte_spin_unlock_irqrestore(&stat_lock, flags);
+	pr_info("%s[%ld] min=%ld max=%ld avg=%ld %s\n", prefix, cnt, gstat.min, gstat.max,
+		gstat.avg / cnt, mode == 0 ? "msec" :
+		mode == 2 ? "usec" : "");
 }
 struct _generic_stat sched_latency;
 struct _generic_stat sched_consumption;
 struct _generic_stat sched_trigger_latency;
-volatile unsigned int trigger_cycle;
+unsigned long trigger_cycle;
 unsigned int schedstart_cycle;
 #endif/*--- #if defined(OSLIB_STAT) ---*/
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#if defined(USE_TASKLETS)
-struct tasklet_struct scheduler_tasklet;
-struct tasklet_struct *p_scheduler_tasklet = NULL;
-#endif /*--- #if defined(USE_TASKLETS) ---*/
-#if defined(USE_WORKQUEUES)
+
 static atomic_t scheduler_workqueue_trigger_busy = ATOMIC_INIT(0);
-static struct workqueue_struct *p_scheduler_workqueue = NULL;
+static struct workqueue_struct *p_scheduler_workqueue;
 static struct work_struct scheduler_work;
-#elif defined(USE_THREAD)
-static struct _capi_scheduler {
-	struct task_struct *thread_pid;
-	struct completion on_exit;
-	wait_queue_head_t wait_queue;
-	volatile unsigned int trigger;
-	void (*scheduler)(unsigned long data);
-} capi_sched;
-static int capi_oslib_thread (void *data);
-#endif /*--- #if defined(USE_WORKQUEUES) ---*/
-
-
-void (*delic_tasklet_func)(unsigned long );
-void (*delic_enable_irq)( void );
-void (*delic_disable_irq)( void );
-
-struct tasklet_struct delic_tasklet;
-struct tasklet_struct *p_delic_tasklet = NULL;
 
 static atomic_t capi_oslib_crit_level;
-static void capi_oslib_scheduler (unsigned long data);
+static void capi_oslib_scheduler(struct work_struct *work);
 
-#if !defined(USE_THREAD)
 static struct timer_list capi_oslib_scheduler_timer;
 
 /**
@@ -143,46 +125,42 @@ static void capi_oslib_scheduler_timer_retrigger(void)
 	capi_oslib_scheduler_timer.expires += (HZ / 100) + extra; /*--- 10 ms ---*/
 	add_timer(&capi_oslib_scheduler_timer);
 }
-#endif/*--- #if !defined(USE_THREAD) ---*/
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void capi_oslib_trigger_scheduler(void) {
-#if defined(CAPIOSLIB_CHECK_LATENCY)
-	/*--- capi_check_latency(0, (char *)__func__, 1); ---*/
-#endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
-#if defined(USE_TASKLETS)
-/*--- DEB_INFO("%s %p\n", __func__, p_scheduler_tasklet); ---*/
-	if(p_scheduler_tasklet)
-		pcmlink_ul_tasklet_hi_schedule(p_scheduler_tasklet);
-#endif /*--- #if defined(USE_TASKLETS) ---*/
-#if defined(USE_WORKQUEUES)
+/**
+ */
+void capi_oslib_trigger_scheduler(void)
+{
 	struct workqueue_struct *p_local_scheduler_workqueue;
 
 	atomic_inc(&scheduler_workqueue_trigger_busy);
-	p_local_scheduler_workqueue = p_scheduler_workqueue;
-	rmb();
-	if(p_local_scheduler_workqueue) {
+	/* ensure consistency of in-use counter vs. use of
+	 * p_scheduler_workqueue.
+	 */
+	smp_mb__after_atomic();
+
+	p_local_scheduler_workqueue = READ_ONCE(p_scheduler_workqueue);
+
+	if (p_local_scheduler_workqueue) {
 		/* yield/firq-context asynchron: see special handling before destroy_workqueue() */
-		pcmlink_ul_queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, p_local_scheduler_workqueue, &scheduler_work);
+		rte_queue_work_on(PCMLINK_TASKLET_CONTROL_CPU,
+				  p_local_scheduler_workqueue,
+				  &scheduler_work);
 	}
+
+	/* ensure consistency of in-use counter vs. use of
+	 * p_scheduler_workqueue.
+	 */
+	smp_mb__before_atomic();
+
 	atomic_dec(&scheduler_workqueue_trigger_busy);
-#endif /*--- #if defined(USE_WORKQUEUES) ---*/
-#if defined(USE_THREAD)
-	{
-	struct _capi_scheduler *pcapi_sched = &capi_sched;
-	pcapi_sched->trigger++;
-	/*--- DBG_TRC("<trigger: %d>", pcapi_sched->trigger); ---*/
-	pcmlink_ul_wake_up_interruptible(&pcapi_sched->wait_queue);
-	}
-#endif/*--- #if defined(USE_THREAD) ---*/
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void os_trigger_scheduler(void) {
+/**
+ */
+void os_trigger_scheduler(void)
+{
 #if defined(OSLIB_STAT)
-	if(trigger_cycle == 0) {
+	if (trigger_cycle == 0) {
 		trigger_cycle = avm_get_cycles();
 	}
 #endif/*--- #if defined(OSLIB_STAT) ---*/
@@ -191,164 +169,94 @@ void os_trigger_scheduler(void) {
 }
 EXPORT_SYMBOL(os_trigger_scheduler);
 
-#if !defined(USE_THREAD)
-/*--------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------*/
-static void capi_oslib_scheduler_timer_handler(unsigned long nr __attribute__((unused))) {
+/**
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
+static void capi_oslib_scheduler_timer_handler(unsigned long nr __attribute__((unused)))
+#else
+static void capi_oslib_scheduler_timer_handler(struct timer_list *timer __attribute__((unused)))
+#endif
+{
 	capi_oslib_scheduler_timer_retrigger();
 	capi_oslib_trigger_scheduler();
 }
 
-/*--------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------*/
-void capi_oslib_scheduler_timer_init(void) {
+/**
+ */
+void capi_oslib_scheduler_timer_init(void)
+{
 	DEB_INFO("%s\n", __func__);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
 	init_timer(&capi_oslib_scheduler_timer);
-	capi_oslib_scheduler_timer.expires = jiffies + HZ / 100;
 	capi_oslib_scheduler_timer.data = 0;
 	capi_oslib_scheduler_timer.function = capi_oslib_scheduler_timer_handler;
+#else
+	timer_setup(&capi_oslib_scheduler_timer, capi_oslib_scheduler_timer_handler, 0);
+#endif
+	capi_oslib_scheduler_timer.expires = jiffies + HZ / 100;
 	add_timer(&capi_oslib_scheduler_timer);
 }
-#endif/*--- #if !defined(USE_THREAD) ---*/
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void capi_oslib_delic_tasklet_init(void (*tasklet_func) (unsigned long ), unsigned int enable) {
-	if(tasklet_func) {
-		if(enable) {
-			tasklet_init(&delic_tasklet, tasklet_func, 0);
-			p_delic_tasklet = &delic_tasklet;
-			return;
-		}
-		if(p_delic_tasklet) {
-			p_delic_tasklet = NULL;
-			tasklet_kill(&delic_tasklet);
-		}
-	}
+/**
+ */
+void capi_oslib_scheduler_work_init(void (*scheduler_work_func)(struct work_struct *work))
+{
+	if (!scheduler_work_func)
+		return;
+
+	INIT_WORK(&scheduler_work, scheduler_work_func);
+	wmb();
+	p_scheduler_workqueue = alloc_workqueue("capi_schedw",
+						WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
 }
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void capi_oslib_scheduler_tasklet_init(void (*scheduler_tasklet_func) (unsigned long ), unsigned int enable) {
-	if(scheduler_tasklet_func) {
-		if(enable) {
-#if defined(USE_TASKLETS)
-			tasklet_init(&scheduler_tasklet, scheduler_tasklet_func, 0);
-			p_scheduler_tasklet = &scheduler_tasklet;
-#endif /*--- #if defined(USE_TASKLETS) ---*/
-#if defined(USE_WORKQUEUES)
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wpragmas"
-#pragma GCC diagnostic ignored "-Wcast-function-type"
-			INIT_WORK(&scheduler_work, (work_func_t)scheduler_tasklet_func);
-			wmb();
-#pragma GCC pop_options
-			p_scheduler_workqueue = alloc_workqueue("capi_schedw", WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
-#endif /*--- #if defined(USE_WORKQUEUES) ---*/
-#if defined(USE_THREAD)
-			{
-			struct _capi_scheduler *pcapi_sched = &capi_sched;
 
-			init_waitqueue_head(&pcapi_sched->wait_queue);
-			init_completion(&pcapi_sched->on_exit);
-			pcapi_sched->scheduler = scheduler_tasklet_func;
-			kernel_thread(capi_oslib_thread, pcapi_sched, CLONE_SIGHAND);
-			}
-#endif/*--- #if defined(USE_THREAD) ---*/
-			return;
-		}
-#if defined(USE_TASKLETS)
-		if(p_scheduler_tasklet) {
-			p_scheduler_tasklet = NULL;
-			tasklet_kill(&scheduler_tasklet);
-		}
-#endif /*--- #if defined(USE_TASKLETS) ---*/
-#if defined(USE_WORKQUEUES)
-		do {
-			struct workqueue_struct *p_local_scheduler_workqueue;
+void capi_oslib_scheduler_work_deinit(void)
+{
+	struct workqueue_struct *p_local_scheduler_workqueue;
 
-			p_local_scheduler_workqueue = xchg(&p_scheduler_workqueue, NULL);
-			if (p_local_scheduler_workqueue) {
-				/* be sure that we not inside [pcmlink_ul_]queue_work_on()-area: */
-				while(atomic_read(&scheduler_workqueue_trigger_busy))
-					schedule();
-				/* be sure that queue_work_on() not in yield/linux-ipi-queue pending,
-				 * because pcmlink_ul_queue_work_on() works asynchron:
-				 */
-				if (pcmlink_ul_to_linux_sync_ipi(HZ) == 0)
-					pr_err("%s: no ipi-sync possible - strange\n", __func__);
-				destroy_workqueue(p_local_scheduler_workqueue);
-			}
-		} while(0);
-#endif /*--- #if defined(USE_WORKQUEUES) ---*/
-#if defined(USE_THREAD)
-			{
-			struct _capi_scheduler *pcapi_sched = &capi_sched;
-			if(pcapi_sched->thread_pid) {
-				send_sig(SIGTERM, pcapi_sched->thread_pid, 1);
-				pcapi_sched->thread_pid = NULL;
-				wait_for_completion(&pcapi_sched->on_exit);
-			}
-		}
-#endif/*--- #if defined(USE_THREAD) ---*/
-	}
+	p_local_scheduler_workqueue = xchg(&p_scheduler_workqueue, NULL);
+
+	if (!p_local_scheduler_workqueue)
+		return;
+
+	/* be sure that we not inside [rte_]queue_work_on()-area: */
+	while (atomic_read(&scheduler_workqueue_trigger_busy))
+		schedule();
+
+	/* be sure that queue_work_on() not in yield/linux-ipi-queue pending,
+	 * because rte_queue_work_on() works asynchron:
+	 */
+	if (rte_synchronize_timeout(HZ) == 0)
+		pr_err("%s: no ipi-sync possible - strange\n", __func__);
+
+	destroy_workqueue(p_local_scheduler_workqueue);
 }
-/*---------------------------------------------------------------------------*\
-\*---------------------------------------------------------------------------*/
-static inline void capi_oslib_disable_scheduler (void) {
+
+/**
+ */
+static inline void capi_oslib_disable_scheduler(void)
+{
 
 	DEB_INFO("Disabling scheduler...\n");
-#if defined(USE_TASKLETS)
-	if(p_scheduler_tasklet)
-		tasklet_disable(p_scheduler_tasklet);
-#endif /*--- #if defined(USE_TASKLETS) ---*/
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void os_disable_scheduler (void) {
+/**
+ */
+void os_disable_scheduler(void)
+{
 	capi_oslib_disable_scheduler();
 }
 EXPORT_SYMBOL(os_disable_scheduler);
 
-#if defined(USE_THREAD)
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int capi_oslib_thread (void *data) {
-	struct _capi_scheduler *pcapi_sched = (struct _capi_scheduler *)data;
-	pcapi_sched->thread_pid = current;
-	daemonize("capioslib_sched");
-	set_user_nice(current, -20);
-	allow_signal(SIGTERM);
-	pcapi_sched->scheduler((unsigned long)data);
-	return 0;
-}
-#endif/*--- #if defined(USE_THREAD) ---*/
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static void capi_oslib_scheduler (unsigned long data __attribute__((unused))) {
-#if defined(USE_THREAD)
-	struct _capi_scheduler *pcapi_sched = &capi_sched;
-	printk("[%s] init\n", __func__);
-
-	for(;;) {
-		int timeout = wait_event_interruptible_timeout(pcapi_sched->wait_queue, pcapi_sched->trigger, HZ / 100);
-		if(timeout == -ERESTARTSYS) {
-			/* interrupted by signal -> exit */
-			break;
-		}
-		pcapi_sched->trigger = 0;
-		CA_TIMER_POLL();
-		(void)(*capi_oslib_stack->cm_schedule)();
-	}
-	pcapi_sched->thread_pid = NULL;
-	printk("[%s] exit\n", __func__);
-	complete_and_exit(&pcapi_sched->on_exit, 0 );
-#else/*--- #if defined(USE_THREAD) ---*/
+/**
+ */
+static void capi_oslib_scheduler(struct work_struct *work)
+{
 #if defined(OSLIB_STAT)
 	unsigned int act_cycles = avm_get_cycles();
 
-	if(trigger_cycle) {
-		unsigned int trigger_diff = avm_get_cycles() - trigger_cycle;
+	if (trigger_cycle) {
+		unsigned long trigger_diff = avm_get_cycles() - trigger_cycle;
 		trigger_cycle = 0;
 		generic_stat(&sched_trigger_latency, CLK_TO_USEC(trigger_diff));
 	}
@@ -356,6 +264,7 @@ static void capi_oslib_scheduler (unsigned long data __attribute__((unused))) {
 #endif/*--- #if defined(OSLIB_STAT) ---*/
 
 	CA_TIMER_POLL();
+	BUG_ON(!capi_oslib_stack);
 	(void)(*capi_oslib_stack->cm_schedule)();
 
 #if defined(OSLIB_STAT)
@@ -363,139 +272,124 @@ static void capi_oslib_scheduler (unsigned long data __attribute__((unused))) {
 	schedstart_cycle = act_cycles;
 	{
 		static int last;
-		if(last == 0) {
+
+		if (last == 0) {
 			last = jiffies;
 		}
-		if(jiffies - last > 10 * HZ) {
+		if (jiffies - last > 10 * HZ) {
 			last = jiffies;
-			display_generic_stat("sched-latency",&sched_latency, 2, 1);
-			display_generic_stat("trigger-to-sched-latency",&sched_trigger_latency, 2, 1);
-			display_generic_stat("sched-consumption",&sched_consumption, 2, 1);
+			display_generic_stat("sched-latency", &sched_latency, 2, 1);
+			display_generic_stat("trigger-to-sched-latency", &sched_trigger_latency, 2, 1);
+			display_generic_stat("sched-consumption", &sched_consumption, 2, 1);
 		}
 	}
 #endif/*--- #if defined(OSLIB_STAT) ---*/
-#endif/*--- #else ---*//*--- #if defined(USE_THREAD) ---*/
 }
 
+/**
+ */
+static irqreturn_t capi_oslib_irq_handler(int irq __attribute__((unused)), void *args)
+{
+	struct workqueue_struct *p_local_scheduler_workqueue;
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static irqreturn_t capi_oslib_irq_handler (int irq __attribute__((unused)), void * args) {
+	if (!args)
+		return IRQ_NONE;
 
-	if (args != NULL) {
-		if ((*capi_oslib_stack->cm_handle_events) ()) {
-#if defined(USE_TASKLETS)
-			if(p_scheduler_tasklet)
-				tasklet_hi_schedule (p_scheduler_tasklet);
-#endif /*--- #if defined(USE_TASKLETS) ---*/
-#if defined(USE_WORKQUEUES)
-			struct workqueue_struct *p_local_scheduler_workqueue;
+	BUG_ON(!capi_oslib_stack);
+	if (!(*capi_oslib_stack->cm_handle_events)())
+		return IRQ_NONE;
 
-			atomic_inc(&scheduler_workqueue_trigger_busy);
-			p_local_scheduler_workqueue = p_scheduler_workqueue;
-			rmb();
-			if(p_local_scheduler_workqueue)
-				queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, p_local_scheduler_workqueue, &scheduler_work);
-			atomic_dec(&scheduler_workqueue_trigger_busy);
-#endif /*--- #if defined(USE_WORKQUEUES) ---*/
-#if defined(USE_THREAD)
-			capi_oslib_trigger_scheduler();
-#endif/*--- #if defined(USE_THREAD) ---*/
-			if(p_delic_tasklet)
-				tasklet_schedule(p_delic_tasklet);
-			return IRQ_HANDLED;
-		}
-	}
-	return IRQ_NONE;
+	atomic_inc(&scheduler_workqueue_trigger_busy);
+
+	/* ensure consistency of in-use counter vs. use of
+	 * p_scheduler_workqueue.
+	 */
+	smp_mb__after_atomic();
+
+	p_local_scheduler_workqueue = READ_ONCE(p_scheduler_workqueue);
+
+	if (p_local_scheduler_workqueue)
+		queue_work_on(PCMLINK_TASKLET_CONTROL_CPU,
+			      p_local_scheduler_workqueue, &scheduler_work);
+
+	/* ensure consistency of in-use counter vs. use of
+	 * p_scheduler_workqueue.
+	 */
+	smp_mb__before_atomic();
+
+	atomic_dec(&scheduler_workqueue_trigger_busy);
+
+	return IRQ_HANDLED;
 } /* irq_handler */
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 #define	IO_RANGE		256
 
-/*---------------------------------------------------------------------------*\
-\*---------------------------------------------------------------------------*/
-int capi_oslib_install_card (struct _stack_init_params * card) {
+/**
+ */
+int capi_oslib_install_card(struct _stack_init_params *card)
+{
 	int result = 0;
 
-	capi_oslib_disable_scheduler ();
-	capi_oslib_scheduler_tasklet_init(capi_oslib_scheduler, 1);
-	if(capi_oslib_interrupt_library && capi_oslib_interrupt_library->tasklet_func)
-		capi_oslib_delic_tasklet_init(capi_oslib_interrupt_library->tasklet_func, 1);
+	capi_oslib_disable_scheduler();
+	capi_oslib_scheduler_work_init(capi_oslib_scheduler);
 
-	if(card) {
+	if (card) {
 
-		if(card->io_addr) {
-			request_mem_region (card->io_addr, IO_RANGE, "capi_oslib");
-			DEB_INFO(
-				"I/O memory range 0x%08x-0x%08x assigned to " "capi_oslib" " driver.\n",
-				card->io_addr,
-				card->io_addr + IO_RANGE - 1
-			);
+		if (card->io_addr) {
+			request_mem_region(card->io_addr, IO_RANGE, "capi_oslib");
+			DEB_INFO("I/O memory range 0x%08x-0x%08x assigned to capi_oslib driver.\n",
+				 card->io_addr,
+				 card->io_addr + IO_RANGE - 1);
 		}
 
-		if(card->irq_num) {
-			result = request_irq (
-					card->irq_num,
-					&capi_oslib_irq_handler,
-					0,
-					"capi_oslib",
-					card
-					);
+		if (card->irq_num) {
+			result = request_irq(card->irq_num, &capi_oslib_irq_handler, 0, "capi_oslib", card);
 			if (result) {
-				release_mem_region (card->io_addr, IO_RANGE);
-				DEB_ERR("irq: %d registration failed\n", card->irq_num );
+				release_mem_region(card->io_addr, IO_RANGE);
+				DEB_ERR("irq: %d registration failed\n", card->irq_num);
 				return 1;
-			} else {
-				DEB_INFO("irq: %d successfully registred\n", card->irq_num );
 			}
+			DEB_INFO("irq: %d successfully registred\n", card->irq_num);
 		}
 	}
-#if !defined(USE_THREAD)
 	capi_oslib_scheduler_timer_init();
-#endif/*--- #if !defined(USE_THREAD) ---*/
 	return 0;
 }
 
-/*---------------------------------------------------------------------------*\
-\*---------------------------------------------------------------------------*/
-void capi_oslib_remove_card (struct _stack_init_params* card) {
+void capi_oslib_remove_card(struct _stack_init_params *card)
+{
 
-#if !defined(USE_THREAD)
 	capi_oslib_scheduler_timer_stop();
-#endif/*--- #if !defined(USE_THREAD) ---*/
-	capi_oslib_disable_scheduler ();
-	capi_oslib_scheduler_tasklet_init(capi_oslib_scheduler, 0);
+	capi_oslib_disable_scheduler();
+	capi_oslib_scheduler_work_deinit();
 
-	if(capi_oslib_interrupt_library && capi_oslib_interrupt_library->tasklet_func)
-		capi_oslib_delic_tasklet_init(capi_oslib_interrupt_library->tasklet_func, 0);
-
-	if(card == NULL)
+	if (card == NULL)
 		return;
 
-	if(card->irq_num) {
+	if (card->irq_num) {
 		DEB_INFO("Releasing IRQ #%d...\n", card->irq_num);
-		free_irq (card->irq_num, card);
+		free_irq(card->irq_num, card);
 	}
-	if(card->io_addr) {
+	if (card->io_addr) {
 		DEB_INFO(
 			"Releasing I/O memory range 0x%08x-0x%08x...\n",
 			card->io_addr,
 			card->io_addr + IO_RANGE - 1
 		);
-		release_mem_region (card->io_addr, IO_RANGE);
+		release_mem_region(card->io_addr, IO_RANGE);
 	}
 } /* remove_card */
-#if 1
-/*--------------------------------------------------------------------------------*\
+
+/**
  * not used: direct setting in isdn_fonx
-\*--------------------------------------------------------------------------------*/
-void  capi_oslib_init_tasklet_control(void (* tasklet_control)(enum _tasklet_control)){
-	if(capi_oslib_stack == NULL) {
+ */
+void capi_oslib_init_tasklet_control(void (*tasklet_control)(enum _tasklet_control))
+{
+	if (capi_oslib_stack == NULL) {
 		DEB_ERR("capioslib: not initialized\n");
 		return;
 	}
-	if(capi_oslib_stack->cm_ctrl_tasklet && tasklet_control) {
+	if (capi_oslib_stack->cm_ctrl_tasklet && tasklet_control) {
 		DEB_ERR("capioslib: cm_ctrl_tasklet already initialized, ignore reinit!\n");
 	}
 	capi_oslib_stack->cm_ctrl_tasklet = (void *)tasklet_control;
@@ -503,123 +397,55 @@ void  capi_oslib_init_tasklet_control(void (* tasklet_control)(enum _tasklet_con
 }
 EXPORT_SYMBOL(capi_oslib_init_tasklet_control);
 
-/*---------------------------------------------------------------------------*\
-\*---------------------------------------------------------------------------*/
-void EnterCritical (void) {
+/**
+ */
+void EnterCritical(void)
+{
 
-	/*--- printk("[EnterCritical]"); ---*/
-	if(capi_oslib_init_params && capi_oslib_init_params->irq_num)
-		disable_irq (capi_oslib_init_params->irq_num);
+	/*--- pr_info("[EnterCritical]"); ---*/
+	if (capi_oslib_init_params && capi_oslib_init_params->irq_num)
+		disable_irq(capi_oslib_init_params->irq_num);
 
-
-	/*--- printk("1"); ---*/
-	if(p_delic_tasklet)
-		tasklet_disable (p_delic_tasklet);
-	/*--- printk("2"); ---*/
-	if(capi_oslib_stack->cm_ctrl_tasklet)
+	BUG_ON(!capi_oslib_stack);
+	/*--- pr_info("1"); ---*/
+	if (capi_oslib_stack->cm_ctrl_tasklet)
 		(*capi_oslib_stack->cm_ctrl_tasklet)(tasklet_control_enter_critical);
-	/*--- printk("3"); ---*/
-	atomic_inc (&capi_oslib_crit_level);
-	/*--- printk("4\n"); ---*/
+	/*--- pr_info("2"); ---*/
+	atomic_inc(&capi_oslib_crit_level);
+	/*--- pr_info("3\n"); ---*/
 
 }
 EXPORT_SYMBOL(EnterCritical);
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void _EnterCritical (char *File __attribute__((unused)), int Line __attribute__((unused))) {
+/**
+ */
+void _EnterCritical(char *File __attribute__((unused)), int Line __attribute__((unused)))
+{
 	EnterCritical();
 }
 EXPORT_SYMBOL(_EnterCritical);
 
-/*---------------------------------------------------------------------------*\
-\*---------------------------------------------------------------------------*/
-void LeaveCritical (void) {
-
-	/*--- printk("[LeaveCritical]"); ---*/
-	atomic_dec (&capi_oslib_crit_level);
-	BUG_ON( atomic_read(&capi_oslib_crit_level) < 0 );
-	/*--- printk("1"); ---*/
-	if(capi_oslib_init_params && capi_oslib_init_params->irq_num)
-		enable_irq (capi_oslib_init_params->irq_num);
-	/*--- printk("2"); ---*/
-	if(p_delic_tasklet)
-		tasklet_enable(p_delic_tasklet);
-	/*--- printk("3"); ---*/
-	if(capi_oslib_stack->cm_ctrl_tasklet)
+/**
+ */
+void LeaveCritical(void)
+{
+	/*--- pr_info("[LeaveCritical]"); ---*/
+	atomic_dec(&capi_oslib_crit_level);
+	BUG_ON(atomic_read(&capi_oslib_crit_level) < 0);
+	/*--- pr_info("1"); ---*/
+	if (capi_oslib_init_params && capi_oslib_init_params->irq_num)
+		enable_irq(capi_oslib_init_params->irq_num);
+	/*--- pr_info("2"); ---*/
+	if (capi_oslib_stack->cm_ctrl_tasklet)
 		(*capi_oslib_stack->cm_ctrl_tasklet)(tasklet_control_leave_critical);
-	/*--- printk("4\n"); ---*/
+	/*--- pr_info("3\n"); ---*/
 }
 EXPORT_SYMBOL(LeaveCritical);
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void _LeaveCritical (char *File __attribute__((unused)), int Line __attribute__((unused))) {
+/**
+ */
+void _LeaveCritical(char *File __attribute__((unused)), int Line __attribute__((unused)))
+{
 	LeaveCritical();
 }
 EXPORT_SYMBOL(_LeaveCritical);
-#else
-static volatile unsigned int per_cpu_recursion_level[NR_CPUS];
-static DEFINE_SPINLOCK(critical_section);
-/*---------------------------------------------------------------------------*\
- * recursion allowed
-\*---------------------------------------------------------------------------*/
-unsigned long  __attribute__((warn_unused_result)) EnterCritical (void) {
-	int cpu;
-	unsigned long flags;
-	preempt_disable();
-	cpu = smp_processor_id();
-	local_irq_save(flags); /*--- be sure that not interrupted on this cpu ---*/
-	if(per_cpu_recursion_level[cpu] == 0) {
-		spin_lock(&critical_section); /*--- per-cpu-protect ---*/
-	}
-	per_cpu_recursion_level[cpu]++;
-	preempt_enable();
-	return flags;
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-unsigned long __attribute__((warn_unused_result)) _EnterCritical (char *File __attribute__((unused)), int Line __attribute__((unused))) {
-	return EnterCritical();
-}
-/*---------------------------------------------------------------------------*\
-\*---------------------------------------------------------------------------*/
-void LeaveCritical(unsigned long flags) {
-	int cpu;
-	preempt_disable();
-	int cpu = smp_processor_id();
-	BUG_ON(per_cpu_recursion_level[cpu] <= 0);
-	per_cpu_recursion_level[cpu]--;
-	if(per_cpu_recursion_level[cpu] == 0) {
-		spin_unlock(&critical_section);
-	}
-	local_irq_restore(flags);
-	preempt_enable();
-}
-EXPORT_SYMBOL(LeaveCritical);
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void _LeaveCritical (unsigned long flags, char *File __attribute__((unused)), int Line __attribute__((unused))) {
-	LeaveCritical(flags);
-}
-EXPORT_SYMBOL(_LeaveCritical);
-#endif
-
-/*---------------------------------------------------------------------------*\
-\*---------------------------------------------------------------------------*/
-#if 0
-void EnterCacheSensitiveCode (void) {
-
-	(*interface->enter_cache_sensitive_code) ();
-} /* EnterCacheSensitiveCode */
-#endif
-
-/*---------------------------------------------------------------------------*\
-\*---------------------------------------------------------------------------*/
-#if 0
-void LeaveCacheSensitiveCode (void) {
-
-	(*interface->leave_cache_sensitive_code) ();
-} /* LeaveCacheSensitiveCode */
-#endif
-

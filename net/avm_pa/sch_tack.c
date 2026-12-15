@@ -10,6 +10,7 @@
  *		Matthias Scheer <m.scheer@avm.de>
  */
 
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
@@ -323,7 +324,12 @@ static unsigned int tack_drop(struct Qdisc *sch)
 }
 #endif
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0)
 static int tack_init(struct Qdisc *sch, struct nlattr *opt)
+#else
+static int tack_init(struct Qdisc *sch, struct nlattr *opt,
+					struct netlink_ext_ack *extack)
+#endif
 {
 	struct tack_priv *priv = qdisc_priv(sch);
 	unsigned int i;

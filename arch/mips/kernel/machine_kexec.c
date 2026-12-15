@@ -19,10 +19,10 @@
 int (*_machine_kexec_prepare)(struct kimage *) = NULL;
 void (*_machine_kexec_shutdown)(void) = NULL;
 void (*_machine_crash_shutdown)(struct pt_regs *regs) = NULL;
-
 #ifdef CONFIG_SMP
 void (*relocated_kexec_smp_wait) (void *);
 atomic_t kexec_ready_to_reboot = ATOMIC_INIT(0);
+void (*_crash_smp_send_stop)(void) = NULL;
 #endif
 
 static void machine_kexec_print_args(void)
@@ -37,7 +37,7 @@ static void machine_kexec_print_args(void)
 
 	for (i = 0; i < argc; i++) {
 		pr_info("kexec_argv[%d] = %p, %s\n",
-				i, kexec_argv[i], kexec_argv[i]);
+			i, kexec_argv[i], kexec_argv[i]);
 	}
 }
 
@@ -56,7 +56,7 @@ static void machine_kexec_init_argv(struct kimage *image)
 		if (seg->bufsz < 6)
 			continue;
 
-		if (strncmp((char *) seg->buf, "kexec ", 6))
+		if (strncmp((char *)seg->buf, "kexec ", 6))
 			continue;
 
 		buf = seg->buf;
@@ -118,7 +118,8 @@ static void machine_kexec_parse_argv(struct kimage *image)
 		kexec_argv[i] += reloc_delta;
 }
 
-int machine_kexec_prepare(struct kimage *kimage)
+int
+machine_kexec_prepare(struct kimage *kimage)
 {
 	/*
 	 * Whenever arguments passed from kexec-tools, Init the arguments as
@@ -138,17 +139,20 @@ int machine_kexec_prepare(struct kimage *kimage)
 	return 0;
 }
 
-void machine_kexec_cleanup(struct kimage *kimage)
+void
+machine_kexec_cleanup(struct kimage *kimage)
 {
 }
 
-void machine_shutdown(void)
+void
+machine_shutdown(void)
 {
 	if (_machine_kexec_shutdown)
 		_machine_kexec_shutdown();
 }
 
-void machine_crash_shutdown(struct pt_regs *regs)
+void
+machine_crash_shutdown(struct pt_regs *regs)
 {
 	if (_machine_crash_shutdown)
 		_machine_crash_shutdown(regs);
@@ -186,7 +190,7 @@ machine_kexec(struct kimage *image)
 		(void *)kexec_relocate_new_kernel, &kexec_relocate_new_kernel_end);
 	pr_info("Copy %lu bytes from %p to %p\n", KEXEC_RELOCATE_NEW_KERNEL_SIZE,
 		(void *)kexec_relocate_new_kernel, (void *)reboot_code_buffer);
-	memcpy((void*)reboot_code_buffer, kexec_relocate_new_kernel,
+	memcpy((void *)reboot_code_buffer, kexec_relocate_new_kernel,
 	       KEXEC_RELOCATE_NEW_KERNEL_SIZE);
 
 	pr_info("Before _print_args().\n");
@@ -207,6 +211,9 @@ machine_kexec(struct kimage *image)
 			*ptr = (unsigned long) phys_to_virt(*ptr);
 	}
 
+	/* Mark offline BEFORE disabling local irq. */
+	set_cpu_online(smp_processor_id(), false);
+
 	/*
 	 * we do not want to be bothered.
 	 */
@@ -219,7 +226,7 @@ machine_kexec(struct kimage *image)
 #ifdef CONFIG_SMP
 	/* All secondary cpus now may jump to kexec_wait cycle */
 	relocated_kexec_smp_wait = reboot_code_buffer +
-		(void *)(kexec_smp_wait - kexec_relocate_new_kernel);
+				   (void *)(kexec_smp_wait - kexec_relocate_new_kernel);
 	smp_wmb();
 	atomic_set(&kexec_ready_to_reboot, 1);
 #endif

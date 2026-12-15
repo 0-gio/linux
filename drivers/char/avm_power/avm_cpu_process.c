@@ -1,8 +1,3 @@
-/**
- */
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
@@ -13,31 +8,24 @@
 #include <linux/proc_fs.h>
 #include <linux/kallsyms.h>
 #include <linux/jiffies.h>
-
-
-#pragma GCC pop_options
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
+#include <linux/sched/cputime.h>
+#include <linux/sched/loadavg.h>
+#include <linux/sched/signal.h>
+#endif
 
 #if defined(CONFIG_AVM_POWER)
 #include <avm/power/power.h>
 #endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
-#if __has_include(<avm/profile/profile.h>)
 #include <avm/profile/profile.h>
-#else
-#include <linux/avm_profile.h>
-#include <linux/simple_proc.h>
-#endif
 #endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 #include <asm/mach_avm.h>
 #if defined(CONFIG_AVM_ENHANCED)
 #include <asm/avm_enh/avm_enh.h>
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
-#if __has_include(<avm/sammel/simple_proc.h>)
 #include <avm/sammel/simple_proc.h>
-#else
-#include <linux/simple_proc.h>
-#endif
 
 DEFINE_PER_CPU(struct _avm_pagefault, avm_pagefault);
 
@@ -69,6 +57,18 @@ void get_avenrun(unsigned long *loads, unsigned long offset, int shift)
 	loads[2] = (avenrun[2] + offset) << shift;
 }
 #endif/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32) ---*/
+
+#if KERNEL_VERSION(4, 14, 0) <= LINUX_VERSION_CODE
+#define global_page_state(a) global_zone_page_state(a)
+#endif
+
+#if KERNEL_VERSION(4, 11, 0) <= LINUX_VERSION_CODE
+#define cputime_t u64
+#define jiffies_to_cputime(j) jiffies_to_nsecs(j)
+#define div_cputime(a, b) div64_u64(a, b)
+#else
+#define div_cputime(a, b) ((a) / (b))
+#endif
 
 #if KERNEL_VERSION(3, 8, 0) > LINUX_VERSION_CODE
 #define task_cputime_adjusted(a, b, c) task_times(a, b, c)
@@ -341,11 +341,11 @@ static char *process_runtime(char *txt, int txt_len)
 		return txt;
 	}
 	measure_cputime *= num_possible_cpus(); /* normed for all cpus */
-	sum_percent  = (ao.sum_runtime * 100) / measure_cputime;
+	sum_percent  = div_cputime(ao.sum_runtime * 100, measure_cputime);
 	if (sum_percent == 0) {
 		return txt;
 	}
-	max_percent  = (ao.max_runtime * 100) / measure_cputime;
+	max_percent  = div_cputime(ao.max_runtime * 100, measure_cputime);
 
 	snprintf(txt, txt_len, " task runtime:%u%% max:%s %u%% ",
 		 sum_percent, ao.max_runtask->comm, max_percent);
@@ -390,7 +390,7 @@ static char *page_allocfault_statistic(char *txt, int txt_len, int cpu, unsigned
 static void display_systemload(int cpu, unsigned long j_diff, unsigned long run_percent)
 {
 	char txt[2][64];
-	char txt_tasklet[128];
+	char txt_softirq[128];
 	char txt_process[128];
 	char txt_pgallocfault[64];
 	struct _avm_pagefault *pgf = per_cpu_ptr(&avm_pagefault, cpu);
@@ -432,7 +432,7 @@ static void display_systemload(int cpu, unsigned long j_diff, unsigned long run_
 		LOAD_INT(avnrun[1]), LOAD_FRAC(avnrun[1]),
 		LOAD_INT(avnrun[2]), LOAD_FRAC(avnrun[2]),
 		process_runtime(txt_process, sizeof(txt_process)),
-		softirq_runtime(txt_tasklet, sizeof(txt_tasklet), cpu),
+		softirq_runtime(txt_softirq, sizeof(txt_softirq), cpu),
 		sum_pages,
 		global_page_state(NR_FREE_PAGES),
 		global_page_state(NR_SLAB_RECLAIMABLE) + global_page_state(NR_SLAB_UNRECLAIMABLE),
@@ -546,7 +546,7 @@ void avm_cpu_wait_info(void)
 }
 
 #if defined(CONFIG_AVM_SOFTIRQ_STATISTIC)
-static unsigned int reset_tasklet_stat = 1;
+static unsigned int reset_softirqstatistic_after_read = 1;
 #define CLK_TO_USEC(a) ((a) / (avm_get_cyclefreq() / 1000000))
 #define PRIV_SCALE		100
 #define PERCENT_TO_PRIV_SCALE(a)  ((a) * PRIV_SCALE)
@@ -576,23 +576,22 @@ static const char *avm_softirq_name(int vec_nr)
 /**
  * ret percent * PRIV_SCALE
  */
-static int get_softirq_percent(struct _softirq_stat *pss, int cpu, unsigned long *_measuretime_msec)
+static int get_softirq_percent(struct _softirq_stat *pss, unsigned long *_measuretime_msec)
 {
 	unsigned long measuretime_msec;
 	unsigned long long sum_runtime;
-	unsigned long last_reset_jiffies;
+	unsigned long ts_start;
 	unsigned long freq_qot;
 
-	last_reset_jiffies = pss->last_reset_jiffies;
-	sum_runtime = pss->sum_softirq.sum_runtime;
-	rmb();
+	ts_start = pss->measure_ts_start_jiffies;
+	sum_runtime = READ_ONCE(pss->sum_softirq.sum_runtime);
+
 	if (sum_runtime == 0) {
 		return 0;
 	}
 	freq_qot = avm_get_cyclefreq() / (1000 * PERCENT_TO_PRIV_SCALE(100)); /* normed for 100 * percent */
-	measuretime_msec = jiffies_to_msecs(jiffies - last_reset_jiffies) | 0x1; /* not zero */
+	measuretime_msec = jiffies_to_msecs(jiffies - ts_start) | 0x1; /* not zero */
 
-	/*--- pr_err("%s: jif=%lu msec=%lu frq=%lu sum=%llu\n", __func__, jiffies - last_reset_jiffies, measuretime_msec, freq_qot, sum_runtime); ---*/
 	if (_measuretime_msec) {
 		*_measuretime_msec = measuretime_msec;
 	}
@@ -606,18 +605,18 @@ static int get_softirq_percent(struct _softirq_stat *pss, int cpu, unsigned long
  * ret: count
  */
 static int get_per_call_stat(struct _runtime_stat *pst, unsigned long *max_usec,
-			 unsigned long *avg_usec)
+			     unsigned long *avg_usec)
 {
 	unsigned long long avg;
 	unsigned long count, max;
 
-	count	= pst->count;
 	avg	= pst->sum_runtime;
 	max	= pst->max_runtime;
-	rmb();
-	if (count == 0) {
+	count	= READ_ONCE(pst->count);
+
+	if (count == 0)
 		return count;
-	}
+
 	do_div(avg, count);
 	if (max_usec)
 		*max_usec = CLK_TO_USEC(max);
@@ -628,158 +627,280 @@ static int get_per_call_stat(struct _runtime_stat *pst, unsigned long *max_usec,
 
 /**
  */
-static char *softirq_runtime(char *txt, int txt_len, int cpu)
+static int check_softirqstatistic_reset_req_timeout(struct _softirq_stat *pss)
 {
-	char fn_name[KSYM_SYMBOL_LEN];
-	struct _softirq_stat *pss = per_cpu_ptr(&avm_softirqstat, cpu);
-	unsigned long long max_sum_runtime = 0;
-	unsigned long long all_sum_runtime = 0;
-	unsigned long long runtime_percent;
-	unsigned int i, vec_nr;
-	unsigned int pending_softirq = NR_SOFTIRQS;
-	int max_vecnr = -1;
-	int full_load = 0;
-	struct _runtime_stat *pfuncpending = NULL, *pfuncmax = NULL;
-	unsigned int percent_scale;
+	return pss->reset_req_on_jiffies &&
+	       ((jiffies | 0x1) - pss->reset_req_on_jiffies) > (5 * HZ);
+}
 
-	txt[0] = 0;
-	/*--- workarround if "endless" in tasklet hanging ---*/
-	if (pss->reset_flag && (jiffies - pss->last_reset_jiffies) > (5 * HZ)) {
-		/*--- hanging softirq ? ---*/
-		percent_scale = PERCENT_TO_PRIV_SCALE(100);
-		full_load = 1;
-	} else {
-		percent_scale = get_softirq_percent(pss, cpu, NULL);
-		if (percent_scale < PERCENT_TO_PRIV_SCALE(1)) { /*--- kleiner 1 % -> ignore  ---*/
-			goto empty;
-		}
+/**
+ */
+static void raise_softirq_on_cpu(void *param __attribute__((unused)))
+{
+	raise_softirq(TIMER_SOFTIRQ);
+}
+
+/**
+ * trigger softirq to reset counts synchronous in softirq-context
+ */
+static void req_softirqstatistic_reset_async(struct _softirq_stat *pss, int cpu)
+{
+	if (pss->reset_req_on_jiffies == 0) {
+		int this_cpu;
+
+		pss->reset_req_on_jiffies = jiffies | 0x1; /*should be non-zero */
+		this_cpu = get_cpu();
+		if (this_cpu != cpu)
+			smp_call_function_single(cpu, raise_softirq_on_cpu, NULL, 0);
+		else
+			raise_softirq(TIMER_SOFTIRQ);
+
+		put_cpu();
 	}
-	all_sum_runtime = pss->sum_softirq.sum_runtime | 0x1; /* not zero */
+}
+
+/**
+ * ret: vector with max runtime
+ */
+static int softirq_vector_max_sum_runtime(struct _softirq_stat *pss)
+{
+	unsigned long long max_sum_runtime = 0;
+	int vec_nr, max_vec_nr = 0;
 
 	for (vec_nr = 0; vec_nr < NR_SOFTIRQS; vec_nr++) {
 		struct _runtime_stat *pts = &pss->softirq[vec_nr];
 
 		if (max_sum_runtime < pts->sum_runtime) {
 			max_sum_runtime = pts->sum_runtime;
-			max_vecnr	    = vec_nr;
-		}
-		if (pts->pending) {
-			pending_softirq = vec_nr;
+			max_vec_nr      = vec_nr;
 		}
 	}
-	if (max_vecnr < 0) {
-		goto empty;
+	return max_vec_nr;
+}
+
+/**
+ * ret: vector in pending-state, -1 if no pending
+ *
+ */
+static int softirq_vector_pending(struct _softirq_stat *pss)
+{
+	int vec_nr;
+
+	for (vec_nr = 0; vec_nr < NR_SOFTIRQS; vec_nr++) {
+		struct _runtime_stat *pts = &pss->softirq[vec_nr];
+
+		if (pts->pending)
+			return vec_nr;
 	}
-	if (((max_vecnr != TASKLET_SOFTIRQ) && (max_vecnr != HI_SOFTIRQ)) ||
-	     pss->func_array_full) {
-		goto end;
+	return -1;
+}
+
+/**
+ * ret: _runtime_stat-pointer with function with maxruntime - else zero
+ * all_sum_runtime: sum of all function-runtime
+ */
+static struct _runtime_stat *softirq_func_max_sum_runtime(struct _softirq_stat *pss,
+							  int vec_nr,
+							  unsigned long long *all_sum_runtime)
+{
+	unsigned long long max_sum_runtime = 0;
+	struct _runtime_stat *pfuncmax = NULL;
+	unsigned int i;
+
+	*all_sum_runtime = 0;
+	for (i = 0; i < ARRAY_SIZE(pss->func); i++) {
+		struct _runtime_stat *pts = &pss->func[i];
+
+		if (pts->caller == NULL)
+			break;
+		if ((int)pts->vec_nr != vec_nr)
+			continue;
+		if (max_sum_runtime < pts->sum_runtime) {
+			max_sum_runtime = pts->sum_runtime;
+			pfuncmax	= pts;
+		}
+		*all_sum_runtime += pts->sum_runtime;
 	}
-	max_sum_runtime = 0;
+	return pfuncmax;
+}
+
+/**
+ * ret: _runtime_stat-pointer if pending - else zero
+ */
+static struct _runtime_stat *softirq_func_pending(struct _softirq_stat *pss)
+{
+	unsigned int i;
+
 	for (i = 0; i < ARRAY_SIZE(pss->func); i++) {
 		struct _runtime_stat *pts = &pss->func[i];
 
 		if (pts->caller == NULL) {
 			break;
 		}
-		if (max_sum_runtime < pts->sum_runtime) {
-			max_sum_runtime = pts->sum_runtime;
-			pfuncmax	= pts;
+		if (pts->pending)
+			return pts;
+
+	}
+	return NULL;
+}
+
+/**
+ */
+static void _softirq_runtime(char *txt, int txt_len, struct _softirq_stat *pss)
+{
+	char fn_name[KSYM_SYMBOL_LEN];
+	unsigned long long max_sum_runtime = 0;
+	unsigned long long all_sum_runtime;
+	unsigned long long runtime_percent;
+	int hanging = 0, vec_nr = -1;
+	struct _runtime_stat *pfuncmax = NULL;
+	unsigned int percent_scale;
+
+	txt[0] = 0;
+	if (check_softirqstatistic_reset_req_timeout(pss)) {
+		/*--- 2 possible reasons: hanging or locked softirq ---*/
+		vec_nr = softirq_vector_pending(pss);
+		if (vec_nr >= 0)
+			/* reason is hanging */
+			hanging = 1;
+	}
+	all_sum_runtime = pss->sum_softirq.sum_runtime;
+	if (hanging) {
+		/* correct values if hanging softirq (vec_nr) found */
+		percent_scale   = PERCENT_TO_PRIV_SCALE(100);
+		max_sum_runtime = all_sum_runtime;
+	} else {
+		percent_scale = get_softirq_percent(pss, NULL);
+		if (percent_scale < PERCENT_TO_PRIV_SCALE(1))
+			/* smaller 1 % -> ignore */
+			return;
+		vec_nr	        = softirq_vector_max_sum_runtime(pss);
+		max_sum_runtime = pss->softirq[vec_nr].sum_runtime;
+	}
+	if ((vec_nr == TASKLET_SOFTIRQ) || (vec_nr == HI_SOFTIRQ)) {
+		/* show more details (function-caller) - only if all caller recorded */
+		if (pss->func_array_full == 0) {
+			pfuncmax = softirq_func_max_sum_runtime(pss, vec_nr, &all_sum_runtime);
+			if (pfuncmax)
+				max_sum_runtime = pfuncmax->sum_runtime;
 		}
-		if (pts->pending) {
-			pfuncpending = pts;
+		if (hanging) {
+			struct _runtime_stat *pfuncpending = softirq_func_pending(pss);
+
+			if (pfuncpending) {
+				/* correct values if hanging function found */
+				pfuncmax        = pfuncpending;
+				max_sum_runtime = all_sum_runtime;
+			}
 		}
 	}
-end:
 	runtime_percent = max_sum_runtime * 100;
-	do_div(runtime_percent, all_sum_runtime);
-	if (runtime_percent > 100) {
+	do_div(runtime_percent, all_sum_runtime | 0x1);
+	if (runtime_percent > 100)
 		runtime_percent = 100;
-	}
-	if (full_load) {
-		/*--- hanging softirq ? ---*/
-		if (pfuncpending) {
-			pfuncmax = pfuncpending;
-			runtime_percent = 100;
-		} else if (pending_softirq < NR_SOFTIRQS) {
-			pfuncmax  = NULL;
-			max_vecnr = pending_softirq;
-			runtime_percent = 100;
-		}
-	}
+
 	if (pfuncmax) {
 		sprint_symbol_no_offset(fn_name, (unsigned long)pfuncmax->caller);
-		snprintf(txt, txt_len, " softirqs:%u.%02u%% (%s %lu%%)",
+		snprintf(txt, txt_len, " softirqs:%u.%02u%%%s (%s %lu%%)",
 			 PRIV_SCALE_TO_PERCENT(percent_scale), PRIV_SCALE_MOD_PERCENT(percent_scale),
+			 hanging ? " (hanging)" : "",
 			 fn_name,
 			 (unsigned long)runtime_percent);
 	} else {
-		snprintf(txt, txt_len, " softirqs:%u.%02u%% (%s %lu%%)",
+		snprintf(txt, txt_len, " softirqs:%u.%02u%%%s (%s %lu%%)",
 			 PRIV_SCALE_TO_PERCENT(percent_scale), PRIV_SCALE_MOD_PERCENT(percent_scale),
-			 avm_softirq_name(max_vecnr),
+			 hanging ? " (hanging)" : "",
+			 avm_softirq_name(vec_nr),
 			 (unsigned long)runtime_percent);
 	}
-empty:
-	if (reset_tasklet_stat) {
-		/*--- trigger softirq to reset counts synchronous ---*/
-		pss->last_reset_jiffies = jiffies;
-		pss->reset_flag = 1;
-		wmb();
-		raise_softirq(TIMER_SOFTIRQ);
-	}
-	return txt;
 }
 
-#define PENDING_POSTFIX "pending! - values may be incorrect"
+/**
+ * called in idle-context or irq-context - only on the same cpu
+ */
+static char *softirq_runtime(char *txt, int txt_len, int cpu)
+{
+	struct _softirq_stat *pss = per_cpu_ptr(&avm_softirqstat, cpu);
+	unsigned int seq;
+
+	do {
+		seq = read_seqcount_begin(&pss->seq);
+		_softirq_runtime(txt, txt_len, pss);
+	} while (read_seqcount_retry(&pss->seq, seq));
+
+	if (reset_softirqstatistic_after_read)
+		/* trigger reset */
+		req_softirqstatistic_reset_async(pss, cpu);
+
+	return txt;
+}
+#define PENDING_POSTFIX " hanging! - values may be incorrect"
 /**
  */
-static void tasklet_proc_statistic(struct seq_file *seq, void *priv __maybe_unused)
+static void softirq_proc_statistic(struct seq_file *seq, void *priv __maybe_unused)
 {
+	unsigned long long all_func_sum_runtime;
 	char *ptxt = NULL;
 	char fn_name[KSYM_SYMBOL_LEN];
 	int cpu, vec_nr, i;
 
 	for_each_online_cpu(cpu) {
+		struct _softirq_stat local_pss;
+		struct _softirq_stat *pss_cached = &local_pss;
 		struct _softirq_stat *pss = per_cpu_ptr(&avm_softirqstat, cpu);
-		unsigned int full_load = 0;
+		unsigned int hanging = 0;
 		unsigned long avg_usec;
 		unsigned long max_usec;
 		unsigned long measure_msec;
 		unsigned long long runtime_percent;
 		unsigned long count;
 		int percent_scale, init = 1;
+		unsigned int seqcnt;
 
-		count = get_per_call_stat(&pss->sum_softirq, &max_usec, &avg_usec);
+		do {
+			/* cache a snapshot */
+			seqcnt = read_seqcount_begin(&pss->seq);
+			memcpy(pss_cached, pss, sizeof(*pss));
+		} while (read_seqcount_retry(&pss->seq, seqcnt));
+
+		count = get_per_call_stat(&pss_cached->sum_softirq, &max_usec, &avg_usec);
 		if (count == 0) {
 			continue;
 		}
-		/*--- workarround if "endless" in tasklet hanging ---*/
-		if (pss->reset_flag && (jiffies - pss->last_reset_jiffies) > (5 * HZ)) {
-			/*--- hanging softirq ? ---*/
-			percent_scale = PERCENT_TO_PRIV_SCALE(100);
-			measure_msec = jiffies_to_msecs(jiffies - pss->last_reset_jiffies) | 0x1; /* not zero */
-			full_load = 1;
-		} else {
-			percent_scale = get_softirq_percent(pss, cpu, &measure_msec);
+		percent_scale = get_softirq_percent(pss_cached, &measure_msec);
+		if (check_softirqstatistic_reset_req_timeout(pss_cached)) {
+			/*--- 2 possible reasons: hanging or locked softirq ---*/
+			if (softirq_vector_pending(pss_cached) >= 0) {
+				/* reason is hanging */
+				percent_scale = PERCENT_TO_PRIV_SCALE(100);
+				hanging       = 1;
+			}
 		}
-		seq_printf(seq, "[cpu%u][%6lu]Softirq max %9lu avg %6lu us %3u.%02u%% (measure-time=%lu.%03lu s)\n",
+		seq_printf(seq, "[cpu%u][%6lu]Softirq max %9lu avg %6lu us %3u.%02u%% %s(measure-time=%lu.%03lu s)\n",
 			   cpu, count, max_usec, avg_usec,
 			   PRIV_SCALE_TO_PERCENT(percent_scale), PRIV_SCALE_MOD_PERCENT(percent_scale),
+			   hanging ? PENDING_POSTFIX : "",
 			   measure_msec / 1000, measure_msec % 1000);
 
 		for (vec_nr = 0; vec_nr < NR_SOFTIRQS; vec_nr++) {
-			struct _runtime_stat *pts = &pss->softirq[vec_nr];
+			struct _runtime_stat *pts = &pss_cached->softirq[vec_nr];
 
 			count = get_per_call_stat(pts, &max_usec, &avg_usec);
 			if (count == 0) {
 				continue;
 			}
-			if (full_load && pts->pending) {
+			if (hanging && pts->pending) {
 				ptxt = PENDING_POSTFIX;
 				runtime_percent = 100;
 			} else {
 				ptxt = "";
 				runtime_percent = pts->sum_runtime * 100;
-				do_div(runtime_percent, pss->sum_softirq.sum_runtime | 0x1); /* not zero */
+				do_div(runtime_percent, pss_cached->sum_softirq.sum_runtime | 0x1); /* not zero */
+				if (runtime_percent > 100)
+					/* unlocked access -> can happen:
+					 * because accumulate pss_cached->sum_softirq.sum_runtime after pts->sum_runtime
+					 */
+					runtime_percent = 100;
 			}
 			seq_printf(seq, "\t[%6lu]%-8s:max %6lu avg %6lu us (%3lu%%)%s\n",
 				   count,
@@ -789,8 +910,9 @@ static void tasklet_proc_statistic(struct seq_file *seq, void *priv __maybe_unus
 				   (unsigned long)runtime_percent,
 				   ptxt);
 
-			for (i = 0; i < ARRAY_SIZE(pss->func); i++) {
-				struct _runtime_stat *pfunc = &pss->func[i];
+			softirq_func_max_sum_runtime(pss_cached, vec_nr, &all_func_sum_runtime);
+			for (i = 0; i < ARRAY_SIZE(pss_cached->func); i++) {
+				struct _runtime_stat *pfunc = &pss_cached->func[i];
 
 				if (pfunc->caller == NULL) {
 					continue;
@@ -802,13 +924,13 @@ static void tasklet_proc_statistic(struct seq_file *seq, void *priv __maybe_unus
 				if (count == 0) {
 					continue;
 				}
-				if (full_load && pfunc->pending) {
+				if (hanging && pfunc->pending) {
 					ptxt = PENDING_POSTFIX;
 					runtime_percent = 100;
 				} else {
 					ptxt = "";
 					runtime_percent = pfunc->sum_runtime * 100;
-					do_div(runtime_percent, pts->sum_runtime | 0x1); /* not zero */
+					do_div(runtime_percent, all_func_sum_runtime | 0x1);
 				}
 				sprint_symbol_no_offset(fn_name, (unsigned long)pfunc->caller);
 				seq_printf(seq, "\t\t[%6lu] max %6lu avg %6lu us (%3lu%%) %s%s\n",
@@ -818,48 +940,44 @@ static void tasklet_proc_statistic(struct seq_file *seq, void *priv __maybe_unus
 					   (unsigned long)runtime_percent,
 					   fn_name,
 					   ptxt);
-				if (pss->func_array_full && init) {
+				if (pss_cached->func_array_full && init) {
 					init = 0;
 					seq_puts(seq, "\t\t...(not all tasklet-functions traced)\n");
 				}
 			}
 		}
-		if (reset_tasklet_stat) {
-			/*--- trigger softirq to reset counts synchronous ---*/
-			pss->last_reset_jiffies = jiffies;
-			pss->reset_flag = 1;
-			wmb();
-			raise_softirq(TIMER_SOFTIRQ);
-		}
+		if (reset_softirqstatistic_after_read)
+			req_softirqstatistic_reset_async(pss, cpu);
 	}
 }
 
 /**
  */
-static int tasklet_proc_statistic_resetflag(char *string, void *priv __maybe_unused)
+static int softirq_proc_statistic_resetflag(char *string, void *priv __maybe_unused)
 {
-	sscanf(string, "%u", &reset_tasklet_stat);
+	sscanf(string, "%u", &reset_softirqstatistic_after_read);
 	return 0;
 }
 
 #define PROC_AVMTASTKLETDIR "avm/tasklet"
 /**
  */
-int __init avm_tasklet_statistic_init(void)
+int __init avm_softirq_statistic_init(void)
 {
 	int cpu;
 
 	for_each_online_cpu(cpu) {
 		struct _softirq_stat *pss = per_cpu_ptr(&avm_softirqstat, cpu);
 
-		pss->reset_flag = 1;
+		seqcount_init(&pss->seq);
+		req_softirqstatistic_reset_async(pss, cpu);
 	}
 	proc_mkdir(PROC_AVMTASTKLETDIR, NULL);
 	add_simple_proc_file("avm/tasklet/stat",
-			     tasklet_proc_statistic_resetflag,
-			     tasklet_proc_statistic, NULL);
+			     softirq_proc_statistic_resetflag,
+			     softirq_proc_statistic, NULL);
 	/*--- pr_err("%s\n", __func__); ---*/
 	return 0;
 }
-late_initcall(avm_tasklet_statistic_init);
+late_initcall(avm_softirq_statistic_init);
 #endif/*--- #if defined(CONFIG_AVM_SOFTIRQ_STATISTIC) ---*/

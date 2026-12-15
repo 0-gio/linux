@@ -99,9 +99,10 @@ static inline struct pa_sg_id *pa_sg_id_alloc(void)
 	struct avm_pa_sg_global *ctx = &pa_sg_glob;
 	struct pa_sg_id *p;
 
-	p = kmem_cache_zalloc(ctx->id_cache, GFP_ATOMIC);
+	p = kmem_cache_alloc(ctx->id_cache, GFP_ATOMIC);
 	if (p)
 		pa_sg_glob.id_count++;
+
 	return p;
 }
 
@@ -117,6 +118,7 @@ static void pa_sg_id_ctor(void *ptr)
 {
 	struct pa_sg_id *p = (struct pa_sg_id *)ptr;
 
+	memset(p, 0, sizeof(struct pa_sg_id));
 	INIT_HLIST_NODE(&p->id_list);
 }
 
@@ -398,6 +400,25 @@ pa_sg_session_remove_groups(struct avm_pa_session *session)
 /* ------------------------------------------------------------------------ */
 /* ------------------------------------------------------------------------ */
 /* ------------------------------------------------------------------------ */
+
+void avm_pa_skb_sg_reset(struct sk_buff *skb)
+{
+	unsigned long flags __maybe_unused;
+
+	AVM_PA_SG_LOCK(flags);
+	{
+#ifdef AVM_PA_SESSIONGROUPS_WITH_PACKET_PROCESSOR
+		PP_PACKET_INFO_t *ppinfo = SKB_GET_PP_INFO_P(skb);
+
+		ppinfo->assignedGroupCounters.numAssignedGroupCounters = 0;
+#else
+		struct avm_pa_pkt_info *info = AVM_PKT_INFO(skb);
+
+		info->assigned_sessiongroupids.ncounter = 0;
+#endif
+	}
+	AVM_PA_SG_UNLOCK(flags);
+}
 
 void avm_pa_sg_session_link(struct avm_pa_session *session,
 			    struct sk_buff *skb)
@@ -692,12 +713,12 @@ static int sessiongroup_show_open(struct inode *inode, struct file *file)
 	return single_open(file, sessiongroups_show, PDE_DATA(inode));
 }
 
-static const struct file_operations sessiongroups_show_fops = {
-	.open    = sessiongroup_show_open,
-	.read    = seq_read,
-	.llseek  = seq_lseek,
+static const struct proc_ops sessiongroups_show_ops = {
+	.proc_open    = sessiongroup_show_open,
+	.proc_read    = seq_read,
+	.proc_lseek   = seq_lseek,
 	/* sessiongroup_show_open() uses single_open() */
-	.release = single_release,
+	.proc_release = single_release,
 };
 
 /* ------------------------------------------------------------------------ */
@@ -735,12 +756,12 @@ static int groupclosed_show_open(struct inode *inode, struct file *file)
 	return single_open(file, groupclosed_show, PDE_DATA(inode));
 }
 
-static const struct file_operations groupclosed_show_fops = {
-	.open    = groupclosed_show_open,
-	.read    = seq_read,
-	.llseek  = seq_lseek,
+static const struct proc_ops groupclosed_show_ops = {
+	.proc_open    = groupclosed_show_open,
+	.proc_read    = seq_read,
+	.proc_lseek   = seq_lseek,
 	/* groupclosed_show_open() uses single_open() */
-	.release = single_release,
+	.proc_release = single_release,
 };
 
 /* ------------------------------------------------------------------------ */
@@ -775,12 +796,12 @@ static int pa_sg_group_show_open(struct inode *inode, struct file *file)
 	return single_open(file, pa_sg_group_show, PDE_DATA(inode));
 }
 
-static const struct file_operations pa_sg_group_show_fops = {
-	.open    = pa_sg_group_show_open,
-	.read    = seq_read,
-	.llseek  = seq_lseek,
+static const struct proc_ops pa_sg_group_show_ops = {
+	.proc_open    = pa_sg_group_show_open,
+	.proc_read    = seq_read,
+	.proc_lseek   = seq_lseek,
 	/* pa_sg_group_show_open() uses single_open() */
-	.release = single_release,
+	.proc_release = single_release,
 };
 
 /* ------------------------------------------------------------------------ */
@@ -818,22 +839,22 @@ static int pa_sg_session_show_open(struct inode *inode, struct file *file)
 	return single_open(file, pa_sg_session_show, PDE_DATA(inode));
 }
 
-static const struct file_operations pa_sg_session_show_fops = {
-	.open    = pa_sg_session_show_open,
-	.read    = seq_read,
-	.llseek  = seq_lseek,
+static const struct proc_ops pa_sg_session_show_ops = {
+	.proc_open    = pa_sg_session_show_open,
+	.proc_read    = seq_read,
+	.proc_lseek   = seq_lseek,
 	/* pa_sg_session_show_open() uses single_open() */
-	.release = single_release,
+	.proc_release = single_release,
 };
 
 /* ------------------------------------------------------------------------ */
 
 void avm_pa_sg_proc_init(struct proc_dir_entry *dir_entry)
 {
-	proc_create("groups", 0444, dir_entry, &sessiongroups_show_fops);
-	proc_create("sg_closed", 0444, dir_entry, &groupclosed_show_fops);
-	proc_create("sg_groups", 0444, dir_entry, &pa_sg_group_show_fops);
-	proc_create("sg_sessions", 0444, dir_entry, &pa_sg_session_show_fops);
+	proc_create("groups", 0444, dir_entry, &sessiongroups_show_ops);
+	proc_create("sg_closed", 0444, dir_entry, &groupclosed_show_ops);
+	proc_create("sg_groups", 0444, dir_entry, &pa_sg_group_show_ops);
+	proc_create("sg_sessions", 0444, dir_entry, &pa_sg_session_show_ops);
 }
 
 void avm_pa_sg_proc_exit(struct proc_dir_entry *dir_entry)
