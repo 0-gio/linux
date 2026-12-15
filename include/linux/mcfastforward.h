@@ -1,7 +1,7 @@
 /*
  * Multicast Fastforward from multicast source to destination ports
  *
- * Copyright (C) 2006-2009 AVM GmbH
+ * Copyright (C) 2006 AVM GmbH
  *
  * Interface for network drivers that will transmit fast forwarded
  * multicast streams:
@@ -50,7 +50,6 @@
 #include <linux/if_ether.h>
 #include <linux/if_vlan.h>
 #include <linux/ip.h>
-#include <linux/in.h>
 
 #define MCFWDRV_NAMSIZ	16
 
@@ -164,100 +163,26 @@ void mcfw_multicast_forward_free_id(int id);
 
 /* kdsld */
 
-#define MCFW_VERSION	2
-int mcfw_get_version(void);
-
 int mcfw_multicast_forward_ethernet_del(int sourceid, 
                                         unsigned char mac[ETH_ALEN]);
 int mcfw_multicast_forward_ethernet_add(int sourceid,
                                         unsigned char mac[ETH_ALEN],
                                         unsigned short vlanid,
-									    unsigned short pppoesid,
-										void *iface);
+									    unsigned short pppoesid);
 
-/*
- * returns:
- *   0 - not handled
- *   1 - forwarded
- *   2 - dropped
- */
 int mcfw_multicast_forward_ethernet(int sourceid, struct sk_buff *skb);
 int mcfw_multicast_forward_ip(int sourceid, struct sk_buff *skb);
 
-struct mcfw_counter {
-   u64 npkts;
-   u64 nbytes;
-};
-
-static inline void mcfw_counter_add(struct sk_buff *skb,
-                                    struct mcfw_counter *p)
-{
-   p->npkts++;
-   p->nbytes += skb->len;
-}
-
-struct mcfw_iface_rx_statistic {
-   struct mcfw_counter forwarded;
-   struct mcfw_counter dropped;
-};
-
-int mcfw_multicast_get_iface_statistic(int sourceid,
-                                       void *iface,
-							           struct mcfw_iface_rx_statistic *stat);
-
-
 struct mcfw_statistic {
-   struct mcfw_counter forwarded;
-   struct mcfw_counter dropped;
-   struct mcfw_counter no_memory;
+   __u64 pkt_dropped;
+   __u64 pkt_forwarded;
+   __u64 bytes_dropped;
+   __u64 bytes_forwarded;
+   __u64 pkt_no_memory;
+   __u64 bytes_no_memory;
 };
 
 void mcfw_multicast_get_statistic(struct mcfw_statistic *p, int reset);
-
-
-struct mcgroupacct {
-   u32                 group;
-   struct timeval      jointime;
-   struct timeval      starttime;
-   struct timeval      endtime;
-   struct mcfw_counter forwarded;
-   struct mcfw_counter dropped;
-   struct mcfw_counter no_memory;
-};
-
-enum mcsourceacct_reason {
-   mcsourceacct_reason_start = 0,
-   mcsourceacct_reason_stop = 1,
-   mcsourceacct_reason_ssrc = 2,
-   mcsourceacct_reason_update = 3
-};
-
-#define MCFW_MAX_LOG2GAP	10
-
-struct mcsourceacct {
-   u32                      group;
-   u32                      source;
-   u32                      ssrc;
-   enum mcsourceacct_reason reason;
-   struct timeval           starttime;
-   struct timeval           endtime;
-   u32                      seqmatch;
-   u32                      seqduplicate;
-   u32                      seqtoolate;
-   u32                      seqwrong;
-   u32                      lost;
-   u32                      maxlost;
-   u32                      mingap;  /* minimum gap */
-   u32                      maxgap;  /* maximum gap */
-   u32                      sumgap;  /* sum of gaps */
-   u32                      sumgap2; /* sum of gap*gap */
-   u32                      log2gap[MCFW_MAX_LOG2GAP];
-   struct mcfw_counter      forwarded;
-};
-
-void mcfw_register_group_acct_cb(void (*cb)(struct mcgroupacct *p));
-void mcfw_register_source_acct_cb(void (*cb)(struct mcsourceacct *p));
-void mcfw_report_source_acct(void);
 
 #endif /* __KERNEL */
 #endif /* __MCFORWARD_H */

@@ -32,27 +32,28 @@
 	for (x=0; x<100000; x++) __asm__ __volatile__(""); })
 
 #define eeprom_cs_on(ptr) ({	\
-	__raw_writel(__raw_readl(ptr) & ~EEPROM_DATO, ptr);	\
-	__raw_writel(__raw_readl(ptr) & ~EEPROM_ECLK, ptr);	\
-	__raw_writel(__raw_readl(ptr) & ~EEPROM_EPROT, ptr);	\
-	delay();		                                \
-	__raw_writel(__raw_readl(ptr) | EEPROM_CSEL, ptr);	\
-	__raw_writel(__raw_readl(ptr) | EEPROM_ECLK, ptr); })
+	*ptr &= ~EEPROM_DATO;	\
+	*ptr &= ~EEPROM_ECLK;	\
+	*ptr &= ~EEPROM_EPROT;	\
+	delay();		\
+	*ptr |= EEPROM_CSEL;	\
+	*ptr |= EEPROM_ECLK; })
 
-
+		
 #define eeprom_cs_off(ptr) ({	\
-	__raw_writel(__raw_readl(ptr) & ~EEPROM_ECLK, ptr);	\
-	__raw_writel(__raw_readl(ptr) & ~EEPROM_CSEL, ptr);	\
-	__raw_writel(__raw_readl(ptr) | EEPROM_EPROT, ptr);	\
-	__raw_writel(__raw_readl(ptr) | EEPROM_ECLK, ptr); })
+	*ptr &= ~EEPROM_ECLK;	\
+	*ptr &= ~EEPROM_CSEL;	\
+	*ptr |= EEPROM_EPROT;	\
+	*ptr |= EEPROM_ECLK; })
 
 #define	BITS_IN_COMMAND	11
 /*
  * clock in the nvram command and the register number. For the
  * national semiconductor nv ram chip the op code is 3 bits and
- * the address is 6/8 bits.
+ * the address is 6/8 bits. 
  */
-static inline void eeprom_cmd(unsigned int *ctrl, unsigned cmd, unsigned reg)
+static inline void eeprom_cmd(volatile unsigned int *ctrl, unsigned cmd,
+			      unsigned reg)
 {
 	unsigned short ser_cmd;
 	int i;
@@ -60,39 +61,36 @@ static inline void eeprom_cmd(unsigned int *ctrl, unsigned cmd, unsigned reg)
 	ser_cmd = cmd | (reg << (16 - BITS_IN_COMMAND));
 	for (i = 0; i < BITS_IN_COMMAND; i++) {
 		if (ser_cmd & (1<<15))	/* if high order bit set */
-			__raw_writel(__raw_readl(ctrl) | EEPROM_DATO, ctrl);
+			*ctrl |= EEPROM_DATO;
 		else
-			__raw_writel(__raw_readl(ctrl) & ~EEPROM_DATO, ctrl);
-		__raw_writel(__raw_readl(ctrl) & ~EEPROM_ECLK, ctrl);
-		delay();
-		__raw_writel(__raw_readl(ctrl) | EEPROM_ECLK, ctrl);
-		delay();
+			*ctrl &= ~EEPROM_DATO;
+		*ctrl &= ~EEPROM_ECLK;
+		*ctrl |= EEPROM_ECLK;
 		ser_cmd <<= 1;
 	}
-	/* see data sheet timing diagram */
-	__raw_writel(__raw_readl(ctrl) & ~EEPROM_DATO, ctrl);
+	*ctrl &= ~EEPROM_DATO;	/* see data sheet timing diagram */
 }
 
-unsigned short ip22_eeprom_read(unsigned int *ctrl, int reg)
+unsigned short ip22_eeprom_read(volatile unsigned int *ctrl, int reg)
 {
 	unsigned short res = 0;
 	int i;
 
-	__raw_writel(__raw_readl(ctrl) & ~EEPROM_EPROT, ctrl);
+	*ctrl &= ~EEPROM_EPROT;
 	eeprom_cs_on(ctrl);
 	eeprom_cmd(ctrl, EEPROM_READ, reg);
 
 	/* clock the data ouf of serial mem */
 	for (i = 0; i < 16; i++) {
-		__raw_writel(__raw_readl(ctrl) & ~EEPROM_ECLK, ctrl);
+		*ctrl &= ~EEPROM_ECLK;
 		delay();
-		__raw_writel(__raw_readl(ctrl) | EEPROM_ECLK, ctrl);
+		*ctrl |= EEPROM_ECLK;
 		delay();
 		res <<= 1;
-		if (__raw_readl(ctrl) & EEPROM_DATI)
+		if (*ctrl & EEPROM_DATI)
 			res |= 1;
 	}
-
+		
 	eeprom_cs_off(ctrl);
 
 	return res;
@@ -115,7 +113,7 @@ unsigned short ip22_nvram_read(int reg)
 		reg <<= 1;
 		tmp = hpc3c0->bbram[reg++] & 0xff;
 		return (tmp << 8) | (hpc3c0->bbram[reg] & 0xff);
-	}
+	}		
 }
 
 EXPORT_SYMBOL(ip22_nvram_read);

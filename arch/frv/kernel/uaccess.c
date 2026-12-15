@@ -10,20 +10,20 @@
  */
 
 #include <linux/mm.h>
-#include <linux/module.h>
 #include <asm/uaccess.h>
 
 /*****************************************************************************/
 /*
  * copy a null terminated string from userspace
  */
-long strncpy_from_user(char *dst, const char __user *src, long count)
+long strncpy_from_user(char *dst, const char *src, long count)
 {
 	unsigned long max;
 	char *p, ch;
 	long err = -EFAULT;
 
-	BUG_ON(count < 0);
+	if (count < 0)
+		BUG();
 
 	p = dst;
 
@@ -58,10 +58,7 @@ long strncpy_from_user(char *dst, const char __user *src, long count)
 		memset(p, 0, count); /* clear remainder of buffer [security] */
 
 	return err;
-
 } /* end strncpy_from_user() */
-
-EXPORT_SYMBOL(strncpy_from_user);
 
 /*****************************************************************************/
 /*
@@ -69,13 +66,14 @@ EXPORT_SYMBOL(strncpy_from_user);
  *
  * Return 0 on exception, a value greater than N if too long
  */
-long strnlen_user(const char __user *src, long count)
+long strnlen_user(const char *src, long count)
 {
-	const char __user *p;
+	const char *p;
 	long err = 0;
 	char ch;
 
-	BUG_ON(count < 0);
+	if (count < 0)
+		BUG();
 
 #ifndef CONFIG_MMU
 	if ((unsigned long) src < memory_start)
@@ -94,7 +92,4 @@ long strnlen_user(const char __user *src, long count)
 	}
 
 	return p - src + 1; /* return length including NUL */
-
 } /* end strnlen_user() */
-
-EXPORT_SYMBOL(strnlen_user);

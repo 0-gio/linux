@@ -1,5 +1,6 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007, ... ,2011 AVM GmbH <fritzbox_info@avm.de>
+ *   
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -12,34 +13,21 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
-
-
 #ifndef _CPMAC_IF_H_
 #define _CPMAC_IF_H_
 
 /*-------------------------------------------------------------------------------------*\
-    Interface between kernel related cpmac driver and hardware related cpphy driver
+    Interface between kernel related cpmac driver and hardware related cpphy driver 
     (although common part of cpphy drivers is linked with cpmac driver for performance reasons)
 \*-------------------------------------------------------------------------------------*/
 
-#include <linux/interrupt.h>
-#include <linux/netdevice.h>
 #include "cpmac_const.h"
 #ifdef CONFIG_IP_MULTICAST_FASTFORWARD
-#include <linux/mcfastforward.h>
+#include "linux/mcfastforward.h"
 #endif
 #include "cpmac_priority.h"
-#include "cpgmac_f.h"
-#include <linux/avm_cpmac.h>
-#include "cpphy_switch.h"
-#if defined(CONFIG_MIPS_UR8)
-#include <asm/mach-ur8/hw_nwss.h>
-#endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
-#if defined(CONFIG_FUSIV_VX180)
-#include "cpmac_fusiv_if.h"
-#endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 
 typedef enum {
   CPMAC_ERR_NOERR = 0,
@@ -59,7 +47,6 @@ typedef enum {
   CPMAC_ERR_NO_TEARDOWN = 14,
   CPMAC_ERR_HW_NOT_INITIALIZED = 15,
   CPMAC_ERR_NO_VLAN_POSSIBLE = 16,
-  CPMAC_ERR_MISC = 17,
 } cpmac_err_t;
 
 typedef struct {
@@ -71,53 +58,50 @@ typedef struct {
     int auto_negotiation;
 } cpmac_capabilities_t;
 
+#define AVM_CPMAC_MAX_DEVS 5
+
 typedef struct {
-#   if defined(CONFIG_FUSIV_VX180)
-    struct {
-        void                   *port;
-        fusiv_mdio_read_t       mdio_read;
-        fusiv_mdio_write_t      mdio_write;
-        fusiv_set_port_speed_t  set_port_speed;
-    } fusiv;
-#   endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
-#   if defined(CONFIG_ARCH_PUMA5)
-#   endif /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
-#   if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
-    struct napi_struct napi;
-#   endif /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/
-    unsigned int pseudo_device;
-    unsigned int intr;
-    unsigned int inst;
-    struct cpphy_cppi_struct *cppi;
-    int irq_pace_handle;
-    char irq_pace_value;
-    struct proc_dir_entry *procfs_dir;
-#   if defined(CONFIG_MIPS_UR8)
-    struct cpgmac_f_regs *CPGMAC_F;
-    struct ur8_queue_manager *UR8_QUEUE;
-    struct ur8_nwss_register *UR8_NWSS;
-#   endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
-    unsigned int mac_reset_bit;
-             int phy_reset_bit;
-    unsigned int mac_pdown_bit;
-    unsigned long set_to_close;
-    unsigned long dev_size;
-    struct tasklet_struct tasklet;
-    unsigned long local_stats_rx_errors;
-    unsigned long local_stats_rx_length_errors;
-    unsigned long local_stats_tx_errors;
-    struct net_device_stats net_dev_stats;
-    cpmac_capabilities_t capabilities;
-    volatile unsigned int DoTick;
-#   if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
-    cpphy_tcb_prio_queues_t *TxPrioQueues;
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
-#   ifdef CPMAC_SIGNAL_CONGESTION
-    volatile unsigned TxCount;
-    volatile unsigned TxComplete;
-    volatile unsigned TxProbe;
-    volatile unsigned TxProbeComplete;
-#   endif /*--- #ifdef CPMAC_SIGNAL_CONGESTION ---*/
+  unsigned int intr;
+  unsigned int inst;
+  struct cpphy_cppi_struct *cppi;
+  int led_handle[CPMAC_MAX_LED_HANDLES];
+  int irq_pace_handle;
+  char irq_pace_value;
+  struct net_device *owner;
+  struct proc_dir_entry *procfs_dir;
+  unsigned int mac_reset_bit;
+  unsigned int phy_reset_bit;
+  unsigned int mac_pdown_bit;
+  unsigned long set_to_close;
+  unsigned long dev_size;
+  struct tasklet_struct tasklet;
+  unsigned int enable_vlan;
+  unsigned long local_stats_rx_errors;
+  unsigned long local_stats_rx_length_errors;
+  unsigned long local_stats_tx_errors;
+  struct net_device_stats net_dev_stats; 
+  cpmac_capabilities_t capabilities;
+  volatile unsigned int DoTick;
+  unsigned short map_vid_in[16];
+  unsigned short map_port_in[16];  /* VID to port (incoming) */
+  unsigned short map_port_out[6];  /* port to VID (outgoing) */
+  unsigned short map_devoffset_in[16];  /* VID to offset into devs (incoming) */
+  unsigned int      devices;
+  struct net_device *devs[AVM_CPMAC_MAX_DEVS];
+  unsigned int      dev_ports[AVM_CPMAC_MAX_DEVS];
+  struct net_device *olddevs[AVM_CPMAC_MAX_DEVS];
+  unsigned char wanport;
+  unsigned char wanport_keeptags;
+  cpphy_tcb_prio_queues_t *TxPrioQueues;
+#ifdef CONFIG_IP_MULTICAST_FASTFORWARD
+  mcfw_portset map_vid_portset[16];
+#endif
+#ifdef CPMAC_SIGNAL_CONGESTION
+  volatile unsigned TxCount;
+  volatile unsigned TxComplete;
+  volatile unsigned TxProbe;
+  volatile unsigned TxProbeComplete;
+#endif
 } cpmac_priv_t;
 
 typedef void * cpmac_phy_handle_t;
@@ -130,7 +114,7 @@ typedef enum {
 
 typedef enum {
   CPMAC_CONTROL_REQ_UPDATE = 3,
-  /*--- CPMAC_CONTROL_REQ_UPDATE_DETAIL = 4, ---*/
+  CPMAC_CONTROL_REQ_UPDATE_DETAIL = 4,
   CPMAC_CONTROL_REQ_IS_SWITCH = 5,
   CPMAC_CONTROL_REQ_MULTI_SINGLE = 6,
   CPMAC_CONTROL_REQ_MULTI_ALL = 7,
@@ -162,7 +146,7 @@ typedef cpmac_err_t (*cpphy_func_control_req_t)(cpmac_phy_handle_t phy_handle,
     cpmac_control_req_t cmd_request, ...);
 
 /*--- send data ---*/
-typedef cpmac_err_t (*cpphy_func_data_to_phy_t)(cpmac_phy_handle_t phy_handle,
+typedef cpmac_err_t (*cpphy_func_data_to_phy_t)(cpmac_phy_handle_t phy_handle, 
     struct sk_buff *skb);
 
 /*--- deferred int handling of rx/tx ---*/
@@ -186,22 +170,20 @@ typedef struct {
 \*-------------------------------------------------------------------------------------*/
 
 /*--- registration of a cpphy driver at the cpmac driver ---*/
-cpmac_err_t cpmac_if_register(cpmac_phy_handle_t phy_handle, cpmac_service_funcs_t *service_funcs);
+cpmac_err_t cpmac_if_register (cpmac_phy_handle_t phy_handle, cpmac_service_funcs_t *service_funcs);
 
 /*--- deregistration of a cpphy driver ---*/
-cpmac_err_t cpmac_if_release(cpmac_priv_t *cpmac_priv);
+cpmac_err_t cpmac_if_release (cpmac_priv_t *cpmac_priv);
 
 /*--- cpphy driver has received data and wants to transfer it to the kernel ---*/
-cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t *cpmac_priv, struct sk_buff *skb, unsigned int length);
+cpmac_err_t cpmac_if_data_from_phy (cpmac_priv_t *cpmac_priv, struct sk_buff *skb, unsigned int length);
 
 /*--- cpphy driver has sent data from kernel ---*/
-cpmac_err_t cpmac_if_data_to_phy_complete(cpmac_priv_t *cpmac_priv, struct sk_buff *skb, cpmac_err_t status);
+cpmac_err_t cpmac_if_data_to_phy_complete (cpmac_priv_t *cpmac_priv, struct sk_buff *skb, cpmac_err_t status);
 
 /*--- indications and responses to commands from cpmac (line status, etc.) ---*/
-cpmac_err_t cpmac_if_control_ind(cpmac_priv_t *cpmac_priv, cpmac_control_ind_t control, ...);
+cpmac_err_t cpmac_if_control_ind (cpmac_priv_t *cpmac_priv, cpmac_control_ind_t control, ...);
 
 /*--- cpphy driver informs about end of teardown ---*/
-cpmac_err_t cpmac_if_teardown_complete(cpmac_priv_t *cpmac_priv);
+cpmac_err_t cpmac_if_teardown_complete (cpmac_priv_t *cpmac_priv);
 #endif
-
-

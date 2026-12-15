@@ -11,12 +11,21 @@
 
 #include <linux/module.h>
 #include <linux/init.h>
+#include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/seq_file.h>
 #include <linux/err.h>
-#include <keys/user-type.h>
 #include <asm/uaccess.h>
 #include "internal.h"
+
+static int user_instantiate(struct key *key, const void *data, size_t datalen);
+static int user_duplicate(struct key *key, const struct key *source);
+static int user_update(struct key *key, const void *data, size_t datalen);
+static int user_match(const struct key *key, const void *criterion);
+static void user_destroy(struct key *key);
+static void user_describe(const struct key *user, struct seq_file *m);
+static long user_read(const struct key *key,
+		      char __user *buffer, size_t buflen);
 
 /*
  * user defined keys take an arbitrary string as the description and an
@@ -25,12 +34,18 @@
 struct key_type key_type_user = {
 	.name		= "user",
 	.instantiate	= user_instantiate,
+	.duplicate	= user_duplicate,
 	.update		= user_update,
 	.match		= user_match,
-	.revoke		= user_revoke,
 	.destroy	= user_destroy,
 	.describe	= user_describe,
 	.read		= user_read,
+};
+
+struct user_key_payload {
+	struct rcu_head	rcu;		/* RCU destructor */
+	unsigned short	datalen;	/* length of this data */
+	char		data[0];	/* actual data */
 };
 
 EXPORT_SYMBOL_GPL(key_type_user);
@@ -39,7 +54,7 @@ EXPORT_SYMBOL_GPL(key_type_user);
 /*
  * instantiate a user defined key
  */
-int user_instantiate(struct key *key, const void *data, size_t datalen)
+static int user_instantiate(struct key *key, const void *data, size_t datalen)
 {
 	struct user_key_payload *upayload;
 	int ret;
@@ -63,12 +78,39 @@ int user_instantiate(struct key *key, const void *data, size_t datalen)
 	rcu_assign_pointer(key->payload.data, upayload);
 	ret = 0;
 
-error:
+ error:
 	return ret;
 
 } /* end user_instantiate() */
 
-EXPORT_SYMBOL_GPL(user_instantiate);
+/*****************************************************************************/
+/*
+ * duplicate a user defined key
+ * - both keys' semaphores are locked against further modification
+ * - the new key cannot yet be accessed
+ */
+static int user_duplicate(struct key *key, const struct key *source)
+{
+	struct user_key_payload *upayload, *spayload;
+	int ret;
+
+	/* just copy the payload */
+	ret = -ENOMEM;
+	upayload = kmalloc(sizeof(*upayload) + source->datalen, GFP_KERNEL);
+	if (upayload) {
+		spayload = rcu_dereference(source->payload.data);
+		BUG_ON(source->datalen != spayload->datalen);
+
+		upayload->datalen = key->datalen = spayload->datalen;
+		memcpy(upayload->data, spayload->data, key->datalen);
+
+		key->payload.data = upayload;
+		ret = 0;
+	}
+
+	return ret;
+
+} /* end user_duplicate() */
 
 /*****************************************************************************/
 /*
@@ -89,7 +131,7 @@ static void user_update_rcu_disposal(struct rcu_head *rcu)
  * update a user defined key
  * - the key's semaphore is write-locked
  */
-int user_update(struct key *key, const void *data, size_t datalen)
+static int user_update(struct key *key, const void *data, size_t datalen)
 {
 	struct user_key_payload *upayload, *zap;
 	int ret;
@@ -121,51 +163,26 @@ int user_update(struct key *key, const void *data, size_t datalen)
 
 	call_rcu(&zap->rcu, user_update_rcu_disposal);
 
-error:
+ error:
 	return ret;
 
 } /* end user_update() */
-
-EXPORT_SYMBOL_GPL(user_update);
 
 /*****************************************************************************/
 /*
  * match users on their name
  */
-int user_match(const struct key *key, const void *description)
+static int user_match(const struct key *key, const void *description)
 {
 	return strcmp(key->description, description) == 0;
 
 } /* end user_match() */
 
-EXPORT_SYMBOL_GPL(user_match);
-
 /*****************************************************************************/
 /*
- * dispose of the links from a revoked keyring
- * - called with the key sem write-locked
+ * dispose of the data dangling from the corpse of a user
  */
-void user_revoke(struct key *key)
-{
-	struct user_key_payload *upayload = key->payload.data;
-
-	/* clear the quota */
-	key_payload_reserve(key, 0);
-
-	if (upayload) {
-		rcu_assign_pointer(key->payload.data, NULL);
-		call_rcu(&upayload->rcu, user_update_rcu_disposal);
-	}
-
-} /* end user_revoke() */
-
-EXPORT_SYMBOL(user_revoke);
-
-/*****************************************************************************/
-/*
- * dispose of the data dangling from the corpse of a user key
- */
-void user_destroy(struct key *key)
+static void user_destroy(struct key *key)
 {
 	struct user_key_payload *upayload = key->payload.data;
 
@@ -173,13 +190,11 @@ void user_destroy(struct key *key)
 
 } /* end user_destroy() */
 
-EXPORT_SYMBOL_GPL(user_destroy);
-
 /*****************************************************************************/
 /*
  * describe the user key
  */
-void user_describe(const struct key *key, struct seq_file *m)
+static void user_describe(const struct key *key, struct seq_file *m)
 {
 	seq_puts(m, key->description);
 
@@ -187,14 +202,13 @@ void user_describe(const struct key *key, struct seq_file *m)
 
 } /* end user_describe() */
 
-EXPORT_SYMBOL_GPL(user_describe);
-
 /*****************************************************************************/
 /*
  * read the key data
  * - the key's semaphore is read-locked
  */
-long user_read(const struct key *key, char __user *buffer, size_t buflen)
+static long user_read(const struct key *key,
+		      char __user *buffer, size_t buflen)
 {
 	struct user_key_payload *upayload;
 	long ret;
@@ -214,5 +228,3 @@ long user_read(const struct key *key, char __user *buffer, size_t buflen)
 	return ret;
 
 } /* end user_read() */
-
-EXPORT_SYMBOL_GPL(user_read);

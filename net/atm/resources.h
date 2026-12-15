@@ -6,14 +6,15 @@
 #ifndef NET_ATM_RESOURCES_H
 #define NET_ATM_RESOURCES_H
 
+#include <linux/config.h>
 #include <linux/atmdev.h>
-#include <linux/mutex.h>
 
 
 extern struct list_head atm_devs;
-extern struct mutex atm_dev_mutex;
+extern spinlock_t atm_dev_lock;
 
-int atm_dev_ioctl(unsigned int cmd, void __user *arg, int compat);
+
+int atm_dev_ioctl(unsigned int cmd, void __user *arg);
 
 
 #ifdef CONFIG_PROC_FS
@@ -42,6 +43,4 @@ static inline void atm_proc_dev_deregister(struct atm_dev *dev)
 
 #endif /* CONFIG_PROC_FS */
 
-int atm_register_sysfs(struct atm_dev *adev);
-void atm_unregister_sysfs(struct atm_dev *adev);
 #endif

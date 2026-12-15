@@ -1,8 +1,11 @@
 #ifndef _LINUX_SECCOMP_H
 #define _LINUX_SECCOMP_H
 
+#include <linux/config.h>
 
 #ifdef CONFIG_SECCOMP
+
+#define NR_SECCOMP_MODES 1
 
 #include <linux/thread_info.h>
 #include <asm/seccomp.h>
@@ -16,25 +19,24 @@ static inline void secure_computing(int this_syscall)
 		__secure_computing(this_syscall);
 }
 
-extern long prctl_get_seccomp(void);
-extern long prctl_set_seccomp(unsigned long);
+static inline int has_secure_computing(struct thread_info *ti)
+{
+	return unlikely(test_ti_thread_flag(ti, TIF_SECCOMP));
+}
 
 #else /* CONFIG_SECCOMP */
 
-#include <linux/errno.h>
-
-typedef struct { } seccomp_t;
+#if (__GNUC__ > 2)
+  typedef struct { } seccomp_t;
+#else
+  typedef struct { int gcc_is_buggy; } seccomp_t;
+#endif
 
 #define secure_computing(x) do { } while (0)
-
-static inline long prctl_get_seccomp(void __attribute__ ((unused)))
+/* static inline to preserve typechecking */
+static inline int has_secure_computing(struct thread_info *ti)
 {
-	return -EINVAL;
-}
-
-static inline long prctl_set_seccomp(unsigned long arg2 __attribute__ ((unused)))
-{
-	return -EINVAL;
+	return 0;
 }
 
 #endif /* CONFIG_SECCOMP */

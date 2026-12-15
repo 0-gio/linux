@@ -2,14 +2,21 @@
 # Makefile for the kernel mmc device drivers.
 #
 
-ifeq ($(CONFIG_MMC_DEBUG),y)
-	EXTRA_CFLAGS		+= -DDEBUG
-endif
+#
+# Core
+#
+obj-$(CONFIG_MMC)		+= mmc_core.o
 
-obj-$(CONFIG_MMC)		+= core/
-obj-$(CONFIG_MMC)		+= card/
-obj-$(CONFIG_MMC)		+= host/
+#
+# Media drivers
+#
+obj-$(CONFIG_MMC_BLOCK)		+= mmc_block.o
 
-ifeq ($(CONFIG_LANTIQ),y)
--include $(srctree)/drivers/mmc/Makefile.ifx
-endif #ifeq ($(CONFIG_LANTIQ),y)
+#
+# Host drivers
+#
+obj-$(CONFIG_MMC_ARMMMCI)	+= mmci.o
+obj-$(CONFIG_MMC_PXA)		+= pxamci.o
+obj-$(CONFIG_MMC_WBSD)		+= wbsd.o
+
+mmc_core-y := mmc.o mmc_queue.o mmc_sysfs.o

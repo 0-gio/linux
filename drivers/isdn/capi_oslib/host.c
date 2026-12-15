@@ -1,9 +1,9 @@
-#include <linux/autoconf.h>
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/new_capi.h>
 #include <linux/capi_oslib.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #include "debug.h"
 #include "capi_pipe.h"
 #include "appl.h"
@@ -91,7 +91,7 @@ void HOST_REGISTER(enum _capi_source CapiSource, unsigned int ApplId, unsigned i
 void HOST_RE_REGISTER(enum _capi_source CapiSource,
                       unsigned int ApplId,
                       unsigned int MapperId,
-                      unsigned int AnzahlMsgs __attribute__((unused)),
+                      unsigned int AnzahlMsgs,
                       unsigned int B3Connection,
                       unsigned int B3Blocks, unsigned int SizeB3) {
     struct _ApplData *A;
@@ -328,14 +328,14 @@ void HOST_RELEASE(enum _capi_source CapiSource, unsigned int ApplId) {
         N = &A->NCCIData[Count];
         N->InUse    = _entry_not_used_;
 
-        for(n = 0 ; n < (int)N->RxWindowSize ; n++) {
+        for(n = 0 ; n < N->RxWindowSize ; n++) {
             N->RxBuffer[n].InUse  = _entry_not_used_;
             if((A->ApplContextRelease == NULL) && (N->RxBuffer[n].Buffer)) {
                 CA_FREE(N->RxBuffer[n].Buffer);
                 N->RxBuffer[n].Buffer = NULL;
             }
         }
-        for(n = 0 ; n < (int)N->TxWindowSize ; n++) {
+        for(n = 0 ; n < N->TxWindowSize ; n++) {
             N->TxBuffer[n].InUse  = _entry_not_used_;
             if((A->ApplContextRelease == NULL) && (N->TxBuffer[n].Buffer)) {
                 CA_FREE(N->TxBuffer[n].Buffer);
@@ -345,15 +345,11 @@ void HOST_RELEASE(enum _capi_source CapiSource, unsigned int ApplId) {
 #endif /*--- #if !defined(NO_BCHANNEL) ---*/
     }
 /*--- DEB_TRACE("free capi data "); ---*/
-    if(A->CapiDataStruct) {               /*--- Capi Daten freigeben ---*/
+    if(A->CapiDataStruct)               /*--- Capi Daten freigeben ---*/
         CA_FREE(A->CapiDataStruct);
-        A->CapiDataStruct = NULL;
-    }
 /*--- DEB_TRACE("free NCCIs data "); ---*/
-    if(A->NCCIData) {
+    if(A->NCCIData)
         CA_FREE(A->NCCIData);              /*--- NCCI verwaltungs Structur freigeben ---*/
-        A->NCCIData = NULL;
-    }
 /*--- DEB_TRACE("delete A->Sema "); ---*/
 
     up(&A->Sema);
@@ -419,11 +415,11 @@ int HOST_REGISTER_B3_BUFFER(enum _capi_source capi_source, unsigned int ApplId, 
         A->ApplContext          = Context;
 
         index = 0;
-        for(ncci = 0 ; ncci < (int)A->NCCIs ; ncci++) {
-            for(win = 0 ; (win < (int)A->WindowSize) && (index < BufferAnzahl); win++) {
+        for(ncci = 0 ; ncci < A->NCCIs ; ncci++) {
+            for(win = 0 ; (win < A->WindowSize) && (index < BufferAnzahl); win++) {
                 A->NCCIData[ncci].RxBuffer[win].Buffer = b3Buffers[index++].Kernel_Buffer;
             }
-            if((win < (int)A->WindowSize) && (index == BufferAnzahl)) {
+            if((win < A->WindowSize) && (index == BufferAnzahl)) {
                 DEB_ERR("[HOST_REGISTER_B3_BUFFER] too little buffers\n");
                 return -ENOMEM;
             }
@@ -434,7 +430,7 @@ int HOST_REGISTER_B3_BUFFER(enum _capi_source capi_source, unsigned int ApplId, 
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int HOST_RELEASE_B3_BUFFER(enum _capi_source capi_source __attribute__((unused)), unsigned int MapperId) {
+int HOST_RELEASE_B3_BUFFER(enum _capi_source capi_source, unsigned int MapperId) {
     struct _ApplData *A;
 
     DEB_INFO("[HOST_RELEASE_B3_BUFFER] MapperId=%u\n", MapperId);

@@ -32,174 +32,76 @@ enum _tffs_id {
     /*-------------------------------------------------------------------------------------*\
      * Minor ID's  (0x0001 - 0x00FF)
     \*-------------------------------------------------------------------------------------*/
-        /*--- 0x0050 bis 0x005F ist reserviert ---*/
-    FLASH_FS_ID_PANIC_LOG         = 0x0060,   
     FLASH_FS_ID_RC_RESERVED_USER  = 0x0061,     /*--- reserved for files needed in rc.user ---*/
     FLASH_FS_ID_RC_USER           = 0x0062,
-    FLASH_FS_ID_TEL_DEFAULT       = 0x0063,     /*--- /var/flash/fx_def ---*/
+    FLASH_FS_ID_TEL_DEFAULT       = 0x0063,
 
     /*-------------------------------------------------------------------------------------*\
-     * Beim Werkseinstellungen werden alle IDs von 0x64 - 0xFF gelöscht
+     * Beim Werkseinstellungen werden alle IDs von 0x64 - 0xFF gel�scht
     \*-------------------------------------------------------------------------------------*/
     FLASH_FS_ID_TICFG             = 0x0064,
     /*--- FLASH_FS_ID_SHUTDOWN          = 0x0065, ---*/
 
-    FLASH_FS_ID_PROVIDERADD_0     = 0x001D,   /*--- /var/flash/provider-additive/? (konfig des nachladbaren Internetanbieters, nicht durch WE geloescht) ---*/
-
-    FLASH_FS_ID_PROV_CONFIG_0     = 0x001E,   /*--- /var/flash/provider-default/udhcpd.leases ---*/
     FLASH_FS_ID_CONFIG_0          = 0x0070,   /*--- /var/flash/udhcpd.leases ---*/
-    FLASH_FS_ID_PROV_CONFIG_1     = 0x001F,   /*--- /var/flash/provider-default/ar7.cfg ---*/
     FLASH_FS_ID_CONFIG_1          = 0x0071,   /*--- /var/flash/ar7.cfg ---*/
-
-    FLASH_FS_ID_CHRONY_DRIFT      = 0x0020,
-    FLASH_FS_ID_CHRONY_RTC        = 0x0021,
-
-    FLASH_FS_ID_PROV_CONFIG_2     = 0x0022,   /*--- /var/flash/provider-default/voip.cfg ---*/
     FLASH_FS_ID_CONFIG_2          = 0x0072,   /*--- /var/flash/voip.cfg ---*/
-    FLASH_FS_ID_PROV_CONFIG_3     = 0x0023,   /*--- /var/flash/provider-default/wlan.cfg ---*/
     FLASH_FS_ID_CONFIG_3          = 0x0073,   /*--- /var/flash/wlan.cfg ---*/
-    FLASH_FS_ID_PROV_CONFIG_4     = 0x0024,   /*--- /var/flash/provider-default/ar7stat.cfg ---*/
     FLASH_FS_ID_CONFIG_4          = 0x0074,   /*--- /var/flash/ar7stat.cfg ---*/
-    FLASH_FS_ID_PROV_CONFIG_5     = 0x0025,   /*--- /var/flash/provider-default/net.update ---*/
     FLASH_FS_ID_CONFIG_5          = 0x0075,   /*--- /var/flash/net.update ---*/
-    FLASH_FS_ID_PROV_CONFIG_6     = 0x0026,   /*--- /var/flash/provider-default/vpn.cfg ---*/
     FLASH_FS_ID_CONFIG_6          = 0x0076,   /*--- /var/flash/vpn.cfg ---*/
-    FLASH_FS_ID_PROV_CONFIG_7     = 0x0027,   /*--- /var/flash/provider-default/tr069.cfg ---*/
     FLASH_FS_ID_CONFIG_7          = 0x0077,   /*--- /var/flash/tr069.cfg ---*/
-    FLASH_FS_ID_PROV_CONFIG_8     = 0x0028,   /*--- /var/flash/provider-default/user.cfg ---*/      
     FLASH_FS_ID_CONFIG_8          = 0x0078,   /*--- /var/flash/user.cfg ---*/      
-    FLASH_FS_ID_PROV_CONFIG_9     = 0x0029,   /*--- /var/flash/provider-default/userstat.cfg ---*/   
     FLASH_FS_ID_CONFIG_9          = 0x0079,   /*--- /var/flash/userstat.cfg ---*/   
-    FLASH_FS_ID_PROV_CONFIG_10    = 0x002A,   /*--- /var/flash/provider-default/voip_call_stat ---*/
     FLASH_FS_ID_CONFIG_10         = 0x007A,   /*--- /var/flash/voip_call_stat ---*/
-    FLASH_FS_ID_PROV_CONFIG_11    = 0x002B,   /*--- /var/flash/provider-default/rext.cfg ---*/
-    FLASH_FS_ID_CONFIG_11         = 0x007B,   /*--- /var/flash/rext.cfg ---*/
-    FLASH_FS_ID_PROV_CONFIG_12    = 0x002C,   /*--- /var/flash/provider-default/nlr.cfg ---*/
-    FLASH_FS_ID_CONFIG_12         = 0x007C,   /*--- /var/flash/nlr.cfg ---*/
-    FLASH_FS_ID_PROV_CONFIG_13    = 0x002D,   /*--- /var/flash/provider-default/pin ---*/
+    FLASH_FS_ID_CONFIG_11         = 0x007B,
+    FLASH_FS_ID_CONFIG_12         = 0x007C,
     FLASH_FS_ID_CONFIG_13         = 0x007D,   /*--- /var/flash/pin ---*/
-    FLASH_FS_ID_PROV_CONFIG_14    = 0x002E,   /*--- /var/flash/provider-default/hcid.conf ---*/
     FLASH_FS_ID_CONFIG_14         = 0x007E,   /*--- /var/flash/hcid.conf ---*/
-    FLASH_FS_ID_PROV_CONFIG_15    = 0x002F,   /*--- /var/flash/provider-default/link_key ---*/
     FLASH_FS_ID_CONFIG_15         = 0x007F,   /*--- /var/flash/link_key ---*/
 
     /*-------------------------------------------------------------------------------------*\
      * Telefon Applikation
     \*-------------------------------------------------------------------------------------*/
-    FLASH_FS_ID_PROV_MSNLISTE     = 0x0030,   /*--- /var/flash/provider-default/telefon_msns ---*/
     FLASH_FS_ID_MSNLISTE          = 0x0080,   /*--- /var/flash/telefon_msns ---*/
-    FLASH_FS_ID_PROV_TEL_CONFIG   = 0x0031,   /*--- /var/flash/provider-default/fx_conf ---*/
     FLASH_FS_ID_TEL_CONFIG        = 0x0081,   /*--- /var/flash/fx_conf ---*/
-    FLASH_FS_ID_PROV_TEL_LCR      = 0x0032,   /*--- /var/flash/provider-default/fx_lcr ---*/
     FLASH_FS_ID_TEL_LCR           = 0x0082,   /*--- /var/flash/fx_lcr ---*/
-    FLASH_FS_ID_PROV_TEL_MOH      = 0x0033,   /*--- /var/flash/provider-default/ansage_moh1 ---*/
     FLASH_FS_ID_TEL_MOH           = 0x0083,   /*--- /var/flash/ansage_moh1 ---*/
-    FLASH_FS_ID_PROV_TEL_CG       = 0x0034,   /*--- /var/flash/provider-default/fx_cg ---*/
     FLASH_FS_ID_TEL_CG            = 0x0084,   /*--- /var/flash/fx_cg ---*/
-    FLASH_FS_ID_PROV_TELCFG_MISC  = 0x0035,   /*--- /var/flash/provider-default/telefon_misc ---*/
     FLASH_FS_ID_TELCFG_MISC       = 0x0085,   /*--- /var/flash/telefon_misc ---*/
 
-    FLASH_FS_ID_PROV_TEL_MOH2     = 0x0036,   /*--- /var/flash/provider-default/ansage_moh2 ---*/
     FLASH_FS_ID_TEL_MOH2          = 0x0086,   /*--- /var/flash/ansage_moh2 ---*/
-    FLASH_FS_ID_PROV_TEL_NO_SERVICE = 0x0037,   /*--- /var/flash/provider-default/ansage_no_service ---*/
     FLASH_FS_ID_TEL_NO_SERVICE    = 0x0087,   /*--- /var/flash/ansage_no_service ---*/
-    FLASH_FS_ID_PROV_TEL_NO_NUMBER = 0x0038,   /*--- /var/flash/provider-default/ansage_no_number ---*/
     FLASH_FS_ID_TEL_NO_NUMBER     = 0x0088,   /*--- /var/flash/ansage_no_number ---*/
-    FLASH_FS_ID_PROV_TEL_USER1    = 0x0039,   /*--- /var/flash/provider-default/ansage_user ---*/
     FLASH_FS_ID_TEL_USER1         = 0x0089,   /*--- /var/flash/ansage_user ---*/
-    FLASH_FS_ID_PROV_TEL_USER2    = 0x003A,   /*--- /var/flash/provider-default/ansage_user2 ---*/
     FLASH_FS_ID_TEL_USER2         = 0x008A,   /*--- /var/flash/ansage_user2 ---*/
-    FLASH_FS_ID_PROV_TEL_USER3    = 0x003B,   /*--- /var/flash/provider-default/ansage_user3 ---*/
     FLASH_FS_ID_TEL_USER3         = 0x008B,   /*--- /var/flash/ansage_user3 ---*/
-    FLASH_FS_ID_PROV_TEL_USER4    = 0x003C,   /*--- /var/flash/provider-default/ansage_user4 ---*/
     FLASH_FS_ID_TEL_USER4         = 0x008C,   /*--- /var/flash/ansage_user4 ---*/
-    FLASH_FS_ID_PROV_TEL_CALLLOG  = 0x003D,   /*--- /var/flash/provider-default/calllog ---*/
     FLASH_FS_ID_TEL_CALLLOG       = 0x008D,   /*--- /var/flash/calllog ---*/
-    FLASH_FS_ID_PROV_TEL_PHONEBOOK = 0x003E,   /*--- /var/flash/provider-default/phonebook ---*/
     FLASH_FS_ID_TEL_PHONEBOOK     = 0x008E,   /*--- /var/flash/phonebook ---*/
-    FLASH_FS_ID_PROV_TEL_FONCTRL  = 0x003F,   /*--- /var/flash/provider-default/fonctrl ---*/
     FLASH_FS_ID_TEL_FONCTRL       = 0x008F,   /*--- /var/flash/fonctrl ---*/
-    FLASH_FS_ID_TAM_CONFIG        = 0x0091,     /*--- /var/flash/tamconf ---*/
 
     /*-------------------------------------------------------------------------------------*\
      * Power Applikation
     \*-------------------------------------------------------------------------------------*/
-    FLASH_FS_ID_PROV_POWERMODE    = 0x0040,   /*--- /var/flash/provider-default/powermode ---*/
     FLASH_FS_ID_POWERMODE         = 0x0090,   /*--- /var/flash/powermode ---*/
 
     /*-------------------------------------------------------------------------------------*\
      * Audio/Aura/USB Applikation(s)
     \*-------------------------------------------------------------------------------------*/
-    FLASH_FS_ID_PROV_AURA_USB     = 0x0041,   /*--- /var/flash/provider-default/aura-usb ---*/
     FLASH_FS_ID_AURA_USB          = 0x00A0,   /*--- /var/flash/aura-usb ---*/
-    /*-------------------------------------------------------------------------------------*\
-    \*-------------------------------------------------------------------------------------*/
-    FLASH_FS_ID_PROV_CONFIGD      = 0x004F,   /* /var/flash/provider-default/configd */
-    FLASH_FS_ID_CONFIGD           = 0x00A1,   /* /var/flash/configd */
 
     /*-------------------------------------------------------------------------------------*\
-     * Fritz Mini || DOCSIS (/var/flash/docsis.nvram 0x0042)
+     * Fritz Mini
     \*-------------------------------------------------------------------------------------*/
-    FLASH_FS_ID_PROV_BROWSER_DATA = 0x0042,   /*--- /var/flash/provider-default/browser-data ---*/
     FLASH_FS_ID_BROWSER_DATA      = 0x00A8,   /*--- /var/flash/browser-data ---*/
-    FLASH_FS_ID_PROV_UPDATE_URL   = 0x0043,   /*--- /var/flash/provider-default/update-url.cfg ---*/
-    FLASH_FS_ID_UPDATE_URL        = 0x00A9,   /*--- /var/flash/update-url.cfg ---*/
 
     /*-------------------------------------------------------------------------------------*\
      * DECT
     \*-------------------------------------------------------------------------------------*/
-    FLASH_FS_ID_PROV_DECT_MISC         = 0x44,    /*--- /var/flash/provider-default/dect_misc ---*/
-    FLASH_FS_ID_DECT_MISC              = 0xB0,    /*--- /var/flash/dect_misc ---*/
-    FLASH_FS_ID_PROV_DECT_EEPROM       = 0x45,    /*--- /var/flash/provider-default/dect_eeprom ---*/
-    FLASH_FS_ID_DECT_EEPROM            = 0xB1,    /*--- /var/flash/dect_eeprom ---*/
-    FLASH_FS_ID_PROV_DECT_HANDSET_USER = 0x46,    /*--- /var/flash/provider-default/dmgr_handset_user ---*/
-    FLASH_FS_ID_DECT_HANDSET_USER      = 0xB2,    /*--- /var/flash/dmgr_handset_user ---*/
-
-    /*-------------------------------------------------------------------------------------*\
-     * Software Plugins
-    \*-------------------------------------------------------------------------------------*/
-    FLASH_FS_ID_PLUGIN_GLOBAL     = 0xC0,    /*--- /var/flash/plugin-manager.ini ---*/
-    FLASH_FS_ID_PLUGIN_1          = 0xC1,    /*--- /var/flash/plugin-.... ---*/
-    FLASH_FS_ID_PLUGIN_2          = 0xC2,    /*--- /var/flash/plugin-.... ---*/
-    FLASH_FS_ID_PLUGIN_3          = 0xC3,    /*--- /var/flash/plugin-.... ---*/
-    FLASH_FS_ID_PLUGIN_4          = 0xC4,    /*--- /var/flash/plugin-.... ---*/
-    FLASH_FS_ID_PLUGIN_5          = 0xC5,    /*--- /var/flash/plugin-.... ---*/
-    FLASH_FS_ID_PLUGIN_6          = 0xC6,    /*--- /var/flash/plugin-.... ---*/
-    FLASH_FS_ID_PLUGIN_7          = 0xC7,    /*--- /var/flash/plugin-.... ---*/
-    FLASH_FS_ID_PLUGIN_8          = 0xC8,    /*--- /var/flash/plugin-.... ---*/
+    FLASH_FS_ID_DECT_MISC         = 0x00B0,
 
     /*-------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------*/
-    FLASH_FS_ID_PROV_TR064        = 0x47,    /*--- /var/flash/provider-default/websrv_ssl_key.pem  - private key for HTTPS-Fernzugang and TR-064-SSL ---*/
-    FLASH_FS_ID_TR064             = 0xC9,    /*--- /var/flash/websrv_ssl_key.pem  - private key for HTTPS-Fernzugang and TR-064-SSL ---*/
-    FLASH_FS_ID_PROV_ZERTIFIKAT   = 0x48,    /*--- /var/flash/provider-default/websrv_ssl_cert.pem - certificate for HTTPS-Fernzugang when using dyn dns name ---*/
-    FLASH_FS_ID_ZERTIFIKAT        = 0xCA,    /*--- /var/flash/websrv_ssl_cert.pem - certificate for HTTPS-Fernzugang when using dyn dns name ---*/
-
-    /*-------------------------------------------------------------------------------------*\
-    \*-------------------------------------------------------------------------------------*/
-	FLASH_FS_ID_PROV_CERTCFG        = 0x49,   /* /var/flash/provider-default/cert.cfg */
-	FLASH_FS_ID_CERTCFG             = 0xD0,   /* /var/flash/cert.cfg */
-	FLASH_FS_ID_PROV_USBCFG         = 0x4A,   /* /var/flash/provider-default/usb.cfg */
-	FLASH_FS_ID_USBCFG              = 0xD1,   /* /var/flash/usb.cfg */
-	FLASH_FS_ID_PROV_XDSLMODE       = 0x4B,   /* /var/flash/provider-default/xdslmode */
-	FLASH_FS_ID_XDSLMODE            = 0xD2,   /* /var/flash/xdslmode */
-    FLASH_FS_ID_PROV_UMTSCFG        = 0x4C,   /* /var/flash/provider-default/umts.cfg */
-    FLASH_FS_ID_UMTSCFG             = 0xD3,   /* /var/flash/umts.cfg */
-    FLASH_FS_ID_PROV_MAILDXML       = 0x4D,   /* /var/flash/provider-default/maild.xml */
-    FLASH_FS_ID_MAILDXML            = 0xD4,   /* /var/flash/maild.xml */
-    FLASH_FS_ID_PROV_TIMEPROFILECFG = 0x4E,   /* /var/flash/provider-default/timeprofile.cfg */
-    FLASH_FS_ID_TIMEPROFILECFG      = 0xD5,   /* /var/flash/timeprofile.cfg */
-    FLASH_FS_ID_EVENT_LOG           = 0xD6,   /* /var/flash/saved_events */
-    FLASH_FS_ID_FEATOVLCFG          = 0xD7,   /* /var/flash/featovl.cfg */
-
-    /*-------------------------------------------------------------------------------------*\
-     * Home automation, 
-    \*-------------------------------------------------------------------------------------*/
-    FLASH_FS_ID_SMART_METER_CFG     = 0xE0,   /* /var/flash/SmartMeterCfg, Konfiguration für EWTEL Projekt */
-
-    /*-------------------------------------------------------------------------------------*\
-    \*-------------------------------------------------------------------------------------*/
-
     FLASH_FS_ID_FIRMWARE_CONFIG_LAST = 0x00FF,
 #if defined(CONFIG_TFFS_ENV)
     /*-------------------------------------------------------------------------------------*\
@@ -209,7 +111,6 @@ enum _tffs_id {
     FLASH_FS_PRODUCTID            = 0x0101,
     FLASH_FS_SERIALNUMBER         = 0x0102,
     FLASH_FS_DMC                  = 0x0103,
-    FLASH_FS_HWSUBREVISION        = 0x0104,
 
     /*--- kleiner erster Buchstaben ---*/
     FLASH_FS_AUTOLOAD             = 0x0181,
@@ -233,7 +134,8 @@ enum _tffs_id {
     FLASH_FS_SYSFREQUENCY         = 0x0193,
     FLASH_FS_MAC_USB_BOARD        = 0x0194,
     FLASH_FS_MAC_USB_RNDIS        = 0x0195,
-    FLASH_FS_MAC_WLAN2            = 0x0196,     /*--- war mal  FLASH_FS_MAC_C = 0x0196, ---*/
+    FLASH_FS_MAC_C                = 0x0196,
+
     FLASH_FS_ETHADDR              = 0x0197,
     FLASH_FS_LINUX_FS_START       = 0x0198,
     FLASH_FS_LINUXIP              = 0x0199,
@@ -271,45 +173,10 @@ enum _tffs_id {
     FLASH_FS_JFFS2_SIZE           = 0x01B9,
     FLASH_FS_TR069_SERIAL         = 0x01C0,
     FLASH_FS_TR069_PASSPHRASE     = 0x01C1,  
-    FLASH_FS_WEBGUI_PASS          = 0x01C2,
-    FLASH_FS_PROVIDER_DEFAULT     = 0x01C3,
 
     FLASH_FS_URLADER_VERSION      = 0x01FD,
     FLASH_FS_TABLE_VERSION        = 0x01FE, /*--- eintrag in wirklichkeit nicht vorhanden, nur id reserviert ---*/
     FLASH_FS_NAME_TABLE           = 0x01FF,
-
-    FLASH_FS_BB0                  = 0x0200,
-    FLASH_FS_BB1                  = 0x0201,
-    FLASH_FS_BB2                  = 0x0202,
-    FLASH_FS_BB3                  = 0x0203,
-    FLASH_FS_BB4                  = 0x0204,
-    FLASH_FS_BB5                  = 0x0205,
-    FLASH_FS_BB6                  = 0x0206,
-    FLASH_FS_BB7                  = 0x0207,
-    FLASH_FS_BB8                  = 0x0208,
-    FLASH_FS_BB9                  = 0x0209,
-    FLASH_FS_BB10                 = 0x020a,
-    FLASH_FS_BB11                 = 0x020b,
-    FLASH_FS_BB12                 = 0x020c,
-    FLASH_FS_BB13                 = 0x020d,
-    FLASH_FS_BB14                 = 0x020e,
-    FLASH_FS_BB15                 = 0x020f,
-    FLASH_FS_BB16                 = 0x0210,
-    FLASH_FS_BB17                 = 0x0211,
-    FLASH_FS_BB18                 = 0x0212,
-    FLASH_FS_BB19                 = 0x0213,
-    FLASH_FS_BB20                 = 0x0214,
-    FLASH_FS_BB21                 = 0x0215,
-    FLASH_FS_BB22                 = 0x0216,
-    FLASH_FS_BB23                 = 0x0217,
-    FLASH_FS_BB24                 = 0x0218,
-    FLASH_FS_BB25                 = 0x0219,
-    FLASH_FS_BB26                 = 0x021a,
-    FLASH_FS_BB27                 = 0x021b,
-    FLASH_FS_BB28                 = 0x021c,
-    FLASH_FS_BB29                 = 0x021d,
-    FLASH_FS_BB30                 = 0x021e,
-    FLASH_FS_BB31                 = 0x021f,
 #endif /*--- #if defined(CONFIG_TFFS_ENV) ---*/
 
     /*-------------------------------------------------------------------------------------*\
@@ -338,65 +205,6 @@ enum _tffs_id {
 };
 
 /*------------------------------------------------------------------------------------------*\
- * kernel unterstuetzt provider defaults
-\*------------------------------------------------------------------------------------------*/
-#define TFFS_WITH_PROV_CONFIG
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static inline int provider_default_mapping(int id) {
-    switch(id) {
-        case FLASH_FS_ID_CONFIG_0: return FLASH_FS_ID_PROV_CONFIG_0;
-        case FLASH_FS_ID_CONFIG_1: return FLASH_FS_ID_PROV_CONFIG_1;
-        case FLASH_FS_ID_CONFIG_2: return FLASH_FS_ID_PROV_CONFIG_2;
-        case FLASH_FS_ID_CONFIG_3: return FLASH_FS_ID_PROV_CONFIG_3;
-        case FLASH_FS_ID_CONFIG_4: return FLASH_FS_ID_PROV_CONFIG_4;
-        case FLASH_FS_ID_CONFIG_5: return FLASH_FS_ID_PROV_CONFIG_5;
-        case FLASH_FS_ID_CONFIG_6: return FLASH_FS_ID_PROV_CONFIG_6;
-        case FLASH_FS_ID_CONFIG_7: return FLASH_FS_ID_PROV_CONFIG_7;
-        case FLASH_FS_ID_CONFIG_8: return FLASH_FS_ID_PROV_CONFIG_8;
-        case FLASH_FS_ID_CONFIG_9: return FLASH_FS_ID_PROV_CONFIG_9;
-        case FLASH_FS_ID_CONFIG_10: return FLASH_FS_ID_PROV_CONFIG_10;
-        case FLASH_FS_ID_CONFIG_11: return FLASH_FS_ID_PROV_CONFIG_11;
-        case FLASH_FS_ID_CONFIG_12: return FLASH_FS_ID_PROV_CONFIG_12;
-        case FLASH_FS_ID_CONFIG_13: return FLASH_FS_ID_PROV_CONFIG_13;
-        case FLASH_FS_ID_CONFIG_14: return FLASH_FS_ID_PROV_CONFIG_14;
-        case FLASH_FS_ID_CONFIG_15: return FLASH_FS_ID_PROV_CONFIG_15;
-        case FLASH_FS_ID_MSNLISTE: return FLASH_FS_ID_PROV_MSNLISTE;
-        case FLASH_FS_ID_TEL_CONFIG: return FLASH_FS_ID_PROV_TEL_CONFIG;
-        case FLASH_FS_ID_TEL_LCR: return FLASH_FS_ID_PROV_TEL_LCR;
-        case FLASH_FS_ID_TEL_MOH: return FLASH_FS_ID_PROV_TEL_MOH;
-        case FLASH_FS_ID_TEL_CG: return FLASH_FS_ID_PROV_TEL_CG;
-        case FLASH_FS_ID_TELCFG_MISC: return FLASH_FS_ID_PROV_TELCFG_MISC;
-        case FLASH_FS_ID_TEL_MOH2: return FLASH_FS_ID_PROV_TEL_MOH2;
-        case FLASH_FS_ID_TEL_NO_SERVICE: return FLASH_FS_ID_PROV_TEL_NO_SERVICE;
-        case FLASH_FS_ID_TEL_NO_NUMBER: return FLASH_FS_ID_PROV_TEL_NO_NUMBER;
-        case FLASH_FS_ID_TEL_USER1: return FLASH_FS_ID_PROV_TEL_USER1;
-        case FLASH_FS_ID_TEL_USER2: return FLASH_FS_ID_PROV_TEL_USER2;
-        case FLASH_FS_ID_TEL_USER3: return FLASH_FS_ID_PROV_TEL_USER3;
-        case FLASH_FS_ID_TEL_USER4: return FLASH_FS_ID_PROV_TEL_USER4;
-        case FLASH_FS_ID_TEL_CALLLOG: return FLASH_FS_ID_PROV_TEL_CALLLOG;
-        case FLASH_FS_ID_TEL_PHONEBOOK: return FLASH_FS_ID_PROV_TEL_PHONEBOOK;
-        case FLASH_FS_ID_TEL_FONCTRL: return FLASH_FS_ID_PROV_TEL_FONCTRL;
-        case FLASH_FS_ID_POWERMODE: return FLASH_FS_ID_PROV_POWERMODE;
-        case FLASH_FS_ID_AURA_USB: return FLASH_FS_ID_PROV_AURA_USB;
-        case FLASH_FS_ID_BROWSER_DATA: return FLASH_FS_ID_PROV_BROWSER_DATA;
-        case FLASH_FS_ID_UPDATE_URL: return FLASH_FS_ID_PROV_UPDATE_URL;
-        case FLASH_FS_ID_DECT_MISC: return FLASH_FS_ID_PROV_DECT_MISC;
-        case FLASH_FS_ID_DECT_EEPROM: return FLASH_FS_ID_PROV_DECT_EEPROM;
-        case FLASH_FS_ID_DECT_HANDSET_USER: return FLASH_FS_ID_PROV_DECT_HANDSET_USER;
-        case FLASH_FS_ID_TR064: return FLASH_FS_ID_PROV_TR064;
-        case FLASH_FS_ID_ZERTIFIKAT: return FLASH_FS_ID_PROV_ZERTIFIKAT;
-        case FLASH_FS_ID_CERTCFG: return FLASH_FS_ID_PROV_CERTCFG;
-        case FLASH_FS_ID_USBCFG: return FLASH_FS_ID_PROV_USBCFG;
-        case FLASH_FS_ID_XDSLMODE: return FLASH_FS_ID_PROV_XDSLMODE;
-        case FLASH_FS_ID_UMTSCFG: return FLASH_FS_ID_PROV_UMTSCFG;
-        case FLASH_FS_ID_MAILDXML: return FLASH_FS_ID_PROV_MAILDXML;
-        case FLASH_FS_ID_TIMEPROFILECFG: return FLASH_FS_ID_PROV_TIMEPROFILECFG;
-        default: return 0;
-    }
-}
-
-/*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if defined(TFFS_NAME_TABLE)
 struct _TFFS_Name_Table {
@@ -419,29 +227,18 @@ struct _TFFS_Name_Table T_Init[] =
 /*--- !!! alphabetisch sortiert -> !!! ---*/
 {
     /*--- neuer Versionseintrag ---*/
-    { FLASH_FS_TABLE_VERSION,     "@H" },
+    { FLASH_FS_TABLE_VERSION,     "@9" },
 
     /*--- grosser erster Buchstaben ---*/
     { FLASH_FS_AUTO_MDIX,         "AutoMDIX" },
     { FLASH_FS_DMC,               "DMC" },
     { FLASH_FS_HWREVISION,        "HWRevision" },
-    { FLASH_FS_HWSUBREVISION,     "HWSubRevision" },
     { FLASH_FS_PRODUCTID,         "ProductID" },
     { FLASH_FS_SERIALNUMBER,      "SerialNumber" },
 
     /*--- kleiner erster Buchstaben ---*/
     { FLASH_FS_ANNEX,             "annex" },
     { FLASH_FS_AUTOLOAD,          "autoload" },
-    { FLASH_FS_BB0,               "bb0" },
-    { FLASH_FS_BB1,               "bb1" },
-    { FLASH_FS_BB2,               "bb2" },
-    { FLASH_FS_BB3,               "bb3" },
-    { FLASH_FS_BB4,               "bb4" },
-    { FLASH_FS_BB5,               "bb5" },
-    { FLASH_FS_BB6,               "bb6" },
-    { FLASH_FS_BB7,               "bb7" },
-    { FLASH_FS_BB8,               "bb8" },
-    { FLASH_FS_BB9,               "bb9" },
     { FLASH_FS_BOOTLOADERvERSION, "bootloaderVersion" },
     { FLASH_FS_BOOTSERPORT,       "bootserport" },
     { FLASH_FS_BLUETOOTH_KEY,     "bluetooth_key" },
@@ -449,28 +246,27 @@ struct _TFFS_Name_Table T_Init[] =
     { FLASH_FS_COUNTRY,           "country" },
     { FLASH_FS_CPUFREQUENCY,      "cpufrequency" },
     { FLASH_FS_CRASH,             "crash" },
-    /*--- { FLASH_FS_ETHADDR,           "ethaddr" }, ---*/
+    { FLASH_FS_ETHADDR,           "ethaddr" },
     { FLASH_FS_FIRSTFREEADDRESS,  "firstfreeaddress" },
     { FLASH_FS_FIRMWARE_VERSION,  "firmware_version" },
     { FLASH_FS_FIRMWARE_INFO,     "firmware_info" },
     { FLASH_FS_FLASHSIZE,         "flashsize" },
-    /*--- { FLASH_FS_HTTP_KEY,          "http_key" }, ---*/
+    { FLASH_FS_HTTP_KEY,          "http_key" },
     { FLASH_FS_JFFS2_SIZE,        "jffs2_size" },
 	{ FLASH_FS_KERNEL_ARGS,       "kernel_args" },
     { FLASH_FS_KERNEL_ARGS1,      "kernel_args1" },
     { FLASH_FS_LANGUAGE,          "language" },
     { FLASH_FS_LINUX_FS_START,    "linux_fs_start" },
-    /*--- { FLASH_FS_LINUXIP,           "linuxip" }, ---*/
+    { FLASH_FS_LINUXIP,           "linuxip" },
     { FLASH_FS_MAC_A,             "maca" },
     { FLASH_FS_MAC_B,             "macb" },
-    /*--- { FLASH_FS_MAC_C,             "macc" }, ---*/
+    { FLASH_FS_MAC_C,             "macc" },
     { FLASH_FS_MAC_WLAN,          "macwlan" },
-    { FLASH_FS_MAC_WLAN2,         "macwlan2" },
     { FLASH_FS_MAC_DSL,           "macdsl" },
     { FLASH_FS_MEMSIZE,           "memsize" },
     { FLASH_FS_MODETTY0,          "modetty0" },
     { FLASH_FS_MODETTY1,          "modetty1" },
-    /*--- { FLASH_FS_MODULATION,        "modulation" }, ---*/
+    { FLASH_FS_MODULATION,        "modulation" },
     { FLASH_FS_MTD_0,             "mtd0" },
     { FLASH_FS_MTD_1,             "mtd1" },
     { FLASH_FS_MTD_2,             "mtd2" },
@@ -482,14 +278,13 @@ struct _TFFS_Name_Table T_Init[] =
     { FLASH_FS_MY_IPADDRESS,      "my_ipaddress" },
     { FLASH_FS_NFS,               "nfs" },
     { FLASH_FS_NFSROOT,           "nfsroot" },
-    /*--- { FLASH_FS_OAM_LB_TIMEOUT,    "oam_lb_timeout" }, ---*/
+    { FLASH_FS_OAM_LB_TIMEOUT,    "oam_lb_timeout" },
     { FLASH_FS_PROMPT,            "prompt" },
-    { FLASH_FS_PROVIDER_DEFAULT,  "provider" },
     { FLASH_FS_PTEST,             "ptest" },
     { FLASH_FS_MAC_RES,           "reserved" },
     { FLASH_FS_REQ_FULLRATE_FREQ, "req_fullrate_freq" },
     { FLASH_FS_SYSFREQUENCY,      "sysfrequency" },
-    /*--- { FLASH_FS_SYSTYPE,           "systype" }, ---*/
+    { FLASH_FS_SYSTYPE,           "systype" },
     { FLASH_FS_TR069_PASSPHRASE,  "tr069_passphrase" },
     { FLASH_FS_TR069_SERIAL,      "tr069_serial" },
     { FLASH_FS_URLADER_VERSION,   "urlader-version" },
@@ -499,7 +294,6 @@ struct _TFFS_Name_Table T_Init[] =
     { FLASH_FS_USB_REVISION_ID,   "usb_revision_id" },
     { FLASH_FS_USB_DEVICE_NAME,   "usb_device_name" },
     { FLASH_FS_USB_MANUFACTURER_NAME,   "usb_manufacturer_name" },
-    { FLASH_FS_WEBGUI_PASS,       "webgui_pass" },
     { FLASH_FS_WLAN_KEY,          "wlan_key" },
     { FLASH_FS_WLAN_CAL,          "wlan_cal" },
 
@@ -583,7 +377,30 @@ union _tffs_segment_entry {
 #if defined(__KERNEL__)
 
 #if defined(CONFIG_TFFS)
+#if defined(CONFIG_TFFS_DOUBLE_BUFFER)
+extern unsigned int TFFS_Init(unsigned int, unsigned int);
+#else /*--- #if defined(CONFIG_TFFS_DOUBLE_BUFFER) ---*/
+extern unsigned int TFFS_Init(unsigned int);
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_TFFS_DOUBLE_BUFFER) ---*/
+extern void TFFS_Deinit(void);
+extern void *TFFS_Open(unsigned int, unsigned int, unsigned int);
+extern void TFFS_Close(void *);
+extern unsigned int TFFS_Werkseinstellungen(void *);
+extern unsigned int TFFS_Minor(void *handle);
+extern unsigned int TFFS_Clear(void *, enum _tffs_id);
+extern unsigned int TFFS_Format(void *);
+extern unsigned int TFFS_Write(void *, enum _tffs_id, unsigned char *, unsigned int, unsigned int);
+extern unsigned int TFFS_Read(void *, enum _tffs_id, unsigned char *, unsigned int *);
+extern unsigned int TFFS_Create_Index(void *);
+extern unsigned int TFFS_Cleanup(void *);
+extern unsigned int TFFS_Info(void *, unsigned int *);
+extern unsigned char *TFFS_Read_Buffer(void *, unsigned int **);
+extern unsigned char *TFFS_Write_Buffer(void *, unsigned int **);
+#endif /*--- #if defined(CONFIG_TFFS) ---*/
+
+#if defined(CONFIG_TFFS2)
 struct mtd_info;
+
 extern unsigned int TFFS_Init(unsigned int, unsigned int);
 extern void TFFS_Deinit(void);
 extern void *TFFS_Open(void);
@@ -591,6 +408,7 @@ extern void TFFS_Close(void *);
 extern unsigned int TFFS_Werkseinstellungen(void *);
 extern unsigned int TFFS_Minor(void *handle);
 extern unsigned int TFFS_Clear(void *, enum _tffs_id);
+extern unsigned int TFFS_Format(void *, struct mtd_info *mtd);
 extern unsigned int TFFS_Write(void *, enum _tffs_id, unsigned char *, unsigned int, unsigned int);
 extern unsigned int TFFS_Read(void *, enum _tffs_id, unsigned char *, unsigned int *);
 extern unsigned int TFFS_Create_Index(void);
@@ -598,12 +416,7 @@ extern unsigned int TFFS_Cleanup(void *);
 extern unsigned int TFFS_Info(void *, unsigned int *);
 extern unsigned char *TFFS_Read_Buffer(void *, unsigned int **);
 extern unsigned char *TFFS_Write_Buffer(void *, unsigned int **);
-void tffs_panic_log_open(void);
-void tffs_panic_log_close(void);
-extern void tffs_panic_log_write(char *buffer, unsigned int len);
-extern unsigned int tffs_panic_log_suppress;
-void tffs_panic_log_register_spi(void);
-#endif /*--- #if defined(CONFIG_TFFS) ---*/
+#endif /*--- #if defined(CONFIG_TFFS2) ---*/
 
 #define TFFS_EVENT_CLEANUP      (1 << 0)
 extern void tffs_send_event(unsigned int event);

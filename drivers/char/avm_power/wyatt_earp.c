@@ -19,8 +19,7 @@
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-#include <linux/autoconf.h>
-#if !defined(CONFIG_MIPS_UR8)
+#include <linux/config.h>
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -235,7 +234,7 @@ void Wyatt_Earp(int Mask) {
 #if !defined(WE_DEBUG)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
     if(Mask & 0x800){
-        set_printk(printk_dummy);
+        __printk = printk_dummy;
     }
 #endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
 #endif/*--- #if defined(WE_DEBUG) ---*/
@@ -430,4 +429,3 @@ int MinimizeCoreVoltage(int state){
 #endif
     return 0;
 }
-#endif/*--- #if !defined(CONFIG_MIPS_UR8) ---*/

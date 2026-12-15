@@ -12,6 +12,7 @@
 #include <linux/socket.h>
 #include <linux/in.h>
 #include <linux/kernel.h>
+#include <linux/sched.h>
 #include <linux/timer.h>
 #include <linux/string.h>
 #include <linux/sockios.h>
@@ -21,7 +22,8 @@
 #include <linux/netdevice.h>
 #include <linux/skbuff.h>
 #include <net/sock.h>
-#include <net/tcp_states.h>
+#include <net/tcp.h>
+#include <net/ip.h>			/* For ip_rcv */
 #include <asm/uaccess.h>
 #include <asm/system.h>
 #include <linux/fcntl.h>
@@ -51,12 +53,10 @@ static int nr_queue_rx_frame(struct sock *sk, struct sk_buff *skb, int more)
 		if ((skbn = alloc_skb(nr->fraglen, GFP_ATOMIC)) == NULL)
 			return 1;
 
-		skb_reset_transport_header(skbn);
+		skbn->h.raw = skbn->data;
 
 		while ((skbo = skb_dequeue(&nr->frag_queue)) != NULL) {
-			skb_copy_from_linear_data(skbo,
-						  skb_put(skbn, skbo->len),
-						  skbo->len);
+			memcpy(skb_put(skbn, skbo->len), skbo->data, skbo->len);
 			kfree_skb(skbo);
 		}
 
@@ -99,11 +99,6 @@ static int nr_state1_machine(struct sock *sk, struct sk_buff *skb,
 		nr_disconnect(sk, ECONNREFUSED);
 		break;
 
-	case NR_RESET:
-		if (sysctl_netrom_reset_circuit)
-			nr_disconnect(sk, ECONNRESET);
-		break;
-
 	default:
 		break;
 	}
@@ -128,11 +123,6 @@ static int nr_state2_machine(struct sock *sk, struct sk_buff *skb,
 
 	case NR_DISCACK:
 		nr_disconnect(sk, 0);
-		break;
-
-	case NR_RESET:
-		if (sysctl_netrom_reset_circuit)
-			nr_disconnect(sk, ECONNRESET);
 		break;
 
 	default:
@@ -263,11 +253,6 @@ static int nr_state3_machine(struct sock *sk, struct sk_buff *skb, int frametype
 				nr_start_t2timer(sk);
 			}
 		}
-		break;
-
-	case NR_RESET:
-		if (sysctl_netrom_reset_circuit)
-			nr_disconnect(sk, ECONNRESET);
 		break;
 
 	default:

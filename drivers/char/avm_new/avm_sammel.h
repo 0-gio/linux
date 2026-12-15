@@ -19,11 +19,20 @@
 #ifndef _AVM_SAMMEL_H_
 #define _AVM_SAMMEL_H_
 
+#ifdef CONFIG_AVM_WATCHDOG
+#define CONFIG_AR7WDT
+#endif
+
+#ifdef CONFIG_AVM_WATCHDOG_MODULE
+#define CONFIG_AR7WDT_MODULE
+#endif
+
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 /*--- #define AVM_LED_DEBUG ---*/
-/*--- #define AVM_WATCHDOG_DEBUG ---*/
+/*--- #define AR7WDT_DEBUG ---*/
 /*--- #define AVM_EVENT_DEBUG ---*/
 
 

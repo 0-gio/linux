@@ -1,6 +1,8 @@
 /**
- * Copyright (c) ????		Jochen SchÃ¤uble <psionic@psionic.de>
- * Copyright (c) 2003-2004	Joern Engel <joern@wh.fh-wedel.de>
+ * $Id: phram.c,v 1.14 2005/03/07 21:43:38 joern Exp $
+ *
+ * Copyright (c) ????		Jochen Schäuble <psionic@psionic.de>
+ * Copyright (c) 2003-2004	Jörn Engel <joern@wh.fh-wedel.de>
  *
  * Usage:
  *
@@ -14,17 +16,15 @@
  * Example:
  *	phram=swap,64Mi,128Mi phram=test,900Mi,1Mi
  */
-
-#define pr_fmt(fmt) "phram: " fmt
-
 #include <asm/io.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/list.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
-#include <linux/slab.h>
 #include <linux/mtd/mtd.h>
+
+#define ERROR(fmt, args...) printk(KERN_ERR "phram: " fmt , ## args)
 
 struct phram_mtd_list {
 	struct mtd_info mtd;
@@ -40,10 +40,10 @@ static int phram_erase(struct mtd_info *mtd, struct erase_info *instr)
 
 	if (instr->addr + instr->len > mtd->size)
 		return -EINVAL;
-
+	
 	memset(start + instr->addr, 0xff, instr->len);
 
-	/* This'll catch a few races. Free the thing before returning :)
+	/* This'll catch a few races. Free the thing before returning :) 
 	 * I don't feel at all ashamed. This kind of thing is possible anyway
 	 * with flash, but unlikely.
 	 */
@@ -56,21 +56,20 @@ static int phram_erase(struct mtd_info *mtd, struct erase_info *instr)
 }
 
 static int phram_point(struct mtd_info *mtd, loff_t from, size_t len,
-		size_t *retlen, void **virt, resource_size_t *phys)
+		size_t *retlen, u_char **mtdbuf)
 {
+	u_char *start = mtd->priv;
+
 	if (from + len > mtd->size)
 		return -EINVAL;
-
-	/* can we return a physical address with this driver? */
-	if (phys)
-		return -EINVAL;
-
-	*virt = mtd->priv + from;
+	
+	*mtdbuf = start + from;
 	*retlen = len;
 	return 0;
 }
 
-static void phram_unpoint(struct mtd_info *mtd, loff_t from, size_t len)
+static void phram_unpoint(struct mtd_info *mtd, u_char *addr, loff_t from,
+		size_t len)
 {
 }
 
@@ -84,7 +83,7 @@ static int phram_read(struct mtd_info *mtd, loff_t from, size_t len,
 
 	if (len > mtd->size - from)
 		len = mtd->size - from;
-
+	
 	memcpy(buf, start + from, len);
 
 	*retlen = len;
@@ -101,7 +100,7 @@ static int phram_write(struct mtd_info *mtd, loff_t to, size_t len,
 
 	if (len > mtd->size - to)
 		len = mtd->size - to;
-
+	
 	memcpy(start + to, buf, len);
 
 	*retlen = len;
@@ -126,21 +125,23 @@ static int register_device(char *name, unsigned long start, unsigned long len)
 	struct phram_mtd_list *new;
 	int ret = -ENOMEM;
 
-	new = kzalloc(sizeof(*new), GFP_KERNEL);
+	new = kmalloc(sizeof(*new), GFP_KERNEL);
 	if (!new)
 		goto out0;
+
+	memset(new, 0, sizeof(*new));
 
 	ret = -EIO;
 	new->mtd.priv = ioremap(start, len);
 	if (!new->mtd.priv) {
-		pr_err("ioremap failed\n");
+		ERROR("ioremap failed\n");
 		goto out1;
 	}
 
 
 	new->mtd.name = name;
 	new->mtd.size = len;
-	new->mtd.flags = MTD_CAP_RAM;
+	new->mtd.flags = MTD_CAP_RAM | MTD_ERASEABLE | MTD_VOLATILE;
         new->mtd.erase = phram_erase;
 	new->mtd.point = phram_point;
 	new->mtd.unpoint = phram_unpoint;
@@ -149,16 +150,15 @@ static int register_device(char *name, unsigned long start, unsigned long len)
 	new->mtd.owner = THIS_MODULE;
 	new->mtd.type = MTD_RAM;
 	new->mtd.erasesize = PAGE_SIZE;
-	new->mtd.writesize = 1;
 
 	ret = -EAGAIN;
 	if (add_mtd_device(&new->mtd)) {
-		pr_err("Failed to register new device\n");
+		ERROR("Failed to register new device\n");
 		goto out2;
 	}
 
 	list_add_tail(&new->list, &phram_list);
-	return 0;
+	return 0;	
 
 out2:
 	iounmap(new->mtd.priv);
@@ -228,8 +228,8 @@ static inline void kill_final_newline(char *str)
 
 
 #define parse_err(fmt, args...) do {	\
-	pr_err(fmt , ## args);	\
-	return 1;		\
+	ERROR(fmt , ## args);	\
+	return 0;		\
 } while (0)
 
 static int phram_setup(const char *val, struct kernel_param *kp)
@@ -257,30 +257,28 @@ static int phram_setup(const char *val, struct kernel_param *kp)
 		parse_err("not enough arguments\n");
 
 	ret = parse_name(&name, token[0]);
+	if (ret == -ENOMEM)
+		parse_err("out of memory\n");
+	if (ret == -ENOSPC)
+		parse_err("name too long\n");
 	if (ret)
-		return ret;
+		return 0;
 
 	ret = parse_num32(&start, token[1]);
-	if (ret) {
-		kfree(name);
+	if (ret)
 		parse_err("illegal start address\n");
-	}
 
 	ret = parse_num32(&len, token[2]);
-	if (ret) {
-		kfree(name);
+	if (ret)
 		parse_err("illegal device length\n");
-	}
 
-	ret = register_device(name, start, len);
-	if (!ret)
-		pr_info("%s device: %#x at %#x\n", name, len, start);
+	register_device(name, start, len);
 
-	return ret;
+	return 0;
 }
 
 module_param_call(phram, phram_setup, NULL, NULL, 000);
-MODULE_PARM_DESC(phram, "Memory region to map. \"phram=<name>,<start>,<length>\"");
+MODULE_PARM_DESC(phram,"Memory region to map. \"map=<name>,<start>,<length>\"");
 
 
 static int __init init_phram(void)
@@ -297,5 +295,5 @@ module_init(init_phram);
 module_exit(cleanup_phram);
 
 MODULE_LICENSE("GPL");
-MODULE_AUTHOR("Joern Engel <joern@wh.fh-wedel.de>");
+MODULE_AUTHOR("Jörn Engel <joern@wh.fh-wedel.de>");
 MODULE_DESCRIPTION("MTD driver for physical RAM");

@@ -1,4 +1,4 @@
-#include <linux/autoconf.h>
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include "debug.h"
@@ -112,18 +112,14 @@ void Debug_PrintAppls(unsigned int MapperId) {
         A = &ApplData[MapperId - 1];
         if(A->InUse == _entry_not_used_)
             printk("\nMapperId %d not registered", MapperId);
-#ifndef NDEBUG
         else
             DEB_INFO("%s", Appl_PrintOneAppl(A));
-#endif/*--- #ifndef NDEBUG ---*/
         return;
     }
     A = &ApplData[0];
     for(Count = 0 ; Count < MaxApplData ; Count++, A++) {
-#ifndef NDEBUG
         if(A->InUse == _entry_in_use_)
             DEB_INFO("%s", Appl_PrintOneAppl(A));
-#endif/*--- #ifndef NDEBUG ---*/
     }
 }
 

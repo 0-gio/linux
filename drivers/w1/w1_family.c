@@ -21,20 +21,30 @@
 
 #include <linux/spinlock.h>
 #include <linux/list.h>
-#include <linux/sched.h>	/* schedule_timeout() */
 #include <linux/delay.h>
 
 #include "w1_family.h"
-#include "w1.h"
 
 DEFINE_SPINLOCK(w1_flock);
 static LIST_HEAD(w1_families);
+extern void w1_reconnect_slaves(struct w1_family *f);
+
+static int w1_check_family(struct w1_family *f)
+{
+	if (!f->fops->rname || !f->fops->rbin)
+		return -EINVAL;
+
+	return 0;
+}
 
 int w1_register_family(struct w1_family *newf)
 {
 	struct list_head *ent, *n;
 	struct w1_family *f;
 	int ret = 0;
+
+	if (w1_check_family(newf))
+		return -EINVAL;
 
 	spin_lock(&w1_flock);
 	list_for_each_safe(ent, n, &w1_families) {
@@ -48,12 +58,12 @@ int w1_register_family(struct w1_family *newf)
 
 	if (!ret) {
 		atomic_set(&newf->refcnt, 0);
+		newf->need_exit = 0;
 		list_add_tail(&newf->family_entry, &w1_families);
 	}
 	spin_unlock(&w1_flock);
 
-	/* check default devices against the new set of drivers */
-	w1_reconnect_slaves(newf, 1);
+	w1_reconnect_slaves(newf);
 
 	return ret;
 }
@@ -72,10 +82,10 @@ void w1_unregister_family(struct w1_family *fent)
 			break;
 		}
 	}
-	spin_unlock(&w1_flock);
 
-	/* deatch devices using this family code */
-	w1_reconnect_slaves(fent, 0);
+	fent->need_exit = 1;
+
+	spin_unlock(&w1_flock);
 
 	while (atomic_read(&fent->refcnt)) {
 		printk(KERN_INFO "Waiting for family %u to become free: refcnt=%d.\n",
@@ -107,11 +117,6 @@ struct w1_family * w1_family_registered(u8 fid)
 	return (ret) ? f : NULL;
 }
 
-static void __w1_family_put(struct w1_family *f)
-{
-	atomic_dec(&f->refcnt);
-}
-
 void w1_family_put(struct w1_family *f)
 {
 	spin_lock(&w1_flock);
@@ -119,14 +124,19 @@ void w1_family_put(struct w1_family *f)
 	spin_unlock(&w1_flock);
 }
 
-#if 0
+void __w1_family_put(struct w1_family *f)
+{
+	if (atomic_dec_and_test(&f->refcnt))
+		f->need_exit = 1;
+}
+
 void w1_family_get(struct w1_family *f)
 {
 	spin_lock(&w1_flock);
 	__w1_family_get(f);
 	spin_unlock(&w1_flock);
+
 }
-#endif  /*  0  */
 
 void __w1_family_get(struct w1_family *f)
 {
@@ -135,5 +145,8 @@ void __w1_family_get(struct w1_family *f)
 	smp_mb__after_atomic_inc();
 }
 
+EXPORT_SYMBOL(w1_family_get);
+EXPORT_SYMBOL(w1_family_put);
+EXPORT_SYMBOL(w1_family_registered);
 EXPORT_SYMBOL(w1_unregister_family);
 EXPORT_SYMBOL(w1_register_family);

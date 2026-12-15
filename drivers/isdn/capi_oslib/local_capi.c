@@ -1,7 +1,7 @@
-#include <linux/autoconf.h>
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 
 #include "debug.h"
 #include <linux/new_capi.h>
@@ -28,7 +28,6 @@ unsigned char *CAPI_Version;  /*--- CAPI_Version[MAX_CONTROLLERS][256] ---*/
 \*-------------------------------------------------------------------------------------*/
 struct _local_capi_appl *LocalCapiAppl[SOURCE_ANZAHL];
 struct semaphore         LocalCapiRegisterSema;
-struct semaphore         LocalCapiReleaseSema;
 unsigned int             LocalCapiMaxAppls;
 
 /*-------------------------------------------------------------------------------------*\
@@ -42,7 +41,6 @@ void LOCAL_CAPI_INIT(enum _capi_source capi_source) {
 
     if(capi_source == SOURCE_UNKNOWN) {
         sema_init(&LocalCapiRegisterSema, 1);
-        sema_init(&LocalCapiReleaseSema, 0);
         LocalCapiMaxAppls = LOCAL_CAPI_APPLIKATIONS;
         DEB_INFO("LOCAL_CAPI_INIT: first done\n");
     }
@@ -75,7 +73,7 @@ void LOCAL_CAPI_MESSAGE(enum _capi_source capi_source, unsigned int ApplId, unsi
 #endif /*--- #if defined(DEBUG_LOCAL_CAPI_DATA) ---*/
 
     LA = &LocalCapiAppl[capi_source][ApplId - 1];
-    if(LA->InUse != _entry_in_use_) {
+    if(LA->InUse == _entry_not_used_) {
         DEB_WARN("CAPI_MESSAGE(ApplId=%d, *Msg, MsgLen=%u) not registered\n",  ApplId, MsgLen);
         return;
     }
@@ -188,7 +186,7 @@ int LOCAL_CAPI_REGISTER_B3_BUFFER(enum _capi_source capi_source, unsigned int Ap
     }
 
     LA = &LocalCapiAppl[capi_source][ApplId - 1];
-    if(LA->InUse != _entry_in_use_) {
+    if(LA->InUse == _entry_not_used_) {
         DEB_WARN("[LOCAL_CAPI_REGISTER_B3_BUFFER] ApplId %d not registered\n", ApplId);
         return ERR_IllegalApplId;
     }
@@ -213,7 +211,7 @@ struct capi_pipe *LOCAL_CAPI_GET_MESSAGE_WAIT_QUEUE(enum _capi_source capi_sourc
     }
 
     LA = &LocalCapiAppl[capi_source][ApplId - 1];
-    if(LA->InUse != _entry_in_use_) {
+    if(LA->InUse == _entry_not_used_) {
         DEB_WARN("[LOCAL_CAPI_GET_MESSAGE_WAIT_QUEUE] ApplId %d not registered\n", ApplId);
         return NULL;
     }
@@ -226,7 +224,6 @@ struct capi_pipe *LOCAL_CAPI_GET_MESSAGE_WAIT_QUEUE(enum _capi_source capi_sourc
 unsigned int LOCAL_CAPI_RELEASE(enum _capi_source capi_source, unsigned int ApplId) {
     unsigned char            RELEASE_REQ[8];
     struct _local_capi_appl *LA;
-    unsigned int Status, ret;
 
     DEB_INFO("LOCAL_CAPI_RELEASE(%s, ApplId=%u)\n", capi_source_name[capi_source], ApplId);
     /*--- capi_oslib_dump_open_data_list("LOCAL_CAPI_RELEASE"); ---*/
@@ -242,22 +239,17 @@ unsigned int LOCAL_CAPI_RELEASE(enum _capi_source capi_source, unsigned int Appl
     }
 
     LA = &LocalCapiAppl[capi_source][ApplId - 1];
-    if(LA->InUse != _entry_in_use_) {
+    if(LA->InUse == _entry_not_used_) {
         DEB_WARN("[LOCAL_CAPI_RELEASE] ApplId %d not registered\n", ApplId);
         return ERR_IllegalApplId;
     }
-    LA->InUse = _entry_release_pending;
 
-    SET_WORD( (RELEASE_REQ+0), sizeof(RELEASE_REQ));      /*----- Len --###*/
-    SET_WORD( (RELEASE_REQ+2), (unsigned short)ApplId);
+    *(unsigned short *)(RELEASE_REQ+0) = sizeof(RELEASE_REQ);      /*----- Len --###*/
+    *(unsigned short *)(RELEASE_REQ+2) = (unsigned short)ApplId;
     *(unsigned char  *)(RELEASE_REQ+4) = 0xfe;                     /*----- command --###*/
     *(unsigned char  *)(RELEASE_REQ+5) = 0x80;                     /*----- subcommand --###*/
 
-    ret = (unsigned int)HOST_MESSAGE (capi_source, RELEASE_REQ, NULL);
-    Status = down_interruptible(&LocalCapiReleaseSema);
-    SYSTEM_ERROR("down LocalCapiReleaseSema failed", ERR_ResourceError);
-
-    return ret;
+    return (unsigned int)HOST_MESSAGE (capi_source, RELEASE_REQ, NULL);
 }
 
 /*-------------------------------------------------------------------------------------*\
@@ -297,7 +289,6 @@ unsigned int LOCAL_CAPI_RELEASE_CONF(enum _capi_source capi_source, unsigned int
     LA->Kennung = LOCAL_APPL_KENNUNG;
 
     up(&LocalCapiRegisterSema);
-    up(&LocalCapiReleaseSema);
 
     return 0x0000;
 }
@@ -323,7 +314,7 @@ unsigned char *LOCAL_CAPI_GET_BUFFER(enum _capi_source capi_source, unsigned int
     DEB_INFO("CAPI_GET_BUFFER(ApplId=%u, Size=%u\n", ApplId, Size);
 
     LA = &LocalCapiAppl[capi_source][ApplId - 1];
-    if(LA->InUse != _entry_in_use_) {
+    if(LA->InUse == _entry_not_used_) {
         return (unsigned char *)0;
     }
     if(LA->TmpBufferSize != Size) {
@@ -342,13 +333,10 @@ unsigned char *LOCAL_CAPI_GET_BUFFER(enum _capi_source capi_source, unsigned int
 unsigned int LOCAL_CAPI_PUT_MESSAGE(enum _capi_source capi_source, unsigned int ApplId, unsigned char *CapiMessage) {
     /*--- unsigned char *Buffer; ---*/
     struct _local_capi_appl *LA;
-#if defined(OSLIB_DEBUG)
-    unsigned int len = copy_word_from_le_unaligned(CapiMessage);
-    CapiTrace(CapiMessage, printk);
-#endif/*--- #if defined(OSLIB_DEBUG) ---*/
+    /*--- DEB_INFO("CAPI_PUT_MESSAGE(ApplId=%u, CapiMessage=%X, %X, %X ...\n", ApplId, CapiMessage[0], CapiMessage[1], CapiMessage[2]); ---*/
 
     LA = &LocalCapiAppl[capi_source][ApplId - 1];
-    if(LA->InUse != _entry_in_use_) {
+    if(LA->InUse == _entry_not_used_) {
         return ERR_IllegalApplId;
     }
 
@@ -385,7 +373,7 @@ unsigned int LOCAL_CAPI_SET_NOTIFY(enum _capi_source capi_source, unsigned int A
     struct _local_capi_appl *LA;
 
     LA = &LocalCapiAppl[capi_source][ApplId - 1];
-    if(LA->InUse != _entry_in_use_) {
+    if(LA->InUse == _entry_not_used_) {
         return ERR_IllegalApplId;
     }
     LA->Pipe->scheduler_rx_work = scheduler_rx_work;
@@ -398,7 +386,7 @@ unsigned int LOCAL_CAPI_SET_SIGNAL(enum _capi_source capi_source, unsigned int A
     struct _local_capi_appl *LA;
 
     LA = &LocalCapiAppl[capi_source][ApplId - 1];
-    if(LA->InUse != _entry_in_use_) {
+    if(LA->InUse == _entry_not_used_) {
         return ERR_IllegalApplId;
     }
     LA->SignalEvent = pEvent;
@@ -424,7 +412,7 @@ unsigned int LOCAL_CAPI_GET_MESSAGE(enum _capi_source capi_source, unsigned int 
         return ERR_IllegalApplId;
 
     LA = &LocalCapiAppl[capi_source][ApplId - 1];
-    if(LA->InUse != _entry_in_use_) {
+    if(LA->InUse == _entry_not_used_) {
         return ERR_IllegalApplId;
     }
 
@@ -458,12 +446,6 @@ unsigned int LOCAL_CAPI_GET_MESSAGE(enum _capi_source capi_source, unsigned int 
     if(Count == 0)
         return ERR_QueueEmpty;
 
-    {
-#if defined(OSLIB_DEBUG)
-        unsigned int len = copy_word_from_le_unaligned(*pCapiMessage);
-        CapiTrace(*pCapiMessage, printk);
-#endif/*--- #if defined(OSLIB_DEBUG) ---*/
-    }
     return ERR_NoError;
 }
 

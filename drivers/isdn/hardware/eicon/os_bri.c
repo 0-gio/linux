@@ -16,7 +16,6 @@
 #include "diva_pci.h"
 #include "mi_pc.h"
 #include "pc_maint.h"
-#include "dsrv_bri.h"
 
 /*
 **  IMPORTS
@@ -736,7 +735,7 @@ diva_bri_start_adapter(PISDN_ADAPTER IoAdapter,
 
 	IoAdapter->Properties.Features = (word) features;
 	diva_xdi_display_adapter_features(IoAdapter->ANum);
-	DBG_LOG(("A(%d) BRI adapter successfully started", IoAdapter->ANum))
+	DBG_LOG(("A(%d) BRI adapter successfull started", IoAdapter->ANum))
 	    /*
 	       Register with DIDD
 	     */

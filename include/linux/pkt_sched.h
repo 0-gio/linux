@@ -1,8 +1,6 @@
 #ifndef __LINUX_PKT_SCHED_H
 #define __LINUX_PKT_SCHED_H
 
-#include <linux/types.h>
-
 /* Logical priority bands not depending on specific packet scheduler.
    Every scheduler will map them to real traffic classes, if it has
    no more precise mechanism to classify packets.
@@ -79,33 +77,11 @@ struct tc_ratespec
 {
 	unsigned char	cell_log;
 	unsigned char	__reserved;
-	unsigned short	overhead;
-	short		cell_align;
+	unsigned short	feature;
+	short		addend;
 	unsigned short	mpu;
 	__u32		rate;
 };
-
-#define TC_RTAB_SIZE	1024
-
-struct tc_sizespec {
-	unsigned char	cell_log;
-	unsigned char	size_log;
-	short		cell_align;
-	int		overhead;
-	unsigned int	linklayer;
-	unsigned int	mpu;
-	unsigned int	mtu;
-	unsigned int	tsize;
-};
-
-enum {
-	TCA_STAB_UNSPEC,
-	TCA_STAB_BASE,
-	TCA_STAB_DATA,
-	__TCA_STAB_MAX
-};
-
-#define TCA_STAB_MAX (__TCA_STAB_MAX - 1)
 
 /* FIFO section */
 
@@ -117,19 +93,11 @@ struct tc_fifo_qopt
 /* PRIO section */
 
 #define TCQ_PRIO_BANDS	16
-#define TCQ_MIN_PRIO_BANDS 2
 
 struct tc_prio_qopt
 {
 	int	bands;			/* Number of bands */
 	__u8	priomap[TC_PRIO_MAX+1];	/* Map: logical priority -> PRIO band */
-};
-
-/* MULTIQ section */
-
-struct tc_multiq_qopt {
-	__u16	bands;			/* Number of bands */
-	__u16	max_bands;		/* Maximum number of queues */
 };
 
 /* TBF section */
@@ -170,11 +138,6 @@ struct tc_sfq_qopt
 	unsigned	flows;		/* Maximal number of flows  */
 };
 
-struct tc_sfq_xstats
-{
-	__s32		allot;
-};
-
 /*
  *  NOTE: limit, divisor and flows are hardwired to code at the moment.
  *
@@ -182,36 +145,7 @@ struct tc_sfq_xstats
  *
  *	The only reason for this is efficiency, it is possible
  *	to change these parameters in compile time.
- *
- *	If you need to play with these values, use esfq instead.
  */
-
-/* ESFQ section */
-
-enum
-{
-        /* traditional */
-	TCA_SFQ_HASH_CLASSIC,
-	TCA_SFQ_HASH_DST,
-	TCA_SFQ_HASH_SRC,
-	TCA_SFQ_HASH_FWMARK,
-	/* conntrack */
-	TCA_SFQ_HASH_CTORIGDST,
-	TCA_SFQ_HASH_CTORIGSRC,
-	TCA_SFQ_HASH_CTREPLDST,
-	TCA_SFQ_HASH_CTREPLSRC,
-	TCA_SFQ_HASH_CTNATCHG,
-};
-
-struct tc_esfq_qopt
-{
-	unsigned	quantum;	/* Bytes per round allocated to flow */
-	int		perturb_period;	/* Period of hash perturbation */
-	__u32		limit;		/* Maximal packets in queue */
-	unsigned	divisor;	/* Hash divisor  */
-	unsigned	flows;		/* Maximal number of flows  */
-	unsigned	hash_kind;	/* Hash function to use for flow identification */
-};
 
 /* RED section */
 
@@ -235,7 +169,6 @@ struct tc_red_qopt
 	unsigned char   Scell_log;	/* cell size for idle damping */
 	unsigned char	flags;
 #define TC_RED_ECN	1
-#define TC_RED_HARDDROP	2
 };
 
 struct tc_red_xstats
@@ -261,34 +194,38 @@ enum
 
 #define TCA_GRED_MAX (__TCA_GRED_MAX - 1)
 
+#define TCA_SET_OFF TCA_GRED_PARMS
 struct tc_gred_qopt
 {
-	__u32		limit;        /* HARD maximal queue length (bytes)    */
-	__u32		qth_min;      /* Min average length threshold (bytes) */
-	__u32		qth_max;      /* Max average length threshold (bytes) */
-	__u32		DP;           /* upto 2^32 DPs */
-	__u32		backlog;
-	__u32		qave;
-	__u32		forced;
-	__u32		early;
-	__u32		other;
-	__u32		pdrop;
-	__u8		Wlog;         /* log(W)               */
-	__u8		Plog;         /* log(P_max/(qth_max-qth_min)) */
-	__u8		Scell_log;    /* cell size for idle damping */
-	__u8		prio;         /* prio of this VQ */
-	__u32		packets;
-	__u32		bytesin;
-};
+       __u32           limit;          /* HARD maximal queue length (bytes)    
+*/
+       __u32           qth_min;        /* Min average length threshold (bytes) 
+*/
+       __u32           qth_max;        /* Max average length threshold (bytes) 
+*/
+       __u32           DP;             /* upto 2^32 DPs */
+       __u32           backlog;        
+       __u32           qave;   
+       __u32           forced; 
+       __u32           early;  
+       __u32           other;  
+       __u32           pdrop;  
 
+       unsigned char   Wlog;           /* log(W)               */
+       unsigned char   Plog;           /* log(P_max/(qth_max-qth_min)) */
+       unsigned char   Scell_log;      /* cell size for idle damping */
+       __u8            prio;		/* prio of this VQ */
+       __u32	packets;
+       __u32	bytesin;
+};
 /* gred setup */
 struct tc_gred_sopt
 {
-	__u32		DPs;
-	__u32		def_DP;
-	__u8		grio;
-	__u8		flags;
-	__u16		pad1;
+       __u32		DPs;
+       __u32		def_DP;
+       __u8		grio;
+       __u8		pad1;
+       __u16		pad2;
 };
 
 /* HTB section */
@@ -494,7 +431,6 @@ enum
 	TCA_NETEM_CORR,
 	TCA_NETEM_DELAY_DIST,
 	TCA_NETEM_REORDER,
-	TCA_NETEM_CORRUPT,
 	__TCA_NETEM_MAX,
 };
 
@@ -523,56 +459,6 @@ struct tc_netem_reorder
 	__u32	correlation;
 };
 
-struct tc_netem_corrupt
-{
-	__u32	probability;
-	__u32	correlation;
-};
-
 #define NETEM_DIST_SCALE	8192
-
-/* DRR */
-
-enum
-{
-	TCA_DRR_UNSPEC,
-	TCA_DRR_QUANTUM,
-	__TCA_DRR_MAX
-};
-
-#define TCA_DRR_MAX	(__TCA_DRR_MAX - 1)
-
-struct tc_drr_stats
-{
-	__u32	deficit;
-};
-
-/* LLQ section */
-
-enum {
-	TCA_LLQ_UNSPEC,
-	TCA_LLQ_OPTIONS,
-	__TCA_LLQ_MAX,
-};
-
-#define TCA_LLQ_MAX	(__TCA_LLQ_MAX - 1)
-
-struct tc_llq_copt {
-	__u8 priority;
-	__u8 weight;
-};
-
-struct tc_llq_cinfo {
-	__u8 priority;
-	__u8 weight;
-    long deficit;
-	long quantum;
-};
-
-struct tc_llq_qopt {
-	__s32			       maxq; /* biggest possible quantum in classes */
-	__s32			       minq; /* smallest possible quantum in classes */ 
-	__u32		           defaultclass;
-};
 
 #endif

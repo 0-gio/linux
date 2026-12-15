@@ -7,8 +7,6 @@
  * Delay routines, using a pre-computed "loops_per_jiffy" value.
  */
 
-#include <linux/kernel.h>
-
 extern unsigned long loops_per_jiffy;
 
 #include <asm/delay.h>
@@ -27,21 +25,19 @@ extern unsigned long loops_per_jiffy;
 #define MAX_UDELAY_MS	5
 #endif
 
-#ifndef mdelay
+#ifdef notdef
+#define mdelay(n) (\
+	{unsigned long __ms=(n); while (__ms--) udelay(1000);})
+#else
 #define mdelay(n) (\
 	(__builtin_constant_p(n) && (n)<=MAX_UDELAY_MS) ? udelay((n)*1000) : \
 	({unsigned long __ms=(n); while (__ms--) udelay(1000);}))
 #endif
 
 #ifndef ndelay
-static inline void ndelay(unsigned long x)
-{
-	udelay(DIV_ROUND_UP(x, 1000));
-}
-#define ndelay(x) ndelay(x)
+#define ndelay(x)	udelay(((x)+999)/1000)
 #endif
 
-extern unsigned long lpj_fine;
 void calibrate_delay(void);
 void msleep(unsigned int msecs);
 unsigned long msleep_interruptible(unsigned int msecs);

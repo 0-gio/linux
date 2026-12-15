@@ -1,4 +1,4 @@
-#include <linux/autoconf.h>
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/string.h>
@@ -115,7 +115,7 @@ void alloc_ref_print( void )
 #endif /* defined( CHECK_ALLOC ) */ 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-void *_CA_MALLOC(unsigned int size, char *File __attribute__((unused)), unsigned int Line __attribute__((unused))) {
+void *_CA_MALLOC(unsigned int size, char *File, unsigned int Line) {
     void *rtn;
 
 #if defined(CHECK_ALLOC)
@@ -150,7 +150,7 @@ EXPORT_SYMBOL(_CA_MALLOC);
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-void _CA_FREE(void *p, char *File __attribute__((unused)), unsigned int Line __attribute__((unused))) {
+void _CA_FREE(void *p, char *File, unsigned int Line) {
 #if defined(CHECK_ALLOC)
     unsigned int size  = 0;
 

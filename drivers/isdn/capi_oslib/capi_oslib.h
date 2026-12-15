@@ -44,7 +44,6 @@ struct _capi_oslib_open_data {
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
     unsigned int B3BlockSize;
-    unsigned int AllocB3BlockSize;
     unsigned int B3WindowSize;
     unsigned int MaxNCCIs;
     unsigned int MessageBufferSize;
@@ -55,9 +54,6 @@ struct _capi_oslib_open_data {
 struct _capi_oslib {
     dev_t         device;
     struct cdev  *cdev;
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-    struct class *osclass;
-#endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
     unsigned int  activated;
 };
 

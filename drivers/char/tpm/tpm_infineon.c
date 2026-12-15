@@ -4,8 +4,7 @@
  * SLD 9630 TT 1.1 and SLB 9635 TT 1.2 Trusted Platform Module
  * Specifications at www.trustedcomputinggroup.org
  *
- * Copyright (C) 2005, Marcel Selhorst <m.selhorst@sirrix.com>
- * Sirrix AG - security technologies, http://www.sirrix.com and
+ * Copyright (C) 2005, Marcel Selhorst <selhorst@crypto.rub.de>
  * Applied Data Security Group, Ruhr-University Bochum, Germany
  * Project-Homepage: http://www.prosec.rub.de/tpm
  *
@@ -15,7 +14,7 @@
  * License.
  */
 
-#include <linux/init.h>
+#include <acpi/acpi_bus.h>
 #include <linux/pnp.h>
 #include "tpm.h"
 
@@ -30,60 +29,9 @@
 #define	TPM_MAX_TRIES		5000
 #define	TPM_INFINEON_DEV_VEN_VALUE	0x15D1
 
-#define TPM_INF_IO_PORT		0x0
-#define TPM_INF_IO_MEM		0x1
-
-#define TPM_INF_ADDR		0x0
-#define TPM_INF_DATA		0x1
-
-struct tpm_inf_dev {
-	int iotype;
-
-	void __iomem *mem_base;	/* MMIO ioremap'd addr */
-	unsigned long map_base;	/* phys MMIO base */
-	unsigned long map_size;	/* MMIO region size */
-	unsigned int index_off;	/* index register offset */
-
-	unsigned int data_regs;	/* Data registers */
-	unsigned int data_size;
-
-	unsigned int config_port;	/* IO Port config index reg */
-	unsigned int config_size;
-};
-
-static struct tpm_inf_dev tpm_dev;
-
-static inline void tpm_data_out(unsigned char data, unsigned char offset)
-{
-	if (tpm_dev.iotype == TPM_INF_IO_PORT)
-		outb(data, tpm_dev.data_regs + offset);
-	else
-		writeb(data, tpm_dev.mem_base + tpm_dev.data_regs + offset);
-}
-
-static inline unsigned char tpm_data_in(unsigned char offset)
-{
-	if (tpm_dev.iotype == TPM_INF_IO_PORT)
-		return inb(tpm_dev.data_regs + offset);
-	else
-		return readb(tpm_dev.mem_base + tpm_dev.data_regs + offset);
-}
-
-static inline void tpm_config_out(unsigned char data, unsigned char offset)
-{
-	if (tpm_dev.iotype == TPM_INF_IO_PORT)
-		outb(data, tpm_dev.config_port + offset);
-	else
-		writeb(data, tpm_dev.mem_base + tpm_dev.index_off + offset);
-}
-
-static inline unsigned char tpm_config_in(unsigned char offset)
-{
-	if (tpm_dev.iotype == TPM_INF_IO_PORT)
-		return inb(tpm_dev.config_port + offset);
-	else
-		return readb(tpm_dev.mem_base + tpm_dev.index_off + offset);
-}
+/* These values will be filled after ACPI-call */
+static int TPM_INF_DATA = 0;
+static int TPM_INF_ADDR = 0;
 
 /* TPM header definitions */
 enum infineon_tpm_header {
@@ -153,7 +101,7 @@ static int empty_fifo(struct tpm_chip *chip, int clear_wrfifo)
 
 	if (clear_wrfifo) {
 		for (i = 0; i < 4096; i++) {
-			status = tpm_data_in(WRFIFO);
+			status = inb(chip->vendor->base + WRFIFO);
 			if (status == 0xff) {
 				if (check == 5)
 					break;
@@ -173,8 +121,8 @@ static int empty_fifo(struct tpm_chip *chip, int clear_wrfifo)
 	 */
 	i = 0;
 	do {
-		status = tpm_data_in(RDFIFO);
-		status = tpm_data_in(STAT);
+		status = inb(chip->vendor->base + RDFIFO);
+		status = inb(chip->vendor->base + STAT);
 		i++;
 		if (i == TPM_MAX_TRIES)
 			return -EIO;
@@ -187,7 +135,7 @@ static int wait(struct tpm_chip *chip, int wait_for_bit)
 	int status;
 	int i;
 	for (i = 0; i < TPM_MAX_TRIES; i++) {
-		status = tpm_data_in(STAT);
+		status = inb(chip->vendor->base + STAT);
 		/* check the status-register if wait_for_bit is set */
 		if (status & 1 << wait_for_bit)
 			break;
@@ -195,9 +143,11 @@ static int wait(struct tpm_chip *chip, int wait_for_bit)
 	}
 	if (i == TPM_MAX_TRIES) {	/* timeout occurs */
 		if (wait_for_bit == STAT_XFE)
-			dev_err(chip->dev, "Timeout in wait(STAT_XFE)\n");
+			dev_err(&chip->pci_dev->dev,
+				"Timeout in wait(STAT_XFE)\n");
 		if (wait_for_bit == STAT_RDA)
-			dev_err(chip->dev, "Timeout in wait(STAT_RDA)\n");
+			dev_err(&chip->pci_dev->dev,
+				"Timeout in wait(STAT_RDA)\n");
 		return -EIO;
 	}
 	return 0;
@@ -206,7 +156,7 @@ static int wait(struct tpm_chip *chip, int wait_for_bit)
 static void wait_and_send(struct tpm_chip *chip, u8 sendbyte)
 {
 	wait(chip, STAT_XFE);
-	tpm_data_out(sendbyte, WRFIFO);
+	outb(sendbyte, chip->vendor->base + WRFIFO);
 }
 
     /* Note: WTX means Waiting-Time-Extension. Whenever the TPM needs more
@@ -220,7 +170,7 @@ static void wait_and_send(struct tpm_chip *chip, u8 sendbyte)
 static void tpm_wtx(struct tpm_chip *chip)
 {
 	number_of_wtx++;
-	dev_info(chip->dev, "Granting WTX (%02d / %02d)\n",
+	dev_info(&chip->pci_dev->dev, "Granting WTX (%02d / %02d)\n",
 		 number_of_wtx, TPM_MAX_WTX_PACKAGES);
 	wait_and_send(chip, TPM_VL_VER);
 	wait_and_send(chip, TPM_CTRL_WTX);
@@ -231,7 +181,7 @@ static void tpm_wtx(struct tpm_chip *chip)
 
 static void tpm_wtx_abort(struct tpm_chip *chip)
 {
-	dev_info(chip->dev, "Aborting WTX\n");
+	dev_info(&chip->pci_dev->dev, "Aborting WTX\n");
 	wait_and_send(chip, TPM_VL_VER);
 	wait_and_send(chip, TPM_CTRL_WTX_ABORT);
 	wait_and_send(chip, 0x00);
@@ -245,7 +195,6 @@ static int tpm_inf_recv(struct tpm_chip *chip, u8 * buf, size_t count)
 	int i;
 	int ret;
 	u32 size = 0;
-	number_of_wtx = 0;
 
 recv_begin:
 	/* start receiving header */
@@ -253,11 +202,11 @@ recv_begin:
 		ret = wait(chip, STAT_RDA);
 		if (ret)
 			return -EIO;
-		buf[i] = tpm_data_in(RDFIFO);
+		buf[i] = inb(chip->vendor->base + RDFIFO);
 	}
 
 	if (buf[0] != TPM_VL_VER) {
-		dev_err(chip->dev,
+		dev_err(&chip->pci_dev->dev,
 			"Wrong transport protocol implementation!\n");
 		return -EIO;
 	}
@@ -268,11 +217,12 @@ recv_begin:
 
 		for (i = 0; i < size; i++) {
 			wait(chip, STAT_RDA);
-			buf[i] = tpm_data_in(RDFIFO);
+			buf[i] = inb(chip->vendor->base + RDFIFO);
 		}
 
 		if ((size == 0x6D00) && (buf[1] == 0x80)) {
-			dev_err(chip->dev, "Error handling on vendor layer!\n");
+			dev_err(&chip->pci_dev->dev,
+				"Error handling on vendor layer!\n");
 			return -EIO;
 		}
 
@@ -284,7 +234,7 @@ recv_begin:
 	}
 
 	if (buf[1] == TPM_CTRL_WTX) {
-		dev_info(chip->dev, "WTX-package received\n");
+		dev_info(&chip->pci_dev->dev, "WTX-package received\n");
 		if (number_of_wtx < TPM_MAX_WTX_PACKAGES) {
 			tpm_wtx(chip);
 			goto recv_begin;
@@ -295,14 +245,14 @@ recv_begin:
 	}
 
 	if (buf[1] == TPM_CTRL_WTX_ABORT_ACK) {
-		dev_info(chip->dev, "WTX-abort acknowledged\n");
+		dev_info(&chip->pci_dev->dev, "WTX-abort acknowledged\n");
 		return size;
 	}
 
 	if (buf[1] == TPM_CTRL_ERROR) {
-		dev_err(chip->dev, "ERROR-package received:\n");
+		dev_err(&chip->pci_dev->dev, "ERROR-package received:\n");
 		if (buf[4] == TPM_INF_NAK)
-			dev_err(chip->dev,
+			dev_err(&chip->pci_dev->dev,
 				"-> Negative acknowledgement"
 				" - retransmit command!\n");
 		return -EIO;
@@ -317,11 +267,11 @@ static int tpm_inf_send(struct tpm_chip *chip, u8 * buf, size_t count)
 	u8 count_high, count_low, count_4, count_3, count_2, count_1;
 
 	/* Disabling Reset, LP and IRQC */
-	tpm_data_out(RESET_LP_IRQC_DISABLE, CMD);
+	outb(RESET_LP_IRQC_DISABLE, chip->vendor->base + CMD);
 
 	ret = empty_fifo(chip, 1);
 	if (ret) {
-		dev_err(chip->dev, "Timeout while clearing FIFO\n");
+		dev_err(&chip->pci_dev->dev, "Timeout while clearing FIFO\n");
 		return -EIO;
 	}
 
@@ -366,11 +316,6 @@ static void tpm_inf_cancel(struct tpm_chip *chip)
 	 */
 }
 
-static u8 tpm_inf_status(struct tpm_chip *chip)
-{
-	return tpm_data_in(STAT);
-}
-
 static DEVICE_ATTR(pubek, S_IRUGO, tpm_show_pubek, NULL);
 static DEVICE_ATTR(pcrs, S_IRUGO, tpm_show_pcrs, NULL);
 static DEVICE_ATTR(caps, S_IRUGO, tpm_show_caps, NULL);
@@ -386,7 +331,7 @@ static struct attribute *inf_attrs[] = {
 
 static struct attribute_group inf_attr_grp = {.attrs = inf_attrs };
 
-static const struct file_operations inf_ops = {
+static struct file_operations inf_ops = {
 	.owner = THIS_MODULE,
 	.llseek = no_llseek,
 	.open = tpm_open,
@@ -395,28 +340,44 @@ static const struct file_operations inf_ops = {
 	.release = tpm_release,
 };
 
-static const struct tpm_vendor_specific tpm_inf = {
+static struct tpm_vendor_specific tpm_inf = {
 	.recv = tpm_inf_recv,
 	.send = tpm_inf_send,
 	.cancel = tpm_inf_cancel,
-	.status = tpm_inf_status,
 	.req_complete_mask = 0,
 	.req_complete_val = 0,
 	.attr_group = &inf_attr_grp,
 	.miscdev = {.fops = &inf_ops,},
 };
 
-static const struct pnp_device_id tpm_inf_pnp_tbl[] = {
+static const struct pnp_device_id tpm_pnp_tbl[] = {
 	/* Infineon TPMs */
 	{"IFX0101", 0},
 	{"IFX0102", 0},
 	{"", 0}
 };
 
-MODULE_DEVICE_TABLE(pnp, tpm_inf_pnp_tbl);
+static int __devinit tpm_inf_acpi_probe(struct pnp_dev *dev,
+					const struct pnp_device_id *dev_id)
+{
+	TPM_INF_ADDR = (pnp_port_start(dev, 0) & 0xff);
+	TPM_INF_DATA = ((TPM_INF_ADDR + 1) & 0xff);
+	tpm_inf.base = pnp_port_start(dev, 1);
+	dev_info(&dev->dev, "Found %s with ID %s\n",
+		 dev->name, dev_id->id);
+	if (!((tpm_inf.base >> 8) & 0xff))
+		tpm_inf.base = 0;
+	return 0;
+}
 
-static int __devinit tpm_inf_pnp_probe(struct pnp_dev *dev,
-				       const struct pnp_device_id *dev_id)
+static struct pnp_driver tpm_inf_pnp = {
+	.name = "tpm_inf_pnp",
+	.id_table = tpm_pnp_tbl,
+	.probe = tpm_inf_acpi_probe,
+};
+
+static int __devinit tpm_inf_probe(struct pci_dev *pci_dev,
+				   const struct pci_device_id *pci_id)
 {
 	int rc = 0;
 	u8 iol, ioh;
@@ -424,254 +385,149 @@ static int __devinit tpm_inf_pnp_probe(struct pnp_dev *dev,
 	int version[2];
 	int productid[2];
 	char chipname[20];
-	struct tpm_chip *chip;
 
-	/* read IO-ports through PnP */
-	if (pnp_port_valid(dev, 0) && pnp_port_valid(dev, 1) &&
-	    !(pnp_port_flags(dev, 0) & IORESOURCE_DISABLED)) {
+	if (pci_enable_device(pci_dev))
+		return -EIO;
 
-		tpm_dev.iotype = TPM_INF_IO_PORT;
+	dev_info(&pci_dev->dev, "LPC-bus found at 0x%x\n", pci_id->device);
 
-		tpm_dev.config_port = pnp_port_start(dev, 0);
-		tpm_dev.config_size = pnp_port_len(dev, 0);
-		tpm_dev.data_regs = pnp_port_start(dev, 1);
-		tpm_dev.data_size = pnp_port_len(dev, 1);
-		if ((tpm_dev.data_size < 4) || (tpm_dev.config_size < 2)) {
-			rc = -EINVAL;
-			goto err_last;
-		}
-		dev_info(&dev->dev, "Found %s with ID %s\n",
-			 dev->name, dev_id->id);
-		if (!((tpm_dev.data_regs >> 8) & 0xff)) {
-			rc = -EINVAL;
-			goto err_last;
-		}
-		/* publish my base address and request region */
-		if (request_region(tpm_dev.data_regs, tpm_dev.data_size,
-				   "tpm_infineon0") == NULL) {
-			rc = -EINVAL;
-			goto err_last;
-		}
-		if (request_region(tpm_dev.config_port, tpm_dev.config_size,
-				   "tpm_infineon0") == NULL) {
-			release_region(tpm_dev.data_regs, tpm_dev.data_size);
-			rc = -EINVAL;
-			goto err_last;
-		}
-	} else if (pnp_mem_valid(dev, 0) &&
-		   !(pnp_mem_flags(dev, 0) & IORESOURCE_DISABLED)) {
+	/* read IO-ports from ACPI */
+	pnp_register_driver(&tpm_inf_pnp);
+	pnp_unregister_driver(&tpm_inf_pnp);
 
-		tpm_dev.iotype = TPM_INF_IO_MEM;
-
-		tpm_dev.map_base = pnp_mem_start(dev, 0);
-		tpm_dev.map_size = pnp_mem_len(dev, 0);
-
-		dev_info(&dev->dev, "Found %s with ID %s\n",
-			 dev->name, dev_id->id);
-
-		/* publish my base address and request region */
-		if (request_mem_region(tpm_dev.map_base, tpm_dev.map_size,
-				       "tpm_infineon0") == NULL) {
-			rc = -EINVAL;
-			goto err_last;
-		}
-
-		tpm_dev.mem_base = ioremap(tpm_dev.map_base, tpm_dev.map_size);
-		if (tpm_dev.mem_base == NULL) {
-			release_mem_region(tpm_dev.map_base, tpm_dev.map_size);
-			rc = -EINVAL;
-			goto err_last;
-		}
-
-		/*
-		 * The only known MMIO based Infineon TPM system provides
-		 * a single large mem region with the device config
-		 * registers at the default TPM_ADDR.  The data registers
-		 * seem like they could be placed anywhere within the MMIO
-		 * region, but lets just put them at zero offset.
-		 */
-		tpm_dev.index_off = TPM_ADDR;
-		tpm_dev.data_regs = 0x0;
-	} else {
-		rc = -EINVAL;
-		goto err_last;
+	/* Make sure, we have received valid config ports */
+	if (!TPM_INF_ADDR) {
+		pci_disable_device(pci_dev);
+		return -EIO;
 	}
 
 	/* query chip for its vendor, its version number a.s.o. */
-	tpm_config_out(ENABLE_REGISTER_PAIR, TPM_INF_ADDR);
-	tpm_config_out(IDVENL, TPM_INF_ADDR);
-	vendorid[1] = tpm_config_in(TPM_INF_DATA);
-	tpm_config_out(IDVENH, TPM_INF_ADDR);
-	vendorid[0] = tpm_config_in(TPM_INF_DATA);
-	tpm_config_out(IDPDL, TPM_INF_ADDR);
-	productid[1] = tpm_config_in(TPM_INF_DATA);
-	tpm_config_out(IDPDH, TPM_INF_ADDR);
-	productid[0] = tpm_config_in(TPM_INF_DATA);
-	tpm_config_out(CHIP_ID1, TPM_INF_ADDR);
-	version[1] = tpm_config_in(TPM_INF_DATA);
-	tpm_config_out(CHIP_ID2, TPM_INF_ADDR);
-	version[0] = tpm_config_in(TPM_INF_DATA);
+	outb(ENABLE_REGISTER_PAIR, TPM_INF_ADDR);
+	outb(IDVENL, TPM_INF_ADDR);
+	vendorid[1] = inb(TPM_INF_DATA);
+	outb(IDVENH, TPM_INF_ADDR);
+	vendorid[0] = inb(TPM_INF_DATA);
+	outb(IDPDL, TPM_INF_ADDR);
+	productid[1] = inb(TPM_INF_DATA);
+	outb(IDPDH, TPM_INF_ADDR);
+	productid[0] = inb(TPM_INF_DATA);
+	outb(CHIP_ID1, TPM_INF_ADDR);
+	version[1] = inb(TPM_INF_DATA);
+	outb(CHIP_ID2, TPM_INF_ADDR);
+	version[0] = inb(TPM_INF_DATA);
 
 	switch ((productid[0] << 8) | productid[1]) {
 	case 6:
-		snprintf(chipname, sizeof(chipname), " (SLD 9630 TT 1.1)");
+		sprintf(chipname, " (SLD 9630 TT 1.1)");
 		break;
 	case 11:
-		snprintf(chipname, sizeof(chipname), " (SLB 9635 TT 1.2)");
+		sprintf(chipname, " (SLB 9635 TT 1.2)");
 		break;
 	default:
-		snprintf(chipname, sizeof(chipname), " (unknown chip)");
+		sprintf(chipname, " (unknown chip)");
 		break;
 	}
+	chipname[19] = 0;
 
 	if ((vendorid[0] << 8 | vendorid[1]) == (TPM_INFINEON_DEV_VEN_VALUE)) {
 
+		if (tpm_inf.base == 0) {
+			dev_err(&pci_dev->dev, "No IO-ports found!\n");
+			pci_disable_device(pci_dev);
+			return -EIO;
+		}
 		/* configure TPM with IO-ports */
-		tpm_config_out(IOLIMH, TPM_INF_ADDR);
-		tpm_config_out((tpm_dev.data_regs >> 8) & 0xff, TPM_INF_DATA);
-		tpm_config_out(IOLIML, TPM_INF_ADDR);
-		tpm_config_out((tpm_dev.data_regs & 0xff), TPM_INF_DATA);
+		outb(IOLIMH, TPM_INF_ADDR);
+		outb(((tpm_inf.base >> 8) & 0xff), TPM_INF_DATA);
+		outb(IOLIML, TPM_INF_ADDR);
+		outb((tpm_inf.base & 0xff), TPM_INF_DATA);
 
 		/* control if IO-ports are set correctly */
-		tpm_config_out(IOLIMH, TPM_INF_ADDR);
-		ioh = tpm_config_in(TPM_INF_DATA);
-		tpm_config_out(IOLIML, TPM_INF_ADDR);
-		iol = tpm_config_in(TPM_INF_DATA);
+		outb(IOLIMH, TPM_INF_ADDR);
+		ioh = inb(TPM_INF_DATA);
+		outb(IOLIML, TPM_INF_ADDR);
+		iol = inb(TPM_INF_DATA);
 
-		if ((ioh << 8 | iol) != tpm_dev.data_regs) {
-			dev_err(&dev->dev,
-				"Could not set IO-data registers to 0x%x\n",
-				tpm_dev.data_regs);
-			rc = -EIO;
-			goto err_release_region;
+		if ((ioh << 8 | iol) != tpm_inf.base) {
+			dev_err(&pci_dev->dev,
+				"Could not set IO-ports to %04x\n",
+				tpm_inf.base);
+			pci_disable_device(pci_dev);
+			return -EIO;
 		}
 
 		/* activate register */
-		tpm_config_out(TPM_DAR, TPM_INF_ADDR);
-		tpm_config_out(0x01, TPM_INF_DATA);
-		tpm_config_out(DISABLE_REGISTER_PAIR, TPM_INF_ADDR);
+		outb(TPM_DAR, TPM_INF_ADDR);
+		outb(0x01, TPM_INF_DATA);
+		outb(DISABLE_REGISTER_PAIR, TPM_INF_ADDR);
 
 		/* disable RESET, LP and IRQC */
-		tpm_data_out(RESET_LP_IRQC_DISABLE, CMD);
+		outb(RESET_LP_IRQC_DISABLE, tpm_inf.base + CMD);
 
 		/* Finally, we're done, print some infos */
-		dev_info(&dev->dev, "TPM found: "
-			 "config base 0x%lx, "
-			 "data base 0x%lx, "
-			 "chip version 0x%02x%02x, "
-			 "vendor id 0x%x%x (Infineon), "
-			 "product id 0x%02x%02x"
+		dev_info(&pci_dev->dev, "TPM found: "
+			 "config base 0x%x, "
+			 "io base 0x%x, "
+			 "chip version %02x%02x, "
+			 "vendor id %x%x (Infineon), "
+			 "product id %02x%02x"
 			 "%s\n",
-			 tpm_dev.iotype == TPM_INF_IO_PORT ?
-			 tpm_dev.config_port :
-			 tpm_dev.map_base + tpm_dev.index_off,
-			 tpm_dev.iotype == TPM_INF_IO_PORT ?
-			 tpm_dev.data_regs :
-			 tpm_dev.map_base + tpm_dev.data_regs,
+			 TPM_INF_ADDR,
+			 tpm_inf.base,
 			 version[0], version[1],
 			 vendorid[0], vendorid[1],
 			 productid[0], productid[1], chipname);
 
-		if (!(chip = tpm_register_hardware(&dev->dev, &tpm_inf)))
-			goto err_release_region;
-
+		rc = tpm_register_hardware(pci_dev, &tpm_inf);
+		if (rc < 0) {
+			pci_disable_device(pci_dev);
+			return -ENODEV;
+		}
 		return 0;
 	} else {
-		rc = -ENODEV;
-		goto err_release_region;
-	}
-
-err_release_region:
-	if (tpm_dev.iotype == TPM_INF_IO_PORT) {
-		release_region(tpm_dev.data_regs, tpm_dev.data_size);
-		release_region(tpm_dev.config_port, tpm_dev.config_size);
-	} else {
-		iounmap(tpm_dev.mem_base);
-		release_mem_region(tpm_dev.map_base, tpm_dev.map_size);
-	}
-
-err_last:
-	return rc;
-}
-
-static __devexit void tpm_inf_pnp_remove(struct pnp_dev *dev)
-{
-	struct tpm_chip *chip = pnp_get_drvdata(dev);
-
-	if (chip) {
-		if (tpm_dev.iotype == TPM_INF_IO_PORT) {
-			release_region(tpm_dev.data_regs, tpm_dev.data_size);
-			release_region(tpm_dev.config_port,
-				       tpm_dev.config_size);
-		} else {
-			iounmap(tpm_dev.mem_base);
-			release_mem_region(tpm_dev.map_base, tpm_dev.map_size);
-		}
-		tpm_dev_vendor_release(chip);
-		tpm_remove_hardware(chip->dev);
+		dev_info(&pci_dev->dev, "No Infineon TPM found!\n");
+		pci_disable_device(pci_dev);
+		return -ENODEV;
 	}
 }
 
-static int tpm_inf_pnp_suspend(struct pnp_dev *dev, pm_message_t pm_state)
-{
-	struct tpm_chip *chip = pnp_get_drvdata(dev);
-	int rc;
-	if (chip) {
-		u8 savestate[] = {
-			0, 193,	/* TPM_TAG_RQU_COMMAND */
-			0, 0, 0, 10,	/* blob length (in bytes) */
-			0, 0, 0, 152	/* TPM_ORD_SaveState */
-		};
-		dev_info(&dev->dev, "saving TPM state\n");
-		rc = tpm_inf_send(chip, savestate, sizeof(savestate));
-		if (rc < 0) {
-			dev_err(&dev->dev, "error while saving TPM state\n");
-			return rc;
-		}
-	}
-	return 0;
-}
+static struct pci_device_id tpm_pci_tbl[] __devinitdata = {
+	{PCI_DEVICE(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82801BA_0)},
+	{PCI_DEVICE(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82801CA_12)},
+	{PCI_DEVICE(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82801DB_0)},
+	{PCI_DEVICE(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82801DB_12)},
+	{PCI_DEVICE(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82801EB_0)},
+	{PCI_DEVICE(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_ICH6_0)},
+	{PCI_DEVICE(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_ICH6_1)},
+	{PCI_DEVICE(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_ICH6_2)},
+	{0,}
+};
 
-static int tpm_inf_pnp_resume(struct pnp_dev *dev)
-{
-	/* Re-configure TPM after suspending */
-	tpm_config_out(ENABLE_REGISTER_PAIR, TPM_INF_ADDR);
-	tpm_config_out(IOLIMH, TPM_INF_ADDR);
-	tpm_config_out((tpm_dev.data_regs >> 8) & 0xff, TPM_INF_DATA);
-	tpm_config_out(IOLIML, TPM_INF_ADDR);
-	tpm_config_out((tpm_dev.data_regs & 0xff), TPM_INF_DATA);
-	/* activate register */
-	tpm_config_out(TPM_DAR, TPM_INF_ADDR);
-	tpm_config_out(0x01, TPM_INF_DATA);
-	tpm_config_out(DISABLE_REGISTER_PAIR, TPM_INF_ADDR);
-	/* disable RESET, LP and IRQC */
-	tpm_data_out(RESET_LP_IRQC_DISABLE, CMD);
-	return tpm_pm_resume(&dev->dev);
-}
+MODULE_DEVICE_TABLE(pci, tpm_pci_tbl);
 
-static struct pnp_driver tpm_inf_pnp_driver = {
-	.name = "tpm_inf_pnp",
-	.id_table = tpm_inf_pnp_tbl,
-	.probe = tpm_inf_pnp_probe,
-	.suspend = tpm_inf_pnp_suspend,
-	.resume = tpm_inf_pnp_resume,
-	.remove = __devexit_p(tpm_inf_pnp_remove)
+static struct pci_driver inf_pci_driver = {
+	.name = "tpm_inf",
+	.id_table = tpm_pci_tbl,
+	.probe = tpm_inf_probe,
+	.remove = __devexit_p(tpm_remove),
+	.suspend = tpm_pm_suspend,
+	.resume = tpm_pm_resume,
 };
 
 static int __init init_inf(void)
 {
-	return pnp_register_driver(&tpm_inf_pnp_driver);
+	return pci_register_driver(&inf_pci_driver);
 }
 
 static void __exit cleanup_inf(void)
 {
-	pnp_unregister_driver(&tpm_inf_pnp_driver);
+	pci_unregister_driver(&inf_pci_driver);
 }
 
 module_init(init_inf);
 module_exit(cleanup_inf);
 
-MODULE_AUTHOR("Marcel Selhorst <m.selhorst@sirrix.com>");
+MODULE_AUTHOR("Marcel Selhorst <selhorst@crypto.rub.de>");
 MODULE_DESCRIPTION("Driver for Infineon TPM SLD 9630 TT 1.1 / SLB 9635 TT 1.2");
-MODULE_VERSION("1.9.2");
+MODULE_VERSION("1.5");
 MODULE_LICENSE("GPL");

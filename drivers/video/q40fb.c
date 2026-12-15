@@ -14,13 +14,14 @@
 #include <linux/errno.h>
 #include <linux/string.h>
 #include <linux/mm.h>
+#include <linux/tty.h>
 #include <linux/slab.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
-#include <linux/platform_device.h>
 
 #include <asm/uaccess.h>
 #include <asm/setup.h>
+#include <asm/segment.h>
 #include <asm/system.h>
 #include <asm/q40_master.h>
 #include <linux/fb.h>
@@ -83,10 +84,12 @@ static struct fb_ops q40fb_ops = {
 	.fb_fillrect	= cfb_fillrect,
 	.fb_copyarea	= cfb_copyarea,
 	.fb_imageblit	= cfb_imageblit,
+	.fb_cursor	= soft_cursor,
 };
 
-static int __init q40fb_probe(struct platform_device *dev)
+static int __init q40fb_probe(struct device *device)
 {
+	struct platform_device *dev = to_platform_device(device);
 	struct fb_info *info;
 
 	if (!MACH_IS_Q40)
@@ -95,7 +98,7 @@ static int __init q40fb_probe(struct platform_device *dev)
 	/* mapped in q40/config.c */
 	q40fb_fix.smem_start = Q40_PHYS_SCREEN_ADDR;
 
-	info = framebuffer_alloc(sizeof(u32) * 16, &dev->dev);
+	info = framebuffer_alloc(sizeof(u32) * 256, &dev->dev);
 	if (!info)
 		return -ENOMEM;
 
@@ -126,11 +129,10 @@ static int __init q40fb_probe(struct platform_device *dev)
 	return 0;
 }
 
-static struct platform_driver q40fb_driver = {
+static struct device_driver q40fb_driver = {
+	.name	= "q40fb",
+	.bus	= &platform_bus_type,
 	.probe	= q40fb_probe,
-	.driver	= {
-		.name	= "q40fb",
-	},
 };
 
 static struct platform_device q40fb_device = {
@@ -144,12 +146,12 @@ int __init q40fb_init(void)
 	if (fb_get_options("q40fb", NULL))
 		return -ENODEV;
 
-	ret = platform_driver_register(&q40fb_driver);
+	ret = driver_register(&q40fb_driver);
 
 	if (!ret) {
 		ret = platform_device_register(&q40fb_device);
 		if (ret)
-			platform_driver_unregister(&q40fb_driver);
+			driver_unregister(&q40fb_driver);
 	}
 	return ret;
 }

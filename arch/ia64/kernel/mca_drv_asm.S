@@ -3,8 +3,9 @@
  * Purpose:     Assembly portion of Generic MCA handling
  *
  * Copyright (C) 2004 FUJITSU LIMITED
- * Copyright (C) 2004 Hidetoshi Seto <seto.hidetoshi@jp.fujitsu.com>
+ * Copyright (C) Hidetoshi Seto (seto.hidetoshi@jp.fujitsu.com)
  */
+#include <linux/config.h>
 #include <linux/threads.h>
 
 #include <asm/asmmacro.h>
@@ -12,44 +13,45 @@
 #include <asm/ptrace.h>
 
 GLOBAL_ENTRY(mca_handler_bhhook)
-	invala				// clear RSE ?
-	cover
-	;;
-	clrrrb
+	invala						// clear RSE ?
+	;;						//
+	cover						// 
+	;;						//
+	clrrrb						//
 	;;						
-	alloc	r16=ar.pfs,0,2,3,0	// make a new frame
-	mov	ar.rsc=0
-	mov	r13=IA64_KR(CURRENT)	// current task pointer
+	alloc		r16=ar.pfs,0,2,1,0		// make a new frame
 	;;
-	mov	r2=r13
+	mov		ar.rsc=0
 	;;
-	addl	r22=IA64_RBS_OFFSET,r2
+	mov		r13=IA64_KR(CURRENT)		// current task pointer
 	;;
-	mov	ar.bspstore=r22
-	addl	sp=IA64_STK_OFFSET-IA64_PT_REGS_SIZE,r2
+	mov		r2=r13
 	;;
-	adds	r2=IA64_TASK_THREAD_ON_USTACK_OFFSET,r13
+	addl		r22=IA64_RBS_OFFSET,r2
 	;;
-	st1	[r2]=r0		// clear current->thread.on_ustack flag
-	mov	loc0=r16
-	movl	loc1=mca_handler_bh	// recovery C function
+	mov		ar.bspstore=r22
 	;;
-	mov	out0=r8			// poisoned address
-	mov	out1=r9			// iip
-	mov	out2=r10		// psr
-	mov	b6=loc1
+	addl		sp=IA64_STK_OFFSET-IA64_PT_REGS_SIZE,r2
 	;;
-	mov	loc1=rp
-	ssm	psr.ic
+	adds		r2=IA64_TASK_THREAD_ON_USTACK_OFFSET,r13
 	;;
-	srlz.i
+	st1		[r2]=r0				// clear current->thread.on_ustack flag
+	mov		loc0=r16
+	movl		loc1=mca_handler_bh		// recovery C function
 	;;
-	ssm	psr.i
-	br.call.sptk.many rp=b6		// does not return ...
+	mov		out0=r8				// poisoned address
+	mov		b6=loc1
 	;;
-	mov	ar.pfs=loc0
-	mov 	rp=loc1
+	mov		loc1=rp
 	;;
-	mov	r8=r0
+	ssm		psr.i
+	;;
+	br.call.sptk.many    rp=b6			// does not return ...
+	;;
+	mov		ar.pfs=loc0
+	mov 		rp=loc1
+	;;
+	mov		r8=r0
 	br.ret.sptk.many rp
+	;;
 END(mca_handler_bhhook)

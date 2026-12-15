@@ -8,16 +8,14 @@
  * understand what is happening here
  */
 
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
-#include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/kallsyms.h>
 
 #include <asm/uaccess.h>
 #include <asm/assembly.h>
-#include <asm/asm-offsets.h>
-#include <asm/ptrace.h>
 
 #include <asm/unwind.h>
 
@@ -28,8 +26,6 @@
 #define dbg(x...)
 #endif
 
-#define KERNEL_START (KERNEL_BINARY_TEXT_START)
-
 extern struct unwind_table_entry __start___unwind[];
 extern struct unwind_table_entry __stop___unwind[];
 
@@ -39,7 +35,7 @@ static spinlock_t unwind_lock;
  * we can call unwind_init as early in the bootup process as 
  * possible (before the slab allocator is initialized)
  */
-static struct unwind_table kernel_unwind_table __read_mostly;
+static struct unwind_table kernel_unwind_table;
 static LIST_HEAD(unwind_tables);
 
 static inline const struct unwind_table_entry *
@@ -170,7 +166,7 @@ void unwind_table_remove(struct unwind_table *table)
 }
 
 /* Called from setup_arch to import the kernel unwind info */
-int unwind_init(void)
+static int unwind_init(void)
 {
 	long start, stop;
 	register unsigned long gp __asm__ ("r27");
@@ -201,29 +197,6 @@ int unwind_init(void)
 	return 0;
 }
 
-#ifdef CONFIG_64BIT
-#define get_func_addr(fptr) fptr[2]
-#else
-#define get_func_addr(fptr) fptr[0]
-#endif
-
-static int unwind_special(struct unwind_frame_info *info, unsigned long pc, int frame_size)
-{
-	extern void handle_interruption(int, struct pt_regs *);
-	static unsigned long *hi = (unsigned long *)&handle_interruption;
-
-	if (pc == get_func_addr(hi)) {
-		struct pt_regs *regs = (struct pt_regs *)(info->sp - frame_size - PT_SZ_ALGN);
-		dbg("Unwinding through handle_interruption()\n");
-		info->prev_sp = regs->gr[30];
-		info->prev_ip = regs->iaoq[0];
-
-		return 1;
-	}
-
-	return 0;
-}
-
 static void unwind_frame_regs(struct unwind_frame_info *info)
 {
 	const struct unwind_table_entry *e;
@@ -242,11 +215,12 @@ static void unwind_frame_regs(struct unwind_frame_info *info)
 #ifdef CONFIG_KALLSYMS
 		/* Handle some frequent special cases.... */
 		{
-			char symname[KSYM_NAME_LEN];
+			char symname[KSYM_NAME_LEN+1];
 			char *modname;
+			unsigned long symsize, offset;
 
-			kallsyms_lookup(info->ip, NULL, NULL, &modname,
-				symname);
+			kallsyms_lookup(info->ip, &symsize, &offset,
+					&modname, symname);
 
 			dbg("info->ip = 0x%lx, name = %s\n", info->ip, symname);
 
@@ -337,15 +311,13 @@ static void unwind_frame_regs(struct unwind_frame_info *info)
 			}
 		}
 
-		if (!unwind_special(info, e->region_start, frame_size)) {
-			info->prev_sp = info->sp - frame_size;
-			if (e->Millicode)
-				info->rp = info->r31;
-			else if (rpoffset)
-				info->rp = *(unsigned long *)(info->prev_sp - rpoffset);
-			info->prev_ip = info->rp;
-			info->rp = 0;
-		}
+		info->prev_sp = info->sp - frame_size;
+		if (e->Millicode)
+			info->rp = info->r31;
+		else if (rpoffset)
+			info->rp = *(unsigned long *)(info->prev_sp - rpoffset);
+		info->prev_ip = info->rp;
+		info->rp = 0;
 
 		dbg("analyzing func @ %lx, setting prev_sp=%lx "
 		    "prev_ip=%lx npc=%lx\n", info->ip, info->prev_sp, 
@@ -372,7 +344,7 @@ void unwind_frame_init_from_blocked_task(struct unwind_frame_info *info, struct 
 	struct pt_regs *r = &t->thread.regs;
 	struct pt_regs *r2;
 
-	r2 = kmalloc(sizeof(struct pt_regs), GFP_ATOMIC);
+	r2 = (struct pt_regs *)kmalloc(sizeof(struct pt_regs), GFP_KERNEL);
 	if (!r2)
 		return;
 	*r2 = *r;
@@ -417,3 +389,5 @@ int unwind_to_user(struct unwind_frame_info *info)
 
 	return ret;
 }
+
+module_init(unwind_init);

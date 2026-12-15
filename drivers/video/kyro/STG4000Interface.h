@@ -11,8 +11,7 @@
 #ifndef _STG4000INTERFACE_H
 #define _STG4000INTERFACE_H
 
-#include <linux/pci.h>
-#include <video/kyro.h>
+struct pci_dev;
 
 /*
  * Ramdac Setup

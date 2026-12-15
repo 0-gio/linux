@@ -26,45 +26,8 @@ struct node {
 	struct sys_device	sysdev;
 };
 
-struct memory_block;
-extern struct node node_devices[];
-
 extern int register_node(struct node *, int, struct node *);
 extern void unregister_node(struct node *node);
-#ifdef CONFIG_NUMA
-extern int register_one_node(int nid);
-extern void unregister_one_node(int nid);
-extern int register_cpu_under_node(unsigned int cpu, unsigned int nid);
-extern int unregister_cpu_under_node(unsigned int cpu, unsigned int nid);
-extern int register_mem_sect_under_node(struct memory_block *mem_blk,
-						int nid);
-extern int unregister_mem_sect_under_nodes(struct memory_block *mem_blk);
-#else
-static inline int register_one_node(int nid __attribute__ ((unused)))
-{
-	return 0;
-}
-static inline int unregister_one_node(int nid __attribute__ ((unused)))
-{
-	return 0;
-}
-static inline int register_cpu_under_node(unsigned int cpu __attribute__ ((unused)), unsigned int nid __attribute__ ((unused)))
-{
-	return 0;
-}
-static inline int unregister_cpu_under_node(unsigned int cpu __attribute__ ((unused)), unsigned int nid __attribute__ ((unused)))
-{
-	return 0;
-}
-static inline int register_mem_sect_under_node(struct memory_block *mem_blk __attribute__ ((unused)), int nid __attribute__ ((unused)))
-{
-	return 0;
-}
-static inline int unregister_mem_sect_under_nodes(struct memory_block *mem_blk __attribute__ ((unused)))
-{
-	return 0;
-}
-#endif
 
 #define to_node(sys_device) container_of(sys_device, struct node, sysdev)
 

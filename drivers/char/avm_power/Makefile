@@ -1,1 +1,1 @@
-Makefile.26
+./Makefile.26

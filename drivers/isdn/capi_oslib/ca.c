@@ -1,11 +1,11 @@
-#include <linux/autoconf.h>
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/capi_oslib.h>
 #include <linux/new_capi.h>
 #include <linux/string.h>
 #include <linux/wait.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #include "capi_pipe.h"
 #include "appl.h"
 #include "ca.h"
@@ -86,7 +86,7 @@ EXPORT_SYMBOL(CA_INIT);
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #if !defined(NO_BCHANNEL)
-unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI, unsigned int WindowSize, unsigned int BlockSize __attribute__((unused))) {
+unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI, unsigned int WindowSize, unsigned int BlockSize) {
     struct _ApplData *A;
     struct _NCCIData *N;
     unsigned int      Count;
@@ -134,12 +134,10 @@ unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI, unsigned int 
                 if(A->ApplContextRelease == NULL) {
                     N->RxBuffer[n].Buffer = CA_MALLOC(A->B3BlockSize);
                 }
-#if !defined(NDEBUG)
                 if(N->RxBuffer[n].Buffer == NULL)
                     DEB_WARN("[CA_NEW_NCCI] RxBuffer[%u] = NULL (%s)\n", n, current->comm);
                 else
                     DEB_INFO("[CA_NEW_NCCI] RxBuffer[%u] = 0x%p\n", n, N->RxBuffer[n].Buffer);
-#endif /*--- #if !defined(NDEBUG) ---*/
             }
 
             /*-------------------------------------------------------------------------*\
@@ -150,19 +148,15 @@ unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI, unsigned int 
             else
                 N->TxWindowSize = WindowSize;
 
-            A->AllocBlockSize = max((unsigned int)A->B3BlockSize, (unsigned int)B3_DATA_ALLOC_SIZE);
-
             for(n = 0 ; n < N->TxWindowSize ; n++) {
                 N->TxBuffer[n].InUse  = _entry_not_used_;
                 if(A->ApplContextRelease == NULL) {
-                    N->TxBuffer[n].Buffer = CA_MALLOC(A->AllocBlockSize);
+                    N->TxBuffer[n].Buffer = CA_MALLOC(A->B3BlockSize);
                 }
-#if !defined(NDEBUG)
                 if(N->TxBuffer[n].Buffer == NULL)
                     DEB_WARN("[CA_NEW_NCCI] TxBuffer[%u] = NULL (%s)\n", n, current->comm);
                 else
                     DEB_INFO("[CA_NEW_NCCI] TxBuffer[%u] = 0x%p\n", n, N->TxBuffer[n].Buffer);
-#endif /*--- #if !defined(NDEBUG) ---*/
             }
             N->InUse      = _entry_in_use_;
             break;
@@ -230,14 +224,14 @@ void CA_FREE_NCCI(unsigned int MapperId, unsigned int NCCI) {
         }
 
         N->InUse    = _entry_not_used_;
-        for(n = 0 ; n < (int)N->RxWindowSize ; n++) {
+        for(n = 0 ; n < N->RxWindowSize ; n++) {
             N->RxBuffer[n].InUse  = _entry_not_used_;
             if((A->ApplContextRelease == NULL) && (N->RxBuffer[n].Buffer)) {
                 CA_FREE(N->RxBuffer[n].Buffer);
                 N->RxBuffer[n].Buffer = NULL;
             }
         }
-        for(n = 0 ; n < (int)N->TxWindowSize ; n++) {
+        for(n = 0 ; n < N->TxWindowSize ; n++) {
             N->TxBuffer[n].InUse  = _entry_not_used_;
             if((A->ApplContextRelease == NULL) && (N->TxBuffer[n].Buffer)) {
                 CA_FREE(N->TxBuffer[n].Buffer);
@@ -378,10 +372,8 @@ unsigned char *CA_NEW_DATA_B3_REQ(unsigned int MapperId, unsigned int NCCI) {
             break;
         }
     }
-#if !defined(NDEBUG)
     if(Index == N->TxWindowSize)
         DEB_WARN("CA_NEW_DATA_B3_REQ: MapperId %d NCCI %x no free buffer\n", MapperId, NCCI);
-#endif/*--- #if !defined(NDEBUG) ---*/
 
     up(&A->Sema);
     /*--- DEB_INFO("CA_NEW_DATA_B3_REQ: done "); ---*/

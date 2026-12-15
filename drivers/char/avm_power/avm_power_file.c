@@ -19,7 +19,7 @@
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-#include <linux/autoconf.h>
+#include <linux/config.h>
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -28,7 +28,7 @@
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
-#include <linux/ioport.h>
+#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
@@ -37,9 +37,6 @@
 #include <linux/file.h>
 #include <linux/avm_power.h>
 #include <linux/avm_event.h>
-#include <linux/netdevice.h>
-#include <linux/mm.h>
-#include <linux/swap.h>
 /*--- #include <asm/semaphore.h> ---*/
 #include <asm/errno.h>
 /*--- #include <linux/wait.h> ---*/
@@ -49,41 +46,18 @@
 #include "avm_power.h"
 #include "wyatt_earp.h"
 
-#if defined(CONFIG_MIPS_UR8)
-#include <asm/mach-ur8/hw_gpio.h>
-#include <asm/mach-ur8/hw_irq.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)
-#include <asm/mach-ur8/ur8_clk.h>
-#endif
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-#include <linux/avm_profile.h>
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
-#if defined(CONFIG_AVM_PA)
-#include <linux/avm_pa.h>
-#endif /*--- defined(CONFIG_AVM_PA) ---*/
-
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
-
-/*--- fiktive Werte: ---*/
-#define MIN_SYSTEMCLK           120000000
-#define STD_SYSTEMCLK           120000000
-#define MAX_SYSTEMCLK           120000000
-
-#define STD_DSPCLK              360000000
-#define MAX_DSPCLK              360000000
-
-#define STD_MIPSCLK             360000000
-#define MAX_MIPSCLK             360000000
-
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-#define AVM_POWER_UDEV
-#endif/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
 #include <linux/cdev.h>
 #include <asm/mach_avm.h>
 #define LOCAL_MAJOR     AVM_POWER_MAJOR
+#else
+#include <linux/devfs_fs_kernel.h>
+#include <asm/smplock.h>
+#define LOCAL_MAJOR     0
+static devfs_handle_t avm_power_devfs_handle;
+#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -104,119 +78,137 @@ MODULE_LICENSE("GPL");
 #define CMD_MODE     "MODE"
 #define WE_CMD_MODE  "WE_MODE"
 #define PMINFO_MODE  "PMINFO_MODE"
-#define PMINFO_SET   "PMINFO_SET"
 #define ETH_MODE     "ETH_MODE"
-#define IDLE_MODE    "IDLE_MODE"
-#define LOAD_MODE    "LOAD_MODE"
 
 static volatile struct _power_managment_clients *PwClientAnker;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
 static spinlock_t avm_power_lock = SPIN_LOCK_UNLOCKED;
+#endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
 
-#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_FUSIV)
 static unsigned int WyattEarpMode = 0x1FFF;
-#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_FUSIV) ---*/
-
-int avm_power_disp_loadrate = 0; 
-#define ETH_THROTTLE_DEMAND     (0x1 << 2)
-#define ETH_THROTTLE_ACTIVE     (0x1 << 3)
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _telefonieprofile {
-    void *handle;
-    unsigned int on;
-    unsigned int dectsyncmode;
-} telefonevent;
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _powermanagment_status_event {
-    void *handle;
-    int dsl_status;
-} powermanagment_status_event;
-
-#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-static void avmevent_telefonprofile_notify(void *context, enum _avm_event_id id);
-static void avm_event_powermanagment_status_notify(void *context, enum _avm_event_id id);
-#endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
-
-#if defined(DECTSYNC_PATCH)
-#include "dectsync.h"
-#endif/*--- #if defined(DECTSYNC_PATCH) ---*/
-
-#if defined(POWERMANAGEMENT_THROTTLE_ETH)
-int limit_set_eth(struct _power_managment_ressource_info *pm_info, unsigned int eth_idx, unsigned int force);
-#endif/*--- #if defined(POWERMANAGEMENT_THROTTLE_ETH) ---*/
+static int avm_power_dspboost;
 
 /*-------------------------------------------------------------------------------------*\
  * Liste von registrierten Treibern, die den PowermanagmentCallback-Befehl bekommen
 \*-------------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry dslmode_entries[] =  {
-#if defined(CONFIG_MIPS_UR8)
-    { "speedstep",AVM_PM_CB_IGNORE,                   0 },  /*--- kein Aendern der CPU-Frequenz per governor erlauben ---*/
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
-    { "adsl_event", AVM_PM_CB_UNINSTALLED_OR_FAILED, 10 },  /*--- DSL an: erzeuge Event ---*/
-    { "adsl",       AVM_PM_CB_UNINSTALLED_OR_FAILED, 10 },  /*--- DSL an ---*/
+    { "speedup", AVM_PM_CB_IGNORE,                 0 },  /*--- idleabhängiges Speedup-Control FastSpeed wird durch ATA-Abfrage verhindert ---*/
+    { "adsl"   , AVM_PM_CB_UNINSTALLED_OR_FAILED, 10 },     /*--- DSL an ---*/
     { NULL, 0, 0 }
 };
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry atamode_entries[] =  {
-    { "adsl_event",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 1 },   /*--- DSL komplett aus: erzeuge Event ---*/
-    { "adsl",        AVM_PM_CB_IGNORE,                1 },   /*--- DSL komplett aus ---*/
-#if defined(CONFIG_MIPS_UR8)
-    { "speedstep", AVM_PM_CB_IGNORE,                  1 },   /*--- Aendern der CPU-Frequenz per governor erlaubt ---*/
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
+    { "speedup", AVM_PM_CB_IGNORE,                0 },   /*--- idleabhängiges Speedup-Control an ---*/
+    { "adsl",    AVM_PM_CB_UNINSTALLED_OR_FAILED, 1 },   /*--- DSL komplett aus ---*/
     { NULL, 0, 0 }
 };
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry vdslmode_entries[] =  {
-#if defined(CONFIG_MIPS_UR8)
-    { "speedstep", AVM_PM_CB_IGNORE,                 0 },     /*--- kein Aendern der CPU-Frequenz per governor erlaubt ---*/
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
-    { "adsl_event",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 10 },     /*--- VDSL oder DSL (FUSIV) an: erzeuge Event ---*/
-    { "adsl",        AVM_PM_CB_IGNORE,                 3 },     /*--- (VDSL) OHIO/UR8-DSL aus aber Spannung an ---*/
-    { NULL, 0, 0 }
-};
-
-#if defined(CONFIG_MIPS_UR8)
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry powerup_wlan_entries[] =  {
-    { "wlanboost",  AVM_PM_CB_IGNORE, 0x01 },        /*--- DSP Spannung auf 1.2 V) 7212 ---*/
+    { "speedup", AVM_PM_CB_IGNORE,                0x80 },     /*--- kein idleabhängiges Speedup-Control ??? ---*/ 
+    { "adsl",    AVM_PM_CB_UNINSTALLED_OR_FAILED, 3 },        /*--- DSL aus aber Spannung an ---*/
     { NULL, 0, 0 }
 };
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry powerdown_wlan_entries[] =  {
-    { "wlanboost",  AVM_PM_CB_IGNORE, 0x00 },        /*--- DSP Spannung auf 1.2 V) 7212 ---*/
+static struct _power_managment_dest_entry dspboost_entries[] =  {
+    { "dspboost",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 1 },        /*--- DSP auf 250 MHz (inklusive Spannung auf 1.65 V) ---*/
     { NULL, 0, 0 }
 };
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
+
+/*-------------------------------------------------------------------------------------*\
+ * Experimentell: unterstuetze bei OHIO 300 MHz DSP (150 MHz Systemclock)
+\*-------------------------------------------------------------------------------------*/
+static struct _power_managment_dest_entry dspmaxboost_entries[] =  {
+    { "piglet",   AVM_PM_CB_FAILED | AVM_PM_LOCK,  0x81 },     /*--- Piglet-Clock abfragen + Codec-Stop, wenn nicht registriert: ignore ---*/
+    { "dspboost", AVM_PM_CB_IGNORE, 0x2 },                     /*--- DSP auf 300 MHz (inklusive Spannung auf 1.65 V) ---*/
+    { "speedup",  AVM_PM_CB_IGNORE, 0x81 },                    /*--- kein idleabhängiges Speedup-Control (Systemclock auf Maximum) ---*/ 
+    { "piglet",   AVM_PM_CB_FAILED, 0x1 },                     /*--- Piglet-Clock aendern, wenn nicht registriert: ignore ---*/
+    { NULL, 0, 0 }
+};
+
+/*-------------------------------------------------------------------------------------*\
+\*-------------------------------------------------------------------------------------*/
+static struct _power_managment_dest_entry dspnormal_entries[] =  {
+    { "dspboost",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0 },        /*--- DSP auf 200 MHz (inklusive Spannung auf 1.5 V) ---*/
+    { NULL, 0, 0 }
+};
+
+/*-------------------------------------------------------------------------------------*\
+\*-------------------------------------------------------------------------------------*/
+static struct _power_managment_dest_entry dspnormalreset_entries[] =  {
+    { "dspboost",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x80 },        /*--- DSP auf 200 MHz (inklusive Spannung auf 1.5 V) + Reset des Subsystems! ---*/
+    { NULL, 0, 0 }
+};
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry updatemode_entries[] =  {
-    { "speedstep", AVM_PM_CB_IGNORE,                 0 },     /*--- kein Aendern der CPU-Frequenz per governor erlaubt ---*/
+    { "speedup", AVM_PM_CB_IGNORE, 0x80 },                    /*--- kein idleabhängiges Speedup-Control ---*/ 
     { NULL, 0, 0 }
 };
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry speedstepstatus_entries[] =  {
-    { "speedstep",    AVM_PM_CB_IGNORE,                   0x80 },  /*--- Speedstep-Sema: per printk ausgeben ---*/
+
+/*-------------------------------------------------------------------------------------*\
+ * Umschalten der Takte und Piglet-Umsetzung hat Atomar zu erfolgen!
+ * erste Piglet-Aufruf fragt Möglichkeit ab, und stoppt bei Erfolg die Codecs!
+\*-------------------------------------------------------------------------------------*/
+static struct _power_managment_dest_entry fast_speed_entries[] =  {
+    { "adsl", AVM_PM_CB_UNINSTALLED_OR_FAILED,    20   },     /*--- nur Request: DSL im ATA-Mode ? ---*/
+    { "speedup", AVM_PM_CB_FAILED,               0x401 },     /*--- Abfrage, ob momentan fastspeed freigeschaltet ---*/
+    { "piglet",  AVM_PM_CB_FAILED | AVM_PM_LOCK,  0x81 },     /*--- Piglet-Clock abfragen + Codec-Stop, wenn nicht registriert: ignore ---*/
+    { "speedup", AVM_PM_CB_UNINSTALLED_OR_FAILED, 1    },     /*--- Clocks aendern ---*/
+    { "piglet",  AVM_PM_CB_FAILED,                1    },     /*--- Piglet-Clock aendern, wenn nicht registriert: ignore ---*/
     { NULL, 0, 0 }
 };
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry speedstepon_entries[] =  {
-    { "speedstep",    AVM_PM_CB_IGNORE,                   0x21 },  /*--- Speedstep-Sema: hochzaehlen ---*/
+
+/*-------------------------------------------------------------------------------------*\
+ * Umschalten der Takte und Piglet-Umsetzung hat Atomar zu erfolgen!
+ * erste Piglet-Aufruf fragt Möglichkeit ab, und stoppt bei Erfolg die Codecs!
+\*-------------------------------------------------------------------------------------*/
+static struct _power_managment_dest_entry normal_speed_entries[] =  {
+    { "piglet",  AVM_PM_CB_FAILED | AVM_PM_LOCK,  0x80 },   /*--- Piglet-Clock abfragen + Codec-Stop, wenn nicht registriert: ignore ---*/
+    { "speedup", AVM_PM_CB_UNINSTALLED_OR_FAILED, 0    },   /*--- Clocks auf normal ---*/
+    { "piglet",  AVM_PM_CB_FAILED,                0    },   /*--- Piglet-Clock aendern ---*/
     { NULL, 0, 0 }
 };
-static struct _power_managment_dest_entry speedstepoff_entries[] =  {
-    { "speedstep",    AVM_PM_CB_IGNORE,                   0x20 },  /*---  Speedstep-Sema: auf Defaultclock ---*/
+
+/*-------------------------------------------------------------------------------------*\
+ * Umschalten der Takte und Piglet-Umsetzung hat Atomar zu erfolgen!
+ * erste Piglet-Aufruf fragt Möglichkeit ab, und stoppt bei Erfolg die Codecs!
+\*-------------------------------------------------------------------------------------*/
+static struct _power_managment_dest_entry slow_speed_entries[] =  {
+    { "speedup", AVM_PM_CB_FAILED,               0x402 },  /*--- Abfrage, ob momentan slowspeed freigeschaltet ---*/
+    { "piglet",  AVM_PM_CB_FAILED  | AVM_PM_LOCK, 0x82 },  /*--- Piglet-Clock abfragen + Codec-Stop, wenn nicht registriert: ignore ---*/
+    { "speedup", AVM_PM_CB_UNINSTALLED_OR_FAILED, 2    },  /*--- Clocks aendern ---*/
+    { "piglet",  AVM_PM_CB_FAILED, 2 },                    /*--- Piglet-Clock aendern, wenn nicht registriert: ignore ---*/
+    { NULL, 0, 0 }
+};
+
+#if !defined(CONFIG_MIPS_AR7)
+/*-------------------------------------------------------------------------------------*\
+ * Hiermit wird die Idle-abhängige Speedaänderung überhaupt erst aktiviert  
+\*-------------------------------------------------------------------------------------*/
+static struct _power_managment_dest_entry pd_speed_on[] =  {
+    { "speedup", AVM_PM_CB_FAILED, 0x103 },    /*--- Speed-Aenderung unterstuetzten ---*/
+    { NULL, 0, 0 }
+};
+
+/*-------------------------------------------------------------------------------------*\
+ * Hiermit wird die manuelle Speedänderung aktiviert  
+\*-------------------------------------------------------------------------------------*/
+static struct _power_managment_dest_entry pd_speed_man[] =  {
+    { "speedup", AVM_PM_CB_FAILED, 0x183 },    /*--- Speed-Aenderung unterstuetzten manuelles Switching ---*/
+    { NULL, 0, 0 }
+};
+
+/*-------------------------------------------------------------------------------------*\
+\*-------------------------------------------------------------------------------------*/
+static struct _power_managment_dest_entry pd_speed_off[] =  {
+    { "speedup", AVM_PM_CB_FAILED, 0x100 },    /*--- keine Speed-Aenderung unterstuetzten ---*/
     { NULL, 0, 0 }
 };
 
@@ -224,163 +216,44 @@ static struct _power_managment_dest_entry speedstepoff_entries[] =  {
  * alles wie gehabt
 \*-------------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry telefon_profile_off[] =  {
-    { "avm_event", AVM_PM_CB_FAILED, 0x0 },                   /*--- Eventmanager bekommt telefon-profil aus mit ---*/
-#if defined(CONFIG_MIPS_UR8)
-    { "speedstep", AVM_PM_CB_IGNORE,                 0x11 },  /*--- Aendern der CPU-Frequenz per governor erlaubt ---*/
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
+    { "speedup", AVM_PM_CB_FAILED, 0x200 },                 /*--- telefon-profil-Mode aus ---*/
     { NULL, 0, 0 }
 };
 
 /*-------------------------------------------------------------------------------------*\
+ * auf Normal schalten, maximal Hochtakten erlauben (da aber auch kein runtertakten mehr)
+ * Nicht notwendig wenn Piglet-Clock unabhaengig von Systemtakt
 \*-------------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry telefon_profile_on[] =  {
-    { "avm_event", AVM_PM_CB_FAILED, 0x1 },                   /*--- Eventmanager bekommt telefon-profil an mit ---*/
-#if defined(CONFIG_MIPS_UR8)
-    { "speedstep", AVM_PM_CB_IGNORE,                 0x10 },  /*--- kein Aendern der CPU-Frequenz per governor erlaubt ---*/
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
+    { "piglet",  AVM_PM_CB_FAILED, 0x10 },                  /*--- Piglet-Clock abfragen: unabhaengig von Systemclock: ja: profil ignorieren ---*/
+    { "piglet",  AVM_PM_CB_FAILED | AVM_PM_LOCK,  0x80 },   /*--- Piglet-Clock abfragen + Codec-Stop, wenn nicht registriert: ignore ---*/
+    { "speedup", AVM_PM_CB_UNINSTALLED_OR_FAILED, 0    },   /*--- Clocks auf normal ---*/
+    { "piglet",  AVM_PM_CB_FAILED,                0    },   /*--- Piglet-Clock aendern ---*/
+    { "speedup", AVM_PM_CB_FAILED, 0x201 },                 /*--- kein speed-down (nur noch speed-up) unterstuetzen ---*/
+    { NULL, 0, 0 }
+};
+/*-------------------------------------------------------------------------------------*\
+ * alles wie gehabt
+\*-------------------------------------------------------------------------------------*/
+static struct _power_managment_dest_entry usb_profile_off[] =  {
+    { "speedup", AVM_PM_CB_FAILED, 0x800 },                 /*--- usb-profil-Mode aus ---*/
     { NULL, 0, 0 }
 };
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry usbcurrentreq_entries[] =  {
-    { "usbpower",  AVM_PM_CB_FAILED, 0x2 },         /*--- Abfrage aktueller Stromverbrauch aller USB-Hosts ----*/
-    { NULL, 0, 0 }
-};
-#if defined(CONFIG_MIPS_UR8)
 /*-------------------------------------------------------------------------------------*\
- * schaltet 5V-Versorgung USB an
+ * auf Normal schalten, maximal Hochtakten erlauben (da aber auch kein runtertakten mehr)
+ * Nicht notwendig wenn Piglet-Clock unabhaengig von Systemtakt
 \*-------------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry usbpoweron_entries[] =  {
-    { "usbpower_req",  AVM_PM_CB_FAILED, 0x1 },         /*--- Abfragen ob Power on erlaubt ----*/
-    { "usbpower",      AVM_PM_CB_FAILED, 0x1 },
+static struct _power_managment_dest_entry usb_profile_on[] =  {
+    { "piglet",  AVM_PM_CB_FAILED, 0x10 },                  /*--- Piglet-Clock abfragen: unabhaengig von Systemclock: ja: profil ignorieren ---*/
+    { "piglet",  AVM_PM_CB_FAILED | AVM_PM_LOCK,  0x80 },   /*--- Piglet-Clock abfragen + Codec-Stop, wenn nicht registriert: ignore ---*/
+    { "speedup", AVM_PM_CB_UNINSTALLED_OR_FAILED, 0    },   /*--- Clocks auf normal ---*/
+    { "piglet",  AVM_PM_CB_FAILED,                0    },   /*--- Piglet-Clock aendern ---*/
+    { "speedup", AVM_PM_CB_FAILED, 0x801 },                 /*--- keine speed-Aenderung unterstuetzen (USB-Treiber) ---*/
     { NULL, 0, 0 }
 };
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry usbpoweroff_entries[] =  {
-    { "usbpower_req",  AVM_PM_CB_FAILED, 0x0 },         /*--- Abfrage ob Power off erlaubt ----*/
-    { "usbpower",     AVM_PM_CB_FAILED, 0x0 },
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry powerdown_isdnab_entries[] =  {
-    { "piglet",  AVM_PM_CB_FAILED, 0x100 },         /*--- 40 V ausschalten ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry powerup_isdnab_entries[] =  {
-    { "piglet",  AVM_PM_CB_FAILED, 0x101 },         /*--- 40 V anschalten ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry powerdown_slic1_entries[] =  {
-    { "isdn",  AVM_PM_CB_FAILED, 0x10 },         /*--- ueber PCM-Register ausschalten ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry powerup_slic1_entries[] =  {
-    { "isdn",  AVM_PM_CB_FAILED, 0x11 },         /*--- ueber PCM-Register anschalten ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry powerdown_slic2_entries[] =  {
-    { "isdn",  AVM_PM_CB_FAILED, 0x20 },         /*--- ueber PCM-Register ausschalten ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry powerup_slic2_entries[] =  {
-    { "isdn",  AVM_PM_CB_FAILED, 0x21 },         /*--- ueber PCM-Register anschalten ---*/
-    { NULL, 0, 0 }
-};
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry speedstep_status_entries[] =  {
-    { "speedstep",AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x40 },        /*---  Speedstep Status abfragen ! ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry pcmlinkbus_stop_entries[] =  {
-    { "pcmlink",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x0 },        /*---  PCM-Bus deaktivieren ---*/
-    { "speedstep",AVM_PM_CB_IGNORE,               0x20 },        /*---  Speedstep aus: anschliessend noch Status-Abfrage notwendig (da asynchron) ! ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry pcmlinkbus_start_entries[] =  {
-    { "pcmlink",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x1 },         /*---  PCM-Bus reaktivieren ---*/
-    { "speedstep",AVM_PM_CB_IGNORE,               0x21 },         /*---  Speedstep reaktivieren ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry pots_load_entries[] =  {
-    { "piglet",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x200 },        /*--- checke ob 2 Bitfiles ueberhaupt existent ---*/
-    { "piglet",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x203 },        /*--- nur wenn TE aktuell Wechsel notwendig ---*/
-    { "pcmlink",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x0 },         /*---  PCM-Bus deaktivieren ---*/
-    { "piglet",   AVM_PM_CB_IGNORE, 0x210 },                      /*--- lade POTS-File ---*/
-    { "pcmlink",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x1 },         /*--- PCMBus reaktivieren ---*/
-    { "isdn",     AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x100 },       /*--- TE-DKanal aus (inkl. Slot austragen) ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry te_load_entries[] =  {
-    { "piglet",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x200 },        /*--- checke ob 2 Bitfiles ueberhaupt existent ---*/
-    { "piglet",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x202 },        /*--- nur wenn POTS aktuell Wechsel notwendig ---*/
-    { "pcmlink", AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x0 },         /*---  PCM-Bus deaktivieren ---*/
-    { "piglet",  AVM_PM_CB_IGNORE, 0x211 },                       /*--- lade TE-File ---*/
-    { "pcmlink",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x1 },         /*--- PCMBus reaktivieren ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry te_reload_entries[] =  {
-    { "piglet",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x200 },        /*--- checke ob 2 Bitfiles ueberhaupt existent ---*/
-    { "piglet",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x203 },        /*--- nur wenn TE aktuell reload notwendig ---*/
-    { "pcmlink", AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x0 },          /*---  PCM-Bus deaktivieren ---*/
-    { "piglet",  AVM_PM_CB_IGNORE, 0x213 },                       /*--- lade TE-File (force) ---*/
-    { "pcmlink",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x1 },         /*--- PCMBus reaktivieren ---*/
-    { "isdn",     AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x100 },       /*--- TE-DKanal komplett aus -> triggert Reinitialisierung ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry pots_reload_entries[] =  {
-    { "piglet",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x200 },        /*--- checke ob 2 Bitfiles ueberhaupt existent ---*/
-    { "piglet",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x202 },        /*--- nur wenn POTS aktuell reload notwendig ---*/
-    { "pcmlink", AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x0 },         /*---  PCM-Bus deaktivieren ---*/
-    { "piglet",  AVM_PM_CB_IGNORE, 0x212 },                       /*--- lade POTS-File (force) ---*/
-    { "pcmlink",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x1 },         /*--- PCMBus reaktivieren ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry tepots_switchauto_entries[] =  {
-    { "piglet",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x204 },        /*--- AutoMode an ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry tepots_switchmanu_entries[] =  {
-    { "piglet",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x205 },        /*----AutoMode aus ---*/
-    { NULL, 0, 0 }
-};
-/*--------------------------------------------------------------------------------*\
- * wird vom pcmlink-Treiber ausgewertet:
-\*--------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry teactive_entries[] =  {
-    { "piglet",  AVM_PM_CB_FAILED, 0x201 },
-    { NULL, 0, 0 }
-};
+#endif/*--- #if !defined(CONFIG_MIPS_AR7) ---*/
+
 /*-------------------------------------------------------------------------------------*\
  * powermode mit nachfolgender Powermanagment-Treiber-Liste
 \*-------------------------------------------------------------------------------------*/
@@ -389,59 +262,42 @@ static struct _power_managment power[] = {
     { "ata",                    atamode_entries,        PM_ACESS_ALL},
     { "vdsl",                   vdslmode_entries,       PM_ACESS_ALL},        /*--- im VDSL-Mode DSL auf ATA stellen ---*/
     { "update",                 updatemode_entries,     PM_ACESS_ALL},
-    { "speedstep_status",       speedstepstatus_entries,PM_ACESS_APPL},
-    { "speedstep_on",           speedstepon_entries,    PM_ACESS_APPL},
-    { "speedstep_off",          speedstepoff_entries,   PM_ACESS_APPL},
-    { "telefon_profile_on",     telefon_profile_on,     PM_ACESS_ALL},   /*--- schalte auf normalspeed - niemals runter  ---*/ 
+#if !defined(CONFIG_MIPS_AR7)
+    /*--- beim Sangam unterstuetzen wir kein Runtertakten (geht zwar aber nicht ausreichend untersucht!) ---*/
+    { "fastspeed",              fast_speed_entries,     PM_ACESS_ALL},
+    { "normalspeed",            normal_speed_entries,   PM_ACESS_ALL},
+    { "slowspeed",              slow_speed_entries,     PM_ACESS_ALL},
+    { "telefon_profile_on",     telefon_profile_on,     PM_ACESS_ALL},   /*--- schalte auf normalspeed - niemals runter (maximal hoch) ---*/ 
     { "telefon_profile_off",    telefon_profile_off,    PM_ACESS_ALL},   /*--- vorhergehendes Profil ---*/
-#if defined(CONFIG_MIPS_UR8)
-    { "usb_poweron",            usbpoweron_entries,       PM_ACESS_ALL},
-    { "usb_poweroff",           usbpoweroff_entries,      PM_ACESS_ALL},
-    { "powerdown_isdnab",       powerdown_isdnab_entries, PM_ACESS_ALL},
-    { "powerup_isdnab",         powerup_isdnab_entries,   PM_ACESS_ALL},
-    { "powerdown_slic1",        powerdown_slic1_entries,  PM_ACESS_ALL},
-    { "powerup_slic1",          powerup_slic1_entries,    PM_ACESS_ALL},
-    { "powerdown_slic2",        powerdown_slic2_entries,  PM_ACESS_ALL},
-    { "powerup_slic2",          powerup_slic2_entries,    PM_ACESS_ALL},
-    { "wlan_booston",           powerup_wlan_entries,     PM_ACESS_ALL},    /*--- anheben der Spannung 7212 auf 1.2V ---*/
-    { "wlan_boostoff",          powerdown_wlan_entries,   PM_ACESS_ALL},
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
-    { "usb_current_req",        usbcurrentreq_entries,    PM_ACESS_ALL},
-    { "speedstep_status",       speedstep_status_entries, PM_ACESS_ALL},
-    { "pcmlink_bus_off",        pcmlinkbus_stop_entries,  PM_ACESS_DRIVER},
-    { "pcmlink_bus_on",         pcmlinkbus_start_entries, PM_ACESS_DRIVER},
-    { "pots_load",              pots_load_entries,        PM_ACESS_ALL},
-    { "te_load",                te_load_entries,          PM_ACESS_ALL},
-    { "te_reload",              te_reload_entries,        PM_ACESS_ALL},
-    { "pots_reload",            pots_reload_entries,      PM_ACESS_ALL},
-    { "tepots_switchauto",      tepots_switchauto_entries, PM_ACESS_ALL},
-    { "tepots_switchmanu",      tepots_switchmanu_entries, PM_ACESS_ALL},
-    { "te_active",              teactive_entries,          PM_ACESS_ALL},    /*--- die letzten werden die ersten sein (wird alle 8 msec aufgerufen) ---*/
-    { NULL, NULL, 0}
+    { "usb_profile_on",         usb_profile_on,         PM_ACESS_DRIVER},   /*--- schalte auf normalspeed - niemals takten ---*/ 
+    { "usb_profile_off",        usb_profile_off,        PM_ACESS_DRIVER},   /*--- vorhergehendes Profil ---*/
+    { "pd_speed_on",            pd_speed_on,            PM_ACESS_ALL},
+    { "pd_speed_off",           pd_speed_off,           PM_ACESS_ALL},
+    { "pd_speed_man",           pd_speed_man,           PM_ACESS_DRIVER},   /*--- nur intern, um manulles Switchen anzuschalten ---*/
+#endif/*--- #if !defined(CONFIG_MIPS_AR7) ---*/
+    { "dsp_normalreset",        dspnormalreset_entries, PM_ACESS_DRIVER},    /*--- nur vom ATM-Treiber aufrufen ---*/
+    { "dsp_normal",             dspnormal_entries,      PM_ACESS_DRIVER},    /*--- nur vom ATM-Treiber aufrufen ---*/
+    { "dsp_boost",              dspboost_entries,       PM_ACESS_DRIVER},    /*--- nur vom ATM-Treiber aufrufen ---*/    
+    { "dsp_maxboost",           dspmaxboost_entries,    PM_ACESS_ALL},
+    { NULL, NULL}
 };
+
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 static int avm_power_open(struct inode *, struct file *);
 static int avm_power_close(struct inode *, struct file *);
-static int avm_power_event_Callback(int state);
-static int avm_power_adsl_event_Callback(int state);
-static int avm_power_speedstep_Callback(int state);
-#if defined(CONFIG_MIPS_UR8)
-static int avm_power_wlan_Callback(int state);
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
-static int avm_power_usb_Callback(int state);
-
+static int avm_power_dspboost_Callback(int state);
 static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *write_pos);
 static struct _power_managment_dest_entry *find_powermode(char *powermode, unsigned int access);
 static void avm_power_writeformaterror(char *text);
 static struct _power_managment_clients *find_pwclient_by_name(char *client_name);
 static int powermode_action(struct _power_managment_dest_entry *powermodetab);
+static int avm_power_boost_allowed(void);
 static int powermode_action_nolist(char *client_name, int State);
 
 #ifdef CONFIG_AVM_POWERMETER
 static void pm_ressourceinfo_init(void);
-static void pm_ressourceinfo_parse(char *line);
 static void pm_ressourceinfo_scriptparse(char *line);
 static struct _power_managment_ressource_info pm_ressourceinfo;
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
@@ -465,21 +321,32 @@ struct file_operations avm_power_fops = {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-__inline static unsigned long LOCK(void) {
+static __inline int LOCK(void) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
     unsigned long flags;
     spin_lock_irqsave(&avm_power_lock, flags);
+#else/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
+    int flags;
+
+	save_flags(flags);
+	cli();
+#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
     return flags;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-__inline static void UNLOCK(unsigned long flags) {
+static __inline void UNLOCK(int flags) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
 	spin_unlock_irqrestore(&avm_power_lock, flags);
+#else/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
+    restore_flags(flags);
+#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------_--------------------*/
-__inline static int avm_power_write_check_special_char(char **p, char check_char) {
+static __inline int avm_power_write_check_special_char(char **p, char check_char) {
     SKIP_SPACES(*p); /* ggf. spaces */
     if(**p != check_char) 
         return 1;
@@ -489,7 +356,7 @@ __inline static int avm_power_write_check_special_char(char **p, char check_char
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static __inline int avm_power_write_find_special_char(char **p, char check_char) {
-    while(**p && **p != check_char) {
+    while(*p && **p && **p != check_char) {
         (*p)++;
     }
     if(**p != check_char) 
@@ -497,75 +364,88 @@ static __inline int avm_power_write_find_special_char(char **p, char check_char)
     (*p)++;
     return 0;
 }
-#if defined(CONFIG_MIPS_UR8)
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct resource avmpower_gpioressource[] = {
-{
-    .name  = "usb_power",
-    .flags = IORESOURCE_IO,		 
-    .start = GPIO_BIT_DRVVBUS,
-    .end   = GPIO_BIT_DRVVBUS,
-}
-#if defined(DECTSYNC_PATCH)
-,{
-    .name  = "dectsync",
-    .flags = IORESOURCE_IO,		 
-    .start = DECT_SYNCGPIO,
-    .end   = DECT_SYNCGPIO,
-}
-#endif/*--- #if defined(DECTSYNC_PATCH) ---*/
-};
-static unsigned int gRequestAvmPower_ok;
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int avmpower_requestinit(void) {
-    unsigned int i;
-    if(gRequestAvmPower_ok == 0) {
-        for(i = 0; i < sizeof(avmpower_gpioressource) / sizeof(struct resource); i++) {
-            if(request_resource(&gpio_resource, &avmpower_gpioressource[i])) {
-                printk(KERN_ERR"[avmpower_init]ERROR: avmpower-resource %d gpio %u-%u not available\n", i, (unsigned int)avmpower_gpioressource[i].start, (unsigned int)avmpower_gpioressource[i].end);
-                return 1;
-            }
-        }
-        gRequestAvmPower_ok = 1;
+#if 0
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+int avm_power_load_config(void) {
+    static struct file *filp;
+    unsigned char *buffer;
+    unsigned int configLength = 0, bytesRead;
+    mm_segment_t oldfs;  
+    char *p;
+    char filename[] = "/etc/power.conf";
+
+    buffer = kmalloc(4096, GFP_KERNEL);
+    if(buffer == NULL) {
+        DEB_ERR("[avm_power] avm_power_load_config: Could not allocate memory for config file!\n");
+        return -1;
     }
+  
+    filp = filp_open(filename, 00, O_RDONLY);
+    if(IS_ERR(filp)) {
+        DEB_ERR("[avm_power_load_config] Could not open config file\n");
+        return -EACCES;
+    }
+  
+    if(filp->f_dentry != NULL) {
+        if(filp->f_dentry->d_inode != NULL) {
+            configLength = (unsigned int)filp->f_dentry->d_inode->i_size + 0x200;
+        }
+    }
+  
+    if (filp->f_op->read == NULL) {
+        return -EACCES; /* File(system) doesn't allow reads */
+    }
+         
+    /* Disable parameter checking */
+    oldfs = get_fs();
+    set_fs(KERNEL_DS);
+  
+    /* Now read bytes from postion "StartPos" */
+    filp->f_pos = 0;
+  
+    bytesRead = filp->f_op->read(filp, buffer, configLength, &filp->f_pos);
+  
+    DEB_INFO("[avm_power_load_config] file length = %d\n", bytesRead);
+  
+    set_fs(oldfs);
+    /* Close the file */
+    fput(filp);
+
+    p = buffer;
+    while(bytesRead) {
+        ssize_t written;
+
+        written = avm_power_write(NULL, (const char *) p, bytesRead, (loff_t *) NULL);
+        if(written > 0) {
+            p += written;
+            bytesRead -= written;
+        } else {
+            DEB_ERR("[avm_power_load_config] Syntax error in power config file %s at \"%.20s\"\n",
+                    filename, p);
+            break;
+        }
+    }
+    
+    kfree(buffer);
+
     return 0;
 }
-#ifdef CONFIG_AVM_POWER_MODULE
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void avmpower_requestrelease(void) {
-    unsigned int i;
-    if(gRequestAvmPower_ok == 1) {
-        for(i = 0; i < sizeof(avmpower_gpioressource) / sizeof(struct resource); i++) {
-            release_resource(&avmpower_gpioressource[i]);
-        }
-        gRequestAvmPower_ok = 0;
-    }
-}
-#endif/*--- #ifdef CONFIG_AVM_POWER_MODULE ---*/
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
+/*--- late_initcall(avm_power_load_config); ---*/
+#endif
+
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 int __init avm_power_init(void) {
+#   if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
     int reason;
+#   endif /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
 
-#if defined(CONFIG_MIPS_UR8)
-    if(avmpower_requestinit()) {
-        panic("[avmpower]bye bye - can't initialize avmpower-interface!\n"); 
-        return -ERESTARTSYS;
-    }
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
-
-    spin_lock_init(&avm_power_lock);
-#if defined(AVM_POWER_UDEV)
-    reason = alloc_chrdev_region(&avm_power.device, 0, 1, MODULE_NAME);
-#else /*--- #if defined(AVM_POWER_UDEV) ---*/
     DEB_INFO("[avm_power] register_chrdev_region()\n");
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
+    spin_lock_init(&avm_power_lock);
     avm_power.device = MKDEV(LOCAL_MAJOR, 0);
     reason = register_chrdev_region(avm_power.device, 1, MODULE_NAME);
-#endif
     if(reason) {
         DEB_ERR("[avm_power] register_chrdev_region failed: reason %d!\n", reason);
         return -ERESTARTSYS;
@@ -579,60 +459,38 @@ int __init avm_power_init(void) {
 	avm_power.cdev->owner = avm_power_fops.owner;
 	avm_power.cdev->ops = &avm_power_fops;
 	kobject_set_name(&(avm_power.cdev->kobj), MODULE_NAME);
+#else
+    avm_power.device = register_chrdev( LOCAL_MAJOR/*--- dynamic major ---*/, MODULE_NAME, &avm_power_fops);
+    if(avm_power.device < 1) {
+        DEB_ERR("[%s]: register_chrdrv failed: reason %d\n", MODULE_NAME, avm_power.device);
+        MOD_DEC_USE_COUNT;
+        return -ERESTARTSYS;
+    }
+#endif
 		
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
 	if(cdev_add(avm_power.cdev, avm_power.device, 1)) {
         kobject_put(&avm_power.cdev->kobj);
         unregister_chrdev_region(avm_power.device, 1);
         DEB_ERR("[avm_power] cdev_add failed!\n");
         return -ERESTARTSYS;
     }
-#if defined(AVM_POWER_UDEV)
-    /*--- Geraetedatei anlegen: ---*/
-    avm_power.osclass = class_create(THIS_MODULE, MODULE_NAME);
-    device_create(avm_power.osclass, NULL, 1, NULL, "%s%d", "power", 0);
-#endif/*--- #if defined(AVM_POWER_UDEV) ---*/
-
-
-#if defined(CONFIG_MIPS_UR8)
-    PowerManagmentRegister("wlanboost", avm_power_wlan_Callback);        /*--- für die 7212 ---*/
-    avm_gpio_ctrl(GPIO_BIT_DRVVBUS, GPIO_PIN, GPIO_OUTPUT_PIN);
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
-    PowerManagmentRegister("usbpower", avm_power_usb_Callback);
-
+#else
+    avm_power_devfs_handle = devfs_register(NULL, MODULE_NAME,
+                                        DEVFS_FL_DEFAULT, avm_power.device, 0,
+                                	    S_IFCHR | S_IRUGO | S_IWUSR, &avm_power_fops, NULL);
+    if(avm_power_devfs_handle == NULL) {
+        DEB_ERR("%s: avm_power_file: devfs_register(%s, %u ...) failed \n", MODULE_NAME, MODULE_NAME, 0);
+        MOD_DEC_USE_COUNT;
+        return -ENOMEM;
+    }
+#endif
+    avm_power_dspboost = avm_power_boost_allowed();
+    PowerManagmentRegister("dspboost", avm_power_dspboost_Callback);
 #ifdef CONFIG_AVM_POWERMETER
     pm_ressourceinfo_init();
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
-
-#if defined(CONFIG_MIPS_FUSIV)
-    {
-        extern void Wyatt_Earp_Init_GPIO(void);
-        Wyatt_Earp_Init_GPIO();
-    }
-#endif /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
-
-    PowerManagmentRegister("avm_event", avm_power_event_Callback);
-#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-    telefonevent.handle =  avm_event_source_register( "telefonprofile", (
-                           (((unsigned long long) 1) << avm_event_id_telefonprofile)),
-                           avmevent_telefonprofile_notify,
-						   &telefonevent
-						   );
-    powermanagment_status_event.handle = avm_event_source_register( "powermanagment_status", (
-                           (((unsigned long long) 1) << avm_event_id_powermanagment_status)),
-                           avm_event_powermanagment_status_notify,
-						   &powermanagment_status_event
-						   );
-#endif
-    PowerManagmentRegister("adsl_event", avm_power_adsl_event_Callback);        /*--- nun wird zusaetzlich ein Event erzeugt ---*/
     DEB_INFO("[avm_power]: major %d (success)\n", MAJOR(avm_power.device));
-    pm_ressourceinfo.speedstep_state = 0x2 | 0x8;    /*--- speedstep auch ohne Telefonapplikation ---*/
-#if defined(CONFIG_LANTIQ)
-    pm_ressourceinfo.speedstep_state |= 0x1;    /*--- speedstep unabhaengig von DSL ---*/
-#endif/*--- #if defined(CONFIG_LANTIQ) ---*/
-    pm_ressourceinfo.speedstep_sema = -1;
-    PowerManagmentRegister("speedstep", avm_power_speedstep_Callback);
-
-    avm_powermanager_load_control_set(0, 1);
     return 0;
 }
 module_init(avm_power_init);
@@ -644,35 +502,22 @@ static void pm_ressourceinfo_exit(void);
 
 void __exit avm_power_cleanup(void) {
     DEB_INFO("[avm_power]: unregister_chrdev(%u)\n", MAJOR(avm_power.device));
-#if defined(AVM_POWER_UDEV)
-    device_destroy(avm_power.osclass, 1);
-    class_destroy(avm_power.osclass);
-#endif/*--- #if defined(AVM_POWER_UDEV) ---*/
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
     cdev_del(avm_power.cdev); /* Delete char device */
     unregister_chrdev_region(avm_power.device, 1);
-    pm_ressourceinfo_exit();
-
-#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-    if(telefonevent.handle) { 
-      avm_event_source_release(telefonevent.handle);
-      telefonevent.handle = NULL;
-    }
-    if(powermanagment_status_event.handle) { 
-      avm_event_source_release(powermanagment_status_event.handle);
-      powermanagment_status_event.handle = NULL;
-    }
+#else
+    devfs_unregister(avm_power_devfs_handle);
+    devfs_unregister_chrdev(avm_power.device, "avm_power");
 #endif
-#if defined(CONFIG_MIPS_UR8)
-    avmpower_requestrelease();
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
+    pm_ressourceinfo_exit();
     return;
 }
 module_exit(avm_power_cleanup);
-#endif /*--- #ifdef CONFIG_AVM_POWER_MODULE ---*/
+#endif /*--- #ifdef CONFIG_AVM_LED_MODULE ---*/
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int avm_power_open(struct inode *inode __attribute__((unused)), struct file *filp) {
+static int avm_power_open(struct inode *inode, struct file *filp) {
     struct _avm_power_open_data *open_data;
 
     DEB_INFO("[%s]: avm_power_open:\n", MODULE_NAME);
@@ -693,7 +538,7 @@ static int avm_power_open(struct inode *inode __attribute__((unused)), struct fi
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int avm_power_close(struct inode *inode __attribute__((unused)), struct file *filp) {
+static int avm_power_close(struct inode *inode, struct file *filp) {
 
     DEB_INFO("[%s]: avm_power_close:\n", MODULE_NAME);
 
@@ -711,9 +556,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
     char Buffer[256], *p;
     unsigned int org_write_length;
     struct _power_managment_dest_entry *powermodetab = NULL;
-#if defined(CONFIG_MIPS_FUSIV)
     int Mask;
-#endif/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
      
     if(write_pos != NULL) {
         DEB_INFO("[%s]: write_length = %u *write_pos = 0x%LX\n", "avm_power_write", write_length, *write_pos);
@@ -761,7 +604,17 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
         }
         SKIP_SPACES(p);
         powermodetab = find_powermode(p, PM_ACESS_APPL);
-#if defined(CONFIG_MIPS_FUSIV)
+        if( (powermodetab  == slow_speed_entries )  ||
+            (powermodetab  == normal_speed_entries) ||
+            (powermodetab  == fast_speed_entries )) {
+            /*--- Umschalten auf manuelle Switching - Achtung Idleabheangiges Switchen bis zum pd_speed_on deaktiviert! ---*/
+            PowerManagmentActivatePowerMode("pd_speed_man");
+        }
+        if(powermodetab == NULL) {
+            avm_power_writeformaterror("[avm_power] cant find powermode");
+            /*--- return -EPERM; ---*/
+            return write_length;
+        }
     } else if(!strncmp(WE_CMD_MODE, p, sizeof(WE_CMD_MODE) - 1)) {
         p += sizeof(WE_CMD_MODE) - 1;
         if(avm_power_write_find_special_char(&p, '=')) {
@@ -778,7 +631,6 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
             Wyatt_Earp(Mask);
         }
         return write_length;
-#endif /*--- defined(CONFIG_MIPS_FUSIV) ---*/
 #ifdef CONFIG_AVM_POWERMETER
     } else if(!strncmp(PMINFO_MODE, p, sizeof(PMINFO_MODE) - 1)) {
         p += sizeof(PMINFO_MODE) - 1;
@@ -790,19 +642,10 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
         }
         pm_ressourceinfo_scriptparse(p);
         return write_length;
-    } else if(!strncmp(PMINFO_SET, p, sizeof(PMINFO_SET) - 1)) {
-        p += sizeof(PMINFO_SET) - 1;
-        if(avm_power_write_find_special_char(&p, '=')) {
-            DEB_ERR("[avm_power] format error: '%s'\n", p);
-            DEB_ERR("[avm_power] use: \""PMINFO_SET" = device, power_rate\n");
-            return write_length;
-        }
-        pm_ressourceinfo_parse(p);
-        return write_length;
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
     } else if(!strncmp(ETH_MODE, p, sizeof(ETH_MODE) - 1)) {
         union  _powermanagment_ethernet_state eth;
-        unsigned int tmp, throttle = 0;
+        unsigned int tmp;
         eth.Register = 0;
         p += sizeof(ETH_MODE) - 1;
         if(avm_power_write_find_special_char(&p, '=')) {
@@ -818,79 +661,31 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
             return write_length;
         }
         eth.Bits.port = tmp;
-        tmp = 4;
+        tmp = 3;
         if(avm_power_write_find_special_char(&p, ',') == 0){
             SKIP_SPACES(p);
             sscanf(p, "%u", &tmp);
         }
-        switch(tmp) {
-            default:
-                DEB_ERR("[avm_power] : unknown status - set status to powered(2)\n");
-                tmp = 2;
-                /*--- kein break ---*/
-            case 0: 
-            case 2: 
-                eth.Bits.status = tmp;
-                break;        
-            case 1: 
-                throttle = ETH_THROTTLE_DEMAND;
-                eth.Bits.status = tmp;
-                break;
-            case 3:
-                eth.Bits.status = 1; /*--- powersave ohne throttle ---*/
-                break;
-        }
-
-#if defined(POWERMANAGEMENT_THROTTLE_ETH)
-        if(eth.Bits.port < AVMPOWER_MAX_ETHERNETPORTS) {
-            pm_ressourceinfo.eth_status[eth.Bits.port] = eth.Bits.status | throttle;
-            tmp = limit_set_eth(&pm_ressourceinfo, eth.Bits.port, 1);
+        if(tmp >= 3) {
+            DEB_ERR("[avm_power] : unknown status - set status to powered(2)\n");
+            eth.Bits.status = 2;
         } else {
-            tmp = 1;
+            eth.Bits.status = tmp;
         }
-#else
         tmp = powermode_action_nolist("ethernet", eth.Register);
-#endif
         if(tmp == 2) {
             DEB_ERR("[avm_power] : ethernet not registered\n");
         } else if(tmp) {
             DEB_ERR("[avm_power] : ethernet switch failed\n");
-#if !defined(POWERMANAGEMENT_THROTTLE_ETH)
+#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
         } else {
             /*--- Zustand merken, fuer Statistik ---*/
             if(eth.Bits.port < AVMPOWER_MAX_ETHERNETPORTS) {
-                DEB_ERR("[avm_power]: ethernet port %d status %d throttle %d\n", eth.Bits.port, eth.Bits.status, throttle);
-                pm_ressourceinfo.eth_status[eth.Bits.port] = eth.Bits.status | throttle;
+                DEB_ERR("[avm_power] : ethernet port %d status %d\n", eth.Bits.port, eth.Bits.status);
+                pm_ressourceinfo.eth_status[eth.Bits.port] = eth.Bits.status;
             }
-#endif
+#endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
         }
-        return write_length;
-    } else if(!strncmp(LOAD_MODE, p, sizeof(LOAD_MODE) - 1)) {
-        unsigned int val, scale = 1;
-        p += sizeof(LOAD_MODE) - 1;
-        if(avm_power_write_find_special_char(&p, '=')) {
-            DEB_ERR("[avm_power] format error: '%s'\n", p);
-            DEB_ERR("[avm_power] use: \""LOAD_MODE" = mode (0 auto, 1 off, > 1 Level\"\n");
-            /*--- return -EPERM; ---*/
-            return write_length;
-        }
-        SKIP_SPACES(p);
-        sscanf(p, "%u", &val);
-        if(avm_power_write_find_special_char(&p, ',') == 0) {
-            SKIP_SPACES(p);
-            sscanf(p, "%u", &scale);
-        }
-        avm_powermanager_load_control_set(val, scale);
-    } else if(!strncmp(IDLE_MODE, p, sizeof(IDLE_MODE) - 1)) {
-        p += sizeof(IDLE_MODE) - 1;
-        if(avm_power_write_find_special_char(&p, '=')) {
-            DEB_ERR("[avm_power] format error: '%s'\n", p);
-            DEB_ERR("[avm_power] use: \""IDLE_MODE" = mode\"\n");
-            /*--- return -EPERM; ---*/
-            return write_length;
-        }
-        SKIP_SPACES(p);
-        sscanf(p, "%u", &avm_power_disp_loadrate);
         return write_length;
     } else {
         avm_power_writeformaterror("[avm_power] format error: \""CMD_MODE" = <powermode>\"");
@@ -912,9 +707,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 static int powermode_action(struct _power_managment_dest_entry *powermodetab) {
     struct _power_managment_clients *registered_client;
     int ret = 0, i = 0, flags = 0, locked = 0;
-    if(powermodetab == NULL) {
-        return 1;
-    }
+
     while(powermodetab[i].client_name) {
         registered_client = find_pwclient_by_name(powermodetab[i].client_name);
         if(registered_client == NULL) {
@@ -929,15 +722,15 @@ static int powermode_action(struct _power_managment_dest_entry *powermodetab) {
                 locked = 1;
                 flags = LOCK();
             }
-            if((ret = registered_client->CallBackPowerManagmentControl(powermodetab[i].state))) {
+            if(registered_client->CallBackPowerManagmentControl(powermodetab[i].state)) {
                 if(powermodetab[i].mandatory & (AVM_PM_CB_UNINSTALLED_OR_FAILED | AVM_PM_CB_FAILED)) {
-                    DEB_TRC_PT("[avm_power] '%s'=0x%x powermanagment failed->stop ret=%x\n", powermodetab[i].client_name, powermodetab[i].state, ret);
+                    DEB_TRC_PT("[avm_power] '%s'=0x%x powermanagment failed->stop\n", powermodetab[i].client_name, powermodetab[i].state);
+                    ret = 1;
                 } else {
-                    DEB_TRC_PT("[avm_power] '%s'=0x%x powermanagment failed->ignore ret=%x\n", powermodetab[i].client_name, powermodetab[i].state, ret);
-                    ret = 0;
+                    DEB_TRC_PT("[avm_power] '%s'=0x%x powermanagment failed->ignore\n", powermodetab[i].client_name, powermodetab[i].state);
                 }
             } else {
-                /*--- DEB_TRC_PT("[avm_power] '%s'=0x%x powermanagment ok\n", powermodetab[i].client_name, powermodetab[i].state); ---*/
+                DEB_TRC_PT("[avm_power] '%s'=0x%x powermanagment ok\n", powermodetab[i].client_name, powermodetab[i].state);
             }
         }
         if(ret) {
@@ -979,12 +772,10 @@ static void avm_power_writeformaterror(char *text) {
     snprintf(p, writesize, "%s\navailable powermode:", text);
     writesize -= strlen(p);
     p         += strlen(p);
-    while(powertab->powermode) {
-        if(powertab->Access & PM_ACESS_APPL) {
-            snprintf(p, writesize, "%s%s", powertab->powermode, (powertab+1)->powermode ? "," : "");
-            writesize -= strlen(p);
-            p         += strlen(p);
-        }
+    while(powertab->powermode && (powertab->Access & PM_ACESS_APPL)) {
+        snprintf(p, writesize, "%s%s", powertab->powermode, (powertab+1)->powermode ? "," : "");
+        writesize -= strlen(p);
+        p         += strlen(p);
         powertab++;
     }
     snprintf(p, writesize, "\n");
@@ -1075,6 +866,12 @@ void *PowerManagmentRegister(char *client_name, int (*CallBackPowerManagmentCont
     struct _power_managment_clients *client;
     DEB_INFO("[avm_power] PowerManagmentRegister(\"%s\", 0x%p)\n", client_name, CallBackPowerManagmentControl);
 
+    if(client_name == NULL && CallBackPowerManagmentControl == NULL) {
+        /*--- Dying gasp ---*/
+        Wyatt_Earp(WyattEarpMode);
+        /*--- hier kommt er nie mehr hin ---*/
+        return NULL;
+    }
     if(client_name == NULL || CallBackPowerManagmentControl == NULL) {
         DEB_ERR("[avm_power]PowerManagmentRegister: invalid param %p %p\n", client_name, CallBackPowerManagmentControl);
         return NULL;
@@ -1106,257 +903,247 @@ EXPORT_SYMBOL(PowerManagmentRelease);
 \*-------------------------------------------------------------------------------------*/
 int PowerManagmentActivatePowerMode(char *powermode_name){
     struct _power_managment_dest_entry *powermodetab = find_powermode(powermode_name, PM_ACESS_DRIVER);
-#if defined(DEBUG_TRACE_POWERTAB)
-    if(powermodetab !=  teactive_entries) {
-        DEB_TRC_PT("[avm_power]PowerManagmentActivatePowerMode: '%s'\n", powermode_name);
+    if(powermodetab == NULL) {
+        DEB_ERR("[avm_power]PowerManagmentActivatePowerMode: cant find powermode: '%s'", powermode_name);
+        return 1;
     }
-#endif
+    DEB_TRC_PT("[avm_power]PowerManagmentActivatePowerMode: '%s'\n", powermode_name);
     return powermode_action(powermodetab);
 }
 
 EXPORT_SYMBOL(PowerManagmentActivatePowerMode);
-#if defined(CONFIG_MIPS_UR8)
+
+/*--------------------------------------------------------------------------------*\
+ *  Maps ax5 daugter card dsp memory address to mips memory space
+ *  Input: unsigned int addr,  dsp memory address.
+ *  oldvalue: beim Sangam alten Wert merken
+\*--------------------------------------------------------------------------------*/
+static unsigned int avm_power_hostDspAddressTranslate(unsigned int addr, unsigned int *oldvalue) {
+    unsigned int addrMap;
+    addrMap = addr & DSP_ADDRMASK;
+#if defined(CONFIG_MIPS_OHIO)
+    switch(addrMap) {
+        case DSP_PMEM_MASK:
+            return(OHIO_ADSLSS_BASE0 | (~DSP_ADDRMASK & addr));
+        case DSP_DMEM_MASK:
+            return(OHIO_ADSLSS_BASE1 | (~DSP_ADDRMASK & addr));
+        case DSP_RMEM_MASK:
+            return (OHIO_ADSLSS_BASE2 | (~DSP_ADDRMASK & addr));
+        default: 
+            printk(KERN_ERR"[avm_power]translate:  unresolved addrmap %x\n", addrMap); 
+    }
+#elif defined(CONFIG_MIPS_AR7) 
+    /*--- printk("[avm_power]translate:  ADSLSSADR: %x val=%x set to %x\n", AR7_ADSLSSADR, DSL_REG32(AR7_ADSLSSADR), addrMap);  ---*/
+    *oldvalue = DSL_REG32(AR7_ADSLSSADR);
+     if(addrMap != (*oldvalue  & DSP_ADDRMASK)) {
+         /*Sascha: neue Addresse im AddrTransRegister */
+         DSL_REG32(AR7_ADSLSSADR) = addrMap;
+     }
+     return ((AR7_ADSLSS_BASE0 | (~DSP_ADDRMASK & addr)));
+#endif
+     return 0;
+}
+
+/*--------------------------------------------------------------------------------*\
+ *  beim Sangam alten Wert restaurieren
+\*--------------------------------------------------------------------------------*/
+static void inline avm_power_hostDspAddressTranslate_End(unsigned int oldvalue) {
+#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#elif defined(CONFIG_MIPS_AR7)
+    unsigned int addrMap = DSL_REG32(AR7_ADSLSSADR);
+    if(oldvalue != (addrMap & DSP_ADDRMASK)) {
+        /* Addresse im AddrTransRegister restaurieren */
+        DSL_REG32(AR7_ADSLSSADR) = oldvalue;
+    }
+#else 
+#error unknown CONFIG_MIPS_...
+#endif
+}
+
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static int avm_power_wlan_Callback(int state){
+static int avm_power_boost_dspvoltage(int boost) {     
+    unsigned int rc, oldvalue;
 
-    unsigned int value;
-
-#define DEV_SARAS_NM_PWDREG_ADDR       (0xA1018000 | 0x38)
-#define DEV_SARAS_PM_NM_REG1_ADDR      (0xA1018000 | 0x0c)
-
-#define DEV_SARAS_NM_PWD               (0xAB)
-
-    /*--- printk("avm_power_wlan_Callback: %d\n", state); ---*/
-    *(volatile unsigned int *)DEV_SARAS_NM_PWDREG_ADDR = DEV_SARAS_NM_PWD;
-
-    switch (state) {
-        case 1:     /*--- on ---*/
-            value = *(volatile unsigned int *)DEV_SARAS_PM_NM_REG1_ADDR;
-            /*--- printk("[wlan_booston] 0x%x 0x%x\n", DEV_SARAS_PM_NM_REG1_ADDR, value); ---*/
-            *(volatile unsigned int *)DEV_SARAS_PM_NM_REG1_ADDR = value | (1<<6);  /*--- set 1.2V ---*/ 
-            break;
-        case 0:     /*--- off ---*/
-            value = *(volatile unsigned int *)DEV_SARAS_PM_NM_REG1_ADDR;
-            /*--- printk("[wlan_boostoff] 0x%x 0x%x\n", DEV_SARAS_PM_NM_REG1_ADDR, value); ---*/
-            *(volatile unsigned int *)DEV_SARAS_PM_NM_REG1_ADDR = value & ~(1<<6);  /*--- set 1.1V ---*/ 
-            break;
-        default:
-            break;
+#if defined(CONFIG_MIPS_OHIO)
+    /*
+     * The following code is used to boost CODEC voltage for Sangam250 by setting
+     * Buck Trim Bits in CTRL2. For Ohio250, the setting of Buck Trim Bits need
+     * to be set in datapump code because each reset of CODEC will clean these
+     * Buck Trim Bits.
+     */
+	
+    /*--- 	Hole Basisaddresse der CodeRegister auf dem DSP ---*/
+    rc = avm_power_hostDspAddressTranslate(DSP_DEV_CODEC_BASE, &oldvalue);
+    /*--- Setze Password (CodecRegister+103), um Buck digital Trim setzten zu können. ---*/
+	DSL_REG8(rc + DSP_DEV_CODEC_BUCK_TRIM_PASSWORD_OFFSET)= 6;
+    udelay(2);
+	
+    /*Sascha: Änderung der Spannung*/
+    if(boost){
+    	/* set Buck switcher to 1,65V => 
+    	 * Wird bei retrain wieder auf 0 gesetzt, daher Buck Digital Trim auf Null.
+    	 * Dadurch wird der default (1,65V) aus trim block in PM benutzt. PDF S.24*/ 
+        DSL_REG8(rc + DSP_DEV_CODEC_CTRL2_OFFSET) &= ~(1<<4);
+        printk(KERN_INFO"[avm_power]#### boostVoltage: DSP Core voltage set to 1,65 V ####\n");
+    }else { 
+    	DSL_REG8(rc + DSP_DEV_CODEC_CTRL2_OFFSET) &= (0xF);  /* clear Buck switcher Bits to Zero */
+    	DSL_REG8(rc + DSP_DEV_CODEC_CTRL2_OFFSET) |= (1<<4); /* set Buck switcher to 1,5V (000) */
+       	printk(KERN_INFO"[avm_power]#### boostVoltage: DSP Core voltage set to 1,5 V ####\n");
     }
+    udelay(2);
+    /*--- 	Loesche Password: Zugriff ist nicht mehr erlaubt. ---*/
+	DSL_REG8(rc + DSP_DEV_CODEC_BUCK_TRIM_PASSWORD_OFFSET)= 0;
+#elif defined(CONFIG_MIPS_AR7)
+    /*
+     * The following code is used to boost CODEC voltage for Sangam250 by setting
+     * Buck Trim Bits in CTRL2. For Ohio250, the setting of Buck Trim Bits need
+     * to be set in datapump code because each reset of CODEC will clean these
+     * Buck Trim Bits.
+     */
+    rc = avm_power_hostDspAddressTranslate(DSP_DEV_CODEC_CTRL1_ADDR, &oldvalue);
 
-    *(volatile unsigned int *)DEV_SARAS_NM_PWDREG_ADDR = 0;
-
+    /*--- printk("[avm_power]boost: translated-address: %x val=%x\n", rc, DSL_REG32(rc)); ---*/
+    if (boost){
+        DSL_REG32(rc) |= 0x0000F000; /* set Buck Trim Bits in CTRL2 */
+        printk(KERN_INFO"[avm_power]#### DSP Core voltage set to 1,65 V ####\n");
+    }else { 
+        DSL_REG32(rc) &= 0xFFFF0FFF;
+        printk(KERN_INFO"[avm_power]#### DSP Core voltage set to 1,5 V ####\n");
+    }
+#elif defined(CONFIG_MIPS_UR8)
+    rc = 0;
+    rc = rc;
+#else
+#error unknown CONFIG_MIPS_...
+#endif
+    udelay(2);
+    avm_power_hostDspAddressTranslate_End(oldvalue);
     return 0;
 }
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int avm_power_usb_Callback(int state){
-    /*--- printk("avm_power_usb_Callback: %d\n", state); ---*/
-    if(state < 2) {
-#if defined(CONFIG_MIPS_UR8)
-        avm_gpio_out_bit(GPIO_BIT_DRVVBUS, state ? 1 : 0);
-#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
-    } else {
-        /*--- liefere SUM(mA) zurueck ---*/
-        return pm_ressourceinfo.deviceinfo[powerdevice_usb_host].power_rate +
-               pm_ressourceinfo.deviceinfo[powerdevice_usb_host2].power_rate +
-               pm_ressourceinfo.deviceinfo[powerdevice_usb_host3].power_rate;
-    }
-    return 0;
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int avm_power_event_Callback(int state){
-    /*--- printk("avm_power_event_Callback: %d\n", state); ---*/
-    if(telefonevent.on != (unsigned)state) {
-        telefonevent.on = state;
-#if defined(DECTSYNC_PATCH) 
-        if(telefonevent.dectsyncmode) {
-            state = 0;
-        } 
-        start_dectsync(0, state);
-#endif/*--- #if defined(DECTSYNC_PATCH)  ---*/
-#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-        avmevent_telefonprofile_notify(&telefonevent, avm_event_id_telefonprofile);
-#endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
-#if defined(CONFIG_AVM_PA)
-        avm_pa_telefon_state(telefonevent.on);
-#endif /*--- defined(CONFIG_AVM_PA) ---*/
-    }
-    return 0;
-}
-#define GOVERNOR_CPUFREQ_FILENAME  "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
-#define GOVERNOR_CPUFREQ_CURFREQ   "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void write_to_file(char *filename, char *str, int len) {
-    struct file *fp;
-    mm_segment_t oldfs;
 
-    fp = filp_open(filename, O_WRONLY, 00);
-    if(IS_ERR(fp)) {
-        /*--- printk(KERN_ERR " failed: open : %s\n", filename); ---*/
-        return;
-    }
-    /* Schreibzugriff auf File(system) erlaubt? */
-    if (fp->f_op->write == NULL) {
-        printk(KERN_ERR "[avm_power]speedstep failed: write %s\n", filename);
-        filp_close(fp, NULL);
-        return;
-    }
-    oldfs = get_fs();
-    set_fs(KERNEL_DS);
-    fp->f_pos = 0; /* Von Anfang an schreiben*/
-    fp->f_op->write(fp, str, len, &fp->f_pos);
-    set_fs(oldfs);
-    filp_close(fp, NULL); /* Close the file */
-}
 /*--------------------------------------------------------------------------------*\
+ * checkt ob ueberhaupt hochgetaktet werden darf!
+ * beim OHIO wird dabei auch des DSP-Subsystem resetet!
 \*--------------------------------------------------------------------------------*/
-static unsigned int read_from_file(char *filename, char *str, int maxlen) {
-    struct file *fp;
-    mm_segment_t oldfs;
-    int bytesRead;
-
-    fp = filp_open(filename, O_RDONLY, 00);
-    if(IS_ERR(fp)) {
-        str[0] = 0;
-        /*--- printk(KERN_ERR " failed: open scaling_governor: %s\n", filename); ---*/
-        return 0;
-    }
-    /* Lesezugriff auf File(system) erlaubt? */
-    if (fp->f_op->read == NULL) {
-        str[0] = 0;
-        /*--- printk(KERN_ERR "[avm_power]speedstep failed: read %s\n", filename); ---*/
-        filp_close(fp, NULL);
-        return 0;
-    }
-    oldfs = get_fs();
-    set_fs(KERNEL_DS);
-    fp->f_pos = 0; /* Von Anfang an lesen */
-    bytesRead = fp->f_op->read(fp, str, maxlen, &fp->f_pos);
-    if(bytesRead < 0) {
-        bytesRead = 0;
-    }
-    str[bytesRead] = 0;
-    set_fs(oldfs);
-    filp_close(fp, NULL); /* Close the file */
-    return bytesRead;
-}
-/*--------------------------------------------------------------------------------*\
- * beliebiger Kontext
- * state: 0 kein Takt umschalten        (dsl)
- *        1 Takt umschaltbar            (ata)
- *
- *      verundet mit Telefonie-Profile:
- *
- *        0x10 kein Takt umschalten
- *        0x11 Takt umschalten
- *
- *        0x20: Cpufreq-Semaphore -> Auschalten
- *        0x21: Cpufreq-Semaphore  hochzaehlen -> wenn 0: wieder anschalten
- *        0x40: Abfrage des aktuellen speedstep-Status: 0 an bzw. pending 1: garantiert aus
- *        0x80: printk-Ausgabe aktueller speedstepstatus
- *        (da nicht im gleichen Kontext) 
-\*--------------------------------------------------------------------------------*/
-static int avm_power_speedstep_Callback(int state){
-    int flags = LOCK();
-    DEB_TRC_PT("%s(%x): speedstep=%x govfreq=%x sema=%d\n", __func__, state, pm_ressourceinfo.speedstep_state,
-                                                                      pm_ressourceinfo.act_gov_cpufreqstate,
-                                                                      pm_ressourceinfo.speedstep_sema);
-    switch(state) {
-        case 0x00: pm_ressourceinfo.speedstep_state &= ~0x1; break;
-        case 0x10: pm_ressourceinfo.speedstep_state &= ~0x2; break;
-        case 0x01: pm_ressourceinfo.speedstep_state |=  0x1; break;
-        case 0x11: pm_ressourceinfo.speedstep_state |=  0x2; break;
-        case 0x20:
-            pm_ressourceinfo.speedstep_sema--; 
-            if(pm_ressourceinfo.speedstep_sema == -1) {
-                pm_ressourceinfo.speedstep_state |=  0x8; /*--- pending:  ---*/
-                pm_ressourceinfo.speedstep_state &= ~0x4;
+static int avm_power_boost_allowed(void) {
+    union _chip_version ChipVersion;
+    int  boostdsp = 0;
+#if defined(CONFIG_MIPS_AR7) 
+    unsigned int  DIDR1;
+    unsigned int  DIDR2;
+    unsigned int  timecode;
+    ChipVersion.Reg = AR7_CVR;
+    DIDR1           = AR7_DIDR1;
+    DIDR2           = AR7_DIDR2;
+#elif defined(CONFIG_MIPS_OHIO)  /*--- #if defined(CONFIG_MIPS_AR7)  ---*/
+    unsigned int  DIDR1;
+    unsigned int  DIDR2;
+    unsigned int TrimRegVal;
+    struct _hw_reset *reset = (struct _hw_reset *)OHIO_RESET_BASE;
+    ChipVersion.Reg = OHIO_CVR;
+    DIDR1           = OHIO_DIDR1;
+    DIDR2           = OHIO_DIDR2;
+#elif defined(CONFIG_MIPS_UR8)  /*--- #if defined(CONFIG_MIPS_AR7)  ---*/
+    ChipVersion.Reg = UR8_CVR;
+#else    
+#error unknown CONFIG_MIPS_...
+#endif /*--- #elif defined(CONFIG_MIPS_UR8)   ---*//*--- #if defined(CONFIG_MIPS_AR7)  ---*/
+    switch (ChipVersion.Bits.Id) {
+#if defined(CONFIG_MIPS_AR7) 
+        case AR7_CHIP_ID: /*--- 7300, 7300A or 7300C ---*/
+            printk(KERN_INFO"[avm_power]Sangam %s detected rev=%x\n", (DIDR2 & (1 << 23)) ? "7300C (no overclock)" : "7300 or 7300A (> 2.3 but not 5.7 possible overclock)", ChipVersion.Bits.revision);
+            if ((DIDR2 & (1 << 23))) { 
+                /*--- 7300C can't overclock ---*/
+                break;
+            }
+            /*--- 7300 or 7300A ---*/
+            if ((ChipVersion.Bits.revision != 0x57) && (ChipVersion.Bits.revision >= 0x23)) {
+                boostdsp = 1; /*--- Rev 2.3 or larger but not 5.7, can boost ---*/
+                break;
+            }
+            /*--- timecode gereatre than 4208000 can boost ---*/
+            timecode = ((DIDR2 & 0x1FFF)<<10)|((DIDR1 & 0xFFC00000)>>22);
+            if (timecode > 4208000) {
+                boostdsp = 1;
+                printk(KERN_INFO"[avm_power] timecode over 4208000(%u): overclocking possible\n", timecode); 
             }
             break;
-        case 0x21: 
-            if(pm_ressourceinfo.speedstep_sema < 0) {
-                pm_ressourceinfo.speedstep_sema++;
-                if(pm_ressourceinfo.speedstep_sema == 0) {
-                    pm_ressourceinfo.speedstep_state |= 0x8; /*--- pending ---*/
-                    pm_ressourceinfo.speedstep_state |= 0x4;
+#endif/*--- #if defined(CONFIG_MIPS_AR7)  ---*/
+#if defined(CONFIG_MIPS_OHIO)
+        case OHIO_CHIP_ID_212: /* Ohio212: don't boost*/
+                printk(KERN_INFO"[avm_power]Ohio212 detected -> no overclocking\n");
+                break;
+        case OHIO_CHIP_ID: /* Ohio250 or Ohio212(new)*/
+                /*--- Check Buck Trim bit see if it's Ohio250 or Ohio 212new ---*/
+                reset->non_reset.Reg &= ~(1 << ADSLSS_DSP_RESET_BIT);             /*--- put DSP in reset ---*/
+                reset->non_reset.Reg |= (1 << DMA_RESET_BIT) | (1 << ADSLSS_RESET_BIT); /*--- reset ADSLSS ---*/
+                DSL_REG32(OHIO_ADSLSS_PRCR) |= OHIO_ADSLSS_PRCR_DSL_SPA;  /*--- reset ADSLSS DSL_SPA ---*/
+                mdelay(10); /* Sanjay : Delay the read from the register as sometimes 
+                               this causes incorrect value to be read from the register */
+                TrimRegVal = (DSL_REG32(OHIO_ADSLSS_BUCKTRIM_READ) >> 8) & 0x07;
+                if (TrimRegVal == 0x07) {
+                    printk(KERN_INFO"[avm_power]Ohio250 detected -> overclocking possible\n");
+                    boostdsp = 1;
+                } else {
+                    printk(KERN_INFO"[avm_power]Ohio212new detected -> overclocking not possible)\n");
                 }
-            }
-            break;
-        case 0x40:
-            if(pm_ressourceinfo.speedstep_state == pm_ressourceinfo.act_gov_cpufreqstate) {
-                /*--- also auch nicht pending ---*/
-                if((pm_ressourceinfo.act_gov_cpufreqstate & 0x1) == 0 ||
-                   (pm_ressourceinfo.act_gov_cpufreqstate & 0x4) == 0
-                   ) {
-                    UNLOCK(flags);
-                    /*--- es ist garantiert das speedstep aus ---*/
-                    return 1;
-                }
-            }
-            break;
-        case 0x80: {
-            char buf[128];
-            read_from_file(GOVERNOR_CPUFREQ_FILENAME, buf, sizeof(buf) - 1), 
-            printk("governor: %smask=%x sema=%d\n", buf,
-                                    pm_ressourceinfo.act_gov_cpufreqstate,
-                                    pm_ressourceinfo.speedstep_sema
-                                    );
-            return 0;
-            }
+                break;
+#endif/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
     }
-    pm_ressourceinfo.Changes++;
-    UNLOCK(flags);
-    wake_up_interruptible(&pm_ressourceinfo.wait_queue);
-    return 0;
+    return boostdsp;
 }
-/*--------------------------------------------------------------------------------*\
- * im Kontext des Threads
-\*--------------------------------------------------------------------------------*/
-static void avm_power_speedstep_mode(void) {
-    char *p;
-    unsigned int act_gov_cpufreqstate;  
 
-    int flags = LOCK();
-    if(pm_ressourceinfo.speedstep_state == pm_ressourceinfo.act_gov_cpufreqstate) {
+/*--------------------------------------------------------------------------------*\
+ * state: 0     normal 
+ *        1     boost
+ *        2     maxboost
+ *        0x8x  resete SubSystem
+ * Achtung dies darf nur vom DSP-Treiber (mit Abgleich) erfolgen
+\*--------------------------------------------------------------------------------*/
+static int avm_power_dspboost_Callback(int state) {
+    int  flags = LOCK();
+
+    if(state & 0x80) {
+        /*--- DSP-System beim OHIO reseten ---*/
+        avm_power_dspboost = avm_power_boost_allowed();
+    }
+    state &= ~0x80;
+    if((state) && (avm_power_dspboost == 0)) {
         UNLOCK(flags);
-        return;
-    }
-    pm_ressourceinfo.speedstep_state &= ~0x8; /*--- pending loeschen ---*/
-    act_gov_cpufreqstate              = pm_ressourceinfo.speedstep_state;
-    UNLOCK(flags);
-    /* Disable parameter checking */
-    p = (act_gov_cpufreqstate == 0x7) ? "ondemand" : "performance";
-    write_to_file(GOVERNOR_CPUFREQ_FILENAME, p, strlen(p) + 1);
-    flags = LOCK();
-    pm_ressourceinfo.act_gov_cpufreqstate = act_gov_cpufreqstate;
-    UNLOCK(flags);
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int avm_power_adsl_event_Callback(int state){
-    if(powermanagment_status_event.dsl_status == state) {
-        /*--- keine gleichen Werte triggern ---*/
         return 1;
     }
-    powermanagment_status_event.dsl_status = state; 
-    /*--- printk("avm_power_adsl_event_Callback: %d\n", state); ---*/
-#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-    avm_event_powermanagment_status_notify(&powermanagment_status_event, avm_event_id_powermanagment_status);
-#endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
-#if defined(POWERMANAGEMENT_THROTTLE_ETH)
-    if(pm_ressourceinfo.thread_id) {
-        /*--- triggere thread  ---*/
-        pm_ressourceinfo.Changes++;
-        wake_up_interruptible(&pm_ressourceinfo.wait_queue);
+#if defined(CONFIG_MIPS_OHIO)
+    if(state) {
+		/*--- Erhoehe die Spannung auf 1,65V vor der Takt Erhoehung. ---*/
+		avm_power_boost_dspvoltage(1);
+        if(state == 1) {
+            avm_set_clock(avm_clock_id_dsp, 250000000);
+        } else {
+            avm_set_clock(avm_clock_id_dsp, 300000000);
+        }
+    } else {
+		avm_set_clock(avm_clock_id_dsp, avm_get_clock(avm_clock_id_cpu));
+		avm_power_boost_dspvoltage(0);
     }
-#endif/*--- #if defined(POWERMANAGEMENT_THROTTLE_ETH) ---*/
+#elif defined(CONFIG_MIPS_AR7)/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+    if(state) {
+		/*--- Erhoehe den Takt vor Spannung (??) ---*/
+		avm_set_clock(avm_clock_id_dsp, 250000000);
+        udelay(2);
+		avm_power_boost_dspvoltage(1);
+    } else {
+		avm_power_boost_dspvoltage(0);
+		avm_set_clock(avm_clock_id_dsp, 200000000);
+    }
+#elif defined(CONFIG_MIPS_UR8)
+#else/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#error unknown CONFIG_MIPS_...
+#endif/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+    UNLOCK(flags);
     return 0;
 }
+
 #ifdef CONFIG_AVM_POWERMETER
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -1367,12 +1154,12 @@ static void pm_ressourceinfo_notify(void *context, enum _avm_event_id id) {
     int handled;
 
 	if(id != avm_event_id_pm_ressourceinfo_status){
-        printk(KERN_WARNING "[avm_power]unknown event: %d\n", id);
+        printk(KERN_WARNING "[avm_power]unknown event : %d\n", id);
         return;
     }
 	event = (struct _avm_event_pm_info_stat *)kmalloc(sizeof(struct _avm_event_pm_info_stat), GFP_ATOMIC);
     if(event == NULL) {
-        printk(KERN_WARNING "[avm_power]can't alloc event: %d\n", id);
+        printk(KERN_WARNING "[avm_power]can't alloc event : %d\n", id);
         return;
     }
     memcpy(event, &pm_info->stat, sizeof(struct _avm_event_pm_info_stat));
@@ -1382,136 +1169,10 @@ static void pm_ressourceinfo_notify(void *context, enum _avm_event_id id) {
         printk(KERN_WARNING "[avm_power]event: %d not handled\n", id);
     }
 }
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void avmevent_telefonprofile_notify(void *context, enum _avm_event_id id) {
-    struct _telefonieprofile *ptp = (struct _telefonieprofile *)context;
-    struct _avm_event_telefonprofile *event;
-    int handled;
-
-	if(id != avm_event_id_telefonprofile){
-        printk(KERN_WARNING "[avm_power]unknown event: %d\n", id);
-        return;
-    }
-	event = (struct _avm_event_telefonprofile *)kmalloc(sizeof(struct _avm_event_telefonprofile), GFP_ATOMIC);
-    if(event == NULL) {
-        printk(KERN_WARNING "[avm_power]can't alloc event: %d\n", id);
-        return;
-    }
-	event->event_header.id = id;
-	event->on              = ptp->on;
-	handled = avm_event_source_trigger(ptp->handle, id, sizeof(struct _avm_event_telefonprofile), event);
-    if(handled == 0) {
-        printk(KERN_WARNING "[avm_power]event: %d not handled\n", id);
-    }
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void avm_event_powermanagment_status_notify(void *context, enum _avm_event_id id){
-    struct _powermanagment_status_event *ppm = (struct _powermanagment_status_event *)context;
-    struct _avm_event_powermanagment_status *event;
-    int handled;
-
-	if(id != avm_event_id_powermanagment_status){
-        printk(KERN_WARNING "[avm_power]unknown event: %d\n", id);
-        return;
-    }
-	event = (struct _avm_event_powermanagment_status *)kmalloc(sizeof(struct _avm_event_powermanagment_status), GFP_ATOMIC);
-    if(event == NULL) {
-        printk(KERN_WARNING "[avm_power]can't alloc event: %d\n", id);
-        return;
-    }
-	event->event_header.id = id;
-	event->substatus = dsl_status;
-	event->param.dsl_status = ppm->dsl_status;
-	handled = avm_event_source_trigger(ppm->handle, id, sizeof(struct _avm_event_powermanagment_status), event);
-    if(handled == 0) {
-        /*--- printk(KERN_WARNING "[avm_power]event: %d not handled\n", id); ---*/
-    }
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void avmevent_temperature_notify(void *context, enum _avm_event_id id) {
-    struct _power_managment_ressource_info *pm_info = (struct _power_managment_ressource_info *)context;
-    struct _avm_event_temperature *event;
-    int handled;
-
-	if(id != avm_event_id_temperature){
-        printk(KERN_WARNING "[avm_power]unknown event: %d\n", id);
-        return;
-    }
-	event = (struct _avm_event_temperature *)kmalloc(sizeof(struct _avm_event_temperature), GFP_ATOMIC);
-    if(event == NULL) {
-        printk(KERN_WARNING "[avm_power]can't alloc event: %d\n", id);
-        return;
-    }
-	event->event_header.id = id;
-	event->temperature     = pm_info->deviceinfo[powerdevice_temperature].power_rate;
-
-    if(avm_power_disp_loadrate & 8) {
-        printk(KERN_ERR "[avm_power]temperature event: %d\n", event->temperature);
-    }
-	handled = avm_event_source_trigger(pm_info->temperature_eventhandle, id, sizeof(struct _avm_event_temperature), event);
-    if(handled == 0) {
-        printk(KERN_WARNING "[avm_power]event: %d not handled\n", id);
-    }
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void avmevent_cpu_idle_notify(void *context, enum _avm_event_id id) {
-    struct _power_managment_ressource_info *pm_info = (struct _power_managment_ressource_info *)context;
-    struct _avm_event_cpu_idle *event;
-    struct sysinfo meminfo;
-	unsigned long inactive;
-	unsigned long active;
-	unsigned long free;
-    unsigned long hard_mem;
-    int handled;
-
-	if(id != avm_event_id_cpu_idle){
-        printk(KERN_WARNING "[avm_power]unknown event: %d\n", id);
-        return;
-    }
-	event = (struct _avm_event_cpu_idle *)kmalloc(sizeof(struct _avm_event_cpu_idle), GFP_ATOMIC);
-    if(event == NULL) {
-        printk(KERN_WARNING "[avm_power]can't alloc event: %d\n", id);
-        return;
-    }
-	event->event_header.id = id;
-	event->cpu_idle       = pm_info->deviceinfo[powerdevice_loadrate].power_rate > 100 ? 0 : 100 - pm_info->deviceinfo[powerdevice_loadrate].power_rate;
-	event->dsl_dsp_idle   = pm_info->deviceinfo[powerdevice_dsp_loadrate].power_rate > 100 ? 0 : 100 - pm_info->deviceinfo[powerdevice_dsp_loadrate].power_rate;
-	event->voice_dsp_idle = pm_info->deviceinfo[powerdevice_vdsp_loadrate].power_rate > 100 ? 0 : 100 - pm_info->deviceinfo[powerdevice_vdsp_loadrate].power_rate;
-
-	free     = global_page_state(NR_FREE_PAGES);
-    inactive = global_page_state(NR_INACTIVE_ANON) + global_page_state(NR_INACTIVE_FILE);
-    active   = global_page_state(NR_ACTIVE_ANON) + global_page_state(NR_ACTIVE_FILE);
-
-    si_meminfo(&meminfo);
-	si_swapinfo(&meminfo);
-
-    event->mem_physfree     = (unsigned char)((meminfo.freeram * 100) / (meminfo.totalram |1));
-    hard_mem = global_page_state(NR_FILE_DIRTY) + global_page_state(NR_WRITEBACK) + global_page_state(NR_FILE_MAPPED) +
-               global_page_state(NR_SLAB_UNRECLAIMABLE) +
-               global_page_state(NR_ANON_PAGES); 
-    if(active > hard_mem) hard_mem = active;
-
-    event->mem_strictlyused = (unsigned char)((hard_mem * 100) / (meminfo.totalram |1));
-    event->mem_cacheused    = (unsigned char)(100 - event->mem_strictlyused - event->mem_physfree); 
-
-    if(avm_power_disp_loadrate & 4) {
-        printk(KERN_ERR"[avm_power_disp_loadrate] cpu-idle-event: MEM: %d %d %d %%, active=%ld free=%ld/%ld\n", 
-                        event->mem_strictlyused, event->mem_cacheused, event->mem_physfree, active, free, meminfo.freeram);
-    }
-	handled = avm_event_source_trigger(pm_info->cpu_idle_eventhandle, id, sizeof(struct _avm_event_cpu_idle), event);
-
-    if(handled == 0) {
-        printk(KERN_WARNING "[avm_power]event: %d not handled\n", id);
-    }
-}
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-__inline static unsigned int PM_GET_MWATT(struct _power_managment_device_info *df) {
+static unsigned int inline PM_GET_MWATT(struct _power_managment_device_info *df) {
     unsigned int ret = 0;
     if(df->divider != 0) {
         ret = (((PM_GET_RATE(df->power_rate))* df->multiplier) / df->divider) + df->offset;
@@ -1520,7 +1181,7 @@ __inline static unsigned int PM_GET_MWATT(struct _power_managment_device_info *d
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-__inline static unsigned int PM_GET_NORM_MWATT(struct _power_managment_device_info *df) {
+static unsigned int inline PM_GET_NORM_MWATT(struct _power_managment_device_info *df) {
     unsigned int ret = 0;
     if(df->divider != 0) {
         ret = (((PM_GET_RATE(df->norm_power_rate))* df->multiplier) / df->divider) + df->offset;
@@ -1549,10 +1210,8 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
     int rate_dectcum = 0;
     int rate_battcum = 0; 
     int rate_usbhostcum = 0; 
-    int rate_temp = 0;
-    signed char min_temp, max_temp; 
 
-    MessureSamples = PM_TIME_DIFF((long)jiffies, (long)pm_info->LastMessureTimeStamp) / HZ;
+    MessureSamples = PM_TIME_DIFF(jiffies, pm_info->LastMessureTimeStamp) / HZ;
     if(MessureSamples == 0) {
         /*--- ein Messpunkt pro Sekunde: wenn rate_.. max. 100: 40 * 10e6 Samples (kein Overflow zu berücksichtigen!) ---*/
         return;
@@ -1573,32 +1232,22 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
             pcum->rate_eth          =  PM_CALC_SUM(pcum->rate_eth,    pm_info->stat.rate_ethact,    tail_messure);
             pcum->rate_ab           =  PM_CALC_SUM(pcum->rate_ab,     pm_info->stat.rate_abact,     tail_messure);
             pcum->rate_dect         =  PM_CALC_SUM(pcum->rate_dect,   pm_info->stat.rate_dectact,   tail_messure);
-            pcum->rate_battcharge   =  PM_CALC_SUM(pcum->rate_battcharge, pm_info->stat.rate_battchargeact, tail_messure);
+            pcum->rate_battcharge   =  PM_CALC_SUM(pcum->rate_battcharge, pm_info->stat.rate_battchargeact,   tail_messure);
             pcum->rate_usbhost      =  PM_CALC_SUM(pcum->rate_usbhost,    pm_info->stat.rate_usbhostact,   tail_messure);
-            pcum->rate_temp         =  PM_CALC_SUM(pcum->rate_temp, pm_info->stat.act_temperature,   tail_messure);
-
-            if(pcum->min_temp > pm_info->stat.act_temperature){
-                pcum->min_temp = pm_info->stat.act_temperature;
-            }
-            if(pcum->max_temp < pm_info->stat.act_temperature){
-                pcum->max_temp = pm_info->stat.act_temperature;
-            }
         }
         MessureSamples      -= tail_messure;
         pcum->messure_count += tail_messure;
         if(MessureSamples) {
+/*--- printk("ovr: %ld\n", MessureSamples); ---*/
             /*--- Überlauf in neues Teilzeitfenster  ---*/
             pm_info->ActTimeEntry++;
             if(pm_info->ActTimeEntry >= PM_TIME_ENTRIES) {
                 pm_info->ActTimeEntry = 0;
             }
-            pcum = &pm_info->cum[pm_info->ActTimeEntry];
-            memset(pcum, 0 , sizeof(pm_info->cum[0]));
-            pcum->min_temp = pcum->max_temp = pm_info->stat.act_temperature;
+            memset(&pm_info->cum[pm_info->ActTimeEntry], 0 , sizeof(pm_info->cum[pm_info->ActTimeEntry]));
         }
     } while(MessureSamples);
 
-    min_temp = max_temp = pm_info->stat.act_temperature; 
     for(i = 0; i < PM_TIME_ENTRIES; i++) {
         /*--- Mittelwert ueber komplettes TIMER_INTERVALL ---*/
         pcum = &pm_info->cum[i];
@@ -1613,13 +1262,6 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
             rate_dectcum    += pcum->rate_dect;
             rate_battcum    += pcum->rate_battcharge;
             rate_usbhostcum += pcum->rate_usbhost;
-            rate_temp       += pcum->rate_temp;
-            if(min_temp > pcum->min_temp){
-                min_temp = pcum->min_temp;
-            }
-            if(max_temp < pcum->max_temp) {
-                max_temp = pcum->max_temp;
-            }
             intervall += pcum->messure_count;
         }
     }
@@ -1634,9 +1276,6 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
         pm_info->stat.rate_dectcum       = (unsigned char)min(100, rate_dectcum    / intervall);  /*--- kumulierter Verbrauch DECT in Prozent ---*/
         pm_info->stat.rate_battchargecum = (unsigned char)min(100, rate_battcum    / intervall);  /*--- kumulierter Verbrauch Battery-Charge in Prozent ---*/
         pm_info->stat.rate_usbhostcum    = (unsigned char)min(100, rate_usbhostcum / intervall);  /*--- kumulierter Verbrauch USB-Host in Prozent ---*/
-        pm_info->stat.avg_temperature    = rate_temp / intervall;
-        pm_info->stat.min_temperature    = min_temp;
-        pm_info->stat.max_temperature    = max_temp;
     }
 }
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
@@ -1662,74 +1301,23 @@ static void convert_isdnpowerstate(unsigned int *SaveValue, unsigned int Value) 
     }
     /*--- DBG_ERR(("convert_isdnpowerstate: %x\n", *SaveValue)); ---*/
 }
-
-#if defined(POWERMANAGEMENT_THROTTLE_ETH)
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-int check_throttle_eth_condition(struct _power_managment_ressource_info *pm_info __attribute__((unused))) {
-#if 0
-    unsigned int usbmA;
-    if((powermanagment_status_event.dsl_status != 10)) {
-        return 0;
-    }
-    usbmA = pm_info->deviceinfo[powerdevice_usb_host].power_rate +
-            pm_info->deviceinfo[powerdevice_usb_host2].power_rate +
-            pm_info->deviceinfo[powerdevice_usb_host3].power_rate;
-    if(usbmA < 250) {
-        return 0;
-    }
-#endif
-    return 1;
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-int limit_set_eth(struct _power_managment_ressource_info *pm_info, unsigned int eth_idx, unsigned int force) {
-    union  _powermanagment_ethernet_state eth;
-    unsigned int throttle = 0;
-   
-    if(pm_info->eth_status[eth_idx] & ETH_THROTTLE_DEMAND) {
-        throttle = check_throttle_eth_condition(pm_info);
-        if(throttle) {
-            if((pm_info->eth_status[eth_idx] & ETH_THROTTLE_ACTIVE) == 0) {
-                /*--- wir muessen throttlen sind aber momentan nicht im Zustand  ---*/
-                pm_info->eth_status[eth_idx] |= ETH_THROTTLE_ACTIVE;
-                force = 1;
-            }
-        } else {
-            if(((pm_info->eth_status[eth_idx] & ETH_THROTTLE_ACTIVE) == ETH_THROTTLE_ACTIVE)) {
-                /*--- throttlen aufheben sind aber momentan nicht im Zustand  ---*/
-                pm_info->eth_status[eth_idx] &= ~ETH_THROTTLE_ACTIVE;
-                force = 1;
-            }
-        }
-    }
-    if(force == 0) {
-        return 0;
-    }
-    eth.Register           = 0;
-    eth.Bits.port          = eth_idx;
-    eth.Bits.status        = pm_info->eth_status[eth_idx] & 0x3;
-    eth.Bits.throttle_eth  = throttle;
-    printk("eth: port %d status %d throttle %d\n", eth.Bits.port, eth.Bits.status, eth.Bits.throttle_eth);
-    if(avm_power_disp_loadrate & 0x10) {
-        printk("[avm_power]eth: port %x status %x throttle %x\n", eth.Bits.port, eth.Bits.status, eth.Bits.throttle_eth);
-    }
-    return powermode_action_nolist("ethernet", eth.Register);
-}
-#endif/*--- #if defined(POWERMANAGEMENT_THROTTLE_ETH) ---*/
-
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static int pm_ressourceinfo_thread( void *data ) {
     struct _power_managment_ressource_info *pm_info = (struct _power_managment_ressource_info *)data;
-    unsigned long flags;
+    int flags;
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-    int device, mWatt, norm_p, rate, normmwatt, usbmwatt;
+    int device, mWatt, norm_p, rate;
     int init = 1, activ_ethports, i;
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
     /*--- DEB_ERR("[avm_power]pm_ressourceinfo_thread: start\n"); ---*/
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
     daemonize("pm_info");
     allow_signal(SIGTERM ); 
+#else/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
+    daemonize();
+    sprintf(current->comm, "pm_info");
+#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
     for(;;) {
         if(wait_event_interruptible( pm_info->wait_queue, pm_info->Changes)){
             break;
@@ -1742,9 +1330,7 @@ static int pm_ressourceinfo_thread( void *data ) {
             /*--- Startphase ignorieren ---*/
             init = 0;
             pm_info->LastMessureTimeStamp = jiffies;
-            pm_info->ActTimeEntry = 0;
         }
-        pm_info->stat.act_temperature    = (signed char)pm_info->deviceinfo[powerdevice_temperature].power_rate;
         /*--- auf Grundlage der letzten Werte kummulierte Werte ermitteln ---*/
         pm_process_cum(pm_info);
         mWatt = 0;
@@ -1755,20 +1341,17 @@ static int pm_ressourceinfo_thread( void *data ) {
         norm_p= ((pm_info->deviceinfo[powerdevice_cpuclock].norm_power_rate)   + 
                  (pm_info->deviceinfo[powerdevice_systemclock].norm_power_rate) + 
                  (pm_info->deviceinfo[powerdevice_loadrate].norm_power_rate));
-        rate= 0;
-        if(pm_info->deviceinfo[powerdevice_cpuclock].norm_power_rate) {
-            rate += (pm_info->deviceinfo[powerdevice_cpuclock].power_rate);
-        }
-        if(pm_info->deviceinfo[powerdevice_systemclock].norm_power_rate) {
-            rate += (pm_info->deviceinfo[powerdevice_systemclock].power_rate);
-        }
-        if(pm_info->deviceinfo[powerdevice_loadrate].norm_power_rate) {
-            rate += (pm_info->deviceinfo[powerdevice_loadrate].power_rate);
-        }
+
+        rate = ((pm_info->deviceinfo[powerdevice_cpuclock].power_rate)   + 
+                (pm_info->deviceinfo[powerdevice_systemclock].power_rate) + 
+                (pm_info->deviceinfo[powerdevice_loadrate].power_rate));
+
 /*--- printk("rate: %d norm_p %d\n", rate, norm_p); ---*/
         pm_info->stat.rate_systemact = (rate * 100) / (norm_p | 1);
-        pm_info->stat.system_status = 0xFF;  /*--- unbekannt ---*/
-        pm_info->stat.rate_dspact   = PM_GET_RATE(pm_info->deviceinfo[powerdevice_dsl].power_rate);          /*--- aktueller Aktivität DSL in Prozent ---*/
+        /*--- 0: Takt 125 MHz 1: 150 MHz 2: 62.5 MHz ---*/
+        pm_info->stat.system_status = (PM_GET_RATE(pm_info->deviceinfo[powerdevice_systemclock].power_rate) == FREQUENZ_TO_PERCENT(62500000, 150000000)) ?  2:
+                                      (PM_GET_RATE(pm_info->deviceinfo[powerdevice_systemclock].power_rate) == FREQUENZ_TO_PERCENT(150000000, 150000000)) ?  1: 0;
+        pm_info->stat.rate_dspact   = PM_GET_RATE(pm_info->deviceinfo[powerdevice_dspclock].power_rate);     /*--- aktueller Aktivität DSP in Prozent ---*/
         pm_info->stat.rate_wlanact  = PM_GET_RATE(pm_info->deviceinfo[powerdevice_wlan].power_rate);         /*--- aktueller Verbrauch WLAN in Prozent ---*/
         pm_info->stat.wlan_devices  = PM_WLAN_GET_DEVICES(pm_info->deviceinfo[powerdevice_wlan].power_rate); /*--- angemeldete WLAN-Devices ---*/
         pm_info->stat.wlan_status   = PM_WLAN_GET_ECO(pm_info->deviceinfo[powerdevice_wlan].power_rate);     /*--- WLAN-Status (1= ECO) ---*/
@@ -1778,10 +1361,7 @@ static int pm_ressourceinfo_thread( void *data ) {
         activ_ethports              = PM_ETHERNET_GET_DEVICEMASK(pm_info->deviceinfo[powerdevice_ethernet].power_rate); /*--- Maske je Bit ein LAN-Port Bit0: Lan1 ... ---*/
         pm_info->stat.eth_status = 0;
         for(i = 0; i < AVMPOWER_MAX_ETHERNETPORTS; i++) {
-#if defined(POWERMANAGEMENT_THROTTLE_ETH)
-            limit_set_eth(pm_info, i, 0);
-#endif/*--- #if defined(POWERMANAGEMENT_THROTTLE_ETH) ---*/
-            pm_info->stat.eth_status |=  ((activ_ethports & (1 << i)) ? (3 << (i * 2)) : (pm_info->eth_status[i] & 0x3) << (i * 2));
+            pm_info->stat.eth_status |=  ((activ_ethports & (1 << i)) ? (3 << (i * 2)) : (pm_info->eth_status[i]) << (i * 2));
         }
         pm_info->stat.isdn_status = 0;
         for(i = 1; i < 5; i++) {
@@ -1798,25 +1378,10 @@ static int pm_ressourceinfo_thread( void *data ) {
         pm_info->stat.rate_battchargeact = (PM_GET_RATE(pm_info->deviceinfo[powerdevice_charge].norm_power_rate) == 0) ? 0 : 
                                            (PM_GET_RATE(pm_info->deviceinfo[powerdevice_charge].power_rate) * 100) / 
                                            (PM_GET_RATE(pm_info->deviceinfo[powerdevice_charge].norm_power_rate));               /*--- Batterieladeverbrauch (DECT) ---*/
-        usbmwatt = PM_GET_MWATT(&pm_info->deviceinfo[powerdevice_usb_host]) +
-                   PM_GET_MWATT(&pm_info->deviceinfo[powerdevice_usb_host2]) +
-                   PM_GET_MWATT(&pm_info->deviceinfo[powerdevice_usb_host3]) +
-                   0;
-        normmwatt = PM_GET_NORM_MWATT(&pm_info->deviceinfo[powerdevice_usb_host]) +
-                    PM_GET_NORM_MWATT(&pm_info->deviceinfo[powerdevice_usb_host2]) +
-                    PM_GET_NORM_MWATT(&pm_info->deviceinfo[powerdevice_usb_host3]) +
-                    0;
-        if(normmwatt) {
-            usbmwatt = (usbmwatt * 100) / normmwatt;
-            if(usbmwatt > 100) {
-                usbmwatt = 100;
-            }
-        }
-        pm_info->stat.rate_usbhostact    = (unsigned char) usbmwatt;
+        pm_info->stat.rate_usbhostact    = (unsigned char)((PM_GET_MWATT(&pm_info->deviceinfo[powerdevice_usb_host]) * 100) / PM_MAX_USBHOSTINMWATT);             /*--- USB-Leistungsverbrauch in mWatt ---*/
         pm_info->stat.usb_status         = PM_GET_RATE(pm_info->deviceinfo[powerdevice_usb_client].power_rate) ? 1 : 0;  /*--- USB-Client connected ---*/
-        avm_power_speedstep_mode();
 #if 0
-        printk(KERN_DEBUG"SUM:%d(%d) SYST:%d(%d)-%x DSP:%d(%d) WLAN:%d(%d)-%d-%x ETH:%d(%d)-%x ISDN:%x AB:%d(%d) DECT:%d(%d) USB:%d(%d)-%x TEMP(%d, %d min %d max %d) want:%d\n",
+        printk(KERN_DEBUG"SUM:%d(%d) SYST:%d(%d)-%x DSP:%d(%d) WLAN:%d(%d)-%d-%x ETH:%d(%d)-%x ISDN:%x AB:%d(%d) DECT:%d(%d) USB:%d(%d)-%x want:%d\n",
                  pm_info->stat.rate_sumact,    pm_info->stat.rate_sumcum,
                  pm_info->stat.rate_systemact, pm_info->stat.rate_systemcum, pm_info->stat.system_status,
                  pm_info->stat.rate_dspact,    pm_info->stat.rate_dspcum,
@@ -1826,15 +1391,14 @@ static int pm_ressourceinfo_thread( void *data ) {
                  pm_info->stat.rate_abact,     pm_info->stat.rate_abcum,
                  pm_info->stat.rate_dectact,   pm_info->stat.rate_dectcum,
                  pm_info->stat.rate_usbhostact, pm_info->stat.rate_usbhostcum, pm_info->stat.usb_status,
-                 pm_info->stat.act_temperature, pm_info->stat.avg_temperature, pm_info->stat.min_temperature, pm_info->stat.max_temperature,
                  avm_event_source_check_id(pm_info->event_handle, avm_event_id_pm_ressourceinfo_status)
               );
 #endif
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
     }
     pm_info->thread_id = 0;
-    DEB_ERR("[avm_power]pm_ressourceinfo_thread: exit\n");
     complete_and_exit(&pm_info->on_exit, 0 );
+    DEB_ERR("[avm_power]pm_ressourceinfo_thread: exit\n");
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -1843,13 +1407,13 @@ static void pm_ressourceinfo_init(void) {
     int i;
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
     if(pm_ressourceinfo.deviceinfo[powerdevice_dspclock].power_rate == 0) {
-        pm_ressourceinfo.deviceinfo[powerdevice_dspclock].power_rate = FREQUENZ_TO_PERCENT(STD_DSPCLK, MAX_DSPCLK);
+        pm_ressourceinfo.deviceinfo[powerdevice_dspclock].power_rate = FREQUENZ_TO_PERCENT(212000000, 250000000);
     }
     if(pm_ressourceinfo.deviceinfo[powerdevice_cpuclock].power_rate == 0) {
-        pm_ressourceinfo.deviceinfo[powerdevice_cpuclock].power_rate = FREQUENZ_TO_PERCENT(STD_MIPSCLK, MAX_MIPSCLK);
+        pm_ressourceinfo.deviceinfo[powerdevice_cpuclock].power_rate = FREQUENZ_TO_PERCENT(212000000, 212000000);
     }
     if(pm_ressourceinfo.deviceinfo[powerdevice_systemclock].power_rate == 0) {
-        pm_ressourceinfo.deviceinfo[powerdevice_systemclock].power_rate = FREQUENZ_TO_PERCENT(STD_SYSTEMCLK, MAX_SYSTEMCLK);
+        pm_ressourceinfo.deviceinfo[powerdevice_systemclock].power_rate = FREQUENZ_TO_PERCENT(125000000, 150000000);
     }
     init_waitqueue_head(&pm_ressourceinfo.wait_queue);
     init_completion(&pm_ressourceinfo.on_exit );
@@ -1867,22 +1431,6 @@ static void pm_ressourceinfo_init(void) {
     if(pm_ressourceinfo.event_handle == NULL) {
         printk("[avm_power] avm event register failed !\n");
 	}
-    pm_ressourceinfo.temperature_eventhandle =  avm_event_source_register( "temperature", (
-                                                   (((unsigned long long) 1) << avm_event_id_temperature)),
-                                                   avmevent_temperature_notify,
-                                                   &pm_ressourceinfo
-                                                   );
-    if(pm_ressourceinfo.temperature_eventhandle == NULL) {
-        printk("[avm_power] avm event register failed !\n");
-	}
-    pm_ressourceinfo.cpu_idle_eventhandle =  avm_event_source_register( "cpu_idle", (
-                                                   (((unsigned long long) 1) << avm_event_id_cpu_idle)),
-                                                   avmevent_cpu_idle_notify,
-                                                   &pm_ressourceinfo
-                                                   );
-    if(pm_ressourceinfo.cpu_idle_eventhandle == NULL) {
-        printk("[avm_power] avm event register failed !\n");
-	}
 #endif
 }
 #ifdef CONFIG_AVM_POWER_MODULE
@@ -1897,14 +1445,6 @@ static void pm_ressourceinfo_exit(void) {
     if(pm_ressourceinfo.event_handle) { 
       avm_event_source_release(pm_ressourceinfo.event_handle);
       pm_ressourceinfo.event_handle = NULL;
-    }
-    if(pm_ressourceinfo.temperature_eventhandle) {
-      avm_event_source_release(pm_ressourceinfo.temperature_eventhandle);
-      pm_ressourceinfo.temperature_eventhandle = NULL;
-    }
-    if(pm_ressourceinfo.cpu_idle_eventhandle) {
-      avm_event_source_release(pm_ressourceinfo.cpu_idle_eventhandle);
-      pm_ressourceinfo.cpu_idle_eventhandle = NULL;
     }
 #endif
 }
@@ -1928,38 +1468,11 @@ static const char *pm_name_device(enum  _powermanagment_device device) {
         case powerdevice_usb_client:    return "powerdevice_usb_client";
         case powerdevice_charge:        return "powerdevice_charge";
         case powerdevice_loadrate:      return "powerdevice_loadrate";
-        case powerdevice_temperature:   return "powerdevice_temperature";
-        case powerdevice_dectsync:      return "powerdevice_dectsync";
-        case powerdevice_usb_host2:     return "powerdevice_usb_host2";
-        case powerdevice_usb_host3:     return "powerdevice_usb_host3";
-        case powerdevice_dsp_loadrate:  return "powerdevice_dsp_loadrate";
-        case powerdevice_vdsp_loadrate: return "powerdevice_vdsp_loadrate";
         case powerdevice_maxdevices:    return "powerdevice_maxdevices";
     }
     return "powerdevice_unknown";
 }
 
-/*--------------------------------------------------------------------------------*\
- * Zeilenaufbau: alle Werte dezimal (line steht hinter '=')
- * PMINFO= device, act_power_rate
-\*--------------------------------------------------------------------------------*/
-static void pm_ressourceinfo_parse(char *line) {
-    char *p = line;
-    int device, power_rate;
-    SKIP_SPACES(p);
-    sscanf(p, "%d", &device);
-    if(device <= powerdevice_none || device >= powerdevice_maxdevices) {
-        DEB_ERR("[avm_power] p%s: unknown_device %d: '%s'\n", __func__, device, line);
-        return;
-    }
-    if(avm_power_write_find_special_char(&p, ',')){
-        DEB_ERR("[avm_power] %s: invalid format '%s'\n", __func__, p);
-        return;
-    }
-    SKIP_SPACES(p);
-    sscanf(p, "%d", &power_rate);
-    PowerManagmentRessourceInfo(device, power_rate);
-}
 /*--------------------------------------------------------------------------------*\
  * Zeilenaufbau: alle Werte dezimal (line steht hinter '=')
  * PMINFO_MODE = device, norm_power_rate, multiplier, divider, offset
@@ -2021,54 +1534,14 @@ static void pm_ressourceinfo_scriptparse(char *line) {
 /*--------------------------------------------------------------------------------*\
  * Funktion wird von Treibern aufgerufen um Infos ueber den aktuellen Power-Status zu liefern
 \*--------------------------------------------------------------------------------*/
-int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_rate){
+void PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_rate){
     int flags = 0, changes = 0, ready;
     
     if((unsigned)device >= powerdevice_maxdevices) {
         DEB_ERR("[avm_power]PowerManagmentRessourceInfo: unknown device: %d\n", device);
-        return 0;
+        return;
     }
     ready =  pm_ressourceinfo.thread_id;
-#if defined(DECTSYNC_PATCH)
-    if(device == powerdevice_dectsync) {
-        if(ready == 0) {
-            return 0;
-        }
-        if(power_rate < 0) {
-            if(power_rate == -1) {
-                /*--- Piglet sagt wir haben DECT ---*/
-                telefonevent.dectsyncmode = 0;    /*--- im Fall der Telefonie: nicht auf Run anderer achten! ---*/
-                start_dectsync(1, 0);
-            } else if(power_rate == -2) {
-                /*--- stop dectsync ---*/
-                idle_dectsynchandler(1);
-            } else if(power_rate == -3) {
-                telefonevent.dectsyncmode = 1;  /*--- im Fall der Telefonie: auf Run anderer achten! ---*/
-                start_dectsync(1, 0);
-            } else {
-                display_dectsync(pm_ressourceinfo.loadcntrl);
-            }
-            power_rate = 0;
-        }
-        if(power_rate == 0) {
-            /*--- Indikator das jetzt im Idle-Kontext ---*/
-            return idle_dectsynchandler(0);
-        }
-        return pm_ressourceinfo.deviceinfo[powerdevice_loadrate].power_rate;
-    }
-#endif/*--- #if defined(DECTSYNC_PATCH) ---*/
-    if(device == powerdevice_loadrate) {
-        pm_ressourceinfo.loadcntrl = avm_powermanager_load_control_handler(power_rate);
-#if defined(DECTSYNC_PATCH)
-        {
-            int wastepercent = updaterun_dectsync(power_rate);
-            if(wastepercent < power_rate) {
-                /*--- Korrektur der power-rate ---*/
-                power_rate -=  wastepercent;
-            }
-        }
-#endif/*--- #if defined(DECTSYNC_PATCH) ---*/
-    }
     if(ready) flags = LOCK();   /*--- falls vor Initialisierung dieses Moduls aufgerufen: kein lock ---*/
     if(pm_ressourceinfo.deviceinfo[device].power_rate != power_rate) {
         if((device == powerdevice_isdnte) || (device == powerdevice_isdnnt)) {
@@ -2076,24 +1549,14 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
         } else {
             pm_ressourceinfo.deviceinfo[device].power_rate = power_rate;
         }
-        if((avm_power_disp_loadrate & 1) && (device == powerdevice_loadrate)) {
-#if defined(DECTSYNC_PATCH)
-            if(display_dectsync(pm_ressourceinfo.loadcntrl)) {
-#endif/*--- #else ---*//*--- #if defined(DECTSYNC_PATCH) ---*/
-                printk(KERN_ERR"[%lu]idle: %d %%(%d %%) loadcntrl %d\n", jiffies, 100 - power_rate, power_rate, pm_ressourceinfo.loadcntrl);
-#if defined(DECTSYNC_PATCH)
-            }
-#endif/*--- #if defined(DECTSYNC_PATCH) ---*/
-        }
         changes = (ready && pm_ressourceinfo.NormP) ? 1 : 0;   /*--- nur wenn Thread existiert und script geladen ----*/
         pm_ressourceinfo.Changes += changes;
-        if((avm_power_disp_loadrate & 2) && (device != powerdevice_loadrate)) printk(KERN_ERR"[avm_power]PowerManagmentRessourceInfo: device: %s value=(0x%x)%d changes=%d\n", pm_name_device(device), power_rate, power_rate, pm_ressourceinfo.Changes);
+        /*--- if(device != powerdevice_loadrate) DEB_ERR("[avm_power]PowerManagmentRessourceInfo: device: %s value=(%x)%d changes=%d\n", pm_name_device(device), power_rate, power_rate, pm_ressourceinfo.Changes); ---*/
     }
     if(ready) UNLOCK(flags);
     if(changes) {
         wake_up_interruptible(&pm_ressourceinfo.wait_queue);
     }
-    return 0;
 }
 EXPORT_SYMBOL(PowerManagmentRessourceInfo);
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/

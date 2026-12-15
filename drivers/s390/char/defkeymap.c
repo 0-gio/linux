@@ -5,8 +5,6 @@
 #include <linux/types.h>
 #include <linux/keyboard.h>
 #include <linux/kd.h>
-#include <linux/kbd_kern.h>
-#include <linux/kbd_diacr.h>
 
 u_short plain_map[NR_KEYS] = {
 	0xf000,	0xf000,	0xf000,	0xf000,	0xf000,	0xf000,	0xf000,	0xf000,
@@ -85,8 +83,8 @@ static u_short shift_ctrl_map[NR_KEYS] = {
 };
 
 ushort *key_maps[MAX_NR_KEYMAPS] = {
-	plain_map, shift_map, NULL, NULL,
-	ctrl_map, shift_ctrl_map, NULL,
+	plain_map, shift_map, 0, 0,
+	ctrl_map, shift_ctrl_map,	0
 };
 
 unsigned int keymap_count = 4;
@@ -147,12 +145,12 @@ char *func_table[MAX_NR_FUNC] = {
 	func_buf + 97,
 	func_buf + 103,
 	func_buf + 109,
-	NULL,
+	0,
 };
 
-struct kbdiacruc accent_table[MAX_DIACR] = {
-	{'^', 'c', 0003},	{'^', 'd', 0004},
-	{'^', 'z', 0032},	{'^', 0012, 0000},
+struct kbdiacr accent_table[MAX_DIACR] = {
+	{'^', 'c', '\003'},	{'^', 'd', '\004'},
+	{'^', 'z', '\032'},	{'^', '\012', '\000'},
 };
 
 unsigned int accent_table_size = 4;

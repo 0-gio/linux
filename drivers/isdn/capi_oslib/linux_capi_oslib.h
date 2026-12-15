@@ -64,13 +64,6 @@ extern lib_callback_t *capi_oslib_stack;
 int avm_stack_attach(lib_callback_t *stack_library, struct _stack_interrupt_library *irq_library, struct _stack_init_params *p_params);
 int avm_stack_detach(lib_callback_t *stack_library);
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-enum _tasklet_control {
-    tasklet_control_enter_critical = 0,
-    tasklet_control_leave_critical = 1
-};
-void capi_oslib_init_tasklet_control(void (* tasklet_control)(enum _tasklet_control));
 
 void os_trigger_scheduler(void);
 void os_disable_scheduler (void);
@@ -81,13 +74,4 @@ void _EnterCritical (char *, int);
 void LeaveCritical (void);
 void _LeaveCritical (char *, int);
 
-/*--------------------------------------------------------------------------------*\
- * only for test
-\*--------------------------------------------------------------------------------*/
-/*--- #define CAPIOSLIB_CHECK_LATENCY ---*/
-#if defined(CAPIOSLIB_CHECK_LATENCY)
-extern void capi_parse_timestamp(unsigned int handle, char *name, unsigned char *data, unsigned int datalen);
-extern void capi_generate_timestamp(unsigned int handle, unsigned char *data, unsigned int datalen);
-void capi_check_latency(unsigned int handle, char *name, unsigned int start);
-#endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
 #endif /*--- #ifndef _linux_capi_oslib_h_ ---*/

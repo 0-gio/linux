@@ -22,18 +22,18 @@
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
+#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
-/*--- #include <linux/devfs_fs_kernel.h> ---*/
+#include <linux/devfs_fs_kernel.h>
+#include <asm/semaphore.h>
 #include <asm/errno.h>
-#include <linux/semaphore.h>
 #include <linux/wait.h>
 #include <asm/mach_avm.h>
 
 #if defined(CONFIG_TFFS_ENV)
 #define TFFS_NAME_TABLE
-#include "tffs_local.h"
 #include <linux/tffs.h>
 
 static void *avm_urlader_handle;
@@ -82,7 +82,7 @@ static unsigned int avm_urlader_build_name_table(unsigned char *buffer, int max_
     memcpy(&TFFS_Name_Table[0], &T_Init[0], sizeof(T_Init));
 
     DBG((KERN_INFO "avm_urlader_build_name_table(buffer=%x, max_len=%x)\n", (unsigned int)buffer, max_len));
-    while(index < MAX_ENV_ENTRY && TFFS_Name_Table[index].id && output_len + 64 < max_len) {
+    while(TFFS_Name_Table[index].id && index < MAX_ENV_ENTRY && output_len + 64 < max_len) {
         if(TFFS_Name_Table[index].Name && TFFS_Name_Table[index].Name[0]) {
             *(unsigned int *)buffer = TFFS_Name_Table[index].id;
             buffer      += sizeof(unsigned int);
@@ -115,7 +115,7 @@ static unsigned int avm_urlader_get_name(char *Name) {
 }
 
 /*-----------------------------------------------------------------------------------------------*\
- * liefert den Namen fÃ¼r den Index der Variable
+ * liefert den Namen für den Index der Variable
  *
  * Get the variable referenced by index
  *
@@ -230,12 +230,11 @@ char *avm_urlader_env_get_value_by_id(unsigned int id) {
     }
 
     length = FLASH_ENV_ENTRY_SIZE;
-    buffer = kmalloc(length + 1, GFP_KERNEL);
+    buffer = kmalloc(length, GFP_KERNEL);
     if(buffer == NULL)
         return NULL;
 
     status = TFFS_Read(avm_urlader_handle, id, buffer, &length);
-    buffer[length] = '\0';
 
     if(status) {
         kfree(buffer);
@@ -273,12 +272,11 @@ char *avm_urlader_env_get_value(char *var) {
     DBG(("avm_urlader_env_get_value(%s) id=%u\n", var, id));
 
     length = FLASH_ENV_ENTRY_SIZE;
-    buffer = kmalloc(length + 1, GFP_KERNEL);
+    buffer = kmalloc(length, GFP_KERNEL);
     if(buffer == NULL)
         return NULL;
 
     status = TFFS_Read(avm_urlader_handle, id, buffer, &length);
-    buffer[length] = '\0';
 
     if(status) {
         kfree(buffer);
