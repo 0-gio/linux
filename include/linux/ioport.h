@@ -94,6 +94,7 @@ struct resource {
 /* PnP I/O specific bits (IORESOURCE_BITS) */
 #define IORESOURCE_IO_16BIT_ADDR	(1<<0)
 #define IORESOURCE_IO_FIXED		(1<<1)
+#define IORESOURCE_IO_SPARSE		(1<<2)
 
 /* PCI ROM control bits (IORESOURCE_BITS) */
 #define IORESOURCE_ROM_ENABLE		(1<<0)	/* ROM is enabled, same as PCI_ROM_ADDRESS_ENABLE */
@@ -138,7 +139,21 @@ struct resource {
 extern struct resource ioport_resource;
 extern struct resource iomem_resource;
 
+#ifdef CONFIG_AVM_ENHANCED
+extern struct resource sflash_resource;
+extern struct resource nand_flash_resource;
 extern struct resource gpio_resource;
+
+#ifdef CONFIG_MIPS_UR8
+extern struct resource nwss_tx_queue_resource;
+extern struct resource nwss_tx_completion_queue_resource;
+extern struct resource nwss_rx_queue_resource;
+extern struct resource nwss_free_buffer_queue_resource;
+extern struct resource nwss_free_packet_queue_resource;
+extern struct resource gpio_resource;
+extern struct resource timer_resource;
+#endif /*--- #ifdef CONFIG_MIPS_UR8 ---*/
+#endif
 
 extern struct resource *request_resource_conflict(struct resource *root, struct resource *new);
 extern int request_resource(struct resource *root, struct resource *new);

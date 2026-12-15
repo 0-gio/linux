@@ -1,3 +1,0 @@
-config AVM_ETH_OAM
-	tristate "AVM Ethernet OAM Handler"
-	default n

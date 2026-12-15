@@ -1,4 +1,4 @@
-  /*------------------------------------------------------------------------------------------*\
+/*
  *
  *   Copyright (C) 2016 AVM GmbH <fritzbox_info@avm.de>
  *
@@ -15,7 +15,7 @@
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
-\*------------------------------------------------------------------------------------------*/
+ */
 
 #ifndef _AVM_GIC_H_
 #define _AVM_GIC_H_
@@ -39,15 +39,20 @@
 #define OFFSET_ICCHPIR GIC_CPU_HIGHPRI
 #define OFFSET_ICCPMR  GIC_CPU_PRIMASK
 
-#ifdef CONFIG_ARCH_IPQ40XX
+#ifdef CONFIG_ARCH_QCOM
 #define AVM_IRQ_WD 0x23
+#define AVM_IRQ_WD_BITE 0x24
+#define AVM_IRQ_SWD_BARK 0xD5
 #else
 #define AVM_IRQ_WD 0x30
 #endif
 
-#define AVM_IRQ_MESSAGING_START (avm_gic_fiq_nr_ints()   - NR_CPUS)
+/* AMY: IRQs 170-180 are unused. -- crashes if used!
+ *      IRQs 217-226 are also unused. -- This works!
+ *      IRQs 250-255 are connected to edma_int_vec[31..26] but internally not
+ *                   used according to Charlie/qca.
+ */
+#define AVM_IRQ_MESSAGING_START   (226 + 32 - NR_CPUS)
 #define AVM_IRQ_MONITOR_START   (AVM_IRQ_MESSAGING_START - NR_CPUS)
-#define AVM_IRQ_PROFILING_START (AVM_IRQ_MONITOR_START   - NR_CPUS)
-
 
 #endif // #ifndef _AVM_GIC_H_

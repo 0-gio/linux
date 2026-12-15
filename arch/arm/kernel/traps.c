@@ -41,8 +41,22 @@
 #include <asm/avm_enh/avm_enh.h>
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
+#include <trace/events/exception.h>
+
 #if defined(CONFIG_AVM_FASTIRQ)
+int in_avm_wdt_handling(void);
+void avm_die_panic_handling(const char *str, struct pt_regs *regs);
+
+void avm_die(void);
+
+#include <asm/avm_enh/avm_gic.h>
+#include <asm/avm_enh/avm_gic_fiq.h>
 #include <asm/avm_enh/avm_fiq_os.h>
+
+#define _BUILD_AVM_CONTEXT_FUNC(func) firq_##func
+#else
+#define _BUILD_AVM_CONTEXT_FUNC(func) func
+#define is_avm_rte() 0
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 static const char *handler[]= {
@@ -253,15 +267,37 @@ static int __die(const char *str, int err, struct pt_regs *regs)
 	struct task_struct *tsk = current;
 	static int die_counter;
 	int ret;
+
+	static DEFINE_SPINLOCK(avm_recursive_die_lock);
+
+	if (_BUILD_AVM_CONTEXT_FUNC(spin_trylock(&avm_recursive_die_lock))) {
+
 #if defined(CONFIG_AVM_FASTIRQ)
-	tsk = current_thread_info_depend_on_context(regs)->task;
+		struct thread_info *pthread = NULL;
+
+		pthread = current_thread_info_depend_on_context(regs);
+		if (virt_addr_valid(pthread)) {
+			tsk = pthread->task;
+		} else {
+			tsk = NULL;
+		}
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
-	pr_emerg("Internal error: %s: %x [#%d]" S_PREEMPT S_SMP S_ISA "\n",
-	         str, err, ++die_counter);
+		pr_emerg("Internal error: %s: %x [#%d]" S_PREEMPT S_SMP S_ISA "\n",
+			str, err, ++die_counter);
 
-	/* trap and error numbers are mostly meaningless on ARM */
-	ret = notify_die(DIE_OOPS, str, regs, err, tsk->thread.trap_no, SIGSEGV);
+#if defined(CONFIG_AVM_FASTIRQ)
+		printk( KERN_ERR "FIQ watchdog handling, master CPU calls die notifier ...\n" );
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+		/* trap and error numbers are mostly meaningless on ARM */
+		ret = notify_die(DIE_OOPS, str, regs, err, (tsk ? tsk->thread.trap_no : 0), SIGSEGV);
+
+		_BUILD_AVM_CONTEXT_FUNC(spin_unlock(&avm_recursive_die_lock));
+	} else {
+		printk( KERN_ERR "FIQ watchdog handling: recursion in __die ...\n" );
+		ret = NOTIFY_STOP;
+	}
+
 	if (ret == NOTIFY_STOP)
 		return 1;
 
@@ -279,10 +315,10 @@ static int __die(const char *str, int err, struct pt_regs *regs)
 		show_stacktrace_memoryclassifier(regs);
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	}
-
 	return 0;
 }
 
+#if !defined(CONFIG_AVM_FASTIRQ)
 static arch_spinlock_t die_lock = __ARCH_SPIN_LOCK_UNLOCKED;
 static int die_owner = -1;
 static unsigned int die_nest_count;
@@ -312,11 +348,11 @@ static unsigned long oops_begin(void)
 
 static void oops_end(unsigned long flags, struct pt_regs *regs, int signr)
 {
-	struct thread_info *thread = current_thread_info();
+    struct task_struct *tsk = current;
 #if defined(CONFIG_AVM_FASTIRQ)
-	thread = current_thread_info_depend_on_context(regs);
+    tsk = current_thread_info_depend_on_context(regs)->task;
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-	if (regs && kexec_should_crash(thread->task))
+	if (regs && kexec_should_crash(tsk))
 		crash_kexec(regs);
 
 	bust_spinlocks(0);
@@ -341,25 +377,53 @@ static void oops_end(unsigned long flags, struct pt_regs *regs, int signr)
 	if (signr)
 		do_exit(signr);
 }
+#endif
 
 /*
  * This function is protected against re-entrancy.
  */
 void die(const char *str, struct pt_regs *regs, int err)
 {
-	enum bug_trap_type bug_type = BUG_TRAP_TYPE_NONE;
-	unsigned long flags = oops_begin();
-	int sig = SIGSEGV;
 
-	if (!user_mode(regs))
-		bug_type = report_bug(regs->ARM_pc, regs);
-	if (bug_type != BUG_TRAP_TYPE_NONE)
-		str = "Oops - BUG";
+#if defined(CONFIG_AVM_FASTIRQ)
+	if( !in_avm_wdt_handling() ) {
+#ifdef CONFIG_AVM_DEBUG
+		printk_avm_console_bend(0);
+#endif
+		printk( KERN_INFO "Generic die() handling triggers AVM WD ...\n" );
+		avm_die_panic_handling(str, regs);
+	}
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+	{
+		enum bug_trap_type bug_type = BUG_TRAP_TYPE_NONE;
+#if !defined(CONFIG_AVM_FASTIRQ)
+		unsigned long flags = oops_begin();
+		int sig = SIGSEGV;
+#else
+		int sig = SIGSEGV;
 
-	if (__die(str, err, regs))
-		sig = 0;
+		tracing_off();
+		/* Kernel Integritaet nicht mehr vertrauenswürdig */
+		debug_locks_off();
 
-	oops_end(flags, regs, sig);
+		bust_spinlocks(1);
+#endif
+		if (!user_mode(regs))
+			bug_type = report_bug(regs->ARM_pc, regs);
+		if (bug_type != BUG_TRAP_TYPE_NONE)
+			str = "Oops - BUG";
+
+		if (__die(str, err, regs))
+			sig = 0;
+#if !defined(CONFIG_AVM_FASTIRQ)
+		oops_end(flags, regs, sig);
+#else
+		if( in_avm_wdt_handling() ) {
+			avm_die();
+			return;
+		}
+#endif
+	}
 }
 
 void arm_notify_die(const char *str, struct pt_regs *regs,
@@ -374,7 +438,7 @@ void arm_notify_die(const char *str, struct pt_regs *regs,
 		tsk->thread.trap_no = trap;
 
 		force_sig_info(info->si_signo, info, tsk);
-	} else {
+	} else {		
 		die(str, regs, err);
 	}
 }
@@ -441,9 +505,15 @@ asmlinkage void __exception do_undefinstr(struct pt_regs *regs)
 	unsigned int instr;
 	siginfo_t info;
 	void __user *pc;
+
 #if defined(CONFIG_AVM_FASTIRQ)
     struct pt_regs fregs;
+
     prepare_register_for_trap(&fregs, &regs);
+    if (!user_mode(regs)) {
+        set_exc_regs(regs);
+    }
+
     if(processor_mode(regs) == FIQ_MODE) {
           panic_oops_on_fiq = 1 + raw_smp_processor_id();
     }
@@ -488,6 +558,8 @@ asmlinkage void __exception do_undefinstr(struct pt_regs *regs)
 		return;
 
 die_sig:
+	trace_undef_instr(regs, (void *)pc);
+
 #ifdef CONFIG_DEBUG_USER
 	if (user_debug & UDBG_UNDEFINED) {
 		struct task_struct *tsk = current;
@@ -544,12 +616,18 @@ asmlinkage void bad_mode(struct pt_regs *regs, int reason)
 {
 #if defined(CONFIG_AVM_FASTIRQ)
 	struct pt_regs fregs;
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+#else
 	console_verbose();
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	pr_crit("Bad mode in %s handler detected\n", handler[reason]);
+
 #if defined(CONFIG_AVM_FASTIRQ)
 	prepare_register_for_trap(&fregs, &regs);
+	if (!user_mode(regs)) {
+		set_exc_regs(regs);
+	}
+
 	if(processor_mode(regs) == FIQ_MODE) {
 		if(reason == 4 /* BAD_UNDEFINSTR */) {
 			regs->ARM_pc -= thumb_mode(regs) ? 2 : 4; /*--- if undefined instruction so set pc on undefined instruction (so BUG_ON on fastirq possible) ---*/
@@ -558,18 +636,11 @@ asmlinkage void bad_mode(struct pt_regs *regs, int reason)
 	}
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
-#if defined(CONFIG_AVM_FASTIRQ)
-    prepare_register_for_trap(&fregs, &regs);
-    if(processor_mode(regs) == FIQ_MODE) {
-        if(reason == 4 /* BAD_UNDEFINSTR */) {
-            regs->ARM_pc -= thumb_mode(regs) ? 2 : 4; /*--- if undefined instruction so set pc on undefined instruction (so BUG_ON on fastirq possible) ---*/
-        }
-        panic_oops_on_fiq = 1 + raw_smp_processor_id();
-    }
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	die("Oops - bad mode", regs, 0);
+#if !defined(CONFIG_AVM_FASTIRQ)
 	local_irq_disable();
 	panic("bad mode");
+#endif
 }
 
 static int bad_syscall(int n, struct pt_regs *regs)
@@ -639,6 +710,7 @@ do_cache_op(unsigned long start, unsigned long end, int flags)
  *  0x9f0000 - 0x9fffff are some more esoteric system calls
  */
 #define NR(x) ((__ARM_NR_##x) - __ARM_NR_BASE)
+
 asmlinkage int arm_syscall(int no, struct pt_regs *regs)
 {
 	siginfo_t info;
@@ -693,58 +765,6 @@ asmlinkage int arm_syscall(int no, struct pt_regs *regs)
 	case NR(set_tls):
 		set_tls(regs->ARM_r0);
 		return 0;
-
-#ifdef CONFIG_NEEDS_SYSCALL_FOR_CMPXCHG
-	/*
-	 * Atomically store r1 in *r2 if *r2 is equal to r0 for user space.
-	 * Return zero in r0 if *MEM was changed or non-zero if no exchange
-	 * happened.  Also set the user C flag accordingly.
-	 * If access permissions have to be fixed up then non-zero is
-	 * returned and the operation has to be re-attempted.
-	 *
-	 * *NOTE*: This is a ghost syscall private to the kernel.  Only the
-	 * __kuser_cmpxchg code in entry-armv.S should be aware of its
-	 * existence.  Don't ever use this from user code.
-	 */
-	case NR(cmpxchg):
-	for (;;) {
-		extern void do_DataAbort(unsigned long addr, unsigned int fsr,
-					 struct pt_regs *regs);
-		unsigned long val;
-		unsigned long addr = regs->ARM_r2;
-		struct mm_struct *mm = current->mm;
-		pgd_t *pgd; pmd_t *pmd; pte_t *pte;
-		spinlock_t *ptl;
-
-		regs->ARM_cpsr &= ~PSR_C_BIT;
-		down_read(&mm->mmap_sem);
-		pgd = pgd_offset(mm, addr);
-		if (!pgd_present(*pgd))
-			goto bad_access;
-		pmd = pmd_offset(pgd, addr);
-		if (!pmd_present(*pmd))
-			goto bad_access;
-		pte = pte_offset_map_lock(mm, pmd, addr, &ptl);
-		if (!pte_present(*pte) || !pte_write(*pte) || !pte_dirty(*pte)) {
-			pte_unmap_unlock(pte, ptl);
-			goto bad_access;
-		}
-		val = *(unsigned long *)addr;
-		val -= regs->ARM_r0;
-		if (val == 0) {
-			*(unsigned long *)addr = regs->ARM_r1;
-			regs->ARM_cpsr |= PSR_C_BIT;
-		}
-		pte_unmap_unlock(pte, ptl);
-		up_read(&mm->mmap_sem);
-		return val;
-
-		bad_access:
-		up_read(&mm->mmap_sem);
-		/* simulate a write access fault */
-		do_DataAbort(addr, 15 + (1 << 11), regs);
-	}
-#endif
 
 	default:
 		/* Calls 9f00xx..9f07ff are defined to return -ENOSYS
@@ -818,14 +838,6 @@ late_initcall(arm_mrc_hook_init);
 
 #endif
 
-void __bad_xchg(volatile void *ptr, int size)
-{
-	pr_err("xchg: bad data size: pc 0x%p, ptr 0x%p, size %d\n",
-	       __builtin_return_address(0), ptr, size);
-	BUG();
-}
-EXPORT_SYMBOL(__bad_xchg);
-
 /*
  * A data abort trap was taken, but we did not handle the instruction.
  * Try to abort the user program, or panic if it was the kernel.
@@ -838,7 +850,12 @@ baddataabort(int code, unsigned long instr, struct pt_regs *regs)
 
 #if defined(CONFIG_AVM_FASTIRQ)
 	struct pt_regs fregs;
+
 	prepare_register_for_trap(&fregs, &regs);
+	if (!user_mode(regs)) {
+		set_exc_regs(regs);
+	}
+
 	if(processor_mode(regs) == FIQ_MODE) {
 		panic_oops_on_fiq = 1 + raw_smp_processor_id();
 	}
@@ -850,8 +867,8 @@ baddataabort(int code, unsigned long instr, struct pt_regs *regs)
 #if defined(CONFIG_AVM_FASTIRQ)
         tsk = current_thread_info_depend_on_context(regs)->task;
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-		printk(KERN_ERR "[%d] %s: bad data abort: code %d instr 0x%08lx\n",
-		task_pid_nr(tsk), tsk->comm, code, instr);
+		pr_err("[%d] %s: bad data abort: code %d instr 0x%08lx\n",
+		       task_pid_nr(current), current->comm, code, instr);
 		dump_instr(KERN_ERR, regs);
 		show_pte(tsk->mm, addr);
 	}
@@ -959,7 +976,6 @@ void __init early_trap_init(void *vectors_base)
 	kuser_init(vectors_base);
 
 	flush_icache_range(vectors, vectors + PAGE_SIZE * 2);
-	modify_domain(DOMAIN_USER, DOMAIN_CLIENT);
 #else /* ifndef CONFIG_CPU_V7M */
 	/*
 	 * on V7-M there is no need to copy the vector table to a dedicated

@@ -102,6 +102,7 @@ typedef irqreturn_t (*irq_handler_t)(int, void *);
  * @flags:	flags (see IRQF_* above)
  * @thread_fn:	interrupt handler function for threaded interrupts
  * @thread:	thread pointer for threaded interrupts
+ * @secondary:	pointer to secondary irqaction (force threading)
  * @thread_flags:	flags related to @thread
  * @thread_mask:	bitmask for keeping track of @thread activity
  * @dir:	pointer to the proc/irq/NN/name entry
@@ -113,6 +114,7 @@ struct irqaction {
 	struct irqaction	*next;
 	irq_handler_t		thread_fn;
 	struct task_struct	*thread;
+	struct irqaction	*secondary;
 	unsigned int		irq;
 	unsigned int		flags;
 	unsigned long		thread_flags;
@@ -267,25 +269,25 @@ irq_set_affinity_notifier(unsigned int irq, struct irq_affinity_notify *notify);
 
 #else /* CONFIG_SMP */
 
-static inline int irq_set_affinity(unsigned int irq __attribute((unused)), const struct cpumask *m __attribute((unused)))
+static inline int irq_set_affinity(unsigned int irq, const struct cpumask *m)
 {
 	return -EINVAL;
 }
 
-static inline int irq_force_affinity(unsigned int irq __attribute((unused)), const struct cpumask *cpumask __attribute((unused)))
+static inline int irq_force_affinity(unsigned int irq, const struct cpumask *cpumask)
 {
 	return 0;
 }
 
-static inline int irq_can_set_affinity(unsigned int irq __attribute((unused)))
+static inline int irq_can_set_affinity(unsigned int irq)
 {
 	return 0;
 }
 
-static inline int irq_select_affinity(unsigned int irq __attribute((unused)))  { return 0; }
+static inline int irq_select_affinity(unsigned int irq)  { return 0; }
 
-static inline int irq_set_affinity_hint(unsigned int irq __attribute((unused)),
-					const struct cpumask *m __attribute((unused)))
+static inline int irq_set_affinity_hint(unsigned int irq,
+					const struct cpumask *m)
 {
 	return -EINVAL;
 }
@@ -316,7 +318,7 @@ static inline void disable_irq_nosync_lockdep(unsigned int irq)
 #endif
 }
 
-static inline void disable_irq_nosync_lockdep_irqsave(unsigned int irq, unsigned long *flags __attribute((unused)))
+static inline void disable_irq_nosync_lockdep_irqsave(unsigned int irq, unsigned long *flags)
 {
 	disable_irq_nosync(irq);
 #ifdef CONFIG_LOCKDEP
@@ -340,7 +342,7 @@ static inline void enable_irq_lockdep(unsigned int irq)
 	enable_irq(irq);
 }
 
-static inline void enable_irq_lockdep_irqrestore(unsigned int irq, unsigned long *flags __attribute((unused)))
+static inline void enable_irq_lockdep_irqrestore(unsigned int irq, unsigned long *flags)
 {
 #ifdef CONFIG_LOCKDEP
 	local_irq_restore(*flags);
@@ -413,7 +415,8 @@ enum
 	BLOCK_IOPOLL_SOFTIRQ,
 	TASKLET_SOFTIRQ,
 	SCHED_SOFTIRQ,
-	HRTIMER_SOFTIRQ,
+	HRTIMER_SOFTIRQ, /* Unused, but kept as tools rely on the
+			    numbering. Sigh! */
 	RCU_SOFTIRQ,    /* Preferable RCU should always be the last softirq */
 
 	NR_SOFTIRQS
@@ -592,10 +595,10 @@ tasklet_hrtimer_init(struct tasklet_hrtimer *ttimer,
 		     clockid_t which_clock, enum hrtimer_mode mode);
 
 static inline
-int tasklet_hrtimer_start(struct tasklet_hrtimer *ttimer, ktime_t time,
-			  const enum hrtimer_mode mode)
+void tasklet_hrtimer_start(struct tasklet_hrtimer *ttimer, ktime_t time,
+			   const enum hrtimer_mode mode)
 {
-	return hrtimer_start(&ttimer->timer, time, mode);
+	hrtimer_start(&ttimer->timer, time, mode);
 }
 
 static inline

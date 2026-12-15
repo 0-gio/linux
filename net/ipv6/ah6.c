@@ -40,10 +40,6 @@
 #include <net/protocol.h>
 #include <net/xfrm.h>
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-#include <linux/blog.h>
-#endif
-
 #define IPV6HDR_BASELEN 8
 
 struct tmp_ext {
@@ -354,10 +350,6 @@ static int ah6_output(struct xfrm_state *x, struct sk_buff *skb)
 	int sglists = 0;
 	struct scatterlist *seqhisg;
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	blog_skip(skb, blog_skip_reason_unknown_proto_ah6);
-#endif
-
 	ahp = x->data;
 	ahash = ahp->ahash;
 
@@ -442,22 +434,6 @@ static int ah6_output(struct xfrm_state *x, struct sk_buff *skb)
 	ahash_request_set_callback(req, 0, ah6_output_done, skb);
 
 	AH_SKB_CB(skb)->tmp = iph_base;
-
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE)) && !(defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE))
-	/* ensure there is enough headroom and tailroom for HW info */
-	if((skb_headroom(skb) < 12) ||
-	   (skb_tailroom(skb) < 20))
-	{
-		req->alloc_buff_spu = 1;
-	}
-	else
-	{
-		req->alloc_buff_spu = 0;
-	}
-
-	/* not used for output */   
-	req->headerLen = 0;
-#endif
 
 	err = crypto_ahash_digest(req);
 	if (err) {
@@ -559,10 +535,6 @@ static int ah6_input(struct xfrm_state *x, struct sk_buff *skb)
 	int sglists = 0;
 	struct scatterlist *seqhisg;
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	blog_skip(skb, blog_skip_reason_unknown_proto_ah6);
-#endif
-
 	if (!pskb_may_pull(skb, sizeof(struct ip_auth_hdr)))
 		goto out;
 
@@ -605,8 +577,10 @@ static int ah6_input(struct xfrm_state *x, struct sk_buff *skb)
 
 	work_iph = ah_alloc_tmp(ahash, nfrags + sglists, hdr_len +
 				ahp->icv_trunc_len + seqhi_len);
-	if (!work_iph)
+	if (!work_iph) {
+		err = -ENOMEM;
 		goto out;
+	}
 
 	auth_data = ah_tmp_auth((u8 *)work_iph, hdr_len);
 	seqhi = (__be32 *)(auth_data + ahp->icv_trunc_len);
@@ -641,22 +615,6 @@ static int ah6_input(struct xfrm_state *x, struct sk_buff *skb)
 	ahash_request_set_callback(req, 0, ah6_input_done, skb);
 
 	AH_SKB_CB(skb)->tmp = work_iph;
-
-#if defined(CONFIG_BCM_KF_SPU) && (defined(CONFIG_BCM_SPU) || defined(CONFIG_BCM_SPU_MODULE)) && !(defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE))
-	/* ensure there is enough headroom and tailroom for HW info */
-	if((skb_headroom(skb) < 12) ||
-	   (skb_tailroom(skb) < 20))
-	{
-		req->alloc_buff_spu = 1;
-	}
-	else
-	{
-		req->alloc_buff_spu = 0;
-	}
-
-	/* offset to icv */
-	req->headerLen = &ah->auth_data[0] - skb->data;
-#endif
 
 	err = crypto_ahash_digest(req);
 	if (err) {

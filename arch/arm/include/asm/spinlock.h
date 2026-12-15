@@ -5,6 +5,41 @@
 #error SMP not supported on pre-ARMv6 CPUs
 #endif
 
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+#if defined(CONFIG_ENABLE_SPINLOCK_PROFILING_HOOKS)
+extern int avm_simple_profiling_is_enabled_func(void);
+extern unsigned int avm_get_cycles_func(void);
+
+#define avm_simple_profiling_spin_lock(lock) ({ \
+    if(avm_simple_profiling_is_enabled_func()) { \
+        unsigned int avm_simple_profiling_spinlock_endtime = avm_get_cycles_func(); \
+        __avm_simple_profiling_spinlock(_RET_IP_, (unsigned int)lock, avm_simple_profiling_spinlock_endtime - avm_simple_profiling_spinlock_starttime, 0); \
+    } \
+})
+
+#define avm_simple_profiling_spin_trylock(lock, success) ({ \
+    if(avm_simple_profiling_is_enabled_func()) { \
+        __avm_simple_profiling_spinlock(_RET_IP_, (unsigned int)lock, 0, success ? 1 : 2); \
+    } \
+})
+
+#define avm_simple_profiling_spin_unlock(lock) ({ \
+    if(avm_simple_profiling_is_enabled_func()) { \
+        __avm_simple_profiling_spinlock(_RET_IP_, (unsigned int)lock, 0, 3); \
+    } \
+})
+
+#define avm_simple_profiling_spin_gettime() unsigned int avm_simple_profiling_spinlock_starttime = avm_get_cycles_func()
+
+extern void __avm_simple_profiling_spinlock(unsigned int addr, unsigned int lock, unsigned int time, unsigned int id);
+
+#else
+static inline void avm_simple_profiling_spin_lock(void *lock __attribute__ ((unused))) { };
+static inline void avm_simple_profiling_spin_trylock(void *lock __attribute__ ((unused)), unsigned int success __attribute__ ((unused))) { };
+static inline void avm_simple_profiling_spin_unlock(void *lock __attribute__ ((unused))) { };
+static inline unsigned int avm_simple_profiling_spin_gettime(void) { return 0; }
+#endif
 #include <linux/prefetch.h>
 
 /*
@@ -61,6 +96,7 @@ static inline void arch_spin_lock(arch_spinlock_t *lock)
 	u32 newval;
 	arch_spinlock_t lockval;
 
+    avm_simple_profiling_spin_gettime();
 	prefetchw(&lock->slock);
 	__asm__ __volatile__(
 "1:	ldrex	%0, [%3]\n"
@@ -76,11 +112,9 @@ static inline void arch_spin_lock(arch_spinlock_t *lock)
 		wfe();
 		lockval.tickets.owner = ACCESS_ONCE(lock->tickets.owner);
 	}
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-	smp_rmb();
-#else
+
 	smp_mb();
-#endif
+	avm_simple_profiling_spin_lock(lock);
 }
 
 static inline int arch_spin_trylock(arch_spinlock_t *lock)
@@ -100,13 +134,9 @@ static inline int arch_spin_trylock(arch_spinlock_t *lock)
 		: "r" (&lock->slock), "I" (1 << TICKET_SHIFT)
 		: "cc");
 	} while (res);
-
+	avm_simple_profiling_spin_trylock(lock, contended);
 	if (!contended) {
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-		smp_rmb();
-#else		
 		smp_mb();
-#endif
 		return 1;
 	} else {
 		return 0;
@@ -115,11 +145,9 @@ static inline int arch_spin_trylock(arch_spinlock_t *lock)
 
 static inline void arch_spin_unlock(arch_spinlock_t *lock)
 {
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-	smp_rmb();
-#else	
 	smp_mb();
-#endif
+    
+    avm_simple_profiling_spin_unlock(lock);
 	lock->tickets.owner++;
 	dsb_sev();
 }
@@ -165,11 +193,7 @@ static inline void arch_write_lock(arch_rwlock_t *rw)
 	: "r" (&rw->lock), "r" (0x80000000)
 	: "cc");
 
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-	smp_rmb();
-#else	
 	smp_mb();
-#endif
 }
 
 static inline int arch_write_trylock(arch_rwlock_t *rw)
@@ -189,11 +213,7 @@ static inline int arch_write_trylock(arch_rwlock_t *rw)
 	} while (res);
 
 	if (!contended) {
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-		smp_rmb();
-#else		
 		smp_mb();
-#endif
 		return 1;
 	} else {
 		return 0;
@@ -202,11 +222,7 @@ static inline int arch_write_trylock(arch_rwlock_t *rw)
 
 static inline void arch_write_unlock(arch_rwlock_t *rw)
 {
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-	smp_rmb();
-#else	
 	smp_mb();
-#endif
 
 	__asm__ __volatile__(
 	"str	%1, [%0]\n"
@@ -248,11 +264,7 @@ static inline void arch_read_lock(arch_rwlock_t *rw)
 	: "r" (&rw->lock)
 	: "cc");
 
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-	smp_rmb();
-#else	
 	smp_mb();
-#endif
 }
 
 static inline void arch_read_unlock(arch_rwlock_t *rw)
@@ -294,11 +306,7 @@ static inline int arch_read_trylock(arch_rwlock_t *rw)
 
 	/* If the lock is negative, then it is already held for write. */
 	if (contended < 0x80000000) {
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_B15_MEGA_BARRIER)
-	smp_rmb();
-#else		
 		smp_mb();
-#endif
 		return 1;
 	} else {
 		return 0;

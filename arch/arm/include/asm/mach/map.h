@@ -36,12 +36,12 @@ enum {
 	MT_MEMORY_RWX_ITCM,
 	MT_MEMORY_RW_SO,
 	MT_MEMORY_DMA_READY,
-#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_PLAT_BCM63XX_ACP)
-	MT_MEMORY_NONSECURED,
-#endif /* CONFIG_BCM_KF_ARM_BCM963XX && CONFIG_PLAT_BCM63XX_ACP */
 };
 
 #ifdef CONFIG_MMU
+
+#define IO_ADDR(p)  ((void * __iomem)((p & 0x00FFFFFF) | (0xFC000000)))
+
 extern void iotable_init(struct map_desc *, int);
 extern void vm_reserve_area_early(unsigned long addr, unsigned long size,
 				  void *caller);

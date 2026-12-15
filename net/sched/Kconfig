@@ -3,8 +3,9 @@
 # 
 
 menuconfig NET_SCHED
-	bool "QoS and/or fair queueing"
+	def_bool y
 	select NET_SCH_FIFO
+	select NET_SCH_FQ_CODEL
 	---help---
 	  When the kernel has several packets to send out over a network
 	  device, it has to decide which ones to send first, which ones to
@@ -149,6 +150,37 @@ config NET_SCH_SFQ
 	  To compile this code as a module, choose M here: the
 	  module will be called sch_sfq.
 
+config NET_SCH_ESFQ
+	tristate "Enhanced Stochastic Fairness Queueing (ESFQ)"
+	---help---
+	  Say Y here if you want to use the Enhanced Stochastic Fairness
+	  Queueing (ESFQ) packet scheduling algorithm for some of your network
+	  devices or as a leaf discipline for a classful qdisc such as HTB or
+	  CBQ (see the top of <file:net/sched/sch_esfq.c> for details and
+	  references to the SFQ algorithm).
+
+	  This is an enchanced SFQ version which allows you to control some
+	  hardcoded values in the SFQ scheduler.
+
+	  ESFQ also adds control of the hash function used to identify packet
+	  flows. The original SFQ discipline hashes by connection; ESFQ add
+	  several other hashing methods, such as by src IP or by dst IP, which
+	  can be more fair to users in some networking situations.
+
+	  To compile this code as a module, choose M here: the
+	  module will be called sch_esfq.
+
+config NET_SCH_ESFQ_NFCT
+	bool "Connection Tracking Hash Types"
+	depends on NET_SCH_ESFQ && NF_CONNTRACK
+	---help---
+	  Say Y here to enable support for hashing based on netfilter connection
+	  tracking information. This is useful for a router that is also using
+	  NAT to connect privately-addressed hosts to the Internet. If you want
+	  to provide fair distribution of upstream bandwidth, ESFQ must use
+	  connection tracking information, since all outgoing packets will share
+	  the same source address.
+
 config NET_SCH_TEQL
 	tristate "True Link Equalizer (TEQL)"
 	---help---
@@ -262,6 +294,19 @@ config NET_SCH_CODEL
 
 	  If unsure, say N.
 
+config NET_SCH_LLQ
+	tristate "LLQ Queue (CBWFQ with strict priorities)"
+	depends on NET_SCHED
+	depends on AVM_ENHANCED
+	help
+	  If you say Y here, you will be able to schedule packets
+	  with strict priorities and weight.
+	  (Class-Bases Weighted Fair Queuing with strict priorities)
+	  If unsure, say Y.
+
+	  To compile this code as a module, choose M here: the
+	  module will be called sch_llq.
+
 config NET_SCH_FQ_CODEL
 	tristate "Fair Queue Controlled Delay AQM (FQ_CODEL)"
 	help
@@ -309,21 +354,10 @@ config NET_SCH_PIE
 
 	  If unsure, say N.
 
-config NET_SCH_LLQ
-	tristate "LLQ Queue (CBWFQ with strict priorities)"
-	depends on NET_SCHED
-	help
-	  If you say Y here, you will be able to schedule packets
-	  with strict priorities and weight.
-	  (Class-Bases Weighted Fair Queuing with strict priorities)
-	  If unsure, say Y.
-
-	  To compile this code as a module, choose M here: the
-	  module will be called sch_llq.
-
 config NET_SCH_INGRESS
 	tristate "Ingress Qdisc"
 	depends on NET_CLS_ACT
+	select NET_INGRESS
 	---help---
 	  Say Y here if you want to use classifiers for incoming packets.
 	  If unsure, say Y.
@@ -488,6 +522,16 @@ config NET_CLS_BPF
 
 	  To compile this code as a module, choose M here: the module will
 	  be called cls_bpf.
+
+config NET_CLS_FLOWER
+	tristate "Flower classifier"
+	select NET_CLS
+	---help---
+	  If you say Y here, you will be able to classify packets based on
+	  a configurable combination of packet keys and masks.
+
+	  To compile this code as a module, choose M here: the module will
+	  be called cls_flower.
 
 config NET_EMATCH
 	bool "Extended Matches"

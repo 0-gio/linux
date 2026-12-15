@@ -17,10 +17,6 @@
 #include "br_private.h"
 #include "br_private_stp.h"
 
-#if defined(CONFIG_BCM_KF_STP_LOOP) && (defined(CONFIG_BCM_FBOND) || defined(CONFIG_BCM_FBOND_MODULE))
-#include <linux/bcm_log.h>
-#endif
-
 /* since time values in bpdu are in jiffies and then scaled (1/256)
  * before sending, make sure that is at least one STP tick.
  */
@@ -32,73 +28,26 @@ static const char *const br_port_state_names[] = {
 	[BR_STATE_LEARNING] = "learning",
 	[BR_STATE_FORWARDING] = "forwarding",
 	[BR_STATE_BLOCKING] = "blocking",
-#if defined(CONFIG_BCM_KF_BRIDGE_STP)
-	[BR_STATE_OFF] = "STP off",
-#endif
 };
-
-#if 0 && defined(CONFIG_BCM_KF_STP_LOOP) && (defined(CONFIG_BCM_FBOND) || defined(CONFIG_BCM_FBOND_MODULE))
-
-// leaving debug framework in, as it's useful
-#define MACADDR_FMT  "%02x%02x%02x%02x%02x%02x"
-#define MACADDR_PRMS(x)  (x)[0],(x)[1],(x)[2],(x)[3],(x)[4],(x)[5]
-
-#define BRIDGEID_FMT        "%02x%02x/" MACADDR_FMT
-#define BRIDGEID_PRMS(x)    (x).prio[0], (x).prio[1], MACADDR_PRMS(x.addr)
-
-
-#define BCMLOG_CFG_BPDU(logId, bpdu) do { \
-    BCM_LOG_DEBUG(logId, "BPDU: (%p)", bpdu); \
-    BCM_LOG_DEBUG(logId, "   topology_change:     %d ", (bpdu)->topology_change); \
-    BCM_LOG_DEBUG(logId, "   topology_change_ack: %d ", (bpdu)->topology_change_ack); \
-    BCM_LOG_DEBUG(logId, "   root :               " BRIDGEID_FMT, BRIDGEID_PRMS((bpdu)->root)); \
-    BCM_LOG_DEBUG(logId, "   root_path_cost  :    %d ", (bpdu)->root_path_cost); \
-    BCM_LOG_DEBUG(logId, "   bridge_id :          " BRIDGEID_FMT, BRIDGEID_PRMS((bpdu)->bridge_id)); \
-    BCM_LOG_DEBUG(logId, "   port_id :            %d" , (bpdu)->port_id); \
-    BCM_LOG_DEBUG(logId, "   message_age :        %d ", (bpdu)->message_age);\
-    BCM_LOG_DEBUG(logId, "   max_age :            %d ", (bpdu)->max_age);\
-    BCM_LOG_DEBUG(logId, "   hello_time :         %d ", (bpdu)->hello_time);\
-    BCM_LOG_DEBUG(logId, "   forward_delay :      %d ", (bpdu)->forward_delay);\
-} while(0)
-
-#define BCMLOG_PORT(logId, p) do { \
-    BCM_LOG_DEBUG(logId, "PORT %d: (%s)", (p)->port_id, (p)->dev->name); \
-    BCM_LOG_DEBUG(logId, "   state:               %s", br_port_state_names[(p)->state]); \
-    BCM_LOG_DEBUG(logId, "   designated_root:     " BRIDGEID_FMT, BRIDGEID_PRMS((p)->designated_root));\
-    BCM_LOG_DEBUG(logId, "   designated_bridge:   " BRIDGEID_FMT, BRIDGEID_PRMS((p)->designated_bridge));\
-    BCM_LOG_DEBUG(logId, "   designated_cost:     %d", (p)->designated_cost);\
-    BCM_LOG_DEBUG(logId, "   designated_port:     %d", (p)->designated_port);\
-    BCM_LOG_DEBUG(logId, "   path_cost:           %d", (p)->path_cost);\
-    BCM_LOG_DEBUG(logId, "   br:                  %p", (p)->br);\
-} while(0)
-
-#define BCMLOG_BR(logId, br) do { \
-    BCM_LOG_DEBUG(logId, "(br) %p (%s):", (br), (br)->dev->name);\
-    BCM_LOG_DEBUG(logId, "   bridge_id:           " BRIDGEID_FMT, BRIDGEID_PRMS((br)->bridge_id));\
-    BCM_LOG_DEBUG(logId, "   root_port:           %d", (br)->root_port);\
-    BCM_LOG_DEBUG(logId, "   root_path_cost:      %d", (br)->root_path_cost);\
-} while(0)
-
-#endif //CONFIG_BCM_KF_STP_LOOP && CONFIG_BCM_FBOND
-
 
 void br_log_state(const struct net_bridge_port *p)
 {
 	br_info(p->br, "port %u(%s) entered %s state\n",
 		(unsigned int) p->port_no, p->dev->name,
 		br_port_state_names[p->state]);
-
-#if defined(CONFIG_BCM_KF_BRIDGE_STP)
-	br_stp_notify_state_port(p);
-#endif   
 }
 
 void br_set_state(struct net_bridge_port *p, unsigned int state)
 {
+	struct switchdev_attr attr = {
+		.id = SWITCHDEV_ATTR_ID_PORT_STP_STATE,
+		.flags = SWITCHDEV_F_DEFER,
+		.u.stp_state = state,
+	};
 	int err;
 
 	p->state = state;
-	err = netdev_switch_port_stp_update(p->dev, state);
+	err = switchdev_port_attr_set(p->dev, &attr);
 	if (err && err != -EOPNOTSUPP)
 		br_warn(p->br, "error setting offload STP state on port %u(%s)\n",
 				(unsigned int) p->port_no, p->dev->name);
@@ -261,8 +210,9 @@ void br_transmit_config(struct net_bridge_port *p)
 		br_send_config_bpdu(p, &bpdu);
 		p->topology_change_ack = 0;
 		p->config_pending = 0;
-		mod_timer(&p->hold_timer,
-			  round_jiffies(jiffies + BR_HOLD_TIME));
+		if (p->br->stp_enabled == BR_KERNEL_STP)
+			mod_timer(&p->hold_timer,
+				  round_jiffies(jiffies + BR_HOLD_TIME));
 	}
 }
 
@@ -463,15 +413,6 @@ static void br_make_blocking(struct net_bridge_port *p)
 	}
 }
 
-#if defined(CONFIG_BCM_KF_STP_LOOP) && (defined(CONFIG_BCM_FBOND) || defined(CONFIG_BCM_FBOND_MODULE))
-void br_loopback_detected(struct net_bridge_port *p) {
-    if  (p->port_no == p->br->root_port) {
-        BCM_LOG_ERROR(BCM_LOG_ID_LOG, "Loopback detected on root port %s -- making blocking\n", p->dev->name);
-        br_make_blocking(p);
-    }
-}
-#endif
-
 /* called under bridge lock */
 static void br_make_forwarding(struct net_bridge_port *p)
 {
@@ -489,7 +430,6 @@ static void br_make_forwarding(struct net_bridge_port *p)
 	else
 		br_set_state(p, BR_STATE_LEARNING);
 
-	br_multicast_enable_port(p);
 	br_log_state(p);
 	br_ifinfo_notify(RTM_NEWLINK, p);
 
@@ -523,6 +463,12 @@ void br_port_state_selection(struct net_bridge *br)
 			}
 		}
 
+		if (p->state != BR_STATE_BLOCKING)
+			br_multicast_enable_port(p);
+		/* Multicast is not disabled for the port when it goes in
+		 * blocking state because the timers will expire and stop by
+		 * themselves without sending more queries.
+		 */
 		if (p->state == BR_STATE_FORWARDING)
 			++liveports;
 	}
@@ -619,6 +565,34 @@ int br_set_max_age(struct net_bridge *br, unsigned long val)
 	spin_unlock_bh(&br->lock);
 	return 0;
 
+}
+
+/* Set time interval that dynamic forwarding entries live
+ * For pure software bridge, allow values outside the 802.1
+ * standard specification for special cases:
+ *  0 - entry never ages (all permanant)
+ *  1 - entry disappears (no persistance)
+ *
+ * Offloaded switch entries maybe more restrictive
+ */
+int br_set_ageing_time(struct net_bridge *br, u32 ageing_time)
+{
+	struct switchdev_attr attr = {
+		.id = SWITCHDEV_ATTR_ID_BRIDGE_AGEING_TIME,
+		.flags = SWITCHDEV_F_SKIP_EOPNOTSUPP,
+		.u.ageing_time = ageing_time,
+	};
+	unsigned long t = clock_t_to_jiffies(ageing_time);
+	int err;
+
+	err = switchdev_port_attr_set(br->dev, &attr);
+	if (err && err != -EOPNOTSUPP)
+		return err;
+
+	br->ageing_time = t;
+	mod_timer(&br->gc_timer, jiffies);
+
+	return 0;
 }
 
 void __br_set_forward_delay(struct net_bridge *br, unsigned long t)

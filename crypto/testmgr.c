@@ -20,14 +20,18 @@
  *
  */
 
+#include <crypto/aead.h>
 #include <crypto/hash.h>
+#include <crypto/skcipher.h>
 #include <linux/err.h>
+#include <linux/fips.h>
 #include <linux/module.h>
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <crypto/rng.h>
 #include <crypto/drbg.h>
+#include <crypto/akcipher.h>
 
 #include "internal.h"
 
@@ -114,6 +118,11 @@ struct drbg_test_suite {
 	unsigned int count;
 };
 
+struct akcipher_test_suite {
+	struct akcipher_testvec *vecs;
+	unsigned int count;
+};
+
 struct alg_test_desc {
 	const char *alg;
 	int (*test)(const struct alg_test_desc *desc, const char *driver,
@@ -128,6 +137,7 @@ struct alg_test_desc {
 		struct hash_test_suite hash;
 		struct cprng_test_suite cprng;
 		struct drbg_test_suite drbg;
+		struct akcipher_test_suite akcipher;
 	} suite;
 };
 
@@ -143,6 +153,8 @@ static void hexdump(unsigned char *buf, unsigned int len)
 static void tcrypt_complete(struct crypto_async_request *req, int err)
 {
 	struct tcrypt_result *res = req->data;
+	if (err)
+		pr_err("Error received in %s(), error = %d\n", __func__, err);
 
 	if (err == -EINPROGRESS)
 		return;
@@ -188,11 +200,11 @@ static int wait_async_op(struct tcrypt_result *tr, int ret)
 	return ret;
 }
 
-static int __test_hash(struct crypto_ahash *tfm, struct hash_testvec *template,
-		       unsigned int tcount, bool use_digest,
-		       const int align_offset)
+static int __test_hash(struct hash_testvec *template, unsigned int tcount,
+			bool use_digest, const int align_offset,
+			const char *driver, u32 type, u32 mask)
 {
-	const char *algo = crypto_tfm_alg_driver_name(crypto_ahash_tfm(tfm));
+	struct crypto_ahash *tfm;
 	unsigned int i, j, k, temp;
 	struct scatterlist sg[8];
 	char *result;
@@ -203,11 +215,6 @@ static int __test_hash(struct crypto_ahash *tfm, struct hash_testvec *template,
 	char *xbuf[XBUFSIZE];
 	int ret = -ENOMEM;
 
-#if defined(CONFIG_BCM_KF_IP)
-/* disable testing spu alg*/
-	return 0;
-#endif
-
 	result = kmalloc(MAX_DIGEST_SIZE, GFP_KERNEL);
 	if (!result)
 		return ret;
@@ -217,27 +224,43 @@ static int __test_hash(struct crypto_ahash *tfm, struct hash_testvec *template,
 	if (testmgr_alloc_buf(xbuf))
 		goto out_nobuf;
 
-	init_completion(&tresult.completion);
-
-	req = ahash_request_alloc(tfm, GFP_KERNEL);
-	if (!req) {
-		printk(KERN_ERR "alg: hash: Failed to allocate request for "
-		       "%s\n", algo);
-		goto out_noreq;
-	}
-	ahash_request_set_callback(req, CRYPTO_TFM_REQ_MAY_BACKLOG,
-				   tcrypt_complete, &tresult);
-
 	j = 0;
+	pr_info("ahash test for %s driver on continuous test vectors\n",
+			driver);
+
 	for (i = 0; i < tcount; i++) {
+		const char *algo;
+
 		if (template[i].np)
 			continue;
 
 		ret = -EINVAL;
 		if (WARN_ON(align_offset + template[i].psize > PAGE_SIZE))
-			goto out;
+			goto out_noreq;
 
 		j++;
+		tfm = crypto_alloc_ahash(driver, type | CRYPTO_ALG_INTERNAL, mask);
+		if (IS_ERR(tfm)) {
+			pr_warn("alg: hash: Failed to load transform for %s: "
+				"%ld\n", driver, PTR_ERR(tfm));
+			return PTR_ERR(tfm);
+		}
+
+		algo = crypto_tfm_alg_driver_name(crypto_ahash_tfm(tfm));
+
+		init_completion(&tresult.completion);
+
+		req = ahash_request_alloc(tfm, GFP_KERNEL);
+		if (!req) {
+			pr_warn("alg: hash: Failed to allocate request for %s\n",
+					algo);
+			crypto_free_ahash(tfm);
+			goto out_noreq;
+		}
+
+		ahash_request_set_callback(req, CRYPTO_TFM_REQ_MAY_BACKLOG,
+				tcrypt_complete, &tresult);
+
 		memset(result, 0, MAX_DIGEST_SIZE);
 
 		hash_buff = xbuf[0];
@@ -252,15 +275,20 @@ static int __test_hash(struct crypto_ahash *tfm, struct hash_testvec *template,
 				pr_err("alg: hash: setkey failed on test %d for %s: key size %d > %d\n",
 				       j, algo, template[i].ksize, MAX_KEYLEN);
 				ret = -EINVAL;
-				goto out;
+				crypto_free_ahash(tfm);
+				ahash_request_free(req);
+				goto out_noreq;
 			}
+
 			memcpy(key, template[i].key, template[i].ksize);
 			ret = crypto_ahash_setkey(tfm, key, template[i].ksize);
 			if (ret) {
 				printk(KERN_ERR "alg: hash: setkey failed on "
 				       "test %d for %s: ret=%d\n", j, algo,
 				       -ret);
-				goto out;
+				crypto_free_ahash(tfm);
+				ahash_request_free(req);
+				goto out_noreq;
 			}
 		}
 
@@ -270,41 +298,58 @@ static int __test_hash(struct crypto_ahash *tfm, struct hash_testvec *template,
 			if (ret) {
 				pr_err("alg: hash: digest failed on test %d "
 				       "for %s: ret=%d\n", j, algo, -ret);
-				goto out;
+				crypto_free_ahash(tfm);
+				ahash_request_free(req);
+				goto out_noreq;
 			}
 		} else {
 			ret = wait_async_op(&tresult, crypto_ahash_init(req));
 			if (ret) {
 				pr_err("alt: hash: init failed on test %d "
 				       "for %s: ret=%d\n", j, algo, -ret);
-				goto out;
+				crypto_free_ahash(tfm);
+				ahash_request_free(req);
+				goto out_noreq;
 			}
 			ret = wait_async_op(&tresult, crypto_ahash_update(req));
 			if (ret) {
 				pr_err("alt: hash: update failed on test %d "
 				       "for %s: ret=%d\n", j, algo, -ret);
-				goto out;
+				crypto_free_ahash(tfm);
+				ahash_request_free(req);
+				goto out_noreq;
 			}
 			ret = wait_async_op(&tresult, crypto_ahash_final(req));
 			if (ret) {
 				pr_err("alt: hash: final failed on test %d "
 				       "for %s: ret=%d\n", j, algo, -ret);
-				goto out;
+				crypto_free_ahash(tfm);
+				ahash_request_free(req);
+				goto out_noreq;
 			}
 		}
 
-		if (memcmp(result, template[i].digest,
-			   crypto_ahash_digestsize(tfm))) {
-			printk(KERN_ERR "alg: hash: Test %d failed for %s\n",
-			       j, algo);
+		if (memcmp(result, template[i].digest, crypto_ahash_digestsize(tfm))) {
+			pr_warn("alg: hash: Test %d failed for %s(plaintext size: %d)\n",
+			       j, algo, template[i].psize);
 			hexdump(result, crypto_ahash_digestsize(tfm));
 			ret = -EINVAL;
-			goto out;
+			crypto_free_ahash(tfm);
+			ahash_request_free(req);
+			goto out_noreq;
 		}
+
+		crypto_free_ahash(tfm);
+		ahash_request_free(req);
+		pr_info("ahash test completed for %s algorithm(plaintext size: %d)\n",
+				algo, template[i].psize);
 	}
 
+	pr_info("ahash test on noncontinuous test vectors for %s driver\n", driver);
 	j = 0;
 	for (i = 0; i < tcount; i++) {
+		const char *algo;
+
 		/* alignment tests are only done with continuous buffers */
 		if (align_offset != 0)
 			break;
@@ -313,6 +358,27 @@ static int __test_hash(struct crypto_ahash *tfm, struct hash_testvec *template,
 			continue;
 
 		j++;
+		tfm = crypto_alloc_ahash(driver, type | CRYPTO_ALG_INTERNAL, mask);
+		if (IS_ERR(tfm)) {
+			pr_warn("alg: hash: Failed to load transform for %s: "
+				"%ld\n", driver, PTR_ERR(tfm));
+			return PTR_ERR(tfm);
+		}
+
+		algo = crypto_tfm_alg_driver_name(crypto_ahash_tfm(tfm));
+
+		init_completion(&tresult.completion);
+
+		req = ahash_request_alloc(tfm, GFP_KERNEL);
+		if (!req) {
+			printk(KERN_ERR "alg: hash: Failed to allocate request for %s\n", algo);
+			crypto_free_ahash(tfm);
+			goto out_noreq;
+		}
+
+		ahash_request_set_callback(req, CRYPTO_TFM_REQ_MAY_BACKLOG,
+				tcrypt_complete, &tresult);
+
 		memset(result, 0, MAX_DIGEST_SIZE);
 
 		temp = 0;
@@ -320,8 +386,11 @@ static int __test_hash(struct crypto_ahash *tfm, struct hash_testvec *template,
 		ret = -EINVAL;
 		for (k = 0; k < template[i].np; k++) {
 			if (WARN_ON(offset_in_page(IDX[k]) +
-				    template[i].tap[k] > PAGE_SIZE))
-				goto out;
+				    template[i].tap[k] > PAGE_SIZE)) {
+				crypto_free_ahash(tfm);
+				ahash_request_free(req);
+				goto out_noreq;
+			}
 			sg_set_buf(&sg[k],
 				   memcpy(xbuf[IDX[k] >> PAGE_SHIFT] +
 					  offset_in_page(IDX[k]),
@@ -336,7 +405,9 @@ static int __test_hash(struct crypto_ahash *tfm, struct hash_testvec *template,
 				pr_err("alg: hash: setkey failed on test %d for %s: key size %d > %d\n",
 				       j, algo, template[i].ksize, MAX_KEYLEN);
 				ret = -EINVAL;
-				goto out;
+				crypto_free_ahash(tfm);
+				ahash_request_free(req);
+				goto out_noreq;
 			}
 			crypto_ahash_clear_flags(tfm, ~0);
 			memcpy(key, template[i].key, template[i].ksize);
@@ -346,7 +417,9 @@ static int __test_hash(struct crypto_ahash *tfm, struct hash_testvec *template,
 				printk(KERN_ERR "alg: hash: setkey "
 				       "failed on chunking test %d "
 				       "for %s: ret=%d\n", j, algo, -ret);
-				goto out;
+				crypto_free_ahash(tfm);
+				ahash_request_free(req);
+				goto out_noreq;
 			}
 		}
 
@@ -357,6 +430,8 @@ static int __test_hash(struct crypto_ahash *tfm, struct hash_testvec *template,
 			break;
 		case -EINPROGRESS:
 		case -EBUSY:
+			pr_info("ahash test is waiting to be completed for %s algorithm on noncontinuous "
+					"test vector (plaintext size: %d)\n", algo, template[i].psize);
 			wait_for_completion(&tresult.completion);
 			reinit_completion(&tresult.completion);
 			ret = tresult.err;
@@ -367,7 +442,9 @@ static int __test_hash(struct crypto_ahash *tfm, struct hash_testvec *template,
 			printk(KERN_ERR "alg: hash: digest failed "
 			       "on chunking test %d for %s: "
 			       "ret=%d\n", j, algo, -ret);
-			goto out;
+			crypto_free_ahash(tfm);
+			ahash_request_free(req);
+			goto out_noreq;
 		}
 
 		if (memcmp(result, template[i].digest,
@@ -376,14 +453,20 @@ static int __test_hash(struct crypto_ahash *tfm, struct hash_testvec *template,
 			       "failed for %s\n", j, algo);
 			hexdump(result, crypto_ahash_digestsize(tfm));
 			ret = -EINVAL;
-			goto out;
+			crypto_free_ahash(tfm);
+			ahash_request_free(req);
+			goto out_noreq;
 		}
+		crypto_free_ahash(tfm);
+		ahash_request_free(req);
+		pr_info("ahash test completed for %s algorithm on noncontinuous "
+				"test vector(plaintext size: %d)\n", algo, template[i].psize);
 	}
 
+	pr_info("AHASH test %s for non-continuous test vectors "
+			"on %s driver", j ? "completed" : "not completed", driver);
 	ret = 0;
 
-out:
-	ahash_request_free(req);
 out_noreq:
 	testmgr_free_buf(xbuf);
 out_nobuf:
@@ -392,45 +475,55 @@ out_nobuf:
 	return ret;
 }
 
-static int test_hash(struct crypto_ahash *tfm, struct hash_testvec *template,
-		     unsigned int tcount, bool use_digest)
+static int test_hash(struct hash_testvec *template, unsigned int tcount,
+			bool use_digest, const char *driver, u32 type, u32 mask)
 {
+#ifdef CONFIG_CRYPTO_ALL_CASES
 	unsigned int alignmask;
+	struct crypto_ahash *tfm;
+#endif
 	int ret;
 
-	ret = __test_hash(tfm, template, tcount, use_digest, 0);
+	ret = __test_hash(template, tcount, use_digest, 0, driver, type, mask);
+	if (ret)
+		return ret;
+#ifdef CONFIG_CRYPTO_ALL_CASES
+	/* test unaligned buffers, check with one byte offset */
+	ret = __test_hash(template, tcount, use_digest, 1, driver, type, mask);
 	if (ret)
 		return ret;
 
-	/* test unaligned buffers, check with one byte offset */
-	ret = __test_hash(tfm, template, tcount, use_digest, 1);
-	if (ret)
-		return ret;
+	tfm = crypto_alloc_ahash(driver, type | CRYPTO_ALG_INTERNAL, mask);
+	if (IS_ERR(tfm)) {
+		pr_warn("alg: hash: Failed to load transform for %s: "
+		       "%ld\n", driver, PTR_ERR(tfm));
+		return PTR_ERR(tfm);
+	}
 
 	alignmask = crypto_tfm_alg_alignmask(&tfm->base);
+	crypto_free_ahash(tfm);
 	if (alignmask) {
 		/* Check if alignment mask for tfm is correctly set. */
-		ret = __test_hash(tfm, template, tcount, use_digest,
-				  alignmask + 1);
+		ret = __test_hash(template, tcount, use_digest,
+				  alignmask + 1, driver, type, mask);
 		if (ret)
 			return ret;
 	}
-
+#endif
 	return 0;
 }
 
-static int __test_aead(struct crypto_aead *tfm, int enc,
-		       struct aead_testvec *template, unsigned int tcount,
-		       const bool diff_dst, const int align_offset)
+static int __test_aead(struct aead_testvec *template, unsigned int tcount,
+				int enc, const bool diff_dst, const int align_offset,
+				const char *driver, u32 type, u32 mask)
 {
-	const char *algo = crypto_tfm_alg_driver_name(crypto_aead_tfm(tfm));
+	struct crypto_aead *tfm;
+	struct aead_request *req;
 	unsigned int i, j, k, n, temp;
 	int ret = -ENOMEM;
 	char *q;
 	char *key;
-	struct aead_request *req;
 	struct scatterlist *sg;
-	struct scatterlist *asg;
 	struct scatterlist *sgout;
 	const char *e, *d;
 	struct tcrypt_result result;
@@ -457,11 +550,10 @@ static int __test_aead(struct crypto_aead *tfm, int enc,
 		goto out_nooutbuf;
 
 	/* avoid "the frame size is larger than 1024 bytes" compiler warning */
-	sg = kmalloc(sizeof(*sg) * 8 * (diff_dst ? 3 : 2), GFP_KERNEL);
+	sg = kmalloc(sizeof(*sg) * 8 * (diff_dst ? 4 : 2), GFP_KERNEL);
 	if (!sg)
 		goto out_nosg;
-	asg = &sg[8];
-	sgout = &asg[8];
+	sgout = &sg[16];
 
 	if (diff_dst)
 		d = "-ddst";
@@ -473,23 +565,34 @@ static int __test_aead(struct crypto_aead *tfm, int enc,
 	else
 		e = "decryption";
 
-	init_completion(&result.completion);
-
-	req = aead_request_alloc(tfm, GFP_KERNEL);
-	if (!req) {
-		pr_err("alg: aead%s: Failed to allocate request for %s\n",
-		       d, algo);
-		goto out;
-	}
-
-	aead_request_set_callback(req, CRYPTO_TFM_REQ_MAY_BACKLOG,
-				  tcrypt_complete, &result);
-
+	pr_info("running aead test for %s driver\n", driver);
 	for (i = 0, j = 0; i < tcount; i++) {
+		const char *algo;
+
 		if (template[i].np)
 			continue;
-
 		j++;
+		tfm = crypto_alloc_aead(driver, type | CRYPTO_ALG_INTERNAL, mask);
+		if (IS_ERR(tfm)) {
+			pr_err("alg: aead: Failed to load transform for %s: "
+						"%ld\n", driver, PTR_ERR(tfm));
+			return PTR_ERR(tfm);
+		}
+
+		algo = crypto_tfm_alg_driver_name(crypto_aead_tfm(tfm));
+
+		init_completion(&result.completion);
+
+		req = aead_request_alloc(tfm, GFP_KERNEL);
+		if (!req) {
+			pr_err("alg: aead%s: Failed to allocate request for %s\n",
+						d, algo);
+			crypto_free_aead(tfm);
+			goto out;
+		}
+
+		aead_request_set_callback(req, CRYPTO_TFM_REQ_MAY_BACKLOG,
+					tcrypt_complete, &result);
 
 		/* some templates have no input data but they will
 		 * touch input
@@ -500,8 +603,11 @@ static int __test_aead(struct crypto_aead *tfm, int enc,
 
 		ret = -EINVAL;
 		if (WARN_ON(align_offset + template[i].ilen >
-			    PAGE_SIZE || template[i].alen > PAGE_SIZE))
+			    PAGE_SIZE || template[i].alen > PAGE_SIZE)) {
+			aead_request_free(req);
+			crypto_free_aead(tfm);
 			goto out;
+		}
 
 		memcpy(input, template[i].input, template[i].ilen);
 		memcpy(assoc, template[i].assoc, template[i].alen);
@@ -520,6 +626,8 @@ static int __test_aead(struct crypto_aead *tfm, int enc,
 			       d, j, algo, template[i].klen,
 			       MAX_KEYLEN);
 			ret = -EINVAL;
+			aead_request_free(req);
+			crypto_free_aead(tfm);
 			goto out;
 		}
 		memcpy(key, template[i].key, template[i].klen);
@@ -528,6 +636,8 @@ static int __test_aead(struct crypto_aead *tfm, int enc,
 		if (!ret == template[i].fail) {
 			pr_err("alg: aead%s: setkey failed on test %d for %s: flags=%x\n",
 			       d, j, algo, crypto_aead_get_flags(tfm));
+			aead_request_free(req);
+			crypto_free_aead(tfm);
 			goto out;
 		} else if (ret)
 			continue;
@@ -537,26 +647,32 @@ static int __test_aead(struct crypto_aead *tfm, int enc,
 		if (ret) {
 			pr_err("alg: aead%s: Failed to set authsize to %u on test %d for %s\n",
 			       d, authsize, j, algo);
+			aead_request_free(req);
+			crypto_free_aead(tfm);
 			goto out;
 		}
 
+		k = !!template[i].alen;
+		sg_init_table(sg, k + 1);
+		sg_set_buf(&sg[0], assoc, template[i].alen);
+		sg_set_buf(&sg[k], input,
+			   template[i].ilen + (enc ? authsize : 0));
+		output = input;
+
 		if (diff_dst) {
+			sg_init_table(sgout, k + 1);
+			sg_set_buf(&sgout[0], assoc, template[i].alen);
+
 			output = xoutbuf[0];
 			output += align_offset;
-			sg_init_one(&sg[0], input, template[i].ilen);
-			sg_init_one(&sgout[0], output, template[i].rlen);
-		} else {
-			sg_init_one(&sg[0], input,
-				    template[i].ilen + (enc ? authsize : 0));
-			output = input;
+			sg_set_buf(&sgout[k], output,
+				   template[i].rlen + (enc ? 0 : authsize));
 		}
-
-		sg_init_one(&asg[0], assoc, template[i].alen);
 
 		aead_request_set_crypt(req, sg, (diff_dst) ? sgout : sg,
 				       template[i].ilen, iv);
 
-		aead_request_set_assoc(req, asg, template[i].alen);
+		aead_request_set_ad(req, template[i].alen);
 
 		ret = enc ? crypto_aead_encrypt(req) : crypto_aead_decrypt(req);
 
@@ -568,24 +684,32 @@ static int __test_aead(struct crypto_aead *tfm, int enc,
 				       d, e, j, algo);
 				/* so really, we got a bad message */
 				ret = -EBADMSG;
+				aead_request_free(req);
+				crypto_free_aead(tfm);
 				goto out;
 			}
 			break;
 		case -EINPROGRESS:
 		case -EBUSY:
+			pr_info("aead test started for %s algorithm (cipher_keylen:%d, auth_keylen:%d) \n", algo, template[i].klen, template[i].alen);
 			wait_for_completion(&result.completion);
 			reinit_completion(&result.completion);
 			ret = result.err;
 			if (!ret)
 				break;
 		case -EBADMSG:
-			if (template[i].novrfy)
+			if (template[i].novrfy) {
 				/* verification failure was expected */
+				aead_request_free(req);
+				crypto_free_aead(tfm);
 				continue;
+			}
 			/* fall through */
 		default:
 			pr_err("alg: aead%s: %s failed on test %d for %s: ret=%d\n",
 			       d, e, j, algo, -ret);
+			aead_request_free(req);
+			crypto_free_aead(tfm);
 			goto out;
 		}
 
@@ -595,17 +719,47 @@ static int __test_aead(struct crypto_aead *tfm, int enc,
 			       d, j, e, algo);
 			hexdump(q, template[i].rlen);
 			ret = -EINVAL;
+			aead_request_free(req);
+			crypto_free_aead(tfm);
 			goto out;
 		}
+		pr_info("aead test completed for %s algorithm (cipher_keylen:%d, auth_keylen:%d) \n", algo, template[i].klen, template[i].alen);
+		aead_request_free(req);
+		crypto_free_aead(tfm);
 	}
 
+	pr_info("running aead test for %s driver on noncontinuous buffers\n", driver);
 	for (i = 0, j = 0; i < tcount; i++) {
+		const char *algo;
+
 		/* alignment tests are only done with continuous buffers */
 		if (align_offset != 0)
 			break;
 
 		if (!template[i].np)
 			continue;
+
+		tfm = crypto_alloc_aead(driver, type | CRYPTO_ALG_INTERNAL, mask);
+		if (IS_ERR(tfm)) {
+			pr_err("alg: aead: Failed to load transform for %s: "
+						"%ld\n", driver, PTR_ERR(tfm));
+			return PTR_ERR(tfm);
+		}
+
+		algo = crypto_tfm_alg_driver_name(crypto_aead_tfm(tfm));
+
+		init_completion(&result.completion);
+
+		req = aead_request_alloc(tfm, GFP_KERNEL);
+		if (!req) {
+			pr_err("alg: aead%s: Failed to allocate request for %s\n",
+						d, algo);
+			crypto_free_aead(tfm);
+			goto out;
+		}
+
+		aead_request_set_callback(req, CRYPTO_TFM_REQ_MAY_BACKLOG,
+					tcrypt_complete, &result);
 
 		j++;
 
@@ -621,6 +775,8 @@ static int __test_aead(struct crypto_aead *tfm, int enc,
 			pr_err("alg: aead%s: setkey failed on test %d for %s: key size %d > %d\n",
 			       d, j, algo, template[i].klen, MAX_KEYLEN);
 			ret = -EINVAL;
+			aead_request_free(req);
+			crypto_free_aead(tfm);
 			goto out;
 		}
 		memcpy(key, template[i].key, template[i].klen);
@@ -629,6 +785,8 @@ static int __test_aead(struct crypto_aead *tfm, int enc,
 		if (!ret == template[i].fail) {
 			pr_err("alg: aead%s: setkey failed on chunk test %d for %s: flags=%x\n",
 			       d, j, algo, crypto_aead_get_flags(tfm));
+			aead_request_free(req);
+			crypto_free_aead(tfm);
 			goto out;
 		} else if (ret)
 			continue;
@@ -636,17 +794,46 @@ static int __test_aead(struct crypto_aead *tfm, int enc,
 		authsize = abs(template[i].rlen - template[i].ilen);
 
 		ret = -EINVAL;
-		sg_init_table(sg, template[i].np);
+		sg_init_table(sg, template[i].anp + template[i].np);
 		if (diff_dst)
-			sg_init_table(sgout, template[i].np);
+			sg_init_table(sgout, template[i].anp + template[i].np);
+
+		ret = -EINVAL;
+		for (k = 0, temp = 0; k < template[i].anp; k++) {
+			if (WARN_ON(offset_in_page(IDX[k]) +
+				    template[i].atap[k] > PAGE_SIZE)) {
+				aead_request_free(req);
+				crypto_free_aead(tfm);
+				goto out;
+			}
+
+			sg_set_buf(&sg[k],
+				   memcpy(axbuf[IDX[k] >> PAGE_SHIFT] +
+					  offset_in_page(IDX[k]),
+					  template[i].assoc + temp,
+					  template[i].atap[k]),
+				   template[i].atap[k]);
+			if (diff_dst)
+				sg_set_buf(&sgout[k],
+					   axbuf[IDX[k] >> PAGE_SHIFT] +
+					   offset_in_page(IDX[k]),
+					   template[i].atap[k]);
+			temp += template[i].atap[k];
+		}
+
 		for (k = 0, temp = 0; k < template[i].np; k++) {
 			if (WARN_ON(offset_in_page(IDX[k]) +
-				    template[i].tap[k] > PAGE_SIZE))
+				    template[i].tap[k] > PAGE_SIZE)) {
+				aead_request_free(req);
+				crypto_free_aead(tfm);
 				goto out;
+			}
 
 			q = xbuf[IDX[k] >> PAGE_SHIFT] + offset_in_page(IDX[k]);
+
 			memcpy(q, template[i].input + temp, template[i].tap[k]);
-			sg_set_buf(&sg[k], q, template[i].tap[k]);
+			sg_set_buf(&sg[template[i].anp + k],
+				   q, template[i].tap[k]);
 
 			if (diff_dst) {
 				q = xoutbuf[IDX[k] >> PAGE_SHIFT] +
@@ -654,7 +841,8 @@ static int __test_aead(struct crypto_aead *tfm, int enc,
 
 				memset(q, 0, template[i].tap[k]);
 
-				sg_set_buf(&sgout[k], q, template[i].tap[k]);
+				sg_set_buf(&sgout[template[i].anp + k],
+					   q, template[i].tap[k]);
 			}
 
 			n = template[i].tap[k];
@@ -670,43 +858,32 @@ static int __test_aead(struct crypto_aead *tfm, int enc,
 		if (ret) {
 			pr_err("alg: aead%s: Failed to set authsize to %u on chunk test %d for %s\n",
 			       d, authsize, j, algo);
+			aead_request_free(req);
+			crypto_free_aead(tfm);
 			goto out;
 		}
 
 		if (enc) {
-			if (WARN_ON(sg[k - 1].offset +
-				    sg[k - 1].length + authsize >
-				    PAGE_SIZE)) {
+			if (WARN_ON(sg[template[i].anp + k - 1].offset +
+				    sg[template[i].anp + k - 1].length +
+				    authsize > PAGE_SIZE)) {
 				ret = -EINVAL;
+				aead_request_free(req);
+				crypto_free_aead(tfm);
 				goto out;
 			}
 
 			if (diff_dst)
-				sgout[k - 1].length += authsize;
-			else
-				sg[k - 1].length += authsize;
-		}
-
-		sg_init_table(asg, template[i].anp);
-		ret = -EINVAL;
-		for (k = 0, temp = 0; k < template[i].anp; k++) {
-			if (WARN_ON(offset_in_page(IDX[k]) +
-				    template[i].atap[k] > PAGE_SIZE))
-				goto out;
-			sg_set_buf(&asg[k],
-				   memcpy(axbuf[IDX[k] >> PAGE_SHIFT] +
-					  offset_in_page(IDX[k]),
-					  template[i].assoc + temp,
-					  template[i].atap[k]),
-				   template[i].atap[k]);
-			temp += template[i].atap[k];
+				sgout[template[i].anp + k - 1].length +=
+					authsize;
+			sg[template[i].anp + k - 1].length += authsize;
 		}
 
 		aead_request_set_crypt(req, sg, (diff_dst) ? sgout : sg,
 				       template[i].ilen,
 				       iv);
 
-		aead_request_set_assoc(req, asg, template[i].alen);
+		aead_request_set_ad(req, template[i].alen);
 
 		ret = enc ? crypto_aead_encrypt(req) : crypto_aead_decrypt(req);
 
@@ -718,24 +895,32 @@ static int __test_aead(struct crypto_aead *tfm, int enc,
 				       d, e, j, algo);
 				/* so really, we got a bad message */
 				ret = -EBADMSG;
+				aead_request_free(req);
+				crypto_free_aead(tfm);
 				goto out;
 			}
 			break;
 		case -EINPROGRESS:
 		case -EBUSY:
+			pr_info("aead on noncontinuous test vectors started for %s algorithm (cipher_keylen:%d, auth_keylen:%d) \n", algo, template[i].klen, template[i].alen);
 			wait_for_completion(&result.completion);
 			reinit_completion(&result.completion);
 			ret = result.err;
 			if (!ret)
 				break;
 		case -EBADMSG:
-			if (template[i].novrfy)
+			if (template[i].novrfy) {
 				/* verification failure was expected */
+				aead_request_free(req);
+				crypto_free_aead(tfm);
 				continue;
+			}
 			/* fall through */
 		default:
 			pr_err("alg: aead%s: %s failed on chunk test %d for %s: ret=%d\n",
 			       d, e, j, algo, -ret);
+			aead_request_free(req);
+			crypto_free_aead(tfm);
 			goto out;
 		}
 
@@ -756,6 +941,8 @@ static int __test_aead(struct crypto_aead *tfm, int enc,
 				pr_err("alg: aead%s: Chunk test %d failed on %s at page %u for %s\n",
 				       d, j, e, k, algo);
 				hexdump(q, n);
+				aead_request_free(req);
+				crypto_free_aead(tfm);
 				goto out;
 			}
 
@@ -775,17 +962,21 @@ static int __test_aead(struct crypto_aead *tfm, int enc,
 				pr_err("alg: aead%s: Result buffer corruption in chunk test %d on %s at page %u for %s: %u bytes:\n",
 				       d, j, e, k, algo, n);
 				hexdump(q, n);
+				aead_request_free(req);
+				crypto_free_aead(tfm);
 				goto out;
 			}
 
 			temp += template[i].tap[k];
 		}
+		pr_info("aead on noncontinuous test vectors completed for %s algorithm (cipher_keylen:%d, auth_keylen:%d) \n", algo, template[i].klen, template[i].alen);
+		aead_request_free(req);
+		crypto_free_aead(tfm);
 	}
 
 	ret = 0;
 
 out:
-	aead_request_free(req);
 	kfree(sg);
 out_nosg:
 	if (diff_dst)
@@ -800,36 +991,47 @@ out_noxbuf:
 	return ret;
 }
 
-static int test_aead(struct crypto_aead *tfm, int enc,
-		     struct aead_testvec *template, unsigned int tcount)
+static int test_aead(struct aead_testvec *template, unsigned int tcount,
+				int enc, const char *driver, u32 type, u32 mask)
 {
+#ifdef CONFIG_CRYPTO_ALL_CASES
+	struct crypto_aead *tfm;
 	unsigned int alignmask;
+#endif
 	int ret;
 
 	/* test 'dst == src' case */
-	ret = __test_aead(tfm, enc, template, tcount, false, 0);
+	ret = __test_aead(template, tcount, enc, false, 0, driver, type, mask);
 	if (ret)
 		return ret;
-
+#ifdef CONFIG_CRYPTO_ALL_CASES
 	/* test 'dst != src' case */
-	ret = __test_aead(tfm, enc, template, tcount, true, 0);
+	ret = __test_aead(template, tcount, enc, true, 0, driver, type, mask);
 	if (ret)
 		return ret;
 
 	/* test unaligned buffers, check with one byte offset */
-	ret = __test_aead(tfm, enc, template, tcount, true, 1);
+	ret = __test_aead(template, tcount, enc, true, 1, driver, type, mask);
 	if (ret)
 		return ret;
 
+	tfm = crypto_alloc_aead(driver, type | CRYPTO_ALG_INTERNAL, mask);
+	if (IS_ERR(tfm)) {
+		printk(KERN_ERR "alg: aead: Failed to load transform for %s: "
+		       "%ld\n", driver, PTR_ERR(tfm));
+		return PTR_ERR(tfm);
+	}
+
 	alignmask = crypto_tfm_alg_alignmask(&tfm->base);
+	crypto_free_aead(tfm);
 	if (alignmask) {
 		/* Check if alignment mask for tfm is correctly set. */
-		ret = __test_aead(tfm, enc, template, tcount, true,
-				  alignmask + 1);
+		ret = __test_aead(template, tcount, enc, true,
+				  alignmask + 1, driver, type, mask);
 		if (ret)
 			return ret;
 	}
-
+#endif
 	return 0;
 }
 
@@ -908,15 +1110,14 @@ out_nobuf:
 	return ret;
 }
 
-static int __test_skcipher(struct crypto_ablkcipher *tfm, int enc,
-			   struct cipher_testvec *template, unsigned int tcount,
-			   const bool diff_dst, const int align_offset)
+static int __test_skcipher(struct cipher_testvec *template, unsigned int tcount,
+				int enc, const bool diff_dst, const int align_offset,
+				const char *driver, u32 type, u32 mask)
 {
-	const char *algo =
-		crypto_tfm_alg_driver_name(crypto_ablkcipher_tfm(tfm));
+	struct crypto_skcipher *tfm;
+	struct skcipher_request *req;
 	unsigned int i, j, k, n, temp;
 	char *q;
-	struct ablkcipher_request *req;
 	struct scatterlist sg[8];
 	struct scatterlist sgout[8];
 	const char *e, *d;
@@ -926,6 +1127,7 @@ static int __test_skcipher(struct crypto_ablkcipher *tfm, int enc,
 	char *xbuf[XBUFSIZE];
 	char *xoutbuf[XBUFSIZE];
 	int ret = -ENOMEM;
+	unsigned int ivsize;
 
 	if (testmgr_alloc_buf(xbuf))
 		goto out_nobuf;
@@ -943,46 +1145,66 @@ static int __test_skcipher(struct crypto_ablkcipher *tfm, int enc,
 	else
 		e = "decryption";
 
-	init_completion(&result.completion);
-
-	req = ablkcipher_request_alloc(tfm, GFP_KERNEL);
-	if (!req) {
-		pr_err("alg: skcipher%s: Failed to allocate request for %s\n",
-		       d, algo);
-		goto out;
-	}
-
-	ablkcipher_request_set_callback(req, CRYPTO_TFM_REQ_MAY_BACKLOG,
-					tcrypt_complete, &result);
-
+	pr_info("cipher test for %s driver\n", driver);
 	j = 0;
 	for (i = 0; i < tcount; i++) {
+		const char *algo;
+
 		if (template[i].np && !template[i].also_non_np)
 			continue;
 
+		tfm = crypto_alloc_skcipher(driver, type | CRYPTO_ALG_INTERNAL, mask);
+		if (IS_ERR(tfm)) {
+			pr_err("alg: skcipher: Failed to load transform for "
+					"%s: %ld\n", driver, PTR_ERR(tfm));
+			return PTR_ERR(tfm);
+		}
+
+		ivsize = crypto_skcipher_ivsize(tfm);
+
+		algo = crypto_tfm_alg_driver_name(crypto_skcipher_tfm(tfm));
+		init_completion(&result.completion);
+
+		req = skcipher_request_alloc(tfm, GFP_KERNEL);
+		if (!req) {
+			pr_err("alg: skcipher%s: Failed to allocate request for %s\n",
+				d, algo);
+			crypto_free_skcipher(tfm);
+			goto out;
+		}
+
+		skcipher_request_set_callback(req, CRYPTO_TFM_REQ_MAY_BACKLOG,
+				      tcrypt_complete, &result);
+
 		if (template[i].iv)
-			memcpy(iv, template[i].iv, MAX_IVLEN);
+			memcpy(iv, template[i].iv, ivsize);
 		else
 			memset(iv, 0, MAX_IVLEN);
 
 		j++;
 		ret = -EINVAL;
-		if (WARN_ON(align_offset + template[i].ilen > PAGE_SIZE))
+		if (WARN_ON(align_offset + template[i].ilen > PAGE_SIZE)) {
+			skcipher_request_free(req);
+			crypto_free_skcipher(tfm);
 			goto out;
+		}
 
 		data = xbuf[0];
 		data += align_offset;
 		memcpy(data, template[i].input, template[i].ilen);
 
-		crypto_ablkcipher_clear_flags(tfm, ~0);
+		crypto_skcipher_clear_flags(tfm, ~0);
 		if (template[i].wk)
-			crypto_ablkcipher_set_flags(tfm, CRYPTO_TFM_REQ_WEAK_KEY);
+			crypto_skcipher_set_flags(tfm,
+						  CRYPTO_TFM_REQ_WEAK_KEY);
 
-		ret = crypto_ablkcipher_setkey(tfm, template[i].key,
-					       template[i].klen);
+		ret = crypto_skcipher_setkey(tfm, template[i].key,
+					     template[i].klen);
 		if (!ret == template[i].fail) {
 			pr_err("alg: skcipher%s: setkey failed on test %d for %s: flags=%x\n",
-			       d, j, algo, crypto_ablkcipher_get_flags(tfm));
+			       d, j, algo, crypto_skcipher_get_flags(tfm));
+			skcipher_request_free(req);
+			crypto_free_skcipher(tfm);
 			goto out;
 		} else if (ret)
 			continue;
@@ -994,16 +1216,17 @@ static int __test_skcipher(struct crypto_ablkcipher *tfm, int enc,
 			sg_init_one(&sgout[0], data, template[i].ilen);
 		}
 
-		ablkcipher_request_set_crypt(req, sg, (diff_dst) ? sgout : sg,
-					     template[i].ilen, iv);
-		ret = enc ? crypto_ablkcipher_encrypt(req) :
-			    crypto_ablkcipher_decrypt(req);
+		skcipher_request_set_crypt(req, sg, (diff_dst) ? sgout : sg,
+					   template[i].ilen, iv);
+		ret = enc ? crypto_skcipher_encrypt(req) :
+			    crypto_skcipher_decrypt(req);
 
 		switch (ret) {
 		case 0:
 			break;
 		case -EINPROGRESS:
 		case -EBUSY:
+			pr_info("%s test started for %s algorithm (cipher_keylen:%d) \n", e, algo, template[i].klen);
 			wait_for_completion(&result.completion);
 			reinit_completion(&result.completion);
 			ret = result.err;
@@ -1013,21 +1236,43 @@ static int __test_skcipher(struct crypto_ablkcipher *tfm, int enc,
 		default:
 			pr_err("alg: skcipher%s: %s failed on test %d for %s: ret=%d\n",
 			       d, e, j, algo, -ret);
+			skcipher_request_free(req);
+			crypto_free_skcipher(tfm);
 			goto out;
 		}
 
 		q = data;
 		if (memcmp(q, template[i].result, template[i].rlen)) {
-			pr_err("alg: skcipher%s: Test %d failed on %s for %s\n",
+			pr_err("alg: skcipher%s: Test %d failed (invalid result) on %s for %s\n",
 			       d, j, e, algo);
 			hexdump(q, template[i].rlen);
 			ret = -EINVAL;
+			skcipher_request_free(req);
+			crypto_free_skcipher(tfm);
 			goto out;
 		}
+
+		if (template[i].iv_out &&
+		    memcmp(iv, template[i].iv_out,
+			   crypto_skcipher_ivsize(tfm))) {
+			pr_err("alg: skcipher%s: Test %d failed (invalid output IV) on %s for %s\n",
+			       d, j, e, algo);
+			hexdump(iv, crypto_skcipher_ivsize(tfm));
+			ret = -EINVAL;
+			skcipher_request_free(req);
+			crypto_free_skcipher(tfm);
+			goto out;
+		}
+		skcipher_request_free(req);
+		crypto_free_skcipher(tfm);
+		pr_info("%s test completed for %s algorithm (cipher_keylen:%d) \n", e, algo, template[i].klen);
 	}
 
+	pr_info("cipher test on noncontinuous test vectors for %s driver\n", driver);
 	j = 0;
 	for (i = 0; i < tcount; i++) {
+		const char *algo;
+
 		/* alignment tests are only done with continuous buffers */
 		if (align_offset != 0)
 			break;
@@ -1035,21 +1280,45 @@ static int __test_skcipher(struct crypto_ablkcipher *tfm, int enc,
 		if (!template[i].np)
 			continue;
 
+		tfm = crypto_alloc_skcipher(driver, type | CRYPTO_ALG_INTERNAL, mask);
+		if (IS_ERR(tfm)) {
+			pr_err("alg: skcipher: Failed to load transform for "
+					"%s: %ld\n", driver, PTR_ERR(tfm));
+			return PTR_ERR(tfm);
+		}
+		ivsize = crypto_skcipher_ivsize(tfm);
+		algo = crypto_tfm_alg_driver_name(crypto_skcipher_tfm(tfm));
+		init_completion(&result.completion);
+
+		req = skcipher_request_alloc(tfm, GFP_KERNEL);
+		if (!req) {
+			pr_err("alg: skcipher%s: Failed to allocate request for %s\n",
+				d, algo);
+			crypto_free_skcipher(tfm);
+			goto out;
+		}
+
+		skcipher_request_set_callback(req, CRYPTO_TFM_REQ_MAY_BACKLOG,
+				      tcrypt_complete, &result);
+
 		if (template[i].iv)
-			memcpy(iv, template[i].iv, MAX_IVLEN);
+			memcpy(iv, template[i].iv, ivsize);
 		else
 			memset(iv, 0, MAX_IVLEN);
 
 		j++;
-		crypto_ablkcipher_clear_flags(tfm, ~0);
+		crypto_skcipher_clear_flags(tfm, ~0);
 		if (template[i].wk)
-			crypto_ablkcipher_set_flags(tfm, CRYPTO_TFM_REQ_WEAK_KEY);
+			crypto_skcipher_set_flags(tfm,
+						  CRYPTO_TFM_REQ_WEAK_KEY);
 
-		ret = crypto_ablkcipher_setkey(tfm, template[i].key,
-					       template[i].klen);
+		ret = crypto_skcipher_setkey(tfm, template[i].key,
+					     template[i].klen);
 		if (!ret == template[i].fail) {
 			pr_err("alg: skcipher%s: setkey failed on chunk test %d for %s: flags=%x\n",
-			       d, j, algo, crypto_ablkcipher_get_flags(tfm));
+			       d, j, algo, crypto_skcipher_get_flags(tfm));
+			skcipher_request_free(req);
+			crypto_free_skcipher(tfm);
 			goto out;
 		} else if (ret)
 			continue;
@@ -1061,8 +1330,11 @@ static int __test_skcipher(struct crypto_ablkcipher *tfm, int enc,
 			sg_init_table(sgout, template[i].np);
 		for (k = 0; k < template[i].np; k++) {
 			if (WARN_ON(offset_in_page(IDX[k]) +
-				    template[i].tap[k] > PAGE_SIZE))
+				    template[i].tap[k] > PAGE_SIZE)) {
+				skcipher_request_free(req);
+				crypto_free_skcipher(tfm);
 				goto out;
+			}
 
 			q = xbuf[IDX[k] >> PAGE_SHIFT] + offset_in_page(IDX[k]);
 
@@ -1087,17 +1359,18 @@ static int __test_skcipher(struct crypto_ablkcipher *tfm, int enc,
 			temp += template[i].tap[k];
 		}
 
-		ablkcipher_request_set_crypt(req, sg, (diff_dst) ? sgout : sg,
-					     template[i].ilen, iv);
+		skcipher_request_set_crypt(req, sg, (diff_dst) ? sgout : sg,
+					   template[i].ilen, iv);
 
-		ret = enc ? crypto_ablkcipher_encrypt(req) :
-			    crypto_ablkcipher_decrypt(req);
+		ret = enc ? crypto_skcipher_encrypt(req) :
+			    crypto_skcipher_decrypt(req);
 
 		switch (ret) {
 		case 0:
 			break;
 		case -EINPROGRESS:
 		case -EBUSY:
+			pr_info("%s test on noncontinuous test vectors started for %s algorithm (cipher_keylen:%d) \n", e, algo, template[i].klen);
 			wait_for_completion(&result.completion);
 			reinit_completion(&result.completion);
 			ret = result.err;
@@ -1107,6 +1380,8 @@ static int __test_skcipher(struct crypto_ablkcipher *tfm, int enc,
 		default:
 			pr_err("alg: skcipher%s: %s failed on chunk test %d for %s: ret=%d\n",
 			       d, e, j, algo, -ret);
+			skcipher_request_free(req);
+			crypto_free_skcipher(tfm);
 			goto out;
 		}
 
@@ -1125,6 +1400,8 @@ static int __test_skcipher(struct crypto_ablkcipher *tfm, int enc,
 				pr_err("alg: skcipher%s: Chunk test %d failed on %s at page %u for %s\n",
 				       d, j, e, k, algo);
 				hexdump(q, template[i].tap[k]);
+				skcipher_request_free(req);
+				crypto_free_skcipher(tfm);
 				goto out;
 			}
 
@@ -1135,16 +1412,19 @@ static int __test_skcipher(struct crypto_ablkcipher *tfm, int enc,
 				pr_err("alg: skcipher%s: Result buffer corruption in chunk test %d on %s at page %u for %s: %u bytes:\n",
 				       d, j, e, k, algo, n);
 				hexdump(q, n);
+				skcipher_request_free(req);
+				crypto_free_skcipher(tfm);
 				goto out;
 			}
 			temp += template[i].tap[k];
 		}
+		skcipher_request_free(req);
+		crypto_free_skcipher(tfm);
+		pr_info("%s test completed on noncontinuous test vectors for %s algorithm (cipher_keylen:%d) \n", e, algo, template[i].klen);
 	}
 
 	ret = 0;
-
 out:
-	ablkcipher_request_free(req);
 	if (diff_dst)
 		testmgr_free_buf(xoutbuf);
 out_nooutbuf:
@@ -1153,36 +1433,46 @@ out_nobuf:
 	return ret;
 }
 
-static int test_skcipher(struct crypto_ablkcipher *tfm, int enc,
-			 struct cipher_testvec *template, unsigned int tcount)
+static int test_skcipher(struct cipher_testvec *template, unsigned int tcount,
+					int enc, const char *driver, u32 type, u32 mask)
 {
+#ifdef CONFIG_CRYPTO_ALL_CASES
+	struct crypto_skcipher *tfm;
 	unsigned int alignmask;
+#endif
 	int ret;
 
 	/* test 'dst == src' case */
-	ret = __test_skcipher(tfm, enc, template, tcount, false, 0);
+	ret = __test_skcipher(template, tcount, enc, false, 0, driver, type, mask);
 	if (ret)
 		return ret;
-
+#ifdef CONFIG_CRYPTO_ALL_CASES
 	/* test 'dst != src' case */
-	ret = __test_skcipher(tfm, enc, template, tcount, true, 0);
+	ret = __test_skcipher(template, tcount, enc, true, 0, driver, type, mask);
 	if (ret)
 		return ret;
 
 	/* test unaligned buffers, check with one byte offset */
-	ret = __test_skcipher(tfm, enc, template, tcount, true, 1);
+	ret = __test_skcipher(template, tcount, enc, true, 1, driver, type, mask);
 	if (ret)
 		return ret;
 
+	tfm = crypto_alloc_skcipher(driver, type | CRYPTO_ALG_INTERNAL, mask);
+	if (IS_ERR(tfm)) {
+		pr_err("alg: skcipher: Failed to load transform for "
+		       "%s: %ld\n", driver, PTR_ERR(tfm));
+		return PTR_ERR(tfm);
+	}
 	alignmask = crypto_tfm_alg_alignmask(&tfm->base);
+	crypto_free_skcipher(tfm);
 	if (alignmask) {
 		/* Check if alignment mask for tfm is correctly set. */
-		ret = __test_skcipher(tfm, enc, template, tcount, true,
-				      alignmask + 1);
+		ret = __test_skcipher(template, tcount, enc, true,
+				      alignmask + 1, driver, type, mask);
 		if (ret)
 			return ret;
 	}
-
+#endif
 	return 0;
 }
 
@@ -1507,29 +1797,24 @@ out:
 static int alg_test_aead(const struct alg_test_desc *desc, const char *driver,
 			 u32 type, u32 mask)
 {
-	struct crypto_aead *tfm;
 	int err = 0;
 
-	tfm = crypto_alloc_aead(driver, type | CRYPTO_ALG_INTERNAL, mask);
-	if (IS_ERR(tfm)) {
-		printk(KERN_ERR "alg: aead: Failed to load transform for %s: "
-		       "%ld\n", driver, PTR_ERR(tfm));
-		return PTR_ERR(tfm);
-	}
-
 	if (desc->suite.aead.enc.vecs) {
-		err = test_aead(tfm, ENCRYPT, desc->suite.aead.enc.vecs,
-				desc->suite.aead.enc.count);
+		err = test_aead(desc->suite.aead.enc.vecs,
+				desc->suite.aead.enc.count, ENCRYPT, driver, type, mask);
 		if (err)
 			goto out;
 	}
 
-	if (!err && desc->suite.aead.dec.vecs)
-		err = test_aead(tfm, DECRYPT, desc->suite.aead.dec.vecs,
-				desc->suite.aead.dec.count);
+	if (!err && desc->suite.aead.dec.vecs) {
+		err = test_aead(desc->suite.aead.dec.vecs,
+				desc->suite.aead.dec.count, DECRYPT, driver, type, mask);
+		if (err)
+			goto out;
+	}
+	pr_info("AEAD test completed for %s algorithm\n", driver);
 
 out:
-	crypto_free_aead(tfm);
 	return err;
 }
 
@@ -1565,29 +1850,23 @@ out:
 static int alg_test_skcipher(const struct alg_test_desc *desc,
 			     const char *driver, u32 type, u32 mask)
 {
-	struct crypto_ablkcipher *tfm;
 	int err = 0;
-
-	tfm = crypto_alloc_ablkcipher(driver, type | CRYPTO_ALG_INTERNAL, mask);
-	if (IS_ERR(tfm)) {
-		printk(KERN_ERR "alg: skcipher: Failed to load transform for "
-		       "%s: %ld\n", driver, PTR_ERR(tfm));
-		return PTR_ERR(tfm);
-	}
+	pr_info("Starting cipher test for %s driver\n", driver);
 
 	if (desc->suite.cipher.enc.vecs) {
-		err = test_skcipher(tfm, ENCRYPT, desc->suite.cipher.enc.vecs,
-				    desc->suite.cipher.enc.count);
+		err = test_skcipher(desc->suite.cipher.enc.vecs,
+				    desc->suite.cipher.enc.count, ENCRYPT, driver, type, mask);
 		if (err)
 			goto out;
 	}
 
-	if (desc->suite.cipher.dec.vecs)
-		err = test_skcipher(tfm, DECRYPT, desc->suite.cipher.dec.vecs,
-				    desc->suite.cipher.dec.count);
+	if (desc->suite.cipher.dec.vecs) {
+		err = test_skcipher(desc->suite.cipher.dec.vecs,
+				    desc->suite.cipher.dec.count, DECRYPT, driver, type, mask);
+	}
 
 out:
-	crypto_free_ablkcipher(tfm);
+	pr_info("cipher test %s for %s\n", err ? "failed" : "passed", driver);
 	return err;
 }
 
@@ -1638,23 +1917,19 @@ static int alg_test_pcomp(const struct alg_test_desc *desc, const char *driver,
 static int alg_test_hash(const struct alg_test_desc *desc, const char *driver,
 			 u32 type, u32 mask)
 {
-	struct crypto_ahash *tfm;
 	int err;
+	pr_info("Starting ahash test for %s driver\n", driver);
 
-	tfm = crypto_alloc_ahash(driver, type | CRYPTO_ALG_INTERNAL, mask);
-	if (IS_ERR(tfm)) {
-		printk(KERN_ERR "alg: hash: Failed to load transform for %s: "
-		       "%ld\n", driver, PTR_ERR(tfm));
-		return PTR_ERR(tfm);
-	}
+	/* Test hash using digest */
+	err = test_hash(desc->suite.hash.vecs, desc->suite.hash.count,
+			true, driver, type, mask);
 
-	err = test_hash(tfm, desc->suite.hash.vecs,
-			desc->suite.hash.count, true);
+	/* If no error, then test hash without digest */
 	if (!err)
-		err = test_hash(tfm, desc->suite.hash.vecs,
-				desc->suite.hash.count, false);
+		err = test_hash(desc->suite.hash.vecs, desc->suite.hash.count,
+			false, driver, type, mask);
 
-	crypto_free_ahash(tfm);
+	pr_info("ahash test %s for %s\n", err ? "failed" : "passed", driver);
 	return err;
 }
 
@@ -1819,6 +2094,165 @@ static int alg_test_drbg(const struct alg_test_desc *desc, const char *driver,
 
 }
 
+static int do_test_rsa(struct crypto_akcipher *tfm,
+		       struct akcipher_testvec *vecs)
+{
+	char *xbuf[XBUFSIZE];
+	struct akcipher_request *req;
+	void *outbuf_enc = NULL;
+	void *outbuf_dec = NULL;
+	struct tcrypt_result result;
+	unsigned int out_len_max, out_len = 0;
+	int err = -ENOMEM;
+	struct scatterlist src, dst, src_tab[2];
+
+	if (testmgr_alloc_buf(xbuf))
+		return err;
+
+	req = akcipher_request_alloc(tfm, GFP_KERNEL);
+	if (!req)
+		goto free_xbuf;
+
+	init_completion(&result.completion);
+
+	if (vecs->public_key_vec)
+		err = crypto_akcipher_set_pub_key(tfm, vecs->key,
+						  vecs->key_len);
+	else
+		err = crypto_akcipher_set_priv_key(tfm, vecs->key,
+						   vecs->key_len);
+	if (err)
+		goto free_req;
+
+	out_len_max = crypto_akcipher_maxsize(tfm);
+	outbuf_enc = kzalloc(out_len_max, GFP_KERNEL);
+	if (!outbuf_enc)
+		goto free_req;
+
+	if (WARN_ON(vecs->m_size > PAGE_SIZE))
+		goto free_all;
+
+	memcpy(xbuf[0], vecs->m, vecs->m_size);
+
+	sg_init_table(src_tab, 2);
+	sg_set_buf(&src_tab[0], xbuf[0], 8);
+	sg_set_buf(&src_tab[1], xbuf[0] + 8, vecs->m_size - 8);
+	sg_init_one(&dst, outbuf_enc, out_len_max);
+	akcipher_request_set_crypt(req, src_tab, &dst, vecs->m_size,
+				   out_len_max);
+	akcipher_request_set_callback(req, CRYPTO_TFM_REQ_MAY_BACKLOG,
+				      tcrypt_complete, &result);
+
+	/* Run RSA encrypt - c = m^e mod n;*/
+	err = wait_async_op(&result, crypto_akcipher_encrypt(req));
+	if (err) {
+		pr_err("alg: rsa: encrypt test failed. err %d\n", err);
+		goto free_all;
+	}
+	if (req->dst_len != vecs->c_size) {
+		pr_err("alg: rsa: encrypt test failed. Invalid output len\n");
+		err = -EINVAL;
+		goto free_all;
+	}
+	/* verify that encrypted message is equal to expected */
+	if (memcmp(vecs->c, outbuf_enc, vecs->c_size)) {
+		pr_err("alg: rsa: encrypt test failed. Invalid output\n");
+		err = -EINVAL;
+		goto free_all;
+	}
+	/* Don't invoke decrypt for vectors with public key */
+	if (vecs->public_key_vec) {
+		err = 0;
+		goto free_all;
+	}
+	outbuf_dec = kzalloc(out_len_max, GFP_KERNEL);
+	if (!outbuf_dec) {
+		err = -ENOMEM;
+		goto free_all;
+	}
+
+	if (WARN_ON(vecs->c_size > PAGE_SIZE))
+		goto free_all;
+
+	memcpy(xbuf[0], vecs->c, vecs->c_size);
+
+	sg_init_one(&src, xbuf[0], vecs->c_size);
+	sg_init_one(&dst, outbuf_dec, out_len_max);
+	init_completion(&result.completion);
+	akcipher_request_set_crypt(req, &src, &dst, vecs->c_size, out_len_max);
+
+	/* Run RSA decrypt - m = c^d mod n;*/
+	err = wait_async_op(&result, crypto_akcipher_decrypt(req));
+	if (err) {
+		pr_err("alg: rsa: decrypt test failed. err %d\n", err);
+		goto free_all;
+	}
+	out_len = req->dst_len;
+	if (out_len != vecs->m_size) {
+		pr_err("alg: rsa: decrypt test failed. Invalid output len\n");
+		err = -EINVAL;
+		goto free_all;
+	}
+	/* verify that decrypted message is equal to the original msg */
+	if (memcmp(vecs->m, outbuf_dec, vecs->m_size)) {
+		pr_err("alg: rsa: decrypt test failed. Invalid output\n");
+		err = -EINVAL;
+	}
+free_all:
+	kfree(outbuf_dec);
+	kfree(outbuf_enc);
+free_req:
+	akcipher_request_free(req);
+free_xbuf:
+	testmgr_free_buf(xbuf);
+	return err;
+}
+
+static int test_rsa(struct crypto_akcipher *tfm, struct akcipher_testvec *vecs,
+		    unsigned int tcount)
+{
+	int ret, i;
+
+	for (i = 0; i < tcount; i++) {
+		ret = do_test_rsa(tfm, vecs++);
+		if (ret) {
+			pr_err("alg: rsa: test failed on vector %d, err=%d\n",
+			       i + 1, ret);
+			return ret;
+		}
+	}
+	return 0;
+}
+
+static int test_akcipher(struct crypto_akcipher *tfm, const char *alg,
+			 struct akcipher_testvec *vecs, unsigned int tcount)
+{
+	if (strncmp(alg, "rsa", 3) == 0)
+		return test_rsa(tfm, vecs, tcount);
+
+	return 0;
+}
+
+static int alg_test_akcipher(const struct alg_test_desc *desc,
+			     const char *driver, u32 type, u32 mask)
+{
+	struct crypto_akcipher *tfm;
+	int err = 0;
+
+	tfm = crypto_alloc_akcipher(driver, type | CRYPTO_ALG_INTERNAL, mask);
+	if (IS_ERR(tfm)) {
+		pr_err("alg: akcipher: Failed to load tfm for %s: %ld\n",
+		       driver, PTR_ERR(tfm));
+		return PTR_ERR(tfm);
+	}
+	if (desc->suite.akcipher.vecs)
+		err = test_akcipher(tfm, desc->alg, desc->suite.akcipher.vecs,
+				    desc->suite.akcipher.count);
+
+	crypto_free_akcipher(tfm);
+	return err;
+}
+
 static int alg_test_null(const struct alg_test_desc *desc,
 			     const char *driver, u32 type, u32 mask)
 {
@@ -1902,6 +2336,10 @@ static const struct alg_test_desc alg_test_descs[] = {
 		.alg = "__driver-ecb-twofish-avx",
 		.test = alg_test_null,
 	}, {
+		.alg = "__driver-gcm-aes-aesni",
+		.test = alg_test_null,
+		.fips_allowed = 1,
+	}, {
 		.alg = "__ghash-pclmulqdqni",
 		.test = alg_test_null,
 		.fips_allowed = 1,
@@ -1918,7 +2356,6 @@ static const struct alg_test_desc alg_test_descs[] = {
 	}, {
 		.alg = "authenc(hmac(md5),ecb(cipher_null))",
 		.test = alg_test_aead,
-		.fips_allowed = 1,
 		.suite = {
 			.aead = {
 				.enc = {
@@ -1948,7 +2385,6 @@ static const struct alg_test_desc alg_test_descs[] = {
 	}, {
 		.alg = "authenc(hmac(sha1),cbc(des))",
 		.test = alg_test_aead,
-		.fips_allowed = 1,
 		.suite = {
 			.aead = {
 				.enc = {
@@ -1976,7 +2412,6 @@ static const struct alg_test_desc alg_test_descs[] = {
 	}, {
 		.alg = "authenc(hmac(sha1),ecb(cipher_null))",
 		.test = alg_test_aead,
-		.fips_allowed = 1,
 		.suite = {
 			.aead = {
 				.enc = {
@@ -1996,7 +2431,6 @@ static const struct alg_test_desc alg_test_descs[] = {
 	}, {
 		.alg = "authenc(hmac(sha224),cbc(des))",
 		.test = alg_test_aead,
-		.fips_allowed = 1,
 		.suite = {
 			.aead = {
 				.enc = {
@@ -2010,7 +2444,6 @@ static const struct alg_test_desc alg_test_descs[] = {
 	}, {
 		.alg = "authenc(hmac(sha224),cbc(des3_ede))",
 		.test = alg_test_aead,
-		.fips_allowed = 1,
 		.suite = {
 			.aead = {
 				.enc = {
@@ -2038,7 +2471,6 @@ static const struct alg_test_desc alg_test_descs[] = {
 	}, {
 		.alg = "authenc(hmac(sha256),cbc(des))",
 		.test = alg_test_aead,
-		.fips_allowed = 1,
 		.suite = {
 			.aead = {
 				.enc = {
@@ -2066,7 +2498,6 @@ static const struct alg_test_desc alg_test_descs[] = {
 	}, {
 		.alg = "authenc(hmac(sha384),cbc(des))",
 		.test = alg_test_aead,
-		.fips_allowed = 1,
 		.suite = {
 			.aead = {
 				.enc = {
@@ -2080,7 +2511,6 @@ static const struct alg_test_desc alg_test_descs[] = {
 	}, {
 		.alg = "authenc(hmac(sha384),cbc(des3_ede))",
 		.test = alg_test_aead,
-		.fips_allowed = 1,
 		.suite = {
 			.aead = {
 				.enc = {
@@ -2094,7 +2524,6 @@ static const struct alg_test_desc alg_test_descs[] = {
 	}, {
 		.alg = "authenc(hmac(sha512),cbc(aes))",
 		.test = alg_test_aead,
-		.fips_allowed = 1,
 		.suite = {
 			.aead = {
 				.enc = {
@@ -2108,7 +2537,6 @@ static const struct alg_test_desc alg_test_descs[] = {
 	}, {
 		.alg = "authenc(hmac(sha512),cbc(des))",
 		.test = alg_test_aead,
-		.fips_allowed = 1,
 		.suite = {
 			.aead = {
 				.enc = {
@@ -2122,7 +2550,6 @@ static const struct alg_test_desc alg_test_descs[] = {
 	}, {
 		.alg = "authenc(hmac(sha512),cbc(des3_ede))",
 		.test = alg_test_aead,
-		.fips_allowed = 1,
 		.suite = {
 			.aead = {
 				.enc = {
@@ -2302,7 +2729,23 @@ static const struct alg_test_desc alg_test_descs[] = {
 			}
 		}
 	}, {
+		.alg = "chacha20",
+		.test = alg_test_skcipher,
+		.suite = {
+			.cipher = {
+				.enc = {
+					.vecs = chacha20_enc_tv_template,
+					.count = CHACHA20_ENC_TEST_VECTORS
+				},
+				.dec = {
+					.vecs = chacha20_enc_tv_template,
+					.count = CHACHA20_ENC_TEST_VECTORS
+				},
+			}
+		}
+	}, {
 		.alg = "cmac(aes)",
+		.fips_allowed = 1,
 		.test = alg_test_hash,
 		.suite = {
 			.hash = {
@@ -2312,6 +2755,7 @@ static const struct alg_test_desc alg_test_descs[] = {
 		}
 	}, {
 		.alg = "cmac(des3_ede)",
+		.fips_allowed = 1,
 		.test = alg_test_hash,
 		.suite = {
 			.hash = {
@@ -2322,6 +2766,15 @@ static const struct alg_test_desc alg_test_descs[] = {
 	}, {
 		.alg = "compress_null",
 		.test = alg_test_null,
+	}, {
+		.alg = "crc32",
+		.test = alg_test_hash,
+		.suite = {
+			.hash = {
+				.vecs = crc32_tv_template,
+				.count = CRC32_TEST_VECTORS
+			}
+		}
 	}, {
 		.alg = "crc32c",
 		.test = alg_test_crc32c,
@@ -2823,7 +3276,6 @@ static const struct alg_test_desc alg_test_descs[] = {
 	}, {
 		.alg = "ecb(des)",
 		.test = alg_test_skcipher,
-		.fips_allowed = 1,
 		.suite = {
 			.cipher = {
 				.enc = {
@@ -3100,6 +3552,26 @@ static const struct alg_test_desc alg_test_descs[] = {
 			}
 		}
 	}, {
+		.alg = "jitterentropy_rng",
+		.fips_allowed = 1,
+		.test = alg_test_null,
+	}, {
+		.alg = "kw(aes)",
+		.test = alg_test_skcipher,
+		.fips_allowed = 1,
+		.suite = {
+			.cipher = {
+				.enc = {
+					.vecs = aes_kw_enc_tv_template,
+					.count = ARRAY_SIZE(aes_kw_enc_tv_template)
+				},
+				.dec = {
+					.vecs = aes_kw_dec_tv_template,
+					.count = ARRAY_SIZE(aes_kw_dec_tv_template)
+				}
+			}
+		}
+	}, {
 		.alg = "lrw(aes)",
 		.test = alg_test_skcipher,
 		.suite = {
@@ -3281,6 +3753,15 @@ static const struct alg_test_desc alg_test_descs[] = {
 			}
 		}
 	}, {
+		.alg = "poly1305",
+		.test = alg_test_hash,
+		.suite = {
+			.hash = {
+				.vecs = poly1305_tv_template,
+				.count = POLY1305_TEST_VECTORS
+			}
+		}
+	}, {
 		.alg = "rfc3686(ctr(aes))",
 		.test = alg_test_skcipher,
 		.fips_allowed = 1,
@@ -3344,6 +3825,36 @@ static const struct alg_test_desc alg_test_descs[] = {
 			}
 		}
 	}, {
+		.alg = "rfc7539(chacha20,poly1305)",
+		.test = alg_test_aead,
+		.suite = {
+			.aead = {
+				.enc = {
+					.vecs = rfc7539_enc_tv_template,
+					.count = RFC7539_ENC_TEST_VECTORS
+				},
+				.dec = {
+					.vecs = rfc7539_dec_tv_template,
+					.count = RFC7539_DEC_TEST_VECTORS
+				},
+			}
+		}
+	}, {
+		.alg = "rfc7539esp(chacha20,poly1305)",
+		.test = alg_test_aead,
+		.suite = {
+			.aead = {
+				.enc = {
+					.vecs = rfc7539esp_enc_tv_template,
+					.count = RFC7539ESP_ENC_TEST_VECTORS
+				},
+				.dec = {
+					.vecs = rfc7539esp_dec_tv_template,
+					.count = RFC7539ESP_DEC_TEST_VECTORS
+				},
+			}
+		}
+	}, {
 		.alg = "rmd128",
 		.test = alg_test_hash,
 		.suite = {
@@ -3377,6 +3888,16 @@ static const struct alg_test_desc alg_test_descs[] = {
 			.hash = {
 				.vecs = rmd320_tv_template,
 				.count = RMD320_TEST_VECTORS
+			}
+		}
+	}, {
+		.alg = "rsa",
+		.test = alg_test_akcipher,
+		.fips_allowed = 1,
+		.suite = {
+			.akcipher = {
+				.vecs = rsa_tv_template,
+				.count = RSA_TEST_VECTORS
 			}
 		}
 	}, {
@@ -3714,9 +4235,7 @@ test_done:
 	return rc;
 
 notest:
-#if !defined(CONFIG_BCM_KF_IP)
 	printk(KERN_INFO "alg: No test for %s (%s)\n", alg, driver);
-#endif
 	return 0;
 non_fips_alg:
 	return -EINVAL;

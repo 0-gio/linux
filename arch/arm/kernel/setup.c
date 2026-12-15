@@ -31,12 +31,14 @@
 #include <linux/bug.h>
 #include <linux/compiler.h>
 #include <linux/sort.h>
+#include <linux/psci.h>
 
 #include <asm/unified.h>
 #include <asm/cp15.h>
 #include <asm/cpu.h>
 #include <asm/cputype.h>
 #include <asm/elf.h>
+#include <asm/fixmap.h>
 #include <asm/procinfo.h>
 #include <asm/psci.h>
 #include <asm/sections.h>
@@ -46,6 +48,7 @@
 #include <asm/cacheflush.h>
 #include <asm/cachetype.h>
 #include <asm/tlbflush.h>
+#include <asm/xen/hypervisor.h>
 
 #include <asm/prom.h>
 #include <asm/mach/arch.h>
@@ -59,15 +62,20 @@
 #include <asm/virt.h>
 #if defined(CONFIG_AVM_ENHANCED)
 #include <asm/mach_avm.h>
-#include <linux/env.h>
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+
+#include "atags.h"
 
 #ifdef CONFIG_AVM_ENHANCED
 #include <linux/avm_kernel_config.h>
 #endif
-#include "atags.h"
 
-char eva_urlader_env[SZ_16K];
+#include <linux/cpufreq.h>
+
+#ifdef CONFIG_AVM_ENHANCED
+#include <linux/avm_kernel_config.h>
+#endif
+
 
 #if defined(CONFIG_FPE_NWFPE) || defined(CONFIG_FPE_FASTFPE)
 char fpe_type[8];
@@ -83,8 +91,7 @@ __setup("fpe=", fpe_setup);
 
 extern void init_default_cache_policy(unsigned long);
 extern void paging_init(const struct machine_desc *desc);
-extern void early_paging_init(const struct machine_desc *,
-			      struct proc_info_list *);
+extern void early_paging_init(const struct machine_desc *);
 extern void sanity_check_meminfo(void);
 extern enum reboot_mode reboot_mode;
 extern void setup_dma_zone(const struct machine_desc *desc);
@@ -100,6 +107,9 @@ unsigned int __atags_pointer __initdata;
 
 unsigned int system_rev;
 EXPORT_SYMBOL(system_rev);
+
+const char *system_serial;
+EXPORT_SYMBOL(system_serial);
 
 unsigned int system_serial_low;
 EXPORT_SYMBOL(system_serial_low);
@@ -234,26 +244,6 @@ static const char *proc_arch[] = {
 	"?(16)",
 	"?(17)",
 };
-
-/* PROM environment functions */
-char *prom_getenv(char *env_name) {
-	/*
-	 * Return a pointer to the given environment variable.  prom_envp
-	 * points to a null terminated array of pointers to variables.
-	 */
-
-	char **var = (char **)eva_urlader_env;
-	int i = strlen(env_name);
-
-	while (*var) {
-		if (strncmp(env_name, *var, i) == 0) {
-			return *(var+1);
-		}
-		var+=2;
-	}
-	return NULL;
-}
-EXPORT_SYMBOL(prom_getenv);
 
 #ifdef CONFIG_CPU_V7M
 static int __get_cpu_architecture(void)
@@ -814,9 +804,6 @@ static void __init request_standard_resources(const struct machine_desc *mdesc)
 		if (kernel_data.start >= res->start &&
 		    kernel_data.end <= res->end)
 			request_resource(res, &kernel_data);
-#if defined(CONFIG_AVM_ENHANCED)
-		module_alloc_bootmem_init(res, __phys_to_virt(SZ_8M));
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	}
 
 	if (mdesc->video_start) {
@@ -870,8 +857,25 @@ arch_initcall(customize_machine);
 
 static int __init init_machine_late(void)
 {
+	struct device_node *root;
+	int ret;
+
 	if (machine_desc->init_late)
 		machine_desc->init_late();
+
+	root = of_find_node_by_path("/");
+	if (root) {
+		ret = of_property_read_string(root, "serial-number",
+					      &system_serial);
+		if (ret)
+			system_serial = NULL;
+	}
+
+	if (!system_serial)
+		system_serial = kasprintf(GFP_KERNEL, "%08x%08x",
+					  system_serial_high,
+					  system_serial_low);
+
 	return 0;
 }
 late_initcall(init_machine_late);
@@ -946,22 +950,9 @@ void __init setup_arch(char **cmdline_p)
 	const struct machine_desc *mdesc;
 
 	setup_processor();
-
-#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_OF)
-	init_avm_kernel_config();
-	//Erst atags auslesen um da cmdline und memsize rauszuholen
-	mdesc = setup_machine_tags(__atags_pointer, __machine_arch_type);
-	strlcpy(cmd_line, boot_command_line, COMMAND_LINE_SIZE);
-	//danach weitere Werte aus dem eigebetteten Device Tree auslesen
-	//TODO: HWSubrevision auswerten
-	mdesc = setup_machine_fdt(virt_to_phys(avm_kernel_config_device_tree[0]));
-	//printk(KERN_ERR"[%s] %x \n", __func__, (unsigned int)avm_kernel_config_device_tree[0]);
-
-#else
 	mdesc = setup_machine_fdt(__atags_pointer);
 	if (!mdesc)
 		mdesc = setup_machine_tags(__atags_pointer, __machine_arch_type);
-#endif
 	machine_desc = mdesc;
 	machine_name = mdesc->name;
 	dump_stack_set_arch_desc("%s", mdesc->name);
@@ -974,17 +965,23 @@ void __init setup_arch(char **cmdline_p)
 	init_mm.end_data   = (unsigned long) _edata;
 	init_mm.brk	   = (unsigned long) _end;
 
-#if !(defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_OF))
 	/* populate cmd_line too for later use, preserving boot_command_line */
 	strlcpy(cmd_line, boot_command_line, COMMAND_LINE_SIZE);
-#endif
 	*cmdline_p = cmd_line;
+
+	if (IS_ENABLED(CONFIG_FIX_EARLYCON_MEM))
+		early_fixmap_init();
 
 	parse_early_param();
 
-	early_paging_init(mdesc, lookup_processor_type(read_cpuid_id()));
+#ifdef CONFIG_MMU
+	early_paging_init(mdesc);
+#endif
 	setup_dma_zone(mdesc);
 	sanity_check_meminfo();
+#ifdef CONFIG_AVM_ENHANCED
+	init_avm_kernel_config();
+#endif
 	arm_memblock_init(mdesc);
 
 	paging_init(mdesc);
@@ -996,7 +993,8 @@ void __init setup_arch(char **cmdline_p)
 	unflatten_device_tree();
 
 	arm_dt_init_cpu_maps();
-	psci_init();
+	psci_dt_init();
+	xen_early_init();
 #ifdef CONFIG_SMP
 	if (is_smp()) {
 		if (!mdesc->smp_init || !mdesc->smp_init()) {
@@ -1038,7 +1036,7 @@ static int __init topology_init(void)
 
 	for_each_possible_cpu(cpu) {
 		struct cpuinfo_arm *cpuinfo = &per_cpu(cpu_data, cpu);
-		cpuinfo->cpu.hotpluggable = 1;
+		cpuinfo->cpu.hotpluggable = platform_can_hotplug_cpu(cpu);
 		register_cpu(&cpuinfo->cpu, cpu);
 	}
 
@@ -1097,6 +1095,7 @@ static const char *hwcap2_str[] = {
 static int c_show(struct seq_file *m, void *v)
 {
 	int i, j;
+	int tmp;
 	u32 cpuid;
 
 	for_each_online_cpu(i) {
@@ -1109,6 +1108,8 @@ static int c_show(struct seq_file *m, void *v)
 		cpuid = is_smp() ? per_cpu(cpu_data, i).cpuid : read_cpuid_id();
 		seq_printf(m, "model name\t: %s rev %d (%s)\n",
 			   cpu_name, cpuid & 15, elf_platform);
+		tmp = cpufreq_quick_get(i);
+		seq_printf(m, "cpu MHz\t: %u.%03u\n", tmp / 1000, tmp % 1000);
 
 #if defined(CONFIG_SMP)
 		seq_printf(m, "BogoMIPS\t: %lu.%02lu\n",
@@ -1155,8 +1156,7 @@ static int c_show(struct seq_file *m, void *v)
 
 	seq_printf(m, "Hardware\t: %s\n", machine_name);
 	seq_printf(m, "Revision\t: %04x\n", system_rev);
-	seq_printf(m, "Serial\t\t: %08x%08x\n",
-		   system_serial_high, system_serial_low);
+	seq_printf(m, "Serial\t\t: %s\n", system_serial);
 
 	return 0;
 }
@@ -1182,8 +1182,3 @@ const struct seq_operations cpuinfo_op = {
 	.stop	= c_stop,
 	.show	= c_show
 };
-
-/*--- Kernel-Schnittstellen-Funktion für das LED-Modul ---*/
-enum _led_event { /* DUMMY DEFINITION */ LastEvent = 0 };
-int (*led_event_action)(int, enum _led_event , unsigned int ) = NULL;
-EXPORT_SYMBOL(led_event_action);

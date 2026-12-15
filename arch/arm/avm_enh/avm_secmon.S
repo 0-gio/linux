@@ -20,6 +20,17 @@
 #include <linux/linkage.h>
 #include <asm/assembler.h>
 
+/* ===                            UNTRUSTED ZONE                                 ===
+       For ARM platforms running a secure Kernel, we need an 'untrusted zone',
+       allowing the GIC driver to read non-secure from the Intertrupt controller
+       in order to detect a spurious (secure) FIQ.
+       On ARM platforms with TZ, i.e. Kernel runs non-secure, by default we
+       are in the correct needed mode in the GIC driver.
+       The 'untrusted zone' implements a gate function, which uses an own
+       SMC handler to switch to non-secure, then executes a register write or
+       read before switching back.
+ */
+
 /* ===   AVM SECURE MONITOR CALL VECTOR  === */
 
 	.arch_extension sec
