@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0+
 /*
  * Driver for USB Mass Storage compliant devices
  *
@@ -25,29 +26,13 @@
  *
  * Also, for certain devices, the interrupt endpoint is used to convey
  * status of a command.
- *
- * Please see http://www.one-eyed-alien.net/~mdharm/linux-usb for more
- * information about this driver.
- *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License as published by the
- * Free Software Foundation; either version 2, or (at your option) any
- * later version.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License along
- * with this program; if not, write to the Free Software Foundation, Inc.,
- * 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
 #include <linux/sched.h>
 #include <linux/gfp.h>
 #include <linux/errno.h>
 #include <linux/export.h>
+#include <linux/moduleparam.h>
 
 #include <linux/usb/quirks.h>
 
@@ -68,31 +53,30 @@
 #include "../core/usb.h"
 
 /* 20160801 AVM/VGJ USB KPI */
-#if defined (CONFIG_AVM_KERNEL)
-#include <linux/moduleparam.h>
+#if defined(CONFIG_AVM_KERNEL)
 
 #define BYTES_PER_GB (1024*1024*1024)
 
-int reset_count = 0;
-module_param(reset_count, int, S_IRUGO | S_IWUSR);
+static int reset_count;
+module_param(reset_count, int, 0644);
 MODULE_PARM_DESC(reset_count, "Count of reset errors");
 
-int gb_transferred = 0;
-module_param(gb_transferred, int, S_IRUGO | S_IWUSR);
+static int gb_transferred;
+module_param(gb_transferred, int, 0644);
 MODULE_PARM_DESC(gb_transferred, "Count of gigabytes transferred");
 
-int bytes_transferred = 0;
-module_param(bytes_transferred, int, S_IRUGO | S_IWUSR);
+static int bytes_transferred;
+module_param(bytes_transferred, int, 0644);
 MODULE_PARM_DESC(bytes_transferred, "Count of bytes transferred since last GB");
 #endif //(CONFIG_AVM_KERNEL)
 
-#if defined (CONFIG_AVM_USB_SUSPEND)
-int max_spinup_ms = 0;
-module_param(max_spinup_ms, int, S_IRUGO | S_IWUSR);
+#if defined(CONFIG_AVM_USB_SUSPEND)
+static int max_spinup_ms;
+module_param(max_spinup_ms, int, 0644);
 MODULE_PARM_DESC(max_spinup_ms, "Maximum Spin Up time in ms");
 
-int spinup_error_count = 0;
-module_param(spinup_error_count, int, S_IRUGO | S_IWUSR);
+static int spinup_error_count;
+module_param(spinup_error_count, int, 0644);
 MODULE_PARM_DESC(spinup_error_count, "Count of failed spinups");
 
 
@@ -121,9 +105,10 @@ static void avm_usb_suspend_check_spinup_ms(struct us_data *us)
 {
 	if (us->resume_start > 0) {
 		unsigned int spinup_ms = jiffies_to_msecs(jiffies-us->resume_start);
+
 		us->resume_start = 0;
 
-		printk(KERN_ERR "%s - spin up time %u ms\n", us->scsi_name, spinup_ms);
+		pr_err("%s - spin up time %u ms\n", us->scsi_name, spinup_ms);
 
 		/* == 20180219 AVM/VGJ - update device's and global max spin up time ==*/
 		if (spinup_ms > us->max_spinup_ms) {
@@ -131,7 +116,7 @@ static void avm_usb_suspend_check_spinup_ms(struct us_data *us)
 
 			if (spinup_ms > max_spinup_ms) {
 				max_spinup_ms = spinup_ms;
-				printk(KERN_ERR "new max spin up time %u ms\n", max_spinup_ms);
+				pr_err("new max spin up time %u ms\n", max_spinup_ms);
 			}
 
 			/* == 20171017 AVM/WKR - optimize suspend_delay ==*/
@@ -154,7 +139,7 @@ static void avm_usb_suspend_check_spinup_error(struct us_data *us)
 			/* == 20180405 AVM/VGJ - ignore spin up time of disconnected devices ==*/
 			us->resume_start = 0;
 
-			printk(KERN_ERR "device disconnected on spin up after %d ms\n", spinup_ms);
+			pr_err("device disconnected on spin up after %d ms\n", spinup_ms);
 
 			if (spinup_ms < 3000) {
 				spinup_error_count++;
@@ -317,7 +302,7 @@ int usb_stor_control_msg(struct us_data *us, unsigned int pipe,
 	us->cr->wIndex = cpu_to_le16(index);
 	us->cr->wLength = cpu_to_le16(size);
 
-#if defined (CONFIG_AVM_USB_SUSPEND)
+#if defined(CONFIG_AVM_USB_SUSPEND)
 	WARN_ON(avm_usb_suspend_is_idle(us->pusb_dev));
 #endif
 
@@ -724,10 +709,10 @@ void usb_stor_invoke_transport(struct scsi_cmnd *srb, struct us_data *us)
 	int need_auto_sense;
 	int result;
 
-#if defined (CONFIG_AVM_USB_SUSPEND)
+#if defined(CONFIG_AVM_USB_SUSPEND)
 	unsigned int stop_unit_idle_ms = 0;
 
-	if(us->pusb_dev->port_is_suspended) {
+	if (us->pusb_dev->port_is_suspended) {
 		us->resume_start = jiffies;
 	}
 
@@ -767,7 +752,7 @@ void usb_stor_invoke_transport(struct scsi_cmnd *srb, struct us_data *us)
 	if (result == USB_STOR_TRANSPORT_NO_SENSE) {
 		srb->result = SAM_STAT_CHECK_CONDITION;
 		last_sector_hacks(us, srb);
-#if defined (CONFIG_AVM_USB_SUSPEND)
+#if defined(CONFIG_AVM_USB_SUSPEND)
 		/* == 20171214 AVM/WKR - Dec use counter so device may be suspended ==*/
 		avm_usb_suspend_put_storage(us);
 #endif
@@ -793,6 +778,13 @@ void usb_stor_invoke_transport(struct scsi_cmnd *srb, struct us_data *us)
 	if ((us->protocol == USB_PR_CB || us->protocol == USB_PR_DPCM_USB) &&
 			srb->sc_data_direction != DMA_FROM_DEVICE) {
 		usb_stor_dbg(us, "-- CB transport device requiring auto-sense\n");
+		need_auto_sense = 1;
+	}
+
+	/* Some devices (Kindle) require another command after SYNC CACHE */
+	if ((us->fflags & US_FL_SENSE_AFTER_SYNC) &&
+			srb->cmnd[0] == SYNCHRONIZE_CACHE) {
+		usb_stor_dbg(us, "-- sense after SYNC CACHE\n");
 		need_auto_sense = 1;
 	}
 
@@ -904,7 +896,7 @@ Retry_Sense:
 			srb->result = DID_ERROR << 16;
 			if (!(us->fflags & US_FL_SCM_MULT_TARG))
 				goto Handle_Errors;
-#if defined (CONFIG_AVM_USB_SUSPEND)
+#if defined(CONFIG_AVM_USB_SUSPEND)
 			/* == 20171214 AVM/WKR - Dec use counter so device may be suspended ==*/
 			avm_usb_suspend_put_storage(us);
 #endif
@@ -1030,7 +1022,7 @@ Retry_Sense:
 		srb->result = DID_ERROR << 16;
 
 	last_sector_hacks(us, srb);
-#if defined (CONFIG_AVM_USB_SUSPEND)
+#if defined(CONFIG_AVM_USB_SUSPEND)
 	/* == 20171120 AVM/VGJ - check spin up time ==*/
 	if (!need_auto_sense) {
 		avm_usb_suspend_check_spinup_ms(us);
@@ -1045,7 +1037,7 @@ Retry_Sense:
 		/* == 20180214 AVM/VGJ - ensure 10 min of idle time if stop unit failed ==*/
 		if (need_auto_sense && (stop_unit_idle_ms < AVM_USB_SUSPEND_SPINDOWN_DELAY)) {
 			delay = AVM_USB_SUSPEND_SPINDOWN_DELAY - stop_unit_idle_ms;
-			printk(KERN_ERR "stop unit failed, suspending in %u ms\n", delay);
+			pr_err("stop unit failed, suspending in %u ms\n", delay);
 		}
 		avm_usb_suspend_schedule(us->pusb_dev, delay);
 	}
@@ -1083,8 +1075,8 @@ Retry_Sense:
 		us->transport_reset(us);
 	} else {
 /* 20160801 AVM/VGJ Increment reset counter */
-#if defined (CONFIG_AVM_KERNEL)
-		printk(KERN_ERR "USB Storage device reset\n");
+#if defined(CONFIG_AVM_KERNEL)
+		pr_err("USB Storage device reset\n");
 		reset_count++;
 #endif
 	}
@@ -1497,9 +1489,9 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 			}
 
 /* 20160801 AVM/VGJ Increment bytes transferred counters */
-#if defined (CONFIG_AVM_KERNEL)
+#if defined(CONFIG_AVM_KERNEL)
 			bytes_transferred += transfer_length;
-			if(bytes_transferred > BYTES_PER_GB) {
+			if (bytes_transferred > BYTES_PER_GB) {
 				gb_transferred++;
 				bytes_transferred -= BYTES_PER_GB;
 			}

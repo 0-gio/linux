@@ -25,30 +25,17 @@
 #include <linux/spinlock.h>
 #include <linux/uhid.h>
 #include <linux/wait.h>
-#include <linux/uaccess.h>
-#include <linux/eventpoll.h>
 
 #define UHID_NAME	"uhid"
 #define UHID_BUFSIZE	32
 
 struct uhid_device {
 	struct mutex devlock;
-
-	/* This flag tracks whether the HID device is usable for commands from
-	 * userspace. The flag is already set before hid_add_device(), which
-	 * runs in workqueue context, to allow hid_add_device() to communicate
-	 * with userspace.
-	 * However, if hid_add_device() fails, the flag is cleared without
-	 * holding devlock.
-	 * We guarantee that if @running changes from true to false while you're
-	 * holding @devlock, it's still fine to access @hid.
-	 */
 	bool running;
 
 	__u8 *rd_data;
 	uint rd_size;
 
-	/* When this is NULL, userspace may use UHID_CREATE/UHID_CREATE2. */
 	struct hid_device *hid;
 	struct uhid_event input_buf;
 
@@ -79,18 +66,9 @@ static void uhid_device_add_worker(struct work_struct *work)
 	if (ret) {
 		hid_err(uhid->hid, "Cannot register HID device: error %d\n", ret);
 
-		/* We used to call hid_destroy_device() here, but that's really
-		 * messy to get right because we have to coordinate with
-		 * concurrent writes from userspace that might be in the middle
-		 * of using uhid->hid.
-		 * Just leave uhid->hid as-is for now, and clean it up when
-		 * userspace tries to close or reinitialize the uhid instance.
-		 *
-		 * However, we do have to clear the ->running flag and do a
-		 * wakeup to make sure userspace knows that the device is gone.
-		 */
+		hid_destroy_device(uhid->hid);
+		uhid->hid = NULL;
 		uhid->running = false;
-		wake_up_interruptible(&uhid->report_wait);
 	}
 }
 
@@ -499,7 +477,7 @@ static int uhid_dev_create2(struct uhid_device *uhid,
 	void *rd_data;
 	int ret;
 
-	if (uhid->hid)
+	if (uhid->running)
 		return -EALREADY;
 
 	rd_size = ev->u.create2.rd_size;
@@ -519,6 +497,7 @@ static int uhid_dev_create2(struct uhid_device *uhid,
 		goto err_free;
 	}
 
+	/* @hid is zero-initialized, strncpy() is correct, strlcpy() not */
 	len = min(sizeof(hid->name), sizeof(ev->u.create2.name)) - 1;
 	strncpy(hid->name, ev->u.create2.name, len);
 	len = min(sizeof(hid->phys), sizeof(ev->u.create2.phys)) - 1;
@@ -580,7 +559,7 @@ static int uhid_dev_create(struct uhid_device *uhid,
 
 static int uhid_dev_destroy(struct uhid_device *uhid)
 {
-	if (!uhid->hid)
+	if (!uhid->running)
 		return -EINVAL;
 
 	uhid->running = false;
@@ -589,7 +568,6 @@ static int uhid_dev_destroy(struct uhid_device *uhid)
 	cancel_work_sync(&uhid->worker);
 
 	hid_destroy_device(uhid->hid);
-	uhid->hid = NULL;
 	kfree(uhid->rd_data);
 
 	return 0;
@@ -788,15 +766,15 @@ unlock:
 	return ret ? ret : count;
 }
 
-static unsigned int uhid_char_poll(struct file *file, poll_table *wait)
+static __poll_t uhid_char_poll(struct file *file, poll_table *wait)
 {
 	struct uhid_device *uhid = file->private_data;
-	unsigned int mask = POLLOUT | POLLWRNORM; /* uhid is always writable */
+	__poll_t mask = EPOLLOUT | EPOLLWRNORM; /* uhid is always writable */
 
 	poll_wait(file, &uhid->waitq, wait);
 
 	if (uhid->head != uhid->tail)
-		mask |= POLLIN | POLLRDNORM;
+		mask |= EPOLLIN | EPOLLRDNORM;
 
 	return mask;
 }

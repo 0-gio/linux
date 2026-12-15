@@ -7,7 +7,8 @@
  *  Free Software Foundation;  either version 2 of the	License, or (at your
  *  option) any later version.
  */
-#include <linux/module.h>
+#include <linux/export.h>
+#include <linux/init.h>
 
 #include <asm/wbflush.h>
 #include <asm/bootinfo.h>
@@ -23,7 +24,7 @@ static void wbflush_loongson(void)
 {
 	asm(".set\tpush\n\t"
 	    ".set\tnoreorder\n\t"
-	    ".set mips32r2\n\t"
+	    ".set mips3\n\t"
 	    "sync\n\t"
 	    "nop\n\t"
 	    ".set\tpop\n\t"

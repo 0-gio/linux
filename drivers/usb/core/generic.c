@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * drivers/usb/generic.c - generic driver for USB devices (not interfaces)
  *
@@ -15,17 +16,17 @@
  *		(usb_device_id matching changes by Adam J. Richter)
  *	(C) Copyright Greg Kroah-Hartman 2002-2003
  *
+ * Released under the GPLv2 only.
  */
 
 #include <linux/usb.h>
 #include <linux/usb/hcd.h>
 #include "usb.h"
-
-/* == 20160302 AVM/VGJ - CHANGESET: AVM Power Meter for DWC3 USB Controller == */
+/* == 20160302 AVM/VGJ - CHANGESET: AVM Power Meter  == */
 #ifdef CONFIG_AVM_POWERMETER
 #include <avm/power/power.h>
 #include <linux/avm_hw_config.h>
-#endif
+#endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
 static inline const char *plural(int n)
 {
@@ -110,8 +111,8 @@ int usb_choose_configuration(struct usb_device *udev)
 			insufficient_power++;
 			continue;
 		}
-/* == 20160302 AVM/VGJ - CHANGESET: AVM Power Meter for DWC3 USB Controller == */
-#if defined(CONFIG_AVM_POWERMETER) && defined(CONFIG_USB_DWC3_HOST)
+/* == 20170316 AVM/VGJ - CHANGESET: AVM Power Meter == */
+#if defined(CONFIG_AVM_POWERMETER)
 		if (udev->level == 1) {
 			unsigned nextmA;
 			unsigned avm_powerdevice;
@@ -129,13 +130,13 @@ int usb_choose_configuration(struct usb_device *udev)
 				}
 			}
 
-			// Buses 1 and 2 belong to one port and buses 3 and 4 to the other
-			avm_powerdevice = (udev->bus->busnum < 3) ?
-						  powerdevice_usb_host :
-						  powerdevice_usb_host2;
-			printk(KERN_INFO
-			       "Bus#%u config: AVM Powermeter changed to %u mA\n",
-			       udev->bus->busnum, nextmA);
+			if (udev->parent->maxchild > 1) {
+				avm_powerdevice = (udev->portnum & 1)? powerdevice_usb_host : powerdevice_usb_host2;
+				printk (KERN_INFO "Port#%u config: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
+			} else {
+				avm_powerdevice = ((udev->bus->busnum &1) == 1)? powerdevice_usb_host : powerdevice_usb_host2;
+				printk (KERN_INFO "Bus#%u config: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+			}
 			PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
 		}
 #endif // CONFIG_AVM_POWERMETER
@@ -200,7 +201,8 @@ static int generic_probe(struct usb_device *udev)
 	 */
 	if (udev->authorized == 0)
 		dev_err(&udev->dev, "Device is not authorized for usage\n");
-#if 1 /* == 2016022 AVM/VGJ - CHANGESET: noprobe Extension for AURA == */
+#ifdef CONFIG_AVM_KERNEL
+	/* == 2016022 AVM/VGJ - CHANGESET: noprobe Extension for AURA == */
 	else if (udev->noprobe)
 		dev_err(&udev->dev, "Probing is disabled for this device\n");
 #endif

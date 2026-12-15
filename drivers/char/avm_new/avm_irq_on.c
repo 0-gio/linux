@@ -11,6 +11,12 @@
 #include <linux/workqueue.h>
 #include <linux/version.h>
 
+#if !defined(CONFIG_AR9) && !defined(CONFIG_VR9) && !defined(CONFIG_AR10)
+/**
+ * fuer Lantiq bis VR9 gibt es eine entsprechende Loesung in ifx_mips_interrupt_on.c
+ * (mit einigen weiteren Feinheiten)
+ */
+
 /*--- #define DBG_TRC(args...) printk(KERN_ERR args) ---*/
 #define DBG_TRC(args...)
 
@@ -57,12 +63,18 @@ static long irq_on_startup(void *arg)
 	struct cpumask tmask;
 	struct _generic_irq_on *pirq_on = (struct _generic_irq_on *)arg;
 	int retval = 0;
-	int cpu = smp_processor_id();
+	int cpu = get_cpu();
 
 	switch (pirq_on->type) {
 	case t_request_irq_on:
 		DBG_TRC("[%s request on cpu%d irq: %d %s %p]\n", __func__, cpu,
 			pirq_on->param.param_request_irq_on.irq,
+			pirq_on->param.param_request_irq_on.devname,
+			pirq_on->param.param_request_irq_on.dev_id);
+		retval = request_threaded_irq(
+			pirq_on->param.param_request_irq_on.irq,
+			pirq_on->param.param_request_irq_on.handler, NULL,
+			pirq_on->param.param_request_irq_on.irqflags,
 			pirq_on->param.param_request_irq_on.devname,
 			pirq_on->param.param_request_irq_on.dev_id);
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
@@ -72,13 +84,6 @@ static long irq_on_startup(void *arg)
 #endif
 		irq_set_affinity(pirq_on->param.param_request_irq_on.irq,
 				 (const struct cpumask *)&tmask);
-
-		retval = request_threaded_irq(
-			pirq_on->param.param_request_irq_on.irq,
-			pirq_on->param.param_request_irq_on.handler, NULL,
-			pirq_on->param.param_request_irq_on.irqflags,
-			pirq_on->param.param_request_irq_on.devname,
-			pirq_on->param.param_request_irq_on.dev_id);
 		break;
 	case t_free_irq_on:
 		DBG_TRC("[%s free on cpu%d irq: %d %p]\n", __func__, cpu,
@@ -98,6 +103,7 @@ static long irq_on_startup(void *arg)
 		disable_irq(pirq_on->param.param_disable_irq_on.irq);
 		break;
 	}
+	put_cpu();
 	return retval;
 }
 #endif /*--- #if defined(CONFIG_SMP) ---*/
@@ -208,3 +214,5 @@ void disable_irq_on(int cpu, unsigned int irq)
 	disable_irq(irq);
 }
 EXPORT_SYMBOL(disable_irq_on);
+
+#endif /*--- #if !defined(CONFIG_AR9) && !defined(CONFIG_VR9) && !defined(CONFIG_AR10) ---*/

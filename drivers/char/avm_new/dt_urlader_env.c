@@ -76,16 +76,12 @@ static int probe(struct platform_device *pdev)
 	ctx.env_string = NULL;
 
 	of_chosen = of_find_node_by_path("/chosen");
-	if (!of_chosen) {
-		dev_err(&pdev->dev, "No /chosen node found in DTB\n");
+	if (!of_chosen)
 		return -EINVAL;
-	}
 
 	nenv = of_property_count_strings(np, "avm,urlader-env-names");
-	if (nenv < 0) {
-		dev_err(&pdev->dev, "No entry for urlader environment variables in DTB\n");
+	if (nenv < 0)
 		return -EINVAL;
-	}
 
 	len = 0;
 	for (i = 0; i < nenv; ++i) {

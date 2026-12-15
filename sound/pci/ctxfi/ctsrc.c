@@ -594,15 +594,16 @@ int src_mgr_destroy(struct src_mgr *src_mgr)
 
 /* SRCIMP resource manager operations */
 
-static void srcimp_master(struct rsc *rsc)
+static int srcimp_master(struct rsc *rsc)
 {
 	rsc->conj = 0;
-	rsc->idx = container_of(rsc, struct srcimp, rsc)->idx[0];
+	return rsc->idx = container_of(rsc, struct srcimp, rsc)->idx[0];
 }
 
-static void srcimp_next_conj(struct rsc *rsc)
+static int srcimp_next_conj(struct rsc *rsc)
 {
 	rsc->conj++;
+	return container_of(rsc, struct srcimp, rsc)->idx[rsc->conj];
 }
 
 static int srcimp_index(const struct rsc *rsc)
@@ -678,7 +679,7 @@ static int srcimp_rsc_init(struct srcimp *srcimp,
 		return err;
 
 	/* Reserve memory for imapper nodes */
-	srcimp->imappers = kzalloc(sizeof(struct imapper)*desc->msr,
+	srcimp->imappers = kcalloc(desc->msr, sizeof(struct imapper),
 				   GFP_KERNEL);
 	if (!srcimp->imappers) {
 		err = -ENOMEM;
@@ -701,10 +702,8 @@ error1:
 
 static int srcimp_rsc_uninit(struct srcimp *srcimp)
 {
-	if (NULL != srcimp->imappers) {
-		kfree(srcimp->imappers);
-		srcimp->imappers = NULL;
-	}
+	kfree(srcimp->imappers);
+	srcimp->imappers = NULL;
 	srcimp->ops = NULL;
 	srcimp->mgr = NULL;
 	rsc_uninit(&srcimp->rsc);

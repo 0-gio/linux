@@ -131,33 +131,18 @@ char *CAPI_MESSAGE_NAME(unsigned char Command, unsigned char SubCommand)
 /**
  */
 #if defined(OSLIB_DEBUG)
-
-#define snprintf_add(ptxt, txtlen, args...)					\
-	{									\
-		ssize_t local_add_len;						\
-		local_add_len = snprintf(ptxt, txtlen, args);			\
-		if (local_add_len > 0) {					\
-			ssize_t tail = min_t(ssize_t, txtlen, local_add_len);	\
-			(ptxt) += tail, (txtlen) -= tail;			\
-		}								\
-	}
-
-void CapiTrace(unsigned char *Msg)
+void CapiTrace(unsigned char *Msg, int (*print)(const char *, ...))
 {
 #if defined(OSLIB_MSGDEBUG)
-	char text[512], *p;
-	size_t text_len = sizeof(text);
 	int len = Msg[0] + (Msg[1] << 8), i;
 	unsigned char test = 0;
 
-	p = text;
-	text_len = sizeof(text);
-	snprintf_add(p, text_len, "[%u %s:", Msg[2] | (Msg[3] << 8), CAPI_MESSAGE_NAME(Msg[4], Msg[5]) + 1);
-	snprintf_add(p, text_len, "len=%u Nr.=%u", Msg[0] | (Msg[1] << 8), Msg[6] | (Msg[7] << 8));
+	print("[%u %s:", Msg[2] | (Msg[3] << 8), CAPI_MESSAGE_NAME(Msg[4], Msg[5]) + 1);
+	print("len=%u Nr.=%u", Msg[0] | (Msg[1] << 8), Msg[6] | (Msg[7] << 8));
 	if (Msg[4] == CAPI_DATA_B3 && (Msg[5] == CAPI_CONF || Msg[5] == CAPI_RESP)) {
-		snprintf_add(p, text_len, " NCCI=%x Hdl=%x", Msg[8] | (Msg[9] << 8) | (Msg[10] << 16) | (Msg[11] << 24),  Msg[12] | (Msg[13] << 8));
+		print(" NCCI=%x Hdl=%x", Msg[8] | (Msg[9] << 8) | (Msg[10] << 16) | (Msg[11] << 24),  Msg[12] | (Msg[13] << 8));
 	} else if (Msg[4] == CAPI_DATA_B3 && (Msg[5] == CAPI_IND || Msg[5] == CAPI_REQ)) {
-		snprintf_add(p, text_len, " NCCI=%x len=%u Hdl=%x", Msg[8] | (Msg[9] << 8) | (Msg[10] << 16) | (Msg[11] << 24),  /* NCCI */
+		print(" NCCI=%x len=%u Hdl=%x", Msg[8] | (Msg[9] << 8) | (Msg[10] << 16) | (Msg[11] << 24),  /* NCCI */
 									   Msg[16] | (Msg[17] << 8),  /* Data len */ Msg[18] | (Msg[19] << 8));
 	}
 	if ((Msg[4] == CAPI_DATA_B3) && ((Msg[5] == CAPI_IND) || (Msg[5] == CAPI_REQ))) {
@@ -168,30 +153,22 @@ void CapiTrace(unsigned char *Msg)
 			test |= data[i];
 		}
 		if (test) {
-			pr_info("%s]\n", text);
-
-			p = text;
-			text_len = sizeof(text);
-			snprintf_add(p, text_len, "Data(%d)[", datalen);
+			print("]\nData(%d)[", datalen);
 			if (datalen > 80)
 				datalen = 80;
 			while (datalen--) {
-				snprintf_add(p, text_len, "0x%02x ", *data++);
+				print("0x%02x ", *data++);
 			}
-			pr_info("%s]\n", text);
+			print("]\n");
 		}
 	}
-	pr_info("%s]\n", text);
-
-	p = text;
-	text_len = sizeof(text);
-	snprintf_add(p, text_len, "Msg[");
+	print("]\nMsg[");
 	if (len > 80)
 		len = 80;
 	while (len--) {
-		snprintf_add(p, text_len, "0x%02x ", *Msg++);
+		print("0x%02x ", *Msg++);
 	}
-	pr_info("%s]\n", text);
+	print("]\n");
 #endif/*--- #if defined(OSLIB_MSGDEBUG) ---*/
 }
 #endif /*--- #if defined(OSLIB_DEBUG) ---*/

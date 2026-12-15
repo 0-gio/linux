@@ -91,16 +91,3 @@ config BRIDGE_DEFAULT_FDB_MAX_LEARNED
 	  The default of 0 disables the limit.
 
 	  If unsure, say 0.
-
-config MCAST_PROXY
-	tristate "MCAST Proxy support"
-	depends on m
-	default n
-	help
-	  Lantiq Multicast Proxy support
-
-config MCAST_SNOOPING
-	bool "MCAST Snooping support"
-	default n
-	help
-	  Lantiq Multicast Snooping support

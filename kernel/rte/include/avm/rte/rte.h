@@ -10,12 +10,6 @@
 #include <linux/spinlock.h>
 #include <linux/semaphore.h>
 #include <linux/types.h>
-#include <linux/version.h>
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,10,0)
-#include <linux/sched/clock.h>
-#endif
-
 #include <avm/sammel/simple_mempool.h>
 
 #ifndef CONFIG_HAVE_AVM_RTE
@@ -298,8 +292,6 @@ static inline void rte_kfree(struct mempool_handle *unused, void *ptr)
 #define __raw_rte_raw_spin_lock_init     ___rte_func(raw_spin_lock_init)
 #define __raw_rte_raw_spin_lock          ___rte_func(raw_spin_lock)
 #define __raw_rte_raw_spin_unlock        ___rte_func(raw_spin_unlock)
-#define __raw_rte_raw_spin_lock_irq      ___rte_func(raw_spin_lock_irq)
-#define __raw_rte_raw_spin_unlock_irq    ___rte_func(raw_spin_unlock_irq)
 #define __raw_rte_raw_spin_lock_irqsave  ___rte_func(raw_spin_lock_irqsave)
 #define __raw_rte_raw_spin_trylock_irqsave    ___rte_func(raw_spin_trylock_irqsave)
 #define __raw_rte_raw_spin_unlock_irqrestore  ___rte_func(raw_spin_unlock_irqrestore)

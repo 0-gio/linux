@@ -341,11 +341,7 @@ static ssize_t avm_net_device_read (
 		}
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 18)
 		{
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
-			struct __kernel_old_timeval stamp;
-#else
 			struct timeval stamp;
-#endif
 			skb_get_timestamp(skb, &stamp);
 			hdr.hdr.ts_sec = stamp.tv_sec;
 	  		hdr.hdr.ts_usec = stamp.tv_usec;

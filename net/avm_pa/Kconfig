@@ -4,6 +4,7 @@
 
 config AVM_PA
 	bool "AVM Packet acceleration"
+	depends on AVM_ENHANCED
 	depends on (L2TP || L2TP=n)
 	help
 	  The AVM Packet acceleration can be used to let packets travel
@@ -43,6 +44,16 @@ config AVM_PA_MAX_PID
 	  allowed range:     8 - 256
 	  reasonable range:  8 -  64
 
+config AVM_PA_MAX_VPID
+	int "AVM Packet acceleration max VPIDs"
+	depends on AVM_PA
+	range 8 256
+	default 32
+	help
+	  Max number of virtual interfaces supported by AVM_PA
+	  allowed range:     8 - 256
+	  reasonable range:  8 -  64
+
 config AVM_PA_MAX_SESSION
 	int "AVM Packet acceleration max Sessions"
 	depends on AVM_PA
@@ -68,6 +79,7 @@ config AVM_PA_SCH_LLQ
 	tristate "LLQ Queue (CBWFQ with strict priorities)"
 	depends on NET_SCHED
 	depends on !(NET_SCH_LLQ=m || NET_SCH_LLQ=y)
+	depends on AVM_ENHANCED
 	default m
 	help
 	  If you say Y here, you will be able to schedule packets
@@ -93,6 +105,7 @@ config AVM_PA_SCH_TACK
 
 config AVM_PA_GENERIC_CT
 	bool "AVM generic connection tracking interface"
+	depends on AVM_ENHANCED
 	depends on !AVM_GENERIC_CONNTRACK
 	default n
 	help

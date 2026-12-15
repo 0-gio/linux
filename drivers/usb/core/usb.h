@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Released under the GPLv2 only.
+ */
+
 #include <linux/pm.h>
 #include <linux/acpi.h>
 
@@ -51,6 +56,7 @@ extern void usb_deauthorize_interface(struct usb_interface *);
 extern void usb_authorize_interface(struct usb_interface *);
 extern void usb_detect_quirks(struct usb_device *udev);
 extern void usb_detect_interface_quirks(struct usb_device *udev);
+extern void usb_release_quirk_list(void);
 extern bool usb_endpoint_is_blacklisted(struct usb_device *udev,
 		struct usb_host_interface *intf,
 		struct usb_endpoint_descriptor *epd);
@@ -58,6 +64,7 @@ extern int usb_remove_device(struct usb_device *udev);
 
 extern int usb_get_device_descriptor(struct usb_device *dev,
 		unsigned int size);
+extern int usb_set_isoch_delay(struct usb_device *dev);
 extern int usb_get_bos_descriptor(struct usb_device *dev);
 extern void usb_release_bos_descriptor(struct usb_device *dev);
 extern char *usb_cache_string(struct usb_device *udev, int index);
@@ -91,6 +98,7 @@ extern void usb_hub_cleanup(void);
 extern int usb_major_init(void);
 extern void usb_major_cleanup(void);
 extern int usb_device_supports_lpm(struct usb_device *udev);
+extern int usb_port_disable(struct usb_device *udev);
 
 #ifdef	CONFIG_PM
 
@@ -100,7 +108,7 @@ extern int usb_resume_complete(struct device *dev);
 
 #endif
 
-#if defined (CONFIG_PM) || defined (CONFIG_AVM_USB_SUSPEND)
+#if defined(CONFIG_PM) || defined(CONFIG_AVM_USB_SUSPEND)
 
 extern int usb_port_suspend(struct usb_device *dev, pm_message_t msg);
 extern int usb_port_resume(struct usb_device *dev, pm_message_t msg);
@@ -125,7 +133,7 @@ extern int suspend_error_count;
 extern void avm_usb_suspend_init(struct usb_device *udev);
 extern void avm_usb_suspend_stop(struct usb_device *udev);
 extern void avm_usb_suspend_schedule(struct usb_device *udev, unsigned int delay);
-extern void avm_usb_suspend_set_delay(struct usb_device *udev, unsigned msesc);
+extern void avm_usb_suspend_set_delay(struct usb_device *udev, unsigned int msesc);
 extern int avm_usb_suspend_is_blacklisted(struct usb_device *udev);
 extern void avm_usb_suspend_add_to_blacklist(struct usb_device *udev);
 
@@ -149,12 +157,13 @@ static inline bool avm_usb_suspend_is_idle(struct usb_device *udev)
 static inline int __avm_usb_suspend_get_locked_func(struct usb_device *udev, const char *func_name)
 {
 	int ret;
+
 #ifdef AVM_USB_SUSPEND_DEBUG
 	WARN_ON(!mutex_is_locked(&udev->dev.mutex));
 #endif
 	ret = __avm_usb_suspend_get(udev);
 #ifdef AVM_USB_SUSPEND_DEBUG
-	printk(KERN_ERR "%s(): avm_usb_suspend_get ret = %d, avm_use_count = %d\n",
+	pr_err("%s(): avm_usb_suspend_get ret = %d, avm_use_count = %d\n",
 						func_name, ret, atomic_read(&udev->avm_use_count));
 #endif
 	return ret;
@@ -167,7 +176,7 @@ static inline void __avm_usb_suspend_put_locked_func(struct usb_device *udev, co
 #endif
 	__avm_usb_suspend_put(udev);
 #ifdef AVM_USB_SUSPEND_DEBUG
-	printk(KERN_ERR "%s(): avm_usb_suspend_put avm_use_count = %d\n",
+	pr_err("%s(): avm_usb_suspend_put avm_use_count = %d\n",
 						func_name, atomic_read(&udev->avm_use_count));
 #endif
 }
@@ -177,8 +186,8 @@ static inline void __avm_usb_suspend_wait_until_unlocked(struct usb_device *udev
 {
 	int count;
 
-	for (count = 0; count < 100; count ++) {
-		if(!mutex_is_locked(&udev->dev.mutex))
+	for (count = 0; count < 100; count++) {
+		if (!mutex_is_locked(&udev->dev.mutex))
 			break;
 		schedule();
 	}
@@ -188,6 +197,7 @@ static inline void __avm_usb_suspend_wait_until_unlocked(struct usb_device *udev
 static inline int __avm_usb_suspend_get_func(struct usb_device *udev, const char *func_name)
 {
 	int ret;
+
 #ifdef AVM_USB_SUSPEND_DEBUG
 	__avm_usb_suspend_wait_until_unlocked(udev);
 	WARN_ON(mutex_is_locked(&udev->dev.mutex));
@@ -209,7 +219,7 @@ static inline void __avm_usb_suspend_put_func(struct usb_device *udev, const cha
 	usb_unlock_device(udev);
 }
 
-static inline void avm_usb_suspend_min_delay(struct usb_device *udev, unsigned msecs)
+static inline void avm_usb_suspend_min_delay(struct usb_device *udev, unsigned int msecs)
 {
 #ifdef AVM_USB_SUSPEND_DEBUG
 	__avm_usb_suspend_wait_until_unlocked(udev);
@@ -221,7 +231,7 @@ static inline void avm_usb_suspend_min_delay(struct usb_device *udev, unsigned m
 	}
 }
 
-static inline void avm_usb_suspend_max_delay(struct usb_device *udev, unsigned msecs)
+static inline void avm_usb_suspend_max_delay(struct usb_device *udev, unsigned int msecs)
 {
 #ifdef AVM_USB_SUSPEND_DEBUG
 	__avm_usb_suspend_wait_until_unlocked(udev);
@@ -247,10 +257,10 @@ static inline unsigned int avm_usb_suspend_get_idle_ms(struct usb_device *udev)
 #define avm_usb_suspend_put(udev_p) do {} while (0)
 #define avm_usb_suspend_get_locked(udev_p) do {} while (0)
 #define avm_usb_suspend_put_locked(udev_p) do {} while (0)
-#define avm_usb_suspend_schedule(udev_p,delay) do {} while (0)
-#define avm_usb_suspend_set_delay(udev_p,delay) do {} while (0)
-#define avm_usb_suspend_min_delay(udev_p,delay) do {} while (0)
-#define avm_usb_suspend_max_delay(udev_p,delay) do {} while (0)
+#define avm_usb_suspend_schedule(udev_p, delay) do {} while (0)
+#define avm_usb_suspend_set_delay(udev_p, delay) do {} while (0)
+#define avm_usb_suspend_min_delay(udev_p, delay) do {} while (0)
+#define avm_usb_suspend_max_delay(udev_p, delay) do {} while (0)
 #define avm_usb_suspend_get_idle_ms(udev) (0)
 
 #endif

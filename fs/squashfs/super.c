@@ -112,8 +112,7 @@ static int squashfs_fill_super(struct super_block *sb, void *data, int silent)
 
 	if (IS_ERR(sblk)) {
 		ERROR("unable to read squashfs_super_block\n");
-		/*--- err = PTR_ERR(sblk); ---*//*--- JZ-27891 mit err = -EIO wird kein anderes FS mehr gemountet ---*/
-        err = -EINVAL;
+		err = PTR_ERR(sblk);
 		sblk = NULL;
 		goto failed_mount;
 	}
@@ -198,7 +197,7 @@ static int squashfs_fill_super(struct super_block *sb, void *data, int silent)
 		(u64) le64_to_cpu(sblk->id_table_start));
 
 	sb->s_maxbytes = MAX_LFS_FILESIZE;
-	sb->s_flags |= MS_RDONLY;
+	sb->s_flags |= SB_RDONLY;
 	sb->s_op = &squashfs_super_ops;
 
 	err = -ENOMEM;
@@ -375,7 +374,7 @@ static int squashfs_statfs(struct dentry *dentry, struct kstatfs *buf)
 static int squashfs_remount(struct super_block *sb, int *flags, char *data)
 {
 	sync_filesystem(sb);
-	*flags |= MS_RDONLY;
+	*flags |= SB_RDONLY;
 	return 0;
 }
 

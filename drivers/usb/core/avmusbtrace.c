@@ -127,7 +127,7 @@ void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int statu
 			}
 		} else {
 			data = skb_put(skb, usb_hdr->len_cap);
-			usb_hdr->len_cap = 
+			usb_hdr->len_cap =
 				sg_copy_to_buffer(urb->sg, urb->num_sgs, data, usb_hdr->len_cap);
 			usb_hdr->flag_data = 0;
 		}
@@ -143,7 +143,9 @@ int avm_usb_register_trace_device (struct usb_hcd *hcd) {
 
 	struct avm_net_trace_device *ntd = hcd->avm_ntd;
 	if (ntd != NULL) {
-		dev_err(hcd->self.controller, "Net trace device (%s:%s) already registered.\n", ntd->name, hcd->self.bus_name);
+		dev_err(hcd->self.controller,
+			"Net trace device (%s:%s) already registered.\n",
+			ntd->name, hcd->self.bus_name);
 		return -EEXIST;
 	}
 
@@ -172,7 +174,9 @@ int avm_usb_register_trace_device (struct usb_hcd *hcd) {
 	}
 
 	if (register_avm_net_trace_device (ntd) < 0) {
-		dev_err(hcd->self.controller, "Register net trace device '(%s:%s)' failed!\n", ntd->name, hcd->self.bus_name);
+		dev_err(hcd->self.controller,
+			"Register net trace device '(%s:%s)' failed!\n",
+			ntd->name, hcd->self.bus_name);
 		kfree(ntd);
 		return -EPERM;
 	}
