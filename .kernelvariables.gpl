@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # vim: set autoread filetype=make:
 #
-# Auto-generated at 1.157.1.9-release_smart24p2-v1.157.9
+# Auto-generated at 1.157.1.10-release_smart24p2-v1.157.10
 # while generating for cortexa9
 #
 ARCH = arm
@@ -38,10 +38,10 @@ export AVM_KCONFIG_CONFIG = avm/conf/linux-4.4.cortexa9
 #reproducibility = yes
 
 ifneq ($(reproducibility),)
-export SOURCE_DATE_EPOCH = 1757575619
+export SOURCE_DATE_EPOCH = 1758283644
 export KBUILD_BUILD_USER = kbuild-team
 export KBUILD_BUILD_HOST = core.avm.de
-export KBUILD_BUILD_TIMESTAMP = 2025-09-11
+export KBUILD_BUILD_TIMESTAMP = 2025-09-19
 endif
 
 # Disable diffconfig output by default.  Re-enable by un-commenting the
