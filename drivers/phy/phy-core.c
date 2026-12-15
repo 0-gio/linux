@@ -29,7 +29,7 @@ static void devm_phy_release(struct device *dev, void *res)
 {
 	struct phy *phy = *(struct phy **)res;
 
-	phy_put(dev, phy);
+	phy_put(phy);
 }
 
 static void devm_phy_provider_release(struct device *dev, void *res)
@@ -138,10 +138,8 @@ static struct phy_provider *of_phy_provider_lookup(struct device_node *node)
 			return phy_provider;
 
 		for_each_child_of_node(phy_provider->children, child)
-			if (child == node) {
-				of_node_put(child);
+			if (child == node)
 				return phy_provider;
-			}
 	}
 
 	return ERR_PTR(-EPROBE_DEFER);
@@ -375,36 +373,6 @@ int phy_set_mode_ext(struct phy *phy, enum phy_mode mode, int submode)
 }
 EXPORT_SYMBOL_GPL(phy_set_mode_ext);
 
-int phy_set_media(struct phy *phy, enum phy_media media)
-{
-	int ret;
-
-	if (!phy || !phy->ops->set_media)
-		return 0;
-
-	mutex_lock(&phy->mutex);
-	ret = phy->ops->set_media(phy, media);
-	mutex_unlock(&phy->mutex);
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(phy_set_media);
-
-int phy_set_speed(struct phy *phy, int speed)
-{
-	int ret;
-
-	if (!phy || !phy->ops->set_speed)
-		return 0;
-
-	mutex_lock(&phy->mutex);
-	ret = phy->ops->set_speed(phy, speed);
-	mutex_unlock(&phy->mutex);
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(phy_set_speed);
-
 int phy_reset(struct phy *phy)
 {
 	int ret;
@@ -539,10 +507,8 @@ static struct phy *_of_phy_get(struct device_node *np, int index)
 		return ERR_PTR(-ENODEV);
 
 	/* This phy type handled by the usb-phy subsystem for now */
-	if (of_device_is_compatible(args.np, "usb-nop-xceiv")) {
-		phy = ERR_PTR(-ENODEV);
-		goto out_put_node;
-	}
+	if (of_device_is_compatible(args.np, "usb-nop-xceiv"))
+		return ERR_PTR(-ENODEV);
 
 	mutex_lock(&phy_provider_mutex);
 	phy_provider = of_phy_provider_lookup(args.np);
@@ -564,7 +530,6 @@ out_put_module:
 
 out_unlock:
 	mutex_unlock(&phy_provider_mutex);
-out_put_node:
 	of_node_put(args.np);
 
 	return phy;
@@ -601,12 +566,12 @@ struct phy *of_phy_get(struct device_node *np, const char *con_id)
 EXPORT_SYMBOL_GPL(of_phy_get);
 
 /**
- * of_phy_put() - release the PHY
- * @phy: the phy returned by of_phy_get()
+ * phy_put() - release the PHY
+ * @phy: the phy returned by phy_get()
  *
- * Releases a refcount the caller received from of_phy_get().
+ * Releases a refcount the caller received from phy_get().
  */
-void of_phy_put(struct phy *phy)
+void phy_put(struct phy *phy)
 {
 	if (!phy || IS_ERR(phy))
 		return;
@@ -618,20 +583,6 @@ void of_phy_put(struct phy *phy)
 
 	module_put(phy->ops->owner);
 	put_device(&phy->dev);
-}
-EXPORT_SYMBOL_GPL(of_phy_put);
-
-/**
- * phy_put() - release the PHY
- * @dev: device that wants to release this phy
- * @phy: the phy returned by phy_get()
- *
- * Releases a refcount the caller received from phy_get().
- */
-void phy_put(struct device *dev, struct phy *phy)
-{
-	device_link_remove(dev, &phy->dev);
-	of_phy_put(phy);
 }
 EXPORT_SYMBOL_GPL(phy_put);
 
@@ -650,7 +601,7 @@ void devm_phy_put(struct device *dev, struct phy *phy)
 	if (!phy)
 		return;
 
-	r = devres_release(dev, devm_phy_release, devm_phy_match, phy);
+	r = devres_destroy(dev, devm_phy_release, devm_phy_match, phy);
 	dev_WARN_ONCE(dev, r, "couldn't find PHY resource\n");
 }
 EXPORT_SYMBOL_GPL(devm_phy_put);
@@ -700,20 +651,17 @@ struct phy *phy_get(struct device *dev, const char *string)
 {
 	int index = 0;
 	struct phy *phy;
-	struct device_link *link;
+
+	if (string == NULL) {
+		dev_WARN(dev, "missing string\n");
+		return ERR_PTR(-EINVAL);
+	}
 
 	if (dev->of_node) {
-		if (string)
-			index = of_property_match_string(dev->of_node, "phy-names",
-				string);
-		else
-			index = 0;
+		index = of_property_match_string(dev->of_node, "phy-names",
+			string);
 		phy = _of_phy_get(dev->of_node, index);
 	} else {
-		if (string == NULL) {
-			dev_WARN(dev, "missing string\n");
-			return ERR_PTR(-EINVAL);
-		}
 		phy = phy_find(dev, string);
 	}
 	if (IS_ERR(phy))
@@ -723,11 +671,6 @@ struct phy *phy_get(struct device *dev, const char *string)
 		return ERR_PTR(-EPROBE_DEFER);
 
 	get_device(&phy->dev);
-
-	link = device_link_add(dev, &phy->dev, DL_FLAG_STATELESS);
-	if (!link)
-		dev_dbg(dev, "failed to create device link to %s\n",
-			dev_name(phy->dev.parent));
 
 	return phy;
 }
@@ -747,7 +690,7 @@ struct phy *phy_optional_get(struct device *dev, const char *string)
 {
 	struct phy *phy = phy_get(dev, string);
 
-	if (PTR_ERR(phy) == -ENODEV)
+	if (IS_ERR(phy) && (PTR_ERR(phy) == -ENODEV))
 		phy = NULL;
 
 	return phy;
@@ -801,7 +744,7 @@ struct phy *devm_phy_optional_get(struct device *dev, const char *string)
 {
 	struct phy *phy = devm_phy_get(dev, string);
 
-	if (PTR_ERR(phy) == -ENODEV)
+	if (IS_ERR(phy) && (PTR_ERR(phy) == -ENODEV))
 		phy = NULL;
 
 	return phy;
@@ -822,7 +765,6 @@ struct phy *devm_of_phy_get(struct device *dev, struct device_node *np,
 			    const char *con_id)
 {
 	struct phy **ptr, *phy;
-	struct device_link *link;
 
 	ptr = devres_alloc(devm_phy_release, sizeof(*ptr), GFP_KERNEL);
 	if (!ptr)
@@ -834,13 +776,7 @@ struct phy *devm_of_phy_get(struct device *dev, struct device_node *np,
 		devres_add(dev, ptr);
 	} else {
 		devres_free(ptr);
-		return phy;
 	}
-
-	link = device_link_add(dev, &phy->dev, DL_FLAG_STATELESS);
-	if (!link)
-		dev_dbg(dev, "failed to create device link to %s\n",
-			dev_name(phy->dev.parent));
 
 	return phy;
 }
@@ -862,7 +798,6 @@ struct phy *devm_of_phy_get_by_index(struct device *dev, struct device_node *np,
 				     int index)
 {
 	struct phy **ptr, *phy;
-	struct device_link *link;
 
 	ptr = devres_alloc(devm_phy_release, sizeof(*ptr), GFP_KERNEL);
 	if (!ptr)
@@ -883,11 +818,6 @@ struct phy *devm_of_phy_get_by_index(struct device *dev, struct device_node *np,
 
 	*ptr = phy;
 	devres_add(dev, ptr);
-
-	link = device_link_add(dev, &phy->dev, DL_FLAG_STATELESS);
-	if (!link)
-		dev_dbg(dev, "failed to create device link to %s\n",
-			dev_name(phy->dev.parent));
 
 	return phy;
 }
@@ -1023,7 +953,7 @@ void devm_phy_destroy(struct device *dev, struct phy *phy)
 {
 	int r;
 
-	r = devres_release(dev, devm_phy_consume, devm_phy_match, phy);
+	r = devres_destroy(dev, devm_phy_consume, devm_phy_match, phy);
 	dev_WARN_ONCE(dev, r, "couldn't find PHY resource\n");
 }
 EXPORT_SYMBOL_GPL(devm_phy_destroy);
@@ -1099,7 +1029,6 @@ EXPORT_SYMBOL_GPL(__of_phy_provider_register);
  * __devm_of_phy_provider_register() - create/register phy provider with the
  * framework
  * @dev: struct device of the phy provider
- * @children: device node containing children (if different from dev->of_node)
  * @owner: the module owner containing of_xlate
  * @of_xlate: function pointer to obtain phy instance from phy provider
  *
@@ -1155,18 +1084,16 @@ EXPORT_SYMBOL_GPL(of_phy_provider_unregister);
 /**
  * devm_of_phy_provider_unregister() - remove phy provider from the framework
  * @dev: struct device of the phy provider
- * @phy_provider: phy provider returned by of_phy_provider_register()
  *
  * destroys the devres associated with this phy provider and invokes
  * of_phy_provider_unregister to unregister the phy provider.
  */
 void devm_of_phy_provider_unregister(struct device *dev,
-				     struct phy_provider *phy_provider)
-{
+	struct phy_provider *phy_provider) {
 	int r;
 
-	r = devres_release(dev, devm_phy_provider_release, devm_phy_match,
-			   phy_provider);
+	r = devres_destroy(dev, devm_phy_provider_release, devm_phy_match,
+		phy_provider);
 	dev_WARN_ONCE(dev, r, "couldn't find PHY provider device resource\n");
 }
 EXPORT_SYMBOL_GPL(devm_of_phy_provider_unregister);

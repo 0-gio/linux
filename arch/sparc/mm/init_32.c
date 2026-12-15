@@ -29,6 +29,7 @@
 
 #include <asm/sections.h>
 #include <asm/page.h>
+#include <asm/pgtable.h>
 #include <asm/vaddrs.h>
 #include <asm/setup.h>
 #include <asm/tlb.h>
@@ -192,7 +193,6 @@ unsigned long __init bootmem_init(unsigned long *pages_avail)
 	/* Reserve the kernel text/data/bss. */
 	size = (start_pfn << PAGE_SHIFT) - phys_base;
 	memblock_reserve(phys_base, size);
-	memblock_add(phys_base, size);
 
 	size = memblock_phys_mem_size() - memblock_reserved_size();
 	*pages_avail = (size >> PAGE_SHIFT) - high_pages;
@@ -292,6 +292,8 @@ void __init mem_init(void)
 
 		map_high_region(start_pfn, end_pfn);
 	}
+
+	mem_init_print_info(NULL);
 }
 
 void sparc_flush_page_to_ram(struct page *page)

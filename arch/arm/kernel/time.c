@@ -8,13 +8,7 @@
  *  This file contains the ARM-specific time handling details:
  *  reading the RTC at bootup, etc...
  */
-/*
-Includes MaxLinear's changes dated: 2021.
-Changed portions - Copyright 2021, MaxLinear, Inc.
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
-#include <linux/clockchips.h>
+#include <linux/clk-provider.h>
 #include <linux/clocksource.h>
 #include <linux/errno.h>
 #include <linux/export.h>
@@ -22,7 +16,6 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <linux/interrupt.h>
 #include <linux/irq.h>
 #include <linux/kernel.h>
-#include <linux/of_clk.h>
 #include <linux/profile.h>
 #include <linux/sched.h>
 #include <linux/sched_clock.h>
@@ -30,7 +23,6 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <linux/time.h>
 #include <linux/timex.h>
 #include <linux/timer.h>
-#include <linux/clockchips.h>
 
 #include <asm/mach/arch.h>
 #include <asm/mach/time.h>
@@ -67,9 +59,8 @@ unsigned long profile_pc(struct pt_regs *regs)
 EXPORT_SYMBOL(profile_pc);
 #endif
 
-#if 0
-/*#ifndef CONFIG_GENERIC_CLOCKEVENTS
- *
+#ifndef CONFIG_GENERIC_CLOCKEVENTS
+/*
  * Kernel system timer support.
  */
 void timer_tick(void)
@@ -80,7 +71,6 @@ void timer_tick(void)
 	update_process_times(user_mode(get_irq_regs()));
 #endif
 }
-/*#endif*/
 #endif
 
 static void dummy_clock_access(struct timespec64 *ts)
@@ -117,6 +107,5 @@ void __init time_init(void)
 		of_clk_init(NULL);
 #endif
 		timer_probe();
-		tick_setup_hrtimer_broadcast();
 	}
 }

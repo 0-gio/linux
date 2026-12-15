@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
-/*
+/**
  * ulpi.c - USB ULPI PHY bus
  *
  * Copyright (C) 2015 Intel Corporation
@@ -81,12 +81,14 @@ static int ulpi_probe(struct device *dev)
 	return drv->probe(to_ulpi_dev(dev));
 }
 
-static void ulpi_remove(struct device *dev)
+static int ulpi_remove(struct device *dev)
 {
 	struct ulpi_driver *drv = to_ulpi_driver(dev->driver);
 
 	if (drv->remove)
 		drv->remove(to_ulpi_dev(dev));
+
+	return 0;
 }
 
 static struct bus_type ulpi_bus = {
@@ -119,7 +121,7 @@ static struct attribute *ulpi_dev_attrs[] = {
 	NULL
 };
 
-static const struct attribute_group ulpi_dev_attr_group = {
+static struct attribute_group ulpi_dev_attr_group = {
 	.attrs = ulpi_dev_attrs,
 };
 
@@ -143,9 +145,8 @@ static const struct device_type ulpi_dev_type = {
 /* -------------------------------------------------------------------------- */
 
 /**
- * __ulpi_register_driver - register a driver with the ULPI bus
+ * ulpi_register_driver - register a driver with the ULPI bus
  * @drv: driver being registered
- * @module: ends up being THIS_MODULE
  *
  * Registers a driver with the ULPI bus.
  */
@@ -297,7 +298,7 @@ EXPORT_SYMBOL_GPL(ulpi_register_interface);
 
 /**
  * ulpi_unregister_interface - unregister ULPI interface
- * @ulpi: struct ulpi_interface
+ * @intrf: struct ulpi_interface
  *
  * Unregisters a ULPI device and it's interface that was created with
  * ulpi_create_interface().

@@ -7,12 +7,6 @@
  *
  *  Note: this file should not be included by non-asm/.h files
  */
-
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #ifndef __ASM_ARM_MEMORY_H
 #define __ASM_ARM_MEMORY_H
 
@@ -26,14 +20,8 @@
 #endif
 #include <asm/kasan_def.h>
 
-/*
- * PAGE_OFFSET: the virtual address of the start of lowmem, memory above
- *   the virtual address range for userspace.
- * KERNEL_OFFSET: the virtual address of the start of the kernel image.
- *   we may further offset this with TEXT_OFFSET in practice.
- */
+/* PAGE_OFFSET - the virtual address of the start of the kernel image */
 #define PAGE_OFFSET		UL(CONFIG_PAGE_OFFSET)
-#define KERNEL_OFFSET		(PAGE_OFFSET)
 
 #ifdef CONFIG_MMU
 
@@ -160,21 +148,9 @@ extern unsigned long vectors_base;
  * have CONFIG_ARM_PATCH_PHYS_VIRT. Assembly code must always use
  * PLAT_PHYS_OFFSET and not PHYS_OFFSET.
  */
-#ifdef CONFIG_ARCH_AVALANCHE
-#define PLAT_PHYS_OFFSET        UL(CONFIG_ARM_AVALANCHE_SDRAM_ADDRESS)
-#else
 #define PLAT_PHYS_OFFSET	UL(CONFIG_PHYS_OFFSET)
-#endif
 
 #ifndef __ASSEMBLY__
-
-/*
- * Physical start and end address of the kernel sections. These addresses are
- * 2MB-aligned to match the section mappings placed over the kernel. We use
- * u64 so that LPAE mappings beyond the 32bit limit will work out as well.
- */
-extern u64 kernel_sec_start;
-extern u64 kernel_sec_end;
 
 /*
  * Physical vs virtual RAM address space conversion.  These are
@@ -192,7 +168,6 @@ extern u64 kernel_sec_end;
  * so that all we need to do is modify the 8-bit constant field.
  */
 #define __PV_BITS_31_24	0x81000000
-#define __PV_BITS_23_16	0x810000
 #define __PV_BITS_7_0	0x81
 
 extern unsigned long __pv_phys_pfn_offset;
@@ -203,65 +178,43 @@ extern const void *__pv_table_begin, *__pv_table_end;
 #define PHYS_OFFSET	((phys_addr_t)__pv_phys_pfn_offset << PAGE_SHIFT)
 #define PHYS_PFN_OFFSET	(__pv_phys_pfn_offset)
 
-#ifndef CONFIG_THUMB2_KERNEL
-#define __pv_stub(from,to,instr)			\
+#define __pv_stub(from,to,instr,type)			\
 	__asm__("@ __pv_stub\n"				\
 	"1:	" instr "	%0, %1, %2\n"		\
-	"2:	" instr "	%0, %0, %3\n"		\
 	"	.pushsection .pv_table,\"a\"\n"		\
-	"	.long	1b - ., 2b - .\n"		\
+	"	.long	1b\n"				\
 	"	.popsection\n"				\
 	: "=r" (to)					\
-	: "r" (from), "I" (__PV_BITS_31_24),		\
-	  "I"(__PV_BITS_23_16))
+	: "r" (from), "I" (type))
+
+#define __pv_stub_mov_hi(t)				\
+	__asm__ volatile("@ __pv_stub_mov\n"		\
+	"1:	mov	%R0, %1\n"			\
+	"	.pushsection .pv_table,\"a\"\n"		\
+	"	.long	1b\n"				\
+	"	.popsection\n"				\
+	: "=r" (t)					\
+	: "I" (__PV_BITS_7_0))
 
 #define __pv_add_carry_stub(x, y)			\
-	__asm__("@ __pv_add_carry_stub\n"		\
-	"0:	movw	%R0, #0\n"			\
-	"	adds	%Q0, %1, %R0, lsl #20\n"	\
-	"1:	mov	%R0, %2\n"			\
+	__asm__ volatile("@ __pv_add_carry_stub\n"	\
+	"1:	adds	%Q0, %1, %2\n"			\
 	"	adc	%R0, %R0, #0\n"			\
 	"	.pushsection .pv_table,\"a\"\n"		\
-	"	.long	0b - ., 1b - .\n"		\
+	"	.long	1b\n"				\
 	"	.popsection\n"				\
-	: "=&r" (y)					\
-	: "r" (x), "I" (__PV_BITS_7_0)			\
+	: "+r" (y)					\
+	: "r" (x), "I" (__PV_BITS_31_24)		\
 	: "cc")
-
-#else
-#define __pv_stub(from,to,instr)			\
-	__asm__("@ __pv_stub\n"				\
-	"0:	movw	%0, #0\n"			\
-	"	lsl	%0, #21\n"			\
-	"	" instr " %0, %1, %0\n"			\
-	"	.pushsection .pv_table,\"a\"\n"		\
-	"	.long	0b - .\n"			\
-	"	.popsection\n"				\
-	: "=&r" (to)					\
-	: "r" (from))
-
-#define __pv_add_carry_stub(x, y)			\
-	__asm__("@ __pv_add_carry_stub\n"		\
-	"0:	movw	%R0, #0\n"			\
-	"	lsls	%R0, #21\n"			\
-	"	adds	%Q0, %1, %R0\n"			\
-	"1:	mvn	%R0, #0\n"			\
-	"	adc	%R0, %R0, #0\n"			\
-	"	.pushsection .pv_table,\"a\"\n"		\
-	"	.long	0b - ., 1b - .\n"		\
-	"	.popsection\n"				\
-	: "=&r" (y)					\
-	: "r" (x)					\
-	: "cc")
-#endif
 
 static inline phys_addr_t __virt_to_phys_nodebug(unsigned long x)
 {
 	phys_addr_t t;
 
 	if (sizeof(phys_addr_t) == 4) {
-		__pv_stub(x, t, "add");
+		__pv_stub(x, t, "add", __PV_BITS_31_24);
 	} else {
+		__pv_stub_mov_hi(t);
 		__pv_add_carry_stub(x, t);
 	}
 	return t;
@@ -277,7 +230,7 @@ static inline unsigned long __phys_to_virt(phys_addr_t x)
 	 * assembler expression receives 32 bit argument
 	 * in place where 'r' 32 bit operand is expected.
 	 */
-	__pv_stub((unsigned long) x, t, "sub");
+	__pv_stub((unsigned long) x, t, "sub", __PV_BITS_31_24);
 	return t;
 }
 

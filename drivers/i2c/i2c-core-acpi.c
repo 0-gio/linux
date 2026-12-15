@@ -69,38 +69,6 @@ bool i2c_acpi_get_i2c_resource(struct acpi_resource *ares,
 }
 EXPORT_SYMBOL_GPL(i2c_acpi_get_i2c_resource);
 
-static int i2c_acpi_resource_count(struct acpi_resource *ares, void *data)
-{
-	struct acpi_resource_i2c_serialbus *sb;
-	int *count = data;
-
-	if (i2c_acpi_get_i2c_resource(ares, &sb))
-		*count = *count + 1;
-
-	return 1;
-}
-
-/**
- * i2c_acpi_client_count - Count the number of I2cSerialBus resources
- * @adev:	ACPI device
- *
- * Returns the number of I2cSerialBus resources in the ACPI-device's
- * resource-list; or a negative error code.
- */
-int i2c_acpi_client_count(struct acpi_device *adev)
-{
-	int ret, count = 0;
-	LIST_HEAD(r);
-
-	ret = acpi_dev_get_resources(adev, &r, i2c_acpi_resource_count, &count);
-	if (ret < 0)
-		return ret;
-
-	acpi_dev_free_resource_list(&r);
-	return count;
-}
-EXPORT_SYMBOL_GPL(i2c_acpi_client_count);
-
 static int i2c_acpi_fill_info(struct acpi_resource *ares, void *data)
 {
 	struct i2c_acpi_lookup *lookup = data;
@@ -257,8 +225,12 @@ static void i2c_acpi_register_device(struct i2c_adapter *adapter,
 	adev->power.flags.ignore_parent = true;
 	acpi_device_set_enumerated(adev);
 
-	if (IS_ERR(i2c_new_client_device(adapter, info)))
+	if (!i2c_new_device(adapter, info)) {
 		adev->power.flags.ignore_parent = false;
+		dev_err(&adapter->dev,
+			"failed to add I2C device %s from ACPI\n",
+			dev_name(&adev->dev));
+	}
 }
 
 static acpi_status i2c_acpi_add_device(acpi_handle handle, u32 level,
@@ -291,8 +263,8 @@ static acpi_status i2c_acpi_add_device(acpi_handle handle, u32 level,
  */
 void i2c_acpi_register_devices(struct i2c_adapter *adap)
 {
-	struct acpi_device *adev;
 	acpi_status status;
+	acpi_handle handle;
 
 	if (!has_acpi_companion(&adap->dev))
 		return;
@@ -307,11 +279,21 @@ void i2c_acpi_register_devices(struct i2c_adapter *adap)
 	if (!adap->dev.parent)
 		return;
 
-	adev = ACPI_COMPANION(adap->dev.parent);
-	if (!adev)
+	handle = ACPI_HANDLE(adap->dev.parent);
+	if (!handle)
 		return;
 
-	acpi_dev_clear_dependencies(adev);
+	acpi_walk_dep_device_list(handle);
+}
+
+const struct acpi_device_id *
+i2c_acpi_match_device(const struct acpi_device_id *matches,
+		      struct i2c_client *client)
+{
+	if (!(client && matches))
+		return NULL;
+
+	return acpi_match_device(matches, &client->dev);
 }
 
 static const struct acpi_device_id i2c_acpi_force_400khz_device_ids[] = {
@@ -324,25 +306,6 @@ static const struct acpi_device_id i2c_acpi_force_400khz_device_ids[] = {
 	 * the speed of the bus to 400 KHz if a Silead device is present.
 	 */
 	{ "MSSL1680", 0 },
-	{}
-};
-
-static const struct acpi_device_id i2c_acpi_force_100khz_device_ids[] = {
-	/*
-	 * When a 400KHz freq is used on this model of ELAN touchpad in Linux,
-	 * excessive smoothing (similar to when the touchpad's firmware detects
-	 * a noisy signal) is sometimes applied. As some devices' (e.g, Lenovo
-	 * V15 G4) ACPI tables specify a 400KHz frequency for this device and
-	 * some I2C busses (e.g, Designware I2C) default to a 400KHz freq,
-	 * force the speed to 100KHz as a workaround.
-	 *
-	 * For future investigation: This problem may be related to the default
-	 * HCNT/LCNT values given by some busses' drivers, because they are not
-	 * specified in the aforementioned devices' ACPI tables, and because
-	 * the device works without issues on Windows at what is expected to be
-	 * a 400KHz frequency. The root cause of the issue is not known.
-	 */
-	{ "ELAN06FA", 0 },
 	{}
 };
 
@@ -365,10 +328,7 @@ static acpi_status i2c_acpi_lookup_speed(acpi_handle handle, u32 level,
 		lookup->min_speed = lookup->speed;
 
 	if (acpi_match_device_ids(adev, i2c_acpi_force_400khz_device_ids) == 0)
-		lookup->force_speed = I2C_MAX_FAST_MODE_FREQ;
-
-	if (acpi_match_device_ids(adev, i2c_acpi_force_100khz_device_ids) == 0)
-		lookup->force_speed = I2C_MAX_STANDARD_MODE_FREQ;
+		lookup->force_speed = 400000;
 
 	return AE_OK;
 }
@@ -443,12 +403,18 @@ EXPORT_SYMBOL_GPL(i2c_acpi_find_adapter_by_handle);
 
 static struct i2c_client *i2c_acpi_find_client_by_adev(struct acpi_device *adev)
 {
-	return i2c_find_device_by_fwnode(acpi_fwnode_handle(adev));
-}
+	struct device *dev;
+	struct i2c_client *client;
 
-static struct i2c_adapter *i2c_acpi_find_adapter_by_adev(struct acpi_device *adev)
-{
-	return i2c_find_adapter_by_fwnode(acpi_fwnode_handle(adev));
+	dev = bus_find_device_by_acpi_dev(&i2c_bus_type, adev);
+	if (!dev)
+		return NULL;
+
+	client = i2c_verify_client(dev);
+	if (!client)
+		put_device(dev);
+
+	return client;
 }
 
 static int i2c_acpi_notify(struct notifier_block *nb, unsigned long value,
@@ -477,17 +443,11 @@ static int i2c_acpi_notify(struct notifier_block *nb, unsigned long value,
 			break;
 
 		client = i2c_acpi_find_client_by_adev(adev);
-		if (client) {
-			i2c_unregister_device(client);
-			put_device(&client->dev);
-		}
+		if (!client)
+			break;
 
-		adapter = i2c_acpi_find_adapter_by_adev(adev);
-		if (adapter) {
-			acpi_unbind_one(&adapter->dev);
-			put_device(&adapter->dev);
-		}
-
+		i2c_unregister_device(client);
+		put_device(&client->dev);
 		break;
 	}
 
@@ -510,8 +470,7 @@ struct notifier_block i2c_acpi_notifier = {
  * resources, in that case this function can be used to create an i2c-client
  * for other I2cSerialBus resources in the Current Resource Settings table.
  *
- * Also see i2c_new_client_device, which this function calls to create the
- * i2c-client.
+ * Also see i2c_new_device, which this function calls to create the i2c-client.
  *
  * Returns a pointer to the new i2c-client, or error pointer in case of failure.
  * Specifically, -EPROBE_DEFER is returned if the adapter is not found.
@@ -519,11 +478,16 @@ struct notifier_block i2c_acpi_notifier = {
 struct i2c_client *i2c_acpi_new_device(struct device *dev, int index,
 				       struct i2c_board_info *info)
 {
-	struct acpi_device *adev = ACPI_COMPANION(dev);
 	struct i2c_acpi_lookup lookup;
 	struct i2c_adapter *adapter;
+	struct i2c_client *client;
+	struct acpi_device *adev;
 	LIST_HEAD(resource_list);
 	int ret;
+
+	adev = ACPI_COMPANION(dev);
+	if (!adev)
+		return ERR_PTR(-EINVAL);
 
 	memset(&lookup, 0, sizeof(lookup));
 	lookup.info = info;
@@ -544,7 +508,11 @@ struct i2c_client *i2c_acpi_new_device(struct device *dev, int index,
 	if (!adapter)
 		return ERR_PTR(-EPROBE_DEFER);
 
-	return i2c_new_client_device(adapter, info);
+	client = i2c_new_device(adapter, info);
+	if (!client)
+		return ERR_PTR(-ENODEV);
+
+	return client;
 }
 EXPORT_SYMBOL_GPL(i2c_acpi_new_device);
 

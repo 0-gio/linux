@@ -75,7 +75,6 @@ struct qcaspi_stats {
 	u64 spi_err;
 	u64 write_verify_failed;
 	u64 buf_avail_err;
-	u64 bad_signature;
 };
 
 struct qcaspi {
@@ -93,7 +92,8 @@ struct qcaspi {
 	struct qcafrm_handle frm_handle;
 	struct sk_buff *rx_skb;
 
-	unsigned long intr;
+	unsigned int intr_req;
+	unsigned int intr_svc;
 	u16 reset_count;
 
 #ifdef CONFIG_DEBUG_FS
@@ -101,6 +101,7 @@ struct qcaspi {
 #endif
 
 	/* user configurable options */
+	u32 clkspeed;
 	u8 legacy_mode;
 	u16 burst_len;
 };

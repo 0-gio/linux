@@ -5,7 +5,7 @@
  * c 2001 PPC 64 Team, IBM Corp
  */
 
-#include <linux/stdarg.h>
+#include <stdarg.h>
 #include <linux/types.h>
 #include <linux/sched.h>
 #include <linux/console.h>
@@ -120,15 +120,13 @@ int udbg_write(const char *s, int n)
 #define UDBG_BUFSIZE 256
 void udbg_printf(const char *fmt, ...)
 {
-	if (udbg_putc) {
-		char buf[UDBG_BUFSIZE];
-		va_list args;
+	char buf[UDBG_BUFSIZE];
+	va_list args;
 
-		va_start(args, fmt);
-		vsnprintf(buf, UDBG_BUFSIZE, fmt, args);
-		udbg_puts(buf);
-		va_end(args);
-	}
+	va_start(args, fmt);
+	vsnprintf(buf, UDBG_BUFSIZE, fmt, args);
+	udbg_puts(buf);
+	va_end(args);
 }
 
 void __init udbg_progress(char *s, unsigned short hex)

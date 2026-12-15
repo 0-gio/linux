@@ -19,9 +19,7 @@
 #include <sys/utsname.h>
 #include <linux/time64.h>
 #include <dirent.h>
-#ifdef HAVE_LIBBPF_SUPPORT
 #include <bpf/libbpf.h>
-#endif
 #include <perf/cpumap.h>
 
 #include "dso.h"
@@ -48,8 +46,6 @@
 #include "util/util.h" // perf_exe()
 #include "cputopo.h"
 #include "bpf-event.h"
-#include "clockid.h"
-#include "pmu-hybrid.h"
 
 #include <linux/ctype.h>
 #include <internal/lib.h>
@@ -128,7 +124,7 @@ static int __do_write_buf(struct feat_fd *ff,  const void *buf, size_t size)
 	return 0;
 }
 
-/* Return: 0 if succeeded, -ERR if failed. */
+/* Return: 0 if succeded, -ERR if failed. */
 int do_write(struct feat_fd *ff, const void *buf, size_t size)
 {
 	if (!ff->buf)
@@ -136,7 +132,7 @@ int do_write(struct feat_fd *ff, const void *buf, size_t size)
 	return __do_write_buf(ff, buf, size);
 }
 
-/* Return: 0 if succeeded, -ERR if failed. */
+/* Return: 0 if succeded, -ERR if failed. */
 static int do_write_bitmap(struct feat_fd *ff, unsigned long *set, u64 size)
 {
 	u64 *p = (u64 *) set;
@@ -155,7 +151,7 @@ static int do_write_bitmap(struct feat_fd *ff, unsigned long *set, u64 size)
 	return 0;
 }
 
-/* Return: 0 if succeeded, -ERR if failed. */
+/* Return: 0 if succeded, -ERR if failed. */
 int write_padded(struct feat_fd *ff, const void *bf,
 		 size_t count, size_t count_aligned)
 {
@@ -171,7 +167,7 @@ int write_padded(struct feat_fd *ff, const void *bf,
 #define string_size(str)						\
 	(PERF_ALIGN((strlen(str) + 1), NAME_ALIGN) + sizeof(u32))
 
-/* Return: 0 if succeeded, -ERR if failed. */
+/* Return: 0 if succeded, -ERR if failed. */
 static int do_write_string(struct feat_fd *ff, const char *str)
 {
 	u32 len, olen;
@@ -267,7 +263,7 @@ static char *do_read_string(struct feat_fd *ff)
 	return NULL;
 }
 
-/* Return: 0 if succeeded, -ERR if failed. */
+/* Return: 0 if succeded, -ERR if failed. */
 static int do_read_bitmap(struct feat_fd *ff, unsigned long **pset, u64 *psize)
 {
 	unsigned long *set;
@@ -278,7 +274,7 @@ static int do_read_bitmap(struct feat_fd *ff, unsigned long **pset, u64 *psize)
 	if (ret)
 		return ret;
 
-	set = bitmap_zalloc(size);
+	set = bitmap_alloc(size);
 	if (!set)
 		return -ENOMEM;
 
@@ -529,7 +525,7 @@ static int write_event_desc(struct feat_fd *ff,
 		/*
 		 * write event string as passed on cmdline
 		 */
-		ret = do_write_string(ff, evsel__name(evsel));
+		ret = do_write_string(ff, perf_evsel__name(evsel));
 		if (ret < 0)
 			return ret;
 		/*
@@ -778,7 +774,7 @@ static int write_pmu_mappings(struct feat_fd *ff,
 static int write_group_desc(struct feat_fd *ff,
 			    struct evlist *evlist)
 {
-	u32 nr_groups = evlist->core.nr_groups;
+	u32 nr_groups = evlist->nr_groups;
 	struct evsel *evsel;
 	int ret;
 
@@ -787,9 +783,10 @@ static int write_group_desc(struct feat_fd *ff,
 		return ret;
 
 	evlist__for_each_entry(evlist, evsel) {
-		if (evsel__is_group_leader(evsel) && evsel->core.nr_members > 1) {
+		if (perf_evsel__is_group_leader(evsel) &&
+		    evsel->core.nr_members > 1) {
 			const char *name = evsel->group_name ?: "{anon_group}";
-			u32 leader_idx = evsel->core.idx;
+			u32 leader_idx = evsel->idx;
 			u32 nr_members = evsel->core.nr_members;
 
 			ret = do_write_string(ff, name);
@@ -853,7 +850,7 @@ int __weak strcmp_cpuid_str(const char *mapcpuid, const char *cpuid)
  */
 int __weak get_cpuid(char *buffer __maybe_unused, size_t sz __maybe_unused)
 {
-	return ENOSYS; /* Not implemented */
+	return -1;
 }
 
 static int write_cpuid(struct feat_fd *ff,
@@ -895,76 +892,8 @@ static int write_auxtrace(struct feat_fd *ff,
 static int write_clockid(struct feat_fd *ff,
 			 struct evlist *evlist __maybe_unused)
 {
-	return do_write(ff, &ff->ph->env.clock.clockid_res_ns,
-			sizeof(ff->ph->env.clock.clockid_res_ns));
-}
-
-static int write_clock_data(struct feat_fd *ff,
-			    struct evlist *evlist __maybe_unused)
-{
-	u64 *data64;
-	u32 data32;
-	int ret;
-
-	/* version */
-	data32 = 1;
-
-	ret = do_write(ff, &data32, sizeof(data32));
-	if (ret < 0)
-		return ret;
-
-	/* clockid */
-	data32 = ff->ph->env.clock.clockid;
-
-	ret = do_write(ff, &data32, sizeof(data32));
-	if (ret < 0)
-		return ret;
-
-	/* TOD ref time */
-	data64 = &ff->ph->env.clock.tod_ns;
-
-	ret = do_write(ff, data64, sizeof(*data64));
-	if (ret < 0)
-		return ret;
-
-	/* clockid ref time */
-	data64 = &ff->ph->env.clock.clockid_ns;
-
-	return do_write(ff, data64, sizeof(*data64));
-}
-
-static int write_hybrid_topology(struct feat_fd *ff,
-				 struct evlist *evlist __maybe_unused)
-{
-	struct hybrid_topology *tp;
-	int ret;
-	u32 i;
-
-	tp = hybrid_topology__new();
-	if (!tp)
-		return -ENOENT;
-
-	ret = do_write(ff, &tp->nr, sizeof(u32));
-	if (ret < 0)
-		goto err;
-
-	for (i = 0; i < tp->nr; i++) {
-		struct hybrid_topology_node *n = &tp->nodes[i];
-
-		ret = do_write_string(ff, n->pmu_name);
-		if (ret < 0)
-			goto err;
-
-		ret = do_write_string(ff, n->cpus);
-		if (ret < 0)
-			goto err;
-	}
-
-	ret = 0;
-
-err:
-	hybrid_topology__delete(tp);
-	return ret;
+	return do_write(ff, &ff->ph->env.clockid_res_ns,
+			sizeof(ff->ph->env.clockid_res_ns));
 }
 
 static int write_dir_format(struct feat_fd *ff,
@@ -1024,6 +953,13 @@ out:
 	up_read(&env->bpf_progs.lock);
 	return ret;
 }
+#else // HAVE_LIBBPF_SUPPORT
+static int write_bpf_prog_info(struct feat_fd *ff __maybe_unused,
+			       struct evlist *evlist __maybe_unused)
+{
+	return 0;
+}
+#endif // HAVE_LIBBPF_SUPPORT
 
 static int write_bpf_btf(struct feat_fd *ff,
 			 struct evlist *evlist __maybe_unused)
@@ -1057,7 +993,6 @@ out:
 	up_read(&env->bpf_progs.lock);
 	return ret;
 }
-#endif // HAVE_LIBBPF_SUPPORT
 
 static int cpu_cache_level__sort(const void *a, const void *b)
 {
@@ -1284,7 +1219,7 @@ static int memory_node__read(struct memory_node *n, unsigned long idx)
 
 	dir = opendir(path);
 	if (!dir) {
-		pr_warning("failed: can't open memory sysfs data\n");
+		pr_warning("failed: cant' open memory sysfs data\n");
 		return -1;
 	}
 
@@ -1294,7 +1229,7 @@ static int memory_node__read(struct memory_node *n, unsigned long idx)
 
 	size++;
 
-	n->set = bitmap_zalloc(size);
+	n->set = bitmap_alloc(size);
 	if (!n->set) {
 		closedir(dir);
 		return -ENOMEM;
@@ -1460,74 +1395,6 @@ static int write_compressed(struct feat_fd *ff __maybe_unused,
 	return do_write(ff, &(ff->ph->env.comp_mmap_len), sizeof(ff->ph->env.comp_mmap_len));
 }
 
-static int write_per_cpu_pmu_caps(struct feat_fd *ff, struct perf_pmu *pmu,
-				  bool write_pmu)
-{
-	struct perf_pmu_caps *caps = NULL;
-	int nr_caps;
-	int ret;
-
-	nr_caps = perf_pmu__caps_parse(pmu);
-	if (nr_caps < 0)
-		return nr_caps;
-
-	ret = do_write(ff, &nr_caps, sizeof(nr_caps));
-	if (ret < 0)
-		return ret;
-
-	list_for_each_entry(caps, &pmu->caps, list) {
-		ret = do_write_string(ff, caps->name);
-		if (ret < 0)
-			return ret;
-
-		ret = do_write_string(ff, caps->value);
-		if (ret < 0)
-			return ret;
-	}
-
-	if (write_pmu) {
-		ret = do_write_string(ff, pmu->name);
-		if (ret < 0)
-			return ret;
-	}
-
-	return ret;
-}
-
-static int write_cpu_pmu_caps(struct feat_fd *ff,
-			      struct evlist *evlist __maybe_unused)
-{
-	struct perf_pmu *cpu_pmu = perf_pmu__find("cpu");
-
-	if (!cpu_pmu)
-		return -ENOENT;
-
-	return write_per_cpu_pmu_caps(ff, cpu_pmu, false);
-}
-
-static int write_hybrid_cpu_pmu_caps(struct feat_fd *ff,
-				     struct evlist *evlist __maybe_unused)
-{
-	struct perf_pmu *pmu;
-	u32 nr_pmu = perf_pmu__hybrid_pmu_num();
-	int ret;
-
-	if (nr_pmu == 0)
-		return -ENOENT;
-
-	ret = do_write(ff, &nr_pmu, sizeof(nr_pmu));
-	if (ret < 0)
-		return ret;
-
-	perf_pmu__for_each_hybrid_pmu(pmu) {
-		ret = write_per_cpu_pmu_caps(ff, pmu, true);
-		if (ret < 0)
-			return ret;
-	}
-
-	return 0;
-}
-
 static void print_hostname(struct feat_fd *ff, FILE *fp)
 {
 	fprintf(fp, "# hostname : %s\n", ff->ph->env.hostname);
@@ -1648,62 +1515,7 @@ static void print_cpu_topology(struct feat_fd *ff, FILE *fp)
 static void print_clockid(struct feat_fd *ff, FILE *fp)
 {
 	fprintf(fp, "# clockid frequency: %"PRIu64" MHz\n",
-		ff->ph->env.clock.clockid_res_ns * 1000);
-}
-
-static void print_clock_data(struct feat_fd *ff, FILE *fp)
-{
-	struct timespec clockid_ns;
-	char tstr[64], date[64];
-	struct timeval tod_ns;
-	clockid_t clockid;
-	struct tm ltime;
-	u64 ref;
-
-	if (!ff->ph->env.clock.enabled) {
-		fprintf(fp, "# reference time disabled\n");
-		return;
-	}
-
-	/* Compute TOD time. */
-	ref = ff->ph->env.clock.tod_ns;
-	tod_ns.tv_sec = ref / NSEC_PER_SEC;
-	ref -= tod_ns.tv_sec * NSEC_PER_SEC;
-	tod_ns.tv_usec = ref / NSEC_PER_USEC;
-
-	/* Compute clockid time. */
-	ref = ff->ph->env.clock.clockid_ns;
-	clockid_ns.tv_sec = ref / NSEC_PER_SEC;
-	ref -= clockid_ns.tv_sec * NSEC_PER_SEC;
-	clockid_ns.tv_nsec = ref;
-
-	clockid = ff->ph->env.clock.clockid;
-
-	if (localtime_r(&tod_ns.tv_sec, &ltime) == NULL)
-		snprintf(tstr, sizeof(tstr), "<error>");
-	else {
-		strftime(date, sizeof(date), "%F %T", &ltime);
-		scnprintf(tstr, sizeof(tstr), "%s.%06d",
-			  date, (int) tod_ns.tv_usec);
-	}
-
-	fprintf(fp, "# clockid: %s (%u)\n", clockid_name(clockid), clockid);
-	fprintf(fp, "# reference time: %s = %ld.%06d (TOD) = %ld.%09ld (%s)\n",
-		    tstr, (long) tod_ns.tv_sec, (int) tod_ns.tv_usec,
-		    (long) clockid_ns.tv_sec, clockid_ns.tv_nsec,
-		    clockid_name(clockid));
-}
-
-static void print_hybrid_topology(struct feat_fd *ff, FILE *fp)
-{
-	int i;
-	struct hybrid_node *n;
-
-	fprintf(fp, "# hybrid cpu system:\n");
-	for (i = 0; i < ff->ph->env.nr_hybrid_nodes; i++) {
-		n = &ff->ph->env.hybrid_nodes[i];
-		fprintf(fp, "# %s cpu list : %s\n", n->pmu_name, n->cpus);
-	}
+		ff->ph->env.clockid_res_ns * 1000);
 }
 
 static void print_dir_format(struct feat_fd *ff, FILE *fp)
@@ -1717,7 +1529,6 @@ static void print_dir_format(struct feat_fd *ff, FILE *fp)
 	fprintf(fp, "# directory data version : %"PRIu64"\n", data->dir.version);
 }
 
-#ifdef HAVE_LIBBPF_SUPPORT
 static void print_bpf_prog_info(struct feat_fd *ff, FILE *fp)
 {
 	struct perf_env *env = &ff->ph->env;
@@ -1735,8 +1546,8 @@ static void print_bpf_prog_info(struct feat_fd *ff, FILE *fp)
 		node = rb_entry(next, struct bpf_prog_info_node, rb_node);
 		next = rb_next(&node->rb_node);
 
-		__bpf_event__print_bpf_prog_info(&node->info_linear->info,
-						 env, fp);
+		bpf_event__print_bpf_prog_info(&node->info_linear->info,
+					       env, fp);
 	}
 
 	up_read(&env->bpf_progs.lock);
@@ -1763,7 +1574,6 @@ static void print_bpf_btf(struct feat_fd *ff, FILE *fp)
 
 	up_read(&env->bpf_progs.lock);
 }
-#endif // HAVE_LIBBPF_SUPPORT
 
 static void free_event_desc(struct evsel *events)
 {
@@ -1778,40 +1588,6 @@ static void free_event_desc(struct evsel *events)
 	}
 
 	free(events);
-}
-
-static bool perf_attr_check(struct perf_event_attr *attr)
-{
-	if (attr->__reserved_1 || attr->__reserved_2 || attr->__reserved_3) {
-		pr_warning("Reserved bits are set unexpectedly. "
-			   "Please update perf tool.\n");
-		return false;
-	}
-
-	if (attr->sample_type & ~(PERF_SAMPLE_MAX-1)) {
-		pr_warning("Unknown sample type (0x%llx) is detected. "
-			   "Please update perf tool.\n",
-			   attr->sample_type);
-		return false;
-	}
-
-	if (attr->read_format & ~(PERF_FORMAT_MAX-1)) {
-		pr_warning("Unknown read format (0x%llx) is detected. "
-			   "Please update perf tool.\n",
-			   attr->read_format);
-		return false;
-	}
-
-	if ((attr->sample_type & PERF_SAMPLE_BRANCH_STACK) &&
-	    (attr->branch_sample_type & ~(PERF_SAMPLE_BRANCH_MAX-1))) {
-		pr_warning("Unknown branch sample type (0x%llx) is detected. "
-			   "Please update perf tool.\n",
-			   attr->branch_sample_type);
-
-		return false;
-	}
-
-	return true;
 }
 
 static struct evsel *read_event_desc(struct feat_fd *ff)
@@ -1844,7 +1620,7 @@ static struct evsel *read_event_desc(struct feat_fd *ff)
 		msz = sz;
 
 	for (i = 0, evsel = events; i < nre; evsel++, i++) {
-		evsel->core.idx = i;
+		evsel->idx = i;
 
 		/*
 		 * must read entire on-file attr struct to
@@ -1857,9 +1633,6 @@ static struct evsel *read_event_desc(struct feat_fd *ff)
 			perf_event__attr_swap(buf);
 
 		memcpy(&evsel->core.attr, buf, msz);
-
-		if (!perf_attr_check(&evsel->core.attr))
-			goto error;
 
 		if (do_read_u32(ff, &nr))
 			goto error;
@@ -1999,55 +1772,6 @@ static void print_compressed(struct feat_fd *ff, FILE *fp)
 		ff->ph->env.comp_level, ff->ph->env.comp_ratio);
 }
 
-static void print_per_cpu_pmu_caps(FILE *fp, int nr_caps, char *cpu_pmu_caps,
-				   char *pmu_name)
-{
-	const char *delimiter;
-	char *str, buf[128];
-
-	if (!nr_caps) {
-		if (!pmu_name)
-			fprintf(fp, "# cpu pmu capabilities: not available\n");
-		else
-			fprintf(fp, "# %s pmu capabilities: not available\n", pmu_name);
-		return;
-	}
-
-	if (!pmu_name)
-		scnprintf(buf, sizeof(buf), "# cpu pmu capabilities: ");
-	else
-		scnprintf(buf, sizeof(buf), "# %s pmu capabilities: ", pmu_name);
-
-	delimiter = buf;
-
-	str = cpu_pmu_caps;
-	while (nr_caps--) {
-		fprintf(fp, "%s%s", delimiter, str);
-		delimiter = ", ";
-		str += strlen(str) + 1;
-	}
-
-	fprintf(fp, "\n");
-}
-
-static void print_cpu_pmu_caps(struct feat_fd *ff, FILE *fp)
-{
-	print_per_cpu_pmu_caps(fp, ff->ph->env.nr_cpu_pmu_caps,
-			       ff->ph->env.cpu_pmu_caps, NULL);
-}
-
-static void print_hybrid_cpu_pmu_caps(struct feat_fd *ff, FILE *fp)
-{
-	struct hybrid_cpc_node *n;
-
-	for (int i = 0; i < ff->ph->env.nr_hybrid_cpc_nodes; i++) {
-		n = &ff->ph->env.hybrid_cpc_nodes[i];
-		print_per_cpu_pmu_caps(fp, n->nr_cpu_pmu_caps,
-				       n->cpu_pmu_caps,
-				       n->pmu_name);
-	}
-}
-
 static void print_pmu_mappings(struct feat_fd *ff, FILE *fp)
 {
 	const char *delimiter = "# pmu mappings: ";
@@ -2093,12 +1817,14 @@ static void print_group_desc(struct feat_fd *ff, FILE *fp)
 	session = container_of(ff->ph, struct perf_session, header);
 
 	evlist__for_each_entry(session->evlist, evsel) {
-		if (evsel__is_group_leader(evsel) && evsel->core.nr_members > 1) {
-			fprintf(fp, "# group: %s{%s", evsel->group_name ?: "", evsel__name(evsel));
+		if (perf_evsel__is_group_leader(evsel) &&
+		    evsel->core.nr_members > 1) {
+			fprintf(fp, "# group: %s{%s", evsel->group_name ?: "",
+				perf_evsel__name(evsel));
 
 			nr = evsel->core.nr_members - 1;
 		} else if (nr) {
-			fprintf(fp, ",%s", evsel__name(evsel));
+			fprintf(fp, ",%s", perf_evsel__name(evsel));
 
 			if (--nr == 0)
 				fprintf(fp, "}\n");
@@ -2165,7 +1891,7 @@ static int __event_process_build_id(struct perf_record_header_build_id *bev,
 	struct machine *machine;
 	u16 cpumode;
 	struct dso *dso;
-	enum dso_space_type dso_space;
+	enum dso_kernel_type dso_type;
 
 	machine = perf_session__findnew_machine(session, bev->pid);
 	if (!machine)
@@ -2175,14 +1901,14 @@ static int __event_process_build_id(struct perf_record_header_build_id *bev,
 
 	switch (cpumode) {
 	case PERF_RECORD_MISC_KERNEL:
-		dso_space = DSO_SPACE__KERNEL;
+		dso_type = DSO_TYPE_KERNEL;
 		break;
 	case PERF_RECORD_MISC_GUEST_KERNEL:
-		dso_space = DSO_SPACE__KERNEL_GUEST;
+		dso_type = DSO_TYPE_GUEST_KERNEL;
 		break;
 	case PERF_RECORD_MISC_USER:
 	case PERF_RECORD_MISC_GUEST_USER:
-		dso_space = DSO_SPACE__USER;
+		dso_type = DSO_TYPE_USER;
 		break;
 	default:
 		goto out;
@@ -2191,28 +1917,24 @@ static int __event_process_build_id(struct perf_record_header_build_id *bev,
 	dso = machine__findnew_dso(machine, filename);
 	if (dso != NULL) {
 		char sbuild_id[SBUILD_ID_SIZE];
-		struct build_id bid;
-		size_t size = BUILD_ID_SIZE;
 
-		if (bev->header.misc & PERF_RECORD_MISC_BUILD_ID_SIZE)
-			size = bev->size;
+		dso__set_build_id(dso, &bev->build_id);
 
-		build_id__init(&bid, bev->data, size);
-		dso__set_build_id(dso, &bid);
-
-		if (dso_space != DSO_SPACE__USER) {
+		if (dso_type != DSO_TYPE_USER) {
 			struct kmod_path m = { .name = NULL, };
 
 			if (!kmod_path__parse_name(&m, filename) && m.kmod)
 				dso__set_module_info(dso, &m, machine);
+			else
+				dso->kernel = dso_type;
 
-			dso->kernel = dso_space;
 			free(m.name);
 		}
 
-		build_id__sprintf(&dso->bid, sbuild_id);
-		pr_debug("build id event received for %s: %s [%zu]\n",
-			 dso->long_name, sbuild_id, size);
+		build_id__sprintf(dso->build_id, sizeof(dso->build_id),
+				  sbuild_id);
+		pr_debug("build id event received for %s: %s\n",
+			 dso->long_name, sbuild_id);
 		dso__put(dso);
 	}
 
@@ -2374,26 +2096,29 @@ static int process_total_mem(struct feat_fd *ff, void *data __maybe_unused)
 	return 0;
 }
 
-static struct evsel *evlist__find_by_index(struct evlist *evlist, int idx)
+static struct evsel *
+perf_evlist__find_by_index(struct evlist *evlist, int idx)
 {
 	struct evsel *evsel;
 
 	evlist__for_each_entry(evlist, evsel) {
-		if (evsel->core.idx == idx)
+		if (evsel->idx == idx)
 			return evsel;
 	}
 
 	return NULL;
 }
 
-static void evlist__set_event_name(struct evlist *evlist, struct evsel *event)
+static void
+perf_evlist__set_event_name(struct evlist *evlist,
+			    struct evsel *event)
 {
 	struct evsel *evsel;
 
 	if (!event->name)
 		return;
 
-	evsel = evlist__find_by_index(evlist, event->core.idx);
+	evsel = perf_evlist__find_by_index(evlist, event->idx);
 	if (!evsel)
 		return;
 
@@ -2421,7 +2146,7 @@ process_event_desc(struct feat_fd *ff, void *data __maybe_unused)
 	}
 
 	for (evsel = events; evsel->core.attr.size; evsel++)
-		evlist__set_event_name(session->evlist, evsel);
+		perf_evlist__set_event_name(session->evlist, evsel);
 
 	if (!session->data->is_pipe)
 		free_event_desc(events);
@@ -2735,12 +2460,12 @@ static int process_group_desc(struct feat_fd *ff, void *data __maybe_unused)
 	 * Rebuild group relationship based on the group_desc
 	 */
 	session = container_of(ff->ph, struct perf_session, header);
-	session->evlist->core.nr_groups = nr_groups;
+	session->evlist->nr_groups = nr_groups;
 
 	i = nr = 0;
 	evlist__for_each_entry(session->evlist, evsel) {
-		if (evsel->core.idx == (int) desc[i].leader_idx) {
-			evsel__set_leader(evsel, evsel);
+		if (evsel->idx == (int) desc[i].leader_idx) {
+			evsel->leader = evsel;
 			/* {anon_group} is a dummy name */
 			if (strcmp(desc[i].name, "{anon_group}")) {
 				evsel->group_name = desc[i].name;
@@ -2758,7 +2483,7 @@ static int process_group_desc(struct feat_fd *ff, void *data __maybe_unused)
 			i++;
 		} else if (nr) {
 			/* This is a group member */
-			evsel__set_leader(evsel, leader);
+			evsel->leader = leader;
 
 			nr--;
 		}
@@ -2920,84 +2645,10 @@ out:
 static int process_clockid(struct feat_fd *ff,
 			   void *data __maybe_unused)
 {
-	if (do_read_u64(ff, &ff->ph->env.clock.clockid_res_ns))
+	if (do_read_u64(ff, &ff->ph->env.clockid_res_ns))
 		return -1;
 
 	return 0;
-}
-
-static int process_clock_data(struct feat_fd *ff,
-			      void *_data __maybe_unused)
-{
-	u32 data32;
-	u64 data64;
-
-	/* version */
-	if (do_read_u32(ff, &data32))
-		return -1;
-
-	if (data32 != 1)
-		return -1;
-
-	/* clockid */
-	if (do_read_u32(ff, &data32))
-		return -1;
-
-	ff->ph->env.clock.clockid = data32;
-
-	/* TOD ref time */
-	if (do_read_u64(ff, &data64))
-		return -1;
-
-	ff->ph->env.clock.tod_ns = data64;
-
-	/* clockid ref time */
-	if (do_read_u64(ff, &data64))
-		return -1;
-
-	ff->ph->env.clock.clockid_ns = data64;
-	ff->ph->env.clock.enabled = true;
-	return 0;
-}
-
-static int process_hybrid_topology(struct feat_fd *ff,
-				   void *data __maybe_unused)
-{
-	struct hybrid_node *nodes, *n;
-	u32 nr, i;
-
-	/* nr nodes */
-	if (do_read_u32(ff, &nr))
-		return -1;
-
-	nodes = zalloc(sizeof(*nodes) * nr);
-	if (!nodes)
-		return -ENOMEM;
-
-	for (i = 0; i < nr; i++) {
-		n = &nodes[i];
-
-		n->pmu_name = do_read_string(ff);
-		if (!n->pmu_name)
-			goto error;
-
-		n->cpus = do_read_string(ff);
-		if (!n->cpus)
-			goto error;
-	}
-
-	ff->ph->env.nr_hybrid_nodes = nr;
-	ff->ph->env.hybrid_nodes = nodes;
-	return 0;
-
-error:
-	for (i = 0; i < nr; i++) {
-		free(nodes[i].pmu_name);
-		free(nodes[i].cpus);
-	}
-
-	free(nodes);
-	return -1;
 }
 
 static int process_dir_format(struct feat_fd *ff,
@@ -3025,7 +2676,7 @@ static int process_bpf_prog_info(struct feat_fd *ff, void *data __maybe_unused)
 	int err = -1;
 
 	if (ff->ph->needs_swap) {
-		pr_warning("interpreting bpf_prog_info from systems with endianness is not yet supported\n");
+		pr_warning("interpreting bpf_prog_info from systems with endianity is not yet supported\n");
 		return 0;
 	}
 
@@ -3073,10 +2724,7 @@ static int process_bpf_prog_info(struct feat_fd *ff, void *data __maybe_unused)
 		/* after reading from file, translate offset to address */
 		bpf_program__bpil_offs_to_addr(info_linear);
 		info_node->info_linear = info_linear;
-		if (!__perf_env__insert_bpf_prog_info(env, info_node)) {
-			free(info_linear);
-			free(info_node);
-		}
+		perf_env__insert_bpf_prog_info(env, info_node);
 	}
 
 	up_write(&env->bpf_progs.lock);
@@ -3087,6 +2735,12 @@ out:
 	up_write(&env->bpf_progs.lock);
 	return err;
 }
+#else // HAVE_LIBBPF_SUPPORT
+static int process_bpf_prog_info(struct feat_fd *ff __maybe_unused, void *data __maybe_unused)
+{
+	return 0;
+}
+#endif // HAVE_LIBBPF_SUPPORT
 
 static int process_bpf_btf(struct feat_fd *ff, void *data __maybe_unused)
 {
@@ -3096,7 +2750,7 @@ static int process_bpf_btf(struct feat_fd *ff, void *data __maybe_unused)
 	int err = -1;
 
 	if (ff->ph->needs_swap) {
-		pr_warning("interpreting btf from systems with endianness is not yet supported\n");
+		pr_warning("interpreting btf from systems with endianity is not yet supported\n");
 		return 0;
 	}
 
@@ -3123,8 +2777,7 @@ static int process_bpf_btf(struct feat_fd *ff, void *data __maybe_unused)
 		if (__do_read(ff, node->data, data_size))
 			goto out;
 
-		if (!__perf_env__insert_btf(env, node))
-			free(node);
+		perf_env__insert_btf(env, node);
 		node = NULL;
 	}
 
@@ -3134,7 +2787,6 @@ out:
 	free(node);
 	return err;
 }
-#endif // HAVE_LIBBPF_SUPPORT
 
 static int process_compressed(struct feat_fd *ff,
 			      void *data __maybe_unused)
@@ -3155,118 +2807,6 @@ static int process_compressed(struct feat_fd *ff,
 		return -1;
 
 	return 0;
-}
-
-static int process_per_cpu_pmu_caps(struct feat_fd *ff, int *nr_cpu_pmu_caps,
-				    char **cpu_pmu_caps,
-				    unsigned int *max_branches)
-{
-	char *name, *value;
-	struct strbuf sb;
-	u32 nr_caps;
-
-	if (do_read_u32(ff, &nr_caps))
-		return -1;
-
-	if (!nr_caps) {
-		pr_debug("cpu pmu capabilities not available\n");
-		return 0;
-	}
-
-	*nr_cpu_pmu_caps = nr_caps;
-
-	if (strbuf_init(&sb, 128) < 0)
-		return -1;
-
-	while (nr_caps--) {
-		name = do_read_string(ff);
-		if (!name)
-			goto error;
-
-		value = do_read_string(ff);
-		if (!value)
-			goto free_name;
-
-		if (strbuf_addf(&sb, "%s=%s", name, value) < 0)
-			goto free_value;
-
-		/* include a NULL character at the end */
-		if (strbuf_add(&sb, "", 1) < 0)
-			goto free_value;
-
-		if (!strcmp(name, "branches"))
-			*max_branches = atoi(value);
-
-		free(value);
-		free(name);
-	}
-	*cpu_pmu_caps = strbuf_detach(&sb, NULL);
-	return 0;
-
-free_value:
-	free(value);
-free_name:
-	free(name);
-error:
-	strbuf_release(&sb);
-	return -1;
-}
-
-static int process_cpu_pmu_caps(struct feat_fd *ff,
-				void *data __maybe_unused)
-{
-	return process_per_cpu_pmu_caps(ff, &ff->ph->env.nr_cpu_pmu_caps,
-					&ff->ph->env.cpu_pmu_caps,
-					&ff->ph->env.max_branches);
-}
-
-static int process_hybrid_cpu_pmu_caps(struct feat_fd *ff,
-				       void *data __maybe_unused)
-{
-	struct hybrid_cpc_node *nodes;
-	u32 nr_pmu, i;
-	int ret;
-
-	if (do_read_u32(ff, &nr_pmu))
-		return -1;
-
-	if (!nr_pmu) {
-		pr_debug("hybrid cpu pmu capabilities not available\n");
-		return 0;
-	}
-
-	nodes = zalloc(sizeof(*nodes) * nr_pmu);
-	if (!nodes)
-		return -ENOMEM;
-
-	for (i = 0; i < nr_pmu; i++) {
-		struct hybrid_cpc_node *n = &nodes[i];
-
-		ret = process_per_cpu_pmu_caps(ff, &n->nr_cpu_pmu_caps,
-					       &n->cpu_pmu_caps,
-					       &n->max_branches);
-		if (ret)
-			goto err;
-
-		n->pmu_name = do_read_string(ff);
-		if (!n->pmu_name) {
-			ret = -1;
-			goto err;
-		}
-	}
-
-	ff->ph->env.nr_hybrid_cpc_nodes = nr_pmu;
-	ff->ph->env.hybrid_cpc_nodes = nodes;
-	return 0;
-
-err:
-	for (i = 0; i < nr_pmu; i++) {
-		free(nodes[i].cpu_pmu_caps);
-		free(nodes[i].pmu_name);
-	}
-
-	free(nodes);
-	return ret;
 }
 
 #define FEAT_OPR(n, func, __full_only) \
@@ -3323,15 +2863,9 @@ const struct perf_header_feature_ops feat_ops[HEADER_LAST_FEATURE] = {
 	FEAT_OPR(MEM_TOPOLOGY,	mem_topology,	true),
 	FEAT_OPR(CLOCKID,	clockid,	false),
 	FEAT_OPN(DIR_FORMAT,	dir_format,	false),
-#ifdef HAVE_LIBBPF_SUPPORT
 	FEAT_OPR(BPF_PROG_INFO, bpf_prog_info,  false),
 	FEAT_OPR(BPF_BTF,       bpf_btf,        false),
-#endif
 	FEAT_OPR(COMPRESSED,	compressed,	false),
-	FEAT_OPR(CPU_PMU_CAPS,	cpu_pmu_caps,	false),
-	FEAT_OPR(CLOCK_DATA,	clock_data,	false),
-	FEAT_OPN(HYBRID_TOPOLOGY,	hybrid_topology,	true),
-	FEAT_OPR(HYBRID_CPU_PMU_CAPS,	hybrid_cpu_pmu_caps,	false),
 };
 
 struct header_print_data {
@@ -3388,7 +2922,7 @@ int perf_header__fprintf_info(struct perf_session *session, FILE *fp, bool full)
 	if (ret == -1)
 		return -1;
 
-	stctime = st.st_mtime;
+	stctime = st.st_ctime;
 	fprintf(fp, "# captured on    : %s", ctime(&stctime));
 
 	fprintf(fp, "# header version : %u\n", header->version);
@@ -3538,14 +3072,6 @@ int perf_session__write_header(struct perf_session *session,
 	attr_offset = lseek(ff.fd, 0, SEEK_CUR);
 
 	evlist__for_each_entry(evlist, evsel) {
-		if (evsel->core.attr.size < sizeof(evsel->core.attr)) {
-			/*
-			 * We are likely in "perf inject" and have read
-			 * from an older file. Update attr size so that
-			 * reader gets the right offset to the ids.
-			 */
-			evsel->core.attr.size = sizeof(evsel->core.attr);
-		}
 		f_attr = (struct perf_file_attr){
 			.attr = evsel->core.attr,
 			.ids  = {
@@ -3696,11 +3222,11 @@ static const size_t attr_pipe_abi_sizes[] = {
 };
 
 /*
- * In the legacy pipe format, there is an implicit assumption that endianness
+ * In the legacy pipe format, there is an implicit assumption that endiannesss
  * between host recording the samples, and host parsing the samples is the
  * same. This is not always the case given that the pipe output may always be
  * redirected into a file and analyzed on a different machine with possibly a
- * different endianness and perf_event ABI revisions in the perf tool itself.
+ * different endianness and perf_event ABI revsions in the perf tool itself.
  */
 static int try_all_pipe_abis(uint64_t hdr_sz, struct perf_header *ph)
 {
@@ -3867,17 +3393,16 @@ static int perf_file_section__process(struct perf_file_section *section,
 }
 
 static int perf_file_header__read_pipe(struct perf_pipe_file_header *header,
-				       struct perf_header *ph,
-				       struct perf_data* data,
-				       bool repipe, int repipe_fd)
+				       struct perf_header *ph, int fd,
+				       bool repipe)
 {
 	struct feat_fd ff = {
-		.fd = repipe_fd,
+		.fd = STDOUT_FILENO,
 		.ph = ph,
 	};
 	ssize_t ret;
 
-	ret = perf_data__read(data, header, sizeof(*header));
+	ret = readn(fd, header, sizeof(*header));
 	if (ret <= 0)
 		return -1;
 
@@ -3895,18 +3420,19 @@ static int perf_file_header__read_pipe(struct perf_pipe_file_header *header,
 	return 0;
 }
 
-static int perf_header__read_pipe(struct perf_session *session, int repipe_fd)
+static int perf_header__read_pipe(struct perf_session *session)
 {
 	struct perf_header *header = &session->header;
 	struct perf_pipe_file_header f_header;
 
-	if (perf_file_header__read_pipe(&f_header, header, session->data,
-					session->repipe, repipe_fd) < 0) {
+	if (perf_file_header__read_pipe(&f_header, header,
+					perf_data__fd(session->data),
+					session->repipe) < 0) {
 		pr_debug("incompatible file format\n");
 		return -EINVAL;
 	}
 
-	return f_header.size == sizeof(f_header) ? 0 : -1;
+	return 0;
 }
 
 static int read_attr(int fd, struct perf_header *ph,
@@ -3955,7 +3481,8 @@ static int read_attr(int fd, struct perf_header *ph,
 	return ret <= 0 ? -1 : 0;
 }
 
-static int evsel__prepare_tracepoint_event(struct evsel *evsel, struct tep_handle *pevent)
+static int perf_evsel__prepare_tracepoint_event(struct evsel *evsel,
+						struct tep_handle *pevent)
 {
 	struct tep_event *event;
 	char bf[128];
@@ -3986,27 +3513,28 @@ static int evsel__prepare_tracepoint_event(struct evsel *evsel, struct tep_handl
 	return 0;
 }
 
-static int evlist__prepare_tracepoint_events(struct evlist *evlist, struct tep_handle *pevent)
+static int perf_evlist__prepare_tracepoint_events(struct evlist *evlist,
+						  struct tep_handle *pevent)
 {
 	struct evsel *pos;
 
 	evlist__for_each_entry(evlist, pos) {
 		if (pos->core.attr.type == PERF_TYPE_TRACEPOINT &&
-		    evsel__prepare_tracepoint_event(pos, pevent))
+		    perf_evsel__prepare_tracepoint_event(pos, pevent))
 			return -1;
 	}
 
 	return 0;
 }
 
-int perf_session__read_header(struct perf_session *session, int repipe_fd)
+int perf_session__read_header(struct perf_session *session)
 {
 	struct perf_data *data = session->data;
 	struct perf_header *header = &session->header;
 	struct perf_file_header	f_header;
 	struct perf_file_attr	f_attr;
 	u64			f_id;
-	int nr_attrs, nr_ids, i, j, err;
+	int nr_attrs, nr_ids, i, j;
 	int fd = perf_data__fd(data);
 
 	session->evlist = evlist__new();
@@ -4015,24 +3543,11 @@ int perf_session__read_header(struct perf_session *session, int repipe_fd)
 
 	session->evlist->env = &header->env;
 	session->machines.host.env = &header->env;
-
-	/*
-	 * We can read 'pipe' data event from regular file,
-	 * check for the pipe header regardless of source.
-	 */
-	err = perf_header__read_pipe(session, repipe_fd);
-	if (!err || perf_data__is_pipe(data)) {
-		data->is_pipe = true;
-		return err;
-	}
+	if (perf_data__is_pipe(data))
+		return perf_header__read_pipe(session);
 
 	if (perf_file_header__read(&f_header, header, fd) < 0)
 		return -EINVAL;
-
-	if (header->needs_swap && data->in_place_update) {
-		pr_err("In-place update not supported when byte-swapping is required\n");
-		return -EINVAL;
-	}
 
 	/*
 	 * Sanity check that perf.data was written cleanly; data size is
@@ -4106,7 +3621,8 @@ int perf_session__read_header(struct perf_session *session, int repipe_fd)
 	perf_header__process_sections(header, fd, &session->tevent,
 				      perf_file_section__process);
 
-	if (evlist__prepare_tracepoint_events(session->evlist, session->tevent.pevent))
+	if (perf_evlist__prepare_tracepoint_events(session->evlist,
+						   session->tevent.pevent))
 		goto out_delete_evlist;
 
 	return 0;
@@ -4204,8 +3720,7 @@ int perf_event__process_attr(struct perf_tool *tool __maybe_unused,
 			     union perf_event *event,
 			     struct evlist **pevlist)
 {
-	u32 i, n_ids;
-	u64 *ids;
+	u32 i, ids, n_ids;
 	struct evsel *evsel;
 	struct evlist *evlist = *pevlist;
 
@@ -4221,8 +3736,9 @@ int perf_event__process_attr(struct perf_tool *tool __maybe_unused,
 
 	evlist__add(evlist, evsel);
 
-	n_ids = event->header.size - sizeof(event->header) - event->attr.attr.size;
-	n_ids = n_ids / sizeof(u64);
+	ids = event->header.size;
+	ids -= (void *)&event->attr.id - (void *)event;
+	n_ids = ids / sizeof(u64);
 	/*
 	 * We don't have the cpu and thread maps on the header, so
 	 * for allocating the perf_sample_id table we fake 1 cpu and
@@ -4231,9 +3747,8 @@ int perf_event__process_attr(struct perf_tool *tool __maybe_unused,
 	if (perf_evsel__alloc_id(&evsel->core, 1, n_ids))
 		return -ENOMEM;
 
-	ids = (void *)&event->attr.attr + event->attr.attr.size;
 	for (i = 0; i < n_ids; i++) {
-		perf_evlist__id_add(&evlist->core, &evsel->core, 0, i, ids[i]);
+		perf_evlist__id_add(&evlist->core, &evsel->core, 0, i, event->attr.id[i]);
 	}
 
 	return 0;
@@ -4255,7 +3770,7 @@ int perf_event__process_event_update(struct perf_tool *tool __maybe_unused,
 
 	evlist = *pevlist;
 
-	evsel = evlist__id2evsel(evlist, ev->id);
+	evsel = perf_evlist__id2evsel(evlist, ev->id);
 	if (evsel == NULL)
 		return -EINVAL;
 
@@ -4290,22 +3805,12 @@ int perf_event__process_tracing_data(struct perf_session *session,
 {
 	ssize_t size_read, padding, size = event->tracing_data.size;
 	int fd = perf_data__fd(session->data);
+	off_t offset = lseek(fd, 0, SEEK_CUR);
 	char buf[BUFSIZ];
 
-	/*
-	 * The pipe fd is already in proper place and in any case
-	 * we can't move it, and we'd screw the case where we read
-	 * 'pipe' data from regular file. The trace_report reads
-	 * data from 'fd' so we need to set it directly behind the
-	 * event, where the tracing data starts.
-	 */
-	if (!perf_data__is_pipe(session->data)) {
-		off_t offset = lseek(fd, 0, SEEK_CUR);
-
-		/* setup for reading amidst mmap */
-		lseek(fd, offset + sizeof(struct perf_record_header_tracing_data),
-		      SEEK_SET);
-	}
+	/* setup for reading amidst mmap */
+	lseek(fd, offset + sizeof(struct perf_record_header_tracing_data),
+	      SEEK_SET);
 
 	size_read = trace_report(fd, &session->tevent,
 				 session->repipe);
@@ -4328,7 +3833,8 @@ int perf_event__process_tracing_data(struct perf_session *session,
 		return -1;
 	}
 
-	evlist__prepare_tracepoint_events(session->evlist, session->tevent.pevent);
+	perf_evlist__prepare_tracepoint_events(session->evlist,
+					       session->tevent.pevent);
 
 	return size_read + padding;
 }

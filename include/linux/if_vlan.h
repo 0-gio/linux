@@ -4,11 +4,6 @@
  *
  * Authors:	Ben Greear <greearb@candelatech.com>
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
-
 #ifndef _LINUX_IF_VLAN_H_
 #define _LINUX_IF_VLAN_H_
 
@@ -17,8 +12,6 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <linux/rtnetlink.h>
 #include <linux/bug.h>
 #include <uapi/linux/if_vlan.h>
-
-#include <mach/puma.h>
 
 #define VLAN_HLEN	4		/* The additional bytes required by VLAN
 					 * (in addition to the Ethernet header)
@@ -65,14 +58,6 @@ struct vlan_ethhdr {
 static inline struct vlan_ethhdr *vlan_eth_hdr(const struct sk_buff *skb)
 {
 	return (struct vlan_ethhdr *)skb_mac_header(skb);
-}
-
-/* Prefer this version in TX path, instead of
- * skb_reset_mac_header() + vlan_eth_hdr()
- */
-static inline struct vlan_ethhdr *skb_vlan_eth_hdr(const struct sk_buff *skb)
-{
-	return (struct vlan_ethhdr *)skb->data;
 }
 
 #define VLAN_PRIO_MASK		0xe000 /* Priority Code Point */
@@ -148,7 +133,11 @@ extern struct net_device *__vlan_find_dev_deep_rcu(struct net_device *real_dev,
 extern int vlan_for_each(struct net_device *dev,
 			 int (*action)(struct net_device *dev, int vid,
 				       void *arg), void *arg);
+extern void __vlan_dev_update_accel_stats(struct net_device *dev,
+				    struct rtnl_link_stats64 *stats);
+
 extern struct net_device *vlan_dev_real_dev(const struct net_device *dev);
+extern struct net_device *vlan_dev_next_dev(const struct net_device *dev);
 extern u16 vlan_dev_vlan_id(const struct net_device *dev);
 extern __be16 vlan_dev_vlan_proto(const struct net_device *dev);
 
@@ -207,39 +196,15 @@ static inline struct vlan_dev_priv *vlan_dev_priv(const struct net_device *dev)
 }
 
 static inline u16
-vlan_dev_get_egress_qos_mask(struct net_device *dev, struct sk_buff *skb)
+vlan_dev_get_egress_qos_mask(struct net_device *dev, u32 skprio)
 {
-#if defined(PUMA6_OR_NEWER_SOC_TYPE)
-	if (skb->ti_ds_traffic_prio)
-	{
-	    return ((VLAN_PRIO_MASK & (7)) << VLAN_PRIO_SHIFT);
-	}
-	else if (dev->priv_flags & IFF_BONDING)
-	{
-		return ((VLAN_PRIO_MASK & (2)) << VLAN_PRIO_SHIFT);
-	}
-	return ((VLAN_PRIO_MASK & (0)) << VLAN_PRIO_SHIFT);
-/* TODO: replace the above mapping with the following priority mapping:
-    if (IS_LACP(skb)) {
-	
-	} 
-	else if (skb->ti_ds_traffic_prio) {
-	    return ((VLAN_PRIO_MASK & (4)) << VLAN_PRIO_SHIFT);
-	}
-	else if (dev->priv_flags & IFF_BONDING) {
-		return ((VLAN_PRIO_MASK & (2)) << VLAN_PRIO_SHIFT);
-	}
-	return ((VLAN_PRIO_MASK & (0)) << VLAN_PRIO_SHIFT);
-*/
-#else
-
 	struct vlan_priority_tci_mapping *mp;
 
 	smp_rmb(); /* coupled with smp_wmb() in vlan_dev_set_egress_priority() */
 
-	mp = vlan_dev_priv(dev)->egress_priority_map[(skb->priority & 0xF)];
+	mp = vlan_dev_priv(dev)->egress_priority_map[(skprio & 0xF)];
 	while (mp) {
-		if (mp->priority == skb->priority) {
+		if (mp->priority == skprio) {
 			return mp->vlan_qos; /* This should already be shifted
 					      * to mask correctly with the
 					      * VLAN's TCI */
@@ -247,7 +212,6 @@ vlan_dev_get_egress_qos_mask(struct net_device *dev, struct sk_buff *skb)
 		mp = mp->next;
 	}
 	return 0;
-#endif
 }
 
 extern bool vlan_do_receive(struct sk_buff **skb);
@@ -263,6 +227,12 @@ extern void vlan_vids_del_by_dev(struct net_device *dev,
 extern bool vlan_uses_dev(const struct net_device *dev);
 
 #else
+static inline void __vlan_dev_update_accel_stats(struct net_device *dev,
+					   struct rtnl_link_stats64 *stats)
+{
+
+}
+
 static inline struct net_device *
 __vlan_find_dev_deep_rcu(struct net_device *real_dev,
 		     __be16 vlan_proto, u16 vlan_id)
@@ -297,7 +267,7 @@ static inline __be16 vlan_dev_vlan_proto(const struct net_device *dev)
 }
 
 static inline u16 vlan_dev_get_egress_qos_mask(struct net_device *dev,
-					       struct sk_buff *skb)
+					       u32 skprio)
 {
 	return 0;
 }
@@ -566,7 +536,7 @@ static inline void __vlan_hwaccel_put_tag(struct sk_buff *skb,
  */
 static inline int __vlan_get_tag(const struct sk_buff *skb, u16 *vlan_tci)
 {
-	struct vlan_ethhdr *veth = skb_vlan_eth_hdr(skb);
+	struct vlan_ethhdr *veth = (struct vlan_ethhdr *)skb->data;
 
 	if (!eth_type_vlan(veth->h_vlan_proto))
 		return -EINVAL;
@@ -614,16 +584,13 @@ static inline int vlan_get_tag(const struct sk_buff *skb, u16 *vlan_tci)
  * vlan_get_protocol - get protocol EtherType.
  * @skb: skbuff to query
  * @type: first vlan protocol
- * @mac_offset: MAC offset
  * @depth: buffer to store length of eth and vlan tags in bytes
  *
  * Returns the EtherType of the packet, regardless of whether it is
  * vlan encapsulated (normal or hardware accelerated) or not.
  */
-static inline __be16 __vlan_get_protocol_offset(const struct sk_buff *skb,
-						__be16 type,
-						int mac_offset,
-						int *depth)
+static inline __be16 __vlan_get_protocol(const struct sk_buff *skb, __be16 type,
+					 int *depth)
 {
 	unsigned int vlan_depth = skb->mac_len, parse_depth = VLAN_MAX_DEPTH;
 
@@ -642,8 +609,7 @@ static inline __be16 __vlan_get_protocol_offset(const struct sk_buff *skb,
 		do {
 			struct vlan_hdr vhdr, *vh;
 
-			vh = skb_header_pointer(skb, mac_offset + vlan_depth,
-						sizeof(vhdr), &vhdr);
+			vh = skb_header_pointer(skb, vlan_depth, sizeof(vhdr), &vhdr);
 			if (unlikely(!vh || !--parse_depth))
 				return 0;
 
@@ -658,12 +624,6 @@ static inline __be16 __vlan_get_protocol_offset(const struct sk_buff *skb,
 	return type;
 }
 
-static inline __be16 __vlan_get_protocol(const struct sk_buff *skb, __be16 type,
-					 int *depth)
-{
-	return __vlan_get_protocol_offset(skb, type, 0, depth);
-}
-
 /**
  * vlan_get_protocol - get protocol EtherType.
  * @skb: skbuff to query
@@ -674,23 +634,6 @@ static inline __be16 __vlan_get_protocol(const struct sk_buff *skb, __be16 type,
 static inline __be16 vlan_get_protocol(const struct sk_buff *skb)
 {
 	return __vlan_get_protocol(skb, skb->protocol, NULL);
-}
-
-/* This version of __vlan_get_protocol() also pulls mac header in skb->head */
-static inline __be16 vlan_get_protocol_and_depth(struct sk_buff *skb,
-						 __be16 type, int *depth)
-{
-	int maclen;
-
-	type = __vlan_get_protocol(skb, type, &maclen);
-
-	if (type) {
-		if (!pskb_may_pull(skb, maclen))
-			type = 0;
-		else if (depth)
-			*depth = maclen;
-	}
-	return type;
 }
 
 /* A getter for the SKB protocol field which will handle VLAN tags consistently
@@ -777,7 +720,7 @@ static inline bool skb_vlan_tagged_multi(struct sk_buff *skb)
 		if (unlikely(!pskb_may_pull(skb, VLAN_ETH_HLEN)))
 			return false;
 
-		veh = skb_vlan_eth_hdr(skb);
+		veh = (struct vlan_ethhdr *)skb->data;
 		protocol = veh->h_vlan_encapsulated_proto;
 	}
 

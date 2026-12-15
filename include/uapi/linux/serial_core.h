@@ -18,10 +18,6 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2017.
-Changed/modified portions - Copyright © 2017, Intel Corporation.
-*/
 #ifndef _UAPILINUX_SERIAL_CORE_H
 #define _UAPILINUX_SERIAL_CORE_H
 
@@ -30,6 +26,20 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 /*
  * The type definitions.  These are from Ted Ts'o's serial.h
  */
+#define PORT_UNKNOWN	0
+#define PORT_8250	1
+#define PORT_16450	2
+#define PORT_16550	3
+#define PORT_16550A	4
+#define PORT_CIRRUS	5
+#define PORT_16650	6
+#define PORT_16650V2	7
+#define PORT_16750	8
+#define PORT_STARTECH	9
+#define PORT_16C950	10
+#define PORT_16654	11
+#define PORT_16850	12
+#define PORT_RSA	13
 #define PORT_NS16550A	14
 #define PORT_XSCALE	15
 #define PORT_RM9000	16	/* PMC-Sierra RM9xxx internal UART */
@@ -47,8 +57,6 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 #define PORT_ALTR_16550_F128 28 /* Altera 16550 UART with 128 FIFOs */
 #define PORT_RT2880	29	/* Ralink RT2880 internal UART */
 #define PORT_16550A_FSL64 30	/* Freescale 16550 UART with 64 FIFOs */
-#define PORT_TI_16550A  31
-#define PORT_MAX_8250	31	/* max port ID */
 
 /*
  * ARM specific type numbers.  These are not currently guaranteed
@@ -73,9 +81,6 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 
 /* NVIDIA Tegra Combined UART */
 #define PORT_TEGRA_TCU	41
-
-/* ASPEED AST2x00 virtual UART */
-#define PORT_ASPEED_VUART	42
 
 /* Intel EG20 */
 #define PORT_PCH_8LINE	44
@@ -142,6 +147,8 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 
 /*Digi jsm */
 #define PORT_JSM        69
+
+#define PORT_PNX8XXX	70
 
 /* SUN4V Hypervisor Console */
 #define PORT_SUNHV	72
@@ -217,6 +224,9 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 /* Atheros AR933X SoC */
 #define PORT_AR933X	99
 
+/* Energy Micro efm32 SoC */
+#define PORT_EFMUART   100
+
 /* ARC (Synopsys) on-chip UART */
 #define PORT_ARC       101
 
@@ -280,7 +290,10 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 /* Sunix UART */
 #define PORT_SUNIX	121
 
-/* Freescale LINFlexD UART */
+/* Freescale Linflex UART */
 #define PORT_LINFLEXUART	122
+
+/* QTI EUD UART */
+#define PORT_EUD_UART   123
 
 #endif /* _UAPILINUX_SERIAL_CORE_H */

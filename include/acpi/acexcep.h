@@ -3,7 +3,7 @@
  *
  * Name: acexcep.h - Exception codes returned by the ACPI subsystem
  *
- * Copyright (C) 2000 - 2021, Intel Corp.
+ * Copyright (C) 2000 - 2019, Intel Corp.
  *
  *****************************************************************************/
 
@@ -40,12 +40,12 @@
 struct acpi_exception_info {
 	char *name;
 
-#if defined (ACPI_HELP_APP) || defined (ACPI_ASL_COMPILER)
+#ifdef ACPI_HELP_APP
 	char *description;
 #endif
 };
 
-#if defined (ACPI_HELP_APP) || defined (ACPI_ASL_COMPILER)
+#ifdef ACPI_HELP_APP
 #define EXCEP_TXT(name,description)     {name, description}
 #else
 #define EXCEP_TXT(name,description)     {name}

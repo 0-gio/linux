@@ -1,9 +1,4 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #ifndef __PACKET_INTERNAL_H__
 #define __PACKET_INTERNAL_H__
 
@@ -44,7 +39,7 @@ struct tpacket_kbdq_core {
 	char		*nxt_offset;
 	struct sk_buff	*skb;
 
-	rwlock_t	blk_fill_in_prog_lock;
+	atomic_t	blk_fill_in_prog;
 
 	/* Default is set to 8ms */
 #define DEFAULT_PRB_RETIRE_TOV	(8)
@@ -82,12 +77,11 @@ struct packet_ring_buffer {
 };
 
 extern struct mutex fanout_mutex;
-#define PACKET_FANOUT_MAX	(1 << 16)
+#define PACKET_FANOUT_MAX	256
 
 struct packet_fanout {
 	possible_net_t		net;
 	unsigned int		num_members;
-	u32			max_num_members;
 	u16			id;
 	u8			type;
 	u8			flags;
@@ -96,10 +90,10 @@ struct packet_fanout {
 		struct bpf_prog __rcu	*bpf_prog;
 	};
 	struct list_head	list;
+	struct sock		*arr[PACKET_FANOUT_MAX];
 	spinlock_t		lock;
 	refcount_t		sk_ref;
 	struct packet_type	prot_hook ____cacheline_aligned_in_smp;
-	struct sock	__rcu	*arr[];
 };
 
 struct packet_rollover {
@@ -121,20 +115,18 @@ struct packet_sock {
 	int			copy_thresh;
 	spinlock_t		bind_lock;
 	struct mutex		pg_vec_lock;
-	unsigned long		flags;
 	unsigned int		running;	/* bind_lock must be held */
-	unsigned int		has_vnet_hdr:1, /* writer must hold sock lock */
+	unsigned int		auxdata:1,	/* writer must hold sock lock */
+				origdev:1,
+				has_vnet_hdr:1,
 				tp_loss:1,
-				tp_tx_has_off:1,
-#ifdef CONFIG_TI_AUXDATA_SOCKOPT
-                ti_auxdata:1;
-#endif
+				tp_tx_has_off:1;
 	int			pressure;
 	int			ifindex;	/* bound device		*/
 	__be16			num;
 	struct packet_rollover	*rollover;
 	struct packet_mclist	*mclist;
-	atomic_long_t		mapped;
+	atomic_t		mapped;
 	enum tpacket_versions	tp_version;
 	unsigned int		tp_hdrlen;
 	unsigned int		tp_reserve;
@@ -144,32 +136,12 @@ struct packet_sock {
 	int			(*xmit)(struct sk_buff *skb);
 	struct packet_type	prot_hook ____cacheline_aligned_in_smp;
 	atomic_t		tp_drops ____cacheline_aligned_in_smp;
+	unsigned int		pkt_type;
 };
 
-static inline struct packet_sock *pkt_sk(struct sock *sk)
+static struct packet_sock *pkt_sk(struct sock *sk)
 {
 	return (struct packet_sock *)sk;
-}
-
-enum packet_sock_flags {
-	PACKET_SOCK_ORIGDEV,
-	PACKET_SOCK_AUXDATA,
-};
-
-static inline void packet_sock_flag_set(struct packet_sock *po,
-					enum packet_sock_flags flag,
-					bool val)
-{
-	if (val)
-		set_bit(flag, &po->flags);
-	else
-		clear_bit(flag, &po->flags);
-}
-
-static inline bool packet_sock_flag(const struct packet_sock *po,
-				    enum packet_sock_flags flag)
-{
-	return test_bit(flag, &po->flags);
 }
 
 #endif
