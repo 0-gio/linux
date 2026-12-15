@@ -5,16 +5,22 @@
 
 #include <clocksource/qcom-qtimer.h>
 
-#if defined(CONFIG_AVM_GENERIC_RTE)
-#include <avm/rte/rte.h>
-#else
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(4, 4, 0))
 #include <asm/avm_enh/avm_fiq_groups.h>
 #include <asm/avm_enh/avm_fiq.h>
 #include <asm/avm_enh/avm_fiq_os.h>
 #include <asm/avm_enh/avm_gic_fiq.h>
-#endif
 
 #include <linux/qcom_scm.h>
+#else
+#include <mach/avm_fiq.h>
+#include <mach/avm_gic.h>
+#include <mach/avm_gic_smc.h>
+#include <mach/avm_gic_fiq.h>
+#include <mach/avm_fiq_os.h>
+
+#include <soc/qcom/scm.h>
+#endif
 
 #include <asm/performance.h>
 

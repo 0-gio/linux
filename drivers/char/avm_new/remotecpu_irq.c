@@ -21,7 +21,6 @@
 #include <linux/kthread.h>
 
 #include "avm_sammel.h"
-#include <avm/compat/misc.h>
 #include <avm/event/event.h>
 
 #if defined(CONFIG_AVM_EVENTNODE_PUMA7)
@@ -54,7 +53,7 @@
 #define VAL_ENDIAN16(val)             (val)
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_X86) ---*/
 
-static DEFINE_SEMAPHORE_1(remotecpuirq_sema);
+static DEFINE_SEMAPHORE(remotecpuirq_sema);
 
 /**
  */
@@ -228,7 +227,6 @@ static void
 trigger_remotecpu_from_wq_context(struct work_struct *wq)
 {
 	unsigned int shift, val, irq;
-	int ret;
 
 	shift = ffs(INT_HOSTCPU_TO_REMOTECPU_MASK) - 1;
 
@@ -238,17 +236,15 @@ trigger_remotecpu_from_wq_context(struct work_struct *wq)
 #if defined(CONFIG_X86_PUMA7)
 			//send the irq as normal event-> hw mailbox will take care of irq
 			/*--- pr_err("[%s]: sending irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift); ---*/
-			ret = npcpu_appcpu_mbx_send_notification(
+			npcpu_appcpu_mbx_send_notification(
 				BOOTCFG_REG_SW_INT_SET, &val);
 #elif defined(CONFIG_MACH_PUMA7)
 			/*--- pr_err("[%s]: sending irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift); ---*/
-			ret = arm_atom_mbx_send_notification_over_hw_mbox(
+			arm_atom_mbx_send_notification_over_hw_mbox(
 				BOOTCFG_REG_SW_INT1_SET, &val);
 #else
 #  error Unknown platform.
 #endif
-			if (ret)
-				pr_err("Error sending irq %d to remote: %d\n", irq, ret);
 		}
 	}
 }
@@ -271,7 +267,22 @@ void trigger_remotecpuirq(unsigned int irq)
 	shift = ffs(INT_HOSTCPU_TO_REMOTECPU_MASK) - 1;
 	val = VAL_ENDIAN16(1U << (irq)) << shift;
 
-	if (test_and_set_bit(irq, &irq_bits) == 0)
-		schedule_work(&wq_trigger_remotecpu);
+	if (in_atomic()) {
+		/* im irq-context/ausgeschalteten irqs workqueue zum triggern verwenden */
+		if (test_and_set_bit(irq, &irq_bits) == 0) {
+			schedule_work(&wq_trigger_remotecpu);
+		}
+		return;
+	}
+#if defined(CONFIG_X86_PUMA7)
+	/*---pr_err("[%s]: sending irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift);---*/
+	//send the irq as normal event-> hw mailbox will take care of irq
+	npcpu_appcpu_mbx_send_notification(BOOTCFG_REG_SW_INT_SET, &val);
+#elif defined(CONFIG_MACH_PUMA7)
+	arm_atom_mbx_send_notification_over_hw_mbox(BOOTCFG_REG_SW_INT1_SET,
+						    &val);
+#else
+#  error Unknown platform.
+#endif
 }
 EXPORT_SYMBOL(trigger_remotecpuirq);

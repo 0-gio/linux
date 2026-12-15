@@ -2,9 +2,7 @@
 /* Copyright (c) 2007-2019 AVM GmbH <fritzbox_info@avm.de> */
 
 #if defined(CONFIG_AVM_FASTIRQ) && !defined(CONFIG_ARM_AVALANCHE_SOC)
-#if defined(CONFIG_AVM_GENERIC_RTE)
-#include <avm/rte/avm_fiq_groups.h>
-#elif defined(CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON)
+#if defined(CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON)
 #include <asm/avm_enh/avm_fiq_groups.h>
 #else
 #include <mach/avm_fiq_groups.h>
@@ -38,7 +36,6 @@
 #include <linux/kallsyms.h>
 #include <linux/sysrq.h>
 
-#include <avm/compat/misc.h>
 #include <avm/sammel/debug.h>
 
 #if defined(CONFIG_SMP) && defined(CONFIG_MIPS)

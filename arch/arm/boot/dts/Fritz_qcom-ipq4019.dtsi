@@ -68,7 +68,6 @@
 			console-size = <0x20000>;
 			pmsg-size = <0x20000>;
 			no-dump-oops;
-			ecc-size = <0x10>;
 		};
 	};
 

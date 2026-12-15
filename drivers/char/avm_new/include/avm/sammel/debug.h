@@ -10,14 +10,7 @@
 #include <linux/version.h>
 #include <linux/notifier.h>
 #include <linux/ratelimit.h>
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
-/* Linux < v5.15 does not ship a version of stdarg.h, therefore we
- * unfortunately have to use the user-space version for now. */
 #include <stdarg.h>
-#else
-#include <linux/stdarg.h>
-#endif
 
 /**
  * Debug-Funktion am Treiber anmelden
@@ -90,10 +83,10 @@ unsigned long get_taskstack_area(unsigned long addr, char *comm,
  */
 enum _avm_logger_flag {
 	logger_no_printk_trace = 0x1 << 0,
-	/* log-link also in /proc/avm/log_cr */
-	logger_log_cr_dir = 0x1 << 1,
-	/* log-link also in /proc/avm/log_sd */
-	logger_log_sd_dir = 0x1 << 2,
+	logger_log_cr_dir = 0x1
+			    << 1, /*--- log-link also in /proc/avm/log_cr ---*/
+	logger_log_sd_dir = 0x1
+			    << 2, /*--- log-link also in /proc/avm/log_sd ---*/
 };
 
 #if defined(CONFIG_PROC_FS)
@@ -150,7 +143,7 @@ static inline void avm_logger_close(void *handle)
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_PROC_FS) ---*/
 
 /*
- * Allows to inject information into the avm_oom_show_memstat stream.
+ * Allows to intject information into the avm_oom_show_memstat stream.
  *
  * This is called in an atomic context and possible during panic, so ensure
  * robust handling.

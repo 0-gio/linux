@@ -273,7 +273,7 @@ static void tffs_statistic(char *buf, unsigned int buflen, unsigned int reset)
  */
 static int tffsstat_show(struct seq_file *seq, void *data)
 {
-	no_printk(KERN_DEBUG "%s %p %p\n", __func__, seq->private, data);
+	/*--- printk("%s %p %p\n", __func__, seq->private, data); ---*/
 	if (seq->private) {
 		seq_printf(seq, "%s", (char *)seq->private);
 	}

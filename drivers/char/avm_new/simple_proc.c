@@ -41,7 +41,7 @@ static int simple_proc_file_show(struct seq_file *m, void *offset)
 static int simple_proc_file_open(struct inode *inode, struct file *file)
 {
 	unsigned int res;
-	struct simple_proc_file_internal *spf = pde_data(inode);
+	struct simple_proc_file_internal *spf = PDE_DATA(inode);
 
 	sp_debug_print(
 		"call open with simple_proc_file_entry %p: %s, priv=%p\n", spf,
@@ -66,7 +66,7 @@ static ssize_t simple_proc_file_write(struct file *file, const char *buffer,
 	size_t procfs_buffer_size;
 	struct simple_proc_file_internal *spf;
 
-	spf = pde_data(file->f_inode);
+	spf = PDE_DATA(file->f_inode);
 
 	if (spf->kernel_input == NULL) {
 		return -EFAULT;

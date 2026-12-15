@@ -4,8 +4,6 @@
 #include <linux/uaccess.h>
 #include <linux/module.h>
 #include <linux/version.h>
-#include <linux/cpumask.h>
-#include <linux/interrupt.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 #include <linux/dma-map-ops.h>
 #else
@@ -90,17 +88,6 @@ ssize_t time_to_ascii(time64_t local_time, char *buf, int len)
 		 day[tm.tm_wday], month[tm.tm_mon],
 		 tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_year + 1900);
 }
-
-int request_irq_on(int cpu, unsigned int irq,
-		   irq_handler_t handler, unsigned long irqflags,
-		   const char *devname, void *dev_id)
-{
-	const struct cpumask *mask = cpumask_of(cpu);
-
-	irq_set_affinity(irq, mask);
-	return request_irq(irq, handler, irqflags, devname, dev_id);
-}
-EXPORT_SYMBOL(request_irq_on);
 
 int register_simple_dma_device(struct device *dev, const char *name)
 {

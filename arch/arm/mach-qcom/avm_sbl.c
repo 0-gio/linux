@@ -12,7 +12,7 @@
 #include <linux/of_reserved_mem.h>
 #include <asm/avm_enh/avm_sbl.h>
 #if defined(CONFIG_OF_AVM_DT)
-#include <linux/of.h>
+#include <linux/of_fdt.h>
 #endif
 
 union sbl_boot_status *get_sbl_boot_status(void)
@@ -20,10 +20,8 @@ union sbl_boot_status *get_sbl_boot_status(void)
 #if defined(CONFIG_OF_AVM_DT)
 	union sbl_boot_status *sbl_status;
 	struct reserved_mem *rmem;
-	struct device_node *np;
 
-	np = of_find_node_by_name(NULL, "avm_sbl_boot_string");
-	rmem = of_reserved_mem_lookup(np);
+	rmem = fdt_get_reserved_mem_resource("avm_sbl_boot_string");
 	if (rmem) {
 		sbl_status = (union sbl_boot_status *)phys_to_virt(rmem->base);
 		return sbl_status;

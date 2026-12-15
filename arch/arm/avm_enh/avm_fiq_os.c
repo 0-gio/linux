@@ -30,6 +30,7 @@
 #include <linux/mutex.h>
 #include <linux/slab.h>
 #include <linux/interrupt.h>
+#include <avm/enh/irq_on.h>
 
 #include <asm/avm_enh/avm_fiq_os.h>
 #include <asm/mach_avm.h>

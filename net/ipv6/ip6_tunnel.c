@@ -885,7 +885,7 @@ static void ip4ip6_fmr_calc(struct in6_addr *dest,
 		}
 
 		/* rewrite destination address */
-		ipv6_addr_copy(&(*dest), &(fmr->ip6_prefix));
+		*dest = fmr->ip6_prefix;
 		memcpy(&dest->s6_addr[10], addr, sizeof(*addr));
 		dest->s6_addr16[7] = htons(psidbits >> (16 - psidlen));
 
@@ -1491,8 +1491,8 @@ static void ip6_tnl_link_config(struct ip6_tnl *t)
 static int
 ip6_tnl_change(struct ip6_tnl *t, const struct __ip6_tnl_parm *p)
 {
-	ipv6_addr_copy(&(t->parms.laddr), &(p->laddr));
-	ipv6_addr_copy(&(t->parms.raddr), &(p->raddr));
+	t->parms.laddr = p->laddr;
+	t->parms.raddr = p->raddr;
 	t->parms.flags = p->flags;
 	t->parms.hop_limit = p->hop_limit;
 	t->parms.encap_limit = p->encap_limit;

@@ -1,7 +1,7 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* SPDX-License-Identifier: GPL-2.0+ */
 
-#ifndef AVM_NEW_REBOOT_STATUS_PLATFORM_SCRPN_H
-#define AVM_NEW_REBOOT_STATUS_PLATFORM_SCRPN_H
+#ifndef __arch_avm_reboot_status_scrpn_h__
+#define __arch_avm_reboot_status_scrpn_h__
 
 #include <asm/reboot.h>
 #include <ar71xx_regs.h>
@@ -47,29 +47,32 @@ static int arch_scrpn_die_notifier(struct notifier_block *self,
 				   unsigned long cmd,
 				   void *ptr)
 {
-	struct die_args *args = (struct die_args *)ptr;
-	struct pt_regs *regs = args->regs;
-	static int die_counter;
+	if (cmd == DIE_OOPS) {
+		struct die_args *args = (struct die_args *)ptr;
+		struct pt_regs *regs = args->regs;
+		static int die_counter;
 
-	oops_enter();
+		oops_enter();
 
-	console_verbose();
-	bust_spinlocks(1);
+		console_verbose();
+		bust_spinlocks(1);
 
-	pr_info("%s[#%d]:\n", args->str, ++die_counter);
-	avm_stack_check(current);
-	show_registers(regs);
-	add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
-	trigger_all_cpu_backtrace();
+		pr_info("%s[#%d]:\n", args->str, ++die_counter);
+		avm_stack_check(current);
+		show_registers(regs);
+		add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
+		trigger_all_cpu_backtrace();
 
-	avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE);
+		avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE);
 
-	/* oops_exit triggers kmsg_dump() -> last chance to get infos
-	 * for panic-log */
-	oops_exit();
-	panic("Fatal exception %s",
-	      in_interrupt() ? "in interrupt" : "");
+		/* oops_exit triggers kmsg_dump() -> last chance to get infos
+		 * for panic-log */
+		oops_exit();
+		panic("Fatal exception %s",
+		      in_interrupt() ? "in interrupt" : "");
+	}
+	return NOTIFY_OK;
 }
 
 #define arch_die_notifier arch_scrpn_die_notifier
-#endif
+#endif /*--- #ifndef __arch_avm_reboot_status_scrpn_h__ ---*/

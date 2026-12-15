@@ -352,6 +352,26 @@ $struct{avm_event_boykott} = {
 ##########################################################################################
 #
 ##########################################################################################
+$struct{_avm_event_powerline_status} = {
+    "priority" => 10000,
+    "name" => "_avm_event_powerline_status",
+    "struct" => [
+        { "type" => "struct _avm_event_header", "name" => "event_header" },
+        { "type" => "enum ePLCState", "name" => "status" },
+    ]
+};
+
+$struct{avm_event_powerline_status} = {
+    "priority" => 10000,
+    "name" => "avm_event_powerline_status",
+    "struct" => [
+        { "type" => "enum ePLCState", "name" => "status" },
+    ]
+};
+
+##########################################################################################
+#
+##########################################################################################
 $struct{_avm_event_ambient_brightness} = {
     "priority" => 10000,
     "name" => "_avm_event_ambient_brightness",
@@ -490,6 +510,28 @@ $struct{avm_event_log} = {
         { "type" => "unsigned int",  "name" =>  "logpointer" },
         { "type" => "unsigned int",  "name" =>  "checksum" },
         { "type" => "unsigned int",  "name" =>  "rebootflag" },
+    ]
+};
+##########################################################################################
+#
+##########################################################################################
+$struct{_avm_event_remotewatchdog} = {
+    "priority" => 10000,
+    "name" => "_avm_event_remotewatchdog",
+    "struct" => [
+        { "type" => "struct _avm_event_header", "name" => "event_header" },
+        { "type" => "enum _avm_remote_wdt_cmd", "name" => "cmd" },
+        { "type" => "char", "name" => "name", "anzahl" => "16" },
+        { "type" => "unsigned int", "name" =>  "param" },
+    ]
+};
+$struct{avm_event_remotewatchdog} = {
+    "priority" => 10000,
+    "name" => "avm_event_remotewatchdog",
+    "struct" => [
+        { "type" => "enum _avm_remote_wdt_cmd", "name" => "cmd" },
+        { "type" => "char", "name" => "name", "anzahl" => "16" },
+        { "type" => "unsigned int", "name" =>  "param" },
     ]
 };
 ##########################################################################################
@@ -720,14 +762,6 @@ $struct{avm_event_ping} = {
     ]
 };
 
-$struct{avm_event_remote_shutdown} = {
-    "priority" => 10000,
-    "name" => "avm_event_remote_shutdown",
-    "struct" => [
-        { "type" => "struct {}", "name" => "dummy" },
-    ]
-};
-
 ##########################################################################################
 #
 ##########################################################################################
@@ -830,7 +864,6 @@ $struct{avm_event_tffs_paniclog} = {
         { "type" => "uint64_t", "name" => "buff_addr" },
         { "type" => "uint64_t", "name" => "len" },
         { "type" => "int32_t",  "name" => "crc" },
-        { "type" => "uint32_t", "name" => "reboot_status" },
     ]
 };
 
@@ -1226,7 +1259,7 @@ $struct{_avm_event_fax_file} = {
 	"struct" => [
         { "type" => "struct _avm_event_header", "name" => "header" },
         { "type" => "enum fax_file_event_type", "name" => "action" },
-        { "type" => "__s64", "name" => "date" }
+        { "type" => "__kernel_old_time_t", "name" => "date" }
     ]
 };
 
@@ -1235,7 +1268,7 @@ $struct{avm_event_fax_file} = {
     "name" => "avm_event_fax_file",
 	"struct" => [
         { "type" => "enum fax_file_event_type", "name" => "action" },
-        { "type" => "__s64", "name" => "date" }
+        { "type" => "__kernel_old_time_t", "name" => "date" }
     ]
 };
 

@@ -17,6 +17,7 @@
 #include <linux/platform_device.h>
 #include <linux/reboot.h>
 #include <linux/watchdog.h>
+#include <asm/mach_avm.h>
 #include <linux/interrupt.h>
 #include <linux/sched.h>
 #include <asm/cacheflush.h>
@@ -28,25 +29,29 @@
 #include <asm/system_misc.h>
 #include <linux/qcom_scm.h>
 
-#ifdef CONFIG_AVM_FASTIRQ
-#if defined(CONFIG_AVM_GENERIC_RTE)
-#include <avm/rte/avm_crash_handling.h>
-#include <avm/rte/avm_tz.h>
-#include <avm/rte/rte.h>
-#else
 #include <asm/avm_enh/avm_crash_handling.h>
+
+#ifdef CONFIG_AVM_FASTIRQ
+#ifdef CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON
 #include <asm/avm_enh/avm_tz.h>
 #include <asm/avm_enh/avm_gic.h>
 #include <asm/avm_enh/avm_fiq.h>
 #include <asm/avm_enh/avm_fiq_os.h>
 #include <asm/avm_enh/avm_gic_fiq.h>
 #include <asm/avm_enh/avm_fiq_groups.h>
+#else
+#include <mach/avm_tz.h>
+#include <mach/avm_gic.h>
+#include <mach/avm_fiq.h>
+#include <mach/avm_fiq_os.h>
+#include <mach/avm_gic_smc.h>
+#include <mach/avm_gic_fiq.h>
 #endif
 #endif
 
 #include <avm/rte/rte.h>
-#include <avm/enh/reboot_status.h>
 #include <avm/sammel/debug.h>
+#include <avm/compat/timer.h>
 #include "avm_sammel.h"
 #include "ar7wdt_private.h"
 
@@ -84,7 +89,9 @@ struct qcom_wdt {
 	int sec_wd_irq;
 };
 
+static struct timer_list WDTimer[NR_CPUS];
 static struct qcom_wdt *wdt;
+static atomic_t wdt_active;
 static atomic_t wdt_active_int;
 
 static spinlock_t wd_lock;
@@ -360,11 +367,6 @@ int get_wdt_int(void)
 	return wdt->non_sec_wd_irq;
 }
 
-int get_sec_wdt_int(void)
-{
-	return wdt->sec_wd_irq;
-}
-
 int is_wdt_int(int intNr)
 {
 	if (wdt && wdt->initialized)
@@ -550,22 +552,77 @@ void avm_die(void)
 
 /**
  */
+int ar7wdt_hw_is_wdt_running(void)
+{
+	return atomic_read(&wdt_active);
+}
+
+/**
+ */
 void ar7wdt_hw_deinit(void)
 {
 	/*--- pr_debug( "[qcom:watchdog] stop ...\n"); ---*/
 	if (wdt->initialized) {
 		writel(0, wdt->wdt_enable);
-		ar7wdt_hw_disable_noinit();
+		ar7wdt_hw_secure_wdt_disable();
+		atomic_set(&wdt_active, 0);
 	}
 }
 
-void ar7wdt_hw_trigger(void)
+/**
+ */
+void ar7wdt_hw_reboot(void)
 {
+	panic("%s: watchdog expired\n", __func__);
+}
+
+/**
+ */
+static void wd_timer_function(struct timer_list *_timer)
+{
+	/*--- printk(KERN_INFO"%s\n", __func__); ---*/
 	if (wdt->initialized) {
 		writel(1, wdt->wdt_reset);
 		atomic_set(&wd_count, wd_retry_count);
 		atomic_set(&wdt->wdt_busy, 0);
 	}
+}
+/**
+ * \brief: jede CPU per roundrobin triggern
+ */
+void ar7wdt_hw_trigger(void)
+{
+	unsigned int cpu, this_cpu, i;
+
+	if (!wdt->initialized) {
+		return;
+	}
+	if (atomic_read(&wdt->wdt_busy)) {
+		return;
+	}
+	this_cpu = get_cpu();
+	/*--- printk(KERN_INFO"[%s] trigger cpu=%u\n", __func__, wdt->act_wdt_cpu); ---*/
+	cpu = wdt->act_wdt_cpu;
+	for (i = 0; i < num_possible_cpus(); i++, cpu++) {
+		if (cpu >= num_possible_cpus())
+			cpu = 0;
+		if (!cpu_online(cpu)) {
+			continue;
+		}
+		atomic_set(&wdt->wdt_busy, cpu + 1);
+		if (cpu == this_cpu) {
+			wd_timer_function(0);
+			break;
+		}
+		WDTimer[cpu].expires = jiffies + 1;
+		del_timer(&WDTimer[cpu]);
+		add_timer_on(&WDTimer[cpu], cpu);
+		break;
+	}
+	put_cpu();
+	if (++cpu >= num_possible_cpus())
+		cpu = 0;
+	wdt->act_wdt_cpu = cpu;
 }
 EXPORT_SYMBOL(ar7wdt_hw_trigger);
 
@@ -867,13 +924,7 @@ static irqreturn_t wdt_bark_isr(int irq, void *arg)
 				unsigned int core;
 
 				pr_emerg(
-					"no exception or panic, it was the %s WD\n",
-					irq == wdt->non_sec_wd_irq ? "non-secure" : "secure");
-
-				if (irq == wdt->non_sec_wd_irq) {
-					pr_emerg("The last cpu which should have triggered the wdt was: %d\n",
-						wdt->act_wdt_cpu);
-				}
+					"no exception or panic, it was the WD\n");
 
 				reinit_GIC();
 
@@ -1118,7 +1169,7 @@ void register_secure_wdt_bark_irq(int irq, struct qcom_wdt *wdt)
 
 /**
  */
-void ar7wdt_hw_disable_noinit(void)
+void ar7wdt_hw_secure_wdt_disable(void)
 {
 #if defined(CONFIG_AVM_FASTIRQ)
 	/* Auch Secure Config Watchdog triggern */
@@ -1161,7 +1212,7 @@ static const u32 reg_offset_data_kpss[] = {
 void ar7wdt_hw_init(void)
 {
 	struct device_node *np = NULL;
-	int ret, i;
+	int ret, cpu, i;
 	uint32_t val;
 	struct resource irqres;
 
@@ -1317,6 +1368,7 @@ void ar7wdt_hw_init(void)
 		readl_relaxed(wdt->wdt_bark_time),
 		readl_relaxed(wdt->wdt_bite_time));
 
+	atomic_set(&wdt_active, 1);
 	atomic_set(&wdt_active_int, 0);
 #if defined(CONFIG_AVM_FASTIRQ)
 	/* Reconfigure Secure Watchdog */
@@ -1326,6 +1378,9 @@ void ar7wdt_hw_init(void)
 			__func__, 20, 40);
 	}
 #endif
+	for (cpu = 0; cpu < num_possible_cpus(); cpu++) {
+		timer_setup(&WDTimer[cpu], wd_timer_function, 0);
+	}
 
 	return;
 

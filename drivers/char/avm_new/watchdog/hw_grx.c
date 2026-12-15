@@ -62,6 +62,7 @@ static struct notifier_block nmi_nb[2] = {
 /**
  */
 struct grx_watchdog {
+	struct timer_list timer;
 	bool active;
 };
 
@@ -106,6 +107,35 @@ static void grxwdt_config(int cpu, int wd_irq, int timeout)
 
 /**
  */
+static void wd_timer_trigger(void)
+{
+	struct grx_watchdog *pwd = this_cpu_ptr(&WD);
+	unsigned long flags;
+
+	local_irq_save(flags);
+	if (pwd->active) {
+		grxwdt_stop();
+		grxwdt_start();
+	}
+	local_irq_restore(flags);
+}
+
+/**
+ * es werden soviel timer wie CPU's aufgesetzt
+ */
+static void wd_timer_function(unsigned long context __maybe_unused)
+{
+	struct grx_watchdog *pwd = this_cpu_ptr(&WD);
+
+	DBG_TRC("[%s]cpu = %d retrigger\n", __func__, smp_processor_id());
+	pwd->timer.expires += (HZ * 1);
+
+	wd_timer_trigger();
+	add_timer_on(&pwd->timer, smp_processor_id());
+}
+
+/**
+ */
 static void setup_watchog_per_cpu(void *irq)
 {
 	struct grx_watchdog *pwd;
@@ -115,9 +145,18 @@ static void setup_watchog_per_cpu(void *irq)
 	DBG_ERR("[grx:watchdog] start on cpu%x\n", cpu);
 	DBG_TRC("[%s]:[%d] irq= %d cpu = %d\n", __func__, __LINE__, wd_irq,
 		cpu);
-	pwd = this_cpu_ptr(&WD);
-	pwd->active = true;
+
+	pwd = per_cpu_ptr(&WD, cpu);
+
 	grxwdt_config(cpu, wd_irq, UINT_MAX);
+
+	init_timer(&pwd->timer);
+	pwd->timer.data = (unsigned long)pwd;
+	/*--- leicht zeitversetzt, damit bei Totalblockade nicht alle zur gleichen Zeit zuschlagen  ---*/
+	pwd->timer.expires = jiffies + (HZ * 1) + (cpu * HZ) / 5;
+	pwd->timer.function = wd_timer_function;
+	pwd->active = true;
+	add_timer_on(&pwd->timer, cpu);
 }
 
 /**
@@ -169,6 +208,7 @@ static void stop_per_cpu_wdt(void *data)
 
 	pwd = this_cpu_ptr(&WD);
 
+	del_timer(&pwd->timer);
 	DBG_ERR("[grx:watchdog] stop on cpu%x\n", smp_processor_id());
 	pwd->active = false;
 	grxwdt_stop();
@@ -193,6 +233,20 @@ void AVM_WATCHDOG_local_stop(void)
 
 /**
  */
+int ar7wdt_hw_is_wdt_running(void)
+{
+	return this_cpu_ptr(&WD)->active;
+}
+
+/**
+ * dummy
+ */
+void ar7wdt_hw_secure_wdt_disable(void)
+{
+}
+
+/**
+ */
 void ar7wdt_hw_deinit(void)
 {
 	int cpu;
@@ -204,18 +258,17 @@ void ar7wdt_hw_deinit(void)
 
 /**
  */
+void ar7wdt_hw_reboot(void)
+{
+	DBG_TRC("%s!!\n", __func__);
+	panic("%s: watchdog expired\n", __func__);
+}
+
+/**
+ */
 void ar7wdt_hw_trigger(void)
 {
-	struct grx_watchdog *pwd;
-	unsigned long flags;
-
-	local_irq_save(flags);
-	pwd = this_cpu_ptr(&WD);
-	if (pwd->active) {
-		grxwdt_stop();
-		grxwdt_start();
-	}
-	local_irq_restore(flags);
+	wd_timer_trigger();
 }
 EXPORT_SYMBOL(ar7wdt_hw_trigger);
 
@@ -236,7 +289,7 @@ static int nmi_notify_first(struct notifier_block *self,
 		for (;;)
 			;
 	}
-	ar7wdt_hw_trigger();
+	wd_timer_trigger();
 	bust_spinlocks(1);
 	avm_set_reset_status(RS_NMIWATCHDOG);
 	avm_tick_jiffies_update();

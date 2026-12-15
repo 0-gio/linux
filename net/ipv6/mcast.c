@@ -161,7 +161,7 @@ int ipv6_sock_mc_join(struct sock *sk, int ifindex, const struct in6_addr *addr)
 		return -ENOMEM;
 
 	mc_lst->next = NULL;
-	ipv6_addr_copy(&(mc_lst->addr), &(*addr));
+	mc_lst->addr = *addr;
 
 	if (ifindex == 0) {
 		struct rt6_info *rt;
@@ -393,8 +393,7 @@ int ip6_mc_source(int add, int omode, struct sock *sk,
 		ip6_mc_del_src(idev, group, omode, 1, source, 1);
 
 		for (j = i+1; j < psl->sl_count; j++)
-			ipv6_addr_copy(&(psl->sl_addr[j - 1]),
-				       &(psl->sl_addr[j]));
+			psl->sl_addr[j-1] = psl->sl_addr[j];
 		psl->sl_count--;
 		err = 0;
 		goto done;
@@ -420,8 +419,7 @@ int ip6_mc_source(int add, int omode, struct sock *sk,
 		newpsl->sl_count = count - IP6_SFBLOCK;
 		if (psl) {
 			for (i = 0; i < psl->sl_count; i++)
-				ipv6_addr_copy(&(newpsl->sl_addr[i]),
-					       &(psl->sl_addr[i]));
+				newpsl->sl_addr[i] = psl->sl_addr[i];
 			sock_kfree_s(sk, psl, IP6_SFLSIZE(psl->sl_max));
 		}
 		pmc->sflist = psl = newpsl;
@@ -433,8 +431,8 @@ int ip6_mc_source(int add, int omode, struct sock *sk,
 			goto done;
 	}
 	for (j = psl->sl_count-1; j >= i; j--)
-		ipv6_addr_copy(&(psl->sl_addr[j + 1]), &(psl->sl_addr[j]));
-	ipv6_addr_copy(&(psl->sl_addr[i]), &(*source));
+		psl->sl_addr[j+1] = psl->sl_addr[j];
+	psl->sl_addr[i] = *source;
 	psl->sl_count++;
 	err = 0;
 	/* update the interface list */
@@ -730,7 +728,7 @@ static void mld_add_delrec(struct inet6_dev *idev, struct ifmcaddr6 *im)
 	spin_lock_init(&pmc->mca_lock);
 	pmc->idev = im->idev;
 	in6_dev_hold(idev);
-	ipv6_addr_copy(&(pmc->mca_addr), &(im->mca_addr));
+	pmc->mca_addr = im->mca_addr;
 	pmc->mca_crcount = idev->mc_qrv;
 	pmc->mca_sfmode = im->mca_sfmode;
 	if (pmc->mca_sfmode == MCAST_INCLUDE) {
@@ -837,7 +835,7 @@ static struct ifmcaddr6 *mca_alloc(struct inet6_dev *idev,
 
 	setup_timer(&mc->mca_timer, igmp6_timer_handler, (unsigned long)mc);
 
-	ipv6_addr_copy(&(mc->mca_addr), &(*addr));
+	mc->mca_addr = *addr;
 	mc->idev = idev; /* reference taken by caller */
 	mc->mca_users = 1;
 	/* mca_stamp should be updated upon changes */
@@ -1688,7 +1686,7 @@ static struct sk_buff *add_grhead(struct sk_buff *skb, struct ifmcaddr6 *pmc,
 	pgr->grec_type = type;
 	pgr->grec_auxwords = 0;
 	pgr->grec_nsrcs = 0;
-	ipv6_addr_copy(&(pgr->grec_mca), &(pmc->mca_addr));	/* structure copy */
+	pgr->grec_mca = pmc->mca_addr;	/* structure copy */
 	pmr = (struct mld2_report *)skb_transport_header(skb);
 	pmr->mld2r_ngrec = htons(ntohs(pmr->mld2r_ngrec)+1);
 	*ppgr = pgr;
@@ -1773,7 +1771,7 @@ static struct sk_buff *add_grec(struct sk_buff *skb, struct ifmcaddr6 *pmc,
 		if (!skb)
 			return NULL;
 		psrc = (struct in6_addr *)skb_put(skb, sizeof(*psrc));
-		ipv6_addr_copy(&(*psrc), &(psf->sf_addr));
+		*psrc = psf->sf_addr;
 		scount++; stotal++;
 		if ((type == MLD2_ALLOW_NEW_SOURCES ||
 		     type == MLD2_BLOCK_OLD_SOURCES) && psf->sf_crcount) {
@@ -1998,7 +1996,7 @@ static void igmp6_send(struct in6_addr *addr, struct net_device *dev, int type)
 	hdr = (struct mld_msg *) skb_put(skb, sizeof(struct mld_msg));
 	memset(hdr, 0, sizeof(struct mld_msg));
 	hdr->mld_type = type;
-	ipv6_addr_copy(&(hdr->mld_mca), &(*addr));
+	hdr->mld_mca = *addr;
 
 	hdr->mld_cksum = csum_ipv6_magic(saddr, snd_addr, len,
 					 IPPROTO_ICMPV6,
@@ -2199,7 +2197,7 @@ static int ip6_mc_add1_src(struct ifmcaddr6 *pmc, int sfmode,
 		if (!psf)
 			return -ENOBUFS;
 
-		ipv6_addr_copy(&(psf->sf_addr), &(*psfsrc));
+		psf->sf_addr = *psfsrc;
 		if (psf_prev) {
 			psf_prev->sf_next = psf;
 		} else

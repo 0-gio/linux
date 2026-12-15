@@ -5,7 +5,7 @@
 
 #include <linux/vmalloc.h>
 #include <linux/mtd/mtd.h>
-#include <linux/blkdev.h>
+#include <linux/genhd.h>
 #include <linux/zlib.h>
 #include <linux/of.h>
 #include <linux/delay.h>
@@ -14,20 +14,19 @@
 #include <linux/version.h>
 
 #include <avm/enh/prom_config.h>
+#include <avm/enh/prom_config_legacy.h>
 #include "prom_config_internal.h"
 
-#define AVM_PROM_DEVICEWAIT_MS 5000
+#define AVM_PROM_DEVICEWAIT_MS 1000
 
 struct config_data {
 	loff_t offset;
 	size_t size;
-	size_t hdrsize;
 	enum avm_prom_config_type zipped_src_type;
 
 	// Flags
 	unsigned int is_present : 1;
 	unsigned int has_zipped_src : 1;
-	unsigned int is_zipped : 1;
 	unsigned int procfs_export : 1;
 	unsigned int is_aligned : 1;
 };
@@ -36,44 +35,34 @@ struct config_data {
 //
 // It will be filled by load_config. If a non-zipped config
 // is found on-disk the has_zipped_src flag is cleared.
-static struct config_data configs[AVM_PROM_MAX_TYPE] = {
-	[AVM_PROM_WLAN]   = {
+static struct config_data configs[AVM_PROM_NUM_TYPES] = {
+	[WLAN]   = {
 		.procfs_export   = 1,
 		.has_zipped_src  = 1,
 		.zipped_src_type = WLAN_ZIP
 	},
-	[AVM_PROM_WLAN2]  = {
+	[WLAN2]  = {
 		.procfs_export   = 1,
 		.has_zipped_src  = 1,
 		.zipped_src_type = WLAN2_ZIP
 	},
-	[AVM_PROM_WLAN3]  = {
+	[WLAN3]  = {
 		.procfs_export   = 1,
 		.has_zipped_src  = 1,
 		.zipped_src_type = WLAN3_ZIP
 	},
-	[AVM_PROM_WLAN4]  = {
-		.procfs_export   = 1,
-		.has_zipped_src  = 1,
-		.zipped_src_type = WLAN4_ZIP
-	},
-	[AVM_PROM_DECT]           = { .procfs_export = 1, },
-	[AVM_PROM_ZERTIFIKATE]    = { .procfs_export = 1, },
-	[AVM_PROM_DOCSIS]         = { .procfs_export = 1, },
-	[AVM_PROM_DSL]            = { .procfs_export = 1, },
-	[AVM_PROM_FINAL]          = { .procfs_export = 1, },
-	[AVM_PROM_PRODCERT1]      = { .procfs_export = 1, .is_aligned = 1 },
-	[AVM_PROM_PRODCERT2]      = { .procfs_export = 1, .is_aligned = 1 },
-	[AVM_PROM_PRODCERT3]      = { .procfs_export = 1, .is_aligned = 1 },
-	[AVM_PROM_PRODCERT4]      = { .procfs_export = 1, .is_aligned = 1 },
-	[AVM_PROM_PRODENV]        = { .procfs_export = 1, .is_aligned = 1 },
-	[AVM_PROM_AVMZERTIFIKATE] = { .procfs_export = 1, },
-	[AVM_PROM_LRWPAN]         = { .procfs_export = 1, },
-	[AVM_PROM_FIBER]          = {
-		.procfs_export   = 1,
-		.has_zipped_src  = 1,
-		.zipped_src_type = FIBER_ZIP
-	},
+	[DECT]           = { .procfs_export = 1, },
+	[ZERTIFIKATE]    = { .procfs_export = 1, },
+	[DOCSIS]         = { .procfs_export = 1, },
+	[DSL]            = { .procfs_export = 1, },
+	[FINAL]          = { .procfs_export = 1, },
+	[PRODCERT1]      = { .procfs_export = 1, .is_aligned = 1 },
+	[PRODCERT2]      = { .procfs_export = 1, .is_aligned = 1 },
+	[PRODCERT3]      = { .procfs_export = 1, .is_aligned = 1 },
+	[PRODCERT4]      = { .procfs_export = 1, .is_aligned = 1 },
+	[PRODENV]        = { .procfs_export = 1, .is_aligned = 1 },
+	[AVMZERTIFIKATE] = { .procfs_export = 1, },
+	[LRWPAN]         = { .procfs_export = 1, },
 };
 
 static struct avm_prom_config_device *avm_prom_config_device;
@@ -89,14 +78,14 @@ static bool avm_prom_config_device_ready(void)
 
 static bool avm_prom_type_is_valid(int type)
 {
-	return type >= 0 && type < AVM_PROM_MAX_TYPE;
+	return type >= 0 && type < AVM_PROM_NUM_TYPES;
 }
 
 int avm_prom_is_config_available(enum avm_prom_config_type type)
 {
 	struct config_data *config;
 
-	if (type >= AVM_PROM_MAX_TYPE)
+	if (type >= AVM_PROM_NUM_TYPES)
 		return 0;
 
 	config = &configs[type];
@@ -499,7 +488,7 @@ static void avm_prom_create_files(enum avm_prom_config_type type)
 
 	BUG_ON(!avm_prom_type_is_valid(type));
 
-	for (i = 0; i < AVM_PROM_MAX_TYPE; i++) {
+	for (i = 0; i < AVM_PROM_NUM_TYPES; i++) {
 		const struct config_data *c = &configs[i];
 
 		if (c->has_zipped_src && c->zipped_src_type == type) {
@@ -516,41 +505,22 @@ static void avm_prom_create_files(enum avm_prom_config_type type)
 
 static int avm_prom_load_config_entry(loff_t offset)
 {
-	union {
-		struct avm_prom_config_hdr v2;
-		struct avm_prom_config_hdr_v3 v3;
-	} hdr;
-	ssize_t len, hdrsize;
-	bool is_zipped;
-	struct avm_prom_config_hdr_head *head =
-				(struct avm_prom_config_hdr_head *)&hdr;
+	struct avm_prom_config_hdr hdr;
+	ssize_t len = 0;
 	struct config_data *config;
 	int ret;
 
-	BUILD_BUG_ON(sizeof(hdr.v2) != 4 || sizeof(hdr.v3) != 8);
-	ret = avm_prom_read(offset, &hdr, sizeof(hdr.v2));
+	BUILD_BUG_ON(sizeof(struct avm_prom_config_hdr) != 4);
+	ret = avm_prom_read(offset, &hdr, sizeof(hdr));
 	if (ret < 0)
 		return ret;
-	if (ret != sizeof(hdr.v2))
+	if (ret != sizeof(hdr))
 		return -EIO;
 
-	switch (head->version) {
+	switch (hdr.version) {
 	case 1: // FALL THROUGH
 	case 2:
-		hdrsize = sizeof(hdr.v2);
-		len = be16_to_cpu(hdr.v2.len);
-		is_zipped = false;
-		break;
-	case 3:
-		ret = avm_prom_read(offset, &hdr, sizeof(hdr.v3));
-		if (ret < 0)
-			return ret;
-		if (ret != sizeof(hdr.v3))
-			return -EIO;
-		hdrsize = sizeof(hdr.v3);
-		len = be32_to_cpu(hdr.v3.len);
-		is_zipped = be16_to_cpu(hdr.v3.cal_options) &
-						AVM_CAL_OPTION_COMPRESSED;
+		len = be16_to_cpu(hdr.len);
 		break;
 	case 0xFF:
 		return -ENOENT;
@@ -558,27 +528,26 @@ static int avm_prom_load_config_entry(loff_t offset)
 		return -EINVAL;
 	}
 
-	if (head->type >= AVM_PROM_MAX_TYPE)
+	if (hdr.type >= AVM_PROM_NUM_TYPES)
 		return -EINVAL;
 
-	config = &configs[head->type];
+	config = &configs[hdr.type];
 
 	// We already loaded a config with this type
 	if (config->is_present)
 		return -EBUSY;
 
-	config->offset = offset + hdrsize;
+	config->offset = offset + sizeof(hdr);
 	config->size = len;
-	config->hdrsize = hdrsize;
 	config->is_present = 1;
 	config->has_zipped_src = 0;
-	config->is_zipped = is_zipped;
+
 	pr_debug("Add entry ofs=0x%llx type=%d size=0x%zx\n",
-	       config->offset, head->type, config->size);
+	       config->offset, hdr.type, config->size);
 
-	avm_prom_create_files(head->type);
+	avm_prom_create_files(hdr.type);
 
-	return head->type;
+	return hdr.type;
 }
 
 ssize_t avm_prom_raw_read_config(loff_t offset, void *buf, size_t len)
@@ -615,7 +584,7 @@ static void __avm_prom_load_config_devicetree(struct work_struct *work)
 	struct avm_prom_config_device *prom_dev;
 	int count, i, ret;
 	const __be32 *dev_offsets_be;
-	u32 dev_offsets[AVM_PROM_MAX_TYPE];
+	u32 dev_offsets[AVM_PROM_NUM_TYPES];
 
 	if (!of_have_populated_dt() || !of_chosen)
 		pr_err("Don't have chosen node in DT\n");
@@ -735,7 +704,7 @@ static int avm_prom_load_config_packed(struct avm_prom_config_device *promdev,
 			return type;
 		}
 
-		offset += configs[type].hdrsize + configs[type].size;
+		offset += sizeof(struct avm_prom_config_hdr) + configs[type].size;
 		if (configs[type].is_aligned)
 			offset = avm_prom_align(locat, offset);
 	}
@@ -785,7 +754,7 @@ static ssize_t avm_prom_get_config_raw_alloc(enum avm_prom_config_type type,
 	size_t len, pos;
 	ssize_t ret;
 
-	if (type >= AVM_PROM_MAX_TYPE)
+	if (type >= AVM_PROM_NUM_TYPES)
 		return -EINVAL;
 
 	config = &configs[type];
@@ -934,23 +903,20 @@ static ssize_t avm_prom_get_config_zip_alloc(enum avm_prom_config_type type,
 					     void **buf, size_t max_len)
 {
 	struct config_data *config;
-	enum avm_prom_config_type zipped_type;
 	ssize_t ret, zipped_size;
 	void *zipped_buf = NULL;
 
-	if (type >= AVM_PROM_MAX_TYPE)
+	if (type >= AVM_PROM_NUM_TYPES)
 		return -EINVAL;
 
 	config = &configs[type];
 
 	// Not a zip file, so we can just use the raw read
-	if (!config->has_zipped_src && !config->is_zipped)
+	if (!config->has_zipped_src)
 		return -EINVAL;
 
-	zipped_type = config->is_zipped ? type : config->zipped_src_type;
-
 	// Read zipped buf into temporary buffer
-	zipped_size = avm_prom_get_config_raw_alloc(zipped_type,
+	zipped_size = avm_prom_get_config_raw_alloc(config->zipped_src_type,
 							 &zipped_buf, 0);
 	if (zipped_size < 0)
 		return zipped_size;
@@ -968,12 +934,12 @@ avm_prom_get_config_internal_alloc(enum avm_prom_config_type type, void **buf,
 	struct config_data *config;
 	ssize_t ret;
 
-	if (type >= AVM_PROM_MAX_TYPE)
+	if (type >= AVM_PROM_NUM_TYPES)
 		return -EINVAL;
 
 	config = &configs[type];
 
-	if (config->has_zipped_src || config->is_zipped)
+	if (config->has_zipped_src)
 		ret = avm_prom_get_config_zip_alloc(type, buf, max_len);
 	else
 		ret = avm_prom_get_config_raw_alloc(type, buf, max_len);

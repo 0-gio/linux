@@ -29,19 +29,6 @@
 		subrevision = "2";
 	};
 
-	avm-portinfo {
-		p1 {
-			ifname = "eth0";
-			case_label = "LAN1";
-			description = "ipq40xx_1G_p1";
-		};
-		p2 {
-			ifname = "eth1";
-			case_label = "LAN2";
-			description = "ipq40xx_1G_p2";
-		};
-	};
-
 	soc {
 		#address-cells = <1>;
 		#size-cells = <1>;

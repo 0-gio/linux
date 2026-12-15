@@ -3,9 +3,7 @@
 #ifndef _AVM_SAMMEL_H_
 #define _AVM_SAMMEL_H_
 
-#include <linux/swap.h>
 #include <linux/version.h>
-#include <avm/compat/misc.h>
 #include <avm/rte/rte.h>
 
 /*--- #define AVM_LED_DEBUG ---*/
@@ -21,6 +19,11 @@ void avm_factory_reset_init(void);
  * ar7wdt_main.c
  */
 void set_watchdog_in_progress(void);
+
+/**
+ * avm_page_statistic.c
+ */
+void show_avm_page_statistic(bool complete);
 
 /**
  * avm_oom_status.c
@@ -80,7 +83,5 @@ void avm_stack_check(struct task_struct *task);
 #define _oom_score(task, totalpages) \
 	_oom_normalize(oom_badness(task, NULL, NULL, totalpages), totalpages)
 #endif
-
-#define oom_score(task) _oom_score(task, totalram_pages() + total_swap_pages)
 
 #endif /*--- #ifmdef _AVM_SAMMEL_H_ ---*/

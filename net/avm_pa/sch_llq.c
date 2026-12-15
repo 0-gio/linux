@@ -220,12 +220,9 @@ static struct llq_class *llq_classify(struct sk_buff *skb, struct Qdisc *sch)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 13, 0)
 	if (llq->filter_list &&
 	    tc_classify(skb, llq->filter_list, &res, false) == 0) {
-#elif LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
-	if (llq->filter_list &&
-	    tcf_classify(skb, llq->filter_list, &res, false) == 0) {
 #else
 	if (llq->filter_list &&
-	    tcf_classify(skb, llq->block, llq->filter_list, &res, false) == 0) {
+	    tcf_classify(skb, llq->filter_list, &res, false) == 0) {
 #endif
 		cl = llq_find(res.classid, sch);
 		if (cl != 0)
@@ -1197,11 +1194,7 @@ static void llq_class_unlink(struct Qdisc *sch, struct llq_class *cl)
 	llq_trace("llq_remove: end");
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 12, 0)
 static int llq_delete(struct Qdisc *sch, unsigned long arg)
-#else
-static int llq_delete(struct Qdisc *sch, unsigned long arg, struct netlink_ext_ack *extack)
-#endif
 {
 	struct llq_class *cl = (struct llq_class *)arg;
 

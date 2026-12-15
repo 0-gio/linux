@@ -49,14 +49,16 @@ our $prefix = "avm_event_";
 # 0x1001A: Erweiterung avm_event_id_fiber_set_arch, avm_event_id_fiber_get_arch (JZ-67871)
 # 0x1001B: Erweiterung enum wlan_info_special: STATUS_WPS_STOP (JZ-75951)
 # 0x1001C: avm_event_id_telephony_outgoing_call
-# 0x1001D: Entfernung von avm_event_id_powerline_status (JZ-130418)
 ##########################################################################################
-our $version = 0x0001001D;
+our $version = 0x0001001C;
 
 ##########################################################################################
 # includes
 ##########################################################################################
 @includes = (
+#        { "file" => "endian.h", "local" => "no" },
+#        { "file" => "stdint.h", "local" => "no" },
+#        { "file" => "sys/time.h", "local" => "no" },
         { "file" => "linux/types.h", "local" => "no" },
         { "file" => "linux/if.h", "local" => "yes", "kernel" => "yes" },
         { "ifndef" => "AVM_LED_INTERNAL", "file" => "avm/event/led.h", "local" => "no", "kernel" => "yes" },
@@ -126,6 +128,7 @@ our $version = 0x0001001D;
 ##########################################################################################
 @static_defs = (
     { "internal" =>"yes", "local" => "yes", "kernel" => "yes", "defs" => "static inline const char *get_enum__led_event_name(enum _led_event led) { return \"\"; }" },
+    { "defs" => "typedef __kernel_long_t __kernel_old_time_t;" },
 );
 
 
@@ -290,5 +293,7 @@ sub input_params_init {
     print STDERR "[avm_dist_event_input_params_init] " . ( $#defs + 1) . " defined defined\n";
     print STDERR "[avm_dist_event_input_params_init] " . ( $#includes + 1) . " includes defined\n";
 }
+
+
 
 1;

@@ -408,7 +408,7 @@ struct nand_flash_dev qspinand_flash_ids[] = {
 		SZ_2K, SZ_512, SZ_128K, 0, 3, 128, NAND_ECC_INFO(8, SZ_512), 0},
 	{"W25N01GWZEJG SPI NAND 1G 1.8V",
 		{ .id = {0xef, 0xba} },
-		SZ_2K, SZ_128, SZ_128K, 0, 2, 64, NAND_ECC_INFO(4, SZ_512), 0},
+		SZ_2K, SZ_256, SZ_128K, 0, 2, 64, NAND_ECC_INFO(4, SZ_512), 0},
 	{"W25N02JWZEIF SPI NAND 2G 1.8V",
 		{ .id = {0xef, 0xbf} },
 		SZ_2K, SZ_256, SZ_128K, 0, 2, 64, NAND_ECC_INFO(4, SZ_512), 0},
@@ -2068,20 +2068,6 @@ static void post_command(struct qcom_nand_host *host, int command)
 	}
 }
 
-const char *parse_submit_error(int err)
-{
-	switch (err) {
-	case -ETIMEDOUT:
-		return "Timeout";
-	case -ENOMEM:
-		return "Out of memory";
-	case -EINVAL:
-		return "Invalid descriptor";
-	default:
-		return "Unspecified error";
-	}
-}
-
 /*
  * Implements chip->cmdfunc. It's  only used for a limited set of commands.
  * The rest of the commands wouldn't be called by upper layers. For example,
@@ -2154,8 +2140,8 @@ static void qcom_nandc_command(struct mtd_info *mtd, unsigned int command,
 		ret = submit_descs(nandc);
 		if (ret)
 			dev_err(nandc->dev,
-				"%s: failure submitting descs for command %d: %s\n",
-				__func__, command, parse_submit_error(ret));
+				"failure submitting descs for command %d\n",
+				command);
 	}
 	free_descs(nandc);
 
@@ -2226,11 +2212,8 @@ static int check_flash_errors(struct qcom_nand_host *host, int cw_cnt)
 	for (i = 0; i < cw_cnt; i++) {
 		u32 flash = le32_to_cpu(nandc->reg_read_buf[i]);
 
-		if (flash & (FS_OP_ERR | FS_MPU_ERR)) {
-			dev_err(nandc->dev, "%s: NAND controller encountered error\n",
-				__func__);
+		if (flash & (FS_OP_ERR | FS_MPU_ERR))
 			return -EIO;
-		}
 	}
 
 	return 0;
@@ -2437,8 +2420,7 @@ static int nandc_read_page_raw(struct mtd_info *mtd, struct nand_chip *chip,
 
 	ret = submit_descs(nandc);
 	if (ret)
-		dev_err(nandc->dev, "%s: failure to read raw page: %s\n",
-			__func__, parse_submit_error(ret));
+		dev_err(nandc->dev, "failure to read raw page\n");
 
 	free_descs(nandc);
 
@@ -2450,9 +2432,6 @@ static int nandc_read_page_raw(struct mtd_info *mtd, struct nand_chip *chip,
 			status_buf_parse_size);
 #endif
 		ret = check_flash_errors(host, last_step - start_step);
-		if (ret < 0)
-			dev_err(nandc->dev, "%s: Error while checkig results\n",
-				__func__);
 	}
 
 	return 0;
@@ -2610,11 +2589,8 @@ static int parse_read_errors(struct qcom_nand_host *host, u8 *data_buf,
 			oob_buf += oob_len + ecc->bytes;
 	}
 
-	if (flash_op_err) {
-		dev_err(nandc->dev, "%s: NAND controller encountered error\n",
-			__func__);
+	if (flash_op_err)
 		return -EIO;
-	}
 
 	if (!uncorrectable_err_cws)
 		return max_bitflips;
@@ -2761,8 +2737,7 @@ static int read_page_ecc(struct mtd_info *mtd, struct qcom_nand_host *host,
 
 	ret = submit_descs(nandc);
 	if (ret)
-		dev_err(nandc->dev, "%s: failure to read page/oob: %s\n",
-			__func__, parse_submit_error(ret));
+		dev_err(nandc->dev, "failure to read page/oob\n");
 
 	free_descs(nandc);
 
@@ -2772,13 +2747,9 @@ static int read_page_ecc(struct mtd_info *mtd, struct qcom_nand_host *host,
 	parse_status_buf(nandc, nandc->status_buf,
 			status_buf_parse_size);
 #endif
-	if (!ret) {
+	if (!ret)
 		ret = parse_read_errors(host, data_buf_start, oob_buf_start,
 					false, page);
-		if (ret < 0)
-			dev_err(nandc->dev, "%s: Error while checking results\n",
-				__func__);
-	}
 
 	return ret;
 }
@@ -2831,8 +2802,7 @@ static int copy_last_cw(struct qcom_nand_host *host, int page)
 
 	ret = submit_descs(nandc);
 	if (ret)
-		dev_err(nandc->dev, "%s: failed to copy last codeword: %s\n",
-			__func__, parse_submit_error(ret));
+		dev_err(nandc->dev, "failed to copy last codeword\n");
 
 	free_descs(nandc);
 
@@ -2843,9 +2813,6 @@ static int copy_last_cw(struct qcom_nand_host *host, int page)
 						true, page);
 		else
 			ret = check_flash_errors(host, 1);
-		if (ret < 0)
-			dev_err(nandc->dev, "%s: Error while checking results\n",
-			__func__);
 	}
 
 	return ret;
@@ -3100,8 +3067,7 @@ static int qcom_nandc_write_page(struct mtd_info *mtd, struct nand_chip *chip,
 
 	ret = submit_descs(nandc);
 	if (ret)
-		dev_err(nandc->dev, "%s: failure to write page: %s\n",
-			__func__, parse_submit_error(ret));
+		dev_err(nandc->dev, "failure to write page\n");
 
 	free_descs(nandc);
 	return ret;
@@ -3169,8 +3135,7 @@ static int qcom_nandc_write_page_raw(struct mtd_info *mtd,
 
 	ret = submit_descs(nandc);
 	if (ret)
-		dev_err(nandc->dev, "%s: failure to write raw page: %s\n",
-			__func__, parse_submit_error(ret));
+		dev_err(nandc->dev, "failure to write raw page\n");
 
 	free_descs(nandc);
 
@@ -3229,17 +3194,13 @@ static int qcom_nandc_write_oob(struct mtd_info *mtd, struct nand_chip *chip,
 	free_descs(nandc);
 
 	if (ret) {
-		dev_err(nandc->dev, "%s: failure to write oob: %s\n",
-			__func__, parse_submit_error(ret));
+		dev_err(nandc->dev, "failure to write oob\n");
 		return -EIO;
 	}
 
 	chip->cmdfunc(mtd, NAND_CMD_PAGEPROG, -1, -1);
 
 	status = chip->waitfunc(mtd, chip);
-	if (status & NAND_STATUS_FAIL)
-		dev_err(nandc->dev, "%s: Flash status is NAND_STATUS_FAIL\n",
-			__func__);
 
 	return status & NAND_STATUS_FAIL ? -EIO : 0;
 }
@@ -3318,17 +3279,13 @@ static int qcom_nandc_block_markbad(struct mtd_info *mtd, loff_t ofs)
 	free_descs(nandc);
 
 	if (ret) {
-		dev_err(nandc->dev, "%s: failure to update BBM: %s\n",
-			__func__, parse_submit_error(ret));
+		dev_err(nandc->dev, "failure to update BBM\n");
 		return -EIO;
 	}
 
 	chip->cmdfunc(mtd, NAND_CMD_PAGEPROG, -1, -1);
 
 	status = chip->waitfunc(mtd, chip);
-	if (status & NAND_STATUS_FAIL)
-		dev_err(nandc->dev, "%s: Flash status is NAND_STATUS_FAIL\n",
-			__func__);
 
 	return status & NAND_STATUS_FAIL ? -EIO : 0;
 }

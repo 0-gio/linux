@@ -41,11 +41,11 @@ $enum{_avm_event_id} = {
         { "name" => "avm_event_id_temperature", "value" => "28" },
         { "name" => "avm_event_id_cpu_idle", "value" => "29" },
         { "name" => "avm_event_id_powermanagment_status", "value" => "30" },
-        # avm_event_id_powerline_status (31) is no more in use
+        { "name" => "avm_event_id_powerline_status", "value" => "31" },
         { "name" => "avm_event_id_ethernet_connect_status", "value" => "33" },
         { "name" => "avm_event_id_powermanagment_remote", "value" => "34" },
         { "name" => "avm_event_id_log", "value" => "35" },
-        # avm_event_id_remotewatchdog (36) is no longer used
+        { "name" => "avm_event_id_remotewatchdog", "value" => "36" },
         { "name" => "avm_event_id_rpc", "value" => "37" },
         { "name" => "avm_event_id_remotepcmlink", "value" => "38" },
         { "name" => "avm_event_id_piglet", "value" => "39" },
@@ -164,7 +164,6 @@ $enum{_avm_event_push_button_key} = {
         { "name" => "avm_event_push_button_lan_pairing_off", "value" => "114" },
         { "name" => "avm_event_push_button_lrwpan_pairing", "value" => "115" },
         { "name" => "avm_event_push_button_lrwpan_pairing_off", "value" => "116" },
-        { "name" => "avm_event_push_button_connect_methode7", "value" => "117" },
         { "name" => "avm_event_push_button_last" },
     ],
 };
@@ -353,7 +352,6 @@ $enum{avm_event_msg_type} = {
         { "name" => "avm_event_remote_source_trigger_request_type", "value" => "3" },
         { "name" => "avm_event_ping_type",                          "value" => "4" },
         { "name" => "avm_event_tffs_type",                          "value" => "5" },
-        { "name" => "avm_event_remote_shutdown_type",               "value" => "6" },
     ]
 };
 
@@ -365,6 +363,15 @@ $enum{avm_event_firmware_type} = {
         { "name" => "fritz_dect_repeater",              "value" => "2" },
         { "name" => "fritz_plug_switch",                "value" => "3" },
         { "name" => "fritz_hkr",                        "value" => "4" },
+    ]
+};
+
+$enum{ePLCState} = {
+    "name" => "ePLCState",
+    "enum" => [
+        { "name" => "PLCStateRunningNotConnected",   "value"  => "0" },
+        { "name" => "PLCStateRunningConnected", "value"  => "1" },
+        { "name" => "PLCStateNotRunning", "value"  => "2" },
     ]
 };
 

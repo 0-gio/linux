@@ -13,9 +13,9 @@ obj-$(CONFIG_AVM_SAMMEL) += avm.o
 avm-objs  = avm_sammel.o
 avm-objs += avm_factory_reset.o
 avm-objs += avm_helpers.o
+avm-objs += avm_irq_on.o
 avm-objs += avm_oom_status.o
-avm-objs-$(CONFIG_AVM_PAGE_STATISTICS) += page-statistics.o
-avm-objs-$(CONFIG_AVM_PAGE_TRACE) += page-trace.o
+avm-objs += avm_page_statistic.o
 obj-$(CONFIG_AVM_REBOOT_STATUS) += reboot_status/
 avm-objs += avm_stack_usage.o
 avm-$(CONFIG_AVM_RTE) += simple_mempool.o
@@ -24,6 +24,8 @@ avm-$(CONFIG_AVM_PROM_CONFIG) += prom_config_procfs.o
 avm-$(CONFIG_AVM_PROM_CONFIG) += prom_config.o
 avm-objs += compat.o
 avm-objs += $(avm-objs-y)
+
+export IS_BRCM := $(if $(CONFIG_BCM_CHIP_NUMBER),y)
 
 ### AVM Simple Profiling
 obj-$(CONFIG_AVM_SIMPLE_PROFILING) += profiling/
@@ -71,5 +73,3 @@ avm-objs-$(CONFIG_AVM_DT_URLADER_ENV) += dt_urlader_env.o
 avm-objs-$(CONFIG_AVM_OF_OVERLAY_CMDLINE) += avm_of_overlay_cmdline.o
 
 obj-y += enh/
-
-obj-y += mac_address.o

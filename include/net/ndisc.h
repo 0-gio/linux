@@ -148,20 +148,10 @@ static inline u32 ndisc_hashfn(const void *pkey, const struct net_device *dev, _
 {
 	const u32 *p32 = pkey;
 
-	u32 a0, a1, a2, a3;
-
-	a0 = p32[0];
-	__asm__ __volatile__("":::"memory");
-	a1 = p32[1];
-	__asm__ __volatile__("":::"memory");
-	a2 = p32[2];
-	__asm__ __volatile__("":::"memory");
-	a3 = p32[3];
-
-	return hash_rnd[0] * (a0 ^ hash32_ptr(dev)) +
-		   hash_rnd[1] * a1 +
-		   hash_rnd[2] * a2 +
-		   hash_rnd[3] * a3;
+	return (((p32[0] ^ hash32_ptr(dev)) * hash_rnd[0]) +
+		(p32[1] * hash_rnd[1]) +
+		(p32[2] * hash_rnd[2]) +
+		(p32[3] * hash_rnd[3]));
 }
 
 static inline struct neighbour *__ipv6_neigh_lookup_noref(struct net_device *dev, const void *pkey)

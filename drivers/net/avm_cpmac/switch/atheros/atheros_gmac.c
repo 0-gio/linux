@@ -1725,8 +1725,6 @@ process_pkts:
 
 #if defined(CONFIG_AVM_PA)
         if(unlikely(avm_pa_dev_receive(AVM_PA_DEVINFO(dev), skb) != AVM_PA_RX_ACCELERATED)) {
-            /* Mark as realtime, because rxq does more harm than use on MIPS single core systems with small D-Cache */
-            AVM_PKT_INFO(skb)->realtime = 1;
             netif_receive_skb(skb);
         } 
 #else

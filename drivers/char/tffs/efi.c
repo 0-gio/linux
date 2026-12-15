@@ -24,6 +24,7 @@
 #include <linux/bitops.h>
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
+/*--- #define TFFS_DEBUG ---*/
 #include <avm/tffs/tffs.h>
 #include <linux/efi.h>
 #include "local.h"
@@ -44,7 +45,7 @@ static void send_notification(struct tffs_efi_ctx *ctx, enum _tffs_id Id,
 
 static noinline int TFFS_get_name(struct tffs_efi_ctx *ctx, struct TFFS_EFI_State *state)
 {
-	const struct _TFFS_Name_Table *nametable = TFFS_Name_Table;
+	const struct _TFFS_Name_Table *nametable;
 	const char *name;
 	int result;
 
@@ -58,6 +59,7 @@ static noinline int TFFS_get_name(struct tffs_efi_ctx *ctx, struct TFFS_EFI_Stat
 		name = "dummy";
 		break;
 	default:
+		nametable = avm_urlader_get_nametable();
 		while (nametable != NULL && nametable->id != 0) {
 			if (nametable->id == state->id && nametable->Name[0]) {
 				name = nametable->Name;
@@ -72,7 +74,7 @@ static noinline int TFFS_get_name(struct tffs_efi_ctx *ctx, struct TFFS_EFI_Stat
 		avm_efivar_resource_attach_var(state->res, name);
 		result = 0;
 	} else {
-		pr_debug("[%s-%d] avm_urlader_getenv() failed.\n", __func__, __LINE__);
+		pr_debug("[%s-%d] avm_urlader_env_get_variable() failed.\n", __func__, __LINE__);
 	}
 
 	return result;

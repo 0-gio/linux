@@ -24,6 +24,10 @@
 #include <linux/sched/task_stack.h>
 #endif
 
+#if defined(CONFIG_AVM_EVENTNODE_PUMA7) && defined(CONFIG_ARCH_AVALANCHE)
+#define REMOTE_WATCHDOG_HOST
+#endif
+
 #if defined(AVM_WATCHDOG_DEBUG)
 #define DBG(args...) pr_info(args)
 #else /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
@@ -47,13 +51,6 @@ struct ar7wdt_timer {
 	unsigned int handle;
 };
 
-struct ar7wdt_hw_timer {
-	struct timer_list timer;
-#ifdef CONFIG_AVM_WATCHDOG_PER_CPU
-	unsigned int cpu;
-#endif
-};
-
 struct ar7wdt_reboot_work {
 	struct work_struct work;
 	struct task_struct *hung_task;
@@ -63,6 +60,9 @@ struct ar7wdt_panic_timer {
 	struct timer_list timer;
 	const char *panic_string;
 };
+
+#define STRING_WATCHDOG_EXPIRED   "ar7wdt_hw_reboot: delayed watchdog expired"
+#define STRING_INITSEQUENCE_HANGS "ar7wdt_hw_reboot: init sequence hangs!"
 
 struct _ar7wdt_appl_data {
 	char Name[MAX_WDT_NAME_LEN + 1];
@@ -87,6 +87,7 @@ struct _ar7wdt_data {
 	DECLARE_BITMAP(triggered, MAX_WDT_APPLS);
 	DECLARE_BITMAP(requested, MAX_WDT_APPLS);
 	DECLARE_BITMAP(states, MAX_WDT_APPLS); /*--- timer schon einmal erfolglos abgelaufen ---*/
+	unsigned long last_hw_wd_trigger;
 	struct _ar7wdt_appl_data appl[MAX_WDT_APPLS + 1];
 	struct workqueue_struct *wq;
 };
@@ -94,21 +95,15 @@ struct _ar7wdt_data {
 unsigned int watchdog_in_progress;
 EXPORT_SYMBOL(watchdog_in_progress);
 
-/* Should (soft) watchdog timeouts trigger a panic? */
-bool ar7wdt_panic_on_timeout __ro_after_init = true;
-module_param_named(panic_on_timeout, ar7wdt_panic_on_timeout, bool, 0);
-EXPORT_SYMBOL(ar7wdt_panic_on_timeout);
-
-static bool avm_watchdog_enabled = true;
-module_param_named(enable, avm_watchdog_enabled, bool, 0);
-
-static bool ar7wdt_hw_active;
+int ar7wdt_no_reboot;
+module_param(ar7wdt_no_reboot, int, 0644);
+EXPORT_SYMBOL(ar7wdt_no_reboot);
 
 static void avm_watchdog_reboot(int hung_idx);
 /**
  */
 static struct _ar7wdt_data ar7wdt_data;
-static struct ar7wdt_hw_timer ar7wdt_hw_timer;
+static struct ar7wdt_timer ar7wdt_timer;
 static struct ar7wdt_panic_timer ar7wdt_panic_timer;
 static struct ar7wdt_reboot_work ar7wdt_reboot_work;
 
@@ -148,80 +143,8 @@ static int _AVM_WATCHDOG_atoi(char *p)
 	return value;
 }
 
-static void watchdog_hw_trigger(void)
-{
-	spin_lock_bh(&ar7_wdt_lock);
-	if (READ_ONCE(ar7wdt_hw_active)) {
-		pr_devel("Triggering hw watchdog\n");
-		ar7wdt_hw_trigger();
-	}
-	spin_unlock_bh(&ar7_wdt_lock);
-}
-
-void AVM_WATCHDOG_local_trigger(void)
-{
-#ifdef CONFIG_AVM_WATCHDOG_PER_CPU
-	spin_lock_bh(&ar7_wdt_timer_lock);
-	if (smp_processor_id() == ar7wdt_hw_timer.cpu)
-		watchdog_hw_trigger();
-	spin_unlock_bh(&ar7_wdt_timer_lock);
-#else
-	watchdog_hw_trigger();
-#endif
-}
-
-static unsigned long avm_watchdog_hw_timer_delta(void)
-{
-	unsigned long interval = HZ * WDT_DEFAULT_TIME;
-
-	if (IS_ENABLED(CONFIG_AVM_ARCH_HAS_PER_CPU_WATCHDOG))
-		interval /= num_online_cpus();
-	return interval;
-}
-
-static void avm_watchdog_hw_timer_handler(struct timer_list *timer)
-{
-	struct ar7wdt_hw_timer *ar7wdt_hw_timer __maybe_unused;
-	unsigned long now, current_delay, timer_delta;
-
-	watchdog_hw_trigger();
-
-	now = jiffies;
-	current_delay = now - timer->expires;
-	timer_delta = avm_watchdog_hw_timer_delta();
-
-	if (time_after(current_delay, timer_delta / 2)) {
-		pr_err("[%s] Warning! last hw-trigger delayed by %ums (timer delta %ums)\n",
-		       __func__,
-		       jiffies_to_msecs(current_delay),
-		       jiffies_to_msecs(timer_delta));
-	}
-
-	spin_lock_bh(&ar7_wdt_timer_lock);
-	/*
-	 * Avoid adding up timer delays by offsetting from the expiry time.
-	 * Important for h/w per-cpu timers, and doesn't hurt for global ones.
-	 */
-	timer->expires += timer_delta;
-#ifdef CONFIG_AVM_WATCHDOG_PER_CPU
-	ar7wdt_hw_timer = container_of(timer, struct ar7wdt_hw_timer, timer);
-	ar7wdt_hw_timer->cpu = cpumask_next_wrap(smp_processor_id(), cpu_online_mask, -1, true);
-	add_timer_on(timer, ar7wdt_hw_timer->cpu);
-#else
-	add_timer(timer);
-#endif
-	spin_unlock_bh(&ar7_wdt_timer_lock);
-}
-
-static void avm_watchdog_start_hw_timer(void)
-{
-	get_cpu();
-	WRITE_ONCE(ar7wdt_hw_active, true);
-	ar7wdt_hw_timer.timer.expires = jiffies;
-	avm_watchdog_hw_timer_handler(&ar7wdt_hw_timer.timer);
-	put_cpu();
-}
-
+/**
+ */
 #define AVM_WATCHDOG_DEL_TIMER 0x01
 #define AVM_WATCHDOG_SET_TIMER 0x02
 static void _AVM_WATCHDOG_ctrl_timer(int flags, int i)
@@ -231,14 +154,31 @@ static void _AVM_WATCHDOG_ctrl_timer(int flags, int i)
 
 	DBG("%s(flags=0x%x, handle=%d)\n", __func__, flags, i + 1);
 
-	timer = &(ar7wdt_data.appl[i].Timer.timer);
-	default_time = ar7wdt_data.appl[i].default_time;
+	if (i == -1) {
+		timer = &ar7wdt_timer.timer;
+		default_time = WDT_DEFAULT_TIME;
+		if (jiffies - ar7wdt_data.last_hw_wd_trigger >
+		    (default_time + default_time / 2) * HZ) {
+			int this_cpu = get_cpu();
 
+			pr_err("[%x][%s]Warning! last hw-trigger before %lu s (WDT_DEFAULT_TIME %lu s)\n",
+			       this_cpu, __func__,
+			       (jiffies - ar7wdt_data.last_hw_wd_trigger) / HZ,
+			       default_time);
+			put_cpu();
+		}
+		ar7wdt_data.last_hw_wd_trigger = jiffies;
+	} else {
+		timer = &(ar7wdt_data.appl[i].Timer.timer);
+		default_time = ar7wdt_data.appl[i].default_time;
+	}
 	spin_lock_bh(&ar7_wdt_timer_lock);
-	if (flags & AVM_WATCHDOG_DEL_TIMER)
+	if (flags & AVM_WATCHDOG_DEL_TIMER) {
 		del_timer(timer);
-	if (flags & AVM_WATCHDOG_SET_TIMER)
+	}
+	if (flags & AVM_WATCHDOG_SET_TIMER) {
 		mod_timer(timer, jiffies + HZ * default_time);
+	}
 	spin_unlock_bh(&ar7_wdt_timer_lock);
 }
 
@@ -248,42 +188,108 @@ void set_watchdog_in_progress(void)
 {
 	watchdog_in_progress++;
 }
+#if defined(REMOTE_WATCHDOG_HOST)
+static void *wdt_remote_event_sink_handle;
+static int remote_cpu_handle;
+
+/**
+ */
+static void avm_event_wdt_remote_sink(void *private,
+				      unsigned char *buf, unsigned int len)
+{
+	struct _avm_event_remotewatchdog event;
+
+	if (len < sizeof(struct _avm_event_remotewatchdog)) {
+		pr_err("%s: incompatible event len=%u sizeof=%u\n", __func__,
+		       len, sizeof(struct _avm_event_remotewatchdog));
+		return;
+	}
+	memcpy(&event, buf, min(len, sizeof(event)));
+	if (event.event_header.id != avm_event_id_remotewatchdog) {
+		pr_err("%s: incompatible event (id=%u)\n", __func__,
+		       event.event_header.id);
+		return;
+	}
+	/*--- pr_err("%s: cmd %d name %s param %d\n", __func__, event.cmd, event.name, event.param);  ---*/
+	switch (event.cmd) {
+	case wdt_register:
+		remote_cpu_handle = AVM_WATCHDOG_register(0, event.name,
+							  strlen(event.name));
+		if ((remote_cpu_handle >= 0) && event.param) {
+			char param[32];
+
+			snprintf(param, sizeof(param), "%d", event.param);
+			AVM_WATCHDOG_set_timeout(remote_cpu_handle, param,
+						 strlen(param));
+		}
+		break;
+	case wdt_release:
+		AVM_WATCHDOG_release(remote_cpu_handle, event.name,
+				     strlen(event.name));
+		break;
+	case wdt_trigger:
+		AVM_WATCHDOG_trigger(remote_cpu_handle, event.name,
+				     strlen(event.name));
+		break;
+	default:
+		pr_err("%s: incompatible remote_cmd(%u)\n", __func__,
+		       event.cmd);
+		break;
+	}
+}
+
+/**
+ */
+#define is_handle_from_remote_cpu(idx)                                         \
+	(((idx + 1) == remote_cpu_handle) ? 1 : 0)
+#else
+#define is_handle_from_remote_cpu(idx) 0
+#endif /*--- #if defined(REMOTE_WATCHDOG_HOST) ---*/
 static void lproc_wdt(struct seq_file *seq, void *priv);
 
 /**
  */
-int __init AVM_WATCHDOG_init(void)
+void AVM_WATCHDOG_init(void)
 {
-	if (!avm_watchdog_enabled) {
-		pr_notice("Watchdog disabled.\n");
-		ar7wdt_hw_disable_noinit();
-		ar7wdt_panic_on_timeout = false;
-		return -ENODEV;
-	}
-
-	if (!ar7wdt_panic_on_timeout)
-		pr_notice("Panic on soft-watchdog timeout is disabled\n");
-
 	DBG("%s:\n", __func__);
 	memset(&ar7wdt_data, 0x00, sizeof(ar7wdt_data));
+	ar7wdt_data.last_hw_wd_trigger = jiffies;
+	timer_setup(&ar7wdt_timer.timer, NULL, 0);
 	ar7wdt_data.wq = alloc_workqueue("ar7wdt_reboot_wq",
 					 WQ_HIGHPRI | WQ_UNBOUND, 1);
-	timer_setup(&ar7wdt_hw_timer.timer, avm_watchdog_hw_timer_handler, 0);
 
+	if (ar7wdt_no_reboot <= 1) {
+		ar7wdt_timer.timer.function = (timer_func_t)AVM_WATCHDOG_timer_handler;
+		ar7wdt_timer.handle = -1;
+		_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_SET_TIMER, -1);
+	}
+#if defined(REMOTE_WATCHDOG_HOST)
+	{
+		struct _avm_event_id_mask id_mask;
+
+		wdt_remote_event_sink_handle = avm_event_sink_register(
+			"avm_event_remotewatchdog_sink",
+			avm_event_build_id_mask(&id_mask, 1,
+						avm_event_id_remotewatchdog),
+			avm_event_wdt_remote_sink, NULL);
+		if (wdt_remote_event_sink_handle == NULL) {
+			pr_err("%s not registered\n", __func__);
+		}
+	}
+#endif /*--- #if defined(REMOTE_WATCHDOG_HOST) ---*/
 	add_simple_proc_file("avm/wdt", NULL, lproc_wdt, NULL);
-	ar7wdt_hw_init();
-	avm_watchdog_start_hw_timer();
-
-	return 0;
+	if (ar7wdt_no_reboot <= 1) {
+		ar7wdt_hw_init();
+		ar7wdt_hw_trigger();
+	}
 }
 
 /**
  */
 void AVM_WATCHDOG_deinit(void)
 {
-	del_timer(&ar7wdt_hw_timer.timer);
-	if (READ_ONCE(ar7wdt_hw_active))
-		ar7wdt_hw_deinit();
+	DBG("%s:\n", __func__);
+	_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER, -1);
 }
 
 /**
@@ -308,7 +314,7 @@ static int AVM_WATCHDOG_find_handle(char *name)
  */
 static void AVM_WATCHDOG_timer_init_ctrl_handler(struct timer_list *_timer)
 {
-	if (ar7wdt_panic_on_timeout)
+	if (!ar7wdt_no_reboot)
 		avm_watchdog_reboot(WDT_APPL_SYSINIT);
 }
 
@@ -322,6 +328,12 @@ int AVM_WATCHDOG_init_start(int handle, char *name, int len)
 	if (Sekunden == 0)
 		Sekunden = 120; /*--- 2 Minuten ---*/
 
+	if (ar7wdt_no_reboot <= 1) {
+		if (!ar7wdt_hw_is_wdt_running()) {
+			ar7wdt_hw_init();
+			ar7wdt_hw_trigger();
+		}
+	}
 	init_waitqueue_head(&(ar7wdt_data.appl[WDT_APPL_SYSINIT].wait_queue));
 	ar7wdt_data.appl[WDT_APPL_SYSINIT].fasync = NULL;
 	ar7wdt_data.appl[WDT_APPL_SYSINIT].default_time = Sekunden;
@@ -384,8 +396,9 @@ static int _AVM_WATCHDOG_register_or_announce(int handle,
 
 	DBG("%s(%s): start\n", __func__, name);
 
-	if (!avm_watchdog_enabled)
+	if (ar7wdt_no_reboot >= 2) {
 		return -EINVAL; /*--- inval argument ---*/
+	}
 	name[len] = 0;
 	name = strstrip(name);
 
@@ -629,8 +642,9 @@ int AVM_WATCHDOG_trigger(int handle, char *time, int len)
 {
 	int idx = handle - 1;
 
-	if (!avm_watchdog_enabled)
+	if (ar7wdt_no_reboot >= 2) {
 		return -EINVAL; /*--- inval argument ---*/
+	}
 	if (handle < 1 || handle > MAX_WDT_APPLS) {
 		DBG("%s(hdl=%u): invalid handle\n", __func__, handle);
 		return -EINVAL; /*--- inval argument ---*/
@@ -699,19 +713,11 @@ int AVM_WATCHDOG_disable(int handle, char *time, int len)
 			spin_unlock_bh(&ar7_wdt_lock);
 		}
 	}
-	del_timer(&ar7wdt_hw_timer.timer);
-
-	/* If stopping the wdt may sleep, we have to live with a race here. */
-	if (!IS_ENABLED(CONFIG_AVM_WATCHDOG_HW_STARTSTOP_SLEEPS))
-		spin_lock_bh(&ar7_wdt_lock);
-	if (READ_ONCE(ar7wdt_hw_active)) {
-		WRITE_ONCE(ar7wdt_hw_active, false);
-		ar7wdt_hw_deinit();
-	}
-	avm_watchdog_enabled = false;
-	if (!IS_ENABLED(CONFIG_AVM_WATCHDOG_HW_STARTSTOP_SLEEPS))
-		spin_unlock_bh(&ar7_wdt_lock);
-
+#ifndef CONFIG_MACH_BCM963138
+	_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER, -1);
+#endif
+	ar7wdt_hw_deinit();
+	ar7wdt_no_reboot = 3;
 	return 1; /*--- sonst Endlosschleife, weil private_data == 0 ---*/
 }
 
@@ -951,6 +957,15 @@ static unsigned long accumulate_process_pagefaults(struct task_struct *p)
 	return maj_flt;
 }
 
+static unsigned long total_pages(void)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+	return totalram_pages() + total_swap_pages;
+#else
+	return totalram_pages + total_swap_pages;
+#endif
+}
+
 static void watchdog_dump_task_state(struct seq_file *seq, const char *prefix,
 				     int idx, struct task_struct *t)
 {
@@ -963,7 +978,7 @@ static void watchdog_dump_task_state(struct seq_file *seq, const char *prefix,
 	human_timediff(trig_worst, appl->worst_trigger, 0);
 
 	if (t) {
-		unsigned long oom_score = oom_score(t);
+		unsigned long oom_score = _oom_score(t, total_pages());
 
 		sseq_printf(seq, "%shdl=%2u %-13s pid %4d triggered before: %s(avg %s) worst %s timeout %4u s state %c cpu%x pgfault %6lu oom_score %lu\n",
 			 prefix, handle, appl->Name, task_pid_nr(t),
@@ -973,11 +988,13 @@ static void watchdog_dump_task_state(struct seq_file *seq, const char *prefix,
 			 accumulate_process_pagefaults(t),
 			 oom_score);
 	} else {
-		const char *appl_crashed;
+		const char *appl_remote, *appl_crashed;
 
-		appl_crashed = appl->crashflag ?  "maybe crashed" : "";
-		sseq_printf(seq, "%shdl=%2u %-13s triggered before: %s(avg %s) worst %s  timeout %4u s %s\n",
-			 prefix, handle, appl->Name,
+		appl_remote  = is_handle_from_remote_cpu(idx) ? " (remote)" : "";
+		appl_crashed = appl->crashflag && !is_handle_from_remote_cpu(idx) ?
+			       "maybe crashed" : "";
+		sseq_printf(seq, "%shdl=%2u %-13s%s triggered before: %s(avg %s) worst %s  timeout %4u s %s\n",
+			 prefix, handle, appl->Name, appl_remote,
 			 trig_last, trig_avg, trig_worst,
 			 appl->default_time * 2,
 			 appl_crashed);
@@ -996,10 +1013,10 @@ static void watchdog_dump_all_state(struct seq_file *seq, const char *prefix,
 
 	rcu_read_lock();
 	for_each_process(g) {
-		spin_lock_bh(&ar7_wdt_lock);
+		spin_lock(&ar7_wdt_lock);
 		handle = task_to_handle(g);
 		if (handle == 0) {
-			spin_unlock_bh(&ar7_wdt_lock);
+			spin_unlock(&ar7_wdt_lock);
 			continue;
 		}
 
@@ -1007,7 +1024,7 @@ static void watchdog_dump_all_state(struct seq_file *seq, const char *prefix,
 		set_bit(idx, handle_mask);
 
 		watchdog_dump_task_state(seq, prefix, idx, g);
-		spin_unlock_bh(&ar7_wdt_lock);
+		spin_unlock(&ar7_wdt_lock);
 
 		if (hung_task && notrigger_idx == idx) {
 			if (!*hung_task) {
@@ -1023,10 +1040,10 @@ static void watchdog_dump_all_state(struct seq_file *seq, const char *prefix,
 	rcu_read_unlock();
 
 	for (idx = 0; idx < MAX_WDT_APPLS; idx++) {
-		spin_lock_bh(&ar7_wdt_lock);
+		spin_lock(&ar7_wdt_lock);
 		if (test_bit(idx, ar7wdt_data.mask) && !test_bit(idx, handle_mask))
 			watchdog_dump_task_state(seq, prefix, idx, NULL);
-		spin_unlock_bh(&ar7_wdt_lock);
+		spin_unlock(&ar7_wdt_lock);
 	}
 }
 
@@ -1039,7 +1056,7 @@ static struct task_struct *watchdog_task_list(int notrigger_idx)
 
 	watchdog_in_progress = 1;
 
-	oom_score = oom_score(current);
+	oom_score = _oom_score(current, total_pages());
 	pr_emerg("[%x]avm_watchdog_reboot(hdl=%u, %s): reboot (current: %s oom_score %lu)\n",
 		 smp_processor_id(), notrigger_idx + 1,
 		 ar7wdt_data.appl[notrigger_idx].Name, current->comm,
@@ -1052,15 +1069,23 @@ static struct task_struct *watchdog_task_list(int notrigger_idx)
 	watchdog_dump_all_state(ssseq_to_seq(ssseq), "  ", notrigger_idx, &hungtask);
 
 	if (hungtask) {
-		pr_emerg("avm_watchdog_reboot: kernel context for %s (pid= %d):\n",
+		pr_emerg("ar7wdt_hw_reboot: kernel context for %s (pid= %d):\n",
 			 hungtask->comm, task_pid_nr(hungtask));
 		sched_show_task(hungtask);
-		pr_emerg("avm_watchdog_reboot: user context for %s:", hungtask->comm);
+		pr_emerg("ar7wdt_hw_reboot: user context for %s:", hungtask->comm);
 		__sched_show_user_task(hungtask);
 	}
 
-	watchdog_hw_trigger();
+	ar7wdt_hw_trigger();
 	return hungtask;
+}
+
+static void ar7wdt_panic(const char *message)
+{
+	if (IS_ENABLED(CONFIG_ARCH_AVALANCHE))
+		ar7wdt_hw_reboot();
+	else
+		panic("%s\n", message);
 }
 
 static void signal_hanging_task(struct task_struct *hungtask)
@@ -1081,7 +1106,7 @@ static void signal_hanging_task(struct task_struct *hungtask)
 	rcu_read_unlock();
 
 	if (get_task_state(hungtask) == TASK_UNINTERRUPTIBLE) {
-		pr_emerg("avm_watchdog_reboot: wake up task %s (pid= %d):\n",
+		pr_emerg("ar7wdt_hw_reboot: wake up task %s (pid= %d):\n",
 			hungtask->comm, task_pid_nr(hungtask));
 		wake_up_process(hungtask);
 	}
@@ -1109,8 +1134,8 @@ static void panic_function(struct timer_list *timer)
 {
 	struct ar7wdt_panic_timer *pt = from_timer(pt, timer, timer);
 
-	watchdog_hw_trigger();
-	panic(pt->panic_string);
+	ar7wdt_hw_trigger();
+	ar7wdt_panic(pt->panic_string);
 }
 
 static void panic_delayed(unsigned long delay, const char *panic_string)
@@ -1132,22 +1157,22 @@ static void avm_watchdog_reboot(int hung_idx)
 
 	spin_lock(&reboot_lock);
 	if (hung_idx == WDT_APPL_SYSINIT) {
-		panic_string = "avm_watchdog_reboot: init sequence hangs!";
+		panic_string = STRING_INITSEQUENCE_HANGS;
 		hung_task = NULL;
 	} else {
 		console_verbose();
 
-		panic_string = "avm_watchdog_reboot: delayed watchdog expired";
+		panic_string = STRING_WATCHDOG_EXPIRED;
 		hung_task = watchdog_task_list(hung_idx);
 
-		if (IS_ENABLED(CONFIG_SCHEDSTATS) && !ar7wdt_panic_on_timeout)
+		if (IS_ENABLED(CONFIG_SCHEDSTATS) && ar7wdt_no_reboot == 1)
 			show_state();
 
 		avm_stack_check(NULL);
 	}
 
 
-	if (!ar7wdt_panic_on_timeout) {
+	if (ar7wdt_no_reboot) {
 		schedule_avm_watchdog_reboot_work(hung_task);
 	} else {
 		static bool fired;
@@ -1162,6 +1187,7 @@ static void avm_watchdog_reboot(int hung_idx)
 		if (hung_task)
 			signal_hanging_task(hung_task);
 
+		AVM_WATCHDOG_deinit();
 		panic_delayed(AR7WDT_PANIC_DELAY, panic_string);
 	}
 
@@ -1200,6 +1226,11 @@ static void AVM_WATCHDOG_timer_handler(struct timer_list *timer)
 
 	DBG("%s(hdl=%d)\n", __func__, handle);
 
+	if (handle == -1) {
+		_AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_SET_TIMER, handle);
+		ar7wdt_hw_trigger();
+		return;
+	}
 	if (handle < 1 || handle > MAX_WDT_APPLS) {
 		DBG("%s(hdl=%u): invalid handle\n", __func__, handle);
 		return;
@@ -1229,13 +1260,7 @@ static void AVM_WATCHDOG_timer_handler(struct timer_list *timer)
  */
 void AVM_WATCHDOG_emergency_retrigger(void)
 {
-	/*
-	 * This is racy, but we can't take a lock here and we're about to
-	 * shutdown anyway, so if we enable the wdt by accident, it shouldn't
-	 * matter.
-	 */
-	if (READ_ONCE(ar7wdt_hw_active))
-		ar7wdt_hw_trigger();
+	ar7wdt_hw_trigger();
 }
 EXPORT_SYMBOL(AVM_WATCHDOG_emergency_retrigger);
 

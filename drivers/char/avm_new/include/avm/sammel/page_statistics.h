@@ -2,9 +2,18 @@
 #ifndef _AVM_PAGE_STATISTICS_H
 #define _AVM_PAGE_STATISTICS_H 1
 
-#warning Use '#include <avm/sammel/page-statistics.h>' or '#include <avm/sammel/page-trace.h>' instead.
-#warning avm/sammel/page_statistics.h is deprecated and will be removed in F!OS release cycle unnamed25.
-#include <avm/sammel/page-statistics.h>
-#include <avm/sammel/page-trace.h>
+struct page;
+
+#ifdef CONFIG_AVM_PAGE_TRACE
+unsigned long avm_get_page_current_pc(struct page *page);
+void avm_set_page_current_pc(struct page *page, unsigned long pc);
+#else
+static inline unsigned long avm_get_page_current_pc(struct page *page)
+{
+    return 0;
+}
+static inline void avm_set_page_current_pc(struct page *page, unsigned long pc)
+{ }
+#endif /* CONFIG_AVM_PAGE_TRACE */
 
 #endif

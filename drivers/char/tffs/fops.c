@@ -21,10 +21,10 @@
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 #include <asm/pgtable.h>
 #include <linux/gfp.h>
-#include <linux/sizes.h>
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+/*--- #define TFFS_DEBUG ---*/
 #include "local.h"
 
 static struct tffs_fops_handle panic_handle;
@@ -33,8 +33,6 @@ static volatile unsigned long panic_handle_use = 0;
 #define ZBUFFER_START_LEN	 (4 * 1024)
 #define STATIC_ZBUFFER_LEN	 ((32 * 1024) + 16)
 #define STATIC_ZBUFFER_LEN_CRYPT (STATIC_ZBUFFER_LEN + 4)
-#define MAX_IOCTL_DATA_SIZE	 SZ_64K
-
 static unsigned char static_z_Buffer[STATIC_ZBUFFER_LEN_CRYPT];
 
 #define WINDOW_BITS 12
@@ -90,8 +88,10 @@ static int grow_zbuffer(struct tffs_fops_handle *handle)
 
 		new_buf = krealloc(handle->z_Buffer, new_len, GFP_KERNEL);
 		if (new_buf != NULL) {
-			pr_debug("[%s] id: %02x %p/%d -> %p/%d\n", __func__, handle->core_handle->id,
+#if defined(TFFS_DEBUG)
+			pr_err("[%s] id: %02x %p/%d -> %p/%d\n", __func__, handle->core_handle->id,
 			       handle->z_Buffer, handle->z_length, new_buf, new_len);
+#endif
 			handle->stream.next_out = new_buf + offset;
 			handle->stream.avail_out += (new_len - handle->z_length);
 			handle->z_length = new_len;
@@ -355,11 +355,11 @@ static int tffs_flush(struct file *filp, fl_owner_t id)
 	}
 
 	if (handle->core_handle->id && handle->core_handle->mode != tffs3_mode_read) {
-		pr_debug(
+		DBG((KERN_INFO
 		     "{%s} Z_SYNC_FLUSH: zlib_deflate(total_in=%u next_in=0x%p avail_in=%u total_out=%u next_out=0x%p avail_out=%u): status = %d\n",
 		     __func__, (int)handle->stream.total_in, handle->stream.next_in,
 		     (int)handle->stream.avail_in, (int)handle->stream.total_out,
-		     handle->stream.next_out, (int)handle->stream.avail_out, status);
+		     handle->stream.next_out, (int)handle->stream.avail_out, status));
 
 		/* try to process all uncompressed input */
 		do {
@@ -528,7 +528,7 @@ ssize_t tffs_read_kern(struct tffs_fops_handle *handle, char *read_buffer, size_
 	}
 
 	if (handle->core_handle->id == 0) {
-		pr_debug("%s: no read supported on minor 0\n", __func__);
+		DBG((KERN_ERR "tffs_read: no read supported on minor 0\n"));
 		result = -EOPNOTSUPP;
 		goto err_out;
 	}
@@ -561,7 +561,7 @@ ssize_t tffs_read_kern(struct tffs_fops_handle *handle, char *read_buffer, size_
 			break;
 		default:
 			if (handle->stream.msg) {
-				pr_err("[%s] id 0x%x msg = %s\n", __func__, handle->core_handle->id,
+				pr_err("[tffs_read] id 0x%x msg = %s\n", handle->core_handle->id,
 				       handle->stream.msg);
 			}
 			result = -EIO;
@@ -577,11 +577,10 @@ ssize_t tffs_read_kern(struct tffs_fops_handle *handle, char *read_buffer, size_
 err_out:
 	return (result == 0) ? total_read : result;
 }
-static ssize_t tffs_read_iter(struct kiocb *iocb, struct iov_iter *to)
+
+static ssize_t tffs_read(struct file *filp, char *read_buffer, size_t max_read_length,
+			 loff_t *offp)
 {
-	struct file *filp = iocb->ki_filp;
-	size_t max_read_length = iov_iter_count(to);
-	loff_t *offp = &iocb->ki_pos;
 	ssize_t total_read;
 	int result;
 	struct tffs_fops_handle *handle;
@@ -600,7 +599,7 @@ static ssize_t tffs_read_iter(struct kiocb *iocb, struct iov_iter *to)
 
 	local_buff = vmalloc(max_read_length);
 	if (local_buff == NULL) {
-		pr_debug("%s: vmalloc(%zu) failed\n", __func__, max_read_length);
+		DBG((KERN_ERR "tffs_read: vmalloc(%u) failed\n", max_read_length));
 		result = -ENOMEM;
 		goto err_out;
 	}
@@ -611,10 +610,7 @@ static ssize_t tffs_read_iter(struct kiocb *iocb, struct iov_iter *to)
 		goto err_out;
 	}
 
-	if (total_read == 0)
-		goto err_out;
-
-	if (!copy_to_iter(local_buff, total_read, to)) {
+	if (copy_to_user(read_buffer, local_buff, total_read)) {
 		result = -EFAULT;
 		goto err_out;
 	}
@@ -637,7 +633,7 @@ ssize_t tffs_write_kern(struct tffs_fops_handle *handle, const char *write_buffe
 	ssize_t written;
 	size_t to_write;
 
-	pr_debug("%s: %s(%zu bytes)\n", MODULE_NAME, __func__, write_length);
+	DBG((KERN_DEBUG "%s: tffs_write(%u bytes)\n", MODULE_NAME, write_length));
 
 	result	= 0;
 	written = 0;
@@ -655,7 +651,7 @@ ssize_t tffs_write_kern(struct tffs_fops_handle *handle, const char *write_buffe
 	}
 
 	if (handle->core_handle->id == 0) {
-		pr_debug("%s: no write supported on minor 0\n", __func__);
+		pr_debug("tffs_write: no write supported on minor 0\n");
 		result = -EOPNOTSUPP;
 		goto err_out;
 	}
@@ -689,7 +685,7 @@ ssize_t tffs_write_kern(struct tffs_fops_handle *handle, const char *write_buffe
 			}
 		} else {
 			if (handle->stream.msg) {
-				pr_err("[%s] msg = %s\n", __func__, handle->stream.msg);
+				printk("[tffs_write] msg = %s\n", handle->stream.msg);
 			}
 			result = -EIO;
 		}
@@ -701,17 +697,15 @@ err_out:
 	return (result == 0) ? written : result;
 }
 
-static ssize_t tffs_write_iter(struct kiocb *iocb, struct iov_iter *from)
+static ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_length,
+			  loff_t *offp)
 {
-	struct file *filp = iocb->ki_filp;
-	size_t write_length = iov_iter_count(from);
-	loff_t *offp = &iocb->ki_pos;
 	int result;
 	ssize_t written;
 	struct tffs_fops_handle *handle = (struct tffs_fops_handle *)filp->private_data;
 	char *local_write_buffer;
 
-	pr_debug("%s: %s(%zu bytes)\n", MODULE_NAME, __func__, write_length);
+	DBG((KERN_DEBUG "%s: tffs3_write_user(%u bytes)\n", MODULE_NAME, write_length));
 
 	result		   = 0;
 	written		   = 0;
@@ -727,7 +721,7 @@ static ssize_t tffs_write_iter(struct kiocb *iocb, struct iov_iter *from)
 		goto err_out;
 	}
 
-	if (!copy_from_iter(local_write_buffer, write_length, from)) {
+	if (copy_from_user(local_write_buffer, write_buffer, write_length)) {
 		result = -EFAULT;
 		goto err_out;
 	}
@@ -751,51 +745,45 @@ static int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl
 	unsigned char *buffer;
 	unsigned int ioc_nr;
 	struct tffs_fops_handle *fops_handle;
-	struct tffs_core_handle *core_handle, *tmp_handle;
+	struct tffs_core_handle *tmp_handle;
 	int result;
+
+	DBG((KERN_INFO "%s: tffs_ioctl: type %u number %u size %u\n", MODULE_NAME,
+	     _IOC_TYPE(ioctl_param), number, _IOC_SIZE(ioctl_param)));
 
 	ioc_nr	    = _IOC_NR(ioctl_param);
 	fops_handle = (struct tffs_fops_handle *)filp->private_data;
-
-	pr_debug("%s: %s: type %u number %u size %u\n", MODULE_NAME, __func__,
-	     _IOC_TYPE(ioctl_param), ioc_nr, _IOC_SIZE(ioctl_param));
 
 	if (IS_ERR_OR_NULL(fops_handle) || IS_ERR_OR_NULL(fops_handle->core_handle)) {
 		return -EBADF;
 	}
 
 	if (fops_handle->core_handle->id != 0) {
-		no_printk(KERN_WARNING "%s: %s: ioctl not supported by minor != 0\n", MODULE_NAME, __func__);
+		/*--- printk(KERN_WARNING "%s: tffs_ioctl: ioctl not supported by minor != 0\n", MODULE_NAME); ---*/
 		return -EOPNOTSUPP;
 	}
 
 	if (argv == 0) {
-		pr_debug("%s: %s: no data pointer for cmd number %u\n", MODULE_NAME, __func__,
+		pr_debug("%s: tffs_ioctl: no data pointer for cmd number %u\n", MODULE_NAME,
 			 ioc_nr);
 		return -EINVAL;
 	}
 
 	if (copy_from_user(&tffs_cmd, (const void *)argv, sizeof(tffs_cmd))) {
-		pr_err("%s: %s: copy_from_user failed\n", MODULE_NAME, __func__);
+		pr_err("%s: tffs_ioctl: copy_from_user failed\n", MODULE_NAME);
 		return -EFAULT;
 	}
 
 	buffer		= NULL;
 	tmp_handle	= NULL;
-	core_handle     = fops_handle->core_handle;
 	tffs_cmd.status = 0;
 	result		= 0;
 
 	switch (ioc_nr) {
 	case _TFFS_READ_ID:
-		pr_debug("%s: %s: read id\n", MODULE_NAME, __func__);
+		DBG((KERN_DEBUG "%s: tffs_ioctl: read id\n", MODULE_NAME));
 		if ((filp->f_flags & O_ACCMODE) == O_WRONLY) {
-			pr_err("%s: %s: read failed: flags=O_WRONLY\n", MODULE_NAME, __func__);
-			result = -EINVAL;
-			goto err_out;
-		}
-
-		if (tffs_cmd.size > MAX_IOCTL_DATA_SIZE) {
+			pr_err("%s: tffs_ioctl: read failed: flags=O_WRONLY\n", MODULE_NAME);
 			result = -EINVAL;
 			goto err_out;
 		}
@@ -808,7 +796,7 @@ static int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl
 			goto err_out;
 		}
 
-		pr_debug("%s: %s: read \n", MODULE_NAME, __func__);
+		DBG((KERN_DEBUG "%s: tffs_ioctl: read \n", MODULE_NAME));
 
 		tmp_handle = TFFS3_Open(tffs_cmd.id, tffs3_mode_read);
 		if (IS_ERR_OR_NULL(tmp_handle)) {
@@ -824,21 +812,16 @@ static int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl
 		}
 
 		if (copy_to_user((void *)tffs_cmd.buffer, buffer, (unsigned long)tffs_cmd.size)) {
-			pr_err("%s: %s: copy_to_user failed\n", MODULE_NAME, __func__);
+			pr_err("%s: tffs_ioctl: copy_to_user failed\n", MODULE_NAME);
 			result = -EFAULT;
 			goto err_out;
 		}
 		break;
 
 	case _TFFS_WRITE_ID:
-		pr_debug("%s: %s: write id\n", MODULE_NAME, __func__);
+		DBG((KERN_DEBUG "%s: tffs_ioctl: write id\n", MODULE_NAME));
 		if ((filp->f_flags & O_ACCMODE) == O_RDONLY) {
-			pr_err("%s: %s: write failed: flags=O_RDONLY\n", MODULE_NAME, __func__);
-			result = -EINVAL;
-			goto err_out;
-		}
-
-		if (tffs_cmd.size > MAX_IOCTL_DATA_SIZE) {
+			pr_err("%s: tffs_ioctl: write failed: flags=O_RDONLY\n", MODULE_NAME);
 			result = -EINVAL;
 			goto err_out;
 		}
@@ -852,13 +835,13 @@ static int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl
 
 		buffer = kmalloc(tffs_cmd.size, GFP_KERNEL);
 		if (!buffer) {
-			pr_err("%s: %s: alloc(%zu) failed\n", MODULE_NAME, __func__, tffs_cmd.size);
+			pr_err("%s: tffs_ioctl: alloc(%zu) failed\n", MODULE_NAME, tffs_cmd.size);
 			result = -ENOMEM;
 			goto err_out;
 		}
 
 		if (copy_from_user(buffer, (void *)tffs_cmd.buffer, (unsigned long)tffs_cmd.size)) {
-			pr_err("%s: %s: copy_from_user failed\n", MODULE_NAME, __func__);
+			pr_err("%s: tffs_ioctl: copy_from_user failed\n", MODULE_NAME);
 			result = -EFAULT;
 			goto err_out;
 		}
@@ -866,12 +849,12 @@ static int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl
 
 		break;
 	case _TFFS_WERKSEINSTELLUNG:
-		pr_debug("%s: %s: format\n", MODULE_NAME, __func__);
-		tffs_cmd.status = TFFS3_Werkseinstellungen(core_handle);
+		DBG((KERN_DEBUG "%s: tffs_ioctl: format\n", MODULE_NAME));
+		tffs_cmd.status = TFFS3_Werkseinstellungen(filp->private_data);
 
 		break;
 	case _TFFS_CLEAR_ID:
-		pr_debug("%s: %s: clear id\n", MODULE_NAME, __func__);
+		DBG((KERN_DEBUG "%s: tffs_ioctl: clear id\n", MODULE_NAME));
 
 		tmp_handle = TFFS3_Open(tffs_cmd.id, tffs3_mode_write);
 		if (IS_ERR_OR_NULL(tmp_handle)) {
@@ -884,28 +867,28 @@ static int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl
 
 		break;
 	case _TFFS_CLEANUP:
-		pr_debug("%s: %s: cleanup\n", MODULE_NAME, __func__);
-		tffs_cmd.status = TFFS3_Cleanup(core_handle);
+		DBG((KERN_DEBUG "%s: tffs_ioctl: cleanup\n", MODULE_NAME));
+		tffs_cmd.status = TFFS3_Cleanup(filp->private_data);
 
 		break;
 	case _TFFS_REINDEX:
-		pr_debug("%s: %s: reindex\n", MODULE_NAME, __func__);
+		DBG((KERN_DEBUG "%s: tffs_ioctl: reindex\n", MODULE_NAME));
 		tffs_cmd.status = TFFS3_Create_Index();
 
 		break;
 	case _TFFS_INFO:
-		pr_debug("%s: %s: info\n", MODULE_NAME, __func__);
-		tffs_cmd.status = TFFS3_Info(core_handle, &tffs_cmd.id);
+		DBG((KERN_DEBUG "%s: tffs_ioctl: info\n", MODULE_NAME));
+		tffs_cmd.status = TFFS3_Info(filp->private_data, &tffs_cmd.id);
 
 		break;
 	default:
-		pr_err("%s: %s: unknwon\n", MODULE_NAME, __func__);
+		pr_err("%s: tffs_ioctl: unknwon\n", MODULE_NAME);
 		result = -EINVAL;
 		goto err_out;
 	}
 
 	if (copy_to_user((void *)argv, &tffs_cmd, sizeof(tffs_cmd))) {
-		pr_err("%s: %s: copy_to_user failed\n", MODULE_NAME, __func__);
+		pr_err("%s: tffs_ioctl: copy_to_user failed\n", MODULE_NAME);
 		tffs_cmd.status = -EFAULT;
 	}
 	result = tffs_cmd.status;
@@ -933,7 +916,7 @@ const struct file_operations tffs_fops = {
 	.open    = tffs_open,
 	.flush   = tffs_flush,
 	.release = tffs_release,
-	.read_iter = tffs_read_iter,
-	.write_iter = tffs_write_iter,
+	.read    = tffs_read,
+	.write   = tffs_write,
 	.unlocked_ioctl = tffs_unlocked_ioctl,
 };

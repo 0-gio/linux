@@ -1,11 +1,10 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* SPDX-License-Identifier: GPL-2.0+ */
 
-#ifndef AVM_NEW_REBOOT_STATUS_PLATFORM_GRX_H
-#define AVM_NEW_REBOOT_STATUS_PLATFORM_GRX_H
+#ifndef __arch_avm_reboot_status_grx_h__
+#define __arch_avm_reboot_status_grx_h__
 
 #include <asm/reboot.h>
 #include <asm/bootinfo.h>
-#include <asm/mach_avm.h>
 
 #define MAILBOX_STRING_YEAR "2015"
 
@@ -56,36 +55,39 @@ static int arch_grx_die_notifier(struct notifier_block *self,
 				 unsigned long cmd,
 				 void *ptr)
 {
-	struct die_args *args = (struct die_args *)ptr;
-	struct pt_regs *regs = args->regs;
-	static int die_counter;
 	int this_cpu;
 	cpumask_t cpu_mask;
 
-	oops_enter();
+	if (cmd == DIE_OOPS) {
+		struct die_args *args = (struct die_args *)ptr;
+		struct pt_regs *regs = args->regs;
+		static int die_counter;
 
-	this_cpu = get_cpu();
-	cpumask_setall(&cpu_mask);
-	cpumask_clear_cpu(this_cpu, &cpu_mask);
-	put_cpu();
+		oops_enter();
 
-	console_verbose();
-	bust_spinlocks(1);
+		this_cpu = get_cpu();
+		cpumask_setall(&cpu_mask);
+		cpumask_clear_cpu(this_cpu, &cpu_mask);
+		put_cpu();
 
-	pr_info("%s[#%d]:\n", args->str, ++die_counter);
-	avm_stack_check(current);
-	show_registers(regs);
-	add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
-	avm_stop_all_other_cpus();
-	arch_trigger_all_cpu_backtrace(&cpu_mask);
+		console_verbose();
+		bust_spinlocks(1);
 
-	avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE);
+		pr_info("%s[#%d]:\n", args->str, ++die_counter);
+		avm_stack_check(current);
+		show_registers(regs);
+		add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
+		avm_stop_all_other_cpus();
+		arch_trigger_all_cpu_backtrace(&cpu_mask);
 
-	/* oops_exit triggers kmsg_dump() -> last chance to get infos
-	 * for panic-log */
-	oops_exit();
-	panic("Fatal exception %s",
-	      in_interrupt() ? "in interrupt" : "");
+		avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE);
+
+		/* oops_exit triggers kmsg_dump() -> last chance to get infos
+		 * for panic-log */
+		oops_exit();
+		panic("Fatal exception %s",
+		      in_interrupt() ? "in interrupt" : "");
+	}
 	return NOTIFY_OK;
 }
 
@@ -104,4 +106,4 @@ arch_grx_panic_notifier(struct notifier_block *notifier_block,
 #define arch_panic_notifier arch_grx_panic_notifier
 #define arch_panic_notifier_priority INT_MAX
 
-#endif
+#endif /*--- #ifndef __arch_avm_reboot_status_grx_h__ ---*/

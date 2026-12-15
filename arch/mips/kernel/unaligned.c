@@ -946,37 +946,12 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		 * The remaining opcodes are the ones that are really of
 		 * interest.
 		 */
-	case spec3_op:
-		if (insn.dsp_format.func == lx_op) {
-			switch (insn.dsp_format.op) {
-			case lwx_op:
-				if (!access_ok(VERIFY_READ, addr, 4))
-					goto sigbus;
-				LoadW(addr, value, res);
-				if (res)
-					goto fault;
-				compute_return_epc(regs);
-				regs->regs[insn.dsp_format.rd] = value;
-				break;
-			case lhx_op:
-				if (!access_ok(VERIFY_READ, addr, 2))
-					goto sigbus;
-				LoadHW(addr, value, res);
-				if (res)
-					goto fault;
-				compute_return_epc(regs);
-				regs->regs[insn.dsp_format.rd] = value;
-				break;
-			default:
-				goto sigill;
-			}
-		}
 #ifdef CONFIG_EVA
-		else {
+	case spec3_op:
 		/*
-		 * we can land here only from kernel accessing user
-		 * memory, so we need to "switch" the address limit to
-		 * user space, so that address check can work properly.
+		 * we can land here only from kernel accessing user memory,
+		 * so we need to "switch" the address limit to user space, so
+		 * address check can work properly.
 		 */
 		seg = get_fs();
 		set_fs(USER_DS);
@@ -1051,9 +1026,8 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 			goto sigill;
 		}
 		set_fs(seg);
-		}
-#endif
 		break;
+#endif
 	case lh_op:
 		if (!access_ok(VERIFY_READ, addr, 2))
 			goto sigbus;

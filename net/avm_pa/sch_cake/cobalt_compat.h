@@ -77,11 +77,9 @@ static inline void qdisc_qstats_drop(struct Qdisc *sch)
 #endif
 
 #if KERNEL_VERSION(4, 3, 0) > LINUX_VERSION_CODE
-#define tcf_classify(_a, _b, _c, _d, _e) tc_classify(_a, _c, _d);
+#define tcf_classify(_a, _b, _c, _d) tc_classify(_a, _b, _c);
 #elif KERNEL_VERSION(4, 13, 0) > LINUX_VERSION_CODE
-#define tcf_classify(_a, _b, _c, _d, _e) tc_classify(_a, _c, _d, _e);
-#elif KERNEL_VERSION(5, 15, 0) > LINUX_VERSION_CODE
-#define tcf_classify(_a, _b, _c, _d, _e) tcf_classify(_a, _c, _d, _e);
+#define tcf_classify(_a, _b, _c, _d) tc_classify(_a, _b, _c, _d);
 #endif
 
 #if !defined(IS_REACHABLE)

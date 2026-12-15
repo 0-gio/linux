@@ -10,6 +10,7 @@
 #include <avm/capi_oslib/new.h>
 #include <avm/capi_oslib/oslib.h>
 #include <linux/interrupt.h>
+#include <linux/env.h>
 #pragma GCC pop_options
 
 #include "debug.h"

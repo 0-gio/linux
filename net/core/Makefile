@@ -28,4 +28,3 @@ obj-$(CONFIG_LWTUNNEL) += lwtunnel.o
 obj-$(CONFIG_SKB_RECYCLER) += skbuff_recycle.o
 obj-$(CONFIG_DEBUG_OBJECTS_SKBUFF) += skbuff_debug.o skbuff_notifier.o
 obj-$(CONFIG_DST_CACHE) += dst_cache.o
-obj-$(CONFIG_AVM_SKB_RECYCLER) += skb_recycler.o

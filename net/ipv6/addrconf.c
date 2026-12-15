@@ -3055,12 +3055,12 @@ retry:
 	memcpy(data.hwaddr, idev->dev->perm_addr, idev->dev->addr_len);
 	data.prefix[0] = address->s6_addr32[0];
 	data.prefix[1] = address->s6_addr32[1];
-	ipv6_addr_copy(&(data.secret), &(secret));
+	data.secret = secret;
 	data.dad_count = dad_count;
 
 	sha_transform(digest, data.__data, workspace);
 
-	ipv6_addr_copy(&(temp), &(*address));
+	temp = *address;
 	temp.s6_addr32[2] = (__force __be32)digest[0];
 	temp.s6_addr32[3] = (__force __be32)digest[1];
 
@@ -3073,7 +3073,7 @@ retry:
 		goto retry;
 	}
 
-	ipv6_addr_copy(&(*address), &(temp));
+	*address = temp;
 	return 0;
 }
 

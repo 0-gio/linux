@@ -60,6 +60,7 @@ $union{avm_event_data_union} = {
         	{ "type" => "struct avm_event_boykott", "name" => "dsl_set", "select" => [ "avm_event_id_dsl_set"]  },
         	{ "type" => "struct avm_event_boykott", "name" => "dsl_set_arch", "select" => [ "avm_event_id_dsl_set_arch"]  },
         	{ "type" => "struct avm_event_boykott", "name" => "dsl_status", "select" => [ "avm_event_id_dsl_status"]  },
+        	{ "type" => "struct avm_event_boykott", "name" => "powerline_status", "select" => [ "avm_event_id_powerline_status"]  },
         	{ "type" => "struct avm_event_boykott", "name" => "reboot_req", "select" => [ "avm_event_id_reboot_req"]  },
         	{ "type" => "struct avm_event_boykott", "name" => "telefon_wlan_command", "select" => [ "avm_event_id_telefon_wlan_command"]  },
         	{ "type" => "struct avm_event_boykott", "name" => "usb_status", "select" => [ "avm_event_id_usb_status"]  },
@@ -75,6 +76,7 @@ $union{avm_event_data_union} = {
             { "type" => "struct avm_event_powermanagment_remote", "name" => "powermanagment_remote", "select" => [ "avm_event_id_powermanagment_remote"]  },
             { "type" => "struct avm_event_log", "name" => "id_log", "select" => [ "avm_event_id_log"]  },
             { "type" => "struct avm_event_remotepcmlink", "name" => "id_remotepcmlink", "select" => [ "avm_event_id_remotepcmlink"]  },
+            { "type" => "struct avm_event_remotewatchdog", "name" => "id_remotewatchdog", "select" => [ "avm_event_id_remotewatchdog"]  },
             { "type" => "struct avm_event_rpc", "name" => "id_rpc", "select" => [ "avm_event_id_rpc"]  },
             { "type" => "struct avm_event_pm_info_stat", "name" => "pm_info_stat", "select" => [ "avm_event_id_pm_ressourceinfo_status"]  },
             { "type" => "struct avm_event_wlan", "name" => "wlan", "select" => [ "avm_event_id_wlan_client_status"]  },
@@ -135,7 +137,6 @@ $union{avm_event_message_union} = {
             { "type" => "struct avm_event_remote_source_trigger_request", "name" => "remote_source_trigger_request", "select" => [ "avm_event_remote_source_trigger_request_type"]  },
             { "type" => "struct avm_event_ping", "name" => "ping", "select" => [ "avm_event_ping_type"]  },
             { "type" => "struct avm_event_tffs", "name" => "tffs", "select" => [ "avm_event_tffs_type"]  },
-            { "type" => "struct avm_event_remote_shutdown", "name" => "shutdown", "select" => [ "avm_event_remote_shutdown_type"]  },
     ]
 };
 

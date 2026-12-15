@@ -15,31 +15,32 @@
 
 struct generic_ct_ops {
 	void (*destroy)(struct generic_ct *ct);
-	void (*pa_session_add)(struct generic_ct *ct,
-			       enum generic_ct_dir dir,
-			       unsigned long session_id);
-	void (*pa_session_del)(struct generic_ct *ct,
-			       enum generic_ct_dir dir,
-			       unsigned long session_id);
+	/* set session id, NULL means: clear session id */
+	void (*sessionid_set)(struct generic_ct *ct,
+			      enum generic_ct_dir,
+			      void *vsessid);
+	/* get session id, NULL means: no session id */
+	void *(*sessionid_get)(struct generic_ct *ct,
+			       enum generic_ct_dir);
 };
 
 /*
  * wrapper for ops
  */
-static inline void generic_ct_pa_session_add(struct generic_ct *ct,
-					     enum generic_ct_dir dir,
-					     unsigned long session_id)
+static inline void generic_ct_sessionid_set(struct generic_ct *ct,
+					    enum generic_ct_dir dir,
+					    void *sessid)
 {
-	if (ct->ops && ct->ops->pa_session_add)
-		(*ct->ops->pa_session_add)(ct, dir, session_id);
+	if (ct->ops && ct->ops->sessionid_set)
+		(*ct->ops->sessionid_set)(ct, dir, sessid);
 }
 
-static inline void generic_ct_pa_session_del(struct generic_ct *ct,
-					     enum generic_ct_dir dir,
-					     unsigned long session_id)
+static inline void *generic_ct_sessionid_get(struct generic_ct *ct,
+					     enum generic_ct_dir dir)
 {
-	if (ct->ops && ct->ops->pa_session_del)
-		(*ct->ops->pa_session_del)(ct, dir, session_id);
+	if (ct->ops && ct->ops->sessionid_get)
+		return (*ct->ops->sessionid_get)(ct, dir);
+	return 0;
 }
 
 #endif /* _LINUX_GENERIC_CT_OPS_H */

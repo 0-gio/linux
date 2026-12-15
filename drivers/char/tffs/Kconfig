@@ -77,6 +77,14 @@ endif
 comment "TFFS EFI variable support requires CONFIG_AVM_EFIVAR"
 	depends on EFI && !AVM_EFIVAR
 
+#config TFFS_DEV_MTDNOR
+#	bool "Enable support for NOR MTD as TFFS backing device"
+#	default y
+
+#config TFFS_DEV_BDEV
+#	bool "Enable support for block device as TFFS backing device"
+#	default n
+
 if AVM_EVENT_20 && AVM_EVENTNODE_PUMA7
 choice
 	prompt "Remote TFFS support"
@@ -180,6 +188,15 @@ config TFFS_REMOTE_CRASHLOG_READER
 	  system instead of being read locally.
 
 endif
+
+config TFFS_DEBUGFS
+	bool "Enable TFFS debugfs interface"
+	depends on DEBUG_FS
+	default n
+
+#config TFFS_CRYPT
+#	bool "AVM TFFS crypt support"
+#	default y
 
 endif
 

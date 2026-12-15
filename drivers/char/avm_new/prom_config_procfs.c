@@ -26,34 +26,30 @@ static struct dentry *debugfs_dir __maybe_unused;
 
 #define PROC_CALIBDIR "avm/calib"
 
-const char *const avm_prom_config_type_name[AVM_PROM_MAX_TYPE] = {
-	[AVM_PROM_WLAN]			= "wlan",
-	[AVM_PROM_DECT]			= "dect",
-	[AVM_PROM_WLAN2]		= "wlan2",
-	[AVM_PROM_ZERTIFIKATE]		= "zertifikate",
-	[AVM_PROM_DOCSIS]		= "docsis",
-	[AVM_PROM_DSL]			= "dsl",
-	[AVM_PROM_PROLIFIC]		= "prolific",
-	[AVM_PROM_WLAN_ZIP]		= "wlan_zip",
-	[AVM_PROM_WLAN2_ZIP]		= "wlan2_zip",
-	[AVM_PROM_ZERTIFIKATE2]		= "zertifikate2",
-	[AVM_PROM_ZERTIFIKATE3]		= "zertifikate3",
-	[AVM_PROM_ZERTIFIKATE4]		= "zertifikate4",
-	[AVM_PROM_FINAL]		= "final",
-	[AVM_PROM_PRODCERT1]		= "prodcert1",
-	[AVM_PROM_PRODCERT2]		= "prodcert2",
-	[AVM_PROM_PRODCERT3]		= "prodcert3",
-	[AVM_PROM_PRODCERT4]		= "prodcert4",
-	[AVM_PROM_PRODENV]		= "prodenv",
-	[AVM_PROM_WLAN3_ZIP]		= "wlan3_zip",
-	[AVM_PROM_WLAN3]		= "wlan3",
-	[AVM_PROM_AVMZERTIFIKATE]	= "avmzertifikate",
-	[AVM_PROM_LRWPAN]		= "lrwpan",
-	[AVM_PROM_DTB_OVERLAY]		= "dtb_overlay",
-	[AVM_PROM_FIBER]		= "fiber",
-	[AVM_PROM_FIBER_ZIP]		= "fiber_zip",
-	[AVM_PROM_WLAN4]		= "wlan4",
-	[AVM_PROM_WLAN4_ZIP]		= "wlan4_zip",
+const char *const avm_prom_config_type_name[AVM_PROM_NUM_TYPES] = {
+	[WLAN]			= "wlan",
+	[DECT]			= "dect",
+	[WLAN2]			= "wlan2",
+	[ZERTIFIKATE]		= "zertifikate",
+	[DOCSIS]		= "docsis",
+	[DSL]			= "dsl",
+	[PROLIFIC]		= "prolific",
+	[WLAN_ZIP]		= "wlan_zip",
+	[WLAN2_ZIP]		= "wlan2_zip",
+	[ZERTIFIKATE2]		= "zertifikate2",
+	[ZERTIFIKATE3]		= "zertifikate3",
+	[ZERTIFIKATE4]		= "zertifikate4",
+	[FINAL]			= "final",
+	[PRODCERT1]		= "prodcert1",
+	[PRODCERT2]		= "prodcert2",
+	[PRODCERT3]		= "prodcert3",
+	[PRODCERT4]		= "prodcert4",
+	[PRODENV]		= "prodenv",
+	[WLAN3_ZIP]		= "wlan3_zip",
+	[WLAN3]			= "wlan3",
+	[AVMZERTIFIKATE]	= "avmzertifikate",
+	[LRWPAN]		= "lrwpan",
+	[DTB_OVERLAY]	= "dtb_overlay",
 };
 
 struct private_data {
@@ -90,7 +86,7 @@ static int __avm_prom_config_open(enum avm_prom_config_type type,
 static int avm_prom_config_open_procfs(struct inode *inode, struct file *file)
 {
 	enum avm_prom_config_type type =
-		(enum avm_prom_config_type)pde_data(inode);
+		(enum avm_prom_config_type)PDE_DATA(inode);
 
 	return __avm_prom_config_open(type, inode, file);
 }

@@ -263,12 +263,10 @@ static void *module_mem_alloc(size_t size)
 #define START_ALIGN PMD_SIZE
 #define END_ALIGN PAGE_SIZE
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
 static __init pmd_t *pmd_off_k(unsigned long virt)
 {
 	return pmd_offset(pud_offset(pgd_offset_k(virt), virt), virt);
 }
-#endif
 
 static __init void mark_space_executable(void *_start, unsigned long size)
 {

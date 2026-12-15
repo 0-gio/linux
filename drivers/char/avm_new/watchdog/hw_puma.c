@@ -43,6 +43,13 @@ int ar7wdt_hw_is_wdt_running(void)
 	return p_wdtimer->disable != 0;
 }
 
+/**
+ * dummy
+ */
+void ar7wdt_hw_secure_wdt_disable(void)
+{
+}
+
 #if defined(CONFIG_MACH_PUMA7)
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -228,6 +235,14 @@ void ar7wdt_hw_deinit(void)
 	if (result) {
 		pr_err("[%s] Disabling watchdog failed!\n", __func__);
 	}
+}
+
+/**
+ */
+void ar7wdt_hw_reboot(void)
+{
+	DBG("%s!!\n", __func__);
+	panic("%s: watchdog expired\n", __func__);
 }
 
 /**

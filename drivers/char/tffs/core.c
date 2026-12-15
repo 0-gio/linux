@@ -23,14 +23,15 @@
 #include <linux/kernel.h>
 #include <linux/list.h>
 #include <linux/kconfig.h>
-#include <linux/env.h>
-
-#if defined(CONFIG_TFFS_DEV_SERVER) || defined(CONFIG_TFFS_DEV_CLIENT)
 #include <avm/event/event.h>
-#endif
-
+#include <linux/env.h>
+/*-----------------------------------------------------------------------------------------------*\
+\*-----------------------------------------------------------------------------------------------*/
+/*--- #define TFFS_DEBUG ---*/
 #include "local.h"
 
+/*-----------------------------------------------------------------------------------------------*\
+\*-----------------------------------------------------------------------------------------------*/
 struct tffs3_cfg_funcs cfg_funcs = {
 #if defined(CONFIG_TFFS_DEV_LEGACY)
 	.legacy = TFFS3_LGCY_Configure,
@@ -601,7 +602,7 @@ int TFFS3_Werkseinstellungen(struct tffs_core_handle *handle)
 	pr_debug("TFFS3_Werkseinstellungen(%p)\n", handle);
 	result = 0;
 	count  = 0;
-	for (id = FLASH_FS_ID_USER2_LOG; id <= FLASH_FS_ID_FIRMWARE_CONFIG_LAST; id++) {
+	for (id = FLASH_FS_ID_TICFG; id <= FLASH_FS_ID_FIRMWARE_CONFIG_LAST; id++) {
 		tmp_handle = TFFS3_Open(id, tffs3_mode_write);
 		if (IS_ERR_OR_NULL(tmp_handle)) {
 			result = (tmp_handle == NULL) ? -ENOMEM : PTR_ERR(tmp_handle);

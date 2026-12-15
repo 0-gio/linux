@@ -180,6 +180,11 @@
 		#address-cells = <1>;
 		#size-cells = <0>;
 
+		sht40_0: sht4x@44 {
+			compatible = "sensirion,sht4x";
+			reg = <0x44>;
+		};
+
 		ina236@40 {
 			pinctrl-0 = <&ina2xx_alert_pin>;
 			pinctrl-names = "default";

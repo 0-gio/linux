@@ -100,7 +100,7 @@ EXPORT_SYMBOL(tffs_panic_log_suppress);
 #define __exported_for_remote_crashlog static
 #endif
 
-__exported_for_remote_crashlog DEFINE_SEMAPHORE_1(tffs_log_sema);
+__exported_for_remote_crashlog DEFINE_SEMAPHORE(tffs_log_sema);
 
 
 /**
@@ -266,6 +266,30 @@ static inline bool log_read_multiple_allowed(int report_type)
 		if (buildtype == avm_fw_buildtype_Private || buildtype == avm_fw_buildtype_Intern)
 			ret = true;
 	}
+	return ret;
+}
+
+static int tffs_simple_readwrite(int tffs_id, enum tffs3_handle_mode mode, void *buf, size_t len)
+{
+	struct tffs_core_handle *handle;
+	int ret, ret2;
+
+	handle = TFFS3_Open(tffs_id, mode);
+	if (IS_ERR(handle))
+		return PTR_ERR(handle);
+
+	if (mode == tffs3_mode_read)
+		ret = TFFS3_Read(handle, buf, &len);
+	else
+		ret = TFFS3_Write(handle, buf, len, true);
+
+	ret2 = TFFS3_Close(handle);
+	if (ret == 0)
+		ret = ret2;
+
+	if (ret && ret != -ENOENT)
+		pr_err("[TFFS] Error %s id=%d: %d\n",
+		       mode == tffs3_mode_read ? "reading" : "writing", tffs_id, ret);
 	return ret;
 }
 
@@ -454,7 +478,7 @@ static int read_crash_var(struct _time_checksum chksum[])
 	char crashenv[CRASHENV_MAX_LEN];
 	int ret;
 
-	ret = tffs_read_entry(FLASH_FS_CRASH, crashenv, sizeof(crashenv));
+	ret = tffs_simple_readwrite(FLASH_FS_CRASH, tffs3_mode_read, crashenv, sizeof(crashenv));
 	if (ret < 0) {
 		if (ret != -ENOENT)
 			pr_err("%ps: Error reading crashenv: %d\n", (void *)_RET_IP_, ret);
@@ -568,15 +592,15 @@ static int __log_proc_open(struct inode *inode, struct file *file, unsigned int 
 		goto err_out;
 	}
 
-	err = tffs_read_entry(FLASH_FS_CRASH, crashenv, sizeof(crashenv));
-	result = err < 0 ? err : 0;
-	switch (result) {
+	err = tffs_simple_readwrite(FLASH_FS_CRASH, tffs3_mode_read, crashenv, sizeof(crashenv));
+	switch (err) {
 	case 0:
 		parse_crash_env(crashenv, &saved_checksum[0]);
 		footlen += scnprintf(&footer[footlen], footsiz - footlen,
 				"crashreport: read crash-variable '%s'\n", crashenv);
 		break;
 	case -EBUSY:
+		result = err;
 		goto err_out;
 	case -ENOENT:
 		footlen += scnprintf(&footer[footlen], footsiz - footlen,
@@ -584,7 +608,7 @@ static int __log_proc_open(struct inode *inode, struct file *file, unsigned int 
 		break;
 	default:
 		footlen += scnprintf(&footer[footlen], footsiz - footlen,
-				"crashreport: FLASH_FS_CRASH: TFFS3_Read() -> err=%d\n", result);
+				"crashreport: FLASH_FS_CRASH: TFFS3_Read() -> err=%d\n", err);
 	}
 
 	bufsiz = log_max_size(id) + AVM_REBOOT_INFO_SIZE + sizeof(LOG_FOOTER_SEP) + footsiz;
@@ -658,7 +682,8 @@ static int __log_proc_open(struct inode *inode, struct file *file, unsigned int 
 
 		set_crash_env(crashenv, sizeof(crashenv), saved_checksum);
 
-		err = tffs_write_entry(FLASH_FS_CRASH, crashenv, strlen(crashenv) + 1);
+		err = tffs_simple_readwrite(FLASH_FS_CRASH, tffs3_mode_write, crashenv,
+					    strlen(crashenv) + 1);
 		if (err)
 			footlen += scnprintf(
 				&footer[footlen], footsiz - footlen,

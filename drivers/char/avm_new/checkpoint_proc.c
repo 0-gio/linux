@@ -9,14 +9,13 @@
 #include <linux/seq_file.h>
 #include <linux/list.h>
 #include <asm/uaccess.h>
-#include <avm/compat/misc.h>
 #include <avm/sammel/simple_proc.h>
 #include "avm_sammel.h"
 #include <avm/event/event.h>
 #include "event/remote.h"
 
 LIST_HEAD(source_list);
-DEFINE_SEMAPHORE_1(source_sema);
+DEFINE_SEMAPHORE(source_sema);
 
 #define NODE_NAME_LEN 32
 

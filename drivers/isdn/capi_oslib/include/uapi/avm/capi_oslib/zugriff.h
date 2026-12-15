@@ -1,11 +1,9 @@
 #ifndef _LINUX_ZUGRIFF_H
 #define _LINUX_ZUGRIFF_H
 
-
-#define SET_APPL_ID(msg,a) (*(uint16_t far *)((msg)+2) = (a))
+#define SET_APPL_ID(msg,a) (*(unsigned short far *)((msg)+2) = (a))
 
 #if defined(__KERNEL__)
-#include <linux/types.h>
 
 #if defined(__BIG_ENDIAN)
 #define ZUGRIFF_HOST_BE
@@ -14,7 +12,6 @@
 #endif
 
 #else /*--- #if defined(__KERNEL__) ---*/
-#include <stdint.h>
 
 #if defined(__BYTE_ORDER)
 
@@ -40,8 +37,8 @@
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #if defined(ENABLE_OBSOLETE_ADD_FUNCTIONS)
-static inline uint8_t *add_byte(uint8_t *p, uint8_t s) {
-	*p++ = (uint8_t)(s);
+static inline unsigned char *add_byte(unsigned char *p, unsigned char s) {
+	*p++ = (unsigned char)(s);
 	return p;
 }
 #endif /*--- #if defined(ENABLE_OBSOLETE_ADD_FUNCTIONS) ---*/
@@ -49,9 +46,9 @@ static inline uint8_t *add_byte(uint8_t *p, uint8_t s) {
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #if defined(ENABLE_OBSOLETE_ADD_FUNCTIONS)
-static inline uint8_t *add_word(uint8_t *p, uint16_t s) {
-	*p++ = (uint8_t)(s);
-	*p++ = (uint8_t)(s >> 8);
+static inline unsigned char *add_word(unsigned char *p, unsigned short s) {
+	*p++ = (unsigned char)(s);
+	*p++ = (unsigned char)(s >> 8);
 	return p;
 }
 #endif /*--- #if defined(ENABLE_OBSOLETE_ADD_FUNCTIONS) ---*/
@@ -59,19 +56,19 @@ static inline uint8_t *add_word(uint8_t *p, uint16_t s) {
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #if defined(ENABLE_OBSOLETE_ADD_FUNCTIONS)
-static inline void SET_WORD (void *Msg, uint16_t w) {
-	add_word((uint8_t *)Msg, w);
+static inline void SET_WORD (void *Msg, unsigned short w) {
+	add_word((unsigned char *)Msg, w);
 }
 #endif /*--- #if defined(ENABLE_OBSOLETE_ADD_FUNCTIONS) ---*/
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #if defined(ENABLE_OBSOLETE_ADD_FUNCTIONS)
-static inline uint8_t *add_dword(uint8_t *p, uint32_t s) {
-	*p++ = (uint8_t)(s);
-	*p++ = (uint8_t)(s >> 8);
-	*p++ = (uint8_t)(s >> 16);
-	*p++ = (uint8_t)(s >> 24);
+static inline unsigned char *add_dword(unsigned char *p, unsigned long s) {
+	*p++ = (unsigned char)(s);
+	*p++ = (unsigned char)(s >> 8);
+	*p++ = (unsigned char)(s >> 16);
+	*p++ = (unsigned char)(s >> 24);
 	return p;
 }
 #endif /*--- #if defined(ENABLE_OBSOLETE_ADD_FUNCTIONS) ---*/
@@ -79,22 +76,22 @@ static inline uint8_t *add_dword(uint8_t *p, uint32_t s) {
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #if defined(ENABLE_OBSOLETE_ADD_FUNCTIONS)
-static inline void SET_DWORD (void *Msg, uint32_t w) {
-	add_dword( (uint8_t *)Msg, w);
+static inline void SET_DWORD (void *Msg, unsigned long  w) {
+	add_dword( (unsigned char *)Msg, w);
 }
 #endif /*--- #if defined(ENABLE_OBSOLETE_ADD_FUNCTIONS) ---*/
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #if defined(ENABLE_OBSOLETE_CSTRUCT_FUNCTIONS)
-static inline uint8_t *add_length(uint8_t *p, uint32_t len) {
+static inline unsigned char *add_length(unsigned char *p, unsigned int len) {
 	if(len >= 255) {
 		*p++ = 0xFF;
-		*p++ = (uint8_t)len;
-		*p++ = (uint8_t)(len >> 8);
+		*p++ = (unsigned char)len;
+		*p++ = (unsigned char)(len >> 8);
 		return p;
 	}
-	*p++ = (uint8_t)len;
+	*p++ = (unsigned char)len;
 	return p;
 }
 #endif /*--- #if defined(ENABLE_OBSOLETE_CSTRUCT_FUNCTIONS) ---*/
@@ -102,7 +99,7 @@ static inline uint8_t *add_length(uint8_t *p, uint32_t len) {
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #if defined(ENABLE_OBSOLETE_CSTRUCT_FUNCTIONS)
-static inline uint8_t *add_cstruct(uint8_t *p, uint8_t *Buffer, uint32_t len) {
+static inline unsigned char *add_cstruct(unsigned char *p, unsigned char *Buffer, unsigned int len) {
 	p = add_length(p, len);
 	while(len) 
 		*p++ = *Buffer++;
@@ -113,7 +110,7 @@ static inline uint8_t *add_cstruct(uint8_t *p, uint8_t *Buffer, uint32_t len) {
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #if defined(ENABLE_OBSOLETE_CSTRUCT_FUNCTIONS)
-static inline uint32_t cstruct_length(uint32_t len) {
+static inline unsigned int cstruct_length(unsigned int len) {
 	if(len >= 255)
 		return len + 3;
 	return len + 1;
@@ -123,11 +120,11 @@ static inline uint32_t cstruct_length(uint32_t len) {
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #if defined(ENABLE_OBSOLETE_CSTRUCT_FUNCTIONS)
-static inline uint8_t *extract_length(uint8_t *p, uint32_t *len) {
+static inline unsigned char *extract_length(unsigned char *p, unsigned int *len) {
 	if(*p == 0xFF) {
 		p++;
 		*len  = *p++;
-		*len |= ((uint32_t)(*p++)) << 8;
+		*len |= ((unsigned int)(*p++)) << 8;
 		return p;
 	}
 	*len  = *p++;
@@ -138,11 +135,11 @@ static inline uint8_t *extract_length(uint8_t *p, uint32_t *len) {
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #if defined(ENABLE_OBSOLETE_EXTRACT_FUNCTIONS)
-static inline uint8_t *extract_dword(uint8_t *p, uint32_t *value) {
+static inline unsigned char *extract_dword(unsigned char *p, unsigned long *value) {
 	*value  = *p++;
-	*value |= ((uint32_t)(*p++)) << 8;
-	*value |= ((uint32_t)(*p++)) << 16;
-	*value |= ((uint32_t)(*p++)) << 24;
+	*value |= ((unsigned long)(*p++)) << 8;
+	*value |= ((unsigned long)(*p++)) << 16;
+	*value |= ((unsigned long)(*p++)) << 24;
 	return p;
 }
 #endif /*--- #if defined(ENABLE_OBSOLETE_EXTRACT_FUNCTIONS) ---*/
@@ -150,9 +147,9 @@ static inline uint8_t *extract_dword(uint8_t *p, uint32_t *value) {
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #if defined(ENABLE_OBSOLETE_EXTRACT_FUNCTIONS)
-static inline uint8_t *extract_word(uint8_t *p, uint16_t *value) {
+static inline unsigned char *extract_word(unsigned char *p, unsigned short *value) {
 	*value  = *p++;
-	*value |= ((uint16_t)(*p++)) << 8;
+	*value |= ((unsigned short)(*p++)) << 8;
 	return p;
 }
 #endif /*--- #if defined(ENABLE_OBSOLETE_EXTRACT_FUNCTIONS) ---*/
@@ -160,7 +157,7 @@ static inline uint8_t *extract_word(uint8_t *p, uint16_t *value) {
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 #if defined(ENABLE_OBSOLETE_EXTRACT_FUNCTIONS)
-static inline uint8_t *extract_byte(uint8_t *p, uint8_t *value) {
+static inline unsigned char *extract_byte(unsigned char *p, unsigned char *value) {
 	*value  = *p++;
 	return p;
 }
@@ -170,9 +167,9 @@ static inline uint8_t *extract_byte(uint8_t *p, uint8_t *value) {
  * QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD
  * QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD
 \*------------------------------------------------------------------------------------------*/
-static inline void *set_unaligned_qword(void *_dest, uint64_t _source) {
-	uint8_t *source = (uint8_t *)&_source;
-	uint8_t *dest = (uint8_t *)_dest;
+static inline void *set_unaligned_qword(void *_dest, unsigned long long _source) {
+	unsigned char *source = (unsigned char *)&_source;
+	unsigned char *dest = (unsigned char *)_dest;
 	dest[0] = source[0];
 	dest[1] = source[1];
 	dest[2] = source[2];
@@ -181,24 +178,24 @@ static inline void *set_unaligned_qword(void *_dest, uint64_t _source) {
 	dest[5] = source[5];
 	dest[6] = source[6];
 	dest[7] = source[7];
-	return dest + sizeof(uint64_t);
+	return dest + sizeof(unsigned long long);
 }
 #define copy_qword_to_unaligned set_unaligned_qword
 
 /*------------------------------------------------------------------------------------------*\
  * QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD
 \*------------------------------------------------------------------------------------------*/
-static inline void *set_le_unaligned_qword(void *_dest, uint64_t source) {
-	uint8_t *dest = (uint8_t *)_dest;
-	dest[0] = (uint8_t)(source >> 0);
-	dest[1] = (uint8_t)(source >> 8);
-	dest[2] = (uint8_t)(source >> 16);
-	dest[3] = (uint8_t)(source >> 24);
-	dest[4] = (uint8_t)(source >> 32);
-	dest[5] = (uint8_t)(source >> 40);
-	dest[6] = (uint8_t)(source >> 48);
-	dest[7] = (uint8_t)(source >> 56);
-	return dest + sizeof(uint64_t);
+static inline void *set_le_unaligned_qword(void *_dest, unsigned long long source) {
+	unsigned char *dest = (unsigned char *)_dest;
+	dest[0] = (unsigned char)(source >> 0);
+	dest[1] = (unsigned char)(source >> 8);
+	dest[2] = (unsigned char)(source >> 16);
+	dest[3] = (unsigned char)(source >> 24);
+	dest[4] = (unsigned char)(source >> 32);
+	dest[5] = (unsigned char)(source >> 40);
+	dest[6] = (unsigned char)(source >> 48);
+	dest[7] = (unsigned char)(source >> 56);
+	return dest + sizeof(unsigned long long);
 }
 #define copy_qword_to_le_unaligned set_le_unaligned_qword
 #define SET_QWORD                  set_le_unaligned_qword
@@ -206,56 +203,56 @@ static inline void *set_le_unaligned_qword(void *_dest, uint64_t source) {
 /*------------------------------------------------------------------------------------------*\
  * QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD
 \*------------------------------------------------------------------------------------------*/
-static inline void *set_be_unaligned_qword(void *_dest, uint64_t source) {
-	uint8_t *dest = (uint8_t *)_dest;
-	dest[0] = (uint8_t)(source >> 56);
-	dest[1] = (uint8_t)(source >> 48);
-	dest[2] = (uint8_t)(source >> 40);
-	dest[3] = (uint8_t)(source >> 32);
-	dest[4] = (uint8_t)(source >> 24);
-	dest[5] = (uint8_t)(source >> 16);
-	dest[6] = (uint8_t)(source >>  8);
-	dest[7] = (uint8_t)(source >>  0);
-	return dest + sizeof(uint64_t);
+static inline void *set_be_unaligned_qword(void *_dest, unsigned long long source) {
+	unsigned char *dest = (unsigned char *)_dest;
+	dest[0] = (unsigned char)(source >> 56);
+	dest[1] = (unsigned char)(source >> 48);
+	dest[2] = (unsigned char)(source >> 40);
+	dest[3] = (unsigned char)(source >> 32);
+	dest[4] = (unsigned char)(source >> 24);
+	dest[5] = (unsigned char)(source >> 16);
+	dest[6] = (unsigned char)(source >>  8);
+	dest[7] = (unsigned char)(source >>  0);
+	return dest + sizeof(unsigned long long);
 }
 #define copy_qword_to_be_unaligned set_be_unaligned_qword
 
 /*------------------------------------------------------------------------------------------*\
  * QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD
 \*------------------------------------------------------------------------------------------*/
-static inline void *set_le_aligned_qword(void *_dest, uint64_t source) {
-	uint8_t *dest = (uint8_t *)_dest;
+static inline void *set_le_aligned_qword(void *_dest, unsigned long long source) {
+	unsigned char *dest = (unsigned char *)_dest;
 #if defined(ZUGRIFF_HOST_LE)
-	*(uint64_t *)_dest = source;
+	*(unsigned long long *)_dest = source;
 #endif /*--- #if defined(ZUGRIFF_HOST_LE) ---*/
 #if defined(ZUGRIFF_HOST_BE)
-	dest[0] = (uint8_t)(source >> 0);
-	dest[1] = (uint8_t)(source >> 8);
-	dest[2] = (uint8_t)(source >> 16);
-	dest[3] = (uint8_t)(source >> 24);
-	dest[4] = (uint8_t)(source >> 32);
-	dest[5] = (uint8_t)(source >> 40);
-	dest[6] = (uint8_t)(source >> 48);
-	dest[7] = (uint8_t)(source >> 56);
+	dest[0] = (unsigned char)(source >> 0);
+	dest[1] = (unsigned char)(source >> 8);
+	dest[2] = (unsigned char)(source >> 16);
+	dest[3] = (unsigned char)(source >> 24);
+	dest[4] = (unsigned char)(source >> 32);
+	dest[5] = (unsigned char)(source >> 40);
+	dest[6] = (unsigned char)(source >> 48);
+	dest[7] = (unsigned char)(source >> 56);
 #endif /*--- #if defined(ZUGRIFF_HOST_BE) ---*/
-	return dest + sizeof(uint64_t);
+	return dest + sizeof(unsigned long long);
 }
 #define copy_qword_to_le_aligned set_le_aligned_qword
 
 /*------------------------------------------------------------------------------------------*\
  * QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD
 \*------------------------------------------------------------------------------------------*/
-static inline uint64_t extract_le_unaligned_qword(void *_source) {
-	uint8_t *source = (uint8_t*)_source;
+static inline unsigned long long extract_le_unaligned_qword(void *_source) {
+	unsigned char *source = (unsigned char*)_source;
 	return 
-		((uint64_t)source[0] <<  0) | 
-		((uint64_t)source[1] <<  8) | 
-		((uint64_t)source[2] << 16) | 
-		((uint64_t)source[3] << 24) |
-		((uint64_t)source[4] << 32) | 
-		((uint64_t)source[5] << 40) | 
-		((uint64_t)source[6] << 48) | 
-		((uint64_t)source[7] << 56) |
+		((unsigned long long)source[0] <<  0) | 
+		((unsigned long long)source[1] <<  8) | 
+		((unsigned long long)source[2] << 16) | 
+		((unsigned long long)source[3] << 24) |
+		((unsigned long long)source[4] << 32) | 
+		((unsigned long long)source[5] << 40) | 
+		((unsigned long long)source[6] << 48) | 
+		((unsigned long long)source[7] << 56) |
 		0;
 }
 #define copy_qword_from_le_unaligned        extract_le_unaligned_qword
@@ -264,17 +261,17 @@ static inline uint64_t extract_le_unaligned_qword(void *_source) {
 /*------------------------------------------------------------------------------------------*\
  * QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD
 \*------------------------------------------------------------------------------------------*/
-static inline uint64_t extract_be_unaligned_qword(void *_source) {
-	uint8_t *source = (uint8_t*)_source;
+static inline unsigned long long extract_be_unaligned_qword(void *_source) {
+	unsigned char *source = (unsigned char*)_source;
 	return 
-		((uint64_t)source[0] << 56) | 
-		((uint64_t)source[1] << 48) | 
-		((uint64_t)source[2] << 40) | 
-		((uint64_t)source[3] << 32) |
-		((uint64_t)source[4] << 24) | 
-		((uint64_t)source[5] << 16) | 
-		((uint64_t)source[6] <<  8) | 
-		((uint64_t)source[7] <<  0) |
+		((unsigned long long)source[0] << 56) | 
+		((unsigned long long)source[1] << 48) | 
+		((unsigned long long)source[2] << 40) | 
+		((unsigned long long)source[3] << 32) |
+		((unsigned long long)source[4] << 24) | 
+		((unsigned long long)source[5] << 16) | 
+		((unsigned long long)source[6] <<  8) | 
+		((unsigned long long)source[7] <<  0) |
 		0;
 }
 #define copy_qword_from_be_unaligned        extract_be_unaligned_qword
@@ -282,17 +279,17 @@ static inline uint64_t extract_be_unaligned_qword(void *_source) {
 /*------------------------------------------------------------------------------------------*\
  * QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD
 \*------------------------------------------------------------------------------------------*/
-static inline uint64_t extract_le_aligned_qword(void *_source) {
-	uint8_t *source = (uint8_t*)_source;
+static inline unsigned long long extract_le_aligned_qword(void *_source) {
+	unsigned char *source = (unsigned char*)_source;
 	return 
-		((uint64_t)source[0] <<  0) | 
-		((uint64_t)source[1] <<  8) | 
-		((uint64_t)source[2] << 16) | 
-		((uint64_t)source[3] << 24) |
-		((uint64_t)source[4] << 32) | 
-		((uint64_t)source[5] << 40) | 
-		((uint64_t)source[6] << 48) | 
-		((uint64_t)source[7] << 56) |
+		((unsigned long long)source[0] <<  0) | 
+		((unsigned long long)source[1] <<  8) | 
+		((unsigned long long)source[2] << 16) | 
+		((unsigned long long)source[3] << 24) |
+		((unsigned long long)source[4] << 32) | 
+		((unsigned long long)source[5] << 40) | 
+		((unsigned long long)source[6] << 48) | 
+		((unsigned long long)source[7] << 56) |
 		0;
 }
 #define copy_qword_from_le_aligned        extract_le_aligned_qword
@@ -300,18 +297,14 @@ static inline uint64_t extract_le_aligned_qword(void *_source) {
 /*------------------------------------------------------------------------------------------*\
  * QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD QWORD
 \*------------------------------------------------------------------------------------------*/
-static inline uint64_t extract_unaligned_qword(void *_source) {
-	uint8_t *source = (uint8_t*)_source;
-	uint32_t _dest;
-	uint8_t *dest = (uint8_t *)&_dest;
+static inline unsigned long extract_unaligned_qword(void *_source) {
+	unsigned char *source = (unsigned char*)_source;
+	unsigned long _dest;
+	unsigned char *dest = (unsigned char *)&_dest;
 	dest[0] = source[0];
 	dest[1] = source[1];
 	dest[2] = source[2];
 	dest[3] = source[3];
-	dest[4] = source[4];
-	dest[5] = source[5];
-	dest[6] = source[6];
-	dest[7] = source[7];
 	return _dest;
 }
 #define copy_qword_from_unaligned        extract_unaligned_qword
@@ -320,27 +313,27 @@ static inline uint64_t extract_unaligned_qword(void *_source) {
  * DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD
  * DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD
 \*------------------------------------------------------------------------------------------*/
-static inline void *set_unaligned_dword(void *_dest, uint32_t _source) {
-	uint8_t *source = (uint8_t *)&_source;
-	uint8_t *dest = (uint8_t *)_dest;
+static inline void *set_unaligned_dword(void *_dest, unsigned long _source) {
+	unsigned char *source = (unsigned char *)&_source;
+	unsigned char *dest = (unsigned char *)_dest;
 	dest[0] = source[0];
 	dest[1] = source[1];
 	dest[2] = source[2];
 	dest[3] = source[3];
-	return dest + sizeof(uint32_t);
+	return dest + sizeof(unsigned long);
 }
 #define copy_dword_to_unaligned set_unaligned_dword
 
 /*------------------------------------------------------------------------------------------*\
  * DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD
 \*------------------------------------------------------------------------------------------*/
-static inline void *set_le_unaligned_dword(void *_dest, uint32_t source) {
-	uint8_t *dest = (uint8_t *)_dest;
-	dest[0] = (uint8_t)(source >> 0);
-	dest[1] = (uint8_t)(source >> 8);
-	dest[2] = (uint8_t)(source >> 16);
-	dest[3] = (uint8_t)(source >> 24);
-	return dest + sizeof(uint32_t);
+static inline void *set_le_unaligned_dword(void *_dest, unsigned long source) {
+	unsigned char *dest = (unsigned char *)_dest;
+	dest[0] = (unsigned char)(source >> 0);
+	dest[1] = (unsigned char)(source >> 8);
+	dest[2] = (unsigned char)(source >> 16);
+	dest[3] = (unsigned char)(source >> 24);
+	return dest + sizeof(unsigned long);
 }
 #define copy_dword_to_le_unaligned set_le_unaligned_dword
 #define SET_DWORD                  set_le_unaligned_dword
@@ -348,44 +341,44 @@ static inline void *set_le_unaligned_dword(void *_dest, uint32_t source) {
 /*------------------------------------------------------------------------------------------*\
  * DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD
 \*------------------------------------------------------------------------------------------*/
-static inline void *set_be_unaligned_dword(void *_dest, uint32_t source) {
-	uint8_t *dest = (uint8_t *)_dest;
-	dest[0] = (uint8_t)(source >> 24);
-	dest[1] = (uint8_t)(source >> 16);
-	dest[2] = (uint8_t)(source >>  8);
-	dest[3] = (uint8_t)(source >>  0);
-	return dest + sizeof(uint32_t);
+static inline void *set_be_unaligned_dword(void *_dest, unsigned long source) {
+	unsigned char *dest = (unsigned char *)_dest;
+	dest[0] = (unsigned char)(source >> 24);
+	dest[1] = (unsigned char)(source >> 16);
+	dest[2] = (unsigned char)(source >>  8);
+	dest[3] = (unsigned char)(source >>  0);
+	return dest + sizeof(unsigned long);
 }
 #define copy_dword_to_be_unaligned set_be_unaligned_dword
 
 /*------------------------------------------------------------------------------------------*\
  * DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD
 \*------------------------------------------------------------------------------------------*/
-static inline void *set_le_aligned_dword(void *_dest, uint32_t source) {
-	uint8_t *dest = (uint8_t *)_dest;
+static inline void *set_le_aligned_dword(void *_dest, unsigned long source) {
+	unsigned char *dest = (unsigned char *)_dest;
 #if defined(ZUGRIFF_HOST_LE)
-	*(uint32_t *)_dest = source;
+	*(unsigned long *)_dest = source;
 #endif /*--- #if defined(ZUGRIFF_HOST_LE) ---*/
 #if defined(ZUGRIFF_HOST_BE)
-	dest[0] = (uint8_t)(source >> 0);
-	dest[1] = (uint8_t)(source >> 8);
-	dest[2] = (uint8_t)(source >> 16);
-	dest[3] = (uint8_t)(source >> 24);
+	dest[0] = (unsigned char)(source >> 0);
+	dest[1] = (unsigned char)(source >> 8);
+	dest[2] = (unsigned char)(source >> 16);
+	dest[3] = (unsigned char)(source >> 24);
 #endif /*--- #if defined(ZUGRIFF_HOST_BE) ---*/
-	return dest + sizeof(uint32_t);
+	return dest + sizeof(unsigned long);
 }
 #define copy_dword_to_le_aligned set_le_aligned_dword
 
 /*------------------------------------------------------------------------------------------*\
  * DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD
 \*------------------------------------------------------------------------------------------*/
-static inline uint32_t extract_le_unaligned_dword(void *_source) {
-	uint8_t *source = (uint8_t*)_source;
+static inline unsigned long extract_le_unaligned_dword(void *_source) {
+	unsigned char *source = (unsigned char*)_source;
 	return 
-		((uint32_t)source[0] <<  0) | 
-		((uint32_t)source[1] <<  8) | 
-		((uint32_t)source[2] << 16) | 
-		((uint32_t)source[3] << 24) |
+		((unsigned long)source[0] <<  0) | 
+		((unsigned long)source[1] <<  8) | 
+		((unsigned long)source[2] << 16) | 
+		((unsigned long)source[3] << 24) |
 		0;
 }
 #define copy_dword_from_le_unaligned        extract_le_unaligned_dword
@@ -394,13 +387,13 @@ static inline uint32_t extract_le_unaligned_dword(void *_source) {
 /*------------------------------------------------------------------------------------------*\
  * DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD
 \*------------------------------------------------------------------------------------------*/
-static inline uint32_t extract_be_unaligned_dword(void *_source) {
-	uint8_t *source = (uint8_t*)_source;
+static inline unsigned long extract_be_unaligned_dword(void *_source) {
+	unsigned char *source = (unsigned char*)_source;
 	return 
-		((uint32_t)source[0] << 24) | 
-		((uint32_t)source[1] << 16) | 
-		((uint32_t)source[2] <<  8) | 
-		((uint32_t)source[3] <<  0) |
+		((unsigned long)source[0] << 24) | 
+		((unsigned long)source[1] << 16) | 
+		((unsigned long)source[2] <<  8) | 
+		((unsigned long)source[3] <<  0) |
 		0;
 }
 #define copy_dword_from_be_unaligned        extract_be_unaligned_dword
@@ -408,13 +401,13 @@ static inline uint32_t extract_be_unaligned_dword(void *_source) {
 /*------------------------------------------------------------------------------------------*\
  * DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD
 \*------------------------------------------------------------------------------------------*/
-static inline uint32_t extract_le_aligned_dword(void *_source) {
-	uint8_t *source = (uint8_t*)_source;
+static inline unsigned long extract_le_aligned_dword(void *_source) {
+	unsigned char *source = (unsigned char*)_source;
 	return 
-		((uint32_t)source[0] <<  0) | 
-		((uint32_t)source[1] <<  8) | 
-		((uint32_t)source[2] << 16) | 
-		((uint32_t)source[3] << 24) |
+		((unsigned long)source[0] <<  0) | 
+		((unsigned long)source[1] <<  8) | 
+		((unsigned long)source[2] << 16) | 
+		((unsigned long)source[3] << 24) |
 		0;
 }
 #define copy_dword_from_le_aligned        extract_le_aligned_dword
@@ -422,10 +415,10 @@ static inline uint32_t extract_le_aligned_dword(void *_source) {
 /*------------------------------------------------------------------------------------------*\
  * DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD DWORD
 \*------------------------------------------------------------------------------------------*/
-static inline uint32_t extract_unaligned_dword(void *_source) {
-	uint8_t *source = (uint8_t*)_source;
-	uint32_t _dest;
-	uint8_t *dest = (uint8_t *)&_dest;
+static inline unsigned long extract_unaligned_dword(void *_source) {
+	unsigned char *source = (unsigned char*)_source;
+	unsigned long _dest;
+	unsigned char *dest = (unsigned char *)&_dest;
 	dest[0] = source[0];
 	dest[1] = source[1];
 	dest[2] = source[2];
@@ -438,23 +431,23 @@ static inline uint32_t extract_unaligned_dword(void *_source) {
  * WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD
  * WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD
 \*------------------------------------------------------------------------------------------*/
-static inline void *set_unaligned_word(void *_dest, uint16_t _source) {
-	uint8_t *source = (uint8_t *)&_source;
-	uint8_t *dest = (uint8_t *)_dest;
+static inline void *set_unaligned_word(void *_dest, unsigned short _source) {
+	unsigned char *source = (unsigned char *)&_source;
+	unsigned char *dest = (unsigned char *)_dest;
 	dest[0] = source[0];
 	dest[1] = source[1];
-	return dest + sizeof(uint16_t);
+	return dest + sizeof(unsigned short);
 }
 #define copy_word_to_unaligned set_unaligned_word
 
 /*------------------------------------------------------------------------------------------*\
  * WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD
 \*------------------------------------------------------------------------------------------*/
-static inline void *set_le_unaligned_word(void *_dest, uint16_t source) {
-	uint8_t *dest = (uint8_t *)_dest;
-	dest[0] = (uint8_t)(source >> 0);
-	dest[1] = (uint8_t)(source >> 8);
-	return dest + sizeof(uint16_t);
+static inline void *set_le_unaligned_word(void *_dest, unsigned short source) {
+	unsigned char *dest = (unsigned char *)_dest;
+	dest[0] = (unsigned char)(source >> 0);
+	dest[1] = (unsigned char)(source >> 8);
+	return dest + sizeof(unsigned short);
 }
 #define copy_word_to_le_unaligned set_le_unaligned_word
 #define SET_WORD                  set_le_unaligned_word
@@ -462,38 +455,38 @@ static inline void *set_le_unaligned_word(void *_dest, uint16_t source) {
 /*------------------------------------------------------------------------------------------*\
  * WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD
 \*------------------------------------------------------------------------------------------*/
-static inline void *set_be_unaligned_word(void *_dest, uint16_t source) {
-	uint8_t *dest = (uint8_t *)_dest;
-	dest[0] = (uint8_t)(source >> 8);
-	dest[1] = (uint8_t)(source >> 0);
-	return dest + sizeof(uint16_t);
+static inline void *set_be_unaligned_word(void *_dest, unsigned short source) {
+	unsigned char *dest = (unsigned char *)_dest;
+	dest[0] = (unsigned char)(source >> 8);
+	dest[1] = (unsigned char)(source >> 0);
+	return dest + sizeof(unsigned short);
 }
 #define copy_word_to_be_unaligned set_be_unaligned_word
 
 /*------------------------------------------------------------------------------------------*\
  * WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD
 \*------------------------------------------------------------------------------------------*/
-static inline void *set_le_aligned_word(void *_dest, uint16_t source) {
-	uint8_t *dest = (uint8_t *)_dest;
+static inline void *set_le_aligned_word(void *_dest, unsigned short source) {
+	unsigned char *dest = (unsigned char *)_dest;
 #if defined(ZUGRIFF_HOST_LE)
-	*(uint16_t *)_dest = source;
+	*(unsigned short *)_dest = source;
 #endif /*--- #if defined(ZUGRIFF_HOST_LE) ---*/
 #if defined(ZUGRIFF_HOST_BE)
-	dest[0] = (uint8_t)(source >> 0);
-	dest[1] = (uint8_t)(source >> 8);
+	dest[0] = (unsigned char)(source >> 0);
+	dest[1] = (unsigned char)(source >> 8);
 #endif /*--- #if defined(ZUGRIFF_HOST_BE) ---*/
-	return dest + sizeof(uint16_t);
+	return dest + sizeof(unsigned short);
 }
 #define copy_word_to_le_aligned set_le_aligned_word
 
 /*------------------------------------------------------------------------------------------*\
  * WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD
 \*------------------------------------------------------------------------------------------*/
-static inline uint16_t extract_le_unaligned_word(void *_source) {
-	uint8_t *source = (uint8_t*)_source;
+static inline unsigned short extract_le_unaligned_word(void *_source) {
+	unsigned char *source = (unsigned char*)_source;
 	return 
-		((uint16_t)source[0] <<  0) | 
-		((uint16_t)source[1] <<  8) | 
+		((unsigned short)source[0] <<  0) | 
+		((unsigned short)source[1] <<  8) | 
 		0;
 }
 #define copy_word_from_le_unaligned        extract_le_unaligned_word
@@ -502,11 +495,11 @@ static inline uint16_t extract_le_unaligned_word(void *_source) {
 /*------------------------------------------------------------------------------------------*\
  * WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD
 \*------------------------------------------------------------------------------------------*/
-static inline uint16_t extract_be_unaligned_word(void *_source) {
-	uint8_t *source = (uint8_t*)_source;
+static inline unsigned short extract_be_unaligned_word(void *_source) {
+	unsigned char *source = (unsigned char*)_source;
 	return 
-		((uint16_t)source[0] <<  8) | 
-		((uint16_t)source[1] <<  0) | 
+		((unsigned short)source[0] <<  8) | 
+		((unsigned short)source[1] <<  0) | 
 		0;
 }
 #define copy_word_from_be_unaligned        extract_be_unaligned_word
@@ -514,11 +507,11 @@ static inline uint16_t extract_be_unaligned_word(void *_source) {
 /*------------------------------------------------------------------------------------------*\
  * WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD
 \*------------------------------------------------------------------------------------------*/
-static inline uint16_t extract_le_aligned_word(void *_source) {
-	uint8_t *source = (uint8_t*)_source;
+static inline unsigned short extract_le_aligned_word(void *_source) {
+	unsigned char *source = (unsigned char*)_source;
 	return 
-		((uint16_t)source[0] <<  0) | 
-		((uint16_t)source[1] <<  8) | 
+		((unsigned short)source[0] <<  0) | 
+		((unsigned short)source[1] <<  8) | 
 		0;
 }
 #define copy_word_from_le_aligned        extract_le_aligned_word
@@ -526,10 +519,10 @@ static inline uint16_t extract_le_aligned_word(void *_source) {
 /*------------------------------------------------------------------------------------------*\
  * WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD WORD
 \*------------------------------------------------------------------------------------------*/
-static inline uint16_t extract_unaligned_word(void *_source) {
-	uint16_t _dest;
-	uint8_t *source = (uint8_t*)_source;
-	uint8_t *dest = (uint8_t *)&_dest;
+static inline unsigned short extract_unaligned_word(void *_source) {
+	unsigned short _dest;
+	unsigned char *source = (unsigned char*)_source;
+	unsigned char *dest = (unsigned char *)&_dest;
 	dest[0] = source[0];
 	dest[1] = source[1];
 	return _dest;
@@ -540,20 +533,20 @@ static inline uint16_t extract_unaligned_word(void *_source) {
  * BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE
  * BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE
 \*------------------------------------------------------------------------------------------*/
-static inline void *set_unaligned_byte(void *_dest, uint8_t source) {
-	uint8_t *dest = (uint8_t *)_dest;
+static inline void *set_unaligned_byte(void *_dest, unsigned char source) {
+	unsigned char *dest = (unsigned char *)_dest;
 	*dest = source;
-	return dest + sizeof(uint8_t);
+	return dest + sizeof(unsigned char);
 }
 #define copy_byte_to_unaligned set_unaligned_byte
 
 /*------------------------------------------------------------------------------------------*\
  * BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE
 \*------------------------------------------------------------------------------------------*/
-static inline void *set_le_unaligned_byte(void *_dest, uint8_t source) {
-	uint8_t *dest = (uint8_t *)_dest;
+static inline void *set_le_unaligned_byte(void *_dest, unsigned char source) {
+	unsigned char *dest = (unsigned char *)_dest;
 	*dest = source;
-	return dest + sizeof(uint8_t);
+	return dest + sizeof(unsigned char);
 }
 #define copy_byte_to_le_unaligned set_le_unaligned_byte
 #define SET_BYTE                  set_le_unaligned_byte
@@ -561,18 +554,18 @@ static inline void *set_le_unaligned_byte(void *_dest, uint8_t source) {
 /*------------------------------------------------------------------------------------------*\
  * BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE
 \*------------------------------------------------------------------------------------------*/
-static inline void *set_le_aligned_byte(void *_dest, uint8_t source) {
-	uint8_t *dest = (uint8_t *)_dest;
+static inline void *set_le_aligned_byte(void *_dest, unsigned char source) {
+	unsigned char *dest = (unsigned char *)_dest;
 	*dest = source;
-	return dest + sizeof(uint8_t);
+	return dest + sizeof(unsigned char);
 }
 #define copy_byte_to_le_aligned set_le_aligned_byte
 
 /*------------------------------------------------------------------------------------------*\
  * BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE
 \*------------------------------------------------------------------------------------------*/
-static inline uint8_t extract_le_unaligned_byte(void *_source) {
-	uint8_t *source = (uint8_t*)_source;
+static inline unsigned char extract_le_unaligned_byte(void *_source) {
+	unsigned char *source = (unsigned char*)_source;
 	return *source;
 }
 #define copy_byte_from_le_unaligned        extract_le_unaligned_byte
@@ -581,8 +574,8 @@ static inline uint8_t extract_le_unaligned_byte(void *_source) {
 /*------------------------------------------------------------------------------------------*\
  * BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE
 \*------------------------------------------------------------------------------------------*/
-static inline uint8_t extract_le_aligned_byte(void *_source) {
-	uint8_t *source = (uint8_t*)_source;
+static inline unsigned char extract_le_aligned_byte(void *_source) {
+	unsigned char *source = (unsigned char*)_source;
 	return *source;
 }
 #define copy_byte_from_le_aligned        extract_le_aligned_byte
@@ -590,8 +583,8 @@ static inline uint8_t extract_le_aligned_byte(void *_source) {
 /*------------------------------------------------------------------------------------------*\
  * BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE BYTE
 \*------------------------------------------------------------------------------------------*/
-static inline uint8_t extract_unaligned_byte(void *_source) {
-	uint8_t *source = (uint8_t*)_source;
+static inline unsigned char extract_unaligned_byte(void *_source) {
+	unsigned char *source = (unsigned char*)_source;
 	return *source;
 }
 #define copy_byte_from_unaligned        extract_unaligned_byte

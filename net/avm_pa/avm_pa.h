@@ -89,6 +89,8 @@ struct avm_pa_stats {
    u32 rx_mod;
    u32 rx_overlimit;
    u32 rx_dropped;
+   u32 rx_irq;
+   u32 rx_irqdropped;
    u32 rx_too_small;
    u32 rx_headroom_too_small;
    u32 rx_frag_list;
@@ -142,7 +144,6 @@ struct avm_pa_stats {
    u32 rxfw_pkts;
    u32 rxfw_bypass;
    u32 tx_channel_dropped;
-   u32 ct_counter_exceptions;
    /* cputime per second */
    u32 userms;
    u32 idlems;
@@ -179,10 +180,6 @@ struct avm_pa_pid_ecfg {
 #define AVM_PA_PID_FLAG_NO_PID_CHANGED_CHECK  0x00000001
 #define AVM_PA_PID_FLAG_HSTART_ON_INGRESS     0x00000002
 #define AVM_PA_PID_FLAG_HSTART_ON_EGRESS      0x00000004
-#define AVM_PA_PID_FLAG_GSO_CAPABLE           0x00000008
-#define AVM_PA_PID_FLAG_NO_DEV_RX             0x00000010
-#define AVM_PA_PID_FLAG_NO_DEV_SNOOP          0x00000020
-#define AVM_PA_PID_FLAG_NO_DEV_HOOKS          0x00000030
    unsigned long flags;
    /* version 1 */
    unsigned int  cb_start;
@@ -454,8 +451,11 @@ struct avm_pa_macaddr {
    /* 3 byte pad */
 };
 
+#define AVM_PA_SESSION_STATS_VALID_HIT      0x01
+#define AVM_PA_SESSION_STATS_VALID_PKTS     0x02
+#define AVM_PA_SESSION_STATS_VALID_BYTES    0x04
 struct avm_pa_session_stats {
-   bool          hit;
+   unsigned      validflags;
    u32           tx_pkts;
    u64           tx_bytes;
 };
@@ -483,7 +483,6 @@ struct avm_pa_egress {
    unsigned char                   pppoe_hdrlen; /* L2 up to PPPoE payload */
    enum avm_pa_egresstype          type;
    u16                             mtu;
-   u16                             flags; /* see pa_egress_flags */
    u8                              cb[48];
    union {
       struct avm_pa_outputinfo {
@@ -522,6 +521,7 @@ struct avm_pa_egress {
 
    struct avm_pa_macaddr          *destmac;
    /* statistic */
+   struct avm_pa_session_stats     last_sw_stats;
    struct avm_pa_session_stats     sw_stats;
    struct avm_pa_session_stats     hw_stats;
    /* TCP ACK .... */
@@ -702,33 +702,6 @@ int avm_pa_dev_pid_register(struct avm_pa_dev_info *devinfo,
                             struct avm_pa_pid_cfg *cfg);
 
 /**
- * Queue an skb on device for transmission
- *
- * A thin dev_queue_xmit() wrapper for use as tx_func for PIDs. As
- * such the skb goes through queueing disciplines.
- *
- * skb may actually be a list of skbs (chained on skb->next).
- *
- * @param dev the device to transmit on
- * @param skb packet to transmit
- */
-void avm_pa_dev_queue_xmit(struct net_device *dev, struct sk_buff *skb);
-
-/**
- * Transmit an skb on device
- *
- * This hands over the skb to the device, after missing offload
- * capabilities in software, as needed (determined by the device
- * features flags).
- *
- * skb may actually be a list of skbs (chained on skb->next).
- *
- * @param dev the device to transmit on
- * @param skb packet to transmit
- */
-void avm_pa_dev_start_xmit(struct net_device *dev, struct sk_buff *skb);
-
-/**
  * Register a pid for a net_device
  *
  * A pid is an abstract endpoint for the accelerated data path. Commonly,
@@ -799,48 +772,6 @@ static inline bool avm_pa_dev_elide_gro(struct avm_pa_dev_info *devinfo, struct 
    return devinfo->pid_handle > 0;
 }
 #define AVM_PA_DEV_ELIDE_GRO 1
-
-/**
- * Copy packet information for segmentation
- *
- * gso creates multiple sk_buffs from a single, large head. The newly created sk_buffs
- * must carry packet information such that session creation and management is not
- * confused down the road (in either slow or fast path).
- *
- * @param new newly created skb
- * @param old original head skb
- */
-static inline void avm_pa_copy_gso(struct sk_buff *new, const struct sk_buff *head)
-{
-   struct avm_pa_pkt_info *new_info = AVM_PKT_INFO(new);
-   struct avm_pa_pkt_info *head_info = AVM_PKT_INFO(head);
-
-   /* We avoid copying most of the packet info because the assumption is that the
-    * head skb has all the bits to create the session in the slow path. The segments
-    * then bypass snoop_transmit because that would erroneously add egress to the
-    * session (because they share the same uniq_id).
-    *
-    * In the fast path we don't need the packet info either because the packet already
-    * left pa_transmit() (on puma7 is_accelerated is checked in the driver so it's
-    * good do have that anyway.
-    */
-   new_info->is_accelerated = head_info->is_accelerated;
-}
-#define AVM_PA_COPY_GSO 1
-
-/**
- * Test if this packet is accelerated by avm_pa.
- *
- * @param skb The packet
- *
- * @return true if accelerated, false in the slow path.
- *
- */
-static inline bool avm_pa_skb_is_accelerated(struct sk_buff *skb)
-{
-   return AVM_PKT_INFO(skb)->is_accelerated;
-}
-#define AVM_PA_SKB_IS_ACCELERATED 1
 
 #ifdef CONFIG_AVM_PA_TX_NAPI
 /*
@@ -1422,7 +1353,6 @@ void avm_pa_set_hstart(PKT *pkt, unsigned int hstart);
 void avm_pa_cake_flush_session(struct sk_buff *skb);
 
 int _avm_pa_dev_snoop_transmit(struct avm_pa_dev_info *devinfo, struct sk_buff *skb);
-int _avm_pa_dev_pid_snoop_transmit(struct avm_pa_dev_info *devinfo, struct sk_buff *skb);
 /*
  * avm_pa_dev_snoop_transmit()
  *   if vpid set: remember egress vpid, for statistics
@@ -1443,30 +1373,6 @@ static inline int avm_pa_dev_snoop_transmit(struct avm_pa_dev_info *devinfo, str
       return AVM_PA_TX_OK;
 
    return _avm_pa_dev_snoop_transmit(devinfo, skb);
-}
-
-/**
- * Evaluate packet for acceleration
- *
- * This function may create a bypass session for the flow.
- *
- * @note In contrast to avm_pa_dev_snoop_transmit(), this is meant for low-level
- * integration into network drivers.
- *
- * @param devinfo devinfo for the pid
- * @param skb the packet
- *
- * @return see AVM_PA_TX_*
- *
- */
-static inline int avm_pa_dev_pid_snoop_transmit(struct avm_pa_dev_info *devinfo, struct sk_buff *skb)
-{
-   struct avm_pa_pkt_info *info = AVM_PKT_INFO(skb);
-
-   if (likely(info->is_accelerated))
-      return AVM_PA_TX_OK;
-
-   return _avm_pa_dev_pid_snoop_transmit(devinfo, skb);
 }
 
 /* This was moved from skbuff.h; the declarations are guarded
@@ -1629,36 +1535,17 @@ void avm_pa_selector_free(struct list_head *selector_list);
 /**
  * Alloc a session group by it's session group id
  *
- * A session group is rather large, therefore GFP_KERNEL should
- * be passed if possible.
- *
  * @param groupid id of session group
- * @param gfp passed down to kmalloc
  * @return 0 if alloc was successfull, or < 0 no error
  */
-int avm_pa_sg_alloc_by_groupid(unsigned short groupid, gfp_t gfp);
+int avm_pa_sg_alloc_by_groupid(unsigned short groupid);
 
 /**
- * Alloc a session group (legacy)
+ * Alloc a session group
  *
  * @return groupid if alloc was successfull, or 0 no error
  */
-unsigned short avm_pa_sg_alloc_old(void);
-
-/**
- * Allocate a session group
- *
- * A session group is rather large, therefore GFP_KERNEL should
- * be passed if possible.
- *
- * @param gfp passed down to kmalloc
- * @return groupid if alloc was successfull, or <0 on error or oom
- */
-int avm_pa_sg_alloc_gfp(gfp_t gfp);
-
-/* temporary once callers use the gfp-argument version */
-#define GET_CALL(_0, _1, NAME, ...) NAME
-#define avm_pa_sg_alloc(...) GET_CALL(_0, ##__VA_ARGS__, avm_pa_sg_alloc_gfp, avm_pa_sg_alloc_old)(__VA_ARGS__)
+unsigned short avm_pa_sg_alloc(void);
 
 /**
  * free a session group
@@ -1746,9 +1633,6 @@ static inline int avm_pa_dev_set_mtu(struct avm_pa_dev_info *devinfo, u16 v4_mtu
    return 0;
 }
 
-static inline void avm_pa_dev_queue_xmit(struct net_device *dev, struct sk_buff *skb) {}
-static inline void avm_pa_dev_start_xmit(struct net_device *dev, struct sk_buff *skb) {}
-
 static inline int avm_pa_dev_register(struct net_device *net)
 {
    return 0;
@@ -1760,12 +1644,6 @@ static inline int avm_pa_dev_register_ll(struct net_device *net)
 }
 
 static inline bool avm_pa_dev_elide_gro(struct avm_pa_dev_info *devinfo, struct sk_buff *skb)
-{
-   return false;
-}
-
-static inline void avm_pa_copy_gso(struct sk_buff *new, const struct sk_buff *old) {}
-static inline bool avm_pa_skb_is_accelerated(struct sk_buff *skb)
 {
    return false;
 }

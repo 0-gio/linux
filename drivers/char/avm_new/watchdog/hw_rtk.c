@@ -50,9 +50,20 @@ void set_rtk_wdt_ph1_threshold(int sec)
 	}
 }
 
+static unsigned int wdt_running;
+
+int ar7wdt_hw_is_wdt_running(void)
+{
+	return wdt_running;
+}
+
+void ar7wdt_hw_secure_wdt_disable(void)
+{
+}
+
 static irqreturn_t watch_dog_timer_phase1_timeout_isr(int irq, void *dev_instance)
 {
-	panic("Watchdog expired!");
+	ar7wdt_hw_reboot();
 }
 
 void ar7wdt_hw_init(void)
@@ -67,15 +78,26 @@ void ar7wdt_hw_init(void)
 
 	set_rtk_wdt_ph1_threshold(31);
 	RTK_WDG_EN();
+
+	wdt_running = 1;
 }
 
 void ar7wdt_hw_deinit(void)
 {
-	RTK_WDG_DIS();
+	if (wdt_running) {
+		RTK_WDG_DIS();
+		wdt_running = 0;
+	}
+}
+
+void ar7wdt_hw_reboot(void)
+{
+	panic("%s: watchdog expired\n", __func__);
 }
 
 void ar7wdt_hw_trigger(void)
 {
-	RTK_WDG_KICK();
+	if (wdt_running)
+		RTK_WDG_KICK();
 }
 EXPORT_SYMBOL(ar7wdt_hw_trigger);

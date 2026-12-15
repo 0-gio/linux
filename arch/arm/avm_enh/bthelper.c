@@ -33,6 +33,7 @@
 #include <linux/mutex.h>
 #include <linux/slab.h>
 #include <linux/interrupt.h>
+#include <avm/enh/irq_on.h>
 #include <linux/delay.h>
 #include <linux/mm_types.h>
 #include <linux/string.h>

@@ -13,7 +13,19 @@
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
+//#define TFFS_DEBUG
+
+#if defined(TFFS_DEBUG)
+#define DBG(a) printk a
+#else /*--- #if defined(TFFS_DEBUG) ---*/
+#define DBG(a)
+#endif /*--- #else ---*/ /*--- #if defined(TFFS_DEBUG) ---*/
+
+/*-----------------------------------------------------------------------------------------------*\
+\*-----------------------------------------------------------------------------------------------*/
 #define MODULE_NAME   "tffs"
+#define MAX_ENV_ENTRY TFFS_MAX_ENV_ENTRY
+#define FLASH_ENV_ENTRY_SIZE URLADER_ENV_VALUE_MAX
 
 #ifdef CONFIG_TFFS_AUTO_INIT
 #  define __tffs_init __init
@@ -99,14 +111,12 @@ extern void tffs_send_event(unsigned long event);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avm_urlader_setenv_by_id(int id, const char *val);
-int avm_urlader_unsetenv_by_id(unsigned int id);
-int avm_urlader_getenv_by_id(unsigned int id, char *buf, size_t size);
-const char *avm_urlader_getenv_name(unsigned int id);
-void *avm_urlader_build_name_table(size_t *size);
-
-int avm_urlader_setenv_begin(void);
-void avm_urlader_setenv_end(void);
+int avm_urlader_env_set_variable_by_id(int id, const char *val);
+int avm_urlader_env_unset_variable_by_id(unsigned int id);
+char *avm_urlader_env_get_value_by_id(unsigned int id);
+char *avm_urlader_env_get_variable(int idx);
+char *avm_urlader_env_get_id_name(unsigned int id);
+size_t avm_urlader_build_name_table(unsigned char *buffer, size_t max_len);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -114,11 +124,6 @@ extern struct tffs_core_handle *TFFS3_Open(enum _tffs_id, enum tffs3_handle_mode
 extern int TFFS3_Close(struct tffs_core_handle *);
 extern int TFFS3_Read(struct tffs_core_handle *, unsigned char *, size_t *);
 extern int TFFS3_Write(struct tffs_core_handle *, const uint8_t *, size_t, unsigned int);
-
-/* Simple helpers */
-int tffs_write_entry(int tffs_id, const void *buf, size_t len);
-int tffs_clear_entry(int tffs_id);
-ssize_t tffs_read_entry(int tffs_id, void *buf, size_t len);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -154,13 +159,9 @@ void tffs_write_statistic(unsigned int id, unsigned int len, unsigned int mode,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avm_urlader_env_init(void);
 #ifdef CONFIG_SYSCTL
-int avm_urlader_sysctl_init(void);
-#else
-static inline int avm_urlader_sysctl_init(void) { }
-#endif
-
+int avm_urlader_env_init(void);
+#endif /* CONFIG_SYSCTL */
 
 #include <linux/mtd/mtd.h>
 
@@ -240,6 +241,8 @@ extern int TFFS3_Create_Index(void);
 extern int TFFS3_Info(struct tffs_core_handle *, unsigned int *);
 extern void TFFS3_Panic_Lock(void);
 extern void tffs_send_event(unsigned long event);
+
+extern char *__avm_urlader_env_get_value(const char *var);
 
 #if defined(CONFIG_TFFS_DEV_MTDNOR)
 extern int TFFS3_NOR_Configure(struct tffs_module *this, unsigned int mtd_num);

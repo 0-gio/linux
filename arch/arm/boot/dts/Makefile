@@ -32,13 +32,11 @@ dtb-$(CONFIG_ARCH_IPQ40XX) += \
 	Fritz_Box_HW249-1.dtb \
 	Fritz_Box_HW258-0.dtb \
 	Fritz_Box_HW258-1.dtb \
-	Fritz_Box_HW258-4.dtb \
 	Fritz_Box_HW262-0.dtb \
 	Fritz_Box_HW262-1.dtb \
 	Fritz_Box_HW276-0.dtb \
 	Fritz_Box_HW276-1.dtb \
-	Fritz_Box_HW297-1.dtb \
-	Fritz_Box_HW312-4.dtb
+	Fritz_Box_HW297-1.dtb
 
 # qcaarmv8 (Hawkeye)
 dtb-$(CONFIG_ARCH_IPQ8074) += \
@@ -71,8 +69,7 @@ dtb-$(CONFIG_ARCH_IPQ5018) += \
 	Fritz_Box_HW278-4.dtb \
 	Fritz_Box_HW287-0.dtb \
 	Fritz_Box_HW288-1.dtb \
-	Fritz_Box_HW296-0.dtb \
-	Fritz_Box_HW296-8.dtb
+	Fritz_Box_HW296-0.dtb
 
 
 dtb-$(CONFIG_ARCH_ALPINE) += \

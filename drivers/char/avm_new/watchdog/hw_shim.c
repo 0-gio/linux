@@ -361,7 +361,7 @@ static int wdt_device_notify(struct notifier_block *nb, unsigned long action,
 		if (!ret) {
 			if (shim->wdt_target == AR7WDT_TARGET_ACTIVE)
 				ar7wdt_hw_shim_start_watchdog(shim);
-			else if (watchdog_hw_running(wdd))
+			else
 				ar7wdt_hw_shim_stop_watchdog(shim);
 		}
 		break;
@@ -415,6 +415,39 @@ out:
 		register_nmi_notifier(&nmi_exception_nb[i]);
 }
 
+int ar7wdt_hw_is_wdt_running(void)
+{
+	struct ar7wdt_shim_info *shim = ar7wdt_hw_get_shim();
+	struct watchdog_device *wdd;
+	bool active = false;
+	int i;
+
+	mutex_lock(&shim->lock);
+
+	for (i = 0; i < shim->nwdts; ++i) {
+		wdd = shim->watchdog[i];
+		active = watchdog_active(wdd);
+		if (active)
+			break;
+	}
+
+	mutex_unlock(&shim->lock);
+
+	return active;
+}
+
+void ar7wdt_hw_secure_wdt_disable(void)
+{
+	struct ar7wdt_shim_info *shim = ar7wdt_hw_get_shim();
+
+	mutex_lock(&shim->lock);
+
+	ar7wdt_hw_shim_stop_watchdog(shim);
+	shim->wdt_target = AR7WDT_TARGET_DISABLED;
+
+	mutex_unlock(&shim->lock);
+}
+
 void ar7wdt_hw_deinit(void)
 {
 	struct ar7wdt_shim_info *shim = ar7wdt_hw_get_shim();
@@ -425,6 +458,11 @@ void ar7wdt_hw_deinit(void)
 	ar7wdt_hw_shim_put_device(shim);
 
 	mutex_unlock(&shim->lock);
+}
+
+void ar7wdt_hw_reboot(void)
+{
+	panic("%s: soft reboot\n", __func__);
 }
 
 void ar7wdt_hw_trigger(void)

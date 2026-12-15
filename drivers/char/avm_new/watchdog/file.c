@@ -13,7 +13,6 @@
 #include <linux/timer.h>
 #include <linux/fs.h>
 #include <linux/device.h>
-#include <avm/compat/misc.h>
 #include "avm_sammel.h"
 #include "ar7wdt_private.h"
 
@@ -26,8 +25,6 @@ typedef int INT32;
 #include <linux/kdev_t.h>
 #include <linux/cdev.h>
 #include <linux/fs.h>
-#include <avm/watchdog/watchdog.h>
-
 #define DEVICE_NAME "watchdog"
 
 /*--- #define AVM_WATCHDOG_DEBUG ---*/
@@ -37,6 +34,8 @@ typedef int INT32;
 #else /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
 #define DBG(args...) no_printk(args)
 #endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
+
+extern int ar7wdt_no_reboot;
 
 /**
  */
@@ -91,16 +90,40 @@ static struct _avm_wdt {
 
 /**
  */
+int ar7wdt_disable_watchdog(char *str)
+{
+	switch (*str) {
+	case '0':
+		ar7wdt_no_reboot = 0;
+		return 0;
+	case '1':
+		ar7wdt_no_reboot = 1;
+		return 0;
+	case '2':
+		ar7wdt_no_reboot = 2;
+		return 0;
+	}
+	return 1;
+}
+
+__setup("ar7wdt_no_reboot=", ar7wdt_disable_watchdog);
+
+/**
+ */
 static int __init ar7wdt_init(void)
 {
 	int reason;
 
 	pr_info("AVM_WATCHDOG: Watchdog Driver for AR7 Hardware (Version %s)\n",
 		"1.0");
-	reason = AVM_WATCHDOG_init();
-	if (reason)
-		return reason;
-
+	if (ar7wdt_no_reboot) {
+		if (ar7wdt_no_reboot == 2) {
+			ar7wdt_hw_secure_wdt_disable();
+			pr_err("hw+sw watchdog disabled\n");
+			return 0;
+		}
+		pr_err("sw watchdog disabled\n");
+	}
 	reason = alloc_chrdev_region(&avmwdt.device, 0, 1, DEVICE_NAME);
 	if (reason) {
 		pr_err("[avmwdt] register_chrdev_region failed: reason %d!\n",
@@ -129,6 +152,7 @@ static int __init ar7wdt_init(void)
 	avmwdt.osclass = class_create(THIS_MODULE, DEVICE_NAME);
 	device_create(avmwdt.osclass, NULL, avmwdt.device, NULL, DEVICE_NAME);
 
+	AVM_WATCHDOG_init();
 	return 0;
 }
 module_init(ar7wdt_init);
@@ -137,6 +161,10 @@ module_init(ar7wdt_init);
  */
 static void __exit ar7wdt_cleanup(void)
 {
+	if (ar7wdt_no_reboot == 2) {
+		pr_err("watchdog was disabled\n");
+		return;
+	}
 	AVM_WATCHDOG_deinit();
 	if (avmwdt.cdev) {
 		device_destroy(avmwdt.osclass, avmwdt.device);
@@ -144,6 +172,7 @@ static void __exit ar7wdt_cleanup(void)
 		cdev_del(avmwdt.cdev); /* Delete char device */
 		unregister_chrdev_region(avmwdt.device, 1);
 	}
+	ar7wdt_hw_deinit();
 }
 module_exit(ar7wdt_cleanup);
 

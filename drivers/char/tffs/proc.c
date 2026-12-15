@@ -7,7 +7,7 @@
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/ctype.h>
-#include <linux/sizes.h>
+#include <asm/mach_avm.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
 #include <linux/semaphore.h>
 #if defined(CONFIG_PROC_FS)
@@ -15,7 +15,6 @@
 #include <linux/seq_file.h>
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 #include <linux/zlib.h>
-#include <avm/enh/reboot_status.h>
 #include <avm/tffs/tffs.h>
 #include <avm/compat/proc_fs.h>
 #include <linux/env.h>
@@ -30,6 +29,8 @@
 #define DEV_ADAM2     6
 #define DEV_ADAM2_ENV 1
 
+#define ADAM2_ENV_STR_SIZE FLASH_ENV_ENTRY_SIZE /*--- 256 Bytes ---*/
+
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
 /* Evaluates to zero, because memcpy always succeeds */
 #define sysctl_copy_from_user(dst, src, len) (memcpy(dst, src, len), 0)
@@ -39,53 +40,33 @@
 #define sysctl_copy_to_user(dst, src, len)   copy_to_user(dst, src, len)
 #endif
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)
-#define register_sysctl_sz(path, ctl, size) register_sysctl(path, ctl)
-#endif
+static char urlader_env_buf[ADAM2_ENV_STR_SIZE*TFFS_MAX_ENV_ENTRY];
+static DEFINE_MUTEX(urlader_env_buf_lock);
 
-/* Legacy environment file format is "%s\t%s\n" per entry. */
-#define URLADER_ENV_BUF_ENTRY_SIZE \
-	(URLADER_ENV_NAME_MAX + URLADER_ENV_VALUE_MAX + 1)
-static struct legacy_env_cache {
-	struct mutex lock;
-	bool valid;
-} legacy_env_cache;
-
-static int __legacy_getenv_begin(void)
+static void urlader_env_buf_invalidate(void)
 {
-	return mutex_lock_killable(&legacy_env_cache.lock);
+	urlader_env_buf[0] = '\0';
 }
 
-static void __legacy_getenv_end(void)
+static int urlader_env_buf_is_valid(void)
 {
-	mutex_unlock(&legacy_env_cache.lock);
-}
-
-int avm_urlader_setenv_begin(void)
-{
-	return mutex_lock_killable(&legacy_env_cache.lock);
-}
-
-void avm_urlader_setenv_end(void)
-{
-	legacy_env_cache.valid = false;
-	mutex_unlock(&legacy_env_cache.lock);
+	return urlader_env_buf[0] != '\0';
 }
 
 static int avm_urlader_sysctl_environ(struct ctl_table *ctl, int write,
 				      void *buffer, size_t *lenp, loff_t *ppos)
 {
 	int tffs_id = (unsigned long)ctl->extra1;
-	char data[URLADER_ENV_VALUE_MAX];
 	int ret;
 
 	if (write) {
+		char data[ADAM2_ENV_STR_SIZE];
 		size_t len = *lenp;
 
 		if (*ppos)
 			return -EBADFD;
 		/*
-		 * Final data including NUL must not exceed URLADER_ENV_VALUE_MAX.
+		 * Final data including NUL must not exceed ADAM2_ENV_STR_SIZE.
 		 * But we strip a trailing newline, so we have to boundary-check
 		 * in two steps, one before copying the user string, and one
 		 * after stripping a newline.
@@ -105,22 +86,37 @@ static int avm_urlader_sysctl_environ(struct ctl_table *ctl, int write,
 		if (len == sizeof(data))
 			return -EFBIG;
 
+		/* Lock legacy environment file, which is also affected */
+		ret = mutex_lock_killable(&urlader_env_buf_lock);
+		if (ret)
+			return ret;
+
 		/* We interpret an empty value as an unset request */
 		if (!len) {
-			ret = avm_urlader_unsetenv_by_id(tffs_id);
+			ret = avm_urlader_env_unset_variable_by_id(tffs_id);
 		} else {
 			data[len] = '\0';
-			ret = avm_urlader_setenv_by_id(tffs_id, data);
+			ret = avm_urlader_env_set_variable_by_id(tffs_id, data);
 		}
+
+		/* Keep legacy file up-to-date */
+		urlader_env_buf_invalidate();
+		mutex_unlock(&urlader_env_buf_lock);
 
 		return ret;
 	} else {
-		int len, ret;
-		char *d;
+		int len, ret = 0;
+		char *data, *d;
 
-		ret = avm_urlader_getenv_by_id(tffs_id, data, sizeof(data));
-		if (ret)
-			return ret;
+		data = avm_urlader_env_get_value_by_id(tffs_id);
+		if (IS_ERR(data)) {
+			if (PTR_ERR(data) != -ENOENT)
+				return PTR_ERR(data);
+            data = "";
+			/* Return default */
+			if (tffs_id == FLASH_FS_ANNEX)
+				data = kstrdup("B", GFP_KERNEL);
+		}
 
 		len = strlen(data);
 		if (*ppos >= len) {
@@ -141,6 +137,7 @@ static int avm_urlader_sysctl_environ(struct ctl_table *ctl, int write,
 		*lenp = len;
 		*ppos += len;
 out:
+		kfree_const(data);
 		return ret;
 	}
 }
@@ -160,7 +157,7 @@ static int avm_urlader_getenv_proc(struct ctl_table *ctl, int write,
 static int avm_urlader_get_config(struct ctl_table *ctl, int write, void *buffer, size_t *lenp,
 				  loff_t *ppos)
 {
-	char tmp_buf[URLADER_ENV_VALUE_MAX];
+	char tmp_buf[ADAM2_ENV_STR_SIZE];
 	int ret;
 
 	if (!*lenp || (*ppos && !write)) {
@@ -171,7 +168,7 @@ static int avm_urlader_get_config(struct ctl_table *ctl, int write, void *buffer
 	if (write) {
 		size_t len = *lenp;
 
-		if (len >= URLADER_ENV_VALUE_MAX)
+		if (len >= ADAM2_ENV_STR_SIZE)
 			return -EOVERFLOW;
 		if (sysctl_copy_from_user(tmp_buf, buffer, len))
 			return -EFAULT;
@@ -207,35 +204,25 @@ static int avm_urlader_get_config(struct ctl_table *ctl, int write, void *buffer
 }
 #endif /*--- #if defined(CONFIG_ARCH_PUMA5)  || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_ARCH_GEN3)---*/
 
-static int __legacy_env_cache_update(struct ctl_table *ctl)
+static int update_env_buf(char *env_buffer)
 {
-	const struct _TFFS_Name_Table *nametbl = TFFS_Name_Table;
-	struct legacy_env_cache *cache = &legacy_env_cache;
-	size_t bufsiz;
-	char *buffer;
+	char *var, *val;
 	int i, result = 0;
-	size_t total = 0;
+	size_t len, total = 0;
 
-	if (cache->valid)
-		return 0;
-
-	buffer = ctl->data;
-	bufsiz = ctl->maxlen;
+	if (urlader_env_buf_is_valid())
+		return result;
 
 	/* Scan through the flash, looking for each possible variable index */
-	for (i = 0; i < ARRAY_SIZE(TFFS_Name_Table); i++) {
-		char val[URLADER_ENV_VALUE_MAX];
-		const char *var;
-		int id;
+	for (i = 0; i < TFFS_MAX_ENV_ENTRY; i++) {
+		var = avm_urlader_env_get_variable(i);
+		if (var == NULL)
+			continue;
 
-		id  = nametbl[i].id;
-		var = nametbl[i].Name;
-
-		if (!id)
-			break;
-
-		result = avm_urlader_getenv_by_id(id, val, sizeof(val));
+		val = __avm_urlader_env_get_value(var);
+		result = PTR_ERR_OR_ZERO(val);
 		if (result) {
+			kfree(var);
 			if (result == -ENOENT) {
 				result = 0;
 				continue;
@@ -245,26 +232,20 @@ static int __legacy_env_cache_update(struct ctl_table *ctl)
 			goto err_out;
 		}
 
-		if (total + strlen(var) + strlen(val) + sizeof("\t\n") >= bufsiz) {
-			size_t biggersiz;
-			char *biggerbuf;
+		len = snprintf(env_buffer + total, sizeof(urlader_env_buf) - total, "%s\t%s\n", var, val);
+		kfree(var);
+		kfree(val);
 
-			biggersiz = bufsiz ? 2*bufsiz : SZ_1K;
-			biggerbuf = krealloc(buffer, biggersiz, GFP_KERNEL);
-			if (!biggerbuf) {
-				pr_err("Out of memory: Truncating legacy sysctl urlader environment\n");
-				break;
-			}
-			buffer = biggerbuf;
-			bufsiz = biggersiz;
+		if (len + total >= sizeof(urlader_env_buf)) {
+			pr_err("urlader_env_buf too small. Truncating output.\n");
+			break;
 		}
 
-		total += sprintf(&buffer[total], "%s\t%s\n", var, val);
+		total += len;
 	}
 err_out:
-	ctl->data = buffer;
-	ctl->maxlen = bufsiz;
-	cache->valid = !result;
+	if (result)
+		urlader_env_buf_invalidate();
 	return result;
 }
 
@@ -273,13 +254,13 @@ static bool avm_urlader_env_hidden_id(unsigned int id)
 	return id == FLASH_FS_TABLE_VERSION;
 }
 
-static int avm_urlader_count_environ(void)
+static int avm_urlader_count_environ(const struct _TFFS_Name_Table *name_table)
 {
 	int i, cnt = 0;
 
-	for (i = 0; i < ARRAY_SIZE(TFFS_Name_Table); ++i) {
-		const char *name = TFFS_Name_Table[i].Name;
-		unsigned int id  = TFFS_Name_Table[i].id;
+	for (i = 0; i < TFFS_MAX_ENV_ENTRY; ++i) {
+		const char *name = name_table[i].Name;
+		unsigned int id  = name_table[i].id;
 
 		if (!id)
 			break;
@@ -290,19 +271,21 @@ static int avm_urlader_count_environ(void)
 	return cnt;
 }
 
-static struct ctl_table_header *register_urlader_environ_sysctl(void)
+static struct ctl_table *avm_urlader_env_sysctl_create_table(void)
 {
+	const struct _TFFS_Name_Table *name_table;
 	struct ctl_table *ctl;
 	int tblsiz, i, j;
 
-	tblsiz = avm_urlader_count_environ();
+	name_table = avm_urlader_get_nametable();
+	tblsiz = avm_urlader_count_environ(name_table);
 	ctl = kcalloc(tblsiz + 1, sizeof(*ctl), GFP_KERNEL);
 	if (!ctl)
 		return ERR_PTR(-ENOMEM);
 
-	for (i = 0, j = 0; i < ARRAY_SIZE(TFFS_Name_Table); ++i) {
-		const char *name = TFFS_Name_Table[i].Name;
-		unsigned long id  = TFFS_Name_Table[i].id;
+	for (i = 0, j = 0; i < TFFS_MAX_ENV_ENTRY; ++i) {
+		const char *name = name_table[i].Name;
+		unsigned long id  = name_table[i].id;
 
 		if (!id)
 			break;
@@ -318,7 +301,7 @@ static struct ctl_table_header *register_urlader_environ_sysctl(void)
 		};
 	}
 
-	return register_sysctl_sz("urlader/environ", ctl, j);
+	return ctl;
 }
 
 /**
@@ -326,19 +309,20 @@ static struct ctl_table_header *register_urlader_environ_sysctl(void)
 static int avm_urlader_setenv_sysctl(struct ctl_table *ctl, int write, void *buffer, size_t *lenp,
 				     loff_t *ppos)
 {
-	char tmp_buf[URLADER_ENV_BUF_ENTRY_SIZE];
 	char *ptr;
+	char tmp_buf[2 * ADAM2_ENV_STR_SIZE];
 	int result = 0;
 
-	if (!write) {
-		result = __legacy_getenv_begin();
-		if (result)
-			return result;
+	result = mutex_lock_killable(&urlader_env_buf_lock);
+	if (result)
+		return result;
 
-		result = __legacy_env_cache_update(ctl);
+	if (!write) {
+		result = update_env_buf(urlader_env_buf);
+
 		if (!result)
 			result = proc_dostring(ctl, write, buffer, lenp, ppos);
-		__legacy_getenv_end();
+		mutex_unlock(&urlader_env_buf_lock);
 
 		return result;
 	}
@@ -348,7 +332,7 @@ static int avm_urlader_setenv_sysctl(struct ctl_table *ctl, int write, void *buf
 		goto err_out;
 	}
 
-	if (*lenp >= ARRAY_SIZE(tmp_buf)) {
+	if (*lenp >= ADAM2_ENV_STR_SIZE) {
 		result = -EINVAL;
 		goto err_out;
 	}
@@ -365,7 +349,7 @@ static int avm_urlader_setenv_sysctl(struct ctl_table *ctl, int write, void *buf
 
 	*ppos = *lenp;
 
-	no_printk(KERN_ERR "{%s}\n", __func__);
+	/*--- printk(KERN_ERR "{%s}\n", __func__); ---*/
 	/*--- dump_stack(); ---*/
 
 	ptr = strpbrk(tmp_buf, " \t");
@@ -376,14 +360,17 @@ static int avm_urlader_setenv_sysctl(struct ctl_table *ctl, int write, void *buf
 		 * Consequently, we will treat any variable
 		 * without a value as an unset request.
 		 */
-		avm_urlader_unsetenv(tmp_buf);
+		avm_urlader_env_unset_variable(tmp_buf);
 	} else {
 		/* Set the variable-value pair in flash */
 		*ptr++ = '\0';
 
-		result = avm_urlader_setenv(tmp_buf, ptr);
+		result = avm_urlader_env_set_variable(tmp_buf, ptr);
 	}
+
+	urlader_env_buf_invalidate();
 err_out:
+	mutex_unlock(&urlader_env_buf_lock);
 	return result;
 }
 
@@ -392,7 +379,8 @@ err_out:
 static int avm_urlader_reset_status_proc(struct ctl_table *ctl, int write, void *buffer,
 					 size_t *lenp, loff_t *ppos)
 {
-	char tmp_buf[URLADER_ENV_VALUE_MAX] __maybe_unused;
+	char tmp_buf[ADAM2_ENV_STR_SIZE] __maybe_unused;
+	const char *reason;
 	int result;
 
 	result = 0;
@@ -402,7 +390,7 @@ static int avm_urlader_reset_status_proc(struct ctl_table *ctl, int write, void 
 	}
 
 	if (write) {
-		if (*lenp >= URLADER_ENV_VALUE_MAX) {
+		if (*lenp >= ADAM2_ENV_STR_SIZE) {
 			result = -EFAULT;
 			goto err_out;
 		}
@@ -420,10 +408,14 @@ static int avm_urlader_reset_status_proc(struct ctl_table *ctl, int write, void 
 
 		result = avm_sysctl_set_reset_status(tmp_buf);
 	} else {
-		char reason[32];
+		/*
+		 * We do not add a newline here, because currently all users
+		 * of this interface do not expect one.
+		 */
+		reason = avm_sysctl_reset_status();
 
-		*ppos = *lenp = scnprintf(reason, sizeof(reason), "%s\n",
-					  avm_sysctl_reset_status());
+		*lenp = strlen(reason);
+		*ppos = *lenp;
 
 		if (sysctl_copy_to_user(buffer, reason, *lenp)) {
 			result = -EFAULT;
@@ -433,33 +425,41 @@ err_out:
 	return result;
 }
 
-struct ctl_table urlader_sysctl_tbl[] = {
+/**
+ */
+struct ctl_table avm_urlader_env_table3[] = {
 	// Start of deprecated files, users should switch to environ/*
 	{
 	  .extra1	= (void *)DEV_ADAM2_ENV,
 	  .procname	= "environment",
+	  .data		= urlader_env_buf,
+	  .maxlen	= sizeof(urlader_env_buf),
 	  .mode		= 0644,
+	  .child	= NULL,
 	  .proc_handler = &avm_urlader_setenv_sysctl },
 	{
 	  .extra1	= (void *)FLASH_FS_FIRMWARE_VERSION,
 	  .procname	= "firmware_version",
 	  .data		= NULL,
-	  .maxlen	= URLADER_ENV_VALUE_MAX,
+	  .maxlen	= ADAM2_ENV_STR_SIZE,
 	  .mode		= 0444,
+	  .child	= NULL,
 	  .proc_handler = &avm_urlader_getenv_proc },
 	{
 	  .extra1	= (void *)FLASH_FS_ANNEX,
 	  .procname	= "annex",
 	  .data		= NULL,
-	  .maxlen	= URLADER_ENV_VALUE_MAX,
+	  .maxlen	= ADAM2_ENV_STR_SIZE,
 	  .mode		= 0444,
+	  .child	= NULL,
 	  .proc_handler = &avm_urlader_getenv_proc },
 	// End of deprecated files
 	{
 	  .procname	= "reboot_status",
 	  .data		= NULL,
-	  .maxlen	= URLADER_ENV_VALUE_MAX,
+	  .maxlen	= ADAM2_ENV_STR_SIZE,
 	  .mode		= 0644,
+	  .child	= NULL,
 	  .proc_handler = &avm_urlader_reset_status_proc },
 #if defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_ARCH_GEN3) || \
 	defined(CONFIG_MACH_PUMA7)
@@ -468,41 +468,76 @@ struct ctl_table urlader_sysctl_tbl[] = {
 	  .data		= NULL,
 	  .maxlen	= 0,
 	  .mode		= 0644,
+	  .child	= NULL,
 	  .proc_handler = &avm_urlader_get_config },
 #endif
-	{ /* sentinel */ }
+	{ /* environ/, initialized at runtime */ },
+#define CTLTBL_ENVIRON_D (ARRAY_SIZE(avm_urlader_env_table3) - 2)
+	{ }
 };
 
-/* /proc/sys/urlader */
-static struct ctl_table_header *urlader_sysctl_header;
-/* /proc/sys/urlader/environ */
-static struct ctl_table_header *environ_sysctl_header;
+struct ctl_table avm_urlader_root_table3[] = {
+	{
+	  .extra1   = (void *)DEV_ADAM2_ENV,
+	  .procname = "urlader",
+	  .data	    = NULL,
+	  .maxlen   = 0,
+	  .mode	    = 0555,
+	  .child    = avm_urlader_env_table3 },
+	{	 }
+};
 
-int avm_urlader_sysctl_init(void)
+static struct ctl_table_header *avm_urlader_sysctl_header;
+
+/**
+ */
+static void avm_urlader_env_sysctl_register(void)
 {
 	static int initialized;
 
-	if (initialized)
-		return 0;
+	if (initialized != 0) {
+		return;
+	}
 
-	mutex_init(&legacy_env_cache.lock);
+	avm_urlader_sysctl_header = register_sysctl_table(avm_urlader_root_table3);
+	//avm_urlader_root_table->child->de->owner = THIS_MODULE; // PORT_ERROR_32: who or what is ->de->owner
 
-	urlader_sysctl_header = register_sysctl("urlader", urlader_sysctl_tbl);
-	if (!urlader_sysctl_header)
-		pr_err("Error creating urlader sysctl table\n");
+	initialized = 1;
+}
 
-	environ_sysctl_header = register_urlader_environ_sysctl();
-	if (!environ_sysctl_header)
-		pr_err("Error creating urlader/environ sysctl table\n");
+#if defined(MODULE)
+static void avm_urlader_env_sysctl_unregister(void)
+{
+	unregister_sysctl_table(avm_urlader_sysctl_header);
+}
+#endif /*--- #if defined(MODULE) ---*/
 
+int avm_urlader_env_init(void)
+{
+	struct ctl_table *environ_d, *environ;
+
+	environ_d = &avm_urlader_env_table3[CTLTBL_ENVIRON_D];
+	environ = avm_urlader_env_sysctl_create_table();
+
+	if (IS_ERR(environ))
+		pr_err("Error creating urlader sysctl table environ: %ld\n",
+		       PTR_ERR(environ));
+	else
+		*environ_d = (struct ctl_table) {
+			.procname = "environ",
+			.mode     = 0555,
+			.child    = environ
+		};
+
+	avm_urlader_env_sysctl_register();
+	pr_info("Adam2 environment variables API installed.\n");
 	return 0;
 }
 
 #if defined(MODULE)
 void avm_urlader_env_exit(void)
 {
-	unregister_sysctl_table(environ_sysctl_header);
-	unregister_sysctl_table(urlader_sysctl_header);
+	avm_urlader_env_sysctl_unregister();
 }
 #endif /*--- #if defined(MODULE) ---*/
 

@@ -706,7 +706,7 @@ static int TFFS3_CACHE_Info(struct tffs_module *this, unsigned int *fill_lvl)
 			pr_err("[%s] id: 0x%x size: 0x%x%s refcnt: 0x%x\n",
 					__func__, entry->id, entry_size,
 					list_empty(&entry->segment_list) ? "(erased)":"",
-					kref_read(&entry->refcnt));
+					entry->refcnt.refcount.counter);
 		}
 		spin_unlock_irqrestore(&ctx->list_lock, flags);
 	}

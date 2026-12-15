@@ -1,16 +1,12 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: GPL-2.0
 # vim: set autoread filetype=make:
 #
-# Auto-generated at 1.157.1.15-release_smart24p2-v1.157.15
+# Auto-generated at 1.141.1.6-release_smart24-v1.141.6
 # while generating for cortexa9
 #
 ARCH = arm
 export ARCH
 
-# Use (cached) CC and CROSS_COMPILE from AVM's build system by default.  May be
-# overridden via command line.
-CC = arm-buildroot-linux-uclibcgnueabi-gcc
-export CC
 CROSS_COMPILE = arm-buildroot-linux-uclibcgnueabi-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
@@ -38,14 +34,10 @@ export AVM_KCONFIG_CONFIG = avm/conf/linux-4.4.cortexa9
 #reproducibility = yes
 
 ifneq ($(reproducibility),)
-export SOURCE_DATE_EPOCH = 1777537384
+export SOURCE_DATE_EPOCH = 1727434094
 export KBUILD_BUILD_USER = kbuild-team
 export KBUILD_BUILD_HOST = core.avm.de
-export KBUILD_BUILD_TIMESTAMP = 2026-04-30
+export KBUILD_BUILD_TIMESTAMP = 2024-09-27
 endif
-
-# Disable diffconfig output by default.  Re-enable by un-commenting the
-# following line.
-#kgw_enable_diffconfig_output = y
 # No variables exported via $(kernelvariables_extra)
 

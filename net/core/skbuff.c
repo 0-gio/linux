@@ -850,9 +850,6 @@ void consume_skb(struct sk_buff *skb)
 	if (rmnet_skb_recycler_consume(skb))
 		return;
 
-	if (avm_skb_recycler_consume(skb))
-		return;
-
 	/* Can we recycle this skb?  If we can then it will be much faster
 	 * for us to recycle this one later than to allocate a new one
 	 * from scratch.

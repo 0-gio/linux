@@ -59,7 +59,7 @@ struct _avm_hw_config {
     int value;
     enum _avm_hw_param param;
     enum _avm_hw_function function;
-#if defined(CONFIG_ARCH_IPQ40XX)
+#if defined(CONFIG_AVM_PWM)
     int rgb_gpio_red;
     int rgb_gpio_green;
     int rgb_gpio_blue;

@@ -307,7 +307,7 @@ static void capi_oslib_socket_put(struct work_struct *work)
 								copy_word_from_le_unaligned((unsigned char *)&C->capi_message_header.ApplId), copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.NCCI));
 						if (data_buffer) {
 							memcpy(data_buffer, &buffer[msg_len], copy_word_from_le_unaligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen));
-							copy_data_b3_pointer_to_le_unaligned(C->capi_message_part.data_b3_req, data_buffer);
+							set_le_unaligned_dword(&C->capi_message_part.data_b3_req.Data, (unsigned long)data_buffer);
 #if defined(CAPIOSLIB_CHECK_LATENCY)
 							/*--- capi_generate_timestamp(0x20 + (conn->ApplId & 0x1F), data_buffer, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen)); ---*/
 #endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
@@ -541,7 +541,7 @@ static void capi_oslib_socket_get(struct work_struct *work)
 
 					if (CA_IS_DATA_B3_IND(buffer)) {
 						if ((data_left) && (thissize > 0)) {
-							unsigned char *pdata_ind = copy_data_b3_pointer_from_le_aligned(C->capi_message_part.data_b3_ind);
+							unsigned char *pdata_ind = (unsigned char *)copy_dword_from_le_aligned(&C->capi_message_part.data_b3_ind.Data);
 							unsigned int   offset =  copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.DataLen);
 							/* Message komplett && noch Platz fuer Daten uebrig */
 							tocopy = min_t(unsigned int, thissize, data_left);

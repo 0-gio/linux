@@ -1,6 +1,8 @@
 #ifndef _mach_avm_h_
 #define _mach_avm_h_
 
+#include <avm/enh/reboot_status.h>
+
 /**
  * 240-254 char	LOCAL/EXPERIMENTAL USE
  * 240-254 block	LOCAL/EXPERIMENTAL USE
@@ -122,5 +124,9 @@ void avm_dma_pool_init(unsigned char *base, unsigned int size);
 void *avm_dma_pool_alloc(unsigned int size, dma_addr_t *physaddr);
 void avm_dma_pool_free(void *vaddr);
 #endif /*--- #ifdef CONFIG_ARM ---*/
+
+//Only used as fallback, if location is not stored in device-tree under reserved-memory with name 'avm_reboot_string'
+#define AVM_REBOOT_STRING_LOCATION  (0xa0001000)
+#define AVM_REBOOT_STRING_SIZE      512
 
 #endif /*--- #ifndef _mach_avm_h_ ---*/

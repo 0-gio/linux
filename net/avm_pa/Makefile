@@ -6,7 +6,6 @@
 
 obj-$(CONFIG_AVM_PA)               += avm_pa.o
 obj-$(CONFIG_AVM_PA)               += avm_pa_frag.o
-obj-$(CONFIG_AVM_PA)               += avm_pa_dev.o
 obj-$(CONFIG_AVM_PA)               += avm_pa_path.o
 obj-$(CONFIG_AVM_PA)               += avm_pa_netdev.o
 obj-$(CONFIG_AVM_PA)               += avm_pa_selector.o

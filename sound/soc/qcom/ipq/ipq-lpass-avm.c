@@ -23,8 +23,8 @@
 #include <asm/cacheflush.h>
 
 #include <avm/sammel/debug.h>
-#include <avm/sammel/helpers.h>
 #include <asm/mach_avm.h>
+#include <avm/enh/irq_on.h>
 
 #if defined(CONFIG_AVM_FASTIRQ)
 #include <asm/avm_enh/avm_fiq_groups.h>
@@ -1526,7 +1526,7 @@ int is_IPQ5018(void)
  */
 static int lpass_pcm_avm_driver_probe(struct platform_device *pdev)
 {
-	int use_lpm = 0;
+	int use_lpm = 1;
 	struct _lpass_ctrl *plpass_ctrl;
 	void __iomem *ipq_lpass_lpaif_base, *sg_ipq_lpass_base, *ipq_lpass_lpm_base = NULL;
 	uint32_t irq;

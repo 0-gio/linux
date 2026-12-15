@@ -234,7 +234,7 @@ unsigned int br_nf_pre_routing_ipv6(void *priv,
 		return NF_DROP;
 
 	nf_bridge = nf_bridge_info_get(skb);
-	ipv6_addr_copy(&nf_bridge->ipv6_daddr, &ipv6_hdr(skb)->daddr);
+	nf_bridge->ipv6_daddr = ipv6_hdr(skb)->daddr;
 
 	skb->protocol = htons(ETH_P_IPV6);
 	skb->transport_header = skb->network_header + sizeof(struct ipv6hdr);

@@ -29,35 +29,6 @@
 		subrevision = "0";
 	};
 
-	avm-portinfo {
-		p1 {
-			ifname = "eth0";
-			case_label = "LAN1";
-			ataport;
-			wan-capable;
-			description = "ipq40xx_1G_p1";
-		};
-		p2 {
-			ifname = "eth1";
-			case_label = "LAN2";
-			wan-capable;
-			description = "ipq40xx_1G_p2";
-		};
-		p3 {
-			ifname = "eth2";
-			case_label = "LAN3";
-			wan-capable;
-			description = "ipq40xx_1G_p3";
-		};
-		p4 {
-			ifname = "eth3";
-			case_label = "LAN4";
-			wan-capable;
-			guestport;
-			description = "ipq40xx_1G_p4";
-		};
-	};
-
 	soc {
 		#address-cells = <1>;
 		#size-cells = <1>;
@@ -239,6 +210,7 @@
 				devname = "eth0";
 				macname = "maca";
 				mac = <0>;
+				eee-adv = <0>;
 			};
 			gmac1 {
 				qcom,phy-mdio-addr = <1>;
@@ -440,11 +412,7 @@
 		};
 
 		box_info: info {
-			/* This LED has a different brightness range
-			 * compared to the other LEDs. We adjust the range
-			 * to compensate for that.
-			 */
-			brightness-range = <3>, <110>;
+			brightness-range = <100>, <178>;
 			compatible = "avm,hui-generic-led-pwm";
 			pwms = <&pwm 2 2550 PWM_POLARITY_INVERTED>, <&pwm 3 2550 PWM_POLARITY_INVERTED>;
 			pwm-names = "red", "green";

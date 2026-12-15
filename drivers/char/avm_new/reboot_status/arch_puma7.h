@@ -1,9 +1,8 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* SPDX-License-Identifier: GPL-2.0+ */
 /* Copyright (c) 2017-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#ifndef AVM_NEW_REBOOT_STATUS_PLATFORM_PUMA7_H
-#define AVM_NEW_REBOOT_STATUS_PLATFORM_PUMA7_H
-
+#ifndef __arch_avm_reboot_status_puma7_h__
+#define __arch_avm_reboot_status_puma7_h__
 #include <linux/mm.h>
 #include <avm/tffs/tffs.h>
 

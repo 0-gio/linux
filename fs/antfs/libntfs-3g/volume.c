@@ -942,8 +942,7 @@ struct ntfs_volume *ntfs_device_mount(struct ntfs_device *dev,
 					  (struct MFT_RECORD *)(m2 + i*vol->mft_record_size)))
 			goto io_error_exit;
 	antfs_log_debug("Comparing $MFTMirr to $MFT...");
-	/* Windows 10 does not update the full $MFTMirr any more */
-	for (i = 0; (i < vol->mftmirr_size) && (i < FILE_FIRST_USER); ++i) {
+	for (i = 0; i < vol->mftmirr_size; ++i) {
 		struct MFT_RECORD *mrec, *mrec2;
 		const char *ESTR[12] = { "$MFT", "$MFTMirr", "$LogFile",
 			"$Volume", "$AttrDef", "root directory", "$Bitmap",
