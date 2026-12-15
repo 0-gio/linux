@@ -25,9 +25,10 @@
  *			:       add ip6_append_data and related functions
  *				for datagram xmit
  */
+
 /*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
+ * Includes Intel Corporation's changes/modifications dated: 2017, 2018.
+ * Changed/modified portions - Copyright (c) 2017-2018, Intel Corporation.
  */
 
 #include <linux/errno.h>
@@ -61,10 +62,6 @@
 #include <linux/mroute6.h>
 #include <net/l3mdev.h>
 #include <net/lwtunnel.h>
-
-#ifdef CONFIG_AVM_PA
-#include <avm/pa/avm_pa.h>
-#endif
 
 static int ip6_finish_output2(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
@@ -120,9 +117,10 @@ static int ip6_finish_output2(struct net *net, struct sock *sk, struct sk_buff *
 #ifdef CONFIG_TI_PACKET_PROCESSOR
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
     ct = (struct nf_conn *)skb->nfct;
+    
     if (ct != NULL)
     {
-        ti_hil_pp_event( TI_CT_NETFILTER_CANCEL_DISCARD_ACCELERATION, skb->nfct);
+        ti_hil_pp_event( TI_CT_NETFILTER_CANCEL_DISCARD_ACCELERATION, skb->nfct );
     }
 #endif
 #endif
@@ -381,10 +379,6 @@ static inline int ip6_forward_finish(struct net *net, struct sock *sk,
 	__IP6_INC_STATS(net, ip6_dst_idev(dst), IPSTATS_MIB_OUTFORWDATAGRAMS);
 	__IP6_ADD_STATS(net, ip6_dst_idev(dst), IPSTATS_MIB_OUTOCTETS, skb->len);
 
-#ifdef CONFIG_AVM_PA
-	avm_pa_mark_routed(skb);
-#endif
-
 	return dst_output(net, sk, skb);
 }
 
@@ -604,9 +598,6 @@ static void ip6_copy_metadata(struct sk_buff *to, struct sk_buff *from)
 
 #ifdef CONFIG_NET_SCHED
 	to->tc_index = from->tc_index;
-#endif
-#ifdef CONFIG_AVM_PA
-	memcpy(AVM_PKT_INFO(to), AVM_PKT_INFO(from), sizeof(*AVM_PKT_INFO(to)));
 #endif
 	nf_copy(to, from);
 	skb_copy_secmark(to, from);
@@ -907,7 +898,6 @@ fail:
 	kfree_skb(skb);
 	return err;
 }
-EXPORT_SYMBOL(ip6_fragment);
 
 static inline int ip6_rt_check(const struct rt6key *rt_key,
 			       const struct in6_addr *fl_addr,

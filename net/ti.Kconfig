@@ -17,7 +17,7 @@
 menu "Texas Instruments Kernel Extensions"
 config TI_DEVICE_PROTOCOL_HANDLING
 	bool "TI Device Specific Protocol Handling"
-	default n
+	default y
 	help
      This feature allows specific protocol handlers to be installed on a 
      per device basis to do custom protocol specific handling. These handler
@@ -28,13 +28,13 @@ config TI_DEVICE_PROTOCOL_HANDLING
 config TI_UNMANAGED_BRIDGE
 	bool "TI Unmanaged Bridge"
     depends on TI_DEVICE_PROTOCOL_HANDLING
-    default n
+    default y
 	help
         This feature enables the bridged interfaces to be unmanaged i.e. there is no
         connectivity from a bridged interface to the local stack. 
 config INTEL_KERNEL_DOCSIS_SUPPORT
 	bool "INTEL DOCSIS support in kernel"
-        default n
+        default y
 	help
 	This feature is available for DOCSIS support in kernel. 
 config INTEL_KERNEL_BBU_SUPPORT
@@ -44,7 +44,7 @@ config INTEL_KERNEL_BBU_SUPPORT
 	This feature is available for BBU support in kernel. 
 config TI_META_DATA
 	bool "TI Meta Data"
-    default n
+    default y
 	help
         This feature is available for applications to add meta data while send out packets
         The meta data is transferred from the socket layer into the networking packet and 
@@ -53,24 +53,19 @@ config TI_META_DATA
          
 config INTEL_NF_TRIGGER_SUPPORT
 	bool "Intel Netfilter Port Trigger"
-    default n
+    default y
 	help
         This feature allows to use Port Trigger module of iptables/Netfilter 
 
 config INTEL_NF_GWMETA_SUPPORT
 	bool "Intel Gateway Packet Meta Data"
-    default n
+    default y
 	help
         This feature allows to label skb data of ip packets (GWMETA module of iptables/Netfilter )
-config INTEL_NF_WEBSTR_SUPPORT
-         bool "WEBSTR match support"
-    default n
-	help
-        This option allows to match string in http web header
 
 config TI_IP_PKTINFO_SOCKOPT
 	bool "TI IP level socket options <TI_IP_PKTINFO>/<TI_IPV6_PKTINFO>"
-    default n
+    default y
 	help
         The socket option level for IP is SOL_IP. A boolean integer flag is zero when it 
         is false, otherwise true. Pass an TI_IP_PKTINFO ancillary message that contains 
@@ -79,6 +74,17 @@ config TI_IP_PKTINFO_SOCKOPT
         the socket whether the TI_IP_PKTINFO/TI_IPV6_PKTINFO message should be passed or
         not. The message itself can only be sent/retrieved as control message with a 
         packet using recvmsg(2) or sendmsg(2).  
+
+config TI_AUXDATA_SOCKOPT
+        bool "TI socket level socket option <TI_AUXDATA>"
+    default y
+        help
+        The socket option level for layer 2 is SOL_PACKET. Pass a TI_AUXDATA ancillary 
+	message that contains a ti_auxdata structure which supplies some TI proprietary
+	information about the incoming packet.  The argument is a flag that tells
+        the socket whether the TI_AUXDATA O message should be passed or not. The message
+	itself can only be sent/retrieved as control message with a packet using 
+	recvmsg(2) or sendmsg(2).
 
 config TI_META_DATA_CONSOLE_DUMP
 	bool "TI Meta Data Console Dump"
@@ -93,20 +99,20 @@ config TI_META_DATA_CONSOLE_DUMP
 
 config TI_DOCSIS_INPUT_DEV
 	bool "TI Docsis Input Device"
-    default n
+    default y
 	help
         This feature is an extension to SKB to support docsis specific requirement.
 
 config INTEL_DOCSIS_ICMP_IIF
 	bool "Intel  Docsis ICMP Interface Index"
-    default n
+    default y
 	help
         This feature is an extension to ICMP to support docsis specific requirement
 	We use the docsis_icmp_iif to support ICMP when wan0, mta0 or erouter0 are on the same subnet
 
 config TI_L2_SELECTIVE_FORWARDER
 	bool "TI Layer2 Selective Forwarder"
-    default n
+    default y
     select TI_DEVICE_INDEX_REUSE
     select TI_L2_SELECTIVE_PACKET_HANDLING
 	help
@@ -123,10 +129,16 @@ config TI_L2_SELECTIVE_FORWARDER_TEST
 
 config INTEL_L2VPN_L2CP_FORWARD
         bool "Intel L2VPN L2 Control Protocol Forward"
-        default n
+        default y
         help
         This feature enables L2VPN L2 Control Protocol handling according to L2VPN specification
 
+config INTEL_L2VPN_MAC_AGING
+        bool "L2VPN MAC AGING"
+        depends on TI_PACKET_PROCESSOR
+        default y
+        help
+        This feature enables L2VPN MAC aging according to L2VPN specification
 
 config TI_DEVICE_INDEX_REUSE
 	bool "TI Device Index Reuse"
@@ -184,21 +196,13 @@ config TI_ICMP_ECHO_REPLY_NETFILTER_BYPASS
 
 config INTEL_NS_DEVICE_FILTER
 	bool "INTEL neighbour solicit device filter"
-	default n
+	default y
 	help
 		This feature allows a neighbour solicit handler to be installed on a 
 		per device basis to do neighbour solicit filtering to neighbour solicit packets not destined
 		to the device.
 
 menu "TI Packet Processor Subsystem"
-
-
-config NPCPU_HARDCODED_OFFCHIP_INFO
-	bool "Hard coded address and size of NPCPU"
-	default n
-	help
-		Force Mapping NPCPU DDR in a hardcoded manner
-		Address and size will be hardcoded
 
 config TI_PACKET_PROCESSOR
 	bool "TI Packet Processor"
@@ -209,7 +213,7 @@ config TI_PACKET_PROCESSOR
 
 config TI_PACKET_PROCESSOR_STATS
 	bool "TI Packet Processor statistics"
-    	default n
+    	default y
     	depends on TI_PACKET_PROCESSOR
 	help
         Enable TI packet processor statistics mechanism. 
@@ -225,7 +229,7 @@ config TI_PACKET_PROCESSOR_EXT_SWITCH
     
 config TI_HIL_DEBUG
 	bool "Enable HIL Debug"
-    default n
+    default y
     depends on TI_PACKET_PROCESSOR
 	help
         Enable this to see debug output from the HIL profiles.
@@ -233,6 +237,7 @@ config TI_HIL_DEBUG
 choice
     prompt "HIL Profile selection"
     default TI_HIL_PROFILE_INTRUSIVE_P7
+    optional
     depends on TI_PACKET_PROCESSOR
 
 config TI_HIL_PROFILE_INTRUSIVE
@@ -242,6 +247,11 @@ config TI_HIL_PROFILE_INTRUSIVE
 	help
       The HIL Intrusive mode profile hooks into the data path to capture necessary 
       information for session creation. 
+
+config INTEL_HIL_REMOTE_PROFILE
+	bool "HIL Remote profile"
+	help
+      The HIL remote profile transfers events to ATOM HIL Intrusive profile
 
 config TI_HIL_PROFILE_STATIC
 	bool "HIL Static Profile"
@@ -274,13 +284,20 @@ config INTEL_PP_TUNNEL_SUPPORT
       Enable this to support L2TPv3 and GRE-MPLS tunnels by PP.
       This tunnels should be configured statically and regular session will not be created by PP.
 
+config INTEL_KERNEL_PP_DRIVER_LOCAL
+    bool "Packet Processor is running on current CPU"
+        default y
+        depends on TI_PACKET_PROCESSOR
+    help
+      The Packet Processor is running either locally or remotely
+
 config PP_SANITY_TESTS
-    	bool "Enable SanityTestModule"
+    bool "Enable SanityTestModule"
     	default n
 	depends on TI_PACKET_PROCESSOR
     help
       Select if Sanity test module support is needed
-      
+
 config NP_APP_DATAPIPE
         bool "NP-CPU APP-CPU Datapipe network device"
         default y
@@ -290,23 +307,41 @@ config NP_APP_DATAPIPE
           If gateway capabilities is on NP-CPU(Arm11)
           than select no.
 
+config DPD_TOGGLE_SCHEDULING_METHOD
+        bool "Support scheduling method toggling"
+        default n
+	depends on NP_APP_DATAPIPE
+        ---help---
+	  Support high<->low priority scheduling
+	  toggle in datapipe netdevice
+
+config DPD_RX_PACKET_COUNT_THRESHOLD
+        int "Packet count threshold for scheduling method toggle"
+        depends on DPD_TOGGLE_SCHEDULING_METHOD
+	default 10000        
+	range 0 50000
+        ---help---
+	 Amount of packet continuously processed
+         after which we toggle from High priority
+         scheduling to Low priority scheduling
 endmenu
+
 config INTEL_IRQ_THREAD_CHANGE_PRIORITY
 	bool "Change scheduler policy and priority "
-        default n
+        default y
         depends on IRQ_FORCED_THREADING
 	help
       Enable to change scheduler policy and priority
 
 config INTEL_DEFAULT_IPV6_AUTOCONF_DISABLES_IPV6_AUTOCONF
 	bool "Disable IPv6 Autoconf if the default Autoconf is False"
-        default n
+        default y
 	help
       Enable to allow the default Autoconf (set to False) to disable IPv6 Autoconf for newly created interfaces
 
 config INTEL_MAX_BRIDGE_MACS_LIMIT
 	bool "Enable limitation upon max briged CPE macs"
-	default n
+	default y
 	help
        Enable limitaion upon maximun number of CPE MAC addresses that can be saved in bridge DB. this is to eliminate memory leak
 
@@ -327,15 +362,25 @@ config INTEL_KERNEL_VOICE_SUPPORT
 
 config INTEL_KERNEL_FORCE_IPV6_DOWN_WHEN_NO_ADDRES
 	bool "INTEL force ipv6 down on network interface"
-        default n
+        default y
 	help
 	force ipv6 down on network interface when it has no ipv6 address.  
 endmenu
 
-config INTEL_KERNEL_PP_DRIVER_LOCAL
-	bool "Packet Processor driver on CPU support in kernel"
+config INTEL_KERNEL_SKB_COOKIE
+    bool "Support Aggregated SKB Cookie"
         default n
-	help
-	  Support for running the Packet Processor on current cpu.
-	  Cannot coexist with gateway support.
+    help
+    Allow support of the aggregated cookie inside SKB
 
+config TI_KERNEL_GW_APPCPU
+        bool "INTEL run GW on APPCPU"
+        default n
+        help
+          Support for running GW on Atom
+
+config MOCA_CTP_BUILD
+        bool "MoCA CTP Build"
+        default n
+        help
+          Support for running MoCA Certification tests 

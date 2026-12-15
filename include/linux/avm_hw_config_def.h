@@ -14,12 +14,9 @@
 /* enums from mach_avm.h are stored here as defines for the device tree
  * generation */
 #define  AVM_DEF_HW_FUNCTION_GPIO_PIN     0x0
-#define  AVM_DEF_HW_FUNCTION_PINMUX1_IN   0x1
-#define  AVM_DEF_HW_FUNCTION_PINMUX2_IN   0x2
-#define  AVM_DEF_HW_FUNCTION_PINMUX3_IN   0x3
-#define  AVM_DEF_HW_FUNCTION_PINMUX1_OUT  (0x1  | 0x100)
-#define  AVM_DEF_HW_FUNCTION_PINMUX2_OUT  (0x2  | 0x100)
-#define  AVM_DEF_HW_FUNCTION_PINMUX3_OUT  (0x3  | 0x100)
+#define  AVM_DEF_HW_FUNCTION_PINMUX1      0x1
+#define  AVM_DEF_HW_FUNCTION_PINMUX2      0x2
+#define  AVM_DEF_HW_FUNCTION_PINMUX3      0x3
 #define  AVM_DEF_HW_FUNCTION_PIN_NOCHANGE 0x4
 
 #endif

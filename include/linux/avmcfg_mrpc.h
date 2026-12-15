@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * avm-prom config over mrpc
  *
@@ -16,7 +16,6 @@ enum {
 	MRPC_AVMCFG_PROC_GETLOC   = 0,
 	MRPC_AVMCFG_PROC_RAW_READ = 1,
 };
-
 
 struct avmcfg_read_request {
 	__be32 offset;

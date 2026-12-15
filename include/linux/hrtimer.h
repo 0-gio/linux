@@ -314,7 +314,7 @@ extern unsigned int hrtimer_resolution;
 
 static inline void hrtimer_peek_ahead_timers(void) { }
 
-static inline int hrtimer_is_hres_active(struct hrtimer *timer)
+static inline int hrtimer_is_hres_active(struct hrtimer *timer __maybe_unused)
 {
 	return 0;
 }

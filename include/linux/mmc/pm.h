@@ -9,6 +9,11 @@
  * published by the Free Software Foundation.
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
 #ifndef LINUX_MMC_PM_H
 #define LINUX_MMC_PM_H
 
@@ -26,5 +31,9 @@ typedef unsigned int mmc_pm_flag_t;
 
 #define MMC_PM_KEEP_POWER	(1 << 0)	/* preserve card power during suspend */
 #define MMC_PM_WAKE_SDIO_IRQ	(1 << 1)	/* wake up host system on SDIO IRQ assertion */
+#ifdef CONFIG_ARCH_GEN3
+#define MMC_PM_IGNORE_PM_NOTIFY	(1 << 2)	/* ignore mmc pm notify */
+#define MMC_PM_TUNING_AFTER_RTRESUME	(1 << 3)
+#endif
 
 #endif /* LINUX_MMC_PM_H */

@@ -19,11 +19,6 @@
  *		as published by the Free Software Foundation; either version
  *		2 of the License, or (at your option) any later version.
  */
-/*
-   Includes Intel Corporation's changes/modifications dated: 2018
-   Changed/modified portions - Copyright (C) 2018, Intel Corporation.
-*/
-
 #ifndef _UDP_H
 #define _UDP_H
 
@@ -108,10 +103,6 @@ extern atomic_long_t udp_memory_allocated;
 extern long sysctl_udp_mem[3];
 extern int sysctl_udp_rmem_min;
 extern int sysctl_udp_wmem_min;
-
-/* TOE (Traffic Offload Engine) option to remove the udp4_lib_demux_lookup
- * socket chain scan limit */
-extern bool toe_udp_early_demux_no_scan_limit;
 
 struct sk_buff;
 

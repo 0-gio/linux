@@ -254,8 +254,8 @@ extern int offline_pages(unsigned long start_pfn, unsigned long nr_pages);
 extern void remove_memory(int nid, u64 start, u64 size);
 
 #else
-static inline bool is_mem_section_removable(unsigned long pfn __maybe_unused,
-					unsigned long nr_pages __maybe_unused)
+static inline bool is_mem_section_removable(unsigned long pfn,
+					unsigned long nr_pages)
 {
 	return false;
 }

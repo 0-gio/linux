@@ -21,6 +21,10 @@
  *	David L Stevens <dlstevens@us.ibm.com>:
  *		- added multicast source filtering API for MLDv2
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 
 #include <linux/module.h>
 #include <linux/capability.h>

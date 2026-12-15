@@ -2733,32 +2733,6 @@ static int __init proc_vmalloc_init(void)
 module_init(proc_vmalloc_init);
 
 #if defined(CONFIG_AVM_ENHANCED)
-unsigned long get_used_vmalloc_mem(void)
-{
-	unsigned long used = 0;
-	struct vmap_area *va;
-
-	rcu_read_lock();
-
-	list_for_each_entry_rcu(va, &vmap_area_list, list) {
-		unsigned long addr = va->va_start;
-
-		/*
-		 * Some archs keep another range for modules in vmalloc space
-		 */
-		if (addr < VMALLOC_START)
-			continue;
-		if (addr >= VMALLOC_END)
-			break;
-
-		used += va->va_end - va->va_start;
-	}
-
-	rcu_read_unlock();
-
-	return used;
-}
-
 static struct vmap_area *__is_addr_in_vmap_area(unsigned long addr) {
 	struct rb_node *n = vmap_area_root.rb_node;
 
