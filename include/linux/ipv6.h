@@ -9,9 +9,6 @@
 
 #define IPV6_MIN_MTU	1280
 
-#ifndef IPV6_EXPORT_NDISC_MOBIT
-#define IPV6_EXPORT_NDISC_MOBIT
-#endif
 /*
  *	Advanced API
  *	source interface/address selection, source routing, etc...
@@ -129,7 +126,7 @@ struct ipv6hdr {
 
 	struct	in6_addr	saddr;
 	struct	in6_addr	daddr;
-} __packed;
+};
 
 #ifdef __KERNEL__
 /*
@@ -175,14 +172,6 @@ struct ipv6_devconf {
 	__s32		disable_ipv6;
 	__s32		accept_dad;
 	__s32		force_tllao;
-#ifdef IPV6_EXPORT_NDISC_MOBIT
-	__s32		ndisc_mbit;
-	__s32		ndisc_obit;
-#endif
-#if 1/*  by Huangwenzhong, 03Apr14 */
-	__u8		slaac_addr[128];
-#endif
-	__u8		default_gateway[128];
 	void		*sysctl;
 };
 
@@ -224,12 +213,6 @@ enum {
 	DEVCONF_DISABLE_IPV6,
 	DEVCONF_ACCEPT_DAD,
 	DEVCONF_FORCE_TLLAO,
-#ifdef IPV6_EXPORT_NDISC_MOBIT
-	DEVCONF_NDISC_MBIT,
-	DEVCONF_NDISC_OBIT,
-#endif
-	DEVCONF_SLAAC_ADDR,
-	DEVCONF_DEFAULT_GATEWAY,
 	DEVCONF_MAX
 };
 
@@ -248,6 +231,11 @@ static inline struct ipv6hdr *ipv6_hdr(const struct sk_buff *skb)
 static inline struct ipv6hdr *ipipv6_hdr(const struct sk_buff *skb)
 {
 	return (struct ipv6hdr *)skb_transport_header(skb);
+}
+
+static inline __u8 ipv6_tclass(const struct ipv6hdr *iph)
+{
+	return (ntohl(*(__be32 *)iph) >> 20) & 0xff;
 }
 
 /* 
@@ -341,6 +329,7 @@ struct ipv6_pinfo {
 				__unused_2:6;
 	__s16			mcast_hops:9;
 #endif
+	int			ucast_oif;
 	int			mcast_oif;
 
 	/* pktoption flags */
@@ -377,7 +366,7 @@ struct ipv6_pinfo {
 				dontfrag:1;
 	__u8			min_hopcount;
 	__u8			tclass;
-	__u8			padding;
+	__u8			rcv_tclass;
 
 	__u32			dst_cookie;
 

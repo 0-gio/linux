@@ -15,9 +15,9 @@
 
 #include <asm/fpu.h>
 #include <asm/mipsregs.h>
-#include <asm/system.h>
 #include <asm/r4kcache.h>
 #include <asm/hazards.h>
+
 
 /*
  * These definitions are correct for the 24K/34K/74K SPRAM sample
@@ -218,3 +218,5 @@ void __cpuinit spram_config(void)
 				    &dspram_load_tag, &dspram_store_tag);
 	}
 }
+
+

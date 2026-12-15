@@ -61,13 +61,6 @@ static struct bus_type bcma_bus_type = {
 	.dev_attrs	= bcma_device_attrs,
 };
 
-static u16 bcma_cc_core_id(struct bcma_bus *bus)
-{
-	if (bus->chipinfo.id == BCMA_CHIP_ID_BCM4706)
-		return BCMA_CORE_4706_CHIPCOMMON;
-	return BCMA_CORE_CHIPCOMMON;
-}
-
 struct bcma_device *bcma_find_core(struct bcma_bus *bus, u16 coreid)
 {
 	struct bcma_device *core;
@@ -98,12 +91,10 @@ static int bcma_register_cores(struct bcma_bus *bus)
 	list_for_each_entry(core, &bus->cores, list) {
 		/* We support that cores ourself */
 		switch (core->id.id) {
-		case BCMA_CORE_4706_CHIPCOMMON:
 		case BCMA_CORE_CHIPCOMMON:
 		case BCMA_CORE_PCI:
 		case BCMA_CORE_PCIE:
 		case BCMA_CORE_MIPS_74K:
-		case BCMA_CORE_4706_MAC_GBIT_COMMON:
 			continue;
 		}
 
@@ -127,9 +118,8 @@ static int bcma_register_cores(struct bcma_bus *bus)
 
 		err = device_register(&core->dev);
 		if (err) {
-			bcma_err(bus,
-				 "Could not register dev for core 0x%03X\n",
-				 core->id.id);
+			pr_err("Could not register dev for core 0x%03X\n",
+			       core->id.id);
 			continue;
 		}
 		core->dev_registered = true;
@@ -141,9 +131,18 @@ static int bcma_register_cores(struct bcma_bus *bus)
 
 static void bcma_unregister_cores(struct bcma_bus *bus)
 {
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	struct bcma_device *core;
+#else
+	struct bcma_device *core, *tmp;
+#endif
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	list_for_each_entry(core, &bus->cores, list) {
+#else
+	list_for_each_entry_safe(core, tmp, &bus->cores, list) {
+		list_del(&core->list);
+#endif
 		if (core->dev_registered)
 			device_unregister(&core->dev);
 	}
@@ -161,12 +160,12 @@ int __devinit bcma_bus_register(struct bcma_bus *bus)
 	/* Scan for devices (cores) */
 	err = bcma_bus_scan(bus);
 	if (err) {
-		bcma_err(bus, "Failed to scan: %d\n", err);
+		pr_err("Failed to scan: %d\n", err);
 		return -1;
 	}
 
 	/* Init CC core */
-	core = bcma_find_core(bus, bcma_cc_core_id(bus));
+	core = bcma_find_core(bus, BCMA_CORE_CHIPCOMMON);
 	if (core) {
 		bus->drv_cc.core = core;
 		bcma_core_chipcommon_init(&bus->drv_cc);
@@ -186,24 +185,17 @@ int __devinit bcma_bus_register(struct bcma_bus *bus)
 		bcma_core_pci_init(&bus->drv_pci);
 	}
 
-	/* Init GBIT MAC COMMON core */
-	core = bcma_find_core(bus, BCMA_CORE_4706_MAC_GBIT_COMMON);
-	if (core) {
-		bus->drv_gmac_cmn.core = core;
-		bcma_core_gmac_cmn_init(&bus->drv_gmac_cmn);
-	}
-
 	/* Try to get SPROM */
 	err = bcma_sprom_get(bus);
 	if (err == -ENOENT) {
-		bcma_err(bus, "No SPROM available\n");
+		pr_err("No SPROM available\n");
 	} else if (err)
-		bcma_err(bus, "Failed to get SPROM: %d\n", err);
+		pr_err("Failed to get SPROM: %d\n", err);
 
 	/* Register found cores */
 	bcma_register_cores(bus);
 
-	bcma_info(bus, "Bus registered\n");
+	pr_info("Bus registered\n");
 
 	return 0;
 }
@@ -224,14 +216,14 @@ int __init bcma_bus_early_register(struct bcma_bus *bus,
 	bcma_init_bus(bus);
 
 	match.manuf = BCMA_MANUF_BCM;
-	match.id = bcma_cc_core_id(bus);
+	match.id = BCMA_CORE_CHIPCOMMON;
 	match.class = BCMA_CL_SIM;
 	match.rev = BCMA_ANY_REV;
 
 	/* Scan for chip common core */
 	err = bcma_bus_scan_early(bus, &match, core_cc);
 	if (err) {
-		bcma_err(bus, "Failed to scan for common core: %d\n", err);
+		pr_err("Failed to scan for common core: %d\n", err);
 		return -1;
 	}
 
@@ -243,12 +235,12 @@ int __init bcma_bus_early_register(struct bcma_bus *bus,
 	/* Scan for mips core */
 	err = bcma_bus_scan_early(bus, &match, core_mips);
 	if (err) {
-		bcma_err(bus, "Failed to scan for mips core: %d\n", err);
+		pr_err("Failed to scan for mips core: %d\n", err);
 		return -1;
 	}
 
 	/* Init CC core */
-	core = bcma_find_core(bus, bcma_cc_core_id(bus));
+	core = bcma_find_core(bus, BCMA_CORE_CHIPCOMMON);
 	if (core) {
 		bus->drv_cc.core = core;
 		bcma_core_chipcommon_init(&bus->drv_cc);
@@ -261,7 +253,7 @@ int __init bcma_bus_early_register(struct bcma_bus *bus,
 		bcma_core_mips_init(&bus->drv_mips);
 	}
 
-	bcma_info(bus, "Early bus registered\n");
+	pr_info("Early bus registered\n");
 
 	return 0;
 }
@@ -287,7 +279,8 @@ int bcma_bus_resume(struct bcma_bus *bus)
 	struct bcma_device *core;
 
 	/* Init CC core */
-	if (bus->drv_cc.core) {
+	core = bcma_find_core(bus, BCMA_CORE_CHIPCOMMON);
+	if (core) {
 		bus->drv_cc.setup_done = false;
 		bcma_core_chipcommon_init(&bus->drv_cc);
 	}

@@ -17,7 +17,6 @@ config BCMA
 config BCMA_BLOCKIO
 	bool
 	depends on BCMA
-	default y
 
 config BCMA_HOST_PCI_POSSIBLE
 	bool
@@ -44,15 +43,6 @@ config BCMA_DRIVER_MIPS
 	help
 	  Driver for the Broadcom MIPS core attached to Broadcom specific
 	  Advanced Microcontroller Bus.
-
-	  If unsure, say N
-
-config BCMA_DRIVER_GMAC_CMN
-	bool "BCMA Broadcom GBIT MAC COMMON core driver"
-	depends on BCMA
-	help
-	  Driver for the Broadcom GBIT MAC COMMON core attached to Broadcom
-	  specific Advanced Microcontroller Bus.
 
 	  If unsure, say N
 

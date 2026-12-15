@@ -93,25 +93,15 @@ static int __devinit plat_nand_probe(struct platform_device *pdev)
 	}
 
 	/* Scan to find existence of the device */
-	if (nand_scan_ident(&data->mtd, pdata->chip.nr_chips, NULL)) {
-		err = -ENXIO;
-		goto out;
-	}
-
-	if (pdata->chip.chip_fixup) {
-		err = pdata->chip.chip_fixup(&data->mtd);
-		if (err)
-			goto out;
-	}
-
-	if (nand_scan_tail(&data->mtd)) {
+	if (nand_scan(&data->mtd, pdata->chip.nr_chips)) {
 		err = -ENXIO;
 		goto out;
 	}
 
 	err = mtd_device_parse_register(&data->mtd,
-			pdata->chip.part_probe_types, 0,
-			pdata->chip.partitions, pdata->chip.nr_partitions);
+					pdata->chip.part_probe_types, NULL,
+					pdata->chip.partitions,
+					pdata->chip.nr_partitions);
 
 	if (!err)
 		return err;

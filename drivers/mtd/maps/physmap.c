@@ -27,67 +27,9 @@ struct physmap_flash_info {
 	struct mtd_info		*mtd[MAX_RESOURCES];
 	struct mtd_info		*cmtd;
 	struct map_info		map[MAX_RESOURCES];
+	spinlock_t		vpp_lock;
+	int			vpp_refcnt;
 };
-
-static struct platform_device *physmap_map2pdev(struct map_info *map)
-{
-	return (struct platform_device *) map->map_priv_1;
-}
-
-static void physmap_lock(struct map_info *map)
-{
-	struct platform_device *pdev;
-	struct physmap_flash_data *physmap_data;
-
-	pdev = physmap_map2pdev(map);
-	physmap_data = pdev->dev.platform_data;
-	physmap_data->lock(pdev);
-}
-
-static void physmap_unlock(struct map_info *map)
-{
-	struct platform_device *pdev;
-	struct physmap_flash_data *physmap_data;
-
-	pdev = physmap_map2pdev(map);
-	physmap_data = pdev->dev.platform_data;
-	physmap_data->unlock(pdev);
-}
-
-static map_word physmap_flash_read_lock(struct map_info *map, unsigned long ofs)
-{
-	map_word ret;
-
-	physmap_lock(map);
-	ret = inline_map_read(map, ofs);
-	physmap_unlock(map);
-
-	return ret;
-}
-
-static void physmap_flash_write_lock(struct map_info *map, map_word d,
-				     unsigned long ofs)
-{
-	physmap_lock(map);
-	inline_map_write(map, d, ofs);
-	physmap_unlock(map);
-}
-
-static void physmap_flash_copy_from_lock(struct map_info *map, void *to,
-					 unsigned long from, ssize_t len)
-{
-	physmap_lock(map);
-	inline_map_copy_from(map, to, from, len);
-	physmap_unlock(map);
-}
-
-static void physmap_flash_copy_to_lock(struct map_info *map, unsigned long to,
-				       const void *from, ssize_t len)
-{
-	physmap_lock(map);
-	inline_map_copy_to(map, to, from, len);
-	physmap_unlock(map);
-}
 
 static int physmap_flash_remove(struct platform_device *dev)
 {
@@ -123,12 +65,26 @@ static void physmap_set_vpp(struct map_info *map, int state)
 {
 	struct platform_device *pdev;
 	struct physmap_flash_data *physmap_data;
+	struct physmap_flash_info *info;
+	unsigned long flags;
 
 	pdev = (struct platform_device *)map->map_priv_1;
 	physmap_data = pdev->dev.platform_data;
 
-	if (physmap_data->set_vpp)
-		physmap_data->set_vpp(pdev, state);
+	if (!physmap_data->set_vpp)
+		return;
+
+	info = platform_get_drvdata(pdev);
+
+	spin_lock_irqsave(&info->vpp_lock, flags);
+	if (state) {
+		if (++info->vpp_refcnt == 1)    /* first nested 'on' */
+			physmap_data->set_vpp(pdev, 1);
+	} else {
+		if (--info->vpp_refcnt == 0)    /* last nested 'off' */
+			physmap_data->set_vpp(pdev, 0);
+	}
+	spin_unlock_irqrestore(&info->vpp_lock, flags);
 }
 
 static const char *rom_probe_types[] = {
@@ -201,13 +157,6 @@ static int physmap_flash_probe(struct platform_device *dev)
 
 		simple_map_init(&info->map[i]);
 
-		if (physmap_data->lock && physmap_data->unlock) {
-			info->map[i].read = physmap_flash_read_lock;
-			info->map[i].write = physmap_flash_write_lock;
-			info->map[i].copy_from = physmap_flash_copy_from_lock;
-			info->map[i].copy_to = physmap_flash_copy_to_lock;
-		}
-
 		probe_type = rom_probe_types;
 		if (physmap_data->probe_type == NULL) {
 			for (; info->mtd[i] == NULL && *probe_type != NULL; probe_type++)
@@ -239,9 +188,11 @@ static int physmap_flash_probe(struct platform_device *dev)
 	if (err)
 		goto err_out;
 
+	spin_lock_init(&info->vpp_lock);
+
 	part_types = physmap_data->part_probe_types ? : part_probe_types;
 
-	mtd_device_parse_register(info->cmtd, part_types, 0,
+	mtd_device_parse_register(info->cmtd, part_types, NULL,
 				  physmap_data->parts, physmap_data->nr_parts);
 	return 0;
 

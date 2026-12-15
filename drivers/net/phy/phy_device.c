@@ -31,10 +31,6 @@
 #include <linux/ethtool.h>
 #include <linux/phy.h>
 
-#ifdef CONFIG_AR80XX_PHY
-#include "ar80xx.h"
-#endif
-
 #include <asm/io.h>
 #include <asm/irq.h>
 #include <asm/uaccess.h>
@@ -407,7 +403,7 @@ void phy_disconnect(struct phy_device *phydev)
 		phy_stop_interrupts(phydev);
 
 	phy_stop_machine(phydev);
-
+	
 	phydev->adjust_link = NULL;
 
 	phy_detach(phydev);
@@ -709,9 +705,6 @@ int genphy_update_link(struct phy_device *phydev)
 {
 	int status;
 
-	if (phydev->drv->update_link)
-		return phydev->drv->update_link(phydev);
-
 	/* Do a fake read */
 	status = phy_read(phydev, MII_BMSR);
 
@@ -782,6 +775,7 @@ int genphy_read_status(struct phy_device *phydev)
 			return adv;
 
 		lpa &= adv;
+
 		phydev->speed = SPEED_10;
 		phydev->duplex = DUPLEX_HALF;
 		phydev->pause = phydev->asym_pause = 0;
@@ -803,7 +797,7 @@ int genphy_read_status(struct phy_device *phydev)
 		if (phydev->duplex == DUPLEX_FULL){
 			phydev->pause = lpa & LPA_PAUSE_CAP ? 1 : 0;
 			phydev->asym_pause = lpa & LPA_PAUSE_ASYM ? 1 : 0;
-		}		
+		}
 	} else {
 		int bmcr = phy_read(phydev, MII_BMCR);
 		if (bmcr < 0)
@@ -821,8 +815,7 @@ int genphy_read_status(struct phy_device *phydev)
 		else
 			phydev->speed = SPEED_10;
 
-		phydev->pause = phydev->asym_pause = 0;	
-		
+		phydev->pause = phydev->asym_pause = 0;
 	}
 
 	return 0;
@@ -922,9 +915,7 @@ static int phy_probe(struct device *dev)
 
 	phydev = to_phy_device(dev);
 
-	/* Make sure the driver is held.
-	 * XXX -- Is this correct? */
-	drv = get_driver(phydev->dev.driver);
+	drv = phydev->dev.driver;
 	phydrv = to_phy_driver(drv);
 	phydev->drv = phydrv;
 
@@ -964,8 +955,6 @@ static int phy_remove(struct device *dev)
 
 	if (phydev->drv->remove)
 		phydev->drv->remove(phydev);
-
-	put_driver(dev->driver);
 	phydev->drv = NULL;
 
 	return 0;

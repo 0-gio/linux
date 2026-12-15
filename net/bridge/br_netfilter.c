@@ -156,7 +156,7 @@ void br_netfilter_rtable_init(struct net_bridge *br)
 	rt->dst.dev = br->dev;
 	rt->dst.path = &rt->dst;
 	dst_init_metrics(&rt->dst, br_dst_default_metrics, true);
-	rt->dst.flags	= DST_NOXFRM | DST_NOPEER;
+	rt->dst.flags	= DST_NOXFRM | DST_NOPEER | DST_FAKE_RTABLE;
 	rt->dst.ops = &fake_dst_ops;
 }
 
@@ -254,6 +254,11 @@ static int br_parse_ip_options(struct sk_buff *skb)
 	struct net_device *dev = skb->dev;
 	u32 len;
 
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
+	if (!pskb_may_pull(skb, sizeof(struct iphdr)))
+		goto inhdr_error;
+
+#endif
 	iph = ip_hdr(skb);
 	opt = &(IPCB(skb)->opt);
 
@@ -372,7 +377,6 @@ static int br_nf_pre_routing_finish_bridge(struct sk_buff *skb)
 		goto free_skb;
 	dst = skb_dst(skb);
 	neigh = dst_get_neighbour_noref(dst);
-#if 0
 	if (neigh->hh.hh_len) {
 		neigh_hh_bridge(&neigh->hh, skb);
 		skb->dev = nf_bridge->physindev;
@@ -386,12 +390,6 @@ static int br_nf_pre_routing_finish_bridge(struct sk_buff *skb)
 		nf_bridge->mask |= BRNF_BRIDGED_DNAT;
 		return neigh->output(neigh, skb);
 	}
-#else
-    /* We don't correct the destination MAC address after DNAT, because we may need to pass the frame up
-		for SNAT. by mw 2015.2.12 */
-	skb->dev = nf_bridge->physindev;
-	return br_handle_frame_finish(skb);
-#endif
 free_skb:
 	kfree_skb(skb);
 	return 0;
@@ -701,11 +699,7 @@ static unsigned int br_nf_local_in(unsigned int hook, struct sk_buff *skb,
 				   const struct net_device *out,
 				   int (*okfn)(struct sk_buff *))
 {
-	struct rtable *rt = skb_rtable(skb);
-
-	if (rt && rt == bridge_parent_rtable(in))
-		skb_dst_drop(skb);
-
+	br_drop_fake_rtable(skb);
 	return NF_ACCEPT;
 }
 
