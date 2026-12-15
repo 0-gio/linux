@@ -1,14 +1,13 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2000 - 2007 Jeff Dike (jdike@{addtoit,linux.intel}.com)
+ * Licensed under the GPL
  */
 
 #include <linux/module.h>
-#include <linux/memblock.h>
+#include <linux/bootmem.h>
 #include <linux/mm.h>
 #include <linux/pfn.h>
 #include <asm/page.h>
-#include <asm/sections.h>
 #include <as-layout.h>
 #include <init.h>
 #include <kern.h>
@@ -56,47 +55,25 @@ void map_memory(unsigned long virt, unsigned long phys, unsigned long len,
 	}
 }
 
-/**
- * setup_physmem() - Setup physical memory for UML
- * @start:	Start address of the physical kernel memory,
- *		i.e start address of the executable image.
- * @reserve_end:	end address of the physical kernel memory.
- * @len:	Length of total physical memory that should be mapped/made
- *		available, in bytes.
- * @highmem:	Number of highmem bytes that should be mapped/made available.
- *
- * Creates an unlinked temporary file of size (len + highmem) and memory maps
- * it on the last executable image address (uml_reserved).
- *
- * The offset is needed as the length of the total physical memory
- * (len + highmem) includes the size of the memory used be the executable image,
- * but the mapped-to address is the last address of the executable image
- * (uml_reserved == end address of executable image).
- *
- * The memory mapped memory of the temporary file is used as backing memory
- * of all user space processes/kernel tasks.
- */
+extern int __syscall_stub_start;
+
 void __init setup_physmem(unsigned long start, unsigned long reserve_end,
 			  unsigned long len, unsigned long long highmem)
 {
 	unsigned long reserve = reserve_end - start;
-	long map_size = len - reserve;
-	int err;
-
-	if(map_size <= 0) {
-		os_warn("Too few physical memory! Needed=%lu, given=%lu\n",
-			reserve, len);
-		exit(1);
-	}
+	int pfn = PFN_UP(__pa(reserve_end));
+	int delta = (len - reserve) >> PAGE_SHIFT;
+	int err, offset, bootmap_size;
 
 	physmem_fd = create_mem_file(len + highmem);
 
-	err = os_map_memory((void *) reserve_end, physmem_fd, reserve,
-			    map_size, 1, 1, 1);
+	offset = uml_reserved - uml_physmem;
+	err = os_map_memory((void *) uml_reserved, physmem_fd, offset,
+			    len - offset, 1, 1, 1);
 	if (err < 0) {
-		os_warn("setup_physmem - mapping %ld bytes of memory at 0x%p "
-			"failed - errno = %d\n", map_size,
-			(void *) reserve_end, err);
+		printf("setup_physmem - mapping %ld bytes of memory at 0x%p "
+		       "failed - errno = %d\n", len - offset,
+		       (void *) uml_reserved, err);
 		exit(1);
 	}
 
@@ -104,15 +81,13 @@ void __init setup_physmem(unsigned long start, unsigned long reserve_end,
 	 * Special kludge - This page will be mapped in to userspace processes
 	 * from physmem_fd, so it needs to be written out there.
 	 */
-	os_seek_file(physmem_fd, __pa(__syscall_stub_start));
-	os_write_file(physmem_fd, __syscall_stub_start, PAGE_SIZE);
+	os_seek_file(physmem_fd, __pa(&__syscall_stub_start));
+	os_write_file(physmem_fd, &__syscall_stub_start, PAGE_SIZE);
 	os_fsync_file(physmem_fd);
 
-	memblock_add(__pa(start), len + highmem);
-	memblock_reserve(__pa(start), reserve);
-
-	min_low_pfn = PFN_UP(__pa(reserve_end));
-	max_low_pfn = min_low_pfn + (map_size >> PAGE_SHIFT);
+	bootmap_size = init_bootmem(pfn, pfn + delta);
+	free_bootmem(__pa(reserve_end) + bootmap_size,
+		     len - bootmap_size - reserve);
 }
 
 int phys_mapping(unsigned long phys, unsigned long long *offset_out)
@@ -143,7 +118,6 @@ int phys_mapping(unsigned long phys, unsigned long long *offset_out)
 
 	return fd;
 }
-EXPORT_SYMBOL(phys_mapping);
 
 static int __init uml_mem_setup(char *line, int *add)
 {

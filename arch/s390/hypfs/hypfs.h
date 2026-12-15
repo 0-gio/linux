@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 /*
  *    Hypervisor filesystem for Linux on s390.
  *
@@ -38,12 +37,8 @@ extern int hypfs_vm_init(void);
 extern void hypfs_vm_exit(void);
 extern int hypfs_vm_create_files(struct dentry *root);
 
-/* VM diagnose 0c */
-int hypfs_diag0c_init(void);
-void hypfs_diag0c_exit(void);
-
 /* Set Partition-Resource Parameter */
-void hypfs_sprp_init(void);
+int hypfs_sprp_init(void);
 void hypfs_sprp_exit(void);
 
 /* debugfs interface */
@@ -54,6 +49,7 @@ struct hypfs_dbfs_data {
 	void			*buf_free_ptr;
 	size_t			size;
 	struct hypfs_dbfs_file	*dbfs_file;
+	struct kref		kref;
 };
 
 struct hypfs_dbfs_file {
@@ -65,13 +61,15 @@ struct hypfs_dbfs_file {
 					   unsigned long);
 
 	/* Private data for hypfs_dbfs.c */
+	struct hypfs_dbfs_data	*data;
+	struct delayed_work	data_free_work;
 	struct mutex		lock;
 	struct dentry		*dentry;
 };
 
-extern void hypfs_dbfs_init(void);
+extern int hypfs_dbfs_init(void);
 extern void hypfs_dbfs_exit(void);
-extern void hypfs_dbfs_create_file(struct hypfs_dbfs_file *df);
+extern int hypfs_dbfs_create_file(struct hypfs_dbfs_file *df);
 extern void hypfs_dbfs_remove_file(struct hypfs_dbfs_file *df);
 
 #endif /* _HYPFS_H_ */

@@ -1,11 +1,10 @@
-// SPDX-License-Identifier: GPL-2.0
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/device.h>
 #include <linux/netdevice.h>
 
-#include <net/bonding.h>
-#include <net/bond_alb.h>
+#include "bonding.h"
+#include "bond_alb.h"
 
 #if defined(CONFIG_DEBUG_FS) && !defined(CONFIG_NET_NS)
 
@@ -45,7 +44,19 @@ static int bond_debug_rlb_hash_show(struct seq_file *m, void *v)
 
 	return 0;
 }
-DEFINE_SHOW_ATTRIBUTE(bond_debug_rlb_hash);
+
+static int bond_debug_rlb_hash_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, bond_debug_rlb_hash_show, inode->i_private);
+}
+
+static const struct file_operations bond_debug_rlb_hash_fops = {
+	.owner		= THIS_MODULE,
+	.open		= bond_debug_rlb_hash_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= single_release,
+};
 
 void bond_debug_register(struct bonding *bond)
 {
@@ -54,6 +65,11 @@ void bond_debug_register(struct bonding *bond)
 
 	bond->debug_dir =
 		debugfs_create_dir(bond->dev->name, bonding_debug_root);
+
+	if (!bond->debug_dir) {
+		netdev_warn(bond->dev, "failed to register to debugfs\n");
+		return;
+	}
 
 	debugfs_create_file("rlb_hash_table", 0400, bond->debug_dir,
 				bond, &bond_debug_rlb_hash_fops);

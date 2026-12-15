@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 #ifndef _UAPI_LINUX_ICMPV6_H
 #define _UAPI_LINUX_ICMPV6_H
 
@@ -89,8 +88,8 @@ struct icmp6hdr {
 #define ICMPV6_PKT_TOOBIG		2
 #define ICMPV6_TIME_EXCEED		3
 #define ICMPV6_PARAMPROB		4
-
-#define ICMPV6_ERRMSG_MAX       127
+/* RTK for RFC 7084*/
+#define ICMPV6_POLICY_FAIL		5
 
 #define ICMPV6_INFOMSG_MASK		0x80
 
@@ -110,10 +109,6 @@ struct icmp6hdr {
 #define ICMPV6_MOBILE_PREFIX_SOL	146
 #define ICMPV6_MOBILE_PREFIX_ADV	147
 
-#define ICMPV6_MRDISC_ADV		151
-
-#define ICMPV6_MSG_MAX          255
-
 /*
  *	Codes for Destination Unreachable
  */
@@ -124,8 +119,6 @@ struct icmp6hdr {
 #define ICMPV6_PORT_UNREACH		4
 #define ICMPV6_POLICY_FAIL		5
 #define ICMPV6_REJECT_ROUTE		6
-
-#define ICMPV6_FAILED_POLICY		ICMPV6_POLICY_FAIL
 
 /*
  *	Codes for Time Exceeded
@@ -139,7 +132,6 @@ struct icmp6hdr {
 #define ICMPV6_HDR_FIELD		0
 #define ICMPV6_UNK_NEXTHDR		1
 #define ICMPV6_UNK_OPTION		2
-#define ICMPV6_HDR_INCOMP		3
 
 /*
  *	constants for (set|get)sockopt

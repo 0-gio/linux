@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2012 Netapp, Inc. All rights reserved.
  */
@@ -8,7 +7,7 @@
 #include "nfs3_fs.h"
 #include "nfs.h"
 
-struct nfs_subversion nfs_v3 = {
+static struct nfs_subversion nfs_v3 = {
 	.owner = THIS_MODULE,
 	.nfs_fs   = &nfs_fs_type,
 	.rpc_vers = &nfs_version3,

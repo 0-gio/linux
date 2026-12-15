@@ -29,15 +29,8 @@ SECTIONS
 		*(.image)
 		__image_end = .;
 		CONSTRUCTORS
-		. = ALIGN(16);
 	}
-
-	.appended_dtb : {
-		__appended_dtb = .;
-		/* leave space for appended DTB */
-		. += 0x100000;
-	}
-
+	. = ALIGN(16);
 	_edata = .;
 	/* End of data section */
 

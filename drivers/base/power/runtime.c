@@ -1,52 +1,54 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * drivers/base/power/runtime.c - Helper functions for device runtime PM
  *
  * Copyright (c) 2009 Rafael J. Wysocki <rjw@sisk.pl>, Novell Inc.
  * Copyright (C) 2010 Alan Stern <stern@rowland.harvard.edu>
+ *
+ * This file is released under the GPLv2.
  */
-#include <linux/sched/mm.h>
-#include <linux/ktime.h>
-#include <linux/hrtimer.h>
+
+#include <linux/sched.h>
 #include <linux/export.h>
 #include <linux/pm_runtime.h>
-#include <linux/pm_wakeirq.h>
 #include <trace/events/rpm.h>
-
-#include "../base.h"
 #include "power.h"
 
-typedef int (*pm_callback_t)(struct device *);
+#define RPM_GET_CALLBACK(dev, cb)				\
+({								\
+	int (*__rpm_cb)(struct device *__d);			\
+								\
+	if (dev->pm_domain)					\
+		__rpm_cb = dev->pm_domain->ops.cb;		\
+	else if (dev->type && dev->type->pm)			\
+		__rpm_cb = dev->type->pm->cb;			\
+	else if (dev->class && dev->class->pm)			\
+		__rpm_cb = dev->class->pm->cb;			\
+	else if (dev->bus && dev->bus->pm)			\
+		__rpm_cb = dev->bus->pm->cb;			\
+	else							\
+		__rpm_cb = NULL;				\
+								\
+	if (!__rpm_cb && dev->driver && dev->driver->pm)	\
+		__rpm_cb = dev->driver->pm->cb;			\
+								\
+	__rpm_cb;						\
+})
 
-static pm_callback_t __rpm_get_callback(struct device *dev, size_t cb_offset)
+static int (*rpm_get_suspend_cb(struct device *dev))(struct device *)
 {
-	pm_callback_t cb;
-	const struct dev_pm_ops *ops;
-
-	if (dev->pm_domain)
-		ops = &dev->pm_domain->ops;
-	else if (dev->type && dev->type->pm)
-		ops = dev->type->pm;
-	else if (dev->class && dev->class->pm)
-		ops = dev->class->pm;
-	else if (dev->bus && dev->bus->pm)
-		ops = dev->bus->pm;
-	else
-		ops = NULL;
-
-	if (ops)
-		cb = *(pm_callback_t *)((void *)ops + cb_offset);
-	else
-		cb = NULL;
-
-	if (!cb && dev->driver && dev->driver->pm)
-		cb = *(pm_callback_t *)((void *)dev->driver->pm + cb_offset);
-
-	return cb;
+	return RPM_GET_CALLBACK(dev, runtime_suspend);
 }
 
-#define RPM_GET_CALLBACK(dev, callback) \
-		__rpm_get_callback(dev, offsetof(struct dev_pm_ops, callback))
+static int (*rpm_get_resume_cb(struct device *dev))(struct device *)
+{
+	return RPM_GET_CALLBACK(dev, runtime_resume);
+}
+
+#ifdef CONFIG_PM_RUNTIME
+static int (*rpm_get_idle_cb(struct device *dev))(struct device *)
+{
+	return RPM_GET_CALLBACK(dev, runtime_idle);
+}
 
 static int rpm_resume(struct device *dev, int rpmflags);
 static int rpm_suspend(struct device *dev, int rpmflags);
@@ -62,32 +64,22 @@ static int rpm_suspend(struct device *dev, int rpmflags);
  * runtime_status field is updated, to account the time in the old state
  * correctly.
  */
-static void update_pm_runtime_accounting(struct device *dev)
+void update_pm_runtime_accounting(struct device *dev)
 {
-	u64 now, last, delta;
+	unsigned long now = jiffies;
+	unsigned long delta;
+
+	delta = now - dev->power.accounting_timestamp;
+
+	dev->power.accounting_timestamp = now;
 
 	if (dev->power.disable_depth > 0)
 		return;
 
-	last = dev->power.accounting_timestamp;
-
-	now = ktime_get_mono_fast_ns();
-	dev->power.accounting_timestamp = now;
-
-	/*
-	 * Because ktime_get_mono_fast_ns() is not monotonic during
-	 * timekeeping updates, ensure that 'now' is after the last saved
-	 * timesptamp.
-	 */
-	if (now < last)
-		return;
-
-	delta = now - last;
-
 	if (dev->power.runtime_status == RPM_SUSPENDED)
-		dev->power.suspended_time += delta;
+		dev->power.suspended_jiffies += delta;
 	else
-		dev->power.active_time += delta;
+		dev->power.active_jiffies += delta;
 }
 
 static void __update_runtime_status(struct device *dev, enum rpm_status status)
@@ -96,32 +88,6 @@ static void __update_runtime_status(struct device *dev, enum rpm_status status)
 	dev->power.runtime_status = status;
 }
 
-static u64 rpm_get_accounted_time(struct device *dev, bool suspended)
-{
-	u64 time;
-	unsigned long flags;
-
-	spin_lock_irqsave(&dev->power.lock, flags);
-
-	update_pm_runtime_accounting(dev);
-	time = suspended ? dev->power.suspended_time : dev->power.active_time;
-
-	spin_unlock_irqrestore(&dev->power.lock, flags);
-
-	return time;
-}
-
-u64 pm_runtime_active_time(struct device *dev)
-{
-	return rpm_get_accounted_time(dev, false);
-}
-
-u64 pm_runtime_suspended_time(struct device *dev)
-{
-	return rpm_get_accounted_time(dev, true);
-}
-EXPORT_SYMBOL_GPL(pm_runtime_suspended_time);
-
 /**
  * pm_runtime_deactivate_timer - Deactivate given device's suspend timer.
  * @dev: Device to handle.
@@ -129,7 +95,7 @@ EXPORT_SYMBOL_GPL(pm_runtime_suspended_time);
 static void pm_runtime_deactivate_timer(struct device *dev)
 {
 	if (dev->power.timer_expires > 0) {
-		hrtimer_try_to_cancel(&dev->power.suspend_timer);
+		del_timer(&dev->power.suspend_timer);
 		dev->power.timer_expires = 0;
 	}
 }
@@ -155,29 +121,43 @@ static void pm_runtime_cancel_pending(struct device *dev)
  * Compute the autosuspend-delay expiration time based on the device's
  * power.last_busy time.  If the delay has already expired or is disabled
  * (negative) or the power.use_autosuspend flag isn't set, return 0.
- * Otherwise return the expiration time in nanoseconds (adjusted to be nonzero).
+ * Otherwise return the expiration time in jiffies (adjusted to be nonzero).
  *
  * This function may be called either with or without dev->power.lock held.
  * Either way it can be racy, since power.last_busy may be updated at any time.
  */
-u64 pm_runtime_autosuspend_expiration(struct device *dev)
+unsigned long pm_runtime_autosuspend_expiration(struct device *dev)
 {
 	int autosuspend_delay;
-	u64 expires;
+	long elapsed;
+	unsigned long last_busy;
+	unsigned long expires = 0;
 
 	if (!dev->power.use_autosuspend)
-		return 0;
+		goto out;
 
-	autosuspend_delay = READ_ONCE(dev->power.autosuspend_delay);
+	autosuspend_delay = ACCESS_ONCE(dev->power.autosuspend_delay);
 	if (autosuspend_delay < 0)
-		return 0;
+		goto out;
 
-	expires  = READ_ONCE(dev->power.last_busy);
-	expires += (u64)autosuspend_delay * NSEC_PER_MSEC;
-	if (expires > ktime_get_mono_fast_ns())
-		return expires;	/* Expires in the future */
+	last_busy = ACCESS_ONCE(dev->power.last_busy);
+	elapsed = jiffies - last_busy;
+	if (elapsed < 0)
+		goto out;	/* jiffies has wrapped around. */
 
-	return 0;
+	/*
+	 * If the autosuspend_delay is >= 1 second, align the timer by rounding
+	 * up to the nearest second.
+	 */
+	expires = last_busy + msecs_to_jiffies(autosuspend_delay);
+	if (autosuspend_delay >= 1000)
+		expires = round_jiffies(expires);
+	expires += !expires;
+	if (elapsed >= expires - last_busy)
+		expires = 0;	/* Already expired. */
+
+ out:
+	return expires;
 }
 EXPORT_SYMBOL_GPL(pm_runtime_autosuspend_expiration);
 
@@ -265,8 +245,7 @@ static int rpm_check_suspend_allowed(struct device *dev)
 		retval = -EACCES;
 	else if (atomic_read(&dev->power.usage_count) > 0)
 		retval = -EAGAIN;
-	else if (!dev->power.ignore_children &&
-			atomic_read(&dev->power.child_count))
+	else if (!pm_children_suspended(dev))
 		retval = -EBUSY;
 
 	/* Pending resume requests take precedence over suspends. */
@@ -275,66 +254,12 @@ static int rpm_check_suspend_allowed(struct device *dev)
 	    || (dev->power.request_pending
 			&& dev->power.request == RPM_REQ_RESUME))
 		retval = -EAGAIN;
-	else if (__dev_pm_qos_resume_latency(dev) == 0)
+	else if (__dev_pm_qos_read_value(dev) < 0)
 		retval = -EPERM;
 	else if (dev->power.runtime_status == RPM_SUSPENDED)
 		retval = 1;
 
 	return retval;
-}
-
-static int rpm_get_suppliers(struct device *dev)
-{
-	struct device_link *link;
-
-	list_for_each_entry_rcu(link, &dev->links.suppliers, c_node,
-				device_links_read_lock_held()) {
-		int retval;
-
-		if (!(link->flags & DL_FLAG_PM_RUNTIME))
-			continue;
-
-		retval = pm_runtime_get_sync(link->supplier);
-		/* Ignore suppliers with disabled runtime PM. */
-		if (retval < 0 && retval != -EACCES) {
-			pm_runtime_put_noidle(link->supplier);
-			return retval;
-		}
-		refcount_inc(&link->rpm_active);
-	}
-	return 0;
-}
-
-static void __rpm_put_suppliers(struct device *dev, bool try_to_suspend)
-{
-	struct device_link *link;
-
-	list_for_each_entry_rcu(link, &dev->links.suppliers, c_node,
-				device_links_read_lock_held()) {
-
-		while (refcount_dec_not_one(&link->rpm_active))
-			pm_runtime_put_noidle(link->supplier);
-
-		if (try_to_suspend)
-			pm_request_idle(link->supplier);
-	}
-}
-
-static void rpm_put_suppliers(struct device *dev)
-{
-	__rpm_put_suppliers(dev, true);
-}
-
-static void rpm_suspend_suppliers(struct device *dev)
-{
-	struct device_link *link;
-	int idx = device_links_read_lock();
-
-	list_for_each_entry_rcu(link, &dev->links.suppliers, c_node,
-				device_links_read_lock_held())
-		pm_request_idle(link->supplier);
-
-	device_links_read_unlock(idx);
 }
 
 /**
@@ -345,59 +270,19 @@ static void rpm_suspend_suppliers(struct device *dev)
 static int __rpm_callback(int (*cb)(struct device *), struct device *dev)
 	__releases(&dev->power.lock) __acquires(&dev->power.lock)
 {
-	int retval, idx;
-	bool use_links = dev->power.links_count > 0;
+	int retval;
 
-	if (dev->power.irq_safe) {
+	if (dev->power.irq_safe)
 		spin_unlock(&dev->power.lock);
-	} else {
+	else
 		spin_unlock_irq(&dev->power.lock);
-
-		/*
-		 * Resume suppliers if necessary.
-		 *
-		 * The device's runtime PM status cannot change until this
-		 * routine returns, so it is safe to read the status outside of
-		 * the lock.
-		 */
-		if (use_links && dev->power.runtime_status == RPM_RESUMING) {
-			idx = device_links_read_lock();
-
-			retval = rpm_get_suppliers(dev);
-			if (retval) {
-				rpm_put_suppliers(dev);
-				goto fail;
-			}
-
-			device_links_read_unlock(idx);
-		}
-	}
 
 	retval = cb(dev);
 
-	if (dev->power.irq_safe) {
+	if (dev->power.irq_safe)
 		spin_lock(&dev->power.lock);
-	} else {
-		/*
-		 * If the device is suspending and the callback has returned
-		 * success, drop the usage counters of the suppliers that have
-		 * been reference counted on its resume.
-		 *
-		 * Do that if resume fails too.
-		 */
-		if (use_links
-		    && ((dev->power.runtime_status == RPM_SUSPENDING && !retval)
-		    || (dev->power.runtime_status == RPM_RESUMING && retval))) {
-			idx = device_links_read_lock();
-
-			__rpm_put_suppliers(dev, false);
-
-fail:
-			device_links_read_unlock(idx);
-		}
-
+	else
 		spin_lock_irq(&dev->power.lock);
-	}
 
 	return retval;
 }
@@ -420,7 +305,7 @@ static int rpm_idle(struct device *dev, int rpmflags)
 	int (*callback)(struct device *);
 	int retval;
 
-	trace_rpm_idle_rcuidle(dev, rpmflags);
+	trace_rpm_idle(dev, rpmflags);
 	retval = rpm_check_suspend_allowed(dev);
 	if (retval < 0)
 		;	/* Conditions are wrong. */
@@ -456,13 +341,13 @@ static int rpm_idle(struct device *dev, int rpmflags)
 			dev->power.request_pending = true;
 			queue_work(pm_wq, &dev->power.work);
 		}
-		trace_rpm_return_int_rcuidle(dev, _THIS_IP_, 0);
+		trace_rpm_return_int(dev, _THIS_IP_, 0);
 		return 0;
 	}
 
 	dev->power.idle_notification = true;
 
-	callback = RPM_GET_CALLBACK(dev, runtime_idle);
+	callback = rpm_get_idle_cb(dev);
 
 	if (callback)
 		retval = __rpm_callback(callback, dev);
@@ -471,7 +356,7 @@ static int rpm_idle(struct device *dev, int rpmflags)
 	wake_up_all(&dev->power.wait_queue);
 
  out:
-	trace_rpm_return_int_rcuidle(dev, _THIS_IP_, retval);
+	trace_rpm_return_int(dev, _THIS_IP_, retval);
 	return retval ? retval : rpm_suspend(dev, rpmflags | RPM_AUTO);
 }
 
@@ -538,7 +423,7 @@ static int rpm_suspend(struct device *dev, int rpmflags)
 	struct device *parent = NULL;
 	int retval;
 
-	trace_rpm_suspend_rcuidle(dev, rpmflags);
+	trace_rpm_suspend(dev, rpmflags);
 
  repeat:
 	retval = rpm_check_suspend_allowed(dev);
@@ -556,7 +441,7 @@ static int rpm_suspend(struct device *dev, int rpmflags)
 	/* If the autosuspend_delay time hasn't expired yet, reschedule. */
 	if ((rpmflags & RPM_AUTO)
 	    && dev->power.runtime_status != RPM_SUSPENDING) {
-		u64 expires = pm_runtime_autosuspend_expiration(dev);
+		unsigned long expires = pm_runtime_autosuspend_expiration(dev);
 
 		if (expires != 0) {
 			/* Pending requests need to be canceled. */
@@ -569,20 +454,10 @@ static int rpm_suspend(struct device *dev, int rpmflags)
 			 * expire; pm_suspend_timer_fn() will take care of the
 			 * rest.
 			 */
-			if (!(dev->power.timer_expires &&
-					dev->power.timer_expires <= expires)) {
-				/*
-				 * We add a slack of 25% to gather wakeups
-				 * without sacrificing the granularity.
-				 */
-				u64 slack = (u64)READ_ONCE(dev->power.autosuspend_delay) *
-						    (NSEC_PER_MSEC >> 2);
-
+			if (!(dev->power.timer_expires && time_before_eq(
+			    dev->power.timer_expires, expires))) {
 				dev->power.timer_expires = expires;
-				hrtimer_start_range_ns(&dev->power.suspend_timer,
-						ns_to_ktime(expires),
-						slack,
-						HRTIMER_MODE_ABS);
+				mod_timer(&dev->power.suspend_timer, expires);
 			}
 			dev->power.timer_autosuspends = 1;
 			goto out;
@@ -642,9 +517,8 @@ static int rpm_suspend(struct device *dev, int rpmflags)
 
 	__update_runtime_status(dev, RPM_SUSPENDING);
 
-	callback = RPM_GET_CALLBACK(dev, runtime_suspend);
+	callback = rpm_get_suspend_cb(dev);
 
-	dev_pm_enable_wake_irq_check(dev, true);
 	retval = rpm_callback(callback, dev);
 	if (retval)
 		goto fail;
@@ -666,11 +540,8 @@ static int rpm_suspend(struct device *dev, int rpmflags)
 		goto out;
 	}
 
-	if (dev->power.irq_safe)
-		goto out;
-
 	/* Maybe the parent is now able to suspend. */
-	if (parent && !parent->power.ignore_children) {
+	if (parent && !parent->power.ignore_children && !dev->power.irq_safe) {
 		spin_unlock(&dev->power.lock);
 
 		spin_lock(&parent->power.lock);
@@ -679,22 +550,13 @@ static int rpm_suspend(struct device *dev, int rpmflags)
 
 		spin_lock(&dev->power.lock);
 	}
-	/* Maybe the suppliers are now able to suspend. */
-	if (dev->power.links_count > 0) {
-		spin_unlock_irq(&dev->power.lock);
-
-		rpm_suspend_suppliers(dev);
-
-		spin_lock_irq(&dev->power.lock);
-	}
 
  out:
-	trace_rpm_return_int_rcuidle(dev, _THIS_IP_, retval);
+	trace_rpm_return_int(dev, _THIS_IP_, retval);
 
 	return retval;
 
  fail:
-	dev_pm_disable_wake_irq_check(dev);
 	__update_runtime_status(dev, RPM_ACTIVE);
 	dev->power.deferred_resume = false;
 	wake_up_all(&dev->power.wait_queue);
@@ -741,7 +603,7 @@ static int rpm_resume(struct device *dev, int rpmflags)
 	struct device *parent = NULL;
 	int retval = 0;
 
-	trace_rpm_resume_rcuidle(dev, rpmflags);
+	trace_rpm_resume(dev, rpmflags);
 
  repeat:
 	if (dev->power.runtime_error)
@@ -852,8 +714,8 @@ static int rpm_resume(struct device *dev, int rpmflags)
 
 		spin_lock(&parent->power.lock);
 		/*
-		 * Resume the parent if it has runtime PM enabled and not been
-		 * set to ignore its children.
+		 * We can resume if the parent's runtime PM is disabled or it
+		 * is set to ignore children.
 		 */
 		if (!parent->power.disable_depth
 		    && !parent->power.ignore_children) {
@@ -875,18 +737,15 @@ static int rpm_resume(struct device *dev, int rpmflags)
 
 	__update_runtime_status(dev, RPM_RESUMING);
 
-	callback = RPM_GET_CALLBACK(dev, runtime_resume);
+	callback = rpm_get_resume_cb(dev);
 
-	dev_pm_disable_wake_irq_check(dev);
 	retval = rpm_callback(callback, dev);
 	if (retval) {
 		__update_runtime_status(dev, RPM_SUSPENDED);
 		pm_runtime_cancel_pending(dev);
-		dev_pm_enable_wake_irq_check(dev, false);
 	} else {
  no_callback:
 		__update_runtime_status(dev, RPM_ACTIVE);
-		pm_runtime_mark_last_busy(dev);
 		if (parent)
 			atomic_inc(&parent->power.child_count);
 	}
@@ -904,7 +763,7 @@ static int rpm_resume(struct device *dev, int rpmflags)
 		spin_lock_irq(&dev->power.lock);
 	}
 
-	trace_rpm_return_int_rcuidle(dev, _THIS_IP_, retval);
+	trace_rpm_return_int(dev, _THIS_IP_, retval);
 
 	return retval;
 }
@@ -957,28 +816,23 @@ static void pm_runtime_work(struct work_struct *work)
  *
  * Check if the time is right and queue a suspend request.
  */
-static enum hrtimer_restart  pm_suspend_timer_fn(struct hrtimer *timer)
+static void pm_suspend_timer_fn(unsigned long data)
 {
-	struct device *dev = container_of(timer, struct device, power.suspend_timer);
+	struct device *dev = (struct device *)data;
 	unsigned long flags;
-	u64 expires;
+	unsigned long expires;
 
 	spin_lock_irqsave(&dev->power.lock, flags);
 
 	expires = dev->power.timer_expires;
-	/*
-	 * If 'expires' is after the current time, we've been called
-	 * too early.
-	 */
-	if (expires > 0 && expires < ktime_get_mono_fast_ns()) {
+	/* If 'expire' is after 'jiffies' we've been called too early. */
+	if (expires > 0 && !time_after(expires, jiffies)) {
 		dev->power.timer_expires = 0;
 		rpm_suspend(dev, dev->power.timer_autosuspends ?
 		    (RPM_ASYNC | RPM_AUTO) : RPM_ASYNC);
 	}
 
 	spin_unlock_irqrestore(&dev->power.lock, flags);
-
-	return HRTIMER_NORESTART;
 }
 
 /**
@@ -989,7 +843,6 @@ static enum hrtimer_restart  pm_suspend_timer_fn(struct hrtimer *timer)
 int pm_schedule_suspend(struct device *dev, unsigned int delay)
 {
 	unsigned long flags;
-	u64 expires;
 	int retval;
 
 	spin_lock_irqsave(&dev->power.lock, flags);
@@ -1006,10 +859,10 @@ int pm_schedule_suspend(struct device *dev, unsigned int delay)
 	/* Other scheduled or pending requests need to be canceled. */
 	pm_runtime_cancel_pending(dev);
 
-	expires = ktime_get_mono_fast_ns() + (u64)delay * NSEC_PER_MSEC;
-	dev->power.timer_expires = expires;
+	dev->power.timer_expires = jiffies + msecs_to_jiffies(delay);
+	dev->power.timer_expires += !dev->power.timer_expires;
 	dev->power.timer_autosuspends = 0;
-	hrtimer_start(&dev->power.suspend_timer, expires, HRTIMER_MODE_ABS);
+	mod_timer(&dev->power.suspend_timer, dev->power.timer_expires);
 
  out:
 	spin_unlock_irqrestore(&dev->power.lock, flags);
@@ -1035,12 +888,12 @@ int __pm_runtime_idle(struct device *dev, int rpmflags)
 	unsigned long flags;
 	int retval;
 
+	might_sleep_if(!(rpmflags & RPM_ASYNC) && !dev->power.irq_safe);
+
 	if (rpmflags & RPM_GET_PUT) {
 		if (!atomic_dec_and_test(&dev->power.usage_count))
 			return 0;
 	}
-
-	might_sleep_if(!(rpmflags & RPM_ASYNC) && !dev->power.irq_safe);
 
 	spin_lock_irqsave(&dev->power.lock, flags);
 	retval = rpm_idle(dev, rpmflags);
@@ -1067,12 +920,12 @@ int __pm_runtime_suspend(struct device *dev, int rpmflags)
 	unsigned long flags;
 	int retval;
 
+	might_sleep_if(!(rpmflags & RPM_ASYNC) && !dev->power.irq_safe);
+
 	if (rpmflags & RPM_GET_PUT) {
 		if (!atomic_dec_and_test(&dev->power.usage_count))
 			return 0;
 	}
-
-	might_sleep_if(!(rpmflags & RPM_ASYNC) && !dev->power.irq_safe);
 
 	spin_lock_irqsave(&dev->power.lock, flags);
 	retval = rpm_suspend(dev, rpmflags);
@@ -1098,8 +951,7 @@ int __pm_runtime_resume(struct device *dev, int rpmflags)
 	unsigned long flags;
 	int retval;
 
-	might_sleep_if(!(rpmflags & RPM_ASYNC) && !dev->power.irq_safe &&
-			dev->power.runtime_status != RPM_ACTIVE);
+	might_sleep_if(!(rpmflags & RPM_ASYNC) && !dev->power.irq_safe);
 
 	if (rpmflags & RPM_GET_PUT)
 		atomic_inc(&dev->power.usage_count);
@@ -1111,30 +963,6 @@ int __pm_runtime_resume(struct device *dev, int rpmflags)
 	return retval;
 }
 EXPORT_SYMBOL_GPL(__pm_runtime_resume);
-
-/**
- * pm_runtime_get_if_in_use - Conditionally bump up the device's usage counter.
- * @dev: Device to handle.
- *
- * Return -EINVAL if runtime PM is disabled for the device.
- *
- * If that's not the case and if the device's runtime PM status is RPM_ACTIVE
- * and the runtime PM usage counter is nonzero, increment the counter and
- * return 1.  Otherwise return 0 without changing the counter.
- */
-int pm_runtime_get_if_in_use(struct device *dev)
-{
-	unsigned long flags;
-	int retval;
-
-	spin_lock_irqsave(&dev->power.lock, flags);
-	retval = dev->power.disable_depth > 0 ? -EINVAL :
-		dev->power.runtime_status == RPM_ACTIVE
-			&& atomic_inc_not_zero(&dev->power.usage_count);
-	spin_unlock_irqrestore(&dev->power.lock, flags);
-	return retval;
-}
-EXPORT_SYMBOL_GPL(pm_runtime_get_if_in_use);
 
 /**
  * __pm_runtime_set_status - Set runtime PM status of a device.
@@ -1152,64 +980,37 @@ EXPORT_SYMBOL_GPL(pm_runtime_get_if_in_use);
  * and the device parent's counter of unsuspended children is modified to
  * reflect the new status.  If the new status is RPM_SUSPENDED, an idle
  * notification request for the parent is submitted.
- *
- * If @dev has any suppliers (as reflected by device links to them), and @status
- * is RPM_ACTIVE, they will be activated upfront and if the activation of one
- * of them fails, the status of @dev will be changed to RPM_SUSPENDED (instead
- * of the @status value) and the suppliers will be deacticated on exit.  The
- * error returned by the failing supplier activation will be returned in that
- * case.
  */
 int __pm_runtime_set_status(struct device *dev, unsigned int status)
 {
 	struct device *parent = dev->parent;
+	unsigned long flags;
 	bool notify_parent = false;
 	int error = 0;
 
 	if (status != RPM_ACTIVE && status != RPM_SUSPENDED)
 		return -EINVAL;
 
-	spin_lock_irq(&dev->power.lock);
+	spin_lock_irqsave(&dev->power.lock, flags);
 
-	/*
-	 * Prevent PM-runtime from being enabled for the device or return an
-	 * error if it is enabled already and working.
-	 */
-	if (dev->power.runtime_error || dev->power.disable_depth)
-		dev->power.disable_depth++;
-	else
+	if (!dev->power.runtime_error && !dev->power.disable_depth) {
 		error = -EAGAIN;
-
-	spin_unlock_irq(&dev->power.lock);
-
-	if (error)
-		return error;
-
-	/*
-	 * If the new status is RPM_ACTIVE, the suppliers can be activated
-	 * upfront regardless of the current status, because next time
-	 * rpm_put_suppliers() runs, the rpm_active refcounts of the links
-	 * involved will be dropped down to one anyway.
-	 */
-	if (status == RPM_ACTIVE) {
-		int idx = device_links_read_lock();
-
-		error = rpm_get_suppliers(dev);
-		if (error)
-			status = RPM_SUSPENDED;
-
-		device_links_read_unlock(idx);
+		goto out;
 	}
 
-	spin_lock_irq(&dev->power.lock);
-
-	if (dev->power.runtime_status == status || !parent)
+	if (dev->power.runtime_status == status)
 		goto out_set;
 
 	if (status == RPM_SUSPENDED) {
-		atomic_add_unless(&parent->power.child_count, -1, 0);
-		notify_parent = !parent->power.ignore_children;
-	} else {
+		/* It always is possible to set the status to 'suspended'. */
+		if (parent) {
+			atomic_add_unless(&parent->power.child_count, -1, 0);
+			notify_parent = !parent->power.ignore_children;
+		}
+		goto out_set;
+	}
+
+	if (parent) {
 		spin_lock_nested(&parent->power.lock, SINGLE_DEPTH_NESTING);
 
 		/*
@@ -1219,43 +1020,25 @@ int __pm_runtime_set_status(struct device *dev, unsigned int status)
 		 */
 		if (!parent->power.disable_depth
 		    && !parent->power.ignore_children
-		    && parent->power.runtime_status != RPM_ACTIVE) {
-			dev_err(dev, "runtime PM trying to activate child device %s but parent (%s) is not active\n",
-				dev_name(dev),
-				dev_name(parent));
+		    && parent->power.runtime_status != RPM_ACTIVE)
 			error = -EBUSY;
-		} else if (dev->power.runtime_status == RPM_SUSPENDED) {
+		else if (dev->power.runtime_status == RPM_SUSPENDED)
 			atomic_inc(&parent->power.child_count);
-		}
 
 		spin_unlock(&parent->power.lock);
 
-		if (error) {
-			status = RPM_SUSPENDED;
+		if (error)
 			goto out;
-		}
 	}
 
  out_set:
 	__update_runtime_status(dev, status);
-	if (!error)
-		dev->power.runtime_error = 0;
-
+	dev->power.runtime_error = 0;
  out:
-	spin_unlock_irq(&dev->power.lock);
+	spin_unlock_irqrestore(&dev->power.lock, flags);
 
 	if (notify_parent)
 		pm_request_idle(parent);
-
-	if (status == RPM_SUSPENDED) {
-		int idx = device_links_read_lock();
-
-		rpm_put_suppliers(dev);
-
-		device_links_read_unlock(idx);
-	}
-
-	pm_runtime_enable(dev);
 
 	return error;
 }
@@ -1384,9 +1167,6 @@ void __pm_runtime_disable(struct device *dev, bool check_resume)
 		pm_runtime_put_noidle(dev);
 	}
 
-	/* Update time accounting before disabling PM-runtime. */
-	update_pm_runtime_accounting(dev);
-
 	if (!dev->power.disable_depth++)
 		__pm_runtime_barrier(dev);
 
@@ -1405,22 +1185,10 @@ void pm_runtime_enable(struct device *dev)
 
 	spin_lock_irqsave(&dev->power.lock, flags);
 
-	if (dev->power.disable_depth > 0) {
+	if (dev->power.disable_depth > 0)
 		dev->power.disable_depth--;
-
-		/* About to enable runtime pm, set accounting_timestamp to now */
-		if (!dev->power.disable_depth)
-			dev->power.accounting_timestamp = ktime_get_mono_fast_ns();
-	} else {
+	else
 		dev_warn(dev, "Unbalanced %s!\n", __func__);
-	}
-
-	WARN(!dev->power.disable_depth &&
-	     dev->power.runtime_status == RPM_SUSPENDED &&
-	     !dev->power.ignore_children &&
-	     atomic_read(&dev->power.child_count) > 0,
-	     "Enabling runtime PM for inactive device (%s) with active children\n",
-	     dev_name(dev));
 
 	spin_unlock_irqrestore(&dev->power.lock, flags);
 }
@@ -1463,7 +1231,7 @@ void pm_runtime_allow(struct device *dev)
 
 	dev->power.runtime_auto = true;
 	if (atomic_dec_and_test(&dev->power.usage_count))
-		rpm_idle(dev, RPM_AUTO | RPM_ASYNC);
+		rpm_idle(dev, RPM_AUTO);
 
  out:
 	spin_unlock_irq(&dev->power.lock);
@@ -1610,33 +1378,14 @@ void pm_runtime_init(struct device *dev)
 	dev->power.request_pending = false;
 	dev->power.request = RPM_REQ_NONE;
 	dev->power.deferred_resume = false;
-	dev->power.needs_force_resume = 0;
+	dev->power.accounting_timestamp = jiffies;
 	INIT_WORK(&dev->power.work, pm_runtime_work);
 
 	dev->power.timer_expires = 0;
-	hrtimer_init(&dev->power.suspend_timer, CLOCK_MONOTONIC, HRTIMER_MODE_ABS);
-	dev->power.suspend_timer.function = pm_suspend_timer_fn;
+	setup_timer(&dev->power.suspend_timer, pm_suspend_timer_fn,
+			(unsigned long)dev);
 
 	init_waitqueue_head(&dev->power.wait_queue);
-}
-
-/**
- * pm_runtime_reinit - Re-initialize runtime PM fields in given device object.
- * @dev: Device object to re-initialize.
- */
-void pm_runtime_reinit(struct device *dev)
-{
-	if (!pm_runtime_enabled(dev)) {
-		if (dev->power.runtime_status == RPM_ACTIVE)
-			pm_runtime_set_suspended(dev);
-		if (dev->power.irq_safe) {
-			spin_lock_irq(&dev->power.lock);
-			dev->power.irq_safe = 0;
-			spin_unlock_irq(&dev->power.lock);
-			if (dev->parent)
-				pm_runtime_put(dev->parent);
-		}
-	}
 }
 
 /**
@@ -1646,147 +1395,55 @@ void pm_runtime_reinit(struct device *dev)
 void pm_runtime_remove(struct device *dev)
 {
 	__pm_runtime_disable(dev, false);
-	pm_runtime_reinit(dev);
+
+	/* Change the status back to 'suspended' to match the initial status. */
+	if (dev->power.runtime_status == RPM_ACTIVE)
+		pm_runtime_set_suspended(dev);
+	if (dev->power.irq_safe && dev->parent)
+		pm_runtime_put(dev->parent);
 }
-
-/**
- * pm_runtime_get_suppliers - Resume and reference-count supplier devices.
- * @dev: Consumer device.
- */
-void pm_runtime_get_suppliers(struct device *dev)
-{
-	struct device_link *link;
-	int idx;
-
-	idx = device_links_read_lock();
-
-	list_for_each_entry_rcu(link, &dev->links.suppliers, c_node,
-				device_links_read_lock_held())
-		if (link->flags & DL_FLAG_PM_RUNTIME) {
-			link->supplier_preactivated = true;
-			pm_runtime_get_sync(link->supplier);
-			refcount_inc(&link->rpm_active);
-		}
-
-	device_links_read_unlock(idx);
-}
-
-/**
- * pm_runtime_put_suppliers - Drop references to supplier devices.
- * @dev: Consumer device.
- */
-void pm_runtime_put_suppliers(struct device *dev)
-{
-	struct device_link *link;
-	unsigned long flags;
-	bool put;
-	int idx;
-
-	idx = device_links_read_lock();
-
-	list_for_each_entry_rcu(link, &dev->links.suppliers, c_node,
-				device_links_read_lock_held())
-		if (link->supplier_preactivated) {
-			link->supplier_preactivated = false;
-			spin_lock_irqsave(&dev->power.lock, flags);
-			put = pm_runtime_status_suspended(dev) &&
-			      refcount_dec_not_one(&link->rpm_active);
-			spin_unlock_irqrestore(&dev->power.lock, flags);
-			if (put)
-				pm_runtime_put(link->supplier);
-		}
-
-	device_links_read_unlock(idx);
-}
-
-void pm_runtime_new_link(struct device *dev)
-{
-	spin_lock_irq(&dev->power.lock);
-	dev->power.links_count++;
-	spin_unlock_irq(&dev->power.lock);
-}
-
-static void pm_runtime_drop_link_count(struct device *dev)
-{
-	spin_lock_irq(&dev->power.lock);
-	WARN_ON(dev->power.links_count == 0);
-	dev->power.links_count--;
-	spin_unlock_irq(&dev->power.lock);
-}
-
-/**
- * pm_runtime_drop_link - Prepare for device link removal.
- * @link: Device link going away.
- *
- * Drop the link count of the consumer end of @link and decrement the supplier
- * device's runtime PM usage counter as many times as needed to drop all of the
- * PM runtime reference to it from the consumer.
- */
-void pm_runtime_drop_link(struct device_link *link)
-{
-	if (!(link->flags & DL_FLAG_PM_RUNTIME))
-		return;
-
-	pm_runtime_drop_link_count(link->consumer);
-
-	while (refcount_dec_not_one(&link->rpm_active))
-		pm_runtime_put(link->supplier);
-}
-
-static bool pm_runtime_need_not_resume(struct device *dev)
-{
-	return atomic_read(&dev->power.usage_count) <= 1 &&
-		(atomic_read(&dev->power.child_count) == 0 ||
-		 dev->power.ignore_children);
-}
+#endif
 
 /**
  * pm_runtime_force_suspend - Force a device into suspend state if needed.
  * @dev: Device to suspend.
  *
  * Disable runtime PM so we safely can check the device's runtime PM status and
- * if it is active, invoke its ->runtime_suspend callback to suspend it and
- * change its runtime PM status field to RPM_SUSPENDED.  Also, if the device's
- * usage and children counters don't indicate that the device was in use before
- * the system-wide transition under way, decrement its parent's children counter
- * (if there is a parent).  Keep runtime PM disabled to preserve the state
- * unless we encounter errors.
+ * if it is active, invoke it's .runtime_suspend callback to bring it into
+ * suspend state. Keep runtime PM disabled to preserve the state unless we
+ * encounter errors.
  *
  * Typically this function may be invoked from a system suspend callback to make
- * sure the device is put into low power state and it should only be used during
- * system-wide PM transitions to sleep states.  It assumes that the analogous
- * pm_runtime_force_resume() will be used to resume the device.
+ * sure the device is put into low power state.
  */
 int pm_runtime_force_suspend(struct device *dev)
 {
 	int (*callback)(struct device *);
-	int ret;
+	int ret = 0;
 
 	pm_runtime_disable(dev);
+
+	/*
+	 * Note that pm_runtime_status_suspended() returns false while
+	 * !CONFIG_PM_RUNTIME, which means the device will be put into low
+	 * power state.
+	 */
 	if (pm_runtime_status_suspended(dev))
 		return 0;
 
-	callback = RPM_GET_CALLBACK(dev, runtime_suspend);
+	callback = rpm_get_suspend_cb(dev);
 
-	ret = callback ? callback(dev) : 0;
+	if (!callback) {
+		ret = -ENOSYS;
+		goto err;
+	}
+
+	ret = callback(dev);
 	if (ret)
 		goto err;
 
-	/*
-	 * If the device can stay in suspend after the system-wide transition
-	 * to the working state that will follow, drop the children counter of
-	 * its parent, but set its status to RPM_SUSPENDED anyway in case this
-	 * function will be called again for it in the meantime.
-	 */
-	if (pm_runtime_need_not_resume(dev)) {
-		pm_runtime_set_suspended(dev);
-	} else {
-		__update_runtime_status(dev, RPM_SUSPENDED);
-		dev->power.needs_force_resume = 1;
-	}
-
+	pm_runtime_set_suspended(dev);
 	return 0;
-
 err:
 	pm_runtime_enable(dev);
 	return ret;
@@ -1794,42 +1451,36 @@ err:
 EXPORT_SYMBOL_GPL(pm_runtime_force_suspend);
 
 /**
- * pm_runtime_force_resume - Force a device into resume state if needed.
+ * pm_runtime_force_resume - Force a device into resume state.
  * @dev: Device to resume.
  *
  * Prior invoking this function we expect the user to have brought the device
  * into low power state by a call to pm_runtime_force_suspend(). Here we reverse
- * those actions and bring the device into full power, if it is expected to be
- * used on system resume.  In the other case, we defer the resume to be managed
- * via runtime PM.
+ * those actions and brings the device into full power. We update the runtime PM
+ * status and re-enables runtime PM.
  *
- * Typically this function may be invoked from a system resume callback.
+ * Typically this function may be invoked from a system resume callback to make
+ * sure the device is put into full power state.
  */
 int pm_runtime_force_resume(struct device *dev)
 {
 	int (*callback)(struct device *);
 	int ret = 0;
 
-	if (!pm_runtime_status_suspended(dev) || !dev->power.needs_force_resume)
-		goto out;
+	callback = rpm_get_resume_cb(dev);
 
-	/*
-	 * The value of the parent's children counter is correct already, so
-	 * just update the status of the device.
-	 */
-	__update_runtime_status(dev, RPM_ACTIVE);
-
-	callback = RPM_GET_CALLBACK(dev, runtime_resume);
-
-	ret = callback ? callback(dev) : 0;
-	if (ret) {
-		pm_runtime_set_suspended(dev);
+	if (!callback) {
+		ret = -ENOSYS;
 		goto out;
 	}
 
+	ret = callback(dev);
+	if (ret)
+		goto out;
+
+	pm_runtime_set_active(dev);
 	pm_runtime_mark_last_busy(dev);
 out:
-	dev->power.needs_force_resume = 0;
 	pm_runtime_enable(dev);
 	return ret;
 }

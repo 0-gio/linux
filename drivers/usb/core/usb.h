@@ -1,27 +1,5 @@
-// SPDX-License-Identifier: GPL-2.0
-/*
- * Released under the GPLv2 only.
- */
-
 #include <linux/pm.h>
 #include <linux/acpi.h>
-
-#if defined CONFIG_AVM_USB_PM && !defined(CONFIG_PM)
-#error CONFIG_AVM_USB_PM needs CONFIG_PM
-#endif
-
-#if defined(CONFIG_AVM_USB_PM)
-#define AVM_USB_PM_MAX_BLACKLIST_SIZE 8
-#define AVM_USB_PM_SPINDOWN_DELAY (630*1000) // 10.5 min in ms
-#define AVM_USB_PM_FLASH_DELAY    (20*1000)  // 20 s in ms
-#define AVM_USB_PM_MIN_DELAY      2000       // 2 s in ms
-
-struct avm_usb_pm_blacklist {
-	unsigned int idVendor;
-	unsigned int idProduct;
-	unsigned int bcdDevice;
-};
-#endif
 
 struct usb_hub_descriptor;
 struct usb_dev_state;
@@ -49,19 +27,12 @@ extern void usb_release_interface_cache(struct kref *ref);
 extern void usb_disable_device(struct usb_device *dev, int skip_ep0);
 extern int usb_deauthorize_device(struct usb_device *);
 extern int usb_authorize_device(struct usb_device *);
-extern void usb_deauthorize_interface(struct usb_interface *);
-extern void usb_authorize_interface(struct usb_interface *);
 extern void usb_detect_quirks(struct usb_device *udev);
 extern void usb_detect_interface_quirks(struct usb_device *udev);
-extern void usb_release_quirk_list(void);
-extern bool usb_endpoint_is_blacklisted(struct usb_device *udev,
-		struct usb_host_interface *intf,
-		struct usb_endpoint_descriptor *epd);
 extern int usb_remove_device(struct usb_device *udev);
 
 extern int usb_get_device_descriptor(struct usb_device *dev,
 		unsigned int size);
-extern int usb_set_isoch_delay(struct usb_device *dev);
 extern int usb_get_bos_descriptor(struct usb_device *dev);
 extern void usb_release_bos_descriptor(struct usb_device *dev);
 extern char *usb_cache_string(struct usb_device *udev, int index);
@@ -72,7 +43,7 @@ static inline unsigned usb_get_max_power(struct usb_device *udev,
 		struct usb_host_config *c)
 {
 	/* SuperSpeed power is in 8 mA units; others are in 2 mA units */
-	unsigned mul = (udev->speed >= USB_SPEED_SUPER ? 8 : 2);
+	unsigned mul = (udev->speed == USB_SPEED_SUPER ? 8 : 2);
 
 	return c->desc.bMaxPower * mul;
 }
@@ -94,8 +65,6 @@ extern int  usb_hub_init(void);
 extern void usb_hub_cleanup(void);
 extern int usb_major_init(void);
 extern void usb_major_cleanup(void);
-extern int usb_device_supports_lpm(struct usb_device *udev);
-extern int usb_port_disable(struct usb_device *udev);
 
 #ifdef	CONFIG_PM
 
@@ -105,57 +74,6 @@ extern int usb_resume_complete(struct device *dev);
 
 extern int usb_port_suspend(struct usb_device *dev, pm_message_t msg);
 extern int usb_port_resume(struct usb_device *dev, pm_message_t msg);
-
-extern void usb_autosuspend_device(struct usb_device *udev);
-extern int usb_autoresume_device(struct usb_device *udev);
-extern int usb_remote_wakeup(struct usb_device *dev);
-extern int usb_runtime_suspend(struct device *dev);
-extern int usb_runtime_resume(struct device *dev);
-extern int usb_runtime_idle(struct device *dev);
-extern int usb_enable_usb2_hardware_lpm(struct usb_device *udev);
-extern int usb_disable_usb2_hardware_lpm(struct usb_device *udev);
-
-extern void usbfs_notify_suspend(struct usb_device *udev);
-extern void usbfs_notify_resume(struct usb_device *udev);
-
-#if defined(CONFIG_AVM_USB_PM)
-extern int suspend_error_count;
-
-extern int avm_usb_pm_is_blacklisted(struct usb_device *udev);
-extern void avm_usb_pm_add_to_blacklist(struct usb_device *udev);
-
-static inline void avm_usb_pm_min_delay(struct usb_device *udev, unsigned int msecs)
-{
-	if ((udev->dev.power.autosuspend_delay > 0) && (udev->dev.power.autosuspend_delay < msecs)) {
-		pm_runtime_set_autosuspend_delay(&udev->dev, msecs);
-		pr_info("set suspend delay %u ms\n", msecs);
-	}
-}
-
-static inline void avm_usb_pm_max_delay(struct usb_device *udev, unsigned int msecs)
-{
-	if (udev->dev.power.autosuspend_delay > msecs) {
-		pm_runtime_set_autosuspend_delay(&udev->dev, msecs);
-		pr_info("set suspend delay %u ms\n", msecs);
-	}
-}
-
-static inline unsigned int avm_usb_pm_get_idle_ms(struct usb_device *udev)
-{
-	if (atomic_read(&udev->dev.power.usage_count) > 0) {
-		return 0;
-	}
-
-	return jiffies_to_msecs(jiffies - READ_ONCE(udev->dev.power.last_busy));
-}
-
-#else
-
-#define avm_usb_pm_min_delay(udev_p, delay) do {} while (0)
-#define avm_usb_pm_max_delay(udev_p, delay) do {} while (0)
-#define avm_usb_pm_get_idle_ms(udev_p) (0)
-
-#endif
 
 #else
 
@@ -169,22 +87,30 @@ static inline int usb_port_resume(struct usb_device *udev, pm_message_t msg)
 	return 0;
 }
 
+#endif
+
+#ifdef CONFIG_PM_RUNTIME
+
+extern void usb_autosuspend_device(struct usb_device *udev);
+extern int usb_autoresume_device(struct usb_device *udev);
+extern int usb_remote_wakeup(struct usb_device *dev);
+extern int usb_runtime_suspend(struct device *dev);
+extern int usb_runtime_resume(struct device *dev);
+extern int usb_runtime_idle(struct device *dev);
+extern int usb_set_usb2_hardware_lpm(struct usb_device *udev, int enable);
+
+#else
+
 #define usb_autosuspend_device(udev)		do {} while (0)
 static inline int usb_autoresume_device(struct usb_device *udev)
 {
 	return 0;
 }
 
-static inline int usb_enable_usb2_hardware_lpm(struct usb_device *udev)
+static inline int usb_set_usb2_hardware_lpm(struct usb_device *udev, int enable)
 {
 	return 0;
 }
-
-static inline int usb_disable_usb2_hardware_lpm(struct usb_device *udev)
-{
-	return 0;
-}
-
 #endif
 
 extern struct bus_type usb_bus_type;
@@ -215,11 +141,6 @@ static inline int is_usb_port(const struct device *dev)
 	return dev->type == &usb_port_device_type;
 }
 
-static inline int is_root_hub(struct usb_device *udev)
-{
-	return (udev->parent == NULL);
-}
-
 /* Do the same for device drivers and interface drivers. */
 
 static inline int is_usb_device_driver(struct device_driver *drv)
@@ -236,6 +157,7 @@ extern const struct attribute_group *usb_device_groups[];
 extern const struct attribute_group *usb_interface_groups[];
 
 /* usbfs stuff */
+extern struct mutex usbfs_mutex;
 extern struct usb_driver usbfs_driver;
 extern const struct file_operations usbfs_devices_fops;
 extern const struct file_operations usbdev_file_operations;

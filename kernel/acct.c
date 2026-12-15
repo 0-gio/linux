@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  *  linux/kernel/acct.c
  *
@@ -57,8 +56,6 @@
 #include <linux/syscalls.h>
 #include <linux/mount.h>
 #include <linux/uaccess.h>
-#include <linux/sched/cputime.h>
-
 #include <asm/div64.h>
 #include <linux/blkdev.h> /* sector_div */
 #include <linux/pid_namespace.h>
@@ -79,11 +76,10 @@ int acct_parm[3] = {4, 2, 30};
 /*
  * External references and all of the globals.
  */
+static void do_acct_process(struct bsd_acct_struct *acct);
 
 struct bsd_acct_struct {
 	struct fs_pin		pin;
-	atomic_long_t		count;
-	struct rcu_head		rcu;
 	struct mutex		lock;
 	int			active;
 	unsigned long		needcheck;
@@ -93,8 +89,6 @@ struct bsd_acct_struct {
 	struct completion	done;
 };
 
-static void do_acct_process(struct bsd_acct_struct *acct);
-
 /*
  * Check the amount of free space and suspend/resume accordingly.
  */
@@ -102,7 +96,7 @@ static int check_free_space(struct bsd_acct_struct *acct)
 {
 	struct kstatfs sbuf;
 
-	if (time_is_after_jiffies(acct->needcheck))
+	if (time_is_before_jiffies(acct->needcheck))
 		goto out;
 
 	/* May block */
@@ -130,54 +124,30 @@ out:
 	return acct->active;
 }
 
-static void acct_put(struct bsd_acct_struct *p)
-{
-	if (atomic_long_dec_and_test(&p->count))
-		kfree_rcu(p, rcu);
-}
-
-static inline struct bsd_acct_struct *to_acct(struct fs_pin *p)
-{
-	return p ? container_of(p, struct bsd_acct_struct, pin) : NULL;
-}
-
 static struct bsd_acct_struct *acct_get(struct pid_namespace *ns)
 {
 	struct bsd_acct_struct *res;
 again:
 	smp_rmb();
 	rcu_read_lock();
-	res = to_acct(READ_ONCE(ns->bacct));
+	res = ACCESS_ONCE(ns->bacct);
 	if (!res) {
 		rcu_read_unlock();
 		return NULL;
 	}
-	if (!atomic_long_inc_not_zero(&res->count)) {
+	if (!atomic_long_inc_not_zero(&res->pin.count)) {
 		rcu_read_unlock();
 		cpu_relax();
 		goto again;
 	}
 	rcu_read_unlock();
 	mutex_lock(&res->lock);
-	if (res != to_acct(READ_ONCE(ns->bacct))) {
+	if (!res->ns) {
 		mutex_unlock(&res->lock);
-		acct_put(res);
+		pin_put(&res->pin);
 		goto again;
 	}
 	return res;
-}
-
-static void acct_pin_kill(struct fs_pin *pin)
-{
-	struct bsd_acct_struct *acct = to_acct(pin);
-	mutex_lock(&acct->lock);
-	do_acct_process(acct);
-	schedule_work(&acct->work);
-	wait_for_completion(&acct->done);
-	cmpxchg(&acct->ns->bacct, pin, NULL);
-	mutex_unlock(&acct->lock);
-	pin_remove(pin);
-	acct_put(acct);
 }
 
 static void close_work(struct work_struct *work)
@@ -190,13 +160,44 @@ static void close_work(struct work_struct *work)
 	complete(&acct->done);
 }
 
+static void acct_kill(struct bsd_acct_struct *acct,
+		      struct bsd_acct_struct *new)
+{
+	if (acct) {
+		struct pid_namespace *ns = acct->ns;
+		do_acct_process(acct);
+		INIT_WORK(&acct->work, close_work);
+		init_completion(&acct->done);
+		schedule_work(&acct->work);
+		wait_for_completion(&acct->done);
+		pin_remove(&acct->pin);
+		ns->bacct = new;
+		acct->ns = NULL;
+		atomic_long_dec(&acct->pin.count);
+		mutex_unlock(&acct->lock);
+		pin_put(&acct->pin);
+	}
+}
+
+static void acct_pin_kill(struct fs_pin *pin)
+{
+	struct bsd_acct_struct *acct;
+	acct = container_of(pin, struct bsd_acct_struct, pin);
+	mutex_lock(&acct->lock);
+	if (!acct->ns) {
+		mutex_unlock(&acct->lock);
+		pin_put(pin);
+		acct = NULL;
+	}
+	acct_kill(acct, NULL);
+}
+
 static int acct_on(struct filename *pathname)
 {
 	struct file *file;
 	struct vfsmount *mnt, *internal;
 	struct pid_namespace *ns = task_active_pid_ns(current);
-	struct bsd_acct_struct *acct;
-	struct fs_pin *old;
+	struct bsd_acct_struct *acct, *old;
 	int err;
 
 	acct = kzalloc(sizeof(struct bsd_acct_struct), GFP_KERNEL);
@@ -216,7 +217,7 @@ static int acct_on(struct filename *pathname)
 		return -EACCES;
 	}
 
-	if (!(file->f_mode & FMODE_CAN_WRITE)) {
+	if (!file->f_op->write) {
 		kfree(acct);
 		filp_close(file, NULL);
 		return -EIO;
@@ -227,7 +228,7 @@ static int acct_on(struct filename *pathname)
 		filp_close(file, NULL);
 		return PTR_ERR(internal);
 	}
-	err = __mnt_want_write(internal);
+	err = mnt_want_write(internal);
 	if (err) {
 		mntput(internal);
 		kfree(acct);
@@ -237,22 +238,22 @@ static int acct_on(struct filename *pathname)
 	mnt = file->f_path.mnt;
 	file->f_path.mnt = internal;
 
-	atomic_long_set(&acct->count, 1);
-	init_fs_pin(&acct->pin, acct_pin_kill);
+	atomic_long_set(&acct->pin.count, 1);
+	acct->pin.kill = acct_pin_kill;
 	acct->file = file;
 	acct->needcheck = jiffies;
 	acct->ns = ns;
 	mutex_init(&acct->lock);
-	INIT_WORK(&acct->work, close_work);
-	init_completion(&acct->done);
 	mutex_lock_nested(&acct->lock, 1);	/* nobody has seen it yet */
 	pin_insert(&acct->pin, mnt);
 
-	rcu_read_lock();
-	old = xchg(&ns->bacct, &acct->pin);
+	old = acct_get(ns);
+	if (old)
+		acct_kill(old, acct);
+	else
+		ns->bacct = acct;
 	mutex_unlock(&acct->lock);
-	pin_kill(old);
-	__mnt_drop_write(mnt);
+	mnt_drop_write(mnt);
 	mntput(mnt);
 	return 0;
 }
@@ -287,8 +288,7 @@ SYSCALL_DEFINE1(acct, const char __user *, name)
 		mutex_unlock(&acct_on_mutex);
 		putname(tmp);
 	} else {
-		rcu_read_lock();
-		pin_kill(task_active_pid_ns(current)->bacct);
+		acct_kill(acct_get(task_active_pid_ns(current)), NULL);
 	}
 
 	return error;
@@ -296,8 +296,7 @@ SYSCALL_DEFINE1(acct, const char __user *, name)
 
 void acct_exit_ns(struct pid_namespace *ns)
 {
-	rcu_read_lock();
-	pin_kill(ns->bacct);
+	acct_kill(acct_get(ns), NULL);
 }
 
 /*
@@ -456,8 +455,8 @@ static void fill_ac(acct_t *ac)
 	spin_lock_irq(&current->sighand->siglock);
 	tty = current->signal->tty;	/* Safe as we hold the siglock */
 	ac->ac_tty = tty ? old_encode_dev(tty_devnum(tty)) : 0;
-	ac->ac_utime = encode_comp_t(nsec_to_AHZ(pacct->ac_utime));
-	ac->ac_stime = encode_comp_t(nsec_to_AHZ(pacct->ac_stime));
+	ac->ac_utime = encode_comp_t(jiffies_to_AHZ(cputime_to_jiffies(pacct->ac_utime)));
+	ac->ac_stime = encode_comp_t(jiffies_to_AHZ(cputime_to_jiffies(pacct->ac_stime)));
 	ac->ac_flag = pacct->ac_flag;
 	ac->ac_mem = encode_comp_t(pacct->ac_mem);
 	ac->ac_minflt = encode_comp_t(pacct->ac_minflt);
@@ -517,7 +516,7 @@ static void do_acct_process(struct bsd_acct_struct *acct)
 	if (file_start_write_trylock(file)) {
 		/* it's been opened O_APPEND, so position is irrelevant */
 		loff_t pos = 0;
-		__kernel_write(file, &ac, sizeof(acct_t), &pos);
+		__kernel_write(file, (char *)&ac, sizeof(acct_t), &pos);
 		file_end_write(file);
 	}
 out:
@@ -533,7 +532,7 @@ out:
 void acct_collect(long exitcode, int group_dead)
 {
 	struct pacct_struct *pacct = &current->signal->pacct;
-	u64 utime, stime;
+	cputime_t utime, stime;
 	unsigned long vsize = 0;
 
 	if (group_dead && current->mm) {
@@ -562,7 +561,6 @@ void acct_collect(long exitcode, int group_dead)
 		pacct->ac_flag |= ACORE;
 	if (current->flags & PF_SIGNALED)
 		pacct->ac_flag |= AXSIG;
-
 	task_cputime(current, &utime, &stime);
 	pacct->ac_utime += utime;
 	pacct->ac_stime += stime;
@@ -578,7 +576,7 @@ static void slow_acct_process(struct pid_namespace *ns)
 		if (acct) {
 			do_acct_process(acct);
 			mutex_unlock(&acct->lock);
-			acct_put(acct);
+			pin_put(&acct->pin);
 		}
 	}
 }

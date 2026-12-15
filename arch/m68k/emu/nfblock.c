@@ -59,7 +59,7 @@ struct nfhd_device {
 	struct gendisk *disk;
 };
 
-static blk_qc_t nfhd_make_request(struct request_queue *queue, struct bio *bio)
+static void nfhd_make_request(struct request_queue *queue, struct bio *bio)
 {
 	struct nfhd_device *dev = queue->queuedata;
 	struct bio_vec bvec;
@@ -73,11 +73,10 @@ static blk_qc_t nfhd_make_request(struct request_queue *queue, struct bio *bio)
 		len = bvec.bv_len;
 		len >>= 9;
 		nfhd_read_write(dev->id, 0, dir, sec >> shift, len >> shift,
-				page_to_phys(bvec.bv_page) + bvec.bv_offset);
+				bvec_to_phys(&bvec));
 		sec += len;
 	}
-	bio_endio(bio);
-	return BLK_QC_T_NONE;
+	bio_endio(bio, 0);
 }
 
 static int nfhd_getgeo(struct block_device *bdev, struct hd_geometry *geo)
@@ -155,21 +154,17 @@ out:
 static int __init nfhd_init(void)
 {
 	u32 blocks, bsize;
-	int ret;
 	int i;
 
 	nfhd_id = nf_get_id("XHDI");
 	if (!nfhd_id)
 		return -ENODEV;
 
-	ret = register_blkdev(major_num, "nfhd");
-	if (ret < 0) {
+	major_num = register_blkdev(major_num, "nfhd");
+	if (major_num <= 0) {
 		pr_warn("nfhd: unable to get major number\n");
-		return ret;
+		return major_num;
 	}
-
-	if (!major_num)
-		major_num = ret;
 
 	for (i = NFHD_DEV_OFFSET; i < 24; i++) {
 		if (nfhd_get_capacity(i, 0, &blocks, &bsize))

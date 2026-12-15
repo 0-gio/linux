@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * INET		An implementation of the TCP/IP protocol suite for the LINUX
  *		operating system.  INET is implemented using the  BSD Socket
@@ -19,14 +18,18 @@
  *			     handling.
  *		Andi Kleen,  add zeroing on error
  *                   converted to pure assembler
+ *
+ *		This program is free software; you can redistribute it and/or
+ *		modify it under the terms of the GNU General Public License
+ *		as published by the Free Software Foundation; either version
+ *		2 of the License, or (at your option) any later version.
  */
 
 #include <linux/linkage.h>
+#include <asm/dwarf2.h>
 #include <asm/errno.h>
 #include <asm/asm.h>
-#include <asm/export.h>
-#include <asm/nospec-branch.h>
-
+				
 /*
  * computes a partial checksum, e.g. for TCP/UDP fragments
  */
@@ -47,8 +50,11 @@ unsigned int csum_partial(const unsigned char * buff, int len, unsigned int sum)
 	   * alignment for the unrolled loop.
 	   */		
 ENTRY(csum_partial)
-	pushl %esi
-	pushl %ebx
+	CFI_STARTPROC
+	pushl_cfi %esi
+	CFI_REL_OFFSET esi, 0
+	pushl_cfi %ebx
+	CFI_REL_OFFSET ebx, 0
 	movl 20(%esp),%eax	# Function arg: unsigned int sum
 	movl 16(%esp),%ecx	# Function arg: int len
 	movl 12(%esp),%esi	# Function arg: unsigned char *buff
@@ -121,13 +127,16 @@ ENTRY(csum_partial)
 6:	addl %ecx,%eax
 	adcl $0, %eax 
 7:	
-	testb $1, 12(%esp)
+	testl $1, 12(%esp)
 	jz 8f
 	roll $8, %eax
 8:
-	popl %ebx
-	popl %esi
+	popl_cfi %ebx
+	CFI_RESTORE ebx
+	popl_cfi %esi
+	CFI_RESTORE esi
 	ret
+	CFI_ENDPROC
 ENDPROC(csum_partial)
 
 #else
@@ -135,8 +144,11 @@ ENDPROC(csum_partial)
 /* Version for PentiumII/PPro */
 
 ENTRY(csum_partial)
-	pushl %esi
-	pushl %ebx
+	CFI_STARTPROC
+	pushl_cfi %esi
+	CFI_REL_OFFSET esi, 0
+	pushl_cfi %ebx
+	CFI_REL_OFFSET ebx, 0
 	movl 20(%esp),%eax	# Function arg: unsigned int sum
 	movl 16(%esp),%ecx	# Function arg: int len
 	movl 12(%esp),%esi	# Function arg:	const unsigned char *buf
@@ -153,7 +165,7 @@ ENTRY(csum_partial)
 	negl %ebx
 	lea 45f(%ebx,%ebx,2), %ebx
 	testl %esi, %esi
-	JMP_NOSPEC %ebx
+	jmp *%ebx
 
 	# Handle 2-byte-aligned regions
 20:	addw (%esi), %ax
@@ -239,17 +251,19 @@ ENTRY(csum_partial)
 	addl %ebx,%eax
 	adcl $0,%eax
 80: 
-	testb $1, 12(%esp)
+	testl $1, 12(%esp)
 	jz 90f
 	roll $8, %eax
 90: 
-	popl %ebx
-	popl %esi
+	popl_cfi %ebx
+	CFI_RESTORE ebx
+	popl_cfi %esi
+	CFI_RESTORE esi
 	ret
+	CFI_ENDPROC
 ENDPROC(csum_partial)
 				
 #endif
-EXPORT_SYMBOL(csum_partial)
 
 /*
 unsigned int csum_partial_copy_generic (const char *src, char *dst,
@@ -269,11 +283,11 @@ unsigned int csum_partial_copy_generic (const char *src, char *dst,
 
 #define SRC(y...)			\
 	9999: y;			\
-	_ASM_EXTABLE_UA(9999b, 6001f)
+	_ASM_EXTABLE(9999b, 6001f)
 
 #define DST(y...)			\
 	9999: y;			\
-	_ASM_EXTABLE_UA(9999b, 6002f)
+	_ASM_EXTABLE(9999b, 6002f)
 
 #ifndef CONFIG_X86_USE_PPRO_CHECKSUM
 
@@ -281,10 +295,15 @@ unsigned int csum_partial_copy_generic (const char *src, char *dst,
 #define FP		12
 		
 ENTRY(csum_partial_copy_generic)
+	CFI_STARTPROC
 	subl  $4,%esp	
-	pushl %edi
-	pushl %esi
-	pushl %ebx
+	CFI_ADJUST_CFA_OFFSET 4
+	pushl_cfi %edi
+	CFI_REL_OFFSET edi, 0
+	pushl_cfi %esi
+	CFI_REL_OFFSET esi, 0
+	pushl_cfi %ebx
+	CFI_REL_OFFSET ebx, 0
 	movl ARGBASE+16(%esp),%eax	# sum
 	movl ARGBASE+12(%esp),%ecx	# len
 	movl ARGBASE+4(%esp),%esi	# src
@@ -393,11 +412,15 @@ DST(	movb %cl, (%edi)	)
 
 .previous
 
-	popl %ebx
-	popl %esi
-	popl %edi
-	popl %ecx			# equivalent to addl $4,%esp
+	popl_cfi %ebx
+	CFI_RESTORE ebx
+	popl_cfi %esi
+	CFI_RESTORE esi
+	popl_cfi %edi
+	CFI_RESTORE edi
+	popl_cfi %ecx			# equivalent to addl $4,%esp
 	ret	
+	CFI_ENDPROC
 ENDPROC(csum_partial_copy_generic)
 
 #else
@@ -417,9 +440,13 @@ ENDPROC(csum_partial_copy_generic)
 #define ARGBASE 12
 		
 ENTRY(csum_partial_copy_generic)
-	pushl %ebx
-	pushl %edi
-	pushl %esi
+	CFI_STARTPROC
+	pushl_cfi %ebx
+	CFI_REL_OFFSET ebx, 0
+	pushl_cfi %edi
+	CFI_REL_OFFSET edi, 0
+	pushl_cfi %esi
+	CFI_REL_OFFSET esi, 0
 	movl ARGBASE+4(%esp),%esi	#src
 	movl ARGBASE+8(%esp),%edi	#dst	
 	movl ARGBASE+12(%esp),%ecx	#len
@@ -436,7 +463,7 @@ ENTRY(csum_partial_copy_generic)
 	andl $-32,%edx
 	lea 3f(%ebx,%ebx), %ebx
 	testl %esi, %esi 
-	JMP_NOSPEC %ebx
+	jmp *%ebx
 1:	addl $64,%esi
 	addl $64,%edi 
 	SRC(movb -32(%edx),%bl)	; SRC(movb (%edx),%bl)
@@ -479,14 +506,17 @@ DST(	movb %dl, (%edi)         )
 	jmp  7b			
 .previous				
 
-	popl %esi
-	popl %edi
-	popl %ebx
+	popl_cfi %esi
+	CFI_RESTORE esi
+	popl_cfi %edi
+	CFI_RESTORE edi
+	popl_cfi %ebx
+	CFI_RESTORE ebx
 	ret
+	CFI_ENDPROC
 ENDPROC(csum_partial_copy_generic)
 				
 #undef ROUND
 #undef ROUND1		
 		
 #endif
-EXPORT_SYMBOL(csum_partial_copy_generic)

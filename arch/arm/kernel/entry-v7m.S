@@ -1,8 +1,11 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * linux/arch/arm/kernel/entry-v7m.S
  *
  * Copyright (C) 2008 ARM Ltd.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  *
  * Low-level vector interface routines for the ARMv7-M architecture
  */
@@ -19,12 +22,10 @@
 
 __invalid_entry:
 	v7m_exception_entry
-#ifdef CONFIG_PRINTK
 	adr	r0, strerr
 	mrs	r1, ipsr
 	mov	r2, lr
 	bl	printk
-#endif
 	mov	r0, sp
 	bl	show_regs
 1:	b	1b
@@ -70,7 +71,7 @@ __irq_entry:
 	@ correctness they don't need to be restored. So only r8-r11 must be
 	@ restored here. The easiest way to do so is to restore r0-r7, too.
 	ldmia	sp!, {r0-r11}
-	add	sp, #PT_REGS_SIZE-S_IP
+	add	sp, #S_FRAME_SIZE-S_IP
 	cpsie	i
 	bx	lr
 ENDPROC(__irq_entry)
@@ -85,7 +86,7 @@ __pendsv_entry:
 	@ execute the pending work, including reschedule
 	get_thread_info tsk
 	mov	why, #0
-	b	ret_to_user_from_irq
+	b	ret_to_user
 ENDPROC(__pendsv_entry)
 
 /*
@@ -114,14 +115,9 @@ ENTRY(__switch_to)
 ENDPROC(__switch_to)
 
 	.data
-#if CONFIG_CPU_V7M_NUM_IRQ <= 112
-	.align	9
-#else
-	.align	10
-#endif
-
+	.align	8
 /*
- * Vector table (Natural alignment need to be ensured)
+ * Vector table (64 words => 256 bytes natural alignment)
  */
 ENTRY(vector_table)
 	.long	0			@ 0 - Reset stack pointer
@@ -140,10 +136,6 @@ ENTRY(vector_table)
 	.long	__invalid_entry		@ 13 - Reserved
 	.long	__pendsv_entry		@ 14 - PendSV
 	.long	__invalid_entry		@ 15 - SysTick
-	.rept	CONFIG_CPU_V7M_NUM_IRQ
-	.long	__irq_entry		@ External Interrupts
+	.rept	64 - 16
+	.long	__irq_entry		@ 16..64 - External Interrupts
 	.endr
-	.align	2
-	.globl	exc_ret
-exc_ret:
-	.space	4

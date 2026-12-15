@@ -1,17 +1,12 @@
-// SPDX-License-Identifier: GPL-2.0
-#include <inttypes.h>
+#include "perf.h"
 #include "util/debug.h"
-#include "util/dso.h"
-#include "util/event.h" // struct perf_sample
-#include "util/map.h"
 #include "util/symbol.h"
 #include "util/sort.h"
 #include "util/evsel.h"
+#include "util/evlist.h"
 #include "util/machine.h"
 #include "util/thread.h"
 #include "tests/hists_common.h"
-#include <linux/kernel.h>
-#include <linux/perf_event.h>
 
 static struct {
 	u32 pid;
@@ -101,15 +96,12 @@ struct machine *setup_fake_machine(struct machines *machines)
 			goto out;
 
 		thread__set_comm(thread, fake_threads[i].comm, 0);
-		thread__put(thread);
 	}
 
 	for (i = 0; i < ARRAY_SIZE(fake_mmap_info); i++) {
-		struct perf_sample sample = {
-			.cpumode = PERF_RECORD_MISC_USER,
-		};
 		union perf_event fake_mmap_event = {
 			.mmap = {
+				.header = { .misc = PERF_RECORD_MISC_USER, },
 				.pid = fake_mmap_info[i].pid,
 				.tid = fake_mmap_info[i].pid,
 				.start = fake_mmap_info[i].start,
@@ -121,35 +113,32 @@ struct machine *setup_fake_machine(struct machines *machines)
 		strcpy(fake_mmap_event.mmap.filename,
 		       fake_mmap_info[i].filename);
 
-		machine__process_mmap_event(machine, &fake_mmap_event, &sample);
+		machine__process_mmap_event(machine, &fake_mmap_event, NULL);
 	}
 
 	for (i = 0; i < ARRAY_SIZE(fake_symbols); i++) {
 		size_t k;
 		struct dso *dso;
 
-		dso = machine__findnew_dso(machine, fake_symbols[i].dso_name);
+		dso = __dsos__findnew(&machine->user_dsos,
+				      fake_symbols[i].dso_name);
 		if (dso == NULL)
 			goto out;
 
 		/* emulate dso__load() */
-		dso__set_loaded(dso);
+		dso__set_loaded(dso, MAP__FUNCTION);
 
 		for (k = 0; k < fake_symbols[i].nr_syms; k++) {
 			struct symbol *sym;
 			struct fake_sym *fsym = &fake_symbols[i].syms[k];
 
 			sym = symbol__new(fsym->start, fsym->length,
-					  STB_GLOBAL, STT_FUNC, fsym->name);
-			if (sym == NULL) {
-				dso__put(dso);
+					  STB_GLOBAL, fsym->name);
+			if (sym == NULL)
 				goto out;
-			}
 
-			symbols__insert(&dso->symbols, sym);
+			symbols__insert(&dso->symbols[MAP__FUNCTION], sym);
 		}
-
-		dso__put(dso);
 	}
 
 	return machine;
@@ -157,22 +146,23 @@ struct machine *setup_fake_machine(struct machines *machines)
 out:
 	pr_debug("Not enough memory for machine setup\n");
 	machine__delete_threads(machine);
+	machine__delete(machine);
 	return NULL;
 }
 
 void print_hists_in(struct hists *hists)
 {
 	int i = 0;
-	struct rb_root_cached *root;
+	struct rb_root *root;
 	struct rb_node *node;
 
-	if (hists__has(hists, need_collapse))
+	if (sort__need_collapse)
 		root = &hists->entries_collapsed;
 	else
 		root = hists->entries_in;
 
 	pr_info("----- %s --------\n", __func__);
-	node = rb_first_cached(root);
+	node = rb_first(root);
 	while (node) {
 		struct hist_entry *he;
 
@@ -193,13 +183,13 @@ void print_hists_in(struct hists *hists)
 void print_hists_out(struct hists *hists)
 {
 	int i = 0;
-	struct rb_root_cached *root;
+	struct rb_root *root;
 	struct rb_node *node;
 
 	root = &hists->entries;
 
 	pr_info("----- %s --------\n", __func__);
-	node = rb_first_cached(root);
+	node = rb_first(root);
 	while (node) {
 		struct hist_entry *he;
 

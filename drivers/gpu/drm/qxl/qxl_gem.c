@@ -23,23 +23,17 @@
  *          Alon Levy
  */
 
-#include <drm/drm.h>
-
+#include "drmP.h"
+#include "drm/drm.h"
 #include "qxl_drv.h"
 #include "qxl_object.h"
 
 void qxl_gem_object_free(struct drm_gem_object *gobj)
 {
 	struct qxl_bo *qobj = gem_to_qxl_bo(gobj);
-	struct qxl_device *qdev;
-	struct ttm_buffer_object *tbo;
 
-	qdev = (struct qxl_device *)gobj->dev->dev_private;
-
-	qxl_surface_evict(qdev, qobj, false);
-
-	tbo = &qobj->tbo;
-	ttm_bo_put(tbo);
+	if (qobj)
+		qxl_bo_unref(&qobj);
 }
 
 int qxl_gem_object_create(struct qxl_device *qdev, int size,
@@ -63,7 +57,7 @@ int qxl_gem_object_create(struct qxl_device *qdev, int size,
 				  size, initial_domain, alignment, r);
 		return r;
 	}
-	*obj = &qbo->tbo.base;
+	*obj = &qbo->gem_base;
 
 	mutex_lock(&qdev->gem.mutex);
 	list_add_tail(&qbo->list, &qdev->gem.objects);
@@ -97,7 +91,7 @@ int qxl_gem_object_create_with_handle(struct qxl_device *qdev,
 		return r;
 	/* drop reference from allocate - handle holds it now */
 	*qobj = gem_to_qxl_bo(gobj);
-	drm_gem_object_put_unlocked(gobj);
+	drm_gem_object_unreference_unlocked(gobj);
 	return 0;
 }
 
@@ -111,9 +105,10 @@ void qxl_gem_object_close(struct drm_gem_object *obj,
 {
 }
 
-void qxl_gem_init(struct qxl_device *qdev)
+int qxl_gem_init(struct qxl_device *qdev)
 {
 	INIT_LIST_HEAD(&qdev->gem.objects);
+	return 0;
 }
 
 void qxl_gem_fini(struct qxl_device *qdev)

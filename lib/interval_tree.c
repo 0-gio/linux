@@ -1,8 +1,7 @@
-// SPDX-License-Identifier: GPL-2.0-only
+#include <linux/init.h>
 #include <linux/interval_tree.h>
 #include <linux/interval_tree_generic.h>
-#include <linux/compiler.h>
-#include <linux/export.h>
+#include <linux/module.h>
 
 #define START(node) ((node)->start)
 #define LAST(node)  ((node)->last)

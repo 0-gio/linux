@@ -1,6 +1,18 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (C) 2007 Nokia Corporation
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 as published by
+ * the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+ * more details.
+ *
+ * You should have received a copy of the GNU General Public License along with
+ * this program; see the file COPYING. If not, write to the Free Software
+ * Foundation, 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
  *
  * Test read and write speed of a MTD device.
  *
@@ -10,7 +22,6 @@
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/init.h>
-#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/err.h>
@@ -38,7 +49,7 @@ static int pgsize;
 static int ebcnt;
 static int pgcnt;
 static int goodebcnt;
-static ktime_t start, finish;
+static struct timeval start, finish;
 
 static int multiblock_erase(int ebnum, int blocks)
 {
@@ -47,6 +58,7 @@ static int multiblock_erase(int ebnum, int blocks)
 	loff_t addr = (loff_t)ebnum * mtd->erasesize;
 
 	memset(&ei, 0, sizeof(struct erase_info));
+	ei.mtd  = mtd;
 	ei.addr = addr;
 	ei.len  = mtd->erasesize * blocks;
 
@@ -55,6 +67,12 @@ static int multiblock_erase(int ebnum, int blocks)
 		pr_err("error %d while erasing EB %d, blocks %d\n",
 		       err, ebnum, blocks);
 		return err;
+	}
+
+	if (ei.state == MTD_ERASE_FAILED) {
+		pr_err("some erase error occurred at EB %d,"
+		       "blocks %d\n", ebnum, blocks);
+		return -EIO;
 	}
 
 	return 0;
@@ -150,12 +168,12 @@ static int read_eraseblock_by_2pages(int ebnum)
 
 static inline void start_timing(void)
 {
-	start = ktime_get();
+	do_gettimeofday(&start);
 }
 
 static inline void stop_timing(void)
 {
-	finish = ktime_get();
+	do_gettimeofday(&finish);
 }
 
 static long calc_speed(void)
@@ -163,10 +181,11 @@ static long calc_speed(void)
 	uint64_t k;
 	long ms;
 
-	ms = ktime_ms_delta(finish, start);
+	ms = (finish.tv_sec - start.tv_sec) * 1000 +
+	     (finish.tv_usec - start.tv_usec) / 1000;
 	if (ms == 0)
 		return 0;
-	k = (uint64_t)goodebcnt * (mtd->erasesize / 1024) * 1000;
+	k = goodebcnt * (mtd->erasesize / 1024) * 1000;
 	do_div(k, ms);
 	return k;
 }
@@ -250,10 +269,7 @@ static int __init mtd_speedtest_init(void)
 		err = write_eraseblock(i);
 		if (err)
 			goto out;
-
-		err = mtdtest_relax();
-		if (err)
-			goto out;
+		cond_resched();
 	}
 	stop_timing();
 	speed = calc_speed();
@@ -268,10 +284,7 @@ static int __init mtd_speedtest_init(void)
 		err = read_eraseblock(i);
 		if (err)
 			goto out;
-
-		err = mtdtest_relax();
-		if (err)
-			goto out;
+		cond_resched();
 	}
 	stop_timing();
 	speed = calc_speed();
@@ -290,10 +303,7 @@ static int __init mtd_speedtest_init(void)
 		err = write_eraseblock_by_page(i);
 		if (err)
 			goto out;
-
-		err = mtdtest_relax();
-		if (err)
-			goto out;
+		cond_resched();
 	}
 	stop_timing();
 	speed = calc_speed();
@@ -308,10 +318,7 @@ static int __init mtd_speedtest_init(void)
 		err = read_eraseblock_by_page(i);
 		if (err)
 			goto out;
-
-		err = mtdtest_relax();
-		if (err)
-			goto out;
+		cond_resched();
 	}
 	stop_timing();
 	speed = calc_speed();
@@ -330,10 +337,7 @@ static int __init mtd_speedtest_init(void)
 		err = write_eraseblock_by_2pages(i);
 		if (err)
 			goto out;
-
-		err = mtdtest_relax();
-		if (err)
-			goto out;
+		cond_resched();
 	}
 	stop_timing();
 	speed = calc_speed();
@@ -348,10 +352,7 @@ static int __init mtd_speedtest_init(void)
 		err = read_eraseblock_by_2pages(i);
 		if (err)
 			goto out;
-
-		err = mtdtest_relax();
-		if (err)
-			goto out;
+		cond_resched();
 	}
 	stop_timing();
 	speed = calc_speed();
@@ -384,11 +385,7 @@ static int __init mtd_speedtest_init(void)
 			err = multiblock_erase(i, j);
 			if (err)
 				goto out;
-
-			err = mtdtest_relax();
-			if (err)
-				goto out;
-
+			cond_resched();
 			i += j;
 		}
 		stop_timing();

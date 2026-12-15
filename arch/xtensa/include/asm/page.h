@@ -14,7 +14,16 @@
 #include <asm/processor.h>
 #include <asm/types.h>
 #include <asm/cache.h>
-#include <asm/kmem_layout.h>
+#include <platform/hardware.h>
+
+/*
+ * Fixed TLB translations in the processor.
+ */
+
+#define XCHAL_KSEG_CACHED_VADDR 0xd0000000
+#define XCHAL_KSEG_BYPASS_VADDR 0xd8000000
+#define XCHAL_KSEG_PADDR        0x00000000
+#define XCHAL_KSEG_SIZE         0x08000000
 
 /*
  * PAGE_SHIFT determines the page size
@@ -26,14 +35,13 @@
 
 #ifdef CONFIG_MMU
 #define PAGE_OFFSET	XCHAL_KSEG_CACHED_VADDR
-#define PHYS_OFFSET	XCHAL_KSEG_PADDR
-#define MAX_LOW_PFN	(PHYS_PFN(XCHAL_KSEG_PADDR) + \
-			 PHYS_PFN(XCHAL_KSEG_SIZE))
+#define MAX_MEM_PFN	XCHAL_KSEG_SIZE
 #else
-#define PAGE_OFFSET	_AC(CONFIG_DEFAULT_MEM_START, UL)
-#define PHYS_OFFSET	_AC(CONFIG_DEFAULT_MEM_START, UL)
-#define MAX_LOW_PFN	PHYS_PFN(0xfffffffful)
+#define PAGE_OFFSET	0
+#define MAX_MEM_PFN	(PLATFORM_DEFAULT_MEM_START + PLATFORM_DEFAULT_MEM_SIZE)
 #endif
+
+#define PGTABLE_START	0x80000000
 
 /*
  * Cache aliasing:
@@ -137,7 +145,7 @@ extern void copy_page(void *to, void *from);
  * some extra work
  */
 
-#if defined(CONFIG_MMU) && DCACHE_WAY_SIZE > PAGE_SIZE
+#if DCACHE_WAY_SIZE > PAGE_SIZE
 extern void clear_page_alias(void *vaddr, unsigned long paddr);
 extern void copy_page_alias(void *to, void *from,
 			    unsigned long to_paddr, unsigned long from_paddr);
@@ -159,25 +167,10 @@ void copy_user_highpage(struct page *to, struct page *from,
  * addresses.
  */
 
-#define ARCH_PFN_OFFSET		(PHYS_OFFSET >> PAGE_SHIFT)
+#define ARCH_PFN_OFFSET		(PLATFORM_DEFAULT_MEM_START >> PAGE_SHIFT)
 
-#ifdef CONFIG_MMU
-static inline unsigned long ___pa(unsigned long va)
-{
-	unsigned long off = va - PAGE_OFFSET;
-
-	if (off >= XCHAL_KSEG_SIZE)
-		off -= XCHAL_KSEG_SIZE;
-
-	return off + PHYS_OFFSET;
-}
-#define __pa(x)	___pa((unsigned long)(x))
-#else
-#define __pa(x)	\
-	((unsigned long) (x) - PAGE_OFFSET + PHYS_OFFSET)
-#endif
-#define __va(x)	\
-	((void *)((unsigned long) (x) - PHYS_OFFSET + PAGE_OFFSET))
+#define __pa(x)			((unsigned long) (x) - PAGE_OFFSET)
+#define __va(x)			((void *)((unsigned long) (x) + PAGE_OFFSET))
 #define pfn_valid(pfn) \
 	((pfn) >= ARCH_PFN_OFFSET && ((pfn) - ARCH_PFN_OFFSET) < max_mapnr)
 

@@ -1,23 +1,18 @@
-# SPDX-License-Identifier: GPL-2.0
 noarg:
 	$(MAKE) -C ../
 
-TEST_GEN_PROGS := hugetlb_vs_thp_test subpage_prot prot_sao segv_errors wild_bctr \
-		  large_vm_fork_separation
-TEST_GEN_PROGS_EXTENDED := tlbie_test
-TEST_GEN_FILES := tempfile
+PROGS := hugetlb_vs_thp_test
 
-top_srcdir = ../../../../..
-include ../../lib.mk
+all: $(PROGS)
 
-$(TEST_GEN_PROGS): ../harness.c
+$(PROGS): ../harness.c
 
-$(OUTPUT)/prot_sao: ../utils.c
+run_tests: all
+	@-for PROG in $(PROGS); do \
+		./$$PROG; \
+	done;
 
-$(OUTPUT)/wild_bctr: CFLAGS += -m64
-$(OUTPUT)/large_vm_fork_separation: CFLAGS += -m64
+clean:
+	rm -f $(PROGS)
 
-$(OUTPUT)/tempfile:
-	dd if=/dev/zero of=$@ bs=64k count=1
-
-$(OUTPUT)/tlbie_test: LDLIBS += -lpthread
+.PHONY: all run_tests clean
