@@ -22,7 +22,7 @@ config INITRAMFS_SOURCE
 	  If you are not sure, leave it blank.
 
 config INITRAMFS_ROOT_UID
-	string "User ID to map to 0 (user root)"
+	int "User ID to map to 0 (user root)"
 	depends on INITRAMFS_SOURCE!=""
 	default "0"
 	help
@@ -34,7 +34,7 @@ config INITRAMFS_ROOT_UID
 	  If you are not sure, leave it set to "0".
 
 config INITRAMFS_ROOT_GID
-	string "Group ID to map to 0 (group root)"
+	int "Group ID to map to 0 (group root)"
 	depends on INITRAMFS_SOURCE!=""
 	default "0"
 	help

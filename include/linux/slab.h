@@ -435,14 +435,12 @@ static inline void *kcalloc(size_t n, size_t size, gfp_t flags)
  * if available. Equivalent to kmalloc() in the non-NUMA single-node
  * case.
  */
-static inline void *kmalloc_node(size_t size, gfp_t flags,
-				 int node __maybe_unused)
+static inline void *kmalloc_node(size_t size, gfp_t flags, int node)
 {
 	return kmalloc(size, flags);
 }
 
-static inline void *__kmalloc_node(size_t size, gfp_t flags,
-				   int node __maybe_unused)
+static inline void *__kmalloc_node(size_t size, gfp_t flags, int node)
 {
 	return __kmalloc(size, flags);
 }
@@ -450,7 +448,7 @@ static inline void *__kmalloc_node(size_t size, gfp_t flags,
 void *kmem_cache_alloc(struct kmem_cache *, gfp_t);
 
 static inline void *kmem_cache_alloc_node(struct kmem_cache *cachep,
-					  gfp_t flags, int node __maybe_unused)
+					gfp_t flags, int node)
 {
 	return kmem_cache_alloc(cachep, flags);
 }

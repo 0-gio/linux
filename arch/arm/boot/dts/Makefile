@@ -155,15 +155,6 @@ dtb-$(CONFIG_ARCH_OMAP2PLUS) += omap2420-h4.dtb \
 	am335x-bone.dtb
 dtb-$(CONFIG_ARCH_ORION5X) += orion5x-lacie-ethernet-disk-mini-v2.dtb
 dtb-$(CONFIG_ARCH_PRIMA2) += prima2-evb.dtb
-dtb-$(CONFIG_ARCH_QCOM) += \
-	qcom-apq8064-ifc6410.dtb \
-	qcom-apq8074-dragonboard.dtb \
-	qcom-apq8084-mtp.dtb \
-	qcom-ipq8064-ap148.dtb \
-	Fritz_Box_HW211.dtb \
-	Fritz_Box_HW211-2.dtb \
-	qcom-msm8660-surf.dtb \
-	qcom-msm8960-cdp.dtb
 dtb-$(CONFIG_ARCH_U8500) += snowball.dtb \
 	hrefprev60.dtb \
 	hrefv60plus.dtb \
@@ -218,8 +209,6 @@ dtb-$(CONFIG_ARCH_VT8500) += vt8500-bv07.dtb \
 	wm8650-mid.dtb \
 	wm8850-w70v2.dtb
 dtb-$(CONFIG_ARCH_ZYNQ) += zynq-zc702.dtb
-
-DTC_EXTRA_INCLUDE_PATH += include
 
 targets += dtbs
 targets += $(dtb-y)

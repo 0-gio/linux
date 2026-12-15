@@ -393,7 +393,6 @@ struct sock {
 #endif
 	__u32			sk_mark;
 	u32			sk_classid;
-	unsigned long		sk_tc_index;
 	struct cg_proto		*sk_cgrp;
 	void			(*sk_state_change)(struct sock *sk);
 	void			(*sk_data_ready)(struct sock *sk, int bytes);
@@ -708,8 +707,7 @@ static inline int sk_memalloc_socks(void)
 
 #endif
 
-static inline gfp_t sk_gfp_atomic(struct sock *sk,
-				  gfp_t gfp_mask __maybe_unused)
+static inline gfp_t sk_gfp_atomic(struct sock *sk, gfp_t gfp_mask)
 {
 	return GFP_ATOMIC | (sk->sk_allocation & __GFP_MEMALLOC);
 }
@@ -769,8 +767,7 @@ static inline void __sk_add_backlog(struct sock *sk, struct sk_buff *skb)
  * Do not take into account this skb truesize,
  * to allow even a single big packet to come.
  */
-static inline bool sk_rcvqueues_full(const struct sock *sk __maybe_unused,
-				     const struct sk_buff *skb __maybe_unused,
+static inline bool sk_rcvqueues_full(const struct sock *sk, const struct sk_buff *skb,
 				     unsigned int limit)
 {
 	unsigned int qsize = sk->sk_backlog.len + atomic_read(&sk->sk_rmem_alloc);
@@ -800,7 +797,7 @@ static inline int sk_backlog_rcv(struct sock *sk, struct sk_buff *skb)
 	return sk->sk_backlog_rcv(sk, skb);
 }
 
-static inline void sock_rps_record_flow(const struct sock *sk __maybe_unused)
+static inline void sock_rps_record_flow(const struct sock *sk)
 {
 #ifdef CONFIG_RPS
 	struct rps_sock_flow_table *sock_flow_table;
@@ -812,7 +809,7 @@ static inline void sock_rps_record_flow(const struct sock *sk __maybe_unused)
 #endif
 }
 
-static inline void sock_rps_reset_flow(const struct sock *sk __maybe_unused)
+static inline void sock_rps_reset_flow(const struct sock *sk)
 {
 #ifdef CONFIG_RPS
 	struct rps_sock_flow_table *sock_flow_table;
@@ -824,8 +821,8 @@ static inline void sock_rps_reset_flow(const struct sock *sk __maybe_unused)
 #endif
 }
 
-static inline void sock_rps_save_rxhash(struct sock *sk __maybe_unused,
-					const struct sk_buff *skb __maybe_unused)
+static inline void sock_rps_save_rxhash(struct sock *sk,
+					const struct sk_buff *skb)
 {
 #ifdef CONFIG_RPS
 	if (unlikely(sk->sk_rxhash != skb->rxhash)) {
@@ -835,7 +832,7 @@ static inline void sock_rps_save_rxhash(struct sock *sk __maybe_unused,
 #endif
 }
 
-static inline void sock_rps_reset_rxhash(struct sock *sk __maybe_unused)
+static inline void sock_rps_reset_rxhash(struct sock *sk)
 {
 #ifdef CONFIG_RPS
 	sock_rps_reset_flow(sk);
@@ -935,6 +932,7 @@ struct proto {
 						struct sk_buff *skb);
 
 	void		(*release_cb)(struct sock *sk);
+	void		(*mtu_reduced)(struct sock *sk);
 
 	/* Keeping track of sk's, looking them up, and port selection methods. */
 	void			(*hash)(struct sock *sk);
@@ -1079,9 +1077,8 @@ static inline struct cg_proto *parent_cg_proto(struct proto *proto,
 #define mem_cgroup_sockets_enabled static_key_false(&memcg_socket_limit_enabled)
 #else
 #define mem_cgroup_sockets_enabled 0
-static inline struct cg_proto *parent_cg_proto(
-				struct proto *proto __maybe_unused,
-				struct cg_proto *cg_proto __maybe_unused)
+static inline struct cg_proto *parent_cg_proto(struct proto *proto,
+					       struct cg_proto *cg_proto)
 {
 	return NULL;
 }
@@ -1994,9 +1991,6 @@ static inline void skb_set_owner_w(struct sk_buff *skb, struct sock *sk)
 	skb_orphan(skb);
 	skb->sk = sk;
 	skb->destructor = sock_wfree;
-#ifdef CONFIG_NET_SCHED
-	skb->tc_index = sk->sk_tc_index;
-#endif
 	/*
 	 * We used to take a refcount on sk, but following operation
 	 * is enough to guarantee sk_free() wont free this sock until
@@ -2207,8 +2201,7 @@ static inline void sk_eat_skb(struct sock *sk, struct sk_buff *skb, bool copied_
 		__skb_queue_tail(&sk->sk_async_wait_queue, skb);
 }
 #else
-static inline void sk_eat_skb(struct sock *sk, struct sk_buff *skb,
-			      bool copied_early __maybe_unused)
+static inline void sk_eat_skb(struct sock *sk, struct sk_buff *skb, bool copied_early)
 {
 	__skb_unlink(skb, &sk->sk_receive_queue);
 	__kfree_skb(skb);
@@ -2216,13 +2209,13 @@ static inline void sk_eat_skb(struct sock *sk, struct sk_buff *skb,
 #endif
 
 static inline
-struct net *sock_net(const struct sock *sk __maybe_unused)
+struct net *sock_net(const struct sock *sk)
 {
 	return read_pnet(&sk->sk_net);
 }
 
 static inline
-void sock_net_set(struct sock *sk __maybe_unused, struct net *net)
+void sock_net_set(struct sock *sk, struct net *net)
 {
 	write_pnet(&sk->sk_net, net);
 }

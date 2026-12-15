@@ -130,8 +130,8 @@ static inline void __add_wait_queue_tail_exclusive(wait_queue_head_t *q,
 	__add_wait_queue_tail(q, wait);
 }
 
-static inline void __remove_wait_queue(wait_queue_head_t *head __maybe_unused,
-				       wait_queue_t *old)
+static inline void __remove_wait_queue(wait_queue_head_t *head,
+							wait_queue_t *old)
 {
 	list_del(&old->task_list);
 }

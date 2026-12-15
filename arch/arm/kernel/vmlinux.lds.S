@@ -256,12 +256,6 @@ SECTIONS
 		 */
 		DATA_DATA
 		CONSTRUCTORS
-#ifdef CONFIG_AVM_KERNEL
-		. = ALIGN(4 * 1024);
-		__avm_kernel_config_start = .;
-		. += 64 * 1024;
-		__avm_kernel_config_end = .;
-#endif
 
 		_edata = .;
 	}

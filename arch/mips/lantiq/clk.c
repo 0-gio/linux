@@ -164,10 +164,6 @@ static inline u32 get_counter_resolution(void)
 	return res;
 }
 
-#ifdef TODO
-#warning Umbauen, sodass das hier funktioniert!
-#else
-#if !defined(CONFIG_VR9) && !defined(CONFIG_AR10)
 void __init plat_time_init(void)
 {
 	struct clk *clk;
@@ -180,5 +176,3 @@ void __init plat_time_init(void)
 	pr_info("CPU Clock: %ldMHz\n", clk_get_rate(clk) / 1000000);
 	clk_put(clk);
 }
-#endif
-#endif
