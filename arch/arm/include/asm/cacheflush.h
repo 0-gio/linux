@@ -7,10 +7,6 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
-/*
-  Includes Intel Corporation's changes/modifications dated: 2017.
-  Changed/modified portions - Copyright © 2017, Intel Corporation.
-*/
 #ifndef _ASMARM_CACHEFLUSH_H
 #define _ASMARM_CACHEFLUSH_H
 
@@ -145,8 +141,6 @@ extern struct cpu_cache_fns cpu_cache;
  * visible to the CPU.
  */
 #define dmac_flush_range		cpu_cache.dma_flush_range
-#define dmac_inv_range			dmac_flush_range
-#define dmac_clean_range		dmac_flush_range
 
 #else
 
@@ -166,9 +160,6 @@ extern void __cpuc_flush_dcache_area(void *, size_t);
  * visible to the CPU.
  */
 extern void dmac_flush_range(const void *, const void *);
-
-#define dmac_inv_range			dmac_flush_range
-#define dmac_clean_range		dmac_flush_range
 
 #endif
 

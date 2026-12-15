@@ -128,7 +128,7 @@ EXPORT_SYMBOL(ti_deregister_protocol_handler);
  *  1  -   accept
  ***************************************************************************/
  
-int intel_ns_handler (struct net_device *dev, const struct	in6_addr* dst_addr, unsigned char banned_flags)
+int intel_ns_handler (struct net_device *dev, const struct in6_addr* dst_addr, unsigned char banned_flags)
 {
     if (dev->ns_handler == NULL)
         return 1;
@@ -351,6 +351,7 @@ int ti_deregister_egress_hook_handler (struct net_device* dev)
 
 EXPORT_SYMBOL(ti_register_egress_hook_handler); 
 EXPORT_SYMBOL(ti_deregister_egress_hook_handler);
+EXPORT_SYMBOL(ti_egress_hook_handler);
 EXPORT_SYMBOL(ti_protocol_handler); 
 
 #endif /* CONFIG_TI_EGRESS_HOOK */

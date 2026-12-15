@@ -20,11 +20,6 @@
  */
 
 /*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
-/*
  * This file includes volume table manipulation code. The volume table is an
  * on-flash table containing volume meta-data like name, number of reserved
  * physical eraseblocks, type, etc. The volume table is stored in the so-called

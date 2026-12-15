@@ -205,7 +205,7 @@ static inline void static_key_slow_dec(struct static_key *key)
 	atomic_dec(&key->enabled);
 }
 
-static inline int jump_label_text_reserved(void *start __maybe_unused, void *end __maybe_unused)
+static inline int jump_label_text_reserved(void *start, void *end)
 {
 	return 0;
 }
@@ -213,7 +213,7 @@ static inline int jump_label_text_reserved(void *start __maybe_unused, void *end
 static inline void jump_label_lock(void) {}
 static inline void jump_label_unlock(void) {}
 
-static inline int jump_label_apply_nops(struct module *mod __maybe_unused)
+static inline int jump_label_apply_nops(struct module *mod)
 {
 	return 0;
 }

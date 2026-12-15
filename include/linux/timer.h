@@ -228,11 +228,11 @@ static inline void init_timer_stats(void)
 {
 }
 
-static inline void timer_stats_timer_set_start_info(struct timer_list *timer __maybe_unused)
+static inline void timer_stats_timer_set_start_info(struct timer_list *timer)
 {
 }
 
-static inline void timer_stats_timer_clear_start_info(struct timer_list *timer __maybe_unused)
+static inline void timer_stats_timer_clear_start_info(struct timer_list *timer)
 {
 }
 #endif

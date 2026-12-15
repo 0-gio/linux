@@ -12,11 +12,6 @@
  *
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #undef TRACE_SYSTEM
 #define TRACE_SYSTEM mmc
 
@@ -24,9 +19,7 @@
 #define _TRACE_MMC_H
 
 #include <linux/blkdev.h>
-#ifdef CONFIG_ARCH_GEN3
 #include <linux/mmc/mmc.h>
-#endif
 #include <linux/mmc/core.h>
 #include <linux/mmc/host.h>
 #include <linux/tracepoint.h>
@@ -198,7 +191,6 @@ TRACE_EVENT(mmc_request_done,
 		  __entry->hold_retune, __entry->retune_period)
 );
 
-#ifdef CONFIG_ARCH_GEN3
 /*
  * Unconditional logging of mmc block erase operations,
  * including cmd, address, size
@@ -262,7 +254,6 @@ DEFINE_EVENT_CONDITION(mmc_blk_rw_class, mmc_blk_rw_end,
 	TP_CONDITION(((cmd == MMC_READ_MULTIPLE_BLOCK) ||
 		      (cmd == MMC_WRITE_MULTIPLE_BLOCK)) &&
 		      data));
-#endif /* CONFIG_ARCH_GEN3 */
 #endif /* _TRACE_MMC_H */
 
 /* This part must be outside protection */

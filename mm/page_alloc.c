@@ -71,6 +71,10 @@
 #include <asm/div64.h>
 #include "internal.h"
 
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/avm_enh/avm_enh.h>
+#endif
+
 /* prevent >1 _updater_ of zone percpu pageset ->high and ->batch fields */
 static DEFINE_MUTEX(pcp_batch_high_lock);
 #define MIN_PERCPU_PAGELIST_FRACTION	(8)
@@ -2546,8 +2550,8 @@ void split_page(struct page *page, unsigned int order)
 	for (i = 1; i < (1 << order); i++) {
 		set_page_refcounted(page + i);
 #if defined(CONFIG_AVM_PAGE_TRACE)
-        	avm_set_page_current_pc(page + i,current_pc);
-#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
+		avm_set_page_current_pc(page + i, current_pc);
+#endif
 	}
 	split_page_owner(page, order);
 }
@@ -3869,11 +3873,10 @@ out:
 	trace_mm_page_alloc(page, order, alloc_mask, ac.migratetype);
 
 #if defined(CONFIG_AVM_PAGE_TRACE)
-	if(likely(page)) {
-		avm_set_page_current_pc(page,pc);
-	}
-#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
-
+    	if (likely(page)) {
+        	avm_set_page_current_pc(page, pc);
+    	}
+#endif
 	return page;
 }
 EXPORT_SYMBOL(__alloc_pages_nodemask);
@@ -4322,7 +4325,7 @@ void show_free_areas(unsigned int filter)
 	}
 #if defined(CONFIG_AVM_ENHANCED) 
     {
-    unsigned int sum_pages;
+    unsigned int sum_pages, v_mem;
     sum_pages = global_page_state(NR_ACTIVE_ANON)+
                 global_page_state(NR_INACTIVE_ANON)+
                 global_page_state(NR_ISOLATED_ANON)+
@@ -4341,8 +4344,9 @@ void show_free_areas(unsigned int filter)
                 global_page_state(NR_PAGETABLE)+
                 global_page_state(NR_BOUNCE)+
                 global_page_state(NR_FREE_CMA_PAGES);
-
-	printk("global_page_sum %ukB(%u pages)\n", sum_pages * 4, sum_pages);
+    v_mem = get_used_vmalloc_mem();
+	printk("global_page_sum %ukB(%u pages) + vmalloc-used = %ukB (%u pages)\n", sum_pages * 4, sum_pages, 
+            v_mem >> 10, v_mem >> PAGE_SHIFT);
     }
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED)  ---*/
 	printk("active_anon:%lu inactive_anon:%lu isolated_anon:%lu\n"

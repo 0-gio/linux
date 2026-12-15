@@ -7,10 +7,6 @@
  * Rusty Russell (C)2000 -- This code is GPL.
  * Patrick McHardy (c) 2006-2012
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 #include <linux/kernel.h>
 #include <linux/netfilter.h>
 #include <net/protocol.h>
@@ -29,7 +25,10 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <linux/rcupdate.h>
 #include <net/net_namespace.h>
 #include <net/sock.h>
+
+#if defined(CONFIG_APPCPU_GW_PP_HANDLE) || defined(CONFIG_TI_PACKET_PROCESSOR)
 #include <linux/ti_hil.h>
+#endif /* CONFIG_APPCPU_GW_PP_HANDLE || CONFIG_TI_PACKET_PROCESSOR */
 
 #include "nf_internals.h"
 
@@ -361,15 +360,14 @@ next_hook:
 	if (verdict == NF_ACCEPT || verdict == NF_STOP) {
 		ret = 1;
 	} else if ((verdict & NF_VERDICT_MASK) == NF_DROP) {
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-
-#define MAC_ISMULTICAST( pa, hw )    ( ((pa)->hw[0] & 0x01)  ) 
+#if defined(CONFIG_APPCPU_GW_PP_HANDLE) || defined(CONFIG_TI_PACKET_PROCESSOR)
+#define MAC_ISMULTICAST( pa, hw )    ( ((pa)->hw[0] & 0x01)  )
 #define MAC_ISBROADCAST( pa, hw ) ( ~0xFF ==( (~(pa)->hw[0]) | \
-                                              (~(pa)->hw[1]) | \
-                                              (~(pa)->hw[2]) | \
-                                              (~(pa)->hw[3]) | \
-                                              (~(pa)->hw[4]) | \
-                                              (~(pa)->hw[5]) ))
+			(~(pa)->hw[1]) | \
+			(~(pa)->hw[2]) | \
+			(~(pa)->hw[3]) | \
+			(~(pa)->hw[4]) | \
+			(~(pa)->hw[5]) ))
 
 		int skip_pp_discard=0;
 		struct ethhdr* ptr_ethhdr = NULL;
@@ -379,7 +377,7 @@ next_hook:
 		{
 			/* Check if the package is the multicast type, but not a broadcast */
 			if (  ( ! (MAC_ISBROADCAST (ptr_ethhdr, h_dest)) )  &&
-				  (   MAC_ISMULTICAST (ptr_ethhdr, h_dest))  )
+					(   MAC_ISMULTICAST (ptr_ethhdr, h_dest))  )
 			{
 				skip_pp_discard=1;
 			}
@@ -389,7 +387,7 @@ next_hook:
 		{
 			ti_hil_pp_event (TI_CT_NETFILTER_DISCARD_PKT, (void *)skb);
 		}
-#endif //CONFIG_TI_PACKET_PROCESSOR
+#endif /* CONFIG_APPCPU_GW_PP_HANDLE || CONFIG_TI_PACKET_PROCESSOR */
 		kfree_skb(skb);
 		ret = NF_DROP_GETERR(verdict);
 		if (ret == 0)

@@ -1,6 +1,6 @@
 #
-# Includes Intel Corporation's changes dated: 2017,2019.
-# Changed portions - Copyright 2017-2019, Intel Corporation.
+# Includes Intel Corporation's changes dated: 2017,2020.
+# Changed portions - Copyright 2017-2020, Intel Corporation.
 #
 
 config ARCH
@@ -1543,12 +1543,12 @@ config PCSPKR_PLATFORM
           support, saving some memory.
 
 config FULL_PANIC
-	bool "Full panic reporting data"
-	default y
-	help
-	  This includes text descriptions of panics in addition to stack dumps.
-	  Disabling compiles out the explanations for panics, saving
-	  string space. Use with caution.
+       bool "Full panic reporting data"
+       default y
+       help
+         This includes text descriptions of panics in addition to stack dumps.
+          Disabling compiles out the explanations for panics, saving
+         string space. Use with caution.
 
 config BASE_FULL
 	default y
@@ -1947,11 +1947,11 @@ config MODULE_FORCE_LOAD
 	  is usually a really bad idea.
 
 config INTEL_DEBUG_MODULES
-	bool "Add debug information about loaded modules"
+	bool "Debug information about loaded modules"
 	default n
 	help
-	    Select this option to get information about start/end address of
-	    module on crash or while loading
+	  Select this option to get information about start/end address of
+	  module on crash or while loading
 
 config MODULE_UNLOAD
 	bool "Module unloading"
@@ -2132,6 +2132,13 @@ config INTEL_MOUNT_EXEC_DISABLED
 	help
 	  This option adds the MS_NOEXEC flag when mounting a new filesystem.
 	  Do not allow programs to be executed from this filesystem.
+
+config INTEL_FORCE_RTC_BCD_ENCODING
+	bool "Switch RTC to BCD encoding mode when it starts in BINARY"
+	default n
+	help
+          Time data read from RTC is incorrorect when RTC in the BINARY
+          encoding mode. This option is fix issue enforcing BCD encoding.
 
 config MODULES_TREE_LOOKUP
 	def_bool y

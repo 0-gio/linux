@@ -1,7 +1,3 @@
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 #ifndef _LINUX_SLAB_DEF_H
 #define	_LINUX_SLAB_DEF_H
 
@@ -102,7 +98,5 @@ static inline void *nearest_obj(struct kmem_cache *cache, struct page *page,
 	else
 		return object;
 }
-
-#define kmem_cache_t kmem_cache
 
 #endif	/* _LINUX_SLAB_DEF_H */

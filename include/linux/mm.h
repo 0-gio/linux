@@ -993,7 +993,7 @@ static inline void set_page_node(struct page *page, unsigned long node)
 }
 
 static inline void set_page_links(struct page *page, enum zone_type zone,
-	unsigned long node, unsigned long pfn __maybe_unused)
+	unsigned long node, unsigned long pfn)
 {
 	set_page_zone(page, zone);
 	set_page_node(page, node);
@@ -1421,7 +1421,6 @@ void cancel_dirty_page(struct page *page);
 int clear_page_dirty_for_io(struct page *page);
 
 int get_cmdline(struct task_struct *task, char *buffer, int buflen);
-void show_parent_tasks_cmdlines(struct task_struct *task);
 
 static inline bool vma_is_anonymous(struct vm_area_struct *vma)
 {
@@ -1542,7 +1541,7 @@ static inline void setmax_mm_hiwater_rss(unsigned long *maxrss,
 #if defined(SPLIT_RSS_COUNTING)
 void sync_mm_rss(struct mm_struct *mm);
 #else
-static inline void sync_mm_rss(struct mm_struct *mm __maybe_unused)
+static inline void sync_mm_rss(struct mm_struct *mm)
 {
 }
 #endif
@@ -1577,8 +1576,9 @@ int __pud_alloc(struct mm_struct *mm, pgd_t *pgd, unsigned long address);
 #endif
 
 #if defined(__PAGETABLE_PMD_FOLDED) || !defined(CONFIG_MMU)
-static inline int __pmd_alloc(struct mm_struct *mm, pud_t *pud,
-						unsigned long address)
+static inline int __pmd_alloc(struct mm_struct __always_unused *mm,
+						pud_t __always_unused *pud,
+						unsigned long __always_unused address)
 {
 	return 0;
 }
@@ -2344,7 +2344,10 @@ extern bool kernel_page_present(struct page *page);
 static inline void
 kernel_map_pages(struct page *page __maybe_unused, int numpages __maybe_unused, int enable __maybe_unused) {}
 #ifdef CONFIG_HIBERNATION
-static inline bool kernel_page_present(struct page *page) { return true; }
+static inline bool kernel_page_present(struct page __always_unused *page)
+{
+	return true;
+}
 #endif	/* CONFIG_HIBERNATION */
 static inline bool debug_pagealloc_enabled(void)
 {

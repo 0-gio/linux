@@ -66,12 +66,12 @@ static inline long prctl_get_seccomp(void)
 	return -EINVAL;
 }
 
-static inline long prctl_set_seccomp(unsigned long arg2 __maybe_unused, char __user *arg3 __maybe_unused)
+static inline long prctl_set_seccomp(unsigned long arg2, char __user *arg3)
 {
 	return -EINVAL;
 }
 
-static inline int seccomp_mode(struct seccomp *s __maybe_unused)
+static inline int seccomp_mode(struct seccomp *s)
 {
 	return SECCOMP_MODE_DISABLED;
 }
@@ -81,11 +81,11 @@ static inline int seccomp_mode(struct seccomp *s __maybe_unused)
 extern void put_seccomp_filter(struct task_struct *tsk);
 extern void get_seccomp_filter(struct task_struct *tsk);
 #else  /* CONFIG_SECCOMP_FILTER */
-static inline void put_seccomp_filter(struct task_struct *tsk __maybe_unused)
+static inline void put_seccomp_filter(struct task_struct *tsk)
 {
 	return;
 }
-static inline void get_seccomp_filter(struct task_struct *tsk __maybe_unused)
+static inline void get_seccomp_filter(struct task_struct *tsk)
 {
 	return;
 }
