@@ -23,17 +23,21 @@
 #include <linux/interrupt.h>
 #include <linux/spinlock.h>
 #include <linux/sched.h>
+#include <linux/sched/task.h>
+#include <linux/sched/clock.h>
 #include <linux/semaphore.h>
 #include <linux/module.h>
 #include <asm/avm_enh/avm_fiq.h>
 #include <asm/spinlock.h>
 #include <asm/mach_avm.h>
-#include <asm/avm_enh/avm_crash_handling.h>
 
-#define firq_is_avm_rte()                           (is_cpu_mode_fiq() || in_avm_wdt_handling())
-#define firq_is_avm_rte_restricted_mem_access()     (is_cpu_mode_fiq())
+#define firq_is_avm_rte()                           is_cpu_mode_fiq()
+#define firq_is_avm_rte_restricted_mem_access(addr) (is_cpu_mode_fiq())
 #define firq_spin_lock_init(_lock)                  spin_lock_init(_lock)
 #define firq_raw_spin_lock_init(_rlock)             raw_spin_lock_init(_rlock)
+
+#define DEFINE_FIRQ_SPINLOCK(lock)      DEFINE_SPINLOCK(lock)
+#define DEFINE_FIRQ_RAW_SPINLOCK(rlock) DEFINE_RAW_SPINLOCK(rlock)
 
 extern unsigned int panic_oops_on_fiq;
 
@@ -651,6 +655,7 @@ static inline void firq_up(struct semaphore *sem)
  * any free of linux-depend-data-structs (e.g. workitem)
  * (prevent use-after-free-accesses)
  * only linux-kthread-context
+ *
  * timeout: in jiffies
  *
  * ret: 1 all (cpu-)queues) synced
@@ -658,5 +663,4 @@ static inline void firq_up(struct semaphore *sem)
  *
  */
 int firq_to_linux_sync_ipi(int timeout);
-
 #endif // #ifndef _AVM_FIQ_OS_H_

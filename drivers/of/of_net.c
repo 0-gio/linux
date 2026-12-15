@@ -7,10 +7,10 @@
  */
 #include <linux/etherdevice.h>
 #include <linux/kernel.h>
+#include <linux/nvmem-consumer.h>
 #include <linux/of_net.h>
 #include <linux/phy.h>
 #include <linux/export.h>
-#include <linux/mtd/mtd.h>
 
 /**
  * of_get_phy_mode - Get phy mode for given device_node
@@ -82,44 +82,41 @@ const void *of_get_mac_address(struct device_node *np)
 }
 EXPORT_SYMBOL(of_get_mac_address);
 
-#ifdef CONFIG_MTD
-int of_get_mac_address_mtd(struct device_node *np, unsigned char *mac)
+/**
+ * Obtain the MAC address from an nvmem provider named 'mac-address' through
+ * device tree.
+ * On success, copies the new address into memory pointed to by addr and
+ * returns 0. Returns a negative error code otherwise.
+ * @np:		Device tree node containing the nvmem-cells phandle
+ * @addr:	Pointer to receive the MAC address using ether_addr_copy()
+ */
+int of_get_nvmem_mac_address(struct device_node *np, void *addr)
 {
-	struct device_node *mtd_np = NULL;
-	size_t retlen;
-	int size, ret;
-	struct mtd_info *mtd;
-	const char *part;
-	const __be32 *list;
-	phandle phandle;
-	u32 mac_inc = 0;
+	struct nvmem_cell *cell;
+	const void *mac;
+	size_t len;
+	int ret;
 
-	list = of_get_property(np, "mtd-mac-address", &size);
-	if (!list || (size != (2 * sizeof(*list))))
-		return -ENOENT;
+	cell = of_nvmem_cell_get(np, "mac-address");
+	if (IS_ERR(cell))
+		return PTR_ERR(cell);
 
-	phandle = be32_to_cpup(list++);
-	if (phandle)
-		mtd_np = of_find_node_by_phandle(phandle);
+	mac = nvmem_cell_read(cell, &len);
 
-	if (!mtd_np)
-		return -ENOENT;
+	nvmem_cell_put(cell);
 
-	part = of_get_property(mtd_np, "label", NULL);
-	if (!part)
-		part = mtd_np->name;
+	if (IS_ERR(mac))
+		return PTR_ERR(mac);
 
-	mtd = get_mtd_device_nm(part);
-	if (IS_ERR(mtd))
-		return PTR_ERR(mtd);
+	if (len < ETH_ALEN || !is_valid_ether_addr(mac)) {
+		ret = -EINVAL;
+	} else {
+		ether_addr_copy(addr, mac);
+		ret = 0;
+	}
 
-	ret = mtd_read(mtd, be32_to_cpup(list), 6, &retlen, mac);
-	put_mtd_device(mtd);
-
-	if (!of_property_read_u32(np, "mtd-mac-address-increment", &mac_inc))
-		mac[5] += mac_inc;
+	kfree(mac);
 
 	return ret;
 }
-EXPORT_SYMBOL_GPL(of_get_mac_address_mtd);
-#endif
+EXPORT_SYMBOL(of_get_nvmem_mac_address);

@@ -65,37 +65,6 @@ ENTRY(cpu_v7_switch_mm)
 	ret	lr
 ENDPROC(cpu_v7_switch_mm)
 
-/*
- * Qualcomm Technologies Inc. Krait processors - require bp invalidation
- */
-ENTRY(cpu_krait_switch_mm)
-/* Sanitize link stack
- * The below instrucitons will cause lr to be loaded with a value
- * which will never be used, thus nullyfying branch prediction based
- * attacks
- */
-	push	{lr}
-	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	mov     lr, #0
-	mcr     p15, 0, lr, c7, c5, 6   @ BPIALL
-	isb
-#ifdef CONFIG_MMU
-	mmid	r2, r2
-	asid	r2, r2
-	orr	rpgdh, rpgdh, r2, lsl #(48 - 32)	@ upper 32-bits of pgd
-	mcrr	p15, 0, rpgdl, rpgdh, c2		@ set TTB 0
-	isb
-#endif
-	pop	{pc}
-ENDPROC(cpu_krait_switch_mm)
-
 #ifdef __ARMEB__
 #define rl r3
 #define rh r2
@@ -160,8 +129,7 @@ ENDPROC(cpu_v7_set_pte_ext)
 	.macro	v7_ttb_setup, zero, ttbr0l, ttbr0h, ttbr1, tmp
 	ldr	\tmp, =swapper_pg_dir		@ swapper_pg_dir virtual address
 	cmp	\ttbr1, \tmp, lsr #12		@ PHYS_OFFSET > PAGE_OFFSET?
-	mrc	p15, 0, \tmp, c2, c0, 2		@ TTB control egister
-	orr	\tmp, \tmp, #TTB_EAE
+	mov	\tmp, #TTB_EAE			@ for TTB control egister
 	ALT_SMP(orr	\tmp, \tmp, #TTB_FLAGS_SMP)
 	ALT_UP(orr	\tmp, \tmp, #TTB_FLAGS_UP)
 	ALT_SMP(orr	\tmp, \tmp, #TTB_FLAGS_SMP << 16)

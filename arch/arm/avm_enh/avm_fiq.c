@@ -1,4 +1,4 @@
-/*
+/*------------------------------------------------------------------------------------------*\
  *
  *   Copyright (C) 2016 AVM GmbH <fritzbox_info@avm.de>
  *
@@ -15,11 +15,7 @@
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
- */
-
-#include <linux/cpumask.h>
-#include <linux/export.h>
-#include <asm/avm_enh/avm_fiq_groups.h>
+\*------------------------------------------------------------------------------------------*/
 
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -39,32 +35,53 @@
 #include <linux/irqreturn.h>
 #include <linux/irq.h>
 
-#include <asm/avm_enh/avm_crash_handling.h>
-
 #include <asm/mach_avm.h>
+#include <asm/avm_enh/avm_fiq_groups.h>
 #include <asm/avm_enh/avm_fiq_os.h>
 #include <asm/avm_enh/avm_gic.h>
 #include <asm/avm_enh/avm_gic_fiq.h>
 #include <linux/irqchip/arm-gic.h>
 
-#include <linux/string.h>
-#include <avm/power/power.h>
-#include <avm/profile/profile.h>
+// ST, hack, should be defined in kernel configs
+#define CONFIG_AVM_FIQ_PREEMPTION
 
-#include <avm/enh/semi_seq.h>
+// ST, hack to allow compilation
+#ifdef CONFIG_AVM_FASTIRQ_TZ
+#ifdef CONFIG_AVM_FASTIRQ_OPTEE
+#undef CONFIG_AVM_FIQ_PREEMPTION
+#endif
+#endif
+
+#include <linux/string.h>
 
 #if defined(CONFIG_PROC_FS)
 #include <linux/proc_fs.h>
 #endif
 #include <linux/errno.h>
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+#include <avm/profile/profile.h>
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+
+#define AVM_FIQ_VERSION "1.0"
 
 #ifdef CONFIG_AVM_FASTIRQ_TZ
+#ifdef CONFIG_AVM_FASTIRQ_OPTEE
 
+#define avm_secmon_fiqhandler_install(r)
+#define avm_secmon_fiqhandler_uninstall(r)
+
+#else
+
+#include <mach/avm_gic_smc.h>
 #include <linux/qcom_scm.h>
 #include <asm/avm_enh/avm_tz.h>
 
 #define avm_secmon_fiqhandler_install(r) (avm_tz_disable_fiq_handling_in_linux(&r))
 #define avm_secmon_fiqhandler_uninstall(r) (avm_tz_enable_fiq_handling_in_linux(&r))
+
+#endif
+
+uint32_t version, modified;
 
 #else
 
@@ -75,7 +92,7 @@ void avm_secmon_fiqhandler_cleanup(unsigned int mvbar);
 #define avm_secmon_fiqhandler_uninstall(r) (avm_secmon_fiqhandler_cleanup(r))
 #endif
 
-#include <avm/rte/ipi.h>
+static atomic_t in_wdt_handling;
 
 #define FASTIRQ_HANDLED         1
 #define MAX_FIQ_NAME_SIZE      63
@@ -102,6 +119,7 @@ static void avm_fiq_prepare_vector(void *handler);
 static void avm_fiq_finish_vector(void *handler);
 
 // Interne Datenstrukturen
+//static spinlock_t wd_mask_lock;
 
 static DEFINE_MUTEX(avm_fiq_lock);
 
@@ -116,8 +134,6 @@ DEFINE_PER_CPU(unsigned int, recursion_depth);
 
 unsigned int *avm_fiq_stack_array[NR_CPUS];
 EXPORT_SYMBOL(avm_fiq_stack_array);
-
-DEFINE_PER_CPU(struct pt_regs *, __fiq_regs_save);
 
 #define FIQ_STATISTIC
 #if defined(FIQ_STATISTIC)
@@ -182,6 +198,8 @@ static inline void fiq_stat_reset(struct _fiq_stat *pgstat)
 	pgstat->last_t = 0;
 }
 
+#define CLK_TO_USEC(a) ((a) / (avm_get_cyclefreq() / 1000000))
+
 /**
  */
 static char *fill_fiq_stat(char *txt, int txt_len, struct _fiq_stat *pgstat, unsigned int reset, unsigned long *consume_promille)
@@ -204,17 +222,17 @@ static char *fill_fiq_stat(char *txt, int txt_len, struct _fiq_stat *pgstat, uns
 	}
 	c_avg = gstat.consumption_sum;
 	do_div(c_avg, cnt);
-	c_avg_us = avm_cycles_to_usec((unsigned long)c_avg);
+	c_avg_us = CLK_TO_USEC((unsigned long)c_avg);
 
 	l_avg = gstat.dtrigger_sum;
 	do_div(l_avg, cnt);
-	l_avg_us = avm_cycles_to_usec((unsigned long)l_avg);
+	l_avg_us = CLK_TO_USEC((unsigned long)l_avg);
 
 	snprintf(txt, txt_len, "consum:min %6lu max %6lu avg %6lu dt:min %6lu max %6lu avg %6lu us",
-		 avm_cycles_to_usec(gstat.consumption_min), avm_cycles_to_usec(gstat.consumption_max),
-		 c_avg_us,
-		 avm_cycles_to_usec(gstat.dtrigger_min), avm_cycles_to_usec(gstat.dtrigger_max),
-		 l_avg_us);
+				CLK_TO_USEC(gstat.consumption_min), CLK_TO_USEC(gstat.consumption_max),
+				c_avg_us,
+				CLK_TO_USEC(gstat.dtrigger_min), CLK_TO_USEC(gstat.dtrigger_max),
+				l_avg_us);
 	if (consume_promille) {
 		*consume_promille = ((c_avg_us + 1) * 1000) / l_avg_us; /*--- 32 bit range reicht (max = 1 Mio * 1000)  ---*/
 	}
@@ -228,7 +246,6 @@ typedef struct avm_fiq_registration_entry_s {
 	avm_fiq_cb_t fiq_handler;
 	atomic_t count;
 	atomic_t unhandled_count;
-	int prio;
 	atomic_t busy;
 	char name[MAX_FIQ_NAME_SIZE + 1];
 #if defined(FIQ_STATISTIC)
@@ -316,6 +333,17 @@ int avm_disable_fiq_on(int cpu, unsigned int irq)
 }
 EXPORT_SYMBOL(avm_disable_fiq_on);
 
+/**
+ * pcmlink - Broadcom
+ */
+int avm_request_fiq_on_compat(int cpu, unsigned int irq, avm_fiq_cb_t handler,
+			      unsigned long fiqflags, const char *devname, void *dev_id)
+{
+	return avm_request_fiq_on(cpumask_of(cpu), irq, handler,
+				  fiqflags, devname, dev_id);
+}
+EXPORT_SYMBOL(avm_request_fiq_on_compat);
+
 /*
  * FIQ belegen
  * ret: Ungültige CPU-Nr: -EINVAL
@@ -327,13 +355,16 @@ int avm_request_fiq_on(const struct cpumask *cpumask, unsigned int irq, avm_fiq_
 		       unsigned long fiqflags, const char *devname, void *dev_id)
 {
 	struct irq_desc *irq_desc = 0;
+	unsigned int irq_orig = irq;
 	avm_fiq_registration_entry_t *reg_entry;
 	int ret = 0, mode, cpu;
 
-	if (IS_ENABLED(CONFIG_AVM_FASTIRQ_TZ) && !(avm_tz_supported_features() & AVM_TZ_FEAT_FIQ)) {
-		pr_err("%s warning fiq not supported - update Urlader\n", __func__);
+#ifdef CONFIG_AVM_FASTIRQ_TZ
+	if (avm_get_tz_version(&version, &modified)) {
+		pr_err("%s warning fiq not supported - update urloader\n", __func__);
 		return -EINVAL;
 	}
+#endif/*--- #ifdef CONFIG_AVM_FASTIRQ_TZ ---*/
 
 	/* AVM
 	 * Linux 4 and the gic support irq domains which leads to virtual irq numbers
@@ -342,21 +373,21 @@ int avm_request_fiq_on(const struct cpumask *cpumask, unsigned int irq, avm_fiq_
 	 * As a workaround the hwirq number is used when a fastirq is requested.
 	 */
 	if (fiqflags & FIQ_HWIRQ) {
-		pr_err("[%s] Forcing HW-IRQ %u instead\n", __func__, irq);
+		pr_info("[%s] Forcing HW-IRQ %u instead\n", __func__, irq);
 	} else {
 		irq_desc = irq_to_desc(irq);
 		if (irq_desc) {
 			pr_warn("[%s] Virtual IRQ numbers are not supported. Use HWIRQ (%lu) for requested IRQ (%u)\n", __func__, irq_desc->irq_data.hwirq, irq);
 			irq = irq_desc->irq_data.hwirq;
 		} else {
-			pr_err("[%s] Using virtual IRQ (%u)\n", __func__, irq);
+			pr_info("[%s] Using virtual IRQ (%u)\n", __func__, irq);
 		}
 	}
 
 	mutex_lock(&avm_fiq_lock);
 	DBG_TRC("%s: cpu=%d irq=%u '%s' dev_id=%p\n", __func__, cpu, irq, devname, dev_id);
 
-	if (!cpumask_intersects(cpumask, cpu_possible_mask)) {
+	if (!cpumask_subset(cpumask, cpu_online_mask)) {
 		pr_err("%s: error inval cpumask=%*pbl\n", __func__,
 					cpumask_pr_args(cpumask));
 		ret = -EINVAL;
@@ -372,7 +403,6 @@ int avm_request_fiq_on(const struct cpumask *cpumask, unsigned int irq, avm_fiq_
 		ret = -EINVAL;
 		goto request_exit;
 	}
-	cpu = 0;
 	for_each_cpu(cpu, cpumask) {
 		reg_entry = &(avm_fiq_registrations[cpu][irq]);
 
@@ -384,7 +414,6 @@ int avm_request_fiq_on(const struct cpumask *cpumask, unsigned int irq, avm_fiq_
 		atomic_set(&reg_entry->is_allocated, FIQ_REG_ENTRY_ALLOCATED);
 		reg_entry->ref = dev_id;
 		reg_entry->fiq_handler = handler;
-		reg_entry->prio = FIQ_PRIO_USER;
 		atomic_set(&reg_entry->count, 0);
 #if defined(FIQ_STATISTIC)
 		fiq_stat_reset(&reg_entry->statistic);
@@ -401,35 +430,13 @@ int avm_request_fiq_on(const struct cpumask *cpumask, unsigned int irq, avm_fiq_
 		mode |= 1;
 	}
 
-	avm_gic_fiq_configure(irq, cpumask, FIQ_PRIO_USER, mode, 0x00);
+	avm_gic_fiq_setup(irq_orig, fiqflags, cpumask, FIQ_PRIO_USER, mode, 0x00);
 
 request_exit:
 	mutex_unlock(&avm_fiq_lock);
 	return ret;
 }
 EXPORT_SYMBOL(avm_request_fiq_on);
-
-void avm_gic_fiq_setup(unsigned int pinNr, const struct cpumask *cpumask,
-		       unsigned int prio, unsigned int config,
-		       unsigned int mode)
-{
-	int cpu;
-	avm_fiq_registration_entry_t *reg_entry;
-
-	mutex_lock(&avm_fiq_lock);
-
-	for_each_cpu(cpu, cpumask) {
-		reg_entry = &avm_fiq_registrations[cpu][pinNr];
-
-		if (atomic_read(&reg_entry->is_allocated) == FIQ_REG_ENTRY_ALLOCATED)
-			reg_entry->prio = prio;
-	}
-
-	mutex_unlock(&avm_fiq_lock);
-
-	avm_gic_fiq_configure(pinNr, cpumask, prio, config, mode);
-}
-EXPORT_SYMBOL(avm_gic_fiq_setup);
 
 /*
  * FIQ freigeben
@@ -438,10 +445,30 @@ EXPORT_SYMBOL(avm_gic_fiq_setup);
  *      Unpassende Ref: -EINVAL
  *      Sonst 0
  */
-int avm_free_fiq_on(int cpu, unsigned int irq, void *dev_id)
+int avm_free_fiq_on(int cpu, unsigned int irq, unsigned long fiqflags, void *dev_id)
 {
 	avm_fiq_registration_entry_t *reg_entry;
 	int ret = 0;
+	struct irq_desc *irq_desc = 0;
+
+	/* AVM
+	 * Linux 4 and the gic support irq domains which leads to virtual irq numbers
+	 * and a mapping on requesting the irq from the device tree.
+	 * Unfortunately the fastirq implementation does not support this feature yet.
+	 * As a workaround the hwirq number is used when a fastirq is requested.
+	 */
+	if (fiqflags & FIQ_HWIRQ) {
+		pr_info("[%s] Forcing HW-IRQ %u instead\n", __func__, irq);
+	} else {
+		irq_desc = irq_to_desc(irq);
+		if (irq_desc) {
+			pr_warn("[%s] Virtual IRQ numbers are not supported. Use HWIRQ (%lu) for requested IRQ (%u)\n",
+				__func__, irq_desc->irq_data.hwirq, irq);
+			irq = irq_desc->irq_data.hwirq;
+		} else {
+			pr_info("[%s] Using virtual IRQ (%u)\n", __func__, irq);
+		}
+	}
 
 	mutex_lock(&avm_fiq_lock);
 	DBG_TRC("%s: cpu=%d irq=%u dev_id=%p\n", __func__, cpu, irq, dev_id);
@@ -477,10 +504,9 @@ extern void __iomem *DIST_BASE;
 
 static volatile int tz_interrupt_handler(unsigned int intNr)
 {
-#ifndef CONFIG_AVM_FASTIRQ_TZ
+#ifdef CONFIG_AVM_FASTIRQ_TZ
+#ifdef CONFIG_AVM_FASTIRQ_OPTEE
 	return IRQ_NONE;
-#elif !defined(CONFIG_AVM_TZ_TYPE_QCA_RTE)
-	return IRQ_HANDLED;
 #else
 	/*--- We have a TZ FIQ->Hand it to TZ by SMC ---*/
 	register u32 r0 asm("r0");
@@ -515,9 +541,13 @@ static volatile int tz_interrupt_handler(unsigned int intNr)
 #if defined(FIQ_STATISTIC)
 	atomic_set(&reg_entry->busy, 0);
 	fiq_stat(&reg_entry->statistic, tstart, avm_get_cycles());
-#endif /*--- #if defined(FIQ_STATISTIC) ---*/
+#endif/*--- #if defined(FIQ_STATISTIC) ---*/
+
 	return IRQ_HANDLED;
 #endif
+#else/*--- #ifdef CONFIG_AVM_FASTIRQ_TZ ---*/
+	return IRQ_NONE;
+#endif/*--- #else ---*//*--- #ifdef CONFIG_AVM_FASTIRQ_TZ ---*/
 }
 
 /*
@@ -525,41 +555,26 @@ static volatile int tz_interrupt_handler(unsigned int intNr)
  */
 void avm_mask_all_fiqs_down(unsigned int fiq_prio, unsigned long *restore_PMR, unsigned long flags)
 {
-	unsigned long mask = get_ICCPMR(IS_ATOMIC);
-	*restore_PMR = mask;
-
-	set_ICCPMR(((mask <= fiq_prio) ? mask : fiq_prio), IS_ATOMIC);
+	*restore_PMR = get_ICCPMR(IS_ATOMIC);
+	set_ICCPMR(fiq_prio, IS_ATOMIC);
 }
 EXPORT_SYMBOL(avm_mask_all_fiqs_down);
 
 void avm_unmask_all_fiqs_up(unsigned long restore_PMR, unsigned long flags)
 {
-	unsigned long mask = get_ICCPMR(IS_ATOMIC);
-
-	set_ICCPMR(((mask <= restore_PMR) ? restore_PMR : mask), IS_ATOMIC);
+	set_ICCPMR(restore_PMR, IS_ATOMIC);
 }
 EXPORT_SYMBOL(avm_unmask_all_fiqs_up);
 
-/* You definitely need to know what you are doing here ... ;-) */
-void avm_bust_mask(unsigned int mask, unsigned long flags)
+unsigned int avm_secmon_fiqhandler_prepare(void);
+void avm_secmon_fiqhandler_cleanup(unsigned int mvbar);
+static void avm_fiq_high_level_handler(struct pt_regs *regs, unsigned int intNr, unsigned int userRef)
 {
-	set_ICCPMR(mask, IS_ATOMIC);
-}
-EXPORT_SYMBOL(avm_bust_mask);
-
-static void avm_fiq_high_level_handler(struct pt_regs *regs, unsigned long restore_PMR, unsigned int intNr, unsigned int userRef)
-{
-	unsigned int ref = 0;
-	bool enter_nmi;
-#ifdef CONFIG_AVM_TZ_TYPE_QCA_RTE
-	unsigned long saved_PMR = 0;
+#ifdef CONFIG_AVM_FIQ_PREEMPTION
+	unsigned int mvbar = 0;
 #endif
 
-	enter_nmi = NMI_BITS >= 4 || !in_nmi();
-	if (enter_nmi)
-		nmi_enter();
-
-#ifdef CONFIG_AVM_TZ_TYPE_QCA_RTE
+#ifdef CONFIG_AVM_FASTIRQ_TZ
 	/*
 	 * Nur das 1-N Modell des GICs funktioniert. Das Signal wird also zurückgenommen, wenn der erste Core ACKed.
 	 * Also schauen wir erstmal nur in das Highest Pending Register. Wenn dieses den WD enthält, ACK überspringen,
@@ -567,7 +582,7 @@ static void avm_fiq_high_level_handler(struct pt_regs *regs, unsigned long resto
 	 * sonst ganz normal ACK und am Ende End of Interrupt.
 	 */
 	intNr = avm_gic_fiq_get_ICCHPIR() & 0x3FF;
-	if (!is_wdt_int(intNr)) {
+	if (intNr != AVM_IRQ_WD) {
 		/**
 		 * Sollten wir keinen WD im Highest Pending gelesen haben, könnte der anliegende FIQ dennoch bis zum ACK
 		 * vom WD verdrängt werden. Lesen des ICCHPIR friert den GIC nicht ein, wir haben keine Garantie, dass wir
@@ -576,7 +591,7 @@ static void avm_fiq_high_level_handler(struct pt_regs *regs, unsigned long resto
 		 * intNr den abzuarbeitenden Interrupt.
 		 */
 		intNr = get_ICCIAR(IS_ATOMIC) & 0x3FF;
-		if (is_wdt_int(intNr)) {
+		if (intNr == AVM_IRQ_WD) {
 			/* Interrupt Pending löschen */
 			set_ICDICPR(intNr, 1, IS_ATOMIC);
 			/* Interrupt beenden */
@@ -587,8 +602,9 @@ static void avm_fiq_high_level_handler(struct pt_regs *regs, unsigned long resto
 		}
 	}
 
-	avm_mask_all_fiqs_down(FIQ_PRIO_MONITOR, &saved_PMR, 0);
-	local_fiq_enable();
+	if (intNr == AVM_IRQ_WD) {
+		atomic_set(&in_wdt_handling, 1);
+	}
 #else
 	intNr = intNr & 0x3FF;
 #endif
@@ -600,83 +616,123 @@ static void avm_fiq_high_level_handler(struct pt_regs *regs, unsigned long resto
 #if defined(FIQ_STATISTIC)
 			unsigned long tstart = avm_get_cycles();
 #endif/*--- #if defined(FIQ_STATISTIC) ---*/
-			unsigned long void_PMR = 0;
 
 			atomic_set(&reg_entry->busy, 1);
-			avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)reg_entry, intNr);
 
-			set_fiq_regs(regs);
+			/*
+			 * Beim Crashhandling auf Broadcom gibt es zwei Fälle:
+			 *
+			 * 1. Das Einsammeln der Backtraces wird durch den
+			 *    Watchdog synchronisiert und die Monitor-FIQ
+			 *    werden aus dem Watchdog-FIQ heraus ausgelöst.
+			 *    In diesem Fall wollen wir uns nicht den Kontext
+			 *    des Watchdogs speichern. Wir wollen den Kontext
+			 *    den der Watchdog gespeichert hat behalten.
+			 *
+			 * 2. Der Monitor-FIQ wird direkt von der crashenden
+			 *    CPU ausgelöst. In diesem Fall wollen wir den
+			 *    Kontext, den der Monitor-FIQ durchschlagen hat,
+			 *    haben.
+			 *
+			 *    Die Unterscheidung beider Fälle geschieht mit
+			 *    Hilfe von 'in_wdt_handling'.
+			 */
+
+			/*--- Watchdog Kontext beim Monitor-Trigger aussparen ---*/
+			if (likely((intNr < AVM_IRQ_MONITOR_START) ||
+				   (intNr >= (AVM_IRQ_MONITOR_START + num_possible_cpus())) ||
+				   !atomic_read(&in_wdt_handling))) {
+				set_fiq_regs(regs);
+			}
+
+			WARN_ON(get_fiq_regs() == NULL);
 
 			atomic_inc(&reg_entry->count);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+			avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)reg_entry, intNr);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
-			__this_cpu_write(recursion_depth, (__this_cpu_read(recursion_depth) + 1));
-			if (__this_cpu_read(recursion_depth) >= 2) {
-				__this_cpu_write(fiq_fiq_preemptions, (__this_cpu_read(fiq_fiq_preemptions) + 1));
+			__this_cpu_inc(recursion_depth);
+			if (__this_cpu_read(recursion_depth) == 2) {
+				__this_cpu_inc(fiq_fiq_preemptions);
 			}
-
-			/* alte Trustzone ==> keine FIQ Preemption! */
-			if (!IS_ENABLED(CONFIG_AVM_FASTIRQ_TZ) || (avm_tz_supported_features() & AVM_TZ_FEAT_FIQ_PREEMPT)) {
+#ifdef CONFIG_AVM_FIQ_PREEMPTION
+#ifdef CONFIG_AVM_FASTIRQ_TZ
+#ifndef CONFIG_AVM_FASTIRQ_OPTEE
+			if (version >= 10000 /* 50002000 */) // alte Trustzone ==> keine FIQ Preemption!
+#endif
+			{
 				if ((__this_cpu_read(recursion_depth) - 1) == 0) {
-					avm_secmon_fiqhandler_install(ref);
+					avm_secmon_fiqhandler_install(mvbar);
 				}
 
-				if (!is_wdt_int(intNr))
-					avm_unmask_all_fiqs_up(reg_entry->prio, 0);
+				if (intNr != AVM_IRQ_WD)
+				{
+#ifdef CONFIG_AVM_FASTIRQ_OPTEE
+					//TODO avm_unmask_all_fiqs_up();
+#else
+					local_fiq_enable();
+#endif
+				}
 			}
-
+#endif
+#endif
 			(reg_entry->fiq_handler)((int)intNr, reg_entry->ref);
 
-			/* alte Trustzone ==> keine FIQ Preemption! */
-			if (!IS_ENABLED(CONFIG_AVM_FASTIRQ_TZ) || (avm_tz_supported_features() & AVM_TZ_FEAT_FIQ_PREEMPT)) {
-				if (!is_wdt_int(intNr))
-					avm_mask_all_fiqs_down(FIQ_PRIO_MONITOR, &void_PMR, 0);
-
+#ifdef CONFIG_AVM_FIQ_PREEMPTION
+#ifdef CONFIG_AVM_FASTIRQ_TZ
+#ifndef CONFIG_AVM_FASTIRQ_OPTEE
+			if (version >= 10000) // alte Trustzone ==> keine FIQ Preemption!
+#endif
+#endif
+			{
+				if (intNr != AVM_IRQ_WD)
+				{
+#ifdef CONFIG_AVM_FASTIRQ_OPTEE
+					//TODO avm_ask_all_fiqs_down();
+#else
+					local_fiq_disable();
+#endif
+				}
 				if ((__this_cpu_read(recursion_depth) - 1) == 0) {
-					avm_secmon_fiqhandler_uninstall(ref);
+					avm_secmon_fiqhandler_uninstall(mvbar);
 				}
 			}
+#endif
+			__this_cpu_dec(recursion_depth);
 
-			__this_cpu_write(recursion_depth, (__this_cpu_read(recursion_depth) - 1));
-
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 			avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)reg_entry, intNr);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 			atomic_set(&reg_entry->busy, 0);
-
 #if defined(FIQ_STATISTIC)
 			fiq_stat(&reg_entry->statistic, tstart, avm_get_cycles());
 #endif/*--- #if defined(FIQ_STATISTIC) ---*/
-
 		} else if (tz_interrupt_handler(intNr) == IRQ_NONE) {
-			pr_err("%s: BAD TZ-FIRQ CALL unhandled with ID=%u\n", __func__, intNr);
 			atomic_inc(&reg_entry->unhandled_count);
 			/*--- avm_gic_fiq_raise_irq(intNr); ---*/
-		} else {
-			pr_debug("%s: BAD TZ-FIRQ CALL handled with ID=%u\n", __func__, intNr);
 		}
 	} else {
 		if (intNr <= 15) {
-			if (avm_rte_ipi_handle(intNr, regs) != IRQ_HANDLED) {
-				dsb();
-				pr_err("%s: inval IPI irq=%u\n", __func__, intNr);
-			}
+			dsb();
+			pr_err("%s: inval IPI irq=%u\n", __func__, intNr);
+			/*--- writel_relaxed( ((1 << ((intNr >> 10) & 0x7)) << 16) | (1 << 15) | (intNr & 0xF), DIST_BASE + GIC_DIST_SOFTINT ); ---*/
 		} else {
 			// 1023 is the spurious interrupt number
 			if (intNr != 1023 && intNr != 1022) {
 				pr_err("%s: invalid firq=%u\n", __func__, intNr);
 			}
-			__this_cpu_write(spurious_count, (__this_cpu_read(spurious_count) + 1));
+			__this_cpu_inc(spurious_count);
 		}
 	}
 
-#ifdef CONFIG_AVM_TZ_TYPE_QCA_RTE
-	local_fiq_disable();
-	avm_unmask_all_fiqs_up(saved_PMR, 0);
-
-	if (!is_wdt_int(intNr))
+#ifdef CONFIG_AVM_FASTIRQ_TZ
+	if (intNr == AVM_IRQ_WD) {
+		atomic_set(&in_wdt_handling, 0);
+	} else {
 		set_ICCEOIR(intNr, IS_ATOMIC);
+	}
 #endif
-
-	if (enter_nmi)
-		nmi_exit();
 }
 
 /*------------------------------------------------------------------------------------------*/
@@ -692,12 +748,18 @@ int avm_fiq_setup(void)
 {
 	int ret;
 	int cpu;
-	char tz_version[AVM_TZ_VERSION_SIZE] __maybe_unused;
 
-	if (IS_ENABLED(CONFIG_AVM_FASTIRQ_TZ) && !(avm_tz_supported_features() & AVM_TZ_FEAT_FIQ)) {
+//        firq_spin_lock_init(&wd_mask_lock);
+
+#ifdef CONFIG_AVM_FASTIRQ_TZ
+#ifdef CONFIG_AVM_FASTIRQ_OPTEE
+#else
+	if (avm_get_tz_version(&version, &modified)) {
 		pr_err("FIQ Handler not installed! QCA TZ\n");
 		return -ENODEV;
 	}
+#endif
+#endif
 
 	mutex_lock(&avm_fiq_lock);
 
@@ -732,33 +794,41 @@ int avm_fiq_setup(void)
 		per_cpu(avm_fiq_task, cpu)         = task_info;
 		per_cpu(avm_fiq_registration, cpu) = registration;
 
-				per_cpu(fiq_fiq_preemptions, cpu) = 0;
-				per_cpu(spurious_count, cpu) = 0;
+		per_cpu(fiq_fiq_preemptions, cpu) = 0;
+		per_cpu(spurious_count, cpu) = 0;
 	}
 
 	on_each_cpu(avm_fiq_setup_helper, avm_fiq_high_level_handler, true);
 	avm_fiq_stacks = (unsigned int)(avm_fiq_stack_array);
 
 #ifdef CONFIG_AVM_FASTIRQ_TZ
+	avm_tz_set_fiq_handler(0, 0);
+#ifndef CONFIG_AVM_FASTIRQ_OPTEE
 	on_each_cpu(avm_tz_disable_fiq_handling_in_linux, (void *) 0, 1);
+#endif
 #endif
 	on_each_cpu(avm_fiq_prepare_vector, NULL, true);
 	avm_set_fiq_handler(avm_fiq_handler, &avm_fiq_handler_end - (unsigned char *)avm_fiq_handler);
-#ifdef CONFIG_AVM_FASTIRQ_TZ
-	avm_tz_set_fiq_handler(&jump_into_linux, (void *)virt_to_phys(&avm_fiqhandler_regsave));
-#endif
 	on_each_cpu(avm_fiq_finish_vector, NULL, true);
 
 #ifdef CONFIG_AVM_FASTIRQ_TZ
+	avm_tz_set_fiq_handler(&jump_into_linux, (void *)virt_to_phys(&avm_fiqhandler_regsave));
+#ifdef CONFIG_AVM_FASTIRQ_OPTEE
+    pr_info("[AVM_FIQ] (Version %s)(OPTEE %d)\n", AVM_FIQ_VERSION, version);
+#else
 	on_each_cpu(avm_tz_enable_fiq_handling_in_linux, (void *) 0, 1);
 
-	if (avm_get_tz_version(tz_version, AVM_TZ_VERSION_SIZE)) {
-		pr_info("[AVM_FIQ] (Version %s)(TZ %s)\n", "1.0", tz_version);
+	// Alloc buffer to retriev tz log
+	avm_tz_log_init();
+
+	if (modified) {
+		pr_info("[AVM_FIQ] (Version %s)(TZ %dM)\n", AVM_FIQ_VERSION, version);
 	} else {
-		pr_info("[AVM_FIQ] (Version %s)\n", "1.0");
+		pr_info("[AVM_FIQ] (Version %s)(TZ %d)\n", AVM_FIQ_VERSION, version);
 	}
+#endif
 #else
-	pr_info("[AVM_FIQ] (Version %s)\n", "1.0");
+	pr_info("[AVM_FIQ] (Version %s)\n", AVM_FIQ_VERSION);
 #endif
 
 	mutex_unlock(&avm_fiq_lock);
@@ -850,19 +920,19 @@ static void avm_fiq_setup_helper(void *handler)
 	stackStart--;
 	*stackStart-- = (unsigned int)avm_gic_fiq_dist_base();
 	*stackStart-- = (unsigned int)avm_gic_fiq_cpu_base();
-	*stackStart-- = (unsigned int)handler;
+	*stackStart-- = (unsigned int)avm_fiq_high_level_handler;
 	*stackStart   = (unsigned int)registrationStart;
 
 	taskStructStart->stack = __get_cpu_var(avm_fiq_stack); /*--- taskStruct enthaelt pointer auf stack-page! ---*/
-	set_task_stack_end_magic(taskStructStart);
-	set_fiq_banked(stackStart, avm_gic_fiq_cpu_base(), registrationStart, handler);
+
+	set_fiq_banked(stackStart, avm_gic_fiq_cpu_base(), registrationStart, avm_fiq_high_level_handler);
 	avm_fiq_stack_array[CPU_NR] = stackStart;
 	avm_fiq_registrations[CPU_NR] = registrationStart;
 }
 
 static void avm_fiq_prepare_vector(void *handler)
 {
-	pr_info("[AVM_FIQ] FIQ disabled on CPU%d to install new vector!\n", raw_smp_processor_id());
+	pr_info("[AVM_FIQ] FIQ disabled on CPU%d to install new vector!", raw_smp_processor_id());
 	local_fiq_disable();
 }
 
@@ -878,12 +948,12 @@ static void avm_set_fiq_handler(void *start, unsigned int length)
 
 	flush_icache_range((unsigned long)vectors_page + 0x1c, (unsigned long)vectors_page + 0x1c + length);
 
-	pr_info("[AVM_FIQ] Vector installed!\n");
+	pr_info("[AVM_FIQ] Vector installed!");
 }
 
 static void avm_fiq_finish_vector(void *handler)
 {
-	pr_info("[AVM_FIQ] FIQ enabled again on CPU%d!\n", raw_smp_processor_id());
+	pr_info("[AVM_FIQ] FIQ enabled again on CPU%d!", raw_smp_processor_id());
 	__flush_icache_all();
 	local_fiq_enable();
 }
@@ -893,81 +963,83 @@ static void avm_fiq_finish_vector(void *handler)
  */
 #define read_special(r) ({				\
 	u32 __val;					\
-	asm volatile(					\
-		".arch armv7-a\n"			\
-		".arch_extension  virt\n"		\
-		"mrs %0, " __stringify(r)		\
-		: "=r" (__val)				\
-		:					\
-		: "memory", "cc");			\
+	asm volatile(                                   \
+		".arch armv7-a         \n"              \
+		".arch_extension  virt \n"              \
+		"mrs %0, " __stringify(r)               \
+		: "=r" (__val)                          \
+		:                                       \
+		: "memory", "cc");                      \
 		__val;					\
 })
 
-#define COPY_OTHER_BANKED_REGISTER(regs, mode) ({			\
-	asm volatile("push   {r4, r5, r6}\n"				\
-			"mov    r4, %0\n"				\
-			"mrs    r5, cpsr\n"				\
-			"bic    r6, r5, #31\n"				\
-			"orr    r6, r6, #"#mode "\n"			\
-			"orr	r6, r6, #0xC0\n"			\
-			"msr    cpsr_c, r6\n"				\
-			"stmia  r4, {r8,r9,r10,r11,r12,r13,r14}\n"	\
-			"nop\n"						\
-			"msr    cpsr_c, r5\n"				\
-			"pop    {r4, r5, r6}\n"				\
-			:						\
-			: "r" (&(regs)->ARM_r8)				\
-			: "memory", "cc"				\
-	);								\
-})									\
+#define COPY_OTHER_BANKED_REGISTER(regs, mode) \
+	do { \
+		asm volatile("push   {r4, r5, r6}                 \n"		\
+				"mov    r4, %0                           \n"    \
+				"mrs    r5, cpsr                         \n"    \
+				"bic    r6, r5, #31                      \n"    \
+				"orr    r6, r6, #"#mode "                \n"    \
+				"msr    cpsr, r6                         \n"    \
+				"stmia  r4, {r8,r9,r10,r11,r12,r13,r14}  \n"    \
+				"nop                                     \n"    \
+				"msr    cpsr, r5                         \n"    \
+				"pop    {r4, r5, r6}                     \n"    \
+				:                                               \
+				: "r" (&(regs)->ARM_r8)                         \
+				: "memory", "cc"                                \
+				);						\
+	} while (0)
 
-#define COPY_OTHER_BANKED_REGISTER2(regs, mode) ({			\
-	asm volatile("push   {r4, r5, r6}\n"				\
-			"mov    r4, %0\n"				\
-			"mrs    r5, cpsr\n"				\
-			"bic    r6, r5, #31\n"				\
-			"orr    r6, r6, #"#mode "\n"			\
-			"orr	r6, r6, #0xC0\n"			\
-			"msr    cpsr_c, r6\n"				\
-			"stmia  r4, {sp,lr}\n"				\
-			"nop\n"						\
-			"msr    cpsr_c, r5\n"				\
-			"pop    {r4, r5, r6}\n"				\
-			:						\
-			: "r" (&(regs)->ARM_sp)				\
-			: "memory", "cc"				\
-	);								\
-})									\
+#define COPY_OTHER_BANKED_REGISTER2(regs, mode) \
+	do { \
+		asm volatile("push   {r4, r5, r6}                     \n"	\
+				"mov    r4, %0                           \n"    \
+				"mrs    r5, cpsr                         \n"    \
+				"bic    r6, r5, #31                      \n"    \
+				"orr    r6, r6, #"#mode "                \n"    \
+				"msr    cpsr, r6                         \n"    \
+				"stmia  r4, {sp,lr}                      \n"    \
+				"nop                                     \n"    \
+				"msr    cpsr, r5                         \n"    \
+				"pop    {r4, r5, r6}                     \n"    \
+				:                                               \
+				: "r" (&(regs)->ARM_sp)                         \
+				: "memory", "cc"                                \
+			);							\
+	} while (0)
 
 /*
  * um USER-Register zu lesen, stm-"dach" verwendet werden
  */
-#define COPY_USER_BANKED_REGISTER(regs) ({				\
-	asm volatile("push   {r4, r5, r6}\n"				\
-			"mov    r4, %0\n"				\
-			"mrs    r5, cpsr\n"				\
-			"bic    r6, r5, #31\n"				\
-			"orr    r6, r6, #19\n"				\
-			"msr    cpsr, r6\n"				\
-			"stmia  r4, {r0-lr}^;\n"			\
-			"nop\n"						\
-			"msr    cpsr, r5\n"				\
-			"pop    {r4, r5, r6}\n"				\
-			:						\
-			: "r" (&(regs)->ARM_r0)				\
-			: "memory", "cc"				\
-	);								\
-})									\
+#define COPY_USER_BANKED_REGISTER(regs) \
+	do { \
+		asm volatile("push   {r4, r5, r6}                     \n"		\
+					"mov    r4, %0                           \n"    \
+					"mrs    r5, cpsr                         \n"    \
+					"bic    r6, r5, #31                      \n"    \
+					"orr    r6, r6, #19                      \n"    \
+					"msr    cpsr, r6                         \n"    \
+					"stmia  r4, {r0-lr}^;                    \n"    \
+					"nop                                     \n"    \
+					"msr    cpsr, r5                         \n"    \
+					"pop    {r4, r5, r6}                     \n"    \
+					:                                               \
+					: "r" (&(regs)->ARM_r0)                         \
+					: "memory", "cc"                                \
+				);							\
+	} while (0)
 
-#define COPY_USER_BANKED_REGISTER2(regs) ({				\
-	asm volatile("mov    r4, %0\n"					\
-			"stmia  r4, {sp,lr}^;\n"			\
-			"nop\n"						\
-			:						\
-			: "r" (&(regs)->ARM_sp)				\
-			: "memory", "cc"				\
-	);								\
-})									\
+#define COPY_USER_BANKED_REGISTER2(regs) \
+	do {									\
+		asm volatile("mov    r4, %0                           \n"	\
+				"stmia  r4, {sp,lr}^;                    \n"    \
+				"nop                                     \n"    \
+				:                                               \
+				: "r" (&(regs)->ARM_sp)                         \
+				: "memory", "cc"                                \
+				);						\
+	} while (0)
 
 /**
  * lese banked fiq-register aus SVC-Mode
@@ -990,17 +1062,13 @@ void copy_banked_regs(struct pt_regs *regs, const struct pt_regs *org_regs)
 {
 	unsigned int mode;
 
-	/* TODO: reintroduce it as soon as this function is again only called
-	 *       from FIQ-context
-	 * BUG_ON(is_cpu_mode_fiq() == 0);
-	 */
+	BUG_ON(is_cpu_mode_fiq() == 0);
 
 	memcpy(regs, org_regs, sizeof(struct pt_regs));
 	mode = processor_mode(regs);
 
 	if (mode == SVC_MODE) {
-		 /*---Kernel-sp fuer current-thread-struct  ---*/
-		COPY_OTHER_BANKED_REGISTER2(regs, 19);
+		COPY_OTHER_BANKED_REGISTER2(regs, 19);  /*---Kernel-sp fuer current-thread-struct  ---*/
 	} else if (mode == ABT_MODE) {
 		COPY_OTHER_BANKED_REGISTER2(regs, 23);
 	} else if (mode == IRQ_MODE) {
@@ -1008,21 +1076,9 @@ void copy_banked_regs(struct pt_regs *regs, const struct pt_regs *org_regs)
 	} else if (mode == UND_MODE) {
 		COPY_OTHER_BANKED_REGISTER2(regs, 27);
 	} else if (mode == FIQ_MODE) {
-		/* in the according ptregs-structure on the separate FIQ stack
-		 * the stored SP of the underlying interrupted FIQ function
-		 * includes two additional positions (PC and R0_orig) from the
-		 * interrupting assembler routine. These two positions don't
-		 * belong to the underlying function and would confuse the
-		 * UNWIND algorithm in case of a crash, because they don't
-		 * have any link to the code of the underlying interrupted
-		 * function! Fix it here by adjusting the SP!
-		 * We should move it however to the assembler routine,
-		 * please refer to avm_fiqasm.S.
-		 */
-		regs->ARM_sp += 8;
+		return;
 	} else if (user_mode(regs)) {
-		/*--- sp und lr vom user-process ---*/
-		COPY_USER_BANKED_REGISTER2(regs);
+		COPY_USER_BANKED_REGISTER2(regs);    /*--- sp und lr vom user-process ---*/
 	}
 }
 
@@ -1034,17 +1090,13 @@ void copy_banked_regs_full(struct pt_regs *regs, const struct pt_regs *org_regs)
 {
 	unsigned int mode;
 
-	/* TODO: reintroduce it as soon as this function is again only called
-	 *       from FIQ-context
-	 * BUG_ON(is_cpu_mode_fiq() == 0);
-	 */
+	//BUG_ON(is_cpu_mode_fiq() == 0);
 
 	memcpy(regs, org_regs, sizeof(struct pt_regs));
 	mode = processor_mode(regs);
 
 	if (mode == SVC_MODE) {
-		 /*---Kernel-sp fuer current-thread-struct  ---*/
-		COPY_OTHER_BANKED_REGISTER(regs, 19);
+		COPY_OTHER_BANKED_REGISTER(regs, 19);  /*---Kernel-sp fuer current-thread-struct  ---*/
 	} else if (mode == ABT_MODE) {
 		COPY_OTHER_BANKED_REGISTER(regs, 23);
 	} else if (mode == IRQ_MODE) {
@@ -1052,9 +1104,7 @@ void copy_banked_regs_full(struct pt_regs *regs, const struct pt_regs *org_regs)
 	} else if (mode == UND_MODE) {
 		COPY_OTHER_BANKED_REGISTER(regs, 27);
 	} else if (mode == FIQ_MODE) {
-		/* see comment in previous function copy_banked_regs
-		 */
-		regs->ARM_sp += 8;
+		return;
 	} else if (user_mode(regs)) {
 		COPY_USER_BANKED_REGISTER(regs);
 	}
@@ -1084,7 +1134,7 @@ void prepare_register_for_trap(struct pt_regs *regs, struct pt_regs **org_regs)
 		*org_regs = regs;
 	} else {
 		/*--- im Linux-OS-Modus ---*/
-		if (processor_mode(*org_regs) == FIQ_MODE) {
+		if (processor_mode(regs) == FIQ_MODE) {
 			/*--- ... aber da ist was komisches im FIQ passiert ---*/
 			memcpy(regs, *org_regs, sizeof(struct pt_regs));
 			copy_banked_fiqregs(regs);
@@ -1116,6 +1166,7 @@ struct thread_info *current_thread_info_depend_on_context(struct pt_regs *regs)
 	return current_thread_info();
 }
 #if defined(CONFIG_PROC_FS)
+#define local_print(m, args ...) { if (m) seq_printf(m, args); else pr_err(args); }
 
 /**
  */
@@ -1123,25 +1174,24 @@ static int fiq_proc_stat(struct seq_file *m, void *data __maybe_unused)
 {
 	int cpu, irq, nr_ints = avm_gic_fiq_nr_ints();
 	unsigned long unhandled_count = 0;
-	char line[256];
+	char txtbuf[256];
 	char txtstat[128];
+	char *ptxt;
+	unsigned int written, len;
 	unsigned long consume_promille[NR_CPUS];
-	bool lock = !!m;
-	struct semi_seq sseq;
 
-	if (lock)
+	if (m)
 		mutex_lock(&avm_fiq_lock);
-
-	if (!m)
-		m = sseq_create(&sseq, KERN_ERR, line, sizeof(line));
-
-	seq_printf(m, "%8s", "");
+	ptxt = txtbuf, len = sizeof(txtbuf);
+	written = snprintf(ptxt, len, "%8s", "");
+	written = min(written, len); ptxt += written, len -= written;
 
 	for_each_possible_cpu(cpu) {
 		consume_promille[cpu] = 0;
-		seq_printf(m, "%10s%u", "CPU", cpu);
+		written = snprintf(ptxt, len, "%11s%u", "CPU", cpu);
+		written = min(written, len); ptxt += written, len -= written;
 	}
-	sseq_puts(m, "\n");
+	local_print(m, "%s\n", txtbuf);
 
 	for (irq = 0; irq < nr_ints; irq++) {
 		char *name = "";
@@ -1171,47 +1221,52 @@ static int fiq_proc_stat(struct seq_file *m, void *data __maybe_unused)
 		if (set == 0) {
 			continue;
 		}
-
-		seq_printf(m, "%8u: ", irq);
+		ptxt = txtbuf, len = sizeof(txtbuf);
+		written = snprintf(ptxt, len, "%8u:", irq);
+		written = min(written, len); ptxt += written, len -= written;
 		for (cpu = 0; cpu < num_possible_cpus(); cpu++) {
 			avm_fiq_registration_entry_t *reg_entry = &(avm_fiq_registrations[cpu][irq]);
 
-			seq_printf(m, "%10u ", atomic_read(&reg_entry->count));
+			written = snprintf(ptxt, len, "%11u ", atomic_read(&reg_entry->count));
+			written = min(written, len); ptxt += written, len -= written;
 		}
-		seq_printf(m, " %-14s %c %s", name, busy ? '*' : ' ', txtstat);
-
-		if (unhandled_count)
-			seq_printf(m, "unhandled: %lu", unhandled_count);
-
-		sseq_puts(m, "\n");
+		written = snprintf(ptxt, len, "\t%-14s %c %s", name, busy ? '*' : ' ', txtstat);
+		written = min(written, len); ptxt += written, len -= written;
+		if (unhandled_count) {
+			written = snprintf(ptxt, len, "unhandled: %lu", unhandled_count);
+			written = min(written, len); ptxt += written, len -= written;
+		}
+		local_print(m, "%s\n", txtbuf);
 	}
 
-	avm_rte_ipi_show_list(m, 8, true);
-
-	seq_puts(m, "preempts: ");
-
-	for_each_possible_cpu(cpu)
-		seq_printf(m, "%10u ", per_cpu(fiq_fiq_preemptions, cpu));
-
-	sseq_puts(m, "\n");
-
-	seq_puts(m, "spurious: ");
-
-	for_each_possible_cpu(cpu)
-		seq_printf(m, "%10u ", per_cpu(spurious_count, cpu));
-
-	sseq_puts(m, "\n");
-
+	ptxt = txtbuf, len = sizeof(txtbuf);
+	written = snprintf(ptxt, len, "preempts:");
+	written = min(written, len); ptxt += written, len -= written;
+	for_each_possible_cpu(cpu) {
+		written = snprintf(ptxt, len, "%11u ", per_cpu(fiq_fiq_preemptions, cpu));
+		written = min(written, len); ptxt += written, len -= written;
+	}
+	local_print(m, "%s\n", txtbuf);
+	ptxt = txtbuf, len = sizeof(txtbuf);
+	written = snprintf(ptxt, len, "spurious:");
+	written = min(written, len); ptxt += written, len -= written;
+	for_each_possible_cpu(cpu) {
+		written = snprintf(ptxt, len, "%11u ", per_cpu(spurious_count, cpu));
+		written = min(written, len); ptxt += written, len -= written;
+	}
+	local_print(m, "%s\n", txtbuf);
 #if defined(FIQ_STATISTIC)
-	seq_puts(m, "  consum: ");
-
-	for_each_possible_cpu(cpu)
-		seq_printf(m, "%8lu.%lu ", consume_promille[cpu] / 10, consume_promille[cpu] % 10);
-
-	sseq_puts(m, "\n");
+	ptxt = txtbuf, len = sizeof(txtbuf);
+	written = snprintf(ptxt, len, "  consum:");
+	written = min(written, len); ptxt += written, len -= written;
+	for_each_possible_cpu(cpu) {
+		written = snprintf(ptxt, len, "%9lu.%lu ", consume_promille[cpu] / 10, consume_promille[cpu] % 10);
+		written = min(written, len); ptxt += written, len -= written;
+	}
+	local_print(m, "%s %%\n", txtbuf);
 #endif/*--- #if defined(FIQ_STATISTIC) ---*/
 
-	if (lock)
+	if (m)
 		mutex_unlock(&avm_fiq_lock);
 	return 0;
 }

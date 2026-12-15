@@ -1,26 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  *  of-thermal.c - Generic Thermal Management device tree support.
  *
  *  Copyright (C) 2013 Texas Instruments
  *  Copyright (C) 2013 Eduardo Valentin <eduardo.valentin@ti.com>
- *
- *
- *  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
- *
- *  This program is free software; you can redistribute it and/or modify
- *  it under the terms of the GNU General Public License as published by
- *  the Free Software Foundation; version 2 of the License.
- *
- *  This program is distributed in the hope that it will be useful, but
- *  WITHOUT ANY WARRANTY; without even the implied warranty of
- *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- *  General Public License for more details.
- *
- *  You should have received a copy of the GNU General Public License along
- *  with this program; if not, write to the Free Software Foundation, Inc.,
- *  59 Temple Place, Suite 330, Boston, MA 02111-1307 USA.
- *
- * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  */
 #include <linux/thermal.h>
 #include <linux/slab.h>
@@ -30,8 +13,6 @@
 #include <linux/err.h>
 #include <linux/export.h>
 #include <linux/string.h>
-#include <linux/thermal.h>
-#include <avm/power/power.h>
 
 #include "thermal_core.h"
 
@@ -111,17 +92,6 @@ static int of_thermal_set_trips(struct thermal_zone_device *tz,
 		return -EINVAL;
 
 	return data->ops->set_trips(data->sensor_data, low, high);
-}
-
-static int of_thermal_panic_notify(struct thermal_zone_device *tz)
-{
-	struct __thermal_zone *data = tz->devdata;
-
-	if ((data->ops->panic_notify) &&
-			(data->mode != THERMAL_DEVICE_DISABLED))
-		data->ops->panic_notify(data->sensor_data);
-
-	return 0;
 }
 
 /**
@@ -301,7 +271,7 @@ static int of_thermal_set_mode(struct thermal_zone_device *tz,
 	mutex_unlock(&tz->lock);
 
 	data->mode = mode;
-	thermal_zone_device_update(tz);
+	thermal_zone_device_update(tz, THERMAL_EVENT_UNSPECIFIED);
 
 	return 0;
 }
@@ -315,31 +285,6 @@ static int of_thermal_get_trip_type(struct thermal_zone_device *tz, int trip,
 		return -EDOM;
 
 	*type = data->trips[trip].type;
-
-	return 0;
-}
-
-static int of_thermal_activate_trip_type(struct thermal_zone_device *tz,
-			int trip, enum thermal_trip_activation_mode mode)
-{
-	struct __thermal_zone *data = tz->devdata;
-
-	if (trip >= data->ntrips || trip < 0)
-		return -EDOM;
-
-	/*
-	 * The configurable_hi and configurable_lo trip points can be
-	 * activated and deactivated.
-	 */
-
-	if (data->ops->set_trip_activate) {
-		int ret;
-
-		ret = data->ops->set_trip_activate(data->sensor_data,
-								trip, mode);
-		if (ret)
-			return ret;
-	}
 
 	return 0;
 }
@@ -460,7 +405,6 @@ thermal_zone_of_add_sensor(struct device_node *zone,
 	tz->sensor_data = data;
 
 	tzd->ops->get_temp = of_thermal_get_temp;
-	tzd->ops->panic_notify = of_thermal_panic_notify;
 	tzd->ops->get_trend = of_thermal_get_trend;
 
 	/*
@@ -473,26 +417,9 @@ thermal_zone_of_add_sensor(struct device_node *zone,
 	if (ops->set_emul_temp)
 		tzd->ops->set_emul_temp = of_thermal_set_emul_temp;
 
-	if (ops->set_trip_activate)
-		tzd->ops->set_trip_activate = of_thermal_activate_trip_type;
-
 	mutex_unlock(&tzd->lock);
 
 	return tzd;
-}
-
-#define CONVERT_TO_DEZI_CELSIUS(x) ((x)*10)
-
-int read_temp_callback(void *avm_power_handle, void *context, int *value)
-{
-	struct thermal_zone_device *tzd = context;
-	int ret;
-
-	ret = thermal_zone_get_temp(tzd, value);
-	if (!ret)
-		*value = CONVERT_TO_DEZI_CELSIUS(*value);
-
-	return ret;
 }
 
 /**
@@ -581,16 +508,6 @@ exit:
 	of_node_put(sensor_np);
 	of_node_put(np);
 
-/*
- * FIXME: Sensors use read_temp_callback that expects degrees Celsius,
- * which is used for qcoms tsens sensors. Typically, thermal framework
- * uses millidegrees Celsius.
- */
-#if !defined(CONFIG_MIPS)
-	if (!IS_ERR(tzd))
-		tzd->avm_power_handle = TemperaturSensorRegister(tzd->type,
-						read_temp_callback, tzd);
-#endif
 	return tzd;
 }
 EXPORT_SYMBOL_GPL(thermal_zone_of_sensor_register);
@@ -617,9 +534,6 @@ void thermal_zone_of_sensor_unregister(struct device *dev,
 
 	if (!dev || !tzd || !tzd->devdata)
 		return;
-
-	if (tzd->avm_power_handle)
-		TemperaturSensorDeregister(tzd->avm_power_handle);
 
 	tz = tzd->devdata;
 
@@ -797,11 +711,7 @@ static const char * const trip_types[] = {
 	[THERMAL_TRIP_ACTIVE]	= "active",
 	[THERMAL_TRIP_PASSIVE]	= "passive",
 	[THERMAL_TRIP_HOT]	= "hot",
-	[THERMAL_TRIP_CRITICAL]	= "critical_high",
-	[THERMAL_TRIP_CONFIGURABLE_HI] = "configurable_hi",
-	[THERMAL_TRIP_CONFIGURABLE_LOW] = "configurable_lo",
-	[THERMAL_TRIP_CRITICAL_LOW] = "critical_low",
-	[THERMAL_TRIP_AVM_HOT] = "avm_hot",
+	[THERMAL_TRIP_CRITICAL]	= "critical",
 };
 
 /**
@@ -946,7 +856,7 @@ __init *thermal_of_build_thermal_zone(struct device_node *np)
 	if (tz->ntrips == 0) /* must have at least one child */
 		goto finish;
 
-	tz->trips = kzalloc(tz->ntrips * sizeof(*tz->trips), GFP_KERNEL);
+	tz->trips = kcalloc(tz->ntrips, sizeof(*tz->trips), GFP_KERNEL);
 	if (!tz->trips) {
 		ret = -ENOMEM;
 		goto free_tz;
@@ -972,7 +882,7 @@ __init *thermal_of_build_thermal_zone(struct device_node *np)
 	if (tz->num_tbps == 0)
 		goto finish;
 
-	tz->tbps = kzalloc(tz->num_tbps * sizeof(*tz->tbps), GFP_KERNEL);
+	tz->tbps = kcalloc(tz->num_tbps, sizeof(*tz->tbps), GFP_KERNEL);
 	if (!tz->tbps) {
 		ret = -ENOMEM;
 		goto free_trips;

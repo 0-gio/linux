@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * This is a maximally equidistributed combined Tausworthe generator
  * based on code from GNU Scientific Library 1.5 (30 Jun 2004)
@@ -121,6 +122,7 @@ void prandom_seed_full_state(struct rnd_state __percpu *pcpu_state)
 		prandom_warmup(state);
 	}
 }
+EXPORT_SYMBOL(prandom_seed_full_state);
 
 #ifdef CONFIG_RANDOM32_SELFTEST
 static struct prandom_test1 {
@@ -333,7 +335,7 @@ struct siprand_state {
 	unsigned long v3;
 };
 
-static DEFINE_PER_CPU(struct siprand_state, net_rand_state);
+static DEFINE_PER_CPU(struct siprand_state, net_rand_state) __latent_entropy;
 
 /*
  * This is the core CPRNG function.  As "pseudorandom", this is not used
@@ -480,11 +482,11 @@ core_initcall(prandom_init_early);
 
 
 /* Stronger reseeding when available, and periodically thereafter. */
-static void prandom_reseed(unsigned long dontcare);
+static void prandom_reseed(struct timer_list *unused);
 
-static DEFINE_TIMER(seed_timer, prandom_reseed, 0, 0);
+static DEFINE_TIMER(seed_timer, prandom_reseed);
 
-static void prandom_reseed(unsigned long dontcare)
+static void prandom_reseed(struct timer_list *unused)
 {
 	unsigned long expires;
 	int i;
