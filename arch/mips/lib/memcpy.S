@@ -21,14 +21,13 @@
  * end of memory on some systems.  It's also a seriously bad idea on non
  * dma-coherent systems.
  */
-#if !defined(CONFIG_DMA_COHERENT) || !defined(CONFIG_DMA_IP27)
+#ifdef CONFIG_DMA_NONCOHERENT
 #undef CONFIG_CPU_HAS_PREFETCH
 #endif
 #ifdef CONFIG_MIPS_MALTA
 #undef CONFIG_CPU_HAS_PREFETCH
 #endif
 
-#include <linux/autoconf.h>
 #include <asm/asm.h>
 #include <asm/asm-offsets.h>
 #include <asm/regdef.h>
@@ -90,31 +89,6 @@
 9:	inst_reg, addr;				\
 	.section __ex_table,"a";		\
 	PTR	9b, handler;			\
-	.previous
-
-    .data
-bug_text1: .ascii __FILE__"\0"
-bug_text2: .ascii "memcpy\0"
-bug_text3: .ascii "invalid src-addr see: dst=a0 src=a1\0"
-
-/**--------------------------------------------------------------------------------**\
- * AVM: mbahr:
- * Grosses Problem: 
- * fuer memcpy und copy_from_user wird gleiche Funktion verwendet
- * die Load-Befehle werden mit Fixup-Exception-Handler "abgefangen"
- * diese duerfen aber nur bei User-Copy zuschlagen - und erfordern ein gesetztes
- * AT (entspricht src+len). Ein memcpy kann also je nach AT grosse Bereiche des Kernels zerschreiben, 
- * ohne das es sofort auffaellt.
- * Absicherung:
- * Als Indicator wird bei memcpy() initial AT auf zero gesetzt und dann ein 
- * BUG ausgeloest, wenn im Fixup-Exceptionhandler AT==zero 
-\**--------------------------------------------------------------------------------**/
-#define BUG_MEMCPY(dst, src, reg, line)  \
-    movz a0, dst, reg; \
-    movz a1, src, reg; \
-1:	teq zero, reg, 512; \
-	.section __bug_debug_table,"a";\
-	PTR	1b, bug_text1, line, bug_text2, bug_text3;\
 	.previous
 
 /*
@@ -182,15 +156,15 @@ bug_text3: .ascii "invalid src-addr see: dst=a0 src=a1\0"
 
 #ifdef CONFIG_CPU_LITTLE_ENDIAN
 #define LDFIRST LOADR
-#define LDREST  LOADL
+#define LDREST	LOADL
 #define STFIRST STORER
-#define STREST  STOREL
+#define STREST	STOREL
 #define SHIFT_DISCARD SLLV
 #else
 #define LDFIRST LOADL
-#define LDREST  LOADR
+#define LDREST	LOADR
 #define STFIRST STOREL
-#define STREST  STORER
+#define STREST	STORER
 #define SHIFT_DISCARD SRLV
 #endif
 
@@ -209,6 +183,14 @@ bug_text3: .ascii "invalid src-addr see: dst=a0 src=a1\0"
 #endif
 
 /*
+ * t6 is used as a flag to note inatomic mode.
+ */
+LEAF(__copy_user_inatomic)
+	b	__copy_user_common
+	 li	t6, 1
+	END(__copy_user_inatomic)
+
+/*
  * A combined memcpy/__copy_user
  * __copy_user sets len to 0 for success; else to an upper bound of
  * the number of uncopied bytes.
@@ -218,8 +200,9 @@ bug_text3: .ascii "invalid src-addr see: dst=a0 src=a1\0"
 LEAF(memcpy)					/* a0=dst a1=src a2=len */
 	move	v0, dst				/* return value */
 .L__memcpy:
-    move    AT, zero            /* AVM: mbahr: kernel space-indicator */
 FEXPORT(__copy_user)
+	li	t6, 0	/* not inatomic */
+__copy_user_common:
 	/*
 	 * Note: dst & src may be unaligned, len may be 0
 	 * Temps
@@ -252,7 +235,7 @@ FEXPORT(__copy_user)
 	 * src and dst are aligned; need to compute rem
 	 */
 .Lboth_aligned:
-	 SRL	t0, len, LOG_NBYTES+3    # +3 for 8 units/iter
+	 SRL	t0, len, LOG_NBYTES+3	 # +3 for 8 units/iter
 	beqz	t0, .Lcleanup_both_aligned # len < 8*NBYTES
 	 and	rem, len, (8*NBYTES-1)	 # rem = len % (8*NBYTES)
 	PREF(	0, 3*32(src) )
@@ -330,7 +313,7 @@ EXC(	STORE	t0, 0(dst),		.Ls_exc_p1u)
 	/*
 	 * src and dst are aligned, need to copy rem bytes (rem < NBYTES)
 	 * A loop would do only a byte at a time with possible branch
-	 * mispredicts.  Can't do an explicit LOAD dst,mask,or,STORE
+	 * mispredicts.	 Can't do an explicit LOAD dst,mask,or,STORE
 	 * because can't assume read-access to dst.  Instead, use
 	 * STREST dst, which doesn't require read access to dst.
 	 *
@@ -339,23 +322,16 @@ EXC(	STORE	t0, 0(dst),		.Ls_exc_p1u)
 	 * more instruction-level parallelism.
 	 */
 #define bits t2
-#ifdef CONFIG_MACH_FUSIV_MIPS1
-	beqz	len, .Ldone
-	nop
-	j	.Lcopy_bytes
-	nop
-#else
 	beqz	len, .Ldone
 	 ADD	t1, dst, len	# t1 is just past last byte of dst
 	li	bits, 8*NBYTES
 	SLL	rem, len, 3	# rem = number of bits to keep
 EXC(	LOAD	t0, 0(src),		.Ll_exc)
-	SUB	bits, bits, rem	# bits = number of bits to discard
+	SUB	bits, bits, rem # bits = number of bits to discard
 	SHIFT_DISCARD t0, t0, bits
 EXC(	STREST	t0, -1(t1),		.Ls_exc)
 	jr	ra
 	 move	len, zero
-#endif
 .Ldst_unaligned:
 	/*
 	 * dst is unaligned
@@ -367,28 +343,7 @@ EXC(	STREST	t0, -1(t1),		.Ls_exc)
 	 * Set match = (src and dst have same alignment)
 	 */
 #define match rem
-#ifdef CONFIG_MACH_FUSIV_MIPS1
-#define COPY_BYTE1(src,dst)			\
-EXC(	lbu	t4, 0(src), .Ll_exc);	\
-	SUB	len, len, 1;		\
-EXC(	 sb	t4, 0(dst), .Ls_exc_p1) \
-	ADD src, src, 1;		\
-	beqz	len, .Ldone;		\
-	ADD dst, dst,1;		\
-
-	ADD t2, zero,NBYTES
-	SUB t3, t2, t1			
-.Lcopy1:
-	COPY_BYTE1(src,dst)
-	SUB t3, t3 , 1
-	bne t3, zero, .Lcopy1 
-	nop
-
-	xor match, t0, t1
-	beqz	match, .Lboth_aligned
-	nop
-#else
-EXC(	LDFIRST	t3, FIRST(0)(src),	.Ll_exc)
+EXC(	LDFIRST t3, FIRST(0)(src),	.Ll_exc)
 	ADD	t2, zero, NBYTES
 EXC(	LDREST	t3, REST(0)(src),	.Ll_exc_copy)
 	SUB	t2, t2, t1	# t2 = number of bytes copied
@@ -400,12 +355,12 @@ EXC(	STFIRST t3, FIRST(0)(dst),	.Ls_exc)
 	ADD	dst, dst, t2
 	beqz	match, .Lboth_aligned
 	 ADD	src, src, t2
-#endif
+
 .Lsrc_unaligned_dst_aligned:
-	SRL	t0, len, LOG_NBYTES+2    # +2 for 4 units/iter
+	SRL	t0, len, LOG_NBYTES+2	 # +2 for 4 units/iter
 	PREF(	0, 3*32(src) )
 	beqz	t0, .Lcleanup_src_unaligned
-	 and	rem, len, (4*NBYTES-1)   # rem = len % 4*NBYTES
+	 and	rem, len, (4*NBYTES-1)	 # rem = len % 4*NBYTES
 	PREF(	1, 3*32(dst) )
 1:
 /*
@@ -415,61 +370,13 @@ EXC(	STFIRST t3, FIRST(0)(dst),	.Ls_exc)
  * are to the same unit (unless src is aligned, but it's not).
  */
 	R10KCBARRIER(0(ra))
-#ifdef CONFIG_MACH_FUSIV_MIPS1
-EXC( lbu 	t0, 0(src), .Ll_exc)
-EXC( lbu 	t4, 1(src), .Ll_exc_copy)
-EXC( lbu  t5, 2(src), .Ll_exc_copy)
-EXC( lbu  t6, 3(src), .Ll_exc_copy)
-	sll	t0 , 8
-	or	t0, t4
-	sll 	t0, 8
-	or	t0, t5
-	sll 	t0, 8
-	or	t0, t6
-	ADD src, src, 4
-EXC( lbu 	t1, 0(src), .Ll_exc_copy)
-EXC( lbu 	t4, 1(src), .Ll_exc_copy)
-EXC( lbu  t5, 2(src), .Ll_exc_copy)
-EXC( lbu  t6, 3(src), .Ll_exc_copy)
-	sll	t1 , 8
-	or	t1, t4
-	sll 	t1, 8
-	or	t1, t5
-	sll 	t1, 8
-	or	t1, t6
-	ADD src, src, 4
-EXC( lbu 	t2, 0(src), .Ll_exc_copy)
-EXC( lbu 	t4, 1(src), .Ll_exc_copy)
-EXC( lbu  t5, 2(src), .Ll_exc_copy)
-EXC( lbu  t6, 3(src), .Ll_exc_copy)
-	sll	t2 , 8
-	or	t2, t4
-	sll 	t2, 8
-	or	t2, t5
-	sll 	t2, 8
-	or	t2, t6
-	ADD src, src, 4
-EXC( lbu 	t3, 0(src), .Ll_exc_copy)
-EXC( lbu 	t4, 1(src), .Ll_exc_copy)
-EXC( lbu  t5, 2(src), .Ll_exc_copy)
-EXC( lbu  t6, 3(src), .Ll_exc_copy)
-	sll	t3 , 8
-	or	t3, t4
-	sll 	t3, 8
-	or	t3, t5
-	sll 	t3, 8
-	or	t3, t6
-	ADD src, src, 4
-	
-	SUB     len, len, 4*NBYTES
-#else	/* FUSIV MIPS1 */
-EXC(	LDFIRST	t0, FIRST(0)(src),	.Ll_exc)
-EXC(	LDFIRST	t1, FIRST(1)(src),	.Ll_exc_copy)
-	SUB     len, len, 4*NBYTES
+EXC(	LDFIRST t0, FIRST(0)(src),	.Ll_exc)
+EXC(	LDFIRST t1, FIRST(1)(src),	.Ll_exc_copy)
+	SUB	len, len, 4*NBYTES
 EXC(	LDREST	t0, REST(0)(src),	.Ll_exc_copy)
 EXC(	LDREST	t1, REST(1)(src),	.Ll_exc_copy)
-EXC(	LDFIRST	t2, FIRST(2)(src),	.Ll_exc_copy)
-EXC(	LDFIRST	t3, FIRST(3)(src),	.Ll_exc_copy)
+EXC(	LDFIRST t2, FIRST(2)(src),	.Ll_exc_copy)
+EXC(	LDFIRST t3, FIRST(3)(src),	.Ll_exc_copy)
 EXC(	LDREST	t2, REST(2)(src),	.Ll_exc_copy)
 EXC(	LDREST	t3, REST(3)(src),	.Ll_exc_copy)
 	PREF(	0, 9*32(src) )		# 0 is PREF_LOAD  (not streamed)
@@ -477,12 +384,11 @@ EXC(	LDREST	t3, REST(3)(src),	.Ll_exc_copy)
 #ifdef CONFIG_CPU_SB1
 	nop				# improves slotting
 #endif
-#endif	/* FUSIV MIPS1 */
 EXC(	STORE	t0, UNIT(0)(dst),	.Ls_exc_p4u)
 EXC(	STORE	t1, UNIT(1)(dst),	.Ls_exc_p3u)
 EXC(	STORE	t2, UNIT(2)(dst),	.Ls_exc_p2u)
 EXC(	STORE	t3, UNIT(3)(dst),	.Ls_exc_p1u)
-	PREF(	1, 9*32(dst) )     	# 1 is PREF_STORE (not streamed)
+	PREF(	1, 9*32(dst) )		# 1 is PREF_STORE (not streamed)
 	.set	reorder				/* DADDI_WAR */
 	ADD	dst, dst, 4*NBYTES
 	bne	len, rem, 1b
@@ -495,21 +401,8 @@ EXC(	STORE	t3, UNIT(3)(dst),	.Ls_exc_p1u)
 	 nop
 1:
 	R10KCBARRIER(0(ra))
-#ifdef CONFIG_MACH_FUSIV_MIPS1
-EXC( lbu 	t0, 0(src), .Ll_exc)
-EXC( lbu 	t4, 1(src), .Ll_exc_copy)
-EXC( lbu  t5, 2(src), .Ll_exc_copy)
-EXC( lbu  t6, 3(src), .Ll_exc_copy)
-	sll	t0 , 8
-	or	t0, t4
-	sll 	t0, 8
-	or	t0, t5
-	sll 	t0, 8
-	or	t0, t6
-#else	/* FUSIV MIPS1 */
 EXC(	LDFIRST t0, FIRST(0)(src),	.Ll_exc)
 EXC(	LDREST	t0, REST(0)(src),	.Ll_exc_copy)
-#endif	/* FUSIV MIPS1 */
 	ADD	src, src, NBYTES
 	SUB	len, len, NBYTES
 EXC(	STORE	t0, 0(dst),		.Ls_exc_p1u)
@@ -575,8 +468,7 @@ EXC(	lb	t1, 0(src),	.Ll_exc)
 	LOAD	t0, THREAD_BUADDR(t0)	# t0 is just past last good address
 	 nop
 	SUB	len, AT, t0		# len number of uncopied bytes
-     BUG_MEMCPY(dst, src, AT, __LINE__)
-     
+	bnez	t6, .Ldone	/* Skip the zeroing part if inatomic */
 	/*
 	 * Here's where we rely on src and dst being incremented in tandem,
 	 *   See (3) above.
@@ -610,7 +502,7 @@ EXC(	lb	t1, 0(src),	.Ll_exc)
 
 
 #define SEXC(n)							\
-	.set	reorder;			/* DADDI_WAR */	\
+	.set	reorder;			/* DADDI_WAR */ \
 .Ls_exc_p ## n ## u:						\
 	ADD	len, len, n*NBYTES;				\
 	jr	ra;						\
