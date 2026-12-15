@@ -23,6 +23,13 @@ menuconfig NET
 
 if NET
 
+config NET_DEV_LOAD
+	bool "Automatic load of network device modules"
+	help
+	  When this option is set access to a not existing network device,
+	  will trigger automatic module load for the network device.
+	  For desktop systems: say Y.
+
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
 	help
@@ -32,7 +39,7 @@ config WANT_COMPAT_NETLINK_MESSAGES
 config COMPAT_NETLINK_MESSAGES
 	def_bool y
 	depends on COMPAT
-	depends on WEXT_CORE || WANT_COMPAT_NETLINK_MESSAGES
+	depends on WIRELESS_EXT || WANT_COMPAT_NETLINK_MESSAGES
 	help
 	  This option makes it possible to send different netlink messages
 	  to tasks depending on whether the task is a compat task or not. To
@@ -45,6 +52,15 @@ config COMPAT_NETLINK_MESSAGES
 
 menu "Networking options"
 
+source "net/avm_pa/Kconfig"
+source "net/avm_rtp_timestamp/Kconfig"
+
+config NET_DEBUG_SKBUFF_LEAK
+	bool "SKB leak debugging"
+	default n
+	help
+		"Track last user of the SKBs"
+
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
@@ -52,8 +68,6 @@ source "net/iucv/Kconfig"
 
 config INET
 	bool "TCP/IP networking"
-	select CRYPTO
-	select CRYPTO_AES
 	---help---
 	  These are the protocols used on the Internet and on most local
 	  Ethernets. It is highly recommended to say Y here (this will enlarge
@@ -74,27 +88,59 @@ config INET
 
 	  Short answer: say Y.
 
+config IFX_IPQOS
+        bool "IPQOS support"
+        help
+                Infineon IPQOS support
+
+config LTQ_ADDON
+       bool "LTQ Networking enhancements "
+       depends on LTQ && INET
+       help
+         Enables all network related config options and features added by LTQ.
+
+config LTQ_UDP_REDIRECT
+        bool "LTQ Kernel Packet Interface for UDP re-direction"
+        depends on LTQ_ADDON
+        help
+          You can say Y here if you want to use hooks from kernel for
+          UDP re-direction
+
 if INET
 source "net/ipv4/Kconfig"
 source "net/ipv6/Kconfig"
 source "net/netlabel/Kconfig"
+source "net/Kconfig.ifx"
 
 endif # if INET
+
+config MAPPING
+       bool "IVI(test only)"
+	   depends on MACH_ATHEROS
+       ---help---
+          This option enables the IVI function of the kernel.
+          It may introduce unstable factors to your system.
+          Please use mroute and mroute6 programs for configuration.
+          Recommended to read detailed information, available from
+          <http://www.ipivi.org>
+          Annotation:
+          This guard is needed, because e.g. the generic net code contains some
+          fragments which are possible dangerous for other architectures and
+          need a carefully examination before removing this dependency.
+
+config GENERIC_CONNTRACK
+    bool "Generic connection tracking interface (AVM)"
+    help
+      This allows the use of a connection tracking with
+      a generic interface to access the connection tracking
+      entries. Do not use together with NETFILTER connection
+      tracking.
 
 config NETWORK_SECMARK
 	bool "Security Marking"
 	help
 	  This enables security marking of network packets, similar
 	  to nfmark, but designated for security purposes.
-	  If you are unsure how to answer this question, answer N.
-
-config NETWORK_PHY_TIMESTAMPING
-	bool "Timestamping in PHY devices"
-	help
-	  This allows timestamping of network packets by PHYs with
-	  hardware timestamping capabilities. This option adds some
-	  overhead in the transmit and receive paths.
-
 	  If you are unsure how to answer this question, answer N.
 
 menuconfig NETFILTER
@@ -170,6 +216,15 @@ config NETFILTER_ADVANCED
 
 	  If unsure, say Y.
 
+config LTQ_NETFILTER_PROCFS
+       bool"LTQ netfilter procfs configurability"
+       depends on NETFILTER_ADVANCED && LTQ_ADDON && SYSCTL
+       help
+         If chosen, several hooks will be added to procfs for
+         selecting / deselecting netfilter chains at runtime.
+         It is recommended to be always on.
+
+
 config BRIDGE_NETFILTER
 	bool "Bridged IP/ARP packets filtering"
 	depends on BRIDGE && NETFILTER && INET
@@ -208,56 +263,12 @@ source "net/ipx/Kconfig"
 source "drivers/net/appletalk/Kconfig"
 source "net/x25/Kconfig"
 source "net/lapb/Kconfig"
+source "net/econet/Kconfig"
+source "net/wanrouter/Kconfig"
 source "net/phonet/Kconfig"
 source "net/ieee802154/Kconfig"
-source "net/mac802154/Kconfig"
 source "net/sched/Kconfig"
 source "net/dcb/Kconfig"
-source "net/dns_resolver/Kconfig"
-source "net/batman-adv/Kconfig"
-source "net/openvswitch/Kconfig"
-source "net/vmw_vsock/Kconfig"
-source "net/netlink/Kconfig"
-
-config RPS
-	boolean
-	depends on SMP && SYSFS && USE_GENERIC_SMP_HELPERS
-	default y
-
-config RFS_ACCEL
-	boolean
-	depends on RPS && GENERIC_HARDIRQS
-	select CPU_RMAP
-	default y
-
-config XPS
-	boolean
-	depends on SMP && USE_GENERIC_SMP_HELPERS
-	default y
-
-config NETPRIO_CGROUP
-	tristate "Network priority cgroup"
-	depends on CGROUPS
-	---help---
-	  Cgroup subsystem for use in assigning processes to network priorities on
-	  a per-interface basis
-
-config BQL
-	boolean
-	depends on SYSFS
-	select DQL
-	default y
-
-config BPF_JIT
-	bool "enable BPF Just In Time compiler"
-	depends on HAVE_BPF_JIT
-	depends on MODULES
-	---help---
-	  Berkeley Packet Filter filtering capabilities are normally handled
-	  by an interpreter. This option allows kernel to generate a native
-	  code when filter is loaded in memory. This should speedup
-	  packet sniffing (libpcap/tcpdump). Note : Admin should enable
-	  this feature changing /proc/sys/net/core/bpf_jit_enable
 
 menu "Network testing"
 
@@ -278,7 +289,7 @@ config NET_PKTGEN
 
 config NET_TCPPROBE
 	tristate "TCP connection probing"
-	depends on INET && PROC_FS && KPROBES
+	depends on INET && EXPERIMENTAL && PROC_FS && KPROBES
 	---help---
 	This module allows for capturing the changes to TCP connection
 	state in response to incoming packets. It is used for debugging
@@ -286,16 +297,14 @@ config NET_TCPPROBE
 	what was just said, you don't need it: say N.
 
 	Documentation on how to use TCP connection probing can be found
-	at:
-	
-	  http://www.linuxfoundation.org/collaborate/workgroups/networking/tcpprobe
+	at http://linux-net.osdl.org/index.php/TcpProbe
 
 	To compile this code as a module, choose M here: the
 	module will be called tcp_probe.
 
 config NET_DROP_MONITOR
-	tristate "Network packet drop alerting service"
-	depends on INET && TRACEPOINTS
+	boolean "Network packet drop alerting service"
+	depends on INET && EXPERIMENTAL && TRACEPOINTS
 	---help---
 	This feature provides an alerting service to userspace in the
 	event that packets are discarded in the network stack.  Alerts
@@ -333,13 +342,5 @@ source "net/wimax/Kconfig"
 
 source "net/rfkill/Kconfig"
 source "net/9p/Kconfig"
-source "net/caif/Kconfig"
-source "net/ceph/Kconfig"
-source "net/nfc/Kconfig"
-
 
 endif   # if NET
-
-# Used by archs to tell that they support BPF_JIT
-config HAVE_BPF_JIT
-	bool

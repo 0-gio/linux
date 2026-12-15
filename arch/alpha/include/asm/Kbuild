@@ -1,5 +1,11 @@
+include include/asm-generic/Kbuild.asm
 
-generic-y += clkdev.h
+header-y += gentrap.h
+header-y += regdef.h
+header-y += pal.h
+header-y += reg.h
 
-generic-y += exec.h
-generic-y += trace_clock.h
+unifdef-y += console.h
+unifdef-y += fpu.h
+unifdef-y += sysinfo.h
+unifdef-y += compiler.h

@@ -11,6 +11,18 @@
 #ifndef _L2TP_CORE_H_
 #define _L2TP_CORE_H_
 
+#include <linux/etherdevice.h>
+
+static inline void eth_hw_addr_random(struct net_device *dev)
+{
+	random_ether_addr(dev->dev_addr);
+}
+
+static inline void skb_dst_set_noref(struct sk_buff *skb, struct dst_entry *dst)
+{
+    skb->_skb_dst = (unsigned long)dst;
+}
+
 /* Just some random numbers */
 #define L2TP_TUNNEL_MAGIC	0x42114DDA
 #define L2TP_SESSION_MAGIC	0x0C04EB7D
@@ -151,9 +163,9 @@ struct l2tp_tunnel_cfg {
 	/* Used only for kernel-created sockets */
 	struct in_addr		local_ip;
 	struct in_addr		peer_ip;
-#if IS_ENABLED(CONFIG_IPV6)
-	struct in6_addr		*local_ip6;
-	struct in6_addr		*peer_ip6;
+#ifdef CONFIG_IPV6
+	struct in6_addr    *local_ip6;
+	struct in6_addr    *peer_ip6;
 #endif
 	u16			local_udp_port;
 	u16			peer_udp_port;
@@ -189,10 +201,8 @@ struct l2tp_tunnel {
 	struct sock		*sock;		/* Parent socket */
 	int			fd;		/* Parent fd, if tunnel socket
 						 * was created by userspace */
-#if IS_ENABLED(CONFIG_IPV6)
-	bool			v4mapped;
-#endif
 
+	int                 deleted;
 	struct work_struct	del_work;
 
 	uint8_t			priv[0];	/* private data */
@@ -277,15 +287,15 @@ do {									\
 	pr_debug("l2tp_session_inc_refcount: %s:%d %s: cnt=%d\n",	\
 		 __func__, __LINE__, (_s)->name,			\
 		 atomic_read(&_s->ref_count));				\
-	l2tp_session_inc_refcount_1(_s);				\
-} while (0)
+		l2tp_session_inc_refcount_1(_s);				\
+	} while (0)
 #define l2tp_session_dec_refcount(_s)					\
 do {									\
 	pr_debug("l2tp_session_dec_refcount: %s:%d %s: cnt=%d\n",	\
 		 __func__, __LINE__, (_s)->name,			\
 		 atomic_read(&_s->ref_count));				\
-	l2tp_session_dec_refcount_1(_s);				\
-} while (0)
+		l2tp_session_dec_refcount_1(_s);				\
+	} while (0)
 #else
 #define l2tp_session_inc_refcount(s) l2tp_session_inc_refcount_1(s)
 #define l2tp_session_dec_refcount(s) l2tp_session_dec_refcount_1(s)
@@ -298,7 +308,7 @@ do {									\
 } while (0)
 
 #define l2tp_warn(ptr, type, fmt, ...)					\
-	l2tp_printk(ptr, type, pr_warn, fmt, ##__VA_ARGS__)
+	l2tp_printk(ptr, type, pr_warning, fmt, ##__VA_ARGS__)
 #define l2tp_info(ptr, type, fmt, ...)					\
 	l2tp_printk(ptr, type, pr_info, fmt, ##__VA_ARGS__)
 #define l2tp_dbg(ptr, type, fmt, ...)					\

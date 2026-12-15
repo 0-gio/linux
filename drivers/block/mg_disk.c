@@ -23,7 +23,6 @@
 #include <linux/platform_device.h>
 #include <linux/gpio.h>
 #include <linux/mg_disk.h>
-#include <linux/slab.h>
 
 #define MG_RES_SEC (CONFIG_MG_DISK_RES << 1)
 
@@ -670,7 +669,7 @@ static void mg_request_poll(struct request_queue *q)
 				break;
 		}
 
-		if (unlikely(host->req->cmd_type != REQ_TYPE_FS)) {
+		if (unlikely(!blk_fs_request(host->req))) {
 			mg_end_request_cur(host, -EIO);
 			continue;
 		}
@@ -756,7 +755,7 @@ static void mg_request(struct request_queue *q)
 			continue;
 		}
 
-		if (unlikely(req->cmd_type != REQ_TYPE_FS)) {
+		if (unlikely(!blk_fs_request(req))) {
 			mg_end_request_cur(host, -EIO);
 			continue;
 		}
@@ -780,10 +779,9 @@ static const struct block_device_operations mg_disk_ops = {
 	.getgeo = mg_getgeo
 };
 
-#ifdef CONFIG_PM_SLEEP
-static int mg_suspend(struct device *dev)
+static int mg_suspend(struct platform_device *plat_dev, pm_message_t state)
 {
-	struct mg_drv_data *prv_data = dev->platform_data;
+	struct mg_drv_data *prv_data = plat_dev->dev.platform_data;
 	struct mg_host *host = prv_data->host;
 
 	if (mg_wait(host, MG_STAT_READY, MG_TMAX_CONF_TO_CMD))
@@ -805,9 +803,9 @@ static int mg_suspend(struct device *dev)
 	return 0;
 }
 
-static int mg_resume(struct device *dev)
+static int mg_resume(struct platform_device *plat_dev)
 {
-	struct mg_drv_data *prv_data = dev->platform_data;
+	struct mg_drv_data *prv_data = plat_dev->dev.platform_data;
 	struct mg_host *host = prv_data->host;
 
 	if (mg_wait(host, MG_STAT_READY, MG_TMAX_CONF_TO_CMD))
@@ -825,9 +823,6 @@ static int mg_resume(struct device *dev)
 
 	return 0;
 }
-#endif
-
-static SIMPLE_DEV_PM_OPS(mg_pm, mg_suspend, mg_resume);
 
 static int mg_probe(struct platform_device *plat_dev)
 {
@@ -865,7 +860,7 @@ static int mg_probe(struct platform_device *plat_dev)
 		err = -EINVAL;
 		goto probe_err_2;
 	}
-	host->dev_base = ioremap(rsc->start, resource_size(rsc));
+	host->dev_base = ioremap(rsc->start , rsc->end + 1);
 	if (!host->dev_base) {
 		printk(KERN_ERR "%s:%d ioremap fail\n",
 				__func__, __LINE__);
@@ -892,10 +887,8 @@ static int mg_probe(struct platform_device *plat_dev)
 	gpio_direction_output(host->rst, 1);
 
 	/* reset out pin */
-	if (!(prv_data->dev_attr & MG_DEV_MASK)) {
-		err = -EINVAL;
+	if (!(prv_data->dev_attr & MG_DEV_MASK))
 		goto probe_err_3a;
-	}
 
 	if (prv_data->dev_attr != MG_BOOT_DEV) {
 		rsc = platform_get_resource_byname(plat_dev, IORESOURCE_IO,
@@ -980,13 +973,14 @@ static int mg_probe(struct platform_device *plat_dev)
 	host->breq->queuedata = host;
 
 	/* mflash is random device, thanx for the noop */
-	err = elevator_change(host->breq, "noop");
+	elevator_exit(host->breq->elevator);
+	err = elevator_init(host->breq, "noop");
 	if (err) {
 		printk(KERN_ERR "%s:%d (elevator_init) fail\n",
 				__func__, __LINE__);
 		goto probe_err_6;
 	}
-	blk_queue_max_hw_sectors(host->breq, MG_MAX_SECTS);
+	blk_queue_max_sectors(host->breq, MG_MAX_SECTS);
 	blk_queue_logical_block_size(host->breq, MG_SECTOR_SIZE);
 
 	init_timer(&host->timer);
@@ -1080,10 +1074,11 @@ static int mg_remove(struct platform_device *plat_dev)
 static struct platform_driver mg_disk_driver = {
 	.probe = mg_probe,
 	.remove = mg_remove,
+	.suspend = mg_suspend,
+	.resume = mg_resume,
 	.driver = {
 		.name = MG_DEV_NAME,
 		.owner = THIS_MODULE,
-		.pm = &mg_pm,
 	}
 };
 

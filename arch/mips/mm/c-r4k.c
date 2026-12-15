@@ -3,7 +3,7 @@
  * License.  See the file "COPYING" in the main directory of this archive
  * for more details.
  *
- * Copyright (C) 1996 David S. Miller (davem@davemloft.net)
+ * Copyright (C) 1996 David S. Miller (dm@engr.sgi.com)
  * Copyright (C) 1997, 1998, 1999, 2000, 2001, 2002 Ralf Baechle (ralf@gnu.org)
  * Copyright (C) 1999, 2000 Silicon Graphics, Inc.
  */
@@ -29,11 +29,11 @@
 #include <asm/pgtable.h>
 #include <asm/r4kcache.h>
 #include <asm/sections.h>
+#include <asm/system.h>
 #include <asm/mmu_context.h>
 #include <asm/war.h>
 #include <asm/cacheflush.h> /* for run_uncached() */
-#include <asm/traps.h>
-#include <asm/dma-coherence.h>
+
 
 /*
  * Special Variant of smp_call_function for use by cache functions:
@@ -42,14 +42,14 @@
  *  o collapses to normal function call on UP kernels
  *  o collapses to normal function call on systems with a single shared
  *    primary cache.
- *  o doesn't disable interrupts on the local CPU
  */
-static inline void r4k_on_each_cpu(void (*func) (void *info), void *info)
+static inline void r4k_on_each_cpu(void (*func) (void *info), void *info,
+                                   int wait)
 {
 	preempt_disable();
 
 #if !defined(CONFIG_MIPS_MT_SMP) && !defined(CONFIG_MIPS_MT_SMTC)
-	smp_call_function(func, info, 1);
+	smp_call_function(func, info, wait);
 #endif
 	func(info);
 	preempt_enable();
@@ -137,8 +137,7 @@ static void __cpuinit r4k_blast_dcache_page_indexed_setup(void)
 		r4k_blast_dcache_page_indexed = blast_dcache64_page_indexed;
 }
 
-void (* r4k_blast_dcache)(void);
-EXPORT_SYMBOL(r4k_blast_dcache);
+static void (* r4k_blast_dcache)(void);
 
 static void __cpuinit r4k_blast_dcache_setup(void)
 {
@@ -162,7 +161,7 @@ static void __cpuinit r4k_blast_dcache_setup(void)
 		"1:\n\t" \
 		)
 #define CACHE32_UNROLL32_ALIGN	JUMP_TO_ALIGN(10) /* 32 * 32 = 1024 */
-#define CACHE32_UNROLL32_ALIGN2 JUMP_TO_ALIGN(11)
+#define CACHE32_UNROLL32_ALIGN2	JUMP_TO_ALIGN(11)
 
 static inline void blast_r4600_v1_icache32(void)
 {
@@ -179,7 +178,7 @@ static inline void tx49_blast_icache32(void)
 	unsigned long end = start + current_cpu_data.icache.waysize;
 	unsigned long ws_inc = 1UL << current_cpu_data.icache.waybit;
 	unsigned long ws_end = current_cpu_data.icache.ways <<
-			       current_cpu_data.icache.waybit;
+	                       current_cpu_data.icache.waybit;
 	unsigned long ws, addr;
 
 	CACHE32_UNROLL32_ALIGN2;
@@ -210,7 +209,7 @@ static inline void tx49_blast_icache32_page_indexed(unsigned long page)
 	unsigned long end = start + PAGE_SIZE;
 	unsigned long ws_inc = 1UL << current_cpu_data.icache.waybit;
 	unsigned long ws_end = current_cpu_data.icache.ways <<
-			       current_cpu_data.icache.waybit;
+	                       current_cpu_data.icache.waybit;
 	unsigned long ws, addr;
 
 	CACHE32_UNROLL32_ALIGN2;
@@ -266,8 +265,7 @@ static void __cpuinit r4k_blast_icache_page_indexed_setup(void)
 		r4k_blast_icache_page_indexed = blast_icache64_page_indexed;
 }
 
-void (* r4k_blast_icache)(void);
-EXPORT_SYMBOL(r4k_blast_icache);
+static void (* r4k_blast_icache)(void);
 
 static void __cpuinit r4k_blast_icache_setup(void)
 {
@@ -365,7 +363,7 @@ static inline void local_r4k___flush_cache_all(void * args)
 
 static void r4k___flush_cache_all(void)
 {
-	r4k_on_each_cpu(local_r4k___flush_cache_all, NULL);
+	r4k_on_each_cpu(local_r4k___flush_cache_all, NULL, 1);
 }
 
 static inline int has_valid_asid(const struct mm_struct *mm)
@@ -412,7 +410,7 @@ static void r4k_flush_cache_range(struct vm_area_struct *vma,
 	int exec = vma->vm_flags & VM_EXEC;
 
 	if (cpu_has_dc_aliases || (exec && !cpu_has_ic_fills_f_dc))
-		r4k_on_each_cpu(local_r4k_flush_cache_range, vma);
+		r4k_on_each_cpu(local_r4k_flush_cache_range, vma, 1);
 }
 
 static inline void local_r4k_flush_cache_mm(void * args)
@@ -444,7 +442,7 @@ static void r4k_flush_cache_mm(struct mm_struct *mm)
 	if (!cpu_has_dc_aliases)
 		return;
 
-	r4k_on_each_cpu(local_r4k_flush_cache_mm, mm);
+	r4k_on_each_cpu(local_r4k_flush_cache_mm, mm, 1);
 }
 
 struct flush_cache_page_args {
@@ -500,7 +498,7 @@ static inline void local_r4k_flush_cache_page(void *args)
 		if (map_coherent)
 			vaddr = kmap_coherent(page, addr);
 		else
-			vaddr = kmap_atomic(page);
+			vaddr = kmap_atomic(page, KM_USER0);
 		addr = (unsigned long)vaddr;
 	}
 
@@ -523,7 +521,7 @@ static inline void local_r4k_flush_cache_page(void *args)
 		if (map_coherent)
 			kunmap_coherent();
 		else
-			kunmap_atomic(vaddr);
+			kunmap_atomic(vaddr, KM_USER0);
 	}
 }
 
@@ -536,7 +534,7 @@ static void r4k_flush_cache_page(struct vm_area_struct *vma,
 	args.addr = addr;
 	args.pfn = pfn;
 
-	r4k_on_each_cpu(local_r4k_flush_cache_page, &args);
+	r4k_on_each_cpu(local_r4k_flush_cache_page, &args, 1);
 }
 
 static inline void local_r4k_flush_data_cache_page(void * addr)
@@ -549,7 +547,8 @@ static void r4k_flush_data_cache_page(unsigned long addr)
 	if (in_atomic())
 		local_r4k_flush_data_cache_page((void *)addr);
 	else
-		r4k_on_each_cpu(local_r4k_flush_data_cache_page, (void *) addr);
+		r4k_on_each_cpu(local_r4k_flush_data_cache_page, (void *) addr,
+			        1);
 }
 
 struct flush_icache_range_args {
@@ -590,7 +589,7 @@ static void r4k_flush_icache_range(unsigned long start, unsigned long end)
 	args.start = start;
 	args.end = end;
 
-	r4k_on_each_cpu(local_r4k_flush_icache_range_ipi, &args);
+	r4k_on_each_cpu(local_r4k_flush_icache_range_ipi, &args, 1);
 	instruction_hazard();
 }
 
@@ -606,7 +605,6 @@ static void r4k_dma_cache_wback_inv(unsigned long addr, unsigned long size)
 			r4k_blast_scache();
 		else
 			blast_scache_range(addr, addr + size);
-		__sync();
 		return;
 	}
 
@@ -623,7 +621,6 @@ static void r4k_dma_cache_wback_inv(unsigned long addr, unsigned long size)
 	}
 
 	bc_wback_inv(addr, size);
-	__sync();
 }
 
 static void r4k_dma_cache_inv(unsigned long addr, unsigned long size)
@@ -635,29 +632,38 @@ static void r4k_dma_cache_inv(unsigned long addr, unsigned long size)
 		if (size >= scache_size)
 			r4k_blast_scache();
 		else {
+			unsigned long lsize = cpu_scache_line_size();
+			unsigned long almask = ~(lsize - 1);
+
 			/*
 			 * There is no clearly documented alignment requirement
 			 * for the cache instruction on MIPS processors and
 			 * some processors, among them the RM5200 and RM7000
 			 * QED processors will throw an address error for cache
-			 * hit ops with insufficient alignment.	 Solved by
+			 * hit ops with insufficient alignment.  Solved by
 			 * aligning the address to cache line size.
 			 */
+			cache_op(Hit_Writeback_Inv_SD, addr & almask);
+			cache_op(Hit_Writeback_Inv_SD,
+				 (addr + size - 1) & almask);
 			blast_inv_scache_range(addr, addr + size);
 		}
-		__sync();
 		return;
 	}
 
 	if (cpu_has_safe_index_cacheops && size >= dcache_size) {
 		r4k_blast_dcache();
 	} else {
+		unsigned long lsize = cpu_dcache_line_size();
+		unsigned long almask = ~(lsize - 1);
+
 		R4600_HIT_CACHEOP_WAR_IMPL;
+		cache_op(Hit_Writeback_Inv_D, addr & almask);
+		cache_op(Hit_Writeback_Inv_D, (addr + size - 1)  & almask);
 		blast_inv_dcache_range(addr, addr + size);
 	}
 
 	bc_inv(addr, size);
-	__sync();
 }
 #endif /* CONFIG_DMA_NONCOHERENT */
 
@@ -704,46 +710,13 @@ static void local_r4k_flush_cache_sigtramp(void * arg)
 
 static void r4k_flush_cache_sigtramp(unsigned long addr)
 {
-	r4k_on_each_cpu(local_r4k_flush_cache_sigtramp, (void *) addr);
+	r4k_on_each_cpu(local_r4k_flush_cache_sigtramp, (void *) addr, 1);
 }
 
 static void r4k_flush_icache_all(void)
 {
 	if (cpu_has_vtag_icache)
 		r4k_blast_icache();
-}
-
-struct flush_kernel_vmap_range_args {
-	unsigned long	vaddr;
-	int		size;
-};
-
-static inline void local_r4k_flush_kernel_vmap_range(void *args)
-{
-	struct flush_kernel_vmap_range_args *vmra = args;
-	unsigned long vaddr = vmra->vaddr;
-	int size = vmra->size;
-
-	/*
-	 * Aliases only affect the primary caches so don't bother with
-	 * S-caches or T-caches.
-	 */
-	if (cpu_has_safe_index_cacheops && size >= dcache_size)
-		r4k_blast_dcache();
-	else {
-		R4600_HIT_CACHEOP_WAR_IMPL;
-		blast_dcache_range(vaddr, vaddr + size);
-	}
-}
-
-static void r4k_flush_kernel_vmap_range(unsigned long vaddr, int size)
-{
-	struct flush_kernel_vmap_range_args args;
-
-	args.vaddr = (unsigned long) vaddr;
-	args.size = size;
-
-	r4k_on_each_cpu(local_r4k_flush_kernel_vmap_range, &args);
 }
 
 static inline void rm7k_erratum31(void)
@@ -775,25 +748,6 @@ static inline void rm7k_erratum31(void)
 			".set pop\n"
 			:
 			: "r" (addr), "i" (Index_Store_Tag_I), "i" (Fill));
-	}
-}
-
-static inline void alias_74k_erratum(struct cpuinfo_mips *c)
-{
-	/*
-	 * Early versions of the 74K do not update the cache tags on a
-	 * vtag miss/ptag hit which can occur in the case of KSEG0/KUSEG
-	 * aliases. In this case it is better to treat the cache as always
-	 * having aliases.
-	 */
-	if ((c->processor_id & 0xff) <= PRID_REV_ENCODE_332(2, 4, 0))
-		c->dcache.flags |= MIPS_CACHE_VTAG;
-	if ((c->processor_id & 0xff) == PRID_REV_ENCODE_332(2, 4, 0))
-		write_c0_config6(read_c0_config6() | MIPS_CONF6_SYND);
-	if (((c->processor_id & 0xff00) == PRID_IMP_1074K) &&
-	    ((c->processor_id & 0xff) <= PRID_REV_ENCODE_332(1, 1, 0))) {
-		c->dcache.flags |= MIPS_CACHE_VTAG;
-		write_c0_config6(read_c0_config6() | MIPS_CONF6_SYND);
 	}
 }
 
@@ -867,7 +821,7 @@ static void __cpuinit probe_pcache(void)
 		icache_size = 1 << (12 + ((config & CONF_IC) >> 9));
 		c->icache.linesz = 16 << ((config & CONF_IB) >> 5);
 		c->icache.ways = 1;
-		c->icache.waybit = 0;	/* doesn't matter */
+		c->icache.waybit = 0; 	/* doesn't matter */
 
 		dcache_size = 1 << (12 + ((config & CONF_DC) >> 6));
 		c->dcache.linesz = 16 << ((config & CONF_DB) >> 4);
@@ -926,7 +880,7 @@ static void __cpuinit probe_pcache(void)
 		icache_size = 1 << (10 + ((config & CONF_IC) >> 9));
 		c->icache.linesz = 16 << ((config & CONF_IB) >> 5);
 		c->icache.ways = 1;
-		c->icache.waybit = 0;	/* doesn't matter */
+		c->icache.waybit = 0; 	/* doesn't matter */
 
 		dcache_size = 1 << (10 + ((config & CONF_DC) >> 6));
 		c->dcache.linesz = 16 << ((config & CONF_DB) >> 4);
@@ -939,6 +893,7 @@ static void __cpuinit probe_pcache(void)
 	case CPU_RM7000:
 		rm7k_erratum31();
 
+	case CPU_RM9000:
 		icache_size = 1 << (12 + ((config & CONF_IC) >> 9));
 		c->icache.linesz = 16 << ((config & CONF_IB) >> 5);
 		c->icache.ways = 4;
@@ -949,7 +904,9 @@ static void __cpuinit probe_pcache(void)
 		c->dcache.ways = 4;
 		c->dcache.waybit = __ffs(dcache_size / c->dcache.ways);
 
+#if !defined(CONFIG_SMP) || !defined(RM9000_CDEX_SMP_WAR)
 		c->options |= MIPS_CPU_CACHE_CDEX_P;
+#endif
 		c->options |= MIPS_CPU_PREFETCH;
 		break;
 
@@ -985,12 +942,12 @@ static void __cpuinit probe_pcache(void)
 			c->icache.linesz = 2 << lsize;
 		else
 			c->icache.linesz = lsize;
-		c->icache.sets = 32 << (((config1 >> 22) + 1) & 7);
+		c->icache.sets = 64 << ((config1 >> 22) & 7);
 		c->icache.ways = 1 + ((config1 >> 16) & 7);
 
 		icache_size = c->icache.sets *
-			      c->icache.ways *
-			      c->icache.linesz;
+		              c->icache.ways *
+		              c->icache.linesz;
 		c->icache.waybit = __ffs(icache_size/c->icache.ways);
 
 		if (config & 0x8)		/* VI bit */
@@ -1005,12 +962,12 @@ static void __cpuinit probe_pcache(void)
 			c->dcache.linesz = 2 << lsize;
 		else
 			c->dcache.linesz= lsize;
-		c->dcache.sets = 32 << (((config1 >> 13) + 1) & 7);
+		c->dcache.sets = 64 << ((config1 >> 13) & 7);
 		c->dcache.ways = 1 + ((config1 >> 7) & 7);
 
 		dcache_size = c->dcache.sets *
-			      c->dcache.ways *
-			      c->dcache.linesz;
+		              c->dcache.ways *
+		              c->dcache.linesz;
 		c->dcache.waybit = __ffs(dcache_size/c->dcache.ways);
 
 		c->options |= MIPS_CPU_PREFETCH;
@@ -1019,7 +976,7 @@ static void __cpuinit probe_pcache(void)
 
 	/*
 	 * Processor configuration sanity check for the R4000SC erratum
-	 * #5.	With page sizes larger than 32kB there is no possibility
+	 * #5.  With page sizes larger than 32kB there is no possibility
 	 * to get a VCE exception anymore so we don't care about this
 	 * misconfiguration.  The case is rather theoretical anyway;
 	 * presumably no vendor is shipping his hardware in the "bad"
@@ -1050,7 +1007,6 @@ static void __cpuinit probe_pcache(void)
 	case CPU_25KF:
 	case CPU_SB1:
 	case CPU_SB1A:
-	case CPU_XLR:
 		c->dcache.flags |= MIPS_CACHE_PINDEX;
 		break;
 
@@ -1059,14 +1015,10 @@ static void __cpuinit probe_pcache(void)
 	case CPU_R14000:
 		break;
 
-	case CPU_M14KC:
-	case CPU_M14KEC:
 	case CPU_24K:
 	case CPU_34K:
 	case CPU_74K:
 	case CPU_1004K:
-		if (c->cputype == CPU_74K)
-			alias_74k_erratum(c);
 		if ((read_c0_config7() & (1 << 16))) {
 			/* effectively physically indexed dcache,
 			   thus no virtual aliases. */
@@ -1092,7 +1044,7 @@ static void __cpuinit probe_pcache(void)
 		break;
 	}
 
-#ifdef	CONFIG_CPU_LOONGSON2
+#ifdef  CONFIG_CPU_LOONGSON2
 	/*
 	 * LOONGSON2 has 4 way icache, but when using indexed cache op,
 	 * one op will act on all 4 ways
@@ -1232,9 +1184,10 @@ static void __cpuinit setup_scache(void)
 #ifdef CONFIG_R5000_CPU_SCACHE
 		r5k_sc_init();
 #endif
-		return;
+                return;
 
 	case CPU_RM7000:
+	case CPU_RM9000:
 #ifdef CONFIG_RM7000_CPU_SCACHE
 		rm7k_sc_init();
 #endif
@@ -1245,13 +1198,12 @@ static void __cpuinit setup_scache(void)
 		loongson2_sc_init();
 		return;
 #endif
-	case CPU_XLP:
-		/* don't need to worry about L2, fully coherent */
-		return;
 
 	default:
-		if (c->isa_level & (MIPS_CPU_ISA_M32R1 | MIPS_CPU_ISA_M32R2 |
-				    MIPS_CPU_ISA_M64R1 | MIPS_CPU_ISA_M64R2)) {
+		if (c->isa_level == MIPS_CPU_ISA_M32R1 ||
+		    c->isa_level == MIPS_CPU_ISA_M32R2 ||
+		    c->isa_level == MIPS_CPU_ISA_M64R1 ||
+		    c->isa_level == MIPS_CPU_ISA_M64R2) {
 #ifdef CONFIG_MIPS_CPU_SCACHE
 			if (mips_sc_init ()) {
 				scache_size = c->scache.ways * c->scache.sets * c->scache.linesz;
@@ -1335,10 +1287,10 @@ static int __init cca_setup(char *str)
 {
 	get_option(&str, &cca);
 
-	return 0;
+	return 1;
 }
 
-early_param("cca", cca_setup);
+__setup("cca=", cca_setup);
 
 static void __cpuinit coherency_setup(void)
 {
@@ -1380,11 +1332,154 @@ static void __cpuinit coherency_setup(void)
 	}
 }
 
-static void __cpuinit r4k_cache_error_setup(void)
+#if defined(CONFIG_DMA_NONCOHERENT)
+
+static int __cpuinitdata coherentio;
+
+static int __init setcoherentio(char *str)
 {
+	coherentio = 1;
+
+	return 1;
+}
+
+__setup("coherentio", setcoherentio);
+#endif
+
+#ifdef CONFIG_IFX_VPE_CACHE_SPLIT /* Code for splitting the cache ways among VPEs. */
+
+#include <asm/mipsmtregs.h>
+#include <asm/setup.h>
+
+/*
+ * By default, vpe_icache_shared and vpe_dcache_shared
+ * values are 1 i.e., both icache and dcache are shared
+ * among the VPEs.
+ */
+
+int vpe_icache_shared = 1;
+static int __init vpe_icache_shared_val(char *str)
+{
+       get_option(&str, &vpe_icache_shared);
+       return 1;
+}
+__setup("vpe_icache_shared=", vpe_icache_shared_val);
+EXPORT_SYMBOL(vpe_icache_shared);
+int vpe_dcache_shared = 1;
+static int __init vpe_dcache_shared_val(char *str)
+{
+       get_option(&str, &vpe_dcache_shared);
+       return 1;
+}
+__setup("vpe_dcache_shared=", vpe_dcache_shared_val);
+EXPORT_SYMBOL(vpe_dcache_shared);
+
+/*
+ * Software is required to make atleast one icache
+ * way available for a VPE at all times i.e., one
+ * can't assign all the icache ways to one VPE.
+ */
+
+int icache_way0 = 0;
+static int __init icache_way0_val(char *str)
+{
+       get_option(&str, &icache_way0);
+       return 1;
+}
+__setup("icache_way0=", icache_way0_val);
+
+int icache_way1 = 0;
+static int __init icache_way1_val(char *str)
+{
+       get_option(&str, &icache_way1);
+       return 1;
+}
+__setup("icache_way1=", icache_way1_val);
+
+int icache_way2 = 0;
+static int __init icache_way2_val(char *str)
+{
+       get_option(&str, &icache_way2);
+       return 1;
+}
+__setup("icache_way2=", icache_way2_val);
+
+int icache_way3 = 0;
+static int __init icache_way3_val(char *str)
+{
+       get_option(&str, &icache_way3);
+       return 1;
+}
+__setup("icache_way3=", icache_way3_val);
+
+int dcache_way0 = 0;
+static int __init dcache_way0_val(char *str)
+{
+       get_option(&str, &dcache_way0);
+       return 1;
+}
+__setup("dcache_way0=", dcache_way0_val);
+
+int dcache_way1 = 0;
+static int __init dcache_way1_val(char *str)
+{
+       get_option(&str, &dcache_way1);
+       return 1;
+}
+__setup("dcache_way1=", dcache_way1_val);
+ 
+int dcache_way2 = 0;
+static int __init dcache_way2_val(char *str)
+{
+       get_option(&str, &dcache_way2);
+       return 1;
+}
+__setup("dcache_way2=", dcache_way2_val);
+
+int dcache_way3 = 0;
+static int __init dcache_way3_val(char *str)
+{
+	get_option(&str, &dcache_way3);
+	return 1;
+}
+__setup("dcache_way3=", dcache_way3_val);
+
+#endif /* endif CONFIG_IFX_VPE_CACHE_SPLIT */
+
+/*--- #define DISPLAY_CACHE_ENTRIES ---*/
+#if defined(DISPLAY_CACHE_ENTRIES)
+#define CACHE_DISPLAY(a) printk("%s waysize: %d, sets: %d, ways: %d, linesz: %d, waybit: %d, flags: %d\n", #a, \
+                                                                    current_cpu_data.a.waysize, \
+                                                                    current_cpu_data.a.sets, \
+                                                                    current_cpu_data.a.ways, \
+                                                                    current_cpu_data.a.linesz, \
+                                                                    current_cpu_data.a.waybit, \
+                                                                    current_cpu_data.a.flags \
+                            );
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void display_cache_value(void) {
+    CACHE_DISPLAY(scache);
+    CACHE_DISPLAY(icache);
+    CACHE_DISPLAY(dcache);
+    CACHE_DISPLAY(tcache);
+}
+#endif/*--- #if defined(DISPLAY_CACHE_ENTRIES) ---*/
+void __cpuinit r4k_cache_init(void)
+{
+	extern void build_clear_page(void);
+	extern void build_copy_page(void);
 	extern char __weak except_vec2_generic;
 	extern char __weak except_vec2_sb1;
 	struct cpuinfo_mips *c = &current_cpu_data;
+
+    /*--------------------------------------------------------------------------------------*\
+     * ENABLE for write back allocate
+    \*--------------------------------------------------------------------------------------*/
+#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
+	_page_cachable_default = _CACHE_CACHABLE_NONCOHERENT;
+	change_c0_config(CONF_CM_CMASK, _page_cachable_default >> _CACHE_SHIFT);
+#endif/*--- #if defined(CONFIG_VR9) || defined(CONFIG_AR10) ---*/
 
 	switch (c->cputype) {
 	case CPU_SB1:
@@ -1396,13 +1491,76 @@ static void __cpuinit r4k_cache_error_setup(void)
 		set_uncached_handler(0x100, &except_vec2_generic, 0x80);
 		break;
 	}
-}
 
-void __cpuinit r4k_cache_init(void)
-{
-	extern void build_clear_page(void);
-	extern void build_copy_page(void);
-	struct cpuinfo_mips *c = &current_cpu_data;
+#ifdef CONFIG_IFX_VPE_CACHE_SPLIT
+       /*
+        * We split the cache ways appropriately among the VPEs
+        * based on cache ways values we received as command line
+        * arguments
+        */
+       if ( (!vpe_icache_shared) || (!vpe_dcache_shared) ){
+
+               /* PCP bit must be 1 to split the cache */
+              if(read_c0_mvpconf0() & MVPCONF0_PCP) {
+
+                       /* Set CPA bit which enables us to modify VPEOpt register */
+                       write_c0_mvpcontrol((read_c0_mvpcontrol()) | MVPCONTROL_CPA);
+
+                       if ( !vpe_icache_shared ){
+                               write_c0_vpeconf0((read_c0_vpeconf0()) & ~VPECONF0_ICS);
+                               /*
+                                * If any cache way is 1, then that way is denied
+                                * in VPE0. Otherwise assign that way to VPE0.
+                                */
+                               printk(KERN_DEBUG "icache is split\n");
+                               printk(KERN_DEBUG "icache_way0=%d icache_way1=%d icache_way2=%d icache_way3=%d\n",
+                                       icache_way0, icache_way1,icache_way2, icache_way3);
+                               if (icache_way0)
+                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_IWX0 );
+                               else
+                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_IWX0 );
+                               if (icache_way1)
+                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_IWX1 );
+                               else
+                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_IWX1 );
+                               if (icache_way2)
+                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_IWX2 );
+                               else
+                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_IWX2 );
+                               if (icache_way3)
+                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_IWX3 );
+                               else
+                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_IWX3 );
+                       }
+                       if ( !vpe_dcache_shared ) {
+                               /*
+                                * If any cache way is 1, then that way is denied
+                                * in VPE0. Otherwise assign that way to VPE0.
+                                */
+                               printk(KERN_DEBUG "dcache is split\n");
+                               printk(KERN_DEBUG "dcache_way0=%d dcache_way1=%d dcache_way2=%d dcache_way3=%d\n",
+                                       dcache_way0, dcache_way1, dcache_way2, dcache_way3);
+                               write_c0_vpeconf0((read_c0_vpeconf0()) & ~VPECONF0_DCS);
+                               if (dcache_way0)
+                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_DWX0 );
+                               else
+                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_DWX0 );
+                               if (dcache_way1)
+                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_DWX1 );
+                               else
+                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_DWX1 );
+                               if (dcache_way2)
+                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_DWX2 );
+                               else
+                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_DWX2 );
+                               if (dcache_way3)
+                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_DWX3 );
+                               else
+                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_DWX3 );
+                       }
+               }
+       }
+#endif /* endif CONFIG_IFX_VPE_CACHE_SPLIT */
 
 	probe_pcache();
 	setup_scache();
@@ -1438,8 +1596,6 @@ void __cpuinit r4k_cache_init(void)
 	flush_cache_page	= r4k_flush_cache_page;
 	flush_cache_range	= r4k_flush_cache_range;
 
-	__flush_kernel_vmap_range = r4k_flush_kernel_vmap_range;
-
 	flush_cache_sigtramp	= r4k_flush_cache_sigtramp;
 	flush_icache_all	= r4k_flush_icache_all;
 	local_flush_data_cache_page	= local_r4k_flush_data_cache_page;
@@ -1461,14 +1617,11 @@ void __cpuinit r4k_cache_init(void)
 
 	build_clear_page();
 	build_copy_page();
-
-	/*
-	 * We want to run CMP kernels on core with and without coherent
-	 * caches. Therefore, do not use CONFIG_MIPS_CMP to decide whether
-	 * or not to flush caches.
-	 */
+#if !defined(CONFIG_MIPS_CMP)
 	local_r4k___flush_cache_all(NULL);
-
+#endif
 	coherency_setup();
-	board_cache_error_setup = r4k_cache_error_setup;
+#if defined(DISPLAY_CACHE_ENTRIES)
+    display_cache_value();
+#endif/*--- #if defined(DISPLAY_CACHE_ENTRIES) ---*/
 }

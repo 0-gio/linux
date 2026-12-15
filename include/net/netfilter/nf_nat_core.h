@@ -12,15 +12,18 @@ extern unsigned int nf_nat_packet(struct nf_conn *ct,
 				  unsigned int hooknum,
 				  struct sk_buff *skb);
 
-extern int nf_xfrm_me_harder(struct sk_buff *skb, unsigned int family);
+extern int nf_nat_icmp_reply_translation(struct nf_conn *ct,
+					 enum ip_conntrack_info ctinfo,
+					 unsigned int hooknum,
+					 struct sk_buff *skb);
 
 static inline int nf_nat_initialized(struct nf_conn *ct,
 				     enum nf_nat_manip_type manip)
 {
-	if (manip == NF_NAT_MANIP_SRC)
-		return ct->status & IPS_SRC_NAT_DONE;
+	if (manip == IP_NAT_MANIP_SRC)
+		return test_bit(IPS_SRC_NAT_DONE_BIT, &ct->status);
 	else
-		return ct->status & IPS_DST_NAT_DONE;
+		return test_bit(IPS_DST_NAT_DONE_BIT, &ct->status);
 }
 
 struct nlattr;
@@ -29,5 +32,9 @@ extern int
 (*nfnetlink_parse_nat_setup_hook)(struct nf_conn *ct,
 				  enum nf_nat_manip_type manip,
 				  const struct nlattr *attr);
+
+#ifndef CONFIG_ATH_HW_NAT
+#define athrs_hw_nat_add_entry(a,b,c,d,e,f)
+#endif
 
 #endif /* _NF_NAT_CORE_H */

@@ -20,10 +20,7 @@
  *
  */
 #include <linux/async_tx.h>
-#include <linux/gfp.h>
-#include <linux/mm.h>
 #include <linux/random.h>
-#include <linux/module.h>
 
 #undef pr
 #define pr(fmt, args...) pr_info("raid6test: " fmt, ##args)
@@ -46,10 +43,15 @@ static void callback(void *param)
 
 static void makedata(int disks)
 {
-	int i;
+	int i, j;
 
 	for (i = 0; i < disks; i++) {
-		prandom_bytes(page_address(data[i]), PAGE_SIZE);
+		for (j = 0; j < PAGE_SIZE/sizeof(u32); j += sizeof(u32)) {
+			u32 *p = page_address(data[i]) + j;
+
+			*p = random32();
+		}
+
 		dataptrs[i] = data[i];
 	}
 }
@@ -212,13 +214,6 @@ static int raid6_test(void)
 		err += test(4, &tests);
 	if (NDISKS > 5)
 		err += test(5, &tests);
-	/* the 11 and 12 disk cases are special for ioatdma (p-disabled
-	 * q-continuation without extended descriptor)
-	 */
-	if (NDISKS > 12) {
-		err += test(11, &tests);
-		err += test(12, &tests);
-	}
 	err += test(NDISKS, &tests);
 
 	pr("\n");
