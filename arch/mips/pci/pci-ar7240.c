@@ -4,8 +4,10 @@
 #include <linux/pci.h>
 #include <linux/cpumask.h>
 #include <linux/delay.h>
+#include <linux/irq.h>
 
 #include <asm/delay.h>
+#include <asm/irq.h>
 
 #define ag7100_delay1s()    mdelay(1000);
 
@@ -90,22 +92,23 @@ ar7240_pci_irq_end(unsigned int irq)
 }
 
 static void
-ar7240_pci_irq_set_affinity(unsigned int irq, cpumask_t mask)
+ar7240_pci_irq_set_affinity(unsigned int irq, const cpumask_t *mask)
 {
 	/*
 	 * Only 1 CPU; ignore affinity request
 	 */
 }
 
-struct hw_interrupt_type ar7240_pci_irq_controller = {
-	"AR7240 PCI",
-	ar7240_pci_irq_startup,
-	ar7240_pci_irq_shutdown,
-	ar7240_pci_irq_enable,
-	ar7240_pci_irq_disable,
-	ar7240_pci_irq_ack,
-	ar7240_pci_irq_end,
-	ar7240_pci_irq_set_affinity,
+struct irq_chip /* hw_interrupt_type */ ar7240_pci_irq_controller = {
+	.name		= 	"AR7240 PCI",
+	.startup	= 	ar7240_pci_irq_startup,
+	.shutdown	= 	ar7240_pci_irq_shutdown,
+	.enable		= 	ar7240_pci_irq_enable,
+	.disable	= 	ar7240_pci_irq_disable,
+	.ack		= 	ar7240_pci_irq_ack,
+	.end		= 	ar7240_pci_irq_end,
+	.eoi		= 	ar7240_pci_irq_end,
+	.set_affinity	= 	ar7240_pci_irq_set_affinity,
 };
 
 void
@@ -117,7 +120,9 @@ ar7240_pci_irq_init(int irq_base)
 		irq_desc[i].status = IRQ_DISABLED;
 		irq_desc[i].action = NULL;
 		irq_desc[i].depth = 1;
-		irq_desc[i].handler = &ar7240_pci_irq_controller;
+		//irq_desc[i].chip = &ar7240_pci_irq_controller;
+		set_irq_chip_and_handler(i, &ar7240_pci_irq_controller,
+					 handle_percpu_irq);
 	}
 }
 
@@ -171,17 +176,17 @@ static struct pci_controller ar7240_pci_controller2 = {
 };
 #else
 static struct resource ar7240_io_resource = {
-	"PCI IO space",
-	0x0000,
-	0,
-	IORESOURCE_IO
+	.name  =        "PCI IO space",
+	.start =        0x0000,
+	.end   =        0,
+	.flags =        IORESOURCE_IO
 };
 
 static struct resource ar7240_mem_resource = {
-	"PCI memory space",
-	AR7240_PCI_MEM_BASE,
-	AR7240_PCI_MEM_BASE + AR7240_PCI_WINDOW - 1,
-	IORESOURCE_MEM
+	.name  =	"PCI memory space",
+	.start =	AR7240_PCI_MEM_BASE,
+	.end   =	AR7240_PCI_MEM_BASE + AR7240_PCI_WINDOW - 1,
+	.flags =	IORESOURCE_MEM
 };
 
 extern struct pci_ops ar7240_pci_ops;
@@ -239,6 +244,11 @@ static int __init ar7240_pcibios_init(void)
 {
 	uint32_t cmd;
 
+#ifdef CONFIG_WASP_SUPPORT
+	if (is_ar9341()) {
+		return 0;
+	}
+#endif
 	/*
 	 * Check if the WLAN PCI-E H/W is present, If the
 	 * WLAN H/W is not present, skip the PCI
@@ -249,7 +259,7 @@ static int __init ar7240_pcibios_init(void)
 		printk("***** Warning *****: PCIe WLAN H/W not found !!!\n");
 		return 0;
 	}
-	if ((ar7240_reg_rd(AR7240_REV_ID) & AR7240_REV_ID_MASK) == AR7241_REV_1_0)
+        if ((is_ar7241() || is_ar7242()))
 		ar7240_reg_wr(AR7240_PCI_LCL_APP, (ar7240_reg_rd(AR7240_PCI_LCL_APP) | (0x1 << 16)));
 
 #ifdef CONFIG_PERICOM
@@ -309,17 +319,14 @@ static int __init ar7240_pcibios_init(void)
 #endif
 
 #ifdef CONFIG_PERICOM
-	/*
-	 * The writes to the pci_command register that follow this for-loop
-	 * result int a panic/die for some unknown reason. This for-loop
-	 * prevents that crash. Having this as a hack/WAR temporarily until
-	 * we root cause the issue.
-	 */
-	for (cmd = 0; cmd < 100; cmd ++) {
-		printk("%s(%d) - pci local reset 0x%x\n", __func__,
-			__LINE__, ar7240_reg_rd(AR7240_PCI_LCL_RESET));
-		udelay(10);
-	}
+#define ar7240_udelay(us) do {						\
+	extern uint32_t ar7240_cpu_freq;				\
+	volatile register int N = (ar7240_cpu_freq / 1000000) * (us);	\
+	while (--N > 0);						\
+} while(0)
+
+	/* For Pericom -> Merlin link availability */
+	ar7240_udelay(600);
 
 	cmd =	PCI_COMMAND_MEMORY |
 		PCI_COMMAND_MASTER |
@@ -337,5 +344,6 @@ static int __init ar7240_pcibios_init(void)
 
 	return 0;
 }
-
+#ifndef CONFIG_AR7240_EMULATION
 arch_initcall(ar7240_pcibios_init);
+#endif

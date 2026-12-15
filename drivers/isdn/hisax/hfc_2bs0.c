@@ -1,4 +1,4 @@
-/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/isdn/hisax/hfc_2bs0.c#1 $
+/* $Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/drivers/isdn/hisax/hfc_2bs0.c#1 $
  *
  * specific routines for CCD's HFC 2BS0
  *
@@ -551,7 +551,7 @@ setstack_hfc(struct PStack *st, struct BCState *bcs)
 	return (0);
 }
 
-static void __init
+static void
 init_send(struct BCState *bcs)
 {
 	int i;
@@ -565,7 +565,7 @@ init_send(struct BCState *bcs)
 		bcs->hw.hfc.send[i] = 0x1fff;
 }
 
-void __init
+void
 inithfc(struct IsdnCardState *cs)
 {
 	init_send(&cs->bcs[0]);

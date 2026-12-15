@@ -1,4 +1,4 @@
-/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/b1lli.h#1 $
+/* $Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/b1lli.h#1 $
  *
  * ISDN lowlevel-module for AVM B1-card.
  *

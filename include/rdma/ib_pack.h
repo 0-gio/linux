@@ -28,8 +28,6 @@
  * ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
- *
- * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/rdma/ib_pack.h#1 $
  */
 
 #ifndef IB_PACK_H

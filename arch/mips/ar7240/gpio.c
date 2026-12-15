@@ -2,7 +2,7 @@
 #define EXPORT_SYMTAB
 #endif
 
-#include <linux/config.h>
+//#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/signal.h>
@@ -24,12 +24,16 @@
 static atomic_t ar7240_fr_status = ATOMIC_INIT(0);
 static volatile int ar7240_fr_opened=0;
 static wait_queue_head_t ar7240_fr_wq;
+static u_int32_t push_time=0;
 struct timer_list  os_timer_t;
 
 #define frdbg printk
 
 #define WPS_LED_OFF 1
 #define WPS_LED_ON  0
+
+#define USB_LED_OFF 1
+#define USB_LED_ON 0
 
 #define SIMPLE_CONFIG_OFF     1
 #define SIMPLE_CONFIG_ON      2     
@@ -70,17 +74,32 @@ typedef enum {
 /* 
 ** Simple Config stuff
 */
+typedef irqreturn_t(*sc_callback_t)(int, void *, struct pt_regs *, void *);
 
-#if !defined(IRQ_NONE)
-#define IRQ_NONE
-#define IRQ_HANDLED
-#endif /* !defined(IRQ_NONE) */
+/*
+** Multiple Simple Config callback support
+** For multiple radio scenarios, we need to post the button push to
+** all radios at the same time.  However, there is only 1 button, so
+** we only have one set of GPIO callback pointers.
+**
+** Creating a structure that contains each callback, tagged with the
+** name of the device registering the callback.  The unregister routine
+** will need to determine which element to "unregister", so the device
+** name will have to be passed to unregister also
+*/
 
+typedef struct {
+    char            *name;
+    sc_callback_t   registered_cb;
+    void            *cb_arg1;
+    void            *cb_arg2;
+} Multi_Callback_t;
 
-typedef irqreturn_t(*sc_callback_t)(int, void *, struct pt_regs *);
+/*
+** Specific instance of the callback structure
+*/
 
-static sc_callback_t registered_cb = NULL;
-static void *cb_arg;
+static Multi_Callback_t SCcallback[2] = {{NULL,NULL,NULL,NULL}, {NULL,NULL,NULL,NULL}};
 static volatile int ignore_pushbutton = 0;
 static struct proc_dir_entry *simple_config_entry = NULL;
 static struct proc_dir_entry *simulate_push_button_entry = NULL;
@@ -122,13 +141,21 @@ void ar7240_gpio_config_int(int gpio,
 void
 ar7240_gpio_config_output(int gpio)
 {
+#ifdef CONFIG_WASP_SUPPORT
+    ar7240_reg_rmw_clear(AR7240_GPIO_OE, (1 << gpio));
+#else
     ar7240_reg_rmw_set(AR7240_GPIO_OE, (1 << gpio));
+#endif
 }
 
 void
 ar7240_gpio_config_input(int gpio)
 {
+#ifdef CONFIG_WASP_SUPPORT
+    ar7240_reg_rmw_set(AR7240_GPIO_OE, (1 << gpio));
+#else
     ar7240_reg_rmw_clear(AR7240_GPIO_OE, (1 << gpio));
+#endif
 }
 
 void
@@ -196,15 +223,16 @@ ar7240_gpio_intr_set_affinity(unsigned int irq, cpumask_t mask)
      */
 }
 
-struct hw_interrupt_type ar7240_gpio_intr_controller = {
-	"AR7240 GPIO",
-	ar7240_gpio_intr_startup,
-	ar7240_gpio_intr_shutdown,
-	ar7240_gpio_intr_enable,
-	ar7240_gpio_intr_disable,
-	ar7240_gpio_intr_ack,
-	ar7240_gpio_intr_end,
-	ar7240_gpio_intr_set_affinity,
+struct irq_chip /* hw_interrupt_type */ ar7240_gpio_intr_controller = {
+	.name		= "AR7240 GPIO",
+	.startup	= ar7240_gpio_intr_startup,
+	.shutdown	= ar7240_gpio_intr_shutdown,
+	.enable		= ar7240_gpio_intr_enable,
+	.disable	= ar7240_gpio_intr_disable,
+	.ack		= ar7240_gpio_intr_ack,
+	.end		= ar7240_gpio_intr_end,
+	.eoi		= ar7240_gpio_intr_end,
+	.set_affinity	= ar7240_gpio_intr_set_affinity,
 };
 
 void
@@ -216,22 +244,56 @@ ar7240_gpio_irq_init(int irq_base)
 		irq_desc[i].status  = IRQ_DISABLED;
 		irq_desc[i].action  = NULL;
 		irq_desc[i].depth   = 1;
-		irq_desc[i].handler = &ar7240_gpio_intr_controller;
+		//irq_desc[i].chip = &ar7240_gpio_intr_controller;
+		set_irq_chip_and_handler(i, &ar7240_gpio_intr_controller,
+					 handle_percpu_irq);
 	}
 }
 
 
-void register_simple_config_callback (char *cbname, void *callback, void *arg)
+int32_t register_simple_config_callback (char *cbname, void *callback, void *arg1, void *arg2)
 {
-    registered_cb = (sc_callback_t) callback;
-    cb_arg = arg;
+	printk("SC Callback Registration for %s\n",cbname);
+	if(!SCcallback[0].name){
+        SCcallback[0].name = (char*)kmalloc(strlen(cbname), GFP_KERNEL);
+		strcpy(SCcallback[0].name, cbname);
+		SCcallback[0].registered_cb = (sc_callback_t) callback;
+		SCcallback[0].cb_arg1 = arg1;
+		SCcallback[0].cb_arg2 = arg2;
+	}else if(!SCcallback[1].name){
+        SCcallback[1].name = (char*)kmalloc(strlen(cbname), GFP_KERNEL);
+		strcpy(SCcallback[1].name, cbname);
+		SCcallback[1].registered_cb = (sc_callback_t) callback;
+		SCcallback[1].cb_arg1 = arg1;
+		SCcallback[1].cb_arg2 = arg2;
+	}else{
+        printk("@@@@ Failed SC Callback Registration for %s\n",cbname);
+        return -1;
+    }
+    return 0;
 }
 EXPORT_SYMBOL(register_simple_config_callback);
 
-void unregister_simple_config_callback (char *cbname)
+int32_t unregister_simple_config_callback (char *cbname)
 {
-    registered_cb = NULL;
-    cb_arg = NULL;
+
+    if(SCcallback[1].name && strcmp(SCcallback[1].name, cbname)==0){
+        kfree(SCcallback[1].name);
+        SCcallback[1].name = NULL;
+        SCcallback[1].registered_cb = NULL;
+        SCcallback[1].cb_arg1 = NULL;
+		SCcallback[1].cb_arg2 = NULL;
+    }else if(SCcallback[0].name && strcmp(SCcallback[0].name, cbname)==0){
+        kfree(SCcallback[0].name);
+        SCcallback[0].name = NULL;
+        SCcallback[0].registered_cb = NULL;
+        SCcallback[0].cb_arg1 = NULL;
+		SCcallback[0].cb_arg2 = NULL;
+    }else{
+        printk("!&!&!&!& ERROR: Unknown callback name %s\n",cbname);
+        return -1;
+    }
+    return 0;
 }
 EXPORT_SYMBOL(unregister_simple_config_callback);
 
@@ -256,10 +318,13 @@ static OS_TIMER_FUNC(wps_led_blink)
 int ar7240_simple_config_invoke_cb(int simplecfg_only, int irq_enable, 
                                    int cpl, struct pt_regs *regs)
 {
+    printk ("\nar7240: simple_config callback..sc %d, irq %d, ignorepb %d, jiffies %lu\n",
+            simplecfg_only, irq_enable, ignore_pushbutton, jiffies);
     if (simplecfg_only) {
         if (ignore_pushbutton) {
             ar7240_gpio_config_int (JUMPSTART_GPIO, INT_TYPE_LEVEL, INT_POL_ACTIVE_HIGH);
             ignore_pushbutton = 0;
+            push_time = jiffies;
             return IRQ_HANDLED;
         }
 
@@ -270,14 +335,25 @@ int ar7240_simple_config_invoke_cb(int simplecfg_only, int irq_enable,
     if (irq_enable)
         local_irq_enable();
 
-    printk ("\nar7240: calling simple_config callback..\n");
+    if (push_time) {
+        push_time = jiffies - push_time;
+    }
+    printk ("\nar7240: calling simple_config callback.. push dur in sec %d\n", push_time/HZ);
 
-    if (registered_cb) {
-        return (registered_cb (cpl, cb_arg, regs));
+    if (SCcallback[0].registered_cb) {
+        if (SCcallback[0].cb_arg2) {
+            *(u_int32_t *)SCcallback[0].cb_arg2 = push_time/HZ;
+        }
+        SCcallback[0].registered_cb (cpl, SCcallback[0].cb_arg1, regs, SCcallback[0].cb_arg2);
+    }
+    if (SCcallback[1].registered_cb) {
+        if (SCcallback[1].cb_arg2) {
+            *(u_int32_t *)SCcallback[1].cb_arg2 = push_time/HZ;
+        }
+        SCcallback[1].registered_cb (cpl, SCcallback[1].cb_arg1, regs, SCcallback[1].cb_arg2);
     }
 
     return IRQ_HANDLED;
-
 }
 /*
  * Irq for front panel SW jumpstart switch
@@ -329,8 +405,11 @@ static int push_button_read (char *page, char **start, off_t off,
 static int push_button_write (struct file *file, const char *buf,
                                         unsigned long count, void *data)
 {
-    if (registered_cb) {
-        registered_cb (0, cb_arg, 0);
+    if (SCcallback[0].registered_cb) {
+        SCcallback[0].registered_cb (0, SCcallback[0].cb_arg1, 0, SCcallback[0].cb_arg2);
+    }
+    if (SCcallback[1].registered_cb) {
+        SCcallback[1].registered_cb (0, SCcallback[1].cb_arg1, 0, SCcallback[1].cb_arg2);
     }
     return count;
 }
@@ -385,6 +464,21 @@ static int gpio_simple_config_led_write (struct file *file, const char *buf,
     return count;
 }
 
+void ap_usb_led_on(void)
+{
+#ifdef AP_USB_LED_GPIO
+	ar7240_gpio_out_val(AP_USB_LED_GPIO, USB_LED_ON);
+#endif
+}
+EXPORT_SYMBOL(ap_usb_led_on);
+
+void ap_usb_led_off(void)
+{
+#ifdef AP_USB_LED_GPIO
+	ar7240_gpio_out_val(AP_USB_LED_GPIO, USB_LED_OFF);
+#endif
+}
+EXPORT_SYMBOL(ap_usb_led_off);
 
 static int create_simple_config_led_proc_entry (void)
 {
@@ -507,7 +601,7 @@ int __init ar7240_simple_config_init(void)
 #ifdef CONFIG_CUS100
 	mask = ar7240_reg_rd(AR7240_MISC_INT_MASK);
 	ar7240_reg_wr(AR7240_MISC_INT_MASK, mask | (1 << 2)); /* Enable GPIO interrupt mask */
-        ar7240_gpio_config_int (JUMPSTART_GPIO, INT_TYPE_LEVEL,INT_POL_ACTIVE_HIGH);
+    ar7240_gpio_config_int (JUMPSTART_GPIO, INT_TYPE_LEVEL,INT_POL_ACTIVE_HIGH);
 	ar7240_gpio_intr_enable(JUMPSTART_GPIO);
 	ar7240_gpio_config_input(JUMPSTART_GPIO);
 #else
@@ -515,10 +609,11 @@ int __init ar7240_simple_config_init(void)
 	/* configure Jumpstart GPIO as level triggered interrupt */
 	ar7240_gpio_config_int (JUMPSTART_GPIO, INT_TYPE_LEVEL, INT_POL_ACTIVE_LOW);
 	printk("%s (%s) JUMPSTART_GPIO: %d\n", __FILE__, __func__, JUMPSTART_GPIO);
-
+#if !defined(CONFIG_WASP_SUPPORT)
 	ar7240_reg_rmw_clear(AR7240_GPIO_FUNCTIONS, (1 << 2));
 	ar7240_reg_rmw_clear(AR7240_GPIO_FUNCTIONS, (1 << 16));
 	ar7240_reg_rmw_clear(AR7240_GPIO_FUNCTIONS, (1 << 20));
+#endif
 #endif
 
 
@@ -531,6 +626,9 @@ int __init ar7240_simple_config_init(void)
         return -1;
     }
 
+#ifdef AP_USB_LED_GPIO
+	ar7240_gpio_config_output(AP_USB_LED_GPIO) ;
+#endif
     init_waitqueue_head(&ar7240_fr_wq);
 
     create_simple_config_led_proc_entry();
@@ -540,5 +638,8 @@ int __init ar7240_simple_config_init(void)
  * used late_initcall so that misc_register will succeed 
  * otherwise, misc driver won't be in a initializated state
  * thereby resulting in misc_register api to fail.
+ * GPIO12 can either be used for I2S or simple config.
  */
+#if !defined(CONFIG_I2S) && !defined(CONFIG_AR7240_EMULATION)
 late_initcall(ar7240_simple_config_init);
+#endif

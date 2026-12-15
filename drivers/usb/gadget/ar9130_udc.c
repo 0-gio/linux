@@ -2,7 +2,7 @@
  * Atheros AR9130 USB Device Controller Driver
  */
 
-#include <linux/config.h>
+#include <linux/autoconf.h>
 #include <linux/module.h>
 #include <linux/pci.h>
 #include <linux/kernel.h>
@@ -20,8 +20,8 @@
 #include <linux/moduleparam.h>
 #include <linux/platform_device.h>
 #include <linux/device.h>
-#include <linux/usb_ch9.h>
-#include <linux/usb_gadget.h>
+#include <linux/usb/ch9.h>
+#include <linux/usb/gadget.h>
 
 #include <asm/byteorder.h>
 #include <asm/io.h>
@@ -29,7 +29,7 @@
 #include <asm/system.h>
 #include <asm/unaligned.h>
 
-#define AR9130_USB_DEBUG
+#define AR9130_USB_DEBUG 1
 #define TRIP_WIRE
 
 #include "ar9130_udc.h"
@@ -85,7 +85,7 @@ static const char driver_name [] = "ar7240-ehci";
 #else
 static const char driver_name [] = "ar7100-ehci";
 #endif
-static const char driver_name [] = "ar7100-ehci";
+
 static const char device_name [] = "ar9130_udc";
 static struct ar9130_udc *ap_gadget;
 
@@ -787,8 +787,8 @@ static struct usb_ep_ops ar9130_ep_ops = {
     .disable        = ar9130_ep_disable,
     .alloc_request  = ar9130_alloc_request,
     .free_request   = ar9130_free_request,
-    .alloc_buffer   = ar9130_alloc_buffer,
-    .free_buffer    = ar9130_free_buffer,
+//    .alloc_buffer   = ar9130_alloc_buffer,
+//    .free_buffer    = ar9130_free_buffer,
     .queue          = ar9130_ep_queue,
     .dequeue        = ar9130_ep_dequeue,
     .set_halt       = ar9130_ep_set_halt,
@@ -1354,7 +1354,6 @@ static void ar9130_process_port_change(struct ar9130_udc *udc)
         if((udc->gadget.speed != USB_SPEED_UNKNOWN) &&
                 (udc->ga_driver->suspend))
         {
-			printk("Suspend \n");	
 #if 0
 			/* Issue PHY Low Power Suspend - Stops the phy clock */
 			writel((readl(&udc->op_base->portscx[0]) | (1 << 23)),
@@ -1370,7 +1369,6 @@ static void ar9130_process_port_change(struct ar9130_udc *udc)
         if((udc->gadget.speed != USB_SPEED_UNKNOWN) &&
                 (udc->ga_driver->resume))
         {
-	//		printk("RES\n");	
 			/* Resume - starts the phy clock(not necessary when host issues resume) */
 #if 1
 			writel((readl(&udc->op_base->portscx[0]) & ~(1 << 23)),
@@ -1459,7 +1457,7 @@ irqreturn_t ar9130_udc_isr(int irq,void * _udc,struct pt_regs *r)
             }
         }
     }
-    return 0;
+    return IRQ_HANDLED;
 }
 
 /* Endpoint Initialization */
@@ -1813,7 +1811,7 @@ int usb_gadget_register_driver(struct usb_gadget_driver *driver)
     if (!driver
             || driver->speed != USB_SPEED_HIGH
             || !driver->bind
-            || !driver->unbind
+            /*|| !driver->unbind*/
             || !driver->setup)
     {
         ar9130_error("gadget driver does not match udc\n");
@@ -1840,7 +1838,9 @@ int usb_gadget_register_driver(struct usb_gadget_driver *driver)
     udc->ar9130_otg->udc_isr = ar9130_udc_isr;
     /* Enable peripheral mode in OTG */
     if (otg_set_peripheral(&udc->ar9130_otg->otg, &udc->gadget)) {
-        driver->unbind(&udc->gadget);
+        if (driver->unbind) {
+            driver->unbind(&udc->gadget);
+        }
         udc->gadget.dev.driver = NULL;
         udc->ga_driver = NULL;
         return -EINVAL;
@@ -1878,7 +1878,9 @@ int usb_gadget_unregister_driver(struct usb_gadget_driver *driver)
     udc->ar9130_otg->udc_isr = NULL;
 #endif
 
-    driver->unbind(&udc->gadget);
+    if (driver->unbind) {
+        driver->unbind(&udc->gadget);
+    }
     udc->gadget.dev.driver = NULL;
     udc->ga_driver = NULL;
 
@@ -1917,7 +1919,7 @@ static int ar9130_udc_init(struct ar9130_udc *udc, struct device *dev)
     udc->gadget.name  = device_name;
 
     device_initialize(&udc->gadget.dev);
-    strcpy(udc->gadget.dev.bus_id,"gadget");
+    //strcpy(udc->gadget.dev.bus_id,"gadget");
     udc->gadget.dev.release = ar9130_udc_release;
     udc->gadget.dev.parent  = dev;
 
@@ -1974,25 +1976,58 @@ static int ar9130_udc_probe(struct platform_device *pdev)
 #if 0 /*Setting to 8-bit 6th March*/
     ar9130_reg_rmw_clear(AR9130_RESET,AR9130_RESET_USB_HOST);
     ar9130_reg_rmw_set(AR9130_RESET,AR9130_RESET_USB_PHY);  //PHY RESET
+#endif
+
+    if (is_wasp() || is_ar7242() || is_ar7241()) {
+        ar9130_reg_rmw_set(AR9130_RESET,AR9130_RESET_USBSUS_OVRIDE);
+        mdelay(10);
+        ar9130_reg_wr(AR9130_RESET,((ar9130_reg_rd(AR9130_RESET) & ~(AR9130_RESET_USB_HOST)) |
+                                                                  AR9130_RESET_USBSUS_OVRIDE));
+        mdelay(10);
+        ar9130_reg_wr(AR9130_RESET,((ar9130_reg_rd(AR9130_RESET) & ~(AR9130_RESET_USB_PHY)) |
+                                                                   AR9130_RESET_USBSUS_OVRIDE));
+        mdelay(10);
+    }
+    else {
+
+        ar9130_reg_rmw_clear(AR9130_RESET,AR9130_RESET_USB_PHY);//PHY CLEAR RESET
+        ar9130_debug_dev("AR9130_RESET %x \n",ar9130_reg_rd(AR9130_RESET));
+        mdelay(10);
+        ar9130_reg_rmw_clear(AR9130_RESET,AR9130_RESET_USB_HOST); // 6th March 
+        mdelay(10);
+    }
+
 
     /* Setting 16-bit mode */
     ar9130_reg_rmw_set(&udc->op_base->portscx[0],(1 <<28)); 
     ar9130_debug_dev("PORT_STATUS[0] %x\n",readl(&udc->op_base->portscx[0]));
     mdelay(10);
-#endif
-    ar9130_reg_rmw_clear(AR9130_RESET,AR9130_RESET_USB_PHY);//PHY CLEAR RESET
-    ar9130_debug_dev("AR9130_RESET %x \n",ar9130_reg_rd(AR9130_RESET));
-    mdelay(10);
-
-    ar9130_reg_rmw_clear(AR9130_RESET,AR9130_RESET_USB_HOST); // 6th March 
-    mdelay(10);
-
 
     /* Clear Host Mode */
-    ar9130_reg_rmw_clear(AR9130_USB_CONFIG,(1 << 2));
+    if (is_ar7242() || is_ar7241()) {
+        ar9130_reg_rmw_clear(AR9130_USB_CONFIG,(1 << 8));
+    }
+    else {
+         ar9130_reg_rmw_clear(AR9130_USB_CONFIG,(1 << 2));
+    }
     ar9130_debug_dev("Usb Config Reg %x\n",ar9130_reg_rd(AR9130_USB_CONFIG));
     mdelay(10);
 
+
+    /* Setting 16-bit mode */
+    ar9130_reg_rmw_set(&udc->op_base->portscx[0],(1 <<28)); 
+    ar9130_debug_dev("PORT_STATUS[0] %x\n",readl(&udc->op_base->portscx[0]));
+    mdelay(10);
+
+    /* Clear Host Mode */
+    if (is_wasp() || is_ar7242() || is_ar7241()) {
+        ar9130_reg_rmw_clear(AR9130_USB_CONFIG,(1 << 8));
+    }
+    else {
+         ar9130_reg_rmw_clear(AR9130_USB_CONFIG,(1 << 2));
+    }
+    ar9130_debug_dev("Usb Config Reg %x\n",ar9130_reg_rd(AR9130_USB_CONFIG));
+    mdelay(10);
 
     /*Debug Info*/
     ar9130_debug_dev("Platform Device Info:\n");
@@ -2002,7 +2037,7 @@ static int ar9130_udc_probe(struct platform_device *pdev)
 
     /* Interrupt Request */
     if((retval = request_irq(pdev->resource[1].start, ar9130_udc_isr,
-                    SA_INTERRUPT, driver_name, udc)) != 0)
+                    IRQF_SHARED, driver_name, udc)) != 0)
     {
         ar9130_error("request interrupt %lx failed\n", pdev->resource[1].start);
         retval = -EBUSY;
@@ -2119,6 +2154,6 @@ static void __exit ar9130_exit(void)
 MODULE_DESCRIPTION(DRIVER_DESC);
 MODULE_LICENSE("GPL");
 
-module_init(ar9130_init);
+arch_initcall(ar9130_init);
 module_exit(ar9130_exit);
 

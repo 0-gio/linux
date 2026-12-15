@@ -20,7 +20,6 @@
 
 obj-y	+=	prom.o	\
 			gpio.o	\
-			intr.o	\
 			irq.o	\
 			setup.o	\
 			ar7240.o \
@@ -31,8 +30,8 @@ ifdef CONFIG_CUS100
 CFLAGS_gpio.o += -DCONFIG_CUS100=1
 endif
 
-ifeq ($(BOARD_TYPE), ap91fus)
-CFLAGS_gpio.o += -DJUMPSTART_GPIO=12
+ifeq ($(BOARD_TYPE), db12x)
+CFLAGS_gpio.o += -DJUMPSTART_GPIO=16
 else
 CFLAGS_gpio.o += -DJUMPSTART_GPIO=12
 endif
@@ -42,5 +41,21 @@ WPS_LED_GPIO_PIN=5
 endif
 
 CFLAGS_gpio.o += -DWPS_LED_GPIO=$(WPS_LED_GPIO_PIN)
+
+ifdef AP_USB_LED_GPIO
+CFLAGS_gpio.o += -DAP_USB_LED_GPIO=$(AP_USB_LED_GPIO)
+endif
+
+ifeq ($(BUILD_EMU), 24)
+EXTRA_CFLAGS += -DCONFIG_HORNET_EMULATION_WLAN_HARDI
+endif
+
+ifeq ($(CONFIG_HORNET_1_0_WAR), 1)
+EXTRA_CFLAGS += -DCONFIG_HORNET_1_0_WAR
+endif
+
+ifeq ($(CONFIG_HORNET_XTAL), 40)
+EXTRA_CFLAGS += -DCONFIG_40MHZ_XTAL_SUPPORT
+endif
 
 #EXTRA_CFLAGS				+=	-fno-schedule-insns -fno-schedule-insns2

@@ -1,4 +1,4 @@
-#include <linux/config.h>
+//#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/pci.h>
 #include "ar7240.h"
@@ -7,7 +7,7 @@
  * PCI IRQ map
  */
 int __init
-pcibios_map_irq(struct pci_dev *dev, uint8_t slot, uint8_t pin)
+pcibios_map_irq(const struct pci_dev *dev, uint8_t slot, uint8_t pin)
 {
 	pr_debug("fixing irq for slot %d pin %d\n", slot, pin);
 #ifdef CONFIG_PERICOM

@@ -1,4 +1,4 @@
-#include <linux/config.h>
+//#include <linux/config.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/pci.h>
@@ -261,8 +261,7 @@ ar7240_pci_read_config(struct pci_bus *bus, unsigned int devfn, int where,
             break;
         case 4:
             *value = ar7240_reg_rd(AR7240_PCI_DEV_CFGBASE + where);
-            if ((ar7240_reg_rd(AR7240_REV_ID) & AR7240_REV_ID_MASK) != AR7241_REV_1_0) {
-
+            if (is_ar7240()) {
                 /*
                  * WAR for BAR issue - We are unable to access the PCI device spac 
                  * if we set the BAR with proper base address 

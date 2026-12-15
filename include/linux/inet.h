@@ -8,31 +8,31 @@
  *		This work was derived from Ross Biro's inspirational work
  *		for the LINUX operating system.  His version numbers were:
  *
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- * 		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- * 		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- * 		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- * 		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ * 		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ * 		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ * 		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ * 		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
  *
  *		This program is free software; you can redistribute it and/or
  *		modify it under the terms of the GNU General Public License
@@ -42,9 +42,16 @@
 #ifndef _LINUX_INET_H
 #define _LINUX_INET_H
 
-#ifdef __KERNEL__
 #include <linux/types.h>
 
-extern __u32 in_aton(const char *str);
-#endif
+/*
+ * These mimic similar macros defined in user-space for inet_ntop(3).
+ * See /usr/include/netinet/in.h .
+ */
+#define INET_ADDRSTRLEN		(16)
+#define INET6_ADDRSTRLEN	(48)
+
+extern __be32 in_aton(const char *str);
+extern int in4_pton(const char *src, int srclen, u8 *dst, int delim, const char **end);
+extern int in6_pton(const char *src, int srclen, u8 *dst, int delim, const char **end);
 #endif	/* _LINUX_INET_H */

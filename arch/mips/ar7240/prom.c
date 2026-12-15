@@ -4,7 +4,7 @@
  */
 
 #include <linux/init.h>
-#include <linux/config.h>
+//#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/mm.h>
@@ -46,7 +46,7 @@ void __init prom_init(void)
         }
     }
 
-    mips_machgroup = MACH_GROUP_AR7240;
+    //mips_machgroup = MACH_GROUP_AR7240;
     mips_machtype  = MACH_ATHEROS_AR7240;
 
     /*
@@ -60,6 +60,7 @@ void __init prom_init(void)
 void __init prom_free_prom_memory(void)
 {
 }
+
 
 
 

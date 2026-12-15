@@ -1,4 +1,4 @@
-/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/concap.h#1 $
+/* $Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/linux/concap.h#1 $
  *
  * Copyright 1997 by Henner Eisen <eis@baty.hanse.de>
  *
@@ -8,7 +8,7 @@
 
 #ifndef _LINUX_CONCAP_H
 #define _LINUX_CONCAP_H
-#ifdef __KERNEL__
+
 #include <linux/skbuff.h>
 #include <linux/netdevice.h>
 
@@ -109,5 +109,4 @@ extern int concap_nop(struct concap_proto *cprot);
 /* dummy submit method
  */
 extern int concap_drop_skb(struct concap_proto *cprot, struct sk_buff *skb);
-#endif
 #endif

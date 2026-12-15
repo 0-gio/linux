@@ -1,4 +1,4 @@
-#include <linux/config.h>
+//#include <linux/config.h>
 #include <linux/device.h>
 #include <linux/platform_device.h>
 #include <linux/kernel.h>
@@ -30,14 +30,13 @@
 #	define wddbg(junk, ...)
 #endif /* AR7240_WDT_TEST_CODE 8*/
 
-extern uint32_t ar7240_ahb_freq;
-
 typedef struct {
 	int	open: 1,
 		can_close: 1,
 		tmo,
 		action;
 	wait_queue_head_t wq;
+	uint32_t clk_freq;
 } ar7240_wdt_t;
 
 static ar7240_wdt_t wdt_softc_array;
@@ -55,7 +54,7 @@ ar7240_get_wd_timer(void)
 	uint32_t val;
 
 	val = (uint32_t)ar7240_reg_rd(AR7240_WATCHDOG_TMR);
-	val = (val * USEC_PER_SEC) / ar7240_ahb_freq;
+	val = (val * USEC_PER_SEC) / wdt->clk_freq;
 
 	return val;
 }
@@ -65,7 +64,7 @@ ar7240_get_wd_timer(void)
 static inline void
 ar7240_set_wd_timer(uint32_t usec /* micro seconds */)
 {
-	usec = usec * (ar7240_ahb_freq / USEC_PER_SEC);
+	usec = usec * (wdt->clk_freq / USEC_PER_SEC);
 
 	wddbg("%s: 0x%08x\n", __func__, usec);
 
@@ -81,6 +80,7 @@ ar7240_set_wd_timer_action(uint32_t val)
 
 	wdt->action = val;
 
+	wddbg("%s: 0x%08x\n", __func__, val);
 	/*
 	 * bits  : 31 30 - 2 0-1
 	 * access: RO  rsvd  Action
@@ -202,7 +202,7 @@ ar7240wdt_ioctl(struct inode *inode, struct file *file, unsigned int cmd,
 			if ((ret = request_irq(
 					AR7240_MISC_IRQ_WATCHDOG,
 					ar7240_wdt_isr,
-					SA_INTERRUPT,
+					0,
 					"Watchdog Timer",
 					wdt))) {
 				wddbg("%s: request_irq %d\n", __func__, ret);
@@ -261,6 +261,12 @@ static struct miscdevice ar7240wdt_miscdev = {
 	&ar7240wdt_fops
 };
 
+#ifdef CONFIG_WASP_SUPPORT
+	extern uint32_t ath_ref_clk_freq;
+#else
+	extern uint32_t ar7240_ahb_freq;
+#endif
+
 void
 ar7240wdt_init(void)
 {
@@ -274,6 +280,12 @@ ar7240wdt_init(void)
 	} else {
 		printk("success\n");
 	}
+
+#ifdef CONFIG_WASP_SUPPORT
+	wdt->clk_freq = ath_ref_clk_freq;
+#else
+	wdt->clk_freq = ar7240_ahb_freq;
+#endif
 
 	ar7240_gpio_config_input(AR7240_GPIO_RESET);
 }

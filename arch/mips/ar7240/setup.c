@@ -1,4 +1,4 @@
-#include <linux/config.h>
+//#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/tty.h>
 #include <linux/ioport.h>
@@ -6,6 +6,9 @@
 #include <linux/irq.h>
 #include <linux/interrupt.h>
 #include <linux/serial.h>
+#include <linux/serial_core.h>
+#include <linux/serial_reg.h>
+#include <linux/serial_8250.h>
 #include <linux/console.h>
 #include <linux/types.h>
 #include <linux/string.h>
@@ -20,24 +23,69 @@
 #include <asm/system.h>
 #include <asm/serial.h>
 #include <asm/traps.h>
-#include <linux/serial_core.h>
+
 
 #include "ar7240.h"
 
+#ifdef CONFIG_WASP_SUPPORT
+#include <ar934x.h>
+#endif
+
 #ifdef CONFIG_AR7240_EMULATION
-#define         AG7240_CONSOLE_BAUD (9600)
+#define         AG7240_CONSOLE_BAUD (115200)
 #else
 #define         AG7240_CONSOLE_BAUD (115200)
 #endif
 
-uint32_t ar7240_cpu_freq = 0, ar7240_ahb_freq, ar7240_ddr_freq;
+#if 0 /* For WLAN debug */
+u_int32_t wasp_loop=0;
+EXPORT_SYMBOL(wasp_loop);
+
+u_int32_t g_rxbuf_cnt = 0;
+u_int32_t g_rxadded = 0;
+u_int32_t g_rxdepth = 0;
+u_int32_t g_rxtail = 0;
+u_int32_t g_rxhead = 0;
+u_int32_t g_rxbuf[512];
+u_int32_t g_rxdp[512];
+u_int32_t g_rxfifodepth[512];
+EXPORT_SYMBOL(g_rxbuf_cnt);
+EXPORT_SYMBOL(g_rxadded);
+EXPORT_SYMBOL(g_rxdepth);
+EXPORT_SYMBOL(g_rxtail);
+EXPORT_SYMBOL(g_rxhead);
+EXPORT_SYMBOL(g_rxbuf);
+EXPORT_SYMBOL(g_rxdp);
+EXPORT_SYMBOL(g_rxfifodepth);
+#endif
+
+uint32_t ar7240_cpu_freq, ar7240_ahb_freq, ar7240_ddr_freq;
+#ifdef CONFIG_WASP_SUPPORT
+uint32_t ath_ref_clk_freq;
+#endif
 
 static int __init ar7240_init_ioc(void);
-void Uart16550Init(void);
 void serial_print(char *fmt, ...);
 void writeserial(char *str,int count);
+#ifdef CONFIG_WASP_SUPPORT
+static void wasp_sys_frequency(void);
+#else
 static void ar7240_sys_frequency(void);
+#endif
+
+
+#ifdef CONFIG_MACH_HORNET
+static void hornet_sys_frequency(void);
+void UartHornetInit(void);
+void UartHornetPut(u8 byte);
+
+#define Uart16550Init          UartHornetInit
+#define Uart16550Put           UartHornetPut
+#else
+void Uart16550Init(void);
 u8 Uart16550GetPoll(void);
+#endif
+
 /* 
  * Export AHB freq value to be used by Ethernet MDIO.
  */
@@ -46,9 +94,17 @@ EXPORT_SYMBOL(ar7240_ahb_freq);
 void
 ar7240_restart(char *command)
 {
-    for(;;) {
-        ar7240_reg_wr(AR7240_RESET, AR7240_RESET_FULL_CHIP);
-    }
+	for(;;) {
+#ifdef CONFIG_WASP_SUPPORT
+		/*
+		 * WAR for full chip reset spi vs. boot-rom selection
+		 * bug in wasp 1.0
+		 */
+		ar7240_reg_wr (AR7240_GPIO_OE, ar7240_reg_rd(AR7240_GPIO_OE) & (~(1 << 17)));
+#else
+		ar7240_reg_wr(AR7240_RESET, AR7240_RESET_FULL_CHIP);
+#endif
+	}
 }
 
 void
@@ -67,8 +123,49 @@ ar7240_power_off(void)
 const char 
 *get_system_type(void)
 {
+#ifdef CONFIG_WASP_SUPPORT
+    return "Atheros AR9340";
+#elif defined(CONFIG_MACH_HORNET)
+    return "Atheros AR9330 (Hornet)";
+#else
     return "Atheros AR7240 (Python)";
+#endif
 }
+
+#if defined(CONFIG_WASP_SUPPORT) || defined(CONFIG_MACH_HORNET)
+int
+valid_wmac_num(u_int16_t wmac_num)
+{
+    return (wmac_num == 0);
+}
+
+/*
+ * HOWL has only one wmac device, hence the following routines
+ * ignore the wmac_num parameter
+ */
+int
+get_wmac_irq(u_int16_t wmac_num)
+{
+    return ATH_CPU_IRQ_WLAN;
+}
+
+unsigned long
+get_wmac_base(u_int16_t wmac_num)
+{
+    return KSEG1ADDR(ATH_WMAC_BASE);
+}
+
+unsigned long
+get_wmac_mem_len(u_int16_t wmac_num)
+{
+    return ATH_WMAC_LEN;
+}
+
+EXPORT_SYMBOL(valid_wmac_num);
+EXPORT_SYMBOL(get_wmac_irq);
+EXPORT_SYMBOL(get_wmac_base);
+EXPORT_SYMBOL(get_wmac_mem_len);
+#endif
 
 EXPORT_SYMBOL(get_system_type);
 /*
@@ -77,28 +174,73 @@ EXPORT_SYMBOL(get_system_type);
  * The cpu and ahb are divided off of that.
  */
 //#define FB50 1
+
+#if defined (CONFIG_WASP_SUPPORT)
+static void
+wasp_sys_frequency(void)
+{
+#if !defined(CONFIG_AR7240_EMULATION)
+	uint32_t pll, out_div, ref_div, nint, frac, clk_ctrl;
+#endif
+	uint32_t ref;
+
+	if (ar7240_cpu_freq)
+		return;
+
+	if ((ar7240_reg_rd(ATH_BOOTSTRAP_REG) & ATH_REF_CLK_40)) {
+		ref = (40 * 1000000);
+	} else {
+		ref = (25 * 1000000);
+	}
+	ath_ref_clk_freq = ref;
+
+#ifdef CONFIG_AR7240_EMULATION
+	ar7240_cpu_freq = 80000000;
+	ar7240_ddr_freq = 80000000;
+	ar7240_ahb_freq = 40000000;
+#else
+	clk_ctrl = ar7240_reg_rd(AR7240_DDR_CLK_CTRL);
+
+	pll = ar7240_reg_rd(AR7240_PLL_CONFIG);
+	out_div	= CPU_PLL_CONFIG_OUTDIV_GET(pll);
+	ref_div	= CPU_PLL_CONFIG_REFDIV_GET(pll);
+	nint	= CPU_PLL_CONFIG_NINT_GET(pll);
+	frac	= CPU_PLL_CONFIG_NFRAC_GET(pll);
+	ar7240_cpu_freq = ((nint * ref / ref_div) >> out_div) /
+			(CPU_DDR_CLOCK_CONTROL_CPU_POST_DIV_GET(clk_ctrl) + 1);
+
+	pll = ar7240_reg_rd(AR7240_DDR_PLL_CONFIG);
+	out_div	= DDR_PLL_CONFIG_OUTDIV_GET(pll);
+	ref_div	= DDR_PLL_CONFIG_REFDIV_GET(pll);
+	nint	= DDR_PLL_CONFIG_NINT_GET(pll);
+	frac	= DDR_PLL_CONFIG_NFRAC_GET(pll);
+	ar7240_ddr_freq = ((nint * ref / ref_div) >> out_div) /
+			(CPU_DDR_CLOCK_CONTROL_DDR_POST_DIV_GET(clk_ctrl) + 1);
+
+	if (CPU_DDR_CLOCK_CONTROL_AHBCLK_FROM_DDRPLL_GET(clk_ctrl)) {
+		ar7240_ahb_freq = ar7240_ddr_freq /
+			(CPU_DDR_CLOCK_CONTROL_AHB_POST_DIV_GET(clk_ctrl) + 1);
+	} else {
+		ar7240_ahb_freq = ar7240_cpu_freq /
+			(CPU_DDR_CLOCK_CONTROL_AHB_POST_DIV_GET(clk_ctrl) + 1);
+	}
+#endif
+	printk("%s: cpu %u ddr %u ahb %u\n", __func__,
+		ar7240_cpu_freq / 1000000,
+		ar7240_ddr_freq / 1000000,
+		ar7240_ahb_freq / 1000000);
+}
+#else
 static void
 ar7240_sys_frequency(void)
 {
-
+#ifdef CONFIG_MACH_HORNET
+    hornet_sys_frequency();
+#else /* CONFIG_MACH_HORNET */
 #ifdef CONFIG_AR7240_EMULATION
-#ifdef FB50
-    ar7240_cpu_freq = 66000000;
-    ar7240_ddr_freq = 66000000;
-    ar7240_ahb_freq = 33000000;
-#else
-#if 1
-    ar7240_cpu_freq = 300000000;
-    ar7240_ddr_freq = 300000000;
-    ar7240_ahb_freq = 150000000;
-#else
-    ar7240_cpu_freq = 62500000;
-    ar7240_ddr_freq = 62500000;
-    ar7240_ahb_freq = 31250000;
-#endif
-
-#endif
-    return;
+    ar7240_cpu_freq = 80000000;
+    ar7240_ddr_freq = 80000000;
+    ar7240_ahb_freq = 40000000;
 #else
     uint32_t pll, pll_div, ahb_div, ddr_div, freq, ref_div;
 
@@ -118,47 +260,46 @@ ar7240_sys_frequency(void)
     ar7240_ddr_freq = freq/ddr_div;
     ar7240_ahb_freq = ar7240_cpu_freq/ahb_div;
 #endif
+#endif /* CONFIG_MACH_HORNET */
 }
+#endif
 
 void __init
-serial_setup(void)
+ar7240_serial_setup(void)
 {
 	struct uart_port p;
 
 	memset(&p, 0, sizeof(p));
 
-	p.flags     = STD_COM_FLAGS;
+	p.flags     = (UPF_BOOT_AUTOCONF | UPF_SKIP_TEST);
 	p.iotype    = UPIO_MEM32;
 	p.uartclk   = ar7240_ahb_freq;
 	p.irq       = AR7240_MISC_IRQ_UART;
 	p.regshift  = 2;
-	p.membase   = (u8 *)KSEG1ADDR(AR7240_UART_BASE);
+	p.mapbase   = (u32)KSEG1ADDR(AR7240_UART_BASE);
+	p.membase   = (void __iomem *)p.mapbase;
 
 	if (early_serial_setup(&p) != 0)
 		printk(KERN_ERR "early_serial_setup failed\n");
-	
+
+        serial_print("%s: early_serial_setup done..\n", __func__);
+
 }
 
-static void __init
-ar7240_timer_init(void)
+
+unsigned int __cpuinit get_c0_compare_int(void)
+{
+    //printk("%s: returning timer irq : %d\n",__func__, AR7240_CPU_IRQ_TIMER);
+    return AR7240_CPU_IRQ_TIMER;
+}
+
+void __init plat_time_init(void)
 {
     mips_hpt_frequency =  ar7240_cpu_freq/2;
+    printk("%s: plat time init done\n", __func__);
 }
 
-static void __init
-ar7240_timer_setup(struct irqaction *irq)
-{
-    unsigned int count;
-
-    setup_irq(AR7240_CPU_IRQ_TIMER, irq);
-    /* 
-     * to generate the first CPU timer interrupt
-     */
-    count = read_c0_count();
-    write_c0_compare(count + 1000);
-}
-
-int 
+int
 ar7240_be_handler(struct pt_regs *regs, int is_fixup)
 {
 #if 0
@@ -204,17 +345,15 @@ ar7240_be_handler(struct pt_regs *regs, int is_fixup)
 
 
 
-void __init plat_setup(void)
+void __init plat_mem_setup(void)
 {
 
 #if 1
     board_be_handler = ar7240_be_handler;
 #endif
-    board_time_init     =  ar7240_timer_init;
-    board_timer_setup   =  ar7240_timer_setup;
     _machine_restart    =  ar7240_restart;
     _machine_halt       =  ar7240_halt;
-    _machine_power_off  =  ar7240_power_off;
+    pm_power_off =  ar7240_power_off;
 
 
     /* 
@@ -226,10 +365,19 @@ void __init plat_setup(void)
     ** is if system screws up before we register console, we won't see
     ** any msgs on the console.  System being stable now this should be
     ** a special case anyways. Just initialize Uart here.
-    */ 
+    */
 
     Uart16550Init();
+#ifdef CONFIG_MACH_HORNET
+    serial_print("Booting AR9330(Hornet)...\n");
+    /* clear wmac reset */
+    ar7240_reg_wr(AR7240_RESET, (ar7240_reg_rd(AR7240_RESET) & (~AR7240_RESET_WMAC)));
+#elif CONFIG_WASP_SUPPORT
+    serial_print("Booting WASP !!! -:) ...\n");
+#else
     serial_print("Booting AR7240(Python)...\n");
+#endif
+    //ar7240_serial_setup();
 
 #if 0
     serial_setup();
@@ -246,6 +394,14 @@ void __init plat_setup(void)
 
 /* === END OF CONFIG === */
 
+static int serial_inited = 0;
+#define         MY_WRITE(y, z)  ((*((volatile u32*)(y))) = z)
+
+#define         UART16550_READ(y)   ar7240_reg_rd((AR7240_UART_BASE+y))
+#define         UART16550_WRITE(x, z)  ar7240_reg_wr((AR7240_UART_BASE+x), z)
+
+
+#ifndef CONFIG_MACH_HORNET
 /* register offset */
 #define         OFS_RCV_BUFFER          (0*REG_OFFSET)
 #define         OFS_TRANS_HOLD          (0*REG_OFFSET)
@@ -264,33 +420,33 @@ void __init plat_setup(void)
 #define         OFS_DIVISOR_LSB         (0*REG_OFFSET)
 #define         OFS_DIVISOR_MSB         (1*REG_OFFSET)
 
-#define         UART16550_READ(y)   ar7240_reg_rd((AR7240_UART_BASE+y))
-#define         UART16550_WRITE(x, z)  ar7240_reg_wr((AR7240_UART_BASE+x), z)
-
-static int serial_inited = 0;
-
-#define         MY_WRITE(y, z)  ((*((volatile u32*)(y))) = z)
-
 void Uart16550Init()
 {
     int freq, div;
 
+#ifdef CONFIG_WASP_SUPPORT
+    wasp_sys_frequency();
+    freq = ath_ref_clk_freq;
+#else
     ar7240_sys_frequency();
     freq = ar7240_ahb_freq;
 
     MY_WRITE(0xb8040000, 0xcff);
+
     MY_WRITE(0xb8040008, 0x3b);
+
     /* Enable UART , SPI and Disable S26 UART */ 
     MY_WRITE(0xb8040028, (ar7240_reg_rd(0xb8040028) | 0x48002));
 
     MY_WRITE(0xb8040008, 0x2f);
 
+#endif
     div = freq/(AG7240_CONSOLE_BAUD*16);
 
 //    div = 0xCB;
         /* set DIAB bit */
     UART16550_WRITE(OFS_LINE_CONTROL, 0x80);
-        
+
     /* set divisor */
     UART16550_WRITE(OFS_DIVISOR_LSB, (div & 0xff));
     UART16550_WRITE(OFS_DIVISOR_MSB, (div >> 8) & 0xff);
@@ -305,6 +461,8 @@ void Uart16550Init()
     UART16550_WRITE(OFS_DATA_FORMAT, 0x3);
 
     UART16550_WRITE(OFS_INTR_ENABLE, 0);
+
+    serial_inited = 1;
 }
 
 
@@ -323,6 +481,7 @@ void Uart16550Put(u8 byte)
     while (((UART16550_READ(OFS_LINE_STATUS)) & 0x20) == 0x0);
     UART16550_WRITE(OFS_SEND_BUFFER, byte);
 }
+#endif
 
 extern int vsprintf(char *buf, const char *fmt, va_list args);
 static char sprint_buf[1024];
@@ -348,6 +507,17 @@ void writeserial(char *str,int count)
 	Uart16550Put('\r');
   memset(str,'\0',1024);
   return;
+}
+
+
+unsigned int ar7240_serial_in(int offset)
+{
+    return UART16550_READ(offset);
+}
+
+void ar7240_serial_out(int offset, int value)
+{
+    UART16550_WRITE(offset, (u8)value);
 }
 
 #include <asm/uaccess.h>
@@ -414,7 +584,7 @@ ar7240_dcache_test(void)
     }
 }
 #endif
-            
+
 static ssize_t
 ar7240_ioc_write(struct file * file, const char * buf, size_t count, loff_t *ppos)
 {
@@ -455,5 +625,202 @@ ar7240_init_ioc()
     return 0;
 }
 
+#ifdef CONFIG_MACH_HORNET
+
+void UartHornetInit(void)
+{
+    unsigned int    rdata;
+    unsigned int    baudRateDivisor, clock_step;
+    unsigned int    fcEnable = 0;        
+
+    ar7240_sys_frequency();
+
+    MY_WRITE(0xb8040000, 0xcff);
+    MY_WRITE(0xb8040008, 0x3b);
+    /* Enable UART , SPI and Disable S26 UART */ 
+    MY_WRITE(0xb8040028, (ar7240_reg_rd(0xb8040028) | 0x48002));
+
+    MY_WRITE(0xb8040008, 0x2f);
+    
+#ifdef CONFIG_HORNET_EMULATION
+    baudRateDivisor = ( ar7240_ahb_freq / (16*AG7240_CONSOLE_BAUD) ) - 1; // 24 MHz clock is taken as UART clock 
+#else
+
+    /* WAR for hornet 1.0
+     *  fix to 25 Mhz, work-around for hardware bug that Bootstrap should change to 40Mhz
+     */
+#if defined(CONFIG_HORNET_1_0_WAR)
+#if defined(CONFIG_40MHZ_XTAL_SUPPORT)
+    rdata = 1;
+#else
+    rdata = 0;
+#endif
+
+#else
+    rdata = ar7240_reg_rd(HORNET_BOOTSTRAP_STATUS);
+    rdata &= HORNET_BOOTSTRAP_SEL_25M_40M_MASK;
+#endif
+
+    if (rdata)
+        baudRateDivisor = ( 40000000 / (16*AG7240_CONSOLE_BAUD) ) - 1; // 40 MHz clock is taken as UART clock        
+    else
+        baudRateDivisor = ( 25000000 / (16*AG7240_CONSOLE_BAUD) ) - 1; // 25 MHz clock is taken as UART clock        
+#endif
+
+    clock_step = 8192;
+    
+	rdata = UARTCLOCK_UARTCLOCKSCALE_SET(baudRateDivisor) | UARTCLOCK_UARTCLOCKSTEP_SET(clock_step);
+	uart_reg_write(UARTCLOCK_ADDRESS, rdata);    
+
+    /* Config Uart Controller */
+#if 1 /* No interrupt */
+	rdata = UARTCS_UARTDMAEN_SET(0) | UARTCS_UARTHOSTINTEN_SET(0) | UARTCS_UARTHOSTINT_SET(0)
+	        | UARTCS_UARTSERIATXREADY_SET(0) | UARTCS_UARTTXREADYORIDE_SET(~fcEnable) 
+	        | UARTCS_UARTRXREADYORIDE_SET(~fcEnable) | UARTCS_UARTHOSTINTEN_SET(0);
+#else    
+	rdata = UARTCS_UARTDMAEN_SET(0) | UARTCS_UARTHOSTINTEN_SET(0) | UARTCS_UARTHOSTINT_SET(0)
+	        | UARTCS_UARTSERIATXREADY_SET(0) | UARTCS_UARTTXREADYORIDE_SET(~fcEnable) 
+	        | UARTCS_UARTRXREADYORIDE_SET(~fcEnable) | UARTCS_UARTHOSTINTEN_SET(1);
+#endif	        	        
+	        
+    /* is_dte == 1 */
+    rdata = rdata | UARTCS_UARTINTERFACEMODE_SET(2);   
+    
+	if (fcEnable) {
+	   rdata = rdata | UARTCS_UARTFLOWCONTROLMODE_SET(2); 
+	}
+	
+    /* invert_fc ==0 (Inverted Flow Control) */
+    //rdata = rdata | UARTCS_UARTFLOWCONTROLMODE_SET(3);
+    
+    /* parityEnable == 0 */
+    //rdata = rdata | UARTCS_UARTPARITYMODE_SET(2); -->Parity Odd  
+    //rdata = rdata | UARTCS_UARTPARITYMODE_SET(3); -->Parity Even
+    uart_reg_write(UARTCS_ADDRESS, rdata);
+    
+    serial_inited = 1;
+}
+
+u8 UartHornetGetPoll(void)
+{
+    u8              ret_val;
+    unsigned int    rdata;    
+    
+    do {
+        rdata = uart_reg_read(UARTDATA_ADDRESS);
+    } while (!UARTDATA_UARTRXCSR_GET(rdata));
+    
+    ret_val = (u8)UARTDATA_UARTTXRXDATA_GET(rdata);
+    rdata = UARTDATA_UARTRXCSR_SET(1);
+    uart_reg_write(UARTDATA_ADDRESS, rdata);
+    
+    return ret_val;
+}
+
+void UartHornetPut(u8 byte)
+{
+    unsigned int rdata;
+    
+    if (!serial_inited) {
+        serial_inited = 1;
+        UartHornetInit();
+    }
+
+    do {
+        rdata = uart_reg_read(UARTDATA_ADDRESS);
+    } while (UARTDATA_UARTTXCSR_GET(rdata) == 0);
+    
+    rdata = UARTDATA_UARTTXRXDATA_SET((unsigned int)byte);
+    rdata |= UARTDATA_UARTTXCSR_SET(1);
+
+    uart_reg_write(UARTDATA_ADDRESS, rdata);
+}
+
+static void
+hornet_sys_frequency(void)
+{
+#ifdef CONFIG_HORNET_EMULATION
+    #ifdef CONFIG_HORNET_EMULATION_WLAN_HARDI /* FPGA WLAN emulation */
+    ar7240_cpu_freq = 48000000;
+    ar7240_ddr_freq = 48000000;
+    ar7240_ahb_freq = 24000000;    
+    #else
+    ar7240_cpu_freq = 80000000;
+    ar7240_ddr_freq = 80000000;
+    ar7240_ahb_freq = 40000000;
+    #endif
+#else
+    /* Hornet's PLL is completely different from Python's */
+    u32     ref_clock_rate, pll_freq;
+    u32     pllreg, clockreg;
+    u32     nint, refdiv, outdiv;
+    u32     cpu_div, ahb_div, ddr_div;
+
+    /* WAR for hornet 1.0
+     *  fix to 25 Mhz, work-around for hardware bug that Bootstrap should change to 40Mhz
+     */
+#if defined(CONFIG_HORNET_1_0_WAR)
+#if defined(CONFIG_40MHZ_XTAL_SUPPORT)
+    ref_clock_rate = 40 * 1000000;
+#else
+    ref_clock_rate = 25 * 1000000;
+#endif
+
+#else
+    if ( ar7240_reg_rd(HORNET_BOOTSTRAP_STATUS) & HORNET_BOOTSTRAP_SEL_25M_40M_MASK )
+        ref_clock_rate = 40 * 1000000;
+    else
+        ref_clock_rate = 25 * 1000000;
+#endif
+    pllreg   = ar7240_reg_rd(AR7240_CPU_PLL_CONFIG);
+    clockreg = ar7240_reg_rd(AR7240_CPU_CLOCK_CONTROL);    
+    
+    if (clockreg & HORNET_CLOCK_CONTROL_BYPASS_MASK) {
+        /* Bypass PLL */ 
+        pll_freq = ref_clock_rate;
+        cpu_div = ahb_div = ddr_div = 1;
+    }
+    else {
+        nint = (pllreg & HORNET_PLL_CONFIG_NINT_MASK) >> HORNET_PLL_CONFIG_NINT_SHIFT;
+        refdiv = (pllreg & HORNET_PLL_CONFIG_REFDIV_MASK) >> HORNET_PLL_CONFIG_REFDIV_SHIFT;
+        outdiv = (pllreg & HORNET_PLL_CONFIG_OUTDIV_MASK) >> HORNET_PLL_CONFIG_OUTDIV_SHIFT;
+        
+        pll_freq = (ref_clock_rate / refdiv) * nint;
+
+        if (outdiv == 1)
+            pll_freq /= 2;
+        else if (outdiv == 2)   
+            pll_freq /= 4;                    
+        else if (outdiv == 3)  
+            pll_freq /= 8;             
+        else if (outdiv == 4) 
+            pll_freq /= 16;                
+        else if (outdiv == 5) 
+            pll_freq /= 32;             
+        else if (outdiv == 6)  
+            pll_freq /= 64;              
+        else if (outdiv == 7)  
+            pll_freq /= 128;              
+        else /* outdiv == 0 --> illegal value */                                                                     
+            pll_freq /= 2;   
+
+        cpu_div = (clockreg & HORNET_CLOCK_CONTROL_CPU_POST_DIV_MASK) >> HORNET_CLOCK_CONTROL_CPU_POST_DIV_SHIFT;
+        ddr_div = (clockreg & HORNET_CLOCK_CONTROL_DDR_POST_DIV_MASK) >> HORNET_CLOCK_CONTROL_DDR_POST_DIV_SFIFT;
+        ahb_div = (clockreg & HORNET_CLOCK_CONTROL_AHB_POST_DIV_MASK) >> HORNET_CLOCK_CONTROL_AHB_POST_DIV_SFIFT;                     
+        
+        /*
+         * b00 : div by 1, b01 : div by 2, b10 : div by 3, b11 : div by 4
+         */
+        cpu_div++;
+        ddr_div++;
+        ahb_div++;        
+    }
+    
+    ar7240_cpu_freq = pll_freq / cpu_div;
+    ar7240_ddr_freq = pll_freq / ddr_div;
+    ar7240_ahb_freq = pll_freq / ahb_div;    
+#endif
+}
+#endif
 device_initcall(ar7240_init_ioc);
 

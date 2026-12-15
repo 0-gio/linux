@@ -1,6 +1,4 @@
 /*
- * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/sound/pci/au88x0/au88x0_game.c#1 $
- *
  *  Manuel Jander.
  *
  *  Based on the work of:
@@ -30,7 +28,6 @@
  * driver. (email: mjander@embedded.cl).
  */
 
-#include <sound/driver.h>
 #include <linux/time.h>
 #include <linux/delay.h>
 #include <linux/init.h>

@@ -3,7 +3,7 @@
 /*
  * Definitions for tcp compression routines.
  *
- * $Header: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/net/slhc_vj.h#1 $
+ * $Header: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/include/net/slhc_vj.h#1 $
  *
  * Copyright (c) 1989 Regents of the University of California.
  * All rights reserved.

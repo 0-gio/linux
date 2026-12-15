@@ -1,4 +1,4 @@
-/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/isdn/hisax/hisax_cfg.h#1 $
+/* $Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/drivers/isdn/hisax/hisax_cfg.h#1 $
  * define of the basic HiSax configuration structures
  * and pcmcia interface
  *
@@ -59,6 +59,8 @@ struct IsdnCard {
 	unsigned long	para[4];
 	IsdnCardState_t	*cs;
 };
+
+typedef int (*hisax_setup_func_t)(struct IsdnCard *card);
 
 extern void	HiSax_closecard(int);
 extern int	hisax_init_pcmcia(void *, int *, IsdnCard_t *);

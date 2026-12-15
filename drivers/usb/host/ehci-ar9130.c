@@ -53,7 +53,6 @@ static int ar9130_ehci_init(struct usb_hcd *hcd)
     ar9130_debug_fn("__enter %s\n",__FUNCTION__);
 
 
-    printk("************** %s **************\n",__func__);
 
     /* EHCI Register offset 0x100 - Info from ChipIdea */
     ehci->caps = hcd->regs + 0x100;     /* Device/Host Capa Reg*/
@@ -76,7 +75,11 @@ static int ar9130_ehci_init(struct usb_hcd *hcd)
     if(ret){
         return ret;
     }
-    ehci->is_tdi_rh_tt = 1; /*Informs USB Subsystem abt embedded TT */
+    /*
+     * Informs USB Subsystem abt embedded TT.
+     * Sets to host mode 
+     */
+    hcd->has_tt = 1; 
     ehci->sbrn = 0x20;
     ehci_reset(ehci);
 
@@ -148,14 +151,13 @@ int usb_ehci_ar9130_probe(struct hc_driver *driver,
 
     ar9130_debug_dev("No of Resources %d \n",pdev->num_resources);
 
-    printk("************** %s **************\n",__func__);
     /* Verify the Host Mode of the Driver */
     if (pdev->resource[1].flags != IORESOURCE_IRQ) {
         printk ("resource[1] is not IORESOURCE_IRQ");
         ret = -ENOMEM;
     }
 
-    hcd = usb_create_hcd(driver,&pdev->dev,pdev->dev.bus_id);
+    hcd = usb_create_hcd(driver,&pdev->dev,pdev->dev.bus->name);
     if(!hcd){
         ret = -ENOMEM;
         goto err;
@@ -187,17 +189,29 @@ int usb_ehci_ar9130_probe(struct hc_driver *driver,
     ar9130_debug_dev("Host Operational Reg %p \n",ehci->regs);
 
     /* Added 5_29_07 */
+#ifdef CONFIG_MACH_HORNET
     ar9130_reg_rmw_set(AR9130_RESET,AR9130_RESET_USBSUS_OVRIDE);
+    mdelay(10);
+
+    ar9130_reg_wr(AR9130_RESET,((ar9130_reg_rd(AR9130_RESET) & ~(AR9130_RESET_USB_HOST)) |
+                AR9130_RESET_USBSUS_OVRIDE));
+    mdelay(10);
+
+    ar9130_reg_wr(AR9130_RESET,((ar9130_reg_rd(AR9130_RESET) & ~(AR9130_RESET_USB_PHY)) |
+                AR9130_RESET_USBSUS_OVRIDE));
+    mdelay(10);
+#else        
+    ar9130_reg_rmw_set(AR9130_RESET,AR9130_RESET_USBSUS_OVRIDE |AR7240_RESET_USB_PHY_ANALOG);
     mdelay(10);
 	
     ar9130_reg_wr(AR9130_RESET,((ar9130_reg_rd(AR9130_RESET) & ~(AR9130_RESET_USB_HOST)) |
 							   AR9130_RESET_USBSUS_OVRIDE));
     mdelay(10);
 
-    ar9130_reg_wr(AR9130_RESET,((ar9130_reg_rd(AR9130_RESET) & ~(AR9130_RESET_USB_PHY)) |
+    ar9130_reg_wr(AR9130_RESET,((ar9130_reg_rd(AR9130_RESET) & ~(AR9130_RESET_USB_PHY | AR7240_RESET_USB_PHY_ANALOG)) |
 							   AR9130_RESET_USBSUS_OVRIDE));
     mdelay(10);
-
+#endif
     /*
      * Reset host controller 
      */
@@ -213,12 +227,12 @@ int usb_ehci_ar9130_probe(struct hc_driver *driver,
     printk("Intialize USB CONTROLLER in host mode: %x\n",ar9130_reg_rd(AR9130_USB_MODE));
 #endif
 
-    printk("Port Status %x \n",readl(&ehci->regs->port_status[0])); // 26thFeb
+    printk("Port Status %x \n",readl(&ehci->regs->port_status[0])); 
 #if 0
 	writel((readl(&ehci->regs->port_status[0]) | (1 << 28) ), &ehci->regs->port_status[0]);
     printk("Port Status %x \n",readl(&ehci->regs->port_status[0])); // 26thFeb
 #endif
-    ret = usb_add_hcd(hcd,pdev->resource[1].start,SA_INTERRUPT | SA_SHIRQ);
+    ret = usb_add_hcd(hcd,pdev->resource[1].start,IRQF_DISABLED);
 
 	
     if(ret != 0){
@@ -233,16 +247,14 @@ err2:
 err1:
     usb_put_hcd(hcd);
 err:
-    dev_err(&pdev->dev,"init %s fail, %d \n",pdev->dev.bus_id,ret);
+    dev_err(&pdev->dev,"init %s fail, %d \n",pdev->dev.bus->name,ret);
     return ret;
 }
 
-static int ehci_drv_ar9130_probe(struct device *dev)
+static int ehci_drv_ar9130_probe(struct platform_device *pdev)
 {
-    struct platform_device *pdev = to_platform_device(dev);
-    struct usb_hcd *hcd = dev_get_drvdata(dev);
+    struct usb_hcd *hcd =  platform_get_drvdata(pdev);
 
-    printk("************** %s **************\n",__func__);
     if(usb_disabled()){
         ar9130_error("USB_DISABLED \n");
         return -ENODEV;
@@ -250,11 +262,10 @@ static int ehci_drv_ar9130_probe(struct device *dev)
     return usb_ehci_ar9130_probe(&ehci_hc_ar9130_driver,&hcd,pdev);
 }
 
-static int ehci_drv_ar9130_remove(struct device *dev)
+static int ehci_drv_ar9130_remove(struct platform_device *pdev)
 {
-    struct usb_hcd *hcd = dev_get_drvdata(dev);
+    struct usb_hcd *hcd = platform_get_drvdata(pdev);
 
-    printk("************** %s **************\n",__func__);
     usb_remove_hcd(hcd);
     iounmap(hcd->regs);
     release_mem_region(hcd->rsrc_start,hcd->rsrc_len);
@@ -262,15 +273,16 @@ static int ehci_drv_ar9130_remove(struct device *dev)
     return 0;
 }
 
-static struct device_driver ehci_hcd_ar9130_driver ={
-#ifdef CONFIG_MACH_AR7240
-    .name   = "ar7240-ehci",
-#else
-    .name   = "ar7100-ehci",
-#endif
-    .bus    = &platform_bus_type,
+static struct platform_driver ehci_hcd_ar9130_driver ={
     .probe  = ehci_drv_ar9130_probe,
     .remove = ehci_drv_ar9130_remove,
+    .driver = {
+#ifdef CONFIG_MACH_AR7240
+        .name   = "ar7240-ehci",
+#else
+        .name   = "ar7100-ehci",
+#endif
+    },
 };
 
 #else
@@ -290,7 +302,7 @@ int usb_otg_ar9130_probe(struct hc_driver *driver)
     }
     dev = ar9130_otg->dev;
 
-    hcd = usb_create_hcd(driver, dev, dev->bus_id);
+    hcd = usb_create_hcd(driver, dev, dev->bus->name);
     if(!hcd){
         ret = -ENOMEM;
         goto err;
@@ -340,13 +352,13 @@ err:
     return ret;
 }
 #endif
-
+#if 0
 static int __devinit ehci_hcd_ar9130_init (void)
 {
+	printk("######## %s ###########\n",__func__);
 #ifdef CONFIG_USB_AR9130_OTG
     return usb_otg_ar9130_probe(&ehci_hc_ar9130_driver);
 #else
-    printk("%s arun: registering driver\n",__func__);
     return driver_register(&ehci_hcd_ar9130_driver);
 #endif
 }
@@ -371,3 +383,4 @@ static void __devexit ehci_hcd_ar9130_cleanup(void)
 
 device_initcall(ehci_hcd_ar9130_init);
 module_exit(ehci_hcd_ar9130_cleanup);
+#endif

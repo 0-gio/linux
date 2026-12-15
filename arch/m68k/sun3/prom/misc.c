@@ -1,4 +1,4 @@
-/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/m68k/sun3/prom/misc.c#1 $
+/*
  * misc.c:  Miscellaneous prom functions that don't belong
  *          anywhere else.
  *

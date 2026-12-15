@@ -1,7 +1,6 @@
 /*
  * (C) 2001, 2001 Red Hat, Inc.
  * GPL'd
- * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/mtd/gen_probe.h#1 $
  */
 
 #ifndef __LINUX_MTD_GEN_PROBE_H__

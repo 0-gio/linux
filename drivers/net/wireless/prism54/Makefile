@@ -1,4 +1,4 @@
-# $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/net/wireless/prism54/Makefile#1 $
+# $Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/drivers/net/wireless/prism54/Makefile#1 $
 
 prism54-objs := islpci_eth.o islpci_mgt.o \
                 isl_38xx.o isl_ioctl.o islpci_dev.o \

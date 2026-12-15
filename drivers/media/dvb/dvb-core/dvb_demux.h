@@ -26,7 +26,7 @@
 #include <linux/time.h>
 #include <linux/timer.h>
 #include <linux/spinlock.h>
-#include <asm/semaphore.h>
+#include <linux/mutex.h>
 
 #include "demux.h"
 
@@ -41,6 +41,8 @@
 #define DMX_STATE_GO        4
 
 #define DVB_DEMUX_MASK_MAX 18
+
+#define MAX_PID 0x1fff
 
 struct dvb_demux_filter {
 	struct dmx_section_filter filter;
@@ -125,8 +127,10 @@ struct dvb_demux {
 	u8 tsbuf[204];
 	int tsbufp;
 
-	struct semaphore mutex;
+	struct mutex mutex;
 	spinlock_t lock;
+
+	uint8_t *cnt_storage; /* for TS continuity check */
 };
 
 int dvb_dmx_init(struct dvb_demux *dvbdemux);

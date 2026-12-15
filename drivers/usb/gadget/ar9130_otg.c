@@ -26,8 +26,15 @@
 
 #ifdef AR9130_USB_DEBUG
 static int ar9130_debug_level = (
-        AR9130_DEBUG_DEVICE     |
-//        AR9130_DEBUG_OTG        |
+//        AR9130_DEBUG_FUNCTION   | 
+//        AR9130_DEBUG_INTERRUPT  | 
+//        AR9130_DEBUG_ENDPOINT   | 
+//        AR9130_DEBUG_PORTSTATUS | 
+//        AR9130_DEBUG_DEVICE     | 
+//        AR9130_DEBUG_MEMORY     | 
+//        AR9130_DEBUG_QUEUEHEAD  | 
+//        AR9130_DEBUG_DTD        | 
+//        AR9130_DEBUG_OTG        | 
         0x0
 );
 #endif

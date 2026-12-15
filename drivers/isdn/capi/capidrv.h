@@ -1,4 +1,4 @@
-/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/isdn/capi/capidrv.h#1 $
+/* $Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/drivers/isdn/capi/capidrv.h#1 $
  *
  * ISDN4Linux Driver, using capi20 interface (kernelcapi)
  *

@@ -6,7 +6,7 @@
 #define __LINUX_AR9130_DEFS_H
 
 #include <linux/platform_device.h>
-#ifdef CONFIG_MACH_AR7240
+#if defined (CONFIG_MACH_AR7240) || defined (CONFIG_MACH_HORNET)
 #include <asm/mach-ar7240/ar7240.h>
 #else
 #include <asm/mach-ar7100/ar7100.h>
@@ -15,7 +15,7 @@
 #include <linux/delay.h>
 
 #include <linux/usb.h>
-#include <linux/usb_otg.h>
+#include <linux/usb/otg.h>
 
 /*
  * AR9130 USB Registers
@@ -173,7 +173,7 @@ do {                                                    \
 #define AR9130_EHCI_EXT_ULPI                (0x170)
 #define AR9130_EHCI_EXT_OTGSC               (0x1A4)
 
-#ifdef CONFIG_MACH_AR7240
+#if defined (CONFIG_MACH_AR7240) || defined (CONFIG_MACH_HORNET)
 
 #define AR9130_RESET_USB_HOST               (AR7240_RESET_USB_HOST)
 #define AR9130_RESET_USB_PHY                (AR7240_RESET_USB_PHY)

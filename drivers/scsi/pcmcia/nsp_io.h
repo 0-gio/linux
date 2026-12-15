@@ -7,7 +7,7 @@
 
   */
 
-/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/scsi/pcmcia/nsp_io.h#1 $ */
+/* $Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/drivers/scsi/pcmcia/nsp_io.h#1 $ */
 
 #ifndef __NSP_IO_H__
 #define __NSP_IO_H__

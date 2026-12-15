@@ -19,7 +19,7 @@
 
 #else
 
-#include <linux/config.h>
+//#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <asm/byteorder.h>
@@ -90,12 +90,16 @@ EXPORT_SYMBOL(ar7240_dma_config_buffer);
 /*
  * SLIC
  */
-unsigned int ar7240_slic_status_rd(void) { return ar7240_reg_rd(AR7240_SLIC_STATUS); }
-unsigned int ar7240_slic_cntrl_rd(void)  { return ar7240_reg_rd(AR7240_SLIC_CNTRL);  }
 
-void ar7240_slic_cntrl_wr(unsigned int val)       { ar7240_reg_wr(  AR7240_SLIC_CNTRL, val);    }
+#ifdef CONFIG_WASP_SUPPORT
+unsigned int ar7240_slic_cntrl_rd(void)  { return ar7240_reg_rd(AR7240_SLIC_CTRL);  }
+void ar7240_slic_cntrl_wr(unsigned int val)       { ar7240_reg_wr(  AR7240_SLIC_CTRL, val);    }
+#else
+unsigned int ar7240_slic_cntrl_rd(void)  { return ar7240_reg_rd(AR7240_SLIC_CNTRL);  }
+void ar7240_slic_cntrl_wr(unsigned int val)       { ar7240_reg_wr(AR7240_SLIC_CNTRL, val);    }
+unsigned int ar7240_slic_status_rd(void) { return ar7240_reg_rd(AR7240_SLIC_STATUS); }
 void ar7240_slic_0_slot_pos_wr(unsigned int val)  { ar7240_reg_wr( AR7240_SLIC_SLOT0_NUM, val); }
-void ar7240_slic_1_slot_pos_wr(unsigned int val)  { ar7240_reg_wr( AR7240_SLIC_SLOT1_NUM, val); } 
+void ar7240_slic_1_slot_pos_wr(unsigned int val)  { ar7240_reg_wr( AR7240_SLIC_SLOT1_NUM, val); }
 void ar7240_slic_freq_div_wr(unsigned int val)    { ar7240_reg_wr( AR7240_SLIC_FREQ_DIV,  val); }
 void ar7240_slic_sample_pos_wr (unsigned int val) { ar7240_reg_wr( AR7240_SLIC_SAM_POS,   val); }
 
@@ -120,16 +124,16 @@ void ar7240_slic_setup(int _sam, int _s0n, int _s1n)
     ar7240_slic_cntrl_wr(cntrl);
 }
 
-EXPORT_SYMBOL( ar7240_slic_status_rd);
-EXPORT_SYMBOL( ar7240_slic_cntrl_rd);
-
-EXPORT_SYMBOL( ar7240_slic_cntrl_wr); 
 EXPORT_SYMBOL( ar7240_slic_0_slot_pos_wr);
 EXPORT_SYMBOL( ar7240_slic_1_slot_pos_wr);
 EXPORT_SYMBOL( ar7240_slic_freq_div_wr);
 EXPORT_SYMBOL( ar7240_slic_sample_pos_wr);
-
+EXPORT_SYMBOL( ar7240_slic_status_rd);
 EXPORT_SYMBOL( ar7240_slic_setup);
+#endif
+
+EXPORT_SYMBOL( ar7240_slic_cntrl_rd);
+EXPORT_SYMBOL( ar7240_slic_cntrl_wr); 
 
 /*
  * STEREO Block Helper Functions
@@ -565,6 +569,7 @@ EXPORT_SYMBOL(ar7240_spi_up);
 void 
 ar7240_spi_raw_output_u8(unsigned char val)
 {
+#ifndef CONFIG_WASP_SUPPORT
   int ii; 
   unsigned int cs;
 
@@ -574,6 +579,57 @@ ar7240_spi_raw_output_u8(unsigned char val)
     ar7240_reg_wr_nf(AR7240_SPI_WRITE, cs | jj ); 
     ar7240_reg_wr_nf(AR7240_SPI_WRITE, cs | jj | AR7240_SPI_CLK_HIGH ); 
   }
+#else
+#if 0
+    unsigned int reg=0, ii;
+    unsigned int dac_data=0;
+
+    // Start Write transaction
+    reg = val;
+    
+    for (ii = 0; ii<8 ; ii++) {
+        dac_data = 0x50000; //AR7240_SPI_CS_ENABLE_1;
+        if ( (reg>>(7-ii) & 0x1) == 0x1) {//AR7240_SPI_D0_HIGH) == AR7240_SPI_D0_HIGH)
+          dac_data = dac_data | 0x1; //AR7240_SPI_D0_HIGH;
+        }
+        else
+        {
+          dac_data = dac_data & 0xfffffffe; //~(AR7240_SPI_D0_HIGH);
+        }
+        ar7240_reg_wr (AR7240_SPI_WRITE,dac_data);
+    
+        dac_data = dac_data | 0x50100; //(AR7240_SPI_CS_ENABLE_1|AR7240_SPI_CLK_HIGH);
+        ar7240_reg_wr (AR7240_SPI_WRITE, dac_data);
+    }
+#else
+    unsigned int reg=0, i, j;
+    unsigned int dac_data=0;
+
+   // Start Write transaction
+   reg = val ;
+   for (j=0;j<5;j++) { ; };
+
+   for (i=0; i<8; i++)   // TRANSMIT DATA
+   {
+       dac_data =0x50000;
+       if ( (reg>>(7-i) & 0x1) == 0x1)
+       {
+         dac_data = dac_data | 0x1;
+       }
+       else
+       {
+         dac_data = dac_data & 0xfffffffe;
+       }
+       ar7240_reg_wr (0xbf000008,dac_data);
+
+    for (j=0;j<5;j++) { ; };
+       dac_data = dac_data | 0x50100 ;//RISING_CLK
+       ar7240_reg_wr (0xbf000008,dac_data);
+    for (j=0;j<15;j++) { ; };
+   //for (j=0;j<15;j++) { ; };
+   }
+#endif
+#endif
 }
 
 void 
@@ -592,6 +648,7 @@ ar7240_spi_raw_output_u32(unsigned int val)
 unsigned int 
 ar7240_spi_raw_input_u8(void) 
 {
+#ifndef CONFIG_WASP_SUPPORT
   int ii;
   unsigned int cs;
 
@@ -603,6 +660,36 @@ ar7240_spi_raw_input_u8(void)
   }
 
   return ar7240_reg_rd(AR7240_SPI_RD_STATUS) & 0xff;
+#else
+#if 0
+    unsigned int ii;
+    for (ii = 7; ii>=0 ; ii--) {
+        ar7240_reg_wr(AR7240_SPI_WRITE, 0x50100); //(AR7240_SPI_CS_ENABLE_1|AR7240_SPI_CLK_HIGH));
+        ar7240_reg_wr(AR7240_SPI_WRITE, 0x50000); //AR7240_SPI_CS_ENABLE_1);   //CS1 = 0 , CLK=0
+    }
+    ar7240_reg_wr(AR7240_SPI_WRITE, 0x70000);       //CS1 = 1 , CLK=0
+    
+    return ar7240_reg_rd(AR7240_SPI_RD_STATUS) & 0xff;
+#else
+    unsigned int i, j;
+
+   for (i=0; i<8; i++)   // TRANSMIT DATA
+    {
+
+   ar7240_reg_wr(0xbf000008, 0x50100); //CS1 = 0 , CLK=1
+   for (j=0;j<15;j++) { ; };
+
+   ar7240_reg_wr(0xbf000008, 0x50000); //CS1 = 0 , CLK=0
+   for (j=0;j<15;j++) { ; };
+    }
+   ar7240_reg_wr(0xbf000008, 0x70000); //CS1 = 1 , CLK=0
+   for (j=0;j<15;j++) { ; };
+
+    return ar7240_reg_rd(AR7240_SPI_RD_STATUS) & 0xff;
+
+#endif
+#endif
+
 }
 
 unsigned int 
