@@ -99,6 +99,23 @@ int clk_set_rate(struct clk *clk, unsigned long rate)
 }
 EXPORT_SYMBOL(clk_set_rate);
 
+long clk_round_rate(struct clk *clk, unsigned long rate)
+{
+	if (unlikely(!clk_good(clk)))
+		return 0;
+	if (clk->rates && *clk->rates) {
+		unsigned long *r = clk->rates;
+
+		while (*r && (*r != rate))
+			r++;
+		if (!*r) {
+			return clk->rate;
+		}
+	}
+	return rate;
+}
+EXPORT_SYMBOL(clk_round_rate);
+
 int clk_enable(struct clk *clk)
 {
 	if (unlikely(!clk_good(clk)))
@@ -164,10 +181,6 @@ static inline u32 get_counter_resolution(void)
 	return res;
 }
 
-#ifdef TODO
-#warning Umbauen, sodass das hier funktioniert!
-#else
-#if !defined(CONFIG_VR9) && !defined(CONFIG_AR10)
 void __init plat_time_init(void)
 {
 	struct clk *clk;
@@ -180,5 +193,3 @@ void __init plat_time_init(void)
 	pr_info("CPU Clock: %ldMHz\n", clk_get_rate(clk) / 1000000);
 	clk_put(clk);
 }
-#endif
-#endif

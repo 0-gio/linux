@@ -1,9 +1,11 @@
 always := gdb-scripts
 
+SRCTREE := $(shell cd $(srctree) && /bin/pwd)
+
 $(obj)/gdb-scripts:
 ifneq ($(KBUILD_SRC),)
-	$(Q)ln -fsn $(srctree)/$(obj)/*.py $(objtree)/$(obj)
+	$(Q)ln -fsn $(SRCTREE)/$(obj)/*.py $(objtree)/$(obj)
 endif
 	@:
 
-clean-files := *.pyc $(if $(KBUILD_SRC),*.py)
+clean-files := *.pyc *.pyo $(if $(KBUILD_SRC),*.py)
