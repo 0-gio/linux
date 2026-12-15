@@ -24,19 +24,22 @@
 #endif
 
 #ifdef CONFIG_FUSIV_VX180
-#include <asm/mach-ikan_mips/ikan6850.h>
-#include <asm/mach-ikan_mips/fusivpci.h>
+#include <ikan6850.h>
+#include <fusivpci.h>
 #ifdef CONFIG_ATM
-#ifndef CONFIG_FUSIV_KERNEL_VX180_AVDSL_MODULE
+#if !defined(CONFIG_FUSIV_KERNEL_VX180_AVDSL_MODULE) && (defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE))
 #define VX180A
 #endif
 #endif
+/* for all TARGETS other than Vx180 & its derivatives */
+#else
+#include <adi6843.h>
+#include <fusivpci.h>
 #endif
 
 #define PCI_ACCESS_READ  0
 #define PCI_ACCESS_WRITE 1
 #define PCI_MAX_SLOTS 	4
-
 
 extern int board_memsize;
 static spinlock_t fusiv_pci_lock;
@@ -233,7 +236,9 @@ static int fusiv_pcibios_write(struct pci_bus *bus, unsigned int devfn,
 
 	if (fusiv_pcibios_config_access
 	    (PCI_ACCESS_WRITE, bus, devfn, where, &data))
-		return -1;
+        {
+	     return -1;
+        }
 
 	return PCIBIOS_SUCCESSFUL;
 }
@@ -478,7 +483,6 @@ int __init fusiv_pci_setup(void)
 
 
 	register_pci_controller(&fusiv_pci_controller);
-
 	/* == AVM/SKI 20091112 WLAN Performance == 
 	 * Arbiter prioritisation change to improve WLAN performance.
 	 * Suggested and tested by Ikanos.
@@ -489,7 +493,7 @@ int __init fusiv_pci_setup(void)
 }
 
 
-int __init pcibios_map_irq(struct pci_dev *dev, u8 slot, u8 pin)
+int __init pcibios_map_irq(const struct pci_dev *dev, u8 slot, u8 pin)
 {
     PCI_CONTROL |= INTA_EN ;
 

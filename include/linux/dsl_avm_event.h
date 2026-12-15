@@ -3,6 +3,11 @@
 
 #include <linux/avm_event.h>
 
+/*General Version Number of the file. Increase after each check-in. It is used to 
+ * keep the header synchronised through the kernel versions and to cope with 
+ * incompatible changes.*/
+#define DSL_AVM_EVENT_V 3
+
 //! This driver version supports the datapump version in ctlmgr interface
 #define SUPPORT_DSL_AVM_EVENT_DATAPUMPVERSION   1
 
@@ -80,6 +85,15 @@ typedef struct TIOIDDSL_FEATURES
 
 #endif /* AVM_DSL_PARAM_INTERFACE_VERSION */
 
+typedef struct DSL_INVENTORY
+{
+    char   G_994_1_Vendor[8];
+    char   System_Vendor_ID[8];
+    char   Version_Number[16];
+    char   Vendor_Serial_Number[32];
+} DSL_INVENTORY;
+
+
 #define AVM_TIATM_IOCTL_GET_STATUS             _IOR(0xF8, 1, TIOIDINFO)
 #define AVM_TIATM_IOCTL_GET_STATUS_NOSIZE      _IOC(_IOC_READ, 0xF8, 1, 0)
 
@@ -110,6 +124,14 @@ typedef struct TIOIDDSL_FEATURES
 /* TR69: DSL Test Parameters */
 #define AVM_IOCTL_DSL_TEST_PARAMS_GET          _IOR(0xA6, 1, DSL_CONFIG_PARAMS)      /* get DSL test parameters */
 #define AVM_IOCTL_DSL_TEST_PARAMS_GET_NO_SIZE  _IOC(_IOC_READ, 0xA6, 1, 0)
+
+//FROM DSL_AVM_EVENT_V 3
+/*! Set feature bits for given channel. */
+#define AVM_TIATM_IOCTL_SET_INVENTORY           _IOW(0xA7, 1, DSL_INVENTORY)
+#define AVM_TIATM_IOCTL_SET_INVENTORY_NOSIZE    _IOC(_IOC_WRITE, 0xA7, 1, 0)
+/*! Get current feature bits for given channel. */
+#define AVM_TIATM_IOCTL_GET_INVENTORY           _IOR(0xA7, 2, DSL_INVENTORY)
+#define AVM_TIATM_IOCTL_GET_INVENTORY_NOSIZE    _IOC(_IOC_READ, 0xA7, 2, 0)
 
 enum
 {
@@ -613,6 +635,7 @@ typedef struct dsl_small_stat_event {
 enum _dsl_event_set_status {
     dsl_params_set,
     dsl_retrain_set,
+    dsl_inventory_set,
     /*--- ... fuer weitere substates vorbereitet ---*/
 };
 
@@ -620,6 +643,8 @@ enum _dsl_event_set_status {
 \*--------------------------------------------------------------------------------*/
 enum _dsl_event_get_status {
     dsl_params_get,
+    dsl_retrain_get_not_supported,
+    dsl_inventory_get,
     /*--- ... fuer weitere substates vorbereitet ---*/
 };
 
@@ -632,6 +657,7 @@ struct _avm_event_dsl_set {
     unsigned int                  param_size;
     union {
         TIOIDDSL_PARAMS dsl_params_to_set;
+        DSL_INVENTORY dsl_inventory_to_set;
         /*--- ... fuer weitere substates vorbereitet ---*/
     } param;
 };
@@ -645,6 +671,7 @@ struct _avm_event_dsl_get {
     unsigned int                  param_size;
     union {
         TIOIDDSL_PARAMS dsl_params_to_get;
+        unsigned int dsl_inventory_to_get;
         /*--- ... fuer weitere substates vorbereitet ---*/
     } param;
 };
@@ -807,52 +834,53 @@ typedef enum
    DSL_AVM_BP_INDEX_OFFSET                               =  90,       /* keep aligned with first element of this struct */
    DSL_AVM_GENERIC_997                                   =  90,
    DSL_AVM_GENERIC_998                                   =  91,
-   BP_PAD92                                              =  92,
-   BP_PAD93                                              =  93,
-   BP_PAD94                                              =  94,
-   BP_PAD95                                              =  95,
-   BP_PAD96                                              =  96,
-   BP_PAD97                                              =  97,
-   BP_PAD98                                              =  98,
-   BP_PAD99                                              =  99,
-   DSL_ITU_VDSL2_ANNEXB_B7_1_997_M1C_A_7                 =  100,
-   DSL_ITU_VDSL2_ANNEXB_B7_2_997_M1X_M_8                 =  101,
-   DSL_ITU_VDSL2_ANNEXB_B7_3_997_M1X_M                   =  102,
-   DSL_ITU_VDSL2_ANNEXB_B7_4_997_M2X_M_8                 =  103,
-   DSL_ITU_VDSL2_ANNEXB_B7_5_997_M2X_A                   =  104,
-   DSL_ITU_VDSL2_ANNEXB_B7_6_997_M2X_M                   =  105,
-   DSL_ITU_VDSL2_ANNEXB_B7_7_HPE17_M1_NUS0               =  106,
-   DSL_ITU_VDSL2_ANNEXB_B7_8_HPE30_M1_NUS0               =  107,
-   DSL_ITU_VDSL2_ANNEXB_B7_9_997E17_M2X_NUS0             =  108,
-   DSL_ITU_VDSL2_ANNEXB_B7_10_997E30_M2X_NUS0            =  109,
-   BP_PAD110                                             =  110,
-   BP_PAD111                                             =  111,
-   BP_PAD112                                             =  112,
-   BP_PAD113                                             =  113,
-   BP_PAD114                                             =  114,
-   BP_PAD115                                             =  115,
-   BP_PAD116                                             =  116,
-   BP_PAD117                                             =  117,
-   BP_PAD118                                             =  118,
-   BP_PAD119                                             =  119,
-   DSL_ITU_VDSL2_ANNEXB_B8_1_998_M1X_A                   =  120,
-   DSL_ITU_VDSL2_ANNEXB_B8_2_998_M1X_B                   =  121,
-   DSL_ITU_VDSL2_ANNEXB_B8_3_998_M1X_NUS0                =  122,
-   DSL_ITU_VDSL2_ANNEXB_B8_4_998_M2X_A                   =  123,
-   DSL_ITU_VDSL2_ANNEXB_B8_5_998_M2X_M                   =  124,
-   DSL_ITU_VDSL2_ANNEXB_B8_6_998_M2X_B                   =  125,
-   DSL_ITU_VDSL2_ANNEXB_B8_7_998_M2X_NUS0                =  126,
-   DSL_ITU_VDSL2_ANNEXB_B8_8_998E17_M2X_NUS0             =  127,
-   DSL_ITU_VDSL2_ANNEXB_B8_9_998E17_M2X_NUS0_M           =  128,
-   DSL_ITU_VDSL2_ANNEXB_B8_10_998ADE17_M2X_NUS0_M        =  129,
-   DSL_ITU_VDSL2_ANNEXB_B8_11_998ADE17_M2X_A             =  130,
-   DSL_ITU_VDSL2_ANNEXB_B8_12_998ADE17_M2X_B             =  131,
-   DSL_ITU_VDSL2_ANNEXB_B8_13_998E30_M2X_NUS0            =  132,
-   DSL_ITU_VDSL2_ANNEXB_B8_14_998E30_M2X_NUS0_M          =  133,
-   DSL_ITU_VDSL2_ANNEXB_B8_15_998ADE30_M2X_NUS0_M        =  134,
-   DSL_ITU_VDSL2_ANNEXB_B8_16_998ADE30_M2X_NUS0_A        =  135,
+   AVM_BP_PAD92                                              =  92,
+   AVM_BP_PAD93                                              =  93,
+   AVM_BP_PAD94                                              =  94,
+   AVM_BP_PAD95                                              =  95,
+   AVM_BP_PAD96                                              =  96,
+   AVM_BP_PAD97                                              =  97,
+   AVM_BP_PAD98                                              =  98,
+   AVM_BP_PAD99                                              =  99,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B7_1_997_M1C_A_7                 =  100,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B7_2_997_M1X_M_8                 =  101,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B7_3_997_M1X_M                   =  102,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B7_4_997_M2X_M_8                 =  103,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B7_5_997_M2X_A                   =  104,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B7_6_997_M2X_M                   =  105,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B7_7_HPE17_M1_NUS0               =  106,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B7_8_HPE30_M1_NUS0               =  107,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B7_9_997E17_M2X_NUS0             =  108,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B7_10_997E30_M2X_NUS0            =  109,
+   AVM_BP_PAD110                                             =  110,
+   AVM_BP_PAD111                                             =  111,
+   AVM_BP_PAD112                                             =  112,
+   AVM_BP_PAD113                                             =  113,
+   AVM_BP_PAD114                                             =  114,
+   AVM_BP_PAD115                                             =  115,
+   AVM_BP_PAD116                                             =  116,
+   AVM_BP_PAD117                                             =  117,
+   AVM_BP_PAD118                                             =  118,
+   AVM_BP_PAD119                                             =  119,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B8_1_998_M1X_A                   =  120,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B8_2_998_M1X_B                   =  121,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B8_3_998_M1X_NUS0                =  122,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B8_4_998_M2X_A                   =  123,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B8_5_998_M2X_M                   =  124,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B8_6_998_M2X_B                   =  125,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B8_7_998_M2X_NUS0                =  126,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B8_8_998E17_M2X_NUS0             =  127,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B8_9_998E17_M2X_NUS0_M           =  128,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B8_10_998ADE17_M2X_NUS0_M        =  129,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B8_11_998ADE17_M2X_A             =  130,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B8_12_998ADE17_M2X_B             =  131,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B8_13_998E30_M2X_NUS0            =  132,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B8_14_998E30_M2X_NUS0_M          =  133,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B8_15_998ADE30_M2X_NUS0_M        =  134,
+   AVM_DSL_ITU_VDSL2_ANNEXB_B8_16_998ADE30_M2X_NUS0_A        =  135,
    DSL_AVM_BP_LAST_INDEX                                 =  135,       /* keep aligned with last element of this struct */
 } eDslBandPlan;
+
 
 // DSL config and test parameters
 typedef struct {

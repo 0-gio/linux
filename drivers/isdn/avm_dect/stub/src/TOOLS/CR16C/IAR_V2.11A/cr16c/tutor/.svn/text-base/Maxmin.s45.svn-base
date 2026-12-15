@@ -1,0 +1,67 @@
+;/**************************************************
+; *
+; * CR16C ASSEMBLER TUTORIAL
+; *
+; * Copyright 2001-2002 IAR Systems. All rights reserved.
+; *
+; * $Revision: 1.2 $
+; *
+; **************************************************/
+
+
+; ------------------------------
+; ------------------------------
+; This is the 'max' module
+        MODULE  max
+
+; ------------------------------
+; Make 'max' accessible to other modules
+        PUBLIC  max
+
+; ------------------------------
+; Subroutine 'max'
+; Expect ra to contain address to return to.
+        RSEG    CODE
+
+max     CMPD    (r5,r4),(r7,r6)
+        BGT     grtrth
+        
+        ; (r7,r6) was greater than (r5,r4)
+        MOVD    (r7,r6),(r5,r4)  
+        
+        ; return to caller, result in (r6,r5)
+grtrth  JUMP    (ra)  
+
+; ------------------------------
+; End of the 'max' module
+        ENDMOD
+
+
+; ------------------------------
+; ------------------------------
+; This is the 'min' module
+        MODULE  min
+
+; ------------------------------
+; Make 'min' accessible to other modules
+        PUBLIC  min
+
+; ------------------------------
+; Subroutine 'min'
+        RSEG    CODE
+
+min     CMPD    (r5,r4),(r7,r6)
+        BGT     lessth
+        
+        ; (r7,r6) was smaller than (r5,r4)
+        MOVD    (r7,r6),(r5,r4)  
+        
+        ; return to caller, result in (r5,r4)
+lessth  JUMP    (ra)  
+
+
+; ------------------------------
+; End of the 'min' module
+        ENDMOD
+
+        END

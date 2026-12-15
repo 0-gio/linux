@@ -1,0 +1,137 @@
+//
+// $Id: setjmp.s45 1.5 2001/11/09 08:48:19Z IASL Patch $
+//
+
+#include "macros.m45"
+#include "cfi.m45"
+
+#ifdef DATA_MODEL_SMALL
+
+#define BP           R2
+#define RETURN_VALUE R3
+
+#else
+
+#define BP           R3,R2
+#define RETURN_VALUE R4
+
+#endif
+
+            XCFI_NAMES  libNames
+            XCFI_COMMON libCommon, libNames
+
+
+;-------------------------------------------------------------------
+;
+;       Function:       int setjmp( jmp_buf *env )
+;
+;       Description:    C library function setjmp() which saves
+;                       current calling environment, which later
+;                       can be restored by longjmp().
+;
+;       Input arguments:
+;                       pointer to buffer
+;
+;-------------------------------------------------------------------
+
+            MODULE      ?setjmp
+
+            RSEG        CODE:CODE:NOROOT(1)
+
+            PUBLIC      setjmp
+
+            XCFI_BEGIN  ?setjmp
+
+            _CFI        R0 Undefined
+
+setjmp:     
+            STORW       R7,     0(BP)
+            STORW       R8,     2(BP)
+            STORW       R9,     4(BP)
+            STORW       R10,    6(BP)
+            STORW       R11,    8(BP)
+#if __REGISTER_MODE__ == __REGISTER_MODE_SHORT__
+            STORW       R12,   10(BP)
+            STORW       R13,   12(BP)
+            STORW       RA,    14(BP)
+            STORD       (SP),  16(BP)
+#else
+            STORD       (R12), 10(BP)
+            STORD       (R13), 14(BP)
+            STORD       (RA),  18(BP)
+            STORD       (SP),  22(BP)
+#endif
+            MOVW        $0, R0
+            JUMP        (XRA)
+
+            XCFI_END    ?setjmp
+
+            ENDMOD
+
+
+;-----------------------------------------------------------------------------
+;
+;       Function:       void longjmp( jmp_buf *env, int return_value )
+;
+;       Description:    Restore calling environment from buffer env,
+;                       return value return_value
+;
+;       Input arguments:
+;                       pointer to buffer
+;                       return value (of setjmp)
+;
+;-----------------------------------------------------------------------------
+
+            MODULE      ?longjmp
+
+            PUBLIC      longjmp
+            PUBLIC      ?longjmp_end
+
+            RSEG        CODE:CODE:NOROOT(1)
+
+            XCFI_BEGIN  ?longjmp
+
+            _CFI        R0 Undefined
+
+longjmp:
+            LOADW        0(BP), R7
+
+            _CFI        invalid
+
+            LOADW        2(BP), R8
+            LOADW        4(BP), R9
+            LOADW        6(BP), R10
+            LOADW        8(BP), R11
+#if __REGISTER_MODE__ == __REGISTER_MODE_SHORT__
+            LOADW       10(BP), R12
+
+            _CFI        rememberstate
+            _CFI        ?RET32 Undefined
+
+            LOADW       12(BP), R13
+            LOADW       14(BP), RA
+
+            _CFI        restorestate
+
+            LOADD       16(BP), (SP)
+#else
+            LOADD       10(BP), (R12)
+            LOADD       14(BP), (R13)
+            LOADD       18(BP), (RA)
+
+            LOADD       22(BP), (SP)
+#endif
+            MOVW        RETURN_VALUE, R0
+            CMPW        $0, R0
+            BNE         nonzero
+            MOVW        $1, R0
+nonzero:
+            JUMP        (XRA)
+
+?longjmp_end:
+
+            XCFI_END    ?longjmp
+
+            ENDMOD
+
+            END

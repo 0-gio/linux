@@ -224,7 +224,9 @@ int Capi_Create_Pipe(struct capi_pipe *P, char *Name, unsigned char *Buffer, uns
     int len;
     len = strlen(Name);
     P->Name = CA_MALLOC(len + 1);
-    strcpy(P->Name, Name);
+    if(P->Name) {
+        strcpy(P->Name, Name);
+    }
     P->Buffer = Buffer;
     P->BufferLen = BufferLen;
     P->MaxMessageLen = MaxMessageLen;

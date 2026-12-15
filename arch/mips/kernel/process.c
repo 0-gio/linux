@@ -11,6 +11,7 @@
 #include <linux/errno.h>
 #include <linux/module.h>
 #include <linux/sched.h>
+#include <linux/tick.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/stddef.h>
@@ -21,12 +22,12 @@
 #include <linux/personality.h>
 #include <linux/sys.h>
 #include <linux/user.h>
-#include <linux/a.out.h>
 #include <linux/init.h>
 #include <linux/completion.h>
 #include <linux/kallsyms.h>
+#include <linux/random.h>
 
-#include <asm/abi.h>
+#include <asm/asm.h>
 #include <asm/bootinfo.h>
 #include <asm/cpu.h>
 #include <asm/dsp.h>
@@ -41,36 +42,29 @@
 #include <asm/isadep.h>
 #include <asm/inst.h>
 #include <asm/stacktrace.h>
-#ifdef CONFIG_MIPS_MT_SMTC
-#include <asm/mipsmtregs.h>
-extern void smtc_idle_loop_hook(void);
-#endif /* CONFIG_MIPS_MT_SMTC */
-#ifdef CONFIG_AVM_POWER
+#ifdef CONFIG_AVM_POWERMETER
 #include <linux/avm_power.h>
-#endif /*--- #ifdef CONFIG_AVM_POWER ---*/
+#include <linux/mm.h>
+#include <linux/vmstat.h>
+#endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
+extern unsigned int page_faultlink_max;
+extern unsigned int page_faultlink_sum;
+extern unsigned int page_faultlink_cnt;
 /*--------------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------------*/
 static struct _cpu_idlecount {
     unsigned int last_value;
-    unsigned int last_value_done;
-    unsigned int r4k_wait_count;
-    unsigned int r4k_run_count;
-    unsigned int r4k_sum_count;
+    unsigned long last_value_done;
+    unsigned int wait_count;
+    unsigned int run_count;
+    unsigned int sum_count;
     unsigned int show;
     unsigned int fullrun;
+    unsigned int fulldisp_jiffies;
 } cpu_idlecount;
 
-extern char *prom_getcmdline(void);
-
 #define COUNT_DIFF(act, last)   ((act) - (last))
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void checkidleparam(void) {
-    if(strstr(prom_getcmdline(), "idle")) {
-        cpu_idlecount.show = 1;
-    }
-}
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void cpu_wait_start(void) {
@@ -78,13 +72,105 @@ static void cpu_wait_start(void) {
     count = get_cycles();
     if(cpu_idlecount.last_value) {
         tmp = COUNT_DIFF(count, cpu_idlecount.last_value);
-        cpu_idlecount.r4k_run_count += tmp;
-        cpu_idlecount.r4k_sum_count += tmp;
+        cpu_idlecount.run_count += tmp;
+        cpu_idlecount.sum_count += tmp;
     }
     cpu_idlecount.last_value      = count;
     cpu_idlecount.last_value_done = 0;
-    cpu_idlecount.fullrun         = 0;
+    if(cpu_idlecount.fulldisp_jiffies == 0) {
+        cpu_idlecount.fulldisp_jiffies = jiffies;
+    }
 }
+#ifdef CONFIG_AVM_POWERMETER
+static struct _hist_task_times {
+    unsigned long time_last;
+    unsigned int pid;
+    unsigned int mark;
+} hist_task_times[150];
+
+#define ARRAY_EL(a) (sizeof(a) / sizeof(a[0]))
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static struct _hist_task_times *get_histtask_by_pid(unsigned int pid, unsigned int *cache_idx) {
+    register unsigned int i;
+    if(*cache_idx >= ARRAY_EL(hist_task_times)) {
+        *cache_idx = 0;
+    }
+    for(i = *cache_idx; i < ARRAY_EL(hist_task_times); i++) {
+        if(hist_task_times[i].pid == pid) {
+            *cache_idx = i + 1;
+            hist_task_times[i].mark = 2;
+            return &hist_task_times[i];
+        }
+    }
+    for(i = 0; i < *cache_idx; i++) {
+        if(hist_task_times[i].pid == pid) {
+            *cache_idx = i + 1;
+            hist_task_times[i].mark = 2;
+            return &hist_task_times[i];
+        }
+    }
+    /*--- Create ---*/
+    for(i = 0; i < ARRAY_EL(hist_task_times); i++) {
+        if(hist_task_times[i].mark == 0) {
+            hist_task_times[i].mark = 2;
+            hist_task_times[i].time_last = 0;
+            hist_task_times[i].pid  = pid;
+            return &hist_task_times[i];
+        } 
+    }
+    /*--- printk("<error pid %d>", pid); ---*/
+    return NULL;
+}
+struct _accumulate_output {
+    unsigned long sum_time;
+    unsigned long curr_time;
+    unsigned long maxrun_time;
+    struct task_struct *maxrun_task;
+    unsigned int tasks;
+};
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void accumulate_time(struct _accumulate_output *ao) {
+    struct task_struct *g, *p, *maxrun_task = current;
+    register unsigned int i;
+    unsigned int cache_idx = 0;
+    register unsigned long time_sum = 0;
+    register unsigned long maxrun_time = 0;
+    unsigned int tsks = 0;
+	do_each_thread(g, p) {
+        struct _hist_task_times *pht = get_histtask_by_pid(p->pid, &cache_idx);
+        tsks++;
+        if(pht) {
+            unsigned long time_act = task_stime(p) + task_utime(p);
+            time_sum += time_act - pht->time_last;
+            if(maxrun_time < (time_act - pht->time_last)) {
+                maxrun_time = (time_act - pht->time_last);
+                maxrun_task = p;
+            }
+            if(unlikely(p == current)){
+                ao->curr_time = time_act - pht->time_last;
+            }
+            pht->time_last = time_act;
+        } else {
+            ao->tasks    = tsks;
+            ao->sum_time = 0;
+            return;
+        }
+	} while_each_thread(g, p);
+
+    for(i = 0; i < ARRAY_EL(hist_task_times); i++) {
+        struct _hist_task_times *pht = &hist_task_times[i];
+        if(pht->mark) {
+            pht->mark--; /*--- um geloeschte Eintraege frei zu bekommen  ---*/
+        }
+    }
+    ao->maxrun_task = maxrun_task;
+    ao->maxrun_time = maxrun_time;
+    ao->sum_time    = time_sum | 1;
+    ao->tasks       = tsks;
+}
+#endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 /*--------------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------------*/
 int cpu_wait_end(void) {
@@ -92,96 +178,129 @@ int cpu_wait_end(void) {
         int count, tmp;
         count = get_cycles();
         tmp = COUNT_DIFF(count, cpu_idlecount.last_value);
-        cpu_idlecount.r4k_wait_count += tmp;
-        cpu_idlecount.r4k_sum_count  += tmp;
-        cpu_idlecount.last_value      = count;
+        cpu_idlecount.wait_count += tmp;
+        cpu_idlecount.sum_count  += tmp;
+        cpu_idlecount.last_value  = count;
         return 0;
     }
 #ifdef CONFIG_AVM_POWERMETER
-    if((cpu_idlecount.fullrun == 0) && (COUNT_DIFF(get_cycles(), cpu_idlecount.last_value) > (1000000 /* usec */ * 180))) { 
-        cpu_idlecount.fullrun = 1;
+    //hbl: im 28er Kernel: if((COUNT_DIFF(get_cycles(), cpu_idlecount.last_value) > (1000 * 1000 /* usec */ * 250))) {
+    if((COUNT_DIFF(get_cycles(), cpu_idlecount.last_value) > (1000 * 1000 /* usec */ * 180))) {
+        register unsigned long j_diff;
+        unsigned long curr_percent = 0, max_percent = 0, sum_percent = 0, pg_fault_cnt, pg_fault_avg, pg_fault_max; 
+        cpu_idlecount.last_value       = get_cycles();
+        if(cpu_idlecount.fullrun == 0) {
+            PowerManagmentRessourceInfo(powerdevice_loadrate, 100);
+        }
+        cpu_idlecount.fullrun++;
+        j_diff = COUNT_DIFF(jiffies, cpu_idlecount.fulldisp_jiffies);
+        if(j_diff >= (10 * HZ)) {
+            struct _accumulate_output ao;
+            cpu_idlecount.fulldisp_jiffies = jiffies;
+            accumulate_time(&ao);
+            if(ao.sum_time) {
+                /*--- Promillewert im Verhaeltnis zu allen Tasks ---*/
+                curr_percent = (ao.curr_time * 100)   / j_diff;
+                max_percent  = (ao.maxrun_time * 100) / j_diff;
+                sum_percent  = (ao.sum_time * 100)    / j_diff;
+            }
+
+            pg_fault_cnt = page_faultlink_cnt;
+            pg_fault_max = page_faultlink_max;
+            if(pg_fault_cnt) {
+                pg_fault_avg       = (page_faultlink_sum * 10) / pg_fault_cnt;
+                page_faultlink_sum = 0;
+                page_faultlink_cnt = 0;
+                page_faultlink_max = 0;
+            } else {
+                pg_fault_avg = 0;
+            }
+            printk("[%lu]system-load %d %s %d tasks:%lu %% curr:%s(%lu %%) max:%s(%lu %%, pid:%d), readytorun: %ld"
+                    ", pgfault %lu/s (max %lu avg %lu.%lu)"
+                    "\n", 
+                    jiffies,
+                    cpu_idlecount.fullrun >= 10 ? 100 : cpu_idlecount.fullrun,
+                    cpu_idlecount.fullrun >= 10 ? "%" : "",
+                    ao.tasks,
+                    sum_percent,
+                    current->comm,
+                    curr_percent,
+                    ao.maxrun_task->comm,
+                    max_percent,
+                    ao.maxrun_task->pid,
+                    nr_running(),
+                    pg_fault_cnt / (j_diff / HZ),
+                    pg_fault_max,
+                    pg_fault_avg / 10, pg_fault_avg % 10
+                    );
+            cpu_idlecount.fullrun = 0;
+        }
         /*--- printk("<R>"); ---*/
-        PowerManagmentRessourceInfo(powerdevice_loadrate, 100);
     }
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
     return 1;
 }
-
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static int cpu_wait_info(void) {
-    if(cpu_idlecount.r4k_sum_count  > (1 << 29)) {
-        int p_idle = ((cpu_idlecount.r4k_wait_count >> 8) * 100) / (cpu_idlecount.r4k_sum_count >> 8);
-        int p_run  = ((cpu_idlecount.r4k_run_count >> 8) * 100) / (cpu_idlecount.r4k_sum_count >> 8);
+static void cpu_wait_info(void) {
+    register unsigned int sum_count =  cpu_idlecount.sum_count;
+    if(sum_count > (1 << 29)) {
+        int p_idle = ((cpu_idlecount.wait_count >> 8) * 100) / (cpu_idlecount.sum_count >> 8);
 
-        if(cpu_idlecount.show) printk("[idle]: %u%% (run %u%%)\n", p_idle, p_run);
 #ifdef CONFIG_AVM_POWERMETER
         PowerManagmentRessourceInfo(powerdevice_loadrate, max(0, 100 - p_idle));
+#else
+        int p_run  = ((cpu_idlecount.run_count >> 8) * 100) / (sum_count >> 8);
+        if(cpu_idlecount.show) printk("[idle]: %u%% (run %u%%)\n", p_idle, p_run);
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
-        cpu_idlecount.r4k_sum_count  >>= 8;
-        cpu_idlecount.r4k_wait_count >>= 8;
-        cpu_idlecount.r4k_run_count  >>= 8;
+        cpu_idlecount.sum_count  >>= 8;
+        cpu_idlecount.wait_count >>= 8;
+        cpu_idlecount.run_count  >>= 8;
     }
 }
+
 /*
  * The idle thread. There's no useful work to be done, so just try to conserve
  * power and have a low exit latency (ie sit in a loop waiting for somebody to
  * say that they'd like to reschedule)
  */
-ATTRIB_NORET void cpu_idle(void)
+void __noreturn cpu_idle(void)
 {
+	int cpu;
+
+	/* CPU is going idle. */
+	cpu = smp_processor_id();
+
 	/* endless idle loop with no priority at all */
 	while (1) {
-		while (!need_resched()) {
-#ifdef CONFIG_MIPS_MT_SMTC
-			smtc_idle_loop_hook();
-#endif /* CONFIG_MIPS_MT_SMTC */
+		tick_nohz_stop_sched_tick(1);
+		while (!need_resched() && cpu_online(cpu)) {
             cpu_wait_start();
 #if defined(CONFIG_AVM_POWERMETER) && defined(DECTSYNC_PATCH)
             PowerManagmentRessourceInfo(powerdevice_dectsync, 0);
 #endif/*--- #if defined(CONFIG_AVM_POWERMETER) && defined(DECTSYNC_PATCH) ---*/
+#ifdef CONFIG_MIPS_MT_SMTC
+			extern void smtc_idle_loop_hook(void);
+
+			smtc_idle_loop_hook();
+#endif
 			if (cpu_wait)
 				(*cpu_wait)();
             cpu_wait_end();
 		}
+#ifdef CONFIG_HOTPLUG_CPU
+		if (!cpu_online(cpu) && !cpu_isset(cpu, cpu_callin_map) &&
+		    (system_state == SYSTEM_RUNNING ||
+		     system_state == SYSTEM_BOOTING))
+			play_dead();
+#endif
         cpu_wait_info();
+		tick_nohz_restart_sched_tick();
 		preempt_enable_no_resched();
 		schedule();
 		preempt_disable();
 	}
 }
-
-/*
- * Native o32 and N64 ABI without DSP ASE
- */
-struct mips_abi mips_abi = {
-	.do_signal	= do_signal,
-#ifdef CONFIG_TRAD_SIGNALS
-	.setup_frame	= setup_frame,
-#endif
-	.setup_rt_frame	= setup_rt_frame
-};
-
-#ifdef CONFIG_MIPS32_O32
-/*
- * o32 compatibility on 64-bit kernels, without DSP ASE
- */
-struct mips_abi mips_abi_32 = {
-	.do_signal	= do_signal32,
-	.setup_frame	= setup_frame_32,
-	.setup_rt_frame	= setup_rt_frame_32
-};
-#endif /* CONFIG_MIPS32_O32 */
-
-#ifdef CONFIG_MIPS32_N32
-/*
- * N32 on 64-bit kernels, without DSP ASE
- */
-struct mips_abi mips_abi_n32 = {
-	.do_signal	= do_signal,
-	.setup_rt_frame	= setup_rt_frame_n32
-};
-#endif /* CONFIG_MIPS32_N32 */
 
 asmlinkage void ret_from_fork(void);
 
@@ -190,10 +309,9 @@ void start_thread(struct pt_regs * regs, unsigned long pc, unsigned long sp)
 	unsigned long status;
 
 	/* New thread loses kernel privileges. */
-	status = regs->cp0_status & ~(ST0_CU0|ST0_CU1|KU_MASK);
+	status = regs->cp0_status & ~(ST0_CU0|ST0_CU1|ST0_FR|KU_MASK);
 #ifdef CONFIG_64BIT
-	status &= ~ST0_FR;
-	status |= (current->thread.mflags & MF_32BIT_REGS) ? 0 : ST0_FR;
+	status |= test_thread_flag(TIF_32BIT_REGS) ? 0 : ST0_FR;
 #endif
 	status |= KU_USER;
 	regs->cp0_status = status;
@@ -214,12 +332,12 @@ void flush_thread(void)
 {
 }
 
-int copy_thread(int nr, unsigned long clone_flags, unsigned long usp,
+int copy_thread(unsigned long clone_flags, unsigned long usp,
 	unsigned long unused, struct task_struct *p, struct pt_regs *regs)
 {
 	struct thread_info *ti = task_thread_info(p);
 	struct pt_regs *childregs;
-	long childksp;
+	unsigned long childksp;
 	p->set_child_tid = p->clear_child_tid = NULL;
 
 	childksp = (unsigned long)task_stack_page(p) + THREAD_SIZE - 32;
@@ -236,16 +354,11 @@ int copy_thread(int nr, unsigned long clone_flags, unsigned long usp,
 
 	/* set up new TSS. */
 	childregs = (struct pt_regs *) childksp - 1;
+	/*  Put the stack after the struct pt_regs.  */
+	childksp = (unsigned long) childregs;
 	*childregs = *regs;
 	childregs->regs[7] = 0;	/* Clear error flag */
 
-#if defined(CONFIG_BINFMT_IRIX)
-	if (current->personality != PER_LINUX) {
-		/* Under IRIX things are a little different. */
-		childregs->regs[3] = 1;
-		regs->regs[3] = 0;
-	}
-#endif
 	childregs->regs[2] = 0;	/* Child gets zero as return value */
 	regs->regs[2] = p->pid;
 
@@ -266,17 +379,18 @@ int copy_thread(int nr, unsigned long clone_flags, unsigned long usp,
 	 */
 	p->thread.cp0_status = read_c0_status() & ~(ST0_CU2|ST0_CU1);
 	childregs->cp0_status &= ~(ST0_CU2|ST0_CU1);
+
+#ifdef CONFIG_MIPS_MT_SMTC
+	/*
+	 * SMTC restores TCStatus after Status, and the CU bits
+	 * are aliased there.
+	 */
+	childregs->cp0_tcstatus &= ~(ST0_CU2|ST0_CU1);
+#endif
 	clear_tsk_thread_flag(p, TIF_USEDFPU);
 
 #ifdef CONFIG_MIPS_MT_FPAFF
-	/*
-	 * FPU affinity support is cleaner if we track the
-	 * user-visible CPU affinity from the very beginning.
-	 * The generic cpus_allowed mask will already have
-	 * been copied from the parent before copy_thread
-	 * is invoked.
-	 */
-	p->thread.user_cpus_allowed = p->cpus_allowed;
+	clear_tsk_thread_flag(p, TIF_FPUBOUND);
 #endif /* CONFIG_MIPS_MT_FPAFF */
 
 	if (clone_flags & CLONE_SETTLS)
@@ -315,13 +429,13 @@ void elf_dump_regs(elf_greg_t *gp, struct pt_regs *regs)
 #endif
 }
 
-int dump_task_regs (struct task_struct *tsk, elf_gregset_t *regs)
+int dump_task_regs(struct task_struct *tsk, elf_gregset_t *regs)
 {
 	elf_dump_regs(*regs, task_pt_regs(tsk));
 	return 1;
 }
 
-int dump_task_fpu (struct task_struct *t, elf_fpregset_t *fpr)
+int dump_task_fpu(struct task_struct *t, elf_fpregset_t *fpr)
 {
 	memcpy(fpr, &t->thread.fpu, sizeof(current->thread.fpu));
 
@@ -331,7 +445,7 @@ int dump_task_fpu (struct task_struct *t, elf_fpregset_t *fpr)
 /*
  * Create a kernel thread
  */
-ATTRIB_NORET void kernel_thread_helper(void *arg, int (*fn)(void *))
+static void __noreturn kernel_thread_helper(void *arg, int (*fn)(void *))
 {
 	do_exit(fn(arg));
 }
@@ -347,8 +461,8 @@ long kernel_thread(int (*fn)(void *), void *arg, unsigned long flags)
 	regs.cp0_epc = (unsigned long) kernel_thread_helper;
 	regs.cp0_status = read_c0_status();
 #if defined(CONFIG_CPU_R3000) || defined(CONFIG_CPU_TX39XX)
-	regs.cp0_status &= ~(ST0_KUP | ST0_IEC);
-	regs.cp0_status |= ST0_IEP;
+	regs.cp0_status = (regs.cp0_status & ~(ST0_KUP | ST0_IEP | ST0_IEC)) |
+			  ((regs.cp0_status & (ST0_KUC | ST0_IEC)) << 2);
 #else
 	regs.cp0_status |= ST0_EXL;
 #endif
@@ -577,4 +691,16 @@ unsigned long get_wchan(struct task_struct *task)
 
 out:
 	return pc;
+}
+
+/*
+ * Don't forget that the stack pointer must be aligned on a 8 bytes
+ * boundary for 32-bits ABI and 16 bytes for 64-bits ABI.
+ */
+unsigned long arch_align_stack(unsigned long sp)
+{
+	if (!(current->personality & ADDR_NO_RANDOMIZE) && randomize_va_space)
+		sp -= get_random_int() & ~PAGE_MASK;
+
+	return sp & ALMASK;
 }

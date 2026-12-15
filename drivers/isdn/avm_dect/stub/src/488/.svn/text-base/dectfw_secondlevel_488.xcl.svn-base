@@ -1,0 +1,108 @@
+/************************************************************************/
+/*                   FpDect_SC14488.xcl                                 */
+/*                                                                      */
+/*      XLINK command file to be used with the CR16 C-compiler (ICCCR16)*/
+/*                                                                      */
+/************************************************************************/
+
+/************************************************************************/
+/*      Define CPU                                                      */
+/************************************************************************/
+-ccr16c
+
+/************************************************************************/
+/*      Define Output format                                            */
+/************************************************************************/
+-OUBROF8=.dbg
+-OINTEL-EXTENDED=.hex
+
+
+/************************************************************************/
+/*      List of segments:                                               */
+/*                                                                      */
+/************************************************************************/
+
+/************************************************************************/
+/*      Allocate the read only segments that are mapped to ROM          */
+/*                                                                      */
+/************************************************************************/
+/* BOOTADDRESS in flash as long as this is flash */
+-Z(CODE)BOOTADDRESS=F0000
+-Z(CODE)ASTART,CSTART,LOWLEVELINIT,LOWLEVELINIT_2,CDATA0,INTTABLE,RCODE,CSTR,CCSTR,FLIST,ZVECT,CODE,ROM_DATA=F0000-104aFF
+/* -Z(CONST)SEG_EEPROM_DESC=0000-0007 */
+-Z(CONST)IDINIT,ZINIT,DATA20_C,DATA20_ID,DATA24_C,DATA24_ID,DIFUNCT,CONST,FIXEDROM=F0000-104aFF
+
+/************************************************************************/
+/*      Allocate the writable segments that are mapped to RAM           */
+/*                                                                      */
+/*      NOTE:   To change the stack size, change CSTACK+200             */
+/*              to CSTACK+wanted value, e.g.: CSTACK+500                */
+/*                                                                      */
+/************************************************************************/
+/* SC14488A0M with 84 kByte non shared RAM */
+-Z(DATA)FIXEDRAM,DATA20_Z,DATA20_I,DATA20_N,DATA24_Z,DATA24_I,DATA24_N,NO_RESET,TEMP,PROTECTED_UPDATE_DATA_SEG,MAC_TRACE_DATA_SEG=F0000-104aff
+
+-Z(DATA)CSTACK+400=104b00-104eff              /* Call stack */
+-Z(DATA)ISTACK+F0=104f00-104fEF 
+
+/* currently unused: 8 kByte Non-shared RAM 0x8000 - 0x9FFF */
+
+/* SC14488 16 kByte shared RAM */
+/* -Z(DATA)BMCDATARAMSEG=10000-1062F */                             /* BmcDataRam  */
+/* -Z(DATA)DSPSEGMENT,DSPSEGMENT_1,SEG_DIP_DUMP_BUF=10630-136FF */
+-Z(DATA)BMCDATARAMSEG=10000-1072C                                   /* BmcDataRam  */
+-Z(DATA)DSPSEGMENT,SEG_DIP_DUMP_BUF=1072D-136FF
+-Z(CODE)DSPSEGMENT_1=1030000-10307df
+/* align to 16 word addr. */
+-Z(DATA)DSP_IRQ_TABLE=10307e0-10307ff
+
+/* CODE_OVERLAY: the following range overlaps -> for code only used initial and afterwards used for data, 
+ * use option -z to avoid error message by xlink 
+ */
+-Z@(CODE)CODE_OVERLAY_SEGMENT=13700-13FFF
+/* -Z@(DATA)SEG_OS_DATA_HEAP,SEG_OS_DATA_MAIL,SEG_DEBUG_BUF,SEG_DATA_OVERLAY=13700-13FFF */
+-Z@(DATA)SEG_OS_DATA_HEAP,SEG_OS_DATA_MAIL,SEG_DEBUG_BUF,SEG_DATA_OVERLAY=8000-9FFF
+
+/************************************************************************/
+/*      Select the printf/sprintf formatter to use                      */
+/*                                                                      */
+/*      See configuration section in manual                             */
+/************************************************************************/
+
+-e_small_write=_formatted_write
+
+/************************************************************************/
+/*      Select the scanf/sscanf formatter to use                        */
+/*                                                                      */
+/*      See configuration section in manual                             */
+/************************************************************************/
+
+-e_medium_read=_formatted_read
+
+/************************************************************************/
+/*      Define of BMC register address                                  */
+/*                                                                      */
+/************************************************************************/
+
+/************************************************************************/
+/*      Other Options                                                   */
+/************************************************************************/
+-B                    /* Forced dump */
+-xsme                 /* Generate detailed segment map */
+/* -xsmen  */         /* Generate detailed segment map */
+/* -z  */                  /* CODE_OVERLAY: suppresses error on overlapping segments */
+
+/************************************************************************/
+/*      End of File                                                     */
+/************************************************************************/
+
+
+
+
+
+
+
+
+
+
+		    

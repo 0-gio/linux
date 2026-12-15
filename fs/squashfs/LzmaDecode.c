@@ -19,7 +19,7 @@
   to this file, however, are subject to the LGPL or CPL terms.
 */
 
-#include "LzmaDecode.h"
+#include <linux/LzmaDecode.h>
 
 #ifndef Byte
 #define Byte unsigned char

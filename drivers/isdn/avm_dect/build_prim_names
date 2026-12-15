@@ -1,0 +1,30 @@
+#!/bin/sh
+
+if [[ $# -lt 2 ]] ; then
+    echo "usage: $0 <source file> <destination file>"
+    exit 1
+fi 
+if [[ ! -f $1 ]] ; then
+    echo "$1 does not exist"
+    exit 1
+fi 
+_script_path=`dirname $0`
+
+if [[ -f $2 ]] ; then
+    rm -f $2
+fi 
+if [[ ! -f $_script_path/build_prim_names.awk ]] ; then
+    echo "$_script_path/build_prim_names.awk does not exist"
+    exit 1
+fi 
+
+dos2unix $1
+awk -f $_script_path/build_prim_names.awk $1 > $2
+unix2dos $1
+if [[ ! -f $2 ]] ; then
+    echo "error: generation of $2 failed."
+    exit 1
+fi 
+echo "Generated $2 successfully."
+exit 0
+

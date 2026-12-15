@@ -36,10 +36,10 @@ enum _tffs_id {
     FLASH_FS_ID_PANIC_LOG         = 0x0060,   
     FLASH_FS_ID_RC_RESERVED_USER  = 0x0061,     /*--- reserved for files needed in rc.user ---*/
     FLASH_FS_ID_RC_USER           = 0x0062,
-    FLASH_FS_ID_TEL_DEFAULT       = 0x0063,
+    FLASH_FS_ID_TEL_DEFAULT       = 0x0063,     /*--- /var/flash/fx_def ---*/
 
     /*-------------------------------------------------------------------------------------*\
-     * Beim Werkseinstellungen werden alle IDs von 0x64 - 0xFF gelöscht
+     * Beim Werkseinstellungen werden alle IDs von 0x64 - 0xFF gelÃ¶scht
     \*-------------------------------------------------------------------------------------*/
     FLASH_FS_ID_TICFG             = 0x0064,
     /*--- FLASH_FS_ID_SHUTDOWN          = 0x0065, ---*/
@@ -119,6 +119,7 @@ enum _tffs_id {
     FLASH_FS_ID_TEL_PHONEBOOK     = 0x008E,   /*--- /var/flash/phonebook ---*/
     FLASH_FS_ID_PROV_TEL_FONCTRL  = 0x003F,   /*--- /var/flash/provider-default/fonctrl ---*/
     FLASH_FS_ID_TEL_FONCTRL       = 0x008F,   /*--- /var/flash/fonctrl ---*/
+    FLASH_FS_ID_TAM_CONFIG        = 0x0091,     /*--- /var/flash/tamconf ---*/
 
     /*-------------------------------------------------------------------------------------*\
      * Power Applikation
@@ -137,7 +138,7 @@ enum _tffs_id {
     FLASH_FS_ID_CONFIGD           = 0x00A1,   /* /var/flash/configd */
 
     /*-------------------------------------------------------------------------------------*\
-     * Fritz Mini
+     * Fritz Mini || DOCSIS (/var/flash/docsis.nvram 0x0042)
     \*-------------------------------------------------------------------------------------*/
     FLASH_FS_ID_PROV_BROWSER_DATA = 0x0042,   /*--- /var/flash/provider-default/browser-data ---*/
     FLASH_FS_ID_BROWSER_DATA      = 0x00A8,   /*--- /var/flash/browser-data ---*/
@@ -193,7 +194,7 @@ enum _tffs_id {
     /*-------------------------------------------------------------------------------------*\
      * Home automation, 
     \*-------------------------------------------------------------------------------------*/
-    FLASH_FS_ID_SMART_METER_CFG     = 0xE0,   /* /var/flash/SmartMeterCfg, Konfiguration für EWTEL Projekt */
+    FLASH_FS_ID_SMART_METER_CFG     = 0xE0,   /* /var/flash/SmartMeterCfg, Konfiguration fÃ¼r EWTEL Projekt */
 
     /*-------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------*/
@@ -417,7 +418,7 @@ struct _TFFS_Name_Table T_Init[] =
 /*--- !!! alphabetisch sortiert -> !!! ---*/
 {
     /*--- neuer Versionseintrag ---*/
-    { FLASH_FS_TABLE_VERSION,     "@G" },
+    { FLASH_FS_TABLE_VERSION,     "@H" },
 
     /*--- grosser erster Buchstaben ---*/
     { FLASH_FS_AUTO_MDIX,         "AutoMDIX" },
@@ -457,7 +458,7 @@ struct _TFFS_Name_Table T_Init[] =
 	{ FLASH_FS_KERNEL_ARGS,       "kernel_args" },
     { FLASH_FS_KERNEL_ARGS1,      "kernel_args1" },
     { FLASH_FS_LANGUAGE,          "language" },
-    /*--- { FLASH_FS_LINUX_FS_START,    "linux_fs_start" }, ---*/
+    { FLASH_FS_LINUX_FS_START,    "linux_fs_start" },
     /*--- { FLASH_FS_LINUXIP,           "linuxip" }, ---*/
     { FLASH_FS_MAC_A,             "maca" },
     { FLASH_FS_MAC_B,             "macb" },
@@ -589,7 +590,6 @@ extern void TFFS_Close(void *);
 extern unsigned int TFFS_Werkseinstellungen(void *);
 extern unsigned int TFFS_Minor(void *handle);
 extern unsigned int TFFS_Clear(void *, enum _tffs_id);
-extern unsigned int TFFS_Format(void *, struct mtd_info *mtd);
 extern unsigned int TFFS_Write(void *, enum _tffs_id, unsigned char *, unsigned int, unsigned int);
 extern unsigned int TFFS_Read(void *, enum _tffs_id, unsigned char *, unsigned int *);
 extern unsigned int TFFS_Create_Index(void);
@@ -600,6 +600,7 @@ extern unsigned char *TFFS_Write_Buffer(void *, unsigned int **);
 void tffs_panic_log_open(void);
 void tffs_panic_log_close(void);
 extern void tffs_panic_log_write(char *buffer, unsigned int len);
+void tffs_panic_log_register_spi(void);
 #endif /*--- #if defined(CONFIG_TFFS) ---*/
 
 #define TFFS_EVENT_CLEANUP      (1 << 0)

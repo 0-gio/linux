@@ -1,0 +1,1 @@
+cmd_drivers/base/power/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/base/power/built-in.o drivers/base/power/sysfs.o ; scripts/mod/modpost drivers/base/power/built-in.o

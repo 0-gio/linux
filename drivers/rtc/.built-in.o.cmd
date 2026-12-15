@@ -1,0 +1,1 @@
+cmd_drivers/rtc/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/rtc/built-in.o drivers/rtc/rtc-lib.o ; scripts/mod/modpost drivers/rtc/built-in.o

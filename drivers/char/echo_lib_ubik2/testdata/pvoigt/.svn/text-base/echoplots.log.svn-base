@@ -1,0 +1,5 @@
+
+Far end talk samples "testdata/pvoigt/08_rx_Sprache_und_Schnalzen_modelNo_1_erl_dB_010_delay_ms_0010.pcm" not found , assume no FEtalk in simulation
+[EC C55_POTS ]  EC_Init_FLMS() bKanal 0
+[sample_load] failed: could not open file 'testdata/pvoigt/08_Sprache_und_Schnalzen.pcm'
+sample read 0 (delay=64)

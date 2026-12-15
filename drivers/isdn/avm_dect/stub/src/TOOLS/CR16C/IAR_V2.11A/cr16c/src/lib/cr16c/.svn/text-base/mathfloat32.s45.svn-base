@@ -1,0 +1,1228 @@
+/////////////////////////////////////////////////////////////////////
+// Copyright 2000-2001 IAR Systems.  All rights reserved.
+// $Id: mathfloat32.s45 1.14 2002/09/20 14:45:01Z IASL Patch $
+
+/*!
+ * \file
+ * \brief The library functions for handing 32 bit floating point numbers
+ * using the IEEE-754 format.
+ */
+
+#include "MathFloatLib.m45"
+#include "MathFloatFlags.h"
+#include "cfi.m45"
+
+            XCFI_NAMES  libNames
+            XCFI_COMMON libCommon, libNames
+
+/*************************************************************
+ ************** A SINGLE PRECISION FLOAT **********************
+ **************************************************************
+ * REMARKS ON SPECIAL NUMBERS
+ * ----- Zeros
+ * ----- possitive and negative zeros.
+ * ----- Rules: (-0=0)// (1/0 = inf)// (1/-0 = -inf)//
+ * A possitive zero float is represented by : 0x0000.0000
+ * A negative  zero float is represented ny : 0x8000.0000
+ *
+ * ----- Infinitives
+ * ----- possitive and negative inf.
+ * ----- Rules: (inf = inf)// (-inf=-inf)// (-inf < finitive numbers < inf)
+ * A possitive infinity is represented by : 0x7F80.0000
+ * A negative  infinity is represented by : 0xFF80.0000
+ *
+ * ----- Not A Number (NaN)
+ * ----- Rules: (0/0 == NaN)
+ *              (inf-inf == NaN)
+ *              (0*inf == NaN)
+ *              (inf/inf) == NaN)
+ *
+ * A NaN is represented by : INT and mantissa not 0
+ *
+ */
+
+/*******************************************************
+ *
+ *   Addition and subtraction function
+ *
+ *   Parameters:
+ *     fX: 32bit float (X)
+ *     fY: 32bit float (Y)
+ *
+ *   Result:
+ *     Addition:    fX = X + Y
+ *     Subtraction: fX = X + (-Y)
+ *
+ *   Used Registers:
+ *     fX, fY, fXmnt, fYmnt, fXex, fYex
+ *     temp1
+ *
+ *******************************************************/
+        MODULE ?F_SubFloat32
+
+        PUBLIC ?F_SubFloat32
+        PUBLIC ?F_AddFloat32
+
+        XEXTERN_FE_FLAGS
+
+        EXTERN ?fUnpack
+        EXTERN ?fNormalize
+        EXTERN ?fOverflow
+        EXTERN ?fInvalidNaN
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+        XCFI_BEGIN ?F_SubFloat32
+
+        _CFI        fXL    Undefined
+        _CFI        fXH    Undefined
+        _CFI        fYL    Undefined
+        _CFI        fYH    Undefined
+
+?F_SubFloat32:
+        XORW    $kMsb32,fYH        // Complement sign bit of term2
+?F_AddFloat32:
+        INIT_LIB                  // Init FP lib
+        MOVD    (fX),(fXmnt)      // fXmnt is here temp
+        LSHD    $1,(fXmnt)        // remove sign
+        CMPD    $kNaNmask32,(fXmnt)  // test for Inf and NaN
+        BEQ     Xinf              // X is Inf
+        BLO     RetX              // X is NaN
+
+        MOVD    (fY),(fYmnt)      // fYmnt is here temp
+        LSHD    $1,(fYmnt)        // remove sign
+        CMPD    $kNaNmask32,(fYmnt)  // test for Inf and NaN
+        BLS     RetY              // if Y is Inf or NaN, return Y
+
+        BNE0W   fXmntH,Test0Y     // Test X on +-0.0
+        BNE0W   fXL,Test0Y
+        BR      Xis0
+Test0Y:
+        BNE0W   fYmntH,Unpack     // Test Y on +-0.0 (x != 0)
+        BNE0W   fYL,Unpack
+        BR      RetX              // Y == 0 return X
+
+Unpack:
+        BAL     (XRA),?fUnpack
+
+// Restore mantissa hidden bit
+        BEQ0W   fXex,AdjustX      // Is fXex == 0
+        ORW     $kMsb32,fXmntH     // Restore hidden bit
+        BR      ContY             // continue with Y
+AdjustX:
+        ADDW    $1,fXex           // Adjust denormal exponent
+ContY:
+        BEQ0W   fYex,AdjustY      // Is fYex == 0
+        ORW     $kMsb32,fYmntH     // Restore hidden bit
+        BR      Align             // continue with Y
+AdjustY:
+        ADDW    $1,fYex           // Adjust denormal exponent
+
+// Align mantissas and adjust exponents
+Align:
+        MOVW    fXex,temp1        // temp1 = difference of exp.
+        SUBW    fYex,temp1
+        CMPW    $0,temp1          // if X < Y
+        BLT     YsmallerX         // |X| > |Y|
+        BGT     XsmallerY
+        MOVW    fYH,fXL           // generate sign info, fY is not obsolete
+                                  // and can be used as temp
+        XORW    fXH,fXL           // test for equal sign
+        BR      Calc              // nothing to shift
+XsmallerY:
+        MOVW    fYex,fXex         // Set result exponent
+        CMPW    $-(kMBits32+3),temp1
+        BGE     RetYInexact       // If |Y| >> |X|, return Y
+        MOVW    fYH,fXL           // generate sign info, fY is not obsolete
+                                  // and can be used as temp
+        XORW    fXH,fXL           // test for equal sign
+        MOVD    (fXmnt),(fY)      // if (mant != ((mant >> diff) << diff))
+        LSHD    temp1,(fY)
+        MOVW    $0,temp2
+        SUBW    temp1,temp2
+        LSHD    temp2,(fY)
+
+        CMPD    (fXmnt),(fY)      // Sticky bit
+        SNE     fYL
+
+        LSHD    temp1,(fXmnt)     // Align X mantissa to Y
+        ORW     fYL, fXmntL
+        BR      Calc
+
+YsmallerX:                        // |X| > |Y|
+        CMPW    $kMBits32+3,temp1
+        BLE     RetXInexact       // If |X| >> |Y|, return X
+        XORW    $-1, temp1        // Change sign
+        ADDW    $1, temp1
+        MOVW    fYH,fXL           // generate sign info, fY is not obsolete
+                                  // and can be used as temp.
+        XORW    fXH,fXL           // test for equal sign
+        MOVD    (fYmnt),(fY)      // if (mant != ((mant >> diff) << diff))
+        LSHD    temp1,(fY)
+        MOVW    $0,temp2
+        SUBW    temp1,temp2
+        LSHD    temp2,(fY)
+
+        CMPD    (fYmnt),(fY)
+        SNE     fYL               // Sticky bit
+
+        LSHD    temp1,(fYmnt)     // Align Y mantissa to X
+        ORW     fYL, fYmntL
+
+// Calculate mantissa
+Calc:
+        TBIT    $15,fXL           // test for equal signs
+        BFS     Subtract          // signs not equal (subtraction)
+        ADDD    (fYmnt),(fXmnt)   // fXmnt + fYmnt
+        BCC     ?fNormalize       // If no overflow in mantissa addition
+        CMPW    $kEMax32-1,fXex   // If fXex == kEMax32 then...
+        BEQ     ?fOverflow        // ..Overflow
+
+        // Adjust mantissa, set a msb, but keep lsb as sticky bit.
+        ADDW    $1,fXex
+        TBIT    $0, fXmntL
+        SFS     fYL
+        LSHD    $-1,(fXmnt)
+        ORW     fYL, fXmntL
+        ORW     $kMsb32,fXmntH    // Set MSB of mantissa
+        BR      ?fNormalize       // Normalize and return
+
+Subtract:
+        SUBD    (fYmnt),(fXmnt)   // fXmnt - fYmnt
+        BNE0W   fXmntL, Not0
+        BEQ0W   fXmntH, Ret0
+Not0:
+        BCC     ?fNormalize       // normalize and return
+//        CMPD    $0,(fXmnt)
+//        BEQ     Ret0
+        XORW    $kMsb32,fXH
+        XORD    $-1, (fXmnt)      // Change sign
+        ADDD    $1, (fXmnt)
+        BR      ?fNormalize
+Ret0:
+        MOVD    $0,(fX)           // return +0
+        EXIT_LIB
+
+// special cases (NaN, Inf, 0)
+Xinf:                             // X is inf
+        MOVD    (fY),(fYmnt)      // fYmnt is here temp
+        LSHD    $1,(fYmnt)        // remove sign
+        CMPD    $kNaNmask32,(fYmnt)  // test for Inf and NaN
+        BLO     RetY              // Y is NaN, return NaN
+        BHI     RetX              // Y is finite, return X
+                                  // Y is Inf, X is Inf
+        MOVW    fXH,fXmntH
+        XORW    fYH,fXmntH        // equal signs?
+        TBIT    $15,fXmntH
+        BFS     ?fInvalidNaN      // raise invalid and return NaN
+        EXIT_LIB
+
+RetXInexact:
+        SBITB   $kFeInexact,ADR_FE_FLAGS
+RetX:                             // return X
+        EXIT_LIB
+
+Xis0:
+        BNE0W   fYmntH,RetY       // Test Y on +-0.0 (x == 0)
+        BNE0W   fYL,RetY          // Y != 0 return Y
+        ANDW    fYH,fXH           // And signs
+        EXIT_LIB
+
+RetYInexact:
+        SBITB   $kFeInexact,ADR_FE_FLAGS
+RetY:                             // return Y
+        MOVD  (fY),(fX)           // set Y as return
+        EXIT_LIB
+
+        XCFI_END ?F_SubFloat32
+
+        ENDMOD
+
+
+/*******************************************************
+*
+*   Multiplication function
+*
+*   Parameters:
+*     fX: 32bit float (X)
+*     fY: 32bit float (Y)
+*
+*   Result:
+*     X = X * Y
+*
+*   Used Registers:
+*     fX, fY, fXmnt, fYmnt, fXex, fYex
+*     tempD
+*
+*******************************************************/
+        MODULE ?F_MulFloat32
+
+
+        PUBLIC  ?F_MulFloat32
+
+        XEXTERN_FE_FLAGS
+
+        EXTERN ?fUnpack
+        EXTERN ?fDeNormalize
+        EXTERN ?fNormalizeS
+        EXTERN ?fOverflow
+        EXTERN ?fInexact0
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+        XCFI_BEGIN ?F_MulFloat32
+
+        _CFI        fXL    Undefined
+        _CFI        fXH    Undefined
+        _CFI        fYL    Undefined
+        _CFI        fYH    Undefined
+
+?F_MulFloat32
+        INIT_LIB                  // Init FP lib
+        MOVW    fYH,fYex          // XOR signs  (fYex is here temp)
+        ANDW    $kMsb32,fYex
+        XORW    fYex,fXH
+
+        MOVD    (fX),(fXmnt)      // fXmnt is here temp
+        LSHD    $1,(fXmnt)        // remove sign
+        CMPD    $kNaNmask32,(fXmnt)  // test for Inf and NaN
+        BEQ     Xinf              // X is Inf
+        BLO     RetX              // X is NaN
+
+        MOVD    (fY),(fYmnt)      // fYmnt is here temp
+        LSHD    $1,(fYmnt)        // remove sign
+        CMPD    $kNaNmask32,(fYmnt)  // test for Inf and NaN
+        BEQ     Yinf              // Y is Inf
+        BLO     RetY              // Y is NaN, return Y (NaN)
+
+        BNE0W   fXmntH,Test0Y     // Test X on +-0.0
+        BNE0W   fXL,Test0Y
+        EXIT_LIB                  // X is 0, Y != Inf NaN, return 0
+                                  // (signs already Xored)
+Test0Y:
+        BNE0W   fYmntH,Unpack     // Test Y on +-0.0 (x != 0)
+        BNE0W   fYL,Unpack
+        ANDW    $kMsb32,fXH       // Y == 0 return 0 with sign (already in fX)
+        MOVW    $0,fXL
+        EXIT_LIB
+
+Unpack:
+        BAL     (XRA),?fUnpack
+
+
+// normalize denormal numbers
+        BAL     (XRA),?fNormalizeS
+
+// Calculate exponent
+        ADDW    fYex,fXex               // fXex=fXex+fYex-#kBias32
+        SUBW    $kBias32,fXex           //        -||-
+
+        CMPW    $-(kMBits32+1),fXex     // Check if fXex is too small
+        BGE     ?fInexact0
+
+        CMPW    $kEMax32,fXex
+        BLE     ?fOverflow        // If fXex >= kEMax32
+
+// Calculate mantissa
+
+        //
+        // Perform 32 * 32 to 64 multiplication but keep only high 32
+        // bits.  In addition, set lsb (of high word) if low word is
+        // non-zero (sticky bit).
+        //
+
+        // currently occupied registers:  free registers:
+        // fXH  sign                      tempD used as temp
+        // fXex exp                       fYex
+        // fXmnt                          fY    used as temp
+        // fYmnt                          fXL
+
+        MOVW    fYmntL, tempDL
+        MULUW   fXmntL, (tempD)
+        CMPW    $0, tempDL
+        SNE     fXL               // Sticky bit
+
+        LSHD    $-16, (tempD)
+        MACUW   fXmntL, fYmntH, (tempD)  // Can't overflow
+
+        MOVW    tempDH, fYex      // Make sure we don't get an overflow below
+        MOVW    $0, tempDH
+
+        MACUW   fXmntH, fYmntL, (tempD)
+        BEQ0W   tempDL, noSticky
+
+        MOVW    $1, fXL
+noSticky:
+        LSHD    $-16, (tempD)
+        ADDW    fYex, tempDL
+        SCS     tempDH
+        MACUW   fXmntH, fYmntH, (tempD)
+        MOVD    (tempD), (fXmnt)
+
+        ORW     fXL, fXmntL       // Sticky bit.
+
+// Normalize
+        TBIT    $15,fXmntH        // If MSB is set
+        BFC     Shift
+        ADDW    $1,fXex           // Adjust exponent
+        BR      ?fDeNormalize
+
+Shift:
+        LSHD    $1,(fXmnt)
+        BR      ?fDeNormalize
+
+// special cases (NaN, Inf)
+Xinf:                             // X is inf
+        MOVD    (fY),(fYmnt)      // fYmnt is here temp
+        LSHD    $1,(fYmnt)        // remove sign
+        CMPD    $kNaNmask32,(fYmnt)  // test for Inf and NaN
+        BLO     RetY              // Y is NaN, return NaN
+
+        BEQ     RetX              // Y is also INF, return.
+
+        BNE0W   fYmntH,RetX       // Test Y on +-0.0
+        BNE0W   fYL,RetX          // Y != 0, return X (inf, sign already Xored)
+        SBITB   $kFeInvalid,ADR_FE_FLAGS
+        MOVW    $-1,fXH           // return NaN
+
+        //fall through, return Z (NaN)
+
+RetX:                             // return X
+        EXIT_LIB
+
+Yinf:                             // Y is inf, (X != NaN)
+        ANDW    $kMsb32,fXH       // get sign
+        ANDW    $LWRD(~kMsb32),fYH // remove sign
+        ORW     fXH,fYH           // xor sign
+        BNE0W   fXmntH,RetY       // Test X on +-0.0
+        BNE0W   fXL,RetY          // X != 0, return Y (inf, sign already Xored)
+        SBITB   $kFeInvalid,ADR_FE_FLAGS
+        MOVW    $-1,fYH           // return NaN
+RetY:                             // return Y
+        MOVD    (fY),(fX)         // set Y as return
+        EXIT_LIB
+
+        XCFI_END ?F_MulFloat32
+
+        ENDMOD  //?F_MulFloat
+
+/*******************************************************
+*
+*   Division function
+*
+*   Parameters:
+*     r0: 32bit float (X)
+*     r1: 32bit float (Y)
+*     LR: return address
+*
+*   Result:
+*     r0 = X / Y
+*
+*   Destroys registers:
+*
+*   Used Registers:
+*     fX, fY, fXmnt, fYmnt, fXex, fYex
+*
+*******************************************************/
+        MODULE  ?F_DivFloat32
+        PUBLIC  ?F_DivFloat32
+
+        XEXTERN_FE_FLAGS
+
+        EXTERN ?fUnpack
+        EXTERN ?fDeNormalize
+        EXTERN ?fNormalizeS
+        EXTERN ?fInf
+        EXTERN ?fOverflow
+        EXTERN ?fInexact0
+        EXTERN ?fInvalidNaN
+
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+        XCFI_BEGIN ?F_DivFloat32
+
+        _CFI    fXL Undefined
+        _CFI    fXH Undefined
+        _CFI    fYL Undefined
+        _CFI    fYH Undefined
+
+?F_DivFloat32:
+        INIT_LIB                  // Init FP lib
+        MOVW    fYH,fYex          // XOR signs  (fYex is here temp)
+        ANDW    $kMsb32,fYex       //
+        XORW    fYex,fXH          //
+
+        MOVD    (fX),(fXmnt)      // fXmnt is here temp
+        LSHD    $1,(fXmnt)        // remove sign
+        CMPD    $kNaNmask32,(fXmnt)  // test for Inf and NaN
+        BLO     RetX              // X is NaN
+
+        MOVD    (fY),(fYmnt)      // fYmnt is here temp
+        LSHD    $1,(fYmnt)        // remove sign
+        CMPD    $kNaNmask32,(fYmnt)  // test for Inf and NaN
+        BLO     RetY              // Y is NaN, return Y (NaN)
+
+        BEQ     Yinf              // Y is Inf
+        CMPD    $kNaNmask32,(fXmnt)  // test for Inf
+        BEQ     RetX              // X is Inf (Y if not NaN or INF),
+                                  // so return X (INF)
+
+        BNE0W   fXmntH,Test0Y     // Test X on +-0.0
+        BNE0W   fXL,Test0Y
+        BNE0W   fYmntH,Div0y      // Test Y on +-0.0 (x != 0)
+        BNE0W   fYL,Div0y
+        BR      ?fInvalidNaN      // 0/0 -> NaN invalid
+Div0y:                            // we have 0/y
+        EXIT_LIB                  // Y != Inf NaN 0 so return 0
+                                  // (signs already Xored)
+
+Test0Y:
+        BNE0W   fYmntH,Unpack     // Test Y on +-0.0 (x != Inf, NaN, 0)
+        BNE0W   fYL,Unpack
+        SBITB   $kFeDivByZero,ADR_FE_FLAGS
+        BR      ?fInf            // Y == 0 return Inf with sign (already in fX)
+
+Unpack:
+        BAL     (XRA),?fUnpack
+
+// Normalize if denormal
+        BAL     (XRA),?fNormalizeS
+
+// Calculate exponent
+        ADDW    $kBias32,fXex        // fXex=fXex-fYex+#kBias32
+        SUBW    fYex,fXex         //       -||-
+
+        // TODO: In mul we check -(kMBits32+1), maybe we should do that too.
+        CMPW    $-kMBits32,fXex         // Check if fXex is too small.
+        BGE     ?fInexact0
+
+        CMPW    $kEMax32,fXex
+        BLE     ?fOverflow        // If fXex >= kEMax32
+
+
+// Calculate mantissa
+
+// Right adjust remainder and yMantissa.
+// remainder, yMantissa: 1 step right to leave room for extra sign bit.
+// remainder: 1 step right to "undo" first loop shift
+
+// remainder is kept in fY
+// loop counter in fYex
+
+        // registers used
+        // fXH  (sign)
+        // fXmnt                  fY    remainder
+        // fYmnt
+        // fXex                   fYex  loopcounter
+        MOVD    (fXmnt),(fY)      // remainder = xMantissa
+        LSHD    $-2,(fY)          // remainder >>= 2
+        MOVD    $0,(fXmnt)        // clear result
+        LSHD    $-1,(fYmnt)
+
+        MOVW    $kMBits32+3,fYex        // Loop once for every bit of
+                                        // precision required
+
+Loop:
+
+; Since no bits will be shifted from xMantissa into remainder, we
+; can use ordinary 32-bit shifts.
+        LSHD    $1,(fY)               // shift remainder
+        LSHD    $1,(fXmnt)            // shift xMantissa
+        SUBD    (fYmnt),(fY)          // remainder -= yMantissa;
+
+        CMPD    $0,(fY)               // remainder < 0
+        BLE     AddLSB
+        ADDD    (fYmnt),(fY)          // Restore remainder
+        BR      LoopCheck
+AddLSB:
+        ORB     $0x40,fXmntL          // else add LSB
+
+LoopCheck:
+        SUBW    $1,fYex               // check loop count
+        BEQ0W   fYex,Normalize
+        BR      Loop
+
+Normalize:
+        TBIT    $15,fXmntH            // MSB already set
+        BFS     Sticky                // yes
+        LSHD    $1,(fXmnt)            // left shift
+        SUBW    $1,fXex               // decrement exponent
+// handle sticky bits
+Sticky:
+        CMPD    $0,(fY)               // remainder 0?
+        BEQ     ?fDeNormalize
+        ORB     $1,fXmntL             // add sticky bit
+        BR      ?fDeNormalize
+
+
+// special cases (NaN, Inf)
+Yinf:                             // Y is inf, (X != NaN)
+        CMPD    $kNaNmask32,(fXmnt)  // test X for Inf
+        BEQ     ?fInvalidNaN      // X is Inf
+        ANDD    $kMsb64,(fX)         // x/INF = +-0
+        EXIT_LIB
+
+RetY:                             // return Y
+        MOVD    (fY),(fX)         // set Y as return
+RetX:                             // return X
+        EXIT_LIB
+
+        XCFI_END ?F_DivFloat32
+
+        ENDMOD  ;?F_DivFloat
+
+
+/********************************************************
+ *
+ *   New Style Compare Functions
+ *
+ *   Parameters:
+ *     fX: 32bit float (X)
+ *     fY: 32bit float (Y)
+ *
+ *   Result:
+ *     Z flag set if comparison succeded.
+ *
+ *   Destroyed registers:
+ *     None
+ *
+ *   Notes:
+ *     The registers here named fXmnt and fYmnt are not
+ *     the unpacked mantissas, only normal temps
+ *
+ ********************************************************/
+
+        MODULE  ?F_EqualFloat32
+        PUBLIC  ?F_EqualFloat32
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+        XCFI_BEGIN ?F_EqualFloat32
+
+?F_EqualFloat32:
+        PUSH    $4, fXmntL
+        _CFI    fXmntL Frame(CFA_SP, -8)
+        _CFI    fXmntH Frame(CFA_SP, -6)
+        _CFI    fYmntL Frame(CFA_SP, -4)
+        _CFI    fYmntH Frame(CFA_SP, -2)
+        _CFI    CFA_SP SP+8
+
+// Check for NaN
+        MOVD    (fX), (fXmnt)
+        LSHD    $1, (fXmnt)             // remove sign
+        CMPD    $kNaNmask32, (fXmnt)    // test for Inf and NaN
+        BLO     NaN                     // X is NaN
+
+        MOVD    (fY), (fYmnt)
+        LSHD    $1, (fYmnt)             // remove sign
+        CMPD    $kNaNmask32, (fYmnt)    // test for Inf and NaN
+        BLO     NaN                     // Y is NaN
+
+// Check for 0
+        ORD     (fYmnt), (fXmnt)        // is any bit set?
+        CMPD    $0, (fXmnt)             // both 0?
+        BEQ     Ret                     //   we are finished, so return 0==0
+        CMPD    (fX), (fY)              // test for equal
+Ret:
+        POPRET  $4, fXmntL              // return
+
+NaN:
+        CMPD    $0, (XRA)               // generate not equal
+        POPRET  $4, fXmntL              // return not equal
+
+        XCFI_END ?F_EqualFloat32
+
+        ENDMOD  // ?F_EqualFloat32
+
+
+        //
+        // The code below implements comparisons other than equal and
+        // not equal.
+        //
+
+
+        MODULE  ?F_CmpGeFloat32
+        PUBLIC  ?F_CmpGeFloat32
+
+        EXTERN  ?F_CmpCheckNanInvFloat32
+        EXTERN  ?F_CmpGenericFloat32
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+        XCFI_BEGIN ?F_CmpGeFloat32
+
+?F_CmpGeFloat32:
+        PUSH    $6, fXL, RA
+        _CFI    fXL    Frame(CFA_SP, -16)
+        _CFI    fXH    Frame(CFA_SP, -14)
+        _CFI    fYL    Frame(CFA_SP, -12)
+        _CFI    fYH    Frame(CFA_SP, -10)
+        _CFI    fXmntL Frame(CFA_SP, -8)
+        _CFI    fXmntH Frame(CFA_SP, -6)
+        _CFI    ?RET32 Frame(CFA_SP, -4)
+        _CFI    CFA_SP SP+16
+
+        BAL     (XRA), ?F_CmpCheckNanInvFloat32
+        BLO     Ret                     // LO=1 => Z=0
+
+        // None of the arguments is NaN, lets compare the values.
+
+        BAL     (XRA), ?F_CmpGenericFloat32
+
+        // The "LS" flag should be checked (in analogy with CR16C
+        // integer instructions.)
+        SLS     fXmntL
+        CMPW    $1, fXmntL
+
+Ret:    POPRET  $6, fXL, RA
+
+        XCFI_END ?F_CmpGeFloat32
+
+        ENDMOD
+
+
+        MODULE  ?F_CmpLtFloat32
+        PUBLIC  ?F_CmpLtFloat32
+
+        EXTERN  ?F_CmpCheckNanInvFloat32
+        EXTERN  ?F_CmpGenericFloat32
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+        XCFI_BEGIN ?F_CmpLtFloat32
+
+?F_CmpLtFloat32:
+        PUSH    $6, fXL, RA
+        _CFI    fXL    Frame(CFA_SP, -16)
+        _CFI    fXH    Frame(CFA_SP, -14)
+        _CFI    fYL    Frame(CFA_SP, -12)
+        _CFI    fYH    Frame(CFA_SP, -10)
+        _CFI    fXmntL Frame(CFA_SP, -8)
+        _CFI    fXmntH Frame(CFA_SP, -6)
+        _CFI    ?RET32 Frame(CFA_SP, -4)
+        _CFI    CFA_SP SP+16
+
+        BAL     (XRA), ?F_CmpCheckNanInvFloat32
+        BLO     Ret                     // LO=1 => Z=0
+
+        // None of the arguments is NaN, lets compare the values.
+
+        BAL     (XRA), ?F_CmpGenericFloat32
+
+        // The "HI" flag should be checked (in analogy with CR16C
+        // integer instructions.)
+        SHI     fXmntL
+        CMPW    $1, fXmntL
+
+Ret:    POPRET  $6, fXL, RA
+
+        XCFI_END ?F_CmpLtFloat32
+
+        ENDMOD
+
+        // Return with LO=0 if any of the argumets is NaN.
+        //
+        // In addition, set invalid flag if they any is NaN,
+        // normalizes X and Y if they contains negative zeros.
+        //
+        // This is used by all but the Equal and NotEqual functions.
+        MODULE  ?F_CmpCheckNanInvFloat32
+        PUBLIC  ?F_CmpCheckNanInvFloat32
+
+        XEXTERN_FE_FLAGS
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+        XCFI_BEGIN ?F_CmpCheckNanInvFloat32
+
+?F_CmpCheckNanInvFloat32:
+        MOVD    (fX), (fXmnt)
+        LSHD    $1, (fXmnt)             // remove sign
+        CMPD    $kNaNmask32, (fXmnt)    // test for Inf and NaN
+        BLO     NaN                     // X is NaN
+
+        // Normalize negative zero to zero.
+        CMPD    $0, (fXmnt)
+        BNE     XisNot0
+        MOVW    $0, fXH
+
+XisNot0:
+        MOVD    (fY), (fXmnt)
+        LSHD    $1, (fXmnt)             // remove sign
+        CMPD    $kNaNmask32, (fXmnt)    // test for Inf and NaN
+        BLO     NaN                     // Y is NaN
+
+        // Normalize negative zero.
+        CMPD    $0, (fXmnt)
+        BNE     YisNot0
+        MOVW    $0, fYH
+
+YisNot0:
+        CMPD    (XRA), (XRA)            // Hack to ensure that Z=1.
+        JUMP    (XRA)
+
+NaN:
+        SBITB   $kFeInvalid, ADR_FE_FLAGS
+        JUMP    (XRA)
+
+        XCFI_END ?F_CmpCheckNanInvFloat32
+
+        ENDMOD
+
+        // This is the general purpouse compare routine, it sets the
+        // UNSIGNED variant of flag combinations.  This routine can't
+        // handle NaN or negative zeros.
+        MODULE  ?F_CmpGenericFloat32
+        PUBLIC  ?F_CmpGenericFloat32
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+        XCFI_BEGIN ?F_CmpGenericFloat32
+
+?F_CmpGenericFloat32:
+        MOVW    fXH, fXmntH             // Test if signs are equal
+//        ANDW    $0x8000, fXmntH
+        XORW    fYH, fXmntH
+        TBIT    $15, fXmntH
+        BFC     samesign                //  yes, branch
+        CMPW    $0x7fff, fXH            //  no, just test on negative
+        JUMP    (XRA)
+
+samesign:
+        CMPW    $0, fXH                 // Both operands negative
+        BGT     negative                //  yes, jump
+
+        // Both are positove.
+        CMPD    (fX), (fY)              // Both operands positive, test
+        JUMP    (XRA)
+
+        // Both are negative.
+negative:
+        CMPD    (fY), (fX)              // Both operands negative, MSW differ?
+        JUMP    (XRA)
+
+        XCFI_END ?F_CmpGenericFloat32
+
+        ENDMOD
+
+
+/********************************************************
+*
+*   Compare Functions
+*
+*   Parameters:
+*     fX: 32bit float (X)
+*     fY: 32bit float (Y)
+*
+*   Result:
+*     Unsigned compare flags set in PSR
+*
+*   Used Registers:
+*     fX, fY, fXmnt, fYmnt
+*
+*   Notes:
+*     This compare function is NOT strictly compliant to
+*     the IEEE 754 standard. As we have no idea, what the
+*     original predicate was, we can not give a good false
+*     for GREATER or LESS. We may not know, if we check for
+*     LESS and GREATER or !GREATER and !LESS. So currently all
+*     NaN compares which involve <= or >= are wrong!
+*
+*
+*     The registers here named fXmnt and fYmnt are not
+*     the unpacked mantissas, only normal temps
+*
+********************************************************/
+
+//
+// The following is the old-style compare instructions that doesn't
+// handle NaN:s correctly.  They should remain in the library for
+// backwards compatilibiy with code genertated with old versions of
+// the compiler.
+//
+
+
+
+        MODULE  ?F_CmpFloat32
+        PUBLIC  ?F_CmpFloat32
+
+        XEXTERN_FE_FLAGS
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+        XCFI_BEGIN ?F_CmpFloat32
+
+
+?F_CmpFloat32:
+        PUSH    $6,fXL
+            _CFI        fXL    Frame(CFA_SP, -12)
+            _CFI        fXH    Frame(CFA_SP, -10)
+            _CFI        fYL    Frame(CFA_SP, -8)
+            _CFI        fYH    Frame(CFA_SP, -6)
+            _CFI        fXmntL Frame(CFA_SP, -4)
+            _CFI        fXmntH Frame(CFA_SP, -2)
+            _CFI        CFA_SP SP+12
+
+// Check for NaN
+        MOVD    (fX),(fXmnt)
+        LSHD      $1,(fXmnt)          // remove sign
+        CMPD      $kNaNmask32,(fXmnt)    // test for Inf and NaN
+        BLO     NaN                 // X is NaN
+
+        CMPD    $0,(fXmnt)          // +-0 ?
+        BNE     XisNot0
+        MOVW    $0,fXH              // save back +0
+
+XisNot0:
+        MOVD    (fY),(fXmnt)
+        LSHD      $1,(fXmnt)          // remove sign
+        CMPD      $kNaNmask32,(fXmnt)    // test for Inf and NaN
+        BLO     NaN                 // Y is NaN
+
+        CMPD    $0,(fXmnt)          // +-0
+        BNE     YisNot0
+        MOVW    $0,fYH              // save back +0
+
+YisNot0:
+        MOVW    fXH,fXmntH          // Test if signs are equal
+        ANDW    $0x8000, fXmntH
+        XORW    fYH, fXmntH
+        TBIT    $15,fXmntH
+        BFC     NOSIGN              //  yes, branch
+        CMPW    $0x7fff,fXH         //  no, just test on negative
+        BR      Ret                 //  Return
+NOSIGN:
+        CMPW    $0, fXH             // Both operands negative
+        BGT     FCMP2               //  yes, jump
+
+        CMPD    (fX),(fY)           // Both operands positive, test
+        BR      Ret                 // Flags set, Return
+FCMP2:
+        CMPD    (fY),(fX)           // Both operands negative, MSW differ?
+Ret:
+        POPRET  $6,fXL
+
+NaN:
+        CMPW    fXmntH,fXmntH       // generate not smaller, not greater
+        SBITB   $kFeInvalid,ADR_FE_FLAGS
+        POPRET  $6,fXL              // return not equal
+
+        XCFI_END ?F_CmpFloat32
+
+        ENDMOD
+
+
+/********************************************************
+*
+*   Convert from float to signed/unsigned long
+*
+*   Parameters:
+*     fX: 32bit float (X)
+*
+*   Result:
+*     converted long
+*
+*   Used Registers:
+*     fX, fXmnt, fXex, fYex
+********************************************************/
+
+        MODULE  ?F_Float32ToUInt32
+        PUBLIC  ?F_Float32ToUInt32
+
+        XEXTERN_FE_FLAGS
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+        XCFI_BEGIN ?F_Float32ToUInt32
+
+        _CFI        fXL Undefined
+        _CFI        fXH Undefined
+
+?F_Float32ToUInt32:
+        INIT_LIB
+        MOVD    (fX),(fXmnt)
+        LSHD    $1,(fXmnt)
+        BNE0W   fXH,init              // this one is easy, 0 = 0 !
+        BNE0W   fXL,init
+        MOVW    $0,fXH                // clear sign in case of -0.0
+        EXIT_LIB
+init:
+        TBIT    $15,fXH               // negative we do not want here
+        BFC     cont
+        SBITB   $kFeInvalid,ADR_FE_FLAGS
+        MOVD    $0,(fX)               // return 0
+        EXIT_LIB
+
+cont:
+        MOVW    fXmntH,fXex           // extract fXex
+        LSHW    $-(kMBits32H+1),fXex
+        CMPB    $kBias32-1,fXex
+        BHI     Underflow
+        CMPB    $kBias32+kMBits32+kEBits32+1,fXex  // check for overflow
+                                                   // (+1 for unsinged)
+        BLS     Overflow
+// Extract mantissa
+        ANDW    $0x007F,fXH           // mask off Exp and Sign
+
+        // Now we have fXex exp, fX mantissa
+        SUBW    $kBias32+kMBits32,fXex     // calculate shift count
+        ORW     $0x80,fXH             // z = ( aSig | 0x00800000 )
+        CMPW    $0,fXex               // if( shiftCount >= 0 )
+        BLE     NegShiftCount         // yes
+        LSHD    fXex,(fX)             // z <<=  shiftCount
+        EXIT_LIB
+NegShiftCount:
+        MOVD    (fX),(fXmnt)          // test for inexact
+        LSHD    fXex,(fXmnt)
+        MOVW    $0,fYex
+        SUBW    fXex,fYex
+        ANDW    $31,fYex
+        LSHD    fYex,(fXmnt)
+        CMPD    (fXmnt),(fYmnt)
+        BEQ     Exact
+        SBITB   $kFeInexact,ADR_FE_FLAGS
+Exact:
+        LSHD    fXex,(fX)             // z >>= |shiftCount|
+        EXIT_LIB
+
+Underflow:
+        MOVD    $0,(fX)               // return 0
+        SBITB   $kFeInexact,ADR_FE_FLAGS
+        EXIT_LIB
+
+Overflow:
+        SBITB   $kFeInvalid,ADR_FE_FLAGS
+        MOVD    $0,(fX)               // 0
+        EXIT_LIB
+
+        XCFI_END ?F_Float32ToUInt32
+
+        ENDMOD
+
+;*****************
+
+        MODULE  ?F_Float32ToInt32
+        PUBLIC  ?F_Float32ToInt32
+
+        XEXTERN_FE_FLAGS
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+        XCFI_BEGIN ?F_Float32ToInt32
+
+        _CFI        fXL Undefined
+        _CFI        fXH Undefined
+
+?F_Float32ToInt32:
+        INIT_LIB
+        MOVD    (fX),(fXmnt)
+        LSHD    $1,(fXmnt)
+        BNE0W   fXH,init              // this one is easy, 0 = 0 !
+        BNE0W   fXL,init
+        MOVW    $0,fXH                // clear sign in case of -0.0
+        EXIT_LIB
+init:
+        MOVW    fXmntH,fXex           // extract fXex
+        LSHW    $-(kMBits32H+1),fXex
+        CMPB    $kBias32-1,fXex
+        BHI     Underflow
+        CMPB    $kBias32+kMBits32+kEBits32,fXex     // check for overflow
+        BLO     Overflow
+// Extract mantissa
+        MOVW    fXH,fYex              // fYex holds Sign
+        ANDW    $0x007F,fXH           // mask off Exp and Sign
+
+        // Now we have fXex exp, fX mantissa, fYex Sign
+        SUBW    $kBias32+kMBits32,fXex     // calculate shift count
+        ORW     $0x80,fXH             // z = ( aSig | 0x00800000 )
+        CMPW    $0,fXex               // if( shiftCount >= 0 )
+        BLE     NegShiftCount         // yes
+        LSHD    fXex,(fX)             // z <<=  shiftCount
+        BR      Ret
+NegShiftCount:
+        MOVD    (fX),(fXmnt)          // test for inexact
+        LSHD    fXex,(fXmnt)
+        MOVW    $0,fYex
+        SUBW    fXex,fYex
+        ANDW    $31,fYex
+        LSHD    fYex,(fXmnt)
+        CMPD    (fXmnt),(fYmnt)
+        BEQ     Exact
+        SBITB   $kFeInexact,ADR_FE_FLAGS
+Exact:
+        LSHD    fXex,(fX)             // z >>= |shiftCount|
+
+
+Ret:
+        TBIT    $15,fYex              // if (Sign)
+        BFC     Positiv
+        XORD    $-1,(fX)              // z = -z
+        ADDD    $1,(fX)
+Positiv:
+        EXIT_LIB
+
+Underflow:
+        MOVD    $0,(fX)               // return 0
+        SBITB   $kFeInexact,ADR_FE_FLAGS
+        EXIT_LIB
+
+Overflow:
+        SBITB   $kFeInvalid,ADR_FE_FLAGS
+        MOVW    fXH,fYex              // load sign (for Ret)
+        MOVD    $0,(fX)               // return 0
+        BR      Positiv               // can be faster, but speed is not
+                                      // an issue here, as I do not expect
+                                      // a lot of invalids
+        XCFI_END ?F_Float32ToInt32
+
+        ENDMOD
+/********************************************************
+*
+*   Convert from signed/unsigned long to float
+*
+*   Parameters:
+*     fX: 32bit long (X)
+*
+*   Result:
+*     converted long
+*
+*   Used Registers:
+*     fX, fXmnt
+********************************************************/
+
+        MODULE  ?F_Int32ToFloat32
+        PUBLIC  ?F_Int32ToFloat32
+
+        EXTERN  ?fNormalize
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+        XCFI_BEGIN ?F_Int32ToFloat32
+
+        _CFI        fXL Undefined
+        _CFI        fXH Undefined
+
+?F_Int32ToFloat32:
+        BNE0W   fXH,init       // this one is easy, 0 = 0 !
+        BNE0W   fXL,init
+        JUMP    (XRA)
+
+init:
+        PUSH    $2, fXmntL, RA
+        _CFI    fXmntL Frame(CFA_SP, -8)
+        _CFI    fXmntH Frame(CFA_SP, -6)
+        _CFI    ?RET32 Frame(CFA_SP, -4)
+        _CFI    CFA_SP SP+8
+
+        _CFI    rememberstate
+
+        PUSH    $1, fXex
+        _CFI    fXex Frame(CFA_SP, -10)
+        _CFI    CFA_SP SP+10
+
+        BAL     (XRA), sub
+        POP     $1, fXex
+
+        _CFI    restorestate
+
+        POPRET  $2, fXmntL, RA
+
+        XCFI_END ?F_Int32ToFloat32
+
+// ---------------
+
+        XCFI_BEGIN ?F_Int32ToFloat32_sub
+
+        _CFI    fXex   Undefined
+        _CFI    fXmntL Undefined
+        _CFI    fXmntH Undefined
+
+        _CFI    fXL Undefined
+        _CFI    fXH Undefined
+
+sub:
+        INIT_LIB              // this is because of the exit in ?fNormalize
+        MOVW    $kBias32+kMBits32+kEBits32,fXex  // Exponent before normalizing
+        MOVD    (fX),(fXmnt)
+        TBIT    $15,fXmntH    // mantissa < 0 ?
+                               // fX already contains sign flag
+        BFC     ?fNormalize   // mantissa > 0
+        MOVD    $0,(fXmnt)    // mantissa < 0
+        SUBD    (fX),(fXmnt)  // mant = -mant
+        BR      ?fNormalize
+
+        XCFI_END ?F_Int32ToFloat32_sub
+
+        ENDMOD
+
+// ------------------------------
+
+        MODULE  ?F_UInt32ToFloat32
+        PUBLIC  ?F_UInt32ToFloat32
+
+        EXTERN  ?fNormalize
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+        XCFI_BEGIN ?F_UInt32ToFloat32
+
+        _CFI    fXL Undefined
+        _CFI    fXH Undefined
+
+?F_UInt32ToFloat32:
+        BNE0W   fXH,init       // this one is easy, 0 = 0 !
+        BNE0W   fXL,init
+        JUMP    (XRA)
+init:
+
+        // Move the integer into the mantissa and set the exponent,
+        // then normalize.  Unfortunately, the normalization routine
+        // ruins more registers than this function us allowed to so we
+        // must store then and call it as a subroutine.
+
+        PUSH    $2, fXmntL, RA
+        _CFI    fXmntL Frame(CFA_SP, -8)
+        _CFI    fXmntH Frame(CFA_SP, -6)
+        _CFI    ?RET32 Frame(CFA_SP, -4)
+        _CFI    CFA_SP SP+8
+
+        _CFI    rememberstate
+
+        PUSH    $1, fXex
+        _CFI    fXex Frame(CFA_SP, -10)
+        _CFI    CFA_SP SP+10
+
+        BAL     (XRA), sub
+        POP     $1, fXex
+
+        _CFI    restorestate
+
+        POPRET  $2, fXmntL, RA
+
+        XCFI_END ?F_UInt32ToFloat32
+
+// ---------------
+
+        XCFI_BEGIN ?F_UInt32ToFloat32_sub
+
+        _CFI    fXex   Undefined
+        _CFI    fXmntL Undefined
+        _CFI    fXmntH Undefined
+
+        _CFI    fXL Undefined
+        _CFI    fXH Undefined
+
+sub:
+        INIT_LIB              // this is because of the exit in Normalize
+        MOVW     $kBias32+kMBits32+kEBits32,fXex  // Exponent before normalizing
+        MOVD     (fX),(fXmnt)
+        MOVW     $0,fXH                 // clear result, to avoid negative
+                                        // result if high bit was set
+        BR       ?fNormalize
+
+        XCFI_END ?F_UInt32ToFloat32_sub
+
+        ENDMOD
+
+        END

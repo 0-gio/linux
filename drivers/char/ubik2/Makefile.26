@@ -1,8 +1,100 @@
-###################################################################################################################
-#
-#   vim: noexpandtab
-#
-#	dummy Makefile with no function
-#
-###################################################################################################################
+EXTRA_CFLAGS := -DPCMLINK_NO_VOICE_DSP -DNDEBUG -DPCM_LINK -DPCMROUTE_MAXSLOTENTRIES=55 -D__far= -g -ggdb -O1 -DEC_STAT
+#EXTRA_CFLAGS := -DPCMLINK_NO_VOICE_DSP   -DPCM_LINK -DPCMROUTE_MAXSLOTENTRIES=55 -D__far= -Wall -Wextra -Werror-implicit-function-declaration
+EXTRA_CFLAGS += -DAVM_UBIK2_VERSION="\"4`svn log $(src) --limit 1 | grep \|.*\|.* | grep "^r[0-9]\+" -o | tr -d r`\"" 
+
+
+ifeq ($(CONFIG_UBIK2_DEVELOPMENT_SUPPORT), 1)
+ifeq ($(CONFIG_MIPS_UR8),y)
+EXTRA_CFLAGS += -DPCMLINK_DUMP
+endif
+EXTRA_CFLAGS += -DPCMLINK_SOCKET
+endif
+
+ifeq ($(CONFIG_UBIK2_DEVELOPMENT_SUPPORT), 2)
+EXTRA_CFLAGS += -DPCMLINK_UK0_HACK
+endif
+
+ifeq ($(CONFIG_UBIK2_DEVELOPMENT_SUPPORT), 3)
+EXTRA_CFLAGS += -DPCMLINK_UK0_HACK -DPCMLINK_DUMP
+endif
+
+EXTRA_CFLAGS += -I$(TOPDIR)/drivers/char/echo_lib_ubik2/include
+EXTRA_LDFLAGS += $(src)/../echo_lib_ubik2/echo_lib.o
+obj-$(CONFIG_UBIK2) += pcmlink.o
+
+pcmlink-objs := pcmlink_main.o \
+				rawdata.o \
+				audio.o \
+				voiponly_link.o \
+				pcmlink_ll.o \
+				pcmlink_ul.o \
+				pcmlink_file.o \
+				pcmlink_socket.o \
+				pcmroute.o \
+				pcmroute_slotlist.o \
+				pcmroute_dtmfgen.o \
+				pcmroute_dtmfscan.o \
+				pcmroute_codecs.o \
+				pcmroute_lmr.o \
+				pcmroute_fastplc.o \
+				pcmroute_smpconv.o \
+				pcmroute_g722.o \
+				pcmroute_kernel.o \
+				pcmroute_band3eq.o \
+				pcmroute_dectfilter.o \
+				pcmroute_shared.o \
+				pcmroute_ced.o \
+				pcmroute_ec.o \
+				dtmf_decoder.o \
+				codec_ul.o \
+				bob_g722.o \
+				svnversion.o
+
+.INTERMEDIATE: $(obj)/svnversion.o
+
+ifeq ($(CONFIG_MIPS_UR8),y)
+pcmlink-objs += c55x_load.o \
+				c55_link.o \
+				tdm_link.o \
+				ledctrl.o \
+				ledctrl_common.o \
+				ledctrlc55_link.o \
+				fpga_link.o \
+				isdnanalog.o \
+				pcmlink_spi.o
+endif
+
+ifeq ($(CONFIG_ARCH_PUMA5),y)
+EXTRA_CFLAGS += -D__armv6_dsp
+pcmlink-objs += c55x_load.o \
+				c55_link.o \
+				tdm_link.o \
+				isdnanalog.o \
+				fpga_link.o
+endif
+
+ifeq ($(CONFIG_MIPS_FUSIV),y)
+EXTRA_CFLAGS += -DPCMLINK_NO_DMA_FOR_FLATBUFFER
+pcmlink-objs += \
+				adsp218x_load.o \
+				adsp_link.o
+endif			
+ifeq ($(CONFIG_LANTIQ),y)
+EXTRA_CFLAGS += -mdsp
+pcmlink-objs += \
+				xr9tdm_link.o \
+				vpe_link.o \
+				fpga_link.o \
+				dectanalog.o
+endif			
+
+ifeq ($(CONFIG_MACH_ATHEROS),y)
+EXTRA_CFLAGS += -DPCMLINK_NO_DMA_FOR_FLATBUFFER
+pcmlink-objs += fpga_link.o \
+				athdectanalog.o \
+				dectsync.o \
+				athtdm_link.o
+endif
+
+pcmlink.o: 	  ../echo_lib_ubik2/echo_lib.o
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="iso-8859-1"?>
+
+<template>
+  <description>Project for building a DLib runtime library using the Full configuration.
+
+Code model: Normal
+Data model: Medium
+</description>
+  <displayname>dlcr16cnmf</displayname>
+</template>

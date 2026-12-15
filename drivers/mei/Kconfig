@@ -1,0 +1,16 @@
+#
+# AVM VR9 MEI configuration
+#
+
+menu "MEI driver"
+	depends on DSL || VR9 || AR9
+
+config MEI
+	tristate "AVM VR9 MEI driver"
+	help
+	  AVM driver for MEI bus on VR9.   
+	default m
+config IFXMIPS_DSL_CPE_MEI
+	bool	"MEI Driver support dsl atm and ptm"
+	default y
+endmenu

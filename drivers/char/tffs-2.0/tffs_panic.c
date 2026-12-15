@@ -26,7 +26,7 @@
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
-#include <asm/semaphore.h>
+#include <linux/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/tffs.h>
@@ -36,6 +36,8 @@
 #include <linux/proc_fs.h>
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 #include "tffs_local.h"
+
+unsigned int tffs_spi_mode = 0;
 
 static struct file tffs_panic_file;
 static struct inode tffs_panic_inode;
@@ -70,4 +72,8 @@ void tffs_panic_log_close(void) {
     if(tffs_panic_open_flag == 0)
         return;
     tffs_release(&tffs_panic_inode, &tffs_panic_file);
+}
+
+void tffs_panic_log_register_spi(void) {
+    tffs_spi_mode = 1;
 }

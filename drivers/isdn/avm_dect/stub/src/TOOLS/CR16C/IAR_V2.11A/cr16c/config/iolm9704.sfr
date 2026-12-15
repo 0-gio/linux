@@ -1,0 +1,2400 @@
+
+;;-------------------------------------------------------------------------
+;; Definitions of Peripheral I/O registers and bits
+;;
+;; Copyright 2001 - 2004 IAR Systems. All rights reserved.
+;;
+;; $Revision: 1.3 ;-------------------------------------------------------------------------
+
+
+;; IO Register definitions
+;; Format:   tag = 'NAME', 'zone name', address, size in bytes, base, opt bit range
+
+ 
+
+[Sfr]
+
+;; Double buffered video processor registers
+
+sfr = "CP_MODE0",                       "Memory", 0xFFE002, 1, base=16
+sfr = "CP_MODE0.YCrCbMode",             "Memory", 0xFFE002, 1, base=16, bitRange=0
+sfr = "CP_MODE0.AvrCrCb",               "Memory", 0xFFE002, 1, base=16, bitRange=1
+sfr = "CP_MODE0.Lim2",                  "Memory", 0xFFE002, 1, base=16, bitRange=2
+sfr = "CP_MODE0.YCrCbBypass",           "Memory", 0xFFE002, 1, base=16, bitRange=3
+sfr = "CP_MODE0.BiLinMode",             "Memory", 0xFFE002, 1, base=16, bitRange=4
+sfr = "CP_MODE0.SelScaleIn",            "Memory", 0xFFE002, 1, base=16, bitRange=5
+sfr = "CP_MODE0.BypassCl",              "Memory", 0xFFE002, 1, base=16, bitRange=6
+sfr = "CP_MODE0.Lim1",                  "Memory", 0xFFE002, 1, base=16, bitRange=7
+
+sfr = "CP_MODE1",                       "Memory", 0xFFE004, 1, base=16
+sfr = "CP_MODE1.MonoMode",              "Memory", 0xFFE004, 1, base=16, bitRange=0
+sfr = "CP_MODE1.BypassCC",              "Memory", 0xFFE004, 1, base=16, bitRange=1
+sfr = "CP_MODE1.SubMode",               "Memory", 0xFFE004, 1, base=16, bitRange=2
+sfr = "CP_MODE1.reserved",              "Memory", 0xFFE004, 1, base=16, bitRange=3
+sfr = "CP_MODE1.EdgeGain",              "Memory", 0xFFE004, 1, base=16, bitRange=4-7
+
+sfr = "CP_EDGELIMIT",                   "Memory", 0xFFE006, 1, base=16
+
+sfr = "CP_CCRED1",                      "Memory", 0xFFE008, 1, base=16
+
+sfr = "CP_CCRED2",                      "Memory", 0xFFE00A, 1, base=16
+
+sfr = "CP_CCRED3",                      "Memory", 0xFFE00C, 1, base=16
+
+sfr = "CP_CCGREEN1",                    "Memory", 0xFFE00E, 1, base=16
+
+sfr = "CP_CCGREEN2",                    "Memory", 0xFFE010, 1, base=16
+
+sfr = "CP_CCGREEN3",                    "Memory", 0xFFE012, 1, base=16
+
+sfr = "CP_CCBLUE1",                     "Memory", 0xFFE014, 1, base=16
+
+sfr = "CP_CCBLUE2",                     "Memory", 0xFFE016, 1, base=16
+
+sfr = "CP_CCBLUE3",                     "Memory", 0xFFE018, 1, base=16
+
+sfr = "CP_CCREDMSB",                    "Memory", 0xFFE01A, 1, base=16
+sfr = "CP_CCREDMSB.reserved",           "Memory", 0xFFE01A, 1, base=16, bitRange=0-1
+sfr = "CP_CCREDMSB.CcR3",               "Memory", 0xFFE01A, 1, base=16, bitRange=2-3
+sfr = "CP_CCREDMSB.CcR2",               "Memory", 0xFFE01A, 1, base=16, bitRange=4-5
+sfr = "CP_CCREDMSB.CcR1",               "Memory", 0xFFE01A, 1, base=16, bitRange=6-7
+
+sfr = "CP_CCGREENMSB",                  "Memory", 0xFFE01C, 1, base=16
+sfr = "CP_CCGREENMSB.reserved",         "Memory", 0xFFE01C, 1, base=16, bitRange=0-1
+sfr = "CP_CCGREENMSB.CcG3",             "Memory", 0xFFE01C, 1, base=16, bitRange=2-3
+sfr = "CP_CCGREENMSB.CcG2",             "Memory", 0xFFE01C, 1, base=16, bitRange=4-5
+sfr = "CP_CCGREENMSB.CcG1",             "Memory", 0xFFE01C, 1, base=16, bitRange=6-7
+
+sfr = "CP_CCBLUEMSB",                   "Memory", 0xFFE01E, 1, base=16
+sfr = "CP_CCBLUEMSB.reserved",          "Memory", 0xFFE01E, 1, base=16, bitRange=0-1
+sfr = "CP_CCBLUEMSB.CcB3",              "Memory", 0xFFE01E, 1, base=16, bitRange=2-3
+sfr = "CP_CCBLUEMSB.CcB2",              "Memory", 0xFFE01E, 1, base=16, bitRange=4-5
+sfr = "CP_CCBLUEMSB.CcB1",              "Memory", 0xFFE01E, 1, base=16, bitRange=6-7
+
+sfr = "CP_EDGELIMITLSB",                "Memory", 0xFFE020, 1, base=16
+sfr = "CP_EDGELIMITLSB.reserved",       "Memory", 0xFFE020, 1, base=16, bitRange=0-3
+sfr = "CP_EDGELIMITLSB.EdgeLimit",      "Memory", 0xFFE020, 1, base=16, bitRange=4-7
+
+sfr = "CP_PWGAMBP1",                    "Memory", 0xFFE06E, 1, base=16
+
+sfr = "CP_PWGAMBP2",                    "Memory", 0xFFE070, 1, base=16
+
+sfr = "CP_PWGAMBP3",                    "Memory", 0xFFE072, 1, base=16
+
+sfr = "CP_PWGAMBP4",                    "Memory", 0xFFE074, 1, base=16
+
+sfr = "CP_PWGAMBP5",                    "Memory", 0xFFE076, 1, base=16
+
+sfr = "CP_PWGAMSLOPE1",                 "Memory", 0xFFE078, 1, base=16
+
+sfr = "CP_PWGAMSLOPE2",                 "Memory", 0xFFE07A, 1, base=16
+
+sfr = "CP_PWGAMSLOPE3",                 "Memory", 0xFFE07C, 1, base=16
+
+sfr = "CP_PWGAMSLOPE4",                 "Memory", 0xFFE07E, 1, base=16
+
+sfr = "CP_PWGAMSLOPE5",                 "Memory", 0xFFE080, 1, base=16
+
+sfr = "CP_PWGAMSLOPE6",                 "Memory", 0xFFE082, 1, base=16
+
+sfr = "CP_PWGAMYINT1",                  "Memory", 0xFFE084, 1, base=16
+
+sfr = "CP_PWGAMYINT2",                  "Memory", 0xFFE086, 1, base=16
+
+sfr = "CP_PWGAMYINT3",                  "Memory", 0xFFE088, 1, base=16
+
+sfr = "CP_PWGAMYINT4",                  "Memory", 0xFFE08A, 1, base=16
+
+sfr = "CP_PWGAMYINT5",                  "Memory", 0xFFE08C, 1, base=16
+
+sfr = "CP_PWGAMYINT6",                  "Memory", 0xFFE08E, 1, base=16
+
+sfr = "CP_SCALEMODE",                   "Memory", 0xFFE096, 1, base=16
+sfr = "CP_SCALEMODE.reserved",          "Memory", 0xFFE096, 1, base=16, bitRange=0-1
+sfr = "CP_SCALEMODE.FrmtChngDis",       "Memory", 0xFFE096, 1, base=16, bitRange=2
+sfr = "CP_SCALEMODE.SpScaleEn",         "Memory", 0xFFE096, 1, base=16, bitRange=3
+sfr = "CP_SCALEMODE.VScale",            "Memory", 0xFFE096, 1, base=16, bitRange=4-5
+sfr = "CP_SCALEMODE.HScale",            "Memory", 0xFFE096, 1, base=16, bitRange=6-7
+
+sfr = "CP_YGAIN",                       "Memory", 0xFFE098, 1, base=16
+
+sfr = "CP_CrGAIN",                      "Memory", 0xFFE09A, 1, base=16
+
+sfr = "CP_GAINLSB",                     "Memory", 0xFFE09E, 1, base=16
+sfr = "CP_GAINLSB.reserved",            "Memory", 0xFFE09E, 1, base=16, bitRange=0-1
+sfr = "CP_GAINLSB.Cb_Gain",             "Memory", 0xFFE09E, 1, base=16, bitRange=2-3
+sfr = "CP_GAINLSB.Cr_Gain",             "Memory", 0xFFE09E, 1, base=16, bitRange=4-5
+sfr = "CP_GAINLSB.Lum_Gain",            "Memory", 0xFFE09E, 1, base=16, bitRange=6-7
+
+;; Pre-processor registers
+
+sfr = "PP_ICAPMODE",                    "Memory", 0xFFE0E0, 1, base=16
+sfr = "PP_ICAPMODE.FirstColor",         "Memory", 0xFFE0E0, 1, base=16, bitRange=0-1
+sfr = "PP_ICAPMODE.BayerCFA",           "Memory", 0xFFE0E0, 1, base=16, bitRange=2
+sfr = "PP_ICAPMODE.Color",              "Memory", 0xFFE0E0, 1, base=16, bitRange=3
+sfr = "PP_ICAPMODE.WinBypass",          "Memory", 0xFFE0E0, 1, base=16, bitRange=4
+sfr = "PP_ICAPMODE.FSkipBypass",        "Memory", 0xFFE0E0, 1, base=16, bitRange=5
+sfr = "PP_ICAPMODE.DropEn",             "Memory", 0xFFE0E0, 1, base=16, bitRange=6
+sfr = "PP_ICAPMODE.DistribMode",        "Memory", 0xFFE0E0, 1, base=16, bitRange=7
+
+sfr = "PP_ROWSKIP",                     "Memory", 0xFFE0E2, 1, base=16
+
+sfr = "PP_COLSKIP",                     "Memory", 0xFFE0E4, 1, base=16
+
+sfr = "PP_LSBSKIP",                     "Memory", 0xFFE0E6, 1, base=16
+sfr = "PP_LSBSKIP.RowSkip",             "Memory", 0xFFE0E6, 1, base=16, bitRange=0-3
+sfr = "PP_LSBSKIP.ColSkip",             "Memory", 0xFFE0E6, 1, base=16, bitRange=4-7
+
+sfr = "PP_BLKCOLS",                     "Memory", 0xFFE0E8, 1, base=16
+sfr = "PP_BLKCOLS.BlkLeft",             "Memory", 0xFFE0E8, 1, base=16, bitRange=0-3
+sfr = "PP_BLKCOLS.BlkRight",            "Memory", 0xFFE0E8, 1, base=16, bitRange=4-7
+
+sfr = "PP_BLKROWS",                     "Memory", 0xFFE0EA, 1, base=16
+sfr = "PP_BLKROWS.BlkTop",              "Memory", 0xFFE0EA, 1, base=16, bitRange=0-3
+sfr = "PP_BLKROWS.BlkBot",              "Memory", 0xFFE0EA, 1, base=16, bitRange=4-7
+
+sfr = "PP_IPWCOLSTART",                 "Memory", 0xFFE0EC, 1, base=16
+
+sfr = "PP_IPWCOLEND",                   "Memory", 0xFFE0EE, 1, base=16
+
+sfr = "PP_IPWCOLLSB",                   "Memory", 0xFFE0F0, 1, base=16
+sfr = "PP_IPWCOLLSB.ColEnd",            "Memory", 0xFFE0F0, 1, base=16, bitRange=0-3
+sfr = "PP_IPWCOLLSB.ColStart",          "Memory", 0xFFE0F0, 1, base=16, bitRange=4-7
+
+sfr = "PP_IPWROWSTART",                 "Memory", 0xFFE0F2, 1, base=16
+
+sfr = "PP_IPWROWEND",                   "Memory", 0xFFE0F4, 1, base=16
+
+sfr = "PP_IPWROWLSB",                   "Memory", 0xFFE0F6, 1, base=16
+sfr = "PP_IPWROWLSB.RowEnd",            "Memory", 0xFFE0F6, 1, base=16, bitRange=0-3
+sfr = "PP_IPWROWLSB.RowStart",          "Memory", 0xFFE0F6, 1, base=16, bitRange=4-7
+
+sfr = "PP_BRIGHTRED",                   "Memory", 0xFFE0F8, 1, base=16
+
+sfr = "PP_BRIGHTGRNR",                  "Memory", 0xFFE0FA, 1, base=16
+
+sfr = "PP_BRIGHTGRNB",                  "Memory", 0xFFE0FC, 1, base=16
+
+sfr = "PP_BRIGHTBLUE",                  "Memory", 0xFFE0FE, 1, base=16
+
+sfr = "PP_BRIGTLSB",                    "Memory", 0xFFE100, 1, base=16
+sfr = "PP_BRIGTLSB.GrBOffset",          "Memory", 0xFFE100, 1, base=16, bitRange=0-1
+sfr = "PP_BRIGTLSB.BlueOffset",         "Memory", 0xFFE100, 1, base=16, bitRange=2-3
+sfr = "PP_BRIGTLSB.GrROffset",          "Memory", 0xFFE100, 1, base=16, bitRange=4-5
+sfr = "PP_BRIGTLSB.RedOffset",          "Memory", 0xFFE100, 1, base=16, bitRange=6-7
+
+sfr = "PP_REDGAIN",                     "Memory", 0xFFE102, 1, base=16
+
+sfr = "PP_GRNRGAIN",                    "Memory", 0xFFE104, 1, base=16
+
+sfr = "PP_GRNBGAIN",                    "Memory", 0xFFE106, 1, base=16
+
+sfr = "PP_BLUEGAIN",                    "Memory", 0xFFE108, 1, base=16
+
+sfr = "PP_GAINLSB",                     "Memory", 0xFFE10A, 1, base=16
+sfr = "PP_GAINLSB.GrBGain",             "Memory", 0xFFE10A, 1, base=16, bitRange=0-3
+sfr = "PP_GAINLSB.BlueGain",            "Memory", 0xFFE10A, 1, base=16, bitRange=4-7
+sfr = "PP_GAINLSB.GrRGain",             "Memory", 0xFFE10A, 1, base=16, bitRange=8-11
+sfr = "PP_GAINLSB.RedGain",             "Memory", 0xFFE10A, 1, base=16, bitRange=12-15
+
+sfr = "PP_FRMSEQNUM",                   "Memory", 0xFFE10C, 1, base=16
+
+sfr = "PP_SKIPFRAME",                   "Memory", 0xFFE10E, 1, base=16
+
+sfr = "PP_STATCCU1CONFIG",              "Memory", 0xFFE110, 1, base=16
+sfr = "PP_STATCCU1CONFIG.reserved",     "Memory", 0xFFE110, 1, base=16, bitRange=0-1
+sfr = "PP_STATCCU1CONFIG.GreenOfBlue",  "Memory", 0xFFE110, 1, base=16, bitRange=2
+sfr = "PP_STATCCU1CONFIG.Blue",         "Memory", 0xFFE110, 1, base=16, bitRange=3
+sfr = "PP_STATCCU1CONFIG.GreenOfRed",   "Memory", 0xFFE110, 1, base=16, bitRange=4
+sfr = "PP_STATCCU1CONFIG.Red",          "Memory", 0xFFE110, 1, base=16, bitRange=5
+sfr = "PP_STATCCU1CONFIG.Source",       "Memory", 0xFFE110, 1, base=16, bitRange=6-7
+
+sfr = "PP_ACCU1WINCONFIG",              "Memory", 0xFFE112, 1, base=16
+sfr = "PP_ACCU1WINCONFIG.Win4Out",      "Memory", 0xFFE112, 1, base=16, bitRange=0
+sfr = "PP_ACCU1WINCONFIG.Win3Out",      "Memory", 0xFFE112, 1, base=16, bitRange=1
+sfr = "PP_ACCU1WINCONFIG.Win2Out",      "Memory", 0xFFE112, 1, base=16, bitRange=2
+sfr = "PP_ACCU1WINCONFIG.Win1Out",      "Memory", 0xFFE112, 1, base=16, bitRange=3
+sfr = "PP_ACCU1WINCONFIG.Win4In",       "Memory", 0xFFE112, 1, base=16, bitRange=4
+sfr = "PP_ACCU1WINCONFIG.Win3In",       "Memory", 0xFFE112, 1, base=16, bitRange=5
+sfr = "PP_ACCU1WINCONFIG.Win2In",       "Memory", 0xFFE112, 1, base=16, bitRange=6
+sfr = "PP_ACCU1WINCONFIG.Win1In",       "Memory", 0xFFE112, 1, base=16, bitRange=7
+
+sfr = "PP_ACCU1THRESHOLD",              "Memory", 0xFFE114, 1, base=16
+
+sfr = "PP_STATACCU2CONFIG",             "Memory", 0xFFE116, 1, base=16
+sfr = "PP_STATACCU2CONFIG.reserved",    "Memory", 0xFFE116, 1, base=16, bitRange=0-1
+sfr = "PP_STATACCU2CONFIG.GreenOfBlue", "Memory", 0xFFE116, 1, base=16, bitRange=2
+sfr = "PP_STATACCU2CONFIG.Blue",        "Memory", 0xFFE116, 1, base=16, bitRange=3
+sfr = "PP_STATACCU2CONFIG.GreenOfRed",  "Memory", 0xFFE116, 1, base=16, bitRange=4
+sfr = "PP_STATACCU2CONFIG.Red",         "Memory", 0xFFE116, 1, base=16, bitRange=5
+sfr = "PP_STATACCU2CONFIG.Source",      "Memory", 0xFFE116, 1, base=16, bitRange=6
+
+sfr = "PP_ACCU2WINCONFIG",              "Memory", 0xFFE118, 1, base=16
+sfr = "PP_ACCU2WINCONFIG.Win4Out",      "Memory", 0xFFE118, 1, base=16, bitRange=0
+sfr = "PP_ACCU2WINCONFIG.Win3Out",      "Memory", 0xFFE118, 1, base=16, bitRange=1
+sfr = "PP_ACCU2WINCONFIG.Win2Out",      "Memory", 0xFFE118, 1, base=16, bitRange=2
+sfr = "PP_ACCU2WINCONFIG.Win1Out",      "Memory", 0xFFE118, 1, base=16, bitRange=3
+sfr = "PP_ACCU2WINCONFIG.Win4In",       "Memory", 0xFFE118, 1, base=16, bitRange=4
+sfr = "PP_ACCU2WINCONFIG.Win3In",       "Memory", 0xFFE118, 1, base=16, bitRange=5
+sfr = "PP_ACCU2WINCONFIG.Win2In",       "Memory", 0xFFE118, 1, base=16, bitRange=6
+sfr = "PP_ACCU2WINCONFIG.Win1In",       "Memory", 0xFFE118, 1, base=16, bitRange=7
+
+sfr = "PP_ACCU2THRESHOLD",              "Memory", 0xFFE11A, 1, base=16
+
+sfr = "PP_STATACCU3CONFIG",             "Memory", 0xFFE11C, 1, base=16
+sfr = "PP_STATACCU3CONFIG.reserved",    "Memory", 0xFFE11C, 1, base=16, bitRange=0-1
+sfr = "PP_STATACCU3CONFIG.GreenOfBlue", "Memory", 0xFFE11C, 1, base=16, bitRange=2
+sfr = "PP_STATACCU3CONFIG.Blue",        "Memory", 0xFFE11C, 1, base=16, bitRange=3
+sfr = "PP_STATACCU3CONFIG.GreenOfRed",  "Memory", 0xFFE11C, 1, base=16, bitRange=4
+sfr = "PP_STATACCU3CONFIG.Red",         "Memory", 0xFFE11C, 1, base=16, bitRange=5
+sfr = "PP_STATACCU3CONFIG.Source",      "Memory", 0xFFE11C, 1, base=16, bitRange=6
+
+sfr = "PP_ACCU3WINCONFIG",              "Memory", 0xFFE11E, 1, base=16
+sfr = "PP_ACCU3WINCONFIG.Win4Out",      "Memory", 0xFFE11E, 1, base=16, bitRange=0
+sfr = "PP_ACCU3WINCONFIG.Win3Out",      "Memory", 0xFFE11E, 1, base=16, bitRange=1
+sfr = "PP_ACCU3WINCONFIG.Win2Out",      "Memory", 0xFFE11E, 1, base=16, bitRange=2
+sfr = "PP_ACCU3WINCONFIG.Win1Out",      "Memory", 0xFFE11E, 1, base=16, bitRange=3
+sfr = "PP_ACCU3WINCONFIG.Win4In",       "Memory", 0xFFE11E, 1, base=16, bitRange=4
+sfr = "PP_ACCU3WINCONFIG.Win3In",       "Memory", 0xFFE11E, 1, base=16, bitRange=5
+sfr = "PP_ACCU3WINCONFIG.Win2In",       "Memory", 0xFFE11E, 1, base=16, bitRange=6
+sfr = "PP_ACCU3WINCONFIG.Win1In",       "Memory", 0xFFE11E, 1, base=16, bitRange=7
+
+sfr = "PP_ACCU3THRESHOLD",              "Memory", 0xFFE120, 1, base=16
+
+sfr = "PP_STATACCU4CONFIG",             "Memory", 0xFFE122, 1, base=16
+sfr = "PP_STATACCU4CONFIG.reserved",    "Memory", 0xFFE122, 1, base=16, bitRange=0-1
+sfr = "PP_STATACCU4CONFIG.GreenOfBlue", "Memory", 0xFFE122, 1, base=16, bitRange=2
+sfr = "PP_STATACCU4CONFIG.Blue",        "Memory", 0xFFE122, 1, base=16, bitRange=3
+sfr = "PP_STATACCU4CONFIG.GreenOfRed",  "Memory", 0xFFE122, 1, base=16, bitRange=4
+sfr = "PP_STATACCU4CONFIG.Red",         "Memory", 0xFFE122, 1, base=16, bitRange=5
+sfr = "PP_STATACCU4CONFIG.Source",      "Memory", 0xFFE122, 1, base=16, bitRange=6
+
+sfr = "PP_ACCU4WINCONFIG",              "Memory", 0xFFE124, 1, base=16
+sfr = "PP_ACCU4WINCONFIG.Win4Out",      "Memory", 0xFFE124, 1, base=16, bitRange=0
+sfr = "PP_ACCU4WINCONFIG.Win3Out",      "Memory", 0xFFE124, 1, base=16, bitRange=1
+sfr = "PP_ACCU4WINCONFIG.Win2Out",      "Memory", 0xFFE124, 1, base=16, bitRange=2
+sfr = "PP_ACCU4WINCONFIG.Win1Out",      "Memory", 0xFFE124, 1, base=16, bitRange=3
+sfr = "PP_ACCU4WINCONFIG.Win4In",       "Memory", 0xFFE124, 1, base=16, bitRange=4
+sfr = "PP_ACCU4WINCONFIG.Win3In",       "Memory", 0xFFE124, 1, base=16, bitRange=5
+sfr = "PP_ACCU4WINCONFIG.Win2In",       "Memory", 0xFFE124, 1, base=16, bitRange=6
+sfr = "PP_ACCU4WINCONFIG.Win1In",       "Memory", 0xFFE124, 1, base=16, bitRange=7
+
+sfr = "PP_ACCU4THRESHOLD",              "Memory", 0xFFE126, 1, base=16
+
+sfr = "PP_SPREAD1CONFIG",               "Memory", 0xFFE128, 1, base=16
+sfr = "PP_SPREAD1CONFIG.reserved",      "Memory", 0xFFE128, 1, base=16, bitRange=0-1
+sfr = "PP_SPREAD1CONFIG.GreenOfBlue",   "Memory", 0xFFE128, 1, base=16, bitRange=2
+sfr = "PP_SPREAD1CONFIG.Blue",          "Memory", 0xFFE128, 1, base=16, bitRange=3
+sfr = "PP_SPREAD1CONFIG.GreenOfRed",    "Memory", 0xFFE128, 1, base=16, bitRange=4
+sfr = "PP_SPREAD1CONFIG.Red",           "Memory", 0xFFE128, 1, base=16, bitRange=5
+sfr = "PP_SPREAD1CONFIG.Source",        "Memory", 0xFFE128, 1, base=16, bitRange=6
+
+sfr = "PP_SPREAD1WINCONFIG",            "Memory", 0xFFE12A, 1, base=16
+sfr = "PP_SPREAD1WINCONFIG.Win4Out",    "Memory", 0xFFE12A, 1, base=16, bitRange=0
+sfr = "PP_SPREAD1WINCONFIG.Win3Out",    "Memory", 0xFFE12A, 1, base=16, bitRange=1
+sfr = "PP_SPREAD1WINCONFIG.Win2Out",    "Memory", 0xFFE12A, 1, base=16, bitRange=2
+sfr = "PP_SPREAD1WINCONFIG.Win1Out",    "Memory", 0xFFE12A, 1, base=16, bitRange=3
+sfr = "PP_SPREAD1WINCONFIG.Win4In",     "Memory", 0xFFE12A, 1, base=16, bitRange=4
+sfr = "PP_SPREAD1WINCONFIG.Win3In",     "Memory", 0xFFE12A, 1, base=16, bitRange=5
+sfr = "PP_SPREAD1WINCONFIG.Win2In",     "Memory", 0xFFE12A, 1, base=16, bitRange=6
+sfr = "PP_SPREAD1WINCONFIG.Win1In",     "Memory", 0xFFE12A, 1, base=16, bitRange=7
+
+sfr = "PP_SPREAD1THRESHOLD",            "Memory", 0xFFE12C, 1, base=16
+sfr = "PP_SPREAD1THRESHOLD.SpreadThresh", "Memory", 0xFFE12C, 1, base=16, bitRange=0-7
+
+sfr = "PP_SPREAD2CONFIG",               "Memory", 0xFFE12E, 1, base=16
+sfr = "PP_SPREAD2CONFIG.reserved",      "Memory", 0xFFE12E, 1, base=16, bitRange=0-1
+sfr = "PP_SPREAD2CONFIG.GreenOfBlue",   "Memory", 0xFFE12E, 1, base=16, bitRange=2
+sfr = "PP_SPREAD2CONFIG.Blue",          "Memory", 0xFFE12E, 1, base=16, bitRange=3
+sfr = "PP_SPREAD2CONFIG.GreenOfRed",    "Memory", 0xFFE12E, 1, base=16, bitRange=4
+sfr = "PP_SPREAD2CONFIG.Red",           "Memory", 0xFFE12E, 1, base=16, bitRange=5
+sfr = "PP_SPREAD2CONFIG.Source",        "Memory", 0xFFE12E, 1, base=16, bitRange=6
+
+sfr = "PP_SPREAD2WINCONFIG",            "Memory", 0xFFE130, 1, base=16
+sfr = "PP_SPREAD2WINCONFIG.Win4Out",    "Memory", 0xFFE130, 1, base=16, bitRange=0
+sfr = "PP_SPREAD2WINCONFIG.Win3Out",    "Memory", 0xFFE130, 1, base=16, bitRange=1
+sfr = "PP_SPREAD2WINCONFIG.Win2Out",    "Memory", 0xFFE130, 1, base=16, bitRange=2
+sfr = "PP_SPREAD2WINCONFIG.Win1Out",    "Memory", 0xFFE130, 1, base=16, bitRange=3
+sfr = "PP_SPREAD2WINCONFIG.Win4In",     "Memory", 0xFFE130, 1, base=16, bitRange=4
+sfr = "PP_SPREAD2WINCONFIG.Win3In",     "Memory", 0xFFE130, 1, base=16, bitRange=5
+sfr = "PP_SPREAD2WINCONFIG.Win2In",     "Memory", 0xFFE130, 1, base=16, bitRange=6
+sfr = "PP_SPREAD2WINCONFIG.Win1In",     "Memory", 0xFFE130, 1, base=16, bitRange=7
+
+sfr = "PP_SPREAD2THRESHOLD",            "Memory", 0xFFE132, 1, base=16
+
+sfr = "PP_SPREAD3CONFIG",               "Memory", 0xFFE134, 1, base=16
+sfr = "PP_SPREAD3CONFIG.reserved",      "Memory", 0xFFE134, 1, base=16, bitRange=0-1
+sfr = "PP_SPREAD3CONFIG.GreenOfBlue",   "Memory", 0xFFE134, 1, base=16, bitRange=2
+sfr = "PP_SPREAD3CONFIG.Blue",          "Memory", 0xFFE134, 1, base=16, bitRange=3
+sfr = "PP_SPREAD3CONFIG.GreenOfRed",    "Memory", 0xFFE134, 1, base=16, bitRange=4
+sfr = "PP_SPREAD3CONFIG.Red",           "Memory", 0xFFE134, 1, base=16, bitRange=5
+sfr = "PP_SPREAD3CONFIG.Source",        "Memory", 0xFFE134, 1, base=16, bitRange=6
+
+sfr = "PP_SPREAD3WINCONFIG",            "Memory", 0xFFE136, 1, base=16
+sfr = "PP_SPREAD3WINCONFIG.Win4Out",    "Memory", 0xFFE136, 1, base=16, bitRange=0
+sfr = "PP_SPREAD3WINCONFIG.Win3Out",    "Memory", 0xFFE136, 1, base=16, bitRange=1
+sfr = "PP_SPREAD3WINCONFIG.Win2Out",    "Memory", 0xFFE136, 1, base=16, bitRange=2
+sfr = "PP_SPREAD3WINCONFIG.Win1Out",    "Memory", 0xFFE136, 1, base=16, bitRange=3
+sfr = "PP_SPREAD3WINCONFIG.Win4In",     "Memory", 0xFFE136, 1, base=16, bitRange=4
+sfr = "PP_SPREAD3WINCONFIG.Win3In",     "Memory", 0xFFE136, 1, base=16, bitRange=5
+sfr = "PP_SPREAD3WINCONFIG.Win2In",     "Memory", 0xFFE136, 1, base=16, bitRange=6
+sfr = "PP_SPREAD3WINCONFIG.Win1In",     "Memory", 0xFFE136, 1, base=16, bitRange=7
+
+sfr = "PP_SPREAD3THRESHOLD",            "Memory", 0xFFE138, 1, base=16
+
+sfr = "PP_SPREAD4CONFIG",               "Memory", 0xFFE13A, 1, base=16
+sfr = "PP_SPREAD4CONFIG.reserved",      "Memory", 0xFFE13A, 1, base=16, bitRange=0-1
+sfr = "PP_SPREAD4CONFIG.GreenOfBlue",   "Memory", 0xFFE13A, 1, base=16, bitRange=2
+sfr = "PP_SPREAD4CONFIG.Blue",          "Memory", 0xFFE13A, 1, base=16, bitRange=3
+sfr = "PP_SPREAD4CONFIG.GreenOfRed",    "Memory", 0xFFE13A, 1, base=16, bitRange=4
+sfr = "PP_SPREAD4CONFIG.Red",           "Memory", 0xFFE13A, 1, base=16, bitRange=5
+sfr = "PP_SPREAD4CONFIG.Source",        "Memory", 0xFFE13A, 1, base=16, bitRange=6
+
+sfr = "PP_SPREAD4WINCONFIG",            "Memory", 0xFFE13C, 1, base=16
+sfr = "PP_SPREAD4WINCONFIG.Win4Out",    "Memory", 0xFFE13C, 1, base=16, bitRange=0
+sfr = "PP_SPREAD4WINCONFIG.Win3Out",    "Memory", 0xFFE13C, 1, base=16, bitRange=1
+sfr = "PP_SPREAD4WINCONFIG.Win2Out",    "Memory", 0xFFE13C, 1, base=16, bitRange=2
+sfr = "PP_SPREAD4WINCONFIG.Win1Out",    "Memory", 0xFFE13C, 1, base=16, bitRange=3
+sfr = "PP_SPREAD4WINCONFIG.Win4In",     "Memory", 0xFFE13C, 1, base=16, bitRange=4
+sfr = "PP_SPREAD4WINCONFIG.Win3In",     "Memory", 0xFFE13C, 1, base=16, bitRange=5
+sfr = "PP_SPREAD4WINCONFIG.Win2In",     "Memory", 0xFFE13C, 1, base=16, bitRange=6
+sfr = "PP_SPREAD4WINCONFIG.Win1In",     "Memory", 0xFFE13C, 1, base=16, bitRange=7
+
+sfr = "PP_SPREAD4THRESHOLD",            "Memory", 0xFFE13E, 1, base=16
+
+sfr = "PP_STW1ROWSTART",                "Memory", 0xFFE140, 1, base=16
+
+sfr = "PP_STW1ROWEND",                  "Memory", 0xFFE142, 1, base=16
+
+sfr = "PP_STW1ROWLSB",                  "Memory", 0xFFE144, 1, base=16
+sfr = "PP_STW1ROWLSB.RowEnd",           "Memory", 0xFFE144, 1, base=16, bitRange=0-3
+sfr = "PP_STW1ROWLSB.RowStart",         "Memory", 0xFFE144, 1, base=16, bitRange=4-7
+
+sfr = "PP_STW1COLSTART",                "Memory", 0xFFE146, 1, base=16
+
+sfr = "PP_STW1COLEND",                  "Memory", 0xFFE148, 1, base=16
+
+sfr = "PP_STW1COLLSB",                  "Memory", 0xFFE14A, 1, base=16
+sfr = "PP_STW1COLLSB.ColEnd",           "Memory", 0xFFE14A, 1, base=16, bitRange=0-3
+sfr = "PP_STW1COLLSB.ColStart",         "Memory", 0xFFE14A, 1, base=16, bitRange=4-7
+
+sfr = "PP_STW2ROWSTART",                "Memory", 0xFFE14C, 1, base=16
+
+sfr = "PP_STW2ROWEND",                  "Memory", 0xFFE14E, 1, base=16
+
+sfr = "PP_STW2ROWLSB",                  "Memory", 0xFFE150, 1, base=16
+sfr = "PP_STW2ROWLSB.RowEnd",           "Memory", 0xFFE150, 1, base=16, bitRange=0-3
+sfr = "PP_STW2ROWLSB.RowStart",         "Memory", 0xFFE150, 1, base=16, bitRange=4-7
+
+sfr = "PP_STW2COLSTART",                "Memory", 0xFFE152, 1, base=16
+
+sfr = "PP_STW2COLEND",                  "Memory", 0xFFE154, 1, base=16
+
+sfr = "PP_STW2COLLSB",                  "Memory", 0xFFE156, 1, base=16
+sfr = "PP_STW2COLLSB.ColEnd",           "Memory", 0xFFE156, 1, base=16, bitRange=0-3
+sfr = "PP_STW2COLLSB.ColStart",         "Memory", 0xFFE156, 1, base=16, bitRange=4-7
+
+sfr = "PP_STW3ROWSTART",                "Memory", 0xFFE158, 1, base=16
+
+sfr = "PP_STW3ROWEND",                  "Memory", 0xFFE15A, 1, base=16
+
+sfr = "PP_STW3ROWLSB",                  "Memory", 0xFFE15C, 1, base=16
+sfr = "PP_STW3ROWLSB.RowEnd",           "Memory", 0xFFE15C, 1, base=16, bitRange=0-3
+sfr = "PP_STW3ROWLSB.RowStart",         "Memory", 0xFFE15C, 1, base=16, bitRange=4-7
+
+sfr = "PP_STW3COLSTART",                "Memory", 0xFFE15E, 1, base=16
+
+sfr = "PP_STW3COLEND",                  "Memory", 0xFFE160, 1, base=16
+
+sfr = "PP_STW3COLLSB",                  "Memory", 0xFFE162, 1, base=16
+sfr = "PP_STW3COLLSB.ColEnd",           "Memory", 0xFFE162, 1, base=16, bitRange=0-3
+sfr = "PP_STW3COLLSB.ColStart",         "Memory", 0xFFE162, 1, base=16, bitRange=4-7
+
+sfr = "PP_STW4ROWSTART",                "Memory", 0xFFE164, 1, base=16
+
+sfr = "PP_STW4ROWEND",                  "Memory", 0xFFE166, 1, base=16
+
+sfr = "PP_STW4ROWLSB",                  "Memory", 0xFFE168, 1, base=16
+sfr = "PP_STW4ROWLSB.RowEnd",           "Memory", 0xFFE168, 1, base=16, bitRange=0-3
+sfr = "PP_STW4ROWLSB.RowStart",         "Memory", 0xFFE168, 1, base=16, bitRange=4-7
+
+sfr = "PP_STW4COLSTART",                "Memory", 0xFFE16A, 1, base=16
+
+sfr = "PP_STW4COLEND",                  "Memory", 0xFFE16C, 1, base=16
+
+sfr = "PP_STW4COLLSB",                  "Memory", 0xFFE16E, 1, base=16
+sfr = "PP_STW4COLLSB.ColEnd",           "Memory", 0xFFE16E, 1, base=16, bitRange=0-3
+sfr = "PP_STW4COLLSB.ColStart",         "Memory", 0xFFE16E, 1, base=16, bitRange=4-7
+
+sfr = "PP_DPIXCONFIG",                  "Memory", 0xFFE172, 1, base=16
+sfr = "PP_DPIXCONFIG.reserved",         "Memory", 0xFFE172, 1, base=16, bitRange=0-2
+sfr = "PP_DPIXCONFIG.Compare",          "Memory", 0xFFE172, 1, base=16, bitRange=3
+sfr = "PP_DPIXCONFIG.Bypass",           "Memory", 0xFFE172, 1, base=16, bitRange=4
+sfr = "PP_DPIXCONFIG.SenType",          "Memory", 0xFFE172, 1, base=16, bitRange=5
+sfr = "PP_DPIXCONFIG.Correct",          "Memory", 0xFFE172, 1, base=16, bitRange=6
+sfr = "PP_DPIXCONFIG.Detect",           "Memory", 0xFFE172, 1, base=16, bitRange=7
+
+sfr = "PP_DPIXTHRESH",                  "Memory", 0xFFE174, 1, base=16
+
+sfr = "PP_DPIXNUM0",                    "Memory", 0xFFE176, 1, base=16
+sfr = "PP_DPIXNUM0.reserved",           "Memory", 0xFFE176, 1, base=16, bitRange=0-1
+sfr = "PP_DPIXNUM0.DPixNum",            "Memory", 0xFFE176, 1, base=16, bitRange=2-7
+
+sfr = "PP_DPIXNUM1",                    "Memory", 0xFFE178, 1, base=16
+sfr = "PP_DPIXNUM1.DPixNumEn",          "Memory", 0xFFE178, 1, base=16, bitRange=0
+sfr = "PP_DPIXNUM1.reserved",           "Memory", 0xFFE178, 1, base=16, bitRange=1
+sfr = "PP_DPIXNUM1.DPixThresh",         "Memory", 0xFFE178, 1, base=16, bitRange=2-5
+sfr = "PP_DPIXNUM1.DPixNum",            "Memory", 0xFFE178, 1, base=16, bitRange=6-7
+
+sfr = "PP_DPIXROWADJUST",               "Memory", 0xFFE17A, 1, base=16
+
+sfr = "PP_DPIXCOLADJUST",               "Memory", 0xFFE17C, 1, base=16
+
+sfr = "PP_DPIXLSBADJUST",               "Memory", 0xFFE17E, 1, base=16
+sfr = "PP_DPIXLSBADJUST.DPixRowAdjust", "Memory", 0xFFE17E, 1, base=16, bitRange=0-2
+sfr = "PP_DPIXLSBADJUST.DPixColAdjust", "Memory", 0xFFE17E, 1, base=16, bitRange=3-6
+sfr = "PP_DPIXLSBADJUST.reserved",      "Memory", 0xFFE17E, 1, base=16, bitRange=7
+
+sfr = "PP_DPIXRAMCTRL",                 "Memory", 0xFFE420, 1, base=16
+sfr = "PP_DPIXRAMCTRL.reserved",        "Memory", 0xFFE420, 1, base=16, bitRange=0-6
+sfr = "PP_DPIXRAMCTRL.RamReq",          "Memory", 0xFFE420, 1, base=16, bitRange=7
+
+sfr = "PP_DPIXRAMSTAT",                 "Memory", 0xFFE586, 1, base=16
+sfr = "PP_DPIXRAMSTAT.reserved",        "Memory", 0xFFE586, 1, base=16, bitRange=0-6
+sfr = "PP_DPIXRAMSTAT.RamStat",         "Memory", 0xFFE586, 1, base=16, bitRange=7
+
+sfr = "PP_NUMBADPIX",                   "Memory", 0xFFE59E, 2, base=16
+sfr = "PP_NUMBADPIX.reserved",          "Memory", 0xFFE59E, 2, base=16, bitRange=0-5
+sfr = "PP_NUMBADPIX.NumBadPix",         "Memory", 0xFFE59E, 2, base=16, bitRange=6-15
+
+sfr = "PP_ACCU1RES0",                   "Memory", 0xFFE5A0, 2, base=16
+
+sfr = "PP_ACCU1RES1",                   "Memory", 0xFFE5A2, 2, base=16
+
+sfr = "PP_ACCU2RES0",                   "Memory", 0xFFE5A4, 2, base=16
+
+sfr = "PP_ACCU2RES1",                   "Memory", 0xFFE5A6, 2, base=16
+
+sfr = "PP_ACCU3RES0",                   "Memory", 0xFFE5A8, 2, base=16
+
+sfr = "PP_ACCU3RES1",                   "Memory", 0xFFE5AA, 2, base=16
+
+sfr = "PP_ACCU4RES0",                   "Memory", 0xFFE5AC, 2, base=16
+
+sfr = "PP_ACCU4RES1",                   "Memory", 0xFFE5AE, 2, base=16
+
+sfr = "PP_SPREAD1RES0",                 "Memory", 0xFFE5B0, 2, base=16
+
+sfr = "PP_SPREAD1RES1",                 "Memory", 0xFFE5B2, 1, base=16
+
+sfr = "PP_SPREAD2RES0",                 "Memory", 0xFFE5B4, 2, base=16
+
+sfr = "PP_SPREAD2RES1",                 "Memory", 0xFFE5B6, 1, base=16
+
+sfr = "PP_SPREAD3RES0",                 "Memory", 0xFFE5B8, 2, base=16
+
+sfr = "PP_SPREAD3RES1",                 "Memory", 0xFFE5BA, 1, base=16
+
+sfr = "PP_SPREAD4RES0",                 "Memory", 0xFFE5BC, 2, base=16
+
+sfr = "PP_SPREAD4RES1",                 "Memory", 0xFFE5BE, 1, base=16
+
+;; Direct access video processor registers
+
+sfr = "SYS_SETCLK",                     "Memory", 0xFFE1B8, 1, base=16
+sfr = "SYS_SETCLK.SetCpJpegClk",        "Memory", 0xFFE1B8, 1, base=16, bitRange=0-1
+sfr = "SYS_SETCLK.SetCR16CClk",         "Memory", 0xFFE1B8, 1, base=16, bitRange=2-3
+sfr = "SYS_SETCLK.SetSenClk",           "Memory", 0xFFE1B8, 1, base=16, bitRange=4-5
+sfr = "SYS_SETCLK.JpegPwrSaveEn",       "Memory", 0xFFE1B8, 1, base=16, bitRange=6
+sfr = "SYS_SETCLK.CpPerSaveEn",         "Memory", 0xFFE1B8, 1, base=16, bitRange=7
+
+sfr = "SYS_REGMODE",                    "Memory", 0xFFE400, 1, base=16
+sfr = "SYS_REGMODE.reserved",           "Memory", 0xFFE400, 1, base=16, bitRange=0-2
+sfr = "SYS_REGMODE.ForceUpdate",        "Memory", 0xFFE400, 1, base=16, bitRange=3
+sfr = "SYS_REGMODE.CacheUpdate",        "Memory", 0xFFE400, 1, base=16, bitRange=4
+sfr = "SYS_REGMODE.BlockWrite",         "Memory", 0xFFE400, 1, base=16, bitRange=5
+sfr = "SYS_REGMODE.UpdatingRegs",       "Memory", 0xFFE400, 1, base=16, bitRange=6
+sfr = "SYS_REGMODE.UpdatingCache",      "Memory", 0xFFE400, 1, base=16, bitRange=7
+
+sfr = "SYS_IOCONFIG1",                  "Memory", 0xFFE406, 1, base=16
+sfr = "SYS_IOCONFIG1.reserved1",        "Memory", 0xFFE406, 1, base=16, bitRange=0-2
+sfr = "SYS_IOCONFIG1.SenInifEn",        "Memory", 0xFFE406, 1, base=16, bitRange=3
+sfr = "SYS_IOCONFIG1.reserved2",        "Memory", 0xFFE406, 1, base=16, bitRange=4-7
+
+sfr = "SYS_PLLCONFIG0",                 "Memory", 0xFFE408, 1, base=16
+sfr = "SYS_PLLCONFIG0.PwrDnPLL",        "Memory", 0xFFE408, 1, base=16, bitRange=0
+sfr = "SYS_PLLCONFIG0.Multiply",        "Memory", 0xFFE408, 1, base=16, bitRange=1-3
+sfr = "SYS_PLLCONFIG0.SetVcoVoltage",   "Memory", 0xFFE408, 1, base=16, bitRange=4-5
+sfr = "SYS_PLLCONFIG0.PLLTestEn",       "Memory", 0xFFE408, 1, base=16, bitRange=6
+sfr = "SYS_PLLCONFIG0.VCOTestEn",       "Memory", 0xFFE408, 1, base=16, bitRange=7
+
+sfr = "SYS_PLLCONFIG1",                 "Memory", 0xFFE40A, 1, base=16
+sfr = "SYS_PLLCONFIG1.reserved",        "Memory", 0xFFE40A, 1, base=16, bitRange=0-1
+sfr = "SYS_PLLCONFIG1.CpoTestEn",       "Memory", 0xFFE40A, 1, base=16, bitRange=2
+sfr = "SYS_PLLCONFIG1.OscTestEn",       "Memory", 0xFFE40A, 1, base=16, bitRange=3
+sfr = "SYS_PLLCONFIG1.BGTestEn",        "Memory", 0xFFE40A, 1, base=16, bitRange=4
+sfr = "SYS_PLLCONFIG1.PwrDnBg",         "Memory", 0xFFE40A, 1, base=16, bitRange=5
+sfr = "SYS_PLLCONFIG1.SetLoopRes",      "Memory", 0xFFE40A, 1, base=16, bitRange=6-7
+
+sfr = "SYS_PLLCTRL",                    "Memory", 0xFFE40C, 1, base=16
+sfr = "SYS_PLLCTRL.reserved1",          "Memory", 0xFFE40C, 1, base=16, bitRange=0
+sfr = "SYS_PLLCTRL.FrcXtalCrClk",       "Memory", 0xFFE40C, 1, base=16, bitRange=1
+sfr = "SYS_PLLCTRL.SoftReset",          "Memory", 0xFFE40C, 1, base=16, bitRange=2
+sfr = "SYS_PLLCTRL.reserved2",          "Memory", 0xFFE40C, 1, base=16, bitRange=3-4
+sfr = "SYS_PLLCTRL.PwrDnOsc",           "Memory", 0xFFE40C, 1, base=16, bitRange=5
+sfr = "SYS_PLLCTRL.ClkMux2",            "Memory", 0xFFE40C, 1, base=16, bitRange=6
+sfr = "SYS_PLLCTRL.ClkMux1",            "Memory", 0xFFE40C, 1, base=16, bitRange=7
+
+sfr = "SYS_ENCLKS",                     "Memory", 0xFFE40E, 1, base=16
+sfr = "SYS_ENCLKS.reserved1",           "Memory", 0xFFE40E, 1, base=16, bitRange=0
+sfr = "SYS_ENCLKS.EnConfigClk",         "Memory", 0xFFE40E, 1, base=16, bitRange=1
+sfr = "SYS_ENCLKS.EnBpRamClk",          "Memory", 0xFFE40E, 1, base=16, bitRange=2
+sfr = "SYS_ENCLKS.EnSensorClk",         "Memory", 0xFFE40E, 1, base=16, bitRange=3
+sfr = "SYS_ENCLKS.EnUSBClk",            "Memory", 0xFFE40E, 1, base=16, bitRange=4
+sfr = "SYS_ENCLKS.EnJPEGClk",           "Memory", 0xFFE40E, 1, base=16, bitRange=5
+sfr = "SYS_ENCLKS.reserved2",           "Memory", 0xFFE40E, 1, base=16, bitRange=6
+sfr = "SYS_ENCLKS.EnCPClk",             "Memory", 0xFFE40E, 1, base=16, bitRange=7
+
+sfr = "SYS_CLKSEL",                     "Memory", 0xFFE410, 1, base=16
+sfr = "SYS_CLKSEL.reserved",            "Memory", 0xFFE410, 1, base=16, bitRange=0-4
+sfr = "SYS_CLKSEL.TstClkSel",           "Memory", 0xFFE410, 1, base=16, bitRange=5-7
+
+sfr = "SYS_TESTMODE",                   "Memory", 0xFFE41A, 1, base=16
+sfr = "SYS_TESTMODE.reserved",          "Memory", 0xFFE41A, 1, base=16, bitRange=0
+sfr = "SYS_TESTMODE.DvpRamTstEn",       "Memory", 0xFFE41A, 1, base=16, bitRange=1
+sfr = "SYS_TESTMODE.OscTstEn",          "Memory", 0xFFE41A, 1, base=16, bitRange=2
+sfr = "SYS_TESTMODE.TstScalingRAMs",    "Memory", 0xFFE41A, 1, base=16, bitRange=3
+sfr = "SYS_TESTMODE.PLLTestAnalogOutMode", "Memory", 0xFFE41A, 1, base=16, bitRange=4
+sfr = "SYS_TESTMODE.PLLTestAnalogMuxCtrl", "Memory", 0xFFE41A, 1, base=16, bitRange=5
+sfr = "SYS_TESTMODE.PLLTestDigitalInMuxCtrl", "Memory", 0xFFE41A, 1, base=16, bitRange=6
+sfr = "SYS_TESTMODE.PLLTestMode",       "Memory", 0xFFE41A, 1, base=16, bitRange=7
+
+;; JPEG encoder registers
+
+sfr = "JPEG_CTRL0",                     "Memory", 0xFE0700, 2, base=16
+sfr = "JPEG_CTRL0.reserved",            "Memory", 0xFE0700, 2, base=16, bitRange=0-14
+sfr = "JPEG_CTRL0.StartStop",           "Memory", 0xFE0700, 2, base=16, bitRange=15
+
+sfr = "JPEG_MCUCFG0",                   "Memory", 0xFE0702, 2, base=16
+sfr = "JPEG_MCUCFG0.reserved",          "Memory", 0xFE0702, 2, base=16, bitRange=0-12
+sfr = "JPEG_MCUCFG0.Re",                "Memory", 0xFE0702, 2, base=16, bitRange=13
+sfr = "JPEG_MCUCFG0.NCol",              "Memory", 0xFE0702, 2, base=16, bitRange=14-15
+
+sfr = "JPEG_MCUCFG1",                   "Memory", 0xFE0704, 2, base=16
+
+sfr = "JPEG_MCUCFG2",                   "Memory", 0xFE0706, 2, base=16
+sfr = "JPEG_MCUCFG2.reserved",          "Memory", 0xFE0706, 2, base=16, bitRange=0-5
+sfr = "JPEG_MCUCFG2.NMCU",              "Memory", 0xFE0706, 2, base=16, bitRange=6-15
+
+sfr = "JPEG_MCUCFG3",                   "Memory", 0xFE0708, 2, base=16
+
+sfr = "JPEG_MCUCFG4",                   "Memory", 0xFE070A, 2, base=16
+sfr = "JPEG_MCUCFG4.reserved",          "Memory", 0xFE070A, 2, base=16, bitRange=0-8
+sfr = "JPEG_MCUCFG4.Nblock0",           "Memory", 0xFE070A, 2, base=16, bitRange=9-12
+sfr = "JPEG_MCUCFG4.QT0",               "Memory", 0xFE070A, 2, base=16, bitRange=13-14
+sfr = "JPEG_MCUCFG4.HA0",               "Memory", 0xFE070A, 2, base=16, bitRange=15
+sfr = "JPEG_MCUCFG4.HD0",               "Memory", 0xFE070A, 2, base=16, bitRange=16
+
+sfr = "JPEG_MCUCFG5",                   "Memory", 0xFE070C, 2, base=16
+sfr = "JPEG_MCUCFG5.reserved",          "Memory", 0xFE070C, 2, base=16, bitRange=0-8
+sfr = "JPEG_MCUCFG5.Nblock1",           "Memory", 0xFE070C, 2, base=16, bitRange=9-12
+sfr = "JPEG_MCUCFG5.QT1",               "Memory", 0xFE070C, 2, base=16, bitRange=13-14
+sfr = "JPEG_MCUCFG5.HA1",               "Memory", 0xFE070C, 2, base=16, bitRange=15
+sfr = "JPEG_MCUCFG5.HD1",               "Memory", 0xFE070C, 2, base=16, bitRange=16
+
+sfr = "JPEG_MCUCFG6",                   "Memory", 0xFE070E, 2, base=16
+sfr = "JPEG_MCUCFG6.reserved",          "Memory", 0xFE070E, 2, base=16, bitRange=0-8
+sfr = "JPEG_MCUCFG6.Nblock2",           "Memory", 0xFE070E, 2, base=16, bitRange=9-12
+sfr = "JPEG_MCUCFG6.QT2",               "Memory", 0xFE070E, 2, base=16, bitRange=13-14
+sfr = "JPEG_MCUCFG6.HA2",               "Memory", 0xFE070E, 2, base=16, bitRange=15
+sfr = "JPEG_MCUCFG6.HD2",               "Memory", 0xFE070E, 2, base=16, bitRange=16
+
+sfr = "JPEG_MCUCFG7",                   "Memory", 0xFE0710, 2, base=16
+sfr = "JPEG_MCUCFG7.reserved",          "Memory", 0xFE0710, 2, base=16, bitRange=0-8
+sfr = "JPEG_MCUCFG7.Nblock3",           "Memory", 0xFE0710, 2, base=16, bitRange=9-12
+sfr = "JPEG_MCUCFG7.QT3",               "Memory", 0xFE0710, 2, base=16, bitRange=13-14
+sfr = "JPEG_MCUCFG7.HA3",               "Memory", 0xFE0710, 2, base=16, bitRange=15
+sfr = "JPEG_MCUCFG7.HD3",               "Memory", 0xFE0710, 2, base=16, bitRange=16
+
+sfr = "JPEG_CTRL1",                     "Memory", 0xFE0712, 2, base=16
+sfr = "JPEG_CTRL1.ThOut",               "Memory", 0xFE0712, 2, base=16, bitRange=0-1
+sfr = "JPEG_CTRL1.ThSrc",               "Memory", 0xFE0712, 2, base=16, bitRange=2-3
+sfr = "JPEG_CTRL1.JPEGOut",             "Memory", 0xFE0712, 2, base=16, bitRange=4-5
+sfr = "JPEG_CTRL1.JPEGSrc",             "Memory", 0xFE0712, 2, base=16, bitRange=6-7
+sfr = "JPEG_CTRL1.ThDCK",               "Memory", 0xFE0712, 2, base=16, bitRange=8
+sfr = "JPEG_CTRL1.JDCK",                "Memory", 0xFE0712, 2, base=16, bitRange=9
+sfr = "JPEG_CTRL1.reserved",            "Memory", 0xFE0712, 2, base=16, bitRange=10-13
+sfr = "JPEG_CTRL1.SW_RESET",            "Memory", 0xFE0712, 2, base=16, bitRange=14
+
+sfr = "JPEG_VIDCFG",                    "Memory", 0xFE0714, 2, base=16
+sfr = "JPEG_VIDCFG.ImageFormatHigh",    "Memory", 0xFE0714, 2, base=16, bitRange=0-2
+sfr = "JPEG_VIDCFG.AutoStart",          "Memory", 0xFE0714, 2, base=16, bitRange=3
+sfr = "JPEG_VIDCFG.InsertEOI",          "Memory", 0xFE0714, 2, base=16, bitRange=4
+sfr = "JPEG_VIDCFG.ImageFormatLow",     "Memory", 0xFE0714, 2, base=16, bitRange=5-6
+sfr = "JPEG_VIDCFG.HMCU",               "Memory", 0xFE0714, 2, base=16, bitRange=7-15
+
+sfr = "JPEG_CIZL",                      "Memory", 0xFE0716, 2, base=16
+
+sfr = "JPEG_CIZM",                      "Memory", 0xFE0718, 2, base=16
+
+sfr = "JPEG_CIZH",                      "Memory", 0xFE071A, 2, base=16
+
+sfr = "JPEG_SWRWP",                     "Memory", 0xFE071C, 2, base=16
+
+sfr = "JPEG_SWSTAT",                    "Memory", 0xFE071E, 2, base=16
+sfr = "JPEG_SWSTAT.reserved1",          "Memory", 0xFE071E, 2, base=16, bitRange=0-11
+sfr = "JPEG_SWSTAT.Busy",               "Memory", 0xFE071E, 2, base=16, bitRange=12
+sfr = "JPEG_SWSTAT.ComprDone",          "Memory", 0xFE071E, 2, base=16, bitRange=13
+sfr = "JPEG_SWSTAT.reserved2",          "Memory", 0xFE071E, 2, base=16, bitRange=14-15
+sfr = "JPEG_SWSTAT.DataPortValid",      "Memory", 0xFE071E, 2, base=16, bitRange=16
+
+sfr = "JPEG_INTC",                      "Memory", 0xFE0722, 2, base=16
+sfr = "JPEG_INTC.IRQ_G_En",             "Memory", 0xFE0722, 2, base=16, bitRange=0
+sfr = "JPEG_INTC.reserved",             "Memory", 0xFE0722, 2, base=16, bitRange=1-7
+sfr = "JPEG_INTC.IRQ_En",               "Memory", 0xFE0722, 2, base=16, bitRange=8-15
+
+sfr = "JPEG_INTS",                      "Memory", 0xFE0724, 2, base=16
+sfr = "JPEG_INTS.reserved",             "Memory", 0xFE0724, 2, base=16, bitRange=0-7
+sfr = "JPEG_INTS.IRQ",                  "Memory", 0xFE0724, 2, base=16, bitRange=8-15
+
+sfr = "JPEG_BIUSTL",                    "Memory", 0xFE0740, 2, base=16
+
+sfr = "JPEG_BIUSTH",                    "Memory", 0xFE0742, 2, base=16
+sfr = "JPEG_BIUSTH.reserved",           "Memory", 0xFE0742, 2, base=16, bitRange=0-5
+sfr = "JPEG_BIUSTH.ZoneSelect",         "Memory", 0xFE0742, 2, base=16, bitRange=6-7
+sfr = "JPEG_BIUSTH.BaseAddr",           "Memory", 0xFE0742, 2, base=16, bitRange=8-15
+
+sfr = "JPEG_BIUENDL",                   "Memory", 0xFE0744, 2, base=16
+
+sfr = "JPEG_BIUENDH",                   "Memory", 0xFE0746, 2, base=16
+sfr = "JPEG_BIUENDH.reserved",          "Memory", 0xFE0746, 2, base=16, bitRange=0-7
+sfr = "JPEG_BIUENDH.EndAddr",           "Memory", 0xFE0746, 2, base=16, bitRange=8-15
+
+sfr = "JPEG_BIUSTAT",                   "Memory", 0xFE0748, 2, base=16
+sfr = "JPEG_BIUSTAT.reserved",          "Memory", 0xFE0748, 2, base=16, bitRange=0-12
+sfr = "JPEG_BIUSTAT.STAT",              "Memory", 0xFE0748, 2, base=16, bitRange=13-14
+sfr = "JPEG_BIUSTAT.Rdy",               "Memory", 0xFE0748, 2, base=16, bitRange=15
+
+sfr = "JPEG_BIURB",                     "Memory", 0xFE074A, 2, base=16
+sfr = "JPEG_BIURB.reserved",            "Memory", 0xFE074A, 2, base=16, bitRange=0-11
+sfr = "JPEG_BIURB.BufRange",            "Memory", 0xFE074A, 2, base=16, bitRange=12-15
+
+sfr = "Th_BIUSTL",                      "Memory", 0xFE0750, 2, base=16
+
+sfr = "Th_BIUSTH",                      "Memory", 0xFE0752, 2, base=16
+sfr = "Th_BIUSTH.reserved",             "Memory", 0xFE0752, 2, base=16, bitRange=0-5
+sfr = "Th_BIUSTH.ZoneSelect",           "Memory", 0xFE0752, 2, base=16, bitRange=6-7
+sfr = "Th_BIUSTH.BaseAddr",             "Memory", 0xFE0752, 2, base=16, bitRange=8-15
+
+sfr = "Th_BIUENDL",                     "Memory", 0xFE0754, 2, base=16
+
+sfr = "Th_BIUENDH",                     "Memory", 0xFE0756, 2, base=16
+
+sfr = "Th_BIUSTAT",                     "Memory", 0xFE0758, 2, base=16
+sfr = "Th_BIUSTAT.reserved",            "Memory", 0xFE0758, 2, base=16, bitRange=0-12
+sfr = "Th_BIUSTAT.STAT",                "Memory", 0xFE0758, 2, base=16, bitRange=13-14
+sfr = "Th_BIUSTAT.Rdy",                 "Memory", 0xFE0758, 2, base=16, bitRange=15
+
+sfr = "Th_BIURB",                       "Memory", 0xFE0758, 2, base=16
+sfr = "Th_BIURB.reserved",              "Memory", 0xFE0758, 2, base=16, bitRange=0-11
+sfr = "Th_BIURB.BufRange",              "Memory", 0xFE0758, 2, base=16, bitRange=12-15
+
+sfr = "JPEG_BIUCFG",                    "Memory", 0xFE0760, 2, base=16
+sfr = "JPEG_BIUCFG.reserved",           "Memory", 0xFE0760, 2, base=16, bitRange=0-14
+sfr = "JPEG_BIUCFG.Ewr",                "Memory", 0xFE0760, 2, base=16, bitRange=15
+
+sfr = "JPEG_STATIC",                    "Memory", 0xFE0762, 2, base=16
+sfr = "JPEG_STATIC.reserved",           "Memory", 0xFE0762, 2, base=16, bitRange=0-7
+sfr = "JPEG_STATIC.Bw",                 "Memory", 0xFE0762, 2, base=16, bitRange=8
+sfr = "JPEG_STATIC.Hold",               "Memory", 0xFE0762, 2, base=16, bitRange=10
+sfr = "JPEG_STATIC.Wait",               "Memory", 0xFE0762, 2, base=16, bitRange=11
+
+sfr = "Th_BIUCFG",                      "Memory", 0xFE0770, 2, base=16
+sfr = "Th_BIUCFG.reserved",             "Memory", 0xFE0770, 2, base=16, bitRange=0-14
+sfr = "Th_BIUCFG.Ewr",                  "Memory", 0xFE0770, 2, base=16, bitRange=15
+
+sfr = "Th_STATIC",                      "Memory", 0xFE0772, 2, base=16
+sfr = "Th_STATIC.reserved",             "Memory", 0xFE0772, 2, base=16, bitRange=0-7
+sfr = "Th_STATIC.Bw",                   "Memory", 0xFE0772, 2, base=16, bitRange=8
+sfr = "Th_STATIC.Hold",                 "Memory", 0xFE0772, 2, base=16, bitRange=10-11
+sfr = "Th_STATIC.Wait",                 "Memory", 0xFE0772, 2, base=16, bitRange=12-13
+
+;; DMA registers
+
+sfr = "DMA_ADCA0L",                     "Memory", 0xFFF900, 2, base=16
+
+sfr = "DMA_ADCA0H",                     "Memory", 0xFFF902, 2, base=16
+sfr = "DMA_ADCA0H.reserved",            "Memory", 0xFFF902, 2, base=16, bitRange=0-7
+sfr = "DMA_ADCA0H.DevAAdrCont",         "Memory", 0xFFF902, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADRA0L",                     "Memory", 0xFFF904, 2, base=16
+
+sfr = "DMA_ADRA0H",                     "Memory", 0xFFF906, 2, base=16
+sfr = "DMA_ADRA0H.reserved",            "Memory", 0xFFF906, 2, base=16, bitRange=0-7
+sfr = "DMA_ADRA0H.DevAAdr",             "Memory", 0xFFF906, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADCB0L",                     "Memory", 0xFFF908, 2, base=16
+
+sfr = "DMA_ADCB0H",                     "Memory", 0xFFF90A, 2, base=16
+sfr = "DMA_ADCB0H.reserved",            "Memory", 0xFFF90A, 2, base=16, bitRange=0-7
+sfr = "DMA_ADCB0H.DevBAdrCont",         "Memory", 0xFFF90A, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADRB0L",                     "Memory", 0xFFF90C, 2, base=16
+
+sfr = "DMA_ADRB0H",                     "Memory", 0xFFF90C, 2, base=16
+sfr = "DMA_ADRB0H.reserved",            "Memory", 0xFFF90C, 2, base=16, bitRange=0-7
+sfr = "DMA_ADRB0H.DevBAdr",             "Memory", 0xFFF90C, 2, base=16, bitRange=8-15
+
+sfr = "DMA_BLTC0",                      "Memory", 0xFFF90E, 2, base=16
+
+sfr = "DMA_BLTR0",                      "Memory", 0xFFF914, 2, base=16
+
+sfr = "DMA_CNTL0",                      "Memory", 0xFFF91C, 2, base=16
+sfr = "DMA_CNTL0.reserved",             "Memory", 0xFFF91C, 2, base=16, bitRange=0
+sfr = "DMA_CNTL0.Incb",                 "Memory", 0xFFF91C, 2, base=16, bitRange=1-2
+sfr = "DMA_CNTL0.Adb",                  "Memory", 0xFFF91C, 2, base=16, bitRange=3
+sfr = "DMA_CNTL0.Inca",                 "Memory", 0xFFF91C, 2, base=16, bitRange=4-5
+sfr = "DMA_CNTL0.Ada",                  "Memory", 0xFFF91C, 2, base=16, bitRange=6
+sfr = "DMA_CNTL0.SwRq",                 "Memory", 0xFFF91C, 2, base=16, bitRange=7
+sfr = "DMA_CNTL0.Bpc",                  "Memory", 0xFFF91C, 2, base=16, bitRange=8
+sfr = "DMA_CNTL0.Ot",                   "Memory", 0xFFF91C, 2, base=16, bitRange=9
+sfr = "DMA_CNTL0.Dir",                  "Memory", 0xFFF91C, 2, base=16, bitRange=10
+sfr = "DMA_CNTL0.Ind",                  "Memory", 0xFFF91C, 2, base=16, bitRange=11
+sfr = "DMA_CNTL0.Tcs",                  "Memory", 0xFFF91C, 2, base=16, bitRange=12
+sfr = "DMA_CNTL0.Eovr",                 "Memory", 0xFFF91C, 2, base=16, bitRange=13
+sfr = "DMA_CNTL0.Etc",                  "Memory", 0xFFF91C, 2, base=16, bitRange=14
+sfr = "DMA_CNTL0.ChEn",                 "Memory", 0xFFF91C, 2, base=16, bitRange=15
+
+sfr = "DMA_STAT0",                      "Memory", 0xFFF91E, 1, base=16
+sfr = "DMA_STAT0.reserved",             "Memory", 0xFFF91E, 1, base=16, bitRange=0-3
+sfr = "DMA_STAT0.Vld",                  "Memory", 0xFFF91E, 1, base=16, bitRange=4
+sfr = "DMA_STAT0.Chac",                 "Memory", 0xFFF91E, 1, base=16, bitRange=5
+sfr = "DMA_STAT0.Ovr",                  "Memory", 0xFFF91E, 1, base=16, bitRange=6
+sfr = "DMA_STAT0.Tc",                   "Memory", 0xFFF91E, 1, base=16, bitRange=7
+
+sfr = "DMA_ADCA1L",                     "Memory", 0xFFF920, 2, base=16
+
+sfr = "DMA_ADCA1H",                     "Memory", 0xFFF922, 2, base=16
+sfr = "DMA_ADCA1H.reserved",            "Memory", 0xFFF922, 2, base=16, bitRange=0-7
+sfr = "DMA_ADCA1H.DevAAdrCont",         "Memory", 0xFFF922, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADRA1L",                     "Memory", 0xFFF924, 2, base=16
+
+sfr = "DMA_ADRA1H",                     "Memory", 0xFFF926, 2, base=16
+sfr = "DMA_ADRA1H.reserved",            "Memory", 0xFFF926, 2, base=16, bitRange=0-7
+sfr = "DMA_ADRA1H.DevAAdr",             "Memory", 0xFFF926, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADCB1L",                     "Memory", 0xFFF928, 2, base=16
+
+sfr = "DMA_ADCB1H",                     "Memory", 0xFFF92A, 2, base=16
+sfr = "DMA_ADCB1H.reserved",            "Memory", 0xFFF92A, 2, base=16, bitRange=0-7
+sfr = "DMA_ADCB1H.DevBAdr",             "Memory", 0xFFF92A, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADRB1H",                     "Memory", 0xFFF92C, 2, base=16
+sfr = "DMA_ADRB1H.reserved",            "Memory", 0xFFF92C, 2, base=16, bitRange=0-7
+sfr = "DMA_ADRB1H.DevAAdr",             "Memory", 0xFFF92C, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADRB1L",                     "Memory", 0xFFF92E, 2, base=16
+
+sfr = "DMA_BLTC1",                      "Memory", 0xFFF930, 2, base=16
+
+sfr = "DMA_BLTR1",                      "Memory", 0xFFF934, 2, base=16
+
+sfr = "DMA_CNTL1",                      "Memory", 0xFFF93C, 2, base=16
+sfr = "DMA_CNTL1.reserved",             "Memory", 0xFFF93C, 2, base=16, bitRange=0
+sfr = "DMA_CNTL1.Incb",                 "Memory", 0xFFF93C, 2, base=16, bitRange=1-2
+sfr = "DMA_CNTL1.Adb",                  "Memory", 0xFFF93C, 2, base=16, bitRange=3
+sfr = "DMA_CNTL1.Inca",                 "Memory", 0xFFF93C, 2, base=16, bitRange=4-5
+sfr = "DMA_CNTL1.Ada",                  "Memory", 0xFFF93C, 2, base=16, bitRange=6
+sfr = "DMA_CNTL1.SwRq",                 "Memory", 0xFFF93C, 2, base=16, bitRange=7
+sfr = "DMA_CNTL1.Bpc",                  "Memory", 0xFFF93C, 2, base=16, bitRange=8
+sfr = "DMA_CNTL1.Ot",                   "Memory", 0xFFF93C, 2, base=16, bitRange=9
+sfr = "DMA_CNTL1.Dir",                  "Memory", 0xFFF93C, 2, base=16, bitRange=10
+sfr = "DMA_CNTL1.Ind",                  "Memory", 0xFFF93C, 2, base=16, bitRange=11
+sfr = "DMA_CNTL1.Tcs",                  "Memory", 0xFFF93C, 2, base=16, bitRange=12
+sfr = "DMA_CNTL1.Eovr",                 "Memory", 0xFFF93C, 2, base=16, bitRange=13
+sfr = "DMA_CNTL1.Etc",                  "Memory", 0xFFF93C, 2, base=16, bitRange=14
+sfr = "DMA_CNTL1.ChEn",                 "Memory", 0xFFF93C, 2, base=16, bitRange=15
+
+sfr = "DMA_STAT1",                      "Memory", 0xFFF93E, 1, base=16
+sfr = "DMA_STAT1.reserved",             "Memory", 0xFFF93E, 1, base=16, bitRange=0-3
+sfr = "DMA_STAT1.Vld",                  "Memory", 0xFFF93E, 1, base=16, bitRange=4
+sfr = "DMA_STAT1.Chac",                 "Memory", 0xFFF93E, 1, base=16, bitRange=5
+sfr = "DMA_STAT1.Ovr",                  "Memory", 0xFFF93E, 1, base=16, bitRange=6
+sfr = "DMA_STAT1.Tc",                   "Memory", 0xFFF93E, 1, base=16, bitRange=7
+
+sfr = "DMA_ADCA2L",                     "Memory", 0xFFF940, 2, base=16
+
+sfr = "DMA_ADCA2H",                     "Memory", 0xFFF942, 2, base=16
+sfr = "DMA_ADCA2H.reserved",            "Memory", 0xFFF942, 2, base=16, bitRange=0-7
+sfr = "DMA_ADCA2H.DevAAdrCont",         "Memory", 0xFFF942, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADRA2L",                     "Memory", 0xFFF944, 2, base=16
+
+sfr = "DMA_ADRA2H",                     "Memory", 0xFFF946, 2, base=16
+sfr = "DMA_ADRA2H.reserved",            "Memory", 0xFFF946, 2, base=16, bitRange=0-7
+sfr = "DMA_ADRA2H.DevAAdr",             "Memory", 0xFFF946, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADCB2L",                     "Memory", 0xFFF948, 2, base=16
+
+sfr = "DMA_ADCB2H",                     "Memory", 0xFFF94A, 2, base=16
+sfr = "DMA_ADCB2H.reserved",            "Memory", 0xFFF94A, 2, base=16, bitRange=0-7
+sfr = "DMA_ADCB2H.DevBAdrCont",         "Memory", 0xFFF94A, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADRB2L",                     "Memory", 0xFFF94C, 2, base=16
+
+sfr = "DMA_ADRB2H",                     "Memory", 0xFFF94E, 2, base=16
+sfr = "DMA_ADRB2H.reserved",            "Memory", 0xFFF94E, 2, base=16, bitRange=0-7
+sfr = "DMA_ADRB2H.DevBAdr",             "Memory", 0xFFF94E, 2, base=16, bitRange=8-15
+
+sfr = "DMA_BLTC2",                      "Memory", 0xFFF950, 2, base=16
+
+sfr = "DMA_BLTR2",                      "Memory", 0xFFF954, 2, base=16
+
+sfr = "DMA_CNTL2",                      "Memory", 0xFFF95C, 2, base=16
+sfr = "DMA_CNTL2.reserved",             "Memory", 0xFFF95C, 2, base=16, bitRange=0
+sfr = "DMA_CNTL2.Incb",                 "Memory", 0xFFF95C, 2, base=16, bitRange=1-2
+sfr = "DMA_CNTL2.Adb",                  "Memory", 0xFFF95C, 2, base=16, bitRange=3
+sfr = "DMA_CNTL2.Inca",                 "Memory", 0xFFF95C, 2, base=16, bitRange=4-5
+sfr = "DMA_CNTL2.Ada",                  "Memory", 0xFFF95C, 2, base=16, bitRange=6
+sfr = "DMA_CNTL2.SwRq",                 "Memory", 0xFFF95C, 2, base=16, bitRange=7
+sfr = "DMA_CNTL2.Bpc",                  "Memory", 0xFFF95C, 2, base=16, bitRange=8
+sfr = "DMA_CNTL2.Ot",                   "Memory", 0xFFF95C, 2, base=16, bitRange=9
+sfr = "DMA_CNTL2.Dir",                  "Memory", 0xFFF95C, 2, base=16, bitRange=10
+sfr = "DMA_CNTL2.Ind",                  "Memory", 0xFFF95C, 2, base=16, bitRange=11
+sfr = "DMA_CNTL2.Tcs",                  "Memory", 0xFFF95C, 2, base=16, bitRange=12
+sfr = "DMA_CNTL2.Eovr",                 "Memory", 0xFFF95C, 2, base=16, bitRange=13
+sfr = "DMA_CNTL2.Etc",                  "Memory", 0xFFF95C, 2, base=16, bitRange=14
+sfr = "DMA_CNTL2.ChEn",                 "Memory", 0xFFF95C, 2, base=16, bitRange=15
+
+sfr = "DMA_STAT2",                      "Memory", 0xFFF95E, 1, base=16
+sfr = "DMA_STAT2.reserved",             "Memory", 0xFFF95E, 1, base=16, bitRange=0-3
+sfr = "DMA_STAT2.Vld",                  "Memory", 0xFFF95E, 1, base=16, bitRange=4
+sfr = "DMA_STAT2.Chac",                 "Memory", 0xFFF95E, 1, base=16, bitRange=5
+sfr = "DMA_STAT2.Ovr",                  "Memory", 0xFFF95E, 1, base=16, bitRange=6
+sfr = "DMA_STAT2.Tc",                   "Memory", 0xFFF95E, 1, base=16, bitRange=7
+
+sfr = "DMA_ADCA3L",                     "Memory", 0xFFF960, 2, base=16
+
+sfr = "DMA_ADCA3H",                     "Memory", 0xFFF962, 2, base=16
+sfr = "DMA_ADCA3H.reserved",            "Memory", 0xFFF962, 2, base=16, bitRange=0-7
+sfr = "DMA_ADCA3H.DevAAdrCont",         "Memory", 0xFFF962, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADRA3L",                     "Memory", 0xFFF964, 2, base=16
+
+sfr = "DMA_ADRA3H",                     "Memory", 0xFFF966, 2, base=16
+sfr = "DMA_ADRA3H.reserved",            "Memory", 0xFFF966, 2, base=16, bitRange=0-7
+sfr = "DMA_ADRA3H.DevAAdr",             "Memory", 0xFFF966, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADCB3L",                     "Memory", 0xFFF968, 2, base=16
+
+sfr = "DMA_ADCB3H",                     "Memory", 0xFFF96A, 2, base=16
+sfr = "DMA_ADCB3H.reserved",            "Memory", 0xFFF96A, 2, base=16, bitRange=0-7
+sfr = "DMA_ADCB3H.DevBAdrCont",         "Memory", 0xFFF96A, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADRB3L",                     "Memory", 0xFFF96C, 2, base=16
+
+sfr = "DMA_ADRB3H",                     "Memory", 0xFFF96E, 2, base=16
+sfr = "DMA_ADRB3H.reserved",            "Memory", 0xFFF96E, 2, base=16, bitRange=0-7
+sfr = "DMA_ADRB3H.DevBAdr",             "Memory", 0xFFF96E, 2, base=16, bitRange=8-15
+
+sfr = "DMA_BLTC3",                      "Memory", 0xFFF970, 2, base=16
+
+sfr = "DMA_BLTR3",                      "Memory", 0xFFF974, 2, base=16
+
+sfr = "DMA_CNTL3",                      "Memory", 0xFFF97C, 2, base=16
+sfr = "DMA_CNTL3.reserved",             "Memory", 0xFFF97C, 2, base=16, bitRange=0
+sfr = "DMA_CNTL3.Incb",                 "Memory", 0xFFF97C, 2, base=16, bitRange=1-2
+sfr = "DMA_CNTL3.Adb",                  "Memory", 0xFFF97C, 2, base=16, bitRange=3
+sfr = "DMA_CNTL3.Inca",                 "Memory", 0xFFF97C, 2, base=16, bitRange=4-5
+sfr = "DMA_CNTL3.Ada",                  "Memory", 0xFFF97C, 2, base=16, bitRange=6
+sfr = "DMA_CNTL3.SwRq",                 "Memory", 0xFFF97C, 2, base=16, bitRange=7
+sfr = "DMA_CNTL3.Bpc",                  "Memory", 0xFFF97C, 2, base=16, bitRange=8
+sfr = "DMA_CNTL3.Ot",                   "Memory", 0xFFF97C, 2, base=16, bitRange=9
+sfr = "DMA_CNTL3.Dir",                  "Memory", 0xFFF97C, 2, base=16, bitRange=10
+sfr = "DMA_CNTL3.Ind",                  "Memory", 0xFFF97C, 2, base=16, bitRange=11
+sfr = "DMA_CNTL3.Tcs",                  "Memory", 0xFFF97C, 2, base=16, bitRange=12
+sfr = "DMA_CNTL3.Eovr",                 "Memory", 0xFFF97C, 2, base=16, bitRange=13
+sfr = "DMA_CNTL3.Etc",                  "Memory", 0xFFF97C, 2, base=16, bitRange=14
+sfr = "DMA_CNTL3.ChEn",                 "Memory", 0xFFF97C, 2, base=16, bitRange=15
+
+sfr = "DMA_STAT3",                      "Memory", 0xFFF97E, 1, base=16
+sfr = "DMA_STAT3.reserved",             "Memory", 0xFFF97E, 1, base=16, bitRange=0-3
+sfr = "DMA_STAT3.Vld",                  "Memory", 0xFFF97E, 1, base=16, bitRange=4
+sfr = "DMA_STAT3.Chac",                 "Memory", 0xFFF97E, 1, base=16, bitRange=5
+sfr = "DMA_STAT3.Ovr",                  "Memory", 0xFFF97E, 1, base=16, bitRange=6
+sfr = "DMA_STAT3.Tc",                   "Memory", 0xFFF97E, 1, base=16, bitRange=7
+
+sfr = "DMA_ADCA4L",                     "Memory", 0xFFF980, 2, base=16
+
+sfr = "DMA_ADCA4H",                     "Memory", 0xFFF982, 2, base=16
+sfr = "DMA_ADCA4H.reserved",            "Memory", 0xFFF982, 2, base=16, bitRange=0-7
+sfr = "DMA_ADCA4H.DevAAdrCont",         "Memory", 0xFFF982, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADRA4L",                     "Memory", 0xFFF984, 2, base=16
+
+sfr = "DMA_ADRA4H",                     "Memory", 0xFFF986, 2, base=16
+sfr = "DMA_ADRA4H.reserved",            "Memory", 0xFFF986, 2, base=16, bitRange=0-7
+sfr = "DMA_ADRA4H.DevAAdr",             "Memory", 0xFFF986, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADCB4L",                     "Memory", 0xFFF988, 2, base=16
+
+sfr = "DMA_ADCB4H",                     "Memory", 0xFFF98A, 2, base=16
+sfr = "DMA_ADCB4H.reserved",            "Memory", 0xFFF98A, 2, base=16, bitRange=0-7
+sfr = "DMA_ADCB4H.DevBAdrCont",         "Memory", 0xFFF98A, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADRB4L",                     "Memory", 0xFFF98C, 2, base=16
+
+sfr = "DMA_ADRB4H",                     "Memory", 0xFFF98E, 2, base=16
+sfr = "DMA_ADRB4H.reserved",            "Memory", 0xFFF98E, 2, base=16, bitRange=0-7
+sfr = "DMA_ADRB4H.DevBAdr",             "Memory", 0xFFF98E, 2, base=16, bitRange=8-15
+
+sfr = "DMA_BLTC4",                      "Memory", 0xFFF990, 2, base=16
+
+sfr = "DMA_BLTR4",                      "Memory", 0xFFF994, 2, base=16
+
+sfr = "DMA_CNTL4",                      "Memory", 0xFFF99C, 2, base=16
+sfr = "DMA_CNTL4.reserved",             "Memory", 0xFFF99C, 2, base=16, bitRange=0
+sfr = "DMA_CNTL4.Incb",                 "Memory", 0xFFF99C, 2, base=16, bitRange=1-2
+sfr = "DMA_CNTL4.Adb",                  "Memory", 0xFFF99C, 2, base=16, bitRange=3
+sfr = "DMA_CNTL4.Inca",                 "Memory", 0xFFF99C, 2, base=16, bitRange=4-5
+sfr = "DMA_CNTL4.Ada",                  "Memory", 0xFFF99C, 2, base=16, bitRange=6
+sfr = "DMA_CNTL4.SwRq",                 "Memory", 0xFFF99C, 2, base=16, bitRange=7
+sfr = "DMA_CNTL4.Bpc",                  "Memory", 0xFFF99C, 2, base=16, bitRange=8
+sfr = "DMA_CNTL4.Ot",                   "Memory", 0xFFF99C, 2, base=16, bitRange=9
+sfr = "DMA_CNTL4.Dir",                  "Memory", 0xFFF99C, 2, base=16, bitRange=10
+sfr = "DMA_CNTL4.Ind",                  "Memory", 0xFFF99C, 2, base=16, bitRange=11
+sfr = "DMA_CNTL4.Tcs",                  "Memory", 0xFFF99C, 2, base=16, bitRange=12
+sfr = "DMA_CNTL4.Eovr",                 "Memory", 0xFFF99C, 2, base=16, bitRange=13
+sfr = "DMA_CNTL4.Etc",                  "Memory", 0xFFF99C, 2, base=16, bitRange=14
+sfr = "DMA_CNTL4.ChEn",                 "Memory", 0xFFF99C, 2, base=16, bitRange=15
+
+sfr = "DMA_STAT4",                      "Memory", 0xFFF99E, 1, base=16
+sfr = "DMA_STAT4.reserved",             "Memory", 0xFFF99E, 1, base=16, bitRange=0-3
+sfr = "DMA_STAT4.Vld",                  "Memory", 0xFFF99E, 1, base=16, bitRange=4
+sfr = "DMA_STAT4.Chac",                 "Memory", 0xFFF99E, 1, base=16, bitRange=5
+sfr = "DMA_STAT4.Ovr",                  "Memory", 0xFFF99E, 1, base=16, bitRange=6
+sfr = "DMA_STAT4.Tc",                   "Memory", 0xFFF99E, 1, base=16, bitRange=7
+
+sfr = "DMA_ADCA5L",                     "Memory", 0xFFF9A0, 2, base=16
+
+sfr = "DMA_ADCA5H",                     "Memory", 0xFFF9A2, 2, base=16
+sfr = "DMA_ADCA5H.reserved",            "Memory", 0xFFF9A2, 2, base=16, bitRange=0-7
+sfr = "DMA_ADCA5H.DevAAdrCont",         "Memory", 0xFFF9A2, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADRA5L",                     "Memory", 0xFFF9A4, 2, base=16
+
+sfr = "DMA_ADRA5H",                     "Memory", 0xFFF9A6, 2, base=16
+sfr = "DMA_ADRA5H.reserved",            "Memory", 0xFFF9A6, 2, base=16, bitRange=0-7
+sfr = "DMA_ADRA5H.DevAAdr",             "Memory", 0xFFF9A6, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADCB5L",                     "Memory", 0xFFF9A8, 2, base=16
+
+sfr = "DMA_ADCB5H",                     "Memory", 0xFFF9AA, 2, base=16
+sfr = "DMA_ADCB5H.reserved",            "Memory", 0xFFF9AA, 2, base=16, bitRange=0-7
+sfr = "DMA_ADCB5H.DevBAdrCont",         "Memory", 0xFFF9AA, 2, base=16, bitRange=8-15
+
+sfr = "DMA_ADRB5L",                     "Memory", 0xFFF9AC, 2, base=16
+
+sfr = "DMA_ADRB5H",                     "Memory", 0xFFF9AE, 2, base=16
+sfr = "DMA_ADRB5H.reserved",            "Memory", 0xFFF9AE, 2, base=16, bitRange=0-7
+sfr = "DMA_ADRB5H.DevBAdr",             "Memory", 0xFFF9AE, 2, base=16, bitRange=8-15
+
+sfr = "DMA_BLTC5",                      "Memory", 0xFFF9B0, 2, base=16
+
+sfr = "DMA_BLTR5",                      "Memory", 0xFFF9B4, 2, base=16
+
+sfr = "DMA_CNTL5",                      "Memory", 0xFFF9BC, 2, base=16
+sfr = "DMA_CNTL5.reserved",             "Memory", 0xFFF9BC, 2, base=16, bitRange=0
+sfr = "DMA_CNTL5.Incb",                 "Memory", 0xFFF9BC, 2, base=16, bitRange=1-2
+sfr = "DMA_CNTL5.Adb",                  "Memory", 0xFFF9BC, 2, base=16, bitRange=3
+sfr = "DMA_CNTL5.Inca",                 "Memory", 0xFFF9BC, 2, base=16, bitRange=4-5
+sfr = "DMA_CNTL5.Ada",                  "Memory", 0xFFF9BC, 2, base=16, bitRange=6
+sfr = "DMA_CNTL5.SwRq",                 "Memory", 0xFFF9BC, 2, base=16, bitRange=7
+sfr = "DMA_CNTL5.Bpc",                  "Memory", 0xFFF9BC, 2, base=16, bitRange=8
+sfr = "DMA_CNTL5.Ot",                   "Memory", 0xFFF9BC, 2, base=16, bitRange=9
+sfr = "DMA_CNTL5.Dir",                  "Memory", 0xFFF9BC, 2, base=16, bitRange=10
+sfr = "DMA_CNTL5.Ind",                  "Memory", 0xFFF9BC, 2, base=16, bitRange=11
+sfr = "DMA_CNTL5.Tcs",                  "Memory", 0xFFF9BC, 2, base=16, bitRange=12
+sfr = "DMA_CNTL5.Eovr",                 "Memory", 0xFFF9BC, 2, base=16, bitRange=13
+sfr = "DMA_CNTL5.Etc",                  "Memory", 0xFFF9BC, 2, base=16, bitRange=14
+sfr = "DMA_CNTL5.ChEn",                 "Memory", 0xFFF9BC, 2, base=16, bitRange=15
+
+sfr = "DMA_STAT5",                      "Memory", 0xFFF9BE, 1, base=16
+sfr = "DMA_STAT5.reserved",             "Memory", 0xFFF9BE, 1, base=16, bitRange=0-3
+sfr = "DMA_STAT5.Vld",                  "Memory", 0xFFF9BE, 1, base=16, bitRange=4
+sfr = "DMA_STAT5.Chac",                 "Memory", 0xFFF9BE, 1, base=16, bitRange=5
+sfr = "DMA_STAT5.Ovr",                  "Memory", 0xFFF9BE, 1, base=16, bitRange=6
+sfr = "DMA_STAT5.Tc",                   "Memory", 0xFFF9BE, 1, base=16, bitRange=7
+
+;; BUI registers
+
+sfr = "BUI_BCFG",                       "Memory", 0xFFFA40, 1, base=16
+sfr = "BUI_BCFG.reserved",              "Memory", 0xFFFA40, 1, base=16, bitRange=0-4
+sfr = "BUI_BCFG.Istl",                  "Memory", 0xFFFA40, 1, base=16, bitRange=5
+sfr = "BUI_BCFG.Obr",                   "Memory", 0xFFFA40, 1, base=16, bitRange=6
+sfr = "BUI_BCFG.Ewr",                   "Memory", 0xFFFA40, 1, base=16, bitRange=7
+
+sfr = "BUI_IOCFG",                      "Memory", 0xFFFA42, 2, base=16
+sfr = "BUI_IOCFG.reserved",             "Memory", 0xFFFA42, 2, base=16, bitRange=0-2
+sfr = "BUI_IOCFG.CF",                   "Memory", 0xFFFA42, 2, base=16, bitRange=3
+sfr = "BUI_IOCFG.Ipst",                 "Memory", 0xFFFA42, 2, base=16, bitRange=6
+sfr = "BUI_IOCFG.Bw",                   "Memory", 0xFFFA42, 2, base=16, bitRange=8
+sfr = "BUI_IOCFG.Hold",                 "Memory", 0xFFFA42, 2, base=16, bitRange=11-12
+sfr = "BUI_IOCFG.Wait",                 "Memory", 0xFFFA42, 2, base=16, bitRange=13-14
+
+sfr = "BUI_SZCFG0",                     "Memory", 0xFFFA44, 2, base=16
+sfr = "BUI_SZCFG0.reserved",            "Memory", 0xFFFA44, 2, base=16, bitRange=0-2
+sfr = "BUI_SZCFG0.CF",                  "Memory", 0xFFFA44, 2, base=16, bitRange=3
+sfr = "BUI_SZCFG0.Fre",                 "Memory", 0xFFFA44, 2, base=16, bitRange=4
+sfr = "BUI_SZCFG0.Ipre",                "Memory", 0xFFFA44, 2, base=16, bitRange=5
+sfr = "BUI_SZCFG0.Ipst",                "Memory", 0xFFFA44, 2, base=16, bitRange=6
+sfr = "BUI_SZCFG0.Bw",                  "Memory", 0xFFFA44, 2, base=16, bitRange=8
+sfr = "BUI_SZCFG0.Wbr",                 "Memory", 0xFFFA44, 2, base=16, bitRange=9
+sfr = "BUI_SZCFG0.Rbe",                 "Memory", 0xFFFA44, 2, base=16, bitRange=10
+sfr = "BUI_SZCFG0.Hold",                "Memory", 0xFFFA44, 2, base=16, bitRange=11-12
+sfr = "BUI_SZCFG0.Wait",                "Memory", 0xFFFA44, 2, base=16, bitRange=13-14
+
+sfr = "BUI_SZCFG1",                     "Memory", 0xFFFA46, 2, base=16
+sfr = "BUI_SZCFG1.reserved",            "Memory", 0xFFFA46, 2, base=16, bitRange=0-2
+sfr = "BUI_SZCFG1.CF",                  "Memory", 0xFFFA46, 2, base=16, bitRange=3
+sfr = "BUI_SZCFG1.Fre",                 "Memory", 0xFFFA46, 2, base=16, bitRange=4
+sfr = "BUI_SZCFG1.Ipre",                "Memory", 0xFFFA46, 2, base=16, bitRange=5
+sfr = "BUI_SZCFG1.Ipst",                "Memory", 0xFFFA46, 2, base=16, bitRange=6
+sfr = "BUI_SZCFG1.Bw",                  "Memory", 0xFFFA46, 2, base=16, bitRange=8
+sfr = "BUI_SZCFG1.Wbr",                 "Memory", 0xFFFA46, 2, base=16, bitRange=9
+sfr = "BUI_SZCFG1.Rbe",                 "Memory", 0xFFFA46, 2, base=16, bitRange=10
+sfr = "BUI_SZCFG1.Hold",                "Memory", 0xFFFA46, 2, base=16, bitRange=11-12
+sfr = "BUI_SZCFG1.Wait",                "Memory", 0xFFFA46, 2, base=16, bitRange=13-14
+
+sfr = "BUI_SZCFG2",                     "Memory", 0xFFFA48, 2, base=16
+sfr = "BUI_SZCFG2.reserved",            "Memory", 0xFFFA48, 2, base=16, bitRange=0-2
+sfr = "BUI_SZCFG2.CF",                  "Memory", 0xFFFA48, 2, base=16, bitRange=3
+sfr = "BUI_SZCFG2.Fre",                 "Memory", 0xFFFA48, 2, base=16, bitRange=4
+sfr = "BUI_SZCFG2.Ipre",                "Memory", 0xFFFA48, 2, base=16, bitRange=5
+sfr = "BUI_SZCFG2.Ipst",                "Memory", 0xFFFA48, 2, base=16, bitRange=6
+sfr = "BUI_SZCFG2.Bw",                  "Memory", 0xFFFA48, 2, base=16, bitRange=8
+sfr = "BUI_SZCFG2.Wbr",                 "Memory", 0xFFFA48, 2, base=16, bitRange=9
+sfr = "BUI_SZCFG2.Rbe",                 "Memory", 0xFFFA48, 2, base=16, bitRange=10
+sfr = "BUI_SZCFG2.Hold",                "Memory", 0xFFFA48, 2, base=16, bitRange=11-12
+sfr = "BUI_SZCFG2.Wait",                "Memory", 0xFFFA48, 2, base=16, bitRange=13-14
+
+;; USB node registers
+
+sfr = "USB_MCNTRL",                     "Memory", 0xFFFD00, 1, base=16
+sfr = "USB_MCNTRL.reserved",            "Memory", 0xFFFD00, 1, base=16, bitRange=0-3
+sfr = "USB_MCNTRL.Nat",                 "Memory", 0xFFFD00, 1, base=16, bitRange=4
+sfr = "USB_MCNTRL.USBEn",               "Memory", 0xFFFD00, 1, base=16, bitRange=7
+
+sfr = "XCVRDIAG",                       "Memory", 0xFFFD02, 1, base=16
+sfr = "XCVRDIAG.Vpin",                  "Memory", 0xFFFD02, 1, base=16, bitRange=0
+sfr = "XCVRDIAG.Vmin",                  "Memory", 0xFFFD02, 1, base=16, bitRange=1
+sfr = "XCVRDIAG.Rcv",                   "Memory", 0xFFFD02, 1, base=16, bitRange=2
+sfr = "XCVRDIAG.reserved",              "Memory", 0xFFFD02, 1, base=16, bitRange=3
+sfr = "XCVRDIAG.Test",                  "Memory", 0xFFFD02, 1, base=16, bitRange=4
+sfr = "XCVRDIAG.TxPlus",                "Memory", 0xFFFD02, 1, base=16, bitRange=5
+sfr = "XCVRDIAG.TxMinus",               "Memory", 0xFFFD02, 1, base=16, bitRange=6
+sfr = "XCVRDIAG.TxEn",                  "Memory", 0xFFFD02, 1, base=16, bitRange=7
+
+sfr = "USB_TCR",                        "Memory", 0xFFFD04, 1, base=16
+sfr = "USB_TCR.Vadj",                   "Memory", 0xFFFD04, 1, base=16, bitRange=0-2
+sfr = "USB_TCR.Cad",                    "Memory", 0xFFFD04, 1, base=16, bitRange=3-7
+
+sfr = "USB_UTR",                        "Memory", 0xFFFD06, 1, base=16
+sfr = "USB_UTR.Diag",                   "Memory", 0xFFFD06, 1, base=16, bitRange=0-2
+sfr = "USB_UTR.Ncrc",                   "Memory", 0xFFFD06, 1, base=16, bitRange=3
+sfr = "USB_UTR.Sf",                     "Memory", 0xFFFD06, 1, base=16, bitRange=4
+sfr = "USB_UTR.reserved",               "Memory", 0xFFFD06, 1, base=16, bitRange=5-7
+
+sfr = "USB_FAR",                        "Memory", 0xFFFD08, 1, base=16
+sfr = "USB_FAR.AdEn",                   "Memory", 0xFFFD08, 1, base=16, bitRange=0
+sfr = "USB_FAR.Ad",                     "Memory", 0xFFFD08, 1, base=16, bitRange=1-7
+
+sfr = "USB_NFSR",                       "Memory", 0xFFFD0A, 1, base=16
+sfr = "USB_NFSR.reserved",              "Memory", 0xFFFD0A, 1, base=16, bitRange=0-5
+sfr = "USB_NFSR.Nfs",                   "Memory", 0xFFFD0A, 1, base=16, bitRange=6-7
+
+sfr = "USB_MAEV",                       "Memory", 0xFFFD0C, 1, base=16
+sfr = "USB_MAEV.Intr",                  "Memory", 0xFFFD0C, 1, base=16, bitRange=0
+sfr = "USB_MAEV.RxEv",                  "Memory", 0xFFFD0C, 1, base=16, bitRange=1
+sfr = "USB_MAEV.Uld",                   "Memory", 0xFFFD0C, 1, base=16, bitRange=2
+sfr = "USB_MAEV.Nak",                   "Memory", 0xFFFD0C, 1, base=16, bitRange=3
+sfr = "USB_MAEV.Frame",                 "Memory", 0xFFFD0C, 1, base=16, bitRange=4
+sfr = "USB_MAEV.TxEv",                  "Memory", 0xFFFD0C, 1, base=16, bitRange=5
+sfr = "USB_MAEV.Alt",                   "Memory", 0xFFFD0C, 1, base=16, bitRange=6
+sfr = "USB_MAEV.Warn",                  "Memory", 0xFFFD0C, 1, base=16, bitRange=7
+
+sfr = "USB_MAMSK",                      "Memory", 0xFFFD0E, 1, base=16
+sfr = "USB_MAMSK.Intr",                 "Memory", 0xFFFD0E, 1, base=16, bitRange=0
+sfr = "USB_MAMSK.RxEv",                 "Memory", 0xFFFD0E, 1, base=16, bitRange=1
+sfr = "USB_MAMSK.Uld",                  "Memory", 0xFFFD0E, 1, base=16, bitRange=2
+sfr = "USB_MAMSK.Nak",                  "Memory", 0xFFFD0E, 1, base=16, bitRange=3
+sfr = "USB_MAMSK.Frame",                "Memory", 0xFFFD0E, 1, base=16, bitRange=4
+sfr = "USB_MAMSK.TxEv",                 "Memory", 0xFFFD0E, 1, base=16, bitRange=5
+sfr = "USB_MAMSK.Alt",                  "Memory", 0xFFFD0E, 1, base=16, bitRange=6
+sfr = "USB_MAMSK.Warn",                 "Memory", 0xFFFD0E, 1, base=16, bitRange=7
+
+sfr = "USB_ALTEV",                      "Memory", 0xFFFD10, 1, base=16
+sfr = "USB_ALTEV.Resume",               "Memory", 0xFFFD10, 1, base=16, bitRange=0
+sfr = "USB_ALTEV.Reset",                "Memory", 0xFFFD10, 1, base=16, bitRange=1
+sfr = "USB_ALTEV.Sd5",                  "Memory", 0xFFFD10, 1, base=16, bitRange=2
+sfr = "USB_ALTEV.Sd3",                  "Memory", 0xFFFD10, 1, base=16, bitRange=3
+sfr = "USB_ALTEV.Eop",                  "Memory", 0xFFFD10, 1, base=16, bitRange=4
+sfr = "USB_ALTEV.DMA",                  "Memory", 0xFFFD10, 1, base=16, bitRange=5
+sfr = "USB_ALTEV.reserved",             "Memory", 0xFFFD10, 1, base=16, bitRange=6
+
+sfr = "USB_ALTMSK",                     "Memory", 0xFFFD12, 1, base=16
+sfr = "USB_ALTMSK.Resume",              "Memory", 0xFFFD12, 1, base=16, bitRange=0
+sfr = "USB_ALTMSK.Reset",               "Memory", 0xFFFD12, 1, base=16, bitRange=1
+sfr = "USB_ALTMSK.Sd5",                 "Memory", 0xFFFD12, 1, base=16, bitRange=2
+sfr = "USB_ALTMSK.Sd3",                 "Memory", 0xFFFD12, 1, base=16, bitRange=3
+sfr = "USB_ALTMSK.Eop",                 "Memory", 0xFFFD12, 1, base=16, bitRange=4
+sfr = "USB_ALTMSK.DMA",                 "Memory", 0xFFFD12, 1, base=16, bitRange=5
+sfr = "USB_ALTMSK.reserved",            "Memory", 0xFFFD12, 1, base=16, bitRange=6
+
+sfr = "USB_TXEV",                       "Memory", 0xFFFD14, 1, base=16
+sfr = "USB_TXEV.TxUndrRn",              "Memory", 0xFFFD14, 1, base=16, bitRange=0-3
+sfr = "USB_TXEV.TxFifo",                "Memory", 0xFFFD14, 1, base=16, bitRange=4-7
+
+sfr = "USB_TXMSK",                      "Memory", 0xFFFD16, 1, base=16
+sfr = "USB_TXMSK.TxUndrRn",             "Memory", 0xFFFD16, 1, base=16, bitRange=0-3
+sfr = "USB_TXMSK.TxFifo",               "Memory", 0xFFFD16, 1, base=16, bitRange=4-7
+
+sfr = "USB_RXEV",                       "Memory", 0xFFFD18, 1, base=16
+sfr = "USB_RXEV.RxOvrRn",               "Memory", 0xFFFD18, 1, base=16, bitRange=0-3
+sfr = "USB_RXEV.RxFifo",                "Memory", 0xFFFD18, 1, base=16, bitRange=4-7
+
+sfr = "USB_RXMSK",                      "Memory", 0xFFFD1A, 1, base=16
+sfr = "USB_RXMSK.RxOvrRn",              "Memory", 0xFFFD1A, 1, base=16, bitRange=0-3
+sfr = "USB_RXMSK.RxFifo",               "Memory", 0xFFFD1A, 1, base=16, bitRange=4-7
+
+sfr = "USB_NAKEV",                      "Memory", 0xFFFD1C, 1, base=16
+sfr = "USB_NAKEV.Out",                  "Memory", 0xFFFD1C, 1, base=16, bitRange=0-3
+sfr = "USB_NAKEV.In",                   "Memory", 0xFFFD1C, 1, base=16, bitRange=4-7
+
+sfr = "USB_NAKMASK",                    "Memory", 0xFFFD1E, 1, base=16
+sfr = "USB_NAKMASK.Out",                "Memory", 0xFFFD1E, 1, base=16, bitRange=0-3
+sfr = "USB_NAKMASK.In",                 "Memory", 0xFFFD1E, 1, base=16, bitRange=4-7
+
+sfr = "USB_FWEV",                       "Memory", 0xFFFD20, 1, base=16
+sfr = "USB_FWEV.RxWarn",                "Memory", 0xFFFD20, 1, base=16, bitRange=0-2
+sfr = "USB_FWEV.TxWarn",                "Memory", 0xFFFD20, 1, base=16, bitRange=4-6
+
+sfr = "USB_FWMSK",                      "Memory", 0xFFFD22, 1, base=16
+sfr = "USB_FWMSK.RxWarn",               "Memory", 0xFFFD22, 1, base=16, bitRange=0-2
+sfr = "USB_FWMSK.TxWarn",               "Memory", 0xFFFD22, 1, base=16, bitRange=4-6
+
+sfr = "USB_FNH",                        "Memory", 0xFFFD24, 1, base=16
+sfr = "USB_FNH.MF",                     "Memory", 0xFFFD24, 1, base=16, bitRange=0
+sfr = "USB_FNH.UL",                     "Memory", 0xFFFD24, 1, base=16, bitRange=1
+sfr = "USB_FNH.RFC",                    "Memory", 0xFFFD24, 1, base=16, bitRange=2
+sfr = "USB_FNH.reserved",               "Memory", 0xFFFD24, 1, base=16, bitRange=3-4
+sfr = "USB_FNH.FN",                     "Memory", 0xFFFD24, 1, base=16, bitRange=5-6
+
+sfr = "USB_FNL",                        "Memory", 0xFFFD26, 1, base=16
+
+sfr = "USB_DMACNTRL",                   "Memory", 0xFFFD28, 1, base=16
+sfr = "USB_DMACNTRL.Den",               "Memory", 0xFFFD28, 1, base=16, bitRange=0
+sfr = "USB_DMACNTRL.IgnRxTgl",          "Memory", 0xFFFD28, 1, base=16, bitRange=1
+sfr = "USB_DMACNTRL.Dtgl",              "Memory", 0xFFFD28, 1, base=16, bitRange=2
+sfr = "USB_DMACNTRL.Adma",              "Memory", 0xFFFD28, 1, base=16, bitRange=3
+sfr = "USB_DMACNTRL.DMOD",              "Memory", 0xFFFD28, 1, base=16, bitRange=4
+sfr = "USB_DMACNTRL.DSRC",              "Memory", 0xFFFD28, 1, base=16, bitRange=5-7
+
+sfr = "USB_DMAEV",                      "Memory", 0xFFFD2A, 1, base=16
+sfr = "USB_DMAEV.reserved",             "Memory", 0xFFFD2A, 1, base=16, bitRange=0-1
+sfr = "USB_DMAEV.NTGL",                 "Memory", 0xFFFD2A, 1, base=16, bitRange=2
+sfr = "USB_DMAEV.ARDY",                 "Memory", 0xFFFD2A, 1, base=16, bitRange=3
+sfr = "USB_DMAEV.DSIZ",                 "Memory", 0xFFFD2A, 1, base=16, bitRange=4
+sfr = "USB_DMAEV.DCNT",                 "Memory", 0xFFFD2A, 1, base=16, bitRange=5
+sfr = "USB_DMAEV.DERR",                 "Memory", 0xFFFD2A, 1, base=16, bitRange=6
+sfr = "USB_DMAEV.DSHLT",                "Memory", 0xFFFD2A, 1, base=16, bitRange=7
+
+sfr = "USB_DMAMSK",                     "Memory", 0xFFFD2C, 1, base=16
+sfr = "USB_DMAMSK.reserved",            "Memory", 0xFFFD2C, 1, base=16, bitRange=0-3
+sfr = "USB_DMAMSK.DSIZ",                "Memory", 0xFFFD2C, 1, base=16, bitRange=4
+sfr = "USB_DMAMSK.DCNT",                "Memory", 0xFFFD2C, 1, base=16, bitRange=5
+sfr = "USB_DMAMSK.DERR",                "Memory", 0xFFFD2C, 1, base=16, bitRange=6
+sfr = "USB_DMAMSK.DSHLT",               "Memory", 0xFFFD2C, 1, base=16, bitRange=7
+
+sfr = "USB_MIR",                        "Memory", 0xFFFD2E, 1, base=16
+
+sfr = "USB_DMACNT",                     "Memory", 0xFFFD30, 1, base=16
+
+sfr = "USB_DMAERR",                     "Memory", 0xFFFD32, 1, base=16
+sfr = "USB_DMAERR.AEH",                 "Memory", 0xFFFD32, 1, base=16, bitRange=0
+sfr = "USB_DMAERR.DMAerrCNT",           "Memory", 0xFFFD32, 1, base=16, bitRange=1-7
+
+sfr = "USB_EPCO",                       "Memory", 0xFFFD40, 1, base=16
+sfr = "USB_EPCO.Stall",                 "Memory", 0xFFFD40, 1, base=16, bitRange=0
+sfr = "USB_EPCO.DEF",                   "Memory", 0xFFFD40, 1, base=16, bitRange=1
+sfr = "USB_EPCO.reserved",              "Memory", 0xFFFD40, 1, base=16, bitRange=2-3
+sfr = "USB_EPCO.EP",                    "Memory", 0xFFFD40, 1, base=16, bitRange=4-7
+
+sfr = "USB_TXD0",                       "Memory", 0xFFFD42, 1, base=16
+
+sfr = "USB_TXS0",                       "Memory", 0xFFFD44, 1, base=16
+sfr = "USB_TXS0.reserved",              "Memory", 0xFFFD44, 1, base=16, bitRange=0
+sfr = "USB_TXS0.AckStat1",              "Memory", 0xFFFD44, 1, base=16, bitRange=1
+sfr = "USB_TXS0.AckStat2",              "Memory", 0xFFFD44, 1, base=16, bitRange=2
+sfr = "USB_TXS0.TxDone",                "Memory", 0xFFFD44, 1, base=16, bitRange=3
+sfr = "USB_TXS0.TxCount",               "Memory", 0xFFFD44, 1, base=16, bitRange=4-7
+
+sfr = "USB_TXC0",                       "Memory", 0xFFFD46, 1, base=16
+sfr = "USB_TXC0.reserved",              "Memory", 0xFFFD46, 1, base=16, bitRange=0-2
+sfr = "USB_TXC0.IgnIn",                 "Memory", 0xFFFD46, 1, base=16, bitRange=3
+sfr = "USB_TXC0.Flush",                 "Memory", 0xFFFD46, 1, base=16, bitRange=4
+sfr = "USB_TXC0.Toggle",                "Memory", 0xFFFD46, 1, base=16, bitRange=5
+sfr = "USB_TXC0.TxEn ",                 "Memory", 0xFFFD46, 1, base=16, bitRange=7
+
+sfr = "USB_RXD0",                       "Memory", 0xFFFD4A, 1, base=16
+
+sfr = "USB_RXS0",                       "Memory", 0xFFFD4C, 1, base=16
+sfr = "USB_RXS0.reserved",              "Memory", 0xFFFD4C, 1, base=16, bitRange=0
+sfr = "USB_RXS0.SetUp",                 "Memory", 0xFFFD4C, 1, base=16, bitRange=1
+sfr = "USB_RXS0.Toggle",                "Memory", 0xFFFD4C, 1, base=16, bitRange=2
+sfr = "USB_RXS0.RxLast",                "Memory", 0xFFFD4C, 1, base=16, bitRange=3
+sfr = "USB_RXS0.RCount",                "Memory", 0xFFFD4C, 1, base=16, bitRange=4-7
+
+sfr = "USB_EPC1",                       "Memory", 0xFFFD50, 1, base=16
+sfr = "USB_EPC1.Stall",                 "Memory", 0xFFFD50, 1, base=16, bitRange=0
+sfr = "USB_EPC1.reserved",              "Memory", 0xFFFD50, 1, base=16, bitRange=1
+sfr = "USB_EPC1.ISO",                   "Memory", 0xFFFD50, 1, base=16, bitRange=2
+sfr = "USB_EPC1.EpEn",                  "Memory", 0xFFFD50, 1, base=16, bitRange=3
+sfr = "USB_EPC1.EP",                    "Memory", 0xFFFD50, 1, base=16, bitRange=4-7
+
+sfr = "USB_TXD1",                       "Memory", 0xFFFD52, 1, base=16
+
+sfr = "USB_TXS1",                       "Memory", 0xFFFD54, 1, base=16
+sfr = "USB_TXS1.TxRun",                 "Memory", 0xFFFD54, 1, base=16, bitRange=0
+sfr = "USB_TXS1.AckStat",               "Memory", 0xFFFD54, 1, base=16, bitRange=1
+sfr = "USB_TXS1.TxDone",                "Memory", 0xFFFD54, 1, base=16, bitRange=2
+sfr = "USB_TXS1.TxCount",               "Memory", 0xFFFD54, 1, base=16, bitRange=3-7
+
+sfr = "USB_TXC1",                       "Memory", 0xFFFD56, 1, base=16
+sfr = "USB_TXC1.IgnIsoMsk",             "Memory", 0xFFFD56, 1, base=16, bitRange=0
+sfr = "USB_TXC1.Tfwl",                  "Memory", 0xFFFD56, 1, base=16, bitRange=1-2
+sfr = "USB_TXC1.RFF",                   "Memory", 0xFFFD56, 1, base=16, bitRange=3
+sfr = "USB_TXC1.Flush",                 "Memory", 0xFFFD56, 1, base=16, bitRange=4
+sfr = "USB_TXC1.Toggle",                "Memory", 0xFFFD56, 1, base=16, bitRange=5
+sfr = "USB_TXC1.Last",                  "Memory", 0xFFFD56, 1, base=16, bitRange=6
+sfr = "USB_TXC1.TxEn",                  "Memory", 0xFFFD56, 1, base=16, bitRange=7
+
+sfr = "USB_EPC2",                       "Memory", 0xFFFD58, 1, base=16
+sfr = "USB_EPC2.Stall",                 "Memory", 0xFFFD58, 1, base=16, bitRange=0
+sfr = "USB_EPC2.reserved",              "Memory", 0xFFFD58, 1, base=16, bitRange=1
+sfr = "USB_EPC2.ISO",                   "Memory", 0xFFFD58, 1, base=16, bitRange=2
+sfr = "USB_EPC2.EpEn",                  "Memory", 0xFFFD58, 1, base=16, bitRange=3
+sfr = "USB_EPC2.EP",                    "Memory", 0xFFFD58, 1, base=16, bitRange=4-7
+
+sfr = "USB_RXD1",                       "Memory", 0xFFFD5A, 1, base=16
+
+sfr = "USB_RXS1",                       "Memory", 0xFFFD5C, 1, base=16
+sfr = "USB_RXS1.RxErr",                 "Memory", 0xFFFD5C, 1, base=16, bitRange=0
+sfr = "USB_RXS1.SetUp",                 "Memory", 0xFFFD5C, 1, base=16, bitRange=1
+sfr = "USB_RXS1.Toggle",                "Memory", 0xFFFD5C, 1, base=16, bitRange=2
+sfr = "USB_RXS1.RxLast",                "Memory", 0xFFFD5C, 1, base=16, bitRange=3
+sfr = "USB_RXS1.RxCount",               "Memory", 0xFFFD5C, 1, base=16, bitRange=4-7
+
+sfr = "USB_RXC1",                       "Memory", 0xFFFD5E, 1, base=16
+sfr = "USB_RXC1.reserved",              "Memory", 0xFFFD5E, 1, base=16, bitRange=0
+sfr = "USB_RXC1.Rfwl",                  "Memory", 0xFFFD5E, 1, base=16, bitRange=1
+sfr = "USB_RXC1.Flush",                 "Memory", 0xFFFD5E, 1, base=16, bitRange=3
+sfr = "USB_RXC1.IgnSetup",              "Memory", 0xFFFD5E, 1, base=16, bitRange=4
+sfr = "USB_RXC1.RxEn",                  "Memory", 0xFFFD5E, 1, base=16, bitRange=6
+
+sfr = "USB_EPC3",                       "Memory", 0xFFFD60, 1, base=16
+sfr = "USB_EPC3.Stall",                 "Memory", 0xFFFD60, 1, base=16, bitRange=0
+sfr = "USB_EPC3.reserved",              "Memory", 0xFFFD60, 1, base=16, bitRange=1
+sfr = "USB_EPC3.ISO",                   "Memory", 0xFFFD60, 1, base=16, bitRange=2
+sfr = "USB_EPC3.EpEn",                  "Memory", 0xFFFD60, 1, base=16, bitRange=3
+sfr = "USB_EPC3.EP",                    "Memory", 0xFFFD60, 1, base=16, bitRange=4-7
+
+sfr = "USB_TXD2",                       "Memory", 0xFFFD62, 1, base=16
+
+sfr = "USB_TXS2",                       "Memory", 0xFFFD64, 1, base=16
+sfr = "USB_TXS2.TxRun",                 "Memory", 0xFFFD64, 1, base=16, bitRange=0
+sfr = "USB_TXS2.AckStat",               "Memory", 0xFFFD64, 1, base=16, bitRange=1
+sfr = "USB_TXS2.TxDone",                "Memory", 0xFFFD64, 1, base=16, bitRange=2
+sfr = "USB_TXS2.TxCount",               "Memory", 0xFFFD64, 1, base=16, bitRange=3-7
+
+sfr = "USB_TXC2",                       "Memory", 0xFFFD66, 1, base=16
+sfr = "USB_TXC2.IgnIsoMsk",             "Memory", 0xFFFD66, 1, base=16, bitRange=0
+sfr = "USB_TXC2.Tfwl",                  "Memory", 0xFFFD66, 1, base=16, bitRange=1-2
+sfr = "USB_TXC2.RFF",                   "Memory", 0xFFFD66, 1, base=16, bitRange=3
+sfr = "USB_TXC2.Flush",                 "Memory", 0xFFFD66, 1, base=16, bitRange=4
+sfr = "USB_TXC2.Toggle",                "Memory", 0xFFFD66, 1, base=16, bitRange=5
+sfr = "USB_TXC2.Last",                  "Memory", 0xFFFD66, 1, base=16, bitRange=6
+sfr = "USB_TXC2.TxEn",                  "Memory", 0xFFFD66, 1, base=16, bitRange=7
+
+sfr = "USB_EPC4",                       "Memory", 0xFFFD68, 1, base=16
+sfr = "USB_EPC4.Stall",                 "Memory", 0xFFFD68, 1, base=16, bitRange=0
+sfr = "USB_EPC4.reserved",              "Memory", 0xFFFD68, 1, base=16, bitRange=1
+sfr = "USB_EPC4.ISO",                   "Memory", 0xFFFD68, 1, base=16, bitRange=2
+sfr = "USB_EPC4.EpEn",                  "Memory", 0xFFFD68, 1, base=16, bitRange=3
+sfr = "USB_EPC4.EP",                    "Memory", 0xFFFD68, 1, base=16, bitRange=4-7
+
+sfr = "USB_RXD2",                       "Memory", 0xFFFD6A, 1, base=16
+
+sfr = "USB_RXS2",                       "Memory", 0xFFFD6C, 1, base=16
+sfr = "USB_RXS2.RxErr",                 "Memory", 0xFFFD6C, 1, base=16, bitRange=0
+sfr = "USB_RXS2.SetUp",                 "Memory", 0xFFFD6C, 1, base=16, bitRange=1
+sfr = "USB_RXS2.Toggle",                "Memory", 0xFFFD6C, 1, base=16, bitRange=2
+sfr = "USB_RXS2.RxLast",                "Memory", 0xFFFD6C, 1, base=16, bitRange=3
+sfr = "USB_RXS2.RxCount",               "Memory", 0xFFFD6C, 1, base=16, bitRange=4-7
+
+sfr = "USB_RXC2",                       "Memory", 0xFFFD6E, 1, base=16
+sfr = "USB_RXC2.reserved",              "Memory", 0xFFFD6E, 1, base=16, bitRange=0
+sfr = "USB_RXC2.Rfwl",                  "Memory", 0xFFFD6E, 1, base=16, bitRange=1
+sfr = "USB_RXC2.Flush",                 "Memory", 0xFFFD6E, 1, base=16, bitRange=3
+sfr = "USB_RXC2.IgnSetup",              "Memory", 0xFFFD6E, 1, base=16, bitRange=4
+sfr = "USB_RXC2.RxEn",                  "Memory", 0xFFFD6E, 1, base=16, bitRange=6
+
+sfr = "USB_EPC5",                       "Memory", 0xFFFD70, 1, base=16
+sfr = "USB_EPC5.Stall",                 "Memory", 0xFFFD70, 1, base=16, bitRange=0
+sfr = "USB_EPC5.reserved",              "Memory", 0xFFFD70, 1, base=16, bitRange=1
+sfr = "USB_EPC5.ISO",                   "Memory", 0xFFFD70, 1, base=16, bitRange=2
+sfr = "USB_EPC5.EpEn",                  "Memory", 0xFFFD70, 1, base=16, bitRange=3
+sfr = "USB_EPC5.EP",                    "Memory", 0xFFFD70, 1, base=16, bitRange=4-7
+
+sfr = "USB_TXD3",                       "Memory", 0xFFFD72, 1, base=16
+
+sfr = "USB_TXS3",                       "Memory", 0xFFFD74, 1, base=16
+sfr = "USB_TXS3.TxRun",                 "Memory", 0xFFFD74, 1, base=16, bitRange=0
+sfr = "USB_TXS3.AckStat",               "Memory", 0xFFFD74, 1, base=16, bitRange=1
+sfr = "USB_TXS3.TxDone",                "Memory", 0xFFFD74, 1, base=16, bitRange=2
+sfr = "USB_TXS3.TxCount",               "Memory", 0xFFFD74, 1, base=16, bitRange=3-7
+
+sfr = "USB_TXC3",                       "Memory", 0xFFFD76, 1, base=16
+sfr = "USB_TXC3.IgnIsoMsk",             "Memory", 0xFFFD76, 1, base=16, bitRange=0
+sfr = "USB_TXC3.Tfwl",                  "Memory", 0xFFFD76, 1, base=16, bitRange=1-2
+sfr = "USB_TXC3.RFF",                   "Memory", 0xFFFD76, 1, base=16, bitRange=3
+sfr = "USB_TXC3.Flush",                 "Memory", 0xFFFD76, 1, base=16, bitRange=4
+sfr = "USB_TXC3.Toggle",                "Memory", 0xFFFD76, 1, base=16, bitRange=5
+sfr = "USB_TXC3.Last",                  "Memory", 0xFFFD76, 1, base=16, bitRange=6
+sfr = "USB_TXC3.TxEn",                  "Memory", 0xFFFD76, 1, base=16, bitRange=7
+
+sfr = "USB_EPC6",                       "Memory", 0xFFFD78, 1, base=16
+sfr = "USB_EPC6.Stall",                 "Memory", 0xFFFD78, 1, base=16, bitRange=0
+sfr = "USB_EPC6.reserved",              "Memory", 0xFFFD78, 1, base=16, bitRange=1
+sfr = "USB_EPC6.ISO",                   "Memory", 0xFFFD78, 1, base=16, bitRange=2
+sfr = "USB_EPC6.EpEn",                  "Memory", 0xFFFD78, 1, base=16, bitRange=3
+sfr = "USB_EPC6.EP",                    "Memory", 0xFFFD78, 1, base=16, bitRange=4-7
+
+sfr = "USB_RXD3",                       "Memory", 0xFFFD7A, 1, base=16
+
+sfr = "USB_RXS3",                       "Memory", 0xFFFD7C, 1, base=16
+sfr = "USB_RXS3.RxErr",                 "Memory", 0xFFFD7C, 1, base=16, bitRange=0
+sfr = "USB_RXS3.SetUp",                 "Memory", 0xFFFD7C, 1, base=16, bitRange=1
+sfr = "USB_RXS3.Toggle",                "Memory", 0xFFFD7C, 1, base=16, bitRange=2
+sfr = "USB_RXS3.RxLast",                "Memory", 0xFFFD7C, 1, base=16, bitRange=3
+sfr = "USB_RXS3.RxCount",               "Memory", 0xFFFD7C, 1, base=16, bitRange=4-7
+
+sfr = "USB_RXC3",                       "Memory", 0xFFFD7E, 1, base=16
+sfr = "USB_RXC3.reserved",              "Memory", 0xFFFD7E, 1, base=16, bitRange=0
+sfr = "USB_RXC3.Rfwl",                  "Memory", 0xFFFD7E, 1, base=16, bitRange=1
+sfr = "USB_RXC3.Flush",                 "Memory", 0xFFFD7E, 1, base=16, bitRange=3
+sfr = "USB_RXC3.IgnSetup",              "Memory", 0xFFFD7E, 1, base=16, bitRange=4
+sfr = "USB_RXC3.RxEn",                  "Memory", 0xFFFD7E, 1, base=16, bitRange=6
+
+;; Interrupt controller registers
+
+sfr = "ICU_IVCT",                       "Memory", 0xFFFE00, 1, base=16
+sfr = "ICU_IVCT.reserved",              "Memory", 0xFFFE00, 1, base=16, bitRange=0-1
+sfr = "ICU_IVCT.Intvect",               "Memory", 0xFFFE00, 1, base=16, bitRange=2-5
+
+sfr = "ICU_ISTAT0",                     "Memory", 0xFFFE0A, 2, base=16
+sfr = "ICU_ISTAT0.Ist15",               "Memory", 0xFFFE0A, 2, base=16, bitRange=0
+sfr = "ICU_ISTAT0.Ist14",               "Memory", 0xFFFE0A, 2, base=16, bitRange=1
+sfr = "ICU_ISTAT0.Ist13",               "Memory", 0xFFFE0A, 2, base=16, bitRange=2
+sfr = "ICU_ISTAT0.Ist12",               "Memory", 0xFFFE0A, 2, base=16, bitRange=3
+sfr = "ICU_ISTAT0.Ist11",               "Memory", 0xFFFE0A, 2, base=16, bitRange=4
+sfr = "ICU_ISTAT0.Ist10",               "Memory", 0xFFFE0A, 2, base=16, bitRange=5
+sfr = "ICU_ISTAT0.Ist9",                "Memory", 0xFFFE0A, 2, base=16, bitRange=6
+sfr = "ICU_ISTAT0.Ist8",                "Memory", 0xFFFE0A, 2, base=16, bitRange=7
+sfr = "ICU_ISTAT0.Ist7",                "Memory", 0xFFFE0A, 2, base=16, bitRange=8
+sfr = "ICU_ISTAT0.Ist6",                "Memory", 0xFFFE0A, 2, base=16, bitRange=9
+sfr = "ICU_ISTAT0.Ist5",                "Memory", 0xFFFE0A, 2, base=16, bitRange=10
+sfr = "ICU_ISTAT0.Ist4",                "Memory", 0xFFFE0A, 2, base=16, bitRange=11
+sfr = "ICU_ISTAT0.Ist3",                "Memory", 0xFFFE0A, 2, base=16, bitRange=12
+sfr = "ICU_ISTAT0.Ist2",                "Memory", 0xFFFE0A, 2, base=16, bitRange=13
+sfr = "ICU_ISTAT0.Ist1",                "Memory", 0xFFFE0A, 2, base=16, bitRange=14
+sfr = "ICU_ISTAT0.reserved",            "Memory", 0xFFFE0A, 2, base=16, bitRange=15
+
+sfr = "ICU_ISTAT1",                     "Memory", 0xFFFE0C, 2, base=16
+sfr = "ICU_ISTAT1.Ist31",               "Memory", 0xFFFE0C, 2, base=16, bitRange=0
+sfr = "ICU_ISTAT1.Ist30",               "Memory", 0xFFFE0C, 2, base=16, bitRange=1
+sfr = "ICU_ISTAT1.Ist29",               "Memory", 0xFFFE0C, 2, base=16, bitRange=2
+sfr = "ICU_ISTAT1.Ist28",               "Memory", 0xFFFE0C, 2, base=16, bitRange=3
+sfr = "ICU_ISTAT1.Ist27",               "Memory", 0xFFFE0C, 2, base=16, bitRange=4
+sfr = "ICU_ISTAT1.Ist26",               "Memory", 0xFFFE0C, 2, base=16, bitRange=5
+sfr = "ICU_ISTAT1.Ist25",               "Memory", 0xFFFE0C, 2, base=16, bitRange=6
+sfr = "ICU_ISTAT1.Ist24",               "Memory", 0xFFFE0C, 2, base=16, bitRange=7
+sfr = "ICU_ISTAT1.Ist23",               "Memory", 0xFFFE0C, 2, base=16, bitRange=8
+sfr = "ICU_ISTAT1.Ist22",               "Memory", 0xFFFE0C, 2, base=16, bitRange=9
+sfr = "ICU_ISTAT1.Ist21",               "Memory", 0xFFFE0C, 2, base=16, bitRange=10
+sfr = "ICU_ISTAT1.Ist20",               "Memory", 0xFFFE0C, 2, base=16, bitRange=11
+sfr = "ICU_ISTAT1.Ist19",               "Memory", 0xFFFE0C, 2, base=16, bitRange=12
+sfr = "ICU_ISTAT1.Ist18",               "Memory", 0xFFFE0C, 2, base=16, bitRange=13
+sfr = "ICU_ISTAT1.Ist17",               "Memory", 0xFFFE0C, 2, base=16, bitRange=14
+sfr = "ICU_ISTAT1.Ist16",               "Memory", 0xFFFE0C, 2, base=16, bitRange=15
+
+sfr = "ICU_IENA0",                      "Memory", 0xFFFE0E, 2, base=16
+sfr = "ICU_IENA0.IEna15",               "Memory", 0xFFFE0E, 2, base=16, bitRange=0
+sfr = "ICU_IENA0.IEna14",               "Memory", 0xFFFE0E, 2, base=16, bitRange=1
+sfr = "ICU_IENA0.IEna13",               "Memory", 0xFFFE0E, 2, base=16, bitRange=2
+sfr = "ICU_IENA0.IEna12",               "Memory", 0xFFFE0E, 2, base=16, bitRange=3
+sfr = "ICU_IENA0.IEna11",               "Memory", 0xFFFE0E, 2, base=16, bitRange=4
+sfr = "ICU_IENA0.IEna10",               "Memory", 0xFFFE0E, 2, base=16, bitRange=5
+sfr = "ICU_IENA0.IEna9",                "Memory", 0xFFFE0E, 2, base=16, bitRange=6
+sfr = "ICU_IENA0.IEna8",                "Memory", 0xFFFE0E, 2, base=16, bitRange=7
+sfr = "ICU_IENA0.IEna7",                "Memory", 0xFFFE0E, 2, base=16, bitRange=8
+sfr = "ICU_IENA0.IEna6",                "Memory", 0xFFFE0E, 2, base=16, bitRange=9
+sfr = "ICU_IENA0.IEna5",                "Memory", 0xFFFE0E, 2, base=16, bitRange=10
+sfr = "ICU_IENA0.IEna4",                "Memory", 0xFFFE0E, 2, base=16, bitRange=11
+sfr = "ICU_IENA0.IEna3",                "Memory", 0xFFFE0E, 2, base=16, bitRange=12
+sfr = "ICU_IENA0.IEna2",                "Memory", 0xFFFE0E, 2, base=16, bitRange=13
+sfr = "ICU_IENA0.IEna1",                "Memory", 0xFFFE0E, 2, base=16, bitRange=14
+sfr = "ICU_IENA0.reserved",             "Memory", 0xFFFE0E, 2, base=16, bitRange=15
+
+sfr = "ICU_IENA1",                      "Memory", 0xFFFE10, 2, base=16
+sfr = "ICU_IENA1.IEna31",               "Memory", 0xFFFE10, 2, base=16, bitRange=0
+sfr = "ICU_IENA1.IEna30",               "Memory", 0xFFFE10, 2, base=16, bitRange=1
+sfr = "ICU_IENA1.IEna29",               "Memory", 0xFFFE10, 2, base=16, bitRange=2
+sfr = "ICU_IENA1.IEna28",               "Memory", 0xFFFE10, 2, base=16, bitRange=3
+sfr = "ICU_IENA1.IEna27",               "Memory", 0xFFFE10, 2, base=16, bitRange=4
+sfr = "ICU_IENA1.IEna26",               "Memory", 0xFFFE10, 2, base=16, bitRange=5
+sfr = "ICU_IENA1.IEna25",               "Memory", 0xFFFE10, 2, base=16, bitRange=6
+sfr = "ICU_IENA1.IEna24",               "Memory", 0xFFFE10, 2, base=16, bitRange=7
+sfr = "ICU_IENA1.IEna23",               "Memory", 0xFFFE10, 2, base=16, bitRange=8
+sfr = "ICU_IENA1.IEna22",               "Memory", 0xFFFE10, 2, base=16, bitRange=9
+sfr = "ICU_IENA1.IEna21",               "Memory", 0xFFFE10, 2, base=16, bitRange=10
+sfr = "ICU_IENA1.IEna20",               "Memory", 0xFFFE10, 2, base=16, bitRange=11
+sfr = "ICU_IENA1.IEna19",               "Memory", 0xFFFE10, 2, base=16, bitRange=12
+sfr = "ICU_IENA1.IEna18",               "Memory", 0xFFFE10, 2, base=16, bitRange=13
+sfr = "ICU_IENA1.IEna17",               "Memory", 0xFFFE10, 2, base=16, bitRange=14
+sfr = "ICU_IENA1.IEna16",               "Memory", 0xFFFE10, 2, base=16, bitRange=15
+
+sfr = "ICU_IDBG",                       "Memory", 0xFFFE1A, 2, base=16
+sfr = "ICU_IDBG.reserved",              "Memory", 0xFFFE1A, 2, base=16, bitRange=0-3
+sfr = "ICU_IDBG.IrqVect",               "Memory", 0xFFFE1A, 2, base=16, bitRange=4-9
+sfr = "ICU_IDBG.IntVect",               "Memory", 0xFFFE1A, 2, base=16, bitRange=10-15
+
+sfr = "ICU_ITEST0",                     "Memory", 0xFFFE1C, 2, base=16
+sfr = "ICU_ITEST0.Int",                 "Memory", 0xFFFE1C, 2, base=16, bitRange=0-14
+sfr = "ICU_ITEST0.reserved",            "Memory", 0xFFFE1C, 2, base=16, bitRange=15
+
+sfr = "ICU_ITEST1",                     "Memory", 0xFFFE1E, 2, base=16
+sfr = "ICU_ITEST1.Int",                 "Memory", 0xFFFE1E, 2, base=16, bitRange=0-14
+sfr = "ICU_ITEST1.reserved",            "Memory", 0xFFFE1E, 2, base=16, bitRange=15
+
+;; MICROWIRE data registers
+
+sfr = "MW_DAT",                         "Memory", 0xFFFE40, 2, base=16
+
+sfr = "MW_CTL1",                        "Memory", 0xFFFE42, 2, base=16
+sfr = "MW_CTL1.Scdv",                   "Memory", 0xFFFE42, 2, base=16, bitRange=0-8
+sfr = "MW_CTL1.Scidi",                  "Memory", 0xFFFE42, 2, base=16, bitRange=9
+sfr = "MW_CTL1.Scm",                    "Memory", 0xFFFE42, 2, base=16, bitRange=10
+sfr = "MW_CTL1.Eiw",                    "Memory", 0xFFFE42, 2, base=16, bitRange=11
+sfr = "MW_CTL1.Eir",                    "Memory", 0xFFFE42, 2, base=16, bitRange=12
+sfr = "MW_CTL1.Eio",                    "Memory", 0xFFFE42, 2, base=16, bitRange=13
+sfr = "MW_CTL1.Echo",                   "Memory", 0xFFFE42, 2, base=16, bitRange=14
+sfr = "MW_CTL1.Mns",                    "Memory", 0xFFFE42, 2, base=16, bitRange=15
+sfr = "MW_CTL1.Mwen",                   "Memory", 0xFFFE42, 2, base=16, bitRange=16
+
+sfr = "MW_STAT",                        "Memory", 0xFFFE44, 2, base=16
+sfr = "MW_STAT.reserved",               "Memory", 0xFFFE44, 2, base=16, bitRange=0-12
+sfr = "MW_STAT.Ovr",                    "Memory", 0xFFFE44, 2, base=16, bitRange=13
+sfr = "MW_STAT.Rbf",                    "Memory", 0xFFFE44, 2, base=16, bitRange=14
+sfr = "MW_STAT.Bsy",                    "Memory", 0xFFFE44, 2, base=16, bitRange=15
+
+sfr = "MW_CTL2",                        "Memory", 0xFFFE46, 2, base=16
+sfr = "MW_CTL2.reserved",               "Memory", 0xFFFE46, 2, base=16, bitRange=0-8
+sfr = "MW_CTL2.Lepl0",                  "Memory", 0xFFFE46, 2, base=16, bitRange=9
+sfr = "MW_CTL2.Lend1",                  "Memory", 0xFFFE46, 2, base=16, bitRange=10
+sfr = "MW_CTL2.Lend0",                  "Memory", 0xFFFE46, 2, base=16, bitRange=11
+sfr = "MW_CTL2.Lee1",                   "Memory", 0xFFFE46, 2, base=16, bitRange=12
+sfr = "MW_CTL2.Lee0",                   "Memory", 0xFFFE46, 2, base=16, bitRange=13
+sfr = "MW_CTL2.Edw",                    "Memory", 0xFFFE46, 2, base=16, bitRange=14
+sfr = "MW_CTL2.Edr",                    "Memory", 0xFFFE46, 2, base=16, bitRange=15
+
+sfr = "MW_TEST",                        "Memory", 0xFFFE48, 2, base=16
+sfr = "MW_TEST.reserved",               "Memory", 0xFFFE48, 2, base=16, bitRange=0-14
+sfr = "MW_TEST.TB",                     "Memory", 0xFFFE48, 2, base=16, bitRange=15
+
+;; Access bus registers
+
+sfr = "ACB_SDA",                        "Memory", 0xFFFE50, 1, base=16
+
+sfr = "ACB_ST",                         "Memory", 0xFFFE52, 1, base=16
+sfr = "ACB_ST.SlvStp",                  "Memory", 0xFFFE52, 1, base=16, bitRange=0
+sfr = "ACB_ST.SdaSt",                   "Memory", 0xFFFE52, 1, base=16, bitRange=1
+sfr = "ACB_ST.Ber",                     "Memory", 0xFFFE52, 1, base=16, bitRange=2
+sfr = "ACB_ST.NegAck",                  "Memory", 0xFFFE52, 1, base=16, bitRange=3
+sfr = "ACB_ST.Stastr",                  "Memory", 0xFFFE52, 1, base=16, bitRange=4
+sfr = "ACB_ST.Nmatch",                  "Memory", 0xFFFE52, 1, base=16, bitRange=5
+sfr = "ACB_ST.Master",                  "Memory", 0xFFFE52, 1, base=16, bitRange=6
+sfr = "ACB_ST.Xmit",                    "Memory", 0xFFFE52, 1, base=16, bitRange=7
+
+sfr = "ACB_CST",                        "Memory", 0xFFFE54, 1, base=16
+sfr = "ACB_CST.ArpMatch",               "Memory", 0xFFFE54, 1, base=16, bitRange=0
+sfr = "ACB_CST.Matchaf",                "Memory", 0xFFFE54, 1, base=16, bitRange=1
+sfr = "ACB_CST.Tgscl",                  "Memory", 0xFFFE54, 1, base=16, bitRange=2
+sfr = "ACB_CST.Tsda",                   "Memory", 0xFFFE54, 1, base=16, bitRange=3
+sfr = "ACB_CST.GcMtch",                 "Memory", 0xFFFE54, 1, base=16, bitRange=4
+sfr = "ACB_CST.Match",                  "Memory", 0xFFFE54, 1, base=16, bitRange=5
+sfr = "ACB_CST.Bb",                     "Memory", 0xFFFE54, 1, base=16, bitRange=6
+sfr = "ACB_CST.Busy",                   "Memory", 0xFFFE54, 1, base=16, bitRange=7
+
+sfr = "ACB_CTL1",                       "Memory", 0xFFFE56, 1, base=16
+sfr = "ACB_CTL1.Stastre",               "Memory", 0xFFFE56, 1, base=16, bitRange=0
+sfr = "ACB_CTL1.Nminte",                "Memory", 0xFFFE56, 1, base=16, bitRange=1
+sfr = "ACB_CTL1.Gcmen",                 "Memory", 0xFFFE56, 1, base=16, bitRange=2
+sfr = "ACB_CTL1.Ack",                   "Memory", 0xFFFE56, 1, base=16, bitRange=3
+sfr = "ACB_CTL1.Dmaen",                 "Memory", 0xFFFE56, 1, base=16, bitRange=4
+sfr = "ACB_CTL1.IntEn",                 "Memory", 0xFFFE56, 1, base=16, bitRange=5
+sfr = "ACB_CTL1.Stop",                  "Memory", 0xFFFE56, 1, base=16, bitRange=6
+sfr = "ACB_CTL1.Start",                 "Memory", 0xFFFE56, 1, base=16, bitRange=7
+
+sfr = "ACB_ADDR",                       "Memory", 0xFFFE58, 1, base=16
+sfr = "ACB_ADDR.SaEn",                  "Memory", 0xFFFE58, 1, base=16, bitRange=0
+sfr = "ACB_ADDR.Addr",                  "Memory", 0xFFFE58, 1, base=16, bitRange=1-7
+
+sfr = "ACB_CTL2",                       "Memory", 0xFFFE5A, 1, base=16
+sfr = "ACB_CTL2.SclFrq",                "Memory", 0xFFFE5A, 1, base=16, bitRange=0-6
+sfr = "ACB_CTL2.Enable",                "Memory", 0xFFFE5A, 1, base=16, bitRange=7
+
+sfr = "ACB_ADDR2",                      "Memory", 0xFFFE5C, 1, base=16
+sfr = "ACB_ADDR2.SaEn",                 "Memory", 0xFFFE5C, 1, base=16, bitRange=0
+sfr = "ACB_ADDR2.Addr",                 "Memory", 0xFFFE5C, 1, base=16, bitRange=1-7
+
+sfr = "ACB_CTL3",                       "Memory", 0xFFFE5E, 1, base=16
+sfr = "ACB_CTL3.reserved",              "Memory", 0xFFFE5E, 1, base=16, bitRange=0-4
+sfr = "ACB_CTL3.ArpMen",                "Memory", 0xFFFE5E, 1, base=16, bitRange=5
+sfr = "ACB_CTL3.SclFrq",                "Memory", 0xFFFE5E, 1, base=16, bitRange=6-7
+
+;; Versatile timer registers
+
+sfr = "VTU_MODE",                       "Memory", 0xFFFD80, 2, base=16
+sfr = "VTU_MODE.TMode4",                "Memory", 0xFFFD80, 2, base=16, bitRange=0-1
+sfr = "VTU_MODE.Trun8",                 "Memory", 0xFFFD80, 2, base=16, bitRange=2
+sfr = "VTU_MODE.Trun7",                 "Memory", 0xFFFD80, 2, base=16, bitRange=3
+sfr = "VTU_MODE.TMode3",                "Memory", 0xFFFD80, 2, base=16, bitRange=4-5
+sfr = "VTU_MODE.Trun6",                 "Memory", 0xFFFD80, 2, base=16, bitRange=6
+sfr = "VTU_MODE.Trun5",                 "Memory", 0xFFFD80, 2, base=16, bitRange=7
+sfr = "VTU_MODE.TMode2",                "Memory", 0xFFFD80, 2, base=16, bitRange=8-9
+sfr = "VTU_MODE.Trun4",                 "Memory", 0xFFFD80, 2, base=16, bitRange=10
+sfr = "VTU_MODE.Trun3",                 "Memory", 0xFFFD80, 2, base=16, bitRange=11
+sfr = "VTU_MODE.TMode1",                "Memory", 0xFFFD80, 2, base=16, bitRange=12-13
+sfr = "VTU_MODE.Trun2",                 "Memory", 0xFFFD80, 2, base=16, bitRange=14
+sfr = "VTU_MODE.Trun1",                 "Memory", 0xFFFD80, 2, base=16, bitRange=15
+
+sfr = "VTU_IO1CTL",                     "Memory", 0xFFFD82, 2, base=16
+sfr = "VTU_IO1CTL.P4Pol",               "Memory", 0xFFFD82, 2, base=16, bitRange=0
+sfr = "VTU_IO1CTL.C4Edg",               "Memory", 0xFFFD82, 2, base=16, bitRange=1-3
+sfr = "VTU_IO1CTL.P3Pol",               "Memory", 0xFFFD82, 2, base=16, bitRange=4
+sfr = "VTU_IO1CTL.C3Edg",               "Memory", 0xFFFD82, 2, base=16, bitRange=5-7
+sfr = "VTU_IO1CTL.reserved",            "Memory", 0xFFFD82, 2, base=16, bitRange=8-15
+
+sfr = "VTU_IO2CTL",                     "Memory", 0xFFFD84, 2, base=16
+sfr = "VTU_IO2CTL.reserved",            "Memory", 0xFFFD84, 2, base=16, bitRange=0-11
+sfr = "VTU_IO2CTL.P5Pol",               "Memory", 0xFFFD84, 2, base=16, bitRange=12
+sfr = "VTU_IO2CTL.C5Edg",               "Memory", 0xFFFD84, 2, base=16, bitRange=13-15
+
+sfr = "VTU_INTCTL",                     "Memory", 0xFFFD86, 2, base=16
+sfr = "VTU_INTCTL.I4Den",               "Memory", 0xFFFD86, 2, base=16, bitRange=0
+sfr = "VTU_INTCTL.I4Cen",               "Memory", 0xFFFD86, 2, base=16, bitRange=1
+sfr = "VTU_INTCTL.I4Ben",               "Memory", 0xFFFD86, 2, base=16, bitRange=2
+sfr = "VTU_INTCTL.I4Aen",               "Memory", 0xFFFD86, 2, base=16, bitRange=3
+sfr = "VTU_INTCTL.I3Den",               "Memory", 0xFFFD86, 2, base=16, bitRange=4
+sfr = "VTU_INTCTL.I3Cen",               "Memory", 0xFFFD86, 2, base=16, bitRange=5
+sfr = "VTU_INTCTL.I3Ben",               "Memory", 0xFFFD86, 2, base=16, bitRange=6
+sfr = "VTU_INTCTL.I3Aen",               "Memory", 0xFFFD86, 2, base=16, bitRange=7
+sfr = "VTU_INTCTL.I2Den",               "Memory", 0xFFFD86, 2, base=16, bitRange=8
+sfr = "VTU_INTCTL.I2Cen",               "Memory", 0xFFFD86, 2, base=16, bitRange=9
+sfr = "VTU_INTCTL.I2Ben",               "Memory", 0xFFFD86, 2, base=16, bitRange=10
+sfr = "VTU_INTCTL.I2Aen",               "Memory", 0xFFFD86, 2, base=16, bitRange=11
+sfr = "VTU_INTCTL.I1Den",               "Memory", 0xFFFD86, 2, base=16, bitRange=12
+sfr = "VTU_INTCTL.I1Cen",               "Memory", 0xFFFD86, 2, base=16, bitRange=13
+sfr = "VTU_INTCTL.I1Ben",               "Memory", 0xFFFD86, 2, base=16, bitRange=14
+sfr = "VTU_INTCTL.I1Aen",               "Memory", 0xFFFD86, 2, base=16, bitRange=15
+
+sfr = "VTU_INTPND",                     "Memory", 0xFFFD88, 2, base=16
+sfr = "VTU_INTPND.I4Dpd",               "Memory", 0xFFFD88, 2, base=16, bitRange=0
+sfr = "VTU_INTPND.I4Cpd",               "Memory", 0xFFFD88, 2, base=16, bitRange=1
+sfr = "VTU_INTPND.I4Bpd",               "Memory", 0xFFFD88, 2, base=16, bitRange=2
+sfr = "VTU_INTPND.I4Apd",               "Memory", 0xFFFD88, 2, base=16, bitRange=3
+sfr = "VTU_INTPND.I3Dpd",               "Memory", 0xFFFD88, 2, base=16, bitRange=4
+sfr = "VTU_INTPND.I3Cpd",               "Memory", 0xFFFD88, 2, base=16, bitRange=5
+sfr = "VTU_INTPND.I3Bpd",               "Memory", 0xFFFD88, 2, base=16, bitRange=6
+sfr = "VTU_INTPND.I3Apd",               "Memory", 0xFFFD88, 2, base=16, bitRange=7
+sfr = "VTU_INTPND.I2Dpd",               "Memory", 0xFFFD88, 2, base=16, bitRange=8
+sfr = "VTU_INTPND.I2Cpd",               "Memory", 0xFFFD88, 2, base=16, bitRange=9
+sfr = "VTU_INTPND.I2Bpd",               "Memory", 0xFFFD88, 2, base=16, bitRange=10
+sfr = "VTU_INTPND.I2Apd",               "Memory", 0xFFFD88, 2, base=16, bitRange=11
+sfr = "VTU_INTPND.I1Dpd",               "Memory", 0xFFFD88, 2, base=16, bitRange=12
+sfr = "VTU_INTPND.I1Cpd",               "Memory", 0xFFFD88, 2, base=16, bitRange=13
+sfr = "VTU_INTPND.I1Bpd",               "Memory", 0xFFFD88, 2, base=16, bitRange=14
+sfr = "VTU_INTPND.I1Apd",               "Memory", 0xFFFD88, 2, base=16, bitRange=15
+
+sfr = "VTU_CLK1PS",                     "Memory", 0xFFFD8A, 2, base=16
+sfr = "VTU_CLK1PS.C2PrSc",              "Memory", 0xFFFD8A, 2, base=16, bitRange=0-7
+sfr = "VTU_CLK1PS.C1PrSc",              "Memory", 0xFFFD8A, 2, base=16, bitRange=8-15
+
+sfr = "VTU_COUNT1",                     "Memory", 0xFFFD8C, 2, base=16
+
+sfr = "VTU_PERCAP1",                    "Memory", 0xFFFD8E, 2, base=16
+
+sfr = "VTU_DTYCAP1",                    "Memory", 0xFFFD90, 2, base=16
+
+sfr = "VTU_COUNT2",                     "Memory", 0xFFFD92, 2, base=16
+
+sfr = "VTU_PERCAP2",                    "Memory", 0xFFFD94, 2, base=16
+
+sfr = "VTU_DTYCAP2",                    "Memory", 0xFFFD96, 2, base=16
+
+sfr = "VTU_CLK2PS",                     "Memory", 0xFFFD98, 2, base=16
+sfr = "VTU_CLK2PS.C4PrSc",              "Memory", 0xFFFD98, 2, base=16, bitRange=0-7
+sfr = "VTU_CLK2PS.C3PrSc",              "Memory", 0xFFFD98, 2, base=16, bitRange=8-15
+
+sfr = "VTU_COUNT3",                     "Memory", 0xFFFD9A, 2, base=16
+
+sfr = "VTU_PERCAP3",                    "Memory", 0xFFFD9C, 2, base=16
+
+sfr = "VTU_DTYCAP3",                    "Memory", 0xFFFD9E, 2, base=16
+
+sfr = "VTU_COUNT4",                     "Memory", 0xFFFDA0, 2, base=16
+
+sfr = "VTU_PERCAP4",                    "Memory", 0xFFFDA2, 2, base=16
+
+sfr = "VTU_DTYCAP4",                    "Memory", 0xFFFDA4, 2, base=16
+
+;; Multi input wakeup unit registers
+
+sfr = "WK_EDG",                         "Memory", 0xFFFEB0, 2, base=16
+sfr = "WK_EDG.WkEdgJpeg",               "Memory", 0xFFFEB0, 2, base=16, bitRange=0
+sfr = "WK_EDG.WkEdgVsncSen",            "Memory", 0xFFFEB0, 2, base=16, bitRange=2
+sfr = "WK_EDG.WkEdgVsncCp",             "Memory", 0xFFFEB0, 2, base=16, bitRange=3
+sfr = "WK_EDG.WkEdgGpio",               "Memory", 0xFFFEB0, 2, base=16, bitRange=9
+sfr = "WK_EDG.WkEdgMwire",              "Memory", 0xFFFEB0, 2, base=16, bitRange=10
+sfr = "WK_EDG.WkEdgRx",                 "Memory", 0xFFFEB0, 2, base=16, bitRange=11
+sfr = "WK_EDG.WkEdgCts",                "Memory", 0xFFFEB0, 2, base=16, bitRange=12
+sfr = "WK_EDG.USB",                     "Memory", 0xFFFEB0, 2, base=16, bitRange=13
+sfr = "WK_EDG.I2C",                     "Memory", 0xFFFEB0, 2, base=16, bitRange=14
+
+sfr = "WK_ENA",                         "Memory", 0xFFFEB2, 2, base=16
+sfr = "WK_ENA.EnWkJpeg",                "Memory", 0xFFFEB2, 2, base=16, bitRange=0
+sfr = "WK_ENA.EnWkVsncSen",             "Memory", 0xFFFEB2, 2, base=16, bitRange=2
+sfr = "WK_ENA.EnWkVsncCp",              "Memory", 0xFFFEB2, 2, base=16, bitRange=3
+sfr = "WK_ENA.EnWkGpio",                "Memory", 0xFFFEB2, 2, base=16, bitRange=9
+sfr = "WK_ENA.EnWkMwire",               "Memory", 0xFFFEB2, 2, base=16, bitRange=10
+sfr = "WK_ENA.EnWkgRx",                 "Memory", 0xFFFEB2, 2, base=16, bitRange=11
+sfr = "WK_ENA.EnWkCts",                 "Memory", 0xFFFEB2, 2, base=16, bitRange=12
+sfr = "WK_ENA.EnWkUsb",                 "Memory", 0xFFFEB2, 2, base=16, bitRange=13
+sfr = "WK_ENA.EnWkI2c",                 "Memory", 0xFFFEB2, 2, base=16, bitRange=14
+
+sfr = "WK_ICT1",                        "Memory", 0xFFFEB4, 2, base=16
+sfr = "WK_ICT1.WkIntrGpio",             "Memory", 0xFFFEB4, 2, base=16, bitRange=2-3
+sfr = "WK_ICT1.WkIntrMwire",            "Memory", 0xFFFEB4, 2, base=16, bitRange=4-5
+sfr = "WK_ICT1.WkIntrRx",               "Memory", 0xFFFEB4, 2, base=16, bitRange=6-7
+sfr = "WK_ICT1.WkIntrRts",              "Memory", 0xFFFEB4, 2, base=16, bitRange=8-9
+sfr = "WK_ICT1.WkIntrUsb",              "Memory", 0xFFFEB4, 2, base=16, bitRange=10-11
+sfr = "WK_ICT1.WkIntrIc2",              "Memory", 0xFFFEB4, 2, base=16, bitRange=12-13
+
+sfr = "WK_ICT2",                        "Memory", 0xFFFEB6, 2, base=16
+sfr = "WK_ICT2.WkIntrJpeg",             "Memory", 0xFFFEB6, 2, base=16, bitRange=0-1
+sfr = "WK_ICT2.WkIntrVsncSen",          "Memory", 0xFFFEB6, 2, base=16, bitRange=4-5
+sfr = "WK_ICT2.WkIntrVsncCp",           "Memory", 0xFFFEB6, 2, base=16, bitRange=6-7
+
+sfr = "WK_PND",                         "Memory", 0xFFFEB8, 2, base=16
+sfr = "WK_PND.WkPdJpeg",                "Memory", 0xFFFEB8, 2, base=16, bitRange=0
+sfr = "WK_PND.WkPdVsncSen",             "Memory", 0xFFFEB8, 2, base=16, bitRange=2
+sfr = "WK_PND.WkPdVsncCp",              "Memory", 0xFFFEB8, 2, base=16, bitRange=3
+sfr = "WK_PND.WkPdGpio",                "Memory", 0xFFFEB8, 2, base=16, bitRange=9
+sfr = "WK_PND.WkPdMwire",               "Memory", 0xFFFEB8, 2, base=16, bitRange=10
+sfr = "WK_PND.WkPdgRx",                 "Memory", 0xFFFEB8, 2, base=16, bitRange=11
+sfr = "WK_PND.WkPdCts",                 "Memory", 0xFFFEB8, 2, base=16, bitRange=12
+sfr = "WK_PND.WkPdUsb",                 "Memory", 0xFFFEB8, 2, base=16, bitRange=13
+sfr = "WK_PND.WkPdI2c",                 "Memory", 0xFFFEB8, 2, base=16, bitRange=14
+sfr = "WK_PND.WkPdInt",                 "Memory", 0xFFFEB8, 2, base=16, bitRange=15
+
+sfr = "WK_PCL",                         "Memory", 0xFFFEBA, 2, base=16
+sfr = "WK_PCL.WkClJpeg",                "Memory", 0xFFFEBA, 2, base=16, bitRange=0
+sfr = "WK_PCL.WkClVsncSen",             "Memory", 0xFFFEBA, 2, base=16, bitRange=2
+sfr = "WK_PCL.WkClVsncCp",              "Memory", 0xFFFEBA, 2, base=16, bitRange=3
+sfr = "WK_PCL.WkClGpio",                "Memory", 0xFFFEBA, 2, base=16, bitRange=9
+sfr = "WK_PCL.WkClMwire",               "Memory", 0xFFFEBA, 2, base=16, bitRange=10
+sfr = "WK_PCL.WkClgRx",                 "Memory", 0xFFFEBA, 2, base=16, bitRange=11
+sfr = "WK_PCL.WkClCts",                 "Memory", 0xFFFEBA, 2, base=16, bitRange=12
+sfr = "WK_PCL.WkClUsb",                 "Memory", 0xFFFEBA, 2, base=16, bitRange=13
+sfr = "WK_PCL.WkClI2c",                 "Memory", 0xFFFEBA, 2, base=16, bitRange=14
+
+sfr = "WK_IENA",                        "Memory", 0xFFFEBC, 2, base=16
+sfr = "WK_IENA.WkIenJpeg",              "Memory", 0xFFFEBC, 2, base=16, bitRange=0
+sfr = "WK_IENA.WkIenVsncSen",           "Memory", 0xFFFEBC, 2, base=16, bitRange=2
+sfr = "WK_IENA.WkIenVsncCp",            "Memory", 0xFFFEBC, 2, base=16, bitRange=3
+sfr = "WK_IENA.WkIenGpio",              "Memory", 0xFFFEBC, 2, base=16, bitRange=9
+sfr = "WK_IENA.WkIenMwire",             "Memory", 0xFFFEBC, 2, base=16, bitRange=10
+sfr = "WK_IENA.WkIengRx",               "Memory", 0xFFFEBC, 2, base=16, bitRange=11
+sfr = "WK_IENA.WkIenCts",               "Memory", 0xFFFEBC, 2, base=16, bitRange=12
+sfr = "WK_IENA.WkIenUsb",               "Memory", 0xFFFEBC, 2, base=16, bitRange=13
+sfr = "WK_IENA.WkIenI2cm",              "Memory", 0xFFFEBC, 2, base=16, bitRange=14
+
+;; GPIO port alternate function registers
+
+sfr = "GPIO_ALT",                       "Memory", 0xFFFEC0, 2, base=16
+sfr = "GPIO_ALT.Alt15",                 "Memory", 0xFFFEC0, 2, base=16, bitRange=0
+sfr = "GPIO_ALT.Alt14",                 "Memory", 0xFFFEC0, 2, base=16, bitRange=1
+sfr = "GPIO_ALT.Alt13",                 "Memory", 0xFFFEC0, 2, base=16, bitRange=2
+sfr = "GPIO_ALT.Alt12",                 "Memory", 0xFFFEC0, 2, base=16, bitRange=3
+sfr = "GPIO_ALT.Alt11",                 "Memory", 0xFFFEC0, 2, base=16, bitRange=4
+sfr = "GPIO_ALT.Alt10",                 "Memory", 0xFFFEC0, 2, base=16, bitRange=5
+sfr = "GPIO_ALT.Alt9",                  "Memory", 0xFFFEC0, 2, base=16, bitRange=6
+sfr = "GPIO_ALT.Alt8",                  "Memory", 0xFFFEC0, 2, base=16, bitRange=7
+sfr = "GPIO_ALT.Alt7",                  "Memory", 0xFFFEC0, 2, base=16, bitRange=8
+sfr = "GPIO_ALT.Alt6",                  "Memory", 0xFFFEC0, 2, base=16, bitRange=9
+sfr = "GPIO_ALT.Alt5",                  "Memory", 0xFFFEC0, 2, base=16, bitRange=10
+sfr = "GPIO_ALT.Alt4",                  "Memory", 0xFFFEC0, 2, base=16, bitRange=11
+sfr = "GPIO_ALT.Alt3",                  "Memory", 0xFFFEC0, 2, base=16, bitRange=12
+sfr = "GPIO_ALT.Alt2",                  "Memory", 0xFFFEC0, 2, base=16, bitRange=13
+sfr = "GPIO_ALT.Alt1",                  "Memory", 0xFFFEC0, 2, base=16, bitRange=14
+sfr = "GPIO_ALT.Alt0",                  "Memory", 0xFFFEC0, 2, base=16, bitRange=15
+
+sfr = "GPIO_PADIR",                     "Memory", 0xFFFEC2, 2, base=16
+sfr = "GPIO_PADIR.Dir15",               "Memory", 0xFFFEC2, 2, base=16, bitRange=0
+sfr = "GPIO_PADIR.Dir14",               "Memory", 0xFFFEC2, 2, base=16, bitRange=1
+sfr = "GPIO_PADIR.Dir13",               "Memory", 0xFFFEC2, 2, base=16, bitRange=2
+sfr = "GPIO_PADIR.Dir12",               "Memory", 0xFFFEC2, 2, base=16, bitRange=3
+sfr = "GPIO_PADIR.Dir11",               "Memory", 0xFFFEC2, 2, base=16, bitRange=4
+sfr = "GPIO_PADIR.Dir10",               "Memory", 0xFFFEC2, 2, base=16, bitRange=5
+sfr = "GPIO_PADIR.Dir9",                "Memory", 0xFFFEC2, 2, base=16, bitRange=6
+sfr = "GPIO_PADIR.Dir8",                "Memory", 0xFFFEC2, 2, base=16, bitRange=7
+sfr = "GPIO_PADIR.Dir7",                "Memory", 0xFFFEC2, 2, base=16, bitRange=8
+sfr = "GPIO_PADIR.Dir6",                "Memory", 0xFFFEC2, 2, base=16, bitRange=9
+sfr = "GPIO_PADIR.Dir5",                "Memory", 0xFFFEC2, 2, base=16, bitRange=10
+sfr = "GPIO_PADIR.Dir4",                "Memory", 0xFFFEC2, 2, base=16, bitRange=11
+sfr = "GPIO_PADIR.Dir3",                "Memory", 0xFFFEC2, 2, base=16, bitRange=12
+sfr = "GPIO_PADIR.Dir2",                "Memory", 0xFFFEC2, 2, base=16, bitRange=13
+sfr = "GPIO_PADIR.Dir1",                "Memory", 0xFFFEC2, 2, base=16, bitRange=14
+sfr = "GPIO_PADIR.Dir0",                "Memory", 0xFFFEC2, 2, base=16, bitRange=15
+
+sfr = "GPIO_PADIN",                     "Memory", 0xFFFEC4, 2, base=16
+sfr = "GPIO_PADIN.Din15",               "Memory", 0xFFFEC4, 2, base=16, bitRange=0
+sfr = "GPIO_PADIN.Din14",               "Memory", 0xFFFEC4, 2, base=16, bitRange=1
+sfr = "GPIO_PADIN.Din13",               "Memory", 0xFFFEC4, 2, base=16, bitRange=2
+sfr = "GPIO_PADIN.Din12",               "Memory", 0xFFFEC4, 2, base=16, bitRange=3
+sfr = "GPIO_PADIN.Din11",               "Memory", 0xFFFEC4, 2, base=16, bitRange=4
+sfr = "GPIO_PADIN.Din10",               "Memory", 0xFFFEC4, 2, base=16, bitRange=5
+sfr = "GPIO_PADIN.Din9",                "Memory", 0xFFFEC4, 2, base=16, bitRange=6
+sfr = "GPIO_PADIN.Din8",                "Memory", 0xFFFEC4, 2, base=16, bitRange=7
+sfr = "GPIO_PADIN.Din7",                "Memory", 0xFFFEC4, 2, base=16, bitRange=8
+sfr = "GPIO_PADIN.Din6",                "Memory", 0xFFFEC4, 2, base=16, bitRange=9
+sfr = "GPIO_PADIN.Din5",                "Memory", 0xFFFEC4, 2, base=16, bitRange=10
+sfr = "GPIO_PADIN.Din4",                "Memory", 0xFFFEC4, 2, base=16, bitRange=11
+sfr = "GPIO_PADIN.Din3",                "Memory", 0xFFFEC4, 2, base=16, bitRange=12
+sfr = "GPIO_PADIN.Din2",                "Memory", 0xFFFEC4, 2, base=16, bitRange=13
+sfr = "GPIO_PADIN.Din1",                "Memory", 0xFFFEC4, 2, base=16, bitRange=14
+sfr = "GPIO_PADIN.Din0",                "Memory", 0xFFFEC4, 2, base=16, bitRange=15
+
+sfr = "GPIO_PADOUT",                    "Memory", 0xFFFEC2, 2, base=16
+sfr = "GPIO_PADOUT.DOut15",             "Memory", 0xFFFEC2, 2, base=16, bitRange=0
+sfr = "GPIO_PADOUT.DOut14",             "Memory", 0xFFFEC2, 2, base=16, bitRange=1
+sfr = "GPIO_PADOUT.DOut13",             "Memory", 0xFFFEC2, 2, base=16, bitRange=2
+sfr = "GPIO_PADOUT.DOut12",             "Memory", 0xFFFEC2, 2, base=16, bitRange=3
+sfr = "GPIO_PADOUT.DOut11",             "Memory", 0xFFFEC2, 2, base=16, bitRange=4
+sfr = "GPIO_PADOUT.DOut10",             "Memory", 0xFFFEC2, 2, base=16, bitRange=5
+sfr = "GPIO_PADOUT.DOut9",              "Memory", 0xFFFEC2, 2, base=16, bitRange=6
+sfr = "GPIO_PADOUT.DOut8",              "Memory", 0xFFFEC2, 2, base=16, bitRange=7
+sfr = "GPIO_PADOUT.DOut7",              "Memory", 0xFFFEC2, 2, base=16, bitRange=8
+sfr = "GPIO_PADOUT.DOut6",              "Memory", 0xFFFEC2, 2, base=16, bitRange=9
+sfr = "GPIO_PADOUT.DOut5",              "Memory", 0xFFFEC2, 2, base=16, bitRange=10
+sfr = "GPIO_PADOUT.DOut4",              "Memory", 0xFFFEC2, 2, base=16, bitRange=11
+sfr = "GPIO_PADOUT.DOut3",              "Memory", 0xFFFEC2, 2, base=16, bitRange=12
+sfr = "GPIO_PADOUT.DOut2",              "Memory", 0xFFFEC2, 2, base=16, bitRange=13
+sfr = "GPIO_PADOUT.DOut1",              "Memory", 0xFFFEC2, 2, base=16, bitRange=14
+sfr = "GPIO_PADOUT.DOut0",              "Memory", 0xFFFEC2, 2, base=16, bitRange=15
+
+sfr = "GPIO_ALTS",                      "Memory", 0xFFFEC2, 2, base=16
+sfr = "GPIO_ALTS.Alts14",               "Memory", 0xFFFEC2, 2, base=16, bitRange=1
+sfr = "GPIO_ALTS.Alts12",               "Memory", 0xFFFEC2, 2, base=16, bitRange=2
+sfr = "GPIO_ALTS.Alts4",                "Memory", 0xFFFEC2, 2, base=16, bitRange=11
+sfr = "GPIO_ALTS.Alts3",                "Memory", 0xFFFEC2, 2, base=16, bitRange=12
+sfr = "GPIO_ALTS.Alts2",                "Memory", 0xFFFEC2, 2, base=16, bitRange=13
+sfr = "GPIO_ALTS.Alts1",                "Memory", 0xFFFEC2, 2, base=16, bitRange=14
+sfr = "GPIO_ALTS.Alts0",                "Memory", 0xFFFEC2, 2, base=16, bitRange=15
+
+sfr = "GPIO_IEN",                       "Memory", 0xFFFECE, 2, base=16
+
+;; USART registers
+
+sfr = "USART_TBUF",                     "Memory", 0xFFFEE0, 1, base=16
+
+sfr = "USART_RBUF",                     "Memory", 0xFFFEE2, 1, base=16
+
+sfr = "USART_ICTRL",                    "Memory", 0xFFFEE4, 1, base=16
+sfr = "USART_ICTRL.UnEei",              "Memory", 0xFFFEE4, 1, base=16, bitRange=0
+sfr = "USART_ICTRL.UnEril",             "Memory", 0xFFFEE4, 1, base=16, bitRange=1
+sfr = "USART_ICTRL.UnEti",              "Memory", 0xFFFEE4, 1, base=16, bitRange=2
+sfr = "USART_ICTRL.UnEfci",             "Memory", 0xFFFEE4, 1, base=16, bitRange=3
+sfr = "USART_ICTRL.UnCts",              "Memory", 0xFFFEE4, 1, base=16, bitRange=4
+sfr = "USART_ICTRL.UnDcts",             "Memory", 0xFFFEE4, 1, base=16, bitRange=5
+sfr = "USART_ICTRL.UnRbf",              "Memory", 0xFFFEE4, 1, base=16, bitRange=6
+sfr = "USART_ICTRL.UnTbe",              "Memory", 0xFFFEE4, 1, base=16, bitRange=7
+
+sfr = "USART_STAT",                     "Memory", 0xFFFEE6, 1, base=16
+sfr = "USART_STAT.reserved",            "Memory", 0xFFFEE6, 1, base=16, bitRange=0
+sfr = "USART_STAT.UxXmip",              "Memory", 0xFFFEE6, 1, base=16, bitRange=1
+sfr = "USART_STAT.UnRb9",               "Memory", 0xFFFEE6, 1, base=16, bitRange=2
+sfr = "USART_STAT.UnBkd",               "Memory", 0xFFFEE6, 1, base=16, bitRange=3
+sfr = "USART_STAT.UnErr",               "Memory", 0xFFFEE6, 1, base=16, bitRange=4
+sfr = "USART_STAT.UnDoe",               "Memory", 0xFFFEE6, 1, base=16, bitRange=5
+sfr = "USART_STAT.UnFe",                "Memory", 0xFFFEE6, 1, base=16, bitRange=6
+sfr = "USART_STAT.UnPe",                "Memory", 0xFFFEE6, 1, base=16, bitRange=7
+
+sfr = "USART_FRS",                      "Memory", 0xFFFEE8, 1, base=16
+sfr = "USART_FRS.reserved",             "Memory", 0xFFFEE8, 1, base=16, bitRange=0
+sfr = "USART_FRS.UnPen",                "Memory", 0xFFFEE8, 1, base=16, bitRange=1
+sfr = "USART_FRS.UnPsel",               "Memory", 0xFFFEE8, 1, base=16, bitRange=2-3
+sfr = "USART_FRS.UnXb9",                "Memory", 0xFFFEE8, 1, base=16, bitRange=4
+sfr = "USART_FRS.UnStp",                "Memory", 0xFFFEE8, 1, base=16, bitRange=5
+sfr = "USART_FRS.UnChar",               "Memory", 0xFFFEE8, 1, base=16, bitRange=6-7
+
+sfr = "USART_MDSL",                     "Memory", 0xFFFEEA, 1, base=16
+sfr = "USART_MDSL.UnRts",               "Memory", 0xFFFEEA, 1, base=16, bitRange=0
+sfr = "USART_MDSL.UnFce",               "Memory", 0xFFFEEA, 1, base=16, bitRange=1
+sfr = "USART_MDSL.UnErdl",              "Memory", 0xFFFEEA, 1, base=16, bitRange=2
+sfr = "USART_MDSL.UnEtd",               "Memory", 0xFFFEEA, 1, base=16, bitRange=3
+sfr = "USART_MDSL.UnCks",               "Memory", 0xFFFEEA, 1, base=16, bitRange=4
+sfr = "USART_MDSL.UnBrk",               "Memory", 0xFFFEEA, 1, base=16, bitRange=5
+sfr = "USART_MDSL.UnAtn",               "Memory", 0xFFFEEA, 1, base=16, bitRange=6
+sfr = "USART_MDSL.UnMod",               "Memory", 0xFFFEEA, 1, base=16, bitRange=7
+
+sfr = "USART_BAUD",                     "Memory", 0xFFFEEC, 1, base=16
+
+sfr = "USART_PSR",                      "Memory", 0xFFFEEE, 1, base=16
+sfr = "USART_PSR.UnPcs",                "Memory", 0xFFFEEE, 1, base=16, bitRange=0-4
+sfr = "USART_PSR.UnDiv",                "Memory", 0xFFFEEE, 1, base=16, bitRange=5-7
+
+sfr = "USART_OVR",                      "Memory", 0xFFFEF0, 1, base=16
+sfr = "USART_OVR.reserved",             "Memory", 0xFFFEF0, 1, base=16, bitRange=0-3
+sfr = "USART_OVR.UnOvsr",               "Memory", 0xFFFEF0, 1, base=16, bitRange=4-7
+
+sfr = "USART_MDSL2",                    "Memory", 0xFFFEF2, 1, base=16
+
+sfr = "USART_SPOS",                     "Memory", 0xFFFEF4, 1, base=16
+
+[SfrReset]
+;; Syntax: Reset[Counter] = Address Size(in bytes) InitValue
+
+;; Double buffered video processor registers
+Reset0 = 0xFFE002 1 128 
+Reset1 = 0xFFE004 1 32 
+Reset2 = 0xFFE006 1 128 
+Reset3 = 0xFFE008 1 64 
+Reset4 = 0xFFE00A 1 0 
+Reset5 = 0xFFE00C 1 0 
+Reset6 = 0xFFE00E 1 0 
+Reset7 = 0xFFE010 1 64 
+Reset8 = 0xFFE012 1 0 
+Reset9 = 0xFFE014 1 0 
+Reset10 = 0xFFE016 1 0 
+Reset11 = 0xFFE018 1 64 
+Reset12 = 0xFFE01A 1 0 
+Reset13 = 0xFFE01C 1 0 
+Reset14 = 0xFFE01E 1 0 
+Reset15 = 0xFFE020 1 32 
+Reset16 = 0xFFE06E 1 7 
+Reset17 = 0xFFE070 1 21 
+Reset18 = 0xFFE072 1 51 
+Reset19 = 0xFFE074 1 95 
+Reset20 = 0xFFE076 1 165 
+Reset21 = 0xFFE078 1 4 
+Reset22 = 0xFFE07A 1 82 
+Reset23 = 0xFFE07C 1 48 
+Reset24 = 0xFFE07E 1 32 
+Reset25 = 0xFFE080 1 23 
+Reset26 = 0xFFE082 1 18 
+Reset27 = 0xFFE084 1 0 
+Reset28 = 0xFFE086 1 11 
+Reset29 = 0xFFE088 1 33 
+Reset30 = 0xFFE08A 1 59 
+Reset31 = 0xFFE08C 1 86 
+Reset32 = 0xFFE08E 1 111 
+Reset33 = 0xFFE096 1 37 
+Reset34 = 0xFFE098 1 32 
+Reset35 = 0xFFE09A 1 32 
+Reset36 = 0xFFE09E 1 0 
+
+;; Pre-processor registers
+Reset37 = 0xFFE0E0 1 20 
+Reset38 = 0xFFE0E2 1 30 
+Reset39 = 0xFFE0E4 1 40 
+Reset40 = 0xFFE0E6 1 136 
+Reset41 = 0xFFE0E8 1 136 
+Reset42 = 0xFFE0EA 1 136 
+Reset43 = 0xFFE0EC 1 30 
+Reset44 = 0xFFE0EE 1 46 
+Reset45 = 0xFFE0F0 1 204 
+Reset46 = 0xFFE0F2 1 0 
+Reset47 = 0xFFE0F4 1 30 
+Reset48 = 0xFFE0F6 1 204 
+Reset49 = 0xFFE0F8 1 0 
+Reset50 = 0xFFE0FA 1 0 
+Reset51 = 0xFFE0FC 1 0 
+Reset52 = 0xFFE0FE 1 0 
+Reset53 = 0xFFE100 1 0 
+Reset54 = 0xFFE102 1 32 
+Reset55 = 0xFFE104 1 32 
+Reset56 = 0xFFE106 1 32 
+Reset57 = 0xFFE108 1 32 
+Reset58 = 0xFFE10A 1 0 
+Reset59 = 0xFFE10C 1 0 
+Reset60 = 0xFFE10E 1 0 
+Reset61 = 0xFFE110 1 0 
+Reset62 = 0xFFE112 1 0 
+Reset63 = 0xFFE114 1 0 
+Reset64 = 0xFFE116 1 0 
+Reset65 = 0xFFE118 1 0 
+Reset66 = 0xFFE11A 1 0 
+Reset67 = 0xFFE11C 1 0 
+Reset68 = 0xFFE11E 1 0 
+Reset69 = 0xFFE120 1 0 
+Reset70 = 0xFFE122 1 0 
+Reset71 = 0xFFE124 1 0 
+Reset72 = 0xFFE126 1 0 
+Reset73 = 0xFFE128 1 0 
+Reset74 = 0xFFE12A 1 0 
+Reset75 = 0xFFE12C 1 0 
+Reset76 = 0xFFE12E 1 0 
+Reset77 = 0xFFE130 1 0 
+Reset78 = 0xFFE132 1 0 
+Reset79 = 0xFFE134 1 0 
+Reset80 = 0xFFE136 1 0 
+Reset81 = 0xFFE138 1 0 
+Reset82 = 0xFFE13A 1 0 
+Reset83 = 0xFFE13C 1 0 
+Reset84 = 0xFFE13E 1 0 
+Reset85 = 0xFFE140 1 0 
+Reset86 = 0xFFE142 1 0 
+Reset87 = 0xFFE144 1 0 
+Reset88 = 0xFFE146 1 0 
+Reset89 = 0xFFE148 1 0 
+Reset90 = 0xFFE14A 1 0 
+Reset91 = 0xFFE14C 1 0 
+Reset92 = 0xFFE14E 1 0 
+Reset93 = 0xFFE150 1 0 
+Reset94 = 0xFFE152 1 0 
+Reset95 = 0xFFE154 1 0 
+Reset96 = 0xFFE156 1 0 
+Reset97 = 0xFFE158 1 0 
+Reset98 = 0xFFE15A 1 0 
+Reset99 = 0xFFE15C 1 0 
+Reset100 = 0xFFE15E 1 0 
+Reset101 = 0xFFE160 1 0 
+Reset102 = 0xFFE162 1 0 
+Reset103 = 0xFFE164 1 0 
+Reset104 = 0xFFE166 1 0 
+Reset105 = 0xFFE168 1 0 
+Reset106 = 0xFFE16A 1 0 
+Reset107 = 0xFFE16C 1 0 
+Reset108 = 0xFFE16E 1 0 
+Reset109 = 0xFFE172 1 0 
+Reset110 = 0xFFE174 1 0 
+Reset111 = 0xFFE176 1 0 
+Reset112 = 0xFFE178 1 0 
+Reset113 = 0xFFE17A 1 0 
+Reset114 = 0xFFE17C 1 0 
+Reset115 = 0xFFE17E 1 0 
+Reset116 = 0xFFE420 1 136 
+Reset117 = 0xFFE586 1 136 
+Reset118 = 0xFFE59E 2 0 
+Reset119 = 0xFFE5A0 2 0 
+Reset120 = 0xFFE5A2 2 0 
+Reset121 = 0xFFE5A4 2 0 
+Reset122 = 0xFFE5A6 2 0 
+Reset123 = 0xFFE5A8 2 0 
+Reset124 = 0xFFE5AA 2 0 
+Reset125 = 0xFFE5AC 2 0 
+Reset126 = 0xFFE5AE 2 0 
+Reset127 = 0xFFE5B0 2 0 
+Reset128 = 0xFFE5B2 1 0 
+Reset129 = 0xFFE5B4 2 0 
+Reset130 = 0xFFE5B6 1 0 
+Reset131 = 0xFFE5B8 2 0 
+Reset132 = 0xFFE5BA 1 0 
+Reset133 = 0xFFE5BC 2 0 
+Reset134 = 0xFFE5BE 1 0 
+
+;; Direct access video processor registers
+Reset135 = 0xFFE1B8 1 0 
+Reset136 = 0xFFE400 1 0 
+Reset137 = 0xFFE406 1 0 
+Reset138 = 0xFFE408 1 64 
+Reset139 = 0xFFE40A 1 4 
+Reset140 = 0xFFE40C 1 1 
+Reset141 = 0xFFE40E 1 64 
+Reset142 = 0xFFE410 1 64 
+Reset143 = 0xFFE41A 1 0 
+
+;; JPEG encoder registers
+Reset144 = 0xFE0700 2 0 
+Reset145 = 0xFE0702 2 0 
+Reset146 = 0xFE0704 2 0 
+Reset147 = 0xFE0706 2 0 
+Reset148 = 0xFE0708 2 0 
+Reset149 = 0xFE070A 2 0 
+Reset150 = 0xFE070C 2 0 
+Reset151 = 0xFE070E 2 0 
+Reset152 = 0xFE0710 2 0 
+Reset153 = 0xFE0712 2 0 
+Reset154 = 0xFE0714 2 0 
+Reset155 = 0xFE0716 2 0 
+Reset156 = 0xFE0718 2 0 
+Reset157 = 0xFE071A 2 0 
+Reset158 = 0xFE071C 2 0 
+Reset159 = 0xFE071E 2 0 
+Reset160 = 0xFE0722 2 0 
+Reset161 = 0xFE0724 2 0 
+Reset162 = 0xFE0740 2 0 
+Reset163 = 0xFE0742 2 0 
+Reset164 = 0xFE0744 2 0 
+Reset165 = 0xFE0746 2 0 
+Reset166 = 0xFE0748 2 0 
+Reset167 = 0xFE074A 2 0 
+Reset168 = 0xFE0750 2 0 
+Reset169 = 0xFE0752 2 0 
+Reset170 = 0xFE0754 2 0 
+Reset171 = 0xFE0756 2 0 
+Reset172 = 0xFE0758 2 0 
+Reset173 = 0xFE0758 2 0 
+Reset174 = 0xFE0760 2 1 
+Reset175 = 0xFE0762 2 1695 
+Reset176 = 0xFE0770 2 1 
+Reset177 = 0xFE0772 2 1695 
+
+;; DMA registers
+Reset178 = 0xFFF900 2 0 
+Reset179 = 0xFFF902 2 0 
+Reset180 = 0xFFF904 2 0 
+Reset181 = 0xFFF906 2 0 
+Reset182 = 0xFFF908 2 0 
+Reset183 = 0xFFF90A 2 0 
+Reset184 = 0xFFF90C 2 0 
+Reset185 = 0xFFF90C 2 0 
+Reset186 = 0xFFF90E 2 0 
+Reset187 = 0xFFF914 2 0 
+Reset188 = 0xFFF91C 2 0 
+Reset189 = 0xFFF91E 1 0 
+Reset190 = 0xFFF920 2 0 
+Reset191 = 0xFFF922 2 0 
+Reset192 = 0xFFF924 2 0 
+Reset193 = 0xFFF926 2 0 
+Reset194 = 0xFFF928 2 0 
+Reset195 = 0xFFF92A 2 0 
+Reset196 = 0xFFF92C 2 0 
+Reset197 = 0xFFF92E 2 0 
+Reset198 = 0xFFF930 2 0 
+Reset199 = 0xFFF934 2 0 
+Reset200 = 0xFFF93C 2 0 
+Reset201 = 0xFFF93E 1 0 
+Reset202 = 0xFFF940 2 0 
+Reset203 = 0xFFF942 2 0 
+Reset204 = 0xFFF944 2 0 
+Reset205 = 0xFFF946 2 0 
+Reset206 = 0xFFF948 2 0 
+Reset207 = 0xFFF94A 2 0 
+Reset208 = 0xFFF94C 2 0 
+Reset209 = 0xFFF94E 2 0 
+Reset210 = 0xFFF950 2 0 
+Reset211 = 0xFFF954 2 0 
+Reset212 = 0xFFF95C 2 0 
+Reset213 = 0xFFF95E 1 0 
+Reset214 = 0xFFF960 2 0 
+Reset215 = 0xFFF962 2 0 
+Reset216 = 0xFFF964 2 0 
+Reset217 = 0xFFF966 2 0 
+Reset218 = 0xFFF968 2 0 
+Reset219 = 0xFFF96A 2 0 
+Reset220 = 0xFFF96C 2 0 
+Reset221 = 0xFFF96E 2 0 
+Reset222 = 0xFFF970 2 0 
+Reset223 = 0xFFF974 2 0 
+Reset224 = 0xFFF97C 2 0 
+Reset225 = 0xFFF97E 1 0 
+Reset226 = 0xFFF980 2 0 
+Reset227 = 0xFFF982 2 0 
+Reset228 = 0xFFF984 2 0 
+Reset229 = 0xFFF986 2 0 
+Reset230 = 0xFFF988 2 0 
+Reset231 = 0xFFF98A 2 0 
+Reset232 = 0xFFF98C 2 0 
+Reset233 = 0xFFF98E 2 0 
+Reset234 = 0xFFF990 2 0 
+Reset235 = 0xFFF994 2 0 
+Reset236 = 0xFFF99C 2 0 
+Reset237 = 0xFFF99E 1 0 
+Reset238 = 0xFFF9A0 2 0 
+Reset239 = 0xFFF9A2 2 0 
+Reset240 = 0xFFF9A4 2 0 
+Reset241 = 0xFFF9A6 2 0 
+Reset242 = 0xFFF9A8 2 0 
+Reset243 = 0xFFF9AA 2 0 
+Reset244 = 0xFFF9AC 2 0 
+Reset245 = 0xFFF9AE 2 0 
+Reset246 = 0xFFF9B0 2 0 
+Reset247 = 0xFFF9B4 2 0 
+Reset248 = 0xFFF9BC 2 0 
+Reset249 = 0xFFF9BE 1 0 
+
+;; BUI registers
+Reset250 = 0xFFFA40 1 7 
+Reset251 = 0xFFFA42 2 1695 
+Reset252 = 0xFFFA44 2 7 
+Reset253 = 0xFFFA46 2 7 
+Reset254 = 0xFFFA48 2 7 
+
+;; USB node registers
+Reset255 = 0xFFFD00 1 0 
+Reset256 = 0xFFFD02 1 0 
+Reset257 = 0xFFFD04 1 144 
+Reset258 = 0xFFFD06 1 0 
+Reset259 = 0xFFFD08 1 0 
+Reset260 = 0xFFFD0A 1 0 
+Reset261 = 0xFFFD0C 1 0 
+Reset262 = 0xFFFD0E 1 0 
+Reset263 = 0xFFFD10 1 0 
+Reset264 = 0xFFFD12 1 0 
+Reset265 = 0xFFFD14 1 0 
+Reset266 = 0xFFFD16 1 0 
+Reset267 = 0xFFFD18 1 0 
+Reset268 = 0xFFFD1A 1 0 
+Reset269 = 0xFFFD1C 1 0 
+Reset270 = 0xFFFD1E 1 0 
+Reset271 = 0xFFFD20 1 0 
+Reset272 = 0xFFFD22 1 0 
+Reset273 = 0xFFFD24 1 192 
+Reset274 = 0xFFFD26 1 0 
+Reset275 = 0xFFFD28 1 0 
+Reset276 = 0xFFFD2A 1 0 
+Reset277 = 0xFFFD2C 1 0 
+Reset278 = 0xFFFD2E 1 0 
+Reset279 = 0xFFFD30 1 0 
+Reset280 = 0xFFFD32 1 0 
+Reset281 = 0xFFFD40 1 0 
+Reset282 = 0xFFFD42 1 0 
+Reset283 = 0xFFFD44 1 0 
+Reset284 = 0xFFFD46 1 0 
+Reset285 = 0xFFFD4A 1 0 
+Reset286 = 0xFFFD4C 1 0 
+Reset287 = 0xFFFD50 1 0 
+Reset288 = 0xFFFD52 1 0 
+Reset289 = 0xFFFD54 1 31 
+Reset290 = 0xFFFD56 1 31 
+Reset291 = 0xFFFD58 1 0 
+Reset292 = 0xFFFD5A 1 0 
+Reset293 = 0xFFFD5C 1 0 
+Reset294 = 0xFFFD5E 1 0 
+Reset295 = 0xFFFD60 1 0 
+Reset296 = 0xFFFD62 1 0 
+Reset297 = 0xFFFD64 1 31 
+Reset298 = 0xFFFD66 1 0 
+Reset299 = 0xFFFD68 1 0 
+Reset300 = 0xFFFD6A 1 0 
+Reset301 = 0xFFFD6C 1 0 
+Reset302 = 0xFFFD6E 1 0 
+Reset303 = 0xFFFD70 1 0 
+Reset304 = 0xFFFD72 1 0 
+Reset305 = 0xFFFD74 1 31 
+Reset306 = 0xFFFD76 1 0 
+Reset307 = 0xFFFD78 1 0 
+Reset308 = 0xFFFD7A 1 0 
+Reset309 = 0xFFFD7C 1 0 
+Reset310 = 0xFFFD7E 1 0 
+
+;; Interrupt controller registers
+Reset311 = 0xFFFE00 1 0 
+Reset312 = 0xFFFE0A 2 0 
+Reset313 = 0xFFFE0C 2 0 
+Reset314 = 0xFFFE0E 2 0 
+Reset315 = 0xFFFE10 2 0 
+Reset316 = 0xFFFE1A 2 0 
+Reset317 = 0xFFFE1C 2 0 
+Reset318 = 0xFFFE1E 2 0 
+
+;; MICROWIRE data registers
+Reset319 = 0xFFFE40 2 0 
+Reset320 = 0xFFFE42 2 0 
+Reset321 = 0xFFFE44 2 0 
+Reset322 = 0xFFFE46 2 0 
+Reset323 = 0xFFFE48 2 0 
+
+;; Access bus registers
+Reset324 = 0xFFFE50 1 0 
+Reset325 = 0xFFFE52 1 0 
+Reset326 = 0xFFFE54 1 0 
+Reset327 = 0xFFFE56 1 0 
+Reset328 = 0xFFFE58 1 0 
+Reset329 = 0xFFFE5A 1 0 
+Reset330 = 0xFFFE5C 1 0 
+Reset331 = 0xFFFE5E 1 0 
+
+;; Versatile timer registers
+Reset332 = 0xFFFD80 2 0 
+Reset333 = 0xFFFD82 2 0 
+Reset334 = 0xFFFD84 2 0 
+Reset335 = 0xFFFD86 2 0 
+Reset336 = 0xFFFD88 2 0 
+Reset337 = 0xFFFD8A 2 0 
+Reset338 = 0xFFFD8C 2 0 
+Reset339 = 0xFFFD8E 2 0 
+Reset340 = 0xFFFD90 2 0 
+Reset341 = 0xFFFD92 2 0 
+Reset342 = 0xFFFD94 2 0 
+Reset343 = 0xFFFD96 2 0 
+Reset344 = 0xFFFD98 2 0 
+Reset345 = 0xFFFD9A 2 0 
+Reset346 = 0xFFFD9C 2 0 
+Reset347 = 0xFFFD9E 2 0 
+Reset348 = 0xFFFDA0 2 0 
+Reset349 = 0xFFFDA2 2 0 
+Reset350 = 0xFFFDA4 2 0 
+
+;; Multi input wakeup unit registers
+Reset351 = 0xFFFEB0 2 0 
+Reset352 = 0xFFFEB2 2 0 
+Reset353 = 0xFFFEB4 2 0 
+Reset354 = 0xFFFEB6 2 0 
+Reset355 = 0xFFFEB8 2 0 
+Reset356 = 0xFFFEBA 2 0 
+Reset357 = 0xFFFEBC 2 0 
+
+;; GPIO port alternate function registers
+Reset358 = 0xFFFEC0 2 0 
+Reset359 = 0xFFFEC2 2 0 
+Reset360 = 0xFFFEC4 2 0 
+Reset361 = 0xFFFEC2 2 0 
+Reset362 = 0xFFFEC2 2 0 
+Reset363 = 0xFFFECE 2 0 
+
+;; USART registers
+Reset364 = 0xFFFEE0 1 0 
+Reset365 = 0xFFFEE2 1 0 
+Reset366 = 0xFFFEE4 1 1 
+Reset367 = 0xFFFEE6 1 0 
+Reset368 = 0xFFFEE8 1 0 
+Reset369 = 0xFFFEEA 1 0 
+Reset370 = 0xFFFEEC 1 0 
+Reset371 = 0xFFFEEE 1 0 
+Reset372 = 0xFFFEF0 1 0 
+Reset373 = 0xFFFEF2 1 0 
+Reset374 = 0xFFFEF4 1 0 
+
+
+;; SFR register groups
+
+[SfrGroupInfo] 
+group = "Double buffered video processor registers", "CP_MODE0", "CP_MODE1", "CP_EDGELIMIT", "CP_CCRED1", "CP_CCRED2"
+group = "Double buffered video processor registers", "CP_CCRED3", "CP_CCGREEN1", "CP_CCGREEN2", "CP_CCGREEN3", "CP_CCBLUE1"
+group = "Double buffered video processor registers", "CP_CCBLUE2", "CP_CCBLUE3", "CP_CCREDMSB", "CP_CCGREENMSB", "CP_CCBLUEMSB"
+group = "Double buffered video processor registers", "CP_EDGELIMITLSB", "CP_PWGAMBP1", "CP_PWGAMBP2", "CP_PWGAMBP3", "CP_PWGAMBP4"
+group = "Double buffered video processor registers", "CP_PWGAMBP5", "CP_PWGAMSLOPE1", "CP_PWGAMSLOPE2", "CP_PWGAMSLOPE3", "CP_PWGAMSLOPE4"
+group = "Double buffered video processor registers", "CP_PWGAMSLOPE5", "CP_PWGAMSLOPE6", "CP_PWGAMYINT1", "CP_PWGAMYINT2", "CP_PWGAMYINT3"
+group = "Double buffered video processor registers", "CP_PWGAMYINT4", "CP_PWGAMYINT5", "CP_PWGAMYINT6", "CP_SCALEMODE", "CP_YGAIN"
+group = "Double buffered video processor registers", "CP_CrGAIN", "CP_GAINLSB"
+ 
+group = "Pre-processor registers", "PP_ICAPMODE", "PP_ROWSKIP", "PP_COLSKIP", "PP_LSBSKIP", "PP_BLKCOLS"
+group = "Pre-processor registers", "PP_BLKROWS", "PP_IPWCOLSTART", "PP_IPWCOLEND", "PP_IPWCOLLSB", "PP_IPWROWSTART"
+group = "Pre-processor registers", "PP_IPWROWEND", "PP_IPWROWLSB", "PP_BRIGHTRED", "PP_BRIGHTGRNR", "PP_BRIGHTGRNB"
+group = "Pre-processor registers", "PP_BRIGHTBLUE", "PP_BRIGTLSB", "PP_REDGAIN", "PP_GRNRGAIN", "PP_GRNBGAIN"
+group = "Pre-processor registers", "PP_BLUEGAIN", "PP_GAINLSB", "PP_FRMSEQNUM", "PP_SKIPFRAME", "PP_STATCCU1CONFIG"
+group = "Pre-processor registers", "PP_ACCU1WINCONFIG", "PP_ACCU1THRESHOLD", "PP_STATACCU2CONFIG", "PP_ACCU2WINCONFIG", "PP_ACCU2THRESHOLD"
+group = "Pre-processor registers", "PP_STATACCU3CONFIG", "PP_ACCU3WINCONFIG", "PP_ACCU3THRESHOLD", "PP_STATACCU4CONFIG", "PP_ACCU4WINCONFIG"
+group = "Pre-processor registers", "PP_ACCU4THRESHOLD", "PP_SPREAD1CONFIG", "PP_SPREAD1WINCONFIG", "PP_SPREAD1THRESHOLD", "PP_SPREAD2CONFIG"
+group = "Pre-processor registers", "PP_SPREAD2WINCONFIG", "PP_SPREAD2THRESHOLD", "PP_SPREAD3CONFIG", "PP_SPREAD3WINCONFIG", "PP_SPREAD3THRESHOLD"
+group = "Pre-processor registers", "PP_SPREAD4CONFIG", "PP_SPREAD4WINCONFIG", "PP_SPREAD4THRESHOLD", "PP_STW1ROWSTART", "PP_STW1ROWEND"
+group = "Pre-processor registers", "PP_STW1ROWLSB", "PP_STW1COLSTART", "PP_STW1COLEND", "PP_STW1COLLSB", "PP_STW2ROWSTART"
+group = "Pre-processor registers", "PP_STW2ROWEND", "PP_STW2ROWLSB", "PP_STW2COLSTART", "PP_STW2COLEND", "PP_STW2COLLSB"
+group = "Pre-processor registers", "PP_STW3ROWSTART", "PP_STW3ROWEND", "PP_STW3ROWLSB", "PP_STW3COLSTART", "PP_STW3COLEND"
+group = "Pre-processor registers", "PP_STW3COLLSB", "PP_STW4ROWSTART", "PP_STW4ROWEND", "PP_STW4ROWLSB", "PP_STW4COLSTART"
+group = "Pre-processor registers", "PP_STW4COLEND", "PP_STW4COLLSB", "PP_DPIXCONFIG", "PP_DPIXTHRESH", "PP_DPIXNUM0"
+group = "Pre-processor registers", "PP_DPIXNUM1", "PP_DPIXROWADJUST", "PP_DPIXCOLADJUST", "PP_DPIXLSBADJUST", "PP_DPIXRAMCTRL"
+group = "Pre-processor registers", "PP_DPIXRAMSTAT", "PP_NUMBADPIX", "PP_ACCU1RES0", "PP_ACCU1RES1", "PP_ACCU2RES0"
+group = "Pre-processor registers", "PP_ACCU2RES1", "PP_ACCU3RES0", "PP_ACCU3RES1", "PP_ACCU4RES0", "PP_ACCU4RES1"
+group = "Pre-processor registers", "PP_SPREAD1RES0", "PP_SPREAD1RES1", "PP_SPREAD2RES0", "PP_SPREAD2RES1", "PP_SPREAD3RES0"
+group = "Pre-processor registers", "PP_SPREAD3RES1", "PP_SPREAD4RES0", "PP_SPREAD4RES1"
+ 
+group = "Direct access video processor registers", "SYS_SETCLK", "SYS_REGMODE", "SYS_IOCONFIG1", "SYS_PLLCONFIG0", "SYS_PLLCONFIG1"
+group = "Direct access video processor registers", "SYS_PLLCTRL", "SYS_ENCLKS", "SYS_CLKSEL", "SYS_TESTMODE"
+ 
+group = "JPEG encoder registers", "JPEG_CTRL0", "JPEG_MCUCFG0", "JPEG_MCUCFG1", "JPEG_MCUCFG2", "JPEG_MCUCFG3"
+group = "JPEG encoder registers", "JPEG_MCUCFG4", "JPEG_MCUCFG5", "JPEG_MCUCFG6", "JPEG_MCUCFG7", "JPEG_CTRL1"
+group = "JPEG encoder registers", "JPEG_VIDCFG", "JPEG_CIZL", "JPEG_CIZM", "JPEG_CIZH", "JPEG_SWRWP"
+group = "JPEG encoder registers", "JPEG_SWSTAT", "JPEG_INTC", "JPEG_INTS", "JPEG_BIUSTL", "JPEG_BIUSTH"
+group = "JPEG encoder registers", "JPEG_BIUENDL", "JPEG_BIUENDH", "JPEG_BIUSTAT", "JPEG_BIURB", "Th_BIUSTL"
+group = "JPEG encoder registers", "Th_BIUSTH", "Th_BIUENDL", "Th_BIUENDH", "Th_BIUSTAT", "Th_BIURB"
+group = "JPEG encoder registers", "JPEG_BIUCFG", "JPEG_STATIC", "Th_BIUCFG", "Th_STATIC"
+ 
+group = "DMA registers", "DMA_ADCA0L", "DMA_ADCA0H", "DMA_ADRA0L", "DMA_ADRA0H", "DMA_ADCB0L"
+group = "DMA registers", "DMA_ADCB0H", "DMA_ADRB0L", "DMA_ADRB0H", "DMA_BLTC0", "DMA_BLTR0"
+group = "DMA registers", "DMA_CNTL0", "DMA_STAT0", "DMA_ADCA1L", "DMA_ADCA1H", "DMA_ADRA1L"
+group = "DMA registers", "DMA_ADRA1H", "DMA_ADCB1L", "DMA_ADCB1H", "DMA_ADRB1H", "DMA_ADRB1L"
+group = "DMA registers", "DMA_BLTC1", "DMA_BLTR1", "DMA_CNTL1", "DMA_STAT1", "DMA_ADCA2L"
+group = "DMA registers", "DMA_ADCA2H", "DMA_ADRA2L", "DMA_ADRA2H", "DMA_ADCB2L", "DMA_ADCB2H"
+group = "DMA registers", "DMA_ADRB2L", "DMA_ADRB2H", "DMA_BLTC2", "DMA_BLTR2", "DMA_CNTL2"
+group = "DMA registers", "DMA_STAT2", "DMA_ADCA3L", "DMA_ADCA3H", "DMA_ADRA3L", "DMA_ADRA3H"
+group = "DMA registers", "DMA_ADCB3L", "DMA_ADCB3H", "DMA_ADRB3L", "DMA_ADRB3H", "DMA_BLTC3"
+group = "DMA registers", "DMA_BLTR3", "DMA_CNTL3", "DMA_STAT3", "DMA_ADCA4L", "DMA_ADCA4H"
+group = "DMA registers", "DMA_ADRA4L", "DMA_ADRA4H", "DMA_ADCB4L", "DMA_ADCB4H", "DMA_ADRB4L"
+group = "DMA registers", "DMA_ADRB4H", "DMA_BLTC4", "DMA_BLTR4", "DMA_CNTL4", "DMA_STAT4"
+group = "DMA registers", "DMA_ADCA5L", "DMA_ADCA5H", "DMA_ADRA5L", "DMA_ADRA5H", "DMA_ADCB5L"
+group = "DMA registers", "DMA_ADCB5H", "DMA_ADRB5L", "DMA_ADRB5H", "DMA_BLTC5", "DMA_BLTR5"
+group = "DMA registers", "DMA_CNTL5", "DMA_STAT5"
+ 
+group = "BUI registers", "BUI_BCFG", "BUI_IOCFG", "BUI_SZCFG0", "BUI_SZCFG1", "BUI_SZCFG2"
+group = "BUI registers"
+ 
+group = "USB node registers", "USB_MCNTRL", "XCVRDIAG", "USB_TCR", "USB_UTR", "USB_FAR"
+group = "USB node registers", "USB_NFSR", "USB_MAEV", "USB_MAMSK", "USB_ALTEV", "USB_ALTMSK"
+group = "USB node registers", "USB_TXEV", "USB_TXMSK", "USB_RXEV", "USB_RXMSK", "USB_NAKEV"
+group = "USB node registers", "USB_NAKMASK", "USB_FWEV", "USB_FWMSK", "USB_FNH", "USB_FNL"
+group = "USB node registers", "USB_DMACNTRL", "USB_DMAEV", "USB_DMAMSK", "USB_MIR", "USB_DMACNT"
+group = "USB node registers", "USB_DMAERR", "USB_EPCO", "USB_TXD0", "USB_TXS0", "USB_TXC0"
+group = "USB node registers", "USB_RXD0", "USB_RXS0", "USB_EPC1", "USB_TXD1", "USB_TXS1"
+group = "USB node registers", "USB_TXC1", "USB_EPC2", "USB_RXD1", "USB_RXS1", "USB_RXC1"
+group = "USB node registers", "USB_EPC3", "USB_TXD2", "USB_TXS2", "USB_TXC2", "USB_EPC4"
+group = "USB node registers", "USB_RXD2", "USB_RXS2", "USB_RXC2", "USB_EPC5", "USB_TXD3"
+group = "USB node registers", "USB_TXS3", "USB_TXC3", "USB_EPC6", "USB_RXD3", "USB_RXS3"
+group = "USB node registers", "USB_RXC3"
+ 
+group = "Interrupt controller registers", "ICU_IVCT", "ICU_ISTAT0", "ICU_ISTAT1", "ICU_IENA0", "ICU_IENA1"
+group = "Interrupt controller registers", "ICU_IDBG", "ICU_ITEST0", "ICU_ITEST1"
+ 
+group = "MICROWIRE data registers", "MW_DAT", "MW_CTL1", "MW_STAT", "MW_CTL2", "MW_TEST"
+group = "MICROWIRE data registers"
+ 
+group = "Access bus registers", "ACB_SDA", "ACB_ST", "ACB_CST", "ACB_CTL1", "ACB_ADDR"
+group = "Access bus registers", "ACB_CTL2", "ACB_ADDR2", "ACB_CTL3"
+ 
+group = "Versatile timer registers", "VTU_MODE", "VTU_IO1CTL", "VTU_IO2CTL", "VTU_INTCTL", "VTU_INTPND"
+group = "Versatile timer registers", "VTU_CLK1PS", "VTU_COUNT1", "VTU_PERCAP1", "VTU_DTYCAP1", "VTU_COUNT2"
+group = "Versatile timer registers", "VTU_PERCAP2", "VTU_DTYCAP2", "VTU_CLK2PS", "VTU_COUNT3", "VTU_PERCAP3"
+group = "Versatile timer registers", "VTU_DTYCAP3", "VTU_COUNT4", "VTU_PERCAP4", "VTU_DTYCAP4"
+ 
+group = "Multi input wakeup unit registers", "WK_EDG", "WK_ENA", "WK_ICT1", "WK_ICT2", "WK_PND"
+group = "Multi input wakeup unit registers", "WK_PCL", "WK_IENA"
+ 
+group = "GPIO port alternate function registers", "GPIO_ALT", "GPIO_PADIR", "GPIO_PADIN", "GPIO_PADOUT", "GPIO_ALTS"
+group = "GPIO port alternate function registers", "GPIO_IEN"
+ 
+group = "USART registers", "USART_TBUF", "USART_RBUF", "USART_ICTRL", "USART_STAT", "USART_FRS"
+group = "USART registers", "USART_MDSL", "USART_BAUD", "USART_PSR", "USART_OVR", "USART_MDSL2"
+group = "USART registers", "USART_SPOS"
+
+;;End of file
+
+
+
+
+
+

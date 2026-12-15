@@ -1,0 +1,444 @@
+//-------------------------------------------------------------------------
+//       This file contains common used routines for
+//       manipulating 32-bit floating point numbers.
+//
+//       Copyright 2001-2001 IAR Systems. All rights reserved.
+//
+//       $Revision: 1.9 $
+//
+//       $Id: mathfloat32lib.s45 1.9 2001/12/03 09:57:39Z IASL Patch $
+//-------------------------------------------------------------------------
+
+#include "MathFloatLib.m45"
+#include "MathFloatFlags.h"
+#include "cfi.m45"
+
+        XCFI_NAMES libNames
+        XCFI_COMMON libCommon, libNames
+
+
+/*******************************************************
+ *
+ *   Unpack routine
+ *
+ *   Parameters:
+ *     fXmnt: 32bit float (X) << 1
+ *     fYmnt: 32bit float (Y) << 1
+ *
+ *   Result:
+ *     fXex  = exponent of X
+ *     fXmnt = mantissa of X
+ *     fYex  = exponent of Y
+ *     fYmnt = mantissa of Y
+ *
+ *   Note:
+ *     We do not unpack the complete float as the float
+ *     neads to be shifted for NaN and Inf test anyhow
+ *     so we get the shifted (sign cleared) float in
+ *     the mantissa registers. So we extract the exp and
+ *     allign the mantissa. The sign is just kept in fX fY
+ *
+ *******************************************************/
+        MODULE  ?fUnpack
+
+        PUBLIC  ?fUnpack
+        RSEG    CODE:CODE:NOROOT(1)
+
+        XCFI_BEGIN ?fUnpack
+
+        _CFI    fXex Undefined
+        _CFI    fXmntL Undefined
+        _CFI    fXmntH Undefined
+        _CFI    fYex Undefined
+        _CFI    fYmntL Undefined
+        _CFI    fYmntH Undefined
+
+?fUnpack:
+        MOVW    fXmntH, fXex                  // Extract exponent
+        LSHW    $-(kMBits32H+1), fXex         // right allign
+        LSHD    $kEBits32,(fXmnt)             // mask exponent
+        LSHD    $-1,(fXmnt)                   // give extra space for hidden bit
+
+        MOVW    fYmntH, fYex                  // Extract exponent
+        LSHW    $-(kMBits32H+1), fYex         // right allign
+        LSHD    $kEBits32,(fYmnt)             // mask exponent
+        LSHD    $-1,(fYmnt)                   // give extra space for hidden bit
+
+        JUMP    (XRA)
+
+        XCFI_END ?fUnpack
+        ENDMOD
+
+/*************************************************************
+ *
+ *   ReturnFloat module
+ *
+ *   Contains routines for returning from an operation, including:
+ *   normalizing, rounding, packing, returning from special cases
+ *   etc.
+ *
+ *   Routines:
+ *
+ *     ?fOverflow  - Overflow routine, return +-INF
+ *     ?fInf  - Return Inf with sign
+ *     ?fInexact0  - Inexact return 0
+ *     ?fInvalidNaN  - Invalid operation, return NaN
+ *     ?fDeNormalize - Denormalize
+ *     ?fRStrore - pack and return
+ *
+ **************************************************************/
+        MODULE  ?ReturnFloat
+
+        PUBLIC  ?fDeNormalize
+        PUBLIC  ?fRStore
+        PUBLIC  ?fOverflow
+        PUBLIC  ?fInvalidNaN
+        PUBLIC  ?fInf
+        PUBLIC  ?fInexact0
+
+        XEXTERN_FE_FLAGS
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+/*******************************************************
+ *
+ *   Denormalize routine
+ *
+ *   Parameters:
+ *     sign bit : fX MSB
+ *     exponent : fXex
+ *     mantissa : fXmnt (MSB = fXmnt.31 set)
+ *
+ *   Result
+ *     If: result is denormal the mantissa and exponent
+ *     are adjusted accordingly.
+ *
+ *   Exceptions:
+ *     Overflow: if result overflows
+ *     Inexact and Underflow: if result underflows or
+ *     is flushed to zero.
+ *
+ *******************************************************/
+
+        XCFI_BEGIN ?fDeNormalize
+
+        _CFI    fXL Undefined
+        _CFI    fXH Undefined
+
+        INSIDE_INIT_LIB
+
+?fDeNormalize:
+        CMPW    $kEMax32,fXex             // If fXex >= kEMax32 then...
+        BLE     ?fOverflow                // ..Overflow
+
+        CMPW    $0,fXex                   // If fXex > 0 then...
+        BLT     ?fRStore                  // ..result is normal
+
+        CMPW    $-kMBits32,fXex           // If fXex < -kMBits32 then...
+        BGT     ?fInexact0                // ..result is too small, flush to 0
+
+        //Calculate no of bits to be outshifted
+        MOVW    fXex,temp1                // temp1 = -fXex + 1
+        XORW    $-1,temp1
+        ADDW    $2,temp1
+
+        //Check if bits are lost in denormalization
+        MOVD    (fXmnt),(fYmnt)
+        MOVW    $0,temp2                  // temp2 = -temp1 = fXex - 1
+        SUBW    temp1,temp2
+        LSHD    temp2,(fYmnt)
+        LSHD    temp1,(fYmnt)             // if shifted left and back value
+        CMPD    (fYmnt),(fXmnt)           // is same as original, no bits lost
+        SNE     fYmntL                    // Sticky bit
+        BEQ     DENORF1                   // If only zeros outshifted, skip underflow
+
+
+        //Set underflow and inexact flags
+        SBITB   $kFeInexact,ADR_FE_FLAGS
+        SBITB   $kFeUnderflow,ADR_FE_FLAGS
+
+DENORF1:
+        //Shift mantissa
+        LSHD    temp2,(fXmnt)             // fXmnt=fXmnt>>temp
+        ORW     fYmntL, fXmntL
+        MOVW    $0,fXex                   // fXex=0
+
+        // fall through to Store
+
+/*******************************************************
+ *
+ *   Round and store routine
+ *
+ *   Parameters:
+ *     sign bit : fX.31
+ *     exponent : fXex (>=0)
+ *     mantissa : fXmnt (normalized)
+ *
+ *   Result
+ *     fX = result, rounded and packed to single
+ *     precision format.
+ *
+ *   Exceptions:
+ *     Inexact: if precision is lost when rounding.
+ *     Overflow: if precision is lost and result is subnormal.
+ *
+ *******************************************************/
+
+?fRStore:
+        // Must check subnormal underflow befor rounding.
+        BEQ0B   fXmntL, Exact           // Too far to branch to RoundDown
+        SBITB   $kFeInexact, ADR_FE_FLAGS
+        BNE0W   fXex, Exact
+        SBITB   $kFeUnderflow, ADR_FE_FLAGS
+
+Exact:
+        // Determine rounding direction
+        CMPB    $1<<kEBits32-1,fXmntL   // Is low bits == 0x80
+        BHI     RoundDown
+        BNE     RoundUp
+        TBIT    $kEBits32,fXmntL        // If LSB of 24 bit mantissa is not
+        BFC     RoundDown               // set then round down
+
+RoundUp:
+        //
+        // Round up.  Add a bit to the end of the used part of the
+        // mantissa, then fall through to "round down".
+        //
+        ORW     $kMsb32,fXmntH          // for denormalized number
+        ADDD    $1<<kEBits32,(fXmnt)    // Add 0x100 to fXmnt
+        BCC     RoundDown               // If no overflow, round down
+        CMPW    $kEMax32-1,fXex         // If fXex >= 0xFE then...
+        BLS     ?fOverflow              // ..Overflow
+        ADDW    $1,fXex                 // Increment exponent
+
+RoundDown:
+        //
+        // Round down.
+        //
+
+        ANDW    $kMsb32,fXH             // Get sign bit
+        LSHD    $1,(fXmnt)              // Remove hidden bit from mantissa
+        LSHD    $-(kEBits32+1),(fXmnt)  // Build mantissa
+
+        // Check for 0, if that case raise the inexact flag.
+        BNE0W   fXmntL, NotZero
+        BNE0W   fXmntH, NotZero
+        BEQ0W   fXex, ?fInexact0
+NotZero
+        LSHW    $kMBits32H,fXex         // Build exponent
+        ORW     fXmntH,fXH              // OR in mantissa bits
+        ORW     fXex,fXH                // OR in exponent bits
+        MOVW    fXmntL,fXL              // "or in" the low mantissa
+        EXIT_LIB                        // Restore registers and return
+
+
+/*******************************************************
+ *
+ *   Flush to 0 exception routine
+ *
+ *   Parameters:
+ *     none
+ *
+ *   Result:
+ *     Underflow exception raised
+ *     Inexact exception raised
+ *     (fX := +-0 in Store 0 with sign routine)
+ *
+ *   Notes:
+ *     This routine is called when a non-zero result is
+ *     too small to be represented by a denormal number
+ *     and therefore is flushed to zero.
+ *******************************************************/
+
+?fInexact0:
+        SBITB   $kFeInexact,   ADR_FE_FLAGS
+        SBITB   $kFeUnderflow, ADR_FE_FLAGS
+        MOVW    $0, fXL                          // build +-0
+        ANDW    $kMsb32, fXH
+        EXIT_LIB                                  // return
+
+/*******************************************************
+ *
+ *   Overflow routine
+ *
+ *   Parameters:
+ *     sign bit : fX.31
+ *
+ *   Result:
+ *     Overflow exception raised
+ *     Inexact exception raised
+ *     (fX := +-Inf in Return infinity with sign routine).
+ *
+ *   Notes:
+ *     This routine is called when overflow is generated
+ *     by finite, non-zero, operands.
+ *
+ *******************************************************/
+
+?fOverflow:
+        SBITB   $kFeInexact,  ADR_FE_FLAGS
+        SBITB   $kFeOverflow, ADR_FE_FLAGS
+
+        // Fall through
+
+/*******************************************************
+ *
+ *   Return infinity with sign routine
+ *
+ *   Parameters:
+ *     sign bit : fX.31
+ *
+ *   Result:
+ *     fX := +-Inf with sign of fX.31
+ *
+ *******************************************************/
+
+?fInf:
+        ANDW    $kMsb32,fXH               // Clear all, except sign bit
+        MOVW    $0,fXL
+        ORW     $kEMax32<<kMBits32H,fXH    // OR in constant
+        EXIT_LIB
+
+/*******************************************************
+ *
+ *   Invalid Operation routine
+ *
+ *   Parameters:
+ *     none
+ *
+ *   Result:
+ *     Invalid Operation raised
+ *     (fX := NaN in Return NaN routine).
+ *******************************************************/
+
+?fInvalidNaN:
+        SBITB   $kFeInvalid, ADR_FE_FLAGS
+        MOVD    $~kMsb64, (fX)              // retrun NaN
+        EXIT_LIB
+
+        XCFI_END ?fDeNormalize
+
+        ENDMOD    // ?ReturnFloat
+
+
+/*******************************************************
+ *
+ *   Normalize routines
+ *     ?fNormalizeS - Normalize X and Y (used in mul div)
+ *     ?fNormalize - Normalize and return float (used in Add)
+ *
+ *   Parameters:
+ *     sign bit : fX.31
+ *     exponent : fXex,fYex
+ *     mantissa : fXmnt,fYmnt (!=0)
+ *
+ *   Note: ?fNormalizeS does not stop when fXex == 0
+ *         and returns to caller
+ *         but ?fNormalize does stop and jumps to ?retf
+ *   Result:
+ *     Mantissa is shifted left until MSB is set
+ *
+ *******************************************************/
+
+        MODULE  ?ReturnFloat_2
+
+        PUBLIC  ?fNormalizeS
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+        XCFI_BEGIN ?fNormalizeS
+
+        _CFI    fXex Undefined
+        _CFI    fXmntL Undefined
+        _CFI    fXmntH Undefined
+        _CFI    fYex Undefined
+        _CFI    fYmntL Undefined
+        _CFI    fYmntH Undefined
+
+?fNormalizeS:
+        BNE0W   fYex,fNormalizeSX
+        MOVW    $1,fYex
+fNormalizeS_0:
+        CMPW    $kMsb32 >> 8,fYmntH      // test for byteshifting
+        BLO     fNormalizeS_1b          // highest byte clear?
+        SUBW    $8,fYex                 // byteshift
+        LSHD    $8,(fYmnt)
+        BR      fNormalizeS_0
+fNormalizeS_1:
+        SUBW    $1,fYex                 // bitshift
+        LSHD    $1,(fYmnt)
+fNormalizeS_1b:
+        TBIT    $15,fYmntH              // If MSB set
+        BFC     fNormalizeS_1
+
+fNormalizeSX:
+        BNE0W   fXex,fNormalizeS_4
+        MOVW    $1,fXex
+fNormalizeS_2:
+        CMPW    $kMsb32 >> 8,fXmntH      // test for byteshifting
+        BLO     fNormalizeS_3b          // highest byte clear?
+        SUBW    $8,fXex                 // byteshift
+        LSHD    $8,(fXmnt)
+        BR      fNormalizeS_2
+fNormalizeS_3:
+        SUBW    $1,fXex                 // bitshift
+        LSHD    $1,(fXmnt)
+fNormalizeS_3b:
+        TBIT    $15,fXmntH              // If MSB set
+        BFC     fNormalizeS_3
+
+fNormalizeS_4:
+        ORW     $kMsb32,fXmntH           // Restore hidden bit
+        ORW     $kMsb32,fYmntH           // Restore hidden bit
+        JUMP    (XRA)
+
+        XCFI_END ?fNormalizeS
+
+        ENDMOD
+
+
+
+        MODULE  ?ReturnFloat_3
+
+        PUBLIC  ?fNormalize
+
+        EXTERN  ?fRStore
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+        XCFI_BEGIN ?fNormalize
+
+        _CFI    fXL Undefined
+        _CFI    fXH Undefined
+        _CFI    fXex Undefined
+        _CFI    fXmntL Undefined
+        _CFI    fXmntH Undefined
+
+        INSIDE_INIT_LIB
+
+?fNormalize:
+        TBIT    $15,fXmntH              // If MSB already set
+        BFS     ?fRStore
+fNormalize_2:
+        CMPW    $kMsb32 >> 8,fXmntH      // test for byteshifting
+        BLO     fNormalize_1
+        CMPW    $8,fXex
+        BHS     fNormalize_1
+        SUBW    $8,fXex
+        LSHD    $8,(fXmnt)
+        BR      fNormalize_2
+fNormalize_1:
+        TBIT    $15,fXmntH              // If MSB set
+        BFS     ?fRStore
+        SUBW    $1,fXex                 // bitshift
+        BEQ0W   fXex,Store
+        LSHD    $1,(fXmnt)
+        BR      fNormalize_1
+Store:
+        BR      ?fRStore
+
+        XCFI_END ?fNormalize
+
+        ENDMOD
+
+        END

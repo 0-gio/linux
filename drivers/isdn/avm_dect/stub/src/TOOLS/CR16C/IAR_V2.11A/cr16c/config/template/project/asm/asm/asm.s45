@@ -1,0 +1,7 @@
+        NAME    main        
+        PUBLIC  main
+       
+        RSEG    CODE
+main    NOP
+
+        END     main

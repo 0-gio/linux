@@ -1,0 +1,1 @@
+cmd_net/wireless/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o net/wireless/built-in.o net/wireless/wext.o ; scripts/mod/modpost net/wireless/built-in.o

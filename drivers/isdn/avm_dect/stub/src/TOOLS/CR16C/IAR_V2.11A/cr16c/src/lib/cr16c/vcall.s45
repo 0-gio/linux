@@ -1,0 +1,303 @@
+/////////////////////////////////////////////////////////////////////
+// Copyright 2002 IAR Systems.  All rights reserved.
+// $Id: vcall.s45 1.1 2002/09/11 08:32:39Z IASL Patch $
+
+/*!
+ * \file
+ * \brief Runtime support library routine virtual calls.
+ */
+
+//
+// A virtual call is a call based on an object pointer and an
+// associated virtual table.  Two pieces of information are needed,
+// the location of the vtable pointer within the object and the index
+// of the function pointer inside the table.
+//
+// In the following routines it is assumed that the two constants are
+// located directly after the subroutine call instruction.  The return
+// address is used to access the data and the return address is
+// adjusted accordingly.
+//
+// Several variants of the functions exists depending on the size of
+// the constants.  It is likely that most calls will use the 8-bit
+// variant.
+//
+// Some resources are needed to perform all operations needed.  Note
+// that it is not possible for these routines to store data on the
+// stack when then the actual function is called.  The reason is that
+// the called function may expect parameters to be passed on the
+// stack.
+//
+
+//
+// For CR16C we have two flavours depending on the size of the default
+// data pointer.  This size determines both the size of the object
+// pointer and the size of the vtable pointer.  For the large variant
+// there are three functions depending on the size of the constants;
+// for the small there are only two since the constants can never be
+// larger than 16 bits.
+//
+// For CR16C we are in luck since the object pointer is always located
+// in the same register.  This may not be the case for other calling
+// conventions, especially if a return value pointer is added to the
+// beginning of the parameter list.  In this situation one could
+// either place it last (by overriding AddReturnValuePtrLast in
+// BeCallingConvention) or by using two different sets of functions.
+//
+
+#include "macros.m45"
+#include "cfi.m45"
+
+
+//
+// Scratch registers used in this file.
+//
+
+#define S0L R7
+#define S0H R8
+#define S0  S0H, S0L
+
+#define S1L R9
+#define S1H R10
+#define S1  S1H, S1L
+
+
+            XCFI_NAMES  libNames
+            XCFI_COMMON libCommon, libNames
+
+#ifdef DATA_MODEL_SMALL
+
+//
+// ?VCallx  -- 16 bit pointer variant.
+//
+// Input:
+//   R2  -- Object pointer.
+//
+// Destroys:
+//   S0  (R7, R8)
+//
+// Example:
+//   BAL (RA), ?VCallx
+//   DCx m    <-- Offset (divided by 2).
+//   DCx n    <-- Function index.
+//
+
+            MODULE      ?VCall8
+            RSEG        CODE:CODE:NOROOT(1)
+
+            PUBLIC      ?VCall8
+
+?VCall8:
+            // Convert XRA to a data pointer.
+            LSHD        $1, (XRA)
+            LOADB       0(XRA), S0L     // VTable pointer placement in object.
+            LOADB       1(XRA), S0H     // Function index.
+
+            // Make XRA point byond the inline data and turn it back
+            // into a code pointer.
+            ADDD        $2, (XRA)
+            LSHD        $-1, (XRA)
+
+            // Zero extend and multiply by two.
+            LSHW        $8, S0L
+            LSHW        $-7, S0L
+
+            // Zero extend and multiply by four to go from index to
+            // place inside the table.
+            LSHW        $8, S0H
+            LSHW        $-6, S0H
+
+            // Get the v-table pointer.
+            ADDW        R2, S0L
+            LOADW       0(S0L), S0L
+
+            // Get the function pointer.
+            ADDW        S0H, S0L
+            LOADD       0(S0L), (S0)
+
+            JUMP        (S0)
+
+            ENDMOD
+
+            MODULE      ?VCall16
+            RSEG        CODE:CODE:NOROOT(1)
+
+            PUBLIC      ?VCall16
+
+?VCall16:
+            // Convert XRA to a data pointer.
+            LSHD        $1, (XRA)
+            LOADB       0(XRA), S0L     // VTable pointer placement in object.
+            LOADB       1(XRA), S0H     // Function index.
+
+            // Make XRA point byond the inline data and turn it back
+            // into a code pointer.
+            ADDD        $2, (XRA)
+            LSHD        $-1, (XRA)
+
+            // Zero extend and multiply by two.
+            LSHW        $8, S0L
+            LSHW        $-7, S0L
+
+            // Zero extend and multiply by four to go from index to
+            // place inside the table.
+            LSHW        $8, S0H
+            LSHW        $-6, S0H
+
+            // Get the v-table pointer.
+            ADDW        R2, S0L
+            LOADW       0(S0L), S0L
+
+            // Get the function pointer.
+            ADDW        S0H, S0L
+            LOADD       0(S0L), (S0)
+
+            JUMP        (S0)
+
+            ENDMOD
+#else
+
+//
+// ?VCallx  -- 32 bit variant.
+//
+// Input:
+//   (R3, R2)  -- Object pointer.
+//
+// Destroys:
+//   S0  (R7, R8)
+//
+// Example:
+//   BAL (RA), ?VCallx
+//   DCx m    <-- Offset (divided by 2).
+//   DCx n    <-- Function index.
+//
+
+
+            MODULE      ?VCall8
+            RSEG        CODE:CODE:NOROOT(1)
+
+            PUBLIC      ?VCall8
+
+?VCall8:
+            PUSH        $2, S1L
+
+            // Convert XRA to a data pointer.
+            LSHD        $1, (XRA)
+            LOADB       0(XRA), S0L     // VTable pointer placement in object.
+            LOADB       1(XRA), S1L     // Function index.
+
+            // Make XRA point byond the inline data and turn it back
+            // into a code pointer.
+            ADDD        $2, (XRA)
+            LSHD        $-1, (XRA)
+
+            // Zero extend and multiply by two.
+            LSHD        $24, (S0)
+            LSHD        $-23, (S0)
+
+            // Zero extend and multiply by four to go from index to
+            // place inside the table.
+            LSHD        $24, (S1)
+            LSHD        $-22, (S1)
+
+            // Get the v-table pointer.
+            ADDD        (R3, R2), (S0)
+            LOADD       0(S0), (S0)
+
+            // Get the function pointer.
+            ADDD        (S1), (S0)
+            LOADD       0(S0), (S0)
+
+            POP         $2, S1L
+
+            JUMP        (S0)
+
+            ENDMOD
+
+
+
+            MODULE      ?VCall16
+            RSEG        CODE:CODE:NOROOT(1)
+
+            PUBLIC      ?VCall16
+
+?VCall16:
+            PUSH        $2, S1L
+
+            // Convert XRA to a data pointer.
+            LSHD        $1, (XRA)
+            LOADW       0(XRA), S0L     // VTable pointer placement in object.
+            LOADW       1(XRA), S1L     // Function index.
+
+            // Make XRA point byond the inline data and turn it back
+            // into a code pointer.
+            ADDD        $4, (XRA)
+            LSHD        $-1, (XRA)
+
+            // Zero extend and multiply by two.
+            LSHD        $16, (S0)
+            LSHD        $-15, (S0)
+
+            // Zero extend and multiply by four to go from index to
+            // place inside the table.
+            LSHD        $16, (S1)
+            LSHD        $-14, (S1)
+
+            // Get the v-table pointer.
+            ADDD        (R3, R2), (S0)
+            LOADD       0(S0), (S0)
+
+            // Get the function pointer.
+            ADDD        (S1), (S0)
+            LOADD       0(S0), (S0)
+
+            POP         $2, S1L
+
+            JUMP        (S0)
+
+            ENDMOD
+
+
+
+            MODULE      ?VCall32
+            RSEG        CODE:CODE:NOROOT(1)
+
+            PUBLIC      ?VCall32
+
+?VCall32:
+            PUSH        $2, S1L
+
+            // Convert XRA to a data pointer.
+            LSHD        $1, (XRA)
+            LOADD       0(XRA), (S0)    // VTable pointer placement in object.
+            LOADD       1(XRA), (S1)    // Function index.
+
+            // Make XRA point byond the inline data and turn it back
+            // into a code pointer.
+            ADDD        $8, (XRA)
+            LSHD        $-1, (XRA)
+
+            // Multiply by two.
+            LSHD        $1, (S0)
+
+            // Multiply by four to go from index to place inside the
+            // table.
+            LSHD        $2, (S1)
+
+            // Get the v-table pointer.
+            ADDD        (R3, R2), (S0)
+            LOADD       0(S0), (S0)
+
+            // Get the function pointer.
+            ADDD        (S1), (S0)
+            LOADD       0(S0), (S0)
+
+            POP         $2, S1L
+
+            JUMP        (S0)
+
+            ENDMOD
+
+#endif // not DATA_MODEL_SMALL
+
+            END

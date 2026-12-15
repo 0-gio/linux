@@ -19,8 +19,9 @@ enum _env_location {
     ENV_LOCATION_VIRT_RAM = 2
 };
 extern void env_init(int *penv, enum _env_location );
-extern char *prom_getenv(char *name);
+extern char *prom_getenv(char *envname);
 extern char *getcmdline(void);
 
+#include <asm/prealloc_memory.h>
 #endif
 

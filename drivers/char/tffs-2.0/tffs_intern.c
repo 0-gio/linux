@@ -26,13 +26,14 @@
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
-#include <asm/semaphore.h>
 #include <asm/errno.h>
+#include <linux/semaphore.h>
 #include <linux/wait.h>
 #include <asm/mach_avm.h>
 
 #if defined(CONFIG_TFFS_ENV)
 #define TFFS_NAME_TABLE
+#include "tffs_local.h"
 #include <linux/tffs.h>
 
 static void *avm_urlader_handle;
@@ -114,7 +115,7 @@ static unsigned int avm_urlader_get_name(char *Name) {
 }
 
 /*-----------------------------------------------------------------------------------------------*\
- * liefert den Namen für den Index der Variable
+ * liefert den Namen fÃ¼r den Index der Variable
  *
  * Get the variable referenced by index
  *
@@ -229,11 +230,12 @@ char *avm_urlader_env_get_value_by_id(unsigned int id) {
     }
 
     length = FLASH_ENV_ENTRY_SIZE;
-    buffer = kmalloc(length, GFP_KERNEL);
+    buffer = kmalloc(length + 1, GFP_KERNEL);
     if(buffer == NULL)
         return NULL;
 
     status = TFFS_Read(avm_urlader_handle, id, buffer, &length);
+    buffer[length] = '\0';
 
     if(status) {
         kfree(buffer);
@@ -271,11 +273,12 @@ char *avm_urlader_env_get_value(char *var) {
     DBG(("avm_urlader_env_get_value(%s) id=%u\n", var, id));
 
     length = FLASH_ENV_ENTRY_SIZE;
-    buffer = kmalloc(length, GFP_KERNEL);
+    buffer = kmalloc(length + 1, GFP_KERNEL);
     if(buffer == NULL)
         return NULL;
 
     status = TFFS_Read(avm_urlader_handle, id, buffer, &length);
+    buffer[length] = '\0';
 
     if(status) {
         kfree(buffer);

@@ -1,0 +1,1 @@
+cmd_drivers/mtd/mtd.o := /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/mtd/mtd.o drivers/mtd/mtdcore.o drivers/mtd/mtdsuper.o drivers/mtd/mtdbdi.o drivers/mtd/mtdpart.o ; scripts/mod/modpost drivers/mtd/mtd.o

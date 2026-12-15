@@ -1,0 +1,5 @@
+# .bash_profile
+gcc pcmroute_smpconv.c -Wall -DMAINTEST -DPCMROUTE_SUPPORT_16KHZ -DRESAMPLE_TEST -DNDEBUG -Wall -ggdb -O0 -o resample
+./resample $1
+wine pesq.exe +16000 resample_out_ref.pcm resample_up.pcm | grep P\.862.Prediction 
+wine pesq.exe +16000 resample_out_oldref.pcm resample_upold.pcm | grep P\.862.Prediction 

@@ -1,0 +1,71 @@
+10
+
+dir
+1244
+svn://embeddedvm/home/SVN/ar7/urlader/tags/2.56.103-r1223-urlader_big_endian-vr9_25MHz_GPIO3_nur_7360/tools/urlader_config
+svn://embeddedvm/home/SVN/ar7/urlader
+
+
+
+2010-11-30T13:52:28.653520Z
+1060
+hschillert
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+7cd59462-5cf2-0310-85ee-a1b3a950efb7
+
+makefile.dos
+file
+
+
+
+
+2011-01-24T12:17:24.000000Z
+a09bc89a2c2e7c7e143af52921a72016
+2010-07-29T14:38:38.991448Z
+967
+hschillert
+
+include
+dir
+
+make_default_config.exe
+file
+
+
+
+
+2011-02-21T10:44:57.000000Z
+eebd2ef265bfa21187a33d0f3d21e58f
+2010-10-19T09:23:58.550460Z
+1017
+hschillert
+has-props
+
+src
+dir
+
+Makefile
+file
+
+
+
+
+2011-02-21T10:44:57.000000Z
+b5177dad30b90a1b463d61b778f48346
+2010-11-30T13:52:28.653520Z
+1060
+hschillert
+

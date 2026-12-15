@@ -7,17 +7,9 @@
 
 #include <asm/a.out.h>
 
-#ifdef CONFIG_PAX_RANDUSTACK
-#define __DELTA_STACK (current->mm->delta_stack)
-#else
-#define __DELTA_STACK 0UL
-#endif
-
-#ifndef STACK_TOP
-#define STACK_TOP	(__STACK_TOP - __DELTA_STACK)
-#endif
-
 #endif /* __STRUCT_EXEC_OVERRIDE__ */
+
+#ifndef __ASSEMBLY__
 
 /* these go in the N_MACHTYPE field */
 enum machine_type {
@@ -46,14 +38,6 @@ enum machine_type {
   M_MIPS1 = 151,	/* MIPS R3000/R3000 binary */
   M_MIPS2 = 152		/* MIPS R6000/R4000 binary */
 };
-
-/* Constants for the N_FLAGS field */
-#define F_PAX_PAGEEXEC	1	/* Paging based non-executable pages */
-#define F_PAX_EMUTRAMP	2	/* Emulate trampolines */
-#define F_PAX_MPROTECT	4	/* Restrict mprotect() */
-#define F_PAX_RANDMMAP	8	/* Randomize mmap() base */
-/*#define F_PAX_RANDEXEC	16*/	/* Randomize ET_EXEC base */
-#define F_PAX_SEGMEXEC	32	/* Segmentation based non-executable pages */
 
 #if !defined (N_MAGIC)
 #define N_MAGIC(exec) ((exec).a_info & 0xffff)
@@ -146,12 +130,20 @@ enum machine_type {
 #endif
 
 #ifdef linux
+#ifdef __KERNEL__
 #include <asm/page.h>
+#else
+#include <unistd.h>
+#endif
 #if defined(__i386__) || defined(__mc68000__)
 #define SEGMENT_SIZE	1024
 #else
 #ifndef SEGMENT_SIZE
+#ifdef __KERNEL__
 #define SEGMENT_SIZE	PAGE_SIZE
+#else
+#define SEGMENT_SIZE   getpagesize()
+#endif
 #endif
 #endif
 #endif
@@ -282,5 +274,5 @@ struct relocation_info
 };
 #endif /* no N_RELOCATION_INFO_DECLARED.  */
 
-
+#endif /*__ASSEMBLY__ */
 #endif /* __A_OUT_GNU_H__ */

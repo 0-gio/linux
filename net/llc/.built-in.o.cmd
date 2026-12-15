@@ -1,0 +1,1 @@
+cmd_net/llc/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o net/llc/built-in.o net/llc/llc.o ; scripts/mod/modpost net/llc/built-in.o

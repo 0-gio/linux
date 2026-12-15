@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="iso-8859-1"?>
+
+<template>
+  <description>Project for building a DLib runtime library using the Normal configuration.
+
+Code model: Normal
+Data model: Indexed
+</description>
+  <displayname>dlcr16cnin</displayname>
+</template>

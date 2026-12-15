@@ -1,0 +1,2207 @@
+//        NAME    _AbsDSPprogram 
+    	 COMMON    DSPSEGMENT_1
+
+#if ! ( defined(SC14488) || defined(SC14480) || defined(SC14441))
+#error for SC14488, SC14480, SC14441 only 
+#endif
+
+#ifdef DSP_DEBUG
+;#define DEBUG_TIME_CONSUMPTION
+#endif
+
+AbsDSPprogram
+//#**B**************************************************************************
+//  40 MHz ca. 5000 cycle
+//  NOTE: nach max. 2000 muüssen alle HW-Register gelesen/geschrieben worden sein
+//        (PCM/ADPCM) dann erfolgt DSP-intern umkopieren in Register
+//#**E**************************************************************************
+
+//# interrupts
+#if defined(CATIQ)
+DSP_WDB_FROM_PCM_INT    SET 0x0020    
+DSP_WDB_TO_PCM_INT      SET 0x0010    
+#endif
+DSP_PCM_TX_INT      SET 0x0008    
+DSP_PCM_RX_INT      SET 0x0004
+DSP_TONEGEN1_INT    SET 0x0002
+
+//# The SCP opcodes
+
+; PCM in/out register DSP-addr
+DSP_PCM_OUT0_REG SET 0xBFD3	    ; PCM channel 0 output register 	 
+DSP_PCM_OUT1_REG SET 0xBFD4	    ; PCM channel 1 output register 	 
+DSP_PCM_OUT2_REG SET 0xBFD5	    ; PCM channel 2 output register 	 
+DSP_PCM_OUT3_REG SET 0xBFD6	    ; PCM channel 3 output register 	 
+#if defined(SC14488) || defined(SC14441)
+DSP_PCM_OUT4_REG SET 0xBFE0 	; PCM channel 4 output register (SC14488A0M only) 	 
+DSP_PCM_OUT5_REG SET 0xBFE1 	; PCM channel 5 output register (SC14488A0M only) 	 
+#endif
+DSP_PCM_IN0_REG  SET 0xBFD7     ; PCM channel 0 input register 	 
+DSP_PCM_IN1_REG  SET 0xBFD8     ; PCM channel 1 input register 	 
+DSP_PCM_IN2_REG  SET 0xBFD9 	; PCM channel 2 input register 	 
+DSP_PCM_IN3_REG  SET 0xBFDA 	; PCM channel 3 input 	 
+#if defined(SC14488) || defined(SC14441)
+DSP_PCM_IN4_REG     SET     0xBFE2 	; PCM channel 4 input register (SC14488A0M only) 	 
+DSP_PCM_IN5_REG     SET     0xBFE3 	; PCM channel 5 input register (SC14488A0M only) 	 
+DSP_IRQ_START_REG   SET     0xBFEB  ; addr. of irq jump table
+#endif
+
+DSP_CODEC_OUT_REG   SET 0xBFC7
+DSP_CODEC_IN_REG    SET 0xBFC8
+#if defined(SC14441)
+DSP_CODEC2_IN_REG    SET 0xBFE4
+#endif
+DSP_CODEC_IN_REG    SET 0xBFC8
+DSP_ZCROSS1_OUT_REG SET 0xBFD1 
+DSP_ZCROSS2_OUT_REG SET 0xBFD2
+
+REGISTER_D0      SET 0
+REGISTER_D1      SET 1
+REGISTER_D2      SET 2
+REGISTER_D3      SET 3
+REGISTER_D4      SET 4
+REGISTER_D5      SET 5
+REGISTER_D6      SET 6
+REGISTER_D7      SET 7
+REGISTER_D8      SET 8
+REGISTER_D9      SET 9
+REGISTER_D10     SET 10
+REGISTER_D11     SET 11
+REGISTER_L0      SET 12
+REGISTER_L1      SET 13
+REGISTER_L2      SET 14  
+REGISTER_L3      SET 15
+
+REGISTER_P0      SET 0x10
+REGISTER_P1      SET 0x11
+REGISTER_P2      SET 0x12
+
+REG_D4_D9_D4     SET 0
+REG_D4_D9_D5     SET 1
+REG_D4_D9_D6     SET 2
+REG_D4_D9_D7     SET 3
+REG_D4_D9_D8     SET 4
+REG_D4_D9_D9     SET 5
+
+
+#define CR16_TO_DSP_CODE_ADDR( cr16_addr ) (( cr16_addr - CR16_MCRAM_START ) / 2 + DSP_MCRAM_CODE_OFFS )
+#define CR16_TO_DSP_DATA_ADDR( cr16_addr ) (( cr16_addr - CR16_SRAM_START ) / 2 )
+
+#define SP_INSTR            0xF397
+#define JCAR9_INSTR         0xBA00
+
+#define IM_INSTR            0xBF80  // | xxxxxx where xxxxxx os the value of the interrupt bit to unmask
+#define ISR_ACK_INSTR       0xBF00  // | xxxxxx where xxxxxx os the value of the interrupt bit to ack
+#define EI_INSTR            0xBFDD
+
+#define LOAD_D2_INSTR       0xF382
+#define STORE_D2_INSTR      0xFF85
+// wrong: Do not use --- #define SAVE_LR_INSTR       0xB73D
+// wrong: Do not use --- #define RESTORE_LR_INSTR    0xB73C
+#define CND_CMP_NEG         0x0000EFB0
+
+#define  LOAD_D0        0xFF80
+#define  LOAD_D1        0xFF82
+#define  LOAD_D2        0xFF84
+#define  IRQ_CND_FALSE  0xF3B5
+
+DSP_OPCODE_CALL         SET  0xF3BD
+DSP_OPCODE_LDO          SET  0xF390
+DSP_OPCODE_JCA          SET  0xF3BA     ; absolut conditional jump, hw stall 
+DSP_OPCODE_CMP_GEZ_D0   SET  0x7E50
+DSP_OPCODE_CMP_EZ_D0    SET  0x7E60
+DSP_OPCODE_CMP_LTZ_D0   SET  0x7E40
+DSP_OPCODE_IRQ          SET  0xF3B6         
+DSP_OPCODE_JA           SET  0xF3BE
+DSP_OPCODE_DI           SET  0xBFDE
+DSP_OPCODE_EI           SET  0xBFDD
+DSP_OPCODE_RTS          SET  0xBFFC
+DSP_OPCODE_WTF          SET  0xBFC2
+DSP_OPCODE_SP_DECR      SET  0x9FFE
+DSP_OPCODE_SP_INCR      SET  0x9FC2
+DSP_OPCODE_NOP          SET  0x7FFF
+DSP_OPCODE_JADR         SET  0xBC00
+DSP_OPCODE_LDC          SET  0xFFBE
+
+DSP_OPC_CMP_REG_EQ_REG  SET  0x7D80  ; register == register ?
+DSP_OPC_CMP_REG_EQ_IMM  SET  0xEFA0  ; register == immediate ?
+DSP_OPC_CMP_REG_LT_IMM  SET  0x7DC0  ; register < immediate ?
+DSP_OPCODE_LDR          SET  0xFF80
+DSP_OPCODE_LP0          SET  0xFF70
+DSP_OPC_REG_AND_IMM     SET  0xE400
+
+DSP_OPCODE_RTI          SET  0xBFFE
+
+; load cond register
+DSP_CODE_LOAD_COND  MACRO   param_addr
+                        .double     DSP_OPCODE_LDC + ((( param_addr - CR16_SRAM_START ) / 2 ) << 16 )
+                    ENDM
+
+; call custom routine
+DSP_CODE_CALL_CUSTOM    MACRO  cr16_addr, param_addr
+                            .double 0xf3bd + ((( cr16_addr - CR16_MCRAM_START ) / 2 + DSP_MCRAM_CODE_OFFS ) << 16 )
+                            .double  DSP_OPCODE_LDO + ((( param_addr - CR16_SRAM_START ) / 2 ) << 16 )
+                        ENDM
+
+; call rom algorithm
+DSP_CODE_CALL_ALG   MACRO  alg, param_addr
+                        .double  DSP_OPCODE_CALL + ((( alg << 1 ) + ALG_BASE_ADDR ) << 16 )
+                        .double  DSP_OPCODE_LDO + ((( param_addr - CR16_SRAM_START ) / 2 ) << 16 )
+                    ENDM
+
+; use to jump behind code block                     
+DSP_CODE_CODE_DISABLED MACRO codewords
+                        .word    DSP_OPCODE_JADR + codewords + 1 - 2
+                        .word    DSP_OPCODE_NOP 
+                     ENDM
+
+; cmp content of cr16_addr if greater or equal zero
+DSP_CODE_CMP_GEZ    MACRO  cr16_addr
+                        .double     LOAD_D0 + ((( cr16_addr - CR16_SRAM_START ) / 2 ) << 16 )
+                        .word       DSP_OPCODE_CMP_GEZ_D0 
+                        .word       DSP_OPCODE_NOP
+                    ENDM
+
+; compare content of cr16_addr with imm16
+DSP_CODE_CMP_CR16ADDR_EQ_IMM16    MACRO  cr16_addr, imm16
+                        .double     LOAD_D0 + ((( cr16_addr - CR16_SRAM_START ) / 2 ) << 16 )
+                        .double     DSP_OPC_CMP_REG_EQ_IMM + REGISTER_D0 + ( imm16 << 16 )
+                        .word       DSP_OPCODE_NOP
+                    ENDM
+
+
+; jump to absolut address
+DSP_CODE_JMP_ABS    MACRO  cr16_addr
+                        .double     DSP_OPCODE_JA  + ((( cr16_addr - CR16_MCRAM_START ) / 2 + DSP_MCRAM_CODE_OFFS ) << 16 ) 
+                    ENDM
+
+; jump to absolut address if content of cr16_addr < 0
+DSP_CODE_JMP_ABS_LTZ MACRO cr16_cnd_addr, cr16_dst_addr  
+                        .double     LOAD_D0 + ((( cr16_cnd_addr - CR16_SRAM_START ) / 2 ) << 16 )
+                        .word       DSP_OPCODE_CMP_LTZ_D0 
+                        .word       DSP_OPCODE_NOP
+                        .word       DSP_OPCODE_NOP
+                        .double     DSP_OPCODE_JCA  + ((( cr16_dst_addr - CR16_MCRAM_START ) / 2 + DSP_MCRAM_CODE_OFFS ) << 16 ) 
+                    ENDM
+
+; jump to absolut address if content of cr16_addr >= 0
+DSP_CODE_JMP_ABS_GEZ MACRO cr16_cnd_addr, cr16_dst_addr  
+                        .double     LOAD_D0 + ((( cr16_cnd_addr - CR16_SRAM_START ) / 2 ) << 16 )
+                        .word       DSP_OPCODE_CMP_GEZ_D0 
+                        .word       DSP_OPCODE_NOP
+                        .word       DSP_OPCODE_NOP
+                        .double     DSP_OPCODE_JCA  + ((( cr16_dst_addr - CR16_MCRAM_START ) / 2 + DSP_MCRAM_CODE_OFFS ) << 16 ) 
+                    ENDM
+
+; load register with content of direct mem
+; 1111.1111.10dd.ddd0.bbbbbbbbbbbbbbbb 
+
+LOAD_REG_DM_CR16_ADDR   MACRO reg, addr  
+                            .double 0xFF80 + (( reg & 0x1f ) << 1 ) + (((addr - CR16_SRAM_START) / 2) << 16 )
+                        ENDM
+
+; 1111.1111.10dd.ddd1.bbbbbbbbbbbbbbbb 
+STORE_REG_DM_CR16_ADDR   MACRO reg, cr16_addr
+                            .double 0xff81 + (( reg & 0x1f ) << 1 ) + (((cr16_addr - CR16_SRAM_START) / 2) << 16 )
+                        ENDM
+
+/*-------------------------------------------------------------------------------------*\
+store d,dm(--a) 1011.0111.01dd.ddd1     sp -1 sp    d0..d11
+                                                    p0..p7
+                                                    lc0, lc1, ls0,
+                                                    ls1, le0, le1
+                                                    sr, isr
+                                                    lr, ilr
+\*-------------------------------------------------------------------------------------*/
+DSP_PUSH                MACRO reg
+                            .word 0xb741 + (( reg & 0x1f ) << 1 )
+                        ENDM
+
+/*-------------------------------------------------------------------------------------*\
+load d,dm(a++) 1011.0111.00dd.ddd0 sp   +1  sp d0..d11
+                                            p0..p7
+                                            lc0, lc1, ls0,
+                                            ls1, le0, le1
+                                            sr, isr
+                                            lr, ilr
+\*-------------------------------------------------------------------------------------*/
+DSP_POP                MACRO reg
+                            .word 0xb700 + (( reg & 0x1f ) << 1 )
+                        ENDM
+/*-------------------------------------------------------------------------------------*\
+ * store d,dm(a) 1010.110a.aadd.ddd1    p0..p6  d0..d11
+                                        sp      p0..p7
+                                                lc0, lc1, ls0, ls1, le0, le1
+                                                lr, l0
+\*-------------------------------------------------------------------------------------*/
+STORE_REG_PTR           MACRO _a, _d
+                            .word 0xac01 + (( _a & 0x7 ) << 6 ) + (( _d & 0x1f ) << 1 )
+                        ENDM
+
+; load register with content of direct mem
+; 1111.1111.1001.1dd0.bbbbbbbbbbbbbbbb 
+LOAD_REG_LM_CR16_ADDR   MACRO reg, addr  
+                            .double 0xff98 + (( reg & 0x3 ) << 1 ) + (((addr - CR16_SRAM_START) / 2) << 16 )
+                        ENDM
+
+; store register into direct mem (store reg, lm[addr])
+; 1111.1111.1001.1dd1.bbbbbbbbbbbbbbbb 
+STORE_REG_LM_CR16_ADDR  MACRO reg, addr
+                            .word DSP_OPCODE_NOP                                      ; reads in E1 --> but LOAD_REG_DM writes in E2
+                            .double 0xff99 + (( reg & 0x3 ) << 1 ) + (((addr - CR16_SRAM_START) / 2) << 16 )
+                        ENDM
+
+; load register with content of direct mem
+; 1111.1111.10dd.ddd0.bbbbbbbbbbbbbbbb 
+LOAD_REG_DM             MACRO reg, addr  
+                            .double 0xff80 + (( reg & 0x1f ) << 1 ) + ( addr << 16 )
+                        ENDM
+
+; load register with content of direct mem
+LOAD_REG_LM             MACRO reg, addr  
+                            .double 0xff98 + ( reg << 1 ) + ( addr << 16 )
+                        ENDM
+
+; store register into direct mem (store reg, dm[addr])
+STORE_REG_DM             MACRO reg, addr
+                            .word DSP_OPCODE_NOP                                      ; reads in E1 --> but LOAD_REG_DM writes in E2
+                            .double 0xff81 + ( reg << 1 ) + ( addr << 16 )
+                        ENDM
+
+; store register into direct mem (store reg, lm[addr])
+STORE_REG_LM             MACRO reg, addr
+                            .word DSP_OPCODE_NOP                                      ; reads in E1 --> but LOAD_REG_DM writes in E2
+                            .double 0xff99 + (( reg & 0x3 ) << 1 ) + ( addr << 16 )
+                        ENDM
+
+; store content of register16 into addr sp + imm5
+STORE_REG_DM_SP_OFFS_IMM5 MACRO reg, imm5                                             
+                            .word 0xA001 + (( imm & 0x1f ) << 6 ) + (( reg & 0x1f ) << 1 )
+                          ENDM  
+
+; store content of register32 into addr sp + imm5
+STORE_REG_LM_SP_OFFS_IMM5 MACRO reg, imm5
+                            .word 0xA019 + (( imm & 0x1f ) << 6 ) + (( reg & 0x3 ) << 1 )
+                          ENDM  
+
+ADD_SP_IMM      MACRO  imm
+                    .word 0x4f00 + imm
+                ENDM
+
+ISR_ACK         MACRO  isr_bit
+                    .word ISR_ACK_INSTR + ( 1 << isr_bit )
+                ENDM
+
+; cnd=cmp_eq(d4,imm)
+CMP_REG4_9_EQ_IMM16     MACRO reg, imm16 
+                            .double 0xEFD0 + ( reg - 4 ) + ( imm16 << 16 )
+                            .word 0x7fff
+                        ENDM
+; cnd=cmp_ltz(reg)
+CMP_REG_LTZ             MACRO reg 
+                            .double 0x7e40 + ( reg )
+                            .word 0x7fff
+                        ENDM
+
+/*                        
+; jump to absolut address ( CR16 address space )
+JA                      MACRO  cr16_addr
+                            .double  0xF3BE  + ((( cr16_addr - CR16_MCRAM_START ) / 2 + DSP_MCRAM_CODE_OFFS ) << 16 )
+                        ENDM
+                        */
+
+; jump to absolut address ( CR16 address space )
+SHIFTWZ                 MACRO  sreg, imm6, dreg
+                            .double  0XEFFF  + (( 0x4000 + ( imm6 << 8 ) + ( sreg << 4 ) + dreg ) << 16 )
+                        ENDM
+
+STORE_DST_DM_PTR        MACRO dst, ptr
+                            .word  0xac01 + (( dst & 0x1f ) << 1 ) + (( ptr & 0x7 ) << 6 )
+                        ENDM
+; 3.3.18 dst = imm
+LOAD_DST_IMM16          MACRO  dst, imm16
+                            .double 0xF380 + ( dst & 0x1f ) + ( imm16 << 16 )
+                        ENDM
+
+; load L register with 6 bit immediate 
+; 1011.0110.aabbbbbb 
+LOAD_LM_IMM6           MACRO  l, imm6
+                            .word   0xb600 + ((l & 3) << 6) + (imm6 & 0x3f)
+                       ENDM
+
+STORE_DST_DM_IMM16      MACRO dst, imm16
+                            .double 0xff81 + (( dst & 0x1f ) << 1 ) + ( imm16 << 16 )
+                        ENDM
+
+DSP_NOP                 MACRO 
+                            .word 0x7fff
+                        ENDM
+
+DSP_RT                  MACRO
+                            .word 0xbffc        ; 1011.1111.1111.1100 returns from the subroutine, with hardware stalls
+                        ENDM
+
+; 1111.0011.1011.1100.iiiiiiiiiiiiiiii, jumps to the subroutine with address i, with hardware stalls.
+DSP_JSR                 MACRO cr16_addr 
+                            .double 0xf3bc + ((( cr16_addr - CR16_MCRAM_START ) / 2 + DSP_MCRAM_CODE_OFFS ) << 16 )
+                        ENDM 
+
+; 1111.0011.1011.1101.iiiiiiiiiiiiiiii, jumps to the subroutine with address i, with hardware stalls.
+DSP_JSRD                MACRO cr16_addr 
+                            .double 0xf3bd + ((( cr16_addr - CR16_MCRAM_START ) / 2 + DSP_MCRAM_CODE_OFFS ) << 16 )
+                        ENDM 
+
+B_NOT                   MACRO src, dst 
+                            .word 0x7ec0 + (( src & 0x7 ) << 3 ) + ( dst & 0x7 )     ; 0111.1110.11cc.cddd, b_not(c) returns NOT c.
+                        ENDM 
+
+
+/*-------------------------------------------------------------------------------------*\
+  b_xor, b_xor(a,c) returns a XOR c
+  Instruction	    Opcode	            in1(a)	        in3(c)	        out(d)	 
+  d=b_xor(a,c)	0111.011a.aacc.cddd	    d4..d9,l0..l1	d4..d9,l0..l1	d4..d9,l0..l1	 
+\*-------------------------------------------------------------------------------------*/
+B_XOR                   MACRO src, op, dst 
+                            .word 0x7600 + (( src & 0x7 ) << 6 ) + (( op & 0x7 ) << 3 ) + ( dst & 0x7 )
+                        ENDM 
+
+/*-------------------------------------------------------------------------------------*\
+Instruction     Opcode              in3(c)  out(d)
+d=inc16(c)      0111101100cccddd    d0..d7  d0..d7
+d=inc16wr(c)    0111.1011.10cc.cddd d0..d7  d0..d7   inc16wr(c) returns c + 1 (wrapped; 16-bits input). 0x7B80
+d=inc32(c)      011111101000ccdd    l0..l3  l0..l3
+d=inc32wr(c)    011111101010ccdd    l0..l3  l0..l3
+\*-------------------------------------------------------------------------------------*/
+INCR16_WR               MACRO in, out 
+                            .word 0x7B80 + (( in & 0x7 ) << 3 ) + (( out & 0x7 ) << 0 )
+                        ENDM 
+
+/*-------------------------------------------------------------------------------------*\
+Instruction         Opcode                                      in1(a)  in3(c)
+cnd=cmp_eq(a,c)     0111.1101.10aa.accc                         d0..d7  d0..d7
+cnd=cmp_eq(a,c)     0111.1110.0010.aacc                         l0..l3  l0..l3
+cnd=cmp_eq(a,c)     1110.1111.1010.aaaa.aaaa.aaaa.aaaa.cccc     imm16   d0..d11, l0..l3 -->  CMP_EQ_IMM16            
+cnd=cmp_eq(a,c)     1110.1111.1101.0aaa.cccc.cccc.cccc.cccc     d4..d9  imm16, l0..l1   -->  CMP_EQ_IMM16_D4_D9
+cnd=cmp_ne(a,c)     0111.1101.11aa.accc                         d0..d7  d0..d7
+nd=cmp_ne(a,c)      01111c1100c011acacc                         l0..l3  l0..l3
+cnd=cmp_ne(a,c)     1110.1111.1011.aaaa.aaaa.aaaa.aaaa.cccc     imm16   d0..d11, l0..l3
+cnd=cmp_ne(a,c)     1110.1111.1101.1aaa.cccc.cccc.cccc.cccc     d4..d9  imm16, l0..l1
+\*-------------------------------------------------------------------------------------*/
+CMP_EQ_IMM16            MACRO imm16, in 
+                            .double 0xEFA0 + (( imm16 & 0xF000 ) >> 12 ) + (((( imm16 & 0xFFF ) << 4 ) + ( in & 0xF )) << 16 )
+                        ENDM 
+
+CMP_EQ_IMM16_D4_D9      MACRO imm16, in 
+                            .double 0xEFD0 + ( in & 0x7 ) + ( imm16 << 16 )
+                            .word DSP_OPCODE_NOP
+                            .word DSP_OPCODE_NOP
+                        ENDM 
+
+CMP_NE_IMM16_D4_D9      MACRO imm16, in 
+                            .double 0xEFD8 + ( in & 0x7 ) + ( imm16 << 16 )
+                            .word DSP_OPCODE_NOP
+                            .word DSP_OPCODE_NOP
+                        ENDM 
+
+CMP_NE_IMM16            MACRO imm16, in 
+                            .double 0xEFB0 + (( imm16 & 0xF000 ) >> 12 ) + (((( imm16 & 0xFFF ) << 4 ) + ( in & 0xF )) << 16 )
+                        ENDM 
+
+/*-------------------------------------------------------------------------------------*\
+ * cnd=cmp_lt(a,c) 1110.1111.1000.aaaa.aaaaaaaaaaaa.cccc imm16 d0..d11
+                                                              l0..l3
+  
+ * NICHT getestet                                                             
+
+\*-------------------------------------------------------------------------------------*/
+CMP_LT_IMM16            MACRO imm16, in 
+                            .double 0xEF80 + (( imm16 & 0xF000 ) >> 12 ) + (((( imm16 & 0xFFF ) << 4 ) + ( in & 0xF )) << 16 )
+                        ENDM 
+
+/*-------------------------------------------------------------------------------------*\
+ * 0111.1110.0110.aaaa 
+ * cnd=cmp_eqz(a) 
+\*-------------------------------------------------------------------------------------*/
+CMP_EZ                  MACRO reg
+                            .word 0x7e60 + ( reg & 0xff )
+                        ENDM 
+
+/*-------------------------------------------------------------------------------------*\
+ * cnd=cmp_nez(a) 0111.1110.0111.aaaa   d0..d11
+                                        l0..l3
+\*-------------------------------------------------------------------------------------*/
+CMP_NEZ                 MACRO reg
+                            .word 0x7e70 + ( reg & 0xff )
+                        ENDM 
+
+/*-------------------------------------------------------------------------------------*\
+ * cnd=cmp_gez(a) 
+ * 0111.1110.0101.aaaa 
+\*-------------------------------------------------------------------------------------*/
+CMP_GEZ                 MACRO reg
+                            .word 0x7e50 + ( reg & 0xff )
+                        ENDM 
+
+/*-------------------------------------------------------------------------------------*\
+Instruction Opcode                                      Stalls                              i
+ja i        1111.0011.1011.1110.iiii.iiii.iiii.iiii     HW 1                                imm16
+jad i       1111.0011.1011.1111.iiii.iiii.iiii.iiii     SW 1                                imm16
+jca i,cnd   1111.0011.1011.1010.iiii.iiii.iiii.iiii     HW 0 if the jump is not executed imm16
+jcad i,cnd  1111.0011.1011.1011.iiii.iiii.iiii.iiii     SW 2                                imm16
+\*-------------------------------------------------------------------------------------*/
+JA                      MACRO cr16_addr 
+                            .double 0xF3BE + ((( cr16_addr - CR16_MCRAM_START ) / 2 + DSP_MCRAM_CODE_OFFS ) << 16 )
+                        ENDM 
+
+JCA                     MACRO cr16_addr 
+                            .double 0xF3BA + ((( cr16_addr - CR16_MCRAM_START ) / 2 + DSP_MCRAM_CODE_OFFS ) << 16 )
+                        ENDM 
+
+JCAD                    MACRO cr16_addr 
+                            .double 0xF3BB + ((( cr16_addr - CR16_MCRAM_START ) / 2 + DSP_MCRAM_CODE_OFFS ) << 16 )
+                        ENDM 
+
+
+/*-------------------------------------------------------------------------------------*\
+Instruction     Opcode                                  in1(a) in3(c)   out(d)
+d=b_and(a,c)    0101.00aa.accc.cddd                     d4..d9 d0..d11  d4..d9
+                                                        l0..l1 l0..l3   l0..l1
+d=b_and(a,c)    1110.0100.aaaa.aaaa.aaaa.aaaa.cccc.dddd imm16 d0..d11   d0..d11
+                                                              l0..l3    l0..l3
+d=b_or(a,c)     0101.01aa.accc.cddd                     d4..d9 d0..d11  d4..d9
+                                                        l0..l1 l0..l3   l0..l1
+d=b_or(a,c)     11100.101a.aaaa.aaaa.aaaa.aaac.ccc.dddd imm16 d0..d11   d0..d11
+                                                              l0..l3    l0..l3
+\*-------------------------------------------------------------------------------------*/
+; TODO: Reihenfolge der Operatoren vereinheitlichen                        
+AND_REG_IMM16           MACRO in, imm16, out 
+                            .double 0xE400 + (( imm16 & 0xFF00 ) >> 8 ) + (((( imm16 & 0xFF ) << 8 ) + (( in & 0xF ) << 4 ) + ( out & 0xF )) << 16 )
+                        ENDM 
+
+OR_REG_REG              MACRO a, c, d 
+                            .word 0x5400 + (( a & 0x7 ) << 7 ) + (( c & 0xF ) << 3 ) + ( d & 0x7 )
+                        ENDM 
+
+/*-------------------------------------------------------------------------------------*\
+Instruction     Opcode                                  i
+irq=i           1111.0011.1011.0110.iiiiiiiiiiiiiiii    imm16
+irq=i,neg(cnd)  1111.0011.1011.0101.iiiiiiiiiiiiiiii    imm16
+irq=i,pos(cnd)  1111.0011.1011.0100.iiiiiiiiiiiiiiii    imm16
+\*-------------------------------------------------------------------------------------*/
+IRQ_CR16               MACRO imm16
+                            .double 0xF3B6 + ( imm16 << 16 )
+                       ENDM 
+
+/*-------------------------------------------------------------------------------------*\
+Instruction     Opcode              in3(c) out(d)
+d=dec16(c)      0111.1011.01cc.cddd d0..d7 d0..d7
+d=dec16wr(c)    0111101111cccddd    d0..d7 d0..d7
+d=dec32(a)      011111101001ccdd    l0..l3 l0..l3
+d=dec32wr(a)    011111101011ccdd    l0..l3 l0..l3
+\*-------------------------------------------------------------------------------------*/
+DEC_16                 MACRO in, out
+                            .word 0x7B40 + (( in & 0x7 ) <<3 ) + ( out & 0x7 )
+                       ENDM 
+
+
+/*-------------------------------------------------------------------------------------*\
+Instruction     Opcode                 Stalls i
+jadr  i         1011.110i.iiiiiiii       SW 1 imm9
+jcadr i,cnd     1011.100i.iiii.iiii    SW 2 imm9
+jcar  i,cnd     1011.101i.iiiiiiii     HW 0 if the jump is not executed imm9
+                                       HW 2 if the jump is executed 
+\*-------------------------------------------------------------------------------------*/
+JADR                   MACRO label
+                            LOCAL current_addr
+current_addr:
+                            .word 0xbc00 + ((( label - current_addr ) / 2 - 1 ) & 0x1ff )
+                       ENDM 
+
+JCAR                    MACRO  label
+                            LOCAL current_addr
+current_addr:
+                            .word 0xba00 + ((( label - current_addr ) / 2 - 2 ) & 0x1ff )
+                        ENDM
+
+JCADR                   MACRO  label
+                            LOCAL current_addr
+current_addr:
+                            .word 0xb800 + ((( label - current_addr ) / 2 - 2 ) & 0x1ff )
+                        ENDM
+
+/*-------------------------------------------------------------------------------------*\
+ * dorl c,i 1111.0011.1011.100x.cccc.cccc.iiiiiiii  SW 1
+ * dorr d,i 1111.0011.1010.1111.10dd.ddii.iiii.iiii SW 1
+ * dor d,i 1011.1110.dddd.iiii                      SW 2
+\*-------------------------------------------------------------------------------------*/
+LOOP_DORL               MACRO c, label 
+                            LOCAL current_addr
+current_addr:
+                            .double 0xf3b8 + (((( c & 0xff) << 8) + ((( label - current_addr ) / 2 - 4 ) & 0xff )) << 16)
+                        ENDM
+
+LOOP_DORR               MACRO d, label 
+                            LOCAL current_addr
+current_addr:
+                            .double 0xf3af + (( 0x8000 + (( d & 0xff) << 10) + ((( label - current_addr ) / 2 - 4 ) & 0x3ff )) << 16)
+                        ENDM
+
+/*-------------------------------------------------------------------------------------*\
+ * Nicht Saturierend addieren auf l-Registern
+\*-------------------------------------------------------------------------------------*/
+ADDLWR                  MACRO in1, in3, out
+                            .word 0x7880 + ((in1 & 3) << 4) + ((in3 & 3) << 2) + (out & 3)
+                        ENDM
+/*-------------------------------------------------------------------------------------*\
+ * Saturierend addieren auf l-Registern
+ * 0111.1000.00aa.ccdd 
+\*-------------------------------------------------------------------------------------*/
+ADDL                    MACRO in1, in3, out
+                            .word 0x7800 + ((in1 & 3) << 4) + ((in3 & 3) << 2) + (out & 3)
+                        ENDM
+
+/*-------------------------------------------------------------------------------------*\
+ * Saturierend addieren auf d-Registern
+ *                                      a      c       d
+ * d=add(a,c) 0000.0aaa.cccc.dddd    d0..d7 d0..d11 d0..d11
+                                            l0..l3  l0..l3
+\*-------------------------------------------------------------------------------------*/
+ADD_D                   MACRO _a, _c, _d
+                            .word 0x0000 + ((_a & 7) << 8) + ((_c & 0xf) << 4) + (_d & 0xf)
+                        ENDM
+
+/*-------------------------------------------------------------------------------------*\
+ * wrapped addieren auf d-Registern
+ *                                      a      c       d
+ * d=add(a,c) 0001.0aaa.cccc.dddd    d0..d7 d0..d11 d0..d11
+                                            l0..l3  l0..l3
+\*-------------------------------------------------------------------------------------*/
+ADDWR_D                 MACRO _a, _c, _d
+                            .word 0x1000 + ((_a & 7) << 8) + ((_c & 0xf) << 4) + (_d & 0xf)
+                        ENDM
+
+/*-------------------------------------------------------------------------------------*\
+ * Saturierend subtrahierend auf d-Registern
+\*-------------------------------------------------------------------------------------*/
+SUB_D                   MACRO in1, in3, out
+                            .word 0x0800 + ((in1 & 7) << 8) + ((in3 & 0xf) << 4) + (out & 0xf)
+                        ENDM
+
+/*-------------------------------------------------------------------------------------*\
+ * Nicht Saturierend subtrahierend auf d-Registern
+\*-------------------------------------------------------------------------------------*/
+SUB_DWR                 MACRO in1, in3, out
+                            .word 0x1800 + ((in1 & 7) << 8) + ((in3 & 0xf) << 4) + (out & 0xf)
+                        ENDM
+
+/*-------------------------------------------------------------------------------------*\
+ * Saturierend addieren auf d-Registern mit imm16
+ * d=add(a,c) 1110.0000.aaaa.aaaa.aaaa.aaaa.cccc.dddd imm16 d0..d11 d0..d11
+                                                            l0..l3  l0..l3
+\*-------------------------------------------------------------------------------------*/
+ADD_IMM16               MACRO in3, imm16, out
+                            .double 0xE000 + (imm16 >> 8) + ((((imm16 & 0xff) << 8) + ((in3 & 0xf) << 4) + (out & 0xf)) << 16)
+                        ENDM
+
+/*-------------------------------------------------------------------------------------*\
+ * nicht saturierend (wrapped) addieren auf d-Registern mit imm16
+ * d=addwr(a,c) 1110.0010.aaaa.aaaa.aaaa.aaaa.cccc.dddd imm16 d0..d11 d0..d11
+                                                              l0..l3  l0..l3
+\*-------------------------------------------------------------------------------------*/
+ADDWR_IMM16             MACRO in3, imm16, out
+                            .double 0xE200 + (imm16 >> 8) + ((((imm16 & 0xff) << 8) + ((in3 & 0xf) << 4) + (out & 0xf)) << 16)
+                        ENDM
+
+/*-------------------------------------------------------------------------------------*\
+ * 1110.1111.1111.1111.00bb.bbbb.cccc.dddd 
+ * saturated
+\*-------------------------------------------------------------------------------------*/
+SHIFTUP_IMM6            MACRO to_be_shifted, shifts, out
+                            .double 0xEFFF + ((((shifts & 0x3F) << 8) + ((to_be_shifted & 0xf) << 4) + (out & 0xf)) << 16)
+                        ENDM
+
+/*-------------------------------------------------------------------------------------*\
+ * 1011.00aa.aaad.dddd 
+\*-------------------------------------------------------------------------------------*/
+REGREG                  MACRO src, dst
+                            .word 0xB000 + ((dst & 0x1f) << 5) + (src & 0x1f)
+                        ENDM
+
+/*-------------------------------------------------------------------------------------*\
+\*-------------------------------------------------------------------------------------*/
+DEPOSITL                MACRO src, dst
+                            .word 0x7FC0 + ((src & 0x7) << 2) + (dst & 0x3)
+                        ENDM
+
+/*-------------------------------------------------------------------------------------*\
+ * load d,dm(a)|a+=b 1000.aaab.bbdd.ddd0 p0..p6 imm3 == ptr(a) d0..d11
+                                      sp 
+ * load dst,dm(ptr)|ptr+=imm and load dst,lm(ptr)|ptr+=imm load the contents of data
+ * memory address ptr into register dst and simultaneously increases ptr with imm.
+\*-------------------------------------------------------------------------------------*/
+LOAD_REG_DM_PTR_ADD_IMM3 MACRO ptr, imm3, dst_reg 
+                            .word 0x8000 + ((ptr & 0x7) << 9) + ((imm3 & 0x7) << 6) + ((dst_reg & 0x1f) << 1)
+                         ENDM
+
+/*-------------------------------------------------------------------------------------*\
+ * store dst,dm(offs+ptr)|ptr=(ptr+imm)%Md stores the contents of register dst into data
+ * memory address offs+ptr and simultaneously increases ptr with immediate input imm (modulo Md).
+ *                                                     a      b     c    offs            d  
+ * store d,dm(offs+a)|      1010.1110.abdd.ddd1     p0..p1 -1 or 1  p6  p4..p5  ==     d0..d11
+ * a=(a+b)%c                                                            ==      ptr(a) p0..p7
+                                                                        p(4+a)         lc0, lc1,
+                                                                                       ls0, ls1,
+                                                                                       le0, le1
+\*-------------------------------------------------------------------------------------*/
+#define STEP_INCR 0                         
+#define STEP_DECR 1                         
+STORE_REG_DM_OFFS_PTR_ADD_STEP_MOD  MACRO src, a, b 
+                                        .word 0xae01 + ((b & 0x1) << 7) + (( a & 0x1) << 6) + ((src & 0x1f) << 1)
+                                    ENDM
+
+
+/* ROM algorithms */
+
+ALG_BASE_ADDR     SET 0x8000
+
+ALG_ABS           SET    0
+ALG_AEC           SET    1
+ALG_AGC           SET    2
+ALG_ANAGC         SET    3
+ALG_ANDB          SET    4
+ALG_BLKMINMAX     SET    5
+ALG_BLKNORM       SET    6
+ALG_BUF_PACK      SET    7
+ALG_BUF_UNPACK    SET    8
+ALG_CASDET        SET    9
+ALG_CASDET2       SET   10
+ALG_BUFFER        SET   11
+ALG_CFFT          SET   12
+ALG_CONF          SET   13
+ALG_COPYB2B       SET   14
+ALG_COPYP2B       SET   15
+ALG_COPYP2P       SET   16
+ALG_COUNTER       SET   17
+ALG_DBLLAW2LIN    SET   18
+ALG_DCT           SET   19
+ALG_DEC           SET   20
+ALG_DIVF          SET   21
+ALG_DIVI          SET   22
+ALG_DSCRTGAIN     SET   23
+ALG_DTMFDET       SET   24
+ALG_DTMFRU        SET   25
+ALG_EDGEDET       SET   26
+ALG_EXP           SET   27
+ALG_FMOPERATOR    SET   28
+ALG_FSKDECOD      SET   29
+ALG_FSKGEN        SET   30
+ALG_G722_RX       SET   31
+ALG_G722_TX       SET   32
+ALG_G726          SET   33
+ALG_G726_VQI      SET   34
+ALG_GETREVISION   SET   35
+ALG_GRAYSCALE     SET   36
+ALG_HAGC          SET   37
+ALG_HFREE         SET   38
+ALG_IDCT          SET   39
+ALG_INC           SET   40
+ALG_INTERP        SET   41
+ALG_LAW2LIN       SET   42
+ALG_LEC           SET   43
+ALG_LIN2LAW       SET   44
+ALG_LIN2LOG       SET   45
+ALG_LOG2LIN       SET   46
+ALG_MATRIX3X3     SET   47
+ALG_MIXER         SET   48
+ALG_MONITOR       SET   49
+ALG_NC100HZ       SET   50
+ALG_NSHL          SET   51
+ALG_NSHR          SET   52
+ALG_ORB           SET   53
+ALG_PFILT         SET   54
+ALG_PFIRFILT      SET   55
+ALG_PLEVDET       SET   56
+ALG_PNLEVDET      SET   57
+ALG_POLY          SET   58
+ALG_RGB2YCC       SET   59
+ALG_RNDGEN        SET   60
+ALG_RS_PARSYN     SET   61
+ALG_SHIFT         SET   62
+ALG_SINGLETONEDET SET   63
+ALG_SUB	          SET   64
+ALG_SUMM          SET   65
+ALG_SUPP          SET   66
+ALG_TONEDET       SET   67
+ALG_TONEGEN       SET   68
+ALG_UPSAMPLE420   SET   69
+ALG_UPSAMPLE422   SET   70
+ALG_UPSAMPLE422V  SET   71
+ALG_WINDOWADD     SET   72
+ALG_XOR           SET   73
+ALG_YCC2RGB       SET   74
+ALG_ZCROSS        SET   75
+ALG_G729AB_ENC    SET   76
+ALG_G729AB_DEC    SET   77
+ALG_SVC_ENC       SET   79
+ALG_SVC_DEC       SET   80
+ALG_MIDI_SYNTH    SET   81
+ALG_PEAC          SET   82
+
+SIZEOF_PARAMS_G726      SET 29*2
+SIZEOF_PARAMS_BUF_PACK  SET 12*2 
+
+//# Miscallaeneous constants
+// ACHTUNG!!! DSP_SHARED_RAM_END an dsp_stack in dsp_dat.c anpassen
+
+#if defined(SC14488) || defined(SC14480)
+CR16_SRAM_START	     SET 0x10000
+CR16_MCRAM_START     SET 0x1030000
+DSP_SHARED_RAM_START SET 0x0000
+DSP_SHARED_RAM_END   SET 0x1FFF
+JUMP_TABLE_START     SET 0x8000
+DSP_SRAM_CODE_OFFS   SET 0x4000
+DSP_MCRAM_CODE_OFFS  SET 0x0000
+#elif defined(SC14441)
+CR16_SRAM_START	     SET 0x10000
+CR16_MCRAM_START     SET 0x1030000
+DSP_SHARED_RAM_START SET 0x0000
+DSP_SHARED_RAM_END   SET 0x3FFF
+JUMP_TABLE_START     SET 0x8000
+DSP_SRAM_CODE_OFFS   SET 0x4000
+DSP_MCRAM_CODE_OFFS  SET 0x0000
+#endif
+
+#if defined(USE_DTMF_GEN)
+OFFSW_PAR_TONE_GEN_TIMER1  SET      17
+OFFSW_PAR_TONE_GEN_TIMER2  SET      18
+OFFSW_TONE_GEN_DECR_INCR   SET      28   ; word offset of decr_incr - block of tonegen aggregate
+#endif
+
+#define IM_MASK             0
+
+//#---------------------------------------------------------------
+
+
+//# Imported data labels
+
+	EXTERN		DspBufferTx0
+	EXTERN      DspBufferTx0Sub
+	EXTERN      DspBufferTx1Sub
+
+#ifndef NO_PCM_DEBUG
+    EXTERN		DspBufferRxBufferOverrunCntr
+    EXTERN      DspBufferRx0SetNotHandled
+    EXTERN      DspBufferRx1SetNotHandled
+    EXTERN      DspBufferRx2SetNotHandled
+    EXTERN      DspBufferRx3SetNotHandled
+
+#endif
+	EXTERN		DspBufferRx0
+	EXTERN      DspBufferRx0Sub
+    EXTERN      DspBufferRx0LengthCheck
+	EXTERN		DspBufferRx0Dec
+	EXTERN      DspBufferRx0Copy1 
+	EXTERN      DspBufferRx0Copy2 
+
+	EXTERN		DspBufferRx1
+	EXTERN      DspBufferRx1Sub
+    EXTERN      DspBufferRx1LengthCheck
+	EXTERN		DspBufferRx1Dec
+	EXTERN      DspBufferRx1Copy1 
+	EXTERN      DspBufferRx1Copy2 
+
+	EXTERN		DspBufferRx2
+	EXTERN      DspBufferRx2Sub
+    EXTERN      DspBufferRx2LengthCheck
+	EXTERN		DspBufferRx2Dec
+	EXTERN      DspBufferRx2Copy1 
+	EXTERN      DspBufferRx2Copy2 
+
+    EXTERN		DspBufferRx3
+	EXTERN      DspBufferRx3Sub
+    EXTERN      DspBufferRx3LengthCheck
+	EXTERN		DspBufferRx3Dec
+	EXTERN      DspBufferRx3Copy1 
+	EXTERN      DspBufferRx3Copy2 
+
+    EXTERN      dsp_router_copy
+#if defined(USE_LEC) 
+    EXTERN      dsp_copy_lec_to_adpcm_1
+    EXTERN      dsp_copy_lec_to_adpcm_2
+    EXTERN      dsp_copy_lec_to_adpcm_3
+    EXTERN      dsp_line_ec_0
+    EXTERN      dsp_line_ec_1
+    EXTERN      dsp_line_ec_2
+#endif
+
+#if defined(USE_DTMF_GEN)
+    EXTERN      dsp_adpcm_summ_0 
+    EXTERN      dsp_adpcm_summ_1 
+    EXTERN      dsp_adpcm_summ_2 
+    EXTERN      dsp_adpcm_summ_3 
+    EXTERN      dsp_dtmf_gen_0
+    EXTERN      dsp_dtmf_timer1_dec
+#endif
+    
+    EXTERN      dsp_adpcm_encoder_0
+    EXTERN      dsp_adpcm_encoder_1
+    EXTERN      dsp_adpcm_encoder_2
+    EXTERN      dsp_adpcm_decoder_0
+    EXTERN      dsp_adpcm_decoder_1
+    EXTERN      dsp_adpcm_decoder_2 
+    EXTERN      g_dsp_adpcm_encoder_in_reg_0
+    EXTERN      g_dsp_adpcm_encoder_in_reg_1
+    EXTERN      g_dsp_adpcm_encoder_in_reg_2
+
+#if defined(USE_TEST_TONE)
+    EXTERN      DspTestTone
+    EXTERN      DspTestToneWdb 
+#endif
+#if defined(LINSHIFT)
+    EXTERN      DspLinShift
+#endif
+#if defined(USE_SIGMA_DELTA)
+    EXTERN      DspMixerSumm
+    EXTERN      DspInterpCbuffer1
+    EXTERN      DspInterpFIR1
+    EXTERN      DspInterpFIR2
+    EXTERN      DspInterpPfilt1
+    EXTERN      DspInterpPfilt2
+    EXTERN      DspInterpPfilt3
+    EXTERN      DspInterpCopyStage1_2
+    EXTERN      DspInterpCbuffer2
+    EXTERN      DspInterpPfilt4
+    EXTERN      DspInterpPfilt5
+    EXTERN      DspInterpPfilt6
+    EXTERN      DspHochPassPfilt_buf
+    EXTERN      DspCic
+    EXTERN      spi_dma_tx_buf
+    EXTERN      wait_sigma_delta_startup
+    EXTERN      DspSigmaDelta
+#ifdef SIGMA_DELTA_CCODE
+    EXTERN      DspSigmaDeltaC 
+#endif
+#ifdef SIGMA_DELTA_TEST
+    EXTERN      DspSigmaDeltaCopyFromPCM
+#endif
+#endif
+#if defined(USE_PCM_TRANSMISSION_ALAW)
+    EXTERN      DspLin2LawFromSlic
+    EXTERN      DspLin2LawFromPots
+    EXTERN      DspLaw2LinToSlic
+    EXTERN      DspLaw2LinToPots
+    EXTERN      DspLin2LawFromSlic
+    EXTERN      DspLin2LawFromPots 
+    EXTERN      DspLaw2LinToSlic
+    EXTERN      DspLaw2LinToPots
+    EXTERN      DspCopyLinToSlic
+    EXTERN      DspCopyLinToPots
+    EXTERN      DspCopyHochpass2Interp
+    EXTERN      DspHochPassPfilt
+    EXTERN      dsp_nshl_pcm_to_slic_lsb_to_msb_1
+    EXTERN      dsp_nshl_pcm_to_slic_lsb_to_msb_2
+    EXTERN      dsp_nshr_slic_to_pcm_msb_to_lsb_1
+    EXTERN      dsp_nshr_slic_to_pcm_msb_to_lsb_2
+#endif
+
+#ifdef SIGMA_DELTA_TESTTONE
+    EXTERN      DspTestTone1
+#endif
+#ifdef POTS_TESTTONE
+    EXTERN      DspTestToneAlaw
+#endif
+#ifdef DSP_DEBUG
+    EXTERN      DspDebugCopy
+    EXTERN      DspTestToneGen
+    EXTERN      dsp_halt
+    EXTERN      dbg_cnt
+    EXTERN      dsp_int32_cnt
+    EXTERN      dbg_dsp_dregs
+#if defined(SC14488) || defined(SC14441)
+    EXTERN      DspDebugCnt0
+#endif
+#endif
+#if defined(CATIQ) 
+    EXTERN      dsp_wdb_toggler
+    EXTERN      dsp_wdb_buf_tx_0
+    EXTERN      dsp_wdb_buf_rx_0
+    EXTERN      dsp_wdb_buf_tx_1
+    EXTERN      dsp_wdb_buf_rx_1
+    EXTERN      dsp_wdb_buf_tx_2
+    EXTERN      dsp_wdb_buf_rx_2
+#endif
+
+#if defined(SC14488) || defined(SC14441)
+    EXTERN      dsp_ab_ctrl_data_from_pcm
+    EXTERN      dsp_ab_ctrl_data_to_pcm
+#endif
+
+    EXTERN      dsp_plus_one
+    EXTERN      dsp_minus_one
+
+//#---------------------------------------------------------------
+
+	COMMON   DSPSEGMENT_1
+
+#ifdef USE_SIGMA_DELTA
+#ifdef SIGMA_DELTA_CCODE
+	.align		2
+    PUBLIC _dsp_sigma_delta
+_dsp_sigma_delta:
+#include "sigmadelta.inc" 
+#endif
+
+#ifdef PFILT_V2
+    .align      2
+    PUBLIC _dsp_pfiltv2
+_dsp_pfiltv2:
+#include "pfiltv2.inc"
+#endif
+#endif /* USE_SIGMA_DELTA */ 
+
+	.align		2
+
+//# The main forever GenDSP loop
+
+	PUBLIC		_dsp_scp_loop
+_dsp_scp_loop:
+
+    ; SP auf ( Ende SRAM + 1 ) setzen , wegen --SP ; *SP = reg,  32 bit aligned
+    .double     SP_INSTR + (((( DSP_SHARED_RAM_END + 1 ) & 0xFFFE ) - DSP_STACK_CHECK_WORDS ) << 16 )
+    .word       ISR_ACK_INSTR + 0x3F                    ; isr_ack=<irq_index> clear all 
+
+#ifdef USE_SIGMA_DELTA
+    .word       IM_INSTR + ( 1 << 2 ) + ( 1 << 1 )      ; BIT1 -> DSP_SYNC1 (32kHz), BIT2 -> 8 kHz
+#else
+    .word       IM_INSTR + ( 1 << 2 )                   ; enable 8 kHz
+#endif
+
+#ifdef USE_SIGMA_DELTA
+#ifdef SIGMA_DELTA_CCODE
+#else
+    ; Initialisierung der Variablen
+    LOAD_DST_IMM16              0, 0                     ; d0 <- 0
+    DSP_NOP
+    STORE_REG_DM_CR16_ADDR      0, ( DspCic )
+    STORE_REG_DM_CR16_ADDR      0, ( DspCic + 2)
+    STORE_REG_DM_CR16_ADDR      0, ( DspCic + 4)
+    STORE_REG_DM_CR16_ADDR      0, ( DspCic + 6)
+    STORE_REG_DM_CR16_ADDR      0, ( DspCic + 8)
+    STORE_REG_DM_CR16_ADDR      0, ( DspCic + 10)
+#ifdef DSP_DEBUG
+    STORE_REG_DM_CR16_ADDR      0, ( DspCic + 12)
+    STORE_REG_DM_CR16_ADDR      0, ( DspCic + 14)
+;    STORE_REG_DM_CR16_ADDR      0, ( DspCic + 22)
+#endif
+    STORE_REG_DM_CR16_ADDR      0, (DspSigmaDelta + 0)
+    STORE_REG_DM_CR16_ADDR      0, (DspSigmaDelta + 2)
+    STORE_REG_DM_CR16_ADDR      0, (DspSigmaDelta + 4)
+    STORE_REG_DM_CR16_ADDR      0, (DspSigmaDelta + 6)
+    STORE_REG_DM_CR16_ADDR      0, (DspSigmaDelta + 8)
+    STORE_REG_DM_CR16_ADDR      0, (DspSigmaDelta + 10)
+#endif
+#endif
+
+#ifdef DSP_DEBUG
+ ; Schrittbetrieb
+ LOAD_DST_IMM16           0, 0x0000    ; wird initial einmal durchlaufen 
+ DSP_NOP
+ STORE_REG_DM_CR16_ADDR   0, dsp_halt
+#endif
+
+    ; setup DSP_IRQ_START_REG
+    LOAD_DST_IMM16      REGISTER_D4, CR16_TO_DSP_CODE_ADDR(_dsp_irq_table)
+    DSP_NOP
+    STORE_DST_DM_IMM16  REGISTER_D4, DSP_IRQ_START_REG            
+    DSP_NOP
+    .word       DSP_OPCODE_EI
+
+_dsp_loop:
+;    ISR_ACK 2                            ; reset clear ISR_WIN[2] (PCM_FSC)  only for debug, handle isr overflow detection in DSP_OVERFLOW_REG
+	.word		DSP_OPCODE_WTF
+    DSP_CODE_JMP_ABS   _dsp_loop  
+    
+/*---------------------------------------------------------------
+ * start of 8 kHz interrupt
+ * handling of pcm <-> dect,slic
+ *---------------------------------------------------------------*/
+    PUBLIC      _dsp_subr_8_khz
+_dsp_subr_8_khz:
+
+#ifdef DSP_NESTED_INTS
+; context save if 32 khz is allowed to interrupt 8 kHz interrupt
+#error NOT TESTED
+    .word       IM_INSTR + ( 1 << 1 )      ; enable 32 kHz int
+    .word       DSP_OPCODE_EI
+#endif    
+
+#ifdef DEBUG_TIME_CONSUMPTION    
+ LOAD_DST_IMM16          REGISTER_D0, 0xffff
+ STORE_REG_DM            REGISTER_D0, DSP_ZCROSS1_OUT_REG    ; RINGB
+#endif
+
+#if defined(SC14488) || defined(SC14441)
+#ifdef USE_PCM_TRANSMISSION_ALAW
+/*-----------------------------------------------------------------------
+ * Control-channel via PCM5
+ *
+ * SLIC-ctrl:
+ *
+ *      PCM5   -->       POTS/SLIC                   7312
+ *      ==================================================
+ *      BIT0   -->       AB1_BOOST                   P3[5]
+ *      BIT1   -->       AB1_RING_A                  ECZ2
+ *      BIT2   -->       AB1_RING_B                  ECZ1
+ *      BIT4   -->       POWER_BOOST   (SlicEn48V)   P3[7]
+ *
+ *      BIT9   -->       POTS_OFHK                   P1[2]
+ *
+ *      PCM5   <--       POTS/SLIC
+ *      ==================================================
+ *      BIT3   <--       AB1_OFFHOOK                 P3[6]
+ *      BIT9   <--       POTS_LP                     P1[5]
+ *      BIT10  <--       POTS_LINESTAT               P1[1]
+ *      BIT11  <--       POTS_LIU                    P1[4]
+ *      BIT12  <--       POTS_RNG                    P1[3]
+ *-----------------------------------------------------------------------*/
+
+    LOAD_REG_DM             REGISTER_D4, DSP_PCM_IN5_REG
+    ; data == 0xffff ? --> invalid, discard and copy only data from slic
+    CMP_REG4_9_EQ_IMM16     REGISTER_D4, 0xffff
+    JCAR                    _dsp_ab_ctrl_data_to_pcm_copy
+    ; received data < 0 ? --> loop
+    CMP_REG_LTZ             REGISTER_D4
+    JCAR                    _dsp_ab_ctrl_loop_data
+    JA                      _dsp_ab_ctrl_valid_data
+
+_dsp_ab_ctrl_loop_data:
+    STORE_REG_DM            REGISTER_D4, DSP_PCM_OUT5_REG
+    JA                      _dsp_codec_data
+
+_dsp_ab_ctrl_valid_data:
+#ifndef DEBUG_TIME_CONSUMPTION
+    STORE_REG_DM            REGISTER_D4, CR16_TO_DSP_DATA_ADDR(dsp_ab_ctrl_data_from_pcm) 
+    ; RINGA/RINGB shifted out immediatly to ports 
+    SHIFTWZ                 REGISTER_D4, 14, REGISTER_D5
+    STORE_REG_DM            REGISTER_D5, DSP_ZCROSS1_OUT_REG 
+    SHIFTWZ                 REGISTER_D4, 13, REGISTER_D5
+    STORE_REG_DM            REGISTER_D5, DSP_ZCROSS2_OUT_REG 
+#endif
+
+_dsp_ab_ctrl_data_to_pcm_copy:
+    LOAD_REG_DM             REGISTER_D5, CR16_TO_DSP_DATA_ADDR(dsp_ab_ctrl_data_to_pcm) 
+    STORE_REG_DM            REGISTER_D5, DSP_PCM_OUT5_REG
+
+_dsp_codec_data:
+/*-----------------------------------------------------------------------
+ * PCM4 ALAW coded channels SLIC/POTS,  SLIC: LSB, POTS: MSB
+ *-----------------------------------------------------------------------*/
+    /* data from PCM4 --> SLIC, POTS */ 
+    /* SLIC1: PCM_IN4.LSB -> [ 2 * NSHL ] -> DspLaw2LinToSlic */ 
+    DSP_CODE_CALL_ALG       ALG_NSHL, dsp_nshl_pcm_to_slic_lsb_to_msb_1
+    DSP_CODE_CALL_ALG       ALG_NSHL, dsp_nshl_pcm_to_slic_lsb_to_msb_2
+    DSP_CODE_CALL_ALG       ALG_LAW2LIN, DspLaw2LinToSlic
+    DSP_CODE_CALL_ALG       ALG_COPYB2B, DspCopyLinToSlic
+    /* POTS: PCM_IN4.MSB -> DspLaw2LinToPots -> DspCopyLinToPots -> DspCopyHochpass2Interp -> SigmaDeltaConverter */ 
+#ifdef USE_SIGMA_DELTA
+#ifdef POTS_TESTTONE
+  DSP_CODE_CALL_ALG       ALG_BUFFER, DspTestToneAlaw
+  DSP_CODE_CALL_ALG       ALG_LAW2LIN, DspLaw2LinToPots
+  DSP_CODE_CALL_ALG       ALG_COPYB2B, DspCopyLinToPots
+#ifdef LINSHIFT
+    DSP_CODE_CALL_ALG       ALG_SHIFT, DspLinShift
+#endif
+#ifdef PFILT_V2
+    DSP_CODE_CALL_CUSTOM    _dsp_pfiltv2, DspHochPassPfilt
+#else
+    DSP_CODE_CALL_ALG       ALG_PFILT, DspHochPassPfilt
+#endif
+    DSP_CODE_CALL_ALG       ALG_COPYB2B, DspCopyHochpass2Interp
+#else   /* POTS_TESTTONE */
+    DSP_CODE_CALL_ALG       ALG_LAW2LIN, DspLaw2LinToPots
+#ifdef LINSHIFT
+    DSP_CODE_CALL_ALG       ALG_SHIFT, DspLinShift
+#endif
+    DSP_CODE_CALL_ALG       ALG_COPYB2B, DspCopyLinToPots
+#ifdef PFILT_V2
+    DSP_CODE_CALL_CUSTOM    _dsp_pfiltv2, DspHochPassPfilt
+#else
+    DSP_CODE_CALL_ALG       ALG_PFILT, DspHochPassPfilt
+#endif
+    DSP_CODE_CALL_ALG       ALG_COPYB2B, DspCopyHochpass2Interp
+#endif
+#endif
+
+    /* data from SLIC, POTS ---> PCM4 */ 
+    /* SLIC: DSP_CODEC_IN_REG -> DspLin2LawFromSlic -> [ 2 * NHSR ] */ 
+    DSP_CODE_CALL_ALG       ALG_LIN2LAW, DspLin2LawFromSlic   ; A-law is coded into MSB of DspLin2LawFromSlic.LawOut
+    DSP_CODE_CALL_ALG       ALG_NSHR, dsp_nshr_slic_to_pcm_msb_to_lsb_1
+    DSP_CODE_CALL_ALG       ALG_NSHR, dsp_nshr_slic_to_pcm_msb_to_lsb_2
+#ifdef POTS_CHIP_INTEGRATION
+    /* POTS -> DspLin2LawFromPots */ 
+    DSP_CODE_CALL_ALG       ALG_LIN2LAW, DspLin2LawFromPots   ; A-law is coded into MSB of DspLin2LawFromSlic.LawOut
+    LOAD_REG_DM             REGISTER_D4, CR16_TO_DSP_DATA_ADDR( DspLin2LawFromPots + 4 )
+    /*  DSP_PCM_OUT4_REG = d4 | d5 */ 
+    LOAD_REG_DM             REGISTER_D5, CR16_TO_DSP_DATA_ADDR( dsp_nshr_slic_to_pcm_msb_to_lsb_2 + 4 )
+    AND_REG_IMM16           REGISTER_D5, 0xff, REGISTER_D5
+    OR_REG_REG              1, 4, 1     ; d5 | d4 = d5
+    DSP_NOP
+    STORE_REG_DM            REGISTER_D5, DSP_PCM_OUT4_REG
+#else
+    LOAD_REG_DM             REGISTER_D5, CR16_TO_DSP_DATA_ADDR( dsp_nshr_slic_to_pcm_msb_to_lsb_2 + 4 )
+    AND_REG_IMM16           REGISTER_D5, 0xff, REGISTER_D5
+    DSP_NOP
+    STORE_REG_DM            REGISTER_D5, DSP_PCM_OUT4_REG
+#endif
+
+#endif
+#endif  /* defined(SC14488) || defined(SC14441) */ 
+
+/**** TX ******/
+
+_dsp_buffer_tx_0:
+    ; W - R
+    DSP_CODE_CALL_ALG  ALG_SUB, DspBufferTx0Sub 
+    ; SKP 
+    DSP_CODE_CMP_GEZ   DspBufferTx0Sub + 4 
+    .word       JCAR9_INSTR + ( 2 - 2 )
+    DSP_CODE_JMP_ABS   _dsp_buffer_tx_0_end  
+
+    ; let buffer copy one word to PCM
+    DSP_CODE_CALL_ALG  ALG_BUFFER, DspBufferTx0 
+
+    ; W - R < 0 ( now empty? )
+    DSP_CODE_CALL_ALG  ALG_SUB, DspBufferTx0Sub 
+    ; if empty (  ) -> IRQ 
+    DSP_CODE_CMP_GEZ   DspBufferTx0Sub + 4 
+	.double		IRQ_CND_FALSE + ( DSP_PCM_TX_INT << 16 )  ; R ist in diesem Schritt W + 1 geworden, Buffer komplett gesendet -> Interrupt
+_dsp_buffer_tx_0_end:
+
+/**** RX ******/
+
+#define LABEL_RX_END        _dsp_rx_end
+
+/* Buffer 0 */
+_dsp_buffer_rx_0:  
+    ; Zustand: unsinnige Msg ( w > IRQSize ) -> IRQ-flag gesetzt -> Sprung zum naechsten Buffer, Flag wird in irq-handler zurückgesetzt
+    DSP_CODE_JMP_ABS_LTZ DspBufferRx0, _dsp_buffer_rx_1  
+
+    ; Buffer frei ?
+    DSP_CODE_CALL_ALG ALG_SUB, DspBufferRx0Sub                      ; data[0] - W >= 0  -> frei oder in Beabeitung
+    DSP_CODE_JMP_ABS_LTZ ( DspBufferRx0Sub + 4 ), _dsp_buffer_rx_1  ; Buffer nicht frei -> naechsten prüfen
+
+    ; PCM-Wort in Buffer kopieren
+    DSP_CODE_CALL_ALG ALG_BUFFER, DspBufferRx0
+
+    ; wenn laenge > max. laenge > verwerfen, ruecksetzen
+    DSP_CODE_CALL_ALG ALG_SUB, DspBufferRx0LengthCheck              ; MAX_LENGTH - data[0] < 0 -> max. Laenge einer Mailueberschritten
+    DSP_CODE_JMP_ABS_LTZ ( DspBufferRx0LengthCheck + 4 ), _dsp_buffer_rx_0_invalid_length
+
+    ; Test von data[0] auf 0x8000 - 0xffff, 0, wenn einer dieser Werte -> ungueltig -> WritePtr zurücksetzen
+    DSP_CODE_CALL_ALG ALG_DEC, DspBufferRx0Dec                          ; decr. data[0] -> 0 -> negativ, negativ bleibt neg.
+    DSP_CODE_JMP_ABS_GEZ ( DspBufferRx0Dec + 2 ), _dsp_frame_start_rx_0 ; != 0xffff erkannt 
+
+_dsp_buffer_rx_0_invalid_length:
+    ; data[0] negativ oder 0 -> ungueltig ->  reset writeptr nach 0, data[0] nach 0
+    DSP_CODE_CALL_ALG ALG_COPYB2B, DspBufferRx0Copy1                  ; write auf 0 setzen
+    DSP_CODE_CALL_ALG ALG_COPYB2B, DspBufferRx0Copy2                  ; data[0] auf 0 setzen
+    DSP_CODE_JMP_ABS   LABEL_RX_END  
+
+_dsp_frame_start_rx_0:                                                             
+    ; erstmasl Test auf initial unsinnige Msg ( w > IRQSize ) -> IRQ-flag gesetzt -> Abbruch -> CR16 prüft IRQ-flag wieder frei 
+    DSP_CODE_JMP_ABS_LTZ DspBufferRx0, _dsp_int_rx_0
+   
+    DSP_CODE_CALL_ALG ALG_SUB, DspBufferRx0Sub                        ; data[0] - W, frame komplett? 
+    DSP_CODE_JMP_ABS_GEZ ( DspBufferRx0Sub + 4 ),  LABEL_RX_END       ; < 0 -> W > len -> komplett ? Interrupt : ende
+
+_dsp_int_rx_0:                                                        ; Buffer ist komplett -> nächsten Buffer immer freigeben ( WritePtrs = 0 )
+                                                                      ; Testen, ob nächster freizugebender Buffer schon im Interrupt behandelt worden ist
+#ifndef NO_PCM_DEBUG                                                  
+    DSP_CODE_JMP_ABS_GEZ ( DspBufferRx1 + 10 ), _dsp_rx_0_end_of_overrun_check ; wenn ReadPtr >= 0 "im Interrupt bearbeitet" ? "Buffer overrun"
+    DSP_CODE_CALL_ALG ALG_INC, DspBufferRxBufferOverrunCntr           ; ReadPtr
+_dsp_rx_0_end_of_overrun_check:
+    DSP_CODE_CALL_ALG ALG_COPYB2B, DspBufferRx0SetNotHandled          ; Flag setzen "Buffer gefüllt" (ReadPtr < 0 )
+#endif
+    DSP_CODE_CALL_ALG ALG_COPYB2B, DspBufferRx1Copy1                  ; write auf 0 setzen
+	.double DSP_OPCODE_IRQ + ( DSP_PCM_RX_INT << 16 )
+    DSP_CODE_JMP_ABS   LABEL_RX_END  
+
+/* Buffer 1 */
+#undef BUFFER
+#undef SUB_DATA0_WRITE     
+#undef SUB_CHECK_LENGTH    
+#undef DEC_DATA0           
+#undef COPY_RESET_WRITE    
+#undef COPY_RESET_DATA0    
+#undef LABEL_INVALID_LEN   
+#undef LABEL_NEXT_BUFFER   
+#undef LABEL_FRAME_START   
+#undef LABEL_INT_RX        
+
+#define BUFFER                  DspBufferRx1
+#define SUB_DATA0_WRITE         DspBufferRx1Sub
+#define SUB_CHECK_LENGTH        DspBufferRx1LengthCheck  
+#define DEC_DATA0               DspBufferRx1Dec                          
+#define COPY_RESET_WRITE        DspBufferRx1Copy1                    
+#define COPY_RESET_DATA0        DspBufferRx1Copy2
+#define COPY_RESET_WRITE_NEXT   DspBufferRx2Copy1
+#define LABEL_INVALID_LEN       _dsp_buffer_rx_1_invalid_length
+#define LABEL_NEXT_BUFFER       _dsp_buffer_rx_2
+#define LABEL_FRAME_START       _dsp_frame_start_rx_1
+#define LABEL_INT_RX            _dsp_int_rx_1
+
+_dsp_buffer_rx_1:  
+    ; Zustand: unsinnige Msg ( w > IRQSize ) -> IRQ-flag gesetzt -> Sprung zum naechsten Buffer, Flag wird in irq-handler zurückgesetzt
+    DSP_CODE_JMP_ABS_LTZ BUFFER, LABEL_NEXT_BUFFER  
+
+    ; Buffer frei ?
+    DSP_CODE_CALL_ALG ALG_SUB, SUB_DATA0_WRITE                          ; *data[0] - W > 0  -> frei
+    DSP_CODE_JMP_ABS_LTZ ( SUB_DATA0_WRITE + 4 ), LABEL_NEXT_BUFFER     ; Buffer nicht frei -> naechsten prüfen
+
+    ; buffer frei !
+    DSP_CODE_CALL_ALG ALG_BUFFER, BUFFER
+
+    ; wenn laenge > max. laenge > verwerfen, ruecksetzen
+    DSP_CODE_CALL_ALG ALG_SUB, SUB_CHECK_LENGTH                         ; MAX_LENGTH - data[0] < 0 -> 
+    DSP_CODE_JMP_ABS_LTZ ( SUB_CHECK_LENGTH + 4 ), LABEL_INVALID_LEN
+
+    ; Test von data[0] auf 0x8000 - 0xffff, 0, wenn einer dieser Werte -> ungueltig -> WritePtr zurücksetzen
+    DSP_CODE_CALL_ALG ALG_DEC, DEC_DATA0                          ; decr. data[0] -> 0 -> negativ, negativ bleibt neg.
+    DSP_CODE_JMP_ABS_GEZ ( DEC_DATA0 + 2 ), LABEL_FRAME_START ; != 0xffff erkannt 
+
+LABEL_INVALID_LEN:
+    ; data[0] negativ oder 0 -> ungueltig ->  reset writeptr nach 0, data[0] nach 0
+    DSP_CODE_CALL_ALG ALG_COPYB2B, COPY_RESET_WRITE                    ; write auf 0 setzen
+    DSP_CODE_CALL_ALG ALG_COPYB2B, COPY_RESET_DATA0                    ; data[0] auf 0 setzen
+    DSP_CODE_JMP_ABS   LABEL_RX_END  
+
+LABEL_FRAME_START:                                                             
+    ; erstmasl Test auf initial unsinnige Msg ( w > IRQSize ) -> IRQ-flag gesetzt -> Abbruch -> CR16 prüft IRQ-flag wieder frei 
+    DSP_CODE_JMP_ABS_LTZ BUFFER, LABEL_INT_RX
+   
+    DSP_CODE_CALL_ALG ALG_SUB, SUB_DATA0_WRITE ; testen, ob frame komplett
+    DSP_CODE_JMP_ABS_GEZ ( SUB_DATA0_WRITE + 4 ),  LABEL_RX_END                  ; < 0 -> W > len -> fertig
+
+LABEL_INT_RX:
+#ifndef NO_PCM_DEBUG                                                  
+                                                                      ; Testen, ob nächster freizugebender Buffer schon im Interrupt behandelt worden ist
+    DSP_CODE_JMP_ABS_GEZ ( DspBufferRx2 + 10 ), _dsp_rx_1_end_of_overrun_check ; wenn ReadPtr >= 0 "im Interrupt bearbeitet" ? "Buffer overrun"
+    DSP_CODE_CALL_ALG ALG_INC, DspBufferRxBufferOverrunCntr           ; ReadPtr
+_dsp_rx_1_end_of_overrun_check:
+    DSP_CODE_CALL_ALG ALG_COPYB2B, DspBufferRx1SetNotHandled          ; neu geschrieben -> Flag setzen "Buffer gefüllt" (ReadPtr < 0 )
+#endif
+    DSP_CODE_CALL_ALG ALG_COPYB2B, COPY_RESET_WRITE_NEXT ; write auf 0 setzen
+
+	.double DSP_OPCODE_IRQ + ( DSP_PCM_RX_INT << 16 )
+    DSP_CODE_JMP_ABS   LABEL_RX_END  
+
+LABEL_NEXT_BUFFER:   
+
+/* Buffer 2 */
+#undef BUFFER
+#undef SUB_DATA0_WRITE     
+#undef SUB_CHECK_LENGTH    
+#undef DEC_DATA0           
+#undef COPY_RESET_WRITE    
+#undef COPY_RESET_DATA0    
+#undef COPY_RESET_WRITE_NEXT
+#undef LABEL_INVALID_LEN   
+#undef LABEL_NEXT_BUFFER   
+#undef LABEL_FRAME_START   
+#undef LABEL_INT_RX        
+
+#define BUFFER                  DspBufferRx2
+#define SUB_DATA0_WRITE         DspBufferRx2Sub
+#define SUB_CHECK_LENGTH        DspBufferRx2LengthCheck  
+#define DEC_DATA0               DspBufferRx2Dec                          
+#define COPY_RESET_WRITE        DspBufferRx2Copy1                    
+#define COPY_RESET_DATA0        DspBufferRx2Copy2
+#define COPY_RESET_WRITE_NEXT   DspBufferRx3Copy1
+#define LABEL_INVALID_LEN       _dsp_buffer_rx_2_invalid_length
+#define LABEL_NEXT_BUFFER       _dsp_buffer_rx_3
+#define LABEL_FRAME_START       _dsp_frame_start_rx_2
+#define LABEL_INT_RX            _dsp_int_rx_2
+
+    ; Zustand: unsinnige Msg ( w > IRQSize ) -> IRQ-flag gesetzt -> Sprung zum naechsten Buffer, Flag wird in irq-handler zurückgesetzt
+    DSP_CODE_JMP_ABS_LTZ BUFFER, LABEL_NEXT_BUFFER  
+
+    ; Buffer frei ?
+    DSP_CODE_CALL_ALG ALG_SUB, SUB_DATA0_WRITE                          ; *data[0] - W > 0  -> frei
+    DSP_CODE_JMP_ABS_LTZ ( SUB_DATA0_WRITE + 4 ), LABEL_NEXT_BUFFER     ; Buffer nicht frei -> naechsten prüfen
+
+    ; buffer frei !
+    DSP_CODE_CALL_ALG ALG_BUFFER, BUFFER
+
+    ; wenn laenge > max. laenge > verwerfen, ruecksetzen
+    DSP_CODE_CALL_ALG ALG_SUB, SUB_CHECK_LENGTH                         ; MAX_LENGTH - data[0] < 0 -> 
+    DSP_CODE_JMP_ABS_LTZ ( SUB_CHECK_LENGTH + 4 ), LABEL_INVALID_LEN
+
+    ; Test von data[0] auf 0x8000 - 0xffff, 0, wenn einer dieser Werte -> ungueltig -> WritePtr zurücksetzen
+    DSP_CODE_CALL_ALG ALG_DEC, DEC_DATA0                          ; decr. data[0] -> 0 -> negativ, negativ bleibt neg.
+    DSP_CODE_JMP_ABS_GEZ ( DEC_DATA0 + 2 ), LABEL_FRAME_START ; != 0xffff erkannt 
+
+LABEL_INVALID_LEN:
+    ; data[0] negativ oder 0 -> ungueltig ->  reset writeptr nach 0, data[0] nach 0
+    DSP_CODE_CALL_ALG ALG_COPYB2B, COPY_RESET_WRITE                    ; write auf 0 setzen
+    DSP_CODE_CALL_ALG ALG_COPYB2B, COPY_RESET_DATA0                    ; data[0] auf 0 setzen
+    DSP_CODE_JMP_ABS   LABEL_RX_END  
+
+LABEL_FRAME_START:                                                             
+    ; erstmasl Test auf initial unsinnige Msg ( w > IRQSize ) -> IRQ-flag gesetzt -> Abbruch -> CR16 prüft IRQ-flag wieder frei 
+    DSP_CODE_JMP_ABS_LTZ BUFFER, LABEL_INT_RX
+   
+    DSP_CODE_CALL_ALG ALG_SUB, SUB_DATA0_WRITE ; testen, ob frame komplett
+    DSP_CODE_JMP_ABS_GEZ ( SUB_DATA0_WRITE + 4 ),  LABEL_RX_END                  ; < 0 -> W > len -> fertig
+
+LABEL_INT_RX:
+    ; dieser Buffer ist komplett -> nächsten Buffer aktivieren durch Rücksetzen dessen WritePtrs
+    DSP_CODE_CALL_ALG ALG_COPYB2B, COPY_RESET_WRITE_NEXT ; write auf 0 setzen
+
+	.double DSP_OPCODE_IRQ + ( DSP_PCM_RX_INT << 16 )
+    DSP_CODE_JMP_ABS   LABEL_RX_END  
+
+LABEL_NEXT_BUFFER:   
+
+/* Buffer 3 */
+#undef BUFFER
+#undef SUB_DATA0_WRITE     
+#undef SUB_CHECK_LENGTH    
+#undef DEC_DATA0           
+#undef COPY_RESET_WRITE    
+#undef COPY_RESET_DATA0 
+#undef COPY_RESET_WRITE_NEXT
+#undef LABEL_INVALID_LEN   
+#undef LABEL_NEXT_BUFFER   
+#undef LABEL_FRAME_START   
+#undef LABEL_INT_RX        
+
+#define BUFFER                  DspBufferRx3
+#define SUB_DATA0_WRITE         DspBufferRx3Sub
+#define SUB_CHECK_LENGTH        DspBufferRx3LengthCheck  
+#define DEC_DATA0               DspBufferRx3Dec                          
+#define COPY_RESET_WRITE        DspBufferRx3Copy1                    
+#define COPY_RESET_DATA0        DspBufferRx3Copy2
+#define COPY_RESET_WRITE_NEXT   DspBufferRx0Copy1
+#define LABEL_INVALID_LEN       _dsp_buffer_rx_3_invalid_length
+#define LABEL_NEXT_BUFFER       _dsp_buffer_rx_4
+#define LABEL_FRAME_START       _dsp_frame_start_rx_3
+#define LABEL_INT_RX            _dsp_int_rx_3
+
+    ; Zustand: unsinnige Msg ( w > IRQSize ) -> IRQ-flag gesetzt -> Sprung zum naechsten Buffer, Flag wird in irq-handler zurückgesetzt
+    DSP_CODE_JMP_ABS_LTZ BUFFER, LABEL_NEXT_BUFFER  
+
+    ; Buffer frei ?
+    DSP_CODE_CALL_ALG ALG_SUB, SUB_DATA0_WRITE                          ; *data[0] - W > 0  -> frei
+    DSP_CODE_JMP_ABS_LTZ ( SUB_DATA0_WRITE + 4 ), LABEL_NEXT_BUFFER     ; Buffer nicht frei -> naechsten prüfen
+
+    ; buffer frei !
+    DSP_CODE_CALL_ALG ALG_BUFFER, BUFFER
+
+    ; wenn laenge > max. laenge > verwerfen, ruecksetzen
+    DSP_CODE_CALL_ALG ALG_SUB, SUB_CHECK_LENGTH                         ; MAX_LENGTH - data[0] < 0 -> 
+    DSP_CODE_JMP_ABS_LTZ ( SUB_CHECK_LENGTH + 4 ), LABEL_INVALID_LEN
+
+    ; Test von data[0] auf 0x8000 - 0xffff, 0, wenn einer dieser Werte -> ungueltig -> WritePtr zurücksetzen
+    DSP_CODE_CALL_ALG ALG_DEC, DEC_DATA0                          ; decr. data[0] -> 0 -> negativ, negativ bleibt neg.
+    DSP_CODE_JMP_ABS_GEZ ( DEC_DATA0 + 2 ), LABEL_FRAME_START ; != 0xffff erkannt 
+
+LABEL_INVALID_LEN:
+    ; data[0] negativ oder 0 -> ungueltig ->  reset writeptr nach 0, data[0] nach 0
+    DSP_CODE_CALL_ALG ALG_COPYB2B, COPY_RESET_WRITE                    ; write auf 0 setzen
+    DSP_CODE_CALL_ALG ALG_COPYB2B, COPY_RESET_DATA0                    ; data[0] auf 0 setzen
+    DSP_CODE_JMP_ABS   LABEL_RX_END  
+
+LABEL_FRAME_START:                                                             
+    ; erstmasl Test auf initial unsinnige Msg ( w > IRQSize ) -> IRQ-flag gesetzt -> Abbruch -> CR16 prüft IRQ-flag wieder frei 
+    DSP_CODE_JMP_ABS_LTZ BUFFER, LABEL_INT_RX
+   
+    DSP_CODE_CALL_ALG ALG_SUB, SUB_DATA0_WRITE ; testen, ob frame komplett
+    DSP_CODE_JMP_ABS_GEZ ( SUB_DATA0_WRITE + 4 ),  LABEL_RX_END                  ; < 0 -> W > len -> fertig
+
+LABEL_INT_RX:
+#ifndef NO_PCM_DEBUG                                                  
+    ; Testen, ob nächster freizugebender Buffer schon im Interrupt behandelt worden ist
+    DSP_CODE_JMP_ABS_GEZ ( DspBufferRx0 + 10 ), _dsp_rx_3_end_of_overrun_check ; wenn ReadPtr >= 0 "im Interrupt bearbeitet" ? "Buffer overrun"
+    DSP_CODE_CALL_ALG ALG_INC, DspBufferRxBufferOverrunCntr           ; ReadPtr
+_dsp_rx_3_end_of_overrun_check:
+    DSP_CODE_CALL_ALG ALG_COPYB2B, DspBufferRx3SetNotHandled          ; neu geschrieben -> Flag setzen "Buffer gefüllt" (ReadPtr < 0 )
+
+#endif
+
+    DSP_CODE_CALL_ALG ALG_COPYB2B, COPY_RESET_WRITE_NEXT ; write auf 0 setzen
+
+	.double DSP_OPCODE_IRQ + ( DSP_PCM_RX_INT << 16 )
+    DSP_CODE_JMP_ABS   LABEL_RX_END  
+
+LABEL_NEXT_BUFFER:   
+
+LABEL_RX_END:
+#undef LABEL_RX_END
+#undef BUFFER
+#undef SUB_DATA0_WRITE     
+#undef SUB_CHECK_LENGTH    
+#undef DEC_DATA0           
+#undef COPY_RESET_WRITE    
+#undef COPY_RESET_DATA0    
+#undef LABEL_INVALID_LEN   
+#undef LABEL_NEXT_BUFFER   
+#undef LABEL_FRAME_START   
+#undef LABEL_INT_RX        
+ 
+/****** ECHO CANCELATION *******/ 
+
+#ifdef USE_LEC
+_dsp_copy_adpcm_pcm_1:
+    DSP_CODE_CALL_ALG ALG_ORB, ( dsp_line_ec_0 + 0x0000 )
+    DSP_CODE_CALL_ALG ALG_INC, ( dsp_line_ec_0 + 0x00c2 )
+    DSP_CODE_CALL_ALG ALG_BUFFER, ( dsp_line_ec_0 + 0x00c6 )
+    DSP_CODE_CALL_ALG ALG_PLEVDET, ( dsp_line_ec_0 + 0x00b2 )
+    DSP_CODE_CALL_ALG ALG_PLEVDET, ( dsp_line_ec_0 + 0x00ba )
+    DSP_CODE_CALL_ALG ALG_LEC, ( dsp_line_ec_0 + 0x0006 )
+_dsp_copy_adpcm_pcm_2:
+    DSP_CODE_CALL_ALG ALG_ORB, ( dsp_line_ec_1 + 0x0000 )
+    DSP_CODE_CALL_ALG ALG_INC, ( dsp_line_ec_1 + 0x00c2 )
+    DSP_CODE_CALL_ALG ALG_BUFFER, ( dsp_line_ec_1 + 0x00c6 )
+    DSP_CODE_CALL_ALG ALG_PLEVDET, ( dsp_line_ec_1 + 0x00b2 )
+    DSP_CODE_CALL_ALG ALG_PLEVDET, ( dsp_line_ec_1 + 0x00ba )
+    DSP_CODE_CALL_ALG ALG_LEC, ( dsp_line_ec_1 + 0x0006 )
+_dsp_copy_adpcm_pcm_3:
+    DSP_CODE_CALL_ALG ALG_ORB, ( dsp_line_ec_2 + 0x0000 )
+    DSP_CODE_CALL_ALG ALG_INC, ( dsp_line_ec_2 + 0x00c2 )
+    DSP_CODE_CALL_ALG ALG_BUFFER, ( dsp_line_ec_2 + 0x00c6 )
+    DSP_CODE_CALL_ALG ALG_PLEVDET, ( dsp_line_ec_2 + 0x00b2 )
+    DSP_CODE_CALL_ALG ALG_PLEVDET, ( dsp_line_ec_2 + 0x00ba )
+    DSP_CODE_CALL_ALG ALG_LEC, ( dsp_line_ec_2 + 0x0006 )
+#endif
+
+    PUBLIC _dsp_adpcm_encoder_0
+_dsp_adpcm_encoder_0:
+    DSP_CODE_CODE_DISABLED 2*4
+    DSP_CODE_CALL_ALG ALG_G726, ( dsp_adpcm_encoder_0 + 0 )
+    DSP_CODE_CALL_ALG ALG_BUF_PACK, ( dsp_adpcm_encoder_0 + SIZEOF_PARAMS_G726 )
+
+    PUBLIC _dsp_adpcm_encoder_1
+_dsp_adpcm_encoder_1:
+    DSP_CODE_CODE_DISABLED 2*4
+    DSP_CODE_CALL_ALG ALG_G726, ( dsp_adpcm_encoder_1 + 0 )
+    DSP_CODE_CALL_ALG ALG_BUF_PACK, ( dsp_adpcm_encoder_1 + SIZEOF_PARAMS_G726 )
+
+    PUBLIC _dsp_adpcm_encoder_2
+_dsp_adpcm_encoder_2:
+    DSP_CODE_CODE_DISABLED 2*4
+    DSP_CODE_CALL_ALG ALG_G726, ( dsp_adpcm_encoder_2 + 0 )
+    DSP_CODE_CALL_ALG ALG_BUF_PACK, ( dsp_adpcm_encoder_2 + SIZEOF_PARAMS_G726 )
+
+_dsp_adpcm_decoder:
+    DSP_CODE_CALL_ALG ALG_BUF_UNPACK, ( dsp_adpcm_decoder_0 + 0 )
+    DSP_CODE_CALL_ALG ALG_G726, ( dsp_adpcm_decoder_0 + SIZEOF_PARAMS_BUF_PACK )
+    DSP_CODE_CALL_ALG ALG_BUF_UNPACK, ( dsp_adpcm_decoder_1 + 0 )
+    DSP_CODE_CALL_ALG ALG_G726, ( dsp_adpcm_decoder_1 + SIZEOF_PARAMS_BUF_PACK )
+    DSP_CODE_CALL_ALG ALG_BUF_UNPACK, ( dsp_adpcm_decoder_2 + 0 )
+    DSP_CODE_CALL_ALG ALG_G726, ( dsp_adpcm_decoder_2 + SIZEOF_PARAMS_BUF_PACK )
+
+_dsp_router_copy:
+#ifdef USE_LEC
+    DSP_CODE_CALL_ALG ALG_COPYB2B, dsp_copy_lec_to_adpcm_1          ; ein Sample vom LEC -> ADPCM 
+    DSP_CODE_CALL_ALG ALG_COPYB2B, dsp_copy_lec_to_adpcm_2          ; ein Sample vom LEC -> ADPCM 
+    DSP_CODE_CALL_ALG ALG_COPYB2B, dsp_copy_lec_to_adpcm_3          ; ein Sample vom LEC -> ADPCM 
+#endif
+    DSP_CODE_CALL_ALG ALG_COPYP2P, dsp_router_copy
+
+// ******* handling of wideband buffers *******************************
+#if defined(CATIQ) 
+
+_dsp_wideband_toggler:                                                          ; only every second frame to get 64 kBit/s
+    DSP_CODE_CALL_ALG ALG_BUFFER, dsp_wdb_toggler
+#ifndef ANALYZER_MODE_FEATURE
+    DSP_CODE_JMP_ABS_LTZ ( dsp_wdb_toggler + 2 * 9 ), _dsp_end_of_wideband      ; Output of buffer toggles between 0 -> 0x8000 -> 0
+#endif
+#ifdef ANALYZER_MODE_FEATURE
+    DSP_CODE_JMP_ABS_LTZ ( dsp_wdb_toggler + 2 * 9 ), _dsp_end_of_pcm_0
+#endif
+
+    DSP_CODE_CALL_ALG ALG_BUFFER, dsp_wdb_buf_tx_0                              ; WIDEBAND -> PCM
+    DSP_CODE_CALL_ALG ALG_BUFFER, dsp_wdb_buf_rx_0                              ; PCM -> WIDEBAND
+
+#ifdef ANALYZER_MODE_FEATURE
+_dsp_end_of_pcm_0: 
+    DSP_CODE_CALL_ALG ALG_BUFFER, dsp_wdb_toggler
+    DSP_CODE_JMP_ABS_LTZ ( dsp_wdb_toggler + 2 * 9 ), _dsp_end_of_pcm_1
+#endif
+
+    DSP_CODE_CALL_ALG ALG_BUFFER, dsp_wdb_buf_tx_1
+    DSP_CODE_CALL_ALG ALG_BUFFER, dsp_wdb_buf_rx_1
+
+#ifdef ANALYZER_MODE_FEATURE
+_dsp_end_of_pcm_1: 
+    DSP_CODE_CALL_ALG ALG_BUFFER, dsp_wdb_toggler
+    DSP_CODE_JMP_ABS_LTZ ( dsp_wdb_toggler + 2 * 9 ), _dsp_end_of_wideband
+#endif
+
+    DSP_CODE_CALL_ALG ALG_BUFFER, dsp_wdb_buf_tx_2
+    DSP_CODE_CALL_ALG ALG_BUFFER, dsp_wdb_buf_rx_2
+
+_dsp_end_of_wideband: 
+
+#endif
+
+#if defined(SC14488) || defined(SC14441)
+#ifndef USE_PCM_TRANSMISSION_ALAW
+
+; handle SLIC control channel, 
+;    if ( BIT15 == 1 )
+;        loop content 
+;    else if ( 0xffff )
+;        ignore ;
+;    else 
+;        copy -> slic control data
+/*-----------------------------------------------------------------------
+ * DSP_PCM_IN5_REG -> control data to SLIC
+                        P3.5 -> BIT0:   AB1_BOOST
+                                BIT4:   SLIC volt enable -> 1:50V 0:40V
+                        P2.1 -> BIT13:  AB1_RINGA
+                        P2.0 -> BIT14:  AB1_RINGB
+                                BIT15:  == 1 -> loop
+
+ * DSP_PCM_OUT5_REG -> control data from SLIC
+                        P3.6 -> BIT3:   AB1_OFFHOOK
+ *-----------------------------------------------------------------------*/
+
+	PUBLIC _dsp_slic_handling
+
+_dsp_slic_handling:
+    LOAD_REG_DM             REGISTER_D4, DSP_PCM_IN5_REG
+    ; data == 0xffff ? --> invalid, discard and copy only data from slic
+    CMP_REG4_9_EQ_IMM16     REGISTER_D4, 0xffff
+    JCAR                    _dsp_slic_copy_data_from_slic
+    ; received data < 0 ? --> loop
+    CMP_REG_LTZ             REGISTER_D4
+    JCAR                    _dsp_slic_loop_data
+    JA                      _dsp_slic_valid_data
+
+_dsp_slic_loop_data:
+    STORE_REG_DM            REGISTER_D4, DSP_PCM_OUT5_REG
+    JA                      _dsp_codec_data
+
+_dsp_slic_valid_data:
+#ifndef DEBUG_TIME_CONSUMPTION
+    ; RINGA/RINGB shifted out immediatly to ports 
+    STORE_REG_DM            REGISTER_D4, CR16_TO_DSP_DATA_ADDR(dsp_ab_ctrl_data_from_pcm) 
+    SHIFTWZ                 REGISTER_D4, 14, REGISTER_D5
+    STORE_REG_DM            REGISTER_D5, DSP_ZCROSS1_OUT_REG 
+    SHIFTWZ                 REGISTER_D4, 13, REGISTER_D5
+    STORE_REG_DM            REGISTER_D5, DSP_ZCROSS2_OUT_REG 
+#endif
+
+_dsp_slic_copy_data_from_slic:
+    LOAD_REG_DM             REGISTER_D5, CR16_TO_DSP_DATA_ADDR(dsp_ab_ctrl_data_to_pcm) 
+    STORE_REG_DM            REGISTER_D5, DSP_PCM_OUT5_REG
+
+_dsp_codec_data:
+    ; always feed and consume codec data
+#ifdef SIGMA_DELTA_TEST
+#ifdef USE_CLASSD_INPUT
+    LOAD_REG_DM             REGISTER_D4, DSP_CODEC2_IN_REG
+#endif
+#else
+    LOAD_REG_DM             REGISTER_D4, DSP_CODEC_IN_REG
+#endif
+    STORE_REG_DM            REGISTER_D4, DSP_PCM_OUT4_REG
+
+#ifndef SIGMA_DELTA_TEST
+    LOAD_REG_DM             REGISTER_D4, DSP_PCM_IN4_REG
+    STORE_REG_DM            REGISTER_D4, DSP_CODEC_OUT_REG
+#endif
+_dsp_end:
+
+#endif   /* ifndef USE_PCM_TRANSMISSION_ALAW */ 
+
+#ifdef DEBUG_TIME_CONSUMPTION    
+ LOAD_DST_IMM16          REGISTER_D0, 0x0
+ STORE_REG_DM            REGISTER_D0, DSP_ZCROSS1_OUT_REG    ; RINGB
+#endif
+
+#endif  /* defined(SC14488) || defined(SC14441) */ 
+    ; _dsp_subr_8_khz end
+    .word 0xbf00 + ( 1 << 2 ) ; isr_ack=<irq_index>
+    .word 0xbffe ; rti
+    DSP_NOP
+
+/*---------------------------------------------------------------
+ * end of 8 kHz interrupt
+ *---------------------------------------------------------------*/
+
+#ifdef USE_SIGMA_DELTA
+
+/*-------------------------------------------------------------------------------------*\
+ * 32 kHz interrupt for sigma delta converter
+\*-------------------------------------------------------------------------------------*/
+
+SPI_DMA_TX_BUF_SIZE        SET 128              ; number of bytes in dma buffer to SPI
+SIGMA_DELTA_FEEDBACK_POS   SET 0x7fff           ; sigma delta feedback
+SIGMA_DELTA_FEEDBACK_NEG   SET 0x8001
+; SIGMA_DELTA_OUT_BYTE_POS   SET 0xffff           ; one byte per step but written is on word containing two steps so byte is here contained in LSB and MSB
+; SIGMA_DELTA_OUT_BYTE_POS   SET 0x5555           ; one byte per step but written is on word containing two steps so byte is here contained in LSB and MSB
+SIGMA_DELTA_OUT_BYTE_POS   SET 0xf0f0           ; one byte per step but written is on word containing two steps so byte is here contained in LSB and MSB
+SIGMA_DELTA_OUT_BYTE_NEG   SET 0x0000
+
+#ifdef SIGMA_DELTA_RATE_LOW
+N_SIGMA_DELTA_ITERATIONS    SET 27              ; number of interpolations: sigma delta output freq. = 32 kHz * N_SIGMA_DELTA_ITERATIONS * 8
+CIC_GAIN_CORR_SHIFT         SET 0x37            ; == -9, ; 6 bit shift right value (negative value as 2 compl) to correct gain after Cic
+#else
+#error not tested, probably performance problems
+N_SIGMA_DELTA_ITERATIONS    SET 54          ; number of interpolations: sigma delta output freq. = 32 kHz * N_SIGMA_DELTA_ITERATIONS * 8
+CIC_GAIN_CORR_SHIFT         SET 0x34                   ; == -12
+#endif
+
+        ALIGN 2            ; only for instruction doorl -> the end address must be aligned on even word address -> so hold this ISR alignment independed of other code
+_dsp_irq_32_khz: 
+
+#ifdef DSP_NESTED_INTS
+    .word 0x9fec ; sp=sp+0x1ec
+    .word 0xa017 ; store d11,dm(sp +0x0)
+    .word 0xa053 ; store d9,dm(sp +0x1)
+    .word 0xa091 ; store d8,dm(sp +0x2)
+    .word 0xa0d5 ; store d10,dm(sp +0x3)
+    .word 0xa13d ; store lr,dm(sp +0x4)
+    .word 0xa16d ; store p6,dm(sp +0x5)
+    .word 0xa1a9 ; store p4,dm(sp +0x6)
+    .word 0xa1e5 ; store p2,dm(sp +0x7)
+    .word 0xa221 ; store p0,dm(sp +0x8)
+    .word 0xa263 ; store p1,dm(sp +0x9)
+    .word 0xa2a7 ; store p3,dm(sp +0xa)
+    .word 0xa2eb ; store p5,dm(sp +0xb)
+    .word 0xa31d ; store l0x2,lm(sp +0xc)
+    .word 0xa399 ; store l0x0,lm(sp +0xe)
+    .word 0xa41b ; store l0x1,lm(sp +0x10)
+    .word 0xa49f ; store l0x3,lm(sp +0x12)
+    .word 0xb75f ; store isr,dm(--sp)
+    .word 0xb77f ; store ilr,dm(--sp)
+    .word 0xb01a ; d0=ls0
+
+;    .word 0xefb0 
+;    .word 0xXXXX ; cnd=cmp_ne(irq_jumptable[irq_index],d0)
+    .double 0xefb0 + REGISTER_D0 + (((( _dsp_irq_table + 4 ) - CR16_SRAM_START ) / 2 ) << 16 ) ; cnd=cmp_ne(irq_jumptable[2],d0)
+    
+    .word 0x7fff ; nop
+    .word 0xba04 ; jcar 0x4,cnd
+    .word 0xa040 ; load d0,dm(sp +0x1)
+
+    .word 0xe500 
+    .word 0x0c00 ; d0=b_or(0xc,d0)
+
+    .word 0xbc0b ; jadr 0xb
+    .word 0xa041 ; store d0,dm(sp +0x1)
+    .word 0xb01b ; d0=ls1
+
+;    .word 0xefb0 
+;    .word 0xXXXX ; cnd=cmp_ne(irq_jumptable[irq_index],d0)
+    .double 0xefb0 + REGISTER_D0 + (((( _dsp_irq_table + 4 ) - CR16_SRAM_START ) / 2 ) << 16 ); cnd=cmp_ne(irq_jumptable[2],d0)
+
+    .word 0x7fff ; nop
+    .word 0xba0a ; jcar 0xa,cnd
+    .word 0xa040 ; load d0,dm(sp +0x1)
+
+    .word 0xe4ff
+    .word 0xf300 ; d0=b_and(0xfff3,d0)
+
+    .word 0x7fff ; nop
+    .word 0xa041 ; store d0,dm(sp +0x1)
+    .word 0xadc0 ; load d0,dm(sp)
+
+    .word 0xe0ff 
+    .word 0xfe00 ; d0=add(0xfffe,d0)
+
+    .word 0x7fff ; nop
+    .word 0xadc1 ; store d0,dm(sp)
+    .word 0x7fff ; nop
+    .word 0xb73e ; load ilr,dm(sp++)
+    .word 0xb71e ; load isr,dm(sp++)
+    .word 0x7fff ; nop
+    .word 0xb77d ; store lr,dm(--sp)
+    .word 0xb77d ; store lr,dm(--sp)
+    .word 0xb775 ; store ls0,dm(--sp)
+    .word 0xb777 ; store ls1,dm(--sp)
+    .word 0xb779 ; store le0,dm(--sp)
+    .word 0xb77b ; store le1,dm(--sp)
+    .word 0xb771 ; store lc0,dm(--sp)
+    .word 0xb773 ; store lc1,dm(--sp)
+    .word 0xb75d ; store sr,dm(--sp)
+    .word 0xb741 ; store d0,dm(--sp)
+    .word 0xa040 ; load d0,dm(sp +0x1)
+
+    .word 0xe500
+    .word 0x0c00 ; d0=b_or(0xc,d0)
+
+    .word 0x7fff ; nop
+    .word 0xa041 ; store d0,dm(sp +0x1)
+    .word 0x81c0 ; load d0,dm(sp++)
+    .word 0xb71c ; load sr,dm(sp++)
+    .word 0x7fff ; nop
+    .word 0xb75f ; store isr,dm(--sp)
+    .word 0xb77f ; store ilr,dm(--sp)
+#endif
+
+#ifdef DEBUG_TIME_CONSUMPTION    
+ LOAD_DST_IMM16          REGISTER_D0, 0xffff
+ STORE_REG_DM            REGISTER_D0, DSP_ZCROSS2_OUT_REG    ; RINGA
+#endif
+
+#if 0
+ ; for testing 
+ LOAD_DST_IMM16           0, 0                             ; sync. start of DMA to SPI
+ DSP_NOP
+ STORE_REG_DM_CR16_ADDR   0, wait_sigma_delta_startup
+
+#ifdef DSP_DEBUG
+ ; fuer Schrittbetrieb
+ LOAD_REG_DM_CR16_ADDR    0, dsp_halt
+ DSP_NOP
+ CMP_REG_LTZ              0
+ LOAD_DST_IMM16           0, 0x8000    ; deaktivieren 
+ DSP_NOP
+ STORE_REG_DM_CR16_ADDR   0, dsp_halt
+ JCAR                    _dsp_irq_32_khz_end
+ DSP_NOP
+ DSP_NOP
+#endif
+
+           ALIGN 2
+   PUBLIC TEST_CODE
+TEST_CODE:
+   LOAD_DST_IMM16        0, 0                                  ; d0 = 0 
+   LOAD_DST_IMM16        1, 0                                  ; d1 = 0
+   LOAD_DST_IMM16        2, 1                                  ; d2 = 1
+   LOAD_DST_IMM16        4, 0x4444
+
+   LOAD_REG_DM_CR16_ADDR 3,( dbg_dsp_dregs + 3 * 2 )           ; d3 = load dm( addr ), used to change condition via debugger
+   CMP_EZ                3
+   DSP_NOP
+   PUBLIC ADDR_JCA
+ADDR_JCA:
+   JCAD                  test_label
+   LOAD_DST_IMM16        4, 0x5555                             ; d4 = 0x7fff
+   ADDWR_D               0, 2, 0                               ; d0 = d0 + d2
+   ADDWR_D               0, 2, 0
+   ADDWR_D               0, 2, 0
+   ADDWR_D               0, 2, 0
+test_label:
+   ADDWR_D               1, 2, 1                               ; d1 = d1 + d2
+   ADDWR_D               1, 2, 1
+
+   STORE_REG_DM_CR16_ADDR 0, ( dbg_dsp_dregs + 0 * 2 )         ; store d0, dm( addr ), show register content in RAM 
+   STORE_REG_DM_CR16_ADDR 1, ( dbg_dsp_dregs + 1 * 2 )
+   STORE_REG_DM_CR16_ADDR 2, ( dbg_dsp_dregs + 2 * 2 )
+   STORE_REG_DM_CR16_ADDR 3, ( dbg_dsp_dregs + 3 * 2 )
+   STORE_REG_DM_CR16_ADDR 4, ( dbg_dsp_dregs + 4 * 2 )
+
+#else
+
+    ; Zweistufiger Interpolator mit je 3 PFILT Filtern,
+    ; erste Stufe läuft mit 16kHz (benutzt IRQ Bit von CBuffer2 um nur jedes
+    ; zweite Mal zu laufen
+
+#ifdef SIGMA_DELTA_TESTTONE
+#if 1    
+    DSP_CODE_CALL_ALG       ALG_BUFFER,     DspTestTone1
+#else
+  DSP_CODE_CALL_ALG       ALG_COPYB2B,    DspSigmaDeltaCopyFromPCM      ; copy data from PCMx to SigmaDelta input
+#endif
+#endif
+    DSP_CODE_LOAD_COND      (DspInterpCbuffer2 + 16)          ; IRQ Bit von CBuffer2
+    DSP_NOP
+    JCA                     interp_stage2
+#ifdef FIR_INTERPOLATOR
+    DSP_CODE_CALL_ALG       ALG_BUFFER,     DspInterpCbuffer1
+    DSP_CODE_CALL_ALG       ALG_PFIRFILT,   DspInterpFIR1
+    DSP_CODE_CALL_ALG       ALG_COPYB2B,    DspInterpCopyStage1_2
+interp_stage2:
+    DSP_CODE_CALL_ALG       ALG_BUFFER,     DspInterpCbuffer2
+    DSP_CODE_CALL_ALG       ALG_PFIRFILT,   DspInterpFIR2
+#else /* FIR_INTERPOLATOR */   
+#ifdef PFILT_V2
+    DSP_CODE_CALL_ALG       ALG_BUFFER,     DspInterpCbuffer1
+    DSP_CODE_CALL_CUSTOM    _dsp_pfiltv2,   DspInterpPfilt1
+    DSP_CODE_CALL_CUSTOM    _dsp_pfiltv2,   DspInterpPfilt2
+    DSP_CODE_CALL_ALG       ALG_COPYB2B,    DspInterpCopyStage1_2
+interp_stage2:
+    DSP_CODE_CALL_ALG       ALG_BUFFER,     DspInterpCbuffer2
+    DSP_CODE_CALL_CUSTOM    _dsp_pfiltv2,   DspInterpPfilt4
+    DSP_CODE_CALL_CUSTOM    _dsp_pfiltv2,   DspInterpPfilt5
+#else 
+    DSP_CODE_CALL_ALG       ALG_BUFFER,     DspInterpCbuffer1
+    DSP_CODE_CALL_ALG       ALG_PFILT,      DspInterpPfilt1
+    DSP_CODE_CALL_ALG       ALG_PFILT,      DspInterpPfilt2
+    DSP_CODE_CALL_ALG       ALG_PFILT,      DspInterpPfilt3
+    DSP_CODE_CALL_ALG       ALG_COPYB2B,    DspInterpCopyStage1_2
+interp_stage2:
+    DSP_CODE_CALL_ALG       ALG_BUFFER,     DspInterpCbuffer2
+    DSP_CODE_CALL_ALG       ALG_PFILT,      DspInterpPfilt4
+    DSP_CODE_CALL_ALG       ALG_PFILT,      DspInterpPfilt5
+    DSP_CODE_CALL_ALG       ALG_PFILT,      DspInterpPfilt6
+#endif
+#endif  /* FIR_INTERPOLATOR */
+
+;#ifdef DEBUG_OUT_TO_CODEC 
+#if 0
+    LOAD_REG_DM_CR16_ADDR    0, (DspInterpPfilt6 + 24)       ; d0 <- *In (Filtout)
+    DSP_NOP                                     
+    STORE_REG_DM             0, DSP_CODEC_OUT_REG
+end_of_debug_out:    
+#endif
+
+#ifdef SIGMA_DELTA_CCODE
+    DSP_NOP                                     
+#ifdef BENOIT_TEST_CIC_MIT_TDM_FUETTERN
+    LOAD_REG_DM_CR16_ADDR    0, (DspHochPassPfilt_buf)       ; d0 <- *In (Filtout)
+    DSP_NOP                                     
+    DSP_NOP                                     
+;    STORE_REG_DM_CR16_ADDR   0, ( DspSigmaDeltaC + 4 )       ; sample <- d0
+#else
+#ifdef FIR_INTERPOLATOR
+    LOAD_REG_DM_CR16_ADDR    0, (DspInterpFIR2 + 6)       ; d0 <- *In (Filtout)
+#else  /* FIR_INTERPOLATOR */
+#ifdef PFILT_V2
+    LOAD_REG_DM_CR16_ADDR    0, (DspInterpPfilt5 + 24)       ; d0 <- *In (Filtout)
+#else
+    LOAD_REG_DM_CR16_ADDR    0, (DspInterpPfilt6 + 24)       ; d0 <- *In (Filtout)
+#endif
+#endif      /* FIR_INTERPOLATOR */
+    DSP_NOP                                     
+    SHIFTUP_IMM6             0, 1, 0                         ; d0 = d0 << 1, correct loss 
+    DSP_NOP                                     
+;    STORE_REG_DM_CR16_ADDR   0, ( DspSigmaDeltaC + 4 )       ; sample <- d0
+#endif
+    STORE_REG_DM_CR16_ADDR   0, ( DspSigmaDeltaC + 8 )       ; sample <- d0
+    DSP_NOP                                     
+    LOAD_DST_IMM16           0x10+0, CR16_TO_DSP_DATA_ADDR( DspSigmaDeltaC )  ; p0 = DspSigmaDeltaC
+    DSP_NOP
+    DSP_NOP
+    PUBLIC                   _test_jsrd
+_test_jsrd:
+    DSP_JSRD                 _dsp_sigma_delta
+    DSP_NOP
+    DSP_NOP
+#else
+    ; CIC Filter nach Benoit
+    ; Comb1Out = *In - Sub1_Delay
+#ifdef PFILT_V2
+    LOAD_REG_DM_CR16_ADDR    0, (DspInterpPfilt5 + 24)       ; d0 <- *In (Filtout)
+#else
+    LOAD_REG_DM_CR16_ADDR    0, (DspInterpPfilt6 + 24)       ; d0 <- *In (Filtout)
+#endif
+    SHIFTUP_IMM6             0, 1, 0                         ; d0 = d0 << 1, correct loss 
+    LOAD_REG_DM_CR16_ADDR    1, DspCic                       ; d1 <- Sub1_Delay
+    SUB_D                    0, 1, 2                         ; d3 <- d0 - d1
+    STORE_REG_DM_CR16_ADDR   0, DspCic                       ; Sub1_Delay <- d0
+
+    ; Comb2Out = Comb1Out - Sub2_Delay
+    LOAD_REG_DM_CR16_ADDR    0, (DspCic+2)                   ; d2 <- Sub2_Delay
+    SUB_D                    2, 0, 9                         ; d9 <- d3 - d2
+    STORE_REG_DM_CR16_ADDR   2, (DspCic + 2)                 ; Sub2_Delay <- d3
+
+    REGREG                   9, 0                            ; d0 <- d9
+
+/*-----------------------------------------------------------------
+ * integrator sigma delta loop
+ *      interpolation 32 kHz -> 32 kHz * 54 -> sigma-delta-converter
+ * input:   
+ *      d9: input data
+ *  
+ *  uint8 spi_dma_tx_buf[SPI_DMA_TX_BUF_SIZE];
+ *  uint32 sigma_delta_acc;
+ *  uint16 sigma_delta_feedback;
+ *      
+ *  l3 = sigma_delta_acc;
+ *  d4 = sigma_delta_feedback;
+ *  d10 = odd_even_byte;
+ *
+ *  p0 = 0;
+ *  p2 = &spi_dma_tx_buf[0];
+ *  p6 = SPI_DMA_TX_BUF_SIZE;   // used for modulo operation
+ *
+ *  d0 = d9
+ *  for ( i=0; i<N_SIGMA_DELTA_ITERATIONS; i++ )
+ *  {
+ *      // second interpolation stage 
+ *      l0 = d0;
+ *      l1 = Add1_Delay;
+ *      l0 = l0 + l1;
+ *      Add1_Delay = l0;
+ *      l1 = Add2_Delay;
+ *      l0 = l0 + l1;
+ *      Add2_Delay = l0;
+ *      l0 = l0 >> CIC_GAIN_CORR_SHIFT;     // correct gain
+ *      // sigma delta
+ *      l0 = l3 + l0
+ *      l1 = d4
+ *      l3 = l0 + l1
+ *      if ( l3 >= 0 )
+ *          d1 = SIGMA_DELTA_OUT_BYTE_POS + ( SIGMA_DELTA_OUT_BYTE_POS << 8 );
+ *          d4 = SIGMA_DELTA_FEEDBACK_NEG;
+ *      else 
+ *          d1 = SIGMA_DELTA_OUT_BYTE_NEG + ( SIGMA_DELTA_OUT_BYTE_NEG << 8 );
+ *          d4 = SIGMA_DELTA_FEEDBACK_NEG
+ *
+ *      if (( i & 1 ) == 0 )    
+ *          d8 = d1 & 0xff;
+ *      else 
+ *          d1 = d1 & 0xff00;
+ *          d8 = d1 | d8;
+ *     
+ *      *( p2 + p0 ) = d1; p0 = ( p0 + 1 ) % p6;     // store into dma buffer
+ *
+ *      d0 = d9;
+ *  }
+ *
+ * register usage convention: 
+ *      l0 = d1.d0
+ *      l1 = d3.d2
+ *      l2 = d5.d4
+ *      l3 = d7.d6
+ *
+ *      d0..d3, l0,l1:  working register
+ *      l3:             accumulator of sigma-delta
+ *      d4:             feedback element of sigma-delta
+ *      d8:             low byte of sigma delta output
+ *      d9              input
+ *      d10:            odd/even counter
+ *      p0:             word index into spi_dma_tx_buf 
+ *      p2:             base address of spi_dma_tx_buf
+ *      p6:             modulo increment into spi_dma_tx_buf (64)
+ *
+ * optimize: 
+ *      if N_SIGMA_DELTA_ITERATIONS == ODD -> low byte muss nicht gespeichert werden 
+ *      LOAD_DST_IMM16 wird wahrscheinlich im 2. cycle ausgef. -> danach ist kein NOP erforderlich
+ *-----------------------------------------------------------------*/
+
+    LOAD_REG_DM_CR16_ADDR       4, (DspSigmaDelta + 4)           ; d4 = sigma delta feedback
+    LOAD_REG_LM_CR16_ADDR       3, (DspSigmaDelta + 0)           ; reload accumulator of sigma delta, l3 <- acc 
+#ifdef SIGMA_DELTA_RATE_LOW
+    LOAD_REG_DM_CR16_ADDR       8, (DspSigmaDelta + 8)           ; reload low byte of sigma delta output from prev interrupt (needed only if number of iterations is odd)
+    LOAD_REG_DM_CR16_ADDR       10, (DspSigmaDelta + 10)         ; odd/even toggler for merging low and high byte of sigma delta output into one word 
+#else
+    LOAD_DST_IMM16              10, 0                            ; odd/even toggler for merging low and high byte of sigma delta output into one word
+#ifndef NOPT
+    LOAD_DST_IMM16              8, 0
+#endif
+#endif
+
+    ; setup writing of sigma-delta-ouput
+    LOAD_REG_DM_CR16_ADDR       0x10+0, (DspSigmaDelta + 6)                    ; p0 = idx [0..63], addr = offs + idx  
+    LOAD_DST_IMM16              0x10+6, (SPI_DMA_TX_BUF_SIZE/2)                ; p6 = c (mod 64 -> autoincr)
+    LOAD_DST_IMM16              0x10+2, CR16_TO_DSP_DATA_ADDR(spi_dma_tx_buf)  ; p2 = offs ( dest addr in ram )
+
+    ; initialize hardware loop 
+    LOAD_DST_IMM16              1, N_SIGMA_DELTA_ITERATIONS  ; d1 = 54
+    DSP_NOP
+    DSP_NOP
+
+    ; NOTE: sigma_delta_loop_end must be even word aligned, so if any code is changed insert nops here to ensure alignment 
+    ; DSP_NOP
+
+    LOOP_DORR                   1, sigma_delta_loop_end
+    DSP_NOP
+    DSP_NOP
+
+;======================
+sigma_delta_loop_start:
+;======================
+    ; eingangsdaten sind in d0
+#if 1
+    ; Int1Out = Comb2Out + Add1_Delay
+    DEPOSITL                0, 0                                   ; l0 <- d0 (cast 16 -> 32 Bit)
+    LOAD_REG_LM_CR16_ADDR   1, (DspCic + 4)                        ; l1 <- Add1_Delay
+    ADDLWR                  0, 1, 0                                ; l0 <- l0 + l1
+#ifdef NOPT
+        DSP_NOP
+#else
+    LOAD_REG_LM_CR16_ADDR   1, (DspCic + 8)                        ; l1 <- Add2_Delay
+#endif
+    STORE_REG_LM_CR16_ADDR  0, (DspCic + 4)                        ; Add1_Delay <- l0
+    ; Int2Out = Int1Out + Add2_Delay
+#ifdef NOPT
+    LOAD_REG_LM_CR16_ADDR   1, (DspCic + 8)                        ; l1 <- Add2_Delay
+#endif
+    ADDLWR                  0, 1, 0                                ; l0 <- l0 + l1
+#ifdef NOPT
+        DSP_NOP
+#else
+    DEPOSITL                4, 1                                   ; l1 <- d4 (cast 16 -> 32 Bit)
+#endif
+    STORE_REG_LM_CR16_ADDR  0, (DspCic + 8)                        ; Add2_Delay <- l0
+#endif
+    SHIFTUP_IMM6            12, CIC_GAIN_CORR_SHIFT, 12            ; L0 <- L0 >> CIC_GAIN_CORR_SHIFT correct gain
+
+sigma_delta_start:                                                 ; d1 contains output data, d10 contains loop counter
+    ; l0 contains corrected input data
+    ADDLWR                  3, 0, 0                                ; acc(l0) <- acc(l0) + in(l1)
+    ; add delay, is hold within loop in d4
+#ifdef NOPT
+    DEPOSITL                4, 1                                   ; l1 <- d4 (cast 16 -> 32 Bit)
+#endif
+    ADDLWR                  0, 1, 3                                ; acc(l3) <- acc(l0) + delay(l1)
+    ; if acc >= 0 out=1; delay= else out = 0
+    CMP_GEZ                 0xc + 3                                ; acc(l3) >= 0 ?, braucht ein SW stall
+#ifdef NOPT
+        DSP_NOP    
+#else
+    LOAD_DST_IMM16          4, SIGMA_DELTA_FEEDBACK_POS            ; d4 <- (2^15-1)
+#endif
+    JCA                     is_gez
+
+is_lz:
+#ifdef NOPT
+    LOAD_DST_IMM16          4, SIGMA_DELTA_FEEDBACK_POS            ; d4 <- (2^15-1)
+#endif
+    LOAD_DST_IMM16          1, SIGMA_DELTA_OUT_BYTE_NEG            ; d1 <- sigma-delta output for neg values
+    JADR                    sigma_delta_output
+    DSP_NOP
+
+is_gez:
+    LOAD_DST_IMM16          4, SIGMA_DELTA_FEEDBACK_NEG            ; d4 <- -(2^15-1)
+    LOAD_DST_IMM16          1, SIGMA_DELTA_OUT_BYTE_POS            ; d1 <- sigma-delta output for pos values
+
+sigma_delta_output:                                                ; d1 contains output data, d10 contains loop counter
+/*-----------------------------------------------------------------------------------------------------------
+ * writing of sigma delta output to dma buffer
+ * input:
+ *      d1: output byte of sigma delta in both high and low part of d1
+ *      d10: index % 64 into dma buffer
+ * NOTE:     
+ *      only words can be stored -> merge two bytes into word ->
+ *      write every second iteration of main loop counter (odd: 1, 3, ...) 
+ *-----------------------------------------------------------------------------------------------------------*/
+    AND_REG_IMM16           10, 0x01, 0                            ; d0 = (cnt(d10)&1) (even,odd?)
+    CMP_EZ                  0                                      ; even or odd cnt -> even means "write low byte "
+        ADDWR_IMM16             10, 1, 10                              ;  odd/even counter
+    JCA                     write_low_byte
+
+write_high_byte:                                                   ; d8 already contains low part, setup highpart and write
+    AND_REG_IMM16           1, 0xff00, 1                           ; d1 = d1 & 0xff00, only upper byte is used
+    OR_REG_REG              4, 1, 4                                ; d8 = d1 | d8, merge low and high part
+#ifdef NOPT
+    DSP_NOP
+    STORE_REG_DM_OFFS_PTR_ADD_STEP_MOD  8, 0, STEP_INCR            ; store d8,dm(p2+p0); p0=(p0+1)%p6
+#endif
+    JADR                    end_of_loop
+    DSP_NOP
+
+write_low_byte:                                                    ; d1 contains output value (16 bit)
+#ifndef NOPT
+    STORE_REG_DM_OFFS_PTR_ADD_STEP_MOD  8, 0, STEP_INCR            ; store d8,dm(p2+p0); p0=(p0+1)%p6
+#endif
+    AND_REG_IMM16           1, 0xff, 8                             ; d8 = d1 & 0xff, write word to dma buffer
+
+end_of_loop:
+
+    REGREG                  9, 0                                    ; d0 <- d9
+    DSP_NOP                                                         
+sigma_delta_loop_end:
+    PUBLIC sigma_delta_loop_end
+
+#endif
+   
+ DSP_NOP
+ DSP_NOP
+
+/*-----------------------------------------------------------------
+ * END of integrator sigma delta loop
+ *-----------------------------------------------------------------*/ 
+
+    LOAD_DST_IMM16           0, 1                               ; sync. start of DMA to SPI
+    LOAD_REG_DM_CR16_ADDR    1, wait_sigma_delta_startup
+    DSP_NOP
+    SUB_D                    1, 0, 0
+    DSP_NOP
+    STORE_REG_DM_CR16_ADDR   0,     wait_sigma_delta_startup
+
+#ifdef SIGMA_DELTA_CCODE
+    ; nothing 
+#else
+    STORE_REG_DM_CR16_ADDR   4,     (DspSigmaDelta + 4)         ; feedback = d4
+    STORE_REG_LM_CR16_ADDR   3,     (DspSigmaDelta + 0)         ; acc <- l0
+    STORE_REG_DM_CR16_ADDR   0x10+0, (DspSigmaDelta + 6)        ; store p0 (idx into spi_dma_tx_buf) 
+
+#ifdef SIGMA_DELTA_RATE_LOW
+    STORE_REG_DM_CR16_ADDR   8,     (DspSigmaDelta + 8)         ; store low byte of sigma delta output for next interrupt
+    STORE_REG_DM_CR16_ADDR   10,     (DspSigmaDelta + 10)       ; odd/even byte of sigma delta out
+#endif
+#endif /* SIGMA_DELTA_CCODE */
+
+#endif
+
+
+_dsp_irq_32_khz_end:  
+
+#ifdef DEBUG_TIME_CONSUMPTION    
+ LOAD_DST_IMM16          REGISTER_D0, 0
+ STORE_REG_DM            REGISTER_D0, DSP_ZCROSS2_OUT_REG
+#endif
+
+#ifdef DSP_NESTED_INTS
+    .word 0xb73e ; load ilr,dm(sp++)
+    .word 0xb71e ; load isr,dm(sp++)
+    .word 0x81f2 ; load lc1,dm(sp++)
+    .word 0x81f0 ; load lc0,dm(sp++)
+    .word 0x81fa ; load le1,dm(sp++)
+    .word 0x81f8 ; load le0,dm(sp++)
+    .word 0x81f6 ; load ls1,dm(sp++)
+    .word 0x81f4 ; load ls0,dm(sp++)
+    .word 0xb73c ; load lr,dm(sp++)
+    .word 0xb73c ; load lr,dm(sp++)
+    .word 0xa016 ; load d11,dm(sp +0x0)
+    .word 0xa052 ; load d9,dm(sp +0x1)
+    .word 0xa090 ; load d8,dm(sp +0x2)
+    .word 0xa0d4 ; load d10,dm(sp +0x3)
+    .word 0xa13c ; load lr,dm(sp +0x4)
+    .word 0xa16c ; load p6,dm(sp +0x5)
+    .word 0xa1a8 ; load p4,dm(sp +0x6)
+    .word 0xa1e4 ; load p2,dm(sp +0x7)
+    .word 0xa220 ; load p0,dm(sp +0x8)
+    .word 0xa262 ; load p1,dm(sp +0x9)
+    .word 0xa2a6 ; load p3,dm(sp +0xa)
+    .word 0xa2ea ; load p5,dm(sp +0xb)
+    .word 0xa31c ; load l0x2,lm(sp +0xc)
+    .word 0xa398 ; load l0x0,lm(sp +0xe)
+    .word 0xa41a ; load l0x1,lm(sp +0x10)
+    .word 0xa49e ; load l0x3,lm(sp +0x12)
+    .word 0x9e14 ; sp=sp+0x14
+#endif
+
+    .word 0xbf00 + ( 1 << 1 ) ; isr_ack=<irq_index>
+    .word 0xbffe ; rti  _dsp_irq_32_khz
+    DSP_NOP
+
+#endif
+
+/*-------------------------------------------------------------------------------------*\
+ * the irq jump table
+\*-------------------------------------------------------------------------------------*/
+    COMMON DSP_IRQ_TABLE
+	PUBLIC		_dsp_irq_table  ; must be aligned at 16 word addr.
+_dsp_irq_table:
+/* 0 */    .word 0xbffe ; rti
+           .word 0x7fff ; nop
+#if defined(USE_SIGMA_DELTA)
+/* 1 */    JA _dsp_irq_32_khz
+#else
+/* 1 */    .word 0xbffe ; rti
+           .word 0x7fff ; nop
+#endif
+/* 2 */    JA _dsp_subr_8_khz
+/* 3 */    .word 0xbffe ; rti
+           .word 0x7fff ; nop
+/* 4 */    .word 0xbffe ; rti
+           .word 0x7fff ; nop
+/* 5 */    .word 0xbffe ; rti
+           .word 0x7fff ; nop
+;---------------------------------------------------------------
+//# The end marker
+
+	PUBLIC		_dsp_scp_end
+_dsp_scp_end:
+
+//#---------------------------------------------------------------
+
+        END

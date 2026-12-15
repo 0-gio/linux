@@ -3,10 +3,12 @@
 
 #define NR_OPEN	        1024
 
+#if defined(CONFIG_LTQ_OPTIMIZATION) || defined(CONFIG_FEATURE_LQ_OPTIMIZATION)
+#define NGROUPS_MAX    64	/* supplemental group IDs are available */
+#else
 #define NGROUPS_MAX    65536	/* supplemental group IDs are available */
+#endif
 #define ARG_MAX       131072	/* # bytes of args + environ for exec() */
-#define CHILD_MAX        999    /* no limit :-) */
-#define OPEN_MAX         256	/* # open files a process may have */
 #define LINK_MAX         127	/* # links a file may have */
 #define MAX_CANON        255	/* size of the canonical input queue */
 #define MAX_INPUT        255	/* size of the type-ahead buffer */

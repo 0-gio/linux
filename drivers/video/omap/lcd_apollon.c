@@ -1,6 +1,4 @@
 /*
- * File: drivers/video/omap/lcd_apollon.c
- *
  * LCD panel support for the Samsung OMAP2 Apollon board
  *
  * Copyright (C) 2005,2006 Samsung Electronics
@@ -26,9 +24,9 @@
 #include <linux/module.h>
 #include <linux/platform_device.h>
 
-#include <asm/arch/gpio.h>
-#include <asm/arch/mux.h>
-#include <asm/arch/omapfb.h>
+#include <mach/gpio.h>
+#include <mach/mux.h>
+#include <mach/omapfb.h>
 
 /* #define USE_35INCH_LCD 1 */
 
@@ -104,7 +102,8 @@ static int apollon_panel_remove(struct platform_device *pdev)
 	return 0;
 }
 
-static int apollon_panel_suspend(struct platform_device *pdev, pm_message_t mesg)
+static int apollon_panel_suspend(struct platform_device *pdev,
+				  pm_message_t mesg)
 {
 	return 0;
 }

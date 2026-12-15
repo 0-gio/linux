@@ -1,8 +1,153 @@
-###################################################################################################################
-#
-#   vim: noexpandtab
-#
-#	dummy Makefile with no function
-#
-###################################################################################################################
+
+
+ifeq ($(CONFIG_MIPS_AR7),y)
+FLASH_UPDATE_RAMTEST := y
+EXTRA_CFLAGS 	+= -I$(TOPDIR)/drivers/char/flash_update/urlader_eva/include/mipsel
+EXTRA_CFLAGS	+= -DCONFIG_MIPS_AR7
+EXTRA_CFLAGS 	+= -DFLASH_UPDATE_RAMTEST -DFLASH_UPDATE_NEW_TIMING
+flash_update-objs	 := flash_update_ar7_ur8.o \
+						urlader_eva/src/sio_ar7.o \
+					 	urlader_eva/src/flash_fkt.o
+endif
+
+ifeq ($(CONFIG_MIPS_OHIO),y)
+FLASH_UPDATE_RAMTEST := y
+EXTRA_CFLAGS 	+= -I$(TOPDIR)/drivers/char/flash_update/urlader_eva/include/mipsel
+EXTRA_CFLAGS	+= -DCONFIG_MIPS_OHIO
+EXTRA_CFLAGS 	+= -DFLASH_UPDATE_RAMTEST -DFLASH_UPDATE_NEW_TIMING
+flash_update-objs	 := flash_update_ar7_ur8.o \
+						urlader_eva/src/sio_ar7.o \
+					 	urlader_eva/src/flash_fkt.o
+endif
+
+ifeq ($(CONFIG_MIPS_UR8),y)
+FLASH_UPDATE_RAMTEST := n
+EXTRA_CFLAGS 	+= -I$(TOPDIR)/drivers/char/flash_update/urlader_eva/include/ur8
+EXTRA_CFLAGS	+= -DCONFIG_MIPS_UR8
+EXTRA_CFLAGS 	+= -DFLASH_UPDATE_NEW_TIMING
+flash_update-objs	 := flash_update_ar7_ur8.o \
+						urlader_eva/src/sio_ar7.o \
+					 	urlader_eva/src/flash_fkt.o
+endif
+
+ifeq ($(CONFIG_MIPS_FUSIV),y)
+FLASH_UPDATE_RAMTEST := n
+EXTRA_CFLAGS 	+= -I$(TOPDIR)/drivers/char/flash_update/urlader_eva/include/ikanos
+EXTRA_CFLAGS	+= -DCONFIG_MIPS_IKANOS 
+flash_update-objs	 := flash_update_ikanos.o \
+						urlader_eva/src/sio_ar7.o \
+					 	urlader_eva/src/flash_fkt.o
+endif
+
+ifeq ($(CONFIG_VR9),y)
+FLASH_UPDATE_RAMTEST := n
+EXTRA_CFLAGS 	+= -I$(TOPDIR)/drivers/char/flash_update/urlader_eva/include/vr9
+EXTRA_CFLAGS	+= -DCONFIG_MIPS_VR9 -DCFG_BOOT_FROM_NOR 
+flash_update-objs	 := flash_update_ar9.o \
+						urlader_eva/src/vr9/sio_vr9.o \
+						urlader_eva/src/flash_fkt.o
+endif
+
+ifeq ($(CONFIG_AR9),y)
+FLASH_UPDATE_RAMTEST := n
+EXTRA_CFLAGS 	+= -I$(TOPDIR)/drivers/char/flash_update/urlader_eva/include/ar9
+EXTRA_CFLAGS	+= -DCONFIG_MIPS_AR9 -DCFG_BOOT_FROM_NOR 
+flash_update-objs	 := flash_update_ar9.o \
+						urlader_eva/src/ar9/sio_ar9.o \
+						urlader_eva/src/flash_fkt.o
+endif
+
+ifeq ($(CONFIG_MACH_AR7240),y)
+FLASH_UPDATE_RAMTEST := n
+EXTRA_CFLAGS 	+= -I$(TOPDIR)/drivers/char/flash_update/urlader_eva/include/virian
+EXTRA_CFLAGS	+= -DCONFIG_MIPS_AR7242 -DCONFIG_MIPS_AR7240 -DCFG_PLL_FREQ
+flash_update-objs	 := flash_update_virian.o \
+						urlader_eva/src/virian/sio_virian.o \
+						urlader_eva/src/virian/ar7240_flash.o
+endif
+
+ifeq ($(CONFIG_MACH_AR724x),y)
+FLASH_UPDATE_RAMTEST := n
+EXTRA_CFLAGS 	+= -I$(TOPDIR)/drivers/char/flash_update/urlader_eva/include/virian
+EXTRA_CFLAGS	+= -DCONFIG_MIPS_AR7242 -DCONFIG_MIPS_AR724x -DCONFIG_MIPS_AR7240 -DCFG_PLL_FREQ
+flash_update-objs	 := flash_update_virian.o \
+						urlader_eva/src/virian/sio_virian.o \
+						urlader_eva/src/virian/ar7240_flash.o
+endif
+
+ifeq ($(CONFIG_MACH_AR934x),y)
+FLASH_UPDATE_RAMTEST := n
+EXTRA_CFLAGS 	+= -I$(TOPDIR)/drivers/char/flash_update/urlader_eva/include/wasp
+EXTRA_CFLAGS	+= -DCONFIG_MIPS_AR9344 -DUSE_40MHZ -DCFG_PLL_FREQ
+flash_update-objs	 := flash_update_virian.o \
+						urlader_eva/src/wasp/sio_virian.o \
+						urlader_eva/src/wasp/spi_flash.o
+endif
+
+ifeq ($(CONFIG_CPU_ARM926T),y)
+FLASH_UPDATE_RAMTEST := n
+EXTRA_CFLAGS 	+= -I$(TOPDIR)/drivers/char/flash_update/urlader_eva/include/arm926
+EXTRA_CFLAGS	+= -DARM926
+flash_update-objs	 := urlader_eva/src/sio_arm926.o \
+					 	urlader_eva/src/flash_fkt.o
+endif
+
+EXTRA_CFLAGS	+= -I$(TOPDIR)/drivers/char/flash_update/urlader_eva/include -DFLASH_UPDATE_DRIVER \
+				   -DURLADER_CONFIG_SIZE=1020 -DURLADER_CONFIG_II_SIZE=512 -DNDEBUG -D_PAGE_SIZE_=4096 \
+				   -DCONFIG_TFFS_ENV -DTFFS_DOUBLE_BUFFER -DMTD_TFFS_4=4 -DMTD_TFFS_3=3
+
+ifeq  ($(CONFIG_CPU_LITTLE_ENDIAN),y)
+EXTRA_CFLAGS	+= -DEL -DLITTLE_ENDIAN
+endif
+ifeq  ($(CONFIG_CPU_BIG_ENDIAN),y)
+EXTRA_CFLAGS	+= -DEB -DBIG_ENDIAN 
+endif
+
+ifeq ($(FLASH_UPDATE_RAMTEST),y)
+hostprogs-y := urlader_eva/tools/bin2hex
+extra-y 	:= urlader_eva/tools/bin2hex ramtest.hex
+endif
+
+obj-$(CONFIG_AVM_FLASH_UPDATE) += flash_update.o 
+								  
+
+flash_update-objs	+= \
+					 flash_update_init.o \
+					 flash_update_tools.o \
+					 flash_update_flash.o \
+					 cksum.o \
+					 \
+					 urlader_eva/src/crc32.o \
+					 \
+					 urlader_eva/src/printf.o \
+					 \
+					 urlader_eva/src/support.o \
+					 urlader_eva/src/flash_info.o \
+					 urlader_eva/src/srloader.o
+
+ifdef WRITE_CODEC_LICENCE
+flash_update-obj  += licence.o \
+					 \
+					 avmcipher/cipher.o \
+					 avmcipher/e_aes.o \
+		   			 avmcipher/e_des3.o \
+					 avmcipher/e_des.o \
+					 avmcipher/e_null.o \
+					 avmcipher/aes/aes-alg.o \
+					 avmcipher/aes/aes-api.o \
+					 avmcipher/des/des_enc.o \
+					 avmcipher/des/des_key.o \
+					 avmcipher/des/des_spr.o \
+					 avmcipher/des/ecb_enc.o 
+endif
+
+ifeq ($(FLASH_UPDATE_RAMTEST),y)
+$(src)/ramtest.hex:
+	make -C $(src)/urlader_eva/tools/ram_test 
+	$(src)/urlader_eva/tools/bin2hex $(src)/urlader_eva/tools/ram_test/ramtest $(src)/ramtest.hex
+endif
+
+.NOTPARALLEL: $(src)/ramtest.hex
+
+
 
