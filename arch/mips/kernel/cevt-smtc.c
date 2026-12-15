@@ -44,7 +44,7 @@
  * is always going to be overkill, but always going to be enough.
  */
 
-unsigned long smtc_nexttime[NR_CPUS][NR_CPUS];
+static unsigned long smtc_nexttime[NR_CPUS][NR_CPUS];
 static int smtc_nextinvpe[NR_CPUS];
 
 /*

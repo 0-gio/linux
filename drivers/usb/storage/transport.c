@@ -47,6 +47,7 @@
 #include <linux/gfp.h>
 #include <linux/errno.h>
 #include <linux/export.h>
+#include <linux/moduleparam.h>
 
 #include <linux/usb/quirks.h>
 
@@ -63,6 +64,24 @@
 #include <linux/blkdev.h>
 #include "../../scsi/sd.h"
 
+/* 20160728 AVM/VGJ USB KPI */ 
+#if defined (CONFIG_AVM_KERNEL)
+
+#define BYTES_PER_GB (1024*1024*1024)
+
+int reset_count = 0;
+module_param(reset_count, int, S_IRUGO | S_IWUSR);
+MODULE_PARM_DESC(reset_count, "Count of reset errors");
+
+int gb_transferred = 0;
+module_param(gb_transferred, int, S_IRUGO | S_IWUSR);
+MODULE_PARM_DESC(gb_transferred, "Count of gigabytes transferred");
+
+int bytes_transferred = 0;
+module_param(bytes_transferred, int, S_IRUGO | S_IWUSR);
+MODULE_PARM_DESC(bytes_transferred, "Count of bytes transferred since last GB");
+
+#endif
 
 /***********************************************************************
  * Data transfer routines
@@ -883,7 +902,14 @@ Retry_Sense:
 		usb_stor_report_device_reset(us);
 		scsi_unlock(us_to_host(us));
 		us->transport_reset(us);
+	} else {
+/* 20160707 AVM/VGJ Increment reset counter */ 
+#if defined (CONFIG_AVM_KERNEL)
+		printk(KERN_ERR "USB Storage device reset\n");
+		reset_count++;
+#endif
 	}
+	
 	clear_bit(US_FLIDX_RESETTING, &us->dflags);
 	last_sector_hacks(us, srb);
 }
@@ -1118,6 +1144,31 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 		 */
 		if (result == USB_STOR_XFER_LONG)
 			fake_sense = 1;
+
+		/*
+		 * Sometimes a device will mistakenly skip the data phase
+		 * and go directly to the status phase without sending a
+		 * zero-length packet.  If we get a 13-byte response here,
+		 * check whether it really is a CSW.
+		 */
+		if (result == USB_STOR_XFER_SHORT &&
+				srb->sc_data_direction == DMA_FROM_DEVICE &&
+				transfer_length - scsi_get_resid(srb) ==
+					US_BULK_CS_WRAP_LEN) {
+			struct scatterlist *sg = NULL;
+			unsigned int offset = 0;
+
+			if (usb_stor_access_xfer_buf((unsigned char *) bcs,
+					US_BULK_CS_WRAP_LEN, srb, &sg,
+					&offset, FROM_XFER_BUF) ==
+						US_BULK_CS_WRAP_LEN &&
+					bcs->Signature ==
+						cpu_to_le32(US_BULK_CS_SIGN)) {
+				usb_stor_dbg(us, "Device skipped data phase\n");
+				scsi_set_resid(srb, transfer_length);
+				goto skipped_data_phase;
+			}
+		}
 	}
 
 	/* See flow chart on pg 15 of the Bulk Only Transport spec for
@@ -1153,6 +1204,7 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 	if (result != USB_STOR_XFER_GOOD)
 		return USB_STOR_TRANSPORT_ERROR;
 
+ skipped_data_phase:
 	/* check bulk status */
 	residue = le32_to_cpu(bcs->Residue);
 	usb_stor_dbg(us, "Bulk Status S 0x%x T 0x%x R %u Stat 0x%x\n",
@@ -1214,6 +1266,14 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 				return USB_STOR_TRANSPORT_NO_SENSE;
 			}
 
+/* 20160728 AVM/VGJ Increment bytes transferred counters */ 
+#if defined (CONFIG_AVM_KERNEL)
+			bytes_transferred += transfer_length;
+            if(bytes_transferred > BYTES_PER_GB) {
+                gb_transferred++;
+                bytes_transferred -= BYTES_PER_GB;
+            }
+#endif
 			/* command good -- note that data could be short */
 			return USB_STOR_TRANSPORT_GOOD;
 
