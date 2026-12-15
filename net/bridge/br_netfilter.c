@@ -48,15 +48,6 @@
 #include <linux/sysctl.h>
 #endif
 
-#ifdef CONFIG_LTQ_NETFILTER_PROCFS
-int brnf_filter_pre_routing_enable = 1;
-int brnf_filter_local_in_enable = 1;
-int brnf_filter_forward_enable = 1;
-int brnf_filter_local_out_enable = 1;
-int brnf_filter_post_routing_enable = 1;
-#endif
-
-
 #define skb_origaddr(skb)	 (((struct bridge_skb_cb *) \
 				 (skb->nf_bridge->data))->daddr.ipv4)
 #define store_orig_dstaddr(skb)	 (skb_origaddr(skb) = ip_hdr(skb)->daddr)
@@ -609,9 +600,6 @@ static unsigned int br_nf_pre_routing(unsigned int hook, struct sk_buff *skb,
 
 	pskb_trim_rcsum(skb, len);
 
-	/* BUG: Should really parse the IP options here. */
-	memset(IPCB(skb), 0, sizeof(struct inet_skb_parm));
-
 	nf_bridge_put(skb->nf_bridge);
 	if (!nf_bridge_alloc(skb))
 		return NF_DROP;
@@ -809,11 +797,9 @@ static int br_nf_dev_queue_xmit(struct sk_buff *skb)
 	if (skb->nfct != NULL &&
 	    (skb->protocol == htons(ETH_P_IP) || IS_VLAN_IP(skb)) &&
 	    skb->len > skb->dev->mtu &&
-	    !skb_is_gso(skb)) {
-		/* BUG: Should really parse the IP options here. */
-		memset(IPCB(skb), 0, sizeof(struct inet_skb_parm));
+	    !skb_is_gso(skb))
 		return ip_fragment(skb, br_dev_queue_push_xmit);
-	} else
+	else
 		return br_dev_queue_push_xmit(skb);
 }
 #else
@@ -1027,43 +1013,6 @@ static ctl_table brnf_table[] = {
 		.mode		= 0644,
 		.proc_handler	= brnf_sysctl_call_tables,
 	},
-#ifdef CONFIG_LTQ_NETFILTER_PROCFS
-       {
-               .procname   = "bridge-nf-pre-routing-enable",
-               .data       = &brnf_filter_pre_routing_enable,
-               .maxlen     = sizeof(int),
-               .mode       = 0644,
-               .proc_handler   = proc_dointvec,
-       },
-       {
-               .procname   = "bridge-nf-local-in-enable",
-               .data       = &brnf_filter_local_in_enable,
-               .maxlen     = sizeof(int),
-               .mode       = 0644,
-               .proc_handler   = proc_dointvec,
-       },
-       {
-               .procname   = "bridge-nf-forward-enable",
-               .data       = &brnf_filter_forward_enable,
-               .maxlen     = sizeof(int),
-               .mode       = 0644,
-               .proc_handler   = proc_dointvec,
-       },
-       {
-               .procname   = "bridge-nf-local-out-enable",
-               .data       = &brnf_filter_local_out_enable,
-               .maxlen     = sizeof(int),
-               .mode       = 0644,
-               .proc_handler   = proc_dointvec,
-       },
-       {
-               .procname   = "bridge-nf-post-routing-enable",
-               .data       = &brnf_filter_post_routing_enable,
-               .maxlen     = sizeof(int),
-               .mode       = 0644,
-               .proc_handler   = proc_dointvec,
-       },
-#endif
 	{ .ctl_name = 0 }
 };
 

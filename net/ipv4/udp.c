@@ -106,10 +106,6 @@
 #include <net/xfrm.h>
 #include "udp_impl.h"
 
-#if defined(CONFIG_LTQ_UDP_REDIRECT) || defined(CONFIG_LTQ_UDP_REDIRECT_MODULE)
-#include <linux/udp_redirect.h>
-#endif
-
 struct udp_table udp_table;
 EXPORT_SYMBOL(udp_table);
 
@@ -333,18 +329,10 @@ static inline struct sock *__udp4_lib_lookup_skb(struct sk_buff *skb,
 
 	if (unlikely(sk = skb_steal_sock(skb)))
 		return sk;
-#ifdef CONFIG_AVM_PA
-    sk = __udp4_lib_lookup(dev_net(skb_dst(skb)->dev), iph->saddr, sport,
-                           iph->daddr, dport, inet_iif(skb),
-                           udptable);
-    if (sk)
-       avm_pa_add_local_session(skb, sk);
-    return sk;
-#else
-    return __udp4_lib_lookup(dev_net(skb_dst(skb)->dev), iph->saddr, sport,
-                             iph->daddr, dport, inet_iif(skb),
-                             udptable);
-#endif
+	else
+		return __udp4_lib_lookup(dev_net(skb_dst(skb)->dev), iph->saddr, sport,
+					 iph->daddr, dport, inet_iif(skb),
+					 udptable);
 }
 
 struct sock *udp4_lib_lookup(struct net *net, __be32 saddr, __be16 sport,
@@ -765,13 +753,6 @@ back_from_confirm:
 
 do_append_data:
 	up->len += ulen;
-
-       /* UDPREDIRECT */
-#if defined(CONFIG_LTQ_UDP_REDIRECT) || defined(CONFIG_LTQ_UDP_REDIRECT_MODULE)
-       if(udpredirect_getfrag_fn && sk->sk_user_data == UDP_REDIRECT_MAGIC)
-               getfrag = udpredirect_getfrag_fn;
-       else
-#endif /* LTQ_UDP_REDIRECT */
 	getfrag  =  is_udplite ?  udplite_getfrag : ip_generic_getfrag;
 	err = ip_append_data(sk, getfrag, msg->msg_iov, ulen,
 			sizeof(struct udphdr), &ipc, &rt,
@@ -1311,9 +1292,6 @@ int __udp4_lib_rcv(struct sk_buff *skb, struct udp_table *udptable,
 
 	uh   = udp_hdr(skb);
 	ulen = ntohs(uh->len);
-	saddr = ip_hdr(skb)->saddr;
-	daddr = ip_hdr(skb)->daddr;
-
 	if (ulen > skb->len)
 		goto short_packet;
 
@@ -1327,6 +1305,9 @@ int __udp4_lib_rcv(struct sk_buff *skb, struct udp_table *udptable,
 	if (udp4_csum_init(skb, uh, proto))
 		goto csum_error;
 
+	saddr = ip_hdr(skb)->saddr;
+	daddr = ip_hdr(skb)->daddr;
+
 	if (rt->rt_flags & (RTCF_BROADCAST|RTCF_MULTICAST))
 		return __udp4_lib_mcast_deliver(net, skb, uh,
 				saddr, daddr, udptable);
@@ -1334,16 +1315,6 @@ int __udp4_lib_rcv(struct sk_buff *skb, struct udp_table *udptable,
 	sk = __udp4_lib_lookup_skb(skb, uh->source, uh->dest, udptable);
 
 	if (sk != NULL) {
-
-       /* UDPREDIRECT */
-#if defined(CONFIG_LTQ_UDP_REDIRECT) || defined(CONFIG_LTQ_UDP_REDIRECT_MODULE)
-      if(udp_do_redirect_fn && sk->sk_user_data == UDP_REDIRECT_MAGIC)
-      {
-         udp_do_redirect_fn(sk,skb);
-         kfree_skb(skb);
-         return(0);
-      }
-#endif
 		int ret = udp_queue_rcv_skb(sk, skb);
 		sock_put(sk);
 
@@ -1861,14 +1832,12 @@ void __init udp_init(void)
 	udp_table_init(&udp_table);
 	/* Set the pressure threshold up by the same strategy of TCP. It is a
 	 * fraction of global memory that is up to 1/2 at 256 MB, decreasing
-	 * toward zero with the amount of memory, with a floor of 128 pages,
-	 * and a ceiling that prevents an integer overflow.
+	 * toward zero with the amount of memory, with a floor of 128 pages.
 	 */
 	nr_pages = totalram_pages - totalhigh_pages;
 	limit = min(nr_pages, 1UL<<(28-PAGE_SHIFT)) >> (20-PAGE_SHIFT);
 	limit = (limit * (nr_pages >> (20-PAGE_SHIFT))) >> (PAGE_SHIFT-11);
 	limit = max(limit, 128UL);
-	limit = min(limit, INT_MAX * 4UL / 3 / 2);
 	sysctl_udp_mem[0] = limit / 4 * 3;
 	sysctl_udp_mem[1] = limit;
 	sysctl_udp_mem[2] = sysctl_udp_mem[0] * 2;

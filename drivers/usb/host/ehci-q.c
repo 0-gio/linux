@@ -143,7 +143,6 @@ qh_refresh (struct ehci_hcd *ehci, struct ehci_qh *qh)
 
 static void qh_link_async(struct ehci_hcd *ehci, struct ehci_qh *qh);
 
-static void ehci_clear_tt_buffer_complete(struct usb_hcd *hcd, struct usb_host_endpoint *ep) __maybe_unused__;
 static void ehci_clear_tt_buffer_complete(struct usb_hcd *hcd,
 		struct usb_host_endpoint *ep)
 {
@@ -316,6 +315,7 @@ qh_completions (struct ehci_hcd *ehci, struct ehci_qh *qh)
 	int			stopped;
 	unsigned		count = 0;
 	u8			state;
+	const __le32		halt = HALT_BIT(ehci);
 	struct ehci_qh_hw	*hw = qh->hw;
 
 	if (unlikely (list_empty (&qh->qtd_list)))
@@ -358,10 +358,6 @@ qh_completions (struct ehci_hcd *ehci, struct ehci_qh *qh)
 			if (likely (last->urb != urb)) {
 				ehci_urb_done(ehci, last->urb, last_status);
 				count++;
-#ifdef CONFIG_FUSIV_USB_LED
-                              if ( last->urb->dev && last->urb->dev->portnum )
-                                usb_port|=(1 << (last->urb->dev->portnum-1));
-#endif
 				last_status = -EINPROGRESS;
 			}
 			ehci_qtd_free (ehci, last);
@@ -426,6 +422,7 @@ qh_completions (struct ehci_hcd *ehci, struct ehci_qh *qh)
 					&& !(qtd->hw_alt_next
 						& EHCI_LIST_END(ehci))) {
 				stopped = 1;
+				goto halt;
 			}
 
 		/* stop scanning when we reach qtds the hc is using */
@@ -458,6 +455,16 @@ qh_completions (struct ehci_hcd *ehci, struct ehci_qh *qh)
 				 * We have to clear it.
 				 */
 				ehci_clear_tt_buffer(ehci, qh, urb, token);
+			}
+
+			/* force halt for unlinked or blocked qh, so we'll
+			 * patch the qh later and so that completions can't
+			 * activate it while we "know" it's stopped.
+			 */
+			if ((halt & hw->hw_token) == 0) {
+halt:
+				hw->hw_token |= halt;
+				wmb ();
 			}
 		}
 
@@ -518,10 +525,6 @@ qh_completions (struct ehci_hcd *ehci, struct ehci_qh *qh)
 		ehci_urb_done(ehci, last->urb, last_status);
 		count++;
 		ehci_qtd_free (ehci, last);
-#ifdef CONFIG_FUSIV_USB_LED
-                if ( last->urb->dev && last->urb->dev->portnum )
-                    usb_port|=(1 << (last->urb->dev->portnum-1));
-#endif
 	}
 
 	/* Do we need to rescan for URBs dequeued during a giveback? */
@@ -570,18 +573,7 @@ qh_completions (struct ehci_hcd *ehci, struct ehci_qh *qh)
 		/* otherwise, unlink already started */
 		}
 	}
-#ifdef CONFIG_FUSIV_USB_LED
-       if (usb_port)
-       {
-        u8 i=0;
-        while ( i < FUSIV_USB_MAX_LEDS )
-        {
-          if ( usb_port & 1 << i )
-              fusiv_usb_led_set(i,FUSIV_USB_LED_XTR_BIT);
-          i++;
-        }
-       }
-#endif
+
 	return count;
 }
 
@@ -1093,7 +1085,7 @@ submit_async (
 	struct list_head	*qtd_list,
 	gfp_t			mem_flags
 ) {
-	struct ehci_qtd		*qtd __maybe_unused__;
+	struct ehci_qtd		*qtd;
 	int			epnum;
 	unsigned long		flags;
 	struct ehci_qh		*qh = NULL;
@@ -1151,10 +1143,6 @@ static void end_unlink_async (struct ehci_hcd *ehci)
 
 	iaa_watchdog_done(ehci);
 
-#ifdef CONFIG_FUSIV_VX160
-	if(ehci_readl (ehci, &ehci->regs->async_next) == qh->qh_dma)
-		ehci_writel (ehci, (u32)ehci->async->qh_dma, &ehci->regs->async_next);
-#endif
 	// qh->hw_next = cpu_to_hc32(qh->qh_dma);
 	qh->qh_state = QH_STATE_IDLE;
 	qh->qh_next.qh = NULL;
@@ -1248,27 +1236,24 @@ static void start_unlink_async (struct ehci_hcd *ehci, struct ehci_qh *qh)
 
 static void scan_async (struct ehci_hcd *ehci)
 {
-	bool			stopped;
 	struct ehci_qh		*qh;
 	enum ehci_timer_action	action = TIMER_IO_WATCHDOG;
 
 	ehci->stamp = ehci_readl(ehci, &ehci->regs->frame_index);
 	timer_action_done (ehci, TIMER_ASYNC_SHRINK);
 rescan:
-	stopped = !HC_IS_RUNNING(ehci_to_hcd(ehci)->state);
 	qh = ehci->async->qh_next.qh;
 	if (likely (qh != NULL)) {
 		do {
 			/* clean any finished work for this qh */
-			if (!list_empty(&qh->qtd_list) && (stopped ||
-					qh->stamp != ehci->stamp)) {
+			if (!list_empty (&qh->qtd_list)
+					&& qh->stamp != ehci->stamp) {
 				int temp;
 
 				/* unlinks could happen here; completion
 				 * reporting drops the lock.  rescan using
 				 * the latest schedule, but don't rescan
-				 * qhs we already finished (no looping)
-				 * unless the controller is stopped.
+				 * qhs we already finished (no looping).
 				 */
 				qh = qh_get (qh);
 				qh->stamp = ehci->stamp;
@@ -1289,9 +1274,9 @@ rescan:
 			 */
 			if (list_empty(&qh->qtd_list)
 					&& qh->qh_state == QH_STATE_LINKED) {
-				if (!ehci->reclaim && (stopped ||
-					((ehci->stamp - qh->stamp) & 0x1fff)
-						>= EHCI_SHRINK_FRAMES * 8))
+				if (!ehci->reclaim
+					&& ((ehci->stamp - qh->stamp) & 0x1fff)
+						>= (EHCI_SHRINK_FRAMES * 8))
 					start_unlink_async(ehci, qh);
 				else
 					action = TIMER_ASYNC_SHRINK;

@@ -531,13 +531,13 @@ static void free_pcppages_bulk(struct zone *zone, int count,
 {
 	int migratetype = 0;
 	int batch_free = 0;
-	int to_free = count;
 
 	spin_lock(&zone->lock);
 	zone_clear_flag(zone, ZONE_ALL_UNRECLAIMABLE);
 	zone->pages_scanned = 0;
 
-	while (to_free) {
+	__mod_zone_page_state(zone, NR_FREE_PAGES, count);
+	while (count) {
 		struct page *page;
 		struct list_head *list;
 
@@ -562,9 +562,8 @@ static void free_pcppages_bulk(struct zone *zone, int count,
 			/* MIGRATE_MOVABLE list may include MIGRATE_RESERVEs */
 			__free_one_page(page, zone, 0, page_private(page));
 			trace_mm_page_pcpu_drain(page, 0, page_private(page));
-		} while (--to_free && --batch_free && !list_empty(list));
+		} while (--count && --batch_free && !list_empty(list));
 	}
-	__mod_zone_page_state(zone, NR_FREE_PAGES, count);
 	spin_unlock(&zone->lock);
 }
 
@@ -575,8 +574,8 @@ static void free_one_page(struct zone *zone, struct page *page, int order,
 	zone_clear_flag(zone, ZONE_ALL_UNRECLAIMABLE);
 	zone->pages_scanned = 0;
 
-	__free_one_page(page, zone, order, migratetype);
 	__mod_zone_page_state(zone, NR_FREE_PAGES, 1 << order);
+	__free_one_page(page, zone, order, migratetype);
 	spin_unlock(&zone->lock);
 }
 
@@ -1366,7 +1365,7 @@ int zone_watermark_ok(struct zone *z, int order, unsigned long mark,
 {
 	/* free_pages my go negative - that's OK */
 	long min = mark;
-	long free_pages = zone_nr_free_pages(z) - (1 << order) + 1;
+	long free_pages = zone_page_state(z, NR_FREE_PAGES) - (1 << order) + 1;
 	int o;
 
 	if (alloc_flags & ALLOC_HIGH)
@@ -1682,7 +1681,6 @@ __alloc_pages_direct_reclaim(gfp_t gfp_mask, unsigned int order,
 	struct page *page = NULL;
 	struct reclaim_state reclaim_state;
 	struct task_struct *p = current;
-	bool drained = false;
 
 	cond_resched();
 
@@ -1701,25 +1699,14 @@ __alloc_pages_direct_reclaim(gfp_t gfp_mask, unsigned int order,
 
 	cond_resched();
 
-	if (unlikely(!(*did_some_progress)))
-		return NULL;
+	if (order != 0)
+		drain_all_pages();
 
-retry:
-	page = get_page_from_freelist(gfp_mask, nodemask, order,
+	if (likely(*did_some_progress))
+		page = get_page_from_freelist(gfp_mask, nodemask, order,
 					zonelist, high_zoneidx,
 					alloc_flags, preferred_zone,
 					migratetype);
-
-	/*
-	 * If an allocation failed after direct reclaim, it could be because
-	 * pages are pinned on the per-cpu lists. Drain them and try again
-	 */
-	if (!page && !drained) {
-		drain_all_pages();
-		drained = true;
-		goto retry;
-	}
-
 	return page;
 }
 
@@ -2251,7 +2238,7 @@ void show_free_areas(void)
 			" all_unreclaimable? %s"
 			"\n",
 			zone->name,
-			K(zone_nr_free_pages(zone)),
+			K(zone_page_state(zone, NR_FREE_PAGES)),
 			K(min_wmark_pages(zone)),
 			K(low_wmark_pages(zone)),
 			K(high_wmark_pages(zone)),
@@ -5098,34 +5085,4 @@ __offline_isolated_pages(unsigned long start_pfn, unsigned long end_pfn)
 	}
 	spin_unlock_irqrestore(&zone->lock, flags);
 }
-#endif
-
-#ifdef CONFIG_FUSIV_USB_OPTIMIZATION
-/*
- * Function checks read/write page cache and if there are more pages then try
- * to free unused pages 
- */
-void check_and_reduce_unused_page_cache(struct  kiocb *iocb)
-{
-        loff_t pos =iocb->ki_pos; 
-        struct inode *inode = iocb->ki_filp->f_dentry->d_inode; 
-        struct file *file = iocb->ki_filp;
-        struct  address_space *mapping=file->f_mapping;
-
-        if ( mapping->nrpages > FUSIV_MAX_CACHE_MEM_THRHLD )
-        {
-             pos=pos >> PAGE_CACHE_SHIFT; // convert into page offset
-             fusiv_invalidate_mapping_pages(mapping,pos-1);
-        }
-        if ( inode->i_sb && inode->i_sb->s_bdev ) {
-            mapping=inode->i_sb->s_bdev->bd_inode->i_mapping;
-            if (mapping ) 
-            {
-              if ( mapping->nrpages > FUSIV_MAX_CACHE_MEM_THRHLD ){ 
-                 fusiv_invalidate_mapping_pages(mapping,-1);
-              }
-            }
-       }
-}
-EXPORT_SYMBOL(check_and_reduce_unused_page_cache);
 #endif

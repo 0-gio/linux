@@ -52,21 +52,16 @@
  * IRQF_ONESHOT - Interrupt is not reenabled after the hardirq handler finished.
  *                Used by threaded interrupts which need to keep the
  *                irq line disabled until the threaded handler has been run.
- * IRQF_NO_SUSPEND - Do not disable this IRQ during suspend
- *
  */
 #define IRQF_DISABLED		0x00000020
 #define IRQF_SAMPLE_RANDOM	0x00000040
 #define IRQF_SHARED		0x00000080
 #define IRQF_PROBE_SHARED	0x00000100
-#define __IRQF_TIMER		0x00000200
+#define IRQF_TIMER		0x00000200
 #define IRQF_PERCPU		0x00000400
 #define IRQF_NOBALANCING	0x00000800
 #define IRQF_IRQPOLL		0x00001000
 #define IRQF_ONESHOT		0x00002000
-#define IRQF_NO_SUSPEND		0x00004000
-
-#define IRQF_TIMER		(__IRQF_TIMER | IRQF_NO_SUSPEND)
 
 /*
  * Bits used by threaded handlers:
@@ -216,17 +211,17 @@ extern int irq_select_affinity(unsigned int irq);
 
 #else /* CONFIG_SMP */
 
-static inline int irq_set_affinity(unsigned int irq __attribute__ ((unused)), const struct cpumask *m __attribute__ ((unused)))
+static inline int irq_set_affinity(unsigned int irq, const struct cpumask *m)
 {
 	return -EINVAL;
 }
 
-static inline int irq_can_set_affinity(unsigned int irq __attribute__ ((unused)))
+static inline int irq_can_set_affinity(unsigned int irq)
 {
 	return 0;
 }
 
-static inline int irq_select_affinity(unsigned int irq __attribute__ ((unused)))  { return 0; }
+static inline int irq_select_affinity(unsigned int irq)  { return 0; }
 
 #endif /* CONFIG_SMP && CONFIG_GENERIC_HARDIRQS */
 
@@ -250,7 +245,7 @@ static inline void disable_irq_nosync_lockdep(unsigned int irq)
 #endif
 }
 
-static inline void disable_irq_nosync_lockdep_irqsave(unsigned int irq, unsigned long *flags __attribute__ ((unused)))
+static inline void disable_irq_nosync_lockdep_irqsave(unsigned int irq, unsigned long *flags)
 {
 	disable_irq_nosync(irq);
 #ifdef CONFIG_LOCKDEP
@@ -274,7 +269,7 @@ static inline void enable_irq_lockdep(unsigned int irq)
 	enable_irq(irq);
 }
 
-static inline void enable_irq_lockdep_irqrestore(unsigned int irq, unsigned long *flags __attribute__ ((unused)))
+static inline void enable_irq_lockdep_irqrestore(unsigned int irq, unsigned long *flags)
 {
 #ifdef CONFIG_LOCKDEP
 	local_irq_restore(*flags);
@@ -623,13 +618,5 @@ extern int early_irq_init(void);
 extern int arch_probe_nr_irqs(void);
 extern int arch_early_irq_init(void);
 extern int arch_init_chip_data(struct irq_desc *desc, int node);
-
-#if defined(CONFIG_VR9) || defined(CONFIG_AR9)
-/*--- for SMP-usage ---*/
-extern int request_irq_on(int cpu, unsigned int irq, irq_handler_t handler, unsigned long irqflags, const char *devname, void *dev_id);
-extern int free_irq_on(int cpu, unsigned int irq, void *dev_id);
-extern void enable_irq_on(int cpu, unsigned int irq);
-extern void disable_irq_on(int cpu, unsigned int irq);
-#endif /*--- #if defined(CONFIG_VR9) || defined(CONFIG_AR9) ---*/
 
 #endif

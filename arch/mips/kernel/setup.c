@@ -32,10 +32,6 @@
 #include <asm/smp-ops.h>
 #include <asm/system.h>
 
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
-    #include "../mach-infineon/common/ifxmips_core.h"
-#endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
-
 struct cpuinfo_mips cpu_data[NR_CPUS] __read_mostly;
 
 EXPORT_SYMBOL(cpu_data);
@@ -106,7 +102,6 @@ void __init add_memory_region(phys_t start, phys_t size, long type)
 	boot_mem_map.nr_map++;
 }
 
-#if 0
 static void __init print_memory_map(void)
 {
 	int i;
@@ -124,9 +119,6 @@ static void __init print_memory_map(void)
 		case BOOT_MEM_ROM_DATA:
 			printk(KERN_CONT "(ROM data)\n");
 			break;
-		case BOOT_MEM_BOOTLOADER:
-			printk(KERN_CONT "(bootloader)\n");
-			break;
 		case BOOT_MEM_RESERVED:
 			printk(KERN_CONT "(reserved)\n");
 			break;
@@ -136,7 +128,6 @@ static void __init print_memory_map(void)
 		}
 	}
 }
-#endif
 
 /*
  * Manage initrd
@@ -483,7 +474,7 @@ static void __init arch_mem_init(char **cmdline_p)
 	plat_mem_setup();
 
 	pr_info("Determined physical RAM map:\n");
-	/*--- print_memory_map(); ---*/
+	print_memory_map();
 
 	strlcpy(command_line, arcs_cmdline, sizeof(command_line));
 	strlcpy(boot_command_line, command_line, COMMAND_LINE_SIZE);
@@ -494,7 +485,7 @@ static void __init arch_mem_init(char **cmdline_p)
 
 	if (usermem) {
 		pr_info("User-defined physical RAM map:\n");
-		/*--- print_memory_map(); ---*/
+		print_memory_map();
 	}
 
 	bootmem_init();
@@ -523,19 +514,8 @@ static void __init resource_init(void)
 
 		start = boot_mem_map.map[i].addr;
 		end = boot_mem_map.map[i].addr + boot_mem_map.map[i].size - 1;
-
-        /*--- printk("[%s] boot_mem_map.map[%d].addr = 0x%lx\n", __FUNCTION__, i, start); ---*/
-        /*--- printk("[%s] boot_mem_map.map[%d].end  = 0x%lx\n", __FUNCTION__, i, end); ---*/
-        /*--- printk("[%s] boot_mem_map.map[%d].type = %s\n", __FUNCTION__, i, ---*/ 
-            /*--- boot_mem_map.map[i].type == BOOT_MEM_RAM ?  "BOOT_MEM_RAM" : ---*/
-            /*--- boot_mem_map.map[i].type == BOOT_MEM_ROM_DATA ?  "BOOT_MEM_ROM_DATA" : ---*/
-            /*--- boot_mem_map.map[i].type == BOOT_MEM_BOOTLOADER ?  "BOOT_MEM_BOOTLOADER" : ---*/
-            /*--- boot_mem_map.map[i].type == BOOT_MEM_RESERVED ?  "BOOT_MEM_RESERVED" : "BOOT_MEM_UNKNWON"); ---*/
-
-		if (start >= HIGHMEM_START) {
-            /*--- printk("[%s] start >= HIGHMEM_START (0x%lx)\n", __FUNCTION__, HIGHMEM_START); ---*/
+		if (start >= HIGHMEM_START)
 			continue;
-        }
 		if (end >= HIGHMEM_START)
 			end = HIGHMEM_START - 1;
 
@@ -545,9 +525,6 @@ static void __init resource_init(void)
 		case BOOT_MEM_ROM_DATA:
 			res->name = "System RAM";
 			break;
-        case BOOT_MEM_BOOTLOADER:
-			res->name = "bootloader";
-			break;
 		case BOOT_MEM_RESERVED:
 		default:
 			res->name = "reserved";
@@ -556,37 +533,17 @@ static void __init resource_init(void)
 		res->start = start;
 		res->end = end;
 
-
-        /*--- printk("[%s] reserve '%s'\n", __FUNCTION__, res->name); ---*/
 		res->flags = IORESOURCE_MEM | IORESOURCE_BUSY;
 		request_resource(&iomem_resource, res);
 
-        /*
-         *  We don't know which RAM region contains kernel data,
-         *  so we try it repeatedly and let the resource manager
-         *  test it.
-         */
-        request_resource(res, &code_resource);
-        request_resource(res, &data_resource);
-
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
-        {
-            extern struct resource *ar9vr9_alloc_c55_code(unsigned long start, unsigned long end);
-            struct resource *pc55req;
-            static char run_once = 0;
-
-            if(!run_once) {
-                pc55req = ar9vr9_alloc_c55_code(res->start, res->end);
-                if(pc55req) {
-                    request_resource(res, pc55req);
-                    /*--- reserved memory for all time: ---*/
-                    reserve_bootmem(pc55req->start, pc55req->end - pc55req->start + 1, BOOTMEM_DEFAULT);
-                    run_once = 1;
-                }
-            }
-        }
-#endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
-    }
+		/*
+		 *  We don't know which RAM region contains kernel data,
+		 *  so we try it repeatedly and let the resource manager
+		 *  test it.
+		 */
+		request_resource(res, &code_resource);
+		request_resource(res, &data_resource);
+	}
 }
 
 void __init setup_arch(char **cmdline_p)

@@ -59,9 +59,6 @@
 #ifdef CONFIG_SYSCTL
 #include <linux/sysctl.h>
 #endif
-#ifdef CONFIG_MAPPING
-#include "proto_trans.h"
-#endif
 
 /* Set to 3 to get tracing. */
 #define RT6_DEBUG 2
@@ -712,9 +709,7 @@ static struct rt6_info *ip6_pol_route(struct net *net, struct fib6_table *table,
 	int attempts = 3;
 	int err;
 	int reachable = net->ipv6.devconf_all->forwarding ? 0 : RT6_LOOKUP_F_REACHABLE;
-#ifdef CONFIG_MAPPING
-	struct sk_buff *skb = fl->skb;
-#endif
+
 	strict |= flags & RT6_LOOKUP_F_IFACE;
 
 relookup:
@@ -726,16 +721,6 @@ restart_2:
 restart:
 	rt = rt6_select(fn, oif, strict | reachable);
 
-#ifdef CONFIG_MAPPING
-        if ((rt->rt6i_flags & RTF_MAPPING)) {
-               if (!ip6_mapping(skb))
-                       printk("Mapping6 Failed!\n");
-               dst_hold(&rt->u.dst);
-               read_unlock_bh(&table->tb6_lock);
-	       skb_dst_set(skb,NULL);
-               return rt;
-        }
-#endif
 	BACKTRACK(net, &fl->fl6_src);
 	if (rt == net->ipv6.ip6_null_entry ||
 	    rt->rt6i_flags & RTF_CACHE)
@@ -784,12 +769,7 @@ out:
 out2:
 	rt->u.dst.lastuse = jiffies;
 	rt->u.dst.__use++;
-#ifdef	CONFIG_MAPPING
-	if (rt->rt6i_flags & RTF_MAPPING)
-		rt->u.dst.mapping = 1;
-	else
-		rt->u.dst.mapping = 0;
-#endif
+
 	return rt;
 }
 
@@ -805,9 +785,6 @@ void ip6_route_input(struct sk_buff *skb)
 	struct net *net = dev_net(skb->dev);
 	int flags = RT6_LOOKUP_F_HAS_SADDR;
 	struct flowi fl = {
-#ifdef CONFIG_MAPPING
-		.skb = skb,
-#endif
 		.iif = skb->dev->ifindex,
 		.nl_u = {
 			.ip6_u = {
@@ -1038,11 +1015,10 @@ out:
 
 int icmp6_dst_gc(void)
 {
-	/*--- struct dst_entry *dst, *next, **pprev; ---*/
-	struct dst_entry *dst, **pprev;
+	struct dst_entry *dst, *next, **pprev;
 	int more = 0;
 
-	/*--- next = NULL; ---*/
+	next = NULL;
 
 	spin_lock_bh(&icmp6_dst_lock);
 	pprev = &icmp6_dst_gc_list;
@@ -1305,12 +1281,6 @@ int ip6_route_add(struct fib6_config *cfg)
 	}
 
 	rt->rt6i_flags = cfg->fc_flags;
-#ifdef	CONFIG_MAPPING
-	if (rt->rt6i_flags&RTF_MAPPING)
-		rt->u.dst.mapping = 1;
-	else
-		rt->u.dst.mapping = 0;
-#endif
 
 install_route:
 	if (cfg->fc_mx) {
@@ -1591,13 +1561,14 @@ out:
  *	i.e. Path MTU discovery
  */
 
-static void rt6_do_pmtu_disc(struct in6_addr *daddr, struct in6_addr *saddr,
-			     struct net *net, u32 pmtu, int ifindex)
+void rt6_pmtu_discovery(struct in6_addr *daddr, struct in6_addr *saddr,
+			struct net_device *dev, u32 pmtu)
 {
 	struct rt6_info *rt, *nrt;
+	struct net *net = dev_net(dev);
 	int allfrag = 0;
 
-	rt = rt6_lookup(net, daddr, saddr, ifindex, 0);
+	rt = rt6_lookup(net, daddr, saddr, dev->ifindex, 0);
 	if (rt == NULL)
 		return;
 
@@ -1663,27 +1634,6 @@ static void rt6_do_pmtu_disc(struct in6_addr *daddr, struct in6_addr *saddr,
 	}
 out:
 	dst_release(&rt->u.dst);
-}
-
-void rt6_pmtu_discovery(struct in6_addr *daddr, struct in6_addr *saddr,
-			struct net_device *dev, u32 pmtu)
-{
-	struct net *net = dev_net(dev);
-
-	/*
-	 * RFC 1981 states that a node "MUST reduce the size of the packets it
-	 * is sending along the path" that caused the Packet Too Big message.
-	 * Since it's not possible in the general case to determine which
-	 * interface was used to send the original packet, we update the MTU
-	 * on the interface that will be used to send future packets. We also
-	 * update the MTU on the interface that received the Packet Too Big in
-	 * case the original packet was forced out that interface with
-	 * SO_BINDTODEVICE or similar. This is the next best thing to the
-	 * correct behaviour, which would be to update the MTU on all
-	 * interfaces.
-	 */
-	rt6_do_pmtu_disc(daddr, saddr, net, pmtu, 0);
-	rt6_do_pmtu_disc(daddr, saddr, net, pmtu, dev->ifindex);
 }
 
 /*

@@ -541,11 +541,7 @@ struct scsi_host_template usb_stor_host_template = {
 	.sg_tablesize =			SG_ALL,
 
 	/* limit the total size of a transfer to 120 KB */
-	#ifdef CONFIG_AMAZON_SE
-	.max_sectors =                  64,
-	#else
-	.max_sectors =                  256,
-	#endif
+	.max_sectors =                  240,
 
 	/* merge commands... this seems to help performance, but
 	 * periodically someone should test to see which setting is more

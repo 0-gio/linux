@@ -217,11 +217,7 @@ NESTED(handle_int, PT_SIZE, sp)
  * to fit into space reserved for the exception handler.
  */
 NESTED(except_vec4, 0, sp)
-FEXPORT(except_vec4_lui)
-	lui	k0, 0		/* Patched */
-FEXPORT(except_vec4_ori)
-	ori	k0, 0		/* Patched */
-	jr  k0
+1:	j	1b			/* Dummy, will be replaced */
 	END(except_vec4)
 
 /*

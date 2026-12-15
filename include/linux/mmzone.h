@@ -290,13 +290,6 @@ struct zone {
 	unsigned long watermark[NR_WMARK];
 
 	/*
-	 * When free pages are below this point, additional steps are taken
-	 * when reading the number of free pages to avoid per-cpu counter
-	 * drift allowing watermarks to be breached
-	 */
-	unsigned long percpu_drift_mark;
-
-	/*
 	 * We don't know if the memory that we're going to allocate will be freeable
 	 * or/and it will be released eventually, so to avoid totally wasting several
 	 * GB of ram we must reserve some of the lower zone memory (otherwise we risk
@@ -466,12 +459,6 @@ static inline int zone_is_oom_locked(const struct zone *zone)
 {
 	return test_bit(ZONE_OOM_LOCKED, &zone->flags);
 }
-
-#ifdef CONFIG_SMP
-unsigned long zone_nr_free_pages(struct zone *zone);
-#else
-#define zone_nr_free_pages(zone) zone_page_state(zone, NR_FREE_PAGES)
-#endif /* CONFIG_SMP */
 
 /*
  * The "priority" of VM scanning is how much of the queues we will scan in one
@@ -682,7 +669,7 @@ extern int init_currently_empty_zone(struct zone *zone, unsigned long start_pfn,
 #ifdef CONFIG_HAVE_MEMORY_PRESENT
 void memory_present(int nid, unsigned long start, unsigned long end);
 #else
-static inline void memory_present(int nid __attribute__ ((unused)), unsigned long start __attribute__ ((unused)), unsigned long end __attribute__ ((unused))) {}
+static inline void memory_present(int nid, unsigned long start, unsigned long end) {}
 #endif
 
 #ifdef CONFIG_NEED_NODE_MEMMAP_SIZE
@@ -710,7 +697,7 @@ static inline int zone_movable_is_highmem(void)
 #endif
 }
 
-static inline int is_highmem_idx(enum zone_type idx __attribute__ ((unused)))
+static inline int is_highmem_idx(enum zone_type idx)
 {
 #ifdef CONFIG_HIGHMEM
 	return (idx == ZONE_HIGHMEM ||
@@ -731,7 +718,7 @@ static inline int is_normal_idx(enum zone_type idx)
  *              to ZONE_{DMA/NORMAL/HIGHMEM/etc} in general code to a minimum.
  * @zone - pointer to struct zone variable
  */
-static inline int is_highmem(struct zone *zone __attribute__ ((unused)))
+static inline int is_highmem(struct zone *zone)
 {
 #ifdef CONFIG_HIGHMEM
 	int zone_off = (char *)zone - (char *)zone->zone_pgdat->node_zones;
@@ -748,7 +735,7 @@ static inline int is_normal(struct zone *zone)
 	return zone == zone->zone_pgdat->node_zones + ZONE_NORMAL;
 }
 
-static inline int is_dma32(struct zone *zone __attribute__ ((unused)))
+static inline int is_dma32(struct zone *zone)
 {
 #ifdef CONFIG_ZONE_DMA32
 	return zone == zone->zone_pgdat->node_zones + ZONE_DMA32;
@@ -757,7 +744,7 @@ static inline int is_dma32(struct zone *zone __attribute__ ((unused)))
 #endif
 }
 
-static inline int is_dma(struct zone *zone __attribute__ ((unused)))
+static inline int is_dma(struct zone *zone)
 {
 #ifdef CONFIG_ZONE_DMA
 	return zone == zone->zone_pgdat->node_zones + ZONE_DMA;
@@ -839,7 +826,7 @@ static inline int zonelist_zone_idx(struct zoneref *zoneref)
 	return zoneref->zone_idx;
 }
 
-static inline int zonelist_node_idx(struct zoneref *zoneref __attribute__ ((unused)))
+static inline int zonelist_node_idx(struct zoneref *zoneref)
 {
 #ifdef CONFIG_NUMA
 	/* zone_to_nid not available in this context */
@@ -1137,8 +1124,8 @@ unsigned long __init node_memmap_size_bytes(int, unsigned long, unsigned long);
 int memmap_valid_within(unsigned long pfn,
 					struct page *page, struct zone *zone);
 #else
-static inline int memmap_valid_within(unsigned long pfn __attribute__ ((unused)),
-					struct page *page __attribute__ ((unused)), struct zone *zone __attribute__ ((unused)))
+static inline int memmap_valid_within(unsigned long pfn,
+					struct page *page, struct zone *zone)
 {
 	return 1;
 }

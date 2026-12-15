@@ -305,14 +305,8 @@ EXPORT_SYMBOL(eth_mac_addr);
  */
 int eth_change_mtu(struct net_device *dev, int new_mtu)
 {
-#ifdef CONFIG_MACH_FUSIV
-    if (new_mtu < 68 || new_mtu > MAX_ETH_DATA_LEN)
-#else
-    if (new_mtu < 68 || new_mtu > ETH_DATA_LEN)
-#endif
-	{
+	if (new_mtu < 68 || new_mtu > ETH_DATA_LEN)
 		return -EINVAL;
-	}
 	dev->mtu = new_mtu;
 	return 0;
 }
@@ -405,4 +399,4 @@ char *print_mac(char *buf, const unsigned char *addr)
 	_format_mac_addr(buf, MAC_BUF_SIZE, addr, ETH_ALEN);
 	return buf;
 }
-//deprecated: EXPORT_SYMBOL(print_mac);
+EXPORT_SYMBOL(print_mac);

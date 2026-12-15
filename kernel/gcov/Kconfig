@@ -45,12 +45,4 @@ config GCOV_PROFILE_ALL
 	larger and run slower. Also be sure to exclude files from profiling
 	which are not linked to the kernel image to prevent linker errors.
 
-config GCOV_KERNEL_ENABLE
-	bool "enable GCOV"
-	select CONSTRUCTORS
-	select SYSFS
-	select DEBUG_FS
-	select GCOV_KERNEL
-    default n
-
 endmenu

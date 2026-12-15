@@ -80,18 +80,7 @@ static int __devinit plat_nand_probe(struct platform_device *pdev)
 	}
 
 	/* Scan to find existance of the device */
-	if (nand_scan_ident(&data->mtd, 1)) {
-		res = -ENXIO;
-		goto out;
-	}
-
-	if (pdata->chip.chip_fixup) {
-		res = pdata->chip.chip_fixup(&data->mtd);
-		if (res)
-			goto out;
-	}
-
-	if (nand_scan_tail(&data->mtd)) {
+	if (nand_scan(&data->mtd, 1)) {
 		res = -ENXIO;
 		goto out;
 	}
