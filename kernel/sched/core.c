@@ -88,6 +88,9 @@
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/sched.h>
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+#include <linux/avm_profile.h>
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 void start_bandwidth_timer(struct hrtimer *period_timer, ktime_t period)
 {
@@ -2850,7 +2853,12 @@ static noinline void __schedule_bug(struct task_struct *prev)
 {
 	if (oops_in_progress)
 		return;
-
+#if defined(CONFIG_AVM_ENHANCED)
+    console_verbose();
+#if defined (CONFIG_PRINTK)
+    printk_avm_console_bend(0); /* force serial-output */
+#endif
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	printk(KERN_ERR "BUG: scheduling while atomic: %s/%d/0x%08x\n",
 		prev->comm, prev->pid, preempt_count());
 
@@ -2860,6 +2868,14 @@ static noinline void __schedule_bug(struct task_struct *prev)
 		print_irqtrace_events(prev);
 	dump_stack();
 	add_taint(TAINT_WARN, LOCKDEP_STILL_OK);
+#if defined(CONFIG_AVM_ENHANCED)
+#ifdef CONFIG_SMP
+    /*--- get information about all cpus ! ---*/
+    BUG();
+#else
+    panic("BUG: scheduling while atomic: %s/%d/0x%08x\n", prev->comm, prev->pid, preempt_count());
+#endif
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 }
 
 /*
@@ -3020,6 +3036,9 @@ need_resched:
 		++*switch_count;
 
 		context_switch(rq, prev, next); /* unlocks the rq */
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+        avm_simple_profiling_schedule();
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 		/*
 		 * The context switch have flipped the stack from under us
 		 * and restored the local variables which were saved when

@@ -278,7 +278,7 @@ ENTRY(v7_coherent_user_range)
 	ALT_UP(W(nop))
 #endif
 1:
- USER(	mcr	p15, 0, r12, c7, c11, 1	)	@ clean D line to the point of unification
+ USER(	mcr	p15, 0, r12, c7, c10, 1	)	@ clean D line to the point of coherency
 	add	r12, r12, r2
 	cmp	r12, r1
 	blo	1b

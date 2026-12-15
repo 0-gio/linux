@@ -238,7 +238,7 @@ static inline void qdisc_cb_private_validate(const struct sk_buff *skb, int sz)
 	struct qdisc_skb_cb *qcb;
 
 	BUILD_BUG_ON(sizeof(skb->cb) < offsetof(struct qdisc_skb_cb, data) + sz);
-	BUILD_BUG_ON(sizeof(qcb->data) < sz);
+	BUILD_BUG_ON((int)sizeof(qcb->data) < sz);
 }
 
 static inline int qdisc_qlen(const struct Qdisc *q)
@@ -588,7 +588,7 @@ static inline struct sk_buff *qdisc_dequeue_peeked(struct Qdisc *sch)
 	return skb;
 }
 
-static inline void __qdisc_reset_queue(struct Qdisc *sch,
+static inline void __qdisc_reset_queue(struct Qdisc *sch __maybe_unused,
 				       struct sk_buff_head *list)
 {
 	/*
