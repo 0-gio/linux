@@ -971,13 +971,11 @@ static struct array_cache **alloc_alien_cache(int node, int limit, gfp_t gfp)
 
 	if (limit > 1)
 		limit = 12;
-	ac_ptr = kmalloc_node(memsize, gfp, node);
+	ac_ptr = kzalloc_node(memsize, gfp, node);
 	if (ac_ptr) {
 		for_each_node(i) {
-			if (i == node || !node_online(i)) {
-				ac_ptr[i] = NULL;
+			if (i == node || !node_online(i))
 				continue;
-			}
 			ac_ptr[i] = alloc_arraycache(node, limit, 0xbaadf00d, gfp);
 			if (!ac_ptr[i]) {
 				for (i--; i >= 0; i--)
@@ -1384,7 +1382,7 @@ void __init kmem_cache_init(void)
 	 * Fragmentation resistance on low memory - only use bigger
 	 * page orders on machines with more than 32MB of memory.
 	 */
-	if (num_physpages > (32 << 20) >> PAGE_SHIFT)
+	if (totalram_pages > (32 << 20) >> PAGE_SHIFT)
 		slab_break_gfp_order = BREAK_GFP_ORDER_HI;
 
 	/* Bootstrap is tricky, because several objects are allocated
@@ -2251,8 +2249,8 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 	}
 #if FORCED_DEBUG && defined(CONFIG_DEBUG_PAGEALLOC)
 	if (size >= malloc_sizes[INDEX_L3 + 1].cs_size
-	    && cachep->obj_size > cache_line_size() && size < PAGE_SIZE) {
-		cachep->obj_offset += PAGE_SIZE - size;
+	    && cachep->obj_size > cache_line_size() && ALIGN(size, align) < PAGE_SIZE) {
+		cachep->obj_offset += PAGE_SIZE - ALIGN(size, align);
 		size = PAGE_SIZE;
 	}
 #endif
@@ -2917,7 +2915,29 @@ bad:
 }
 #else
 #define kfree_debugcheck(x) do { } while(0)
+
+#ifdef CONFIG_DEBUG_SLAB_DOUBLE_FREE
+static void *cache_free_debugcheck(struct kmem_cache *cachep, void *objp,
+				   void *caller)
+{
+	struct page *page;
+	unsigned int objnr;
+	struct slab *slabp;
+
+	BUG_ON(virt_to_cache(objp) != cachep);
+	page = virt_to_head_page(objp);
+	slabp = page_get_slab(page);
+
+	objnr = obj_to_index(cachep, slabp, objp);
+
+	if (slab_bufctl(slabp)[objnr] != BUFCTL_ACTIVE)
+		slab_error(cachep, "double free detected");
+	slab_bufctl(slabp)[objnr] = BUFCTL_FREE;
+	return objp;
+}
+#else
 #define cache_free_debugcheck(x,objp,z) (objp)
+#endif
 #define check_slabp(x,y) do { } while(0)
 #endif
 
@@ -3077,7 +3097,23 @@ static void *cache_alloc_debugcheck_after(struct kmem_cache *cachep,
 	return objp;
 }
 #else
+#ifdef CONFIG_DEBUG_SLAB_DOUBLE_FREE
+static void *cache_alloc_debugcheck_after(struct kmem_cache *cachep,
+				gfp_t flags, void *objp, void *caller)
+{
+	struct slab *slabp;
+	unsigned objnr;
+
+	if (!objp)
+		return objp;
+	slabp = page_get_slab(virt_to_head_page(objp));
+	objnr = (unsigned)(objp - slabp->s_mem) / cachep->buffer_size;
+	slab_bufctl(slabp)[objnr] = BUFCTL_ACTIVE;
+	return objp;
+}
+#else
 #define cache_alloc_debugcheck_after(a,b,objp,d) (objp)
+#endif
 #endif
 
 static bool slab_should_failslab(struct kmem_cache *cachep, gfp_t flags)
@@ -4067,7 +4103,7 @@ static void cache_reap(struct work_struct *w)
 		if (l3->free_touched)
 			l3->free_touched = 0;
 		else {
-			int freed;
+			int freed __maybe_unused__;
 
 			freed = drain_freelist(searchp, l3, (l3->free_limit +
 				5 * searchp->num - 1) / (5 * searchp->num));

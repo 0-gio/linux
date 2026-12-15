@@ -1,0 +1,71 @@
+#ifndef _AVM_DIST_EVENT_GENERATE_EXTERN_DEFS_H_
+#define _AVM_DIST_EVENT_GENERATE_EXTERN_DEFS_H_
+#ifdef WIRESHARK_PLUGIN
+	struct enumInformation { 
+		char *name;
+		unsigned long long int value;
+	};
+#endif /*--- #ifdef WIRESHARK_PLUGIN ---*/
+struct _endian_convert { 
+#define ENDIAN_CONVERT_IGNORE               (1)       /* wert wird ignoriert */ 
+#define ENDIAN_CONVERT_LENGTH               (2)       /* dieser wert gibt die länge der gesamten struktur, incl untersturkturen an */ 
+#define ENDIAN_CONVERT_SUB_LENGTH           (4)       /* dieser wert gibt die länge untersturkturen an */ 
+#define ENDIAN_CONVERT_REPEAT               (8)       /* letzter wert der repeat gruppe */ 
+#define ENDIAN_CONVERT_SELECT               (16)      /* selectionswert */ 
+#define ENDIAN_CONVERT_SELECT_ENTRY         (32)      /* selections eintrag */ 
+#define ENDIAN_CONVERT_LAST                 (64)      /* letzter Eintrag in einem struct */ 
+#define ENDIAN_CONVERT_ARRAY_ELEMENT_SIZE   (128)     /* Anzahl der Elemente im array */ 
+#define ENDIAN_CONVERT_ARRAY_ELEMENT_ANZAHL (256)     /* Größe der Elemente im array */ 
+#define ENDIAN_CONVERT_ARRAY_USE            (512)     /* Nutze Array größen Vorgaben */ 
+#define ENDIAN_CONVERT_UNSUPPORTED          (1024)    /* unsupported */ 
+#define ENDIAN_CONVERT_TOTAL_LENGTH         (2048)    /* dieser Wert gibt die Länge gesamten Struktur samt Untersturkturen an */ 
+#define ENDIAN_CONVERT_LAST_ARRAY_ITEM (1<<31)        /* Dieses Flag markiert den letzten Eintrag in einem Array. (wird genutzt vom Lua-Protokol-Plugin) */ 
+                                                      /* Terminieren mit einem 0-Eintrag geht nicht, da einige Array's Lücken aufweisen                  */ 
+	unsigned int flags; 
+	unsigned int offset; 
+	unsigned char bits; 
+	unsigned char bit_offset; 
+	unsigned int size; 
+	struct _endian_convert *substruct; 
+	unsigned int (*enum_check_function )(unsigned int); 
+	unsigned int ab_version;  /* 0 immer gültig */
+	unsigned int bis_version;  /* 0 immer gültig */
+	unsigned long default_value;  /* wird auf type des feldes gecarstet */
+	char *name; 
+	char *struct_name; 
+#ifdef WIRESHARK_PLUGIN
+	struct enumInformation *enumInfo;  // Verweis auf die generierten Enum-Hilfstabellen (Wert -> Name als String)
+	char *enumName;                    // Name der Enumeration-Tabelle: Wird fuer die Lua-Generierung benoetigt
+	struct enumInformation *enumFlags; // Verweis auf Enum-Tabellen, das das definierende Feld als Flag-Makse genutzt wird
+#endif /*--- #ifdef WIRESHARK_PLUGIN ---*/
+}; 
+
+
+extern struct _endian_convert convert_message_struct___powermanagment_status_union[];
+extern struct _endian_convert convert_message_struct_avm_dist_cpmac_port[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_cpmac[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_cpu_idle[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_data[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_data_union[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_led_info[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_led_status[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_message[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_message_union[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_ping[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_pm_info_stat[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_powermanagment_status[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_push_button[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_sink_register[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_sink_trigger[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_sink_unregister[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_source_register[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_source_trigger[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_source_unregister[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_telefonprofile[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_temperature[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_unserialised[];
+extern struct _endian_convert convert_message_struct_avm_dist_event_wlan[];
+extern struct _endian_convert convert_message_union___powermanagment_status_union[];
+extern struct _endian_convert convert_message_union_avm_dist_event_data_union[];
+extern struct _endian_convert convert_message_union_avm_dist_event_message_union[];
+#endif /*--- #ifndef _AVM_DIST_EVENT_GENERATE_EXTERN_DEFS_H_ ---*/
