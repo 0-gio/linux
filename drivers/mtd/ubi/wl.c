@@ -6,11 +6,6 @@
  */
 
 /*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
-/*
  * UBI wear-leveling sub-system.
  *
  * This sub-system is responsible for wear-leveling. It works in terms of
@@ -138,6 +133,7 @@ static int self_check_in_pq(const struct ubi_device *ubi,
 #define self_check_in_wl_tree(ubi, e, root)
 #define self_check_in_pq(ubi, e) 0
 #endif
+
 
 /**
  * wl_tree_add - add a wear-leveling entry to a WL RB-tree.
@@ -2069,6 +2065,8 @@ static int self_check_in_pq(const struct ubi_device *ubi,
 	dump_stack();
 	return -EINVAL;
 }
+#endif /* CONFIG_MTD_UBI_DEBUG */
+
 #ifndef CONFIG_MTD_UBI_FASTMAP
 static struct ubi_wl_entry *get_peb_for_wl(struct ubi_device *ubi)
 {

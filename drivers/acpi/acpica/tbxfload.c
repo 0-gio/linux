@@ -70,11 +70,13 @@ acpi_status ACPI_INIT_FUNCTION acpi_load_tables(void)
 	}
 
 	/*
-	 * Initialize the objects in the namespace that remain uninitialized.
-	 * This runs the executable AML that may be part of the declaration of
-	 * these name objects:
+	 * If the module-level code support is enabled, initialize the objects
+	 * in the namespace that remain uninitialized. This runs the executable
+	 * AML that may be part of the declaration of these name objects:
 	 *     operation_regions, buffer_fields, Buffers, and Packages.
 	 *
+	 * Note: The module-level code is optional at this time, but will
+	 * become the default in the future.
 	 */
 	status = acpi_ns_initialize_objects();
 	if (ACPI_SUCCESS(status)) {

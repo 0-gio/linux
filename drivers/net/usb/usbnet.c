@@ -34,6 +34,8 @@
 #include <linux/kernel.h>
 #include <linux/pm_runtime.h>
 
+#include <avm/pa/avm_pa.h>
+
 /*-------------------------------------------------------------------------*/
 
 /*
@@ -1839,6 +1841,8 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 
 	if (dev->driver_info->flags & FLAG_LINK_INTR)
 		usbnet_link_change(dev, 0, 0);
+
+	avm_pa_dev_register(dev->net);
 
 	return 0;
 

@@ -202,9 +202,11 @@ struct device_node;
 #define SSITF			0x44		/* TX FIFO trigger level */
 #define SSITF_TxHiThresh(x)	(((x) - 1) << 0)
 #define SSITF_TxLoThresh(x)	(((x) - 1) << 8)
+#define SSITF_TFL_MASK		(0xff << 16)	/* Transmit FIFO Level mask */
 
 #define SSIRF			0x48		/* RX FIFO trigger level */
 #define SSIRF_RxThresh(x)	((x) - 1)
+#define SSIRF_RFL_MASK		(0xff << 8)	/* Receive FIFO Level mask */
 
 /* LPT/WPT SSP */
 #define SSCR2		(0x40)	/* SSP Command / Status 2 */
@@ -229,6 +231,7 @@ enum pxa_ssp_type {
 	LPSS_SPT_SSP,
 	LPSS_BXT_SSP,
 	LPSS_CNL_SSP,
+	LPSS_PUMA7_SSP,
 };
 
 struct ssp_device {

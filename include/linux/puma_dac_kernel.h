@@ -56,9 +56,6 @@
 #define PUMA_DAC_DOCSIS_UID    10000
 #define PUMA_DAC_DOCSIS_GID    10000
 
-#define PUMA_DAC_RCE_UID    10007
-#define PUMA_DAC_RCE_GID    10007
-
 #define PUMA_DAC_PP_UID    10008
 #define PUMA_DAC_PP_GID    10008
 

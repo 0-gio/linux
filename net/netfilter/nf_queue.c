@@ -2,10 +2,6 @@
  * Rusty Russell (C)2000 -- This code is GPL.
  * Patrick McHardy (c) 2006-2012
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 
 #include <linux/kernel.h>
 #include <linux/slab.h>
@@ -22,8 +18,9 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <net/protocol.h>
 #include <net/netfilter/nf_queue.h>
 #include <net/dst.h>
+#if defined(CONFIG_APPCPU_GW_PP_HANDLE) || defined(CONFIG_TI_PACKET_PROCESSOR)
 #include <linux/ti_hil.h>
-
+#endif /* CONFIG_APPCPU_GW_PP_HANDLE || CONFIG_TI_PACKET_PROCESSOR*/
 #include "nf_internals.h"
 
 static const struct nf_queue_handler __rcu *nf_queue_handler;
@@ -355,12 +352,12 @@ next_hook:
 	case NF_STOLEN:
 		break;
 	default:
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-		{
+#if defined(CONFIG_APPCPU_GW_PP_HANDLE) || defined(CONFIG_TI_PACKET_PROCESSOR)
+                {
 			int skip_pp_discard=0;
 			struct ethhdr* ptr_ethhdr = NULL;
 
-#define MAC_ISMULTICAST( pa, hw )    ( ((pa)->hw[0] & 0x01)  ) 
+#define MAC_ISMULTICAST( pa, hw )    ( ((pa)->hw[0] & 0x01)  )
 #define MAC_ISBROADCAST( pa, hw ) ( ~0xFF ==( (~(pa)->hw[0]) | \
                                               (~(pa)->hw[1]) | \
                                               (~(pa)->hw[2]) | \
@@ -385,9 +382,8 @@ next_hook:
 			{
 				ti_hil_pp_event (TI_CT_NETFILTER_DISCARD_PKT, (void *)skb);
 			}
-		}       
-
-#endif //CONFIG_TI_PACKET_PROCESSOR	
+		}
+#endif /* CONFIG_APPCPU_GW_PP_HANDLE || CONFIG_TI_PACKET_PROCESSOR*/
 		kfree_skb(skb);
 	}
 
