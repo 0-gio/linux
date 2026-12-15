@@ -240,10 +240,6 @@ static inline void skb_reset_mac_len(struct sk_buff *skb)
 #define ETH_P_8021AD	0x88A8
 #endif
 
-#if !defined(CONFIG_BLOG) && !defined(CONFIG_TI_PACKET_PROCESSOR)
-#define MASK_ECN_BITS
-#endif
-
 /* ------------------------------------------------------------------------ */
 
 static inline void set_udp_checksum(struct iphdr *iph, struct udphdr *udph)
@@ -1412,11 +1408,7 @@ pa_match_postprocess(struct avm_pa_pkt_match *info)
             info->hash ^= hdr->iph.saddr;
             info->hash ^= hdr->iph.daddr;
             info->hash ^= hdr->iph.protocol;
-#ifdef MASK_ECN_BITS
             info->hash ^= hdr->iph.tos & ~INET_ECN_MASK;
-#else
-            info->hash ^= hdr->iph.tos;
-#endif
             /*
              * JZ-36233: Gastzugang auf dem Repeater
              *
@@ -1445,11 +1437,7 @@ pa_match_postprocess(struct avm_pa_pkt_match *info)
             info->hash ^= hdr->ipv6h.daddr.s6_addr32[3];
             info->hash ^= hdr->ipv6h.nexthdr;
             /* hash prio and flow label (plus constant version 6) */
-#ifdef MASK_ECN_BITS
             info->hash ^= hdr->ipv6_vpfl & ~IPV6_VPFL_ECN_MASK;
-#else
-            info->hash ^= hdr->ipv6_vpfl;
-#endif
             break;
          case AVM_PA_PORTS:
             /* At least Linux seems to prefer even ports when selecting source ports,
@@ -1541,11 +1529,7 @@ pa_match_cmp(struct avm_pa_pkt_match *a1, int a1_skip,
          case AVM_PA_IPV4:
             rc = (int)h1->iph.protocol - (int)h2->iph.protocol;
             if (rc) goto out;
-#ifdef MASK_ECN_BITS
             rc = (h1->iph.tos ^ h2->iph.tos) & ~INET_ECN_MASK;
-#else
-            rc = (h1->iph.tos ^ h2->iph.tos);
-#endif
             if (rc) goto out;
             /* JZ-47728: Windows ICMP has always the same id so ttl
              * is the only difference between ping and tracert packets
@@ -1560,11 +1544,7 @@ pa_match_cmp(struct avm_pa_pkt_match *a1, int a1_skip,
             break;
          case AVM_PA_IPV6:
             /* compares priority and flow label in one op (version is always 6) */
-#ifdef MASK_ECN_BITS
             rc = (h1->ipv6_vpfl ^ h2->ipv6_vpfl) & ~IPV6_VPFL_ECN_MASK;
-#else
-            rc = (h1->ipv6_vpfl ^ h2->ipv6_vpfl);
-#endif
             if (rc) goto out;
             rc = (int)h1->ipv6h.nexthdr - (int)h2->ipv6h.nexthdr;
             if (rc) goto out;
@@ -1832,13 +1812,8 @@ static int pa_set_v4_mod_rec(struct avm_pa_v4_mod_rec *mod,
 
    l4_check = l3_check;
 
-#ifdef MASK_ECN_BITS
    masked_tos_out = oiph->tos & ~INET_ECN_MASK;
    masked_tos_in = iiph->tos & ~INET_ECN_MASK;
-#else
-   masked_tos_out = oiph->tos;
-   masked_tos_in = iiph->tos;
-#endif
    mod->tos = masked_tos_out;
    if (masked_tos_in != masked_tos_out) {
       modflags |= AVM_PA_MOD_TOS|AVM_PA_MOD_IP4_CSUM;
@@ -2120,11 +2095,7 @@ static void pa_do_v4_mod_rec(struct avm_pa_v4_mod_rec *mod, u16 modflags,
       }
    }
    if (modflags & AVM_PA_MOD_TOS)
-#ifdef MASK_ECN_BITS
       iph->tos = mod->tos | (iph->tos & INET_ECN_MASK);
-#else
-      iph->tos = mod->tos;
-#endif
    if (modflags & AVM_PA_MOD_TTL)
       iph->ttl--;
    if (modflags & AVM_PA_MOD_IP4_CSUM) {
@@ -2161,11 +2132,7 @@ static void pa_do_v6_mod_rec(struct avm_pa_v4_mod_rec *mod, u16 modflags,
 
    ctx->stats.rx_mod++;
    if (modflags & AVM_PA_MOD_TOS)
-#ifdef MASK_ECN_BITS
       ipv6_change_dsfield(ipv6h, INET_ECN_MASK, mod->tos & ~INET_ECN_MASK);
-#else
-      ipv6h->priority = mod->tos;
-#endif
    if (modflags & AVM_PA_MOD_TTL)
       ipv6h->hop_limit--;
 
@@ -2825,11 +2792,7 @@ static void pa_do_modify_l3_xlat(struct avm_pa_mod_rec *mod, PKT *pkt)
       ipv6h = (struct ipv6hdr *)PKT_DATA(pkt);
       ipv6h->payload_len = htons(tot_len - sizeof(struct ipv6hdr));
       ipv6h->hop_limit = ttl_to_set;
-#ifdef MASK_ECN_BITS
       ipv6_change_dsfield(ipv6h, 0, tos_to_set);
-#else
-      ipv6h->priority = tos_to_set;
-#endif
 
       /* set header pointer in skb */
       skb_reset_network_header(pkt);
@@ -2844,11 +2807,7 @@ static void pa_do_modify_l3_xlat(struct avm_pa_mod_rec *mod, PKT *pkt)
 
       /* calculate tos and new ttl/hoplimit */
       ipv6h = (struct ipv6hdr *)PKT_DATA(pkt);
-#ifdef MASK_ECN_BITS
       tos_to_set = ipv6_get_dsfield(ipv6h);
-#else
-      tos_to_set = ipv6h->priority;
-#endif
       /* decrement hop limit because the paket is translated by the translator */
       ttl_to_set = ipv6h->hop_limit - 1;
       /* decrement hop limit if packet is routed */
