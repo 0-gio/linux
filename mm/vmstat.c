@@ -939,7 +939,7 @@ static int __init setup_vmstat(void)
 	for_each_online_cpu(cpu)
 		start_cpu_timer(cpu);
 #endif
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 	proc_create("buddyinfo", S_IRUGO, NULL, &fragmentation_file_operations);
 	proc_create("pagetypeinfo", S_IRUGO, NULL, &pagetypeinfo_file_ops);
 	proc_create("vmstat", S_IRUGO, NULL, &proc_vmstat_file_operations);

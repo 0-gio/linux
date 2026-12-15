@@ -534,6 +534,12 @@ static int rtm_to_fib_config(struct net *net, struct sk_buff *skb,
 	cfg->fc_flags = rtm->rtm_flags;
 	cfg->fc_nlflags = nlh->nlmsg_flags;
 
+#ifdef CONFIG_MAPPING
+	cfg->fib_config_rtm_mapping = rtm->rtm_mapping;
+	cfg->fib_config_rtm_dst_prefix = rtm->rtm_dst_prefix;
+	cfg->fib_config_rtm_src_prefix = rtm->rtm_src_prefix;
+#endif
+
 	cfg->fc_nlinfo.pid = NETLINK_CB(skb).pid;
 	cfg->fc_nlinfo.nlh = nlh;
 	cfg->fc_nlinfo.nl_net = net;

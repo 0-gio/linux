@@ -189,7 +189,7 @@ static int __init applicom_init(void)
 	void __iomem *RamIO;
 	int boardno, ret;
 
-	printk(KERN_INFO "Applicom driver: $Id: ac.c,v 1.30 2000/03/22 16:03:57 dwmw2 Exp $\n");
+	printk(KERN_INFO "Applicom driver: $Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/drivers/char/applicom.c#1 $\n");
 
 	/* No mem and irq given - check for a PCI card */
 

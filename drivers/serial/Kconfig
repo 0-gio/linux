@@ -1477,4 +1477,15 @@ config SERIAL_BCM63XX_CONSOLE
 	  If you have enabled the serial port on the bcm63xx CPU
 	  you can make it the console by answering Y to this option.
 
+config SERIAL_AVM_8250
+	bool "UART AVM 8250" 
+	select SERIAL_CORE
+	default n 
+
+config SERIAL_AVM_8250_CONSOLE
+	bool "AVM 8250 Serial Console Support"
+	depends on SERIAL_AVM_8250
+	default n 
+	select SERIAL_CORE_CONSOLE
+
 endmenu
