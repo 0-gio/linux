@@ -168,7 +168,6 @@ static inline void avm_logger_close(void *handle __maybe_unused){ }
 
 struct avm_oom_info_data {
 	__printf(2, 3) int (*printf) (struct avm_oom_info_data *data, const char *fmt, ...);
-	gfp_t flags;
 };
 
 /*

@@ -251,10 +251,6 @@ int
     avm_prom_tffs_sync();
 #endif
 
-#if defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7)
-    avm_prom_tffs_sync();
-#endif
-
     return 0;
 }
 

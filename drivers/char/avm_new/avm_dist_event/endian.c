@@ -57,8 +57,8 @@ STATIC uint64_t one_entry_no_swap_just_check(const unsigned char *in, unsigned c
     if(!size)
         return 0;
 
-    pin  = (union __p_access *)in;
-    pout = (union __p_access *)out;
+	pin  = (union __p_access *)in; 
+	pout = (union __p_access *)out; 
 
     // normale Wandlung
     switch(size) {
@@ -95,8 +95,8 @@ STATIC uint64_t one_entry_swap_from_machine(const unsigned char *in, unsigned ch
     if(!size)
         return 0;
 
-    pin  = (union __p_access *)in;
-    pout = (union __p_access *)out;
+	pin  = (union __p_access *)in; 
+	pout = (union __p_access *)out; 
 
     // normale Wandlung
     switch(size) {
@@ -137,8 +137,8 @@ STATIC uint64_t one_entry_swap_to_machine(const unsigned char *in, unsigned char
     if(!size)
         return 0;
 
-    pin  = (union __p_access *)in;
-    pout = (union __p_access *)out;
+	pin  = (union __p_access *)in; 
+	pout = (union __p_access *)out; 
 
     // normale Wandlung
     switch(size) {
@@ -179,8 +179,8 @@ STATIC uint64_t one_entry_do_nothing(const unsigned char *in, unsigned char *out
     if(!size)
         return 0;
 
-    pin  = (union __p_access *)in;
-    pout = (union __p_access *)out;
+	pin  = (union __p_access *)in; 
+	pout = (union __p_access *)out; 
 
     // normale Wandlung
     switch(size) {

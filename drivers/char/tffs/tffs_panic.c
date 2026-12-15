@@ -44,7 +44,6 @@
 #include <linux/fs.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
-#include <linux/uuid.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
 #include <linux/avm_kernel_config.h>
 #endif
@@ -54,10 +53,6 @@
 #include <linux/ar7wdt.h>
 #endif/*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
 #include <asm/mach_avm.h>
-
-#ifdef TFFS_ARM_PUMA7
-#  define CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE
-#endif
 
 #if defined(CONFIG_MACH_AR934x)
 extern int ath_restore_log_from_ram(char *txtbuf, unsigned int txtlen);
@@ -291,8 +286,7 @@ static int __log_proc_open(struct inode *inode __attribute__((unused)), struct f
 	int log_len;
 	char timebuf[128];
 	const char *timestart = "";
-	/* space for kernel log + a bit extra for panic log header and timestamp footer */
-	int len = (0x1 << CONFIG_LOG_BUF_SHIFT) + 1024;
+	int len = (0x1 << CONFIG_LOG_BUF_SHIFT);
 	int buf_len = len - sizeof(timebuf) - sizeof(log); /*--- ReserveTimestamp ---*/
 	struct _time_checksum saved_checksum[MAX_LOG_IDS];
 	unsigned int new_read_mask = 0;
@@ -474,9 +468,9 @@ static ssize_t log_proc_write(struct file *file, const char *buffer, size_t coun
 	   procfs_buffer_size = count;
 	}
 	/* write data to the buffer */
-	if (copy_from_user(procfs_buffer, buffer, procfs_buffer_size))
+	if ( copy_from_user(procfs_buffer, buffer, procfs_buffer_size - 1) ) {
 		return -EFAULT;
-
+	}
 	procfs_buffer[procfs_buffer_size] = 0;
 	if (strstr(procfs_buffer, "readmultiple")) {
 		log_read_multiple[id] |= report;
@@ -512,10 +506,10 @@ static int log_proc_release(struct inode *inode, struct file *file) {
 }
 
 #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE)
-#  define _FLASH_FS_ID_CRASH_LOG FLASH_FS_ID_CRASH2_LOG
-#else
-#  define _FLASH_FS_ID_CRASH_LOG FLASH_FS_ID_CRASH_LOG
-#endif
+#define _FLASH_FS_ID_CRASH_LOG FLASH_FS_ID_CRASH_LOG2
+#else/*--- #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
+#define _FLASH_FS_ID_CRASH_LOG FLASH_FS_ID_CRASH_LOG
+#endif/*--- #else ---*//*--- #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
 
 #define CRASHLOG_BUFSIZE        (1 << CONFIG_LOG_BUF_SHIFT)
 struct _crashlog_write_priv {
