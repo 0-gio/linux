@@ -1,3 +1,5 @@
 #!/bin/bash
 ./init_cpmac.pl $1 $2
 
+make src="." EXTRACT_SOURCE
+
