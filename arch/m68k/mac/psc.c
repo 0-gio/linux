@@ -36,7 +36,7 @@ irqreturn_t psc_irq(int, void *);
  * Debugging dump, used in various places to see what's going on.
  */
 
-static void psc_debug_dump(void)
+void psc_debug_dump(void)
 {
 	int	i;
 
@@ -55,7 +55,7 @@ static void psc_debug_dump(void)
  * expanded to cover what I think are the other 7 channels.
  */
 
-static void psc_dma_die_die_die(void)
+void psc_dma_die_die_die(void)
 {
 	int i;
 
@@ -131,8 +131,11 @@ irqreturn_t psc_irq(int irq, void *dev_id)
 {
 	int pIFR	= pIFRbase + ((int) dev_id);
 	int pIER	= pIERbase + ((int) dev_id);
-	int irq_num;
-	unsigned char irq_bit, events;
+	int base_irq;
+	int irq_bit,i;
+	unsigned char events;
+
+	base_irq = irq << 3;
 
 #ifdef DEBUG_IRQS
 	printk("psc_irq: irq %d pIFR = 0x%02X pIER = 0x%02X\n",
@@ -143,16 +146,14 @@ irqreturn_t psc_irq(int irq, void *dev_id)
 	if (!events)
 		return IRQ_NONE;
 
-	irq_num = irq << 3;
-	irq_bit = 1;
-	do {
-		if (events & irq_bit) {
+	for (i = 0, irq_bit = 1 ; i < 4 ; i++, irq_bit <<= 1) {
+	        if (events & irq_bit) {
+			psc_write_byte(pIER, irq_bit);
+			m68k_handle_int(base_irq + i);
 			psc_write_byte(pIFR, irq_bit);
-			m68k_handle_int(irq_num);
+			psc_write_byte(pIER, irq_bit | 0x80);
 		}
-		irq_num++;
-		irq_bit <<= 1;
-	} while (events >= irq_bit);
+	}
 	return IRQ_HANDLED;
 }
 

@@ -50,6 +50,7 @@
 #include <linux/errno.h>
 #include <linux/init.h>
 #include <linux/slab.h>
+#include <linux/module.h>
 #include <linux/kref.h>
 #include <linux/usb.h>
 #include <linux/device.h>
@@ -199,14 +200,14 @@ static inline int mcs_setup_transceiver_vishay(struct mcs_cb *mcs)
 /* Setup a communication between mcs7780 and agilent chip. */
 static inline int mcs_setup_transceiver_agilent(struct mcs_cb *mcs)
 {
-	IRDA_WARNING("This transceiver type is not supported yet.\n");
+	IRDA_WARNING("This transceiver type is not supported yet.");
 	return 1;
 }
 
 /* Setup a communication between mcs7780 and sharp chip. */
 static inline int mcs_setup_transceiver_sharp(struct mcs_cb *mcs)
 {
-	IRDA_WARNING("This transceiver type is not supported yet.\n");
+	IRDA_WARNING("This transceiver type is not supported yet.");
 	return 1;
 }
 
@@ -278,7 +279,7 @@ static inline int mcs_setup_transceiver(struct mcs_cb *mcs)
 		break;
 
 	default:
-		IRDA_WARNING("Unknown transceiver type: %d\n",
+		IRDA_WARNING("Unknown transceiver type: %d",
 			     mcs->transceiver_type);
 		ret = 1;
 	}
@@ -317,7 +318,7 @@ static inline int mcs_setup_transceiver(struct mcs_cb *mcs)
 		return ret;
 
 error:
-	IRDA_ERROR("%s\n", msg);
+	IRDA_ERROR("%s", msg);
 	return ret;
 }
 
@@ -352,7 +353,7 @@ static unsigned mcs_wrap_fir_skb(const struct sk_buff *skb, __u8 *buf)
 	buf[0] = len & 0xff;
 	buf[1] = (len >> 8) & 0xff;
 	/* copy the data into the tx buffer. */
-	skb_copy_from_linear_data(skb, buf + 2, skb->len);
+	memcpy(buf+2, skb->data, skb->len);
 	/* put the fcs in the last four bytes in little endian order. */
 	buf[len - 4] = fcs & 0xff;
 	buf[len - 3] = (fcs >> 8) & 0xff;
@@ -376,7 +377,7 @@ static unsigned mcs_wrap_mir_skb(const struct sk_buff *skb, __u8 *buf)
 	buf[0] = len & 0xff;
 	buf[1] = (len >> 8) & 0xff;
 	/* copy the data */
-	skb_copy_from_linear_data(skb, buf + 2, skb->len);
+	memcpy(buf+2, skb->data, skb->len);
 	/* put the fcs in last two bytes in little endian order. */
 	buf[len - 2] = fcs & 0xff;
 	buf[len - 1] = (fcs >> 8) & 0xff;
@@ -425,9 +426,9 @@ static void mcs_unwrap_mir(struct mcs_cb *mcs, __u8 *buf, int len)
 	}
 
 	skb_reserve(skb, 1);
-	skb_copy_to_linear_data(skb, buf, new_len);
+	memcpy(skb->data, buf, new_len);
 	skb_put(skb, new_len);
-	skb_reset_mac_header(skb);
+	skb->mac.raw = skb->data;
 	skb->protocol = htons(ETH_P_IRDA);
 	skb->dev = mcs->netdev;
 
@@ -464,7 +465,7 @@ static void mcs_unwrap_fir(struct mcs_cb *mcs, __u8 *buf, int len)
 	}
 
 	fcs = ~(crc32_le(~0, buf, new_len));
-	if(fcs != get_unaligned_le32(buf + new_len)) {
+	if(fcs != le32_to_cpu(get_unaligned((u32 *)(buf+new_len)))) {
 		IRDA_ERROR("crc error calc 0x%x len %d\n", fcs, new_len);
 		mcs->stats.rx_errors++;
 		mcs->stats.rx_crc_errors++;
@@ -478,9 +479,9 @@ static void mcs_unwrap_fir(struct mcs_cb *mcs, __u8 *buf, int len)
 	}
 
 	skb_reserve(skb, 1);
-	skb_copy_to_linear_data(skb, buf, new_len);
+	memcpy(skb->data, buf, new_len);
 	skb_put(skb, new_len);
-	skb_reset_mac_header(skb);
+	skb->mac.raw = skb->data;
 	skb->protocol = htons(ETH_P_IRDA);
 	skb->dev = mcs->netdev;
 
@@ -559,9 +560,9 @@ static inline int mcs_find_endpoints(struct mcs_cb *mcs,
 	return ret;
 }
 
-static void mcs_speed_work(struct work_struct *work)
+static void mcs_speed_work(void *arg)
 {
-	struct mcs_cb *mcs = container_of(work, struct mcs_cb, work);
+	struct mcs_cb *mcs = arg;
 	struct net_device *netdev = mcs->netdev;
 
 	mcs_speed_change(mcs);
@@ -586,7 +587,7 @@ static int mcs_speed_change(struct mcs_cb *mcs)
 	} while(cnt++ < 100 && (rval & MCS_IRINTX));
 
 	if(cnt >= 100) {
-		IRDA_ERROR("unable to change speed\n");
+		IRDA_ERROR("unable to change speed");
 		ret = -EIO;
 		goto error;
 	}
@@ -637,7 +638,7 @@ static int mcs_speed_change(struct mcs_cb *mcs)
 
 		default:
 			ret = 1;
-			IRDA_WARNING("Unknown transceiver type: %d\n",
+			IRDA_WARNING("Unknown transceiver type: %d",
 				     mcs->transceiver_type);
 		}
 	if (unlikely(ret))
@@ -676,8 +677,6 @@ static int mcs_net_close(struct net_device *netdev)
 
 	/* Stop transmit processing */
 	netif_stop_queue(netdev);
-
-	kfree_skb(mcs->rx_buff.skb);
 
 	/* kill and free the receive and transmit URBs */
 	usb_kill_urb(mcs->rx_urb);
@@ -734,7 +733,7 @@ static int mcs_net_open(struct net_device *netdev)
 	sprintf(hwname, "usb#%d", mcs->usbdev->devnum);
 	mcs->irlap = irlap_open(netdev, &mcs->qos, hwname);
 	if (!mcs->irlap) {
-		IRDA_ERROR("mcs7780: irlap_open failed\n");
+		IRDA_ERROR("mcs7780: irlap_open failed");
 		goto error2;
 	}
 
@@ -863,7 +862,7 @@ static int mcs_hard_xmit(struct sk_buff *skb, struct net_device *ndev)
 			  mcs->out_buf, wraplen, mcs_send_irq, mcs);
 
 	if ((ret = usb_submit_urb(mcs->tx_urb, GFP_ATOMIC))) {
-		IRDA_ERROR("failed tx_urb: %d\n", ret);
+		IRDA_ERROR("failed tx_urb: %d", ret);
 		switch (ret) {
 		case -ENODEV:
 		case -EPIPE:
@@ -898,13 +897,15 @@ static int mcs_probe(struct usb_interface *intf,
 	if (!ndev)
 		goto error1;
 
-	IRDA_DEBUG(1, "MCS7780 USB-IrDA bridge found at %d.\n", udev->devnum);
+	IRDA_DEBUG(1, "MCS7780 USB-IrDA bridge found at %d.", udev->devnum);
 
+	/* what is it realy for? */
+	SET_MODULE_OWNER(ndev);
 	SET_NETDEV_DEV(ndev, &intf->dev);
 
 	ret = usb_reset_configuration(udev);
 	if (ret != 0) {
-		IRDA_ERROR("mcs7780: usb reset configuration failed\n");
+		IRDA_ERROR("mcs7780: usb reset configuration failed");
 		goto error2;
 	}
 
@@ -926,7 +927,7 @@ static int mcs_probe(struct usb_interface *intf,
 	irda_qos_bits_to_value(&mcs->qos);
 
 	/* Speed change work initialisation*/
-	INIT_WORK(&mcs->work, mcs_speed_work);
+	INIT_WORK(&mcs->work, mcs_speed_work, mcs);
 
 	/* Override the network functions we need to use */
 	ndev->hard_start_xmit = mcs_hard_xmit;
@@ -949,7 +950,7 @@ static int mcs_probe(struct usb_interface *intf,
 	if (ret != 0)
 		goto error2;
 
-	IRDA_DEBUG(1, "IrDA: Registered MosChip MCS7780 device as %s\n",
+	IRDA_DEBUG(1, "IrDA: Registered MosChip MCS7780 device as %s",
 		   ndev->name);
 
 	mcs->transceiver_type = transceiver_type;
@@ -980,7 +981,7 @@ static void mcs_disconnect(struct usb_interface *intf)
 	free_netdev(mcs->netdev);
 
 	usb_set_intfdata(intf, NULL);
-	IRDA_DEBUG(0, "MCS7780 now disconnected.\n");
+	IRDA_DEBUG(0, "MCS7780 now disconnected.");
 }
 
 /* Module insertion */
@@ -991,7 +992,7 @@ static int __init mcs_init(void)
 	/* register this driver with the USB subsystem */
 	result = usb_register(&mcs_driver);
 	if (result)
-		IRDA_ERROR("usb_register failed. Error number %d\n", result);
+		IRDA_ERROR("usb_register failed. Error number %d", result);
 
 	return result;
 }

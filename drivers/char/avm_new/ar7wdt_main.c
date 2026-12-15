@@ -58,7 +58,6 @@
 \*------------------------------------------------------------------------------------------*/
 struct _ar7wdt_data ar7wdt_data;
 struct timer_list ar7wdt_timer;
-struct timer_list PanicTimer;
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -125,7 +124,7 @@ static void _AVM_WATCHDOG_ctrl_timer(int flags, int i) {
 
     if(i == -1) {
         timer = &ar7wdt_timer;
-#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR7242)
+#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_AR9) || defined(CONFIG_VR9)
         default_time = 5;
 #elif defined(CONFIG_ARCH_PUMA5)
         default_time = 10;
@@ -211,33 +210,6 @@ int AVM_WATCHDOG_init_start(int handle __attribute__((unused)), char *name, int 
     /*--- ignore handle ---*/
     unsigned int Sekunden = _AVM_WATCHDOG_atoi(name);
     if(Sekunden == 0) Sekunden = 120; /*--- 2 Minuten ---*/
-
-    {
-        char hw_wdt_is_running = 1;
-
-#ifdef CONFIG_MIPS_UR8
-        hw_wdt_is_running = ar7wdt_hw_is_wdt_running();
-#elif defined(CONFIG_ARCH_PUMA5)
-        hw_wdt_is_running = ar7wdt_hw_is_wdt_running();
-#elif defined(CONFIG_FUSIV_VX180)
-        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nich implementiert!
-#elif defined(CONFIG_AR9)
-        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nich implementiert!
-#elif defined(CONFIG_VR9)
-        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nich implementiert!
-#elif defined(CONFIG_AR7242)
-        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nich implementiert!
-#elif defined(CONFIG_ARCH_DAVINCI)
-        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nich implementiert!
-#else
-        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nich implementiert!
-#endif
-
-        if(!hw_wdt_is_running) {
-            ar7wdt_hw_init();
-            ar7wdt_hw_trigger();
-        }
-    }
 
     init_waitqueue_head(&(ar7wdt_data.appl[MAX_WDT_APPLS].wait_queue));
     ar7wdt_data.appl[MAX_WDT_APPLS].fasync         = NULL;
@@ -454,7 +426,7 @@ int AVM_WATCHDOG_trigger(int handle, char *time __attribute__((unused)), int len
     AVM_WATCHDOG_LOCK();
     ar7wdt_data.triggered |=  (1 << handle);
     ar7wdt_data.states    &= ~(1 << handle);
-    ar7wdt_data.appl[handle].req_jiffies = jiffies;
+    /*--- ar7wdt_data.appl[i].default_time ---*/ 
     /*--- timer neu aufsetzen ---*/
     _AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER | AVM_WATCHDOG_SET_TIMER, handle);
     AVM_WATCHDOG_UNLOCK();
@@ -515,131 +487,6 @@ int AVM_WATCHDOG_read(int handle, char *Buffer, int max_len) {
     return handle + 1;
 }
 
-/*--------------------------------------------------------------------------------*\
- * mode = 0: in jiffies
- * sonst in usec (aber liefere msec)
-\*--------------------------------------------------------------------------------*/
-static char *human_timediff(char *buf, long timediff, int mode) {
-    if(mode == 0) {
-        long msec = (timediff * 1000) / HZ;
-        sprintf(buf, "%3lu.%03lu s", msec / 1000, msec % 1000);
-    } else if(mode == 1) {
-        sprintf(buf, "%10lu.%03lu ms", timediff / 1000, (timediff % 1000));
-    } else {
-        sprintf(buf, "%10lu.%03lu us", timediff / 1000, (timediff % 1000));
-    }
-    return buf;
-}
-
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
-#define TASK_STATE_TO_CHAR_STR "RSDTtZX"
-#endif/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static unsigned char task_state(unsigned int state) {
-    static const char stat_nam[] = TASK_STATE_TO_CHAR_STR;
-	return state < sizeof(stat_nam) - 1 ? stat_nam[state] : '?';
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int cmp_wdt_name(char *name) {
-    int i;
-    for (i = 0; i < MAX_WDT_APPLS; i++) {
-        if((ar7wdt_data.mask & (1 << i))) {
-            if(strcmp(name, ar7wdt_data.appl[i].Name) == 0) {
-                return i + 1;
-            }
-        }
-    }
-    return 0;
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int watchdog_task_list(int notrigger_handle) {
-    char txtbuf[2][64];
-	struct task_struct *g, *p, *parent;
-	unsigned long flags;
-    int handle, delayed = 0;
-    unsigned int handle_mask = 0;
-
-	read_lock_irqsave(&tasklist_lock, flags);
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)
-    __printk(KERN_EMERG "AVM_WATCHDOG_reboot(hdl=%u, name=%s): reboot (current: %s avg_running %lld)\n", notrigger_handle + 1, ar7wdt_data.appl[notrigger_handle].Name, current->comm,
-                                    current->se.avg_running);
-#else/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32) ---*/
-    __printk(KERN_EMERG "AVM_WATCHDOG_reboot(hdl=%u, name=%s): reboot (current: %s)\n", notrigger_handle + 1, ar7wdt_data.appl[notrigger_handle].Name, current->comm);
-#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32) ---*/
-    __printk(KERN_EMERG "registered appls:\n");
-
-	do_each_thread(g, p) {
-        if((handle = cmp_wdt_name(p->comm)) == 0) {
-			continue;
-        }
-        handle--;
-        handle_mask |= (1 << handle); 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)
-        __printk(KERN_EMERG "  hdl=%u, name=%13s pid %d last-delta: trigger %s state: %c avg_running %lld\n", handle + 1, 
-                            ar7wdt_data.appl[handle].Name, p->pid,
-                            human_timediff(txtbuf[0], jiffies - ar7wdt_data.appl[handle].req_jiffies, 0),
-                            task_state(p->state),
-                            p->se.avg_running
-                            );
-#else/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32) ---*/
-        __printk(KERN_EMERG "  hdl=%u, name=%13s pid %d last-delta: trigger %s state: %c\n", handle + 1, 
-                            ar7wdt_data.appl[handle].Name, p->pid,
-                            human_timediff(txtbuf[0], jiffies - ar7wdt_data.appl[handle].req_jiffies, 0),
-                            task_state(p->state));
-#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32) ---*/
-        parent = p;
-        /*--- parent dieser Applikation ermitteln: ---*/
-        while(parent->real_parent && (parent != parent->real_parent) && (strcmp(parent->real_parent->comm, parent->comm) == 0)) {
-            /*--- __printk(KERN_EMERG "  parent: %s pid :%d\n", parent->real_parent->comm, parent->real_parent->pid); ---*/
-            parent = parent->real_parent;
-        }
-        if((notrigger_handle == handle) && (delayed == 0)) {
-            delayed = 1;
-            __printk(KERN_EMERG "  force SIGBUS for %s (pid= %d)\n", parent->comm, parent->pid);
-            force_sig(SIGBUS, parent);
-            if(parent != current) {
-                delayed++;
-            }
-        }
-	} while_each_thread(g, p);
-
-	read_unlock_irqrestore(&tasklist_lock, flags);
-    for(handle = 0; handle < MAX_WDT_APPLS; handle++) {
-        if((ar7wdt_data.mask & (1 << handle))) {
-            if((handle_mask & (1 << handle)) == 0) {
-                __printk(KERN_EMERG "  hdl=%u, name=%13s (trigger-delta: %s s) maybe crashed\n", handle + 1, ar7wdt_data.appl[handle].Name, human_timediff(txtbuf[0], jiffies - ar7wdt_data.appl[handle].req_jiffies, 0));
-            }
-        }
-    }
-    if(delayed >= 2 && (current->pid > 1)) {
-        __printk(KERN_EMERG "  ... and force SIGBUS for current: %s (pid= %d)\n", current->comm, current->pid);
-        force_sig(SIGBUS, current);
-    }
-    return delayed;
-}
-#if 0
-#if defined(MIPSEL) || defined(MIPSEB)
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void show_mips_threadinfo(char *name, struct task_struct *ptask) {
-    unsigned long esp = 0, eip = 0, ra;
-
-    eip = KSTK_EIP(ptask);
-    esp = KSTK_ESP(ptask);
-    ra = KSTK_RA(ptask);
-    __printk("%13s: pc: %08lx sp: %08lx ra: %08lx\n", name, eip, esp, ra);
-}
-#endif
-#endif
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void panic_function(unsigned long context __attribute__((unused))) {
-    panic("ar7wdt_hw_reboot: delayed watchdog expired\n");
-}
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int AVM_WATCHDOG_reboot(int handle) {
@@ -653,22 +500,15 @@ int AVM_WATCHDOG_reboot(int handle) {
         return -EINVAL; /*--- inval argument ---*/
     }
     if(ar7wdt_data.states & (1 << handle)) {
-        unsigned int delayed;
-        delayed = watchdog_task_list(handle);
-#if 0
-        for (i = 0; i < MAX_WDT_APPLS; i++) {
+        int i;
+        __printk(KERN_EMERG "AVM_WATCHDOG_reboot(hdl=%u, name=%s): reboot\n", handle + 1, ar7wdt_data.appl[handle].Name);
+        __printk(KERN_EMERG "registered appls:\n");
+        for (i = 0; i < MAX_WDT_APPLS; i++)
+        {
             if((ar7wdt_data.mask & (1 << i))) {
-                struct task_struct *pt = get_task_by_name(ar7wdt_data.appl[i].Name);
-                if(pt == NULL) {
-                    continue;
-                }
-#if defined(MIPSEL) || defined(MIPSEB)
-                show_mips_threadinfo(ar7wdt_data.appl[i].Name, pt);
-#endif/*--- #if defined(MIPSEL) || defined(MIPSEB) ---*/
-                /*--- show_state_filter(0); ---*/
+                __printk(KERN_EMERG "  hdl=%u, name=%s\n", i + 1, ar7wdt_data.appl[i].Name);
             }
         }
-#endif
 #ifdef CONFIG_SCHEDSTATS
         if (ar7wdt_no_reboot == 0) {
             restore_printk();
@@ -734,16 +574,7 @@ int AVM_WATCHDOG_reboot(int handle) {
                 } 
             }
 #endif       
-            if(delayed) {
-                init_timer(&PanicTimer);
-                PanicTimer.function = panic_function;
-                PanicTimer.expires  = jiffies + HZ * 5;
-                add_timer(&PanicTimer);
-                restore_printk();
-                return 0;
-            } else {
-                panic("ar7wdt_hw_reboot: watchdog expired\n");
-            }
+            panic("ar7wdt_hw_reboot: watchdog expired\n");
         }
     }
     printk(KERN_ERR "AVM_WATCHDOG_reboot(hdl=%u): timer not triggered\n", handle + 1);

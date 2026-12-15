@@ -1,4 +1,6 @@
 /*
+ * File: drivers/video/omap/lcd-h4.c
+ *
  * LCD panel support for the TI OMAP H4 board
  *
  * Copyright (C) 2004 Nokia Corporation
@@ -22,7 +24,7 @@
 #include <linux/module.h>
 #include <linux/platform_device.h>
 
-#include <mach/omapfb.h>
+#include <asm/arch/omapfb.h>
 
 static int h4_panel_init(struct lcd_panel *panel, struct omapfb_device *fbdev)
 {
@@ -47,7 +49,7 @@ static unsigned long h4_panel_get_caps(struct lcd_panel *panel)
 	return 0;
 }
 
-static struct lcd_panel h4_panel = {
+struct lcd_panel h4_panel = {
 	.name		= "h4",
 	.config		= OMAP_LCDC_PANEL_TFT,
 
@@ -91,7 +93,7 @@ static int h4_panel_resume(struct platform_device *pdev)
 	return 0;
 }
 
-static struct platform_driver h4_panel_driver = {
+struct platform_driver h4_panel_driver = {
 	.probe		= h4_panel_probe,
 	.remove		= h4_panel_remove,
 	.suspend	= h4_panel_suspend,

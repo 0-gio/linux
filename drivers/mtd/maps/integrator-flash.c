@@ -22,6 +22,8 @@
    This is access code for flashes using ARM's flash partitioning
    standards.
 
+   $Id: integrator-flash.c,v 1.20 2005/11/07 11:14:27 gleixner Exp $
+
 ======================================================================*/
 
 #include <linux/module.h>
@@ -37,7 +39,7 @@
 #include <linux/mtd/partitions.h>
 
 #include <asm/mach/flash.h>
-#include <mach/hardware.h>
+#include <asm/hardware.h>
 #include <asm/io.h>
 #include <asm/system.h>
 
@@ -73,11 +75,13 @@ static int armflash_probe(struct platform_device *dev)
 	int err;
 	void __iomem *base;
 
-	info = kzalloc(sizeof(struct armflash_info), GFP_KERNEL);
+	info = kmalloc(sizeof(struct armflash_info), GFP_KERNEL);
 	if (!info) {
 		err = -ENOMEM;
 		goto out;
 	}
+
+	memset(info, 0, sizeof(struct armflash_info));
 
 	info->plat = plat;
 	if (plat && plat->init) {
@@ -188,7 +192,6 @@ static struct platform_driver armflash_driver = {
 	.remove		= armflash_remove,
 	.driver		= {
 		.name	= "armflash",
-		.owner	= THIS_MODULE,
 	},
 };
 
@@ -208,4 +211,3 @@ module_exit(armflash_exit);
 MODULE_AUTHOR("ARM Ltd");
 MODULE_DESCRIPTION("ARM Integrator CFI map driver");
 MODULE_LICENSE("GPL");
-MODULE_ALIAS("platform:armflash");

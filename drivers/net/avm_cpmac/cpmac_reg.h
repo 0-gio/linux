@@ -1,7 +1,7 @@
 /****************************************************************************
         TNETD73xx Software Support
         Copyright(c) 2000, Texas Instruments Incorporated. All Rights Reserved.
-        Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+        Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
 
         FILE: cpmac_reg.h   Register definitions for the CPMAC module
 
@@ -405,10 +405,10 @@
 #define TEARDOWN_ACK 0xfffffffc
 
 /* cpmac mode flags */
-#define CB_SOF_BIT         (1ul << 31)
-#define CB_EOF_BIT         (1ul << 30)
-#define CB_OWNERSHIP_BIT   (1ul << 29)
-#define CB_EOQ_BIT         (1ul << 28)
+#define CB_SOF_BIT         (1<<31)
+#define CB_EOF_BIT         (1<<30)
+#define CB_OWNERSHIP_BIT   (1<<29)
+#define CB_EOQ_BIT         (1<<28)
 #define CB_SIZE_MASK       0x0000ffff
 #define RCB_ERRORS_MASK    0x03fe0000
 

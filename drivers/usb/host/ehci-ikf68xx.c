@@ -21,7 +21,7 @@
  */
 
 #include <linux/platform_device.h>
-#include <asm/ikf68xx_usb.h>
+#include <asm/mach-ikan_mips/ikf68xx_usb.h>
 
 #define USBH_ENABLE_BE (1<<0)
 #define USBH_ENABLE_C  (1<<1)
@@ -57,12 +57,12 @@ static void ikf68xx_start_ehci_hc(struct platform_device *dev)
 #if 0
         /* program DDR register */
         *((int *)0xb9180020) = 0x00100060;
-        msleep(5);
+        udelay(1000);
 #endif
 
         /* Enable Clock to USB host controller Phy */
         *((int *)0xb90000dc) = 0x00000001;
-        msleep(5);
+        udelay(1000);
 
         /* Reset both USB host controller Phys */
 		/* == AVM/WK 20090505 ==
@@ -70,18 +70,18 @@ static void ikf68xx_start_ehci_hc(struct platform_device *dev)
            *((int *)0xb90000dc) = 0x00000009;
 		 */
         *((int *)0xb90000dc) = 0x00000031;
-        msleep(5);
+        udelay(1000);
 
         /* Release USB host controller Phy reset */
         *((int *)0xb90000dc) = 0x00000001;
-        msleep(5);
+        udelay(1000);
 
         /* Release USB host controller Phy suspend  */
         *((int *)0xb90000dc) = 0x00000007;
-        msleep(5);
+        udelay(1000);
 
         *clock_gate_control_reg |= (1 << 13);
-
+       
 	pr_debug(__FILE__ ": Clock to USB host has been enabled \n");
 
         /*=================================
@@ -93,7 +93,7 @@ static void ikf68xx_start_ehci_hc(struct platform_device *dev)
         temp = *((int *)0xb9000088);
         temp |= 0x60000000;
         *((int *)0xb9000088) = temp;
-        msleep(5);
+        udelay(1000);
 
         /* turn HC on (run/stop) bit
          * Refer 2.3.1 section of ehci spec
@@ -101,7 +101,7 @@ static void ikf68xx_start_ehci_hc(struct platform_device *dev)
          * 11th bit = Async schedule enable
          */
         *((int *)0xb9230010) = 0x00080b01;
-        msleep(5);
+        udelay(1000);
 
 
         /* program frame length register with value 0x00001d4d */

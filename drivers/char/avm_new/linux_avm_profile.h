@@ -25,7 +25,6 @@
 #endif /*--- #ifndef CONFIG_AVM_PROFILING_TRACE_MODE ---*/ 
 
 #include <linux/skbuff.h>
-#include <linux/version.h>
 
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
 
@@ -69,36 +68,25 @@ static inline void avm_profile_counter_exit(void) {
 #endif
 #if defined(CONFIG_MIPS)
 #define avm_profile_counter()   read_c0_count()
-
+#if defined(CONFIG_MIPS_UR8)
+#include <asm/mips-boards/ur8.h>
+#include <asm/mach-ur8/hw_emif.h>
+#endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-#if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_MACH_ATHEROS) 
+#if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_AR9) || defined(CONFIG_VR9)
 #include <asm/mipsregs.h>
 static inline void avm_profile_counter_init(void) { }
 static inline void avm_profile_counter_exit(void) { }
 static inline unsigned int avm_profile_sdramacess(void) {
-    return read_c0_perfcntr0();
+return read_c0_perfcntr0();
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static inline unsigned int avm_profile_sdramactivate(void) {
-    return read_c0_perfcntr1();
+return read_c0_perfcntr1();
 }
-#endif
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_UR8)
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28) 
-#include <asm/mips-boards/ur8.h>
-#include <asm/mach-ur8/hw_emif.h>
-#else
-#include <ur8.h>
-#include <asm/mach-ur8/hw_emif.h>
-#endif 
-static inline void avm_profile_counter_init(void) { }
-static inline void avm_profile_counter_exit(void) { }
-
+#else /*--- #ifdef CONFIG_FUSIV_VX180 ---*/
 static inline unsigned int avm_profile_sdramacess(void) {
     struct EMIF_register_memory_map *UR8_EMIF_register_memory_map = (struct EMIF_register_memory_map *)UR8_EMIF_BASE;
     return UR8_EMIF_register_memory_map->TotalAccesses; 
@@ -109,7 +97,7 @@ static inline unsigned int avm_profile_sdramactivate(void) {
     struct EMIF_register_memory_map *UR8_EMIF_register_memory_map = (struct EMIF_register_memory_map *)UR8_EMIF_BASE;
     return UR8_EMIF_register_memory_map->TotalActivate; 
 }
-#endif 
+#endif /*--- #else ---*/ /*--- #ifdef CONFIG_FUSIV_VX180 ---*/
 #endif /*--- #if defined(CONFIG_MIPS) ---*/
 
 enum _avm_profile_data_type {
@@ -174,7 +162,7 @@ extern struct _simple_profiling simple_profiling;
 
 
 void avm_simple_profiling_text(const  char *text);
-void avm_simple_profiling_skb(unsigned int addr, unsigned int where, volatile struct sk_buff *skb);
+void avm_simple_profiling_skb(unsigned int addr, unsigned int where, struct sk_buff *skb);
 void avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int addr, unsigned int id);
 unsigned int avm_simple_profiling(struct pt_regs *regs, unsigned int irq_num);
 void avm_simple_profiling_enable(unsigned int on, unsigned int mask, unsigned int *count, unsigned long *timediff);

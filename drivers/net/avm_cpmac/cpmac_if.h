@@ -23,8 +23,6 @@
     (although common part of cpphy drivers is linked with cpmac driver for performance reasons)
 \*-------------------------------------------------------------------------------------*/
 
-#include <linux/interrupt.h>
-#include <linux/netdevice.h>
 #include "cpmac_const.h"
 #ifdef CONFIG_IP_MULTICAST_FASTFORWARD
 #include <linux/mcfastforward.h>
@@ -32,13 +30,6 @@
 #include "cpmac_priority.h"
 #include "cpgmac_f.h"
 #include <linux/avm_cpmac.h>
-#include "cpphy_switch.h"
-#if defined(CONFIG_MIPS_UR8)
-#include <asm/mach-ur8/hw_nwss.h>
-#endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
-#if defined(CONFIG_FUSIV_VX180)
-#include "cpmac_fusiv_if.h"
-#endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 
 typedef enum {
   CPMAC_ERR_NOERR = 0,
@@ -58,7 +49,6 @@ typedef enum {
   CPMAC_ERR_NO_TEARDOWN = 14,
   CPMAC_ERR_HW_NOT_INITIALIZED = 15,
   CPMAC_ERR_NO_VLAN_POSSIBLE = 16,
-  CPMAC_ERR_MISC = 17,
 } cpmac_err_t;
 
 typedef struct {
@@ -71,19 +61,6 @@ typedef struct {
 } cpmac_capabilities_t;
 
 typedef struct {
-#   if defined(CONFIG_FUSIV_VX180)
-    struct {
-        void                   *port;
-        fusiv_mdio_read_t       mdio_read;
-        fusiv_mdio_write_t      mdio_write;
-        fusiv_set_port_speed_t  set_port_speed;
-    } fusiv;
-#   endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
-#   if defined(CONFIG_ARCH_PUMA5)
-#   endif /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
-#   if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
-    struct napi_struct napi;
-#   endif /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/
     unsigned int pseudo_device;
     unsigned int intr;
     unsigned int inst;
@@ -102,18 +79,38 @@ typedef struct {
     struct ur8_nwss_register *UR8_NWSS;
 #   endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
     unsigned int mac_reset_bit;
-             int phy_reset_bit;
+    unsigned int phy_reset_bit;
     unsigned int mac_pdown_bit;
     unsigned long set_to_close;
     unsigned long dev_size;
     struct tasklet_struct tasklet;
+    unsigned int enable_vlan;
     unsigned long local_stats_rx_errors;
     unsigned long local_stats_rx_length_errors;
     unsigned long local_stats_tx_errors;
     struct net_device_stats net_dev_stats;
     cpmac_capabilities_t capabilities;
     volatile unsigned int DoTick;
+    unsigned short map_port_out[AVM_CPMAC_MAX_PORTS]; /* port to VID (outgoing) */
+    struct {
+        unsigned char port; /* VID to port (incoming) */
+        unsigned char used; /* Marker, if the field is used */
+    } map_in[4096];
+    struct {
+        unsigned char dev;  /* Port to offset into devs (incoming) */
+        unsigned char used; /* Marker, if the field is used */
+    } map_in_port_dev[AVM_CPMAC_MAX_PORTS];
+    unsigned int      devices;
+    struct net_device *devs[AVM_CPMAC_MAX_DEVS];
+    unsigned int      dev_ports[AVM_CPMAC_MAX_DEVS];
+    struct net_device *olddevs[AVM_CPMAC_MAX_DEVS];
+    unsigned char wanport;
+    unsigned char wanport_keeptags;
+    unsigned short wanport_default_vid;
     cpphy_tcb_prio_queues_t *TxPrioQueues;
+#   ifdef CONFIG_IP_MULTICAST_FASTFORWARD
+    mcfw_portset map_vid_portset[32]; /* Easy fix for Atheros multicasting */
+#   endif /*--- #ifdef CONFIG_IP_MULTICAST_FASTFORWARD ---*/
 #   ifdef CPMAC_SIGNAL_CONGESTION
     volatile unsigned TxCount;
     volatile unsigned TxComplete;
@@ -204,5 +201,8 @@ cpmac_err_t cpmac_if_control_ind (cpmac_priv_t *cpmac_priv, cpmac_control_ind_t 
 
 /*--- cpphy driver informs about end of teardown ---*/
 cpmac_err_t cpmac_if_teardown_complete (cpmac_priv_t *cpmac_priv);
-#endif
 
+/*--- configure cloning of broadcast packets on WAN ---*/
+void cpmac_wan_receive_clone_to_netif_rx(int on);
+
+#endif

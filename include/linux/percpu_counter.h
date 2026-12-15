@@ -8,7 +8,6 @@
 
 #include <linux/spinlock.h>
 #include <linux/smp.h>
-#include <linux/list.h>
 #include <linux/threads.h>
 #include <linux/percpu.h>
 #include <linux/types.h>
@@ -18,9 +17,6 @@
 struct percpu_counter {
 	spinlock_t lock;
 	s64 count;
-#ifdef CONFIG_HOTPLUG_CPU
-	struct list_head list;	/* All percpu_counters are on a list */
-#endif
 	s32 *counters;
 };
 
@@ -30,28 +26,20 @@ struct percpu_counter {
 #define FBC_BATCH	(NR_CPUS*4)
 #endif
 
-int percpu_counter_init(struct percpu_counter *fbc, s64 amount);
-int percpu_counter_init_irq(struct percpu_counter *fbc, s64 amount);
-void percpu_counter_destroy(struct percpu_counter *fbc);
-void percpu_counter_set(struct percpu_counter *fbc, s64 amount);
-void __percpu_counter_add(struct percpu_counter *fbc, s64 amount, s32 batch);
-s64 __percpu_counter_sum(struct percpu_counter *fbc);
-
-static inline void percpu_counter_add(struct percpu_counter *fbc, s64 amount)
+static inline void percpu_counter_init(struct percpu_counter *fbc, s64 amount)
 {
-	__percpu_counter_add(fbc, amount, FBC_BATCH);
+	spin_lock_init(&fbc->lock);
+	fbc->count = amount;
+	fbc->counters = alloc_percpu(s32);
 }
 
-static inline s64 percpu_counter_sum_positive(struct percpu_counter *fbc)
+static inline void percpu_counter_destroy(struct percpu_counter *fbc)
 {
-	s64 ret = __percpu_counter_sum(fbc);
-	return ret < 0 ? 0 : ret;
+	free_percpu(fbc->counters);
 }
 
-static inline s64 percpu_counter_sum(struct percpu_counter *fbc)
-{
-	return __percpu_counter_sum(fbc);
-}
+void percpu_counter_mod(struct percpu_counter *fbc, s32 amount);
+s64 percpu_counter_sum(struct percpu_counter *fbc);
 
 static inline s64 percpu_counter_read(struct percpu_counter *fbc)
 {
@@ -79,28 +67,17 @@ struct percpu_counter {
 	s64 count;
 };
 
-static inline int percpu_counter_init(struct percpu_counter *fbc, s64 amount)
-{
-	fbc->count = amount;
-	return 0;
-}
-
-#define percpu_counter_init_irq percpu_counter_init
-
-static inline void percpu_counter_destroy(struct percpu_counter *fbc __attribute__ ((unused)))
-{
-}
-
-static inline void percpu_counter_set(struct percpu_counter *fbc, s64 amount)
+static inline void percpu_counter_init(struct percpu_counter *fbc, s64 amount)
 {
 	fbc->count = amount;
 }
 
-#define __percpu_counter_add(fbc, amount, batch) \
-	percpu_counter_add(fbc, amount)
+static inline void percpu_counter_destroy(struct percpu_counter *fbc)
+{
+}
 
 static inline void
-percpu_counter_add(struct percpu_counter *fbc, s64 amount)
+percpu_counter_mod(struct percpu_counter *fbc, s32 amount)
 {
 	preempt_disable();
 	fbc->count += amount;
@@ -117,31 +94,21 @@ static inline s64 percpu_counter_read_positive(struct percpu_counter *fbc)
 	return fbc->count;
 }
 
-static inline s64 percpu_counter_sum_positive(struct percpu_counter *fbc)
-{
-	return percpu_counter_read_positive(fbc);
-}
-
 static inline s64 percpu_counter_sum(struct percpu_counter *fbc)
 {
-	return percpu_counter_read(fbc);
+	return percpu_counter_read_positive(fbc);
 }
 
 #endif	/* CONFIG_SMP */
 
 static inline void percpu_counter_inc(struct percpu_counter *fbc)
 {
-	percpu_counter_add(fbc, 1);
+	percpu_counter_mod(fbc, 1);
 }
 
 static inline void percpu_counter_dec(struct percpu_counter *fbc)
 {
-	percpu_counter_add(fbc, -1);
-}
-
-static inline void percpu_counter_sub(struct percpu_counter *fbc, s64 amount)
-{
-	percpu_counter_add(fbc, -amount);
+	percpu_counter_mod(fbc, -1);
 }
 
 #endif /* _LINUX_PERCPU_COUNTER_H */

@@ -9,7 +9,7 @@
    Steve Hirsch, Andreas Koppenh"ofer, Michael Leodolter, Eyal Lebedinsky,
    Michael Schaefer, J"org Weule, and Eric Youngdale.
 
-   Copyright 1992 - 2008 Kai Makisara
+   Copyright 1992 - 2005 Kai Makisara
    email Kai.Makisara@kolumbus.fi
 
    Some small formal changes - aeb, 950809
@@ -17,7 +17,7 @@
    Last modified: 18-JAN-1998 Richard Gooch <rgooch@atnf.csiro.au> Devfs support
  */
 
-static const char *verstr = "20080504";
+static const char *verstr = "20050830";
 
 #include <linux/module.h>
 
@@ -38,7 +38,6 @@ static const char *verstr = "20080504";
 #include <linux/cdev.h>
 #include <linux/delay.h>
 #include <linux/mutex.h>
-#include <linux/smp_lock.h>
 
 #include <asm/uaccess.h>
 #include <asm/dma.h>
@@ -90,7 +89,6 @@ MODULE_AUTHOR("Kai Makisara");
 MODULE_DESCRIPTION("SCSI tape (st) driver");
 MODULE_LICENSE("GPL");
 MODULE_ALIAS_CHARDEV_MAJOR(SCSI_TAPE_MAJOR);
-MODULE_ALIAS_SCSI_DEVICE(TYPE_TAPE);
 
 /* Set 'perm' (4th argument) to 0 to disable module_param's definition
  * of sysfs parameters (which module_param doesn't yet support).
@@ -184,7 +182,6 @@ static int modes_defined;
 
 static struct st_buffer *new_tape_buffer(int, int, int);
 static int enlarge_buffer(struct st_buffer *, int, int);
-static void clear_buffer(struct st_buffer *);
 static void normalize_buffer(struct st_buffer *);
 static int append_to_buffer(const char __user *, struct st_buffer *, int);
 static int from_buffer(struct st_buffer *, char __user *, int);
@@ -198,8 +195,8 @@ static int sgl_unmap_user_pages(struct scatterlist *, const unsigned int, int);
 static int st_probe(struct device *);
 static int st_remove(struct device *);
 
-static int do_create_sysfs_files(void);
-static void do_remove_sysfs_files(void);
+static int do_create_driverfs_files(void);
+static void do_remove_driverfs_files(void);
 static int do_create_class_files(struct scsi_tape *, int, int);
 
 static struct scsi_driver st_template = {
@@ -444,7 +441,6 @@ static void st_sleep_done(void *data, char *sense, int result, int resid)
 
 	memcpy(SRpnt->sense, sense, SCSI_SENSE_BUFFERSIZE);
 	(STp->buffer)->cmdstat.midlevel_result = SRpnt->result = result;
-	(STp->buffer)->cmdstat.residual = resid;
 	DEB( STp->write_pending = 0; )
 
 	if (SRpnt->waiting)
@@ -629,9 +625,9 @@ static int cross_eof(struct scsi_tape * STp, int forward)
 
 
 /* Flush the write buffer (never need to write if variable blocksize). */
-static int st_flush_write_buffer(struct scsi_tape * STp)
+static int flush_write_buffer(struct scsi_tape * STp)
 {
-	int transfer, blks;
+	int offset, transfer, blks;
 	int result;
 	unsigned char cmd[MAX_COMMAND_SIZE];
 	struct st_request *SRpnt;
@@ -644,9 +640,13 @@ static int st_flush_write_buffer(struct scsi_tape * STp)
 	result = 0;
 	if (STp->dirty == 1) {
 
-		transfer = STp->buffer->buffer_bytes;
+		offset = (STp->buffer)->buffer_bytes;
+		transfer = ((offset + STp->block_size - 1) /
+			    STp->block_size) * STp->block_size;
                 DEBC(printk(ST_DEB_MSG "%s: Flushing %d bytes.\n",
                                tape_name(STp), transfer));
+
+		memset((STp->buffer)->b_data + offset, 0, transfer - offset);
 
 		memset(cmd, 0, MAX_COMMAND_SIZE);
 		cmd[0] = WRITE_6;
@@ -716,7 +716,7 @@ static int flush_buffer(struct scsi_tape *STp, int seek_next)
 		return 0;
 	STps = &(STp->ps[STp->partition]);
 	if (STps->rw == ST_WRITING)	/* Writing */
-		return st_flush_write_buffer(STp);
+		return flush_write_buffer(STp);
 
 	if (STp->block_size == 0)
 		return 0;
@@ -922,7 +922,7 @@ static int check_tape(struct scsi_tape *STp, struct file *filp)
 	struct st_modedef *STm;
 	struct st_partstat *STps;
 	char *name = tape_name(STp);
-	struct inode *inode = filp->f_path.dentry->d_inode;
+	struct inode *inode = filp->f_dentry->d_inode;
 	int mode = TAPE_MODE(inode);
 
 	STp->ready = ST_READY;
@@ -999,7 +999,7 @@ static int check_tape(struct scsi_tape *STp, struct file *filp)
 			STp->min_block = ((STp->buffer)->b_data[4] << 8) |
 			    (STp->buffer)->b_data[5];
 			if ( DEB( debugging || ) !STp->inited)
-				printk(KERN_INFO
+				printk(KERN_WARNING
                                        "%s: Block limits %d - %d bytes.\n", name,
                                        STp->min_block, STp->max_block);
 		} else {
@@ -1110,7 +1110,7 @@ static int check_tape(struct scsi_tape *STp, struct file *filp)
 }
 
 
-/* Open the device. Needs to take the BKL only because of incrementing the SCSI host
+/* Open the device. Needs to be called with BKL only because of incrementing the SCSI host
    module count. */
 static int st_open(struct inode *inode, struct file *filp)
 {
@@ -1120,7 +1120,6 @@ static int st_open(struct inode *inode, struct file *filp)
 	int dev = TAPE_NR(inode);
 	char *name;
 
-	lock_kernel();
 	/*
 	 * We really want to do nonseekable_open(inode, filp); here, but some
 	 * versions of tar incorrectly call lseek on tapes and bail out if that
@@ -1128,10 +1127,8 @@ static int st_open(struct inode *inode, struct file *filp)
 	 */
 	filp->f_mode &= ~(FMODE_PREAD | FMODE_PWRITE);
 
-	if (!(STp = scsi_tape_get(dev))) {
-		unlock_kernel();
+	if (!(STp = scsi_tape_get(dev)))
 		return -ENXIO;
-	}
 
 	write_lock(&st_dev_arr_lock);
 	filp->private_data = STp;
@@ -1140,7 +1137,6 @@ static int st_open(struct inode *inode, struct file *filp)
 	if (STp->in_use) {
 		write_unlock(&st_dev_arr_lock);
 		scsi_tape_put(STp);
-		unlock_kernel();
 		DEB( printk(ST_DEB_MSG "%s: Device already in use.\n", name); )
 		return (-EBUSY);
 	}
@@ -1162,7 +1158,6 @@ static int st_open(struct inode *inode, struct file *filp)
 		goto err_out;
 	}
 
-	(STp->buffer)->cleared = 0;
 	(STp->buffer)->writing = 0;
 	(STp->buffer)->syscall_result = 0;
 
@@ -1173,30 +1168,24 @@ static int st_open(struct inode *inode, struct file *filp)
 		STps = &(STp->ps[i]);
 		STps->rw = ST_IDLE;
 	}
-	STp->try_dio_now = STp->try_dio;
 	STp->recover_count = 0;
 	DEB( STp->nbr_waits = STp->nbr_finished = 0;
-	     STp->nbr_requests = STp->nbr_dio = STp->nbr_pages = 0; )
+	     STp->nbr_requests = STp->nbr_dio = STp->nbr_pages = STp->nbr_combinable = 0; )
 
 	retval = check_tape(STp, filp);
 	if (retval < 0)
 		goto err_out;
 	if ((filp->f_flags & O_NONBLOCK) == 0 &&
 	    retval != CHKRES_READY) {
-		if (STp->ready == NO_TAPE)
-			retval = (-ENOMEDIUM);
-		else
-			retval = (-EIO);
+		retval = (-EIO);
 		goto err_out;
 	}
-	unlock_kernel();
 	return 0;
 
  err_out:
 	normalize_buffer(STp->buffer);
 	STp->in_use = 0;
 	scsi_tape_put(STp);
-	unlock_kernel();
 	return retval;
 
 }
@@ -1217,7 +1206,7 @@ static int st_flush(struct file *filp, fl_owner_t id)
 		return 0;
 
 	if (STps->rw == ST_WRITING && !STp->pos_unknown) {
-		result = st_flush_write_buffer(STp);
+		result = flush_write_buffer(STp);
 		if (result != 0 && result != (-ENOSPC))
 			goto out;
 	}
@@ -1232,8 +1221,8 @@ static int st_flush(struct file *filp, fl_owner_t id)
 	}
 
 	DEBC( if (STp->nbr_requests)
-		printk(KERN_DEBUG "%s: Number of r/w requests %d, dio used in %d, pages %d.\n",
-		       name, STp->nbr_requests, STp->nbr_dio, STp->nbr_pages));
+		printk(KERN_WARNING "%s: Number of r/w requests %d, dio used in %d, pages %d (%d).\n",
+		       name, STp->nbr_requests, STp->nbr_dio, STp->nbr_pages, STp->nbr_combinable));
 
 	if (STps->rw == ST_WRITING && !STp->pos_unknown) {
 		struct st_cmdstatus *cmdstatp = &STp->buffer->cmdstat;
@@ -1408,9 +1397,9 @@ static int setup_buffering(struct scsi_tape *STp, const char __user *buf,
 	struct st_buffer *STbp = STp->buffer;
 
 	if (is_read)
-		i = STp->try_dio_now && try_rdio;
+		i = STp->try_dio && try_rdio;
 	else
-		i = STp->try_dio_now && try_wdio;
+		i = STp->try_dio && try_wdio;
 
 	if (i && ((unsigned long)buf & queue_dma_alignment(
 					STp->device->request_queue)) == 0) {
@@ -1428,6 +1417,9 @@ static int setup_buffering(struct scsi_tape *STp, const char __user *buf,
 		     if (STbp->do_dio) {
 			STp->nbr_dio++;
 			STp->nbr_pages += STbp->do_dio;
+			for (i=1; i < STbp->do_dio; i++)
+				if (page_to_pfn(STbp->sg[i].page) == page_to_pfn(STbp->sg[i-1].page) + 1)
+					STp->nbr_combinable++;
 		     }
 		)
 	} else
@@ -1438,14 +1430,8 @@ static int setup_buffering(struct scsi_tape *STp, const char __user *buf,
 		if (STp->block_size)
 			bufsize = STp->block_size > st_fixed_buffer_size ?
 				STp->block_size : st_fixed_buffer_size;
-		else {
+		else
 			bufsize = count;
-			/* Make sure that data from previous user is not leaked even if
-			   HBA does not return correct residual */
-			if (is_read && STp->sili && !STbp->cleared)
-				clear_buffer(STbp);
-		}
-
 		if (bufsize > STbp->buffer_size &&
 		    !enlarge_buffer(STbp, bufsize, STp->restr_dma)) {
 			printk(KERN_WARNING "%s: Can't allocate %d byte tape buffer.\n",
@@ -1494,7 +1480,7 @@ st_write(struct file *filp, const char __user *buf, size_t count, loff_t * ppos)
 	struct st_buffer *STbp;
 	char *name = tape_name(STp);
 
-	if (mutex_lock_interruptible(&STp->lock))
+	if (down_interruptible(&STp->lock))
 		return -ERESTARTSYS;
 
 	retval = rw_checks(STp, filp, count);
@@ -1610,7 +1596,7 @@ st_write(struct file *filp, const char __user *buf, size_t count, loff_t * ppos)
 			STm->do_async_writes && STps->eof < ST_EOM_OK;
 
 		if (STp->block_size != 0 && STm->do_buffer_writes &&
-		    !(STp->try_dio_now && try_wdio) && STps->eof < ST_EOM_OK &&
+		    !(STp->try_dio && try_wdio) && STps->eof < ST_EOM_OK &&
 		    STbp->buffer_bytes < STbp->buffer_size) {
 			STp->dirty = 1;
 			/* Don't write a buffer that is not full enough. */
@@ -1666,7 +1652,6 @@ st_write(struct file *filp, const char __user *buf, size_t count, loff_t * ppos)
 				if (undone <= do_count) {
 					/* Only data from this write is not written */
 					count += undone;
-					b_point -= undone;
 					do_count -= undone;
 					if (STp->block_size)
 						blks = (transfer - undone) / STp->block_size;
@@ -1746,7 +1731,7 @@ st_write(struct file *filp, const char __user *buf, size_t count, loff_t * ppos)
 	if (SRpnt != NULL)
 		st_release_request(SRpnt);
 	release_buffering(STp, 0);
-	mutex_unlock(&STp->lock);
+	up(&STp->lock);
 
 	return retval;
 }
@@ -1781,7 +1766,7 @@ static long read_tape(struct scsi_tape *STp, long count,
 	if (STp->block_size == 0)
 		blks = bytes = count;
 	else {
-		if (!(STp->try_dio_now && try_rdio) && STm->do_read_ahead) {
+		if (!(STp->try_dio && try_rdio) && STm->do_read_ahead) {
 			blks = (STp->buffer)->buffer_blocks;
 			bytes = blks * STp->block_size;
 		} else {
@@ -1796,8 +1781,6 @@ static long read_tape(struct scsi_tape *STp, long count,
 	memset(cmd, 0, MAX_COMMAND_SIZE);
 	cmd[0] = READ_6;
 	cmd[1] = (STp->block_size != 0);
-	if (!cmd[1] && STp->sili)
-		cmd[1] |= 2;
 	cmd[2] = blks >> 16;
 	cmd[3] = blks >> 8;
 	cmd[4] = blks;
@@ -1926,11 +1909,8 @@ static long read_tape(struct scsi_tape *STp, long count,
 
 	}
 	/* End of error handling */ 
-	else {			/* Read successful */
+	else			/* Read successful */
 		STbp->buffer_bytes = bytes;
-		if (STp->sili) /* In fixed block mode residual is always zero here */
-			STbp->buffer_bytes -= STp->buffer->cmdstat.residual;
-	}
 
 	if (STps->drv_block >= 0) {
 		if (STp->block_size == 0)
@@ -1957,7 +1937,7 @@ st_read(struct file *filp, char __user *buf, size_t count, loff_t * ppos)
 	struct st_buffer *STbp = STp->buffer;
 	DEB( char *name = tape_name(STp); )
 
-	if (mutex_lock_interruptible(&STp->lock))
+	if (down_interruptible(&STp->lock))
 		return -ERESTARTSYS;
 
 	retval = rw_checks(STp, filp, count);
@@ -1965,12 +1945,10 @@ st_read(struct file *filp, char __user *buf, size_t count, loff_t * ppos)
 		goto out;
 
 	STm = &(STp->modes[STp->current_mode]);
-	if (STp->block_size != 0 && (count % STp->block_size) != 0) {
-		if (!STm->do_read_ahead) {
-			retval = (-EINVAL);	/* Read must be integral number of blocks */
-			goto out;
-		}
-		STp->try_dio_now = 0;  /* Direct i/o can't handle split blocks */
+	if (!(STm->do_read_ahead) && STp->block_size != 0 &&
+	    (count % STp->block_size) != 0) {
+		retval = (-EINVAL);	/* Read must be integral number of blocks */
+		goto out;
 	}
 
 	STps = &(STp->ps[STp->partition]);
@@ -2084,7 +2062,7 @@ st_read(struct file *filp, char __user *buf, size_t count, loff_t * ppos)
 		release_buffering(STp, 1);
 		STbp->buffer_bytes = 0;
 	}
-	mutex_unlock(&STp->lock);
+	up(&STp->lock);
 
 	return retval;
 }
@@ -2108,8 +2086,7 @@ static void st_log_options(struct scsi_tape * STp, struct st_modedef * STm, char
 		       name, STm->defaults_for_writes, STp->omit_blklims, STp->can_partitions,
 		       STp->scsi2_logical);
 		printk(KERN_INFO
-		       "%s:    sysv: %d nowait: %d sili: %d\n", name, STm->sysv, STp->immediate,
-			STp->sili);
+		       "%s:    sysv: %d nowait: %d\n", name, STm->sysv, STp->immediate);
 		printk(KERN_INFO "%s:    debugging: %d\n",
 		       name, debugging);
 	}
@@ -2152,7 +2129,6 @@ static int st_set_options(struct scsi_tape *STp, long options)
 		STp->scsi2_logical = (options & MT_ST_SCSI2LOGICAL) != 0;
 		STp->immediate = (options & MT_ST_NOWAIT) != 0;
 		STm->sysv = (options & MT_ST_SYSV) != 0;
-		STp->sili = (options & MT_ST_SILI) != 0;
 		DEB( debugging = (options & MT_ST_DEBUGGING) != 0;
 		     st_log_options(STp, STm, name); )
 	} else if (code == MT_ST_SETBOOLEANS || code == MT_ST_CLEARBOOLEANS) {
@@ -2184,8 +2160,6 @@ static int st_set_options(struct scsi_tape *STp, long options)
 			STp->immediate = value;
 		if ((options & MT_ST_SYSV) != 0)
 			STm->sysv = value;
-		if ((options & MT_ST_SILI) != 0)
-			STp->sili = value;
                 DEB(
 		if ((options & MT_ST_DEBUGGING) != 0)
 			debugging = value;
@@ -2839,18 +2813,15 @@ static int st_int_ioctl(struct scsi_tape *STp, unsigned int cmd_in, unsigned lon
 
 		if (cmd_in == MTWEOF &&
 		    cmdstatp->have_sense &&
-		    (cmdstatp->flags & SENSE_EOM)) {
-			if (cmdstatp->sense_hdr.sense_key == NO_SENSE ||
-			    cmdstatp->sense_hdr.sense_key == RECOVERED_ERROR) {
-				ioctl_result = 0;	/* EOF(s) written successfully at EOM */
-				STps->eof = ST_NOEOF;
-			} else {  /* Writing EOF(s) failed */
-				if (fileno >= 0)
-					fileno -= undone;
-				if (undone < arg)
-					STps->eof = ST_NOEOF;
-			}
+		    (cmdstatp->flags & SENSE_EOM) &&
+		    (cmdstatp->sense_hdr.sense_key == NO_SENSE ||
+		     cmdstatp->sense_hdr.sense_key == RECOVERED_ERROR) &&
+		    undone == 0) {
+			ioctl_result = 0;	/* EOF written successfully at EOM */
+			if (fileno >= 0)
+				fileno++;
 			STps->drv_file = fileno;
+			STps->eof = ST_NOEOF;
 		} else if ((cmd_in == MTFSF) || (cmd_in == MTFSFM)) {
 			if (fileno >= 0)
 				STps->drv_file = fileno - undone;
@@ -3233,7 +3204,8 @@ static int partition_tape(struct scsi_tape *STp, int size)
 
 
 /* The ioctl command */
-static long st_ioctl(struct file *file, unsigned int cmd_in, unsigned long arg)
+static int st_ioctl(struct inode *inode, struct file *file,
+		    unsigned int cmd_in, unsigned long arg)
 {
 	int i, cmd_nr, cmd_type, bt;
 	int retval = 0;
@@ -3244,7 +3216,7 @@ static long st_ioctl(struct file *file, unsigned int cmd_in, unsigned long arg)
 	char *name = tape_name(STp);
 	void __user *p = (void __user *)arg;
 
-	if (mutex_lock_interruptible(&STp->lock))
+	if (down_interruptible(&STp->lock))
 		return -ERESTARTSYS;
 
         DEB(
@@ -3263,8 +3235,7 @@ static long st_ioctl(struct file *file, unsigned int cmd_in, unsigned long arg)
 	 * may try and take the device offline, in which case all further
 	 * access to the device is prohibited.
 	 */
-	retval = scsi_nonblockable_ioctl(STp->device, cmd_in, p,
-					file->f_flags & O_NDELAY);
+	retval = scsi_nonblockable_ioctl(STp->device, cmd_in, p, file);
 	if (!scsi_block_when_processing_errors(STp->device) || retval != -ENODEV)
 		goto out;
 	retval = 0;
@@ -3556,7 +3527,7 @@ static long st_ioctl(struct file *file, unsigned int cmd_in, unsigned long arg)
 			retval = (-EFAULT);
 		goto out;
 	}
-	mutex_unlock(&STp->lock);
+	up(&STp->lock);
 	switch (cmd_in) {
 		case SCSI_IOCTL_GET_IDLUN:
 		case SCSI_IOCTL_GET_BUS_NUMBER:
@@ -3568,8 +3539,7 @@ static long st_ioctl(struct file *file, unsigned int cmd_in, unsigned long arg)
 			    !capable(CAP_SYS_RAWIO))
 				i = -EPERM;
 			else
-				i = scsi_cmd_ioctl(STp->disk->queue, STp->disk,
-						   file->f_mode, cmd_in, p);
+				i = scsi_cmd_ioctl(file, STp->disk, cmd_in, p);
 			if (i != -ENOTTY)
 				return i;
 			break;
@@ -3582,7 +3552,7 @@ static long st_ioctl(struct file *file, unsigned int cmd_in, unsigned long arg)
 	return retval;
 
  out:
-	mutex_unlock(&STp->lock);
+	up(&STp->lock);
 	return retval;
 }
 
@@ -3630,7 +3600,6 @@ static struct st_buffer *
 
 	tb->dma = need_dma;
 	tb->buffer_size = got;
-	sg_init_table(tb->sg, max_sg);
 
 	return tb;
 }
@@ -3678,24 +3647,11 @@ static int enlarge_buffer(struct st_buffer * STbuffer, int new_size, int need_dm
 		STbuffer->frp_segs += 1;
 		got += b_size;
 		STbuffer->buffer_size = got;
-		if (STbuffer->cleared)
-			memset(page_address(STbuffer->frp[segs].page), 0, b_size);
 		segs++;
 	}
 	STbuffer->b_data = page_address(STbuffer->frp[0].page);
 
 	return 1;
-}
-
-
-/* Make sure that no data from previous user is in the internal buffer */
-static void clear_buffer(struct st_buffer * st_bp)
-{
-	int i;
-
-	for (i=0; i < st_bp->frp_segs; i++)
-		memset(page_address(st_bp->frp[i].page), 0, st_bp->frp[i].length);
-	st_bp->cleared = 1;
 }
 
 
@@ -3830,11 +3786,13 @@ static void buf_to_sg(struct st_buffer *STbp, unsigned int length)
 	sg = &(STbp->sg[0]);
 	frp = STbp->frp;
 	for (i=count=0; count < length; i++) {
+		sg[i].page = frp[i].page;
 		if (length - count > frp[i].length)
-			sg_set_page(&sg[i], frp[i].page, frp[i].length, 0);
+			sg[i].length = frp[i].length;
 		else
-			sg_set_page(&sg[i], frp[i].page, length - count, 0);
+			sg[i].length = length - count;
 		count += sg[i].length;
+		sg[i].offset = 0;
 	}
 	STbp->sg_segs = i;
 	STbp->frp_sg_current = length;
@@ -3897,12 +3855,12 @@ __setup("st=", st_setup);
 
 #endif
 
-static const struct file_operations st_fops =
+static struct file_operations st_fops =
 {
 	.owner =	THIS_MODULE,
 	.read =		st_read,
 	.write =	st_write,
-	.unlocked_ioctl = st_ioctl,
+	.ioctl =	st_ioctl,
 #ifdef CONFIG_COMPAT
 	.compat_ioctl = st_compat_ioctl,
 #endif
@@ -4023,7 +3981,6 @@ static int st_probe(struct device *dev)
 	tpnt->two_fm = ST_TWO_FM;
 	tpnt->fast_mteom = ST_FAST_MTEOM;
 	tpnt->scsi2_logical = ST_SCSI2LOGICAL;
-	tpnt->sili = ST_SILI;
 	tpnt->immediate = ST_NOWAIT;
 	tpnt->default_drvbuffer = 0xff;		/* No forced buffering */
 	tpnt->partition = 0;
@@ -4061,7 +4018,7 @@ static int st_probe(struct device *dev)
 
 	tpnt->density_changed = tpnt->compression_changed =
 	    tpnt->blksize_changed = 0;
-	mutex_init(&tpnt->lock);
+	init_MUTEX(&tpnt->lock);
 
 	st_nr_dev++;
 	write_unlock(&st_dev_arr_lock);
@@ -4096,11 +4053,11 @@ static int st_probe(struct device *dev)
 			goto out_free_tape;
 	}
 
-	sdev_printk(KERN_NOTICE, SDp,
+	sdev_printk(KERN_WARNING, SDp,
 		    "Attached scsi tape %s\n", tape_name(tpnt));
-	sdev_printk(KERN_INFO, SDp, "%s: try direct i/o: %s (alignment %d B)\n",
-		    tape_name(tpnt), tpnt->try_dio ? "yes" : "no",
-		    queue_dma_alignment(SDp->request_queue) + 1);
+	printk(KERN_WARNING "%s: try direct i/o: %s (alignment %d B)\n",
+	       tape_name(tpnt), tpnt->try_dio ? "yes" : "no",
+	       queue_dma_alignment(SDp->request_queue) + 1);
 
 	return 0;
 
@@ -4113,9 +4070,9 @@ out_free_tape:
 			if (STm->cdevs[j]) {
 				if (cdev == STm->cdevs[j])
 					cdev = NULL;
-					device_destroy(st_sysfs_class,
-						       MKDEV(SCSI_TAPE_MAJOR,
-							     TAPE_MINOR(i, mode, j)));
+				class_device_destroy(st_sysfs_class,
+						     MKDEV(SCSI_TAPE_MAJOR,
+							   TAPE_MINOR(i, mode, j)));
 				cdev_del(STm->cdevs[j]);
 			}
 		}
@@ -4153,9 +4110,9 @@ static int st_remove(struct device *dev)
 					  "tape");
 			for (mode = 0; mode < ST_NBR_MODES; ++mode) {
 				for (j=0; j < 2; j++) {
-					device_destroy(st_sysfs_class,
-						       MKDEV(SCSI_TAPE_MAJOR,
-							     TAPE_MINOR(i, mode, j)));
+					class_device_destroy(st_sysfs_class,
+							     MKDEV(SCSI_TAPE_MAJOR,
+								   TAPE_MINOR(i, mode, j)));
 					cdev_del(tpnt->modes[mode].cdevs[j]);
 					tpnt->modes[mode].cdevs[j] = NULL;
 				}
@@ -4227,7 +4184,7 @@ static int __init init_st(void)
 	if (err)
 		goto err_chrdev;
 
-	err = do_create_sysfs_files();
+	err = do_create_driverfs_files();
 	if (err)
 		goto err_scsidrv;
 
@@ -4245,7 +4202,7 @@ err_class:
 
 static void __exit exit_st(void)
 {
-	do_remove_sysfs_files();
+	do_remove_driverfs_files();
 	scsi_unregister_driver(&st_template.gendrv);
 	unregister_chrdev_region(MKDEV(SCSI_TAPE_MAJOR, 0),
 				 ST_MAX_TAPE_ENTRIES);
@@ -4283,75 +4240,72 @@ static ssize_t st_version_show(struct device_driver *ddd, char *buf)
 }
 static DRIVER_ATTR(version, S_IRUGO, st_version_show, NULL);
 
-static int do_create_sysfs_files(void)
+static int do_create_driverfs_files(void)
 {
-	struct device_driver *sysfs = &st_template.gendrv;
+	struct device_driver *driverfs = &st_template.gendrv;
 	int err;
 
-	err = driver_create_file(sysfs, &driver_attr_try_direct_io);
+	err = driver_create_file(driverfs, &driver_attr_try_direct_io);
 	if (err)
 		return err;
-	err = driver_create_file(sysfs, &driver_attr_fixed_buffer_size);
+	err = driver_create_file(driverfs, &driver_attr_fixed_buffer_size);
 	if (err)
 		goto err_try_direct_io;
-	err = driver_create_file(sysfs, &driver_attr_max_sg_segs);
+	err = driver_create_file(driverfs, &driver_attr_max_sg_segs);
 	if (err)
 		goto err_attr_fixed_buf;
-	err = driver_create_file(sysfs, &driver_attr_version);
+	err = driver_create_file(driverfs, &driver_attr_version);
 	if (err)
 		goto err_attr_max_sg;
 
 	return 0;
 
 err_attr_max_sg:
-	driver_remove_file(sysfs, &driver_attr_max_sg_segs);
+	driver_remove_file(driverfs, &driver_attr_max_sg_segs);
 err_attr_fixed_buf:
-	driver_remove_file(sysfs, &driver_attr_fixed_buffer_size);
+	driver_remove_file(driverfs, &driver_attr_fixed_buffer_size);
 err_try_direct_io:
-	driver_remove_file(sysfs, &driver_attr_try_direct_io);
+	driver_remove_file(driverfs, &driver_attr_try_direct_io);
 	return err;
 }
 
-static void do_remove_sysfs_files(void)
+static void do_remove_driverfs_files(void)
 {
-	struct device_driver *sysfs = &st_template.gendrv;
+	struct device_driver *driverfs = &st_template.gendrv;
 
-	driver_remove_file(sysfs, &driver_attr_version);
-	driver_remove_file(sysfs, &driver_attr_max_sg_segs);
-	driver_remove_file(sysfs, &driver_attr_fixed_buffer_size);
-	driver_remove_file(sysfs, &driver_attr_try_direct_io);
+	driver_remove_file(driverfs, &driver_attr_version);
+	driver_remove_file(driverfs, &driver_attr_max_sg_segs);
+	driver_remove_file(driverfs, &driver_attr_fixed_buffer_size);
+	driver_remove_file(driverfs, &driver_attr_try_direct_io);
 }
 
 
 /* The sysfs simple class interface */
-static ssize_t
-st_defined_show(struct device *dev, struct device_attribute *attr, char *buf)
+static ssize_t st_defined_show(struct class_device *class_dev, char *buf)
 {
-	struct st_modedef *STm = dev_get_drvdata(dev);
+	struct st_modedef *STm = (struct st_modedef *)class_get_devdata(class_dev);
 	ssize_t l = 0;
 
 	l = snprintf(buf, PAGE_SIZE, "%d\n", STm->defined);
 	return l;
 }
 
-DEVICE_ATTR(defined, S_IRUGO, st_defined_show, NULL);
+CLASS_DEVICE_ATTR(defined, S_IRUGO, st_defined_show, NULL);
 
-static ssize_t
-st_defblk_show(struct device *dev, struct device_attribute *attr, char *buf)
+static ssize_t st_defblk_show(struct class_device *class_dev, char *buf)
 {
-	struct st_modedef *STm = dev_get_drvdata(dev);
+	struct st_modedef *STm = (struct st_modedef *)class_get_devdata(class_dev);
 	ssize_t l = 0;
 
 	l = snprintf(buf, PAGE_SIZE, "%d\n", STm->default_blksize);
 	return l;
 }
 
-DEVICE_ATTR(default_blksize, S_IRUGO, st_defblk_show, NULL);
+CLASS_DEVICE_ATTR(default_blksize, S_IRUGO, st_defblk_show, NULL);
 
-static ssize_t
-st_defdensity_show(struct device *dev, struct device_attribute *attr, char *buf)
+static ssize_t st_defdensity_show(struct class_device *class_dev, char *buf)
 {
-	struct st_modedef *STm = dev_get_drvdata(dev);
+	struct st_modedef *STm = (struct st_modedef *)class_get_devdata(class_dev);
 	ssize_t l = 0;
 	char *fmt;
 
@@ -4360,67 +4314,24 @@ st_defdensity_show(struct device *dev, struct device_attribute *attr, char *buf)
 	return l;
 }
 
-DEVICE_ATTR(default_density, S_IRUGO, st_defdensity_show, NULL);
+CLASS_DEVICE_ATTR(default_density, S_IRUGO, st_defdensity_show, NULL);
 
-static ssize_t
-st_defcompression_show(struct device *dev, struct device_attribute *attr,
-		       char *buf)
+static ssize_t st_defcompression_show(struct class_device *class_dev, char *buf)
 {
-	struct st_modedef *STm = dev_get_drvdata(dev);
+	struct st_modedef *STm = (struct st_modedef *)class_get_devdata(class_dev);
 	ssize_t l = 0;
 
 	l = snprintf(buf, PAGE_SIZE, "%d\n", STm->default_compression - 1);
 	return l;
 }
 
-DEVICE_ATTR(default_compression, S_IRUGO, st_defcompression_show, NULL);
-
-static ssize_t
-st_options_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct st_modedef *STm = dev_get_drvdata(dev);
-	struct scsi_tape *STp;
-	int i, j, options;
-	ssize_t l = 0;
-
-	for (i=0; i < st_dev_max; i++) {
-		for (j=0; j < ST_NBR_MODES; j++)
-			if (&scsi_tapes[i]->modes[j] == STm)
-				break;
-		if (j < ST_NBR_MODES)
-			break;
-	}
-	if (i == st_dev_max)
-		return 0;  /* should never happen */
-
-	STp = scsi_tapes[i];
-
-	options = STm->do_buffer_writes ? MT_ST_BUFFER_WRITES : 0;
-	options |= STm->do_async_writes ? MT_ST_ASYNC_WRITES : 0;
-	options |= STm->do_read_ahead ? MT_ST_READ_AHEAD : 0;
-	DEB( options |= debugging ? MT_ST_DEBUGGING : 0 );
-	options |= STp->two_fm ? MT_ST_TWO_FM : 0;
-	options |= STp->fast_mteom ? MT_ST_FAST_MTEOM : 0;
-	options |= STm->defaults_for_writes ? MT_ST_DEF_WRITES : 0;
-	options |= STp->can_bsr ? MT_ST_CAN_BSR : 0;
-	options |= STp->omit_blklims ? MT_ST_NO_BLKLIMS : 0;
-	options |= STp->can_partitions ? MT_ST_CAN_PARTITIONS : 0;
-	options |= STp->scsi2_logical ? MT_ST_SCSI2LOGICAL : 0;
-	options |= STm->sysv ? MT_ST_SYSV : 0;
-	options |= STp->immediate ? MT_ST_NOWAIT : 0;
-	options |= STp->sili ? MT_ST_SILI : 0;
-
-	l = snprintf(buf, PAGE_SIZE, "0x%08x\n", options);
-	return l;
-}
-
-DEVICE_ATTR(options, S_IRUGO, st_options_show, NULL);
+CLASS_DEVICE_ATTR(default_compression, S_IRUGO, st_defcompression_show, NULL);
 
 static int do_create_class_files(struct scsi_tape *STp, int dev_num, int mode)
 {
 	int i, rew, error;
 	char name[10];
-	struct device *st_class_member;
+	struct class_device *st_class_member;
 
 	for (rew=0; rew < 2; rew++) {
 		/* Make sure that the minor numbers corresponding to the four
@@ -4429,31 +4340,29 @@ static int do_create_class_files(struct scsi_tape *STp, int dev_num, int mode)
 		snprintf(name, 10, "%s%s%s", rew ? "n" : "",
 			 STp->disk->disk_name, st_formats[i]);
 		st_class_member =
-			device_create(st_sysfs_class, &STp->device->sdev_gendev,
-				      MKDEV(SCSI_TAPE_MAJOR,
-					    TAPE_MINOR(dev_num, mode, rew)),
-				      &STp->modes[mode], "%s", name);
+			class_device_create(st_sysfs_class, NULL,
+					    MKDEV(SCSI_TAPE_MAJOR,
+						  TAPE_MINOR(dev_num, mode, rew)),
+					    &STp->device->sdev_gendev, "%s", name);
 		if (IS_ERR(st_class_member)) {
-			printk(KERN_WARNING "st%d: device_create failed\n",
+			printk(KERN_WARNING "st%d: class_device_create failed\n",
 			       dev_num);
 			error = PTR_ERR(st_class_member);
 			goto out;
 		}
+		class_set_devdata(st_class_member, &STp->modes[mode]);
 
-		error = device_create_file(st_class_member,
-					   &dev_attr_defined);
+		error = class_device_create_file(st_class_member,
+					       &class_device_attr_defined);
 		if (error) goto out;
-		error = device_create_file(st_class_member,
-					   &dev_attr_default_blksize);
+		error = class_device_create_file(st_class_member,
+					    &class_device_attr_default_blksize);
 		if (error) goto out;
-		error = device_create_file(st_class_member,
-					   &dev_attr_default_density);
+		error = class_device_create_file(st_class_member,
+					    &class_device_attr_default_density);
 		if (error) goto out;
-		error = device_create_file(st_class_member,
-					   &dev_attr_default_compression);
-		if (error) goto out;
-		error = device_create_file(st_class_member,
-					   &dev_attr_options);
+		error = class_device_create_file(st_class_member,
+				        &class_device_attr_default_compression);
 		if (error) goto out;
 
 		if (mode == 0 && rew == 0) {
@@ -4526,13 +4435,15 @@ static int sgl_map_user_pages(struct scatterlist *sgl, const unsigned int max_pa
         }
 
 	/* Populate the scatter/gather list */
-	sg_set_page(&sgl[0], pages[0], 0, uaddr & ~PAGE_MASK);
+	sgl[0].page = pages[0]; 
+	sgl[0].offset = uaddr & ~PAGE_MASK;
 	if (nr_pages > 1) {
 		sgl[0].length = PAGE_SIZE - sgl[0].offset;
 		count -= sgl[0].length;
 		for (i=1; i < nr_pages ; i++) {
-			sg_set_page(&sgl[i], pages[i],
-				    count < PAGE_SIZE ? count : PAGE_SIZE, 0);;
+			sgl[i].offset = 0;
+			sgl[i].page = pages[i]; 
+			sgl[i].length = count < PAGE_SIZE ? count : PAGE_SIZE;
 			count -= PAGE_SIZE;
 		}
 	}
@@ -4561,7 +4472,7 @@ static int sgl_unmap_user_pages(struct scatterlist *sgl, const unsigned int nr_p
 	int i;
 
 	for (i=0; i < nr_pages; i++) {
-		struct page *page = sg_page(&sgl[i]);
+		struct page *page = sgl[i].page;
 
 		if (dirtied)
 			SetPageDirty(page);

@@ -29,7 +29,7 @@ struct svc_rqst;
 /* Lock info passed via NLM */
 struct nlm_lock {
 	char *			caller;
-	unsigned int		len; 	/* length of "caller" */
+	int			len; 	/* length of "caller" */
 	struct nfs_fh		fh;
 	struct xdr_netobj	oh;
 	u32			svid;
@@ -69,7 +69,7 @@ typedef struct nlm_args nlm_args;
  */
 struct nlm_res {
 	struct nlm_cookie	cookie;
-	__be32			status;
+	u32			status;
 	struct nlm_lock		lock;
 };
 
@@ -78,9 +78,11 @@ struct nlm_res {
  */
 struct nlm_reboot {
 	char *		mon;
-	unsigned int	len;
+	int		len;
 	u32		state;
-	__be32		addr;
+	u32		addr;
+	u32		vers;
+	u32		proto;
 };
 
 /*

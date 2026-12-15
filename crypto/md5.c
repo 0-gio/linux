@@ -228,18 +228,18 @@ static struct crypto_alg alg = {
 	.dia_final  	=	md5_final } }
 };
 
-static int __init md5_mod_init(void)
+static int __init init(void)
 {
 	return crypto_register_alg(&alg);
 }
 
-static void __exit md5_mod_fini(void)
+static void __exit fini(void)
 {
 	crypto_unregister_alg(&alg);
 }
 
-module_init(md5_mod_init);
-module_exit(md5_mod_fini);
+module_init(init);
+module_exit(fini);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("MD5 Message Digest Algorithm");

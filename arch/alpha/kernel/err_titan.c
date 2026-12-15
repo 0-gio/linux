@@ -16,7 +16,6 @@
 #include <asm/smp.h>
 #include <asm/err_common.h>
 #include <asm/err_ev6.h>
-#include <asm/irq_regs.h>
 
 #include "err_impl.h"
 #include "proto.h"
@@ -564,7 +563,7 @@ static struct el_subpacket_handler titan_subpacket_handler =
 	SUBPACKET_HANDLER_INIT(EL_CLASS__REGATTA_FAMILY, 
 			       el_process_regatta_subpacket);
 
-void __init
+void
 titan_register_error_handlers(void)
 {
 	size_t i;
@@ -591,7 +590,7 @@ privateer_process_680_frame(struct el_common *mchk_header, int print)
 		(struct el_PRIVATEER_envdata_mcheck *)
 		((unsigned long)mchk_header + mchk_header->sys_offset);
 
-	/* TODO - categorize errors, for now, no error */
+	/* TODO - catagorize errors, for now, no error */
 
 	if (!print)
 		return status;

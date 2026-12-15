@@ -770,13 +770,13 @@ static int sendup_buffer (struct net_device *dev)
 	skb->data[0] = dnode;
 	skb->data[1] = snode;
 	skb->data[2] = llaptype;
-	skb_reset_mac_header(skb);	/* save pointer to llap header */
+	skb->mac.raw = skb->data;	/* save pointer to llap header */
 	skb_pull(skb,3);
 
 	/* copy ddp(s,e)hdr + contents */
-	skb_copy_to_linear_data(skb, ltdmabuf, len);
+	memcpy(skb->data,(void*)ltdmabuf,len);
 
-	skb_reset_transport_header(skb);
+	skb->h.raw = skb->data;
 
 	stats->rx_packets++;
 	stats->rx_bytes+=skb->len;
@@ -870,6 +870,15 @@ static void set_multicast_list(struct net_device *dev)
 	/* Actually netatalk needs fixing! */
 }
 
+static int ltpc_hard_header (struct sk_buff *skb, struct net_device *dev, 
+	unsigned short type, void *daddr, void *saddr, unsigned len)
+{
+	if(debug & DEBUG_VERBOSE)
+		printk("ltpc_hard_header called for device %s\n",
+			dev->name);
+	return 0;
+}
+
 static int ltpc_poll_counter;
 
 static void ltpc_poll(unsigned long l)
@@ -908,14 +917,13 @@ static int ltpc_xmit(struct sk_buff *skb, struct net_device *dev)
 
 	int i;
 	struct lt_sendlap cbuf;
-	unsigned char *hdr;
 
 	cbuf.command = LT_SENDLAP;
 	cbuf.dnode = skb->data[0];
 	cbuf.laptype = skb->data[2];
 	skb_pull(skb,3);	/* skip past LLAP header */
 	cbuf.length = skb->len;	/* this is host order */
-	skb_reset_transport_header(skb);
+	skb->h.raw=skb->data;
 
 	if(debug & DEBUG_UPPER) {
 		printk("command ");
@@ -924,13 +932,11 @@ static int ltpc_xmit(struct sk_buff *skb, struct net_device *dev)
 		printk("\n");
 	}
 
-	hdr = skb_transport_header(skb);
-	do_write(dev, &cbuf, sizeof(cbuf), hdr, skb->len);
+	do_write(dev,&cbuf,sizeof(cbuf),skb->h.raw,skb->len);
 
 	if(debug & DEBUG_UPPER) {
 		printk("sent %d ddp bytes\n",skb->len);
-		for (i = 0; i < skb->len; i++)
-			printk("%02x ", hdr[i]);
+		for(i=0;i<skb->len;i++) printk("%02x ",skb->h.raw[i]);
 		printk("\n");
 	}
 
@@ -1037,6 +1043,8 @@ struct net_device * __init ltpc_probe(void)
 	if (!dev)
 		goto out;
 
+	SET_MODULE_OWNER(dev);
+
 	/* probe for the I/O port address */
 	
 	if (io != 0x240 && request_region(0x220,8,"ltpc")) {
@@ -1132,6 +1140,7 @@ struct net_device * __init ltpc_probe(void)
 
 	/* Fill in the fields of the device structure with ethernet-generic values. */
 	dev->hard_start_xmit = ltpc_xmit;
+	dev->hard_header = ltpc_hard_header;
 	dev->get_stats = ltpc_get_stats;
 
 	/* add the ltpc-specific things */
@@ -1252,7 +1261,7 @@ module_param(irq, int, 0);
 module_param(dma, int, 0);
 
 
-static int __init ltpc_module_init(void)
+int __init init_module(void)
 {
         if(io == 0)
 		printk(KERN_NOTICE
@@ -1263,7 +1272,6 @@ static int __init ltpc_module_init(void)
 		return PTR_ERR(dev_ltpc);
 	return 0;
 }
-module_init(ltpc_module_init);
 #endif
 
 static void __exit ltpc_cleanup(void)

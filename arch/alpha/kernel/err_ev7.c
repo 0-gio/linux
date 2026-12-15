@@ -7,6 +7,7 @@
  */
 
 #include <linux/init.h>
+#include <linux/pci.h>
 #include <linux/sched.h>
 
 #include <asm/io.h>
@@ -273,7 +274,7 @@ ev7_process_pal_subpacket(struct el_subpacket *header)
 struct el_subpacket_handler ev7_pal_subpacket_handler =
 	SUBPACKET_HANDLER_INIT(EL_CLASS__PAL, ev7_process_pal_subpacket);
 
-void __init
+void
 ev7_register_error_handlers(void)
 {
 	int i;

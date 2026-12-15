@@ -10,9 +10,8 @@
 #ifndef _LINUX_SERIAL_H
 #define _LINUX_SERIAL_H
 
-#include <linux/types.h>
 #ifdef __KERNEL__
-#include <linux/serial_core.h>
+#include <linux/types.h>
 #include <asm/page.h>
 
 /*
@@ -77,14 +76,7 @@ struct serial_struct {
 #define PORT_16654	11
 #define PORT_16850	12
 #define PORT_RSA	13	/* RSA-DV II/S card */
-#define PORT_NS16550A	14
-#define PORT_XSCALE	15
-#define PORT_OHIO   16	/*--- mosty like 16550A ---*/
-#define PORT_UR8   17	/*--- mosty like 16550A ---*/
-#define PORT_DAVINCI   18	/*--- mosty like 16550A ---*/
-#define PORT_PUMA5   19	/*--- mosty like 16550A ---*/
-#define PORT_MAX_8250	19	/* max port ID */
-#define PORT_MAX	19
+#define PORT_MAX	13
 
 #define SERIAL_IO_PORT	0
 #define SERIAL_IO_HUB6	1
@@ -181,25 +173,15 @@ struct serial_icounter_struct {
 	int reserved[9];
 };
 
-/*
- * Serial interface for controlling RS485 settings on chips with suitable
- * support. Set with TIOCSRS485 and get with TIOCGRS485 if supported by your
- * platform. The set function returns the new state, with any unsupported bits
- * reverted appropriately.
- */
-
-struct serial_rs485 {
-	__u32	flags;			/* RS485 feature flags */
-#define SER_RS485_ENABLED		(1 << 0)
-#define SER_RS485_RTS_ON_SEND		(1 << 1)
-#define SER_RS485_RTS_AFTER_SEND	(1 << 2)
-	__u32	delay_rts_before_send;	/* Milliseconds */
-	__u32	padding[6];		/* Memory is cheap, new structs
-					   are a royal PITA .. */
-};
 
 #ifdef __KERNEL__
 #include <linux/compiler.h>
+
+/* Allow architectures to override entries in serial8250_ports[] at run time: */
+struct uart_port;	/* forward declaration */
+extern int early_serial_setup(struct uart_port *port);
+extern int early_serial_console_init(char *options);
+extern int serial8250_start_console(struct uart_port *port, char *options);
 
 #endif /* __KERNEL__ */
 #endif /* _LINUX_SERIAL_H */

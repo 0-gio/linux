@@ -12,18 +12,18 @@
  * This file contains the default configuration of ISS.
  */
 
-#ifndef _XTENSA_PLATFORM_ISS_HARDWARE_H
-#define _XTENSA_PLATFORM_ISS_HARDWARE_H
+#ifndef __ASM_XTENSA_ISS_HARDWARE
+#define __ASM_XTENSA_ISS_HARDWARE
 
 /*
  * Memory configuration.
  */
 
-#define PLATFORM_DEFAULT_MEM_START	0x00000000
-#define PLATFORM_DEFAULT_MEM_SIZE	0x08000000
+#define PLATFORM_DEFAULT_MEM_START XSHAL_RAM_PADDR
+#define PLATFORM_DEFAULT_MEM_SIZE XSHAL_RAM_VSIZE
 
 /*
  * Interrupt configuration.
  */
 
-#endif /* _XTENSA_PLATFORM_ISS_HARDWARE_H */
+#endif /* __ASM_XTENSA_ISS_HARDWARE */

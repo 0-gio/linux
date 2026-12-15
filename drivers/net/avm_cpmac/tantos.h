@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -91,35 +91,16 @@ typedef struct {
 } tantos_ports_struct;
 extern tantos_ports_struct *tantos_ports;
 
-/*--- typedef struct { ---*/
-    /*--- struct { ---*/
-        /*--- unsigned short VID : 12; ---*/
-        /*--- unsigned short VP  :  3; ---*/
-        /*--- unsigned short VV  :  1; ---*/
-    /*--- } VFL; ---*/
-    /*--- struct { ---*/
-        /*--- unsigned short M   : 7; ---*/
-        /*--- unsigned short TM  : 7; ---*/
-        /*--- unsigned short FID : 2; ---*/
-    /*--- } VFH; ---*/
-/*--- } tantos_vlan_filter; ---*/
-
 typedef struct {
-    union {
-        struct {
-            unsigned short VID : 12;
-            unsigned short VP  :  3;
-            unsigned short VV  :  1;
-        } Bits;
-        unsigned short Register;
+    struct {
+        unsigned short VID : 12;
+        unsigned short VP  :  3;
+        unsigned short VV  :  1;
     } VFL;
-    union {
-        struct {
-            unsigned short M   : 7;
-            unsigned short TM  : 7;
-            unsigned short FID : 2;
-        } Bits;
-        unsigned short Register;
+    struct {
+        unsigned short M   : 7;
+        unsigned short TM  : 7;
+        unsigned short FID : 2;
     } VFH;
 } tantos_vlan_filter;
 

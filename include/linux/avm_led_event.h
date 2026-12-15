@@ -1,4 +1,4 @@
-/*** LED-Events Version 2.4 ***/
+/*** LED-Events Version 2.3 ***/
 
 #ifndef _avm_led_event_h_
 #define _avm_led_event_h_
@@ -123,8 +123,6 @@ enum _led_event {
 	event_wps_timeout = 165,
 	event_wps_success = 166,
 	event_wps_done = 167,
-	event_wlan_rssi_disconnected = 169,
-	event_wlan_rssi_level = 170,
 	event_wireless_stick_and_surf_start = 173,
 	event_wireless_stick_and_surf_error = 174,
 	event_wireless_stick_and_surf_timeout = 175,
@@ -159,6 +157,9 @@ enum _led_event {
 	event_dsl_nicht_verbunden = 236,
 	event_power_on = 230,
 	event_power_off = 231,
+	event_device_init_start = 247,
+	event_device_init_end = 248,
+	event_device_reset = 249,
 	event_lan1_active = 238,
 	event_lan1_inactive = 239,
 	event_lan2_active = 240,
@@ -167,10 +168,6 @@ enum _led_event {
 	event_lan3_inactive = 243,
 	event_lan4_active = 244,
 	event_lan4_inactive = 245,
-	event_device_init_start = 247,
-	event_device_init_end = 248,
-	event_device_reset = 249,
-	event_device_factory_defaults = 250,
 	event_switch_info_to_silence = 251,
 	event_switch_info_to_tam_mwi = 252,
 	event_switch_info_to_fax_mwi = 253,
@@ -201,8 +198,6 @@ enum _led_event {
 	event_temperature_warning_level1 = 291,
 	event_temperature_warning_level2 = 292,
 	event_temperature_warning_reboot = 293,
-	event_display_suspend = 295,
-	event_display_wakeup = 296,
 	event_festnetz_led_enable = 300,
 	event_festnetz_led_disable = 301,
 	event_dect_led_enable = 302,
@@ -225,69 +220,7 @@ int led_event_with_event(enum _led_event event, unsigned int param_len, void *pa
 
 
 #ifdef __KERNEL__
-/*------------------------------------------------------------------------------------------*\
- * KONTROLLE FÜR EVENT-GESTEUERTE LEDs
-\*------------------------------------------------------------------------------------------*/
-#include "linux/errno.h"
 extern int (*led_event_action)(int version, enum _led_event event, unsigned int value);
-
-
-/*------------------------------------------------------------------------------------------*\
- * KONTROLLE FÜR EXTERN GESTEUERTE LEDs
-\*------------------------------------------------------------------------------------------*/
-enum _led_action {
-    led_ext_enable,
-    led_ext_disable,
-    led_ext_on,
-    led_ext_off,
-    led_ext_error
-};
-
-enum _led_groups {
-    led_cpu_gpio_leds  = 0,
-    led_cpu_shift_leds = 1,
-    led_wlan_leds      = 2,
-    led_lan_leds       = 3,
-    led_dsl_leds       = 4,
-    led_dect_leds      = 5,
-    led_usb_leds       = 6,
-};
-
-typedef void (*led_callback_t)(enum _led_groups group_id, unsigned int led_id, enum _led_action action);
-typedef int (*led_action_t)(unsigned int led_id, enum _led_action action, led_callback_t callback_func);
-
-int __led_register_external(enum _led_groups group_id, led_action_t action_func) __attribute__ ((weak));
-void __led_release_external(enum _led_groups group_id) __attribute__ ((weak));
-
-/*------------------------------------------------------------------------------------------*\
- * Registriert zur group_id eine entsprechende Action-Funktion und gibt 0 bei Erfolg zurück
- * Die Action-Funktion muss im Interrupt-Kontext aufrufbar sein und sollte größere Aktionen
- * asynchron ausführen. 
- * Parameter der Action Funktion sind:
- *   - ĺed_id        => 0..99
- *   - action        => led_ext_enable/led_ext_disable ermöglichen eine De/Initialisierung der 
- *                      LED-Ansteuerung; led_ext_error braucht hier nicht behandelt werden
- *   - callback_func => falls die Aktion asychron ausgeführt wird, soll callback_func()
- *                      anschließen daufgerufen werden (im Fehlerfall mit action = led_ext_error)
- *                      callback_func kann auch ein NULL-Pointer sein
- *   Erwartete Rückgabewerte der Funktion sind
- *     0       Aktion wurde gleich ausgeführt
- *     -EBUSY  Aktion wird asynchron ausgeführt und später per Aufruf von callback_func quittiert
- *     -EIO    Aktion ist fehlgeschlagen (z.B. ungültige led_id)
- * 
-\*------------------------------------------------------------------------------------------*/
-static inline int led_register_external(enum _led_groups group_id, led_action_t action_func) {
-    if(&__led_register_external)
-        return __led_register_external(group_id, action_func);
-    return -ENODEV;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static inline void led_release_external(enum _led_groups group_id) {
-    if(&__led_release_external)
-        __led_release_external(group_id);
-}
 #endif /*--- #ifdef __KERNEL__ ---*/
 
 

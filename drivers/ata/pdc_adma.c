@@ -39,26 +39,22 @@
 #include <linux/blkdev.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
+#include <linux/sched.h>
 #include <linux/device.h>
 #include <scsi/scsi_host.h>
+#include <asm/io.h>
 #include <linux/libata.h>
 
 #define DRV_NAME	"pdc_adma"
-#define DRV_VERSION	"1.0"
+#define DRV_VERSION	"0.04"
 
 /* macro to calculate base address for ATA regs */
-#define ADMA_ATA_REGS(base, port_no)	((base) + ((port_no) * 0x40))
+#define ADMA_ATA_REGS(base,port_no)	((base) + ((port_no) * 0x40))
 
 /* macro to calculate base address for ADMA regs */
-#define ADMA_REGS(base, port_no)	((base) + 0x80 + ((port_no) * 0x20))
-
-/* macro to obtain addresses from ata_port */
-#define ADMA_PORT_REGS(ap) \
-	ADMA_REGS((ap)->host->iomap[ADMA_MMIO_BAR], ap->port_no)
+#define ADMA_REGS(base,port_no)	((base) + 0x80 + ((port_no) * 0x20))
 
 enum {
-	ADMA_MMIO_BAR		= 4,
-
 	ADMA_PORTS		= 2,
 	ADMA_CPB_BYTES		= 40,
 	ADMA_PRD_BYTES		= LIBATA_MAX_PRD * 16,
@@ -92,8 +88,6 @@ enum {
 
 	/* CPB bits */
 	cDONE			= (1 << 0),
-	cATERR			= (1 << 3),
-
 	cVLD			= (1 << 0),
 	cDAT			= (1 << 2),
 	cIEN			= (1 << 3),
@@ -128,46 +122,70 @@ struct adma_port_priv {
 	adma_state_t		state;
 };
 
-static int adma_ata_init_one(struct pci_dev *pdev,
+static int adma_ata_init_one (struct pci_dev *pdev,
 				const struct pci_device_id *ent);
+static irqreturn_t adma_intr (int irq, void *dev_instance);
 static int adma_port_start(struct ata_port *ap);
+static void adma_host_stop(struct ata_host *host);
 static void adma_port_stop(struct ata_port *ap);
+static void adma_phy_reset(struct ata_port *ap);
 static void adma_qc_prep(struct ata_queued_cmd *qc);
 static unsigned int adma_qc_issue(struct ata_queued_cmd *qc);
 static int adma_check_atapi_dma(struct ata_queued_cmd *qc);
-static void adma_freeze(struct ata_port *ap);
-static void adma_thaw(struct ata_port *ap);
-static int adma_prereset(struct ata_link *link, unsigned long deadline);
+static void adma_bmdma_stop(struct ata_queued_cmd *qc);
+static u8 adma_bmdma_status(struct ata_port *ap);
+static void adma_irq_clear(struct ata_port *ap);
+static void adma_eng_timeout(struct ata_port *ap);
 
 static struct scsi_host_template adma_ata_sht = {
-	ATA_BASE_SHT(DRV_NAME),
+	.module			= THIS_MODULE,
+	.name			= DRV_NAME,
+	.ioctl			= ata_scsi_ioctl,
+	.queuecommand		= ata_scsi_queuecmd,
+	.can_queue		= ATA_DEF_QUEUE,
+	.this_id		= ATA_SHT_THIS_ID,
 	.sg_tablesize		= LIBATA_MAX_PRD,
+	.cmd_per_lun		= ATA_SHT_CMD_PER_LUN,
+	.emulated		= ATA_SHT_EMULATED,
+	.use_clustering		= ENABLE_CLUSTERING,
+	.proc_name		= DRV_NAME,
 	.dma_boundary		= ADMA_DMA_BOUNDARY,
+	.slave_configure	= ata_scsi_slave_config,
+	.slave_destroy		= ata_scsi_slave_destroy,
+	.bios_param		= ata_std_bios_param,
 };
 
-static struct ata_port_operations adma_ata_ops = {
-	.inherits		= &ata_sff_port_ops,
-
+static const struct ata_port_operations adma_ata_ops = {
+	.port_disable		= ata_port_disable,
+	.tf_load		= ata_tf_load,
+	.tf_read		= ata_tf_read,
+	.check_status		= ata_check_status,
 	.check_atapi_dma	= adma_check_atapi_dma,
+	.exec_command		= ata_exec_command,
+	.dev_select		= ata_std_dev_select,
+	.phy_reset		= adma_phy_reset,
 	.qc_prep		= adma_qc_prep,
 	.qc_issue		= adma_qc_issue,
-
-	.freeze			= adma_freeze,
-	.thaw			= adma_thaw,
-	.prereset		= adma_prereset,
-
+	.eng_timeout		= adma_eng_timeout,
+	.data_xfer		= ata_mmio_data_xfer,
+	.irq_handler		= adma_intr,
+	.irq_clear		= adma_irq_clear,
 	.port_start		= adma_port_start,
 	.port_stop		= adma_port_stop,
+	.host_stop		= adma_host_stop,
+	.bmdma_stop		= adma_bmdma_stop,
+	.bmdma_status		= adma_bmdma_status,
 };
 
 static struct ata_port_info adma_port_info[] = {
 	/* board_1841_idx */
 	{
-		.flags		= ATA_FLAG_SLAVE_POSS |
+		.sht		= &adma_ata_sht,
+		.flags		= ATA_FLAG_SLAVE_POSS | ATA_FLAG_SRST |
 				  ATA_FLAG_NO_LEGACY | ATA_FLAG_MMIO |
 				  ATA_FLAG_PIO_POLLING,
 		.pio_mask	= 0x10, /* pio4 */
-		.udma_mask	= ATA_UDMA4,
+		.udma_mask	= 0x1f, /* udma0-4 */
 		.port_ops	= &adma_ata_ops,
 	},
 };
@@ -190,10 +208,23 @@ static int adma_check_atapi_dma(struct ata_queued_cmd *qc)
 	return 1;	/* ATAPI DMA not yet supported */
 }
 
-static void adma_reset_engine(struct ata_port *ap)
+static void adma_bmdma_stop(struct ata_queued_cmd *qc)
 {
-	void __iomem *chan = ADMA_PORT_REGS(ap);
+	/* nothing */
+}
 
+static u8 adma_bmdma_status(struct ata_port *ap)
+{
+	return 0;
+}
+
+static void adma_irq_clear(struct ata_port *ap)
+{
+	/* nothing */
+}
+
+static void adma_reset_engine(void __iomem *chan)
+{
 	/* reset ADMA to idle state */
 	writew(aPIOMD4 | aNIEN | aRSTADM, chan + ADMA_CONTROL);
 	udelay(2);
@@ -204,14 +235,15 @@ static void adma_reset_engine(struct ata_port *ap)
 static void adma_reinit_engine(struct ata_port *ap)
 {
 	struct adma_port_priv *pp = ap->private_data;
-	void __iomem *chan = ADMA_PORT_REGS(ap);
+	void __iomem *mmio_base = ap->host->mmio_base;
+	void __iomem *chan = ADMA_REGS(mmio_base, ap->port_no);
 
 	/* mask/clear ATA interrupts */
-	writeb(ATA_NIEN, ap->ioaddr.ctl_addr);
-	ata_sff_check_status(ap);
+	writeb(ATA_NIEN, (void __iomem *)ap->ioaddr.ctl_addr);
+	ata_check_status(ap);
 
 	/* reset the ADMA engine */
-	adma_reset_engine(ap);
+	adma_reset_engine(chan);
 
 	/* set in-FIFO threshold to 0x100 */
 	writew(0x100, chan + ADMA_FIFO_IN);
@@ -231,42 +263,30 @@ static void adma_reinit_engine(struct ata_port *ap)
 
 static inline void adma_enter_reg_mode(struct ata_port *ap)
 {
-	void __iomem *chan = ADMA_PORT_REGS(ap);
+	void __iomem *chan = ADMA_REGS(ap->host->mmio_base, ap->port_no);
 
 	writew(aPIOMD4, chan + ADMA_CONTROL);
 	readb(chan + ADMA_STATUS);	/* flush */
 }
 
-static void adma_freeze(struct ata_port *ap)
+static void adma_phy_reset(struct ata_port *ap)
 {
-	void __iomem *chan = ADMA_PORT_REGS(ap);
+	struct adma_port_priv *pp = ap->private_data;
 
-	/* mask/clear ATA interrupts */
-	writeb(ATA_NIEN, ap->ioaddr.ctl_addr);
-	ata_sff_check_status(ap);
-
-	/* reset ADMA to idle state */
-	writew(aPIOMD4 | aNIEN | aRSTADM, chan + ADMA_CONTROL);
-	udelay(2);
-	writew(aPIOMD4 | aNIEN, chan + ADMA_CONTROL);
-	udelay(2);
-}
-
-static void adma_thaw(struct ata_port *ap)
-{
+	pp->state = adma_state_idle;
 	adma_reinit_engine(ap);
+	ata_port_probe(ap);
+	ata_bus_reset(ap);
 }
 
-static int adma_prereset(struct ata_link *link, unsigned long deadline)
+static void adma_eng_timeout(struct ata_port *ap)
 {
-	struct ata_port *ap = link->ap;
 	struct adma_port_priv *pp = ap->private_data;
 
 	if (pp->state != adma_state_idle) /* healthy paranoia */
 		pp->state = adma_state_mmio;
 	adma_reinit_engine(ap);
-
-	return ata_sff_prereset(link, deadline);
+	ata_eng_timeout(ap);
 }
 
 static int adma_fill_sg(struct ata_queued_cmd *qc)
@@ -274,12 +294,11 @@ static int adma_fill_sg(struct ata_queued_cmd *qc)
 	struct scatterlist *sg;
 	struct ata_port *ap = qc->ap;
 	struct adma_port_priv *pp = ap->private_data;
-	u8  *buf = pp->pkt, *last_buf = NULL;
+	u8  *buf = pp->pkt;
 	int i = (2 + buf[3]) * 8;
 	u8 pFLAGS = pORD | ((qc->tf.flags & ATA_TFLAG_WRITE) ? pDIRO : 0);
-	unsigned int si;
 
-	for_each_sg(qc->sg, sg, qc->n_elem, si) {
+	ata_for_each_sg(sg, qc) {
 		u32 addr;
 		u32 len;
 
@@ -291,23 +310,20 @@ static int adma_fill_sg(struct ata_queued_cmd *qc)
 		*(__le32 *)(buf + i) = cpu_to_le32(len);
 		i += 4;
 
-		last_buf = &buf[i];
+		if (ata_sg_is_last(sg, qc))
+			pFLAGS |= pEND;
 		buf[i++] = pFLAGS;
 		buf[i++] = qc->dev->dma_mode & 0xf;
 		buf[i++] = 0;	/* pPKLW */
 		buf[i++] = 0;	/* reserved */
 
-		*(__le32 *)(buf + i) =
-			(pFLAGS & pEND) ? 0 : cpu_to_le32(pp->pkt_dma + i + 4);
+		*(__le32 *)(buf + i)
+			= (pFLAGS & pEND) ? 0 : cpu_to_le32(pp->pkt_dma + i + 4);
 		i += 4;
 
 		VPRINTK("PRD[%u] = (0x%lX, 0x%X)\n", i/4,
 					(unsigned long)addr, len);
 	}
-
-	if (likely(last_buf))
-		*last_buf |= pEND;
-
 	return i;
 }
 
@@ -322,7 +338,7 @@ static void adma_qc_prep(struct ata_queued_cmd *qc)
 
 	adma_enter_reg_mode(qc->ap);
 	if (qc->tf.protocol != ATA_PROT_DMA) {
-		ata_sff_qc_prep(qc);
+		ata_qc_prep(qc);
 		return;
 	}
 
@@ -394,7 +410,7 @@ static void adma_qc_prep(struct ata_queued_cmd *qc)
 static inline void adma_packet_start(struct ata_queued_cmd *qc)
 {
 	struct ata_port *ap = qc->ap;
-	void __iomem *chan = ADMA_PORT_REGS(ap);
+	void __iomem *chan = ADMA_REGS(ap->host->mmio_base, ap->port_no);
 
 	VPRINTK("ENTER, ap %p\n", ap);
 
@@ -412,7 +428,7 @@ static unsigned int adma_qc_issue(struct ata_queued_cmd *qc)
 		adma_packet_start(qc);
 		return 0;
 
-	case ATAPI_PROT_DMA:
+	case ATA_PROT_ATAPI_DMA:
 		BUG();
 		break;
 
@@ -421,18 +437,19 @@ static unsigned int adma_qc_issue(struct ata_queued_cmd *qc)
 	}
 
 	pp->state = adma_state_mmio;
-	return ata_sff_qc_issue(qc);
+	return ata_qc_issue_prot(qc);
 }
 
 static inline unsigned int adma_intr_pkt(struct ata_host *host)
 {
 	unsigned int handled = 0, port_no;
+	u8 __iomem *mmio_base = host->mmio_base;
 
 	for (port_no = 0; port_no < host->n_ports; ++port_no) {
 		struct ata_port *ap = host->ports[port_no];
 		struct adma_port_priv *pp;
 		struct ata_queued_cmd *qc;
-		void __iomem *chan = ADMA_PORT_REGS(ap);
+		void __iomem *chan = ADMA_REGS(mmio_base, port_no);
 		u8 status = readb(chan + ADMA_STATUS);
 
 		if (status == 0)
@@ -444,33 +461,14 @@ static inline unsigned int adma_intr_pkt(struct ata_host *host)
 		pp = ap->private_data;
 		if (!pp || pp->state != adma_state_pkt)
 			continue;
-		qc = ata_qc_from_tag(ap, ap->link.active_tag);
+		qc = ata_qc_from_tag(ap, ap->active_tag);
 		if (qc && (!(qc->tf.flags & ATA_TFLAG_POLLING))) {
-			if (status & aPERR)
-				qc->err_mask |= AC_ERR_HOST_BUS;
-			else if ((status & (aPSD | aUIRQ)))
+			if ((status & (aPERR | aPSD | aUIRQ)))
 				qc->err_mask |= AC_ERR_OTHER;
-
-			if (pp->pkt[0] & cATERR)
-				qc->err_mask |= AC_ERR_DEV;
 			else if (pp->pkt[0] != cDONE)
 				qc->err_mask |= AC_ERR_OTHER;
 
-			if (!qc->err_mask)
-				ata_qc_complete(qc);
-			else {
-				struct ata_eh_info *ehi = &ap->link.eh_info;
-				ata_ehi_clear_desc(ehi);
-				ata_ehi_push_desc(ehi,
-					"ADMA-status 0x%02X", status);
-				ata_ehi_push_desc(ehi,
-					"pkt[0] 0x%02X", pp->pkt[0]);
-
-				if (qc->err_mask == AC_ERR_DEV)
-					ata_port_abort(ap);
-				else
-					ata_port_freeze(ap);
-			}
+			ata_qc_complete(qc);
 		}
 	}
 	return handled;
@@ -488,33 +486,20 @@ static inline unsigned int adma_intr_mmio(struct ata_host *host)
 			struct adma_port_priv *pp = ap->private_data;
 			if (!pp || pp->state != adma_state_mmio)
 				continue;
-			qc = ata_qc_from_tag(ap, ap->link.active_tag);
+			qc = ata_qc_from_tag(ap, ap->active_tag);
 			if (qc && (!(qc->tf.flags & ATA_TFLAG_POLLING))) {
 
 				/* check main status, clearing INTRQ */
-				u8 status = ata_sff_check_status(ap);
+				u8 status = ata_check_status(ap);
 				if ((status & ATA_BUSY))
 					continue;
 				DPRINTK("ata%u: protocol %d (dev_stat 0x%X)\n",
-					ap->print_id, qc->tf.protocol, status);
+					ap->id, qc->tf.protocol, status);
 
 				/* complete taskfile transaction */
 				pp->state = adma_state_idle;
 				qc->err_mask |= ac_err_mask(status);
-				if (!qc->err_mask)
-					ata_qc_complete(qc);
-				else {
-					struct ata_eh_info *ehi =
-						&ap->link.eh_info;
-					ata_ehi_clear_desc(ehi);
-					ata_ehi_push_desc(ehi,
-						"status 0x%02X", status);
-
-					if (qc->err_mask == AC_ERR_DEV)
-						ata_port_abort(ap);
-					else
-						ata_port_freeze(ap);
-				}
+				ata_qc_complete(qc);
 				handled = 1;
 			}
 		}
@@ -538,7 +523,7 @@ static irqreturn_t adma_intr(int irq, void *dev_instance)
 	return IRQ_RETVAL(handled);
 }
 
-static void adma_ata_setup_port(struct ata_ioports *port, void __iomem *base)
+static void adma_ata_setup_port(struct ata_ioports *port, unsigned long base)
 {
 	port->cmd_addr		=
 	port->data_addr		= base + 0x000;
@@ -565,40 +550,72 @@ static int adma_port_start(struct ata_port *ap)
 	if (rc)
 		return rc;
 	adma_enter_reg_mode(ap);
-	pp = devm_kzalloc(dev, sizeof(*pp), GFP_KERNEL);
+	rc = -ENOMEM;
+	pp = kcalloc(1, sizeof(*pp), GFP_KERNEL);
 	if (!pp)
-		return -ENOMEM;
-	pp->pkt = dmam_alloc_coherent(dev, ADMA_PKT_BYTES, &pp->pkt_dma,
-				      GFP_KERNEL);
+		goto err_out;
+	pp->pkt = dma_alloc_coherent(dev, ADMA_PKT_BYTES, &pp->pkt_dma,
+								GFP_KERNEL);
 	if (!pp->pkt)
-		return -ENOMEM;
+		goto err_out_kfree;
 	/* paranoia? */
 	if ((pp->pkt_dma & 7) != 0) {
-		printk(KERN_ERR "bad alignment for pp->pkt_dma: %08x\n",
+		printk("bad alignment for pp->pkt_dma: %08x\n",
 						(u32)pp->pkt_dma);
-		return -ENOMEM;
+		dma_free_coherent(dev, ADMA_PKT_BYTES,
+						pp->pkt, pp->pkt_dma);
+		goto err_out_kfree;
 	}
 	memset(pp->pkt, 0, ADMA_PKT_BYTES);
 	ap->private_data = pp;
 	adma_reinit_engine(ap);
 	return 0;
+
+err_out_kfree:
+	kfree(pp);
+err_out:
+	ata_port_stop(ap);
+	return rc;
 }
 
 static void adma_port_stop(struct ata_port *ap)
 {
-	adma_reset_engine(ap);
+	struct device *dev = ap->host->dev;
+	struct adma_port_priv *pp = ap->private_data;
+
+	adma_reset_engine(ADMA_REGS(ap->host->mmio_base, ap->port_no));
+	if (pp != NULL) {
+		ap->private_data = NULL;
+		if (pp->pkt != NULL)
+			dma_free_coherent(dev, ADMA_PKT_BYTES,
+					pp->pkt, pp->pkt_dma);
+		kfree(pp);
+	}
+	ata_port_stop(ap);
 }
 
-static void adma_host_init(struct ata_host *host, unsigned int chip_id)
+static void adma_host_stop(struct ata_host *host)
 {
 	unsigned int port_no;
 
+	for (port_no = 0; port_no < ADMA_PORTS; ++port_no)
+		adma_reset_engine(ADMA_REGS(host->mmio_base, port_no));
+
+	ata_pci_host_stop(host);
+}
+
+static void adma_host_init(unsigned int chip_id,
+				struct ata_probe_ent *probe_ent)
+{
+	unsigned int port_no;
+	void __iomem *mmio_base = probe_ent->mmio_base;
+
 	/* enable/lock aGO operation */
-	writeb(7, host->iomap[ADMA_MMIO_BAR] + ADMA_MODE_LOCK);
+	writeb(7, mmio_base + ADMA_MODE_LOCK);
 
 	/* reset the ADMA logic */
 	for (port_no = 0; port_no < ADMA_PORTS; ++port_no)
-		adma_reset_engine(host->ports[port_no]);
+		adma_reset_engine(ADMA_REGS(mmio_base, port_no));
 }
 
 static int adma_set_dma_masks(struct pci_dev *pdev, void __iomem *mmio_base)
@@ -621,58 +638,84 @@ static int adma_set_dma_masks(struct pci_dev *pdev, void __iomem *mmio_base)
 }
 
 static int adma_ata_init_one(struct pci_dev *pdev,
-			     const struct pci_device_id *ent)
+				const struct pci_device_id *ent)
 {
 	static int printed_version;
-	unsigned int board_idx = (unsigned int) ent->driver_data;
-	const struct ata_port_info *ppi[] = { &adma_port_info[board_idx], NULL };
-	struct ata_host *host;
+	struct ata_probe_ent *probe_ent = NULL;
 	void __iomem *mmio_base;
+	unsigned int board_idx = (unsigned int) ent->driver_data;
 	int rc, port_no;
 
 	if (!printed_version++)
 		dev_printk(KERN_DEBUG, &pdev->dev, "version " DRV_VERSION "\n");
 
-	/* alloc host */
-	host = ata_host_alloc_pinfo(&pdev->dev, ppi, ADMA_PORTS);
-	if (!host)
-		return -ENOMEM;
-
-	/* acquire resources and fill host */
-	rc = pcim_enable_device(pdev);
+	rc = pci_enable_device(pdev);
 	if (rc)
 		return rc;
 
-	if ((pci_resource_flags(pdev, 4) & IORESOURCE_MEM) == 0)
-		return -ENODEV;
-
-	rc = pcim_iomap_regions(pdev, 1 << ADMA_MMIO_BAR, DRV_NAME);
+	rc = pci_request_regions(pdev, DRV_NAME);
 	if (rc)
-		return rc;
-	host->iomap = pcim_iomap_table(pdev);
-	mmio_base = host->iomap[ADMA_MMIO_BAR];
+		goto err_out;
+
+	if ((pci_resource_flags(pdev, 4) & IORESOURCE_MEM) == 0) {
+		rc = -ENODEV;
+		goto err_out_regions;
+	}
+
+	mmio_base = pci_iomap(pdev, 4, 0);
+	if (mmio_base == NULL) {
+		rc = -ENOMEM;
+		goto err_out_regions;
+	}
 
 	rc = adma_set_dma_masks(pdev, mmio_base);
 	if (rc)
-		return rc;
+		goto err_out_iounmap;
 
-	for (port_no = 0; port_no < ADMA_PORTS; ++port_no) {
-		struct ata_port *ap = host->ports[port_no];
-		void __iomem *port_base = ADMA_ATA_REGS(mmio_base, port_no);
-		unsigned int offset = port_base - mmio_base;
-
-		adma_ata_setup_port(&ap->ioaddr, port_base);
-
-		ata_port_pbar_desc(ap, ADMA_MMIO_BAR, -1, "mmio");
-		ata_port_pbar_desc(ap, ADMA_MMIO_BAR, offset, "port");
+	probe_ent = kcalloc(1, sizeof(*probe_ent), GFP_KERNEL);
+	if (probe_ent == NULL) {
+		rc = -ENOMEM;
+		goto err_out_iounmap;
 	}
 
-	/* initialize adapter */
-	adma_host_init(host, board_idx);
+	probe_ent->dev = pci_dev_to_dev(pdev);
+	INIT_LIST_HEAD(&probe_ent->node);
+
+	probe_ent->sht		= adma_port_info[board_idx].sht;
+	probe_ent->port_flags	= adma_port_info[board_idx].flags;
+	probe_ent->pio_mask	= adma_port_info[board_idx].pio_mask;
+	probe_ent->mwdma_mask	= adma_port_info[board_idx].mwdma_mask;
+	probe_ent->udma_mask	= adma_port_info[board_idx].udma_mask;
+	probe_ent->port_ops	= adma_port_info[board_idx].port_ops;
+
+	probe_ent->irq		= pdev->irq;
+	probe_ent->irq_flags	= IRQF_SHARED;
+	probe_ent->mmio_base	= mmio_base;
+	probe_ent->n_ports	= ADMA_PORTS;
+
+	for (port_no = 0; port_no < probe_ent->n_ports; ++port_no) {
+		adma_ata_setup_port(&probe_ent->port[port_no],
+			ADMA_ATA_REGS((unsigned long)mmio_base, port_no));
+	}
 
 	pci_set_master(pdev);
-	return ata_host_activate(host, pdev->irq, adma_intr, IRQF_SHARED,
-				 &adma_ata_sht);
+
+	/* initialize adapter */
+	adma_host_init(board_idx, probe_ent);
+
+	rc = ata_device_add(probe_ent);
+	kfree(probe_ent);
+	if (rc != ADMA_PORTS)
+		goto err_out_iounmap;
+	return 0;
+
+err_out_iounmap:
+	pci_iounmap(pdev, mmio_base);
+err_out_regions:
+	pci_release_regions(pdev);
+err_out:
+	pci_disable_device(pdev);
+	return rc;
 }
 
 static int __init adma_ata_init(void)

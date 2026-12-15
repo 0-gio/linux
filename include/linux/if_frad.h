@@ -137,7 +137,7 @@ struct frhdr
 
    unsigned char  NLPID;
    unsigned char  OUI[3];
-   __be16 PID;
+   unsigned short PID;
 
 #define IP_NLPID pad 
 } __attribute__((packed));

@@ -22,8 +22,7 @@ enum cache_type {
 	CACHE_TYPE_UNIFIED,
 };
 
-static int __uses_jump_to_uncached cache_seq_show(struct seq_file *file,
-						  void *iter)
+static int cache_seq_show(struct seq_file *file, void *iter)
 {
 	unsigned int cache_type = (unsigned int)file->private;
 	struct cache_info *cache;
@@ -35,11 +34,11 @@ static int __uses_jump_to_uncached cache_seq_show(struct seq_file *file,
 	 * Go uncached immediately so we don't skew the results any
 	 * more than we already are..
 	 */
-	jump_to_uncached();
+	jump_to_P2();
 
 	ccr = ctrl_inl(CCR);
 	if ((ccr & CCR_CACHE_ENABLE) == 0) {
-		back_to_cached();
+		back_to_P1();
 
 		seq_printf(file, "disabled\n");
 		return 0;
@@ -47,10 +46,10 @@ static int __uses_jump_to_uncached cache_seq_show(struct seq_file *file,
 
 	if (cache_type == CACHE_TYPE_DCACHE) {
 		base = CACHE_OC_ADDRESS_ARRAY;
-		cache = &current_cpu_data.dcache;
+		cache = &cpu_data->dcache;
 	} else {
 		base = CACHE_IC_ADDRESS_ARRAY;
-		cache = &current_cpu_data.icache;
+		cache = &cpu_data->icache;
 	}
 
 	/*
@@ -105,7 +104,7 @@ static int __uses_jump_to_uncached cache_seq_show(struct seq_file *file,
 		addrstart += cache->way_incr;
 	}
 
-	back_to_cached();
+	back_to_P1();
 
 	return 0;
 }
@@ -115,33 +114,27 @@ static int cache_debugfs_open(struct inode *inode, struct file *file)
 	return single_open(file, cache_seq_show, inode->i_private);
 }
 
-static const struct file_operations cache_debugfs_fops = {
+static struct file_operations cache_debugfs_fops = {
 	.owner		= THIS_MODULE,
 	.open		= cache_debugfs_open,
 	.read		= seq_read,
 	.llseek		= seq_lseek,
-	.release	= single_release,
+	.release	= seq_release,
 };
 
 static int __init cache_debugfs_init(void)
 {
 	struct dentry *dcache_dentry, *icache_dentry;
 
-	dcache_dentry = debugfs_create_file("dcache", S_IRUSR, sh_debugfs_root,
+	dcache_dentry = debugfs_create_file("dcache", S_IRUSR, NULL,
 					    (unsigned int *)CACHE_TYPE_DCACHE,
 					    &cache_debugfs_fops);
-	if (!dcache_dentry)
-		return -ENOMEM;
 	if (IS_ERR(dcache_dentry))
 		return PTR_ERR(dcache_dentry);
 
-	icache_dentry = debugfs_create_file("icache", S_IRUSR, sh_debugfs_root,
+	icache_dentry = debugfs_create_file("icache", S_IRUSR, NULL,
 					    (unsigned int *)CACHE_TYPE_ICACHE,
 					    &cache_debugfs_fops);
-	if (!icache_dentry) {
-		debugfs_remove(dcache_dentry);
-		return -ENOMEM;
-	}
 	if (IS_ERR(icache_dentry)) {
 		debugfs_remove(dcache_dentry);
 		return PTR_ERR(icache_dentry);

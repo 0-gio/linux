@@ -1,30 +1,24 @@
 /*
  * Copyright (C) 2003 Sistina Software
- * Copyright (C) 2006 Red Hat GmbH
  *
  * This file is released under the GPL.
  */
 
-#include <linux/device-mapper.h>
+#include "dm-io.h"
 
 #include <linux/bio.h>
 #include <linux/mempool.h>
 #include <linux/module.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
-#include <linux/dm-io.h>
 
-struct dm_io_client {
-	mempool_t *pool;
-	struct bio_set *bios;
-};
+static struct bio_set *_bios;
 
 /* FIXME: can we shrink this ? */
 struct io {
-	unsigned long error_bits;
+	unsigned long error;
 	atomic_t count;
 	struct task_struct *sleeper;
-	struct dm_io_client *client;
 	io_notify_fn callback;
 	void *context;
 };
@@ -32,58 +26,63 @@ struct io {
 /*
  * io contexts are only dynamically allocated for asynchronous
  * io.  Since async io is likely to be the majority of io we'll
- * have the same number of io contexts as bios! (FIXME: must reduce this).
+ * have the same number of io contexts as buffer heads ! (FIXME:
+ * must reduce this).
  */
+static unsigned _num_ios;
+static mempool_t *_io_pool;
 
 static unsigned int pages_to_ios(unsigned int pages)
 {
 	return 4 * pages;	/* too many ? */
 }
 
-/*
- * Create a client with mempool and bioset.
- */
-struct dm_io_client *dm_io_client_create(unsigned num_pages)
+static int resize_pool(unsigned int new_ios)
 {
-	unsigned ios = pages_to_ios(num_pages);
-	struct dm_io_client *client;
+	int r = 0;
 
-	client = kmalloc(sizeof(*client), GFP_KERNEL);
-	if (!client)
-		return ERR_PTR(-ENOMEM);
+	if (_io_pool) {
+		if (new_ios == 0) {
+			/* free off the pool */
+			mempool_destroy(_io_pool);
+			_io_pool = NULL;
+			bioset_free(_bios);
 
-	client->pool = mempool_create_kmalloc_pool(ios, sizeof(struct io));
-	if (!client->pool)
-		goto bad;
+		} else {
+			/* resize the pool */
+			r = mempool_resize(_io_pool, new_ios, GFP_KERNEL);
+		}
 
-	client->bios = bioset_create(16, 16);
-	if (!client->bios)
-		goto bad;
+	} else {
+		/* create new pool */
+		_io_pool = mempool_create_kmalloc_pool(new_ios,
+						       sizeof(struct io));
+		if (!_io_pool)
+			return -ENOMEM;
 
-	return client;
+		_bios = bioset_create(16, 16, 4);
+		if (!_bios) {
+			mempool_destroy(_io_pool);
+			_io_pool = NULL;
+			return -ENOMEM;
+		}
+	}
 
-   bad:
-	if (client->pool)
-		mempool_destroy(client->pool);
-	kfree(client);
-	return ERR_PTR(-ENOMEM);
+	if (!r)
+		_num_ios = new_ios;
+
+	return r;
 }
-EXPORT_SYMBOL(dm_io_client_create);
 
-int dm_io_client_resize(unsigned num_pages, struct dm_io_client *client)
+int dm_io_get(unsigned int num_pages)
 {
-	return mempool_resize(client->pool, pages_to_ios(num_pages),
-			      GFP_KERNEL);
+	return resize_pool(_num_ios + pages_to_ios(num_pages));
 }
-EXPORT_SYMBOL(dm_io_client_resize);
 
-void dm_io_client_destroy(struct dm_io_client *client)
+void dm_io_put(unsigned int num_pages)
 {
-	mempool_destroy(client->pool);
-	bioset_free(client->bios);
-	kfree(client);
+	resize_pool(_num_ios - pages_to_ios(num_pages));
 }
-EXPORT_SYMBOL(dm_io_client_destroy);
 
 /*-----------------------------------------------------------------
  * We need to keep track of which region a bio is doing io for.
@@ -93,12 +92,12 @@ EXPORT_SYMBOL(dm_io_client_destroy);
  *---------------------------------------------------------------*/
 static inline void bio_set_region(struct bio *bio, unsigned region)
 {
-	bio->bi_io_vec[bio->bi_max_vecs].bv_len = region;
+	bio->bi_io_vec[bio->bi_max_vecs - 1].bv_len = region;
 }
 
 static inline unsigned bio_get_region(struct bio *bio)
 {
-	return bio->bi_io_vec[bio->bi_max_vecs].bv_len;
+	return bio->bi_io_vec[bio->bi_max_vecs - 1].bv_len;
 }
 
 /*-----------------------------------------------------------------
@@ -108,41 +107,38 @@ static inline unsigned bio_get_region(struct bio *bio)
 static void dec_count(struct io *io, unsigned int region, int error)
 {
 	if (error)
-		set_bit(region, &io->error_bits);
+		set_bit(region, &io->error);
 
 	if (atomic_dec_and_test(&io->count)) {
 		if (io->sleeper)
 			wake_up_process(io->sleeper);
 
 		else {
-			unsigned long r = io->error_bits;
+			int r = io->error;
 			io_notify_fn fn = io->callback;
 			void *context = io->context;
 
-			mempool_free(io, io->client->pool);
+			mempool_free(io, _io_pool);
 			fn(r, context);
 		}
 	}
 }
 
-static void endio(struct bio *bio, int error)
+static int endio(struct bio *bio, unsigned int done, int error)
 {
-	struct io *io;
-	unsigned region;
+	struct io *io = (struct io *) bio->bi_private;
+
+	/* keep going until we've finished */
+	if (bio->bi_size)
+		return 1;
 
 	if (error && bio_data_dir(bio) == READ)
 		zero_fill_bio(bio);
 
-	/*
-	 * The bio destructor in bio_put() may use the io object.
-	 */
-	io = bio->bi_private;
-	region = bio_get_region(bio);
-
-	bio->bi_max_vecs++;
+	dec_count(io, bio_get_region(bio), error);
 	bio_put(bio);
 
-	dec_count(io, region, error);
+	return 0;
 }
 
 /*-----------------------------------------------------------------
@@ -212,9 +208,6 @@ static void bvec_dp_init(struct dpages *dp, struct bio_vec *bvec)
 	dp->context_ptr = bvec;
 }
 
-/*
- * Functions for getting the pages from a VMA.
- */
 static void vm_get_page(struct dpages *dp,
 		 struct page **p, unsigned long *len, unsigned *offset)
 {
@@ -239,40 +232,13 @@ static void vm_dp_init(struct dpages *dp, void *data)
 
 static void dm_bio_destructor(struct bio *bio)
 {
-	struct io *io = bio->bi_private;
-
-	bio_free(bio, io->client->bios);
-}
-
-/*
- * Functions for getting the pages from kernel memory.
- */
-static void km_get_page(struct dpages *dp, struct page **p, unsigned long *len,
-			unsigned *offset)
-{
-	*p = virt_to_page(dp->context_ptr);
-	*offset = dp->context_u;
-	*len = PAGE_SIZE - dp->context_u;
-}
-
-static void km_next_page(struct dpages *dp)
-{
-	dp->context_ptr += PAGE_SIZE - dp->context_u;
-	dp->context_u = 0;
-}
-
-static void km_dp_init(struct dpages *dp, void *data)
-{
-	dp->get_page = km_get_page;
-	dp->next_page = km_next_page;
-	dp->context_u = ((unsigned long) data) & (PAGE_SIZE - 1);
-	dp->context_ptr = data;
+	bio_free(bio, _bios);
 }
 
 /*-----------------------------------------------------------------
  * IO routines that accept a list of pages.
  *---------------------------------------------------------------*/
-static void do_region(int rw, unsigned region, struct dm_io_region *where,
+static void do_region(int rw, unsigned int region, struct io_region *where,
 		      struct dpages *dp, struct io *io)
 {
 	struct bio *bio;
@@ -284,23 +250,16 @@ static void do_region(int rw, unsigned region, struct dm_io_region *where,
 
 	while (remaining) {
 		/*
-		 * Allocate a suitably sized-bio: we add an extra
-		 * bvec for bio_get/set_region() and decrement bi_max_vecs
-		 * to hide it from bio_add_page().
+		 * Allocate a suitably sized bio, we add an extra
+		 * bvec for bio_get/set_region().
 		 */
-		num_bvecs = dm_sector_div_up(remaining,
-					     (PAGE_SIZE >> SECTOR_SHIFT));
-		num_bvecs = 1 + min_t(int, bio_get_nr_vecs(where->bdev),
-				      num_bvecs);
-		if (unlikely(num_bvecs > BIO_MAX_PAGES))
-			num_bvecs = BIO_MAX_PAGES;
-		bio = bio_alloc_bioset(GFP_NOIO, num_bvecs, io->client->bios);
+		num_bvecs = (remaining / (PAGE_SIZE >> 9)) + 2;
+		bio = bio_alloc_bioset(GFP_NOIO, num_bvecs, _bios);
 		bio->bi_sector = where->sector + (where->count - remaining);
 		bio->bi_bdev = where->bdev;
 		bio->bi_end_io = endio;
 		bio->bi_private = io;
 		bio->bi_destructor = dm_bio_destructor;
-		bio->bi_max_vecs--;
 		bio_set_region(bio, region);
 
 		/*
@@ -323,7 +282,7 @@ static void do_region(int rw, unsigned region, struct dm_io_region *where,
 }
 
 static void dispatch_io(int rw, unsigned int num_regions,
-			struct dm_io_region *where, struct dpages *dp,
+			struct io_region *where, struct dpages *dp,
 			struct io *io, int sync)
 {
 	int i;
@@ -343,27 +302,25 @@ static void dispatch_io(int rw, unsigned int num_regions,
 	}
 
 	/*
-	 * Drop the extra reference that we were holding to avoid
+	 * Drop the extra refence that we were holding to avoid
 	 * the io being completed too early.
 	 */
 	dec_count(io, 0, 0);
 }
 
-static int sync_io(struct dm_io_client *client, unsigned int num_regions,
-		   struct dm_io_region *where, int rw, struct dpages *dp,
-		   unsigned long *error_bits)
+static int sync_io(unsigned int num_regions, struct io_region *where,
+	    int rw, struct dpages *dp, unsigned long *error_bits)
 {
 	struct io io;
 
-	if (num_regions > 1 && (rw & RW_MASK) != WRITE) {
+	if (num_regions > 1 && rw != WRITE) {
 		WARN_ON(1);
 		return -EIO;
 	}
 
-	io.error_bits = 0;
+	io.error = 0;
 	atomic_set(&io.count, 1); /* see dispatch_io() */
 	io.sleeper = current;
-	io.client = client;
 
 	dispatch_io(rw, num_regions, where, dp, &io, 1);
 
@@ -380,29 +337,25 @@ static int sync_io(struct dm_io_client *client, unsigned int num_regions,
 	if (atomic_read(&io.count))
 		return -EINTR;
 
-	if (error_bits)
-		*error_bits = io.error_bits;
-
-	return io.error_bits ? -EIO : 0;
+	*error_bits = io.error;
+	return io.error ? -EIO : 0;
 }
 
-static int async_io(struct dm_io_client *client, unsigned int num_regions,
-		    struct dm_io_region *where, int rw, struct dpages *dp,
-		    io_notify_fn fn, void *context)
+static int async_io(unsigned int num_regions, struct io_region *where, int rw,
+	     struct dpages *dp, io_notify_fn fn, void *context)
 {
 	struct io *io;
 
-	if (num_regions > 1 && (rw & RW_MASK) != WRITE) {
+	if (num_regions > 1 && rw != WRITE) {
 		WARN_ON(1);
 		fn(1, context);
 		return -EIO;
 	}
 
-	io = mempool_alloc(client->pool, GFP_NOIO);
-	io->error_bits = 0;
+	io = mempool_alloc(_io_pool, GFP_NOIO);
+	io->error = 0;
 	atomic_set(&io->count, 1); /* see dispatch_io() */
 	io->sleeper = NULL;
-	io->client = client;
 	io->callback = fn;
 	io->context = context;
 
@@ -410,56 +363,61 @@ static int async_io(struct dm_io_client *client, unsigned int num_regions,
 	return 0;
 }
 
-static int dp_init(struct dm_io_request *io_req, struct dpages *dp)
+int dm_io_sync(unsigned int num_regions, struct io_region *where, int rw,
+	       struct page_list *pl, unsigned int offset,
+	       unsigned long *error_bits)
 {
-	/* Set up dpages based on memory type */
-	switch (io_req->mem.type) {
-	case DM_IO_PAGE_LIST:
-		list_dp_init(dp, io_req->mem.ptr.pl, io_req->mem.offset);
-		break;
-
-	case DM_IO_BVEC:
-		bvec_dp_init(dp, io_req->mem.ptr.bvec);
-		break;
-
-	case DM_IO_VMA:
-		vm_dp_init(dp, io_req->mem.ptr.vma);
-		break;
-
-	case DM_IO_KMEM:
-		km_dp_init(dp, io_req->mem.ptr.addr);
-		break;
-
-	default:
-		return -EINVAL;
-	}
-
-	return 0;
-}
-
-/*
- * New collapsed (a)synchronous interface.
- *
- * If the IO is asynchronous (i.e. it has notify.fn), you must either unplug
- * the queue with blk_unplug() some time later or set the BIO_RW_SYNC bit in
- * io_req->bi_rw. If you fail to do one of these, the IO will be submitted to
- * the disk after q->unplug_delay, which defaults to 3ms in blk-settings.c.
- */
-int dm_io(struct dm_io_request *io_req, unsigned num_regions,
-	  struct dm_io_region *where, unsigned long *sync_error_bits)
-{
-	int r;
 	struct dpages dp;
-
-	r = dp_init(io_req, &dp);
-	if (r)
-		return r;
-
-	if (!io_req->notify.fn)
-		return sync_io(io_req->client, num_regions, where,
-			       io_req->bi_rw, &dp, sync_error_bits);
-
-	return async_io(io_req->client, num_regions, where, io_req->bi_rw,
-			&dp, io_req->notify.fn, io_req->notify.context);
+	list_dp_init(&dp, pl, offset);
+	return sync_io(num_regions, where, rw, &dp, error_bits);
 }
-EXPORT_SYMBOL(dm_io);
+
+int dm_io_sync_bvec(unsigned int num_regions, struct io_region *where, int rw,
+		    struct bio_vec *bvec, unsigned long *error_bits)
+{
+	struct dpages dp;
+	bvec_dp_init(&dp, bvec);
+	return sync_io(num_regions, where, rw, &dp, error_bits);
+}
+
+int dm_io_sync_vm(unsigned int num_regions, struct io_region *where, int rw,
+		  void *data, unsigned long *error_bits)
+{
+	struct dpages dp;
+	vm_dp_init(&dp, data);
+	return sync_io(num_regions, where, rw, &dp, error_bits);
+}
+
+int dm_io_async(unsigned int num_regions, struct io_region *where, int rw,
+		struct page_list *pl, unsigned int offset,
+		io_notify_fn fn, void *context)
+{
+	struct dpages dp;
+	list_dp_init(&dp, pl, offset);
+	return async_io(num_regions, where, rw, &dp, fn, context);
+}
+
+int dm_io_async_bvec(unsigned int num_regions, struct io_region *where, int rw,
+		     struct bio_vec *bvec, io_notify_fn fn, void *context)
+{
+	struct dpages dp;
+	bvec_dp_init(&dp, bvec);
+	return async_io(num_regions, where, rw, &dp, fn, context);
+}
+
+int dm_io_async_vm(unsigned int num_regions, struct io_region *where, int rw,
+		   void *data, io_notify_fn fn, void *context)
+{
+	struct dpages dp;
+	vm_dp_init(&dp, data);
+	return async_io(num_regions, where, rw, &dp, fn, context);
+}
+
+EXPORT_SYMBOL(dm_io_get);
+EXPORT_SYMBOL(dm_io_put);
+EXPORT_SYMBOL(dm_io_sync);
+EXPORT_SYMBOL(dm_io_async);
+EXPORT_SYMBOL(dm_io_sync_bvec);
+EXPORT_SYMBOL(dm_io_async_bvec);
+EXPORT_SYMBOL(dm_io_sync_vm);
+EXPORT_SYMBOL(dm_io_async_vm);

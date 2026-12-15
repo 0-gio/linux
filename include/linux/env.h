@@ -22,6 +22,5 @@ extern void env_init(int *penv, enum _env_location );
 extern char *prom_getenv(char *name);
 extern char *getcmdline(void);
 
-int prom_c55_get_base_memory(unsigned int *base, unsigned int *len);
 #endif
 

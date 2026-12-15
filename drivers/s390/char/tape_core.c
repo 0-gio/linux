@@ -3,7 +3,7 @@
  *    basic function of the tape device driver
  *
  *  S390 and zSeries version
- *    Copyright IBM Corp. 2001,2006
+ *    Copyright (C) 2001,2005 IBM Deutschland Entwicklung GmbH, IBM Corporation
  *    Author(s): Carsten Otte <cotte@de.ibm.com>
  *		 Michael Holzheu <holzheu@de.ibm.com>
  *		 Tuan Ngo-Anh <ngoanh@de.ibm.com>
@@ -26,18 +26,16 @@
 #include "tape_std.h"
 
 #define PRINTK_HEADER "TAPE_CORE: "
-#define LONG_BUSY_TIMEOUT 180 /* seconds */
 
 static void __tape_do_irq (struct ccw_device *, unsigned long, struct irb *);
-static void tape_delayed_next_request(struct work_struct *);
-static void tape_long_busy_timeout(unsigned long data);
+static void tape_delayed_next_request(void * data);
 
 /*
  * One list to contain all tape devices of all disciplines, so
  * we can assign the devices to minor numbers of the same major
  * The list is protected by the rwlock
  */
-static LIST_HEAD(tape_device_list);
+static struct list_head tape_device_list = LIST_HEAD_INIT(tape_device_list);
 static DEFINE_RWLOCK(tape_device_lock);
 
 /*
@@ -71,14 +69,35 @@ const char *tape_op_verbose[TO_SIZE] =
 	[TO_LOAD] = "LOA",	[TO_READ_CONFIG] = "RCF",
 	[TO_READ_ATTMSG] = "RAT",
 	[TO_DIS] = "DIS",	[TO_ASSIGN] = "ASS",
-	[TO_UNASSIGN] = "UAS",  [TO_CRYPT_ON] = "CON",
-	[TO_CRYPT_OFF] = "COF",	[TO_KEKL_SET] = "KLS",
-	[TO_KEKL_QUERY] = "KLQ",[TO_RDC] = "RDC",
+	[TO_UNASSIGN] = "UAS"
 };
 
-static int devid_to_int(struct ccw_dev_id *dev_id)
+static inline int
+busid_to_int(char *bus_id)
 {
-	return dev_id->devno + (dev_id->ssid << 16);
+	int	dec;
+	int	d;
+	char *	s;
+
+	for(s = bus_id, d = 0; *s != '\0' && *s != '.'; s++)
+		d = (d * 10) + (*s - '0');
+	dec = d;
+	for(s++, d = 0; *s != '\0' && *s != '.'; s++)
+		d = (d * 10) + (*s - '0');
+	dec = (dec << 8) + d;
+
+	for(s++; *s != '\0'; s++) {
+		if (*s >= '0' && *s <= '9') {
+			d = *s - '0';
+		} else if (*s >= 'a' && *s <= 'f') {
+			d = *s - 'a' + 10;
+		} else {
+			d = *s - 'A' + 10;
+		}
+		dec = (dec << 4) + d;
+	}
+
+	return dec;
 }
 
 /*
@@ -215,12 +234,12 @@ tape_med_state_set(struct tape_device *device, enum tape_medium_state newstate)
 	case MS_UNLOADED:
 		device->tape_generic_status |= GMT_DR_OPEN(~0);
 		PRINT_INFO("(%s): Tape is unloaded\n",
-			   dev_name(&device->cdev->dev));
+			   device->cdev->dev.bus_id);
 		break;
 	case MS_LOADED:
 		device->tape_generic_status &= ~GMT_DR_OPEN(~0);
 		PRINT_INFO("(%s): Tape has been mounted\n",
-			   dev_name(&device->cdev->dev));
+			   device->cdev->dev.bus_id);
 		break;
 	default:
 		// print nothing
@@ -233,7 +252,7 @@ tape_med_state_set(struct tape_device *device, enum tape_medium_state newstate)
 /*
  * Stop running ccw. Has to be called with the device lock held.
  */
-static int
+static inline int
 __tape_cancel_io(struct tape_device *device, struct tape_request *request)
 {
 	int retries;
@@ -253,7 +272,7 @@ __tape_cancel_io(struct tape_device *device, struct tape_request *request)
 				return 0;
 			case -EBUSY:
 				request->status	= TAPE_REQUEST_CANCEL;
-				schedule_delayed_work(&device->tape_dnr, 0);
+				schedule_work(&device->tape_dnr);
 				return 0;
 			case -ENODEV:
 				DBF_EXCEPTION(2, "device gone, retry\n");
@@ -327,9 +346,6 @@ tape_generic_online(struct tape_device *device,
 		return -EINVAL;
 	}
 
-	init_timer(&device->lb_timeout);
-	device->lb_timeout.function = tape_long_busy_timeout;
-
 	/* Let the discipline have a go at the device. */
 	device->discipline = discipline;
 	if (!try_module_get(discipline->owner)) {
@@ -369,7 +385,7 @@ out:
 	return rc;
 }
 
-static void
+static inline void
 tape_cleanup_device(struct tape_device *device)
 {
 	tapeblock_cleanup_device(device);
@@ -415,7 +431,7 @@ tape_generic_offline(struct tape_device *device)
 				device->cdev_id);
 			PRINT_WARN("(%s): Set offline failed "
 				"- drive in use.\n",
-				dev_name(&device->cdev->dev));
+				device->cdev->dev.bus_id);
 			spin_unlock_irq(get_ccwdev_lock(device->cdev));
 			return -EBUSY;
 	}
@@ -449,13 +465,12 @@ tape_alloc_device(void)
 	INIT_LIST_HEAD(&device->req_queue);
 	INIT_LIST_HEAD(&device->node);
 	init_waitqueue_head(&device->state_change_wq);
-	init_waitqueue_head(&device->wait_queue);
 	device->tape_state = TS_INIT;
 	device->medium_state = MS_UNKNOWN;
 	*device->modeset_byte = 0;
 	device->first_minor = -1;
 	atomic_set(&device->ref_count, 1);
-	INIT_DELAYED_WORK(&device->tape_dnr, tape_delayed_next_request);
+	INIT_WORK(&device->tape_dnr, tape_delayed_next_request, device);
 
 	return device;
 }
@@ -529,7 +544,6 @@ tape_generic_probe(struct ccw_device *cdev)
 {
 	struct tape_device *device;
 	int ret;
-	struct ccw_dev_id dev_id;
 
 	device = tape_alloc_device();
 	if (IS_ERR(device))
@@ -538,20 +552,18 @@ tape_generic_probe(struct ccw_device *cdev)
 	ret = sysfs_create_group(&cdev->dev.kobj, &tape_attr_group);
 	if (ret) {
 		tape_put_device(device);
-		PRINT_ERR("probe failed for tape device %s\n",
-			  dev_name(&cdev->dev));
+		PRINT_ERR("probe failed for tape device %s\n", cdev->dev.bus_id);
 		return ret;
 	}
 	cdev->dev.driver_data = device;
 	cdev->handler = __tape_do_irq;
 	device->cdev = cdev;
-	ccw_device_get_id(cdev, &dev_id);
-	device->cdev_id = devid_to_int(&dev_id);
-	PRINT_INFO("tape device %s found\n", dev_name(&cdev->dev));
+	device->cdev_id = busid_to_int(cdev->dev.bus_id);
+	PRINT_INFO("tape device %s found\n", cdev->dev.bus_id);
 	return ret;
 }
 
-static void
+static inline void
 __tape_discard_requests(struct tape_device *device)
 {
 	struct tape_request *	request;
@@ -617,7 +629,7 @@ tape_generic_remove(struct ccw_device *cdev)
 				device->cdev_id);
 			PRINT_WARN("(%s): Drive in use vanished - "
 				"expect trouble!\n",
-				dev_name(&device->cdev->dev));
+				device->cdev->dev.bus_id);
 			PRINT_WARN("State was %i\n", device->tape_state);
 			tape_state_set(device, TS_NOT_OPER);
 			__tape_discard_requests(device);
@@ -691,7 +703,7 @@ tape_free_request (struct tape_request * request)
 	kfree(request);
 }
 
-static int
+static inline int
 __tape_start_io(struct tape_device *device, struct tape_request *request)
 {
 	int rc;
@@ -712,7 +724,7 @@ __tape_start_io(struct tape_device *device, struct tape_request *request)
 	} else if (rc == -EBUSY) {
 		/* The common I/O subsystem is currently busy. Retry later. */
 		request->status = TAPE_REQUEST_QUEUED;
-		schedule_delayed_work(&device->tape_dnr, 0);
+		schedule_work(&device->tape_dnr);
 		rc = 0;
 	} else {
 		/* Start failed. Remove request and indicate failure. */
@@ -721,7 +733,7 @@ __tape_start_io(struct tape_device *device, struct tape_request *request)
 	return rc;
 }
 
-static void
+static inline void
 __tape_start_next_request(struct tape_device *device)
 {
 	struct list_head *l, *n;
@@ -778,34 +790,18 @@ __tape_start_next_request(struct tape_device *device)
 }
 
 static void
-tape_delayed_next_request(struct work_struct *work)
+tape_delayed_next_request(void *data)
 {
-	struct tape_device *device =
-		container_of(work, struct tape_device, tape_dnr.work);
+	struct tape_device *	device;
 
+	device = (struct tape_device *) data;
 	DBF_LH(6, "tape_delayed_next_request(%p)\n", device);
 	spin_lock_irq(get_ccwdev_lock(device->cdev));
 	__tape_start_next_request(device);
 	spin_unlock_irq(get_ccwdev_lock(device->cdev));
 }
 
-static void tape_long_busy_timeout(unsigned long data)
-{
-	struct tape_request *request;
-	struct tape_device *device;
-
-	device = (struct tape_device *) data;
-	spin_lock_irq(get_ccwdev_lock(device->cdev));
-	request = list_entry(device->req_queue.next, struct tape_request, list);
-	if (request->status != TAPE_REQUEST_LONG_BUSY)
-		BUG();
-	DBF_LH(6, "%08x: Long busy timeout.\n", device->cdev_id);
-	__tape_start_next_request(device);
-	device->lb_timeout.data = (unsigned long) tape_put_device(device);
-	spin_unlock_irq(get_ccwdev_lock(device->cdev));
-}
-
-static void
+static inline void
 __tape_end_request(
 	struct tape_device *	device,
 	struct tape_request *	request,
@@ -840,8 +836,8 @@ tape_dump_sense(struct tape_device* device, struct tape_request *request,
 
 	PRINT_INFO("-------------------------------------------------\n");
 	PRINT_INFO("DSTAT : %02x  CSTAT: %02x	CPA: %04x\n",
-		   irb->scsw.cmd.dstat, irb->scsw.cmd.cstat, irb->scsw.cmd.cpa);
-	PRINT_INFO("DEVICE: %s\n", dev_name(&device->cdev->dev));
+		   irb->scsw.dstat, irb->scsw.cstat, irb->scsw.cpa);
+	PRINT_INFO("DEVICE: %s\n", device->cdev->dev.bus_id);
 	if (request != NULL)
 		PRINT_INFO("OP	  : %s\n", tape_op_verbose[request->op]);
 
@@ -868,7 +864,7 @@ tape_dump_sense_dbf(struct tape_device *device, struct tape_request *request,
 	else
 		op = "---";
 	DBF_EVENT(3, "DSTAT : %02x   CSTAT: %02x\n",
-		  irb->scsw.cmd.dstat, irb->scsw.cmd.cstat);
+		  irb->scsw.dstat,irb->scsw.cstat);
 	DBF_EVENT(3, "DEVICE: %08x OP\t: %s\n", device->cdev_id, op);
 	sptr = (unsigned int *) irb->ecw;
 	DBF_EVENT(3, "%08x %08x\n", sptr[0], sptr[1]);
@@ -882,7 +878,7 @@ tape_dump_sense_dbf(struct tape_device *device, struct tape_request *request,
  * and starts it if the tape is idle. Has to be called with
  * the device lock held.
  */
-static int
+static inline int
 __tape_start_request(struct tape_device *device, struct tape_request *request)
 {
 	int rc;
@@ -892,7 +888,6 @@ __tape_start_request(struct tape_device *device, struct tape_request *request)
 		case TO_ASSIGN:
 		case TO_UNASSIGN:
 		case TO_READ_ATTMSG:
-		case TO_RDC:
 			if (device->tape_state == TS_INIT)
 				break;
 			if (device->tape_state == TS_UNUSED)
@@ -956,19 +951,21 @@ __tape_wake_up(struct tape_request *request, void *data)
 int
 tape_do_io(struct tape_device *device, struct tape_request *request)
 {
+	wait_queue_head_t wq;
 	int rc;
 
+	init_waitqueue_head(&wq);
 	spin_lock_irq(get_ccwdev_lock(device->cdev));
 	/* Setup callback */
 	request->callback = __tape_wake_up;
-	request->callback_data = &device->wait_queue;
+	request->callback_data = &wq;
 	/* Add request to request queue and try to start it. */
 	rc = __tape_start_request(device, request);
 	spin_unlock_irq(get_ccwdev_lock(device->cdev));
 	if (rc)
 		return rc;
 	/* Request added to the queue. Wait for its completion. */
-	wait_event(device->wait_queue, (request->callback == NULL));
+	wait_event(wq, (request->callback == NULL));
 	/* Get rc from request */
 	return request->rc;
 }
@@ -989,19 +986,20 @@ int
 tape_do_io_interruptible(struct tape_device *device,
 			 struct tape_request *request)
 {
+	wait_queue_head_t wq;
 	int rc;
 
+	init_waitqueue_head(&wq);
 	spin_lock_irq(get_ccwdev_lock(device->cdev));
 	/* Setup callback */
 	request->callback = __tape_wake_up_interruptible;
-	request->callback_data = &device->wait_queue;
+	request->callback_data = &wq;
 	rc = __tape_start_request(device, request);
 	spin_unlock_irq(get_ccwdev_lock(device->cdev));
 	if (rc)
 		return rc;
 	/* Request added to the queue. Wait for its completion. */
-	rc = wait_event_interruptible(device->wait_queue,
-				      (request->callback == NULL));
+	rc = wait_event_interruptible(wq, (request->callback == NULL));
 	if (rc != -ERESTARTSYS)
 		/* Request finished normally. */
 		return request->rc;
@@ -1014,7 +1012,7 @@ tape_do_io_interruptible(struct tape_device *device,
 		/* Wait for the interrupt that acknowledges the halt. */
 		do {
 			rc = wait_event_interruptible(
-				device->wait_queue,
+				wq,
 				(request->callback == NULL)
 			);
 		} while (rc == -ERESTARTSYS);
@@ -1052,7 +1050,7 @@ __tape_do_irq (struct ccw_device *cdev, unsigned long intparm, struct irb *irb)
 	device = (struct tape_device *) cdev->dev.driver_data;
 	if (device == NULL) {
 		PRINT_ERR("could not get device structure for %s "
-			  "in interrupt\n", dev_name(&cdev->dev));
+			  "in interrupt\n", cdev->dev.bus_id);
 		return;
 	}
 	request = (struct tape_request *) intparm;
@@ -1065,13 +1063,13 @@ __tape_do_irq (struct ccw_device *cdev, unsigned long intparm, struct irb *irb)
 		switch (PTR_ERR(irb)) {
 			case -ETIMEDOUT:
 				PRINT_WARN("(%s): Request timed out\n",
-					dev_name(&cdev->dev));
+					cdev->dev.bus_id);
 			case -EIO:
 				__tape_end_request(device, request, -EIO);
 				break;
 			default:
 				PRINT_ERR("(%s): Unexpected i/o error %li\n",
-					dev_name(&cdev->dev),
+					cdev->dev.bus_id,
 					PTR_ERR(irb));
 		}
 		return;
@@ -1084,11 +1082,10 @@ __tape_do_irq (struct ccw_device *cdev, unsigned long intparm, struct irb *irb)
 	 * error might still apply. So we just schedule the request to be
 	 * started later.
 	 */
-	if (irb->scsw.cmd.cc != 0 &&
-	    (irb->scsw.cmd.fctl & SCSW_FCTL_START_FUNC) &&
+	if (irb->scsw.cc != 0 && (irb->scsw.fctl & SCSW_FCTL_START_FUNC) &&
 	    (request->status == TAPE_REQUEST_IN_IO)) {
 		DBF_EVENT(3,"(%08x): deferred cc=%i, fctl=%i. restarting\n",
-			device->cdev_id, irb->scsw.cmd.cc, irb->scsw.cmd.fctl);
+			device->cdev_id, irb->scsw.cc, irb->scsw.fctl);
 		request->status = TAPE_REQUEST_QUEUED;
 		schedule_delayed_work(&device->tape_dnr, HZ);
 		return;
@@ -1096,24 +1093,9 @@ __tape_do_irq (struct ccw_device *cdev, unsigned long intparm, struct irb *irb)
 
 	/* May be an unsolicited irq */
 	if(request != NULL)
-		request->rescnt = irb->scsw.cmd.count;
-	else if ((irb->scsw.cmd.dstat == 0x85 || irb->scsw.cmd.dstat == 0x80) &&
-		 !list_empty(&device->req_queue)) {
-		/* Not Ready to Ready after long busy ? */
-		struct tape_request *req;
-		req = list_entry(device->req_queue.next,
-				 struct tape_request, list);
-		if (req->status == TAPE_REQUEST_LONG_BUSY) {
-			DBF_EVENT(3, "(%08x): del timer\n", device->cdev_id);
-			if (del_timer(&device->lb_timeout)) {
-				device->lb_timeout.data = (unsigned long)
-					tape_put_device(device);
-				__tape_start_next_request(device);
-			}
-			return;
-		}
-	}
-	if (irb->scsw.cmd.dstat != 0x0c) {
+		request->rescnt = irb->scsw.count;
+
+	if (irb->scsw.dstat != 0x0c) {
 		/* Set the 'ONLINE' flag depending on sense byte 1 */
 		if(*(((__u8 *) irb->ecw) + 1) & SENSE_DRIVE_ONLINE)
 			device->tape_generic_status |= GMT_ONLINE(~0);
@@ -1160,15 +1142,6 @@ __tape_do_irq (struct ccw_device *cdev, unsigned long intparm, struct irb *irb)
 			break;
 		case TAPE_IO_PENDING:
 			break;
-		case TAPE_IO_LONG_BUSY:
-			device->lb_timeout.data =
-				(unsigned long)tape_get_device_reference(device);
-			device->lb_timeout.expires = jiffies +
-				LONG_BUSY_TIMEOUT * HZ;
-			DBF_EVENT(3, "(%08x): add timer\n", device->cdev_id);
-			add_timer(&device->lb_timeout);
-			request->status = TAPE_REQUEST_LONG_BUSY;
-			break;
 		case TAPE_IO_RETRY:
 			rc = __tape_start_io(device, request);
 			if (rc)
@@ -1200,7 +1173,7 @@ tape_open(struct tape_device *device)
 {
 	int rc;
 
-	spin_lock_irq(get_ccwdev_lock(device->cdev));
+	spin_lock(get_ccwdev_lock(device->cdev));
 	if (device->tape_state == TS_NOT_OPER) {
 		DBF_EVENT(6, "TAPE:nodev\n");
 		rc = -ENODEV;
@@ -1218,7 +1191,7 @@ tape_open(struct tape_device *device)
 		tape_state_set(device, TS_IN_USE);
 		rc = 0;
 	}
-	spin_unlock_irq(get_ccwdev_lock(device->cdev));
+	spin_unlock(get_ccwdev_lock(device->cdev));
 	return rc;
 }
 
@@ -1228,11 +1201,11 @@ tape_open(struct tape_device *device)
 int
 tape_release(struct tape_device *device)
 {
-	spin_lock_irq(get_ccwdev_lock(device->cdev));
+	spin_lock(get_ccwdev_lock(device->cdev));
 	if (device->tape_state == TS_IN_USE)
 		tape_state_set(device, TS_UNUSED);
 	module_put(device->discipline->owner);
-	spin_unlock_irq(get_ccwdev_lock(device->cdev));
+	spin_unlock(get_ccwdev_lock(device->cdev));
 	return 0;
 }
 

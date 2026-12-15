@@ -1,4 +1,4 @@
-/*
+/* 
  * Hop Limit modification target for ip6tables
  * Maciej Soltysiak <solt@dns.toxicfilms.tv>
  * Based on HW's TTL module
@@ -9,26 +9,29 @@
 #include <linux/module.h>
 #include <linux/skbuff.h>
 #include <linux/ip.h>
-#include <linux/ipv6.h>
 
-#include <linux/netfilter/x_tables.h>
+#include <linux/netfilter_ipv6/ip6_tables.h>
 #include <linux/netfilter_ipv6/ip6t_HL.h>
 
 MODULE_AUTHOR("Maciej Soltysiak <solt@dns.toxicfilms.tv>");
-MODULE_DESCRIPTION("Xtables: IPv6 Hop Limit field modification target");
+MODULE_DESCRIPTION("IP tables Hop Limit modification module");
 MODULE_LICENSE("GPL");
 
-static unsigned int
-hl_tg6(struct sk_buff *skb, const struct xt_target_param *par)
+static unsigned int ip6t_hl_target(struct sk_buff **pskb, 
+				   const struct net_device *in,
+				   const struct net_device *out,
+				   unsigned int hooknum,
+				   const struct xt_target *target,
+				   const void *targinfo)
 {
 	struct ipv6hdr *ip6h;
-	const struct ip6t_HL_info *info = par->targinfo;
+	const struct ip6t_HL_info *info = targinfo;
 	int new_hl;
 
-	if (!skb_make_writable(skb, skb->len))
+	if (!skb_make_writable(pskb, (*pskb)->len))
 		return NF_DROP;
 
-	ip6h = ipv6_hdr(skb);
+	ip6h = (*pskb)->nh.ipv6h;
 
 	switch (info->mode) {
 		case IP6T_HL_SET:
@@ -49,47 +52,51 @@ hl_tg6(struct sk_buff *skb, const struct xt_target_param *par)
 			break;
 	}
 
-	ip6h->hop_limit = new_hl;
+	if (new_hl != ip6h->hop_limit)
+		ip6h->hop_limit = new_hl;
 
-	return XT_CONTINUE;
+	return IP6T_CONTINUE;
 }
 
-static bool hl_tg6_check(const struct xt_tgchk_param *par)
+static int ip6t_hl_checkentry(const char *tablename,
+		const void *entry,
+		const struct xt_target *target,
+		void *targinfo,
+		unsigned int hook_mask)
 {
-	const struct ip6t_HL_info *info = par->targinfo;
+	struct ip6t_HL_info *info = targinfo;
 
 	if (info->mode > IP6T_HL_MAXMODE) {
-		printk(KERN_WARNING "ip6t_HL: invalid or unknown Mode %u\n",
+		printk(KERN_WARNING "ip6t_HL: invalid or unknown Mode %u\n", 
 			info->mode);
-		return false;
+		return 0;
 	}
-	if (info->mode != IP6T_HL_SET && info->hop_limit == 0) {
+	if ((info->mode != IP6T_HL_SET) && (info->hop_limit == 0)) {
 		printk(KERN_WARNING "ip6t_HL: increment/decrement doesn't "
 			"make sense with value 0\n");
-		return false;
+		return 0;
 	}
-	return true;
+	return 1;
 }
 
-static struct xt_target hl_tg6_reg __read_mostly = {
-	.name 		= "HL",
-	.family		= NFPROTO_IPV6,
-	.target		= hl_tg6,
+static struct ip6t_target ip6t_HL = { 
+	.name 		= "HL", 
+	.target		= ip6t_hl_target, 
 	.targetsize	= sizeof(struct ip6t_HL_info),
 	.table		= "mangle",
-	.checkentry	= hl_tg6_check,
+	.checkentry	= ip6t_hl_checkentry, 
 	.me		= THIS_MODULE
 };
 
-static int __init hl_tg6_init(void)
+static int __init ip6t_hl_init(void)
 {
-	return xt_register_target(&hl_tg6_reg);
+	return ip6t_register_target(&ip6t_HL);
 }
 
-static void __exit hl_tg6_exit(void)
+static void __exit ip6t_hl_fini(void)
 {
-	xt_unregister_target(&hl_tg6_reg);
+	ip6t_unregister_target(&ip6t_HL);
 }
 
-module_init(hl_tg6_init);
-module_exit(hl_tg6_exit);
+module_init(ip6t_hl_init);
+module_exit(ip6t_hl_fini);

@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -17,17 +17,13 @@
 
 #if defined(CONFIG_MIPS_UR8)
 #include <linux/interrupt.h>
-#include <linux/version.h>
 #include <linux/timer.h>
 #include <linux/skbuff.h>
 #include <linux/netdevice.h>
 #include <net/pkt_sched.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)
-#include <asm/mach-ur8/ur8.h>
-#else
 #include <asm/mips-boards/ur8.h>
-#endif
 #include <asm/mach-ur8/hw_nwss.h>
+#include <asm/mips-boards/prom.h>
 /*--- #include <asm/mach-ohio/led_hal.h> ---*/
 #include <asm/mach_avm.h>
 #include <asm/io.h>
@@ -62,7 +58,29 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_if_g_data_to_phy_dma (cpphy_cppi_t *cppi, cpphy_tcb_t *tcb) {
+void cpphy_if_g_free_rcb(cpphy_cppi_t *cppi) {
+#warning "TODO cpphy_if_g_free_rcb"
+    cpphy_rcb_t *rcb;
+
+    /* Free Rx data buffers attached to descriptors, if necessary */
+    rcb = cppi->RxPrevEnqueue;
+    do {
+        if(rcb->skb) {
+            dev_kfree_skb_any((struct sk_buff *) rcb->skb);
+            rcb->skb = 0;
+        }
+        rcb = (cpphy_rcb_t *) rcb->Next;
+    } while(rcb && (rcb != cppi->RxPrevEnqueue));
+
+    /* free up all desciptors at once */
+    kfree(cppi->RcbStart);
+    cppi->RcbStart = 0;
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void cpphy_if_g_data_to_phy_dma(cpphy_cppi_t *cppi, cpphy_tcb_t *tcb) {
     cpmac_priv_t *cpmac_priv = cppi->cpmac_priv;
 
     /* TODO Support for both EMACs and priorities */
@@ -101,7 +119,7 @@ cpmac_err_t cpphy_if_g_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff
     /* prepare tx data to be available for dma */
     dma_cache_wback_inv((unsigned long) skb->data, skb->len);
 
-    DEB_DEBUG("[%s] (%u) %*pB ...\n", __FUNCTION__, skb->len, min(24u, skb->len), skb->data);
+    /*--- DEB_TRC("[%s] (%u) %:24B ... \n", __FUNCTION__, skb->len, skb->data); ---*/
 
     /* supply min ether frame size */
     frame_length = skb->len;
@@ -126,7 +144,6 @@ cpmac_err_t cpphy_if_g_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff
     tcb->NextPacket         = NULL;
     tcb->NextDescr          = NULL;
     tcb->skb                = skb;
-    /* Cache write back happens directly before enqueueing the tcb to the DMA */
 
     /* Enqueue tcb to the corresponding priority queue */
     cpphy_if_tcb_enqueue(&cppi->TxPrioQueues.q[priority], tcb);
@@ -140,6 +157,7 @@ cpmac_err_t cpphy_if_g_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
 void cpphy_if_g_isr_end(cpmac_phy_handle_t phy_handle) {
+#warning "cpphy_if_g_isr_end needs work."
     CPMAC_MAC_EOI_VECTOR(((cpphy_global_t *)phy_handle)->cpmac_priv->owner->base_addr) = 0;
 }
 
@@ -182,7 +200,7 @@ unsigned int cpphy_if_g_rx_int(cpphy_cppi_t *cppi) {
     cpphy_rcb_t *last_rcb;
 
     /* Handle teardown interrupt */
-    /* FIXME Rx teardown support missing */
+#   warning "Rx teardown support missing"
     /*--- if(cppi->RxTeardownPending) { ---*/
         /*--- if(cpphy_cppi_rx_teardown_int(cppi) == CPMAC_ERR_NOERR) { ---*/
             /*--- return CPMAC_ERR_NOERR; ---*/
@@ -206,14 +224,8 @@ unsigned int cpphy_if_g_rx_int(cpphy_cppi_t *cppi) {
                 DEB_ERR("[%s] did not expect further descriptors in rx buffer 0x%p\n", __FUNCTION__, rcb->NextDescr);
             }
             /* TODO Check, why there were four bytes too many UR8? Tantos? */
-#           if defined(CONFIG_AVM_SIMPLE_PROFILING)
             skb_trace(rcb->skb, 22);
-#           endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-            if(rcb->skb) {
-                cpmac_if_data_from_phy(cppi->cpmac_priv, (struct sk_buff *) rcb->skb, rcb->Buffer.Bits.length - 4);
-            } else {
-                DEB_ERR("[%s] Received rcb %p with skb == NULL !\n", __FUNCTION__, rcb);
-            }
+            cpmac_if_data_from_phy(cppi->cpmac_priv, (struct sk_buff *) rcb->skb, rcb->Buffer.Bits.length - 4);
             last_rcb = rcb;
             rcb = (cpphy_rcb_t *) CPPHY_PHYS_TO_VIRT_NO_CACHE((unsigned int) rcb->NextPacket);
             cpphy_if_g_enqueue_rcb(cppi, last_rcb);
@@ -236,7 +248,7 @@ unsigned int cpphy_if_g_tx_int(cpphy_cppi_t *cppi) {
 
     /* Handle teardown interrupt */
     if(cppi->TxTeardownPending) {
-        /* Missing irq teardown */
+#warning "Missing irq teardown"
         /*--- if(cpphy_if_g_tx_teardown_int(cppi) == CPMAC_ERR_NOERR) { ---*/
             /*--- return CPMAC_ERR_NOERR; ---*/
         /*--- } ---*/
@@ -276,12 +288,7 @@ unsigned int cpphy_if_g_tx_int(cpphy_cppi_t *cppi) {
             if(netif_queue_stopped(p_dev)) {
                 netif_wake_queue(p_dev);
             } else if(q->q.qlen) {
-#               if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
-                /*--- napi_schedule(&cppi->cpmac_priv->napi); ---*/
-                __netif_schedule(q);
-#               else /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/
                 netif_schedule(p_dev);
-#               endif /*--- #else ---*/ /*--- #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)) ---*/
             }
         }
         /* Acknowledge interrupt */
@@ -303,10 +310,8 @@ void cpphy_if_g_isr_tasklet(unsigned long context) {
 
     /* Verify proper device state - important because a call prior to Open would *\
     \* result in a lockup                                                        */
-    if(cppi->hw_state != CPPHY_HW_ST_OPENED) {
-        DEB_TRC("[%s] Tasklet called, but state is not open!\n", __FUNCTION__);
+    if(cppi->hw_state != CPPHY_HW_ST_OPENED)
         return;
-    }
 
     /* First receive packets */
     cpphy_if_g_rx_int(cppi);

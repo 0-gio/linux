@@ -6,7 +6,6 @@
 
 #include <linux/init.h>
 #include <linux/fs.h>
-#include <linux/kdev_t.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 
@@ -22,6 +21,9 @@
 #include <linux/mutex.h>
 #include <linux/backing-dev.h>
 
+#ifdef CONFIG_KMOD
+#include <linux/kmod.h>
+#endif
 #include "internal.h"
 
 /*
@@ -52,6 +54,7 @@ static struct char_device_struct {
 	unsigned int baseminor;
 	int minorct;
 	char name[64];
+	struct file_operations *fops;
 	struct cdev *cdev;		/* will die */
 } *chrdevs[CHRDEV_MAJOR_HASH_SIZE];
 
@@ -317,13 +320,14 @@ void unregister_chrdev_region(dev_t from, unsigned count)
 	}
 }
 
-void unregister_chrdev(unsigned int major, const char *name)
+int unregister_chrdev(unsigned int major, const char *name)
 {
 	struct char_device_struct *cd;
 	cd = __unregister_chrdev_region(major, 0, 256);
 	if (cd && cd->cdev)
 		cdev_del(cd->cdev);
 	kfree(cd);
+	return 0;
 }
 
 static DEFINE_SPINLOCK(cdev_lock);
@@ -353,7 +357,7 @@ void cdev_put(struct cdev *p)
 /*
  * Called every time a character special file is opened
  */
-static int chrdev_open(struct inode *inode, struct file *filp)
+int chrdev_open(struct inode * inode, struct file * filp)
 {
 	struct cdev *p;
 	struct cdev *new = NULL;
@@ -370,8 +374,6 @@ static int chrdev_open(struct inode *inode, struct file *filp)
 			return -ENXIO;
 		new = container_of(kobj, struct cdev, kobj);
 		spin_lock(&cdev_lock);
-		/* Check i_cdev again in case somebody beat us to it while
-		   we dropped the lock. */
 		p = inode->i_cdev;
 		if (!p) {
 			inode->i_cdev = p = new;
@@ -386,22 +388,18 @@ static int chrdev_open(struct inode *inode, struct file *filp)
 	cdev_put(new);
 	if (ret)
 		return ret;
-
-	ret = -ENXIO;
 	filp->f_op = fops_get(p->ops);
-	if (!filp->f_op)
-		goto out_cdev_put;
-
-	if (filp->f_op->open) {
-		ret = filp->f_op->open(inode,filp);
-		if (ret)
-			goto out_cdev_put;
+	if (!filp->f_op) {
+		cdev_put(p);
+		return -ENXIO;
 	}
-
-	return 0;
-
- out_cdev_put:
-	cdev_put(p);
+	if (filp->f_op->open) {
+		lock_kernel();
+		ret = filp->f_op->open(inode,filp);
+		unlock_kernel();
+	}
+	if (ret)
+		cdev_put(p);
 	return ret;
 }
 
@@ -512,8 +510,9 @@ struct cdev *cdev_alloc(void)
 {
 	struct cdev *p = kzalloc(sizeof(struct cdev), GFP_KERNEL);
 	if (p) {
+		p->kobj.ktype = &ktype_cdev_dynamic;
 		INIT_LIST_HEAD(&p->list);
-		kobject_init(&p->kobj, &ktype_cdev_dynamic);
+		kobject_init(&p->kobj);
 	}
 	return p;
 }
@@ -530,7 +529,8 @@ void cdev_init(struct cdev *cdev, const struct file_operations *fops)
 {
 	memset(cdev, 0, sizeof *cdev);
 	INIT_LIST_HEAD(&cdev->list);
-	kobject_init(&cdev->kobj, &ktype_cdev_default);
+	cdev->kobj.ktype = &ktype_cdev_default;
+	kobject_init(&cdev->kobj);
 	cdev->ops = fops;
 }
 
@@ -545,7 +545,6 @@ static struct kobject *base_probe(dev_t dev, int *part, void *data)
 void __init chrdev_init(void)
 {
 	cdev_map = kobj_map_init(base_probe, &chrdevs_lock);
-	bdi_init(&directly_mappable_cdev_bdi);
 }
 
 

@@ -25,7 +25,6 @@
  */
 
 
-#include <linux/dmi.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/init.h>
@@ -39,7 +38,7 @@
 #include <acpi/acpi_drivers.h>
 
 #define _COMPONENT		ACPI_PCI_COMPONENT
-ACPI_MODULE_NAME("pci_irq");
+ACPI_MODULE_NAME("pci_irq")
 
 static struct acpi_prt_list acpi_prt;
 static DEFINE_SPINLOCK(acpi_prt_lock);
@@ -52,7 +51,9 @@ static struct acpi_prt_entry *acpi_pci_irq_find_prt_entry(int segment,
 							  int bus,
 							  int device, int pin)
 {
+	struct list_head *node = NULL;
 	struct acpi_prt_entry *entry = NULL;
+
 
 	if (!acpi_prt.count)
 		return NULL;
@@ -63,7 +64,8 @@ static struct acpi_prt_entry *acpi_pci_irq_find_prt_entry(int segment,
 	 *
 	 */
 	spin_lock(&acpi_prt_lock);
-	list_for_each_entry(entry, &acpi_prt.entries, node) {
+	list_for_each(node, &acpi_prt.entries) {
+		entry = list_entry(node, struct acpi_prt_entry, node);
 		if ((segment == entry->id.segment)
 		    && (bus == entry->id.bus)
 		    && (device == entry->id.device)
@@ -77,101 +79,6 @@ static struct acpi_prt_entry *acpi_pci_irq_find_prt_entry(int segment,
 	return NULL;
 }
 
-/* http://bugzilla.kernel.org/show_bug.cgi?id=4773 */
-static struct dmi_system_id medion_md9580[] = {
-	{
-		.ident = "Medion MD9580-F laptop",
-		.matches = {
-			DMI_MATCH(DMI_SYS_VENDOR, "MEDIONNB"),
-			DMI_MATCH(DMI_PRODUCT_NAME, "A555"),
-		},
-	},
-	{ }
-};
-
-/* http://bugzilla.kernel.org/show_bug.cgi?id=5044 */
-static struct dmi_system_id dell_optiplex[] = {
-	{
-		.ident = "Dell Optiplex GX1",
-		.matches = {
-			DMI_MATCH(DMI_SYS_VENDOR, "Dell Computer Corporation"),
-			DMI_MATCH(DMI_PRODUCT_NAME, "OptiPlex GX1 600S+"),
-		},
-	},
-	{ }
-};
-
-/* http://bugzilla.kernel.org/show_bug.cgi?id=10138 */
-static struct dmi_system_id hp_t5710[] = {
-	{
-		.ident = "HP t5710",
-		.matches = {
-			DMI_MATCH(DMI_SYS_VENDOR, "Hewlett-Packard"),
-			DMI_MATCH(DMI_PRODUCT_NAME, "hp t5000 series"),
-			DMI_MATCH(DMI_BOARD_NAME, "098Ch"),
-		},
-	},
-	{ }
-};
-
-struct prt_quirk {
-	struct dmi_system_id	*system;
-	unsigned int		segment;
-	unsigned int		bus;
-	unsigned int		device;
-	unsigned char		pin;
-	char			*source;	/* according to BIOS */
-	char			*actual_source;
-};
-
-/*
- * These systems have incorrect _PRT entries.  The BIOS claims the PCI
- * interrupt at the listed segment/bus/device/pin is connected to the first
- * link device, but it is actually connected to the second.
- */
-static struct prt_quirk prt_quirks[] = {
-	{ medion_md9580, 0, 0, 9, 'A',
-		"\\_SB_.PCI0.ISA_.LNKA",
-		"\\_SB_.PCI0.ISA_.LNKB"},
-	{ dell_optiplex, 0, 0, 0xd, 'A',
-		"\\_SB_.LNKB",
-		"\\_SB_.LNKA"},
-	{ hp_t5710, 0, 0, 1, 'A',
-		"\\_SB_.PCI0.LNK1",
-		"\\_SB_.PCI0.LNK3"},
-};
-
-static void
-do_prt_fixups(struct acpi_prt_entry *entry, struct acpi_pci_routing_table *prt)
-{
-	int i;
-	struct prt_quirk *quirk;
-
-	for (i = 0; i < ARRAY_SIZE(prt_quirks); i++) {
-		quirk = &prt_quirks[i];
-
-		/* All current quirks involve link devices, not GSIs */
-		if (!prt->source)
-			continue;
-
-		if (dmi_check_system(quirk->system) &&
-		    entry->id.segment == quirk->segment &&
-		    entry->id.bus == quirk->bus &&
-		    entry->id.device == quirk->device &&
-		    entry->pin + 'A' == quirk->pin &&
-		    !strcmp(prt->source, quirk->source) &&
-		    strlen(prt->source) >= strlen(quirk->actual_source)) {
-			printk(KERN_WARNING PREFIX "firmware reports "
-				"%04x:%02x:%02x PCI INT %c connected to %s; "
-				"changing to %s\n",
-				entry->id.segment, entry->id.bus,
-				entry->id.device, 'A' + entry->pin,
-				prt->source, quirk->actual_source);
-			strcpy(prt->source, quirk->actual_source);
-		}
-	}
-}
-
 static int
 acpi_pci_irq_add_entry(acpi_handle handle,
 		       int segment, int bus, struct acpi_pci_routing_table *prt)
@@ -182,17 +89,16 @@ acpi_pci_irq_add_entry(acpi_handle handle,
 	if (!prt)
 		return -EINVAL;
 
-	entry = kzalloc(sizeof(struct acpi_prt_entry), GFP_KERNEL);
+	entry = kmalloc(sizeof(struct acpi_prt_entry), GFP_KERNEL);
 	if (!entry)
 		return -ENOMEM;
+	memset(entry, 0, sizeof(struct acpi_prt_entry));
 
 	entry->id.segment = segment;
 	entry->id.bus = bus;
 	entry->id.device = (prt->address >> 16) & 0xFFFF;
 	entry->id.function = prt->address & 0xFFFF;
 	entry->pin = prt->pin;
-
-	do_prt_fixups(entry, prt);
 
 	/*
 	 * Type 1: Dynamic
@@ -255,9 +161,10 @@ int acpi_pci_irq_add_prt(acpi_handle handle, int segment, int bus)
 	static int first_time = 1;
 
 
-	pathname = kzalloc(ACPI_PATHNAME_MAX, GFP_KERNEL);
+	pathname = (char *)kmalloc(ACPI_PATHNAME_MAX, GFP_KERNEL);
 	if (!pathname)
 		return -ENOMEM;
+	memset(pathname, 0, ACPI_PATHNAME_MAX);
 
 	if (first_time) {
 		acpi_prt.count = 0;
@@ -291,10 +198,11 @@ int acpi_pci_irq_add_prt(acpi_handle handle, int segment, int bus)
 		return -ENODEV;
 	}
 
-	prt = kzalloc(buffer.length, GFP_KERNEL);
+	prt = kmalloc(buffer.length, GFP_KERNEL);
 	if (!prt) {
 		return -ENOMEM;
 	}
+	memset(prt, 0, buffer.length);
 	buffer.pointer = prt;
 
 	status = acpi_get_irq_routing_table(handle, &buffer);
@@ -429,7 +337,7 @@ acpi_pci_irq_derive(struct pci_dev *dev,
 {
 	struct pci_dev *bridge = dev;
 	int irq = -1;
-	u8 bridge_pin = 0, orig_pin = pin;
+	u8 bridge_pin = 0;
 
 
 	if (!dev)
@@ -463,8 +371,8 @@ acpi_pci_irq_derive(struct pci_dev *dev,
 	}
 
 	if (irq < 0) {
-		dev_warn(&dev->dev, "can't derive routing for PCI INT %c\n",
-			 'A' + orig_pin);
+		printk(KERN_WARNING PREFIX "Unable to derive IRQ for device %s\n",
+			      pci_name(dev));
 		return -1;
 	}
 
@@ -487,7 +395,6 @@ int acpi_pci_irq_enable(struct pci_dev *dev)
 	int triggering = ACPI_LEVEL_SENSITIVE;
 	int polarity = ACPI_ACTIVE_LOW;
 	char *link = NULL;
-	char link_desc[16];
 	int rc;
 
 
@@ -504,7 +411,7 @@ int acpi_pci_irq_enable(struct pci_dev *dev)
 	pin--;
 
 	if (!dev->bus) {
-		dev_err(&dev->dev, "invalid (NULL) 'bus' field\n");
+		printk(KERN_ERR PREFIX "Invalid (NULL) 'bus' field\n");
 		return -ENODEV;
 	}
 
@@ -525,21 +432,13 @@ int acpi_pci_irq_enable(struct pci_dev *dev)
 					  &polarity, &link,
 					  acpi_pci_allocate_irq);
 
-	if (irq < 0) {
-		/*
-		 * IDE legacy mode controller IRQs are magic. Why do compat
-		 * extensions always make such a nasty mess.
-		 */
-		if (dev->class >> 8 == PCI_CLASS_STORAGE_IDE &&
-				(dev->class & 0x05) == 0)
-			return 0;
-	}
 	/*
 	 * No IRQ known to the ACPI subsystem - maybe the BIOS / 
 	 * driver reported one, then use it. Exit in any case.
 	 */
 	if (irq < 0) {
-		dev_warn(&dev->dev, "PCI INT %c: no GSI", 'A' + pin);
+		printk(KERN_WARNING PREFIX "PCI Interrupt %s[%c]: no GSI",
+		       pci_name(dev), ('A' + pin));
 		/* Interrupt Line values above 0xF are forbidden */
 		if (dev->irq > 0 && (dev->irq <= 0xF)) {
 			printk(" - using IRQ %d\n", dev->irq);
@@ -554,24 +453,26 @@ int acpi_pci_irq_enable(struct pci_dev *dev)
 
 	rc = acpi_register_gsi(irq, triggering, polarity);
 	if (rc < 0) {
-		dev_warn(&dev->dev, "PCI INT %c: failed to register GSI\n",
-			 'A' + pin);
+		printk(KERN_WARNING PREFIX "PCI Interrupt %s[%c]: failed "
+		       "to register GSI\n", pci_name(dev), ('A' + pin));
 		return rc;
 	}
 	dev->irq = rc;
 
-	if (link)
-		snprintf(link_desc, sizeof(link_desc), " -> Link[%s]", link);
-	else
-		link_desc[0] = '\0';
+	printk(KERN_INFO PREFIX "PCI Interrupt %s[%c] -> ",
+	       pci_name(dev), 'A' + pin);
 
-	dev_info(&dev->dev, "PCI INT %c%s -> GSI %u (%s, %s) -> IRQ %d\n",
-		 'A' + pin, link_desc, irq,
-		 (triggering == ACPI_LEVEL_SENSITIVE) ? "level" : "edge",
-		 (polarity == ACPI_ACTIVE_LOW) ? "low" : "high", dev->irq);
+	if (link)
+		printk("Link [%s] -> ", link);
+
+	printk("GSI %u (%s, %s) -> IRQ %d\n", irq,
+	       (triggering == ACPI_LEVEL_SENSITIVE) ? "level" : "edge",
+	       (polarity == ACPI_ACTIVE_LOW) ? "low" : "high", dev->irq);
 
 	return 0;
 }
+
+EXPORT_SYMBOL(acpi_pci_irq_enable);
 
 /* FIXME: implement x86/x86_64 version */
 void __attribute__ ((weak)) acpi_unregister_gsi(u32 i)
@@ -616,6 +517,10 @@ void acpi_pci_irq_disable(struct pci_dev *dev)
 	 * (e.g. PCI_UNDEFINED_IRQ).
 	 */
 
-	dev_info(&dev->dev, "PCI INT %c disabled\n", 'A' + pin);
+	printk(KERN_INFO PREFIX "PCI interrupt for device %s disabled\n",
+	       pci_name(dev));
+
 	acpi_unregister_gsi(gsi);
+
+	return;
 }

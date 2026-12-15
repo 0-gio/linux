@@ -19,7 +19,7 @@
  *
  *    gem_change_mtu() and gem_set_multicast() are called with a read_lock()
  *    help by net/core/dev.c, thus they can't schedule. That means they can't
- *    call napi_disable() neither, thus force gem_poll() to keep a spinlock
+ *    call netif_poll_disable() neither, thus force gem_poll() to keep a spinlock
  *    where it could have been dropped. change_mtu especially would love also to
  *    be able to msleep instead of horrid locked delays when resetting the HW,
  *    but that read_lock() makes it impossible, unless I defer it's action to
@@ -56,7 +56,6 @@
 #include <linux/if_vlan.h>
 #include <linux/bitops.h>
 #include <linux/mutex.h>
-#include <linux/mm.h>
 
 #include <asm/system.h>
 #include <asm/io.h>
@@ -64,9 +63,11 @@
 #include <asm/uaccess.h>
 #include <asm/irq.h>
 
-#ifdef CONFIG_SPARC
+#ifdef __sparc__
 #include <asm/idprom.h>
-#include <asm/prom.h>
+#include <asm/openprom.h>
+#include <asm/oplib.h>
+#include <asm/pbm.h>
 #endif
 
 #ifdef CONFIG_PPC_PMAC
@@ -88,8 +89,7 @@
 
 #define ADVERTISE_MASK	(SUPPORTED_10baseT_Half | SUPPORTED_10baseT_Full | \
 			 SUPPORTED_100baseT_Half | SUPPORTED_100baseT_Full | \
-			 SUPPORTED_1000baseT_Half | SUPPORTED_1000baseT_Full | \
-			 SUPPORTED_Pause | SUPPORTED_Autoneg)
+			 SUPPORTED_1000baseT_Half | SUPPORTED_1000baseT_Full)
 
 #define DRV_NAME	"sungem"
 #define DRV_VERSION	"0.98"
@@ -758,7 +758,6 @@ static int gem_rx(struct gem *gp, int work_to_do)
 {
 	int entry, drops, work_done = 0;
 	u32 done;
-	__sum16 csum;
 
 	if (netif_msg_rx_status(gp))
 		printk(KERN_DEBUG "%s: rx interrupt, done: %d, rx_new: %d\n",
@@ -770,7 +769,7 @@ static int gem_rx(struct gem *gp, int work_to_do)
 	for (;;) {
 		struct gem_rxd *rxd = &gp->init_block->rxd[entry];
 		struct sk_buff *skb;
-		u64 status = le64_to_cpu(rxd->status_word);
+		u64 status = cpu_to_le64(rxd->status_word);
 		dma_addr_t dma_addr;
 		int len;
 
@@ -812,7 +811,7 @@ static int gem_rx(struct gem *gp, int work_to_do)
 			goto next;
 		}
 
-		dma_addr = le64_to_cpu(rxd->buffer);
+		dma_addr = cpu_to_le64(rxd->buffer);
 		if (len > RX_COPY_THRESHOLD) {
 			struct sk_buff *new_skb;
 
@@ -844,18 +843,18 @@ static int gem_rx(struct gem *gp, int work_to_do)
 				goto drop_it;
 			}
 
+			copy_skb->dev = gp->dev;
 			skb_reserve(copy_skb, 2);
 			skb_put(copy_skb, len);
 			pci_dma_sync_single_for_cpu(gp->pdev, dma_addr, len, PCI_DMA_FROMDEVICE);
-			skb_copy_from_linear_data(skb, copy_skb->data, len);
+			memcpy(copy_skb->data, skb->data, len);
 			pci_dma_sync_single_for_device(gp->pdev, dma_addr, len, PCI_DMA_FROMDEVICE);
 
 			/* We'll reuse the original ring buffer. */
 			skb = copy_skb;
 		}
 
-		csum = (__force __sum16)htons((status & RXDCTRL_TCPCSUM) ^ 0xffff);
-		skb->csum = csum_unfold(csum);
+		skb->csum = ntohs((status & RXDCTRL_TCPCSUM) ^ 0xffff);
 		skb->ip_summed = CHECKSUM_COMPLETE;
 		skb->protocol = eth_type_trans(skb, gp->dev);
 
@@ -880,20 +879,19 @@ static int gem_rx(struct gem *gp, int work_to_do)
 	return work_done;
 }
 
-static int gem_poll(struct napi_struct *napi, int budget)
+static int gem_poll(struct net_device *dev, int *budget)
 {
-	struct gem *gp = container_of(napi, struct gem, napi);
-	struct net_device *dev = gp->dev;
+	struct gem *gp = dev->priv;
 	unsigned long flags;
-	int work_done;
 
 	/*
 	 * NAPI locking nightmare: See comment at head of driver
 	 */
 	spin_lock_irqsave(&gp->lock, flags);
 
-	work_done = 0;
 	do {
+		int work_to_do, work_done;
+
 		/* Handle anomalies */
 		if (gp->status & GREG_STAT_ABNORMAL) {
 			if (gem_abnormal_irq(dev, gp, gp->status))
@@ -909,25 +907,29 @@ static int gem_poll(struct napi_struct *napi, int budget)
 
 		/* Run RX thread. We don't use any locking here,
 		 * code willing to do bad things - like cleaning the
-		 * rx ring - must call napi_disable(), which
+		 * rx ring - must call netif_poll_disable(), which
 		 * schedule_timeout()'s if polling is already disabled.
 		 */
-		work_done += gem_rx(gp, budget - work_done);
+		work_to_do = min(*budget, dev->quota);
 
-		if (work_done >= budget)
-			return work_done;
+		work_done = gem_rx(gp, work_to_do);
+
+		*budget -= work_done;
+		dev->quota -= work_done;
+
+		if (work_done >= work_to_do)
+			return 1;
 
 		spin_lock_irqsave(&gp->lock, flags);
 
 		gp->status = readl(gp->regs + GREG_STAT);
 	} while (gp->status & GREG_STAT_NAPI);
 
-	__netif_rx_complete(dev, napi);
+	__netif_rx_complete(dev);
 	gem_enable_ints(gp);
 
 	spin_unlock_irqrestore(&gp->lock, flags);
-
-	return work_done;
+	return 0;
 }
 
 static irqreturn_t gem_interrupt(int irq, void *dev_id)
@@ -945,17 +947,17 @@ static irqreturn_t gem_interrupt(int irq, void *dev_id)
 
 	spin_lock_irqsave(&gp->lock, flags);
 
-	if (netif_rx_schedule_prep(dev, &gp->napi)) {
+	if (netif_rx_schedule_prep(dev)) {
 		u32 gem_status = readl(gp->regs + GREG_STAT);
 
 		if (gem_status == 0) {
-			napi_enable(&gp->napi);
+			netif_poll_enable(dev);
 			spin_unlock_irqrestore(&gp->lock, flags);
 			return IRQ_NONE;
 		}
 		gp->status = gem_status;
 		gem_disable_ints(gp);
-		__netif_rx_schedule(dev, &gp->napi);
+		__netif_rx_schedule(dev);
 	}
 
 	spin_unlock_irqrestore(&gp->lock, flags);
@@ -1025,8 +1027,10 @@ static int gem_start_xmit(struct sk_buff *skb, struct net_device *dev)
 
 	ctrl = 0;
 	if (skb->ip_summed == CHECKSUM_PARTIAL) {
-		const u64 csum_start_off = skb_transport_offset(skb);
-		const u64 csum_stuff_off = csum_start_off + skb->csum_offset;
+		u64 csum_start_off, csum_stuff_off;
+
+		csum_start_off = (u64) (skb->h.raw - skb->data);
+		csum_stuff_off = (u64) ((skb->h.raw + skb->csum) - skb->data);
 
 		ctrl = (TXDCTRL_CENAB |
 			(csum_start_off << 15) |
@@ -1142,70 +1146,6 @@ static int gem_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	return NETDEV_TX_OK;
 }
 
-static void gem_pcs_reset(struct gem *gp)
-{
-	int limit;
-	u32 val;
-
-	/* Reset PCS unit. */
-	val = readl(gp->regs + PCS_MIICTRL);
-	val |= PCS_MIICTRL_RST;
-	writel(val, gp->regs + PCS_MIICTRL);
-
-	limit = 32;
-	while (readl(gp->regs + PCS_MIICTRL) & PCS_MIICTRL_RST) {
-		udelay(100);
-		if (limit-- <= 0)
-			break;
-	}
-	if (limit <= 0)
-		printk(KERN_WARNING "%s: PCS reset bit would not clear.\n",
-		       gp->dev->name);
-}
-
-static void gem_pcs_reinit_adv(struct gem *gp)
-{
-	u32 val;
-
-	/* Make sure PCS is disabled while changing advertisement
-	 * configuration.
-	 */
-	val = readl(gp->regs + PCS_CFG);
-	val &= ~(PCS_CFG_ENABLE | PCS_CFG_TO);
-	writel(val, gp->regs + PCS_CFG);
-
-	/* Advertise all capabilities except assymetric
-	 * pause.
-	 */
-	val = readl(gp->regs + PCS_MIIADV);
-	val |= (PCS_MIIADV_FD | PCS_MIIADV_HD |
-		PCS_MIIADV_SP | PCS_MIIADV_AP);
-	writel(val, gp->regs + PCS_MIIADV);
-
-	/* Enable and restart auto-negotiation, disable wrapback/loopback,
-	 * and re-enable PCS.
-	 */
-	val = readl(gp->regs + PCS_MIICTRL);
-	val |= (PCS_MIICTRL_RAN | PCS_MIICTRL_ANE);
-	val &= ~PCS_MIICTRL_WB;
-	writel(val, gp->regs + PCS_MIICTRL);
-
-	val = readl(gp->regs + PCS_CFG);
-	val |= PCS_CFG_ENABLE;
-	writel(val, gp->regs + PCS_CFG);
-
-	/* Make sure serialink loopback is off.  The meaning
-	 * of this bit is logically inverted based upon whether
-	 * you are in Serialink or SERDES mode.
-	 */
-	val = readl(gp->regs + PCS_SCTRL);
-	if (gp->phy_type == phy_serialink)
-		val &= ~PCS_SCTRL_LOOP;
-	else
-		val |= PCS_SCTRL_LOOP;
-	writel(val, gp->regs + PCS_SCTRL);
-}
-
 #define STOP_TRIES 32
 
 /* Must be invoked under gp->lock and gp->tx_lock. */
@@ -1232,9 +1172,6 @@ static void gem_reset(struct gem *gp)
 
 	if (limit <= 0)
 		printk(KERN_ERR "%s: SW reset is ghetto.\n", gp->dev->name);
-
-	if (gp->phy_type == phy_serialink || gp->phy_type == phy_serdes)
-		gem_pcs_reinit_adv(gp);
 }
 
 /* Must be invoked under gp->lock and gp->tx_lock. */
@@ -1391,7 +1328,7 @@ static int gem_set_link_modes(struct gem *gp)
 	    	   gp->phy_type == phy_serdes) {
 		u32 pcs_lpa = readl(gp->regs + PCS_MIILP);
 
-		if ((pcs_lpa & PCS_MIIADV_FD) || gp->phy_type == phy_serdes)
+		if (pcs_lpa & PCS_MIIADV_FD)
 			full_duplex = 1;
 		speed = SPEED_1000;
 	}
@@ -1555,9 +1492,6 @@ static void gem_link_timer(unsigned long data)
 			val = readl(gp->regs + PCS_MIISTAT);
 
 		if ((val & PCS_MIISTAT_LS) != 0) {
-			if (gp->lstate == link_up)
-				goto restart;
-
 			gp->lstate = link_up;
 			netif_carrier_on(gp->dev);
 			(void)gem_set_link_modes(gp);
@@ -1778,8 +1712,61 @@ static void gem_init_phy(struct gem *gp)
 		if (gp->phy_mii.def && gp->phy_mii.def->ops->init)
 			gp->phy_mii.def->ops->init(&gp->phy_mii);
 	} else {
-		gem_pcs_reset(gp);
-		gem_pcs_reinit_adv(gp);
+		u32 val;
+		int limit;
+
+		/* Reset PCS unit. */
+		val = readl(gp->regs + PCS_MIICTRL);
+		val |= PCS_MIICTRL_RST;
+		writeb(val, gp->regs + PCS_MIICTRL);
+
+		limit = 32;
+		while (readl(gp->regs + PCS_MIICTRL) & PCS_MIICTRL_RST) {
+			udelay(100);
+			if (limit-- <= 0)
+				break;
+		}
+		if (limit <= 0)
+			printk(KERN_WARNING "%s: PCS reset bit would not clear.\n",
+			       gp->dev->name);
+
+		/* Make sure PCS is disabled while changing advertisement
+		 * configuration.
+		 */
+		val = readl(gp->regs + PCS_CFG);
+		val &= ~(PCS_CFG_ENABLE | PCS_CFG_TO);
+		writel(val, gp->regs + PCS_CFG);
+
+		/* Advertise all capabilities except assymetric
+		 * pause.
+		 */
+		val = readl(gp->regs + PCS_MIIADV);
+		val |= (PCS_MIIADV_FD | PCS_MIIADV_HD |
+			PCS_MIIADV_SP | PCS_MIIADV_AP);
+		writel(val, gp->regs + PCS_MIIADV);
+
+		/* Enable and restart auto-negotiation, disable wrapback/loopback,
+		 * and re-enable PCS.
+		 */
+		val = readl(gp->regs + PCS_MIICTRL);
+		val |= (PCS_MIICTRL_RAN | PCS_MIICTRL_ANE);
+		val &= ~PCS_MIICTRL_WB;
+		writel(val, gp->regs + PCS_MIICTRL);
+
+		val = readl(gp->regs + PCS_CFG);
+		val |= PCS_CFG_ENABLE;
+		writel(val, gp->regs + PCS_CFG);
+
+		/* Make sure serialink loopback is off.  The meaning
+		 * of this bit is logically inverted based upon whether
+		 * you are in Serialink or SERDES mode.
+		 */
+		val = readl(gp->regs + PCS_SCTRL);
+		if (gp->phy_type == phy_serialink)
+			val &= ~PCS_SCTRL_LOOP;
+		else
+			val |= PCS_SCTRL_LOOP;
+		writel(val, gp->regs + PCS_SCTRL);
 	}
 
 	/* Default aneg parameters */
@@ -2222,8 +2209,6 @@ static int gem_do_start(struct net_device *dev)
 
 	gp->running = 1;
 
-	napi_enable(&gp->napi);
-
 	if (gp->lstate == link_up) {
 		netif_carrier_on(gp->dev);
 		gem_set_link_modes(gp);
@@ -2240,8 +2225,6 @@ static int gem_do_start(struct net_device *dev)
 
 		spin_lock_irqsave(&gp->lock, flags);
 		spin_lock(&gp->tx_lock);
-
-		napi_disable(&gp->napi);
 
 		gp->running =  0;
 		gem_reset(gp);
@@ -2298,17 +2281,19 @@ static void gem_do_stop(struct net_device *dev, int wol)
 	}
 }
 
-static void gem_reset_task(struct work_struct *work)
+static void gem_reset_task(void *data)
 {
-	struct gem *gp = container_of(work, struct gem, reset_task);
+	struct gem *gp = (struct gem *) data;
 
 	mutex_lock(&gp->pm_mutex);
 
-	if (gp->opened)
-		napi_disable(&gp->napi);
+	netif_poll_disable(gp->dev);
 
 	spin_lock_irq(&gp->lock);
 	spin_lock(&gp->tx_lock);
+
+	if (gp->running == 0)
+		goto not_running;
 
 	if (gp->running) {
 		netif_stop_queue(gp->dev);
@@ -2319,14 +2304,13 @@ static void gem_reset_task(struct work_struct *work)
 			gem_set_link_modes(gp);
 		netif_wake_queue(gp->dev);
 	}
-
+ not_running:
 	gp->reset_task_pending = 0;
 
 	spin_unlock(&gp->tx_lock);
 	spin_unlock_irq(&gp->lock);
 
-	if (gp->opened)
-		napi_enable(&gp->napi);
+	netif_poll_enable(gp->dev);
 
 	mutex_unlock(&gp->pm_mutex);
 }
@@ -2353,9 +2337,11 @@ static int gem_close(struct net_device *dev)
 {
 	struct gem *gp = dev->priv;
 
-	mutex_lock(&gp->pm_mutex);
+	/* Note: we don't need to call netif_poll_disable() here because
+	 * our caller (dev_close) already did it for us
+	 */
 
-	napi_disable(&gp->napi);
+	mutex_lock(&gp->pm_mutex);
 
 	gp->opened = 0;
 	if (!gp->asleep)
@@ -2375,6 +2361,8 @@ static int gem_suspend(struct pci_dev *pdev, pm_message_t state)
 
 	mutex_lock(&gp->pm_mutex);
 
+	netif_poll_disable(dev);
+
 	printk(KERN_INFO "%s: suspending, WakeOnLan %s\n",
 	       dev->name,
 	       (gp->wake_on_lan && gp->opened) ? "enabled" : "disabled");
@@ -2388,8 +2376,6 @@ static int gem_suspend(struct pci_dev *pdev, pm_message_t state)
 
 	/* If the driver is opened, we stop the MAC */
 	if (gp->opened) {
-		napi_disable(&gp->napi);
-
 		/* Stop traffic, mark us closed */
 		netif_device_detach(dev);
 
@@ -2479,6 +2465,7 @@ static int gem_resume(struct pci_dev *pdev)
 
 		/* Re-attach net device */
 		netif_device_attach(dev);
+
 	}
 
 	spin_lock_irqsave(&gp->lock, flags);
@@ -2497,6 +2484,8 @@ static int gem_resume(struct pci_dev *pdev)
 
 	spin_unlock(&gp->tx_lock);
 	spin_unlock_irqrestore(&gp->lock, flags);
+
+	netif_poll_enable(dev);
 
 	mutex_unlock(&gp->pm_mutex);
 
@@ -2537,35 +2526,6 @@ static struct net_device_stats *gem_get_stats(struct net_device *dev)
 	spin_unlock_irq(&gp->lock);
 
 	return &gp->net_stats;
-}
-
-static int gem_set_mac_address(struct net_device *dev, void *addr)
-{
-	struct sockaddr *macaddr = (struct sockaddr *) addr;
-	struct gem *gp = dev->priv;
-	unsigned char *e = &dev->dev_addr[0];
-
-	if (!is_valid_ether_addr(macaddr->sa_data))
-		return -EADDRNOTAVAIL;
-
-	if (!netif_running(dev) || !netif_device_present(dev)) {
-		/* We'll just catch it later when the
-		 * device is up'd or resumed.
-		 */
-		memcpy(dev->dev_addr, macaddr->sa_data, dev->addr_len);
-		return 0;
-	}
-
-	mutex_lock(&gp->pm_mutex);
-	memcpy(dev->dev_addr, macaddr->sa_data, dev->addr_len);
-	if (gp->running) {
-		writel((e[4] << 8) | e[5], gp->regs + MAC_ADDR0);
-		writel((e[2] << 8) | e[3], gp->regs + MAC_ADDR1);
-		writel((e[0] << 8) | e[1], gp->regs + MAC_ADDR2);
-	}
-	mutex_unlock(&gp->pm_mutex);
-
-	return 0;
 }
 
 static void gem_set_multicast(struct net_device *dev)
@@ -2697,21 +2657,6 @@ static int gem_get_settings(struct net_device *dev, struct ethtool_cmd *cmd)
 		cmd->speed = 0;
 		cmd->duplex = cmd->port = cmd->phy_address =
 			cmd->transceiver = cmd->autoneg = 0;
-
-		/* serdes means usually a Fibre connector, with most fixed */
-		if (gp->phy_type == phy_serdes) {
-			cmd->port = PORT_FIBRE;
-			cmd->supported = (SUPPORTED_1000baseT_Half |
-				SUPPORTED_1000baseT_Full |
-				SUPPORTED_FIBRE | SUPPORTED_Autoneg |
-				SUPPORTED_Pause | SUPPORTED_Asym_Pause);
-			cmd->advertising = cmd->supported;
-			cmd->transceiver = XCVR_INTERNAL;
-			if (gp->lstate == link_up)
-				cmd->speed = SPEED_1000;
-			cmd->duplex = DUPLEX_FULL;
-			cmd->autoneg = 1;
-		}
 	}
 	cmd->maxtxpkt = cmd->maxrxpkt = 0;
 
@@ -2873,7 +2818,7 @@ static int gem_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 	return rc;
 }
 
-#if (!defined(CONFIG_SPARC) && !defined(CONFIG_PPC_PMAC))
+#if (!defined(__sparc__) && !defined(CONFIG_PPC_PMAC))
 /* Fetch MAC address from vital product data of PCI ROM. */
 static int find_eth_addr_in_vpd(void __iomem *rom_base, int len, unsigned char *dev_addr)
 {
@@ -2928,19 +2873,36 @@ static void get_gem_mac_nonobp(struct pci_dev *pdev, unsigned char *dev_addr)
 
 static int __devinit gem_get_device_address(struct gem *gp)
 {
-#if defined(CONFIG_SPARC) || defined(CONFIG_PPC_PMAC)
+#if defined(__sparc__) || defined(CONFIG_PPC_PMAC)
 	struct net_device *dev = gp->dev;
+#endif
+
+#if defined(__sparc__)
+	struct pci_dev *pdev = gp->pdev;
+	struct pcidev_cookie *pcp = pdev->sysdata;
+	int use_idprom = 1;
+
+	if (pcp != NULL) {
+		unsigned char *addr;
+		int len;
+
+		addr = of_get_property(pcp->prom_node, "local-mac-address",
+				       &len);
+		if (addr && len == 6) {
+			use_idprom = 0;
+			memcpy(dev->dev_addr, addr, 6);
+		}
+	}
+	if (use_idprom)
+		memcpy(dev->dev_addr, idprom->id_ethaddr, 6);
+#elif defined(CONFIG_PPC_PMAC)
 	const unsigned char *addr;
 
-	addr = of_get_property(gp->of_node, "local-mac-address", NULL);
+	addr = get_property(gp->of_node, "local-mac-address", NULL);
 	if (addr == NULL) {
-#ifdef CONFIG_SPARC
-		addr = idprom->id_ethaddr;
-#else
 		printk("\n");
 		printk(KERN_ERR "%s: can't get mac-address\n", dev->name);
 		return -1;
-#endif
 	}
 	memcpy(dev->dev_addr, addr, 6);
 #else
@@ -2997,8 +2959,7 @@ static int __devinit gem_init_one(struct pci_dev *pdev,
 	unsigned long gemreg_base, gemreg_len;
 	struct net_device *dev;
 	struct gem *gp;
-	int err, pci_using_dac;
-	DECLARE_MAC_BUF(mac);
+	int i, err, pci_using_dac;
 
 	if (gem_version_printed++ == 0)
 		printk(KERN_INFO "%s", version);
@@ -3056,6 +3017,7 @@ static int __devinit gem_init_one(struct pci_dev *pdev,
 		err = -ENOMEM;
 		goto err_disable_device;
 	}
+	SET_MODULE_OWNER(dev);
 	SET_NETDEV_DEV(dev, &pdev->dev);
 
 	gp = dev->priv;
@@ -3081,14 +3043,14 @@ static int __devinit gem_init_one(struct pci_dev *pdev,
 	gp->link_timer.function = gem_link_timer;
 	gp->link_timer.data = (unsigned long) gp;
 
-	INIT_WORK(&gp->reset_task, gem_reset_task);
+	INIT_WORK(&gp->reset_task, gem_reset_task, gp);
 
 	gp->lstate = link_down;
 	gp->timer_ticks = 0;
 	netif_carrier_off(dev);
 
 	gp->regs = ioremap(gemreg_base, gemreg_len);
-	if (!gp->regs) {
+	if (gp->regs == 0UL) {
 		printk(KERN_ERR PFX "Cannot map device registers, "
 		       "aborting.\n");
 		err = -EIO;
@@ -3098,7 +3060,7 @@ static int __devinit gem_init_one(struct pci_dev *pdev,
 	/* On Apple, we want a reference to the Open Firmware device-tree
 	 * node. We use it for clock control.
 	 */
-#if defined(CONFIG_PPC_PMAC) || defined(CONFIG_SPARC)
+#ifdef CONFIG_PPC_PMAC
 	gp->of_node = pci_device_to_OF_node(pdev);
 #endif
 
@@ -3150,14 +3112,14 @@ static int __devinit gem_init_one(struct pci_dev *pdev,
 	dev->get_stats = gem_get_stats;
 	dev->set_multicast_list = gem_set_multicast;
 	dev->do_ioctl = gem_ioctl;
-	netif_napi_add(dev, &gp->napi, gem_poll, 64);
+	dev->poll = gem_poll;
+	dev->weight = 64;
 	dev->ethtool_ops = &gem_ethtool_ops;
 	dev->tx_timeout = gem_tx_timeout;
 	dev->watchdog_timeo = 5 * HZ;
 	dev->change_mtu = gem_change_mtu;
 	dev->irq = pdev->irq;
 	dev->dma = 0;
-	dev->set_mac_address = gem_set_mac_address;
 #ifdef CONFIG_NET_POLL_CONTROLLER
 	dev->poll_controller = gem_poll_controller;
 #endif
@@ -3182,9 +3144,12 @@ static int __devinit gem_init_one(struct pci_dev *pdev,
 		goto err_out_free_consistent;
 	}
 
-	printk(KERN_INFO "%s: Sun GEM (PCI) 10/100/1000BaseT Ethernet "
-	       "%s\n",
-	       dev->name, print_mac(mac, dev->dev_addr));
+	printk(KERN_INFO "%s: Sun GEM (PCI) 10/100/1000BaseT Ethernet ",
+	       dev->name);
+	for (i = 0; i < 6; i++)
+		printk("%2.2x%c", dev->dev_addr[i],
+		       i == 5 ? ' ' : ':');
+	printk("\n");
 
 	if (gp->phy_type == phy_mii_mdio0 ||
      	    gp->phy_type == phy_mii_mdio1)

@@ -24,7 +24,7 @@
 #elif defined(CONFIG_HP300)
 #define NR_IRQS	8
 #else
-#define NR_IRQS	0
+#error unknown nr of irqs
 #endif
 
 /*
@@ -59,6 +59,9 @@
 #define IRQ_USER	8
 
 extern unsigned int irq_canonicalize(unsigned int irq);
+extern void enable_irq(unsigned int);
+extern void disable_irq(unsigned int);
+#define disable_irq_nosync	disable_irq
 
 struct pt_regs;
 

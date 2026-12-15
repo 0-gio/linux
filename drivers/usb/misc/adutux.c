@@ -24,7 +24,6 @@
 #include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/usb.h>
-#include <linux/mutex.h>
 #include <asm/uaccess.h>
 
 #ifdef CONFIG_USB_DEBUG
@@ -79,22 +78,12 @@ MODULE_DEVICE_TABLE(usb, device_table);
 
 #define COMMAND_TIMEOUT	(2*HZ)	/* 60 second timeout for a command */
 
-/*
- * The locking scheme is a vanilla 3-lock:
- *   adu_device.buflock: A spinlock, covers what IRQs touch.
- *   adutux_mutex:       A Static lock to cover open_count. It would also cover
- *                       any globals, but we don't have them in 2.6.
- *   adu_device.mtx:     A mutex to hold across sleepers like copy_from_user.
- *                       It covers all of adu_device, except the open_count
- *                       and what .buflock covers.
- */
-
 /* Structure to hold all of our device specific stuff */
 struct adu_device {
-	struct mutex		mtx;
+	struct semaphore	sem; /* locks this structure */
 	struct usb_device*	udev; /* save off the usb device pointer */
 	struct usb_interface*	interface;
-	unsigned int		minor; /* the starting minor number for this device */
+	unsigned char		minor; /* the starting minor number for this device */
 	char			serial_number[8];
 
 	int			open_count; /* number of times this port has been opened */
@@ -117,11 +106,10 @@ struct adu_device {
 	char*			interrupt_out_buffer;
 	struct usb_endpoint_descriptor* interrupt_out_endpoint;
 	struct urb*		interrupt_out_urb;
-	int			out_urb_finished;
 };
 
-static DEFINE_MUTEX(adutux_mutex);
-
+/* prevent races between open() and disconnect */
+static DEFINE_MUTEX(disconnect_mutex);
 static struct usb_driver adu_driver;
 
 static void adu_debug_data(int level, const char *function, int size,
@@ -145,39 +133,37 @@ static void adu_debug_data(int level, const char *function, int size,
  */
 static void adu_abort_transfers(struct adu_device *dev)
 {
-	unsigned long flags;
+	dbg(2," %s : enter", __FUNCTION__);
 
-	dbg(2," %s : enter", __func__);
+	if (dev == NULL) {
+		dbg(1," %s : dev is null", __FUNCTION__);
+		goto exit;
+	}
 
 	if (dev->udev == NULL) {
-		dbg(1," %s : udev is null", __func__);
+		dbg(1," %s : udev is null", __FUNCTION__);
+		goto exit;
+	}
+
+	dbg(2," %s : udev state %d", __FUNCTION__, dev->udev->state);
+	if (dev->udev->state == USB_STATE_NOTATTACHED) {
+		dbg(1," %s : udev is not attached", __FUNCTION__);
 		goto exit;
 	}
 
 	/* shutdown transfer */
-
-	/* XXX Anchor these instead */
-	spin_lock_irqsave(&dev->buflock, flags);
-	if (!dev->read_urb_finished) {
-		spin_unlock_irqrestore(&dev->buflock, flags);
-		usb_kill_urb(dev->interrupt_in_urb);
-	} else
-		spin_unlock_irqrestore(&dev->buflock, flags);
-
-	spin_lock_irqsave(&dev->buflock, flags);
-	if (!dev->out_urb_finished) {
-		spin_unlock_irqrestore(&dev->buflock, flags);
-		usb_kill_urb(dev->interrupt_out_urb);
-	} else
-		spin_unlock_irqrestore(&dev->buflock, flags);
+	usb_unlink_urb(dev->interrupt_in_urb);
+	usb_unlink_urb(dev->interrupt_out_urb);
 
 exit:
-	dbg(2," %s : leave", __func__);
+	dbg(2," %s : leave", __FUNCTION__);
 }
 
 static void adu_delete(struct adu_device *dev)
 {
-	dbg(2, "%s enter", __func__);
+	dbg(2, "%s enter", __FUNCTION__);
+
+	adu_abort_transfers(dev);
 
 	/* free data structures */
 	usb_free_urb(dev->interrupt_in_urb);
@@ -188,25 +174,23 @@ static void adu_delete(struct adu_device *dev)
 	kfree(dev->interrupt_out_buffer);
 	kfree(dev);
 
-	dbg(2, "%s : leave", __func__);
+	dbg(2, "%s : leave", __FUNCTION__);
 }
 
 static void adu_interrupt_in_callback(struct urb *urb)
 {
 	struct adu_device *dev = urb->context;
-	int status = urb->status;
 
-	dbg(4," %s : enter, status %d", __func__, status);
-	adu_debug_data(5, __func__, urb->actual_length,
+	dbg(4," %s : enter, status %d", __FUNCTION__, urb->status);
+	adu_debug_data(5, __FUNCTION__, urb->actual_length,
 		       urb->transfer_buffer);
 
 	spin_lock(&dev->buflock);
 
-	if (status != 0) {
-		if ((status != -ENOENT) && (status != -ECONNRESET) &&
-			(status != -ESHUTDOWN)) {
+	if (urb->status != 0) {
+		if ((urb->status != -ENOENT) && (urb->status != -ECONNRESET)) {
 			dbg(1," %s : nonzero status received: %d",
-			    __func__, status);
+			    __FUNCTION__, urb->status);
 		}
 		goto exit;
 	}
@@ -220,10 +204,10 @@ static void adu_interrupt_in_callback(struct urb *urb)
 				dev->interrupt_in_buffer, urb->actual_length);
 
 			dev->read_buffer_length += urb->actual_length;
-			dbg(2," %s reading  %d ", __func__,
+			dbg(2," %s reading  %d ", __FUNCTION__,
 			    urb->actual_length);
 		} else {
-			dbg(1," %s : read_buffer overflow", __func__);
+			dbg(1," %s : read_buffer overflow", __FUNCTION__);
 		}
 	}
 
@@ -232,37 +216,33 @@ exit:
 	spin_unlock(&dev->buflock);
 	/* always wake up so we recover from errors */
 	wake_up_interruptible(&dev->read_wait);
-	adu_debug_data(5, __func__, urb->actual_length,
+	adu_debug_data(5, __FUNCTION__, urb->actual_length,
 		       urb->transfer_buffer);
-	dbg(4," %s : leave, status %d", __func__, status);
+	dbg(4," %s : leave, status %d", __FUNCTION__, urb->status);
 }
 
 static void adu_interrupt_out_callback(struct urb *urb)
 {
 	struct adu_device *dev = urb->context;
-	int status = urb->status;
 
-	dbg(4," %s : enter, status %d", __func__, status);
-	adu_debug_data(5,__func__, urb->actual_length, urb->transfer_buffer);
+	dbg(4," %s : enter, status %d", __FUNCTION__, urb->status);
+	adu_debug_data(5,__FUNCTION__, urb->actual_length, urb->transfer_buffer);
 
-	if (status != 0) {
-		if ((status != -ENOENT) &&
-		    (status != -ECONNRESET)) {
+	if (urb->status != 0) {
+		if ((urb->status != -ENOENT) &&
+		    (urb->status != -ECONNRESET)) {
 			dbg(1, " %s :nonzero status received: %d",
-			    __func__, status);
+			    __FUNCTION__, urb->status);
 		}
 		goto exit;
 	}
 
-	spin_lock(&dev->buflock);
-	dev->out_urb_finished = 1;
-	wake_up(&dev->write_wait);
-	spin_unlock(&dev->buflock);
+	wake_up_interruptible(&dev->write_wait);
 exit:
 
-	adu_debug_data(5, __func__, urb->actual_length,
+	adu_debug_data(5, __FUNCTION__, urb->actual_length,
 		       urb->transfer_buffer);
-	dbg(4," %s : leave, status %d", __func__, status);
+	dbg(4," %s : leave, status %d", __FUNCTION__, urb->status);
 }
 
 static int adu_open(struct inode *inode, struct file *file)
@@ -270,39 +250,37 @@ static int adu_open(struct inode *inode, struct file *file)
 	struct adu_device *dev = NULL;
 	struct usb_interface *interface;
 	int subminor;
-	int retval;
+	int retval = 0;
 
-	dbg(2,"%s : enter", __func__);
+	dbg(2,"%s : enter", __FUNCTION__);
 
 	subminor = iminor(inode);
 
-	if ((retval = mutex_lock_interruptible(&adutux_mutex))) {
-		dbg(2, "%s : mutex lock failed", __func__);
-		goto exit_no_lock;
-	}
+	mutex_lock(&disconnect_mutex);
 
 	interface = usb_find_interface(&adu_driver, subminor);
 	if (!interface) {
-		printk(KERN_ERR "adutux: %s - error, can't find device for "
-		       "minor %d\n", __func__, subminor);
+		err("%s - error, can't find device for minor %d",
+		    __FUNCTION__, subminor);
 		retval = -ENODEV;
 		goto exit_no_device;
 	}
 
 	dev = usb_get_intfdata(interface);
-	if (!dev || !dev->udev) {
+	if (!dev) {
 		retval = -ENODEV;
 		goto exit_no_device;
 	}
 
-	/* check that nobody else is using the device */
-	if (dev->open_count) {
-		retval = -EBUSY;
+	/* lock this device */
+	if ((retval = down_interruptible(&dev->sem))) {
+		dbg(2, "%s : sem down failed", __FUNCTION__);
 		goto exit_no_device;
 	}
 
+	/* increment our usage count for the device */
 	++dev->open_count;
-	dbg(2,"%s : open count %d", __func__, dev->open_count);
+	dbg(2,"%s : open count %d", __FUNCTION__, dev->open_count);
 
 	/* save device in the file's private structure */
 	file->private_data = dev;
@@ -313,82 +291,88 @@ static int adu_open(struct inode *inode, struct file *file)
 	/* fixup first read by having urb waiting for it */
 	usb_fill_int_urb(dev->interrupt_in_urb,dev->udev,
 			 usb_rcvintpipe(dev->udev,
-					dev->interrupt_in_endpoint->bEndpointAddress),
+			 		dev->interrupt_in_endpoint->bEndpointAddress),
 			 dev->interrupt_in_buffer,
 			 le16_to_cpu(dev->interrupt_in_endpoint->wMaxPacketSize),
 			 adu_interrupt_in_callback, dev,
 			 dev->interrupt_in_endpoint->bInterval);
+	/* dev->interrupt_in_urb->transfer_flags |= URB_ASYNC_UNLINK; */
 	dev->read_urb_finished = 0;
-	if (usb_submit_urb(dev->interrupt_in_urb, GFP_KERNEL))
-		dev->read_urb_finished = 1;
+	usb_submit_urb(dev->interrupt_in_urb, GFP_KERNEL);
 	/* we ignore failure */
 	/* end of fixup for first read */
 
-	/* initialize out direction */
-	dev->out_urb_finished = 1;
-
-	retval = 0;
+	up(&dev->sem);
 
 exit_no_device:
-	mutex_unlock(&adutux_mutex);
-exit_no_lock:
-	dbg(2,"%s : leave, return value %d ", __func__, retval);
+	mutex_unlock(&disconnect_mutex);
+	dbg(2,"%s : leave, return value %d ", __FUNCTION__, retval);
+
 	return retval;
 }
 
-static void adu_release_internal(struct adu_device *dev)
+static int adu_release_internal(struct adu_device *dev)
 {
-	dbg(2," %s : enter", __func__);
+	int retval = 0;
+
+	dbg(2," %s : enter", __FUNCTION__);
+
+	if (dev->udev == NULL) {
+		/* the device was unplugged before the file was released */
+		adu_delete(dev);
+		goto exit;
+	}
 
 	/* decrement our usage count for the device */
 	--dev->open_count;
-	dbg(2," %s : open count %d", __func__, dev->open_count);
+	dbg(2," %s : open count %d", __FUNCTION__, dev->open_count);
 	if (dev->open_count <= 0) {
 		adu_abort_transfers(dev);
 		dev->open_count = 0;
 	}
 
-	dbg(2," %s : leave", __func__);
+exit:
+	dbg(2," %s : leave", __FUNCTION__);
+	return retval;
 }
 
 static int adu_release(struct inode *inode, struct file *file)
 {
-	struct adu_device *dev;
+	struct adu_device *dev = NULL;
 	int retval = 0;
 
-	dbg(2," %s : enter", __func__);
+	dbg(2," %s : enter", __FUNCTION__);
 
 	if (file == NULL) {
- 		dbg(1," %s : file is NULL", __func__);
+ 		dbg(1," %s : file is NULL", __FUNCTION__);
 		retval = -ENODEV;
 		goto exit;
 	}
 
 	dev = file->private_data;
+
 	if (dev == NULL) {
- 		dbg(1," %s : object is NULL", __func__);
+ 		dbg(1," %s : object is NULL", __FUNCTION__);
 		retval = -ENODEV;
 		goto exit;
 	}
 
-	mutex_lock(&adutux_mutex); /* not interruptible */
+	/* lock our device */
+	down(&dev->sem); /* not interruptible */
 
 	if (dev->open_count <= 0) {
-		dbg(1," %s : device not opened", __func__);
+		dbg(1," %s : device not opened", __FUNCTION__);
 		retval = -ENODEV;
 		goto exit;
 	}
 
-	adu_release_internal(dev);
-	if (dev->udev == NULL) {
-		/* the device was unplugged before the file was released */
-		if (!dev->open_count)	/* ... and we're the last user */
-			adu_delete(dev);
-	}
+	/* do the work */
+	retval = adu_release_internal(dev);
 
 exit:
-	mutex_unlock(&adutux_mutex);
-	dbg(2," %s : leave, return value %d", __func__, retval);
+	if (dev)
+		up(&dev->sem);
+	dbg(2," %s : leave, return value %d", __FUNCTION__, retval);
 	return retval;
 }
 
@@ -405,34 +389,33 @@ static ssize_t adu_read(struct file *file, __user char *buffer, size_t count,
 	unsigned long flags;
 	DECLARE_WAITQUEUE(wait, current);
 
-	dbg(2," %s : enter, count = %Zd, file=%p", __func__, count, file);
+	dbg(2," %s : enter, count = %Zd, file=%p", __FUNCTION__, count, file);
 
 	dev = file->private_data;
-	dbg(2," %s : dev=%p", __func__, dev);
-
-	if (mutex_lock_interruptible(&dev->mtx))
+	dbg(2," %s : dev=%p", __FUNCTION__, dev);
+	/* lock this object */
+	if (down_interruptible(&dev->sem))
 		return -ERESTARTSYS;
 
 	/* verify that the device wasn't unplugged */
-	if (dev->udev == NULL) {
+	if (dev->udev == NULL || dev->minor == 0) {
 		retval = -ENODEV;
-		printk(KERN_ERR "adutux: No device or device unplugged %d\n",
-		       retval);
+		err("No device or device unplugged %d", retval);
 		goto exit;
 	}
 
 	/* verify that some data was requested */
 	if (count == 0) {
-		dbg(1," %s : read request of 0 bytes", __func__);
+		dbg(1," %s : read request of 0 bytes", __FUNCTION__);
 		goto exit;
 	}
 
 	timeout = COMMAND_TIMEOUT;
-	dbg(2," %s : about to start looping", __func__);
+	dbg(2," %s : about to start looping", __FUNCTION__);
 	while (bytes_to_read) {
 		int data_in_secondary = dev->secondary_tail - dev->secondary_head;
 		dbg(2," %s : while, data_in_secondary=%d, status=%d",
-		    __func__, data_in_secondary,
+		    __FUNCTION__, data_in_secondary,
 		    dev->interrupt_in_urb->status);
 
 		if (data_in_secondary) {
@@ -457,7 +440,7 @@ static ssize_t adu_read(struct file *file, __user char *buffer, size_t count,
 				/* we secure access to the primary */
 				char *tmp;
 				dbg(2," %s : swap, read_buffer_length = %d",
-				    __func__, dev->read_buffer_length);
+				    __FUNCTION__, dev->read_buffer_length);
 				tmp = dev->read_buffer_secondary;
 				dev->read_buffer_secondary = dev->read_buffer_primary;
 				dev->read_buffer_primary = tmp;
@@ -469,15 +452,14 @@ static ssize_t adu_read(struct file *file, __user char *buffer, size_t count,
 				should_submit = 1;
 			} else {
 				/* even the primary was empty - we may need to do IO */
-				if (!dev->read_urb_finished) {
+				if (dev->interrupt_in_urb->status == -EINPROGRESS) {
 					/* somebody is doing IO */
 					spin_unlock_irqrestore(&dev->buflock, flags);
-					dbg(2," %s : submitted already", __func__);
+					dbg(2," %s : submitted already", __FUNCTION__);
 				} else {
 					/* we must initiate input */
-					dbg(2," %s : initiate input", __func__);
+					dbg(2," %s : initiate input", __FUNCTION__);
 					dev->read_urb_finished = 0;
-					spin_unlock_irqrestore(&dev->buflock, flags);
 
 					usb_fill_int_urb(dev->interrupt_in_urb,dev->udev,
 							 usb_rcvintpipe(dev->udev,
@@ -488,12 +470,15 @@ static ssize_t adu_read(struct file *file, __user char *buffer, size_t count,
 							 dev,
 							 dev->interrupt_in_endpoint->bInterval);
 					retval = usb_submit_urb(dev->interrupt_in_urb, GFP_KERNEL);
-					if (retval) {
-						dev->read_urb_finished = 1;
+					if (!retval) {
+						spin_unlock_irqrestore(&dev->buflock, flags);
+						dbg(2," %s : submitted OK", __FUNCTION__);
+					} else {
 						if (retval == -ENOMEM) {
 							retval = bytes_read ? bytes_read : -ENOMEM;
 						}
-						dbg(2," %s : submit failed", __func__);
+						spin_unlock_irqrestore(&dev->buflock, flags);
+						dbg(2," %s : submit failed", __FUNCTION__);
 						goto exit;
 					}
 				}
@@ -501,24 +486,20 @@ static ssize_t adu_read(struct file *file, __user char *buffer, size_t count,
 				/* we wait for I/O to complete */
 				set_current_state(TASK_INTERRUPTIBLE);
 				add_wait_queue(&dev->read_wait, &wait);
-				spin_lock_irqsave(&dev->buflock, flags);
-				if (!dev->read_urb_finished) {
-					spin_unlock_irqrestore(&dev->buflock, flags);
+				if (!dev->read_urb_finished)
 					timeout = schedule_timeout(COMMAND_TIMEOUT);
-				} else {
-					spin_unlock_irqrestore(&dev->buflock, flags);
+				else
 					set_current_state(TASK_RUNNING);
-				}
 				remove_wait_queue(&dev->read_wait, &wait);
 
 				if (timeout <= 0) {
-					dbg(2," %s : timeout", __func__);
+					dbg(2," %s : timeout", __FUNCTION__);
 					retval = bytes_read ? bytes_read : -ETIMEDOUT;
 					goto exit;
 				}
 
 				if (signal_pending(current)) {
-					dbg(2," %s : signal pending", __func__);
+					dbg(2," %s : signal pending", __FUNCTION__);
 					retval = bytes_read ? bytes_read : -EINTR;
 					goto exit;
 				}
@@ -528,104 +509,98 @@ static ssize_t adu_read(struct file *file, __user char *buffer, size_t count,
 
 	retval = bytes_read;
 	/* if the primary buffer is empty then use it */
-	spin_lock_irqsave(&dev->buflock, flags);
-	if (should_submit && dev->read_urb_finished) {
-		dev->read_urb_finished = 0;
-		spin_unlock_irqrestore(&dev->buflock, flags);
+	if (should_submit && !dev->interrupt_in_urb->status==-EINPROGRESS) {
 		usb_fill_int_urb(dev->interrupt_in_urb,dev->udev,
 				 usb_rcvintpipe(dev->udev,
 				 		dev->interrupt_in_endpoint->bEndpointAddress),
-				dev->interrupt_in_buffer,
-				le16_to_cpu(dev->interrupt_in_endpoint->wMaxPacketSize),
-				adu_interrupt_in_callback,
-				dev,
-				dev->interrupt_in_endpoint->bInterval);
-		if (usb_submit_urb(dev->interrupt_in_urb, GFP_KERNEL) != 0)
-			dev->read_urb_finished = 1;
+						dev->interrupt_in_buffer,
+						le16_to_cpu(dev->interrupt_in_endpoint->wMaxPacketSize),
+						adu_interrupt_in_callback,
+						dev,
+						dev->interrupt_in_endpoint->bInterval);
+		/* dev->interrupt_in_urb->transfer_flags |= URB_ASYNC_UNLINK; */
+		dev->read_urb_finished = 0;
+		usb_submit_urb(dev->interrupt_in_urb, GFP_KERNEL);
 		/* we ignore failure */
-	} else {
-		spin_unlock_irqrestore(&dev->buflock, flags);
 	}
 
 exit:
 	/* unlock the device */
-	mutex_unlock(&dev->mtx);
+	up(&dev->sem);
 
-	dbg(2," %s : leave, return value %d", __func__, retval);
+	dbg(2," %s : leave, return value %d", __FUNCTION__, retval);
 	return retval;
 }
 
 static ssize_t adu_write(struct file *file, const __user char *buffer,
 			 size_t count, loff_t *ppos)
 {
-	DECLARE_WAITQUEUE(waita, current);
 	struct adu_device *dev;
 	size_t bytes_written = 0;
 	size_t bytes_to_write;
 	size_t buffer_size;
-	unsigned long flags;
-	int retval;
+	int retval = 0;
+	int timeout = 0;
 
-	dbg(2," %s : enter, count = %Zd", __func__, count);
+	dbg(2," %s : enter, count = %Zd", __FUNCTION__, count);
 
 	dev = file->private_data;
 
-	retval = mutex_lock_interruptible(&dev->mtx);
-	if (retval)
-		goto exit_nolock;
+	/* lock this object */
+	down_interruptible(&dev->sem);
 
 	/* verify that the device wasn't unplugged */
-	if (dev->udev == NULL) {
+	if (dev->udev == NULL || dev->minor == 0) {
 		retval = -ENODEV;
-		printk(KERN_ERR "adutux: No device or device unplugged %d\n",
-		       retval);
+		err("No device or device unplugged %d", retval);
 		goto exit;
 	}
 
 	/* verify that we actually have some data to write */
 	if (count == 0) {
-		dbg(1," %s : write request of 0 bytes", __func__);
+		dbg(1," %s : write request of 0 bytes", __FUNCTION__);
 		goto exit;
 	}
 
+
 	while (count > 0) {
-		add_wait_queue(&dev->write_wait, &waita);
-		set_current_state(TASK_INTERRUPTIBLE);
-		spin_lock_irqsave(&dev->buflock, flags);
-		if (!dev->out_urb_finished) {
-			spin_unlock_irqrestore(&dev->buflock, flags);
+		if (dev->interrupt_out_urb->status == -EINPROGRESS) {
+			timeout = COMMAND_TIMEOUT;
 
-			mutex_unlock(&dev->mtx);
-			if (signal_pending(current)) {
-				dbg(1," %s : interrupted", __func__);
-				set_current_state(TASK_RUNNING);
+			while (timeout > 0) {
+				if (signal_pending(current)) {
+				dbg(1," %s : interrupted", __FUNCTION__);
 				retval = -EINTR;
-				goto exit_onqueue;
+				goto exit;
 			}
-			if (schedule_timeout(COMMAND_TIMEOUT) == 0) {
-				dbg(1, "%s - command timed out.", __func__);
-				retval = -ETIMEDOUT;
-				goto exit_onqueue;
+			up(&dev->sem);
+			timeout = interruptible_sleep_on_timeout(&dev->write_wait, timeout);
+			down_interruptible(&dev->sem);
+			if (timeout > 0) {
+				break;
 			}
-			remove_wait_queue(&dev->write_wait, &waita);
-			retval = mutex_lock_interruptible(&dev->mtx);
-			if (retval) {
-				retval = bytes_written ? bytes_written : retval;
-				goto exit_nolock;
-			}
+			dbg(1," %s : interrupted timeout: %d", __FUNCTION__, timeout);
+		}
 
-			dbg(4," %s : in progress, count = %Zd", __func__, count);
+
+		dbg(1," %s : final timeout: %d", __FUNCTION__, timeout);
+
+		if (timeout == 0) {
+			dbg(1, "%s - command timed out.", __FUNCTION__);
+			retval = -ETIMEDOUT;
+			goto exit;
+		}
+
+		dbg(4," %s : in progress, count = %Zd", __FUNCTION__, count);
+
 		} else {
-			spin_unlock_irqrestore(&dev->buflock, flags);
-			set_current_state(TASK_RUNNING);
-			remove_wait_queue(&dev->write_wait, &waita);
-			dbg(4," %s : sending, count = %Zd", __func__, count);
+			dbg(4," %s : sending, count = %Zd", __FUNCTION__, count);
 
 			/* write the data into interrupt_out_buffer from userspace */
 			buffer_size = le16_to_cpu(dev->interrupt_out_endpoint->wMaxPacketSize);
 			bytes_to_write = count > buffer_size ? buffer_size : count;
 			dbg(4," %s : buffer_size = %Zd, count = %Zd, bytes_to_write = %Zd",
-			    __func__, buffer_size, count, bytes_to_write);
+			    __FUNCTION__, buffer_size, count, bytes_to_write);
 
 			if (copy_from_user(dev->interrupt_out_buffer, buffer, bytes_to_write) != 0) {
 				retval = -EFAULT;
@@ -641,14 +616,12 @@ static ssize_t adu_write(struct file *file, const __user char *buffer,
 				bytes_to_write,
 				adu_interrupt_out_callback,
 				dev,
-				dev->interrupt_out_endpoint->bInterval);
+				dev->interrupt_in_endpoint->bInterval);
+			/* dev->interrupt_in_urb->transfer_flags |= URB_ASYNC_UNLINK; */
 			dev->interrupt_out_urb->actual_length = bytes_to_write;
-			dev->out_urb_finished = 0;
 			retval = usb_submit_urb(dev->interrupt_out_urb, GFP_KERNEL);
 			if (retval < 0) {
-				dev->out_urb_finished = 1;
-				dev_err(&dev->udev->dev, "Couldn't submit "
-					"interrupt_out_urb %d\n", retval);
+				err("Couldn't submit interrupt_out_urb %d", retval);
 				goto exit;
 			}
 
@@ -658,22 +631,20 @@ static ssize_t adu_write(struct file *file, const __user char *buffer,
 			bytes_written += bytes_to_write;
 		}
 	}
-	mutex_unlock(&dev->mtx);
-	return bytes_written;
+
+	retval = bytes_written;
 
 exit:
-	mutex_unlock(&dev->mtx);
-exit_nolock:
-	dbg(2," %s : leave, return value %d", __func__, retval);
-	return retval;
+	/* unlock the device */
+	up(&dev->sem);
 
-exit_onqueue:
-	remove_wait_queue(&dev->write_wait, &waita);
+	dbg(2," %s : leave, return value %d", __FUNCTION__, retval);
+
 	return retval;
 }
 
 /* file operations needed when we register this driver */
-static const struct file_operations adu_fops = {
+static struct file_operations adu_fops = {
 	.owner = THIS_MODULE,
 	.read  = adu_read,
 	.write = adu_write,
@@ -709,7 +680,7 @@ static int adu_probe(struct usb_interface *interface,
 	int out_end_size;
 	int i;
 
-	dbg(2," %s : enter", __func__);
+	dbg(2," %s : enter", __FUNCTION__);
 
 	if (udev == NULL) {
 		dev_err(&interface->dev, "udev is NULL.\n");
@@ -724,7 +695,7 @@ static int adu_probe(struct usb_interface *interface,
 		goto exit;
 	}
 
-	mutex_init(&dev->mtx);
+	init_MUTEX(&dev->sem);
 	spin_lock_init(&dev->buflock);
 	dev->udev = udev;
 	init_waitqueue_head(&dev->read_wait);
@@ -810,7 +781,7 @@ static int adu_probe(struct usb_interface *interface,
 		dev_err(&interface->dev, "Could not retrieve serial number\n");
 		goto error;
 	}
-	dbg(2," %s : serial_number=%s", __func__, dev->serial_number);
+	dbg(2," %s : serial_number=%s", __FUNCTION__, dev->serial_number);
 
 	/* we can register the device now, as it is ready */
 	usb_set_intfdata(interface, dev);
@@ -827,11 +798,11 @@ static int adu_probe(struct usb_interface *interface,
 	dev->minor = interface->minor;
 
 	/* let the user know what node this device is now attached to */
-	dev_info(&interface->dev, "ADU%d %s now attached to /dev/usb/adutux%d\n",
+	dev_info(&interface->dev, "ADU%d %s now attached to /dev/usb/adutux%d",
 		 udev->descriptor.idProduct, dev->serial_number,
 		 (dev->minor - ADU_MINOR_BASE));
 exit:
-	dbg(2," %s : leave, return value %p (dev)", __func__, dev);
+	dbg(2," %s : leave, return value %p (dev)", __FUNCTION__, dev);
 
 	return retval;
 
@@ -850,30 +821,37 @@ static void adu_disconnect(struct usb_interface *interface)
 	struct adu_device *dev;
 	int minor;
 
-	dbg(2," %s : enter", __func__);
+	dbg(2," %s : enter", __FUNCTION__);
+
+	mutex_lock(&disconnect_mutex); /* not interruptible */
 
 	dev = usb_get_intfdata(interface);
-
-	mutex_lock(&dev->mtx);	/* not interruptible */
-	dev->udev = NULL;	/* poison */
-	minor = dev->minor;
-	usb_deregister_dev(interface, &adu_class);
-	mutex_unlock(&dev->mtx);
-
-	mutex_lock(&adutux_mutex);
 	usb_set_intfdata(interface, NULL);
 
+	down(&dev->sem); /* not interruptible */
+
+	minor = dev->minor;
+
+	/* give back our minor */
+	usb_deregister_dev(interface, &adu_class);
+	dev->minor = 0;
+
 	/* if the device is not opened, then we clean up right now */
-	dbg(2," %s : open count %d", __func__, dev->open_count);
-	if (!dev->open_count)
+	dbg(2," %s : open count %d", __FUNCTION__, dev->open_count);
+	if (!dev->open_count) {
+		up(&dev->sem);
 		adu_delete(dev);
+	} else {
+		dev->udev = NULL;
+		up(&dev->sem);
+	}
 
-	mutex_unlock(&adutux_mutex);
+	mutex_unlock(&disconnect_mutex);
 
-	dev_info(&interface->dev, "ADU device adutux%d now disconnected\n",
+	dev_info(&interface->dev, "ADU device adutux%d now disconnected",
 		 (minor - ADU_MINOR_BASE));
 
-	dbg(2," %s : leave", __func__);
+	dbg(2," %s : leave", __FUNCTION__);
 }
 
 /* usb specific object needed to register this driver with the usb subsystem */
@@ -888,32 +866,31 @@ static int __init adu_init(void)
 {
 	int result;
 
-	dbg(2," %s : enter", __func__);
+	dbg(2," %s : enter", __FUNCTION__);
 
 	/* register this driver with the USB subsystem */
 	result = usb_register(&adu_driver);
 	if (result < 0) {
-		printk(KERN_ERR "usb_register failed for the "__FILE__
-		       " driver. Error number %d\n", result);
+		err("usb_register failed for the "__FILE__" driver. "
+		    "Error number %d", result);
 		goto exit;
 	}
 
-	printk(KERN_INFO "adutux " DRIVER_DESC " " DRIVER_VERSION "\n");
-	printk(KERN_INFO "adutux is an experimental driver. "
-	       "Use at your own risk\n");
+	info("adutux " DRIVER_DESC " " DRIVER_VERSION);
+	info("adutux is an experimental driver. Use at your own risk");
 
 exit:
-	dbg(2," %s : leave, return value %d", __func__, result);
+	dbg(2," %s : leave, return value %d", __FUNCTION__, result);
 
 	return result;
 }
 
 static void __exit adu_exit(void)
 {
-	dbg(2," %s : enter", __func__);
+	dbg(2," %s : enter", __FUNCTION__);
 	/* deregister this driver with the USB subsystem */
 	usb_deregister(&adu_driver);
-	dbg(2," %s : leave", __func__);
+	dbg(2," %s : leave", __FUNCTION__);
 }
 
 module_init(adu_init);

@@ -41,7 +41,7 @@ struct motorcontrol {
 	unsigned char *data;
 	dma_addr_t data_dma;
 
-	struct delayed_work do_notify;
+	struct work_struct do_notify;
 	unsigned long input_events;
 	unsigned long speed_events;
 	unsigned long exceed_events;
@@ -61,7 +61,7 @@ static int set_motor(struct motorcontrol *mc, int motor)
 
 	buffer = kzalloc(8, GFP_KERNEL);
 	if (!buffer) {
-		dev_err(&mc->intf->dev, "%s - out of memory\n", __func__);
+		dev_err(&mc->intf->dev, "%s - out of memory\n", __FUNCTION__);
 		return -ENOMEM;
 	}
 
@@ -95,10 +95,9 @@ static void motorcontrol_irq(struct urb *urb)
 	struct motorcontrol *mc = urb->context;
 	unsigned char *buffer = mc->data;
 	int i, level;
-	int retval;
-	int status = urb->status;;
+	int status;
 
-	switch (status) {
+	switch (urb->status) {
 	case 0:			/* success */
 		break;
 	case -ECONNRESET:	/* unlink */
@@ -149,21 +148,20 @@ static void motorcontrol_irq(struct urb *urb)
 		set_bit(1, &mc->exceed_events);
 
 	if (mc->input_events || mc->exceed_events || mc->speed_events)
-		schedule_delayed_work(&mc->do_notify, 0);
+		schedule_work(&mc->do_notify);
 
 resubmit:
-	retval = usb_submit_urb(urb, GFP_ATOMIC);
-	if (retval)
+	status = usb_submit_urb(urb, SLAB_ATOMIC);
+	if (status)
 		dev_err(&mc->intf->dev,
-			"can't resubmit intr, %s-%s/motorcontrol0, retval %d\n",
+			"can't resubmit intr, %s-%s/motorcontrol0, status %d",
 			mc->udev->bus->bus_name,
-			mc->udev->devpath, retval);
+			mc->udev->devpath, status);
 }
 
-static void do_notify(struct work_struct *work)
+static void do_notify(void *data)
 {
-	struct motorcontrol *mc =
-		container_of(work, struct motorcontrol, do_notify.work);
+	struct motorcontrol *mc = data;
 	int i;
 	char sysfs_file[8];
 
@@ -325,7 +323,7 @@ static int motorcontrol_probe(struct usb_interface *intf, const struct usb_devic
 		return -ENODEV;
 
 	endpoint = &interface->endpoint[0].desc;
-	if (!usb_endpoint_dir_in(endpoint))
+	if (!(endpoint->bEndpointAddress & 0x80))
 		return -ENODEV;
 
 	/*
@@ -339,7 +337,7 @@ static int motorcontrol_probe(struct usb_interface *intf, const struct usb_devic
 		goto out;
 
 	mc->dev_no = -1;
-	mc->data = usb_buffer_alloc(dev, URB_INT_SIZE, GFP_ATOMIC, &mc->data_dma);
+	mc->data = usb_buffer_alloc(dev, URB_INT_SIZE, SLAB_ATOMIC, &mc->data_dma);
 	if (!mc->data)
 		goto out;
 
@@ -350,7 +348,7 @@ static int motorcontrol_probe(struct usb_interface *intf, const struct usb_devic
 	mc->udev = usb_get_dev(dev);
 	mc->intf = intf;
 	mc->acceleration[0] = mc->acceleration[1] = 10;
-	INIT_DELAYED_WORK(&mc->do_notify, do_notify);
+	INIT_WORK(&mc->do_notify, do_notify, mc);
 	usb_fill_int_urb(mc->irq, mc->udev, pipe, mc->data,
 			maxp > URB_INT_SIZE ? URB_INT_SIZE : maxp,
 			motorcontrol_irq, mc, endpoint->bInterval);
@@ -365,13 +363,15 @@ static int motorcontrol_probe(struct usb_interface *intf, const struct usb_devic
 	} while(value);
 	mc->dev_no = bit;
 
-	mc->dev = device_create(phidget_class, &mc->udev->dev, MKDEV(0, 0), mc,
+	mc->dev = device_create(phidget_class, &mc->udev->dev, 0,
 				"motorcontrol%d", mc->dev_no);
 	if (IS_ERR(mc->dev)) {
 		rc = PTR_ERR(mc->dev);
 		mc->dev = NULL;
 		goto out;
 	}
+
+	dev_set_drvdata(mc->dev, mc);
 
 	if (usb_submit_urb(mc->irq, GFP_KERNEL)) {
 		rc = -EIO;
@@ -392,7 +392,8 @@ out2:
 		device_remove_file(mc->dev, &dev_attrs[i]);
 out:
 	if (mc) {
-		usb_free_urb(mc->irq);
+		if (mc->irq)
+			usb_free_urb(mc->irq);
 		if (mc->data)
 			usb_buffer_free(dev, URB_INT_SIZE, mc->data, mc->data_dma);
 		if (mc->dev)

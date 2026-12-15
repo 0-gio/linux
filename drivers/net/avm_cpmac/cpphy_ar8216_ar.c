@@ -15,9 +15,9 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-/*---------------------------------------------------------------------------*\
+/*------------------------------------------------------------------------------------------*\
  * Address Resolution
-\*---------------------------------------------------------------------------*/
+\*------------------------------------------------------------------------------------------*/
 
 #include <linux/skbuff.h>
 #if defined(CONFIG_AVM_POWER)
@@ -34,476 +34,284 @@
 #include "cpmac_if.h"
 #include "cpmac_const.h"
 #include "cpmac_debug.h"
-#include "cpmac_main.h"
 #include "cpphy_types.h"
 #include "cpphy_ar8216.h"
 #include "cpphy_mdio.h"
 #include "cpphy_mgmt.h"
 #include "cpphy_cppi.h"
-#include "cpmac_fusiv_if.h"
-#include "cpmac_puma_if.h"
 
-struct macportmap {
-    struct macportmap    *link; /* link list in hash table */
-    struct macportmap    *lru_next;
-    struct macportmap    *lru_prev;
-    struct sk_buff_head   list;
-    unsigned              isinhash     : 1,
-                          isonlru      : 1,
-                          isinmactable : 1,
-                          is_resolved  : 1;
-    unsigned char         mac[ETH_ALEN];
-    unsigned char         port;   /*--- 0 CPU, 1-4 PHY Port ---*/
-    unsigned long         last_access;  /*--- in jiffies ---*/
+#if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
+extern struct mcfw_netdriver *cpmac_mcfw_netdrv;
+extern int cpmac_mcfw_sourceid;
+#endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
+
+struct _address_resolution_table {
+    volatile struct _address_resolution_table *prev;
+    volatile struct _address_resolution_table *next;
+    unsigned char mac[ETH_ALEN];
+    unsigned int  last_access;  /*--- in jiffies ---*/
+    unsigned int  access_count;
+    unsigned char port;   /*--- 0 CPU, 1-4 PHY Port ---*/
+    unsigned char status : 4; /*--- AR entry status */
+    unsigned char update : 1;
 };
 
+static unsigned int resort_wait = CPMAC_AR_RESORT_WAIT;
+static unsigned char fake_mac[6];
+static unsigned int use_fake_mac = 0;
 
-/*---------------------------------------------------------------------------*\
-\*---------------------------------------------------------------------------*/
-#define MACPORT_HSIZ    256  /* check machash() before change this */
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+volatile struct _address_resolution_table *ar_table_first = NULL;
+volatile struct _address_resolution_table *ar_table_last  = NULL;
 
-static struct macportmap_global {
-    struct macportmap *hashtab[MACPORT_HSIZ];
-    struct macportmap *lru_head;
-    struct macportmap *lru_tail;
-    atomic_t           mapentries; /* number of map entries */
-    atomic_t           nskbs;      /* number of SKBs waiting */
-    unsigned long      skb_dropped;
-} arglob;
+volatile struct sk_buff *ar_waiting_skb_first = NULL;
+volatile struct sk_buff *ar_waiting_skb_last  = NULL;
 
-static spinlock_t ar8216_spinlock = SPIN_LOCK_UNLOCKED;
+spinlock_t ar8216_spinlock;
 
-/*---------------------------------------------------------------------------*\
-\*---------------------------------------------------------------------------*/
-
-static void macport_del(struct macportmap *p);
-
-/*---------------------------------------------------------------------------*\
-\*---------------------------------------------------------------------------*/
-static inline unsigned long ar8216_lock(void) {
-    unsigned long flags;
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+long ar8216_lock(void) {
+    long flags;
     spin_lock_irqsave(&ar8216_spinlock, flags);
     return flags;
 }
 
-static inline void ar8216_unlock(unsigned long flags) {
-    spin_unlock_irqrestore(&ar8216_spinlock, flags);
-}
 
-
-/*---------------------------------------------------------------------------*\
-\*---------------------------------------------------------------------------*/
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
-static kmem_cache_t       *kmem_cache_macportmap = 0;
-#else
-static struct kmem_cache  *kmem_cache_macportmap = 0;
-#endif
-static atomic_t init_count;
-
-void ar8216_ar_init(void) {
-    atomic_inc(&init_count);
-    if(kmem_cache_macportmap) 
-        return;
-#   if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
-    kmem_cache_macportmap = kmem_cache_create("ar8216macport",
-            sizeof(struct macportmap),
-            0, 0, 0, 0);
-#   else /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28) ---*/
-    kmem_cache_macportmap = kmem_cache_create("ar8216macport",
-            sizeof(struct macportmap),
-            0, 0, 0);
-#   endif /*--- #else ---*/ /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28) ---*/
-    if(kmem_cache_macportmap == 0)
-        panic("ar8216_ar_init: kmem_cache_create failed\n");
-    DEB_INFO("[%s] Initialisation done.\n", __FUNCTION__);
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void ar8216_unlock(long flags) {
+	spin_unlock_irqrestore(&ar8216_spinlock, flags);
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void ar8216_ar_deinit(void) {
-    if(atomic_dec_and_test(&init_count) && kmem_cache_macportmap) {
-        unsigned long flags = ar8216_lock();
-        struct macportmap *p;
-        while((p = arglob.lru_head) != 0) {
-            macport_del(p);
-            if(p == arglob.lru_head) {
-                DEB_ERR("[%s] macport_del didn't delete\n", __FUNCTION__);
-                break;
-            }
+struct _address_resolution_table *ar8216_get_ar_entry(unsigned char *mac) {
+    struct _address_resolution_table *A = (struct _address_resolution_table *) ar_table_first;
+
+    /*--- DEB_TRC("[ar8216_get_ar_entry] Find %02x:%02x:%02x:%02x:%02x:%02x\n", ---*/
+            /*--- mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]); ---*/
+
+    while(A) {
+        /*--- DEB_TRC("[ar8216_get_ar_entry]     compare to %02x:%02x:%02x:%02x:%02x:%02x\n", ---*/
+                /*--- A->mac[0], A->mac[1], A->mac[2], A->mac[3], A->mac[4], A->mac[5]); ---*/
+        if(!memcmp(A->mac, mac, ETH_ALEN)) {
+            /*--- DEB_TRC("[ar8216_get_ar_entry]        found.\n"); ---*/
+            A->access_count++;
+            return A;
         }
-        kmem_cache_destroy(kmem_cache_macportmap);
-        kmem_cache_macportmap = 0;
-        ar8216_unlock(flags);
+        A = (struct _address_resolution_table *) A->next;
     }
-}
-
-
-/*---------------------------------------------------------------------------*\
-\*---------------------------------------------------------------------------*/
-static unsigned machash(unsigned char mac[ETH_ALEN]) {
-    return mac[0] ^ mac[1] ^ mac[2] ^ mac[3] ^ mac[4] ^ mac[5];
+    return NULL;
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static inline struct macportmap *macport_find(unsigned char mac[ETH_ALEN], unsigned *hashp) {
-    struct macportmap *p;
+void ar8216_free_ar_entry(struct _address_resolution_table *A) {
+    long flags;
 
-    *hashp = machash(mac);
-
-    for(p = arglob.hashtab[*hashp]; p; p = p->link) {
-        if(memcmp(p->mac, mac, ETH_ALEN) == 0)
-            break;
-    }
-    return p;
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static inline struct macportmap **macport_find_pp(unsigned char mac[ETH_ALEN]) {
-    struct macportmap **pp = &arglob.hashtab[machash(mac)];
-
-    while(*pp) { 
-        if(memcmp((*pp)->mac, mac, ETH_ALEN) == 0)
-            return pp;
-        pp = &(*pp)->link;
-    }
-    return pp;
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static void macport_hash_del(struct macportmap *p) {
-    struct macportmap **pp;
-    if(p->isinhash) {
-        pp = macport_find_pp(p->mac);
-        if(p == *pp) {
-            *pp = p->link;
-            p->link = 0;
-            p->isinhash = 0;
-        } else {
-            DEB_ERR("[%s] %p not in hash\n", __FUNCTION__, p);
-        }
-    }
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static inline void macport_hash_add_head(struct macportmap *p, unsigned hash) {
-    if(p->isinhash)
-        macport_hash_del(p);
-    p->link = arglob.hashtab[hash];
-    arglob.hashtab[hash] = p;
-    p->isinhash = 1;
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static inline void macport_hash_add_tail(struct macportmap *p) {
-    struct macportmap **pp;
-
-    if(p->isinhash)
-        macport_hash_del(p);
-
-    pp = macport_find_pp(p->mac);
-    p->link = *pp;
-    *pp = p;
-    p->isinhash = 1;
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static void macport_lru_del(struct macportmap *p) {
-    if(p->isonlru) {
-        if(p->lru_prev) 
-            p->lru_prev->lru_next = p->lru_next;
-        else 
-            arglob.lru_head = p->lru_next;
-        if(p->lru_next) 
-            p->lru_next->lru_prev = p->lru_prev;
-        else
-            arglob.lru_tail = p->lru_prev;
-        p->lru_next = p->lru_prev = 0;
-        p->isonlru = 0;
-    } else {
-        DEB_ERR("[%s] %p not on lru\n", __FUNCTION__, p);
-    }
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static void macport_lru_add(struct macportmap *p) {
-    if(p->isonlru)
-        macport_lru_del(p);
-    if(arglob.lru_tail) {
-        p->lru_next = 0;
-        p->lru_prev = arglob.lru_tail;
-        arglob.lru_tail->lru_next = p;
-        arglob.lru_tail = p;
-    } else {
-        p->lru_next = 0;
-        p->lru_prev = 0;
-        arglob.lru_head = arglob.lru_tail = p;
-    }
-    p->isonlru = 1;
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static void macport_free(struct macportmap *p) {
-    atomic_dec(&arglob.mapentries);
-    kmem_cache_free(kmem_cache_macportmap, p);
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static void macport_del(struct macportmap *p) {
-    struct sk_buff *skb;
-    unsigned long flags = ar8216_lock();
-    if(p->isinhash)
-        macport_hash_del(p);
-    macport_lru_del(p);
-    ar8216_unlock(flags);
-    DEB_TRC("[%s] remove %02x:%02x:%02x:%02x:%02x:%02x port %d (%d skbs)\n",
-            __FUNCTION__, 
-            p->mac[0], p->mac[1], p->mac[2],
-            p->mac[3], p->mac[4], p->mac[5], 
-            (int) p->port, skb_queue_len(&p->list));
-    while((skb = skb_dequeue(&p->list)) != 0) {
-        arglob.skb_dropped++;
-        atomic_dec(&arglob.nskbs);
-        dev_kfree_skb_any(skb);
-    }
-    macport_free(p);
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static struct macportmap *macport_alloc(unsigned char mac[ETH_ALEN]) {
-    struct macportmap *p = 0;
-    if(unlikely(kmem_cache_macportmap == 0)) {
-        if(net_ratelimit())
-            DEB_WARN("[%s] got packet before initialisation\n", __FUNCTION__);
-        return 0;
-    }
-    if(unlikely(atomic_read(&arglob.mapentries) >= CPMAC_ARL_MAX_AR_ENTRIES))
-        return 0;
-    p = (struct macportmap *)kmem_cache_alloc(kmem_cache_macportmap, GFP_KERNEL);
-    if(p) {
-        memset(p, 0, sizeof(struct macportmap));
-        skb_queue_head_init(&p->list);
-        memcpy(p->mac, mac, ETH_ALEN);
-        atomic_inc(&arglob.mapentries);
-    }
-    return p;
-}
-
-
-/*---------------------------------------------------------------------------*\
-\*---------------------------------------------------------------------------*/
-static inline unsigned char *get_srcmac(struct sk_buff *skb) {
-#  if (KERNEL_VERSION(2,6,28) <= LINUX_VERSION_CODE)
-   if(skb_mac_header_was_set(skb))
-      return skb_mac_header(skb) + ETH_ALEN;
-#  else /*--- #if (KERNEL_VERSION(2,6,28) <= LINUX_VERSION_CODE) ---*/
-   if(skb->mac.raw)
-       return skb->mac.raw + ETH_ALEN;
-#  endif /*--- #else ---*/ /*--- #if (KERNEL_VERSION(2,6,28) <= LINUX_VERSION_CODE) ---*/
-   return skb->data + ETH_ALEN;
-}
-
-
-/*---------------------------------------------------------------------------*\
- * Check the port associated with the MAC address of the skb.                *
- * Return the port number on success.                                        *
- * Return 100 on failure and enqueue the packet for later delivery,          *
- * when the MAC address is known.                                            *
-\*---------------------------------------------------------------------------*/
-unsigned char ar8216_get_phy_port(cpphy_mdio_t *mdio, struct sk_buff *skb) {
-    struct macportmap *p;
-    unsigned char *mac;
-    unsigned long flags;
-    unsigned hash;
-
-    mac = get_srcmac(skb);
+    DEB_TEST("[ar8216_free_ar_entry] erase %02x:%02x:%02x:%02x:%02x:%02x\n",
+             A->mac[0], A->mac[1], A->mac[2], A->mac[3], A->mac[4], A->mac[5]);
     flags = ar8216_lock();
-    if((p = macport_find(mac, &hash)) != 0) {
-        p->last_access = jiffies;
-        macport_lru_del(p);
-        macport_lru_add(p);
-        if(p->is_resolved) {
-            unsigned char port = p->port;
-            ar8216_unlock(flags);
-            skb->uniq_id &= ~(0xFF << 24);
-            skb->uniq_id |= (port) << 24;
-            return port;
-        }
-        ar8216_unlock(flags);
-        if(atomic_read(&arglob.nskbs) < CPMAC_ARL_MAX_QUEUE_LENGTH) {
-            skb_queue_tail(&p->list, skb);
-            atomic_inc(&arglob.nskbs);
-        } else {
-            arglob.skb_dropped++;
+    if(A->prev) {
+        A->prev->next = A->next;
+    } else {
+        ar_table_first = A->next;
+    }
+
+    if(A->next) {
+        A->next->prev = A->prev;
+    } else {
+        ar_table_last = A->prev;
+    }
+    ar8216_unlock(flags);
+    kfree(A);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+ * pruefen zu welchem Port das Paket gehoert, wenn bekannt die Nummer zurckliefern
+ * falls nicht wird das Paket (skb) in eine lokale queue umgelengt. In diesem Fall
+ * wird 100 zurueckgeliefert. Wenn ein Fehler auftritt wird -1 zurueckgeliefert
+\*------------------------------------------------------------------------------------------*/
+extern unsigned int ath8316; /* FIXME FIXME FIXME */
+unsigned int ar8216_get_phy_port(cpphy_mdio_t *mdio, struct sk_buff *skb) {
+    struct _address_resolution_table *A;
+    
+    if(ath8316)
+        return 1; /* FIXME FIXME FIXME */
+    A = ar8216_get_ar_entry(skb->data + 6);
+    if(A == NULL) {
+        DEB_TEST("[ar8216_get_phy_port] must enqueue %02x:%02x:%02x:%02x:%02x:%02x\n",
+                skb->data[6], skb->data[7], skb->data[8], skb->data[9], skb->data[10], skb->data[11]);
+        if(!is_valid_ether_addr(skb->data + ETH_ALEN)) {
+            DEB_WARN("[ar8216_get_ar_entry] Illegal source address %02x:%02x:%02x:%02x:%02x:%02x\n",
+                     skb->data[6], skb->data[7], skb->data[8], skb->data[9], skb->data[10], skb->data[11]);
             dev_kfree_skb_any(skb);
+            return 100;
         }
-        return 100; /* not resolved */
+        skb->next = NULL;
+        skb->prev = (struct sk_buff *) ar_waiting_skb_last;
+        if(ar_waiting_skb_last == NULL) {
+            ar_waiting_skb_first = skb;
+        } else {
+            ar_waiting_skb_last->next = skb;
+        }
+        ar_waiting_skb_last = skb;
+
+        cpphy_mgmt_work_schedule(mdio, CPMAC_WORK_UPDATE_MAC_TABLE, 0);
+
+        return 100;
     }
-    if(   atomic_read(&arglob.nskbs) >= CPMAC_ARL_MAX_QUEUE_LENGTH
-       || (p = macport_alloc(mac)) == 0) {
-       ar8216_unlock(flags);
-       arglob.skb_dropped++;
-       dev_kfree_skb_any(skb);
-       return 100; /* not resolved */
-    }
-    /*
-     * Because we assume it will be used soon again,
-     * we add it in front of hash table link list.
-     */
-    macport_hash_add_head(p, hash);
-    p->last_access = jiffies;
-    macport_lru_add(p);
-    ar8216_unlock(flags);
-    DEB_DEBUG("[%s] need port for %02x:%02x:%02x:%02x:%02x:%02x\n",
-              __FUNCTION__,
-              p->mac[0], p->mac[1], p->mac[2],
-              p->mac[3], p->mac[4], p->mac[5]);
-    skb_queue_tail(&p->list, skb);
-    atomic_inc(&arglob.nskbs);
-    cpphy_mgmt_work_schedule(mdio, CPMAC_WORK_UPDATE_MAC_TABLE, 0);
-    return 100; /* not resolved */
+    A->last_access = jiffies;
+    return (unsigned int) A->port;
 }
 
-#if defined(CONFIG_FUSIV_VX180)
-#define macport_rx(mdio, skb) cpmac_fusiv_if_rx(skb)
-#define MDIO_UNUSED    __attribute__ ((unused))
-#elif defined(CONFIG_ARCH_PUMA5)
-#define macport_rx(mdio, skb) cpmac_puma_if_rx(skb)
-#define MDIO_UNUSED    __attribute__ ((unused))
-#else
-#define macport_rx(mdio, skb) cpmac_if_data_from_phy(mdio->cpmac_priv, skb, skb->len)
-#define MDIO_UNUSED
-#endif
 
-static int macport_set_port(cpphy_mdio_t *mdio MDIO_UNUSED,
-                            unsigned char mac[ETH_ALEN], unsigned char port) {
-#undef MDIO_UNUSED
-    struct macportmap *p;
-    unsigned long flags;
-    unsigned hash;
-    int count = 0;
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void ar8216_process_queue(cpphy_mdio_t *mdio) {
+    struct sk_buff *queue = (struct sk_buff *) ar_waiting_skb_first;
+    struct sk_buff *skb = NULL;
+    unsigned int port;
 
-    flags = ar8216_lock();
-    if((p = macport_find(mac, &hash)) != 0) {
-        struct sk_buff *skb;
-        if(skb_queue_len(&p->list))
-            p->last_access = jiffies;
-        macport_lru_del(p);
-        macport_lru_add(p);
-        p->port = port;
-        p->isinmactable = 1;
-        if(p->is_resolved) {
-            ar8216_unlock(flags);
-            return 0;
+    ar_waiting_skb_first = NULL;
+    ar_waiting_skb_last = NULL;
+
+    mdio->run_ar_queue_without_removal_counter++;
+    while(queue) {
+        skb = queue;
+        queue = queue->next;
+        DEB_TEST("[ar8216_process_queue] %02x:%02x:%02x:%02x:%02x:%02x\n",
+                 skb->data[6], skb->data[7], skb->data[8], skb->data[9], skb->data[10], skb->data[11]);
+        port = ar8216_get_phy_port(mdio, skb);
+        if(port != 100) {
+            mdio->run_ar_queue_without_removal_counter = 0;
+            skb->next = NULL;
+            cpmac_if_data_from_phy(mdio->cpmac_priv, skb, skb->len);
         }
-        p->is_resolved = 1;
-        ar8216_unlock(flags);
-        DEB_TRC("[%s] new %02x:%02x:%02x:%02x:%02x:%02x port %d (%d skbs)\n",
-                 __FUNCTION__,
-                 p->mac[0], p->mac[1], p->mac[2],
-                 p->mac[3], p->mac[4], p->mac[5], 
-                 (int)p->port, skb_queue_len(&p->list));
-        while((skb = skb_dequeue(&p->list)) != 0) {
-            atomic_dec(&arglob.nskbs);
-            skb->uniq_id &= ~(0xFF << 24);
-            skb->uniq_id |= (port) << 24;
-            macport_rx(mdio, skb);
-            count++;
-        }
-        return count;
     }
-    if((p = macport_alloc(mac)) == 0) {
-        ar8216_unlock(flags);
-        return 0;
+    /* Check, whether the queue gets run too often without packet removal */
+    if((ar_waiting_skb_first != NULL) && (mdio->run_ar_queue_without_removal_counter > 2)) {
+        DEB_ERR("[ar8216_process_queue] Got run %u times without packet removal! (First MAC %02x:%02x:%02x:%02x:%02x:%02x)\n",
+                mdio->run_ar_queue_without_removal_counter,
+                ar_waiting_skb_first->data[6], ar_waiting_skb_first->data[7], ar_waiting_skb_first->data[8], 
+                ar_waiting_skb_first->data[9], ar_waiting_skb_first->data[10], ar_waiting_skb_first->data[11]);
+        memcpy(fake_mac, &ar_waiting_skb_first->data[6], ETH_ALEN);
+        use_fake_mac = 1;
+        cpphy_mgmt_work_schedule(mdio, CPMAC_WORK_UPDATE_MAC_TABLE, 0);
     }
-    p->is_resolved = 1;
-    p->port = port;
-    /*
-     * mac address coming from switch address table,
-     * we assume it is only talking to some attached to switch
-     * not to us, so we add it at the tail of hash table link list.
-     */
-    macport_hash_add_tail(p);
-    p->last_access = jiffies;
-    macport_lru_add(p);
-    ar8216_unlock(flags);
-    DEB_TRC("[%s] got %02x:%02x:%02x:%02x:%02x:%02x port %d\n", 
-             __FUNCTION__,
-             p->mac[0], p->mac[1], p->mac[2],
-             p->mac[3], p->mac[4], p->mac[5], 
-             (int)p->port);
-    return 0;
+    cpphy_cppi_rx_dma_restart(mdio->cpmac_priv->cppi);
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar8216_print_table(cpphy_mdio_t *mdio __attribute__ ((unused))) {
-#   if CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_SUPPORT
-    struct macportmap *p;
-    DEB_SUPPORT("MAC table: %d entries, %d skbs (jiffies now: %lu)\n",
-                 atomic_read(&arglob.mapentries),
-                 atomic_read(&arglob.nskbs),
-                 jiffies);
-    for(p = arglob.lru_tail; p; p = p->lru_prev) {
-        DEB_SUPPORT("    %02x:%02x:%02x:%02x:%02x:%02x port %d (%d skbs) last %lu\n",
-                    p->mac[0], p->mac[1], p->mac[2],
-                    p->mac[3], p->mac[4], p->mac[5], 
-                    (int) p->port, skb_queue_len(&p->list), p->last_access);
+    struct _address_resolution_table *A = (struct _address_resolution_table *) ar_table_first;
+
+    while(A) {
+        DEB_TRC("[ar8216_ar_work_item] %02x:%02x:%02x:%02x:%02x:%02x port %#x; %u x accessed\n",
+                A->mac[0], A->mac[1], A->mac[2], A->mac[3], A->mac[4], A->mac[5], 
+                A->port, A->access_count);
+
+        DEB_TRC("[ar8216_ar_work_item]     %s\n" ,
+                (A->status == 0) ? "Entry empty" :
+                (A->status == 1) ? "Entry valid + static" :
+                (A->status == 2) ? "Entry valid + access since last learning/aging: yes" :
+                (A->status == 3) ? "Entry valid + access since last learning/aging: no" : "unknown"
+               );
+        A = (struct _address_resolution_table *) A->next;
     }
-#   endif /*--- #if CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_SUPPORT ---*/
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void ar8316_print_table(cpphy_mdio_t *mdio) {
-   ar8216_print_table(mdio);
+void ar8216_ar_resort_entries(cpphy_mdio_t *mdio __attribute__ ((unused))) {
+    struct _address_resolution_table *A, *B;
+    long flags;
+
+    /* Move through the list from the end to the front, to allow entries with big access */
+    /* counts to move fast to the front.                                                 */
+    A = (struct _address_resolution_table *) ar_table_last;
+    while(A) {
+        if(A->prev) {
+            if(A->access_count > A->prev->access_count) {
+                B = (struct _address_resolution_table *) A->prev;
+
+                flags = ar8216_lock();
+                A->prev = B->prev;
+                if(A->prev)
+                    A->prev->next = A;
+
+                B->next = A->next;
+                if(B->next)
+                    B->next->prev = B;
+
+                B->prev = A;
+                A->next = B;
+
+                if(A == (struct _address_resolution_table *) ar_table_last) {
+                    ar_table_last = B;
+                }
+                A = B;
+                ar8216_unlock(flags);
+            }
+        } else {
+            ar_table_first = A;
+        }
+        A->access_count >>= 1;
+        A = (struct _address_resolution_table *) A->prev;
+    }
 }
 
-/*---------------------------------------------------------------------------*\
-\*---------------------------------------------------------------------------*/
-unsigned long ar8216_ar_work_item(cpphy_mdio_t *mdio) {
-    unsigned int AR1 = 0, AR2, AR3;
-    unsigned char mac[ETH_ALEN];
-    unsigned char port;
-    unsigned long flags;
-#   if CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_DEBUG
-    unsigned long old_skb_dropped;
-#   endif /*--- #if CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_DEBUG ---*/
-    int n,maxskbs = 0;
 
-    if(cpmac_global.global_power != CPPHY_POWER_GLOBAL_NONE) {
-        DEB_INFOTRC("[%s] Waiting for global power settings to settle.\n", __FUNCTION__);
-        return CPMAC_ARL_UPDATE_INTERVAL;
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void ar8216_ar_enqueue_mac(struct _address_resolution_table *A) {
+    long flags = ar8216_lock();
+    A->prev = ar_table_last;
+    if(ar_table_last == NULL) {
+        ar_table_first = A;
+    } else {
+        ar_table_last->next = A;
+    }
+    ar_table_last = A;
+    ar8216_unlock(flags);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+unsigned long ar8216_ar_work_item(cpphy_mdio_t *mdio) {
+    int new;
+    unsigned int AR1 = 0, AR2, AR3;
+    unsigned char mac[6];
+    struct _address_resolution_table *A;
+    long flags;
+
+    if(use_fake_mac) {
+        use_fake_mac = 0;
+        A = kmalloc(sizeof(struct _address_resolution_table), GFP_KERNEL);
+        if(A != NULL) {
+            memset(A, 0, sizeof(struct _address_resolution_table));
+
+            memcpy(A->mac, fake_mac, ETH_ALEN);
+            DEB_TEST("[ar8216_ar_work_item] create %02x:%02x:%02x:%02x:%02x:%02x fake\n",
+                     A->mac[0], A->mac[1], A->mac[2], A->mac[3], A->mac[4], A->mac[5]);
+            A->update = 1;
+            A->port = 0;
+            A->last_access = jiffies;
+
+            ar8216_ar_enqueue_mac(A);
+        }
     }
 
-    /*--- DEB_DEBUG("[%s] %d map entries and %d skbs (at start)\n", ---*/
-              /*--- __FUNCTION__, ---*/
-              /*--- atomic_read(&arglob.mapentries), ---*/
-              /*--- atomic_read(&arglob.nskbs)); ---*/
-
-    for(;;) {
+    for( ; ; ) {
         do {
             AR1 = ar8216_mdio_read32(mdio, AR8216_GLOBAL_AR_1) & AR_1_AT_BUSY;
         } while(AR1);
@@ -517,7 +325,7 @@ unsigned long ar8216_ar_work_item(cpphy_mdio_t *mdio) {
         AR1 = ar8216_mdio_read32(mdio, AR8216_GLOBAL_AR_1);
         AR2 = ar8216_mdio_read32(mdio, AR8216_GLOBAL_AR_2);
         AR3 = ar8216_mdio_read32(mdio, AR8216_GLOBAL_AR_3);
-        
+
         /* No more entries? */
         if((AR2 == 0) && (((AR1 >> AR_1_AT_ADDR_BYTE5_SHIFT) & 0xffff) == 0) && (AR3 == 0)) {
             break;
@@ -529,53 +337,83 @@ unsigned long ar8216_ar_work_item(cpphy_mdio_t *mdio) {
         mac[3] = (AR2 & AR_2_AT_ADDR_BYTE3_MASK) >> AR_2_AT_ADDR_BYTE3_SHIFT;
         mac[4] = (AR1 & AR_1_AT_ADDR_BYTE4_MASK) >> AR_1_AT_ADDR_BYTE4_SHIFT;
         mac[5] = (AR1 & AR_1_AT_ADDR_BYTE5_MASK) >> AR_1_AT_ADDR_BYTE5_SHIFT;
-        switch((AR3 & AR_3_DES_PORT_MASK) >> AR_3_DES_PORT_SHIFT) {
-            case 0x01: port = 0; break;
-            case 0x02: port = 1; break;
-            case 0x04: port = 2; break;
-            case 0x08: port = 3; break;
-            case 0x10: port = 4; break;
-            case 0x20: port = 5; break;
-            default:
-                DEB_ERR("[%s] Error! Unknown port %#x, ignore entry\n",
-                        __FUNCTION__,
-                        (AR3 & AR_3_DES_PORT_MASK) >> AR_3_DES_PORT_SHIFT);
-                continue;
-        }
-        n = macport_set_port(mdio, mac, port);
-        if(n > maxskbs) 
-            maxskbs = n;
-    }
 
-    /*
-     * remove old entries
-     */
-#   if CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_DEBUG
-    old_skb_dropped = arglob.skb_dropped;
-#   endif /*--- #if CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_DEBUG ---*/
-    flags = ar8216_lock();
-    {
-        struct macportmap *p, *next;
-        for(p = arglob.lru_head; p; p = next) {
-            if(time_after(p->last_access + CPMAC_ARL_REMOVE_TIMER, jiffies)) {
-                break;
-            }
-            next = p->lru_next;
-            if(p->isinmactable) {
-                p->isinmactable = 0;
+        new = 0;
+        A = ar8216_get_ar_entry(mac);
+        if(!A) {
+            new = 1;
+            A = kmalloc(sizeof(struct _address_resolution_table), GFP_KERNEL);
+            if(A != NULL) {
+                memset(A, 0, sizeof(struct _address_resolution_table));
             } else {
-                macport_del(p);
+                continue;
             }
+
+            memcpy(A->mac, mac, ETH_ALEN);
+            DEB_TEST("[ar8216_ar_work_item] create %02x:%02x:%02x:%02x:%02x:%02x\n",
+                     A->mac[0], A->mac[1], A->mac[2], A->mac[3], A->mac[4], A->mac[5]);
+        }
+
+        A->update = 1;
+        switch((AR3 & AR_3_DES_PORT_MASK) >> AR_3_DES_PORT_SHIFT) {
+            case 0x01: A->port = 0; break;
+            case 0x02: A->port = 1; break;
+            case 0x04: A->port = 2; break;
+            case 0x08: A->port = 3; break;
+            case 0x10: A->port = 4; break;
+            default:
+                DEB_ERR("[ar8216_ar_work_item] Error! Unknown port %#x (assuming CPU)\n",
+                        (AR3 & AR_3_DES_PORT_MASK) >> AR_3_DES_PORT_SHIFT);
+                break;
+        }
+        A->status = (AR3 & AR_3_AT_STATUS_MASK) >> AR_3_AT_STATUS_SHIFT;
+        if(A->status == 3) {
+            A->last_access = jiffies;
+        }
+
+        if(new) {
+            ar8216_ar_enqueue_mac(A);
+        }
+
+        /*--- DEB_TRC("[ar8216_ar_work_item] %s%s%s%s%s  \t%s\n" , ---*/
+                /*--- status & AR_3_AT_PRIORITY_EN ? " AT_PRIORITY_EN" : "", ---*/
+                /*--- status & AR_3_AT_MIRROR_EN ? " AT_MIRROR_EN" : "", ---*/
+                /*--- status & AR_3_SA_DROP_EN ? " SA_DROP_EN" : "", ---*/
+                /*--- status & AR_3_REDIRECT_TO_CPU ? " REDIRECT_TO_CPU" : "", ---*/
+                /*--- status & AR_3_COPY_TO_CPU  ? " COPY_TO_CPU " : "", ---*/
+                /*--- (A->status == 0) ? "Entry empty" : ---*/
+                /*--- (A->status == 1) ? "Entry valid + static" : ---*/
+                /*--- (A->status == 2) ? "Entry valid + access since last learning/aging: yes" : ---*/
+                /*--- (A->status == 3) ? "Entry valid + access since last learning/aging: no" : "unknown" ---*/
+               /*--- ); ---*/
+    } 
+    A = (struct _address_resolution_table *) ar_table_first;
+    while(A) {
+        struct _address_resolution_table *last = A;
+        /* Did an update happen? */
+        A = (struct _address_resolution_table *) A->next;
+        if(last->update) {
+            last->update = 0;
+        } else {
+            ar8216_free_ar_entry(last);
         }
     }
-    ar8216_unlock(flags);
 
-    DEB_DEBUG("[%s] %d map entries and %d skbs %lu dropped, max queue len %d (at end)\n",
-              __FUNCTION__,
-              atomic_read(&arglob.mapentries),
-              atomic_read(&arglob.nskbs),
-              arglob.skb_dropped - old_skb_dropped,
-              maxskbs);
+    /* Check inside locking context whether we have waiting packets. If so, disable rx DMA interrupts *\
+    \* and process the waiting packets.                                                               */
+    flags = ar8216_lock();
+    if(ar_waiting_skb_first) {
+        cpphy_cppi_rx_dma_pause(mdio->cpmac_priv->cppi);
+        ar8216_unlock(flags);
+        ar8216_process_queue(mdio);
+    } else {
+        ar8216_unlock(flags);
+    }
+
+    if(resort_wait-- == 0) {
+        resort_wait = CPMAC_AR_RESORT_WAIT;
+        ar8216_ar_resort_entries(mdio);
+    }
     return CPMAC_ARL_UPDATE_INTERVAL;
 }
 

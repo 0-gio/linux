@@ -17,7 +17,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
-#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/proc_fs.h>
@@ -27,8 +26,8 @@
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
+#include <asm/semaphore.h>
 #include <asm/errno.h>
-#include <linux/semaphore.h>
 #include <linux/wait.h>
 #include <linux/tffs.h>
 #include <linux/zlib.h>
@@ -46,12 +45,6 @@ int aes_set_key(struct crypto_tfm *tfm, const unsigned char *in_key, unsigned in
 void aes_decrypt(struct crypto_tfm *tfm, void *out, const void *in);
 void aes_encrypt(struct crypto_tfm *tfm, void *out, const void *in);
 #endif /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
-
-unsigned int panic_mode = 0;
-
-#if defined(CONFIG_TFFS_PANIC_LOG) && defined(CONFIG_ARCH_PUMA5)
-unsigned int tffs_spi_init(void);
-#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -101,14 +94,11 @@ static void dump_buffer(char *text, unsigned int len, unsigned char *buffer) {
 int tffs_open(struct inode *inode, struct file *filp) {
     int minor = MINOR(inode->i_rdev);
     int major = MAJOR(inode->i_rdev);
-#ifdef CONFIG_TFFS_PANIC_LOG
-    panic_mode = (major == 0) && (minor == CONFIG_TFFS_PANIC_LOG_ID);
-#endif/*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
 
     DBG((KERN_INFO "%s: tffs_open: MAJOR %u MINOR %u\n", MODULE_NAME, MAJOR(inode->i_rdev), MINOR(inode->i_rdev)));
     /*--- printk(KERN_INFO "%s: tffs_open: MAJOR %u MINOR %u\n", MODULE_NAME, MAJOR(inode->i_rdev), MINOR(inode->i_rdev)); ---*/
                 
-    if(!panic_mode && down_interruptible(&tffs_sema)) {
+    if(down_interruptible(&tffs_sema)) {
         DBG((KERN_ERR "%s tffs_open: down_interruptible() failed\n", MODULE_NAME));
         return -ERESTARTSYS;
     }
@@ -117,19 +107,19 @@ int tffs_open(struct inode *inode, struct file *filp) {
     }
     if(!filp->private_data) {
         DBG((KERN_ERR "%s: tffs_open: TFFS_Open failed\n", MODULE_NAME));
-        if(!panic_mode) up(&tffs_sema);
+        up(&tffs_sema);
         return -ENOMEM;
     }
 
     if(filp->f_flags & O_APPEND) {
         DBG((KERN_ERR "%s: tffs_open: TFFS_Open O_APPEND not supported\n", MODULE_NAME));
-        if(!panic_mode) up(&tffs_sema);
+        up(&tffs_sema);
         return -EFAULT;
     }
 
     if(filp->f_flags & O_RDWR) {
         DBG(("%s: tffs_open: open O_RDONLY and O_WRONLY simultary not supported\n", MODULE_NAME));
-        if(!panic_mode) up(&tffs_sema);
+        up(&tffs_sema);
         return -EFAULT;
     }
 
@@ -143,11 +133,7 @@ int tffs_open(struct inode *inode, struct file *filp) {
         open_data->id         = minor;
         open_data->panic_mode = major == 0 ? 1 : 0;
         if(open_data->panic_mode) {
-            printk("WARNING: use tffs in panic mode (minor %d)\n", minor);
-#if defined(CONFIG_TFFS_PANIC_LOG) && defined(CONFIG_ARCH_PUMA5)
-            if(tffs_spi_init() < 0)
-                printk("[%s] ERROR: reinit of SPI Flash failed\n", __FUNCTION__);
-#endif
+            printk("WARING: use tffs in panic mode (minor %d)\n", minor);
         }
 
 #if defined(CONFIG_TFFS_CRYPT)
@@ -179,7 +165,6 @@ int tffs_open(struct inode *inode, struct file *filp) {
         if(open_data->panic_mode) {
             static unsigned char static_z_Buffer[(32 * 1024) + 16];
             open_data->z_Buffer = static_z_Buffer;
-            restore_printk();
         } else 
 #endif /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
             open_data->z_Buffer = vmalloc(open_data->z_length);
@@ -187,7 +172,7 @@ int tffs_open(struct inode *inode, struct file *filp) {
         if(open_data->z_Buffer == NULL) {
             DBG((KERN_ERR "%s: tffs_open: no memory for z_buffer\n", MODULE_NAME));
             TFFS_Close(filp->private_data);
-            if(!panic_mode) up(&tffs_sema);
+            up(&tffs_sema);
             return -ENOMEM;
         }
 
@@ -223,7 +208,7 @@ int tffs_open(struct inode *inode, struct file *filp) {
                     vfree(open_data->z_Buffer);
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
                 }
-                if(!panic_mode)up(&tffs_sema);
+                up(&tffs_sema);
                 return -ENOMEM;
             } else {
                 DBG((KERN_INFO "%s: tffs_open: %u bytes (write) workspace (0x%p)\n", MODULE_NAME, workspacesize, open_data->stream.workspace));
@@ -312,7 +297,7 @@ int tffs_open(struct inode *inode, struct file *filp) {
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
                 }
                 TFFS_Close(filp->private_data);
-                if(!panic_mode)up(&tffs_sema);
+                up(&tffs_sema);
                 DBG((KERN_INFO "%s: read failed, no file\n", MODULE_NAME));
                 return status;
             }
@@ -340,7 +325,7 @@ int tffs_open(struct inode *inode, struct file *filp) {
                     vfree(open_data->z_Buffer);
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
                 }
-                if(!panic_mode) up(&tffs_sema);
+                up(&tffs_sema);
                 return -ENOMEM;
             } else {
                 DBG((KERN_INFO "%s: tffs_open: %u bytes (read) workspace (0x%p)\n", MODULE_NAME, workspacesize, open_data->stream.workspace));
@@ -358,7 +343,7 @@ int tffs_open(struct inode *inode, struct file *filp) {
     }
 
     DBG((KERN_INFO "%s: tffs_open: TFFS_Open success flags=0x%x\n", MODULE_NAME, filp->f_flags));
-    if(!panic_mode) up(&tffs_sema);
+    up(&tffs_sema);
     return 0;
 }
 

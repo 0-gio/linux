@@ -1,4 +1,5 @@
 /* This version ported to the Linux-MTD system by dwmw2@infradead.org
+ * $Id: ftl.c,v 1.59 2005/11/29 14:48:31 gleixner Exp $
  *
  * Fixes: Arnaldo Carvalho de Melo <acme@conectiva.com.br>
  * - fixes some leaks on failure in build_maps and ftl_notify_add, cleanups
@@ -60,6 +61,7 @@
 /*#define PSYCHO_DEBUG */
 
 #include <linux/kernel.h>
+#include <linux/sched.h>
 #include <linux/ptrace.h>
 #include <linux/slab.h>
 #include <linux/string.h>
@@ -129,7 +131,13 @@ typedef struct partition_t {
     u_int16_t		DataUnits;
     u_int32_t		BlocksPerUnit;
     erase_unit_header_t	header;
+#if 0
+    region_info_t	region;
+    memory_handle_t	handle;
+#endif
 } partition_t;
+
+void ftl_freepart(partition_t *part);
 
 /* Partition state flags */
 #define FTL_FORMATTED	0x01
@@ -1005,32 +1013,9 @@ static int ftl_writesect(struct mtd_blktrans_dev *dev,
 	return ftl_write((void *)dev, buf, block, 1);
 }
 
-static int ftl_discardsect(struct mtd_blktrans_dev *dev,
-			   unsigned long sector, unsigned nr_sects)
-{
-	partition_t *part = (void *)dev;
-	uint32_t bsize = 1 << part->header.EraseUnitSize;
-
-	DEBUG(1, "FTL erase sector %ld for %d sectors\n",
-	      sector, nr_sects);
-
-	while (nr_sects) {
-		uint32_t old_addr = part->VirtualBlockMap[sector];
-		if (old_addr != 0xffffffff) {
-			part->VirtualBlockMap[sector] = 0xffffffff;
-			part->EUNInfo[old_addr/bsize].Deleted++;
-			if (set_bam_entry(part, old_addr, 0))
-				return -EIO;
-		}
-		nr_sects--;
-		sector++;
-	}
-
-	return 0;
-}
 /*====================================================================*/
 
-static void ftl_freepart(partition_t *part)
+void ftl_freepart(partition_t *part)
 {
 	vfree(part->VirtualBlockMap);
 	part->VirtualBlockMap = NULL;
@@ -1048,13 +1033,15 @@ static void ftl_add_mtd(struct mtd_blktrans_ops *tr, struct mtd_info *mtd)
 {
 	partition_t *partition;
 
-	partition = kzalloc(sizeof(partition_t), GFP_KERNEL);
+	partition = kmalloc(sizeof(partition_t), GFP_KERNEL);
 
 	if (!partition) {
 		printk(KERN_WARNING "No memory to scan for FTL on %s\n",
 		       mtd->name);
 		return;
 	}
+
+	memset(partition, 0, sizeof(partition_t));
 
 	partition->mbd.mtd = mtd;
 
@@ -1067,7 +1054,7 @@ static void ftl_add_mtd(struct mtd_blktrans_ops *tr, struct mtd_info *mtd)
 		       le32_to_cpu(partition->header.FormattedSize) >> 10);
 #endif
 		partition->mbd.size = le32_to_cpu(partition->header.FormattedSize) >> 9;
-
+		partition->mbd.blksize = SECTOR_SIZE;
 		partition->mbd.tr = tr;
 		partition->mbd.devnum = -1;
 		if (!add_mtd_blktrans_dev((void *)partition))
@@ -1085,14 +1072,12 @@ static void ftl_remove_dev(struct mtd_blktrans_dev *dev)
 	kfree(dev);
 }
 
-static struct mtd_blktrans_ops ftl_tr = {
+struct mtd_blktrans_ops ftl_tr = {
 	.name		= "ftl",
 	.major		= FTL_MAJOR,
 	.part_bits	= PART_BITS,
-	.blksize 	= SECTOR_SIZE,
 	.readsect	= ftl_readsect,
 	.writesect	= ftl_writesect,
-	.discard	= ftl_discardsect,
 	.getgeo		= ftl_getgeo,
 	.add_mtd	= ftl_add_mtd,
 	.remove_dev	= ftl_remove_dev,
@@ -1101,6 +1086,8 @@ static struct mtd_blktrans_ops ftl_tr = {
 
 static int init_ftl(void)
 {
+	DEBUG(0, "$Id: ftl.c,v 1.59 2005/11/29 14:48:31 gleixner Exp $\n");
+
 	return register_mtd_blktrans(&ftl_tr);
 }
 

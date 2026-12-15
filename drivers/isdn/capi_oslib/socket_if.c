@@ -24,8 +24,7 @@
 #include <linux/netdevice.h>
 #include <linux/utsname.h>
 #include <linux/init.h>
-#include <linux/zugriff.h>
-#include <linux/capi_oslib.h>
+#include "zugriff.h"
 
 
 struct _capi_connections {
@@ -90,6 +89,7 @@ static inline struct net_device *capi_device(void)
            "cpmac0");
    if (capi_netdev)
       printk(KERN_NOTICE "capi_oslib: device %s now there.\n", capi_netdev->name);
+   return capi_netdev;
    return capi_netdev;
 }
 
@@ -252,9 +252,6 @@ static void capi_oslib_socket_put
                             if (data_buffer) {
                                 memcpy(data_buffer, &buffer[msg_len], copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen));
                                 C->capi_message_part.data_b3_req.Data = data_buffer;
-#if defined(CAPIOSLIB_CHECK_LATENCY)
-                                capi_generate_timestamp(0x20 + (conn->ApplId & 0x1F), data_buffer, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen));
-#endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
                             }
                         } else {
                             printk(KERN_ERR "capi_oslib: received B3Msg of len=%d too big, dropping.\n", copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen));
@@ -489,9 +486,6 @@ static void capi_oslib_socket_get
                                 /* Message komplett && noch Platz für Daten übrig */
                                 tocopy = min((unsigned int)thissize, data_left);
                                 memcpy(data, &C->capi_message_part.data_b3_ind.Data[copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.DataLen) - data_left], tocopy);
-#if defined(CAPIOSLIB_CHECK_LATENCY)
-                                capi_parse_timestamp(0x20 + (conn->ApplId & 0x1F), (char *)__func__, data, tocopy);
-#endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
                                 data_left -= tocopy;
                             }
                         }
