@@ -240,7 +240,7 @@ void *TemperaturSensorRegister(
 						  ptsensor, "temp_reader_%s", name);
 
 	if (IS_ERR(ptsensor->reader_thread)) {
-		kfree(ptsensor);
+		kzfree(ptsensor);
 		return NULL;
 	}
 
@@ -270,7 +270,7 @@ static void reclaim_temp_sensor(struct work_struct *work)
 		kpi_delete_sampler(sensor->kpi);
 
 	kthread_stop(sensor->reader_thread);
-	kfree(sensor);
+	kzfree(sensor);
 }
 
 static void rcu_callback(struct rcu_head *head)

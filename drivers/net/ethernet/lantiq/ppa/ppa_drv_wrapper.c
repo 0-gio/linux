@@ -37,6 +37,7 @@
 #include <linux/atmdev.h>
 #include <net/sock.h>
 #include <linux/proc_fs.h>
+#include <linux/debugfs.h>
 
 /*
  *	Chip Specific Head File
@@ -44,7 +45,6 @@
 #include <net/ppa/ppa_api.h>
 #include <net/ppa/ppa_hal_api.h>
 #include <net/ppa/ppa_drv_wrapper.h>
-#include <net/ppa/qos_hal_api.h>
 
 #if IS_ENABLED(CONFIG_SOC_GRX500)
 #include <net/datapath_api.h>
@@ -52,8 +52,11 @@
 #include <net/ppa/ltq_tmu_hal_api.h>
 #endif
 
-int g_ppa_proc_dir_flag = 0;
 struct proc_dir_entry *g_ppa_proc_dir = NULL;
+EXPORT_SYMBOL(g_ppa_proc_dir);
+static struct dentry *ppa_debugfs_dir;
+static struct dentry *ppa_hal_debugfs_dir;
+
 /*Hook API for PPE Driver's Datapath layer: these hook will be set in PPE datapath driver*/
 int32_t (*ppa_sw_add_session_hook)(PPA_BUF *skb, void *pitem) = NULL;
 EXPORT_SYMBOL(ppa_sw_add_session_hook);
@@ -233,7 +236,7 @@ int32_t (*tmu_hal_set_lro_queue_map_hook_fn)(uint32_t pmac_port) = NULL;
 EXPORT_SYMBOL(tmu_hal_set_lro_queue_map_hook_fn);
 
 int32_t (*mpe_hal_set_checksum_queue_map_hook_fn)(
-	uint32_t pmac_port, bool is_pmac_hdr_req, bool is_pon) = NULL;
+	uint32_t pmac_port, uint32_t flags) = NULL;
 EXPORT_SYMBOL(mpe_hal_set_checksum_queue_map_hook_fn);
 
 #if IS_ENABLED(CONFIG_PPA_TMU_MIB_SUPPORT)
@@ -318,11 +321,11 @@ int32_t ppa_drv_tmu_set_lro_queue_map(uint32_t pmac_port)
 }
 EXPORT_SYMBOL(ppa_drv_tmu_set_lro_queue_map);
 
-int32_t ppa_drv_mpe_set_checksum_queue_map(uint32_t pmac_port, bool is_pmac_hdr_req, bool is_pon)
+int32_t ppa_drv_mpe_set_checksum_queue_map(uint32_t pmac_port, uint32_t flags)
 {
 	if (!mpe_hal_set_checksum_queue_map_hook_fn)
 		return PPA_EINVAL;
-	return mpe_hal_set_checksum_queue_map_hook_fn(pmac_port, is_pmac_hdr_req, is_pon);
+	return mpe_hal_set_checksum_queue_map_hook_fn(pmac_port, flags);
 }
 EXPORT_SYMBOL(ppa_drv_mpe_set_checksum_queue_map);
 #endif
@@ -391,6 +394,91 @@ uint32_t ppa_hook_get_wan_seperate_flag(uint32_t flag)
 	return ppa_drv_datapath_generic_hook(PPA_GENERIC_DATAPATH_GET_WAN_SEPARATE_FLAG, NULL, flag);
 }
 
+int32_t ppa_debugfs_create(struct dentry *root,
+			   const char *dname, struct dentry **parent,
+			   struct ppa_debugfs_files *files, uint32_t count)
+{
+	int i;
+	struct dentry *dent;
+
+	if (!root) {
+		pr_err("%s: root is NULL\n", __func__);
+		return PPA_EINVAL;
+	}
+
+	dent = root;
+	if (dname) {
+		dent = debugfs_create_dir(dname, root);
+		if (IS_ERR_OR_NULL(dent)) {
+			pr_err("%s: failed to create '%s' dir\n",
+			       __func__, dname);
+			return PPA_ENOMEM;
+		}
+
+		if (parent)
+			*parent = dent;
+	}
+
+	for (i = 0; i < count; i++) {
+		files[i].file =
+			debugfs_create_file(files[i].name, files[i].perm,
+					    dent, NULL, files[i].fops);
+		if (IS_ERR_OR_NULL(files[i].file))
+			pr_err("%s: failed to create '%s' file\n",
+			       __func__, files[i].name);
+	}
+
+	return PPA_SUCCESS;
+}
+EXPORT_SYMBOL(ppa_debugfs_create);
+
+void ppa_debugfs_remove(struct dentry *parent,
+			struct ppa_debugfs_files *files, uint32_t count)
+{
+	if (parent)
+		debugfs_remove_recursive(parent);
+}
+EXPORT_SYMBOL(ppa_debugfs_remove);
+
+struct dentry *ppa_debugfs_dir_get()
+{
+	return ppa_debugfs_dir;
+}
+EXPORT_SYMBOL(ppa_debugfs_dir_get);
+
+struct dentry *ppa_hal_debugfs_dir_get()
+{
+	return ppa_hal_debugfs_dir;
+}
+EXPORT_SYMBOL(ppa_hal_debugfs_dir_get);
+
+static int __init ppa_drv_wrapper_init(void)
+{
+	ppa_debugfs_dir = debugfs_create_dir("ppa", NULL);
+	if (IS_ERR_OR_NULL(ppa_debugfs_dir)) {
+		pr_err("%s: failed to create 'ppa' dir\n", __func__);
+		goto exit;
+	}
+
+	ppa_hal_debugfs_dir = debugfs_create_dir("hal", ppa_debugfs_dir);
+	if (IS_ERR_OR_NULL(ppa_hal_debugfs_dir))
+		pr_err("%s: failed to create 'hal' dir\n", __func__);
+
+exit:
+	return 0;
+}
+
+static void __exit ppa_drv_wrapper_exit(void)
+{
+	if (!IS_ERR_OR_NULL(ppa_hal_debugfs_dir))
+		debugfs_remove_recursive(ppa_hal_debugfs_dir);
+
+	if (!IS_ERR_OR_NULL(ppa_debugfs_dir))
+		debugfs_remove_recursive(ppa_debugfs_dir);
+}
+
+module_init(ppa_drv_wrapper_init);
+module_exit(ppa_drv_wrapper_exit);
 /*for PPE driver's datapath APIs*/
 EXPORT_SYMBOL(ppa_drv_g_ppe_directpath_data);
 EXPORT_SYMBOL(ppa_drv_directpath_send_hook);
@@ -421,7 +509,3 @@ EXPORT_SYMBOL(ppa_hook_get_lan_seperate_flag);
 EXPORT_SYMBOL(ppa_hook_set_lan_seperate_flag);
 EXPORT_SYMBOL(ppa_hook_get_wan_seperate_flag);
 EXPORT_SYMBOL(ppa_hook_set_wan_seperate_flag);
-
-/*Below wrapper is for PPE driver datapath..---- Not sure whether need to add synchronization or not ---end*/
-EXPORT_SYMBOL(g_ppa_proc_dir_flag);
-EXPORT_SYMBOL(g_ppa_proc_dir);

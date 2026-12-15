@@ -46,14 +46,14 @@ enum _cond_type  {
 	cond_type_addr     = 2, /*--- *0x123 ---*/
 	cond_type_register = 3, /*--- $0, $1 ... ---*/
 };
-#else /* __KERNEL__ */
+#else/*--- #ifndef __KERNEL__ ---*/
 #include <linux/kernel.h>
 #include <linux/ctype.h>
 #include <linux/fs.h>
 #include <linux/slab.h>
 #include <asm/avm_enh/avm_enh.h>
 
-#endif /* __KERNEL__ */
+#endif
 /*--- #define DEBUG_CONDITION ---*/
 
 #if defined(DEBUG_CONDITION)
@@ -63,14 +63,14 @@ enum _cond_type  {
 #define RLEVEL_DEC() (ppriv_cond->bracket_count--)
 #define DBG_TRC_CALC(level, args...) {int a = level; while (a--) printk("\t"); printk(args); }
 /*--- #define DBG_TRC_CALC(level, args...) ---*/
-#else
+#else /*--- #if defined(DEBUG_CONDITION) ---*/
 
 #define DBG_TRC_CALC(level, args...)	no_printk(args)
 #define DBG_TRC_PARSE(level, args...)	no_printk(args)
 #define RLEVEL_INC()
 #define RLEVEL_DEC()
 
-#endif
+#endif/*--- #if defined(DEBUG_CONDITION) ---*/
 
 /**
  */
@@ -895,7 +895,7 @@ int condition_calculate(void *handle, void *typeref, unsigned long *value)
 	tmp.get_value_by_type = ppriv_cond->get_value_by_type;
 #if defined(DEBUG_CONDITION)
 	tmp.bracket_count     = 0;
-#endif
+#endif/*--- #if defined(DEBUG_CONDITION) ---*/
 	*value = calculate_condition_recursive(&tmp, ppriv_cond->pcond_start, 0, cond_operator_nop);
 	return tmp.calculate_error;
 }
@@ -1060,4 +1060,4 @@ int main(int argc, char *argv[0])
 	condition_free(handle);
 	return 0;
 }
-#endif /* __KERNEL__ */
+#endif/*--- #if !defined(__KERNEL__) ---*/

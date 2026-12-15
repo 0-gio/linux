@@ -85,7 +85,7 @@ struct resource timer_resource = { .name = "timer",
 				   .end = 3,
 				   .flags = IORESOURCE_IO };
 EXPORT_SYMBOL(timer_resource);
-#endif /* CONFIG_MIPS_UR8 */
+#endif /*--- #ifdef CONFIG_MIPS_UR8 ---*/
 
 struct resource sflash_resource = {
 	.name = "SFLASH",
@@ -111,9 +111,9 @@ struct resource avm_gpio_resource = {
 	.end = 116, /*--- 0..22, Shiftregister: 101..116 ---*/
 #elif defined(CONFIG_ARCH_IPQ806X_DT)
 	.end = 69,
-#else
+#else /*--- #if defined (CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_AR934X) ---*/
 	.end = 64,
-#endif
+#endif /*--- #else ---*/ /*--- #if defined (CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_AR934X) ---*/
 	.flags = IORESOURCE_IO
 };
 EXPORT_SYMBOL(avm_gpio_resource);
@@ -308,7 +308,7 @@ void print_resource_tree(struct resource *root __attribute__((unused)),
 		}
 		root = root->sibling;
 	}
-#endif /* DEBUG_RESOURCE */
+#endif /*--- #if defined(DEBUG_RESOURCE) ---*/
 }
 #endif
 

@@ -3,7 +3,7 @@
  * Description: Packet Processor Buffer Manager API
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018 Intel Corporation
+ * Copyright (C) 2018-2020 Intel Corporation
  */
 #ifndef __PP_BUFFER_MGR_API_H__
 #define __PP_BUFFER_MGR_API_H__
@@ -26,6 +26,12 @@
 #define PP_BM_INVALID_POLICY_ID (U16_MAX)
 
 /**
+ * @brief PP_BM_MAX_POOLS
+ *       Max supported pools. Real max defined in the DTS
+ */
+#define PP_BM_MAX_POOLS (16)
+
+/**
  * @define PP_BM_MAX_POOLS_PER_PLCY
  * @brief Max pools per policy
  */
@@ -38,6 +44,7 @@
  *        POOL_ENABLE_FOR_MIN_GRNT_POLICY_CALC When set pool
  *        will take part in policy minimum guaranteed
  *        calculation
+ * @note Deprecated, this will be determined by the pp internally
  */
 #define POOL_ENABLE_FOR_MIN_GRNT_POLICY_CALC BIT(0)
 
@@ -47,6 +54,8 @@
  *        associated with only 1 policy
  */
 #define POOL_ISOLATED BIT(1)
+
+#define BMGR_NUM_FLAGS 2
 
 /**
  * @struct pp_bmgr_pool_params
@@ -131,8 +140,7 @@ struct pp_bmgr_policy_stats {
 	u32 policy_grp_association;
 
 	/*! Mapped pools */
-	u32 policy_pools_mapping;
-	s8 policy_pools[PP_BM_MAX_POOLS_PER_PLCY];
+	ulong pools_bmap[BITS_TO_LONGS(PP_BM_MAX_POOLS)];
 
 	/*! Total allocated buffers */
 	u32 policy_alloc_buff;
@@ -244,4 +252,22 @@ bool pp_bmgr_is_policy_active(u16 policy);
  * @return 0 on success, other error code on failure
  */
 s32 pp_bmgr_set_total_active_pools(u32 num_active_pools);
+
+/**
+ * @brief Pop a buffer from a policy. This API shall not be used for data flows
+ * @param policy policy id to pop from
+ * @param pool the pool id the buffer was popped from
+ * @param buff the buffer pointer
+ * @return s32 0 on success, error code otherwise
+ */
+s32 pp_bmgr_pop_buffer(u32 policy, u32 *pool, u64 *buff);
+
+/**
+ * @brief Push a buffer to a policy and pool. This API shall not be used for data flows
+ * @param policy policy id to push to
+ * @param pool pool id to push to
+ * @param buff the buffer pointer
+ * @return s32 0 on success, error code otherwise
+ */
+s32 pp_bmgr_push_buffer(u32 policy, u32 pool, u64 buff);
 #endif /* __PP_BUFFER_MGR_API_H__ */

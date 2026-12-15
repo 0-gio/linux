@@ -344,6 +344,7 @@ struct cls_database {
 	void *ht2_base_virt;
 	dma_addr_t ht2_base_phys;
 	size_t ht2_sz;
+	u32 num_retries;
 };
 
 enum cls_sig_cache {
@@ -351,6 +352,18 @@ enum cls_sig_cache {
 	CLS_SIG_CACHE2,
 	CLS_SIG_CACHE_CNT
 };
+
+/**
+ * @brief Set the polling num retries
+ * @param n number of polling retries
+ */
+void cls_n_retries_set(u32 n);
+
+/**
+ * @brief Get the polling num retries
+ * @param n number of polling retries
+ */
+void cls_n_retries_get(u32 *n);
 
 /**
  * @brief Set the hash tables size

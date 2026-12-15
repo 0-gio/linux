@@ -447,14 +447,21 @@ static inline void arch_alloc_page(struct page *page, int order) { }
 
 struct page *
 __alloc_pages_nodemask(gfp_t gfp_mask, unsigned int order,
-		       struct zonelist *zonelist, nodemask_t *nodemask,
-		       unsigned long pc);
+		       struct zonelist *zonelist, nodemask_t *nodemask
+#if defined(CONFIG_AVM_PAGE_TRACE)
+		       , unsigned long pc
+#endif
+		      );
 
 static inline struct page *
 __alloc_pages(gfp_t gfp_mask, unsigned int order,
 		struct zonelist *zonelist)
 {
-	return __alloc_pages_nodemask(gfp_mask, order, zonelist, NULL, _RET_IP_);
+	return __alloc_pages_nodemask(gfp_mask, order, zonelist, NULL
+#if defined(CONFIG_AVM_PAGE_TRACE)
+				      , _RET_IP_
+#endif
+				     );
 }
 
 /*

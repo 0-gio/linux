@@ -65,7 +65,7 @@
 #include "module-internal.h"
 #if defined(CONFIG_BUG_EXTRA_INFO)
 #include <asm/avm_enh/avm_enh.h>
-#endif
+#endif /*--- #if defined(CONFIG_BUG_EXTRA_INFO) ---*/
 
 #include <avm/enh/module_mem.h>
 
@@ -1002,7 +1002,7 @@ SYSCALL_DEFINE2(delete_module, const char __user *, name_user,
 	if (status == NOTIFY_BAD) {
 		return -EBUSY;
 	}
-#endif
+#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	klp_module_going(mod);
 	ftrace_release_mod(mod);
 
@@ -2210,7 +2210,7 @@ static void free_module(struct module *mod)
 
 #if defined(CONFIG_BUG_EXTRA_INFO)
 	release_bug_debug_table(mod->name);
-#endif
+#endif /*--- #if defined(CONFIG_BUG_EXTRA_INFO) ---*/
 
 	/* Finally, free the core (containing the module structure) */
 	disable_ro_nx(&mod->core_layout);
@@ -3672,7 +3672,7 @@ static void __register_module_bugtable(struct module *mod,
 			(unsigned long)&bug_info[num_bug_info]);
 	}
 }
-#endif /* CONFIG_BUG_EXTRA_INFO */
+#endif /*--- #if defined(CONFIG_BUG_EXTRA_INFO) ---*/
 
 static int prepare_coming_module(struct module *mod)
 {
@@ -3831,7 +3831,7 @@ static int load_module(struct load_info *info, const char __user *uargs,
 
 #if defined(CONFIG_BUG_EXTRA_INFO)
 	__register_module_bugtable(mod, info);
-#endif
+#endif /*--- #if defined(CONFIG_BUG_EXTRA_INFO) ---*/
 	/* Get rid of temporary copy. */
 	free_copy(info);
 

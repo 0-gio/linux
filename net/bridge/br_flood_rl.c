@@ -126,8 +126,14 @@ static struct notifier_block br_flood_rl_netdev_notifier = {
 
 int br_flood_rl_set_credits(struct net_bridge *br, unsigned long v)
 {
+	int err;
+
 	if (v > INT_MAX)
 		return -EINVAL;
+
+	err = nbp_switchdev_avm_flood_ratelimit_set(br, v);
+	if (err)
+		return err;
 
 	del_timer_sync(&br->avm_flood_rl_timer);
 	/* The maximum can be higher than the recovery rate. This allows for

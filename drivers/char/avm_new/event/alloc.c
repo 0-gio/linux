@@ -96,7 +96,7 @@ int avm_event_init2(unsigned int max_items, unsigned int max_datas)
 	}
 	avm_event_first_Item = (struct _avm_event_item *)&(free_Items.data[0]);
 	for (i = 0; i < max_items; i++) {
-		Items[i].next = (struct _avm_event_item *)((unsigned long)-1);
+		Items[i].next = (struct _avm_event_item *)((unsigned int)-1);
 		Items[i].data = NULL;
 		free_Items.data[i] = &Items[i];
 		if (i < max_items - 1)
@@ -231,7 +231,7 @@ void avm_event_free_item(struct _avm_event_item *I)
 	if (I->data) {
 		avm_event_free_data((struct _avm_event_data *)I->data);
 	}
-	I->next = (struct _avm_event_item *)((unsigned long)-1);
+	I->next = (struct _avm_event_item *)((unsigned int)-1);
 	I->data = NULL;
 
 	LOCAL_LOCK();

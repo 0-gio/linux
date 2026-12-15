@@ -16,6 +16,10 @@
 #include "classifier.h"
 #include "classifier_internal.h"
 #include "infra.h"
+#include "rpb.h"
+/* For A-step only*/
+#include "uc.h"
+#include "uc_common.h"
 
 /**
  * @brief classifier HW base address
@@ -213,23 +217,23 @@ s32 cls_fv_endian_swap_get(bool *in_swap, bool *eg_swap)
 
 void cls_hash1_base_addr_set(u64 ht1_base_addr)
 {
-	pr_debug("set hash1 base address=%u\n", (u32)ht1_base_addr);
+	pr_debug("set hash1 base address=%#llx\n", ht1_base_addr);
 
-	PP_REG_WR32(PP_CLS_HASH_TABLE_1_BASE_REG, (u32)ht1_base_addr >> 4);
+	PP_REG_WR32(PP_CLS_HASH_TABLE_1_BASE_REG, (u32)(ht1_base_addr >> 4));
 }
 
 void cls_hash2_base_addr_set(u64 ht2_base_addr)
 {
-	pr_debug("set hash2 base address=%u\n", (u32)ht2_base_addr);
+	pr_debug("set hash2 base address=%#llx\n", ht2_base_addr);
 
-	PP_REG_WR32(PP_CLS_HASH_TABLE_2_BASE_REG, (u32)ht2_base_addr >> 4);
+	PP_REG_WR32(PP_CLS_HASH_TABLE_2_BASE_REG, (u32)(ht2_base_addr >> 4));
 }
 
 void cls_si_base_addr_set(u64 si_base_addr)
 {
-	pr_debug("set si base address=%u\n", (u32)si_base_addr);
+	pr_debug("set si base address=%#llx\n", si_base_addr);
 
-	PP_REG_WR32(PP_CLS_SI_DDR_BASE_REG, (u32)si_base_addr >> 4);
+	PP_REG_WR32(PP_CLS_SI_DDR_BASE_REG, (u32)(si_base_addr >> 4));
 }
 
 void cls_sig_cache_long_trans_cntr_thr_set(u64 thr)
@@ -534,6 +538,18 @@ static void __cls_dflt_si_set(void)
 		    CLS_DFLT_SI_FV_SZ);
 }
 
+static inline void __cls_cmd_lock(void)
+{
+	if (pp_silicon_step_get() == PP_SSTEP_A)
+		uc_ccu_gpreg_set(UC_IS_EGR, CLS_LOCK_REG_IDX, 1);
+}
+
+static inline void __cls_cmd_unlock(void)
+{
+	if (pp_silicon_step_get() == PP_SSTEP_A)
+		uc_ccu_gpreg_set(UC_IS_EGR, CLS_LOCK_REG_IDX, 0);
+}
+
 void cls_lu_stats_reset(void)
 {
 	u32 reg;
@@ -696,6 +712,7 @@ s32 cls_session_add(void *si, struct pp_hash *hash)
 		return -EINVAL;
 	}
 
+	__cls_cmd_lock();
 	session.key = (void *)CLS_FV_ADDR((unsigned long)(db->si_base_virt),
 					  s_id, fv_sz);
 	session.key_len = fv_sz;
@@ -707,56 +724,121 @@ s32 cls_session_add(void *si, struct pp_hash *hash)
 	ret = cuckoo_hash_insert(db->cuckoo, &session);
 	if (ret) {
 		pr_err("failed to add the session to cuckoo hash, %u\n", s_id);
+		__cls_cmd_unlock();
 		return ret;
 	}
+	__cls_cmd_unlock();
 
 	return db->cls_cmd_status;
 }
 
-static inline bool __cls_is_cmd_fifo_ready(u32 cmd_num_words)
+void cls_n_retries_set(u32 n)
 {
-	u32 reg;
-
-	/* Check num of free words on FIFO */
-	reg = FIELD_GET(PP_CLS_CMD_STATUS_FW_REMAIN_WORD_MSK,
-			PP_REG_RD32(PP_CLS_CMD_STATUS_REG));
-
-	if (reg < cmd_num_words) {
-		pr_err("Not enough space in cmd FIFO, needed=%u, left=%u\n",
-		       CLS_UPDATE_CMD_SZ, reg);
-		return false;
-	}
-
-	return true;
+	db->num_retries = n;
 }
 
-static inline void __cls_cmd_hash_wr(u32 h1, u32 h2, u32 sig)
+void cls_n_retries_get(u32 *n)
 {
-	/* Write the hash results to command fifo */
-	PP_REG_WR32(PP_CLS_CMD_DATA_REG, h1);
-	PP_REG_WR32(PP_CLS_CMD_DATA_REG, h2);
-	PP_REG_WR32(PP_CLS_CMD_DATA_REG, sig);
+	if (unlikely(ptr_is_null(n)))
+		return;
+
+	*n = db->num_retries;
 }
 
-static inline void __cls_cmd_start(u32 cmd)
+static inline s32 __cls_cmd_status_poll(void)
 {
-	/* Kick command */
-	PP_REG_WR32(PP_CLS_CMD_KICK_REG, cmd);
+	return pp_reg_poll_x(PP_CLS_CMD_STATUS_REG, PP_CLS_CMD_STATUS_MSK, 0,
+			     db->num_retries);
 }
 
 static inline bool __cls_cmd_is_done(void)
 {
-	if (pp_reg_poll(PP_CLS_CMD_STATUS_REG, PP_CLS_CMD_STATUS_MSK, 0)) {
-		pr_err("Failed polling on classifier command status\n");
-		return false;
+	if (!__cls_cmd_status_poll())
+		return true;
+
+	/* polling failed, stop the RPB egress and try again */
+	rpb_rcu_egress_set(false);
+	if (!__cls_cmd_status_poll()) {
+		rpb_rcu_egress_set(true);
+		return true;
+	}
+	rpb_rcu_egress_set(true);
+	pr_err("Failed polling on classifier command status\n");
+	return false;
+}
+
+/**
+ * @brief Dispatch mailbox command to the classifier
+ * @note MUST be called under a lock
+ * @param id session id
+ * @param cmd the command
+ */
+static inline s32 __cls_cmd_dispatch(struct uc_cls_cmd *uc_cmd)
+{
+	s32 ret = 0;
+
+	pr_debug("cmd_id %u\n", uc_cmd->cmd_id);
+
+	/* send command */
+	ret = uc_egr_mbox_cmd_send(UC_CMD_CLS_MBX, 0, (const void *)uc_cmd,
+				   sizeof(*uc_cmd), NULL, 0);
+	if (ret)
+		pr_err("UC_CMD_CLS_MBX command failed\n");
+
+	return ret;
+}
+
+static inline s32 __cls_cmd_execute(struct uc_cls_cmd *cmd)
+{
+	s32 ret = 0;
+	u32 i;
+
+	pr_debug("Executing CLS CMD %u\n", cmd->cmd_id);
+
+	/* A Step */
+	if (pp_silicon_step_get() == PP_SSTEP_A) {
+		ret = __cls_cmd_dispatch(cmd);
+		if (ret)
+			pr_err("CLS CMD %u failed\n", cmd->cmd_id);
+		else
+			pr_debug("CLS CMD done successfully\n");
+		return ret;
 	}
 
-	return true;
+	/* B Step */
+	PP_REG_WR32(PP_CLS_CMD_DATA_REG, cmd->h1);
+	PP_REG_WR32(PP_CLS_CMD_DATA_REG, cmd->h2);
+	PP_REG_WR32(PP_CLS_CMD_DATA_REG, cmd->sig);
+	PP_REG_WR32(PP_CLS_CMD_DATA_REG, cmd->cmd_info);
+	PP_REG_WR32(PP_CLS_CMD_DATA_REG, cmd->dsi_info);
+
+	/* Write SI */
+	if (cmd->cmd_id == CLS_CMD_IF_ADD) {
+		for (i = 0; i < PP_SI_WORDS_CNT; i++) {
+			pr_debug("CLS_CMD_WORD[%-2u]:  0x%X\n",
+				 i, cmd->si[i]);
+			PP_REG_WR32_NO_SWAP(PP_CLS_CMD_DATA_REG, cmd->si[i]);
+		}
+	}
+
+	/* Kick command */
+	PP_REG_WR32(PP_CLS_CMD_KICK_REG, cmd->cmd_id);
+
+	if (unlikely(!__cls_cmd_is_done())) {
+		db->cls_cmd_status = -ETIME;
+		return -EINVAL;
+	}
+
+	pr_debug("CLS CMD done successfully\n");
+
+	return 0;
 }
 
 s32 cls_session_dsi_update(u32 id, u16 dst_q, bool clr_cntr)
 {
+	struct uc_cls_cmd uc_cmd;
 	u32 reg;
+	s32 ret = 0;
 
 	pr_debug("CLS CMD update session %u: new_queue=%hu clear_counters=%s\n",
 		 id, dst_q, clr_cntr ? "YES" : "NO");
@@ -767,16 +849,15 @@ s32 cls_session_dsi_update(u32 id, u16 dst_q, bool clr_cntr)
 		return -EINVAL;
 	}
 
-	if (unlikely(!__cls_is_cmd_fifo_ready(CLS_UPDATE_CMD_SZ)))
-		return -ENOMEM;
-
 	/* Write the hash results - NA for update command */
-	__cls_cmd_hash_wr(0, 0, 0);
+	uc_cmd.h1 = 0;
+	uc_cmd.h2 = 0;
+	uc_cmd.sig = 0;
 
 	/* Write the command info */
 	reg = PP_FIELD_PREP(CLS_CMD_UPDT_DSI_INFO, 1);
 	reg |= PP_FIELD_PREP(CLS_CMD_SESS_ID, id);
-	PP_REG_WR32(PP_CLS_CMD_DATA_REG, reg);
+	uc_cmd.cmd_info = reg;
 
 	/* Write DSI info */
 	if (dst_q != PP_QOS_INVALID_ID) {
@@ -784,17 +865,21 @@ s32 cls_session_dsi_update(u32 id, u16 dst_q, bool clr_cntr)
 		reg |= PP_FIELD_PREP(CLS_CMD_DSI_DST_Q, dst_q);
 	}
 	reg |= PP_FIELD_PREP(CLS_CMD_DSI_CNT_CLR, clr_cntr);
-	PP_REG_WR32(PP_CLS_CMD_DATA_REG, reg);
+	uc_cmd.dsi_info = reg;
 
 	/* Kick command */
-	__cls_cmd_start(CLS_CMD_IF_UPDATE);
+	uc_cmd.cmd_id = CLS_CMD_IF_UPDATE;
 
-	if (unlikely(!__cls_cmd_is_done()))
-		return -ETIME;
+	__cls_cmd_lock();
 
-	pr_debug("CMD done successfully\n");
+	/* Execute command */
+	ret = __cls_cmd_execute(&uc_cmd);
+	if (unlikely(ret))
+		db->cls_cmd_status = ret;
 
-	return 0;
+	__cls_cmd_unlock();
+
+	return ret;
 }
 
 s32 cls_session_del(u32 id, u32 fv_sz, struct pp_hash *hash)
@@ -811,7 +896,7 @@ s32 cls_session_del(u32 id, u32 fv_sz, struct pp_hash *hash)
 	}
 
 	db->cls_cmd_status = 0;
-
+	__cls_cmd_lock();
 	/* prepare the cuckoo item */
 	session.key = (void *)CLS_FV_ADDR((unsigned long)(db->si_base_virt),
 					  id, fv_sz);
@@ -823,8 +908,10 @@ s32 cls_session_del(u32 id, u32 fv_sz, struct pp_hash *hash)
 	ret = cuckoo_hash_remove(db->cuckoo, &session);
 	if (ret) {
 		pr_err("failed to del the session from cuckoo hash, %u\n", id);
+		__cls_cmd_unlock();
 		return ret;
 	}
+	__cls_cmd_unlock();
 
 	return db->cls_cmd_status;
 }
@@ -904,15 +991,11 @@ s32 cls_stats_get(struct cls_stats *stats)
 
 static void __cls_add_cmd_send(const struct cuckoo_hash_action *event)
 {
+	struct uc_cls_cmd uc_cmd;
 	u32 i, reg, dst_q;
 	s32 ret;
 
 	pr_debug("CLS CMD add session\n");
-
-	if (unlikely(!__cls_is_cmd_fifo_ready(CLS_ADD_CMD_SZ))) {
-		db->cls_cmd_status = -ENOMEM;
-		return;
-	}
 
 	ret = pp_si_fld_get((void *)db->cls_si_req, SI_FLD_DST_QUEUE, &dst_q);
 	if (unlikely(ret)) {
@@ -921,7 +1004,9 @@ static void __cls_add_cmd_send(const struct cuckoo_hash_action *event)
 	}
 
 	/* Write the hash results */
-	__cls_cmd_hash_wr(event->item.h1, event->item.h2, event->item.sig);
+	uc_cmd.h1 = event->item.h1;
+	uc_cmd.h2 = event->item.h2;
+	uc_cmd.sig = event->item.sig;
 
 	/* Write the command info */
 	reg = PP_FIELD_PREP(CLS_CMD_UPDT_SIG_ENT, 1);
@@ -929,7 +1014,7 @@ static void __cls_add_cmd_send(const struct cuckoo_hash_action *event)
 	reg |= PP_FIELD_PREP(CLS_CMD_HASH_TBL, event->new_tbl);
 	reg |= PP_FIELD_PREP(CLS_CMD_BKT_OFF, event->new_slot);
 	reg |= PP_FIELD_PREP(CLS_CMD_SESS_ID, (unsigned long)event->item.value);
-	PP_REG_WR32(PP_CLS_CMD_DATA_REG, reg);
+	uc_cmd.cmd_info = reg;
 
 	/* Write DSI info */
 	reg = PP_FIELD_PREP(CLS_CMD_DSI_VVAL, 1);
@@ -940,23 +1025,20 @@ static void __cls_add_cmd_send(const struct cuckoo_hash_action *event)
 	reg |= PP_FIELD_PREP(CLS_CMD_DSI_DQWR, 1);
 	reg |= PP_FIELD_PREP(CLS_CMD_DSI_CNT_CLR, 1);
 	reg |= PP_FIELD_PREP(CLS_CMD_DSI_DST_Q, dst_q);
-	PP_REG_WR32(PP_CLS_CMD_DATA_REG, reg);
+	uc_cmd.dsi_info = reg;
 
 	/* Write SI */
 	for (i = 0; i < PP_SI_WORDS_CNT; i++) {
 		pr_debug("CLS_CMD_WORD[%-2u]:  0x%X\n", i, db->cls_si_req[i]);
-		PP_REG_WR32_NO_SWAP(PP_CLS_CMD_DATA_REG, db->cls_si_req[i]);
+		uc_cmd.si[i] = db->cls_si_req[i];
 	}
 
-	/* Kick command */
-	__cls_cmd_start(CLS_CMD_IF_ADD);
+	uc_cmd.cmd_id = CLS_CMD_IF_ADD;
 
-	if (unlikely(!__cls_cmd_is_done())) {
-		db->cls_cmd_status = -ETIME;
-		return;
-	}
-
-	pr_debug("CMD done successfully\n");
+	/* Execute command */
+	ret = __cls_cmd_execute(&uc_cmd);
+	if (unlikely(ret))
+		db->cls_cmd_status = ret;
 }
 
 s32 cls_session_update(u32 id, u32 fv_sz, struct pp_hash *hash,
@@ -996,6 +1078,7 @@ s32 cls_session_update(u32 id, u32 fv_sz, struct pp_hash *hash,
 		return -EINVAL;
 	}
 
+	__cls_cmd_lock();
 	event.type = ITEM_ADDED;
 	event.item.key_len = fv_sz;
 	event.item.value = (void *)(unsigned long)id;
@@ -1009,58 +1092,54 @@ s32 cls_session_update(u32 id, u32 fv_sz, struct pp_hash *hash,
 	event.old_slot = slot_idx;
 
 	__cls_add_cmd_send(&event);
+	__cls_cmd_unlock();
 
 	return db->cls_cmd_status;
 }
 
 static void __cls_move_cmd_send(const struct cuckoo_hash_action *event)
 {
+	struct uc_cls_cmd uc_cmd;
 	u32 reg;
+	s32 ret;
 
 	pr_debug("CLS CMD move session\n");
 
-	if (unlikely(!__cls_is_cmd_fifo_ready(CLS_UPDATE_CMD_SZ))) {
-		db->cls_cmd_status = -ENOMEM;
-		return;
-	}
-
 	/* Write the hash results */
-	__cls_cmd_hash_wr(event->item.h1, event->item.h2, event->item.sig);
+	uc_cmd.h1 = event->item.h1;
+	uc_cmd.h2 = event->item.h2;
+	uc_cmd.sig = event->item.sig;
 
 	/* Write the command info */
 	reg = PP_FIELD_PREP(CLS_CMD_UPDT_SIG_ENT, 1);
 	reg |= PP_FIELD_PREP(CLS_CMD_HASH_TBL, event->new_tbl);
 	reg |= PP_FIELD_PREP(CLS_CMD_BKT_OFF, event->new_slot);
 	reg |= PP_FIELD_PREP(CLS_CMD_SESS_ID, (unsigned long)event->item.value);
-	PP_REG_WR32(PP_CLS_CMD_DATA_REG, reg);
+	uc_cmd.cmd_info = reg;
 
 	/* Write DSI info */
-	PP_REG_WR32(PP_CLS_CMD_DATA_REG, 0);
+	uc_cmd.dsi_info = 0;
 
-	/* Kick command */
-	__cls_cmd_start(CLS_CMD_IF_UPDATE);
+	uc_cmd.cmd_id = CLS_CMD_IF_UPDATE;
 
-	if (unlikely(!__cls_cmd_is_done())) {
-		db->cls_cmd_status = -ETIME;
-		return;
-	}
-
-	pr_debug("CMD done successfully\n");
+	/* Execute command */
+	ret = __cls_cmd_execute(&uc_cmd);
+	if (unlikely(ret))
+		db->cls_cmd_status = ret;
 }
 
 static void __cls_rmv_cmd_send(const struct cuckoo_hash_action *event)
 {
+	struct uc_cls_cmd uc_cmd;
 	u32 reg;
+	s32 ret;
 
 	pr_debug("CLS CMD remove session\n");
 
-	if (unlikely(!__cls_is_cmd_fifo_ready(CLS_DEL_CMD_SZ))) {
-		db->cls_cmd_status = -ENOMEM;
-		return;
-	}
-
 	/* Write the hash results */
-	__cls_cmd_hash_wr(event->item.h1, event->item.h2, event->item.sig);
+	uc_cmd.h1 = event->item.h1;
+	uc_cmd.h2 = event->item.h2;
+	uc_cmd.sig = event->item.sig;
 
 	pr_debug("CMD del session %lu, from tbl %hhu slot %hhu\n",
 		 (unsigned long)event->item.value, event->old_tbl,
@@ -1073,7 +1152,7 @@ static void __cls_rmv_cmd_send(const struct cuckoo_hash_action *event)
 	reg |= PP_FIELD_PREP(CLS_CMD_HASH_TBL, event->old_tbl);
 	reg |= PP_FIELD_PREP(CLS_CMD_BKT_OFF, event->old_slot);
 	reg |= PP_FIELD_PREP(CLS_CMD_SESS_ID, (unsigned long)event->item.value);
-	PP_REG_WR32(PP_CLS_CMD_DATA_REG, reg);
+	uc_cmd.cmd_info = reg;
 
 	/* Write DSI info */
 	reg = PP_FIELD_PREP(CLS_CMD_DSI_VWR, 1);
@@ -1082,18 +1161,15 @@ static void __cls_rmv_cmd_send(const struct cuckoo_hash_action *event)
 	reg |= PP_FIELD_PREP(CLS_CMD_DSI_DWR, 1);
 	reg |= PP_FIELD_PREP(CLS_CMD_DSI_DQWR, 1);
 	reg |= PP_FIELD_PREP(CLS_CMD_DSI_CNT_CLR, 1);
-
-	PP_REG_WR32(PP_CLS_CMD_DATA_REG, reg);
+	uc_cmd.dsi_info = reg;
 
 	/* Kick command */
-	__cls_cmd_start(CLS_CMD_IF_DEL);
+	uc_cmd.cmd_id = CLS_CMD_IF_DEL;
 
-	if (unlikely(!__cls_cmd_is_done())) {
-		db->cls_cmd_status = -ETIME;
-		return;
-	}
-
-	pr_debug("CMD done successfully\n");
+	/* Execute command */
+	ret = __cls_cmd_execute(&uc_cmd);
+	if (unlikely(ret))
+		db->cls_cmd_status = ret;
 }
 
 static void __cls_cuckoo_event_handler(const struct cuckoo_hash_action *event)
@@ -1155,18 +1231,17 @@ s32 __cls_ddr_allocate(void)
 {
 	db->si_sz =
 		PAGE_ALIGN((db->num_sessions) * sizeof(struct pp_hw_si));
-	db->si_base_virt = dma_zalloc_coherent(NULL, db->si_sz,
-					       &db->si_base_phys,
-					       GFP_KERNEL);
+
+	db->si_base_virt =
+		pp_dma_alloc(db->si_sz, GFP_KERNEL, &db->si_base_phys, false);
 	if (!db->si_base_virt) {
 		pr_err("Could not allocate %u bytes for SI\n", (u32)db->si_sz);
 		goto mem_alloc_failed_si;
 	}
 
 	db->ht1_sz = PAGE_ALIGN((db->num_sessions >> 1) * HT_ENTRY_SIZE);
-	db->ht1_base_virt = dma_zalloc_coherent(NULL, db->ht1_sz,
-						&db->ht1_base_phys,
-						GFP_KERNEL);
+	db->ht1_base_virt =
+		pp_dma_alloc(db->ht1_sz, GFP_KERNEL, &db->ht1_base_phys, false);
 	if (!db->ht1_base_virt) {
 		pr_err("Could not allocate %u bytes for HT1\n",
 		       (u32)db->ht1_sz);
@@ -1174,9 +1249,8 @@ s32 __cls_ddr_allocate(void)
 	}
 
 	db->ht2_sz = PAGE_ALIGN((db->num_sessions >> 1) * HT_ENTRY_SIZE);
-	db->ht2_base_virt = dma_zalloc_coherent(NULL, db->ht2_sz,
-						&db->ht2_base_phys,
-						GFP_KERNEL);
+	db->ht2_base_virt =
+		pp_dma_alloc(db->ht2_sz, GFP_KERNEL, &db->ht2_base_phys, false);
 	if (!db->ht2_base_virt) {
 		pr_err("Could not allocate %u bytes for HT2\n",
 		       (u32)db->ht2_sz);
@@ -1190,16 +1264,12 @@ s32 __cls_ddr_allocate(void)
 
 mem_alloc_failed_ht2:
 	/* Free HT1 */
-	dma_free_coherent(NULL, db->ht1_sz,
-			  (void *)db->ht1_base_virt,
-			  db->ht1_base_phys);
+	pp_dma_free(db->ht1_sz, db->ht1_base_virt, &db->ht1_base_phys, false);
 	db->ht1_base_virt = NULL;
 
 mem_alloc_failed_ht1:
 	/* Free SI */
-	dma_free_coherent(NULL, db->si_sz,
-			  db->si_base_virt,
-			  db->si_base_phys);
+	pp_dma_free(db->si_sz, db->si_base_virt, &db->si_base_phys, false);
 	db->si_base_virt = NULL;
 
 mem_alloc_failed_si:
@@ -1210,23 +1280,20 @@ void __cls_ddr_free(void)
 {
 	/* Free SI */
 	if (db->si_base_virt) {
-		dma_free_coherent(NULL, db->si_sz,
-				  db->si_base_virt,
-				  db->si_base_phys);
+		pp_dma_free(db->si_sz, db->si_base_virt, &db->si_base_phys,
+			    false);
 	}
 
 	/* Free HT1 */
 	if (db->ht1_base_virt) {
-		dma_free_coherent(NULL, db->ht1_sz,
-				  db->ht1_base_virt,
-				  db->ht1_base_phys);
+		pp_dma_free(db->ht1_sz, db->ht1_base_virt, &db->ht1_base_phys,
+			    false);
 	}
 
 	/* Free HT2 */
 	if (db->ht2_base_virt) {
-		dma_free_coherent(NULL, db->ht2_sz,
-				  db->ht2_base_virt,
-				  db->ht2_base_phys);
+		pp_dma_free(db->ht2_sz, db->ht2_base_virt, &db->ht2_base_phys,
+			    false);
 	}
 }
 
@@ -1273,6 +1340,9 @@ s32 cls_init(struct pp_cls_init_param *init_param)
 	/* set db */
 	db->num_sessions = init_param->num_sessions;
 	db->num_lu_threads = init_param->num_lu_threads;
+
+	/* set default polling retries */
+	db->num_retries = PP_REG_DFLT_RETRIES;
 
 	/* Allocate ddr */
 	ret = __cls_ddr_allocate();
@@ -1352,7 +1422,7 @@ s32 cls_hash_calc(void *fv, u32 fv_sz, struct pp_hash *hash)
 {
 	u8 idx;
 	u32 fv_full[CLS_DBG_FV_NUM_REGS] = { 0 };
-	u32 reg = 0;
+	u32 off, sz, reg = 0;
 
 	if (pp_silicon_step_get() == PP_SSTEP_A) {
 		pr_err("hash calc is not supported in A step\n");
@@ -1367,7 +1437,9 @@ s32 cls_hash_calc(void *fv, u32 fv_sz, struct pp_hash *hash)
 		return -EINVAL;
 	}
 
-	memcpy(fv_full, fv, fv_sz);
+	off = CLS_DBG_FV_NUM_REGS - (fv_sz / 4);
+	sz = sizeof(fv_full) - (off * 4);
+	__buf_swap(&fv_full[off], sizeof(fv_full), fv, fv_sz);
 
 	/* Write FV */
 	for (idx = 0; idx < CLS_DBG_FV_NUM_REGS; idx++)

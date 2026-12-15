@@ -15,7 +15,6 @@
 #include <linux/reset.h>
 #include <linux/regmap.h>
 #include <linux/mfd/syscon.h>
-#include <linux/reboot.h>
 #include <lantiq.h>
 #include "xrx500_phy_fw.h"
 
@@ -32,13 +31,12 @@ struct prx300_reset_control {
 	struct reset_control *gphy;
 	struct reset_control *gphy_cdb;
 	struct reset_control *gphy_pwr_down;
-	struct notifier_block restart_notifier;
+	struct notifier_block reset_notifier;
 };
 
 struct xway_gphy_data {
 	struct device *dev;
-	struct regmap *syscfg, *cgu_syscfg, *chipid_syscfg, *aspa_syscfg;
-	void __iomem *base, *fcsi_base;
+	struct regmap *syscfg, *cgu_syscfg, *chipid_syscfg, *aspa_syscfg, *pdi_base, *fcsi_base;
 	struct clk *clk;
 
 	dma_addr_t dma_addr;
@@ -59,6 +57,12 @@ struct xway_gphy_data {
 		int (*shutdown)(struct xway_gphy_data *);
 		int align;
 	} * soc_data;
+};
+
+static struct regmap_config gphy_regmap_cfg = {
+	.reg_bits = 32,
+	.reg_stride = 4,
+	.val_bits = 32,
 };
 
 /* GPHY related */
@@ -122,22 +126,27 @@ static u32 xrx500_gphy[] = {
 #define GPHYCDB_RCM_D 1
 #define GPHYCDB_RCM_M 4110
 
-static u32 gsw_reg_r32(void __iomem *base, u32 reg_off)
+static u32 gsw_reg_r32(struct regmap *map, u32 reg_off)
 {
-	return __raw_readl(base + reg_off);
+	u32 reg_val = 0;
+
+	if (regmap_read(map, reg_off, &reg_val))
+		return -EINVAL;
+
+	return reg_val;
 }
 
-static void gsw_reg_w32(void __iomem *base, u32 val, u32 reg_off)
+static void gsw_reg_w32(struct regmap *map, u32 val, u32 reg_off)
 {
-	__raw_writel(val, base + reg_off);
+	regmap_write(map, reg_off, val);
 }
 
-static void gsw_reg_w32_mask(void __iomem *base, u32 clear, u32 set,
+static void gsw_reg_w32_mask(struct regmap *map, u32 clear, u32 set,
 			     u32 reg_off)
 {
-	u32 val = gsw_reg_r32(base, reg_off);
+	u32 val = gsw_reg_r32(map, reg_off);
 
-	gsw_reg_w32(base, (val & (~clear)) | set, reg_off);
+	gsw_reg_w32(map, (val & (~clear)) | set, reg_off);
 }
 
 /* xrx500 specific boot sequence */
@@ -151,9 +160,9 @@ static int xrx500_gphy_boot(struct xway_gphy_data *priv)
 			continue;
 
 		reset_control_assert(rst->phy[i]);
-		gsw_reg_w32(priv->base, (priv->dma_addr & 0xFFFF),
+		gsw_reg_w32(priv->pdi_base, (priv->dma_addr & 0xFFFF),
 			    xrx500_gphy[i]);
-		gsw_reg_w32(priv->base, ((priv->dma_addr >> 16) & 0xFFFF),
+		gsw_reg_w32(priv->pdi_base, ((priv->dma_addr >> 16) & 0xFFFF),
 			    (xrx500_gphy[i] + 4));
 		reset_control_deassert(rst->phy[i]);
 		dev_info(priv->dev, "booting GPHY%u firmware for GRX500\n", i);
@@ -168,6 +177,7 @@ static int xrx500_dt_parse(struct xway_gphy_data *priv)
 	int i;
 	struct xrx500_reset_control *rst = &priv->rst.xrx500;
 	struct resource *res;
+	void __iomem *base;
 	struct platform_device *pdev = container_of(priv->dev,
 						    struct platform_device,
 						    dev);
@@ -178,9 +188,14 @@ static int xrx500_dt_parse(struct xway_gphy_data *priv)
 		return -ENODEV;
 	}
 
-	priv->base = devm_ioremap_resource(&pdev->dev, res);
-	if (!priv->base)
+	base = devm_ioremap_resource(&pdev->dev, res);
+	if (!base)
 		return -ENOMEM;
+
+	gphy_regmap_cfg.name = "gphy-xrx500";
+
+	priv->pdi_base = devm_regmap_init_mmio(&pdev->dev, base,
+					       &gphy_regmap_cfg);
 
 	for (i = 0; i < XRX500_GPHY_NUM; i++) {
 		snprintf(phy_str, sizeof(phy_str), "phy%d", i);
@@ -204,13 +219,12 @@ static void xrx500_gphy_reset(u32 phy_id)
 {
 	struct xrx500_reset_control *rst = &xrx500_rst;
 
-	if (phy_id >= XRX500_GPHY_NUM || !rst->phy[phy_id])
-		return;
-
-	reset_control_assert(rst->phy[phy_id]);
-	udelay(1);
-	reset_control_deassert(rst->phy[phy_id]);
-	pr_info("Reset GPHY%u for GRX500\n", phy_id);
+	if (phy_id < XRX500_GPHY_NUM && rst->phy[phy_id] != NULL) {
+		reset_control_assert(rst->phy[phy_id]);
+		udelay(1);
+		reset_control_deassert(rst->phy[phy_id]);
+		pr_info("Reset GPHY%u for GRX500\n", phy_id);
+	}
 }
 
 /* prx300 rcal/rc_count value calculation.
@@ -224,7 +238,7 @@ static u32 prx300_gphy_config_rcal_rcm(struct xway_gphy_data *priv)
 	u32 val;
 	int retry;
 
-	if (ltq_get_soc_rev() == 1) {
+	if (ltq_get_soc_rev()) {
 		/* B-Step: get rcal from cdb register */
 		val = gsw_reg_r32(priv->fcsi_base,
 				  PRX300_GPHY_CDB_FCSI_PLL_RCALSTAT) &
@@ -329,11 +343,11 @@ exit:
 	return (rc_count << 4) | rcal;
 }
 
-static int prx300_gphy_restart_notify(struct notifier_block *self,
+static int prx300_gphy_reset_notify(struct notifier_block *self,
 		unsigned long unused, void *unused2)
 {
 	struct prx300_reset_control *rst =
-		container_of(self, struct prx300_reset_control, restart_notifier);
+		container_of(self, struct prx300_reset_control, reset_notifier);
 
 	reset_control_assert(rst->gphy);
 	return NOTIFY_OK;
@@ -360,6 +374,7 @@ static int prx300_gphy_boot(struct xway_gphy_data *priv)
 			   PRX300_LAN_MUX_GPHY);
 
 	/* CDB and Power Down */
+	reset_control_assert(rst->gphy);
 	reset_control_assert(rst->gphy_cdb);
 	reset_control_assert(rst->gphy_pwr_down);
 	usleep_range(400, 1000);
@@ -368,10 +383,11 @@ static int prx300_gphy_boot(struct xway_gphy_data *priv)
 	reset_control_deassert(rst->gphy_cdb);
 
 	/* Set divider and misc config, must be done before rcm calculation */
-	gsw_reg_w32(priv->base, (fbdiv << 4) | PRX300_PLL_LOCK_RST,
+	gsw_reg_w32(priv->pdi_base, (fbdiv << 4) | PRX300_PLL_LOCK_RST,
 		    PRX300_GPHY_CDB_PDI_PLL_CFG0);
-	gsw_reg_w32(priv->base, (refdiv << 8), PRX300_GPHY_CDB_PDI_PLL_CFG2);
-	gsw_reg_w32(priv->base, (PRX300_GPHY_FORCE_LATCH << 13) | (PRX300_GPHY_CLEAR_STICKY << 14),
+	gsw_reg_w32(priv->pdi_base, (refdiv << 8),
+		    PRX300_GPHY_CDB_PDI_PLL_CFG2);
+	gsw_reg_w32(priv->pdi_base, (PRX300_GPHY_FORCE_LATCH << 13) | (PRX300_GPHY_CLEAR_STICKY << 14),
 		    PRX300_GPHY_CDB_PDI_PLL_MISC);
 
 	/* GPHY FW address */
@@ -389,10 +405,12 @@ static int prx300_gphy_boot(struct xway_gphy_data *priv)
 	regmap_update_bits(priv->cgu_syscfg, PRX300_GPHY0_GPS1, ~0,
 			   pin_strap_hi);
 
-	rst->restart_notifier.notifier_call = prx300_gphy_restart_notify;
-	rst->restart_notifier.priority = 100;
+	rst->reset_notifier.notifier_call = prx300_gphy_reset_notify;
+	rst->reset_notifier.priority = 100;
 
-	register_restart_handler(&rst->restart_notifier);
+	atomic_notifier_chain_register(&panic_notifier_list,
+			&rst->reset_notifier);
+
 	/* release GPHY reset */
 	reset_control_deassert(rst->gphy);
 	usleep_range(500, 1000);
@@ -412,6 +430,7 @@ static int prx300_dt_parse(struct xway_gphy_data *priv)
 	int ret;
 	struct prx300_reset_control *rst = &priv->rst.prx300;
 	struct resource *res;
+	void __iomem *base;
 	struct platform_device *pdev = container_of(priv->dev,
 						    struct platform_device,
 						    dev);
@@ -422,9 +441,25 @@ static int prx300_dt_parse(struct xway_gphy_data *priv)
 		dev_err(&pdev->dev, "no cdb_pdi resources\n");
 		return -ENODEV;
 	}
-	priv->base = devm_ioremap_resource(&pdev->dev, res);
-	if (!priv->base)
+	base = devm_ioremap_resource(&pdev->dev, res);
+	if (!base)
 		return -ENOMEM;
+
+	gphy_regmap_cfg.name = "gphy_cdb_pdi";
+	if (IS_ENABLED(CONFIG_REGMAP_ICC))
+		priv->pdi_base = devm_regmap_init_icc(&pdev->dev, base,
+						      res->start,
+						      &gphy_regmap_cfg);
+	else
+		priv->pdi_base = devm_regmap_init_mmio(&pdev->dev, base,
+						       &gphy_regmap_cfg);
+
+	if (IS_ERR(priv->pdi_base)) {
+		ret = PTR_ERR(priv->pdi_base);
+		dev_err(&pdev->dev,
+			"failed to init pdi_base register map: %d\n", ret);
+		return ret;
+	}
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
 					   "gphy_cdb_fcsi");
@@ -432,9 +467,25 @@ static int prx300_dt_parse(struct xway_gphy_data *priv)
 		dev_err(&pdev->dev, "no cdb_fcsi resources\n");
 		return -ENODEV;
 	}
-	priv->fcsi_base = devm_ioremap_resource(&pdev->dev, res);
-	if (!priv->fcsi_base)
+	base = devm_ioremap_resource(&pdev->dev, res);
+	if (!base)
 		return -ENOMEM;
+
+	gphy_regmap_cfg.name = "gphy_cdb_fcsi";
+	if (IS_ENABLED(CONFIG_REGMAP_ICC))
+		priv->fcsi_base = devm_regmap_init_icc(&pdev->dev, base,
+						       res->start,
+						       &gphy_regmap_cfg);
+	else
+		priv->fcsi_base = devm_regmap_init_mmio(&pdev->dev, base,
+							&gphy_regmap_cfg);
+
+	if (IS_ERR(priv->fcsi_base)) {
+		ret = PTR_ERR(priv->fcsi_base);
+		dev_err(&pdev->dev,
+			"failed to init fcsi_base register map: %d\n", ret);
+		return ret;
+	}
 
 	/* get clock */
 	priv->clk = devm_clk_get(&pdev->dev, "freq");
@@ -481,7 +532,7 @@ static int prx300_dt_parse(struct xway_gphy_data *priv)
 		return PTR_ERR(priv->aspa_syscfg);
 	}
 
-	rst->gphy = devm_reset_control_get_shared(priv->dev, "gphy");
+	rst->gphy = devm_reset_control_get(priv->dev, "gphy");
 	if (IS_ERR(rst->gphy)) {
 		dev_err(priv->dev, "fail to get gphy prop\n");
 		return PTR_ERR(rst->gphy);
@@ -500,10 +551,10 @@ static int prx300_dt_parse(struct xway_gphy_data *priv)
 	}
 
 	/* Check SoC version and set firmware name accordingly */
-	if (ltq_get_soc_rev() == 1)
-		priv->fw_name = FIRMWARE_P31G_PRX300_B;
-	else
+	if (ltq_get_soc_rev() == 0)
 		priv->fw_name = FIRMWARE_P31G_PRX300_A;
+	else
+		priv->fw_name = FIRMWARE_P31G_PRX300_B;
 
 	return 0;
 }
@@ -519,7 +570,8 @@ static int prx300_gphy_shutdown(struct xway_gphy_data *priv)
 	 * We therefore explicitily reset the gphy during shutdown.
 	 */
 	reset_control_assert(rst->gphy);
-	unregister_restart_handler(&rst->restart_notifier);
+	atomic_notifier_chain_unregister(&panic_notifier_list,
+			&rst->reset_notifier);
 	return 0;
 }
 
@@ -533,6 +585,7 @@ static int xway_gphy_load(struct xway_gphy_data *priv)
 	if (request_firmware(&fw, priv->fw_name, priv->dev)) {
 		dev_err(priv->dev, "failed to load firmware: %s\n",
 			priv->fw_name);
+		release_firmware(fw);
 		return -EIO;
 	}
 
@@ -649,12 +702,7 @@ static struct platform_driver xway_phy_driver = {
 	},
 };
 
-int __init xrx500_phy_fw_init(void)
-{
-	return platform_driver_register(&xway_phy_driver);
-}
-module_init(xrx500_phy_fw_init);
-
+module_platform_driver(xway_phy_driver);
 MODULE_AUTHOR("John Crispin <blogic@openwrt.org>");
-MODULE_DESCRIPTION("Lantiq XRX200 PHY Firmware Loader");
+MODULE_DESCRIPTION("Lantiq XRX500/PRX300 PHY Firmware Loader");
 MODULE_LICENSE("GPL");

@@ -203,8 +203,8 @@ static inline void watchdog_notify_pretimeout(struct watchdog_device *wdd)
 #endif
 
 #if IS_ENABLED(CONFIG_AVM_WATCHDOG_SHIM_SUPPORT)
-int avm_watchdog_start(struct watchdog_device *wdd);
-int avm_watchdog_stop(struct watchdog_device *wdd);
+int watchdog_start(struct watchdog_device *wdd);
+int watchdog_stop(struct watchdog_device *wdd);
 
 int watchdog_register_notifier(struct notifier_block *nb);
 #endif /* CONFIG_AVM_WATCHDOG_SHIM_SUPPORT */

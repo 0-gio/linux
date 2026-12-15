@@ -23,7 +23,6 @@
 #include <linux/slab.h>
 
 #include <avm/event/event.h>
-#include <avm/sammel/helpers.h>
 #include "internal.h"
 #include "struct/endian.h"
 #include "struct/avm_event_gen_types.h"
@@ -33,6 +32,8 @@
 #include <linux/ce_mailbox.h>
 #elif defined(REMOTE_EVENT_PUMA7_ARM)
 #include <asm-arm/arch-avalanche/generic/arm_atom_mbx.h>
+#elif defined(REMOTE_EVENT_PUMA6_ARM)
+#include <arch-avalanche/puma6/arm_atom_mbx.h>
 #endif
 
 #include <avm/event/event.h>
@@ -158,7 +159,6 @@ static struct _event_node_ctrl {
 	struct event_node_stats stats;
 	struct event_tffs_handle tffs_handles[MAX_TFFS_HANDLES];
 	spinlock_t tffs_lock;
-	struct device dev;
 } event_node_ctrl;
 
 static void event_node_trigger(struct _event_node_ctrl *pctrl);
@@ -219,11 +219,11 @@ static void flush_cache(void *addr, size_t len)
 
 /**
  */
-static int setup_sendqueue(struct device *dev, struct node_queue_data *psend_queue)
+static int setup_sendqueue(struct node_queue_data *psend_queue)
 {
 	psend_queue->queue =
-		dma_alloc_coherent(dev, sizeof(struct event_queue),
-				   &psend_queue->phys_base, GFP_KERNEL);
+		dma_alloc_coherent(NULL, sizeof(struct event_queue),
+				   &(psend_queue->phys_base), GFP_KERNEL);
 
 	if (psend_queue->queue == NULL) {
 		DBG_ERR("[%s] Unable to allocate send queue.\n", __func__);
@@ -275,10 +275,10 @@ static int setup_sendqueue(struct device *dev, struct node_queue_data *psend_que
 
 /**
  */
-static void free_sendqueue(struct device *dev, struct node_queue_data *psend_queue)
+static void free_sendqueue(struct node_queue_data *psend_queue)
 {
 	if (psend_queue->queue != NULL) {
-		dma_free_coherent(dev, sizeof(struct event_queue),
+		dma_free_coherent(NULL, sizeof(struct event_queue),
 				  (void *)psend_queue->queue,
 				  psend_queue->phys_base);
 
@@ -286,6 +286,9 @@ static void free_sendqueue(struct device *dev, struct node_queue_data *psend_que
 	}
 }
 
+#if defined(REMOTE_EVENT_PUMA6_X86)
+extern struct resource *puma6_get_arm_ram(void);
+#endif
 static int setup_recvqueue(uint32_t queue_addr,
 			   struct _event_node_ctrl *pctrl)
 {
@@ -295,9 +298,11 @@ static int setup_recvqueue(uint32_t queue_addr,
 	precv_queue = &pctrl->recv_queue;
 	size = sizeof(struct event_queue);
 
-#if defined(REMOTE_EVENT_PUMA7_ARM)
+#if defined(REMOTE_EVENT_PUMA7_ARM) || defined(REMOTE_EVENT_PUMA6_ARM)
 	precv_queue->io_region = request_mem_region((resource_size_t)queue_addr,
 						    size, "EventNodeQueue");
+#elif defined(REMOTE_EVENT_PUMA6_X86)
+	precv_queue->io_region = puma6_get_arm_ram();
 #elif defined(REMOTE_EVENT_PUMA7_X86)
 	precv_queue->io_region =
 		NULL; //request_mem_region((resource_size_t) queue_addr, size, "ARM-RAM");      /*--- todo ? ---*/
@@ -314,7 +319,7 @@ static int setup_recvqueue(uint32_t queue_addr,
 	}
 	precv_queue->phys_base = (dma_addr_t)queue_addr;
 	precv_queue->queue =
-		(struct event_queue *)ioremap(queue_addr, size);
+		(struct event_queue *)ioremap_nocache(queue_addr, size);
 
 	DBG_INFO("[%s] virt: %p phys: %08x\n", __func__, precv_queue->queue,
 		 queue_addr);
@@ -1131,9 +1136,12 @@ static void handle_remote_source_trigger_request(struct avm_event_message *msg,
 			node->source_handle,
 			msg->message.remote_source_trigger_request.data.id,
 			data_len -
-				offsetof(struct avm_event_message, message) -
-				offsetof(struct
-					avm_event_remote_source_trigger_request,
+				__builtin_offsetof(struct avm_event_message
+						   __attribute__((packed)),
+						   message) -
+				__builtin_offsetof(
+					struct avm_event_remote_source_trigger_request
+					__attribute__((packed)),
 					data),
 			evnt_data);
 	}
@@ -1504,6 +1512,9 @@ enum node_state node_action(struct _event_node_ctrl *pctrl)
 #elif defined(REMOTE_EVENT_PUMA7_ARM)
 		result = arm_atom_mbx_send_notification_over_hw_mbox(
 			ARM11_EVENT_AVMEVENT, &addr);
+#elif defined(REMOTE_EVENT_PUMA6_ARM)
+		result = arm_atom_mbx_send_notification(ARM11_EVENT_AVMEVENT,
+							&addr);
 #else
 #warning REMOTE_... not defined
 #endif
@@ -1528,6 +1539,10 @@ enum node_state node_action(struct _event_node_ctrl *pctrl)
 		result = npcpu_appcpu_mbx_check_event_notification(
 			NPCPU_EVENT_AVMEVENT, &addr);
 		addr -= ARM_MEM_OFFSET;
+#elif defined(REMOTE_EVENT_PUMA6_ARM)
+		result = arm_atom_mbx_receive_event_notification_noblock(
+			ATOM_EVENT_AVMEVENT, &addr);
+		addr += ARM_MEM_OFFSET;
 #elif defined(REMOTE_EVENT_PUMA7_ARM)
 		result = arm_atom_mbx_get_Last_Message_of_Event(
 			ATOM_EVENT_AVMEVENT, &addr);
@@ -1561,7 +1576,7 @@ enum node_state node_action(struct _event_node_ctrl *pctrl)
 		DBG_ERR("[%s] event-node interface established\n", __func__);
 		schedule_work(
 			&cb_nodes_work); /*--- established - schedule callbacks ---*/
-		fallthrough;
+		/* fall-through */
 	case NODE_PING_SENT:
 	case NODE_RUNNING:
 #if defined(REMOTE_EVENT_PUMA7_X86)
@@ -1716,9 +1731,8 @@ static void __exit node_exit(void)
 	DBG_NOTE("%s()\n", __func__);
 	event_node_thread_exit(pctrl);
 	event_node_exit(&pctrl->node);
-	free_sendqueue(&pctrl->dev, &pctrl->send_queue);
+	free_sendqueue(&pctrl->send_queue);
 	free_recvqueue(&pctrl->recv_queue);
-	device_unregister(&pctrl->dev);
 }
 
 /**
@@ -1730,19 +1744,13 @@ static int __init node_init(void)
 
 	DBG_NOTE("%s()\n", __func__);
 
-	result = register_simple_dma_device(&pctrl->dev, "event_node_puma");
-	if (result) {
-		pr_err("Error initializing event node device: %d\n", result);
-		return result;
-	}
-
 	result = request_remotecpu_irqhandler(AVM_EVENT_REMOTECPU_IRQ,
 					      avm_event_node_trigger, pctrl);
 	if (result < 0) {
 		return result;
 	}
 	change_state(&pctrl->node, NODE_INIT);
-	result = setup_sendqueue(&pctrl->dev, &pctrl->send_queue);
+	result = setup_sendqueue(&pctrl->send_queue);
 	if (result) {
 		return result;
 	}

@@ -121,11 +121,11 @@ static int mp8864_status(struct regulator_dev *rdev);
 static int mp8864_get_voltage_sel(struct regulator_dev *rdev);
 static int mp8864_set_voltage_sel(struct regulator_dev *rdev,
 				  unsigned selector);
-#else
+#else /*--- #ifdef MP8864_SEL_FUNCTIONS ---*/
 static int mp8864_get_voltage(struct regulator_dev *rdev);
 static int mp8864_set_voltage(struct regulator_dev *rdev, int min_uV,
 			      int max_uV, unsigned int *selector);
-#endif
+#endif /*--- #else #ifdef MP8864_SEL_FUNCTIONS ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -139,10 +139,10 @@ static struct regulator_ops mp8864_core_voltage_ops = {
 #ifdef MP8864_SEL_FUNCTIONS
 	.get_voltage_sel = mp8864_get_voltage_sel,
 	.set_voltage_sel = mp8864_set_voltage_sel,
-#else
+#else /*--- #ifdef MP8864_SEL_FUNCTIONS ---*/
 	.get_voltage = mp8864_get_voltage,
 	.set_voltage = mp8864_set_voltage,
-#endif
+#endif /*--- #else #ifdef MP8864_SEL_FUNCTIONS ---*/
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -767,14 +767,14 @@ fail_of:
 	kfree(pd);
 	return NULL;
 }
-#else /* CONFIG_OF */
+#else /*--- #ifdef CONFIG_OF ---*/
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static struct mp8864_platform_data *mp8864_parse_dt(struct device *dev)
 {
 	return NULL;
 }
-#endif /* CONFIG_OF */
+#endif /*--- #else  #ifdef CONFIG_OF ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

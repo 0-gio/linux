@@ -1,50 +1,199 @@
-#include "unodue.dtsi"
+#include "prx_hgu.dtsi"
 
 / {
 	model = "AVM FRITZ!Box 5530";
-};
 
-&cb0phy0 {
-	status = "okay";
-	intel,mode = <1>; /*0-pcie, 1-xpcs*/
-};
+	avm-gpio {
+		compatible = "simple-bus";
 
-&gsw_mac1 {
-	pinctrl-names = "default";
-	pinctrl-0 = <&pinctrl_mdio0>;
-};
+		pinctrl-names = "default";
+		pinctrl-0 = <&pinctrl_uart1>;
 
-&eth {
-	status = "okay";
+		gpio_avm_dect_reset {
+			compatible = "avm,avm_gpio_generic";
+			gpio = <&gpio0 23 GPIO_ACTIVE_HIGH>;
+			avm,output;
+		};
+		gpio_avm_dect_rd {
+			compatible = "avm,avm_gpio_generic";
+			gpio = <&gpio0 21 GPIO_ACTIVE_HIGH>;
+			avm,output;
+		};
+	};
 
-	lan1: interface@1 {
-		status = "okay";
-		compatible = "lantiq,xrx500-pdi";
-		#address-cells = <1>;
-		#size-cells = <0>;
-		reg = <1>;
-		intel,dp-dev-port = <3>;
-		intel,dp-port-id = <3>;
-		mac = <&gsw_mac1>;
-		intel,lct-en = <0>;
-		intel,extra-subif = <0>;
-		avm,name = "switch0";
-		avm,macname = "macb";
+	avm_hui {
+		compatible = "avm,hui";
 
-		ethernet@1 {
-			compatible = "lantiq,xrx500-pdi-port";
-			reg = <1>;
-			fixed-link {
-				speed = <2500>;
-				full-duplex;
-				pause;
+		box-power {
+			compatible = "avm,hui-generic-led-class";
+			dimmable;
+			leds = <&led_power_green>;
+			location = <1>;
+		};
+		box-wlan {
+			compatible = "avm,hui-generic-led-class";
+			dimmable;
+			leds = <&led_wlan_green>;
+			location = <2>;
+		};
+		box-fon-dect@0 {
+			compatible = "avm,hui-generic-led-class";
+			dimmable;
+			leds = <&led_fon_green>;
+			location = <3>;
+		};
+		connect {
+			compatible = "avm,hui-generic-led-class";
+			dimmable;
+			leds = <&led_connect_green>;
+			location = <4>;
+		};
+		info: info {
+			compatible = "avm,hui-generic-led-class";
+			dimmable;
+			leds = <&led_info_red>, <&led_info_green>;
+			location = <5>;
+			colors {
+				error  = <0xff>, <0>, <0>;
+				warn   = <0xff>, <0>, <0>;
+				normal = <0>, <0xff>, <0>;
 			};
+		};
+
+		box-wlan@1 {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&gpio0 29 GPIO_ACTIVE_LOW>;
+		};
+		box-fon {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
+		};
+		box-connect {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&gpio0 12 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	tdm {
+		compatible = "avm,ltq_tdm";
+
+		clocks = <&cgu0 PRX300_GCLK_TDM>;
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_SHARED 52 IRQ_TYPE_LEVEL_HIGH>,
+			<GIC_SHARED 51 IRQ_TYPE_EDGE_RISING>;
+	};
+
+	yield {
+		compatible = "avm,yield";
+
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_SHARED 0 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SHARED 1 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SHARED 2 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SHARED 3 IRQ_TYPE_EDGE_RISING>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&pinctrl_tdm &pinctrl_gpc1>;
+	};
+
+	thermal-zones {
+		thermal-wifi {
+			polling-delay-passive = <500>; /* milliseconds */
+			polling-delay = <1000>; /* milliseconds */
+
+			thermal-sensors = <&wifi>;
+		};
+	};
+
+	sfp: sfp {
+		compatible = "avm,sfp", "avm,gpio-aggregator";
+
+		gpios = <&gpio0 8 GPIO_ACTIVE_HIGH>,
+			<&gpio0 7 GPIO_ACTIVE_HIGH>;
+		gpio-line-names = "mod_present", "rate_sel0";
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&pinctrl_sfp_gpio>;
+	};
+};
+
+&pcie1 {
+	reset-gpio = <&gpio0 17 GPIO_ACTIVE_LOW>;
+
+	bridge@0,0 {
+		reg = <0x00000000 0 0 0 0>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges;
+
+		wifi: wifi@1,0 {
+			reg = <0x00010000 0 0 0 0>;
+			#thermal-sensor-cells = <0>;
 		};
 	};
 };
 
-&lan_xpcs0 {
-	status = "okay";
-	xpcs-mode = <3>; /* <0> - 10G_KR_MODE, <1> - 10G_XAUI_MODE, <2> - 1G_XAUI_MODE, <3> - 2P5G_GMII_MODE */
-	xpcs-conn = <0>; /* <0> - SFP, <1> - PHY */
+&ssogpio {
+	status = "ok";
+	ngpios = <8>;
+	intel,sso-update-rate = <250000>;
+	intel,sso-shift-clk-freq = <3125000>;
+};
+
+&ssoled {
+       status = "okay";
+
+       led_info_red: led_info_red {
+	       label = "avm:red:info";
+	       led-gpio = <&ssogpio 2 GPIO_ACTIVE_LOW>;
+	       intel,led-pin = <2>;
+       };
+       led_info_green: led_info_green {
+	       label = "avm:green:info";
+	       led-gpio = <&ssogpio 3 GPIO_ACTIVE_LOW>;
+	       intel,led-pin = <3>;
+       };
+       led_power_green: led_power_green {
+	       label = "avm:green:power";
+	       led-gpio = <&ssogpio 4 GPIO_ACTIVE_LOW>;
+	       intel,led-pin = <4>;
+       };
+       led_wlan_green: led_wlan_green {
+	       label = "avm:green:wlan";
+	       led-gpio = <&ssogpio 5 GPIO_ACTIVE_LOW>;
+	       intel,led-pin = <5>;
+       };
+       led_fon_green: led_fon_green {
+	       label = "avm:green:fon";
+	       led-gpio = <&ssogpio 6 GPIO_ACTIVE_LOW>;
+	       intel,led-pin = <6>;
+       };
+       led_connect_green: led_connect_green {
+	       label = "avm:green:connect";
+	       led-gpio = <&ssogpio 7 GPIO_ACTIVE_LOW>;
+	       intel,led-pin = <7>;
+       };
+};
+
+&pinctrl_ledc {
+	status="ok";
+};
+
+&pinctrl_pon_ip {
+intel,pins =  <20>, /* OPT_RX_LOS / PONIP GPIO16 */
+     <22>; /* OPT_TX_FAULT / PONIP GPIO18 */
+};
+
+&pinctrl {
+	pinctrl_sfp_gpio: sfp_gpio {
+		intel,pins = <8>; /* MOD_PRESENT */
+		intel,function = "gpio";
+		intel,mux = <EQBR_MUX_0>;
+		intel,groups = "sfp_gpio";
+		intel,pullup = <1>;
+	};
+};
+
+&gsw_ext {
+	avm,gsw_ext-reset-gpio = <&gpio0 19 GPIO_ACTIVE_LOW>;
 };

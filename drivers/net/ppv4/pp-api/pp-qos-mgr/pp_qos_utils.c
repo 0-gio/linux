@@ -19,6 +19,7 @@
 #include "pp_desc.h"
 #include "pp_qos_utils.h"
 #include "infra.h"
+#include "qos_wred_regs.h"
 
 #define QOS_INVALID_PRIORITY 0xF
 
@@ -393,9 +394,11 @@ out:
 
 static void syncq_clean(struct pp_syncq *syncq)
 {
-	kfree(syncq->phy);
-	kfree(syncq->id);
-	kfree(syncq);
+	if (syncq) {
+		kfree(syncq->phy);
+		kfree(syncq->id);
+		kfree(syncq);
+	}
 }
 
 /******************************************************************************/
@@ -1868,6 +1871,8 @@ static void set_children_bw_weight(struct pp_qos_dev *qdev,
 	for (; cnt; --cnt) {
 		QOS_ASSERT(node_child(child), "Node is not a child\n");
 		bw_weight = child->child_prop.virt_bw_share / gcd;
+		/* make sure bw_weight will not exceed the maximum */
+		bw_weight = min_t(u32, bw_weight, QOS_MAX_CHILD_WRR_WEIGHT);
 		child->child_prop.bw_weight = bw_weight;
 		send_bw_weight_command(qdev, child, bw_weight);
 		++child;
@@ -2024,7 +2029,7 @@ s32 qos_pools_init(struct pp_qos_dev *qdev, u32 max_ports, u32 max_queues,
 	max_q_idx = max_queues - 1 - reserved_queues - synq_queues;
 	qdev->rlms = free_rlm_init(max_q_idx,
 				   max_queues - reserved_queues - synq_queues);
-	qdev->rlm_ranges[RLM_RANGES_NORMAL].start = 0;
+	qdev->rlm_ranges[RLM_RANGES_NORMAL].start = start_q_idx;
 	qdev->rlm_ranges[RLM_RANGES_NORMAL].end = max_q_idx;
 
 	if (!qdev->rlms)
@@ -2078,12 +2083,16 @@ void qos_pools_clean(struct pp_qos_dev *qdev)
 s32 qos_dev_init_db(struct pp_qos_dev *qdev, u32 max_ports, u32 max_queues,
 		    u32 reserved_queues, u32 num_syncqs)
 {
-	u32 i;
+	u32 i, id;
 
 	QOS_LOG_DEBUG("\n");
 
+	id = qdev->id;
 	memset(qdev, 0, sizeof(struct pp_qos_dev));
+	qdev->id = id;
 	qdev->init_params.max_ports = max_ports;
+
+	QOS_LOCK_INIT(qdev);
 
 	if (qos_pools_init(qdev, max_ports, max_queues, reserved_queues,
 			   num_syncqs))
@@ -2207,6 +2216,12 @@ struct ids_container_metadata {
 	u32 size;
 };
 
+struct wsp_container_metadata {
+	u32 next;
+	struct wsp_queue_t *info;
+	u32 size;
+};
+
 static s32 update_ids_container(struct pp_qos_dev *qdev,
 				struct qos_node *node, void *data)
 {
@@ -2226,16 +2241,57 @@ static s32 update_ids_container(struct pp_qos_dev *qdev,
 	return 1;
 }
 
+bool is_q_ewsp(struct pp_qos_dev *qdev, u32 id)
+{
+	struct wsp_queue_t *wsp_info;
+	u32 num_queues, idx, rlm;
+
+	num_queues = *(u32 *)qdev->hwconf.wsp_queues_ddr_virt;
+	wsp_info = (struct wsp_queue_t *)(qdev->hwconf.wsp_queues_ddr_virt + 4);
+	rlm = get_phy_from_id(qdev->rlm_mapping, id);
+
+	for (idx = 0; idx < num_queues; idx++, wsp_info++) {
+		if (rlm == wsp_info->rlm)
+			return true;
+	}
+
+	return false;
+}
+
+static s32 update_wsp_container(struct pp_qos_dev *qdev, struct qos_node *node,
+				void *data)
+{
+	struct wsp_container_metadata *wsp_info;
+	u32 phy, rlm;
+
+	wsp_info = (struct wsp_container_metadata *)data;
+	phy = get_phy_from_node(qdev->nodes, node);
+	rlm = node->data.queue.rlm;
+
+	if (wsp_info->next < wsp_info->size) {
+		wsp_info->info[wsp_info->next].node_id = phy;
+		wsp_info->info[wsp_info->next].rlm = rlm;
+		wsp_info->next++;
+		return 1;
+	} else {
+		return 0;
+	}
+}
+
 static s32 update_bwl_buffer_node(struct pp_qos_dev *qdev,
 				  struct qos_node *node, void *data)
 {
 	u32 phy;
 	unsigned long bwl_entry_addr;
 	unsigned long sbwl_entry_addr;
+	struct bwl_ddr_info_t *bwl_info;
 
 	phy = get_phy_from_node(qdev->nodes, node);
-	bwl_entry_addr = (ulong)qdev->hwconf.bwl_ddr_virt + (phy * 4);
-	*(u32 *)bwl_entry_addr = node->bandwidth_limit;
+	bwl_entry_addr = (ulong)qdev->hwconf.bwl_ddr_virt +
+			 (phy * sizeof(struct bwl_ddr_info_t));
+	bwl_info = (struct bwl_ddr_info_t *)bwl_entry_addr;
+	bwl_info->bw_limit = node->bandwidth_limit;
+	bwl_info->max_burst = node->max_burst;
 
 	sbwl_entry_addr = (ulong)qdev->hwconf.sbwl_ddr_virt + (phy * 4);
 	*(u32 *)(sbwl_entry_addr) = (u32)node->shared_bw_group;
@@ -2314,6 +2370,70 @@ void get_node_queues(struct pp_qos_dev *qdev, u32 phy, u16 *queue_ids, u32 size,
 					NULL, update_ids_container, &data);
 }
 
+u32 get_dr_sched_id(const struct pp_qos_dev *qdev, u32 id)
+{
+	struct qos_node *node;
+	u32 phy = get_phy_from_id(qdev->mapping, id);
+	u32 port;
+
+	port = get_port(qdev->nodes, phy);
+
+	node = get_node_from_phy(qdev->nodes, port);
+
+	return node->dr_sched_id;
+}
+
+/**
+ * get_node_direct_queues() - Retrieves the node's direct queues
+ * @qdev: handle to qos device instance obtained previously from qos_dev_init
+ * @node: Parent node id
+ * @queue: Physical queue node id list
+ * @queues_num: Number of direct queus under node
+ */
+static void get_node_direct_queues(const struct pp_qos_dev *qdev,
+				   struct qos_node *node, u32 *queue,
+				   u32 *queues_num)
+{
+	u32 child_idx, child_phy, child_id;
+	u32 dr_sched_id, dr_sched_child_phy;
+	struct qos_node *child, *dr_child;
+	struct parent_node_properties *pprop;
+
+	*queues_num = 0;
+
+	pprop = &node->parent_prop;
+	for (child_idx = 0; child_idx < pprop->num_of_children; child_idx++) {
+		child_phy = pprop->first_child_phy + child_idx;
+		child = get_node_from_phy(qdev->nodes, child_phy);
+
+		/* Count direct queues + priority 7 queue under dr sced */
+		if (node_queue(child)) {
+			*queue = child_phy;
+			*queues_num = *queues_num + 1;
+			queue++;
+		} else if (node_rep(child)) {
+			/* Verify if this is dr sched */
+			child_id = get_id_from_phy(qdev->mapping, child_phy);
+			dr_sched_id = get_dr_sched_id(qdev, child_id);
+
+			/* Do not check non dr sched replica */
+			if (child_id != dr_sched_id)
+				continue;
+
+			/* Fetch queue under DR Sched if exist */
+			dr_sched_child_phy = child->parent_prop.first_child_phy;
+			dr_child = get_node_from_phy(qdev->nodes,
+						     dr_sched_child_phy);
+
+			if (node_queue(dr_child)) {
+				*queue = dr_sched_child_phy;
+				*queues_num = *queues_num + 1;
+				queue++;
+			}
+		}
+	}
+}
+
 static s32 node_bw_limited_wrapper(const struct pp_qos_dev *qdev,
 				   const struct qos_node *node, void *data)
 {
@@ -2327,6 +2447,76 @@ static s32 queue_node_nonblocked_wrapper(const struct pp_qos_dev *qdev,
 {
 	return node_queue(node) &&
 	       !QOS_BITS_IS_SET(node->flags, NODE_FLAGS_QUEUE_BLOCKED);
+}
+
+static u32 get_wsp_position(u32 *wsp_queue_list, u32 wsp_queue_phy)
+{
+	u32 idx;
+
+	for (idx = 0; idx < MAX_WSP_CHILDREN; idx++) {
+		if (wsp_queue_list[idx] == wsp_queue_phy)
+			return idx;
+	}
+
+	return MAX_WSP_CHILDREN;
+}
+
+static bool node_dr_sched(const struct pp_qos_dev *qdev,
+			  const struct qos_node *node)
+{
+	struct qos_node *parent;
+
+	if (node_port(node))
+		return false;
+
+	parent = get_node_from_phy(qdev->nodes, node->child_prop.parent_phy);
+	if (node_rep(node) && node_port(parent))
+		return true;
+
+	return false;
+}
+
+/**
+ * @brief Check whether node should be considered as ewsp
+ */
+static s32 queue_node_wsp_wrapper(const struct pp_qos_dev *qdev,
+				  const struct qos_node *node, void *data)
+{
+	u32 phy, wsp_priority, num_high_prio_queues;
+	u32 num_wsp_children, wsp_queue_list[MAX_WSP_CHILDREN];
+	bool wsp_queue, high_prio_q = false;
+	struct qos_node *parent;
+
+	if (node_port(node))
+		return 0;
+
+	/* If replica, Accept only DR Sched since it might contain a valid q */
+	if (node_rep(node) && !node_dr_sched(qdev, node))
+		return 0;
+
+	parent = get_node_from_phy(qdev->nodes, node->child_prop.parent_phy);
+	wsp_queue = node_queue(node) &&
+		    (parent->parent_prop.arbitration == PP_QOS_ARBITRATION_WSP);
+
+	if (wsp_queue) {
+		get_node_direct_queues(qdev, parent, wsp_queue_list,
+				       &num_wsp_children);
+
+		/* Do not consider 2 lowest WSP queues as high priority since
+		 * EWSP algorithm can perform well without monitoring them
+		 */
+		if (num_wsp_children > 2) {
+			phy = get_phy_from_node(qdev->nodes, node);
+			num_high_prio_queues = num_wsp_children - 2;
+			wsp_priority = get_wsp_position(wsp_queue_list, phy);
+
+			if ((wsp_priority != MAX_WSP_CHILDREN) &&
+			    (wsp_priority < num_high_prio_queues))
+				high_prio_q = true;
+		}
+	}
+
+	return wsp_queue && high_prio_q;
 }
 
 void update_bwl_buffer(struct pp_qos_dev *qdev, u32 phy)
@@ -2359,6 +2549,63 @@ void get_active_port_rlms(struct pp_qos_dev *qdev, u32 phy,
 	*queues_num = post_order_travers_tree(qdev, phy,
 					      node_active_queue_wrapper, NULL,
 					      update_rlm_container, &data);
+}
+
+/**
+ * @define Use only 6 high priority queues
+ */
+#define QOS_ENHANCED_WSP_MAX_QUEUES_PER_PORT 6
+
+/**
+ * @brief Traverse all enhanced WSP ports and compose a WSP queue list
+ */
+static void get_wsp_info(struct pp_qos_dev *qdev, struct wsp_queue_t *wsp_info,
+			 u32 size, u32 *queues_num)
+{
+	struct wsp_container_metadata data;
+	struct qos_node *node;
+	u32 phy;
+
+	if (unlikely(!wsp_info))
+		data.size = 0;
+
+	*queues_num = 0;
+
+	/* Iterate all ports */
+	for (phy = 0; phy < qdev->init_params.max_ports; phy++) {
+		node = get_node_from_phy(qdev->nodes, phy);
+		if (!node_enhanced_wsp_port(node))
+			continue;
+
+		if (*queues_num == size)
+			return;
+
+		data.next = 0;
+		data.info = wsp_info + *queues_num;
+		data.size = min_t(u32, QOS_ENHANCED_WSP_MAX_QUEUES_PER_PORT,
+				  size - *queues_num);
+		*queues_num +=
+			post_order_travers_tree(qdev, phy,
+						queue_node_wsp_wrapper, NULL,
+						update_wsp_container, &data);
+	}
+}
+
+void update_wsp_info(struct pp_qos_dev *qdev)
+{
+	struct wsp_queue_t *wsp_info;
+	u32 num_enahnced_wsp_queues;
+
+	wsp_info = qdev->hwconf.wsp_queues_ddr_virt + 4;
+	memset(wsp_info, 0, qdev->hwconf.wsp_queues_sz);
+	get_wsp_info(qdev, wsp_info, QOS_ENHANCED_WSP_MAX_QUEUES,
+		     &num_enahnced_wsp_queues);
+
+	qdev->ewsp_cfg.num_queues = num_enahnced_wsp_queues;
+	*(u32 *)qdev->hwconf.wsp_queues_ddr_virt = num_enahnced_wsp_queues;
+
+	pp_cache_writeback(qdev->hwconf.wsp_queues_ddr_virt,
+			   qdev->hwconf.wsp_queues_sz);
 }
 
 static s32 update_nonblocked_count(struct pp_qos_dev *qdev,
@@ -2623,6 +2870,12 @@ static s32 common_cfg_valid(const struct pp_qos_dev *qdev,
 			    node->shared_bw_group);
 		return 0;
 	}
+
+	if (node->max_burst > QOS_MAX_MAX_BURST) {
+		QOS_LOG_ERR("Invalid max burst %u\n", node->max_burst);
+		return 0;
+	}
+
 	return 1;
 }
 
@@ -2853,6 +3106,7 @@ s32 get_node_prop(const struct pp_qos_dev *qdev,
 	if (common) {
 		common->bandwidth_limit = node->bandwidth_limit;
 		common->shared_bw_group = node->shared_bw_group;
+		common->max_burst = node->max_burst;
 	}
 
 	if (parent) {
@@ -2884,30 +3138,23 @@ static s32 set_common(struct pp_qos_dev *qdev,
 		      uint32_t *modified)
 {
 	u32 grp_id;
-	u32 new_bw;
+	u32 burst;
 
 	if (node->bandwidth_limit != common->bandwidth_limit) {
-		new_bw = common->bandwidth_limit;
-
-		/* Workaround for FLM and LGM Step-A */
-		if (!IS_ENABLED(CONFIG_PPV4_LGM) ||
-		    (IS_ENABLED(CONFIG_PPV4_LGM) &&
-		     pp_silicon_step_get() == PP_SSTEP_A)) {
-			/* Use maximum bw instead of using unlimited bw */
-			if (new_bw == QOS_NO_BANDWIDTH_LIMIT)
-				new_bw = qdev->hwconf.max_bw_limit_kbps;
-		}
-
-		if (new_bw != node->bandwidth_limit) {
-			node->bandwidth_limit = new_bw;
-			QOS_BITS_SET(*modified, QOS_MODIFIED_BANDWIDTH_LIMIT);
-		}
+		node->bandwidth_limit = common->bandwidth_limit;
+		QOS_BITS_SET(*modified, QOS_MODIFIED_BANDWIDTH_LIMIT);
 	}
 
 	grp_id = common->shared_bw_group;
 	if (grp_id != node->shared_bw_group) {
 		node->shared_bw_group = grp_id;
 		QOS_BITS_SET(*modified, QOS_MODIFIED_SHARED_GROUP_ID);
+	}
+
+	burst = common->max_burst;
+	if (burst != node->max_burst) {
+		node->max_burst = burst;
+		QOS_BITS_SET(*modified, QOS_MODIFIED_MAX_BURST);
 	}
 
 	return 0;
@@ -3077,6 +3324,7 @@ static void node_common_init(struct qos_node *node)
 	node->flags = 0;
 	node->bandwidth_limit = QOS_NO_BANDWIDTH_LIMIT;
 	node->shared_bw_group = QOS_NO_SHARED_BANDWIDTH_GROUP;
+	node->max_burst = QOS_DEAFULT_MAX_BURST;
 }
 
 void node_init(const struct pp_qos_dev *qdev, struct qos_node *node,
@@ -3950,6 +4198,56 @@ void update_children_position(struct pp_qos_dev *qdev,
 #define QOS_DBG_PRINT(s, msg, ...) (s ? seq_printf(s, msg, ##__VA_ARGS__) : \
 					pr_info(msg, ##__VA_ARGS__))
 
+static void qos_dbg_dump_format_subtree(struct pp_qos_dev *qdev,
+					struct qos_node *node,
+					u32 depth, u32 printed_depth,
+					bool user_tree, struct seq_file *s,
+					u32 parent_id)
+{
+	u32 idx;
+	u32 child_phy, node_id;
+	bool last_child;
+	struct qos_node *child;
+
+	if (unlikely(depth > QOS_MAX_PREDECESSORS)) {
+		pr_err("Maximum depth of %u exceeded\n", QOS_MAX_PREDECESSORS);
+		return;
+	}
+
+	for (idx = 0; idx < node->parent_prop.num_of_children; ++idx) {
+		last_child = (idx == (node->parent_prop.num_of_children - 1));
+		child_phy = node->parent_prop.first_child_phy + idx;
+		node_id = get_id_from_phy(qdev->mapping, child_phy);
+		child = get_node_from_phy(qdev->nodes, child_phy);
+
+		/* Skip current node print but iterate through its children */
+		if (node_rep(child) && user_tree) {
+			if (node_sched(child)) {
+				qos_dbg_dump_format_subtree(qdev, child,
+							    depth + 1, depth,
+							    user_tree, s,
+							    node_id);
+			}
+			continue;
+		}
+
+		if (node_sched(child)) {
+			QOS_DBG_PRINT(s, "%u,%u,Sched,%s\n",
+				      node_id,
+				      parent_id,
+				      ARB_STR(child->parent_prop.arbitration));
+
+			qos_dbg_dump_format_subtree(qdev, child, depth + 1,
+						    depth + 1, user_tree, s,
+						    node_id);
+
+		} else if (node_queue(child)) {
+			QOS_DBG_PRINT(s, "%u,%u,Queue,%u\n", node_id, parent_id,
+				      child->data.queue.rlm);
+		}
+	}
+}
+
 static void qos_dbg_dump_subtree(struct pp_qos_dev *qdev, struct qos_node *node,
 				 u32 depth, u32 printed_depth, bool user_tree,
 				 struct seq_file *s)
@@ -3959,12 +4257,12 @@ static void qos_dbg_dump_subtree(struct pp_qos_dev *qdev, struct qos_node *node,
 	char tabs_str[64];
 	char indent_str[64];
 	char aqm_codel_str[64];
+	char weight_str[64] = "";
+	char bw_str[64] = "";
 	bool last_child;
 	bool aqm_queue;
 	bool codel_queue;
 	struct qos_node *child;
-	char bw_str[64];
-	u32 max_bw = qdev->hwconf.max_bw_limit_kbps;
 
 	if (unlikely(depth > QOS_MAX_PREDECESSORS)) {
 		pr_err("Maximum depth of %u exceeded\n", QOS_MAX_PREDECESSORS);
@@ -3995,17 +4293,24 @@ static void qos_dbg_dump_subtree(struct pp_qos_dev *qdev, struct qos_node *node,
 		else
 			snprintf(indent_str, 64, "%s|-- ", tabs_str);
 
+		bw_str[0] = '\0';
+		weight_str[0] = '\0';
+		aqm_codel_str[0] = '\0';
 		if (node_sched(child)) {
-			if (child->bandwidth_limit &&
-			    child->bandwidth_limit != max_bw)
-				snprintf(bw_str, 64, ", bw %u)",
+			if (child->bandwidth_limit)
+				snprintf(bw_str, 64, ", bw %u",
 					 child->bandwidth_limit);
-			else
-				snprintf(bw_str, 64, ")");
 
-			QOS_DBG_PRINT(s, "%sSched%s-%u(%u%s-%s\n",
+			if (!user_tree && (node->parent_prop.arbitration ==
+					   PP_QOS_ARBITRATION_WRR))
+				snprintf(weight_str, sizeof(weight_str),
+					 ", w %u, vw %u",
+					 child->child_prop.bw_weight,
+					 child->child_prop.virt_bw_share);
+
+			QOS_DBG_PRINT(s, "%sSched%s-%u(%u%s%s)-%s\n",
 				      indent_str, node_rep(child) ? "'" : "",
-				      node_id, child_phy, bw_str,
+				      node_id, child_phy, bw_str, weight_str,
 				      ARB_STR(child->parent_prop.arbitration));
 			qos_dbg_dump_subtree(qdev, child, depth + 1, depth + 1,
 					     user_tree, s);
@@ -4021,26 +4326,54 @@ static void qos_dbg_dump_subtree(struct pp_qos_dev *qdev, struct qos_node *node,
 			if (codel_queue)
 				snprintf(aqm_codel_str, 64, "-codel");
 
-			if ((child->bandwidth_limit &&
-			     child->bandwidth_limit != max_bw) ||
+			if ((child->bandwidth_limit) ||
 			    child->data.queue.eir)
-				snprintf(bw_str, 64, ", bw %u/%u)",
+				snprintf(bw_str, 64, ", bw %u/%u",
 					 child->bandwidth_limit,
 					 child->data.queue.eir);
-			else
-				snprintf(bw_str, 64, ")");
 
-			QOS_DBG_PRINT(s, "%s%sQueue%s-%u(%u%s-rlm-%u%s\n",
+			if (!user_tree && (node->parent_prop.arbitration ==
+					   PP_QOS_ARBITRATION_WRR))
+				snprintf(weight_str, sizeof(weight_str),
+					 ", w %u, vw %u",
+					 child->child_prop.bw_weight,
+					 child->child_prop.virt_bw_share);
+
+			QOS_DBG_PRINT(s, "%s%sQueue%s-%u(%u%s%s)-rlm-%u%s%s\n",
 				      indent_str,
 				      node_syncq(child) ? "Sync-" : "",
 				      node_rep(child) ? "'" : "",
 				      node_id, child_phy,
-				      bw_str,
+				      bw_str, weight_str,
 				      child->data.queue.rlm,
+				      is_q_ewsp(qdev, node_id) ? "-ewsp" : "",
 				      (aqm_queue || codel_queue) ?
 					      aqm_codel_str :
 					      "");
 		}
+	}
+}
+
+static void __qos_dbg_format_tree_show(struct pp_qos_dev *qdev, bool user_tree,
+				       struct seq_file *s)
+{
+	struct qos_node *node;
+	u32 node_id, node_phy;
+
+	/* Iterate through all port nodes */
+	for (node_phy = 0; node_phy < NUM_OF_NODES; ++node_phy) {
+		node = get_node_from_phy(qdev->nodes, node_phy);
+		node_id = get_id_from_phy(qdev->mapping, node_phy);
+		if (!node_port(node))
+			continue;
+
+		QOS_DBG_PRINT(s, "%u,%u,Port,%s\n",
+			      node_id,
+			      get_phy_from_id(qdev->mapping, node_id),
+			      ARB_STR(node->parent_prop.arbitration));
+
+		qos_dbg_dump_format_subtree(qdev, node, 1, 1, user_tree,
+					    s, node_id);
 	}
 }
 
@@ -4050,7 +4383,6 @@ void __qos_dbg_tree_show(struct pp_qos_dev *qdev, bool user_tree,
 	struct qos_node *node;
 	u32 node_id, node_phy;
 	char bw_str[64];
-	u32 max_bw = qdev->hwconf.max_bw_limit_kbps;
 
 	/* Iterate through all port nodes */
 	for (node_phy = 0; node_phy < NUM_OF_NODES; ++node_phy) {
@@ -4059,7 +4391,7 @@ void __qos_dbg_tree_show(struct pp_qos_dev *qdev, bool user_tree,
 		if (!node_port(node))
 			continue;
 
-		if (node->bandwidth_limit && node->bandwidth_limit != max_bw)
+		if (node->bandwidth_limit)
 			snprintf(bw_str, 64, ", bw %u)",
 				 node->bandwidth_limit);
 		else
@@ -4073,6 +4405,14 @@ void __qos_dbg_tree_show(struct pp_qos_dev *qdev, bool user_tree,
 
 		qos_dbg_dump_subtree(qdev, node, 1, 1, user_tree, s);
 	}
+}
+
+void qos_dbg_format_tree_show_locked(struct pp_qos_dev *qdev, bool user_tree,
+				     struct seq_file *s)
+{
+	QOS_LOCK(qdev);
+	__qos_dbg_format_tree_show(qdev, user_tree, s);
+	QOS_UNLOCK(qdev);
 }
 
 void qos_dbg_tree_show(struct pp_qos_dev *qdev, bool user_tree,
@@ -4106,17 +4446,15 @@ s32 qos_dbg_qm_stat_show(struct pp_qos_dev *qdev, struct seq_file *s)
 	if (!qminfo)
 		return 0;
 
-	QOS_DBG_PRINT(s, "Queue\t\tQocc(p)\t\tAccept(p)\tDrop(p)"
+	QOS_DBG_PRINT(s, "Queue\t\tQocc(p)\t\tQMGRocc(p)\tAccept(p)\tDrop(p)"
 			 "\t\tRed dropped(p)\n");
 
 	num_rlms = qdev->init_params.max_queues;
 
 	QOS_LOCK(qdev);
 	for (rlm_idx = 0; rlm_idx < num_rlms; rlm_idx += NUM_Q_ON_QUERY) {
-		create_get_qm_stats_cmd(qdev,
-					rlm_idx,
-					qdev->hwconf.fw_stats_ddr_phys,
-					qminfo);
+		create_get_qm_stats_cmd(qdev, rlm_idx,
+					qdev->hwconf.fw_stats_ddr_phys, qminfo);
 
 		update_cmd_id(&qdev->drvcmds);
 		ret = transmit_cmds(qdev);
@@ -4131,9 +4469,10 @@ s32 qos_dbg_qm_stat_show(struct pp_qos_dev *qdev, struct seq_file *s)
 
 		cur_stat = &qminfo->qstat[0];
 		for (j = 0; j < qminfo->num_queues; ++j) {
-			QOS_DBG_PRINT(s, "%u\t\t%u\t\t%u\t\t%u\t\t%u\n",
+			QOS_DBG_PRINT(s, "%u\t\t%u\t\t%u\t\t%u\t\t%u\t\t%u\n",
 				      cur_stat->qid,
 				      cur_stat->qstat.queue_size_entries,
+				      cur_stat->qstat.qmgr_num_queue_entries,
 				      cur_stat->qstat.total_accepts,
 				      cur_stat->qstat.total_drops,
 				      cur_stat->qstat.total_red_dropped);
@@ -4193,21 +4532,66 @@ s32 qos_drv_stats_get(struct pp_qos_dev *qdev, struct qos_drv_stats *stats)
 	return 0;
 }
 
-void qos_uc_mcdma_copy(struct pp_qos_dev *qdev, u32 src_phy, u32 dst_phy,
-		       u32 size)
+s32 qos_uc_mcdma_copy_from_hw(struct pp_qos_dev *qdev, u32 src_phy, void *dst,
+			      u32 size)
 {
 	s32 ret;
 
+	if (ptr_is_null(dst))
+		return -EINVAL;
+
 	if (!qos_device_ready(qdev))
-		return;
+		return -EPERM;
+
+	if (qdev->hwconf.dma_buff_sz < size) {
+		QOS_LOG_ERR("dma buffer too small\n");
+		return -ENOMEM;
+	}
 
 	QOS_LOCK(qdev);
-	create_mcdma_copy_cmd(qdev, src_phy, dst_phy, size);
+	create_mcdma_copy_cmd(qdev, src_phy, qdev->hwconf.dma_buff_phys, size);
 	update_cmd_id(&qdev->drvcmds);
 	ret = transmit_cmds(qdev);
 	if (unlikely(ret))
-		QOS_LOG_ERR("transmit_cmds failed (%d)\n", ret);
+		QOS_LOG_ERR("dma copy failed (%d)\n", ret);
+	pp_cache_invalidate(qdev->hwconf.dma_buff_virt, size);
+	/* copy to the user buffer */
+	memcpy(dst, qdev->hwconf.dma_buff_virt, size);
 	QOS_UNLOCK(qdev);
+
+	return ret;
+}
+
+s32 qos_uc_mcdma_copy_to_hw(struct pp_qos_dev *qdev, void *src, u32 dst_phy,
+			    u32 size)
+{
+	s32 ret;
+
+	if (ptr_is_null(src))
+		return -EINVAL;
+
+	if (!qos_device_ready(qdev))
+		return -EPERM;
+
+	if (qdev->hwconf.dma_buff_sz < size) {
+		QOS_LOG_ERR("dma buffer too small\n");
+		return -ENOMEM;
+	}
+
+	QOS_LOCK(qdev);
+	/* copy from the user buffer */
+	memcpy(qdev->hwconf.dma_buff_virt, src, size);
+	pp_cache_writeback(qdev->hwconf.dma_buff_virt, size);
+
+	create_mcdma_copy_cmd(qdev, qdev->hwconf.dma_buff_phys, dst_phy, size);
+	update_cmd_id(&qdev->drvcmds);
+	ret = transmit_cmds(qdev);
+	if (unlikely(ret))
+		QOS_LOG_ERR("dma copy failed (%d)\n", ret);
+
+	QOS_UNLOCK(qdev);
+
+	return ret;
 }
 
 void qos_descriptor_push(struct pp_qos_dev *qdev, u32 queue_id, u32 size,
@@ -4248,7 +4632,7 @@ void qos_descriptor_pop(struct pp_qos_dev *qdev, u32 queue_id, u32 *descriptor)
 
 	memset(descriptor, 0, 16);
 	sz = PAGE_ALIGN(QOS_DESC_WORDS_CNT * sizeof(u32));
-	desc_addr = pp_dma_alloc(sz, GFP_KERNEL, &desc_addr_phys);
+	desc_addr = pp_dma_alloc(sz, GFP_KERNEL, &desc_addr_phys, true);
 	if (!desc_addr)
 		return;
 
@@ -4273,5 +4657,97 @@ void qos_descriptor_pop(struct pp_qos_dev *qdev, u32 queue_id, u32 *descriptor)
 
 free_mem:
 	QOS_UNLOCK(qdev);
-	pp_dma_free(sz, desc_addr, &desc_addr_phys);
+	pp_dma_free(sz, desc_addr, &desc_addr_phys, true);
+}
+
+static void qos_init_wred_ports_flm(struct pp_qos_dev *qdev)
+{
+	u32 p;
+
+	for (p = 0; p < qdev->init_params.max_ports; p++) {
+		PP_REG_WR32(WRED_PORT_YELLOW_BYTES_COUNTER(p), 0);
+		PP_REG_WR32(WRED_PORT_GREEN_BYTES_COUNTER(p), 0);
+		PP_REG_WR32(WRED_PORT_YELLOW_THRESHOLD(p), 0);
+		PP_REG_WR32(WRED_PORT_GREEN_THRESHOLD(p), 0);
+	}
+}
+
+static void qos_init_wred_ports_lgm(struct pp_qos_dev *qdev)
+{
+	u32 p;
+
+	for (p = 0; p < qdev->init_params.max_ports; p++) {
+		PP_REG_WR32(WRED_PORT_YELLOW_BYTES_COUNTER_LGM(p), 0);
+		PP_REG_WR32(WRED_PORT_GREEN_BYTES_COUNTER_LGM(p), 0);
+		PP_REG_WR32(WRED_PORT_YELLOW_THRESHOLD_LGM(p), 0);
+		PP_REG_WR32(WRED_PORT_GREEN_THRESHOLD_LGM(p), 0);
+	}
+}
+
+static void qos_init_wred_ports(struct pp_qos_dev *qdev)
+{
+	pr_info("Init QoS %u ports\n", qdev->init_params.max_ports);
+	if (IS_ENABLED(CONFIG_PPV4_LGM))
+		qos_init_wred_ports_lgm(qdev);
+	else
+		qos_init_wred_ports_flm(qdev);
+}
+
+static int qos_init_wred_queues(struct pp_qos_dev *qdev)
+{
+	u32 q;
+
+	pr_info("Init QoS %u queues\n", qdev->init_params.max_queues);
+
+	for (q = 0; q < qdev->init_params.max_queues; q++) {
+		if (IS_ENABLED(CONFIG_PPV4_LGM)) {
+			PP_REG_WR32(WRED_QUEUE_TO_PORT_LOOKUP_LGM(q), 0);
+			PP_REG_WR32(WRED_Q_SIZE_BYTES_DIRECT_READ_LGM(q), 0);
+		} else {
+			PP_REG_WR32(WRED_QUEUE_TO_PORT_LOOKUP(q), 0);
+			PP_REG_WR32(WRED_Q_SIZE_BYTES_DIRECT_READ(q), 0);
+		}
+
+		if (IS_ENABLED(CONFIG_PPV4_LGM) &&
+		    pp_silicon_step_get() == PP_SSTEP_B)
+			continue;
+
+		/* clear queue counters */
+		PP_REG_WR32(PP_QOS_WRED_Q_ADDR_REG, q);
+		PP_REG_WR32(PP_QOS_WRED_Q_CNTS_CLR_REG, 0x3FF);
+		PP_REG_WR32(PP_QOS_WRED_MEM_CMD_REG,
+			    WRED_CMD_OP_READ_CLR_Q_COUNTERS);
+		if (pp_reg_poll(PP_QOS_WRED_MEM_ACCESS_BUSY_REG, BIT(0), 0)) {
+			pr_err("Q%u reset counters command fails\n", q);
+			return -EIO;
+		}
+
+		PP_REG_WR32(PP_QOS_WRED_Q_ADDR_REG, q);
+		PP_REG_WR32(PP_QOS_WRED_MEM_CMD_REG, WRED_CMD_OP_REMOVE_Q);
+		if (pp_reg_poll(PP_QOS_WRED_MEM_ACCESS_BUSY_REG, BIT(0), 0)) {
+			pr_err("Q%u remove command fails\n", q);
+			return -EIO;
+		}
+	}
+
+	if (IS_ENABLED(CONFIG_PPV4_LGM) &&
+	    pp_silicon_step_get() == PP_SSTEP_B) {
+		/* Initializes all queues (Remove all queues) */
+		PP_REG_WR32(WRED_INIT_REG, 1);
+
+		// Wait for init done
+		if (pp_reg_poll(WRED_INIT_REG, BIT(31), 1)) {
+			pr_err("WRED init fails\n");
+			return -EIO;
+		}
+	}
+
+	return 0;
+}
+
+int qos_init_wred_hw(struct pp_qos_dev *qdev)
+{
+	qos_init_wred_ports(qdev);
+
+	return qos_init_wred_queues(qdev);
 }

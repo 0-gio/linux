@@ -70,10 +70,10 @@
 #include <asm/uasm.h>
 #if defined(CONFIG_AVM_ENHANCED)
 #include <asm/avm_enh/avm_enh.h>
-#endif
+#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 #if defined(CONFIG_AVM_WP)
 #include <asm/avm_enh/avm_watch.h>
-#endif
+#endif/*--- #if defined(CONFIG_AVM_WP) ---*/
 #include <avm/profile/profile.h>
 
 extern void check_wait(void);
@@ -219,7 +219,7 @@ static void show_stacktrace(struct task_struct *task,
 	pr_cont("\n");
 #if defined(CONFIG_AVM_ENHANCED)
 	show_stacktrace_memoryclassifier(regs);
-#endif
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	show_backtrace(task, regs);
 }
 
@@ -772,7 +772,7 @@ asmlinkage void do_ov(struct pt_regs *regs)
 
 #if defined(CONFIG_AVM_ENHANCED)
 	show_code_position_by_epc("kernel integer overflow", regs);
-#endif
+#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	die_if_kernel("Integer overflow", regs);
 
 	force_sig_info(SIGFPE, &info, current);
@@ -916,7 +916,7 @@ asmlinkage void do_fpe(struct pt_regs *regs, unsigned long fcr31)
 
 #if defined(CONFIG_AVM_ENHANCED)
 	show_code_position_by_epc("kernel-floatingpoint-exception", regs);
-#endif
+#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	die_if_kernel("FP exception in kernel code", regs);
 
 	if (fcr31 & FPU_CSR_UNI_X) {
@@ -996,7 +996,7 @@ void do_trap_or_bp(struct pt_regs *regs, unsigned int code, int si_code,
 	case BRK_BUG:
 #if defined(CONFIG_AVM_ENHANCED)
 		show_bug_by_bugtable(regs);
-#endif
+#endif /*--- #ifdef CONFIG_BUG_EXTRA_INFO ---*/
 		die_if_kernel("Kernel bug detected", regs);
 		force_sig(SIGTRAP, current);
 		break;
@@ -1043,7 +1043,7 @@ asmlinkage void do_bp(struct pt_regs *regs)
 	current->thread.trap_nr = (regs->cp0_cause >> 2) & 0x1f;
 #if defined(CONFIG_AVM_ENHANCED)
 	show_code_position_by_epc("kernel-breakpoint", regs);
-#endif
+#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	if (get_isa16_mode(regs->cp0_epc)) {
 		u16 instr[2];
 
@@ -1132,7 +1132,7 @@ asmlinkage void do_tr(struct pt_regs *regs)
 	unsigned long epc = msk_isa16_mode(exception_epc(regs));
 #if defined(CONFIG_AVM_ENHANCED)
 	show_code_position_by_epc("kernel-trap", regs);
-#endif
+#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 	seg = get_fs();
 	if (!user_mode(regs))
@@ -2018,8 +2018,8 @@ void __noreturn nmi_exception_handler(struct pt_regs *regs)
 
 	nmi_enter();
 	avm_fixup_c0_status();
-	bust_spinlocks(1);
 	raw_notifier_call_chain(&nmi_chain, 0, regs);
+	bust_spinlocks(1);
 	snprintf(str, 100, "CPU%d NMI taken, CP0_EPC=%lx\n",
 		 smp_processor_id(), regs->cp0_epc);
 	regs->cp0_epc = read_c0_errorepc();
@@ -2115,19 +2115,19 @@ static void *set_vi_srs_handler(int n, vi_handler_t addr, int srs)
 		 * If no shadow set is selected then use the default handler
 		 * that does normal register saving and standard interrupt exit
 		 */
-		extern const u8 except_vec_vi[], except_vec_vi_lui[];
-		extern const u8 except_vec_vi_ori[], except_vec_vi_end[];
-		extern const u8 rollback_except_vec_vi[];
-		const u8 *vec_start = using_rollback_handler() ?
-				      rollback_except_vec_vi : except_vec_vi;
+		extern char except_vec_vi, except_vec_vi_lui;
+		extern char except_vec_vi_ori, except_vec_vi_end;
+		extern char rollback_except_vec_vi;
+		char *vec_start = using_rollback_handler() ?
+			&rollback_except_vec_vi : &except_vec_vi;
 #if defined(CONFIG_CPU_MICROMIPS) || defined(CONFIG_CPU_BIG_ENDIAN)
-		const int lui_offset = except_vec_vi_lui - vec_start + 2;
-		const int ori_offset = except_vec_vi_ori - vec_start + 2;
+		const int lui_offset = &except_vec_vi_lui - vec_start + 2;
+		const int ori_offset = &except_vec_vi_ori - vec_start + 2;
 #else
-		const int lui_offset = except_vec_vi_lui - vec_start;
-		const int ori_offset = except_vec_vi_ori - vec_start;
+		const int lui_offset = &except_vec_vi_lui - vec_start;
+		const int ori_offset = &except_vec_vi_ori - vec_start;
 #endif
-		const int handler_len = except_vec_vi_end - vec_start;
+		const int handler_len = &except_vec_vi_end - vec_start;
 
 		if (handler_len > VECTORSPACING) {
 			/*
@@ -2347,7 +2347,7 @@ void per_cpu_trap_init(bool is_boot_cpu)
 }
 
 /* Install CPU exception handler */
-void set_handler(unsigned long offset, const void *addr, unsigned long size)
+void set_handler(unsigned long offset, void *addr, unsigned long size)
 {
 #ifdef CONFIG_CPU_MICROMIPS
 	memcpy((void *)(ebase + offset), ((unsigned char *)addr - 1), size);

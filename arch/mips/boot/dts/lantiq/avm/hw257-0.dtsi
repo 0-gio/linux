@@ -1,0 +1,23 @@
+#include "hw257.dtsi"
+
+// real first subrevision: 2
+
+/ {
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "257";
+		subrevision = "0";
+	};
+};
+
+&qspi0 {
+	ltq-spinand@0 {
+		// Toshiba TC58CVG0S3HRAIG does not support QSPI writes
+		spi-tx-bus-width = <1>;
+	};
+};
+
+&sfp {
+	gpios = <&gpio0 8 GPIO_ACTIVE_HIGH>;
+	gpio-line-names = "mod_present";
+};

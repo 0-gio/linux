@@ -4,13 +4,13 @@
  * Auto-generated file by RDL Parser, DO NOT CHANGE
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018 Intel Corporation
+ * Copyright (C) 2019-2020 Intel Corporation
  */
 
 #ifndef _PP_RX_DMA_H_
 #define _PP_RX_DMA_H_
 
-#define PP_RX_DMA_GEN_DATE_STR "Monday Oct 15, 2018 [2:34:27 pm]"
+#define PP_RX_DMA_GEN_DATE_STR "Sunday May 17, 2020 [5:26:11 pm]"
 #define PP_RX_DMA_BASE (0xF0006000ULL)
 
 /**
@@ -82,12 +82,9 @@
  *   [31:20][RO] - Reserved
  *   [19:16][RW] - burst size for fsqm descriptor writes
  *   [15:12][RW] - number of buffers that rx_dma keep in his internal
- *                 FIFOs  (fsqm_burst_req_i+internal_buffer_th_req_i
- *                 need to be smaller then 16)
+ *                 FIFOs; min th is 20 buffers
  *   [11: 8][RO] - Reserved
- *   [ 7: 4][RW] - fsqm buffer requests burst size
- *                 (fsqm_burst_req_i+internal_buffer_th_req_i need to
- *                 be smaller then 16)
+ *   [ 7: 4][RW] - force fsqm buffer requests burst size
  *   [ 3: 1][RO] - Reserved
  *   [ 0: 0][RW] - fsqm ready to recive buffer requests ; if set the
  *                 rx_dma start to request buffer from fsqm
@@ -505,7 +502,10 @@
  *
  *  Register Fields :
  *   [31:31][RW] - do buffer-exchange if the policies are identical
- *   [30:24][RO] - Reserved
+ *   [30:29][RO] - Reserved
+ *   [28:24][RW] - set the max nPendingTransaction (outstanding)
+ *                 support by the RX_DMA , can be setbetween 1-16 ,
+ *                 NOTE, B Step ONLY field
  *   [23:23][RW] - WNP disable at end of the packet ; DMA will not
  *                 wait for response before send descriptor to Q-mng
  *   [22:17][RO] - Reserved
@@ -520,10 +520,14 @@
 #define PP_RX_DMA_CFG_BUFFER_EXCHANGE_POLICIES_IDENTICAL_I_LEN (1)
 #define PP_RX_DMA_CFG_BUFFER_EXCHANGE_POLICIES_IDENTICAL_I_MSK (0x80000000)
 #define PP_RX_DMA_CFG_BUFFER_EXCHANGE_POLICIES_IDENTICAL_I_RST (0x0)
-#define PP_RX_DMA_CFG_RSVD0_OFF (24)
-#define PP_RX_DMA_CFG_RSVD0_LEN (7)
-#define PP_RX_DMA_CFG_RSVD0_MSK (0x7F000000)
+#define PP_RX_DMA_CFG_RSVD0_OFF (29)
+#define PP_RX_DMA_CFG_RSVD0_LEN (2)
+#define PP_RX_DMA_CFG_RSVD0_MSK (0x60000000)
 #define PP_RX_DMA_CFG_RSVD0_RST (0x0)
+#define PP_RX_DMA_CFG_MAX_NPENDINGTRANS_OFF (24)
+#define PP_RX_DMA_CFG_MAX_NPENDINGTRANS_LEN (5)
+#define PP_RX_DMA_CFG_MAX_NPENDINGTRANS_MSK (0x1F000000)
+#define PP_RX_DMA_CFG_MAX_NPENDINGTRANS_RST (0x10)
 #define PP_RX_DMA_CFG_WNP_DIS_OFF (23)
 #define PP_RX_DMA_CFG_WNP_DIS_LEN (1)
 #define PP_RX_DMA_CFG_WNP_DIS_MSK (0x00800000)
@@ -910,6 +914,22 @@
 	(PP_RX_DMA_STATUS_DBG_REG + ((idx) << 2))
 
 /**
+ * SW_REG_NAME : PP_RX_DMA_FSQM_PKT_CNT_REG
+ * HW_REG_NAME : fsqm_packet_counter_reg
+ * DESCRIPTION : fsqm_packet_counter, NOTE, B Step ONLY register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - Counts number of FSQM packets  (32 bit- wrap
+ *                 around)
+ *
+ */
+#define PP_RX_DMA_FSQM_PKT_CNT_REG ((RX_DMA_BASE_ADDR) + 0x9B8)
+#define PP_RX_DMA_FSQM_PKT_CNT_FSQM_PKT_CNT_I_OFF (0)
+#define PP_RX_DMA_FSQM_PKT_CNT_FSQM_PKT_CNT_I_LEN (32)
+#define PP_RX_DMA_FSQM_PKT_CNT_FSQM_PKT_CNT_I_MSK (0xFFFFFFFF)
+#define PP_RX_DMA_FSQM_PKT_CNT_FSQM_PKT_CNT_I_RST (0x0)
+
+/**
  * SW_REG_NAME : PP_RX_DMA_INGRESS_PORT_BYTE_DROP_CNT_LOW_REG
  * HW_REG_NAME : ingress_port_byte_drop_cnt_low_reg
  * DESCRIPTION : ingress_drop_cnt
@@ -929,7 +949,7 @@
  * NUM OF REGISTERS : 256
  */
 #define PP_RX_DMA_INGRESS_PORT_BYTE_DROP_CNT_LOW_REG_IDX(idx) \
-	(PP_RX_DMA_INGRESS_PORT_BYTE_DROP_CNT_LOW_REG + ((idx) << 2))
+	(PP_RX_DMA_INGRESS_PORT_BYTE_DROP_CNT_LOW_REG + ((idx) << 3))
 
 /**
  * SW_REG_NAME : PP_RX_DMA_INGRESS_PORT_BYTE_DROP_CNT_HIGH_REG
@@ -951,7 +971,7 @@
  * NUM OF REGISTERS : 256
  */
 #define PP_RX_DMA_INGRESS_PORT_BYTE_DROP_CNT_HIGH_REG_IDX(idx) \
-	(PP_RX_DMA_INGRESS_PORT_BYTE_DROP_CNT_HIGH_REG + ((idx) << 2))
+	(PP_RX_DMA_INGRESS_PORT_BYTE_DROP_CNT_HIGH_REG + ((idx) << 3))
 
 /**
  * SW_REG_NAME : PP_RX_DMA_EGRESS_PORT_BYTE_DROP_CNT_LOW_REG
@@ -973,7 +993,7 @@
  * NUM OF REGISTERS : 256
  */
 #define PP_RX_DMA_EGRESS_PORT_BYTE_DROP_CNT_LOW_REG_IDX(idx) \
-	(PP_RX_DMA_EGRESS_PORT_BYTE_DROP_CNT_LOW_REG + ((idx) << 2))
+	(PP_RX_DMA_EGRESS_PORT_BYTE_DROP_CNT_LOW_REG + ((idx) << 3))
 
 /**
  * SW_REG_NAME : PP_RX_DMA_EGRESS_PORT_BYTE_DROP_CNT_HIGH_REG
@@ -995,7 +1015,7 @@
  * NUM OF REGISTERS : 256
  */
 #define PP_RX_DMA_EGRESS_PORT_BYTE_DROP_CNT_HIGH_REG_IDX(idx) \
-	(PP_RX_DMA_EGRESS_PORT_BYTE_DROP_CNT_HIGH_REG + ((idx) << 2))
+	(PP_RX_DMA_EGRESS_PORT_BYTE_DROP_CNT_HIGH_REG + ((idx) << 3))
 
 /**
  * SW_REG_NAME : PP_RX_DMA_INGRESS_PORT_PKT_DROP_CNT_REG

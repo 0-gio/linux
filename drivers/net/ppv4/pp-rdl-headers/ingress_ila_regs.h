@@ -1,16 +1,16 @@
 /**
- * ingr_ila_regs.h
+ * ingress_ila_regs.h
  * Description: ingress_ila_s HW registers definitions
  * Auto-generated file by RDL Parser, DO NOT CHANGE
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018 Intel Corporation
+ * Copyright (C) 2019-2020 Intel Corporation
  */
 
 #ifndef _PP_INGR_ILA_H_
 #define _PP_INGR_ILA_H_
 
-#define PP_INGR_ILA_GEN_DATE_STR "Monday Oct 15, 2018 [2:34:27 pm]"
+#define PP_INGR_ILA_GEN_DATE_STR "Sunday May 17, 2020 [5:26:11 pm]"
 #define PP_INGR_ILA_BASE (0xF1003000ULL)
 
 /**
@@ -538,8 +538,11 @@
  *
  *  Register Fields :
  *   [31:31][RW] - ILA Done (Write Clear)
- *   [30:16][RO] - Reserved
- *   [15: 0][RW] - Read Value. The Address of the First sample (Write
+ *   [30:28][RW] - ILA Last active state), NOTE, B Step ONLY field
+ *   [27:16][RW] - Read Value. The Address of the Last sample (Write
+ *                 Clear), NOTE, B Step ONLY field
+ *   [15:12][RO] - Reserved
+ *   [11: 0][RW] - Read Value. The Address of the First sample (Write
  *                 Clear)
  *
  */
@@ -548,13 +551,21 @@
 #define PP_INGR_ILA_STATUS_ILA_DONE_LEN (1)
 #define PP_INGR_ILA_STATUS_ILA_DONE_MSK (0x80000000)
 #define PP_INGR_ILA_STATUS_ILA_DONE_RST (0x0)
-#define PP_INGR_ILA_STATUS_RSVD0_OFF (16)
-#define PP_INGR_ILA_STATUS_RSVD0_LEN (15)
-#define PP_INGR_ILA_STATUS_RSVD0_MSK (0x7FFF0000)
+#define PP_INGR_ILA_STATUS_ILA_STATE_OFF (28)
+#define PP_INGR_ILA_STATUS_ILA_STATE_LEN (3)
+#define PP_INGR_ILA_STATUS_ILA_STATE_MSK (0x70000000)
+#define PP_INGR_ILA_STATUS_ILA_STATE_RST (0x0)
+#define PP_INGR_ILA_STATUS_REC_ADDR_LAST_OFF (16)
+#define PP_INGR_ILA_STATUS_REC_ADDR_LAST_LEN (12)
+#define PP_INGR_ILA_STATUS_REC_ADDR_LAST_MSK (0x0FFF0000)
+#define PP_INGR_ILA_STATUS_REC_ADDR_LAST_RST (0x0)
+#define PP_INGR_ILA_STATUS_RSVD0_OFF (12)
+#define PP_INGR_ILA_STATUS_RSVD0_LEN (4)
+#define PP_INGR_ILA_STATUS_RSVD0_MSK (0x0000F000)
 #define PP_INGR_ILA_STATUS_RSVD0_RST (0x0)
 #define PP_INGR_ILA_STATUS_REC_ADDR_1ST_OFF (0)
-#define PP_INGR_ILA_STATUS_REC_ADDR_1ST_LEN (16)
-#define PP_INGR_ILA_STATUS_REC_ADDR_1ST_MSK (0x0000FFFF)
+#define PP_INGR_ILA_STATUS_REC_ADDR_1ST_LEN (12)
+#define PP_INGR_ILA_STATUS_REC_ADDR_1ST_MSK (0x00000FFF)
 #define PP_INGR_ILA_STATUS_REC_ADDR_1ST_RST (0x0)
 /**
  * REG_IDX_ACCESS   : PP_INGR_ILA_STATUS_REG_IDX
@@ -562,5 +573,34 @@
  */
 #define PP_INGR_ILA_STATUS_REG_IDX(idx) \
 	(PP_INGR_ILA_STATUS_REG + ((idx) << 2))
+
+/**
+ * SW_REG_NAME : PP_INGR_ILA_WINDOW_PRE_RECORDING_REG
+ * HW_REG_NAME : ila_window_pre_recording
+ * DESCRIPTION : Window Pre-Recording Size, NOTE, B Step ONLY
+ *               register
+ *
+ *  Register Fields :
+ *   [31:12][RO] - Reserved
+ *   [11: 0][RO] - Amount of samples in the ram recorded before the
+ *                 trigger from State0 to State1. For Window usage
+ *                 Only
+ *
+ */
+#define PP_INGR_ILA_WINDOW_PRE_RECORDING_REG ((INGR_ILA_BASE_ADDR) + 0x400)
+#define PP_INGR_ILA_WINDOW_PRE_RECORDING_RSVD0_OFF (12)
+#define PP_INGR_ILA_WINDOW_PRE_RECORDING_RSVD0_LEN (20)
+#define PP_INGR_ILA_WINDOW_PRE_RECORDING_RSVD0_MSK (0xFFFFF000)
+#define PP_INGR_ILA_WINDOW_PRE_RECORDING_RSVD0_RST (0x0)
+#define PP_INGR_ILA_WINDOW_PRE_RECORDING_WIN_PRE_REC_OFF (0)
+#define PP_INGR_ILA_WINDOW_PRE_RECORDING_WIN_PRE_REC_LEN (12)
+#define PP_INGR_ILA_WINDOW_PRE_RECORDING_WIN_PRE_REC_MSK (0x00000FFF)
+#define PP_INGR_ILA_WINDOW_PRE_RECORDING_WIN_PRE_REC_RST (0x0)
+/**
+ * REG_IDX_ACCESS   : PP_INGR_ILA_WINDOW_PRE_RECORDING_REG_IDX
+ * NUM OF REGISTERS : 2
+ */
+#define PP_INGR_ILA_WINDOW_PRE_RECORDING_REG_IDX(idx) \
+	(PP_INGR_ILA_WINDOW_PRE_RECORDING_REG + ((idx) << 2))
 
 #endif

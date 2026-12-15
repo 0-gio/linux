@@ -7,4 +7,4 @@
 
 int gic_timer_get_irq(unsigned int *irq_nr);
 
-#endif
+#endif/*--- #ifndef __ltq_gic_timer_h__ ---*/

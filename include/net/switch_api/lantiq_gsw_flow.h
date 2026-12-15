@@ -114,12 +114,10 @@ typedef enum {
 /** \brief Select Mode of Sub-Interface ID Field.
     Used by \ref GSW_PCE_pattern_t. */
 typedef enum {
-	/** Sub Interface ID as defined by GSWIP-3.0. */
-	GSW_PCE_SUBIFID_TYPE_SUBIFID = 0,
 	/** Sub Interface ID group as defined by GSWIP-3.1. */
-	GSW_PCE_SUBIFID_TYPE_GROUP = 1,
+	GSW_PCE_SUBIFID_TYPE_GROUP = 0,
 	/** Bridge Port ID as defined by GSWIP-3.1. */
-	GSW_PCE_SUBIFID_TYPE_BRIDGEPORT = 2
+	GSW_PCE_SUBIFID_TYPE_BRIDGEPORT = 1
 } GSW_PCE_SUBIFID_TYPE_t;
 
 /** \brief Packet Classification Engine Pattern Configuration.
@@ -883,7 +881,7 @@ typedef struct {
 	GSW_PCE_MacTableMacinMacSelect eMacTableMacinMacSelect;
 } GSW_PCE_ActionPBB_t;
 
-/** \brief Trafiic Flow Table Mangaement.
+/** \brief Traffic Flow Table Mangaement.
  *   Used by \ref GSW_PCE_rule_t.
  */
 typedef enum {
@@ -1072,9 +1070,44 @@ typedef struct {
 	/** Enable OAM. For GSWIP-3.1 only.
 	    Packet is identified for OAM process. */
 	ltq_bool_t bOamEnable;
+	/** Insertion/Extraction Point */
+	u32 nInsExtPoint;
+	/** PTP Sequence ID for PTP application */
+	u32 nPtpSeqId;
+	/** Update packet after QoS queue (in PCE Bypass path). */
+	ltq_bool_t bPceBypassPath;
+	/** This is Tx flow counter, otherwise Rx flow counter is used in OAM loss measurement. */
+	ltq_bool_t bTxFlowCnt;
+	/** Signed time compensation value for OAM delay measurement.
+	  * The valid values are -4,294,967,295 ~ 4,294,967,295.
+	  */
+	long long nTimeComp;
+	/** Timestamp format. */
+	enum {
+		GSW_PCE_DIGITAL_10B = 0,
+		GSW_PCE_BINARY_10B = 1,
+		GSW_PCE_DIGITAL_8B = 2,
+		GSW_PCE_BINARY_8B = 3
+	} eTimeFormat;
+	/** Do not update packet */
+	ltq_bool_t bNoPktUpdate;
+	/** If bNoPktUpdate is false, this flag indicates to append counter or timestamp to end of packet. */
+	ltq_bool_t bAppendToPkt;
+	/** If both bNoPktUpdate and bAppendToPkt are false, this is byte offset (2~255) to insert counter or timestamp. */
+	u32 nPktUpdateOffset;
+	/** Traffic flow counter ID used for counter insertion in OAM loss measurement.
+	  * This is least significant bits of traffic flow counter ID.
+	  * The most significant bits depends on traffic flow counter mode.
+	  * For example, if it's global mode, this is full traffic flow counter ID.
+	  * If it's logical port mode, MSB is ingress logical port ID and LSB is 5 bits of this parameter.
+	  * If it's CTP or BP (bridge port) mode, it depends on configuration.
+	  */
+	u32 nOamFlowId;
 	/** Record ID is information used by extraction (bExtractEnable is set)
-	    and/or OAM process (bOamEnable is set). For GSWIP-3.1 only. Refer to
-	    GSWIP-3.1 Hardware Architecture Spec (HAS) for more detail. */
+	  * and/or OAM process (bOamEnable is set). For GSWIP-3.1 and above.
+	  * Refer to GSWIP-3.1 Hardware Architecture Spec (HAS) for more detail.
+	  * This is deperated and should be set to ZERO.
+	  **/
 	u32 nRecordId;
 
 	/** Configure PBB action. For GSWIP-3.2 only*/

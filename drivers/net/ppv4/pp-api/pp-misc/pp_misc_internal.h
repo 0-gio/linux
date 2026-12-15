@@ -102,6 +102,17 @@ s32 pp_misc_sysfs_init(struct kobject *parent);
  */
 void pp_misc_sysfs_clean(void);
 
+/**
+ * @brief Set PP hw clock frequency
+ *        this doesn't change the actual HW clock frequency but
+ *        only update the PP driver and HW configurations.
+ *        e.g. TBM, QoS etc...
+ * @note in case new clock cannot be set, the old clock will be kept
+ * @param clk_MHz new HW clock frequency in mega HZ
+ * @return s32 on on success, error code otherwise
+ */
+s32 pp_hw_clock_freq_set(u32 clk_MHz);
+
 #ifdef CONFIG_DEBUG_FS
 /**
  * @brief misc debug init
@@ -115,6 +126,19 @@ s32 pp_misc_dbg_init(struct pp_misc_init_param *init_param);
  * @return s32
  */
 s32 pp_misc_dbg_clean(void);
+
+/**
+ * @brief Get the status of ignore updates
+ * @return 1 for ignoring, 0 for listen to notification
+ */
+u32 ignore_clk_updates_get(void);
+
+/**
+ * @brief Set whether to listen or ignore clk freq updates
+ * @param ignore_updates new configuration for ignoring or not
+ * @return none
+ */
+void ignore_clk_updates_set(u32 ignore_updates);
 #else
 static inline s32 pp_misc_dbg_init(struct pp_misc_init_param *init_param)
 {

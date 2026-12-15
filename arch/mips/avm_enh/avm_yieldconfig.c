@@ -38,7 +38,7 @@ struct _yield_config yield_avm_config[] = {
 enum _yield_config yield_avm_config[] = {
 	YIELD_CONFIG_ENTRY(YIELD_INVAL_ID, YIELD_TC_SCHED_PRIORITY_MIN),
 };
-#endif
+#endif /*--- #if defined(CONFIG_SOC_GRX500) ---*/
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/

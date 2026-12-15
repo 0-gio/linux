@@ -407,7 +407,6 @@ static void sso_led_hw_cfg(struct sso_led_priv *priv, struct sso_led *led)
 		brightness = BRIGHTNESS_MAX - desc->brightness;
 	else
 		brightness = desc->brightness;
-	sso_led_writel(priv->mmap, DUTY_CYCLE(desc->pin), brightness);
 
 	/* enable output */
 	if (!desc->hw_trig && brightness)

@@ -24,5 +24,5 @@ extern void release_bug_debug_table(char *name) __attribute__((weak));
  */
 void show_bug_by_bugtable(struct pt_regs *regs);
 
-#endif /* CONFIG_BUG_EXTRA_INFO */
-#endif /* __bugtable_h__ */
+#endif /*--- #ifdef CONFIG_BUG_EXTRA_INFO ---*/
+#endif /*--- #ifndef __bugtable_h__ ---*/

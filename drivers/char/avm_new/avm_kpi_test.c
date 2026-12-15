@@ -198,7 +198,3 @@ static void __exit avm_kpi_test_exit(void)
 	destroy_kpi_node(test_node);
 }
 module_exit(avm_kpi_test_exit);
-
-MODULE_AUTHOR("AVM GmbH");
-MODULE_DESCRIPTION("AVM KPI debugging");
-MODULE_LICENSE("GPL");

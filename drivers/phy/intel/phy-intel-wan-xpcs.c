@@ -102,6 +102,7 @@ intel_wan_xpcs_phy_serdes_write(struct file *s, const char __user *buffer,
 	u32 main_cur = 0, pre_cur = 0, post_cur = 0;
 	char buf[32] = { 0 };
 	size_t buf_size;
+	int ret;
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
@@ -111,7 +112,9 @@ intel_wan_xpcs_phy_serdes_write(struct file *s, const char __user *buffer,
 
 	memset(buf, 0, sizeof(buf));
 	buf_size = min(count, sizeof(buf) - 1);
-	if (copy_from_user(buf, buffer, buf_size))
+
+	ret = copy_from_user(buf, buffer, buf_size);
+	if (ret)
 		return -EFAULT;
 
 	if (strcmp(buf, "help") == 0)
@@ -251,13 +254,6 @@ static int intel_wan_xpcs_phy_power_on(struct phy *phy)
 		return ret;
 	}
 
-	ret = reset_control_deassert(priv->resets[WANSS_RST]);
-	if (ret) {
-		dev_err(dev, "Failed to deassert wanss reset\n");
-		return ret;
-	}
-	udelay(2);
-
 	return 0;
 }
 
@@ -272,12 +268,6 @@ static int intel_wan_xpcs_phy_power_off(struct phy *phy)
 	ret = reset_control_assert(priv->resets[PHY_RST]);
 	if (ret) {
 		dev_err(dev, "Failed to assert phy reset\n");
-		return ret;
-	}
-
-	ret = reset_control_assert(priv->resets[WANSS_RST]);
-	if (ret) {
-		dev_err(dev, "Failed to assert WANSS reset\n");
 		return ret;
 	}
 	clk_disable_unprepare(priv->clk);
@@ -411,6 +401,13 @@ static int intel_wan_xpcs_phy_probe(struct platform_device *pdev)
 		dev_err(dev, "Failed to register phy provider!\n");
 		return PTR_ERR(phy_provider);
 	}
+
+	ret = reset_control_deassert(priv->resets[WANSS_RST]);
+	if (ret) {
+		dev_err(dev, "Failed to deassert wanss reset\n");
+		return ret;
+	}
+	udelay(2);
 
 	if (intel_wan_xpcs_phy_debugfs_init(priv))
 		return -EINVAL;

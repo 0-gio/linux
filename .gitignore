@@ -135,6 +135,7 @@ all.config
 drivers/char/avm_net_trace/
 drivers/char/avm_new/
 drivers/char/avm_power/
+drivers/char/flash_update/
 drivers/char/tffs/
 drivers/dsl/
 drivers/isdn/capi_oslib/

@@ -17,7 +17,7 @@
 #include <linux/string.h>
 #include <linux/jiffies.h>
 #include <linux/pp_api.h>
-#include <linux/learning_layer_api.h>
+#include <linux/pktprs.h>
 
 #include "classifier.h"
 #include "pp_common.h"
@@ -35,6 +35,8 @@
 static struct dentry *dbgfs;
 static u32 dbg_sess_id;
 static unsigned long req_id;
+static u16 mirroring_orig_q = U16_MAX;
+static u16 mirroring_sess_id = U16_MAX;
 
 static void __smgr_dbg_inactive_cb(struct pp_inactive_list_cb_args *args)
 {
@@ -169,6 +171,19 @@ done:
 PP_DEFINE_DEBUGFS(sessions, __smgr_dbg_sessions_dump, NULL);
 
 /**
+ * @brief Set session ID to use for dumping the session info
+ */
+void __smgr_dbg_sessions_scan_state_set(char *cmd_buf, void *data)
+{
+	bool en;
+
+	if (kstrtobool(cmd_buf, &en))
+		pr_info("failed to parse '%s'\n", cmd_buf);
+
+	smgr_sessions_scan_state_set(en);
+}
+
+/**
  * @brief Dump all PP inactive sessions
  */
 void __smgr_dbg_inact_sessions_dump(struct seq_file *f)
@@ -187,7 +202,8 @@ void __smgr_dbg_inact_sessions_dump(struct seq_file *f)
 	ret = pp_inactive_sessions_get(&req, sessions, n_sessions);
 }
 
-PP_DEFINE_DEBUGFS(inact_sess_dump, __smgr_dbg_inact_sessions_dump, NULL);
+PP_DEFINE_DEBUGFS(inact_sessions, __smgr_dbg_inact_sessions_dump,
+		  __smgr_dbg_sessions_scan_state_set);
 
 /**
  * @brief Set session ID to use for dumping the session info
@@ -256,14 +272,13 @@ void __smgr_dbg_session_si_dump(struct seq_file *f)
 	struct pp_dsi dsi;
 	struct pp_si si;
 	char buf[256];
-	s32 ret, i;
-	struct sess_db_info info;
+	s32 i;
+	struct sess_db_info *info;
 	struct si_ud_frag_info *frag_info;
 
 	memset(&si, 0, sizeof(si));
 
-	ret = smgr_session_si_get(dbg_sess_id, &si);
-	if (ret)
+	if (smgr_session_si_get(dbg_sess_id, &si))
 		return;
 
 	/* Dump SI */
@@ -344,10 +359,15 @@ void __smgr_dbg_session_si_dump(struct seq_file *f)
 		(void)strreplace(buf, '\n', ' ');
 		seq_printf(f, " %-20s: %s\n", "UD", buf);
 
-		ret = smgr_session_info_get(dbg_sess_id, &info);
-		if (ret)
+		info = kzalloc(sizeof(*info), GFP_KERNEL);
+		if (!info)
 			return;
-		if (test_bit(SESS_FLAG_MTU_CHCK, &info.flags)) {
+
+		if (smgr_session_info_get(dbg_sess_id, info)) {
+			kfree(info);
+			return;
+		}
+		if (test_bit(SESS_FLAG_MTU_CHCK, &info->flags)) {
 			frag_info = (struct si_ud_frag_info *)&si.ud[PP_PS_REGION_SZ];
 			seq_printf(f, " %-20s: %u (INT_DF %d (IGNORE %d), EXT_DF %d (IGNORE %d), FRAG_EXT %d, IPV4 %d, PPPOE %d)\n",
 				   "frag.flags", frag_info->flags,
@@ -370,14 +390,14 @@ void __smgr_dbg_session_si_dump(struct seq_file *f)
 				   frag_info->dst_q);
 			seq_printf(f, " %-20s: %u\n", "frag.max_pkt_size",
 				   frag_info->max_pkt_size);
+			kfree(info);
 		}
 	}
 	for (i = 0; i < (sizeof(si.fv) / sizeof(u32)); i++)
 		seq_printf(f, " FV WORD%-13u: %#010x\n",
 			   i, ((u32 *)(&si.fv))[i]);
 
-	ret = smgr_session_dsi_get(dbg_sess_id, &dsi);
-	if (ret)
+	if (smgr_session_dsi_get(dbg_sess_id, &dsi))
 		return;
 
 	seq_printf(f, "\n Session %u DSI Info\n", dbg_sess_id);
@@ -435,13 +455,10 @@ void __smgr_dbg_frag_stats(struct seq_file *f)
 		"bmgr_drops",
 		"df_drops",
 		"max_frags_drops",
-		"reserved1",
-		"reserved2",
 	};
 
 	for (cid = 0; cid < UC_CPUS_MAX; cid++) {
-		ret = uc_egr_mbox_cmd_send(UC_CMD_FRAG_STATS, cid, NULL, 0,
-					   &stats[cid], sizeof(stats[cid]));
+		ret = uc_frag_cpu_stats_get(cid, &stats[cid]);
 		if (unlikely(ret)) {
 			pr_err("failed to get frag uc cpu %u counters\n", cid);
 			return;
@@ -464,7 +481,7 @@ void __smgr_dbg_frag_stats(struct seq_file *f)
 		seq_printf(f, "| %-15s ", *str);
 		for_each_arr_entry(it, stats, ARRAY_SIZE(stats))
 		{
-			seq_printf(f, "| %10u ", *(((u32 *)it) + i));
+			seq_printf(f, "| %10llu ", *(((u64 *)it) + i));
 		}
 		seq_puts(f, "|\n");
 	}
@@ -627,39 +644,55 @@ static void __smgr_pr_si_chck_flags(struct seq_file *f, ulong flags)
 	seq_puts(f, "\n");
 }
 
-static void __smgr_pr_learn_mac(struct seq_file *f, struct fv_l2 *l2,
-				u32 flags)
+static void __smgr_pr_mac(struct seq_file *f, struct pktprs_hdr *h, u8 lvl)
 {
-	if (unlikely(!l2))
+	if (unlikely(!h))
 		return;
 
-	if (FV_L2_BASE & flags) {
-		seq_printf(f, " %-20s = %pM\n", "Source MAC", l2->h_source);
-		seq_printf(f, " %-20s = %pM\n", "Dest MAC", l2->h_dest);
+	if (PKTPRS_IS_MAC(h, lvl)) {
+		seq_printf(f, " %-20s = %u\n", "ETH header Off",
+			   pktprs_hdr_off(h, PKTPRS_PROTO_MAC, lvl));
+		seq_printf(f, " %-20s = %pM\n", "Source MAC",
+			   pktprs_eth_hdr(h, lvl)->h_source);
+		seq_printf(f, " %-20s = %pM\n", "Dest MAC",
+			   pktprs_eth_hdr(h, lvl)->h_dest);
 		seq_printf(f, " %-20s = %s %u[%#x]\n", "Ether Type",
-			   PP_FV_L2_ETHERTYPE_STR(l2->h_proto),
-			   ntohs(l2->h_proto), ntohs(l2->h_proto));
+			   PP_FV_ETHTYPE_STR(pktprs_eth_hdr(h, lvl)->h_proto),
+			   ntohs(pktprs_eth_hdr(h, lvl)->h_proto),
+			   ntohs(pktprs_eth_hdr(h, lvl)->h_proto));
 	}
-	if (FV_L2_EXT_VLAN & flags)
+	if (PKTPRS_IS_VLAN0(h, lvl)) {
+		seq_printf(f, " %-20s = %u\n", "VLAN header Off",
+			   pktprs_hdr_off(h, PKTPRS_PROTO_VLAN0, lvl));
 		seq_printf(f, " %-20s = %u[%#x]\n", "External VLAN",
-			   ntohs(l2->ext_vlan),
-			   ntohs(l2->ext_vlan));
-	if (FV_L2_INT_VLAN & flags)
+			   ntohs(pktprs_vlan_hdr(h, lvl, 0)->h_vlan_TCI),
+			   ntohs(pktprs_vlan_hdr(h, lvl, 0)->h_vlan_TCI));
+	}
+	if (PKTPRS_IS_VLAN1(h, lvl)) {
+		seq_printf(f, " %-20s = %u\n", "VLAN header Off",
+			   pktprs_hdr_off(h, PKTPRS_PROTO_VLAN1, lvl));
 		seq_printf(f, " %-20s = %u[%#x]\n", "Internal VLAN",
-			   ntohs(l2->int_vlan),
-			   ntohs(l2->int_vlan));
-	if (FV_L2_PPPOE & flags)
+			   ntohs(pktprs_vlan_hdr(h, lvl, 1)->h_vlan_TCI),
+			   ntohs(pktprs_vlan_hdr(h, lvl, 1)->h_vlan_TCI));
+	}
+	if (PKTPRS_IS_PPPOE(h, lvl)) {
+		seq_printf(f, " %-20s = %u\n", "PPPOE header Off",
+			   pktprs_hdr_off(h, PKTPRS_PROTO_PPPOE, lvl));
 		seq_printf(f, " %-20s = %u[%#x]\n", "PPPoE ID",
-			   ntohs(l2->pppoe_id),
-			   ntohs(l2->pppoe_id));
+			   ntohs(pktprs_pppoe_hdr(h, lvl)->sid),
+			   ntohs(pktprs_pppoe_hdr(h, lvl)->sid));
+	}
 }
 
-static void __smgr_pr_learn_ipv4(struct seq_file *f, struct fv_ipv4 *v4,
-				 u32 flags)
+static void __smgr_pr_ipv4(struct seq_file *f, struct pktprs_hdr *h, u8 lvl)
 {
+	struct iphdr *v4 = pktprs_ipv4_hdr(h, lvl);
+
 	if (unlikely(!v4))
 		return;
 
+	seq_printf(f, " %-20s = %u\n", "IPV4 header Off",
+		   pktprs_hdr_off(h, PKTPRS_PROTO_IPV4, lvl));
 	seq_printf(f, " %-20s = %pI4b[%#x]\n", "Source IP",
 		   &v4->saddr, ntohl(v4->saddr));
 	seq_printf(f, " %-20s = %pI4b[%#x]\n", "Dest IP",
@@ -669,15 +702,16 @@ static void __smgr_pr_learn_ipv4(struct seq_file *f, struct fv_ipv4 *v4,
 		   v4->protocol, v4->protocol);
 	seq_printf(f, " %-20s = %u[%#x]\n", "TOS",
 		   v4->tos, v4->tos);
-	if (FV_L3_FRAG_1ST & flags)
+	if (pktprs_ipv4_first_frag(h, lvl))
 		seq_printf(f, " %-20s = %s\n", "Frag", "First");
-	if (FV_L3_FRAG_2ND & flags)
-		seq_printf(f, " %-20s = %s\n", "Frag", "Second");
+	else if (ip_is_fragment(v4))
+		seq_printf(f, " %-20s = %s\n", "Frag", "None-First");
 }
 
-static void __smgr_pr_learn_ipv6(struct seq_file *f, struct fv_ipv6 *v6,
-				 u32 flags)
+static void __smgr_pr_ipv6(struct seq_file *f, struct pktprs_hdr *h, u8 lvl)
 {
+	struct ipv6hdr *v6 = pktprs_ipv6_hdr(h, lvl);
+
 	u32 flow = 0;
 	u8 tc = 0;
 
@@ -689,158 +723,188 @@ static void __smgr_pr_learn_ipv6(struct seq_file *f, struct fv_ipv6 *v6,
 	flow = PP_FIELD_MOD(GENMASK(19, 16), v6->flow_lbl[0] & 0x0f, flow);
 	flow = PP_FIELD_MOD(GENMASK(15, 8), v6->flow_lbl[1], flow);
 	flow = PP_FIELD_MOD(GENMASK(7, 0), v6->flow_lbl[2], flow);
-
-	if (flags > FV_L4_TCP)
-		seq_printf(f, " %-20s = ", "Next Header");
-	if (FV_L4_TCP & flags)
-		seq_puts(f, "TCP\n");
-	if (FV_L4_UDP & flags)
-		seq_puts(f, "UDP\n");
-	if (FV_L4_ESP & flags)
-		seq_puts(f, "ESP\n");
-	if (FV_L4_SCTP & flags)
-		seq_puts(f, "SCTP\n");
-	if (FV_L4_ICMP6 & flags)
-		seq_puts(f, "ICMP\n");
-
+	seq_printf(f, " %-20s = %u\n", "IPV6 header Off",
+		   pktprs_hdr_off(h, PKTPRS_PROTO_IPV6, lvl));
 	seq_printf(f, " %-20s = %pI6\n", "Source IP", &v6->saddr);
 	seq_printf(f, " %-20s = %pI6\n", "Dest IP", &v6->daddr);
+	seq_printf(f, " %-20s = %s %u[%#x]\n", "Next Header",
+		   PP_FV_L3_PROTOCOL_STR(v6->nexthdr),
+		   v6->nexthdr, v6->nexthdr);
 	seq_printf(f, " %-20s = %u[%#x]\n", "TC", tc, tc);
 	seq_printf(f, " %-20s = %u[%#x]\n", "Flow Label", flow, flow);
-
-	if (FV_L3_FRAG_1ST & flags)
-		seq_printf(f, " %-20s = %s\n", "Frag", "First");
-	if (FV_L3_FRAG_2ND & flags)
-		seq_printf(f, " %-20s = %s\n", "Frag", "Second");
-}
-
-static void __smgr_pr_learn_l3(struct seq_file *f, union fv_l3 *l3,
-			       __be16 h_proto, u32 flags)
-{
-	if (unlikely(!l3))
-		return;
-
-	if (FV_L3_IPV4 & flags)
-		__smgr_pr_learn_ipv4(f, &l3->v4, flags);
-	else if (FV_L3_IPV6 & flags)
-		__smgr_pr_learn_ipv6(f, &l3->v6, flags);
-}
-
-static void __smgr_pr_learn_l4(struct seq_file *f, union fv_l4 *l4,
-			       u32 flags)
-{
-	if (unlikely(!l4))
-		return;
-
-	if ((FV_L4_TCP | FV_L4_UDP | FV_L4_SCTP) & flags) {
-		seq_printf(f, " %-20s = %u[%#x]\n", "Source Port",
-			   ntohs(l4->tcp.source),
-			   ntohs(l4->tcp.source));
-		seq_printf(f, " %-20s = %u[%#x]\n", "Dest Port",
-			   ntohs(l4->tcp.dest),
-			   ntohs(l4->tcp.dest));
-	} else if ((FV_L4_ICMP4 | FV_L4_ICMP6) & flags) {
-		seq_printf(f, " %-20s = %u[%#x]\n", "ICMP ID",
-			   l4->icmp.id, l4->icmp.id);
-		seq_printf(f, " %-20s = %u[%#x]\n", "ICMP Type",
-			   l4->icmp.type, l4->icmp.type);
-	} else if (FV_L4_ESP & flags) {
-		seq_printf(f, " %-20s = %u[%#x]\n", "ESP SPI",
-			   l4->esp.spi, l4->esp.spi);
+	if (PKTPRS_IS_FRAG_OPT(h, lvl)) {
+		seq_printf(f, " %-20s = %u\n", "IPV6 FRAG header Off",
+			   pktprs_hdr_off(h, PKTPRS_PROTO_FRAG_OPT, lvl));
+		if (pktprs_ipv6_first_frag(h, lvl))
+			seq_printf(f, " %-20s = %s\n", "Frag", "First");
+		else if (pktprs_frag_opt_hdr(h, lvl)->frag_off &
+			 htons(IP6_OFFSET))
+			seq_printf(f, " %-20s = %s\n", "Frag", "None-First");
 	}
 }
 
-static void __smgr_pr_learn_tunn(struct seq_file *f, union fv_tunnel *tunn,
-				 union fv_l4 *l4, u32 flags, u32 tunn_flags)
+static void __smgr_pr_l3(struct seq_file *f, struct pktprs_hdr *h, u8 lvl)
 {
-	if (!tunn_flags)
+	if (unlikely(!h))
+		return;
+
+	if (PKTPRS_IS_IPV4(h, lvl))
+		__smgr_pr_ipv4(f, h, lvl);
+	else if (PKTPRS_IS_IPV6(h, lvl))
+		__smgr_pr_ipv6(f, h, lvl);
+}
+
+static void __smgr_pr_l4(struct seq_file *f, struct pktprs_hdr *h, u8 lvl)
+{
+	union proto_ptr p;
+
+	if (unlikely(!h))
+		return;
+
+	if (PKTPRS_IS_TCP(h, lvl)) {
+		seq_printf(f, " %-20s = %u\n", "TCP header Off",
+			   pktprs_hdr_off(h, PKTPRS_PROTO_TCP, lvl));
+		p.tcp = pktprs_tcp_hdr(h, lvl);
+		seq_printf(f, " %-20s = %u[%#x]\n", "TCP Source Port",
+			   ntohs(p.tcp->source), ntohs(p.tcp->source));
+		seq_printf(f, " %-20s = %u[%#x]\n", "TCP Dest Port",
+			   ntohs(p.tcp->dest), ntohs(p.tcp->dest));
+	} else if (PKTPRS_IS_UDP(h, lvl)) {
+		seq_printf(f, " %-20s = %u\n", "UDP header Off",
+			   pktprs_hdr_off(h, PKTPRS_PROTO_UDP, lvl));
+		p.udp = pktprs_udp_hdr(h, lvl);
+		seq_printf(f, " %-20s = %u[%#x]\n", "UDP Source Port",
+			   ntohs(p.udp->source), ntohs(p.udp->source));
+		seq_printf(f, " %-20s = %u[%#x]\n", "UDP Dest Port",
+			   ntohs(p.udp->dest), ntohs(p.udp->dest));
+	} else if (PKTPRS_IS_SCTP(h, lvl)) {
+		seq_printf(f, " %-20s = %u\n", "SCTP header Off",
+			   pktprs_hdr_off(h, PKTPRS_PROTO_SCTP, lvl));
+		p.sctp = pktprs_sctp_hdr(h, lvl);
+		seq_printf(f, " %-20s = %u[%#x]\n", "SCTP Source Port",
+			   ntohs(p.sctp->source), ntohs(p.sctp->source));
+		seq_printf(f, " %-20s = %u[%#x]\n", "SCTP Dest Port",
+			   ntohs(p.sctp->dest), ntohs(p.sctp->dest));
+	} else if (PKTPRS_IS_ICMP(h, lvl)) {
+		seq_printf(f, " %-20s = %u\n", "ICMP header Off",
+			   pktprs_hdr_off(h, PKTPRS_PROTO_ICMP, lvl));
+		p.icmp = pktprs_icmp_hdr(h, lvl);
+		seq_printf(f, " %-20s = %u[%#x]\n", "ICMP ID",
+			   ntohs(p.icmp->un.echo.id),
+			   ntohs(p.icmp->un.echo.id));
+		seq_printf(f, " %-20s = %u[%#x]\n", "ICMP Type",
+			   p.icmp->type, p.icmp->type);
+	} else if (PKTPRS_IS_ICMP6(h, lvl)) {
+		seq_printf(f, " %-20s = %u\n", "ICMP6 header Off",
+			   pktprs_hdr_off(h, PKTPRS_PROTO_ICMP6, lvl));
+		p.icmp6 = pktprs_icmp6_hdr(h, lvl);
+		seq_printf(f, " %-20s = %u[%#x]\n", "ICMP6 ID",
+			   ntohs(p.icmp6->icmp6_dataun.u_echo.identifier),
+			   ntohs(p.icmp6->icmp6_dataun.u_echo.identifier));
+		seq_printf(f, " %-20s = %u[%#x]\n", "ICMP6 Type",
+			   pktprs_icmp6_hdr(h, lvl)->icmp6_type,
+			   pktprs_icmp6_hdr(h, lvl)->icmp6_type);
+	} else if (PKTPRS_IS_ESP(h, lvl)) {
+		seq_printf(f, " %-20s = %u\n", "ESP header Off",
+			   pktprs_hdr_off(h, PKTPRS_PROTO_ESP, lvl));
+		p.esp = pktprs_esp_hdr(h, lvl);
+		seq_printf(f, " %-20s = %u[%#x]\n", "ESP SPI",
+			   ntohl(p.esp->spi), ntohl(p.esp->spi));
+	}
+}
+
+static void __smgr_pr_tunn(struct seq_file *f, struct pktprs_hdr *h, u8 lvl)
+{
+	union proto_ptr p;
+
+	if (unlikely(!h))
 		return;
 
 	seq_printf(f, " %-20s = ", "Tunnel Type");
-	if (FV_L2_PPPOE & flags)
+	if (PKTPRS_IS_PPPOE(h, lvl))
 		seq_puts(f, "[PPPoE]");
-	if (FV_TUNNEL_L2TPV2_UDP & tunn_flags)
-		seq_puts(f, "[UDP][L2TPV2]");
-	if (FV_TUNNEL_L2TPV3_UDP & tunn_flags)
-		seq_puts(f, "[UDP][L2TPV3]");
-	if (FV_TUNNEL_VXLAN & tunn_flags)
+	if (PKTPRS_IS_L2TP_OUDP(h, lvl))
+		seq_puts(f, "[UDP][L2TP]");
+	if (PKTPRS_IS_VXLAN(h, lvl))
 		seq_puts(f, "[UDP][VXLAN]");
-	if (FV_TUNNEL_GNV & tunn_flags)
+	if (PKTPRS_IS_GENEVE(h, lvl))
 		seq_puts(f, "[UDP][GENEVE]");
-	if (FV_L4_SCTP & flags)
+	if (PKTPRS_IS_SCTP(h, lvl))
 		seq_puts(f, "[SCTP]");
-	if (FV_TUNNEL_L2TPV3_IP & tunn_flags)
+	if (PKTPRS_IS_L2TP_OIP(h, lvl))
 		seq_puts(f, "[L2TPIP]");
-	if (FV_TUNNEL_GRE_IP & tunn_flags)
+	if (PKTPRS_IS_IP_GRE(h))
 		seq_puts(f, "[IPoGRE]");
-	if (FV_TUNNEL_GRE_ETH & tunn_flags)
+	if (PKTPRS_IS_L2_GRE(h))
 		seq_puts(f, "[EoGRE]");
-	if (FV_TUNNEL_DSLITE & tunn_flags)
-		seq_puts(f, "[DsLITE]");
-	if (FV_TUNNEL_6RD & tunn_flags)
-		seq_puts(f, "[6rd]");
-	if (FV_TUNNEL_IPSEC & tunn_flags)
-		seq_puts(f, "[IPSec]");
+	if (PKTPRS_IS_DSLITE(h))
+		seq_puts(f, "[DSLITE]");
+	if (PKTPRS_IS_SIXRD(h))
+		seq_puts(f, "[SIXRD]");
 	seq_puts(f, "\n");
 
-	if (FV_TUNNEL_VXLAN & tunn_flags)
+	if (PKTPRS_IS_VXLAN(h, lvl)) {
+		seq_printf(f, " %-20s = %u\n", "VXLAN header Off",
+			   pktprs_hdr_off(h, PKTPRS_PROTO_VXLAN, lvl));
+		p.vxlan = pktprs_vxlan_hdr(h, lvl);
 		seq_printf(f, " %-20s = %u[%#x]\n", "VNI",
-			   ntohl(tunn->vxlan.vni),
-			   ntohl(tunn->vxlan.vni));
-	if (FV_TUNNEL_GNV & tunn_flags)
+			   ntohl(p.vxlan->vx_flags), ntohl(p.vxlan->vx_flags));
+	} else if (PKTPRS_IS_GENEVE(h, lvl)) {
+		seq_printf(f, " %-20s = %u\n", "GENEVE header Off",
+			   pktprs_hdr_off(h, PKTPRS_PROTO_GENEVE, lvl));
+		p.geneve = pktprs_geneve_hdr(h, lvl);
 		seq_printf(f, " %-20s = %#02x%02x%02x\n", "VNI",
-			   tunn->geneve.vni[2],
-			   tunn->geneve.vni[1],
-			   tunn->geneve.vni[0]);
-	if (FV_TUNNEL_L2TPV3_IP & tunn_flags)
+			   p.geneve->vni[2],
+			   p.geneve->vni[1],
+			   p.geneve->vni[0]);
+	} else if (PKTPRS_IS_L2TP_OIP(h, lvl)) {
+		seq_printf(f, " %-20s = %u\n", "L2TP_OIP header Off",
+			   pktprs_hdr_off(h, PKTPRS_PROTO_L2TP_OIP, lvl));
+		p.l2tp = pktprs_l2tp_oip_hdr(h, lvl);
 		seq_printf(f, " %-20s = %u[%#x]\n", "Session ID",
-			   ntohl(l4->l2tpoip.session_id),
-			   ntohl(l4->l2tpoip.session_id));
-	if ((FV_TUNNEL_L2TPV2_UDP | FV_TUNNEL_L2TPV3_UDP) & tunn_flags) {
-		seq_printf(f, " %-20s = %u[%#x]\n", "Session ID",
-			   tunn->l2tpoudp.session_id,
-			   tunn->l2tpoudp.session_id);
-		seq_printf(f, " %-20s = %u[%#x]\n", "Tunnel ID",
-			   tunn->l2tpoudp.tunnel_id,
-			   tunn->l2tpoudp.tunnel_id);
+			   ntohl(p.l2tp->v3_oip.sess_id),
+			   ntohl(p.l2tp->v3_oip.sess_id));
+	} else if (PKTPRS_IS_L2TP_OUDP(h, lvl)) {
+		seq_printf(f, " %-20s = %u\n", "L2TP_OUDP header Off",
+			   pktprs_hdr_off(h, PKTPRS_PROTO_L2TP_OUDP, lvl));
+		p.l2tp = pktprs_l2tp_oudp_hdr(h, lvl);
+		if ((p.l2tp->v2.flags & L2TP_HDR_VER_MASK) == L2TP_HDR_VER_2) {
+			if (p.l2tp->v3_oudp.flags & L2TP_HDRFLAG_L) {
+				seq_printf(f, " %-20s = %u[%#x]\n",
+					   "Session ID", p.l2tp->v2_len.sess_id,
+					   p.l2tp->v2_len.sess_id);
+				seq_printf(f, " %-20s = %u[%#x]\n", "Tunnel ID",
+					   p.l2tp->v2_len.tunnel,
+					   p.l2tp->v2_len.tunnel);
+			} else {
+				seq_printf(f, " %-20s = %u[%#x]\n",
+					   "Session ID", p.l2tp->v2.sess_id,
+					   p.l2tp->v2.sess_id);
+				seq_printf(f, " %-20s = %u[%#x]\n", "Tunnel ID",
+					   p.l2tp->v2.tunnel,
+					   p.l2tp->v2.tunnel);
+			}
+		} else {
+			seq_printf(f, " %-20s = %u[%#x]\n", "Session ID",
+				   p.l2tp->v3_oudp.sess_id,
+				   p.l2tp->v3_oudp.sess_id);
+		}
 	}
-	if (FV_L4_SCTP & flags)
-		seq_printf(f, " %-20s = %u[%#x]\n", "VTAG",
-			   ntohl(tunn->sctp.vtag),
-			   ntohl(tunn->sctp.vtag));
 }
 
-static void __smgr_pr_learn_pkt(struct seq_file *f, struct fv_pkt_info *pkt)
+static void __smgr_pr_pkt(struct seq_file *f, struct pktprs_hdr *h)
 {
-	if (unlikely(!pkt))
+	if (unlikely(!h))
 		return;
 
-#if 0
-{
-	struct fv_pkt_off *offs;
-
-	offs = &pkt->fv_offsets;
-	seq_printf(f, " %-20s = %u\n", "Header Length", offs->pkt_hdr_len);
-	seq_printf(f, " %-20s = %u\n", "Outer L2 Off ", offs->outer_offsets.l2);
-	seq_printf(f, " %-20s = %u\n", "Outer L3 Off ", offs->outer_offsets.l3);
-	seq_printf(f, " %-20s = %u\n", "Outer L4 Off ", offs->outer_offsets.l4);
-	seq_printf(f, " %-20s = %u\n", "Tunnel   Off ", offs->tunnel_offset);
-	seq_printf(f, " %-20s = %u\n", "Inner L2 Off ", offs->inner_offsets.l2);
-	seq_printf(f, " %-20s = %u\n", "Inner L3 Off ", offs->inner_offsets.l3);
-	seq_printf(f, " %-20s = %u\n", "Inner L4 Off ", offs->inner_offsets.l4);
-}
-#endif
-
-	__smgr_pr_learn_mac(f, &pkt->fv.outer.l2, pkt->fv_outer_bitmap);
-	__smgr_pr_learn_l3(f, &pkt->fv.outer.l3, pkt->fv.outer.l2.h_proto,
-			   pkt->fv_outer_bitmap);
-	__smgr_pr_learn_l4(f, &pkt->fv.outer.l4, pkt->fv_outer_bitmap);
-	__smgr_pr_learn_tunn(f, &pkt->fv.tunnel, &pkt->fv.outer.l4,
-			     pkt->fv_outer_bitmap, pkt->fv_tunnel_bitmap);
-	__smgr_pr_learn_mac(f, &pkt->fv.inner.l2, pkt->fv_inner_bitmap);
-	__smgr_pr_learn_l3(f, &pkt->fv.inner.l3, pkt->fv.inner.l2.h_proto,
-			   pkt->fv_inner_bitmap);
-	__smgr_pr_learn_l4(f, &pkt->fv.inner.l4, pkt->fv_inner_bitmap);
+	seq_printf(f, " %-20s = %u\n", "Header Length", h->buf_sz);
+	__smgr_pr_mac(f, h, HDR_OUTER);
+	__smgr_pr_l3(f, h, HDR_OUTER);
+	__smgr_pr_l4(f, h, HDR_OUTER);
+	__smgr_pr_tunn(f, h, HDR_OUTER);
+	__smgr_pr_mac(f, h, HDR_INNER);
+	__smgr_pr_l3(f, h, HDR_INNER);
+	__smgr_pr_l4(f, h, HDR_INNER);
 }
 
 static void __smgr_pr_sess_mod(struct seq_file *f, ulong mod_flags,
@@ -923,27 +987,27 @@ static void __smgr_pr_sess_mod(struct seq_file *f, ulong mod_flags,
  */
 void __smgr_dbg_session_dump(struct seq_file *f)
 {
-	struct sess_db_info info;
+	struct sess_db_info *info;
 	struct pp_dsi dsi;
 	struct pp_si si;
 	char buf[128];
-	s32 ret, n;
+	s32 n;
 
-	memset(&info, 0, sizeof(info));
 	memset(&si, 0, sizeof(si));
 	memset(&dsi, 0, sizeof(dsi));
 
-	ret = smgr_session_info_get(dbg_sess_id, &info);
-	if (ret)
-		return;
-	ret = smgr_session_si_get(dbg_sess_id, &si);
-	if (ret)
-		return;
-	ret = smgr_session_dsi_get(dbg_sess_id, &dsi);
-	if (ret)
+	info = kzalloc(sizeof(*info), GFP_KERNEL);
+	if (!info)
 		return;
 
-	pr_buf(buf, sizeof(buf), n, "Session %u Info", info.sess_id);
+	if (smgr_session_info_get(dbg_sess_id, info))
+		goto done;
+	if (smgr_session_si_get(dbg_sess_id, &si))
+		goto done;
+	if (smgr_session_dsi_get(dbg_sess_id, &dsi))
+		goto done;
+
+	pr_buf(buf, sizeof(buf), n, "Session %u Info", info->sess_id);
 	seq_puts(f, "##############################\n");
 	seq_printf(f, "##  %-22s  ##\n", buf);
 	seq_puts(f, "##############################\n");
@@ -951,9 +1015,9 @@ void __smgr_dbg_session_dump(struct seq_file *f)
 	seq_printf(f, " %-20s = %s\n", "Active", BOOL2STR(dsi.active));
 	seq_printf(f, " %-20s = %s\n", "Stale", BOOL2STR(dsi.stale));
 	seq_printf(f, " %-20s = %s\n", "Type",
-		   smgr_is_sess_routed(&info) ? "Routed" : "Bridge");
+		   smgr_is_sess_routed(info) ? "Routed" : "Bridge");
 	seq_printf(f, " %-20s = %s\n", "Divert", BOOL2STR(dsi.divert));
-	__smgr_pr_session_flags(f, info.flags);
+	__smgr_pr_session_flags(f, info->flags);
 	seq_printf(f, " %-20s = %u - %s\n", "Recipe", si.recipe_idx,
 		   mod_rcp_to_str(si.recipe_idx));
 	seq_printf(f, " %-20s = %u - %s\n", "Color", si.color,
@@ -971,8 +1035,8 @@ void __smgr_dbg_session_dump(struct seq_file *f)
 
 	seq_puts(f, " Ingress Packet\n");
 	seq_puts(f, "================\n");
-	seq_printf(f, " %-20s = %u\n", "Port", info.in_port);
-	__smgr_pr_learn_pkt(f, &info.ingress);
+	seq_printf(f, " %-20s = %u\n", "Port", info->in_port);
+	__smgr_pr_pkt(f, &info->rx);
 	seq_puts(f, "\n");
 
 	seq_puts(f, " Egress Packet\n");
@@ -980,29 +1044,32 @@ void __smgr_dbg_session_dump(struct seq_file *f)
 	seq_printf(f, " %-20s = %u\n", "Port", si.eg_port);
 	seq_printf(f, " %-20s = %u\n", "Dest Q", si.dst_q);
 	seq_printf(f, " %-20s = %u\n", "Dynamic Dest Q", dsi.dst_q);
-	__smgr_pr_learn_pkt(f, &info.egress);
+	__smgr_pr_pkt(f, &info->tx);
 	seq_puts(f, "\n");
 
-	__smgr_pr_sess_mod(f, info.mod_flags, &si);
+	__smgr_pr_sess_mod(f, info->mod_flags, &si);
 	seq_puts(f, "\n");
 
 	seq_puts(f, " Hash\n");
 	seq_puts(f, "======\n");
-	seq_printf(f, " %-20s = %#x\n", "H1", info.hash.h1);
-	seq_printf(f, " %-20s = %#x\n", "H2", info.hash.h2);
-	seq_printf(f, " %-20s = %#x\n", "Signature", info.hash.sig);
+	seq_printf(f, " %-20s = %#x\n", "H1", info->hash.h1);
+	seq_printf(f, " %-20s = %#x\n", "H2", info->hash.h2);
+	seq_printf(f, " %-20s = %#x\n", "Signature", info->hash.sig);
 	seq_puts(f, "\n");
 
-	if (smgr_is_sess_mcast_dst(&info) || smgr_is_sess_mcast_grp(&info)) {
+	if (smgr_is_sess_mcast_dst(info) || smgr_is_sess_mcast_grp(info)) {
 		seq_puts(f, " Multicast\n");
 		seq_puts(f, "==========\n");
-		seq_printf(f, " %-20s = %#x\n", "Group-ID", info.mcast.grp_idx);
-		if (smgr_is_sess_mcast_dst(&info)) {
+		seq_printf(f, " %-20s = %#x\n", "Group-ID",
+			   info->mcast.grp_idx);
+		if (smgr_is_sess_mcast_dst(info)) {
 			seq_printf(f, " %-20s = %#x\n",
-				   "Dest-ID", info.mcast.dst_idx);
+				   "Dest-ID", info->mcast.dst_idx);
 		}
 		seq_puts(f, "\n");
 	}
+done:
+	kfree(info);
 }
 
 PP_DEFINE_DEBUGFS(session, __smgr_dbg_session_dump, __smgr_dbg_session_set);
@@ -1011,14 +1078,11 @@ void __smgr_dbg_stats_dump(struct seq_file *f)
 {
 	struct smgr_stats stats;
 	u32 n_sessions;
-	s32 ret;
 
-	ret = pp_max_sessions_get(&n_sessions);
-	if (ret)
+	if (pp_max_sessions_get(&n_sessions))
 		return;
 	memset(&stats, 0, sizeof(stats));
-	ret = pp_smgr_stats_get(&stats);
-	if (ret)
+	if (pp_smgr_stats_get(&stats))
 		return;
 
 	seq_puts(f, " +---------------------------------------------------------------------------------------+\n");
@@ -2181,7 +2245,7 @@ s32 __smgr_reass_stats_get(void *_stats, u32 num_stats, void *data)
 
 	stats = (struct reassembly_stats *)_stats;
 	for (cid = 0; cid < num_stats; cid++) {
-		ret = uc_reass_stats_get(cid, &stats[cid]);
+		ret = uc_reass_cpu_stats_get(cid, &stats[cid]);
 		if (unlikely(ret)) {
 			pr_err("failed to get reassembly uc cpu %u counters\n",
 			       cid);
@@ -2216,6 +2280,7 @@ s32 __smgr_reass_stats_show(char *buf, size_t sz, size_t *n, void *s, u32 num,
 {
 	struct reassembly_stats *stats, *it;
 	u32 cid;
+	u64 total;
 	char **str;
 	static const char *const cntrs_str[] = {
 		"rx_pkts",
@@ -2223,48 +2288,58 @@ s32 __smgr_reass_stats_show(char *buf, size_t sz, size_t *n, void *s, u32 num,
 		"reassembled",
 		"accelerated",
 		"diverted",
+		"early_diverted",
 		"matched",
 		"not_matched",
 		"cntxs_starv",
+		"cntxs_busy",
 		"cntx_overflow",
 		"timedout",
+		"timeout_err",
 		"frags_starv",
 		"duplicates",
-		"unsupported",
+		"unsupported_frag",
+		"unsupported_ext",
+		"unsupported_proto",
+		"unsupported_pmac",
+		"unsupported_pre_l2",
+		"ext_overflow",
 		"invalid_len",
 		"dropped",
-		"res",
+		"bm_null_buff",
 	};
 
 	pr_buf(buf, sz, *n, "\n");
 	pr_buf_cat(buf, sz, *n,
-		   "|=====================================================================|\n");
+		   "|=====================================================================================|\n");
 	pr_buf_cat(buf, sz, *n,
-		   "|              Reassembly UC Statistics                               |\n");
+		   "|                 Reassembly UC Statistics                                            |\n");
 	pr_buf_cat(buf, sz, *n,
-		   "|=====================================================================|\n");
+		   "|=====================================================================================|\n");
 	pr_buf_cat(buf, sz, *n,
-		   "| %-15s ", "Counter");
+		   "| %-18s ", "Counter");
 	for (cid = 0; cid < num; cid++)
 		pr_buf_cat(buf, sz, *n, "|  CPU%u      ", cid);
-	pr_buf_cat(buf, sz, *n, "|\n");
+	pr_buf_cat(buf, sz, *n, "|  Total     |\n");
 	pr_buf_cat(buf, sz, *n,
-		   "|-----------------+------------+------------+------------+------------|\n");
+		   "|--------------------+------------+------------+------------+------------+------------|\n");
 
 	cid = 0;
 	stats = (struct reassembly_stats *)s;
 	for_each_arr_entry(str, cntrs_str, ARRAY_SIZE(cntrs_str), cid++)
 	{
-		pr_buf_cat(buf, sz, *n, "| %-15s ", *str);
+		total = 0;
+		pr_buf_cat(buf, sz, *n, "| %-18s ", *str);
 		for_each_arr_entry(it, stats, num)
 		{
-			pr_buf_cat(buf, sz, *n, "| %10u ",
-				   *(((u32 *)it) + cid));
+			pr_buf_cat(buf, sz, *n, "| %10llu ",
+				   *(((u64 *)it) + cid));
+			total += *(((u64 *)it) + cid);
 		}
-		pr_buf_cat(buf, sz, *n, "|\n");
+		pr_buf_cat(buf, sz, *n, "| %10llu |\n", total);
 	}
 	pr_buf_cat(buf, sz, *n,
-		   "|---------------------------------------------------------------------|\n\n");
+		   "|-------------------------------------------------------------------------------------|\n\n");
 
 	return 0;
 }
@@ -2389,7 +2464,7 @@ void sess_update_set(char *cmd_buf, void *data)
 {
 	u8 *field;
 	char *tok, *ptr, *pval;
-	unsigned long res;
+	long res;
 	u32 id = 0;
 	u32 first_prop = 1;
 	struct pp_hw_si si = { 0 };
@@ -2415,8 +2490,8 @@ void sess_update_set(char *cmd_buf, void *data)
 		*pval = '\0';
 		pval++;
 
-		if (kstrtoul(pval, 0, &res)) {
-			pr_err("kstrtoul failed\n");
+		if (kstrtol(pval, 0, &res)) {
+			pr_err("kstrtol failed\n");
 			goto out;
 		}
 
@@ -2454,9 +2529,178 @@ void sess_update_help(struct seq_file *f)
 
 PP_DEFINE_DEBUGFS(sess_update, sess_update_help, sess_update_set);
 
+enum sess_mirroring_opts {
+	sess_mirroring_opt_enable = 1,
+	sess_mirroring_opt_id,
+	sess_mirroring_opt_q,
+	sess_mirroring_opt_gpid,
+	sess_mirroring_opt_ps,
+};
+
+static const match_table_t sess_mirroring_tokens = {
+	{ sess_mirroring_opt_enable, "en=%u" },
+	{ sess_mirroring_opt_id, "id=%u" },
+	{ sess_mirroring_opt_q, "q=%u" },
+	{ sess_mirroring_opt_gpid, "gpid=%u" },
+	{ sess_mirroring_opt_ps, "ps=%x" },
+};
+
+void sess_mirroring_set(char *cmd_buf, void *data)
+{
+	substring_t substr[MAX_OPT_ARGS];
+	enum sess_mirroring_opts opt;
+	char *tok;
+	s32 val;
+	s32 ret = 0;
+	struct pp_dsi dsi;
+	struct mcast_sess_mirroring_cmd cmd = { 0 };
+	u32 sess_id = 0;
+	struct pp_nf_info nf;
+	struct pp_port_cfg cfg;
+
+	cmd_buf = strim(cmd_buf);
+	/* iterate over user arguments */
+	while ((tok = strsep(&cmd_buf, " \t\n")) != NULL) {
+		if (!*tok)
+			continue;
+		opt = match_token(tok, sess_mirroring_tokens, substr);
+		switch (opt) {
+		case sess_mirroring_opt_enable:
+			if (match_int(&substr[0], &val))
+				goto opt_parse_err;
+			cmd.enable = (u32)val;
+		case sess_mirroring_opt_id:
+			if (match_int(&substr[0], &val))
+				goto opt_parse_err;
+			sess_id = (u32)val;
+			break;
+		case sess_mirroring_opt_q:
+			if (match_int(&substr[0], &val))
+				goto opt_parse_err;
+			cmd.q = (u16)val;
+			break;
+		case sess_mirroring_opt_gpid:
+			if (match_int(&substr[0], &val))
+				goto opt_parse_err;
+			cmd.gpid = (u16)val;
+			break;
+		case sess_mirroring_opt_ps:
+			if (match_int(&substr[0], &val))
+				goto opt_parse_err;
+			cmd.ps0 = (u16)val;
+			cmd.ps_valid = 1;
+		default:
+			pr_info("Error: Invalid option '%s'\n", tok);
+			return;
+		}
+	}
+
+	if (cmd.enable) {
+		if (mirroring_orig_q != U16_MAX) {
+			pr_info("Error: Session %u mirroring alrady in use\n",
+				mirroring_sess_id);
+			return;
+		}
+
+		/* Get DSI Q */
+		if (unlikely(smgr_session_dsi_get(sess_id, &dsi))) {
+			pr_err("couldn't get dsi for session %u", sess_id);
+			return;
+		}
+
+		cmd.orig_q = dsi.dst_q;
+		mirroring_orig_q = cmd.orig_q;
+		mirroring_sess_id = sess_id;
+
+		if (unlikely(pp_port_get(cmd.gpid, &cfg))) {
+			pr_err("pp_port_get eg_port err\n");
+			return;
+		}
+
+		cmd.eg_port_hr = cfg.tx.headroom_size;
+		cmd.eg_port_tr = cfg.tx.tailroom_size;
+		cmd.base_policy = cfg.tx.base_policy;
+		cmd.policies_map = cfg.tx.policies_map;
+		cmd.flags = 0;
+
+		if (cfg.tx.wr_desc)
+			cmd.flags |= BUFF_EX_FLAG_WR_DESC;
+		if (cfg.tx.prel2_en)
+			cmd.flags |= BUFF_EX_FLAG_PREL2_EN;
+
+		ret = uc_egr_mbox_cmd_send(UC_CMD_MCAST_SESS_MIRRORING, 0,
+					   (const void *)&cmd, sizeof(cmd),
+					   NULL, 0);
+		if (ret) {
+			pr_err("UC_CMD_MCAST_SESS_MIRRORING command failed\n");
+			return;
+		}
+
+		/* get the multicast nf info */
+		ret = pp_nf_get(PP_NF_MULTICAST, &nf);
+		if (ret) {
+			pr_err("failed to get the multicast nf info\n");
+			mirroring_orig_q = U16_MAX;
+			cmd.enable = 0;
+			uc_egr_mbox_cmd_send(UC_CMD_MCAST_SESS_MIRRORING, 0,
+					     (const void *)&cmd, sizeof(cmd),
+					     NULL, 0);
+			mirroring_sess_id = U16_MAX;
+			return;
+		}
+
+		ret = pp_session_dst_queue_update(sess_id, nf.q);
+		if (ret) {
+			pr_err("failed to set dst queue\n");
+			mirroring_orig_q = U16_MAX;
+			cmd.enable = 0;
+			uc_egr_mbox_cmd_send(UC_CMD_MCAST_SESS_MIRRORING, 0,
+					     (const void *)&cmd, sizeof(cmd),
+					     NULL, 0);
+			mirroring_sess_id = U16_MAX;
+			return;
+		}
+	} else {
+		ret = chk_session_dsi_q_update(mirroring_sess_id,
+					       mirroring_orig_q);
+		if (unlikely(ret)) {
+			pr_err("failed to update session %u dest queue to %u\n",
+			       mirroring_sess_id, mirroring_orig_q);
+			return;
+		}
+
+		mirroring_orig_q = U16_MAX;
+
+		ret = uc_egr_mbox_cmd_send(UC_CMD_MCAST_SESS_MIRRORING, 0,
+					   (const void *)&cmd, sizeof(cmd),
+					   NULL, 0);
+		if (ret) {
+			pr_err("UC_CMD_MCAST_SESS_MIRRORING command failed\n");
+			return;
+		}
+
+		mirroring_sess_id = U16_MAX;
+	}
+
+	return;
+
+opt_parse_err:
+	pr_err("Failed to parse %s value\n", tok);
+}
+
+void sess_mirroring_help(struct seq_file *f)
+{
+	seq_puts(f, "Enable:\n");
+	seq_puts(f, "echo en=1 id=[sess_id] q=[new_dst_q] gpid=[new_gpid] > sess_mirroring\n");
+	seq_puts(f, "Disable:\n");
+	seq_puts(f, "echo en=0 > sess_mirroring\n");
+}
+
+PP_DEFINE_DEBUGFS(sess_mirroring, sess_mirroring_help, sess_mirroring_set);
+
 static struct debugfs_file debugfs_files[] = {
 	{ "sessions", &PP_DEBUGFS_FOPS(sessions) },
-	{ "inact_sessions", &PP_DEBUGFS_FOPS(inact_sess_dump) },
+	{ "inact_sessions", &PP_DEBUGFS_FOPS(inact_sessions) },
 	{ "xsession", &PP_DEBUGFS_FOPS(session) },
 	{ "xsi", &PP_DEBUGFS_FOPS(session_si) },
 	{ "exception_xsi", &PP_DEBUGFS_FOPS(exception_session_si) },
@@ -2474,6 +2718,7 @@ static struct debugfs_file debugfs_files[] = {
 	{ "tdox_en", &PP_DEBUGFS_FOPS(tdox_en_fops) },
 	{ "compare_last_fv", &PP_DEBUGFS_FOPS(session_compare_last_fv) },
 	{ "sess_update", &PP_DEBUGFS_FOPS(sess_update) },
+	{ "sess_mirroring", &PP_DEBUGFS_FOPS(sess_mirroring) },
 };
 
 static struct debugfs_file reassembly_files[] = {
@@ -2571,40 +2816,53 @@ static void __smgr_dbg_pkt_stats_show(struct seq_file *f)
 {
 	struct mcast_stats stats[UC_CPUS_MAX];
 	u32 i;
-	u32 total_rx = 0;
-	u32 total_tx = 0;
-	u32 total_drp = 0;
+	u64 total_rx = 0;
+	u64 total_tx = 0;
+	u64 total_drp = 0;
+	u64 total_mirror_tx = 0;
+	u64 total_mirror_drp = 0;
 
 	seq_puts(f, "\n");
-	seq_puts(f, " +----------------------------------+\n");
-	seq_puts(f, " |           MCAST STATS            |\n");
-	seq_puts(f, " +----------------------------------+\n");
-	seq_puts(f, " |  CPU ID  |  COUNTER  |   VALUE   |\n");
-	seq_puts(f, " +----------+-----------+-----------+\n");
+	seq_puts(f, " +--------------------------------------------+\n");
+	seq_puts(f, " |                MCAST STATS                 |\n");
+	seq_puts(f, " +--------------------------------------------+\n");
+	seq_puts(f, " |  CPU ID  |  COUNTER  |        VALUE        |\n");
+	seq_puts(f, " +----------+-----------+---------------------+\n");
 
 	for (i = 0; i < UC_CPUS_MAX; i++) {
 		if (!uc_is_cpu_active(UC_IS_EGR, i))
 			continue;
 
-		if (smgr_mcast_uc_cpu_stats_get(i, &stats[i])) {
+		if (uc_mcast_cpu_stats_get(i, &stats[i])) {
 			seq_puts(f, "failed to get mcast counters\n");
 			return;
 		}
-		seq_printf(f, " | %-8u | %-9s | %-9u |\n", i, "RX",
+		seq_printf(f, " | %-8u | %-9s | %-19llu |\n", i, "RX",
 			   stats[i].rx_pkt);
-		seq_printf(f, " | %-8u | %-9s | %-9u |\n", i, "TX",
+		seq_printf(f, " | %-8u | %-9s | %-19llu |\n", i, "TX",
 			   stats[i].tx_pkt);
-		seq_printf(f, " | %-8u | %-9s | %-9u |\n", i, "DROP",
+		seq_printf(f, " | %-8u | %-9s | %-19llu |\n", i, "DROP",
 			   stats[i].drop_pkt);
-		seq_puts(f, " +----------+-----------+-----------+\n");
+		seq_printf(f, " | %-8u | %-9s | %-19llu |\n", i, "MIRROR TX",
+			   stats[i].mirror_tx_pkt);
+		seq_printf(f, " | %-8u | %-9s | %-19llu |\n", i, "MIRROR DROP",
+			   stats[i].mirror_drop_pkt);
+		seq_puts(f, " +----------+-----------+---------------------+\n");
 		total_rx += stats[i].rx_pkt;
 		total_tx += stats[i].tx_pkt;
 		total_drp += stats[i].drop_pkt;
+		total_mirror_tx += stats[i].mirror_tx_pkt;
+		total_mirror_drp += stats[i].mirror_drop_pkt;
 	}
-	seq_printf(f, " | %-8s | %-9s | %-9u |\n", "TOTAL", "RX", total_rx);
-	seq_printf(f, " | %-8s | %-9s | %-9u |\n", "TOTAL", "TX", total_tx);
-	seq_printf(f, " | %-8s | %-9s | %-9u |\n", "TOTAL", "DROP", total_drp);
-	seq_puts(f, " +----------+-----------+-----------+\n");
+	seq_printf(f, " | %-8s | %-9s | %-19llu |\n", "TOTAL", "RX", total_rx);
+	seq_printf(f, " | %-8s | %-9s | %-19llu |\n", "TOTAL", "TX", total_tx);
+	seq_printf(f, " | %-8s | %-9s | %-19llu |\n", "TOTAL", "DROP",
+		   total_drp);
+	seq_printf(f, " | %-8s | %-9s | %-19llu |\n", "TOTAL", "MIRROR TX",
+		   total_mirror_tx);
+	seq_printf(f, " | %-8s | %-9s | %-19llu |\n", "TOTAL", "MIRROR DROP",
+		   total_mirror_drp);
+	seq_puts(f, " +----------+-----------+---------------------+\n");
 	seq_puts(f, "\n");
 }
 

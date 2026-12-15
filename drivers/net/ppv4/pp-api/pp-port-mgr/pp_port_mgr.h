@@ -32,6 +32,12 @@ struct pp_pmgr_init_param {
 #define PMGR_HIF_DFLT_DP_IDX 0
 
 /**
+ * @define host interface number 1 is statically assigned to
+ *         protected dp
+ */
+#define PMGR_HIF_PROTECTED_DP_IDX 1
+
+/**
  * @struct module statistics (for debug)
  */
 struct pmgr_stats {

@@ -3,7 +3,7 @@
  * Description: Packet Processor RX-DMA Driver
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018-2019 Intel Corporation
+ * Copyright (C) 2018-2020 Intel Corporation
  */
 #include <linux/kernel.h>
 #include <linux/types.h>
@@ -70,6 +70,39 @@ static bool __rx_dma_validate_pool_sort(struct pp_rx_dma_init_params *cfg)
 	return true;
 }
 
+void rx_dma_global_config_get(struct rx_dma_global_cfg *cfg)
+{
+	u32 reg_val = PP_REG_RD32(PP_RX_DMA_CFG_REG);
+
+	cfg->ddr_align = FIELD_GET(PP_RX_DMA_CFG_DDR_ALIGN_EN_MSK, reg_val);
+	cfg->wnp_disable = FIELD_GET(PP_RX_DMA_CFG_WNP_DIS_MSK, reg_val);
+	cfg->buffer_exchange = FIELD_GET(
+		PP_RX_DMA_CFG_BUFFER_EXCHANGE_POLICIES_IDENTICAL_I_MSK,
+		reg_val);
+	cfg->max_burst = FIELD_GET(PP_RX_DMA_CFG_MAX_BURST_MSK, reg_val);
+	cfg->max_npend =
+		FIELD_GET(PP_RX_DMA_CFG_MAX_NPENDINGTRANS_MSK, reg_val);
+}
+
+void rx_dma_global_config_set(struct rx_dma_global_cfg *cfg)
+{
+	u32 reg_val = PP_REG_RD32(PP_RX_DMA_CFG_REG);
+
+	reg_val = PP_FIELD_MOD(PP_RX_DMA_CFG_DDR_ALIGN_EN_MSK, !!cfg->ddr_align,
+			       reg_val);
+	reg_val = PP_FIELD_MOD(PP_RX_DMA_CFG_WNP_DIS_MSK, !!cfg->wnp_disable,
+			       reg_val);
+	reg_val = PP_FIELD_MOD(
+		PP_RX_DMA_CFG_BUFFER_EXCHANGE_POLICIES_IDENTICAL_I_MSK,
+		!!cfg->buffer_exchange, reg_val);
+	reg_val = PP_FIELD_MOD(PP_RX_DMA_CFG_MAX_BURST_MSK, cfg->max_burst,
+			       reg_val);
+	reg_val = PP_FIELD_MOD(PP_RX_DMA_CFG_MAX_NPENDINGTRANS_MSK,
+			       cfg->max_npend, reg_val);
+
+	PP_REG_WR32(PP_RX_DMA_CFG_REG, reg_val);
+}
+
 static s32 __rx_dma_config_set(struct pp_rx_dma_init_params *cfg)
 {
 	s32 ret = 0;
@@ -128,7 +161,7 @@ static s32 __rx_dma_config_set(struct pp_rx_dma_init_params *cfg)
 
 	/* Configure DMA alignment and burst size */
 	reg_val = PP_REG_RD32(PP_RX_DMA_CFG_REG);
-	reg_val = PP_FIELD_MOD(PP_RX_DMA_CFG_DDR_ALIGN_EN_MSK, 0, reg_val);
+	reg_val = PP_FIELD_MOD(PP_RX_DMA_CFG_DDR_ALIGN_EN_MSK, 1, reg_val);
 	reg_val = PP_FIELD_MOD(PP_RX_DMA_CFG_MAX_BURST_MSK,
 			       RX_DMA_CFG_MAX_BURST, reg_val);
 	PP_REG_WR32(PP_RX_DMA_CFG_REG, reg_val);

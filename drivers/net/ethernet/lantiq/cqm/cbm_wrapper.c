@@ -25,10 +25,10 @@ s32 cbm_enable_backpressure(s32 port_id, bool flag)
 }
 EXPORT_SYMBOL(cbm_enable_backpressure);
 
-s32 cbm_get_mtu_size(u32 *mtu_size)
+s32 cbm_get_mtu_size(struct cbm_mtu *mtu)
 {
 	if (g_cbm_ops && g_cbm_ops->cbm_get_mtu_size)
-		return g_cbm_ops->cbm_get_mtu_size(mtu_size);
+		return g_cbm_ops->cbm_get_mtu_size(mtu);
 	else
 		return CBM_FAILURE;
 }
@@ -56,6 +56,13 @@ s32 cbm_queue_map_set(int cbm_inst, s32 queue_id,
 		return CBM_FAILURE;
 }
 EXPORT_SYMBOL(cbm_queue_map_set);
+
+void cbm_queue_map_buf_free(cbm_queue_map_entry_t *entries)
+{
+	if (g_cbm_ops && g_cbm_ops->cbm_queue_map_buf_free)
+		g_cbm_ops->cbm_queue_map_buf_free(entries);
+}
+EXPORT_SYMBOL(cbm_queue_map_buf_free);
 
 s32 cqm_qid2ep_map_set(int qid, int port)
 {
@@ -139,15 +146,6 @@ void *cbm_buffer_alloc(u32 pid, u32 flag, u32 size)
 }
 EXPORT_SYMBOL(cbm_buffer_alloc);
 
-void *cqm_buffer_alloc_by_policy(u32 pid, u32 flag, u32 policy)
-{
-	if (g_cbm_ops && g_cbm_ops->cqm_buffer_alloc_by_policy)
-		return g_cbm_ops->cqm_buffer_alloc_by_policy(pid, flag, policy);
-	else
-		return NULL;
-}
-EXPORT_SYMBOL(cqm_buffer_alloc_by_policy);
-
 int cqm_buffer_free_by_policy(struct cqm_bm_free *free_info)
 {
 	if (g_cbm_ops->cqm_buffer_free_by_policy)
@@ -184,6 +182,7 @@ int cbm_buffer_free(u32 pid, void *v_buf, u32 flag)
 }
 EXPORT_SYMBOL(cbm_buffer_free);
 
+#ifdef CONFIG_GRX500_CBM
 inline int check_ptr_validation(u32 buf)
 {
 	if (g_cbm_ops && g_cbm_ops->check_ptr_validation)
@@ -191,6 +190,15 @@ inline int check_ptr_validation(u32 buf)
 	else
 		return CBM_FAILURE;
 }
+#else
+inline int check_ptr_validation(void *buf)
+{
+	if (g_cbm_ops && g_cbm_ops->check_ptr_validation)
+		return g_cbm_ops->check_ptr_validation(buf);
+	else
+		return CBM_FAILURE;
+}
+#endif
 EXPORT_SYMBOL(check_ptr_validation);
 
 s32 cbm_cpu_pkt_tx(struct sk_buff *skb, struct cbm_tx_data *data, u32 flags)
@@ -256,11 +264,11 @@ s32 cbm_dp_enable(struct module *owner, u32 dp_port,
 }
 EXPORT_SYMBOL(cbm_dp_enable);
 
-s32 cqm_qos_queue_flush(int cqm_inst, int cqm_drop_port, int qid)
+s32 cqm_qos_queue_flush(int cqm_inst, int cqm_drop_port, int qid, int nodeid)
 {
 	if (g_cbm_ops && g_cbm_ops->cqm_qos_queue_flush)
 		return g_cbm_ops->cqm_qos_queue_flush(cqm_inst, cqm_drop_port,
-						      qid);
+						      qid, nodeid);
 	else
 		return CBM_FAILURE;
 }
@@ -366,49 +374,6 @@ s32 cbm_enqueue_port_overhead_get(s32 port_id, int8_t *ovh)
 }
 EXPORT_SYMBOL(cbm_enqueue_port_overhead_get);
 
-s32 cbm_enqueue_port_thresh_get(s32 cbm_port_id,
-				cbm_port_thresh_t *thresh, u32 flags)
-{
-	if (g_cbm_ops && g_cbm_ops->cbm_enqueue_port_thresh_get)
-		return g_cbm_ops->cbm_enqueue_port_thresh_get(cbm_port_id,
-							      thresh, flags);
-	else
-		return CBM_FAILURE;
-}
-EXPORT_SYMBOL(cbm_enqueue_port_thresh_get);
-
-s32 cbm_enqueue_port_thresh_set(s32 cbm_port_id,
-				cbm_port_thresh_t *thresh, u32 flags)
-{
-	if (g_cbm_ops && g_cbm_ops->cbm_enqueue_port_thresh_set)
-		return g_cbm_ops->cbm_enqueue_port_thresh_set(cbm_port_id,
-							      thresh, flags);
-	else
-		return CBM_FAILURE;
-}
-EXPORT_SYMBOL(cbm_enqueue_port_thresh_set);
-
-s32 cbm_dequeue_cpu_port_stats_get(s32 cbm_port_id, u32 *deq_ctr, u32 flags)
-{
-	if (g_cbm_ops && g_cbm_ops->cbm_dequeue_cpu_port_stats_get)
-		return g_cbm_ops->cbm_dequeue_cpu_port_stats_get(
-			cbm_port_id, deq_ctr, flags);
-	else
-		return CBM_FAILURE;
-}
-EXPORT_SYMBOL(cbm_dequeue_cpu_port_stats_get);
-
-s32 cbm_enqueue_cpu_port_stats_get(s32 cbm_port_id, u32 *occupancy_ctr,
-				   u32 *enq_ctr, u32 flags)
-{
-	if (g_cbm_ops && g_cbm_ops->cbm_enqueue_cpu_port_stats_get)
-		return g_cbm_ops->cbm_enqueue_cpu_port_stats_get(
-			cbm_port_id, occupancy_ctr, enq_ctr, flags);
-	else
-		return CBM_FAILURE;
-}
-EXPORT_SYMBOL(cbm_enqueue_cpu_port_stats_get);
-
 s32 cbm_dequeue_dma_port_stats_get(s32 cbm_port_id, u32 *deq_ctr, u32 flags)
 {
 	if (g_cbm_ops && g_cbm_ops->cbm_dequeue_dma_port_stats_get)
@@ -444,13 +409,22 @@ s32 cbm_dp_port_dealloc(struct module *owner, u32 dev_port, s32 cbm_port_id,
 }
 EXPORT_SYMBOL(cbm_dp_port_dealloc);
 
-void set_lookup_qid_via_index(u32 index, u32 qid)
+void set_lookup_qid_via_index(struct cbm_lookup *info)
 {
 	if (g_cbm_ops && g_cbm_ops->set_lookup_qid_via_index)
-		g_cbm_ops->set_lookup_qid_via_index(index, qid);
+		g_cbm_ops->set_lookup_qid_via_index(info);
 }
 EXPORT_SYMBOL(set_lookup_qid_via_index);
 
+#if !IS_ENABLED(CONFIG_GRX500_CBM)
+uint8_t get_lookup_qid_via_index(struct cbm_lookup *info)
+{
+	if (g_cbm_ops && g_cbm_ops->get_lookup_qid_via_index)
+		return g_cbm_ops->get_lookup_qid_via_index(info);
+	else
+		return 0;
+}
+#else
 uint8_t get_lookup_qid_via_index(u32 index)
 {
 	if (g_cbm_ops && g_cbm_ops->get_lookup_qid_via_index)
@@ -458,7 +432,22 @@ uint8_t get_lookup_qid_via_index(u32 index)
 	else
 		return 0;
 }
+#endif
 EXPORT_SYMBOL(get_lookup_qid_via_index);
+
+void cqm_map_to_drop_q(struct cbm_lookup_entry *lu_info)
+{
+	if (g_cbm_ops && g_cbm_ops->cqm_map_to_drop_q)
+		g_cbm_ops->cqm_map_to_drop_q(lu_info);
+}
+EXPORT_SYMBOL(cqm_map_to_drop_q);
+
+void cqm_restore_orig_q(const struct cbm_lookup_entry *lu)
+{
+	if (g_cbm_ops && g_cbm_ops->cqm_restore_orig_q)
+		g_cbm_ops->cqm_restore_orig_q(lu);
+}
+EXPORT_SYMBOL(cqm_restore_orig_q);
 
 int cbm_q_thres_get(u32 *length)
 {
@@ -477,42 +466,6 @@ int cbm_q_thres_set(u32 length)
 		return CBM_FAILURE;
 }
 EXPORT_SYMBOL(cbm_q_thres_set);
-
-s32 cbm_enqueue_mgr_ctrl_get(cbm_eqm_ctrl_t *ctrl, u32 flags)
-{
-	if (g_cbm_ops && g_cbm_ops->cbm_enqueue_mgr_ctrl_get)
-		return g_cbm_ops->cbm_enqueue_mgr_ctrl_get(ctrl, flags);
-	else
-		return CBM_FAILURE;
-}
-EXPORT_SYMBOL(cbm_enqueue_mgr_ctrl_get);
-
-s32 cbm_enqueue_mgr_ctrl_set(cbm_eqm_ctrl_t *ctrl, u32 flags)
-{
-	if (g_cbm_ops && g_cbm_ops->cbm_enqueue_mgr_ctrl_set)
-		return g_cbm_ops->cbm_enqueue_mgr_ctrl_set(ctrl, flags);
-	else
-		return CBM_FAILURE;
-}
-EXPORT_SYMBOL(cbm_enqueue_mgr_ctrl_set);
-
-s32 cbm_dequeue_mgr_ctrl_get(cbm_dqm_ctrl_t *ctrl, u32 flags)
-{
-	if (g_cbm_ops && g_cbm_ops->cbm_dequeue_mgr_ctrl_get)
-		return g_cbm_ops->cbm_dequeue_mgr_ctrl_get(ctrl, flags);
-	else
-		return CBM_FAILURE;
-}
-EXPORT_SYMBOL(cbm_dequeue_mgr_ctrl_get);
-
-s32 cbm_dequeue_mgr_ctrl_set(cbm_dqm_ctrl_t *ctrl, u32 flags)
-{
-	if (g_cbm_ops && g_cbm_ops->cbm_dequeue_mgr_ctrl_set)
-		return g_cbm_ops->cbm_dequeue_mgr_ctrl_set(ctrl, flags);
-	else
-		return CBM_FAILURE;
-}
-EXPORT_SYMBOL(cbm_dequeue_mgr_ctrl_set);
 
 s32 cbm_igp_delay_set(s32 cbm_port_id, s32 delay)
 {
@@ -629,6 +582,15 @@ s32 pon_deq_cntr_get(int port, u32 *count)
 		return CBM_FAILURE;
 }
 EXPORT_SYMBOL(pon_deq_cntr_get);
+
+int cbm_dp_get_dc_config(struct cbm_dc_res *res, int flag)
+{
+	if (g_cbm_ops && g_cbm_ops->cbm_dp_get_dc_config)
+		return g_cbm_ops->cbm_dp_get_dc_config(res, flag);
+	else
+		return CBM_FAILURE;
+}
+EXPORT_SYMBOL(cbm_dp_get_dc_config);
 
 void register_cbm(const struct cbm_ops *cbm_cb)
 {

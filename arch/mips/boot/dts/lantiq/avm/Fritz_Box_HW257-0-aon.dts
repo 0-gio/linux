@@ -1,6 +1,6 @@
 /dts-v1/;
-#include "hw257.dtsi"
-#include "unodue-aon.dtsi"
+#include "hw257-0.dtsi"
+#include "prx_aon_hgu.dtsi"
 
 / {
 	avm-hw-revision {

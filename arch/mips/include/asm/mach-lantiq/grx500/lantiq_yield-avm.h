@@ -109,5 +109,6 @@ extern void avm_yield_setup(void);
 
 extern int yield_hw_to_virtirq(int hwirq);
 
-#endif /* CONFIG_AVM_ENHANCED */
-#endif /* __lantiq_yield_avm_h__ */
+#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+
+#endif /*--- #ifndef __lantiq_yield_avm_h__ ---*/

@@ -51,7 +51,7 @@ const char __section(.appended_dtb) __appended_dtb[0x100000];
 #if defined(CONFIG_AVM_ENHANCED)
 #include <asm/avm_enh/avm_enh.h>
 #include <asm/dsp.h>
-#endif
+#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 struct cpuinfo_mips cpu_data[NR_CPUS] __read_mostly;
 
@@ -887,6 +887,8 @@ static void __init arch_mem_init(char **cmdline_p)
 #else
 	dma_contiguous_reserve(PFN_PHYS(max_low_pfn));
 #endif
+
+	avm_mtdram_mem_reserve();
 
 	/* Tell bootmem about cma reserved memblock section */
 	for_each_memblock(reserved, reg)

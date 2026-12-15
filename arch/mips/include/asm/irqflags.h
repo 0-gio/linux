@@ -19,10 +19,10 @@
 #include <asm/hazards.h>
 
 #if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
-#include <avm/profile/profile.h>
+#include <linux/avm_profile.h>
 
 #define  _local_RET_IP_	((unsigned long)__builtin_return_address(0))
-#endif
+#endif/*--- #if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)  ---*/
 
 #if defined(CONFIG_CPU_MIPSR2) || defined (CONFIG_CPU_MIPSR6)
 
@@ -74,7 +74,7 @@ static inline void arch_local_irq_disable(void)
 #if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
 	arch_local_irq_save();
 	return;
-#endif
+#endif/*--- #if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS) ---*/
 	__asm__ __volatile__(
 	"	.set	push						\n"
 	"	.set	noat						\n"
@@ -94,7 +94,7 @@ static inline void arch_local_irq_restore(unsigned long flags)
 					  0x1,		 /* old-disable-status */
 					  !(flags & 0x1) /* new-disable-status */);
 here:
-#endif
+#endif/*--- #if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS) ---*/
 
 	__asm__ __volatile__(
 	"	.set	push						\n"
@@ -155,7 +155,7 @@ static inline void arch_local_irq_enable(void)
 					  !(flags & 1), /* old-disable-status */
 					  0x0		/* new-disable-status */);
 here:
-#endif
+#endif/*--- #if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS) ---*/
 	__asm__ __volatile__(
 	"	.set	push						\n"
 	"	.set	reorder						\n"

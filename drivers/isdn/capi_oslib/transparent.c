@@ -68,82 +68,114 @@ static void (*CAP_DataInd)(const unsigned char *buf, int len);
  */
 static void Flush(struct socket *sock)
 {
-	struct kvec vec;
-	struct msghdr msg;
-	int len;
+	struct msghdr		msg;
+	struct iovec		iov;
+	int			len;
+	mm_segment_t		oldfs;
+
 
 	if (sock->sk == NULL)
 		return;
 
-	do {
-		char Buffer[128];
+	len = 1;
 
-		len = sizeof(Buffer);
-		vec.iov_base = Buffer;
-		vec.iov_len  = len;
+	while (len > 0) {
+		char		Buffer[128];
 
 		msg.msg_name     = 0;
 		msg.msg_namelen  = 0;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+		msg.msg_iov	 = &iov;
+		msg.msg_iovlen   = 1;
+		msg.msg_iov->iov_base = &Buffer[0];
+		msg.msg_iov->iov_len  = (__kernel_size_t)128;
+#else
+		iov.iov_base = &Buffer[0];
+		iov.iov_len  = (__kernel_size_t)128;
+		iov_iter_init(&msg.msg_iter, READ, &iov, 1, iov.iov_len);
+#endif
 		msg.msg_control  = NULL;
 		msg.msg_controllen = 0;
 		msg.msg_flags    = MSG_DONTWAIT;
 
-		len = kernel_recvmsg(sock, &msg,
-				     &vec, 1, len, MSG_DONTWAIT);
-	} while (len > 0);
+		oldfs = get_fs();
+		set_fs(KERNEL_DS);
+		len = sock_recvmsg(sock, &msg, MSG_DONTWAIT);
+		set_fs(oldfs);
+	}
 }
 
 /**
  */
 static void Read(struct socket *sock, unsigned char *buffer, unsigned int *length, int wait)
 {
-	struct kvec vec;
-	struct msghdr msg;
+	struct msghdr		msg;
+	struct iovec		iov;
+	mm_segment_t		oldfs;
+
 
 	if (sock->sk == NULL) {
 		*length = 0;
 		return;
 	}
-	vec.iov_base = (void *)buffer;
-	vec.iov_len = *length;
 
+	iov.iov_base = (void *)buffer;
+	iov.iov_len = *length;
 	msg.msg_name     = 0;
 	msg.msg_namelen  = 0;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+	msg.msg_iov	 = &iov;
+	msg.msg_iovlen   = 1;
+#else
+	iov_iter_init(&msg.msg_iter, READ, &iov, 1, iov.iov_len);
+#endif
 	msg.msg_control  = NULL;
 	msg.msg_controllen = 0;
 	msg.msg_flags    = MSG_DONTWAIT;
 
-	*length = kernel_recvmsg(sock, &msg,
-				 &vec, 1, *length, wait ? 0 : MSG_DONTWAIT);
+	oldfs = get_fs();
+	set_fs(KERNEL_DS);
+	*length = sock_recvmsg(sock, &msg, wait ? 0 : MSG_DONTWAIT);
+	set_fs(oldfs);
 }
 
 /**
  */
 static unsigned int Write(struct socket *sock, unsigned char *buffer, unsigned int length, int wait)
 {
-	struct msghdr msg;
-	struct kvec vec;
+	struct msghdr		msg;
+	struct iovec		iov;
+	mm_segment_t oldfs;
 
 	if (sock->sk == NULL) {
 		return 0;
 	}
-	vec.iov_base = (void *)buffer;
-	vec.iov_len = length;
+
+	iov.iov_base = (void *)buffer;
+	iov.iov_len = length;
 
 	msg.msg_name = NULL;
 	msg.msg_namelen = 0;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+	msg.msg_iov = &iov;
+	msg.msg_iovlen = 1;
+#else
+	iov_iter_init(&msg.msg_iter, WRITE, &iov, 1, iov.iov_len);
+#endif
 	msg.msg_control = NULL;
 	msg.msg_controllen = 0;
 	msg.msg_flags    = wait ? 0 : MSG_DONTWAIT;
 
-	length = kernel_sendmsg(sock, &msg, &vec, 1, length);
+	oldfs = get_fs(); set_fs(KERNEL_DS);
+	length = sock_sendmsg(sock, &msg);
+	set_fs(oldfs);
 	return length;
 }
 
 /**
  * may block while connecting...
  */
-int E1Tx_Transparent(void *unused __attribute__((unused)))
+static int E1Tx_Transparent(void *unused __attribute__((unused)))
 {
 
 	int len;

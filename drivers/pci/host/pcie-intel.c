@@ -64,6 +64,15 @@
 #define PCIE_LCTLSTS_LINK_BMS BIT(30)
 #define PCIE_LCTLSTS_LINK_ABS BIT(31)
 
+/* PCIe 2.0 specific stuff */
+#define PCIE_DCAP2 0x94
+
+#define PCIE_DCTLSTS2 0x98
+
+#define PCIE_CPL_TIMEOUT_RANGE 0x0000000F
+#define PCIE_CPL_TIMEOUT_RANGE_S 0
+#define PCIE_CPL_TIMEOUT_DIS 0x00000010 /* Root Port optional */
+
 #define PCIE_LCTLSTS2 0xA0
 
 #define PCIE_LCTLSTS2_TGT_LINK_SPEED GENMASK(3, 0)
@@ -337,11 +346,6 @@ struct msi_irq {
 };
 #endif /* CONFIG_PCIE_INTEL_MSI_PIC */
 
-struct dbg_irq {
-	u32 irq_mask;
-	u64 ts;
-};
-
 struct intel_pcie_port {
 	int id; /* Physical RC Index */
 	struct list_head list;
@@ -390,9 +394,6 @@ struct intel_pcie_port {
 	struct phy *phy;
 	struct list_head resources;
 	u8 root_bus_nr;
-	struct dbg_irq last_irq[64];
-	u8 dbg_curr_irq;
-	u64 dbg_all_irq;
 };
 
 static LIST_HEAD(intel_pcie_list);
@@ -1045,14 +1046,32 @@ static void intel_pcie_upconfig_setup(struct intel_pcie_port *lpp)
 	pcie_rc_cfg_wr(lpp, reg, PCIE_IOP_CTRL);
 }
 
+#ifdef CONFIG_USE_WAVE600_2_EMULATOR
+static void intel_pcie_cpl_timeout_disable(struct intel_pcie_port *lpp)
+{
+	if (lpp->max_speed >= PCIE_LINK_SPEED_GEN2) {
+		u32 reg;
+
+		reg = pcie_rc_cfg_rd(lpp, PCIE_DCTLSTS2);
+		reg |= PCIE_CPL_TIMEOUT_DIS;
+		pcie_rc_cfg_wr(lpp, reg, PCIE_DCTLSTS2);
+	}
+}
+#endif
+
 static void intel_pcie_rc_setup(struct intel_pcie_port *lpp)
 {
 	intel_pcie_ltssm_disable(lpp);
 	intel_pcie_link_setup(lpp);
+#ifdef CONFIG_USE_WAVE600_2_EMULATOR
+	intel_pcie_cpl_timeout_disable(lpp);
+#endif
+
 	if (lpp->max_speed >= PCIE_LINK_SPEED_GEN3) {
 		intel_pcie_rc_mode_setup(lpp);
 		intel_pcie_lane_and_width_setup(lpp);
 	}
+
 	intel_pcie_upconfig_setup(lpp);
 	intel_pcie_bridge_class_code_setup(lpp);
 	intel_pcie_max_speed_setup(lpp);
@@ -1543,14 +1562,8 @@ static irqreturn_t intel_pcie_core_isr(int irq, void *arg)
 	u32 reg;
 	struct intel_pcie_port *lpp = arg;
 	struct device *dev = lpp->dev;
-	struct dbg_irq *dbg = &lpp->last_irq[lpp->dbg_all_irq & 0x3f];
 
-	lpp->dbg_curr_irq++;
 	reg = pcie_app_rd(lpp, PCIE_IRNCR);
-
-	dbg->ts = ktime_get_boot_ns();
-	dbg->irq_mask = reg;
-	lpp->dbg_all_irq++;
 
 	if (reg & PCIE_IRN_AER_REPORT)
 		dev_dbg(dev, "AER interrupt received\n");
@@ -1865,33 +1878,6 @@ static int intel_pcie_host_setup(struct intel_pcie_port *lpp)
 
 	return intel_pcie_setup_irq(lpp);
 }
-
-void dbg_pcie_irq_status(struct device *dev)
-{
-	int i, curr;
-	struct intel_pcie_port *lpp = dev_get_drvdata(dev);
-	unsigned long rem_nsec;
-	u64 ts;
-
-	i = pcie_app_rd(lpp, PCIE_IRNEN);
-	pr_err("PCIe(%d) active interrupts bitmask: 0x%x\n", lpp->id, i);
-	pr_err("PCIe(%d) total interrupts received: %llu\n", lpp->id,
-	       lpp->dbg_all_irq);
-	i = pcie_app_rd(lpp, PCIE_IRNCR);
-	pr_err("PCIe(%d) pending interrupts bitmask: 0x%x\n", lpp->id, i);
-	curr = (lpp->dbg_curr_irq - 1) & 63;
-	if (lpp->dbg_all_irq)
-		pr_err("(id)[last+i]:  [timestamp]\tirq_mask\n");
-	for(i=0;i<64 && i<lpp->dbg_all_irq;i++) {
-		ts = lpp->last_irq[curr].ts;
-		rem_nsec = do_div(ts, 1000000000);
-		pr_err("(%d) [%d]: ts[%5lu.%06lu]\t0x%x\n", lpp->id, i+1,
-		       (unsigned long)ts, rem_nsec,
-		       lpp->last_irq[curr].irq_mask);
-		curr = (curr - 1) & 63;
-	}
-}
-EXPORT_SYMBOL(dbg_pcie_irq_status);
 
 static ssize_t
 pcie_link_status_show(struct device *dev, struct device_attribute *attr,

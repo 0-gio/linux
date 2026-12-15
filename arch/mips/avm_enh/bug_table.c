@@ -31,9 +31,9 @@ extern unsigned long __stop___bug_debug_table;
 #if defined(DEBUG_BUGINFO)
 #define DBG_TRC(args...) pr_info(args)
 unsigned int kernel_buglist;
-#else
+#else /*--- #if defined(DEBUG_BUGINFO) ---*/
 #define DBG_TRC(args...) no_printk(args)
-#endif
+#endif /*--- #else ---*/ /*--- #if defined(DEBUG_BUGINFO) ---*/
 
 #define MAX_BUG_TABLES 40
 struct bug_debug_tables {
@@ -73,7 +73,7 @@ static void display_bug_table(struct bug_debug_tables *T)
 		}
 	}
 }
-#endif /* DEBUG_BUGINFO */
+#endif /*--- #if defined(DEBUG_BUGINFO) ---*/
 
 /**
  */
@@ -87,7 +87,7 @@ void register_bug_debug_table(char *name, unsigned long start,
 		kernel_buglist = 1;
 		display_bug_table(&bug_debug_table[0]);
 	}
-#endif
+#endif /*--- #if defined(DEBUG_BUGINFO) ---*/
 	for (i = 0; i < MAX_BUG_TABLES; i++) {
 		struct bug_debug_tables *T = &bug_debug_table[i];
 
@@ -100,7 +100,7 @@ void register_bug_debug_table(char *name, unsigned long start,
 			T->stop = (struct bug_debug_table_entry *)end;
 #if defined(DEBUG_BUGINFO)
 			display_bug_table(T);
-#endif
+#endif /*--- #if defined(DEBUG_BUGINFO) ---*/
 			return;
 		}
 	}
@@ -162,7 +162,7 @@ static const struct bug_debug_table_entry *search_bug_debug_tables(unsigned long
 	}
 	return NULL;
 }
-#endif /* CONFIG_BUG_EXTRA_INFO */
+#endif /*--- #ifdef CONFIG_BUG_EXTRA_INFO ---*/
 
 /**
  */
@@ -179,5 +179,5 @@ void show_bug_by_bugtable(struct pt_regs *regs)
 	} else {
 		pr_err("BUG() no bug_debug_table_entry found\n");
 	}
-#endif
+#endif /*--- #ifdef CONFIG_BUG_EXTRA_INFO ---*/
 }

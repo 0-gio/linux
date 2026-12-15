@@ -12,6 +12,42 @@
 #include <linux/ratelimit.h>
 #include <stdarg.h>
 
+/*
+ * alle Daten koennen mit cat /dev/debug abgeholt werden
+ */
+asmlinkage void avm_DebugPrintf(const char *format, ...);
+void avm_DebugvPrintf(const char *format, va_list args);
+extern asmlinkage int printk_avm(const char *fmt, ...);
+
+#if KERNEL_VERSION(3, 5, 0) <= LINUX_VERSION_CODE
+extern asmlinkage int vprintk_avm(const char *format, va_list args);
+#endif
+
+#if defined(CONFIG_AVM_DEBUG)
+extern void avm_debug_disable_avm_printk(void);
+extern void avm_debug_enable_avm_printk(void);
+#else /*--- #if defined(CONFIG_AVM_DEBUG) ---*/
+#define avm_debug_disable_avm_printk()
+#define avm_debug_enable_avm_printk()
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_DEBUG) ---*/
+
+/*
+ * console-output from printk to debug-device
+ * ret: 0  consumed
+ *      1: Ausgabe ueber Standardkonsole
+ */
+int avm_debug_console_write(const char *text, int len);
+
+/**
+ * fuer printk-Spezialfaelle:
+ * printk_linux():
+ * FORCE_PRINTK_LINUX_FACILITIES_VALUE verodert mit facilitie-Value in vprintk_emit()
+ * avm_DebugPrintf():
+ * FORCE_PRINTK_AVM_FACILITIES_VALUE verodert mit facilitie-Value in vprintk_emit()
+ */
+#define FORCE_PRINTK_LINUX_FACILITIES_VALUE 0x100
+#define FORCE_PRINTK_AVM_FACILITIES_VALUE   0x200
+
 /**
  * Debug-Funktion am Treiber anmelden
  * prefix: der Inputdaten werden nach diesem Prefix durchsucht, und bei Match
@@ -153,17 +189,5 @@ static inline void avm_logger_close(void *handle)
  */
 int avm_oom_info_chain_register(struct notifier_block *nb);
 int avm_oom_info_chain_unregister(struct notifier_block *nb);
-
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
-#  define vprintk_emit_nodict(_facility, _ll, _fmt, _args)	\
-					vprintk_emit(_facility, _ll, NULL, _fmt, _args)
-#else
-#  define vprintk_emit_nodict(_facility, _ll, _fmt, _args)	\
-					vprintk_emit(_facility, _ll, NULL, 0, _fmt, _args)
-#  ifndef LOGLEVEL_DEFAULT
-#    define LOGLEVEL_DEFAULT 	-1
-#  endif
-#endif
 
 #endif /*--- #ifndef _linux_avm_debug_h_ ---*/

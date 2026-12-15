@@ -6,9 +6,13 @@
  * Copyright (C) 2018-2020 Intel Corporation
  */
 #include <linux/kernel.h>
+#include <linux/dma-mapping.h>
 #include <linux/types.h>
 #include <linux/init.h>
+#include <linux/bitops.h>
+#include <linux/bitmap.h>
 #include "pp_regs.h"
+#include "infra.h" /* For checking the Silicon step */
 
 /**
  * @brief Add function name and line number for all pr_* prints
@@ -18,9 +22,24 @@
 #define pr_fmt(fmt) "[PP_REGS]:%s:%d: " fmt, __func__, __LINE__
 #endif
 
-#define PP_REG_DBG(format, arg...) pr_debug(format, ##arg)
-
 bool simulation_dbg;
+ulong mod_reg_log_en[BITS_TO_LONGS(HW_MOD_CNT)];
+static const char *const mod_str[HW_MOD_CNT + 1] = {
+	[HW_MOD_INFRA] = "Infra    : ",
+	[HW_MOD_PARSER] = "Parser   : ",
+	[HW_MOD_RPB] = "Rpb      : ",
+	[HW_MOD_PORT_DIST] = "Port_dist: ",
+	[HW_MOD_CLASSIFER] = "Classifer: ",
+	[HW_MOD_CHECKER] = "Checker  : ",
+	[HW_MOD_MODIFIER] = "Modifier : ",
+	[HW_MOD_RXDMA] = "Rxdma    : ",
+	[HW_MOD_BMNGR] = "Bmngr    : ",
+	[HW_MOD_QOS] = "Qos      : ",
+	[HW_MOD_QOS] = "Qos WRED : ",
+	[HW_MOD_EG_UC] = "Eg_uc    : ",
+	[HW_MOD_IN_UC] = "In_uc    : ",
+	[HW_MOD_CNT] = ""
+};
 
 s32 pp_raw_reg_poll(u64 addr, u32 mask, u32 val, u32 retries,
 		    u32 *attempts, u32 *read_val, enum pp_poll_op op)
@@ -138,7 +157,29 @@ phys_addr_t pp_virt_to_phys(void *addr)
 
 inline void pp_reg_wr32(void *addr, u32 data)
 {
-	PP_REG_DBG("%#lx: %#x\n", (unsigned long)pp_virt_to_phys(addr), data);
+	enum pp_hw_module mod = HW_MOD_CNT;
+	struct pp_io_region *region;
+	u32 idx;
+
+	if (!IS_ENABLED(CONFIG_PPV4_HW_MOD_REGS_LOGS))
+		goto do_print;
+
+	for (idx = 0; idx < regions_cnt; idx++) {
+		region = &regions[idx];
+		if (addr >= region->virt &&
+		    addr < (region->virt + region->sz)) {
+			mod = region->mod_id;
+			break;
+		}
+	}
+
+do_print:
+#ifdef CONFIG_PPV4_HW_MOD_REGS_LOGS
+	if (mod == HW_MOD_CNT || bitmap_empty(mod_reg_log_en, HW_MOD_CNT) ||
+	    test_bit(mod, mod_reg_log_en))
+		pr_info("%s%#lx: %#x\n", mod_str[mod],
+			(unsigned long)pp_virt_to_phys(addr), data);
+#endif
 
 	__raw_writel(data, addr);
 }
@@ -147,13 +188,13 @@ inline u32 pp_reg_rd32(void *addr)
 {
 	u32 reg = 0;
 
-	PP_REG_DBG("read %#lx\n",
-		   (unsigned long)pp_virt_to_phys(addr));
+	pr_debug("read %#lx\n",
+		 (unsigned long)pp_virt_to_phys(addr));
 
 	reg = __raw_readl(addr);
 
-	PP_REG_DBG("%#lx: %#x\n",
-		   (unsigned long)pp_virt_to_phys(addr), reg);
+	pr_debug("%#lx: %#x\n",
+		 (unsigned long)pp_virt_to_phys(addr), reg);
 	return reg;
 }
 
@@ -161,11 +202,11 @@ inline u16 pp_reg_rd16(void *addr)
 {
 	u16 reg = 0;
 
-	PP_REG_DBG("read %#lx\n", (unsigned long)pp_virt_to_phys(addr));
+	pr_debug("read %#lx\n", (unsigned long)pp_virt_to_phys(addr));
 
 	reg = __raw_readw(addr);
 
-	PP_REG_DBG("%#lx: %#x\n", (unsigned long)pp_virt_to_phys(addr), reg);
+	pr_debug("%#lx: %#x\n", (unsigned long)pp_virt_to_phys(addr), reg);
 	return reg;
 }
 
@@ -173,11 +214,11 @@ inline u8 pp_reg_rd8(void *addr)
 {
 	u8 reg = 0;
 
-	PP_REG_DBG("read %#lx\n", (unsigned long)pp_virt_to_phys(addr));
+	pr_debug("read %#lx\n", (unsigned long)pp_virt_to_phys(addr));
 
 	reg = __raw_readb(addr);
 
-	PP_REG_DBG("%#lx: %#x\n", (unsigned long)pp_virt_to_phys(addr), reg);
+	pr_debug("%#lx: %#x\n", (unsigned long)pp_virt_to_phys(addr), reg);
 	return reg;
 }
 
@@ -211,17 +252,32 @@ inline void pp_memcpy(void *dst, void *src, u32 cnt)
 	}
 }
 
-void *pp_dma_alloc(size_t size, gfp_t flag, dma_addr_t *dma_handle)
+void *pp_dma_alloc(size_t size, gfp_t flag, dma_addr_t *dma_handle, bool ioc)
 {
 	void *addr;
 #ifndef CONFIG_PPV4_LGM
 	struct pp_io_region region;
 #endif
-	addr = dma_zalloc_coherent(pp_dev_get(), size, dma_handle, flag);
+
+	/* For A-step and FLM (DMA mask 32) the default is none IOC memory
+	 * For B-step (DMA mask 64) the default is IOC so we remap later
+	 */
+	addr = dmam_alloc_coherent(pp_dev_get(), size, dma_handle,
+				   flag | __GFP_ZERO);
 	if (!addr)
 		return NULL;
 
-#ifndef CONFIG_PPV4_LGM
+#ifdef CONFIG_PPV4_LGM
+	/* Mapping is done for B-step */
+	if (!ioc && pp_silicon_step_get() == PP_SSTEP_B) {
+		if (*dma_handle & BIT_ULL(34)) {
+			*dma_handle &= ~BIT_ULL(34);
+			*dma_handle |= BIT_ULL(32) | BIT_ULL(33) | BIT_ULL(35);
+		} else {
+			*dma_handle |= BIT_ULL(34) | BIT_ULL(35);
+		}
+	}
+#else
 	/* For FLM make sure to store original virtual address */
 	region.virt = addr;
 	region.phys = *dma_handle;
@@ -236,15 +292,66 @@ void *pp_dma_alloc(size_t size, gfp_t flag, dma_addr_t *dma_handle)
 	return addr;
 }
 
-void pp_dma_free(size_t size, void *address, dma_addr_t *dma_handle)
+void pp_dma_free(size_t size, void *address, dma_addr_t *dma_handle, bool ioc)
 {
 	void *virt_addr;
 
-	/* In FLM use stored virtual address rather than the user's address */
-	if (!IS_ENABLED(CONFIG_PPV4_LGM))
-		virt_addr = pp_phys_to_virt(*dma_handle);
-	else
-		virt_addr = address;
+#ifdef CONFIG_PPV4_LGM
+	if (!ioc && pp_silicon_step_get() == PP_SSTEP_B) {
+		/* Reverse mapping */
+		if (*dma_handle & BIT_ULL(34) &&
+		    *dma_handle & BIT_ULL(35)) {
+			*dma_handle &= ~BIT_ULL(34);
+			*dma_handle &= ~BIT_ULL(35);
+		} else if (*dma_handle & BIT_ULL(32) &&
+			   *dma_handle & BIT_ULL(33) &&
+			   *dma_handle & BIT_ULL(35)) {
+			*dma_handle &= ~BIT_ULL(32);
+			*dma_handle &= ~BIT_ULL(33);
+			*dma_handle &= ~BIT_ULL(35);
+			*dma_handle |= BIT_ULL(34);
+		}
+	}
+	virt_addr = address;
+#else
+	/* In FLM use stored virtual address
+	 * rather than the user's address
+	 */
+	virt_addr = pp_phys_to_virt(*dma_handle);
+#endif
+	dmam_free_coherent(pp_dev_get(), size, virt_addr, *dma_handle);
+}
 
-	dma_free_coherent(pp_dev_get(), size, virt_addr, *dma_handle);
+#ifdef CONFIG_PPV4_HW_MOD_REGS_LOGS
+s32 pp_regs_mod_log_en_set(ulong *bmap, s32 n_bits)
+{
+	if (ptr_is_null(bmap) || !n_bits)
+		return -EINVAL;
+
+	bitmap_copy(mod_reg_log_en, bmap, min_t(s32, HW_MOD_CNT, n_bits));
+	return 0;
+}
+
+s32 pp_regs_mod_log_en_get(ulong *bmap, s32 n_bits)
+{
+	if (ptr_is_null(bmap) || !n_bits)
+		return -EINVAL;
+
+	bitmap_copy(bmap, mod_reg_log_en, min_t(s32, HW_MOD_CNT, n_bits));
+	return 0;
+}
+#endif
+
+s32 pp_regs_init(void)
+{
+#ifdef CONFIG_PPV4_HW_MOD_REGS_LOGS
+	ulong bmap = 0;
+
+	bmap = CONFIG_PPV4_HW_MOD_REGS_LOGS_EN;
+	bitmap_or(mod_reg_log_en, mod_reg_log_en, &bmap, HW_MOD_CNT);
+	pr_info("regs init done, mod_reg_log_en %*pbl\n", HW_MOD_CNT,
+		mod_reg_log_en);
+#endif
+
+	return 0;
 }

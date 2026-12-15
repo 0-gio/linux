@@ -46,8 +46,8 @@
 /* Locking */
 #define LOCK spinlock_t
 #define QOS_LOCK_INIT(qdev) spin_lock_init(&qdev->lock)
-#define QOS_LOCK(qdev) spin_lock(&qdev->lock)
-#define QOS_UNLOCK(qdev) spin_unlock(&qdev->lock)
+#define QOS_LOCK(qdev) spin_lock_bh(&qdev->lock)
+#define QOS_UNLOCK(qdev) spin_unlock_bh(&qdev->lock)
 #define QOS_SPIN_IS_LOCKED(qdev) spin_is_locked(&qdev->lock)
 
 #define PPV4_QOS_CMD_BUF_OFFSET (0x4000U)
@@ -55,8 +55,8 @@
 #define PPV4_QOS_UC_GUARD_MAGIC (0xCAFECAFE)
 #define PPV4_QOS_CMD_BUF_GUARD_OFFSET \
 	(PPV4_QOS_CMD_BUF_OFFSET + PPV4_QOS_CMD_BUF_SIZE)
-
-/* DCCM free memory: 0x1004 - 0x7F00 */
+#define PPV4_QOS_UC_WSP_DB_OFFSET (PPV4_QOS_CMD_BUF_GUARD_OFFSET + 4)
+#define PPV4_QOS_UC_WSP_DB_SIZE (sizeof(struct wsp_db_t))
 
 #define PPV4_QOS_UC_INTERNALS_OFFSET (0x7F00)
 #define PPV4_QOS_UC_INTERNALS_SIZE (0xC0)

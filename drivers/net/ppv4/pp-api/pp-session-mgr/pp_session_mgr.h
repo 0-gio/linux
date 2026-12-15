@@ -2,7 +2,7 @@
  * Description: PP session manager H file
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018-2019 Intel Corporation
+ * Copyright (C) 2018-2020 Intel Corporation
  */
 
 #ifndef __PP_SESSION_MGR_H__
@@ -136,46 +136,6 @@ struct smgr_stats {
 };
 
 /**
- * @struct smgr_mcast_pkt_stats
- * @brief multicast packet statistics
- */
-struct smgr_mcast_pkt_stats {
-	u64 rx;
-	u64 tx;
-	u64 drop;
-};
-
-/**
- * @struct smgr_reass_stats
- * @brief reassembly packet statistics
- */
-struct smgr_reass_stats {
-	u64 rx_pkts;
-	u64 tx_pkts;
-	u64 reassembled_pkts;
-	u64 accelerated_pkts;
-	u64 diverted_pkts;
-	u64 starvation_pkts;
-	u64 dropped_pkts;
-	u64 errors;
-};
-
-/**
- * @struct smgr_frag_stats
- * @brief fragmentation statistics
- */
-struct smgr_frag_stats {
-	u64 rx_pkt;
-	u64 tx_pkt;
-	u64 total_drops;
-	u64 bmgr_drops;
-	u64 df_drops;
-	u64 max_frags_drops;
-	u64 reserved1;
-	u64 reserved2;
-};
-
-/**
  * @struct smgr_sq_stats
  * @brief syncq statistics
  */
@@ -247,8 +207,8 @@ struct smgr_tdox_stats {
  * @hash session hash results calculated by the HW
  * @mcast session mcast info
  * @tdox_ent Link to turbodox entry
- * @ingress session ingress packet, needed for debug printing
- * @egress session egress packet, needed for debug printing
+ * @rx session ingress packet, needed for debug printing
+ * @tx session egress packet, needed for debug printing
  */
 struct sess_db_info {
 	ulong flags;
@@ -261,8 +221,8 @@ struct sess_db_info {
 	struct pp_mcast mcast;
 	struct tdox_db_entry *tdox_ent;
 #ifdef CONFIG_DEBUG_FS
-	struct fv_pkt_info ingress;
-	struct fv_pkt_info egress;
+	struct pktprs_hdr rx;
+	struct pktprs_hdr tx;
 #endif
 };
 
@@ -280,27 +240,6 @@ s32 smgr_session_info_get(u32 id, struct sess_db_info *info);
  * @return s32 0 on success, error code otherwise
  */
 s32 pp_smgr_stats_get(struct smgr_stats *stats);
-
-/**
- * @brief Get multicast sessions statistics
- * @param stats
- * @return s32 0 on success, error code otherwise
- */
-s32 pp_smgr_mcast_stats_get(struct smgr_mcast_pkt_stats *stats);
-
-/**
- * @brief Get reassembly statistics
- * @param stats
- * @return s32 0 on success, error code otherwise
- */
-s32 pp_smgr_reassembly_stats_get(struct smgr_reass_stats *stats);
-
-/**
- * @brief Get frag sessions statistics
- * @param stats
- * @return s32 0 on success, error code otherwise
- */
-s32 pp_smgr_frag_stats_get(struct smgr_frag_stats *stats);
 
 /**
  * @brief Reset session manager counters

@@ -86,7 +86,7 @@ static void *squashfs_xz_comp_opts(struct squashfs_sb_info *msblk,
 			goto out;
 		}
 
-		opts->dict_size = le32_to_cpu(comp_opts->dictionary_size);
+		opts->dict_size = squash_le32_to_cpu(comp_opts->dictionary_size);
 
 		/* the dictionary size should be 2^n or 2^n+2^(n+1) */
 		n = ffs(opts->dict_size) - 1;

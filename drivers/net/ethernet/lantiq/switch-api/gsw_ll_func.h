@@ -3293,6 +3293,9 @@ GSW_return_t GSW_DefaultMacFilterGet(void *cdev, GSW_MACFILTER_default_t *parm);
 GSW_return_t GSW_PceRuleAlloc(void *cdev, GSW_PCE_rule_alloc_t *parm);
 GSW_return_t GSW_PceRuleFree(void *cdev, GSW_PCE_rule_alloc_t *parm);
 
+GSW_return_t GSW_PceRuleEnable(void *cdev, GSW_PCE_rule_t *parm);
+GSW_return_t GSW_PceRuleDisable(void *cdev, GSW_PCE_rule_t *parm);
+
 GSW_return_t GSW_Debug_CtpTableStatus(void *cdev, GSW_debug_t *parm);
 GSW_return_t GSW_Debug_BrgPortTableStatus(void *cdev, GSW_debug_t *parm);
 GSW_return_t GSW_Debug_BrgTableStatus(void *cdev, GSW_debug_t *parm);

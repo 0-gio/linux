@@ -140,7 +140,7 @@ static inline unsigned long kmem_cache_flags(unsigned long object_size,
 #define SLAB_CACHE_FLAGS (SLAB_NOLEAKTRACE | SLAB_RECLAIM_ACCOUNT | \
 			  SLAB_TEMPORARY | SLAB_NOTRACK | SLAB_ACCOUNT)
 #else
-#define SLAB_CACHE_FLAGS (SLAB_NOLEAKTRACE)
+#define SLAB_CACHE_FLAGS (0)
 #endif
 
 #define CACHE_CREATE_MASK (SLAB_CORE_FLAGS | SLAB_DEBUG_FLAGS | SLAB_CACHE_FLAGS)
@@ -502,7 +502,6 @@ struct _slab_avm_alloc_entry {
 
 struct _slab_avm_topalloclist {
 	struct _slab_avm_alloc_entry entry[128];
-	struct _slab_avm_alloc_entry *last_entry;
 	unsigned int entries;
 	unsigned int ignored;         /* not enough entries */
 	unsigned long sum_count;      /* all caller-count + ignored */
@@ -511,5 +510,6 @@ struct _slab_avm_topalloclist {
 
 void cache_avm_topalloc_list(struct _slab_avm_topalloclist *ptoplist,
 			     struct kmem_cache *cachep);
-#endif /* CONFIG_SLUB_AVM_ALLOC_LIST */
+#endif/*--- #if defined(CONFIG_SLUB_AVM_ALLOC_LIST) ---*/
+
 #endif /* MM_SLAB_H */

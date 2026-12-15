@@ -42,6 +42,13 @@ static struct dentry *pp_hal_dbgfs_dir;
 /* PP sysfs directory */
 struct kobject *pp_sysfs_dir;
 
+/* PP clocks definitions based on SoC type */
+#ifdef CONFIG_PPV4_LGM
+const char *pp_clocks[] = { "ppv4" };
+#else
+const char *pp_clocks[] = { "ppv4", "freq" };
+#endif
+
 static const struct of_device_id pp_dev_match[] = {
 	{ .compatible = "intel,ppv4" },
 	{},
@@ -156,10 +163,52 @@ static void __pp_dbg_init(void)
 	}
 }
 
+static int init_clocks(struct platform_device *pdev)
+{
+	const char *clock_name;
+	struct clk *clk;
+	u32 i;
+
+	for (i = 0; i < ARRAY_SIZE(pp_clocks); i++) {
+		clock_name = pp_clocks[i];
+		clk = devm_clk_get(&pdev->dev, clock_name);
+		if (IS_ERR(clk)) {
+			pr_err("failed to get clock '%s', error %ld\n",
+			       clock_name, PTR_ERR(clk));
+			return -ENODEV;
+		}
+
+		pr_info("enabling pp clock '%s'\n", clock_name);
+		clk_prepare_enable(clk);
+	}
+
+	return 0;
+}
+
+static void disable_clocks(struct platform_device *pdev)
+{
+	const char *clock_name;
+	struct clk *clk;
+	u32 i;
+
+	for (i = 0; i < ARRAY_SIZE(pp_clocks); i++) {
+		clock_name = pp_clocks[i];
+		clk = devm_clk_get(&pdev->dev, clock_name);
+		if (IS_ERR(clk)) {
+			pr_err("failed to get clock '%s', error %ld\n",
+			       clock_name, PTR_ERR(clk));
+			continue;
+		}
+
+		pr_info("disabling pp clock '%s'\n", clock_name);
+		clk_disable_unprepare(clk);
+	}
+}
+
 /**
  * @brief Exit pp hal modules
  */
-static void __pp_hal_exit(void)
+static void __pp_hal_exit(struct platform_device *pdev)
 {
 	port_dist_exit();
 	rpb_exit();
@@ -171,6 +220,7 @@ static void __pp_hal_exit(void)
 	rx_dma_exit();
 	bm_exit();
 	infra_exit();
+	disable_clocks(pdev);
 }
 
 #if IS_ENABLED(PP_POWER_ON_REGS_TEST)
@@ -269,7 +319,7 @@ disable_infra:
  * @brief Init pp hal modules
  * @return s32 0 on success
  */
-static s32 __pp_hal_init(void)
+static s32 __pp_hal_init(struct platform_device *pdev)
 {
 	s32 ret = 0;
 
@@ -277,9 +327,16 @@ static s32 __pp_hal_init(void)
 	__pp_initial_hw_test();
 #endif
 
-	if (dts_cfg->ext_clk.valid) {
-		clk_prepare_enable(dts_cfg->ext_clk.ppv4_gate_clk);
-		clk_prepare_enable(dts_cfg->ext_clk.ppv4_freq_clk);
+	ret = init_clocks(pdev);
+	if (unlikely(ret)) {
+		pr_err("Failed to init the clocks\n");
+		goto out;
+	}
+
+	ret = pp_regs_init();
+	if (unlikely(ret)) {
+		pr_err("Failed to init infra module\n");
+		goto out;
 	}
 
 	ret = infra_init(&dts_cfg->infra_params);
@@ -464,7 +521,7 @@ static int __pp_dev_probe(struct platform_device *pdev)
 
 	__pp_dbg_init();
 
-	probe_ret = __pp_hal_init();
+	probe_ret = __pp_hal_init(pdev);
 	if (unlikely(probe_ret)) {
 		pr_err("Failed to init pp hal drivers\n");
 		return probe_ret;
@@ -475,6 +532,17 @@ static int __pp_dev_probe(struct platform_device *pdev)
 		pr_err("Failed to init pp api drivers\n");
 		return probe_ret;
 	}
+
+#ifdef CONFIG_PPV4_LGM
+	if (pp_silicon_step_get() == PP_SSTEP_B) {
+		probe_ret = dma_set_mask_and_coherent(&pp_pdev->dev,
+						      DMA_BIT_MASK(64));
+		if (probe_ret) {
+			pr_err("Set dma bitmask to 64 failed!\n");
+			return probe_ret;
+		}
+	}
+#endif
 
 	/* init unit tests */
 	if (IS_ENABLED(CONFIG_PPV4_UT) && IS_ENABLED(CONFIG_DEBUG_FS)) {
@@ -509,7 +577,7 @@ static int __pp_dev_remove(struct platform_device *pdev)
 		pput_exit();
 
 	__pp_api_exit();
-	__pp_hal_exit();
+	__pp_hal_exit(pdev);
 
 	dev_set_drvdata(&pdev->dev, NULL);
 	if (dts_cfg)

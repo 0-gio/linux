@@ -22,6 +22,7 @@
 
 static struct pp_qos_dev *qos_devs[PP_QOS_MAX_INSTANCES];
 static spinlock_t drv_lock;
+u64 qos_wred_base_addr;
 
 /* CREDIT_MAX  = BW Limit Credit max value is (2^21) 2097152 */
 /* NUM_UPDATES = There are ~91 updates per second per Mhz    */
@@ -121,6 +122,15 @@ static s32 set_port_specific_prop(struct pp_qos_dev *qdev,
 		QOS_BITS_SET(*modified, QOS_MODIFIED_PORT_YELLOW_THRESHOLD);
 	}
 
+	if (!!conf->enhanced_wsp !=
+	    QOS_BITS_IS_SET(node->flags, NODE_FLAGS_ENHANCED_WSP)) {
+		QOS_BITS_SET(*modified, QOS_MODIFIED_PORT_ENHANCED_WSP);
+		if (conf->enhanced_wsp)
+			QOS_BITS_SET(node->flags, NODE_FLAGS_ENHANCED_WSP);
+		else
+			QOS_BITS_CLEAR(node->flags, NODE_FLAGS_ENHANCED_WSP);
+	}
+
 	return 0;
 }
 
@@ -166,26 +176,6 @@ static bool is_tree_replica_exists(struct pp_qos_dev *qdev, u32 id)
 }
 
 /**
- * get_dr_sched_id() - Retrieves the port's dual rate scheduler.
- * @qdev: handle to qos device instance obtained previously from qos_dev_init
- * @id:   Node id. Can be any id in the tree
- *
- * Return: dual rate scheduler ID
- */
-static u32 get_dr_sched_id(const struct pp_qos_dev *qdev, u32 id)
-{
-	struct qos_node *node;
-	u32 phy = get_phy_from_id(qdev->mapping, id);
-	u32 port;
-
-	port = get_port(qdev->nodes, phy);
-
-	node = get_node_from_phy(qdev->nodes, port);
-
-	return node->dr_sched_id;
-}
-
-/**
  * attach_dr_sched() - Binds a dual rate scheduler to a port
  * @qdev: handle to qos device instance obtained previously from qos_dev_init
  * @port_id:   Port id
@@ -225,10 +215,12 @@ void pp_qos_port_conf_set_default(struct pp_qos_port_conf *conf)
 	conf->common_prop.bandwidth_limit = QOS_NO_BANDWIDTH_LIMIT;
 	conf->common_prop.shared_bw_group =
 		QOS_NO_SHARED_BANDWIDTH_GROUP;
+	conf->common_prop.max_burst = QOS_DEAFULT_MAX_BURST;
 	conf->port_parent_prop.arbitration = PP_QOS_ARBITRATION_WSP;
 	conf->packet_credit_enable = 1;
 	conf->green_threshold = 0xFFFFFFFF;
 	conf->yellow_threshold = 0xFFFFFFFF;
+	conf->enhanced_wsp = 0;
 }
 EXPORT_SYMBOL(pp_qos_port_conf_set_default);
 
@@ -517,6 +509,8 @@ static s32 _pp_qos_port_conf_get(struct pp_qos_dev *qdev,
 	conf->disable = node->data.port.disable;
 	conf->green_threshold = node->data.port.green_threshold;
 	conf->yellow_threshold = node->data.port.yellow_threshold;
+	conf->enhanced_wsp =
+		!!QOS_BITS_IS_SET(node->flags, NODE_FLAGS_ENHANCED_WSP);
 
 	return get_node_prop(qdev,
 			     node,
@@ -676,9 +670,10 @@ static void __port_api_dbg_print(struct pp_qos_dev *qdev, u32 id,
 	u32 len = 0;
 
 	pr_buf_cat(buf, QOS_LOG_API_STR_MAX, len,
-		   "port=%u bw=%u shared=%u arb=%u be=%u",
+		   "port=%u bw=%u shared=%u max_burst %u arb=%u be=%u",
 		   id, conf->common_prop.bandwidth_limit,
 		   conf->common_prop.shared_bw_group,
+		   conf->common_prop.max_burst,
 		   conf->port_parent_prop.arbitration,
 		   conf->port_parent_prop.best_effort_enable);
 
@@ -754,7 +749,8 @@ static s32 _pp_qos_port_set(struct pp_qos_dev *qdev,
 
 	if (!new_port &&
 	    (modified & (QOS_MODIFIED_BANDWIDTH_LIMIT |
-			 QOS_MODIFIED_SHARED_GROUP_ID)))
+			 QOS_MODIFIED_SHARED_GROUP_ID |
+			 QOS_MODIFIED_PORT_ENHANCED_WSP)))
 		add_suspend_port(qdev, get_port(qdev->nodes, phy));
 
 	return 0;
@@ -997,11 +993,6 @@ static s32 set_queue_specific_prop(struct pp_qos_dev *qdev,
 				   const struct pp_qos_queue_conf *conf,
 				   u32 *modified)
 {
-	if (node->data.queue.max_burst != conf->max_burst) {
-		node->data.queue.max_burst = conf->max_burst;
-		QOS_BITS_SET(*modified, QOS_MODIFIED_MAX_BURST);
-	}
-
 	if (node->data.queue.green_min != conf->wred_min_avg_green) {
 		node->data.queue.green_min = conf->wred_min_avg_green;
 		QOS_BITS_SET(*modified, QOS_MODIFIED_WRED_MIN_GREEN);
@@ -1030,11 +1021,6 @@ static s32 set_queue_specific_prop(struct pp_qos_dev *qdev,
 	if (node->data.queue.yellow_slope != conf->wred_slope_yellow) {
 		node->data.queue.yellow_slope = conf->wred_slope_yellow;
 		QOS_BITS_SET(*modified, QOS_MODIFIED_WRED_SLOPE_YELLOW);
-	}
-
-	if (node->data.queue.max_burst != conf->max_burst) {
-		node->data.queue.max_burst = conf->max_burst;
-		QOS_BITS_SET(*modified, QOS_MODIFIED_MAX_BURST);
 	}
 
 	if (node->data.queue.max_allowed != conf->wred_max_allowed) {
@@ -1255,8 +1241,10 @@ void pp_qos_queue_conf_set_default(struct pp_qos_queue_conf *conf)
 	conf->common_prop.bandwidth_limit = QOS_NO_BANDWIDTH_LIMIT;
 	conf->common_prop.shared_bw_group =
 		QOS_NO_SHARED_BANDWIDTH_GROUP;
+	conf->common_prop.max_burst = QOS_DEAFULT_MAX_BURST;
 	conf->wred_max_allowed = WRED_MAX_ALLOWED_DEFAULT;
 	conf->queue_child_prop.wrr_weight = 1;
+	conf->ebs = QOS_DEAFULT_MAX_BURST;
 }
 EXPORT_SYMBOL(pp_qos_queue_conf_set_default);
 
@@ -1421,7 +1409,7 @@ s32 qos_sync_queue_add(struct pp_qos_dev *qdev, u32 id, u32 *rlm,
 {
 	s32 rc = 0;
 
-	QOS_LOG_API_DEBUG("queue=%u bw=%u shared=%u parent=%u"
+	QOS_LOG_API_DEBUG("queue=%u bw=%u shared=%u max_burst=%u parent=%u"
 			  " priority=%u wrr_weight=%u max_burst=%u blocked=%u"
 			  " wred_enable=%u fixed_drop_prob=%u"
 			  " min_avg_green=%u max_avg_green=%u"
@@ -1432,10 +1420,11 @@ s32 qos_sync_queue_add(struct pp_qos_dev *qdev, u32 id, u32 *rlm,
 			  " codel_en=%u > syncq\n",
 			  id, conf->common_prop.bandwidth_limit,
 			  conf->common_prop.shared_bw_group,
+			  conf->common_prop.max_burst,
 			  conf->queue_child_prop.parent,
 			  conf->queue_child_prop.priority,
 			  conf->queue_child_prop.wrr_weight,
-			  conf->max_burst,
+			  conf->common_prop.max_burst,
 			  conf->blocked,
 			  conf->wred_enable,
 			  conf->wred_fixed_drop_prob_enable,
@@ -1676,7 +1665,6 @@ static s32 _pp_qos_queue_conf_get(struct pp_qos_dev *qdev, u32 id,
 	if (!node)
 		return -EINVAL;
 
-	conf->max_burst = node->data.queue.max_burst;
 	conf->wred_min_avg_green = node->data.queue.green_min;
 	conf->wred_max_avg_green = node->data.queue.green_max;
 	conf->wred_slope_green = node->data.queue.green_slope;
@@ -1700,6 +1688,7 @@ static s32 _pp_qos_queue_conf_get(struct pp_qos_dev *qdev, u32 id,
 				  NODE_FLAGS_QUEUE_BLOCKED);
 	conf->codel_en = !!node->data.queue.codel_en;
 	conf->eir = node->data.queue.eir;
+	conf->ebs = node->data.queue.ebs;
 
 	return get_node_prop(qdev, node, &conf->common_prop,
 			     NULL, &conf->queue_child_prop);
@@ -1712,14 +1701,16 @@ static void __queue_api_dbg_print(struct pp_qos_dev *qdev, u32 id, bool get_api,
 	u32 len = 0;
 
 	pr_buf_cat(buf, QOS_LOG_API_STR_MAX, len,
-		   "queue=%u bw=%u shared=%u parent=%u priority=%u"
-		   " wrr_weight=%u max_burst=%u blocked=%u wred_enable=%u",
+		   "queue=%u bw=%u shared=%u max_burst %u parent=%u"
+		   " priority=%u wrr_weight=%u max_burst=%u blocked=%u"
+		   " wred_enable=%u",
 		   id, conf->common_prop.bandwidth_limit,
 		   conf->common_prop.shared_bw_group,
+		   conf->common_prop.max_burst,
 		   conf->queue_child_prop.parent,
 		   conf->queue_child_prop.priority,
 		   conf->queue_child_prop.wrr_weight,
-		   conf->max_burst,
+		   conf->common_prop.max_burst,
 		   conf->blocked,
 		   conf->wred_enable);
 
@@ -1746,11 +1737,12 @@ static void __queue_api_dbg_print(struct pp_qos_dev *qdev, u32 id, bool get_api,
 
 	pr_buf_cat(buf, QOS_LOG_API_STR_MAX, len,
 		   " min_guaranteed=%u max_allowed=%u"
-		   " codel_en=%u eir=%u%s\n",
+		   " codel_en=%u eir=%u ebs=%u%s\n",
 		   conf->wred_min_guaranteed,
 		   conf->wred_max_allowed,
 		   conf->codel_en,
 		   conf->eir,
+		   conf->ebs,
 		   get_api ? "" : " > queue");
 
 	if (get_api)
@@ -2315,6 +2307,11 @@ static s32 _rep_queue_set(struct pp_qos_dev *qdev,
 	if (!is_tree_replica_exists(qdev, id))
 		return 0;
 
+	if (conf->ebs > QOS_MAX_MAX_BURST) {
+		QOS_LOG_ERR("ebs %u > max %u\n", conf->ebs, QOS_MAX_MAX_BURST);
+		return -EINVAL;
+	}
+
 	node = get_conform_node(qdev, id, node_queue);
 	if (!node) {
 		QOS_LOG_ERR("%s: Node is NULL, id %u\n", __func__, id);
@@ -2337,6 +2334,10 @@ static s32 _rep_queue_set(struct pp_qos_dev *qdev,
 	node->data.queue.eir = conf->eir;
 	rep_conf.common_prop.bandwidth_limit = conf->eir;
 	rep_conf.eir = 0;
+
+	node->data.queue.ebs = conf->ebs;
+	rep_conf.common_prop.max_burst = conf->ebs;
+	rep_conf.ebs = 0;
 
 	dr_sched_id = get_dr_sched_id(qdev, conf->queue_child_prop.parent);
 
@@ -3222,6 +3223,7 @@ void pp_qos_sched_conf_set_default(struct pp_qos_sched_conf *conf)
 	conf->common_prop.bandwidth_limit = QOS_NO_BANDWIDTH_LIMIT;
 	conf->common_prop.shared_bw_group =
 		QOS_NO_SHARED_BANDWIDTH_GROUP;
+	conf->common_prop.max_burst = QOS_DEAFULT_MAX_BURST;
 	conf->sched_parent_prop.arbitration = PP_QOS_ARBITRATION_WSP;
 	conf->sched_child_prop.wrr_weight = 1;
 }
@@ -3503,10 +3505,11 @@ s32 pp_qos_sched_set(struct pp_qos_dev *qdev, u32 id,
 	struct qos_node *node;
 	struct pp_qos_sched_conf temp_conf;
 
-	QOS_LOG_API_DEBUG("sched=%u bw=%u shared=%u arb=%u be=%u"
+	QOS_LOG_API_DEBUG("sched=%u bw=%u shared=%u max_burst=%u arb=%u be=%u"
 			  " parent=%u priority=%u wrr_weight=%u > sched\n",
 			  id, conf->common_prop.bandwidth_limit,
 			  conf->common_prop.shared_bw_group,
+			  conf->common_prop.max_burst,
 			  conf->sched_parent_prop.arbitration,
 			  conf->sched_parent_prop.best_effort_enable,
 			  conf->sched_child_prop.parent,
@@ -3599,10 +3602,11 @@ s32 pp_qos_sched_conf_get(struct pp_qos_dev *qdev,
 				 conf->sched_child_prop.parent,
 				 &conf->sched_child_prop.parent);
 
-	QOS_LOG_GET_API_DEBUG("sched=%u bw=%u shared=%u arb=%u be=%u"
-			      " parent=%u priority=%u wrr_weight=%u\n",
+	QOS_LOG_GET_API_DEBUG("sched=%u bw=%u shared=%u max_burst%u arb=%u"
+			      " be=%u parent=%u priority=%u wrr_weight=%u\n",
 			      id, conf->common_prop.bandwidth_limit,
 			      conf->common_prop.shared_bw_group,
+			      conf->common_prop.max_burst,
 			      conf->sched_parent_prop.arbitration,
 			      conf->sched_parent_prop.best_effort_enable,
 			      conf->sched_child_prop.parent,
@@ -3731,7 +3735,7 @@ static s32 _pp_qos_shared_limit_group_get_members(struct pp_qos_dev *qdev,
 						  u32 *members_num);
 
 s32 pp_qos_shared_limit_group_add(struct pp_qos_dev *qdev,
-				  u32 limit,
+				  u32 max_burst,
 				  u32 *id)
 {
 	u32 i;
@@ -3741,6 +3745,12 @@ s32 pp_qos_shared_limit_group_add(struct pp_qos_dev *qdev,
 	QOS_LOCK(qdev);
 	PP_QOS_ENTER_FUNC();
 	if (!qos_device_ready(qdev)) {
+		rc = -EINVAL;
+		goto out;
+	}
+
+	if (max_burst > QOS_MAX_MAX_BURST) {
+		QOS_LOG_ERR("max max_burst is %u\n", QOS_MAX_MAX_BURST);
 		rc = -EINVAL;
 		goto out;
 	}
@@ -3758,10 +3768,10 @@ s32 pp_qos_shared_limit_group_add(struct pp_qos_dev *qdev,
 	}
 
 	grp->used = 1;
-	grp->limit = limit;
+	grp->max_burst = max_burst;
 	*id = i;
 
-	create_add_shared_group_cmd(qdev, i, limit);
+	create_add_shared_group_cmd(qdev, i, max_burst);
 	update_cmd_id(&qdev->drvcmds);
 	rc = transmit_cmds(qdev);
 out:
@@ -3808,15 +3818,21 @@ out:
 EXPORT_SYMBOL(pp_qos_shared_limit_group_remove);
 
 s32 pp_qos_shared_limit_group_modify(struct pp_qos_dev *qdev,
-				     u32 id, u32 limit)
+				     u32 id, u32 max_burst)
 {
 	s32 rc = 0;
 
+	if (max_burst > QOS_MAX_MAX_BURST) {
+		QOS_LOG_ERR("max max_burst is %u\n", QOS_MAX_MAX_BURST);
+		return -EINVAL;
+	}
+
 	QOS_LOCK(qdev);
 	PP_QOS_ENTER_FUNC();
+
 	if (QOS_BW_GRP_VALID(id) && qdev->groups[id].used) {
-		if (qdev->groups[id].limit != limit) {
-			create_set_shared_group_cmd(qdev, id, limit);
+		if (qdev->groups[id].max_burst != max_burst) {
+			create_set_shared_group_cmd(qdev, id, max_burst);
 			update_cmd_id(&qdev->drvcmds);
 			rc = transmit_cmds(qdev);
 		}
@@ -3824,6 +3840,7 @@ s32 pp_qos_shared_limit_group_modify(struct pp_qos_dev *qdev,
 		QOS_LOG_ERR("Shared group %u is not used\n", id);
 		rc = -EINVAL;
 	}
+
 	QOS_UNLOCK(qdev);
 	return rc;
 }
@@ -3886,24 +3903,19 @@ EXPORT_SYMBOL(pp_qos_shared_limit_group_get_members);
 
 s32 __qos_ddr_allocate(struct pp_qos_dev *qdev)
 {
-	dma_addr_t dma;
 	struct hw_conf *cfg = &qdev->hwconf;
 
 	/* Allocate queue manager descriptor buffer */
 	cfg->qm_sz = PAGE_ALIGN(qdev->init_params.wred_total_avail_resources *
 				PPV4_QOS_DESC_SIZE);
 
-	cfg->qm_ddr_virt = pp_dma_alloc(cfg->qm_sz, GFP_KERNEL, &dma);
+	cfg->qm_ddr_virt =
+		pp_dma_alloc(cfg->qm_sz, GFP_KERNEL, &cfg->qm_ddr_phys, false);
 	if (unlikely(!cfg->qm_ddr_virt)) {
 		pr_err("Could not allocate %u bytes for queue manager\n",
 		       (u32)cfg->qm_sz);
 		goto qm_alloc_err;
 	}
-
-	if (IS_ENABLED(CONFIG_PPV4_LGM))
-		cfg->qm_ddr_phys = dma >> 4;
-	else
-		cfg->qm_ddr_phys = (u32)(dma);
 
 	cfg->qm_num_pages =
 		qdev->init_params.wred_total_avail_resources /
@@ -3912,7 +3924,7 @@ s32 __qos_ddr_allocate(struct pp_qos_dev *qdev)
 	/* Allocate FW Logger buffer */
 	cfg->fw_logger_sz = PAGE_ALIGN(PPV4_QOS_LOGGER_BUF_SIZE);
 	cfg->fw_logger_ddr_virt = pp_dma_alloc(cfg->fw_logger_sz, GFP_KERNEL,
-					       &cfg->fw_logger_ddr_phys);
+					       &cfg->fw_logger_ddr_phys, true);
 	if (unlikely(!cfg->fw_logger_ddr_virt)) {
 		pr_err("Could not allocate %u bytes for logger\n",
 		       (u32)cfg->fw_logger_sz);
@@ -3922,7 +3934,7 @@ s32 __qos_ddr_allocate(struct pp_qos_dev *qdev)
 	/* Allocate FW Statistics buffer */
 	cfg->fw_stats_sz = PAGE_ALIGN(PPV4_QOS_STAT_SIZE);
 	cfg->fw_stats_ddr_virt = pp_dma_alloc(cfg->fw_stats_sz, GFP_KERNEL,
-					      &cfg->fw_stats_ddr_phys);
+					      &cfg->fw_stats_ddr_phys, true);
 	if (unlikely(!cfg->fw_stats_ddr_virt)) {
 		pr_err("Could not allocate %u bytes for stats buffer\n",
 		       (u32)cfg->fw_stats_sz);
@@ -3933,11 +3945,24 @@ s32 __qos_ddr_allocate(struct pp_qos_dev *qdev)
 	cfg->max_allow_sz =
 		PAGE_ALIGN(qdev->init_params.max_queues * sizeof(u32));
 	cfg->max_allow_ddr_virt = pp_dma_alloc(cfg->max_allow_sz, GFP_KERNEL,
-					       &cfg->max_allow_ddr_phys);
+					       &cfg->max_allow_ddr_phys, true);
 	if (unlikely(!cfg->max_allow_ddr_virt)) {
 		pr_err("Could not allocate %u bytes for max allowed buffer\n",
 		       (u32)cfg->max_allow_sz);
 		goto max_allowed_alloc_err;
+	}
+
+	/* Allocate wsp queue list buffer + num queues placeholder */
+	cfg->wsp_queues_sz = PAGE_ALIGN((QOS_ENHANCED_WSP_MAX_QUEUES *
+					 sizeof(struct wsp_queue_t)) +
+					4);
+	cfg->wsp_queues_ddr_virt = pp_dma_alloc(cfg->wsp_queues_sz, GFP_KERNEL,
+						&cfg->wsp_queues_ddr_phys,
+						true);
+	if (unlikely(!cfg->wsp_queues_ddr_virt)) {
+		pr_err("Could not allocate %u bytes for wsp list buffer\n",
+		       (u32)cfg->wsp_queues_sz);
+		goto wsp_alloc_err;
 	}
 
 	cfg->api_str_buf = kzalloc(QOS_LOG_API_STR_MAX, GFP_KERNEL);
@@ -3955,10 +3980,12 @@ s32 __qos_ddr_allocate(struct pp_qos_dev *qdev)
 		goto rlm_container_alloc_err;
 	}
 
-	/* Allocate BWL allowed buffer */
-	cfg->bwl_sz = PAGE_ALIGN(NUM_OF_NODES * sizeof(u32));
+	/* Allocate BWL allowed buffer.
+	 * Buffer contains bw(u32) + max burst(u32) per node
+	 */
+	cfg->bwl_sz = PAGE_ALIGN(2 * NUM_OF_NODES * sizeof(u32));
 	cfg->bwl_ddr_virt = pp_dma_alloc(cfg->bwl_sz, GFP_KERNEL,
-					 &cfg->bwl_ddr_phys);
+					 &cfg->bwl_ddr_phys, true);
 	if (unlikely(!cfg->bwl_ddr_virt)) {
 		pr_err("Could not allocate %u bytes for bwl buffer\n",
 		       (u32)cfg->bwl_sz);
@@ -3968,17 +3995,31 @@ s32 __qos_ddr_allocate(struct pp_qos_dev *qdev)
 	/* Allocate SBWL allowed buffer */
 	cfg->sbwl_sz = PAGE_ALIGN(NUM_OF_NODES * sizeof(u32));
 	cfg->sbwl_ddr_virt = pp_dma_alloc(cfg->sbwl_sz, GFP_KERNEL,
-					  &cfg->sbwl_ddr_phys);
+					  &cfg->sbwl_ddr_phys, true);
 	if (unlikely(!cfg->sbwl_ddr_virt)) {
 		pr_err("Could not allocate %u bytes for sbwl buffer\n",
 		       (u32)cfg->sbwl_sz);
 		goto sbwl_alloc_err;
 	}
 
+	/* Allocate buffer for dma usage */
+	cfg->dma_buff_sz = PAGE_ALIGN(PPV4_QOS_DMA_BUFF_SIZE);
+	cfg->dma_buff_virt = pp_dma_alloc(cfg->dma_buff_sz, GFP_KERNEL,
+					  &cfg->dma_buff_phys, true);
+	if (unlikely(!cfg->dma_buff_virt)) {
+		pr_err("Could not allocate %u bytes for dma buffer\n",
+		       (u32)cfg->dma_buff_sz);
+		goto dma_buff_err;
+	}
+
 	return 0;
 
+dma_buff_err:
+	pp_dma_free(cfg->sbwl_sz, cfg->sbwl_ddr_virt, &cfg->sbwl_ddr_phys,
+		    true);
+
 sbwl_alloc_err:
-	pp_dma_free(cfg->bwl_sz, cfg->bwl_ddr_virt, &cfg->bwl_ddr_phys);
+	pp_dma_free(cfg->bwl_sz, cfg->bwl_ddr_virt, &cfg->bwl_ddr_phys, true);
 
 bwl_alloc_err:
 	kfree(qdev->hwconf.rlms_container);
@@ -3987,27 +4028,33 @@ rlm_container_alloc_err:
 	kfree(cfg->api_str_buf);
 
 api_str_alloc_err:
+	/* Free wsp queue list buffer */
+	pp_dma_free(cfg->wsp_queues_sz,
+		    cfg->wsp_queues_ddr_virt,
+		    &cfg->wsp_queues_ddr_phys, true);
+
+wsp_alloc_err:
 	/* Free max allowed buffer */
 	pp_dma_free(cfg->max_allow_sz,
 		    cfg->max_allow_ddr_virt,
-		    &cfg->max_allow_ddr_phys);
+		    &cfg->max_allow_ddr_phys, true);
 
 max_allowed_alloc_err:
 	/* Free stats buffer */
 	pp_dma_free(cfg->fw_stats_sz,
 		    cfg->fw_stats_ddr_virt,
-		    &cfg->fw_stats_ddr_phys);
+		    &cfg->fw_stats_ddr_phys, true);
 
 stats_alloc_err:
 	/* Free Logger */
 	pp_dma_free(cfg->fw_logger_sz,
 		    cfg->fw_logger_ddr_virt,
-		    &cfg->fw_logger_ddr_phys);
+		    &cfg->fw_logger_ddr_phys, true);
 logger_alloc_err:
 	/* Free QM */
 	pp_dma_free(cfg->qm_sz,
 		    cfg->qm_ddr_virt,
-		    &cfg->qm_ddr_phys);
+		    &cfg->qm_ddr_phys, false);
 qm_alloc_err:
 	return -ENOMEM;
 }
@@ -4018,42 +4065,55 @@ void __qos_ddr_free(struct pp_qos_dev *qdev)
 	if (qdev->hwconf.qm_ddr_virt) {
 		pp_dma_free(qdev->hwconf.qm_sz,
 			    qdev->hwconf.qm_ddr_virt,
-			    &qdev->hwconf.qm_ddr_phys);
+			    &qdev->hwconf.qm_ddr_phys, false);
 	}
 
 	/* Free FW Logger buffer */
 	if (qdev->hwconf.fw_logger_ddr_virt) {
 		pp_dma_free(qdev->hwconf.fw_logger_sz,
 			    qdev->hwconf.fw_logger_ddr_virt,
-			    &qdev->hwconf.fw_logger_ddr_phys);
+			    &qdev->hwconf.fw_logger_ddr_phys, true);
 	}
 
 	/* Free FW Statistics buffer */
 	if (qdev->hwconf.fw_stats_ddr_virt) {
 		pp_dma_free(qdev->hwconf.fw_stats_sz,
 			    qdev->hwconf.fw_stats_ddr_virt,
-			    &qdev->hwconf.fw_stats_ddr_phys);
+			    &qdev->hwconf.fw_stats_ddr_phys, true);
+	}
+
+	/* Free wsp queue list buffer */
+	if (qdev->hwconf.wsp_queues_ddr_virt) {
+		pp_dma_free(qdev->hwconf.wsp_queues_sz,
+			    qdev->hwconf.wsp_queues_ddr_virt,
+			    &qdev->hwconf.wsp_queues_ddr_phys, true);
 	}
 
 	/* Free max allow buffer */
 	if (qdev->hwconf.max_allow_ddr_virt) {
 		pp_dma_free(qdev->hwconf.max_allow_sz,
 			    qdev->hwconf.max_allow_ddr_virt,
-			    &qdev->hwconf.max_allow_ddr_phys);
+			    &qdev->hwconf.max_allow_ddr_phys, true);
 	}
 
 	/* Free BWL buffer */
 	if (qdev->hwconf.bwl_ddr_virt) {
 		pp_dma_free(qdev->hwconf.bwl_sz,
 			    qdev->hwconf.bwl_ddr_virt,
-			    &qdev->hwconf.bwl_ddr_phys);
+			    &qdev->hwconf.bwl_ddr_phys, true);
 	}
 
 	/* Free SBWL buffer */
 	if (qdev->hwconf.sbwl_ddr_virt) {
 		pp_dma_free(qdev->hwconf.sbwl_sz,
 			    qdev->hwconf.sbwl_ddr_virt,
-			    &qdev->hwconf.sbwl_ddr_phys);
+			    &qdev->hwconf.sbwl_ddr_phys, true);
+	}
+
+	if (qdev->hwconf.dma_buff_virt) {
+		pp_dma_free(qdev->hwconf.dma_buff_sz,
+			    qdev->hwconf.dma_buff_virt,
+			    &qdev->hwconf.dma_buff_phys, true);
 	}
 
 	/* Free API string buffer */
@@ -4124,7 +4184,6 @@ struct pp_qos_dev *pp_qos_dev_open(u32 id)
 		QOS_LOG_DEBUG("Allocate new QoS instance id %d\n", id);
 		qos_devs[id] = kzalloc(sizeof(*qos_devs[id]), GFP_ATOMIC);
 		qos_devs[id]->id = id;
-		QOS_LOCK_INIT(qos_devs[id]);
 	}
 
 	spin_unlock(&drv_lock);
@@ -4162,6 +4221,8 @@ s32 qos_dev_init(struct pp_qos_dev *qdev,
 	s32 rc;
 	u32 num_reserved_ports = 0;
 
+	qos_wred_base_addr = conf->qos_wred_base;
+
 	rc = qos_dev_init_db(qdev, conf->max_ports, conf->max_queues,
 			     conf->reserved_queues, conf->num_syncqs);
 	if (unlikely(rc))
@@ -4171,6 +4232,10 @@ s32 qos_dev_init(struct pp_qos_dev *qdev,
 	memcpy(&qdev->init_params,
 	       conf,
 	       sizeof(struct pp_qos_init_param));
+
+	rc = qos_init_wred_hw(qdev);
+	if (unlikely(rc))
+		goto err;
 
 	/* Calculate maximum bw limit */
 	qdev->hwconf.max_bw_limit_kbps =
@@ -4309,6 +4374,7 @@ void qos_dev_clean(struct pp_qos_dev *qos_dev, bool delete_debugfs)
 		return;
 
 	delete_all_syncq(qos_dev);
+	qos_init_wred_hw(qos_dev);
 
 	__qos_ddr_free(qos_dev);
 

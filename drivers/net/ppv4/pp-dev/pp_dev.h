@@ -49,7 +49,6 @@ struct pp_dts_cfg {
 	struct pp_bm_init_param bm_params;
 	struct uc_init_params uc_params;
 	struct pp_misc_init_param misc_params;
-	struct pp_ext_clk ext_clk;
 };
 
 s32 pp_dts_cfg_get(struct platform_device *pdev, struct pp_dts_cfg *cfg);

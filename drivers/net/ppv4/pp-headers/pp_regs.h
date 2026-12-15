@@ -15,9 +15,10 @@
 #include <linux/byteorder/generic.h>
 #include <linux/types.h>
 #include "pp_common.h"
+#include "pp_qos_uc_defs.h"
 
 #define PP_REG_DFLT_RETRIES 1000U
-#define PP_REG_MAX_RETRIES 1000000U
+#define PP_REG_MAX_RETRIES 100000000U
 
 /**
  * @brief Defines operations types for PP registers polling
@@ -73,10 +74,33 @@ s32 pp_raw_reg_poll(u64 addr, u32 mask, u32 val, u32 retries,
 	pp_raw_reg_poll(addr, mask, val, PP_REG_DFLT_RETRIES, \
 			NULL, NULL, PP_POLL_NE)
 
+/**
+ * @brief Defines the PP HW Modules which has registers access from the host
+ *        as specified by the DTS
+ * @note  Currently used only for printing modules registers writes logs
+ */
+enum pp_hw_module {
+	HW_MOD_INFRA = UC_MOD_CNT,
+	HW_MOD_PARSER,
+	HW_MOD_RPB,
+	HW_MOD_PORT_DIST,
+	HW_MOD_CLASSIFER,
+	HW_MOD_CHECKER,
+	HW_MOD_MODIFIER,
+	HW_MOD_RXDMA,
+	HW_MOD_BMNGR,
+	HW_MOD_QOS,
+	HW_MOD_QOS_WRED,
+	HW_MOD_EG_UC,
+	HW_MOD_IN_UC,
+	HW_MOD_CNT
+};
+
 struct pp_io_region {
 	void *virt;
 	phys_addr_t phys;
 	size_t sz;
+	enum pp_hw_module mod_id;
 };
 
 s32 pp_region_add(struct pp_io_region *region);
@@ -87,6 +111,11 @@ u8 pp_reg_rd8(void *addr);
 u16 pp_reg_rd16(void *addr);
 u32 pp_reg_rd32(void *addr);
 void pp_reg_wr32(void *addr, u32 data);
+#ifdef CONFIG_PPV4_HW_MOD_REGS_LOGS
+s32 pp_regs_mod_log_en_set(ulong *bmap, s32 n_bits);
+s32 pp_regs_mod_log_en_get(ulong *bmap, s32 n_bits);
+#endif
+s32 pp_regs_init(void);
 
 #define PP_REG_RD_REP(addr, buf, cnt) \
 	pp_memcpy((void *)(ulong)buf, (void *)(ulong)addr, cnt)

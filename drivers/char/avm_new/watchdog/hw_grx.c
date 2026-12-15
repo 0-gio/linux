@@ -290,7 +290,6 @@ static int nmi_notify_first(struct notifier_block *self,
 			;
 	}
 	wd_timer_trigger();
-	bust_spinlocks(1);
 	avm_set_reset_status(RS_NMIWATCHDOG);
 	avm_tick_jiffies_update();
 
@@ -306,9 +305,11 @@ static int nmi_notify_last(struct notifier_block *self,
 	struct pt_regs *regs = (struct pt_regs *)param;
 	char str[100];
 
+	bust_spinlocks(1);
 	console_verbose();
 	avm_stack_check(NULL);
 
+	printk_avm_console_bend(0); /* force serial-output */
 	snprintf(str, sizeof(str), "CPU%d NMI taken (err)epc=%pS ",
 		 raw_smp_processor_id(),
 		 regs ? (void *)regs->cp0_epc : (void *)read_c0_errorepc());

@@ -2054,7 +2054,7 @@ int mib_wraparound_thread(void *data)
 	while (1) {
 		if (poll_interval)
 			mib_wraparound_timer_poll(0);
-		msleep_interruptible(poll_interval / HZ * 1000 / PMAC_MAX_NUM / 2);
+		msleep(poll_interval / HZ * 1000 / PMAC_MAX_NUM / 2);
 		DP_DEBUG(DP_DBG_FLAG_MIB, "mib_wraparound_thread\n");
 	}
 }

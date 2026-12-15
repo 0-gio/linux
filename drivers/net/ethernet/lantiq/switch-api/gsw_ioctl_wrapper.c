@@ -104,6 +104,11 @@ int gsw_command_search(void *phandle, u32 command,
 #ifdef __KERNEL__
 				ret = copy_from_user((void *)(pdrv->paramBuffer),
 						     (const void __user *)arg, (unsigned long)size);
+				if (ret) {
+					pr_err("ERROR %s[%d]: cmdnr=%u, size=%u, copy_from_user failed\n",
+					       __func__, __LINE__, cmdnr, size);
+					goto fail;
+				}
 				/* Now call the low-level function with the right low-level context */
 				/* handle and the local copy of the parameter structure of 'arg'. */
 
@@ -116,6 +121,12 @@ int gsw_command_search(void *phandle, u32 command,
 					ret = copy_to_user((void __user *)arg,
 							   (const void *)(pdrv->paramBuffer),
 							   (unsigned long)size);
+					if (ret) {
+						pr_err("ERROR %s[%d]: cmdnr=%u, size=%u, copy_to_user failed\n",
+						       __func__, __LINE__,
+						       cmdnr, size);
+						goto fail;
+					}
 				}
 
 #endif
@@ -284,14 +295,14 @@ int gsw_api_drv_register(u32 major)
 	dev_num = MKDEV(major, 0);
 	result = register_chrdev_region(dev_num, MINORMASK, ETHSW_API_DEV_NAME);
 
-	if (result < 0) {
+	if (result) {
 		pr_err("SWAPI: Register Char Dev failed with %d !!!\n", result);
 		goto fail_register_chrdev_region;
 	}
 
 	/* Register the device class */
 	gswss_class = class_create(THIS_MODULE, ETHSW_API_DEV_NAME);
-	if (IS_ERR_OR_NULL(gswss_class)) {
+	if (IS_ERR(gswss_class)) {
 		result = -EEXIST;
 		pr_err("SWAPI: failed to create class %d\n", result);
 		goto fail_create_class;
@@ -304,7 +315,7 @@ fail_create_class:
 	unregister_chrdev_region(MKDEV(major, 0), MINORMASK);
 	return -1;
 fail_register_chrdev_region:
-	return result;
+	return -1;
 }
 
 int gsw_api_drv_unregister(u32 major)

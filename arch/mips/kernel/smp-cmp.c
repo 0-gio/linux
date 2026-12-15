@@ -44,7 +44,7 @@
 #endif
 #ifdef CONFIG_AVM_ENHANCED
 #include <asm/dsp.h>
-#endif
+#endif /*--- #ifdef CONFIG_AVM_ENHANCED ---*/
 
 #ifdef CONFIG_LTQ_ITC
 #include <asm/ltq_itc.h>

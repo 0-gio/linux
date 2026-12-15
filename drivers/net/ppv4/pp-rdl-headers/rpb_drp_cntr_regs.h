@@ -1,16 +1,16 @@
 /**
- * rpb_drp_regs.h
+ * rpb_drp_cntr_regs.h
  * Description: ppv4_rpb_drp_cntr_s HW registers definitions
  * Auto-generated file by RDL Parser, DO NOT CHANGE
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018 Intel Corporation
+ * Copyright (C) 2019-2020 Intel Corporation
  */
 
 #ifndef _PP_RPB_DRP_H_
 #define _PP_RPB_DRP_H_
 
-#define PP_RPB_DRP_GEN_DATE_STR "Monday Oct 15, 2018 [2:34:27 pm]"
+#define PP_RPB_DRP_GEN_DATE_STR "Sunday May 17, 2020 [5:26:11 pm]"
 #define PP_RPB_DRP_BASE (0xF0010000ULL)
 
 /**

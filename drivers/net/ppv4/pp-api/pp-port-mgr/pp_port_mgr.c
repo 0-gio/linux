@@ -80,6 +80,9 @@ static bool __pmgr_hif_db_dp_is_equal(struct pp_hif_datapath *dp,
 				      u8 eg_idx, u8 dp_num);
 static u8 __pmgr_hif_db_dp_find(struct pp_hif_datapath *dp, u8 eg_idx,
 				u8 *free_dp);
+static s32 __pmgr_excep_sess_map_get(u16 pid, u8 tc, u8 hoh, u8 *hal_dp);
+
+static s32 __pmgr_excep_sess_map_set(u16 pid, u8 tc, u8 hoh, u8 hal_dp);
 
 /* Module internal routines */
 static s32 __pmgr_db_init(void);
@@ -536,6 +539,83 @@ out:
 }
 EXPORT_SYMBOL(pp_port_stats_get);
 
+/* pp_port_protect
+ * Called from DPL platform implementation.
+ * All packets received from the protected port will be
+ * diverted to the ingress uc
+ */
+s32 pp_port_protect(u16 pid)
+{
+	u8 id[PP_MAX_TC][CHK_HOH_MAX];
+	u8 tc_ind;
+	u8 hoh_ind;
+	s32 ret;
+
+	if (unlikely(!pp_is_ready()))
+		return -EPERM;
+
+	pr_debug("PP Start port %hu protection\n", pid);
+
+	if (db->port[pid].protected) {
+		pr_info("port %hu is already protected\n", pid);
+		return 0;
+	}
+
+	spin_lock_bh(&db->port_lock);
+
+	/* Save port dp's */
+	ret = chk_exception_session_port_map_get(pid, db->port[pid].map_id);
+	if (ret)
+		goto unlock;
+
+	for (tc_ind = 0; tc_ind < PP_MAX_TC; tc_ind++)
+		for (hoh_ind = 0; hoh_ind < CHK_HOH_MAX; hoh_ind++)
+			id[tc_ind][hoh_ind] = PMGR_HIF_PROTECTED_DP_IDX;
+
+	/* Set port dp's */
+	ret = chk_exception_session_port_map_set(pid, id);
+	if (ret)
+		goto unlock;
+
+	db->port[pid].protected = true;
+
+unlock:
+	spin_unlock_bh(&db->port_lock);
+
+	return ret;
+}
+EXPORT_SYMBOL(pp_port_protect);
+
+s32 pp_port_unprotect(u16 pid)
+{
+	s32 ret;
+
+	if (unlikely(!pp_is_ready()))
+		return -EPERM;
+
+	pr_debug("PP Stop port %hu protection\n", pid);
+
+	if (!db->port[pid].protected) {
+		pr_info("port %hu is already unprotected\n", pid);
+		return 0;
+	}
+
+	spin_lock_bh(&db->port_lock);
+
+	/* Set port dp's */
+	ret = chk_exception_session_port_map_set(pid, db->port[pid].map_id);
+	if (ret)
+		goto unlock;
+
+	db->port[pid].protected = false;
+
+unlock:
+	spin_unlock_bh(&db->port_lock);
+
+	return ret;
+}
+EXPORT_SYMBOL(pp_port_unprotect);
+
 s32 pp_hostif_dflt_set(struct pp_hif_datapath *dp)
 {
 	if (unlikely(!pp_is_ready()))
@@ -907,10 +987,10 @@ u8 pmgr_port_hif_map_get(u16 pid, u8 tc, u8 hoh)
 
 	spin_lock_bh(&db->port_lock);
 
-	/* Get the exception session ID (DP) from HAL */
-	ret = chk_exception_session_map_get(pid, tc, hoh, &hal_dp);
+	/* Get the exception session ID (DP) */
+	ret = __pmgr_excep_sess_map_get(pid, tc, hoh, &hal_dp);
 	if (ret) {
-		pr_err("Exception map get failed for port %d, tc %d\n",
+		pr_err("Exception map get failed for port %u, tc %u\n",
 		       pid, tc);
 	}
 
@@ -1095,8 +1175,8 @@ static s32 __pmgr_port_tx_cfg_set(u16 pid, struct pp_port_tx_info *tx)
 		return -EINVAL;
 	}
 
-	/* Enable FSQM upon the first port that allows segmentation */
-	if (tx->seg_en && !fsqm_config.enable) {
+	/* Enable FSQM upon the first port */
+	if (!fsqm_config.enable) {
 		fsqm_config.enable = 1;
 		fsqm_config.segmentation_size = RX_DMA_FSQM_DFLT_SEG_SIZE;
 		ret = rx_dma_fsqm_config_set(&fsqm_config);
@@ -1448,8 +1528,8 @@ static s32 __pmgr_hif_dp_update(struct pp_hostif_cfg *hif,
 		PMGR_HIF_FOR_EACH_DP_HOH(i)
 		{
 			dp = dp_num[PMGR_HOH_TO_DP_IDX(i, cnt)];
-			chk_exception_session_map_get(hif->cls.port,
-						      tc, i, &hal_dp);
+			__pmgr_excep_sess_map_get(hif->cls.port,
+						  tc, i, &hal_dp);
 			if (hal_dp != dp) {
 				/* Not match to user request, abort */
 				pr_err("Hal host-if mismatch %hhu\n", dp);
@@ -1465,7 +1545,7 @@ static s32 __pmgr_hif_dp_update(struct pp_hostif_cfg *hif,
 	if (unlikely(ret))
 		goto abort;
 
-	/* Clean old datapths from database */
+	/* Clean old datapaths from database */
 	__pmgr_hif_dp_clean(dp_num, ARRAY_SIZE(dp_num), dbg_en);
 
 	return 0;
@@ -1511,8 +1591,8 @@ static s32 __pmgr_hif_cfg_del(struct pp_hostif_cfg *hif, bool dbg_en)
 		PMGR_HIF_FOR_EACH_DP_HOH(i)
 		{
 			dp = dp_num[PMGR_HOH_TO_DP_IDX(i, cnt)];
-			chk_exception_session_map_get(hif->cls.port,
-						      tc, i, &hal_dp);
+			__pmgr_excep_sess_map_get(hif->cls.port,
+						  tc, i, &hal_dp);
 			if (hal_dp != dp) {
 				/* Not match to user request, abort */
 				goto abort;
@@ -1524,15 +1604,15 @@ static s32 __pmgr_hif_cfg_del(struct pp_hostif_cfg *hif, bool dbg_en)
 	for_each_set_bit (tc, &bmap, PP_MAX_TC) {
 		PMGR_HIF_FOR_EACH_DP_HOH(i)
 		{
-			chk_exception_session_map_set(hif->cls.port, tc, i,
-						      PMGR_HIF_DFLT_DP_IDX);
+			__pmgr_excep_sess_map_set(hif->cls.port, tc, i,
+						  PMGR_HIF_DFLT_DP_IDX);
 			db->hif_refc[PMGR_HIF_DFLT_DP_IDX]++;
 			dp = dp_num[PMGR_HOH_TO_DP_IDX(i, cnt)];
 			db->hif_refc[dp]--;
 		}
 	}
 
-	/* Clean removed datapths */
+	/* Clean removed datapaths */
 	__pmgr_hif_dp_clean(dp_num, ARRAY_SIZE(dp_num), dbg_en);
 
 	return 0;
@@ -1680,7 +1760,7 @@ static s32 __pmgr_hif_map_set(struct pp_hif_class *cls, u8 *dp_num_arr,
 	for_each_set_bit (tc, &bmap, PP_MAX_TC) {
 		PMGR_HIF_FOR_EACH_DP_HOH(i)
 		{
-			chk_exception_session_map_get(cls->port, tc, i, &dp);
+			__pmgr_excep_sess_map_get(cls->port, tc, i, &dp);
 			if (!PMGR_HIF_IS_DP_VALID(dp)) {
 				pr_err("Invalid Host interface datapath\n");
 				return -EPERM;
@@ -1702,7 +1782,7 @@ static s32 __pmgr_hif_map_set(struct pp_hif_class *cls, u8 *dp_num_arr,
 		PMGR_HIF_FOR_EACH_DP_HOH(i)
 		{
 			dp = dp_num_arr[PMGR_HOH_TO_DP_IDX(i, cnt)];
-			chk_exception_session_map_set(cls->port, tc, i, dp);
+			__pmgr_excep_sess_map_set(cls->port, tc, i, dp);
 			db->hif_refc[dp]++;
 		}
 	}
@@ -1771,6 +1851,11 @@ static s32 __pmgr_hif_dp_add(struct pp_hif_datapath *dp,
 	exception_cfg.color = dp->color;
 	exception_cfg.sgc = dp->sgc;
 	exception_cfg.tbm = dp->tbm;
+	exception_cfg.flags = BIT(SI_CHCK_FLAG_UPDT_SESS_CNT);
+
+	/* logic will be done in ingress uc */
+	if (dp_num == PMGR_HIF_PROTECTED_DP_IDX)
+		exception_cfg.flags |= BIT(SI_CHCK_FLAG_SEND2FW);
 
 	ret = chk_exception_session_set(&exception_cfg);
 	if (unlikely(ret)) {
@@ -1779,7 +1864,7 @@ static s32 __pmgr_hif_dp_add(struct pp_hif_datapath *dp,
 		goto out;
 	}
 
-	/* Update databse */
+	/* Update database */
 	dp_db->eg[PMGR_HIF_DB_EGRESS_IDX].qos_q = dp->eg[eg_idx].qos_q;
 	dp_db->eg[PMGR_HIF_DB_EGRESS_IDX].pid = dp->eg[eg_idx].pid;
 	dp_db->color = dp->color;
@@ -1810,6 +1895,7 @@ out:
 static s32 __pmgr_hif_dp_dflt_set(struct pp_hif_datapath *dp, bool dbg_en)
 {
 	u16 i;
+	s32 ret;
 
 	/* For default DP, egress must be set as first */
 	if ((!PP_IS_QUEUE_VALID(dp->eg[PMGR_HIF_DB_EGRESS_IDX].qos_q)) ||
@@ -1828,8 +1914,24 @@ static s32 __pmgr_hif_dp_dflt_set(struct pp_hif_datapath *dp, bool dbg_en)
 		dp->eg[i].pid = PP_PORT_INVALID;
 	}
 
-	return __pmgr_hif_dp_add(dp, PMGR_HIF_DFLT_DP_IDX,
-				 PMGR_HIF_DB_EGRESS_IDX, dbg_en);
+	ret = __pmgr_hif_dp_add(dp, PMGR_HIF_DFLT_DP_IDX,
+				PMGR_HIF_DB_EGRESS_IDX, dbg_en);
+	if (ret)
+		return ret;
+
+	/* Add the Protected exception session mapping
+	 * Defined the same as the default hostif,
+	 * with one difference - all packets are sent to the ingress fw
+	 */
+	ret = __pmgr_hif_dp_add(dp, PMGR_HIF_PROTECTED_DP_IDX,
+				PMGR_HIF_DB_EGRESS_IDX, dbg_en);
+	if (ret)
+		return ret;
+
+	/* increase ref count so it will not be deleted */
+	db->hif_refc[PMGR_HIF_PROTECTED_DP_IDX]++;
+
+	return ret;
 }
 
 /**
@@ -2009,6 +2111,48 @@ static u8 __pmgr_hif_db_dp_find(struct pp_hif_datapath *dp,
 		*free_dp = free_entry;
 
 	return PMGR_HIF_DP_INVALID;
+}
+
+/**
+ * @brief get exception session mapping
+ * @note Retrieve from checker or from local db
+ * @param pid port index
+ * @param tc traffic class
+ * @param hoh hash of hash
+ * @param hal_dp out value
+ * @return 0 on success
+ */
+static s32 __pmgr_excep_sess_map_get(u16 pid, u8 tc, u8 hoh, u8 *hal_dp)
+{
+	s32 ret = 0;
+
+	if (db->port[pid].protected)
+		*hal_dp = db->port[pid].map_id[tc][hoh];
+	else
+		ret = chk_exception_session_map_get(pid, tc, hoh, hal_dp);
+
+	return ret;
+}
+
+/**
+ * @brief set exception session mapping
+ * @note Set the checker or the local db
+ * @param pid port index
+ * @param tc traffic class
+ * @param hoh hash of hash
+ * @param hal_dp value to set
+ * @return 0 on success
+ */
+static s32 __pmgr_excep_sess_map_set(u16 pid, u8 tc, u8 hoh, u8 hal_dp)
+{
+	s32 ret = 0;
+
+	if (db->port[pid].protected)
+		db->port[pid].map_id[tc][hoh] = hal_dp;
+	else
+		ret = chk_exception_session_map_set(pid, tc, hoh, hal_dp);
+
+	return ret;
 }
 
 /**

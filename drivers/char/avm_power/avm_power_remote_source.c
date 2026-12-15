@@ -26,11 +26,7 @@
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(4, 11, 0)
 #include <linux/sched.h>
-#else
-#include <linux/sched/loadavg.h>
-#endif
 #include <linux/kthread.h>
 
 #include <avm/power/power.h>

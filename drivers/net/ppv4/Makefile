@@ -155,6 +155,7 @@ $(TARGET)-y += pp-tools/unit-test/tests/pp_parser_tests.o
 endif
 
 $(TARGET)-y += pp-tools/unit-test/tests/pp_qos_tests.o
+$(TARGET)-y += pp-tools/unit-test/tests/pp_bm_tests.o
 endif
 endif
 

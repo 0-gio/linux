@@ -51,6 +51,11 @@
 #define WRITER_B_PORT_ENABLE 16
 
 #define WRITER_A_PORT 10
+#define WRITER_A_MAP 13
+#define WRITER_B_MAP 1
+#define WRITER_A_QUEUE_CREDIT 14
+#define WRITER_B_QUEUE_CREDIT 2
+#define WRITER_A_PORT_CREDIT 16
 #define WRITER_A_PORT_DEPTH 20
 
 /* Writer_MBOX Egress: */

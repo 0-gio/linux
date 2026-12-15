@@ -53,9 +53,7 @@
 /*
  * Chip Specific Head File
  */
-#include <net/ppa/ppa_api.h>
-#include <net/ppa/ppa_stack_al.h>
-#include <net/ppa/ppa_api_directpath.h>
+#include <net/qos_mgr/qos_mgr_common.h>
 
 int32_t (*qos_mgr_hook_setup_tc)(struct net_device *dev, u32 handle,
 				 __be16 protocol, struct tc_to_netdev *tc) = NULL;
@@ -65,3 +63,7 @@ int32_t (*qos_mgr_hook_setup_tc_ext)(struct net_device *dev, u32 handle,
 				     __be16 protocol, struct tc_to_netdev *tc, int32_t deq_idx,
 				     int32_t port_id) = NULL;
 EXPORT_SYMBOL(qos_mgr_hook_setup_tc_ext);
+
+int32_t (*qos_mgr_br2684_get_vcc_fn)(struct net_device *netdev,
+				     struct atm_vcc **pvcc) = NULL;
+EXPORT_SYMBOL(qos_mgr_br2684_get_vcc_fn);

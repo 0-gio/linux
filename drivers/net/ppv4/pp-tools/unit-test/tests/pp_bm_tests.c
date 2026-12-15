@@ -13,6 +13,7 @@
 #include <linux/device.h>
 #include <linux/module.h>
 #include <linux/slab.h>
+#include <linux/bitops.h>
 #include "../pput.h"
 #include "bm.h"
 #include "pp_buffer_mgr.h"
@@ -22,85 +23,439 @@
 #define pr_fmt(fmt) "[PP_BM_TEST] %s:%d: " fmt, __func__, __LINE__
 #endif
 
-#ifdef CONFIG_PPV4_LGM
-#define BM_TEST_POOLS (16)
-#define BM_TEST_POLICIES (128)
-#define BM_TEST_GROUPS (16)
-#else
-#define BM_TEST_POOLS (4)
-#define BM_TEST_POLICIES (8)
-#define BM_TEST_GROUPS (2)
-#endif
+struct pp_bmgr_init_param bmgr_cfg;
+ulong active_policies[BITS_TO_LONGS(PP_BM_MAX_POLICIES)];
+ulong active_pools[BITS_TO_LONGS(PP_BM_MAX_POOLS)];
+ulong isolated_pools[BITS_TO_LONGS(PP_BM_MAX_POOLS)];
 
-#define BM_TEST_MAX_ALLOWED_PER_POOL (16)
+/**
+ * @brief Get information from the buffers manager driver
+ *        and set some stuff to enable the tests
+ * @param data not used
+ * @return s32
+ */
+static s32 pp_bm_pre_test(void *data)
+{
+	struct pp_bmgr_pool_params pool_prms;
+	u32 pool_id;
+	s32 ret;
 
-#define BM_POOL_BUFFERS (64)
-#define BM_POOL_BUFFER_SIZE (2048)
-#define BM_ALLOC_SZ (BM_POOL_BUFFERS * BM_POOL_BUFFER_SIZE)
+	ret = pp_bmgr_config_get(&bmgr_cfg);
+	if (ret) {
+		pr_err("failed to get buffer manager config, ret %d\n", ret);
+		return PP_UT_FAIL;
+	}
 
-static void *bm_virt_ddr[BM_TEST_POOLS];
-static dma_addr_t bm_phys_ddr[BM_TEST_POOLS];
+	/* get all active pools and policies */
+	bmgr_get_active_policies(active_policies, PP_BM_MAX_POLICIES);
+	bmgr_get_active_pools(active_pools, PP_BM_MAX_POOLS);
+	/* create 2 separate bitmaps for isolated and non-isolated pools */
+	for_each_set_bit (pool_id, active_pools, PP_BM_MAX_POOLS) {
+		ret = pp_bmgr_pool_conf_get(pool_id, &pool_prms);
+		if (ret) {
+			pr_err("failed to get pool %u params, ret %d\n",
+			       pool_id, ret);
+			return PP_UT_FAIL;
+		}
 
-bool bm_restore_cfg;
-struct pp_bmgr_init_param cfg;
+		if (pool_prms.flags & POOL_ISOLATED) {
+			set_bit(pool_id, isolated_pools);
+			clear_bit(pool_id, active_pools);
+		}
+	}
 
-struct pool_config {
-	bool is_active;
-	struct pp_bmgr_pool_params params;
+	/* set number of pools per policy to more than 1
+	 * for testing the group creation logic that
+	 * prevent from 2 policies to share a subset of pools
+	 */
+	if (bmgr_cfg.max_pools_in_policy == 1)
+		bmgr_pools_per_policy_set(2);
+
+	return PP_UT_PASS;
+}
+
+/**
+ * @brief Revert everything done in the pre test
+ * @param data not used
+ * @return s32
+ */
+static s32 pp_bm_post_test(void *data)
+{
+	/* revert max pools in policy back */
+	bmgr_pools_per_policy_set(bmgr_cfg.max_pools_in_policy);
+
+	return PP_UT_PASS;
+}
+
+/**
+ * @brief Test if isolated pool can be used by more than 1 policy
+ * @param data
+ * @return s32 PP_UT_PASS in case it can't, PP_UT_FAIL otherwise
+ */
+static s32 pp_bm_isolated_pool_test(void *data)
+{
+	struct pp_bmgr_policy_params policy_cfg = { 0 };
+	u16 policy_id;
+	u8 pool_id;
+
+	if (bitmap_weight(isolated_pools, PP_BM_MAX_POOLS) == 0) {
+		pr_debug("failed to found isolated pool, skipping test\n");
+		return PP_UT_PASS;
+	}
+
+	/* get an isolated pool */
+	pool_id = find_first_bit(isolated_pools, PP_BM_MAX_POOLS);
+	/* Re-configure last policy as isolated */
+	policy_cfg.num_pools_in_policy = 1;
+	policy_cfg.pools_in_policy[0].pool_id = pool_id;
+	policy_cfg.max_allowed = 1;
+	policy_cfg.min_guaranteed = 0;
+	if (!pp_bmgr_policy_configure(&policy_cfg, &policy_id)) {
+		pr_err("Configured 2 policies to use an isolated pool %u, test fail\n",
+		       pool_id);
+		return PP_UT_FAIL;
+	}
+
+	return PP_UT_PASS;
+}
+
+/**
+ * @brief Finds a policy which is part of a group with minimum guarantee
+ *        configured and, to reduce the test time, finds a policy with
+ *        the minimum number of buffers to pop for testing the
+ *        minimum guarantee
+ * @param n set to the number of buffers to pop to test the minimum
+ *          guarantee
+ * @return u32 group id if one exist, PP_BM_INVALID_GROUP_ID otherwise
+ */
+static u16 find_min_guarantee_policy(u32 *n)
+{
+	struct bmgr_group_db_entry grp_info;
+	struct pp_bmgr_policy_params policy_prms;
+	u32 grp_id, actual_allowed, min_policy_id, min_actual_allowed;
+	u32 policy_id, tmp;
+	s32 ret;
+
+	min_actual_allowed = U32_MAX;
+	min_policy_id = PP_BM_INVALID_POLICY_ID;
+	for (grp_id = 0; grp_id < bmgr_cfg.max_groups; grp_id++) {
+		ret = pp_bmgr_group_db_info_get(grp_id, &grp_info);
+		if (ret) /* skip if the group isn't active */
+			continue;
+
+		if (!grp_info.reserved)
+			continue;
+
+		/* calc maximum number of buffers available to pop
+		 * from the group
+		 */
+		tmp = grp_info.available - grp_info.reserved;
+		pr_debug("checking group %u, tmp %u\n", grp_id, tmp);
+
+		/* find the policy with the least amount of buffers
+		 * to pop to test the minimum guarantee
+		 */
+		for_each_set_bit (policy_id, grp_info.policies_bmap,
+				  PP_BM_MAX_POLICIES) {
+			pp_bmgr_policy_conf_get(policy_id, &policy_prms);
+
+			/* number of buffers needed to pop */
+			actual_allowed = tmp + policy_prms.min_guaranteed;
+			pr_debug("policy %u, actual_allowed %u, max_allowed %u, min guarantee %u\n",
+				 policy_id, actual_allowed,
+				 policy_prms.max_allowed,
+				 policy_prms.min_guaranteed);
+
+			/* check if the policy can pop enough buffers to
+			 * test the minimum guarantee
+			 */
+			if (actual_allowed >= policy_prms.max_allowed) {
+				pr_debug("not enough buffers to pop\n");
+				continue;
+			}
+
+			if (actual_allowed < min_actual_allowed) {
+				min_actual_allowed = actual_allowed;
+				min_policy_id = policy_id;
+			}
+		}
+	}
+
+	if (min_policy_id == PP_BM_INVALID_POLICY_ID) {
+		pr_info("Failed to find policy with minimum guarantee, skip test\n");
+		return PP_BM_INVALID_POLICY_ID;
+	}
+
+	if (n)
+		*n = min_actual_allowed;
+
+	return min_policy_id;
+}
+
+struct buff_info {
+	u32 pool;
+	u64 ptr;
 };
 
-struct policy_config {
-	bool is_active;
-	struct pp_bmgr_policy_params params;
-};
+/**
+ * @brief Search for a group of policies with minimum guarantee
+ *        configured and try to allocate more than allowed
+ *        on one of the policies
+ * @param data no used
+ * @return s32 PP_UT_PASS if the minimum guarantee rules were
+ *             properly enforced, PP_UT_FAIL otherwise
+ */
+static s32 pp_bm_min_guarantee_test(void *data)
+{
+	struct buff_info *buffers_info;
+	u32 actual_allowed, i, popped_buffers;
+	u16 policy_id;
 
-struct pool_config *pool_cfg;
-struct policy_config *policy_cfg;
+	/* find a group of pools with minimum guarantee configured */
+	policy_id = find_min_guarantee_policy(&actual_allowed);
+	if (policy_id == PP_BM_INVALID_POLICY_ID)
+		return PP_UT_PASS;
 
-static int pp_bm_pre_test(void *data);
-static int pp_bm_configuration_test(void *data);
-#ifdef PP_BM_ALLOCATION_TEST
-static int pp_bm_allocation_test(void *data);
-#endif
-static int pp_bm_post_test(void *data);
+	pr_info("Try to pop %u buffers from policy %u\n", actual_allowed + 1,
+		policy_id);
 
-static struct pp_test_t pp_bm_tests[] = {
-	{
-		.component = PP_BM_TESTS,
-		.test_name = "pp_bm_pre_test",
-		.level_bitmap = PP_UT_LEVEL_FULL |
-				PP_UT_LEVEL_MUST_PASS |
-				PP_UT_LEVEL_MUST_RUN,
-		.test_data = NULL,
-		.fn = pp_bm_pre_test,
-	},
-	{
-		.component = PP_BM_TESTS,
-		.test_name = "pp_bm_configuration_test",
-		.level_bitmap = PP_UT_LEVEL_FULL |
-				PP_UT_LEVEL_MUST_PASS,
-		.test_data = NULL,
-		.fn = pp_bm_configuration_test,
-	},
-#ifdef PP_BM_ALLOCATION_TEST
-	{
-		.component = PP_BM_TESTS,
-		.test_name = "pp_bm_allocation_test",
-		.level_bitmap = PP_UT_LEVEL_FULL,
-		.test_data = NULL,
-		.fn = pp_bm_allocation_test,
-	},
-#endif
-	{
-		.component = PP_BM_TESTS,
-		.test_name = "pp_bm_post_test",
-		.level_bitmap = PP_UT_LEVEL_FULL |
-				PP_UT_LEVEL_MUST_PASS |
-				PP_UT_LEVEL_MUST_RUN,
-		.test_data = NULL,
-		.fn = pp_bm_post_test,
-	},
-};
+	buffers_info =
+		kzalloc(sizeof(*buffers_info) * (actual_allowed + 1), GFP_KERNEL);
+	if (!buffers_info) {
+		pr_err("Failed to allocate memory for buffers pointers\n");
+		return PP_UT_FAIL;
+	}
+
+	/* try to pop more buffers then the actual allowed */
+	popped_buffers = 0;
+	for (i = 0; i < actual_allowed + 1; i++) {
+		bm_pop_buffer(policy_id, &buffers_info[i].pool,
+			      &buffers_info[i].ptr);
+		if (!buffers_info[i].ptr)
+			break;
+		pr_debug("popped buffer %#llx from policy %u, pool %u\n",
+			 buffers_info[i].ptr, policy_id, buffers_info[i].pool);
+		popped_buffers++;
+	}
+	/* return all buffers back */
+	for (i = 0; i < popped_buffers; i++)
+		bm_push_buffer(policy_id, buffers_info[i].pool,
+			       buffers_info[i].ptr);
+
+	pr_info("%u buffers popped from policy %u\n", popped_buffers,
+		policy_id);
+
+	kfree(buffers_info);
+	/* if we managed to popped all the buffers, minimum guarantee
+	 * don't work
+	 */
+	if (actual_allowed < popped_buffers) {
+		pr_info("popped %u buffers from policy %u, maximum expected is %u\n",
+			popped_buffers, policy_id, actual_allowed);
+		return PP_UT_FAIL;
+	}
+
+	return PP_UT_PASS;
+}
+
+/**
+ * @brief Test whether 2 policies can be configured with same subset
+ *        of pools
+ * @param data no used
+ * @return s32 PP_UT_PASS if the configuration fails, PP_UT_FAIL otherwise
+ */
+static s32 pp_bm_pools_subset_test(void *data)
+{
+	struct pp_bmgr_policy_params policy_prms;
+	u8 pool_id, pool_id2;
+	u16 policy_id;
+	s32 ret;
+
+	/* there must be at least 2 non-isolated pools exist */
+	if (bitmap_weight(active_pools, PP_BM_MAX_POOLS) < 2) {
+		pr_info("test requires at least 2 non-isolated pools, skip\n");
+		return PP_UT_PASS;
+	}
+
+	pool_id = find_first_bit(active_pools, PP_BM_MAX_POOLS);
+	pool_id2 = find_next_bit(active_pools, PP_BM_MAX_POOLS, pool_id + 1);
+	pr_info("pool_id %u, pool_id2 %u\n", pool_id, pool_id2);
+
+	/* try to create new policy with 1 more pool */
+	policy_prms.max_allowed = 2;
+	policy_prms.min_guaranteed = 0;
+	policy_prms.num_pools_in_policy = 2;
+	policy_prms.pools_in_policy[0].max_allowed = 1;
+	policy_prms.pools_in_policy[0].pool_id = pool_id;
+	policy_prms.pools_in_policy[1].max_allowed = 1;
+	policy_prms.pools_in_policy[1].pool_id = pool_id2;
+
+	policy_id = PP_BM_INVALID_POLICY_ID;
+	ret = pp_bmgr_policy_configure(&policy_prms, &policy_id);
+	if (!ret || ret != -EINVAL) {
+		pr_info("policy params valid failed with pools subset, test fail\n");
+		pp_bmgr_policy_remove(policy_id);
+		return PP_UT_FAIL;
+	}
+
+	return PP_UT_PASS;
+}
+
+/**
+ * @brief Test whether a policy can be configured with an inactive pool
+ * @param data no used
+ * @return s32 PP_UT_PASS if the configuration fails, PP_UT_FAIL otherwise
+ */
+static s32 pp_bm_inactive_pool_test(void *data)
+{
+	ulong all_pools[BITS_TO_LONGS(PP_BM_MAX_POOLS)];
+	struct pp_bmgr_policy_params policy_prms;
+	u16 policy_id;
+	u8 pool_id;
+	s32 ret;
+
+	bitmap_or(all_pools, active_pools, isolated_pools, PP_BM_MAX_POOLS);
+	pool_id = find_first_zero_bit(all_pools, PP_BM_MAX_POOLS);
+	pr_info("inactive pool %u\n", pool_id);
+
+	policy_prms.max_allowed = 1;
+	policy_prms.min_guaranteed = 0;
+	policy_prms.num_pools_in_policy = 1;
+	policy_prms.pools_in_policy[0].max_allowed = 1;
+	policy_prms.pools_in_policy[0].pool_id = pool_id;
+
+	policy_id = PP_BM_INVALID_POLICY_ID;
+	ret = pp_bmgr_policy_configure(&policy_prms, &policy_id);
+	if (!ret || ret != -EINVAL) {
+		pr_info("policy params valid failed with inactive pool, test fail\n");
+		pp_bmgr_policy_remove(policy_id);
+		return PP_UT_FAIL;
+	}
+
+	return PP_UT_PASS;
+}
+
+/**
+ * @brief Test whether a policy can be configured with a minimum
+ *        guarantee value which is greather than the pool size
+ * @param data no used
+ * @return s32 PP_UT_PASS if the configuration fails, PP_UT_FAIL otherwise
+ */
+static s32 pp_bm_min_guarantee_overbooked_test(void *data)
+{
+	struct pp_bmgr_policy_params policy_prms;
+	struct pp_bmgr_pool_params pool_prms;
+	u16 policy_id;
+	u8 pool_id;
+	s32 ret;
+
+	pool_id = find_first_bit(active_pools, PP_BM_MAX_POOLS);
+	ret = pp_bmgr_pool_conf_get(pool_id, &pool_prms);
+	if (ret) {
+		pr_err("failed to get pool %u params, ret %d\n", pool_id, ret);
+		return PP_UT_FAIL;
+	}
+
+	policy_prms.min_guaranteed = pool_prms.num_buffers + 1;
+	policy_prms.max_allowed = pool_prms.num_buffers + 1;
+	policy_prms.num_pools_in_policy = 1;
+	policy_prms.pools_in_policy[0].max_allowed = pool_prms.num_buffers + 1;
+	policy_prms.pools_in_policy[0].pool_id = pool_id;
+
+	policy_id = PP_BM_INVALID_POLICY_ID;
+	ret = pp_bmgr_policy_configure(&policy_prms, &policy_id);
+	if (!ret || ret != -EINVAL) {
+		pr_info("policy params valid failed with overbooked min guarantee, test fail\n");
+		pp_bmgr_policy_remove(policy_id);
+		return PP_UT_FAIL;
+	}
+
+	return PP_UT_PASS;
+}
+
+/**
+ * @brief Test a whether a policy can be configured with
+ *        max allowed more than the pool size for every pool
+ * @param data not used
+ * @return s32
+ */
+static s32 pp_bm_max_allowed_overbooked_test(void *data)
+{
+	struct pp_bmgr_policy_params policy_prms;
+	struct pp_bmgr_pool_params pool_prms;
+	u16 policy_id;
+	u8 pool_id;
+	s32 ret;
+
+	pool_id = find_first_bit(active_pools, PP_BM_MAX_POOLS);
+	ret = pp_bmgr_pool_conf_get(pool_id, &pool_prms);
+	if (ret) {
+		pr_err("failed to get pool %u params, ret %d\n", pool_id, ret);
+		return PP_UT_FAIL;
+	}
+
+	policy_prms.pools_in_policy[0].max_allowed = pool_prms.num_buffers + 1;
+	policy_prms.pools_in_policy[0].pool_id = pool_id;
+	policy_prms.num_pools_in_policy = 1;
+	policy_prms.max_allowed = policy_prms.pools_in_policy[0].max_allowed;
+	policy_prms.min_guaranteed = 0;
+
+	policy_id = PP_BM_INVALID_POLICY_ID;
+	ret = pp_bmgr_policy_configure(&policy_prms, &policy_id);
+	/* we should also verify ret != -EINVAL to make sure
+	 * we failed due to a wrong configuration and not something else
+	 * but, due to cqm driver wrong configuration this specific checker
+	 * isn't enable.
+	 * @todo enable the checker in the driver and verify also ret != -EINVAL
+	 */
+	if (!ret) {
+		pr_info("policy params valid failed with overbooked max allowed, test fail\n");
+		pp_bmgr_policy_remove(policy_id);
+		return PP_UT_FAIL;
+	}
+
+	return PP_UT_PASS;
+}
+
+/**
+ * @brief Test a whether a policy can be configured with
+ *        max allowed smaller than the minimum guarantee, such
+ *        configuration doesn't make any sense
+ * @param data not used
+ * @return s32
+ */
+static s32 pp_bm_max_allowed_min_guarantee_test(void *data)
+{
+	struct pp_bmgr_policy_params policy_prms;
+	struct pp_bmgr_pool_params pool_prms;
+	u16 policy_id;
+	u8 pool_id;
+	s32 ret;
+
+	pool_id = find_first_bit(active_pools, PP_BM_MAX_POOLS);
+	ret = pp_bmgr_pool_conf_get(pool_id, &pool_prms);
+	if (ret) {
+		pr_err("failed to get pool %u params, ret %d\n", pool_id, ret);
+		return PP_UT_FAIL;
+	}
+
+	/* assuming here minimum pool size if */
+	policy_prms.pools_in_policy[0].max_allowed = 1;
+	policy_prms.pools_in_policy[0].pool_id = pool_id;
+	policy_prms.num_pools_in_policy = 1;
+	policy_prms.max_allowed = policy_prms.pools_in_policy[0].max_allowed;
+	policy_prms.min_guaranteed = 2;
+
+	policy_id = PP_BM_INVALID_POLICY_ID;
+	ret = pp_bmgr_policy_configure(&policy_prms, &policy_id);
+	if (!ret || ret != -EINVAL) {
+		pr_info("policy params valid failed with overbooked max allowed, test fail\n");
+		pp_bmgr_policy_remove(policy_id);
+		return PP_UT_FAIL;
+	}
+
+	return PP_UT_PASS;
+}
 
 #ifdef PP_BM_ALLOCATION_TEST
 static bool __validate_allocation(u8 pool_id, u16 policy_id, u32 num_buffers)
@@ -162,24 +517,8 @@ static s32 __bm_validate_buffer(struct pp_bmgr_buff_info *buff_info,
 
 	return 0;
 }
-#endif
 
-static s32 __bm_test_configure(void)
-{
-	cfg.max_pools = BM_TEST_POOLS;
-	cfg.max_groups = BM_TEST_GROUPS;
-	cfg.max_policies = BM_TEST_POLICIES;
-	cfg.max_pools_in_policy = 2;
-	if (IS_ENABLED(CONFIG_PPV4_LGM))
-		cfg.pool_pop_hw_en = true;
-	else
-		cfg.pool_pop_hw_en = false;
-
-	return bmgr_config_set(&cfg);
-}
-
-#ifdef PP_BM_ALLOCATION_TEST
-static int pp_bm_allocation_test(void *data)
+static s32 pp_bm_allocation_test(void *data)
 {
 	struct pp_bmgr_buff_info *buff_info;
 	struct pp_bmgr_policy_params policy_params;
@@ -266,318 +605,98 @@ pp_bm_allocation_test_fail:
 }
 #endif
 
-static int pp_bm_configuration_test(void *data)
-{
-	u8 pool_id;
-	u16 policy_id;
-	struct pp_bmgr_policy_params policy_params;
-	struct pp_bmgr_pool_params pool_params;
-
-	/* Create Pools */
-	for (pool_id = 0; pool_id < cfg.max_pools; pool_id++) {
-		pool_params.flags = POOL_ENABLE_FOR_MIN_GRNT_POLICY_CALC;
-		bm_virt_ddr[pool_id] = pp_dma_alloc(BM_ALLOC_SZ,
-						    GFP_KERNEL,
-						    &bm_phys_ddr[pool_id]);
-		if (!bm_virt_ddr[pool_id]) {
-			pr_err("Could not allocate %u bytes for buffer manager\n",
-			       BM_ALLOC_SZ);
-			return -ENOMEM;
-		}
-
-		pool_params.num_buffers = BM_POOL_BUFFERS;
-		pool_params.base_addr_low = (u32)(bm_phys_ddr[pool_id]);
-		pool_params.base_addr_high =
-			(u32)((u64)bm_phys_ddr[pool_id] << 32);
-		pool_params.size_of_buffer = BM_POOL_BUFFER_SIZE;
-		if (pp_bmgr_pool_configure(&pool_params, &pool_id)) {
-			pr_info("Configuring pool %d failed\n", pool_id);
-			goto pp_bm_configuration_test_fail;
-		}
-	}
-
-	/* Try creating extra pool */
-	if (unlikely(!pp_bmgr_pool_configure(&pool_params, &pool_id))) {
-		pr_info("Error: Configuring extra pool %d succeeded\n",
-			pool_id);
-		goto pp_bm_configuration_test_fail;
-	}
-
-	/* Create Policies, leave last 2 pools not associated */
-	for (policy_id = 0; policy_id < cfg.max_policies; policy_id++) {
-		policy_params.max_allowed = 32;
-		policy_params.min_guaranteed = 8;
-		policy_params.num_pools_in_policy = 1;
-		policy_params.pools_in_policy[0].pool_id =
-			policy_id % (cfg.max_pools - 2);
-		policy_params.pools_in_policy[0].max_allowed =
-			BM_TEST_MAX_ALLOWED_PER_POOL;
-		if (unlikely(pp_bmgr_policy_configure(&policy_params,
-						      &policy_id))) {
-			pr_info("Configuring policy %d failed\n", policy_id);
-			goto pp_bm_configuration_test_fail;
-		}
-	}
-
-	/* Try creating extra policy */
-	if (unlikely(!pp_bmgr_policy_configure(&policy_params, &policy_id))) {
-		pr_info("Error: Configuring extra policy %d succeeded\n",
-			policy_id);
-		goto pp_bm_configuration_test_fail;
-	}
-
-	/* Re-configure last pool as isolated */
-	pool_id = cfg.max_pools - 1;
-	pool_params.flags =
-		POOL_ENABLE_FOR_MIN_GRNT_POLICY_CALC | POOL_ISOLATED;
-
-	pool_params.num_buffers = BM_POOL_BUFFERS;
-	pool_params.base_addr_low = (u32)(bm_phys_ddr[pool_id]);
-	pool_params.base_addr_high =
-		(u32)(((u64)bm_phys_ddr[pool_id]) << 32);
-	pool_params.size_of_buffer = BM_POOL_BUFFER_SIZE;
-
-	if (unlikely(pp_bmgr_pool_pop_disable(pool_id))) {
-		pr_info("Error: Pop disable for pool %d failed\n", pool_id);
-		goto pp_bm_configuration_test_fail;
-	}
-	if (unlikely(pp_bmgr_pool_remove(pool_id))) {
-		pr_info("Error: pool %d remove failed\n", pool_id);
-		goto pp_bm_configuration_test_fail;
-	}
-	if (pp_bmgr_pool_configure(&pool_params, &pool_id)) {
-		pr_info("Configuring pool %d failed\n", pool_id);
-		goto pp_bm_configuration_test_fail;
-	}
-
-	/* Try Reset non-isolated policy */
-	if (unlikely(!pp_bmgr_policy_reset(cfg.max_policies - 1, NULL))) {
-		pr_info("Error: non isolated policy %d reset succeeded\n",
-			policy_id);
-		goto pp_bm_configuration_test_fail;
-	}
-
-	/* Remove last 2 policies */
-	if (unlikely(pp_bmgr_policy_remove(cfg.max_policies - 2))) {
-		pr_info("policy %d remove failed\n", cfg.max_policies - 2);
-		goto pp_bm_configuration_test_fail;
-	}
-
-	policy_id = cfg.max_policies - 1;
-	if (unlikely(pp_bmgr_policy_remove(policy_id))) {
-		pr_info("policy %d remove failed\n", policy_id);
-		goto pp_bm_configuration_test_fail;
-	}
-
-	policy_params.max_allowed = 32;
-	policy_params.min_guaranteed = 8;
-
-	/* Try Re-configure last policy as mixed isolated */
-	policy_params.num_pools_in_policy = 2;
-	policy_params.pools_in_policy[0].pool_id = cfg.max_pools - 1;
-	policy_params.pools_in_policy[0].max_allowed =
-		BM_TEST_MAX_ALLOWED_PER_POOL;
-	policy_params.pools_in_policy[1].pool_id = cfg.max_pools - 2;
-	policy_params.pools_in_policy[1].max_allowed =
-		BM_TEST_MAX_ALLOWED_PER_POOL;
-	if (unlikely(!pp_bmgr_policy_configure(&policy_params, &policy_id))) {
-		pr_info("Error: Configuring policy %d as mixed isolated succeeded",
-			policy_id);
-		goto pp_bm_configuration_test_fail;
-	}
-
-	/* Re-configure last policy as isolated */
-	policy_params.num_pools_in_policy = 1;
-	policy_params.pools_in_policy[0].pool_id = cfg.max_pools - 1;
-	policy_params.pools_in_policy[0].max_allowed =
-		BM_TEST_MAX_ALLOWED_PER_POOL;
-	if (unlikely(pp_bmgr_policy_configure(&policy_params, &policy_id))) {
-		pr_info("Error: Configuring policy %d failed\n",
-			policy_id);
-		goto pp_bm_configuration_test_fail;
-	}
-
-	/* Try configure 2nd last policy with an isolated pool already used */
-	policy_id = cfg.max_policies - 2;
-	if (unlikely(!pp_bmgr_policy_configure(&policy_params, &policy_id))) {
-		pr_info("Error: Configuring policy %d with a used isolated pool succeeded\n",
-			policy_id);
-		goto pp_bm_configuration_test_fail;
-	}
-
-	/* configure 2nd last policy properly */
-	policy_id = cfg.max_policies - 2;
-	policy_params.num_pools_in_policy = 1;
-	policy_params.pools_in_policy[0].pool_id = cfg.max_pools - 2;
-	policy_params.pools_in_policy[0].max_allowed =
-		BM_TEST_MAX_ALLOWED_PER_POOL;
-	if (unlikely(pp_bmgr_policy_configure(&policy_params, &policy_id))) {
-		pr_info("Configuring policy %d wfailed\n",
-			policy_id);
-		goto pp_bm_configuration_test_fail;
-	}
-
-	return PP_UT_PASS;
-
-pp_bm_configuration_test_fail:
-	return PP_UT_FAIL;
-}
-
-static int pp_bm_post_test(void *data)
-{
-	u8 pool_id;
-	u16 policy_id;
-	struct pp_bmgr_policy_params *policy_params;
-
-	/* Delete Test Policies */
-	for (policy_id = 0; policy_id < cfg.max_policies; policy_id++) {
-		if (unlikely(pp_bmgr_policy_remove(policy_id)))
-			pr_info("Removing policy %d failed\n", policy_id);
-	}
-
-	/* Delete Test Pools */
-	for (pool_id = 0; pool_id < cfg.max_pools; pool_id++) {
-		if (unlikely(pp_bmgr_pool_pop_disable(pool_id)))
-			pr_info("Disabling pool %d failed\n", pool_id);
-		if (unlikely(pp_bmgr_pool_remove(pool_id)))
-			pr_info("Removing pool %d failed\n", pool_id);
-		/* Release pool memory */
-		pp_dma_free(BM_ALLOC_SZ,
-			    bm_virt_ddr[pool_id],
-			    bm_phys_ddr[pool_id]);
-	}
-
-	/* Reset bm config if no need to restore previous config */
-	if (!bm_restore_cfg) {
-		/* Reset test config */
-		memset(&cfg, 0, sizeof(struct pp_bmgr_init_param));
-		if (bmgr_config_set(&cfg)) {
-			pr_info("bmgr_config_set failed\n");
-			return PP_UT_FAIL;
-		}
-
-		return PP_UT_PASS;
-	}
-
-	/* Restore previous config */
-	if (unlikely(bmgr_config_set(&cfg))) {
-		pr_info("bmgr_config_set failed\n");
-		goto pp_bm_post_test_config_restore_fail;
-	}
-
-	/* Restore previous pool config */
-	for (pool_id = 0; pool_id < cfg.max_pools; pool_id++) {
-		if (pool_cfg[pool_id].is_active) {
-			if (pp_bmgr_pool_configure(&pool_cfg[pool_id].params,
-						   &pool_id)) {
-				pr_info("Configuring pool %d failed\n",
-					pool_id);
-				goto pp_bm_post_test_config_restore_fail;
-			}
-		}
-	}
-
-	/* Restore policy config */
-	for (policy_id = 0; policy_id < cfg.max_policies; policy_id++) {
-		if (policy_cfg[policy_id].is_active) {
-			policy_params = &policy_cfg[policy_id].params;
-			if (pp_bmgr_policy_configure(policy_params,
-						     &policy_id)) {
-				pr_info("Removing policy %d failed\n",
-					policy_id);
-				goto pp_bm_post_test_config_restore_fail;
-			}
-		}
-	}
-
-	kfree(pool_cfg);
-	kfree(policy_cfg);
-	return PP_UT_PASS;
-
-pp_bm_post_test_config_restore_fail:
-	kfree(pool_cfg);
-	kfree(policy_cfg);
-	return PP_UT_FAIL;
-}
-
-static int pp_bm_pre_test(void *data)
-{
-	u32 idx;
-
-	if (unlikely(pp_bmgr_config_get(&cfg))) {
-		pr_info("pp_bmgr_config_get fail\n");
-		goto pp_bm_pre_test_done;
-	}
-
-	/* If max pools is not 0, need to restore bm configurations */
-	bm_restore_cfg = cfg.max_pools ? true : false;
-
-	/* If no existing configuration go and load test config */
-	if (!bm_restore_cfg)
-		goto pp_bm_pre_test_configure;
-
-	/* Allocate pool cfg array in order to store pool config */
-	pool_cfg = kcalloc(cfg.max_pools,
-			   sizeof(struct pool_config),
-			   GFP_KERNEL);
-	if (unlikely(!pool_cfg))
-		goto pp_bm_pre_test_config_store_fail;
-
-	/* Allocate policy cfg array in order to store policy config */
-	policy_cfg = kcalloc(cfg.max_policies,
-			     sizeof(struct policy_config),
-			     GFP_KERNEL);
-	if (unlikely(!policy_cfg))
-		goto pp_bm_pre_test_config_store_fail;
-
-	/* Get existing policy config */
-	for (idx = 0; idx < cfg.max_policies; idx++) {
-		if (!pp_bmgr_policy_conf_get(idx, &policy_cfg[idx].params)) {
-			policy_cfg[idx].is_active = true;
-			if (pp_bmgr_policy_remove(idx)) {
-				pr_info("Removing policy %d failed\n", idx);
-				goto pp_bm_pre_test_config_store_fail;
-			}
-		}
-	}
-
-	/* Get existing pool config */
-	for (idx = 0; idx < cfg.max_pools; idx++) {
-		if (!pp_bmgr_pool_conf_get(idx, &pool_cfg[idx].params)) {
-			pool_cfg[idx].is_active = true;
-			if (unlikely(pp_bmgr_pool_pop_disable(idx))) {
-				pr_info("Pool %d disable failed\n", idx);
-				goto pp_bm_pre_test_config_store_fail;
-			}
-			if (unlikely(pp_bmgr_pool_remove(idx))) {
-				pr_info("Removing pool %d failed\n", idx);
-				goto pp_bm_pre_test_config_store_fail;
-			}
-		}
-	}
-
-pp_bm_pre_test_configure:
-	/* Configure bm for test */
-	if (unlikely(__bm_test_configure())) {
-		pr_info("__bm_test_configure fail\n");
-		return PP_UT_FAIL;
-	}
-
-pp_bm_pre_test_done:
-	return PP_UT_PASS;
-
-pp_bm_pre_test_config_store_fail:
-	kfree(pool_cfg);
-	kfree(policy_cfg);
-	return PP_UT_FAIL;
-}
-
 /**
  * Register all pp_bm tests to pput
  */
 void pp_bm_tests_init(void)
 {
-	int test_idx;
+	s32 test_idx;
+
+	struct pp_test_t pp_bm_tests[] = {
+		{
+			.component = PP_BM_TESTS,
+			.test_name = "pre_test",
+			.level_bitmap = PP_UT_LEVEL_FULL |
+					PP_UT_LEVEL_MUST_PASS |
+					PP_UT_LEVEL_MUST_RUN,
+			.test_data = NULL,
+			.fn = pp_bm_pre_test,
+		},
+		{
+			.component = PP_BM_TESTS,
+			.test_name = "isolated_pool_test",
+			.level_bitmap =
+				PP_UT_LEVEL_FULL | PP_UT_LEVEL_MUST_PASS,
+			.test_data = NULL,
+			.fn = pp_bm_isolated_pool_test,
+		},
+		{
+			.component = PP_BM_TESTS,
+			.test_name = "min_guarantee_test",
+			.level_bitmap =
+				PP_UT_LEVEL_FULL | PP_UT_LEVEL_MUST_PASS,
+			.test_data = NULL,
+			.fn = pp_bm_min_guarantee_test,
+		},
+		{
+			.component = PP_BM_TESTS,
+			.test_name = "pools_subset_test",
+			.level_bitmap =
+				PP_UT_LEVEL_FULL | PP_UT_LEVEL_MUST_PASS,
+			.test_data = NULL,
+			.fn = pp_bm_pools_subset_test,
+		},
+		{
+			.component = PP_BM_TESTS,
+			.test_name = "inactive_pool_test",
+			.level_bitmap =
+				PP_UT_LEVEL_FULL | PP_UT_LEVEL_MUST_PASS,
+			.test_data = NULL,
+			.fn = pp_bm_inactive_pool_test,
+		},
+		{
+			.component = PP_BM_TESTS,
+			.test_name = "max_allowed_min_guarantee_test",
+			.level_bitmap =
+				PP_UT_LEVEL_FULL | PP_UT_LEVEL_MUST_PASS,
+			.test_data = NULL,
+			.fn = pp_bm_max_allowed_min_guarantee_test,
+		},
+		{
+			.component = PP_BM_TESTS,
+			.test_name = "min_guarantee_overbooked_tes",
+			.level_bitmap =
+				PP_UT_LEVEL_FULL | PP_UT_LEVEL_MUST_PASS,
+			.test_data = NULL,
+			.fn = pp_bm_min_guarantee_overbooked_test,
+		},
+		{
+			.component = PP_BM_TESTS,
+			.test_name = "max_allowed_overbooked_test",
+			.level_bitmap =
+				PP_UT_LEVEL_FULL | PP_UT_LEVEL_MUST_PASS,
+			.test_data = NULL,
+			.fn = pp_bm_max_allowed_overbooked_test,
+		},
+#ifdef PP_BM_ALLOCATION_TEST
+		{
+			.component = PP_BM_TESTS,
+			.test_name = "pp_bm_allocation_test",
+			.level_bitmap = PP_UT_LEVEL_FULL,
+			.test_data = NULL,
+			.fn = pp_bm_allocation_test,
+		},
+#endif
+		{
+			.component = PP_BM_TESTS,
+			.test_name = "pp_bm_pre_test",
+			.level_bitmap = PP_UT_LEVEL_FULL |
+					PP_UT_LEVEL_MUST_PASS |
+					PP_UT_LEVEL_MUST_RUN,
+			.test_data = NULL,
+			.fn = pp_bm_post_test,
+		},
+	};
 
 	/* Add Tests */
 	for (test_idx = 0; test_idx < ARRAY_SIZE(pp_bm_tests); test_idx++)

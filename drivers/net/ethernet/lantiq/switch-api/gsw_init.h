@@ -169,7 +169,9 @@ void gsw_w32(void *cdev, short offset, short shift, short size, u32 value);
 void *ethsw_api_core_init(ethsw_core_init_t *pinit);
 void gsw_corecleanup(void);
 int gsw_pmicro_code_init(void *cdev);
+int gsw_pmicro_code_init_f24s(void *cdev);
 int gsw_swapi_init(void);
+int gsw_global_pcerule_bitmap_alloc(void *cdev);
 
 #if defined(WIN_PC_MODE) && WIN_PC_MODE
 struct core_ops *gsw_get_swcore_ops(u32 devid);
@@ -188,6 +190,7 @@ void gsw_w32_raw(void *cdev, short offset, u32 value);
 void gsw_ext_r32(void *cdev, short offset, short shift, short size, u32 *value);
 void gsw_ext_w32(void *cdev, short offset, short shift, short size, u32 value);
 int gsw_mdio_alloc(struct platform_device *pdev);
+void grx550_misc_config(ethsw_api_dev_t *gswdev);
 #endif
 
 static inline u32 gsw_field_r32(u32 rval, short shift, short size)

@@ -63,21 +63,6 @@ unsigned long get_kmemalloc_area(unsigned long addr, unsigned long *caller, cons
  */
 extern void avm_tick_jiffies_update(void);
 
-/*
- * serial_core.c:
- * piglet interface
- */
-#ifdef CONFIG_AVM_TTY_POLLING
-struct polling_tty_port;
-
-struct polling_tty_port *avm_tty_poll_acquire(const char *ttyname);
-int  avm_tty_poll_configure(struct polling_tty_port *pport, int baud,
-			    int parity, int bits, int flow);
-void avm_tty_poll_release(struct polling_tty_port *pport);
-int  avm_tty_poll_get_char(struct polling_tty_port *pport);
-void avm_tty_poll_put_char(struct polling_tty_port *pport, unsigned char c);
-#endif
-
 /**
  * expression.c
  * expression-parser deluxe
@@ -136,4 +121,4 @@ int condition_calculate(void *handle, void *typeref, unsigned long *value);
  */
 char *condition_print(void *handle, char *txt, unsigned int txt_len);
 
-#endif /* __avm_enh_h__ */
+#endif /*--- #ifndef __avm_enh_h__ ---*/

@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0
-/* Copyright (C) Intel Corporation
- * Author: Shao Guohua <guohua.shao@intel.com>
- */
+/*******************************************************************************
+         Copyright (c) 2020 - 2021, MaxLinear, Inc.
+         Copyright 2016 - 2020 Intel Corporation
+         Copyright 2015 - 2016 Lantiq Beteiligungs-GmbH & Co. KG
+         Copyright 2012 - 2014 Lantiq Deutschland GmbH
+
+*******************************************************************************/
 
 #ifndef DATAPATH_PROC_H
 #define DATAPATH_PROC_H
-
+#if IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP30)
+#include <net/datapath_proc_api_grx500.h>
+#else
 #include <linux/kernel.h> /*kmalloc */
 #include <linux/ctype.h>
 #include <linux/debugfs.h> /*file_operations */
@@ -22,8 +28,21 @@
 	} while (0)
 
 typedef void (*dp_proc_single_callback_t)(struct seq_file *);
+
+/* Example to extract the private data which is set at dp_proc_init_callback_t:
+ *   struct dp_proc_file_entry *p = (struct dp_proc_file_entry *) s->private;
+ *   struct my_struct_data *data = p->data;
+ */
 typedef int (*dp_proc_callback_t)(struct seq_file *, int);
-typedef int (*dp_proc_init_callback_t)(void);
+
+/* caller can alloc buffer and pass to param. Later it can be used
+ * during dp_proc_callback_t callback.
+ * For example to allocate private data during dp_proc_init_callback_t call:
+ *   struct dp_proc_file_entry *p = (struct dp_proc_file_entry *) param;
+ *   struct my_struct_data *data = kzalloc(sizeof(*data), GFP_ATOMIC);
+ *   p->data = data;
+ */
+typedef int (*dp_proc_init_callback_t)(void *param);
 typedef ssize_t (*dp_proc_write_callback_t)(struct file *file,
 					    const char __user *input,
 					    size_t size, loff_t *loff);
@@ -33,6 +52,11 @@ struct dp_proc_file_entry {
 	dp_proc_single_callback_t single_callback;
 	int pos;
 	int single_call_only;
+	/* note: data must be allocated via kmalloc/kzalloc by caller
+	 *       during dp_proc_init_callback_t API call.
+	 *       This memory will be freed automatically by this wrapper
+	 */
+	void *data;
 };
 
 struct dp_proc_entry {
@@ -66,9 +90,10 @@ int dp_split_buffer(char *buffer, char *array[], int max_param_num);
 #define ltq_replace_ch dp_replace_ch
 #define ltq_remove_leading_whitespace dp_remove_leading_whitespace
 #define ltq_split_buffer dp_split_buffer
-void set_start_end_id(unsigned int new_start, unsigned int new_end,
-		      unsigned int max_start, unsigned int max_end,
-		      unsigned int default_start, unsigned int default_end,
-		      unsigned int *start, unsigned int *end);
-
+#define set_start_end_id dp_set_start_end_id
+void dp_set_start_end_id(unsigned int new_start, unsigned int new_end,
+			 unsigned int max_start, unsigned int max_end,
+			 unsigned int default_start, unsigned int default_end,
+			 unsigned int *start, unsigned int *end);
+#endif /* IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP30 */
 #endif /*DATAPATH_PROC_H */

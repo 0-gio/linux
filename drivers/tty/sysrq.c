@@ -274,7 +274,7 @@ static void per_cpu_sysrq_handle_showregs(void *dummy __maybe_unused)
 		spin_unlock(&reg_lock);
 	}
 }
-#endif
+#endif /*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
 
 static void sysrq_handle_showregs(int key)
 {
@@ -295,7 +295,7 @@ static void sysrq_handle_showregs(int key)
 			}
 		}
 	}
-#endif
+#endif /*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
 }
 static struct sysrq_key_op sysrq_showregs_op = {
 	.handler	= sysrq_handle_showregs,

@@ -3,7 +3,7 @@
  * Description: Packet Processor QoS Driver
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2017-2019 Intel Corporation
+ * Copyright (C) 2017-2020 Intel Corporation
  */
 
 #ifndef SRC_UC_HOST_DEFS_H_
@@ -11,12 +11,54 @@
 
 /* UC version */
 #define UC_VERSION_MAJOR (1)
-#define UC_VERSION_MINOR (10)
-#define UC_VERSION_BUILD (2)
+#define UC_VERSION_MINOR (16)
+#define UC_VERSION_BUILD (0)
 
 #define QOS_MAX_PREDECESSORS (6)
 #define QOS_AQM_CONTEXT_MAX_QUEUES (8)
+#define QOS_ENHANCED_WSP_MAX_QUEUES (12)
 #define QOS_MAX_NUM_QUEUES (512)
+
+#define WRED_REG_BASE (0x20000)
+
+/* WRED FLM Registers */
+#define WRED_PORT_YELLOW_BYTES_COUNTER(p) (WRED_REG_BASE + 0x200 + 4 * (p))
+#define WRED_PORT_GREEN_BYTES_COUNTER(p) (WRED_REG_BASE + 0x400 + 4 * (p))
+#define WRED_PORT_YELLOW_THRESHOLD(p) (WRED_REG_BASE + 0x600 + 4 * (p))
+#define WRED_PORT_GREEN_THRESHOLD(p) (WRED_REG_BASE + 0x800 + 4 * (p))
+#define WRED_QUEUE_TO_PORT_LOOKUP(q) (WRED_REG_BASE + 0xA00 + 4 * (q))
+#define WRED_Q_SIZE_BYTES_DIRECT_READ(q) (WRED_REG_BASE + 0xE00 + 4 * (q))
+
+/* WRED LGM Registers */
+#define WRED_PORT_YELLOW_BYTES_COUNTER_LGM(p) (WRED_REG_BASE + 0x1000 + 4 * (p))
+#define WRED_PORT_GREEN_BYTES_COUNTER_LGM(p) (WRED_REG_BASE + 0x1400 + 4 * (p))
+#define WRED_PORT_YELLOW_THRESHOLD_LGM(p) (WRED_REG_BASE + 0x2000 + 4 * (p))
+#define WRED_PORT_GREEN_THRESHOLD_LGM(p) (WRED_REG_BASE + 0x2400 + 4 * (p))
+#define WRED_QUEUE_TO_PORT_LOOKUP_LGM(q) (WRED_REG_BASE + 0x3000 + 4 * (q))
+#define WRED_Q_SIZE_BYTES_DIRECT_READ_LGM(q) (WRED_REG_BASE + 0x4000 + 4 * (q))
+
+/* WRED LGM B-Step Registers */
+#define WRED_INIT_REG (WRED_REG_BASE + 0x330)
+
+/**************************************************************************
+ *! @enum uc_module
+ **************************************************************************
+ *
+ * @brief UC HW modules for logs enum
+ *
+ **************************************************************************/
+enum uc_module {
+	UC_MOD_TSCD,
+	UC_MOD_TXMNGR,
+	UC_MOD_QMNGR,
+	UC_MOD_WRED,
+	UC_MOD_CNT
+};
+
+/* dump writes to all modules registers */
+#define UC_MOD_ALL                                                   \
+	(BIT(UC_MOD_TSCD) | BIT(UC_MOD_TXMNGR) | BIT(UC_MOD_QMNGR) | \
+	 BIT(UC_MOD_WRED))
 
 /**************************************************************************
  *! @enum UC_STATUS
@@ -197,6 +239,9 @@ enum tscd_node_conf {
 
 	//!< Set if Queue's port was changed (Relevant only for queue)
 	TSCD_NODE_CONF_SET_PORT_TO_QUEUE = BIT(14),
+
+	//!< Max burst size (number of quantas = 1 << shift)
+	TSCD_NODE_CONF_MAX_BURST = BIT(15),
 
 	//!< All flags are set
 	TSCD_NODE_CONF_ALL = 0xFFFF
@@ -573,6 +618,16 @@ struct system_stats_s {
 
 	/* WRED last pop info packet size - LGM B step */
 	u32 wred_last_pop_info_pkt_size;
+
+	/* TX Manager BP status per port words 0-7 */
+	u32 txmgr_bp_status_ports_0_31;
+	u32 txmgr_bp_status_ports_32_63;
+	u32 txmgr_bp_status_ports_64_95;
+	u32 txmgr_bp_status_ports_96_127;
+	u32 txmgr_bp_status_ports_128_159; /* LGM only */
+	u32 txmgr_bp_status_ports_160_191; /* LGM only */
+	u32 txmgr_bp_status_ports_192_223; /* LGM only */
+	u32 txmgr_bp_status_ports_224_255; /* LGM only */
 } __attribute__((packed));
 
 /**************************************************************************
@@ -585,6 +640,84 @@ struct system_stats_s {
 struct used_nodes_s {
 	u32 tscd_num_of_used_nodes;
 	u32 nodes_bmap[64];
+} __attribute__((packed));
+
+/**************************************************************************
+ *! \struct	wsp_queue_t
+ **************************************************************************
+ *
+ * \brief wsp queue helper in db
+ *
+ **************************************************************************/
+struct wsp_queue_t {
+#if defined(__BIG_ENDIAN_BITFIELD)
+	u32 reserved : 11,
+		suspended : 1,
+		rlm : 9,
+		node_id : 11;
+#else /* Consider LE as default */
+	u32 node_id : 11,
+		rlm : 9,
+		suspended : 1,
+		reserved : 11;
+#endif
+} __attribute__((packed));
+
+/**************************************************************************
+ *! \struct	wsp_stats_t
+ **************************************************************************
+ *
+ * \brief wsp helper stats
+ *
+ **************************************************************************/
+struct wsp_stats_t {
+	u32 num_timeouts;
+	u32 num_toggles;
+	u32 num_toggles_wm;
+	u32 num_iterations;
+	u32 num_iterations_wm;
+	u32 num_queues;
+} __attribute__((packed));
+
+/**************************************************************************
+ *! \struct	wsp_db_t
+ **************************************************************************
+ *
+ * \brief wsp helper db
+ *
+ **************************************************************************/
+struct wsp_db_t {
+	u32 enable : 1,
+		timeout_microseconds : 8,
+		byte_threshold : 14,
+		num_queues : 9;
+	u32 timestamp;
+	struct wsp_queue_t queue[QOS_ENHANCED_WSP_MAX_QUEUES];
+	struct wsp_stats_t stats;
+} __attribute__((packed));
+
+/**************************************************************************
+ *! \struct	wsp_queues_t
+ **************************************************************************
+ *
+ * \brief wsp helper queues structure in host DB
+ *
+ **************************************************************************/
+struct wsp_queues_t {
+	u32 num_queues;
+	struct wsp_queue_t queue[QOS_ENHANCED_WSP_MAX_QUEUES];
+} __attribute__((packed));
+
+/**************************************************************************
+ *! \struct	bwl_ddr_info_t
+ **************************************************************************
+ *
+ * \brief BW limit information
+ *
+ **************************************************************************/
+struct bwl_ddr_info_t {
+	u32 bw_limit;
+	u32 max_burst;
 } __attribute__((packed));
 
 /**************************************************************************
@@ -634,7 +767,26 @@ enum uc_qos_command {
 	UC_QOS_CMD_GET_USED_NODES,
 	UC_QOS_CMD_SUSPEND_PORT_TREE,
 	UC_QOS_CMD_GET_QUANTA,
+	UC_QOS_CMD_WSP_HELPER_SET,
+	UC_QOS_CMD_WSP_HELPER_STATS_GET,
+	UC_QOS_CMD_MOD_REG_BMAP_SET,
+	UC_QOS_CMD_MOD_REG_BMAP_GET,
 };
+
+/**************************************************************************
+ *! \enum	WRED_COMMAND_OPERATION
+ **************************************************************************
+ *
+ * \brief WRED commands
+ *
+ **************************************************************************/
+typedef enum {
+	WRED_CMD_OP_READ_Q_COUNTERS, /*! Read Q counters */
+	WRED_CMD_OP_READ_CLR_Q_COUNTERS, /*! Read-Clear Q counters */
+	WRED_CMD_OP_REMOVE_Q, /*! Remove Q */
+	WRED_CMD_OP_ADD_NEW_Q, /*! Add new Q */
+	WRED_CMD_OP_UPDATE_Q, /*! Update Q */
+} WRED_COMMAND_OPERATION;
 
 /**************************************************************************
  *
@@ -698,6 +850,8 @@ struct fw_cmd_init_qos {
 	u32 soc_rev; /*! SOC revision (0 - A Step, 1 - B Step) */
 	u32 bwl_ddr_base; /*! BWL temporary DDR base address */
 	u32 sbwl_ddr_base; /*! SBWL temporary DDR base address */
+	u32 wsp_queues_ddr_base; /*! WSP queues list */
+	u32 mod_reg_log_en; /*! modules registers logs enable bitmap */
 } __attribute__((packed));
 
 struct fw_cmd_port_params {
@@ -708,6 +862,7 @@ struct fw_cmd_port_params {
 	u32 best_effort; /*! best_effort_enable */
 	u32 first_wrr_node; /*! first WRR node (0 if no WRR node) */
 	u32 shared_bwl_entry; /*! Shared BWL entry (0 if no group defined) */
+	u32 max_burst; /*! Defines the max quantas that can be accumulated (num quantas = 1 << (max_burst)) */
 } __attribute__((packed));
 
 struct fw_cmd_port_ring_params {
@@ -738,6 +893,7 @@ struct fw_cmd_add_sched {
 	u32 best_effort; /*! best_effort_enable */
 	u32 first_wrr_node; /*! first WRR node (0 if no WRR node) */
 	u32 shared_bwl_entry; /*! Shared BWL entry (0 if no group defined) */
+	u32 max_burst; /*! Defines the max quantas that can be accumulated (num quantas = 1 << (max_burst)) */
 	u32 preds[QOS_MAX_PREDECESSORS];
 } __attribute__((packed));
 
@@ -777,6 +933,7 @@ struct fw_cmd_add_queue {
 	u32 bw_limit; /*! bw_limit (0 - No BW limit) */
 	u32 actual_bw_limit; /*! [OUT]: actual bw limit returned */
 	u32 shared_bwl_entry; /*! Shared BWL entry (0 - no Shared BW group) */
+	u32 max_burst; /*! Defines the max quantas that can be accumulated (num quantas = 1 << (max_burst)) */
 	u32 preds[QOS_MAX_PREDECESSORS]; /*! Predecessors */
 	struct fw_cmd_queue_params params;
 } __attribute__((packed));
@@ -794,6 +951,7 @@ struct fw_cmd_set_sched {
 	u32 first_wrr_node; /*! first WRR node (0 if no WRR node) */
 	u32 node_weight; /*! Set 2-1-1 if first node is double weighted */
 	u32 shared_bwl_entry; /*! Shared BWL entry (0 if no group defined) */
+	u32 max_burst; /*! Defines the max quantas that can be accumulated (num quantas = 1 << (max_burst)) */
 	u32 preds[QOS_MAX_PREDECESSORS];
 } __attribute__((packed));
 
@@ -820,6 +978,7 @@ struct fw_cmd_set_queue {
 	u32 actual_bw_limit; /*! [OUT]: actual bw limit returned */
 	u32 node_weight; /*! Set 2-1-1 if first node is double weighted */
 	u32 shared_bwl_entry; /*! Shared BWL entry (0 - no Shared BW group) */
+	u32 max_burst; /*! Defines the max quantas that can be accumulated (num quantas = 1 << (max_burst)) */
 	u32 preds[QOS_MAX_PREDECESSORS]; /*! Predecessors */
 	u32 port; /*! Port ID */
 	u32 queue_valid; /*! Queue valid bitmap defined in enum queue_conf */
@@ -845,6 +1004,7 @@ struct fw_cmd_move_queue {
 	u32 dst_port; /*! Dst Port */
 	u32 rlm; /*! Physical queue */
 	u32 preds[QOS_MAX_PREDECESSORS]; /*! Dst Node Predecessors */
+	u32 is_alias; /*! is_alias */
 } __attribute__((packed));
 
 struct fw_cmd_remove_queue {
@@ -895,13 +1055,13 @@ struct fw_cmd_update_port_tree {
 struct fw_cmd_add_bwl_group {
 	struct uc_qos_cmd_base base;
 	u32 id; /*! Shared BW limit group ID (supported values: 1-511) */
-	u32 bw_limit; /*! BW limit */
+	u32 max_burst; /*! burst size (number of quantas = 1 << max_burst) */
 } __attribute__((packed));
 
 struct fw_cmd_set_bwl_group {
 	struct uc_qos_cmd_base base;
 	u32 id; /*! Shared BW limit group ID (supported values: 1-511) */
-	u32 bw_limit; /*! BW limit */
+	u32 max_burst; /*! burst size (number of quantas = 1 << max_burst) */
 } __attribute__((packed));
 
 struct fw_cmd_rem_bwl_group {
@@ -1014,11 +1174,30 @@ struct fw_cmd_get_quanta {
 	u32 quanta; /*! [OUT]: the quanta in KB */
 } __attribute__((packed));
 
+struct fw_cmd_mod_log_bmap {
+	struct uc_qos_cmd_base base;
+	u32 bmap;
+} __attribute__((packed));
+
 struct fw_cmd_mcdma_copy {
 	struct uc_qos_cmd_base base;
 	u32 src_addr; /*! Source address */
 	u32 dst_addr; /*! Destination address */
 	u32 size; /*! Size in bytes */
+} __attribute__((packed));
+
+struct fw_cmd_wsp_helper {
+	struct uc_qos_cmd_base base;
+	u32 db_address; /* WSP helper DB Address */
+	u32 enable; /*! Enable helper */
+	u32 timeout_microseconds; /*! timeout */
+	u32 byte_threshold; /*! threshold */
+} __attribute__((packed));
+
+struct fw_cmd_wsp_helper_stats {
+	struct uc_qos_cmd_base base;
+	u32 reset; /* Reset statistics */
+	u32 addr; /* Statistics address */
 } __attribute__((packed));
 
 union uc_qos_cmd_s {
@@ -1061,6 +1240,9 @@ union uc_qos_cmd_s {
 	struct fw_cmd_suspend_port_tree suspend_port_tree;
 	struct fw_cmd_add_credit_to_port add_credit_to_port;
 	struct fw_cmd_get_used_nodes get_used_nodes;
+	struct fw_cmd_wsp_helper set_wsp_helper;
+	struct fw_cmd_wsp_helper_stats get_wsp_helper_stats;
+	struct fw_cmd_mod_log_bmap mod_log_bmap;
 } __attribute__((packed));
 
 #endif /* SRC_UC_HOST_DEFS_H_ */

@@ -60,6 +60,8 @@ struct swmac_ops {
 	GSW_return_t (*MAC_DefaultFilterSet)(void *, GSW_MACFILTER_default_t *);
 	/* Command: GSW_DEFAUL_MAC_FILTER_GET ; Index: 0x07 */
 	GSW_return_t (*MAC_DefaultFilterGet)(void *, GSW_MACFILTER_default_t *);
+	/* Command: None */
+	GSW_return_t (*MAC_TablePortRemove)(void *, u32, u32);
 };
 
 /*Extended Vlan operations*/
@@ -152,6 +154,14 @@ struct tflow_ops {
 	GSW_return_t (*TFLOW_PceRuleAlloc)(void *, GSW_PCE_rule_alloc_t *);
 	/* Command: GSW_TFLOW_FREE ; Index: 0x05 */
 	GSW_return_t (*TFLOW_PceRuleFree)(void *, GSW_PCE_rule_alloc_t *);
+	/* Command: GSW_PCE_RULE_ENABLE ; Index: 0x06 */
+	GSW_return_t (*TFLOW_PceRuleEnable)(void *, GSW_PCE_rule_t *);
+	/* Command: GSW_PCE_RULE_DISABLE ; Index: 0x07 */
+	GSW_return_t (*TFLOW_PceRuleDisable)(void *, GSW_PCE_rule_t *);
+	/* BitMap to Allocate free Global Entries*/
+	GSW_return_t (*TFLOW_GlobalRule_BitMapAlloc)(void *, GSW_PCE_GlobalBitMap_t *);
+	/* BitMap to Free used Global Entries*/
+	GSW_return_t (*TFLOW_GlobalRule_BitMapFree)(void *, GSW_PCE_GlobalBitMap_t *);
 };
 
 /*QOS operations*/

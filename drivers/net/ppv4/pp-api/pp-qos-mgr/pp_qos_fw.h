@@ -95,7 +95,8 @@ void create_init_logger_cmd(struct pp_qos_dev *qdev,
 
 void create_add_shared_group_cmd(struct pp_qos_dev *qdev, u32 id, u32 limit);
 void create_remove_shared_group_cmd(struct pp_qos_dev *qdev, u32 id);
-void create_set_shared_group_cmd(struct pp_qos_dev *qdev, u32 id, u32 limit);
+void create_set_shared_group_cmd(struct pp_qos_dev *qdev, u32 id,
+				 u32 max_burst);
 void create_push_desc_cmd(struct pp_qos_dev *qdev, u32 queue, u32 size,
 			  u32 pool, u32 policy, u32 color, u32 gpid,
 			  u32 data_off, u32 addr);
@@ -108,7 +109,10 @@ void create_get_table_entry_cmd(struct pp_qos_dev *qdev, u32 phy,
 				u32 addr, u32 table_type);
 
 void create_flush_queue_cmd(struct pp_qos_dev *qdev, u32 rlm);
-
+void create_set_wsp_helper_cmd(struct pp_qos_dev *qdev, bool enable,
+			       u32 us_timeout, u32 byte_threshold);
+void create_get_wsp_helper_stats_cmd(struct pp_qos_dev *qdev, u32 addr,
+				     bool reset, struct wsp_stats_t *stats);
 void suspend_node(struct pp_qos_dev *qdev, u32 phy, u32 suspend);
 
 void add_suspend_port(struct pp_qos_dev *qdev, u32 port);
@@ -117,6 +121,8 @@ void create_get_sys_info_cmd(struct pp_qos_dev *qdev, u32 addr,
 			     struct system_stats_s *sys_info,
 			     bool dump_entries);
 void create_get_quanta_cmd(struct pp_qos_dev *qdev, u32 *quanta);
+void create_mod_log_bmap_set_cmd(struct pp_qos_dev *qdev, u32 bmap);
+void create_mod_log_bmap_get_cmd(struct pp_qos_dev *qdev, u32 *bmap);
 void print_fw_log(struct pp_qos_dev *qdev);
 
 #elif defined(PRINT_CREATE_CMD)
@@ -165,8 +171,8 @@ void print_fw_log(struct pp_qos_dev *qdev);
 #define create_add_shared_group_cmd(qdev, id, limit) \
 	QOS_LOG_DEBUG("ADD SHARED GROUP: id %d, limit %d\n", id, limit)
 
-#define create_set_shared_group_cmd(qdev, id, limit) \
-	QOS_LOG_DEBUG("SET SHARED GROUP: id %d, limit %d\n", id, limit)
+#define create_set_shared_group_cmd(qdev, id, max_burst) \
+	QOS_LOG_DEBUG("SET SHARED GROUP: id %d, limit %d\n", id, max_burst)
 
 #define create_remove_shared_group_cmd(qdev, id) \
 	QOS_LOG_DEBUG("REM SHARED GROUP: id %d\n", id)
@@ -230,7 +236,7 @@ void print_fw_log(struct pp_qos_dev *qdev);
 #define print_fw_log(qdev)
 #define create_init_logger_cmd(qdev, level, mode)
 #define create_add_shared_group_cmd(qdev, id, limit)
-#define create_set_shared_group_cmd(qdev, id, limit)
+#define create_set_shared_group_cmd(qdev, id, max_burst)
 #define create_remove_shared_group_cmd(qdev, id)
 #define create_get_queue_stats_cmd(qdev, phy, rlm, addr, qstat, reset)
 #define create_get_qm_stats_cmd(qdev, rlm, addr, num, qstat)

@@ -34,7 +34,7 @@
 #include <asm/time.h>
 
 #include <clocksource/intel-gptc-timer.h>
-#ifdef CONFIG_LTQ_VMB
+#if (IS_ENABLED(CONFIG_LTQ_VMB) && IS_ENABLED(CONFIG_LTQ_UMT_SW_MODE))
 #include <asm/ltq_vmb.h>
 #include <linux/irqchip/mips-gic.h>
 #elif defined(CONFIG_AVM_IPI_YIELD)
@@ -141,7 +141,7 @@ struct gptc_clocksource {
 	struct clocksource cs;
 #if defined(CONFIG_AVM_ENHANCED)
 	int freq;
-#endif
+#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 };
 
 struct gptc_clockevent {
@@ -350,7 +350,7 @@ static int gptc_clkevt_next_event(unsigned long cycles,
 	 *         d.h. also doppelte GTPC-Interruptlast
 	 */
 	cycles += (1 << 16);
-#endif
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	gptc_reload_counter(timer, cycles);
 	gptc_reload_and_run(timer);
 	return 0;
@@ -1012,7 +1012,7 @@ static int __init gptc_heartbeat_init(void)
 }
 arch_initcall(gptc_heartbeat_init);
 
-#if defined(CONFIG_LTQ_VMB)
+#if (IS_ENABLED(CONFIG_LTQ_VMB) && IS_ENABLED(CONFIG_LTQ_UMT_SW_MODE))
 #define GPTC_TC_THREAD_STACK_SIZE 4096
 #define GPTC_TC_THREAD_STACK_RESERVED_SIZE (32 + sizeof(struct pt_regs))
 
@@ -1345,7 +1345,7 @@ unsigned long grx_get_cyclefreq(void)
 	return gptc_clksrc.freq;
 }
 EXPORT_SYMBOL(grx_get_cyclefreq);
-#endif /* CONFIG_AVM_ENHANCED */
+#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 static const struct of_device_id gptc_match[] = {
 	{

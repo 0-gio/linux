@@ -66,4 +66,4 @@ extern int is_yield_context(void);
 
 #define BUG_ON_YIELDTHREAD_NOT_ALLOWED() BUG_ON(!yield_is_linux_context())
 
-#endif /* __yield_context_debug_h__ */
+#endif /*--- #ifndef __yield_context_debug_h__ ---*/

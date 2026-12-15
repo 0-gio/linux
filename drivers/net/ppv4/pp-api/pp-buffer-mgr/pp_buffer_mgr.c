@@ -5,6 +5,9 @@
  * SPDX-License-Identifier: GPL-2.0-only
  * Copyright (C) 2017-2020 Intel Corporation
  */
+
+#define pr_fmt(fmt) "[PP_BMGR]:%s:%d: " fmt, __func__, __LINE__
+
 #include <linux/platform_device.h>
 #include <linux/device.h>
 #include <linux/kernel.h>
@@ -43,23 +46,12 @@ static struct workqueue_struct *bmgr_wq;
 /**
  * @brief This structure is used to pass data to the work queue
  * @work work queue structure
- * @policy_reset_id policy to reset
+ * @policy_id policy to reset
  */
 struct policy_reset_action {
 	struct delayed_work work;
-	u16 policy_reset_id;
+	u16 policy_id;
 	void (*cb)(s32 ret);
-};
-
-/**
- * @brief This structure is used to pause/resume a group
- * @pause if set group is paused else it is resumed
- * @validate_resources if set pool resource validation will
- *        occur
- */
-struct group_pause_config {
-	bool pause;
-	bool validate_resources;
 };
 
 /**
@@ -86,6 +78,29 @@ static inline bool __bmgr_is_ready(void)
 		return true;
 
 	pr_err("PP buffer manager isn't ready!\n");
+	return false;
+}
+
+static inline bool bmgr_is_group_id_valid(u32 id)
+{
+	return (id < db->cfg.max_groups);
+}
+
+static inline bool bmgr_is_pool_id_valid(u32 id)
+{
+	if (likely(id < db->cfg.max_pools))
+		return true;
+
+	pr_err("Invalid pool id %d\n", id);
+	return false;
+}
+
+static inline bool bmgr_is_policy_id_valid(u32 id)
+{
+	if (likely(id < db->cfg.max_policies))
+		return true;
+
+	pr_err("Invalid policy id %d\n", id);
 	return false;
 }
 
@@ -139,53 +154,255 @@ __bmgr_is_pool_params_valid(const struct pp_bmgr_pool_params *const pool_params)
 }
 
 /**
- * @brief Check wheather policy parameters are valid
- * @param policy_params: Policy param from user
- * @return 0 on success, other error code on failure
+ * @brief Free buffer pool
+ * @param pool the pool id
+ * @return s32
  */
-static s32
-__bmgr_is_policy_params_valid(const struct pp_bmgr_policy_params
-				      *const policy_params)
+static void free_pool(u32 pool)
 {
-	if (unlikely(!policy_params)) {
-		pr_err("policy_params is NULL\n");
-		return -EINVAL;
+	clear_bit(pool, db->pools_bmap);
+	db->num_pools--;
+}
+
+/**
+ * @brief Test whether pool is used or not
+ * @param pool the pool id
+ * @return bool true if the pool is used, false otherwise
+ */
+static bool is_pool_busy(u32 pool)
+{
+	return test_bit(pool, db->pools_bmap);
+}
+
+/**
+ * @brief Allocate free pool
+ *        If a valid pool is specified, try to allocate it
+ *        otherwise, try to allocate a free pool
+ * @param pool the allocated pool id
+ * @return s32 0 on succesfull allocation, error code otherwise
+ */
+static s32 alloc_pool(u8 *pool)
+{
+	if (db->num_pools == db->cfg.max_pools) {
+		pr_err("no free pool available\n");
+		return -ENOENT;
 	}
 
-	if (unlikely(policy_params->num_pools_in_policy >
-		     db->cfg.max_pools_in_policy)) {
-		pr_err("num_pools_in_policy %d should be up to %d\n",
-		       policy_params->num_pools_in_policy,
-		       db->cfg.max_pools_in_policy);
+	if (*pool == PP_BM_INVALID_POOL_ID)
+		*pool = find_first_zero_bit(db->pools_bmap, PP_BM_MAX_POOLS);
+	if (!bmgr_is_pool_id_valid(*pool))
 		return -EINVAL;
+	if (is_pool_busy(*pool)) {
+		pr_err("Pool %d id active\n", *pool);
+		return -EBUSY;
 	}
+
+	set_bit(*pool, db->pools_bmap);
+	db->num_pools++;
 
 	return 0;
 }
 
 /**
- * @brief Allocate group
- * @note This function should be called under db lock
- * @param group_id allocated groop id
-  @return 0 on success, other error code on failure
+ * @brief Test whether 2 policies params are equal
+ *        Policies params are considered to be equal if the following apply:
+ *        1. The share the exact same pools
+ * @param a policy a params
+ * @param b policy b params
+ * @return bool true if both are equal, false otherwise
  */
-static s32 __bmgr_allocate_group(u8 *group_id)
+static bool policy_params_cmp(const struct pp_bmgr_policy_params *a,
+			      const struct pp_bmgr_policy_params *b)
 {
-	u8 idx;
+	u32 i;
+	bool ret = true;
 
-	BM_FOR_EACH_ISOLATED_GROUP(db, idx)
-	{
-		if (!db->groups[idx].is_busy) {
-			*group_id = idx;
-			db->groups[idx].is_busy = 1;
-			break;
+	if (a->num_pools_in_policy != b->num_pools_in_policy) {
+		pr_err("num_pools_in_policy mismatch\n");
+		return false;
+	}
+
+	for (i = 0; i < a->num_pools_in_policy; i++) {
+		if (a->pools_in_policy[i].pool_id !=
+		    b->pools_in_policy[i].pool_id) {
+			pr_err("a->pools[%u] = %u != b->pools[%u] = %u\n", i,
+			       a->pools_in_policy[i].pool_id, i,
+			       b->pools_in_policy[i].pool_id);
+			ret = false;
 		}
 	}
 
-	if (idx == db->cfg.max_groups)
-		return -ENOMEM;
+	return ret;
+}
+
+/**
+ * @brief Check wheather policy parameters are valid
+ * @param prms Policy params from user
+ * @param is_isolated specify if the policy is isolated or not
+ * @return 0 on success, other error code on failure
+ */
+static s32 bmgr_is_policy_params_valid(const struct pp_bmgr_policy_params *prms,
+				       bool *is_isolated)
+{
+	ulong policies[BITS_TO_LONGS(PP_BM_MAX_POLICIES)] = { 0 };
+	ulong pools[BITS_TO_LONGS(PP_BM_MAX_POOLS)] = { 0 };
+	struct pp_bmgr_policy_params *other;
+	struct bmgr_pool_db_entry *pool;
+	u32 i, pool_id, other_id, isolated_pools;
+	u32 total_buff, total_max_allowed, total_min_guarantee;
+	s32 ret = 0;
+
+	if (unlikely(ptr_is_null(prms)))
+		return -EINVAL;
+
+	if (unlikely(!prms->num_pools_in_policy)) {
+		pr_err("policy must have at least 1 pool\n");
+		return -EINVAL;
+	}
+	if (unlikely(prms->num_pools_in_policy > db->cfg.max_pools_in_policy)) {
+		pr_err("num_pools_in_policy %d should be up to %d\n",
+		       prms->num_pools_in_policy,
+		       db->cfg.max_pools_in_policy);
+		ret = -EINVAL;
+	}
+
+	isolated_pools = 0;
+	total_buff = 0;
+	total_max_allowed = 0;
+	for (i = 0; i < prms->num_pools_in_policy; i++) {
+		pool_id = prms->pools_in_policy[i].pool_id;
+		set_bit(pool_id, pools);
+
+		/* Verify pool in policy is valid */
+		if (unlikely(!bmgr_is_pool_id_valid(pool_id))) {
+			ret = -EINVAL;
+			continue;
+		}
+
+		/* Verify pool in policy is active */
+		if (unlikely(!is_pool_busy(pool_id))) {
+			pr_err("pool_id %d is not active\n", pool_id);
+			ret = -EINVAL;
+			continue;
+		}
+
+		pool = &db->pools[pool_id];
+		/* Verify isolated pool is not used by any policy */
+		if (pool->params.flags & POOL_ISOLATED) {
+			if (pool->policy_ref_cnt) {
+				pr_err("Isolated Pool %d already used by other policy\n",
+				       pool_id);
+				ret = -EINVAL;
+				continue;
+			}
+			isolated_pools++;
+		}
+
+		total_max_allowed += prms->pools_in_policy[i].max_allowed;
+		total_buff += pool->params.num_buffers;
+		/* verify the policy max allowed from the current pool
+		 * isn't bigger then the pool size
+		 */
+		if (prms->pools_in_policy[i].max_allowed >
+		    pool->params.num_buffers) {
+			pr_err("max allowed(%u) cannot be bigger than the pool%u size(%u)\n",
+			       prms->pools_in_policy[i].max_allowed,
+			       pool->pool_id, pool->params.num_buffers);
+			// ret = -EINVAL;
+		}
+
+		if (pool->policy_ref_cnt) {
+			/* gather all the policies that uses the same
+			 * set of pools into 1 bitmap
+			 */
+			bitmap_or(policies, policies,
+				  pool->policies_bmap, PP_BM_MAX_POLICIES);
+
+			/* verify the policy uses the same pools of a policy
+			 * that already use the current pool
+			 */
+			other_id = find_first_bit(pool->policies_bmap,
+						  PP_BM_MAX_POLICIES);
+			other = &db->policies[other_id].params;
+			if (!policy_params_cmp(other, prms)) {
+				pr_err("pools mismatch with policy %u\n",
+				       other_id);
+				ret = -EINVAL;
+			}
+		}
+	}
+
+	/* sum the total minimum guerantee of all policies
+	 * that uses the same set of pools
+	 */
+	total_min_guarantee = prms->min_guaranteed;
+	for_each_set_bit (i, policies, PP_BM_MAX_POLICIES)
+		total_min_guarantee += db->policies[i].params.min_guaranteed;
+
+	/* verify the policy max allowed from all pools isn't bigger then
+	 * total number of buffers of the pools
+	 */
+	if (total_max_allowed > total_buff) {
+		pr_err("total max allowed of %u is bigger then %u buffers available in pools %*pbl\n",
+		       total_max_allowed, total_buff, PP_BM_MAX_POOLS, pools);
+		// ret = -EINVAL;
+	}
+
+	/* verify the policy minimum guarantee isn't bigger then the
+	 * max allowed
+	 */
+	if (total_max_allowed < prms->min_guaranteed) {
+		pr_err("total max allowed of %u cannot be less then the minimum guarantee of %u\n",
+		       total_max_allowed, prms->min_guaranteed);
+		ret = -EINVAL;
+	}
+
+	if (total_buff < total_min_guarantee) {
+		pr_err("min guarantee of %u is causing overbooked on pools %*pbl\n",
+		       total_min_guarantee, PP_BM_MAX_POOLS, pools);
+		ret = -EINVAL;
+	}
+
+	/* If there is an isolated pool, all pools should be isolated */
+	if (isolated_pools) {
+		if (isolated_pools != prms->num_pools_in_policy) {
+			pr_err("cannot mix isolated and non-isolated pools\n");
+			ret = -EINVAL;
+		}
+
+		if (is_isolated)
+			*is_isolated = true;
+	} else {
+		if (is_isolated)
+			*is_isolated = false;
+	}
+
+	return ret;
+}
+
+static s32 alloc_group(u8 *group)
+{
+	if (db->num_groups == db->cfg.max_groups)
+		return -ENOENT;
+
+	*group = find_first_zero_bit(db->groups_bmap, BM_MAX_GROUPS);
+	set_bit(*group, db->groups_bmap);
+	db->num_groups++;
 
 	return 0;
+}
+
+static s32 free_group(u32 group)
+{
+	clear_bit(group, db->groups_bmap);
+	db->num_groups--;
+
+	return 0;
+}
+
+static bool is_group_busy(u32 group)
+{
+	return test_bit(group, db->groups_bmap);
 }
 
 /**
@@ -204,248 +421,6 @@ static s32 __bmgr_pool_pop_enable(u8 pool_id, bool enable)
 }
 
 /**
- * @brief Pause/Unpause buffer allocation in pools associated
- *        with a group
- * @note This function should be called under db lock
- * @param group_id groop id to pause
- * @param cfg pause config
- * @return 0 on success, other error code on failure
- */
-static s32 __group_pause(u8 group_id, struct group_pause_config *cfg)
-{
-	struct bmgr_group_db_entry *group;
-	struct bmgr_pool_db_entry *pool;
-	struct pp_bmgr_pool_stats pool_stats;
-	bool pool_pop_enable;
-	s32 ret = 0;
-
-	if (cfg->pause)
-		pool_pop_enable = false;
-	else
-		pool_pop_enable = true;
-
-	/* Group entry in db */
-	group = &db->groups[group_id];
-
-	/* Disable pop for all pools in group */
-	list_for_each_entry (pool, &group->pools_head, group_link) {
-		if (!pool->is_busy) {
-			pr_err("Pool %d in Group %d is not active\n",
-			       pool->pool_id, group_id);
-			continue;
-		}
-
-		ret = __bmgr_pool_pop_enable(pool->pool_id, pool_pop_enable);
-		if (unlikely(ret)) {
-			pr_err("bmgr_pool_pop_enable %d failed\n",
-			       pool->pool_id);
-			return ret;
-		}
-
-		/* Verify pool gained back its resources */
-		if (!pool_pop_enable && cfg->validate_resources) {
-			ret = pp_bmgr_pool_stats_get(&pool_stats,
-						     pool->pool_id);
-			if (unlikely(ret)) {
-				pr_err("Pool %d get stats error\n",
-				       pool->pool_id);
-				return ret;
-			} else if (pool_stats.pool_allocated_ctr != 0) {
-				pr_err("Pool %d resources are still in use\n",
-				       pool->pool_id);
-				return -EBUSY;
-			}
-		}
-	}
-
-	return ret;
-}
-
-/**
- * @brief Add pool to group
- * @note This function should be called under db lock
- * @param group_id groop id to add pool to
- * @param pool_id pool id to add
- * @return 0 on success, other error code on failure
- */
-static s32 __add_pool_to_group(u8 group_id, u8 pool_id)
-{
-	struct bmgr_group_db_entry *grp;
-	struct bmgr_pool_db_entry *pool;
-
-	if (!db->groups[group_id].is_busy)
-		return -EINVAL;
-
-	grp = &db->groups[group_id];
-	pool = &db->pools[pool_id];
-
-	list_add_tail(&pool->group_link, &grp->pools_head);
-	grp->available_buffers += pool->pool_params.num_buffers;
-
-	return bm_group_available_set(group_id, grp->available_buffers);
-}
-
-/**
- * @brief Add pools to policy
- * @note This function should be called under db lock and assume
- *       group is not active
- * @param policy_id policy id to add pool to
- * @param group_id groop id to add pool to
- * @param policy_params pools in policy info
- * @return 0 on success, other error code on failure
- */
-static s32
-__add_pools_to_policy(u16 policy_id,
-		      u8 group_id,
-		      const struct pp_bmgr_policy_params *const policy_params)
-{
-	struct bmgr_group_db_entry *group;
-	u32 max = 0;
-	s32 ret = 0;
-	u8 pool_id;
-	u8 idx = 0;
-
-	/* Group entry in db */
-	group = &db->groups[group_id];
-
-	/* Traverse pools in policy */
-	for (idx = 0; idx < policy_params->num_pools_in_policy; idx++) {
-		pool_id = policy_params->pools_in_policy[idx].pool_id;
-
-		/* Update pool/policy reference count */
-		db->pools[pool_id].policy_ref_cnt++;
-
-		/* Update group if it's the first time this pool is in use */
-		if (db->pools[pool_id].policy_ref_cnt == 1) {
-			ret = __add_pool_to_group(group_id, pool_id);
-			if (unlikely(ret)) {
-				pr_err("__add_pool(%d)_to_group(%d) failed\n",
-				       pool_id, group_id);
-				goto add_pools_to_policy_done;
-			}
-		}
-
-		max = policy_params->pools_in_policy[idx].max_allowed;
-		ret = bm_policy_pool_mapping_set(policy_id, pool_id,
-						 idx, max, true);
-		if (unlikely(ret)) {
-			pr_err("bm_policy(%d)_pool(%d)_mapping_set Failed\n",
-			       policy_id, pool_id);
-			goto add_pools_to_policy_done;
-		}
-	}
-
-	/* Set the group's reserved buffers */
-	group->reserved_buffers += policy_params->min_guaranteed;
-
-	ret = bm_group_reserved_set(group_id,
-				    group->reserved_buffers);
-	if (unlikely(ret)) {
-		pr_err("bm_group(%d)_reserved_set failed\n", group_id);
-		goto add_pools_to_policy_done;
-	}
-
-add_pools_to_policy_done:
-	return ret;
-}
-
-/**
- * @brief Remove a pool from a group
- * @note This function should be called under db lock
- * @param group_id groop id to remove pool from
- * @param pool_id pool id to remove from group
- * @return 0 on success, other error code on failure
- */
-static s32 __remove_pool_from_group(u8 group_id, u8 pool_id)
-{
-	struct bmgr_group_db_entry *grp;
-	struct bmgr_pool_db_entry *pool;
-
-	if (!db->groups[group_id].is_busy)
-		return -EINVAL;
-
-	grp = &db->groups[group_id];
-	pool = &db->pools[pool_id];
-
-	list_del(&pool->group_link);
-	grp->available_buffers -= pool->pool_params.num_buffers;
-
-	/* Group's rsrvd buffers will be updated when configuring the policy */
-	return bm_group_available_set(group_id, grp->available_buffers);
-}
-
-/**
- * @brief Remove pools from policy
- * @note This function should be called under db lock and assume
- *       group is not active
- * @param policy_id policy id to remove pools from
- * @param group_id groop id to remove pools from
- * @param policy_params pools in policy info
- * @return 0 on success, other error code on failure
- */
-static s32
-__remove_pools_from_policy(u16 policy_id,
-			   u8 group_id,
-			   struct pp_bmgr_policy_params *policy_params)
-{
-	struct bmgr_group_db_entry *group;
-	s32 ret = 0;
-	u8 pool_id;
-	u8 idx = 0;
-
-	/* Traverse pools in policy */
-	for (idx = 0; idx < policy_params->num_pools_in_policy; idx++) {
-		pool_id = policy_params->pools_in_policy[idx].pool_id;
-		db->pools[pool_id].policy_ref_cnt--;
-
-		/* Update group only if pool is not used by any policy */
-		if (db->pools[pool_id].policy_ref_cnt == 0) {
-			ret = __remove_pool_from_group(group_id, pool_id);
-			if (unlikely(ret)) {
-				pr_err("__remove_pool(%d)_from_group(%d) failed\n",
-				       pool_id, group_id);
-				goto remove_pools_from_policy_done;
-			}
-		}
-
-		ret = bm_policy_pool_mapping_set(policy_id,
-						 PP_BM_INVALID_POOL_ID,
-						 idx, 0, true);
-		if (unlikely(ret)) {
-			pr_err("bm_policy(%d)_pool(%d)_mapping_set Failed\n",
-			       policy_id, PP_BM_INVALID_POOL_ID);
-			goto remove_pools_from_policy_done;
-		}
-	}
-
-	/* Group entry in db */
-	group = &db->groups[group_id];
-
-	/* Reduce the group's reserved buffers */
-	if (group->reserved_buffers < policy_params->min_guaranteed) {
-		/* Sanity check in order not to go below 0 */
-		pr_err("group %d rsrvd buffs (%d) < policy %d min guaranteed\n",
-		       group_id,
-		       group->reserved_buffers,
-		       policy_params->min_guaranteed);
-		group->reserved_buffers = 0;
-	} else {
-		group->reserved_buffers -= policy_params->min_guaranteed;
-	}
-
-	ret = bm_group_reserved_set(group_id,
-				    group->reserved_buffers);
-	if (unlikely(ret)) {
-		pr_err("bm_group(%d)_reserved_set(%d) failed\n",
-		       group_id, group->reserved_buffers);
-		goto remove_pools_from_policy_done;
-	}
-
-remove_pools_from_policy_done:
-	return ret;
-}
-
-/**
  * @brief get pool pop status
  * @param pool_id: Pool ID
  * @param enable: out arg, true if enabled, false if disabled
@@ -460,6 +435,402 @@ static s32 bmgr_pool_pop_status_get(u8 pool_id, bool *enable)
 		return bm_pool_pop_status_get(pool_id, enable);
 
 	return 0;
+}
+
+/**
+ * @brief Pause a group, disable popping buffers from the pool
+ * @param pool the pool DB ptr
+ * @param pause to pause or not
+ * @param validate validate if all resources are back in the pool
+ * @return s32 0 on success, error code otherwise
+ */
+static s32 pool_pause(struct bmgr_pool_db_entry *pool, bool pause,
+		      bool validate)
+{
+	struct pp_bmgr_pool_stats pool_stats;
+	bool pop_enable, pool_pop_enable;
+	s32 ret = 0;
+
+	/* pausing pool means to disable popping from it, so, pause
+	 * means disable pop (false), resume means enable pop (true)
+	 */
+	pop_enable = pause ? false : true;
+
+	/* Get the pool current pop enable status */
+	ret = bmgr_pool_pop_status_get(pool->pool_id, &pool_pop_enable);
+	if (unlikely(ret)) {
+		pr_err("failed to get pool %u pop enable status\n",
+		       pool->pool_id);
+		return ret;
+	}
+
+	/* if the pool is already in the right state, do nothing */
+	if (pop_enable == pool_pop_enable)
+		return 0;
+
+	ret = __bmgr_pool_pop_enable(pool->pool_id, pop_enable);
+	if (unlikely(ret)) {
+		pr_err("failed to %s pool %u pop\n", BOOL2EN(pop_enable),
+		       pool->pool_id);
+		return ret;
+	}
+
+	/* if we enabled to pool or doesn't need to validate the resources,
+	 * finish
+	 */
+	if (pop_enable || !validate)
+		return 0;
+
+	/* Verify the pool gained back its resources */
+	ret = pp_bmgr_pool_stats_get(&pool_stats, pool->pool_id);
+	if (unlikely(ret)) {
+		pr_err("Failed to get pool %d stats\n", pool->pool_id);
+		return ret;
+	} else if (pool_stats.pool_allocated_ctr != 0) {
+		pr_err("Pool %d resources are still in use\n", pool->pool_id);
+		return -EBUSY;
+	}
+
+	return ret;
+}
+
+#define group_pause(id) group_pause_set(id, true, false)
+#define group_pause_validate(id) group_pause_set(id, true, true)
+#define group_resume(id) group_pause_set(id, false, false)
+
+/**
+ * @brief Pause/Unpause buffer allocation in pools associated
+ *        with a group
+ * @note This function should be called under db lock
+ * @param group_id groop id to pause
+ * @param cfg pause config
+ * @return 0 on success, other error code on failure
+ */
+static s32 group_pause_set(u8 group_id, bool pause, bool validate)
+{
+	struct bmgr_group_db_entry *group;
+	struct bmgr_pool_db_entry *pool;
+	u32 id;
+	s32 ret = 0;
+
+	/* silently ignore */
+	if (!bmgr_is_group_id_valid(group_id))
+		return 0;
+
+	/* Group entry in db */
+	group = &db->groups[group_id];
+
+	/* pause/continue all pools in group */
+	for_each_set_bit (id, group->pools_bmap, PP_BM_MAX_POOLS) {
+		pool = &db->pools[id];
+		if (!is_pool_busy(pool->pool_id)) {
+			pr_err("Pool %d in Group %d is not active\n",
+			       pool->pool_id, group_id);
+			continue;
+		}
+
+		ret = pool_pause(pool, pause, validate);
+		if (unlikely(ret)) {
+			pr_err("failed to %s pool %u, ret %d\n",
+			       pause ? "pause" : "resume", pool->pool_id, ret);
+			return ret;
+		}
+	}
+
+	return 0;
+}
+
+#define policy_pause(id) policy_pause_set(id, true, false)
+#define policy_pause_validate(id) policy_pause_set(id, true, true)
+#define policy_resume(id) policy_pause_set(id, false, false)
+
+/**
+ * @brief Pause/resume buffer allocation all pools used by the
+ *        specified policy
+ * @note This function should be called under db lock
+ * @param policy_id
+ * @param pause whether to pause or resume
+ * @param validate whether to validate if all resources are back
+ * @return 0 on success, other error code on failure
+ */
+static s32 policy_pause_set(u8 policy_id, bool pause, bool validate)
+{
+	struct bmgr_policy_db_entry *policy;
+	struct bmgr_pool_db_entry *pool;
+	u32 i;
+	s32 ret = 0;
+
+	/* Group entry in db */
+	policy = &db->policies[policy_id];
+
+	/* pause/continue all pools in group */
+	for (i = 0; i < policy->params.num_pools_in_policy; i++) {
+		pool = &db->pools[policy->params.pools_in_policy[i].pool_id];
+		if (!is_pool_busy(pool->pool_id)) {
+			pr_err("Pool %u in policy %u is not active\n",
+			       pool->pool_id, policy_id);
+			continue;
+		}
+
+		ret = pool_pause(pool, pause, validate);
+		if (unlikely(ret)) {
+			pr_err("failed to %s pool %u, ret %d\n",
+			       pause ? "pause" : "resume", pool->pool_id, ret);
+			return ret;
+		}
+	}
+
+	return 0;
+}
+
+/**
+ * @brief Add pool to group
+ * @note This function should be called under db lock
+ * @param group_id group id to add pool to
+ * @param pool_id pool id to add
+ * @return 0 on success, other error code on failure
+ */
+static s32 add_pool_to_group(u8 group_id, u8 pool_id)
+{
+	struct bmgr_group_db_entry *grp;
+	struct bmgr_pool_db_entry *pool;
+
+	if (!is_group_busy(group_id))
+		return -EINVAL;
+
+	grp = &db->groups[group_id];
+	pool = &db->pools[pool_id];
+
+	if (test_bit(pool_id, grp->pools_bmap)) {
+		pr_err("pool %u is already part of a group\n", pool_id);
+		return -EINVAL;
+	}
+
+	grp->available += pool->params.num_buffers;
+	set_bit(pool_id, grp->pools_bmap);
+
+	return bm_group_available_set(group_id, grp->available);
+}
+
+/**
+ * @brief Add pools to policy
+ * @note This function should be called under db lock and assume
+ *       group is not active
+ * @param policy_id policy id to add pool to
+ * @return 0 on success, other error code on failure
+ */
+static s32 add_pools_to_policy(u16 policy_id)
+{
+	struct pp_bmgr_policy_params *prms;
+	u32 max = 0;
+	s32 ret = 0;
+	u8 pool_id;
+	u8 idx = 0;
+
+	prms = &db->policies[policy_id].params;
+
+	/* Group entry in db */
+	for (idx = 0; idx < prms->num_pools_in_policy; idx++) {
+		pool_id = prms->pools_in_policy[idx].pool_id;
+
+		/* Update pool/policy reference count */
+		db->pools[pool_id].policy_ref_cnt++;
+		set_bit(policy_id, db->pools[pool_id].policies_bmap);
+
+		max = prms->pools_in_policy[idx].max_allowed;
+		ret = bm_policy_pool_mapping_set(policy_id, pool_id,
+						 idx, max, true);
+		if (unlikely(ret)) {
+			pr_err("bm_policy(%d)_pool(%d)_mapping_set Failed\n",
+			       policy_id, pool_id);
+			return ret;
+		}
+	}
+
+	return ret;
+}
+
+/**
+ * @brief Add pools to policy
+ * @note This function should be called under db lock and assume
+ *       group is not active
+ * @param policy_id policy id to add pool to
+ * @param group_id groop id to add pool to
+ * @return 0 on success, other error code on failure
+ */
+static s32 add_policy_to_group(u16 policy_id, u8 group_id)
+{
+	struct bmgr_group_db_entry *group;
+	struct pp_bmgr_policy_params *prms;
+	s32 ret = 0;
+	u8 i, pool_id;
+
+	/* silently ignore */
+	if (!bmgr_is_group_id_valid(group_id))
+		goto done;
+
+	/* Group entry in db */
+	group = &db->groups[group_id];
+	prms = &db->policies[policy_id].params;
+
+	/* add all the policy's pool to the group */
+	for (i = 0; i < prms->num_pools_in_policy; i++) {
+		pool_id = prms->pools_in_policy[i].pool_id;
+
+		if (db->pools[pool_id].policy_ref_cnt > 1)
+			continue;
+		/* Update group if it's the first time this pool is in use */
+		ret = add_pool_to_group(group_id, pool_id);
+		if (unlikely(ret)) {
+			pr_err("__add_pool(%d)_to_group(%d) failed\n", pool_id,
+			       group_id);
+			return ret;
+		}
+	}
+
+	set_bit(policy_id, group->policies_bmap);
+	/* Set the group's reserved buffers */
+	group->reserved += prms->min_guaranteed;
+	if (bitmap_weight(group->policies_bmap, PP_BM_MAX_POLICIES) > 1) {
+		ret = bm_group_reserved_set(group_id, group->reserved);
+		if (unlikely(ret))
+			pr_err("bm_group(%d)_reserved_set(%d) failed\n",
+			       group_id, group->reserved);
+	}
+
+done:
+	db->policies[policy_id].group_id = group_id;
+
+	return ret;
+}
+
+/**
+ * @brief Remove a pool from a group
+ * @note This function should be called under db lock
+ * @param group_id group id to remove pool from
+ * @param pool_id pool id to remove from group
+ * @return 0 on success, other error code on failure
+ */
+static s32 remove_pool_from_group(u8 group_id, u8 pool_id)
+{
+	struct bmgr_group_db_entry *grp;
+	struct bmgr_pool_db_entry *pool;
+	u32 available = 0;
+
+	if (!is_group_busy(group_id))
+		return -EINVAL;
+
+	pool = &db->pools[pool_id];
+	grp = &db->groups[group_id];
+
+	if (!test_bit(pool_id, grp->pools_bmap)) {
+		pr_err("pool %u isn't part of any group\n", pool_id);
+		return -EINVAL;
+	}
+
+	bm_group_available_get(group_id, &available);
+	available -= pool->params.num_buffers;
+	clear_bit(pool_id, grp->pools_bmap);
+
+	/* Group's rsrvd buffers will be updated when configuring the policy */
+	return bm_group_available_set(group_id, available);
+}
+
+/**
+ * @brief Remove pools from policy
+ * @note This function should be called under db lock and assume
+ *       group is not active
+ * @param policy_id policy id to remove pools from
+ * @return 0 on success, other error code on failure
+ */
+static s32 remove_pools_from_policy(u16 policy_id)
+{
+	struct pp_bmgr_policy_params *prms;
+	s32 ret = 0;
+	u8 pool_id;
+	u8 idx = 0;
+
+	prms = &db->policies[policy_id].params;
+	/* Traverse pools in policy */
+	for (idx = 0; idx < prms->num_pools_in_policy; idx++) {
+		pool_id = prms->pools_in_policy[idx].pool_id;
+		db->pools[pool_id].policy_ref_cnt--;
+		clear_bit(policy_id, db->pools[pool_id].policies_bmap);
+
+		ret = bm_policy_pool_mapping_set(policy_id,
+						 PP_BM_INVALID_POOL_ID,
+						 idx, 0, true);
+		if (unlikely(ret)) {
+			pr_err("bm_policy(%d)_pool(%d)_mapping_set Failed\n",
+			       policy_id, PP_BM_INVALID_POOL_ID);
+			break;
+		}
+	}
+
+	return ret;
+}
+
+/**
+ * @brief Remove policy from a group
+ * @note This function should be called under db lock and assume
+ *       group is not active
+ * @param policy_id policy id to remove pools from
+ * @param group_id groop id to remove pools from
+ * @return 0 on success, other error code on failure
+ */
+static s32 remove_policy_from_group(u16 policy_id, u8 group_id)
+{
+	struct pp_bmgr_policy_params *prms;
+	struct bmgr_group_db_entry *group;
+	u32 reserved, pool_id, idx;
+	s32 ret = 0;
+
+	/* silently ignore */
+	if (!bmgr_is_group_id_valid(group_id))
+		return 0;
+
+	prms = &db->policies[policy_id].params;
+	/* Traverse pools in policy */
+	for (idx = 0; idx < prms->num_pools_in_policy; idx++) {
+		pool_id = prms->pools_in_policy[idx].pool_id;
+
+		/* Update group only if pool is not used by any policy */
+		if (db->pools[pool_id].policy_ref_cnt == 1) {
+			ret = remove_pool_from_group(group_id, pool_id);
+			if (unlikely(ret)) {
+				pr_err("__remove_pool(%d)_from_group(%d) failed\n",
+				       pool_id, group_id);
+				goto done;
+			}
+		}
+	}
+
+	/* Group entry in db */
+	group = &db->groups[group_id];
+
+	/* Reduce the group's reserved buffers */
+	bm_group_reserved_get(group_id, &reserved);
+	if (reserved < prms->min_guaranteed) {
+		/* Sanity check in order not to go below 0 */
+		pr_err("group %d rsrvd buffs (%d) < policy %d min guaranteed\n",
+		       group_id,
+		       reserved,
+		       prms->min_guaranteed);
+		reserved = 0;
+	} else {
+		reserved -= prms->min_guaranteed;
+	}
+
+	ret = bm_group_reserved_set(group_id, reserved);
+	if (unlikely(ret))
+		pr_err("bm_group(%d)_reserved_set(%d) failed\n", group_id,
+		       reserved);
+
+	db->policies[policy_id].group_id = PP_BM_INVALID_GROUP_ID;
+	clear_bit(policy_id, group->policies_bmap);
+
+done:
+	return ret;
 }
 
 /**
@@ -485,6 +856,307 @@ static s32 __bmgr_pool_enable(u8 pool_id, bool enable)
 	return ret;
 }
 
+/**
+ * @brief Convert buffer pointer of a specific pool to an index
+ * @param pool_id the pool
+ * @param buff the buffer to convert
+ * @return u32 the index
+ */
+static inline u32 buff_ptr_to_index(u32 pool_id, u64 buff)
+{
+	struct bmgr_pool_db_entry *pool = &db->pools[pool_id];
+	u64 index = buff - (u64)pool->phys;
+
+	do_div(index, pool->params.size_of_buffer);
+
+	return index;
+}
+
+/**
+ * @brief Convert buffer index of a specific pool to a pointer
+ * @param pool_id the pool
+ * @param index the index
+ * @return u64 the pointer
+ */
+static inline u64 buff_index_to_ptr(u32 pool_id, u32 index)
+{
+	struct bmgr_pool_db_entry *pool = &db->pools[pool_id];
+
+	return (index * pool->params.size_of_buffer) + pool->phys;
+}
+
+/**
+ * @brief Test whether a buffer pointer is in the range of a pool
+ *        addresses range
+ * @param pool_id the pool
+ * @param buff the buffer
+ * @return bool True if it is in the range, false otherwise
+ */
+static inline bool bmgr_is_buff_in_pool_range(u32 pool_id, u64 buff)
+{
+	struct bmgr_pool_db_entry *pool = &db->pools[pool_id];
+	u64 base, end;
+
+	base = end = pool->phys;
+	end += pool->params.num_buffers * pool->params.size_of_buffer;
+
+	return (base <= buff && buff < end);
+}
+
+/**
+ * @brief Disable/Enable pop for all the policy's pools specified by a bitmap
+ * @param policy the policy
+ * @param bmap bitmap specified for which pools the pop should be
+ *             disabled/enabled
+ */
+static s32 bmgr_policy_pool_pop_en(u32 policy_id, ulong bmap, bool en)
+{
+	struct bmgr_policy_db_entry *policy;
+	struct pp_bmgr_pool_in_policy_info *pool_in_policy;
+	s32 ret;
+	u32 i;
+
+	policy = &db->policies[policy_id];
+	for (i = 0; i < policy->params.num_pools_in_policy; i++) {
+		pool_in_policy = &policy->params.pools_in_policy[i];
+
+		/* if the pool isn't set in the bitmap, do nothing */
+		if (!test_bit(pool_in_policy->pool_id, &bmap))
+			continue;
+
+		/* else, disable/enable the pool */
+		ret = __bmgr_pool_pop_enable(pool_in_policy->pool_id, en);
+		if (!ret)
+			continue;
+		pr_err("fail to disable pool %u pop\n",
+		       pool_in_policy->pool_id);
+	}
+
+	return 0;
+}
+
+/**
+ * @brief Pops all the buffers from the specified policy and test:
+ *          1. if the actual pool is as expected
+ *          2. if all the buffers are in range
+ *          3. if there are duplicates buffers
+ *        It returns 4 values:
+ *          1. bitmap contains all the popped buffers, bit per buffer
+ *          2. number of out of range buffers
+ *          3. number of duplicates buffers
+ *          4. number of valid popped buffers
+ * @param policy the policy to pop from
+ * @param pool the expected pool
+ * @param bmap the bitmap
+ * @param out_of_range out of range counter
+ * @param duplicates duplicates counter
+ * @param num valid counter
+ * @return s32 0 on successfull run, error code otherwise
+ */
+static s32 bmgr_pool_policy_verify(u32 policy, u32 pool, ulong *bmap,
+				   u32 *out_of_range, u32 *duplicates,
+				   u32 *num)
+{
+	u64 buff = 0;
+	u32 real_pool;
+	s32 ret;
+
+	do {
+		ret = bm_pop_buffer(policy, &real_pool, &buff);
+		if (ret) {
+			pr_err("failed to pop buffer from policy %u, ret %d\n",
+			       policy, ret);
+			return ret;
+		}
+		if (!buff)
+			break;
+
+		pr_debug("pop buffer %#llx, bit %u\n", buff,
+			 buff_ptr_to_index(pool, buff));
+
+		if (real_pool != pool) {
+			pr_debug("wrong pool %u, expected %u, policy %u\n",
+				 real_pool, pool, policy);
+			return -EINVAL;
+		}
+
+		/* check if buffer is in the pool range */
+		if (!bmgr_is_buff_in_pool_range(pool, buff)) {
+			pr_debug("found out of range buff %#llx\n", buff);
+			if (out_of_range)
+				(*out_of_range)++;
+			continue;
+		}
+		/* check if buffer is duplicated */
+		if (test_bit(buff_ptr_to_index(pool, buff), bmap)) {
+			pr_debug("found duplicate buff %#llx\n", buff);
+			if (duplicates)
+				(*duplicates)++;
+			continue;
+		}
+
+		set_bit(buff_ptr_to_index(pool, buff), bmap);
+		if (num)
+			(*num)++;
+
+	} while (buff);
+
+	return 0;
+}
+
+/**
+ * @brief Try to push 'num' amount of buffers specified as indexes
+ *        by 'bitmap' to 'policy' and 'pool'
+ *        Returns tha actual number of buffers pushed
+ * @param policy the policy
+ * @param pool the pool
+ * @param bmap the bitmap
+ * @param num number of buffers to push
+ * @param actual actual num of buffers pushed
+ * @return s32 0 on success regardless of the actual pushed buffers,
+ *             error code otherwise
+ */
+static s32 bmgr_pool_push_buffers(u32 policy, u32 pool, ulong *bmap, u32 num,
+				  u32 *actual)
+{
+	u64 buff;
+	u32 index, pool_size;
+	s32 ret;
+
+	pool_size = db->pools[pool].params.num_buffers;
+	*actual = 0;
+	for_each_set_bit (index, bmap, pool_size) {
+		if (!num)
+			return 0;
+
+		buff = buff_index_to_ptr(pool, index);
+		ret = bm_push_buffer(policy, pool, buff);
+		if (ret) {
+			pr_err("failed to push buff %#llx to policy %u pool %u, ret %d\n",
+			       buff, policy, pool, ret);
+			return ret;
+		}
+		pr_debug("push buffer %#llx, bit %u\n", buff, index);
+
+		num--;
+		(*actual)++;
+		clear_bit(index, bmap);
+	}
+
+	return 0;
+}
+
+s32 pp_bmgr_pool_verification(u32 id)
+{
+	struct pp_bmgr_policy_stats stats;
+	struct bmgr_policy_db_entry *policy;
+	struct pp_bmgr_pool_in_policy_info *pool_in_policy;
+	struct bmgr_pool_db_entry *pool;
+	u32 num_pop[PP_BM_MAX_POLICIES]; /* per policy num of buffers popped */
+	ulong *buf_bmap;
+	u32 i, policy_id, out_of_range, duplicates, total;
+	s32 ret;
+
+	if (unlikely(!bmgr_is_pool_id_valid(id)))
+		return -EINVAL;
+
+	__bmgr_db_lock();
+
+	pool = &db->pools[id];
+	if (unlikely(!is_pool_busy(id))) {
+		pr_err("pool %u isn't active\n", id);
+		__bmgr_db_unlock();
+		return -EINVAL;
+	}
+
+	/* Sum the number of buffers can be popped from all policies
+	 * from the specified pool
+	 */
+	total = 0;
+	for_each_set_bit (policy_id, pool->policies_bmap, PP_BM_MAX_POLICIES) {
+		bm_policy_stats_get(&stats, policy_id);
+		policy = &db->policies[policy_id];
+
+		for (i = 0; i < policy->params.num_pools_in_policy; i++) {
+			pool_in_policy = &policy->params.pools_in_policy[i];
+			if (pool_in_policy->pool_id == id)
+				total += pool_in_policy->max_allowed;
+		}
+	}
+	if (total < pool->params.num_buffers)
+		pr_warn("Warning: bad configuration, results may not be accurate\n");
+
+	/* allocate bitmap of num_buffers bits, to mark every buffer we
+	 * found inside the pool to detect duplicate buffers
+	 */
+	buf_bmap = kcalloc(BITS_TO_LONGS(pool->params.num_buffers),
+			   sizeof(*buf_bmap), GFP_ATOMIC);
+	if (!buf_bmap) {
+		pr_err("failed to allocate %u bits bitmap for pool %u\n",
+		       pool->params.num_buffers, id);
+		__bmgr_db_unlock();
+		return -ENOMEM;
+	}
+
+	pr_info("Start verification of pool %u\n", pool->pool_id);
+	pr_info("\tpool base %#llx\n", (u64)pool->phys);
+	pr_info("\tnumber of buffers %u\n", pool->params.num_buffers);
+	pr_info("\tbuffers to pop %u\n", total);
+	pr_info("\tbuffer size %u\n", pool->params.size_of_buffer);
+	pr_info("\tused by policies %*pbl\n", PP_BM_MAX_POLICIES,
+		pool->policies_bmap);
+	/* iterate over all policies that uses the pool pop all the buffers */
+	memset(num_pop, 0, sizeof(num_pop));
+	out_of_range = 0;
+	duplicates = 0;
+	total = 0;
+	for_each_set_bit (policy_id, pool->policies_bmap, PP_BM_MAX_POLICIES) {
+		pr_info("Verifying policy %u\n", policy_id);
+
+		/* disable pop for all the pools used by current policy
+		 * other than our pool
+		 */
+		ret = bmgr_policy_pool_pop_en(policy_id, ~BIT(pool->pool_id),
+					      false);
+		if (ret)
+			goto free_mem;
+
+		bmgr_pool_policy_verify(policy_id, pool->pool_id, buf_bmap,
+					&out_of_range, &duplicates,
+					&num_pop[policy_id]);
+
+		total += num_pop[policy_id];
+
+		pr_info("popped %u buffers from policy %u\n",
+			num_pop[policy_id], policy_id);
+
+		/* enable back the pop for all the pools in policy */
+		ret = bmgr_policy_pool_pop_en(policy_id, ~BIT(pool->pool_id),
+					      true);
+		if (ret)
+			goto free_mem;
+	}
+
+	/* return all the buffers back to the pool */
+	for_each_set_bit (policy_id, pool->policies_bmap, PP_BM_MAX_POLICIES) {
+		bmgr_pool_push_buffers(policy_id, pool->pool_id, buf_bmap,
+				       num_pop[policy_id], &num_pop[policy_id]);
+		pr_info("push %u buffers to policy %u\n", num_pop[policy_id],
+			policy_id);
+	}
+
+	pr_info("Pool %u: pool size %u, total popped %u, missing %u, out of range %u, duplicates %u\n",
+		pool->pool_id, pool->params.num_buffers, total,
+		pool->params.num_buffers - total, out_of_range,
+		duplicates);
+
+free_mem:
+	__bmgr_db_unlock();
+	kfree(buf_bmap);
+
+	return 0;
+}
+
 static s32
 __bmgr_pool_configure(const struct pp_bmgr_pool_params *const pool_params,
 		      u8 *pool_id, bool lock)
@@ -493,6 +1165,7 @@ __bmgr_pool_configure(const struct pp_bmgr_pool_params *const pool_params,
 	struct bmgr_pool_cfg cfg;
 	u32 *temp_pointers_table_ptr = NULL;
 	u32 idx = 0;
+	u32 low_addr, high_addr;
 	s32 ret = 0;
 	u64 user_array_ptr;
 	bool pool_enable;
@@ -506,69 +1179,63 @@ __bmgr_pool_configure(const struct pp_bmgr_pool_params *const pool_params,
 		__bmgr_db_lock();
 
 	/* Find next available slot in pools db */
-	if (*pool_id == PP_BM_INVALID_POOL_ID) {
-		BM_FOR_EACH_POOL(db, idx)
-		{
-			if (db->pools[idx].is_busy == 0) {
-				*pool_id = idx;
-				break;
-			}
-		}
-
-		/* If not found (Can be done also using num_pools) */
-		if (idx == db->cfg.max_pools) {
-			pr_err("bmgr_pool_configure: pools DB is full!\n");
-			ret = -EIO;
-			goto unlock;
-		}
-	}
-
-	/* Verify pool is valid */
-	if (*pool_id >= db->cfg.max_pools) {
-		pr_err("Pool %d id not valid\n", *pool_id);
-		ret = -EINVAL;
+	ret = alloc_pool(pool_id);
+	if (ret)
 		goto unlock;
-	}
-
-	/* Verify pool is not active */
-	if (db->pools[*pool_id].is_busy == 1) {
-		pr_err("Pool %d id active\n", *pool_id);
-		ret = -EINVAL;
-		goto unlock;
-	}
 
 	pr_debug("Configuring pool %d\n", *pool_id);
 	pool = &db->pools[*pool_id];
 
-	/* Mark pool as busy before sleepable memory allocations */
-	pool->is_busy = 1;
-
 	if (lock)
 		__bmgr_db_unlock();
+
+	/* if the base address is zero, allocate the pool memory */
+	if (!pool_params->base_addr_high && !pool_params->base_addr_low) {
+		pool->sz =
+			pool_params->num_buffers * pool_params->size_of_buffer;
+		pool->sz = PAGE_ALIGN(pool->sz);
+		pool->virt = pp_dma_alloc(pool->sz, GFP_ATOMIC, &pool->phys, true);
+
+		if (!pool->virt) {
+			pr_err("Could not allocate %u buffers of %u size\n",
+			       pool_params->num_buffers,
+			       pool_params->size_of_buffer);
+			ret = -ENOMEM;
+			goto free_memory;
+		}
+		pr_info("allocate pool buffers @ %#llx\n", (u64)pool->phys);
+		low_addr = (u32)pool->phys;
+#ifdef CONFIG_ARCH_DMA_ADDR_T_64BIT
+		high_addr = pool->phys >> BITS_PER_U32;
+#else
+		high_addr = 0;
+#endif
+	} else {
+		low_addr = pool_params->base_addr_low;
+		high_addr = pool_params->base_addr_high;
+		pool->phys = PP_BUILD_64BIT_WORD(low_addr, high_addr);
+	}
 
 	/* Allocate pool_param->pool_num_of_buff * POINTER_SIZE bytes array */
 	pool->internal_ptrs_sz = PAGE_ALIGN(sizeof(unsigned int) *
 					    pool_params->num_buffers);
 	pool->internal_ptrs_virt = pp_dma_alloc(pool->internal_ptrs_sz,
 						GFP_ATOMIC,
-						&pool->internal_ptrs_phys);
+						&pool->internal_ptrs_phys, true);
 
 	if (!pool->internal_ptrs_virt) {
 		pr_err("Could not allocate %u bytes for pool %u pointers\n",
 		       (u32)pool->internal_ptrs_sz, *pool_id);
 		/* Mark pool as not used since pool allocation failed */
-		pool->is_busy = 0;
 		ret = -ENOMEM;
-		goto pool_conf_done;
+		goto free_memory;
 	}
 
 	if (lock)
 		__bmgr_db_lock();
 
 	temp_pointers_table_ptr = (unsigned int *)pool->internal_ptrs_virt;
-
-	user_array_ptr = (pool_params->base_addr_low) |
-			 ((u64)pool_params->base_addr_high << 32);
+	user_array_ptr = (low_addr) | ((u64)high_addr << BITS_PER_U32);
 
 	for (idx = 0; idx < pool_params->num_buffers; idx++) {
 		*temp_pointers_table_ptr = user_array_ptr >> 6;
@@ -580,9 +1247,7 @@ __bmgr_pool_configure(const struct pp_bmgr_pool_params *const pool_params,
 	cfg.num_buffers = pool_params->num_buffers;
 	cfg.ptr_table_addr_low = (u32)pool->internal_ptrs_phys;
 	cfg.ptr_table_addr_high = (u32)((u64)pool->internal_ptrs_phys >> 32);
-	cfg.min_guaranteed_enable =
-		pool_params->flags & POOL_ENABLE_FOR_MIN_GRNT_POLICY_CALC;
-
+	cfg.min_guaranteed_enable = false;
 	ret = bm_pool_configure(*pool_id, &cfg);
 	if (unlikely(ret)) {
 		pr_err("bm_pool_configure %d failed\n", *pool_id);
@@ -593,14 +1258,12 @@ __bmgr_pool_configure(const struct pp_bmgr_pool_params *const pool_params,
 	ret = __bmgr_pool_enable(*pool_id, pool_enable);
 	if (unlikely(ret)) {
 		pr_err("__bmgr_pool_enable %d failed\n", *pool_id);
-		ret = -EINVAL;
 		goto free_memory;
 	}
 
 	/* Update pool's DB */
-	memcpy(&pool->pool_params, pool_params,
+	memcpy(&pool->params, pool_params,
 	       sizeof(struct pp_bmgr_pool_params));
-	db->num_pools++;
 
 	if (bm_ctrl_poll()) {
 		pr_err("bm_ctrl_poll failed\n");
@@ -611,17 +1274,25 @@ unlock:
 	if (lock)
 		__bmgr_db_unlock();
 
-pool_conf_done:
 	pr_debug("done (%d)\n", ret);
 	return ret;
 
 free_memory:
 	/* free pointers_table */
-	pp_dma_free(pool->internal_ptrs_sz,
-		    (void *)pool->internal_ptrs_virt,
-		    &pool->internal_ptrs_phys);
-	pool->is_busy = 0;
-	__bmgr_db_unlock();
+	if (pool->internal_ptrs_virt) {
+		pp_dma_free(pool->internal_ptrs_sz,
+			    (void *)pool->internal_ptrs_virt,
+			    &pool->internal_ptrs_phys, true);
+		pool->internal_ptrs_sz = 0;
+	}
+	if (pool->virt) {
+		pp_dma_free(pool->sz, pool->virt, &pool->phys, true);
+		pool->virt = 0;
+	}
+	free_pool(*pool_id);
+	if (lock)
+		__bmgr_db_unlock();
+
 	return ret;
 }
 
@@ -644,15 +1315,13 @@ s32 pp_bmgr_pool_pop_disable(u8 pool_id)
 		return -EPERM;
 
 	/* Verify pool if is valid */
-	if (pool_id >= db->cfg.max_pools) {
-		pr_err("Pool %d id not valid\n", pool_id);
+	if (!bmgr_is_pool_id_valid(pool_id))
 		return -EINVAL;
-	}
 
 	__bmgr_db_lock();
 
 	/* Verify pool is active */
-	if (db->pools[pool_id].is_busy == 0) {
+	if (!is_pool_busy(pool_id)) {
 		pr_err("Pool %d id not active\n", pool_id);
 		ret = -EINVAL;
 		goto unlock;
@@ -685,7 +1354,14 @@ unlock:
 }
 EXPORT_SYMBOL(pp_bmgr_pool_pop_disable);
 
-static s32 __bmgr_pool_remove(u8 pool_id, bool lock)
+/**
+ * @brief Removes a pool
+ * @param pool_id pool id to remove
+ * @param lock remove under db lock or not
+ * @param validate validate all resources are back in the pool
+ * @return s32 0 on success, error code otherwise
+ */
+static s32 __bmgr_pool_remove(u8 pool_id, bool lock, bool validate)
 {
 	struct pp_bmgr_pool_stats pool_stats;
 	struct bmgr_pool_db_entry *pool;
@@ -697,15 +1373,14 @@ static s32 __bmgr_pool_remove(u8 pool_id, bool lock)
 	pr_debug("Removing pool %d\n", pool_id);
 
 	/* Verify pool if is valid */
-	if (unlikely(pool_id >= db->cfg.max_pools)) {
-		pr_err("Pool id %d not valid\n", pool_id);
+	if (unlikely(!bmgr_is_pool_id_valid(pool_id)))
 		return -EINVAL;
-	}
+
 	if (lock)
 		__bmgr_db_lock();
 
 	/* Verify pool is active */
-	if (unlikely(db->pools[pool_id].is_busy == 0)) {
+	if (unlikely(!is_pool_busy(pool_id))) {
 		pr_err("Pool %d id not active\n", pool_id);
 		ret = -EINVAL;
 		goto unlock;
@@ -725,15 +1400,17 @@ static s32 __bmgr_pool_remove(u8 pool_id, bool lock)
 	}
 
 	/* Verify pool gained back its resources */
-	ret = pp_bmgr_pool_stats_get(&pool_stats, pool_id);
-	if (unlikely(ret)) {
-		pr_err("Pool %d get stats error\n", pool_id);
-		ret = -EINVAL;
-		goto unlock;
-	} else if (pool_stats.pool_allocated_ctr != 0) {
-		pr_err("Pool %d resources are still in use\n", pool_id);
-		ret = -EBUSY;
-		goto unlock;
+	if (validate) {
+		ret = pp_bmgr_pool_stats_get(&pool_stats, pool_id);
+		if (unlikely(ret)) {
+			pr_err("Pool %d get stats error\n", pool_id);
+			ret = -EINVAL;
+			goto unlock;
+		} else if (pool_stats.pool_allocated_ctr != 0) {
+			pr_err("Pool %d resources are still in use\n", pool_id);
+			ret = -EBUSY;
+			goto unlock;
+		}
 	}
 
 	/* Disable pool */
@@ -748,8 +1425,15 @@ static s32 __bmgr_pool_remove(u8 pool_id, bool lock)
 
 	/* free pointers_table */
 	pp_dma_free(pool->internal_ptrs_sz,
-		    (void *)pool->internal_ptrs_virt,
-		    &pool->internal_ptrs_phys);
+		    pool->internal_ptrs_virt,
+		    &pool->internal_ptrs_phys, true);
+
+	/* free the pool memory */
+	if (pool->virt) {
+		pr_info("free pool buffers @ %#llx\n", (u64)pool->phys);
+		pp_dma_free(pool->sz, pool->virt, &pool->phys, true);
+		pool->virt = 0;
+	}
 
 	/* Reset pool config */
 	cfg.min_guaranteed_enable = false;
@@ -766,8 +1450,7 @@ static s32 __bmgr_pool_remove(u8 pool_id, bool lock)
 	memset(&db->pools[pool_id], 0,
 	       sizeof(struct bmgr_pool_db_entry));
 	db->pools[pool_id].pool_id = pool_id;
-
-	db->num_pools--;
+	free_pool(pool_id);
 
 	if (bm_ctrl_poll()) {
 		pr_err("bm_ctrl_poll failed\n");
@@ -787,152 +1470,158 @@ s32 pp_bmgr_pool_remove(u8 pool_id)
 	if (unlikely(!__bmgr_is_ready()))
 		return -EPERM;
 
-	return __bmgr_pool_remove(pool_id, true);
+	return __bmgr_pool_remove(pool_id, true, true);
 }
 EXPORT_SYMBOL(pp_bmgr_pool_remove);
 
-static s32
-__bmgr_policy_configure(const struct pp_bmgr_policy_params *const plcy_params,
-			u16 *policy_id, bool lock)
+static s32 free_policy(u32 policy)
 {
-	struct bmgr_policy_cfg cfg;
-	struct group_pause_config pause_cfg;
-	u8 isolated_pools_in_policy = 0;
-	u8 group_id = 0;
-	s32 ret = 0;
-	u16 idx;
-	u8 pool_id;
+	clear_bit(policy, db->policies_bmap);
+	db->num_policies--;
 
-	/* Validity check */
-	ret = __bmgr_is_policy_params_valid(plcy_params);
-	if (unlikely(ret))
-		return ret;
+	return 0;
+}
+
+static bool is_policy_busy(u32 policy)
+{
+	return test_bit(policy, db->policies_bmap);
+}
+
+static s32 alloc_policy(u16 *policy)
+{
+	if (db->num_policies == db->cfg.max_policies) {
+		pr_err("No free policy available\n");
+		return -ENOENT;
+	}
+
+	if (*policy == PP_BM_INVALID_POLICY_ID)
+		*policy = find_first_zero_bit(db->policies_bmap,
+					      PP_BM_MAX_POLICIES);
+	if (!bmgr_is_policy_id_valid(*policy))
+		return -EINVAL;
+	if (is_policy_busy(*policy)) {
+		pr_err("policy %d id active\n", *policy);
+		return -EBUSY;
+	}
+
+	set_bit(*policy, db->policies_bmap);
+	db->num_policies++;
+
+	return 0;
+}
+
+static s32 bmgr_policy_configure(const struct pp_bmgr_policy_params *prms,
+				 u16 *policy_id, bool lock)
+{
+	struct bmgr_pool_db_entry *pool;
+	struct bmgr_policy_cfg cfg;
+	u8 group_id = PP_BM_INVALID_GROUP_ID;
+	u16 first_id = PP_BM_INVALID_POLICY_ID;
+	bool is_isolated = false;
+	s32 ret = 0;
 
 	if (lock)
 		__bmgr_db_lock();
 
-	/* Find next available slot in policy db */
-	if (*policy_id == PP_BM_INVALID_POLICY_ID) {
-		BM_FOR_EACH_POLICY(db, idx)
-		{
-			if (db->policies[idx].is_busy == 0) {
-				*policy_id = idx;
-				break;
-			}
-		}
-
-		/* If not found (Can be done also using num_policies) */
-		if (idx == db->cfg.max_policies) {
-			pr_err("No free policy!\n");
-			ret = -EIO;
-			goto unlock;
-		}
-	}
-
-	/* Verify policy id is valid */
-	if (unlikely(*policy_id >= db->cfg.max_policies)) {
-		pr_err("Invalid policy id %d\n", *policy_id);
-		ret = -EINVAL;
+	/* Validity check */
+	ret = bmgr_is_policy_params_valid(prms, &is_isolated);
+	if (unlikely(ret))
 		goto unlock;
-	}
 
-	/* Verify policy is not active in db */
-	if (unlikely(db->policies[*policy_id].is_busy == 1)) {
-		pr_err("policy %d is active\n", *policy_id);
-		ret = -EINVAL;
+	ret = alloc_policy(policy_id);
+	if (unlikely(ret))
 		goto unlock;
-	}
 
-	pr_debug("Configuring policy %d\n", *policy_id);
+	pr_debug("Configuring policy %d, group_id %u\n", *policy_id, group_id);
 
-	/* Verify all pools in policy are active */
-	for (idx = 0; idx < plcy_params->num_pools_in_policy; idx++) {
-		pool_id = plcy_params->pools_in_policy[idx].pool_id;
+	db->policies[*policy_id].is_isolated = is_isolated;
+	/* Groups logic:
+	 *   policies which use same set of pools will be associated to a group
+	 *   1st policy will not be associated to any group.
+	 *   2nd policy will create a group and both policies will be associated
+	 *   3rd policy and above will be associated to the group
+	 */
+	pool = &db->pools[prms->pools_in_policy[0].pool_id];
+	if (pool->policy_ref_cnt == 1) {
+		/* we add the second policy, create a group,
+		 * add the 1st policy and enable the pool's minimum guarantee
+		 */
+		ret = alloc_group(&group_id);
+		if (unlikely(ret))
+			goto free_policy;
 
-		/* Verify pool in policy is valid */
-		if (unlikely(pool_id >= db->cfg.max_pools)) {
-			pr_err("pool_id %d out of range %d\n",
-			       pool_id,
-			       db->cfg.max_pools);
-			ret = -EINVAL;
-			goto unlock;
-		}
+		ret = bm_pool_min_guarantee_set(pool->pool_id, true);
+		if (unlikely(ret))
+			goto free_policy;
 
-		/* Verify pool in policy is active */
-		if (unlikely(!db->pools[pool_id].is_busy)) {
-			pr_err("pool_id %d is not allocated\n",
-			       pool_id);
-			ret = -EINVAL;
-			goto unlock;
-		}
+		/* get the first policy id */
+		first_id =
+			find_first_bit(pool->policies_bmap, PP_BM_MAX_POLICIES);
 
-		/* Verify isolated pool is not used by any policy */
-		if (db->pools[pool_id].pool_params.flags &
-		    POOL_ISOLATED) {
-			if (db->pools[pool_id].policy_ref_cnt) {
-				pr_err("Isolated Pool %d has a policy\n",
-				       pool_id);
-				ret = -EINVAL;
-				goto unlock;
-			}
+		/* pause the policy before adding it to the group */
+		ret = policy_pause_validate(first_id);
+		if (unlikely(ret))
+			goto free_policy;
 
-			isolated_pools_in_policy++;
-		}
-	}
-
-	/* If there is an isolated pool, all pools should be isolated */
-	if (isolated_pools_in_policy) {
-		if (isolated_pools_in_policy !=
-		    plcy_params->num_pools_in_policy) {
-			pr_err("Policy %d has mix of isolated pools\n",
-			       *policy_id);
-			ret = -EINVAL;
-			goto unlock;
-		}
-
-		ret = __bmgr_allocate_group(&group_id);
+		/* add the first policy and all the pools to the group */
+		ret = add_policy_to_group(first_id, group_id);
 		if (unlikely(ret)) {
-			pr_err("__bmgr_allocate_group failed\n");
-			goto unlock;
+			pr_err("Fail to add policy %u to group %u\n",
+			       first_id, group_id);
+			goto free_policy;
 		}
-
-		db->policies[*policy_id].is_isolated = true;
-	} else {
-		group_id = BM_DEFAULT_GROUP_ID;
+		cfg.group_id = group_id;
+		cfg.max_allowed = db->policies[first_id].params.max_allowed;
+		cfg.min_guaranteed =
+			db->policies[first_id].params.min_guaranteed;
+		ret = bm_policy_configure(first_id, &cfg);
+		if (unlikely(ret)) {
+			pr_err("bm_policy(%d)_configure failed\n", first_id);
+			goto free_policy;
+		}
+	} else if (pool->policy_ref_cnt > 1) {
+		/* third policy and above, take the group id from
+		 * one of the existing policies
+		 */
+		first_id =
+			find_first_bit(pool->policies_bmap, PP_BM_MAX_POLICIES);
+		group_id = db->policies[first_id].group_id;
 	}
 
 	/* Pause group before policy config */
-	pause_cfg.pause = true;
-	pause_cfg.validate_resources = true;
-	ret = __group_pause(group_id, &pause_cfg);
+	ret = group_pause_validate(group_id);
 	if (unlikely(ret)) {
 		pr_err("Group %d pause failed\n", group_id);
 		goto group_resume;
 	}
 
+	/* Update Policy DB */
+	memcpy(&db->policies[*policy_id].params, prms,
+	       sizeof(*prms));
+
 	/* Add policy pools and update group */
-	ret = __add_pools_to_policy(*policy_id, group_id, plcy_params);
+	ret = add_pools_to_policy(*policy_id);
 	if (unlikely(ret)) {
-		pr_err("Policy %d pool set\n", *policy_id);
+		pr_err("Fail to add pools to policy %u\n", *policy_id);
+		goto group_resume;
+	}
+
+	/* add only the policy to the group, the pools were already added */
+	ret = add_policy_to_group(*policy_id, group_id);
+	if (unlikely(ret)) {
+		pr_err("Fail to add policy %u to group %u\n", *policy_id,
+		       group_id);
 		goto group_resume;
 	}
 
 	cfg.group_id = group_id;
-	cfg.max_allowed = plcy_params->max_allowed;
-	cfg.min_guaranteed = plcy_params->min_guaranteed;
+	cfg.max_allowed = prms->max_allowed;
+	cfg.min_guaranteed = prms->min_guaranteed;
 	ret = bm_policy_configure(*policy_id, &cfg);
 	if (unlikely(ret)) {
 		pr_err("bm_policy(%d)_configure failed\n", *policy_id);
 		goto group_resume;
 	}
-
-	/* Update Policy DB */
-	db->num_policies++;
-	db->policies[*policy_id].is_busy = 1;
-	db->policies[*policy_id].group_id = group_id;
-	memcpy(&db->policies[*policy_id].policy_params,
-	       plcy_params,
-	       sizeof(struct pp_bmgr_policy_params));
 
 	if (bm_ctrl_poll()) {
 		pr_err("bm_ctrl_poll failed\n");
@@ -941,12 +1630,11 @@ __bmgr_policy_configure(const struct pp_bmgr_policy_params *const plcy_params,
 
 group_resume:
 	/* Resume group */
-	pause_cfg.pause = false;
-	pause_cfg.validate_resources = false;
-	ret = __group_pause(group_id, &pause_cfg);
-	if (unlikely(ret))
-		pr_err("Group %d resume failed\n", group_id);
+	group_resume(group_id);
 
+free_policy:
+	if (ret)
+		free_policy(*policy_id);
 unlock:
 	if (lock)
 		__bmgr_db_unlock();
@@ -955,39 +1643,36 @@ unlock:
 	return ret;
 }
 
-s32 pp_bmgr_policy_configure(const struct pp_bmgr_policy_params *const plcy_params,
+s32 pp_bmgr_policy_configure(const struct pp_bmgr_policy_params *plcy_params,
 			     u16 *policy_id)
 {
 	if (unlikely(!__bmgr_is_ready()))
 		return -EPERM;
 
-	return __bmgr_policy_configure(plcy_params, policy_id, true);
+	return bmgr_policy_configure(plcy_params, policy_id, true);
 }
 EXPORT_SYMBOL(pp_bmgr_policy_configure);
 
-static s32 __bmgr_policy_remove(u16 policy_id, bool lock)
+static s32 bmgr_policy_remove(u16 policy_id, bool lock)
 {
-	struct bmgr_group_db_entry *group;
-	struct pp_bmgr_policy_params *plcy_params;
-	struct group_pause_config pause_cfg;
+	struct pp_bmgr_policy_params *prms;
+	struct bmgr_pool_db_entry *pool;
 	struct bmgr_policy_cfg cfg;
 	s32 ret = 0;
+	u16 last_id;
 	u8 group_id;
 
 	pr_debug("Removing policy %d\n", policy_id);
 
 	/* Verify policy id is valid */
-	if (unlikely(policy_id >= db->cfg.max_policies)) {
-		pr_err("Invalid policy id %d\n", policy_id);
-		ret = -EINVAL;
-		return ret;
-	}
+	if (unlikely(!bmgr_is_policy_id_valid(policy_id)))
+		return -EINVAL;
 
 	if (lock)
 		__bmgr_db_lock();
 
 	/* Verify policy is active in db */
-	if (unlikely(db->policies[policy_id].is_busy == 0)) {
+	if (unlikely(!is_policy_busy(policy_id))) {
 		pr_err("policy %d is not active\n", policy_id);
 		ret = -EINVAL;
 		goto unlock;
@@ -996,68 +1681,81 @@ static s32 __bmgr_policy_remove(u16 policy_id, bool lock)
 	group_id = db->policies[policy_id].group_id;
 
 	/* Pause group before policy config */
-	pause_cfg.pause = true;
-	pause_cfg.validate_resources = true;
-	ret = __group_pause(group_id, &pause_cfg);
-	if (unlikely(ret)) {
-		pr_err("Group %d pause failed\n", group_id);
+	ret = group_pause_validate(group_id);
+	if (unlikely(ret))
 		goto group_resume;
-	}
 
 	/* Fetch policy params from db */
-	plcy_params = &db->policies[policy_id].policy_params;
+	prms = &db->policies[policy_id].params;
 
-	/* Add policy pools and update group */
-	ret = __remove_pools_from_policy(policy_id, group_id, plcy_params);
-	if (unlikely(ret)) {
-		pr_err("Policy %d pool remove\n", policy_id);
+	ret = remove_policy_from_group(policy_id, group_id);
+	if (unlikely(ret))
 		goto group_resume;
-	}
 
-	/* Reset policy */
-	cfg.group_id = 0;
-	cfg.max_allowed = 0;
-	cfg.min_guaranteed = 0;
-	ret = bm_policy_configure(policy_id, &cfg);
+	ret = remove_pools_from_policy(policy_id);
+	if (unlikely(ret))
+		goto group_resume;
+
+	/* Reset policy hw registers */
+	ret = bm_policy_configure(policy_id, NULL);
 	if (unlikely(ret)) {
 		pr_err("bm_policy_configure %d failed\n", policy_id);
 		goto group_resume;
 	}
 
-	/* Handle Isolated Policy */
-	if (db->policies[policy_id].is_isolated) {
-		/* Group entry in db */
-		group = &db->groups[group_id];
-		group->is_busy = false;
+	/* if there is only 1 policy left who uses the pools,
+	 * remove the last policy from the group and delete the group
+	 */
+	pool = &db->pools[prms->pools_in_policy[0].pool_id];
+	if (pool->policy_ref_cnt == 1) {
+		/* get the last policy that uses that set of pools */
+		last_id =
+			find_first_bit(pool->policies_bmap, PP_BM_MAX_POLICIES);
+		/* add the first policy and all the pools to the group */
+		ret = remove_policy_from_group(last_id, group_id);
+		if (unlikely(ret))
+			goto group_resume;
 
-		if (group->available_buffers ||
-		    group->reserved_buffers ||
-		    !list_empty(&group->pools_head)) {
-			pr_err("Isolated group %d is not empty\n", group_id);
-			group->available_buffers = 0;
-			group->reserved_buffers = 0;
+		free_group(group_id);
+		group_id = PP_BM_INVALID_GROUP_ID;
+		cfg.group_id = db->policies[last_id].group_id;
+		cfg.max_allowed = db->policies[last_id].params.max_allowed;
+		cfg.min_guaranteed =
+			db->policies[last_id].params.min_guaranteed;
+		ret = bm_policy_configure(last_id, &cfg);
+		if (unlikely(ret)) {
+			pr_err("bm_policy(%d)_configure failed\n", last_id);
+			goto group_resume;
 		}
+
+		ret = bm_pool_min_guarantee_set(pool->pool_id, false);
+		if (unlikely(ret))
+			goto group_resume;
+
+		/* Resume all the pools in the policy, the group doesn't
+		 * exist any more so we need resume the policy
+		 */
+		ret = policy_resume(last_id);
+		if (unlikely(ret))
+			pr_err("policy %d resume failed\n", last_id);
 	}
 
 	/* Update Policy DB */
-	db->num_policies--;
-	memset(&db->policies[policy_id],
-	       0, sizeof(struct bmgr_policy_db_entry));
+	free_policy(policy_id);
+	memset(&db->policies[policy_id], 0,
+	       sizeof(struct bmgr_policy_db_entry));
 
 	if (bm_ctrl_poll()) {
 		pr_err("bm_ctrl_poll failed\n");
 		ret = -EBUSY;
+		goto unlock;
 	}
 
 group_resume:
-	/* Resume group */
-	pause_cfg.pause = false;
-	pause_cfg.validate_resources = false;
-	ret = __group_pause(group_id, &pause_cfg);
-	if (unlikely(ret)) {
+	ret = group_resume(group_id);
+	if (unlikely(ret))
 		pr_err("Group %d resume failed\n", group_id);
-		goto group_resume;
-	}
+
 unlock:
 	if (lock)
 		__bmgr_db_unlock();
@@ -1071,134 +1769,82 @@ s32 pp_bmgr_policy_remove(u16 policy_id)
 	if (unlikely(!__bmgr_is_ready()))
 		return -EPERM;
 
-	return __bmgr_policy_remove(policy_id, true);
+	return bmgr_policy_remove(policy_id, true);
 }
 EXPORT_SYMBOL(pp_bmgr_policy_remove);
 
 static void __bmgr_work_handler(struct work_struct *w)
 {
-	struct group_pause_config pause_cfg;
-	struct policy_reset_action *current_action;
-	struct delayed_work *dwork;
-	struct pp_bmgr_policy_params policy_params;
-	struct pp_bmgr_pool_params pool_params[PP_BM_MAX_POOLS_PER_PLCY];
-	u16 policy_reset_id;
-	u8 pools_in_policy;
-	u8 pool_idx;
-	u8 pool_id;
-	u8 group_id;
+	struct bmgr_policy_db_entry *policy;
+	struct policy_reset_action *act;
+	u32 pool_id, i, buff_idx, num_buffers;
+	u64 buff;
 	s32 ret;
 
-	/* Extract delayed work structure */
-	dwork = container_of(w,
-			     struct delayed_work,
-			     work);
-
 	/* Extract action structure */
-	current_action = container_of(dwork,
-				      struct policy_reset_action,
-				      work);
+	act = container_of(w, struct policy_reset_action, work.work);
+	policy = &db->policies[act->policy_id];
 
-	policy_reset_id = current_action->policy_reset_id;
-	pr_debug("Work queue active - Policy %d\n", policy_reset_id);
+	pr_debug("Reset policy %u WQ starts\n", act->policy_id);
 	__bmgr_db_lock();
 
-	/* Get policy */
-	pr_debug("Copy policy %d from db\n", policy_reset_id);
-	memcpy(&policy_params,
-	       &db->policies[policy_reset_id].policy_params,
-	       sizeof(struct pp_bmgr_policy_params));
-	pools_in_policy = policy_params.num_pools_in_policy;
-
-	/* Get pools */
-	for (pool_idx = 0; pool_idx < pools_in_policy; pool_idx++) {
-		pool_id = policy_params.pools_in_policy[pool_idx].pool_id;
-		pr_debug("Copy pool %d from db\n", pool_id);
-
-		memcpy(&pool_params[pool_idx],
-		       &db->pools[pool_id].pool_params,
-		       sizeof(struct pp_bmgr_pool_params));
-	}
-
-	/* Remove policy */
-	ret = __bmgr_policy_remove(policy_reset_id, false);
-	if (unlikely(ret)) {
-		pr_err("__bmgr_policy_remove %d failed\n", policy_reset_id);
-		goto unlock;
-	}
-
-	/* Re-Configure pools */
-	for (pool_idx = 0; pool_idx < pools_in_policy; pool_idx++) {
-		pool_id = policy_params.pools_in_policy[pool_idx].pool_id;
-
-		ret = __bmgr_pool_remove(pool_id, false);
-		if (unlikely(ret)) {
-			pr_err("__bmgr_pool_remove %d failed\n", pool_id);
+	/* pop all buffers from all the pools */
+	do {
+		ret = bm_pop_buffer(act->policy_id, NULL, &buff);
+		if (ret) {
+			pr_err("failed to pop buffer from policy %u, ret %d\n",
+			       act->policy_id, ret);
 			goto unlock;
 		}
+		if (buff)
+			pr_debug("pop buffer %#llx\n", buff);
+	} while (buff);
 
-		ret = __bmgr_pool_configure(&pool_params[pool_idx],
-					    &pool_id, false);
-		if (unlikely(ret)) {
-			pr_err("__bmgr_pool_configure %d failed\n", pool_id);
-			goto unlock;
+	/* push all buffers from all pools back into the policy */
+	for (i = 0; i < policy->params.num_pools_in_policy; i++) {
+		pool_id = policy->params.pools_in_policy[i].pool_id;
+		num_buffers = db->pools[pool_id].params.num_buffers;
+
+		for (buff_idx = 0; buff_idx < num_buffers; buff_idx++) {
+			buff = buff_index_to_ptr(pool_id, buff_idx);
+			ret = bm_push_buffer(act->policy_id, pool_id, buff);
+			if (!ret) {
+				pr_debug("push buffer %#llx\n", buff);
+				continue;
+			}
+
+			pr_err("failed to push buffer %#llx to policy %u pool %u, ret %d\n",
+			       buff, act->policy_id, pool_id, ret);
 		}
-
-		ret = __bmgr_pool_pop_enable(pool_id, false);
-		if (unlikely(ret)) {
-			pr_err("__bmgr_pool_pop_enable %d failed\n", pool_id);
-			goto unlock;
-		}
-	}
-
-	/* Add policy */
-	ret = __bmgr_policy_configure(&policy_params, &policy_reset_id, false);
-	if (unlikely(ret)) {
-		pr_err("__bmgr_policy_configure %d failed\n", policy_reset_id);
-		goto unlock;
-	}
-
-	group_id = db->policies[policy_reset_id].group_id;
-
-	/* Resume group */
-	pause_cfg.pause = false;
-	pause_cfg.validate_resources = false;
-	if (unlikely(__group_pause(group_id, &pause_cfg))) {
-		pr_err("Group %d resume failed\n", group_id);
-		goto unlock;
 	}
 
 unlock:
 	__bmgr_db_unlock();
-	if (current_action->cb)
-		(*current_action->cb)(ret);
+	if (act->cb)
+		(*act->cb)(ret);
 
-	kfree(current_action);
+	kfree(act);
 	pr_debug("done (%d)\n", ret);
 }
 
 s32 pp_bmgr_policy_reset(u16 policy_id, void (*cb)(s32 ret))
 {
-	s32 ret = 0;
-	u8 group_id;
-	struct group_pause_config pause_cfg;
 	struct policy_reset_action *action;
+	s32 ret = 0;
 
 	if (unlikely(!__bmgr_is_ready()))
 		return -EPERM;
 
 	/* Verify policy id is valid */
-	if (unlikely(policy_id >= db->cfg.max_policies)) {
-		pr_err("Invalid policy id %d\n", policy_id);
+	if (unlikely(!bmgr_is_policy_id_valid(policy_id)))
 		return -EINVAL;
-	}
 
 	pr_debug("Resetting policy %d\n", policy_id);
 
 	__bmgr_db_lock();
 
 	/* Verify policy is active in db */
-	if (unlikely(db->policies[policy_id].is_busy == 0)) {
+	if (unlikely(!is_policy_busy(policy_id))) {
 		pr_err("policy %d is not active\n", policy_id);
 		ret = -EINVAL;
 		goto unlock;
@@ -1211,28 +1857,17 @@ s32 pp_bmgr_policy_reset(u16 policy_id, void (*cb)(s32 ret))
 		goto unlock;
 	}
 
-	group_id = db->policies[policy_id].group_id;
-
-	/* Pause group before policy reset */
-	pause_cfg.pause = true;
-	pause_cfg.validate_resources = false;
-	ret = __group_pause(group_id, &pause_cfg);
-	if (unlikely(ret)) {
-		pr_err("Group %d pause failed\n", group_id);
-		goto group_resume;
-	}
-
 	action = kzalloc(sizeof(*action), GFP_ATOMIC);
 	if (!action) {
 		ret = -ENOMEM;
-		goto group_resume;
+		goto unlock;
 	}
 
 	__bmgr_db_unlock();
 
 	/* Trigger delayed work queue */
 	INIT_DELAYED_WORK(&action->work, __bmgr_work_handler);
-	action->policy_reset_id = policy_id;
+	action->policy_id = policy_id;
 	if (cb)
 		action->cb = cb;
 
@@ -1242,14 +1877,6 @@ s32 pp_bmgr_policy_reset(u16 policy_id, void (*cb)(s32 ret))
 
 	pr_debug("done (%d)\n", ret);
 	return ret;
-
-group_resume:
-	/* Pause group before policy reset */
-	pause_cfg.pause = false;
-	pause_cfg.validate_resources = false;
-	ret = __group_pause(group_id, &pause_cfg);
-	if (unlikely(ret))
-		pr_err("Group %d resume failed\n", group_id);
 
 unlock:
 	__bmgr_db_unlock();
@@ -1289,24 +1916,20 @@ s32 pp_bmgr_pool_conf_get(u8 pool_id,
 	}
 
 	/* Validity check */
-	if (unlikely(pool_id >= db->cfg.max_pools)) {
-		pr_err("pool_id %d out of range %d\n",
-		       pool_id,
-		       db->cfg.max_pools);
+	if (unlikely(!bmgr_is_pool_id_valid(pool_id)))
 		return -EINVAL;
-	}
 
 	__bmgr_db_lock();
 
 	/* Active check */
-	if (unlikely(!db->pools[pool_id].is_busy)) {
+	if (unlikely(!is_pool_busy(pool_id))) {
 		pr_debug("pool_id %d is not active\n", pool_id);
 		ret = -EINVAL;
 		goto unlock;
 	}
 
 	memcpy(pool_params,
-	       &db->pools[pool_id].pool_params,
+	       &db->pools[pool_id].params,
 	       sizeof(struct pp_bmgr_pool_params));
 
 unlock:
@@ -1328,15 +1951,11 @@ s32 pp_bmgr_pool_stats_get(struct pp_bmgr_pool_stats *const stats, u8 pool_id)
 	}
 
 	/* Validity check */
-	if (unlikely(pool_id >= db->cfg.max_pools)) {
-		pr_err("pool_id %d out of range %d\n",
-		       pool_id,
-		       db->cfg.max_pools);
+	if (unlikely(!bmgr_is_pool_id_valid(pool_id)))
 		return -EINVAL;
-	}
 
 	/* Active check */
-	if (unlikely(!db->pools[pool_id].is_busy)) {
+	if (unlikely(!is_pool_busy(pool_id))) {
 		pr_err("pool_id %d is not active\n", pool_id);
 		return -EINVAL;
 	}
@@ -1363,25 +1982,20 @@ s32 pp_bmgr_policy_conf_get(u16 policy_id,
 	}
 
 	/* Validity check */
-	if (unlikely(policy_id >= db->cfg.max_policies)) {
-		pr_err("policy_id %d out of range %d\n",
-		       policy_id,
-		       db->cfg.max_policies);
+	if (unlikely(!bmgr_is_policy_id_valid(policy_id)))
 		return -EINVAL;
-	}
 
 	__bmgr_db_lock();
 
 	/* Active check */
-	if (unlikely(!db->policies[policy_id].is_busy)) {
+	if (unlikely(!is_policy_busy(policy_id))) {
 		pr_debug("policy_id %d is not active\n", policy_id);
 		ret = -EINVAL;
 		goto unlock;
 	}
 
-	memcpy(policy_params,
-	       &db->policies[policy_id].policy_params,
-	       sizeof(struct pp_bmgr_policy_params));
+	memcpy(policy_params, &db->policies[policy_id].params,
+	       sizeof(*policy_params));
 
 unlock:
 	__bmgr_db_unlock();
@@ -1392,8 +2006,9 @@ EXPORT_SYMBOL(pp_bmgr_policy_conf_get);
 s32 pp_bmgr_policy_stats_get(struct pp_bmgr_policy_stats *const stats,
 			     u16 policy_id)
 {
-	u32 num_pools_in_policy;
+	struct pp_bmgr_policy_params *param;
 	s32 ret = 0;
+	u8 i;
 
 	if (unlikely(!__bmgr_is_ready()))
 		return -EPERM;
@@ -1404,38 +2019,35 @@ s32 pp_bmgr_policy_stats_get(struct pp_bmgr_policy_stats *const stats,
 	}
 
 	/* Validity check */
-	if (unlikely(policy_id >= db->cfg.max_policies)) {
-		pr_err("policy_id %d out of range %d\n", policy_id,
-		       db->cfg.max_policies);
+	if (unlikely(!bmgr_is_policy_id_valid(policy_id)))
 		return -EINVAL;
-	}
 
 	/* Active check */
-	if (unlikely(!db->policies[policy_id].is_busy)) {
+	if (unlikely(!is_policy_busy(policy_id))) {
 		pr_err("policy_id %d is not active\n", policy_id);
 		return -EINVAL;
 	}
 
+	memset(stats, 0, sizeof(*stats));
 	ret = bm_policy_stats_get(stats, policy_id);
 	if (unlikely(ret))
 		pr_err("bm_policy_stats_get %d failed\n", policy_id);
 
-	num_pools_in_policy =
-		db->policies[policy_id].policy_params.num_pools_in_policy;
+	/* read configuration from DB only */
+	param = &db->policies[policy_id].params;
+	stats->policy_max_allowed = param->max_allowed;
+	stats->policy_min_guaranteed = param->min_guaranteed;
+	stats->policy_grp_association = db->policies[policy_id].group_id;
 
-	stats->policy_pools[0] = (stats->policy_pools_mapping & 0xFF);
-	stats->policy_pools[1] =
-		(num_pools_in_policy >= 2) ?
-			(stats->policy_pools_mapping >> 8) & 0xFF :
-			-1;
-	stats->policy_pools[2] =
-		(num_pools_in_policy >= 3) ?
-			(stats->policy_pools_mapping >> 16) & 0xFF :
-			-1;
-	stats->policy_pools[3] =
-		(num_pools_in_policy >= 4) ?
-			(stats->policy_pools_mapping >> 24) & 0xFF :
-			-1;
+	for (i = 0; i < param->num_pools_in_policy; i++) {
+		set_bit(param->pools_in_policy[i].pool_id,
+			stats->pools_bmap);
+		stats->policy_max_allowed_per_pool[i] =
+			param->pools_in_policy[i].max_allowed;
+	}
+
+	if (db->policies[policy_id].group_id == PP_BM_INVALID_GROUP_ID)
+		stats->policy_grp_association = PP_BM_INVALID_GROUP_ID;
 
 	return ret;
 }
@@ -1471,11 +2083,68 @@ s32 pp_bmgr_stats_get(struct bmgr_stats *stats)
 	return 0;
 }
 
+s32 pp_bmgr_group_db_info_get(u8 grp_id, struct bmgr_group_db_entry *info)
+{
+	if (ptr_is_null(info))
+		return -EINVAL;
+
+	if (!bmgr_is_group_id_valid(grp_id)) {
+		pr_err("Invalid group id %u\n", grp_id);
+		return -EINVAL;
+	}
+
+	if (!is_group_busy(grp_id))
+		return -EINVAL;
+
+	memcpy(info, &db->groups[grp_id], sizeof(*info));
+
+	return 0;
+}
+
+void bmgr_pools_per_policy_set(u32 pools_per_policy)
+{
+	if (unlikely(!__bmgr_is_ready()))
+		return;
+
+	__bmgr_db_lock();
+	db->cfg.max_pools_in_policy = pools_per_policy;
+	__bmgr_db_unlock();
+}
+
+s32 bmgr_get_active_policies(ulong *bmap, size_t size)
+{
+	if (unlikely(!__bmgr_is_ready()))
+		return -EPERM;
+
+	if (size < PP_BM_MAX_POLICIES)
+		return -ENOSPC;
+
+	__bmgr_db_lock();
+	memcpy(bmap, db->policies_bmap, sizeof(db->policies_bmap));
+	__bmgr_db_unlock();
+
+	return 0;
+}
+
+s32 bmgr_get_active_pools(ulong *bmap, size_t size)
+{
+	if (unlikely(!__bmgr_is_ready()))
+		return -EPERM;
+
+	if (size < PP_BM_MAX_POOLS)
+		return -ENOSPC;
+
+	__bmgr_db_lock();
+	memcpy(bmap, db->pools_bmap, sizeof(db->pools_bmap));
+	__bmgr_db_unlock();
+
+	return 0;
+}
+
 s32 bmgr_config_set(const struct pp_bmgr_init_param *const cfg)
 {
 	s32 ret = 0;
 	u32 policy_id;
-	u8 group_id;
 	u8 pool_id;
 
 	if (unlikely(!__bmgr_is_ready()))
@@ -1489,27 +2158,25 @@ s32 bmgr_config_set(const struct pp_bmgr_init_param *const cfg)
 	pr_debug("Ext-config: pools(%d), groups(%d), policies(%d)\n",
 		 cfg->max_pools, cfg->max_groups, cfg->max_policies);
 
-	memcpy(&db->cfg, cfg, sizeof(struct pp_bmgr_init_param));
-
-	if (unlikely(db->cfg.max_pools > PP_BM_MAX_POOLS)) {
+	if (unlikely(cfg->max_pools > PP_BM_MAX_POOLS)) {
 		pr_err("Max pools %d exceeds maximum of %d\n",
-		       db->cfg.max_pools,
+		       cfg->max_pools,
 		       PP_BM_MAX_POOLS);
 		ret = -EINVAL;
 		goto reset_cfg_db;
 	}
 
-	if (unlikely(db->cfg.max_groups > BM_MAX_GROUPS)) {
+	if (unlikely(cfg->max_groups > BM_MAX_GROUPS)) {
 		pr_err("Max groups %d exceeds maximum of %d\n",
-		       db->cfg.max_groups,
+		       cfg->max_groups,
 		       BM_MAX_GROUPS);
 		ret = -EINVAL;
 		goto reset_cfg_db;
 	}
 
-	if (unlikely(db->cfg.max_policies > PP_BM_MAX_POLICIES)) {
+	if (unlikely(cfg->max_policies > PP_BM_MAX_POLICIES)) {
 		pr_err("Max groups %d exceeds maximum of %d\n",
-		       db->cfg.max_policies,
+		       cfg->max_policies,
 		       PP_BM_MAX_POLICIES);
 		ret = -EINVAL;
 		goto reset_cfg_db;
@@ -1517,6 +2184,7 @@ s32 bmgr_config_set(const struct pp_bmgr_init_param *const cfg)
 
 	__bmgr_db_lock();
 
+	memcpy(&db->cfg, cfg, sizeof(*cfg));
 	/* Init RAM */
 	BM_FOR_EACH_POLICY(db, policy_id)
 	{
@@ -1526,12 +2194,6 @@ s32 bmgr_config_set(const struct pp_bmgr_init_param *const cfg)
 			goto unlock;
 		}
 	}
-
-	BM_FOR_EACH_GROUP(db, group_id)
-	INIT_LIST_HEAD(&db->groups[group_id].pools_head);
-
-	/* Set default group 0 active */
-	db->groups[BM_DEFAULT_GROUP_ID].is_busy = 1;
 
 	BM_FOR_EACH_POOL(db, pool_id)
 	db->pools[pool_id].pool_id = pool_id;
@@ -1561,6 +2223,7 @@ s32 pp_bmgr_config_get(struct pp_bmgr_init_param *const cfg)
 	cfg->max_groups = db->cfg.max_groups;
 	cfg->max_policies = db->cfg.max_policies;
 	cfg->pool_pop_hw_en = db->cfg.pool_pop_hw_en;
+	cfg->max_pools_in_policy = db->cfg.max_pools_in_policy;
 
 	return 0;
 }
@@ -1572,16 +2235,11 @@ bool pp_bmgr_is_policy_active(u16 policy)
 		return -EPERM;
 
 	/* Verify policy id is valid */
-	if (unlikely(policy >= db->cfg.max_policies)) {
-		pr_err("Invalid policy id %d\n", policy);
+	if (unlikely(!bmgr_is_policy_id_valid(policy)))
 		return false;
-	}
 
 	/* Check if policy is active in db */
-	if (db->policies[policy].is_busy == 0)
-		return false;
-	else
-		return true;
+	return is_policy_busy(policy);
 }
 EXPORT_SYMBOL(pp_bmgr_is_policy_active);
 
@@ -1610,6 +2268,70 @@ unlock:
 }
 EXPORT_SYMBOL(pp_bmgr_set_total_active_pools);
 
+s32 pp_bmgr_push_buffer(u32 policy, u32 pool, u64 buff)
+{
+	s32 ret;
+
+	ret = bm_push_buffer(policy, pool, buff);
+	if (ret) {
+		atomic_inc(&db->stats.num_fail_push_req);
+		return ret;
+	}
+
+	atomic_inc(&db->stats.num_succ_push_req);
+	return 0;
+}
+EXPORT_SYMBOL(pp_bmgr_push_buffer);
+
+s32 pp_bmgr_pop_buffer(u32 policy, u32 *pool, u64 *buff)
+{
+	s32 ret;
+
+	if (ptr_is_null(buff)) {
+		pr_err("buff pointer is NULL. Unable to pop buffer.\n");
+		return -EINVAL;
+	}
+
+	if (ptr_is_null(pool)) {
+		pr_err("pool pointer is NULL. Unable to pop buffer.\n");
+		return -EINVAL;
+	}
+
+	ret = bm_pop_buffer(policy, pool, buff);
+	if ((ret) || (*buff == 0)) {
+		atomic_inc(&db->stats.num_fail_pop_req);
+		return -EINVAL;
+	}
+
+	atomic_inc(&db->stats.num_succ_pop_req);
+	return 0;
+}
+EXPORT_SYMBOL(pp_bmgr_pop_buffer);
+
+u32 bmgr_get_succ_pop_req(void)
+{
+	return atomic_read(&db->stats.num_succ_pop_req);
+}
+EXPORT_SYMBOL(bmgr_get_succ_pop_req);
+
+u32 bmgr_get_fail_pop_req(void)
+{
+	return atomic_read(&db->stats.num_fail_pop_req);
+}
+EXPORT_SYMBOL(bmgr_get_fail_pop_req);
+
+u32 bmgr_get_succ_push_req(void)
+{
+	return atomic_read(&db->stats.num_succ_push_req);
+}
+EXPORT_SYMBOL(bmgr_get_succ_push_req);
+
+u32 bmgr_get_fail_push_req(void)
+{
+	return atomic_read(&db->stats.num_fail_push_req);
+}
+EXPORT_SYMBOL(bmgr_get_fail_push_req);
+
 s32 pp_bmgr_init(const struct pp_bmgr_init_param *init_param)
 {
 	if (!init_param->valid)
@@ -1636,6 +2358,10 @@ s32 pp_bmgr_init(const struct pp_bmgr_init_param *init_param)
 		return -EINVAL;
 	}
 
+	atomic_set(&db->stats.num_fail_pop_req, 0);
+	atomic_set(&db->stats.num_succ_pop_req, 0);
+	atomic_set(&db->stats.num_fail_pop_req, 0);
+	atomic_set(&db->stats.num_succ_pop_req, 0);
 	return 0;
 }
 EXPORT_SYMBOL(pp_bmgr_init);

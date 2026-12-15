@@ -1,4 +1,5 @@
-#include "prx_common.dtsi"
+#include "prx_hgu.dtsi"
+#include <dt-bindings/input/input.h>
 
 / {
 	model = "AVM FRITZ!Box EMS v2";
@@ -6,7 +7,8 @@
 
 &qspi0 {
 	ltq-spinand@0 {
-		page-size = <4224>;
+		// Toshiba TC58CVG1S3HRAIG does not support QSPI writes
+		spi-tx-bus-width = <1>;
 	};
 };
 
@@ -41,30 +43,21 @@
 		pinctrl-0 = <&pinctrl_tdm &pinctrl_gpc0>;
 	};
 
-	bthelper {
-		compatible = "avm,bthelper";
-		interrupt-parent = <&gic>;
-		interrupts = <GIC_SHARED 200 IRQ_TYPE_EDGE_RISING>,
-			<GIC_SHARED 201 IRQ_TYPE_EDGE_RISING>;
+	relays {
+		compatible = "avm,relays", "avm,gpio-aggregator";
+
+		gpios = <&ssogpio 7 GPIO_ACTIVE_HIGH>,
+			<&ssogpio 6 GPIO_ACTIVE_HIGH>,
+			<&ssogpio 5 GPIO_ACTIVE_HIGH>;
+
+		gpio-line-names = "dut_power", "relay1", "relay2";
 	};
 
-	/* Linux hat keine Beschreibung für Relays; die Relays 1 und 2 haben
-	 * aber auch jeweils eine LED und das DuT enthält sogar mehrere LEDs.
-	 * Daher beschreiben wir hier die LEDs. */
-	leds {
-		compatible = "gpio-leds";
+	sfp: sfp {
+		compatible = "avm,sfp", "avm,gpio-aggregator";
 
-		dut_pwr {
-			gpios = <&ssogpio 7 GPIO_ACTIVE_HIGH>;
-		};
-
-		relay1 {
-			gpios = <&ssogpio 6 GPIO_ACTIVE_HIGH>;
-		};
-
-		relay2 {
-			gpios = <&ssogpio 5 GPIO_ACTIVE_HIGH>;
-		};
+		gpios = <&gpio0 8 GPIO_ACTIVE_HIGH>;
+		gpio-line-names = "mod_present";
 	};
 };
 
@@ -77,103 +70,73 @@
 	};
 };
 
-&cb0phy0 {
-	status = "okay";
-	intel,mode = <1>; /*0-pcie, 1-xpcs*/
+&gsw_ext {
+	avm,gsw_ext-phy-ports = <0x2f>;
+	avm,gsw_ext-reset-gpio = <&ssogpio 8 GPIO_ACTIVE_LOW>;
 };
 
-&eth {
-	status = "okay";
+&gsw_ext_mmdio {
+	avm,phy-reset-gpios = <&ssogpio 9 GPIO_ACTIVE_LOW>;
 
-	lan1: interface@1 {
-		status = "okay";
-		compatible = "lantiq,xrx500-pdi";
-		#address-cells = <1>;
-		#size-cells = <0>;
-		reg = <1>;
-		intel,dp-dev-port = <3>;
-		intel,dp-port-id = <3>;
-		mac = <&gsw_mac1>;
-		intel,lct-en = <0>;
-		intel,extra-subif = <0>;
-		avm,name = "switch0";
-		avm,macname = "macb";
-
-		ethernet@1 {
-			compatible = "lantiq,xrx500-pdi-port";
-			reg = <1>;
-			fixed-link {
-				speed = <2500>;
-				full-duplex;
-				pause;
-			};
-		};
+	gsw_phy2: ethernet-phy@2 {
+		reg = <0x2>;
+		compatible = "ethernet-phy-ieee802.3-c22";
 	};
 
-	wan: interface@5 {
-		status = "okay";
-		compatible = "lantiq,xrx500-pdi";
-		#address-cells = <1>;
-		#size-cells = <0>;
+	gsw_phy3: ethernet-phy@3 {
+		reg = <0x3>;
+		compatible = "ethernet-phy-ieee802.3-c22";
+	};
+
+	ar8033: ethernet-phy@5 {
+		reg = <0x5>;
+		compatible = "ethernet-phy-ieee802.3-c22";
+	};
+};
+
+&lan1 {
+	ethernet@2 {
+		compatible = "avm,xrx500-pdi-subif";
+		reg = <2>;
+		phy-mode = "rgmii";
+		phy-handle = <&gsw_phy2>;
+		avm,name = "eth3";
+		avm,macname = "maca";
+	};
+
+	ethernet@3 {
+		compatible = "avm,xrx500-pdi-subif";
+		reg = <3>;
+		phy-mode = "rgmii";
+		phy-handle = <&gsw_phy3>;
+		avm,name = "eth4";
+		avm,macname = "maca";
+	};
+
+	ethernet@5 {
+		compatible = "avm,xrx500-pdi-subif";
 		reg = <5>;
-		lantiq,wan = <1>;
-		intel,dp-dev-port = <2>;
-		intel,dp-port-id = <2>;
-		mac = <&gsw_mac0>;
-		intel,lct-en = <0>;
-		intel,extra-subif = <0>;
-		avm,name = "VANI0";
-		avm,macname = "macdsl";
-
-		ethernet@5 {
-			compatible = "lantiq,xrx500-pdi-port";
-			reg = <5>;
-			phy-mode = "rgmii";
-		};
+		phy-mode = "rgmii";
+		phy-handle = <&ar8033>;
+		avm,name = "eth5";
+		avm,macname = "maca";
 	};
 };
 
-/delete-node/ &vuni;
+&avm_netdev_map {
+	lan4 {
+		netdev = "eth3";
+	};
 
-&gsw_mac1 {
-	pinctrl-names = "default";
-	pinctrl-0 = <&pinctrl_mdio0>;
-};
+	lan5 {
+		netdev = "eth4";
+	};
 
-&pon_eth {
-	status = "disabled";
-};
-
-&pon_ptp0 {
-	status = "disabled";
-};
-
-&pon_ptp1 {
-	status = "disabled";
-};
-
-&ponmbox1 {
-	/delete-property/ pinctrl-names;
-	/delete-property/ pinctrl-0;
-
-	status = "okay";
-	resets = <&rcu0 0x10 28>;
-	reset-names = "ponip";
-};
-
-&wan_xpcs_phy {
-	status = "okay";
-};
-
-&wan_xpcs {
-	status = "okay";
-	xpcs-mode = <0>;
-};
-
-&lan_xpcs0 {
-	status = "okay";
-	xpcs-mode = <3>; /* <0> - 10G_KR_MODE, <1> - 10G_XAUI_MODE, <2> - 1G_XAUI_MODE, <3> - 2P5G_GMII_MODE */
-	xpcs-conn = <0>; /* <0> - SFP, <1> - PHY */
+/* // no support for lan6 in avm_net_event
+	lan6 {
+		netdev = "eth5";
+	};
+*/
 };
 
 &pcie1 {
@@ -188,54 +151,47 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&pinctrl_uart1>;
 
-		gpio_avm_led_power {
-			compatible = "avm,avm_gpio_led";
-		};
-		gpio_avm_led_wlan {
-			compatible = "avm,avm_gpio_led";
-		};
-		gpio_avm_led_fon {
-			compatible = "avm,avm_gpio_led";
-		};
-		gpio_avm_led_connect {
-			compatible = "avm,avm_gpio_led";
-		};
-		gpio_avm_led_info {
-			compatible = "avm,avm_gpio_led";
-		};
-		gpio_avm_led_info_red {
-			compatible = "avm,avm_gpio_led";
-		};
-		gpio_avm_button_wlan {
-			compatible = "avm,avm_gpio_generic";
-			gpio = <&gpio0 29 GPIO_ACTIVE_LOW>;
-			avm,input;
-		};
-		gpio_avm_button_dect {
-			compatible = "avm,avm_gpio_generic";
-			gpio = <&gpio0 6 GPIO_ACTIVE_LOW>;
-			avm,input;
-		};
-		gpio_avm_button_connect {
-			compatible = "avm,avm_gpio_generic";
-			gpio = <&gpio0 12 GPIO_ACTIVE_LOW>;
-			avm,input;
-		};
 		gpio_avm_piglet_noemif_prog {
 			compatible = "avm,avm_gpio_generic";
-			value-gpio = <&gpio0 28 GPIO_ACTIVE_HIGH>;
+			gpio = <&gpio0 28 GPIO_ACTIVE_HIGH>;
+			avm,output;
 		};
 		gpio_avm_piglet_noemif_clk {
 			compatible = "avm,avm_gpio_generic";
-			value-gpio = <&gpio0 12 GPIO_ACTIVE_HIGH>;
+			gpio = <&gpio0 12 GPIO_ACTIVE_HIGH>;
+			avm,output;
 		};
 		gpio_avm_piglet_noemif_data {
 			compatible = "avm,avm_gpio_generic";
-			value-gpio = <&gpio0 13 GPIO_ACTIVE_HIGH>;
+			gpio = <&gpio0 13 GPIO_ACTIVE_HIGH>;
+			avm,output;
 		};
 		gpio_avm_piglet_noemif_done {
 			compatible = "avm,avm_gpio_generic";
-			value-gpio = <&gpio0 21 GPIO_ACTIVE_HIGH>;
+			gpio = <&gpio0 21 GPIO_ACTIVE_HIGH>;
+			avm,output;
+		};
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+
+		button0 {
+			label = "gpio button 0";
+			linux,code = <KEY_NUMERIC_0>;
+			gpios = <&gpio0 29 GPIO_ACTIVE_LOW>;
+		};
+
+		button1 {
+			label = "gpio button 1";
+			linux,code = <KEY_NUMERIC_1>;
+			gpios = <&gpio0 23 GPIO_ACTIVE_LOW>;
+		};
+
+		button2 {
+			label = "gpio button 2";
+			linux,code = <KEY_NUMERIC_2>;
+			gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
 		};
 	};
 };
@@ -250,43 +206,37 @@
 };
 
 &ssoled {
-       status = "okay";
+	status = "okay";
 
-       led2 {
-	       label = "avm:red:info";
-	       led-gpio = <&ssogpio 10 GPIO_ACTIVE_LOW>;
-	       intel,led-pin = <10>;
-	       linux,default-trigger = "gpio_avm_led_info_red";
-       };
-       led3 {
-	       label = "avm:green:info";
-	       led-gpio = <&ssogpio 11 GPIO_ACTIVE_LOW>;
-	       intel,led-pin = <11>;
-	       linux,default-trigger = "gpio_avm_led_info";
-       };
-       led4 {
-	       label = "avm:green:power";
-	       led-gpio = <&ssogpio 12 GPIO_ACTIVE_LOW>;
-	       intel,led-pin = <12>;
-	       linux,default-trigger = "gpio_avm_led_power";
-       };
-       led5 {
-	       label = "avm:green:wlan";
-	       led-gpio = <&ssogpio 13 GPIO_ACTIVE_LOW>;
-	       intel,led-pin = <13>;
-	       linux,default-trigger = "gpio_avm_led_wlan";
-       };
-       led6 {
-	       label = "avm:green:fon";
-	       led-gpio = <&ssogpio 14 GPIO_ACTIVE_LOW>;
-	       intel,led-pin = <14>;
-	       linux,default-trigger = "gpio_avm_led_fon";
-       };
-       led7 {
-	       label = "avm:green:connect";
-	       led-gpio = <&ssogpio 15 GPIO_ACTIVE_LOW>;
-	       intel,led-pin = <15>;
-	       linux,default-trigger = "gpio_avm_led_connect";
+	led2 {
+		label = "avm:red:dual";
+		led-gpio = <&ssogpio 10 GPIO_ACTIVE_LOW>;
+		intel,led-pin = <10>;
+	};
+	led3 {
+		label = "avm:green:dual";
+		led-gpio = <&ssogpio 11 GPIO_ACTIVE_LOW>;
+		intel,led-pin = <11>;
+	};
+	led4 {
+		label = "avm:green:button0";
+		led-gpio = <&ssogpio 12 GPIO_ACTIVE_LOW>;
+		intel,led-pin = <12>;
+	};
+	led5 {
+		label = "avm:green:button2";
+		led-gpio = <&ssogpio 13 GPIO_ACTIVE_LOW>;
+		intel,led-pin = <13>;
+	};
+	led6 {
+		label = "avm:green:single";
+		led-gpio = <&ssogpio 14 GPIO_ACTIVE_LOW>;
+		intel,led-pin = <14>;
+	};
+	led7 {
+		label = "avm:green:button1";
+		led-gpio = <&ssogpio 15 GPIO_ACTIVE_LOW>;
+		intel,led-pin = <15>;
        };
 };
 
@@ -302,4 +252,8 @@
 		intel,groups = "sso_oe";
 		intel,output = <0>;
 	};
+};
+
+&dma1tx {
+	lantiq,dma-desc-fod = <1>;
 };

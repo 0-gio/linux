@@ -21,7 +21,7 @@
 #include <linux/of.h>
 #include <linux/of_irq.h>
 #include <linux/slab.h>
-#include <linux/delay.h>
+#include <linux/iopoll.h>
 
 #include "hdma.h"
 
@@ -410,8 +410,10 @@ static void dma_ctrl_reset(struct dma_ctrl *pctrl)
 
 	spin_lock_irqsave(&pctrl->ctrl_lock, flags);
 	ltq_dma_w32_mask(pctrl, 0, DMA_CTRL_RST, DMA_CTRL);
-	udelay(1000);
 	spin_unlock_irqrestore(&pctrl->ctrl_lock, flags);
+
+	/* delay 1ms to 2 ms */
+	usleep_range(1000, 2000);
 }
 
 /* DMA controller related configuration */
@@ -578,26 +580,32 @@ static int dma_ctrl_cfg(struct dma_ctrl *pctrl)
 {
 	int enable;
 
-	if ((pctrl->flags & DMA_FLCTL))
+	if (pctrl->flags & DMA_FLCTL)
 		enable = 1;
 	else
 		enable = 0;
 	dma_ctrl_chan_flow_ctl_cfg(pctrl, enable);
 
-	if ((pctrl->flags & DMA_DESC_IN_SRAM))
+	if (pctrl->flags & DMA_FTOD)
+		enable = 1;
+	else
+		enable = 0;
+	dma_ctrl_desc_fetch_on_demand_cfg(pctrl, enable);
+
+	if (pctrl->flags & DMA_DESC_IN_SRAM)
 		enable = 1;
 	else
 		enable = 0;
 	dma_ctrl_sram_desc_cfg(pctrl, enable);
 
 	dma_ctrl_arb_cfg(pctrl);
-	if ((pctrl->flags & DMA_DRB))
+	if (pctrl->flags & DMA_DRB)
 		enable = 1;
 	else
 		enable = 0;
 	dma_ctrl_desc_read_back_cfg(pctrl, enable);
 
-	if ((pctrl->flags & DMA_EN_BYTE_EN))
+	if (pctrl->flags & DMA_EN_BYTE_EN)
 		enable = 1;
 	else
 		enable = 0;
@@ -804,6 +812,7 @@ static void dma_chan_desc_cfg(struct dmax_chan *pch, dma_addr_t desc_base,
 			      int desc_num)
 {
 	struct dma_ctrl *pctrl = dma_chan_get_controller(pch);
+	size_t desc_size = 0;
 
 	if (desc_num == 0 || desc_num > DMA_MAX_DESC_NUM) {
 		dev_err(pctrl->dev,
@@ -819,11 +828,31 @@ static void dma_chan_desc_cfg(struct dmax_chan *pch, dma_addr_t desc_base,
 		return;
 	}
 
-	spin_lock(&pch->ch_lock);
+	if (dma_is_64bit(pctrl)) {
+		if (dma_chan_tx(pch))
+			desc_size = sizeof(struct dma_tx_desc);
+		else if (dma_chan_rx(pch))
+			desc_size = sizeof(struct dma_rx_desc);
+	} else {
+		if (dma_chan_tx(pch))
+			desc_size = sizeof(struct dma_tx_desc_2dw);
+		else if (dma_chan_rx(pch))
+			desc_size = sizeof(struct dma_rx_desc_2dw);
+	}
+
+	if (!desc_size) {
+		dev_err(pctrl->dev,
+			"%s channel config invalid\n",
+			pch->device_id);
+		return;
+	}
+
+	mutex_lock(&pch->ch_lock);
 	pch->flags |= DMA_HW_DESC;
 	pch->desc_len = desc_num;
+	pch->desc_base = ioremap(desc_base, desc_num * desc_size);
 	pch->desc_phys = desc_base;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	dma_chan_desc_hw_cfg(pch, desc_base, desc_num);
 }
 
@@ -1071,9 +1100,9 @@ int ltq_dma_chan_pkt_drop_cfg(u32 chan, int enable)
 	if (WARN_ON(!pch))
 		return -EINVAL;
 	dma_chan_pkt_drop_cfg(pch, enable);
-	spin_lock(&pch->ch_lock);
+	mutex_lock(&pch->ch_lock);
 	pch->pden = enable;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	return 0;
 }
 EXPORT_SYMBOL(ltq_dma_chan_pkt_drop_cfg);
@@ -1118,9 +1147,9 @@ int ltq_dma_chan_txwgt_cfg(u32 chan, int txwgt)
 	if (WARN_ON(!pch))
 		return -EINVAL;
 	dma_chan_txwgt_cfg(pch, txwgt);
-	spin_lock(&pch->ch_lock);
+	mutex_lock(&pch->ch_lock);
 	pch->txwgt = txwgt;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	return 0;
 }
 EXPORT_SYMBOL(ltq_dma_chan_txwgt_cfg);
@@ -1133,9 +1162,9 @@ int ltq_dma_chan_pktsize_cfg(u32 chan, size_t pktsize)
 		return -EINVAL;
 	if (pktsize > DMA_MAX_PKT_SIZE)
 		return -EINVAL;
-	spin_lock(&pch->ch_lock);
+	mutex_lock(&pch->ch_lock);
 	pch->pkt_size = pktsize;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	return 0;
 }
 EXPORT_SYMBOL(ltq_dma_chan_pktsize_cfg);
@@ -1182,10 +1211,10 @@ int ltq_dma_chan_polling_cfg(u32 chan, u32 nonarb_cnt, u32 arb_cnt)
 
 	dma_chan_polling_cfg(pch, nonarb_cnt, arb_cnt);
 
-	spin_lock(&pch->ch_lock);
+	mutex_lock(&pch->ch_lock);
 	pch->nonarb_cnt = nonarb_cnt;
 	pch->arb_cnt = arb_cnt;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	return 0;
 }
 EXPORT_SYMBOL(ltq_dma_chan_polling_cfg);
@@ -1225,9 +1254,9 @@ int ltq_dma_chan_hdrm_cfg(u32 chan, u32 hdr_len)
 
 	dma_chan_hdrm_cfg(pch, hdr_len);
 
-	spin_lock(&pch->ch_lock);
+	mutex_lock(&pch->ch_lock);
 	pch->hdrm_len = hdr_len;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	return 0;
 }
 EXPORT_SYMBOL(ltq_dma_chan_hdrm_cfg);
@@ -1264,9 +1293,9 @@ int ltq_dma_chan_byte_offset_cfg(u32 chan, u32 boff_len)
 
 	dma_chan_byte_offset_cfg(pch, boff_len);
 
-	spin_lock(&pch->ch_lock);
+	mutex_lock(&pch->ch_lock);
 	pch->boff_len = boff_len;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	return 0;
 }
 EXPORT_SYMBOL(ltq_dma_chan_byte_offset_cfg);
@@ -1311,9 +1340,9 @@ int ltq_dma_chan_int_coalesc_cfg(u32 chan, u32 coal_len, u32 timeout)
 
 	dma_chan_int_coalesc_cfg(pch, coal_len, timeout);
 
-	spin_lock(&pch->ch_lock);
+	mutex_lock(&pch->ch_lock);
 	pch->coal_len = coal_len;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	return 0;
 }
 EXPORT_SYMBOL(ltq_dma_chan_int_coalesc_cfg);
@@ -1350,9 +1379,9 @@ int ltq_dma_chan_sw_poll_cfg(u32 chan, int enable)
 
 	dma_chan_sw_poll_cfg(pch, enable);
 
-	spin_lock(&pch->ch_lock);
+	mutex_lock(&pch->ch_lock);
 	pch->sw_poll = enable;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	return 0;
 }
 EXPORT_SYMBOL(ltq_dma_chan_sw_poll_cfg);
@@ -1384,10 +1413,10 @@ int ltq_dma_chan_data_endian_cfg(u32 chan, u32 endian_type)
 
 	dma_chan_data_endian_cfg(pch, endian_type);
 
-	spin_lock(&pch->ch_lock);
+	mutex_lock(&pch->ch_lock);
 	pch->data_endian = endian_type;
 	pch->data_endian_en = true;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	return 0;
 }
 EXPORT_SYMBOL(ltq_dma_chan_data_endian_cfg);
@@ -1419,9 +1448,9 @@ int ltq_dma_chan_data_endian_disable(u32 chan)
 
 	dma_chan_data_endian_disable(pch);
 
-	spin_lock(&pch->ch_lock);
+	mutex_lock(&pch->ch_lock);
 	pch->data_endian_en = false;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	return 0;
 }
 EXPORT_SYMBOL(ltq_dma_chan_data_endian_disable);
@@ -1453,10 +1482,10 @@ int ltq_dma_chan_desc_endian_cfg(u32 chan, u32 endian_type)
 
 	dma_chan_desc_endian_cfg(pch, endian_type);
 
-	spin_lock(&pch->ch_lock);
+	mutex_lock(&pch->ch_lock);
 	pch->desc_endian = endian_type;
 	pch->desc_endian_en = true;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	return 0;
 }
 EXPORT_SYMBOL(ltq_dma_chan_desc_endian_cfg);
@@ -1488,9 +1517,9 @@ int ltq_dma_chan_desc_endian_disable(u32 chan)
 
 	dma_chan_desc_endian_disable(pch);
 
-	spin_lock(&pch->ch_lock);
+	mutex_lock(&pch->ch_lock);
 	pch->desc_endian_en = false;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	return 0;
 }
 EXPORT_SYMBOL(ltq_dma_chan_desc_endian_disable);
@@ -1594,7 +1623,7 @@ static int dma_chan_desc_alloc(struct dmax_chan *pch, u32 desc_num)
 
 	pch->desc_base = (u32)dmam_alloc_coherent(pctrl->dev,
 						  pch->desc_len * pctrl->desc_size,
-						  &pch->desc_phys, GFP_DMA | GFP_ATOMIC);
+						  &pch->desc_phys, GFP_DMA);
 	if (pch->desc_base == 0)
 		return -ENOMEM;
 	dev_dbg(pctrl->dev,
@@ -1607,7 +1636,7 @@ static int dma_chan_desc_alloc(struct dmax_chan *pch, u32 desc_num)
 
 	/* Save opt address pointer */
 	pch->opt = (void **)devm_kzalloc(pctrl->dev,
-					 pch->desc_len * sizeof(void *), GFP_ATOMIC);
+					 pch->desc_len * sizeof(void *), GFP_KERNEL);
 	if (!pch->opt)
 		return -ENOMEM;
 	return 0;
@@ -2054,9 +2083,9 @@ int ltq_dma_chan_buf_alloc_callback_cfg(u32 chan, buffer_alloc_t alloc)
 	if (WARN_ON(!alloc || !pch))
 		return -EINVAL;
 
-	spin_lock(&pch->ch_lock);
+	mutex_lock(&pch->ch_lock);
 	pch->alloc = alloc;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	return 0;
 }
 EXPORT_SYMBOL(ltq_dma_chan_buf_alloc_callback_cfg);
@@ -2068,9 +2097,9 @@ int ltq_dma_chan_buf_free_callback_cfg(u32 chan, buffer_free_t free)
 	if (WARN_ON(!free || !pch))
 		return -EINVAL;
 
-	spin_lock(&pch->ch_lock);
+	mutex_lock(&pch->ch_lock);
 	pch->free = free;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	return 0;
 }
 EXPORT_SYMBOL(ltq_dma_chan_buf_free_callback_cfg);
@@ -2090,10 +2119,10 @@ int ltq_dma_chan_irq_callback_cfg(u32 chan, irq_handler_t handler, void *data)
 			       pch->device_id, data);
 	if (ret)
 		return ret;
-	spin_lock(&pch->ch_lock);
+	mutex_lock(&pch->ch_lock);
 	pch->flags |= DEVICE_CTRL_CHAN;
 	pch->data = data;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	return 0;
 }
 EXPORT_SYMBOL(ltq_dma_chan_irq_callback_cfg);
@@ -2107,10 +2136,10 @@ int ltq_dma_chan_pseudo_irq_handler_callback_cfg(u32 chan,
 	if (WARN_ON(!handler || !pch))
 		return -EINVAL;
 
-	spin_lock(&pch->ch_lock);
+	mutex_lock(&pch->ch_lock);
 	pch->intr_handler = handler;
 	pch->priv = priv;
-	spin_unlock(&pch->ch_lock);
+	mutex_unlock(&pch->ch_lock);
 	return 0;
 }
 EXPORT_SYMBOL(ltq_dma_chan_pseudo_irq_handler_callback_cfg);
@@ -2213,8 +2242,12 @@ static int dma_chan_cfg(struct dmax_chan *pch)
 	}
 	pch->alloc = &common_buffer_alloc;
 	pch->free = &common_buffer_free;
-	spin_lock_init(&pch->ch_lock);
-	spin_lock_init(&pch->ch_req);
+	if (pctrl->ver > DMA_VER_22) {
+		dma_chan_polling_cfg(pch, pctrl->pollcnt, pctrl->pollcnt_arb);
+		pch->nonarb_cnt = pctrl->pollcnt;
+		pch->arb_cnt = pctrl->pollcnt_arb;
+	}
+	mutex_init(&pch->ch_lock);
 	spin_lock_init(&pch->irq_lock);
 	/* Some Kernel API can't be used anymore due to new EVA */
 	if (!dma_chan_desc_alloc_by_device(pch)) {
@@ -2234,7 +2267,6 @@ int ltq_request_dma(u32 chan, const char *device_id)
 	int pid = _DMA_PORT(chan);
 	int nid = _DMA_CHANNEL(chan);
 	struct dmax_chan *pch;
-	unsigned long sys_flag;
 
 	pr_debug("%s %s port %d chan %d\n", __func__,
 		 dma_get_name_by_cid(cid), pid, nid);
@@ -2243,9 +2275,9 @@ int ltq_request_dma(u32 chan, const char *device_id)
 		return -ENODEV;
 	if (!device_id)
 		pr_warn("%s no device id given\n", __func__);
-	spin_lock_irqsave(&pch->ch_req, sys_flag);
+	mutex_lock(&pch->ch_lock);
 	if (dma_chan_in_use(pch)) {
-		spin_unlock_irqrestore(&pch->ch_req, sys_flag);
+		mutex_unlock(&pch->ch_lock);
 		pr_err("%s chan %d in use\n", dma_get_name_by_cid(cid), nid);
 		return -EBUSY;
 	}
@@ -2253,7 +2285,7 @@ int ltq_request_dma(u32 chan, const char *device_id)
 	pch->flags |= CHAN_IN_USE;
 	pch->lnr = chan;
 
-	spin_unlock_irqrestore(&pch->ch_req, sys_flag);
+	mutex_unlock(&pch->ch_lock);
 	pr_debug("%s chan %d is allocated for %s\n",
 		 dma_get_name_by_cid(cid), nid, device_id);
 	pch->device_id = device_id;
@@ -2264,14 +2296,13 @@ EXPORT_SYMBOL(ltq_request_dma);
 int ltq_free_dma(u32 chan)
 {
 	struct dmax_chan *pch = dma_chan_l2p(chan);
-	unsigned long sys_flag;
 
 	if (WARN_ON(!pch))
 		return -EINVAL;
-	spin_lock_irqsave(&pch->ch_req, sys_flag);
+	mutex_lock(&pch->ch_lock);
 	pch->flags &= ~CHAN_IN_USE;
 	pch->lnr = 0;
-	spin_unlock_irqrestore(&pch->ch_req, sys_flag);
+	mutex_unlock(&pch->ch_lock);
 	pch->device_id = NULL;
 	return 0;
 }
@@ -2294,14 +2325,14 @@ static void dma_p2p_cfg(struct dmax_chan *rch, struct dmax_chan *tch)
 	 */
 	if (WARN_ON(rch->desc_len == 0))
 		return;
-	spin_lock(&tch->ch_lock);
+	mutex_lock(&tch->ch_lock);
 	tch->desc_len = rch->desc_len;
 	tch->desc_base = rch->desc_base;
 	tch->desc_phys = rch->desc_phys;
 	tch->pkt_size = rch->pkt_size;
 	tch->p2pcpy = 1;
 	tch->global_buffer_len = tch->pkt_size;
-	spin_unlock(&tch->ch_lock);
+	mutex_unlock(&tch->ch_lock);
 	dma_chan_desc_hw_cfg(tch, tch->desc_phys, tch->desc_len);
 	dma_chan_p2p_cfg(tch, 1);
 	dma_chan_global_buf_len_cfg(tch, tch->global_buffer_len);
@@ -2987,7 +3018,7 @@ static irqreturn_t dma_chan_interrupt(int irq, void *dev_id)
 static int dma_ctrl_init(struct dma_ctrl *pctrl)
 {
 	u32 i, j;
-	int enable, ret;
+	int ret;
 	struct dma_port *pport = NULL;
 	struct dmax_chan *pch = NULL;
 
@@ -3022,12 +3053,6 @@ static int dma_ctrl_init(struct dma_ctrl *pctrl)
 			}
 		}
 	}
-
-	if ((pctrl->flags & DMA_FTOD))
-		enable = 1;
-	else
-		enable = 0;
-	dma_ctrl_desc_fetch_on_demand_cfg(pctrl, enable);
 
 	return 0;
 }
@@ -3314,7 +3339,7 @@ static int dma_tx_desc_show(struct seq_file *s, struct dmax_chan *pch)
 		return -ENODEV;
 	if (pch->desc_len == 0)
 		return -ENODEV;
-	if (dma_chan_is_hw_desc(pch))
+	if (pch->desc_base == NULL)
 		return -ENODEV;
 	seq_printf(s, "channel %d %s Tx descriptor list:\n",
 		   pch->nr, pctrl->name);
@@ -3433,7 +3458,7 @@ static int dma_rx_desc_show(struct seq_file *s, struct dmax_chan *pch)
 		return -ENODEV;
 	if (pch->desc_len == 0)
 		return -ENODEV;
-	if (dma_chan_is_hw_desc(pch))
+	if (pch->desc_base == NULL)
 		return -ENODEV;
 
 	seq_printf(s, "channel %d %s Rx descriptor list:\n",
@@ -4202,6 +4227,11 @@ static int dma_cfg_init(struct dma_ctrl *pctrl)
 	else
 		pctrl->pollcnt = DMA_GLOBAL_POLLING_DEFAULT_INTERVAL;
 
+	if (!of_property_read_u32(node, "avm,dma-polling-arb-cnt", &prop))
+		pctrl->pollcnt_arb = prop;
+	else
+		pctrl->pollcnt_arb = pctrl->pollcnt;
+
 	if (!of_property_read_u32(node, "lantiq,dma-lab-cnt", &prop))
 		pctrl->labcnt = prop;
 	else
@@ -4425,4 +4455,4 @@ static int __init ltq_dma_init(void)
 {
 	return platform_driver_register(&ltq_dma_driver);
 }
-postcore_initcall(ltq_dma_init);
+arch_initcall(ltq_dma_init);

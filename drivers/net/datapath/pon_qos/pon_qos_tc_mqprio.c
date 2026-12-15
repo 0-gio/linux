@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /******************************************************************************
  *
+ * Copyright (c) 2021 MaxLinear, Inc.
  * Copyright (c) 2020 Intel Corporation
  *
  *****************************************************************************/
@@ -12,6 +13,7 @@
 #include <net/sch_generic.h>
 #include <net/datapath_api.h>
 #include <net/datapath_api_qos.h>
+#include <linux/version.h>
 #include "pon_qos_tc_qos.h"
 
 /* create qdisc tree */
@@ -36,7 +38,7 @@ static int pon_qos_sched_update(struct net_device *dev,
 	ret = pon_qos_fill_port_data(sch);
 	if (ret < 0) {
 		netdev_err(dev, "failed getting port hw config %d\n", ret);
-		return -1;
+		return ret;
 	}
 
 	/* add to radix tree here */
@@ -44,7 +46,7 @@ static int pon_qos_sched_update(struct net_device *dev,
 	if (ret) {
 		netdev_err(dev, "qdisc insertion to radix tree failed: %d\n",
 			   ret);
-		return -1;
+		return ret;
 	}
 
 	return pon_qos_add_sched(sch, 0);
@@ -60,7 +62,7 @@ static int pon_qos_queues_update(struct net_device *dev,
 	int ret, i;
 
 	if (!sch->use_cnt || handle != sch->handle)
-		return -1;
+		return -EINVAL;
 
 	if (bands == sch->prio.bands)
 		/* TODO: nothing to do? */
@@ -68,7 +70,7 @@ static int pon_qos_queues_update(struct net_device *dev,
 
 	if (bands < sch->prio.bands) {
 		/* TODO delete queue here */
-		return -1;
+		return -EINVAL;
 	}
 
 	sch->prio.bands = bands;
@@ -76,9 +78,15 @@ static int pon_qos_queues_update(struct net_device *dev,
 	       sizeof(sch->prio.priomap));
 
 	for (i = 0; i < bands; i++) {
-		ret = pon_qos_queue_add(sch, PON_QOS_QDISC_PRIO, priomap[i], i);
+		ret = pon_qos_queue_add(sch, PON_QOS_QDISC_PRIO, i, i);
 		if (ret < 0)
 			netdev_err(dev, "queue add failed\n");
+	}
+
+	for (i = 0; i < TC_PRIO_MAX; i++) {
+		ret = pon_qos_lut_entry_add(sch, priomap[i], i);
+		if (ret < 0)
+			netdev_err(dev, "lut entry add failed\n");
 	}
 
 	return 0;
@@ -99,7 +107,7 @@ static int pon_qos_tc_mqprio_replace(struct net_device *dev,
 		port = pon_qos_port_alloc(dev);
 		if (!port) {
 			netdev_err(dev, "tc-mqprio port alloc failed\n");
-			return -1;
+			return -ENOMEM;
 		}
 		newp = true;
 	}
@@ -134,7 +142,7 @@ err_free_qdisc:
 err_free_port:
 	if (newp)
 		pon_qos_port_delete(port);
-	return -1;
+	return ret;
 }
 
 static int pon_qos_tc_mqprio_destroy(struct net_device *dev,
@@ -146,12 +154,12 @@ static int pon_qos_tc_mqprio_destroy(struct net_device *dev,
 
 	port = pon_qos_port_get(dev);
 	if (!port)
-		return -1;
+		return -ENODEV;
 
 	sch = &port->root_qdisc;
 
 	if (handle != sch->handle)
-		return -1;
+		return -EINVAL;
 
 	pon_qos_qdisc_tree_del(port, sch);
 
@@ -160,12 +168,18 @@ static int pon_qos_tc_mqprio_destroy(struct net_device *dev,
 
 int pon_qos_tc_mqprio_offload(struct net_device *dev,
 			      u32 handle,
-			      struct tc_to_netdev *tc,
+			      void *type_data,
 			      int port_id,
 			      int deq_idx)
 {
 	int err = 0;
-	struct tc_mqprio_qopt *opt = tc->mqprio;
+#if (KERNEL_VERSION(4, 14, 0) > LINUX_VERSION_CODE)
+	struct tc_mqprio_qopt *opt =
+		((struct tc_to_netdev *)type_data)->mqprio;
+#else
+	struct tc_mqprio_qopt *opt =
+		&(((struct tc_mqprio_qopt_offload *)type_data)->qopt);
+#endif
 
 	ASSERT_RTNL();
 	netdev_dbg(dev, "MQPRIO: offload starting\n");
@@ -179,16 +193,15 @@ int pon_qos_tc_mqprio_offload(struct net_device *dev,
 						port_id, deq_idx);
 		if (err < 0) {
 			netdev_err(dev, "tc-mqprio replace failed\n");
-			return -EINVAL;
+			return err;
 		}
 	} else {
 		err = pon_qos_tc_mqprio_destroy(dev, handle, opt);
 		if (err < 0) {
 			netdev_err(dev, "tc-mqprio destroy failed\n");
-			return -EINVAL;
+			return err;
 		}
 	}
 
 	return 0;
 }
-EXPORT_SYMBOL(pon_qos_tc_mqprio_offload);

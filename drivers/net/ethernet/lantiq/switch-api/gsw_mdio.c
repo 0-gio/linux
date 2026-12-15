@@ -7,6 +7,8 @@
  */
 
 #include <gsw_init.h>
+#include <linux/of_gpio.h>
+#include <linux/gpio.h>
 
 /**
   * gsw_mmd_read - Convenience function for reading a register
@@ -130,7 +132,7 @@ int gsw_mdio_write(struct mii_bus *bus, int phyadr, int phyreg,
 
 int gsw_mdio_alloc(struct platform_device *pdev)
 {
-	int err = 0;
+	int i, err = 0;
 	struct device_node *mdio;
 	struct core_ops *ops = platform_get_drvdata(pdev);
 	ethsw_api_dev_t *pdata = container_of(ops, ethsw_api_dev_t, ops);
@@ -138,7 +140,7 @@ int gsw_mdio_alloc(struct platform_device *pdev)
 
 	mdio = of_get_child_by_name(pdev->dev.of_node, "gsw_mdio");
 	if (!mdio) {
-		dev_err(&pdev->dev, "GSWIP %d: gsw_mdio node not found\n",
+		dev_dbg(&pdev->dev, "GSWIP %d: gsw_mdio node not found\n",
 			pdev->dev.parent->id);
 		return -ENOLINK;
 	}
@@ -148,6 +150,18 @@ int gsw_mdio_alloc(struct platform_device *pdev)
 		dev_dbg(pdata->dev, "GSWIP %d: Unable to allocate mdio bus\n",
 			pdev->dev.parent->id);
 		return -ENOMEM;
+	}
+
+	for (i = 0; i < of_gpio_named_count(mdio, "avm,phy-reset-gpios"); i++) {
+		enum of_gpio_flags gpio_flags;
+		int gpio = of_get_named_gpio_flags(mdio, "avm,phy-reset-gpios", i, &gpio_flags);
+
+		if (gpio_request(gpio, "phy-reset") >= 0) {
+			gpio_direction_output(gpio, !(gpio_flags & OF_GPIO_ACTIVE_LOW));
+			usleep_range(10000, 20000);
+			gpio_set_value_cansleep(gpio, !!(gpio_flags & OF_GPIO_ACTIVE_LOW));
+			usleep_range(10000, 20000);
+		}
 	}
 
 	new_bus->name = "gswitch_mdio";
@@ -165,6 +179,9 @@ int gsw_mdio_alloc(struct platform_device *pdev)
 	if (err != 0) {
 		dev_err(pdata->dev, "%s: Cannot register as MDIO bus\n",
 			new_bus->name);
+		for (i = 0; i < of_gpio_named_count(mdio, "avm,phy-reset-gpios"); i++)
+			gpio_free(of_get_named_gpio_flags(mdio, "avm,phy-reset-gpios", i, NULL));
+
 		mdiobus_free(new_bus);
 		return err;
 	}
