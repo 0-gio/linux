@@ -1,9 +1,22 @@
-// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
-
 /dts-v1/;
-
-#include "ipq5018.dtsi"
-#include "ipq5018-avm-common.dtsi"
+/*
+ * Copyright (c) 2017, The Linux Foundation. All rights reserved.
+ *
+ * Permission to use, copy, modify, and/or distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+#include "qcom-ipq5018.dtsi"
+#include "qcom-ipq5018-avm-common.dtsi"
+#include "../../../../include/linux/avm_hw_config_def.h"
 
 / {
 	model = "AVM FRITZ! Smart Home Gateway 1";
@@ -16,11 +29,11 @@
 	MP_256;
 	/delete-property/ MP_512;
 
-	avm-portinfo {
-		p1 {
-			ifname = "eth0";
-			case_label = "LAN1";
-			description = "scomphy_1G_m7";
+	avm_netdev_map {
+		compatible = "avm,port_netdev";
+
+		lan1 {
+			netdev = "eth0";
 		};
 	};
 
@@ -39,28 +52,8 @@
 	};
 
 	chosen {
-		bootargs-prepend = " swiotlb=1 slub_debug=- ";
+		bootargs-append = " swiotlb=1";
 		stdout-path = "serial0";
-	};
-
-	dect_gpio: dect-gpio {
-		compatible = "avm,gpio-aggregator";
-		gpios = <&tlmm 15 GPIO_ACTIVE_HIGH>,
-		<&tlmm 12 GPIO_ACTIVE_HIGH>;
-		gpio-line-names = "DECT_RST", "DECT_RD";
-	};
-
-	/* measure clock and fs from tdm-interface (piglet, pcmlink) */
-	tdmclkfs_gpio: tdmclkfs-gpio {
-		compatible = "avm,gpio-aggregator";
-		gpios = <&tlmm 25 GPIO_ACTIVE_HIGH>,
-		<&tlmm 24 GPIO_ACTIVE_HIGH>;
-		gpio-line-names = "TDM_FS", "TDM_CLK";
-	};
-
-	avm-module-mem {
-		compatible = "avm,module-mem";
-		whitelist = "pcmlink", "avm_dect", "capi_codec", "isdn_fbox_fon5";
 	};
 
 	reserved-memory {
@@ -104,7 +97,11 @@
 			status = "ok";
 		};
 
-
+		nand: qpic-nand@79b0000 {
+			pinctrl-0 = <&qspi_nand_pins>;
+			pinctrl-names = "default";
+			status = "ok";
+		};
 
 		mdio0: mdio@88000 {
 			#address-cells = <1>;
@@ -134,6 +131,10 @@
 					};
 				};
 			};
+		};
+
+		qcom_q6v5_wcss@CD00000 {
+			memory-region = <&q6_region>, <&q6_etr_region>;
 		};
 
 		nss-common {
@@ -177,22 +178,6 @@
 		qcom,test@0 {
 			status = "ok";
 		};
-
-		lpass: lpass@0xA000000 {
-			status = "ok";
-		};
-
-		audio_mclk {
-			status = "ok";
-		};
-
-		pcm_avm: pcm_avm@0xA3C0000 {
-			status = "ok";
-		};
-
-		pcm_lb: pcm_lb@0 {
-			status = "ok";
-		};
 	};
 };
 
@@ -226,6 +211,46 @@
 			drive-strength = <8>;
 		};
 	};
+
+	qspi_nand_pins: qspi_nand_pins {
+		qspi_clock {
+				pins = "gpio9";
+				function = "qspi_clk";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		qspi_cs {
+				pins = "gpio8";
+				function = "qspi_cs";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		qspi_data_0 {
+				pins = "gpio7";
+				function = "qspi0";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		qspi_data_1 {
+				pins = "gpio6";
+				function = "qspi1";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		qspi_data_2 {
+				pins = "gpio5";
+				function = "qspi2";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		qspi_data_3 {
+				pins = "gpio4";
+				function = "qspi3";
+				drive-strength = <8>;
+				bias-disable;
+			};
+	};
+
 };
 
 &pcie_x1 {
@@ -261,8 +286,8 @@
 };
 
 &pcie_x1_rp {
-	#address-cells = <5>;
-	#size-cells = <0>;
+    #address-cells = <5>;
+    #size-cells = <0>;
 	mhi_0: qcom,mhi@0 {
 		reg = <0 0 0 0 0 >;
 	};
@@ -276,7 +301,6 @@
 	status = "ok";
 };
 
-/*
 &qgic_msi_0 {
 	status = "ok";
 };
@@ -284,10 +308,9 @@
 &qgic_msi_1 {
 	status = "ok";
 };
-*/
 
-&q6v5_wcss {
-	memory-region = <&q6_region>, <&q6_etr_region>;
+&qcom_q6v5_wcss {
+	qcom,nosecure;
 	/* IPQ5018 */
 	q6v5_wcss_userpd1 {
 		m3_firmware = "IPQ5018/m3_fw.mdt";
@@ -309,11 +332,11 @@
 		qca,auto-restart;
 		qca,int_radio;
 	};
+
 };
 
 &wifi0 {
 	/* IPQ5018 */
-	mem-region = <&q6_region>;
 	qcom,tgt-mem-mode = <2>;
 	qcom,board_id = <0x10>;
 	qcom,bdf-addr = <0x4ba00000 0x4ba00000 0x4ba00000 0x0 0x0>;

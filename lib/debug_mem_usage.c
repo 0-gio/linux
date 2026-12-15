@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2020, The Linux Foundation. All rights reserved.
- * Copyright (c) 2021 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -106,27 +105,6 @@ void debug_object_trace_init(void *addr, void **stack, size_t size)
 		trace_obj->size = size;
 	}
 
-	raw_spin_unlock_irqrestore(&db->lock, flags);
-}
-
-void debug_object_trace_update(void *addr, void **stack)
-{
-
-	struct debug_bucket *db;
-	unsigned long flags;
-	struct debug_obj_trace *trace_obj;
-
-	db = get_bucket((unsigned long) addr);
-
-	raw_spin_lock_irqsave(&db->lock, flags);
-
-	trace_obj = lookup_object_with_trace(addr, db);
-	if (!trace_obj)
-		goto out_unlock;
-
-	memcpy(trace_obj->stack, stack, 9 * sizeof(void *));
-
-out_unlock:
 	raw_spin_unlock_irqrestore(&db->lock, flags);
 }
 

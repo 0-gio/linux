@@ -1,9 +1,22 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Squashfs - a compressed read only filesystem for Linux
  *
  * Copyright (c) 2002, 2003, 2004, 2005, 2006, 2007, 2008
  * Phillip Lougher <phillip@squashfs.org.uk>
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2,
+ * or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
  *
  * export.c
  */
@@ -50,16 +63,16 @@ static long long squashfs_inode_lookup(struct super_block *sb, int ino_num)
 	if (ino_num == 0 || (ino_num - 1) >= msblk->inodes)
 		return -EINVAL;
 
-	start = le64_to_cpu(msblk->inode_lookup_table[blk]);
+	start = squash_le64_to_cpu(msblk->inode_lookup_table[blk]);
 
 	err = squashfs_read_metadata(sb, &ino, &start, &offset, sizeof(ino));
 	if (err < 0)
 		return err;
 
 	TRACE("squashfs_inode_lookup, inode = 0x%llx\n",
-		(u64) le64_to_cpu(ino));
+		(u64) squash_le64_to_cpu(ino));
 
-	return le64_to_cpu(ino);
+	return squash_le64_to_cpu(ino);
 }
 
 
@@ -149,8 +162,8 @@ __le64 *squashfs_read_inode_lookup_table(struct super_block *sb,
 	 * again the difference should be SQUASHFS_METADATA_SIZE or less
 	 */
 	for (n = 0; n < (indexes - 1); n++) {
-		start = le64_to_cpu(table[n]);
-		end = le64_to_cpu(table[n + 1]);
+		start = squash_le64_to_cpu(table[n]);
+		end = squash_le64_to_cpu(table[n + 1]);
 
 		if (start >= end
 		    || (end - start) >
@@ -160,7 +173,7 @@ __le64 *squashfs_read_inode_lookup_table(struct super_block *sb,
 		}
 	}
 
-	start = le64_to_cpu(table[indexes - 1]);
+	start = squash_le64_to_cpu(table[indexes - 1]);
 	if (start >= lookup_table_start ||
 	    (lookup_table_start - start) >
 	    (SQUASHFS_METADATA_SIZE + SQUASHFS_BLOCK_OFFSET)) {
@@ -173,7 +186,6 @@ __le64 *squashfs_read_inode_lookup_table(struct super_block *sb,
 
 
 const struct export_operations squashfs_export_ops = {
-	.encode_fh = generic_encode_ino32_fh,
 	.fh_to_dentry = squashfs_fh_to_dentry,
 	.fh_to_parent = squashfs_fh_to_parent,
 	.get_parent = squashfs_get_parent

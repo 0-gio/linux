@@ -1,10 +1,18 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Qualcomm Peripheral Image Loader helpers
  *
  * Copyright (C) 2016 Linaro Ltd
  * Copyright (C) 2015 Sony Mobile Communications Inc
  * Copyright (c) 2012-2013, The Linux Foundation. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
  */
 
 #include <linux/firmware.h>
@@ -200,40 +208,11 @@ void qcom_unregister_ssr_notifier(struct notifier_block *nb)
 }
 EXPORT_SYMBOL_GPL(qcom_unregister_ssr_notifier);
 
-static void ssr_notify_unprepare(struct rproc_subdev *subdev)
+static void ssr_notify_stop(struct rproc_subdev *subdev, bool crashed)
 {
 	struct qcom_rproc_ssr *ssr = to_ssr_subdev(subdev);
 
 	blocking_notifier_call_chain(&ssr_notifiers, 0, (void *)ssr->name);
-}
-
-char **qcom_get_ssr_subdev_name(struct device *dev, int *num_subdev)
-{
-	int tmp = 0;
-	char **subdev_name;
-	struct qcom_rproc_ssr *ssr;
-	struct rproc_subdev *subdev;
-	struct rproc *rproc = rproc_get_by_child(dev);
-
-	if (!rproc) {
-		pr_info("rproc null\n");
-		return NULL;
-	}
-
-	list_for_each_entry(subdev, &rproc->subdevs, node)
-		(*num_subdev)++;
-
-	subdev_name = kcalloc(*num_subdev, sizeof(char *), GFP_KERNEL);
-	if (!subdev_name) {
-		pr_info("subdev name alloc failed\n");
-		return NULL;
-	}
-
-	list_for_each_entry(subdev, &rproc->subdevs, node) {
-		ssr = to_ssr_subdev(subdev);
-		subdev_name[tmp++] = (char *)ssr->name;
-	}
-	return subdev_name;
 }
 
 /**
@@ -249,7 +228,7 @@ void qcom_add_ssr_subdev(struct rproc *rproc, struct qcom_rproc_ssr *ssr,
 			 const char *ssr_name)
 {
 	ssr->name = ssr_name;
-	ssr->subdev.unprepare = ssr_notify_unprepare;
+	ssr->subdev.stop = ssr_notify_stop;
 
 	rproc_add_subdev(rproc, &ssr->subdev);
 }
@@ -265,29 +244,6 @@ void qcom_remove_ssr_subdev(struct rproc *rproc, struct qcom_rproc_ssr *ssr)
 	rproc_remove_subdev(rproc, &ssr->subdev);
 }
 EXPORT_SYMBOL_GPL(qcom_remove_ssr_subdev);
-
-/**
- * qcom_get_pd_asid() - get the pd asid number from DT node
- * @node:	device tree node
- */
-u8 qcom_get_pd_asid(struct device_node *node)
-{
-	char *str;
-	u8 pd_asid = 0;
-
-	if (!node)
-		goto ret_asid;
-
-	str = strstr(node->name, "pd");
-	if (!str)
-		goto ret_asid;
-
-	str += strlen("pd");
-	kstrtou8(str, 10, &pd_asid);
-ret_asid:
-	return pd_asid;
-}
-EXPORT_SYMBOL(qcom_get_pd_asid);
 
 MODULE_DESCRIPTION("Qualcomm Remoteproc helper driver");
 MODULE_LICENSE("GPL v2");

@@ -1,6 +1,14 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Remote Processor Framework
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
  */
 
 #include <linux/remoteproc.h>
@@ -15,7 +23,7 @@ static ssize_t firmware_show(struct device *dev, struct device_attribute *attr,
 {
 	struct rproc *rproc = to_rproc(dev);
 
-	return sprintf(buf, "%s\n", rproc->firmware);
+	return snprintf(buf, PAGE_SIZE, "%s\n", rproc->firmware);
 }
 
 /* Change firmware name via sysfs */
@@ -82,7 +90,7 @@ static ssize_t state_show(struct device *dev, struct device_attribute *attr,
 	unsigned int state;
 
 	state = rproc->state > RPROC_LAST ? RPROC_LAST : rproc->state;
-	return sprintf(buf, "%s\n", rproc_state_string[state]);
+	return snprintf(buf, PAGE_SIZE, "%s\n", rproc_state_string[state]);
 }
 
 /* Change remote processor state via sysfs */
@@ -113,20 +121,9 @@ static ssize_t state_store(struct device *dev,
 }
 static DEVICE_ATTR_RW(state);
 
-/* Expose the name of the remote processor via sysfs */
-static ssize_t name_show(struct device *dev, struct device_attribute *attr,
-			 char *buf)
-{
-	struct rproc *rproc = to_rproc(dev);
-
-	return sprintf(buf, "%s\n", rproc->name);
-}
-static DEVICE_ATTR_RO(name);
-
 static struct attribute *rproc_attrs[] = {
 	&dev_attr_firmware.attr,
 	&dev_attr_state.attr,
-	&dev_attr_name.attr,
 	NULL
 };
 

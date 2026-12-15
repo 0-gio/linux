@@ -1,9 +1,0 @@
-// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
-
-/dts-v1/;
-
-#include "Fritz_Box_HW291_HW300.dtsi"
-
-/ {
-	model = "FRITZ!Box 4690";
-};
