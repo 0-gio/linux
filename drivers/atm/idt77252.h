@@ -1,8 +1,4 @@
 /******************************************************************* 
- * ident "$Id: idt77252.h,v 1.1.1.1 2003/06/23 22:18:24 jharrell Exp $"
- *
- * $Author: jharrell $
- * $Date: 2003/06/23 22:18:24 $
  *
  * Copyright (c) 2000 ATecoM GmbH 
  *
@@ -36,7 +32,8 @@
 
 #include <linux/ptrace.h>
 #include <linux/skbuff.h>
-
+#include <linux/workqueue.h>
+#include <linux/mutex.h>
 
 /*****************************************************************************/
 /*                                                                           */
@@ -176,10 +173,8 @@ struct scq_info
 };
 
 struct rx_pool {
-	struct sk_buff		*first;
-	struct sk_buff		**last;
+	struct sk_buff_head	queue;
 	unsigned int		len;
-	unsigned int		count;
 };
 
 struct aal1 {
@@ -274,7 +269,7 @@ struct rsq_info {
 	struct rsq_entry	*next;
 	struct rsq_entry	*last;
 	dma_addr_t		paddr;
-} rsq_info;
+};
 
 
 /*****************************************************************************/
@@ -354,17 +349,17 @@ struct idt77252_dev
 	struct pci_dev		*pcidev;	/* PCI handle (desriptor) */
 	struct atm_dev		*atmdev;	/* ATM device desriptor */
 
-	unsigned long		membase;	/* SAR's memory base address */
+	void __iomem		*membase;	/* SAR's memory base address */
 	unsigned long		srambase;	/* SAR's sram  base address */
-	unsigned long		fbq[4];		/* FBQ fill addresses */
+	void __iomem		*fbq[4];	/* FBQ fill addresses */
 
-	struct semaphore	mutex;
+	struct mutex		mutex;
 	spinlock_t		cmd_lock;	/* for r/w utility/sram */
 
 	unsigned long		softstat;
 	unsigned long		flags;		/* see blow */
 
-	struct tq_struct	tqueue;
+	struct work_struct	tqueue;
 
 	unsigned long		tct_base;	/* TCT base address in SRAM */
         unsigned long		rct_base;	/* RCT base address in SRAM */

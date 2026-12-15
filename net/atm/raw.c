@@ -4,8 +4,8 @@
 
 
 #include <linux/module.h>
-#include <linux/sched.h>
 #include <linux/atmdev.h>
+#include <linux/capability.h>
 #include <linux/kernel.h>
 #include <linux/skbuff.h>
 #include <linux/mm.h>
@@ -13,90 +13,30 @@
 #include "common.h"
 #include "protocols.h"
 
-
-#if 0
-#define DPRINTK(format,args...) printk(KERN_DEBUG format,##args)
-#else
-#define DPRINTK(format,args...)
-#endif
-
-
 /*
  * SKB == NULL indicates that the link is being closed
  */
 
-void atm_push_raw(struct atm_vcc *vcc,struct sk_buff *skb)
+static void atm_push_raw(struct atm_vcc *vcc,struct sk_buff *skb)
 {
-	struct tpacket_hdr *h;
 	if (skb) {
-#ifndef CONFIG_PACKET_MMAP
-		skb_queue_tail(&vcc->recvq,skb);
-		wake_up(&vcc->sleep);
-#else
-	   if (vcc->iovec == 0) {
-		  skb_queue_tail(&vcc->recvq,skb);
-		  wake_up(&vcc->sleep);
-	   } else {
-	      unsigned long status = TP_STATUS_LOSING|TP_STATUS_USER;
-	      unsigned short off = TPACKET_ALIGN(TPACKET_HDRLEN) + 16;
-	      unsigned snaplen = skb->len;
-		  
-	      spin_lock(&vcc->recvq.lock);
-	      h = vcc->iovec[vcc->head];
-	      if (h->tp_status) {
-	         spin_unlock(&vcc->recvq.lock);
-	         atomic_inc(&vcc->stats->rx_drop);
-		     goto ring_is_full;
-		  }
-	      vcc->head = vcc->head != vcc->iovmax ? vcc->head+1 : 0;
-	      spin_unlock(&vcc->recvq.lock);
+		struct sock *sk = sk_atm(vcc);
 
-	      if (off + snaplen > vcc->frame_size) {
-		     snaplen = vcc->frame_size - off;
-		     if ((int)snaplen < 0)
-			    snaplen = 0;
-	      }
-
-	      memcpy((u8*)h + off, skb->data, snaplen);
-
-	      h->tp_len = skb->len;
-	      h->tp_snaplen = snaplen;
-	      h->tp_mac = off;
-	      h->tp_net = off;
-	      h->tp_sec = skb->stamp.tv_sec;
-	      h->tp_usec = skb->stamp.tv_usec;
-
-		  h->tp_status = status;
-		  mb();
-
-		  {
-			  struct page *p_start, *p_end;
-			  u8 *h_end = (u8 *)h + off + snaplen - 1;
-
-			  p_start = virt_to_page(h);
-			  p_end = virt_to_page(h_end);
-			  while (p_start <= p_end) {
-				  flush_dcache_page(p_start);
-				  p_start++;
-			  }
-		  }
-		  wake_up(&vcc->sleep);
-
-ring_is_full:
-	      atm_return(vcc,skb->truesize);
-	      dev_kfree_skb_any(skb);
-	   }
-#endif
+		skb_queue_tail(&sk->sk_receive_queue, skb);
+		sk->sk_data_ready(sk, skb->len);
 	}
 }
 
 
 static void atm_pop_raw(struct atm_vcc *vcc,struct sk_buff *skb)
 {
-	DPRINTK("APopR (%d) %d -= %d\n",vcc->vci,vcc->tx_inuse,skb->truesize);
-	atomic_sub(skb->truesize+ATM_PDU_OVHD,&vcc->tx_inuse);
+	struct sock *sk = sk_atm(vcc);
+
+	pr_debug("APopR (%d) %d -= %d\n", vcc->vci,
+		sk_wmem_alloc_get(sk), skb->truesize);
+	atomic_sub(skb->truesize, &sk->sk_wmem_alloc);
 	dev_kfree_skb_any(skb);
-	wake_up(&vcc->sleep);
+	sk->sk_write_space(sk);
 }
 
 
@@ -107,12 +47,12 @@ static int atm_send_aal0(struct atm_vcc *vcc,struct sk_buff *skb)
 	 * still work
 	 */
 	if (!capable(CAP_NET_ADMIN) &&
-            (((u32 *) skb->data)[0] & (ATM_HDR_VPI_MASK | ATM_HDR_VCI_MASK)) !=
-            ((vcc->vpi << ATM_HDR_VPI_SHIFT) | (vcc->vci << ATM_HDR_VCI_SHIFT)))
+	    (((u32 *) skb->data)[0] & (ATM_HDR_VPI_MASK | ATM_HDR_VCI_MASK)) !=
+	    ((vcc->vpi << ATM_HDR_VPI_SHIFT) | (vcc->vci << ATM_HDR_VCI_SHIFT)))
 	    {
 		kfree_skb(skb);
 		return -EADDRNOTAVAIL;
-        }
+	}
 	return vcc->dev->ops->send(vcc,skb);
 }
 

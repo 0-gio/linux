@@ -5,85 +5,108 @@
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
  *
- *	$Id: br.c,v 1.1.1.1 2003/06/23 22:18:44 jharrell Exp $
- *
  *	This program is free software; you can redistribute it and/or
  *	modify it under the terms of the GNU General Public License
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
 
-#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
-#include <linux/miscdevice.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/init.h>
-#include <linux/if_bridge.h>
-#include <asm/uaccess.h>
+#include <linux/llc.h>
+#include <net/llc.h>
+#include <net/stp.h>
+
 #include "br_private.h"
 
-#if defined(CONFIG_ATM_LANE) || defined(CONFIG_ATM_LANE_MODULE)
-#include "../atm/lec.h"
-#endif
+int (*br_should_route_hook)(struct sk_buff *skb);
 
-void br_dec_use_count()
-{
-	MOD_DEC_USE_COUNT;
-}
+static const struct stp_proto br_stp_proto = {
+	.rcv	= br_stp_rcv,
+};
 
-void br_inc_use_count()
-{
-	MOD_INC_USE_COUNT;
-}
+static struct pernet_operations br_net_ops = {
+	.exit	= br_net_exit,
+};
 
 static int __init br_init(void)
 {
-    extern int wb_init (void);
-	printk(KERN_INFO "NET4: Ethernet Bridge 008 for NET4.0\n");
+	int err;
 
+	err = stp_proto_register(&br_stp_proto);
+	if (err < 0) {
+		printk(KERN_ERR "bridge: can't register sap for STP\n");
+		return err;
+	}
+
+	err = br_fdb_init();
+	if (err)
+		goto err_out;
+
+	err = register_pernet_subsys(&br_net_ops);
+	if (err)
+		goto err_out1;
+
+	err = br_netfilter_init();
+	if (err)
+		goto err_out2;
+
+	err = register_netdevice_notifier(&br_device_notifier);
+	if (err)
+		goto err_out3;
+
+	err = br_netlink_init();
+	if (err)
+		goto err_out4;
+
+	brioctl_set(br_ioctl_deviceless_stub);
 	br_handle_frame_hook = br_handle_frame;
-#ifdef CONFIG_INET
-	br_ioctl_hook = br_ioctl_deviceless_stub;
-#endif
+
 #if defined(CONFIG_ATM_LANE) || defined(CONFIG_ATM_LANE_MODULE)
-	br_fdb_get_hook = br_fdb_get;
-	br_fdb_put_hook = br_fdb_put;
+	br_fdb_test_addr_hook = br_fdb_test_addr;
 #endif
-	register_netdevice_notifier(&br_device_notifier);
 
-    wb_init();
 	return 0;
-}
-
-static void __br_clear_frame_hook(void)
-{
-	br_handle_frame_hook = NULL;
-}
-
-static void __br_clear_ioctl_hook(void)
-{
-#ifdef CONFIG_INET
-	br_ioctl_hook = NULL;
-#endif	
+err_out4:
+	unregister_netdevice_notifier(&br_device_notifier);
+err_out3:
+	br_netfilter_fini();
+err_out2:
+	unregister_pernet_subsys(&br_net_ops);
+err_out1:
+	br_fdb_fini();
+err_out:
+	stp_proto_unregister(&br_stp_proto);
+	return err;
 }
 
 static void __exit br_deinit(void)
 {
-    extern void wb_deinit(void);
-    wb_deinit();
+	stp_proto_unregister(&br_stp_proto);
+
+	br_netlink_fini();
 	unregister_netdevice_notifier(&br_device_notifier);
-	br_call_ioctl_atomic(__br_clear_ioctl_hook);
-	net_call_rx_atomic(__br_clear_frame_hook);
+	brioctl_set(NULL);
+
+	unregister_pernet_subsys(&br_net_ops);
+
+	rcu_barrier(); /* Wait for completion of call_rcu()'s */
+
+	br_netfilter_fini();
 #if defined(CONFIG_ATM_LANE) || defined(CONFIG_ATM_LANE_MODULE)
-	br_fdb_get_hook = NULL;
-	br_fdb_put_hook = NULL;
+	br_fdb_test_addr_hook = NULL;
 #endif
+
+	br_handle_frame_hook = NULL;
+	br_fdb_fini();
 }
 
-EXPORT_NO_SYMBOLS;
+EXPORT_SYMBOL(br_should_route_hook);
 
 module_init(br_init)
 module_exit(br_deinit)
-/*--- MODULE_LICENSE("GPL"); ---*/
+MODULE_LICENSE("GPL");
+MODULE_VERSION(BR_VERSION);

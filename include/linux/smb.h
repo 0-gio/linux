@@ -10,6 +10,10 @@
 #define _LINUX_SMB_H
 
 #include <linux/types.h>
+#include <linux/magic.h>
+#ifdef __KERNEL__
+#include <linux/time.h>
+#endif
 
 enum smb_protocol { 
 	SMB_PROTOCOL_NONE, 
@@ -76,7 +80,6 @@ struct smb_nls_codepage {
  * Contains all relevant data on a SMB networked file.
  */
 struct smb_fattr {
-
 	__u16 attr;
 
 	unsigned long	f_ino;
@@ -84,13 +87,13 @@ struct smb_fattr {
 	nlink_t		f_nlink;
 	uid_t		f_uid;
 	gid_t		f_gid;
-	kdev_t		f_rdev;
-	off_t		f_size;
-	time_t		f_atime;
-	time_t		f_mtime;
-	time_t		f_ctime;
-	unsigned long	f_blksize;
+	dev_t		f_rdev;
+	loff_t		f_size;
+	struct timespec	f_atime;
+	struct timespec f_mtime;
+	struct timespec f_ctime;
 	unsigned long	f_blocks;
+	int		f_unix;
 };
 
 enum smb_conn_state {
@@ -100,8 +103,6 @@ enum smb_conn_state {
 	CONN_RETRIED,		/* Tried a reconnection, but was refused */
 	CONN_RETRYING		/* Currently trying to reconnect */
 };
-
-#define SMB_SUPER_MAGIC               0x517B
 
 #define SMB_HEADER_LEN   37     /* includes everything up to, but not
                                  * including smb_bcc */

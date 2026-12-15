@@ -2,11 +2,6 @@
 # Makefile for the linux squashfs routines.
 #
 
-O_TARGET := squashfs.o
-EXTRA_CFLAGS += -I../inflate_fs
-
-obj-y  := inode.o
-
-obj-m := $(O_TARGET)
-
-include $(TOPDIR)/Rules.make
+obj-$(CONFIG_SQUASHFS) += squashfs.o
+squashfs-y += block.o cache.o dir.o export.o file.o fragment.o id.o inode.o
+squashfs-y += namei.o super.o symlink.o

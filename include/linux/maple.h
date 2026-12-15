@@ -1,131 +1,105 @@
-#ifndef __MAPLE_H
-#define __MAPLE_H
-/*
- *	$Id: maple.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *	MAPLE Bus device drivers
- *
- * 	Register definitions are taken from Marcus Comstedt's
- * 	Dreamcast software (See http://mc.pp.se/dc/).
- *	Copyright (C) 2000 Marcus Comstedt 
- */
+#ifndef __LINUX_MAPLE_H
+#define __LINUX_MAPLE_H
 
-#include <linux/config.h>
-#include <linux/list.h>
-#include <linux/wait.h>
+#include <linux/device.h>
+#include <mach/maple.h>
 
-
-/* Maple Bus registers */
-
-#define MAPLE_BASE	0xa05f6c00
-#define MAPLE_DMAADDR	(MAPLE_BASE+0x04)
-#define MAPLE_RESET2	(MAPLE_BASE+0x10)
-#define MAPLE_ENABLE	(MAPLE_BASE+0x14)
-#define MAPLE_STATE	(MAPLE_BASE+0x18)
-#define MAPLE_SPEED	(MAPLE_BASE+0x80)
-#define MAPLE_RESET	(MAPLE_BASE+0x8c)
-
-#define MAPLE_MAGIC	0x6155404f
-#define MAPLE_2MBPS	0
-#define	MAPLE_TIMEOUT(n) ((n)<<16)
-
+extern struct bus_type maple_bus_type;
 
 /* Maple Bus command and response codes */
-
-#define MAPLE_RESPONSE_FILEERR -5
-#define MAPLE_RESPONSE_AGAIN   -4  /* request should be retransmitted */
-#define MAPLE_RESPONSE_BADCMD  -3
-#define MAPLE_RESPONSE_BADFUNC -2
-#define MAPLE_RESPONSE_NONE    -1  /* unit didn't respond at all */
-#define MAPLE_COMMAND_DEVINFO  1
-#define MAPLE_COMMAND_ALLINFO  2
-#define MAPLE_COMMAND_RESET    3
-#define MAPLE_COMMAND_KILL     4
-#define MAPLE_RESPONSE_DEVINFO 5
-#define MAPLE_RESPONSE_ALLINFO 6
-#define MAPLE_RESPONSE_OK      7
-#define MAPLE_RESPONSE_DATATRF 8
-#define MAPLE_COMMAND_GETCOND  9
-#define MAPLE_COMMAND_GETMINFO 10
-#define MAPLE_COMMAND_BREAD    11
-#define MAPLE_COMMAND_BWRITE   12
-#define MAPLE_COMMAND_SETCOND  14
-
-
-/* Function codes */
-
-#define MAPLE_FUNC_CONTROLLER 0x001
-#define MAPLE_FUNC_MEMCARD    0x002
-#define MAPLE_FUNC_LCD        0x004
-#define MAPLE_FUNC_CLOCK      0x008
-#define MAPLE_FUNC_MICROPHONE 0x010
-#define MAPLE_FUNC_ARGUN      0x020
-#define MAPLE_FUNC_KEYBOARD   0x040
-#define MAPLE_FUNC_LIGHTGUN   0x080
-#define MAPLE_FUNC_PURUPURU   0x100
-#define MAPLE_FUNC_MOUSE      0x200
-
-
-struct maple_devinfo {
-	unsigned long function;	/* big endian! */
-	unsigned long function_data[3];	/* big endian! */
-	unsigned char area_code;
-	unsigned char connector_direction;
-	char product_name[30];
-	char product_license[60];
-	unsigned short standby_power; /* little endian */
-	unsigned short max_power; /* little endian */
+enum maple_code {
+	MAPLE_RESPONSE_FILEERR =	-5,
+	MAPLE_RESPONSE_AGAIN,	/* retransmit */
+	MAPLE_RESPONSE_BADCMD,
+	MAPLE_RESPONSE_BADFUNC,
+	MAPLE_RESPONSE_NONE,	/* unit didn't respond*/
+	MAPLE_COMMAND_DEVINFO =		1,
+	MAPLE_COMMAND_ALLINFO,
+	MAPLE_COMMAND_RESET,
+	MAPLE_COMMAND_KILL,
+	MAPLE_RESPONSE_DEVINFO,
+	MAPLE_RESPONSE_ALLINFO,
+	MAPLE_RESPONSE_OK,
+	MAPLE_RESPONSE_DATATRF,
+	MAPLE_COMMAND_GETCOND,
+	MAPLE_COMMAND_GETMINFO,
+	MAPLE_COMMAND_BREAD,
+	MAPLE_COMMAND_BWRITE,
+	MAPLE_COMMAND_BSYNC,
+	MAPLE_COMMAND_SETCOND,
+	MAPLE_COMMAND_MICCONTROL
 };
 
+enum maple_file_errors {
+	MAPLE_FILEERR_INVALID_PARTITION =	0x01000000,
+	MAPLE_FILEERR_PHASE_ERROR =		0x02000000,
+	MAPLE_FILEERR_INVALID_BLOCK =		0x04000000,
+	MAPLE_FILEERR_WRITE_ERROR =		0x08000000,
+	MAPLE_FILEERR_INVALID_WRITE_LENGTH =	0x10000000,
+	MAPLE_FILEERR_BAD_CRC = 		0x20000000
+};
 
-struct maple_driver;
-struct maple_device;
+struct maple_buffer {
+	char bufx[0x400];
+	void *buf;
+};
 
 struct mapleq {
 	struct list_head list;
 	struct maple_device *dev;
-	void *sendbuf, *recvbuf;
-	unsigned char command, length;
-	unsigned char buf[1024+32];
+	struct maple_buffer *recvbuf;
+	void *sendbuf, *recvbuf_p2;
+	unsigned char length;
+	enum maple_code command;
 };
 
+struct maple_devinfo {
+	unsigned long function;
+	unsigned long function_data[3];
+	unsigned char area_code;
+	unsigned char connector_direction;
+	char product_name[31];
+	char product_licence[61];
+	unsigned short standby_power;
+	unsigned short max_power;
+};
 
 struct maple_device {
-	struct list_head list;
 	struct maple_driver *driver;
 	struct mapleq *mq;
-	void *private_data;
-	void (*callback)(struct mapleq *mq);
+	void (*callback) (struct mapleq * mq);
+	void (*fileerr_handler)(struct maple_device *mdev, void *recvbuf);
+	int (*can_unload)(struct maple_device *mdev);
 	unsigned long when, interval, function;
-	int event;
 	struct maple_devinfo devinfo;
 	unsigned char port, unit;
 	char product_name[32];
-	char product_license[64];
+	char product_licence[64];
+	atomic_t busy;
+	wait_queue_head_t maple_wait;
+	struct device dev;
 };
-
 
 struct maple_driver {
-	struct list_head list;
 	unsigned long function;
-	const char *name;
-	int (*connect)(struct maple_device *dev);
-	void (*disconnect)(struct maple_device *dev);
+	struct device_driver drv;
 };
 
-
-int maple_add_packet(struct mapleq *mq);
-int maple_del_packet(struct mapleq *mq);
-
-void maple_register_driver(struct maple_driver *driver);
-void maple_unregister_driver(struct maple_driver *driver);
-
 void maple_getcond_callback(struct maple_device *dev,
-			    void (*callback)(struct mapleq *mq),
-			    unsigned long interval, unsigned long function);
+			    void (*callback) (struct mapleq * mq),
+			    unsigned long interval,
+			    unsigned long function);
+int maple_driver_register(struct maple_driver *);
+void maple_driver_unregister(struct maple_driver *);
 
-/*
- * Local variables:
- * c-basic-offset: 8
- * End:
- */
-#endif
+int maple_add_packet(struct maple_device *mdev, u32 function,
+	u32 command, u32 length, void *data);
+void maple_clear_dev(struct maple_device *mdev);
+
+#define to_maple_dev(n) container_of(n, struct maple_device, dev)
+#define to_maple_driver(n) container_of(n, struct maple_driver, drv)
+
+#define maple_get_drvdata(d)		dev_get_drvdata(&(d)->dev)
+#define maple_set_drvdata(d,p)		dev_set_drvdata(&(d)->dev, (p))
+
+#endif				/* __LINUX_MAPLE_H */
