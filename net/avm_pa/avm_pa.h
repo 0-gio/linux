@@ -89,8 +89,6 @@ struct avm_pa_stats {
    u32 rx_mod;
    u32 rx_overlimit;
    u32 rx_dropped;
-   u32 rx_irq;
-   u32 rx_irqdropped;
    u32 rx_too_small;
    u32 rx_headroom_too_small;
    u32 rx_frag_list;

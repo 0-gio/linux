@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0
-# Includes Intel Corporation's changes/modifications dated: 2017.
-# Changed/modified portions - Copyright © 2017, Intel Corporation.
 #
 # Block layer core configuration
 #
 menuconfig BLOCK
-       bool "Enable the block layer"
+       bool "Enable the block layer" if EXPERT
        default y
        select SBITMAP
        select SRCU

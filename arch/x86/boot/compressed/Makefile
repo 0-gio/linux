@@ -112,7 +112,16 @@ efi-obj-$(CONFIG_EFI_STUB) = $(objtree)/drivers/firmware/efi/libstub/lib.a
 $(obj)/vmlinux: $(vmlinux-objs-y) $(efi-obj-y) FORCE
 	$(call if_changed,ld)
 
-OBJCOPYFLAGS_vmlinux.bin :=  -R .comment -S
+# Strip comment section and export symbols for dissassemble-helper in avmterm
+OBJCOPYFLAGS_vmlinux.bin := -R .comment -S
+OBJCOPYFLAGS_vmlinux.bin += -K kallsyms_addresses
+OBJCOPYFLAGS_vmlinux.bin += -K kallsyms_names
+OBJCOPYFLAGS_vmlinux.bin += -K kallsyms_num_syms
+OBJCOPYFLAGS_vmlinux.bin += -K kallsyms_offsets
+OBJCOPYFLAGS_vmlinux.bin += -K kallsyms_relative_base
+OBJCOPYFLAGS_vmlinux.bin += -K kallsyms_token_index
+OBJCOPYFLAGS_vmlinux.bin += -K kallsyms_token_table
+
 $(obj)/vmlinux.bin: vmlinux FORCE
 	$(call if_changed,objcopy)
 
