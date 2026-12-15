@@ -3,7 +3,6 @@
  *
  * Author: Shaohui Xie <Shaohui.Xie@freescale.com>
  *
- * Copyright (c) 2018 The Linux Foundation. All rights reserved.
  * Copyright 2015 Freescale Semiconductor, Inc.
  *
  * This file is licensed under the terms of the GNU General Public License
@@ -14,372 +13,247 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/delay.h>
+#include <linux/bitfield.h>
 #include <linux/mii.h>
 #include <linux/ethtool.h>
 #include <linux/phy.h>
 #include <linux/mdio.h>
-#include <linux/debugfs.h>
 
 #define PHY_ID_AQ1202	0x03a1b445
 #define PHY_ID_AQ2104	0x03a1b460
 #define PHY_ID_AQR105	0x03a1b4a2
+#define PHY_ID_AQR107 0x03a1b4e0
 #define PHY_ID_AQR405	0x03a1b4b0
-#define PHY_ID_AQR107	0x03a1b4e2
-#define PHY_ID_AQR108	0x03a1b4f2
-#define PHY_ID_AQR109	0x03a1b502
-#define PHY_ID_AQR111	0x03a1b610
-#define PHY_ID_AQR111B0	0x03a1b612
-#define PHY_ID_AQR112	0x03a1b660
-#define PHY_ID_AQR113C	0x31c31C10
-#define PHY_ID_AQR112C	0x03a1b792
+#define PHY_ID_AQR113 0x31c31c40
 
-#define AQ_PHY_MAX_VALID_MMD_REG		0xff01
-#define AQ_PHY_MAX_INVALID_MMD_REG		0xffff
-#define AQ_PHY_MIN_VALID_REG		0x10000
-#define AQ_PHY_MAX_VALID_REG		0x1f0000
+/* vendor registers definitions */
+#define MDIO_AN_VEND_PROV 0xc400
+#define MDIO_AN_VEND_PROV_1000BASET_FULL BIT(15)
+#define MDIO_AN_VEND_PROV_1000BASET_HALF BIT(14)
+#define MDIO_AN_VEND_PROV_5000_SUPPORT BIT(11)
+#define MDIO_AN_VEND_PROV_2500_SUPPORT BIT(10)
 
-#define AQ_PHY_REG_GLOBAL_CTRL_1	0x0000
-#define AQ_PHY_REG_GLOBAL_ALARMS_1	0xcc00
-#define AQ_PHY_REG_GLOBAL_INTR_STANDARD_MASK	0xff00
-#define AQ_PHY_REG_GLOBAL_INTR_VENDOR_MASK	0xff01
-#define AQ_PHY_REG_USX_TRANSMIT	0xc441
-#define AQ_PHY_REG_AUTONEG_VENDOR_STATUS	0xc800
-#define AQ_PHY_REG_AUTONEG_TRANSMIT_INTR_MASK	0xd401
-#define AQ_PHY_REG_AUTONEG_TRANSMIT_ALARMS_1	0xcc01
+#define MDIO_AN_TX_VEND_STATUS1 0xc800
+#define MDIO_AN_TX_VEND_STATUS1_RATE_MASK GENMASK(3, 1)
+#define MDIO_AN_TX_VEND_STATUS1_10BASET 0
+#define MDIO_AN_TX_VEND_STATUS1_100BASETX 1
+#define MDIO_AN_TX_VEND_STATUS1_1000BASET 2
+#define MDIO_AN_TX_VEND_STATUS1_10GBASET 3
+#define MDIO_AN_TX_VEND_STATUS1_2500BASET 4
+#define MDIO_AN_TX_VEND_STATUS1_5000BASET 5
+#define MDIO_AN_TX_VEND_STATUS1_FULL_DUPLEX BIT(0)
 
-#define AQ_PHY_SOFTRESET_COMPLETED	0x0040
-#define AQ_PHY_SOFTRESET	0x8000
-#define AQ_PHY_AUTONEG_ENABLE	0x1000
-#define AQ_PHY_AUTONEG_RESTART	0x200
-#define AQ_PHY_USX_AUTONEG_ENABLE	0x8
-#define AQ_PHY_AUTO_AND_ALARMS_INTR_MASK	0x1001
-#define AQ_PHY_CONNECT_SPEED	0x7
-#define AQ_PHY_SPEED_10M	0x0
-#define AQ_PHY_SPEED_100M	0x1
-#define AQ_PHY_SPEED_1000M	0x2
-#define AQ_PHY_SPEED_10000M	0x3
-#define AQ_PHY_SPEED_2500M	0x4
-#define AQ_PHY_SPEED_5000M	0x5
+#define MDIO_AN_TX_VEND_INT_STATUS2 0xcc01
+#define MDIO_AN_TX_VEND_INT_STATUS2_MASK BIT(0)
 
-#define AQ_PHY_REG_ADVERT	0x10
-#define AQ_PHY_ADVERT_PAUSE	0x400
-#define AQ_PHY_ADVERT_ASYM_PAUSE	0x800
+#define MDIO_AN_TX_VEND_INT_MASK2 0xd401
+#define MDIO_AN_TX_VEND_INT_MASK2_LINK BIT(0)
+
+#define VEND1_GLOBAL_INT_STD_MASK 0xff00
+#define VEND1_GLOBAL_INT_STD_MASK_PMA1 BIT(15)
+#define VEND1_GLOBAL_INT_STD_MASK_PMA2 BIT(14)
+#define VEND1_GLOBAL_INT_STD_MASK_PCS1 BIT(13)
+#define VEND1_GLOBAL_INT_STD_MASK_PCS2 BIT(12)
+#define VEND1_GLOBAL_INT_STD_MASK_PCS3 BIT(11)
+#define VEND1_GLOBAL_INT_STD_MASK_PHY_XS1 BIT(10)
+#define VEND1_GLOBAL_INT_STD_MASK_PHY_XS2 BIT(9)
+#define VEND1_GLOBAL_INT_STD_MASK_AN1 BIT(8)
+#define VEND1_GLOBAL_INT_STD_MASK_AN2 BIT(7)
+#define VEND1_GLOBAL_INT_STD_MASK_GBE BIT(6)
+#define VEND1_GLOBAL_INT_STD_MASK_ALL BIT(0)
+
+#define VEND1_GLOBAL_INT_VEND_MASK 0xff01
+#define VEND1_GLOBAL_INT_VEND_MASK_PMA BIT(15)
+#define VEND1_GLOBAL_INT_VEND_MASK_PCS BIT(14)
+#define VEND1_GLOBAL_INT_VEND_MASK_PHY_XS BIT(13)
+#define VEND1_GLOBAL_INT_VEND_MASK_AN BIT(12)
+#define VEND1_GLOBAL_INT_VEND_MASK_GBE BIT(11)
+#define VEND1_GLOBAL_INT_VEND_MASK_GLOBAL1 BIT(2)
+#define VEND1_GLOBAL_INT_VEND_MASK_GLOBAL2 BIT(1)
+#define VEND1_GLOBAL_INT_VEND_MASK_GLOBAL3 BIT(0)
+
+/* phy support functions backported from upstram kernel (5.15.rc1)
+ * to simplify porting other driver changes
+ */
+
+/* AN 10GBASE-T control register defines not in 4.9.x */
+#define MDIO_AN_10GBT_CTRL_ADV2_5G 0x0080 /* Advertise 2.5GBASE-T */
+#define MDIO_AN_10GBT_CTRL_ADV5G 0x0100 /* Advertise 5GBASE-T */
+
+static inline int linkmode_test_bit(int nr, const volatile unsigned long *addr)
+{
+	return test_bit(nr, addr);
+}
+
+/**
+ * linkmode_adv_to_mii_10gbt_adv_t
+ * @advertising: the linkmode advertisement settings
+ *
+ * A small helper function that translates linkmode advertisement
+ * settings to phy autonegotiation advertisements for the C45
+ * 10GBASE-T AN CONTROL (7.32) register.
+ */
+static inline u32 linkmode_adv_to_mii_10gbt_adv_t(unsigned long *advertising)
+{
+	u32 result = 0;
+
+/* disable 2.5G and 5G support, as they are not supported in 4.9 kernel. */
+#if 0
+	if (linkmode_test_bit(ETHTOOL_LINK_MODE_2500baseT_Full_BIT,
+			      advertising))
+		result |= MDIO_AN_10GBT_CTRL_ADV2_5G;
+	if (linkmode_test_bit(ETHTOOL_LINK_MODE_5000baseT_Full_BIT,
+			      advertising))
+		result |= MDIO_AN_10GBT_CTRL_ADV5G;
+#endif
+	if (linkmode_test_bit(ETHTOOL_LINK_MODE_10000baseT_Full_BIT,
+			      advertising))
+		result |= MDIO_AN_10GBT_CTRL_ADV10G;
+
+	return result;
+}
+
+/**
+ * phy_modify_mmd_changed - Function for modifying a register on MMD
+ * @phydev: the phy_device struct
+ * @devad: the MMD containing register to modify
+ * @regnum: register number to modify
+ * @mask: bit mask of bits to clear
+ * @set: new value of bits set in mask to write to @regnum
+ *
+ * Unlocked helper function which allows a MMD register to be modified as
+ * new register value = (old register value & ~mask) | set
+ *
+ * Returns negative errno, 0 if there was no change, and 1 in case of change
+ */
+static int phy_modify_mmd_changed(struct phy_device *phydev, int devad,
+				  u32 regnum, u16 mask, u16 set)
+{
+	int new, ret;
+
+	ret = phy_read_mmd(phydev, devad, regnum);
+	if (ret < 0)
+		return ret;
+
+	new = (ret & ~mask) | set;
+	if (new == ret)
+		return 0;
+
+	ret = phy_write_mmd(phydev, devad, regnum, new);
+
+	return ret < 0 ? ret : 1;
+}
+
+/**
+ * phy_modify_mmd - Convenience function for modifying a register on MMD
+ * @phydev: the phy_device struct
+ * @devad: the MMD containing register to modify
+ * @regnum: register number to modify
+ * @mask: bit mask of bits to clear
+ * @set: new value of bits set in mask to write to @regnum
+ *
+ * NOTE: MUST NOT be called from interrupt context,
+ * because the bus read/write functions may wait for an interrupt
+ * to conclude the operation.
+ */
+static int phy_modify_mmd(struct phy_device *phydev, int devad, u32 regnum,
+			  u16 mask, u16 set)
+{
+	int ret;
+
+	ret = phy_modify_mmd_changed(phydev, devad, regnum, mask, set);
+
+	return ret < 0 ? ret : 0;
+}
+
+/* end of backport */
 
 #define PHY_AQUANTIA_FEATURES	(SUPPORTED_10000baseT_Full | \
 				 SUPPORTED_1000baseT_Full | \
 				 SUPPORTED_100baseT_Full | \
-				 SUPPORTED_Pause | \
-				 SUPPORTED_Asym_Pause | \
 				 PHY_DEFAULT_FEATURES)
 
-/* Driver private data structure */
-struct aq_priv {
-	struct phy_device *phydev;	/* Pointer to PHY device */
-	struct dentry *top_dentry;	/* Top dentry for AQ107 PHY Driver */
-	struct dentry *write_dentry;	/* write-reg file dentry */
-	struct dentry *read_dentry;	/* read-reg file dentry */
-	u32 phy_addr;		/* AQ107 PHY Address */
-	u32 reg_addr;		/* register address */
-	u16 reg_val;		/* register value */
-
-};
-
-/* Check for a valid range of PHY register address */
-static bool aquantia_phy_check_valid_reg(unsigned int reg_addr)
+static int aquantia_c45_restart_aneg(struct phy_device *phydev)
 {
-	bool ret = false;
-	u8 mmd;
-
-	if (reg_addr < AQ_PHY_MIN_VALID_REG)
-		return false;
-
-	if ((reg_addr & AQ_PHY_MAX_INVALID_MMD_REG) > AQ_PHY_MAX_VALID_MMD_REG)
-		return false;
-
-	mmd = (reg_addr & AQ_PHY_MAX_VALID_REG) >> 16;
-
-	switch (mmd) {
-	case MDIO_MMD_PMAPMD:
-	case MDIO_MMD_PCS:
-	case MDIO_MMD_PHYXS:
-	case MDIO_MMD_AN:
-	case MDIO_MMD_C22EXT:
-	case MDIO_MMD_VEND1:
-		ret = true;
-		break;
-	default:
-		ret = false;
-	}
-
-	return ret;
-}
-
-static ssize_t aquantia_phy_read_reg_get(struct file *fp,
-					 char __user *ubuf, size_t sz,
-					 loff_t *ppos)
-{
-	struct aq_priv *priv = (struct aq_priv *)fp->private_data;
-	char lbuf[40];
-	int bytes_read;
-
-	if (!priv)
-		return -EFAULT;
-
-	snprintf(lbuf, sizeof(lbuf), "phy%x(0x%x): 0x%x\n",
-		 priv->phy_addr, priv->reg_addr, priv->reg_val);
-
-	bytes_read = simple_read_from_buffer(ubuf, sz, ppos,
-					     lbuf, strlen(lbuf));
-
-	return bytes_read;
-}
-
-static ssize_t aquantia_phy_read_reg_set(struct file *fp,
-					 const char __user *ubuf,
-					 size_t sz, loff_t *ppos)
-{
-	struct aq_priv *priv = (struct aq_priv *)fp->private_data;
-	char lbuf[32];
-	size_t lbuf_size;
-	char *options = lbuf;
-	char *this_opt;
-	unsigned int reg_addr, phy_addr;
-	bool is_reabable = false;
-
-	if (!priv)
-		return -EFAULT;
-
-	lbuf_size = min(sz, (sizeof(lbuf) - 1));
-
-	if (copy_from_user(lbuf, ubuf, lbuf_size))
-		return -EFAULT;
-
-	lbuf[lbuf_size] = 0;
-
-	this_opt = strsep(&options, " ");
-	if (!this_opt)
-		goto fail;
-
-	kstrtouint(this_opt, 0, &phy_addr);
-	if ((options - lbuf) >= (lbuf_size - 1))
-		goto fail;
-
-	this_opt = strsep(&options, " ");
-	if (!this_opt)
-		goto fail;
-
-	kstrtouint(this_opt, 0, &reg_addr);
-
-	is_reabable = aquantia_phy_check_valid_reg(reg_addr);
-	if (is_reabable) {
-		priv->phy_addr = (uint32_t)phy_addr;
-		priv->reg_addr = (uint32_t)reg_addr;
-		reg_addr = MII_ADDR_C45 | reg_addr;
-		priv->reg_val = phy_read(priv->phydev, reg_addr);
-	} else {
-		goto fail;
-	}
-
-	return lbuf_size;
-
-fail:
-	return -EINVAL;
-}
-
-static ssize_t aquantia_phy_write_reg_set(struct file *fp,
-					  const char __user *ubuf,
-					  size_t sz,
-					  loff_t *ppos)
-{
-	struct aq_priv *priv = (struct aq_priv *)fp->private_data;
-	char lbuf[32];
-	size_t lbuf_size;
-	char *options = lbuf;
-	char *this_opt;
-	unsigned int phy_addr = 0;
-	unsigned int reg_addr = 0;
-	unsigned int reg_value = 0;
-	bool is_writeable = false;
-	u32 check_16bit_boundary = 0xffff0000;
-
-	if (!priv)
-		return -EFAULT;
-
-	lbuf_size = min(sz, (sizeof(lbuf) - 1));
-
-	if (copy_from_user(lbuf, ubuf, lbuf_size))
-		return -EFAULT;
-
-	lbuf[lbuf_size] = 0;
-
-	this_opt = strsep(&options, " ");
-	if (!this_opt)
-		goto fail;
-
-	kstrtouint(this_opt, 0, &phy_addr);
-	if ((options - lbuf) >= (lbuf_size - 1))
-		goto fail;
-
-	this_opt = strsep(&options, " ");
-	if (!this_opt)
-		goto fail;
-
-	kstrtouint(this_opt, 0, &reg_addr);
-	if ((options - lbuf) >= (lbuf_size - 1))
-		goto fail;
-
-	this_opt = strsep(&options, " ");
-	if (!this_opt)
-		goto fail;
-
-	kstrtouint(this_opt, 0, &reg_value);
-
-	if (phy_addr > 7)
-		goto fail;
-
-	 /* Check 16BIT register value boundary */
-	if (check_16bit_boundary & reg_value)
-		goto fail;
-
-	 /* Check for a valid Range of register and write into Phy dev */
-	is_writeable = aquantia_phy_check_valid_reg(reg_addr);
-	if (is_writeable) {
-		reg_addr = MII_ADDR_C45 | reg_addr;
-		phy_write(priv->phydev, reg_addr, reg_value);
-
-	} else {
-		goto fail;
-	}
-
-	return lbuf_size;
-
-fail:
-	return -EINVAL;
-}
-
-static const struct file_operations aquantia_phy_read_reg_ops = {
-	.open = simple_open,
-	.read = aquantia_phy_read_reg_get,
-	.write = aquantia_phy_read_reg_set,
-	.llseek = no_llseek,
-};
-
-static const struct file_operations aquantia_phy_write_reg_ops = {
-	.open = simple_open,
-	.write = aquantia_phy_write_reg_set,
-	.llseek = no_llseek,
-};
-
-/* Create debug-fs aq-phy dir and files */
-static int aquantia_phy_init_debugfs_entries(struct aq_priv *priv)
-{
-	char name[16];
-
-	snprintf(name, 16, "aquantia-phy-%d", priv->phydev->addr);
-	priv->top_dentry = debugfs_create_dir(name, NULL);
-	if (!priv->top_dentry)
-		return -1;
-
-	priv->write_dentry = debugfs_create_file("phy-write-reg", 0600,
-						 priv->top_dentry,
-						 priv,
-						 &aquantia_phy_write_reg_ops);
-	if (!priv->write_dentry) {
-		debugfs_remove_recursive(priv->top_dentry);
-		return -1;
-	}
-
-	priv->read_dentry = debugfs_create_file("phy-read-reg", 0600,
-						priv->top_dentry,
-						priv,
-						&aquantia_phy_read_reg_ops);
-	if (!priv->read_dentry) {
-		debugfs_remove_recursive(priv->top_dentry);
-		return -1;
-	}
-
-	priv->phy_addr = 0;
-	priv->reg_addr = 0;
-	priv->reg_val = 0;
-
-	return 0;
-}
-
-static int aquantia_soft_reset(struct phy_device *phydev)
-{
-	return 0;
-}
-
-static int aquantia_r107_reg_init(struct phy_device *phydev)
-{
-	int reg, err;
-
-	reg = phy_read_mmd(phydev, MDIO_MMD_PHYXS, AQ_PHY_REG_USX_TRANSMIT);
-
-	err = phy_write_mmd(phydev, MDIO_MMD_PHYXS, AQ_PHY_REG_USX_TRANSMIT,
-			    reg | AQ_PHY_USX_AUTONEG_ENABLE);
-	if (err < 0)
-		return err;
-
-	return 0;
-}
-
-static int aquantia_config_init(struct phy_device *phydev)
-{
-	phydev->speed = SPEED_UNKNOWN;
-	phydev->link = PHY_NOLINK;
-	phydev->duplex = DUPLEX_FULL;
-	phydev->autoneg = AUTONEG_ENABLE;
-	phydev->supported = PHY_AQUANTIA_FEATURES;
-	phydev->advertising = ADVERTISED_10000baseT_Full |
-				ADVERTISED_1000baseT_Full |
-				ADVERTISED_100baseT_Full |
-				ADVERTISED_Pause |
-				ADVERTISED_Asym_Pause;
-
-	aquantia_r107_reg_init(phydev);
-
-	return 0;
+	return phy_modify_mmd(phydev, MDIO_MMD_AN, MDIO_CTRL1,
+			      0, MDIO_AN_CTRL1_ENABLE | MDIO_AN_CTRL1_RESTART);
 }
 
 static int aquantia_config_advert(struct phy_device *phydev)
 {
-	u32 advertise;
-	int reg;
+	int ret, changed = 0;
+	u32 adv;
+	u16 reg;
 
-	advertise = phydev->advertising & phydev->supported;
-	reg = phy_read_mmd(phydev, MDIO_MMD_AN, AQ_PHY_REG_ADVERT);
+	phydev->advertising &= phydev->supported;
 
-	if (advertise & ADVERTISED_Pause)
-		reg |= AQ_PHY_ADVERT_PAUSE;
-	else
-		reg &= ~AQ_PHY_ADVERT_PAUSE;
+	adv = ethtool_adv_to_mii_adv_t(phydev->advertising);
 
-	if (advertise & ADVERTISED_Asym_Pause)
-		reg |= AQ_PHY_ADVERT_ASYM_PAUSE;
-	else
-		reg &= ~AQ_PHY_ADVERT_ASYM_PAUSE;
+	ret = phy_modify_mmd_changed(phydev, MDIO_MMD_AN, MDIO_AN_ADVERTISE,
+				     ADVERTISE_ALL | ADVERTISE_100BASE4 |
+					     ADVERTISE_PAUSE_CAP | ADVERTISE_PAUSE_ASYM,
+				     adv);
+	if (ret < 0)
+		return ret;
+	if (ret > 0)
+		changed = 1;
 
-	return phy_write_mmd(phydev, MDIO_MMD_AN, AQ_PHY_REG_ADVERT, reg);
+	/* Clause 45 has no standardized support for 1000BaseT, therefore
+	 * use vendor registers for this mode.
+	 */
+	reg = 0;
+	if (phydev->advertising & SUPPORTED_1000baseT_Full)
+		reg |= MDIO_AN_VEND_PROV_1000BASET_FULL;
+
+	if (phydev->advertising & SUPPORTED_1000baseT_Half)
+		reg |= MDIO_AN_VEND_PROV_1000BASET_HALF;
+
+	ret = phy_modify_mmd_changed(phydev, MDIO_MMD_AN, MDIO_AN_VEND_PROV,
+				     MDIO_AN_VEND_PROV_1000BASET_HALF |
+					     MDIO_AN_VEND_PROV_1000BASET_FULL |
+					     MDIO_AN_VEND_PROV_5000_SUPPORT |
+					     MDIO_AN_VEND_PROV_2500_SUPPORT,
+				     reg);
+	if (ret < 0)
+		return ret;
+
+	adv = linkmode_adv_to_mii_10gbt_adv_t(phydev->extended_advertising);
+	/* workaround, as we don't set all modes in extended_advertising */
+	if (phydev->advertising & SUPPORTED_10000baseT_Full)
+		adv |= MDIO_AN_10GBT_CTRL_ADV10G;
+
+	ret = phy_modify_mmd_changed(phydev, MDIO_MMD_AN, MDIO_AN_10GBT_CTRL,
+				     MDIO_AN_10GBT_CTRL_ADV10G |
+					     MDIO_AN_10GBT_CTRL_ADV5G |
+					     MDIO_AN_10GBT_CTRL_ADV2_5G,
+				     adv);
+	if (ret < 0)
+		return ret;
+	if (ret > 0)
+		changed = 1;
+
+	return changed;
 }
 
 static int aquantia_config_aneg(struct phy_device *phydev)
 {
-	int reg, err;
+	int err;
+
+	phydev->supported = PHY_AQUANTIA_FEATURES;
+
+	if (phydev->autoneg != AUTONEG_ENABLE) {
+		phydev_err(phydev, "Autoneg-off is not supported\n");
+
+		/* revert advertising mode to default */
+		phydev->advertising = phydev->supported;
+		return -EINVAL;
+	}
 
 	err = aquantia_config_advert(phydev);
-	if (err < 0)
-		return err;
+	if (err > 0)
+		err = aquantia_c45_restart_aneg(phydev);
 
-	reg = phy_read_mmd(phydev, MDIO_MMD_AN, MII_BMCR);
-
-	err = phy_write_mmd(phydev, MDIO_MMD_AN, MII_BMCR,
-			    reg | AQ_PHY_AUTONEG_ENABLE |
-			    AQ_PHY_AUTONEG_RESTART);
-	if (err < 0)
-		return err;
-
-	return 0;
+	return err;
 }
 
 static int aquantia_aneg_done(struct phy_device *phydev)
@@ -392,46 +266,48 @@ static int aquantia_aneg_done(struct phy_device *phydev)
 
 static int aquantia_config_intr(struct phy_device *phydev)
 {
+	bool en = phydev->interrupts == PHY_INTERRUPT_ENABLED;
 	int err;
 
-	if (phydev->interrupts == PHY_INTERRUPT_ENABLED) {
-		err = phy_write_mmd(phydev, MDIO_MMD_AN,
-				    AQ_PHY_REG_AUTONEG_TRANSMIT_INTR_MASK, 1);
+	if (en) {
+		/* Clear any pending interrupts before enabling them */
+		err = phy_read_mmd(phydev, MDIO_MMD_AN, MDIO_AN_TX_VEND_INT_STATUS2);
 		if (err < 0)
 			return err;
-
-		err = phy_write_mmd(phydev, MDIO_MMD_VEND1,
-				    AQ_PHY_REG_GLOBAL_INTR_STANDARD_MASK, 1);
-		if (err < 0)
-			return err;
-
-		err = phy_write_mmd(phydev, MDIO_MMD_VEND1,
-				    AQ_PHY_REG_GLOBAL_INTR_VENDOR_MASK,
-				    AQ_PHY_AUTO_AND_ALARMS_INTR_MASK);
-	} else {
-		err = phy_write_mmd(phydev, MDIO_MMD_AN,
-				    AQ_PHY_REG_AUTONEG_TRANSMIT_INTR_MASK, 0);
-		if (err < 0)
-			return err;
-
-		err = phy_write_mmd(phydev, MDIO_MMD_VEND1,
-				    AQ_PHY_REG_GLOBAL_INTR_STANDARD_MASK, 0);
-		if (err < 0)
-			return err;
-
-		err = phy_write_mmd(phydev, MDIO_MMD_VEND1,
-				    AQ_PHY_REG_GLOBAL_INTR_VENDOR_MASK, 0);
 	}
 
-	return err;
+	err = phy_write_mmd(phydev, MDIO_MMD_AN, MDIO_AN_TX_VEND_INT_MASK2,
+			    en ? MDIO_AN_TX_VEND_INT_MASK2_LINK : 0);
+	if (err < 0)
+		return err;
+
+	err = phy_write_mmd(phydev, MDIO_MMD_VEND1, VEND1_GLOBAL_INT_STD_MASK,
+			    en ? VEND1_GLOBAL_INT_STD_MASK_ALL : 0);
+	if (err < 0)
+		return err;
+
+	err = phy_write_mmd(phydev, MDIO_MMD_VEND1, VEND1_GLOBAL_INT_VEND_MASK,
+			    en ? VEND1_GLOBAL_INT_VEND_MASK_GLOBAL3 |
+					    VEND1_GLOBAL_INT_VEND_MASK_AN :
+				 0);
+	if (err < 0)
+		return err;
+
+	if (!en) {
+		/* Clear any pending interrupts after we have disabled them */
+		err = phy_read_mmd(phydev, MDIO_MMD_AN, MDIO_AN_TX_VEND_INT_STATUS2);
+		if (err < 0)
+			return err;
+	}
+
+	return 0;
 }
 
 static int aquantia_ack_interrupt(struct phy_device *phydev)
 {
 	int reg;
 
-	reg = phy_read_mmd(phydev, MDIO_MMD_AN,
-			   AQ_PHY_REG_AUTONEG_TRANSMIT_ALARMS_1);
+	reg = phy_read_mmd(phydev, MDIO_MMD_AN, MDIO_AN_TX_VEND_INT_STATUS2);
 	return (reg < 0) ? reg : 0;
 }
 
@@ -446,316 +322,117 @@ static int aquantia_read_status(struct phy_device *phydev)
 	else
 		phydev->link = 0;
 
-	if (!phydev->link) {
-		phydev->speed = SPEED_10;
-		phydev->duplex = DUPLEX_HALF;
-		return 0;
-	}
-
-	reg = phy_read_mmd(phydev, MDIO_MMD_AN,
-			   AQ_PHY_REG_AUTONEG_VENDOR_STATUS);
+	reg = phy_read_mmd(phydev, MDIO_MMD_AN, MDIO_AN_TX_VEND_STATUS1);
 	mdelay(10);
-	reg = phy_read_mmd(phydev, MDIO_MMD_AN,
-			   AQ_PHY_REG_AUTONEG_VENDOR_STATUS);
+	reg = phy_read_mmd(phydev, MDIO_MMD_AN, MDIO_AN_TX_VEND_STATUS1);
+	if (reg < 0)
+		return reg;
 
-	switch ((reg >> 1) & AQ_PHY_CONNECT_SPEED) {
-	case AQ_PHY_SPEED_100M:
+	switch (FIELD_GET(MDIO_AN_TX_VEND_STATUS1_RATE_MASK, reg)) {
+	case MDIO_AN_TX_VEND_STATUS1_10BASET:
+		phydev->speed = SPEED_10;
+		break;
+	case MDIO_AN_TX_VEND_STATUS1_100BASETX:
 		phydev->speed = SPEED_100;
 		break;
-	case AQ_PHY_SPEED_1000M:
+	case MDIO_AN_TX_VEND_STATUS1_1000BASET:
 		phydev->speed = SPEED_1000;
 		break;
-	case AQ_PHY_SPEED_10000M:
-		phydev->speed = SPEED_10000;
-		break;
-	case AQ_PHY_SPEED_2500M:
+	case MDIO_AN_TX_VEND_STATUS1_2500BASET:
 		phydev->speed = SPEED_2500;
 		break;
-	case AQ_PHY_SPEED_5000M:
+	case MDIO_AN_TX_VEND_STATUS1_5000BASET:
 		phydev->speed = SPEED_5000;
 		break;
+	case MDIO_AN_TX_VEND_STATUS1_10GBASET:
+		phydev->speed = SPEED_10000;
+		break;
+	default:
+		phydev->speed = SPEED_UNKNOWN;
+		break;
 	}
-	phydev->duplex = DUPLEX_FULL & reg;
 
-	return 0;
-}
-
-static int aquantia_update_link(struct phy_device *phydev)
-{
-	int reg;
-
-	reg = phy_read_mmd(phydev, MDIO_MMD_AN, MDIO_STAT1);
-	reg = phy_read_mmd(phydev, MDIO_MMD_AN, MDIO_STAT1);
-	if (reg & MDIO_STAT1_LSTATUS)
-		phydev->link = 1;
+	if (reg & MDIO_AN_TX_VEND_STATUS1_FULL_DUPLEX)
+		phydev->duplex = DUPLEX_FULL;
 	else
-		phydev->link = 0;
+		phydev->duplex = DUPLEX_HALF;
 
-	return 0;
-}
-
-static int aquantia_suspend(struct phy_device *phydev)
-{
-	int reg;
-
-	reg = phy_read_mmd(phydev, MDIO_MMD_VEND1, MII_BMCR);
-	phy_write_mmd(phydev, MDIO_MMD_VEND1, MII_BMCR, reg | BMCR_PDOWN);
-
-	return 0;
-}
-
-static int aquantia_resume(struct phy_device *phydev)
-{
-	int reg;
-
-	reg = phy_read_mmd(phydev, MDIO_MMD_VEND1, MII_BMCR);
-	phy_write_mmd(phydev, MDIO_MMD_VEND1, MII_BMCR, reg & ~BMCR_PDOWN);
-
-	return 0;
-}
-
-static int aquantia_match_phy_device(struct phy_device *phydev)
-{
-	return phydev->c45_ids.device_ids[4] == PHY_ID_AQR107;
-}
-
-/* PHY driver probe function */
-static int
-aquantia_phy_probe(struct phy_device *phydev)
-{
-	struct aq_priv *priv;
-	int ret;
-
-	/* Initialize the debug-fs entries */
-	priv = vzalloc(sizeof(*priv));
-
-	if (!priv)
-		return -1;
-
-	priv->phydev = phydev;
-	ret = aquantia_phy_init_debugfs_entries(priv);
-
-	if (ret < 0) {
-		vfree(priv);
-		return ret;
-	}
 	return 0;
 }
 
 static struct phy_driver aquantia_driver[] = {
-{
-	.phy_id		= PHY_ID_AQ1202,
-	.phy_id_mask	= 0xfffffff0,
-	.name		= "Aquantia AQ1202",
-	.features	= PHY_AQUANTIA_FEATURES,
-	.flags		= PHY_HAS_INTERRUPT,
-	.aneg_done	= aquantia_aneg_done,
-	.config_aneg    = aquantia_config_aneg,
-	.config_intr	= aquantia_config_intr,
-	.ack_interrupt	= aquantia_ack_interrupt,
-	.read_status	= aquantia_read_status,
-	.suspend	= aquantia_suspend,
-	.resume		= aquantia_resume,
-	.driver		= { .owner = THIS_MODULE,},
-},
-{
-	.phy_id		= PHY_ID_AQ2104,
-	.phy_id_mask	= 0xfffffff0,
-	.name		= "Aquantia AQ2104",
-	.features	= PHY_AQUANTIA_FEATURES,
-	.flags		= PHY_HAS_INTERRUPT,
-	.aneg_done	= aquantia_aneg_done,
-	.config_aneg    = aquantia_config_aneg,
-	.config_intr	= aquantia_config_intr,
-	.ack_interrupt	= aquantia_ack_interrupt,
-	.read_status	= aquantia_read_status,
-	.suspend	= aquantia_suspend,
-	.resume		= aquantia_resume,
-	.driver		= { .owner = THIS_MODULE,},
-},
-{
-	.phy_id		= PHY_ID_AQR105,
-	.phy_id_mask	= 0xfffffff0,
-	.name		= "Aquantia AQR105",
-	.features	= PHY_AQUANTIA_FEATURES,
-	.flags		= PHY_HAS_INTERRUPT,
-	.aneg_done	= aquantia_aneg_done,
-	.config_aneg    = aquantia_config_aneg,
-	.config_intr	= aquantia_config_intr,
-	.ack_interrupt	= aquantia_ack_interrupt,
-	.read_status	= aquantia_read_status,
-	.suspend	= aquantia_suspend,
-	.resume		= aquantia_resume,
-	.driver		= { .owner = THIS_MODULE,},
-},
-{
-	.phy_id		= PHY_ID_AQR405,
-	.phy_id_mask	= 0xfffffff0,
-	.name		= "Aquantia AQR405",
-	.features	= PHY_AQUANTIA_FEATURES,
-	.flags		= PHY_HAS_INTERRUPT,
-	.aneg_done	= aquantia_aneg_done,
-	.config_aneg    = aquantia_config_aneg,
-	.config_intr	= aquantia_config_intr,
-	.ack_interrupt	= aquantia_ack_interrupt,
-	.read_status	= aquantia_read_status,
-	.suspend	= aquantia_suspend,
-	.resume		= aquantia_resume,
-	.driver		= { .owner = THIS_MODULE,},
-},
-{
-	.phy_id		= PHY_ID_AQR107,
-	.phy_id_mask	= 0xfffffff0,
-	.name		= "Aquantia AQR107",
-	.features	= PHY_AQUANTIA_FEATURES,
-	.flags		= PHY_HAS_INTERRUPT,
-	.probe		= aquantia_phy_probe,
-	.soft_reset	= aquantia_soft_reset,
-	.config_init	= aquantia_config_init,
-	.aneg_done	= aquantia_aneg_done,
-	.config_aneg	= aquantia_config_aneg,
-	.config_intr	= aquantia_config_intr,
-	.ack_interrupt	= aquantia_ack_interrupt,
-	.read_status	= aquantia_read_status,
-	.suspend	= aquantia_suspend,
-	.resume		= aquantia_resume,
-	.update_link	= aquantia_update_link,
-	.match_phy_device	= aquantia_match_phy_device,
-	.driver		= { .owner = THIS_MODULE,},
-},
-{
-	.phy_id		= PHY_ID_AQR108,
-	.phy_id_mask	= 0xfffffff0,
-	.name		= "Aquantia AQR108",
-	.features	= PHY_AQUANTIA_FEATURES,
-	.flags		= PHY_HAS_INTERRUPT,
-	.probe		= aquantia_phy_probe,
-	.soft_reset	= aquantia_soft_reset,
-	.config_init	= aquantia_config_init,
-	.aneg_done	= aquantia_aneg_done,
-	.config_aneg	= aquantia_config_aneg,
-	.config_intr	= aquantia_config_intr,
-	.ack_interrupt	= aquantia_ack_interrupt,
-	.read_status	= aquantia_read_status,
-	.suspend	= aquantia_suspend,
-	.resume		= aquantia_resume,
-	.update_link	= aquantia_update_link,
-	.driver		= { .owner = THIS_MODULE,},
-},
-{
-	.phy_id		= PHY_ID_AQR109,
-	.phy_id_mask	= 0xfffffff0,
-	.name		= "Aquantia AQR109",
-	.features	= PHY_AQUANTIA_FEATURES,
-	.flags		= PHY_HAS_INTERRUPT,
-	.probe		= aquantia_phy_probe,
-	.soft_reset	= aquantia_soft_reset,
-	.config_init	= aquantia_config_init,
-	.aneg_done	= aquantia_aneg_done,
-	.config_aneg	= aquantia_config_aneg,
-	.config_intr	= aquantia_config_intr,
-	.ack_interrupt	= aquantia_ack_interrupt,
-	.read_status	= aquantia_read_status,
-	.suspend	= aquantia_suspend,
-	.resume		= aquantia_resume,
-	.update_link	= aquantia_update_link,
-	.driver		= { .owner = THIS_MODULE,},
-},
-{
-	.phy_id		= PHY_ID_AQR111,
-	.phy_id_mask	= 0xfffffff0,
-	.name		= "Aquantia AQR111",
-	.features	= PHY_AQUANTIA_FEATURES,
-	.flags		= PHY_HAS_INTERRUPT,
-	.probe		= aquantia_phy_probe,
-	.soft_reset	= aquantia_soft_reset,
-	.config_init	= aquantia_config_init,
-	.aneg_done	= aquantia_aneg_done,
-	.config_aneg	= aquantia_config_aneg,
-	.config_intr	= aquantia_config_intr,
-	.ack_interrupt	= aquantia_ack_interrupt,
-	.read_status	= aquantia_read_status,
-	.suspend	= aquantia_suspend,
-	.resume		= aquantia_resume,
-	.update_link	= aquantia_update_link,
-	.driver		= { .owner = THIS_MODULE,},
-},
-{
-	.phy_id         = PHY_ID_AQR111B0,
-	.phy_id_mask    = 0xfffffff0,
-	.name           = "Aquantia AQR111B0",
-	.features       = PHY_AQUANTIA_FEATURES,
-	.flags          = PHY_HAS_INTERRUPT,
-	.probe          = aquantia_phy_probe,
-	.soft_reset     = aquantia_soft_reset,
-	.config_init    = aquantia_config_init,
-	.aneg_done      = aquantia_aneg_done,
-	.config_aneg    = aquantia_config_aneg,
-	.config_intr    = aquantia_config_intr,
-	.ack_interrupt  = aquantia_ack_interrupt,
-	.read_status    = aquantia_read_status,
-	.suspend        = aquantia_suspend,
-	.resume         = aquantia_resume,
-	.update_link    = aquantia_update_link,
-	.driver         = { .owner = THIS_MODULE,},
-},
-{
-	.phy_id		= PHY_ID_AQR112,
-	.phy_id_mask	= 0xfffffff0,
-	.name		= "Aquantia AQR112",
-	.features	= PHY_AQUANTIA_FEATURES,
-	.flags		= PHY_HAS_INTERRUPT,
-	.probe		= aquantia_phy_probe,
-	.soft_reset = aquantia_soft_reset,
-	.config_init	= aquantia_config_init,
-	.aneg_done	= aquantia_aneg_done,
-	.config_aneg	= aquantia_config_aneg,
-	.config_intr	= aquantia_config_intr,
-	.ack_interrupt	= aquantia_ack_interrupt,
-	.read_status	= aquantia_read_status,
-	.suspend	= aquantia_suspend,
-	.resume		= aquantia_resume,
-	.update_link	= aquantia_update_link,
-	.driver		= { .owner = THIS_MODULE,},
-},
-{
-	.phy_id		= PHY_ID_AQR113C,
-	.phy_id_mask	= 0xfffffff0,
-	.name		= "Aquantia AQR113C",
-	.features	= PHY_AQUANTIA_FEATURES,
-	.flags		= PHY_HAS_INTERRUPT,
-	.probe		= aquantia_phy_probe,
-	.soft_reset	= aquantia_soft_reset,
-	.config_init	= aquantia_config_init,
-	.aneg_done	= aquantia_aneg_done,
-	.config_aneg	= aquantia_config_aneg,
-	.config_intr	= aquantia_config_intr,
-	.ack_interrupt	= aquantia_ack_interrupt,
-	.read_status	= aquantia_read_status,
-	.suspend	= aquantia_suspend,
-	.resume		= aquantia_resume,
-	.update_link	= aquantia_update_link,
-	.driver		= { .owner = THIS_MODULE,},
-},
-{
-	.phy_id		= PHY_ID_AQR112C,
-	.phy_id_mask	= 0xfffffff0,
-	.name		= "Aquantia AQR112C",
-	.features	= PHY_AQUANTIA_FEATURES,
-	.flags		= PHY_HAS_INTERRUPT,
-	.probe		= aquantia_phy_probe,
-	.soft_reset	= aquantia_soft_reset,
-	.config_init	= aquantia_config_init,
-	.aneg_done	= aquantia_aneg_done,
-	.config_aneg	= aquantia_config_aneg,
-	.config_intr	= aquantia_config_intr,
-	.ack_interrupt	= aquantia_ack_interrupt,
-	.read_status	= aquantia_read_status,
-	.suspend	= aquantia_suspend,
-	.resume		= aquantia_resume,
-	.update_link	= aquantia_update_link,
-	.driver		= { .owner = THIS_MODULE,},
-},
+	{
+		.phy_id = PHY_ID_AQ1202,
+		.phy_id_mask = 0xfffffff0,
+		.name = "Aquantia AQ1202",
+		.features = PHY_AQUANTIA_FEATURES,
+		.flags = PHY_HAS_INTERRUPT,
+		.aneg_done = aquantia_aneg_done,
+		.config_aneg = aquantia_config_aneg,
+		.config_intr = aquantia_config_intr,
+		.ack_interrupt = aquantia_ack_interrupt,
+		.read_status = aquantia_read_status,
+	},
+	{
+		.phy_id = PHY_ID_AQ2104,
+		.phy_id_mask = 0xfffffff0,
+		.name = "Aquantia AQ2104",
+		.features = PHY_AQUANTIA_FEATURES,
+		.flags = PHY_HAS_INTERRUPT,
+		.aneg_done = aquantia_aneg_done,
+		.config_aneg = aquantia_config_aneg,
+		.config_intr = aquantia_config_intr,
+		.ack_interrupt = aquantia_ack_interrupt,
+		.read_status = aquantia_read_status,
+	},
+	{
+		.phy_id = PHY_ID_AQR105,
+		.phy_id_mask = 0xfffffff0,
+		.name = "Aquantia AQR105",
+		.features = PHY_AQUANTIA_FEATURES,
+		.flags = PHY_HAS_INTERRUPT,
+		.aneg_done = aquantia_aneg_done,
+		.config_aneg = aquantia_config_aneg,
+		.config_intr = aquantia_config_intr,
+		.ack_interrupt = aquantia_ack_interrupt,
+		.read_status = aquantia_read_status,
+	},
+	{
+		.phy_id = PHY_ID_AQR107,
+		.phy_id_mask = 0xfffffff0,
+		.name = "Aquantia AQR107",
+		.features = PHY_AQUANTIA_FEATURES,
+		.flags = PHY_HAS_INTERRUPT,
+		.aneg_done = aquantia_aneg_done,
+		.config_aneg = aquantia_config_aneg,
+		.config_intr = aquantia_config_intr,
+		.ack_interrupt = aquantia_ack_interrupt,
+		.read_status = aquantia_read_status,
+	},
+	{
+		.phy_id = PHY_ID_AQR405,
+		.phy_id_mask = 0xfffffff0,
+		.name = "Aquantia AQR405",
+		.features = PHY_AQUANTIA_FEATURES,
+		.flags = PHY_HAS_INTERRUPT,
+		.aneg_done = aquantia_aneg_done,
+		.config_aneg = aquantia_config_aneg,
+		.config_intr = aquantia_config_intr,
+		.ack_interrupt = aquantia_ack_interrupt,
+		.read_status = aquantia_read_status,
+	},
+	{
+		.phy_id = PHY_ID_AQR113,
+		.phy_id_mask = 0xfffffff0,
+		.name = "Aquantia AQR113",
+		.features = PHY_AQUANTIA_FEATURES,
+		.flags = PHY_HAS_INTERRUPT,
+		.aneg_done = aquantia_aneg_done,
+		.config_aneg = aquantia_config_aneg,
+		.config_intr = aquantia_config_intr,
+		.ack_interrupt = aquantia_ack_interrupt,
+		.read_status = aquantia_read_status,
+	},
 };
 
 module_phy_driver(aquantia_driver);
@@ -764,16 +441,10 @@ static struct mdio_device_id __maybe_unused aquantia_tbl[] = {
 	{ PHY_ID_AQ1202, 0xfffffff0 },
 	{ PHY_ID_AQ2104, 0xfffffff0 },
 	{ PHY_ID_AQR105, 0xfffffff0 },
-	{ PHY_ID_AQR405, 0xfffffff0 },
 	{ PHY_ID_AQR107, 0xfffffff0 },
-	{ PHY_ID_AQR108, 0xfffffff0 },
-	{ PHY_ID_AQR109, 0xfffffff0 },
-	{ PHY_ID_AQR111, 0xfffffff0 },
-	{ PHY_ID_AQR111B0, 0xfffffff0 },
-	{ PHY_ID_AQR112, 0xfffffff0 },
-	{ PHY_ID_AQR113C, 0xfffffff0 },
-	{ PHY_ID_AQR112C, 0xfffffff0 },
-	{ }
+	{ PHY_ID_AQR405, 0xfffffff0 },
+	{ PHY_ID_AQR113, 0xfffffff0 },
+	{}
 };
 
 MODULE_DEVICE_TABLE(mdio, aquantia_tbl);

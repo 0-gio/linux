@@ -47,7 +47,7 @@
 #include <linux/syscalls.h>
 #include <linux/of.h>
 #include <linux/rcupdate.h>
-
+#include <asm/yield_context.h>
 #include <asm/ptrace.h>
 #include <asm/irq_regs.h>
 
@@ -131,10 +131,17 @@ static struct sysrq_key_op sysrq_unraw_op = {
 
 static void sysrq_handle_crash(int key)
 {
-	/* release the RCU read lock before crashing */
-	rcu_read_unlock();
+	char *killer = NULL;
 
-	panic("sysrq triggered crash\n");
+	/* we need to release the RCU read lock here,
+	 * otherwise we get an annoying
+	 * 'BUG: sleeping function called from invalid context'
+	 * complaint from the kernel before the panic.
+	 */
+	rcu_read_unlock();
+	panic_on_oops = 1;	/* force panic */
+	wmb();
+	*killer = 1;
 }
 static struct sysrq_key_op sysrq_crash_op = {
 	.handler	= sysrq_handle_crash,
@@ -255,6 +262,19 @@ static struct sysrq_key_op sysrq_showallcpus_op = {
 	.enable_mask	= SYSRQ_ENABLE_DUMP,
 };
 #endif
+#if defined(CONFIG_AVM_IPI_YIELD)
+static DEFINE_SPINLOCK(reg_lock);
+static void per_cpu_sysrq_handle_showregs(void *dummy __maybe_unused)
+{
+	struct pt_regs *regs = get_irq_regs();
+	if (regs) {
+		spin_lock(&reg_lock);
+		show_regs(regs);
+		perf_event_print_debug();
+		spin_unlock(&reg_lock);
+	}
+}
+#endif
 
 static void sysrq_handle_showregs(int key)
 {
@@ -265,6 +285,17 @@ static void sysrq_handle_showregs(int key)
 	if (regs)
 		show_regs(regs);
 	perf_event_print_debug();
+#if defined(CONFIG_AVM_IPI_YIELD)
+	{
+		int cpu;
+		for_each_online_cpu (cpu) {
+			if (cpu != smp_processor_id()) {
+				yield_call(cpu, per_cpu_sysrq_handle_showregs,
+					   NULL);
+			}
+		}
+	}
+#endif
 }
 static struct sysrq_key_op sysrq_showregs_op = {
 	.handler	= sysrq_handle_showregs,
@@ -361,6 +392,7 @@ static void moom_callback(struct work_struct *ignored)
 	struct oom_control oc = {
 		.zonelist = node_zonelist(first_memory_node, gfp_mask),
 		.nodemask = NULL,
+		.memcg = NULL,
 		.gfp_mask = gfp_mask,
 		.order = -1,
 	};
@@ -478,7 +510,6 @@ static struct sysrq_key_op *sysrq_key_table[36] = {
 	/* x: May be registered on sparc64 for global PMU dump */
 	NULL,				/* x */
 	/* y: May be registered on sparc64 for global register dump */
-	/* y: May be registered for mini dump */
 	NULL,				/* y */
 	&sysrq_ftrace_dump_op,		/* z */
 };

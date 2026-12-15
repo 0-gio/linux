@@ -80,7 +80,7 @@ void compute_intercept_slope(struct tsens_device *tmdev, u32 *p1,
 	}
 }
 
-int code_to_degc(u32 adc_code, const struct tsens_sensor *s)
+static inline int code_to_degc(u32 adc_code, const struct tsens_sensor *s)
 {
 	int degc, num, den;
 
@@ -123,19 +123,19 @@ static const struct regmap_config tsens_config = {
 	.reg_stride	= 4,
 };
 
-void __iomem *init_common(struct tsens_device *tmdev)
+int __init init_common(struct tsens_device *tmdev)
 {
 	void __iomem *base;
 
 	base = of_iomap(tmdev->dev->of_node, 0);
 	if (!base)
-		return NULL;
+		return -EINVAL;
 
 	tmdev->map = devm_regmap_init_mmio(tmdev->dev, base, &tsens_config);
 	if (IS_ERR(tmdev->map)) {
 		iounmap(base);
-		return NULL;
+		return PTR_ERR(tmdev->map);
 	}
 
-	return base;
+	return 0;
 }

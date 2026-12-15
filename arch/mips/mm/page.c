@@ -12,7 +12,6 @@
 #include <linux/sched.h>
 #include <linux/smp.h>
 #include <linux/mm.h>
-#include <linux/module.h>
 #include <linux/proc_fs.h>
 
 #include <asm/bugs.h>
@@ -188,6 +187,15 @@ static void set_prefetch_parameters(void)
 			}
 			break;
 
+		case CPU_LOONGSON3:
+			/* Loongson-3 only support the Pref_Load/Pref_Store. */
+			pref_bias_clear_store = 128;
+			pref_bias_copy_load = 128;
+			pref_bias_copy_store = 128;
+			pref_src_mode = Pref_Load;
+			pref_dst_mode = Pref_Store;
+			break;
+
 		default:
 			pref_bias_clear_store = 128;
 			pref_bias_copy_load = 256;
@@ -354,6 +362,8 @@ void build_clear_page(void)
 	for (i = 0; i < (buf - &__clear_page_start); i++)
 		pr_debug("\t.word 0x%08x\n", (&__clear_page_start)[i]);
 	pr_debug("\t.set pop\n");
+	local_flush_icache_range((unsigned long)&__clear_page_start,
+				 (unsigned long)&__clear_page_end);
 }
 
 static void build_copy_load(u32 **buf, int reg, int off)
@@ -598,6 +608,8 @@ void build_copy_page(void)
 	for (i = 0; i < (buf - &__copy_page_start); i++)
 		pr_debug("\t.word 0x%08x\n", (&__copy_page_start)[i]);
 	pr_debug("\t.set pop\n");
+	local_flush_icache_range((unsigned long)&__copy_page_start,
+				 (unsigned long)&__copy_page_end);
 }
 
 #ifdef CONFIG_SIBYTE_DMA_PAGEOPS

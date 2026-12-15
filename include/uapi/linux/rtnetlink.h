@@ -139,6 +139,11 @@ enum {
 	RTM_GETNSID = 90,
 #define RTM_GETNSID RTM_GETNSID
 
+	RTM_NEWSTATS = 92,
+#define RTM_NEWSTATS RTM_NEWSTATS
+	RTM_GETSTATS = 94,
+#define RTM_GETSTATS RTM_GETSTATS
+
 	__RTM_MAX,
 #define RTM_MAX		(((__RTM_MAX + 3) & ~3) - 1)
 };
@@ -197,20 +202,20 @@ struct rtmsg {
 
 enum {
 	RTN_UNSPEC,
-	RTN_UNICAST,		/* Gateway or direct route	*/
-	RTN_LOCAL,		/* Accept locally		*/
-	RTN_BROADCAST,		/* Accept locally as broadcast,
+	RTN_UNICAST, /* Gateway or direct route	*/
+	RTN_LOCAL, /* Accept locally		*/
+	RTN_BROADCAST, /* Accept locally as broadcast,
 				   send as broadcast */
-	RTN_ANYCAST,		/* Accept locally as broadcast,
+	RTN_ANYCAST, /* Accept locally as broadcast,
 				   but send as unicast */
-	RTN_MULTICAST,		/* Multicast route		*/
-	RTN_BLACKHOLE,		/* Drop				*/
-	RTN_UNREACHABLE,	/* Destination is unreachable   */
-	RTN_PROHIBIT,		/* Administratively prohibited	*/
-	RTN_THROW,		/* Not in this table		*/
-	RTN_NAT,		/* Translate this address	*/
-	RTN_XRESOLVE,		/* Use external resolver	*/
-	RTN_POLICY_FAILED,	/* Failed ingress/egress policy */
+	RTN_MULTICAST, /* Multicast route		*/
+	RTN_BLACKHOLE, /* Drop				*/
+	RTN_UNREACHABLE, /* Destination is unreachable   */
+	RTN_PROHIBIT, /* Administratively prohibited	*/
+	RTN_THROW, /* Not in this table		*/
+	RTN_NAT, /* Translate this address	*/
+	RTN_XRESOLVE, /* Use external resolver	*/
+	RTN_POLICY_FAILED, /* Failed ingress/egress policy */
 	__RTN_MAX
 };
 
@@ -314,6 +319,8 @@ enum rtattr_type_t {
 	RTA_PREF,
 	RTA_ENCAP_TYPE,
 	RTA_ENCAP,
+	RTA_EXPIRES,
+	RTA_PAD,
 	RTA_UID,
 	__RTA_MAX
 };
@@ -539,6 +546,10 @@ enum {
 	TCA_FCNT,
 	TCA_STATS2,
 	TCA_STAB,
+	TCA_PAD,
+	TCA_DUMP_INVISIBLE,
+	TCA_CHAIN,
+	TCA_HW_OFFLOAD,
 	__TCA_MAX
 };
 
