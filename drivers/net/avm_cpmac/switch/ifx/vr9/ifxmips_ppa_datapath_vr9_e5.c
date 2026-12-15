@@ -1209,14 +1209,17 @@ static int ifx_ppa_ptm_hard_start_xmit(struct sk_buff *skb, struct net_device *d
 			skb->len + byteoff + sizeof(struct sk_buff *));
 
 	/*  free previous skb   */
-	free_skb_clear_dataptr(desc);
+	skb_to_free = get_skb_pointer(desc->dataptr);
+	if (skb_to_free != NULL)
+		dev_kfree_skb_any(skb_to_free); // hier stuerzt es ab (Unhandled kernel unaligned access)
 
 	/*  detach from protocol    */
 	skb_to_free = skb;
-    if( (skb = skb_break_away_from_protocol_avm(skb)) == NULL) {
+    if( (skb = skb_break_away_from_protocol(skb)) == NULL) {
         skb = skb_to_free;
 		goto ALLOC_SKB_TX_FAIL;
     }
+	dev_kfree_skb_any(skb_to_free);
 
 	put_skb_to_dbg_pool(skb);
 
@@ -1558,14 +1561,16 @@ static int ifx_ppa_eth_qos_hard_start_xmit_e5(struct sk_buff *skb, struct net_de
 
     /*  free previous skb   */
     ASSERT((reg_desc.dataptr & 31) == 0, "reg_desc.dataptr (0x%#x) must be 8 DWORDS aligned", reg_desc.dataptr);
-    free_skb_clear_dataptr(&reg_desc);
+    skb_to_free = get_skb_pointer(reg_desc.dataptr);
+    dev_kfree_skb_any(skb_to_free);
 
     /*  detach from protocol    */
     skb_to_free = skb;
-    if( (skb = skb_break_away_from_protocol_avm(skb)) == NULL) {
+    if( (skb = skb_break_away_from_protocol(skb)) == NULL) {
         skb = skb_to_free;
 		goto ALLOC_SKB_TX_FAIL;
     }
+    dev_kfree_skb_any(skb_to_free);
 
     put_skb_to_dbg_pool(skb);
 
@@ -2072,6 +2077,7 @@ static irqreturn_t mailbox1_irq_handler(int irq __attribute__ ((unused)), void *
 		struct sk_buff *new_skb;
 		volatile struct tx_descriptor *desc = &CPU_TO_WAN_SWAP_DESC_BASE[g_cpu_to_wan_swap_desc_pos];
 		struct tx_descriptor reg_desc = { 0 };
+		struct sk_buff *skb_to_free;
 
 #if defined(CONFIG_AVMNET_DEBUG) 
 		if ( g_dbg_datapath & DBG_ENABLE_MASK_DEBUG_MAILBOX )
@@ -2091,7 +2097,9 @@ static irqreturn_t mailbox1_irq_handler(int irq __attribute__ ((unused)), void *
 				g_cpu_to_wan_swap_desc_pos = 0;
 
 			/*  free previous skb   */
-			free_skb_clear_dataptr(desc);
+			skb_to_free = get_skb_pointer(desc->dataptr);
+			if (skb_to_free != NULL)
+				dev_kfree_skb_any(skb_to_free);
 			put_skb_to_dbg_pool(new_skb);
 
 			/*  update descriptor   */
@@ -4423,11 +4431,8 @@ static INLINE int alloc_bonding_dma(void)
 static INLINE void free_dma(void)
 {
     volatile struct tx_descriptor *p;
+    struct sk_buff *skb_to_free;
     int i;
-
-    dma_device_unregister(g_dma_device_ppe);
-	dma_device_release(g_dma_device_ppe);
-	g_dma_device_ppe = NULL;
 
     if ( g_eth_wan_mode == 0 || g_wanqos_en )
     {
@@ -4438,14 +4443,16 @@ static INLINE void free_dma(void)
                 p = (volatile struct tx_descriptor *)E1_FRAG_RX_DESC_BASE(0);
                 for ( i = 0; i < E1_FRAG_RX_DESC_NUM; i++ )
                 {
-                    free_skb_clear_dataptr(p);
+                    skb_to_free = get_skb_pointer(p->dataptr);
+                    dev_kfree_skb_any(skb_to_free);
                     p++;
                 }
 
                 p = (volatile struct tx_descriptor *)B1_RX_LINK_LIST_DESC_BASE;
                 for ( i = 0; i < B1_RX_LINK_LIST_DESC_NUM; i++ )
                 {
-                    free_skb_clear_dataptr(p);
+                    skb_to_free = get_skb_pointer(p->dataptr);
+                    dev_kfree_skb_any(skb_to_free);
                     p++;
                 }
             }
@@ -4455,7 +4462,8 @@ static INLINE void free_dma(void)
             p = (volatile struct tx_descriptor *)CPU_TO_WAN_TX_DESC_BASE;
             for ( i = 0; i < CPU_TO_WAN_TX_DESC_NUM; i++ )
             {
-                free_skb_clear_dataptr(p);
+                skb_to_free = get_skb_pointer(p->dataptr);
+                dev_kfree_skb_any(skb_to_free);
                 p++;
             }
         }
@@ -4465,7 +4473,8 @@ static INLINE void free_dma(void)
             p = (volatile struct tx_descriptor *)WAN_TX_DESC_BASE(0);
             for ( i = 0; i < WAN_TX_DESC_NUM_TOTAL; i++ )
             {
-                free_skb_clear_dataptr(p);
+                skb_to_free = get_skb_pointer(p->dataptr);
+                dev_kfree_skb_any(skb_to_free);
                 p++;
             }
         }
@@ -4475,7 +4484,8 @@ static INLINE void free_dma(void)
             p = (volatile struct tx_descriptor *)CPU_TO_WAN_SWAP_DESC_BASE;
             for ( i = 0; i < CPU_TO_WAN_SWAP_DESC_NUM; i++ )
             {
-                free_skb_clear_dataptr(p);
+                skb_to_free = get_skb_pointer(p->dataptr);
+                dev_kfree_skb_any(skb_to_free);
                 p++;
             }
         }
@@ -4491,7 +4501,8 @@ static INLINE void free_dma(void)
             if ( g_eth_wan_mode != 0 && !g_wanqos_en )
                 break;
   #endif
-            free_skb_clear_dataptr(p);
+            skb_to_free = get_skb_pointer(p->dataptr);
+            dev_kfree_skb_any(skb_to_free);
             p++;
         }
     }
@@ -4501,7 +4512,8 @@ static INLINE void free_dma(void)
     p = (volatile struct tx_descriptor *)DMA_RX_CH2_DESC_BASE;
     for ( i = 0; i < DMA_RX_CH2_DESC_NUM; i++ )
     {
-        free_skb_clear_dataptr(p);
+        skb_to_free = get_skb_pointer(p->dataptr);
+        dev_kfree_skb_any(skb_to_free);
         p++;
     }
 #endif
@@ -4511,11 +4523,16 @@ static INLINE void free_dma(void)
         p = (volatile struct tx_descriptor *)DMA_TX_CH1_DESC_BASE;
         for ( i = 0; i < DMA_TX_CH1_DESC_NUM; i++ )
         {
-            free_skb_clear_dataptr(p);
+            skb_to_free = get_skb_pointer(p->dataptr);
+            dev_kfree_skb_any(skb_to_free);
             p++;
         }
     }
 
+	// AVM: we do this in dma_shutdown_gracefully
+	dma_device_unregister(g_dma_device_ppe);
+	dma_device_release(g_dma_device_ppe);
+	g_dma_device_ppe = NULL;
 
 #if defined(DEBUG_SKB_SWAP) && DEBUG_SKB_SWAP
     for ( i = 0; i < NUM_ENTITY(g_dbg_skb_swap_pool); i++ )

@@ -334,6 +334,10 @@ unsigned int cpmac_magpie_mdio_read(unsigned short regadr,
 }
 EXPORT_SYMBOL(cpmac_magpie_mdio_read);
 
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void (*cpmac_magpie_reset_cb_hook)(void);
+EXPORT_SYMBOL(cpmac_magpie_reset_cb_hook);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpmac_magpie_reset(enum avm_cpmac_magpie_reset value)
@@ -394,8 +398,12 @@ void cpmac_magpie_reset(enum avm_cpmac_magpie_reset value)
         }else{
             ifx_gpio_output_clear(reset_pin, IFX_GPIO_MODULE_WLAN_OFFLOAD_WASP_RESET);
         }
-
-        msleep(500);
+		if(cpmac_magpie_reset_cb_hook) {
+			msleep(10);
+			cpmac_magpie_reset_cb_hook();
+		} else {
+			msleep(500);
+		}
         wasp_in_reset = 0;
     }
 

@@ -101,6 +101,7 @@ extern void nand_wait_ready(struct mtd_info *mtd);
 #define NAND_CMD_STATUS_ERROR1	0x74
 #define NAND_CMD_STATUS_ERROR2	0x75
 #define NAND_CMD_STATUS_ERROR3	0x76
+#define NAND_CMD_ECCSTATUS      0x7A
 #define NAND_CMD_STATUS_RESET	0x7f
 #define NAND_CMD_STATUS_CLEAR	0xff
 #define NAND_CMD_CACHEREAD_SEQ_CONTINUE     0x31

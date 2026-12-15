@@ -273,7 +273,7 @@ struct _avm_hw_config avm_hardware_config_hw206[] = {
     { .name = "gpio_avm_uart_tx",               .value = 10  },
 
     { .name = "gpio_avm_extphy1_reset",         .value = 11  },
-    { .name = "gpio_avm_mdio_clk",              .value = 12, },
+    { .name = "gpio_avm_mdio_clk",              .value = 12,  },
     { .name = "gpio_avm_mdio_data",             .value = 19  },
 
     { .name = "gpio_avm_peregrine_reset",       .value = 17 },

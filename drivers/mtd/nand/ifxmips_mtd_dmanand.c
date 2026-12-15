@@ -40,6 +40,7 @@
 #include <linux/smp_lock.h>
 #include <asm/io.h>
 #include <asm/system.h>
+#include <asm/prom.h>
 
 /* Project header */
 #include <ifx_types.h>
@@ -105,7 +106,6 @@ static inline void NAND_ENABLE_CE(struct nand_chip *nand)  { IFX_REG_W32_MASK(0,
 /* HSNAND private structure */
 struct hsnand_info {
     enum chip_ecc       ecc_error;
-    enum chip_hwecc     enable_hwecc;
 #if defined(CONFIG_AR10)
     unsigned int        current_page;
     unsigned int        ndac_ctl_1;
@@ -115,6 +115,7 @@ struct hsnand_info {
     unsigned char       *tmp_buffer;
     wait_queue_head_t   hsnand_wait;
     volatile long       wait_flag;
+    enum chip_ecc (*read_eccstatus)(struct mtd_info *mtd, unsigned int command);
 };
 
 struct hsnand_info hsnand_dev;
@@ -165,25 +166,24 @@ static int ifx_hsnand_dma_intr_handler(struct dma_device_info *dma_dev, int stat
 void debug_nand(void) {   
 
     printk("\n**** Dumping HSNAND/EBU Registers *****\n");
-    printk("EBU_CLC:   	  0x%08x\n", IFX_REG_R32(IFX_EBU_CLC));
-    printk("IEN_ECC:      0x%08x\n", IFX_REG_R32(IFX_EBU_ECC_IEN));
-    printk("EBU CON:	  0x%08x\n", IFX_REG_R32(IFX_EBU_CON));
-    printk("ADDRSEL1:     0x%08x\n", IFX_REG_R32(IFX_EBU_ADDSEL1));
-    printk("EBU_NAND_CON: 0x%08x\n", IFX_REG_R32(IFX_EBU_NAND_CON));
-    printk("EBU_BUSCON:   0x%08x\n", IFX_REG_R32(IFX_EBU_BUSCON1));
-    printk("CS_BASE_A:    0x%08x\n", IFX_REG_R32(IFX_CS_BASE_A));
-    printk("HSNAND_DEV:	  0x%08x\n", IFX_REG_R32(IFX_NAND_INFO));
-    printk("NDAC_CTL1: 	  0x%08x\n", IFX_REG_R32(IFX_NDAC_CTL1));
-    printk("NDAC_CTL2: 	  0x%08x\n", IFX_REG_R32(IFX_NDAC_CTL2));
-    printk("HSMD_CTL:  	  0x%08x\n", IFX_REG_R32(IFX_HSMD_CTRL));
-    printk("RX_CNT:    	  0x%08x\n", IFX_REG_R32(IFX_RX_CNT));
-    printk("NAND_ECC_CR:  0x%08x\n", IFX_REG_R32(IFX_EBU_NAND_ECC_CR));
-    printk("INTR_MSK_CTRL: 0x%08x\n",IFX_REG_R32(IFX_HSNAND_INTR_MASK_CTRL));
-    printk("INTR_STAT: 	  0x%08x\n", IFX_REG_R32(IFX_HSNAND_INTR_STAT));
-    printk("ECC CR:	  0x%08x\n", IFX_REG_R32(IFX_EBU_NAND_ECC_CR));
-    printk("ECC0 :	  0x%08x\n", IFX_REG_R32(IFX_EBU_NAND_ECC0));
-    printk("RX_CNT:	  0x%08x\n", IFX_REG_R32(IFX_RX_CNT));
-    printk("DX_PLUS:	  0x%08x\n", IFX_REG_R32(IFX_DPLUS_CTRL));
+    printk("EBU_CLC:        0x%08x\n", IFX_REG_R32(IFX_EBU_CLC));
+    printk("IEN_ECC:        0x%08x\n", IFX_REG_R32(IFX_EBU_ECC_IEN));
+    printk("ECC CR:         0x%08x\n", IFX_REG_R32(IFX_EBU_NAND_ECC_CR));
+    printk("ECC0:           0x%08x\n", IFX_REG_R32(IFX_EBU_NAND_ECC0));
+    printk("EBU CON:        0x%08x\n", IFX_REG_R32(IFX_EBU_CON));
+    printk("ADDRSEL1:       0x%08x\n", IFX_REG_R32(IFX_EBU_ADDSEL1));
+    printk("EBU_NAND_CON:   0x%08x\n", IFX_REG_R32(IFX_EBU_NAND_CON));
+    printk("EBU_BUSCON:     0x%08x\n", IFX_REG_R32(IFX_EBU_BUSCON1));
+    printk("CS_BASE_A:      0x%08x\n", IFX_REG_R32(IFX_CS_BASE_A));
+    printk("HSNAND_DEV:     0x%08x\n", IFX_REG_R32(IFX_NAND_INFO));
+    printk("NDAC_CTL1:      0x%08x\n", IFX_REG_R32(IFX_NDAC_CTL1));
+    printk("NDAC_CTL2:      0x%08x\n", IFX_REG_R32(IFX_NDAC_CTL2));
+    printk("HSMD_CTL:       0x%08x\n", IFX_REG_R32(IFX_HSMD_CTRL));
+    printk("RX_CNT:         0x%08x\n", IFX_REG_R32(IFX_RX_CNT));
+    printk("INTR_MSK_CTRL:  0x%08x\n",IFX_REG_R32(IFX_HSNAND_INTR_MASK_CTRL));
+    printk("INTR_STAT:      0x%08x\n", IFX_REG_R32(IFX_HSNAND_INTR_STAT));
+    printk("RX_CNT:         0x%08x\n", IFX_REG_R32(IFX_RX_CNT));
+    printk("DX_PLUS:        0x%08x\n", IFX_REG_R32(IFX_DPLUS_CTRL));
 }
 
 void debug_dma(int channel)
@@ -221,11 +221,7 @@ static int ifx_nand_ready(struct mtd_info *mtd __attribute__((unused)))
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void ifx_hsnand_setup_hwecc(enum chip_hwecc status) {
-
-    struct hsnand_info *hsnand = &hsnand_dev;
-
-    hsnand->enable_hwecc = status;
+static void ifx_hsnand_setup_chipecc(enum chip_hwecc status) {
 
     RESET_CHIP();
 
@@ -240,6 +236,92 @@ static void ifx_hsnand_setup_hwecc(enum chip_hwecc status) {
 }
 
 /*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void ifx_hsnand_hwctl(struct mtd_info *mtd, int mode) {
+
+#if 0
+    unsigned int reg, ecc_status;
+
+    *IFX_EBU_NAND_ECC0 = 0;
+
+    reg = SM(IFX_EBU_ECC_IEN_ENABLE, IFX_EBU_ECC_IEN_IR);
+    IFX_REG_W32(reg | IFX_REG_R32(IFX_EBU_ECC_IEN), IFX_EBU_ECC_IEN);
+    *IFX_EBU_NAND_CON |= IFX_EBU_NAND_CON_ECC;
+    *IFX_RX_CNT = 0;
+    reg = SM(IFX_EBU_NAND_ECC_CRM_ENABLE, IFX_EBU_NAND_ECC_CRM) |
+          SM(IFX_EBU_NAND_ECC_PAGE_512, IFX_EBU_NAND_ECC_PAGE);
+    IFX_REG_W32(reg, IFX_EBU_NAND_ECC_CR);
+
+    debug_nand();
+#endif
+} 
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static enum chip_ecc ifx_hsnand_read_eccstatus(struct mtd_info *mtd, unsigned int command) {
+
+    unsigned int status;
+    register struct nand_chip *chip = mtd->priv;
+
+    chip->cmd_ctrl(mtd, NAND_CMD_STATUS, NAND_CLE | NAND_CTRL_CHANGE);
+    status = chip->read_byte(mtd);
+    chip->cmd_ctrl(mtd, command, NAND_NCE | NAND_CLE | NAND_CTRL_CHANGE);
+    chip->cmd_ctrl(mtd, NAND_CMD_NONE, NAND_NCE | NAND_CTRL_CHANGE);
+
+    if(status & NAND_STATUS_FAIL) {
+        return uncorrectable;
+    }
+    if(status & NAND_STATUS_CRITICAL_BLOCK) {
+        return correctable;
+    }
+    return no_error;
+}
+
+/*------------------------------------------------------------------------------------------*\
+ * Toshiba ECC-Status
+ * | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
+ * | Sector - info | Errors        |
+\*------------------------------------------------------------------------------------------*/
+static enum chip_ecc ifx_hsnand_toshiba_read_eccstatus(struct mtd_info *mtd, unsigned int command) {
+
+    unsigned int i, status, eccstatus;
+    register struct nand_chip *chip = mtd->priv;
+    enum chip_ecc chip_ecc_status = no_error;
+
+    chip->cmd_ctrl(mtd, NAND_CMD_STATUS, NAND_CLE | NAND_CTRL_CHANGE);
+    status = chip->read_byte(mtd);
+
+    if (status & NAND_STATUS_CRITICAL_BLOCK) {
+        printk(KERN_ERR "{%s} status 0x%x ecc.steps %d\n", __func__, status, chip->ecc.steps);
+
+        chip->cmd_ctrl(mtd, NAND_CMD_ECCSTATUS, NAND_CLE | NAND_CTRL_CHANGE);
+
+        /*-------------------------------------------------------------*\
+         * die FLASH-interne ECC wird für je 512 Byte berechnet,
+         * wir schreiben aber eine 1Bit ECC für 256 Bytes
+        \*-------------------------------------------------------------*/
+        for (i = 0; i < (chip->ecc.steps >> 1); i++) {
+            eccstatus = chip->read_byte(mtd);
+            printk(KERN_ERR "{%s} Sector %d eccstatus 0x%x\n", __func__, i, eccstatus);
+
+            if ((eccstatus & 0xFF) < 7) {
+                chip_ecc_status = correctable;
+            }
+        }
+    }
+
+    if (status & NAND_STATUS_FAIL) {
+        printk(KERN_ERR "{%s} status 0x%x\n", __func__, status);
+        chip_ecc_status = uncorrectable;
+    }
+
+    chip->cmd_ctrl(mtd, command, NAND_NCE | NAND_CLE | NAND_CTRL_CHANGE);
+    chip->cmd_ctrl(mtd, NAND_CMD_NONE, NAND_NCE | NAND_CTRL_CHANGE);
+
+    return chip_ecc_status;
+}
+
+/*------------------------------------------------------------------------------------------*\
  * fn static void ifx_hsnand_write_page_raw(struct mtd_info *mtd, struct nand_chip *chip, const u8 *buf)
  * ingroup  IFX_HSNAND_DRV
  * brief write page with hardware ECC checking mechanism
@@ -250,7 +332,13 @@ static void ifx_hsnand_setup_hwecc(enum chip_hwecc status) {
 \*------------------------------------------------------------------------------------------*/
 static void ifx_hsnand_write_page_raw(struct mtd_info *mtd, struct nand_chip *chip, const u8 *buf)
 {
-    chip->write_buf(mtd, buf, mtd->writesize);
+
+    if (mtd->writesize == 4096) {           /*--- der VR9 kann keine 4k Pages schreiben ---*/
+        chip->write_buf(mtd, buf, 2048);
+        chip->write_buf(mtd, &buf[2048], 2048);
+    } else 
+        chip->write_buf(mtd, buf, mtd->writesize);
+
 	chip->write_buf(mtd, chip->oob_poi, mtd->oobsize);
     return;
 }
@@ -296,12 +384,11 @@ static unsigned int ifx_hsnand_verify_hwecc(unsigned char *buf, unsigned char *t
 }
 
 /*------------------------------------------------------------------------------------------*\
+ * read page with internal micron-nandchip ecc
 \*------------------------------------------------------------------------------------------*/
-static int ifx_hsnand_read_page_hwecc(struct mtd_info *mtd, struct nand_chip *chip, uint8_t *buf, int page)
+static int ifx_hsnand_micron_read_page_hwecc(struct mtd_info *mtd, struct nand_chip *chip, uint8_t *buf, int page)
 {
     struct hsnand_info *hsnand = &hsnand_dev;
-    unsigned int eccbytes = (1<<9);
-    unsigned int eccsteps = chip->ecc.size / eccbytes;
     unsigned int i, biterror, biterror_oob, biterror_oob_ecc;
     unsigned int oob_offset, oob_len;
 
@@ -314,7 +401,7 @@ static int ifx_hsnand_read_page_hwecc(struct mtd_info *mtd, struct nand_chip *ch
 
     switch (hsnand->ecc_error) {
         case correctable:
-            ifx_hsnand_setup_hwecc(chip_disable_hwecc);     /*--- noch mal lesen ohne HWECC ---*/
+            ifx_hsnand_setup_chipecc(chip_disable_hwecc);     /*--- noch mal lesen ohne HWECC ---*/
 
 #if defined(CONFIG_VR9)
             chip->cmdfunc(mtd, NAND_CMD_READ0, 0, page);
@@ -326,11 +413,11 @@ static int ifx_hsnand_read_page_hwecc(struct mtd_info *mtd, struct nand_chip *ch
             chip->ecc.read_oob(mtd, chip, page, 1);
 #endif
 
-            ifx_hsnand_setup_hwecc(chip_enable_hwecc);
+            ifx_hsnand_setup_chipecc(chip_enable_hwecc);
 
-            for (i = 0; i < eccsteps; i++) {
+            for (i = 0; i < chip->ecc.steps; i++) {
 
-                biterror = ifx_hsnand_verify_hwecc(&buf[i * eccbytes], &hsnand->hwecc_buffer[i * eccbytes], eccbytes);
+                biterror = ifx_hsnand_verify_hwecc(&buf[i * chip->ecc.size], &hsnand->hwecc_buffer[i * chip->ecc.size], chip->ecc.size);
 #if 1
                 oob_offset = chip->ecc.layout->oobfree[i].offset;
                 oob_len = chip->ecc.layout->oobfree[i].length;
@@ -356,6 +443,37 @@ static int ifx_hsnand_read_page_hwecc(struct mtd_info *mtd, struct nand_chip *ch
                 }
                 mtd->ecc_stats.corrected++;
             }
+            break;
+        case uncorrectable:
+            mtd->ecc_stats.failed++;
+            break;
+        case no_error:
+            break;
+    }
+
+	return 0;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int ifx_hsnand_toshiba_read_page_hwecc(struct mtd_info *mtd, struct nand_chip *chip, uint8_t *buf, int page)
+{
+    struct hsnand_info *hsnand = &hsnand_dev;
+
+    if (mtd->writesize == 4096) {           /*--- der VR9 kann keine 4k Pages schreiben ---*/
+        chip->read_buf(mtd, buf, 2048);
+        chip->read_buf(mtd, &buf[2048], 2048);
+    } else 
+        chip->read_buf(mtd, buf, mtd->writesize);
+#if defined(CONFIG_VR9)
+	chip->read_buf(mtd, chip->oob_poi, mtd->oobsize);
+#else
+    chip->ecc.read_oob(mtd, chip, page, 1);
+#endif
+
+    switch (hsnand->ecc_error) {
+        case correctable:
+            mtd->ecc_stats.corrected++;
             break;
         case uncorrectable:
             mtd->ecc_stats.failed++;
@@ -422,7 +540,7 @@ verify_retry:
                 break;
             case correctable:
                 printk(KERN_ERR "VERIFY-ERROR on page: %d: rewrite also results in a correctable error\n", page);
-                ifx_hsnand_read_page_hwecc(mtd, chip, hsnand->tmp_buffer, page);
+                chip->ecc.read_page_raw(mtd, chip, hsnand->tmp_buffer, page);   /*--- ifx_hsnand_read_page_hwecc(mtd, chip, hsnand->tmp_buffer, page); ---*/
                 if(mtd->ecc_stats.failed - stats.failed) {
                     printk(KERN_ERR "VERIFY-ERROR on page: %d: too many biterrors\n", page);
                     return -EIO;
@@ -882,26 +1000,17 @@ static void ifx_hsnand_command(struct mtd_info *mtd, unsigned int command, int c
         case NAND_CMD_READ0:
         case NAND_CMD_READ1:
             {
-                unsigned int status;
                 struct hsnand_info *hsnand = &hsnand_dev;
                 
-                hsnand->ecc_error = no_error;
-                if (likely(hsnand->enable_hwecc == chip_enable_hwecc)) {
+                if (hsnand->read_eccstatus)
+                    hsnand->ecc_error = hsnand->read_eccstatus(mtd, command);
+                else
+                    hsnand->ecc_error = no_error;
 
-                    chip->cmd_ctrl(mtd, NAND_CMD_STATUS, NAND_CLE | NAND_CTRL_CHANGE);
-                    status = chip->read_byte(mtd);
-                    chip->cmd_ctrl(mtd, command, NAND_NCE | NAND_CLE | NAND_CTRL_CHANGE);
-                    chip->cmd_ctrl(mtd, NAND_CMD_NONE, NAND_NCE | NAND_CTRL_CHANGE);
-
-                    if(status & NAND_STATUS_FAIL) {
-                        printk(KERN_ERR "[%s] read block failed (status: 0x%x, column: 0x%x page: 0x%x)\n", __func__, status, column, page_addr);
-                        hsnand->ecc_error = uncorrectable;
-                    }
-                    if(status & NAND_STATUS_CRITICAL_BLOCK) {
-                        printk(KERN_ERR "[%s] read block is critical (status: 0x%x, column: 0x%x page: 0x%x)\n", __func__, status, column, page_addr);
-                        hsnand->ecc_error = correctable;
-                    }
-                }
+                if (hsnand->ecc_error == uncorrectable)
+                    printk(KERN_ERR "[%s] read block failed (column: 0x%x page: 0x%x)\n", __func__, column, page_addr);
+                if (hsnand->ecc_error == correctable)
+                    printk(KERN_ERR "[%s] read block is critical (column: 0x%x page: 0x%x)\n", __func__, column, page_addr);
             }
             break;
 
@@ -982,7 +1091,7 @@ static int ifx_hsnand_dma_setup(struct mtd_info *mtd)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void ifx_hsnand_chip_init(void) {
+void ifx_hsnand_chip_init(unsigned int chipselect) {
 
     u32 reg;
     
@@ -1030,66 +1139,68 @@ void ifx_hsnand_chip_init(void) {
 #endif
 #endif /*--- #if !defined(CONFIG_AR10) ---*/
 
-#if defined(CONFIG_NAND_CS1)
-    reg = (NAND_BASE_ADDRESS & 0x1fffff00)| IFX_EBU_ADDSEL1_MASK(2)| IFX_EBU_ADDSEL1_REGEN;
-    IFX_REG_W32(~IFX_EBU_ADDSEL1_REGEN, IFX_EBU_ADDSEL0);
-    IFX_REG_W32(reg, IFX_EBU_ADDSEL1);
-    reg = IFX_EBU_BUSCON1_SETUP | 
-          SM(IFX_EBU_BUSCON1_ALEC3,IFX_EBU_BUSCON1_ALEC) |
-          SM(IFX_EBU_BUSCON1_BCGEN_RES,IFX_EBU_BUSCON1_BCGEN) |
-          SM(IFX_EBU_BUSCON1_WAITWRC2,IFX_EBU_BUSCON1_WAITWRC) |
-          SM(IFX_EBU_BUSCON1_WAITRDC2,IFX_EBU_BUSCON1_WAITRDC) |
-          SM(IFX_EBU_BUSCON1_HOLDC1,IFX_EBU_BUSCON1_HOLDC) |
-          SM(IFX_EBU_BUSCON1_RECOVC1,IFX_EBU_BUSCON1_RECOVC) |
-          SM(IFX_EBU_BUSCON1_CMULT4,IFX_EBU_BUSCON1_CMULT);
-    IFX_REG_W32(reg, IFX_EBU_BUSCON1);
+    if (chipselect) {
+        reg = (NAND_BASE_ADDRESS & 0x1fffff00)| IFX_EBU_ADDSEL1_MASK(2)| IFX_EBU_ADDSEL1_REGEN;
+        IFX_REG_W32(reg, IFX_EBU_ADDSEL1);
 
-    reg = SM(IFX_EBU_NAND_CON_NANDM_ENABLE, IFX_EBU_NAND_CON_NANDM) |
-          SM(IFX_EBU_NAND_CON_CSMUX_E_ENABLE,IFX_EBU_NAND_CON_CSMUX_E) |
-          SM(IFX_EBU_NAND_CON_CS_P_LOW,IFX_EBU_NAND_CON_CS_P) |
-          SM(IFX_EBU_NAND_CON_SE_P_LOW,IFX_EBU_NAND_CON_SE_P) |
-          SM(IFX_EBU_NAND_CON_WP_P_LOW,IFX_EBU_NAND_CON_WP_P) |
-          SM(IFX_EBU_NAND_CON_PRE_P_LOW,IFX_EBU_NAND_CON_PRE_P) |
-          SM(IFX_EBU_NAND_CON_IN_CS1,IFX_EBU_NAND_CON_IN_CS) |
-          SM(IFX_EBU_NAND_CON_OUT_CS1,IFX_EBU_NAND_CON_OUT_CS);
-    IFX_REG_W32(reg,IFX_EBU_NAND_CON);         
+        reg = IFX_EBU_BUSCON1_SETUP | 
+              SM(IFX_EBU_BUSCON1_ALEC3,IFX_EBU_BUSCON1_ALEC) |
+              SM(IFX_EBU_BUSCON1_BCGEN_RES,IFX_EBU_BUSCON1_BCGEN) |
+              SM(IFX_EBU_BUSCON1_WAITWRC2,IFX_EBU_BUSCON1_WAITWRC) |
+              SM(IFX_EBU_BUSCON1_WAITRDC2,IFX_EBU_BUSCON1_WAITRDC) |
+              SM(IFX_EBU_BUSCON1_HOLDC1,IFX_EBU_BUSCON1_HOLDC) |
+              SM(IFX_EBU_BUSCON1_RECOVC1,IFX_EBU_BUSCON1_RECOVC) |
+              SM(IFX_EBU_BUSCON1_CMULT4,IFX_EBU_BUSCON1_CMULT);
+        IFX_REG_W32(reg, IFX_EBU_BUSCON1);
 
-#if defined(CONFIG_VR9)
-    IFX_REG_W32(NAND_BASE_ADDRESS & 0x1fffffff, IFX_CS_BASE_A);
-
-    /*--- set DMA-Baseaddress - include Chip-Select ---*/ 
-    IFX_REG_W32((NAND_BASE_ADDRESS & 0x1fffffff) + NAND_CMD_CS, IFX_BASE_A);
-#endif /*--- #if defined(CONFIG_VR9) ---*/
-#else
-    reg = (NAND_BASE_ADDRESS & 0x1fffff00)| IFX_EBU_ADDSEL0_MASK(3)| IFX_EBU_ADDSEL0_REGEN;
-    IFX_REG_W32(reg, IFX_EBU_ADDSEL0);
-    reg = IFX_EBU_BUSCON1_SETUP | 
-          SM( IFX_EBU_BUSCON1_ALEC3      ,IFX_EBU_BUSCON1_ALEC) |
-          SM( IFX_EBU_BUSCON1_BCGEN_RES  ,IFX_EBU_BUSCON1_BCGEN) |
-          SM( IFX_EBU_BUSCON1_WAITWRC2   ,IFX_EBU_BUSCON1_WAITWRC) |
-          SM( IFX_EBU_BUSCON1_WAITRDC2   ,IFX_EBU_BUSCON1_WAITRDC) |
-          SM( IFX_EBU_BUSCON1_HOLDC1     ,IFX_EBU_BUSCON1_HOLDC) |
-          SM( IFX_EBU_BUSCON1_RECOVC1    ,IFX_EBU_BUSCON1_RECOVC) |
-          SM( IFX_EBU_BUSCON1_CMULT4     ,IFX_EBU_BUSCON1_CMULT);
-    IFX_REG_W32(reg, IFX_EBU_BUSCON0);
-
-    reg = SM( IFX_EBU_NAND_CON_NANDM_ENABLE     , IFX_EBU_NAND_CON_NANDM) |
-          SM( IFX_EBU_NAND_CON_CSMUX_E_ENABLE   ,IFX_EBU_NAND_CON_CSMUX_E) |
-          SM( IFX_EBU_NAND_CON_CS_P_LOW         ,IFX_EBU_NAND_CON_CS_P) |
-          SM( IFX_EBU_NAND_CON_SE_P_LOW         ,IFX_EBU_NAND_CON_SE_P) |
-          SM( IFX_EBU_NAND_CON_WP_P_LOW         ,IFX_EBU_NAND_CON_WP_P) |
-          SM( IFX_EBU_NAND_CON_PRE_P_LOW        ,IFX_EBU_NAND_CON_PRE_P) |
-          SM( IFX_EBU_NAND_CON_IN_CS0           ,IFX_EBU_NAND_CON_IN_CS) |
-          SM( IFX_EBU_NAND_CON_OUT_CS0          ,IFX_EBU_NAND_CON_OUT_CS);
-    IFX_REG_W32(reg,IFX_EBU_NAND_CON);         
+        reg = SM(IFX_EBU_NAND_CON_NANDM_ENABLE, IFX_EBU_NAND_CON_NANDM) |
+              SM(IFX_EBU_NAND_CON_CSMUX_E_ENABLE,IFX_EBU_NAND_CON_CSMUX_E) |
+              SM(IFX_EBU_NAND_CON_CS_P_LOW,IFX_EBU_NAND_CON_CS_P) |
+              SM(IFX_EBU_NAND_CON_SE_P_LOW,IFX_EBU_NAND_CON_SE_P) |
+              SM(IFX_EBU_NAND_CON_WP_P_LOW,IFX_EBU_NAND_CON_WP_P) |
+              SM(IFX_EBU_NAND_CON_PRE_P_LOW,IFX_EBU_NAND_CON_PRE_P) |
+              SM(IFX_EBU_NAND_CON_IN_CS1,IFX_EBU_NAND_CON_IN_CS) |
+              SM(IFX_EBU_NAND_CON_OUT_CS1,IFX_EBU_NAND_CON_OUT_CS) |
+              SM(IFX_EBU_NAND_CON_ECC_ON,IFX_EBU_NAND_CON_ECC);
+        IFX_REG_W32(reg,IFX_EBU_NAND_CON);         
 
 #if defined(CONFIG_VR9)
-    IFX_REG_W32(NAND_BASE_ADDRESS & 0x1fffffff, IFX_CS_BASE_A);
+        IFX_REG_W32(NAND_BASE_ADDRESS & 0x1fffffff, IFX_CS_BASE_A);
 
-    /*--- set DMA-Baseaddress - include Chip-Select ---*/ 
-    IFX_REG_W32((NAND_BASE_ADDRESS & 0x1fffffff) + NAND_CMD_CS, IFX_BASE_A);
+        /*--- set DMA-Baseaddress - include Chip-Select ---*/ 
+        IFX_REG_W32((NAND_BASE_ADDRESS & 0x1fffffff) + NAND_CMD_CS, IFX_BASE_A);
 #endif /*--- #if defined(CONFIG_VR9) ---*/
-#endif
+    } else {
+        reg = (NAND_BASE_ADDRESS & 0x1fffff00)| IFX_EBU_ADDSEL0_MASK(3)| IFX_EBU_ADDSEL0_REGEN;
+        IFX_REG_W32(reg, IFX_EBU_ADDSEL0);
+
+        reg = IFX_EBU_BUSCON1_SETUP | 
+              SM( IFX_EBU_BUSCON1_ALEC3      ,IFX_EBU_BUSCON1_ALEC) |
+              SM( IFX_EBU_BUSCON1_BCGEN_RES  ,IFX_EBU_BUSCON1_BCGEN) |
+              SM( IFX_EBU_BUSCON1_WAITWRC2   ,IFX_EBU_BUSCON1_WAITWRC) |
+              SM( IFX_EBU_BUSCON1_WAITRDC2   ,IFX_EBU_BUSCON1_WAITRDC) |
+              SM( IFX_EBU_BUSCON1_HOLDC1     ,IFX_EBU_BUSCON1_HOLDC) |
+              SM( IFX_EBU_BUSCON1_RECOVC1    ,IFX_EBU_BUSCON1_RECOVC) |
+              SM( IFX_EBU_BUSCON1_CMULT4     ,IFX_EBU_BUSCON1_CMULT);
+        IFX_REG_W32(reg, IFX_EBU_BUSCON0);
+
+        reg = SM( IFX_EBU_NAND_CON_NANDM_ENABLE     , IFX_EBU_NAND_CON_NANDM) |
+              SM( IFX_EBU_NAND_CON_CSMUX_E_ENABLE   ,IFX_EBU_NAND_CON_CSMUX_E) |
+              SM( IFX_EBU_NAND_CON_CS_P_LOW         ,IFX_EBU_NAND_CON_CS_P) |
+              SM( IFX_EBU_NAND_CON_SE_P_LOW         ,IFX_EBU_NAND_CON_SE_P) |
+              SM( IFX_EBU_NAND_CON_WP_P_LOW         ,IFX_EBU_NAND_CON_WP_P) |
+              SM( IFX_EBU_NAND_CON_PRE_P_LOW        ,IFX_EBU_NAND_CON_PRE_P) |
+              SM( IFX_EBU_NAND_CON_IN_CS0           ,IFX_EBU_NAND_CON_IN_CS) |
+              SM( IFX_EBU_NAND_CON_OUT_CS0          ,IFX_EBU_NAND_CON_OUT_CS);
+        IFX_REG_W32(reg,IFX_EBU_NAND_CON);         
+
+#if defined(CONFIG_VR9)
+        IFX_REG_W32(NAND_BASE_ADDRESS & 0x1fffffff, IFX_CS_BASE_A);
+
+        /*--- set DMA-Baseaddress - include Chip-Select ---*/ 
+        IFX_REG_W32((NAND_BASE_ADDRESS & 0x1fffffff) + NAND_CMD_CS, IFX_BASE_A);
+#endif /*--- #if defined(CONFIG_VR9) ---*/
+    }
 
     mb();
 
@@ -1099,7 +1210,7 @@ void ifx_hsnand_chip_init(void) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int ifx_nand_avm_check_for_hweccnand(struct nand_chip *this) {
+int ifx_nand_avm_check_for_hweccnand(struct nand_chip *this, unsigned int ChipID) {
 #define PRINT_TO_SCREEN(...)    printk(KERN_ERR "[NAND] "); printk(__VA_ARGS__); printk("\n")
 #define MAX_HWECC_TRIES         10
 
@@ -1110,34 +1221,21 @@ int ifx_nand_avm_check_for_hweccnand(struct nand_chip *this) {
     // sonst
     //    SW-ECC vom NAND-Treiber
     unsigned char result = 0;
-    unsigned char chip_maf_id;
-    unsigned char chip_dev_id;
-    unsigned char cellinfo, extid;
-
-    RESET_CHIP();
-
-    WRITE_NAND_COMMAND(0x90); // Read id
-    WRITE_NAND_ADDRESS(0x00);
-
-    chip_maf_id = READ_NAND();
-    chip_dev_id = READ_NAND();
+    unsigned int manuf = (ChipID >> 8) & 0xFF;
+    unsigned int dev_id = ChipID & 0xFF;
 
                              /*---  MT29F1G08ABADA            MT29F4G08ABADA ---*/
-    if( (chip_maf_id == 0x2c) && ((chip_dev_id == 0xf1) || (chip_dev_id == 0xdc)) ) {    
+    if( (manuf == 0x2c) && ((dev_id == 0xf1) || (dev_id == 0xdc)) ) {    
         int no_tries = 0;
 
-        cellinfo = READ_NAND();
-        extid    = READ_NAND();
-
 try_again:
-        ifx_hsnand_setup_hwecc(chip_enable_hwecc);
+        ifx_hsnand_setup_chipecc(chip_enable_hwecc);
 
         // use getfeature to read result
         WRITE_NAND_COMMAND(0xEE); // getFeature
         WRITE_NAND_ADDRESS(0x90); // array operation mode
         while( ! NAND_READY);
-        // read 4 bytes...
-        result = READ_NAND();
+        result = READ_NAND();       // read 4 bytes...
 
 #if defined(DEBUG_HSNAND)
         PRINT_TO_SCREEN("read feature bytes (after setting hw ecc): P1=0x%02x|P2=0x%02x|P3=0x%02x|P4=0x%02x",
@@ -1158,12 +1256,8 @@ try_again:
         }
 
         if(!result) {
-            struct hsnand_info *hsnand = &hsnand_dev;
-
             this->ecc.layout = &nand_oob_64_NANDwithHWEcc_FAILURE;
             
-            hsnand->enable_hwecc = CHIP_DISABLE_HW_ECC;
-
             PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
             PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
             PRINT_TO_SCREEN("!! MT29F1/MT29F4 erkannt, konnte aber den Hardware-ECC nicht aktivieren -> nutze SW-ECC !!");
@@ -1171,18 +1265,43 @@ try_again:
             PRINT_TO_SCREEN("!!   -YAFFS wird trotzdem massenhaft Warnungen auswerfen -> ECC stimmt halt nicht       !!");
             PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
             PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
-            return 1;
-        } else {
-            printk("[HSNAND] Hardware-ECC activated");
-            this->ecc.layout = &nand_oob_64_NANDwithHWEcc;
-            this->ecc.size = 1024 << (extid & 0x3);   /*--- die ecc.size muss gleich der mtd->write_size sein! ---*/
-            this->ecc.mode = NAND_ECC_HW;
+            return 0;
         }
     } else {
-        printk("[HSNAND] no Hardware-ECC found");
-        return 1;
+        return 0;
     }
-    return 0;
+    return 1;
+}
+
+static uint8_t scan_ff_pattern[] = { 0xff, 0xff };
+
+static struct nand_bbt_descr largepage_memorybased = {
+    .options = 0,
+    .offs = 0,
+    .len = 1,
+    .pattern = scan_ff_pattern
+};
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+unsigned int getChipID(void) {
+
+    unsigned char maf_id, dev_id, part_spec, extid;
+
+    RESET_CHIP();
+
+    WRITE_NAND_COMMAND(0x90); // Read id
+    WRITE_NAND_ADDRESS(0x00);
+
+    maf_id      = READ_NAND();
+    dev_id      = READ_NAND();
+
+    part_spec   = READ_NAND();     /*--- not needed ---*/
+    extid       = READ_NAND();
+    part_spec   = READ_NAND();
+
+    /*--- printk("{%s} chip_id 0x%x maf_id 0x%x\n", __func__, dev_id, maf_id); ---*/
+    return (dev_id | (maf_id << 8) | (extid << 16) | (part_spec << 24));
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -1197,6 +1316,7 @@ static int __init ifx_hsnand_init(void)
 {
     struct nand_chip *this;
     struct hsnand_info *hsnand = &hsnand_dev;
+    unsigned int i, ChipID;
     int err = 0;
 
     if(ifxmips_flashsize_nand == 0ULL) {
@@ -1204,7 +1324,24 @@ static int __init ifx_hsnand_init(void)
         return -ENXIO;
     }
 
-    ifx_hsnand_chip_init();
+#if defined(CONFIG_VR9)
+    {    
+        unsigned int hwrev = 0;
+        char *s;
+
+        s = prom_getenv("HWRevision");
+        if (s) {
+            hwrev = simple_strtoul(s, NULL, 10);
+        } 
+
+        if (hwrev == 209)
+            ifx_hsnand_chip_init(1);
+        else
+            ifx_hsnand_chip_init(0);
+    }
+#else
+    ifx_hsnand_chip_init(1);
+#endif
  
     ifx_hsnand_mtd = kmalloc(sizeof(struct mtd_info) + sizeof (struct nand_chip), GFP_KERNEL);
     if (!ifx_hsnand_mtd) {
@@ -1217,7 +1354,7 @@ static int __init ifx_hsnand_init(void)
     memset(ifx_hsnand_mtd, 0, sizeof(struct mtd_info));
     memset(this, 0, sizeof(struct nand_chip));
  
-    ifx_hsnand_mtd->name = (char *) kmalloc(16, GFP_KERNEL);
+    ifx_hsnand_mtd->name = kmalloc(16, GFP_KERNEL);
     if (ifx_hsnand_mtd->name == NULL) {
         printk("Unable to allocate HSNAND MTD device name\n");
         err = -ENOMEM;
@@ -1243,49 +1380,94 @@ static int __init ifx_hsnand_init(void)
 
     this->options = NAND_SKIP_BBTSCAN;
 
-    if (ifx_nand_avm_check_for_hweccnand(this)) {
+    ChipID = getChipID();
 
-        /*--- setup nandfunctions without hwecc & dma (first step) ---*/
-        sprintf((char *)ifx_hsnand_mtd->name, IFX_MTD_NAND_BANK_NAME);
-
-        this->ecc.mode = NAND_ECC_SOFT;
-
-        this->read_buf      = ifx_nand_read_buf;
-        this->write_buf     = ifx_nand_write_buf;
-
-    } else {
-        err = ifx_hsnand_dma_setup(ifx_hsnand_mtd);
-        if (err < 0) {
-            printk(KERN_ERR "[%s] HSNAND DMA setup failed\n", __func__);
-            goto out;
+    /*--- printk("{%s} ChipID 0x%x\n", __func__, ChipID); ---*/
+    for (i = 0; ifx_chip_info[i].chip_id; i++) {
+        /*--- printk("{%s} ifx_chip_info 0x%x\n", __func__, ifx_chip_info[i].chip_id); ---*/
+        if ((ChipID & 0xFFFF) == ifx_chip_info[i].chip_id) {
+            break;
         }
+    }
+    this->ecc.size     = ifx_chip_info[i].eccsize;
+    this->ecc.bytes    = ifx_chip_info[i].eccbytes;
+    this->ecc.layout   = ifx_chip_info[i].chip_ecclayout;
+    this->ecc.mode     = ifx_chip_info[i].ecc_mode;
 
-        this->cmdfunc      = ifx_hsnand_command; 
+    this->cmdfunc      = ifx_hsnand_command; 
 
 #if defined(CONFIG_VR9)
-        this->read_buf     = ifx_hsnand_read_buf;
-        this->write_buf    = ifx_hsnand_write_buf;
+    this->read_buf     = ifx_hsnand_read_buf;
+    this->write_buf    = ifx_hsnand_write_buf;
 #else
-        this->read_buf     = ifx_hsnand_ar10_read_buf;
-        this->write_buf    = ifx_hsnand_ar10_write_buf;
+    this->read_buf     = ifx_hsnand_ar10_read_buf;
+    this->write_buf    = ifx_hsnand_ar10_write_buf;
 #endif
 
+    if (ifx_nand_avm_check_for_hweccnand(this, ChipID)) {
+        printk("[HSNAND] Hardware-ECC activated\n");
+        /*------------------------------------------------------------------------------------------*\
+         * wir nutzen die HWECC des NAND-Chip
+        \*------------------------------------------------------------------------------------------*/
+        hsnand->read_eccstatus = ifx_hsnand_read_eccstatus;
         this->write_page   = ifx_hsnand_write_page;
        
         this->ecc.write_page = ifx_hsnand_write_page_raw;
         this->ecc.write_page_raw = ifx_hsnand_write_page_raw;
 
-#if defined(CONFIG_VR9)
-        this->ecc.read_page  = ifx_hsnand_read_page_hwecc;
-        this->ecc.read_page_raw  = ifx_hsnand_read_page_hwecc;
-#else
-        this->ecc.read_page  = ifx_hsnand_read_page_hwecc;
-        this->ecc.read_page_raw  = ifx_hsnand_read_page_hwecc;
+        this->ecc.read_page  = ifx_hsnand_micron_read_page_hwecc;
+        this->ecc.read_page_raw  = ifx_hsnand_micron_read_page_hwecc;
+#if defined(CONFIG_AR10)
         this->ecc.read_oob = ifx_hsnand_ar10_read_oob;
         this->ecc.write_oob = ifx_hsnand_ar10_write_oob;
 #endif
-        init_waitqueue_head(&hsnand->hsnand_wait);	
+
+    } else if (((ChipID & 0xFFFF) == 0x98f1) || ((ChipID & 0xFFFF) == 0x98dc)) {
+        printk("[HSNAND] Toshiba-BENAND\n");
+        /*------------------------------------------------------------------------------------------*\
+         * Toshiba- BENAND wir nutzen die HWECC des NAND-Chip
+         * schreiben aber mit ECC1 per Hardware in den Flash und nutzen die Standartfunktion
+         * nand_write_page_hwecc wir müssen also
+         * chip->ecc.hwctl
+         * chip->ecc.calculate  setzen
+        \*------------------------------------------------------------------------------------------*/
+        hsnand->read_eccstatus = ifx_hsnand_toshiba_read_eccstatus;
+        this->write_page   = ifx_hsnand_write_page;
+        
+        /*--- if ((ChipID & 0xFFFF) == 0x98dc) { ---*/
+        if (((*IFX_RCU_RST_STAT >> 17) & 0xF) == 0xC) {     /*--- boot from NAND ---*/
+            this->ecc.hwctl = ifx_hsnand_hwctl;
+            this->ecc.calculate = nand_calculate_ecc;
+            this->ecc.correct = nand_correct_data;
+        } else {
+            this->ecc.write_page = ifx_hsnand_write_page_raw;
+            this->ecc.write_page_raw = ifx_hsnand_write_page_raw;
+        }
+
+        this->ecc.read_page  = ifx_hsnand_toshiba_read_page_hwecc;
+        this->ecc.read_page_raw  = ifx_hsnand_toshiba_read_page_hwecc;
+#if defined(CONFIG_AR10)
+        this->ecc.read_oob = ifx_hsnand_ar10_read_oob;
+        this->ecc.write_oob = ifx_hsnand_ar10_write_oob;
+#endif
+    } else {
+        /*------------------------------------------------------------------------------------------*\
+        \*------------------------------------------------------------------------------------------*/
+        sprintf((char *)ifx_hsnand_mtd->name, IFX_MTD_NAND_BANK_NAME);
+        
+        this->ecc.mode      = NAND_ECC_SOFT;
+        this->read_buf      = ifx_nand_read_buf;
+        this->write_buf     = ifx_nand_write_buf;
     }
+
+    /*--- wir nutzen auf jeden Fall den DMA ---*/
+    err = ifx_hsnand_dma_setup(ifx_hsnand_mtd);
+    if (err < 0) {
+        printk(KERN_ERR "[%s] HSNAND DMA setup failed\n", __func__);
+        goto out;
+    }
+
+    init_waitqueue_head(&hsnand->hsnand_wait);	
 
     if (nand_scan(ifx_hsnand_mtd, 1)) {
         printk(KERN_ERR "[%s] Probing for NAND flash failed, flash not found!\n", __func__);
@@ -1293,17 +1475,19 @@ static int __init ifx_hsnand_init(void)
         goto out;
     }
 
-    hsnand->hwecc_buffer = (unsigned char *)kmalloc(ifx_hsnand_mtd->writesize + ifx_hsnand_mtd->oobsize, GFP_KERNEL | GFP_DMA);
+    hsnand->hwecc_buffer = kmalloc(ifx_hsnand_mtd->writesize + ifx_hsnand_mtd->oobsize, GFP_KERNEL | GFP_DMA);
     if ( ! hsnand->hwecc_buffer) {
         err = -ENOMEM;
         goto out;
     }
-    hsnand->tmp_buffer = (unsigned char *)kmalloc(ifx_hsnand_mtd->writesize + ifx_hsnand_mtd->oobsize, GFP_KERNEL | GFP_DMA);
+    hsnand->tmp_buffer = kmalloc(ifx_hsnand_mtd->writesize + ifx_hsnand_mtd->oobsize, GFP_KERNEL | GFP_DMA);
     if ( ! hsnand->tmp_buffer) {
         err = -ENOMEM;
         goto out;
     }
      
+    this->badblock_pattern = &largepage_memorybased;
+
     /*--- vor scan_bbt muss hwecc_buffer gesetzt sein ---*/
 	if (this->scan_bbt(ifx_hsnand_mtd)) {
         printk(KERN_ERR "[%s] scan NAND BBT failed!\n", __func__);

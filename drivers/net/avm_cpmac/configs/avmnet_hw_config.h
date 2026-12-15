@@ -62,11 +62,6 @@
 #include "config_HW214.h"
 #endif
 
-#if (defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_QCA953x)) || (defined(CONFIG_ATH79) && defined(CONFIG_SOC_QCA953X))
-#include "config_HW215.h"
-#include "config_HW216.h"
-#endif
-
 #ifndef NUM_ENTITY
 #if defined(NUM_ENTITY)
 #  undef NUM_ENTITY
@@ -312,23 +307,6 @@ struct avmnet_hw_config_entry_struct avmnet_hw_config_table[] =
         .avm_devices = avmnet_hw214_avm_devices
     },
 #endif /*--- #if defined(CONFIG_MACH_QCA955x) ---*/
-#if (defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_QCA953x)) || (defined(CONFIG_ATH79) && defined(CONFIG_SOC_QCA953X))
-    {
-        // 310 II
-        .hw_id = 215,
-        .config = &avmnet_HW215,
-        .nr_avm_devices = NUM_ENTITY( avmnet_hw215_avm_devices ),
-        .avm_devices = avmnet_hw215_avm_devices
-    },
-    {
-        // Repeater AC 1160
-        .hw_id = 216,
-        .config = &avmnet_HW216,
-        .nr_avm_devices = NUM_ENTITY( avmnet_hw216_avm_devices ),
-        .avm_devices = avmnet_hw216_avm_devices
-    },
-
-#endif /*--- #if (defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_QCA953x)) || (defined(CONFIG_ATH79) && defined(CONFIG_SOC_QCA953X)) ---*/
 };
 
 #endif

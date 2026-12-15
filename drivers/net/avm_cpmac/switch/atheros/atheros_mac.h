@@ -27,7 +27,6 @@
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0)
 #define soc_is_ar934x   is_ar934x
 #define soc_is_qca955x  is_qca955x
-#define soc_is_qca9531  is_qca9531
 #endif
 
 #define GMAC_MAX_ETH_DEVS 6

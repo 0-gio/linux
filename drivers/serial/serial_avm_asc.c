@@ -15,6 +15,7 @@
 #define WORKAROUND_ACK_TIR_ON_ENTRY
 #define WORKAROUND_ACK_RIR_ON_ENTRY
 #define WORKAROUND_GEN_MISSING_ENABLE_TX_IRQ
+#define WORKAROUND_GEN_MISSING_TX_IRQ
 #include <asm/io.h>
 #include <asm/irq.h>
 #include <asm/addrspace.h>
@@ -45,18 +46,12 @@ static void uart_avm_asc_enable_tx_irq(struct avm_serial_priv *port_priv_data) {
 	struct ifx_asc_port_priv *priv = (struct ifx_asc_port_priv *)port_priv_data->port_specificdata;
     ifx_asc_reg_t *asc_reg = priv->base;
 
-	unsigned int fifocnt;
-	fifocnt = (asc_reg->asc_fstat & ASCFSTAT_TXFREEMASK) >> ASCFSTAT_TXFREEOFF;
-	if (( fifocnt == 0 ) && !(asc_reg->asc_irnicr & IFX_ASC_IRQ_LINE_TIR) ){
-#if defined(WORKAROUND_GEN_MISSING_ENABLE_TX_IRQ)
-        asc_reg->asc_irnicr |= IFX_ASC_IRQ_LINE_TIR;
-#endif
-        tx_bugfix_count_enable ++;
-	}
+	unsigned int fifofree;
+	fifofree = (asc_reg->asc_fstat & ASCFSTAT_TXFREEMASK) >> ASCFSTAT_TXFREEOFF;
 
     asc_reg->asc_irnen |= IFX_ASC_IRQ_LINE_TIR;
 
-	if (( fifocnt == 0 ) && !(asc_reg->asc_irnicr & IFX_ASC_IRQ_LINE_TIR) ){
+	if ( fifofree && !(asc_reg->asc_irnicr & IFX_ASC_IRQ_LINE_TIR) ){
 #if defined(WORKAROUND_GEN_MISSING_ENABLE_TX_IRQ)
         asc_reg->asc_irnicr |= IFX_ASC_IRQ_LINE_TIR;
 #endif
@@ -257,7 +252,7 @@ static void uart_avm_asc_tx_chars(struct uart_port *port){
 
 	if (uart_circ_empty(xmit)) {
 		uart_avm_stop_tx(port);
-    } else if ((( asc_reg->asc_fstat & ASCFSTAT_TXFREEMASK ) >> ASCFSTAT_TXFREEOFF ) == 0 ) {
+    } else if ((( asc_reg->asc_fstat & ASCFSTAT_TXFREEMASK ) >> ASCFSTAT_TXFREEOFF )) {
 
         mb();
 
