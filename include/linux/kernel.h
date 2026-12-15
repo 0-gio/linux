@@ -163,9 +163,8 @@ extern int _cond_resched(void);
 # define might_sleep() \
 	do { __might_sleep(__FILE__, __LINE__, 0); might_resched(); } while (0)
 #else
-  static inline void __might_sleep(const char *file __maybe_unused,
-				   int line __maybe_unused,
-				   int preempt_offset __maybe_unused) { }
+  static inline void __might_sleep(const char *file, int line,
+				   int preempt_offset) { }
 # define might_sleep() do { might_resched(); } while (0)
 #endif
 
@@ -495,7 +494,7 @@ extern void tracing_stop(void);
 extern void ftrace_off_permanent(void);
 
 static inline __printf(1, 2)
-void ____trace_printk_check_format(const char *fmt __maybe_unused, ...)
+void ____trace_printk_check_format(const char *fmt, ...)
 {
 }
 #define __trace_printk_check_format(fmt, args...)			\
@@ -641,19 +640,16 @@ static inline void tracing_snapshot(void) { }
 static inline void tracing_snapshot_alloc(void) { }
 
 static inline __printf(1, 2)
-int trace_printk(const char *fmt __maybe_unused, ...)
+int trace_printk(const char *fmt, ...)
 {
 	return 0;
 }
 static inline int
-ftrace_vprintk(const char *fmt __maybe_unused, va_list ap __maybe_unused)
+ftrace_vprintk(const char *fmt, va_list ap)
 {
 	return 0;
 }
-static inline void ftrace_dump(
-			enum ftrace_dump_mode oops_dump_mode __maybe_unused)
-{
-}
+static inline void ftrace_dump(enum ftrace_dump_mode oops_dump_mode) { }
 #endif /* CONFIG_TRACING */
 
 /*

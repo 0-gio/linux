@@ -506,9 +506,8 @@ sfq_dequeue(struct Qdisc *sch)
 	struct sfq_slot *slot;
 
 	/* No active slots */
-	if (q->cur_depth == 0) {
+	if (q->tail == NULL)
 		return NULL;
-	}
 
 next_slot:
 	a = q->tail->next;

@@ -143,20 +143,6 @@ struct tag_memclk {
 	__u32 fmemclk;
 };
 
-/*--- AVM environment ---*/
-#define ATAG_ENVP   0x41000403
-
-struct tag_envp {
-    u32 envp;
-};
-
-/*--- AVM environment ---*/
-#define ATAG_WLAN_DECT_CONF   0x41000404
-
-struct tag_wlan_dect_conf {
-    u32 address;
-};
-
 struct tag {
 	struct tag_header hdr;
 	union {
@@ -169,8 +155,6 @@ struct tag {
 		struct tag_revision	revision;
 		struct tag_videolfb	videolfb;
 		struct tag_cmdline	cmdline;
-        struct tag_envp     envp;
-        struct tag_wlan_dect_conf wlan_dect;
 
 		/*
 		 * Acorn specific

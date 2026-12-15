@@ -116,7 +116,6 @@
 #include	<linux/kmemcheck.h>
 #include	<linux/memory.h>
 #include	<linux/prefetch.h>
-#include	<linux/simple_mempool.h>
 
 #include	<net/sock.h>
 
@@ -706,7 +705,7 @@ static void cache_estimate(unsigned long gfporder, size_t buffer_size,
 	*left_over = slab_size - nr_objs*buffer_size - mgmt_size;
 }
 
-#if DEBUG || defined(CONFIG_DEBUG_SLAB_DOUBLE_FREE)
+#if DEBUG
 #define slab_error(cachep, msg) __slab_error(__func__, cachep, msg)
 
 static void __slab_error(const char *function, struct kmem_cache *cachep,
@@ -2944,33 +2943,7 @@ bad:
 }
 #else
 #define kfree_debugcheck(x) do { } while(0)
-
-#ifdef CONFIG_DEBUG_SLAB_DOUBLE_FREE
-static void *cache_free_debugcheck(struct kmem_cache *cachep, void *objp,
-				   unsigned long caller)
-{
-	struct page *page;
-	unsigned int objnr;
-	struct slab *slabp;
-
-	BUG_ON(virt_to_cache(objp) != cachep);
-
-	objp -= obj_offset(cachep);
-	kfree_debugcheck(objp);
-	page = virt_to_head_page(objp);
-
-	slabp = page->slab_page;
-
-	objnr = obj_to_index(cachep, slabp, objp);
-
-	if (slab_bufctl(slabp)[objnr] != BUFCTL_ACTIVE)
-		slab_error(cachep, "double free detected");
-	slab_bufctl(slabp)[objnr] = BUFCTL_FREE;
-	return objp;
-}
-#else
 #define cache_free_debugcheck(x,objp,z) (objp)
-#endif
 #define check_slabp(x,y) do { } while(0)
 #endif
 
@@ -3118,7 +3091,7 @@ static void *cache_alloc_debugcheck_after(struct kmem_cache *cachep,
 		*dbg_redzone1(cachep, objp) = RED_ACTIVE;
 		*dbg_redzone2(cachep, objp) = RED_ACTIVE;
 	}
-#if defined(CONFIG_DEBUG_SLAB_LEAK) || defined(CONFIG_NET_DEBUG_SKBUFF_LEAK)
+#ifdef CONFIG_DEBUG_SLAB_LEAK
 	{
 		struct slab *slabp;
 		unsigned objnr;
@@ -3139,23 +3112,7 @@ static void *cache_alloc_debugcheck_after(struct kmem_cache *cachep,
 	return objp;
 }
 #else
-#ifdef CONFIG_DEBUG_SLAB_DOUBLE_FREE
-static void *cache_alloc_debugcheck_after(struct kmem_cache *cachep,
-				gfp_t flags, void *objp, unsigned long caller)
-{
-	struct slab *slabp;
-	unsigned objnr;
-
-	if (!objp)
-		return objp;
-	slabp = virt_to_head_page(objp)->slab_page;
-	objnr = (unsigned)(objp - slabp->s_mem) / cachep->size;
-	slab_bufctl(slabp)[objnr] = BUFCTL_ACTIVE;
-	return objp;
-}
-#else
 #define cache_alloc_debugcheck_after(a,b,objp,d) (objp)
-#endif
 #endif
 
 static bool slab_should_failslab(struct kmem_cache *cachep, gfp_t flags)
@@ -3761,11 +3718,6 @@ static __always_inline void *__do_kmalloc(size_t size, gfp_t flags,
 	struct kmem_cache *cachep;
 	void *ret;
 
-#if defined(MY_TESTMEMPOOL)
-    ret = my_kmalloc(size, flags, _RET_IP_);
-    if(ret) return ret;
-#endif/*--- #if defined(MY_TESTMEMPOOL) ---*/
-
 	/* If you want to save a few bytes .text space: replace
 	 * __ with kmem_.
 	 * Then kmalloc uses the uninlined functions instead of the inline
@@ -3815,10 +3767,6 @@ EXPORT_SYMBOL(__kmalloc);
 void kmem_cache_free(struct kmem_cache *cachep, void *objp)
 {
 	unsigned long flags;
-
-#if defined(MY_TESTMEMPOOL)
-    if (my_kfree(objp, _RET_IP_)  == 0) return;
-#endif/*--- #if defined(MY_TESTMEMPOOL) ---*/
 	cachep = cache_from_obj(cachep, objp);
 	if (!cachep)
 		return;
@@ -3847,10 +3795,6 @@ void kfree(const void *objp)
 {
 	struct kmem_cache *c;
 	unsigned long flags;
-
-#if defined(MY_TESTMEMPOOL)
-    if (my_kfree(objp, _RET_IP_)  == 0) return;
-#endif/*--- #if defined(MY_TESTMEMPOOL) ---*/
 
 	trace_kfree(_RET_IP_, objp);
 
@@ -4359,7 +4303,7 @@ ssize_t slabinfo_write(struct file *file, const char __user *buffer,
 	return res;
 }
 
-#if defined(CONFIG_DEBUG_SLAB_LEAK) || defined(CONFIG_NET_DEBUG_SKBUFF_LEAK)
+#ifdef CONFIG_DEBUG_SLAB_LEAK
 
 static void *leaks_start(struct seq_file *m, loff_t *pos)
 {
@@ -4424,7 +4368,7 @@ static void show_symbol(struct seq_file *m, unsigned long address)
 		return;
 	}
 #endif
-	seq_printf(m, "%pF", (void *)address);
+	seq_printf(m, "%p", (void *)address);
 }
 
 static int leaks_show(struct seq_file *m, void *p)
@@ -4529,129 +4473,10 @@ static const struct file_operations proc_slabstats_operations = {
 };
 #endif
 
-#ifdef CONFIG_NET_DEBUG_SKBUFF_LEAK
-
-#include <linux/skbuff.h>
-
-static void *skbuff_leaks_start(struct seq_file *m, loff_t *pos)
-{
-	mutex_lock(&slab_mutex);
-	return seq_list_start(&slab_caches, *pos);
-}
-
-static void skbuff_handle_slab(unsigned long *n, struct kmem_cache *c, struct slab *s)
-{
-	void *p;
-	int i;
-	if (n[0] == n[1])
-		return;
-	for (i = 0, p = s->s_mem; i < c->num; i++, p += c->size) {
-		struct sk_buff *skb;
-		if (slab_bufctl(s)[i] != BUFCTL_ACTIVE)
-			continue;
-	    skb = (struct sk_buff *)(p + obj_offset(c));
-		if (!add_caller(n, (unsigned long)skb->last_user))
-			return;
-	}
-}
-
-static int skbuff_leaks_show(struct seq_file *m, void *p)
-{
-	struct kmem_cache *cachep = list_entry(p, struct kmem_cache, list);
-	struct slab *slabp;
-	struct kmem_cache_node *n;
-	const char *name;
-	unsigned long *x = m->private;
-	int node;
-	int i;
-
-	if (strncmp(cachep->name, "skbuff_", 7) != 0)
-		return 0;
-
-	/* OK, we can do it */
-
-	x[1] = 0;
-
-	for_each_online_node(node) {
-		n = cachep->node[node];
-		if (!n)
-			continue;
-
-		check_irq_on();
-		spin_lock_irq(&n->list_lock);
-
-		list_for_each_entry(slabp, &n->slabs_full, list)
-			skbuff_handle_slab(x, cachep, slabp);
-		list_for_each_entry(slabp, &n->slabs_partial, list)
-			skbuff_handle_slab(x, cachep, slabp);
-		spin_unlock_irq(&n->list_lock);
-	}
-	name = cachep->name;
-	if (x[0] == x[1]) {
-		/* Increase the buffer size */
-		mutex_unlock(&slab_mutex);
-		m->private = kzalloc(x[0] * 4 * sizeof(unsigned long), GFP_KERNEL);
-		if (!m->private) {
-			/* Too bad, we are really out */
-			m->private = x;
-			mutex_lock(&slab_mutex);
-			return -ENOMEM;
-		}
-		*(unsigned long *)m->private = x[0] * 2;
-		kfree(x);
-		mutex_lock(&slab_mutex);
-		/* Now make sure this entry will be retried */
-		m->count = m->size;
-		return 0;
-	}
-	for (i = 0; i < x[1]; i++) {
-		seq_printf(m, "%s: %lu ", name, x[2*i+3]);
-		show_symbol(m, x[2*i+2]);
-		seq_putc(m, '\n');
-	}
-
-	return 0;
-}
-
-static const struct seq_operations skbuffstats_op = {
-	.start = skbuff_leaks_start,
-	.next = s_next,
-	.stop = s_stop,
-	.show = skbuff_leaks_show,
-};
-
-static int skbuffstats_open(struct inode *inode, struct file *file)
-{
-	unsigned long *n = kzalloc(PAGE_SIZE, GFP_KERNEL);
-	int ret = -ENOMEM;
-	if (n) {
-		ret = seq_open(file, &skbuffstats_op);
-		if (!ret) {
-			struct seq_file *m = file->private_data;
-			*n = PAGE_SIZE / (2 * sizeof(unsigned long));
-			m->private = n;
-			n = NULL;
-		}
-		kfree(n);
-	}
-	return ret;
-}
-
-static const struct file_operations proc_skbuffstats_operations = {
-	.open		= skbuffstats_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
-	.release	= seq_release_private,
-};
-#endif /* CONFIG_NET_DEBUG_SKBUFF_LEAK */
-
 static int __init slab_proc_init(void)
 {
 #ifdef CONFIG_DEBUG_SLAB_LEAK
 	proc_create("slab_allocators", 0, NULL, &proc_slabstats_operations);
-#endif
-#ifdef CONFIG_NET_DEBUG_SKBUFF_LEAK
-	proc_create("skbuff_last_user", 0, NULL, &proc_skbuffstats_operations);
 #endif
 	return 0;
 }
@@ -4673,13 +4498,6 @@ module_init(slab_proc_init);
 size_t ksize(const void *objp)
 {
 	BUG_ON(!objp);
-#if defined(MY_TESTMEMPOOL)
-    {
-        int size;
-        size = my_ksize(objp);
-        if(size > 0) return size;
-    }
-#endif/*--- #if defined(MY_TESTMEMPOOL) ---*/
 	if (unlikely(objp == ZERO_SIZE_PTR))
 		return 0;
 

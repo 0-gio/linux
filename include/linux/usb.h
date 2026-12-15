@@ -540,11 +540,6 @@ struct usb_device {
 	unsigned usb2_hw_lpm_capable:1;
 	unsigned usb2_hw_lpm_enabled:1;
 	unsigned usb3_lpm_enabled:1;
-
-#if 1 /* == 20150309 AVM/WK  Extension: Reserve a device for usermode access == */
-	unsigned noprobe:1;
-#endif
-
 	int string_langid;
 
 	/* static strings from the device */

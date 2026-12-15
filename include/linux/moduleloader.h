@@ -23,11 +23,7 @@ unsigned int arch_mod_section_prepend(struct module *mod, unsigned int section);
 
 /* Allocator used for allocating struct module, core sections and init
    sections.  Returns NULL on failure. */
-#if !defined(CONFIG_AVM_ENHANCED) || !defined(CONFIG_MIPS)
 void *module_alloc(unsigned long size);
-#else
-#include <asm/avm_enh/avm_enh.h>
-#endif/*--- #if !defined(CONFIG_AVM_ENHANCED) || !defined(CONFIG_MIPS) ---*/
 
 /* Free memory returned from module_alloc. */
 void module_free(struct module *mod, void *module_region);

@@ -8,12 +8,6 @@
  * published by the Free Software Foundation.
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications.
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */
-
 #include <linux/types.h>
 #include <linux/timer.h>
 #include <linux/module.h>
@@ -1004,13 +998,11 @@ static int tcp_packet(struct nf_conn *ct,
 		break;
 	}
 
-#if !defined(CONFIG_FUSIV_KERNEL_AP_2_AP) && !defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
 	if (!tcp_in_window(ct, &ct->proto.tcp, dir, index,
 			   skb, dataoff, th, pf)) {
 		spin_unlock_bh(&ct->lock);
 		return -NF_ACCEPT;
 	}
-#endif
      in_window:
 	/* From now on we have got in-window packets */
 	ct->proto.tcp.last_index = index;
@@ -1051,12 +1043,6 @@ static int tcp_packet(struct nf_conn *ct,
 			nf_ct_kill_acct(ct, ctinfo, skb);
 			return NF_ACCEPT;
 		}
-		/* ESTABLISHED without SEEN_REPLY, i.e. mid-connection
-		 * pickup with loose=1. Avoid large ESTABLISHED timeout.
-		 */
-		if (new_state == TCP_CONNTRACK_ESTABLISHED &&
-		    timeout > timeouts[TCP_CONNTRACK_UNACK])
-			timeout = timeouts[TCP_CONNTRACK_UNACK];
 	} else if (!test_bit(IPS_ASSURED_BIT, &ct->status)
 		   && (old_state == TCP_CONNTRACK_SYN_RECV
 		       || old_state == TCP_CONNTRACK_ESTABLISHED)
@@ -1710,6 +1696,3 @@ struct nf_conntrack_l4proto nf_conntrack_l4proto_tcp6 __read_mostly =
 	.get_net_proto		= tcp_get_net_proto,
 };
 EXPORT_SYMBOL_GPL(nf_conntrack_l4proto_tcp6);
-#ifdef CONFIG_MACH_FUSIV
-EXPORT_SYMBOL(tcp_timeouts);
-#endif

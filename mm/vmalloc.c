@@ -2699,9 +2699,6 @@ module_init(proc_vmalloc_init);
 
 void get_vmalloc_info(struct vmalloc_info *vmi)
 {
-#if defined(CONFIG_AVM_ENHANCED)
-    unsigned long flags;
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	struct vmap_area *va;
 	unsigned long free_area_size;
 	unsigned long prev_end;
@@ -2711,9 +2708,6 @@ void get_vmalloc_info(struct vmalloc_info *vmi)
 
 	prev_end = VMALLOC_START;
 
-#if defined(CONFIG_AVM_ENHANCED)
-	local_irq_save(flags);
-#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	spin_lock(&vmap_area_lock);
 
 	if (list_empty(&vmap_area_list)) {
@@ -2749,18 +2743,6 @@ void get_vmalloc_info(struct vmalloc_info *vmi)
 
 out:
 	spin_unlock(&vmap_area_lock);
-#if defined(CONFIG_AVM_ENHANCED)
-	local_irq_restore(flags);
-#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 }
-#if defined(CONFIG_AVM_ENHANCED)
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-unsigned int get_used_vmalloc_mem(void) {
-    struct vmalloc_info vmi;
-    get_vmalloc_info(&vmi);
-    return vmi.used;
-}
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 #endif
 

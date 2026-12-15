@@ -26,6 +26,7 @@
 #include <linux/err.h>
 #include <linux/slab.h>
 #include <linux/cpu.h>
+#include <linux/cpu_cooling.h>
 
 /**
  * struct cpufreq_cooling_device - data for cooling device with cpufreq
@@ -488,30 +489,6 @@ cpufreq_cooling_register(const struct cpumask *clip_cpus)
 EXPORT_SYMBOL_GPL(cpufreq_cooling_register);
 
 /**
- * of_cpufreq_cooling_register - function to create cpufreq cooling device.
- * @np: a valid struct device_node to the cooling device device tree node
- * @clip_cpus: cpumask of cpus where the frequency constraints will happen.
- *
- * This interface function registers the cpufreq cooling device with the name
- * "thermal-cpufreq-%x". This api can support multiple instances of cpufreq
- * cooling devices. Using this API, the cpufreq cooling device will be
- * linked to the device tree node provided.
- *
- * Return: a valid struct thermal_cooling_device pointer on success,
- * on failure, it returns a corresponding ERR_PTR().
- */
-struct thermal_cooling_device *
-of_cpufreq_cooling_register(struct device_node *np,
-			    const struct cpumask *clip_cpus)
-{
-	if (!np)
-		return ERR_PTR(-EINVAL);
-
-	return cpufreq_cooling_register(clip_cpus);
-}
-EXPORT_SYMBOL_GPL(of_cpufreq_cooling_register);
-
-/**
  * cpufreq_cooling_unregister - function to remove cpufreq cooling device.
  * @cdev: thermal cooling device pointer.
  *
@@ -519,12 +496,8 @@ EXPORT_SYMBOL_GPL(of_cpufreq_cooling_register);
  */
 void cpufreq_cooling_unregister(struct thermal_cooling_device *cdev)
 {
-	struct cpufreq_cooling_device *cpufreq_dev;
+	struct cpufreq_cooling_device *cpufreq_dev = cdev->devdata;
 
-	if (!cdev)
-		return;
-
-	cpufreq_dev = cdev->devdata;
 	mutex_lock(&cooling_cpufreq_lock);
 	cpufreq_dev_count--;
 

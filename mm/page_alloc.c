@@ -1384,9 +1384,6 @@ void free_hot_cold_page_list(struct list_head *list, int cold)
 void split_page(struct page *page, unsigned int order)
 {
 	int i;
-#if defined(CONFIG_AVM_PAGE_TRACE)
-    unsigned long current_pc = avm_get_page_current_pc(page);
-#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
 
 	VM_BUG_ON(PageCompound(page));
 	VM_BUG_ON(!page_count(page));
@@ -1399,12 +1396,9 @@ void split_page(struct page *page, unsigned int order)
 	if (kmemcheck_page_is_tracked(page))
 		split_page(virt_to_page(page[0].shadow), order);
 #endif
-	for (i = 1; i < (1 << order); i++) {
+
+	for (i = 1; i < (1 << order); i++)
 		set_page_refcounted(page + i);
-#if defined(CONFIG_AVM_PAGE_TRACE)
-        avm_set_page_current_pc(page + i,current_pc);
-#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
-    }
 }
 EXPORT_SYMBOL_GPL(split_page);
 
@@ -2126,14 +2120,6 @@ __alloc_pages_may_oom(gfp_t gfp_mask, unsigned int order,
 	}
 
 	/*
-	 * PM-freezer should be notified that there might be an OOM killer on
-	 * its way to kill and wake somebody up. This is too early and we might
-	 * end up not killing anything but false positives are acceptable.
-	 * See freeze_processes.
-	 */
-	note_oom_kill();
-
-	/*
 	 * Go through the zonelist yet one more time, keep very high watermark
 	 * here, this is only to catch a parallel oom killing, we must fail if
 	 * we're still under heavy pressure.
@@ -2614,11 +2600,7 @@ got_pg:
  */
 struct page *
 __alloc_pages_nodemask(gfp_t gfp_mask, unsigned int order,
-			struct zonelist *zonelist, nodemask_t *nodemask
-#if defined(CONFIG_AVM_PAGE_TRACE)
-            , unsigned long pc
-#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
-            )
+			struct zonelist *zonelist, nodemask_t *nodemask)
 {
 	enum zone_type high_zoneidx = gfp_zone(gfp_mask);
 	struct zone *preferred_zone;
@@ -2695,11 +2677,7 @@ out:
 		goto retry_cpuset;
 
 	memcg_kmem_commit_charge(page, memcg, order);
-#if defined(CONFIG_AVM_PAGE_TRACE)
-    if(likely(page)) {
-        avm_set_page_current_pc(page,pc);
-    }
-#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
+
 	return page;
 }
 EXPORT_SYMBOL(__alloc_pages_nodemask);
@@ -2995,9 +2973,6 @@ static void show_migration_types(unsigned char type)
 	printk("(%s) ", tmp);
 }
 
-#if defined(CONFIG_AVM_ENHANCED) 
-extern unsigned int get_used_vmalloc_mem(void);
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED)  ---*/
 /*
  * Show free area list (used inside shift_scroll-lock stuff)
  * We also calculate the percentage fragmentation. We do this by counting the
@@ -3023,41 +2998,17 @@ void show_free_areas(unsigned int filter)
 
 			printk("CPU %4d: hi:%5d, btch:%4d usd:%4d\n",
 			       cpu, pageset->pcp.high,
-                   pageset->pcp.batch, pageset->pcp.count);
+			       pageset->pcp.batch, pageset->pcp.count);
 		}
 	}
-#if defined(CONFIG_AVM_ENHANCED) 
-    {
-    unsigned int sum_pages, v_mem;
-    sum_pages = global_page_state(NR_ACTIVE_ANON)+
-                global_page_state(NR_INACTIVE_ANON)+
-                global_page_state(NR_ISOLATED_ANON)+
-                global_page_state(NR_ACTIVE_FILE)+
-                global_page_state(NR_INACTIVE_FILE)+
-                global_page_state(NR_ISOLATED_FILE)+
-                global_page_state(NR_UNEVICTABLE)+
-                global_page_state(NR_FILE_DIRTY)+
-                global_page_state(NR_WRITEBACK)+
-                global_page_state(NR_UNSTABLE_NFS)+
-                global_page_state(NR_FREE_PAGES)+
-                global_page_state(NR_SLAB_RECLAIMABLE)+
-                global_page_state(NR_SLAB_UNRECLAIMABLE)+
-                global_page_state(NR_FILE_MAPPED)+
-                global_page_state(NR_SHMEM)+
-                global_page_state(NR_PAGETABLE)+
-                global_page_state(NR_BOUNCE)+
-                global_page_state(NR_FREE_CMA_PAGES);
-    v_mem = get_used_vmalloc_mem();
-	printk("global_page_sum %ukB(%u pages) + vmalloc-used = %ukB (%u pages)\n", sum_pages * 4, sum_pages, v_mem >> 10, v_mem >> PAGE_SHIFT);
-    }
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED)  ---*/
+
 	printk("active_anon:%lu inactive_anon:%lu isolated_anon:%lu\n"
 		" active_file:%lu inactive_file:%lu isolated_file:%lu\n"
 		" unevictable:%lu"
 		" dirty:%lu writeback:%lu unstable:%lu\n"
 		" free:%lu slab_reclaimable:%lu slab_unreclaimable:%lu\n"
 		" mapped:%lu shmem:%lu pagetables:%lu bounce:%lu\n"
-        " free_cma:%lu\n",
+		" free_cma:%lu\n",
 		global_page_state(NR_ACTIVE_ANON),
 		global_page_state(NR_INACTIVE_ANON),
 		global_page_state(NR_ISOLATED_ANON),
@@ -5106,10 +5057,10 @@ void __init free_area_init_nodes(unsigned long *max_zone_pfn)
 	for (i = 1; i < MAX_NR_ZONES; i++) {
 		if (i == ZONE_MOVABLE)
 			continue;
-			arch_zone_lowest_possible_pfn[i] =
-				arch_zone_highest_possible_pfn[i-1];
-			arch_zone_highest_possible_pfn[i] =
-				max(max_zone_pfn[i], arch_zone_lowest_possible_pfn[i]);
+		arch_zone_lowest_possible_pfn[i] =
+			arch_zone_highest_possible_pfn[i-1];
+		arch_zone_highest_possible_pfn[i] =
+			max(max_zone_pfn[i], arch_zone_lowest_possible_pfn[i]);
 	}
 	arch_zone_lowest_possible_pfn[ZONE_MOVABLE] = 0;
 	arch_zone_highest_possible_pfn[ZONE_MOVABLE] = 0;

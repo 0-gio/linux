@@ -12,9 +12,6 @@
 #include <linux/linkage.h>
 #include <linux/smp.h>
 #include <linux/irqdomain.h>
-#if defined(CONFIG_AVM_ENHANCED)
-#include <asm/avm_enh/avm_enh.h>
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #include <asm/mipsmtregs.h>
 
@@ -45,7 +42,7 @@ static inline void smtc_im_ack_irq(unsigned int irq)
 
 #else
 
-static inline void smtc_im_ack_irq(unsigned int irq __maybe_unused)
+static inline void smtc_im_ack_irq(unsigned int irq)
 {
 }
 
@@ -81,10 +78,7 @@ static inline int handle_on_other_cpu(unsigned int irq)
 
 #else /* Not doing SMTC affinity */
 
-static inline int handle_on_other_cpu(unsigned int irq __maybe_unused)
-{
-	return 0;
-}
+static inline int handle_on_other_cpu(unsigned int irq) { return 0; }
 
 #endif /* CONFIG_MIPS_MT_SMTC_IRQAFF */
 
@@ -114,7 +108,7 @@ static inline int smtc_handle_on_other_cpu(unsigned int irq)
 
 #else
 
-static inline void smtc_im_backstop(unsigned int irq __maybe_unused) { }
+static inline void smtc_im_backstop(unsigned int irq) { }
 static inline int smtc_handle_on_other_cpu(unsigned int irq)
 {
 	return handle_on_other_cpu(irq);

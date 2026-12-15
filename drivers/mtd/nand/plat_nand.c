@@ -103,18 +103,7 @@ static int plat_nand_probe(struct platform_device *pdev)
 	}
 
 	/* Scan to find existence of the device */
-	if (nand_scan_ident(&data->mtd, pdata->chip.nr_chips)) {
-		res = -ENXIO;
-		goto out;
-	}
-
-	if (pdata->chip.chip_fixup) {
-		res = pdata->chip.chip_fixup(&data->mtd);
-		if (res)
-			goto out;
-	}
-
-	if (nand_scan_tail(&data->mtd)) {
+	if (nand_scan(&data->mtd, pdata->chip.nr_chips)) {
 		err = -ENXIO;
 		goto out;
 	}

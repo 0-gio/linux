@@ -22,12 +22,6 @@
  * ==FILEVERSION 20041108==
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
- 
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/kmod.h>
@@ -61,23 +55,6 @@
 #include <net/netns/generic.h>
 
 #define PPP_VERSION	"2.4.2"
-
-#if defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
-#include "atm/atmencap.h"
-
-struct ppp_channel *getPPPChannel(struct net_device *net_dev);
-#endif
-
-
-#if defined(CONFIG_PPPOE) || defined(CONFIG_PPPOE_MODULE)
-extern int isPPPModTypePPPoE(struct ppp_channel *);
-extern char *getPPPoEIfName(struct ppp_channel *);
-extern int getPPPoESessIdAndAddr(struct ppp_channel *, unsigned char *);
-#endif
-
-#if defined(CONFIG_PPPOATM) || defined(CONFIG_PPPOATM_MODULE)
-extern int isPPPModTypePPPoA(struct ppp_channel *pppchan);
-#endif
 
 /*
  * Network protocols we support.
@@ -516,15 +493,6 @@ static ssize_t ppp_write(struct file *file, const char __user *buf,
 		goto out;
 	}
 
-#if defined(CONFIG_MACH_FUSIV)
-	// This information is used by the ATM/Ethernet/VDSL drivers
-	// to decide whether this packet should be enqueued at the
-	// head of the ipqos queues. This is done to prioritize
-	// PPP control packet over other packets
-#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
-	skb->apFlowData.controlFlags |= IPQOS_HOQ_PACKET;
-#endif
-#endif
 	skb_queue_tail(&pf->xq, skb);
 
 	switch (pf->kind) {
@@ -633,7 +601,7 @@ static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			if (file == ppp->owner)
 				ppp_shutdown_interface(ppp);
 		}
-		if (atomic_long_read(&file->f_count) < 2) {
+		if (atomic_long_read(&file->f_count) <= 2) {
 			ppp_release(NULL, file);
 			err = 0;
 		} else
@@ -1752,9 +1720,6 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 	struct sk_buff *ns;
 	int proto, len, npi;
 
-#if defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
-	unsigned char encap;
-#endif
 	/*
 	 * Decompress the frame, if compressed.
 	 * Note that some decompressors need to see uncompressed frames
@@ -1828,14 +1793,6 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 
 	++ppp->stats64.rx_packets;
 	ppp->stats64.rx_bytes += skb->len - 2;
-#if defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
-	encap = skb->apFlowData.encap;
-
-	if ((encap == ENCAPIDROUTEDLLCPPPOA) || (encap == ENCAPIDROUTEDVCPPPOA))
-		proto = PPP_IP;
-	if ((encap == ENCAPIDROUTEDLLCPPPOA_IPV6) || (encap == ENCAPIDROUTEDVCPPPOA_IPV6))
-		proto = PPP_IPV6;
-#endif
 
 	npi = proto_to_npindex(proto);
 	if (npi < 0) {
@@ -1881,13 +1838,6 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 		    ppp->npmode[npi] != NPMODE_PASS) {
 			kfree_skb(skb);
 		} else {
-
-#if defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
-		/* in this case; PPP 2 bytes are already chopped off, as pkt is ip/ipv6 */
-		if((encap != ENCAPIDROUTEDLLCPPPOA) &&
-		   (encap != ENCAPIDROUTEDVCPPPOA)&& (encap != ENCAPIDROUTEDLLCPPPOA_IPV6)
-		    && (encap != ENCAPIDROUTEDVCPPPOA_IPV6))
-#endif
 			/* chop off protocol */
 			skb_pull_rcsum(skb, 2);
 			skb->dev = ppp->dev;
@@ -3032,170 +2982,10 @@ static void *unit_find(struct idr *p, int n)
 	return idr_find(p, n);
 }
 
-// AVM/TKL: MERGE split defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
-#if defined(CONFIG_MACH_FUSIV)
-#if defined(CONFIG_ATM)
-struct ppp_channel *getPPPChannel(struct net_device *net_dev)
-{
-    struct list_head  *list;
-    struct ppp        *ppp;
-    ppp = (struct ppp *) netdev_priv(net_dev);
-    list = &ppp->channels;
-
-    if (!list_empty(list))
-    {
-        struct ppp_channel *pppchan;
-        struct channel     *pch;
-
-        list = list->next;
-
-        pch = list_entry(list, struct channel, clist);
-
-        if (!pch)
-            return NULL;
-
-        pppchan = pch->chan;
-
-        if (!pppchan)
-            return NULL;
-
-        return pppchan;
-     }
-
-     return NULL;
-}
-#endif
-
-char *getPhysicalIfName(char *pIfName)
-{
-    struct net_device *pDev;
-    struct list_head  *list;
-    struct ppp        *ppp;
-
-    if (!pIfName)
-        return NULL;
-
-    pDev = dev_get_by_name(&init_net, pIfName);
-
-    if (!pDev)
-        return NULL;
-
-    ppp = netdev_priv(pDev);
-
-    dev_put(pDev);
-
-    if (!ppp)
-        return NULL;
-
-    list = &ppp->channels;
-
-    if (!list_empty(list))
-    {
-        struct ppp_channel *pppchan;
-        struct channel     *pch;
-
-        list = list->next;
-
-        pch = list_entry(list, struct channel, clist);
-
-        if (!pch)
-            return NULL;
-
-        pppchan = pch->chan;
-
-        if (!pppchan)
-            return NULL;
-
-        if ((pppchan->ops) && (pppchan->ops->start_xmit))
-        {
-#if CONFIG_ATM
-#if defined(CONFIG_PPPOATM) || defined(CONFIG_PPPOATM_MODULE)
-            if (isPPPModTypePPPoA(pppchan))
-                return "atm";
-#endif
-#endif
-
-#if defined(CONFIG_PPPOE) || defined(CONFIG_PPPOE_MODULE)
-            if (isPPPModTypePPPoE(pppchan))
-                return (getPPPoEIfName(pppchan));
-#endif
-        }
-    }
-
-    printk("getPhysicalIfName: FAILED..\r\n");
-
-    return NULL;
-}
-
-int getSessIdAndAddr(char *pIfName, unsigned char *addr)
-{
-    struct net_device *pDev;
-    struct list_head  *list;
-    struct ppp        *ppp;
-
-    if (!pIfName)
-        return 0;
-
-    pDev = dev_get_by_name(&init_net, pIfName);
-
-    if (!pDev)
-        return 0;
-
-
-    ppp = netdev_priv(pDev);
-
-    dev_put(pDev);
-
-    if (!ppp)
-        return 0;
-
-    list = &ppp->channels;
-
-    if (!list_empty(list))
-    {
-        struct ppp_channel *pppchan;
-        struct channel     *pch;
-
-        list = list->next;
-
-        pch = list_entry(list, struct channel, clist);
-
-        if (!pch)
-            return 0;
-
-        pppchan = pch->chan;
-
-        if (!pppchan)
-            return 0;
-
-        if ((pppchan->ops) && (pppchan->ops->start_xmit))
-        {
-#if defined(CONFIG_PPPOE) || defined(CONFIG_PPPOE_MODULE)
-            if (isPPPModTypePPPoE(pppchan))
-                return (getPPPoESessIdAndAddr(pppchan, addr));
-#endif
-        }
-    }
-
-    printk("getSessIdAndAddr: FAILED..\r\n");
-
-    return 0;
-}
-#endif // CONFIG_MACH_FUSIV
-
 /* Module/initialization stuff */
 
 module_init(ppp_init);
 module_exit(ppp_cleanup);
-
-// AVM/TKL: MERGE split defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
-#if defined(CONFIG_MACH_FUSIV)
-#if defined(CONFIG_ATM)
-EXPORT_SYMBOL(getPPPChannel);
-#endif
-EXPORT_SYMBOL(getPhysicalIfName);
-EXPORT_SYMBOL(getSessIdAndAddr);
-#endif
 
 EXPORT_SYMBOL(ppp_register_net_channel);
 EXPORT_SYMBOL(ppp_register_channel);

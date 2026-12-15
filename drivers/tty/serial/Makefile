@@ -77,9 +77,7 @@ obj-$(CONFIG_SERIAL_IFX6X60)  	+= ifx6x60.o
 obj-$(CONFIG_SERIAL_PCH_UART)	+= pch_uart.o
 obj-$(CONFIG_SERIAL_MSM_SMD)	+= msm_smd_tty.o
 obj-$(CONFIG_SERIAL_MXS_AUART) += mxs-auart.o
-ifneq ($(CONFIG_DISABLE_LANTIQ_SERIAL),y)
 obj-$(CONFIG_SERIAL_LANTIQ)	+= lantiq.o
-endif
 obj-$(CONFIG_SERIAL_XILINX_PS_UART) += xilinx_uartps.o
 obj-$(CONFIG_SERIAL_SIRFSOC) += sirfsoc_uart.o
 obj-$(CONFIG_SERIAL_TEGRA) += serial-tegra.o
@@ -87,12 +85,3 @@ obj-$(CONFIG_SERIAL_AR933X)   += ar933x_uart.o
 obj-$(CONFIG_SERIAL_EFM32_UART) += efm32-uart.o
 obj-$(CONFIG_SERIAL_ARC)	+= arc_uart.o
 obj-$(CONFIG_SERIAL_RP2)	+= rp2.o
-
-obj-$(CONFIG_ATH_HS_UART)	+= ath_hs-uart.o
-obj-$(CONFIG_SERIAL_AVM)	+= serial_avm.o
-
-obj-$(CONFIG_SERIAL_HORNET)	+= hornet_serial.o
-
-ifeq ($(CONFIG_LANTIQ),y)
-include $(srctree)/drivers/tty/serial/Makefile.ifx
-endif

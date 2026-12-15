@@ -6,16 +6,7 @@
  * published by the Free Software Foundation.
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications.
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */
-
 #include <linux/types.h>
-#ifdef CONFIG_MACH_FUSIV
-#include <linux/module.h>
-#endif
 #include <linux/jiffies.h>
 #include <linux/timer.h>
 #include <linux/netfilter.h>
@@ -223,6 +214,3 @@ struct nf_conntrack_l4proto nf_conntrack_l4proto_generic __read_mostly =
 	.init_net		= generic_init_net,
 	.get_net_proto		= generic_get_net_proto,
 };
-#ifdef CONFIG_MACH_FUSIV
-EXPORT_SYMBOL(nf_ct_generic_timeout);
-#endif
