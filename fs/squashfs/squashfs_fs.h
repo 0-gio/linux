@@ -30,6 +30,7 @@
 
 /* size of metadata (inode and directory) blocks */
 #define SQUASHFS_METADATA_SIZE		8192
+#define SQUASHFS_BLOCK_OFFSET		2
 
 /* default size of block device I/O */
 #ifdef CONFIG_SQUASHFS_4K_DEVBLK_SIZE
@@ -128,6 +129,23 @@
 						~SQUASHFS_COMPRESSED_BIT_BLOCK)
 
 #define SQUASHFS_COMPRESSED_BLOCK(B)	(!((B) & SQUASHFS_COMPRESSED_BIT_BLOCK))
+
+// AVM/TKL: support for native endian
+#ifdef CONFIG_SQUASHFS_NATIVE_ENDIAN
+#define sqsh16_to_cpu(x)    (x)
+#define sqsh32_to_cpu(x)    (x)
+#define sqsh64_to_cpu(x)    (x)
+#else
+#define sqsh16_to_cpu(x)    le16_to_cpu(x)
+#define sqsh32_to_cpu(x)    le32_to_cpu(x)
+#define sqsh64_to_cpu(x)    le64_to_cpu(x)
+#endif
+
+static inline int squashfs_block_size(__le32 raw)
+{
+	u32 size = sqsh32_to_cpu(raw);
+	return (size >> 25) ? -EIO : size;
+}
 
 /*
  * Inode number ops.  Inodes consist of a compressed block number, and an

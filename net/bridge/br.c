@@ -11,6 +11,11 @@
  *	2 of the License, or (at your option) any later version.
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
@@ -22,6 +27,10 @@
 #include <net/switchdev.h>
 
 #include "br_private.h"
+
+#ifdef CONFIG_TI_UNMANAGED_BRIDGE
+extern int ti_unmanaged_bridge_handler (struct net_device *dev, unsigned long event);
+#endif /* CONFIG_TI_UNMANAGED_BRIDGE */
 
 /*
  * Handle changes in state of network devices enslaved to a bridge.
@@ -36,6 +45,15 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 	struct net_bridge *br;
 	bool changed_addr;
 	int err;
+
+#ifdef CONFIG_TI_UNMANAGED_BRIDGE
+    /* Pass control to the unmanaged bridge handler. */
+    if (ti_unmanaged_bridge_handler(dev, event) == 0)
+    {
+        /* The event has been handled by the unmanaged bridge handler. */  
+        return NOTIFY_DONE;
+    }
+#endif /* CONFIG_TI_UNMANAGED_BRIDGE */
 
 	/* register of bridge completed, add sysfs entries */
 	if ((dev->priv_flags & IFF_EBRIDGE) && event == NETDEV_REGISTER) {
@@ -190,7 +208,6 @@ static int __init br_init(void)
 	int err;
 
 	BUILD_BUG_ON(sizeof(struct br_input_skb_cb) > FIELD_SIZEOF(struct sk_buff, cb));
-	BUILD_BUG_ON(sizeof(struct br_output_skb_cb) > FIELD_SIZEOF(struct sk_buff, cb));
 
 	err = stp_proto_register(&br_stp_proto);
 	if (err < 0) {
@@ -224,22 +241,18 @@ static int __init br_init(void)
 
 	brioctl_set(br_ioctl_deviceless_stub);
 
-	err = br_flood_rl_init();
-	if (err)
-		goto err_out6;
-
 #if IS_ENABLED(CONFIG_ATM_LANE)
 	br_fdb_test_addr_hook = br_fdb_test_addr;
 #endif
 
-	pr_info("bridge: automatic filtering via arp/ip/ip6tables has been "
-		"deprecated. Update your scripts to load br_netfilter if you "
+#if IS_MODULE(CONFIG_BRIDGE_NETFILTER)
+	pr_info("bridge: filtering via arp/ip/ip6tables is no longer available "
+		"by default. Update your scripts to load br_netfilter if you "
 		"need this.\n");
+#endif
 
 	return 0;
 
-err_out6:
-	br_netlink_fini();
 err_out5:
 	unregister_switchdev_notifier(&br_switchdev_notifier);
 err_out4:
@@ -258,7 +271,6 @@ err_out:
 static void __exit br_deinit(void)
 {
 	stp_proto_unregister(&br_stp_proto);
-	br_flood_rl_fini();
 	br_netlink_fini();
 	unregister_switchdev_notifier(&br_switchdev_notifier);
 	unregister_netdevice_notifier(&br_device_notifier);
@@ -273,10 +285,6 @@ static void __exit br_deinit(void)
 #endif
 	br_fdb_fini();
 }
-
-/* Hook for bridge event notifications */
-br_notify_hook_t __rcu *br_notify_hook __read_mostly;
-EXPORT_SYMBOL_GPL(br_notify_hook);
 
 module_init(br_init)
 module_exit(br_deinit)

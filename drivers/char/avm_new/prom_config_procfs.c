@@ -56,6 +56,7 @@ const char *const avm_prom_config_type_name[] = {
 	[PRODENV]		= "prodenv",
 	[WLAN3_ZIP]		= "wlan3_zip",
 	[WLAN3]			= "wlan3",
+	[LRWPAN]		= "lrwpan",
 	[AVMZERTIFIKATE]	= "avmzertifikate",
 };
 

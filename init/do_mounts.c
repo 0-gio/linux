@@ -1,8 +1,14 @@
 /*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
+/*
  * Many of the syscalls used in this file expect some of the arguments
  * to be __user pointers not __kernel pointers.  To limit the sparse
  * noise, turn off sparse checking for this file.
  */
+
 #ifdef __CHECKER__
 #undef __CHECKER__
 #warning "Sparse checking disabled for this file"
@@ -290,9 +296,7 @@ done:
 }
 EXPORT_SYMBOL_GPL(name_to_dev_t);
 
-/* this isn't static anymore, as we need to have this function available for
- * mtdram1= param parsing in our mtd code -PHU*/
-int __init root_dev_setup(char *line)
+static int __init root_dev_setup(char *line)
 {
 	strlcpy(saved_root_name, line, sizeof(saved_root_name));
 	return 1;
@@ -440,7 +444,7 @@ retry:
 out:
 	put_page(page);
 }
-
+ 
 #ifdef CONFIG_ROOT_NFS
 
 #define NFSROOT_TIMEOUT_MIN	5
@@ -573,6 +577,7 @@ void __init prepare_namespace(void)
 		root_device_name = saved_root_name;
 		if (!strncmp(root_device_name, "mtd", 3) ||
 		    !strncmp(root_device_name, "ubi", 3)) {
+			printk("root device name :%s\r\n",root_device_name);
 			mount_block_root(root_device_name, root_mountflags);
 			goto out;
 		}
@@ -585,31 +590,12 @@ void __init prepare_namespace(void)
 		goto out;
 
 	/* wait for any asynchronous scanning to complete */
-	if ((ROOT_DEV == 0) && root_wait && saved_root_name[0]) {
+	if ((ROOT_DEV == 0) && root_wait) {
 		printk(KERN_INFO "Waiting for root device %s...\n",
 			saved_root_name);
 		while (driver_probe_done() != 0 ||
 			(ROOT_DEV = name_to_dev_t(saved_root_name)) == 0)
 			msleep(100);
-
-		async_synchronize_full();
-	} else if (config_enabled(CONFIG_MTD_ROOTFS_ROOT_DEV) &&
-			(ROOT_DEV == 0) && root_wait) {
-		pr_info(KERN_INFO "Waiting for root device ...\n");
-		/*
-		 * Though MMC devices get detected before kernel
-		 * reaches here, GPT partition table parsing happens
-		 * later. Since we assume the GPT partition "rootfs",
-		 * as the device to mount the Root FS from, the
-		 * "root=xxx" command line option might not be
-		 * present resulting in 'saved_root_name' being NULL.
-		 * Hence, don't try to do 'name_to_dev_t' on it.
-		 * Eventually, ROOT_DEV will get updated by the GPT
-		 * parsing code and we will break out of this loop.
-		 */
-		while (driver_probe_done() != 0 || ROOT_DEV == 0)
-			msleep(100);
-
 		async_synchronize_full();
 	}
 
@@ -654,7 +640,6 @@ int __init init_rootfs(void)
 	if (err)
 		return err;
 
-#if 0
 	if (IS_ENABLED(CONFIG_TMPFS) && !saved_root_name[0] &&
 		(!root_fs_names || strstr(root_fs_names, "tmpfs"))) {
 		err = shmem_init();
@@ -662,9 +647,6 @@ int __init init_rootfs(void)
 	} else {
 		err = init_ramfs_fs();
 	}
-#else
-	err = init_ramfs_fs();
-#endif
 
 	if (err)
 		unregister_filesystem(&rootfs_fs_type);

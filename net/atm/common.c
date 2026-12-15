@@ -96,7 +96,7 @@ static void vcc_def_wakeup(struct sock *sk)
 
 	rcu_read_lock();
 	wq = rcu_dereference(sk->sk_wq);
-	if (wq_has_sleeper(wq))
+	if (skwq_has_sleeper(wq))
 		wake_up(&wq->wait);
 	rcu_read_unlock();
 }
@@ -117,7 +117,7 @@ static void vcc_write_space(struct sock *sk)
 
 	if (vcc_writable(sk)) {
 		wq = rcu_dereference(sk->sk_wq);
-		if (wq_has_sleeper(wq))
+		if (skwq_has_sleeper(wq))
 			wake_up_interruptible(&wq->wait);
 
 		sk_wake_async(sk, SOCK_WAKE_SPACE, POLL_OUT);
@@ -140,28 +140,6 @@ static struct proto vcc_proto = {
 	.obj_size = sizeof(struct atm_vcc),
 	.release_cb = vcc_release_cb,
 };
-
-#ifdef CONFIG_LTQ_OAM
-int (*push_oam_pfn)(struct atm_vcc *atmvcc, void *cell) = NULL;
-EXPORT_SYMBOL(push_oam_pfn);
-
-int ifx_push_oam(struct atm_vcc *atmvcc, void *cell)
-{
-       if (push_oam_pfn != NULL)
-               return push_oam_pfn(atmvcc, cell);
-       return -1;
-}
-EXPORT_SYMBOL(ifx_push_oam);
-#endif
-
-#if defined(CONFIG_VRX318_DATAPATH) || defined(CONFIG_VRX318_DATAPATH_MODULE) || \
-	defined(CONFIG_VRX518_TC) || defined(CONFIG_VRX518_TC_MODULE) || IS_ENABLED(CONFIG_VRX518)
-void (*atm_hook_mpoa_setup)(struct atm_vcc *, int, int, struct net_device *) = NULL;
-EXPORT_SYMBOL(atm_hook_mpoa_setup);
-#else
-void (*ppa_hook_mpoa_setup)(struct atm_vcc *, int, int) = NULL;
-EXPORT_SYMBOL(ppa_hook_mpoa_setup);
-#endif
 
 int vcc_create(struct net *net, struct socket *sock, int protocol, int family, int kern)
 {
@@ -187,11 +165,8 @@ int vcc_create(struct net *net, struct socket *sock, int protocol, int family, i
 	atomic_set(&sk->sk_rmem_alloc, 0);
 	vcc->push = NULL;
 	vcc->pop = NULL;
-#ifdef CONFIG_LTQ_OAM
-	vcc->push_oam = ifx_push_oam;
-#else
+	vcc->owner = NULL;
 	vcc->push_oam = NULL;
-#endif
 	vcc->release_cb = NULL;
 	vcc->vpi = vcc->vci = 0; /* no VCI/VPI yet */
 	vcc->atm_options = vcc->aal_options = 0;

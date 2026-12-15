@@ -616,7 +616,7 @@ EXPORT_SYMBOL(destroy_kpi_node);
 static int init_attribute(struct kpi_attribute *attr, const char *name,
 			  struct kpi_node *parent, kpi_show_fn show_fn)
 {
-	strncpy(attr->name, name, sizeof(attr->name));
+	strlcpy(attr->name, name, sizeof(attr->name));
 
 	attr->node = parent;
 	attr->show = show_fn;

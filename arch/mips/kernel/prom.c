@@ -51,10 +51,6 @@ void * __init early_init_dt_alloc_memory_arch(u64 size, u64 align)
 
 void __init __dt_setup_arch(void *bph)
 {
-	if (boot_command_line[0] == '\0')
-		strlcpy(boot_command_line, arcs_cmdline,
-			COMMAND_LINE_SIZE);
-
 	if (!early_init_dt_scan(bph))
 		return;
 

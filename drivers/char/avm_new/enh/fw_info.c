@@ -9,15 +9,18 @@
 #include <avm/enh/fw_info.h>
 
 /* copied from module.c */
-#ifdef CONFIG_DEBUG_SET_MODULE_RONX
 # define debug_align(X) ALIGN(X, PAGE_SIZE)
-#else
-# define debug_align(X) (X)
+
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 16, 0)
+#include <linux/bootmem.h>
+static void *early_init_dt_alloc_memory_arch(u64 size, u64 align)
+{
+	return memblock_virt_alloc(size, align);
+}
 #endif
 
-
-static const char *fw_version;
-static bool fw_is_internal;
+struct avm_firmware_build_info *avm_fw_build_info;
 static struct _avm_kernel_module_memory_config *fw_module_sizes;
 
 #if IS_ENABLED(CONFIG_AVM_FW_INFO_EMBED)
@@ -41,18 +44,6 @@ static inline void fw_info_dt_load(void)
 }
 #endif
 
-const char *avm_fw_version(void)
-{
-	return fw_version;
-}
-EXPORT_SYMBOL(avm_fw_version);
-
-bool avm_fw_is_internal(void)
-{
-	return fw_is_internal;
-}
-EXPORT_SYMBOL(avm_fw_is_internal);
-
 struct _avm_kernel_module_memory_config *avm_fw_module_sizes(void)
 {
 	return fw_module_sizes;
@@ -70,11 +61,14 @@ static __init int fw_info_print_banner(void)
 	if (!version)
 		version = "unknown";
 
-	if (avm_fw_is_internal())
-		pr_err("Version %s (internal only)\n", version);
+	if (avm_fw_buildnumber() == NULL)
+		pr_err("error: no buildnumber exists - Version %s\n", version);
 	else
-		pr_err("Version %s\n", version);
-
+		pr_info("Version %s buildnr=%s buildtype=%d%s%s\n",
+			version, avm_fw_buildnumber(),
+			avm_fw_buildtype(),
+			avm_fw_is_internal() ? " internal" : "",
+			avm_fw_is_modified() ? " modified" : "");
 	return 0;
 }
 
@@ -115,16 +109,7 @@ static inline void *fw_info_embed_get(enum _avm_kernel_config_tags tag)
 
 static inline void fw_info_embed_load(void)
 {
-	struct _avm_kernel_version_info *version;
-
-	version = fw_info_embed_get(avm_kernel_config_tags_version_info);
-	if (version) {
-		fw_version = version->firmwarestring;
-
-		// 'M' means modified as in an private internal build
-		if (fw_version[strlen(fw_version) - 1] == 'M')
-			fw_is_internal = true;
-	}
+	avm_fw_build_info = fw_info_embed_get(avm_kernel_config_tags_version_info);
 
 	fw_module_sizes =
 		fw_info_embed_get(avm_kernel_config_tags_module_memory);
@@ -147,6 +132,9 @@ static void *early_kzalloc(u64 size)
 
 static inline void fw_info_dt_load(void)
 {
+	static struct avm_firmware_build_info bi;
+	const char *str = NULL;
+	unsigned int tmp;
 	struct device_node *node, *module_node, *np;
 	int module_count, i;
 
@@ -155,10 +143,21 @@ static inline void fw_info_dt_load(void)
 	if (!node)
 		return;
 
-	of_property_read_string(node, "version", &fw_version);
+	if (of_property_read_string(node, "version", &str) == 0)
+		strlcpy(bi.firmwarestring, str,
+			sizeof(avm_fw_build_info->firmwarestring));
 
-	if (of_property_read_bool(node, "is-internal"))
-		fw_is_internal = true;
+	if (of_property_read_string(node, "buildnumber", &str) == 0)
+		strlcpy(bi.buildnumber, str,
+			sizeof(bi.buildnumber));
+
+	if (of_property_read_u32(node, "buildtype",  &tmp) == 0)
+		bi.buildtype = tmp;
+
+	if (of_property_read_bool(node, "builddirty"))
+		bi.builddirty = true;
+
+	avm_fw_build_info = &bi;
 
 	module_node = of_get_child_by_name(node, "module-sizes");
 	if (!module_node)

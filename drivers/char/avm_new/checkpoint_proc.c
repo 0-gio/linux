@@ -12,7 +12,7 @@
 #include <avm/sammel/simple_proc.h>
 #include "avm_sammel.h"
 #include <avm/event/event.h>
-#include "avm_event_remote.h"
+#include "event/remote.h"
 
 LIST_HEAD(source_list);
 DEFINE_SEMAPHORE(source_sema);

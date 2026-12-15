@@ -33,6 +33,9 @@
 #include <linux/sched.h>
 #include <avm/power/power.h>
 #include <linux/sched.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
+#include <linux/sched/loadavg.h>
+#endif
 #if __has_include(<avm/sammel/simple_proc.h>)
 #include <avm/sammel/simple_proc.h>
 #else

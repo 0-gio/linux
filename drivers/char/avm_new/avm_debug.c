@@ -909,13 +909,16 @@ int avm_debug_console_write(const char *text, int len)
 	}
 	return 0;
 }
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 19, 0)
+#  define LOGLEVEL_ERR 3
+#endif
+
 /**
  */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
 asmlinkage int vprintk_avm(const char *format, va_list args)
 {
-	return vprintk_emit(FORCE_PRINTK_AVM_FACILITIES_VALUE, -1, NULL, 0,
-			    format, args);
+	return vprintk_emit(0, LOGLEVEL_ERR, NULL, 0, format, args);
 }
 EXPORT_SYMBOL(vprintk_avm);
 #endif
@@ -1050,9 +1053,19 @@ static struct _pushmsg {
  */
 static void push_mail(struct _avm_debug *pdbg, unsigned int mode)
 {
-	struct sockaddr_un addr;
+	/*
+	 * unix_mkname() in the unix socket protocol layer assumes that unix
+	 * sockets are bound from userspace only, which is probably fair
+	 * enough.  It can therefore rely on extra room being available beyond
+	 * sizeof(struct sockaddr_un), since the generic socket syscall uses a
+	 * struct sockaddr_storage for the socket address.  Accommodate for
+	 * that by using a struct sockaddr_storage here as well.
+	 */
+	struct sockaddr_storage addr;
+	struct sockaddr_un *uaddr;
 	int err;
 
+	uaddr = (struct sockaddr_un *)&addr;
 	if (pdbg->s_push == NULL) {
 		err = sock_create(AF_UNIX, SOCK_DGRAM, 0, &pdbg->s_push);
 		if (err < 0) {
@@ -1062,9 +1075,9 @@ static void push_mail(struct _avm_debug *pdbg, unsigned int mode)
 				__func__, err);
 			return;
 		}
-		addr.sun_family = AF_UNIX;
-		strlcpy(addr.sun_path, "/var/tmp/me_avmdebug.ctl",
-			sizeof(addr.sun_path));
+		uaddr->sun_family = AF_UNIX;
+		strlcpy(uaddr->sun_path, "/var/tmp/me_avmdebug.ctl",
+			sizeof(uaddr->sun_path));
 		if ((pdbg->s_push->ops == NULL) ||
 		    (pdbg->s_push->ops->bind == NULL)) {
 			avm_DebugPrintf(KERN_ERR
@@ -1075,7 +1088,7 @@ static void push_mail(struct _avm_debug *pdbg, unsigned int mode)
 			return;
 		}
 		err = pdbg->s_push->ops->bind(
-			pdbg->s_push, (struct sockaddr *)&addr, sizeof(addr));
+			pdbg->s_push, (struct sockaddr *)uaddr, sizeof(*uaddr));
 		if (err < 0) {
 			avm_DebugPrintf(KERN_ERR
 					"[avmdebug]%s:bind failed %d\n",
@@ -1090,9 +1103,9 @@ static void push_mail(struct _avm_debug *pdbg, unsigned int mode)
 	}
 	avm_DebugPrintf(KERN_ERR "[avmdebug] push: %s\n",
 			pushmsg[mode].str + 1);
-	addr.sun_family = AF_UNIX;
-	strlcpy(addr.sun_path, "/var/tmp/me_ctlmgr.ctl", sizeof(addr.sun_path));
-	err = send_buf(pdbg->s_push, &addr, pushmsg[mode].str,
+	uaddr->sun_family = AF_UNIX;
+	strlcpy(uaddr->sun_path, "/var/tmp/me_ctlmgr.ctl", sizeof(uaddr->sun_path));
+	err = send_buf(pdbg->s_push, uaddr, pushmsg[mode].str,
 		       pushmsg[mode].size, 1);
 	if (err != pushmsg[mode].size) {
 		avm_DebugPrintf(KERN_ERR "[avmdebug]%s: failed with ret=%d\n",

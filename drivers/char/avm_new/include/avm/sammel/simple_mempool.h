@@ -7,7 +7,7 @@
 #define __simple_mempool_h__
 
 #if defined(CONFIG_AVM_IPI_YIELD) || defined(CONFIG_AVM_FASTIRQ)
-void *simplemempool_alloc_init(char *pool_name, unsigned int pool_size);
+void *simplemempool_alloc_init(const char *pool_name, unsigned int pool_size);
 void simplemempool_alloc_exit(void *pmp);
 
 void *simplemempool_alloc(void *_pmp, unsigned int size, int zero,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0+
 #pragma GCC push_options
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 #pragma GCC diagnostic ignored "-Wsign-compare"
@@ -9,40 +10,37 @@
 #include <linux/jiffies.h>
 #pragma GCC pop_options
 
-#if __has_include(<avm/pcmlink/ul.h>)
-#include <avm/pcmlink/ul.h>
-#else
-#include <linux/pcmlink_ul.h>
-#endif
+#include <avm/rte/rte.h>
+#include <avm/rte/pcmlink_ul_compat.h>
 #include "debug.h"
 #include "ca.h"
 
 static DEFINE_SPINLOCK(ca_timer_lock);
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
-volatile struct capi_timer *CA_TIMERS = 0;   /*--- local ---*/
-volatile unsigned int CA_TIMER_Anz    = 0;   /*--- local ---*/
+volatile struct capi_timer *CA_TIMERS;   /*--- local ---*/
+volatile unsigned int CA_TIMER_Anz;   /*--- local ---*/
 
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
-int CA_TIMER_NEW(unsigned int MaxTimer) {
-	CA_TIMERS     = (struct capi_timer *)CA_MALLOC(sizeof(struct capi_timer) * MaxTimer);
-	if (CA_TIMERS == 0) {
-		DEB_ERR("malloc failed");
+/**
+ */
+int CA_TIMER_NEW(unsigned int MaxTimer)
+{
+	CA_TIMERS = (struct capi_timer *)CA_MALLOC(sizeof(struct capi_timer) * MaxTimer);
+	if (CA_TIMERS == NULL) {
+		DEB_ERR("[%s]malloc failed", __func__);
 		return 1;
 	}
-	DEB_INFO("[CA_TIMER_NEW] max %u timers\n", MaxTimer);
+	DEB_INFO("[%s] max %u timers\n", __func__, MaxTimer);
 	CA_TIMER_Anz  = MaxTimer;
 	return 0;
 }
 EXPORT_SYMBOL(CA_TIMER_NEW);
 
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
-void CA_TIMER_DELETE (void) {
+/**
+ */
+void CA_TIMER_DELETE(void)
+{
 	unsigned long flags;
-	DEB_INFO("[CA_TIMER_DELETE]\n");
 
+	DEB_INFO("[%s]\n", __func__);
 	pcmlink_ul_lock(&ca_timer_lock, &flags);
 	CA_TIMER_Anz = 0;
 	pcmlink_ul_unlock(&ca_timer_lock, &flags);
@@ -54,12 +52,15 @@ void CA_TIMER_DELETE (void) {
 EXPORT_SYMBOL(CA_TIMER_DELETE);
 
 
-/*-------------------------------------------------------------------------------------*\
+/**
  * Achtung wird auch aus Irq/Yield-Kontext getriggert
-\*-------------------------------------------------------------------------------------*/
-unsigned int CA_TIMER_START(unsigned int index, unsigned int TimeoutValue, unsigned int _Param, enum CA_RESTARTTIMER (*_Func)(unsigned int param)) {
+ */
+unsigned int CA_TIMER_START(unsigned int index, unsigned int TimeoutValue, unsigned int _Param,
+			    enum CA_RESTARTTIMER (*_Func)(unsigned int param))
+{
 	unsigned long flags;
-	if (index >= CA_TIMER_Anz )
+
+	if (index >= CA_TIMER_Anz)
 		return 1;
 
 	pcmlink_ul_lock(&ca_timer_lock, &flags);
@@ -73,31 +74,34 @@ unsigned int CA_TIMER_START(unsigned int index, unsigned int TimeoutValue, unsig
 }
 EXPORT_SYMBOL(CA_TIMER_START);
 
-/*-------------------------------------------------------------------------------------*\
+/**
  * Achtung wird auch aus Irq/Yield-Kontext getriggert
-\*-------------------------------------------------------------------------------------*/
-int CA_TIMER_STOP (unsigned index) {
+ */
+int CA_TIMER_STOP(unsigned int index)
+{
 	unsigned long flags;
-	if (index >= CA_TIMER_Anz )
+
+	if (index >= CA_TIMER_Anz)
 		return 1;
 	pcmlink_ul_lock(&ca_timer_lock, &flags);
 	CA_TIMERS[index].Func = NULL;
 	pcmlink_ul_unlock(&ca_timer_lock, &flags);
 	return 0;
 }
-EXPORT_SYMBOL(CA_TIMER_STOP );
+EXPORT_SYMBOL(CA_TIMER_STOP);
 
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
-void CA_TIMER_POLL (void) {
+/**
+ */
+void CA_TIMER_POLL(void)
+{
 	unsigned long flags;
-	unsigned i;
+	unsigned int i;
 	struct capi_timer *T;
 	unsigned int TimerValue;
 	enum CA_RESTARTTIMER (*tfunc)(unsigned int param);
 	unsigned int tparam;
 
-	if(CA_TIMERS == NULL)
+	if (CA_TIMERS == NULL)
 		return;
 
 	T = (struct capi_timer *)&CA_TIMERS[0];
@@ -105,13 +109,13 @@ void CA_TIMER_POLL (void) {
 
 	CA_MSEC64();  /* ab und zu muss das gepollt werden */
 
-	for(i = 0 ; i < CA_TIMER_Anz ; i++, T++) {
+	for (i = 0 ; i < CA_TIMER_Anz ; i++, T++) {
 		pcmlink_ul_lock(&ca_timer_lock, &flags);
 		tfunc  = T->Func;
 		tparam = T->Param;
-		if((tfunc != NULL) && (TimerValue - T->Start > T->Tics)) {
+		if ((tfunc != NULL) && (TimerValue - T->Start > T->Tics)) {
 			pcmlink_ul_unlock(&ca_timer_lock, &flags);
-			if(tfunc(tparam) == CA_TIMER_RESTART) {
+			if (tfunc(tparam) == CA_TIMER_RESTART) {
 				T->Start = TimerValue = CA_MSEC();
 			} else {
 				T->Func = NULL;
@@ -122,10 +126,11 @@ void CA_TIMER_POLL (void) {
 	}
 }
 
-/*-------------------------------------------------------------------------------------*\
-	UEberlauf alle 49 Tage  Hz: kann 100, 250, 1000 sein
-\*-------------------------------------------------------------------------------------*/
-unsigned int CA_MSEC(void) {
+/**
+ *	UEberlauf alle 49 Tage  Hz: kann 100, 250, 1000 sein
+ */
+unsigned int CA_MSEC(void)
+{
 #if (HZ < 1000)
 	return jiffies * (1000 / HZ);
 #define CA_MSEC_OVERFLOW    ((1ULL << 32) * (unsigned long long)(1000 / HZ))
@@ -136,18 +141,18 @@ unsigned int CA_MSEC(void) {
 }
 EXPORT_SYMBOL(CA_MSEC);
 
-/*-------------------------------------------------------------------------------------*\
-	UEberlauf alle 49 * 2^32 Tage
-\*-------------------------------------------------------------------------------------*/
-unsigned long long CA_MSEC64(void) {
+/**
+ *	UEberlauf alle 49 * 2^32 Tage
+ */
+unsigned long long CA_MSEC64(void)
+{
 	static unsigned int LastTime;
 	static unsigned long long Offset;
-	unsigned int        Time     = CA_MSEC();
-	if(Time < LastTime) /*--- UEberlauf ---*/
+	unsigned int Time  = CA_MSEC();
+
+	if (Time < LastTime) /*--- UEberlauf ---*/
 		Offset += CA_MSEC_OVERFLOW;
 	LastTime = Time;
 	return Offset + (unsigned long long)Time;
 }
 EXPORT_SYMBOL(CA_MSEC64);
-
-

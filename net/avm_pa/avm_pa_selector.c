@@ -840,7 +840,7 @@ state_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
 
 	if (sess->on_list == data->list) {
 		if (data->list == AVM_PA_LIST_ACTIVE)
-			return sess->flushed == data->flushed;
+			return test_bit(PA_S_FLUSHED, &sess->flags) == data->flushed;
 		return 1;
 	}
 
