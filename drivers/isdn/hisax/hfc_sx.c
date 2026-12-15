@@ -1,4 +1,4 @@
-/* $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/drivers/isdn/hisax/hfc_sx.c#1 $
+/* $Id: hfc_sx.c,v 1.12.2.5 2004/02/11 13:21:33 keil Exp $
  *
  * level driver for Cologne Chip Designs hfc-s+/sp based cards
  *
@@ -18,7 +18,7 @@
 #include <linux/interrupt.h>
 #include <linux/isapnp.h>
 
-static const char *hfcsx_revision = "$Revision: #1 $";
+static const char *hfcsx_revision = "$Revision: 1.12.2.5 $";
 
 /***************************************/
 /* IRQ-table for CCDs demo board       */

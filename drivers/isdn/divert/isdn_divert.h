@@ -1,4 +1,4 @@
-/* $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/drivers/isdn/divert/isdn_divert.h#1 $
+/* $Id: isdn_divert.h,v 1.5.6.1 2001/09/23 22:24:36 kai Exp $
  *
  * Header for the diversion supplementary ioctl interface.
  *

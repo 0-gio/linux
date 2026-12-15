@@ -51,9 +51,9 @@
 
                 $RCSfile: proc_fs.c,v $
 
-                $Author: lance $
+                $Author: D.Krueger $
 
-                $Revision: #1 $  $Date: 2012/02/01 $
+                $Revision: 1.13 $  $Date: 2008/11/07 13:55:56 $
 
                 $State: Exp $
 

@@ -26,15 +26,6 @@
 #include <asm/uaccess.h>
 #include <asm/byteorder.h>
 
-#ifdef CONFIG_MACH_AR7240
-#include <ar7240.h>
-#endif
-
-#if defined(CONFIG_MACH_AR934x) || \
-    defined(CONFIG_MACH_QCA955x)
-#include <atheros.h>
-#endif
-
 #include "usb.h"
 #include "hcd.h"
 #include "hub.h"
@@ -155,53 +146,6 @@ EXPORT_SYMBOL_GPL(ehci_cf_port_reset_rwsem);
 #define HUB_DEBOUNCE_STEP	  25
 #define HUB_DEBOUNCE_STABLE	 100
 
-#ifdef CONFIG_MACH_QCA955x
-
-#define SERIAL_MODE   1
-#define PARALLEL_MODE 0
-
-static inline void ath_usb_set_phy_type(int mode,u32 ath_port_reg)
-{
-	if(mode == SERIAL_MODE) {
-		/* Set PHY type in serial mode*/
-		ath_reg_wr(ath_port_reg,((ath_reg_rd(ath_port_reg) | ATH_USB_SET_SERIAL_MODE)));
-	} else {
-		/* Set PHY type in parallel mode*/
-		ath_reg_wr(ath_port_reg,((ath_reg_rd(ath_port_reg) & ~(ATH_USB_SET_SERIAL_MODE))));
-	}
-	return;
-}
-#endif /* CONFIG_MACH_QCA955x */
-
-#if defined(CONFIG_MACH_AR934x) || \
-    defined(CONFIG_MACH_QCA955x)
-/*
- * Scorpion and Wasp Specific
- * USB Enumeration Failure Fix: Refer EV 101139
- */
-static inline void ath_usb_dig_phy_rst(u32 ath_usb_sts_reg, u32 ath_usb_sts_sof, u32 ath_reset_reg, u32 ath_reset_usb_phy)
-{
-	int count = 0;
-
-	ath_reg_rmw_set(ath_usb_sts_reg, ath_usb_sts_sof); /* Clear prev SOF status */
-	udelay(5);
-	count = 0;
-	/* Wait for one SOF(SOF sent every 125 usec) to sent out before Reset. */
-	while(1) {
-		if (ath_reg_rd(ath_usb_sts_reg) & ath_usb_sts_sof) {
-			break;
-		}
-		if (count && (count % 5000 == 0))
-			printk("%s[%d] count %d USBSTS = 0x%08x\n", __func__, __LINE__, count, ath_reg_rd(ath_usb_sts_reg));
-		count++;
-	}
-	udelay(5);
-	/* Reset USB PHY */
-	ath_reg_rmw_set(ath_reset_reg, ath_reset_usb_phy);
-	ath_reg_rmw_clear(ath_reset_reg, ath_reset_usb_phy);
-	udelay(250);
-}
-#endif /* CONFIG_MACH_AR934x or CONFIG_MACH_QCA955x */
 
 static int usb_reset_and_verify_device(struct usb_device *udev);
 
@@ -211,8 +155,6 @@ static inline char *portspeed(int portstatus)
     		return "480 Mb/s";
 	else if (portstatus & (1 << USB_PORT_FEAT_LOWSPEED))
 		return "1.5 Mb/s";
-	else if (portstatus & (1 << USB_PORT_FEAT_SUPERSPEED))
-		return "5.0 Gb/s";
 	else
 		return "12 Mb/s";
 }
@@ -506,47 +448,42 @@ hub_clear_tt_buffer (struct usb_device *hdev, u16 devinfo, u16 tt)
  * talking to TTs must queue control transfers (not just bulk and iso), so
  * both can talk to the same hub concurrently.
  */
-static void hub_tt_work(struct work_struct *work)
+static void hub_tt_kevent (struct work_struct *work)
 {
 	struct usb_hub		*hub =
-		container_of(work, struct usb_hub, tt.clear_work);
+		container_of(work, struct usb_hub, tt.kevent);
 	unsigned long		flags;
 	int			limit = 100;
 
 	spin_lock_irqsave (&hub->tt.lock, flags);
 	while (--limit && !list_empty (&hub->tt.clear_list)) {
-		struct list_head	*next;
+		struct list_head	*temp;
 		struct usb_tt_clear	*clear;
 		struct usb_device	*hdev = hub->hdev;
-		const struct hc_driver	*drv;
 		int			status;
 
-		next = hub->tt.clear_list.next;
-		clear = list_entry (next, struct usb_tt_clear, clear_list);
+		temp = hub->tt.clear_list.next;
+		clear = list_entry (temp, struct usb_tt_clear, clear_list);
 		list_del (&clear->clear_list);
 
 		/* drop lock so HCD can concurrently report other TT errors */
 		spin_unlock_irqrestore (&hub->tt.lock, flags);
 		status = hub_clear_tt_buffer (hdev, clear->devinfo, clear->tt);
+		spin_lock_irqsave (&hub->tt.lock, flags);
+
 		if (status)
 			dev_err (&hdev->dev,
 				"clear tt %d (%04x) error %d\n",
 				clear->tt, clear->devinfo, status);
-
-		/* Tell the HCD, even if the operation failed */
-		drv = clear->hcd->driver;
-		if (drv->clear_tt_buffer_complete)
-			(drv->clear_tt_buffer_complete)(clear->hcd, clear->ep);
-
 		kfree(clear);
-		spin_lock_irqsave(&hub->tt.lock, flags);
 	}
 	spin_unlock_irqrestore (&hub->tt.lock, flags);
 }
 
 /**
- * usb_hub_clear_tt_buffer - clear control/bulk TT state in high speed hub
- * @urb: an URB associated with the failed or incomplete split transaction
+ * usb_hub_tt_clear_buffer - clear control/bulk TT state in high speed hub
+ * @udev: the device whose split transaction failed
+ * @pipe: identifies the endpoint of the failed transaction
  *
  * High speed HCDs use this to tell the hub driver that some split control or
  * bulk transaction failed in a way that requires clearing internal state of
@@ -556,10 +493,8 @@ static void hub_tt_work(struct work_struct *work)
  * It may not be possible for that hub to handle additional full (or low)
  * speed transactions until that state is fully cleared out.
  */
-int usb_hub_clear_tt_buffer(struct urb *urb)
+void usb_hub_tt_clear_buffer (struct usb_device *udev, int pipe)
 {
-	struct usb_device	*udev = urb->dev;
-	int			pipe = urb->pipe;
 	struct usb_tt		*tt = udev->tt;
 	unsigned long		flags;
 	struct usb_tt_clear	*clear;
@@ -571,7 +506,7 @@ int usb_hub_clear_tt_buffer(struct urb *urb)
 	if ((clear = kmalloc (sizeof *clear, GFP_ATOMIC)) == NULL) {
 		dev_err (&udev->dev, "can't save CLEAR_TT_BUFFER state\n");
 		/* FIXME recover somehow ... RESET_TT? */
-		return -ENOMEM;
+		return;
 	}
 
 	/* info that CLEAR_TT_BUFFER needs */
@@ -583,19 +518,14 @@ int usb_hub_clear_tt_buffer(struct urb *urb)
 			: (USB_ENDPOINT_XFER_BULK << 11);
 	if (usb_pipein (pipe))
 		clear->devinfo |= 1 << 15;
-
-	/* info for completion callback */
-	clear->hcd = bus_to_hcd(udev->bus);
-	clear->ep = urb->ep;
-
+	
 	/* tell keventd to clear state for this TT */
 	spin_lock_irqsave (&tt->lock, flags);
 	list_add_tail (&clear->clear_list, &tt->clear_list);
-	schedule_work(&tt->clear_work);
+	schedule_work (&tt->kevent);
 	spin_unlock_irqrestore (&tt->lock, flags);
-	return 0;
 }
-EXPORT_SYMBOL_GPL(usb_hub_clear_tt_buffer);
+EXPORT_SYMBOL_GPL(usb_hub_tt_clear_buffer);
 
 /* If do_delay is false, return the number of milliseconds the caller
  * needs to delay.
@@ -886,7 +816,7 @@ static void hub_quiesce(struct usb_hub *hub, enum hub_quiescing_type type)
 	if (hub->has_indicators)
 		cancel_delayed_work_sync(&hub->leds);
 	if (hub->tt.hub)
-		cancel_work_sync(&hub->tt.clear_work);
+		cancel_work_sync(&hub->tt.kevent);
 }
 
 /* caller has locked the hub device */
@@ -1003,7 +933,7 @@ static int hub_configure(struct usb_hub *hub,
 
 	spin_lock_init (&hub->tt.lock);
 	INIT_LIST_HEAD (&hub->tt.clear_list);
-	INIT_WORK(&hub->tt.clear_work, hub_tt_work);
+	INIT_WORK (&hub->tt.kevent, hub_tt_kevent);
 	switch (hdev->descriptor.bDeviceProtocol) {
 		case 0:
 			break;
@@ -1020,9 +950,6 @@ static int hub_configure(struct usb_hub *hub,
 				dev_err(hub_dev, "Using single TT (err %d)\n",
 					ret);
 			hub->tt.hub = hdev;
-			break;
-		case 3:
-			/* USB 3.0 hubs don't have a TT */
 			break;
 		default:
 			dev_dbg(hub_dev, "Unrecognized hub protocol %d\n",
@@ -1396,11 +1323,6 @@ EXPORT_SYMBOL_GPL(usb_set_device_state);
  * 0 is reserved by USB for default address; (b) Linux's USB stack
  * uses always #1 for the root hub of the controller. So USB stack's
  * port #1, which is wusb virtual-port #0 has address #2.
- *
- * Devices connected under xHCI are not as simple.  The host controller
- * supports virtualization, so the hardware assigns device addresses and
- * the HCD must setup data structures before issuing a set address
- * command to the hardware.
  */
 static void choose_address(struct usb_device *udev)
 {
@@ -1501,7 +1423,7 @@ void usb_disconnect(struct usb_device **pdev)
 	dev_info (&udev->dev, "USB disconnect, address %d\n", udev->devnum);
 
 	usb_lock_device(udev);
-	
+
 	/* Free up all the children before we remove this device */
 	for (i = 0; i < USB_MAXCHILDREN; i++) {
 		if (udev->children[i])
@@ -1708,54 +1630,9 @@ fail:
  *
  * Only the hub driver or root-hub registrar should ever call this.
  */
-#ifdef CONFIG_USB_WARNING_WAR
-#ifdef CONFIG_MACH_HORNET
-/**
- * Take AP121 4MB for example, AP121 4MB only support 3 tiers of USB HUB,
- * and it supports Mass storage or HUB USB devices currently.
- */
-#define USB_MAX_HUB_TIERS   3
-static int support_device_clas[] =
-{
-	USB_CLASS_MASS_STORAGE,
-	USB_CLASS_HUB,
-	-1		/* leave as last */
-};
-#else
-#define USB_MAX_HUB_TIERS   5
-static int support_device_clas[] =
-{
-	USB_CLASS_PER_INTERFACE,
-	USB_CLASS_AUDIO,
-	USB_CLASS_COMM,
-	USB_CLASS_HID,
-	USB_CLASS_PHYSICAL,
-	USB_CLASS_STILL_IMAGE,
-	USB_CLASS_PRINTER,
-	USB_CLASS_MASS_STORAGE,
-	USB_CLASS_HUB,
-	USB_CLASS_CDC_DATA,
-	USB_CLASS_CSCID,
-	USB_CLASS_CONTENT_SEC,
-	USB_CLASS_VIDEO,
-	USB_CLASS_WIRELESS_CONTROLLER,
-	USB_CLASS_MISC,
-	USB_CLASS_APP_SPEC,
-	USB_CLASS_VENDOR_SPEC,
-	-1		/* leave as last */
-};
-#endif
-#endif
 int usb_new_device(struct usb_device *udev)
 {
 	int err;
-#ifdef CONFIG_USB_WARNING_WAR
-    int ncfg, nintf;
-    struct usb_interface_cache *intfc;
-    struct usb_host_config *config;
-    unsigned int cfgno = 0;
-    int i, j, ix, support_dev_flag = 0;
-#endif
 
 	/* Increment the parent's count of unsuspended children */
 	if (udev->parent)
@@ -1765,47 +1642,10 @@ int usb_new_device(struct usb_device *udev)
 	err = usb_configure_device(udev);	/* detect & probe dev/intfs */
 	if (err < 0)
 		goto fail;
-	dev_dbg(&udev->dev, "udev %d, busnum %d, minor = %d\n",
-			udev->devnum, udev->bus->busnum,
-			(((udev->bus->busnum-1) * 128) + (udev->devnum-1)));
 	/* export the usbdev device-node for libusb */
 	udev->dev.devt = MKDEV(USB_DEVICE_MAJOR,
 			(((udev->bus->busnum-1) * 128) + (udev->devnum-1)));
-#ifdef CONFIG_USB_WARNING_WAR
-    ncfg = udev->descriptor.bNumConfigurations;
-    for (cfgno = 0; cfgno < ncfg; cfgno++) {
-        config = &udev->config[cfgno];
-        nintf = config->desc.bNumInterfaces;
-        for (i = 0; i < nintf; ++i) {
-            intfc = config->intf_cache[i];
-            for (j = 0; j < intfc->num_altsetting; ++j) {
-                support_dev_flag = 0;
-                for (ix = 0; support_device_clas[ix] != -1; ix++) {
-                    if (intfc->altsetting[j].desc.bInterfaceClass == support_device_clas[ix]) {
-                        support_dev_flag = 1;
-#if defined(CONFIG_MACH_AR934x) || \
-    defined(CONFIG_MACH_QCA955x)
-	                if ((intfc->altsetting[j].desc.bInterfaceClass != USB_CLASS_HUB) && (intfc->altsetting[j].desc.bInterfaceClass != USB_CLASS_MASS_STORAGE)) {
-                    		dev_warn(&udev->dev, "Unsupported USB devices bInterfaceClass %d\n", intfc->altsetting[j].desc.bInterfaceClass);
-				goto noclass;
-	                }
-#endif
-                        break;
-                    }
-                }
-                if (support_dev_flag == 0) {
-                    dev_warn(&udev->dev, "Unsupported USB devices bInterfaceClass %d\n", intfc->altsetting[j].desc.bInterfaceClass);
-                    err = -ENXIO;
-                    goto fail;
-                }
-            }
-        }
-    }
-#if defined(CONFIG_MACH_AR934x) || \
-    defined(CONFIG_MACH_QCA955x)
-noclass:
-#endif
-#endif
+
 	/* Tell the world! */
 	announce_device(udev);
 
@@ -1941,13 +1781,13 @@ static int hub_port_wait_reset(struct usb_hub *hub, int port1,
 	int delay_time, ret;
 	u16 portstatus;
 	u16 portchange;
-	
+
 	for (delay_time = 0;
 			delay_time < HUB_RESET_TIMEOUT;
 			delay_time += delay) {
 		/* wait to give the device a chance to reset */
 		msleep(delay);
-	
+
 		/* read and decode port status */
 		ret = hub_port_status(hub, port1, &portstatus, &portchange);
 		if (ret < 0)
@@ -1966,38 +1806,9 @@ static int hub_port_wait_reset(struct usb_hub *hub, int port1,
 		    (portstatus & USB_PORT_STAT_ENABLE)) {
 			if (hub_is_wusb(hub))
 				udev->speed = USB_SPEED_VARIABLE;
-			else if (portstatus & USB_PORT_STAT_HIGH_SPEED) {
+			else if (portstatus & USB_PORT_STAT_HIGH_SPEED)
 				udev->speed = USB_SPEED_HIGH;
-#ifdef CONFIG_MACH_AR934x
-				/*
-				 * Wasp Specific
-				 * USB Enumeration Failure Fix: Refer EV 101139
-				 */
-				if (is_ar934x_13_or_later() && !(hub->hdev->parent)) {
-					ath_usb_dig_phy_rst(ATH_USB_STS, ATH_USB_STS_SOF, RST_RESET_ADDRESS, RST_RESET_USB_PHY_RESET_MASK);
-				}
-#endif /* CONFIG_MACH_AR934x */
-
-#ifdef CONFIG_MACH_QCA955x
-				/*
-				 * Scorpion Specific
-				 * USB Enumeration Failure Fix: Refer EV 101139
-				 */
-				if (!(hub->hdev->parent)) {
-					if(!(udev->bus->controller->driver->mod_name)) {
-						/*
-						 * Host controller 1
-						 */
-						ath_usb_dig_phy_rst(ATH_USB_STS, ATH_USB_STS_SOF, RST_RESET_ADDRESS, RST_RESET_USB_PHY_RESET_MASK);
-					} else {
-						/*
-						 * Host controller 2
-						 */
-						ath_usb_dig_phy_rst(ATH_USB2_STS, ATH_USB2_STS_SOF, RST_RESET2_ADDRESS, RST_RESET2_USB_PHY2_RESET_MASK);
-					}
-				}
-#endif /* CONFIG_MACH_QCA955x */
-			} else if (portstatus & USB_PORT_STAT_LOW_SPEED)
+			else if (portstatus & USB_PORT_STAT_LOW_SPEED)
 				udev->speed = USB_SPEED_LOW;
 			else
 				udev->speed = USB_SPEED_FULL;
@@ -2584,29 +2395,19 @@ EXPORT_SYMBOL_GPL(usb_ep0_reinit);
 static int hub_set_address(struct usb_device *udev, int devnum)
 {
 	int retval;
-	struct usb_hcd *hcd = bus_to_hcd(udev->bus);
 
-	/*
-	 * The host controller will choose the device address,
-	 * instead of the core having chosen it earlier
-	 */
-	if (!hcd->driver->address_device && devnum <= 1)
+	if (devnum <= 1)
 		return -EINVAL;
 	if (udev->state == USB_STATE_ADDRESS)
 		return 0;
 	if (udev->state != USB_STATE_DEFAULT)
 		return -EINVAL;
-	if (hcd->driver->address_device) {
-		retval = hcd->driver->address_device(hcd, udev);
-	} else {
-		retval = usb_control_msg(udev, usb_sndaddr0pipe(),
-				USB_REQ_SET_ADDRESS, 0, devnum, 0,
-				NULL, 0, USB_CTRL_SET_TIMEOUT);
-		if (retval == 0)
-			update_address(udev, devnum);
-	}
+	retval = usb_control_msg(udev, usb_sndaddr0pipe(),
+		USB_REQ_SET_ADDRESS, 0, devnum, 0,
+		NULL, 0, USB_CTRL_SET_TIMEOUT);
 	if (retval == 0) {
 		/* Device now using proper address. */
+		update_address(udev, devnum);
 		usb_set_device_state(udev, USB_STATE_ADDRESS);
 		usb_ep0_reinit(udev);
 	}
@@ -2626,23 +2427,18 @@ static int
 hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 		int retry_counter)
 {
-	
 	static DEFINE_MUTEX(usb_address0_mutex);
 
 	struct usb_device	*hdev = hub->hdev;
-	struct usb_hcd		*hcd = bus_to_hcd(hdev->bus);
 	int			i, j, retval;
 	unsigned		delay = HUB_SHORT_RESET_TIME;
 	enum usb_device_speed	oldspeed = udev->speed;
 	char 			*speed, *type;
 	int			devnum = udev->devnum;
-#ifdef CONFIG_MACH_QCA955x
-	u32 portscx_add;
-#endif
+
 	/* root hub ports have a slightly longer reset period
 	 * (from USB 2.0 spec, section 7.1.7.5)
 	 */
-
 	if (!hdev->parent) {
 		delay = HUB_ROOT_RESET_TIME;
 		if (port1 == hdev->bus->otg_port)
@@ -2656,24 +2452,11 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 
 	mutex_lock(&usb_address0_mutex);
 
-	if ((hcd->driver->flags & HCD_USB3) && udev->config) {
-		/* FIXME this will need special handling by the xHCI driver. */
-		dev_dbg(&udev->dev,
-				"xHCI reset of configured device "
-				"not supported yet.\n");
-		retval = -EINVAL;
+	/* Reset the device; full speed may morph to high speed */
+	retval = hub_port_reset(hub, port1, udev, delay);
+	if (retval < 0)		/* error or disconnect */
 		goto fail;
-	} else if (!udev->config && oldspeed == USB_SPEED_SUPER) {
-		/* Don't reset USB 3.0 devices during an initial setup */
-		usb_set_device_state(udev, USB_STATE_DEFAULT);
-	} else {
-		/* Reset the device; full speed may morph to high speed */
-		/* FIXME a USB 2.0 device may morph into SuperSpeed on reset. */
-		retval = hub_port_reset(hub, port1, udev, delay);
-		if (retval < 0)		/* error or disconnect */
-			goto fail;
-		/* success, speed is known */
-	}
+				/* success, speed is known */
 	retval = -ENODEV;
 
 	if (oldspeed != USB_SPEED_UNKNOWN && oldspeed != udev->speed) {
@@ -2688,7 +2471,6 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 	 * reported as 0xff in the device descriptor). WUSB1.0[4.8.1].
 	 */
 	switch (udev->speed) {
-	case USB_SPEED_SUPER:
 	case USB_SPEED_VARIABLE:	/* fixed at 512 */
 		udev->ep0.desc.wMaxPacketSize = cpu_to_le16(512);
 		break;
@@ -2714,63 +2496,16 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 	case USB_SPEED_LOW:	speed = "low";	break;
 	case USB_SPEED_FULL:	speed = "full";	break;
 	case USB_SPEED_HIGH:	speed = "high";	break;
-	case USB_SPEED_SUPER:
-				speed = "super";
-				break;
 	case USB_SPEED_VARIABLE:
 				speed = "variable";
 				type = "Wireless ";
 				break;
 	default: 		speed = "?";	break;
 	}
-#ifdef CONFIG_MACH_QCA955x
-	/*
-	 * Scorpion Specific
-	 * PATCH for USB
-	 * The host with a LOW or FULL speed device on its root hub to be operated in serial mode
-	 * High speed devices will continue to operate in default parallel mode
-	 */
-	if(!(udev->bus->controller->driver->mod_name)) {
-			/*
-			 * Host controller 1
-			 */
-		
-		portscx_add = ATH_USB_PORTSCX; 	
-			
-	} else {
-			/*
-			 * Host controller 2
-			 */
-		 portscx_add = ATH_USB2_PORTSCX;
-	}
-	if (((hdev->bus->root_hub->children[0]) &&
-			((hdev->bus->root_hub->children[0]->speed == USB_SPEED_FULL))) ||
-			((hdev->level==0) && (udev->speed == USB_SPEED_LOW))) {
-		ath_usb_set_phy_type(SERIAL_MODE, portscx_add);
-		retval = hub_port_reset(hub, port1, udev, delay);
-		if (retval < 0)		/* error or disconnect */
-			goto fail;
-	} else {
-		ath_usb_set_phy_type(PARALLEL_MODE, portscx_add);
-	}
-	
-#endif /* CONFIG_MACH_QCA955x */
-
-	if (udev->speed != USB_SPEED_SUPER)
-		dev_info(&udev->dev,
-				"%s %s speed %sUSB device using %s and address %d\n",
-				(udev->config) ? "reset" : "new", speed, type,
-				udev->bus->controller->driver->name, devnum);
-
-#ifdef CONFIG_MACH_AR934x
-	if (is_ar934x_13_or_later()) {
-		if (!(hub->hdev->parent) && ((udev->speed == USB_SPEED_LOW) || (udev->speed == USB_SPEED_FULL))) {
-			ath_reg_rmw_set(ATH_RESET, ATH_RESET_USB_PHY);
-			udelay(1000);
-			ath_reg_rmw_clear(ATH_RESET, ATH_RESET_USB_PHY);
-		}
-	}
-#endif /* CONFIG_MACH_AR934x */
+	dev_info (&udev->dev,
+		  "%s %s speed %sUSB device using %s and address %d\n",
+		  (udev->config) ? "reset" : "new", speed, type,
+		  udev->bus->controller->driver->name, devnum);
 
 	/* Set up TT records, if needed  */
 	if (hdev->tt) {
@@ -2795,11 +2530,7 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 	 * value.
 	 */
 	for (i = 0; i < GET_DESCRIPTOR_TRIES; (++i, msleep(100))) {
-		/*
-		 * An xHCI controller cannot send any packets to a device until
-		 * a set address command successfully completes.
-		 */
-		if (USE_NEW_SCHEME(retry_counter) && !(hcd->driver->flags & HCD_USB3)) {
+		if (USE_NEW_SCHEME(retry_counter)) {
 			struct usb_device_descriptor *buf;
 			int r = 0;
 
@@ -2844,10 +2575,6 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 			retval = hub_port_reset(hub, port1, udev, delay);
 			if (retval < 0)		/* error or disconnect */
 				goto fail;
-#ifdef AP_USB_LED_GPIO
-		 if(!(udev->bus->controller->driver->mod_name))
-			tp_usb_led_on(0);
-#endif
 			if (oldspeed != udev->speed) {
 				dev_dbg(&udev->dev,
 					"device reset changed speed!\n");
@@ -2869,7 +2596,7 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
  		 * unauthorized address in the Connect Ack sequence;
  		 * authorization will assign the final address.
  		 */
-		if (udev->wusb == 0) {
+ 		if (udev->wusb == 0) {
 			for (j = 0; j < SET_ADDRESS_TRIES; ++j) {
 				retval = hub_set_address(udev, devnum);
 				if (retval >= 0)
@@ -2882,20 +2609,13 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 					devnum, retval);
 				goto fail;
 			}
-			if (udev->speed == USB_SPEED_SUPER) {
-				devnum = udev->devnum;
-				dev_info(&udev->dev,
-						"%s SuperSpeed USB device using %s and address %d\n",
-						(udev->config) ? "reset" : "new",
-						udev->bus->controller->driver->name, devnum);
-			}
 
 			/* cope with hardware quirkiness:
 			 *  - let SET_ADDRESS settle, some device hardware wants it
 			 *  - read ep0 maxpacket even for high and low speed,
 			 */
 			msleep(10);
-			if (USE_NEW_SCHEME(retry_counter) && !(hcd->driver->flags & HCD_USB3))
+			if (USE_NEW_SCHEME(retry_counter))
 				break;
   		}
 
@@ -2914,11 +2634,8 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 	if (retval)
 		goto fail;
 
-	if (udev->descriptor.bMaxPacketSize0 == 0xff ||
-			udev->speed == USB_SPEED_SUPER)
-		i = 512;
-	else
-		i = udev->descriptor.bMaxPacketSize0;
+	i = udev->descriptor.bMaxPacketSize0 == 0xff?	/* wusb device? */
+	    512 : udev->descriptor.bMaxPacketSize0;
 	if (le16_to_cpu(udev->ep0.desc.wMaxPacketSize) != i) {
 		if (udev->speed != USB_SPEED_FULL ||
 				!(i == 8 || i == 16 || i == 32 || i == 64)) {
@@ -3030,30 +2747,13 @@ static void hub_port_connect_change(struct usb_hub *hub, int port1,
 	struct device *hub_dev = hub->intfdev;
 	struct usb_hcd *hcd = bus_to_hcd(hdev->bus);
 	unsigned wHubCharacteristics =
-		le16_to_cpu(hub->descriptor->wHubCharacteristics);
+			le16_to_cpu(hub->descriptor->wHubCharacteristics);
 	struct usb_device *udev;
 	int status, i;
 
 	dev_dbg (hub_dev,
-			"port %d, status %04x, change %04x, %s\n",
-			port1, portstatus, portchange, portspeed (portstatus));
-#ifdef CONFIG_MACH_AR934x
-	if ( is_ar934x_13_or_later() ) {
-		/*
-		 * WASP 1.3 Specific.
-		 * WAR for USB
-		 * Not to accept the low speed devices if connected over a full speed hub.
-		 * Such configuration not supported by WASP
-		 */
-		if (portstatus & (1 << USB_PORT_FEAT_LOWSPEED)) {
-			if ((hdev->bus->root_hub->children[0]) &&
-					(hdev->bus->root_hub->children[0]->speed == USB_SPEED_FULL)) {
-				printk("Unsupported configuration - Lowspeed device connected via Fullspeed hub\n");
-				return;
-			}
-		}
-	}
-#endif /* CONFIG_MACH_AR934x */
+		"port %d, status %04x, change %04x, %s\n",
+		port1, portstatus, portchange, portspeed (portstatus));
 
 	if (hub->has_indicators) {
 		set_port_led(hub, port1, HUB_LED_AUTO);
@@ -3129,7 +2829,7 @@ static void hub_port_connect_change(struct usb_hub *hub, int port1,
 			set_port_feature(hdev, port1, USB_PORT_FEAT_POWER);
 
 		if (portstatus & USB_PORT_STAT_ENABLE)
-			goto done;
+  			goto done;
 		return;
 	}
 
@@ -3141,58 +2841,29 @@ static void hub_port_connect_change(struct usb_hub *hub, int port1,
 		udev = usb_alloc_dev(hdev, hdev->bus, port1);
 		if (!udev) {
 			dev_err (hub_dev,
-					"couldn't allocate port %d usb_device\n",
-					port1);
+				"couldn't allocate port %d usb_device\n",
+				port1);
 			goto done;
 		}
 
 		usb_set_device_state(udev, USB_STATE_POWERED);
-		udev->bus_mA = hub->mA_per_port;
+		udev->speed = USB_SPEED_UNKNOWN;
+ 		udev->bus_mA = hub->mA_per_port;
 		udev->level = hdev->level + 1;
 		udev->wusb = hub_is_wusb(hub);
 
-		/*
-		 * USB 3.0 devices are reset automatically before the connect
-		 * port status change appears, and the root hub port status
-		 * shows the correct speed.  We also get port change
-		 * notifications for USB 3.0 devices from the USB 3.0 portion of
-		 * an external USB 3.0 hub, but this isn't handled correctly yet
-		 * FIXME.
-		 */
-
-		if (!(hcd->driver->flags & HCD_USB3))
-			udev->speed = USB_SPEED_UNKNOWN;
-		else if ((hdev->parent == NULL) &&
-				(portstatus & (1 << USB_PORT_FEAT_SUPERSPEED)))
-			udev->speed = USB_SPEED_SUPER;
-		else
-			udev->speed = USB_SPEED_UNKNOWN;
-
-		/*
-		 * xHCI needs to issue an address device command later
-		 * in the hub_port_init sequence for SS/HS/FS/LS devices.
-		 */
-		if (!(hcd->driver->flags & HCD_USB3)) {
-			/* set the address */
-			choose_address(udev);
-			if (udev->devnum <= 0) {
-				status = -ENOTCONN;	/* Don't retry */
-				goto loop;
-			}
+		/* set the address */
+		choose_address(udev);
+		if (udev->devnum <= 0) {
+			status = -ENOTCONN;	/* Don't retry */
+			goto loop;
 		}
 
-		/* reset (non-USB 3.0 devices) and get descriptor */
+		/* reset and get descriptor */
 		status = hub_port_init(hub, udev, port1, i);
 		if (status < 0)
 			goto loop;
-#ifdef CONFIG_USB_WARNING_WAR
-		if (udev->descriptor.bDeviceClass == USB_CLASS_HUB && udev->level > USB_MAX_HUB_TIERS)
-		{
-			dev_warn(&udev->dev, "Too long Hub tiers level is %d\n", udev->level);
-			status =-ENXIO;
-			goto loop_disable;
-		}
-#endif
+
 		/* consecutive bus-powered hubs aren't reliable; they can
 		 * violate the voltage drop budget.  if the new child has
 		 * a "powered" LED, users should notice we didn't enable it
@@ -3212,8 +2883,8 @@ static void hub_port_connect_change(struct usb_hub *hub, int port1,
 			le16_to_cpus(&devstat);
 			if ((devstat & (1 << USB_DEVICE_SELF_POWERED)) == 0) {
 				dev_err(&udev->dev,
-						"can't connect bus-powered hub "
-						"to this port\n");
+					"can't connect bus-powered hub "
+					"to this port\n");
 				if (hub->has_indicators) {
 					hub->indicator[port1-1] =
 						INDICATOR_AMBER_BLINK;
@@ -3223,7 +2894,7 @@ static void hub_port_connect_change(struct usb_hub *hub, int port1,
 				goto loop_disable;
 			}
 		}
-
+ 
 		/* check for devices running slower than they could */
 		if (le16_to_cpu(udev->descriptor.bcdUSB) >= 0x0200
 				&& udev->speed == USB_SPEED_FULL
@@ -3265,6 +2936,7 @@ static void hub_port_connect_change(struct usb_hub *hub, int port1,
 			dev_dbg(hub_dev, "%dmA power budget left\n", status);
 
 		return;
+
 loop_disable:
 		hub_port_disable(hub, port1, 1);
 loop:
@@ -3279,7 +2951,7 @@ loop:
 			!(hcd->driver->port_handed_over)(hcd, port1))
 		dev_err(hub_dev, "unable to enumerate USB device on port %d\n",
 				port1);
-
+ 
 done:
 	hub_port_disable(hub, port1, 1);
 	if (hcd->driver->relinquish_port && !hub->hdev->parent)

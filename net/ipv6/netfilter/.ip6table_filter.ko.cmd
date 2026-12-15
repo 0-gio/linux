@@ -1,1 +1,0 @@
-cmd_net/ipv6/netfilter/ip6table_filter.ko := mips-linux-uclibc-ld -r  -m elf32btsmip  --build-id -o net/ipv6/netfilter/ip6table_filter.ko net/ipv6/netfilter/ip6table_filter.o net/ipv6/netfilter/ip6table_filter.mod.o

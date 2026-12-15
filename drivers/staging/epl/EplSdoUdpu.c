@@ -51,9 +51,9 @@
 
                 $RCSfile: EplSdoUdpu.c,v $
 
-                $Author: lance $
+                $Author: D.Krueger $
 
-                $Revision: #1 $  $Date: 2012/02/01 $
+                $Revision: 1.8 $  $Date: 2008/10/17 15:32:32 $
 
                 $State: Exp $
 
@@ -334,8 +334,7 @@ tEplKernel EplSdoUdpuConfig(unsigned long ulIpAddr_p, unsigned int uiPort_p)
 	}
 	// create Listen-Thread
 	SdoUdpInstance_g.m_ThreadHandle =
-		kernel_thread(EplSdoUdpThread, &SdoUdpInstance_g,
-				CLONE_FS | CLONE_FILES);
+	    kernel_thread(EplSdoUdpThread, &SdoUdpInstance_g, CLONE_KERNEL);
 	if (SdoUdpInstance_g.m_ThreadHandle == 0) {
 		Ret = kEplSdoUdpThreadError;
 		goto Exit;

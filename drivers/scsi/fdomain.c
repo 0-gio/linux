@@ -297,7 +297,7 @@ MODULE_LICENSE("GPL");
 #endif
 
   
-#define VERSION          "$Revision: #1 $"
+#define VERSION          "$Revision: 5.51 $"
 
 /* START OF USER DEFINABLE OPTIONS */
 

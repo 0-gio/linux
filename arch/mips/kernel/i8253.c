@@ -7,7 +7,6 @@
 #include <linux/interrupt.h>
 #include <linux/jiffies.h>
 #include <linux/module.h>
-#include <linux/smp.h>
 #include <linux/spinlock.h>
 
 #include <asm/delay.h>

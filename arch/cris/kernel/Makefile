@@ -1,4 +1,4 @@
-# $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/arch/cris/kernel/Makefile#1 $
+# $Id: Makefile,v 1.12 2004/10/19 13:07:43 starvik Exp $
 #
 # Makefile for the linux kernel.
 #

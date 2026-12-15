@@ -23,10 +23,9 @@
 
 #include "../comedi.h"
 #include "../comedilib.h"
-#include "../comedidev.h"
+#include "../comedidev.h"	/* for comedi_udelay() */
 
 #include <linux/string.h>
-#include <linux/delay.h>
 
 int comedi_data_write(void *dev, unsigned int subdev, unsigned int chan,
 	unsigned int range, unsigned int aref, unsigned int data)
@@ -84,7 +83,7 @@ int comedi_data_read_delayed(void *dev, unsigned int subdev,
 	if (retval < 0)
 		return retval;
 
-	udelay((nano_sec + 999) / 1000);
+	comedi_udelay((nano_sec + 999) / 1000);
 
 	return comedi_data_read(dev, subdev, chan, range, aref, data);
 }

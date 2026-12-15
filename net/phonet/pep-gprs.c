@@ -115,10 +115,10 @@ static int gprs_recv(struct gprs_dev *gp, struct sk_buff *skb)
 		rskb->truesize += rskb->len;
 
 		/* Avoid nested fragments */
-		skb_walk_frags(skb, fs)
+		for (fs = skb_shinfo(skb)->frag_list; fs; fs = fs->next)
 			flen += fs->len;
 		skb->next = skb_shinfo(skb)->frag_list;
-		skb_frag_list_init(skb);
+		skb_shinfo(skb)->frag_list = NULL;
 		skb->len -= flen;
 		skb->data_len -= flen;
 		skb->truesize -= flen;
@@ -212,9 +212,8 @@ static int gprs_xmit(struct sk_buff *skb, struct net_device *dev)
 		dev->stats.tx_bytes += len;
 	}
 
-	netif_stop_queue(dev);
-	if (pep_writeable(sk))
-		netif_wake_queue(dev);
+	if (!pep_writeable(sk))
+		netif_stop_queue(dev);
 	return 0;
 }
 
