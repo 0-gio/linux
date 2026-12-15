@@ -1,6 +1,6 @@
 #ifndef _AHA1542_H
 
-/* $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/drivers/scsi/aha1542.h#1 $
+/* $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/scsi/aha1542.h#1 $
  *
  * Header file for the adaptec 1542 driver for Linux
  *

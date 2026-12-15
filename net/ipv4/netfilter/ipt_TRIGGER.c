@@ -9,11 +9,18 @@
  *
  *   The module follows the Netfilter framework, called extended packet 
  *   matching modules. 
+ *
+ * History:
+ *
+ * 2008.07: code cleaning by Delta Networks Inc.
  */
 
 #include <linux/types.h>
+#include <linux/skbuff.h>
+#include <linux/version.h>
 #include <linux/ip.h>
 #include <linux/tcp.h>
+#include <net/sock.h>
 #include <linux/timer.h>
 #include <linux/module.h>
 #include <linux/netfilter.h>
@@ -24,57 +31,28 @@
 #include <net/checksum.h>
 
 #include <linux/netfilter_ipv4.h>
-#include <linux/netfilter/x_tables.h>
+#include <linux/netfilter_ipv4/ip_tables.h>
+#include <linux/netfilter_ipv4/ip_autofw.h>
+#include <linux/netfilter/nf_conntrack_common.h>
 #include <net/netfilter/nf_nat.h>
-#include <net/netfilter/nf_conntrack.h>
+#include <net/netfilter/nf_nat_helper.h>
 #include <net/netfilter/nf_conntrack_core.h>
-#include <net/netfilter/nf_conntrack_tuple.h>
-#include <net/netfilter/nf_nat_rule.h>
+#include <net/netfilter/nf_conntrack_helper.h>
+#include <net/netfilter/nf_conntrack_expect.h>
 
+#ifdef CONFIG_NF_NAT_NEEDED
+#include <net/netfilter/nf_nat_rule.h>
+#else
+#include <linux/netfilter_ipv4/ip_nat_rule.h>
+#endif
 #include <linux/netfilter_ipv4/ipt_TRIGGER.h>
 
-#include <linux/spinlock.h>
-
-#define MUST_BE_READ_LOCKED(l)
-#define MUST_BE_WRITE_LOCKED(l)
-
-#define READ_LOCK(l) read_lock_bh(l)
-#define WRITE_LOCK(l) write_lock_bh(l)
-#define READ_UNLOCK(l) read_unlock_bh(l)
-#define WRITE_UNLOCK(l) write_unlock_bh(l)
-
-
 /* This rwlock protects the main hash table, protocol/helper/expected
- *    registrations, conntrack timers*/
-#define ASSERT_READ_LOCK(x) MUST_BE_READ_LOCKED(&nf_conntrack_lock)
-#define ASSERT_WRITE_LOCK(x) MUST_BE_WRITE_LOCKED(&nf_conntrack_lock)
+ * registrations, conntrack timers
+ */
+static DEFINE_RWLOCK(trigger_lock);
 
-/* Return pointer to first true entry, if any, or NULL.  A macro
-   required to allow inlining of cmpfn. */
-#define LIST_FIND(head, cmpfn, type, args...)		\
-({							\
-	const struct list_head *__i, *__j = NULL;	\
-							\
-	ASSERT_READ_LOCK(head);				\
-	list_for_each(__i, (head))			\
-		if (cmpfn((const type)__i , ## args)) {	\
-			__j = __i;			\
-			break;				\
-		}					\
-	(type)__j;					\
-})
-
-
-MODULE_AUTHOR("LSZ <www.tplink.com.cn>");
-MODULE_DESCRIPTION("Target for port trigger");
-MODULE_LICENSE("GPL");
-
-
-#ifndef NF_IP_PRE_ROUTING
-#define NF_IP_PRE_ROUTING 0
-#define NF_IP_FORWARD 2
-#endif
-
+#include <linux/list.h>
 
 #if 0
 #define DEBUGP printk
@@ -82,362 +60,390 @@ MODULE_LICENSE("GPL");
 #define DEBUGP(format, args...)
 #endif
 
+#define LIST_FIND(head, cmpfn, type, args...)		\
+({							\
+	const struct list_head *__i, *__j = NULL;	\
+							\
+	read_lock_bh(&trigger_lock);			\
+	list_for_each(__i, (head))			\
+		if (cmpfn((const type)__i , ## args)) {	\
+			__j = __i;			\
+			break;				\
+		}					\
+	read_unlock_bh(&trigger_lock);			\
+	(type)__j;					\
+})
+
 struct ipt_trigger {
-	struct list_head list;		/* Trigger list */
+	struct list_head list;	/* Trigger list */
 	struct timer_list timeout;	/* Timer for list destroying */
-	u_int32_t srcip;		/* Outgoing source address */
-	u_int32_t dstip;		/* Outgoing destination address */
-	u_int16_t mproto;		/* Trigger protocol */
-	u_int16_t rproto;		/* Related protocol */
+	u_int32_t srcip;	/* Outgoing source address */
+	u_int16_t mproto;	/* Trigger protocol */
+	u_int16_t rproto;	/* Related protocol */
 	struct ipt_trigger_ports ports;	/* Trigger and related ports */
-	u_int8_t reply;			/* Confirm a reply connection */
+	u_int8_t reply;		/* Confirm a reply connection */
+	struct net *net;
 };
 
-LIST_HEAD(trigger_list);
-//DECLARE_LOCK(ip_trigger_lock);
+static LIST_HEAD(trigger_list);
 
-static void trigger_refresh(struct ipt_trigger *trig, unsigned long extra_jiffies)
+static void trigger_timer_refresh(struct ipt_trigger *trig)
 {
-    DEBUGP("%s: \n", __FUNCTION__);
-    NF_CT_ASSERT(trig);
-    WRITE_LOCK(&nf_conntrack_lock);
+	DEBUGP("%s: mport=%u-%u\n", __FUNCTION__, trig->ports.mport[0], trig->ports.mport[1]);
+	NF_CT_ASSERT(trig);
+	write_lock_bh(&trigger_lock);
 
-    /* Need del_timer for race avoidance (may already be dying). */
-    if (del_timer(&trig->timeout)) {
-	trig->timeout.expires = jiffies + extra_jiffies;
-	add_timer(&trig->timeout);
-    }
+	/* Need del_timer for race avoidance (may already be dying). */
+	if (del_timer(&trig->timeout)) {
+		trig->timeout.expires = jiffies + (TRIGGER_TIMEOUT * HZ);
+		add_timer(&trig->timeout);
+	}
 
-    WRITE_UNLOCK(&nf_conntrack_lock);
+	write_unlock_bh(&trigger_lock);
 }
 
 static void __del_trigger(struct ipt_trigger *trig)
 {
-    DEBUGP("%s: \n", __FUNCTION__);
-    NF_CT_ASSERT(trig);
-    MUST_BE_WRITE_LOCKED(&nf_conntrack_lock);
+	DEBUGP("%s: mport=%u-%u\n", __FUNCTION__, trig->ports.mport[0], trig->ports.mport[1]);
+	NF_CT_ASSERT(trig);
 
-     /* delete from 'trigger_list' */
-    list_del(&trig->list);
-    kfree(trig);
+	/* delete from 'trigger_list' */
+	list_del(&trig->list);
+	kfree(trig);
+}
+
+static int ip_ct_kill_triggered(struct nf_conn *i, void *ifindex)
+{
+	u_int16_t proto, dport;
+	struct ipt_trigger *trig;
+
+	if (!(i->status & IPS_TRIGGER))
+		return 0;
+
+	trig = ifindex;
+	proto = i->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum;
+	dport = ntohs(i->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.u.all);
+
+	if (trig->rproto == proto || trig->rproto == 0)
+		return (trig->ports.rport[0] <= dport && trig->ports.rport[1] >= dport);
+	else
+		return 0;
 }
 
 static void trigger_timeout(unsigned long ul_trig)
 {
-    struct ipt_trigger *trig= (void *) ul_trig;
+	struct ipt_trigger *trig = (void *)ul_trig;
 
-    DEBUGP("trigger list %p timed out\n", trig);
-    WRITE_LOCK(&nf_conntrack_lock);
-    __del_trigger(trig);
-    WRITE_UNLOCK(&nf_conntrack_lock);
+	DEBUGP("%s: mport=%u-%u\n", __FUNCTION__, trig->ports.mport[0], trig->ports.mport[1]);
+
+	nf_ct_iterate_cleanup(&init_net, ip_ct_kill_triggered, (void *)trig);
+
+	write_lock_bh(&trigger_lock);
+	__del_trigger(trig);
+	write_unlock_bh(&trigger_lock);
 }
 
-static unsigned int
-add_new_trigger(struct ipt_trigger *trig)
+static void trigger_flush(void)
 {
-    struct ipt_trigger *new;
-
-    DEBUGP("!!!!!!!!!!!! %s !!!!!!!!!!!\n", __FUNCTION__);
-    WRITE_LOCK(&nf_conntrack_lock);
-    new = (struct ipt_trigger *)
-	kmalloc(sizeof(struct ipt_trigger), GFP_ATOMIC);
-
-    if (!new) {
-	WRITE_UNLOCK(&nf_conntrack_lock);
-	DEBUGP("%s: OOM allocating trigger list\n", __FUNCTION__);
-	return -ENOMEM;
-    }
-
-    memset(new, 0, sizeof(*trig));
-    INIT_LIST_HEAD(&new->list);
-    memcpy(new, trig, sizeof(*trig));
-
-    /* add to global table of trigger */
-#if 0	
-    list_prepend(&trigger_list, &new->list);
-#else
-	list_add(&new->list, &trigger_list);
-#endif
-    /* add and start timer if required */
-    init_timer(&new->timeout);
-    new->timeout.data = (unsigned long)new;
-    new->timeout.function = trigger_timeout;
-    new->timeout.expires = jiffies + (TRIGGER_TIMEOUT * HZ);
-    add_timer(&new->timeout);
-	    
-    WRITE_UNLOCK(&nf_conntrack_lock);
-
-    return 0;
-}
-
-static inline int trigger_out_matched(const struct ipt_trigger *i,
-	const u_int16_t proto, const u_int16_t dport, const u_int16_t *rport)
-{
-    DEBUGP("%s: i=%p, proto= %d, dport=%d.\n", __FUNCTION__, i, proto, dport);
-    DEBUGP("%s: Got one, mproto= %d, mport[0..1]=%d, %d.\n", __FUNCTION__, 
-	    i->mproto, i->ports.mport[0], i->ports.mport[1]); 
-	
-    return ((i->mproto == proto) 			/* proto is rignt*/
-    	&& (i->ports.mport[0] <= dport) 	/* dst port is between the match ports */
-	    && (i->ports.mport[1] >= dport) 
-	    && (i->ports.rport[0] <= rport[0])	/* related ports is contained by old ones */
-	    && (i->ports.rport[1] >= rport[1]));
-}
-
-static unsigned int
-trigger_out(struct sk_buff *skb,		
-		const struct xt_target_param *param)
-{
-    const struct ipt_trigger_info *info = param->targinfo;
-    struct ipt_trigger trig, *found;
-	const struct iphdr *iph = ip_hdr(skb);
-    struct tcphdr *tcph = (void *)iph + iph->ihl*4;	/* Might be TCP, UDP */
-
-	DEBUGP("%s: \n", __FUNCTION__);
-
-	
-	/* if the pkt's dst port is not in the range of match ports
-	 * nothing happened.
-	 */
-	if (info->ports.mport[0] > ntohs(tcph->dest) ||
-		info->ports.mport[1] < ntohs(tcph->dest))
-		return IPT_CONTINUE;
-
-			
-    DEBUGP("############# %s ############\n", __FUNCTION__);
-    /* Check if the trigger range has already existed in 'trigger_list'. */
-    found = LIST_FIND(&trigger_list, trigger_out_matched,
-	    struct ipt_trigger *, iph->protocol, ntohs(tcph->dest), info->ports.rport);
-
-    if (found) {
-		/* Yeah, it exists. We need to update(delay) the destroying timer. */
-		trigger_refresh(found, TRIGGER_TIMEOUT * HZ);
-		/* In order to allow multiple hosts use the same port range, we update
-		   the 'saddr' after previous trigger has a reply connection. */
-		if (found->reply)
-		    found->srcip = iph->saddr;
-    }
-    else {
-		/* Create new trigger */
-		memset(&trig, 0, sizeof(trig));
-		trig.srcip = iph->saddr;
-		trig.mproto = iph->protocol;
-		trig.rproto = info->proto;
-
-		memcpy(&trig.ports, &info->ports, sizeof(struct ipt_trigger_ports));
-
-		// added by lishaozhang 
-		// add new trig only when the packet's dst port is in the range of mports
-		if (info->ports.mport[0] <= ntohs(tcph->dest) &&
-			info->ports.mport[1] >= ntohs(tcph->dest))
-		// end of added code
-		add_new_trigger(&trig);	/* Add the new 'trig' to list 'trigger_list'. */
-    }
-
-    return XT_CONTINUE;	/* We don't block any packet. */
-}
-
-static inline int trigger_in_matched(const struct ipt_trigger *i,
-	const u_int16_t proto, const u_int16_t dport)
-{	
-    u_int16_t rproto = i->rproto;
-
-	DEBUGP("%s: i=%p, proto= %d, dport=%d.\n", __FUNCTION__, i, proto, dport);
-    DEBUGP("%s: Got one, rproto= %d, rport[0..1]=%d, %d.\n", __FUNCTION__, 
-	    i->rproto, i->ports.rport[0], i->ports.rport[1]);
-
-    if (!rproto)// relate proto is all(0)
-		rproto = proto;
-
-    return ((rproto == proto) && (i->ports.rport[0] <= dport) 
-	    && (i->ports.rport[1] >= dport));
-}
-
-static unsigned int
-trigger_in(struct sk_buff *skb,		
-		const struct xt_target_param *param)
-{
-    struct ipt_trigger *found;
- 	const struct iphdr *iph = ip_hdr(skb);
-    struct tcphdr *tcph = (void *)iph + iph->ihl*4;	/* Might be TCP, UDP */
-
-	DEBUGP("%s: \n", __FUNCTION__);
-
-//	DEBUGP("%s: i=%p, proto= %d, dport=%d.\n", __FUNCTION__, i, proto, dport);
-//   DEBUGP("%s: Got one, rproto= %d, rport[0..1]=%d, %d.\n", __FUNCTION__, 
-//	    i->rproto, i->ports.rport[0], i->ports.rport[1]);
-
-    /* Check if the trigger-ed range has already existed in 'trigger_list'. */
-    found = LIST_FIND(&trigger_list, trigger_in_matched,
-	    struct ipt_trigger *, iph->protocol, ntohs(tcph->dest));
-    if (found)
-	{
-		DEBUGP("############# %s ############\n", __FUNCTION__);
-		/* Yeah, it exists. We need to update(delay) the destroying timer. */
-		trigger_refresh(found, TRIGGER_TIMEOUT * HZ);
-		return NF_ACCEPT;	/* Accept it, or the imcoming packet could be 
-				   dropped in the FORWARD chain */
-    }
- 
-    return XT_CONTINUE;	/* Our job is the interception. */
-}
-
-static unsigned int
-trigger_dnat(struct sk_buff *skb, const struct xt_target_param *param)
-{
-	int ret;
-	struct ipt_trigger *found;
-	const struct iphdr *iph = ip_hdr(skb);
-
-	struct tcphdr *tcph = (void *)iph + iph->ihl*4;	/* Might be TCP, UDP */
-	struct nf_conn*ct;
-	enum ip_conntrack_info ctinfo;
-	enum nf_nat_manip_type maniptypex = HOOK2MANIP(param->hooknum);
-
-	struct nf_nat_multi_range_compat newrange;
-
-	DEBUGP("%s: \n", __FUNCTION__);
-	DEBUGP("maniptypex : %d\n\n", maniptypex);
-
-	NF_CT_ASSERT(param->hooknum == NF_IP_PRE_ROUTING);
-	/* Check if the trigger-ed range has already existed in 'trigger_list'. */
-	found = LIST_FIND(&trigger_list, trigger_in_matched,
-			struct ipt_trigger *, iph->protocol, ntohs(tcph->dest));
-
-	if (!found || !found->srcip)
-		return IPT_CONTINUE;	/* We don't block any packet. */
-
-	DEBUGP("############# %s ############\n", __FUNCTION__);
-	found->reply = 1;	/* Confirm there has been a reply connection. */
-	ct = nf_ct_get(skb, &ctinfo);
-	NF_CT_ASSERT(ct && (ctinfo == IP_CT_NEW));
-
-	DEBUGP("%s: got\n ", __FUNCTION__);
-	nf_ct_dump_tuple(&ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple);
-
-	/* Alter the destination of imcoming packet. */
-	newrange = ((struct nf_nat_multi_range_compat)
-    			{ 1, 	
-    			   { 
-    			   	{ IP_NAT_RANGE_MAP_IPS,
-	             		   found->srcip,
-	             		   found->srcip,
-	             		   { 0 }, 
-	             		   { 0 }
-				 }
-			    } 
-			 });
-	
-	DEBUGP("%s:  found->srcip  %x;  found->dstip  %x;param->hooknum %d; IP_NAT_MANIP_SRC %d \n",
-		__FUNCTION__, found->srcip, found->dstip, param->hooknum, IP_NAT_MANIP_SRC);
-	
-	/* Hand modified range to generic setup. */
-	//ret = nf_nat_setup_info(ct, newrange.range, IP_NAT_MANIP_DST);
-
-	ret = nf_nat_setup_info(ct, newrange.range, maniptypex);
-	
-	//DEBUGP("%s: ret %d\n ", __FUNCTION__, ret);
-	return ret;
-}
-
-static unsigned int
-trigger_target(struct sk_buff *skb,		
-		const struct xt_target_param *param)
-{
-    const struct ipt_trigger_info *info = param->targinfo;
-	const struct iphdr *iph = ip_hdr(skb);
-
-
-    DEBUGP("%s: type = %s\n", __FUNCTION__, 
-	    (info->type == IPT_TRIGGER_DNAT) ? "dnat" :
-	    (info->type == IPT_TRIGGER_IN) ? "in" : "out");
-
-    /* The Port-trigger only supports TCP and UDP. */
-    if ((iph->protocol != IPPROTO_TCP) && (iph->protocol != IPPROTO_UDP))
-	return XT_CONTINUE;
-
-    if (info->type == IPT_TRIGGER_OUT)
-		return trigger_out(skb, param);
-    else if (info->type == IPT_TRIGGER_IN)
-		return trigger_in(skb, param);
-    else if (info->type == IPT_TRIGGER_DNAT)
-    	return trigger_dnat(skb, param);
-
-    return XT_CONTINUE;
-}
-
-
-static bool
-trigger_check(const struct xt_tgchk_param *param)
-{
-	const struct ipt_trigger_info *info = param->targinfo;
 	struct list_head *cur_item, *tmp_item;
 
-	DEBUGP("%s: \n", __FUNCTION__);
+	DEBUGP("%s\n", __FUNCTION__);
+	write_lock_bh(&trigger_lock);
+	list_for_each_safe(cur_item, tmp_item, &trigger_list) {
+		struct ipt_trigger *trig = (void *)cur_item;
 
-	if ((strcmp(param->table, "mangle") == 0)) {
-		DEBUGP("trigger_check: bad table `%s'.\n", param->table);
-		return 0;
+		DEBUGP("%s: list_for_each_safe(): %p.\n", __FUNCTION__, trig);
+		del_timer(&trig->timeout);
+		nf_ct_iterate_cleanup(trig->net, ip_ct_kill_triggered, (void *)trig);
+		__del_trigger(trig);
 	}
-	
-	if ( param->target->targetsize != IPT_ALIGN(sizeof(*info))) {
-		DEBUGP("trigger_check: size %u.\n", param->target->targetsize);
-		return 0;
+	write_unlock_bh(&trigger_lock);
+}
+
+/*
+ *	Service-Name	OutBound	InBound
+ * 1.	TMD		UDP:1000	TCP/UDP:2000..2010
+ * 2.	WOKAO		UDP:1000	TCP/UDP:3000..3010
+ * 3.	net2phone-1	UDP:6801	TCP:30000..30000
+ * 4.	net2phone-2	UDP:6801	UDP:30000..30000
+ *
+ * For supporting to use the same outgoing port to trigger different port rules,
+ * it should check the inbound protocol and port range value. If all conditions
+ * are matched, it is a same trigger item, else it needs to create a new one.
+ */
+static inline int trigger_out_matched(const struct ipt_trigger *i,
+				      const u_int16_t proto, const u_int16_t dport, const struct ipt_trigger_info *info)
+{
+		DEBUGP("%s\n", __FUNCTION__);
+	return
+	    i->mproto == proto &&
+	    i->ports.mport[0] <= dport &&
+	    i->ports.mport[1] >= dport &&
+	    i->rproto == info->proto && i->ports.rport[0] == info->ports.rport[0] && i->ports.rport[1] == info->ports.rport[1];
+}
+
+static unsigned int trigger_out(struct sk_buff **pskb, const void *targinfo)
+{
+	const struct ipt_trigger_info *info = targinfo;
+	struct ipt_trigger *trig;
+	struct iphdr *iph = ip_hdr(*pskb);
+	struct tcphdr *tcph = (void *)iph + (iph->ihl << 2);	/* Might be TCP, UDP */
+
+	/* Check if the trigger range has already existed in 'trigger_list'. */
+	trig = LIST_FIND(&trigger_list, trigger_out_matched, struct ipt_trigger *, iph->protocol, ntohs(tcph->dest), info);
+
+	if (trig != NULL) {
+		DEBUGP("Tirgger Out Refresh: %pI4 %u\n", &iph->saddr, ntohs(tcph->dest));
+		/* Yeah, it exists. We need to update(delay) the destroying timer. */
+		trigger_timer_refresh(trig);
+		/* In order to allow multiple hosts use the same port range, we update
+		   the 'saddr' after previous trigger has a reply connection. */
+#if 0
+		if (trig->reply) {
+			trig->srcip = iph->saddr;
+			trig->reply = 0;
+		}
+#else
+		/*
+		 * Well, CD-Router verifies Port-Triggering to support multiple LAN hosts can
+		 * use trigger ports after mappings are aged out. It tests as bellowing ...
+		 *
+		 * net2phone-1  UDP:6801        TCP:30000..30000
+		 * net2phone-2  UDP:6801        UDP:3000..3000
+		 *
+		 * 1. 192.168.1.2 --> UDP:6801 --> verify TCP:30000 opened ?
+		 * 2. waiting for all trigger port mappings to be deleted.
+		 * 3. 192.168.1.3 --> UDP:6801 --> verify TCP:30000 opened ?
+		 *
+		 * 4. 192.168.1.2 --> UDP:6801 --> verify UDP:3000 opened ?
+		 * 5. waiting for all trigger port mappings to be deleted.
+		 * 6. 192.168.1.3 --> UDP:6801 --> verify UDP:3000 opened ?
+		 *
+		 * Between steps 3 and 4, it doesn't wait time out, and on step 3, it has created
+		 * two trigger items: [A].  TCP:30000 ('reply' = 1); B). UDP:3000 ('reply' = 0). so
+		 * on step 4, it can't update the 'srcip' value from '192.168.1.3' to '192.168.1.2'.
+		 * For passing test, and let the customer be happy, we ... ^_^, it is not so bad.
+		 */
+		trig->srcip = iph->saddr;
+#endif
+	} else {
+		/* Create new trigger */
+		trig = (struct ipt_trigger *)kzalloc(sizeof(struct ipt_trigger), GFP_ATOMIC);
+		if (trig == NULL) {
+			DEBUGP("No memory for adding Tigger!\n");
+			return XT_CONTINUE;
+		}
+
+		INIT_LIST_HEAD(&trig->list);
+		init_timer(&trig->timeout);
+		trig->timeout.data = (unsigned long)trig;
+		trig->timeout.function = trigger_timeout;
+		trig->timeout.expires = jiffies + (TRIGGER_TIMEOUT * HZ);
+
+		trig->srcip = iph->saddr;
+		trig->mproto = iph->protocol;
+		trig->rproto = info->proto;
+		trig->reply = 0;
+		trig->net = dev_net((*pskb)->dev);
+		memcpy(&trig->ports, &info->ports, sizeof(struct ipt_trigger_ports));
+
+		/* add to global table of trigger and start timer. */
+		write_lock_bh(&trigger_lock);
+		list_add(&trig->list, &trigger_list);
+		add_timer(&trig->timeout);
+		write_unlock_bh(&trigger_lock);
 	}
 
-	if (param->hook_mask & ~((1 << NF_IP_PRE_ROUTING) | (1 << NF_IP_FORWARD))) {
-		DEBUGP("trigger_check: bad hooks %x.\n", param->hook_mask);
-		return 0;
+	return XT_CONTINUE;	/* We don't block any packet. */
+}
+
+static inline int trigger_in_matched(const struct ipt_trigger *i, const u_int16_t proto, const u_int16_t dport)
+{
+	u_int16_t rproto = i->rproto ? : proto;
+
+	return ((rproto == proto) && (i->ports.rport[0] <= dport)
+		&& (i->ports.rport[1] >= dport));
+}
+
+static unsigned int trigger_in(struct sk_buff **pskb)
+{
+	struct ipt_trigger *trig;
+	struct nf_conn *ct;
+	enum ip_conntrack_info ctinfo;
+	struct iphdr *iph;
+	struct tcphdr *tcph;
+
+	ct = nf_ct_get(*pskb, &ctinfo);
+
+	if ((ct == NULL) || !(ct->status & IPS_TRIGGER))
+		return XT_CONTINUE;
+
+	iph = ip_hdr(*pskb);
+	tcph = (void *)iph + (iph->ihl << 2);	/* Might be TCP, UDP */
+
+	/* Check if the trigger-ed range has already existed in 'trigger_list'. */
+	trig = LIST_FIND(&trigger_list, trigger_in_matched, struct ipt_trigger *, iph->protocol, ntohs(tcph->dest));
+
+	if (trig != NULL) {
+		DEBUGP("Trigger In: from %pI4, destination port %u\n", &iph->saddr, ntohs(tcph->dest));
+		/* Yeah, it exists. We need to update(delay) the destroying timer. */
+		trigger_timer_refresh(trig);
+
+		return NF_ACCEPT;	/* Accept it, or the imcoming packet could be 
+					   dropped in the FORWARD chain */
 	}
-	if (nf_ct_l3proto_try_module_get(param->target->family) < 0) {
-		printk(KERN_WARNING "can't load conntrack support for "
-				    "proto=%d\n", param->target->family);
-		return 0;
+
+	return XT_CONTINUE;	/* Our job is the interception. */
+}
+
+static unsigned int trigger_dnat(struct sk_buff **pskb, unsigned int hooknum)
+{
+	struct ipt_trigger *trig;
+	struct iphdr *iph;
+	struct tcphdr *tcph;
+	struct nf_conn *ct;
+	enum ip_conntrack_info ctinfo;
+	struct nf_nat_multi_range_compat newrange;
+
+	iph = ip_hdr(*pskb);
+	tcph = (void *)iph + (iph->ihl << 2);	/* Might be TCP, UDP */
+
+	NF_CT_ASSERT(hooknum == NF_INET_PRE_ROUTING);
+	/* Check if the trigger-ed range has already existed in 'trigger_list'. */
+	trig = LIST_FIND(&trigger_list, trigger_in_matched, struct ipt_trigger *, iph->protocol, ntohs(tcph->dest));
+
+	if (trig == NULL || trig->srcip == 0)
+		return XT_CONTINUE;	/* We don't block any packet. */
+
+	trig->reply = 1;	/* Confirm there has been a reply connection. */
+	ct = nf_ct_get(*pskb, &ctinfo);
+	NF_CT_ASSERT(ct && (ctinfo == IP_CT_NEW));
+
+	DEBUGP("Trigger DNAT: %pI4 ", &trig->srcip);
+	nf_ct_dump_tuple_ip(&ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple);
+
+	/* Alter the destination of imcoming packet. */
+	newrange = ((struct nf_nat_multi_range_compat) {
+		    1, { {
+		    IP_NAT_RANGE_MAP_IPS, trig->srcip, trig->srcip, {
+		    0}, {
+		    0}
+		    }}});
+
+	/*ct->status |= IPS_TRIGGER;*/
+
+	/* Hand modified range to generic setup. */
+	return nf_nat_setup_info(ct, &newrange.range[0], IP_NAT_MANIP_DST);
+}
+
+static inline int trigger_refresh_matched(const struct ipt_trigger *i, u_int16_t proto, u_int16_t sport)
+{
+	u_int16_t rproto = i->rproto ? : proto;
+
+	return rproto == proto && i->ports.rport[0] <= sport && i->ports.rport[1] >= sport;
+}
+
+static unsigned int trigger_refresh(struct sk_buff **pskb)
+{
+	struct iphdr *iph;
+	struct tcphdr *tcph;
+	struct ipt_trigger *trig;
+	struct nf_conn *ct;
+	enum ip_conntrack_info ctinfo;
+
+	ct = nf_ct_get(*pskb, &ctinfo);
+	if ((ct == NULL) || !(ct->status & IPS_TRIGGER))
+		return XT_CONTINUE;
+
+	iph = ip_hdr(*pskb);
+	tcph = (void *)iph + (iph->ihl << 2);	/* Might be TCP, UDP */
+
+	trig = LIST_FIND(&trigger_list, trigger_refresh_matched, struct ipt_trigger *, iph->protocol, tcph->source);
+	if (trig != NULL) {
+		DEBUGP("Trigger Refresh: from %pI4, %u\n", &iph->saddr, ntohs(tcph->source));
+		trigger_timer_refresh(trig);
 	}
-	
+
+	return XT_CONTINUE;
+}
+
+static unsigned int target(struct sk_buff *skb, const struct xt_action_param *par)
+{
+	const struct ipt_trigger_info *info = par->targinfo;
+	unsigned int hooknum = par->hooknum;
+	const struct iphdr *iph = ip_hdr(skb);
+
+	/* DEBUGP("%s: type = %s\n", __FUNCTION__, 
+	   (info->type == IPT_TRIGGER_DNAT) ? "dnat" :
+	   (info->type == IPT_TRIGGER_IN) ? "in" : "out"); */
+
+	/* The Port-trigger only supports TCP and UDP. */
+	if ((iph->protocol != IPPROTO_TCP) && (iph->protocol != IPPROTO_UDP))
+		return XT_CONTINUE;
+
+	if (info->type == IPT_TRIGGER_OUT)
+		return trigger_out(&skb, par->targinfo);
+	else if (info->type == IPT_TRIGGER_IN)
+		return trigger_in(&skb);
+	else if (info->type == IPT_TRIGGER_DNAT)
+		return trigger_dnat(&skb, hooknum);
+	else if (info->type == IPT_TRIGGER_REFRESH)
+		return trigger_refresh(&skb);
+
+	return XT_CONTINUE;
+}
+
+static int checkentry(const struct xt_tgchk_param *par)
+{
+	unsigned int hook_mask = par->hook_mask;
+	const struct ipt_trigger_info *info = par->targinfo;
+	const char *tablename = par->table;
+
+	if ((strcmp(tablename, "mangle") == 0)) {
+		DEBUGP("trigger_check: bad table `%s'.\n", tablename);
+		return -EINVAL;
+	}
+	if (hook_mask & ~((1 << NF_INET_PRE_ROUTING) | (1 << NF_INET_FORWARD))) {
+		DEBUGP("trigger_check: bad hooks %x.\n", hook_mask);
+		return -EINVAL;
+	}
+	if (info->proto) {
+		if (info->proto != IPPROTO_TCP && info->proto != IPPROTO_UDP) {
+			DEBUGP("trigger_check: bad proto %d.\n", info->proto);
+			return -EINVAL;
+		}
+	}
 	if (info->type == IPT_TRIGGER_OUT) {
-	    if (!info->ports.mport[0] || !info->ports.rport[0]) {
-		DEBUGP("trigger_check: Try 'iptbles -j TRIGGER -h' for help.\n");
-		return 0;
-	    }
+		if (!info->ports.mport[0] || !info->ports.rport[0]) {
+			DEBUGP("trigger_check: Try 'iptables -j TRIGGER -h' for help.\n");
+			return -EINVAL;
+		}
 	}
 
 	/* Empty the 'trigger_list' */
-	list_for_each_safe(cur_item, tmp_item, &trigger_list) {
-	    struct ipt_trigger *trig = (void *)cur_item;
+	trigger_flush();
 
-	    DEBUGP("%s: list_for_each_safe(): %p.\n", __FUNCTION__, trig);
-	    del_timer(&trig->timeout);
-	    __del_trigger(trig);
-	}
-
-	DEBUGP("%s: return 1\n", __FUNCTION__);
-
-	return 1;
+	return 0;
 }
 
-static struct xt_target ipt_trigger_target = {
-	.name		= "TRIGGER",
-	.family		= NFPROTO_IPV4,
-	.target		= trigger_target, 
-	.targetsize	= sizeof(struct ipt_trigger_info),
-	.checkentry	= trigger_check, 	
-    .me			= THIS_MODULE, 
+static struct xt_target redirect_reg = {
+	.name = "TRIGGER",
+	.family = NFPROTO_IPV4,
+	.target = target,
+	.targetsize = sizeof(struct ipt_trigger_info),
+	.checkentry = checkentry,
+	.me = THIS_MODULE,
 };
 
 static int __init init(void)
 {
-	int ret;
-	DEBUGP(" lqt === 7777\n");
-	ret = xt_register_target(&ipt_trigger_target);
-	DEBUGP(" init ret:%d\n", ret);
-	
-	return ret;
+	return xt_register_target(&redirect_reg);
 }
 
 static void __exit fini(void)
 {
-	xt_unregister_target(&ipt_trigger_target);
+	xt_unregister_target(&redirect_reg);
+	trigger_flush();
 }
 
 module_init(init);

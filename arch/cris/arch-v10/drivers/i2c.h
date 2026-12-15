@@ -1,5 +1,4 @@
-/* $Id: //depot/sw/releases/9.5.1/linux/kernels/mips-linux-2.6.31/arch/cris/arch-v10/drivers/i2c.h#1 $ */
-
+/* i2c.h */
 int i2c_init(void);
 
 /* High level I2C actions */

@@ -1,3 +1,4 @@
+/* Modified by Broadcom Corp. Portions Copyright (c) Broadcom Corp, 2012. */
 /*
  *	Forwarding database
  *	Linux ethernet bridge
@@ -20,9 +21,108 @@
 #include <linux/etherdevice.h>
 #include <linux/jhash.h>
 #include <linux/random.h>
+#include <linux/slab.h>
 #include <asm/atomic.h>
 #include <asm/unaligned.h>
 #include "br_private.h"
+#ifdef HNDCTF
+#include <linux/if.h>
+#include <linux/if_vlan.h>
+#include <typedefs.h>
+#include <osl.h>
+#include <ctf/hndctf.h>
+
+static void
+br_brc_init(ctf_brc_t *brc, unsigned char *ea, struct net_device *rxdev)
+{
+	memset(brc, 0, sizeof(ctf_brc_t));
+
+	memcpy(brc->dhost.octet, ea, ETH_ALEN);
+
+        if (rxdev->priv_flags & IFF_802_1Q_VLAN) {
+		brc->txifp = (void *)vlan_dev_real_dev(rxdev);
+		/* ARCADYAN #ARC_RC_SD2#, 2013/08/27, Poosa, Apply CSP#695874 to fix CTF issue. */
+		brc->txvifp = (void *)rxdev;
+		brc->vid = vlan_dev_vlan_id(rxdev);
+		brc->action = ((vlan_dev_vlan_flags(rxdev) & 1) ?
+		                     CTF_ACTION_TAG : CTF_ACTION_UNTAG);
+	} else {
+		brc->txifp = (void *)rxdev;
+		/* ARCADYAN #ARC_RC_SD2#, 2013/08/27, Poosa, Apply CSP#695874 to fix CTF issue. */
+		brc->txvifp = NULL;
+		brc->action = CTF_ACTION_UNTAG;
+	}
+
+#ifdef DEBUG
+	printk("mac %02x:%02x:%02x:%02x:%02x:%02x\n",
+	       brc->dhost.octet[0], brc->dhost.octet[1],
+	       brc->dhost.octet[2], brc->dhost.octet[3],
+	       brc->dhost.octet[4], brc->dhost.octet[5]);
+	printk("vid: %d action %x\n", brc->vid, brc->action);
+	printk("txif: %s\n", ((struct net_device *)brc->txifp)->name);
+#endif
+
+	return;
+}
+
+/*
+ * Add bridge cache entry.
+ */
+void
+br_brc_add(unsigned char *ea, struct net_device *rxdev)
+{
+	ctf_brc_t brc_entry;
+
+	/* Add brc entry only if packet is received on ctf 
+	 * enabled interface
+	 */
+	if (!ctf_isenabled(kcih, ((rxdev->priv_flags & IFF_802_1Q_VLAN) ?
+	                   vlan_dev_real_dev(rxdev) : rxdev)))
+		return;
+
+	br_brc_init(&brc_entry, ea, rxdev);
+
+#ifdef DEBUG
+	printk("%s: Adding brc entry\n", __FUNCTION__);
+#endif
+
+	/* Add the bridge cache entry */
+	if (ctf_brc_lkup(kcih, ea) == NULL)
+		ctf_brc_add(kcih, &brc_entry);
+	else
+		ctf_brc_update(kcih, &brc_entry);
+
+	return;
+}
+
+/*
+ * Update bridge cache entry.
+ */
+void
+br_brc_update(unsigned char *ea, struct net_device *rxdev)
+{
+	ctf_brc_t brc_entry;
+
+	/* Update brc entry only if packet is received on ctf 
+	 * enabled interface
+	 */
+	if (!ctf_isenabled(kcih, ((rxdev->priv_flags & IFF_802_1Q_VLAN) ?
+	                   vlan_dev_real_dev(rxdev) : rxdev)))
+		return;
+
+	/* Initialize the new device and/or vlan info */
+	br_brc_init(&brc_entry, ea, rxdev);
+
+#ifdef DEBUG
+	printk("%s: Updating brc entry\n", __FUNCTION__);
+#endif
+
+	/* Update the bridge cache entry */
+	ctf_brc_update(kcih, &brc_entry);
+
+	return;
+}
+#endif /* HNDCTF */
 
 static struct kmem_cache *br_fdb_cache __read_mostly;
 static int fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
@@ -60,19 +160,15 @@ static inline unsigned long hold_time(const struct net_bridge *br)
 static inline int has_expired(const struct net_bridge *br,
 				  const struct net_bridge_fdb_entry *fdb)
 {
-	return !fdb->is_static
-		&& time_before_eq(fdb->ageing_timer + hold_time(br), jiffies);
+	return !fdb->is_static &&
+		time_before_eq(fdb->ageing_timer + hold_time(br), jiffies);
 }
 
 static inline int br_mac_hash(const unsigned char *mac)
 {
-#ifdef CONFIG_ATH_PERF
-	return jhash(mac, ETH_ALEN, 0) & (BR_HASH_SIZE - 1);
-#else
 	/* use 1 byte of OUI cnd 3 bytes of NIC */
 	u32 key = get_unaligned((u32 *)(mac + 2));
 	return jhash_1word(key, fdb_salt) & (BR_HASH_SIZE - 1);
-#endif
 }
 
 static void fdb_rcu_free(struct rcu_head *head)
@@ -85,6 +181,14 @@ static void fdb_rcu_free(struct rcu_head *head)
 static inline void fdb_delete(struct net_bridge_fdb_entry *f)
 {
 	hlist_del_rcu(&f->hlist);
+
+#ifdef HNDCTF
+	/* Delete the corresponding brc entry when it expires
+	 * or deleted by user.
+	 */
+	ctf_brc_delete(kcih, f->addr.addr);
+#endif /* HNDCTF */
+
 	call_rcu(&f->rcu, fdb_rcu_free);
 }
 
@@ -131,7 +235,7 @@ void br_fdb_cleanup(unsigned long _data)
 {
 	struct net_bridge *br = (struct net_bridge *)_data;
 	unsigned long delay = hold_time(br);
-	unsigned long next_timer = jiffies + br->forward_delay;
+	unsigned long next_timer = jiffies + br->ageing_time;
 	int i;
 
 	spin_lock_bh(&br->hash_lock);
@@ -144,17 +248,29 @@ void br_fdb_cleanup(unsigned long _data)
 			if (f->is_static)
 				continue;
 			this_timer = f->ageing_timer + delay;
-			if (time_before_eq(this_timer, jiffies))
+			if (time_before_eq(this_timer, jiffies)) {
+#ifdef HNDCTF
+				ctf_brc_t *brcp;
+
+				/* Before expiring the fdb entry check the brc
+				 * live counter to make sure there are no frames
+				 * on this connection for timeout period.
+				 */
+				brcp = ctf_brc_lkup(kcih, f->addr.addr);
+				if ((brcp != NULL) && (brcp->live > 0)) {
+					brcp->live = 0;
+					f->ageing_timer = jiffies;
+					continue;
+				}
+#endif /* HNDCTF */
 				fdb_delete(f);
-			else if (time_before(this_timer, next_timer))
+			} else if (time_before(this_timer, next_timer))
 				next_timer = this_timer;
 		}
 	}
 	spin_unlock_bh(&br->hash_lock);
 
-	/* Add HZ/4 to ensure we round the jiffies upwards to be after the next
-	 * timer, otherwise we might round down and will have no-op run. */
-	mod_timer(&br->gc_timer, round_jiffies(next_timer + HZ/4));
+	mod_timer(&br->gc_timer, round_jiffies_up(next_timer));
 }
 
 /* Completely flush all dynamic entries in forwarding database.*/
@@ -219,8 +335,8 @@ void br_fdb_delete_by_port(struct net_bridge *br,
 	spin_unlock_bh(&br->hash_lock);
 }
 
-/* No locking or refcounting, assumes caller has no preempt (rcu_read_lock) */
-struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
+/* No locking or refcounting, assumes caller has rcu_read_lock */
+struct net_bridge_fdb_entry * BCMFASTPATH_HOST __br_fdb_get(struct net_bridge *br,
 					  const unsigned char *addr)
 {
 	struct hlist_node *h;
@@ -245,11 +361,11 @@ int br_fdb_test_addr(struct net_device *dev, unsigned char *addr)
 	struct net_bridge_fdb_entry *fdb;
 	int ret;
 
-	if (!dev->br_port)
+	if (!br_port_exists(dev))
 		return 0;
 
 	rcu_read_lock();
-	fdb = __br_fdb_get(dev->br_port->br, addr);
+	fdb = __br_fdb_get(br_port_get_rcu(dev)->br, addr);
 	ret = fdb && fdb->dst->dev != dev &&
 		fdb->dst->state == BR_STATE_FORWARDING;
 	rcu_read_unlock();
@@ -293,6 +409,11 @@ int br_fdb_fillbuf(struct net_bridge *br, void *buf,
 			fe->port_no = f->dst->port_no;
 			fe->port_hi = f->dst->port_no >> 8;
 
+// { Modifyed by shatakeyama @ NTT-DATA-ITEC (2008/08/14)
+#ifdef CONFIG_BUFFALO
+			memcpy(fe->port_name, f->dst?f->dst->dev->name:"unknown", FBD_ENTRY_PORT_NAME_SIZE);
+#endif
+// } Modifyed by shatakeyama @ NTT-DATA-ITEC (2008/08/14)
 			fe->is_local = f->is_local;
 			if (!f->is_static)
 				fe->ageing_timer_value = jiffies_to_clock_t(jiffies - f->ageing_timer);
@@ -336,7 +457,28 @@ static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 		fdb->is_local = is_local;
 		fdb->is_static = is_local;
 		fdb->ageing_timer = jiffies;
+
+		/* Add bridge cache entry for non local hosts */
+#ifdef HNDCTF
+		if (!is_local && (source->state == BR_STATE_FORWARDING))
+#ifdef CONFIG_BUFFALO
+/*
+ * HNDCTF_PORTSEP:workaround for Port Separater on CTF
+ */
+		{
+#ifdef HNDCTF_PORTSEP
+			if(!(source->separete))
+#endif/* HNDCTF_PORTSEP */
+			{
+			br_brc_add((unsigned char *)addr, source->dev);
+			}
+		}
+#else /* CONFIG_BUFFALO */
+			br_brc_add((unsigned char *)addr, source->dev);
+#endif /* CONFIG_BUFFALO */
+#endif /* HNDCTF */
 	}
+
 	return fdb;
 }
 
@@ -356,8 +498,7 @@ static int fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
 		 */
 		if (fdb->is_local)
 			return 0;
-
-		printk(KERN_WARNING "%s adding interface with same address "
+		br_warn(br, "adding interface %s with same address "
 		       "as a received packet\n",
 		       source->dev->name);
 		fdb_delete(fdb);
@@ -380,7 +521,7 @@ int br_fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
 	return ret;
 }
 
-void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
+void BCMFASTPATH_HOST br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 		   const unsigned char *addr)
 {
 	struct hlist_head *head = &br->hash[br_mac_hash(addr)];
@@ -400,11 +541,40 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 		/* attempt to update an entry for a local interface */
 		if (unlikely(fdb->is_local)) {
 			if (net_ratelimit())
-				printk(KERN_WARNING "%s: received packet with "
-				       "own address as source address\n",
-				       source->dev->name);
+				br_warn(br, "received packet on %s with "
+					"own address as source address\n",
+					source->dev->name);
 		} else {
 			/* fastpath: update of existing entry */
+#ifdef HNDCTF
+			/* Update the brc entry incase the host moved from
+			 * one bridge to another or to a different port under
+			 * the same bridge.
+			 */
+			if (source->state == BR_STATE_FORWARDING)
+#ifdef CONFIG_BUFFALO
+/*
+ * HNDCTF_PORTSEP:buffalo code for Port Separater on CTF
+ */
+			{
+#ifdef HNDCTF_PORTSEP
+				if(!(source->separete))
+				{
+					/* When a brc is not found (cause of such as change to non sep-port from sep-port), we need add brc entry. */
+					if (ctf_brc_lkup(kcih, addr) == NULL)
+						br_brc_add((unsigned char *)addr, source->dev);
+					else
+						br_brc_update((unsigned char *)addr, source->dev);
+				}
+#else /* HNDCTF_PORTSEP */
+				br_brc_update((unsigned char *)addr, source->dev);
+#endif /* HNDCTF_PORTSEP */
+			}
+#else /* CONFIG_BUFFALO */
+				br_brc_update((unsigned char *)addr, source->dev);
+#endif /* CONFIG_BUFFALO */
+#endif /* HNDCTF */
+
 			fdb->dst = source;
 			fdb->ageing_timer = jiffies;
 		}

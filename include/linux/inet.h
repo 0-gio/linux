@@ -8,31 +8,31 @@
  *		This work was derived from Ross Biro's inspirational work
  *		for the LINUX operating system.  His version numbers were:
  *
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- * 		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- * 		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- * 		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- * 		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ * 		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ * 		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ * 		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ * 		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
+ *		$Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/inet.h#1 $
  *
  *		This program is free software; you can redistribute it and/or
  *		modify it under the terms of the GNU General Public License

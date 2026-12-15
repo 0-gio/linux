@@ -1,3 +1,4 @@
+/* Modified by Broadcom Corp. Portions Copyright (c) Broadcom Corp, 2012. */
 /*
  * if_ppp.h - Point-to-Point Protocol definitions.
  *
@@ -108,7 +109,14 @@ struct ifpppcstatsreq {
 	struct ifreq	      b;
 	struct ppp_comp_stats stats;
 };
-
+// <<< by Masaru Terasawa  (2004-03-29)
+struct pptp_call_id {
+	unsigned short	peer_call_id;//xmit
+	unsigned short	call_id;//rcv
+	u32 src_ipaddr;
+	u32 dst_ipaddr;
+};
+// >>>by Masaru Terasawa  (2004-03-29)
 /* For PPPIOCGL2TPSTATS */
 struct pppol2tp_ioc_stats {
 	__u16		tunnel_id;	/* redundant */
@@ -130,7 +138,11 @@ struct pppol2tp_ioc_stats {
 /*
  * Ioctl definitions.
  */
-
+// <<< by Masaru Terasawa  (2004-03-15)
+#define PPPIOSCBPID	_IOW('t', 93, int)/* ack packet send*/
+#define PPPIOSIGACK	_IO('t', 92)/* ack packet send*/
+#define PPPIOCALLID	_IOW('t', 91, struct pptp_call_id)/* set pptp call id */
+// >>>by Masaru Terasawa  (2004-03-15)
 #define	PPPIOCGFLAGS	_IOR('t', 90, int)	/* get configuration flags */
 #define	PPPIOCSFLAGS	_IOW('t', 89, int)	/* set configuration flags */
 #define	PPPIOCGASYNCMAP	_IOR('t', 88, int)	/* get async map */
@@ -168,6 +180,11 @@ struct pppol2tp_ioc_stats {
 
 #if !defined(ifr_mtu)
 #define ifr_mtu	ifr_ifru.ifru_metric
+#endif
+
+#ifdef CTF_PPPOE
+extern void ppp_rxstats_upd(void *pppif, struct sk_buff *skb);
+extern void ppp_txstats_upd(void *pppif, struct sk_buff *skb);
 #endif
 
 #endif /* _IF_PPP_H_ */

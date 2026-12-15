@@ -3,7 +3,7 @@
  * Based on:
  * Author:
  *
- * Created:      $Id: bfin-gpio-note.txt 2008-11-24 16:42 grafyang $
+ * Created:      $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/Documentation/blackfin/bfin-gpio-notes.txt#1 $
  * Description:  This file contains the notes in developing/using bfin-gpio.
  *
  *
@@ -43,7 +43,7 @@
 	void bfin_gpio_irq_free(unsigned gpio);
 
     The request functions will record the function state for a certain pin,
-    the free functions will clear it's function state.
+    the free functions will clear its function state.
     Once a pin is requested, it can't be requested again before it is freed by
     previous caller, otherwise kernel will dump stacks, and the request
     function fail.

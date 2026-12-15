@@ -1,5 +1,5 @@
 /***************************************************************/
-/*  $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/drivers/isdn/hisax/hfc4s8s_l1.h#1 $ */
+/*  $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/isdn/hisax/hfc4s8s_l1.h#1 $ */
 /*                                                             */
 /*  This file is a minimal required extraction of hfc48scu.h   */
 /*  (Genero 3.2, HFC XML 1.7a for HFC-E1, HFC-4S and HFC-8S)   */

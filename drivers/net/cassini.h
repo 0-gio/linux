@@ -1,4 +1,4 @@
-/* $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/drivers/net/cassini.h#1 $
+/* $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/net/cassini.h#1 $
  * cassini.h: Definitions for Sun Microsystems Cassini(+) ethernet driver.
  *
  * Copyright (C) 2004 Sun Microsystems Inc.
@@ -2842,10 +2842,6 @@ struct cas {
 	atomic_t		reset_task_pending_mtu;
 	atomic_t		reset_task_pending_spare;
 	atomic_t		reset_task_pending_all;
-#endif
-
-#ifdef CONFIG_CASSINI_QGE_DEBUG
-	atomic_t interrupt_seen; /* 1 if any interrupts are getting through */
 #endif
 
 	/* Link-down problem workaround */

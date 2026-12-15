@@ -8,7 +8,7 @@
  *     last modfied: Tue Mar 30 22:26:21 2004
  *
  *   by /n/asic/design/tools/rdesc/src/rdes2c --outfile extmem_defs.h ../../inst/ext_mem/mod/extmem_regs.r
- *      id: $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/arch/cris/include/arch-v32/arch/hwregs/extmem_defs.h#1 $
+ *      id: $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/arch/cris/include/arch-v32/arch/hwregs/extmem_defs.h#1 $
  * Any changes here will be lost.
  *
  * -*- buffer-read-only: t -*-

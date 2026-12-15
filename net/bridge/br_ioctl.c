@@ -15,10 +15,97 @@
 #include <linux/kernel.h>
 #include <linux/if_bridge.h>
 #include <linux/netdevice.h>
+#include <linux/slab.h>
 #include <linux/times.h>
 #include <net/net_namespace.h>
 #include <asm/uaccess.h>
 #include "br_private.h"
+
+// { Appended yb L.Mizoguchi @ NTT-DATA-ITEC 2009/11/13
+static void DeleteAllowMacList( struct net_bridge_port *p,  unsigned char * a_macaddr)
+{
+	struct MacList * crtMacList = p->allowMacList;
+	struct MacList * bfrMacList = p->allowMacList;
+	while( crtMacList != NULL ){
+		if( 0 == memcmp(crtMacList->MacAddr, a_macaddr, ETH_ALEN) ){
+			if( crtMacList == p->allowMacList){
+				//先頭
+				p->allowMacList = crtMacList->next;
+			}else{
+				bfrMacList->next = crtMacList->next;
+			}
+			kfree(crtMacList);
+			break;
+		}
+		bfrMacList = crtMacList;
+		crtMacList = crtMacList->next;
+	}
+	return;
+}
+
+static int AppendAllowMacList( struct net_bridge_port *p,  unsigned char * a_macaddr)
+{
+	int iRet = 0;
+	int iAddFlg = 1 ;
+	int iCnt=0;
+
+	struct MacList * newMacList ;
+	struct MacList * TopMacList = p->allowMacList;
+
+
+	if( TopMacList == NULL ){
+		// 先頭
+		newMacList = kmalloc(sizeof(struct MacList), GFP_KERNEL);
+		if( newMacList != NULL ){
+			p->allowMacList = newMacList;
+			memcpy(newMacList->MacAddr, a_macaddr, ETH_ALEN);
+			newMacList->next = NULL;
+			/* printk("#append:");
+			int j;
+			for( j=0; j<ETH_ALEN ; j++ ){
+				printk( "%02x ", newMacList->MacAddr[j] );
+			}
+			printk("\n"); */
+			iRet = 1;
+		}else{
+			printk("* AllowMacList kmalloc failed.\n");
+		}
+	} else {
+		struct MacList * crtMacList = TopMacList;
+		struct MacList * bfrMacList = TopMacList;
+		while( crtMacList != NULL ){
+			iCnt++;
+			// 重複登録はしないでね
+			if( 0 == memcmp(crtMacList->MacAddr, a_macaddr, ETH_ALEN)){
+				printk("already insert.\n");
+				iAddFlg=0;
+				iRet = 1;
+				break;
+			}
+			if( iCnt > MAX_PORTSEP_MACADDR ){
+				printk("No More Space.\n");
+				iAddFlg=0;
+				iRet = 1;
+				break;
+			}
+			bfrMacList = crtMacList;
+			crtMacList = crtMacList->next;
+		}
+		if( iAddFlg ){
+			newMacList = kmalloc(sizeof(struct MacList), GFP_KERNEL);
+			if( newMacList != NULL ){
+				bfrMacList->next = newMacList;
+				memcpy(newMacList->MacAddr, a_macaddr, ETH_ALEN);
+				newMacList->next = NULL;
+				iRet = 1;
+			}else{
+				printk("* AllowMacList kmalloc failed.\n");
+			}
+		}
+	}
+	return iRet;
+}
+// } Appended yb L.Mizoguchi @ NTT-DATA-ITEC 2009/11/13
 
 /* called with RTNL */
 static int get_bridge_ifindices(struct net *net, int *indices, int num)
@@ -81,7 +168,12 @@ static int get_fdb_entries(struct net_bridge *br, void __user *userbuf,
 	return num;
 }
 
+/* called with RTNL */
+#ifdef CONFIG_BUFFALO /* for IPv6/PPPoE Path throw */
+static int add_del_if(struct net_bridge *br, int ifindex, int isadd, unsigned long rule)
+#else
 static int add_del_if(struct net_bridge *br, int ifindex, int isadd)
+#endif
 {
 	struct net_device *dev;
 	int ret;
@@ -89,16 +181,25 @@ static int add_del_if(struct net_bridge *br, int ifindex, int isadd)
 	if (!capable(CAP_NET_ADMIN))
 		return -EPERM;
 
-	dev = dev_get_by_index(dev_net(br->dev), ifindex);
+	dev = __dev_get_by_index(dev_net(br->dev), ifindex);
 	if (dev == NULL)
 		return -EINVAL;
 
 	if (isadd)
+#ifdef CONFIG_BUFFALO /* for IPv6/PPPoE Path throw */
+// Merged by shatakeyama @ NTT-DATA-ITEC (2008/06/26)
+// modified BUFFALO 080709 
+//		ret = br_add_if(br, dev, 0 /* BRCTL_RULE_FORWARD_ALL */);
+{
+printk("add_if %08X ***************************\n", rule);
+		ret = br_add_if(br, dev, rule);
+}
+#else
 		ret = br_add_if(br, dev);
+#endif
 	else
 		ret = br_del_if(br, dev);
 
-	dev_put(dev);
 	return ret;
 }
 
@@ -118,7 +219,22 @@ static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 	switch (args[0]) {
 	case BRCTL_ADD_IF:
 	case BRCTL_DEL_IF:
+// { modified BUFFALO 080623 for IPv6/PPPoE Path throw
+		printk("debug : Enter [BRCTL_ADD_IF] \n");
+#ifdef CONFIG_BUFFALO /* for IPv6/PPPoE Path throw */
+		return add_del_if(br, args[1], args[0] == BRCTL_ADD_IF, BRCTL_RULE_FORWARD_ALL);
+#else
 		return add_del_if(br, args[1], args[0] == BRCTL_ADD_IF);
+#endif
+// } modified BUFFALO 080623 for IPv6/PPPoE Path throw
+
+// { add BUFFALO 080623 for IPv6/PPPoE Path throw
+#ifdef CONFIG_BUFFALO
+	case BRCTL_ADD_RULE_IF:
+		printk("debug : Enter [BRCTL_ADD_RULE_IF] \n");
+		return add_del_if(br, args[1], 1 /* ADD_IF */, args[2]);
+#endif
+// } add BUFFALO 080623 for IPv6/PPPoE Path throw
 
 	case BRCTL_GET_BRIDGE_INFO:
 	{
@@ -310,6 +426,197 @@ static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 	case BRCTL_GET_FDB_ENTRIES:
 		return get_fdb_entries(br, (void __user *)args[1],
 				       args[2], args[3]);
+
+#ifdef CONFIG_BUFFALO
+// { Appended by L.Mizoguchi @ NTT-DATA-ITEC 2009/11/13 
+// { Appendec by L.Mizoguchi @ NTT-DATA-ITEC 2009/11/27
+	case BRCTL_SET_PORT_SEPARATE_IPV6:
+	{
+		struct net_bridge_port *p;
+		if ((p = br_get_port(br, args[1])) == NULL)
+			return -EINVAL;
+
+		if( args[2] ){
+			p->chkExtend |= BRCTL_PORTSEP_IPV6 ;
+		}else{
+			p->chkExtend &= ~BRCTL_PORTSEP_IPV6 ;
+		}
+		return 0;
+	}
+
+	case BRCTL_SET_PORT_SEPARATE_PPPOE:
+	{
+		struct net_bridge_port *p;
+		if ((p = br_get_port(br, args[1])) == NULL)
+			return -EINVAL;
+
+		if( args[2] ){
+			p->chkExtend |= BRCTL_PORTSEP_PPPOE ;
+		}else{
+			p->chkExtend &= ~BRCTL_PORTSEP_PPPOE ;
+		}
+		return 0;
+	}
+// } Appendec by L.Mizoguchi @ NTT-DATA-ITEC 2009/11/27
+
+	case BRCTL_SET_PORT_SEPARATE_ARP:
+	{
+		struct net_bridge_port *p;
+		if ((p = br_get_port(br, args[1])) == NULL)
+			return -EINVAL;
+
+		if( args[2] ){
+			p->chkExtend |= BRCTL_PORTSEP_ARP ;
+		}else{
+			p->chkExtend &= ~BRCTL_PORTSEP_ARP ;
+		}
+		return 0;
+	}
+
+	case BRCTL_SET_PORT_SEPARATE_DHCP:
+	{
+		struct net_bridge_port *p;
+		if ((p = br_get_port(br, args[1])) == NULL)
+			return -EINVAL;
+
+		if( args[2] ){
+			p->chkExtend |= BRCTL_PORTSEP_DHCP ;
+		}else{
+			p->chkExtend &= ~BRCTL_PORTSEP_DHCP ;
+		}
+		return 0;
+	}
+
+	case BRCTL_SET_PORT_SEPARATE_MAC:
+	{
+		struct net_bridge_port *p;
+		if ((p = br_get_port(br, args[1])) == NULL)
+			return -EINVAL;
+
+		if( args[2] ){
+			p->chkExtend |= BRCTL_PORTSEP_MAC ;
+		}else{
+			p->chkExtend &= ~BRCTL_PORTSEP_MAC ;
+		}
+		return 0;
+	}
+
+	case BRCTL_ADD_PORT_SEPARATE_MACADDR:
+	{
+		struct net_bridge_port *p;
+		unsigned char MacAddr[ETH_ALEN];
+
+		if ((p = br_get_port(br, args[1])) == NULL)
+			return -EINVAL;
+
+		copy_from_user(MacAddr, args[2], ETH_ALEN);
+		AppendAllowMacList( p, MacAddr );
+
+		return 0;
+	}
+
+	case BRCTL_DEL_PORT_SEPARATE_MACADDR:
+	{
+		struct net_bridge_port *p;
+		unsigned char MacAddr[ETH_ALEN];
+
+		if ((p = br_get_port(br, args[1])) == NULL)
+			return -EINVAL;
+
+		copy_from_user(MacAddr, args[2], ETH_ALEN);
+
+		DeleteAllowMacList( p, MacAddr );
+		return 0;
+	}
+
+	case BRCTL_FLUSH_PORT_SEPARATE_MACADDR:
+	{
+		struct net_bridge_port *p;
+
+		if ((p = br_get_port(br, args[1])) == NULL)
+			return -EINVAL;
+
+		br_stp_flushMacList(p);
+
+	}
+
+	case BRCTL_GET_PORT_SEPARATE_EXTENTION:
+	{
+	//arg0   : port-number,
+	//return : BitFlg / Maclist
+		int ExtendFlg;
+		struct net_bridge_port *p;
+		struct MacList * crtMacList;
+		struct ifPortSepMacAddr IfMacaddr;
+
+		if ((p = br_get_port(br, args[2])) == NULL)
+			return -EINVAL;
+
+		ExtendFlg = p->chkExtend;
+		crtMacList = p->allowMacList;
+
+		memset(&IfMacaddr, 0, sizeof(struct ifPortSepMacAddr));
+		
+		while( crtMacList != NULL ){
+			memcpy(IfMacaddr.MacAddr[IfMacaddr.iListNum], crtMacList->MacAddr, ETH_ALEN);
+			IfMacaddr.iListNum++;
+			crtMacList = crtMacList->next;
+			if( IfMacaddr.iListNum >= MAX_PORTSEP_MACADDR ){
+				//Safe Code.
+				printk("Toomany Macaddress.\n");
+				break;
+			}
+		}
+
+		if (copy_to_user((void *)args[1], &ExtendFlg, sizeof(int)))
+			return -EFAULT;
+
+		if (copy_to_user((void *)args[3], &IfMacaddr, sizeof(struct ifPortSepMacAddr)))
+			return -EFAULT;
+
+		return 0;
+	}
+// } Appended by L.Mizoguchi @ NTT-DATA-ITEC 2009/11/13 
+// Merged by shatakeyama @ NTT-DATA-ITEC (2008/06/26)
+	case BRCTL_SET_PORT_SEPARATE:
+	{
+	//arg0 : port-number,
+	//arg1 : 1=separate enable, 0=separate disable(default)
+	//return : 0:success, -EINVAL
+
+		struct net_bridge_port *p;
+
+		if ((p = br_get_port(br, args[1])) == NULL)
+			return -EINVAL;
+
+		p->separete = args[2];
+		return 0;
+	}
+	case BRCTL_GET_PORT_SEPARATE:
+	{
+	//arg0   : port-number,
+	//return : 1=separate enable, 0=separate disable(default)
+		struct net_bridge_port *p;
+		int separete_state = 0;
+		
+		if ((p = br_get_port(br, args[2])) == NULL)
+			return -EINVAL;
+
+		separete_state = p->separete;
+		
+		if (copy_to_user((void *)args[1], &separete_state, sizeof(int)))
+			return -EFAULT;
+
+		return 0;
+	}
+#endif
+// { add BUFFALO 070827 for mcast snoop
+#ifdef CONFIG_BUFFALO
+	default:
+		if(br_ioctl_device_hook)
+			return br_ioctl_device_hook(br, args[0], args[1], args[2], args[3]);
+#endif
+// } add BUFFALO 070827 for mcast snoop
 	}
 
 	return -EOPNOTSUPP;
@@ -407,10 +714,15 @@ int br_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 
 	case SIOCBRADDIF:
 	case SIOCBRDELIF:
+// { modified BUFFALO 080623 for IPv6/PPPoE Path throw
+#ifdef CONFIG_BUFFALO
+		return add_del_if(br, rq->ifr_ifindex, cmd == SIOCBRADDIF, BRCTL_RULE_FORWARD_ALL);
+#else
 		return add_del_if(br, rq->ifr_ifindex, cmd == SIOCBRADDIF);
-
+#endif
+// } modified BUFFALO 080623 for IPv6/PPPoE Path throw
 	}
 
-	pr_debug("Bridge does not support ioctl 0x%x\n", cmd);
+	br_debug(br, "Bridge does not support ioctl 0x%x\n", cmd);
 	return -EOPNOTSUPP;
 }

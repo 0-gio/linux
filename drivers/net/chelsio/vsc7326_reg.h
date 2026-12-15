@@ -1,4 +1,4 @@
-/* $Date: 2012/02/01 $ $RCSfile: vsc7326_reg.h,v $ $Revision: #1 $ */
+/* $Date: 2013/09/10 $ $RCSfile: vsc7326_reg.h,v $ $Revision: #1 $ */
 #ifndef _VSC7321_REG_H_
 #define _VSC7321_REG_H_
 

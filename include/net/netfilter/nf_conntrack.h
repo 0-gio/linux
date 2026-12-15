@@ -70,7 +70,7 @@ union nf_conntrack_help {
 struct nf_conntrack_helper;
 
 /* Must be kept in sync with the classes defined by helpers */
-#define NF_CT_MAX_EXPECT_CLASSES	3
+#define NF_CT_MAX_EXPECT_CLASSES	4
 
 /* nf_conn feature for connections that have a helper */
 struct nf_conn_help {
@@ -87,6 +87,34 @@ struct nf_conn_help {
 
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
+
+#ifdef CONFIG_BUFFALO
+typedef unsigned long long uint64;
+
+#define BYTECOUNTER_MAX          (64)
+#define BYTECOUNTER_TYPE_MAX     (6)
+#define BYTECOUNTER_TYPE_UNKNOWN (5)
+#define GET_BYTECOUNTER_TYPE(a) ((a == 0 || a > BYTECOUNTER_TYPE_MAX) ? BYTECOUNTER_TYPE_UNKNOWN : (a - 1))
+
+struct bytecnt_info 
+{
+	unsigned char hwaddr[ETH_ALEN];
+	unsigned long expired;
+	uint64   txcnt[BYTECOUNTER_TYPE_MAX];
+	uint64   rxcnt[BYTECOUNTER_TYPE_MAX];
+	uint64   txbak[BYTECOUNTER_TYPE_MAX];
+	uint64   rxbak[BYTECOUNTER_TYPE_MAX];
+	unsigned long latest;
+};
+
+struct bytecnt_resp
+{
+	unsigned char hwaddr[ETH_ALEN];
+	uint64   txcnt[BYTECOUNTER_TYPE_MAX];
+	uint64   rxcnt[BYTECOUNTER_TYPE_MAX];
+	unsigned long time;  // msec
+};
+#endif // CONFIG_BUFFALO
 
 struct nf_conn {
 	/* Usage count in here is 1 for hash table/destruct timer, 1 per skb,
@@ -115,9 +143,23 @@ struct nf_conn {
 #ifdef CONFIG_NF_CONNTRACK_SECMARK
 	u_int32_t secmark;
 #endif
-#ifdef CONFIG_ATHRS_HW_NAT
-        void *hwnat_priv;
+
+#if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || \
+    defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE)
+	struct {
+		/*
+		 * e.g. "http". NULL before decision. "unknown" after decision
+		 * if no match.
+		 */
+		char *app_proto;
+		/*
+		 * application layer data so far. NULL after match decision.
+		 */
+		char *app_data;
+		unsigned int app_data_len;
+	} layer7;
 #endif
+
 	/* Storage reserved for other modules: */
 	union nf_conntrack_proto proto;
 
@@ -126,8 +168,9 @@ struct nf_conn {
 #ifdef CONFIG_NET_NS
 	struct net *ct_net;
 #endif
-#ifdef CONFIG_ATHRS17_HNAT
-        atomic_t in_hnat;
+#ifdef CONFIG_BUFFALO
+	unsigned long packet_count[2]; // 0 = original / 1 = reply
+	struct bytecnt_info *bytecount;
 #endif
 };
 
@@ -157,11 +200,7 @@ extern struct net init_net;
 
 static inline struct net *nf_ct_net(const struct nf_conn *ct)
 {
-#ifdef CONFIG_NET_NS
-	return ct->ct_net;
-#else
-	return &init_net;
-#endif
+	return read_pnet(&ct->ct_net);
 }
 
 /* Alter reply tuple (maybe alter helper). */
@@ -203,25 +242,8 @@ extern void *nf_ct_alloc_hashtable(unsigned int *sizep, int *vmalloced, int null
 extern void nf_ct_free_hashtable(void *hash, int vmalloced, unsigned int size);
 
 extern struct nf_conntrack_tuple_hash *
-__nf_conntrack_find(struct net *net, const struct nf_conntrack_tuple *tuple);
-
-#ifdef CONFIG_ATHRS_HW_NAT
-
-typedef struct {
-    void                (*nf_process_nat)      (struct sk_buff *skb, struct nf_conn *ct,
-                                                enum ip_conntrack_info ctinfo, u_int8_t protonum);
-    struct nf_conn *    (*nf_find_get)         (struct net *net, struct nf_conntrack_tuple *tuple,
-                                                __u32 flag, struct nf_conntrack_tuple_hash **h);
-    void                (*get_wan_ipaddr)      (uint32_t *wan_ip,uint8_t index);
-    void                (*nf_alter_port)       (struct nf_conntrack_tuple, struct nf_conntrack_tuple,
-                                                struct nf_conn *ct);
-    int                 (*nf_tuple_taken)      (const struct nf_conntrack_tuple *, const struct nf_conn *ct);
-    void                (*check_layer2if)      (struct sk_buff *skb, struct nf_conn *ct,
-                                                int  nf_nat_manip_type );
-} athr_nf_nat_ops_t;
-
-extern athr_nf_nat_ops_t *athr_nat_sw_ops;
-#endif
+__nf_conntrack_find(struct net *net, u16 zone,
+		    const struct nf_conntrack_tuple *tuple);
 
 extern void nf_conntrack_hash_insert(struct nf_conn *ct);
 extern void nf_ct_delete_from_lists(struct nf_conn *ct);
@@ -278,24 +300,32 @@ static inline bool nf_ct_kill(struct nf_conn *ct)
 }
 
 /* These are for NAT.  Icky. */
-/* Update TCP window tracking data when NAT mangles the packet */
-extern void nf_conntrack_tcp_update(const struct sk_buff *skb,
-				    unsigned int dataoff,
-				    struct nf_conn *ct, int dir,
-				    s16 offset);
+extern s16 (*nf_ct_nat_offset)(const struct nf_conn *ct,
+			       enum ip_conntrack_dir dir,
+			       u32 seq);
 
 /* Fake conntrack entry for untracked connections */
-extern struct nf_conn nf_conntrack_untracked;
+DECLARE_PER_CPU(struct nf_conn, nf_conntrack_untracked);
+static inline struct nf_conn *nf_ct_untracked_get(void)
+{
+	return &__raw_get_cpu_var(nf_conntrack_untracked);
+}
+extern void nf_ct_untracked_status_or(unsigned long bits);
 
 /* Iterate over all conntracks: if iter returns true, it's deleted. */
 extern void
 nf_ct_iterate_cleanup(struct net *net, int (*iter)(struct nf_conn *i, void *data), void *data);
 extern void nf_conntrack_free(struct nf_conn *ct);
 extern struct nf_conn *
-nf_conntrack_alloc(struct net *net,
+nf_conntrack_alloc(struct net *net, u16 zone,
 		   const struct nf_conntrack_tuple *orig,
 		   const struct nf_conntrack_tuple *repl,
 		   gfp_t gfp);
+
+static inline int nf_ct_is_template(const struct nf_conn *ct)
+{
+	return test_bit(IPS_TEMPLATE_BIT, &ct->status);
+}
 
 /* It's confirmed if it is, or has been in the hash table. */
 static inline int nf_ct_is_confirmed(struct nf_conn *ct)
@@ -308,35 +338,21 @@ static inline int nf_ct_is_dying(struct nf_conn *ct)
 	return test_bit(IPS_DYING_BIT, &ct->status);
 }
 
-static inline int nf_ct_is_untracked(const struct sk_buff *skb)
+static inline int nf_ct_is_untracked(const struct nf_conn *ct)
 {
-	return (skb->nfct == &nf_conntrack_untracked.ct_general);
+	return test_bit(IPS_UNTRACKED_BIT, &ct->status);
 }
 
 extern int nf_conntrack_set_hashsize(const char *val, struct kernel_param *kp);
 extern unsigned int nf_conntrack_htable_size;
 extern unsigned int nf_conntrack_max;
 
-#ifdef CONFIG_ATHRS17_HNAT
-/* For Atheros S17 HNAT */
-#define ATHRS17_MAC_LEN		13	// 12+1
-#define ATHRS17_PEER_IP_LEN	9	// 8+1
-extern int nf_athrs17_hnat;
-extern int nf_athrs17_hnat_wan_type;
-extern int nf_athrs17_hnat_ppp_id;
-extern unsigned int nf_athrs17_hnat_napt_no;
-extern int nf_athrs17_hnat_udp_thresh;
-extern unsigned char nf_athrs17_hnat_ppp_peer_ip[ATHRS17_PEER_IP_LEN];
-extern unsigned char nf_athrs17_hnat_ppp_peer_mac[ATHRS17_MAC_LEN];
-extern unsigned char nf_athrs17_hnat_wan_mac[ATHRS17_MAC_LEN];
-#endif
-
 #define NF_CT_STAT_INC(net, count)	\
-	(per_cpu_ptr((net)->ct.stat, raw_smp_processor_id())->count++)
+	__this_cpu_inc((net)->ct.stat->count)
 #define NF_CT_STAT_INC_ATOMIC(net, count)		\
 do {							\
 	local_bh_disable();				\
-	per_cpu_ptr((net)->ct.stat, raw_smp_processor_id())->count++;	\
+	__this_cpu_inc((net)->ct.stat->count);		\
 	local_bh_enable();				\
 } while (0)
 

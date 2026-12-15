@@ -1,4 +1,4 @@
-# $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/drivers/net/wireless/prism54/Makefile#1 $
+# $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/net/wireless/prism54/Makefile#1 $
 
 prism54-objs := islpci_eth.o islpci_mgt.o \
                 isl_38xx.o isl_ioctl.o islpci_dev.o \

@@ -1,4 +1,4 @@
-/* $Date: 2012/02/01 $ $RCSfile: mv88e1xxx.c,v $ $Revision: #1 $ */
+/* $Date: 2013/09/10 $ $RCSfile: mv88e1xxx.c,v $ $Revision: #1 $ */
 #include "common.h"
 #include "mv88e1xxx.h"
 #include "cphy.h"

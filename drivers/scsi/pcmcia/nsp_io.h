@@ -7,7 +7,7 @@
 
   */
 
-/* $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/drivers/scsi/pcmcia/nsp_io.h#1 $ */
+/* $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/scsi/pcmcia/nsp_io.h#1 $ */
 
 #ifndef __NSP_IO_H__
 #define __NSP_IO_H__

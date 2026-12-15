@@ -8,7 +8,7 @@
    Changed (and renamed) for OnStream SCSI drives garloff@suse.de
    2000-06-21
 
-   $Header: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/drivers/scsi/osst_options.h#1 $
+   $Header: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/scsi/osst_options.h#1 $
 */
 
 #ifndef _OSST_OPTIONS_H

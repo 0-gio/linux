@@ -85,17 +85,31 @@ void br_stp_enable_port(struct net_bridge_port *p)
 {
 	br_init_port(p);
 	br_port_state_selection(p->br);
+	br_log_state(p);
 }
+
+// { Added by L.Mizoguchi @ NTT-DATA-ITEC 2009/11/13
+void br_stp_flushMacList(struct net_bridge_port *p)
+{
+	struct MacList * crtMacList = p->allowMacList;
+	struct MacList * nxtMacList;
+	while( crtMacList != NULL ){
+		nxtMacList = crtMacList->next;
+		kfree(crtMacList);
+		crtMacList = nxtMacList;
+	}
+	p->allowMacList = NULL;
+	return;
+}
+// } Added by L.Mizoguchi @ NTT-DATA-ITEC 2009/11/13
 
 /* called under bridge lock */
 void br_stp_disable_port(struct net_bridge_port *p)
 {
-	struct net_bridge *br;
+	struct net_bridge *br = p->br;
 	int wasroot;
 
-	br = p->br;
-	printk(KERN_INFO "%s: port %i(%s) entering %s state\n",
-	       br->dev->name, p->port_no, p->dev->name, "disabled");
+	br_log_state(p);
 
 	wasroot = br_is_root_bridge(br);
 	br_become_designated_port(p);
@@ -107,7 +121,12 @@ void br_stp_disable_port(struct net_bridge_port *p)
 	del_timer(&p->forward_delay_timer);
 	del_timer(&p->hold_timer);
 
+// { Added by L.Mizoguchi @ NTT-DATA-ITEC 2009/11/13
+	br_stp_flushMacList(p);
+// } Added by L.Mizoguchi @ NTT-DATA-ITEC 2009/11/13
+
 	br_fdb_delete_by_port(br, p, 0);
+	br_multicast_disable_port(p);
 
 	br_configuration_update(br);
 
@@ -126,11 +145,10 @@ static void br_stp_start(struct net_bridge *br)
 	r = call_usermodehelper(BR_STP_PROG, argv, envp, UMH_WAIT_PROC);
 	if (r == 0) {
 		br->stp_enabled = BR_USER_STP;
-		printk(KERN_INFO "%s: userspace STP started\n", br->dev->name);
+		br_debug(br, "userspace STP started\n");
 	} else {
 		br->stp_enabled = BR_KERNEL_STP;
-		printk(KERN_INFO "%s: starting userspace STP failed, "
-				"starting kernel STP\n", br->dev->name);
+		br_debug(br, "using kernel STP\n");
 
 		/* To start timers on any ports left in blocking */
 		spin_lock_bh(&br->lock);
@@ -147,9 +165,7 @@ static void br_stp_stop(struct net_bridge *br)
 
 	if (br->stp_enabled == BR_USER_STP) {
 		r = call_usermodehelper(BR_STP_PROG, argv, envp, 1);
-		printk(KERN_INFO "%s: userspace STP stopped, return code %d\n",
-			br->dev->name, r);
-
+		br_info(br, "userspace STP stopped, return code %d\n", r);
 
 		/* To start timers on any ports left in blocking */
 		spin_lock_bh(&br->lock);
@@ -212,7 +228,6 @@ void br_stp_recalculate_bridge_id(struct net_bridge *br)
 	const unsigned char *br_mac_zero =
 			(const unsigned char *)br_mac_zero_aligned;
 	const unsigned char *addr = br_mac_zero;
-
 	struct net_bridge_port *p;
 
 	/* user has chosen a value so keep it */
@@ -220,9 +235,15 @@ void br_stp_recalculate_bridge_id(struct net_bridge *br)
 		return;
 
 	list_for_each_entry(p, &br->port_list, list) {
-		/* br0 use the max addr, so please make sure the max addr is the right lan addr */
+#ifdef CONFIG_BUFFALO
+		/* match against preferred address first */
+		if (memcmp(p->dev->dev_addr, br->bridge_id.addr, ETH_ALEN) == 0) {
+			addr = p->dev->dev_addr;
+			break;
+		}
+#endif //CONFIG_BUFFALO
 		if (addr == br_mac_zero ||
-		    memcmp(p->dev->dev_addr, addr, ETH_ALEN) /*<*/> 0)	/* record the max -- lsz 090304 */
+		    memcmp(p->dev->dev_addr, addr, ETH_ALEN) < 0)
 			addr = p->dev->dev_addr;
 
 	}

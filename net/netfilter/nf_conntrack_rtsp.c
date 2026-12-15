@@ -34,7 +34,6 @@
 #include <linux/inet.h>
 #include <net/tcp.h>
 
-#include <net/netfilter/nf_nat.h>
 #include <net/netfilter/nf_conntrack.h>
 #include <net/netfilter/nf_conntrack_expect.h>
 #include <net/netfilter/nf_conntrack_helper.h>
@@ -366,130 +365,13 @@ out:
 	return ret;
 }
 
-void longing_future(struct nf_conn *ct, struct nf_conntrack_expect *exp)
-{
-	struct nf_nat_range range;
-	int dir = IP_CT_DIR_REPLY;
-//	int ret;
-
-	/* This must be a fresh one. */
-	BUG_ON(ct->status & IPS_NAT_DONE_MASK);
-	
-	/* Change src to where master sends to */
-	range.flags = IP_NAT_RANGE_MAP_IPS;
-	range.min_ip = range.max_ip
-		= ct->master->tuplehash[dir].tuple.dst.u3.ip;
-	nf_nat_setup_info(ct, &range, IP_NAT_MANIP_SRC);
-	/* For DST manip, map port here to where it's expected. */
-	range.flags = (IP_NAT_RANGE_MAP_IPS | IP_NAT_RANGE_PROTO_SPECIFIED);
-	range.min = range.max = exp->saved_proto;
-	range.min_ip = range.max_ip
-		= ct->master->tuplehash[dir].tuple.src.u3.ip;
-	nf_nat_setup_info(ct, &range, IP_NAT_MANIP_DST);
-}
 
 static inline int
-help_in(struct sk_buff *skb, unsigned char *rb_ptr, unsigned int datalen,
+help_in(struct sk_buff *skb, size_t pktlen,
  struct nf_conn* ct, enum ip_conntrack_info ctinfo)
 {
-	struct ip_ct_rtsp_expect expinfo;
-
-	int dir = CTINFO2DIR(ctinfo);   /* = IP_CT_DIR_ORIGINAL */
-	char*   pdata = rb_ptr;
-	uint    dataoff = 0;
-	int ret = NF_ACCEPT;
-
-	char*	transHead;
-	int		server_port = 0;
-
-	struct nf_conntrack_expect *exp;
-
-	__be16 be_server_port;
-
-	memset(&expinfo, 0, sizeof(expinfo));
-
-	while (dataoff < datalen) {
-		uint    hdrsoff = 0;
-		uint    hdrslen = 0;
-		uint    cseqoff = 0;
-		uint    cseqlen = 0;
-		uint    transoff = 0;
-		uint    translen = 0;
-		uint    off;
-
-		if (!rtsp_parse_message(pdata, datalen, &dataoff,
-					&hdrsoff, &hdrslen,
-					&cseqoff, &cseqlen,
-					&transoff, &translen))
-			break;      /* not a valid message */
-
-		off = 0;
-		if(translen) 
-		{
-	    		if(nf_strncasecmp(pdata+transoff, "Transport:", 10) != 0) 
-			{
-				DEBUGP("sanity check failed\n");
  return NF_ACCEPT;
 }
-			transHead = strstr(pdata+transoff, "server_port=");
-			if (transHead == NULL)
-				continue;
-			transHead+=12;
-			server_port = simple_strtoul(transHead, NULL, 10);
-			expinfo.loport = server_port;
-		}
-
-		if (server_port == 0) 
-		{
-			DEBUGP("no udp transports found\n");
-			continue;   /* no udp transports found */
-		}
-		DEBUGP("server_port = %d.\n",server_port);
-		
-		exp = nf_ct_expect_alloc(ct);
-		if (!exp) {
-			ret = NF_DROP;
-			goto out;
-		}
-
-		be_server_port = htons(server_port);
-
-		nf_ct_expect_init(exp, NF_CT_EXPECT_CLASS_DEFAULT,
-			ct->tuplehash[!dir].tuple.src.l3num,
-			&ct->tuplehash[!dir].tuple.src.u3, &ct->tuplehash[!dir].tuple.dst.u3,
-			IPPROTO_UDP, NULL, &be_server_port);
-
-		exp->master = ct;
-
-		exp->expectfn = longing_future;
-		exp->flags = 0;
-
-		/*!< 开放端口，接收UDP包  by Fu Wenzheng 16Sep11 */
-		exp->mask.src.u.udp.port = 0;
-		
-		exp->saved_proto.udp.port = be_server_port;
-		
-		DEBUGP("expect_related %u.%u.%u.%u:%u-%u.%u.%u.%u:%u\n",
-		       NIPQUAD(exp->tuple.src.u3.ip),
-		       ntohs(exp->tuple.src.u.udp.port),
-		       NIPQUAD(exp->tuple.dst.u3.ip),
-		       ntohs(exp->tuple.dst.u.udp.port));
-
-
-		if (nf_ct_expect_related(exp) != 0) 
-		{
-			DEBUGP("nf_ct_expect_related failed\n");
-			ret  = NF_DROP;
-		}
-		nf_ct_expect_put(exp);
-		goto out;
-	}
-out:
-
-	return ret;
-}
-
-
 
 static int help(struct sk_buff *skb, unsigned int protoff,
 		struct nf_conn *ct, enum ip_conntrack_info ctinfo)
@@ -537,22 +419,12 @@ static int help(struct sk_buff *skb, unsigned int protoff,
 
 	switch (CTINFO2DIR(ctinfo)) {
 	case IP_CT_DIR_ORIGINAL:
-		DEBUGP("IP_CT_DIR_ORIGINAL\n");
 		ret = help_out(skb, rb_ptr, datalen, ct, ctinfo);
 		break;
 	case IP_CT_DIR_REPLY:
 		DEBUGP("IP_CT_DIR_REPLY\n");
-		/*
-		 *	Bug 13628 - 【TL-R600VPN_1.0】进行RTSP ALG测试时，从wan口进来的RTP数据包不能正常穿透
-		 *	
-		 *	Bug说明: 对服务器的返回包中server_port没有作解析。
-		 *	
-		 *	解决办法: 解析服务器返回包中的server_port进行解析并建立对应的nat条目。
-		 *	
-		 *	By Fu Wenzheng, 28Sep11
-		 */	
-		ret = help_in(skb, rb_ptr, datalen, ct, ctinfo);
 		/* inbound packet: server->client */
+		ret = NF_ACCEPT;
 		break;
 	}
 
@@ -610,17 +482,6 @@ init(void)
 	for (i = 0; (i < MAX_PORTS) && ports[i]; i++) {
 		hlpr = &rtsp_helpers[i];
 		memset(hlpr, 0, sizeof(struct nf_conntrack_helper));
-		/*
-		 *	Bug 13628 - 进行RTSP ALG测试时，从wan口进来的RTP数据包不能正常穿透
-		 *	
-		 *	Bug说明: 未指定协议族，导致HASH值不能匹配。
-		 *	
-		 *	解决办法: 指定协议族
-		 *	
-		 *	By Fu Wenzheng, 16Sep11
-		 */
-		/*!< 增加协议族，匹配hash值，  by Fu Wenzheng 16Sep11 */
-		hlpr->tuple.src.l3num = AF_INET;
 		hlpr->tuple.src.u.tcp.port = htons(ports[i]);
 		hlpr->tuple.dst.protonum = IPPROTO_TCP;
 		hlpr->expect_policy = &rtsp_expect_policy;

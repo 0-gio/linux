@@ -75,22 +75,6 @@ MODULE_PARM_DESC(destaction, "Action for destination parameter (auto/strip/none)
 
 /*** helper functions ***/
 
-int 
-mangle_tran_buf(char * buf,
-					unsigned int buflen,
-					unsigned int diff_offset,
-					unsigned int match_offset,
-					unsigned int match_len,
-					const char *rep_buffer,
-					unsigned int rep_len)
-{
-	memmove(buf+match_offset+rep_len+diff_offset,  
-		buf+match_offset+match_len+diff_offset,  buflen-match_offset-match_len);
-	
-	memcpy(buf+match_offset+diff_offset,  rep_buffer, rep_len);
-	return 1;
-}
-
 static void
 get_skb_tcpdata(struct sk_buff* skb, char** pptcpdata, uint* ptcpdatalen)
 {
@@ -141,12 +125,6 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
     struct nf_conn *ct = exp->master;
     struct nf_conntrack_tuple *t;
 
-	/* Add 2012-02-24  Rugemeng*/
-	char tran_buf[2048];
-	uint  tranbuf_len = tranlen;
-	int tranbuf_diff = 0;
-	int dir = CTINFO2DIR(ctinfo);
-
     char    szextaddr[15+1];
     uint    extaddrlen;
     int     is_stun;
@@ -161,10 +139,6 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
         INFOP("sanity check failed\n");
         return 0;
     }
-	
-	/* Add 2012-02-24  Rugemeng*/
-	memcpy(tran_buf, ptran, tranlen);
-	
     off += 10;
     SKIP_WSPACE(ptcp+tranoff, tranlen, off);
 
@@ -172,8 +146,8 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
     t = &exp->tuple;
     t->dst.u3.ip = newip;
 
-    extaddrlen = extip ? sprintf(szextaddr, "%u.%u.%u.%u", NIPQUAD(extip))
-                       : sprintf(szextaddr, "%u.%u.%u.%u", NIPQUAD(newip));
+    extaddrlen = extip ? sprintf(szextaddr, "%u.%u.%u.%u", &extip)
+                       : sprintf(szextaddr, "%u.%u.%u.%u", &newip);
     DEBUGP("stunaddr=%s (%s)\n", szextaddr, (extip?"forced":"auto"));
 
     rbuf1len = rbufalen = 0;
@@ -280,33 +254,10 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
 
             if (dstact != DSTACT_NONE && strncmp(ptran+off, "destination=", 12) == 0)
             {
-				/* Add 2012-2-21 Rugemeng; modify the destination */
-				char        temaddr[15+1];
-				uint  	tmplen;
-				u_int32_t   tmpip;
-
                 if (strncmp(ptran+off+12, szextaddr, extaddrlen) == 0)
                 {
                     is_stun = 1;
                 }
-				
-				if(dir == IP_CT_DIR_ORIGINAL)
-				{
-					tmpip = ct->tuplehash[!dir].tuple.dst.u3.ip;
-				}
-				else
-				{
-					tmpip = ct->tuplehash[!dir].tuple.src.u3.ip;
-				}
-				tmplen = sprintf(temaddr, "%u.%u.%u.%u", NIPQUAD(tmpip));
-
-				diff = nextfieldoff-off;
-				//ip_nat_mangle_tcp_packet(pskb, ct, ctinfo, (ptran-ptcp)+off+12, diff-12-1,  temaddr, tmplen);
-				mangle_tran_buf(tran_buf, tranbuf_len, tranbuf_diff, off+12, diff-12-1, temaddr, tmplen);
-				tranbuf_diff = tranbuf_diff + tmplen - (diff -12 -1);
-
-				/* end add */
-		 #if 0		
                 if (dstact == DSTACT_STRIP || (dstact == DSTACT_AUTO && !is_stun))
                 {
                     diff = nextfieldoff-off;
@@ -323,7 +274,6 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
                     nextparamoff -= diff;
                     nextfieldoff -= diff;
                 }
-		 #endif
             }
 
             off = nextfieldoff;
@@ -351,8 +301,7 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
                 uint        rbuflen = rbuf1len;
 
                 off += 12;
-                //origoff = (ptran-ptcp)+off;
-                origoff = off;
+                origoff = (ptran-ptcp)+off;
                 origlen = 0;
                 numlen = nf_strtou16(ptran+off, &port);
                 off += numlen;
@@ -382,7 +331,6 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
                      * parameter 4 below is offset from start of tcp data.
                      */
                     diff = origlen-rbuflen;
-			#if 0
                     if (!nf_nat_mangle_tcp_packet(skb, ct, ctinfo,
                                               origoff, origlen, rbuf, rbuflen))
                     {
@@ -390,11 +338,6 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
 			nf_ct_unexpect_related(exp);
                         return 0;
                     }
-					#endif
-			/* Add 2012-02-24  Rugemeng*/
-			mangle_tran_buf(tran_buf, tranbuf_len,  tranbuf_diff, origoff, origlen, rbuf, rbuflen);
-			tranbuf_diff = tranbuf_diff + rbuflen - origlen;
-			
                     get_skb_tcpdata(skb, &ptcp, &tcplen);
                     ptran = ptcp+tranoff;
                     tranlen -= diff;
@@ -408,7 +351,6 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
 
         off = nextparamoff;
     }
-nf_nat_mangle_tcp_packet(skb, ct, ctinfo, tranoff, tranbuf_len, tran_buf, tranbuf_len + tranbuf_diff);
 
     return 1;
 }
@@ -507,7 +449,7 @@ static void expected(struct nf_conn* ct, struct nf_conntrack_expect *exp)
     newip = newdstip;
 
     DEBUGP("newsrcip=%u.%u.%u.%u, newdstip=%u.%u.%u.%u, newip=%u.%u.%u.%u\n",
-           NIPQUAD(newsrcip), NIPQUAD(newdstip), NIPQUAD(newip));
+           &newsrcip, &newdstip, &newip);
 
     mr.rangesize = 1;
     // We don't want to manip the per-protocol, just the IPs.

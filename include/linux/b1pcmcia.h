@@ -1,4 +1,4 @@
-/* $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/b1pcmcia.h#1 $
+/* $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/include/linux/b1pcmcia.h#1 $
  *
  * Exported functions of module b1pcmcia to be called by
  * avm_cs card services module.

@@ -1,4 +1,4 @@
-/* $Id: //depot/sw/releases/9.5.1/linux/kernels/mips-linux-2.6.31/arch/sh/boards/mach-se/7206/io.c#1 $
+/* $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/arch/sh/boards/mach-se/7206/io.c#1 $
  *
  * linux/arch/sh/boards/se/7206/io.c
  *
@@ -16,7 +16,7 @@
 
 static inline void delay(void)
 {
-	ctrl_inw(0x20000000);  /* P2 ROM Area */
+	__raw_readw(0x20000000);  /* P2 ROM Area */
 }
 
 /* MS7750 requires special versions of in*, out* routines, since

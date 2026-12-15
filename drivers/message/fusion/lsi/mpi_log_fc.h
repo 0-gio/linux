@@ -7,7 +7,7 @@
  *                  in the IOCLogInfo field of a MPI Default Reply Message.
  *
  *  CREATION DATE:  6/02/2000
- *  ID:             $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/drivers/message/fusion/lsi/mpi_log_fc.h#1 $
+ *  ID:             $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/message/fusion/lsi/mpi_log_fc.h#1 $
  */
 
 

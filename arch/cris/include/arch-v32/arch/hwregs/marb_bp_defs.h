@@ -8,7 +8,7 @@
  *     last modfied: Fri Nov  7 15:36:04 2003
  *
  *   by /n/asic/projects/guinness/design/top/inst/rdesc/rdes2c ../../rtl/global.rmap ../../mod/modreg.rmap -base 0xb0000000 ../../inst/memarb/rtl/guinness/marb_top.r
- *      id: $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/arch/cris/include/arch-v32/arch/hwregs/marb_bp_defs.h#1 $
+ *      id: $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/arch/cris/include/arch-v32/arch/hwregs/marb_bp_defs.h#1 $
  * Any changes here will be lost.
  *
  * -*- buffer-read-only: t -*-
