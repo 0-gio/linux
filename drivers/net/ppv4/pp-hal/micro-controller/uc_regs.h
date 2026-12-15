@@ -203,6 +203,19 @@ extern u64 uc_ing_base_addr;
 #define UC_B_POPA_ACT_HI_REG(t, c, q) UC_PRIV_REG_IDX(t, c, POPA_B, ACT_HI, q)
 
 /*********************/
+/* SR Counters       */
+/*********************/
+/**
+ * @define address of a SR counter at offset z:
+ * Note that SR counters fall under the SSRAM region.
+ */
+#define UC_SR(t, z) \
+	((t##_UC_BASE) | (PERIPH_ID_SHARED_SRAM << 20) | (1 << 19) | (z))
+#define UC_SR_COUNT_A_MSB 12
+#define UC_SR_COUNT_REGION_SIZE (1 << (UC_SR_COUNT_A_MSB - 1))
+#define UC_SR_RESET_OFF (2 * UC_SR_COUNT_REGION_SIZE - 4)
+
+/*********************/
 /* Shared registers */
 /*********************/
 
@@ -315,6 +328,24 @@ extern u64 uc_ing_base_addr;
 #define UC_EGR_B_WRITER_PORT_ADDR(p) \
 	UC_B_WRITER_PORT_SPEC(EGRESS, p, 4)
 
+/* WRITER_PORT MAP */
+#define UC_EGR_A_WRITER_MAP(c, p) \
+	(UC_SHRD_REG_IDX(EGRESS, WRITER_A, MAP, p) | (c << 6))
+#define UC_EGR_B_WRITER_MAP(c, p) \
+	(UC_SHRD_REG_IDX(EGRESS, WRITER_B, MAP, p) | (c << 6))
+
+/* WRITER_PORT QUEUE CREDIT */
+#define UC_EGR_A_WRITER_QUEUE_CREDIT(c, p) \
+	(UC_SHRD_REG_IDX(EGRESS, WRITER_A, QUEUE_CREDIT, p) | (c << 6))
+#define UC_EGR_B_WRITER_QUEUE_CREDIT(c, p) \
+	(UC_SHRD_REG_IDX(EGRESS, WRITER_B, QUEUE_CREDIT, p) | (c << 6))
+
+/* WRITER_PORT_CREDIT */
+#define UC_EGR_A_WRITER_PORT_CREDIT(p) \
+	UC_SHRD_REG_IDX(EGRESS, WRITER_A, PORT_CREDIT, p)
+#define UC_EGR_B_WRITER_PORT_CREDIT(p) \
+	UC_B_WRITER_PORT_SPEC(EGRESS, p, 2)
+
 /***** WRITER MB EGRESS REGISTERS *****/
 /* WRITER_MB_MESSAGE */
 #define UC_EGR_MBOX_MSG0_WR_ADDRESS \
@@ -390,6 +421,8 @@ extern u64 uc_ing_base_addr;
 #define UC_A_FAT_EN_BIT_SHIFT 8
 #define UC_A_PP_FAT_ENT 0xA
 #define UC_A_PP_FAT_VAL 0xF
+#define UC_A_IOC_FAT_ENT 0xB
+#define UC_A_IOC_FAT_VAL 0xC5
 #define UC_A_FAT_VAL_MSK GENMASK(7, 0)
 #define UC_A_FAT_EN_MSK BIT(8)
 #define UC_A_CLUSTERBRIDGE_FAT(t, x) \
@@ -403,6 +436,10 @@ extern u64 uc_ing_base_addr;
 #define UC_B_FAT_ALL_MAX_ENT (UC_B_FAT_BASE_MAX_ENT + UC_B_FAT_MAX_ENT)
 #define UC_B_PP_FAT_ENT_BASE 0x28
 #define UC_B_PP_FAT_VAL_BASE 0x3C
+#define UC_B_IOC_FAT_ENT_BASE 0x2C
+#define UC_B_IOC_C5_FAT_VAL_BASE 0x314 /* 0xC5 << 2 */
+#define UC_B_IOC_C6_FAT_ENT_BASE 0x30
+#define UC_B_IOC_C6_FAT_VAL_BASE(ind) (((0xC6 << 2) + ind) << 22)
 #define UC_B_PP_FAT_NUM_ENT 4
 #define UC_B_FAT_VAL_MSK GENMASK(9, 0)
 #define UC_B_FAT_EN_MSK BIT(0)

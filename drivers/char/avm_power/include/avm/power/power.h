@@ -387,7 +387,6 @@ static inline void avm_page_statistic_fault_put(void)
  * \param[out] value Temperaturwert in 1/10 °C
  *
  * \retval Returnstatus 0: ok
- *         < 0: entspricht -errno (-EAGAIN: es wird der letzte gecachte Temperaturwert genommen)
  *
  */
 typedef int (*TemperaturSensorReadTemperatureCallback_t)(void *handle, void *context, int *value);

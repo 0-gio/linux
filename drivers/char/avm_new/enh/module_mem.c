@@ -488,9 +488,8 @@ static __init unsigned long calc_space_size(unsigned int *_module_count)
 	 * Try fallback to prom specified size
 	 */
 	if (!mod) {
-		size = calc_space_size_prom();
-		*_module_count = size ? 50 : 0;
-		return size;
+		*_module_count = 50;
+		return calc_space_size_prom();
 	}
 	for (; mod->name; mod++) {
 		if (!avm_module_is_allowed(mod->name))
@@ -556,7 +555,6 @@ void __init avm_module_mem_init(void)
 
 	// Allocate mem for module_spaces
 	module_spaces = module_mem_alloc(array_size);
-
 	// No more space in module memory
 	if (!module_spaces) {
 		pr_err("module memory exhausted.\n");

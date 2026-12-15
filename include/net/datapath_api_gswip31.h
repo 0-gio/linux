@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0
-/* Copyright (C) Intel Corporation
- * Author: Shao Guohua <guohua.shao@intel.com>
- */
+/******************************************************************************
+ * Copyright (c) 2020 - 2021, MaxLinear, Inc.
+ * Copyright 2016 - 2020 Intel Corporation
+ *
+ ******************************************************************************/
 
-#ifndef DATAPATH_API_PRX300_H
-#define DATAPATH_API_PRX300_H
+#ifndef DATAPATH_API_GSWIP31_H
+#define DATAPATH_API_GSWIP31_H
 
 #if IS_ENABLED(CONFIG_LITTLE_ENDIAN)
 struct dma_rx_desc_0 {
@@ -313,4 +315,4 @@ struct pmac_tx_hdr { /*Ingress PMAC header*/
 } __packed;
 #endif
 
-#endif /*DATAPATH_API_PRX300_H*/
+#endif /*DATAPATH_API_GSWIP31_H*/

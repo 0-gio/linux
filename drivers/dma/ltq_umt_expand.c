@@ -41,8 +41,8 @@
 #include <clocksource/intel-gptc-timer.h>
 #include "net/lantiq_cbm_api.h"
 
-/* the default interval is 40us */
-#define LTQ_UMT_SW_INTERVAL_DEFAULT 40
+/* the default interval is 40us coming from Kconfig */
+#define LTQ_UMT_SW_INTERVAL_DEFAULT CONFIG_LTQ_UMT_SW_INTERVAL_DEFAULT
 /* the default yield pin is 8 */
 #define LTQ_UMT_SW_YIELD_PIN 8
 
@@ -79,12 +79,17 @@ static inline void umt_set_msgmode(u32 umt_id, enum umt_msg_mode msg_mode)
 /* input in term of microseconds */
 static inline u32 umt_us_to_cnt(int usec)
 {
+	unsigned long cpuclk;
+	struct clk *clk;
 	struct mcpy_umt *pumt = mcpy_get_umt();
 
-	if (!pumt->rate)
+	clk = pumt->clk;
+	if (!clk)
 		return usec * UMT_US_TO_CNT_DEFAULT_VALUE;
 
-	return usec * (pumt->rate / 1000000);
+	cpuclk = clk_get_rate(clk);
+
+	return usec * (cpuclk / 1000000);
 }
 
 static inline void umt_set_period(u32 umt_id, u32 umt_period)
@@ -221,9 +226,9 @@ int ltq_umt_set_period(u32 umt_id, u32 ep_id,
 
 	port = &pumt->ports[umt_id];
 
-	spin_lock_bh(&port->umt_port_lock);
+	UMT_PORT_LOCK(&port->umt_port_lock);
 	if (port->ep_id != ep_id) {
-		spin_unlock_bh(&port->umt_port_lock);
+		UMT_PORT_UNLOCK(&port->umt_port_lock);
 		goto period_err;
 	}
 
@@ -243,7 +248,7 @@ int ltq_umt_set_period(u32 umt_id, u32 ep_id,
 #endif
 		umt_set_period(umt_id, port->umt_period);
 	}
-	spin_unlock_bh(&port->umt_port_lock);
+	UMT_PORT_UNLOCK(&port->umt_port_lock);
 
 	return 0;
 
@@ -307,11 +312,11 @@ int ltq_umt_set_mode(u32 umt_id, u32 ep_id, struct umt_set_mode *p_umt_mode)
 
 	port = &pumt->ports[umt_id];
 
-	spin_lock_bh(&port->umt_port_lock);
+	UMT_PORT_LOCK(&port->umt_port_lock);
 	if (port->ep_id != ep_id) {
 		mcpy_dbg(MCPY_ERR, "input ep_id: %d, port ep_id: %d\n",
 			 ep_id, port->ep_id);
-		spin_unlock_bh(&port->umt_port_lock);
+		UMT_PORT_UNLOCK(&port->umt_port_lock);
 		return -EINVAL;
 	}
 
@@ -337,7 +342,7 @@ int ltq_umt_set_mode(u32 umt_id, u32 ep_id, struct umt_set_mode *p_umt_mode)
 	umt_set_period(umt_id, port->umt_period);
 	umt_enable(umt_id, port->status);
 	/* setup the CBM/DMA mapping */
-	spin_unlock_bh(&port->umt_port_lock);
+	UMT_PORT_UNLOCK(&port->umt_port_lock);
 
 	return 0;
 }
@@ -363,7 +368,7 @@ int ltq_umt_enable(u32 umt_id, u32 ep_id, u32 enable)
 
 	port = &pumt->ports[umt_id];
 
-	spin_lock_bh(&port->umt_port_lock);
+	UMT_PORT_LOCK(&port->umt_port_lock);
 	if (port->ep_id != ep_id || port->umt_dst == 0 || port->ep_id == 0) {
 		mcpy_dbg(MCPY_ERR, "input ep_id: %d, umt port ep_id: %d, umt_dst: 0x%x\n",
 			 ep_id, port->ep_id, port->umt_dst);
@@ -374,12 +379,12 @@ int ltq_umt_enable(u32 umt_id, u32 ep_id, u32 enable)
 		port->status = (enum umt_status)enable;
 		umt_enable(umt_id, port->status);
 	}
-	spin_unlock_bh(&port->umt_port_lock);
+	UMT_PORT_UNLOCK(&port->umt_port_lock);
 
 	return 0;
 
 en_err:
-	spin_unlock_bh(&port->umt_port_lock);
+	UMT_PORT_UNLOCK(&port->umt_port_lock);
 	return -EINVAL;
 }
 EXPORT_SYMBOL(ltq_umt_enable);
@@ -404,7 +409,7 @@ int ltq_umt_suspend(u32 umt_id, u32 ep_id, u32 enable)
 
 	port = &pumt->ports[umt_id];
 
-	spin_lock_bh(&port->umt_port_lock);
+	UMT_PORT_LOCK(&port->umt_port_lock);
 	if (port->ep_id != ep_id || port->umt_dst == 0 || port->ep_id == 0) {
 		mcpy_dbg(MCPY_ERR, "input ep_id: %d, umt port ep_id: %d, umt_dst: 0x%x\n",
 			 ep_id, port->ep_id, port->umt_dst);
@@ -416,12 +421,12 @@ int ltq_umt_suspend(u32 umt_id, u32 ep_id, u32 enable)
 		umt_enable(umt_id, port->status);
 		umt_suspend(umt_id, port->suspend);
 	}
-	spin_unlock_bh(&port->umt_port_lock);
+	UMT_PORT_UNLOCK(&port->umt_port_lock);
 
 	return 0;
 
 en_err:
-	spin_unlock_bh(&port->umt_port_lock);
+	UMT_PORT_UNLOCK(&port->umt_port_lock);
 	return -EINVAL;
 }
 EXPORT_SYMBOL(ltq_umt_suspend);
@@ -466,20 +471,20 @@ int ltq_umt_request(u32 ep_id, u32 cbm_pid,
 	}
 
 	pid = -1;
-	spin_lock_bh(&pumt->umt_lock);
+	UMT_PORT_LOCK(&pumt->umt_lock);
 	for (i = 0; i < UMT_PORTS_NUM; i++) {
 		port = &pumt->ports[i];
-		spin_lock_bh(&port->umt_port_lock);
+		UMT_PORT_LOCK(&port->umt_port_lock);
 		if (port->ep_id == ep_id && port->cbm_pid == cbm_pid) {
 			pid = i;
-			spin_unlock_bh(&port->umt_port_lock);
+			UMT_PORT_UNLOCK(&port->umt_port_lock);
 			break;
 		} else if (port->ep_id == 0 && pid == -1) {
 			pid = i;
 		}
-		spin_unlock_bh(&port->umt_port_lock);
+		UMT_PORT_UNLOCK(&port->umt_port_lock);
 	}
-	spin_unlock_bh(&pumt->umt_lock);
+	UMT_PORT_UNLOCK(&pumt->umt_lock);
 
 	if (pid < 0) {
 		mcpy_dbg(MCPY_ERR, "No free UMT port!\n");
@@ -487,14 +492,14 @@ int ltq_umt_request(u32 ep_id, u32 cbm_pid,
 	}
 
 	port = &pumt->ports[pid];
-	spin_lock_bh(&port->umt_port_lock);
+	UMT_PORT_LOCK(&port->umt_port_lock);
 	port->ep_id = ep_id;
 	port->cbm_pid = cbm_pid;
 	umt_set_mux(port->umt_pid, port->cbm_pid, port->dma_cid);
 	*dma_ctrlid = pumt->dma_ctrlid;
 	*dma_cid = port->dma_cid;
 	*umt_id = port->umt_pid;
-	spin_unlock_bh(&port->umt_port_lock);
+	UMT_PORT_UNLOCK(&port->umt_port_lock);
 
 #if IS_ENABLED(CONFIG_LTQ_UMT_SW_MODE)
 	{
@@ -520,13 +525,13 @@ int ltq_umt_request(u32 ep_id, u32 cbm_pid,
 		    dqport.deq_info->port_no == 24 ||
 		    dqport.deq_info->port_no == 25 ||
 		    dqport.deq_info->port_no == 26) {
-			spin_lock_bh(&port->umt_port_lock);
+			UMT_PORT_LOCK(&port->umt_port_lock);
 			if (cbm_pid == cbm_pid_l)
 				port->umtid_map_cbmid = dqport.deq_info->port_no;
 			else
 				port->umtid_map_cbmid = 0;
 
-			spin_unlock_bh(&port->umt_port_lock);
+			UMT_PORT_UNLOCK(&port->umt_port_lock);
 		} else {
 			mcpy_dbg(MCPY_ERR, "port no %d not valid !\n",
 				 dqport.deq_info->port_no);
@@ -569,11 +574,11 @@ int ltq_umt_release(u32 umt_id, u32 ep_id)
 
 	port = &pumt->ports[umt_id];
 
-	spin_lock_bh(&port->umt_port_lock);
+	UMT_PORT_LOCK(&port->umt_port_lock);
 	if (port->ep_id != ep_id) {
 		mcpy_dbg(MCPY_ERR, "input ep_id: %d, UMT port ep_id: %d\n",
 			 ep_id, port->ep_id);
-		spin_unlock_bh(&port->umt_port_lock);
+		UMT_PORT_UNLOCK(&port->umt_port_lock);
 
 		return -ENODEV;
 	}
@@ -591,7 +596,7 @@ int ltq_umt_release(u32 umt_id, u32 ep_id)
 #endif
 	umt_enable(port->umt_pid, UMT_DISABLE);
 
-	spin_unlock_bh(&port->umt_port_lock);
+	UMT_PORT_UNLOCK(&port->umt_port_lock);
 
 	return 0;
 }
@@ -614,7 +619,7 @@ static void umt_port_init(struct mcpy_umt *pumt,
 	port->dma_cid = cid;
 	port->ep_id = 0;
 	port->status = UMT_DISABLE;
-	spin_lock_init(&port->umt_port_lock);
+	UMT_PORT_LOCK_INIT(&port->umt_port_lock);
 #if IS_ENABLED(CONFIG_LTQ_UMT_SW_MODE)
 	port->dq_idx = 0;
 	port->umt_ep_dst = 0;
@@ -1009,16 +1014,13 @@ int umt_init(struct mcpy_ctrl *pctrl)
 	pumt->ctrl = pctrl;
 	pumt->dma_ctrlid = g_dma_ctrl;
 	pumt->clk = of_clk_get_by_name(node, "freq");
-	pumt->rate = 0;
 
 	if (IS_ERR_VALUE(pumt->clk)) {
 		pr_err("the clock for umt is missing, error no %d.\n",
 		       (int)pumt->clk);
 		pumt->clk = NULL;
-	} else {
-		pumt->rate = clk_get_rate(pumt->clk);
 	}
-	spin_lock_init(&pumt->umt_lock);
+	UMT_PORT_LOCK_INIT(&pumt->umt_lock);
 	umt_en_expand_mode();
 
 	for (i = 0; i < UMT_PORTS_NUM; i++)

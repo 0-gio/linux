@@ -70,7 +70,7 @@ struct cqspi_platform_data {
 struct struct_cqspi {
 	struct work_struct work;
 	struct workqueue_struct *workqueue;
-	wait_queue_head_t waitqueue;
+	struct completion transfer_complete;
 	struct list_head msg_queue;
 	struct platform_device *pdev;
 	struct clk *clk;

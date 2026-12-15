@@ -103,6 +103,7 @@ config INTEL_XPCS
 
 
 source "drivers/net/datapath/Kconfig"
+source "drivers/net/ethernet/lantiq/e160/Kconfig"
 source "drivers/net/ethernet/lantiq/switch-api/Kconfig"
 source "drivers/net/ethernet/lantiq/cqm/Kconfig"
 source "drivers/net/ethernet/lantiq/tmu/Kconfig"

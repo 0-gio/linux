@@ -165,10 +165,10 @@ static int TemperaturSensor_Reader_Thread(void *data)
 
 	while (!kthread_should_stop()) {
 		err = sensor->callback(sensor, sensor->context, &val);
-		if (err == 0)
-			atomic_set(&sensor->cached_value, val);
-		else if (err != -EAGAIN)
+		if (err)
 			atomic_set(&sensor->cached_value, TEMPERATURE_SENSOR_POISON);
+		else
+			atomic_set(&sensor->cached_value, val);
 
 		msleep_interruptible(TEMPERATURE_SENSOR_POLL_INTERVALL_MS);
 	}
@@ -311,7 +311,7 @@ EXPORT_SYMBOL(TemperaturSensorDeregister);
  *	value: liefert die Temperatur in 1/10°C
  */
 int TemperatureSensorGetCurrentTemp(int index, const char **name,
-				    int *value)
+					int *value)
 {
 	int ret, idx_cnt = index;
 	struct _temperatursensor_priv *ptsensor;

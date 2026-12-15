@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0
 /******************************************************************************
  *
+ * Copyright (c) 2021 MaxLinear, Inc.
  * Copyright (c) 2020 Intel Corporation
  *
  *****************************************************************************/
 #include <net/pkt_cls.h>
 #include <net/datapath_api.h>
 #include <net/datapath_api_qos.h>
+#include <linux/version.h>
 #include "pon_qos_tc_qos.h"
+#include "pon_qos_trace.h"
 
 #define MAX_QUANTUM (255 * 4096)
 #define KB 1024
@@ -39,7 +42,7 @@ static int pon_qos_drr_add_child_qdisc(struct net_device *dev,
 	enum pon_qos_qdisc_type type = PON_QOS_QDISC_DRR;
 
 	if (!dev || !port || !p)
-		return -1;
+		return -EINVAL;
 
 	return pon_qos_add_child_qdisc(dev, port, type, p->parent, p->handle);
 }
@@ -51,7 +54,7 @@ static int pon_qos_drr_sched_update(struct net_device *dev,
 	int ret;
 
 	if (!dev || !port || !parms)
-		return -1;
+		return -EINVAL;
 
 	if (port->root_qdisc.use_cnt && parms->parent == TC_H_ROOT)
 		return 0;
@@ -59,7 +62,7 @@ static int pon_qos_drr_sched_update(struct net_device *dev,
 	ret = pon_qos_drr_add_child_qdisc(dev, port, parms);
 	if (ret < 0) {
 		netdev_err(dev, "drr child qdisc create failed\n");
-		return -1;
+		return ret;
 	}
 
 	port->sch_num++;
@@ -77,17 +80,17 @@ static int pon_qos_drr_queue_update(struct net_device *dev,
 
 	if (idx < 0 || idx > PON_QOS_TC_MAX_Q - 1) {
 		netdev_err(dev, "invalid child minor -> should be in [1-8]\n");
-		return -1;
+		return -EINVAL;
 	}
 
 	if (!sch->use_cnt || TC_H_MAJ(handle) != sch->handle) {
 		netdev_err(dev, "invalid sched configuration\n");
-		return -1;
+		return -EINVAL;
 	}
 
 	if (!parms->set_params.quantum) {
 		netdev_err(dev, "invalid quantum\n");
-		return -1;
+		return -EINVAL;
 	}
 
 	quantum = parms->set_params.quantum;
@@ -110,7 +113,6 @@ static int pon_qos_drr_queue_update(struct net_device *dev,
 }
 
 static int pon_qos_tc_drr_replace(struct net_device *dev,
-				  u32 handle,
 				  struct tc_drr_qopt_offload *opt,
 				  int port_id,
 				  int deq_idx)
@@ -125,12 +127,12 @@ static int pon_qos_tc_drr_replace(struct net_device *dev,
 		port = pon_qos_port_alloc(dev);
 		if (!port) {
 			netdev_err(dev, "tc-drr port alloc failed\n");
-			return -1;
+			return -ENOMEM;
 		}
 		newp = true;
 	}
 
-	if (!TC_H_MIN(handle)) {
+	if (!TC_H_MIN(opt->handle)) {
 		netdev_dbg(dev, "%s: Config drr sched\n", __func__);
 		port->root_qdisc.port = port_id;
 		port->root_qdisc.deq_idx = deq_idx;
@@ -150,17 +152,17 @@ static int pon_qos_tc_drr_replace(struct net_device *dev,
 	/* This is a drr class so queue has to be configured on
 	 * an existing port.
 	 */
-	if (TC_H_MIN(handle) && !newp) {
+	if (TC_H_MIN(opt->handle) && !newp) {
 		netdev_dbg(dev, "%s: Config queue\n", __func__);
-		qdisc = pon_qos_qdisc_find(port, handle);
+		qdisc = pon_qos_qdisc_find(port, opt->handle);
 		if (!qdisc) {
 			netdev_err(dev, "%s: radix tree broken\n", __func__);
-			return -1;
+			return -ENODEV;
 		}
 		ret = pon_qos_drr_queue_update(dev, qdisc, opt);
 		if (ret < 0) {
 			netdev_err(dev, "%s: drr queue config err\n", __func__);
-			return -1;
+			return ret;
 		}
 	}
 
@@ -169,7 +171,7 @@ static int pon_qos_tc_drr_replace(struct net_device *dev,
 err_free_port:
 	if (newp)
 		pon_qos_port_delete(port);
-	return -1;
+	return ret;
 }
 
 static int pon_qos_tc_drr_queue_del(struct pon_qos_qdisc *sch, u32 handle)
@@ -182,7 +184,7 @@ static int pon_qos_tc_drr_queue_del(struct pon_qos_qdisc *sch, u32 handle)
 		return 0;
 
 	if (idx < 0 && idx >= PON_QOS_TC_MAX_Q)
-		return -1;
+		return -EINVAL;
 
 	/* check if this is a queue */
 	if (sch->qids[idx].qid) {
@@ -191,7 +193,7 @@ static int pon_qos_tc_drr_queue_del(struct pon_qos_qdisc *sch, u32 handle)
 		ret = pon_qos_queue_del(sch, idx);
 		if (ret < 0) {
 			netdev_err(sch->dev, "%s: queue del err\n", __func__);
-			return -1;
+			return ret;
 		}
 		return 1;
 	}
@@ -205,7 +207,7 @@ static int pon_qos_tc_drr_qdisc_del(struct pon_qos_port *port,
 	int ret;
 
 	if (!port || !sch)
-		return -1;
+		return -EINVAL;
 
 	netdev_dbg(sch->dev, "%s:free sch:%d parent:%#x %#x children:%d/%d\n",
 		   __func__,
@@ -223,7 +225,7 @@ static int pon_qos_tc_drr_qdisc_del(struct pon_qos_port *port,
 		if (ret < 0) {
 			netdev_err(sch->dev, "%s: sch:%d del failed\n",
 				   __func__, sch->sch_id);
-			return -1;
+			return ret;
 		}
 		port->sch_num--;
 		if (sch->parent != TC_H_ROOT && TC_H_MIN(sch->parent)) {
@@ -244,7 +246,6 @@ static int pon_qos_tc_drr_qdisc_del(struct pon_qos_port *port,
 }
 
 static int pon_qos_tc_drr_destroy(struct net_device *dev,
-				  u32 handle,
 				  struct tc_drr_qopt_offload *opt)
 {
 	struct pon_qos_port *port = NULL;
@@ -263,9 +264,9 @@ static int pon_qos_tc_drr_destroy(struct net_device *dev,
 		return 0;
 	}
 
-	ret = pon_qos_tc_drr_queue_del(sch, handle);
+	ret = pon_qos_tc_drr_queue_del(sch, opt->handle);
 	if (ret < 0)
-		return -1;
+		return ret;
 
 	/* this is a queue no need to do anything further */
 	if (ret == 1)
@@ -277,42 +278,49 @@ static int pon_qos_tc_drr_destroy(struct net_device *dev,
 	if (ret < 0) {
 		netdev_err(dev, "%s: %#x id: %d failed\n", __func__,
 			   sch->handle, sch->sch_id);
-		return -1;
+		return ret;
 	}
 
 	return 0;
 }
 
 int pon_qos_tc_drr_offload(struct net_device *dev,
-			   u32 handle,
-			   struct tc_to_netdev *tc,
+			   void *type_data,
 			   int port_id,
 			   int deq_idx)
 {
 	int err = 0;
-	struct tc_drr_qopt_offload *opt = tc->sch_drr;
+#if (KERNEL_VERSION(4, 14, 0) > LINUX_VERSION_CODE)
+	struct tc_drr_qopt_offload *opt =
+		((struct tc_to_netdev *)type_data)->sch_drr;
+#else
+	struct tc_drr_qopt_offload *opt =
+		(struct tc_drr_qopt_offload *)type_data;
+#endif
 
 	ASSERT_RTNL();
 	netdev_dbg(dev, "DRR: offload starting\n");
+
+	trace_pon_qos_tc_drr_enter(dev, opt);
 	switch (opt->command) {
 	case TC_DRR_REPLACE:
 		netdev_dbg(dev, "pid: %#x class/handle: %#x quantum: %#x\n",
 			   opt->parent, opt->handle, opt->set_params.quantum);
-		err = pon_qos_tc_drr_replace(dev, handle, opt,
+		err = pon_qos_tc_drr_replace(dev, opt,
 					     port_id, deq_idx);
 		if (err < 0) {
 			netdev_err(dev, "tc-drr replace failed\n");
-			return -EINVAL;
+			return err;
 		}
 		break;
 	case TC_DRR_DESTROY:
 		netdev_dbg(dev,
 			   "destroy pid: %#x class/handle: %#x quantum: %#x\n",
 			   opt->parent, opt->handle, opt->set_params.quantum);
-		err = pon_qos_tc_drr_destroy(dev, handle, opt);
+		err = pon_qos_tc_drr_destroy(dev, opt);
 		if (err < 0) {
 			netdev_err(dev, "tc-drr destroy failed\n");
-			return -EINVAL;
+			return err;
 		}
 
 		break;
@@ -325,8 +333,8 @@ int pon_qos_tc_drr_offload(struct net_device *dev,
 	default:
 		break;
 	}
+	trace_pon_qos_tc_drr_exit(dev, opt);
 
 	netdev_dbg(dev, "DRR: offload end: %d\n", err);
 	return err;
 }
-EXPORT_SYMBOL(pon_qos_tc_drr_offload);

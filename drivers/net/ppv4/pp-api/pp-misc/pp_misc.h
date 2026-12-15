@@ -23,6 +23,7 @@
 #include "pp_port_mgr.h"
 #include "pp_buffer_mgr.h"
 #include "pp_qos_utils.h"
+#include "uc.h"
 
 /**
  * @brief Misc module initial configuration parameters
@@ -41,6 +42,9 @@ struct pp_misc_init_param {
  * @brief Misc stats
  */
 struct misc_stats {
+	/*! number of skb passed through RX hook with last slow path pkt mark */
+	atomic_t rx_hook_lspp_pkt_cnt;
+
 	/*! number of skb passed through RX hook */
 	atomic_t rx_hook_skb_cnt;
 
@@ -55,6 +59,10 @@ struct misc_stats {
 };
 
 #ifdef CONFIG_PPV4_LGM
+#define HIGH_CLOCK 600
+#define MED_CLOCK 300
+#define LOW_CLOCK 150
+
 struct pp_driver_stats {
 	struct pmgr_stats pmgr_stats;
 	struct smgr_stats smgr_stats;
@@ -73,10 +81,10 @@ struct pp_global_stats {
 	struct mod_stats mod_stats;
 	struct rx_dma_stats rx_dma_stats;
 	struct pp_qos_stats qos_stats;
-	struct smgr_mcast_pkt_stats mcast_stats;
+	struct mcast_stats mcast_stats;
 	struct smgr_sq_stats syncq_stats;
-	struct smgr_reass_stats reass_stats;
-	struct smgr_frag_stats frag_stats;
+	struct reassembly_stats reass_stats;
+	struct frag_stats frag_stats;
 };
 
 /**

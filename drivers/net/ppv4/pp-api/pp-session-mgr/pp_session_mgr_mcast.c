@@ -301,42 +301,6 @@ s32 pp_mcast_group_info_get(u16 group, struct pp_mcast_grp_info *info)
 }
 EXPORT_SYMBOL(pp_mcast_group_info_get);
 
-s32 smgr_mcast_uc_cpu_stats_get(u32 cid, struct mcast_stats *stats)
-{
-	if (unlikely(ptr_is_null(stats)))
-		return -EINVAL;
-
-	if (unlikely(!uc_is_cpu_active(UC_IS_EGR, cid)))
-		return -EPERM;
-
-	/* send command */
-	return uc_egr_mbox_cmd_send(UC_CMD_MCAST_STATS, cid, NULL, 0, stats,
-				    sizeof(*stats));
-}
-
-s32 pp_smgr_mcast_stats_get(struct smgr_mcast_pkt_stats *stats)
-{
-	struct mcast_stats cpu_stats;
-	s32 ret;
-	u32 i;
-
-	for (i = 0; i < UC_CPUS_MAX; i++) {
-		if (!uc_is_cpu_active(UC_IS_EGR, i))
-			continue;
-
-		ret = smgr_mcast_uc_cpu_stats_get(i, &cpu_stats);
-		if (unlikely(ret)) {
-			pr_err("failed to get mcast uc cpu %u counters\n", i);
-			return ret;
-		}
-		stats->rx += cpu_stats.rx_pkt;
-		stats->tx += cpu_stats.tx_pkt;
-		stats->drop += cpu_stats.drop_pkt;
-	}
-
-	return 0;
-}
-
 s32 smgr_mcast_init(u32 invalid_sess_id)
 {
 	struct pp_mcast_grp_info *mcast;

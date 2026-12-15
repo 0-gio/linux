@@ -132,10 +132,10 @@ static void mcpy_sw_reset(void)
 
 	ltq_mcpy_w32_mask(0x10, 0x10, MCPY_GCTRL);
 	/* HW auto clean the reset bit */
-	while ((ltq_mcpy_r32(MCPY_GCTRL) & 0x10) && timeout >= 0)
+	while ((ltq_mcpy_r32(MCPY_GCTRL) & 0x10) == 1 && timeout >= 0)
 		timeout--; /*wait reset to finish */
 
-	if (timeout < 0 && (ltq_mcpy_r32(MCPY_GCTRL) & 0x10)) {
+	if (timeout < 0 && (ltq_mcpy_r32(MCPY_GCTRL) & 0x10) == 1) {
 		mcpy_dbg(MCPY_ERR, "MCPY soft reset fail!!\n");
 		panic("MCPY soft reset fail!\n");
 	}

@@ -15,12 +15,12 @@ __avm_antfs_commit = $(shell $(GIT_CMD) rev-parse --short HEAD)
 ANTFS_LOGLEVEL_DEFAULT ?= $(if $(__avm_non_stable),ANTFS_LOGLEVEL_ERR_EXT,ANTFS_LOGLEVEL_ERR)
 ANTFS_VERSION ?= $(if $(__avm_non_stable),$(__avm_antfs_commit),$(__avm_antfs_tag))
 
-subdir-ccflags-y += -DANTFS_LOGLEVEL_DEFAULT=$(ANTFS_LOGLEVEL_DEFAULT)
-subdir-ccflags-y += -DANTFS_VERSION='"$(ANTFS_VERSION)"'
+ccflags-y += -DANTFS_LOGLEVEL_DEFAULT=$(ANTFS_LOGLEVEL_DEFAULT)
+ccflags-y += -DANTFS_VERSION='"$(ANTFS_VERSION)"'
 
-subdir-ccflags-y += -I$(antfs_src)
-subdir-ccflags-y += -I$(antfs_src)/include
-subdir-ccflags-$(CONFIG_ANTFS_EXTRA_WARNINGS) += -Wextra -Wshadow -Werror -Wno-error=shadow
+ccflags-y += -I$(src)
+ccflags-y += -I$(src)/include
+ccflags-$(CONFIG_ANTFS_EXTRA_WARNINGS) += -Wextra -Wshadow -Werror -Wno-error=shadow
 
 obj-$(CONFIG_ANTFS_FS) += antfs.o
 

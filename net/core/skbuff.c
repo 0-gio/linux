@@ -626,17 +626,22 @@ static void skb_clone_fraglist(struct sk_buff *skb)
 
 static void skb_free_head(struct sk_buff *skb)
 {
+#if defined(CONFIG_PRX300_CQM)
+	void *head = (void *)skb->head;
+#elif defined(CONFIG_GRX500_CBM)
+	u32 head = (u32)skb->head;
+#else
 	unsigned char *head = skb->head;
+#endif
 
-	if (skb->head_frag)
+	if (skb->head_frag) {
 		skb_free_frag(head);
-	else {
+	} else {
 #ifdef CONFIG_LTQ_CBM
-		if (!check_ptr_validation((u32)(skb->head))) {
+		if (!check_ptr_validation(head))
 			kfree(skb->head);
-		} else {
+		else
 			cbm_buffer_free(smp_processor_id(), skb->head, 0);
-		}
 #else
 		kfree(head);
 #endif
@@ -1149,7 +1154,7 @@ static void skb_headers_offset_update(struct sk_buff *skb, int off)
 	skb->inner_mac_header += off;
 }
 
-void skb_copy_header(struct sk_buff *new, const struct sk_buff *old)
+static void copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 {
 	__copy_skb_header(new, old);
 	/* Not to be copied by __copy_skb_header(). __copy_skb_header() is used
@@ -1163,12 +1168,11 @@ void skb_copy_header(struct sk_buff *new, const struct sk_buff *old)
 	skb_shinfo(new)->gso_segs = skb_shinfo(old)->gso_segs;
 	skb_shinfo(new)->gso_type = skb_shinfo(old)->gso_type;
 }
-EXPORT_SYMBOL(skb_copy_header);
 
 #ifdef CONFIG_LTQ_CBM
 void ltq_copy_skb_header(struct sk_buff *n, const struct sk_buff *skb)
 {
-	skb_copy_header(n, skb);
+	copy_skb_header(n, skb);
 }
 #endif
 
@@ -1214,7 +1218,7 @@ struct sk_buff *skb_copy(const struct sk_buff *skb, gfp_t gfp_mask)
 	if (skb_copy_bits(skb, -headerlen, n->head, headerlen + skb->len))
 		BUG();
 
-	skb_copy_header(n, skb);
+	copy_skb_header(n, skb);
 	return n;
 }
 EXPORT_SYMBOL(skb_copy);
@@ -1277,7 +1281,7 @@ struct sk_buff *__pskb_copy_fclone(struct sk_buff *skb, int headroom,
 		skb_clone_fraglist(n);
 	}
 
-	skb_copy_header(n, skb);
+	copy_skb_header(n, skb);
 out:
 	return n;
 }
@@ -1449,7 +1453,7 @@ struct sk_buff *skb_copy_expand(const struct sk_buff *skb,
 			  skb->len + head_copy_len))
 		BUG();
 
-	skb_copy_header(n, skb);
+	copy_skb_header(n, skb);
 
 	skb_headers_offset_update(n, newheadroom - oldheadroom);
 
@@ -1809,7 +1813,7 @@ unsigned char *__pskb_pull_tail(struct sk_buff *skb, int delta)
 		/* Free pulled out fragments. */
 		while ((list = skb_shinfo(skb)->frag_list) != insp) {
 			skb_shinfo(skb)->frag_list = list->next;
-			consume_skb(list);
+			kfree_skb(list);
 		}
 		/* And insert new clone at head. */
 		if (clone) {
@@ -2381,11 +2385,8 @@ skb_zerocopy_headlen(const struct sk_buff *from)
 
 	if (!from->head_frag ||
 	    skb_headlen(from) < L1_CACHE_BYTES ||
-	    skb_shinfo(from)->nr_frags >= MAX_SKB_FRAGS) {
+	    skb_shinfo(from)->nr_frags >= MAX_SKB_FRAGS)
 		hlen = skb_headlen(from);
-		if (!hlen)
-			hlen = from->len;
-	}
 
 	if (skb_has_frag_list(from))
 		hlen = from->len;
@@ -5050,7 +5051,7 @@ static int pskb_carve_frag_list(struct sk_buff *skb,
 	/* Free pulled out fragments. */
 	while ((list = shinfo->frag_list) != insp) {
 		shinfo->frag_list = list->next;
-		consume_skb(list);
+		kfree_skb(list);
 	}
 	/* And insert new clone at head. */
 	if (clone) {
@@ -5312,17 +5313,12 @@ static void skb_class_list_cb_socket(struct sk_buff *skb, struct _skb_id_countli
 {
 	struct kmem_cache *s;
 	struct page *page;
-	void *sk = READ_ONCE(skb->sk);
 
-	if (sk == 0) {
+	if (skb->sk == 0) {
 		count_skb_id(0, countlist);
 		return;
 	}
-	if (!virt_addr_valid(sk)) {
-		count_skb_id(-EINVAL, countlist);
-		return;
-	}
-	page = virt_to_head_page(sk);
+	page = virt_to_head_page(skb->sk);
 	if (virt_addr_valid(page) && PageSlab(page)) {
 		s = page->slab_cache;
 

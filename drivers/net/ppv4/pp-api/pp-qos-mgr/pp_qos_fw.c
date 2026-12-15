@@ -19,10 +19,12 @@
 #include "pp_regs.h"
 #include "elf_parser.h"
 
-#define FW_DCCM_START (0xF0000000)
-#define FW_CMD_BUFFER_DCCM_START (0xF0004000)
+#define FW_DCCM_START 0xF0000000
+#define FW_CMD_BUFFER_DCCM_START 0xF0004000
 #define MAX_FW_CMD_SIZE (sizeof(union uc_qos_cmd_s))
-#define ELF_MAX_SECTIONS (64)
+#define ELF_MAX_SECTIONS 64
+#define QOS_EWSP_DEFAULT_BYTE_THRESHOLD 8000
+#define QOS_EWSP_DEFAULT_TIMEOUT_US 128
 
 static bool qos_fw_log;
 
@@ -105,8 +107,13 @@ static void calc_elf_sections_sizes(struct elf_sec secs[], u16 num_secs,
 	u16 ind;
 
 	for (ind = 0; ind < num_secs; ind++) {
+		/* the addr field isn't in sequence after the previous one,
+		 * and we must keep all sections in same address(offset)
+		 * as defined by the elf file, so the total size is where
+		 * the last section that should be copied ends.
+		 */
 		if (secs[ind].need_copy)
-			*total_sz += secs[ind].size;
+			*total_sz = secs[ind].addr + secs[ind].size;
 
 		if (!strncmp(secs[ind].name, ".data", 5))
 			*data_sz = secs[ind].size;
@@ -242,7 +249,7 @@ s32 do_load_firmware(struct pp_qos_dev *qdev,
 			     ALIGN(stack_sz, align);
 	}
 
-	virt_txt = pp_dma_alloc(alloc_size, GFP_KERNEL, &phys_txt);
+	virt_txt = pp_dma_alloc(alloc_size, GFP_KERNEL, &phys_txt, true);
 	if (!virt_txt) {
 		pr_err("Could not allocate %u bytes for fw\n", alloc_size);
 		kfree(secs);
@@ -309,7 +316,8 @@ s32 do_load_firmware(struct pp_qos_dev *qdev,
 		     qdev->fwver.major, qdev->fwver.minor,
 		     qdev->fwver.build, __fw_soc_rev_get());
 
-	if (memcmp(&host_fwver, &qdev->fwver, sizeof(host_fwver))) {
+	if ((host_fwver.major != qdev->fwver.major) ||
+	    (host_fwver.minor != qdev->fwver.minor)) {
 		QOS_LOG_ERR("Ver mismatch: FW [%u.%u.%u]. Host [%u.%u.%u]\n",
 			    qdev->fwver.major, qdev->fwver.minor,
 			    qdev->fwver.build, host_fwver.major,
@@ -348,12 +356,7 @@ bool is_uc_awake(unsigned long wake_addr)
 #ifndef PP_QOS_DISABLE_CMDQ
 #define CMD_INT_RESPONSE_SZ 4
 
-/* Post process returning data to an external buffer */
-#define CMD_FLAGS_POST_PROCESS_EXT BIT(0)
-
-/* Post process returning data to a DCCM buffer */
-#define CMD_FLAGS_POST_PROCESS_INT BIT(1)
-
+/* @brief driver internal command id - for debug */
 enum cmd_type {
 	CMD_TYPE_INIT_LOGGER,
 	CMD_TYPE_INIT_QOS,
@@ -389,6 +392,10 @@ enum cmd_type {
 	CMD_TYPE_UPDATE_PORT_TREE,
 	CMD_TYPE_SUSPEND_PORT_TREE,
 	CMD_TYPE_GET_QUANTA,
+	CMD_TYPE_SET_WSP_HELPER,
+	CMD_TYPE_GET_WSP_HELPER_STATS,
+	CMD_TYPE_SET_MOD_LOG_BMAP,
+	CMD_TYPE_GET_MOD_LOG_BMAP,
 	CMD_TYPE_INTERNAL,
 	CMD_TYPE_LAST
 };
@@ -408,6 +415,7 @@ static const char *const cmd_str[] = {
 	[CMD_TYPE_SET_QUEUE] = "CMD_TYPE_SET_QUEUE",
 	[CMD_TYPE_REM_QUEUE] = "CMD_TYPE_REM_QUEUE",
 	[CMD_TYPE_GET_QUEUE_STATS] = "CMD_TYPE_GET_QUEUE_STATS",
+	[CMD_TYPE_GET_QM_STATS] = "CMD_TYPE_GET_QM_STATS",
 	[CMD_TYPE_SET_AQM_SF] = "CMD_TYPE_SET_AQM_SF",
 	[CMD_TYPE_CLK_UPDATE] = "CMD_TYPE_CLK_UPDATE",
 	[CMD_TYPE_NODES_REFRESH] = "CMD_TYPE_NODES_REFRESH",
@@ -425,7 +433,12 @@ static const char *const cmd_str[] = {
 	[CMD_TYPE_FLUSH_QUEUE] = "CMD_TYPE_FLUSH_QUEUE",
 	[CMD_TYPE_GET_SYSTEM_INFO] = "CMD_TYPE_GET_SYSTEM_INFO",
 	[CMD_TYPE_UPDATE_PORT_TREE] = "CMD_TYPE_UPDATE_PORT_TREE",
+	[CMD_TYPE_SUSPEND_PORT_TREE] = "CMD_TYPE_SUSPEND_PORT_TREE",
 	[CMD_TYPE_GET_QUANTA] = "CMD_TYPE_GET_QUANTA",
+	[CMD_TYPE_SET_WSP_HELPER] = "CMD_TYPE_SET_WSP_HELPER",
+	[CMD_TYPE_GET_WSP_HELPER_STATS] = "CMD_TYPE_GET_WSP_HELPER_STATS",
+	[CMD_TYPE_SET_MOD_LOG_BMAP] = "CMD_TYPE_SET_MOD_LOG_BMAP",
+	[CMD_TYPE_GET_MOD_LOG_BMAP] = "CMD_TYPE_GET_MOD_LOG_BMAP",
 	[CMD_TYPE_INTERNAL] = "CMD_TYPE_INTERNAL"
 };
 
@@ -433,14 +446,16 @@ static const char *const cmd_str[] = {
 /*                         Driver commands structures	                      */
 /******************************************************************************/
 struct cmd {
-	u32 id;
+	u32 id; /* command sequence id - for debug */
+#define CMD_FLAGS_POST_PROCESS_EXT BIT(0) /* Post process data from ext buff */
+#define CMD_FLAGS_POST_PROCESS_INT BIT(1) /* Post process data from int buff */
 	u32 flags;
-	enum cmd_type type;
-	size_t len;
-	void *response;
-	u32 int_response_offset;
-	u32 response_sz;
-	unsigned long pos;
+	enum cmd_type type; /* command type - for debug */
+	size_t len; /* Command length */
+	void *response; /* response address */
+	u32 int_response_offset; /* response offset in command */
+	u32 response_sz; /* num bytes of response */
+	unsigned long pos; /* Command offset in FW buffer */
 } __attribute__((packed));
 
 struct cmd_internal {
@@ -622,6 +637,21 @@ struct cmd_get_quanta {
 	struct fw_cmd_get_quanta fw;
 } __attribute__((packed));
 
+struct cmd_mod_log_bmap {
+	struct cmd base;
+	struct fw_cmd_mod_log_bmap fw;
+} __attribute__((packed));
+
+struct cmd_set_wsp_helper {
+	struct cmd base;
+	struct fw_cmd_wsp_helper fw;
+} __attribute__((packed));
+
+struct cmd_get_wsp_helper_stats {
+	struct cmd base;
+	struct fw_cmd_wsp_helper_stats fw;
+} __attribute__((packed));
+
 union driver_cmd {
 	struct cmd cmd;
 	struct stub_cmd stub;
@@ -656,6 +686,10 @@ union driver_cmd {
 	struct cmd_get_system_info sys_info;
 	struct cmd_update_port_tree update_port_tree;
 	struct cmd_suspend_port_tree suspend_port_tree;
+	struct cmd_get_quanta get_quanta;
+	struct cmd_mod_log_bmap mod_log_bmap;
+	struct cmd_set_wsp_helper set_wsp_helper;
+	struct cmd_get_wsp_helper_stats get_wsp_helper_stats;
 	struct cmd_internal internal;
 } __attribute__((packed));
 
@@ -668,6 +702,7 @@ struct fw_set_common {
 	s32 suspend;
 	u32 bw_limit;
 	u32 shared_bw_group;
+	u32 max_burst;
 	u32 port_phy; /* Relevant only for queue */
 };
 
@@ -758,6 +793,12 @@ static void set_common(struct pp_qos_dev *qdev,
 		QOS_BITS_SET(valid, TSCD_NODE_CONF_SHARED_BWL_GROUP);
 		common->shared_bw_group = conf->shared_bw_group;
 	}
+
+	if (QOS_BITS_IS_SET(modified, QOS_MODIFIED_MAX_BURST)) {
+		QOS_BITS_SET(valid, TSCD_NODE_CONF_MAX_BURST);
+		common->max_burst = conf->max_burst;
+	}
+
 	common->valid = valid;
 }
 
@@ -991,6 +1032,7 @@ early_param("qosFwLog", qos_fw_log_en);
 
 s32 qos_fw_start(struct pp_qos_dev *qdev)
 {
+	struct wsp_helper_cfg *ewsp_cfg;
 	s32 ret;
 
 	if (qos_fw_log) {
@@ -1002,6 +1044,15 @@ s32 qos_fw_start(struct pp_qos_dev *qdev)
 	}
 
 	create_init_qos_cmd(qdev);
+
+	ewsp_cfg = &qdev->ewsp_cfg;
+	ewsp_cfg->enable = qdev->init_params.enhanced_wsp;
+	ewsp_cfg->timeout_microseconds = QOS_EWSP_DEFAULT_TIMEOUT_US;
+	ewsp_cfg->byte_threshold = QOS_EWSP_DEFAULT_BYTE_THRESHOLD;
+	create_set_wsp_helper_cmd(qdev, ewsp_cfg->enable,
+				  ewsp_cfg->timeout_microseconds,
+				  ewsp_cfg->byte_threshold);
+
 	update_cmd_id(&qdev->drvcmds);
 	ret = transmit_cmds(qdev);
 	if (unlikely(ret))
@@ -1113,7 +1164,11 @@ void create_init_qos_cmd(struct pp_qos_dev *qdev)
 	cmd_init(qdev, &cmd.base, CMD_TYPE_INIT_QOS,
 		 sizeof(cmd), 0, NULL, 0, 0);
 	cmd.fw.base.type = UC_QOS_CMD_INIT_QOS;
-	cmd.fw.qm_ddr_start = qdev->hwconf.qm_ddr_phys;
+
+	if (IS_ENABLED(CONFIG_PPV4_LGM))
+		cmd.fw.qm_ddr_start = qdev->hwconf.qm_ddr_phys >> 4;
+	else
+		cmd.fw.qm_ddr_start = qdev->hwconf.qm_ddr_phys;
 	cmd.fw.qm_num_pages = qdev->hwconf.qm_num_pages;
 	cmd.fw.wred_total_avail_resources =
 		qdev->init_params.wred_total_avail_resources;
@@ -1126,6 +1181,12 @@ void create_init_qos_cmd(struct pp_qos_dev *qdev)
 	cmd.fw.soc_rev = __fw_soc_rev_get();
 	cmd.fw.bwl_ddr_base = qdev->hwconf.bwl_ddr_phys;
 	cmd.fw.sbwl_ddr_base = qdev->hwconf.sbwl_ddr_phys;
+	cmd.fw.wsp_queues_ddr_base = qdev->hwconf.wsp_queues_ddr_phys;
+#ifdef CONFIG_PPV4_HW_MOD_REGS_LOGS
+	cmd.fw.mod_reg_log_en = CONFIG_PPV4_HW_MOD_REGS_LOGS_EN & UC_MOD_ALL;
+#else
+	cmd.fw.mod_reg_log_en = 0;
+#endif
 	QOS_LOG_DEBUG("cmd %u: CMD_TYPE_INIT_QOS\n", qdev->drvcmds.cmd_id);
 	cmd_queue_put(qdev->drvcmds.cmdq, (u8 *)&cmd, sizeof(cmd));
 }
@@ -1163,6 +1224,7 @@ void create_move_cmd(struct pp_qos_dev *qdev, u16 dst, u16 src, u16 dst_port)
 		queue_cmd.fw.dst = dst;
 		queue_cmd.fw.dst_port = dst_port;
 		queue_cmd.fw.rlm = node->data.queue.rlm;
+		queue_cmd.fw.is_alias = node->data.queue.is_alias;
 		fill_preds(qdev->nodes, dst, queue_cmd.fw.preds,
 			   QOS_MAX_PREDECESSORS);
 		cmd_queue_put(qdev->drvcmds.cmdq,
@@ -1283,6 +1345,7 @@ static void create_add_port_cmd(struct pp_qos_dev *qdev,
 	cmd.fw.params.best_effort = conf->port_parent_prop.best_effort_enable;
 	cmd.fw.params.first_wrr_node = 0;
 	cmd.fw.params.shared_bwl_entry = conf->common_prop.shared_bw_group;
+	cmd.fw.params.max_burst = conf->common_prop.max_burst;
 	cmd.fw.disable_byte_credit = conf->packet_credit_enable;
 	cmd.fw.ring_params.txmgr_ring_sz = conf->ring_size;
 	cmd.fw.ring_params.txmgr_ring_addr_h =
@@ -1325,6 +1388,7 @@ static void _create_set_port_cmd(struct pp_qos_dev *qdev,
 	if (common->valid) {
 		cmd.fw.params.shared_bwl_entry = common->shared_bw_group;
 		cmd.fw.params.bw_limit = common->bw_limit;
+		cmd.fw.params.max_burst = common->max_burst;
 	}
 
 	if (parent->valid)
@@ -1424,6 +1488,7 @@ static void create_add_sched_cmd(struct pp_qos_dev *qdev,
 	cmd.fw.best_effort = conf->sched_parent_prop.best_effort_enable;
 	cmd.fw.first_wrr_node = 0;
 	cmd.fw.shared_bwl_entry = conf->common_prop.shared_bw_group;
+	cmd.fw.max_burst = conf->common_prop.max_burst;
 	fill_preds(qdev->nodes, phy, cmd.fw.preds, QOS_MAX_PREDECESSORS);
 
 	QOS_LOG_DEBUG("cmd %u: CMD_TYPE_ADD_SCHED %u\n",
@@ -1462,6 +1527,7 @@ static void _create_set_sched_cmd(struct pp_qos_dev *qdev,
 	if (common->valid) {
 		cmd.fw.bw_limit = common->bw_limit;
 		cmd.fw.shared_bwl_entry = common->shared_bw_group;
+		cmd.fw.max_burst = common->max_burst;
 	}
 
 	if (child->valid) {
@@ -1556,6 +1622,7 @@ static void create_add_queue_cmd(struct pp_qos_dev *qdev,
 	cmd.fw.rlm = rlm;
 	cmd.fw.bw_limit = conf->common_prop.bandwidth_limit;
 	cmd.fw.shared_bwl_entry = conf->common_prop.shared_bw_group;
+	cmd.fw.max_burst = conf->common_prop.max_burst;
 
 	if (!is_orphaned) {
 		fill_preds(qdev->nodes, phy, cmd.fw.preds,
@@ -1650,6 +1717,7 @@ static void _create_set_queue_cmd(struct pp_qos_dev *qdev, u32 phy,
 	if (common->valid) {
 		cmd.fw.bw_limit = common->bw_limit;
 		cmd.fw.shared_bwl_entry = common->shared_bw_group;
+		cmd.fw.max_burst = common->max_burst;
 	}
 
 	if (child->valid) {
@@ -1835,6 +1903,8 @@ static void create_update_port_tree_cmd(struct pp_qos_dev *qdev, u32 phy)
 	pp_cache_writeback(qdev->hwconf.rlms_container,
 			   QOS_MAX_NUM_QUEUES * sizeof(u16));
 
+	update_wsp_info(qdev);
+
 	/* Update BWL buffer before tree update */
 	update_bwl_buffer(qdev, phy);
 
@@ -1859,6 +1929,52 @@ static void create_suspend_port_tree_cmd(struct pp_qos_dev *qdev, u32 phy)
 
 	QOS_LOG_DEBUG("cmd %u: UC_QOS_CMD_SUSPEND_PORT_TREE %u\n",
 		      qdev->drvcmds.cmd_id, phy);
+
+	cmd_queue_put(qdev->drvcmds.cmdq, &cmd, sizeof(cmd));
+}
+
+void create_set_wsp_helper_cmd(struct pp_qos_dev *qdev, bool enable,
+			       u32 us_timeout, u32 byte_threshold)
+{
+	struct cmd_set_wsp_helper cmd;
+
+	if (PP_QOS_DEVICE_IS_ASSERT(qdev))
+		return;
+
+	memset(&cmd, 0, sizeof(cmd));
+	cmd_init(qdev, &cmd.base, CMD_TYPE_SET_WSP_HELPER,
+		 sizeof(cmd), 0, NULL, 0, 0);
+	cmd.fw.base.type = UC_QOS_CMD_WSP_HELPER_SET;
+	cmd.fw.db_address = FW_DCCM_START + PPV4_QOS_UC_WSP_DB_OFFSET;
+	cmd.fw.enable = enable;
+	cmd.fw.timeout_microseconds = us_timeout;
+	cmd.fw.byte_threshold = byte_threshold;
+
+	QOS_LOG_DEBUG("cmd %u: UC_QOS_CMD_WSP_HELPER_SET\n",
+		      qdev->drvcmds.cmd_id);
+
+	cmd_queue_put(qdev->drvcmds.cmdq, &cmd, sizeof(cmd));
+	update_wsp_info(qdev);
+}
+
+void create_get_wsp_helper_stats_cmd(struct pp_qos_dev *qdev, u32 addr,
+				     bool reset, struct wsp_stats_t *stats)
+{
+	struct cmd_get_wsp_helper_stats cmd;
+
+	if (PP_QOS_DEVICE_IS_ASSERT(qdev))
+		return;
+
+	memset(&cmd, 0, sizeof(cmd));
+	cmd_init(qdev, &cmd.base, CMD_TYPE_GET_WSP_HELPER_STATS, sizeof(cmd),
+		 CMD_FLAGS_POST_PROCESS_EXT, (void *)stats, 0,
+		 sizeof(struct wsp_stats_t));
+	cmd.fw.base.type = UC_QOS_CMD_WSP_HELPER_STATS_GET;
+	cmd.fw.reset = reset;
+	cmd.fw.addr = addr;
+
+	QOS_LOG_DEBUG("cmd %u: UC_QOS_CMD_WSP_HELPER_STATS_GET\n",
+		      qdev->drvcmds.cmd_id);
 
 	cmd_queue_put(qdev->drvcmds.cmdq, &cmd, sizeof(cmd));
 }
@@ -2069,8 +2185,8 @@ void create_aqm_sf_set_cmd(struct pp_qos_dev *qdev, u8 sf_id, u8 enable,
 	cmd.fw.peak_rate = sf_cfg->peak_rate;
 	cmd.fw.msr = sf_cfg->msr;
 	cmd.fw.buffer_size = sf_cfg->buffer_size;
-	cmd.fw.msrtokens_addr_offset = PPV4_QOS_AQM_BUF_OFFSET +
-				       (sizeof(u32) * sf_id);
+	cmd.fw.msrtokens_addr_offset =
+		FW_DCCM_START + PPV4_QOS_AQM_BUF_OFFSET + (sizeof(u32) * sf_id);
 	cmd.fw.num_rlms = sf_cfg->num_queues;
 
 	for (queue_idx = 0; queue_idx < sf_cfg->num_queues; queue_idx++)
@@ -2279,7 +2395,45 @@ void create_get_quanta_cmd(struct pp_qos_dev *qdev, u32 *quanta)
 	cmd_queue_put(qdev->drvcmds.cmdq, &cmd, sizeof(cmd));
 }
 
-void create_add_shared_group_cmd(struct pp_qos_dev *qdev, u32 id, u32 limit)
+void create_mod_log_bmap_set_cmd(struct pp_qos_dev *qdev, u32 bmap)
+{
+	struct cmd_mod_log_bmap cmd;
+
+	if (PP_QOS_DEVICE_IS_ASSERT(qdev))
+		return;
+
+	memset(&cmd, 0, sizeof(cmd));
+	cmd_init(qdev, &cmd.base, CMD_TYPE_SET_MOD_LOG_BMAP,
+		 sizeof(cmd), 0, NULL, 0, 0);
+	cmd.fw.base.type = UC_QOS_CMD_MOD_REG_BMAP_SET;
+	cmd.fw.bmap = bmap;
+	QOS_LOG_DEBUG("cmd %u: UC_QOS_CMD_MOD_REG_BMAP_SET\n",
+		      qdev->drvcmds.cmd_id);
+
+	cmd_queue_put(qdev->drvcmds.cmdq, &cmd, sizeof(cmd));
+}
+
+void create_mod_log_bmap_get_cmd(struct pp_qos_dev *qdev, u32 *bmap)
+{
+	struct cmd_mod_log_bmap cmd;
+
+	if (PP_QOS_DEVICE_IS_ASSERT(qdev))
+		return;
+
+	memset(&cmd, 0, sizeof(cmd));
+	cmd_init(qdev, &cmd.base, CMD_TYPE_GET_MOD_LOG_BMAP, sizeof(cmd),
+		 CMD_FLAGS_POST_PROCESS_INT, bmap,
+		 offsetof(struct fw_cmd_mod_log_bmap, bmap),
+		 sizeof(*bmap));
+	cmd.fw.base.type = UC_QOS_CMD_MOD_REG_BMAP_GET;
+
+	QOS_LOG_DEBUG("cmd %u: CMD_TYPE_GET_MOD_LOG_BMAP\n",
+		      qdev->drvcmds.cmd_id);
+	cmd_queue_put(qdev->drvcmds.cmdq, &cmd, sizeof(cmd));
+}
+
+void create_add_shared_group_cmd(struct pp_qos_dev *qdev, u32 id,
+				 u32 max_burst)
 {
 	struct cmd_add_shared_group cmd;
 
@@ -2291,7 +2445,7 @@ void create_add_shared_group_cmd(struct pp_qos_dev *qdev, u32 id, u32 limit)
 		 sizeof(cmd), 0, NULL, 0, 0);
 	cmd.fw.base.type = UC_QOS_CMD_ADD_SHARED_BW_LIMIT_GROUP;
 	cmd.fw.id = id;
-	cmd.fw.bw_limit = limit;
+	cmd.fw.max_burst = max_burst;
 
 	QOS_LOG_DEBUG("cmd %u: CMD_TYPE_ADD_SHARED_GROUP %u\n",
 		      qdev->drvcmds.cmd_id, id);
@@ -2299,7 +2453,8 @@ void create_add_shared_group_cmd(struct pp_qos_dev *qdev, u32 id, u32 limit)
 	cmd_queue_put(qdev->drvcmds.cmdq, &cmd, sizeof(cmd));
 }
 
-void create_set_shared_group_cmd(struct pp_qos_dev *qdev, u32 id, u32 limit)
+void create_set_shared_group_cmd(struct pp_qos_dev *qdev, u32 id,
+				 u32 max_burst)
 {
 	struct cmd_add_shared_group cmd;
 
@@ -2311,7 +2466,7 @@ void create_set_shared_group_cmd(struct pp_qos_dev *qdev, u32 id, u32 limit)
 		 sizeof(cmd), 0, NULL, 0, 0);
 	cmd.fw.base.type = UC_QOS_CMD_SET_SHARED_BW_LIMIT_GROUP;
 	cmd.fw.id = id;
-	cmd.fw.bw_limit = limit;
+	cmd.fw.max_burst = max_burst;
 
 	QOS_LOG_DEBUG("cmd %u: CMD_TYPE_SET_SHARED_GROUP %u\n",
 		      qdev->drvcmds.cmd_id, id);
@@ -2751,6 +2906,10 @@ static void post_process_internal(struct pp_qos_dev *qdev,
 		*(u32 *)dcmd->cmd.response = response;
 		break;
 
+	case CMD_TYPE_GET_MOD_LOG_BMAP:
+		*(u32 *)dcmd->cmd.response = response;
+		break;
+
 	default:
 		QOS_ASSERT(0, "Unexpected cmd %d for post process\n", type);
 		return;
@@ -2771,10 +2930,10 @@ static s32 post_process_external(struct pp_qos_dev *qdev,
 	struct pp_qos_port_stat *pstat;
 	struct system_stats_s *sys_stats, *sys_stats_ptr;
 	struct qm_info *qminfo, *qminfo_ptr;
+	struct wsp_stats_t *wsp_stats_resp, *wsp_stats_ptr;
 	u32 stats_poll = 0;
 	u32 fw_signal = FW_OK_CODE;
 	volatile u32 *fw_signal_addr;
-	void *qinfo_entry;
 	void *response = NULL;
 	s32 ret = 0;
 
@@ -2815,7 +2974,6 @@ static s32 post_process_external(struct pp_qos_dev *qdev,
 		qminfo = (struct qm_info *)response;
 		qminfo_ptr = ((struct qm_info *)qdev->hwconf.fw_stats_ddr_virt);
 		qminfo->num_queues = qminfo_ptr->num_queues;
-		qinfo_entry = qdev->hwconf.fw_stats_ddr_virt + 4;
 
 		if (qminfo->num_queues > NUM_Q_ON_QUERY) {
 			QOS_LOG_ERR("QM stats: Num queues %d exceeds max %u\n",
@@ -2825,7 +2983,7 @@ static s32 post_process_external(struct pp_qos_dev *qdev,
 		}
 
 		memcpy((void *)qminfo->qstat, (void *)qminfo_ptr->qstat,
-		       sizeof(qstat[0]) * qminfo->num_queues);
+		       sizeof(qminfo->qstat[0]) * qminfo->num_queues);
 		break;
 
 	case CMD_TYPE_GET_CODEL_STATS:
@@ -2914,12 +3072,44 @@ static s32 post_process_external(struct pp_qos_dev *qdev,
 		sys_stats->wred_last_pop_info_pkt_size =
 			sys_stats_ptr->wred_last_pop_info_pkt_size;
 #endif
+		sys_stats->txmgr_bp_status_ports_0_31 =
+			sys_stats_ptr->txmgr_bp_status_ports_0_31;
+
+		sys_stats->txmgr_bp_status_ports_32_63 =
+			sys_stats_ptr->txmgr_bp_status_ports_32_63;
+
+		sys_stats->txmgr_bp_status_ports_64_95 =
+			sys_stats_ptr->txmgr_bp_status_ports_64_95;
+
+		sys_stats->txmgr_bp_status_ports_96_127 =
+			sys_stats_ptr->txmgr_bp_status_ports_96_127;
+
+#if IS_ENABLED(CONFIG_PPV4_LGM)
+		sys_stats->txmgr_bp_status_ports_128_159 =
+			sys_stats_ptr->txmgr_bp_status_ports_128_159;
+
+		sys_stats->txmgr_bp_status_ports_160_191 =
+			sys_stats_ptr->txmgr_bp_status_ports_160_191;
+
+		sys_stats->txmgr_bp_status_ports_192_223 =
+			sys_stats_ptr->txmgr_bp_status_ports_192_223;
+
+		sys_stats->txmgr_bp_status_ports_224_255 =
+			sys_stats_ptr->txmgr_bp_status_ports_224_255;
+#endif
 		break;
 
 	case CMD_TYPE_GET_NODE_INFO:
-		ret = post_process_get_node_info(qdev,
-						 &dcmd->node_info,
+		ret = post_process_get_node_info(qdev, &dcmd->node_info,
 						 response);
+		break;
+
+	case CMD_TYPE_GET_WSP_HELPER_STATS:
+		wsp_stats_resp = (struct wsp_stats_t *)response;
+		wsp_stats_ptr =
+			(struct wsp_stats_t *)qdev->hwconf.fw_stats_ddr_virt;
+		memcpy(wsp_stats_resp, wsp_stats_ptr,
+		       sizeof(struct wsp_stats_t));
 		break;
 
 	default:
@@ -3051,6 +3241,7 @@ void print_fw_log(struct pp_qos_dev *qdev)
 {
 	char msg[PPV4_QOS_LOGGER_MSG_SIZE];
 	u32 num_messages;
+	u32 max_messages;
 	u32 msg_idx;
 	u32 msg_read_count;
 	u32 *msg_word;
@@ -3060,17 +3251,30 @@ void print_fw_log(struct pp_qos_dev *qdev)
 
 	pp_cache_invalidate(qdev->hwconf.fw_logger_ddr_virt,
 			    qdev->hwconf.fw_logger_sz);
+	max_messages =
+		(qdev->hwconf.fw_logger_sz - PPV4_QOS_LOGGER_HEADROOM_SIZE) /
+		PPV4_QOS_LOGGER_MSG_SIZE;
 	addr = (unsigned long)(qdev->hwconf.fw_logger_ddr_virt);
 	num_messages = *(u32 *)(addr + PPV4_QOS_LOGGER_WRITE_IDX_OFFSET);
 	msg_read_count = *(u32 *)(addr + PPV4_QOS_LOGGER_READ_IDX_OFFSET);
 
+	/* check if wraparound occur */
+	if ((num_messages - msg_read_count) > max_messages)
+		msg_read_count = num_messages - max_messages;
+
 	cur = (unsigned long)(qdev->hwconf.fw_logger_ddr_virt) +
 	      PPV4_QOS_LOGGER_RING_OFFSET;
 
-	pr_info("addr is %#lx num of messages is %u, read count is %u\n",
-		cur, num_messages, msg_read_count);
+	pr_info("FW Total messages Printed : %u\n", num_messages);
+	pr_info("Host total messages read  : %u\n", msg_read_count);
+	pr_info("Messages to print         : %u\n",
+		num_messages - msg_read_count);
+	pr_info("Log buffer size           : %u\n", max_messages);
+	pr_info("Buffer base               : %#lx\n", cur);
+	pr_info("==============================================\n");
 
-	for (msg_idx = msg_read_count; msg_idx < num_messages; ++msg_idx) {
+	for (; msg_read_count < num_messages; ++msg_read_count) {
+		msg_idx = msg_read_count % max_messages;
 		for (msg_word_idx = 0; msg_word_idx < 32; ++msg_word_idx) {
 			msg_word = (u32 *)(msg) + msg_word_idx;
 			msg_addr = cur +
@@ -3085,7 +3289,7 @@ void print_fw_log(struct pp_qos_dev *qdev)
 	}
 
 	/* When done write the correct read count */
-	*(u32 *)(addr + PPV4_QOS_LOGGER_READ_IDX_OFFSET) = num_messages;
+	*(u32 *)(addr + PPV4_QOS_LOGGER_READ_IDX_OFFSET) = msg_read_count;
 	pp_cache_writeback((void *)addr + PPV4_QOS_LOGGER_READ_IDX_OFFSET, 4);
 }
 

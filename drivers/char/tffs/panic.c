@@ -281,7 +281,7 @@ static int tffs_simple_readwrite(int tffs_id, enum tffs3_handle_mode mode, void 
 	if (ret == 0)
 		ret = ret2;
 
-	if (ret && ret != -ENOENT)
+	if (ret)
 		pr_err("[TFFS] Error %s id=%d: %d\n",
 		       mode == tffs3_mode_read ? "reading" : "writing", tffs_id, ret);
 	return ret;

@@ -248,6 +248,25 @@ extern unsigned long ltq_ar10_cpu_hz(void);
 extern unsigned long ltq_ar10_fpi_hz(void);
 extern unsigned long ltq_ar10_pp32_hz(void);
 
+extern unsigned long ltq_grx500_cpu_hz(void);
+extern unsigned long ltq_grx500_fpi_hz(void);
+extern unsigned long ltq_grx500_pp32_hz(void);
+
+extern unsigned long ltq_grx500_cpu_hz(void);
+extern int ltq_grx500_set_cpu_hz(unsigned long cpu_freq);
+extern unsigned long ltq_grx500_cpu_vol(unsigned long *rate);
+
+extern unsigned long ltq_grx500_fpi_hz(void);
+extern int ltq_grx500_set_fpi_hz(unsigned long fpi_freq);
+
+extern unsigned long ltq_grx500_cbm_hz(void);
+extern int ltq_grx500_set_cbm_hz(unsigned long cbm_freq);
+
+extern unsigned long ltq_grx500_ngi_hz(void);
+extern int ltq_grx500_set_ngi_hz(unsigned long ngi_freq);
+
+extern unsigned long ltq_grx500_ddr_hz(void);
+
 extern unsigned long *ltq_get_avail_scaling_rates(int sel);
 extern unsigned long ltq_grx500_cpu_vol(unsigned long *rate);
 extern int ltq_grx500_get_speed_grade(void);

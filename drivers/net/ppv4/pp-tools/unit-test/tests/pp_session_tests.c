@@ -15,7 +15,7 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/random.h>
-#include <linux/learning_layer_api.h>
+#include <linux/pktprs.h>
 #include <linux/pp_api.h>
 #include "../pput.h"
 #include "uc_regs.h"
@@ -648,11 +648,17 @@ static void __smgr_test_cb(struct pp_cb_args *args)
 	}
 }
 
-static void __smgr_test_pkt_set(struct fv_pkt_info *pkt)
+static void __smgr_test_pkt_set(struct pktprs_hdr *h)
 {
-	pkt->fv_outer_bitmap |= FV_L2_BASE;
-	pkt->fv_outer_bitmap |= FV_L3_IPV4;
-	pkt->fv_outer_bitmap |= FV_L4_TCP;
+	h->buf_sz = 54;
+	set_bit(PKTPRS_PROTO_MAC, &h->proto_bmap[0]);
+	h->proto_info[PKTPRS_PROTO_MAC][0].off = 0;
+	set_bit(PKTPRS_PROTO_IPV4, &h->proto_bmap[0]);
+	h->proto_info[PKTPRS_PROTO_IPV4][0].off = 14;
+	set_bit(PKTPRS_PROTO_TCP, &h->proto_bmap[0]);
+	h->proto_info[PKTPRS_PROTO_TCP][0].off = 34;
+	set_bit(PKTPRS_PROTO_PAYLOAD, &h->proto_bmap[0]);
+	h->proto_info[PKTPRS_PROTO_PAYLOAD][0].off = 54;
 }
 
 static int __sess_create_test_sync(void)
@@ -679,28 +685,23 @@ static int __sess_create_test_sync(void)
 }
 
 static void __sess_args_default_set(struct pp_sess_create_args *args,
-				    struct fv_pkt_info *in_pkt,
-				    struct fv_pkt_info *eg_pkt,
-				    struct new_hdr *nhdr)
+				    struct pktprs_hdr *rx,
+				    struct pktprs_hdr *tx)
 {
 	u32 i;
 
 	memset(args, 0, sizeof(*args));
-	memset(in_pkt, 0, sizeof(*in_pkt));
-	memset(eg_pkt, 0, sizeof(*eg_pkt));
-	memset(nhdr, 0, sizeof(*nhdr));
+	memset(rx, 0, sizeof(*rx));
+	memset(tx, 0, sizeof(*tx));
 
-	__smgr_test_pkt_set(in_pkt);
-	__smgr_test_pkt_set(eg_pkt);
+	__smgr_test_pkt_set(rx);
+	__smgr_test_pkt_set(tx);
 
 	args->color = PP_COLOR_GREEN;
-	args->in_pkt = in_pkt;
-	args->eg_pkt = eg_pkt;
-	args->nhdr = nhdr;
+	args->rx = rx;
+	args->tx = tx;
 	args->dst_q = qos_queue;
 	args->dst_q_high = qos_queue;
-	args->ps_sz = 0;
-	args->ps_off = PP_INVALID_PS_OFF;
 	args->eg_port = pp_port;
 	args->in_port = pp_port;
 
@@ -718,12 +719,11 @@ static int pp_sess_create_test(void *unused)
 	u16 rand;
 	int ret;
 	struct pp_request req;
-	struct fv_pkt_info in_pkt; /* ingress packet */
-	struct fv_pkt_info eg_pkt; /* egress packet  */
-	struct new_hdr nhdr;
+	struct pktprs_hdr rx; /* ingress packet */
+	struct pktprs_hdr tx; /* egress packet  */
 
 	memset(&req, 0, sizeof(req));
-	__sess_args_default_set(&args, &in_pkt, &eg_pkt, &nhdr);
+	__sess_args_default_set(&args, &rx, &tx);
 	req.cb = __smgr_test_cb;
 
 	for (i = 0; i < ARRAY_SIZE(created_sessions); i++) {
@@ -734,8 +734,8 @@ static int pp_sess_create_test(void *unused)
 		get_random_bytes(&rand, sizeof(rand));
 		rand %= 2;
 
-		*(u32 *)(&in_pkt.fv.outer.l2.h_source[0]) += 1;
-		*(u32 *)(&eg_pkt.fv.outer.l2.h_source[0]) += 1;
+		pktprs_eth_hdr(&rx, 0)->h_source[0] += 1;
+		pktprs_eth_hdr(&tx, 0)->h_source[0] += 1;
 		args.hash.h1++;
 		args.hash.h2++;
 		args.hash.sig++;
@@ -1391,9 +1391,8 @@ static int pp_tdox_max_session_test(void *data)
 {
 	struct pp_sess_create_args args;
 	struct smgr_tdox_stats stats;
-	struct fv_pkt_info in_pkt; /* ingress packet */
-	struct fv_pkt_info eg_pkt; /* egress packet  */
-	struct new_hdr nhdr;
+	struct pktprs_hdr rx; /* ingress packet */
+	struct pktprs_hdr tx; /* egress packet  */
 	s32 ret;
 	u32 i;
 
@@ -1403,7 +1402,7 @@ static int pp_tdox_max_session_test(void *data)
 	uc_nf_set(PP_NF_TURBODOX, 0, 0, 0, 0);
 	smgr_tdox_late_init();
 
-	__sess_args_default_set(&args, &in_pkt, &eg_pkt, &nhdr);
+	__sess_args_default_set(&args, &rx, &tx);
 	args.flags = PP_SESS_FLAG_TDOX_MSK;
 
 	/** 1. Create Max tdox sessions
@@ -1442,16 +1441,15 @@ static int pp_tdox_candidate_test(void *data)
 {
 	struct pp_sess_create_args args;
 	struct smgr_tdox_stats stats;
-	struct fv_pkt_info in_pkt; /* ingress packet */
-	struct fv_pkt_info eg_pkt; /* egress packet  */
-	struct new_hdr nhdr;
+	struct pktprs_hdr rx; /* ingress packet */
+	struct pktprs_hdr tx; /* egress packet  */
 	s32 ret;
 	u32 i;
 
 	if (!smgr_tdox_enable_get())
 		return PP_UT_PASS;
 
-	__sess_args_default_set(&args, &in_pkt, &eg_pkt, &nhdr);
+	__sess_args_default_set(&args, &rx, &tx);
 	args.flags = PP_SESS_FLAG_TDOX_MSK;
 
 	/** 1. Create Additional Max tdox sessions
@@ -1567,16 +1565,15 @@ static int pp_tdox_session_remove_test(void *data)
 {
 	struct pp_sess_create_args args;
 	struct smgr_tdox_stats stats;
-	struct fv_pkt_info in_pkt; /* ingress packet */
-	struct fv_pkt_info eg_pkt; /* egress packet  */
-	struct new_hdr nhdr;
+	struct pktprs_hdr rx; /* ingress packet */
+	struct pktprs_hdr tx; /* egress packet  */
 	s32 ret;
 	u32 i;
 
 	if (!smgr_tdox_enable_get())
 		return PP_UT_PASS;
 
-	__sess_args_default_set(&args, &in_pkt, &eg_pkt, &nhdr);
+	__sess_args_default_set(&args, &rx, &tx);
 	args.flags = PP_SESS_FLAG_TDOX_MSK;
 
 	/** 1. Create Max tdox sessions

@@ -2222,6 +2222,10 @@ static int _pa_transmit(struct avm_pa_egress *egress, PKT *pkt)
             pkt->dev = egress->local.dev;
             pkt->skb_iif = egress->local.skb_iif;
             ctx->stats.fw_local++;
+            if (pkt->protocol == htons(ETH_P_IP))
+               skb_trim(pkt, ntohs(PA_IPTOTLEN(pkt->data)));
+            else if (pkt->protocol == htons(ETH_P_IPV6))
+               skb_trim(pkt, ntohs(PA_IP6_PAYLOADLEN(pkt->data)) + sizeof(struct ipv6hdr));
             (*pid->cfg.tx_func)(pid->cfg.tx_arg, pkt);
          }
          return NET_XMIT_SUCCESS;
@@ -2340,16 +2344,12 @@ static void pa_do_modify_non_l2(struct avm_pa_mod_rec *mod, PKT *pkt, int bridge
 
    /* We're now at the innermost l3 header, set offsets in the skb appropriately.
     * This is required for Linux' transmit paths and some drivers (but remember that
-    * this is not done for bridged sessions).
-    * Also remove any padding that might still be left from ingress L2. */
+    * this is not done for bridged sessions). */
    skb_reset_network_header(pkt);
-   if (mod->ipversion == 4) {
-      pskb_trim(pkt, ntohs(PA_IPTOTLEN(pkt->data)));
+   if (mod->ipversion == 4)
       skb_set_transport_header(pkt, mod->v4_mod.iphlen);
-   } else if (mod->ipversion == 6) {
-      pskb_trim(pkt, ntohs(PA_IP6_PAYLOADLEN(pkt->data)) + sizeof(struct ipv6hdr));
+   else if (mod->ipversion == 6)
       skb_set_transport_header(pkt, sizeof(struct ipv6hdr));
-   }
 
    if (mod->modflags)
       pa_do_modify_l3(mod, pkt);
@@ -4685,30 +4685,21 @@ void avm_pa_tx_channel_accelerated_packet(avm_pid_handle pid_handle,
 
    session = pa_session_get(session_handle);
    if (session && session->on_list == AVM_PA_LIST_ACTIVE) {
-      if (   avm_pa_first_egress(session)->type == avm_pa_egresstype_xfrm
-          && avm_pa_first_egress(session)->xfrm.x->km.state != XFRM_STATE_VALID) {
-         pa_session_flush(session, "xfrm state invalid");
-         goto drop;
-      }
       /* Set some important skb fields, as pa_do_modify_non_l2() would have done */
       skb_vlan_tag_clear(skb);
       skb_reset_mac_header(skb);
       if (session->bsession == 0) {
          skb_pull(skb, ETH_HLEN);
          skb_reset_network_header(skb);
-         if (session->mod.outer_ipversion == 4) {
-            pskb_trim(skb, ntohs(PA_IPTOTLEN(skb->data)));
+         if (session->mod.ipversion == 4)
             skb_set_transport_header(skb, session->mod.v4_mod.iphlen);
-         } else if (session->mod.outer_ipversion == 6) {
-            pskb_trim(skb, ntohs(PA_IP6_PAYLOADLEN(skb->data)) + sizeof(struct ipv6hdr));
+         else if (session->mod.ipversion == 6)
             skb_set_transport_header(skb, sizeof(struct ipv6hdr));
-         }
       }
       AVM_PKT_INFO(skb)->seen = 1;
       AVM_PKT_INFO(skb)->already_modified = 1;
       pa_forward(session, skb);
    } else {
-drop:
       ctx->stats.tx_channel_dropped++;
       PKT_FREE(skb);
    }
@@ -6538,14 +6529,11 @@ int avm_pa_dev_unregister_sync(struct avm_pa_dev_info *devinfo)
               pid->cfg.name,
               kref_read(&pid->ref),
               &done, pid->release_completion /* should be NULL */);
-      for (i = 1; i < CONFIG_AVM_PA_MAX_SESSION; i++) {
+      for (i = 0; i < CONFIG_AVM_PA_MAX_SESSION; i++) {
          struct avm_pa_session *s = PA_SESSION(&pa_data, i);
-         void *hw = avm_pa_get_hw_session(s);
-         /* hw != NULL is the most probable reason for session removal to hang */
-         if (s->on_list != AVM_PA_LIST_FREE && hw) {
+         if (s->on_list != AVM_PA_LIST_FREE) {
             pa_show_session(s, pa_printk, KERN_CRIT);
-            pr_crit("hw_session     : %p\n\n", hw);
-            break; /* print at most one session to not overflow printk buffer */
+            pr_crit("hw_session     : %p\n\n", avm_pa_get_hw_session(s));
          }
       }
       pr_crit("last tick     : %ld\n", (long)(jiffies - last_tick));
@@ -7460,25 +7448,6 @@ void avm_pa_telefon_state(int state)
    pr_info("avm_pa: avm_pa_telefon_state\n");
 }
 EXPORT_SYMBOL(avm_pa_telefon_state);
-
-bool avm_pa_rtp_running(void)
-{
-   struct avm_pa_global *ctx = &pa_glob;
-   struct avm_pa_session *session;
-   struct avm_pa_session_list *list = &ctx->sess_list[AVM_PA_LIST_ACTIVE];
-
-   /* called from process context */
-   rcu_read_lock_bh();
-   list_for_each_entry_rcu(session, &list->sessions, session_list) {
-      if (avm_pa_first_egress(session)->type == avm_pa_egresstype_rtp) {
-         rcu_read_unlock_bh();
-         return true;
-      }
-   }
-   rcu_read_unlock_bh();
-   return false;
-}
-EXPORT_SYMBOL(avm_pa_rtp_running);
 
 /* ------------------------------------------------------------------------ */
 /* ------- packet rate estimater ------------------------------------------ */

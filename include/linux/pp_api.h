@@ -2,7 +2,7 @@
  * Description: PP APIs and definitions
  *
  * SPDX-License-Identifier: GPL-2.0-only or BSD-3-Clause
- * Copyright (C) 2018-2019 Intel Corporation
+ * Copyright (C) 2018-2020 Intel Corporation
  */
 
 #ifndef __PP_API_H__
@@ -13,8 +13,8 @@
 #include <linux/pp_buffer_mgr_api.h>
 #include <linux/pp_qos_api.h>
 
-#ifdef CONFIG_PHY_INTEL_COMBO_LGM
-#include <linux/learning_layer_api.h>
+#ifdef CONFIG_PPV4_LGM
+#include <linux/pktprs.h>
 #endif
 
 /**
@@ -114,18 +114,6 @@ enum {
 #define PP_UD_REGION_SZ (48)
 
 /**
- * @define Value defines an invalid value to specify the PP not
- *        to copy the UD from SI to the STW PS (protocol
- *        specific) region
- */
-#define PP_INVALID_PS_OFF (6)
-
-/**
- * @brief SI protocol specific region size in bytes
- */
-#define PP_PS_REGION_SZ (6)
-
-/**
  * @define Max Status word port classification field bit
  * @brief defines the last bit that can be extracted from the stw for
  *        port classification
@@ -157,9 +145,18 @@ enum pp_version_type {
  * @brief pp decriptor packet user-define host structure
  */
 struct pp_pkt_ud {
+	u8 rx_port; /*! rx port id                   */
+	u8 rsrv; /*! reserved                     */
+	u16 tdox_flow : 10, /*! turbo dox flow               */
+		lro : 1; /*! LRO exception                */
+	u32 sess_id : 24, /*! session id                   */
+		is_exc_sess : 1; /*! if exception session         */
+	u32 hash_sig; /*! hash signature result        */
+	u32 hash_h1; /*! hash H1 result               */
+	u32 hash_h2; /*! hash H2 result               */
+#ifdef PP_FULL_DESC_DBG
 	u8 int_proto_info : 4, /*! internal protocol info       */
 		ext_proto_info : 4; /*! external protocol info       */
-	u8 rx_port; /*! rx port id                   */
 	u8 ttl_exp : 1, /*! TTL expired                  */
 		ip_opt : 1, /*! IP/IPv6 option               */
 		ext_df : 1, /*! external don't frag bit set  */
@@ -177,19 +174,13 @@ struct pp_pkt_ud {
 	u8 int_l4_off; /*! internal L4 offset           */
 	u8 ext_frag_off; /*! external fragment offset     */
 	u8 int_frag_off; /*! internal fragment offset     */
-	u16 tdox_flow : 10, /*! turbo dox flow               */
-		lro : 1; /*! LRO exception                */
 	u8 l2_off; /*! L2 offset (pre-L2 size)      */
-	u32 sess_id : 24, /*! session id                   */
-		is_exc_sess : 1, /*! if exception session         */
-		error : 1, /*! error indication             */
+	u8 error : 1, /*! error indication             */
 		drop : 1; /*! drop packet                  */
-	u32 hash_sig; /*! hash signature result        */
-	u32 hash_h1; /*! hash H1 result               */
-	u32 hash_h2; /*! hash H2 result               */
-	u8 l3_off[PP_DESC_NUM_OF_L3_OFF]; /*! parser L3 offsets    */
+	u8 l3_off[PP_DESC_NUM_OF_L3_OFF]; /*! parser L3 offsets   */
 	u8 tunn_off_id : 3, /*! L3 off id after tunnel hdr   */
 		payld_off_id : 3; /*! L3 off id of payload         */
+#endif
 };
 
 /**
@@ -199,19 +190,21 @@ struct pp_pkt_ud {
 struct pp_desc {
 	u64 ps : 48, /*! protocol specific, up to 48bits         */
 		data_off : 9, /*! data_pointer = buff_ptr + data_off      */
-		pmac : 1, /*! 16B of PMAC header Part of Pre L2       */
-		color : 2, /*! color at egress                         */
 		src_pool : 4; /*! from which pool the buffer was taken    */
-	u64 buff_ptr : 36, /*! buffer pointer                          */
-		pre_l2_sz : 6, /*! preL2 size incl PMAC hdr                */
-		ts : 1; /*! indicate timestemp existence            */
+	u64 buff_ptr : 36; /*! buffer pointer                          */
 	u8 tx_port; /*! Egress Port @ RXDMA output              */
 	u8 bm_policy; /*! from which policy the buffer was taken  */
 	u16 pkt_len : 14, /*! packet length. Defaults incl preL2 & ts */
-		lsp_pkt : 1, /*! last slow path packet, used for syncq   */
-		own : 1; /*! descriptor ownership                    */
+		lsp_pkt : 1; /*! last slow path packet, used for syncq   */
 	struct pp_pkt_ud ud; /*! packet user define block                */
 	u64 prv_ps : 48; /*! previous protocol specific (1st round)  */
+#ifdef PP_FULL_DESC_DBG
+	u8 pmac : 1, /*! 16B of PMAC header Part of Pre L2       */
+		color : 2, /*! color at egress                         */
+		u8 pre_l2_sz : 6, /*! preL2 size incl PMAC hdr                */
+		ts : 1, /*! indicate timestemp existence            */
+		own : 1; /*! descriptor ownership                    */
+#endif
 };
 
 /**
@@ -334,6 +327,9 @@ struct pp_port_tx_info {
 
 	/*! if set this port can receive prel2 data */
 	bool prel2_en;
+
+	/*! if set, the RXDMA will copy the descriptor to the buffer */
+	bool wr_desc;
 };
 
 /**
@@ -593,6 +589,38 @@ struct pp_mcast_grp_info {
 	BIT(PP_SESS_FLAG_LRO_INFO_BIT)
 
 /**
+ * @define Specify if Turbodox prioritization should be used for this session
+ * @note dst_q_high must be configured
+ */
+#define PP_SESS_FLAG_TDOX_BIT (8)
+#define PP_SESS_FLAG_TDOX_MSK \
+	BIT(PP_SESS_FLAG_TDOX_BIT)
+
+/**
+ * @define Specify if Turbodox ack suppression should be used for this session
+ * @note dst_q_high must be configured
+ */
+#define PP_SESS_FLAG_TDOX_SUPP_BIT (9)
+#define PP_SESS_FLAG_TDOX_SUPP_MSK \
+	BIT(PP_SESS_FLAG_TDOX_SUPP_BIT)
+
+/**
+ * @define Specify if hash will be calculated internally
+ * @note Step B Only!
+ */
+#define PP_SESS_FLAG_INTERNAL_HASH_CALC_BIT (10)
+#define PP_SESS_FLAG_INTERNAL_HASH_CALC_MSK \
+	BIT(PP_SESS_FLAG_INTERNAL_HASH_CALC_BIT)
+
+/**
+ * @define Specify if PS is valid
+ * @note to use with (struct pp_sess_create_args).flags
+ */
+#define PP_SESS_FLAG_PS_VALID_BIT (11)
+#define PP_SESS_FLAG_PS_VALID_MSK \
+	BIT(PP_SESS_FLAG_PS_VALID_BIT)
+
+/**
  * @struct pp_session_args
  * @brief PP session arguments required for creating a new
  *        session
@@ -621,6 +649,11 @@ struct pp_sess_create_args {
 	/*! session's packets should be accelerated to */
 	u32 dst_q;
 
+	/*! logical high priority destination queue number where the */
+	/*! high priority session's packets should be accelerated to */
+	/*! relevant only for Turbodox sessions */
+	u32 dst_q_high;
+
 	/*! session group counters indexes, specify the group counters */
 	/*! to update for the session, use PP_SGC_INVALID to specify    */
 	/*! an invalid entry */
@@ -638,14 +671,8 @@ struct pp_sess_create_args {
 	u8 ud_sz;
 
 	/*! protocol specific data to copy to STW PS */
-	u8 ps[PP_PS_REGION_SZ];
-
-	/*! specify number of bytes to copy from SI PS to STW PS */
-	u8 ps_sz;
-
-	/*! STW PS destination offset (ps_off + ps_sz must equal  6) */
-	/*! set to 'PP_INVALID_PS_OFF' if not needed                 */
-	u8 ps_off;
+	/*! Set PP_SESS_FLAG_PS_VALID_BIT to indicate the ps is valid */
+	u32 ps;
 
 	/*! specify number of bytes to copy from STW template to packet UD */
 	u8 tmp_ud_sz;
@@ -656,14 +683,11 @@ struct pp_sess_create_args {
 	/*! matched the ingress port classification info                 */
 	struct pp_port_cls_data cls;
 
-	/*! ingress packet info as received from the learning driver */
-	struct fv_pkt_info *in_pkt;
+	/*! rx packet info as received from the packet parse module */
+	struct pktprs_hdr *rx;
 
-	/*! egress packet info as received from the learning driver */
-	struct fv_pkt_info *eg_pkt;
-
-	/*! new header info as received from the learning driver */
-	struct new_hdr *nhdr;
+	/*! tx packet info as received from the packet parse module */
+	struct pktprs_hdr *tx;
 
 	/*! hash result to identify the session in HW */
 	struct pp_hash hash;
@@ -957,6 +981,20 @@ s32 pp_port_del(u16 pid);
 s32 pp_port_stats_get(u16 pid, struct pp_stats *stats);
 
 /**
+ * @brief Start port DPL white list protection
+ * @param pid pp port number
+ * @return s32 return 0 for success
+ */
+s32 pp_port_protect(u16 pid);
+
+/**
+ * @brief Stop port DPL white list protection
+ * @param pid pp port number
+ * @return s32 return 0 for success
+ */
+s32 pp_port_unprotect(u16 pid);
+
+/**
  * @brief set default PP to host interface
  * @param dp default hostif datapath param
  * @return s32 return 0 for success
@@ -999,6 +1037,20 @@ s32 pp_hostif_del(struct pp_hostif_cfg *hif);
  * @return s32 return 0 for success
  */
 s32 pp_max_sessions_get(u32 *max_sessions);
+
+/**
+ * @brief get the pp number of open sessions
+ * @param open_sessions number of open sessions
+ * @return s32 return 0 for success
+ */
+s32 pp_open_sessions_get(u32 *open_sessions);
+
+/**
+ * @brief get the pp number of created sessions
+ * @param created_sessions number of created sessions
+ * @return s32 return 0 for success
+ */
+s32 pp_created_sessions_get(u32 *created_sessions);
 
 /**
  * @brief get session statistics
@@ -1259,15 +1311,4 @@ s32 pp_port_flush(u16 port_id, struct pp_request *req);
  * @return s32 return 0 for success
  */
 s32 pp_session_dst_queue_update(u32 id, u16 dst_q);
-
-/**
- * @brief Set PP hw clock frequency
- *        this doesn't change the actual HW clock frequency but
- *        only update the PP driver and HW configurations.
- *        e.g. TBM, QoS etc...
- * 7@note in case new clock cannot be set, the old clock will be kept
- * @param clk_MHz new HW clock frequency in mega HZ
- * @return s32 on on success, error code otherwise
- */
-s32 pp_hw_clock_freq_set(u32 clk_MHz);
 #endif /* __PP_API_H__ */

@@ -679,6 +679,7 @@ extern int32_t ppa_hook_reset_qos_wfq(uint32_t portid, uint32_t queueid, uint32_
 extern uint32_t (*ppa_is_ipv4_gretap_fn)(struct net_device *dev);
 extern uint32_t (*ppa_is_ipv6_gretap_fn)(struct net_device *dev);
 /*#endif*/
+extern uint32_t (*ppa_is_vxlan_fn)(struct net_device *dev);
 extern int32_t (*ppa_ppp_get_chan_info_fn)(struct net_device *ppp_dev, struct ppp_channel **chan);
 extern int32_t (*ppa_check_pppoe_addr_valid_fn)(struct net_device *dev, struct pppoe_addr *pa);
 extern int32_t (*ppa_get_pppoa_info_fn)(struct net_device *dev, void *pvcc, uint32_t pppoa_id, void *value);

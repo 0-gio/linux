@@ -116,6 +116,7 @@ static int write_noob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lo
 {
 	int result, blk_bad;
 	size_t retlen;
+	struct mtd_ecc_stats stats;
 
 	if (!IS_ENABLED(CONFIG_TFFS_NAND_V31)) {
 		return -EIO;
@@ -126,6 +127,7 @@ static int write_noob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lo
 		return -EIO;
 	}
 
+	stats	   = ctx->mtd->ecc_stats;
 	result	   = mtd_write(ctx->mtd, blk->blk_addr + page_off, *write_len, &retlen, write_buf);
 	*write_len = retlen;
 	pr_debug("Writing page @offs 0x%llx; len 0x%x; result: %d\n", blk->blk_addr + page_off,
@@ -136,11 +138,9 @@ static int write_noob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lo
 		goto err_out;
 	}
 
-	if (result == -EUCLEAN) {
-		pr_warning("[%s] Block at address 0x%llx needs to be rewritten\n", __func__,
-			   blk->blk_addr);
+	if (result == 0 && stats.corrected < ctx->mtd->ecc_stats.corrected) {
+		pr_warning("Block at address 0x%llx needs to be rewritten\n", blk->blk_addr);
 		++blk->needs_rewrite;
-		result = 0;
 	}
 
 	if (result == -EIO) {
@@ -180,11 +180,13 @@ static int write_oob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lof
 		     struct mtd_oob_ops *oob_ops)
 {
 	int result, blk_bad;
+	struct mtd_ecc_stats stats;
 
 	if (page_is_bad(ctx, blk, page_off)) {
 		return -EIO;
 	}
 
+	stats  = ctx->mtd->ecc_stats;
 	result = mtd_write_oob(ctx->mtd, blk->blk_addr + page_off, oob_ops);
 
 	// skip block and index management in panic mode
@@ -192,11 +194,9 @@ static int write_oob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lof
 		goto err_out;
 	}
 
-	if (result == -EUCLEAN) {
-		pr_warning("[%s] Block at address 0x%llx needs to be rewritten\n", __func__,
-			   blk->blk_addr);
+	if (result == 0 && stats.corrected < ctx->mtd->ecc_stats.corrected) {
+		pr_warning("Block at address 0x%llx needs to be rewritten\n", blk->blk_addr);
 		++blk->needs_rewrite;
-		result = 0;
 	}
 
 	if (result == -EIO) {
@@ -237,6 +237,7 @@ static int read_noob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lof
 {
 	int result, blk_bad;
 	size_t retlen;
+	struct mtd_ecc_stats stats;
 
 	if (!IS_ENABLED(CONFIG_TFFS_NAND_V31)) {
 		return -EIO;
@@ -247,6 +248,7 @@ static int read_noob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lof
 		return -EIO;
 	}
 
+	stats	  = ctx->mtd->ecc_stats;
 	result	  = mtd_read(ctx->mtd, blk->blk_addr + page_off, *read_len, &retlen, read_buf);
 	*read_len = retlen;
 
@@ -264,11 +266,9 @@ static int read_noob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lof
 	}
 #endif
 
-	if (result == -EUCLEAN) {
-		pr_warning("[%s] Block at address 0x%llx needs to be rewritten\n", __func__,
-			   blk->blk_addr);
+	if (result == 0 && stats.corrected < ctx->mtd->ecc_stats.corrected) {
+		pr_debug("Block at address 0x%llx needs to be rewritten\n", blk->blk_addr);
 		++blk->needs_rewrite;
-		result = 0;
 	}
 
 	if (result == -EIO) {
@@ -304,11 +304,13 @@ static int read_oob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, loff
 		    struct mtd_oob_ops *oob_ops)
 {
 	int result, blk_bad;
+	struct mtd_ecc_stats stats;
 
 	if (page_is_bad(ctx, blk, page_off)) {
 		return -EIO;
 	}
 
+	stats  = ctx->mtd->ecc_stats;
 	result = mtd_read_oob(ctx->mtd, blk->blk_addr + page_off, oob_ops);
 
 	// skip block and index management in panic mode
@@ -316,11 +318,9 @@ static int read_oob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, loff
 		goto err_out;
 	}
 
-	if (result == -EUCLEAN) {
-		pr_warning("[%s] Block at address 0x%llx needs to be rewritten\n", __func__,
-			   blk->blk_addr);
+	if (result == 0 && stats.corrected < ctx->mtd->ecc_stats.corrected) {
+		pr_debug("Block at address 0x%llx needs to be rewritten\n", blk->blk_addr);
 		++blk->needs_rewrite;
-		result = 0;
 	}
 
 	if (result == -EIO) {
@@ -1832,8 +1832,6 @@ static int scan_page(struct tffs_nand_ctx *ctx, loff_t addr, unsigned int *blk_b
 	oob_ops.ooblen	= ctx->sectors_per_page * sizeof(oob_hdrs[0]);
 
 	result = mtd_read_oob(ctx->mtd, addr, &oob_ops);
-	if (result == -EUCLEAN)
-		result = 0;
 
 	return result;
 }
@@ -2170,8 +2168,6 @@ static struct TFFS_NAND_Entry *parse_entry_noob(struct tffs_nand_ctx *ctx,
 
 	entry_addr = entry_offs + blk->blk_addr;
 	result	   = mtd_read(ctx->mtd, entry_addr, ctx->buffer_size, &retlen, ctx->rw_buffer);
-	if (result == -EUCLEAN)
-		result = 0;
 	if (result != 0 || retlen != ctx->buffer_size) {
 		pr_debug("error reading entry header at address 0x%llx\n", entry_addr);
 		return NULL;
@@ -2226,8 +2222,6 @@ static struct TFFS_NAND_Entry *parse_entry_noob(struct tffs_nand_ctx *ctx,
 		entry_addr = offset + blk->blk_addr;
 		pr_debug("read addr=0x%llx, len=%x\n", (long long)entry_addr, (int)read_len);
 		result = mtd_read(ctx->mtd, entry_addr, ctx->buffer_size, &retlen, ctx->rw_buffer);
-		if (result == -EUCLEAN)
-			result = 0;
 		if (result || retlen != ctx->buffer_size) {
 			pr_debug("Read failed: result=%x; retlen=%x\n", result, (int)retlen);
 			break;
@@ -2302,8 +2296,6 @@ static struct TFFS_NAND_Entry *parse_entry_oob(struct tffs_nand_ctx *ctx,
 	oob_ops.ooblen	= sizeof(oob_hdr);
 
 	result = mtd_read_oob(ctx->mtd, blk->blk_addr + end_page, &oob_ops);
-	if (result == -EUCLEAN)
-		result = 0;
 	if (result != 0) {
 		pr_err("error reading oob entry at address 0x%llx\n", blk->blk_addr + end_page);
 		goto err_out;
@@ -2336,8 +2328,6 @@ static struct TFFS_NAND_Entry *parse_entry_oob(struct tffs_nand_ctx *ctx,
 	}
 
 	result = mtd_read(ctx->mtd, entry_addr, sizeof(entry_hdr), &retlen, (uint8_t *)&entry_hdr);
-	if (result == -EUCLEAN)
-		result = 0;
 	if (result != 0) {
 		pr_debug("error reading entry header at address 0x%llx\n", entry_addr);
 		goto err_out;
@@ -2572,8 +2562,6 @@ static int scan_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block, 
 				// look for TFFS3 header
 				result = mtd_read(ctx->mtd, block->blk_addr + offset,
 						  sizeof(blk_hdr), &retlen, (u_char *)&blk_hdr);
-				if (result == -EUCLEAN)
-					result = 0;
 				if (result == 0) {
 					if (be64_to_cpu(blk_hdr.magic) == TFFS3_HDR_MAGIC) {
 						pr_debug(

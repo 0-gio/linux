@@ -314,7 +314,7 @@ static int avm_urlader_init(void)
 	result = 0;
 
 	if (initialised) {
-		return 0;
+		return 1;
 	}
 
 	/* is nametable present and up to date? */
@@ -400,13 +400,11 @@ char *avm_urlader_env_get_value_by_id(unsigned int id)
 
 	buffer = kmalloc(FLASH_ENV_ENTRY_SIZE + 1, GFP_KERNEL);
 	if (buffer == NULL) {
-		result = -ENOMEM;
 		goto err_out;
 	}
 
 	handle = TFFS3_Open(id, tffs3_mode_read);
-	if (IS_ERR(handle)) {
-		result = PTR_ERR(handle);
+	if (IS_ERR_OR_NULL(handle)) {
 		goto err_out;
 	}
 
@@ -435,29 +433,7 @@ err_out:
 		TFFS3_Close(handle);
 	}
 
-	return ERR_PTR(result);
-}
-
-/*
- * A version of avm_urlader_env_get_value that may return an error pointer.
- * Not published because it breaks backward-compatibility.
- */
-char *__avm_urlader_env_get_value(const char *var)
-{
-	unsigned int id;
-	int result;
-
-	pr_devel("%s(%s)\n", __func__, var);
-
-	result = avm_urlader_init();
-	if (result < 0)
-		return ERR_PTR(result);
-
-	id = avm_urlader_get_name(var);
-	if (id == (unsigned int)-1)
-		return ERR_PTR(-ENOENT);
-
-	return avm_urlader_env_get_value_by_id(id);
+	return NULL;
 }
 
 /*-----------------------------------------------------------------------------------------------*\
@@ -469,13 +445,27 @@ char *__avm_urlader_env_get_value(const char *var)
  \*-----------------------------------------------------------------------------------------------*/
 char *avm_urlader_env_get_value(const char *var)
 {
-	char *value;
+	unsigned int id;
+	int result;
 
-	value = __avm_urlader_env_get_value(var);
-	if (IS_ERR(value))
+	DBG_TRC("avm_urlader_env_get_value(%s)\n", var);
+
+	result = 0;
+	if (!initialised) {
+		result = avm_urlader_init();
+	}
+	if (result != 0) {
 		return NULL;
+	}
 
-	return value;
+	id = avm_urlader_get_name(var);
+	if (id == (unsigned int)-1) {
+		return NULL;
+	}
+
+	DBG_TRC("avm_urlader_env_get_value(%s) id=%u\n", var, id);
+
+	return avm_urlader_env_get_value_by_id(id);
 }
 EXPORT_SYMBOL(avm_urlader_env_get_value);
 

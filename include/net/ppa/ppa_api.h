@@ -117,6 +117,10 @@
 #define ING_GROUP_POS 21
 #define INGRESS_TC_BIT_POS 23
 #endif /* CONFIG_INTEL_IPQOS_MPE_DS_ACCEL */
+#ifndef CONFIG_NETWORK_EXTMARK
+/* This bit indicates whether packet is classified by PAE */
+#define CPU_CLASSIFICATION_MASK 0x10
+#endif
 #if IS_ENABLED(WMM_QOS_CONFIG)
 typedef int (*PPA_QOS_CLASS2PRIO_CB)(int32_t, PPA_NETIF *, uint8_t *);
 #endif
@@ -165,6 +169,7 @@ typedef enum {
 	TUNNEL_DECRYPT,
 	TUNNEL_GRE_US,
 	TUNNEL_GRE_DS,
+	TUNNEL_VXLAN,
 	TUNNEL_IPSEC_US,
 	TUNNEL_IPSEC_DS,
 	TUNNEL_IPSEC_MIB,
@@ -193,6 +198,7 @@ typedef enum {
 	QOS_METER,
 	WMM_QOS_DSCP_MAP,
 	TUNNEL_MAP_E,
+	PORT_METER,
 	MAX_CAPS
 } PPA_API_CAPS;
 
@@ -514,6 +520,7 @@ typedef enum {
 	TUNNEL_TYPE_6EOGRE, /*!< IPv6 Ethernet Over GRE Tunnel */
 	TUNNEL_TYPE_IPOGRE, /*!< IPv4 IP Over GRE Tunnel */
 	TUNNEL_TYPE_IP6OGRE, /*!< IPv6 IP Over GRE Tunnel */
+	TUNNEL_TYPE_VXLAN, /*!< VXLAN over UDP Tunnel */
 	TUNNEL_TYPE_IPSEC, /*!< IPSEC Tunnel */
 	TUNNEL_TYPE_MAX /*!< Not Valid Tunnel type */
 } e_Tunnel_Types;
@@ -943,19 +950,7 @@ typedef struct {
 	ppa_tnl_info tunnel_info; /*!< PPA tunnel info*/
 	void *hal_buffer; /*!< PPA hal buffer*/
 } ppa_tunnel_entry;
-/*!
-  \brief QoS Meter configuration structure
- */
-typedef struct {
-	PPA_QOS_METER_TYPE type; /*!< Mode of Meter*/
-	uint32_t enable; /*!< Enable for meter */
-	uint32_t cir; /*!< Committed Information Rate in bytes/s */
-	uint32_t cbs; /*!< Committed Burst Size in bytes */
-	uint32_t pir; /*!< Peak Information Rate in bytes/s */
-	uint32_t pbs; /*!< Peak Burst Size */
-	uint32_t meterid; /*!< Meter ID Configured on the system*/
-	uint32_t flags; /*!< Flags define operations on meters enbled*/
-} PPA_QOS_METER_CFG;
+
 /*
  * ####################################
  * Declaration
@@ -1016,7 +1011,7 @@ int32_t ppa_add_class_rule(PPA_CLASS_RULE *rule);
 int32_t ppa_mod_class_rule(PPA_CLASS_RULE *rule);
 int32_t ppa_del_class_rule(PPA_CLASS_RULE *rule);
 int32_t ppa_get_class_rule(PPA_CLASS_RULE *rule);
-int32_t ppa_set_qos_meter(PPA_QOS_METER_CFG *meter_cfg);
+int32_t ppa_set_qos_meter(PPA_QOS_METER_CFG *meter_cfg, uint32_t hal_id);
 #endif
 int32_t ppa_inactivity_status(PPA_U_SESSION *);
 int32_t ppa_set_session_inactivity(PPA_U_SESSION *, int32_t);

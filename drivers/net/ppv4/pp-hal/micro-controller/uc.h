@@ -53,6 +53,7 @@ struct uc_egr_init_params {
 	phys_addr_t wred_base; /*! wred base address           */
 	phys_addr_t client_base; /*! wred client base address    */
 	phys_addr_t txm_cred_base; /*! TX-MGR credit base address  */
+	phys_addr_t cls_base; /*! classifier base address     */
 };
 
 /**
@@ -104,12 +105,64 @@ enum uc_mbox_set {
 };
 
 /**
- * @brief Get reassembly tasks stats
- * @param cid CPU id
- * @param stats stats buffer
+ * @brief get the multicast packet counters per uc CPU
+ * @param cid cpu index
+ * @param stats multicast packet statistics
  * @return s32 0 on success, error code otherwise
  */
-s32 uc_reass_stats_get(u32 cid, struct reassembly_stats *stats);
+s32 uc_mcast_cpu_stats_get(u32 cid, struct mcast_stats *stats);
+
+/**
+ * @brief get the ipsec packet counters per uc CPU
+ * @param cid cpu index
+ * @param stats ipsec packet statistics
+ * @return s32 0 on success, error code otherwise
+ */
+s32 uc_ipsec_cpu_stats_get(u32 cid, struct ipsec_stats *stats);
+
+/**
+ * @brief get the reassembly packet counters per uc CPU
+ * @param cid cpu index
+ * @param stats reassembly statistics
+ * @return s32 0 on success, error code otherwise
+ */
+s32 uc_reass_cpu_stats_get(u32 cid, struct reassembly_stats *stats);
+
+/**
+ * @brief get the fragmentation packet counters per uc CPU
+ * @param cid cpu index
+ * @param stats fragmentation statistics
+ * @return s32 0 on success, error code otherwise
+ */
+s32 uc_frag_cpu_stats_get(u32 cid, struct frag_stats *stats);
+
+/**
+ * @brief Get the total multicast statistics
+ * @param stats
+ * @return s32 0 on success, error code otherwise
+ */
+s32 uc_mcast_stats_get(struct mcast_stats *stats);
+
+/**
+ * @brief Get the total ipsec statistics
+ * @param stats
+ * @return s32 0 on success, error code otherwise
+ */
+s32 uc_ipsec_stats_get(struct ipsec_stats *stats);
+
+/**
+ * @brief Get the total reassembly statistics
+ * @param stats
+ * @return s32 0 on success, error code otherwise
+ */
+s32 uc_reass_stats_get(struct reassembly_stats *stats);
+
+/**
+ * @brief Get the total fragmentation statistics
+ * @param stats
+ * @return s32 0 on success, error code otherwise
+ */
+s32 uc_frag_stats_get(struct frag_stats *stats);
 
 /**
  * @brief send a mailbox command to the egress(only) uc
@@ -176,6 +229,29 @@ bool uc_is_cpu_active(bool uc_is_egr, u32 cid);
  * @return bool true if valid, fasle otherwise
  */
 bool uc_is_cluster_valid(bool uc_is_egr);
+
+/**
+ * @brief get ccu GP register value
+ * @param uc_is_egr select the uc cluster
+ * @param idx gp register index
+ * @param gpreg gp register value
+ * @return s32 0 on success, error code otherwise
+ */
+s32 uc_ccu_gpreg_get(bool uc_is_egr, u32 idx, u32 *gpreg);
+
+/**
+ * @brief set ccu GP register value
+ * @param uc_is_egr select the uc cluster
+ * @param idx gp register index
+ * @param gpreg gp register value
+ * @return s32 0 on success, error code otherwise
+ */
+s32 uc_ccu_gpreg_set(bool uc_is_egr, u32 idx, u32 gpreg_val);
+
+/**
+ * @brief Resets the uc statistics
+ */
+void uc_stats_reset(void);
 
 /**
  * @brief initialized the uc module

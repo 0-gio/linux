@@ -74,10 +74,6 @@ static inline void timer_setup(struct timer_list *timer,
 typedef void (*timer_func_t)(struct timer_list *);
 #endif
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 12, 0)
-#  define PTR_ERR_OR_ZERO PTR_RET
-#endif
-
 ssize_t time_to_ascii(time64_t local_time, char *buf, int len);
 
 #define _AVM_HELPERS_H_

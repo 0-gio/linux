@@ -1,0 +1,16 @@
+#include "../prx300-pon.dtsi"
+#include <dt-bindings/net/mxl,vuni.h>
+
+&vuni {
+       status = "okay";
+       vani@0 {
+               intel,extra-subif = "VANI0", "VUNI0_0", "VUNI0_1", "VUNI0_us", "VUNI0_2";
+               intel,extra-subif-domain = <VUNI_BR_DOMAIN_NO VUNI_BR_DOMAIN_UC VUNI_BR_DOMAIN_MC VUNI_BR_DOMAIN_US VUNI_BR_DOMAIN_BC>;
+       };
+};
+
+&cqm {
+	DQ1: cpu-port1 {
+		intel,deq-port = <1 2>;
+	};
+};

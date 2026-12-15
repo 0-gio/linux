@@ -2,7 +2,7 @@
  * Description: PP common definitions
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018-2019 Intel Corporation
+ * Copyright (C) 2018-2020 Intel Corporation
  */
 
 #ifndef __PP_COMMON_H_
@@ -611,8 +611,11 @@ static inline bool __ptr_is_null(const void *ptr, const char *name,
  *          trailing '\0'
  * @param fmt format string
  */
-#define pr_buf(buf, len, n, fmt, ...) \
-	(n = scnprintf(buf, len, fmt, ##__VA_ARGS__))
+#define pr_buf(buf, len, n, fmt, ...)                       \
+	do {                                                \
+		n = snprintf(buf, len, fmt, ##__VA_ARGS__); \
+		n = min_t(int, n, len);                     \
+	} while (0)
 
 /**
  * @define Shortcut macro for appending formatted string into a
@@ -623,8 +626,11 @@ static inline bool __ptr_is_null(const void *ptr, const char *name,
  * @param n characters written to 'buf' counter excluding trailing
  *          '\0'
  */
-#define pr_buf_cat(buf, len, n, fmt, ...) \
-	(n += scnprintf((buf) + (n), (len) - (n), fmt, ##__VA_ARGS__))
+#define pr_buf_cat(buf, len, n, fmt, ...)                                    \
+	do {                                                                 \
+		n += snprintf((buf) + (n), (len) - (n), fmt, ##__VA_ARGS__); \
+		n = min_t(int, n, len);                                      \
+	} while (0)
 
 /**
  * @brief Find array's next entry which meet a specified condition
@@ -1366,13 +1372,18 @@ done:
 
 /**
  * @brief Allocate contiguos physical memory
+ * @param size memory size
+ * @param flag the gfp_t flags for allocation __GFP_ZERO is added by default
+ * @param dma_handle da handle (physical address)
+ * @param ioc if the memory is ioc or nioc
+ * @note ioc is relevant only for B-step as in A-step its nioc by default)
  */
-void *pp_dma_alloc(size_t size, gfp_t flag, dma_addr_t *dma_handle);
+void *pp_dma_alloc(size_t size, gfp_t flag, dma_addr_t *dma_handle, bool ioc);
 
 /**
  * @brief Free contiguos physical memory
  */
-void pp_dma_free(size_t size, void *address, dma_addr_t *dma_handle);
+void pp_dma_free(size_t size, void *address, dma_addr_t *dma_handle, bool ioc);
 
 /**
  * @brief Cache writeback

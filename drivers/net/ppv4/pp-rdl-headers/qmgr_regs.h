@@ -4,13 +4,13 @@
  * Auto-generated file by RDL Parser, DO NOT CHANGE
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018 Intel Corporation
+ * Copyright (C) 2019-2020 Intel Corporation
  */
 
 #ifndef _PP_QMGR_H_
 #define _PP_QMGR_H_
 
-#define PP_QMGR_GEN_DATE_STR "Monday Oct 15, 2018 [2:34:27 pm]"
+#define PP_QMGR_GEN_DATE_STR "Sunday May 17, 2020 [5:26:11 pm]"
 #define PP_QMGR_BASE (0xF11C0000ULL)
 
 /**
@@ -70,20 +70,15 @@
  *               pushed
  *
  *  Register Fields :
- *   [31: 2][RO] - Reserved
- *   [ 1: 1][RW] - TSCD WA autoupdate Enable
+ *   [31: 1][RO] - Reserved
  *   [ 0: 0][RW] - Delete Enable
  *
  */
 #define PP_QMGR_DEL_EN_REG ((QMGR_BASE_ADDR) + 0x4)
-#define PP_QMGR_DEL_EN_RSVD0_OFF (2)
-#define PP_QMGR_DEL_EN_RSVD0_LEN (30)
-#define PP_QMGR_DEL_EN_RSVD0_MSK (0xFFFFFFFC)
+#define PP_QMGR_DEL_EN_RSVD0_OFF (1)
+#define PP_QMGR_DEL_EN_RSVD0_LEN (31)
+#define PP_QMGR_DEL_EN_RSVD0_MSK (0xFFFFFFFE)
 #define PP_QMGR_DEL_EN_RSVD0_RST (0x0)
-#define PP_QMGR_DEL_EN_SUP_EN_OFF (1)
-#define PP_QMGR_DEL_EN_SUP_EN_LEN (1)
-#define PP_QMGR_DEL_EN_SUP_EN_MSK (0x00000002)
-#define PP_QMGR_DEL_EN_SUP_EN_RST (0x0)
 #define PP_QMGR_DEL_EN_OFF (0)
 #define PP_QMGR_DEL_EN_LEN (1)
 #define PP_QMGR_DEL_EN_MSK (0x00000001)
@@ -643,19 +638,103 @@
  *               update
  *
  *  Register Fields :
- *   [31: 8][RO] - Reserved
- *   [ 7: 0][RW] - Queue Num
+ *   [31:31][RW] - TSCD WA autoupdate Enable, NOTE, B Step ONLY field
+ *   [30:30][RW] - sync_q_status, NOTE, B Step ONLY field
+ *   [29: 9][RO] - Reserved
+ *   [ 8: 0][RW] - Queue Num
  *
  */
 #define PP_QMGR_Q_STATUS_SYNC_REG ((QMGR_BASE_ADDR) + 0x60)
-#define PP_QMGR_Q_STATUS_SYNC_RSVD0_OFF (8)
-#define PP_QMGR_Q_STATUS_SYNC_RSVD0_LEN (24)
-#define PP_QMGR_Q_STATUS_SYNC_RSVD0_MSK (0xFFFFFF00)
+#define PP_QMGR_Q_STATUS_SYNC_SUP_EN_OFF (31)
+#define PP_QMGR_Q_STATUS_SYNC_SUP_EN_LEN (1)
+#define PP_QMGR_Q_STATUS_SYNC_SUP_EN_MSK (0x80000000)
+#define PP_QMGR_Q_STATUS_SYNC_SUP_EN_RST (0x1)
+#define PP_QMGR_Q_STATUS_SYNC_SYNC_Q_STATUS_OFF (30)
+#define PP_QMGR_Q_STATUS_SYNC_SYNC_Q_STATUS_LEN (1)
+#define PP_QMGR_Q_STATUS_SYNC_SYNC_Q_STATUS_MSK (0x40000000)
+#define PP_QMGR_Q_STATUS_SYNC_SYNC_Q_STATUS_RST (0x0)
+#define PP_QMGR_Q_STATUS_SYNC_RSVD0_OFF (9)
+#define PP_QMGR_Q_STATUS_SYNC_RSVD0_LEN (21)
+#define PP_QMGR_Q_STATUS_SYNC_RSVD0_MSK (0x3FFFFE00)
 #define PP_QMGR_Q_STATUS_SYNC_RSVD0_RST (0x0)
 #define PP_QMGR_Q_STATUS_SYNC_Q_NUM_OFF (0)
-#define PP_QMGR_Q_STATUS_SYNC_Q_NUM_LEN (8)
-#define PP_QMGR_Q_STATUS_SYNC_Q_NUM_MSK (0x000000FF)
+#define PP_QMGR_Q_STATUS_SYNC_Q_NUM_LEN (9)
+#define PP_QMGR_Q_STATUS_SYNC_Q_NUM_MSK (0x000001FF)
 #define PP_QMGR_Q_STATUS_SYNC_Q_NUM_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_QMGR_QM_EN_REG
+ * HW_REG_NAME : qm_en
+ * DESCRIPTION : QMGR Enable Register, NOTE, B Step ONLY register
+ *
+ *  Register Fields :
+ *   [31: 1][RO] - Reserved
+ *   [ 0: 0][RW] - QMGR is enabled, if not asserted push is dropped,
+ *                 pop is responsed with NULL value
+ *
+ */
+#define PP_QMGR_QM_EN_REG ((QMGR_BASE_ADDR) + 0x64)
+#define PP_QMGR_QM_EN_RSVD0_OFF (1)
+#define PP_QMGR_QM_EN_RSVD0_LEN (31)
+#define PP_QMGR_QM_EN_RSVD0_MSK (0xFFFFFFFE)
+#define PP_QMGR_QM_EN_RSVD0_RST (0x0)
+#define PP_QMGR_QM_EN_OFF (0)
+#define PP_QMGR_QM_EN_LEN (1)
+#define PP_QMGR_QM_EN_MSK (0x00000001)
+#define PP_QMGR_QM_EN_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_QMGR_DIS_PUSH_DROP_CNT_REG
+ * HW_REG_NAME : disable_push_drop_cnt
+ * DESCRIPTION : A generic register to count an operation, NOTE, B
+ *               Step ONLY register
+ *
+ *  Register Fields :
+ *   [31:31][RW] - Operation counter
+ *   [30: 0][RO] - Operation counter
+ *
+ */
+#define PP_QMGR_DIS_PUSH_DROP_CNT_REG ((QMGR_BASE_ADDR) + 0x68)
+#define PP_QMGR_DIS_PUSH_DROP_CNT_CLR_OFF (31)
+#define PP_QMGR_DIS_PUSH_DROP_CNT_CLR_LEN (1)
+#define PP_QMGR_DIS_PUSH_DROP_CNT_CLR_MSK (0x80000000)
+#define PP_QMGR_DIS_PUSH_DROP_CNT_CLR_RST (0x0)
+#define PP_QMGR_DIS_PUSH_DROP_CNT_OFF (0)
+#define PP_QMGR_DIS_PUSH_DROP_CNT_LEN (31)
+#define PP_QMGR_DIS_PUSH_DROP_CNT_MSK (0x7FFFFFFF)
+#define PP_QMGR_DIS_PUSH_DROP_CNT_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_QMGR_WA_INTERVAL_REG
+ * HW_REG_NAME : wa_interval
+ * DESCRIPTION : QMGR WA Interval, NOTE, B Step ONLY register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - Interval between two 'enabled' cycles if DWAQ is
+ *                 setfor a Q
+ *
+ */
+#define PP_QMGR_WA_INTERVAL_REG ((QMGR_BASE_ADDR) + 0x6C)
+#define PP_QMGR_WA_INTERVAL_OFF (0)
+#define PP_QMGR_WA_INTERVAL_LEN (32)
+#define PP_QMGR_WA_INTERVAL_MSK (0xFFFFFFFF)
+#define PP_QMGR_WA_INTERVAL_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_QMGR_WA_TIMER_REG
+ * HW_REG_NAME : wa_timer
+ * DESCRIPTION : QMGR WA Timer, NOTE, B Step ONLY register
+ *
+ *  Register Fields :
+ *   [31: 0][RO] - RO, HW timer count from Interval to zero, for
+ *                 debug purpuse
+ *
+ */
+#define PP_QMGR_WA_TIMER_REG ((QMGR_BASE_ADDR) + 0x70)
+#define PP_QMGR_WA_TIMER_OFF (0)
+#define PP_QMGR_WA_TIMER_LEN (32)
+#define PP_QMGR_WA_TIMER_MSK (0xFFFFFFFF)
+#define PP_QMGR_WA_TIMER_RST (0x0)
 
 /**
  * SW_REG_NAME : PP_QMGR_CMD_MACHINE_SM_STATE_REG
@@ -769,5 +848,27 @@
  */
 #define PP_QMGR_RTC_EN_REG_IDX(idx) \
 	(PP_QMGR_RTC_EN_REG + ((idx) << 2))
+
+/**
+ * SW_REG_NAME : PP_QMGR_DWAQ_REG
+ * HW_REG_NAME : dwaq
+ * DESCRIPTION : Delay WA queue, NOTE, B Step ONLY register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - is delay WA is enabled for 32 queues (need list of
+ *                 this register)
+ *
+ */
+#define PP_QMGR_DWAQ_REG ((QMGR_BASE_ADDR) + 0x500)
+#define PP_QMGR_DWAQ_OFF (0)
+#define PP_QMGR_DWAQ_LEN (32)
+#define PP_QMGR_DWAQ_MSK (0xFFFFFFFF)
+#define PP_QMGR_DWAQ_RST (0x0)
+/**
+ * REG_IDX_ACCESS   : PP_QMGR_DWAQ_REG_IDX
+ * NUM OF REGISTERS : 16
+ */
+#define PP_QMGR_DWAQ_REG_IDX(idx) \
+	(PP_QMGR_DWAQ_REG + ((idx) << 2))
 
 #endif

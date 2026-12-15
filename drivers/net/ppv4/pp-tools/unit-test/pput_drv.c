@@ -411,6 +411,7 @@ int pput_init(struct dentry *parent)
 	pp_prsr_tests_init();
 #endif /* CONFIG_PPV4_LGM */
 	pp_qos_tests_init();
+	pp_bm_tests_init();
 	return 0;
 }
 

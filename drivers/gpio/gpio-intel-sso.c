@@ -253,13 +253,6 @@ static int sso_gpio_hw_init(struct sso_gpio_priv *priv)
 	int err;
 	u32 activate;
 
-	/* Clear all duty cycles */
-	for (i = 0; i < priv->pins; i++) {
-		err = sso_gpio_writel(priv->mmap, DUTY_CYCLE(i), 0);
-		if (err)
-			return err;
-	}
-
 	/* 4 groups for total 32 pins */
 	for (i = 1; i <= MAX_GROUP_NUM; i++) {
 		activate = !!(i * PINS_PER_GROUP <= priv->pins ||
@@ -276,10 +269,6 @@ static int sso_gpio_hw_init(struct sso_gpio_priv *priv)
 
 	/* NO BLINK for all pins */
 	if (sso_gpio_writel(priv->mmap, SSO_CON2, 0))
-		return -ENOTSUPP;
-
-	/* OUTPUT 0 by default */
-	if (sso_gpio_writel(priv->mmap, SSO_CPU, 0))
 		return -ENOTSUPP;
 
 	/* update edge */

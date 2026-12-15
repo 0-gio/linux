@@ -1,16 +1,16 @@
 /**
- * qmgr_mem_regs.h
+ * qmgr_mems_regs.h
  * Description: qmgr_mems_s HW registers definitions
  * Auto-generated file by RDL Parser, DO NOT CHANGE
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018 Intel Corporation
+ * Copyright (C) 2019-2020 Intel Corporation
  */
 
 #ifndef _PP_QMGR_MEM_H_
 #define _PP_QMGR_MEM_H_
 
-#define PP_QMGR_MEM_GEN_DATE_STR "Monday Oct 15, 2018 [2:34:27 pm]"
+#define PP_QMGR_MEM_GEN_DATE_STR "Sunday May 17, 2020 [5:26:11 pm]"
 #define PP_QMGR_MEM_BASE (0xF11C0800ULL)
 
 /**

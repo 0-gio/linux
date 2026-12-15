@@ -184,6 +184,8 @@ BRPORT_ATTR_FLAG(proxyarp_wifi, BR_PROXYARP_WIFI);
 BRPORT_ATTR_FLAG(multicast_flood, BR_MCAST_FLOOD);
 BRPORT_ATTR_FLAG(broadcast_flood, BR_BCAST_FLOOD);
 BRPORT_ATTR_FLAG(isolated, BR_ISOLATED);
+BRPORT_ATTR_FLAG(mcast_dest_lookup, BR_MCAST_DEST_LOOKUP);
+BRPORT_ATTR_FLAG(mcast_src_lookup, BR_MCAST_SRC_LOOKUP);
 BRPORT_ATTR_FLAG(software_fwd, BR_SOFTWARE_FWD);
 
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
@@ -235,6 +237,8 @@ static const struct brport_attribute *brport_attrs[] = {
 	&brport_attr_multicast_flood,
 	&brport_attr_broadcast_flood,
 	&brport_attr_isolated,
+	&brport_attr_mcast_dest_lookup,
+	&brport_attr_mcast_src_lookup,
 	&brport_attr_software_fwd,
 	NULL
 };

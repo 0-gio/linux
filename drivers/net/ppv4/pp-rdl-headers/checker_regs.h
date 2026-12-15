@@ -1,16 +1,16 @@
 /**
- * chk_regs.h
+ * checker_regs.h
  * Description: checker_s HW registers definitions
  * Auto-generated file by RDL Parser, DO NOT CHANGE
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018 Intel Corporation
+ * Copyright (C) 2019-2020 Intel Corporation
  */
 
 #ifndef _PP_CHK_H_
 #define _PP_CHK_H_
 
-#define PP_CHK_GEN_DATE_STR "Monday Oct 15, 2018 [2:34:27 pm]"
+#define PP_CHK_GEN_DATE_STR "Sunday May 17, 2020 [5:26:11 pm]"
 #define PP_CHK_BASE (0xF1800000ULL)
 
 /**
@@ -79,15 +79,16 @@
  *   [12: 0][RW] - Fallback Register:
  *                 [br]bit[0] - Mask send to uC flag
  *                 [br]bit[1] - Mask Drop Session flag
- *                 [br]bit[2] - Mask IPvX OPT flag
- *                 [br]bit[3] - Mask TTL flag
- *                 [br]bit[4] - Mask TCP Control flag
- *                 [br]bit[5] - Mask Fragmentation flag
- *                 [br]bit[6] - Mask MTU check flag
- *                 [br]bit[7] - Mask TCP Acknowledge flag
- *                 [br]bit[8] - Mask Divert Multicast Acknowledge
+ *                 [br]bit[2] - Mask Drop Dynamic flag
+ *                 [br]bit[3] - Mask IPvX OPT flag
+ *                 [br]bit[4] - Mask TTL flag
+ *                 [br]bit[5] - Mask TCP Control flag
+ *                 [br]bit[6] - Mask Fragmentation flag
+ *                 [br]bit[7] - Mask MTU check flag
+ *                 [br]bit[8] - Mask TCP Acknowledge flag
+ *                 [br]bit[9] - Mask Divert Multicast Acknowledge
  *                 flag
- *                 [br]bit[9] - Mask Dynamic Session flag
+ *                 [br]bit[12:10] - not used
  *
  */
 #define PP_CHK_STAGE2_MATCH_FALLBACK_REG ((CHK_BASE_ADDR) + 0x4)
@@ -476,9 +477,9 @@
  * HW_REG_NAME : gcnts_sram1_wreg_0
  * DESCRIPTION : GCNTS Write Register LSbs.             [br]SRAM1
  *               Has:             [br]ADDR [000..063] - Group3.
- *               [br]ADDR [064..127] - Group6.
- *               [br]ADDR [128..143] - Group7.
- *               [br]ADDR [144..151] - Group8.
+ *               [br]ADDR [064..127] - Group6.             [br]ADDR
+ *               [128..143] - Group7.             [br]ADDR
+ *               [144..151] - Group8.
  *
  *  Register Fields :
  *   [31: 0][RW] - 32 LSbits of GCNTS Write Register
@@ -1028,7 +1029,7 @@
  * DESCRIPTION : MISSING Description
  *
  *  Register Fields :
- *   [31: 0][RW] - Counts Packets received on input from Classifier
+ *   [31: 0][RW] - Counts Packets recieved on input from Classifier
  *
  */
 #define PP_CHK_CLS_PKT_CNT_REG ((CHK_BASE_ADDR) + 0x120)
@@ -1036,5 +1037,241 @@
 #define PP_CHK_CLS_PKT_CNT_LEN (32)
 #define PP_CHK_CLS_PKT_CNT_MSK (0xFFFFFFFF)
 #define PP_CHK_CLS_PKT_CNT_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_CHK_SYNC_CNT_REG
+ * HW_REG_NAME : sync_cnt
+ * DESCRIPTION : sync_cnt debug counter, NOTE, B Step ONLY register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - sync_cnt
+ *
+ */
+#define PP_CHK_SYNC_CNT_REG ((CHK_BASE_ADDR) + 0x124)
+#define PP_CHK_SYNC_CNT_OFF (0)
+#define PP_CHK_SYNC_CNT_LEN (32)
+#define PP_CHK_SYNC_CNT_MSK (0xFFFFFFFF)
+#define PP_CHK_SYNC_CNT_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_CHK_SYNC_FIRST_CNT_REG
+ * HW_REG_NAME : sync_first_cnt
+ * DESCRIPTION : sync_first_cnt debug counter, NOTE, B Step ONLY
+ *               register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - sync_first_cnt
+ *
+ */
+#define PP_CHK_SYNC_FIRST_CNT_REG ((CHK_BASE_ADDR) + 0x128)
+#define PP_CHK_SYNC_FIRST_CNT_OFF (0)
+#define PP_CHK_SYNC_FIRST_CNT_LEN (32)
+#define PP_CHK_SYNC_FIRST_CNT_MSK (0xFFFFFFFF)
+#define PP_CHK_SYNC_FIRST_CNT_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_CHK_SEND2UC_CNT_REG
+ * HW_REG_NAME : send2uc_cnt
+ * DESCRIPTION : send2uc_cnt debug counter, NOTE, B Step ONLY
+ *               register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - send2uc_cnt
+ *
+ */
+#define PP_CHK_SEND2UC_CNT_REG ((CHK_BASE_ADDR) + 0x12C)
+#define PP_CHK_SEND2UC_CNT_OFF (0)
+#define PP_CHK_SEND2UC_CNT_LEN (32)
+#define PP_CHK_SEND2UC_CNT_MSK (0xFFFFFFFF)
+#define PP_CHK_SEND2UC_CNT_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_CHK_DROP_FLAG_CNT_REG
+ * HW_REG_NAME : drop_flag_cnt
+ * DESCRIPTION : Drop Flag Counter, NOTE, B Step ONLY register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - drop_flag_cnt
+ *
+ */
+#define PP_CHK_DROP_FLAG_CNT_REG ((CHK_BASE_ADDR) + 0x130)
+#define PP_CHK_DROP_FLAG_CNT_OFF (0)
+#define PP_CHK_DROP_FLAG_CNT_LEN (32)
+#define PP_CHK_DROP_FLAG_CNT_MSK (0xFFFFFFFF)
+#define PP_CHK_DROP_FLAG_CNT_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_CHK_DYNAMIC_CNT_REG
+ * HW_REG_NAME : dynamic_cnt
+ * DESCRIPTION : dynamic_cnt debug counter, NOTE, B Step ONLY
+ *               register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - dynamic_cnt
+ *
+ */
+#define PP_CHK_DYNAMIC_CNT_REG ((CHK_BASE_ADDR) + 0x134)
+#define PP_CHK_DYNAMIC_CNT_OFF (0)
+#define PP_CHK_DYNAMIC_CNT_LEN (32)
+#define PP_CHK_DYNAMIC_CNT_MSK (0xFFFFFFFF)
+#define PP_CHK_DYNAMIC_CNT_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_CHK_IP_OPT_CNT_REG
+ * HW_REG_NAME : ip_opt_cnt
+ * DESCRIPTION : ip_opt_cnt debug counter, NOTE, B Step ONLY
+ *               register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - ip_opt_cnt
+ *
+ */
+#define PP_CHK_IP_OPT_CNT_REG ((CHK_BASE_ADDR) + 0x138)
+#define PP_CHK_IP_OPT_CNT_OFF (0)
+#define PP_CHK_IP_OPT_CNT_LEN (32)
+#define PP_CHK_IP_OPT_CNT_MSK (0xFFFFFFFF)
+#define PP_CHK_IP_OPT_CNT_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_CHK_TTL_EXP_CNT_REG
+ * HW_REG_NAME : ttl_exp_cnt
+ * DESCRIPTION : ttl_exp_cnt debug counter, NOTE, B Step ONLY
+ *               register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - ttl_exp_cnt
+ *
+ */
+#define PP_CHK_TTL_EXP_CNT_REG ((CHK_BASE_ADDR) + 0x13C)
+#define PP_CHK_TTL_EXP_CNT_OFF (0)
+#define PP_CHK_TTL_EXP_CNT_LEN (32)
+#define PP_CHK_TTL_EXP_CNT_MSK (0xFFFFFFFF)
+#define PP_CHK_TTL_EXP_CNT_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_CHK_TCP_CTRL_CNT_REG
+ * HW_REG_NAME : tcp_ctrl_cnt
+ * DESCRIPTION : tcp_ctrl_cnt debug counter, NOTE, B Step ONLY
+ *               register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - tcp_ctrl_cnt
+ *
+ */
+#define PP_CHK_TCP_CTRL_CNT_REG ((CHK_BASE_ADDR) + 0x140)
+#define PP_CHK_TCP_CTRL_CNT_OFF (0)
+#define PP_CHK_TCP_CTRL_CNT_LEN (32)
+#define PP_CHK_TCP_CTRL_CNT_MSK (0xFFFFFFFF)
+#define PP_CHK_TCP_CTRL_CNT_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_CHK_FRG_CNT_REG
+ * HW_REG_NAME : frg_cnt
+ * DESCRIPTION : frg_cnt debug counter, NOTE, B Step ONLY register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - frg_cnt
+ *
+ */
+#define PP_CHK_FRG_CNT_REG ((CHK_BASE_ADDR) + 0x144)
+#define PP_CHK_FRG_CNT_OFF (0)
+#define PP_CHK_FRG_CNT_LEN (32)
+#define PP_CHK_FRG_CNT_MSK (0xFFFFFFFF)
+#define PP_CHK_FRG_CNT_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_CHK_MTU_CNT_REG
+ * HW_REG_NAME : mtu_cnt
+ * DESCRIPTION : mtu_cnt debug counter, NOTE, B Step ONLY register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - mtu_cnt
+ *
+ */
+#define PP_CHK_MTU_CNT_REG ((CHK_BASE_ADDR) + 0x148)
+#define PP_CHK_MTU_CNT_OFF (0)
+#define PP_CHK_MTU_CNT_LEN (32)
+#define PP_CHK_MTU_CNT_MSK (0xFFFFFFFF)
+#define PP_CHK_MTU_CNT_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_CHK_TCP_ACK_CNT_REG
+ * HW_REG_NAME : tcp_ack_cnt
+ * DESCRIPTION : tcp_ack_cnt debug counter, NOTE, B Step ONLY
+ *               register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - tcp_ack_cnt
+ *
+ */
+#define PP_CHK_TCP_ACK_CNT_REG ((CHK_BASE_ADDR) + 0x14C)
+#define PP_CHK_TCP_ACK_CNT_OFF (0)
+#define PP_CHK_TCP_ACK_CNT_LEN (32)
+#define PP_CHK_TCP_ACK_CNT_MSK (0xFFFFFFFF)
+#define PP_CHK_TCP_ACK_CNT_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_CHK_MULTICAST_CNT_REG
+ * HW_REG_NAME : multicast_cnt
+ * DESCRIPTION : multicast_cnt debug counter, NOTE, B Step ONLY
+ *               register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - multicast_cnt
+ *
+ */
+#define PP_CHK_MULTICAST_CNT_REG ((CHK_BASE_ADDR) + 0x150)
+#define PP_CHK_MULTICAST_CNT_OFF (0)
+#define PP_CHK_MULTICAST_CNT_LEN (32)
+#define PP_CHK_MULTICAST_CNT_MSK (0xFFFFFFFF)
+#define PP_CHK_MULTICAST_CNT_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_CHK_MTU_STW_DF_CNT_REG
+ * HW_REG_NAME : mtu_stw_df_cnt
+ * DESCRIPTION : mtu_stw_df debug counter, NOTE, B Step ONLY
+ *               register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - mtu_stw_df
+ *
+ */
+#define PP_CHK_MTU_STW_DF_CNT_REG ((CHK_BASE_ADDR) + 0x154)
+#define PP_CHK_MTU_STW_DF_CNT_OFF (0)
+#define PP_CHK_MTU_STW_DF_CNT_LEN (32)
+#define PP_CHK_MTU_STW_DF_CNT_MSK (0xFFFFFFFF)
+#define PP_CHK_MTU_STW_DF_CNT_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_CHK_EXCEPTION_CNT_REG
+ * HW_REG_NAME : exception_cnt
+ * DESCRIPTION : exception_cnt debug counter, NOTE, B Step ONLY
+ *               register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - exception_cnt
+ *
+ */
+#define PP_CHK_EXCEPTION_CNT_REG ((CHK_BASE_ADDR) + 0x158)
+#define PP_CHK_EXCEPTION_CNT_OFF (0)
+#define PP_CHK_EXCEPTION_CNT_LEN (32)
+#define PP_CHK_EXCEPTION_CNT_MSK (0xFFFFFFFF)
+#define PP_CHK_EXCEPTION_CNT_RST (0x0)
+
+/**
+ * SW_REG_NAME : PP_CHK_DROP_UC_CNT_REG
+ * HW_REG_NAME : drop_uc_cnt
+ * DESCRIPTION : Drop uC Counter, NOTE, B Step ONLY register
+ *
+ *  Register Fields :
+ *   [31: 0][RW] - Counting events of drop when packet should be sent
+ *                 to uC, yet uC timedout
+ *
+ */
+#define PP_CHK_DROP_UC_CNT_REG ((CHK_BASE_ADDR) + 0x15C)
+#define PP_CHK_DROP_UC_CNT_OFF (0)
+#define PP_CHK_DROP_UC_CNT_LEN (32)
+#define PP_CHK_DROP_UC_CNT_MSK (0xFFFFFFFF)
+#define PP_CHK_DROP_UC_CNT_RST (0x0)
 
 #endif

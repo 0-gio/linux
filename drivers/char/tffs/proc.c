@@ -67,7 +67,7 @@ static int avm_urlader_getenv_proc(struct ctl_table *ctl, int write, void *buffe
 	free_val = 1;
 	val	 = avm_urlader_env_get_value_by_id((int)ctl->extra1);
 
-	if (IS_ERR_OR_NULL(val)) {
+	if (val == NULL) {
 		if (default_val) {
 			val = default_val;
 		} else {
@@ -238,17 +238,10 @@ static int avm_urlader_setenv_sysctl(struct ctl_table *ctl, int write, void *buf
 				continue;
 			}
 
-			val = __avm_urlader_env_get_value(var);
-			result = PTR_ERR_OR_ZERO(val);
-			if (result) {
+			val = avm_urlader_env_get_value(var);
+			if (val == NULL) {
 				kfree(var);
-				if (result == -ENOENT) {
-					result = 0;
-					continue;
-				}
-				if (result == -EINTR)
-					result = -ERESTARTSYS;
-				goto err_out;
+				continue;
 			}
 
 			len = snprintf(tmp_buf, sizeof(tmp_buf), "%s\t%s\n", var, val);
@@ -333,8 +326,6 @@ static int avm_urlader_reset_status_proc(struct ctl_table *ctl, int write, void 
 			avm_set_reset_status(RS_BOXCHANGE);
 		} else if (!strcmp(tmp_buf, "operator")) {
 			avm_set_reset_status(RS_OPERATOR);
-		} else if (!strcmp(tmp_buf, "buserror")) {
-			avm_set_reset_status(RS_BUSERROR);
 		} else {
 			result = -EINVAL;
 		}

@@ -959,10 +959,8 @@ static int __ip6_tnl_rcv(struct ip6_tnl *tunnel, struct sk_buff *skb,
 			ip4ip6_fmr_calc(&expected, ip_hdr(skb),
 					skb_tail_pointer(skb), fmr, false);
 
-		if (!ipv6_addr_equal(&ipv6h->saddr, &expected)) {
-			rcu_read_unlock();
+		if (!ipv6_addr_equal(&ipv6h->saddr, &expected))
 			goto drop;
-		}
 	}
 
 	__skb_tunnel_rx(skb, tunnel->dev, tunnel->net);
@@ -1141,12 +1139,12 @@ int ip6_tnl_xmit_ctl(struct ip6_tnl *t,
 			ldev = dev_get_by_index_rcu(net, p->link);
 
 		if (unlikely(!ipv6_chk_addr(net, laddr, ldev, 0)))
-			pr_warn_ratelimited("%s xmit: Local address not yet configured!\n",
-					    p->name);
+			pr_warn("%s xmit: Local address not yet configured!\n",
+				p->name);
 		else if (!ipv6_addr_is_multicast(raddr) &&
 			 unlikely(ipv6_chk_addr(net, raddr, NULL, 0)))
-			pr_warn_ratelimited("%s xmit: Routing loop! Remote address found on this node!\n",
-					    p->name);
+			pr_warn("%s xmit: Routing loop! Remote address found on this node!\n",
+				p->name);
 		else
 			ret = 1;
 		rcu_read_unlock();

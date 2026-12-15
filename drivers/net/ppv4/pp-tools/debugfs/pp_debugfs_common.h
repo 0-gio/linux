@@ -58,7 +58,7 @@ static inline u32 dummy_read_fn(char *cmd_buf)
  *        '@param val' the value to set
  *        '@return' 0 on success, error code otherwise
  */
-#define PP_DEFINE_DBGFS_ATT(name, get, set)                             \
+#define PP_DEFINE_DBGFS_ATT_FMT(name, get, set, fmt)                    \
 	static s32 __dbg_##name##_get(void *data, u64 *val)             \
 	{                                                               \
 		s32 (*__get)(void *data, u64 *val);                     \
@@ -80,7 +80,10 @@ static inline u32 dummy_read_fn(char *cmd_buf)
 		return __set ? __set(data, val) : -EPERM;               \
 	}                                                               \
 	DEFINE_DEBUGFS_ATTRIBUTE(dbg_##name##_fops, __dbg_##name##_get, \
-				 __dbg_##name##_set, "%llu\n")
+				 __dbg_##name##_set, fmt)
+
+#define PP_DEFINE_DBGFS_ATT(name, get, set) \
+	PP_DEFINE_DBGFS_ATT_FMT(name, get, set, "%llu\n")
 
 /**
  * @brief Define Debugfs seq-read/write functions and declare

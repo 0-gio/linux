@@ -892,9 +892,11 @@ static const char *const *of_get_probes(struct device_node *dp)
  * are changing this array!
  */
 static const char *const default_mtd_part_types[] = {
-	"avmpart",
 	"cmdlinepart",
 	"ofpart",
+#ifdef CONFIG_AVM_MTD_PARSER
+	"avmpart",
+#endif
 	NULL
 };
 

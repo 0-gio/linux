@@ -2,7 +2,7 @@
  * Description: Packet Processor Modifier Definitions
  *
  * SPDX-License-Identifier: GPL-2.0-only
- * Copyright (C) 2018-2019 Intel Corporation
+ * Copyright (C) 2018-2020 Intel Corporation
  */
 
 #ifndef __MODIFIER_H__
@@ -90,10 +90,12 @@ enum mod_rcp_type {
 	 *	without nat changes in the inner headers
 	 */
 	MOD_RCP_ESP_V4_TUNNL_ENCAP,
-	/*! Recipe for encapsulating ESP tunnel mode over ipv6(outer)
-	 *	without nat changes in the inner headers
+	/*! Recipe for ESP tunnel mode over ipv4(outer) bypass
+	 *	without nat changes, only total length update
 	 */
-	MOD_RCP_ESP_V6_TUNNL_ENCAP,
+	MOD_RCP_ESP_V4_TUNNL_BPAS,
+	/*! recipe for removing the outer ip header of esp packet */
+	MOD_RCP_ESP_OUTER_IP_REM,
 	/*! Recipe for decapsulating L2TP v2 UDP tunnel over ipv4/ipv6 with
 	 *  inner [ipv4][tcp/udp] packet
 	 */
@@ -159,8 +161,10 @@ enum mod_flags {
 	MOD_6RD_DECP_BIT,
 	/*! ESP V4 tunnel was added */
 	MOD_ESP_V4_TUNNL_ENCP_BIT,
-	/*! ESP V6 tunnel was added */
-	MOD_ESP_V6_TUNNL_ENCP_BIT,
+	/*! ESP V6 tunnel bypass */
+	MOD_ESP_V4_TUNNL_BPAS_BIT,
+	/*! ESP outer ip removal */
+	MOD_ESP_OUTER_IP_REM_BIT,
 	/*! L2TP (V2/V3) UDP over IPv4 was added */
 	MOD_L2TPUDP_IPV4_ENCP_BIT,
 	/*! L2TP (V2/V3) UDP over IPv6 was added */

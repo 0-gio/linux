@@ -35,7 +35,6 @@
 #include <linux/pfn.h>
 #include <avm/enh/fw_info.h>
 #include <avm/enh/module_mem.h>
-#include <avm/watchdog/watchdog.h>
 
 #define snprintf_add(ptxt, txtlen, args...)	do {					\
 	if (ptxt == NULL) {								\
@@ -56,9 +55,8 @@ extern void show_backtrace(struct task_struct *task, const struct pt_regs *regs)
 
 #ifdef CONFIG_AVM_IPI_YIELD
 enum _monitor_ipi_type {
-	monitor_nop,
-	monitor_bt,
-	monitor_bt_and_syncstop
+	monitor_nop = 0x0,
+	monitor_bt = 0x1,
 };
 
 struct _monitor_bt {
@@ -79,11 +77,6 @@ struct _monitor_ipi {
 };
 static atomic_t backtrace_busy;
 static struct _monitor_ipi IPI_Monitor[YIELD_MONITOR_MAX_CORES];
-
-static atomic_t monitor_cpu_stop;
-static atomic_t monitor_use_syncstop_bt; /* arch_trigger_all_cpu_backtrace() use cached bt-values */
-static struct _monitor_bt monitor_syncstop_bt[YIELD_MONITOR_MAX_CORES][YIELD_MONITOR_MAX_TC];
-
 static int monitor_ipi_yield_context(int signal __attribute__((unused)),
 				     void *handle);
 static int __get_userinfo(char *buf, unsigned int maxbuflen,
@@ -523,12 +516,10 @@ static int trigger_yield_monitor(unsigned int core, enum _monitor_ipi_type type,
 	while (retry && atomic_read(&m_ipi->ready) == 0) {
 		udelay(1);
 		retry--;
-		cpu_relax();
 	}
 	if (atomic_read(&m_ipi->ready)) {
 		switch (type) {
 		case monitor_bt:
-		case monitor_bt_and_syncstop:
 			memcpy(buf, &m_ipi->buf.bt, sizeof(m_ipi->buf.bt));
 			break;
 		case monitor_nop:
@@ -575,11 +566,9 @@ static struct pt_regs *thread_correct_if_exceptioncontext(struct pt_regs *pt_reg
  */
 static void fill_bt_data_per_core(struct _monitor_bt bt[], unsigned int el)
 {
-	unsigned long haltval, vpflags, dmtflags;
+	unsigned long haltval;
 	unsigned int tc;
 
-	dmtflags = dmt();
-	vpflags  = dvpe();
 	for (tc = 0; tc < el; tc++) {
 		settc(tc);
 		if (!(read_tc_c0_tcstatus() & TCSTATUS_A)) {
@@ -592,7 +581,6 @@ static void fill_bt_data_per_core(struct _monitor_bt bt[], unsigned int el)
 		} else {
 			haltval = read_tc_c0_tchalt();
 			write_tc_c0_tchalt(1);
-			ehb();
 		}
 		READ_TCGPR(&bt[tc].ptregs, 1);
 		READ_TCGPR(&bt[tc].ptregs, 2);
@@ -636,61 +624,8 @@ static void fill_bt_data_per_core(struct _monitor_bt bt[], unsigned int el)
 		bt[tc].valid = 1;
 		if (!haltval) {
 			write_tc_c0_tchalt(0);
-			ehb();
 		}
 	}
-	evpe(vpflags);
-	emt(dmtflags);
-}
-
-/**
- * back in linux-context - stop watchdog before
- */
-static void stop_cpu_hook(void)
-{
-	/* stop watchdog on this cpu! */
-	AVM_WATCHDOG_local_stop();
-	pr_err("%s cpu%u - stopped status=%x\n", __func__,
-	       smp_processor_id(),
-	       read_c0_status());
-	for (;;)
-		;
-}
-
-/**
- */
-static void stop_all_tc_per_core(unsigned int core, unsigned int tcs)
-{
-	unsigned long vpflags, dmtflags;
-	unsigned int tc;
-	int cpuid;
-
-	dmtflags = dmt();
-	vpflags  = dvpe();
-	for (tc = 0; tc < tcs; tc++) {
-		settc(tc);
-		if (!(read_tc_c0_tcstatus() & TCSTATUS_A))
-			continue;
-
-		if (read_tc_c0_tcbind() == read_c0_tcbind())
-			/* not ourself */
-			continue;
-
-		cpuid = get_cpuid_by_mt(core, tc, NULL);
-
-		write_tc_c0_tchalt(1);
-		ehb();
-		if (cpuid >= 0) {
-			set_cpu_online(cpuid, 0); /* prevent following smp-calls */
-			write_vpe_c0_status(read_vpe_c0_status() & ~ST0_IE); /* prevent interrupts */
-			write_tc_c0_tcrestart(stop_cpu_hook);
-			ehb();
-			write_tc_c0_tchalt(0);
-			ehb();
-		}
-	}
-	evpe(vpflags);
-	emt(dmtflags);
 }
 
 /**
@@ -708,10 +643,6 @@ static int monitor_ipi_yield_context(int signal __attribute__((unused)),
 	switch (m_ipi->type) {
 	case monitor_bt:
 		fill_bt_data_per_core(m_ipi->buf.bt, ARRAY_SIZE(m_ipi->buf.bt));
-		break;
-	case monitor_bt_and_syncstop:
-		fill_bt_data_per_core(m_ipi->buf.bt, ARRAY_SIZE(m_ipi->buf.bt));
-		stop_all_tc_per_core(m_ipi->core, ARRAY_SIZE(m_ipi->buf.bt));
 		break;
 	case monitor_nop:
 	default:
@@ -807,46 +738,13 @@ static inline int is_yieldthread(unsigned int tc)
 }
 #endif
 
-/**
- * - save all tc-register and stop all tc's
- * - linux-cpu's parked on stop_cpu_hook() - last action: call AVM_WATCHDOG_local_stop()
- * further call of arch_trigger_all_cpu_backtrace() will use content of monitor_syncstop_bt[]
+/* Stub for avm_stop_all_other_cpus as AVM_WATCHDOG_local_stop() is currently
+ * missing on PRX. See the GRX branch for a proper implementation.
  */
 int avm_stop_all_other_cpus(void)
 {
-	int ret = 0;
-#ifdef CONFIG_AVM_IPI_YIELD
-	int local_ret;
-	unsigned long flags;
-	unsigned int core;
-
-
-	if (atomic_xchg(&monitor_cpu_stop, 1))
-		/* happens ...  nmi() calls die() */
-		return 1;
-
-	local_irq_save(flags);
-	for (core = 0; core < YIELD_MONITOR_MAX_CORES; core++) {
-		/*
-		 * FIXME: We can deadlock here if the stopped cpus (or this
-		 * cpu, being interrupted by the NMI) holds a lock in the
-		 * IPI_Monitor[] array.
-		 */
-		local_ret = trigger_yield_monitor(core, monitor_bt_and_syncstop, &monitor_syncstop_bt[core]);
-		if (local_ret) {
-			pr_err("bthelper: Failed to stop CPU %d: %d\n", core, local_ret);
-			ret = local_ret;
-		}
-	}
-	local_irq_restore(flags);
-
-	if (ret == 0)
-		atomic_set(&monitor_use_syncstop_bt, 1);
-
-	/* We might have interrupted arch_trigger_all_cpu_backtrace(). */
-	atomic_set(&backtrace_busy, 0);
-#endif
-	return ret;
+#warning "avm_stop_all_other_cpus() is stubbed out"
+	return 0;
 }
 
 /**
@@ -869,10 +767,8 @@ bool arch_trigger_all_cpu_backtrace(const cpumask_t *cpu_mask)
 		unsigned int tc;
 
 		memset(&bt, 0, sizeof(bt));
-		if (atomic_read(&monitor_use_syncstop_bt)) {
-			/* all cpu's stopped - use cached registers */
-			memcpy(&bt, &monitor_syncstop_bt[core], sizeof(bt));
-		} else if (trigger_yield_monitor(core, monitor_bt, &bt)) {
+
+		if (trigger_yield_monitor(core, monitor_bt, &bt)) {
 			continue;
 		}
 		for (tc = 0; tc < ARRAY_SIZE(bt); tc++) {
@@ -1253,19 +1149,14 @@ static int ai_kernelmode = UNALIGNED_ACTION_FIXUP
 	/*--- | UNALIGNED_WARN ---*/
 	;
 
-#define DEVELOPER_TIME_MEASURE_SEC  (60)
-#define DEVELOPER_TIME_MEASURE_PERIOD 8
-#define DEVELOPER_TIME_WINDOW_SEC   (DEVELOPER_TIME_MEASURE_SEC * DEVELOPER_TIME_MEASURE_PERIOD)
-#define DEVELOPER_WARNING_THRESHOLD (DEVELOPER_TIME_WINDOW_SEC)	/* one unaligned per second */
+static int developer_ai_usermode;
+static int developer_ai_kernelmode;
+#define DEVELOPER_WARNING_THRESHOLD 256
 
 static struct _ai_info {
 	unsigned long ai_count;
 	unsigned long last_pc;
 	char last_comm[TASK_COMM_LEN];
-
-	int ai_mode;
-	unsigned long ts_window;
-	unsigned long ai_count_ts;
 } ai_info[2];
 
 #define AI_SYS 0
@@ -1276,50 +1167,12 @@ static struct _ai_info {
 
 /**
  */
-static inline int inc_ai_info(int ai_idx, unsigned long pc)
+static inline void inc_ai_info(int ai_idx, unsigned long pc)
 {
-	struct _ai_info *pai = &ai_info[ai_idx];
-	int ai_mode;
-
-	pai->ai_count++;
-	pai->last_pc = pc;
-	memcpy(pai->last_comm, current->comm, TASK_COMM_LEN);
-
-	ai_mode = pai->ai_mode;
-	if (likely(ai_mode == 0))
-		return 0;
-
-	if (time_is_before_jiffies(pai->ts_window)) {
-		unsigned long diff;
-
-		pai->ts_window = jiffies + (DEVELOPER_TIME_MEASURE_SEC * HZ);
-		/* approximate ... because not normalized with ts-window
-		 * (ts-window can be greater)
-		 */
-		diff = pai->ai_count - pai->ai_count_ts;
-		pr_debug("%s:%s ai_count=%lu: ai_count_ts=%lu (diff=%lu)\n",
-			 __func__,
-			 ai_idx == AI_SYS ? "SYS" : "USER",
-			 pai->ai_count, pai->ai_count_ts, diff);
-
-		/* slide approx. DEVELOPER_TIME_MEASURE_SEC */
-		pai->ai_count_ts = pai->ai_count - (diff * (DEVELOPER_TIME_MEASURE_PERIOD - 1)) / ( DEVELOPER_TIME_MEASURE_PERIOD);
-		if (diff > DEVELOPER_WARNING_THRESHOLD) {
-			pai->ai_mode = 0;
-			return ai_mode;
-		}
-	}
-	return 0;
+	ai_info[ai_idx].ai_count++;
+	ai_info[ai_idx].last_pc = pc;
+	memcpy(ai_info[ai_idx].last_comm, current->comm, TASK_COMM_LEN);
 }
-
-static inline void setup_developer_ai_info(int ai_idx, int ai_mode)
-{
-	struct _ai_info *pai = &ai_info[ai_idx];
-
-	pai->ts_window = jiffies;
-	pai->ai_mode   = ai_mode;
-}
-
 #define UNALIGNED_MAX_SCORE_ENTRIES 8
 #if defined(UNALIGNED_MAX_SCORE_ENTRIES)
 /**
@@ -1442,34 +1295,20 @@ table_settings:
 }
 
 /**
+ * die Normierung erfolgt entsprechend des Zeitfensters
  */
-static char *norm_ai_per_timer(char *txt, unsigned int txtlen, unsigned long ai, unsigned int sec)
+static const char *norm_ai(unsigned long *ai, unsigned int sec)
 {
-	unsigned long long tmp, value;
-	unsigned long rem;
-	char *unit = "s";
-
 	if (sec >= 60 * 60) {
-		unit  = "h";
-		tmp   = (unsigned long long)ai * 60 * 60 * 100;
-		value = (unsigned long long)ai * 60 * 60;
-	} else if (sec >= 60) {
-		unit  = "min";
-		tmp   = (unsigned long long)ai * 60 * 100;
-		value = (unsigned long long)ai * 60;
-	} else {
-		if (sec == 0)
-			sec = 1;
-		tmp   = (ai * 100);
-		value = ai;
+		*ai *= 60 * 60;
+		return "h";
 	}
-	do_div(tmp, sec);
-	rem = do_div(tmp, 100);
-	do_div(value, sec);
-	snprintf(txt, txtlen, "%5lu.%02lu/%s", (unsigned long)value, rem, unit);
-	return txt;
+	if (sec >= 60) {
+		*ai *= 60;
+		return "min";
+	}
+	return "s";
 }
-
 /**
  */
 static unsigned long
@@ -1477,25 +1316,18 @@ show_unaligned_access_table(struct seq_file *seq,
 			    struct _unaligned_access_score_entry table[],
 			    unsigned int table_entries, unsigned int usermode)
 {
-	char text[64];
-	struct timespec uptime;
 	char comm[sizeof(table[0].shortcomm) + 1];
 	unsigned int i;
 	unsigned long sum = 0;
 	unsigned long address;
-	unsigned long boot_sec;
-	unsigned long boot_ai;
 
-	get_monotonic_boottime(&uptime);
-	boot_sec = uptime.tv_sec;
-	boot_ai  = ai_info[usermode ? AI_USER : AI_SYS].ai_count;
-	seq_printf(seq, "%s:\nunaligneds\t unaligneds/time (all: %s)\t\n",
-		   usermode ? "User-Scorelist" : "System-Scorelist",
-		   norm_ai_per_timer(text, sizeof(text), boot_ai, boot_sec));
+	seq_printf(seq, "%s:\nunaligneds\t unaligneds/time\t\n",
+		   usermode ? "User-Scorelist" : "System-Scorelist");
 	for (i = 0; i < table_entries; i++) {
 		if (table[i].unaligneds) {
 			unsigned long ai_per_time = table[i].unaligneds;
 			unsigned long sec = (jiffies - table[i].ts) / HZ;
+			const char *post_fix = norm_ai(&ai_per_time, sec);
 
 			sum += table[i].unaligneds;
 			if (sec == 0)
@@ -1517,9 +1349,10 @@ show_unaligned_access_table(struct seq_file *seq,
 					pcomm = comm;
 					tsk = NULL;
 				}
-				seq_printf(seq, "%10lu \t%s \t %s(%u) pc=0x%p ",
+				seq_printf(seq, "%10lu \t%5lu.%02lu/%s \t %s(%u) pc=0x%p ",
 						table[i].unaligneds,
-						norm_ai_per_timer(text, sizeof(text), ai_per_time, sec),
+						ai_per_time / sec, ((ai_per_time * 100) / sec) % 100,
+						post_fix,
 						pcomm,
 						table[i].pid, table[i].pc);
 				if (table[i].caddr_of) {
@@ -1536,8 +1369,9 @@ show_unaligned_access_table(struct seq_file *seq,
 				}
 				seq_puts(seq, "\n");
 			} else {
-				seq_printf(seq, "%10lu \t%s \t 0x%p(%pS) ", table[i].unaligneds,
-						norm_ai_per_timer(text, sizeof(text), ai_per_time, sec),
+				seq_printf(seq, "%10lu \t%5lu.%02lu/%s \t 0x%p(%pS) ", table[i].unaligneds,
+						ai_per_time / sec, ((ai_per_time * 100) / sec) % 100,
+						post_fix,
 						table[i].pc, table[i].pc);
 				if (table[i].caddr_of) {
 					print_code_range(seq, ":",
@@ -1580,7 +1414,7 @@ int track_unaligned_position(struct pt_regs *regs)
 	pc = (unsigned int __user *)exception_epc(regs);
 
 	if (!user_mode(regs)) {
-		ai_kernelmode |= inc_ai_info(AI_SYS, (unsigned long)pc);
+		inc_ai_info(AI_SYS, (unsigned long)pc);
 #if defined(UNALIGNED_MAX_SCORE_ENTRIES)
 		add_unaligned_access_to_table(pc, sys_score_table,
 					      ARRAY_SIZE(sys_score_table), 0);
@@ -1603,9 +1437,13 @@ int track_unaligned_position(struct pt_regs *regs)
 				show_backtrace(current, regs);
 			}
 		}
+		if (unlikely(developer_ai_kernelmode && (ai_sys > DEVELOPER_WARNING_THRESHOLD))) {
+			ai_kernelmode |= developer_ai_kernelmode;
+			developer_ai_kernelmode = 0; /*--- switch on only one time ---*/
+		}
 		return (ai_kernelmode & UNALIGNED_ACTION_SIGNAL) ? -2 : 0;
 	}
-	ai_usermode |= inc_ai_info(AI_USER, (unsigned long)pc);
+	inc_ai_info(AI_USER, (unsigned long)pc);
 #if defined(UNALIGNED_MAX_SCORE_ENTRIES)
 	add_unaligned_access_to_table(pc, user_score_table,
 				      ARRAY_SIZE(user_score_table),
@@ -1629,6 +1467,10 @@ int track_unaligned_position(struct pt_regs *regs)
 			print_mem_config(current->mm, (unsigned long)pc);
 		}
 		/*--- show_registers(regs); ---*/
+	}
+	if (unlikely(developer_ai_usermode && (ai_user > DEVELOPER_WARNING_THRESHOLD))) {
+		ai_usermode |= developer_ai_usermode;
+		developer_ai_usermode = 0; /*--- switch on only one time ---*/
 	}
 	return (ai_usermode & UNALIGNED_ACTION_SIGNAL) ? -2 : 0;
 }
@@ -1817,8 +1659,8 @@ static int __init alignment_init(void)
 #endif
 
 	if (avm_fw_is_internal()) {
-		setup_developer_ai_info(AI_SYS, UNALIGNED_WARN);
-		setup_developer_ai_info(AI_USER, UNALIGNED_WARN);
+		developer_ai_usermode = UNALIGNED_WARN;
+		developer_ai_kernelmode = UNALIGNED_WARN;
 	}
 
 	return ret;

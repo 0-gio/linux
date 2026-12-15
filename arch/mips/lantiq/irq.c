@@ -22,7 +22,7 @@
 #include <irq.h>
 
 #if defined(CONFIG_AVM_POWER)
-#include <avm/power/power.h>
+#include <linux/avm_power.h>
 #endif /*--- #if defined(CONFIG_AVM_POWER) ---*/
 
 /* register definitions - internal irqs */

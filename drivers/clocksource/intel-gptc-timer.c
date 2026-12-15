@@ -34,7 +34,7 @@
 #include <asm/time.h>
 
 #include <clocksource/intel-gptc-timer.h>
-#ifdef CONFIG_LTQ_VMB
+#if (IS_ENABLED(CONFIG_LTQ_VMB) && IS_ENABLED(CONFIG_LTQ_UMT_SW_MODE))
 #include <asm/ltq_vmb.h>
 #include <linux/irqchip/mips-gic.h>
 #elif defined(CONFIG_AVM_IPI_YIELD)
@@ -1012,7 +1012,7 @@ static int __init gptc_heartbeat_init(void)
 }
 arch_initcall(gptc_heartbeat_init);
 
-#if defined(CONFIG_LTQ_VMB)
+#if (IS_ENABLED(CONFIG_LTQ_VMB) && IS_ENABLED(CONFIG_LTQ_UMT_SW_MODE))
 #define GPTC_TC_THREAD_STACK_SIZE 4096
 #define GPTC_TC_THREAD_STACK_RESERVED_SIZE (32 + sizeof(struct pt_regs))
 

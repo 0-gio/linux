@@ -16,7 +16,7 @@
 #include <linux/timer.h> /* For sync/done timers      */
 #include <linux/jiffies.h> /* For jiffies               */
 #include <linux/pp_qos_api.h> /* For QoS manager APIs      */
-#include <linux/learning_layer_api.h>
+#include <linux/pktprs.h>
 
 #include "uc.h"
 #include "classifier.h"
@@ -99,7 +99,7 @@ struct tdox_db_stats {
 
 /**
  * @brief Tdox database definitions
-*/
+ */
 struct smgr_tdox_db {
 	/*! turbodox enable */
 	bool enable;
@@ -217,9 +217,8 @@ static u32 tdox_list_count(struct list_head *list)
 	u32 cnt = 0;
 	struct tdox_db_entry *ent;
 
-	list_for_each_entry (ent, list, tdox_node) {
+	list_for_each_entry (ent, list, tdox_node)
 		cnt++;
-	}
 
 	return cnt;
 }
@@ -282,22 +281,22 @@ bool smgr_tdox_is_info_valid(struct pp_sess_create_args *args)
 		return false;
 	}
 
-	if (!args->in_pkt || !args->eg_pkt) {
+	if (!args->rx || !args->tx) {
 		pr_debug("TDOX requires in/eg packets\n");
 		atomic_inc(&db->stats.tdox_create_args_err);
 		return false;
 	}
 
-	if (!(args->in_pkt->fv_outer_bitmap & FV_L4_TCP)) {
+	if (!PKTPRS_IS_TCP(args->rx, HDR_OUTER)) {
 		pr_debug("TDOX supports only TCP\n");
 		atomic_inc(&db->stats.tdox_create_args_err);
 		return false;
 	}
 
-	if (args->in_pkt->fv_outer_bitmap & FV_L3_FRAG_1ST ||
-	    args->in_pkt->fv_inner_bitmap & FV_L3_FRAG_1ST ||
-	    args->eg_pkt->fv_outer_bitmap & FV_L3_FRAG_1ST ||
-	    args->eg_pkt->fv_inner_bitmap & FV_L3_FRAG_1ST) {
+	if (pktprs_first_frag(args->rx, HDR_OUTER) ||
+	    pktprs_first_frag(args->rx, HDR_INNER) ||
+	    pktprs_first_frag(args->tx, HDR_OUTER) ||
+	    pktprs_first_frag(args->rx, HDR_INNER)) {
 		pr_debug("TDOX does not support fragmented packets\n");
 		atomic_inc(&db->stats.tdox_create_args_err);
 		return false;
@@ -324,7 +323,7 @@ static s32 tdox_set_db_entry(struct tdox_db_entry *tdox_ent,
 	tdox_ent->info.supp_enable =
 		SESS_ARGS_IS_FLAG_ON(sess, PP_SESS_FLAG_TDOX_SUPP_BIT);
 
-	if (SESS_INGRS_TUNN_BMAP(sess))
+	if (PKTPRS_IS_MULTI_LEVEL(SESS_RX_PKT(sess)))
 		tdox_ent->info.threshold = TDOX_DEFAULT_AVG_PKT_SIZE_TUNN_THR;
 	else
 		tdox_ent->info.threshold = TDOX_DEFAULT_AVG_PKT_SIZE_THR;

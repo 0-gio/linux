@@ -437,6 +437,10 @@ static void tps65273_shutdown(struct i2c_client *client)
 
 	for (i = 0; i < TPS65273_NUM_REGULATOR; i++) {
 		struct regulator_dev *rdev = tps->rdev[i];
+
+		if (tps->pdata->rdata[i].init_data->constraints.always_on)
+			continue;
+
 		do {
 			ret = regmap_update_bits(tps->regmap,
 						 TPS65273_REG_VOUT1_SEL + i,

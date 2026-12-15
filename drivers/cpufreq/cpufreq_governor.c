@@ -23,7 +23,7 @@
 
 #include "cpufreq_governor.h"
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
-#include <avm/profile/profile.h>
+#include <linux/avm_profile.h>
 #endif
 
 static DEFINE_PER_CPU(struct cpu_dbs_info, cpu_dbs);

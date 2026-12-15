@@ -2,7 +2,7 @@
 
 #include <linux/kernel.h>
 
-#if IS_ENABLED(CONFIG_AVM_KERNEL)
+#if IS_ENABLED(CONFIG_MTD_AVM_MTDRAM)
 /* Returns true if the given address range [base, base + size) overlaps with
  * and mtdram device.
  */

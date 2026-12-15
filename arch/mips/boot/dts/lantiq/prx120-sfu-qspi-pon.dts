@@ -1,5 +1,6 @@
 /dts-v1/;
 #include "prx321-sfu.dtsi"
+#include "prx300-pon.dtsi"
 
 / {
 	model = "PRX120-SFU-QSPI-PON";
@@ -26,24 +27,20 @@
 	status = "disabled";
 };
 
+&lan_xpcs0 {
+	status = "disabled";
+};
+
 &lan0 {
 	status = "disabled";
 };
 
-&pon_eth {
-	status = "okay";
+&gsw_mac1 {
+	/delete-property/ reset-gpios;
 };
 
-&pon_ptp0 {
-	status = "okay";
-};
-
-&pon_ptp1 {
-	status = "okay";
-};
-
-&ponmbox1 {
-	status = "okay";
+&aquantia_phy {
+	status = "disabled";
 };
 
 &ssc0 {
@@ -56,4 +53,3 @@
 		status = "okay";
 	};
 };
-

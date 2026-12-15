@@ -20,6 +20,7 @@
 #include "infra.h"
 #include "classifier.h"
 #include "checker.h"
+#include "rx_dma.h"
 #include "uc.h"
 #include "uc_regs.h"
 #include "uc_internal.h"
@@ -86,6 +87,11 @@ static u32 txm_cred_base;
 static phys_addr_t chk_base_addr;
 
 /**
+ * @brief classifier physical base address
+ */
+static phys_addr_t cls_base_addr;
+
+/**
  * @brief checker counter cache physical base address
  */
 static phys_addr_t chk_ctrs_cache_base_addr;
@@ -114,9 +120,6 @@ static size_t logger_buff_sz;
  * @brief UC Tdox state offset
  */
 static u32 tdox_state_arr_offset;
-
-/* @brief Reassembly stats offset in the egress UC SRAM */
-static u32 reass_stats_sram_off;
 
 /**
  * @define base address for the tx manager add packet credit
@@ -175,10 +178,10 @@ bool uc_is_cpu_valid(bool uc_is_egr, u32 cid)
 /**
  * @brief Test whether a task id is valid or not
  * @param uc_is_egr select cluster
- * @param tid task if
+ * @param tid task id
  * @return bool true in case it is valid, false otherwise
  */
-static bool uc_is_task_is_valid(bool uc_is_egr, u32 tid)
+static bool uc_is_task_id_valid(bool uc_is_egr, u32 tid)
 {
 	u32 num_tasks = uc_is_egr ? UC_EGR_MAXTASK : UC_ING_MAXTASK;
 
@@ -190,7 +193,107 @@ static bool uc_is_task_is_valid(bool uc_is_egr, u32 tid)
 	return false;
 }
 
-s32 uc_reass_stats_get(u32 cid, struct reassembly_stats *stats)
+/**
+ * @brief Test whether egress port id is valid or not
+ * @param port the port id
+ * @return bool true in case it is valid, false otherwise
+ */
+static bool uc_is_egr_port_valid(u32 port)
+{
+	if (port < UC_EGR_MAX_PORT)
+		return true;
+
+	pr_err("invalid egress port id %u\n", port);
+	return false;
+}
+
+s32 uc_egr_writer_port_en_get(u32 port, bool *en)
+{
+	u64 addr;
+
+	if (unlikely(ptr_is_null(en)))
+		return -EINVAL;
+
+	if (!uc_is_egr_port_valid(port))
+		return -EINVAL;
+
+	if (pp_silicon_step_get() == PP_SSTEP_A)
+		addr = UC_EGR_A_WRITER_PORT_ENABLE(port);
+	else
+		addr = UC_EGR_B_WRITER_PORT_ENABLE(port + UC_B_TXMGR_PORT_OFF);
+
+	*en = !!PP_REG_RD32(addr);
+
+	return 0;
+}
+
+s32 uc_egr_writer_map_get(u32 cid, u32 port, u32 *queue)
+{
+	u64 addr;
+
+	if (unlikely(ptr_is_null(queue)))
+		return -EINVAL;
+
+	if (!uc_is_cpu_valid(UC_IS_EGR, cid) || !uc_is_egr_port_valid(port))
+		return -EINVAL;
+
+	if (pp_silicon_step_get() == PP_SSTEP_A)
+		addr = UC_EGR_A_WRITER_MAP(cid, port);
+	else
+		addr = UC_EGR_A_WRITER_MAP(cid, port + UC_B_TXMGR_PORT_OFF);
+
+	*queue = PP_REG_RD32(addr);
+
+	return 0;
+}
+
+s32 uc_egr_writer_queue_credit_get(u32 cid, u32 port, u32 *credit)
+{
+	u64 addr;
+
+	if (unlikely(ptr_is_null(credit)))
+		return -EINVAL;
+
+	if (!uc_is_cpu_valid(UC_IS_EGR, cid) || !uc_is_egr_port_valid(port))
+		return -EINVAL;
+
+	if (pp_silicon_step_get() == PP_SSTEP_A)
+		addr = UC_EGR_A_WRITER_QUEUE_CREDIT(cid, port);
+	else
+		addr = UC_EGR_B_WRITER_QUEUE_CREDIT(cid,
+						    port + UC_B_TXMGR_PORT_OFF);
+
+	*credit = PP_REG_RD32(addr);
+
+	return 0;
+}
+
+s32 uc_egr_writer_port_credit_get(u32 port, u32 *credit)
+{
+	u64 addr;
+
+	if (unlikely(ptr_is_null(credit)))
+		return -EINVAL;
+
+	if (!uc_is_egr_port_valid(port))
+		return -EINVAL;
+
+	if (pp_silicon_step_get() == PP_SSTEP_A)
+		addr = UC_EGR_A_WRITER_PORT_CREDIT(port);
+	else
+		addr = UC_EGR_B_WRITER_PORT_CREDIT(port + UC_B_TXMGR_PORT_OFF);
+
+	*credit = PP_REG_RD32(addr);
+
+	return 0;
+}
+
+void uc_stats_reset(void)
+{
+	PP_REG_WR32(UC_SR(EGRESS, UC_SR_RESET_OFF), 1);
+}
+
+s32 uc_mcast_cpu_stats_get(u32 cid, struct mcast_stats *stats)
 {
 	u32 off;
 
@@ -200,8 +303,142 @@ s32 uc_reass_stats_get(u32 cid, struct reassembly_stats *stats)
 	if (!uc_is_cpu_valid(UC_IS_EGR, cid))
 		return -EINVAL;
 
-	off = reass_stats_sram_off + cid * sizeof(*stats);
-	PP_REG_RD_REP(UC_SSRAM(EGRESS, off), stats, sizeof(*stats));
+	off = offsetof(struct egress_stats, mcast) +
+	      cid * sizeof(struct egress_stats);
+
+	PP_REG_RD_REP(UC_SR(EGRESS, off), stats, sizeof(*stats));
+
+	return 0;
+}
+
+s32 uc_ipsec_cpu_stats_get(u32 cid, struct ipsec_stats *stats)
+{
+	u32 off;
+
+	if (unlikely(ptr_is_null(stats)))
+		return -EINVAL;
+
+	if (!uc_is_cpu_valid(UC_IS_EGR, cid))
+		return -EINVAL;
+
+	off = offsetof(struct egress_stats, ipsec) +
+	      cid * sizeof(struct egress_stats);
+
+	PP_REG_RD_REP(UC_SR(EGRESS, off), stats, sizeof(*stats));
+
+	return 0;
+}
+
+s32 uc_reass_cpu_stats_get(u32 cid, struct reassembly_stats *stats)
+{
+	u32 off;
+
+	if (unlikely(ptr_is_null(stats)))
+		return -EINVAL;
+
+	if (!uc_is_cpu_valid(UC_IS_EGR, cid))
+		return -EINVAL;
+
+	off = offsetof(struct egress_stats, reass) +
+	      cid * sizeof(struct egress_stats);
+
+	PP_REG_RD_REP(UC_SR(EGRESS, off), stats, sizeof(*stats));
+
+	return 0;
+}
+
+s32 uc_frag_cpu_stats_get(u32 cid, struct frag_stats *stats)
+{
+	u32 off;
+
+	if (unlikely(ptr_is_null(stats)))
+		return -EINVAL;
+
+	if (!uc_is_cpu_valid(UC_IS_EGR, cid))
+		return -EINVAL;
+
+	off = offsetof(struct egress_stats, frag) +
+	      cid * sizeof(struct egress_stats);
+
+	PP_REG_RD_REP(UC_SR(EGRESS, off), stats, sizeof(*stats));
+
+	return 0;
+}
+
+s32 uc_mcast_stats_get(struct mcast_stats *stats)
+{
+	struct mcast_stats cpu_stats;
+	s32 ret;
+	u32 i;
+
+	for (i = 0; i < UC_CPUS_MAX; i++) {
+		if (!uc_is_cpu_active(UC_IS_EGR, i))
+			continue;
+
+		ret = uc_mcast_cpu_stats_get(i, &cpu_stats);
+		if (unlikely(ret)) {
+			pr_err("failed to get mcast uc cpu %u counters\n", i);
+			return ret;
+		}
+		stats->rx_pkt += cpu_stats.rx_pkt;
+		stats->tx_pkt += cpu_stats.tx_pkt;
+		stats->drop_pkt += cpu_stats.drop_pkt;
+		stats->mirror_tx_pkt += cpu_stats.mirror_tx_pkt;
+		stats->mirror_drop_pkt += cpu_stats.mirror_drop_pkt;
+	}
+
+	return 0;
+}
+
+s32 uc_reass_stats_get(struct reassembly_stats *stats)
+{
+	struct reassembly_stats cpu_stats;
+	s32 ret;
+	u32 i;
+	u64 *it1, *it2;
+
+	for (i = 0; i < UC_CPUS_MAX; i++) {
+		if (!uc_is_cpu_active(UC_IS_EGR, i))
+			continue;
+
+		ret = uc_reass_cpu_stats_get(i, &cpu_stats);
+		if (unlikely(ret)) {
+			pr_err("failed to get reassembly uc cpu %u counters\n",
+			       i);
+			return ret;
+		}
+
+		/* add all counters to stats */
+		it2 = (u64 *)(&cpu_stats);
+		for_each_struct_mem(stats, it1, it2++)
+			*it1 += *it2;
+	}
+
+	return 0;
+}
+
+s32 uc_frag_stats_get(struct frag_stats *stats)
+{
+	struct frag_stats cpu_stats;
+	s32 ret;
+	u32 i;
+
+	for (i = 0; i < UC_CPUS_MAX; i++) {
+		if (!uc_is_cpu_active(UC_IS_EGR, i))
+			continue;
+
+		ret = uc_frag_cpu_stats_get(i, &cpu_stats);
+		if (unlikely(ret)) {
+			pr_err("failed to get frag uc cpu %u counters\n", i);
+			return ret;
+		}
+		stats->rx_pkt += cpu_stats.rx_pkt;
+		stats->tx_pkt += cpu_stats.tx_pkt;
+		stats->total_drops += cpu_stats.total_drops;
+		stats->bmgr_drops += cpu_stats.bmgr_drops;
+		stats->df_drops += cpu_stats.df_drops;
+		stats->max_frags_drops += cpu_stats.max_frags_drops;
+	}
 
 	return 0;
 }
@@ -216,7 +453,7 @@ s32 uc_task_pc_get(bool uc_is_egr, u32 cid, u32 tid, u32 *pc)
 	if (!uc_is_cpu_active(uc_is_egr, cid))
 		return -EINVAL;
 
-	if (!uc_is_task_is_valid(uc_is_egr, tid))
+	if (!uc_is_task_id_valid(uc_is_egr, tid))
 		return -EINVAL;
 
 	if (pp_silicon_step_get() == PP_SSTEP_A) {
@@ -246,7 +483,7 @@ s32 uc_task_status32_get(bool uc_is_egr, u32 cid, u32 tid, u32 *status)
 	if (!uc_is_cpu_active(uc_is_egr, cid))
 		return -EINVAL;
 
-	if (!uc_is_task_is_valid(uc_is_egr, tid))
+	if (!uc_is_task_id_valid(uc_is_egr, tid))
 		return -EINVAL;
 
 	if (pp_silicon_step_get() == PP_SSTEP_A) {
@@ -275,7 +512,7 @@ s32 uc_task_ready_get(bool uc_is_egr, u32 cid, u32 tid, bool *ready)
 	if (!uc_is_cpu_active(uc_is_egr, cid))
 		return -EINVAL;
 
-	if (!uc_is_task_is_valid(uc_is_egr, tid))
+	if (!uc_is_task_id_valid(uc_is_egr, tid))
 		return -EINVAL;
 
 	if (uc_is_egr)
@@ -301,7 +538,7 @@ s32 uc_task_popa_active_get(bool uc_is_egr, u32 cid, u32 tid, bool *active,
 	if (!uc_is_cpu_active(uc_is_egr, cid))
 		return -EINVAL;
 
-	if (!uc_is_task_is_valid(uc_is_egr, tid))
+	if (!uc_is_task_id_valid(uc_is_egr, tid))
 		return -EINVAL;
 
 	if (uc_is_egr)
@@ -352,7 +589,7 @@ s32 uc_task_regs_get(bool uc_is_egr, u32 cid, u32 tid, u32 *regs, u32 num)
 	if (!uc_is_cpu_active(uc_is_egr, cid))
 		return -EINVAL;
 
-	if (!uc_is_task_is_valid(uc_is_egr, tid))
+	if (!uc_is_task_id_valid(uc_is_egr, tid))
 		return -EINVAL;
 
 	for (i = 0; i < min(num, UC_TASK_REGS_NUM); i++) {
@@ -444,7 +681,6 @@ s32 uc_ccu_maxcpus_get(bool uc_is_egr, u8 *max_cpus)
 	if (unlikely(ptr_is_null(max_cpus)))
 		return -EINVAL;
 
-	/* read ccu gpreg */
 	if (pp_silicon_step_get() == PP_SSTEP_A) {
 		if (uc_is_egr)
 			reg = PP_REG_RD32(UC_A_CCU_MAXCPU_REG(EGRESS));
@@ -977,10 +1213,18 @@ static s32 __uc_cluster_bridge_a_default_set(bool uc_is_egr)
 
 	/* open all entries for 32bit access */
 	for (i = 0; i < UC_A_FAT_MAX_ENT; i++) {
-		if (i == UC_A_PP_FAT_ENT)
+		switch (i) {
+		case UC_A_PP_FAT_ENT:
 			ret = uc_fat_set(uc_is_egr, i, UC_A_PP_FAT_VAL, 1);
-		else
+			break;
+		case UC_A_IOC_FAT_ENT:
+			ret = uc_fat_set(uc_is_egr, i, UC_A_IOC_FAT_VAL, 1);
+			break;
+		default:
 			ret = uc_fat_set(uc_is_egr, i, i, 1);
+			break;
+		}
+
 		if (unlikely(ret))
 			return ret;
 	}
@@ -1008,6 +1252,13 @@ static s32 __uc_cluster_bridge_b_default_set(bool uc_is_egr)
 							 UC_B_PP_FAT_ENT_BASE + UC_B_PP_FAT_NUM_ENT) {
 			/* open the ppv4 access */
 			ret = uc_fat_set(uc_is_egr, i, UC_B_PP_FAT_VAL_BASE + i - UC_B_PP_FAT_ENT_BASE, 1);
+		} else if (i >= UC_B_IOC_FAT_ENT_BASE && i <
+								 UC_B_IOC_FAT_ENT_BASE + UC_B_PP_FAT_NUM_ENT) {
+			/* open the ppv4 access */
+			ret = uc_fat_set(uc_is_egr, i,
+					 UC_B_IOC_C5_FAT_VAL_BASE +
+						 i - UC_B_IOC_FAT_ENT_BASE,
+					 1);
 		} else {
 			ret = uc_fat_set(uc_is_egr, i, i, 1);
 		}
@@ -1017,7 +1268,16 @@ static s32 __uc_cluster_bridge_b_default_set(bool uc_is_egr)
 
 	/* open all spacial fat entries for 32bit access */
 	for (; i < UC_B_FAT_ALL_MAX_ENT; i++) {
-		ret = uc_fat_set(uc_is_egr, i, i << 22, 1);
+		if (i >= UC_B_IOC_C6_FAT_ENT_BASE && i <
+							     UC_B_IOC_C6_FAT_ENT_BASE + UC_B_PP_FAT_NUM_ENT) {
+			/* open the ppv4 access */
+			ret = uc_fat_set(uc_is_egr, i,
+					 UC_B_IOC_C6_FAT_VAL_BASE(
+						 i - UC_B_IOC_C6_FAT_ENT_BASE),
+					 1);
+		} else {
+			ret = uc_fat_set(uc_is_egr, i, i << 22, 1);
+		}
 		if (unlikely(ret))
 			return ret;
 	}
@@ -1164,11 +1424,33 @@ s32 uc_aux_reg_write(u32 reg, u32 val)
 				    sizeof(args), NULL, 0);
 }
 
+/* Converts IO coherent address to uc perspective */
+static u32 __convert_36b_addr_to_32b(u64 addr)
+{
+	u32 msb = (addr >> 28) & 0xFF;
+	u32 uc_addr = addr;
+
+	/* Replace 0xC5XXX address to 0xBXXX */
+	if (msb == 0xc5) {
+		uc_addr &= 0x0FFFFFFF;
+		uc_addr |= 0xB0000000;
+	} else if (pp_silicon_step_get() == PP_SSTEP_B) {
+		/* Replace 0xC6XXX address to 0xCXXX */
+		if (msb == 0xc6) {
+			uc_addr &= 0x0FFFFFFF;
+			uc_addr |= 0xC0000000;
+		}
+	}
+
+	return uc_addr;
+}
+
 s32 __nf_reass_set(u16 tx_queue, u16 dflt_hif)
 {
 	struct reassembly_info info;
 	struct pp_si dflt_si;
 	s32 ret;
+	struct rx_dma_port_cfg port_cfg;
 
 	memset(&info, 0, sizeof(info));
 
@@ -1185,8 +1467,35 @@ s32 __nf_reass_set(u16 tx_queue, u16 dflt_hif)
 	info.host_policies_bmap = dflt_si.policies_map;
 	info.host_pid = dflt_si.eg_port;
 	info.rxdma_base = UC_PP_ADDR(rxdma_base_addr);
-	info.excp_si_base = UC_PP_ADDR(chk_excp_si_phys_base_get());
-	info.si_base = (u32)cls_si_phys_base_get();
+	info.si_base = __convert_36b_addr_to_32b(cls_si_phys_base_get());
+	if (pp_silicon_step_get() == PP_SSTEP_A)
+		info.excp_si_base = __convert_36b_addr_to_32b(
+			chk_sh_excp_si_phys_base_get());
+	else
+		info.excp_si_base = UC_PP_ADDR(chk_excp_si_phys_base_get());
+
+	port_cfg.port_id = dflt_si.eg_port;
+	ret = rx_dma_port_get(&port_cfg);
+	if (unlikely(ret)) {
+		pr_err("rx_dma_port_get err %d\n", ret);
+		return ret;
+	}
+
+	info.host_port_hr = port_cfg.headroom_size;
+	info.host_port_tr = port_cfg.tailroom_size;
+	info.host_port_flags = 0;
+	if (port_cfg.wr_desc)
+		info.host_port_flags |= BUFF_EX_FLAG_WR_DESC;
+
+	/* Write host info to SRAM to be used by ingress uc */
+	PP_REG_WR32(UC_SSRAM(INGRESS, INGRESS_HOST_INFO_PORT_SSRAM_OFF),
+		    dflt_si.eg_port);
+	PP_REG_WR32(UC_SSRAM(INGRESS, INGRESS_HOST_INFO_QUEUE_SSRAM_OFF),
+		    dflt_si.dst_q);
+	PP_REG_WR32(UC_SSRAM(INGRESS, INGRESS_HOST_INFO_BASE_POLICY_SSRAM_OFF),
+		    dflt_si.base_policy);
+	PP_REG_WR32(UC_SSRAM(INGRESS, INGRESS_HOST_INFO_POLICY_BMAP_SSRAM_OFF),
+		    dflt_si.policies_map);
 
 	return uc_egr_mbox_cmd_send(UC_CMD_REASSEMBLY_INFO, 0,
 				    (const void *)&info, sizeof(info), NULL, 0);
@@ -1402,23 +1711,24 @@ static s32 __uc_ver_verify(bool uc_is_egr)
 s32 __uc_egr_info_set(void)
 {
 	struct eg_uc_init_info info;
-	s32 ret;
+	struct pp_rx_dma_init_params cfg;
+	u8 idx;
 
 	memset(&info, 0, sizeof(info));
-	info.logger_buff = (u32)logger_buff_phys;
+	info.logger_buff = __convert_36b_addr_to_32b(logger_buff_phys);
 	info.logger_buff_sz = logger_buff_sz;
 	info.chk_base = UC_PP_ADDR(chk_base_addr);
 	info.chk_ctrs_cache_base = UC_PP_ADDR(chk_ctrs_cache_base_addr);
-	info.chk_dsi_ddr_base = (u32)chk_dsi_phys_base_get();
+	info.chk_dsi_ddr_base =
+		__convert_36b_addr_to_32b(chk_dsi_phys_base_get());
+	info.cls_base = UC_PP_ADDR(cls_base_addr);
 
-	ret = uc_egr_mbox_cmd_send(UC_CMD_INIT, 0, (const void *)&info,
-				   sizeof(info), NULL, 0);
-	if (unlikely(ret))
-		return ret;
+	rx_dma_config_get(&cfg);
+	for (idx = 0; idx < RX_DMA_MAX_POOLS; idx++)
+		info.buffer_size[idx] = cfg.buffer_size[idx];
 
-	return uc_egr_mbox_cmd_send(UC_CMD_REASSEMBLY_STATS_OFF, 0, NULL, 0,
-				    &reass_stats_sram_off,
-				    sizeof(reass_stats_sram_off));
+	return uc_egr_mbox_cmd_send(UC_CMD_INIT, 0, (const void *)&info,
+				    sizeof(info), NULL, 0);
 }
 
 /**
@@ -1584,7 +1894,7 @@ static void __uc_logger_init(void)
 	size_t sz;
 
 	sz = UC_LOGGER_BUFF_SZ;
-	virt = dma_zalloc_coherent(pp_dev_get(), sz, &phys, GFP_KERNEL);
+	virt = pp_dma_alloc(sz, GFP_KERNEL, &phys, false);
 	if (unlikely(!virt)) {
 		pr_err("Could not allocate %zu bytes for egress uc logger\n",
 		       sz);
@@ -1599,10 +1909,9 @@ static void __uc_logger_init(void)
 
 static void __uc_logger_destroy(void)
 {
-	if (logger_buff_virt) {
-		dma_free_coherent(NULL, logger_buff_sz, logger_buff_virt,
-				  logger_buff_phys);
-	}
+	if (logger_buff_virt)
+		pp_dma_free(logger_buff_sz, logger_buff_virt,
+			    &logger_buff_phys, false);
 }
 
 s32 uc_init(struct uc_init_params *init_param)
@@ -1619,6 +1928,7 @@ s32 uc_init(struct uc_init_params *init_param)
 	chk_base_addr = init_param->egr.chk_base;
 	chk_ctrs_cache_base_addr = init_param->egr.chk_ctrs_cache_base_addr;
 	rxdma_base_addr = init_param->egr.rxdma_base;
+	cls_base_addr = init_param->egr.cls_base;
 
 	if (init_param->egr.cpus.max_cpu) {
 		ret = __uc_egr_init(&init_param->egr);

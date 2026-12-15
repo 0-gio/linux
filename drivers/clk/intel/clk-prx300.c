@@ -177,10 +177,10 @@ static const struct intel_clk_branch prx300_branch_clks[] __initconst = {
 		   12, GATE_CLK_HW, 0),
 	INTEL_GATE(PRX300_GCLK_GPTC1, "g_gptc1", NULL, 0, CGU_GATE1,
 		   13, GATE_CLK_HW, 0),
-	INTEL_GATE(PRX300_GCLK_GPTC2, "g_gptc2", NULL, 0, CGU_GATE1,
-		   14, GATE_CLK_HW, 0),
-	INTEL_GATE(PRX300_GCLK_URT0, "g_uart0", NULL, 0, CGU_GATE1,
-		   17, GATE_CLK_HW, 0),
+	INTEL_GATE(PRX300_GCLK_GPTC2, "g_gptc2", NULL, CLK_IGNORE_UNUSED,
+		   CGU_GATE1, 14, GATE_CLK_HW, 0),
+	INTEL_GATE(PRX300_GCLK_URT0, "g_uart0", NULL, CLK_IGNORE_UNUSED,
+		   CGU_GATE1, 17, GATE_CLK_HW, 0),
 	INTEL_GATE(PRX300_GCLK_URT1, "g_uart1", NULL, 0, CGU_GATE1,
 		   18, GATE_CLK_HW, 0),
 	INTEL_GATE(PRX300_GCLK_SECPT, "g_secpt", NULL, CLK_IGNORE_UNUSED,
@@ -352,4 +352,4 @@ static int __init intel_prx300_cgu_init(void)
 {
 	return platform_driver_register(&intel_prx300_cgu_driver);
 }
-core_initcall(intel_prx300_cgu_init);
+arch_initcall(intel_prx300_cgu_init);

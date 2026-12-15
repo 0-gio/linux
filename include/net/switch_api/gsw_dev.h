@@ -39,11 +39,13 @@ struct gswss {
 	/* Number of devices in this GSWIP SubSystem */
 	u32 num_devs;
 	/* Core Platform device */
-	struct platform_device *core_dev;
+	struct platform_device *core_dev[3];
 	/* Number of Mac Subdevice in this GSWIP SubSystem */
 	u32 mac_subdevs_cnt;
 	/* cdev interface for GSWIP SubSystem */
 	struct cdev gswss_cdev;
+	/* Number of switch Subdevices in this GSWIP SubSystem */
+	u32 gsw_subdevs_cnt;
 	/* Mac Platform device for each Mac Subdevice */
 	struct platform_device *mac_dev[];
 };
@@ -71,6 +73,15 @@ struct adap_ops *gsw_get_adap_ops(u32 devid);
  * return         !NULL:		Returns GSWIP Core operations registered
  */
 struct core_ops *gsw_get_swcore_ops(u32 devid);
+
+/* This function returns the GSWIP Core Operations registered for a Core Device.
+ * param[in/out]	IN:  devid	Device ID used.
+			IN:  coreid	Core ID used
+ *			OUT: core_ops	Core operations Func Pointer Structure
+ * return         NULL:			No GSWIP Core operations registered
+ * return         !NULL:		Returns GSWIP Core operations registered
+ */
+struct core_ops *gsw_get_swcore_ops_core_dev(u32 devid, u32 coreid);
 
 /* This function returns the MAC Operations registered.
  * param[in/out]	IN:  devid	Device ID used.

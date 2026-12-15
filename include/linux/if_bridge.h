@@ -49,7 +49,11 @@ struct br_ip_list {
 #define BR_MULTICAST_TO_UNICAST	BIT(12)
 #define BR_BCAST_FLOOD		BIT(14)
 #define BR_ISOLATED		BIT(16)
-#define BR_SOFTWARE_FWD		BIT(17)
+
+/* 5.18 maximum: BR_PORT_LOCKED BIT(21) */
+#define BR_MCAST_DEST_LOOKUP	BIT(24)
+#define BR_MCAST_SRC_LOOKUP	BIT(25)
+#define BR_SOFTWARE_FWD		BIT(26)
 
 #define BR_DEFAULT_AGEING_TIME	(300 * HZ)
 

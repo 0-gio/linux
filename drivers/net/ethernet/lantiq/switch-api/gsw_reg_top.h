@@ -11,6 +11,9 @@
 
 #ifndef _LTQ_GSW_SOC_TOP_H_
 #define _LTQ_GSW_SOC_TOP_H_
+
+#define GSW_TREG_OFFSET 0xF400
+
 /* ----------------------------------------------- */
 /* Register: 'Global Control Register0' */
 /* Bit: 'SE' */
@@ -120,6 +123,11 @@
 #define MDC_CFG_1_FREQ_SIZE 8
 /* ----------------------------------------------- */
 /* Register: 'PHY Address RegisterPORT 5' */
+/* Bit: 'AUTO_SEL' */
+/* Description: 'Information source for Automatic Mode' */
+#define PHY_ADDR_5_AUTO_SEL_OFFSET 0x010
+#define PHY_ADDR_5_AUTO_SEL_SHIFT 15
+#define PHY_ADDR_5_AUTO_SEL_SIZE 1
 /* Bit: 'LNKST' */
 /* Description: 'Link Status Control' */
 #define PHY_ADDR_5_LNKST_OFFSET 0x010
@@ -566,42 +574,42 @@
 /* Register: 'xMII Port 5 ConfigurationRegister' */
 /* Bit: 'RES' */
 /* Description: 'Hardware Reset' */
-#define MII_CFG_5_RES_OFFSET 0x040
+#define MII_CFG_5_RES_OFFSET 0x1100
 #define MII_CFG_5_RES_SHIFT 15
 #define MII_CFG_5_RES_SIZE 1
 /* Bit: 'EN' */
 /* Description: 'xMII Interface Enable' */
-#define MII_CFG_5_EN_OFFSET 0x040
+#define MII_CFG_5_EN_OFFSET 0x1100
 #define MII_CFG_5_EN_SHIFT 14
 #define MII_CFG_5_EN_SIZE 1
 /* Bit: 'ISOL' */
 /* Description: 'ISOLATE xMII Interface' */
-#define MII_CFG_5_ISOL_OFFSET 0x040
+#define MII_CFG_5_ISOL_OFFSET 0x1100
 #define MII_CFG_5_ISOL_SHIFT 13
 #define MII_CFG_5_ISOL_SIZE 1
 /* Bit: 'LDCLKDIS' */
 /* Description: 'Link Down Clock Disable' */
-#define MII_CFG_5_LDCLKDIS_OFFSET 0x040
+#define MII_CFG_5_LDCLKDIS_OFFSET 0x1100
 #define MII_CFG_5_LDCLKDIS_SHIFT 12
 #define MII_CFG_5_LDCLKDIS_SIZE 1
 /* Bit: 'CRS' */
 /* Description: 'CRS Sensitivity Configuration' */
-#define MII_CFG_5_CRS_OFFSET 0x040
+#define MII_CFG_5_CRS_OFFSET 0x1100
 #define MII_CFG_5_CRS_SHIFT 9
 #define MII_CFG_5_CRS_SIZE 2
 /* Bit: 'RGMII_IBS' */
 /* Description: 'RGMII In Band Status' */
-#define MII_CFG_5_RGMII_IBS_OFFSET 0x040
+#define MII_CFG_5_RGMII_IBS_OFFSET 0x1100
 #define MII_CFG_5_RGMII_IBS_SHIFT 8
 #define MII_CFG_5_RGMII_IBS_SIZE 1
 /* Bit: 'MIIRATE' */
 /* Description: 'xMII Port Interface Clock Rate' */
-#define MII_CFG_5_MIIRATE_OFFSET 0x040
+#define MII_CFG_5_MIIRATE_OFFSET 0x1100
 #define MII_CFG_5_MIIRATE_SHIFT 4
 #define MII_CFG_5_MIIRATE_SIZE 3
 /* Bit: 'MIIMODE' */
 /* Description: 'xMII Interface Mode' */
-#define MII_CFG_5_MIIMODE_OFFSET 0x040
+#define MII_CFG_5_MIIMODE_OFFSET 0x1100
 #define MII_CFG_5_MIIMODE_SHIFT 0
 #define MII_CFG_5_MIIMODE_SIZE 4
 /* ----------------------------------------------- */
@@ -618,12 +626,12 @@
 #define PCDU_5_TXLOCK_SIZE 1
 /* Bit: 'RXDLY' */
 /* Description: 'Configure Receive Clock Delay' */
-#define PCDU_5_RXDLY_OFFSET 0x041
+#define PCDU_5_RXDLY_OFFSET 0x1101
 #define PCDU_5_RXDLY_SHIFT 7
 #define PCDU_5_RXDLY_SIZE 3
 /* Bit: 'TXDLY' */
 /* Description: 'Configure Transmit PCDU' */
-#define PCDU_5_TXDLY_OFFSET 0x041
+#define PCDU_5_TXDLY_OFFSET 0x1101
 #define PCDU_5_TXDLY_SHIFT 0
 #define PCDU_5_TXDLY_SIZE 3
 /* ----------------------------------------------- */

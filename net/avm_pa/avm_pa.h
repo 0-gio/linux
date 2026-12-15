@@ -1452,12 +1452,6 @@ void avm_pa_filter_packet(PKT *pkt);
  */
 void avm_pa_telefon_state(int state);
 
-/*
- * avm_pa_rtp_running()
- * check whether there is an active rtp session
- */
-bool avm_pa_rtp_running(void);
-
 #define AVM_PA_SELECTOR_INTERFACES 2 /* increment when interfaces are added or removed */
 /**
  * Whether or not a session is selected by the selector list.

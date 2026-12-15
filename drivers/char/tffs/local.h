@@ -242,8 +242,6 @@ extern int TFFS3_Info(struct tffs_core_handle *, unsigned int *);
 extern void TFFS3_Panic_Lock(void);
 extern void tffs_send_event(unsigned int event);
 
-extern char *__avm_urlader_env_get_value(const char *var);
-
 #if defined(CONFIG_TFFS_DEV_MTDNOR)
 extern int TFFS3_NOR_Configure(struct tffs_module *this, unsigned int mtd_num);
 #endif

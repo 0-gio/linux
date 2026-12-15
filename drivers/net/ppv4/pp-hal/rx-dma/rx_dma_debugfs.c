@@ -10,6 +10,7 @@
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/debugfs.h>
+#include <linux/parser.h>
 #include "pp_common.h"
 #include "pp_debugfs_common.h"
 #include "pp_misc.h"
@@ -368,6 +369,122 @@ void dbg_fsqm_free(struct seq_file *f)
 
 PP_DEFINE_DEBUGFS(fsqm_free, dbg_fsqm_free, NULL);
 
+enum global_opts {
+	global_opt_help,
+	global_opt_max_burst,
+	global_opt_ddr_align,
+	global_opt_fv_wnp_disable,
+	global_opt_fv_max_npend,
+	global_opt_fv_buffer_exchange,
+};
+
+static const match_table_t global_tokens = {
+	{ global_opt_help, "help" },
+	{ global_opt_max_burst, "max_burst=%u" },
+	{ global_opt_ddr_align, "ddr_align=%u" },
+	{ global_opt_fv_wnp_disable, "wnp_disable=%u" },
+	{ global_opt_fv_max_npend, "max_npend=%u" },
+	{ global_opt_fv_buffer_exchange, "buffer_exchange=%u" },
+};
+
+/**
+ * @brief Print rx-dma configuration help, how to change global
+ *        configuration settings
+ */
+static void __rxdma_cfg_help(void)
+{
+	pr_info("\n");
+	pr_info(" Usage: echo <option>[=value] > global\n");
+	pr_info(" Options:\n");
+	pr_info("   help            - print this help function\n");
+	pr_info("   max_burst       - Maximum burst size\n");
+	pr_info("   ddr_align       - Enable DDR alignment\n");
+	pr_info("   wnp_disable     - Disable 'write non posted'\n");
+	pr_info("   max_npend       - set the max nPendingTransaction\n");
+	pr_info("   buffer_exchange - Enable buffer exchange\n");
+}
+
+/**
+ * @brief Print the rxdma configuration
+ */
+void __rxdma_cfg_show(struct seq_file *f)
+{
+	struct rx_dma_global_cfg cfg;
+
+	rx_dma_global_config_get(&cfg);
+	seq_puts(f, "\n");
+	seq_puts(f, " +-------------------------------------+------------+\n");
+	seq_puts(f, " | Config                              | Value      |\n");
+	seq_puts(f, " +-------------------------------------+------------+\n");
+	seq_printf(f, " | %-35s | %-10u |\n", "DDR align", cfg.ddr_align);
+	seq_printf(f, " | %-35s | %-10u |\n", "WNP disable", cfg.wnp_disable);
+	seq_printf(f, " | %-35s | %-10u |\n", "Buffer exchange enable",
+		   cfg.buffer_exchange);
+	seq_printf(f, " | %-35s | %-10u |\n", "Max burst", cfg.max_burst);
+	seq_printf(f, " | %-35s | %-10u |\n", "Max Npend", cfg.max_npend);
+	seq_puts(f, " +-------------------------------------+------------+\n");
+	seq_puts(f, "\n");
+}
+
+/**
+ * @brief Change rxdma configuration setting using debugfs
+ *        file
+ */
+void __rxdma_cfg_set(char *cmd_buf, void *data)
+{
+	substring_t args[MAX_OPT_ARGS];
+	struct rx_dma_global_cfg cfg;
+	enum global_opts opt;
+	char *tok, *params;
+	int val;
+
+	rx_dma_global_config_get(&cfg);
+
+	params = cmd_buf;
+	/* iterate over user params */
+	while ((tok = strsep(&params, " \t\n")) != NULL) {
+		if (!*tok)
+			continue;
+		opt = match_token(tok, global_tokens, args);
+		switch (opt) {
+		case global_opt_help:
+			__rxdma_cfg_help();
+			return;
+		case global_opt_max_burst:
+			if (match_int(&args[0], &val))
+				return;
+			cfg.max_burst = val;
+			break;
+		case global_opt_ddr_align:
+			if (match_int(&args[0], &val))
+				return;
+			cfg.ddr_align = val;
+			break;
+		case global_opt_fv_wnp_disable:
+			if (match_int(&args[0], &val))
+				return;
+			cfg.wnp_disable = val;
+			break;
+		case global_opt_fv_max_npend:
+			if (match_int(&args[0], &val))
+				return;
+			cfg.max_npend = val;
+			break;
+		case global_opt_fv_buffer_exchange:
+			if (match_int(&args[0], &val))
+				return;
+			cfg.buffer_exchange = val;
+			break;
+		default:
+			break;
+		}
+	}
+
+	rx_dma_global_config_set(&cfg);
+}
+
+PP_DEFINE_DEBUGFS(rxdma_cfg, __rxdma_cfg_show, __rxdma_cfg_set);
+
 static struct debugfs_file fsqm_dbg_files[] = {
 	{ "fsqm_ddr_alloc", &PP_DEBUGFS_FOPS(fsqm_alloc) },
 	{ "fsqm_ddr_free", &PP_DEBUGFS_FOPS(fsqm_free) },
@@ -380,6 +497,7 @@ static struct debugfs_file rx_dma_dbg_files[] = {
 	{ "stw_show", &PP_DEBUGFS_FOPS(stw_show) },
 	{ "port_show", &PP_DEBUGFS_FOPS(dbg_port_show_fops) },
 	{ "port_set", &PP_DEBUGFS_FOPS(port_set) },
+	{ "global", &PP_DEBUGFS_FOPS(rxdma_cfg) },
 };
 
 s32 rx_dma_dbg_init(struct dentry *parent)

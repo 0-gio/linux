@@ -9,6 +9,15 @@
 /*! Base Address of SSX1 */
 #define SSX1_MODULE_BASE 0x18000000u
 
+/*! offsets for the match and the read and write permission registers */
+#define SSX1_OFFSET_ADDR_MATCH 0x00
+#define SSX1_OFFSET_READ_PERMISSION 0x10
+#define SSX1_OFFSET_WRITE_PERMISSION 0x18
+#define SSX1_OFFSET_REGISTER 0x20
+
+#define REG0_TDDR_PM_TDDR_PM_BASE 0x84440
+#define REG0_TDDR_PM_TDDR_PM_NREG 8
+
 /*! Permission Offset (relative) */
 #define REG0_TREG0_PM_TREG0_PM_READ_PERMISSION_0 0x80050
 #define REG0_TREG0_PM_TREG0_PM_WRITE_PERMISSION_0 0x80058
