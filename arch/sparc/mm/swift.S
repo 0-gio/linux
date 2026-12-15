@@ -4,11 +4,12 @@
  * Copyright (C) 1999 David S. Miller (davem@redhat.com)
  */
 
+#include <linux/config.h>
 #include <asm/psr.h>
 #include <asm/asi.h>
 #include <asm/page.h>
 #include <asm/pgtsrmmu.h>
-#include <asm/asm-offsets.h>
+#include <asm/asm_offsets.h>
 
 	.text
 	.align	4

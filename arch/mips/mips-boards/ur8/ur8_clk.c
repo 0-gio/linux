@@ -17,7 +17,7 @@
  *
  * UR8 specific setup.
  */
-#include <linux/autoconf.h>
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/sched.h>
 #include <linux/ioport.h>
@@ -27,8 +27,6 @@
 #include <linux/vmalloc.h>
 #include <linux/proc_fs.h>
 #include <linux/kallsyms.h>
-#include <linux/delay.h>
-#include <linux/kernel.h>
 
 #include <asm/cpu.h>
 #include <asm/bootinfo.h>
@@ -42,102 +40,35 @@
 #include <asm/mach-ur8/hw_emif.h>
 #include <asm/time.h>
 
-#ifdef CONFIG_AVM_POWERMETER
-#include <linux/avm_power.h>
-#endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
-
+/*--- #define PRINTK      prom_printf ---*/
 #define PRINTK      printk
-/*--- #define UR8_CLK_DEBUG ---*/
-
-
-#if defined(UR8_CLK_DEBUG)
-#define DBG_TRC     PRINTK
-#else/*--- #if defined(UR8_CLK_DEBUG) ---*/
-#define DBG_TRC(arg...)
-#endif/*--- #else ---*//*--- #if defined(UR8_CLK_DEBUG) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static spinlock_t ur8_clock_spinlock;
-#define MHZ     1000000
-#define default_ur8_lan_xtal  24*MHZ
+static unsigned int ur8_current_system_clock;
+#define default_ur8_lan_xtal  24000000
 const unsigned int ur8_lan_xtal = default_ur8_lan_xtal;
 
 #if defined(CONFIG_UR8_CLOCK_SWITCH)
-struct _ur8_clk_notify_system_clock_change {
-    struct _ur8_clk_notify_system_clock_change *next;
-    enum _avm_clock_id clock_id;
-    unsigned int (*notify)(enum _avm_clock_id, unsigned int);
-};
 static spinlock_t ur8_clock_switch_spinlock;
 static struct _ur8_clk_notify_system_clock_change *ur8_system_clock_notify_first;
 static struct proc_dir_entry *ur8_change_clock_entry;
-static unsigned int ur8_set_pci_clock(unsigned int clk);
-
-#define MAX_CLK_LISTENTRY       10
-static struct _clk_listentry  {
-    volatile unsigned int locked;
-    struct _ur8_clk_notify_system_clock_change entry;
-} clk_listentry[MAX_CLK_LISTENTRY];
-
-static unsigned int current_mips_clock;         /*--- enth�lt die aktuelle Mipsclock ---*/
-static unsigned int current_system_clock;       /*--- enth�lt die aktuelle Systemclock ---*/
-
-static void test_bus_speed(void);
-
-/*--------------------------------------------------------------------------------*\
- * kmalloc darf hier nicht verwendet werden (zu frueh!)
-\*--------------------------------------------------------------------------------*/
-static struct _ur8_clk_notify_system_clock_change *alloc_clk_listentry(void) {
-    unsigned int i;
-    long flags;
-    spin_lock_irqsave(&ur8_clock_spinlock, flags);
-    for(i = 0; i < MAX_CLK_LISTENTRY; i++) {
-        if(clk_listentry[i].locked == 0) {
-            clk_listentry[i].locked = 1;
-            spin_unlock_irqrestore(&ur8_clock_spinlock, flags);
-            /*--- PRINTK("[clk]alloc_clk_listentry: %d\n", i); ---*/
-            return &clk_listentry[i].entry;
-        }
-    }
-    spin_unlock_irqrestore(&ur8_clock_spinlock, flags);
-    PRINTK("[clk]alloc_clk_listentry: failed!\n");
-    return NULL;
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void free_clk_listentry(struct _ur8_clk_notify_system_clock_change *entry) {
-    unsigned int i;
-    long flags;
-    spin_lock_irqsave(&ur8_clock_spinlock, flags);
-    for(i = 0; i < MAX_CLK_LISTENTRY; i++) {
-        if(clk_listentry[i].locked && (&clk_listentry[i].entry == entry)) {
-            clk_listentry[i].locked = 0;
-            /*--- PRINTK("[clk]free_clk_listentry: %d\n", i); ---*/
-            spin_unlock_irqrestore(&ur8_clock_spinlock, flags);
-            return;
-        }
-    }
-    spin_unlock_irqrestore(&ur8_clock_spinlock, flags);
-    PRINTK("[clk]free_clk_listentry: failed!\n");
-    return;
-}
 #endif /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
+
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int __init ur8_clk_switch_init(void);
-static unsigned int ur8_call_clock_notifier(enum _avm_clock_id clock_id);
-static unsigned int ur8_set_mips_clock(unsigned int clk, int startup);
-static unsigned int ur8_set_system_clock(unsigned int clk, int startup);
+static unsigned int ur8_call_clock_notifier(enum _avm_clock_id clock_id, unsigned int clk);
+static unsigned int ur8_set_mips_clock(unsigned int clk);
+static unsigned int ur8_set_system_clock(unsigned int clk);
+static unsigned int ur8_set_usb_clock_notify(enum _avm_clock_id clock_id, unsigned int clk);
 static unsigned int ur8_set_usb_clock(unsigned int clk);
 static unsigned int ur8_set_peripheral_clock(unsigned int clk);
 static unsigned int ur8_set_dsp_clock(unsigned int clk);
-static unsigned int ur8_trigger_notifier(enum _avm_clock_id clock_id);
-static unsigned int ur8_set_c55x_clock(unsigned int clk);
-static unsigned int ur8_set_vlynq_clock(unsigned int clk);
-static unsigned int ur8_set_tdm_clock(unsigned int clk);
 
 static unsigned int ur8_get_mips_clock(void);
 static unsigned int ur8_get_usb_clock(void);
@@ -145,98 +76,6 @@ static unsigned int ur8_get_ephy_clock(void);
 static unsigned int ur8_get_pci_clock(void);
 static unsigned int ur8_get_tdm_clock(void);
 static unsigned int ur8_get_dsp_c55_system_clock(enum _avm_clock_id clock_id);
-static unsigned int ur8_clk_set_emif(struct _ur8_clock_pll *Pll, unsigned int mult, 
-                                                                 unsigned int pre_div,
-                                                                 unsigned int always_set); 
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-typedef struct _emif_async_chip_timing_ {
-    char *name;
-    unsigned int timing;
-    unsigned int t_cs;      /*--- chip enable setup time ---*/
-    unsigned int t_ce;
-    unsigned int t_oe;
-    unsigned int t_acc;
-    unsigned int t_as;      /*--- address setup time ---*/
-    unsigned int t_ch;
-    unsigned int t_rc;
-    unsigned int t_wc;
-    unsigned int t_wp;
-    unsigned int t_wph;
-    unsigned int t_ah;      /*--- address hold time ---*/
-    unsigned int asize;
-} emif_async_chip_timing;
-
-typedef struct _emif_sync_chip_timing_ {
-    char *name;
-    unsigned int timing;
-    unsigned int t_rfc;
-    unsigned int t_rrd;
-    unsigned int t_rc;
-    unsigned int t_ras;
-    unsigned int t_wr;
-    unsigned int t_rcd;
-    unsigned int t_rp;
-} emif_sync_chip_timing;
-
-/*------------------------------------------------------------------------------------------*\
- * um Rundungsfehler beim Rechnen mit Integer zu vermeiden alle Werte * 10
-\*------------------------------------------------------------------------------------------*/
-emif_async_chip_timing flash_timing[1] = {
-    {
-        .name = "Flash -9",
-        .timing = 90,
-        .t_cs = 0 * 10,
-        .t_ce = 90 * 10,
-        .t_oe = 35 * 10,
-        .t_acc = 90 * 10,
-        .t_as = 0 * 10,
-        .t_ch = 0 * 10,
-        .t_rc = 90 * 10,
-        .t_wc = 90 * 10,
-        .t_wp = 35 * 10,
-        .t_wph = 30 * 10,
-        .t_ah = 45 * 10,
-        .asize = 1
-    }
-};
-
-emif_sync_chip_timing sdram_timing[3] = {
-    {
-        .name = "SRAM -6",
-        .timing = 60,
-        .t_rfc = 60 * 10,
-        .t_rrd = 12 * 10,
-        .t_rc = 60 * 10,
-        .t_ras = 42 * 10,
-        .t_wr = 12 * 10,
-        .t_rcd = 18 * 10,
-        .t_rp = 18 * 10
-    },
-    {
-        .name = "SRAM -7",
-        .timing = 70,
-        .t_rfc = 63 * 10,
-        .t_rrd = 14 * 10,
-        .t_rc = 63 * 10,
-        .t_ras = 45 * 10,
-        .t_wr = 14 * 10,
-        .t_rcd = 18 * 10,
-        .t_rp = 18 * 10
-    },
-    {
-        .name = "SRAM -75",
-        .timing = 75,
-        .t_rfc = 67 * 10,
-        .t_rrd = 15 * 10,
-        .t_rc = 67 * 10,
-        .t_ras = 45 * 10,
-        .t_wr = 15 * 10,
-        .t_rcd = 20 * 10,
-        .t_rp = 20 * 10
-    }
-};
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -244,15 +83,11 @@ struct _valid_clk {
     unsigned int pre_div;
     unsigned int mult;
     unsigned int freq;
-    unsigned int startup_sync   : 1;
-    unsigned int startup_mips   : 1;
-    unsigned int startup_system : 1;
-    unsigned int startup_tdm    : 1;
+    unsigned int startup;
 };
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-#if 0
 struct _valid_dep_clk {
     unsigned int pll1_freq;
     unsigned int pll2_freq;
@@ -262,514 +97,177 @@ struct _valid_dep_clk {
     unsigned int bootcfg;       /*--- fest durch Hw vorgegeben ---*/    
     unsigned int startup;
 };
-
-/*--------------------------------------------------------------------------------*\
- * ACHTUNG! PLL's sind nur fuer den Bereich von 200 bis 550 MHz freigegeben!
-\*--------------------------------------------------------------------------------*/
 struct _valid_dep_clk valid_system_clk[] = {
-    {             pll1_freq: 216000000, freq: 108000000, mipsasync: 0, bootcfg: 1},
-    { startup: 1, pll1_freq: 240000000, freq: 120000000, mipsasync: 0, bootcfg: 1},
-    {             pll1_freq: 264000000, freq: 132000000, mipsasync: 0, bootcfg: 1},
-    {             pll1_freq: 300000000, freq: 150000000, mipsasync: 0, bootcfg: 1},
-    /*--- { startup: 1, pll1_freq: 360000000, freq: 120000000, mipsasync: 0, bootcfg: 2}, ---*/
-    {             pll1_freq: 360000000, freq:  90000000, mipsasync: 0, bootcfg: 3},
-    { startup: 1, pll1_freq: 528000000, freq: 132000000, mipsasync: 0, bootcfg: 3},
-    {             pll1_freq: 552000000, freq: 138000000, mipsasync: 0, bootcfg: 3},
-    {             pll1_freq: 576000000, freq: 144000000, mipsasync: 0, bootcfg: 3},
-    { 0, 0, 0, 0, 0, 0, 0 }
-};
-
-/*--------------------------------------------------------------------------------*\
- * ACHTUNG! PLL's sind nur fuer den Bereich von 200 bis 550 MHz freigegeben!
-\*--------------------------------------------------------------------------------*/
-struct _valid_dep_clk valid_dsp_clk[] = {
-    {             pll1_freq: 180000000, freq: 180000000, mipsasync: 0},
-    {             pll1_freq: 216000000, freq: 216000000, mipsasync: 0},
-    {             pll1_freq: 240000000, freq: 240000000, mipsasync: 0},
-    {             pll1_freq: 264000000, freq: 264000000, mipsasync: 0},
-    {             pll1_freq: 300000000, freq: 300000000, mipsasync: 0},
-    { startup: 1, pll1_freq: 360000000, freq: 360000000, mipsasync: 0},
-    {             pll1_freq: 528000000, freq: 528000000, mipsasync: 0},
-    {             pll1_freq: 552000000, freq: 552000000, mipsasync: 0},
-    {             pll1_freq: 576000000, freq: 576000000, mipsasync: 0},
-    { 0, 0, 0, 0, 0, 0, 0 }
-};
-#endif
-
-/*--------------------------------------------------------------------------------*\
- * ACHTUNG! PLL's sind nur fuer den Bereich von 200 bis 550 MHz freigegeben!
-\*--------------------------------------------------------------------------------*/
-struct _valid_clk valid_pll_setting[] = {
-    { freq: default_ur8_lan_xtal, pre_div: 0, mult:0},       /* 24 MHz Umschalten in den PLL-BYPASS */
-    { freq: default_ur8_lan_xtal * 9, pre_div: 0, mult:8},       /* 216 MHz */
-    { freq: default_ur8_lan_xtal * 10, pre_div: 0, mult:9},      /* 240 MHz */
-    { freq: (default_ur8_lan_xtal * 22) / 2, pre_div: 1, mult:21},     /* 264 MHz */
-    { freq: (default_ur8_lan_xtal * 25) / 2, pre_div: 1, mult:24},     /* 300 MHz */
-    { startup_system: 1, startup_sync: 1, startup_mips: 1, freq: (default_ur8_lan_xtal * 15) , pre_div: 0, mult:14},     /* 360 MHz */
-    { freq: (default_ur8_lan_xtal * 16) , pre_div: 0, mult:15},     /* 384 MHz */
-    { freq: (default_ur8_lan_xtal * 17) , pre_div: 0, mult:16},     /* 408 MHz */
-    { freq: (default_ur8_lan_xtal * 18) , pre_div: 0, mult:17},     /* 432 MHz */
-    { freq: (default_ur8_lan_xtal * 19) , pre_div: 0, mult:18},     /* 456 MHz */
-    { freq: (default_ur8_lan_xtal * 20) , pre_div: 0, mult:19},     /* 480 MHz */
-    { freq: (default_ur8_lan_xtal * 21) , pre_div: 0, mult:20},     /* 504 MHz */
-
-    { freq: (default_ur8_lan_xtal * 22) , pre_div: 0, mult:21},     /* 528 MHz */
-    { freq: (default_ur8_lan_xtal * 23) , pre_div: 0, mult:22},     /* 552 MHz */
-    { freq: (default_ur8_lan_xtal * 24) , pre_div: 0, mult:23},     /* 576 MHz */
-    { 0, 0, 0, 0, 0, 0, 0 }
-};
-
-/*--------------------------------------------------------------------------------*\
- * ACHTUNG! PLL's sind nur fuer den Bereich von 200 bis 550 MHz freigegeben!
-\*--------------------------------------------------------------------------------*/
-struct _valid_clk valid_tdm_clk[] = {
-    { startup_tdm: 1, freq: 2048000, pre_div: 2, mult:31},  /*--- 2048 MBit ---*/
-    {                 freq: 1228800, pre_div: 4, mult:31},  /*--- 153,6 MHz - out of range !! ---*/
-    {                 freq: 3072000, pre_div: 1, mult:31},  /*--- 384 MHz ---*/
-    {                 freq: 192000,  pre_div: 0, mult:0 },  /*--- bypass ---*/
-    { 0, 0, 0, 0, 0, 0, 0 }
-};
-
-#if 0
-struct _valid_emif valid_emif_timing[] = {
-    { freq: 40000000, 
-            sdram_refresh: 0x12c, 
-            sdram_timing: ((0<<24)+(0<20)+(1<<16)+(1<<12)+(2<<8)+(0<<4)+(2<<0)),    /*--- 0x11202 ---*/
-            async_bank0: ((0<<26)+(1<<20)+(0<<17)+(1<<13)+(3<<7)+(0<<4)+(0<<2)+1)},   /*--- 0x102181 ---*/
-    { freq: 72000000, 
-            sdram_refresh: 0x232, 
-            sdram_timing: ((1<<24)+(1<20)+(1<<16)+(2<<12)+(4<<8)+(0<<4)+(4<<0)),    /*--- 0x1112404 ---*/
-            async_bank0: ((1<<26)+(2<<20)+(0<<17)+(3<<13)+(4<<7)+(0<<4)+(0<<2)+1)},   /*--- 0x4206201 ---*/
-    { freq: 80000000, 
-            sdram_refresh: 0x258, 
-            sdram_timing: ((1<<24)+(1<20)+(1<<16)+(3<<12)+(5<<8)+(0<<4)+(5<<0)),    /*--- 0x1113505 ---*/
-            async_bank0: ((2<<26)+(2<<20)+(0<<17)+(4<<13)+(4<<7)+(0<<4)+(0<<2)+1)},   /*--- 0x8208201 ---*/
-    { freq: 88000000, 
-            sdram_refresh: 0x294, 
-            sdram_timing: ((1<<24)+(1<20)+(1<<16)+(3<<12)+(5<<8)+(1<<4)+(5<<0)),    /*--- 0x1113515 ---*/
-            async_bank0: ((2<<26)+(2<<20)+(0<<17)+(4<<13)+(4<<7)+(0<<4)+(0<<2)+1)},   /*--- 0x8208201 ---*/
-    { freq: 100000000, 
-            sdram_refresh: 0x2ee, 
-            sdram_timing: ((1<<24)+(1<20)+(1<<16)+(4<<12)+(6<<8)+(1<<4)+(6<<0)),    /*--- 0x1114616 ---*/
-            async_bank0: ((2<<26)+(2<<20)+(0<<17)+(5<<13)+(5<<7)+(0<<4)+(0<<2)+1)},   /*--- 0x830a281 ---*/
-    { freq: 120000000, 
-            sdram_refresh: 0x384, 
-            sdram_timing: ((2<<24)+(2<20)+(2<<16)+(5<<12)+(7<<8)+(1<<4)+(7<<0)),    /*--- 0x2225717 ---*/
-            async_bank0: ((3<<26)+(3<<20)+(0<<17)+(6<<13)+(5<<7)+(0<<4)+(0<<2)+1)},   /*--- 0xc30c281 ---*/
-    { freq: 128000000, 
-            sdram_refresh: 0x3c0, 
-            sdram_timing: ((2<<24)+(2<20)+(1<<16)+(5<<12)+(8<<8)+(1<<4)+(8<<0)),    /*--- 0x2215818 ---*/
-            async_bank0: ((3<<26)+(4<<20)+(1<<17)+(6<<13)+(6<<7)+(0<<4)+(0<<2)+1)},   /*--- 0xc42c301 ---*/
-    { freq: 136000000, 
-            sdram_refresh: 0x3fc, 
-            sdram_timing: ((2<<24)+(2<20)+(1<<16)+(5<<12)+(8<<8)+(1<<4)+(8<<0)),    /*--- 0x2215818 ---*/
-            async_bank0: ((3<<26)+(4<<20)+(1<<17)+(7<<13)+(6<<7)+(0<<4)+(0<<2)+1)},   /*--- 0xc42e301 ---*/
-    { freq: 144000000, 
-            sdram_refresh: 0x438, 
-            sdram_timing: ((2<<24)+(2<20)+(1<<16)+(6<<12)+(9<<8)+(1<<4)+(9<<0)),    /*--- 0x2216919 ---*/
-            async_bank0: ((4<<26)+(4<<20)+(1<<17)+(7<<13)+(6<<7)+(0<<4)+(0<<2)+1)},   /*--- 0x1042e301 ---*/
-    { freq: 152000000, 
-            sdram_refresh: 0x474, 
-            sdram_timing: ((2<<24)+(2<20)+(1<<16)+(6<<12)+(9<<8)+(2<<4)+(9<<0)),    /*--- 0x2216929 ---*/
-            async_bank0: ((4<<26)+(5<<20)+(1<<17)+(8<<13)+(7<<7)+(0<<4)+(0<<2)+1)},   /*--- 0x10530381 ---*/
-    { freq: 160000000, 
-            sdram_refresh: 0x474, 
-            sdram_timing: ((2<<24)+(2<20)+(1<<16)+(6<<12)+(10<<8)+(2<<4)+(10<<0)),    /*--- 0x2216a2a ---*/
-            async_bank0: ((4<<26)+(5<<20)+(1<<17)+(8<<13)+(7<<7)+(0<<4)+(0<<2)+1)},   /*--- 0x10530381 ---*/
-    { freq: 166000000, 
-            sdram_refresh: 0x4dd, 
-            sdram_timing: ((3<<24)+(3<20)+(1<<16)+(7<<12)+(10<<8)+(2<<4)+(10<<0)),  /*--- 0x3317a2a ---*/
-            async_bank0: ((4<<26)+(5<<20)+(1<<17)+(8<<13)+(7<<7)+(0<<4)+(0<<2)+1)},   /*--- 0x10530381 ---*/
-    { freq: 168000000, 
-            sdram_refresh: 0x4ec, 
-            sdram_timing: ((3<<24)+(3<20)+(2<<16)+(7<<12)+(10<<8)+(2<<4)+(10<<0)),  /*--- 0x3327a2a ---*/
-            async_bank0: ((4<<26)+(5<<20)+(1<<17)+(8<<13)+(7<<7)+(0<<4)+(0<<2)+1)},   /*--- 0x10530381 ---*/
-    { freq: 176000000, 
-            sdram_refresh: 0x528, 
-            sdram_timing: ((3<<24)+(3<20)+(2<<16)+(7<<12)+(11<<8)+(2<<4)+(11<<0)),  /*--- 0x3327b2b ---*/
-            async_bank0: ((5<<26)+(5<<20)+(1<<17)+(9<<13)+(7<<7)+(0<<4)+(0<<2)+1)},   /*--- 0x14532381 ---*/
-    { freq: 184000000, 
-            sdram_refresh: 0x564, 
-            sdram_timing: ((3<<24)+(3<20)+(2<<16)+(7<<12)+(11<<8)+(2<<4)+(11<<0)),  /*--- 0x3327b2b ---*/
-            async_bank0: ((5<<26)+(6<<20)+(1<<17)+(9<<13)+(8<<7)+(0<<4)+(0<<2)+1)},   /*--- 0x14632401 ---*/
-    { freq: 192000000, 
-            sdram_refresh: 0x5a0, 
-            sdram_timing: ((3<<24)+(3<20)+(2<<16)+(8<<12)+(12<<8)+(2<<4)+(12<<0)),  /*--- 0x3328c2c ---*/
-            async_bank0: ((5<<26)+(6<<20)+(1<<17)+(10<13)+(8<<7)+(0<<4)+(0<<2)+1)},   /*--- 0x14634401 ---*/
+    { startup: 1, pll1_freq: 360000000, freq:120000000, mipsasync: 0, bootcfg: 2},
+    {             pll1_freq: 360000000, freq: 90000000, mipsasync: 0, bootcfg: 3},
+    {             pll1_freq: 180000000, freq: 60000000, mipsasync: 0, bootcfg: 2},
+    {             pll1_freq: 120000000, freq: 40000000, mipsasync: 0, bootcfg: 2},
     { 0, 0, 0, 0 }
 };
+
+struct _valid_dep_clk valid_dsp_clk[] = {
+    { startup: 1, pll1_freq: 360000000, freq:360000000, mipsasync: 0, bootcfg: 2},
+    {             pll1_freq: 180000000, freq:180000000, mipsasync: 0, bootcfg: 2},
+    {             pll1_freq: 120000000, freq:120000000, mipsasync: 0, bootcfg: 2},
+    { 0, 0, 0, 0 }
+};
+
+struct _valid_clk valid_mips_clk[] = {
+    { freq: default_ur8_lan_xtal * 15, pre_div: 1, mult:15},     /* 360 MHz */
+    { freq: default_ur8_lan_xtal / 2 * 15, pre_div: 2, mult:15}, /* 180 MHz */
+    { freq: default_ur8_lan_xtal * 5, pre_div: 3, mult:15},      /* 120 MHz */
+    { 0, 0, 0, 0 }
+};
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+union EMIF_SDRAMTimingReg ur8_SDRAM_config[3] = {
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#ifdef USE_CL2_RAMS
+    { 
+        /*--- 125 MHz CS2 ---*/
+#define EMIF_SDRAM_TIMING_125MHZ    0
+        Bits: {
+            t_rfc: 10 - 1,
+            t_rrd: 2  - 1,
+            t_rc:  9  - 1,
+            t_ras: 6  - 1,
+            t_wr:  2  - 1,
+            t_rcd: 3  - 1,
+            t_rp:  3  - 1
+        }
+    },
+#define EMIF_SDRAM_TIMING_137MHZ    1
+    {
+        /*--- 137,5 MHz CS2 ---*/
+        Bits: {
+            t_rfc: 11 - 1,
+            t_rrd: 2  - 1,
+            t_rc:  9  - 1,
+            t_ras: 6  - 1,
+            t_wr:  2  - 1,
+            t_rcd: 3  - 1,
+            t_rp:  3  - 1
+        }
+    },
+#define EMIF_SDRAM_TIMING_150MHZ    2
+    {
+        /*--- 150 MHz CS2 ---*/
+        Bits: {
+            t_rfc: 12 - 1,
+            t_rrd: 3  - 1,
+            t_rc:  10 - 1,
+            t_ras: 7  - 1,
+            t_wr:  3  - 1,
+            t_rcd: 3  - 1,
+            t_rp:  3  - 1
+        }
+    }
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#else
+    { 
+        /*--- 125 MHz CS2 ---*/
+#define EMIF_SDRAM_TIMING_125MHZ    0
+        Bits: {
+            t_rfc: 10 - 1,
+            t_rrd: 2  - 1,
+            t_rc:  9  - 1,
+            t_ras: 6  - 1,
+            t_wr:  2  - 1,
+            t_rcd: 3  - 1,
+            t_rp:  3  - 1
+        }
+    },
+#define EMIF_SDRAM_TIMING_137MHZ    1
+    {
+        /*--- 137,5 MHz CS2 ---*/
+        Bits: {
+            t_rfc: 11 - 1,
+            t_rrd: 2  - 1,
+            t_rc:  9  - 1,
+            t_ras: 6  - 1,
+            t_wr:  2  - 1,
+            t_rcd: 3  - 1,
+            t_rp:  3  - 1
+        }
+    },
+#define EMIF_SDRAM_TIMING_150MHZ    2
+    {
+        /*--- 150 MHz CS2 ---*/
+        Bits: {
+            t_rfc: 12 - 1,
+            t_rrd: 3  - 1,
+            t_rc:  10 - 1,
+            t_ras: 7  - 1,
+            t_wr:  3  - 1,
+            t_rcd: 3  - 1,
+            t_rp:  3  - 1
+        }
+    }
 #endif
+};
 
-#if defined(UR8_CLK_DEBUG)
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static const char *ur8_name_clock_id(enum _avm_clock_id clock_id) {
-    return
-        clock_id == avm_clock_id_cpu        ? "id_cpu"        :
-        clock_id == avm_clock_id_system     ? "id_system"     :
-        clock_id == avm_clock_id_usb        ? "id_usb"        :
-        clock_id == avm_clock_id_dsp        ? "id_dsp"        :
-        clock_id == avm_clock_id_vbus       ? "id_vbus"       :
-        clock_id == avm_clock_id_peripheral ? "id_peripheral" :
-        clock_id == avm_clock_id_c55x       ? "id_c55x"       :
-        clock_id == avm_clock_id_ephy       ? "id_ephy"       :
-        clock_id == avm_clock_id_pci        ? "id_pci"        :
-        clock_id == avm_clock_id_tdm        ? "id_tdm"        : "unknown";
-}
-#endif/*--- #if defined(UR8_CLK_DEBUG) ---*/
-
-/*--------------------------------------------------------------------------------*\
- * flag = 0: liefere NormFrequenz sonst 'K', 'M', ' '
-\*--------------------------------------------------------------------------------*/
-static inline unsigned int ur8_norm_clock(unsigned int clk, int flag) {
-    if(flag == 0) {
-        return ((clk / MHZ) * MHZ) == clk ? clk / MHZ : ((clk / 1000) * 1000) == clk ? clk / 1000 : clk;
-    } 
-    return ((clk / MHZ) * MHZ) == clk ? 'M': ((clk / 1000) * 1000) == clk ? 'K' : ' ';
-}
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int ur8_clk_get_pll_factor(struct _ur8_clock_pll *pll, unsigned int count) {
-    long flags;
-    DBG_TRC("ur8_clk_get_pll_factor: %p pll->Bits.pll_disable=%d nobypass=%d hfenable=%d prediv=%d mul=%d\n", 
-                                                                                    pll,
+
+    PRINTK("ur8_clk_get_pll_factor:  pll->Bits.pll_disable=%d bypass=%d hfenable=%d prediv=%d mul=%d\n", 
                                                                                     pll->PLL_ctrl.Bits.pll_disable, 
-                                                                                    pll->PLL_ctrl.Bits.nobypass, 
+                                                                                    pll->PLL_ctrl.Bits.ext_bypass, 
                                                                                     pll->PLL_ctrl.Bits.half_enable,
                                                                                     pll->PLL_ctrl.Bits.prediv, 
                                                                                     pll->PLL_ctrl.Bits.mult);
-    spin_lock_irqsave(&ur8_clock_spinlock, flags);
-    if(pll->PLL_ctrl.Bits.pll_disable) {
-        /*--- PLL disabled. The output may high or low but now switching ---*/
-        spin_unlock_irqrestore(&ur8_clock_spinlock, flags);
+    if(!pll->PLL_ctrl.Bits.pll_disable) {
+        /*--- PLL disabled. The output may high or low baut now switching ---*/
         return 0;
     }
-    if(pll->PLL_ctrl.Bits.pwr_dwn) {
-        /*--- PLL in powerdown ??  bypassed clock ??? or what ---*/
-        spin_unlock_irqrestore(&ur8_clock_spinlock, flags);
-        return count;
+    if(!pll->PLL_ctrl.Bits.ext_bypass) {
+        count = (count / pll->PLL_ctrl.Bits.prediv) * pll->PLL_ctrl.Bits.mult;
     }
-    if(pll->PLL_ctrl.Bits.nobypass == 0) {
-        /*--- PLL bypassed ---*/
-        spin_unlock_irqrestore(&ur8_clock_spinlock, flags);
-        return count;
-    }
-    count = (count / (pll->PLL_ctrl.Bits.prediv + 1)) * (pll->PLL_ctrl.Bits.mult + 1);
     if(pll->PLL_ctrl.Bits.half_enable) {
         /*--- auch bei Bypass ?? ---*/
         count /= 2;
     }
-    spin_unlock_irqrestore(&ur8_clock_spinlock, flags);
-    DBG_TRC("ur8_clk_get_pll_factor: %d\n", count);
     return count;
 }
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned int ur8_calc_clock_cycles(int value, int clock) {
-
-    int count = (value*10)/clock;
-
-    if (!value)
-        return 0;
-    count *= 10;   
-    count += 90;        /*--- +90% ---*/
-    count /= 100;       /*--- und abrunden ---*/
-    if (count > 0)      /*--- Ueberlauf verhindern! sonst kommt nur noch Schrott heraus ---*/
-        count -= 1;
-    return count;
-
-}
-/*------------------------------------------------------------------------------------------*\
- * clock [Hz] 
- * um bei der Rechnung mit Integer Rundungsfehler zu vermeiden wird alles mit 10 multipliziert
-\*------------------------------------------------------------------------------------------*/
-static unsigned int ur8_calc_flash_timing(int clock, emif_async_chip_timing *chip) {
-    
-    int ta = 0, ew = 0, ss = 0;
-    int t_clk = 10000 / (clock / MHZ);      /*--- clk*10 [ns] ---*/ 
-    int w_setup = max(chip->t_wph - chip->t_ch, chip->t_as);
-    int w_strobe = chip->t_wp;
-    int w_hold = max(chip->t_ah - chip->t_wp, chip->t_ch);
-    int r_setup = max(chip->t_acc - chip->t_oe, chip->t_ce - chip->t_oe);
-    int r_strobe = chip->t_oe + (t_clk * 2);
-    int r_hold = chip->t_rc - r_strobe - r_setup;
-
-    if (w_hold < 0)
-        w_hold = 0;
-    if (r_hold < 0)
-        r_hold = 0;
-
-    return     ((ss<<31) | 
-                (ew<<30) | 
-                (ur8_calc_clock_cycles(w_setup, t_clk)<<26) | 
-                (ur8_calc_clock_cycles(w_strobe, t_clk)<<20) | 
-                (ur8_calc_clock_cycles(w_hold, t_clk)<<17) | 
-                (ur8_calc_clock_cycles(r_setup, t_clk)<<13) | 
-                (ur8_calc_clock_cycles(r_strobe, t_clk)<<7) | 
-                (ur8_calc_clock_cycles(r_hold, t_clk)<<4) | 
-                (ta<<2) | 
-                (chip->asize));
-
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static unsigned int ur8_calc_sdram_timing(int clock, emif_sync_chip_timing *chip) {
-
-    int t_clk = 10000 / (clock / MHZ);      /*--- clk*10 [ns] ---*/ 
-
-    return ((ur8_calc_clock_cycles(chip->t_rp, t_clk) << 24) | 
-            (ur8_calc_clock_cycles(chip->t_rcd, t_clk) << 20) |
-            (ur8_calc_clock_cycles(2 * t_clk, t_clk) << 16) |
-            (ur8_calc_clock_cycles(chip->t_ras, t_clk) << 12) |
-            (ur8_calc_clock_cycles(chip->t_rc, t_clk) << 8) |
-            (ur8_calc_clock_cycles(chip->t_rrd, t_clk) << 4) |
-            (ur8_calc_clock_cycles(chip->t_rfc, t_clk) << 0));
-
-}
-/*------------------------------------------------------------------------------------------*\
- * siehe EMIF-Module Spezification
-\*------------------------------------------------------------------------------------------*/
-static unsigned int ur8_calc_sdram_refresh(int clock) {
-
-    int t_clk = clock / MHZ;      /*--- [MHz] ---*/ 
-
-    return (78 * t_clk)/10;
-}
-/*------------------------------------------------------------------------------------------*\
- * 0 - CL2 Mode
- * 1 - CL3 Mode - siehe EMIF-Module Spezification
-\*------------------------------------------------------------------------------------------*/
-static unsigned int ur8_allow_CL2_Mode(unsigned int clock, emif_sync_chip_timing *chip) {
-
-    switch (chip->timing) {
-        case 60:
-            if (clock > (133*MHZ))
-                return 1;
-            break;
-        case 70:
-        case 75:
-            if (clock > (100*MHZ))
-                return 1;
-            break;
-        default:
-            return 1;
-    }
-    return 0;       /*--- CL2 erlaubt ---*/
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static void ur8_clk_set_pll(struct _ur8_clock_pll *Pll, 
+static void ur8_clk_set_pll(struct _ur8_clock_pll *PLL, 
                              unsigned int enable, 
                              unsigned int mult, 
                              unsigned int pre_div) {
-    long flags;
-    unsigned int always_set = 0;
-
-    DBG_TRC("ur8_clk_set_pll: %p enable=%d mult=%d pre_div=%d\n", Pll, enable, mult, pre_div);
-    spin_lock_irqsave(&ur8_clock_spinlock, flags);
-    if(enable == 0) {
-        Pll->PLL_ctrl.Bits.pll_disable = 1;
-        spin_unlock_irqrestore(&ur8_clock_spinlock, flags);
-        return;
-    }
-
-    always_set = ur8_clk_set_emif(Pll, mult, pre_div, always_set);
-
-    if((mult == 0) && (pre_div == 0)) {
-        Pll->PLL_ctrl.Bits.unreset     = 0;
-        Pll->PLL_ctrl.Bits.ext_bypass  = 1;
-        Pll->PLL_ctrl.Bits.nobypass    = 0;
-        Pll->PLL_ctrl.Bits.unreset     = 1;
-        spin_unlock_irqrestore(&ur8_clock_spinlock, flags);
-        return;
-    }
-    
-    Pll->PLL_ctrl.Bits.pll_disable = 0;
-    Pll->PLL_ctrl.Bits.ext_bypass  = 1;
-    Pll->PLL_ctrl.Bits.unreset     = 0;
-    Pll->PLL_ctrl.Bits.half_enable = 0;
-    Pll->PLL_ctrl.Bits.pll_disable = 0;
-    Pll->PLL_ctrl.Bits.nobypass    = 0;
-    udelay(1);
-    Pll->PLL_ctrl.Bits.mult        = mult;
-    Pll->PLL_ctrl.Bits.prediv      = pre_div;
-    Pll->PLL_ctrl.Bits.nobypass    = 1;
-    udelay(1);
-    Pll->PLL_ctrl.Bits.unreset     = 1;
-    udelay(5);
-    Pll->PLL_ctrl.Bits.ext_bypass  = 0;
-
-    ur8_clk_set_emif(Pll, mult, pre_div, always_set);
-
-    spin_unlock_irqrestore(&ur8_clock_spinlock, flags);
+    PRINTK("set-pll: todo\n");
 }
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if defined(CONFIG_UR8_CLOCK_SWITCH)
+struct _ur8_clk_notify_system_clock_change {
+    struct _ur8_clk_notify_system_clock_change *next;
+    enum _avm_clock_id clock_id;
+    unsigned int (*notify)(enum _avm_clock_id, unsigned int);
+};
+
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int ur8_change_clock_read(char* buf, char **start, off_t offset, int count, int *eof, void *data) {
-    unsigned int mips_clk   = ur8_get_clock(avm_clock_id_cpu);
-    unsigned int system_clk = ur8_get_clock(avm_clock_id_system);
-    unsigned int dsp_clk    = ur8_get_clock(avm_clock_id_dsp);
-    unsigned int c55x_clk   = ur8_get_clock(avm_clock_id_c55x);
-    unsigned int tdm_clk    = ur8_get_clock(avm_clock_id_tdm);
-    unsigned int vbus_clk   = ur8_get_clock(avm_clock_id_vbus);
-    unsigned int system_pll = ur8_get_clock(avm_clock_id_systempll);
-    unsigned int pci_clk    = ur8_get_clock(avm_clock_id_pci);
-    unsigned int len;
-    
-
-    sprintf(buf, "UR8 Clock: CPU: %u %cHz System: %u %cHz SystemPLL: %d DSP: %u %cHz C55x: %u %cHz"
-                 " TDM: %u %cHz VBUS: %u %cHz PCI: %u %cHz\n",
-                    ur8_norm_clock(mips_clk, 0),   ur8_norm_clock(mips_clk, 1),
-                    ur8_norm_clock(system_clk, 0), ur8_norm_clock(system_clk, 1),
-                    system_pll,
-                    ur8_norm_clock(dsp_clk, 0),    ur8_norm_clock(dsp_clk, 1),
-                    ur8_norm_clock(c55x_clk, 0),   ur8_norm_clock(c55x_clk, 1),
-                    ur8_norm_clock(tdm_clk, 0),    ur8_norm_clock(tdm_clk, 1),
-                    ur8_norm_clock(vbus_clk, 0),   ur8_norm_clock(vbus_clk, 1),
-                    ur8_norm_clock(pci_clk, 0),    ur8_norm_clock(pci_clk, 1));
-    len = strlen(buf);
-    return len;
+    return 0;
 }
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void ur8_printvalid_clock(enum _avm_clock_id clock_id){
-    switch(clock_id) {
-        case avm_clock_id_cpu:
-            ur8_set_mips_clock(0, 0); /*--- clk == 0: printe gueltige Werte ---*/
-            break;
-        case avm_clock_id_system:
-            ur8_set_system_clock(0, 0); /*--- clk == 0: printe gueltige Werte ---*/
-            break;
-        case avm_clock_id_dsp:
-            ur8_set_dsp_clock(0); /*--- clk == 0: printe gueltige Werte ---*/
-            break;
-        case avm_clock_id_c55x:
-            ur8_set_c55x_clock(0); /*--- clk == 0: printe gueltige Werte ---*/
-            break;
-        case avm_clock_id_vbus:
-            ur8_set_vlynq_clock(0); /*--- clk == 0: printe gueltige Werte ---*/
-            break;
-        case avm_clock_id_tdm:
-            ur8_set_tdm_clock(0); /*--- clk == 0: printe gueltige Werte ---*/
-            break;
-        default:
-            break;
-    }
-}
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct _clock_eval {
-    const char *Name;
-    unsigned int NameSize;
-    enum _avm_clock_id clock_id;
-} clock_eval[] = {
-    { "CPU:",       sizeof("CPU:") - 1,         avm_clock_id_cpu},
-    { "System:",    sizeof("System:") - 1,      avm_clock_id_system},
-    { "SystemPLL:", sizeof("SystemPLL:") - 1,   avm_clock_id_systempll},
-    { "DSP:",       sizeof("DSP:") - 1,         avm_clock_id_dsp},
-    { "C55x:",      sizeof("C55x:") - 1,        avm_clock_id_c55x},
-    { "TDM:",       sizeof("TDM:") - 1,         avm_clock_id_tdm},
-    { "VBUS:",      sizeof("VBUS:") - 1,        avm_clock_id_vbus},
-    {  NULL,        0,                          avm_clock_id_non}
-};
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int ur8_change_clock_write(struct file *file, const char __user *buff, unsigned long count, void *data) {
-    struct _clock_eval *ce = clock_eval;
-    unsigned int clk = 1;
-    char *p;
-
-    if(strstr(buff, "TEST")) {
-        test_bus_speed();
-    }
-
-    if(strstr(buff, "kHz")) clk = 1000;
-    if(strstr(buff, "KHz")) clk = 1000;
-    if(strstr(buff, "mHz")) clk = 1000 * 1000;
-    if(strstr(buff, "MHz")) clk = 1000 * 1000;
-
-    if(clk) {
-        DBG_TRC("[ur8_change_clock_write] faktor is %u\n", clk);
-    }
-    while(ce->Name) {
-        if((p = strstr(buff, ce->Name))) {
-            p += ce->NameSize;
-            while(*p && (*p == ' ' || *p == '\t')) p++; 
-            clk *= simple_strtol(p, NULL, 0);
-            if(ur8_set_clock(ce->clock_id, clk)) {
-                PRINTK(KERN_ERR" failed - valid values are: ");
-                ur8_printvalid_clock(ce->clock_id);
-                PRINTK("\n");
-            } else {
-                PRINTK(KERN_ERR" success\n");
-            }
-            break;
-        }
-        ce++;
-    } 
-    return count;
+    return 0;
 }
 #endif /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
-
-/*------------------------------------------------------------------------------------------*\
- * nur so kann die PLL3 eingeschaltet werden, ansonsten bleibt sie im Bypass!
- * PLL1 & PLL2 werden schon im Urlader eingeschaltet
- * set_pll schaltet die PLL nicht ein
-\*------------------------------------------------------------------------------------------*/
-int __init ur8_clk_enable_pll(struct _ur8_clock_pll *Pll) {
-
-    Pll->PLL_ctrl.Bits.nobypass    = 1;
-    mdelay(2);
-    Pll->PLL_ctrl.Bits.unreset     = 1;
-    mdelay(200);
-    Pll->PLL_ctrl.Bits.ext_bypass  = 0;
-    return 0;
-
-}
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int __init ur8_clk_init(void) {
-    
-    struct _hw_clock *const CLOCK = (struct _hw_clock *)&(*(volatile unsigned int *)(UR8_CLOCK_BASE));
-    struct _valid_clk *pval2    = valid_tdm_clk;
-    struct _hw_boot *BOOT  = (struct _hw_boot *)UR8_DEVICE_CONFIG_BASE;
-    int mips_async = BOOT->hw_boot_config.Bits.mips_async;
-    long flags;
-
-    spin_lock_init(&ur8_clock_spinlock);
-
-    spin_lock_irqsave(&ur8_clock_spinlock, flags);
-    ur8_set_mips_clock(0, 1);
-    if(mips_async) {
-        ur8_set_system_clock(0, 1);
-    }
-
-    DBG_TRC("ur8_clk_init()\n");
-#if defined(CONFIG_UR8_CLOCK_SWITCH)
-    spin_lock_init(&ur8_clock_switch_spinlock);
-    ur8_system_clock_notify_first = NULL;
-#endif /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
-    ur8_clk_enable_pll(&CLOCK->PLL3);
-    spin_unlock_irqrestore(&ur8_clock_spinlock, flags);
-
-    while(pval2->freq) {
-        if(pval2->startup_tdm){
-            ur8_set_clock(avm_clock_id_tdm, pval2->freq);
-            break;
-        } 
-        pval2++;
-    }
-
-
-
-
     return 0;
 }
 
@@ -791,544 +289,153 @@ late_initcall(ur8_clk_switch_init);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int ur8_set_clock_notify(enum _avm_clock_id clock_id, unsigned int (*notify)(enum _avm_clock_id, unsigned int new_clk), int set_function) {
-    struct _ur8_clk_notify_system_clock_change *aktuell = ur8_system_clock_notify_first;
-    struct _ur8_clk_notify_system_clock_change *N;
-    int flags;
-
-#if defined(UR8_CLK_DEBUG)
-    DBG_TRC("[ur8_set_clock_notify] %s notify %s 0x%p ", ur8_name_clock_id(clock_id), set_function ? "enable" : "disable",
-             notify);
-    __print_symbol("0x%x\n", (unsigned long) notify);
-#endif /*--- #if defined(UR8_CLK_DEBUG) ---*/
-    if(set_function) {
-        N = alloc_clk_listentry();
-        if(N == NULL)
-            return -1;
-
-        spin_lock_irqsave(&ur8_clock_switch_spinlock, flags);
-        N->next     = NULL;
-        N->clock_id = clock_id;
-        N->notify   = notify;
-        /*----------------------------------------------------------------------------------*\
-         * nicht der erste, es gibt schon einen
-        \*----------------------------------------------------------------------------------*/
-        if(ur8_system_clock_notify_first) {
-            while(aktuell->next) {
-                aktuell = aktuell->next;
-            }
-            aktuell->next = N;
-        } else {
-            ur8_system_clock_notify_first = N;
-        }
-        spin_unlock_irqrestore(&ur8_clock_switch_spinlock, flags);
-        return 0;
-    } else {
-        /*----------------------------------------------------------------------------------*\
-         * der erste und einzige
-        \*----------------------------------------------------------------------------------*/
-        spin_lock_irqsave(&ur8_clock_switch_spinlock, flags);
-        if(ur8_system_clock_notify_first == NULL) {
-            spin_unlock_irqrestore(&ur8_clock_switch_spinlock, flags);
-            return -1;
-        }
-        if((ur8_system_clock_notify_first->notify ==  notify) &&
-           (ur8_system_clock_notify_first->clock_id == clock_id)) {
-            N = ur8_system_clock_notify_first;
-            ur8_system_clock_notify_first = ur8_system_clock_notify_first->next;
-            spin_unlock_irqrestore(&ur8_clock_switch_spinlock, flags);
-            free_clk_listentry(N);
-            return 0;
-        }
-
-        /*----------------------------------------------------------------------------------*\
-         * der erste ist es nicht, gibt es noch weitere
-        \*----------------------------------------------------------------------------------*/
-        while(aktuell->next) {
-            if(aktuell->next->notify ==  notify) {
-                N = aktuell->next;
-                aktuell->next = aktuell->next->next;
-                spin_unlock_irqrestore(&ur8_clock_switch_spinlock, flags);
-                free_clk_listentry(N);
-                return 0;
-            }
-            aktuell = aktuell->next;
-        }
-        spin_unlock_irqrestore(&ur8_clock_switch_spinlock, flags);
-    }
-    return -1;
     return 0;
 }
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned int ur8_call_clock_notifier(enum _avm_clock_id clock_id) {
-    struct _ur8_clk_notify_system_clock_change *aktuell = ur8_system_clock_notify_first;
-    unsigned int clk = ur8_get_clock(clock_id);
-    unsigned int ret = 0;
-    while(aktuell) {
-        if((aktuell->notify) && (aktuell->clock_id == clock_id)) {
-#if defined(UR8_CLK_DEBUG)
-            DBG_TRC("[ur8_call_clock_notifier] call 0x%p ", aktuell->notify);
-            __print_symbol("0x%x\n", (unsigned long) aktuell->notify);
-#endif /*--- #if defined(UR8_CLK_DEBUG) ---*/
-            ret |= (aktuell->notify)(clock_id, clk);
-        }
-        aktuell = aktuell->next;
-    }
-    return ret;
+static unsigned int ur8_call_clock_notifier(enum _avm_clock_id clock_id, unsigned int clk) {
+    return 0;
 }
 #endif /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
-/*--------------------------------------------------------------------------------*\
- * triggert alle notifier entsprechend clock_id-Mask
-\*--------------------------------------------------------------------------------*/
-static unsigned int ur8_trigger_notifier(enum _avm_clock_id clock_idmask){
-    int ret = 0;
-    if(clock_idmask & avm_clock_id_cpu) {
-#ifdef CONFIG_AVM_POWERMETER
-        PowerManagmentRessourceInfo(powerdevice_cpuclock, FREQUENZ_TO_PERCENT(ur8_get_clock(avm_clock_id_cpu), 360000000));
-#endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
-#if defined(CONFIG_UR8_CLOCK_SWITCH)
-        ret |= ur8_call_clock_notifier(avm_clock_id_cpu);
-#endif/*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
-    }
-    if(clock_idmask & avm_clock_id_system) {
-#ifdef CONFIG_AVM_POWERMETER
-        PowerManagmentRessourceInfo(powerdevice_systemclock, FREQUENZ_TO_PERCENT(ur8_get_clock(avm_clock_id_system), 120000000));
-#endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
-#if defined(CONFIG_UR8_CLOCK_SWITCH)
-        ret |= ur8_call_clock_notifier(avm_clock_id_system);
-#endif/*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
-    }
-    if(clock_idmask & avm_clock_id_dsp) {
-#ifdef CONFIG_AVM_POWERMETER
-        PowerManagmentRessourceInfo(powerdevice_dspclock, FREQUENZ_TO_PERCENT(ur8_get_clock(avm_clock_id_dsp), 360000000));
-#endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
-#if defined(CONFIG_UR8_CLOCK_SWITCH)
-        ret |= ur8_call_clock_notifier(avm_clock_id_dsp);
-#endif/*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
-    }
-    if(clock_idmask & avm_clock_id_usb) {
-    }
-    if(clock_idmask & avm_clock_id_vbus) {
-    }
-    if(clock_idmask & avm_clock_id_peripheral) {
-#if defined(CONFIG_UR8_CLOCK_SWITCH)
-        ret |= ur8_call_clock_notifier(avm_clock_id_peripheral);
-#endif /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
-    }
-    if(clock_idmask & avm_clock_id_c55x) {
-#if defined(CONFIG_UR8_CLOCK_SWITCH)
-        ret |= ur8_call_clock_notifier(avm_clock_id_c55x);
-#endif/*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
-    }
-    if(clock_idmask & avm_clock_id_ephy) {
-    }
-    if(clock_idmask & avm_clock_id_pci) {
-    }
-    if(clock_idmask & avm_clock_id_tdm) {
-    }
-    return ret;
-}
 
 /*------------------------------------------------------------------------------------------*\
- * ur8_clk_set_emif wird 2x aufgerufen
- * 1. vor dem Setzen einer PLL mit set = 0;
- *      - der R�ckgabewert zeigt ob die EMIF-Werte gesetzt wurden
- * 2. nach dem Setzen der PLL - mit dem R�ckgabewert des 1. Aufrufs
- * so ist sichergestellt, dass bei h�here Systemfrequenz die EMIF-Werte vor der PLL gesetzt
- * werden und bei kleinerer Systemfrequenz danach
 \*------------------------------------------------------------------------------------------*/
-static unsigned int ur8_clk_set_emif(struct _ur8_clock_pll *Pll, unsigned int mult, unsigned int pre_div, unsigned int set) {
- 
-    struct EMIF_register_memory_map *EMIF = (struct EMIF_register_memory_map *)&(*(volatile unsigned int *)(UR8_EMIF_BASE));
+static unsigned int ur8_set_mips_clock(unsigned int clk) {
+    struct _valid_clk *pval = valid_mips_clk;
     struct _hw_clock *const CLOCK = (struct _hw_clock *)&(*(volatile unsigned int *)(UR8_CLOCK_BASE));
-    struct _hw_boot *BOOT  = (struct _hw_boot *)&(*(volatile unsigned int *)(UR8_DEVICE_CONFIG_BASE));
-    struct _ur8_clock_pll *pll;
-    int mips_async = BOOT->hw_boot_config.Bits.mips_async;
-    int bootcfg    = BOOT->hw_boot_config.Bits.clk_ratio;    
-    int new_clk, clk, sdram_timing_index = 0;     /*--- default sind -6 DRAMs ---*/
-    char *HWRevision;
-
-    new_clk = ((default_ur8_lan_xtal / (pre_div + 1)) * (mult + 1)) / (bootcfg + 1);
-
-    if (!new_clk)
-        return 1;
-    
-    DBG_TRC("[ur8_clk_set_emif] Systemclock %d new_clk %d\n", ur8_get_clock(avm_clock_id_system), new_clk);
-
-    /*--- wird die PLL vom Systemtakt verstellt? ---*/
-    if(BOOT->hw_boot_config.Bits.mips_async) {
-        /*--- MIPS asynchron: PLL2 oder PLL3  ---*/
-        pll = CLOCK->CLOCK_CFG.Bits.sys_asyc_clk_sel ? &CLOCK->PLL3 : &CLOCK->PLL2;
-        DBG_TRC("[ur8_clk_set_emif] use SYSTEM-Clock PLL%d\n", CLOCK->CLOCK_CFG.Bits.sys_asyc_clk_sel ? 3 : 2);
-    } else {
-        /*--- MIPS synchron: nur PLL1 moeglich ---*/
-        pll = &CLOCK->PLL1;
-        DBG_TRC("[ur8_clk_set_emif] use SYSTEM-Clock PLL1\n");
-    }
-
-    if (Pll == pll) {       
-        /*--- das EMIF-Timing muss angepasst werden ---*/
-        clk = ur8_clk_get_pll_factor(pll, default_ur8_lan_xtal) / (bootcfg + 1);
-
-        DBG_TRC("[ur8_clk_set_emif] use clk %d new clk %d %s\n", clk, new_clk, set ? "set":"");
-
-        if ((new_clk > clk) || set) {
-
-            HWRevision = prom_getenv("HWRevision");
-            if (strstr(HWRevision, "122"))
-                sdram_timing_index = 2;     /*--- hier wurden auch langsamere SDRAMs verbaut ---*/
-
-            EMIF->SDRAMRefreshCR = ur8_calc_sdram_refresh(new_clk);
-            EMIF->SDRAMBankCR.Bits.cl = ur8_allow_CL2_Mode(new_clk, &sdram_timing[sdram_timing_index]);
-            EMIF->SDRAMTimingReg.i = ur8_calc_sdram_timing(new_clk, &sdram_timing[sdram_timing_index]);
-            EMIF->AsyncBankCR[0].i = ur8_calc_flash_timing(new_clk, &flash_timing[0]);
-
-            PRINTK("[ur8_clk_set_emif] SDRAM Refresh 0x%x Timing 0x%x Bank 0x%x Async 0x%x\n", EMIF->SDRAMRefreshCR, EMIF->SDRAMTimingReg.i,EMIF->SDRAMBankCR.i, EMIF->AsyncBankCR[0].i); 
-        }
-    }
-    return 1;
-}
-
-/*------------------------------------------------------------------------------------------*\
-    Returnwert: Mask mit allen Notifieren: 0 -> Fehler!
-    clk == 0: printen aller gueltigen Frequenzen
-\*------------------------------------------------------------------------------------------*/
-static unsigned int ur8_set_mips_clock(unsigned int clk, int startup) {
-    struct _valid_clk *pval = valid_pll_setting;
-    struct _hw_boot *BOOT  = (struct _hw_boot *)UR8_DEVICE_CONFIG_BASE;
-    struct _hw_clock *const CLOCK = (struct _hw_clock *)&(*(volatile unsigned int *)(UR8_CLOCK_BASE));
-    int mips_async = BOOT->hw_boot_config.Bits.mips_async;
 
     while(pval->freq) {
-        if((startup && mips_async && pval->startup_mips) || (startup && !mips_async && pval->startup_sync)) {
-            printk(KERN_ERR "[mips_clock] default %d MHz\n", default_ur8_lan_xtal / (pval->pre_div + 1) * (pval->mult + 1));
-            break;
-        } else if((clk == 0) && !startup) {
-            PRINTK("%u %cHZ ", ur8_norm_clock(pval->freq, 0),  ur8_norm_clock(pval->freq, 1)); 
-        } else if((pval->freq == clk)){
+        if((pval->freq == clk)){
             break;
         } 
         pval++;
     }
     if(pval->freq == 0) {
-        if(clk) PRINTK(KERN_ERR"ur8_set_mips_clock %d failed\n", clk);
-        return 0;
+        PRINTK(KERN_ERR"ur8_set_mips_clock %d failed\n", clk);
+        return 1;
     }
-
     ur8_clk_set_pll(&CLOCK->PLL1, 1, pval->mult, pval->pre_div);
-    if(mips_async) {
-        return avm_clock_id_cpu;
-    }
-    return avm_clock_id_cpu | avm_clock_id_system | avm_clock_id_dsp | avm_clock_id_pci | avm_clock_id_ephy | avm_clock_id_c55x | avm_clock_id_peripheral | avm_clock_id_vbus;
+#if defined(CONFIG_UR8_CLOCK_SWITCH)
+    return ur8_call_clock_notifier(avm_clock_id_cpu, clk);
+#else /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
+    return 0;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned int ur8_set_system_pll(unsigned int new_pll) {
-
-    struct _hw_boot         *BOOT = (struct _hw_boot *)UR8_DEVICE_CONFIG_BASE;
-    struct _hw_clock *const CLOCK = (struct _hw_clock *)&(*(volatile unsigned int *)(UR8_CLOCK_BASE));
-    int mips_async = BOOT->hw_boot_config.Bits.mips_async;
-    unsigned int pll;
-
-    if (mips_async) {
-        pll = CLOCK->CLOCK_CFG.Bits.sys_asyc_clk_sel ? 3:2;
-        DBG_TRC("[ur8_set_system_pll] pll %d\n", pll);
-        if (new_pll == pll) {
-            DBG_TRC("[ur8_set_system_pll] PLL %d always set\n", pll);
-            return 0;
-        }
-
-        DBG_TRC("[ur8_set_system_pll] to pll %d\n", new_pll);
-        switch (new_pll) {
-            case 2:
-                CLOCK->CLOCK_CFG.Bits.sys_asyc_clk_sel = 0;
-                break;
-            case 3:
-                CLOCK->CLOCK_CFG.Bits.sys_asyc_clk_sel = 1;
-                break;
-        }
-        return avm_clock_id_system | avm_clock_id_dsp | avm_clock_id_c55x | avm_clock_id_peripheral;
-
-    } else {
-        PRINTK(KERN_ERR "[ur8_set_system_pll] can not change System-PLL\n");
-        return 0;
-    }
-
-}
-
-/*------------------------------------------------------------------------------------------*\
-    Returnwert: Mask mit allen Notifieren: 0 -> Fehler!
-    clk == 0: printen aller gueltigen Frequenzen
-\*------------------------------------------------------------------------------------------*/
-static unsigned int ur8_set_system_clock(unsigned int clk, int startup) {
-    struct _valid_clk *pval = valid_pll_setting;
-    struct _hw_boot         *BOOT = (struct _hw_boot *)UR8_DEVICE_CONFIG_BASE;
-    struct _hw_clock *const CLOCK = (struct _hw_clock *)&(*(volatile unsigned int *)(UR8_CLOCK_BASE));
+static unsigned int ur8_set_system_clock(unsigned int clk) {
+    struct _valid_dep_clk *pval = valid_system_clk;
+    struct _hw_boot *BOOT  = (struct _hw_boot *)UR8_DEVICE_CONFIG_BASE;
     int mips_async = BOOT->hw_boot_config.Bits.mips_async;
     int bootcfg    = BOOT->hw_boot_config.Bits.clk_ratio;    
-    unsigned int    pll_freq, ret = 0;
-    int pll;
-
-    pll_freq = clk * (bootcfg + 1);
-
-    DBG_TRC("[ur8_set_system_clock] clk %d pll_freq %d\n", clk, pll_freq);
 
     while(pval->freq) {
-        if(startup && mips_async && pval->startup_system) {
-            printk(KERN_ERR "[system_clock] default %d MHz\n", default_ur8_lan_xtal / (pval->pre_div + 1) * (pval->mult + 1) / (bootcfg + 1));
+        if((pval->freq == clk) && (pval->bootcfg == bootcfg) && (pval->mipsasync == mips_async)){
             break;
-        } else if((clk == 0) && !startup) {
-            PRINTK("%u %cHZ ", ur8_norm_clock(pval->freq / (bootcfg + 1), 0),  ur8_norm_clock(pval->freq / (bootcfg + 1), 1)); 
-        } else if (pval->freq == pll_freq) {
-            break;
-        }
+        } 
         pval++;
     }
     if(pval->freq == 0) {
-        if(clk)PRINTK(KERN_ERR"ur8_set_system_clock %d failed\n", clk);
-        return 0;
+        PRINTK(KERN_ERR"ur8_set_system_clock %d failed\n", clk);
+        return 1;
     }
-
-    if (mips_async)
-        pll = CLOCK->CLOCK_CFG.Bits.sys_asyc_clk_sel ? 3:2;
-    else
-        pll = 1;
-
-    /*--- TODO Ausgabe entfernen ---*/
-    PRINTK(KERN_INFO"ur8_set_system_clock: %ssync mips %d use PLL %d\n", mips_async ? "a" : "", clk, pll);
-    switch(pll) {
-        case 1: /*--- synchron ---*/
-            ret = ur8_set_mips_clock(clk * (bootcfg + 1), 0);
-            if (ret == 0) {
-                PRINTK(KERN_ERR"ur8_set_system_clock: error to set system-clock: %d\n", clk);
-                return 0;
-            }
-            break;
-        case 2:
-            ur8_clk_set_pll(&CLOCK->PLL2, 1, pval->mult, pval->pre_div);
-            break;
-        case 3:
-            ur8_clk_set_pll(&CLOCK->PLL3, 1, pval->mult, pval->pre_div);
-            break;
+    if(pval->mipsasync) {
+        PRINTK(KERN_ERR"ur8_set_system_clock: async mips %d todo\n", clk);
+        return 1;
     }
-
-    /*--- im async-mode wird die CPU-Clock nicht ge�ndert ---*/
-    return ret | avm_clock_id_system | avm_clock_id_dsp | avm_clock_id_pci | avm_clock_id_ephy | avm_clock_id_c55x | avm_clock_id_peripheral | avm_clock_id_vbus;
+    /*--- wird von PLL1 abgeleitet: MIPS-Clock aendern ---*/
+    ur8_set_mips_clock(clk * (bootcfg + 1));
+#if defined(CONFIG_UR8_CLOCK_SWITCH)
+    return ur8_call_clock_notifier(avm_clock_id_system, clk);
+#else /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
+    return 0;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
 }
 
 /*------------------------------------------------------------------------------------------*\
-    Returnwert: Mask mit allen Notifieren: 0 -> Fehler!
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_UR8_CLOCK_SWITCH)
+static unsigned int current_usb_clock = default_ur8_lan_xtal;
+static unsigned int ur8_set_usb_clock_notify(enum _avm_clock_id clock_id, unsigned int clk) {
+    return ur8_set_usb_clock(current_usb_clock);
+}
+#endif /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
+
+/*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static unsigned int ur8_set_usb_clock(unsigned int clk) {
     if(clk != default_ur8_lan_xtal) {
-        return 0;
+        return 1;
     }
-    return avm_clock_id_usb;
+    return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
-    Returnwert: Mask mit allen Notifieren: 0 -> Fehler!
-\*------------------------------------------------------------------------------------------*/
-static unsigned int ur8_set_pci_clock(unsigned int clk) {
-	
-    struct _hw_clock *const CLOCK = (struct _hw_clock *)&(*(volatile unsigned int *)(UR8_CLOCK_BASE));
-    struct _hw_boot *BOOT  = (struct _hw_boot *)UR8_DEVICE_CONFIG_BASE;
-    int mips_async = BOOT->hw_boot_config.Bits.mips_async;
-    int divisor;
-
-	switch(clk) {
-		case 33000000:
-		case 33333333:
-            if(mips_async) {  /*--- PLL 1 verwenden ---*/
-                int cpu_clock = ur8_get_mips_clock();
-                switch(cpu_clock) {
-                    case 360000000:  
-                        divisor = 11 - 1;  /*--- ergibt 32,7 MHz ---*/
-                        break;
-                    case 480000000:
-                        divisor = 14 - 1;  /*--- ergibt 34,3 MHz ---*/
-                        break;
-                    default:
-                        goto use_pll2;
-                }
-                CLOCK->CLOCK_CFG.Bits.pci_mux_sel = 1; // 360MHz PLL1
-                goto program_divisor;
-            }
-			divisor = 8;
-			break;
-		case 30000000:
-			divisor = 9;
-			break;
-		default:
-			return 0;
-	}
-use_pll2:
-    CLOCK->CLOCK_CFG.Bits.pci_mux_sel = 0; // 300MHz PLL2
-
-    ur8_clk_set_pll(&CLOCK->PLL2, 1, 24, 1);
-
-    prom_printf("ur8_clk_get_pll_factor: %u\n", ur8_clk_get_pll_factor(&CLOCK->PLL2, default_ur8_lan_xtal));
-
-program_divisor:
-    CLOCK->CLOCK_CFG.Bits.freeze_div_by = 1; 
-    CLOCK->CLOCK_CFG.Bits.pci_clk_dir = 0; // Output from TNETD7531
-    CLOCK->CLOCK_CFG.Bits.pci_div_sel = divisor;
-    CLOCK->CLOCK_CFG.Bits.freeze_div_by = 0; 
-    
-    prom_printf("ur8_get_pci_clock %u\n", ur8_get_pci_clock());
-
-    return ur8_get_pci_clock();
-}
-
-/*------------------------------------------------------------------------------------------*\
-    Returnwert: Mask mit allen notifieren: 0 -> Fehler!
-    clk == 0: printen aller gueltigen Frequenzen
 \*------------------------------------------------------------------------------------------*/
 static unsigned int ur8_set_dsp_clock(unsigned int clk) {
-    struct _valid_clk *pval = valid_pll_setting;
-    struct _hw_clock *const CLOCK = (struct _hw_clock *)&(*(volatile unsigned int *)(UR8_CLOCK_BASE));
+    struct _valid_dep_clk *pval = valid_dsp_clk;
     struct _hw_boot *BOOT  = (struct _hw_boot *)UR8_DEVICE_CONFIG_BASE;
     int mips_async = BOOT->hw_boot_config.Bits.mips_async;
     
     while(pval->freq) {
-        if(clk == 0) {
-            PRINTK("%u %cHZ ", ur8_norm_clock(pval->freq, 0),  ur8_norm_clock(pval->freq, 1)); 
-        } else if(pval->freq == clk){
+        if((pval->freq == clk) && (pval->mipsasync == mips_async)){
             break;
-        }
-        pval++;
-    }
-
-    if(pval->freq == 0) {
-        if(clk) PRINTK(KERN_ERR "ur8_set_dsp_clock %d failed\n", clk);
-        return 0;
-    }
-
-    DBG_TRC(KERN_INFO"[ur8_set_dsp_clock]: %csync mips %d\n", mips_async ? 'a' : 0, clk);
-    if (mips_async) {       /*--- Async - Mode ---*/
-        DBG_TRC(KERN_INFO"[ur8_set_dsp_clock]: use PLL%d\n", CLOCK->CLOCK_CFG.Bits.sys_asyc_clk_sel ? 3:2);
-        if (CLOCK->CLOCK_CFG.Bits.sys_asyc_clk_sel) {
-            ur8_clk_set_pll(&CLOCK->PLL3, 1, pval->mult, pval->pre_div);
-            return avm_clock_id_system | avm_clock_id_dsp | avm_clock_id_pci | avm_clock_id_ephy | avm_clock_id_c55x | avm_clock_id_peripheral | avm_clock_id_vbus;
-        } else {
-            ur8_clk_set_pll(&CLOCK->PLL2, 1, pval->mult, pval->pre_div);
-            return avm_clock_id_system | avm_clock_id_dsp | avm_clock_id_c55x | avm_clock_id_peripheral | avm_clock_id_tdm;
-        }
-    } else {                /*--- Sync Mode - set Mips-Clock ---*/
-        if(ur8_set_mips_clock(clk, 0) == 0) {  /*--- wird von PLL1 abgeleitet: MIPS-Clock aendern ---*/
-            PRINTK(KERN_ERR"ur8_set_dsp_clock: error to set dsp-clock: %d\n", clk);
-            return 0;
-        }
-        return avm_clock_id_cpu | avm_clock_id_system | avm_clock_id_dsp | avm_clock_id_pci | avm_clock_id_ephy | avm_clock_id_c55x | avm_clock_id_peripheral | avm_clock_id_vbus;
-    }
-}
-
-/*--------------------------------------------------------------------------------*\
-    Returnwert: Mask mit allen notifieren: 0 -> Fehler!
-    clk == 0: printen aller gueltigen Frequenzen
-\*--------------------------------------------------------------------------------*/
-static unsigned int ur8_set_tdm_clock(unsigned int clk) {
-    struct _valid_clk *pval = valid_tdm_clk;
-    struct _hw_clock *const CLOCK = (struct _hw_clock *)&(*(volatile unsigned int *)(UR8_CLOCK_BASE));
-    struct _hw_boot *BOOT  = (struct _hw_boot *)UR8_DEVICE_CONFIG_BASE;
-
-    while(pval->freq) {
-        if(clk == 0) {
-            PRINTK("%u %cHZ ", ur8_norm_clock(pval->freq, 0),  ur8_norm_clock(pval->freq, 1)); 
-        } else if((pval->freq == clk)){
-            break;
-        }
+        } 
         pval++;
     }
     if(pval->freq == 0) {
-        if(clk) PRINTK(KERN_ERR"ur8_set_tdm_clock %d failed\n", clk);
-        return 0;
+        PRINTK(KERN_ERR"ur8_set_dsp_clock %d failed\n", clk);
+        return 1;
     }
-    /*--- derived from PLL3 divided by 125 ---*/
-    ur8_clk_set_pll(&CLOCK->PLL3, 1, pval->mult, pval->pre_div);
-    return avm_clock_id_tdm;
+    if(pval->mipsasync) {
+        PRINTK(KERN_ERR"ur8_set_dsp_clock: async mips %d todo\n", clk);
+        return 1;
+    }
+    /*--- wird von PLL1 abgeleitet: MIPS-Clock aendern ---*/
+    if(ur8_set_mips_clock(clk)) {
+        return 1;
+    }
+#if defined(CONFIG_UR8_CLOCK_SWITCH)
+    return ur8_call_clock_notifier(avm_clock_id_dsp, clk);
+#else /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
+    return 0;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
 }
-
 /*--------------------------------------------------------------------------------*\
- * aendert nur den Divider im Clk-Config !
-    clk == 0: printen aller gueltigen Frequenzen
 \*--------------------------------------------------------------------------------*/
 static unsigned int ur8_set_c55x_clock(unsigned int clk) {
-    struct _hw_clock *const CLOCK = (struct _hw_clock *)&(*(volatile unsigned int *)(UR8_CLOCK_BASE));
-    struct _hw_boot *BOOT  = (struct _hw_boot *)UR8_DEVICE_CONFIG_BASE;
-    struct _ur8_clock_pll *pll;
-    unsigned int refclk, c55ss_div_sel;
-
-    if(BOOT->hw_boot_config.Bits.mips_async) {
-        /*--- MIPS asynchron: PLL2 oder PLL3  ---*/
-        pll = CLOCK->CLOCK_CFG.Bits.sys_asyc_clk_sel ? &CLOCK->PLL3 : &CLOCK->PLL2;
-    } else {
-        /*--- MIPS synchron: nur PLL1 moeglich ---*/
-        pll = &CLOCK->PLL1;
+    if(ur8_set_dsp_clock(clk * 2)) {
+        return 1;
     }
-    refclk = ur8_clk_get_pll_factor(pll, default_ur8_lan_xtal);
-
-    for(c55ss_div_sel = 1; c55ss_div_sel < 8; c55ss_div_sel++) { 
-        if(clk == 0) {
-            PRINTK("%u %cHZ ", ur8_norm_clock(refclk / c55ss_div_sel, 0),  ur8_norm_clock(refclk / c55ss_div_sel, 1)); 
-        } else if(refclk / c55ss_div_sel == clk) {
-            CLOCK->CLOCK_CFG.Bits.c55ss_div_sel= c55ss_div_sel- 1;
-            return avm_clock_id_c55x;
-        }
-    }
+#if defined(CONFIG_UR8_CLOCK_SWITCH)
+    return ur8_call_clock_notifier(avm_clock_id_c55x, clk);
+#else /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
     return 0;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
 }
-
-/*--------------------------------------------------------------------------------*\
- * aendert nur den Divider im Clk-Config !
-   clk == 0: printen aller gueltigen Frequenzen
-\*--------------------------------------------------------------------------------*/
-static unsigned int ur8_set_vlynq_clock(unsigned int clk) {
-    struct _hw_clock *const CLOCK = (struct _hw_clock *)&(*(volatile unsigned int *)(UR8_CLOCK_BASE));
-    struct _hw_boot *BOOT  = (struct _hw_boot *)UR8_DEVICE_CONFIG_BASE;
-    unsigned int refclk, vlynq_div_sel;
-
-    if(BOOT->hw_boot_config.Bits.mips_async) {
-        refclk  = ur8_clk_get_pll_factor(&CLOCK->PLL2, default_ur8_lan_xtal); /*--- MIPS asynchron: PLL2  ---*/
-    } else {
-        refclk  = ur8_clk_get_pll_factor(&CLOCK->PLL1, default_ur8_lan_xtal); /*--- MIPS synchron: PLL1 ---*/
-    }
-    for(vlynq_div_sel = 1; vlynq_div_sel < 8; vlynq_div_sel++) { 
-        if(clk == 0) {
-            PRINTK("%u %cHZ ", ur8_norm_clock(refclk / vlynq_div_sel, 0),  ur8_norm_clock(refclk / vlynq_div_sel, 1)); 
-        } else { 
-            if(refclk / vlynq_div_sel == clk) {
-                CLOCK->CLOCK_CFG.Bits.vlynq_div_sel = vlynq_div_sel - 1;
-                return avm_clock_id_vbus;
-            }
-        }
-    }
-    return 0;
-}
-
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static unsigned int ur8_set_peripheral_clock(unsigned int clk) {
-
-    struct _hw_boot *BOOT  = (struct _hw_boot *)UR8_DEVICE_CONFIG_BASE;
-    
-    if (!BOOT->hw_boot_config.Bits.mips_async)      /*--- syncron mode - can not change system_clock ---*/
-        return 0;
-
-    return ur8_set_system_clock(clk * 2, 0);
+    if(ur8_set_system_clock(clk / 2)) {
+        return 1;
+    }
+#if defined(CONFIG_UR8_CLOCK_SWITCH)
+    return ur8_call_clock_notifier(avm_clock_id_peripheral, clk);
+#else /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
+    return 0;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_UR8_CLOCK_SWITCH) ---*/
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static unsigned int ur8_get_mips_clock(void) {
     struct _hw_clock *const CLOCK = (struct _hw_clock *)&(*(volatile unsigned int *)(UR8_CLOCK_BASE));
-#if defined(UR8_CLK_DEBUG)
     struct _hw_boot *BOOT  = (struct _hw_boot *)UR8_DEVICE_CONFIG_BASE;
-#endif/*--- #if defined(UR8_CLK_DEBUG) ---*/
     unsigned clk;
     /*--- MIPS-Clock comes only from PLL1 ---*/
     clk = ur8_clk_get_pll_factor(&CLOCK->PLL1, default_ur8_lan_xtal);
-    DBG_TRC("ur8_get_mips_clock: %d %s\n", clk, BOOT->hw_boot_config.Bits.mips_async ? "async" : "sync");
+    PRINTK("ur8_get_mips_clock: %d %s\n", clk, BOOT->hw_boot_config.Bits.mips_async ? "async" : "sync");
     return clk;
 }
 /*------------------------------------------------------------------------------------------*\
@@ -1361,27 +468,17 @@ static unsigned int ur8_get_dsp_c55_system_clock(enum _avm_clock_id clock_id) {
             clk /=  CLOCK->CLOCK_CFG.Bits.c55ss_div_sel + 1;
             break;
         default: 
-            PRINTK(KERN_ERR"ur8_get_dsp_c55_system_clock: unknown id\n");
+            PRINTK("ur8_get_dsp_c55_system_clock: unknown id\n");
             break;
     }
+    PRINTK("ur8_get_%s_clock: %d %s\n", 
+            clock_id == avm_clock_id_system ?        "system" :
+            clock_id == avm_clock_id_dsp ?           "dsp" :
+            clock_id == avm_clock_id_peripheral ?    "peripheral" :
+            clock_id == avm_clock_id_c55x ?          "c55x" : "??",
+            clk, BOOT->hw_boot_config.Bits.mips_async ? "async" : "sync");
     return clk;
 }
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static unsigned int ur8_get_system_pll(void) {
-
-    struct _hw_boot         *BOOT = (struct _hw_boot *)UR8_DEVICE_CONFIG_BASE;
-    struct _hw_clock *const CLOCK = (struct _hw_clock *)&(*(volatile unsigned int *)(UR8_CLOCK_BASE));
-
-    if (BOOT->hw_boot_config.Bits.mips_async) {
-        return CLOCK->CLOCK_CFG.Bits.sys_asyc_clk_sel ? 3:2;
-    } else {
-        return 1;       
-    }
-
-}
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static unsigned int ur8_get_usb_clock(void) {
@@ -1396,7 +493,7 @@ static unsigned int ur8_get_ephy_clock(void) {
     /*--- derived from PLL2 ---*/
     clk  = ur8_clk_get_pll_factor(&CLOCK->PLL2, default_ur8_lan_xtal);
     clk /= CLOCK->CLOCK_CFG.Bits.ephy_div_sel + 1; 
-    DBG_TRC("ur8_get_ephy_clock: %d\n", clk);
+    PRINTK("ur8_get_ephy_clock: %d\n", clk);
     return clk;
 }
 /*------------------------------------------------------------------------------------------*\
@@ -1408,13 +505,13 @@ static unsigned int ur8_get_pci_clock(void) {
     
     if(CLOCK->CLOCK_CFG.Bits.pci_clk_dir) {
         /*--- is input to tnetd7531 ---*/
-        PRINTK(KERN_ERR"ur8_get_pci_clock: is input\n");
+        PRINTK("ur8_get_pci_clock: is input\n");
         return 0;
     }
-    pll  = CLOCK->CLOCK_CFG.Bits.pci_mux_sel ? &CLOCK->PLL1 : &CLOCK->PLL2;
+    pll  = CLOCK->CLOCK_CFG.Bits.pci_mux_sel ? &CLOCK->PLL2 : &CLOCK->PLL1;
     clk  = ur8_clk_get_pll_factor(pll, default_ur8_lan_xtal);
     clk /= CLOCK->CLOCK_CFG.Bits.pci_div_sel + 1;
-    DBG_TRC("ur8_get_pci_clock: %d\n", clk);
+    PRINTK("ur8_get_pci_clock: %d\n", clk);
     return clk;
 }
 /*------------------------------------------------------------------------------------------*\
@@ -1423,7 +520,7 @@ static unsigned int ur8_get_tdm_clock(void) {
     struct _hw_clock *const CLOCK = (struct _hw_clock *)&(*(volatile unsigned int *)(UR8_CLOCK_BASE));
     /*--- derived from PLL3 divided by 125 ---*/
     unsigned int clk = ur8_clk_get_pll_factor(&CLOCK->PLL3, default_ur8_lan_xtal) / 125;
-    DBG_TRC("ur8_get_tdm_clock: %d\n", clk);
+    PRINTK("ur8_get_tdm_clock: %d\n", clk);
     return clk;
 }
 /*--------------------------------------------------------------------------------*\
@@ -1441,159 +538,64 @@ static unsigned int ur8_get_vlynq_clock(void) {
     }
     clk  = ur8_clk_get_pll_factor(pll, default_ur8_lan_xtal);
     clk /= CLOCK->CLOCK_CFG.Bits.vlynq_div_sel + 1;
-    DBG_TRC("ur8_get_vlynq_clock: divsel=%d clock=%d\n", CLOCK->CLOCK_CFG.Bits.vlynq_div_sel, clk);
+    PRINTK("ur8_get_vlynq_clock: %d\n", clk);
     return clk;
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int ur8_get_clock(enum _avm_clock_id clock_id) {
-#if defined(UR8_CLK_DEBUG)
-    struct _hw_boot *BOOT  = (struct _hw_boot *)UR8_DEVICE_CONFIG_BASE;
-#endif/*--- #if defined(UR8_CLK_DEBUG) ---*/
-    unsigned int clk = 0;
     switch(clock_id) {
         case avm_clock_id_cpu:
-            clk =  ur8_get_mips_clock();
-            break;
+            return ur8_get_mips_clock();
         case avm_clock_id_c55x:
         case avm_clock_id_system:
         case avm_clock_id_dsp:
         case avm_clock_id_peripheral:
-            clk = ur8_get_dsp_c55_system_clock(clock_id);
-            break;
-        case avm_clock_id_systempll:
-            clk = ur8_get_system_pll();
-            break;
+            return ur8_get_dsp_c55_system_clock(clock_id);
         case avm_clock_id_vbus:
-            clk = ur8_get_vlynq_clock();
-            break;
+            return ur8_get_vlynq_clock();
         case avm_clock_id_usb:
-            clk = ur8_get_usb_clock();
-            break;
+            return ur8_get_usb_clock();
         case avm_clock_id_ephy:
-            clk = ur8_get_ephy_clock();
-            break;
+            return ur8_get_ephy_clock();
         case avm_clock_id_pci:
-            clk = ur8_get_pci_clock();
-            break;
+            return ur8_get_pci_clock();
         case avm_clock_id_tdm:
-            clk =  ur8_get_tdm_clock();
-            break;
+            return ur8_get_tdm_clock();
         default: 
-            PRINTK(KERN_ERR"ur8_get_clock: unknown id=%d\n", clock_id);
+            PRINTK("ur8_get_clock: unknown id\n");
             break;
     }
-    DBG_TRC("ur8_get_clock: %s %u %cHz %s\n", ur8_name_clock_id(clock_id), 
-                                                      ur8_norm_clock(clk, 0),
-                                                      ur8_norm_clock(clk, 1),
-                                                      BOOT->hw_boot_config.Bits.mips_async ? "async" : "sync");
-    return clk;
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-unsigned int ur8_set_clock(enum _avm_clock_id clock_id, unsigned int clk) {
-    int mask = 0, ret = 1;
-    if(clk == 0)  {
-        return ret;
-    }
-    switch(clock_id) {
-        case avm_clock_id_cpu:
-            mask = ur8_set_mips_clock(clk, 0);
-            break;
-        case avm_clock_id_dsp:
-            mask = ur8_set_dsp_clock(clk);
-            break;
-        case avm_clock_id_system:
-            mask = ur8_set_system_clock(clk, 0);
-            break;
-        case avm_clock_id_systempll:
-            mask = ur8_set_system_pll(clk);
-            break;
-        case avm_clock_id_c55x:
-            mask = ur8_set_c55x_clock(clk);
-            break;
-        case avm_clock_id_usb:
-            mask = ur8_set_usb_clock(clk);
-            break;
-        case avm_clock_id_peripheral:
-            mask = ur8_set_peripheral_clock(clk);
-            break;
-        case avm_clock_id_tdm:
-            mask = ur8_set_tdm_clock(clk);
-            break;
-        case avm_clock_id_vbus:
-            mask = ur8_set_vlynq_clock(clk);
-            break;
-        case avm_clock_id_ephy:
-            PRINTK(KERN_ERR"ur8_set_clock: id=%d clk-change todo\n", clock_id);
-            break;
-        case avm_clock_id_pci:
-            mask = ur8_set_pci_clock(clk);
-            break;
-        default: 
-            PRINTK(KERN_ERR"ur8_get_clock: unknown id\n");
-            break;
-    }
-    if(mask) {
-        ret = ur8_trigger_notifier(mask);
-    }
-    DBG_TRC("ur8_set_clock: %s %u %cHz -> %s\n", ur8_name_clock_id(clock_id),
-                                                         ur8_norm_clock(clk, 0),
-                                                         ur8_norm_clock(clk, 1),
-                                                         ret ?  "failed" : "ok");
-    return ret;
+    return 1;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned char test_array[0x10000];
-
-static void my_memget(unsigned char *ptr, unsigned int count) {
-    volatile unsigned int *pi = (volatile unsigned int *)ptr;
-    count >>= 2;
-    while(count--) *pi++;
-}
-static void my_memset(unsigned char *ptr, unsigned int count) {
-    volatile unsigned int *pi = (volatile unsigned int *)ptr;
-    count >>= 2;
-    while(count--) *pi++ = 0;
-}
-
-void test_bus_speed(void) {
-    signed int start, end;
-    unsigned char *noncached = (unsigned char *)(((unsigned int)test_array & 0x1FFFFFFF) | 0xA0000000);
-
-    /* code cache fuellen */
-    start = read_c0_count();
-    memset(test_array, 0xff, sizeof(test_array));
-    start = read_c0_count();
-    my_memset(test_array, sizeof(test_array));
-    end   = read_c0_count();
-    printk(KERN_ERR "[speed-test]: write %u Bytes via cache: %u tics\n", sizeof(test_array), end - start);
-
-    /* code cache fuellen */
-    start = read_c0_count();
-    memset(noncached, 0xff, sizeof(test_array));
-    start = read_c0_count();
-    my_memset(noncached, sizeof(test_array));
-    end   = read_c0_count();
-    printk(KERN_ERR "[speed-test]: write %u Bytes without cache : %u tics\n", sizeof(test_array), end - start);
-
-    /* code cache fuellen */
-    start = read_c0_count();
-    memset(test_array, 0xff, sizeof(test_array));
-    start = read_c0_count();
-    my_memget(test_array, sizeof(test_array));
-    end   = read_c0_count();
-    printk(KERN_ERR "[speed-test]: read %u Bytes via cache: %u tics\n", sizeof(test_array), end - start);
-
-    /* code cache fuellen */
-    start = read_c0_count();
-    memset(test_array, 0xff, sizeof(test_array));
-    start = read_c0_count();
-    my_memget(noncached, sizeof(test_array));
-    end   = read_c0_count();
-    printk(KERN_ERR "[speed-test]: read %u Bytes without cache : %u tics\n", sizeof(test_array), end - start);
+unsigned int ur8_set_clock(enum _avm_clock_id clock_id, unsigned int clk) {
+    switch(clock_id) {
+        case avm_clock_id_cpu:
+            return ur8_set_mips_clock(clk);
+        case avm_clock_id_dsp:
+            return ur8_set_dsp_clock(clk);
+        case avm_clock_id_system:
+            return ur8_set_system_clock(clk);
+        case avm_clock_id_c55x:
+            return ur8_set_c55x_clock(clk);
+        case avm_clock_id_usb:
+            return ur8_set_usb_clock(clk);
+        case avm_clock_id_peripheral:
+            return ur8_set_peripheral_clock(clk);
+        case avm_clock_id_vbus:
+        case avm_clock_id_ephy:
+        case avm_clock_id_pci:
+        case avm_clock_id_tdm:
+            PRINTK("ur8_set_clock: id=%d clk-change todo\n", clock_id);
+            return 1;
+        default: 
+            PRINTK("ur8_get_clock: unknown id\n");
+            break;
+    }
+    return 1;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -1601,8 +603,6 @@ void test_bus_speed(void) {
 #if defined(CONFIG_UR8_CLOCK_SWITCH)
 unsigned int ur8_get_clock_notify(enum _avm_clock_id clock_id, 
                                    unsigned int (*handler)(enum _avm_clock_id, unsigned int new_clk)) {
-    ur8_set_clock_notify(clock_id, handler, 0); /*--- deinstall ---*/
-    ur8_set_clock_notify(clock_id, handler, 1); /*--- install ---*/
     return ur8_get_clock(clock_id);
 }
 EXPORT_SYMBOL(ur8_get_clock_notify);

@@ -138,6 +138,7 @@ static struct i2c_algo_bit_data parport_algo_data = {
 	.getsda		= parport_getsda,
 	.getscl		= parport_getscl,
 	.udelay		= 60,
+	.mdelay		= 60,
 	.timeout	= HZ,
 }; 
 
@@ -154,11 +155,12 @@ static void i2c_parport_attach (struct parport *port)
 {
 	struct i2c_par *adapter;
 	
-	adapter = kzalloc(sizeof(struct i2c_par), GFP_KERNEL);
+	adapter = kmalloc(sizeof(struct i2c_par), GFP_KERNEL);
 	if (adapter == NULL) {
-		printk(KERN_ERR "i2c-parport: Failed to kzalloc\n");
+		printk(KERN_ERR "i2c-parport: Failed to kmalloc\n");
 		return;
 	}
+	memset(adapter, 0x00, sizeof(struct i2c_par));
 
 	pr_debug("i2c-parport: attaching to %s\n", port->name);
 	adapter->pdev = parport_register_device(port, "i2c-parport",
@@ -230,7 +232,7 @@ static void i2c_parport_detach (struct parport *port)
 	}
 }
 
-static struct parport_driver i2c_parport_driver = {
+static struct parport_driver i2c_driver = {
 	.name	= "i2c-parport",
 	.attach	= i2c_parport_attach,
 	.detach	= i2c_parport_detach,
@@ -240,22 +242,20 @@ static struct parport_driver i2c_parport_driver = {
 
 static int __init i2c_parport_init(void)
 {
-	if (type < 0) {
-		printk(KERN_WARNING "i2c-parport: adapter type unspecified\n");
-		return -ENODEV;
-	}
+	int type_count;
 
-	if (type >= ARRAY_SIZE(adapter_parm)) {
+	type_count = sizeof(adapter_parm)/sizeof(struct adapter_parm);
+	if (type < 0 || type >= type_count) {
 		printk(KERN_WARNING "i2c-parport: invalid type (%d)\n", type);
-		return -ENODEV;
+		type = 0;
 	}
-
-	return parport_register_driver(&i2c_parport_driver);
+	
+	return parport_register_driver(&i2c_driver);
 }
 
 static void __exit i2c_parport_exit(void)
 {
-	parport_unregister_driver(&i2c_parport_driver);
+	parport_unregister_driver(&i2c_driver);
 }
 
 MODULE_AUTHOR("Jean Delvare <khali@linux-fr.org>");

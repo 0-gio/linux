@@ -11,7 +11,7 @@
  */
 #include <linux/linkage.h>
 #include <linux/init.h>
-#include <asm/asm-offsets.h>
+#include <asm/constants.h>
 
 	.text
 	.align	5

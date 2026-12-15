@@ -18,8 +18,8 @@
 #include "user.h"
 #include "chan_user.h"
 #include "port.h"
+#include "helper.h"
 #include "os.h"
-#include "um_malloc.h"
 
 struct port_chan {
 	int raw;
@@ -28,7 +28,7 @@ struct port_chan {
 	char dev[sizeof("32768\0")];
 };
 
-static void *port_init(char *str, int device, const struct chan_opts *opts)
+static void *port_init(char *str, int device, struct chan_opts *opts)
 {
 	struct port_chan *data;
 	void *kern_data;
@@ -101,14 +101,21 @@ static void port_close(int fd, void *d)
 	os_close_file(fd);
 }
 
-const struct chan_ops port_ops = {
+static int port_console_write(int fd, const char *buf, int n, void *d)
+{
+	struct port_chan *data = d;
+
+	return(generic_console_write(fd, buf, n, &data->tt));
+}
+
+struct chan_ops port_ops = {
 	.type		= "port",
 	.init		= port_init,
 	.open		= port_open,
 	.close		= port_close,
 	.read	        = generic_read,
 	.write		= generic_write,
-	.console_write	= generic_console_write,
+	.console_write	= port_console_write,
 	.window_size	= generic_window_size,
 	.free		= port_free,
 	.winch		= 1,

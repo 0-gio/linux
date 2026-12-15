@@ -41,11 +41,11 @@ MODULE_LICENSE("GPL");
 
 #undef IO_DEBUG
 
-int snd_sbdsp_command(struct snd_sb *chip, unsigned char val)
+int snd_sbdsp_command(sb_t *chip, unsigned char val)
 {
 	int i;
 #ifdef IO_DEBUG
-	snd_printk(KERN_DEBUG "command 0x%x\n", val);
+	snd_printk("command 0x%x\n", val);
 #endif
 	for (i = BUSY_LOOPS; i; i--)
 		if ((inb(SBP(chip, STATUS)) & 0x80) == 0) {
@@ -56,7 +56,7 @@ int snd_sbdsp_command(struct snd_sb *chip, unsigned char val)
 	return 0;
 }
 
-int snd_sbdsp_get_byte(struct snd_sb *chip)
+int snd_sbdsp_get_byte(sb_t *chip)
 {
 	int val;
 	int i;
@@ -64,7 +64,7 @@ int snd_sbdsp_get_byte(struct snd_sb *chip)
 		if (inb(SBP(chip, DATA_AVAIL)) & 0x80) {
 			val = inb(SBP(chip, READ));
 #ifdef IO_DEBUG
-			snd_printk(KERN_DEBUG "get_byte 0x%x\n", val);
+			snd_printk("get_byte 0x%x\n", val);
 #endif
 			return val;
 		}
@@ -73,7 +73,7 @@ int snd_sbdsp_get_byte(struct snd_sb *chip)
 	return -ENODEV;
 }
 
-int snd_sbdsp_reset(struct snd_sb *chip)
+int snd_sbdsp_reset(sb_t *chip)
 {
 	int i;
 
@@ -92,7 +92,7 @@ int snd_sbdsp_reset(struct snd_sb *chip)
 	return -ENODEV;
 }
 
-static int snd_sbdsp_version(struct snd_sb * chip)
+static int snd_sbdsp_version(sb_t * chip)
 {
 	unsigned int result = -ENODEV;
 
@@ -102,7 +102,7 @@ static int snd_sbdsp_version(struct snd_sb * chip)
 	return result;
 }
 
-static int snd_sbdsp_probe(struct snd_sb * chip)
+static int snd_sbdsp_probe(sb_t * chip)
 {
 	int version;
 	int major, minor;
@@ -154,7 +154,7 @@ static int snd_sbdsp_probe(struct snd_sb * chip)
 			str = "16";
 			break;
 		default:
-			snd_printk(KERN_INFO "SB [0x%lx]: unknown DSP chip version %i.%i\n",
+			snd_printk("SB [0x%lx]: unknown DSP chip version %i.%i\n",
 				   chip->port, major, minor);
 			return -ENODEV;
 		}
@@ -176,10 +176,12 @@ static int snd_sbdsp_probe(struct snd_sb * chip)
 	return 0;
 }
 
-static int snd_sbdsp_free(struct snd_sb *chip)
+static int snd_sbdsp_free(sb_t *chip)
 {
-	if (chip->res_port)
-		release_and_free_resource(chip->res_port);
+	if (chip->res_port) {
+		release_resource(chip->res_port);
+		kfree_nocheck(chip->res_port);
+	}
 	if (chip->irq >= 0)
 		free_irq(chip->irq, (void *) chip);
 #ifdef CONFIG_ISA
@@ -196,30 +198,30 @@ static int snd_sbdsp_free(struct snd_sb *chip)
 	return 0;
 }
 
-static int snd_sbdsp_dev_free(struct snd_device *device)
+static int snd_sbdsp_dev_free(snd_device_t *device)
 {
-	struct snd_sb *chip = device->device_data;
+	sb_t *chip = device->device_data;
 	return snd_sbdsp_free(chip);
 }
 
-int snd_sbdsp_create(struct snd_card *card,
+int snd_sbdsp_create(snd_card_t *card,
 		     unsigned long port,
 		     int irq,
-		     irq_handler_t irq_handler,
+		     irqreturn_t (*irq_handler)(int, void *, struct pt_regs *),
 		     int dma8,
 		     int dma16,
 		     unsigned short hardware,
-		     struct snd_sb **r_chip)
+		     sb_t **r_chip)
 {
-	struct snd_sb *chip;
+	sb_t *chip;
 	int err;
-	static struct snd_device_ops ops = {
+	static snd_device_ops_t ops = {
 		.dev_free =	snd_sbdsp_dev_free,
 	};
 
 	snd_assert(r_chip != NULL, return -EINVAL);
 	*r_chip = NULL;
-	chip = kzalloc(sizeof(*chip), GFP_KERNEL);
+	chip = kcalloc(1, sizeof(*chip), GFP_KERNEL);
 	if (chip == NULL)
 		return -ENOMEM;
 	spin_lock_init(&chip->reg_lock);
@@ -232,7 +234,7 @@ int snd_sbdsp_create(struct snd_card *card,
 	chip->port = port;
 	
 	if (request_irq(irq, irq_handler, hardware == SB_HW_ALS4000 ?
-			IRQF_DISABLED | IRQF_SHARED : IRQF_DISABLED,
+			SA_INTERRUPT | SA_SHIRQ : SA_INTERRUPT,
 			"SoundBlaster", (void *) chip)) {
 		snd_printk(KERN_ERR "sb: can't grab irq %d\n", irq);
 		snd_sbdsp_free(chip);
@@ -293,10 +295,6 @@ EXPORT_SYMBOL(snd_sbmixer_write);
 EXPORT_SYMBOL(snd_sbmixer_read);
 EXPORT_SYMBOL(snd_sbmixer_new);
 EXPORT_SYMBOL(snd_sbmixer_add_ctl);
-#ifdef CONFIG_PM
-EXPORT_SYMBOL(snd_sbmixer_suspend);
-EXPORT_SYMBOL(snd_sbmixer_resume);
-#endif
 
 /*
  *  INIT part

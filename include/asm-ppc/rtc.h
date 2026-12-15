@@ -1,5 +1,5 @@
 /*
- * include/asm-ppc/rtc.h
+ * inclue/asm-ppc/rtc.h
  *
  * Author: Tom Rini <trini@mvista.com>
  *

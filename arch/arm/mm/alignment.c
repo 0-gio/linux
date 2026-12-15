@@ -11,6 +11,7 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+#include <linux/config.h>
 #include <linux/compiler.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
@@ -44,7 +45,7 @@
 
 #define LDST_P_EQ_U(i)	((((i) ^ ((i) >> 1)) & (1 << 23)) == 0)
 
-#define LDSTHD_I_BIT(i)	(i & (1 << 22))		/* double/half-word immed */
+#define LDSTH_I_BIT(i)	(i & (1 << 22))		/* half-word immed	*/
 #define LDM_S_BIT(i)	(i & (1 << 22))		/* write CPSR from SPSR	*/
 
 #define RN_BITS(i)	((i >> 16) & 15)	/* Rn			*/
@@ -67,7 +68,6 @@ static unsigned long ai_sys;
 static unsigned long ai_skipped;
 static unsigned long ai_half;
 static unsigned long ai_word;
-static unsigned long ai_dword;
 static unsigned long ai_multi;
 static int ai_usermode;
 
@@ -93,8 +93,6 @@ proc_alignment_read(char *page, char **start, off_t off, int count, int *eof,
 	p += sprintf(p, "Skipped:\t%lu\n", ai_skipped);
 	p += sprintf(p, "Half:\t\t%lu\n", ai_half);
 	p += sprintf(p, "Word:\t\t%lu\n", ai_word);
-	if (cpu_architecture() >= CPU_ARCH_ARMv5TE)
-		p += sprintf(p, "DWord:\t\t%lu\n", ai_dword);
 	p += sprintf(p, "Multi:\t\t%lu\n", ai_multi);
 	p += sprintf(p, "User faults:\t%i (%s)\n", ai_usermode,
 			usermode_action[ai_usermode]);
@@ -110,7 +108,7 @@ proc_alignment_read(char *page, char **start, off_t off, int count, int *eof,
 }
 
 static int proc_alignment_write(struct file *file, const char __user *buffer,
-				unsigned long count, void *data)
+			       unsigned long count, void *data)
 {
 	char mode;
 
@@ -118,7 +116,7 @@ static int proc_alignment_write(struct file *file, const char __user *buffer,
 		if (get_user(mode, buffer))
 			return -EFAULT;
 		if (mode >= '0' && mode <= '5')
-			ai_usermode = mode - '0';
+			   ai_usermode = mode - '0';
 	}
 	return count;
 }
@@ -261,7 +259,7 @@ union offset_union {
 			goto fault;				\
 	} while (0)
 
-#define put32_unaligned_check(val,addr) \
+#define put32_unaligned_check(val,addr)	 \
 	__put32_unaligned_check("strb", val, addr)
 
 #define put32t_unaligned_check(val,addr) \
@@ -285,6 +283,12 @@ do_alignment_ldrhstrh(unsigned long addr, unsigned long instr, struct pt_regs *r
 {
 	unsigned int rd = RD_BITS(instr);
 
+	if ((instr & 0x01f00ff0) == 0x01000090)
+		goto swp;
+
+	if ((instr & 0x90) != 0x90 || (instr & 0x60) == 0)
+		goto bad;
+
 	ai_half += 1;
 
 	if (user_mode(regs))
@@ -305,66 +309,25 @@ do_alignment_ldrhstrh(unsigned long addr, unsigned long instr, struct pt_regs *r
 	return TYPE_LDST;
 
  user:
-	if (LDST_L_BIT(instr)) {
-		unsigned long val;
-		get16t_unaligned_check(val, addr);
+ 	if (LDST_L_BIT(instr)) {
+ 		unsigned long val;
+ 		get16t_unaligned_check(val, addr);
 
-		/* signed half-word? */
-		if (instr & 0x40)
-			val = (signed long)((signed short) val);
+ 		/* signed half-word? */
+ 		if (instr & 0x40)
+ 			val = (signed long)((signed short) val);
 
-		regs->uregs[rd] = val;
-	} else
-		put16t_unaligned_check(regs->uregs[rd], addr);
+ 		regs->uregs[rd] = val;
+ 	} else
+ 		put16t_unaligned_check(regs->uregs[rd], addr);
 
-	return TYPE_LDST;
+ 	return TYPE_LDST;
 
- fault:
-	return TYPE_FAULT;
-}
-
-static int
-do_alignment_ldrdstrd(unsigned long addr, unsigned long instr,
-		      struct pt_regs *regs)
-{
-	unsigned int rd = RD_BITS(instr);
-
-	if (((rd & 1) == 1) || (rd == 14))
-		goto bad;
-
-	ai_dword += 1;
-
-	if (user_mode(regs))
-		goto user;
-
-	if ((instr & 0xf0) == 0xd0) {
-		unsigned long val;
-		get32_unaligned_check(val, addr);
-		regs->uregs[rd] = val;
-		get32_unaligned_check(val, addr + 4);
-		regs->uregs[rd + 1] = val;
-	} else {
-		put32_unaligned_check(regs->uregs[rd], addr);
-		put32_unaligned_check(regs->uregs[rd + 1], addr + 4);
-	}
-
-	return TYPE_LDST;
-
- user:
-	if ((instr & 0xf0) == 0xd0) {
-		unsigned long val;
-		get32t_unaligned_check(val, addr);
-		regs->uregs[rd] = val;
-		get32t_unaligned_check(val, addr + 4);
-		regs->uregs[rd + 1] = val;
-	} else {
-		put32t_unaligned_check(regs->uregs[rd], addr);
-		put32t_unaligned_check(regs->uregs[rd + 1], addr + 4);
-	}
-
-	return TYPE_LDST;
+ swp:
+	printk(KERN_ERR "Alignment trap: not handling swp instruction\n");
  bad:
 	return TYPE_ERROR;
+
  fault:
 	return TYPE_FAULT;
 }
@@ -442,7 +405,7 @@ do_alignment_ldmstm(unsigned long addr, unsigned long instr, struct pt_regs *reg
 	if (LDST_P_EQ_U(instr))	/* U = P */
 		eaddr += 4;
 
-	/*
+	/* 
 	 * For alignment faults on the ARM922T/ARM920T the MMU  makes
 	 * the FSR (and hence addr) equal to the updated base address
 	 * of the multiple access rather than the restored value.
@@ -569,7 +532,7 @@ thumb2arm(u16 tinstr)
 	/* 6.5.1 Format 3: */
 	case 0x4800 >> 11:				/* 7.1.28 LDR(3) */
 		/* NOTE: This case is not technically possible. We're
-		 *	 loading 32-bit memory data via PC relative
+		 * 	 loading 32-bit memory data via PC relative
 		 *	 addressing mode. So we can and should eliminate
 		 *	 this case. But I'll leave it here for now.
 		 */
@@ -641,7 +604,7 @@ do_alignment(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 
 	if (fault) {
 		type = TYPE_FAULT;
-		goto bad_or_fault;
+ 		goto bad_or_fault;
 	}
 
 	if (user_mode(regs))
@@ -654,22 +617,12 @@ do_alignment(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 	regs->ARM_pc += thumb_mode(regs) ? 2 : 4;
 
 	switch (CODING_BITS(instr)) {
-	case 0x00000000:	/* 3.13.4 load/store instruction extensions */
-		if (LDSTHD_I_BIT(instr))
+	case 0x00000000:	/* ldrh or strh */
+		if (LDSTH_I_BIT(instr))
 			offset.un = (instr & 0xf00) >> 4 | (instr & 15);
 		else
 			offset.un = regs->uregs[RM_BITS(instr)];
-
-		if ((instr & 0x000000f0) == 0x000000b0 || /* LDRH, STRH */
-		    (instr & 0x001000f0) == 0x001000f0)   /* LDRSH */
-			handler = do_alignment_ldrhstrh;
-		else if ((instr & 0x001000f0) == 0x000000d0 || /* LDRD */
-			 (instr & 0x001000f0) == 0x000000f0)   /* STRD */
-			handler = do_alignment_ldrdstrd;
-		else if ((instr & 0x01f00ff0) == 0x01000090) /* SWP */
-			goto swp;
-		else
-			goto bad;
+		handler = do_alignment_ldrhstrh;
 		break;
 
 	case 0x04000000:	/* ldr or str immediate */
@@ -735,11 +688,8 @@ do_alignment(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 	/*
 	 * We got a fault - fix it up, or die.
 	 */
-	do_bad_area(addr, fsr, regs);
+	do_bad_area(current, current->mm, addr, fsr, regs);
 	return 0;
-
- swp:
-	printk(KERN_ERR "Alignment trap: not handling swp instruction\n");
 
  bad:
 	/*

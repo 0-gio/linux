@@ -6,13 +6,12 @@
 #include <asm/cache.h>
 #include <asm/io.h>
 #include <asm/scatterlist.h>
-#include <asm/bug.h>
 
 #define dma_alloc_noncoherent(d, s, h, f) dma_alloc_coherent(d, s, h, f)
 #define dma_free_noncoherent(d, s, v, h) dma_free_coherent(d, s, v, h)
 
 void *dma_alloc_coherent(struct device *dev, size_t size,
-			   dma_addr_t *dma_handle, gfp_t flag);
+			   dma_addr_t *dma_handle, unsigned int __nocast flag);
 
 void dma_free_coherent(struct device *dev, size_t size,
 			 void *vaddr, dma_addr_t dma_handle);
@@ -21,8 +20,7 @@ static inline dma_addr_t
 dma_map_single(struct device *dev, void *ptr, size_t size,
 	       enum dma_data_direction direction)
 {
-	BUG_ON(!valid_dma_direction(direction));
-	WARN_ON(size == 0);
+	BUG_ON(direction == DMA_NONE);
 	flush_write_buffers();
 	return virt_to_phys(ptr);
 }
@@ -31,7 +29,7 @@ static inline void
 dma_unmap_single(struct device *dev, dma_addr_t dma_addr, size_t size,
 		 enum dma_data_direction direction)
 {
-	BUG_ON(!valid_dma_direction(direction));
+	BUG_ON(direction == DMA_NONE);
 }
 
 static inline int
@@ -40,8 +38,7 @@ dma_map_sg(struct device *dev, struct scatterlist *sg, int nents,
 {
 	int i;
 
-	BUG_ON(!valid_dma_direction(direction));
-	WARN_ON(nents == 0 || sg[0].length == 0);
+	BUG_ON(direction == DMA_NONE);
 
 	for (i = 0; i < nents; i++ ) {
 		BUG_ON(!sg[i].page);
@@ -57,7 +54,7 @@ static inline dma_addr_t
 dma_map_page(struct device *dev, struct page *page, unsigned long offset,
 	     size_t size, enum dma_data_direction direction)
 {
-	BUG_ON(!valid_dma_direction(direction));
+	BUG_ON(direction == DMA_NONE);
 	return page_to_phys(page) + offset;
 }
 
@@ -65,7 +62,7 @@ static inline void
 dma_unmap_page(struct device *dev, dma_addr_t dma_address, size_t size,
 	       enum dma_data_direction direction)
 {
-	BUG_ON(!valid_dma_direction(direction));
+	BUG_ON(direction == DMA_NONE);
 }
 
 
@@ -73,7 +70,7 @@ static inline void
 dma_unmap_sg(struct device *dev, struct scatterlist *sg, int nhwentries,
 	     enum dma_data_direction direction)
 {
-	BUG_ON(!valid_dma_direction(direction));
+	BUG_ON(direction == DMA_NONE);
 }
 
 static inline void
@@ -153,7 +150,7 @@ dma_get_cache_alignment(void)
 {
 	/* no easy way to get cache size on all x86, so return the
 	 * maximum possible, to be safe */
-	return (1 << INTERNODE_CACHE_SHIFT);
+	return (1 << L1_CACHE_SHIFT_MAX);
 }
 
 #define dma_is_consistent(d)	(1)

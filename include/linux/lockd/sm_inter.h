@@ -28,8 +28,7 @@ struct nsm_args {
 	u32		prog;		/* RPC callback info */
 	u32		vers;
 	u32		proc;
-
-	char *		mon_name;
+	u32		proto;		/* protocol (udp/tcp) plus server/client flag */
 };
 
 /*
@@ -42,6 +41,6 @@ struct nsm_res {
 
 int		nsm_monitor(struct nlm_host *);
 int		nsm_unmonitor(struct nlm_host *);
-extern int	nsm_local_state;
+extern u32	nsm_local_state;
 
 #endif /* LINUX_LOCKD_SM_INTER_H */

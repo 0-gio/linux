@@ -49,7 +49,8 @@ int smb_init_request_cache(void)
 
 void smb_destroy_request_cache(void)
 {
-	kmem_cache_destroy(req_cachep);
+	if (kmem_cache_destroy(req_cachep))
+		printk(KERN_INFO "smb_destroy_request_cache: not all structures were freed\n");
 }
 
 /*
@@ -67,7 +68,7 @@ static struct smb_request *smb_do_alloc_request(struct smb_sb_info *server,
 		goto out;
 
 	if (bufsize > 0) {
-		buf = kmalloc(bufsize, GFP_NOFS);
+		buf = smb_kmalloc(bufsize, GFP_NOFS);
 		if (!buf) {
 			kmem_cache_free(req_cachep, req);
 			return NULL;
@@ -123,8 +124,9 @@ static void smb_free_request(struct smb_request *req)
 {
 	atomic_dec(&req->rq_server->nr_requests);
 	if (req->rq_buffer && !(req->rq_flags & SMB_REQ_STATIC))
-		kfree(req->rq_buffer);
-	kfree(req->rq_trans2buffer);
+		smb_kfree(req->rq_buffer);
+	if (req->rq_trans2buffer)
+		smb_kfree(req->rq_trans2buffer);
 	kmem_cache_free(req_cachep, req);
 }
 
@@ -181,7 +183,8 @@ static int smb_setup_request(struct smb_request *req)
 	req->rq_err = 0;
 	req->rq_errno = 0;
 	req->rq_fragment = 0;
-	kfree(req->rq_trans2buffer);
+	if (req->rq_trans2buffer)
+		smb_kfree(req->rq_trans2buffer);
 
 	return 0;
 }
@@ -338,11 +341,9 @@ int smb_add_request(struct smb_request *req)
 		/*
 		 * On timeout or on interrupt we want to try and remove the
 		 * request from the recvq/xmitq.
-		 * First check if the request is still part of a queue. (May
-		 * have been removed by some error condition)
 		 */
 		smb_lock_server(server);
-		if (!list_empty(&req->rq_queue)) {
+		if (!(req->rq_flags & SMB_REQ_RECEIVED)) {
 			list_del_init(&req->rq_queue);
 			smb_rput(req);
 		}
@@ -399,7 +400,8 @@ static int smb_request_send_req(struct smb_request *req)
 	if (!(req->rq_flags & SMB_REQ_TRANSMITTED))
 		goto out;
 
-	list_move_tail(&req->rq_queue, &server->recvq);
+	list_del_init(&req->rq_queue);
+	list_add_tail(&req->rq_queue, &server->recvq);
 	result = 1;
 out:
 	return result;
@@ -433,7 +435,8 @@ int smb_request_send_server(struct smb_sb_info *server)
 	result = smb_request_send_req(req);
 	if (result < 0) {
 		server->conn_error = result;
-		list_move(&req->rq_queue, &server->xmitq);
+		list_del_init(&req->rq_queue);
+		list_add(&req->rq_queue, &server->xmitq);
 		result = -EIO;
 		goto out;
 	}
@@ -644,9 +647,10 @@ static int smb_recv_trans2(struct smb_sb_info *server, struct smb_request *req)
 			goto out_too_long;
 
 		req->rq_trans2bufsize = buf_len;
-		req->rq_trans2buffer = kzalloc(buf_len, GFP_NOFS);
+		req->rq_trans2buffer = smb_kmalloc(buf_len, GFP_NOFS);
 		if (!req->rq_trans2buffer)
 			goto out_no_mem;
+		memset(req->rq_trans2buffer, 0, buf_len);
 
 		req->rq_parm = req->rq_trans2buffer;
 		req->rq_data = req->rq_trans2buffer + parm_tot;
@@ -782,7 +786,8 @@ int smb_request_recv(struct smb_sb_info *server)
 		/* We should never be called with any of these states */
 	case SMB_RECV_END:
 	case SMB_RECV_REQUEST:
-		BUG();
+		server->rstate = SMB_RECV_END;
+		break;
 	}
 
 	if (result < 0) {

@@ -43,16 +43,13 @@ static void process_task_mortuary(void);
  * list for processing. Only after two full buffer syncs
  * does the task eventually get freed, because by then
  * we are sure we will not reference it again.
- * Can be invoked from softirq via RCU callback due to
- * call_rcu() of the task struct, hence the _irqsave.
  */
 static int task_free_notify(struct notifier_block * self, unsigned long val, void * data)
 {
-	unsigned long flags;
 	struct task_struct * task = data;
-	spin_lock_irqsave(&task_mortuary, flags);
+	spin_lock(&task_mortuary);
 	list_add(&task->tasks, &dying_tasks);
-	spin_unlock_irqrestore(&task_mortuary, flags);
+	spin_unlock(&task_mortuary);
 	return NOTIFY_OK;
 }
 
@@ -108,10 +105,10 @@ static int module_load_notify(struct notifier_block * self, unsigned long val, v
 		return 0;
 
 	/* FIXME: should we process all CPU buffers ? */
-	mutex_lock(&buffer_mutex);
+	down(&buffer_sem);
 	add_event_entry(ESCAPE_CODE);
 	add_event_entry(MODULE_LOADED_CODE);
-	mutex_unlock(&buffer_mutex);
+	up(&buffer_sem);
 #endif
 	return 0;
 }
@@ -434,22 +431,25 @@ static void increment_tail(struct oprofile_cpu_buffer * b)
  */
 static void process_task_mortuary(void)
 {
-	unsigned long flags;
-	LIST_HEAD(local_dead_tasks);
+	struct list_head * pos;
+	struct list_head * pos2;
 	struct task_struct * task;
-	struct task_struct * ttask;
 
-	spin_lock_irqsave(&task_mortuary, flags);
+	spin_lock(&task_mortuary);
 
-	list_splice_init(&dead_tasks, &local_dead_tasks);
-	list_splice_init(&dying_tasks, &dead_tasks);
-
-	spin_unlock_irqrestore(&task_mortuary, flags);
-
-	list_for_each_entry_safe(task, ttask, &local_dead_tasks, tasks) {
+	list_for_each_safe(pos, pos2, &dead_tasks) {
+		task = list_entry(pos, struct task_struct, tasks);
 		list_del(&task->tasks);
 		free_task(task);
 	}
+
+	list_for_each_safe(pos, pos2, &dying_tasks) {
+		task = list_entry(pos, struct task_struct, tasks);
+		list_del(&task->tasks);
+		list_add_tail(&task->tasks, &dead_tasks);
+	}
+
+	spin_unlock(&task_mortuary);
 }
 
 
@@ -501,7 +501,7 @@ void sync_buffer(int cpu)
 	sync_buffer_state state = sb_buffer_start;
 	unsigned long available;
 
-	mutex_lock(&buffer_mutex);
+	down(&buffer_sem);
  
 	add_cpu_switch(cpu);
 
@@ -550,5 +550,5 @@ void sync_buffer(int cpu)
 
 	mark_done(cpu);
 
-	mutex_unlock(&buffer_mutex);
+	up(&buffer_sem);
 }

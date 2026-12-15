@@ -17,7 +17,6 @@
 #include <linux/bio.h>
 #include <linux/blkdev.h>
 #include <linux/spinlock.h>
-#include <linux/mutex.h>
 
 /* Possible states of device */
 enum {
@@ -53,15 +52,16 @@ struct loop_device {
 	unsigned	lo_blocksize;
 	void		*key_data; 
 
-	gfp_t		old_gfp_mask;
+	int		old_gfp_mask;
 
 	spinlock_t		lo_lock;
 	struct bio 		*lo_bio;
 	struct bio		*lo_biotail;
 	int			lo_state;
-	struct mutex		lo_ctl_mutex;
-	struct task_struct	*lo_thread;
-	wait_queue_head_t	lo_event;
+	struct semaphore	lo_sem;
+	struct semaphore	lo_ctl_mutex;
+	struct semaphore	lo_bh_mutex;
+	int			lo_pending;
 
 	request_queue_t		*lo_queue;
 };

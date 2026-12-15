@@ -1,12 +1,13 @@
 /*
  * Flash memory access on AMD Alchemy evaluation boards
- *
- * $Id: alchemy-flash.c,v 1.2 2005/11/07 11:14:26 gleixner Exp $
+ * 
+ * $Id: alchemy-flash.c,v 1.1 2005/02/27 21:50:21 ppopov Exp $
  *
  * (C) 2003, 2004 Pete Popov <ppopov@embeddedalley.com>
- *
+ * 
  */
 
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/types.h>
@@ -21,7 +22,7 @@
 #ifdef 	DEBUG_RW
 #define	DBG(x...)	printk(x)
 #else
-#define	DBG(x...)
+#define	DBG(x...)	
 #endif
 
 #ifdef CONFIG_MIPS_PB1000
@@ -125,6 +126,8 @@ static struct mtd_partition alchemy_partitions[] = {
         }
 };
 
+#define NB_OF(x)  (sizeof(x)/sizeof(x[0]))
+
 static struct mtd_info *mymtd;
 
 int __init alchemy_mtd_init(void)
@@ -133,7 +136,7 @@ int __init alchemy_mtd_init(void)
 	int nb_parts = 0;
 	unsigned long window_addr;
 	unsigned long window_size;
-
+	
 	/* Default flash buswidth */
 	alchemy_map.bankwidth = BOARD_FLASH_WIDTH;
 
@@ -151,14 +154,14 @@ int __init alchemy_mtd_init(void)
 	 * Static partition definition selection
 	 */
 	parts = alchemy_partitions;
-	nb_parts = ARRAY_SIZE(alchemy_partitions);
+	nb_parts = NB_OF(alchemy_partitions);
 	alchemy_map.size = window_size;
 
 	/*
 	 * Now let's probe for the actual flash.  Do it here since
 	 * specific machine settings might have been set above.
 	 */
-	printk(KERN_NOTICE BOARD_MAP_NAME ": probing %d-bit flash bus\n",
+	printk(KERN_NOTICE BOARD_MAP_NAME ": probing %d-bit flash bus\n", 
 			alchemy_map.bankwidth*8);
 	alchemy_map.virt = ioremap(window_addr, window_size);
 	mymtd = do_map_probe("cfi_probe", &alchemy_map);

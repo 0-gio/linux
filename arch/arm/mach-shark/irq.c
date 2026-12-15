@@ -61,7 +61,7 @@ static void shark_enable_8259A_irq(unsigned int irq)
 
 static void shark_ack_8259A_irq(unsigned int irq){}
 
-static irqreturn_t bogus_int(int irq, void *dev_id)
+static irqreturn_t bogus_int(int irq, void *dev_id, struct pt_regs *regs)
 {
 	printk("Got interrupt %i!\n",irq);
 	return IRQ_NONE;
@@ -69,8 +69,7 @@ static irqreturn_t bogus_int(int irq, void *dev_id)
 
 static struct irqaction cascade;
 
-static struct irq_chip fb_chip = {
-	.name	= "XT-PIC",
+static struct irqchip fb_chip = {
 	.ack	= shark_ack_8259A_irq,
 	.mask	= shark_disable_8259A_irq,
 	.unmask = shark_enable_8259A_irq,

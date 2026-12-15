@@ -68,19 +68,25 @@
 #endif
 
 
-/* read_token is a mic token, and message_buffer is the data that the mic was
- * supposedly taken over. */
+/* message_buffer is an input if toktype is MIC and an output if it is WRAP:
+ * If toktype is MIC: read_token is a mic token, and message_buffer is the
+ *   data that the mic was supposedly taken over.
+ * If toktype is WRAP: read_token is a wrap token, and message_buffer is used
+ *   to return the decrypted data.
+ */
 
+/* XXX will need to change prototype and/or just split into a separate function
+ * when we add privacy (because read_token will be in pages too). */
 u32
-gss_verify_mic_kerberos(struct gss_ctx *gss_ctx,
-		struct xdr_buf *message_buffer, struct xdr_netobj *read_token)
+krb5_read_token(struct krb5_ctx *ctx,
+		struct xdr_netobj *read_token,
+		struct xdr_buf *message_buffer,
+		int *qop_state, int toktype)
 {
-	struct krb5_ctx		*ctx = gss_ctx->internal_ctx_id;
 	int			signalg;
 	int			sealalg;
 	s32			checksum_type;
-	char			cksumdata[16];
-	struct xdr_netobj	md5cksum = {.len = 0, .data = cksumdata};
+	struct xdr_netobj	md5cksum = {.len = 0, .data = NULL};
 	s32			now;
 	int			direction;
 	s32			seqnum;
@@ -94,11 +100,15 @@ gss_verify_mic_kerberos(struct gss_ctx *gss_ctx,
 					read_token->len))
 		goto out;
 
-	if ((*ptr++ != ((KG_TOK_MIC_MSG>>8)&0xff)) ||
-	    (*ptr++ != ( KG_TOK_MIC_MSG    &0xff))   )
+	if ((*ptr++ != ((toktype>>8)&0xff)) || (*ptr++ != (toktype&0xff)))
 		goto out;
 
 	/* XXX sanity-check bodysize?? */
+
+	if (toktype == KG_TOK_WRAP_MSG) {
+		/* XXX gone */
+		goto out;
+	}
 
 	/* get the sign and seal algorithms */
 
@@ -110,7 +120,14 @@ gss_verify_mic_kerberos(struct gss_ctx *gss_ctx,
 	if ((ptr[4] != 0xff) || (ptr[5] != 0xff))
 		goto out;
 
-	if (sealalg != 0xffff)
+	if (((toktype != KG_TOK_WRAP_MSG) && (sealalg != 0xffff)) ||
+	    ((toktype == KG_TOK_WRAP_MSG) && (sealalg == 0xffff)))
+		goto out;
+
+	/* in the current spec, there is only one valid seal algorithm per
+	   key type, so a simple comparison is ok */
+
+	if ((toktype == KG_TOK_WRAP_MSG) && !(sealalg == ctx->sealalg))
 		goto out;
 
 	/* there are several mappings of seal algorithms to sign algorithms,
@@ -137,7 +154,7 @@ gss_verify_mic_kerberos(struct gss_ctx *gss_ctx,
 	switch (signalg) {
 	case SGN_ALG_DES_MAC_MD5:
 		ret = make_checksum(checksum_type, ptr - 2, 8,
-					 message_buffer, 0, &md5cksum);
+					 message_buffer, &md5cksum);
 		if (ret)
 			goto out;
 
@@ -158,6 +175,9 @@ gss_verify_mic_kerberos(struct gss_ctx *gss_ctx,
 
 	/* it got through unscathed.  Make sure the context is unexpired */
 
+	if (qop_state)
+		*qop_state = GSS_C_QOP_DEFAULT;
+
 	now = get_seconds();
 
 	ret = GSS_S_CONTEXT_EXPIRED;
@@ -177,5 +197,6 @@ gss_verify_mic_kerberos(struct gss_ctx *gss_ctx,
 
 	ret = GSS_S_COMPLETE;
 out:
+	if (md5cksum.data) kfree(md5cksum.data);
 	return ret;
 }

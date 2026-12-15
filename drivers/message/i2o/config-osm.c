@@ -22,7 +22,7 @@
 #include <asm/uaccess.h>
 
 #define OSM_NAME	"config-osm"
-#define OSM_VERSION	"1.323"
+#define OSM_VERSION	"1.248"
 #define OSM_DESCRIPTION	"I2O Configuration OSM"
 
 /* access mode user rw */
@@ -56,11 +56,8 @@ static int __init i2o_config_init(void)
 		return -EBUSY;
 	}
 #ifdef CONFIG_I2O_CONFIG_OLD_IOCTL
-	if (i2o_config_old_init()) {
-		osm_err("old config handler initialization failed\n");
+	if (i2o_config_old_init())
 		i2o_driver_unregister(&i2o_config_driver);
-		return -EBUSY;
-	}
 #endif
 
 	return 0;

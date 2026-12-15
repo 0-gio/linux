@@ -2,24 +2,47 @@
  * Processor capabilities determination functions.
  *
  * Copyright (C) xxxx  the Anonymous
- * Copyright (C) 1994 - 2006 Ralf Baechle
- * Copyright (C) 2003, 2004  Maciej W. Rozycki
- * Copyright (C) 2001, 2004  MIPS Inc.
+ * Copyright (C) 2003  Maciej W. Rozycki
+ * Copyright (C) 1994 - 2003 Ralf Baechle
+ * Copyright (C) 2001 MIPS Inc.
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
  * as published by the Free Software Foundation; either version
  * 2 of the License, or (at your option) any later version.
  */
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/ptrace.h>
 #include <linux/stddef.h>
 
+#include <asm/bugs.h>
 #include <asm/cpu.h>
 #include <asm/fpu.h>
 #include <asm/mipsregs.h>
 #include <asm/system.h>
+#include <asm/mach_avm.h>
+
+#ifdef CONFIG_AVM_POWER
+#include <linux/avm_power.h>
+#endif /*--- #ifdef CONFIG_AVM_POWER ---*/
+
+#include <asm/mips-boards/prom.h>
+static int avm_idle_mode;
+static int avm_idle_mode_speedup;
+static int avm_prev_idle_mode_speedup;
+static int avm_idle_lock_speedup1;
+static int avm_idle_lock_speedup2;
+static int avm_idle_supported_speedup;
+static int avm_idle_timestamp;
+
+#define TIME_DIFF(t1, t2) (((t2) > (t1)) ? (t2 - t1) : (t1 - t2))
+#define TIME_SLOWPOWER      (60 * HZ)      /*--- in Sekunden ---*/
+#define TIME_SPEEDPOWER     (10 * HZ)      /*--- in Sekunden ---*/
+#define LOW_SPEED_IDLE        75
+#define NORMAL_SPEED_IDLE     25
+#define HIGH_SPEED_IDLE       10
 
 /*
  * Not all of the MIPS CPUs have the "wait" instruction available. Moreover,
@@ -29,30 +52,6 @@
  * the CPU very much.
  */
 void (*cpu_wait)(void) = NULL;
-extern void checkidleparam(void);
-
-
-#if defined(CONFIG_MIPS_FUSIV)
-static inline void cpu_probe_fusiv(struct cpuinfo_mips *c)
-{
-        int chipid;
-        chipid =*((int*) 0xb900003c);
-
-        printk("fusiv-chip-id: 0x%x\n", chipid);
-        switch (chipid) {
-            case 0x6834:
-            case 0x6833:
-            default:
-                /*--- c->processor_id = (chipid <<16 )| PRID_IMP_ADI_FUSIV; ---*/
-//cp0id + chip id for CPU
-                c->cputype = CPU_R3000;
-                c->isa_level = MIPS_CPU_ISA_I;
-                c->options = MIPS_CPU_TLB;
-                c->tlbsize = 64;
-                break;
-        }
-}
-#endif /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
 
 static void r3081_wait(void)
 {
@@ -62,84 +61,277 @@ static void r3081_wait(void)
 
 static void r39xx_wait(void)
 {
-	local_irq_disable();
-	if (!need_resched())
-		write_c0_conf(read_c0_conf() | TX39_CONF_HALT);
-	local_irq_enable();
+	unsigned long cfg = read_c0_conf();
+	write_c0_conf(cfg | TX39_CONF_HALT);
 }
 
-/*
- * There is a race when WAIT instruction executed with interrupt
- * enabled.
- * But it is implementation-dependent wheter the pipelie restarts when
- * a non-enabled interrupt is requested.
- */
+/*--------------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------------*/
+static inline void r4k_idle_control(int p_idle, int p_run) {
+    switch(avm_idle_mode) {
+        case 1:
+        case 3:
+        case 5:
+        case 7:
+    /*--- printk("r4k_wait: sum %u wait %u run %u\n", r4k_sum_count, r4k_wait_count, r4k_run_count); ---*/
+            /*--- printk("[idle]: %u%% (run %u%%)\n", p_idle, p_run); ---*/
+            printk("[idle]: %u%% (run %u%%) dt=%d s=%x\n", p_idle, p_run, TIME_DIFF(avm_idle_timestamp, (int)jiffies), (unsigned int)avm_idle_mode_speedup);
+            break;
+    }
+#ifdef CONFIG_AVM_POWER
+#ifdef CONFIG_AVM_POWERMETER
+    PowerManagmentRessourceInfo(powerdevice_loadrate, max(0,100 - p_idle));
+#endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
+    
+    switch(avm_idle_mode_speedup) {
+        case 0: /*--- 125 MHz ---*/
+            if(avm_prev_idle_mode_speedup != avm_idle_mode_speedup) {
+                avm_prev_idle_mode_speedup = avm_idle_mode_speedup;
+                printk("[speedup] -> 125 MHz\n");
+            }
+            if(p_idle < HIGH_SPEED_IDLE) {
+                if(avm_idle_lock_speedup2) {
+                    /*--- kein Hochschalten erlauben - Timer neu aufsetzen ---*/
+                    avm_idle_timestamp = jiffies;
+                    break;
+                }
+                /*--- Hochschalten auf 150 MHz ---*/
+                if(avm_idle_supported_speedup & 1) {
+                    /*--- printk("[speedup] -> try fast\n"); ---*/
+                    PowerManagmentActivatePowerMode("fastspeed");
+                }
+            } else if(p_idle < LOW_SPEED_IDLE) {
+                /*--- Timer aufsetzen fuer slowspeed ---*/
+                avm_idle_timestamp = jiffies;
+            } else {
+                if(avm_idle_lock_speedup1 || avm_idle_lock_speedup2) {
+                    /*--- kein Herunterschalten erlauben - Timer neu aufsetzen ---*/
+                    avm_idle_timestamp = jiffies;
+                    break;
+                }
+                if(TIME_DIFF(avm_idle_timestamp, jiffies) > TIME_SLOWPOWER) {
+                    /*--- Zeit verstrichen, nun SlowSpeed ---*/
+                    if(avm_idle_supported_speedup & 2) {
+                        /*--- printk("[speedup] -> try slow\n"); ---*/
+                        PowerManagmentActivatePowerMode("slowspeed");
+                    }
+                }
+            }
+            break;
+        case 1: /*--- 150 MHz ---*/
+            if(avm_prev_idle_mode_speedup != avm_idle_mode_speedup) {
+                avm_prev_idle_mode_speedup = avm_idle_mode_speedup;
+                printk("[speedup] -> 150 MHz\n");
+            }
+            if(p_idle < HIGH_SPEED_IDLE) {
+                /*--- Timer aufsetzen fuer normalspeed ---*/
+                avm_idle_timestamp = jiffies;
+            } else if(p_idle > NORMAL_SPEED_IDLE) {
+                if(avm_idle_lock_speedup1 || avm_idle_lock_speedup2) {
+                    /*--- kein Herunterschalten erlauben - Timer neu aufsetzen ---*/
+                    avm_idle_timestamp = jiffies;
+                    break;
+                }
+                if(TIME_DIFF(avm_idle_timestamp, jiffies) > TIME_SPEEDPOWER) {
+                    /*--- Zeit verstrichen, nun NormalSpeed ---*/
+                    /*--- printk("[speedup] -> normal from speed\n"); ---*/
+                    PowerManagmentActivatePowerMode("normalspeed");
+                    avm_idle_timestamp = jiffies;
+                }
+            }
+            break;
+        case 2: /*--- 62.5 MHz ---*/
+            if(avm_prev_idle_mode_speedup != avm_idle_mode_speedup) {
+                avm_prev_idle_mode_speedup = avm_idle_mode_speedup;
+                printk("[speedup] -> 62.5 MHz\n");
+            }
+            if(p_idle < LOW_SPEED_IDLE) {
+                /*--- Hochschalten auf 125 MHz ---*/
+                /*--- printk("[speedup] -> normal from slow\n"); ---*/
+                PowerManagmentActivatePowerMode("normalspeed");
+                avm_idle_timestamp = jiffies;
+            }
+            break;
+    }
+#endif /*--- #ifdef CONFIG_AVM_POWER ---*/
+}
+
+/*--------------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------------*/
+static unsigned int last_value = 0;
+static unsigned int last_value_done = 0;
+unsigned int r4k_wait_count, r4k_run_count, r4k_sum_count;
+
+/*--------------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------------*/
+int r4k_wait_end(void) {
+    if(last_value_done == 0) {
+        int count, tmp;
+        last_value_done = 1;
+        count = get_cycles();
+        if(last_value < count)
+            tmp = count - last_value ;
+        else
+            tmp = last_value - count;
+        r4k_wait_count += tmp;
+        r4k_sum_count  += tmp;
+        last_value = count;
+        return 0;
+    }
+    return 1;
+}
+
+/*--------------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------------*/
+static void r4k_wait_idle(void) {
+    unsigned int count, tmp;
+    count = get_cycles();
+    if(last_value) {
+        if(last_value < count)
+            tmp = count - last_value ;
+        else
+            tmp = last_value - count;
+        r4k_run_count += tmp;
+        r4k_sum_count += tmp;
+    }
+    last_value = count;
+    last_value_done = 0;
+    __asm__(".set\tmips3\n\t"
+    	"wait\n\t"
+    	".set\tmips0");
+    if(r4k_wait_end() == 0) {
+        /*--- printk("?"); ---*/
+    }
+
+
+    if(r4k_sum_count  > (1 << 28)) {
+        int p_idle = ((r4k_wait_count >> 8) * 100) / (r4k_sum_count >> 8);
+        int p_run  = ((r4k_run_count >> 8) * 100) / (r4k_sum_count >> 8);
+
+        r4k_idle_control(p_idle, p_run); 
+        /*--- r4k_sum_count >>= 1; ---*/
+        /*--- r4k_wait_count >>= 1; ---*/
+        /*--- r4k_run_count >>= 1; ---*/
+        r4k_sum_count >>= 3;
+        r4k_wait_count >>= 3;
+        r4k_run_count >>= 3;
+    }
+}
+
+/*------------------------------------------------------------------------------------------*\
+ * Wird vom Power-Treiber aufgrufen
+ * state:
+ *      0 normal 
+ *      1 fast
+ *      2 slow
+ *   0x8x setze clock (0,1,2) - ab jetzt kein idleabhängiges Speedup-Control
+ *  0x10x Setzen der unterstuetzten Modi: (1 Fast, 2 Slow (verodern)) 
+ *  0x18x Setzen der unterstuezten Modi - allerdings nur manuelle Switching (idleunabhaengig)
+ *  0x201 kein speed-down mehr - nur noch speedup (Telefonapplikation)
+ *  0x200 speed-down entlocken
+ *  0x40x Abfrage ob diese entsprechende Speedup erlaubt     
+ *  0x801 kein speedup/down       (USB-Treiber)
+ *  0x800 speed-down entlocken
+ * Initial sind Änderungen an der Clock nicht freigeschaltet
+\*------------------------------------------------------------------------------------------*/
+#ifdef CONFIG_AVM_POWER
+int speedup_CallBackPowerManagmentControl (int state) {
+    unsigned new_system_freq = 0;
+    if(state & 0x400) {
+        if(state & avm_idle_supported_speedup) {
+            /*--- Speedup wird unterstützt ---*/
+            return 0;
+        }
+        return 1;
+    }
+    if(state & 0x200) {
+        avm_idle_timestamp     = jiffies;
+        avm_idle_lock_speedup1 = state & 1; /*--- speed-down verboten (nur noch speedup) ---*/
+        return 0;
+    }
+    if(state & 0x800) {
+        avm_idle_timestamp     = jiffies;
+        avm_idle_lock_speedup2 = state & 1; /*--- speed-up/down verboten ---*/
+        return 0;
+    }
+    if(state & 0x100) {
+        avm_idle_supported_speedup = (state & ~0x100);
+        return 0;
+    }
+    if(!(avm_idle_supported_speedup & 0x80)) {
+        /*--- idle-Abhaengigkeit ---*/
+        avm_idle_mode_speedup = state;
+    }
+    state &= ~0x80;
+    if(state == 0) {
+        new_system_freq = 125000000;
+    } else if(state == 1) {
+        if(avm_idle_supported_speedup & 1) {
+            new_system_freq = 150000000;
+        }
+    } else if(state == 2) {
+        if(avm_idle_supported_speedup & 2) {
+            new_system_freq = 62500000;
+        }
+    }
+    if(new_system_freq && (new_system_freq != avm_get_clock(avm_clock_id_system))) {
+        avm_set_clock(avm_clock_id_system, new_system_freq);
+    }
+    return 0;
+}
+#endif /*--- #ifdef CONFIG_AVM_POWER ---*/
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#ifdef CONFIG_AVM_POWER
+int __init speedup_init(void) {
+    avm_idle_timestamp = jiffies;
+    PowerManagmentRegister("speedup", speedup_CallBackPowerManagmentControl);
+    return 0;
+}
+
+late_initcall(speedup_init);
+#endif /*--- #ifdef CONFIG_AVM_POWER ---*/
+
+
+
 static void r4k_wait(void)
 {
-	__asm__("	.set	mips3			\n"
-		"	wait				\n"
-		"	.set	mips0			\n");
+	__asm__(".set\tmips3\n\t"
+		"wait\n\t"
+		".set\tmips0");
 }
 
 /*
- * This variant is preferable as it allows testing need_resched and going to
- * sleep depending on the outcome atomically.  Unfortunately the "It is
- * implementation-dependent whether the pipeline restarts when a non-enabled
- * interrupt is requested" restriction in the MIPS32/MIPS64 architecture makes
- * using this version a gamble.
+ * The Au1xxx wait is available only if we run CONFIG_PM and
+ * the timer setup found we had a 32KHz counter available.
+ * There are still problems with functions that may call au1k_wait
+ * directly, but that will be discovered pretty quickly.
  */
-static void r4k_wait_irqoff(void)
-{
-	local_irq_disable();
-	if (!need_resched())
-		__asm__("	.set	mips3		\n"
-			"	wait			\n"
-			"	.set	mips0		\n");
-	local_irq_enable();
-}
+extern void (*au1k_wait_ptr)(void);
 
-/* The Au1xxx wait is available only if using 32khz counter or
- * external timer source, but specifically not CP0 Counter. */
-int allow_au1k_wait;
-
-static void au1k_wait(void)
+void au1k_wait(void)
 {
+#ifdef CONFIG_PM
 	/* using the wait instruction makes CP0 counter unusable */
-	__asm__("	.set	mips3			\n"
-		"	cache	0x14, 0(%0)		\n"
-		"	cache	0x14, 32(%0)		\n"
-		"	sync				\n"
-		"	nop				\n"
-		"	wait				\n"
-		"	nop				\n"
-		"	nop				\n"
-		"	nop				\n"
-		"	nop				\n"
-		"	.set	mips0			\n"
-		: : "r" (au1k_wait));
+	__asm__(".set\tmips3\n\t"
+		"wait\n\t"
+		"nop\n\t"
+		"nop\n\t"
+		"nop\n\t"
+		"nop\n\t"
+		".set\tmips0");
+#else
+	__asm__("nop\n\t"
+		"nop");
+#endif
 }
-
-static int __initdata nowait = 0;
-
-int __init wait_disable(char *s)
-{
-	nowait = 1;
-
-	return 1;
-}
-
-__setup("nowait", wait_disable);
 
 static inline void check_wait(void)
 {
 	struct cpuinfo_mips *c = &current_cpu_data;
 
 	printk("Checking for 'wait' instruction... ");
-	if (nowait) {
-		printk (" disabled.\n");
-		return;
-	}
-
 	switch (c->cputype) {
 	case CPU_R3081:
 	case CPU_R3081E:
@@ -159,6 +351,8 @@ static inline void check_wait(void)
 	case CPU_R5000:
 	case CPU_NEVADA:
 	case CPU_RM7000:
+	case CPU_RM9000:
+	case CPU_TX49XX:
 	case CPU_4KC:
 	case CPU_4KEC:
 	case CPU_4KSC:
@@ -166,36 +360,44 @@ static inline void check_wait(void)
 /*	case CPU_20KC:*/
 	case CPU_24K:
 	case CPU_25KF:
-	case CPU_34K:
-	case CPU_74K:
- 	case CPU_PR4450:
-		cpu_wait = r4k_wait;
-        checkidleparam();
-		printk(" available.\n");
+        {
+            if(strstr(prom_getcmdline(), "idle")) {
+                char *p;
+                avm_idle_mode = 1;
+                p = strstr(prom_getcmdline(), "idle=");
+                if(p) {
+                    extern int avm_vlync_double_speed;
+                    avm_idle_mode = simple_strtol(p + sizeof("idle=") - 1, NULL, 0);
+                    printk("[speedup] idle_mode = %u\n", avm_idle_mode);
+                    switch(avm_idle_mode) {
+                        case 6:
+                        case 7:
+                            avm_vlync_double_speed = 1;
+                            break;
+                    }
+                }
+                cpu_wait = r4k_wait_idle;
+                printk(" with idle values available.\n");
+            } else {
+                cpu_wait = r4k_wait;
+                printk(" available.\n");
+            }
+        }
+        cpu_wait = r4k_wait_idle;
 		break;
-	case CPU_TX49XX:
-		cpu_wait = r4k_wait_irqoff;
-		printk(" available.\n");
-		break;
+#ifdef CONFIG_PM
 	case CPU_AU1000:
 	case CPU_AU1100:
 	case CPU_AU1500:
-	case CPU_AU1550:
-	case CPU_AU1200:
-		if (allow_au1k_wait) {
-			cpu_wait = au1k_wait;
+		if (au1k_wait_ptr != NULL) {
+			cpu_wait = au1k_wait_ptr;
 			printk(" available.\n");
-		} else
-			printk(" unavailable.\n");
-		break;
-	case CPU_RM9000:
-		if ((c->processor_id & 0x00ff) >= 0x40) {
-			cpu_wait = r4k_wait;
-			printk(" available.\n");
-		} else {
+		}
+		else {
 			printk(" unavailable.\n");
 		}
 		break;
+#endif
 	default:
 		printk(" unavailable.\n");
 		break;
@@ -251,18 +453,16 @@ static inline int __cpu_has_fpu(void)
 	return ((cpu_get_fpu_id() & 0xff00) != FPIR_IMP_NONE);
 }
 
-#define R4K_OPTS (MIPS_CPU_TLB | MIPS_CPU_4KEX | MIPS_CPU_4K_CACHE \
+#define R4K_OPTS (MIPS_CPU_TLB | MIPS_CPU_4KEX | MIPS_CPU_4KTLB \
 		| MIPS_CPU_COUNTER)
 
 static inline void cpu_probe_legacy(struct cpuinfo_mips *c)
 {
-    printk("mips-cpu-id: 0x%x\n", c->processor_id);
 	switch (c->processor_id & 0xff00) {
 	case PRID_IMP_R2000:
 		c->cputype = CPU_R2000;
 		c->isa_level = MIPS_CPU_ISA_I;
-		c->options = MIPS_CPU_TLB | MIPS_CPU_3K_CACHE |
-		             MIPS_CPU_NOFPUEX;
+		c->options = MIPS_CPU_TLB | MIPS_CPU_NOFPUEX;
 		if (__cpu_has_fpu())
 			c->options |= MIPS_CPU_FPU;
 		c->tlbsize = 64;
@@ -276,8 +476,7 @@ static inline void cpu_probe_legacy(struct cpuinfo_mips *c)
 		else
 			c->cputype = CPU_R3000;
 		c->isa_level = MIPS_CPU_ISA_I;
-		c->options = MIPS_CPU_TLB | MIPS_CPU_3K_CACHE |
-		             MIPS_CPU_NOFPUEX;
+		c->options = MIPS_CPU_TLB | MIPS_CPU_NOFPUEX;
 		if (__cpu_has_fpu())
 			c->options |= MIPS_CPU_FPU;
 		c->tlbsize = 64;
@@ -303,9 +502,15 @@ static inline void cpu_probe_legacy(struct cpuinfo_mips *c)
 		break;
 	case PRID_IMP_VR41XX:
 		switch (c->processor_id & 0xf0) {
+#ifndef CONFIG_VR4181
 		case PRID_REV_VR4111:
 			c->cputype = CPU_VR4111;
 			break;
+#else
+		case PRID_REV_VR4181:
+			c->cputype = CPU_VR4181;
+			break;
+#endif
 		case PRID_REV_VR4121:
 			c->cputype = CPU_VR4121;
 			break;
@@ -340,8 +545,7 @@ static inline void cpu_probe_legacy(struct cpuinfo_mips *c)
 	case PRID_IMP_R4600:
 		c->cputype = CPU_R4600;
 		c->isa_level = MIPS_CPU_ISA_III;
-		c->options = R4K_OPTS | MIPS_CPU_FPU | MIPS_CPU_32FPR |
-			     MIPS_CPU_LLSC;
+		c->options = R4K_OPTS | MIPS_CPU_FPU | MIPS_CPU_LLSC;
 		c->tlbsize = 48;
 		break;
 	#if 0
@@ -352,7 +556,7 @@ static inline void cpu_probe_legacy(struct cpuinfo_mips *c)
 		 * for documentation.  Commented out because it shares
 		 * it's c0_prid id number with the TX3900.
 		 */
-		c->cputype = CPU_R4650;
+ 		c->cputype = CPU_R4650;
 	 	c->isa_level = MIPS_CPU_ISA_III;
 		c->options = R4K_OPTS | MIPS_CPU_FPU | MIPS_CPU_LLSC;
 	        c->tlbsize = 48;
@@ -360,7 +564,7 @@ static inline void cpu_probe_legacy(struct cpuinfo_mips *c)
 	#endif
 	case PRID_IMP_TX39:
 		c->isa_level = MIPS_CPU_ISA_I;
-		c->options = MIPS_CPU_TLB | MIPS_CPU_TX39_CACHE;
+		c->options = MIPS_CPU_TLB;
 
 		if ((c->processor_id & 0xf0) == (PRID_REV_TX3927 & 0xf0)) {
 			c->cputype = CPU_TX3927;
@@ -478,7 +682,7 @@ static inline void cpu_probe_legacy(struct cpuinfo_mips *c)
 	case PRID_IMP_R10000:
 		c->cputype = CPU_R10000;
 		c->isa_level = MIPS_CPU_ISA_IV;
-		c->options = MIPS_CPU_TLB | MIPS_CPU_4K_CACHE | MIPS_CPU_4KEX |
+		c->options = MIPS_CPU_TLB | MIPS_CPU_4KEX |
 		             MIPS_CPU_FPU | MIPS_CPU_32FPR |
 			     MIPS_CPU_COUNTER | MIPS_CPU_WATCH |
 		             MIPS_CPU_LLSC;
@@ -487,256 +691,89 @@ static inline void cpu_probe_legacy(struct cpuinfo_mips *c)
 	case PRID_IMP_R12000:
 		c->cputype = CPU_R12000;
 		c->isa_level = MIPS_CPU_ISA_IV;
-		c->options = MIPS_CPU_TLB | MIPS_CPU_4K_CACHE | MIPS_CPU_4KEX |
+		c->options = MIPS_CPU_TLB | MIPS_CPU_4KEX |
 		             MIPS_CPU_FPU | MIPS_CPU_32FPR |
 			     MIPS_CPU_COUNTER | MIPS_CPU_WATCH |
 		             MIPS_CPU_LLSC;
 		c->tlbsize = 64;
 		break;
-	case PRID_IMP_R14000:
-		c->cputype = CPU_R14000;
-		c->isa_level = MIPS_CPU_ISA_IV;
-		c->options = MIPS_CPU_TLB | MIPS_CPU_4K_CACHE | MIPS_CPU_4KEX |
-		             MIPS_CPU_FPU | MIPS_CPU_32FPR |
-			     MIPS_CPU_COUNTER | MIPS_CPU_WATCH |
-		             MIPS_CPU_LLSC;
-		c->tlbsize = 64;
-		break;
-#if defined(CONFIG_MIPS_FUSIV)
-        case PRID_IMP_ADI_FUSIV:
-            printk("mips-cpu-id: ADI_FUSIV\n", c->processor_id);
-            c->cputype   = CPU_24K;
-            c->isa_level = MIPS_CPU_ISA_I;
-            c->options = MIPS_CPU_TLB;
-
-                    MIPS_CPU_TLB		    | /* CPU has TLB */
-                    /*--- MIPS_CPU_4KEX		    | ---*/ /* "R4K" exception model */
-                    MIPS_CPU_3K_CACHE	    | /* R3000-style caches */
-                    /*--- MIPS_CPU_4K_CACHE	    | ---*/ /* R4000-style caches */
-                    /*--- MIPS_CPU_TX39_CACHE	    | ---*/ /* TX3900-style caches */
-                    /*--- MIPS_CPU_SB1_CACHE	    | ---*/ /* SB1-style caches */
-                    /*--- MIPS_CPU_FPU		    | ---*/ /* CPU has FPU */
-                    /*--- MIPS_CPU_32FPR		    | ---*/ /* 32 dbl. prec. FP registers */
-                    MIPS_CPU_COUNTER	    | /* Cycle count/compare */
-                    MIPS_CPU_WATCH		    | /* watchpoint registers */
-                    /*--- MIPS_CPU_DIVEC		    | ---*/ /* dedicated interrupt vector */
-                    /*--- MIPS_CPU_VCE		    | ---*/ /* virt. coherence conflict possible */
-                    /*--- MIPS_CPU_CACHE_CDEX_P	| ---*/ /* Create_Dirty_Exclusive CACHE op */
-                    /*--- MIPS_CPU_CACHE_CDEX_S	| ---*/ /* ... same for seconary cache ... */
-                    /*--- MIPS_CPU_MCHECK		    | ---*/ /* Machine check exception */
-                    MIPS_CPU_EJTAG		    | /* EJTAG exception */
-                    /*--- MIPS_CPU_NOFPUEX	    | ---*/ /* no FPU exception */
-                    MIPS_CPU_LLSC		    | /* CPU has ll/sc instructions */
-                    /*--- MIPS_CPU_INCLUSIVE_CACHES | ---*/ /* P-cache subset enforced */
-                    /*--- MIPS_CPU_PREFETCH	    | ---*/ /* CPU has usable prefetch */
-                    /*--- MIPS_CPU_VINT		    | ---*/ /* CPU supports MIPSR2 vectored interrupts */
-                    /*--- MIPS_CPU_VEIC		    | ---*/ /* CPU supports MIPSR2 external interrupt controller mode */
-                    0;
-            c->tlbsize = 64;
-
-            /*--- cpu_probe_fusiv(c); ---*/
-            break;
-#endif /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
 	}
 }
 
-static char unknown_isa[] __initdata = KERN_ERR \
-	"Unsupported ISA type, c0.config0: %d.";
-
-static inline unsigned int decode_config0(struct cpuinfo_mips *c)
+static inline void decode_config1(struct cpuinfo_mips *c)
 {
-	unsigned int config0;
-	int isa;
+	unsigned long config0 = read_c0_config();
+	unsigned long config1;
 
-	config0 = read_c0_config();
+	if ((config0 & (1 << 31)) == 0)
+		return;			/* actually wort a panic() */
 
-	if (((config0 & MIPS_CONF_MT) >> 7) == 1)
-		c->options |= MIPS_CPU_TLB;
-	isa = (config0 & MIPS_CONF_AT) >> 13;
-	switch (isa) {
-	case 0:
-		switch ((config0 & MIPS_CONF_AR) >> 10) {
-		case 0:
-			c->isa_level = MIPS_CPU_ISA_M32R1;
-			break;
-		case 1:
-			c->isa_level = MIPS_CPU_ISA_M32R2;
-			break;
-		default:
-			goto unknown;
-		}
-		break;
-	case 2:
-		switch ((config0 & MIPS_CONF_AR) >> 10) {
-		case 0:
-			c->isa_level = MIPS_CPU_ISA_M64R1;
-			break;
-		case 1:
-			c->isa_level = MIPS_CPU_ISA_M64R2;
-			break;
-		default:
-			goto unknown;
-		}
-		break;
-	default:
-		goto unknown;
-	}
-
-	return config0 & MIPS_CONF_M;
-
-unknown:
-	panic(unknown_isa, config0);
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static inline unsigned int decode_config1(struct cpuinfo_mips *c)
-{
-	unsigned int config1;
-
+	/* MIPS32 or MIPS64 compliant CPU. Read Config 1 register. */
+	c->options = MIPS_CPU_TLB | MIPS_CPU_4KEX |
+		MIPS_CPU_4KTLB | MIPS_CPU_COUNTER | MIPS_CPU_DIVEC |
+		MIPS_CPU_LLSC | MIPS_CPU_MCHECK;
 	config1 = read_c0_config1();
-
-	if (config1 & MIPS_CONF1_MD) {
-        printk("mips-config1: MDMX implemented\n");
-		c->ases |= MIPS_ASE_MDMX;
-    }
-	if (config1 & MIPS_CONF1_WR) {
+	if (config1 & (1 << 3))
 		c->options |= MIPS_CPU_WATCH;
-        printk("mips-config1: watch registers implemented\n");
-    }
-	if (config1 & MIPS_CONF1_CA) {
-		c->ases |= MIPS_ASE_MIPS16;
-        printk("mips-config1: MIPS16 implemented\n");
-    }
-	if (config1 & MIPS_CONF1_EP) {
+	if (config1 & (1 << 2))
+		c->options |= MIPS_CPU_MIPS16;
+	if (config1 & (1 << 1))
 		c->options |= MIPS_CPU_EJTAG;
-        printk("mips-config1: JTAG pressent\n");
-    }
-	if (config1 & MIPS_CONF1_FP) {
-        printk("mips-config1: floating point unit pressent\n");
+	if (config1 & 1) {
 		c->options |= MIPS_CPU_FPU;
 		c->options |= MIPS_CPU_32FPR;
 	}
-	if (cpu_has_tlb) {
-		c->tlbsize = ((config1 & MIPS_CONF1_TLBS) >> 25) + 1;
-        printk("mips-config1: TLB size %d\n", c->tlbsize);
-    }
-
-	return config1 & MIPS_CONF_M;
-}
-
-static inline unsigned int decode_config2(struct cpuinfo_mips *c)
-{
-	unsigned int config2;
-
-	config2 = read_c0_config2();
-
-	if (config2 & MIPS_CONF2_SL) {
-        printk("mips-config2: no secondary cache\n");
-		c->scache.flags &= ~MIPS_CACHE_NOT_PRESENT;
-    }
-
-	return config2 & MIPS_CONF_M;
-}
-
-static inline unsigned int decode_config3(struct cpuinfo_mips *c)
-{
-	unsigned int config3;
-
-	config3 = read_c0_config3();
-
-	if (config3 & MIPS_CONF3_SM) {
-        printk("mips-config3: Smart MIPS implmented\n");
-		c->ases |= MIPS_ASE_SMARTMIPS;
-    }
-	if (config3 & MIPS_CONF3_DSP) {
-        printk("mips-config3: DSP ASE implmented\n");
-		c->ases |= MIPS_ASE_DSP;
-    }
-	if (config3 & MIPS_CONF3_VINT) {
-        printk("mips-config3: Vectored interrupts implmented\n");
-		c->options |= MIPS_CPU_VINT;
-    }
-	if (config3 & MIPS_CONF3_VEIC) {
-        printk("mips-config3: External interrupt controller is implmented\n");
-		c->options |= MIPS_CPU_VEIC;
-    }
-	if (config3 & MIPS_CONF3_MT) {
-        printk("mips-config3: MIPS MT (multithreading) implmented\n");
-        c->ases |= MIPS_ASE_MIPSMT;
-    }
-
-	return config3 & MIPS_CONF_M;
-}
-
-static void __init decode_configs(struct cpuinfo_mips *c)
-{
-	/* MIPS32 or MIPS64 compliant CPU.  */
-	c->options = MIPS_CPU_4KEX | MIPS_CPU_4K_CACHE | MIPS_CPU_COUNTER |
-	             MIPS_CPU_DIVEC | MIPS_CPU_LLSC | MIPS_CPU_MCHECK;
-
 	c->scache.flags = MIPS_CACHE_NOT_PRESENT;
 
-	/* Read Config registers.  */
-	if (!decode_config0(c))
-		return;			/* actually worth a panic() */
-	if (!decode_config1(c))
-		return;
-	if (!decode_config2(c))
-		return;
-	if (!decode_config3(c))
-		return;
+	c->tlbsize = ((config1 >> 25) & 0x3f) + 1;
 }
 
 static inline void cpu_probe_mips(struct cpuinfo_mips *c)
 {
-	decode_configs(c);
+	decode_config1(c);
 	switch (c->processor_id & 0xff00) {
 	case PRID_IMP_4KC:
 		c->cputype = CPU_4KC;
+		c->isa_level = MIPS_CPU_ISA_M32;
 		break;
 	case PRID_IMP_4KEC:
 		c->cputype = CPU_4KEC;
-		break;
-	case PRID_IMP_4KECR2:
-		c->cputype = CPU_4KEC;
+		c->isa_level = MIPS_CPU_ISA_M32;
 		break;
 	case PRID_IMP_4KSC:
-	case PRID_IMP_4KSD:
 		c->cputype = CPU_4KSC;
+		c->isa_level = MIPS_CPU_ISA_M32;
 		break;
 	case PRID_IMP_5KC:
 		c->cputype = CPU_5KC;
+		c->isa_level = MIPS_CPU_ISA_M64;
 		break;
 	case PRID_IMP_20KC:
 		c->cputype = CPU_20KC;
+		c->isa_level = MIPS_CPU_ISA_M64;
 		break;
 	case PRID_IMP_24K:
-	case PRID_IMP_24KE:
 		c->cputype = CPU_24K;
-        printk("cpu-type: MIPS24k(e)\n");
+		c->isa_level = MIPS_CPU_ISA_M32;
 		break;
 	case PRID_IMP_25KF:
 		c->cputype = CPU_25KF;
-		break;
-	case PRID_IMP_34K:
-		c->cputype = CPU_34K;
-		break;
-	case PRID_IMP_74K:
-		c->cputype = CPU_74K;
+		c->isa_level = MIPS_CPU_ISA_M64;
+		/* Probe for L2 cache */
+		c->scache.flags &= ~MIPS_CACHE_NOT_PRESENT;
 		break;
 	}
 }
 
 static inline void cpu_probe_alchemy(struct cpuinfo_mips *c)
 {
-	decode_configs(c);
+	decode_config1(c);
 	switch (c->processor_id & 0xff00) {
 	case PRID_IMP_AU1_REV1:
 	case PRID_IMP_AU1_REV2:
 		switch ((c->processor_id >> 24) & 0xff) {
 		case 0:
-			c->cputype = CPU_AU1000;
+ 			c->cputype = CPU_AU1000;
 			break;
 		case 1:
 			c->cputype = CPU_AU1500;
@@ -747,68 +784,49 @@ static inline void cpu_probe_alchemy(struct cpuinfo_mips *c)
 		case 3:
 			c->cputype = CPU_AU1550;
 			break;
-		case 4:
-			c->cputype = CPU_AU1200;
-			break;
 		default:
 			panic("Unknown Au Core!");
 			break;
 		}
+		c->isa_level = MIPS_CPU_ISA_M32;
 		break;
 	}
 }
 
 static inline void cpu_probe_sibyte(struct cpuinfo_mips *c)
 {
-	decode_configs(c);
-
-	/*
-	 * For historical reasons the SB1 comes with it's own variant of
-	 * cache code which eventually will be folded into c-r4k.c.  Until
-	 * then we pretend it's got it's own cache architecture.
-	 */
-	c->options &= ~MIPS_CPU_4K_CACHE;
-	c->options |= MIPS_CPU_SB1_CACHE;
-
+	decode_config1(c);
 	switch (c->processor_id & 0xff00) {
 	case PRID_IMP_SB1:
 		c->cputype = CPU_SB1;
+		c->isa_level = MIPS_CPU_ISA_M64;
+		c->options = MIPS_CPU_TLB | MIPS_CPU_4KEX |
+		             MIPS_CPU_COUNTER | MIPS_CPU_DIVEC |
+		             MIPS_CPU_MCHECK | MIPS_CPU_EJTAG |
+		             MIPS_CPU_WATCH | MIPS_CPU_LLSC;
+#ifndef CONFIG_SB1_PASS_1_WORKAROUNDS
 		/* FPU in pass1 is known to have issues. */
-		if ((c->processor_id & 0xff) < 0x02)
-			c->options &= ~(MIPS_CPU_FPU | MIPS_CPU_32FPR);
-		break;
-	case PRID_IMP_SB1A:
-		c->cputype = CPU_SB1A;
+		c->options |= MIPS_CPU_FPU | MIPS_CPU_32FPR;
+#endif
 		break;
 	}
 }
 
 static inline void cpu_probe_sandcraft(struct cpuinfo_mips *c)
 {
-	decode_configs(c);
+	decode_config1(c);
 	switch (c->processor_id & 0xff00) {
 	case PRID_IMP_SR71000:
 		c->cputype = CPU_SR71000;
+		c->isa_level = MIPS_CPU_ISA_M64;
+		c->options = MIPS_CPU_TLB | MIPS_CPU_4KEX |
+		             MIPS_CPU_4KTLB | MIPS_CPU_FPU |
+		             MIPS_CPU_COUNTER | MIPS_CPU_MCHECK;
 		c->scache.ways = 8;
 		c->tlbsize = 64;
 		break;
 	}
 }
-
-static inline void cpu_probe_philips(struct cpuinfo_mips *c)
-{
-	decode_configs(c);
-	switch (c->processor_id & 0xff00) {
-	case PRID_IMP_PR4450:
-		c->cputype = CPU_PR4450;
-		c->isa_level = MIPS_CPU_ISA_M32R1;
-		break;
-	default:
-		panic("Unknown Philips Core!"); /* REVISIT: die? */
-		break;
-	}
-}
-
 
 __init void cpu_probe(void)
 {
@@ -821,11 +839,9 @@ __init void cpu_probe(void)
 	c->processor_id = read_c0_prid();
 	switch (c->processor_id & 0xff0000) {
 	case PRID_COMP_LEGACY:
-        printk("cpu-probe: Manufacturer legacy\n");
 		cpu_probe_legacy(c);
 		break;
 	case PRID_COMP_MIPS:
-        printk("cpu-probe: Manufacturer MIPS\n");
 		cpu_probe_mips(c);
 		break;
 	case PRID_COMP_ALCHEMY:
@@ -834,27 +850,15 @@ __init void cpu_probe(void)
 	case PRID_COMP_SIBYTE:
 		cpu_probe_sibyte(c);
 		break;
+
 	case PRID_COMP_SANDCRAFT:
 		cpu_probe_sandcraft(c);
 		break;
- 	case PRID_COMP_PHILIPS:
-		cpu_probe_philips(c);
-		break;
 	default:
-        printk("cpu-probe: Manufacturer unknown\n");
 		c->cputype = CPU_UNKNOWN;
 	}
-	if (c->options & MIPS_CPU_FPU) {
+	if (c->options & MIPS_CPU_FPU)
 		c->fpu_id = cpu_get_fpu_id();
-
-		if (c->isa_level == MIPS_CPU_ISA_M32R1 ||
-		    c->isa_level == MIPS_CPU_ISA_M32R2 ||
-		    c->isa_level == MIPS_CPU_ISA_M64R1 ||
-		    c->isa_level == MIPS_CPU_ISA_M64R2) {
-			if (c->fpu_id & MIPS_FPIR_3D)
-				c->ases |= MIPS_ASE_MIPS3D;
-		}
-	}
 }
 
 __init void cpu_report(void)

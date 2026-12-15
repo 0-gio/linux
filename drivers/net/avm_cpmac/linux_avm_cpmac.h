@@ -1,47 +1,30 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
- *
- *   This program is free software; you can redistribute it and/or modify
- *   it under the terms of the GNU General Public License as published by
- *   the Free Software Foundation version 2 of the License.
- *
- *   This program is distributed in the hope that it will be useful,
- *   but WITHOUT ANY WARRANTY; without even the implied warranty of
- *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *   GNU General Public License for more details.
- *
- *   You should have received a copy of the GNU General Public License
- *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
-\*------------------------------------------------------------------------------------------*/
-
-/*------------------------------------------------------------------------------------------*\
  * cpmac port management                                                                    *
- *                                                                                          *
+ *                                                                                          * 
  * The idea is to provide a generalized interface to the cpmac driver. Each device can      *
  * return information about the existing hardware and can be used to configure any          *
  * existing switches for VLAN use.                                                          *
- *                                                                                          *
+ *                                                                                          * 
  * To request information about the hardware, send an ioctl AVM_CPMAC_IOCTL_INFO to a       *
  * cpmac device and provide a pointer to a memory region for the port information. The      *
  * answer consists of the number of available devices (eth0...), called internal_ports,     *
  * and the number of external ports of the queried device.                                  *
- *                                                                                          *
+ *                                                                                          * 
  * Configuring the switch hardware is done via sending an AVM_CPMAC_IOCTL_CONFIG to the     *
  * corresponding device. The parts of the configuration structure are:                      *
- *                                                                                          *
+ *                                                                                          * 
  *   groups - Number of VLAN groups, that should be configured. 0 means none.               *
  *   vlan   - Structure to configure the given VLAN groups. The entries consist of          *
  *            id          - VLAN ID, for which information is given                         *
  *            source_mask - mask for ports that should tag packets with the given ID        *
  *            target_mask - mask for ports that should receive packets tagged with the      *
  *                          given ID                                                        *
- *   keep_tag_mask - mask for ports that keep tags on outgoing packets                      *
- *                                                                                          *
- * The same syntax is to be used for getting the current configuration. Provide an empty    *
- * structure to the GET_CONFIG ioctl and it will be filled with the current configuration.  *
- *                                                                                          *
- * Comments: - Avoid assigning more than one source tag per port. Only the last one counts! *
+ *   keep_tag_mask - mask for ports that keep tags on outgoing packets                      * 
+ *                                                                                          * 
+ * The same syntax is to be used for getting the current configuration. Provide an empty    * 
+ * structure to the GET_CONFIG ioctl and it will be filled with the current configuration.  * 
+ *                                                                                          * 
+ * Comments: - Avoid assigning more than one source tag per port. Only the last one counts! * 
  *           - Ports that should keep their tag should appear in at least one source_mask   *
  *           - On ADM6996FC port 5 is the second MII (e.g. VDSL)                            *
  *                                                                                          *
@@ -53,13 +36,11 @@
 
 #define AVM_CPMAC_MAX_VLAN_GROUPS  16
 #define AVM_CPMAC_MAX_MAPPINGS     16
-#define AVM_CPMAC_MAX_PORTS        7
-#define AVM_CPMAC_MAX_DEVS         7
+#define AVM_CPMAC_MAX_PORTS        6 
 #define AVM_CPMAC_MAX_DEVICE_NAME_LENGTH 6
 #define AVM_CPMAC_IOCTL_INFO       (SIOCDEVPRIVATE + 0)
 #define AVM_CPMAC_IOCTL_SET_CONFIG_N (SIOCDEVPRIVATE + 5)
 #define AVM_CPMAC_IOCTL_GET_CONFIG_N (SIOCDEVPRIVATE + 6)
-
 
 #define AVM_CPMAC_IOCTL_GENERIC    (SIOCDEVPRIVATE + 3)
 
@@ -70,6 +51,26 @@ struct avm_switch_info {
     unsigned int internal_ports; /* Number of overall internal ports */
     unsigned int external_ports; /* Number of external ports for the queried device */
 };
+
+/*------------------------------------------------------------------------------------------*\
+  AVM_CPMAC_IOCTL_CONFIG
+  AVM_CPMAC_IOCTL_GET_CONFIG
+\*------------------------------------------------------------------------------------------*/
+/* data format for ..CONFIG and ..GET_CONFIG */
+struct avm_new_switch_struct {
+    struct {
+        unsigned char  written;           /* Flag, if info is already written */
+        unsigned char  keep_tag_outgoing; /* Tag outgoing packets from this port */
+        unsigned short vid;               /* Tag untagged incoming packets with this VID */
+    } port[AVM_CPMAC_MAX_PORTS];
+    struct {
+        unsigned char  written;           /* Flag, if info is already written */
+        unsigned char  target_mask;       /* Mask for the ports that should receive tagged packets */
+        unsigned short vid;               /* ID of the VLAN group (preferrably 2-15) */
+    } vlan[AVM_CPMAC_MAX_VLAN_GROUPS];
+    unsigned char cpu_port;
+};
+
 
 /*------------------------------------------------------------------------------------------*\
  * CPMAC-Configuration                                                                      *
@@ -108,25 +109,16 @@ enum avm_cpmac_modes {
     CPMAC_MODE_MAX_NO    = 7
 };
 
-enum avm_cpmac_switch_type_configurations {
-    CPMAC_SWITCH_CONF_7170         = 0,
-    CPMAC_SWITCH_CONF_VINAX5       = 1,
-    CPMAC_SWITCH_CONF_VINAX7       = 2,
-    CPMAC_SWITCH_CONF_PROFIVOIP2   = 3,
-    CPMAC_SWITCH_CONF_PROFIVOIP1   = 4,
-    CPMAC_SWITCH_CONF_AR8216       = 5,
-    CPMAC_SWITCH_CONF_MAX_PRODUCTS = 6
-};
-
 struct avm_cpmac_config_struct {
     enum avm_cpmac_modes cpmac_mode;       /* Mode of the cpmac as described above */
     unsigned int         wan_vlan_number;  /* Number of VLAN IDs to be passed through WAN */
     unsigned int         wan_vlan_id[4];   /* VLAN IDs to be passed through WAN */
 };
-
+    
 
 /*------------------------------------------------------------------------------------------*\
  * Structure to define switch configuration                                                 *
+ *  *** to be used temporarily! ***                                                         *
  *                                                                                          *
  *  number_of_devices - Number of devices defined in this structure                         *
  *  wanport           - Port that is used for WAN; 0xff means that no ethernet port is WAN  *
@@ -144,32 +136,19 @@ typedef struct {
   cpmac_device_struct device[AVM_CPMAC_MAX_PORTS];
 } cpmac_switch_configuration_t;
 
-enum cpmac_adm_phy_power_mode {
-    ADM_PHY_POWER_OFF = 0,
-    ADM_PHY_POWER_SAVE = 1,
-    ADM_PHY_POWER_ON = 2
-};
-
-typedef struct {
-    unsigned int                  time_on;
-    unsigned int                  time_off;
-    enum cpmac_adm_phy_power_mode mode[AVM_CPMAC_MAX_PORTS];
-} adm_phy_power_setup_t;
-
+        
 /*------------------------------------------------------------------------------------------*\
  * Configuration structure for all cpmac related ioctl configuration                        *
  *                                                                                          *
- *   type             - Type of configuration included in this structure                    *
+ *   type            - Type of configuration included in this structure                     *
  *                                                                                          *
- *   switch_mode      - Mode of the switch with information about used VIDs                 *
+ *   vlan            - Define the VLAN mode of the switch                                   *
  *                                                                                          *
- *   switch_config    - Used for special mode, that is freely configurable                  *
+ *   port_prio_queue - Define the priority queue used for each port. The weight ratio of    *
+ *                     the queues is Q3:Q2:Q1:Q0 = 8:4:2:1. (Values therefor: 3, 2, 1 or 0) *
  *                                                                                          *
- *   switch_register  - Direct access to switch registers                                   *
- *                                                                                          *
- *   phy_power_setup  - Configuration of the power policy for the switch PHYs               *
- *                                                                                          *
- *   config_port_vlan - Add LAN port to the VLAN of the WAN                                 *
+ *   bandwidth       - Maximum bandwidth for tx/rx for the given port in kbit/s. (K = 1000) *
+ *                     The value is rounded down to the nearest 64 kbit/s step.             *
  *                                                                                          *
 \*------------------------------------------------------------------------------------------*/
 
@@ -180,19 +159,6 @@ typedef struct {
 #define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_MODE_CURRENT  0x05
 #define AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_REGISTER      0x06
 #define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER      0x07
-#define AVM_CPMAC_IOCTL_CONFIG_SET_PHY_POWER            0x08
-#define AVM_CPMAC_IOCTL_CONFIG_GET_PHY_POWER            0x09
-#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER_DUMP 0x0a
-#define AVM_CPMAC_IOCTL_CONFIG_TESTCMD                  0x0b
-#define AVM_CPMAC_IOCTL_CONFIG_GET_WAN_KEEPTAG          0x0c
-#define AVM_CPMAC_IOCTL_CONFIG_GET_PORT_OUT_VID_MAP     0x0d
-#define AVM_CPMAC_IOCTL_CONFIG_SET_PHY_REGISTER         0x0e
-#define AVM_CPMAC_IOCTL_CONFIG_GET_PHY_REGISTER         0x0f
-#define AVM_CPMAC_IOCTL_CONFIG_GET_BYTES_IN_WAN         0x10
-#define AVM_CPMAC_IOCTL_CONFIG_SET_PPPOA                0x11
-#define AVM_CPMAC_IOCTL_SUPPORT_DATA                    0x12
-#define AVM_CPMAC_IOCTL_CONFIG_ADD_PORT_TO_WAN          0x13
-#define AVM_CPMAC_IOCTL_CONFIG_SET_WAN_DUP              0x16
 
 
 struct avm_cpmac_ioctl_struct {
@@ -204,31 +170,15 @@ struct avm_cpmac_ioctl_struct {
         struct {
             unsigned int reg, value;
         } switch_register;                          /* SET_SWITCH_REGISTER, GET_SWITCH_REGISTER */
-        struct {
-            unsigned int phy, reg, value;
-        } phy_register;                             /* SET_PHY_REGISTER, GET_PHY_REGISTER */
-        adm_phy_power_setup_t phy_power_setup;      /* SET_PHY_POWER, GET_PHY_POWER */
-        unsigned int result;                        /* GET_WAN_KEEPTAG, GET_BYTES_IN_WAN */
-        unsigned short port_out_vid_map[4];         /* GET_PORT_OUT_VID_MAP */
-        unsigned int value;                         /* GET_SWITCH_REGISTER_DUMP, SET_PPPOA */
-        struct {
-            unsigned char port;
-            unsigned short vid;
-        } config_port_vlan;                         /* ADD_PORT_TO_WAN */
     } u;
 };
 
 
 
-#if defined(__KERNEL__)
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+#ifdef __KERNEL__
 void cpmac_register_wan_receive(void (*wan_receive)(struct sk_buff *skb));
 void cpmac_unregister_wan_receive(void);
-#define CPMACWAN_SET_WAN_KEEP_TAGGING_AVAILABLE
-void cpmacwan_set_wan_keep_tagging(struct net_device *dev, int enable);
-
-#endif /*--- #if defined(__KERNEL__) ---*/
+#endif
 
 #endif /*--- #if !defined(AVM_CPMAC_H) ---*/
 

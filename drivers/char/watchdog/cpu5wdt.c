@@ -28,8 +28,6 @@
 #include <linux/init.h>
 #include <linux/ioport.h>
 #include <linux/timer.h>
-#include <linux/completion.h>
-#include <linux/jiffies.h>
 #include <asm/io.h>
 #include <asm/uaccess.h>
 
@@ -58,7 +56,7 @@ static int ticks = 10000;
 /* some device data */
 
 static struct {
-	struct completion stop;
+	struct semaphore stop;
 	volatile int running;
 	struct timer_list timer;
 	volatile int queue;
@@ -86,7 +84,7 @@ static void cpu5wdt_trigger(unsigned long unused)
 	}
 	else {
 		/* ticks doesn't matter anyway */
-		complete(&cpu5wdt_device.stop);
+		up(&cpu5wdt_device.stop);
 	}
 
 }
@@ -183,7 +181,7 @@ static int cpu5wdt_ioctl(struct inode *inode, struct file *file, unsigned int cm
 			}
 			break;
 		default:
-    			return -ENOTTY;
+    			return -ENOIOCTLCMD;
 	}
 	return 0;
 }
@@ -198,7 +196,7 @@ static ssize_t cpu5wdt_write(struct file *file, const char __user *buf, size_t c
 	return count;
 }
 
-static const struct file_operations cpu5wdt_fops = {
+static struct file_operations cpu5wdt_fops = {
 	.owner		= THIS_MODULE,
 	.llseek		= no_llseek,
 	.ioctl		= cpu5wdt_ioctl,
@@ -240,7 +238,7 @@ static int __devinit cpu5wdt_init(void)
 	if ( !val )
 		printk(KERN_INFO PFX "sorry, was my fault\n");
 
-	init_completion(&cpu5wdt_device.stop);
+	init_MUTEX_LOCKED(&cpu5wdt_device.stop);
 	cpu5wdt_device.queue = 0;
 
 	clear_bit(0, &cpu5wdt_device.inuse);
@@ -270,7 +268,7 @@ static void __devexit cpu5wdt_exit(void)
 {
 	if ( cpu5wdt_device.queue ) {
 		cpu5wdt_device.queue = 0;
-		wait_for_completion(&cpu5wdt_device.stop);
+		down(&cpu5wdt_device.stop);
 	}
 
 	misc_deregister(&cpu5wdt_misc);

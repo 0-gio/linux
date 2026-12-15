@@ -24,6 +24,7 @@
 
 /* Bluetooth address family and sockets. */
 
+#include <linux/config.h>
 #include <linux/module.h>
 
 #include <linux/types.h>
@@ -35,6 +36,7 @@
 #include <linux/skbuff.h>
 #include <linux/init.h>
 #include <linux/poll.h>
+#include <linux/proc_fs.h>
 #include <net/sock.h>
 
 #if defined(CONFIG_KMOD)
@@ -48,56 +50,44 @@
 #define BT_DBG(D...)
 #endif
 
-#define VERSION "2.11"
+#define VERSION "2.7"
+
+struct proc_dir_entry *proc_bt;
+EXPORT_SYMBOL(proc_bt);
 
 /* Bluetooth sockets */
 #define BT_MAX_PROTO	8
 static struct net_proto_family *bt_proto[BT_MAX_PROTO];
-static DEFINE_RWLOCK(bt_proto_lock);
 
 int bt_sock_register(int proto, struct net_proto_family *ops)
 {
-	int err = 0;
-
 	if (proto < 0 || proto >= BT_MAX_PROTO)
 		return -EINVAL;
 
-	write_lock(&bt_proto_lock);
-
 	if (bt_proto[proto])
-		err = -EEXIST;
-	else
-		bt_proto[proto] = ops;
+		return -EEXIST;
 
-	write_unlock(&bt_proto_lock);
-
-	return err;
+	bt_proto[proto] = ops;
+	return 0;
 }
 EXPORT_SYMBOL(bt_sock_register);
 
 int bt_sock_unregister(int proto)
 {
-	int err = 0;
-
 	if (proto < 0 || proto >= BT_MAX_PROTO)
 		return -EINVAL;
 
-	write_lock(&bt_proto_lock);
-
 	if (!bt_proto[proto])
-		err = -ENOENT;
-	else
-		bt_proto[proto] = NULL;
+		return -ENOENT;
 
-	write_unlock(&bt_proto_lock);
-
-	return err;
+	bt_proto[proto] = NULL;
+	return 0;
 }
 EXPORT_SYMBOL(bt_sock_unregister);
 
 static int bt_sock_create(struct socket *sock, int proto)
 {
-	int err;
+	int err = 0;
 
 	if (proto < 0 || proto >= BT_MAX_PROTO)
 		return -EINVAL;
@@ -107,18 +97,11 @@ static int bt_sock_create(struct socket *sock, int proto)
 		request_module("bt-proto-%d", proto);
 	}
 #endif
-
 	err = -EPROTONOSUPPORT;
-
-	read_lock(&bt_proto_lock);
-
 	if (bt_proto[proto] && try_module_get(bt_proto[proto]->owner)) {
 		err = bt_proto[proto]->create(sock, proto);
 		module_put(bt_proto[proto]->owner);
 	}
-
-	read_unlock(&bt_proto_lock);
-
 	return err; 
 }
 
@@ -259,9 +242,6 @@ unsigned int bt_sock_poll(struct file * file, struct socket *sock, poll_table *w
 	if (sk->sk_err || !skb_queue_empty(&sk->sk_error_queue))
 		mask |= POLLERR;
 
-	if (sk->sk_shutdown & RCV_SHUTDOWN)
-		mask |= POLLRDHUP;
-
 	if (sk->sk_shutdown == SHUTDOWN_MASK)
 		mask |= POLLHUP;
 
@@ -298,7 +278,7 @@ int bt_sock_wait_state(struct sock *sk, int state, unsigned long timeo)
 		set_current_state(TASK_INTERRUPTIBLE);
 
 		if (!timeo) {
-			err = -EINPROGRESS;
+			err = -EAGAIN;
 			break;
 		}
 
@@ -311,9 +291,10 @@ int bt_sock_wait_state(struct sock *sk, int state, unsigned long timeo)
 		timeo = schedule_timeout(timeo);
 		lock_sock(sk);
 
-		err = sock_error(sk);
-		if (err)
+		if (sk->sk_err) {
+			err = sock_error(sk);
 			break;
+		}
 	}
 	set_current_state(TASK_RUNNING);
 	remove_wait_queue(sk->sk_sleep, &wait);
@@ -327,23 +308,25 @@ static struct net_proto_family bt_sock_family_ops = {
 	.create	= bt_sock_create,
 };
 
+extern int hci_sock_init(void);
+extern int hci_sock_cleanup(void);
+
+extern int bt_sysfs_init(void);
+extern int bt_sysfs_cleanup(void);
+
 static int __init bt_init(void)
 {
-	int err;
-
 	BT_INFO("Core ver %s", VERSION);
 
-	err = bt_sysfs_init();
-	if (err < 0)
-		return err;
+	proc_bt = proc_mkdir("bluetooth", NULL);
+	if (proc_bt)
+		proc_bt->owner = THIS_MODULE;
 
-	err = sock_register(&bt_sock_family_ops);
-	if (err < 0) {
-		bt_sysfs_cleanup();
-		return err;
-	}
+	sock_register(&bt_sock_family_ops);
 
 	BT_INFO("HCI device and connection manager initialized");
+
+	bt_sysfs_init();
 
 	hci_sock_init();
 
@@ -354,9 +337,11 @@ static void __exit bt_exit(void)
 {
 	hci_sock_cleanup();
 
+	bt_sysfs_cleanup();
+
 	sock_unregister(PF_BLUETOOTH);
 
-	bt_sysfs_cleanup();
+	remove_proc_entry("bluetooth", NULL);
 }
 
 subsys_initcall(bt_init);

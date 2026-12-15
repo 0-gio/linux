@@ -12,6 +12,7 @@
  *		2 of the License, or (at your option) any later version.
  */
 
+#include <linux/config.h>
 #include <asm/system.h>
 #include <asm/uaccess.h>
 #include <linux/types.h>
@@ -60,8 +61,8 @@ struct multipath_dest {
 	struct list_head	list;
 
 	const struct fib_nh	*nh_info;
-	__be32			netmask;
-	__be32			network;
+	__u32			netmask;
+	__u32			network;
 	unsigned char		prefixlen;
 
 	struct rcu_head		rcu;
@@ -76,7 +77,7 @@ struct multipath_route {
 	struct list_head	list;
 
 	int			oif;
-	__be32			gw;
+	__u32			gw;
 	struct list_head	dests;
 
 	struct rcu_head		rcu;
@@ -128,8 +129,8 @@ static unsigned char __multipath_lookup_weight(const struct flowi *fl,
 
 	/* find state entry for destination */
 	list_for_each_entry_rcu(d, &target_route->dests, list) {
-		__be32 targetnetwork = fl->fl4_dst &
-			inet_make_mask(d->prefixlen);
+		__u32 targetnetwork = fl->fl4_dst & 
+			(0xFFFFFFFF >> (32 - d->prefixlen));
 
 		if ((targetnetwork & d->netmask) == d->network) {
 			weight = d->nh_info->nh_weight;
@@ -206,19 +207,23 @@ static void wrandom_select_route(const struct flowi *flp,
 			decision = mpc->rt;
 
 		last_power = mpc->power;
-		kfree(last_mpc);
+		if (last_mpc)
+			kfree(last_mpc);
+
 		last_mpc = mpc;
 	}
 
-	/* concurrent __multipath_flush may lead to !last_mpc */
-	kfree(last_mpc);
+	if (last_mpc) {
+		/* concurrent __multipath_flush may lead to !last_mpc */
+		kfree(last_mpc);
+	}
 
 	decision->u.dst.__use++;
 	*rp = decision;
 }
 
-static void wrandom_set_nhinfo(__be32 network,
-			       __be32 netmask,
+static void wrandom_set_nhinfo(__u32 network,
+			       __u32 netmask,
 			       unsigned char prefixlen,
 			       const struct fib_nh *nh)
 {
@@ -227,7 +232,7 @@ static void wrandom_set_nhinfo(__be32 network,
 	struct multipath_dest *d, *target_dest = NULL;
 
 	/* store the weight information for a certain route */
-	spin_lock_bh(&state[state_idx].lock);
+	spin_lock(&state[state_idx].lock);
 
 	/* find state entry for gateway or add one if necessary */
 	list_for_each_entry_rcu(r, &state[state_idx].head, list) {
@@ -275,7 +280,7 @@ static void wrandom_set_nhinfo(__be32 network,
 	 * we are finished
 	 */
 
-	spin_unlock_bh(&state[state_idx].lock);
+	spin_unlock(&state[state_idx].lock);
 }
 
 static void __multipath_free(struct rcu_head *head)
@@ -301,7 +306,7 @@ static void wrandom_flush(void)
 	for (i = 0; i < MULTIPATH_STATE_SIZE; ++i) {
 		struct multipath_route *r;
 
-		spin_lock_bh(&state[i].lock);
+		spin_lock(&state[i].lock);
 		list_for_each_entry_rcu(r, &state[i].head, list) {
 			struct multipath_dest *d;
 			list_for_each_entry_rcu(d, &r->dests, list) {
@@ -314,7 +319,7 @@ static void wrandom_flush(void)
 				 __multipath_free);
 		}
 
-		spin_unlock_bh(&state[i].lock);
+		spin_unlock(&state[i].lock);
 	}
 }
 

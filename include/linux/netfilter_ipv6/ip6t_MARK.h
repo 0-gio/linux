@@ -1,9 +1,8 @@
 #ifndef _IP6T_MARK_H_target
 #define _IP6T_MARK_H_target
 
-/* Backwards compatibility for old userspace */
-#include <linux/netfilter/xt_MARK.h>
+struct ip6t_mark_target_info {
+	unsigned long mark;
+};
 
-#define ip6t_mark_target_info xt_mark_target_info
-
-#endif /*_IP6T_MARK_H_target*/
+#endif /*_IPT_MARK_H_target*/

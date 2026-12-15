@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *
+ *   
  *   Copyright (C) 2004 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -14,7 +14,7 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -23,6 +23,7 @@
 #include <linux/sched.h>
 #include <linux/module.h>
 #include <asm/uaccess.h>
+#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
@@ -42,7 +43,7 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-/*--- #define TFFS_DEBUG ---*/
+#define TFFS_DEBUG
 #include "tffs_local.h"
 
 /*------------------------------------------------------------------------------------------*\
@@ -58,16 +59,6 @@ MODULE_VERSION(TFFS_VERSION);
 #ifdef CONFIG_PROC_FS
 static struct proc_dir_entry *tffs_proc;
 #endif /*--- #ifdef CONFIG_PROC_FS ---*/
-
-#ifdef TFFS_BLOCK_MTD
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-struct _tffs_bdev tffs_bdev = {
-    use_bdev: 0,
-    filep:    NULL,
-    size:     -1,
-};
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -94,7 +85,7 @@ static DECLARE_COMPLETION(tffs_evt_dead);
 enum _tffs_thread_state tffs_thread_state;
 unsigned int tffs_request_count = 0;
 
-/*-----------------------------------------------------------------------------------------------*\
+/*-----------------------------------------------------------------------------------------------*\ 
 \*-----------------------------------------------------------------------------------------------*/
 int tffs_lock(void) {
     if(down_interruptible(&tffs_sema)) {
@@ -103,13 +94,13 @@ int tffs_lock(void) {
     return 0;
 }
 
-/*-----------------------------------------------------------------------------------------------*\
+/*-----------------------------------------------------------------------------------------------*\ 
 \*-----------------------------------------------------------------------------------------------*/
 void tffs_unlock(void) {
     up(&tffs_sema);
 }
 
-/*-----------------------------------------------------------------------------------------------*\
+/*-----------------------------------------------------------------------------------------------*\ 
 \*-----------------------------------------------------------------------------------------------*/
 static int tffs_thread(void *reply_data) {
     unsigned int event;
@@ -170,10 +161,8 @@ void tffs_send_event(unsigned int event) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void __init tffs_init_cleanup(void) {
-#if defined(CONFIG_PROC_FS)
     if(tffs_proc)
          remove_proc_entry( "tffs", 0);
-#endif /*--- #if defined(CONFIG_PROC_FS) ---*/
     if(tffs.cdev_ticfg) {
         kobject_put(&tffs.cdev_ticfg->kobj);
         cdev_del(tffs.cdev_ticfg);
@@ -212,7 +201,7 @@ int __init tffs_init(void) {
 	tffs.cdev->owner = tffs_fops.owner;
 	tffs.cdev->ops = &tffs_fops;
 	kobject_set_name(&(tffs.cdev->kobj), "tffs0");
-
+		
 	if(cdev_add(tffs.cdev, tffs.device, 256)) {
         DBG((KERN_ERR "[tffs] cdev_add failed!\n"));
         tffs_cleanup();
@@ -220,23 +209,12 @@ int __init tffs_init(void) {
         return -ERESTARTSYS;
     }
 
-#ifdef TFFS_BLOCK_MTD
-    if(tffs_bdev.use_bdev) {
-printk(KERN_ERR "[%s] 1\n", __FUNCTION__);
-        if(TFFS_Init(0, 1)) {
-            tffs_cleanup();
-            tffs_init_cleanup();
-            DBG((KERN_ERR "[tffs] TFFS_Init_bdev failed!\n"));
-            return -ERESTARTSYS;
-        }
-    } else 
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
-        if(TFFS_Init(tffs_mtd[0], tffs_mtd[1])) {
-            tffs_cleanup();
-            tffs_init_cleanup();
-            DBG((KERN_ERR "[tffs] TFFS_Init failed!\n"));
-            return -ERESTARTSYS;
-        }
+    if(TFFS_Init(tffs_mtd[0], tffs_mtd[1])) {
+        tffs_cleanup();
+        tffs_init_cleanup();
+        DBG((KERN_ERR "[tffs] TFFS_Init failed!\n"));
+        return -ERESTARTSYS;
+    }
 
     sema_init(&tffs_sema, 1);
     sema_init(&tffs_event_sema, 0);
@@ -253,7 +231,7 @@ printk(KERN_ERR "[%s] 1\n", __FUNCTION__);
 	tffs.cdev_ticfg->owner = tffs_fops.owner;
 	tffs.cdev_ticfg->ops = &tffs_fops;
 	kobject_set_name(&(tffs.cdev_ticfg->kobj), "ticfg");
-
+		
 	if(cdev_add(tffs.cdev_ticfg, tffs.device, 256)) {
         DBG((KERN_ERR "[tffs] cdev_add failed!\n"));
         tffs_cleanup();
@@ -321,32 +299,4 @@ static void tffs_cleanup(void) {
 
 module_exit(tffs_cleanup);
 
-#ifdef TFFS_BLOCK_MTD
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static int __init tffs_setup_partition(char *p) {
-    // Erwarteter String: "/dev/sda1,0x10000"
-    //
-    printk("[%s] str=\"%s\"\n", __FUNCTION__, p);
-    if(p) {
-        char *pp = strchr(p, ',');
-        if(pp) {
-            pp++;
-            tffs_bdev.size = (unsigned int)simple_strtoul(pp, NULL, 16);
-            memcpy(tffs_bdev.path, p, pp-p);
-            tffs_bdev.path[pp-p] = '\0';
-        }
-    }
 
-    //---------
-    // Pruefungen
-    if(!tffs_bdev.size) {
-        DBG((KERN_ERR "[%s] failed to open blockdevice! Invalid size of: %u | Setup string: %s\n", __FUNCTION__, (unsigned int)tffs_bdev.size, p));
-        return -1;
-    }
-
-    tffs_bdev.use_bdev = 1;
-    return 0;
-}
-__setup("tffs_partition=", tffs_setup_partition);
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/

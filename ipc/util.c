@@ -7,16 +7,12 @@
  *            Occurs in several places in the IPC code.
  *            Chris Evans, <chris@ferret.lmh.ox.ac.uk>
  * Nov 1999 - ipc helper functions, unified SMP locking
- *	      Manfred Spraul <manfred@colorfullife.com>
+ *	      Manfred Spraul <manfreds@colorfullife.com>
  * Oct 2002 - One lock per IPC id. RCU ipc_free for lock-free grow_ary().
  *            Mingming Cao <cmm@us.ibm.com>
- * Mar 2006 - support for audit of ipc object properties
- *            Dustin Kirkland <dustin.kirkland@us.ibm.com>
- * Jun 2006 - namespaces ssupport
- *            OpenVZ, SWsoft Inc.
- *            Pavel Emelianov <xemul@openvz.org>
  */
 
+#include <linux/config.h>
 #include <linux/mm.h>
 #include <linux/shm.h>
 #include <linux/init.h>
@@ -24,127 +20,14 @@
 #include <linux/smp_lock.h>
 #include <linux/vmalloc.h>
 #include <linux/slab.h>
-#include <linux/capability.h>
 #include <linux/highuid.h>
 #include <linux/security.h>
 #include <linux/rcupdate.h>
 #include <linux/workqueue.h>
-#include <linux/seq_file.h>
-#include <linux/proc_fs.h>
-#include <linux/audit.h>
-#include <linux/nsproxy.h>
 
 #include <asm/unistd.h>
 
 #include "util.h"
-
-struct ipc_proc_iface {
-	const char *path;
-	const char *header;
-	int ids;
-	int (*show)(struct seq_file *, void *);
-};
-
-struct ipc_namespace init_ipc_ns = {
-	.kref = {
-		.refcount	= ATOMIC_INIT(2),
-	},
-};
-
-#ifdef CONFIG_IPC_NS
-static struct ipc_namespace *clone_ipc_ns(struct ipc_namespace *old_ns)
-{
-	int err;
-	struct ipc_namespace *ns;
-
-	err = -ENOMEM;
-	ns = kmalloc(sizeof(struct ipc_namespace), GFP_KERNEL);
-	if (ns == NULL)
-		goto err_mem;
-
-	err = sem_init_ns(ns);
-	if (err)
-		goto err_sem;
-	err = msg_init_ns(ns);
-	if (err)
-		goto err_msg;
-	err = shm_init_ns(ns);
-	if (err)
-		goto err_shm;
-
-	kref_init(&ns->kref);
-	return ns;
-
-err_shm:
-	msg_exit_ns(ns);
-err_msg:
-	sem_exit_ns(ns);
-err_sem:
-	kfree(ns);
-err_mem:
-	return ERR_PTR(err);
-}
-
-int unshare_ipcs(unsigned long unshare_flags, struct ipc_namespace **new_ipc)
-{
-	struct ipc_namespace *new;
-
-	if (unshare_flags & CLONE_NEWIPC) {
-		if (!capable(CAP_SYS_ADMIN))
-			return -EPERM;
-
-		new = clone_ipc_ns(current->nsproxy->ipc_ns);
-		if (IS_ERR(new))
-			return PTR_ERR(new);
-
-		*new_ipc = new;
-	}
-
-	return 0;
-}
-
-int copy_ipcs(unsigned long flags, struct task_struct *tsk)
-{
-	struct ipc_namespace *old_ns = tsk->nsproxy->ipc_ns;
-	struct ipc_namespace *new_ns;
-	int err = 0;
-
-	if (!old_ns)
-		return 0;
-
-	get_ipc_ns(old_ns);
-
-	if (!(flags & CLONE_NEWIPC))
-		return 0;
-
-	if (!capable(CAP_SYS_ADMIN)) {
-		err = -EPERM;
-		goto out;
-	}
-
-	new_ns = clone_ipc_ns(old_ns);
-	if (!new_ns) {
-		err = -ENOMEM;
-		goto out;
-	}
-
-	tsk->nsproxy->ipc_ns = new_ns;
-out:
-	put_ipc_ns(old_ns);
-	return err;
-}
-
-void free_ipc_ns(struct kref *kref)
-{
-	struct ipc_namespace *ns;
-
-	ns = container_of(kref, struct ipc_namespace, kref);
-	sem_exit_ns(ns);
-	msg_exit_ns(ns);
-	shm_exit_ns(ns);
-	kfree(ns);
-}
-#endif
 
 /**
  *	ipc_init	-	initialise IPC subsystem
@@ -172,11 +55,10 @@ __initcall(ipc_init);
  *	array itself. 
  */
  
-void __ipc_init ipc_init_ids(struct ipc_ids* ids, int size)
+void __init ipc_init_ids(struct ipc_ids* ids, int size)
 {
 	int i;
-
-	mutex_init(&ids->mutex);
+	sema_init(&ids->sem,1);
 
 	if(size > IPCMNI)
 		size = IPCMNI;
@@ -204,48 +86,12 @@ void __ipc_init ipc_init_ids(struct ipc_ids* ids, int size)
 		ids->entries->p[i] = NULL;
 }
 
-#ifdef CONFIG_PROC_FS
-static struct file_operations sysvipc_proc_fops;
-/**
- *	ipc_init_proc_interface	-  Create a proc interface for sysipc types
- *				   using a seq_file interface.
- *	@path: Path in procfs
- *	@header: Banner to be printed at the beginning of the file.
- *	@ids: ipc id table to iterate.
- *	@show: show routine.
- */
-void __init ipc_init_proc_interface(const char *path, const char *header,
-		int ids, int (*show)(struct seq_file *, void *))
-{
-	struct proc_dir_entry *pde;
-	struct ipc_proc_iface *iface;
-
-	iface = kmalloc(sizeof(*iface), GFP_KERNEL);
-	if (!iface)
-		return;
-	iface->path	= path;
-	iface->header	= header;
-	iface->ids	= ids;
-	iface->show	= show;
-
-	pde = create_proc_entry(path,
-				S_IRUGO,        /* world readable */
-				NULL            /* parent dir */);
-	if (pde) {
-		pde->data = iface;
-		pde->proc_fops = &sysvipc_proc_fops;
-	} else {
-		kfree(iface);
-	}
-}
-#endif
-
 /**
  *	ipc_findkey	-	find a key in an ipc identifier set	
  *	@ids: Identifier set
  *	@key: The key to find
  *	
- *	Requires ipc_ids.mutex locked.
+ *	Requires ipc_ids.sem locked.
  *	Returns the identifier if found or -1 if not.
  */
  
@@ -257,7 +103,7 @@ int ipc_findkey(struct ipc_ids* ids, key_t key)
 
 	/*
 	 * rcu_dereference() is not needed here
-	 * since ipc_ids.mutex is held
+	 * since ipc_ids.sem is held
 	 */
 	for (id = 0; id <= max_id; id++) {
 		p = ids->entries->p[id];
@@ -270,7 +116,7 @@ int ipc_findkey(struct ipc_ids* ids, key_t key)
 }
 
 /*
- * Requires ipc_ids.mutex locked
+ * Requires ipc_ids.sem locked
  */
 static int grow_ary(struct ipc_ids* ids, int newsize)
 {
@@ -289,7 +135,8 @@ static int grow_ary(struct ipc_ids* ids, int newsize)
 	if(new == NULL)
 		return size;
 	new->size = newsize;
-	memcpy(new->p, ids->entries->p, sizeof(struct kern_ipc_perm *)*size);
+	memcpy(new->p, ids->entries->p, sizeof(struct kern_ipc_perm *)*size +
+					sizeof(struct ipc_id_ary));
 	for(i=size;i<newsize;i++) {
 		new->p[i] = NULL;
 	}
@@ -316,7 +163,7 @@ static int grow_ary(struct ipc_ids* ids, int newsize)
  *	is returned. The list is returned in a locked state on success.
  *	On failure the list is not locked and -1 is returned.
  *
- *	Called with ipc_ids.mutex held.
+ *	Called with ipc_ids.sem held.
  */
  
 int ipc_addid(struct ipc_ids* ids, struct kern_ipc_perm* new, int size)
@@ -327,7 +174,7 @@ int ipc_addid(struct ipc_ids* ids, struct kern_ipc_perm* new, int size)
 
 	/*
 	 * rcu_dereference()() is not needed here since
-	 * ipc_ids.mutex is held
+	 * ipc_ids.sem is held
 	 */
 	for (id = 0; id < size; id++) {
 		if(ids->entries->p[id] == NULL)
@@ -363,7 +210,7 @@ found:
  *	fed an invalid identifier. The entry is removed and internal
  *	variables recomputed. The object associated with the identifier
  *	is returned.
- *	ipc_ids.mutex and the spinlock for this ID is hold before this function
+ *	ipc_ids.sem and the spinlock for this ID is hold before this function
  *	is called, and remain locked on the exit.
  */
  
@@ -371,15 +218,17 @@ struct kern_ipc_perm* ipc_rmid(struct ipc_ids* ids, int id)
 {
 	struct kern_ipc_perm* p;
 	int lid = id % SEQ_MULTIPLIER;
-	BUG_ON(lid >= ids->entries->size);
+	if(lid >= ids->entries->size)
+		BUG();
 
 	/* 
 	 * do not need a rcu_dereference()() here to force ordering
-	 * on Alpha, since the ipc_ids.mutex is held.
+	 * on Alpha, since the ipc_ids.sem is held.
 	 */	
 	p = ids->entries->p[lid];
 	ids->entries->p[lid] = NULL;
-	BUG_ON(p==NULL);
+	if(p==NULL)
+		BUG();
 	ids->in_use--;
 
 	if (lid == ids->max_id) {
@@ -515,8 +364,7 @@ void ipc_rcu_getref(void *ptr)
 }
 
 /**
- * ipc_schedule_free - free ipc + rcu space
- * @head: RCU callback structure for queued work
+ *	ipc_schedule_free	- free ipc + rcu space
  * 
  * Since RCU callback function is called in bh,
  * we need to defer the vfree to schedule_work
@@ -533,10 +381,10 @@ static void ipc_schedule_free(struct rcu_head *head)
 }
 
 /**
- * ipc_immediate_free - free ipc + rcu space
- * @head: RCU callback structure that contains pointer to be freed
+ *	ipc_immediate_free	- free ipc + rcu space
  *
- * Free from the RCU callback context
+ *	Free from the RCU callback context
+ *
  */
 static void ipc_immediate_free(struct rcu_head *head)
 {
@@ -570,10 +418,8 @@ void ipc_rcu_putref(void *ptr)
  
 int ipcperms (struct kern_ipc_perm *ipcp, short flag)
 {	/* flag will most probably be 0 or S_...UGO from <linux/stat.h> */
-	int requested_mode, granted_mode, err;
+	int requested_mode, granted_mode;
 
-	if (unlikely((err = audit_ipc_obj(ipcp))))
-		return err;
 	requested_mode = (flag >> 6) | (flag >> 3) | flag;
 	granted_mode = ipcp->mode;
 	if (current->euid == ipcp->cuid || current->euid == ipcp->uid)
@@ -636,13 +482,13 @@ void ipc64_perm_to_ipc_perm (struct ipc64_perm *in, struct ipc_perm *out)
 
 /*
  * So far only shm_get_stat() calls ipc_get() via shm_get(), so ipc_get()
- * is called with shm_ids.mutex locked.  Since grow_ary() is also called with
- * shm_ids.mutex down(for Shared Memory), there is no need to add read
+ * is called with shm_ids.sem locked.  Since grow_ary() is also called with
+ * shm_ids.sem down(for Shared Memory), there is no need to add read 
  * barriers here to gurantee the writes in grow_ary() are seen in order 
  * here (for Alpha).
  *
- * However ipc_get() itself does not necessary require ipc_ids.mutex down. So
- * if in the future ipc_get() is used by other places without ipc_ids.mutex
+ * However ipc_get() itself does not necessary require ipc_ids.sem down. So
+ * if in the future ipc_get() is used by other places without ipc_ids.sem
  * down, then ipc_get() needs read memery barriers as ipc_lock() does.
  */
 struct kern_ipc_perm* ipc_get(struct ipc_ids* ids, int id)
@@ -732,121 +578,3 @@ int ipc_parse_version (int *cmd)
 }
 
 #endif /* __ARCH_WANT_IPC_PARSE_VERSION */
-
-#ifdef CONFIG_PROC_FS
-static void *sysvipc_proc_next(struct seq_file *s, void *it, loff_t *pos)
-{
-	struct ipc_proc_iface *iface = s->private;
-	struct kern_ipc_perm *ipc = it;
-	loff_t p;
-	struct ipc_ids *ids;
-
-	ids = current->nsproxy->ipc_ns->ids[iface->ids];
-
-	/* If we had an ipc id locked before, unlock it */
-	if (ipc && ipc != SEQ_START_TOKEN)
-		ipc_unlock(ipc);
-
-	/*
-	 * p = *pos - 1 (because id 0 starts at position 1)
-	 *          + 1 (because we increment the position by one)
-	 */
-	for (p = *pos; p <= ids->max_id; p++) {
-		if ((ipc = ipc_lock(ids, p)) != NULL) {
-			*pos = p + 1;
-			return ipc;
-		}
-	}
-
-	/* Out of range - return NULL to terminate iteration */
-	return NULL;
-}
-
-/*
- * File positions: pos 0 -> header, pos n -> ipc id + 1.
- * SeqFile iterator: iterator value locked shp or SEQ_TOKEN_START.
- */
-static void *sysvipc_proc_start(struct seq_file *s, loff_t *pos)
-{
-	struct ipc_proc_iface *iface = s->private;
-	struct kern_ipc_perm *ipc;
-	loff_t p;
-	struct ipc_ids *ids;
-
-	ids = current->nsproxy->ipc_ns->ids[iface->ids];
-
-	/*
-	 * Take the lock - this will be released by the corresponding
-	 * call to stop().
-	 */
-	mutex_lock(&ids->mutex);
-
-	/* pos < 0 is invalid */
-	if (*pos < 0)
-		return NULL;
-
-	/* pos == 0 means header */
-	if (*pos == 0)
-		return SEQ_START_TOKEN;
-
-	/* Find the (pos-1)th ipc */
-	for (p = *pos - 1; p <= ids->max_id; p++) {
-		if ((ipc = ipc_lock(ids, p)) != NULL) {
-			*pos = p + 1;
-			return ipc;
-		}
-	}
-	return NULL;
-}
-
-static void sysvipc_proc_stop(struct seq_file *s, void *it)
-{
-	struct kern_ipc_perm *ipc = it;
-	struct ipc_proc_iface *iface = s->private;
-	struct ipc_ids *ids;
-
-	/* If we had a locked segment, release it */
-	if (ipc && ipc != SEQ_START_TOKEN)
-		ipc_unlock(ipc);
-
-	ids = current->nsproxy->ipc_ns->ids[iface->ids];
-	/* Release the lock we took in start() */
-	mutex_unlock(&ids->mutex);
-}
-
-static int sysvipc_proc_show(struct seq_file *s, void *it)
-{
-	struct ipc_proc_iface *iface = s->private;
-
-	if (it == SEQ_START_TOKEN)
-		return seq_puts(s, iface->header);
-
-	return iface->show(s, it);
-}
-
-static struct seq_operations sysvipc_proc_seqops = {
-	.start = sysvipc_proc_start,
-	.stop  = sysvipc_proc_stop,
-	.next  = sysvipc_proc_next,
-	.show  = sysvipc_proc_show,
-};
-
-static int sysvipc_proc_open(struct inode *inode, struct file *file) {
-	int ret;
-	struct seq_file *seq;
-
-	ret = seq_open(file, &sysvipc_proc_seqops);
-	if (!ret) {
-		seq = file->private_data;
-		seq->private = PDE(inode)->data;
-	}
-	return ret;
-}
-
-static struct file_operations sysvipc_proc_fops = {
-	.open    = sysvipc_proc_open,
-	.read    = seq_read,
-	.llseek  = seq_lseek,
-	.release = seq_release,
-};
-#endif /* CONFIG_PROC_FS */

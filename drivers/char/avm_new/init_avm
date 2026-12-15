@@ -1,4 +1,4 @@
-#!/bin/bash
+#! /bin/sh
 # /*------------------------------------------------------------------------------------------*\
 # *   
 # *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
@@ -42,13 +42,8 @@ done
 for i in `find . -name Makefile.$KERNEL_CLASS` ; do
     dest=${i%.$KERNEL_CLASS}
     source="`pwd`/$i"
-    rm -f $dest 
-    echo -e "#############################################" >$dest
-    echo -e "# Makefile: automaticly genereated by $0" >>$dest
-    echo -e "#           `date`" >>$dest
-    echo -e "#############################################" >>$dest
-    echo -e "" >>$dest
-    cat  $source >> $dest
+    rm -f $dest
+    cp -fv $source $dest
     echo "EXTRA_CFLAGS	+= -DAVM_NEW_HWREV_LIST=\"\\\"$AVM_NEW_HWREV_LIST \\\"\"" >>$dest
 done
 
@@ -56,7 +51,6 @@ ln -fs `pwd`/linux_avm_event.h ../../../include/linux/avm_event.h
 ln -fs `pwd`/linux_avm_led.h ../../../include/linux/avm_led.h 
 ln -fs `pwd`/linux_ar7wdt.h  ../../../include/linux/ar7wdt.h 
 ln -fs `pwd`/linux_avm_profile.h  ../../../include/linux/avm_profile.h 
-ln -fs `pwd`/linux_avm_debug.h  ../../../include/linux/avm_debug.h 
 
 if [ -n "$FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD" ] ; then
     if [ ! -d $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux ] ; then
@@ -66,7 +60,6 @@ if [ -n "$FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD" ] ; then
     cp -vf `pwd`/linux_avm_led.h $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/avm_led.h 
     cp -vf `pwd`/linux_ar7wdt.h  $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/ar7wdt.h  
     cp -vf `pwd`/linux_avm_profile.h  $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/avm_profile.h  
-    cp -vf `pwd`/linux_avm_debug.h  $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/avm_debug.h  
 fi
 
 exit 0 

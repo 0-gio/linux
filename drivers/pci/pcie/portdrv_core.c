@@ -11,8 +11,6 @@
 #include <linux/kernel.h>
 #include <linux/errno.h>
 #include <linux/pm.h>
-#include <linux/string.h>
-#include <linux/slab.h>
 #include <linux/pcieport_if.h>
 
 #include "portdrv.h"
@@ -63,7 +61,7 @@ static int pcie_port_remove_service(struct device *dev)
 
 static void pcie_port_shutdown_service(struct device *dev) {}
 
-static int pcie_port_suspend_service(struct device *dev, pm_message_t state)
+static int pcie_port_suspend_service(struct device *dev, pm_message_t state, u32 level)
 {
 	struct pcie_device *pciedev;
 	struct pcie_port_service_driver *driver;
@@ -78,7 +76,7 @@ static int pcie_port_suspend_service(struct device *dev, pm_message_t state)
 	return 0;
 }
 
-static int pcie_port_resume_service(struct device *dev)
+static int pcie_port_resume_service(struct device *dev, u32 level)
 {
 	struct pcie_device *pciedev;
 	struct pcie_port_service_driver *driver;
@@ -238,8 +236,8 @@ static void pcie_device_init(struct pci_dev *parent, struct pcie_device *dev,
 	device->driver = NULL;
 	device->driver_data = NULL;
 	device->release = release_pcie_device;	/* callback to free pcie dev */
-	snprintf(device->bus_id, sizeof(device->bus_id), "%s:pcie%02x",
-		 pci_name(parent), get_descriptor_id(port_type, service_type));
+	sprintf(&device->bus_id[0], "pcie%02x",
+		get_descriptor_id(port_type, service_type));
 	device->parent = &parent->dev;
 }
 
@@ -248,10 +246,11 @@ static struct pcie_device* alloc_pcie_device(struct pci_dev *parent,
 {
 	struct pcie_device *device;
 
-	device = kzalloc(sizeof(struct pcie_device), GFP_KERNEL);
+	device = kmalloc(sizeof(struct pcie_device), GFP_KERNEL);
 	if (!device)
 		return NULL;
 
+	memset(device, 0, sizeof(struct pcie_device));
 	pcie_device_init(parent, device, port_type, service_type, irq,irq_mode);
 	printk(KERN_DEBUG "Allocate Port Service[%s]\n", device->device.bus_id);
 	return device;
@@ -339,7 +338,8 @@ static int suspend_iter(struct device *dev, void *data)
 
 int pcie_port_device_suspend(struct pci_dev *dev, pm_message_t state)
 {
-	return device_for_each_child(&dev->dev, &state, suspend_iter);
+	device_for_each_child(&dev->dev, &state, suspend_iter);
+	return 0;
 }
 
 static int resume_iter(struct device *dev, void *data)
@@ -357,7 +357,8 @@ static int resume_iter(struct device *dev, void *data)
 
 int pcie_port_device_resume(struct pci_dev *dev)
 {
-	return device_for_each_child(&dev->dev, NULL, resume_iter);
+	device_for_each_child(&dev->dev, NULL, resume_iter);
+	return 0;
 }
 #endif
 
@@ -400,9 +401,9 @@ void pcie_port_device_remove(struct pci_dev *dev)
 		pci_disable_msi(dev);
 }
 
-int pcie_port_bus_register(void)
+void pcie_port_bus_register(void)
 {
-	return bus_register(&pcie_port_bus_type);
+	bus_register(&pcie_port_bus_type);
 }
 
 void pcie_port_bus_unregister(void)

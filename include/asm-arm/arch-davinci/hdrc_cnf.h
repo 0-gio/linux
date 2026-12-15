@@ -2,7 +2,7 @@
  * USB High-Speed Multi-Point Dual-Role Controller Configuration
  *
  * Copyright Mentor Graphics Corporation and Licensors 2004
- * Copyright (C) 2005 by Texas Instruments
+ * Copyright (C) 2006 by Texas Instruments
  *
  * This file contains configuration constants for the (m)hdrc
  * silicon as integrated into DaVinci CPUs.

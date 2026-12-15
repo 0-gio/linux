@@ -49,9 +49,6 @@
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _avm_power {
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-    struct class *osclass;
-#endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
     dev_t         device;
     struct cdev  *cdev;
     void         *event_handle;
@@ -126,12 +123,7 @@ struct _power_managment_cum_info {
     unsigned long rate_eth;
     unsigned long rate_ab;
     unsigned long rate_dect;
-    unsigned long rate_battcharge;
-    unsigned long rate_usbhost;
     long messure_count; /*--- Anzahl der Messungen ---*/
-    signed long rate_temp;
-    signed char min_temp;
-    signed char max_temp;
 };
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
 
@@ -144,16 +136,12 @@ struct _power_managment_ressource_info {
     struct completion on_exit;
     wait_queue_head_t wait_queue;
     void *event_handle;
-    void  *temperature_eventhandle;
-    void  *cpu_idle_eventhandle;
     unsigned int Changes;
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
     struct _avm_event_pm_info_stat stat;
     unsigned long LastMessureTimeStamp;     /*--- letzte Messzeit in Sekunden ---*/
     unsigned long ActTimeEntry;
     struct _power_managment_cum_info cum[PM_TIME_ENTRIES];
-#define AVMPOWER_MAX_ETHERNETPORTS   8 
-    unsigned char eth_status[AVMPOWER_MAX_ETHERNETPORTS];
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
 };
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/

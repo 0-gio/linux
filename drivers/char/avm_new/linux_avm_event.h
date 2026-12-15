@@ -34,18 +34,14 @@
 #include <linux/version.h>
 #endif /*--- #if defined(__KERNEL__) ---*/
 
+#include <linux/adm_reg.h>
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #define MAX_EVENT_CLIENT_NAME_LEN   32
 #define MAX_EVENT_SOURCE_NAME_LEN   32
 #define MAX_AVM_EVENT_SOURCES       32
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-/* This define identifies that the power manager can deliver cpu idle and temperature information
- * See the structures _avm_event_cpu_idle and _avm_event_temperature below.
- */ 
-#define AVM_EVENT_HAVE_CPU_TEMPERATURE      1
 /*------------------------------------------------------------------------------------------*\
  * Aufteilung der Event typen (vorlaeufig in 8er Gruppen):
  *
@@ -69,10 +65,8 @@ enum _avm_event_id {
     avm_event_id_autoprov                = 7,  
     avm_event_id_usb_status              = 8,
 
-    avm_event_id_dsl_set                 = 14, /*--- structs for avm_event_id_dsl_set in dsl_avm_event.h ---*/
-    avm_event_id_dsl_get                 = 15, /*--- structs for avm_event_id_dsl_get in dsl_avm_event.h ---*/
-    avm_event_id_dsl_status              = 16, /*--- structs for avm_event_id_dsl_status in dsl_avm_event.h ---*/
-    avm_event_id_dsl_connect_status      = 17, /*--- structs for avm_event_id_dsl_connect_status in dsl_avm_event.h ---*/
+    avm_event_id_dsl_status              = 16,
+    avm_event_id_dsl_connect_status      = 17,
 
     avm_event_id_push_button             = 19,
     avm_event_id_telefon_wlan_command    = 20,
@@ -84,12 +78,7 @@ enum _avm_event_id {
     avm_event_id_led_status              = 25,
     avm_event_id_led_info                = 26,
 
-    avm_event_id_telefonprofile          = 27,
-    avm_event_id_temperature             = 28,
-    avm_event_id_cpu_idle                = 29,
-    avm_event_id_powermanagment_status   = 30,
-
-    /*--- avm_event_id_ethernet_status         = 32, ---*/
+    avm_event_id_ethernet_status         = 32,
     avm_event_id_ethernet_connect_status = 33,
 
     avm_event_id_pm_ressourceinfo_status = 40,
@@ -174,9 +163,6 @@ struct _avm_event {
 #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
     dev_t               device;
     struct cdev        *cdev;
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-    struct class *osclass;
-#endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
 #else /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/ 
 	devfs_handle_t      devfs_handle;
     unsigned int        major;
@@ -321,38 +307,22 @@ extern unsigned long long avm_event_source_mask;
 \*------------------------------------------------------------------------------------------*/
 #if defined(__KERNEL__)
 void avm_event_push_button_deinit(void);
-int avm_event_push_button_init(void);
+void avm_event_push_button_init(void);
 #endif /*--- #if defined(__KERNEL__) ---*/
 
 
 enum _avm_event_push_button_key {
     avm_event_push_button_gpio_low  = 0,
     avm_event_push_button_gpio_high = 1,
-    avm_event_push_button_key_1     = 2,  /*--- Taster1: kurz gedrückt 0,25 - 2 Sekunden ---*/
-    avm_event_push_button_key_2     = 3,  /*--- Taster1: mittel lang gedrückt 2 - 8 Sekunden ---*/
-    avm_event_push_button_key_3     = 4,  /*--- Taster1: lang gedrückt mehr als 8 Sekunden ---*/
-    avm_event_push_button_key_4     = 5,  /*--- Taster2: kurz gedrückt 0,25 - 2 Sekunden ---*/
-    avm_event_push_button_key_5     = 6,  /*--- Taster2: mittel lang gedrückt 2 - 8 Sekunden ---*/
-    avm_event_push_button_key_6     = 7,  /*--- Taster2: lang gedrückt mehr als 8 Sekunden ---*/
+    avm_event_push_button_key_1     = 2,  /*--- Taster1: kurz gedrücket 0,25 - 2 Sekunden ---*/
+    avm_event_push_button_key_2     = 3,  /*--- Taster1: mittel lang gedrücket 2 - 8 Sekunden ---*/
+    avm_event_push_button_key_3     = 4,  /*--- Taster1: lang gedrücket mehr als 8 Sekunden ---*/
+    avm_event_push_button_key_4     = 5,  /*--- Taster2: kurz gedrücket 0,25 - 2 Sekunden ---*/
+    avm_event_push_button_key_5     = 6,  /*--- Taster2: mittel lang gedrücket 2 - 8 Sekunden ---*/
+    avm_event_push_button_key_6     = 7,  /*--- Taster2: lang gedrücket mehr als 8 Sekunden ---*/
     avm_event_push_button_key_7     = 8,  /*--- Schalter: aus ---*/
     avm_event_push_button_key_8     = 9,  /*--- Schalter: an ---*/
     avm_event_push_button_key_9     = 10, /*--- Schalter: Dummy ---*/
-    avm_event_push_button_key_10    = 11, /*--- Taster4: kurz gedrückt 0,25 - 2 Sekunden ---*/
-    avm_event_push_button_key_11    = 12, /*--- Taster4: mittel lang gedrückt 2 - 8 Sekunden ---*/
-    avm_event_push_button_key_12    = 13, /*--- Taster4: lang gedrückt mehr als 8 Sekunden ---*/
-
-    avm_event_push_button_key_13    = 14, /*--- TOUCH1: gedrückt ---*/
-    avm_event_push_button_key_14    = 15, /*--- TOUCH1: reserved ---*/
-    avm_event_push_button_key_15    = 16, /*--- TOUCH2: gedrückt ---*/
-    avm_event_push_button_key_16    = 17, /*--- TOUCH2: reserved ---*/
-    avm_event_push_button_key_17    = 18, /*--- TOUCH3: gedrückt ---*/
-    avm_event_push_button_key_18    = 19, /*--- TOUCH3: reserved ---*/
-    avm_event_push_button_key_19    = 20, /*--- TOUCH4: gedrückt ---*/
-    avm_event_push_button_key_20    = 21, /*--- TOUCH4: reserved ---*/
-
-    avm_event_push_button_key_21    = 22, /*--- Taster5: kurz gedrückt 0,25 - 2 Sekunden ---*/
-    avm_event_push_button_key_22    = 23, /*--- Taster5: mittel lang gedrückt 2 - 8 Sekunden ---*/
-    avm_event_push_button_key_23    = 24, /*--- Taster5: lang gedrückt mehr als 8 Sekunden ---*/
 };
 
 struct _avm_event_push_button {
@@ -371,13 +341,21 @@ struct cpmac_port {
 struct cpmac_event_struct {
     struct _avm_event_header event_header; /* Header for the event structure */
     unsigned int ports;         /* Number of ports */
-    struct cpmac_port port[7];  /* Data for the given port */
+    struct cpmac_port port[5];  /* Data for the given port */
 };
 
-/* Derzeit keine Detailinfos notwendig */
-/*--- struct cpmac_event_struct_verbose { ---*/
-    /*--- struct _avm_event_header      event_header; ---*/
-/*--- }; ---*/
+enum _avm_event_ethernet_chip {
+    avm_event_ethernet_chip_none = 0,
+    avm_event_ethernet_chip_adm6696l = 1
+};
+
+struct cpmac_event_struct_verbose {
+    struct _avm_event_header      event_header;
+    enum _avm_event_ethernet_chip chiptype;
+    union {
+        struct adm_struct adm6996l;
+    } data;
+};
 
 enum _avm_event_led_id {
     logical_led_inval    = 0,
@@ -423,54 +401,10 @@ struct _avm_event_led_info {
 };
 
 /*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-struct _avm_event_telefonprofile {
-    struct _avm_event_header      event_header;
-    unsigned int on;  /*--- 1 Telefonie aktiv  ---*/
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-struct _avm_event_temperature {
-    struct _avm_event_header      event_header;
-    int temperature;   
-};
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-enum _powermanagment_status {
-    dsl_status,
-    /*--- ... fuer weitere substates vorbereitet ---*/
-};
-
-/*--------------------------------------------------------------------------------*\
-    powermanagment_status   
-\*--------------------------------------------------------------------------------*/
-struct _avm_event_powermanagment_status {
-    struct _avm_event_header      event_header;
-    enum  _powermanagment_status substatus;
-    union {
-        unsigned int dsl_status;    /*--- 10 DSL, 1 ATA ---*/
-        /*--- ... fuer weitere substates vorbereitet ---*/
-    } param;
-};
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-struct _avm_event_cpu_idle {
-    struct _avm_event_header      event_header;
-    unsigned char cpu_idle;            /*--- 0 - 100 %  ---*/
-    unsigned char dsl_dsp_idle;        /*--- 0 - 100 % ---*/
-    unsigned char voice_dsp_idle;      /*--- 0 - 100 % ---*/
-    unsigned char mem_strictlyused;  /*--- absolut notwendige Speicher (Active + Dirty + Writeback + Mapped + Slab) in Prozent ---*/
-    unsigned char mem_cacheused;     /*--- cached Speicher, d.h. alles was verwerfbar in Prozent ---*/
-    unsigned char mem_physfree;      /*--- freier Speicher (MemFree) in Prozent ---*/
-};
-/*--------------------------------------------------------------------------------*\
  * aktueller "Power"-Zustand der Box
 \*--------------------------------------------------------------------------------*/
 struct _avm_event_pm_info_stat {
 	struct _avm_event_header header;
-    unsigned char   reserved1;
 	unsigned char   rate_sumact;      /*--- aktueller Energieverbrauch in Prozent ---*/
 	unsigned char   rate_sumcum;      /*--- kumulierter Energieverbrauch in Prozent (24 h-Fenster) ---*/
 	unsigned char   rate_systemact;   /*--- (gewichtete) aktuelle Aktivität MIPS, System und idle in Prozent ---*/
@@ -484,22 +418,19 @@ struct _avm_event_pm_info_stat {
 	unsigned char   wlan_status;      /*--- WLAN-Status (1= ECO) ---*/
 	unsigned char   rate_ethact;      /*--- aktueller Ethernet-Verbrauch in Prozent ---*/
 	unsigned char   rate_ethcum;      /*--- kumulierter Ethernet-Verbrauch (24 h Fenster) ---*/
-	unsigned short  eth_status;       /*--- Maske: je 2 Bit ein LAN-Port: Lan1 ... dabei: Wert: 0 aus, 1 power_save, 2 normal, 3 verbunden ---*/
+	unsigned char   eth_status;       /*--- Maske je Bit ein LAN-Port Bit0: Lan1 ... ---*/
 	unsigned char   rate_abact;       /*--- aktueller Nebenstellen-Verbrauch in Prozent ---*/
 	unsigned char   rate_abcum;       /*--- kumulierter Nebenstellen-Verbrauch in Prozent (24 h Fenster) ---*/
-	unsigned short  isdn_status;      /*--- Maske: je 4 Bit ein Port (TEx/NTx): Bit0: TEx (E1+E3) aktiv, Bit1: NTx E1 aktiv, Bit2: NTx-E3 aktiv ---*/
+	unsigned char   isdn_status;      /*--- verodert 1: TE1 aktiv 2: NT1 aktiv (4: TE2 8: NT2 ...) ---*/
 	unsigned char   rate_dectact;     /*--- aktueller Verbrauch DECT in Prozent ---*/
 	unsigned char   rate_dectcum;     /*--- kumulierter Verbrauch DECT in Prozent (24 h Fenster) ---*/
-    unsigned char   rate_battchargeact;/*--- Batterieladeverbrauch (DECT) in Prozent ---*/  
-    unsigned char   rate_battchargecum;/*--- kumulierter Batterieladeverbrauch (DECT) in Prozent ---*/  
 	unsigned char   dect_status;      /*--- DECT-Status ---*/
-	unsigned char   rate_usbhostact;  /*--- USB-Host-Leistungsverbrauch in Prozent ---*/
-	unsigned char   rate_usbhostcum;  /*--- kumulierter USB-Host-Leistungsverbrauch in Prozent ---*/
+    unsigned short  battery_charge;   /*--- Batterieladeverbrauch (DECT) ---*/  
+	unsigned short  usbhost_power;    /*--- USB-Host-Leistungsverbrauch in mWatt ---*/
 	unsigned char   usb_status;       /*--- USB-Status 1= USB-Client angeschlossen ---*/
-    signed char     act_temperature;  /*--- aktuelle Temperatur ---*/
-    signed char     min_temperature;  /*--- minimale Temperatur (24 h Fenster) ---*/
-    signed char     max_temperature;  /*--- maximale Temperatur (24 h Fenster) ---*/
-    signed char     avg_temperature;  /*--- Durchschnitts Temperatur (24 h Fenster) ---*/
+    unsigned char   reserved1;
+    unsigned char   reserved2;
+    unsigned char   reserved3;
 };
 
 #endif /*--- #ifndef _avm_linux_event_h_ ---*/

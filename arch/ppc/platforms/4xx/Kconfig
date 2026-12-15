@@ -16,6 +16,11 @@ choice
 	depends on 40x
 	default WALNUT
 
+config ASH
+	bool "Ash"
+	help
+	  This option enables support for the IBM NP405H evaluation board.
+
 config BUBINGA
 	bool "Bubinga"
 	select WANT_EARLY_SERIAL
@@ -31,6 +36,11 @@ config EP405
 	bool "EP405/EP405PC"
 	help
 	  This option enables support for the EP405/EP405PC boards.
+
+config OAK
+	bool "Oak"
+	help
+	  This option enables support for the IBM 403GCX evaluation board.
 
 config REDWOOD_5
 	bool "Redwood-5"
@@ -57,10 +67,6 @@ config XILINX_ML300
 	help
 	  This option enables support for the Xilinx ML300 evaluation board.
 
-config XILINX_ML403
-	bool "Xilinx-ML403"
-	help
-	  This option enables support for the Xilinx ML403 evaluation board.
 endchoice
 
 choice
@@ -85,12 +91,6 @@ config LUAN
 	select WANT_EARLY_SERIAL
 	help
 	  This option enables support for the IBM PPC440SP evaluation board.
-
-config YUCCA
-	bool "Yucca"
-	select WANT_EARLY_SERIAL
-	help
-	  This option enables support for the AMCC PPC440SPe evaluation board.
 
 config OCOTEA
 	bool "Ocotea"
@@ -134,14 +134,9 @@ config 440SP
 	depends on LUAN
 	default y
 
-config 440SPE
-	bool
-	depends on YUCCA
-	default y
-
 config 440
 	bool
-	depends on 440GP || 440SP || 440SPE || 440EP
+	depends on 440GP || 440SP || 440EP
 	default y
 
 config 440A
@@ -157,13 +152,13 @@ config IBM440EP_ERR42
 # All 405-based cores up until the 405GPR and 405EP have this errata.
 config IBM405_ERR77
 	bool
-	depends on 40x && !403GCX && !405GPR && !405EP
+	depends on 40x && !403GCX && !405GPR
 	default y
 
 # All 40x-based cores, up until the 405GPR and 405EP have this errata.
 config IBM405_ERR51
 	bool
-	depends on 40x && !405GPR && !405EP
+	depends on 40x && !405GPR
 	default y
 
 config BOOKE
@@ -173,20 +168,24 @@ config BOOKE
 
 config IBM_OCP
 	bool
-	depends on ASH || BAMBOO || BUBINGA || CPCI405 || EBONY || EP405 || LUAN || YUCCA || OCOTEA || REDWOOD_5 || REDWOOD_6 || SYCAMORE || WALNUT
+	depends on ASH || BAMBOO || BUBINGA || CPCI405 || EBONY || EP405 || LUAN || OCOTEA || REDWOOD_5 || REDWOOD_6 || SYCAMORE || WALNUT
+	default y
+
+config XILINX_OCP
+	bool
+	depends on XILINX_ML300
 	default y
 
 config IBM_EMAC4
 	bool
-	depends on 440GX || 440SP || 440SPE
+	depends on 440GX || 440SP
 	default y
 
 config BIOS_FIXUP
 	bool
-	depends on BUBINGA || EP405 || SYCAMORE || WALNUT || CPCI405
+	depends on BUBINGA || EP405 || SYCAMORE || WALNUT
 	default y
 
-# OAK doesn't exist but wanted to keep this around for any future 403GCX boards
 config 403GCX
 	bool
 	depends OAK
@@ -207,19 +206,9 @@ config 405GPR
 	depends on SYCAMORE
 	default y
 
-config XILINX_VIRTEX_II_PRO
+config VIRTEX_II_PRO
 	bool
 	depends on XILINX_ML300
-	default y
-
-config XILINX_VIRTEX_4_FX
-	bool
-	depends on XILINX_ML403
-	default y
-
-config XILINX_VIRTEX
-	bool
-	depends on XILINX_VIRTEX_II_PRO || XILINX_VIRTEX_4_FX
 	default y
 
 config STB03xxx
@@ -229,12 +218,12 @@ config STB03xxx
 
 config EMBEDDEDBOOT
 	bool
-	depends on EP405 || XILINX_ML300 || XILINX_ML403
+	depends on EP405 || XILINX_ML300
 	default y
 
 config IBM_OPENBIOS
 	bool
-	depends on ASH || REDWOOD_5 || REDWOOD_6
+	depends on ASH || BUBINGA || REDWOOD_5 || REDWOOD_6 || SYCAMORE || WALNUT
 	default y
 
 config PPC4xx_DMA

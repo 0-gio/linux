@@ -19,8 +19,7 @@
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-#include <linux/autoconf.h>
-#if !defined(CONFIG_MIPS_UR8)
+#include <linux/config.h>
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -235,7 +234,7 @@ void Wyatt_Earp(int Mask) {
 #if !defined(WE_DEBUG)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
     if(Mask & 0x800){
-        set_printk(printk_dummy);
+        __printk = printk_dummy;
     }
 #endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
 #endif/*--- #if defined(WE_DEBUG) ---*/
@@ -365,7 +364,6 @@ int SuspendGPIOs(int state){
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 int MinimizeClocks(int state) {
-#if defined(CONFIG_MIPS_OHIO)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
     volatile unsigned int *system_pll_div1=(volatile unsigned int *)(CLOCK_BASE+0x118);
     DBG_WE_TRC(("MinimizeClocks\n"));
@@ -374,8 +372,6 @@ int MinimizeClocks(int state) {
     /* Setze Divider auf 10 => Geht davon aus, dass Standardeinstellung PreDiv=0 PLL=9 eingestellt ist.*/
     *system_pll_div1|=9;
 #endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
-#elif defined(CONFIG_MIPS_UR8)/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
-#endif/*--- #elif defined(CONFIG_MIPS_UR8) ---*//*--- #if defined(CONFIG_MIPS_OHIO) ---*/
     return 0;
 }
 
@@ -430,4 +426,3 @@ int MinimizeCoreVoltage(int state){
 #endif
     return 0;
 }
-#endif/*--- #if !defined(CONFIG_MIPS_UR8) ---*/

@@ -1,6 +1,7 @@
 #ifndef _I386_TLBFLUSH_H
 #define _I386_TLBFLUSH_H
 
+#include <linux/config.h>
 #include <linux/mm.h>
 #include <asm/processor.h>
 
@@ -36,6 +37,8 @@
 			: "memory");					\
 	} while (0)
 
+extern unsigned long pgkern_mask;
+
 # define __flush_tlb_all()						\
 	do {								\
 		if (cpu_has_pge)					\
@@ -47,7 +50,7 @@
 #define cpu_has_invlpg	(boot_cpu_data.x86 > 3)
 
 #define __flush_tlb_single(addr) \
-	__asm__ __volatile__("invlpg (%0)" ::"r" (addr) : "memory")
+	__asm__ __volatile__("invlpg %0": :"m" (*(char *) addr))
 
 #ifdef CONFIG_X86_INVLPG
 # define __flush_tlb_one(addr) __flush_tlb_single(addr)

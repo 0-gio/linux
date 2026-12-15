@@ -8,6 +8,7 @@
  * This function is used through-out the kernel (including mm and fs)
  * to indicate a major problem.
  */
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/sched.h>
 #include <linux/delay.h>
@@ -18,20 +19,14 @@
 #include <linux/interrupt.h>
 #include <linux/nmi.h>
 #include <linux/kexec.h>
-#include <linux/debug_locks.h>
-#ifdef CONFIG_TFFS_PANIC_LOG
-#include <linux/tffs.h>
-#endif /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
-
-int panic_on_oops;
-int tainted;
-static int pause_on_oops;
-static int pause_on_oops_flag;
-static DEFINE_SPINLOCK(pause_on_oops_lock);
 
 int panic_timeout = 5;
+int panic_on_oops;
+int tainted;
 
-ATOMIC_NOTIFIER_HEAD(panic_notifier_list);
+EXPORT_SYMBOL(panic_timeout);
+
+struct notifier_block *panic_notifier_list;
 
 EXPORT_SYMBOL(panic_notifier_list);
 
@@ -65,13 +60,11 @@ NORET_TYPE void panic(const char * fmt, ...)
 	long i;
 	static char buf[1024];
 	va_list args;
-#if defined(CONFIG_S390)
+#if defined(CONFIG_ARCH_S390)
         unsigned long caller = (unsigned long) __builtin_return_address(0);
 #endif
 
-    restore_printk();   /*--- standard-printk ---*/
     dump_stack();
-
 	/*
 	 * It's possible to come here directly from a panic-assertion and not
 	 * have preempt disabled. Some functions called from here want
@@ -101,25 +94,8 @@ NORET_TYPE void panic(const char * fmt, ...)
 	 */
 	smp_send_stop();
 #endif
-#ifdef CONFIG_TFFS_PANIC_LOG
-    {
-        unsigned long printk_get_buffer(char **p_log_buf, unsigned long *p_log_end, unsigned long *p_anzahl);
-        char *buf;
-        unsigned long end;
-        unsigned long anzahl;
-        unsigned long len = printk_get_buffer(&buf, &end, &anzahl);
-        tffs_panic_log_open();
-        if(anzahl < len) {  /*--- alles im Buffer ---*/
-            tffs_panic_log_write(buf, anzahl);
-        } else {
-            tffs_panic_log_write(buf + end, len - end);
-            tffs_panic_log_write(buf, end);
-        }
-        tffs_panic_log_close();
-    }
-#endif /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
 
-	atomic_notifier_call_chain(&panic_notifier_list, 0, buf);
+	notifier_call_chain(&panic_notifier_list, 0, buf);
 
 	if (!panic_blink)
 		panic_blink = no_blink;
@@ -150,12 +126,11 @@ NORET_TYPE void panic(const char * fmt, ...)
 		printk(KERN_EMERG "Press Stop-A (L1-A) to return to the boot prom\n");
 	}
 #endif
-#if defined(CONFIG_S390)
+#if defined(CONFIG_ARCH_S390)
         disabled_wait(caller);
 #endif
 	local_irq_enable();
 	for (i = 0;;) {
-		touch_softlockup_watchdog();
 		i += panic_blink(i);
 		mdelay(1);
 		i++;
@@ -196,112 +171,6 @@ const char *print_tainted(void)
 
 void add_taint(unsigned flag)
 {
-	debug_locks = 0; /* can't trust the integrity of the kernel anymore */
 	tainted |= flag;
 }
 EXPORT_SYMBOL(add_taint);
-
-static int __init pause_on_oops_setup(char *str)
-{
-	pause_on_oops = simple_strtoul(str, NULL, 0);
-	return 1;
-}
-__setup("pause_on_oops=", pause_on_oops_setup);
-
-static void spin_msec(int msecs)
-{
-	int i;
-
-	for (i = 0; i < msecs; i++) {
-		touch_nmi_watchdog();
-		mdelay(1);
-	}
-}
-
-/*
- * It just happens that oops_enter() and oops_exit() are identically
- * implemented...
- */
-static void do_oops_enter_exit(void)
-{
-	unsigned long flags;
-	static int spin_counter;
-
-	if (!pause_on_oops)
-		return;
-
-	spin_lock_irqsave(&pause_on_oops_lock, flags);
-	if (pause_on_oops_flag == 0) {
-		/* This CPU may now print the oops message */
-		pause_on_oops_flag = 1;
-	} else {
-		/* We need to stall this CPU */
-		if (!spin_counter) {
-			/* This CPU gets to do the counting */
-			spin_counter = pause_on_oops;
-			do {
-				spin_unlock(&pause_on_oops_lock);
-				spin_msec(MSEC_PER_SEC);
-				spin_lock(&pause_on_oops_lock);
-			} while (--spin_counter);
-			pause_on_oops_flag = 0;
-		} else {
-			/* This CPU waits for a different one */
-			while (spin_counter) {
-				spin_unlock(&pause_on_oops_lock);
-				spin_msec(1);
-				spin_lock(&pause_on_oops_lock);
-			}
-		}
-	}
-	spin_unlock_irqrestore(&pause_on_oops_lock, flags);
-}
-
-/*
- * Return true if the calling CPU is allowed to print oops-related info.  This
- * is a bit racy..
- */
-int oops_may_print(void)
-{
-	return pause_on_oops_flag == 0;
-}
-
-/*
- * Called when the architecture enters its oops handler, before it prints
- * anything.  If this is the first CPU to oops, and it's oopsing the first time
- * then let it proceed.
- *
- * This is all enabled by the pause_on_oops kernel boot option.  We do all this
- * to ensure that oopses don't scroll off the screen.  It has the side-effect
- * of preventing later-oopsing CPUs from mucking up the display, too.
- *
- * It turns out that the CPU which is allowed to print ends up pausing for the
- * right duration, whereas all the other CPUs pause for twice as long: once in
- * oops_enter(), once in oops_exit().
- */
-void oops_enter(void)
-{
-	debug_locks_off(); /* can't trust the integrity of the kernel anymore */
-	do_oops_enter_exit();
-}
-
-/*
- * Called when the architecture exits its oops handler, after printing
- * everything.
- */
-void oops_exit(void)
-{
-	do_oops_enter_exit();
-}
-
-#ifdef CONFIG_CC_STACKPROTECTOR
-/*
- * Called when gcc's -fstack-protector feature is used, and
- * gcc detects corruption of the on-stack canary value
- */
-void __stack_chk_fail(void)
-{
-	panic("stack-protector: Kernel stack is corrupted");
-}
-EXPORT_SYMBOL(__stack_chk_fail);
-#endif

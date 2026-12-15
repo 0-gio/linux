@@ -20,16 +20,18 @@
 \*-----------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
 #include <linux/kernel.h>
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
-#include <linux/ioport.h>
 #include <asm/uaccess.h>
+#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
+#include <linux/devfs_fs_kernel.h>
 #include <linux/fs.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
@@ -105,7 +107,6 @@ static struct _avm_event_push_config {
     int lastkey;                   /*--- nur fuer Pre_Taster: zu letzt gemerkte Tastendrücke ---*/
     char *names[3];
     char *name;
-    struct resource *gpio_resource;
 } avm_event_push_config[] = {
     {
         /*--- normaler Taster (keine Event-Meldung im Notify), da GPIO 8 mit Xilinix-Done geshared ---*/
@@ -123,48 +124,18 @@ static struct _avm_event_push_config {
         key: { avm_event_push_button_key_4, avm_event_push_button_key_5, avm_event_push_button_key_6 },
         names: { "button_key_4", "button_key_5", "button_key_6" },
         button_type: pre_taster,
-#if defined (CONFIG_AVM_PIGLET) || defined (CONFIG_AVM_PIGLET_MODULE)\
-       	|| defined (CONFIG_AVM_PIGLET_NOEMIF) || defined (CONFIG_AVM_PIGLET_NOEMIF_MODULE)
         enable: 0,
-#else
-        enable: 1,
-#endif
         name: "Werkseinstellungs-Taster"
     },
 #endif /*--- #ifdef CONFIG_AVM_PUSH_BUTTON2 ---*/
-#ifdef CONFIG_AVM_PUSH_BUTTON3
     /*--- wird erst nach Laden des FPGA's vollstaendig konfiguriert ---*/
     {
-        gpio: CONFIG_AVM_PUSH_BUTTON3_GPIO,
         key: { avm_event_push_button_key_7, avm_event_push_button_key_8, avm_event_push_button_key_9 },
         enable: 0,
         names: { "button_key_7", "button_key_8", "button_key_9" },
         name: "ATA-Schalter"
 
     },
-#endif /*--- #ifdef CONFIG_AVM_PUSH_BUTTON3 ---*/
-#ifdef CONFIG_AVM_PUSH_BUTTON4
-    /*--- wird erst nach Laden des FPGA's vollstaendig konfiguriert ---*/
-    {
-        gpio: CONFIG_AVM_PUSH_BUTTON4_GPIO,
-        key: { avm_event_push_button_key_10, avm_event_push_button_key_11, avm_event_push_button_key_12 },
-        enable: 0,
-        names: { "button_key_10", "button_key_11", "button_key_12" },
-        name: "Taster_4"
-
-    },
-#endif /*--- #ifdef CONFIG_AVM_PUSH_BUTTON4 ---*/
-#ifdef CONFIG_AVM_PUSH_BUTTON5
-    /*--- wird erst nach Laden des FPGA's vollstaendig konfiguriert ---*/
-    {
-        gpio: CONFIG_AVM_PUSH_BUTTON5_GPIO,
-        key: { avm_event_push_button_key_21, avm_event_push_button_key_22, avm_event_push_button_key_23 },
-        enable: 0,
-        names: { "button_key_21", "button_key_22", "button_key_23" },
-        name: "Taster_5"
-
-    },
-#endif /*--- #ifdef CONFIG_AVM_PUSH_BUTTON5 ---*/
     {   
         name: NULL
     }
@@ -173,7 +144,7 @@ static struct _avm_event_push_config {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void avm_event_push_button_timer_handler(unsigned long Data __attribute__((unused))) {
+void avm_event_push_button_timer_handler(unsigned long Data) {
     unsigned int state, TriggerEvent;
     struct _avm_event_push_config *P = &avm_event_push_config[0];
 
@@ -219,7 +190,7 @@ void avm_event_push_button_timer_handler(unsigned long Data __attribute__((unuse
                 TriggerEvent = 1;
             } else if(state == avm_event_push_button_gpio_high) {
                 unsigned int pressed = (unsigned int)(jiffies_64 - P->jiffies_64);
-                if(pressed > MSEC(CONFIG_AVM_PUSH_BUTTON_TIME_2 + 100)) {
+                if(pressed > MSEC(9000)) {
                     P->locked = 1;
                     state = avm_event_push_button_gpio_low;
                     TriggerEvent = 1;
@@ -229,6 +200,7 @@ void avm_event_push_button_timer_handler(unsigned long Data __attribute__((unuse
         /*--- new button released ---*/
         if(TriggerEvent) {
             struct _avm_event_push_button *event;
+            /*--- DBG_TRC("[C]"); ---*/
             event = (struct _avm_event_push_button *)kmalloc(sizeof(struct _avm_event_push_button), GFP_ATOMIC);
             if(event) {
                 event->id      = avm_event_id_push_button;
@@ -237,9 +209,9 @@ void avm_event_push_button_timer_handler(unsigned long Data __attribute__((unuse
                     event->pressed = 0;
                 } else {
                     event->pressed = (unsigned int)(jiffies_64 - P->jiffies_64);
-                    if(event->pressed < MSEC(CONFIG_AVM_PUSH_BUTTON_TIME_1)) {
+                    if(event->pressed < MSEC(2000)) {
                         event->key = P->key[0];
-                    } else if(event->pressed < MSEC(CONFIG_AVM_PUSH_BUTTON_TIME_2)) {
+                    } else if(event->pressed < MSEC(8000)) {
                         event->key = P->key[1];
                     } else {
                         event->key = P->key[2];
@@ -248,14 +220,13 @@ void avm_event_push_button_timer_handler(unsigned long Data __attribute__((unuse
                 }
                 P->value   = state;
                 P->lastkey = event->key; 
-                /*--- vor avm_event_source_trigger aufrufen, da event dort freigegeben wird ---*/
+                avm_event_source_trigger(Button.handle, avm_event_id_push_button, sizeof(struct _avm_event_push_button), event);
                 DBG_TRC("[avm_new]push_button '%s', released: GPIO=%u presses=%u key=%s\n", 
                         P->name,
                         P->gpio, 
                         (unsigned int)event->pressed,
                         P->names[event->key - P->key[0]]
-                );
-                avm_event_source_trigger(Button.handle, avm_event_id_push_button, sizeof(struct _avm_event_push_button), event);
+                    );
             }
         }
         P++;
@@ -268,7 +239,7 @@ void avm_event_push_button_timer_handler(unsigned long Data __attribute__((unuse
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void avm_event_push_button_notify(void *Context __attribute__((unused)), enum _avm_event_id id __attribute__((unused))) {
+void avm_event_push_button_notify(void *Context, enum _avm_event_id id) {
     struct _avm_event_push_button *event;
     struct _avm_event_push_config *P = &avm_event_push_config[0];
     unsigned int state;
@@ -317,10 +288,6 @@ void avm_event_push_button_notify(void *Context __attribute__((unused)), enum _a
 \*------------------------------------------------------------------------------------------*/
 int avm_event_push_button_ctrl(char *name, unsigned int enable, unsigned int gpio, volatile unsigned int *register_addr, unsigned int button_type) {
     struct _avm_event_push_config *P = &avm_event_push_config[0];
-    if(avm_event_enable_push_button == 0) {
-        printk(KERN_WARNING "[avm_led] old button interface disabled\n");
-        return 0;
-    }
     while(P->name) {
         if(strcmp(name, P->name) == 0) {
             if(enable) {
@@ -332,12 +299,6 @@ int avm_event_push_button_ctrl(char *name, unsigned int enable, unsigned int gpi
                 }
                 if(P->register_address == NULL) {
                     avm_gpio_ctrl(P->gpio, GPIO_PIN, GPIO_INPUT_PIN);
-#ifdef CONFIG_MIPS_UR8
-                    if (P->gpio == 23) {
-                        avm_gpio_ctrl(P->gpio, GPIO_PIN, GPIO_OUTPUT_PIN);
-                        avm_gpio_out_bit(P->gpio, 1);
-                    }
-#endif
                     P->value = avm_gpio_in_bit(P->gpio) ? avm_event_push_button_gpio_low : avm_event_push_button_gpio_high;
                     DBG_TRC("[avm_new]push_button_ctrl: gpio=%u value=%u enabled\n", P->gpio, P->value);
                 }
@@ -355,11 +316,10 @@ EXPORT_SYMBOL(avm_event_push_button_ctrl);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avm_event_push_button_init(void) {
+void avm_event_push_button_init(void) {
     struct _avm_event_push_config *P = &avm_event_push_config[0];
     if(avm_event_enable_push_button == 0)
-        return 0;
-
+        return;
     Button.handle         = avm_event_source_register("push_button", (unsigned long long)1 << avm_event_id_push_button,avm_event_push_button_notify, (void *)0);
 
 	init_timer(&(Button.timer));
@@ -368,32 +328,8 @@ int avm_event_push_button_init(void) {
     Button.timer.expires  = jiffies + MSEC(AVM_EVENT_PUSH_BUTTON_SAMPLE_TIME);
 
     while(P->name) {
-        int size = sizeof(struct resource) + strlen(P->name) + 1;
-        P->gpio_resource = kzalloc(size, GFP_ATOMIC);
-        if( P->gpio_resource == NULL) {
-            return 0;
-        }
-        {   
-            char *ptmp = (char *)P->gpio_resource + sizeof(struct resource);
-            strcpy(ptmp, P->name);
-            P->gpio_resource->name  = ptmp;
-        }
-        P->gpio_resource->start = P->gpio;
-        P->gpio_resource->end   = P->gpio;
-        if(request_resource(&gpio_resource, P->gpio_resource)) {
-            printk(KERN_ERR "GPIO %u: already in use, push button init failed\n", P->gpio);
-            kfree(P->gpio_resource);
-            return 0;
-        }
-
         if(P->register_address == NULL && P->enable) {
             avm_gpio_ctrl(P->gpio, GPIO_PIN, GPIO_INPUT_PIN);
-#ifdef CONFIG_MIPS_UR8
-            if (P->gpio == 23) {
-                avm_gpio_ctrl(P->gpio, GPIO_PIN, GPIO_OUTPUT_PIN);
-                avm_gpio_out_bit(P->gpio, 1);
-            }
-#endif
             P->value   = avm_gpio_in_bit(P->gpio) ? avm_event_push_button_gpio_low : avm_event_push_button_gpio_high;
             DBG_TRC("[avm_new] push_button_gpio=%u value=%u enabled\n", P->gpio, P->value);
         }
@@ -401,7 +337,6 @@ int avm_event_push_button_init(void) {
         P++;
     }
     add_timer(&(Button.timer));
-    return 0;
 }
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
@@ -411,22 +346,8 @@ late_initcall(avm_event_push_button_init);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void avm_event_push_button_deinit(void) {
-    struct _avm_event_push_config *P = &avm_event_push_config[0];
-
     if(avm_event_enable_push_button == 0)
         return;
-    avm_event_enable_push_button = 0;
     del_timer(&Button.timer);
     avm_event_source_release(Button.handle);
-
-    while(P->name) {
-        if(P->gpio_resource) {
-	        release_resource(P->gpio_resource);
-            kfree(P->gpio_resource);
-            P->gpio_resource = NULL;
-        }
-        P++;
-    }
 }
-
-EXPORT_SYMBOL(avm_event_push_button_deinit);

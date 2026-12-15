@@ -22,37 +22,25 @@ static int ebt_target_mark(struct sk_buff **pskb, unsigned int hooknr,
    const void *data, unsigned int datalen)
 {
 	struct ebt_mark_t_info *info = (struct ebt_mark_t_info *)data;
-	int action = info->target & -16;
 
-	if (action == MARK_SET_VALUE)
+	if ((*pskb)->nfmark != info->mark) {
 		(*pskb)->nfmark = info->mark;
-	else if (action == MARK_OR_VALUE)
-		(*pskb)->nfmark |= info->mark;
-	else if (action == MARK_AND_VALUE)
-		(*pskb)->nfmark &= info->mark;
-	else
-		(*pskb)->nfmark ^= info->mark;
-
-	return info->target | -16;
+		(*pskb)->nfcache |= NFC_ALTERED;
+	}
+	return info->target;
 }
 
 static int ebt_target_mark_check(const char *tablename, unsigned int hookmask,
    const struct ebt_entry *e, void *data, unsigned int datalen)
 {
 	struct ebt_mark_t_info *info = (struct ebt_mark_t_info *)data;
-	int tmp;
 
 	if (datalen != EBT_ALIGN(sizeof(struct ebt_mark_t_info)))
 		return -EINVAL;
-	tmp = info->target | -16;
-	if (BASE_CHAIN && tmp == EBT_RETURN)
+	if (BASE_CHAIN && info->target == EBT_RETURN)
 		return -EINVAL;
 	CLEAR_BASE_CHAIN_BIT;
-	if (tmp < -NUM_STANDARD_TARGETS || tmp >= 0)
-		return -EINVAL;
-	tmp = info->target & -16;
-	if (tmp != MARK_SET_VALUE && tmp != MARK_OR_VALUE &&
-	    tmp != MARK_AND_VALUE && tmp != MARK_XOR_VALUE)
+	if (INVALID_TARGET)
 		return -EINVAL;
 	return 0;
 }
@@ -65,16 +53,16 @@ static struct ebt_target mark_target =
 	.me		= THIS_MODULE,
 };
 
-static int __init ebt_mark_init(void)
+static int __init init(void)
 {
 	return ebt_register_target(&mark_target);
 }
 
-static void __exit ebt_mark_fini(void)
+static void __exit fini(void)
 {
 	ebt_unregister_target(&mark_target);
 }
 
-module_init(ebt_mark_init);
-module_exit(ebt_mark_fini);
+module_init(init);
+module_exit(fini);
 MODULE_LICENSE("GPL");

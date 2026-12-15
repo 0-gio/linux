@@ -35,7 +35,7 @@ static struct plat_serial8250_port fourport_data[] = {
 
 static struct platform_device fourport_device = {
 	.name			= "serial8250",
-	.id			= PLAT8250_DEV_FOURPORT,
+	.id			= 1,
 	.dev			= {
 		.platform_data	= fourport_data,
 	},

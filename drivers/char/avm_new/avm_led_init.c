@@ -19,6 +19,7 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/timer.h>
 #include <linux/version.h>
@@ -54,7 +55,7 @@ static struct _avm_led_blink_mode_driver mode_driver[] = {
         sync:   avm_led_mode_sync,
         show:   NULL
     }
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+#if defined(CONFIG_AVM_MIPS_PROFILING) 
     ,
     {  
         init:   avm_led_profile_init,
@@ -65,7 +66,7 @@ static struct _avm_led_blink_mode_driver mode_driver[] = {
         sync:   avm_led_profile_sync,
         show:   NULL
     }
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
+#endif /*--- #if defined(CONFIG_AVM_MIPS_PROFILING) ---*/ 
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -168,8 +169,6 @@ struct _avm_led_low_level_driver gpio_driver[] = {
         exit:       avm_led_gpio_bier_holen_driver_exit,
         action:     avm_led_gpio_bier_holen_driver_action,
         sync:       NULL
-#else /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) && defined(CONFIG_AVM_LED_OUTPUT_GPIO) ---*/
-        name:       NULL
 #endif /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) && defined(CONFIG_AVM_LED_OUTPUT_GPIO) ---*/
     },
     /*--------------------------------------------------------------------------------------*\
@@ -193,8 +192,6 @@ struct _avm_led_low_level_driver gpio_driver[] = {
         exit:       avm_led_shift_register_bier_holen_driver_exit,
         action:     avm_led_shift_register_bier_holen_driver_action,
         sync:       NULL
-#else /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) && defined(CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER) ---*/
-        name:       NULL
 #endif /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) && defined(CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER) ---*/
     },
     /*--------------------------------------------------------------------------------------*\
@@ -211,8 +208,8 @@ struct _avm_led_low_level_driver gpio_driver[] = {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_AVM_LED_BIER_HOLEN) || defined(CONFIG_AVM_SIMPLE_PROFILING) 
-struct _avm_led_state avm_led_states[3][AVM_LED_STATE_TABLE_SIZE + 1] 
+#if defined(CONFIG_AVM_LED_BIER_HOLEN)
+struct _avm_led_state avm_led_states[2][AVM_LED_STATE_TABLE_SIZE + 1] 
 #else /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) ---*/
 struct _avm_led_state avm_led_states[1][AVM_LED_STATE_TABLE_SIZE + 1] 
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) ---*/
@@ -339,36 +336,6 @@ struct _avm_led_state avm_led_states[1][AVM_LED_STATE_TABLE_SIZE + 1]
         param2:     0
     }
   }
-#if defined(CONFIG_AVM_LED_BIER_HOLEN) || defined(CONFIG_AVM_SIMPLE_PROFILING) 
-  ,{
-  },
-  {
-      {
-        mode_index: 0
-      },
-      {
-        mode_index: 1
-      },
-      {
-        mode_index: 2
-      },
-      {
-        mode_index: 3
-      },
-      {
-        mode_index: 4
-      },
-      {
-        mode_index: 5
-      },
-      {
-        mode_index: 6
-      },
-      {
-        mode_index: 7
-      }
-  }
-#endif /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) || defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 };
 
 
@@ -568,13 +535,13 @@ int avm_led_register_led(char *virt_led_name, unsigned int virt_led_instance, un
 
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
-    if(virt_led_instance >= AVM_LED_MAX_INSTANCE) {
+    if(virt_led_instance > AVM_LED_MAX_INSTANCE) {
         DEB_ERR("[avm_led_register_led] instance not in range (< %u)\n", AVM_LED_MAX_INSTANCE);
         return -ENXIO;
     }
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
-    if((driver_type >= AVM_LED_MAX_GPIO_DRIVER) && (driver_type != AVM_LED_GPIO_DRIVER_INCREDIBLE)) {
+    if((driver_type > AVM_LED_MAX_GPIO_DRIVER) && (driver_type != AVM_LED_GPIO_DRIVER_INCREDIBLE)) {
         DEB_ERR("[avm_led_register_led] instance not in range (< %u)\n", AVM_LED_MAX_GPIO_DRIVER);
         return -ENXIO;
     }
@@ -623,11 +590,6 @@ int avm_led_register_led(char *virt_led_name, unsigned int virt_led_instance, un
         return -ENOMEM;
     }
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-    if(!strncmp(virt_led_name, "profile", 7)) {
-        memcpy(virt_led->led_states, avm_led_states[2], sizeof(struct _avm_led_state) * (AVM_LED_STATE_TABLE_SIZE + 1));
-    } else
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
     /*--- muster table kopieren ---*/
     if(driver_type >= 8)
         memcpy(virt_led->led_states, avm_led_states[1], sizeof(struct _avm_led_state) * (AVM_LED_STATE_TABLE_SIZE + 1));
@@ -653,11 +615,11 @@ int avm_led_register_led(char *virt_led_name, unsigned int virt_led_instance, un
     }
 
     /*--- mode treiber setzen ---*/
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+#if defined(CONFIG_AVM_MIPS_PROFILING) 
     if(!strncmp(virt_led_name, "profile", 7)) {
         virt_led->mode = &mode_driver[1], printk("[avm_led] profile LED, use mode_driver[1]\n");
     } else
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+#endif /*--- #if defined(CONFIG_AVM_MIPS_PROFILING) ---*/
         virt_led->mode = &mode_driver[0];
 
     /*--- mode treiber fuer alle modi initialisieren ---*/
@@ -967,7 +929,8 @@ int avm_led_del_all_remaped_states(int handle) {
 void avm_led_virt_led_ctrl(int handle, unsigned int master, unsigned int enable) {
     struct _avm_virt_led *V = (struct _avm_virt_led *)handle;
     unsigned int i;
-    if(V && V->mapped_to_handle) {
+
+    if(V->mapped_to_handle) {
         avm_led_virt_led_ctrl(V->mapped_to_handle, master, enable);
         if(V->mapped_both == 0)
             return;

@@ -26,6 +26,7 @@
  -
  *
  */
+
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/init.h>
@@ -34,10 +35,9 @@
 #include <linux/ioport.h>
 #include <linux/version.h>
 #include <linux/i2c.h>
-#include <linux/clk.h>
-#include <linux/platform_device.h>
 #include <asm/irq.h>
 #include <asm/io.h>
+#include <asm/hardware/clock.h>
 #include <asm/uaccess.h>
 #include <linux/errno.h>
 #include <linux/sched.h>
@@ -49,46 +49,55 @@
 #include <linux/sysctl.h>
 #include <linux/wait.h>
 #include <asm/arch/irqs.h>
-#include <asm/mach-types.h>
 #include "i2c-davinci.h"
 
-MODULE_AUTHOR("Texas Instruments India");
-MODULE_DESCRIPTION("TI DaVinci I2C bus adapter");
-MODULE_LICENSE("GPL");
+#define I2C_BASE        IO_ADDRESS(DAVINCI_I2C_BASE)
+#define I2C_IOSIZE      (0x40)
 
-static int bus_freq;
-module_param(bus_freq, int, 0);
-MODULE_PARM_DESC(bus_freq,
-  "Set I2C bus frequency in KHz: 100 (Standard Mode) or 400 (Fast Mode)");
+/* For sysctl stuff */
+#define	DAVINCI_I2C_DEBUG	1
 
 /* ----- global defines ----------------------------------------------- */
-static const char driver_name[] = "i2c_davinci";
+#define MODULE_NAME 	        "DaVinci I2C"	/* Module name used to log messages */
+#define DAVINCI_I2C_TIMEOUT     (1*HZ)	/* timeout waiting for an I2C transaction */
 
-#define DAVINCI_I2C_TIMEOUT (1*HZ)
+/* Undefine this to disable debugging */
+#define	I2C_DAVINCI_DEBUG
+
+#ifdef I2C_DAVINCI_DEBUG
+static int i2c_davinci_debug = 0;
+#define DEB0(format, arg...)	printk(KERN_ALERT MODULE_NAME " DEBUG: " format "\n",  ## arg )
+#define DEB1(format, arg...)	\
+	if (i2c_davinci_debug>=1) {	\
+		printk(KERN_ALERT MODULE_NAME " DEBUG: " format "\n",  ## arg ); \
+	}
+#else
+#define DEB0(fmt, args...)
+#define DEB1(fmt, args...)
+#endif
+
+#define i2c_err(format, arg...) printk(KERN_ERR MODULE_NAME " ERROR: " format "\n",  ## arg )
+#define i2c_warn(format, arg...) printk(KERN_WARNING MODULE_NAME " WARNING: " format "\n",  ## arg )
+
 #define MAX_MESSAGES    65536	/* max number of messages */
+
 #define I2C_DAVINCI_INTR_ALL    (DAVINCI_I2C_ICIMR_AAS_MASK | \
 				 DAVINCI_I2C_ICIMR_SCD_MASK | \
 				 /*DAVINCI_I2C_ICIMR_ICXRDY_MASK | */\
 				 /*DAVINCI_I2C_ICIMR_ICRRDY_MASK | */\
-				 DAVINCI_I2C_ICIMR_ARDY_MASK | \
+				 /*DAVINCI_I2C_ICIMR_ARDY_MASK | */\
 				 DAVINCI_I2C_ICIMR_NACK_MASK | \
 				 DAVINCI_I2C_ICIMR_AL_MASK)
 
 /* Following are the default values for the module parameters */
-
-
-static int bus_freq = 400; /* Default: Fast Mode = 400 KHz, Standard Mode = 100 KHz */
-
-static int own_addr = 0x1;	/* Randomly assigned own address */
+static int i2c_davinci_busFreq = 20;	/* Default: Fast Mode = 400 KHz, Standard Mode = 100 KHz */
+static unsigned long i2c_davinci_inputClock;	/* For I2C on DaVinci, the input clock frequency has been fixed at 27 MHz */
+static int i2c_davinci_own_addr = 0xa;	/* Randomly assigned own address */
 
 /* Instance of the private I2C device structure */
 static struct i2c_davinci_device i2c_davinci_dev;
 
-#define PINMUX1		__REG(0x01c40004)
-#define GPIO		__REG(0x01C67000)
-#define GPIO23_DIR	__REG(0x01C67038)
-#define GPIO23_SET	__REG(0x01C67040)
-#define GPIO23_CLR	__REG(0x01C67044)
+static struct clk *i2c_clock;
 
 /*
  * This functions configures I2C and brings I2C out of reset.
@@ -100,43 +109,41 @@ static int i2c_davinci_reset(struct i2c_davinci_device *dev)
 {
 	u16 psc;
 	u32 clk;
-	u32 input_clock = clk_get_rate(dev->clk);
 
 	/* put I2C into reset */
 	dev->regs->icmdr &= ~DAVINCI_I2C_ICMDR_IRS_MASK;
 
-        /* NOTE: I2C Clock divider programming info
-	 * As per I2C specs the following formulas provide prescalar
-         * and low/high divider values
-	 *
-	 * input clk --> PSC Div -----------> ICCL/H Div --> output clock
-	 *                       module clk
-	 *
-	 * output clk = module clk / (PSC + 1) [ (ICCL + d) + (ICCH + d) ]
-	 *
-	 * Thus,
-	 * (ICCL + ICCH) = clk = (input clk / ((psc +1) * output clk)) - 2d;
-	 *
-	 * where if PSC == 0, d = 7,
-	 *       if PSC == 1, d = 6
-	 *       if PSC > 1 , d = 5
-	 */
+        /* NOTE: I2C Clock divider programming info 
+ 	 * As per I2C specs the following formulas provide prescalar and low/high divider values
+ 	 *
+ 	 * input clk --> PSC Div -----------> ICCL/H Div --> output clock
+ 	 *                       module clk
+ 	 *
+ 	 * output clk = module clk / (PSC + 1) [ (ICCL + d) + (ICCH + d) ]
+ 	 *
+ 	 * Thus,
+ 	 * (ICCL + ICCH) = clk = (input clk / ((psc +1) * output clk)) - 2d;
+ 	 *
+ 	 * where if PSC == 0, d = 7, 
+ 	 *       if PSC == 1, d = 6
+ 	 *       if PSC > 1 , d = 5
+ 	 */
 
 	psc = 26; /* To get 1MHz clock */
 
-        clk = ((input_clock/(psc + 1)) / (bus_freq * 1000)) - 10;
+        clk = ((i2c_davinci_inputClock/(psc + 1)) / (i2c_davinci_busFreq * 1000)) - 10;
 
 	dev->regs->icpsc = psc;
-	dev->regs->icclkh = (50 * clk) / 100; /* duty cycle should be 27% */
+	dev->regs->icclkh = (27 * clk) / 100; /* duty cycle should be 27% */
 	dev->regs->icclkl = (clk - dev->regs->icclkh);
 
-	dev_dbg(dev->dev, "CLK  = %d\n", clk);
-	dev_dbg(dev->dev, "PSC  = %d\n", dev->regs->icpsc);
-	dev_dbg(dev->dev, "CLKL = %d\n", dev->regs->icclkl);
-	dev_dbg(dev->dev, "CLKH = %d\n", dev->regs->icclkh);
+	DEB1("CLK  = %d\n", clk);
+	DEB1("PSC  = %d\n", dev->regs->icpsc);
+	DEB1("CLKL = %d\n", dev->regs->icclkl);
+	DEB1("CLKH = %d\n", dev->regs->icclkh);
 
 	/* Set Own Address: */
-	dev->regs->icoar = own_addr;
+	dev->regs->icoar = i2c_davinci_own_addr;
 
 	/* Enable interrupts */
 	dev->regs->icimr = I2C_DAVINCI_INTR_ALL;
@@ -150,45 +157,15 @@ static int i2c_davinci_reset(struct i2c_davinci_device *dev)
 /*
  * Waiting on Bus Busy
  */
-static int i2c_davinci_wait_for_bb(struct i2c_davinci_device *dev,
-				   char allow_sleep)
+static int i2c_davinci_wait_for_bb(char allow_sleep)
 {
 	unsigned long timeout;
-	int i;
-	static	char to_cnt = 0;
 
 	timeout = jiffies + DAVINCI_I2C_TIMEOUT;
 	while ((i2c_davinci_dev.regs->icstr) & DAVINCI_I2C_ICSTR_BB_MASK) {
-		if (to_cnt <= 2) {
-			if (time_after(jiffies, timeout)) {
-				dev_warn(dev->dev,
-					 "timeout waiting for bus ready");
-				to_cnt ++;
-				return -ETIMEDOUT;
-			}
-		}
-		else {
-			to_cnt = 0;
-			/* Send the NACK to the slave */
-			dev->regs->icmdr |= DAVINCI_I2C_ICMDR_NACKMOD_MASK;
-			/* Disable I2C */
-			PINMUX1 &= (~(1 << 7));
-
-			/* Set the GPIO direction register */
-			GPIO23_DIR &= ~0x0800;
-
-			/* Send high and low on the SCL line */
-			for (i = 0; i < 10; i++) {
-				GPIO23_SET |= 0x0800;
-				udelay(25);
-				GPIO23_CLR |= 0x0800;
-				udelay(25);
-			}
-			/* Re-enable I2C */
-			PINMUX1 |= (1 << 7);
-
-			i2c_davinci_reset(dev);
-			init_completion(&dev->cmd_complete);
+		if (time_after(jiffies, timeout)) {
+			i2c_warn("timeout waiting for bus ready");
+			return -ETIMEDOUT;
 		}
 		if (allow_sleep)
 			schedule_timeout(1);
@@ -206,14 +183,13 @@ i2c_davinci_xfer_msg(struct i2c_adapter *adap, struct i2c_msg *msg, int stop)
 {
 	struct i2c_davinci_device *dev = i2c_get_adapdata(adap);
 	u8 zero_byte = 0;
-	int r;
+	u32 flag = 0, stat = 0, cnt = 2000;
 
-	u32 flag = 0, stat = 0;
-	int i;
+	DEB1("addr: 0x%04x, len: %d, flags: 0x%x, stop: %d",
+	     msg->addr, msg->len, msg->flags, stop);
 
-	/* Introduce a 100musec delay.  Required for Davinci EVM board only */
-	if (machine_is_davinci_evm())
-		udelay(100);
+	/* Introduce a 20musec delay.  Required for Davinci EVM */
+	while (cnt--);
 
 	/* set the slave address */
 	dev->regs->icsar = msg->addr;
@@ -234,14 +210,13 @@ i2c_davinci_xfer_msg(struct i2c_adapter *adap, struct i2c_msg *msg, int stop)
 	}
 
 	dev->regs->iccnt = dev->buf_len;
-	init_completion(&dev->cmd_complete);
+	dev->cmd_complete = 0;
 	dev->cmd_err = 0;
 
 	/* Clear any pending interrupts by reading the IVR */
 	stat = dev->regs->icivr;
 
-	/* Take I2C out of reset, configure it as master and set the
-	 * start bit */
+	/* Take I2C out of reset, configure it as master and set the start bit */
 	flag =
 	    DAVINCI_I2C_ICMDR_IRS_MASK | DAVINCI_I2C_ICMDR_MST_MASK |
 	    DAVINCI_I2C_ICMDR_STT_MASK;
@@ -254,44 +229,26 @@ i2c_davinci_xfer_msg(struct i2c_adapter *adap, struct i2c_msg *msg, int stop)
 	if (stop)
 		flag |= DAVINCI_I2C_ICMDR_STP_MASK;
 
+	/* write the data into mode register */
+	dev->regs->icmdr = flag;
+
 	/* Enable receive and transmit interrupts */
 	if (msg->flags & I2C_M_RD)
 		dev->regs->icimr |= DAVINCI_I2C_ICIMR_ICRRDY_MASK;
 	else
 		dev->regs->icimr |= DAVINCI_I2C_ICIMR_ICXRDY_MASK;
 
-	/* write the data into mode register */
-	dev->regs->icmdr = flag;
+	/* wait for the transaction to complete */
+	wait_event_timeout (dev->cmd_wait, dev->cmd_complete, DAVINCI_I2C_TIMEOUT);
 
-	r = wait_for_completion_interruptible_timeout(&dev->cmd_complete,
-						      DAVINCI_I2C_TIMEOUT);
 	dev->buf_len = 0;
-	if (r < 0)
-		return r;
-	if (r == 0) {
-		dev_err(dev->dev, "controller timed out\n");
 
-		/* Send the NACK to the slave */
-		dev->regs->icmdr |= DAVINCI_I2C_ICMDR_NACKMOD_MASK;
-		/* Disable I2C */
-		PINMUX1 &= (~(1 << 7));
-
-		/* Set the GPIO direction register */
-		GPIO23_DIR &= ~0x0800;
-
-		/* Send high and low on the SCL line */
-		for (i = 0; i < 10; i++) {
-			GPIO23_SET |= 0x0800;
-			udelay(25);
-			GPIO23_CLR |= 0x0800;
-			udelay(25);
-		}
-		/* Re-enable I2C */
-		PINMUX1 |= (1 << 7);
-
+	if (!dev->cmd_complete) {
 		i2c_davinci_reset(dev);
+		dev->cmd_complete = 0;
 		return -ETIMEDOUT;
 	}
+	dev->cmd_complete = 0;
 
 	/* no error */
 	if (!dev->cmd_err)
@@ -305,7 +262,8 @@ i2c_davinci_xfer_msg(struct i2c_adapter *adap, struct i2c_msg *msg, int stop)
 			dev->regs->icmdr |= DAVINCI_I2C_ICMDR_STP_MASK;
 		return -EREMOTEIO;
 	}
-	if (dev->cmd_err & DAVINCI_I2C_ICSTR_AL_MASK) {
+	if (dev->cmd_err & DAVINCI_I2C_ICSTR_AL_MASK ||
+	    dev->cmd_err & DAVINCI_I2C_ICSTR_RSFULL_MASK) {
 		i2c_davinci_reset(dev);
 		return -EIO;
 	}
@@ -319,12 +277,11 @@ i2c_davinci_xfer_msg(struct i2c_adapter *adap, struct i2c_msg *msg, int stop)
 static int
 i2c_davinci_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
 {
-	struct i2c_davinci_device *dev = i2c_get_adapdata(adap);
 	int count;
 	int ret = 0;
 	char retries = 5;
 
-	dev_dbg(dev->dev, "%s: msgs: %d\n", __FUNCTION__, num);
+	DEB1("msgs: %d", num);
 
 	if (num < 1 || num > MAX_MESSAGES)
 		return -EINVAL;
@@ -334,49 +291,43 @@ i2c_davinci_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
 		if (msgs[count].buf == NULL)
 			return -EINVAL;
 
-	if ((ret = i2c_davinci_wait_for_bb(dev, 1)) < 0) {
-		dev_warn(dev->dev, "timeout waiting for bus ready");
+	if ((ret = i2c_davinci_wait_for_bb(1)) < 0)
 		return ret;
-	}
 
 	for (count = 0; count < num; count++) {
-		dev_dbg(dev->dev,
-			"%s: %d, addr: 0x%04x, len: %d, flags: 0x%x\n",
-			__FUNCTION__,
-			count, msgs[count].addr, msgs[count].len,
-			msgs[count].flags);
+		DEB1("msg: %d, addr: 0x%04x, len: %d, flags: 0x%x",
+		     count, msgs[count].addr, msgs[count].len,
+		     msgs[count].flags);
 
 		do {
 			ret = i2c_davinci_xfer_msg(adap, &msgs[count],
-						   (count == (num - 1)));
+					   	   (count == (num - 1)));
 
 			if (ret < 0) {
-				dev_dbg(dev->dev, "Retrying ...\n");
+				DEB1 ("Retrying ...\n");
 				mdelay (1);
 				retries--;
 			} else
 				break;
 		} while (retries);
 
-		dev_dbg(dev->dev, "%s:%d ret: %d\n",
-			__FUNCTION__, __LINE__, ret);
+		DEB1("ret: %d", ret);
 
 		if (ret != msgs[count].len)
 			break;
 	}
 
-	if (ret >= 0 && num >= 1)
+	if (ret >= 0 && num > 1)
 		ret = num;
 
-	dev_dbg(dev->dev, "%s:%d ret: %d\n",
-		__FUNCTION__, __LINE__, ret);
+	DEB1("ret: %d", ret);
 
 	return ret;
 }
 
 static u32 i2c_davinci_func(struct i2c_adapter *adap)
 {
-	return I2C_FUNC_I2C | I2C_FUNC_SMBUS_EMUL;
+	return I2C_FUNC_I2C;
 }
 
 /*
@@ -384,7 +335,7 @@ static u32 i2c_davinci_func(struct i2c_adapter *adap)
  */
 static inline void i2c_davinci_complete_cmd(struct i2c_davinci_device *dev)
 {
-	complete(&dev->cmd_complete);
+	dev->cmd_complete = 1;
 	wake_up(&dev->cmd_wait);
 }
 
@@ -393,14 +344,14 @@ static inline void i2c_davinci_complete_cmd(struct i2c_davinci_device *dev)
  * occurs.
  */
 static irqreturn_t
-i2c_davinci_isr(int this_irq, void *dev_id)
+i2c_davinci_isr(int this_irq, void *dev_id, struct pt_regs *reg)
 {
 	struct i2c_davinci_device *dev = dev_id;
 	u32 stat;
 
-	while ((stat = dev->regs->icivr) != 0) {
-		dev_dbg(dev->dev, "%s: stat=0x%x\n", __FUNCTION__, stat);
+	DEB1("i2c_davinci_isr()\n");
 
+	while ((stat = dev->regs->icivr) != 0) {
 		switch (stat) {
 		case DAVINCI_I2C_ICIVR_INTCODE_AL:
 			dev->cmd_err |= DAVINCI_I2C_ICSTR_AL_MASK;
@@ -414,7 +365,6 @@ i2c_davinci_isr(int this_irq, void *dev_id)
 
 		case DAVINCI_I2C_ICIVR_INTCODE_RAR:
                         dev->regs->icstr |= DAVINCI_I2C_ICSTR_ARDY_MASK;
-			i2c_davinci_complete_cmd(dev);
                         break;
 
 		case DAVINCI_I2C_ICIVR_INTCODE_RDR:
@@ -449,7 +399,7 @@ i2c_davinci_isr(int this_irq, void *dev_id)
                         break;
 
 		case DAVINCI_I2C_ICIVR_INTCODE_AAS:
-			dev_warn(dev->dev, "Address as slave interrupt");
+			i2c_warn("Address as slave interrupt");
 			break;
 
 		default:
@@ -459,141 +409,149 @@ i2c_davinci_isr(int this_irq, void *dev_id)
 	return IRQ_HANDLED;
 }
 
+static int davinci_i2c_remove(struct device *dev)
+{
+	return 0;
+}
+
+static void davinci_i2c_device_release(struct device *dev)
+{
+	/* Nothing */
+}
+
 static struct i2c_algorithm i2c_davinci_algo = {
+	.name = "DAVINCI I2C algorithm",
+	.id = I2C_ALGO_EXP,
 	.master_xfer = i2c_davinci_xfer,
+	.smbus_xfer = NULL,
+	.slave_send = NULL,
+	.slave_recv = NULL,
+	.algo_control = NULL,
 	.functionality = i2c_davinci_func,
 };
 
-static int
-davinci_i2c_probe(struct platform_device *pdev)
-{
-	struct i2c_davinci_device *dev = &i2c_davinci_dev;
-	struct i2c_adapter	*adap;
-	struct resource		*mem, *irq;
-	int r;
-
-	/* NOTE: driver uses the static register mapping */
-	mem = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	if (!mem) {
-		dev_err(&pdev->dev, "no mem resource?\n");
-		return -ENODEV;
-	}
-	irq = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	if (!irq) {
-		dev_err(&pdev->dev, "no irq resource?\n");
-		return -ENODEV;
-	}
-
-	r = (int) request_mem_region(mem->start, (mem->end - mem->start) + 1,
-			driver_name);
-	if (!r) {
-		dev_err(&pdev->dev, "I2C region already claimed\n");
-		return -EBUSY;
-	}
-
-	memset(dev, 0, sizeof(struct i2c_davinci_device));
-	init_waitqueue_head(&dev->cmd_wait);
-	dev->dev = &pdev->dev;
-
-	/*
-	 * NOTE: On DaVinci EVM, the i2c bus frequency is set to 20kHz
-	 *	 so that the MSP430, which is doing software i2c, has
-	 *	 some extra processing time
-	 */
-	if (machine_is_davinci_evm())
-		bus_freq = 20;
-
-	else if (bus_freq > 200)
-		bus_freq = 400;	/* Fast mode */
-	else
-		bus_freq = 100;	/* Standard mode */
-
-	dev->clk = clk_get (&pdev->dev, "I2CCLK");
-	if (IS_ERR(dev->clk))
-		return -1;
-	clk_enable(dev->clk);
-
-	dev->regs = (davinci_i2cregsovly)mem->start;
-	i2c_davinci_reset(dev);
-
-	dev->irq = irq->start;
-	platform_set_drvdata(pdev, dev);
-
-	r = request_irq(dev->irq, i2c_davinci_isr, 0, driver_name, dev);
-	if (r) {
-		dev_err(&pdev->dev, "failure requesting irq %i\n", dev->irq);
-		goto do_unuse_clocks;
-	}
-
-	adap = &dev->adapter;
-	i2c_set_adapdata(adap, dev);
-	adap->owner = THIS_MODULE;
-	adap->class = I2C_CLASS_HWMON;
-	strncpy(adap->name, "DaVinci I2C adapter", sizeof(adap->name));
-	adap->algo = &i2c_davinci_algo;
-	adap->dev.parent = &pdev->dev;
-	adap->client_register = NULL;
-	adap->client_unregister = NULL;
-	adap->timeout = 1;
-	adap->retries = 1;
-
-	/* i2c device drivers may be active on return from add_adapter() */
-	r = i2c_add_adapter(adap);
-	if (r) {
-		dev_err(&pdev->dev, "failure adding adapter\n");
-		goto do_free_irq;
-	}
-
-	return 0;
-
-do_free_irq:
-	free_irq(dev->irq, dev);
-do_unuse_clocks:
-	clk_disable(dev->clk);
-	clk_put(dev->clk);
-	dev->clk = NULL;
-	release_mem_region(mem->start, (mem->end - mem->start) + 1);
-
-	return r;
-}
-
-static int
-davinci_i2c_remove(struct platform_device *pdev)
-{
-	struct i2c_davinci_device *dev = platform_get_drvdata(pdev);
-	struct resource		*mem;
-
-        clk_disable(dev->clk);
-	clk_put(dev->clk);
-	dev->clk = NULL;
-
-	i2c_davinci_dev.regs->icmdr = 0;
-	free_irq(IRQ_I2C, &i2c_davinci_dev);
-
-	i2c_del_adapter(&dev->adapter);
-	mem = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	release_mem_region(mem->start, (mem->end - mem->start) + 1);
-	return 0;
-}
-
-static struct platform_driver davinci_i2c_driver = {
-	.probe		= davinci_i2c_probe,
-	.remove		= davinci_i2c_remove,
-	.driver		= {
-		.name	= (char *)driver_name,
-	},
+static struct i2c_adapter i2c_davinci_adap = {
+	.owner = THIS_MODULE,
+	.name = "DAVINCI I2C adapter",
+	.id = I2C_ALGO_EXP,
+	.algo = &i2c_davinci_algo,
+	.algo_data = NULL,
+	.client_register = NULL,
+	.client_unregister = NULL,
 };
 
-/* I2C may be needed to bring up other drivers */
-static int __init
-davinci_i2c_init_driver(void)
-{
-	return platform_driver_register(&davinci_i2c_driver);
-}
-subsys_initcall(davinci_i2c_init_driver);
+static struct device_driver davinci_i2c_driver = {
+	.name = "davinci_i2c",
+	.bus = &platform_bus_type,
+	.remove = davinci_i2c_remove,
+};
 
-static void __exit davinci_i2c_exit_driver(void)
+static struct platform_device davinci_i2c_device = {
+	.name = "i2c",
+	.id = -1,
+	.dev = {
+		.driver = &davinci_i2c_driver,
+		.release = davinci_i2c_device_release,
+		},
+};
+
+static int __init i2c_davinci_init(void)
 {
-	platform_driver_unregister(&davinci_i2c_driver);
+	int status;
+	struct device 	*dev = NULL;
+
+	DEB0("%s %s", __TIME__, __DATE__);
+
+	DEB1("i2c_davinci_init()\n");
+
+#if 0
+	if (i2c_davinci_busFreq > 200)
+		i2c_davinci_busFreq = 400;	/*Fast mode */
+	else
+		i2c_davinci_busFreq = 100;	/*Standard mode */
+#endif
+
+	i2c_clock = clk_get (dev, "I2CCLK");	
+
+	if (IS_ERR(i2c_clock))
+        	return -1;
+        
+	clk_use (i2c_clock);
+	clk_enable (i2c_clock);
+	i2c_davinci_inputClock = clk_get_rate (i2c_clock);
+
+	DEB1 ("IP CLOCK = %ld\n", i2c_davinci_inputClock);
+
+	memset(&i2c_davinci_dev, 0, sizeof(i2c_davinci_dev));
+	init_waitqueue_head(&i2c_davinci_dev.cmd_wait);
+
+	i2c_davinci_dev.regs = (davinci_i2cregsovly)I2C_BASE;
+
+	status = (int)request_region(I2C_BASE, I2C_IOSIZE, MODULE_NAME);
+	if (!status) {
+		i2c_err("I2C is already in use\n");
+		return -ENODEV;
+	}
+
+	status = request_irq(IRQ_I2C, i2c_davinci_isr, 0, "i2c",
+			     &i2c_davinci_dev);
+	if (status) {
+		i2c_err("failed to request I2C IRQ");
+		goto do_release_region;
+	}
+
+	i2c_set_adapdata(&i2c_davinci_adap, &i2c_davinci_dev);
+	status = i2c_add_adapter(&i2c_davinci_adap);
+	if (status) {
+		i2c_err("failed to add adapter");
+		goto do_free_irq;
+		return status;
+	}
+
+	i2c_davinci_reset(&i2c_davinci_dev);
+
+	if (driver_register(&davinci_i2c_driver) != 0)
+		printk(KERN_ERR "Driver register failed for davinci_i2c\n");
+	if (platform_device_register(&davinci_i2c_device) != 0) {
+		printk(KERN_ERR "Device register failed for i2c\n");
+		driver_unregister(&davinci_i2c_driver);
+	}
+
+	return 0;
+
+      do_free_irq:
+	free_irq(IRQ_I2C, &i2c_davinci_dev);
+      do_release_region:
+	release_region(I2C_BASE, I2C_IOSIZE);
+
+	return status;
 }
-module_exit(davinci_i2c_exit_driver);
+
+static void __exit i2c_davinci_exit(void)
+{
+	struct i2c_davinci_device dev;
+
+        clk_disable (i2c_clock);
+        clk_unuse (i2c_clock);        
+	i2c_del_adapter(&i2c_davinci_adap);
+	dev.regs->icmdr = 0;
+	free_irq(IRQ_I2C, &i2c_davinci_dev);
+	release_region(I2C_BASE, I2C_IOSIZE);
+        driver_unregister(&davinci_i2c_driver);
+        platform_device_unregister(&davinci_i2c_device);
+}
+
+MODULE_AUTHOR("Texas Instruments India");
+MODULE_DESCRIPTION("TI DAVINCI I2C bus adapter");
+MODULE_LICENSE("GPL");
+
+module_param(i2c_davinci_busFreq, int, 0);
+MODULE_PARM_DESC(i2c_davinci_busFreq,
+		 "Set I2C bus frequency in KHz: 100 (Standard Mode) or 400 (Fast Mode)");
+
+module_param(i2c_davinci_debug, int, 0);
+MODULE_PARM_DESC(i2c_davinci_debug, "debug level - 0 off; 1 verbose;");
+
+/* i2c may be needed to bring up other drivers */
+subsys_initcall(i2c_davinci_init);
+module_exit(i2c_davinci_exit);

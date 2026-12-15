@@ -3,12 +3,12 @@
 #
 # $Id: Makefile.common,v 1.15 2004/11/26 12:28:22 dedekind Exp $
 
-obj-$(CONFIG_MTD_NAND)				+= nand.o nand_ecc.o
-obj-$(CONFIG_MTD_NAND_IDS)			+= nand_ids.o
+obj-$(CONFIG_MTD_NAND)			+= nand.o nand_ecc.o
+obj-$(CONFIG_MTD_NAND_IDS)		+= nand_ids.o
 
-obj-$(CONFIG_MTD_NAND_SPIA)			+= spia.o
-obj-$(CONFIG_MTD_NAND_AMS_DELTA)	+= ams-delta.o
-obj-$(CONFIG_MTD_NAND_TOTO)			+= toto.o
+obj-$(CONFIG_MTD_NAND_OHIO)		+= ohio_nand.o
+obj-$(CONFIG_MTD_NAND_SPIA)		+= spia.o
+obj-$(CONFIG_MTD_NAND_TOTO)		+= toto.o
 obj-$(CONFIG_MTD_NAND_AUTCPU12)		+= autcpu12.o
 obj-$(CONFIG_MTD_NAND_EDB7312)		+= edb7312.o
 obj-$(CONFIG_MTD_NAND_AU1550)		+= au1550nd.o
@@ -18,17 +18,6 @@ obj-$(CONFIG_MTD_NAND_DISKONCHIP)	+= diskonchip.o
 obj-$(CONFIG_MTD_NAND_H1900)		+= h1910.o
 obj-$(CONFIG_MTD_NAND_RTC_FROM4)	+= rtc_from4.o
 obj-$(CONFIG_MTD_NAND_SHARPSL)		+= sharpsl.o
-obj-$(CONFIG_MTD_NAND_TS7250)		+= ts7250.o
 obj-$(CONFIG_MTD_NAND_NANDSIM)		+= nandsim.o
-obj-$(CONFIG_MTD_NAND_CS553X)		+= cs553x_nand.o
-obj-$(CONFIG_MTD_NAND_NDFC)			+= ndfc.o
-obj-$(CONFIG_MTD_NAND_OMAP) 		+= omap-nand-flash.o
-obj-$(CONFIG_MTD_NAND_OMAP_HW)		+= omap-hw.o
-obj-$(CONFIG_MTD_NAND_DAVINCI)      += nand_davinci.o
-obj-$(CONFIG_MTD_NAND_DIRECT_AVM)   += direct_avm.o
-obj-$(CONFIG_MTD_NAND_COMPLETE_AVM) += avm_nand/
-
-CFLAGS_direct_avm.o                 += -Wextra -Werror
-   
 
 nand-objs = nand_base.o nand_bbt.o

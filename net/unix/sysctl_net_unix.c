@@ -12,7 +12,7 @@
 #include <linux/mm.h>
 #include <linux/sysctl.h>
 
-#include <net/af_unix.h>
+extern int sysctl_unix_max_dgram_qlen;
 
 static ctl_table unix_table[] = {
 	{

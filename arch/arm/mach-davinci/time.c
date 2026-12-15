@@ -11,28 +11,32 @@
  * whether express or implied.
  *
  */
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
+#include <linux/time.h>
+#include <linux/timex.h>
 #include <linux/types.h>
+#include <linux/sched.h>
 #include <linux/interrupt.h>
-#include <linux/clk.h>
-#include <linux/ioport.h>
+#include <linux/hrtime.h>
 
 #include <asm/io.h>
 #include <asm/hardware.h>
 #include <asm/system.h>
+#include <asm/leds.h>
 #include <asm/irq.h>
 #include <asm/mach/irq.h>
 #include <asm/mach/time.h>
 
+#include <asm/arch/timex.h>
+#include <asm/arch/irqs.h>
 #include <asm/errno.h>
-
-#define AVM_TINSOFTFIX 0
+#include <asm/hrtime.h> /* for cycles-to-nsec macros */
 
 enum {
 	T0_BOT = 0, T0_TOP, T1_BOT, T1_TOP, NUM_TIMERS,
 };
-
 #define IS_TIMER1(id)    (id & 0x2)
 #define IS_TIMER0(id)    (!IS_TIMER1(id))
 #define IS_TIMER_TOP(id) ((id & 0x1))
@@ -50,25 +54,13 @@ int timer_irqs[NUM_TIMERS] = {
  * 32-bit timers used as follows:
  *
  * T0_BOT: Timer 0, bottom:  free-running counter, used for cycle counter
- * T0_TOP: Timer 0, top   :  reserved for high-res timers (dspllink)
+ * T0_TOP: Timer 0, top   :  high-res timer programmable timer
  * T1_BOT: Timer 1, bottom:  reserved for DSP
  * T1_TOP: Timer 1, top   :  Linux system tick
  */
-#if AVM_TINSOFTFIX
-/* move free running to t1_bot and use t0_top as prescaler for t0_bot
- * this must also be done in dsplink (dsplink/gpp/src/ldrv/HAL/Davinci/hal_rtc.c)!
- * if clksrc=1 extern tin0  use prescale 1 = div 2
- * if clksrc=0 intern 27MHz use prescale 7 = div 8
- */
-#define TID_DSP     T0_TOP
-#define TID_HRT     T0_TOP
-#define TID_FREERUN T1_BOT
 #define TID_SYSTEM  T1_TOP
-#else
 #define TID_FREERUN T0_BOT
 #define TID_HRT     T0_TOP
-#define TID_SYSTEM  T1_TOP
-#endif
 
 /* timer regs */
 typedef struct davinci_timer_regs_s {
@@ -107,38 +99,7 @@ static davinci_timer_t davinci_timers[];
    (volatile davinci_timer_regs_t*)IO_ADDRESS(DAVINCI_TIMER1_BASE) :  \
    (volatile davinci_timer_regs_t*)IO_ADDRESS(DAVINCI_TIMER0_BASE))
 
-/* cycles to nsec conversions taken from arch/i386/kernel/timers/timer_tsc.c,
- * converted to use kHz by Kevin Hilman */
-/* convert from cycles(64bits) => nanoseconds (64bits)
- *  basic equation:
- *		ns = cycles / (freq / ns_per_sec)
- *		ns = cycles * (ns_per_sec / freq)
- *		ns = cycles * (10^9 / (cpu_khz * 10^3))
- *		ns = cycles * (10^6 / cpu_khz)
- *
- *	Then we use scaling math (suggested by george at mvista.com) to get:
- *		ns = cycles * (10^6 * SC / cpu_khz / SC
- *		ns = cycles * cyc2ns_scale / SC
- *
- *	And since SC is a constant power of two, we can convert the div
- *  into a shift.
- *			-johnstul at us.ibm.com "math is hard, lets go shopping!"
- */
-static unsigned long cyc2ns_scale;
-#define CYC2NS_SCALE_FACTOR 10 /* 2^10, carefully chosen */
-
-static inline void set_cyc2ns_scale(unsigned long cpu_khz)
-{
-	cyc2ns_scale = (1000000 << CYC2NS_SCALE_FACTOR)/cpu_khz;
-}
-
-static inline unsigned long long cycles_2_ns(unsigned long long cyc)
-{
-	return (cyc * cyc2ns_scale) >> CYC2NS_SCALE_FACTOR;
-}
-
-static int davinci_timer32_config(davinci_timer_t *t)
-{
+static int davinci_timer32_config(davinci_timer_t *t) {
 	volatile davinci_timer_regs_t *regs = t->regs;
 	u32 enamode_shift, reset_shift;
 	int ret = 0;
@@ -165,10 +126,11 @@ static int davinci_timer32_config(davinci_timer_t *t)
 	/* Set enable mode */
 	if (t->opts & TIMER_ONE_SHOT) {
 		regs->tcr |= 0x1 << enamode_shift;
-	} else if (t->opts & TIMER_CONTINUOUS) {
+	}
+	else if (t->opts & TIMER_CONTINUOUS) {
 		regs->tcr |= 0x2 << enamode_shift;
 	}
-	else {	/* TIMER_DISABLED */
+	else { /* TIMER_DISABLED */
 		regs->tcr &= ~(0x3 << enamode_shift);
 	}
 
@@ -178,11 +140,10 @@ static int davinci_timer32_config(davinci_timer_t *t)
 	return ret;
 }
 
-static inline u32 davinci_timer32_read(davinci_timer_t *t)
-{
+static inline u32 davinci_timer32_read(davinci_timer_t *t) {
 	volatile davinci_timer_regs_t *regs = t->regs;
 
-	if (IS_TIMER_TOP(t->id)) {
+	if IS_TIMER_TOP(t->id) {
 		return regs->tim34;
 	}
 	else {
@@ -190,17 +151,11 @@ static inline u32 davinci_timer32_read(davinci_timer_t *t)
 	}
 }
 
-#if defined(CONFIG_CHECK_IDLE) || defined(CONFIG_AVM_SIMPLE_PROFILING) 
-signed int davinci_get_check_idle_timer(void) {
-    return (signed int)davinci_timer32_read(&davinci_timers[TID_FREERUN]);
-}
-#endif /*--- #if defined(CONFIG_CHECK_IDLE) || defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
-
 /*
  * Last processed system timer interrupt
  */
 static unsigned long davinci_timer32_last = 0;
-static irqreturn_t system_timer_interrupt(int irq, void *dev_id)
+static irqreturn_t system_timer_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	unsigned long now, latency;
 
@@ -210,74 +165,144 @@ static irqreturn_t system_timer_interrupt(int irq, void *dev_id)
 	davinci_timer32_last = now - latency;
 
 	/* Do the Linux timer operations */
-	timer_tick();
+	timer_tick(regs);
 	write_sequnlock(&xtime_lock);
 
 	return IRQ_HANDLED;
 }
 
-static unsigned long davinci_gettimeoffset(void)
+unsigned long davinci_gettimeoffset(void)
 {
 	unsigned long now, elapsed, nsec;
 
 	now = davinci_timer32_read(&davinci_timers[TID_FREERUN]);
 	elapsed = now - davinci_timer32_last;
 
-	nsec = (unsigned long)cycles_2_ns(elapsed);
+	nsec = arch_cycle_to_nsec(elapsed);
 	return nsec / 1000;
 }
 
-static irqreturn_t freerun_interrupt(int irq, void *dev_id)
-{
+static irqreturn_t freerun_interrupt(int irq, void *dev_id, struct pt_regs *regs) {
 	/* TODO: keep track of roll-overs for 64-bit cycle-count */
 	return IRQ_HANDLED;
 }
 
+cycles_t davinci_get_cycles(void) {
+	return davinci_timer32_read(&davinci_timers[TID_FREERUN]);
+}
+
+#ifdef CONFIG_HIGH_RES_TIMERS
+int
+schedule_hr_timer_int(unsigned long ref_jiffies, int ref_cycles)
+{
+	unsigned long temp_cycles, jiffies_f = jiffies;
+	davinci_timer_t *t = &davinci_timers[TID_HRT];
+
+	BUG_ON(ref_cycles < 0);
+
+	/*
+	 * Get offset from last jiffy
+	 */
+	temp_cycles = (ref_jiffies - jiffies_f) * arch_cycles_per_jiffy +
+	    ref_cycles - get_arch_cycles(jiffies_f);
+
+	if ((long) (ref_jiffies - jiffies_f) <= 0 && (long) temp_cycles < 0)
+		return -ETIME;
+
+	t->period = temp_cycles;
+	t->opts   = TIMER_ONE_SHOT;
+	davinci_timer32_config(t);
+
+	return 0;
+}
+
+int
+get_arch_cycles(unsigned long ref_jiffies)
+{
+	extern unsigned long do_getmachinecycles(void);
+	int ret;
+	unsigned now;
+	unsigned temp_jiffies;
+	unsigned diff_jiffies;
+
+	do {
+		/* snapshot jiffies */
+		temp_jiffies = jiffies;
+		barrier();
+
+		/* calculate cycles since the current jiffy */
+		now = davinci_timer32_read(&davinci_timers[TID_FREERUN]);
+		ret = now - davinci_timer32_last;
+
+		/* compensate for ref_jiffies in the past */
+		if (unlikely(diff_jiffies = jiffies - ref_jiffies))
+			ret += diff_jiffies * arch_cycles_per_jiffy;
+
+		barrier();
+		/* repeat if we didn't have a consistent view of the world */
+	} while (unlikely(temp_jiffies != jiffies));
+
+	return ret;
+}
+
+static irqreturn_t
+hr_timer_interrupt(int irq, void *dev_id, struct pt_regs *regs)
+{
+	do_hr_timer_int();
+
+	return IRQ_HANDLED;
+}
+
+static int
+hr_timer_init(void)
+{
+	int ret = 0;
+
+	/* Initialized by init of davinci_timers[] array */
+
+	return ret;
+}
+
+__initcall(hr_timer_init);
+#endif /* CONFIG_HIGH_RES_TIMERS */
+
 static davinci_timer_t davinci_timers[NUM_TIMERS] = {
-#if AVM_TINSOFTFIX
-	[TID_DSP] = {
-		.name      = "dsp prescaler",
-		.period    = 0xffffffff,
+	[TID_SYSTEM] = {
+		.name      = "system tick",
+		.period    = ((CLOCK_TICK_RATE / HZ) - 1),
 		.opts      = TIMER_CONTINUOUS,
 		.irqaction = {
-			.flags   = IRQF_DISABLED | IRQF_TIMER,
-			.handler = freerun_interrupt,
+			.flags   = SA_INTERRUPT | SA_NODELAY,
+			.handler = system_timer_interrupt,
 		}
-	},	
-#endif
+	},
 	[TID_FREERUN] = {
 		.name       = "free-run counter",
 		.period     = 0xffffffff,
 		.opts       = TIMER_CONTINUOUS,
 		.irqaction = {
-			.flags   = IRQF_DISABLED | IRQF_TIMER,
+			.flags   = SA_INTERRUPT,
 			.handler = freerun_interrupt,
 		}
 	},
-	[TID_SYSTEM] = {
-		.name      = "system tick",
-		.period    = (CLOCK_TICK_RATE / (HZ))-1,
-		.opts      = TIMER_CONTINUOUS,
+#ifdef CONFIG_HIGH_RES_TIMERS
+	[TID_HRT] = {
+		.name       = "high-res timer",
+		.opts       = TIMER_DISABLED,
+		.period     = 0,
 		.irqaction = {
-			.flags   = IRQF_DISABLED | IRQF_TIMER,
-			.handler = system_timer_interrupt,
+			.flags = SA_INTERRUPT | SA_NODELAY,
+			.handler = hr_timer_interrupt,
 		}
 	},
+#endif
 };
 
-struct resource my_timer_resource[NUM_TIMERS];
-
-static void __init davinci_timer_init(void)
+void __init davinci_timer_init(void)
 {
 	volatile davinci_timer_regs_t *t0 = davinci_timer_base(T0_BOT);
 	volatile davinci_timer_regs_t *t1 = davinci_timer_base(T1_BOT);
 	int i;
-	struct clk *tclk;
-
-	tclk = clk_get(NULL,"TIMERCLK");
-	if( tclk ) {
-		clk_enable(tclk);
-	}
 
 	/* Disabled, Internal clock source */
 	t0->tcr = 0x0;
@@ -301,19 +326,8 @@ static void __init davinci_timer_init(void)
 	t1->tim12 = 0;
 	t1->tim34 = 0;
 
-	set_cyc2ns_scale(CLOCK_TICK_RATE / 1000);
-
-	for (i=0; i< ARRAY_SIZE(davinci_timers); i++) {
+	for(i=0; i<sizeof(davinci_timers)/sizeof(davinci_timer_t); i++) {
 		davinci_timer_t *t = &davinci_timers[i];
-
-        if(t->name) {
-            my_timer_resource[i].name = t->name;
-            my_timer_resource[i].start = i;
-            my_timer_resource[i].end   = i;
-
-            if(request_resource(&timer_resource, &my_timer_resource[i])) 
-                printk(KERN_ERR "ERROR: could not allocate timer resource for timer %u\n", i);
-        }
 
 		if (t->name) {
 			t->id = i;
@@ -333,8 +347,6 @@ struct sys_timer davinci_timer = {
 };
 
 
-
-#ifndef CONFIG_AVM_WATCHDOG
 void davinci_watchdog_reset(void) {
 	volatile davinci_timer_regs_t *davinci_wdt = 
 		(volatile davinci_timer_regs_t *)IO_ADDRESS(DAVINCI_WDOG_BASE);
@@ -353,10 +365,15 @@ void davinci_watchdog_reset(void) {
 	davinci_wdt->wdtcr = 0xA5C64000;
 
 	/* put watchdog in active state */
-	davinci_wdt->wdtcr = 0xDA7E4000;
+	davinci_wdt->wdtcr = 0xDA7E4000;	
 
-	/* write an invalid value to the WDKEY field to trigger
+	/* write an invalid value to the WDKEY field to trigger 
 	 * a watchdog reset */
 	davinci_wdt->wdtcr = 0x00004000;
 }
-#endif /*--- #ifndef CONFIG_AVM_WATCHDOG ---*/
+
+u32 davinci_timer_read(int clock_id) {
+	davinci_timer_t *t = &davinci_timers[clock_id];
+
+	return davinci_timer32_read(t);
+}

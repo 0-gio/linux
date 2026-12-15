@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *
+ *   
  *   Copyright (C) 2004 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -14,8 +14,9 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/sysctl.h>
@@ -23,7 +24,7 @@
 #include <asm/uaccess.h>
 #include <linux/ctype.h>
 #include <asm/mach_avm.h>
-/*--- #include <linux/devfs_fs_kernel.h> ---*/
+#include <linux/devfs_fs_kernel.h>
 #include <asm/semaphore.h>
 #if defined(CONFIG_PROC_FS)
 #include <linux/proc_fs.h>
@@ -45,17 +46,17 @@ static char info[ADAM2_ENV_STR_SIZE];
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int avm_urlader_getenv_proc(ctl_table   *ctl,
-                                   int          write,
-                                   struct file *filp,
-                                   void        *buffer,
-                                   size_t      *lenp,
+static int avm_urlader_getenv_proc(ctl_table   *ctl, 
+                                   int          write, 
+                                   struct file *filp, 
+                                   void        *buffer, 
+                                   size_t      *lenp, 
                                    loff_t      *ppos) {
     char *val, len;
     char *default_val = NULL;
     int free_val;
 
-    /*--- printk("[avm_urlader_getenv_proc]: filp->f_pos=%u ctl->ctl_name=%u, write=%u *lenp=%u *ppos=%u\n", ---*/
+    /*--- printk("[avm_urlader_getenv_proc]: filp->f_pos=%u ctl->ctl_name=%u, write=%u *lenp=%u *ppos=%u\n", ---*/ 
             /*--- (int)filp->f_pos, (int)ctl->ctl_name, (int)write, (int)*lenp, (int)*ppos); ---*/
 
     if(write) {
@@ -66,7 +67,7 @@ static int avm_urlader_getenv_proc(ctl_table   *ctl,
 		*lenp = 0;
 		return 0;
 	}
-
+        
 	switch(ctl->ctl_name) {
         case FLASH_FS_ANNEX:
             default_val = "B";
@@ -127,13 +128,13 @@ static int avm_urlader_setenv_sysctl(ctl_table *ctl, int write, struct file * fi
 	char *var, *val, *ptr;
         int ret, i;
         size_t total, len;
-
+	
 
 	if (!*lenp || (filp->f_pos && !write)) {
 		*lenp = 0;
 		return 0;
 	}
-
+        
 	if(ctl->ctl_name != DEV_ADAM2_ENV) {
                 return -ENODEV;
     }
@@ -143,9 +144,9 @@ static int avm_urlader_setenv_sysctl(ctl_table *ctl, int write, struct file * fi
 
                 ptr = strpbrk(info, " \t");
                 if(!ptr)	{
-			/* We have no way to distinguish between unsetting a
+			/* We have no way to distinguish between unsetting a 
 			 * variable and setting a non-value variable.
-			 *
+			 * 
 			 * Consequently, we will treat any variable
 			 * without a value as an unset request.
 			 */
@@ -176,7 +177,7 @@ static int avm_urlader_setenv_sysctl(ctl_table *ctl, int write, struct file * fi
 
 				if(len > *lenp - total)
 					len = *lenp - total;
-
+			        
 				if(len) {
 					if(copy_to_user(buffer+total, info, len))
 						return -EFAULT;
@@ -187,61 +188,30 @@ static int avm_urlader_setenv_sysctl(ctl_table *ctl, int write, struct file * fi
 				}
 #endif /*--- #if !defined(CONFIG_TFFS_ENV) ---*/
 				total += len;
-                len = 0;
-			}
+                len = 0; 
+			} 
 		}
 		*lenp = total;
         *ppos += total;
 		filp->f_pos += total;
 	}
-
+	
     return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 ctl_table avm_urlader_env_table[] = {
-	{
-        .ctl_name       = DEV_ADAM2_ENV, 
-        .procname       = "environment", 
-        .data           = info, 
-        .maxlen         = ADAM2_ENV_STR_SIZE, 
-        .mode           = 0644, 
-        .child          = NULL, 
-        .proc_handler   = &avm_urlader_setenv_sysctl 
-    }, {
-        .ctl_name       = FLASH_FS_FIRMWARE_VERSION, 
-        .procname       = "firmware_version", 
-        .data           = info, 
-        .maxlen         = ADAM2_ENV_STR_SIZE, 
-        .mode           = 0644, 
-        .child          = NULL, 
-        .proc_handler   = &avm_urlader_getenv_proc
-    }, {
-        .ctl_name       = FLASH_FS_ANNEX, 
-        .procname       = "annex",            
-        .data           = info, 
-        .maxlen         = ADAM2_ENV_STR_SIZE, 
-        .mode           = 0644, 
-        .child          = NULL, 
-        .proc_handler   = &avm_urlader_getenv_proc
-    }, {
-        .ctl_name       = 0
-    }
-};
+	{DEV_ADAM2_ENV, "environment", info, ADAM2_ENV_STR_SIZE, 0644, NULL, &avm_urlader_setenv_sysctl },
+	{FLASH_FS_FIRMWARE_VERSION, "firmware_version", info, ADAM2_ENV_STR_SIZE, 0644, NULL, &avm_urlader_getenv_proc},
+	{FLASH_FS_ANNEX, "annex",            info, ADAM2_ENV_STR_SIZE, 0644, NULL, &avm_urlader_getenv_proc},
+	{0}
+	};
 
 ctl_table avm_urlader_root_table[] = {
-	{
-        .ctl_name       = DEV_ADAM2_ENV, 
-        .procname       = "urlader", 
-        .data           = NULL, 
-        .maxlen         = 0, 
-        .mode           = 0555, 
-        .child          = avm_urlader_env_table 
-    }, {
-        .ctl_name       = 0
-    }
-};
+	{DEV_ADAM2_ENV, "urlader", NULL, 0, 0555, avm_urlader_env_table },
+	{0}
+	};
 
 static struct ctl_table_header *avm_urlader_sysctl_header;
 
@@ -264,13 +234,13 @@ static void avm_urlader_env_sysctl_register(void)
 }
 
 #if defined(MODULE)
-static void avm_urlader_env_sysctl_unregister(void)
+static void avm_urlader_env_sysctl_unregister(void) 
 {
 	unregister_sysctl_table(avm_urlader_sysctl_header);
 }
 #endif /*--- #if defined(MODULE) ---*/
 
-int avm_urlader_env_init(void)
+int avm_urlader_env_init(void) 
 {
 	avm_urlader_env_sysctl_register();
 	printk(KERN_INFO "Adam2 environment variables API installed.\n");
@@ -278,7 +248,7 @@ int avm_urlader_env_init(void)
 }
 
 #if defined(MODULE)
-void avm_urlader_env_exit(void)
+void avm_urlader_env_exit(void) 
 {
 	avm_urlader_env_sysctl_unregister();
 }
@@ -419,9 +389,7 @@ int tffs_write_proc(struct file *file, const char *buffer, unsigned long count, 
     void *Handle;
     int status = 0;
 
-    if(count > sizeof(page)) {
-		return -EFAULT;
-    }
+
 	if( copy_from_user(page, buffer, count) ) {
 		return -EFAULT;
 	}

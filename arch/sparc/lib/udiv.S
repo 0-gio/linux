@@ -43,9 +43,7 @@
 
 
 	.globl .udiv
-	.globl _Udiv
 .udiv:
-_Udiv:	/* needed for export */
 
 	! Ready to divide.  Compute size of quotient; scale comparand.
 	orcc	%o1, %g0, %o5

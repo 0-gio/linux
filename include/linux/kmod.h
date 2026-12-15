@@ -20,6 +20,7 @@
  */
 
 #include <linux/stddef.h>
+#include <linux/config.h>
 #include <linux/errno.h>
 #include <linux/compiler.h>
 
@@ -30,7 +31,7 @@
  * usually useless though. */
 extern int request_module(const char * name, ...) __attribute__ ((format (printf, 1, 2)));
 #else
-static inline int request_module(const char * name __attribute__((unused)) , ...) { return -ENOSYS; }
+static inline int request_module(const char * name, ...) { return -ENOSYS; }
 #endif
 
 #define try_then_request_module(x, mod...) ((x) ?: (request_module(mod), (x)))
@@ -46,9 +47,5 @@ call_usermodehelper(char *path, char **argv, char **envp, int wait)
 }
 
 extern void usermodehelper_init(void);
-
-struct file;
-extern int call_usermodehelper_pipe(char *path, char *argv[], char *envp[],
-				    struct file **filp);
 
 #endif /* __LINUX_KMOD_H__ */

@@ -11,6 +11,7 @@
  *    Copyright (C) 1997 Martin Mares <mj@atrey.karlin.mff.cuni.cz>
  */
 
+#include <linux/config.h>
 #include <linux/sched.h>
 #include <linux/delay.h>
 
@@ -27,7 +28,9 @@ void __delay(unsigned long loops)
          * yield the megahertz number of the cpu. The important function
          * is udelay and that is done using the tod clock. -- martin.
          */
-	asm volatile("0: brct %0,0b" : : "d" ((loops/2) + 1));
+        __asm__ __volatile__(
+                "0: brct %0,0b"
+                : /* no outputs */ : "r" (loops/2) );
 }
 
 /*
@@ -36,12 +39,13 @@ void __delay(unsigned long loops)
  */
 void __udelay(unsigned long usecs)
 {
-	uint64_t start_cc;
+        uint64_t start_cc, end_cc;
 
         if (usecs == 0)
                 return;
-	start_cc = get_clock();
+        asm volatile ("STCK %0" : "=m" (start_cc));
         do {
 		cpu_relax();
-	} while (((get_clock() - start_cc)/4096) < usecs);
+                asm volatile ("STCK %0" : "=m" (end_cc));
+        } while (((end_cc - start_cc)/4096) < usecs);
 }

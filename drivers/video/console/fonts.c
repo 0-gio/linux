@@ -12,6 +12,7 @@
  * for more details.
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/string.h>
@@ -22,7 +23,7 @@
 
 #define NO_FONTS
 
-static const struct font_desc *fonts[] = {
+static struct font_desc *fonts[] = {
 #ifdef CONFIG_FONT_8x8
 #undef NO_FONTS
     &font_vga_8x8,
@@ -65,7 +66,7 @@ static const struct font_desc *fonts[] = {
 #endif
 };
 
-#define num_fonts ARRAY_SIZE(fonts)
+#define num_fonts (sizeof(fonts)/sizeof(*fonts))
 
 #ifdef NO_FONTS
 #error No fonts configured.
@@ -83,7 +84,7 @@ static const struct font_desc *fonts[] = {
  *
  */
 
-const struct font_desc *find_font(const char *name)
+struct font_desc *find_font(char *name)
 {
    unsigned int i;
 
@@ -107,10 +108,10 @@ const struct font_desc *find_font(const char *name)
  *
  */
 
-const struct font_desc *get_default_font(int xres, int yres)
+struct font_desc *get_default_font(int xres, int yres)
 {
     int i, c, cc;
-    const struct font_desc *f, *g;
+    struct font_desc *f, *g;
 
     g = NULL;
     cc = -10000;
@@ -137,6 +138,7 @@ const struct font_desc *get_default_font(int xres, int yres)
     return g;
 }
 
+EXPORT_SYMBOL(fonts);
 EXPORT_SYMBOL(find_font);
 EXPORT_SYMBOL(get_default_font);
 

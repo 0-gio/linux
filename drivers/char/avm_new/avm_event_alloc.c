@@ -24,11 +24,13 @@
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
+#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
+#include <linux/devfs_fs_kernel.h>
 #include <linux/fs.h>
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
@@ -90,7 +92,7 @@ struct _avm_event_queue free_Datas;
 \*------------------------------------------------------------------------------------------*/
 static int atomic_sub_and_test_zero(unsigned int *Addr, unsigned int value) {
     int ret = 0;
-    unsigned long flags;
+    int flags;
     LOCAL_LOCK();
     if(*Addr) {
         *Addr -= value;
@@ -143,8 +145,6 @@ int avm_event_deinit2(void) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-/*--- #pragma GCC push_options ---*/
-/*--- #pragma GCC optimize ("-O1") ---*/
 int avm_event_init2(unsigned int max_items, unsigned int max_datas) {
     unsigned int i;
 
@@ -166,9 +166,8 @@ int avm_event_init2(unsigned int max_items, unsigned int max_datas) {
         free_Items.data[i] = &Items[i];
         if(i < max_items - 1)
             Items[i].debug = (struct _avm_event_data *) &(Items[i + 1]);
-        else
-            Items[i].debug = NULL;
     }
+    Items[i].debug = NULL;
 
     free_Items.rx    = 0;
     free_Items.tx    = max_items;
@@ -191,16 +190,15 @@ int avm_event_init2(unsigned int max_items, unsigned int max_datas) {
         return -ENOMEM;
     }
 
-    avm_event_first_Data = (struct _avm_event_data *)&(free_Datas.data[0]);
+    avm_event_first_Data = (struct _avm_event_data *)&(free_Datas.data[i]);
     for(i = 0 ; i < max_datas ; i++) {
         Datas[i].data = NULL;
         Datas[i].data_length = 0;
         free_Datas.data[i] = &Datas[i];
         if(i < max_datas - 1)
             Datas[i].debug = &(Datas[i + 1]);
-        else
-            Datas[i].debug = NULL;
     }
+    Datas[i].debug = NULL;
 
     free_Datas.rx    = 0;
     free_Datas.tx    = max_datas;
@@ -209,13 +207,12 @@ int avm_event_init2(unsigned int max_items, unsigned int max_datas) {
 
     return 0;
 }
-/*--- #pragma GCC pop_options ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _avm_event_data *avm_event_alloc_data(void) {
     struct _avm_event_data *D;
-    unsigned long flags;
+    int flags;
     LOCAL_LOCK();
 
     if(free_Datas.rx == free_Datas.tx) {
@@ -240,7 +237,7 @@ struct _avm_event_data *avm_event_alloc_data(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void avm_event_free_data(struct _avm_event_data *D) {
-    unsigned long flags;
+    int flags;
 
     if(atomic_sub_and_test_zero(&(D->link_count), 1) == 0) {
         return;
@@ -264,7 +261,7 @@ void avm_event_free_data(struct _avm_event_data *D) {
 \*------------------------------------------------------------------------------------------*/
 struct _avm_event_item *avm_event_alloc_item(void) {
     struct _avm_event_item *I;
-    unsigned long flags;
+    int flags;
     LOCAL_LOCK();
 
     if(free_Items.rx == free_Items.tx) {
@@ -286,7 +283,7 @@ struct _avm_event_item *avm_event_alloc_item(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void avm_event_free_item(struct _avm_event_item *I) {
-    unsigned long flags;
+    int flags;
 
     if(I->data) {
         avm_event_free_data((struct _avm_event_data *) I->data);

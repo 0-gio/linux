@@ -8,9 +8,10 @@
  */
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
+#include <linux/config.h>
 #include <linux/sched.h>
 #include <linux/kernel_stat.h>
-#include <asm/irq_regs.h>
+#include <asm/ptrace.h>
 #include <asm/gt64120.h>
 
 /*
@@ -19,7 +20,7 @@
  * differently than other MIPS interrupts.
  */
 
-static irqreturn_t gt64120_irq(int irq, void *dev_id)
+static void gt64120_irq(int irq, void *dev_id, struct pt_regs *regs)
 {
 	unsigned int irq_src, int_high_src, irq_src_mask, int_high_src_mask;
 	int handled = 0;
@@ -34,16 +35,14 @@ static irqreturn_t gt64120_irq(int irq, void *dev_id)
 	if (irq_src & 0x00000800) {	/* Check for timer interrupt */
 		handled = 1;
 		irq_src &= ~0x00000800;
-		do_timer(1);
+		do_timer(regs);
 #ifndef CONFIG_SMP
-		update_process_times(user_mode(get_irq_regs()));
+		update_process_times(user_mode(regs));
 #endif
 	}
 
 	GT_WRITE(GT_INTRCAUSE_OFS, 0);
 	GT_WRITE(GT_HINTRCAUSE_OFS, 0);
-
-	return IRQ_HANDLED;
 }
 
 /*
@@ -79,7 +78,7 @@ void gt64120_time_init(void)
 	 * the values to the correct interrupt line.
 	 */
 	timer.handler = gt64120_irq;
-	timer.flags = IRQF_SHARED | IRQF_DISABLED;
+	timer.flags = SA_SHIRQ | SA_INTERRUPT;
 	timer.name = "timer";
 	timer.dev_id = NULL;
 	timer.next = NULL;

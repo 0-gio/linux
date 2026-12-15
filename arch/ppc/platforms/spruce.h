@@ -1,5 +1,5 @@
 /*
- * arch/ppc/platforms/spruce.h
+ * include/asm-ppc/platforms/spruce.h
  *
  * Definitions for IBM Spruce reference board support
  *

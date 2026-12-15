@@ -115,10 +115,17 @@ MODULE_PARM_DESC(osrun_time, "how many seconds to wait for the ICS2115 OS");
 
 #ifdef WF_DEBUG
 
+#if defined(NEW_MACRO_VARARGS) || __GNUC__ >= 3
 #define DPRINT(cond, ...) \
        if ((dev->debug & (cond)) == (cond)) { \
 	     snd_printk (__VA_ARGS__); \
        }
+#else
+#define DPRINT(cond, args...) \
+       if ((dev->debug & (cond)) == (cond)) { \
+	     snd_printk (args); \
+       }
+#endif
 #else
 #define DPRINT(cond, args...)
 #endif /* WF_DEBUG */
@@ -137,13 +144,13 @@ MODULE_PARM_DESC(osrun_time, "how many seconds to wait for the ICS2115 OS");
 static int wavefront_delete_sample (snd_wavefront_t *, int sampnum);
 static int wavefront_find_free_sample (snd_wavefront_t *);
 
-struct wavefront_command {
+typedef struct {
 	int cmd;
 	char *action;
 	unsigned int read_cnt;
 	unsigned int write_cnt;
 	int need_ack;
-};
+} wavefront_command;
 
 static struct {
 	int errno;
@@ -163,7 +170,7 @@ static struct {
 
 #define NEEDS_ACK 1
 
-static struct wavefront_command wavefront_commands[] = {
+static wavefront_command wavefront_commands[] = {
 	{ WFC_SET_SYNTHVOL, "set synthesizer volume", 0, 1, NEEDS_ACK },
 	{ WFC_GET_SYNTHVOL, "get synthesizer volume", 1, 0, 0},
 	{ WFC_SET_NVOICES, "set number of voices", 0, 1, NEEDS_ACK },
@@ -242,7 +249,7 @@ wavefront_errorstr (int errnum)
 	return "Unknown WaveFront error";
 }
 
-static struct wavefront_command *
+static wavefront_command *
 wavefront_get_command (int cmd) 
 
 {
@@ -254,7 +261,7 @@ wavefront_get_command (int cmd)
 		}
 	}
 
-	return NULL;
+	return (wavefront_command *) 0;
 }
 
 static inline int
@@ -268,7 +275,8 @@ static int
 wavefront_sleep (int limit)
 
 {
-	schedule_timeout_interruptible(limit);
+	set_current_state(TASK_INTERRUPTIBLE);
+	schedule_timeout(limit);
 
 	return signal_pending(current);
 }
@@ -338,9 +346,9 @@ snd_wavefront_cmd (snd_wavefront_t *dev,
 	int ack;
 	unsigned int i;
 	int c;
-	struct wavefront_command *wfcmd;
+	wavefront_command *wfcmd;
 
-	if ((wfcmd = wavefront_get_command (cmd)) == NULL) {
+	if ((wfcmd = wavefront_get_command (cmd)) == (wavefront_command *) 0) {
 		snd_printk ("command 0x%x not supported.\n",
 			cmd);
 		return 1;
@@ -866,7 +874,7 @@ wavefront_send_sample (snd_wavefront_t *dev,
 	   divided by 2.
         */
 
-	u16 sample_short = 0;
+	u16 sample_short;
 	u32 length;
 	u16 __user *data_end = NULL;
 	unsigned int i;
@@ -1618,7 +1626,7 @@ wavefront_synth_control (snd_wavefront_card_t *acard,
 }
 
 int 
-snd_wavefront_synth_open (struct snd_hwdep *hw, struct file *file)
+snd_wavefront_synth_open (snd_hwdep_t *hw, struct file *file)
 
 {
 	if (!try_module_get(hw->card->module))
@@ -1628,7 +1636,7 @@ snd_wavefront_synth_open (struct snd_hwdep *hw, struct file *file)
 }
 
 int 
-snd_wavefront_synth_release (struct snd_hwdep *hw, struct file *file)
+snd_wavefront_synth_release (snd_hwdep_t *hw, struct file *file)
 
 {
 	module_put(hw->card->module);
@@ -1636,18 +1644,18 @@ snd_wavefront_synth_release (struct snd_hwdep *hw, struct file *file)
 }
 
 int
-snd_wavefront_synth_ioctl (struct snd_hwdep *hw, struct file *file,
+snd_wavefront_synth_ioctl (snd_hwdep_t *hw, struct file *file,
 			   unsigned int cmd, unsigned long arg)
 
 {
-	struct snd_card *card;
+	snd_card_t *card;
 	snd_wavefront_t *dev;
 	snd_wavefront_card_t *acard;
 	wavefront_control *wc;
 	void __user *argp = (void __user *)arg;
 	int err;
 
-	card = (struct snd_card *) hw->card;
+	card = (snd_card_t *) hw->card;
 
 	snd_assert(card != NULL, return -ENODEV);
 
@@ -1738,7 +1746,7 @@ snd_wavefront_internal_interrupt (snd_wavefront_card_t *card)
 7 Unused
 */
 
-static int __devinit
+static int __init
 snd_wavefront_interrupt_bits (int irq)
 
 {
@@ -1766,7 +1774,7 @@ snd_wavefront_interrupt_bits (int irq)
 	return bits;
 }
 
-static void __devinit
+static void __init
 wavefront_should_cause_interrupt (snd_wavefront_t *dev, 
 				  int val, int port, int timeout)
 
@@ -1780,14 +1788,15 @@ wavefront_should_cause_interrupt (snd_wavefront_t *dev,
 	outb (val,port);
 	spin_unlock_irq(&dev->irq_lock);
 	while (1) {
-		if ((timeout = schedule_timeout_interruptible(timeout)) == 0)
+		set_current_state(TASK_INTERRUPTIBLE);
+		if ((timeout = schedule_timeout(timeout)) == 0)
 			return;
 		if (dev->irq_ok)
 			return;
 	}
 }
 
-static int __devinit
+static int __init
 wavefront_reset_to_cleanliness (snd_wavefront_t *dev)
 
 {
@@ -1946,7 +1955,7 @@ wavefront_reset_to_cleanliness (snd_wavefront_t *dev)
 #include <asm/uaccess.h>
 
 
-static int __devinit
+static int __init
 wavefront_download_firmware (snd_wavefront_t *dev, char *path)
 
 {
@@ -2047,7 +2056,7 @@ wavefront_download_firmware (snd_wavefront_t *dev, char *path)
 }
 
 
-static int __devinit
+static int __init
 wavefront_do_reset (snd_wavefront_t *dev)
 
 {
@@ -2136,7 +2145,7 @@ wavefront_do_reset (snd_wavefront_t *dev)
 	return 1;
 }
 
-int __devinit
+int __init
 snd_wavefront_start (snd_wavefront_t *dev)
 
 {
@@ -2178,7 +2187,7 @@ snd_wavefront_start (snd_wavefront_t *dev)
 	return (0);
 }
 
-int __devinit
+int __init
 snd_wavefront_detect (snd_wavefront_card_t *card)
 
 {

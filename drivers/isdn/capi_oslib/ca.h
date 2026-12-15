@@ -1,103 +1,114 @@
-#ifndef _CA_H_
-#define _CA_H_
+/* 
+ * ca.h
+ * Copyright (C) 2002, AVM GmbH. All rights reserved.
+ * 
+ * This Software is  free software. You can redistribute and/or
+ * modify such free software under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ * 
+ * The free software is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ * 
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this Software; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA, or see
+ * http://www.opensource.org/licenses/lgpl-license.html
+ * 
+ * Contact: AVM GmbH, Alt-Moabit 95, 10559 Berlin, Germany, email: info@avm.de
+ */
 
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
-#include "appl.h"
-#include "consts.h"
+#ifndef __have_ca_h__
+#define __have_ca_h__
 
-/*-------------------------------------------------------------------------------------*\
-    ca.c
-\*-------------------------------------------------------------------------------------*/
-unsigned int CA_DATA_B3_IND_DATA_LENGTH (unsigned char *Msg);
-unsigned char *CA_DATA_B3_IND_DATA (unsigned char *Msg);
-void CA_INIT(unsigned int Len, void (*Register)(void *, unsigned int), void (*Release)(void *), void (*Down)(void));
-unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI, unsigned int WindowSize, unsigned int BlockSize);
-void CA_FREE_NCCI(unsigned int MapperId, unsigned int NCCI);
-unsigned char *CA_NEW_DATA_B3_IND(unsigned int MapperId, unsigned int NCCI, unsigned int Index);
-unsigned char *CA_NEW_DATA_B3_REQ(unsigned int MapperId, unsigned int NCCI);
-void CA_FREE_DATA_B3_IND(unsigned int MapperId, unsigned char *Data);
-void CA_FREE_DATA_B3_REQ(unsigned int MapperId, unsigned char *Data);
-unsigned int CA_GET_MESSAGE(unsigned char *Msg);
-void CA_PUT_MESSAGE(unsigned char *Msg);
-unsigned int CA_KARTE(void);
-void CA_VERSION(unsigned char *Version);
-void CA_SWITCH_TO_DWORD (unsigned int fDWORD);
-unsigned int CA_BLOCKSIZE(unsigned int MapperId);
-unsigned int CA_WINDOWSIZE(unsigned int MapperId);
-void *CA_APPLDATA (unsigned int MapperId);
-#if defined(CONFIG_CAPI_OSLIB_DEBUG)
-void *_CA_MALLOC(unsigned int size, char *File, unsigned int Line);
-void _CA_FREE(void *p, char *File, unsigned int Line);
-#define CA_MALLOC(size) _CA_MALLOC( size, __FILE__, __LINE__ )
-#define CA_FREE(p) _CA_FREE( p, __FILE__, __LINE__ )
-#else
-void *CA_MALLOC(unsigned int size);
-void CA_FREE(void *p );
-#endif
-void CA_MEM_SHOW( void );
-void CA_MEM_EXIT( void );
-unsigned char *CA_PARAMS(void);
-unsigned int CA_MSEC(void);
-unsigned long long CA_MSEC64(void);
-unsigned int CA_Timer_Init(void);
-struct _ApplsFirstNext *CA_APPLDATA_FIRST(struct _ApplsFirstNext *s);
-struct _ApplsFirstNext *CA_APPLDATA_NEXT(struct _ApplsFirstNext *s);
-void CA_SEND_CONFIG(void);
-void CA_Wakeup(void);
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+void CA_INIT (unsigned Len, void (* Register) (void *adata, unsigned ApplId),
+                            void (* Release) (void * adata),
+                            void (* Down) (void));
 
-/*-------------------------------------------------------------------------------------*\
-    ca_debug.c
-\*-------------------------------------------------------------------------------------*/
-void CA_DEBUG_INIT(void);
-void CA_DEBUG_START(void);
-void CA_DEBUG_TASK(unsigned int argc, void *argv[]);
-void CA_DEBUG_PUTS (char *Buffer);
-void CA_DEBUG_PUT_MESSAGE (char *msg);
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+char *CA_PARAMS (void);
 
-/*-------------------------------------------------------------------------------------*\
-    ca_poll.c
-\*-------------------------------------------------------------------------------------*/
-void CA_POLL(void);
-void CA_POLL_STOP(void);
-void CA_POLL_START(void);
-void CA_WATCHDOG_POLL(void);
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+int CA_GET_MESSAGE (unsigned char *Msg);
+void CA_PUT_MESSAGE (unsigned char *Msg);
 
-/*-------------------------------------------------------------------------------------*\
-    ca_sched.c
-\*-------------------------------------------------------------------------------------*/
-struct _ScheduleWakeEvents {
-    unsigned int WakeEvent_Timer           : 1;
-    unsigned int WakeEvent_MessageFrom_Os  : 1;
-    unsigned int WakeEvent_MessageFrom_Blk : 1;
+unsigned char *CA_NEW_DATA_B3_IND (unsigned ApplId, unsigned long NCCI, 
+                                                              unsigned Index);
+void CA_FREE_DATA_B3_REQ (unsigned ApplId, unsigned char *data);
 
-    unsigned int WakeEvent_Unused          : 29;
-};
+int CA_NEW_NCCI (unsigned ApplId, unsigned long NCCI, unsigned WindowSize, 
+                                                          unsigned BlockSize);
+void CA_FREE_NCCI (unsigned ApplId, unsigned long NCCI);
 
-void CA_Schedule_Init(void);
-void CA_Schedule_Event(struct _ScheduleWakeEvents Event);
-struct _ScheduleWakeEvents CA_Schedule_Wait(void);
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+void *CA_MALLOC (unsigned);
+void CA_FREE (void *p);
 
-/*-------------------------------------------------------------------------------------*\
-    ca_timer.c
-\*-------------------------------------------------------------------------------------*/
-enum CA_RESTARTTIMER {
-    CA_TIMER_END = 0,
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+#define MSEC_PER_SEC 1000l
+
+unsigned long CA_MSEC (void);
+
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+unsigned CA_KARTE (void);
+unsigned CA_BLOCKSIZE (unsigned ApplId);
+unsigned CA_WINDOWSIZE (unsigned ApplId);
+
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+typedef struct {
+
+    unsigned  Nr;
+    char     *Buffer;
+} __ApplsFirstNext, *_ApplsFirstNext;
+
+void *CA_APPLDATA (unsigned ApplId);
+_ApplsFirstNext CA_APPLDATA_FIRST (_ApplsFirstNext s);
+_ApplsFirstNext CA_APPLDATA_NEXT (_ApplsFirstNext s);
+
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+typedef enum {
+    CA_TIMER_END     = 0,
     CA_TIMER_RESTART = 1
-};
+} CA_RESTARTTIMER;
 
-struct capi_timer {
-    unsigned int  Start;
-    unsigned int  Tics;
-    unsigned int  Param;
-    enum CA_RESTARTTIMER (*Func)(unsigned int param);
-};
+int CA_TIMER_NEW (unsigned nTimers);
+void CA_TIMER_DELETE (void);
+
+int CA_TIMER_START (unsigned          index,
+                    unsigned long     TimeoutValue,
+                    unsigned long     param,
+                    CA_RESTARTTIMER (*f)(unsigned long param));
+int CA_TIMER_STOP (unsigned index);
 
 void CA_TIMER_POLL (void);
-int CA_TIMER_STOP (unsigned index);
-unsigned int CA_TIMER_START(unsigned int index, unsigned int TimeoutValue, unsigned int _Param, enum CA_RESTARTTIMER (*_Func)(unsigned int param));
-void CA_TIMER_DELETE (void);
-int CA_TIMER_NEW (unsigned MaxTimer);
 
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+void CA_PRINTF (char *s, ...);
 
-#endif /*--- #ifndef _CA_H_ ---*/
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+#if !defined (NDEBUG)
+
+void CA_PUTS (char *);
+void CA_PUTI (int);
+void CA_PUTL (long);
+void CA_PUTC (char);
+void CA_PUTNL (void);
+
+#endif
+
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+#endif

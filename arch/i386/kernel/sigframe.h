@@ -1,6 +1,6 @@
 struct sigframe
 {
-	char __user *pretcode;
+	char *pretcode;
 	int sig;
 	struct sigcontext sc;
 	struct _fpstate fpstate;
@@ -10,10 +10,10 @@ struct sigframe
 
 struct rt_sigframe
 {
-	char __user *pretcode;
+	char *pretcode;
 	int sig;
-	struct siginfo __user *pinfo;
-	void __user *puc;
+	struct siginfo *pinfo;
+	void *puc;
 	struct siginfo info;
 	struct ucontext uc;
 	struct _fpstate fpstate;

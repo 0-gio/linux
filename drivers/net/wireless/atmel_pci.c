@@ -19,6 +19,7 @@
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
 ******************************************************************************/
+#include <linux/config.h>
 #include <linux/pci.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -71,12 +72,12 @@ static int __devinit atmel_pci_probe(struct pci_dev *pdev,
 
 static void __devexit atmel_pci_remove(struct pci_dev *pdev)
 {
-	stop_atmel_card(pci_get_drvdata(pdev));
+	stop_atmel_card(pci_get_drvdata(pdev), 1);
 }
 
 static int __init atmel_init_module(void)
 {
-	return pci_register_driver(&atmel_driver);
+	return pci_module_init(&atmel_driver);
 }
 
 static void __exit atmel_cleanup_module(void)

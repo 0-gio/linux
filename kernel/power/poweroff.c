@@ -23,7 +23,8 @@ static void do_poweroff(void *dummy)
 
 static DECLARE_WORK(poweroff_work, do_poweroff, NULL);
 
-static void handle_poweroff(int key, struct tty_struct *tty)
+static void handle_poweroff(int key, struct pt_regs *pt_regs,
+				struct tty_struct *tty)
 {
 	schedule_work(&poweroff_work);
 }
@@ -35,7 +36,7 @@ static struct sysrq_key_op	sysrq_poweroff_op = {
  	.enable_mask	= SYSRQ_ENABLE_BOOT,
 };
 
-static int __init pm_sysrq_init(void)
+static int pm_sysrq_init(void)
 {
 	register_sysrq_key('o', &sysrq_poweroff_op);
 	return 0;

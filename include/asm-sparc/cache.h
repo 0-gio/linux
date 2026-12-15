@@ -13,6 +13,7 @@
 #define L1_CACHE_SHIFT 5
 #define L1_CACHE_BYTES 32
 #define L1_CACHE_ALIGN(x) ((((x)+(L1_CACHE_BYTES-1))&~(L1_CACHE_BYTES-1)))
+#define L1_CACHE_SHIFT_MAX 5	/* largest L1 which this arch supports */
 
 #define SMP_CACHE_BYTES 32
 
@@ -26,7 +27,7 @@
  */
 
 /* First, cache-tag access. */
-static inline unsigned int get_icache_tag(int setnum, int tagnum)
+extern __inline__ unsigned int get_icache_tag(int setnum, int tagnum)
 {
 	unsigned int vaddr, retval;
 
@@ -37,7 +38,7 @@ static inline unsigned int get_icache_tag(int setnum, int tagnum)
 	return retval;
 }
 
-static inline void put_icache_tag(int setnum, int tagnum, unsigned int entry)
+extern __inline__ void put_icache_tag(int setnum, int tagnum, unsigned int entry)
 {
 	unsigned int vaddr;
 
@@ -50,7 +51,7 @@ static inline void put_icache_tag(int setnum, int tagnum, unsigned int entry)
 /* Second cache-data access.  The data is returned two-32bit quantities
  * at a time.
  */
-static inline void get_icache_data(int setnum, int tagnum, int subblock,
+extern __inline__ void get_icache_data(int setnum, int tagnum, int subblock,
 				       unsigned int *data)
 {
 	unsigned int value1, value2, vaddr;
@@ -66,7 +67,7 @@ static inline void get_icache_data(int setnum, int tagnum, int subblock,
 	data[0] = value1; data[1] = value2;
 }
 
-static inline void put_icache_data(int setnum, int tagnum, int subblock,
+extern __inline__ void put_icache_data(int setnum, int tagnum, int subblock,
 				       unsigned int *data)
 {
 	unsigned int value1, value2, vaddr;
@@ -91,35 +92,35 @@ static inline void put_icache_data(int setnum, int tagnum, int subblock,
  */
 
 /* Flushes which clear out both the on-chip and external caches */
-static inline void flush_ei_page(unsigned int addr)
+extern __inline__ void flush_ei_page(unsigned int addr)
 {
 	__asm__ __volatile__("sta %%g0, [%0] %1\n\t" : :
 			     "r" (addr), "i" (ASI_M_FLUSH_PAGE) :
 			     "memory");
 }
 
-static inline void flush_ei_seg(unsigned int addr)
+extern __inline__ void flush_ei_seg(unsigned int addr)
 {
 	__asm__ __volatile__("sta %%g0, [%0] %1\n\t" : :
 			     "r" (addr), "i" (ASI_M_FLUSH_SEG) :
 			     "memory");
 }
 
-static inline void flush_ei_region(unsigned int addr)
+extern __inline__ void flush_ei_region(unsigned int addr)
 {
 	__asm__ __volatile__("sta %%g0, [%0] %1\n\t" : :
 			     "r" (addr), "i" (ASI_M_FLUSH_REGION) :
 			     "memory");
 }
 
-static inline void flush_ei_ctx(unsigned int addr)
+extern __inline__ void flush_ei_ctx(unsigned int addr)
 {
 	__asm__ __volatile__("sta %%g0, [%0] %1\n\t" : :
 			     "r" (addr), "i" (ASI_M_FLUSH_CTX) :
 			     "memory");
 }
 
-static inline void flush_ei_user(unsigned int addr)
+extern __inline__ void flush_ei_user(unsigned int addr)
 {
 	__asm__ __volatile__("sta %%g0, [%0] %1\n\t" : :
 			     "r" (addr), "i" (ASI_M_FLUSH_USER) :

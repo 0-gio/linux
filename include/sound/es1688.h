@@ -30,7 +30,7 @@
 #define ES1688_HW_688		0x0001
 #define ES1688_HW_1688		0x0002
 
-struct snd_es1688 {
+struct _snd_es1688 {
 	unsigned long port;		/* port of ESS chip */
 	struct resource *res_port;
 	unsigned long mpu_port;		/* MPU-401 port of ESS chip */
@@ -44,14 +44,16 @@ struct snd_es1688 {
 	unsigned char pad;
 	unsigned int dma_size;
 
-	struct snd_card *card;
-	struct snd_pcm *pcm;
-	struct snd_pcm_substream *playback_substream;
-	struct snd_pcm_substream *capture_substream;
+	snd_card_t *card;
+	snd_pcm_t *pcm;
+	snd_pcm_substream_t *playback_substream;
+	snd_pcm_substream_t *capture_substream;
 
 	spinlock_t reg_lock;
 	spinlock_t mixer_lock;
 };
+
+typedef struct _snd_es1688 es1688_t;
 
 /* I/O ports */
 
@@ -105,17 +107,17 @@ struct snd_es1688 {
 
  */
 
-void snd_es1688_mixer_write(struct snd_es1688 *chip, unsigned char reg, unsigned char data);
+void snd_es1688_mixer_write(es1688_t *chip, unsigned char reg, unsigned char data);
 
-int snd_es1688_create(struct snd_card *card,
+int snd_es1688_create(snd_card_t * card,
 		      unsigned long port,
 		      unsigned long mpu_port,
 		      int irq,
 		      int mpu_irq,
 		      int dma8,
 		      unsigned short hardware,
-		      struct snd_es1688 ** rchip);
-int snd_es1688_pcm(struct snd_es1688 *chip, int device, struct snd_pcm ** rpcm);
-int snd_es1688_mixer(struct snd_es1688 *chip);
+		      es1688_t ** rchip);
+int snd_es1688_pcm(es1688_t *chip, int device, snd_pcm_t ** rpcm);
+int snd_es1688_mixer(es1688_t *chip);
 
 #endif /* __SOUND_ES1688_H */

@@ -27,9 +27,9 @@ static unsigned char cpmac_eth_string[20] = "deadbeaf";
  */
 int davinci_get_macaddr (char *ptr)
 {
-#ifndef CONFIG_I2C_DAVINCI
+#if 1 /*ifndef CONFIG_I2C_DAVINCI
 	printk(KERN_INFO "DaVinci EMAC: Unable to read MAC from EEPROM, "
-	       "no i2c support in kernel.\n");
+	       "no i2c support in kernel.\n");*/
 #else
 	char data[2] = { 0x7f, 0 };
         char temp[20];

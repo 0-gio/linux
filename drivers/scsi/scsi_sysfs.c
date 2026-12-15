@@ -6,6 +6,7 @@
  * Created to pull SCSI mid layer sysfs routines into one file.
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/blkdev.h>
@@ -20,7 +21,7 @@
 #include "scsi_priv.h"
 #include "scsi_logging.h"
 
-static const struct {
+static struct {
 	enum scsi_device_state	value;
 	char			*name;
 } sdev_states[] = {
@@ -38,35 +39,9 @@ const char *scsi_device_state_name(enum scsi_device_state state)
 	int i;
 	char *name = NULL;
 
-	for (i = 0; i < ARRAY_SIZE(sdev_states); i++) {
+	for (i = 0; i < sizeof(sdev_states)/sizeof(sdev_states[0]); i++) {
 		if (sdev_states[i].value == state) {
 			name = sdev_states[i].name;
-			break;
-		}
-	}
-	return name;
-}
-
-static const struct {
-	enum scsi_host_state	value;
-	char			*name;
-} shost_states[] = {
-	{ SHOST_CREATED, "created" },
-	{ SHOST_RUNNING, "running" },
-	{ SHOST_CANCEL, "cancel" },
-	{ SHOST_DEL, "deleted" },
-	{ SHOST_RECOVERY, "recovery" },
-	{ SHOST_CANCEL_RECOVERY, "cancel/recovery" },
-	{ SHOST_DEL_RECOVERY, "deleted/recovery", },
-};
-const char *scsi_host_state_name(enum scsi_host_state state)
-{
-	int i;
-	char *name = NULL;
-
-	for (i = 0; i < ARRAY_SIZE(shost_states); i++) {
-		if (shost_states[i].value == state) {
-			name = shost_states[i].name;
 			break;
 		}
 	}
@@ -105,10 +80,7 @@ static int scsi_scan(struct Scsi_Host *shost, const char *str)
 		return -EINVAL;
 	if (check_set(&lun, s3))
 		return -EINVAL;
-	if (shost->transportt->user_scan)
-		res = shost->transportt->user_scan(shost, channel, id, lun);
-	else
-		res = scsi_scan_host_selected(shost, channel, id, lun, 1);
+	res = scsi_scan_host_selected(shost, channel, id, lun, 1);
 	return res;
 }
 
@@ -152,43 +124,6 @@ static ssize_t store_scan(struct class_device *class_dev, const char *buf,
 };
 static CLASS_DEVICE_ATTR(scan, S_IWUSR, NULL, store_scan);
 
-static ssize_t
-store_shost_state(struct class_device *class_dev, const char *buf, size_t count)
-{
-	int i;
-	struct Scsi_Host *shost = class_to_shost(class_dev);
-	enum scsi_host_state state = 0;
-
-	for (i = 0; i < ARRAY_SIZE(shost_states); i++) {
-		const int len = strlen(shost_states[i].name);
-		if (strncmp(shost_states[i].name, buf, len) == 0 &&
-		   buf[len] == '\n') {
-			state = shost_states[i].value;
-			break;
-		}
-	}
-	if (!state)
-		return -EINVAL;
-
-	if (scsi_host_set_state(shost, state))
-		return -EINVAL;
-	return count;
-}
-
-static ssize_t
-show_shost_state(struct class_device *class_dev, char *buf)
-{
-	struct Scsi_Host *shost = class_to_shost(class_dev);
-	const char *name = scsi_host_state_name(shost->shost_state);
-
-	if (!name)
-		return -EINVAL;
-
-	return snprintf(buf, 20, "%s\n", name);
-}
-
-static CLASS_DEVICE_ATTR(state, S_IRUGO | S_IWUSR, show_shost_state, store_shost_state);
-
 shost_rd_attr(unique_id, "%u\n");
 shost_rd_attr(host_busy, "%hu\n");
 shost_rd_attr(cmd_per_lun, "%hd\n");
@@ -204,7 +139,6 @@ static struct class_device_attribute *scsi_sysfs_shost_attrs[] = {
 	&class_device_attr_unchecked_isa_dma,
 	&class_device_attr_proc_name,
 	&class_device_attr_scan,
-	&class_device_attr_state,
 	NULL
 };
 
@@ -216,9 +150,8 @@ static void scsi_device_cls_release(struct class_device *class_dev)
 	put_device(&sdev->sdev_gendev);
 }
 
-static void scsi_device_dev_release_usercontext(void *data)
+static void scsi_device_dev_release(struct device *dev)
 {
-	struct device *dev = data;
 	struct scsi_device *sdev;
 	struct device *parent;
 	struct scsi_target *starget;
@@ -237,7 +170,6 @@ static void scsi_device_dev_release_usercontext(void *data)
 
 	if (sdev->request_queue) {
 		sdev->request_queue->queuedata = NULL;
-		/* user context needed to free queue */
 		scsi_free_queue(sdev->request_queue);
 		/* temporary expedient, try to catch use of queue lock
 		 * after free of sdev */
@@ -251,13 +183,6 @@ static void scsi_device_dev_release_usercontext(void *data)
 
 	if (parent)
 		put_device(parent);
-}
-
-static void scsi_device_dev_release(struct device *dev)
-{
-	struct scsi_device *sdp = to_scsi_device(dev);
-	execute_in_process_context(scsi_device_dev_release_usercontext, dev,
-				   &sdp->ew);
 }
 
 static struct class sdev_class = {
@@ -274,40 +199,9 @@ static int scsi_bus_match(struct device *dev, struct device_driver *gendrv)
 	return (sdp->inq_periph_qual == SCSI_INQ_PQ_CON)? 1: 0;
 }
 
-static int scsi_bus_suspend(struct device * dev, pm_message_t state)
-{
-	struct scsi_device *sdev = to_scsi_device(dev);
-	struct scsi_host_template *sht = sdev->host->hostt;
-	int err;
-
-	err = scsi_device_quiesce(sdev);
-	if (err)
-		return err;
-
-	if (sht->suspend)
-		err = sht->suspend(sdev, state);
-
-	return err;
-}
-
-static int scsi_bus_resume(struct device * dev)
-{
-	struct scsi_device *sdev = to_scsi_device(dev);
-	struct scsi_host_template *sht = sdev->host->hostt;
-	int err = 0;
-
-	if (sht->resume)
-		err = sht->resume(sdev);
-
-	scsi_device_resume(sdev);
-	return err;
-}
-
 struct bus_type scsi_bus_type = {
         .name		= "scsi",
         .match		= scsi_bus_match,
-	.suspend	= scsi_bus_suspend,
-	.resume		= scsi_bus_resume,
 };
 
 int scsi_sysfs_register(void)
@@ -465,7 +359,7 @@ store_state_field(struct device *dev, struct device_attribute *attr, const char 
 	struct scsi_device *sdev = to_scsi_device(dev);
 	enum scsi_device_state state = 0;
 
-	for (i = 0; i < ARRAY_SIZE(sdev_states); i++) {
+	for (i = 0; i < sizeof(sdev_states)/sizeof(sdev_states[0]); i++) {
 		const int len = strlen(sdev_states[i].name);
 		if (strncmp(sdev_states[i].name, buf, len) == 0 &&
 		   buf[len] == '\n') {
@@ -697,7 +591,7 @@ int scsi_sysfs_add_sdev(struct scsi_device *sdev)
 			error = attr_add(&sdev->sdev_gendev,
 					sdev->host->hostt->sdev_attrs[i]);
 			if (error) {
-				__scsi_remove_device(sdev);
+				scsi_remove_device(sdev);
 				goto out;
 			}
 		}
@@ -711,7 +605,7 @@ int scsi_sysfs_add_sdev(struct scsi_device *sdev)
 							scsi_sysfs_sdev_attrs[i]);
 			error = device_create_file(&sdev->sdev_gendev, attr);
 			if (error) {
-				__scsi_remove_device(sdev);
+				scsi_remove_device(sdev);
 				goto out;
 			}
 		}
@@ -731,23 +625,6 @@ int scsi_sysfs_add_sdev(struct scsi_device *sdev)
 	return error;
 }
 
-void __scsi_remove_device(struct scsi_device *sdev)
-{
-	struct device *dev = &sdev->sdev_gendev;
-
-	if (scsi_device_set_state(sdev, SDEV_CANCEL) != 0)
-		return;
-
-	class_device_unregister(&sdev->sdev_classdev);
-	transport_remove_device(dev);
-	device_del(dev);
-	scsi_device_set_state(sdev, SDEV_DEL);
-	if (sdev->host->hostt->slave_destroy)
-		sdev->host->hostt->slave_destroy(sdev);
-	transport_destroy_device(dev);
-	put_device(dev);
-}
-
 /**
  * scsi_remove_device - unregister a device from the scsi bus
  * @sdev:	scsi_device to unregister
@@ -756,9 +633,19 @@ void scsi_remove_device(struct scsi_device *sdev)
 {
 	struct Scsi_Host *shost = sdev->host;
 
-	mutex_lock(&shost->scan_mutex);
-	__scsi_remove_device(sdev);
-	mutex_unlock(&shost->scan_mutex);
+	down(&shost->scan_mutex);
+	if (scsi_device_set_state(sdev, SDEV_CANCEL) != 0)
+		goto out;
+
+	class_device_unregister(&sdev->sdev_classdev);
+	device_del(&sdev->sdev_gendev);
+	scsi_device_set_state(sdev, SDEV_DEL);
+	if (sdev->host->hostt->slave_destroy)
+		sdev->host->hostt->slave_destroy(sdev);
+	transport_unregister_device(&sdev->sdev_gendev);
+	put_device(&sdev->sdev_gendev);
+out:
+	up(&shost->scan_mutex);
 }
 EXPORT_SYMBOL(scsi_remove_device);
 
@@ -766,20 +653,17 @@ void __scsi_remove_target(struct scsi_target *starget)
 {
 	struct Scsi_Host *shost = dev_to_shost(starget->dev.parent);
 	unsigned long flags;
-	struct scsi_device *sdev;
+	struct scsi_device *sdev, *tmp;
 
 	spin_lock_irqsave(shost->host_lock, flags);
 	starget->reap_ref++;
- restart:
-	list_for_each_entry(sdev, &shost->__devices, siblings) {
+	list_for_each_entry_safe(sdev, tmp, &shost->__devices, siblings) {
 		if (sdev->channel != starget->channel ||
-		    sdev->id != starget->id ||
-		    sdev->sdev_state == SDEV_DEL)
+		    sdev->id != starget->id)
 			continue;
 		spin_unlock_irqrestore(shost->host_lock, flags);
 		scsi_remove_device(sdev);
 		spin_lock_irqsave(shost->host_lock, flags);
-		goto restart;
 	}
 	spin_unlock_irqrestore(shost->host_lock, flags);
 	scsi_target_reap(starget);
@@ -936,4 +820,4 @@ EXPORT_SYMBOL(scsi_is_sdev_device);
 
 /* A blank transport template that is used in drivers that don't
  * yet implement Transport Attributes */
-struct scsi_transport_template blank_transport_template;
+struct scsi_transport_template blank_transport_template = { { { {NULL, }, }, }, };

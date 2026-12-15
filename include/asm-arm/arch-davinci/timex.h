@@ -35,5 +35,12 @@
 #define CLOCK_TICK_RATE	        27000000
 
 extern void davinci_watchdog_reset(void);
+extern cycles_t davinci_get_cycles(void);
+
+static inline cycles_t get_cycles(void)
+{
+	return davinci_get_cycles();
+}
+#define _DEF_GET_CYCLES_
 
 #endif				/* __ASM_ARCH_TIMEX_H__ */

@@ -19,6 +19,7 @@
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
+#include <linux/config.h>
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -26,6 +27,7 @@
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
+#include <linux/config.h>
 #include <linux/vmalloc.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
@@ -44,17 +46,12 @@
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
-#if defined(CONFIG_MIPS)
 #include <asm/mips-boards/hardware_error.h>
-#endif /*--- #if defined(CONFIG_MIPS) ---*/
-#if defined(CONFIG_ARM)
-#include <asm/arch/hardware_error.h>
-#endif /*--- #if defined(CONFIG_ARM) ---*/
-
 #include <asm/mach_avm.h>
 #else
 #endif
 
+#if defined(CONFIG_MIPS_AVALANCHE_LED) || defined(CONFIG_MIPS_AVALANCHE_LED_MODULE)
 
 #define MAX_HARDWARE_ERRORS     20
 
@@ -105,4 +102,5 @@ void hardware_error_log(char *error_msg, unsigned int blink_code) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 EXPORT_SYMBOL(hardware_error_log);
+#endif /*--- #if defined(CONFIG_MIPS_AVALANCHE_LED) || defined(CONFIG_MIPS_AVALANCHE_LED_MODULE) ---*/
 

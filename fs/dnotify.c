@@ -21,9 +21,9 @@
 #include <linux/spinlock.h>
 #include <linux/slab.h>
 
-int dir_notify_enable __read_mostly = 1;
+int dir_notify_enable = 1;
 
-static kmem_cache_t *dn_cache __read_mostly;
+static kmem_cache_t *dn_cache;
 
 static void redo_inode_mask(struct inode *inode)
 {
@@ -92,7 +92,7 @@ int fcntl_dirnotify(int fd, struct file *filp, unsigned long arg)
 		prev = &odn->dn_next;
 	}
 
-	error = __f_setown(filp, task_pid(current), PIDTYPE_PID, 0);
+	error = f_setown(filp, current->pid, 0);
 	if (error)
 		goto out_free;
 

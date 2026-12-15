@@ -19,18 +19,6 @@
 #ifndef _tffs_local_h_
 #define _tffs_local_h_
 
-#define TFFS_BLOCK_MTD
-#ifdef TFFS_BLOCK_MTD
-#include <linux/fs.h>
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_TFFS_CRYPT)
-#include <linux/crypto.h>
-extern unsigned char *tffs_fs_key;
-#endif /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
-
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 /*--- #define TFFS_DEBUG ---*/
@@ -83,20 +71,9 @@ extern int tffs_mtd[2];
 struct _tffs_open {
     unsigned int init_flag;
     unsigned int id;
-    unsigned int panic_mode;
     unsigned char *z_Buffer;
     unsigned int z_length;
     z_stream stream;
-#if defined(CONFIG_TFFS_CRYPT)
-    unsigned int key_len;
-#ifndef CONFIG_DAVINCI_DRM_KUNDENVERSION
-    unsigned char key[16];
-#else /*--- #ifndef CONFIG_DAVINCI_DRM_KUNDENVERSION ---*/
-    unsigned char *key;
-#endif /*--- #else ---*/ /*--- #ifndef CONFIG_DAVINCI_DRM_KUNDENVERSION ---*/
-    struct crypto_tfm tfm;
-    unsigned int workspace[140];
-#endif /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
 };
 
 
@@ -120,16 +97,5 @@ int tffs_write_proc(struct file *file, const char *buffer, unsigned long count, 
 #ifdef CONFIG_SYSCTL
 int avm_urlader_env_init(void);
 #endif /* CONFIG_SYSCTL */
-
-#ifdef TFFS_BLOCK_MTD
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-struct _tffs_bdev {
-    uint8_t use_bdev;
-    size_t size;
-    char path[32];
-    struct file *filep;
-};
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
 
 #endif /*--- #ifndef _tffs_local_h_ ---*/

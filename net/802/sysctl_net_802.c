@@ -11,8 +11,8 @@
  */
 
 #include <linux/mm.h>
-#include <linux/if_tr.h>
 #include <linux/sysctl.h>
+#include <linux/config.h>
 
 #ifdef CONFIG_TR
 extern int sysctl_tr_rif_timeout;
@@ -29,5 +29,5 @@ struct ctl_table tr_table[] = {
 		.proc_handler	= &proc_dointvec
 	},
 #endif /* CONFIG_TR */
-    { .ctl_name = 0 }
+	{ 0 },
 };

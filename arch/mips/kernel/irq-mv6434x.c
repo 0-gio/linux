@@ -1,7 +1,7 @@
 /*
  * Copyright 2002 Momentum Computer
  * Author: mdharm@momenco.com
- * Copyright (C) 2004, 06 Ralf Baechle <ralf@linux-mips.org>
+ * Copyright (C) 2004 Ralf Baechle <ralf@linux-mips.org>
  *
  * This program is free software; you can redistribute  it and/or modify it
  * under  the terms of  the GNU General  Public License as published by the
@@ -11,13 +11,12 @@
 #include <linux/module.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
-#include <linux/kernel_stat.h>
-#include <linux/mv643xx.h>
+#include <asm/ptrace.h>
 #include <linux/sched.h>
-
+#include <linux/kernel_stat.h>
 #include <asm/io.h>
 #include <asm/irq.h>
-#include <asm/marvell.h>
+#include <linux/mv643xx.h>
 
 static unsigned int irq_base;
 
@@ -112,7 +111,7 @@ static void end_mv64340_irq(unsigned int irq)
  * Interrupt handler for interrupts coming from the Marvell chip.
  * It could be built in ethernet ports etc...
  */
-void ll_mv64340_irq(void)
+void ll_mv64340_irq(struct pt_regs *regs)
 {
 	unsigned int irq_src_low, irq_src_high;
  	unsigned int irq_mask_low, irq_mask_high;
@@ -128,21 +127,22 @@ void ll_mv64340_irq(void)
 	irq_src_high &= irq_mask_high;
 
 	if (irq_src_low)
-		do_IRQ(ls1bit32(irq_src_low) + irq_base);
+		do_IRQ(ls1bit32(irq_src_low) + irq_base, regs);
 	else
-		do_IRQ(ls1bit32(irq_src_high) + irq_base + 32);
+		do_IRQ(ls1bit32(irq_src_high) + irq_base + 32, regs);
 }
 
 #define shutdown_mv64340_irq	disable_mv64340_irq
 
-struct irq_chip mv64340_irq_type = {
-	.typename = "MV-64340",
-	.startup = startup_mv64340_irq,
-	.shutdown = shutdown_mv64340_irq,
-	.enable = enable_mv64340_irq,
-	.disable = disable_mv64340_irq,
-	.ack = mask_and_ack_mv64340_irq,
-	.end = end_mv64340_irq,
+struct hw_interrupt_type mv64340_irq_type = {
+	"MV-64340",
+	startup_mv64340_irq,
+	shutdown_mv64340_irq,
+	enable_mv64340_irq,
+	disable_mv64340_irq,
+	mask_and_ack_mv64340_irq,
+	end_mv64340_irq,
+	NULL
 };
 
 void __init mv64340_irq_init(unsigned int base)
@@ -154,7 +154,7 @@ void __init mv64340_irq_init(unsigned int base)
 		irq_desc[i].status = IRQ_DISABLED;
 		irq_desc[i].action = 0;
 		irq_desc[i].depth = 2;
-		irq_desc[i].chip = &mv64340_irq_type;
+		irq_desc[i].handler = &mv64340_irq_type;
 	}
 
 	irq_base = base;

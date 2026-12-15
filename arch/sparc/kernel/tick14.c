@@ -19,6 +19,7 @@
 #include <linux/interrupt.h>
 
 #include <asm/oplib.h>
+#include <asm/segment.h>
 #include <asm/timer.h>
 #include <asm/mostek.h>
 #include <asm/system.h>
@@ -55,7 +56,7 @@ void install_obp_ticker(void)
 	linux_lvl14[3] =  obp_lvl14[3]; 
 }
 
-void claim_ticker14(irq_handler_t handler,
+void claim_ticker14(irqreturn_t (*handler)(int, void *, struct pt_regs *),
 		    int irq_nr, unsigned int timeout )
 {
 	int cpu = smp_processor_id();
@@ -74,7 +75,7 @@ void claim_ticker14(irq_handler_t handler,
 
 	if (!request_irq(irq_nr,
 			 handler,
-			 (IRQF_DISABLED | SA_STATIC_ALLOC),
+			 (SA_INTERRUPT | SA_STATIC_ALLOC),
 			 "counter14",
 			 NULL)) {
 		install_linux_ticker();

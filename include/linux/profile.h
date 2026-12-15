@@ -4,6 +4,7 @@
 #ifdef __KERNEL__
 
 #include <linux/kernel.h>
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/cpumask.h>
 #include <asm/errno.h>
@@ -13,11 +14,10 @@
 
 struct proc_dir_entry;
 struct pt_regs;
-struct notifier_block;
 
 /* init basic kernel profiler */
 void __init profile_init(void);
-void profile_tick(int);
+void profile_tick(int, struct pt_regs *);
 void profile_hit(int, void *);
 #ifdef CONFIG_PROC_FS
 void create_prof_cpu_mask(struct proc_dir_entry *);
@@ -32,6 +32,7 @@ enum profile_type {
 
 #ifdef CONFIG_PROFILING
 
+struct notifier_block;
 struct task_struct;
 struct mm_struct;
 
@@ -62,22 +63,22 @@ struct pt_regs;
 
 #else
 
-static inline int task_handoff_register(struct notifier_block * n __attribute__((unused)))
+static inline int task_handoff_register(struct notifier_block * n)
 {
 	return -ENOSYS;
 }
 
-static inline int task_handoff_unregister(struct notifier_block * n __attribute__((unused)))
+static inline int task_handoff_unregister(struct notifier_block * n)
 {
 	return -ENOSYS;
 }
 
-static inline int profile_event_register(enum profile_type t __attribute__((unused)), struct notifier_block * n __attribute__((unused)))
+static inline int profile_event_register(enum profile_type t, struct notifier_block * n)
 {
 	return -ENOSYS;
 }
 
-static inline int profile_event_unregister(enum profile_type t __attribute__((unused)), struct notifier_block * n __attribute__((unused)))
+static inline int profile_event_unregister(enum profile_type t, struct notifier_block * n)
 {
 	return -ENOSYS;
 }
@@ -86,12 +87,12 @@ static inline int profile_event_unregister(enum profile_type t __attribute__((un
 #define profile_handoff_task(a) (0)
 #define profile_munmap(a) do { } while (0)
 
-static inline int register_timer_hook(int (*hook)(struct pt_regs *) __attribute__((unused)))
+static inline int register_timer_hook(int (*hook)(struct pt_regs *))
 {
 	return -ENOSYS;
 }
 
-static inline void unregister_timer_hook(int (*hook)(struct pt_regs *) __attribute__((unused)))
+static inline void unregister_timer_hook(int (*hook)(struct pt_regs *))
 {
 	return;
 }

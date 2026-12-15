@@ -28,17 +28,13 @@
  */
 int seq_open(struct file *file, struct seq_operations *op)
 {
-	struct seq_file *p = file->private_data;
-
-	if (!p) {
-		p = kmalloc(sizeof(*p), GFP_KERNEL);
-		if (!p)
-			return -ENOMEM;
-		file->private_data = p;
-	}
+	struct seq_file *p = kmalloc(sizeof(*p), GFP_KERNEL);
+	if (!p)
+		return -ENOMEM;
 	memset(p, 0, sizeof(*p));
-	mutex_init(&p->lock);
+	sema_init(&p->sem, 1);
 	p->op = op;
+	file->private_data = p;
 
 	/*
 	 * Wrappers around seq_open(e.g. swaps_open) need to be
@@ -71,7 +67,7 @@ ssize_t seq_read(struct file *file, char __user *buf, size_t size, loff_t *ppos)
 	void *p;
 	int err = 0;
 
-	mutex_lock(&m->lock);
+	down(&m->sem);
 	/*
 	 * seq_file->op->..m_start/m_stop/m_next may do special actions
 	 * or optimisations based on the file->f_version, so we want to
@@ -164,7 +160,7 @@ Done:
 	else
 		*ppos += copied;
 	file->f_version = m->version;
-	mutex_unlock(&m->lock);
+	up(&m->sem);
 	return copied;
 Enomem:
 	err = -ENOMEM;
@@ -237,7 +233,7 @@ loff_t seq_lseek(struct file *file, loff_t offset, int origin)
 	struct seq_file *m = (struct seq_file *)file->private_data;
 	long long retval = -EINVAL;
 
-	mutex_lock(&m->lock);
+	down(&m->sem);
 	m->version = file->f_version;
 	switch (origin) {
 		case 1:
@@ -260,7 +256,7 @@ loff_t seq_lseek(struct file *file, loff_t offset, int origin)
 				}
 			}
 	}
-	mutex_unlock(&m->lock);
+	up(&m->sem);
 	file->f_version = m->version;
 	return retval;
 }

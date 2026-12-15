@@ -11,7 +11,6 @@
 #include <asm/byteorder.h>
 
 #include <linux/vmalloc.h>
-#include <linux/rmap.h>
 #include <asm/cacheflush.h>
 #include <asm/io.h>
 #include <asm/tlbflush.h>
@@ -56,7 +55,7 @@ static inline int remap_area_pmd(pmd_t * pmd, unsigned long address,
 	if (address >= end)
 		BUG();
 	do {
-		pte_t * pte = pte_alloc_kernel(pmd, address);
+		pte_t * pte = pte_alloc_kernel(&init_mm, pmd, address);
 		if (!pte)
 			return -ENOMEM;
 		remap_area_pte(pte, address, end - address, address + phys_addr, flags);
@@ -78,15 +77,11 @@ static int remap_area_pages(unsigned long address, phys_t phys_addr,
 	flush_cache_all();
 	if (address >= end)
 		BUG();
+	spin_lock(&init_mm.page_table_lock);
 	do {
-		pud_t *pud;
 		pmd_t *pmd;
-
+		pmd = pmd_alloc(&init_mm, dir, address);
 		error = -ENOMEM;
-		pud = pud_alloc(&init_mm, dir, address);
-		if (!pud)
-			break;
-		pmd = pmd_alloc(&init_mm, pud, address);
 		if (!pmd)
 			break;
 		if (remap_area_pmd(pmd, address, end - address,
@@ -96,43 +91,20 @@ static int remap_area_pages(unsigned long address, phys_t phys_addr,
 		address = (address + PGDIR_SIZE) & PGDIR_MASK;
 		dir++;
 	} while (address && (address < end));
+	spin_unlock(&init_mm.page_table_lock);
 	flush_tlb_all();
 	return error;
 }
-/*--------------------------------------------------------------------------------*\
- * writep(un)protect virt_addr-area 
- * ret: 0 ok
-\*--------------------------------------------------------------------------------*/
-int __io_remap_setwriteprotect(unsigned char *virt_addr, unsigned int len, unsigned int wrprotect) {
-    unsigned char *end_virt_addr = virt_addr + len;
-    /*--- printk("%s(%p,%d,%d)\n", __func__, virt_addr, len, wrprotect); ---*/
-    
-	flush_cache_all();
 
-    while(virt_addr < end_virt_addr) {
-        spinlock_t *ptl;
-        pte_t *pte;
-        struct page *_page;
-        _page = vmalloc_to_page(virt_addr);
-
-        pte = page_check_address(_page, &init_mm, (unsigned int)virt_addr, &ptl);
-        if(pte == NULL) {
-            printk("%s: error: no pte for addr %p\n", __func__, virt_addr);
-            return 1;
-        }
-        if(wrprotect) {
-            ptep_set_wrprotect(&init_mm, (unsigned int)virt_addr, pte);
-        } else {
-            pte_t old_pte = *pte;
-            set_pte_at(&init_mm, virt_addr, pte, pte_mkwrite(old_pte));
-        }
-        pte_unmap_unlock(pte, ptl);
-        virt_addr += PAGE_SIZE;
-    }
-	flush_tlb_all();
-    return 0;
+/*
+ * Allow physical addresses to be fixed up to help 36 bit peripherals.
+ */
+phys_t __attribute__ ((weak))
+fixup_bigphys_addr(phys_t phys_addr, phys_t size)
+{
+	return phys_addr;
 }
-EXPORT_SYMBOL(__io_remap_setwriteprotect);
+
 /*
  * Generic mapping function (not visible outside):
  */
@@ -149,7 +121,7 @@ EXPORT_SYMBOL(__io_remap_setwriteprotect);
 
 #define IS_LOW512(addr) (!((phys_t)(addr) & (phys_t) ~0x1fffffffULL))
 
-void __iomem * __ioremap(phys_t phys_addr, phys_t size, unsigned long flags)
+void * __ioremap(phys_t phys_addr, phys_t size, unsigned long flags)
 {
 	struct vm_struct * area;
 	unsigned long offset;
@@ -169,7 +141,7 @@ void __iomem * __ioremap(phys_t phys_addr, phys_t size, unsigned long flags)
 	 */
 	if (IS_LOW512(phys_addr) && IS_LOW512(last_addr) &&
 	    flags == _CACHE_UNCACHED)
-		return (void __iomem *) CKSEG1ADDR(phys_addr);
+		return (void *) KSEG1ADDR(phys_addr);
 
 	/*
 	 * Don't allow anybody to remap normal RAM that we're using..
@@ -205,12 +177,12 @@ void __iomem * __ioremap(phys_t phys_addr, phys_t size, unsigned long flags)
 		return NULL;
 	}
 
-	return (void __iomem *) (offset + (char *)addr);
+	return (void *) (offset + (char *)addr);
 }
 
-#define IS_KSEG1(addr) (((unsigned long)(addr) & ~0x1fffffffUL) == CKSEG1)
+#define IS_KSEG1(addr) (((unsigned long)(addr) & ~0x1fffffffUL) == KSEG1)
 
-void __iounmap(const volatile void __iomem *addr)
+void __iounmap(volatile void __iomem *addr)
 {
 	struct vm_struct *p;
 
@@ -218,8 +190,10 @@ void __iounmap(const volatile void __iomem *addr)
 		return;
 
 	p = remove_vm_area((void *) (PAGE_MASK & (unsigned long __force) addr));
-	if (!p)
+	if (!p) {
 		printk(KERN_ERR "iounmap: bad address %p\n", addr);
+		return;
+	}
 
         kfree(p);
 }

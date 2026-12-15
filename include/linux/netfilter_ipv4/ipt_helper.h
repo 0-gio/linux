@@ -1,7 +1,8 @@
 #ifndef _IPT_HELPER_H
 #define _IPT_HELPER_H
 
-#include <linux/netfilter/xt_helper.h>
-#define ipt_helper_info xt_helper_info
-
+struct ipt_helper_info {
+	int invert;
+	char name[30];
+};
 #endif /* _IPT_HELPER_H */
